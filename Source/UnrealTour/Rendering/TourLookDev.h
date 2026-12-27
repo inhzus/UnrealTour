@@ -95,6 +95,13 @@ public:
 	static void ConfigureShowroomPostProcess(FPostProcessSettings& PP);
 
 	/**
+	 * Promotes Showroom Lumen hero CVars (FrontLayer glass reflections, 0.45 roughness
+	 * trace clamp, 16px ScreenProbeGather) while viewing the Menu Showroom, and cleanly
+	 * restores the active scalability tier CVars when entering Circuit Showcase or racing.
+	 */
+	static void SetShowroomHeroRendering(bool bShowroomHero);
+
+	/**
 	 * Configures zero-DOF, high-clarity daylight ACES tone mapping and subtle
 	 * post-tonemapper sharpening for the live 3D Circuit Showcase menu views at 4K.
 	 */

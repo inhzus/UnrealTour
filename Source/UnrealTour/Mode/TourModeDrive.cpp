@@ -228,7 +228,7 @@ void ATourDriver::PoseWheels(UWorld* World, ELevelTick TickType, float Dt)
 TourDrive::FTrackLimitsSample ATourDriver::UpdateCarTrackLimitsDetailed(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive)
 {
     TourDrive::FTrackLimitsSample Sample;
-    if (!Body || Route.Length <= 0.)
+    if (!bActive || !Body || Route.Length <= 0.)
     {
         TrackLimits.Reset();
         return Sample;
@@ -240,22 +240,23 @@ TourDrive::FTrackLimitsSample ATourDriver::UpdateCarTrackLimitsDetailed(float Dt
     const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
     const double LongOff[4] = {Layout.Front, Layout.Front, -Layout.Rear, -Layout.Rear};
     const double LatOff[4] = {-Layout.HalfTrack, Layout.HalfTrack, -Layout.HalfTrack, Layout.HalfTrack};
+    const double KerbWidth = Route.Survey.IsValid() ? Route.Survey->KerbStyle.WidthCm : TourDrive::FTrackLimits::KerbWidthCm;
+    // Item 295 (T1.7): Wheels sit within ~2.5 m of the already-projected car NearEdge, so a tight
+    // +/-6-edge window (~12 m @ 2 m spacing) finds the bit-identical closest segment ~3.8x faster.
+    constexpr int32 WheelProjectRadius = 6;
     for (int32 I = 0; I < 4; ++I)
     {
         const FVector2D WheelPos = Pos2D + Fwd2D * LongOff[I] + Right2D * LatOff[I];
-        const auto WP = Route.Project3D(FVector(WheelPos.X, WheelPos.Y, Position.Z), NearEdge);
+        const auto WP = Route.Project3D(FVector(WheelPos.X, WheelPos.Y, Position.Z), NearEdge, WheelProjectRadius);
         const double HalfW = Route.HalfWidthAtEdge(WP.Edge);
         const double SignedAcross = FVector2D::CrossProduct(WP.Tangent, WheelPos - WP.Point);
-        const double KerbWidth = Route.Survey.IsValid() ? Route.Survey->KerbStyle.WidthCm : TourDrive::FTrackLimits::KerbWidthCm;
         const double KerbProbe = SignedAcross >= 0. ? (HalfW + 0.5 * KerbWidth) : -(HalfW + 0.5 * KerbWidth);
         const bool bHasKerb = Route.KerbAt(WP.Along, KerbProbe, HalfW) > .05;
         const double LegalEdge = HalfW + (bHasKerb ? KerbWidth : 0.)
             + TourDrive::FTrackLimits::TireTreadHalfCm;
         WheelExcessCm[I] = WP.Distance - LegalEdge;
     }
-    if (bActive) return TrackLimits.UpdateDetailed(Dt, WheelExcessCm);
-    TrackLimits.Reset();
-    return Sample;
+    return TrackLimits.UpdateDetailed(Dt, WheelExcessCm);
 }
 
 bool ATourDriver::UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive)

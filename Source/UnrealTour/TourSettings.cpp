@@ -450,10 +450,10 @@ namespace
             {TEXT("30"), TEXT("60"), TEXT("120 (\u9ED8\u8BA4)"), TEXT("144"), TEXT("240"), TEXT("\u65E0\u9650\u5236")});
         static const FChoiceSet QualityEn = MakeChoices(
             {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
-            {TEXT("Engine Default"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Cinematic")});
+            {TEXT("Engine Default"), TEXT("Low"), TEXT("Medium"), TEXT("High"), TEXT("Epic"), TEXT("Ultra")});
         static const FChoiceSet QualityZh = MakeChoices(
             {TEXT("default"), TEXT("low"), TEXT("medium"), TEXT("high"), TEXT("epic"), TEXT("cinematic")},
-            {TEXT("\u5F15\u64CE\u9ED8\u8BA4"), TEXT("\u4F4E"), TEXT("\u4E2D"), TEXT("\u9AD8"), TEXT("\u53F2\u8BD7"), TEXT("\u7535\u5F71\u7EA7")});
+            {TEXT("\u5F15\u64CE\u9ED8\u8BA4"), TEXT("\u4F4E"), TEXT("\u4E2D"), TEXT("\u9AD8"), TEXT("\u53F2\u8BD7"), TEXT("\u6781\u81F4")});
         static const FChoiceSet UpscalerEn = MakeChoices(
             {TEXT("native"), TEXT("tsr_quality"), TEXT("tsr_balanced"),
              TEXT("dlss_quality"), TEXT("dlss_balanced"), TEXT("dlss_performance")},
@@ -920,7 +920,7 @@ namespace
             if (Lower == TEXT("medium")) { S.Quality = EQualityPreset::Medium; return true; }
             if (Lower == TEXT("high")) { S.Quality = EQualityPreset::High; return true; }
             if (Lower == TEXT("epic")) { S.Quality = EQualityPreset::Epic; return true; }
-            if (Lower == TEXT("cinematic")) { S.Quality = EQualityPreset::Cinematic; return true; }
+            if (Lower == TEXT("cinematic") || Lower == TEXT("ultra")) { S.Quality = EQualityPreset::Cinematic; return true; }
             return false;
         case ESettingId::Upscaler:
         {
@@ -1032,7 +1032,7 @@ const TArray<FOptionDef>& Options()
         {ESettingId::PerfOverlay, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Performance Overlay"), TEXT("Display"), TEXT("PerfOverlay"),
             TEXT("Real-time top-left performance telemetry (FPS, 1% low, frame times, GPU load & VRAM). Press F3 in-game to cycle.")},
         {ESettingId::Quality, ECategory::CameraDisplay, EOptionKind::Choice, TEXT("Graphics Quality"), TEXT("Display"), TEXT("Quality"),
-            TEXT("Scalability preset (Low..Cinematic). Engine Default leaves startup scalability untouched.")},
+            TEXT("Scalability preset (Low / Medium / High / Epic / Ultra). Engine Default uses Epic (sg=3).")},
         {ESettingId::Reflections, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("Lumen Reflections"), TEXT("Display"), TEXT("Reflections"),
             TEXT("r.Lumen.Reflections.Allow for Lumen HWRT/SSR reflections (applied after the quality preset).")},
         {ESettingId::Clouds, ECategory::CameraDisplay, EOptionKind::Toggle, TEXT("Volumetric Clouds"), TEXT("Display"), TEXT("Clouds"),
@@ -1178,7 +1178,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::VSync: return TEXT("\u5F00\u542F\u6216\u5173\u95ED\u5782\u76F4\u540C\u6B65\uFF08r.VSync\uFF09\u3002");
     case ESettingId::FpsCap: return TEXT("\u8BBE\u7F6E\u5F15\u64CE\u5E27\u7387\u4E0A\u9650 t.MaxFPS\uFF08\u9ED8\u8BA4 120 FPS\uFF09\u3002");
     case ESettingId::PerfOverlay: return TEXT("\u5DE6\u4E0A\u89D2\u5B9E\u65F6\u6027\u80FD\u76D1\u63A7\uFF08FPS\u30011% Low\u3001\u5E27\u65F6\u95F4\u3001GPU \u8D1F\u8F7D\u4E0E\u663E\u5B58\uFF09\uFF0C\u9A7E\u9A76\u4E2D\u6309 F3 \u5207\u6362\u3002");
-    case ESettingId::Quality: return TEXT("\u5F15\u64CE\u53EF\u6269\u5C55\u753B\u8D28\u9884\u8BBE\uFF08\u4F4E\u81F3\u7535\u5F71\u7EA7\uFF09\uFF1B\u5F15\u64CE\u9ED8\u8BA4\u4FDD\u6301\u542F\u52A8\u914D\u7F6E\u3002");
+    case ESettingId::Quality: return TEXT("\u5F15\u64CE\u53EF\u6269\u5C55\u753B\u8D28\u9884\u8BBE\uFF08\u4F4E / \u4E2D / \u9AD8 / \u53F2\u8BD7 / \u6781\u81F4\uFF09\uFF1B\u5F15\u64CE\u9ED8\u8BA4\u4F7F\u7528\u53F2\u8BD7\u9884\u8BBE\u3002");
     case ESettingId::Reflections: return TEXT("\u5F00\u542F\u6216\u5173\u95ED Lumen \u786C\u4EF6\u5149\u8FFD/SSR \u53CD\u5C04\uFF08r.Lumen.Reflections.Allow\uFF09\u3002");
     case ESettingId::Clouds: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u4F53\u79EF\u4E91\u5C42\uFF0C\u5173\u95ED\u53EF\u6362\u53D6\u66F4\u9AD8\u5E27\u7387\u3002");
     case ESettingId::Upscaler: return TEXT("\u9009\u62E9 TSR \u6216 NVIDIA DLSS 4.5 \u8D85\u5206\u6A21\u5F0F\uFF08\u8D28\u91CF 67%\u3001\u5E73\u8861 58%\u3001\u6027\u80FD 50%\uFF09\uFF1B\u4E0D\u652F\u6301 DLSS \u65F6\u81EA\u52A8\u56DE\u9000 TSR\u3002");

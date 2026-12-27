@@ -797,6 +797,7 @@ void ATourDriver::ExecuteStartDriveFromMenu()
     MenuTrackShowcaseState.Reset();
     MenuTrackOverviewAtmosphereState.Reset();
     FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
+    FTourLookDev::SetShowroomHeroRendering(false);
     FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), false, false);
     EnsureActiveTrack(TourMenu::GetTrack(Menu).CircuitId);
     if (Circuit) Circuit->SetTrackRenderingVisible(true);

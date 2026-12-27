@@ -1684,6 +1684,30 @@ ATourCarBody::ERivalDetailTier ATourCarBody::ComputeDetailTier(
 	return ERivalDetailTier::HeroClose;
 }
 
+bool ATourCarBody::ComputeWheelRayTracingEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm < 0.0)
+	{
+		return true;
+	}
+	// Disable rotating wheel/caliper HWRT proxies beyond 18 m; re-enable below 15 m.
+	constexpr double DisableCm = 1800.0;
+	constexpr double EnableCm  = 1500.0;
+	return bCurrentEnabled ? (CameraDistanceCm <= DisableCm) : (CameraDistanceCm < EnableCm);
+}
+
+bool ATourCarBody::ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentVisible, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm < 0.0)
+	{
+		return true;
+	}
+	// Hide sub-pixel brake calipers beyond 30 m; restore below 26 m.
+	constexpr double HideCm = 3000.0;
+	constexpr double ShowCm = 2600.0;
+	return bCurrentVisible ? (CameraDistanceCm <= HideCm) : (CameraDistanceCm < ShowCm);
+}
+
 float ATourCarBody::ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero)
 {
 	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm <= 1500.0
@@ -1786,6 +1810,12 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			}
 		}
 		bool bFlagsChanged = false;
+		// Item 295 (T1.6): Remove distant (>65 m) rival shells from the HWRT TLAS.
+		if (bool(StaticShell->bVisibleInRayTracing) != !bFar)
+		{
+			StaticShell->bVisibleInRayTracing = !bFar;
+			bFlagsChanged = true;
+		}
 		if (bool(StaticShell->bCastContactShadow) != !bFar)
 		{
 			StaticShell->bCastContactShadow = !bFar;
@@ -1831,11 +1861,6 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 				}
 			}
 			bool bWheelFlagsChanged = false;
-			if (bool(StaticWheels[I]->bVisibleInRayTracing) != !bDistant)
-			{
-				StaticWheels[I]->bVisibleInRayTracing = !bDistant;
-				bWheelFlagsChanged = true;
-			}
 			if (bool(StaticWheels[I]->bAffectDistanceFieldLighting) != !bDistant)
 			{
 				StaticWheels[I]->bAffectDistanceFieldLighting = !bDistant;
@@ -1853,7 +1878,6 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 		}
 		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
 		{
-			bool bCaliperDirty = false;
 			const int32 NumBrakeLODs = StaticCalipers[I]->GetStaticMesh()->GetNumLODs();
 			if (NumBrakeLODs > 1)
 			{
@@ -1861,19 +1885,47 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 				if (StaticCalipers[I]->ForcedLodModel != BrakeForcedLod)
 				{
 					StaticCalipers[I]->SetForcedLodModel(BrakeForcedLod);
-					bCaliperDirty = true;
 				}
 			}
-			const bool bRayFlagChanged = (bool(StaticCalipers[I]->bVisibleInRayTracing) != !bDistant);
+		}
+	}
+}
+
+void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers)
+{
+	if (bShowroomHeroLOD || !bUsingStaticMeshes)
+	{
+		return;
+	}
+	if (bWheelRayTracingEnabled == bEnableWheelRT && bCalipersVisible == bShowCalipers)
+	{
+		return;
+	}
+	bWheelRayTracingEnabled = bEnableWheelRT;
+	bCalipersVisible = bShowCalipers;
+
+	for (int32 I = 0; I < 4; ++I)
+	{
+		if (StaticWheels[I] && StaticWheels[I]->GetStaticMesh())
+		{
+			if (bool(StaticWheels[I]->bVisibleInRayTracing) != bEnableWheelRT)
+			{
+				StaticWheels[I]->bVisibleInRayTracing = bEnableWheelRT;
+				StaticWheels[I]->MarkRenderStateDirty();
+			}
+		}
+		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
+		{
+			const bool bRayFlagChanged = (bool(StaticCalipers[I]->bVisibleInRayTracing) != bEnableWheelRT);
 			if (bRayFlagChanged)
 			{
-				StaticCalipers[I]->bVisibleInRayTracing = !bDistant;
+				StaticCalipers[I]->bVisibleInRayTracing = bEnableWheelRT;
 			}
-			if (StaticCalipers[I]->IsVisible() != !bFar)
+			if (StaticCalipers[I]->IsVisible() != bShowCalipers)
 			{
-				StaticCalipers[I]->SetVisibility(!bFar, false);
+				StaticCalipers[I]->SetVisibility(bShowCalipers, false);
 			}
-			if (bRayFlagChanged && !bCaliperDirty)
+			if (bRayFlagChanged)
 			{
 				StaticCalipers[I]->MarkRenderStateDirty();
 			}
@@ -1903,6 +1955,12 @@ void ATourCarBody::Tick(float DeltaSeconds)
 	if (NextTier != DetailTier)
 	{
 		ApplyDetailTier(NextTier);
+	}
+	const bool bNextWheelRT = ComputeWheelRayTracingEnabled(DistCm, bWheelRayTracingEnabled, bShowroomHeroLOD);
+	const bool bNextCalipersVis = ComputeCaliperVisible(DistCm, bCalipersVisible, bShowroomHeroLOD);
+	if (bNextWheelRT != bWheelRayTracingEnabled || bNextCalipersVis != bCalipersVisible)
+	{
+		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis);
 	}
 	UpdateContactAOStrength(DistCm, DeltaSeconds);
 }

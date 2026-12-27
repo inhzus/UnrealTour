@@ -541,6 +541,13 @@ int32 SpawnKnockableMeshProps(AActor* Owner, USceneComponent* Parent, const Tour
         Mesh->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
         Mesh->SetGenerateOverlapEvents(false);
         Mesh->SetCanEverAffectNavigation(false);
+        // Item 295 (T1.5): Keep movable knockable boards out of dynamic VSM/HWRT/SDF caches
+        // and cull at 450 m (matching static BatchProp hygiene) without altering physics.
+        Mesh->SetCastShadow(false);
+        Mesh->bVisibleInRayTracing = false;
+        Mesh->bAffectDistanceFieldLighting = false;
+        Mesh->LDMaxDrawDistance = 45000.0f;
+        Mesh->SetCachedMaxDrawDistance(45000.0f);
         Mesh->ComponentTags.Add(TagKnockableProp);
 
         Local.Publish(Mesh, false, 0);
@@ -630,6 +637,13 @@ int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticM
         Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Visual->SetGenerateOverlapEvents(false);
         Visual->SetCanEverAffectNavigation(false);
+        // Item 295 (T1.5): Keep movable knockable prop visuals out of dynamic VSM/HWRT/SDF
+        // caches and cull at 450 m without altering rigid-body collider physics.
+        Visual->SetCastShadow(false);
+        Visual->bVisibleInRayTracing = false;
+        Visual->bAffectDistanceFieldLighting = false;
+        Visual->LDMaxDrawDistance = 45000.0f;
+        Visual->SetCachedMaxDrawDistance(45000.0f);
         Visual->RegisterComponent();
 
         OutProps.Add(Collider);

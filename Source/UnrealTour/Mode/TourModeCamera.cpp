@@ -58,6 +58,7 @@ void ATourDriver::ApplyMenuCamera()
         if (Circuit) Circuit->SetTrackRenderingVisible(bTrackShowcase);
         if (bTrackShowcase) FTourLookDev::ConfigureCircuitShowcasePostProcess(Camera->PostProcessSettings);
         else FTourLookDev::ConfigureShowroomPostProcess(Camera->PostProcessSettings);
+        FTourLookDev::SetShowroomHeroRendering(!bTrackShowcase);
     }
     if (bShowcaseChanged || bOverviewAtmosChanged)
     {

@@ -1022,22 +1022,59 @@ void ATourDriver::TickParticipantCar(float Dt)
         if (ContactSim->SubstepsLast > 0) SolverSubsteps = ContactSim->SubstepsLast;
     }
     LastKerb = Kerb;
-    for (int32 I = 0; I < 4; ++I)
-    {
-        const auto& Patch = Patches[I];
-        const double Static = BodyKg * 9.81 * (I < 2 ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
-        const auto& Tire = Powertrain.Wheel[I];
-        const FVector2D Force(Tire.LongitudinalN(), Tire.LateralN);
-        Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
-            BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
-        Instruments.Tires[I].Update(Dt, Patch.LoadN / Static, Force.Size() / FMath::Max(1., Tire.GripN), Patch.SlipAngleRad);
-    }
+    const ATourDriver* FocusCar = SessionOwner ? SessionOwner->GetFocusedCar() : this;
+    const bool bIsFocusedCar = (FocusCar == this);
+    // Item 295 (T1.7): Skip HUD-only instrument smoothing for unfocused AI cars and skip
+    // per-wheel audio telemetry for distant unfocused AI cars beyond rival spatial range (205 m + margin).
+    // Zero impact on physics, AI racecraft, FIA track limits, or focused/audible rival fidelity.
+    constexpr double RivalAudioCullDistSqCm = 22500.0 * 22500.0;
+    const bool bNeedSoundFrame = bIsFocusedCar || !IsValid(FocusCar)
+        || (FVector::DistSquared(Position, FocusCar->GetActorLocation()) <= RivalAudioCullDistSqCm);
 
-    // Populate live HUD & audio telemetry snapshot for spectator focus switching.
-    UpdateCarInstruments(Dt, Forward, Velocity, BodyKg, Pedal, false);
-    Instruments.UpdateSplit(Lap, Route.Length);
-    BuildCarSoundFrame(Sound);
-    LastSoundFrame = Sound;
+    if (bIsFocusedCar)
+    {
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const auto& Patch = Patches[I];
+            const double Static = BodyKg * 9.81 * (I < 2 ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
+            const auto& Tire = Powertrain.Wheel[I];
+            const FVector2D Force(Tire.LongitudinalN(), Tire.LateralN);
+            Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
+                BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
+            Instruments.Tires[I].Update(Dt, Patch.LoadN / Static, Force.Size() / FMath::Max(1., Tire.GripN), Patch.SlipAngleRad);
+        }
+        UpdateCarInstruments(Dt, Forward, Velocity, BodyKg, Pedal, false);
+        Instruments.UpdateSplit(Lap, Route.Length);
+        BuildCarSoundFrame(Sound);
+        LastSoundFrame = Sound;
+    }
+    else if (bNeedSoundFrame)
+    {
+        // Keep Gear/Rpm lightweight-synced for audible rival engine synthesis without HUD smoothing overhead.
+        if (bGT3)
+        {
+            Instruments.Gear = Powertrain.Gear;
+            Instruments.Rpm = Powertrain.EngineRpm > 0. ? Powertrain.EngineRpm : Powertrain.Rpm[0];
+        }
+        else if (IsStartHoldActive() && Powertrain.EngineRpm > 0.)
+        {
+            Instruments.Gear = 1;
+            Instruments.Rpm = Powertrain.EngineRpm;
+        }
+        else
+        {
+            Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
+        }
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const auto& Patch = Patches[I];
+            const double Static = BodyKg * 9.81 * (I < 2 ? Layout.Rear : Layout.Front) / (2. * Layout.Base());
+            Sound.Road.AddWheel(Patch.LoadN / Static, Patch.SlipAngleRad, Brake,
+                BeyondEdge[I], WheelKerb[I], bUltra ? FMath::Abs(Powertrain.Wheel[I].SlipRatio) : -1.);
+        }
+        BuildCarSoundFrame(Sound);
+        LastSoundFrame = Sound;
+    }
 
     if (Contacts != 4) ++LostContactFrames;
     PreviousSlip = MaxSlip;

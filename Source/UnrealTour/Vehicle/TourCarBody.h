@@ -80,6 +80,10 @@ public:
 		DistantFar = 2,
 	};
 	static ERivalDetailTier ComputeDetailTier(double CameraDistanceCm, ERivalDetailTier CurrentTier, bool bForceHero);
+	// Item 295 (T1.6): Hysteresis gates for rival wheel/caliper HWRT (>18 m off, <15 m on)
+	// and distant brake caliper visibility (>30 m hidden, <26 m shown). Showroom hero stays true.
+	static bool ComputeWheelRayTracingEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero);
+	static bool ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentVisible, bool bForceHero);
 	// Attenuates moving M_ContactAO grounding decal on fast rivals beyond 15 m where VSM + Contact Shadows
 	// already ground the car, eliminating trailing dark smudges on static-velocity asphalt.
 	static float ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero);
@@ -91,6 +95,7 @@ protected:
 
 private:
 	void ApplyDetailTier(ERivalDetailTier NewTier);
+	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
@@ -113,6 +118,8 @@ private:
 	float LastContactAOStrength = -1.f;
 	int32 GlassSlotIndex = INDEX_NONE;
 	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
+	bool bWheelRayTracingEnabled = true;
+	bool bCalipersVisible = true;
 	bool bKestrel = false;
 	const TourVehicleRegistry::FVehicleEntry* RequestedEntry = nullptr;
 	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;

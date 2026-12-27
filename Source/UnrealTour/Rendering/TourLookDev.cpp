@@ -2,6 +2,7 @@
 #include "../TourSettings.h"
 #include "../Track/TourTrack.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
 #include "RHI.h"
 #if TOUR_WITH_NVIDIA
 #include "DLSSLibrary.h"
@@ -172,11 +173,11 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 		Sun->ContactShadowLength = 16.0f;
 		Sun->ContactShadowCastingIntensity = 1.0f;
 		Sun->ContactShadowNonCastingIntensity = 0.30f;
-		Sun->bEnableLightShaftBloom = true;
+		Sun->bEnableLightShaftBloom = false;
 		Sun->BloomScale = 0.012f;
 		Sun->BloomThreshold = 5.0f;
 		Sun->BloomTint = FColor(255, 246, 230, 255);
-		Sun->bEnableLightShaftOcclusion = true;
+		Sun->bEnableLightShaftOcclusion = false;
 		Sun->OcclusionMaskDarkness = 0.08f;
 		Sun->bCastCloudShadows = true;
 		Sun->CloudShadowStrength = 0.30f;
@@ -455,24 +456,24 @@ void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 	PP.DepthOfFieldFocalDistance = 0.f;
 	PP.bOverride_Sharpen = false;
 
-	// High-stability Lumen reflection and GI overrides (scalability presets clamp per tier).
+	// Scalability-driven Lumen reflection and GI settings (Item 295 Option B):
+	// avoid hardcoding FrontLayer, MaxRoughness, or HitLighting overrides on racing
+	// cameras so DefaultScalability.ini controls High/Epic/Ultra cleanly while keeping
+	// Showroom hero fidelity intact via ConfigureShowroomPostProcess + SetShowroomHeroRendering.
 	PP.bOverride_ReflectionMethod = false;
 	PP.bOverride_DynamicGlobalIlluminationMethod = false;
 	PP.bOverride_AmbientOcclusionIntensity = false;
 	PP.bOverride_LumenReflectionQuality = true;
 	PP.LumenReflectionQuality = 1.0f;
-	PP.bOverride_LumenFrontLayerTranslucencyReflections = true;
-	PP.LumenFrontLayerTranslucencyReflections = true;
+	PP.bOverride_LumenFrontLayerTranslucencyReflections = false;
 	PP.bOverride_LumenMaxReflectionBounces = true;
 	PP.LumenMaxReflectionBounces = 1;
-	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
-	PP.LumenMaxRoughnessToTraceReflections = 0.45f;
-	PP.bOverride_LumenRayLightingMode = true;
-	PP.LumenRayLightingMode = ELumenRayLightingModeOverride::HitLightingForReflections;
+	PP.bOverride_LumenMaxRoughnessToTraceReflections = false;
+	PP.bOverride_LumenRayLightingMode = false;
 	PP.bOverride_LumenFinalGatherQuality = true;
 	PP.LumenFinalGatherQuality = 1.0f;
 	PP.bOverride_LumenFinalGatherLightingUpdateSpeed = true;
-	PP.LumenFinalGatherLightingUpdateSpeed = 2.0f;
+	PP.LumenFinalGatherLightingUpdateSpeed = 1.0f;
 	PP.bOverride_LumenSceneLightingQuality = true;
 	PP.LumenSceneLightingQuality = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
@@ -537,9 +538,11 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.DepthOfFieldFocalDistance = 0.f;
 
 	// Crisp single-bounce Lumen HitLighting reflections for clearcoat paint (0.016-0.03),
-	// glazing (0.012), and satin basalt floor (0.19-0.31) with zero highlight clipping.
+	// glazing (0.012), and satin basalt floor (0.19-0.31) with full FrontLayer glass reflections.
 	PP.bOverride_LumenReflectionQuality = true;
 	PP.LumenReflectionQuality = 1.0f;
+	PP.bOverride_LumenFrontLayerTranslucencyReflections = true;
+	PP.LumenFrontLayerTranslucencyReflections = true;
 	PP.bOverride_LumenMaxRoughnessToTraceReflections = true;
 	PP.LumenMaxRoughnessToTraceReflections = 0.45f;
 	PP.bOverride_LumenMaxReflectionBounces = true;
@@ -550,6 +553,83 @@ void FTourLookDev::ConfigureShowroomPostProcess(FPostProcessSettings& PP)
 	PP.LumenFinalGatherLightingUpdateSpeed = 1.0f;
 	PP.bOverride_LumenAmbientOcclusionIntensity = true;
 	PP.LumenAmbientOcclusionIntensity = 0.68f;
+}
+
+void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
+{
+	auto CanModifyScalabilityCvar = [](const IConsoleVariable* Var) -> bool
+	{
+		return Var && ((Var->GetFlags() & ECVF_SetByMask) <= ECVF_SetByScalability);
+	};
+	auto MakeSectionName = [](const TCHAR* Group, int32 Level) -> FString
+	{
+		return (Level >= 4)
+			? FString::Printf(TEXT("%s@Cine"), Group)
+			: FString::Printf(TEXT("%s@%d"), Group, FMath::Clamp(Level, 0, 3));
+	};
+
+	IConsoleManager& Console = IConsoleManager::Get();
+	IConsoleVariable* FrontLayerAllow = Console.FindConsoleVariable(TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"));
+	IConsoleVariable* MaxRoughClamp = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"));
+	IConsoleVariable* SpgDownsample = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
+	const IConsoleVariable* ReflAllow = Console.FindConsoleVariable(TEXT("r.Lumen.Reflections.Allow"));
+	const IConsoleVariable* GiAllow = Console.FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
+	const IConsoleVariable* SgRefl = Console.FindConsoleVariable(TEXT("sg.ReflectionQuality"));
+	const IConsoleVariable* SgGi = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
+
+	const int32 ReflLevel = SgRefl ? FMath::Clamp(SgRefl->GetInt(), 0, 4) : 3;
+	const int32 GiLevel = SgGi ? FMath::Clamp(SgGi->GetInt(), 0, 4) : 3;
+
+	if (bShowroomHero)
+	{
+		const bool bLumenReflOn = !ReflAllow || ReflAllow->GetInt() != 0;
+		const bool bLumenGiOn = !GiAllow || GiAllow->GetInt() != 0;
+		if (bLumenReflOn && ReflLevel >= 2)
+		{
+			if (CanModifyScalabilityCvar(FrontLayerAllow))
+			{
+				FrontLayerAllow->Set(1, ECVF_SetByScalability);
+			}
+			if (CanModifyScalabilityCvar(MaxRoughClamp))
+			{
+				MaxRoughClamp->Set(FMath::Max(MaxRoughClamp->GetFloat(), 0.45f), ECVF_SetByScalability);
+			}
+		}
+		if (bLumenGiOn && GiLevel >= 2)
+		{
+			if (CanModifyScalabilityCvar(SpgDownsample))
+			{
+				SpgDownsample->Set(FMath::Min(SpgDownsample->GetInt(), 16), ECVF_SetByScalability);
+			}
+		}
+		return;
+	}
+
+	// Restore exact active scalability tier values when leaving Showroom.
+	const FString ReflSection = MakeSectionName(TEXT("ReflectionQuality"), ReflLevel);
+	const FString GiSection = MakeSectionName(TEXT("GlobalIlluminationQuality"), GiLevel);
+
+	int32 TierFrontLayer = (ReflLevel >= 4) ? 1 : 0;
+	float TierMaxRough = (ReflLevel >= 4) ? 0.45f : (ReflLevel == 3 ? 0.25f : 0.20f);
+	int32 TierSpgDownsample = (GiLevel >= 4) ? 16 : 32;
+	if (GConfig)
+	{
+		GConfig->GetInt(*ReflSection, TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), TierFrontLayer, GScalabilityIni);
+		GConfig->GetFloat(*ReflSection, TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), TierMaxRough, GScalabilityIni);
+		GConfig->GetInt(*GiSection, TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), TierSpgDownsample, GScalabilityIni);
+	}
+	if (CanModifyScalabilityCvar(FrontLayerAllow))
+	{
+		FrontLayerAllow->Set(TierFrontLayer, ECVF_SetByScalability);
+	}
+	if (CanModifyScalabilityCvar(MaxRoughClamp))
+	{
+		MaxRoughClamp->Set(TierMaxRough, ECVF_SetByScalability);
+	}
+	if (CanModifyScalabilityCvar(SpgDownsample))
+	{
+		SpgDownsample->Set(TierSpgDownsample, ECVF_SetByScalability);
+	}
 }
 
 void FTourLookDev::ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP)

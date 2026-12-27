@@ -44,6 +44,8 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestEqual(TEXT("SkyLight preserves 512px cubemap resolution"), SkyLight->CubemapResolution, 512);
 		TestTrue(TEXT("SkyLight preserves intensity 1.50"), FMath::IsNearlyEqual(SkyLight->Intensity, 1.50f, 1.e-3f));
 		TestTrue(TEXT("SkyLight preserves cloud AO"), SkyLight->bCloudAmbientOcclusion != 0);
+		TestFalse(TEXT("Item 295 (T2.4): Sun LightShaftBloom disabled"), Sun->bEnableLightShaftBloom != 0);
+		TestFalse(TEXT("Item 295 (T2.4): Sun LightShaftOcclusion disabled"), Sun->bEnableLightShaftOcclusion != 0);
 		TestTrue(TEXT("Item 237: Sun BloomScale tightened to 0.012"),
 			FMath::IsNearlyEqual(Sun->BloomScale, 0.012f, 1.e-4f));
 		TestTrue(TEXT("Item 237: Sun BloomThreshold raised to 5.0"),
@@ -55,11 +57,15 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 
 		FPostProcessSettings PP;
 		FTourLookDev::ConfigureCameraPostProcess(PP);
-		TestTrue(TEXT("1a632da rear-ghosting fix: on-track LumenFinalGatherLightingUpdateSpeed == 2.0"),
+		TestTrue(TEXT("Item 295 (T2.1): on-track LumenFinalGatherLightingUpdateSpeed == 1.0"),
 			PP.bOverride_LumenFinalGatherLightingUpdateSpeed &&
-			FMath::IsNearlyEqual(PP.LumenFinalGatherLightingUpdateSpeed, 2.0f, 1.e-3f));
-		TestTrue(TEXT("On-track front-layer translucency reflections remain enabled for player/close cars"),
-			PP.bOverride_LumenFrontLayerTranslucencyReflections && PP.LumenFrontLayerTranslucencyReflections);
+			FMath::IsNearlyEqual(PP.LumenFinalGatherLightingUpdateSpeed, 1.0f, 1.e-3f));
+		TestFalse(TEXT("Item 295 (T2.2): On-track PP respects scalability FrontLayer translucency setting"),
+			PP.bOverride_LumenFrontLayerTranslucencyReflections);
+		TestFalse(TEXT("Item 295 (T2.2): On-track PP respects scalability MaxRoughnessToTrace setting"),
+			PP.bOverride_LumenMaxRoughnessToTraceReflections);
+		TestFalse(TEXT("Item 295 (T3.1): On-track PP respects scalability LumenRayLightingMode setting"),
+			PP.bOverride_LumenRayLightingMode);
 		TestTrue(TEXT("Item 237: On-track BloomIntensity == 0.22"),
 			PP.bOverride_BloomIntensity && FMath::IsNearlyEqual(PP.BloomIntensity, 0.22f, 1.e-3f));
 		TestTrue(TEXT("Item 237: On-track BloomThreshold == 1.90"),
@@ -113,6 +119,28 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestEqual(TEXT("NaN distance defaults to HeroClose"),
 			ATourCarBody::ComputeDetailTier(std::numeric_limits<double>::quiet_NaN(), ETier::DistantFar, false), ETier::HeroClose);
 
+		// Item 295 (T1.6): Rival wheel/caliper HWRT (>18 m off, <15 m on) & caliper visibility (>30 m hidden, <26 m shown).
+		TestTrue(TEXT("T1.6: Showroom hero keeps wheel/caliper HWRT enabled at 50 m"),
+			ATourCarBody::ComputeWheelRayTracingEnabled(5000.0, false, true));
+		TestTrue(TEXT("T1.6: Player/close rival (17 m) keeps wheel/caliper HWRT enabled"),
+			ATourCarBody::ComputeWheelRayTracingEnabled(1700.0, true, false));
+		TestFalse(TEXT("T1.6: Rival >18 m (19 m) disables wheel/caliper HWRT"),
+			ATourCarBody::ComputeWheelRayTracingEnabled(1900.0, true, false));
+		TestFalse(TEXT("T1.6: Wheel HWRT hysteresis stays disabled at 16 m"),
+			ATourCarBody::ComputeWheelRayTracingEnabled(1600.0, false, false));
+		TestTrue(TEXT("T1.6: Rival closing <15 m (14 m) restores wheel/caliper HWRT"),
+			ATourCarBody::ComputeWheelRayTracingEnabled(1400.0, false, false));
+		TestTrue(TEXT("T1.6: Showroom hero keeps brake calipers visible at 80 m"),
+			ATourCarBody::ComputeCaliperVisible(8000.0, false, true));
+		TestTrue(TEXT("T1.6: Rival at 29 m keeps brake calipers visible"),
+			ATourCarBody::ComputeCaliperVisible(2900.0, true, false));
+		TestFalse(TEXT("T1.6: Rival >30 m (31 m) hides brake calipers"),
+			ATourCarBody::ComputeCaliperVisible(3100.0, true, false));
+		TestFalse(TEXT("T1.6: Caliper visibility hysteresis stays hidden at 28 m"),
+			ATourCarBody::ComputeCaliperVisible(2800.0, false, false));
+		TestTrue(TEXT("T1.6: Rival closing <26 m (25 m) restores brake calipers"),
+			ATourCarBody::ComputeCaliperVisible(2500.0, false, false));
+
 		// Item 274: Moving rival M_ContactAO fades cleanly 1.0 -> 0.0 for fast distant non-hero rivals,
 		// while preserving 1.0 in Showroom, at grid launch, and on the player/close car.
 		TestTrue(TEXT("Showroom hero ContactAO stays 1.0"),
@@ -164,19 +192,30 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			FTourLookDev::ShouldDilateStreamlineMotionVectors(4));
 	}
 
-	// 3. Config invariants: Wave C tuning & Item 237/274 TSR/Lumen/DLSS-G anti-ghosting calibration.
+	// 3. Config invariants: Item 295 Option B + Item 237/274 TSR/Lumen/DLSS-G anti-ghosting calibration.
 	{
 		FConfigFile EngineIni;
 		EngineIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultEngine.ini"));
-		int32 CloudShadowRes = 0, CloudViewSamples = 0, CloudShadowViewSamples = 0;
+		int32 DeadCloudShadowRes = 0, CloudShadowMaxRes = 0, CloudSkyAOMaxRes = 0, CloudShadowSamples = 0;
+		int32 CloudViewSamples = 0, CloudShadowViewSamples = 0, StreamPoolSize = 0, StreamAmortize = 0;
 		int32 FastClamp = 0, MaxFrames = 0, TsrSamples = 0, ReflMaxFrames = 0, RejectNormal = 0;
 		int32 ShortRangeAO = -1, DilateMV = -1, ScreenTraces = 1, TemporalFilterProbes = 1;
 		float MaxFastUpdate = 0.f, FracMoving = 0.f;
 		float TsrWeightClamp = 0.f, TsrPixelSpeed = 0.f, TsrShadingSamples = 0.f, ReflClamp = 0.f;
 
-		TestTrue(TEXT("Cloud ShadowMap.Resolution configured"),
-			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.Resolution"), CloudShadowRes));
-		TestEqual(TEXT("Wave C: Cloud ShadowMap.Resolution == 32"), CloudShadowRes, 32);
+		TestFalse(TEXT("Item 295 (T1.1): Dead CVar ShadowMap.Resolution removed"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.Resolution"), DeadCloudShadowRes));
+		TestTrue(TEXT("Item 295 (T1.1): Cloud ShadowMap.MaxResolution configured"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.MaxResolution"), CloudShadowMaxRes));
+		TestEqual(TEXT("Item 295 (T1.1): Cloud ShadowMap.MaxResolution == 64"), CloudShadowMaxRes, 64);
+
+		TestTrue(TEXT("Item 295 (T1.1): Cloud SkyAO.MaxResolution configured"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.SkyAO.MaxResolution"), CloudSkyAOMaxRes));
+		TestEqual(TEXT("Item 295 (T1.1): Cloud SkyAO.MaxResolution == 64"), CloudSkyAOMaxRes, 64);
+
+		TestTrue(TEXT("Item 295 (T1.1): Cloud ShadowMap.RaySampleMaxCount preserved"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.RaySampleMaxCount"), CloudShadowSamples));
+		TestEqual(TEXT("Item 295 (T1.1): Cloud ShadowMap.RaySampleMaxCount == 6"), CloudShadowSamples, 6);
 
 		TestTrue(TEXT("Cloud ViewRaySampleMaxCount configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ViewRaySampleMaxCount"), CloudViewSamples));
@@ -185,6 +224,14 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Cloud Shadow.ViewRaySampleMaxCount configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.Shadow.ViewRaySampleMaxCount"), CloudShadowViewSamples));
 		TestEqual(TEXT("Wave C: Cloud Shadow.ViewRaySampleMaxCount == 2"), CloudShadowViewSamples, 2);
+
+		TestTrue(TEXT("Item 295 (T1.7): r.Streaming.PoolSize configured"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Streaming.PoolSize"), StreamPoolSize));
+		TestEqual(TEXT("Item 295 (T1.7): r.Streaming.PoolSize == 2048"), StreamPoolSize, 2048);
+
+		TestTrue(TEXT("Item 295 (T1.7): r.Streaming.AmortizeCPUToGPUCopy configured"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Streaming.AmortizeCPUToGPUCopy"), StreamAmortize));
+		TestEqual(TEXT("Item 295 (T1.7): r.Streaming.AmortizeCPUToGPUCopy == 1"), StreamAmortize, 1);
 
 		// Item 237 TSR anti-ghosting invariants
 		TestTrue(TEXT("Item 237: r.TSR.History.SampleCount present"),
@@ -258,23 +305,82 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 
 		FConfigFile ScalabilityIni;
 		ScalabilityIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultScalability.ini"));
-		int32 EpicDownsample = 0, CineDownsample = 0, EpicSmrt = 0, CineSmrt = 0;
+		int32 EpicDownsample = 0, CineDownsample = 0, EpicSmrtRays = 0, EpicSmrtSamples = 0, CineSmrt = 0;
+		int32 EpicContactShadows = 0, EpicFrontLayer = -1, CineFrontLayer = -1;
+		int32 EpicSpgDown = 0, CineSpgDown = 0, EpicRadCache = 0, EpicProbesBudget = 0;
+		int32 EpicIrrFmt = -1, EpicStoch = -1, EpicFoliageBackface = -1, EpicTransVolGrid = 0, EpicTraceVol = -1;
+		int32 EpicHitLight = -1, HighHitLight = -1;
+		int32 EpicTsrR11 = -1, EpicTsrUpd = -1, EpicTsrRej = -1, EpicSceneFmt = 0, EpicLightShaft = -1;
+		int32 EpicTexPool = 0, EpicTexAmortize = 0;
+		float EpicMaxRough = 0.f, CineMaxRough = 0.f, EpicVsmBias = -99.f, EpicVsmBiasMov = -99.f;
 
-		TestTrue(TEXT("Epic Reflection DownsampleFactor present"),
-			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.DownsampleFactor"), EpicDownsample));
-		TestEqual(TEXT("Wave C: Epic Reflection DownsampleFactor == 2"), EpicDownsample, 2);
+		// Item 295 (T2.1 + T1.4 + T3.1): GlobalIlluminationQuality@3 (Optimized Epic) & @Cine (Ultra) & @2 (High)
+		TestTrue(TEXT("Item 295: Epic GI ScreenProbeGather.DownsampleFactor == 32"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), EpicSpgDown) && EpicSpgDown == 32);
+		TestTrue(TEXT("Item 295: Epic GI RadianceCache.ProbeResolution == 16"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.RadianceCache.ProbeResolution"), EpicRadCache) && EpicRadCache == 16);
+		TestTrue(TEXT("Item 295: Epic GI NumProbesToTraceBudget == 100"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.RadianceCache.NumProbesToTraceBudget"), EpicProbesBudget) && EpicProbesBudget == 100);
+		TestTrue(TEXT("Item 295: Epic GI IrradianceFormat == 1"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.IrradianceFormat"), EpicIrrFmt) && EpicIrrFmt == 1);
+		TestTrue(TEXT("Item 295: Epic GI StochasticInterpolation == 1"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.StochasticInterpolation"), EpicStoch) && EpicStoch == 1);
+		TestTrue(TEXT("Item 295: Epic GI TwoSidedFoliageBackfaceDiffuse == 0"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.ScreenProbeGather.TwoSidedFoliageBackfaceDiffuse"), EpicFoliageBackface) && EpicFoliageBackface == 0);
+		TestTrue(TEXT("Item 295: Epic GI TranslucencyVolume.GridPixelSize == 64"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.TranslucencyVolume.GridPixelSize"), EpicTransVolGrid) && EpicTransVolGrid == 64);
+		TestTrue(TEXT("Item 295: Epic GI TranslucencyVolume.TraceFromVolume == 0"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.TranslucencyVolume.TraceFromVolume"), EpicTraceVol) && EpicTraceVol == 0);
+		TestTrue(TEXT("Item 295: Epic keeps HitLighting.Allowed == 1 for car paint reflections"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@3"), TEXT("r.Lumen.HardwareRayTracing.HitLighting.Allowed"), EpicHitLight) && EpicHitLight == 1);
+		TestTrue(TEXT("Item 295 (T3.1): High tier differentiates HitLighting.Allowed == 0"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@2"), TEXT("r.Lumen.HardwareRayTracing.HitLighting.Allowed"), HighHitLight) && HighHitLight == 0);
+		TestTrue(TEXT("Item 295 (T3.1): Ultra (@Cine) preserves ScreenProbeGather.DownsampleFactor == 16"),
+			ScalabilityIni.GetInt(TEXT("GlobalIlluminationQuality@Cine"), TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), CineSpgDown) && CineSpgDown == 16);
 
-		TestTrue(TEXT("Cine Reflection DownsampleFactor present"),
-			ScalabilityIni.GetInt(TEXT("ReflectionQuality@Cine"), TEXT("r.Lumen.Reflections.DownsampleFactor"), CineDownsample));
-		TestEqual(TEXT("Cine Reflection DownsampleFactor preserved == 1"), CineDownsample, 1);
+		// Item 295 (T2.2): ReflectionQuality@3 (Optimized Epic) & @Cine (Ultra)
+		TestTrue(TEXT("Epic Reflection DownsampleFactor == 2"),
+			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.DownsampleFactor"), EpicDownsample) && EpicDownsample == 2);
+		TestTrue(TEXT("Item 295: Epic FrontLayer.Allow == 0"),
+			ScalabilityIni.GetInt(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), EpicFrontLayer) && EpicFrontLayer == 0);
+		TestTrue(TEXT("Item 295: Epic MaxRoughnessToTraceClamp == 0.25"),
+			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@3"), TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), EpicMaxRough) && FMath::IsNearlyEqual(EpicMaxRough, 0.25f, 1.e-4f));
+		TestTrue(TEXT("Ultra (@Cine) Reflection DownsampleFactor preserved == 1"),
+			ScalabilityIni.GetInt(TEXT("ReflectionQuality@Cine"), TEXT("r.Lumen.Reflections.DownsampleFactor"), CineDownsample) && CineDownsample == 1);
+		TestTrue(TEXT("Ultra (@Cine) FrontLayer.Allow preserved == 1"),
+			ScalabilityIni.GetInt(TEXT("ReflectionQuality@Cine"), TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), CineFrontLayer) && CineFrontLayer == 1);
+		TestTrue(TEXT("Ultra (@Cine) MaxRoughnessToTraceClamp preserved == 0.45"),
+			ScalabilityIni.GetFloat(TEXT("ReflectionQuality@Cine"), TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), CineMaxRough) && FMath::IsNearlyEqual(CineMaxRough, 0.45f, 1.e-4f));
 
-		TestTrue(TEXT("Epic VSM SMRT SamplesPerRayDirectional present"),
-			ScalabilityIni.GetInt(TEXT("ShadowQuality@3"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), EpicSmrt));
-		TestEqual(TEXT("Wave C: Epic VSM SMRT SamplesPerRayDirectional == 3"), EpicSmrt, 3);
+		// Item 295 (T2.3): ShadowQuality@3 (Optimized Epic) & @Cine (Ultra)
+		TestTrue(TEXT("Item 295: Epic keeps ContactShadows == 1"),
+			ScalabilityIni.GetInt(TEXT("ShadowQuality@3"), TEXT("r.ContactShadows"), EpicContactShadows) && EpicContactShadows == 1);
+		TestTrue(TEXT("Item 295: Epic VSM ResolutionLodBiasDirectional == 0.0"),
+			ScalabilityIni.GetFloat(TEXT("ShadowQuality@3"), TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"), EpicVsmBias) && FMath::IsNearlyZero(EpicVsmBias, 1.e-4f));
+		TestTrue(TEXT("Item 295: Epic VSM ResolutionLodBiasDirectionalMoving == 0.0"),
+			ScalabilityIni.GetFloat(TEXT("ShadowQuality@3"), TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving"), EpicVsmBiasMov) && FMath::IsNearlyZero(EpicVsmBiasMov, 1.e-4f));
+		TestTrue(TEXT("Item 295: Epic VSM SMRT RayCountDirectional == 2"),
+			ScalabilityIni.GetInt(TEXT("ShadowQuality@3"), TEXT("r.Shadow.Virtual.SMRT.RayCountDirectional"), EpicSmrtRays) && EpicSmrtRays == 2);
+		TestTrue(TEXT("Item 295: Epic VSM SMRT SamplesPerRayDirectional == 2"),
+			ScalabilityIni.GetInt(TEXT("ShadowQuality@3"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), EpicSmrtSamples) && EpicSmrtSamples == 2);
+		TestTrue(TEXT("Ultra (@Cine) VSM SMRT SamplesPerRayDirectional preserved == 4"),
+			ScalabilityIni.GetInt(TEXT("ShadowQuality@Cine"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), CineSmrt) && CineSmrt == 4);
 
-		TestTrue(TEXT("Cine VSM SMRT SamplesPerRayDirectional present"),
-			ScalabilityIni.GetInt(TEXT("ShadowQuality@Cine"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), CineSmrt));
-		TestEqual(TEXT("Cine VSM SMRT SamplesPerRayDirectional preserved == 4"), CineSmrt, 4);
+		// Item 295 (T1.3 + T2.4 + T1.7): TSR, SceneColor, LightShafts, Texture Streaming Pool
+		TestTrue(TEXT("Item 295: Epic TSR History.R11G11B10 == 1"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.History.R11G11B10"), EpicTsrR11) && EpicTsrR11 == 1);
+		TestTrue(TEXT("Item 295: Epic TSR History.UpdateQuality == 2"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.History.UpdateQuality"), EpicTsrUpd) && EpicTsrUpd == 2);
+		TestTrue(TEXT("Item 295: Epic TSR RejectionAntiAliasingQuality == 1"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.RejectionAntiAliasingQuality"), EpicTsrRej) && EpicTsrRej == 1);
+		TestTrue(TEXT("Item 295: Epic Effects SceneColorFormat == 3"),
+			ScalabilityIni.GetInt(TEXT("EffectsQuality@3"), TEXT("r.SceneColorFormat"), EpicSceneFmt) && EpicSceneFmt == 3);
+		TestTrue(TEXT("Item 295: Epic PostProcess LightShaftQuality == 0"),
+			ScalabilityIni.GetInt(TEXT("PostProcessQuality@3"), TEXT("r.LightShaftQuality"), EpicLightShaft) && EpicLightShaft == 0);
+		TestTrue(TEXT("Item 295: Epic TextureQuality Streaming.PoolSize == 2048"),
+			ScalabilityIni.GetInt(TEXT("TextureQuality@3"), TEXT("r.Streaming.PoolSize"), EpicTexPool) && EpicTexPool == 2048);
+		TestTrue(TEXT("Item 295: Epic TextureQuality AmortizeCPUToGPUCopy == 1"),
+			ScalabilityIni.GetInt(TEXT("TextureQuality@3"), TEXT("r.Streaming.AmortizeCPUToGPUCopy"), EpicTexAmortize) && EpicTexAmortize == 1);
 
 		for (const TCHAR* AASection : { TEXT("AntiAliasingQuality@1"), TEXT("AntiAliasingQuality@2"), TEXT("AntiAliasingQuality@3"), TEXT("AntiAliasingQuality@Cine") })
 		{
@@ -304,6 +410,10 @@ bool FTourLookDevPerfWaveB1Test::RunTest(const FString&)
 			PP.bOverride_LumenMaxReflectionBounces && PP.LumenMaxReflectionBounces == 1);
 		TestTrue(TEXT("Showroom LumenMaxRoughnessToTraceReflections == 0.45"),
 			PP.bOverride_LumenMaxRoughnessToTraceReflections && FMath::IsNearlyEqual(PP.LumenMaxRoughnessToTraceReflections, 0.45f, 1.e-3f));
+		TestTrue(TEXT("Item 295: Showroom preserves FrontLayer translucency reflections"),
+			PP.bOverride_LumenFrontLayerTranslucencyReflections && PP.LumenFrontLayerTranslucencyReflections);
+		TestTrue(TEXT("Item 295: Showroom preserves HitLightingForReflections"),
+			PP.bOverride_LumenRayLightingMode && PP.LumenRayLightingMode == ELumenRayLightingModeOverride::HitLightingForReflections);
 		TestTrue(TEXT("Showroom DOF disabled (FocalDistance == 0)"),
 			PP.bOverride_DepthOfFieldFocalDistance && FMath::IsNearlyZero(PP.DepthOfFieldFocalDistance));
 		TestFalse(TEXT("Showroom DOF f-stop override disabled"), PP.bOverride_DepthOfFieldFstop);

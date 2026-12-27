@@ -6,6 +6,7 @@
 #include "TourMenuStage.h"
 #include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
+#include "HAL/PlatformTime.h"
 #include "Widgets/Layout/SBackgroundBlur.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -192,6 +193,96 @@ namespace TourSlateInternal
             return false;
         }
     };
+
+    struct FSlateHudSnapshot
+    {
+        FIntPoint CanvasSize = FIntPoint::ZeroValue;
+        uint8 Language = 0;
+        uint8 InputDevice = 0;
+        bool bHud = false;
+        uint8 PerfOverlay = 0;
+        bool bInspect = false;
+        bool bPauseOpen = false;
+        int32 PauseSelected = -1;
+        int32 PauseHovered = -1;
+        bool bResultsOpen = false;
+        int32 ResultsFocus = -1;
+        int32 FocusCarIndex = -1;
+        int32 Gear = -99;
+        int32 LapCount = -1;
+        bool bLapValid = true;
+        uint8 StartPhase = 0;
+        int32 StartLitLights = 0;
+        bool bBrakeCue = false;
+        bool bFinalLap = false;
+        bool bCheckered = false;
+        bool bRecoverPrompt = false;
+        int32 StandingsCount = 0;
+
+        static FSlateHudSnapshot Capture(const ATourDriver& Driver, const FIntPoint& InCanvasSize)
+        {
+            FSlateHudSnapshot S;
+            S.CanvasSize = InCanvasSize;
+            S.Language = static_cast<uint8>(TourLoc::GetLanguage());
+            S.InputDevice = static_cast<uint8>(TourInput::GetActiveDevice());
+            S.bHud = Driver.Settings.bHud;
+            S.PerfOverlay = static_cast<uint8>(Driver.Settings.PerfOverlay);
+            S.bInspect = Driver.bInspect;
+            S.bPauseOpen = Driver.IsPauseMenuOpen();
+            if (S.bPauseOpen)
+            {
+                const auto& PM = Driver.GetPauseMenuState();
+                S.PauseSelected = PM.SelectedIndex;
+                S.PauseHovered = PM.HoveredIndex;
+            }
+            S.bResultsOpen = Driver.IsRaceResultsOpen();
+            if (S.bResultsOpen)
+            {
+                S.ResultsFocus = Driver.GetRaceResultsFocusIndex();
+            }
+            const ATourDriver* View = Driver.GetFocusedCar();
+            if (!View) View = &Driver;
+            S.FocusCarIndex = Driver.GetFocusCarIndex();
+            S.Gear = View->Instruments.Gear;
+            S.LapCount = View->Lap.Count;
+            S.bLapValid = View->Lap.bValid;
+            const auto& StartSeq = Driver.GetStartSequence();
+            S.StartPhase = static_cast<uint8>(StartSeq.Phase);
+            S.StartLitLights = StartSeq.LitRedLights;
+            S.bBrakeCue = Driver.bShowCue && Driver.Cue.bBrake;
+            S.bFinalLap = Driver.IsFinalLapActive() && (Driver.GetFinalLapBannerRemainingS() > 0.0);
+            S.bCheckered = Driver.IsCheckeredBannerActive();
+            S.bRecoverPrompt = Driver.IsTrackRecoveryPromptVisible();
+            S.StandingsCount = Driver.GetStandings().Num();
+            return S;
+        }
+
+        bool Equals(const FSlateHudSnapshot& O) const
+        {
+            return CanvasSize == O.CanvasSize &&
+                Language == O.Language &&
+                InputDevice == O.InputDevice &&
+                bHud == O.bHud &&
+                PerfOverlay == O.PerfOverlay &&
+                bInspect == O.bInspect &&
+                bPauseOpen == O.bPauseOpen &&
+                PauseSelected == O.PauseSelected &&
+                PauseHovered == O.PauseHovered &&
+                bResultsOpen == O.bResultsOpen &&
+                ResultsFocus == O.ResultsFocus &&
+                FocusCarIndex == O.FocusCarIndex &&
+                Gear == O.Gear &&
+                LapCount == O.LapCount &&
+                bLapValid == O.bLapValid &&
+                StartPhase == O.StartPhase &&
+                StartLitLights == O.StartLitLights &&
+                bBrakeCue == O.bBrakeCue &&
+                bFinalLap == O.bFinalLap &&
+                bCheckered == O.bCheckered &&
+                bRecoverPrompt == O.bRecoverPrompt &&
+                StandingsCount == O.StandingsCount;
+        }
+    };
 }
 
 class STourRoot final : public SCompoundWidget
@@ -215,8 +306,9 @@ public:
         const bool bOwnerChanged = (Owner.Get() != &Driver);
         Owner = &Driver;
         const int Next = Driver.IsSettingsOpen() ? 3 : Driver.IsInMenu() ? int(Driver.MenuPage) : 4;
-        bool bDirty = bForceRepaint || bOwnerChanged || (Page != Next) || (Next == 4);
-        if (Page != Next)
+        const bool bPageChanged = (Page != Next);
+        bool bDirty = bForceRepaint || bOwnerChanged || bPageChanged;
+        if (bPageChanged)
         {
             Page = Next;
             auto Panels = SNew(SOverlay);
@@ -263,7 +355,35 @@ public:
         }
         bLastSequencePlaying = bSeqPlaying;
 
-        if (!bDirty && Page < 4)
+        if (Page == 4)
+        {
+            // Item 295 (T1.7): Avoid redundant full-HUD Slate invalidations while paused/results
+            // are static, and cap high-FPS (>60 Hz) active-driving HUD geometry rebuilds to silky
+            // 60 Hz wall-clock cadence (while repainting immediately on any discrete HUD event
+            // or during automation tests).
+            const TourSlateInternal::FSlateHudSnapshot CurHud = TourSlateInternal::FSlateHudSnapshot::Capture(Driver, CanvasSize);
+            const bool bDiscreteChanged = !bHasHudSnapshot || !CurHud.Equals(LastHudSnapshot);
+            if (bDiscreteChanged)
+            {
+                bDirty = true;
+            }
+            else if (!bDirty && !CurHud.bPauseOpen && !CurHud.bResultsOpen)
+            {
+                constexpr double HudRepaintIntervalS = 1.0 / 60.0;
+                const double NowS = FPlatformTime::Seconds();
+                if (GIsAutomationTesting || (NowS - LastHudPaintTimeS) >= HudRepaintIntervalS)
+                {
+                    bDirty = true;
+                }
+            }
+            if (bDirty)
+            {
+                LastHudSnapshot = CurHud;
+                bHasHudSnapshot = true;
+                LastHudPaintTimeS = FPlatformTime::Seconds();
+            }
+        }
+        else if (!bDirty)
         {
             const TourSlateInternal::FSlateMenuSnapshot Cur = TourSlateInternal::FSlateMenuSnapshot::Capture(Driver, Page, CanvasSize);
             if (!Cur.Equals(LastSnapshot))
@@ -272,7 +392,7 @@ public:
                 bDirty = true;
             }
         }
-        else if (Page < 4)
+        else
         {
             LastSnapshot = TourSlateInternal::FSlateMenuSnapshot::Capture(Driver, Page, CanvasSize);
         }
@@ -337,7 +457,10 @@ private:
     bool bForceRepaint = true;
     bool bPendingInvalidate = true;
     bool bLastSequencePlaying = false;
+    bool bHasHudSnapshot = false;
+    double LastHudPaintTimeS = 0.0;
     TourSlateInternal::FSlateMenuSnapshot LastSnapshot;
+    TourSlateInternal::FSlateHudSnapshot LastHudSnapshot;
     FCurveSequence Sequence;
     FCurveHandle Reveal;
 };

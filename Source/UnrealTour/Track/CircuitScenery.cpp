@@ -14,9 +14,11 @@ namespace
 {
 struct FRoadside
 {
-    // Near/mid-field 3D Nanite foliage (casts shadows)
+    // Near trackside 3D Nanite botanical foliage (<= 72 m, casts static VSM shadows)
     TArray<FTransform> Firs, Beeches, Oaks, OldOaks, Birches, Shrubs, Ledges, Folds;
-    // Far rolling-hillcrest 3D Nanite foliage (no dynamic shadow map cost, full 3D Nanite volume)
+    // Mid-ground 3D Nanite botanical foliage (72..135 m, shadowless)
+    TArray<FTransform> MidFirs, MidBeeches, MidOaks, MidOldOaks, MidBirches;
+    // Far rolling-hillcrest & deep-infield 3D opaque Nanite woodland crowns (> 135 m, non-masked fixed-function raster)
     TArray<FTransform> FarBeeches, FarOldOaks, FarFirs, FarBirches;
     // Trackside props & farmland bales
     TArray<FTransform> TyreStacks, Cones, Extinguishers, HayRound, HaySquare;
@@ -35,7 +37,7 @@ struct FRoadside
     FRandomStream Variation{8349};
 
     // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak, 3 silver birch.
-    void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0, bool bFar = false)
+    void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0, bool bFar = false, bool bMid = false)
     {
         const bool Bush = Height < 350.;
         const double Scale = Bush ? FMath::Clamp(Height / 175., 0.72, 1.38) : (Height / 1000.);
@@ -52,6 +54,16 @@ struct FRoadside
             else if (Species == 3) FarBirches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
             else if (Species == 2) FarOldOaks.Emplace(Rotation, Root, FVector(Width, Width, Scale));
             else FarBeeches.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            return;
+        }
+        if (bMid)
+        {
+            if (Pine) MidFirs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            else
+            {
+                auto& Broadleaf = Species == 1 ? MidOaks : Species == 2 ? MidOldOaks : Species == 3 ? MidBirches : MidBeeches;
+                Broadleaf.Emplace(Rotation, Root, FVector(Width, Width, Scale));
+            }
             return;
         }
         if (Pine) Firs.Emplace(Rotation, Root, FVector(Width, Width, Scale));
@@ -114,6 +126,11 @@ struct FRoadside
             Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
             Component->bVisibleInRayTracing = bRayTracing;
             Component->bAffectDistanceFieldLighting = bAffectDF;
+            Component->bEvaluateWorldPositionOffset = false;
+            Component->bWorldPositionOffsetWritesVelocity = false;
+            Component->bEvaluateWorldPositionOffsetInRayTracing = false;
+            Component->WorldPositionOffsetDisableDistance = 1;
+            Component->UpdateInitialEvaluateWorldPositionOffset();
             if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
             Component->SetStaticMesh(Asset);
             Component->AddInstances(Transforms, false, false, false);
@@ -136,6 +153,11 @@ struct FRoadside
             Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
             Component->bVisibleInRayTracing = bRayTracing;
             Component->bAffectDistanceFieldLighting = bAffectDF;
+            Component->bEvaluateWorldPositionOffset = false;
+            Component->bWorldPositionOffsetWritesVelocity = false;
+            Component->bEvaluateWorldPositionOffsetInRayTracing = false;
+            Component->WorldPositionOffsetDisableDistance = 1;
+            Component->UpdateInitialEvaluateWorldPositionOffset();
             if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
             Component->SetStaticMesh(Asset);
             Component->AddInstances(Transforms, false, false, false);
@@ -143,18 +165,25 @@ struct FRoadside
             return Asset;
         };
 
-        // Wave 2A: 100% True 3D CC-BY Botanical Nanite foliage (retired blobby SM_AlpineFir & SM_VergeShrub!).
-        // Near trees cast static VSM shadows; distant trees (> 135 m) are shadowless for 4K 60+ FPS!
+        // Wave 2A/2C + T2.6: 3-tier Silverstone Nanite woodland hierarchy:
+        //   - Near (<= 72 m): shadow-casting CC-BY botanical trees visible right beside the driver
+        //   - Mid (72..135 m): shadowless CC-BY botanical trees preserving crisp silhouettes behind grandstands
+        //   - Far (> 135 m): 100% opaque non-masked Nanite woodland crowns (fixed-function raster, zero shadow cost)
         BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), Firs, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), Beeches, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), Oaks, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), OldOaks, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), Birches, true, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), MidFirs, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), MidBeeches, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_EnglishOak.SM_EnglishOak"), MidOaks, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), MidOldOaks, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirches, false, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"), Shrubs, false, 70000, 95000, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_EnglishBeech.SM_EnglishBeech"), FarBeeches, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_OldOak.SM_OldOak"), FarOldOaks, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"), FarFirs, false, 0, 0, false, false);
-        BatchNanite(TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), FarBirches, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_FarCrown_EnglishBeech.SM_FarCrown_EnglishBeech"), FarBeeches, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_FarCrown_OldOak.SM_FarCrown_OldOak"), FarOldOaks, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_FarCrown_Spruce.SM_FarCrown_Spruce"), FarFirs, false, 0, 0, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_FarCrown_SilverBirch.SM_FarCrown_SilverBirch"), FarBirches, false, 0, 0, false, false);
 
         // Natural stone ledges (Nanite) & non-Nanite trackside/farmland props (HISM)
         BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
@@ -239,9 +268,10 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"),                   MedicalVans,          true,  65000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"),                       TyreRacks,            false, 42000, 65000, false, false);
 
-        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D spruce=%d+%d beech=%d+%d oak=%d oldOak=%d+%d birch=%d+%d shrub=%d hedgerows=%d sponsorBoards=%d"),
-               Firs.Num(), FarFirs.Num(), Beeches.Num(), FarBeeches.Num(),
-               Oaks.Num(), OldOaks.Num(), FarOldOaks.Num(), Birches.Num(), FarBirches.Num(), Shrubs.Num(), Hedgerows.Num(),
+        UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D spruce=%d+%d+%d beech=%d+%d+%d oak=%d+%d oldOak=%d+%d+%d birch=%d+%d+%d shrub=%d hedgerows=%d sponsorBoards=%d"),
+               Firs.Num(), MidFirs.Num(), FarFirs.Num(), Beeches.Num(), MidBeeches.Num(), FarBeeches.Num(),
+               Oaks.Num(), MidOaks.Num(), OldOaks.Num(), MidOldOaks.Num(), FarOldOaks.Num(),
+               Birches.Num(), MidBirches.Num(), FarBirches.Num(), Shrubs.Num(), Hedgerows.Num(),
                SponsorUnrealTour.Num() + SponsorGPSeries.Num() + SponsorChrono.Num() + SponsorSilverstone.Num());
         UE_LOG(LogTemp, Display, TEXT("TOUR fiaFurniture belts=%d ledPanels=%d pitStands=%d speedSigns=%d startPods=%d armcoPosts=%d grates=%d"),
                TyreConveyorBelts.Num(), MarshalLEDPanels.Num(), PitWallStands.Num(),
@@ -1274,7 +1304,9 @@ void PopulateWoodlandGroves(FRoadside& Plants, const FCountryside& Land, FRandom
             const double Height = Rand.FRandRange(720., 1480.);
             const bool bPine = Rand.FRand() < 0.08;
             const int32 Species = Rand.FRand() < 0.06 ? 1 : (Rand.FRand() < 0.48 ? 2 : 0);
-            Plants.Plant(Root, Height, bPine, Species, C.bFar);
+            const bool bFarTree = C.bFar || (Dist > 13500.);
+            const bool bMidTree = !bFarTree && (Dist > 7200.);
+            Plants.Plant(Root, Height, bPine, Species, bFarTree, bMidTree);
             if (Rand.FRand() < 0.45)
             {
                 const double SX = X + Rand.FRandRange(-280., 280.);
@@ -1394,9 +1426,11 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
             const double Pick = Random.FRand();
             Species = Pick < 0.05 ? 1 : (Pick < 0.27 ? 3 : (Pick < 0.64 ? 2 : 0));
         }
-        // Wave 2A distant shadow culling > ~135 m preserves 4K 60+ FPS while keeping near trackside shadows crisp!
-        const bool bFarSite = !bIn && Dist > 13500.;
-        Plants.Plant(Root, Height, bPine, Species, bFarSite);
+        // T2.6: Tighten near shadow-casting trees to <= 72 m (visible to driver), keep 72..135 m as
+        // shadowless CC-BY botanical, and route > 135 m to 100% opaque Nanite far woodland crowns.
+        const bool bFarSite = Dist > 13500.;
+        const bool bMidSite = !bFarSite && Dist > 7200.;
+        Plants.Plant(Root, Height, bPine, Species, bFarSite, bMidSite);
 
         // Add wide spreading woodland bushes around near/mid tree bases to ground trunks naturally.
         if (!bFarSite && Random.FRand() < 0.58)

@@ -80,6 +80,12 @@ int32 SuzukaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticM
     ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
     ISM->bVisibleInRayTracing = false;
     ISM->bAffectDistanceFieldLighting = false;
+    // T1.2: Explicitly disable WPO evaluation & velocity writes so Nanite runs 100% fixed-function raster.
+    ISM->bEvaluateWorldPositionOffset = false;
+    ISM->bWorldPositionOffsetWritesVelocity = false;
+    ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
+    ISM->WorldPositionOffsetDisableDistance = 1;
+    ISM->UpdateInitialEvaluateWorldPositionOffset();
     ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Mesh);
     if (MatOverride) ISM->SetMaterial(0, MatOverride);
@@ -1125,9 +1131,9 @@ void BuildSuzukaScenery(
                 }
             }
 
-            const int32 NSward = SuzukaPublishGrassISM(Track, VisualRoot, SwardMesh, SuzukaGrassMat, SwardXforms, 5200, 8400);
-            const int32 NTussock = SuzukaPublishGrassISM(Track, VisualRoot, TussockMesh, SuzukaGrassMat, TussockXforms, 6000, 9500);
-            const int32 NClover = SuzukaPublishGrassISM(Track, VisualRoot, CloverMesh, SuzukaGrassMat, CloverXforms, 4800, 8200);
+            const int32 NSward = SuzukaPublishGrassISM(Track, VisualRoot, SwardMesh, SuzukaGrassMat, SwardXforms, 4800, 7600);
+            const int32 NTussock = SuzukaPublishGrassISM(Track, VisualRoot, TussockMesh, SuzukaGrassMat, TussockXforms, 5400, 8500);
+            const int32 NClover = SuzukaPublishGrassISM(Track, VisualRoot, CloverMesh, SuzukaGrassMat, CloverXforms, 4500, 6800);
             OutStats.GrassTufts = NSward + NTussock + NClover;
             UE_LOG(LogTemp, Display, TEXT("TOUR Suzuka Wave 1 grass tufts sward=%d tussock=%d clover=%d total=%d"),
                    NSward, NTussock, NClover, OutStats.GrassTufts);

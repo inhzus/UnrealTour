@@ -847,6 +847,12 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
         ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
         ISM->bVisibleInRayTracing = false;
         ISM->bAffectDistanceFieldLighting = false;
+        // T1.2: Explicitly disable WPO evaluation & velocity writes so Nanite runs 100% fixed-function raster.
+        ISM->bEvaluateWorldPositionOffset = false;
+        ISM->bWorldPositionOffsetWritesVelocity = false;
+        ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
+        ISM->WorldPositionOffsetDisableDistance = 1;
+        ISM->UpdateInitialEvaluateWorldPositionOffset();
         ISM->SetCullDistances(StartCullCm, EndCullCm);
         ISM->SetStaticMesh(Mesh);
         if (SilverstoneMat) ISM->SetMaterial(0, SilverstoneMat);
@@ -855,10 +861,10 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
         return Transforms.Num();
     };
 
-    // Strict Wave 1 cull windows (82-95 m) sit cleanly beyond M_GrassTuft's 45-78 m static ground-sink fade
-    const int32 NSward = PublishGrass(SwardMesh, SwardXforms, 5200, 8400);
-    const int32 NTussock = PublishGrass(TussockMesh, TussockXforms, 6000, 9500);
-    const int32 NClover = PublishGrass(CloverMesh, CloverXforms, 4800, 8200);
+    // T1.2: Staggered 45-85 m ISM cull windows (zero WPO) with natural varied tuft scale matching M_Verge albedo.
+    const int32 NSward = PublishGrass(SwardMesh, SwardXforms, 4800, 7600);
+    const int32 NTussock = PublishGrass(TussockMesh, TussockXforms, 5400, 8500);
+    const int32 NClover = PublishGrass(CloverMesh, CloverXforms, 4500, 6800);
     UE_LOG(LogTemp, Display, TEXT("TOUR Silverstone Wave 1 grass tufts sward=%d tussock=%d clover=%d total=%d"),
            NSward, NTussock, NClover, NSward + NTussock + NClover);
     return NSward + NTussock + NClover;

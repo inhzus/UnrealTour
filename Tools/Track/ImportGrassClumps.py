@@ -28,7 +28,6 @@ def build_grass_tuft_material():
     uv = EDIT.create_material_expression(mat, u.MaterialExpressionTextureCoordinate, -1240, -260)
     vcol = EDIT.create_material_expression(mat, u.MaterialExpressionVertexColor, -1240, -80)
     pos = EDIT.create_material_expression(mat, u.MaterialExpressionWorldPosition, -1240, 100)
-    cam = EDIT.create_material_expression(mat, u.MaterialExpressionCameraPositionWS, -1240, 680)
 
     # Biome parameters for per-circuit Material Instances (Silverstone / Spa / Suzuka)
     p_lush = EDIT.create_material_expression(mat, u.MaterialExpressionVectorParameter, -1240, -680)
@@ -185,31 +184,14 @@ return SSSCol * smoothstep(0.28, 0.96, h);
     )
     assert EDIT.connect_material_property(sss, '', u.MaterialProperty.MP_SUBSURFACE_COLOR)
 
-    # Wave 1 ZERO-WIND static WPO: smooth distance ground-sink fade from 45 m to 78 m
-    # so ISM cull at 82-95 m is completely invisible AND TSR stability stays rock-solid (<= 1.40)!
-    pos_no_wpo = EDIT.create_material_expression(mat, u.MaterialExpressionWorldPosition, -1240, 560)
-    pos_no_wpo.set_editor_property(
-        'world_position_shader_offset',
-        u.WorldPositionIncludedOffsets.WPT_EXCLUDE_ALL_SHADER_OFFSETS,
-    )
-    wpo = make_custom(
-        -460, 680, 'Static zero-wind WPO ground-sink fade (45-78 m)',
-        """
-float dist = length(WorldPos - CamPos);
-float fade = smoothstep(4500.0, 7800.0, dist);
-// Strictly static (zero time/wind oscillation) -> zero TSR shimmer; smoothly sink blades flush into turf before 82-95 m cull
-float sink = fade * saturate(BladeUV.x) * 28.0;
-return float3(0.0, 0.0, -sink);
-""",
-        3,
-        {'BladeUV': uv, 'WorldPos': pos_no_wpo, 'CamPos': cam},
-    )
-    assert EDIT.connect_material_property(wpo, '', u.MaterialProperty.MP_WORLD_POSITION_OFFSET)
-
+    # T1.2: Strictly NO MP_WORLD_POSITION_OFFSET connection so all 38k-52k Nanite grass tufts
+    # stay on Nanite's 100% Fixed-Function Rasterizer and emit ZERO RenderVelocities!
+    # Distance fade-out is handled cleanly via staggered ISM StartCullCm/EndCullCm (45-85 m)
+    # with natural varied tuft height/scale matching the verge albedo.
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
     assert ASSETS.save_loaded_asset(mat, False)
-    u.log('Created /Game/Track/M_GrassTuft (Wave 1 static zero-shimmer, 45-78 m sink)')
+    u.log('Created /Game/Track/M_GrassTuft (T1.2 WPO-free static Nanite fixed-function raster)')
     return mat
 
 

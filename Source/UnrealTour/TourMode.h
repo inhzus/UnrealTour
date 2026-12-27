@@ -616,6 +616,7 @@ private:
     bool bMenuStartTransitionPending = false;
     uint64 MenuStartTransitionFrame = 0;
     TOptional<bool> MenuTrackShowcaseState;
+    TOptional<bool> MenuTrackOverviewAtmosphereState;
     TUniquePtr<FTourMenuPrewarmer> MenuPrewarmer;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
 

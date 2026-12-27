@@ -701,6 +701,7 @@ void ATourDriver::EnterMenu()
     // ApplyMenuCamera() dynamically gates track rendering & camera post-process
     // between Home/Vehicle (off-screen circuit hidden) and live Circuit Select.
     MenuTrackShowcaseState.Reset();
+    MenuTrackOverviewAtmosphereState.Reset();
     FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
     if (!MenuStage && GetWorld())
     {
@@ -715,7 +716,10 @@ void ATourDriver::EnterMenu()
     const TCHAR* Cmd = FCommandLine::Get();
     bMenuCapture = FParse::Param(Cmd, TEXT("TourMenuCapture"));
     bMenuBench = FParse::Value(Cmd, TEXT("TourMenuBench="), MenuBenchSeconds) && MenuBenchSeconds > 0.;
-    bMenuNoSave = bMenuNoSave || bMenuCapture || bMenuBench || FParse::Param(Cmd, TEXT("TourNoMenuSave")) || FParse::Param(Cmd, TEXT("TourMenuShot"));
+    FString MenuShotCheck;
+    const bool bHasMenuShotFlag = FParse::Param(Cmd, TEXT("TourMenuShot"))
+        || (FParse::Value(Cmd, TEXT("TourMenuShot="), MenuShotCheck, false) && !MenuShotCheck.IsEmpty());
+    bMenuNoSave = bMenuNoSave || bMenuCapture || bMenuBench || FParse::Param(Cmd, TEXT("TourNoMenuSave")) || bHasMenuShotFlag;
     MenuShotDir = FPaths::ProjectSavedDir() / TEXT("MainMenu");
     FParse::Value(Cmd, TEXT("TourMenuShotDir="), MenuShotDir);
     MenuCaptureStep = 0;
@@ -791,8 +795,9 @@ void ATourDriver::ExecuteStartDriveFromMenu()
     Camera->SetUpdateOrthoPlanes(true);
     Camera->SetAbsolute(false, true, false);
     MenuTrackShowcaseState.Reset();
+    MenuTrackOverviewAtmosphereState.Reset();
     FTourLookDev::ConfigureCameraPostProcess(Camera->PostProcessSettings);
-    FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), false);
+    FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), false, false);
     EnsureActiveTrack(TourMenu::GetTrack(Menu).CircuitId);
     if (Circuit) Circuit->SetTrackRenderingVisible(true);
     FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
@@ -853,12 +858,13 @@ void ATourDriver::TickMenu(float Dt)
     }
     APlayerController* PC = Cast<APlayerController>(GetController());
     if (!PC) return;
-    TourInput::SamplePlayerController(PC);
 
 #if WITH_DEV_AUTOMATION_TESTS
     FString SingleMenuShotPath;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourMenuShot="), SingleMenuShotPath, false) && !SingleMenuShotPath.IsEmpty())
     {
+        // Isolate automated -TourMenuShot captures from live keyboard/XInput controller polling
+        // so background controller activity from other sessions can never drift circuit/view/glyphs.
         static bool bMenuShotPageApplied = false;
         static bool bMenuShotRequested = false;
         double ShotAt = 1.6;
@@ -923,16 +929,20 @@ void ATourDriver::TickMenu(float Dt)
             const FString Dir = FPaths::GetPath(FullPath);
             if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
             FScreenshotRequest::RequestScreenshot(FullPath, true, false);
-            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s page=%d clock=%.2f"),
-                *FullPath, *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id, int32(MenuPage), Menu.Clock);
+            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s track=%s view=%s page=%d clock=%.2f"),
+                *FullPath, *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id,
+                *TourMenu::GetTrack(Menu).Id, *TourMenu::MapViewId(Menu.MapView), int32(MenuPage), Menu.Clock);
         }
         if (bMenuShotRequested && Menu.Clock >= ShotAt + 0.7)
         {
             FPlatformMisc::RequestExit(false);
             return;
         }
+        return;
     }
 #endif
+
+    TourInput::SamplePlayerController(PC);
 
     // Scripted capture for documentation screenshots; never saves config.
     if (bMenuCapture)

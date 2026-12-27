@@ -29,8 +29,17 @@ namespace TourTrackRegistry
         double AltitudeSwingCm = 600.0;
         double AltitudeFreqRadS = 0.22;
         double RightFrameBiasCm = 5000.0;
+        double TargetUpBiasCm = 0.0;
         double TargetZBiasCm = 300.0;
         float FovDeg = 46.f;
+        bool bAutoFrameOverview = false;
+        double OverviewElevationDeg = 54.0;
+        double OverviewLeftStationM = 0.0;
+        double OverviewRightStationM = 0.0;
+        double FocusStationsM[4] = {0.0, 0.0, 0.0, 0.0};
+        int32 FocusStationCount = 0;
+        FVector FocusLandmarkCm = FVector::ZeroVector;
+        bool bHasFocusLandmark = false;
         const TCHAR* Caption = TEXT("");
         const TCHAR* CaptionZh = TEXT("");
         const TCHAR* ShortDescription = TEXT("");

@@ -1,5 +1,6 @@
 #include "TourDisplayInternal.h"
 #include "TourSlateAIGrid.h"
+#include "../Menu/TourMenuSafeFrame.h"
 #include "../Menu/TourMenuStage.h"
 
 namespace TourUI
@@ -94,7 +95,9 @@ void FPanel::Menu(const ATourDriver& Car) const
     const FString VehicleBanner=FString::Printf(TEXT("%s     /     %s"),*Vehicle.Brand,*LocalizedVehicleBannerTag(Vehicle));
     const C MutedText=RGB(0x64748b);
     const bool HeroCardFocused = (Home && Focus==EFocus::Vehicle) || (Track && Focus==EFocus::Track);
-    GlassBox(60,119,493,Home?177:Track?176:126,RGB(0x07101a,.68f),17,HeroCardFocused?Lime:Edge);
+    GlassBox(TourMenuSafeFrame::HeroTitleCard.X, TourMenuSafeFrame::HeroTitleCard.Y,
+        TourMenuSafeFrame::HeroTitleCard.W, Home?177:Track?TourMenuSafeFrame::HeroTitleCard.H:126,
+        RGB(0x07101a,.68f),17,HeroCardFocused?Lime:Edge);
     Text(84,147,Track?TrackBanner:VehicleBanner,13,Lime,365);
     if (Track && Tracks().Num()>1)
         Text(506,147,FString::Printf(TEXT("%02d / %02d"),WrapIndex(M.Track,Tracks().Num())+1,Tracks().Num()),11,Mist,64,true);
@@ -190,7 +193,8 @@ void FPanel::Menu(const ATourDriver& Car) const
     }
     else
     {
-        GlassBox(1190,123,350,305,Glass,18);
+        GlassBox(TourMenuSafeFrame::RightDiagramCard.X, TourMenuSafeFrame::RightDiagramCard.Y,
+            TourMenuSafeFrame::RightDiagramCard.W, TourMenuSafeFrame::RightDiagramCard.H, Glass, 18);
         Map(1365,251,278,0.,nullptr,TrackEntry.CircuitId,TrackSec1Frac);
         Box(1216,372,298,1,Rule);
         const FString StatsLine = TrackEntry.ElevationGainM >= 1.0
@@ -204,7 +208,8 @@ void FPanel::Menu(const ATourDriver& Car) const
 
         // Circuit-only 3-view showcase camera selector (aligned beneath the 2D diagram card).
         const bool ViewFocused = Focus==EFocus::MapView;
-        GlassBox(1190,442,350,98,Glass,16,ViewFocused?Lime:Edge);
+        GlassBox(TourMenuSafeFrame::RightCameraCard.X, TourMenuSafeFrame::RightCameraCard.Y,
+            TourMenuSafeFrame::RightCameraCard.W, TourMenuSafeFrame::RightCameraCard.H, Glass, 16, ViewFocused?Lime:Edge);
         Text(1206,460,TourLoc::Pick(TEXT("CAMERA VIEW"),TEXT("\u8D5B\u9053\u89C6\u89D2")),10,Lime,180);
         TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadY : ETourGlyph::KeyV, 1512.f, 460.f, 0.86f, false, ViewFocused, 2);
         for (int I=0;I<int(EMapView::Count);++I)

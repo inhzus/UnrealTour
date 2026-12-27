@@ -47,8 +47,10 @@ void ATourDriver::ApplyMenuCamera()
         if (Size.X > 0 && Size.Y > 0) Aspect = float(Size.X) / float(Size.Y);
     }
     const bool bTrackShowcase = (MenuPage == TourMenu::EPage::Track);
+    const bool bHighAltitudeOverview = bTrackShowcase && (Menu.MapView == TourMenu::EMapView::TopDown);
     MenuStage->SetShowroomVisible(!bTrackShowcase);
     const bool bShowcaseChanged = !MenuTrackShowcaseState.IsSet() || MenuTrackShowcaseState.GetValue() != bTrackShowcase;
+    const bool bOverviewAtmosChanged = !MenuTrackOverviewAtmosphereState.IsSet() || MenuTrackOverviewAtmosphereState.GetValue() != bHighAltitudeOverview;
     const bool bCircuitViewCut = bTrackShowcase && MenuStage->ConsumeCameraCutRequest();
     if (bShowcaseChanged)
     {
@@ -56,7 +58,11 @@ void ATourDriver::ApplyMenuCamera()
         if (Circuit) Circuit->SetTrackRenderingVisible(bTrackShowcase);
         if (bTrackShowcase) FTourLookDev::ConfigureCircuitShowcasePostProcess(Camera->PostProcessSettings);
         else FTourLookDev::ConfigureShowroomPostProcess(Camera->PostProcessSettings);
-        FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), bTrackShowcase);
+    }
+    if (bShowcaseChanged || bOverviewAtmosChanged)
+    {
+        MenuTrackOverviewAtmosphereState = bHighAltitudeOverview;
+        FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), bTrackShowcase, bHighAltitudeOverview);
     }
     if (bShowcaseChanged || bCircuitViewCut)
     {
@@ -71,6 +77,7 @@ void ATourDriver::ApplyMenuCamera()
     if (bTrackShowcase)
     {
         FVector Location; FRotator Rotation; float Fov = 48.f;
+        MenuStage->SetCircuitAspectRatio(Aspect);
         MenuStage->GetCircuitCameraView(Aspect, Location, Rotation, Fov);
         Camera->SetProjectionMode(ECameraProjectionMode::Perspective);
         Camera->SetAutoCalculateOrthoPlanes(true);

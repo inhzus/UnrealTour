@@ -288,12 +288,14 @@ bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
     NewTrack->SetTrackId(TargetId);
     NewTrack->FinishSpawning(FTransform::Identity);
     Circuit = NewTrack;
+    FTourLookDev::ApplyTrackAtmosphere(World, TargetId);
     FTourLookDev::SetCloudsVisible(World, Settings.bClouds);
     if (bMenu)
     {
         Circuit->ResetStartLights();
         Circuit->SetTrackRenderingVisible(MenuPage == TourMenu::EPage::Track);
         MenuTrackShowcaseState.Reset();
+        MenuTrackOverviewAtmosphereState.Reset();
     }
     UE_LOG(LogTemp, Display, TEXT("TOUR active track swapped to %s"),
         *TourTrackRegistry::ById(TargetId).TrackId.ToString());

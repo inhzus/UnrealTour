@@ -75,53 +75,78 @@ namespace
         D.GantryAnchorHeightCm = 692.0;
         D.MinimapAspectBias = 1.32;
 
-        // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of foreground roofs)
-        D.ShowcaseCameras[0].TargetCm = FVector(12000.0, -7500.0, 400.0);
-        D.ShowcaseCameras[0].AzimuthBaseDeg = -124.0;
-        D.ShowcaseCameras[0].AzimuthSwingDeg = 18.0;
+        // British crisp afternoon atmosphere (matches FTourLookDev::ConfigureWorldAtmosphere & Showroom rig)
+        D.Atmosphere.SunPitchDeg = -31.f;
+        D.Atmosphere.SunYawDeg = -46.f;
+        D.Atmosphere.SunIntensityLux = 11.4f;
+        D.Atmosphere.SunTint = FLinearColor(1.0f, 0.968f, 0.915f);
+        D.Atmosphere.FogDensity = 0.0026f;
+        D.Atmosphere.FogHeightFalloff = 0.26f;
+        D.Atmosphere.CloudCoverage = 0.42f;
+        D.Atmosphere.SkyIntensity = 1.50f;
+
+        // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of Main Grandstand & UI)
+        D.ShowcaseCameras[0].TargetCm = FVector(14500.0, -9400.0, 200.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = -142.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 5.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 23500.0;
-        D.ShowcaseCameras[0].AltitudeCm = 10200.0;
-        D.ShowcaseCameras[0].AltitudeSwingCm = 600.0;
-        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.22;
-        D.ShowcaseCameras[0].RightFrameBiasCm = 3500.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = 200.0;
-        D.ShowcaseCameras[0].FovDeg = 45.f;
+        D.ShowcaseCameras[0].DistanceCm = 44500.0;
+        D.ShowcaseCameras[0].AltitudeCm = 20000.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 450.0;
+        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
+        D.ShowcaseCameras[0].RightFrameBiasCm = -7200.0;
+        D.ShowcaseCameras[0].TargetUpBiasCm = 200.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = -1000.0;
+        D.ShowcaseCameras[0].FovDeg = 54.f;
+        D.ShowcaseCameras[0].FocusStationsM[0] = 0.0;   // Start/Finish
+        D.ShowcaseCameras[0].FocusStationsM[1] = 146.0; // The Wing / Hamilton Straight mid
+        D.ShowcaseCameras[0].FocusStationsM[2] = 290.0; // Abbey
+        D.ShowcaseCameras[0].FocusStationCount = 3;
         D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  HAMILTON STRAIGHT & THE WING");
         D.ShowcaseCameras[0].CaptionZh = TEXT("\u6C49\u5BC6\u5C14\u987F\u76F4\u9053 \u00B7 The Wing");
         D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial hero sweep over The Wing & Abbey");
 
-        // [1] TopDown: Focused helicopter overview within trackside prop/shadow range
-        D.ShowcaseCameras[1].TargetCm = FVector(31000.0, 8500.0, 0.0);
-        D.ShowcaseCameras[1].AzimuthBaseDeg = -126.0;
-        D.ShowcaseCameras[1].AzimuthSwingDeg = 12.0;
+        // [1] TopDown: Pillar 1 Auto-Framed Full-Circuit Helicopter Overview (100% UI-safe containment)
+        D.ShowcaseCameras[1].bAutoFrameOverview = true;
+        D.ShowcaseCameras[1].OverviewElevationDeg = 54.0;
+        D.ShowcaseCameras[1].OverviewLeftStationM = 5560.0;  // Club (left on 2D diagram)
+        D.ShowcaseCameras[1].OverviewRightStationM = 2960.0; // Copse (right on 2D diagram)
+        D.ShowcaseCameras[1].TargetCm = FVector(42947.0, 8570.0, 357.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = 71.7;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
-        D.ShowcaseCameras[1].DistanceCm = 70000.0;
-        D.ShowcaseCameras[1].AltitudeCm = 50000.0;
+        D.ShowcaseCameras[1].DistanceCm = 155000.0;
+        D.ShowcaseCameras[1].AltitudeCm = 213300.0;
         D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
         D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
-        D.ShowcaseCameras[1].RightFrameBiasCm = 7500.0;
-        D.ShowcaseCameras[1].TargetZBiasCm = -800.0;
-        D.ShowcaseCameras[1].FovDeg = 46.f;
+        D.ShowcaseCameras[1].RightFrameBiasCm = -26638.0;
+        D.ShowcaseCameras[1].TargetUpBiasCm = 3805.0;
+        D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
+        D.ShowcaseCameras[1].FovDeg = 60.f;
         D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SILVERSTONE GP VENUE");
-        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94F6\u77F3 GP \u5168\u666F");
-        D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of Silverstone GP");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94F6\u77F3 GP \u5168\u56FE");
+        D.ShowcaseCameras[1].ShortDescription = TEXT("Auto-framed helicopter overview of Silverstone GP");
 
-        // [2] Cinematic: Elevated Maggotts-Becketts-Chapel sweep clearing foreground barrier
-        D.ShowcaseCameras[2].TargetCm = FVector(70000.0, 28000.0, 200.0);
-        D.ShowcaseCameras[2].AzimuthBaseDeg = 26.0;
-        D.ShowcaseCameras[2].AzimuthSwingDeg = 18.0;
+        // [2] Cinematic: True Maggotts-Becketts-Chapel high-speed S-curves (s = 3725 m)
+        D.ShowcaseCameras[2].TargetCm = FVector(78000.0, 38500.0, 770.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = -26.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
-        D.ShowcaseCameras[2].DistanceCm = 21500.0;
-        D.ShowcaseCameras[2].AltitudeCm = 8400.0;
-        D.ShowcaseCameras[2].AltitudeSwingCm = 500.0;
-        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.25;
-        D.ShowcaseCameras[2].RightFrameBiasCm = 2800.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = 150.0;
-        D.ShowcaseCameras[2].FovDeg = 45.f;
+        D.ShowcaseCameras[2].DistanceCm = 48000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 20500.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 450.0;
+        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.22;
+        D.ShowcaseCameras[2].RightFrameBiasCm = -400.0;
+        D.ShowcaseCameras[2].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = -2800.0;
+        D.ShowcaseCameras[2].FovDeg = 54.f;
+        D.ShowcaseCameras[2].FocusStationsM[0] = 3560.0; // Maggotts
+        D.ShowcaseCameras[2].FocusStationsM[1] = 3725.0; // Becketts
+        D.ShowcaseCameras[2].FocusStationsM[2] = 3920.0; // Chapel
+        D.ShowcaseCameras[2].FocusStationCount = 3;
         D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  MAGGOTTS & BECKETTS");
-        D.ShowcaseCameras[2].CaptionZh = TEXT("Maggotts & Becketts \u8FDE\u7EED\u5F2F");
-        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside view of Maggotts & Becketts");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("Maggotts & Becketts \u8FDE\u7EED S \u5F2F");
+        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over Maggotts, Becketts & Chapel");
 
         D.CornerNames = {
             TEXT("Abbey"), TEXT("Farm"), TEXT("Village"), TEXT("The Loop"), TEXT("Aintree"),
@@ -262,50 +287,66 @@ namespace
         D.Atmosphere.CloudCoverage = 0.46f;
         D.Atmosphere.SkyIntensity = 1.0f;
 
-        // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase
-        D.ShowcaseCameras[0].TargetCm = FVector(-29500.0, -76500.0, 1400.0);
-        D.ShowcaseCameras[0].AzimuthBaseDeg = -135.0;
-        D.ShowcaseCameras[0].AzimuthSwingDeg = 18.0;
+        // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase (s = 896 m)
+        D.ShowcaseCameras[0].TargetCm = FVector(-43000.0, -77800.0, 1200.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = -164.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 28000.0;
-        D.ShowcaseCameras[0].AltitudeCm = 11500.0;
-        D.ShowcaseCameras[0].AltitudeSwingCm = 650.0;
+        D.ShowcaseCameras[0].DistanceCm = 46000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 17500.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 450.0;
         D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
-        D.ShowcaseCameras[0].RightFrameBiasCm = 3500.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = 600.0;
-        D.ShowcaseCameras[0].FovDeg = 46.f;
+        D.ShowcaseCameras[0].RightFrameBiasCm = -1800.0;
+        D.ShowcaseCameras[0].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = -2000.0;
+        D.ShowcaseCameras[0].FovDeg = 54.f;
+        D.ShowcaseCameras[0].FocusStationsM[0] = 770.0;  // Endurance descent into Eau Rouge
+        D.ShowcaseCameras[0].FocusStationsM[1] = 840.0;  // Eau Rouge compression
+        D.ShowcaseCameras[0].FocusStationsM[2] = 960.0;  // Raidillon crest
+        D.ShowcaseCameras[0].FocusStationsM[3] = 1120.0; // Kemmel Straight entry
+        D.ShowcaseCameras[0].FocusStationCount = 4;
         D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  EAU ROUGE & RAIDILLON");
         D.ShowcaseCameras[0].CaptionZh = TEXT("Eau Rouge & Raidillon \u722C\u5761");
         D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial sweep over Eau Rouge & Raidillon climb");
 
-        // [1] TopDown: Full Ardennes 7.004 km circuit overview
-        D.ShowcaseCameras[1].TargetCm = FVector(0.0, 0.0, 3500.0);
-        D.ShowcaseCameras[1].AzimuthBaseDeg = -110.0;
-        D.ShowcaseCameras[1].AzimuthSwingDeg = 12.0;
+        // [1] TopDown: Pillar 1 Auto-Framed Full Ardennes 7.004 km circuit overview
+        D.ShowcaseCameras[1].bAutoFrameOverview = true;
+        D.ShowcaseCameras[1].OverviewElevationDeg = 60.0;
+        D.ShowcaseCameras[1].OverviewLeftStationM = 290.0;   // La Source (left on 2D diagram)
+        D.ShowcaseCameras[1].OverviewRightStationM = 2250.0; // Les Combes (right on 2D diagram)
+        D.ShowcaseCameras[1].TargetCm = FVector(-13386.0, -25960.0, 5110.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = 138.0;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
-        D.ShowcaseCameras[1].DistanceCm = 115000.0;
-        D.ShowcaseCameras[1].AltitudeCm = 92000.0;
+        D.ShowcaseCameras[1].DistanceCm = 198500.0;
+        D.ShowcaseCameras[1].AltitudeCm = 273200.0;
         D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
         D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
-        D.ShowcaseCameras[1].RightFrameBiasCm = 8000.0;
+        D.ShowcaseCameras[1].RightFrameBiasCm = -34118.0;
+        D.ShowcaseCameras[1].TargetUpBiasCm = 4874.0;
         D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
-        D.ShowcaseCameras[1].FovDeg = 46.f;
+        D.ShowcaseCameras[1].FovDeg = 60.f;
         D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SPA-FRANCORCHAMPS");
-        D.ShowcaseCameras[1].CaptionZh = TEXT("\u65AF\u5E15\u8D5B\u9053\u5168\u666F");
-        D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of the 7.004 km Ardennes loop");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u65AF\u5E15\u8D5B\u9053\u5168\u56FE");
+        D.ShowcaseCameras[1].ShortDescription = TEXT("Auto-framed helicopter overview of the 7.004 km Ardennes loop");
 
-        // [2] Cinematic: Pouhon fast double-apex downhill left
-        D.ShowcaseCameras[2].TargetCm = FVector(22000.0, -24000.0, 3900.0);
-        D.ShowcaseCameras[2].AzimuthBaseDeg = 35.0;
-        D.ShowcaseCameras[2].AzimuthSwingDeg = 18.0;
+        // [2] Cinematic: True Pouhon fast double-apex downhill left (s = 3740 m)
+        D.ShowcaseCameras[2].TargetCm = FVector(28400.0, -15000.0, 3800.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = -148.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
-        D.ShowcaseCameras[2].DistanceCm = 24000.0;
-        D.ShowcaseCameras[2].AltitudeCm = 9500.0;
-        D.ShowcaseCameras[2].AltitudeSwingCm = 500.0;
-        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.24;
-        D.ShowcaseCameras[2].RightFrameBiasCm = 2800.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = 250.0;
-        D.ShowcaseCameras[2].FovDeg = 45.f;
+        D.ShowcaseCameras[2].DistanceCm = 43000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 17500.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 450.0;
+        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.22;
+        D.ShowcaseCameras[2].RightFrameBiasCm = -7500.0;
+        D.ShowcaseCameras[2].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = -600.0;
+        D.ShowcaseCameras[2].FovDeg = 54.f;
+        D.ShowcaseCameras[2].FocusStationsM[0] = 3620.0; // Pouhon entry
+        D.ShowcaseCameras[2].FocusStationsM[1] = 3740.0; // Pouhon double apex
+        D.ShowcaseCameras[2].FocusStationsM[2] = 3880.0; // Pouhon exit
+        D.ShowcaseCameras[2].FocusStationCount = 3;
         D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  POUHON DOUBLE APEX");
         D.ShowcaseCameras[2].CaptionZh = TEXT("Pouhon \u53CC\u5F2F\u5FC3");
         D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over Pouhon double-apex left");
@@ -457,53 +498,71 @@ namespace
         D.Atmosphere.CloudCoverage = 0.35f;
         D.Atmosphere.SkyIntensity = 1.05f;
 
-        // [0] Orbit: Main Straight, FIA Pit Building, Start Gantry & Iconic Suzuka Ferris Wheel skyline!
-        D.ShowcaseCameras[0].TargetCm = FVector(76500.0, 10500.0, 2400.0);
-        D.ShowcaseCameras[0].AzimuthBaseDeg = 148.0;
-        D.ShowcaseCameras[0].AzimuthSwingDeg = 14.0;
+        // [0] Orbit: Open-corridor Main Straight, FIA Pit Complex & full Suzuka Ferris Wheel skyline!
+        D.ShowcaseCameras[0].TargetCm = FVector(76500.0, 10500.0, 1600.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = -148.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 5.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 29000.0;
-        D.ShowcaseCameras[0].AltitudeCm = 7600.0;
-        D.ShowcaseCameras[0].AltitudeSwingCm = 480.0;
-        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.22;
-        D.ShowcaseCameras[0].RightFrameBiasCm = -4600.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = 850.0;
-        D.ShowcaseCameras[0].FovDeg = 46.f;
+        D.ShowcaseCameras[0].DistanceCm = 44000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 13500.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 400.0;
+        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
+        D.ShowcaseCameras[0].RightFrameBiasCm = 1200.0;
+        D.ShowcaseCameras[0].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = -600.0;
+        D.ShowcaseCameras[0].FovDeg = 54.f;
+        D.ShowcaseCameras[0].FocusStationsM[0] = 0.0;   // Start/Finish
+        D.ShowcaseCameras[0].FocusStationsM[1] = 140.0; // Pit Straight
+        D.ShowcaseCameras[0].FocusStationsM[2] = 280.0; // T1 Approach
+        D.ShowcaseCameras[0].FocusStationCount = 3;
+        D.ShowcaseCameras[0].bHasFocusLandmark = true;
+        D.ShowcaseCameras[0].FocusLandmarkCm = FVector(92500.0, 17500.0, 4500.0); // Suzuka Ferris Wheel hub
         D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  MAIN STRAIGHT & FERRIS WHEEL");
         D.ShowcaseCameras[0].CaptionZh = TEXT("\u4E3B\u76F4\u9053 \u00B7 \u5927\u89C2\u89C8\u8F66");
-        D.ShowcaseCameras[0].ShortDescription = TEXT("Hero aerial over Main Straight, FIA Pits & iconic Suzuka Ferris Wheel");
+        D.ShowcaseCameras[0].ShortDescription = TEXT("Open-corridor aerial over Main Straight, FIA Pits & iconic Suzuka Ferris Wheel");
 
-        // [1] TopDown: Full 5.807 km Figure-8 helicopter overview with Crossover Bridge clearly visible
-        D.ShowcaseCameras[1].TargetCm = FVector(0.0, -4000.0, 2200.0);
-        D.ShowcaseCameras[1].AzimuthBaseDeg = -90.0;
-        D.ShowcaseCameras[1].AzimuthSwingDeg = 10.0;
+        // [1] TopDown: Pillar 1 Auto-Framed 5.807 km Figure-8 overview aligned 1:1 with 2D diagram
+        D.ShowcaseCameras[1].bAutoFrameOverview = true;
+        D.ShowcaseCameras[1].OverviewElevationDeg = 60.0;
+        D.ShowcaseCameras[1].OverviewLeftStationM = 3660.0; // Spoon (left on 2D diagram)
+        D.ShowcaseCameras[1].OverviewRightStationM = 520.0; // T1/T2 (right on 2D diagram)
+        D.ShowcaseCameras[1].TargetCm = FVector(3057.0, -9736.0, 2020.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = 110.3;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
-        D.ShowcaseCameras[1].DistanceCm = 112000.0;
-        D.ShowcaseCameras[1].AltitudeCm = 88000.0;
+        D.ShowcaseCameras[1].DistanceCm = 166500.0;
+        D.ShowcaseCameras[1].AltitudeCm = 229200.0;
         D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
         D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
-        D.ShowcaseCameras[1].RightFrameBiasCm = 8000.0;
+        D.ShowcaseCameras[1].RightFrameBiasCm = -38848.0;
+        D.ShowcaseCameras[1].TargetUpBiasCm = 4089.0;
         D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
-        D.ShowcaseCameras[1].FovDeg = 46.f;
+        D.ShowcaseCameras[1].FovDeg = 60.f;
         D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SUZUKA FIGURE-8");
-        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94C3\u9E7F 8 \u5B57\u5F62\u5168\u666F");
-        D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of the 5.807 km Suzuka Figure-8 loop");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94C3\u9E7F 8 \u5B57\u5F62\u5168\u56FE");
+        D.ShowcaseCameras[1].ShortDescription = TEXT("Auto-framed helicopter overview of the 5.807 km Suzuka Figure-8 loop");
 
-        // [2] Cinematic: Undulating Esses flowing toward the 3D Crossover Bridge
-        D.ShowcaseCameras[2].TargetCm = FVector(34000.0, 4500.0, 2400.0);
-        D.ShowcaseCameras[2].AzimuthBaseDeg = 28.0;
-        D.ShowcaseCameras[2].AzimuthSwingDeg = 16.0;
+        // [2] Cinematic: True 60.07 deg 3D Crossover Bridge & 130R (s = 4691 m / 2313 m)
+        D.ShowcaseCameras[2].TargetCm = FVector(-18960.0, -3300.0, 2950.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = -52.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 6.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
-        D.ShowcaseCameras[2].DistanceCm = 34000.0;
-        D.ShowcaseCameras[2].AltitudeCm = 11000.0;
-        D.ShowcaseCameras[2].AltitudeSwingCm = 520.0;
-        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.24;
-        D.ShowcaseCameras[2].RightFrameBiasCm = 3200.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = 300.0;
-        D.ShowcaseCameras[2].FovDeg = 46.f;
-        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  ESSES & CROSSOVER BRIDGE");
-        D.ShowcaseCameras[2].CaptionZh = TEXT("S \u5F2F \u00B7 \u7ACB\u4F53\u4EA4\u53C9\u6865");
-        D.ShowcaseCameras[2].ShortDescription = TEXT("Dramatic sweep over the undulating Esses toward the 3D Crossover Bridge");
+        D.ShowcaseCameras[2].DistanceCm = 38000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 13800.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 400.0;
+        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.22;
+        D.ShowcaseCameras[2].RightFrameBiasCm = -2400.0;
+        D.ShowcaseCameras[2].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = -800.0;
+        D.ShowcaseCameras[2].FovDeg = 54.f;
+        D.ShowcaseCameras[2].FocusStationsM[0] = 2220.0; // Degner 2 exit into Underpass
+        D.ShowcaseCameras[2].FocusStationsM[1] = 2313.0; // Underpass
+        D.ShowcaseCameras[2].FocusStationsM[2] = 4691.0; // Overpass Arch
+        D.ShowcaseCameras[2].FocusStationsM[3] = 4780.0; // 130R approach
+        D.ShowcaseCameras[2].FocusStationCount = 4;
+        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  3D CROSSOVER BRIDGE & 130R");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("\u7ACB\u4F53\u4EA4\u53C9\u6865 \u00B7 130R");
+        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over the 60.07 deg 3D Crossover Bridge & 130R");
 
         D.CornerNames = {
             TEXT("First Curve"), TEXT("S-Curves"), TEXT("Dunlop Curve"), TEXT("Degner 1"),

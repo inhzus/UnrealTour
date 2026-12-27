@@ -1,4 +1,5 @@
 #include "TourSlateAIGrid.h"
+#include "../Menu/TourMenuSafeFrame.h"
 #include "TourDisplayInternal.h"
 #include "../TourMode.h"
 #include "../TourRaceSession.h"
@@ -364,7 +365,12 @@ FTourHudRect ComputeTriggerChipRectSlate(TourMenu::EPage Page)
     }
     if (Page == TourMenu::EPage::Track)
     {
-        return FTourHudRect{770.f, 691.f, 224.f, 32.f, true};
+        return FTourHudRect{
+            TourMenuSafeFrame::AiTriggerChip.X,
+            TourMenuSafeFrame::AiTriggerChip.Y,
+            TourMenuSafeFrame::AiTriggerChip.W,
+            TourMenuSafeFrame::AiTriggerChip.H,
+            true};
     }
     return {};
 }

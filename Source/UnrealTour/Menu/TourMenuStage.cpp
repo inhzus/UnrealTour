@@ -1,5 +1,6 @@
 #include "TourMenuStage.h"
 #include "TourMenuModel.h"
+#include "TourMenuSafeFrame.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Rendering/TourLookDev.h"
@@ -56,6 +57,319 @@ namespace TourMenuStageInternal
             Child->GetComponents<UPrimitiveComponent>(ChildPrims);
             for (UPrimitiveComponent* P : ChildPrims) EnableShowroomLightingChannels(P);
         }
+    }
+    bool IsDeterministicMenuCaptureCmd()
+    {
+        if (GIsAutomationTesting) return true;
+        const TCHAR* Cmd = FCommandLine::Get();
+        if (FParse::Param(Cmd, TEXT("TourMenuCapture"))) return true;
+        FString ShotPath;
+        return !GIsEditor && FParse::Value(Cmd, TEXT("TourMenuShot="), ShotPath, false) && !ShotPath.IsEmpty();
+    }
+
+    TourTrackRegistry::FShowcaseCameraPreset MakeOverviewCandidate(
+        const TourTrackRegistry::FShowcaseCameraPreset& BasePreset,
+        const FVector& ObbCenterCm,
+        double AzimuthDeg,
+        double SlantDistCm,
+        double ElevationDeg,
+        float TargetSlateX,
+        float TargetSlateY,
+        float AspectRatio)
+    {
+        TourTrackRegistry::FShowcaseCameraPreset Out = BasePreset;
+        Out.TargetCm = ObbCenterCm;
+        Out.AzimuthBaseDeg = AzimuthDeg;
+        const double ElevRad = FMath::DegreesToRadians(FMath::Clamp(ElevationDeg, 20.0, 82.0));
+        Out.DistanceCm = SlantDistCm * FMath::Cos(ElevRad);
+        Out.AltitudeCm = SlantDistCm * FMath::Sin(ElevRad);
+        Out.AltitudeSwingCm = 0.0;
+        Out.TargetZBiasCm = 0.0;
+
+        double TargetNdcX = 0.0, TargetNdcY = 0.0;
+        TourMenuSafeFrame::CircuitSlateToNdc(TargetSlateX, TargetSlateY, AspectRatio, TargetNdcX, TargetNdcY);
+        double TanHalfX = 0.0, TanHalfY = 0.0;
+        TourMenuSafeFrame::ComputeMaintainYFovHalfTangents(Out.FovDeg, AspectRatio, TanHalfX, TanHalfY);
+
+        Out.RightFrameBiasCm = TargetNdcX * SlantDistCm * TanHalfX;
+        Out.TargetUpBiasCm = -TargetNdcY * SlantDistCm * TanHalfY;
+        return Out;
+    }
+
+    bool CheckOverviewContained(
+        const TourTrackRegistry::FShowcaseCameraPreset& Candidate,
+        const TArray<FVector>& EnvelopePts,
+        float AspectRatio,
+        float MarginPx,
+        TArrayView<const double> SwaySamples,
+        const FVector& LeftLandmarkCm,
+        const FVector& RightLandmarkCm)
+    {
+        for (const double Sway : SwaySamples)
+        {
+            FVector Eye = FVector::ZeroVector;
+            FRotator Rot = FRotator::ZeroRotator;
+            float Fov = Candidate.FovDeg;
+            ATourMenuStage::EvaluateShowcaseCameraPoseAtSway(Candidate, Sway, 0.0, Eye, Rot, Fov);
+
+            float LeftSX = 0.f, LeftSY = 0.f, RightSX = 0.f, RightSY = 0.f;
+            double LeftDepth = 0.0, RightDepth = 0.0;
+            if (!TourMenuSafeFrame::ProjectWorldToCircuitSlate(Eye, Rot, Fov, AspectRatio, LeftLandmarkCm, LeftSX, LeftSY, LeftDepth) ||
+                !TourMenuSafeFrame::ProjectWorldToCircuitSlate(Eye, Rot, Fov, AspectRatio, RightLandmarkCm, RightSX, RightSY, RightDepth) ||
+                LeftDepth <= 100.0 || RightDepth <= 100.0 || LeftSX >= RightSX)
+            {
+                return false;
+            }
+
+            for (const FVector& Pt : EnvelopePts)
+            {
+                float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
+                double Depth = 0.0;
+                if (!TourMenuSafeFrame::ProjectWorldToCircuitSlate(Eye, Rot, Fov, AspectRatio, Pt, SX, SY, Depth, &NdcX, &NdcY))
+                {
+                    return false;
+                }
+                if (Depth <= 100.0 || FMath::Abs(NdcX) > 0.985f || FMath::Abs(NdcY) > 0.985f)
+                {
+                    return false;
+                }
+                if (!TourMenuSafeFrame::IsPointInCircuitOverviewSafeRegion(SX, SY, MarginPx))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    // Pillar 1: Geometry-Driven Auto-Framed Full-Circuit Overview Solver.
+    // Computes 2D PCA + OBB locked to 2D Circuit Diagram L->R polarity, then solves the
+    // tightest helicopter slant distance guaranteeing 100.0% road-edge containment inside
+    // TourMenuSafeFrame::IsPointInCircuitOverviewSafeRegion across all sway extrema.
+    TourTrackRegistry::FShowcaseCameraPreset SolveAutoOverviewCamera(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        const TourTrackRegistry::FShowcaseCameraPreset& BasePreset,
+        float AspectRatio)
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
+        const int32 N = Survey->Line.Num();
+        if (N < 16)
+        {
+            return BasePreset;
+        }
+
+        // 1. Sample full 3D centerline + left/right road edges (plus 2.5 m kerb buffer).
+        const int32 DenseStep = FMath::Max(1, N / 740);
+        TArray<FVector> DensePts;
+        DensePts.Reserve((N / DenseStep + 2) * 2);
+
+        FVector2D MeanXY = FVector2D::ZeroVector;
+        for (int32 I = 0; I < N; ++I)
+        {
+            MeanXY.X += Survey->Line[I].X;
+            MeanXY.Y += Survey->Line[I].Y;
+        }
+        MeanXY /= double(N);
+
+        double Cxx = 0.0, Cxy = 0.0, Cyy = 0.0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double DX = Survey->Line[I].X - MeanXY.X;
+            const double DY = Survey->Line[I].Y - MeanXY.Y;
+            Cxx += DX * DX;
+            Cxy += DX * DY;
+            Cyy += DY * DY;
+
+            if ((I % DenseStep) == 0)
+            {
+                const FVector C = Survey->Line[I];
+                const FVector R = Survey->Right(I);
+                const double HW = Survey->Width(I) + 250.0;
+                DensePts.Add(C - R * HW);
+                DensePts.Add(C + R * HW);
+            }
+        }
+
+        // Order extreme boundary points first so branch-and-bound containment checks
+        // reject infeasible candidates in O(1) iterations without skipping any hairpin apex.
+        TArray<FVector> SearchPts;
+        SearchPts.Reserve(DensePts.Num());
+        TArray<int32> ExtremeIndices;
+        ExtremeIndices.Reserve(16);
+        for (int32 DirIdx = 0; DirIdx < 16; ++DirIdx)
+        {
+            const double Ang = double(DirIdx) * (2.0 * UE_DOUBLE_PI / 16.0);
+            const FVector2D Dir(FMath::Cos(Ang), FMath::Sin(Ang));
+            double BestDot = -TNumericLimits<double>::Max();
+            int32 BestIdx = 0;
+            for (int32 PIdx = 0; PIdx < DensePts.Num(); ++PIdx)
+            {
+                const double D = DensePts[PIdx].X * Dir.X + DensePts[PIdx].Y * Dir.Y;
+                if (D > BestDot)
+                {
+                    BestDot = D;
+                    BestIdx = PIdx;
+                }
+            }
+            ExtremeIndices.AddUnique(BestIdx);
+        }
+        for (const int32 Idx : ExtremeIndices) SearchPts.Add(DensePts[Idx]);
+        for (int32 PIdx = 0; PIdx < DensePts.Num(); ++PIdx)
+        {
+            if (!ExtremeIndices.Contains(PIdx)) SearchPts.Add(DensePts[PIdx]);
+        }
+
+        // 2. Principal axis + 2D Circuit Diagram L->R sign lock.
+        const double Theta = 0.5 * FMath::Atan2(2.0 * Cxy, Cxx - Cyy);
+        FVector2D UMajor(FMath::Cos(Theta), FMath::Sin(Theta));
+        const FVector LeftLandmarkCm = Survey->At(Survey->SampleIndex(BasePreset.OverviewLeftStationM * 100.0));
+        const FVector RightLandmarkCm = Survey->At(Survey->SampleIndex(BasePreset.OverviewRightStationM * 100.0));
+        const FVector2D LandmarkDir(RightLandmarkCm.X - LeftLandmarkCm.X, RightLandmarkCm.Y - LeftLandmarkCm.Y);
+        if (FVector2D::DotProduct(LandmarkDir, UMajor) < 0.0)
+        {
+            UMajor = -UMajor;
+        }
+        const FVector2D UMinor(-UMajor.Y, UMajor.X);
+
+        double MinMaj = TNumericLimits<double>::Max(), MaxMaj = -TNumericLimits<double>::Max();
+        double MinMin = TNumericLimits<double>::Max(), MaxMin = -TNumericLimits<double>::Max();
+        for (int32 I = 0; I < N; ++I)
+        {
+            const FVector2D Rel(Survey->Line[I].X - MeanXY.X, Survey->Line[I].Y - MeanXY.Y);
+            const double ProjMaj = FVector2D::DotProduct(Rel, UMajor);
+            const double ProjMin = FVector2D::DotProduct(Rel, UMinor);
+            MinMaj = FMath::Min(MinMaj, ProjMaj);
+            MaxMaj = FMath::Max(MaxMaj, ProjMaj);
+            MinMin = FMath::Min(MinMin, ProjMin);
+            MaxMin = FMath::Max(MaxMin, ProjMin);
+        }
+        const FVector2D ObbCenterXY = MeanXY
+            + UMajor * (0.5 * (MinMaj + MaxMaj))
+            + UMinor * (0.5 * (MinMin + MaxMin));
+        const FVector ObbCenterCm(ObbCenterXY.X, ObbCenterXY.Y, 0.5 * (Survey->MinZCm + Survey->MaxZCm));
+
+        // UE left-handed basis: Right_xy = (sin(Az), -cos(Az)) == UMajor -> Az = atan2(UMajor.X, -UMajor.Y).
+        const double AzBaseDeg = FMath::RadiansToDegrees(FMath::Atan2(UMajor.X, -UMajor.Y));
+        const double ElevDeg = BasePreset.OverviewElevationDeg > 1.0 ? BasePreset.OverviewElevationDeg : 54.0;
+
+        // 3. Exact branch-and-bound search over full dense envelope for tightest UI-safe framing.
+        constexpr float SolveMarginPx = 18.f;
+        constexpr double MinSlantCm = 60000.0;
+        constexpr double MaxSlantCm = 900000.0;
+        static constexpr double CoarseSways[] = {-1.0, 0.0, 1.0};
+        static constexpr double FullSways[] = {-1.0, -0.5, 0.0, 0.5, 1.0};
+        static constexpr double AzDeltas[] = {-12.0, -8.0, -4.0, 0.0, 4.0, 8.0, 12.0};
+        static constexpr float TargetSXGrid[] = {510.f, 540.f, 570.f, 600.f, 630.f, 660.f, 690.f, 720.f};
+        static constexpr float TargetSYGrid[] = {360.f, 385.f, 410.f, 435.f, 460.f};
+
+        double BestScore = MaxSlantCm * 2.0;
+        double BestSlantCm = MaxSlantCm;
+        double BestAzDeg = AzBaseDeg;
+        float BestSX = 615.f;
+        float BestSY = 410.f;
+        bool bFoundAny = false;
+
+        for (const double dAz : AzDeltas)
+        {
+            const double CandAz = AzBaseDeg + dAz;
+            const double AzPenalty = 1.0 + 0.0005 * FMath::Abs(dAz);
+            for (const float CandSX : TargetSXGrid)
+            {
+                for (const float CandSY : TargetSYGrid)
+                {
+                    const double PruneHi = bFoundAny ? FMath::Min(MaxSlantCm, (BestScore / AzPenalty) * 1.01) : MaxSlantCm;
+                    if (PruneHi <= MinSlantCm) continue;
+
+                    const auto HiCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, PruneHi, ElevDeg, CandSX, CandSY, AspectRatio);
+                    if (!CheckOverviewContained(HiCand, SearchPts, AspectRatio, SolveMarginPx, CoarseSways, LeftLandmarkCm, RightLandmarkCm))
+                    {
+                        continue;
+                    }
+
+                    double Lo = MinSlantCm;
+                    double Hi = PruneHi;
+                    for (int32 Iter = 0; Iter < 14; ++Iter)
+                    {
+                        const double Mid = 0.5 * (Lo + Hi);
+                        const auto MidCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, CandAz, Mid, ElevDeg, CandSX, CandSY, AspectRatio);
+                        if (CheckOverviewContained(MidCand, SearchPts, AspectRatio, SolveMarginPx, CoarseSways, LeftLandmarkCm, RightLandmarkCm))
+                        {
+                            Hi = Mid;
+                        }
+                        else
+                        {
+                            Lo = Mid;
+                        }
+                    }
+
+                    const double Score = Hi * AzPenalty;
+                    if (!bFoundAny || Score < BestScore)
+                    {
+                        bFoundAny = true;
+                        BestScore = Score;
+                        BestSlantCm = Hi;
+                        BestAzDeg = CandAz;
+                        BestSX = CandSX;
+                        BestSY = CandSY;
+                    }
+                }
+            }
+        }
+
+        if (!bFoundAny)
+        {
+            return BasePreset;
+        }
+
+        // 4. Final exact 20-step binary search on full dense road-edge envelope across all 5 sway samples.
+        double Lo = FMath::Max(MinSlantCm, BestSlantCm * 0.92);
+        double Hi = MaxSlantCm;
+        const auto QuickHi = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, BestSlantCm * 1.06, ElevDeg, BestSX, BestSY, AspectRatio);
+        if (CheckOverviewContained(QuickHi, SearchPts, AspectRatio, SolveMarginPx, FullSways, LeftLandmarkCm, RightLandmarkCm))
+        {
+            Hi = BestSlantCm * 1.06;
+        }
+        for (int32 Iter = 0; Iter < 20; ++Iter)
+        {
+            const double Mid = 0.5 * (Lo + Hi);
+            const auto MidCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Mid, ElevDeg, BestSX, BestSY, AspectRatio);
+            if (CheckOverviewContained(MidCand, SearchPts, AspectRatio, SolveMarginPx, FullSways, LeftLandmarkCm, RightLandmarkCm))
+            {
+                Hi = Mid;
+            }
+            else
+            {
+                Lo = Mid;
+            }
+        }
+
+        // Apply 2.0% breathing margin while keeping 100.0% containment verified.
+        const double FinalSlantCm = Hi * 1.02;
+        const auto FinalCand = MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, FinalSlantCm, ElevDeg, BestSX, BestSY, AspectRatio);
+        if (CheckOverviewContained(FinalCand, SearchPts, AspectRatio, 16.f, FullSways, LeftLandmarkCm, RightLandmarkCm))
+        {
+            return FinalCand;
+        }
+        return MakeOverviewCandidate(BasePreset, ObbCenterCm, BestAzDeg, Hi * 1.005, ElevDeg, BestSX, BestSY, AspectRatio);
+    }
+
+    const TourTrackRegistry::FShowcaseCameraPreset& GetCachedAutoOverview(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        const TourTrackRegistry::FShowcaseCameraPreset& BasePreset,
+        float AspectRatio)
+    {
+        const int32 AspectKey = FMath::Clamp(FMath::RoundToInt(AspectRatio * 1000.f), 500, 4000);
+        const uint64 CacheKey = (uint64(uint8(CircuitId)) << 32) | uint64(uint32(AspectKey));
+        static TMap<uint64, TourTrackRegistry::FShowcaseCameraPreset> Cache;
+        static FCriticalSection CacheMutex;
+        FScopeLock Lock(&CacheMutex);
+        if (const auto* Existing = Cache.Find(CacheKey))
+        {
+            return *Existing;
+        }
+        const float QuantizedAspect = float(AspectKey) * 0.001f;
+        TourTrackRegistry::FShowcaseCameraPreset Solved = SolveAutoOverviewCamera(CircuitId, BasePreset, QuantizedAspect);
+        return Cache.Add(CacheKey, MoveTemp(Solved));
     }
 }
 
@@ -580,24 +894,72 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
     }
 }
 
+TourTrackRegistry::FShowcaseCameraPreset ATourMenuStage::ResolveShowcaseCameraPreset(
+    TourTrackRegistry::ETourCircuitId CircuitId, TourMenu::EMapView InView, float AspectRatio)
+{
+    const int32 ViewIdx = TourMenu::WrapIndex(int32(InView), int32(TourMenu::EMapView::Count));
+    const TourTrackRegistry::FShowcaseCameraPreset& Base =
+        TourTrackRegistry::ById(CircuitId).ShowcaseCameras[ViewIdx];
+    if (!Base.bAutoFrameOverview)
+    {
+        return Base;
+    }
+    const float SafeAspect = (FMath::IsFinite(AspectRatio) && AspectRatio > 0.5f) ? AspectRatio : (16.f / 9.f);
+    return TourMenuStageInternal::GetCachedAutoOverview(CircuitId, Base, SafeAspect);
+}
+
+void ATourMenuStage::EvaluateShowcaseCameraPoseAtSway(
+    const TourTrackRegistry::FShowcaseCameraPreset& Cam, double SwayNorm, double AltNorm,
+    FVector& OutLocation, FRotator& OutRotation, float& OutFov)
+{
+    const FVector Target = Cam.TargetCm;
+    const double Az = FMath::DegreesToRadians(Cam.AzimuthBaseDeg + Cam.AzimuthSwingDeg * SwayNorm);
+    const double Alt = Cam.AltitudeCm + Cam.AltitudeSwingCm * AltNorm;
+    OutLocation = Target + FVector(FMath::Cos(Az) * Cam.DistanceCm, FMath::Sin(Az) * Cam.DistanceCm, Alt);
+    const FVector Forward = (Target - OutLocation).GetSafeNormal();
+    const FVector Right = (FVector::UpVector ^ Forward).GetSafeNormal();
+    const FVector CamUp = (Forward ^ Right).GetSafeNormal();
+    const FVector FramedTarget = Target
+        - Right * Cam.RightFrameBiasCm
+        + CamUp * Cam.TargetUpBiasCm
+        + FVector(0., 0., Cam.TargetZBiasCm);
+    OutRotation = FRotationMatrix::MakeFromX(FramedTarget - OutLocation).Rotator();
+    OutFov = Cam.FovDeg;
+}
+
+void ATourMenuStage::EvaluateShowcaseCameraPose(
+    const TourTrackRegistry::FShowcaseCameraPreset& Cam, double ClockS,
+    FVector& OutLocation, FRotator& OutRotation, float& OutFov)
+{
+    const double SwayNorm = FMath::Sin(ClockS * Cam.AzimuthFreqRadS);
+    const double AltNorm = FMath::Sin(ClockS * Cam.AltitudeFreqRadS);
+    EvaluateShowcaseCameraPoseAtSway(Cam, SwayNorm, AltNorm, OutLocation, OutRotation, OutFov);
+}
+
+void ATourMenuStage::SetCircuitAspectRatio(float AspectRatio)
+{
+    if (!FMath::IsFinite(AspectRatio) || AspectRatio < 0.5f || AspectRatio > 4.0f) return;
+    if (!FMath::IsNearlyEqual(CircuitAspectRatio, AspectRatio, 1.e-3f))
+    {
+        CircuitAspectRatio = AspectRatio;
+        bCircuitCameraInit = false;
+        TickCamera(0.f);
+    }
+}
+
 void ATourMenuStage::TickCamera(float Dt)
 {
-    // Circuit Select live perspective hero camera driven by the active circuit descriptor.
-    const int32 ViewIdx = TourMenu::WrapIndex(int32(View), int32(TourMenu::EMapView::Count));
-    const TourTrackRegistry::FShowcaseCameraPreset& Cam =
-        TourTrackRegistry::ById(ActiveCircuitId).ShowcaseCameras[ViewIdx];
-    const double T = StageClock;
-    const FVector Target = Cam.TargetCm;
-    const double Az = FMath::DegreesToRadians(Cam.AzimuthBaseDeg + Cam.AzimuthSwingDeg * FMath::Sin(T * Cam.AzimuthFreqRadS));
-    const double Alt = Cam.AltitudeCm + Cam.AltitudeSwingCm * FMath::Sin(T * Cam.AltitudeFreqRadS);
-    const FVector TargetCircuitLoc = Target + FVector(FMath::Cos(Az) * Cam.DistanceCm, FMath::Sin(Az) * Cam.DistanceCm, Alt);
-    const FVector Forward = (Target - TargetCircuitLoc).GetSafeNormal();
-    const FVector Right = (FVector::UpVector ^ Forward).GetSafeNormal();
-    const FVector FramedTarget = Target - Right * Cam.RightFrameBiasCm + FVector(0., 0., Cam.TargetZBiasCm);
-    const FRotator TargetCircuitRot = FRotationMatrix::MakeFromX(FramedTarget - TargetCircuitLoc).Rotator();
-    const float TargetCircuitFov = Cam.FovDeg;
+    // Circuit Select live perspective hero camera driven by the active circuit descriptor
+    // (or Pillar 1 Auto-Framed Overview Solver when bAutoFrameOverview is enabled).
+    const TourTrackRegistry::FShowcaseCameraPreset Cam =
+        ResolveShowcaseCameraPreset(ActiveCircuitId, View, CircuitAspectRatio);
+    const bool bSnap = TourMenuStageInternal::IsDeterministicMenuCaptureCmd();
+    const double EvalClock = bSnap ? 0.0 : StageClock;
+    FVector TargetCircuitLoc = FVector::ZeroVector;
+    FRotator TargetCircuitRot = FRotator::ZeroRotator;
+    float TargetCircuitFov = Cam.FovDeg;
+    EvaluateShowcaseCameraPose(Cam, EvalClock, TargetCircuitLoc, TargetCircuitRot, TargetCircuitFov);
 
-    const bool bSnap = GIsAutomationTesting || FParse::Param(FCommandLine::Get(), TEXT("TourMenuCapture"));
     if (!bCircuitCameraInit || bSnap)
     {
         CurCircuitLoc = TargetCircuitLoc;
@@ -631,7 +993,7 @@ void ATourMenuStage::Tick(float Dt)
     Super::Tick(Dt);
     if (!EnsureInitialized()) return;
     StageClock += Dt;
-    const bool bSnap = GIsAutomationTesting || FParse::Param(FCommandLine::Get(), TEXT("TourMenuCapture"));
+    const bool bSnap = TourMenuStageInternal::IsDeterministicMenuCaptureCmd();
     if (PreviewCar && bShowroomVisible)
     {
         if (!bSnap)
@@ -651,6 +1013,15 @@ void ATourMenuStage::Tick(float Dt)
 void ATourMenuStage::GetCircuitCameraView(float AspectRatio, FVector& OutLocation, FRotator& OutRotation,
                                           float& OutFov) const
 {
+    if (FMath::IsFinite(AspectRatio) && AspectRatio >= 0.5f && AspectRatio <= 4.0f &&
+        !FMath::IsNearlyEqual(CircuitAspectRatio, AspectRatio, 1.e-3f))
+    {
+        const TourTrackRegistry::FShowcaseCameraPreset Cam =
+            ResolveShowcaseCameraPreset(ActiveCircuitId, View, AspectRatio);
+        const bool bSnap = TourMenuStageInternal::IsDeterministicMenuCaptureCmd();
+        EvaluateShowcaseCameraPose(Cam, bSnap ? 0.0 : StageClock, OutLocation, OutRotation, OutFov);
+        return;
+    }
     OutLocation = CurCircuitLoc;
     OutRotation = CurCircuitRot;
     OutFov = CurCircuitFov;

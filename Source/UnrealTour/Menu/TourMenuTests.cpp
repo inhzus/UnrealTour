@@ -3,6 +3,8 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "TourMenuModel.h"
+#include "TourMenuSafeFrame.h"
+#include "TourMenuStage.h"
 #include "TourLocalization.h"
 #include "TourInputGlyphs.h"
 #include "TourMenuMap.h"
@@ -279,7 +281,7 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestEqual(TEXT("Suzuka Overview location caption"),
             MapViewLocationCaption(EMapView::TopDown, &Tracks[SuzukaIndex]), FString(TEXT("SUZUKA FIGURE-8")));
         TestEqual(TEXT("Suzuka Trackside location caption"),
-            MapViewLocationCaption(EMapView::Cinematic, &Tracks[SuzukaIndex]), FString(TEXT("ESSES & CROSSOVER BRIDGE")));
+            MapViewLocationCaption(EMapView::Cinematic, &Tracks[SuzukaIndex]), FString(TEXT("3D CROSSOVER BRIDGE & 130R")));
     }
     EMapView Ignored = EMapView::Orbit;
     TestFalse(TEXT("Unknown map view rejected"), ParseMapView(TEXT("sideways"), Ignored));
@@ -1499,6 +1501,331 @@ bool FTourAILineupTest::RunTest(const FString&)
         TestEqual(TEXT("ZH Modal title"), FString(ModalTitleLabel()), FString(TEXT("\u81EA\u5B9A\u4E49 AI \u9635\u5BB9")));
         TestEqual(TEXT("ZH Random Fill"), FString(ActionButtonLabel(EAction::RandomFill)), FString(TEXT("\u968F\u673A\u91CD\u586B")));
         TestEqual(TEXT("ZH Default button"), FString(ActionButtonLabel(EAction::ResetDefault)), FString(TEXT("\u6062\u590D\u9ED8\u8BA4")));
+    }
+
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuShowcaseCamerasTest, "UnrealTour.Menu.ShowcaseCameras",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourTrackRegistry;
+    using namespace TourMenuSafeFrame;
+
+    // 1. Verify single-source-of-truth UI Safe Polygon contract (Hero strict vs Owner-approved Overview).
+    TestFalse(TEXT("Header bar excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(800.f, 50.f, 16.f));
+    TestFalse(TEXT("Header bar excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(800.f, 50.f, 16.f));
+    TestFalse(TEXT("Right 2D Map excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(1350.f, 250.f, 16.f));
+    TestFalse(TEXT("Right Camera Card excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(1350.f, 490.f, 16.f));
+    TestFalse(TEXT("AI Trigger Chip excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(880.f, 705.f, 16.f));
+    TestFalse(TEXT("Bottom Session Dock excluded in Overview safe region"), IsPointInCircuitOverviewSafeRegion(600.f, 770.f, 16.f));
+    TestFalse(TEXT("Top-Left Title Card excluded in Hero safe region"), IsPointInCircuitHeroSafeRegion(250.f, 200.f, 16.f));
+    TestTrue(TEXT("Top-Left Title Card permitted for outer overview pass-through"), IsPointInCircuitOverviewSafeRegion(250.f, 200.f, 16.f));
+    TestTrue(TEXT("Center-left hero canvas safe in both Hero and Overview"),
+        IsPointInCircuitHeroSafeRegion(620.f, 450.f, 16.f) && IsPointInCircuitOverviewSafeRegion(620.f, 450.f, 16.f));
+
+    auto SampleLocalGroundZCm = [](const TourCircuit::FTourCircuitSurvey& Survey, double WorldXCm, double WorldYCm) -> double
+    {
+        bool bCovered = false;
+        const double FallbackM = Survey.FallbackHeightM(WorldXCm, WorldYCm, bCovered);
+        if (bCovered && FMath::IsFinite(FallbackM))
+        {
+            return FallbackM * 100.0;
+        }
+        double BestDistSq = TNumericLimits<double>::Max();
+        double BestZ = Survey.MinZCm;
+        const int32 Step = FMath::Max(1, Survey.Line.Num() / 360);
+        for (int32 I = 0; I < Survey.Line.Num(); I += Step)
+        {
+            const FVector& P = Survey.Line[I];
+            const double D2 = FMath::Square(P.X - WorldXCm) + FMath::Square(P.Y - WorldYCm);
+            if (D2 < BestDistSq)
+            {
+                BestDistSq = D2;
+                BestZ = P.Z;
+            }
+        }
+        return BestZ;
+    };
+
+    struct FRoadsideStructureOBB
+    {
+        FVector Center = FVector::ZeroVector;
+        FVector Along = FVector::ForwardVector;
+        FVector Right = FVector::RightVector;
+        FBox LocalBox = FBox(ForceInit);
+
+        bool IntersectsSegment(const FVector& Start, const FVector& End) const
+        {
+            auto ToLocal = [this](const FVector& P) -> FVector
+            {
+                const FVector D = P - Center;
+                return FVector(FVector::DotProduct(D, Along), FVector::DotProduct(D, Right), D.Z);
+            };
+            const FVector LS = ToLocal(Start);
+            const FVector LE = ToLocal(End);
+            return FMath::LineBoxIntersection(LocalBox, LS, LE, LE - LS);
+        }
+    };
+
+    auto BuildMajorStructureOBBs = [](ETourCircuitId CircuitId, const TourCircuit::FTourCircuitSurvey& Survey) -> TArray<FRoadsideStructureOBB>
+    {
+        TArray<FRoadsideStructureOBB> Boxes;
+        auto AddRoadsideBox = [&](double StationM, int32 Side, double BackFromWallCm,
+                                  double HalfLenCm, double HalfDepthCm, double HeightCm)
+        {
+            const int32 Row = Survey.SampleIndex(Survey.WrapStationCm(StationM * 100.0));
+            const double Wall = Survey.Wall(Row, Side > 0 ? 1 : 0);
+            const FVector Center = Survey.Offset(Row, double(Side) * (Wall + BackFromWallCm), 0.0);
+            FRoadsideStructureOBB Obb;
+            Obb.Center = Center;
+            Obb.Along = Survey.Along2D(Row);
+            Obb.Right = Survey.Right(Row);
+            Obb.LocalBox = FBox(
+                FVector(-HalfLenCm, -HalfDepthCm, -200.0),
+                FVector(+HalfLenCm, +HalfDepthCm, HeightCm));
+            Boxes.Add(Obb);
+        };
+
+        if (CircuitId == ETourCircuitId::SilverstoneGP)
+        {
+            // Silverstone Main Grandstand (south of Hamilton Straight) & Wing (north of Hamilton Straight).
+            AddRoadsideBox(0.0, +1, 2200.0, 14000.0, 1400.0, 2200.0);
+            AddRoadsideBox(60.0, -1, 2400.0, 16000.0, 1600.0, 2200.0);
+        }
+        else if (CircuitId == ETourCircuitId::SpaFrancorchamps)
+        {
+            // Eau Rouge hillside stand, F1 Pit Complex & Historic Endurance Pits (matching SpaScenery.cpp).
+            AddRoadsideBox(925.0, -1, 1850.0, 4200.0, 1300.0, 2400.0);
+            AddRoadsideBox(6895.0, +1, 2250.0, 4800.0, 1400.0, 2200.0);
+            AddRoadsideBox(6992.0, +1, 2250.0, 4800.0, 1400.0, 2200.0);
+            AddRoadsideBox(488.0, +1, 2080.0, 4500.0, 1200.0, 1800.0);
+            AddRoadsideBox(602.0, +1, 2080.0, 4500.0, 1200.0, 1800.0);
+        }
+        else if (CircuitId == ETourCircuitId::SuzukaGP)
+        {
+            // Suzuka FIA Pit Buildings & Main Grandstands (matching SuzukaScenery.cpp:360-371).
+            AddRoadsideBox(5618.0, +1, 2050.0, 5000.0, 1400.0, 2200.0);
+            AddRoadsideBox(5722.0, +1, 2050.0, 5000.0, 1400.0, 2200.0);
+            AddRoadsideBox(128.0,  +1, 2050.0, 5000.0, 1400.0, 2200.0);
+            AddRoadsideBox(5612.0, -1, 1540.0, 4800.0, 1300.0, 2400.0);
+            AddRoadsideBox(5708.0, -1, 1540.0, 4800.0, 1300.0, 2400.0);
+            AddRoadsideBox(14.0,   -1, 1540.0, 4800.0, 1300.0, 2400.0);
+        }
+        return Boxes;
+    };
+
+    static constexpr ETourCircuitId Circuits[] = {
+        ETourCircuitId::SilverstoneGP,
+        ETourCircuitId::SpaFrancorchamps,
+        ETourCircuitId::SuzukaGP
+    };
+    static constexpr EMapView Views[] = {
+        EMapView::Orbit,
+        EMapView::TopDown,
+        EMapView::Cinematic
+    };
+    static constexpr float Aspects[] = {16.f / 9.f, 16.f / 10.f};
+    static constexpr double SwaySamples[] = {-1.0, -0.5, 0.0, 0.5, 1.0};
+
+    for (const ETourCircuitId CircuitId : Circuits)
+    {
+        const FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
+        const int32 N = Survey->Line.Num();
+        TestTrue(*FString::Printf(TEXT("%s survey populated"), Desc.ShortName), N >= 1000);
+        if (N < 1000) continue;
+
+        const TArray<FRoadsideStructureOBB> StructureBoxes = BuildMajorStructureOBBs(CircuitId, *Survey);
+        const int32 SampleStep = FMath::Max(1, N / 740);
+
+        for (const EMapView View : Views)
+        {
+            const FString ViewTag = FString::Printf(TEXT("%s/%s"), Desc.ShortName, *MapViewId(View));
+
+            for (const float Aspect : Aspects)
+            {
+                const FString CaseTag = FString::Printf(TEXT("%s@%.3f"), *ViewTag, Aspect);
+                const FShowcaseCameraPreset Cam = ATourMenuStage::ResolveShowcaseCameraPreset(CircuitId, View, Aspect);
+
+                // Hero views: validate target anchor lies on/near surveyed track surface.
+                if (View != EMapView::TopDown)
+                {
+                    double BestDist2D = TNumericLimits<double>::Max();
+                    double NearestRoadZ = 0.0;
+                    for (int32 I = 0; I < N; ++I)
+                    {
+                        const double D2D = FVector::Dist2D(Cam.TargetCm, Survey->Line[I]);
+                        if (D2D < BestDist2D)
+                        {
+                            BestDist2D = D2D;
+                            NearestRoadZ = Survey->Line[I].Z;
+                        }
+                    }
+                    const double DeltaZ = FMath::Abs(Cam.TargetCm.Z - NearestRoadZ);
+                    TestTrue(*FString::Printf(TEXT("%s TargetCm horizontal dist <= 35 m (got %.1f m)"), *CaseTag, BestDist2D * 0.01),
+                        BestDist2D <= 3500.0);
+                    TestTrue(*FString::Printf(TEXT("%s TargetCm |dZ| <= 15 m (got %.1f m)"), *CaseTag, DeltaZ * 0.01),
+                        DeltaZ <= 1500.0);
+                    TestTrue(*FString::Printf(TEXT("%s declares FocusStationsM"), *CaseTag), Cam.FocusStationCount >= 2);
+                }
+
+                for (const double Sway : SwaySamples)
+                {
+                    const FString SwayTag = FString::Printf(TEXT("%s[sway=%.1f]"), *CaseTag, Sway);
+                    FVector Eye = FVector::ZeroVector;
+                    FRotator Rot = FRotator::ZeroRotator;
+                    float Fov = Cam.FovDeg;
+                    ATourMenuStage::EvaluateShowcaseCameraPoseAtSway(Cam, Sway, 0.0, Eye, Rot, Fov);
+
+                    // 3D terrain & major building AABB line-of-sight clearance gate (all 9 views).
+                    const double EyeGroundZ = SampleLocalGroundZCm(*Survey, Eye.X, Eye.Y);
+                    TestTrue(*FString::Printf(TEXT("%s Eye Z >= local terrain + 40 m (EyeZ=%.1fm GroundZ=%.1fm)"),
+                        *SwayTag, Eye.Z * 0.01, EyeGroundZ * 0.01),
+                        Eye.Z >= EyeGroundZ + 4000.0);
+
+                    // March 32 samples along Eye -> Target ray for terrain & structure clearance.
+                    bool bTerrainClear = true;
+                    for (int32 StepIdx = 1; StepIdx <= 32; ++StepIdx)
+                    {
+                        const double T = double(StepIdx) / 33.0;
+                        if (T > 0.85) break; // Allow final approach into road surface target
+                        const FVector SamplePt = FMath::Lerp(Eye, Cam.TargetCm, T);
+                        const double GroundZ = SampleLocalGroundZCm(*Survey, SamplePt.X, SamplePt.Y);
+                        if (SamplePt.Z < GroundZ + 800.0)
+                        {
+                            bTerrainClear = false;
+                            break;
+                        }
+                    }
+                    TestTrue(*FString::Printf(TEXT("%s Eye->Target ray clears terrain by >= 8 m"), *SwayTag), bTerrainClear);
+
+                    bool bStructuresClear = true;
+                    for (const FRoadsideStructureOBB& Box : StructureBoxes)
+                    {
+                        if (Box.IntersectsSegment(Eye, Cam.TargetCm))
+                        {
+                            bStructuresClear = false;
+                            break;
+                        }
+                    }
+                    TestTrue(*FString::Printf(TEXT("%s Eye->Target ray unobstructed by major structures"), *SwayTag), bStructuresClear);
+
+                    if (View == EMapView::TopDown)
+                    {
+                        // Pillar 1 Overview Gate: 100.0% road-edge containment in Overview safe region,
+                        // >= 55% horizontal canvas fill, and 2D diagram L->R polarity match.
+                        int32 TotalPts = 0;
+                        int32 SafePts = 0;
+                        float MinSX = TNumericLimits<float>::Max(), MaxSX = -TNumericLimits<float>::Max();
+                        float MinSY = TNumericLimits<float>::Max(), MaxSY = -TNumericLimits<float>::Max();
+                        for (int32 I = 0; I < N; I += SampleStep)
+                        {
+                            const FVector C = Survey->Line[I];
+                            const FVector R = Survey->Right(I);
+                            const double HW = Survey->Width(I);
+                            const FVector Pts[3] = {C, C - R * HW, C + R * HW};
+                            for (const FVector& P : Pts)
+                            {
+                                ++TotalPts;
+                                float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
+                                double Depth = 0.0;
+                                if (ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, P, SX, SY, Depth, &NdcX, &NdcY) &&
+                                    Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f &&
+                                    IsPointInCircuitOverviewSafeRegion(SX, SY, 12.0f))
+                                {
+                                    ++SafePts;
+                                    MinSX = FMath::Min(MinSX, SX);
+                                    MaxSX = FMath::Max(MaxSX, SX);
+                                    MinSY = FMath::Min(MinSY, SY);
+                                    MaxSY = FMath::Max(MaxSY, SY);
+                                }
+                            }
+                        }
+                        TestEqual(*FString::Printf(TEXT("%s 100%% road-edge containment in Overview safe region"), *SwayTag),
+                            SafePts, TotalPts);
+
+                        const float SpanX = MaxSX - MinSX;
+                        const float FillRatio = SpanX / OverviewCanvasWidthPx;
+                        TestTrue(*FString::Printf(TEXT("%s horizontal fill >= 55%% (got %.1f%% = %.0f px)"),
+                            *SwayTag, FillRatio * 100.f, SpanX),
+                            FillRatio >= 0.55f);
+
+                        // 2D diagram L->R polarity match.
+                        const FVector LeftPt = Survey->At(Survey->SampleIndex(Cam.OverviewLeftStationM * 100.0));
+                        const FVector RightPt = Survey->At(Survey->SampleIndex(Cam.OverviewRightStationM * 100.0));
+                        float LeftSX = 0.f, LeftSY = 0.f, RightSX = 0.f, RightSY = 0.f;
+                        double LeftDepth = 0.0, RightDepth = 0.0;
+                        const bool bLeftOk = ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, LeftPt, LeftSX, LeftSY, LeftDepth);
+                        const bool bRightOk = ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, RightPt, RightSX, RightSY, RightDepth);
+                        TestTrue(*FString::Printf(TEXT("%s overview matches 2D diagram L->R polarity (L=%.0f < R=%.0f)"),
+                            *SwayTag, LeftSX, RightSX),
+                            bLeftOk && bRightOk && LeftDepth > 100.0 && RightDepth > 100.0 && LeftSX < RightSX);
+
+                        if (FMath::IsNearlyZero(Sway))
+                        {
+                            UE_LOG(LogTemp, Display,
+                                TEXT("TOUR SHOWCASE OVERVIEW %s slant=%.0fm az=%.1f X=[%.0f..%.0f](%.0fpx=%.1f%%) Y=[%.0f..%.0f] L=%.0f R=%.0f"),
+                                *CaseTag, FMath::Sqrt(FMath::Square(Cam.DistanceCm) + FMath::Square(Cam.AltitudeCm)) * 0.01,
+                                Cam.AzimuthBaseDeg, MinSX, MaxSX, SpanX, FillRatio * 100.f, MinSY, MaxSY, LeftSX, RightSX);
+                        }
+                    }
+                    else
+                    {
+                        // Hero View Gate: 100% of FocusStationsM & landmark inside strict Hero safe region,
+                        // and >= 5% of total circuit spline visible inside strict Hero safe region.
+                        for (int32 FIdx = 0; FIdx < Cam.FocusStationCount; ++FIdx)
+                        {
+                            const FVector FocusPt = Survey->At(Survey->SampleIndex(Survey->WrapStationCm(Cam.FocusStationsM[FIdx] * 100.0)));
+                            float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
+                            double Depth = 0.0;
+                            const bool bProj = ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, FocusPt, SX, SY, Depth, &NdcX, &NdcY);
+                            const bool bInSafe = bProj && Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f
+                                && IsPointInCircuitHeroSafeRegion(SX, SY, 8.0f);
+                            TestTrue(*FString::Printf(TEXT("%s FocusStation[%d]=%.0fm inside Hero safe region (SX=%.0f SY=%.0f)"),
+                                *SwayTag, FIdx, Cam.FocusStationsM[FIdx], SX, SY), bInSafe);
+                        }
+
+                        if (Cam.bHasFocusLandmark)
+                        {
+                            float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
+                            double Depth = 0.0;
+                            const bool bProj = ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, Cam.FocusLandmarkCm, SX, SY, Depth, &NdcX, &NdcY);
+                            const bool bInSafe = bProj && Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f
+                                && IsPointInCircuitHeroSafeRegion(SX, SY, 8.0f);
+                            TestTrue(*FString::Printf(TEXT("%s FocusLandmark inside Hero safe region (SX=%.0f SY=%.0f)"),
+                                *SwayTag, SX, SY), bInSafe);
+                        }
+
+                        int32 TotalSpline = 0;
+                        int32 VisibleSafe = 0;
+                        for (int32 I = 0; I < N; I += SampleStep)
+                        {
+                            ++TotalSpline;
+                            float SX = 0.f, SY = 0.f, NdcX = 0.f, NdcY = 0.f;
+                            double Depth = 0.0;
+                            if (ProjectWorldToCircuitSlate(Eye, Rot, Fov, Aspect, Survey->Line[I], SX, SY, Depth, &NdcX, &NdcY) &&
+                                Depth > 100.0 && FMath::Abs(NdcX) <= 0.99f && FMath::Abs(NdcY) <= 0.99f &&
+                                IsPointInCircuitHeroSafeRegion(SX, SY, 8.0f))
+                            {
+                                ++VisibleSafe;
+                            }
+                        }
+                        const float VisPct = TotalSpline > 0 ? (100.f * float(VisibleSafe) / float(TotalSpline)) : 0.f;
+                        TestTrue(*FString::Printf(TEXT("%s >= 5%% track spline visible in Hero safe region (got %.1f%%)"),
+                            *SwayTag, VisPct), VisPct >= 5.0f);
+
+                        if (FMath::IsNearlyZero(Sway))
+                        {
+                            UE_LOG(LogTemp, Display, TEXT("TOUR SHOWCASE HERO %s safeSpline=%.1f%% eyeZ=%.0fm"),
+                                *CaseTag, VisPct, Eye.Z * 0.01);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     return !HasAnyErrors();

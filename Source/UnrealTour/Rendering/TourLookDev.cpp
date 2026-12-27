@@ -317,6 +317,54 @@ void FTourLookDev::ConfigureSuzukaAutumnAtmosphere(UWorld* World, const TourLook
 	}
 }
 
+void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
+	const TourLookDev::FAtmosphereComponents& Components)
+{
+	// Always reset baseline sky/sun/fog/Mie/Rayleigh parameters cleanly to Silverstone
+	// defaults first so previous circuits (e.g. Suzuka autumn tint/Mie) never leak across swaps.
+	ConfigureWorldAtmosphere(World, Components);
+
+	if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+	{
+		ConfigureSuzukaAutumnAtmosphere(World, Components);
+		return;
+	}
+
+	if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+	{
+		const TourTrackRegistry::FAtmospherePreset& Atmos = TourTrackRegistry::ById(CircuitId).Atmosphere;
+		UDirectionalLightComponent* Sun = Components.Sun;
+		UExponentialHeightFogComponent* Fog = Components.Fog;
+		if (World && (!Sun || !Fog))
+		{
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				AActor* Actor = *It;
+				if (!Actor) continue;
+				if (!Sun) Sun = Actor->FindComponentByClass<UDirectionalLightComponent>();
+				if (!Fog) Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>();
+			}
+		}
+		if (Sun)
+		{
+			Sun->SetRelativeRotation(FRotator(Atmos.SunPitchDeg, Atmos.SunYawDeg, 0.0f));
+			Sun->SetLightColor(Atmos.SunTint);
+			Sun->SetIntensity(11.2f);
+		}
+		if (Fog)
+		{
+			Fog->SetFogDensity(Atmos.FogDensity);
+			Fog->SetFogHeightFalloff(Atmos.FogHeightFalloff);
+			Fog->SetStartDistance(26000.0f);
+			Fog->SetFogMaxOpacity(0.24f);
+		}
+		if (World && World->HasBegunPlay())
+		{
+			RecaptureSkyLight(World);
+		}
+	}
+}
+
 void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 {
 	// Tightly constrained Histogram Auto-Exposure (-0.50..+0.55 EV around crisp daylight)
@@ -531,27 +579,36 @@ void FTourLookDev::ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP)
 	PP.LumenFinalGatherLightingUpdateSpeed = 1.0f;
 }
 
-void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase)
+void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase, bool bHighAltitudeOverview)
 {
 	if (World)
 	{
-		bool bIsSuzukaTrack = false;
+		TourTrackRegistry::ETourCircuitId ActiveCircuit = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
 		for (TActorIterator<ATourTrack> TrackIt(World); TrackIt; ++TrackIt)
 		{
-			if (IsValid(*TrackIt) && TrackIt->GetTrackId() == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+			if (IsValid(*TrackIt))
 			{
-				bIsSuzukaTrack = true;
+				ActiveCircuit = TrackIt->GetTrackId();
 				break;
 			}
 		}
+		const bool bIsSuzukaTrack = (ActiveCircuit == TourTrackRegistry::ETourCircuitId::SuzukaGP);
+		const bool bIsSpaTrack = (ActiveCircuit == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+		const bool bOverviewTier = bAerialShowcase && bHighAltitudeOverview;
 
 		bool bAtmosphereChanged = false;
-		const float TargetShadowDist = bAerialShowcase ? 70000.0f : (bIsSuzukaTrack ? 24000.0f : 22000.0f);
-		const float TargetStartDepth = bAerialShowcase ? 0.90f : 0.14f;
-		const float TargetViewDistScale = bAerialShowcase ? 0.45f : (bIsSuzukaTrack ? 0.90f : 0.95f);
-		const float TargetFogDensity = bAerialShowcase ? 0.00045f : (bIsSuzukaTrack ? 0.0015f : 0.0026f);
-		const float TargetFogStart = bAerialShowcase ? 140000.0f : (bIsSuzukaTrack ? 26000.0f : 22000.0f);
-		const float TargetFogMaxOpacity = bAerialShowcase ? 0.08f : (bIsSuzukaTrack ? 0.20f : 0.22f);
+		const float DriveShadowDist = bIsSuzukaTrack ? 24000.0f : 22000.0f;
+		const float DriveViewDistScale = bIsSuzukaTrack ? 0.90f : 0.95f;
+		const float DriveFogDensity = bIsSuzukaTrack ? 0.0015f : (bIsSpaTrack ? 0.0019f : 0.0026f);
+		const float DriveFogStart = (bIsSuzukaTrack || bIsSpaTrack) ? 26000.0f : 22000.0f;
+		const float DriveFogMaxOpacity = bIsSuzukaTrack ? 0.20f : (bIsSpaTrack ? 0.24f : 0.22f);
+
+		const float TargetShadowDist = bAerialShowcase ? 70000.0f : DriveShadowDist;
+		const float TargetStartDepth = bOverviewTier ? 2.60f : (bAerialShowcase ? 0.90f : 0.14f);
+		const float TargetViewDistScale = bOverviewTier ? 0.25f : (bAerialShowcase ? 0.45f : DriveViewDistScale);
+		const float TargetFogDensity = bOverviewTier ? 0.00018f : (bAerialShowcase ? 0.00045f : DriveFogDensity);
+		const float TargetFogStart = bOverviewTier ? 360000.0f : (bAerialShowcase ? 140000.0f : DriveFogStart);
+		const float TargetFogMaxOpacity = bOverviewTier ? 0.03f : (bAerialShowcase ? 0.08f : DriveFogMaxOpacity);
 
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{

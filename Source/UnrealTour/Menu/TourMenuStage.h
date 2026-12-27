@@ -25,9 +25,20 @@ public:
     const FTransform& GetShowroomView() const { return ShowroomView; }
     float GetShowroomFocalDistance() const { return ShowroomFocalDistance; }
 
-    // Perspective hero camera pose over the real upgraded 3D Silverstone circuit (Circuit Select).
+    // Perspective hero camera pose over the active 3D circuit (Circuit Select).
+    void SetCircuitAspectRatio(float AspectRatio);
     void GetCircuitCameraView(float AspectRatio, FVector& OutLocation, FRotator& OutRotation,
                               float& OutFov) const;
+
+    // Pure deterministic showcase camera solver & pose evaluators (shared by runtime & unit tests).
+    static TourTrackRegistry::FShowcaseCameraPreset ResolveShowcaseCameraPreset(
+        TourTrackRegistry::ETourCircuitId CircuitId, TourMenu::EMapView View, float AspectRatio);
+    static void EvaluateShowcaseCameraPoseAtSway(
+        const TourTrackRegistry::FShowcaseCameraPreset& Cam, double SwayNorm, double AltNorm,
+        FVector& OutLocation, FRotator& OutRotation, float& OutFov);
+    static void EvaluateShowcaseCameraPose(
+        const TourTrackRegistry::FShowcaseCameraPreset& Cam, double ClockS,
+        FVector& OutLocation, FRotator& OutRotation, float& OutFov);
 
     // Human-readable location subtitle for the currently active Circuit Select hero camera.
     FString GetCircuitCameraCaption() const;
@@ -100,6 +111,7 @@ private:
     FVector CurCircuitLoc = FVector::ZeroVector;
     FRotator CurCircuitRot = FRotator::ZeroRotator;
     float CurCircuitFov = 48.f;
+    float CircuitAspectRatio = 16.f / 9.f;
     FTransform ShowroomView;
     float ShowroomFocalDistance = 0.f;
     FVector PreviewLocation = FVector::ZeroVector;

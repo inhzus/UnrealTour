@@ -13,6 +13,11 @@ class UVolumetricCloudComponent;
 class UWorld;
 struct FPostProcessSettings;
 
+namespace TourTrackRegistry
+{
+	enum class ETourCircuitId : uint8;
+}
+
 namespace TourLookDev
 {
 	struct FTourUpscalingState
@@ -62,6 +67,14 @@ public:
 	static void ConfigureSuzukaAutumnAtmosphere(UWorld* World, const TourLookDev::FAtmosphereComponents& Components = {});
 
 	/**
+	 * Restores the exact per-circuit world atmosphere preset (Silverstone GP,
+	 * Spa-Francorchamps, or Suzuka GP) cleanly when swapping circuits in-menu
+	 * or entering a driving session, preventing cross-circuit atmosphere bleed.
+	 */
+	static void ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
+		const TourLookDev::FAtmosphereComponents& Components = {});
+
+	/**
 	 * Configures GT7-inspired filmic ACES tone mapping, subtle photographic color
 	 * grading, optical HDR bloom, Lumen reflection stability, and speed motion blur.
 	 */
@@ -81,10 +94,11 @@ public:
 
 	/**
 	 * Adjusts aerial haze, height fog start distance, and directional shadow reach
-	 * while viewing the elevated Menu Circuit Showcase, and restores exact on-track
-	 * world atmosphere defaults when leaving it.
+	 * while viewing the elevated Menu Circuit Showcase (with a dedicated high-altitude
+	 * overview tier for full-circuit TopDown views), and restores exact per-circuit
+	 * on-track world atmosphere defaults when leaving it.
 	 */
-	static void SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase);
+	static void SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase, bool bHighAltitudeOverview = false);
 
 	/**
 	 * Configures lightweight post-processing for the orthographic Main Menu map camera

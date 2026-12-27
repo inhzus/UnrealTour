@@ -153,6 +153,14 @@ namespace TourCollisionModel
     inline constexpr double CarCarMaxPostSolveRollPitchRadS   = 0.8;  // rad/s
     // [Tuned] Smooth saturation knee fraction (identity below 0.75 * Limit, C1 tanh asymptote to Limit).
     inline constexpr double PostSolveEnvelopeKneeFraction     = 0.75; // dimensionless
+    // [Tuned] Minimum real barrier closing speed (m/s) required to elevate the post-solve
+    // vertical/roll-pitch stability envelope from Car-Car (0.8) to Barrier (1.2). Prevents
+    // minor speculative or grazing barrier brushes during a multi-car pack incident from
+    // loosening the tighter Car-Car roll/pitch cap.
+    inline constexpr double BarrierEnvelopeMinClosingVnMps    = 0.35; // m/s
+    // [Tuned] Minimum per-pair severity weight floor (m/s) used when computing the
+    // impulse-weighted contact centroid across simultaneous multi-car pileup pairs.
+    inline constexpr double MultiContactCentroidWeightFloor   = 0.05; // m/s
 
     struct FContactMaterialParams
     {
@@ -981,4 +989,119 @@ namespace TourCollisionModel
             InOutTorqueNm = 0.0;
         }
     }
+
+    // ------------------------------------------------------------------------
+    // 10. Wave B (P2-3): Per-Category Multi-Car Pileup Contact Accumulator
+    // ------------------------------------------------------------------------
+    // Tracks Car-Car and Barrier contact pairs independently within a single
+    // Chaos step so 3-car pileups / simultaneous car+wall impacts never blindly
+    // overwrite secondary contacts, and elevates the post-solve barrier envelope
+    // (0.8 -> 1.2 rad/s) strictly on real barrier impact (bPairRealTouch &&
+    // ClosingVnMps > BarrierEnvelopeMinClosingVnMps).
+    struct FStepContactCategory
+    {
+        bool bHasContact = false;
+        bool bHasRealTouch = false;
+        int32 PairCount = 0;
+        FVector WeightedLocalPointM = FVector::ZeroVector;
+        double WeightSum = 0.0;
+        FVector BestLocalPointM = FVector::ZeroVector;
+        double ClosingVnMps = 0.0;
+        double TangentialVtMps = 0.0;
+        double OtherMassKg = 0.0;
+        double BestSeverity = -1.0;
+        ECollisionSurface Material = ECollisionSurface::Unknown;
+
+        void Reset() { *this = FStepContactCategory{}; }
+
+        void Record(const FVector& LocalPointM, double InClosingVnMps, double InTangentialVtMps,
+            double InOtherMassKg, ECollisionSurface InSurface, bool bPairRealTouch)
+        {
+            bHasContact = true;
+            if (bPairRealTouch) bHasRealTouch = true;
+            ++PairCount;
+            const double SafeVn = FMath::Max(0.0, FMath::IsFinite(InClosingVnMps) ? InClosingVnMps : 0.0);
+            const double SafeVt = FMath::Max(0.0, FMath::IsFinite(InTangentialVtMps) ? InTangentialVtMps : 0.0);
+            const double Severity = SafeVn + 0.25 * SafeVt;
+            const double Weight = FMath::Max(MultiContactCentroidWeightFloor, Severity);
+            WeightedLocalPointM += LocalPointM * Weight;
+            WeightSum += Weight;
+            if (Severity > BestSeverity)
+            {
+                BestSeverity = Severity;
+                BestLocalPointM = LocalPointM;
+                ClosingVnMps = SafeVn;
+                TangentialVtMps = SafeVt;
+                OtherMassKg = InOtherMassKg;
+                Material = InSurface;
+            }
+        }
+
+        FVector EffectiveLocalPointM() const
+        {
+            return (WeightSum > 1.e-9) ? (WeightedLocalPointM / WeightSum) : BestLocalPointM;
+        }
+    };
+
+    struct FStepContactAccumulator
+    {
+        FStepContactCategory CarCar;
+        FStepContactCategory Barrier;
+        bool bHasTyreContact = false;
+
+        void Reset()
+        {
+            CarCar.Reset();
+            Barrier.Reset();
+            bHasTyreContact = false;
+        }
+
+        void Record(const FVector& LocalPointM, double ClosingVnMps, double TangentialVtMps,
+            double OtherMassKg, ECollisionSurface Surface, bool bPairRealTouch)
+        {
+            if (Surface == ECollisionSurface::CarChassis)
+            {
+                CarCar.Record(LocalPointM, ClosingVnMps, TangentialVtMps, OtherMassKg, Surface, bPairRealTouch);
+            }
+            else
+            {
+                Barrier.Record(LocalPointM, ClosingVnMps, TangentialVtMps, OtherMassKg, Surface, bPairRealTouch);
+                if (Surface == ECollisionSurface::TyreBarrier)
+                {
+                    bHasTyreContact = true;
+                }
+            }
+        }
+
+        bool HasAnyContact() const { return CarCar.bHasContact || Barrier.bHasContact; }
+        bool HasAnyRealTouch() const { return CarCar.bHasRealTouch || Barrier.bHasRealTouch; }
+        int32 TotalPairCount() const { return CarCar.PairCount + Barrier.PairCount; }
+
+        bool ShouldElevateBarrierEnvelope() const
+        {
+            return Barrier.bHasRealTouch && Barrier.ClosingVnMps > BarrierEnvelopeMinClosingVnMps;
+        }
+
+        // Builds a single lock-free FTourCollisionEvent summarizing all pairs recorded this step.
+        // Preserves peak ClosingVn / TangentialVt across both categories and uses the impulse-
+        // weighted contact centroid of the dominant category so 3-car pileups do not lose geometry.
+        FTourCollisionEvent BuildCollisionEvent(const FVector& LocalDeltaVMps) const
+        {
+            FTourCollisionEvent Ev;
+            if (!HasAnyContact()) return Ev;
+
+            const bool bPickBarrier = Barrier.bHasContact &&
+                (!CarCar.bHasContact || Barrier.BestSeverity >= CarCar.BestSeverity);
+            const FStepContactCategory& Primary = bPickBarrier ? Barrier : CarCar;
+
+            Ev.LocalDeltaVMps = LocalDeltaVMps;
+            Ev.LocalPointM = Primary.EffectiveLocalPointM();
+            Ev.ClosingVnMps = FMath::Max(CarCar.ClosingVnMps, Barrier.ClosingVnMps);
+            Ev.TangentialVtMps = FMath::Max(CarCar.TangentialVtMps, Barrier.TangentialVtMps);
+            Ev.OtherMassKg = Primary.OtherMassKg;
+            Ev.Material = static_cast<uint8>(Primary.Material);
+            Ev.bValid = true;
+            return Ev;
+        }
+    };
 } // namespace TourCollisionModel

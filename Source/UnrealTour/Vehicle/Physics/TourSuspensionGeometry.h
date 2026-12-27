@@ -8,6 +8,9 @@
 // centreline, Z up, with the static wheel centre at the origin.
 namespace TourSuspension
 {
+    // [Tuned] Minimum half-track safety floor (m) for front-view roll-center intersection.
+    inline constexpr double MinTrackHalfM = 0.50; // m
+
     struct FHardpoints
     {
         FVector UpperInnerFront=FVector(.05,-.36,.14);
@@ -16,14 +19,17 @@ namespace TourSuspension
         FVector LowerInnerFront=FVector(-.30,-.42,-.10);
         FVector LowerInnerRear=FVector(-.10,-.42,-.10);
         FVector LowerOuter=FVector(0.,0.,-.12);
-        FVector TieRodInner=FVector(.20,-.55,.02);
-        FVector TieRodOuter=FVector(.18,-.12,.02);
+        // Rear-mounted tie-rod geometry (X < 0 behind upright) so bump compression
+        // produces true geometric bump toe-in (+ToeRad = front of wheel rotates inboard -Y).
+        FVector TieRodInner=FVector(-.20,-.55,.02);
+        FVector TieRodOuter=FVector(-.18,-.12,.02);
         FVector WheelCenter=FVector::ZeroVector;
         bool bFront=true;
         double TireRadiusM=.350;
         double BrakeShare=.62;
         double DriveShare=.38; // fraction of drive torque handled by this axle
         double WheelbaseM=3.0; // m, vehicle wheelbase for side-view anti-dive/squat
+        double TrackHalfM=0.01*SU7Layout.HalfTrack; // m, [Real] axle half-track width for front-view roll-center height
         double CgHeightM=.45;  // m, CG height above ground for anti-dive/squat
         double BumpTravelM=.12, DroopTravelM=.12;
     };
@@ -31,7 +37,9 @@ namespace TourSuspension
     struct FKinematics
     {
         double TravelM=0.;
-        double CamberRad=0., ToeRad=0., CasterRad=0.;
+        double CamberRad=0.;
+        double ToeRad=0.; // rad, positive = geometric toe-in (front of right wheel rotates inboard -Y)
+        double CasterRad=0.;
         double ScrubRadiusM=0., TrailM=0.;
         double MotionRatio=1., WheelRateScale=1.;
         double TrackChangeM=0.;
@@ -52,9 +60,9 @@ namespace TourSuspension
     // corner-local frame: X forward, Y outward, Z up, static wheel center at origin).
     namespace Porsche992Geom
     {
-        inline constexpr double WheelbaseM=2.519;        // m, [Real] 992 GT3 R wheelbase (Model-Spec.md)
-        inline constexpr double TrackFrontM=1.630;       // m, [Real] symmetric front hub track
-        inline constexpr double TrackRearM=1.630;        // m, [Real] symmetric rear hub track
+        inline constexpr double WheelbaseM=2.519;                                   // m, [Real] 992 GT3 R wheelbase (Model-Spec.md)
+        inline constexpr double TrackFrontM=0.02*Porsche992GT3RLayout.HalfTrack;    // m, [Real] 1.630 m symmetric front hub track (single source of truth)
+        inline constexpr double TrackRearM=0.02*Porsche992GT3RLayout.HalfTrack;     // m, [Real] 1.630 m symmetric rear hub track (single source of truth)
         inline constexpr double CgHeightM=0.410;         // m, [Real/Estimated] flat-6 boxer CG height
         inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
         inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized 680 mm tire rolling radius
@@ -79,10 +87,10 @@ namespace TourSuspension
         inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodInnerX=0.160;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=-0.160;       // m, [Estimated/Tuned] rear-steer rack tie rod inner X
         inline constexpr double FrontTieRodInnerY=-0.350;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodInnerZ=-0.022;       // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodOuterX=0.150;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=-0.150;       // m, [Estimated/Tuned] rear-steer rack tie rod outer X
         inline constexpr double FrontTieRodOuterY=-0.090;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodOuterZ=-0.008;       // m, [Estimated/Tuned]
 
@@ -102,22 +110,22 @@ namespace TourSuspension
         inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodInnerX=0.180;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=-0.180;        // m, [Estimated/Tuned] rear-mounted toe-control link inner X (bump toe-in)
         inline constexpr double RearTieRodInnerY=-0.400;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodInnerZ=-0.0035;       // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodOuterX=0.170;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=-0.170;        // m, [Estimated/Tuned] rear-mounted toe-control link outer X (bump toe-in)
         inline constexpr double RearTieRodOuterY=-0.100;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodOuterZ=0.006;         // m, [Estimated/Tuned]
     }
 
     // Named SI Mercedes-AMG GT3 Evo front-mid double-wishbone F/R kinematics constants
-    // (2,625 mm WB, 1,670 mm track, 0.440 m CG, 64.5/35.5 brake bias, stronger front anti-dive
+    // (2,625 mm WB, 1,640 mm unified track, 0.440 m CG, 64.5/35.5 brake bias, stronger front anti-dive
     // for 51/49 heavy-nose braking stability).
     namespace MercedesAmgGeom
     {
-        inline constexpr double WheelbaseM=2.625;        // m, [Real] AMG GT3 Evo wheelbase
-        inline constexpr double TrackFrontM=1.670;       // m, [Real] AMG GT3 Evo front track
-        inline constexpr double TrackRearM=1.670;        // m, [Real] AMG GT3 Evo rear track
+        inline constexpr double WheelbaseM=2.625;                                       // m, [Real] AMG GT3 Evo wheelbase
+        inline constexpr double TrackFrontM=0.02*MercedesAmgGt3EvoLayout.HalfTrack;     // m, [Real] 1.640 m unified AMG GT3 Evo front track
+        inline constexpr double TrackRearM=0.02*MercedesAmgGt3EvoLayout.HalfTrack;      // m, [Real] 1.640 m unified AMG GT3 Evo rear track
         inline constexpr double CgHeightM=0.440;         // m, [Real/Estimated] front-mid 6.2L V8 CG height
         inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
         inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized tire rolling radius
@@ -140,10 +148,10 @@ namespace TourSuspension
         inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodInnerX=0.175;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=-0.175;       // m, [Estimated/Tuned] rear-steer rack tie rod inner X
         inline constexpr double FrontTieRodInnerY=-0.470;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodInnerZ=0.016;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodOuterX=0.155;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=-0.155;       // m, [Estimated/Tuned] rear-steer rack tie rod outer X
         inline constexpr double FrontTieRodOuterY=-0.110;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodOuterZ=0.014;        // m, [Estimated/Tuned]
 
@@ -161,21 +169,21 @@ namespace TourSuspension
         inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodInnerX=0.195;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=-0.195;        // m, [Estimated/Tuned] rear-mounted toe-control link inner X (bump toe-in)
         inline constexpr double RearTieRodInnerY=-0.485;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodInnerZ=0.024;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodOuterX=0.175;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=-0.175;        // m, [Estimated/Tuned] rear-mounted toe-control link outer X (bump toe-in)
         inline constexpr double RearTieRodOuterY=-0.110;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodOuterZ=0.019;         // m, [Estimated/Tuned]
     }
 
     // Named SI BMW M4 GT3 long-wheelbase (2,917 mm) front-engine 50/50 kinematics constants
-    // (1,685 mm track, 0.450 m CG, 63.5/36.5 brake bias, high-stability caster & progressive anti-dive).
+    // (1,630 mm unified track, 0.450 m CG, 63.5/36.5 brake bias, high-stability caster & progressive anti-dive).
     namespace BmwM4Geom
     {
-        inline constexpr double WheelbaseM=2.917;        // m, [Real] BMW M4 GT3 long wheelbase
-        inline constexpr double TrackFrontM=1.685;       // m, [Real] BMW M4 GT3 front track
-        inline constexpr double TrackRearM=1.685;        // m, [Real] BMW M4 GT3 rear track
+        inline constexpr double WheelbaseM=2.917;                                   // m, [Real] BMW M4 GT3 long wheelbase
+        inline constexpr double TrackFrontM=0.02*BmwM4Gt3Layout.HalfTrack;          // m, [Real] 1.630 m unified BMW M4 GT3 front track
+        inline constexpr double TrackRearM=0.02*BmwM4Gt3Layout.HalfTrack;           // m, [Real] 1.630 m unified BMW M4 GT3 rear track
         inline constexpr double CgHeightM=0.450;         // m, [Real/Estimated] front-engine 3.0L I6 CG height
         inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
         inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized tire rolling radius
@@ -198,10 +206,10 @@ namespace TourSuspension
         inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodInnerX=0.180;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=-0.180;       // m, [Estimated/Tuned] rear-steer rack tie rod inner X
         inline constexpr double FrontTieRodInnerY=-0.475;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodInnerZ=0.017;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodOuterX=0.160;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=-0.160;       // m, [Estimated/Tuned] rear-steer rack tie rod outer X
         inline constexpr double FrontTieRodOuterY=-0.110;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodOuterZ=0.015;        // m, [Estimated/Tuned]
 
@@ -219,21 +227,21 @@ namespace TourSuspension
         inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodInnerX=0.200;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=-0.200;        // m, [Estimated/Tuned] rear-mounted toe-control link inner X (bump toe-in)
         inline constexpr double RearTieRodInnerY=-0.490;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodInnerZ=0.024;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodOuterX=0.180;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=-0.180;        // m, [Estimated/Tuned] rear-mounted toe-control link outer X (bump toe-in)
         inline constexpr double RearTieRodOuterY=-0.110;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodOuterZ=0.019;         // m, [Estimated/Tuned]
     }
 
     // Named SI McLaren 720S GT3 carbon MonoCage II mid-engine double-wishbone kinematics constants
-    // (2,670 mm WB, 1,665 mm track, 0.400 m low CG, 60.5/39.5 brake bias, crisp high-camber-gain front).
+    // (2,670 mm WB, 1,650 mm unified track, 0.400 m low CG, 60.5/39.5 brake bias, crisp high-camber-gain front).
     namespace McLaren720SGeom
     {
-        inline constexpr double WheelbaseM=2.670;        // m, [Real] McLaren 720S GT3 wheelbase
-        inline constexpr double TrackFrontM=1.665;       // m, [Real] McLaren 720S GT3 front track
-        inline constexpr double TrackRearM=1.665;        // m, [Real] McLaren 720S GT3 rear track
+        inline constexpr double WheelbaseM=2.670;                                   // m, [Real] McLaren 720S GT3 wheelbase
+        inline constexpr double TrackFrontM=0.02*McLaren720SGt3Layout.HalfTrack;    // m, [Real] 1.650 m unified McLaren 720S GT3 front track
+        inline constexpr double TrackRearM=0.02*McLaren720SGt3Layout.HalfTrack;     // m, [Real] 1.650 m unified McLaren 720S GT3 rear track
         inline constexpr double CgHeightM=0.400;         // m, [Real/Estimated] carbon MonoCage II low CG height
         inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
         inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized tire rolling radius
@@ -256,10 +264,10 @@ namespace TourSuspension
         inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
         inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodInnerX=0.175;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=-0.175;       // m, [Estimated/Tuned] rear-steer rack tie rod inner X
         inline constexpr double FrontTieRodInnerY=-0.460;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodInnerZ=0.017;        // m, [Estimated/Tuned]
-        inline constexpr double FrontTieRodOuterX=0.155;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=-0.155;       // m, [Estimated/Tuned] rear-steer rack tie rod outer X
         inline constexpr double FrontTieRodOuterY=-0.105;       // m, [Estimated/Tuned]
         inline constexpr double FrontTieRodOuterZ=0.015;        // m, [Estimated/Tuned]
 
@@ -277,10 +285,10 @@ namespace TourSuspension
         inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
         inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodInnerX=0.195;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=-0.195;        // m, [Estimated/Tuned] rear-mounted toe-control link inner X (bump toe-in)
         inline constexpr double RearTieRodInnerY=-0.480;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodInnerZ=0.025;         // m, [Estimated/Tuned]
-        inline constexpr double RearTieRodOuterX=0.175;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=-0.175;        // m, [Estimated/Tuned] rear-mounted toe-control link outer X (bump toe-in)
         inline constexpr double RearTieRodOuterY=-0.108;        // m, [Estimated/Tuned]
         inline constexpr double RearTieRodOuterZ=0.020;         // m, [Estimated/Tuned]
     }

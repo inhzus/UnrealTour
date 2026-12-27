@@ -119,10 +119,11 @@ inline constexpr FTourWheelLayout GT3Layout{153.7, 111.3, 79.92, 34.0, 0., 0., 0
 // 39/61 rear-engine weight split, 34 cm rolling radius, 81.50 cm half track (163.00 cm track),
 // FIA GT3 slick 318/680-18 front (0.318 m), 358/710-18 rear (0.358 m).
 inline constexpr FTourWheelLayout Porsche992GT3RLayout{153.66, 98.24, 81.50, 34.0, 0., 0., 0.318, 0.358};
-// Target FIA GT3 wheel layouts for Wave 1A/1B replacement (nominal real-world SI specs; locked to UE bounds in Wave 1A/2):
-// Mercedes-AMG GT3 Evo: 2,625 mm WB, 51/49 front-mid split (Rear/Base = 0.51), 167.0 cm track, 34 cm radius.
-inline constexpr FTourWheelLayout MercedesAmgGt3EvoLayout{128.625, 133.875, 83.50, 34.0, 0., 0., 0.315, 0.335};
-// BMW M4 GT3: 2,917 mm long WB, 50/50 front-engine split (Rear/Base = 0.50), 168.5 cm track, 34 cm radius.
-inline constexpr FTourWheelLayout BmwM4Gt3Layout{145.85, 145.85, 84.25, 34.0, 0., 0., 0.315, 0.335};
-// McLaren 720S GT3: 2,670 mm WB, 42/58 mid-engine split (Rear/Base = 0.42), 166.5 cm track, 34 cm radius.
-inline constexpr FTourWheelLayout McLaren720SGt3Layout{154.86, 112.14, 83.25, 34.0, 0., 0., 0.305, 0.335};
+// Authoritative Wave 1A/1B UE-verified FIA GT3 wheel layouts (single source of truth shared across
+// visual hubs, physics suspension roll-center solver, contact patches, and registry):
+// Mercedes-AMG GT3 Evo: 2,625 mm WB, 51/49 front-mid split (Rear/Base = 0.51), 164.0 cm track (82.00 cm half-track), 34 cm radius.
+inline constexpr FTourWheelLayout MercedesAmgGt3EvoLayout{128.625, 133.875, 82.00, 34.0, 0., 0., 0.315, 0.335};
+// BMW M4 GT3: 2,917 mm long WB, 50/50 front-engine split (Rear/Base = 0.50), 163.0 cm track (81.50 cm half-track), 34 cm radius.
+inline constexpr FTourWheelLayout BmwM4Gt3Layout{145.85, 145.85, 81.50, 34.0, 0., 0., 0.315, 0.335};
+// McLaren 720S GT3: 2,670 mm WB, 42/58 mid-engine split (Rear/Base = 0.42), 165.0 cm track (82.50 cm half-track), 34 cm radius.
+inline constexpr FTourWheelLayout McLaren720SGt3Layout{154.86, 112.14, 82.50, 34.0, 0., 0., 0.305, 0.335};

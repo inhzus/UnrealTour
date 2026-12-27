@@ -82,7 +82,7 @@ FStaticData BuildStatic(const FHardpoints& H)
     const FVector GroundPoint=H.LowerOuter+Kingpin*T;
     S.ScrubRadiusM=H.WheelCenter.Y-GroundPoint.Y;
     S.TrailM=GroundPoint.X-H.WheelCenter.X;
-    S.TrackHalfM=FMath::Max(.50,H.bFront ? .85 : .85);
+    S.TrackHalfM=FMath::Max(MinTrackHalfM,FMath::IsFinite(H.TrackHalfM) ? H.TrackHalfM : 0.01*SU7Layout.HalfTrack);
     return S;
 }
 
@@ -207,7 +207,10 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
             const double Mid=.5*(Lo+Hi);
             if (RodError(Lo)*RodError(Mid)<=0.) Hi=Mid; else Lo=Mid;
         }
-        K.ToeRad=.5*(Lo+Hi);
+        // Toe convention: +ToeRad = geometric toe-in (front of the right-side wheel
+        // rotates inboard toward -Y). In the corner frame (+X forward, +Y outboard),
+        // RodError's yaw angle Delta rotates (+X) toward (+Y) = toe-out, so K.ToeRad = -Delta.
+        K.ToeRad=-.5*(Lo+Hi);
     }
     K.CasterRad=S.CasterRad;
     K.ScrubRadiusM=S.ScrubRadiusM;
@@ -272,17 +275,18 @@ double FVehicleGeometry::AxleRollCenterHeight(bool bFront,double LeftTravel,doub
 FVehicleGeometry FVehicleGeometry::MakeSU7()
 {
     FVehicleGeometry G;
-    G.WheelbaseM=3.0;
-    G.TrackFrontM=1.70;
-    G.TrackRearM=1.70;
+    G.WheelbaseM=0.01*SU7Layout.Base();
+    G.TrackFrontM=0.02*SU7Layout.HalfTrackFor(0);
+    G.TrackRearM=0.02*SU7Layout.HalfTrackFor(2);
     G.CgHeightM=.45;
     G.StaticRideHeightM=.50;
-    auto MakeCorner=[](bool bFront)
+    auto MakeCorner=[&](bool bFront)
     {
         FCornerGeometry C;
         FHardpoints& H=C.Hardpoints;
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
+        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
         H.BrakeShare=bFront ? .62 : .38;
         H.DriveShare=bFront ? .14 : .86;
         H.TireRadiusM=.350;
@@ -295,8 +299,8 @@ FVehicleGeometry FVehicleGeometry::MakeSU7()
             H.LowerInnerFront=FVector(-.28,-.43,-.10);
             H.LowerInnerRear=FVector(-.08,-.43,-.10);
             H.LowerOuter=FVector(0.,0.,-.12);
-            H.TieRodInner=FVector(.22,-.55,.03);
-            H.TieRodOuter=FVector(.20,-.12,.03);
+            H.TieRodInner=FVector(-.22,-.55,.03);
+            H.TieRodOuter=FVector(-.20,-.12,.03);
         }
         return C;
     };
@@ -308,23 +312,24 @@ FVehicleGeometry FVehicleGeometry::MakeSU7()
 FVehicleGeometry FVehicleGeometry::MakeGT3()
 {
     // [Source] Lamborghini Huracan GT3 EVO2 double-wishbone race suspension:
-    // Wheelbase 2.65 m, track 1.67 m F / 1.66 m R, CG height 0.42 m, tire radius 0.340 m.
+    // Wheelbase 2.65 m, unified track 1.5984 m (GT3Layout HalfTrack = 79.92 cm), CG height 0.42 m, tire radius 0.340 m.
     // Shorter upper wishbones yield stronger negative camber gain in bump (~-0.9 deg / 40 mm F)
     // to keep the wide Pirelli slick flat under cornering roll; inclined upper inner pivots
     // provide ~24% front brake anti-dive and ~22% rear RWD anti-squat.
     FVehicleGeometry G;
-    G.WheelbaseM=2.65;
-    G.TrackFrontM=1.67;
-    G.TrackRearM=1.66;
+    G.WheelbaseM=0.01*GT3Layout.Base();
+    G.TrackFrontM=0.02*GT3Layout.HalfTrackFor(0);
+    G.TrackRearM=0.02*GT3Layout.HalfTrackFor(2);
     G.CgHeightM=.42;
     G.StaticRideHeightM=.50;
-    auto MakeCorner=[](bool bFront)
+    auto MakeCorner=[&](bool bFront)
     {
         FCornerGeometry C;
         FHardpoints& H=C.Hardpoints;
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
-        H.WheelbaseM=2.65;
+        H.WheelbaseM=G.WheelbaseM;
+        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
         H.CgHeightM=.42;
         H.TireRadiusM=.340;
         H.BrakeShare=bFront ? .58 : .42;
@@ -339,21 +344,21 @@ FVehicleGeometry FVehicleGeometry::MakeGT3()
             H.LowerInnerFront=FVector(-.28,-.44,-.128);
             H.LowerInnerRear=FVector(-.08,-.44,-.128);
             H.LowerOuter=FVector(0.,0.,-.118);
-            H.TieRodInner=FVector(.18,-.48,.018);
-            H.TieRodOuter=FVector(.16,-.11,.015);
+            H.TieRodInner=FVector(-.18,-.48,.018);
+            H.TieRodOuter=FVector(-.16,-.11,.015);
         }
         else
         {
-            // Rear: slightly longer upper arm for controlled camber gain, slight
-            // bump toe-in for braking/kerb stability, and ~20% RWD anti-squat.
+            // Rear: slightly longer upper arm for controlled camber gain, rear-mounted
+            // toe-control link for bump toe-in braking/kerb stability, and ~20% RWD anti-squat.
             H.UpperInnerFront=FVector(-.24,-.34,.134);
             H.UpperInnerRear=FVector(-.04,-.34,.134);
             H.UpperOuter=FVector(-.015,-.02,.156);
             H.LowerInnerFront=FVector(-.26,-.45,-.128);
             H.LowerInnerRear=FVector(-.06,-.45,-.128);
             H.LowerOuter=FVector(0.,0.,-.118);
-            H.TieRodInner=FVector(.20,-.49,.026);
-            H.TieRodOuter=FVector(.18,-.11,.020);
+            H.TieRodInner=FVector(-.20,-.49,.026);
+            H.TieRodOuter=FVector(-.18,-.11,.020);
         }
         return C;
     };
@@ -373,7 +378,7 @@ FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()
     G.TrackRearM=Porsche992Geom::TrackRearM;
     G.CgHeightM=Porsche992Geom::CgHeightM;
     G.StaticRideHeightM=Porsche992Geom::StaticRideHeightM;
-    auto MakeCorner=[](bool bFront)
+    auto MakeCorner=[&](bool bFront)
     {
         using namespace Porsche992Geom;
         FCornerGeometry C;
@@ -381,6 +386,7 @@ FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
         H.WheelbaseM=Porsche992Geom::WheelbaseM;
+        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
         H.CgHeightM=Porsche992Geom::CgHeightM;
         H.TireRadiusM=Porsche992Geom::TireRadiusM;
         H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
@@ -422,7 +428,7 @@ FVehicleGeometry FVehicleGeometry::MakeMercedesAmgGT3Evo()
     G.TrackRearM=MercedesAmgGeom::TrackRearM;
     G.CgHeightM=MercedesAmgGeom::CgHeightM;
     G.StaticRideHeightM=MercedesAmgGeom::StaticRideHeightM;
-    auto MakeCorner=[](bool bFront)
+    auto MakeCorner=[&](bool bFront)
     {
         using namespace MercedesAmgGeom;
         FCornerGeometry C;
@@ -430,6 +436,7 @@ FVehicleGeometry FVehicleGeometry::MakeMercedesAmgGT3Evo()
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
         H.WheelbaseM=MercedesAmgGeom::WheelbaseM;
+        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
         H.CgHeightM=MercedesAmgGeom::CgHeightM;
         H.TireRadiusM=MercedesAmgGeom::TireRadiusM;
         H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
@@ -471,7 +478,7 @@ FVehicleGeometry FVehicleGeometry::MakeBmwM4GT3()
     G.TrackRearM=BmwM4Geom::TrackRearM;
     G.CgHeightM=BmwM4Geom::CgHeightM;
     G.StaticRideHeightM=BmwM4Geom::StaticRideHeightM;
-    auto MakeCorner=[](bool bFront)
+    auto MakeCorner=[&](bool bFront)
     {
         using namespace BmwM4Geom;
         FCornerGeometry C;
@@ -479,6 +486,7 @@ FVehicleGeometry FVehicleGeometry::MakeBmwM4GT3()
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
         H.WheelbaseM=BmwM4Geom::WheelbaseM;
+        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
         H.CgHeightM=BmwM4Geom::CgHeightM;
         H.TireRadiusM=BmwM4Geom::TireRadiusM;
         H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
@@ -520,7 +528,7 @@ FVehicleGeometry FVehicleGeometry::MakeMcLaren720SGT3()
     G.TrackRearM=McLaren720SGeom::TrackRearM;
     G.CgHeightM=McLaren720SGeom::CgHeightM;
     G.StaticRideHeightM=McLaren720SGeom::StaticRideHeightM;
-    auto MakeCorner=[](bool bFront)
+    auto MakeCorner=[&](bool bFront)
     {
         using namespace McLaren720SGeom;
         FCornerGeometry C;
@@ -528,6 +536,7 @@ FVehicleGeometry FVehicleGeometry::MakeMcLaren720SGT3()
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
         H.WheelbaseM=McLaren720SGeom::WheelbaseM;
+        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
         H.CgHeightM=McLaren720SGeom::CgHeightM;
         H.TireRadiusM=McLaren720SGeom::TireRadiusM;
         H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;

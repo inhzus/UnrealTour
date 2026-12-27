@@ -66,7 +66,6 @@ FAeroMap FAeroMap::GTRoadCar()
     Map.SideArea = 2.15;
     Map.SideForceCoeff = 1.60;
     Map.SideForceMaxCoeff = 1.10;
-    Map.AeroCpBehindCgM = .25;
     Map.CoolingDragCdA = .045;
     Map.CoolingOpenTempC = 70.;
     Map.CoolingFullTempC = 120.;
@@ -105,7 +104,6 @@ FAeroMap FAeroMap::GT3Race()
     Map.SideArea = 2.05;
     Map.SideForceCoeff = 1.55;
     Map.SideForceMaxCoeff = 1.10;
-    Map.AeroCpBehindCgM = .10;
     Map.YawRateDampingCoeff = Gt3YawRateDampingCoeff;
     Map.CoolingDragCdA = 0.;
     // [Source/Rationale] FIA GT3 realistic 65-70 m slipstream wake envelope & asymmetric
@@ -136,7 +134,6 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         Map.PitchSensitivity = Porsche992Aero::PitchSensitivity;
         Map.StallRideHeightM = Porsche992Aero::StallRideHeightM;
         Map.SideArea = Porsche992Aero::SideArea;
-        Map.AeroCpBehindCgM = Porsche992Aero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
     case ETourVehicleId::MercedesAmgGt3Evo:
@@ -146,7 +143,6 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         Map.PitchSensitivity = MercedesAmgAero::PitchSensitivity;
         Map.StallRideHeightM = MercedesAmgAero::StallRideHeightM;
         Map.SideArea = MercedesAmgAero::SideArea;
-        Map.AeroCpBehindCgM = MercedesAmgAero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
     case ETourVehicleId::BmwM4Gt3:
@@ -156,7 +152,6 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         Map.PitchSensitivity = BmwM4Aero::PitchSensitivity;
         Map.StallRideHeightM = BmwM4Aero::StallRideHeightM;
         Map.SideArea = BmwM4Aero::SideArea;
-        Map.AeroCpBehindCgM = BmwM4Aero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
     case ETourVehicleId::McLaren720SGt3:
@@ -166,7 +161,6 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         Map.PitchSensitivity = McLaren720SAero::PitchSensitivity;
         Map.StallRideHeightM = McLaren720SAero::StallRideHeightM;
         Map.SideArea = McLaren720SAero::SideArea;
-        Map.AeroCpBehindCgM = McLaren720SAero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
     case ETourVehicleId::HuracanGt3:

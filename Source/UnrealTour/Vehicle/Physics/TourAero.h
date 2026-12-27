@@ -80,7 +80,6 @@ namespace Porsche992Aero
     inline constexpr double PitchSensitivity = 0.42;         // dimensionless, braking nose-down shifts aero balance forward cleanly [Real/Estimated]
     inline constexpr double StallRideHeightM = 0.017;        // m, 58.00 mm baked splitter remains stall-free down to 17 mm [Estimated]
     inline constexpr double SideArea = 2.12;                 // m^2, taller 911 roofline & wide rear haunches [Real/Estimated]
-    inline constexpr double AeroCpBehindCgM = 0.09;          // m, nominal side-force CP behind CG [Estimated]
 }
 
 // [Real/Estimated] Mercedes-AMG GT3 Evo front-mid 51/49 FIA GT3 aerodynamic map:
@@ -97,7 +96,6 @@ namespace MercedesAmgAero
     inline constexpr double PitchSensitivity = 0.36;         // dimensionless, progressive pitch aero shift [Real/Estimated]
     inline constexpr double StallRideHeightM = 0.018;        // m, splitter ground-effect stall floor [Estimated]
     inline constexpr double SideArea = 2.18;                 // m^2, long-hood front-mid coupe side profile [Real/Estimated]
-    inline constexpr double AeroCpBehindCgM = 0.12;          // m, nominal side-force CP behind CG [Estimated]
 }
 
 // [Real/Estimated] BMW M4 GT3 long-wheelbase (2,917 mm) 50/50 FIA GT3 aerodynamic map:
@@ -114,7 +112,6 @@ namespace BmwM4Aero
     inline constexpr double PitchSensitivity = 0.34;         // dimensionless, stable long-WB pitch aero balance [Real/Estimated]
     inline constexpr double StallRideHeightM = 0.018;        // m, splitter ground-effect stall floor [Estimated]
     inline constexpr double SideArea = 2.26;                 // m^2, 5.02 m long-WB coupe side profile [Real/Estimated]
-    inline constexpr double AeroCpBehindCgM = 0.12;          // m, nominal side-force CP behind CG [Estimated]
 }
 
 // [Real/Estimated] McLaren 720S GT3 mid-engine 42/58 high-efficiency FIA GT3 aerodynamic map:
@@ -131,7 +128,6 @@ namespace McLaren720SAero
     inline constexpr double PitchSensitivity = 0.38;         // dimensionless, crisp mid-engine pitch sensitivity [Real/Estimated]
     inline constexpr double StallRideHeightM = 0.017;        // m, low splitter stall floor [Estimated]
     inline constexpr double SideArea = 1.98;                 // m^2, low compact carbon MonoCage II side profile [Real/Estimated]
-    inline constexpr double AeroCpBehindCgM = 0.09;          // m, nominal side-force CP behind CG [Estimated]
 }
 
 struct FAeroMapPoint
@@ -181,7 +177,6 @@ struct FAeroMap
     double SideArea = 0.;
     double SideForceCoeff = 0.;
     double SideForceMaxCoeff = 1.2;
-    double AeroCpBehindCgM = .25;
     double YawRateDampingCoeff = 0.; // dimensionless C_nr, Mz_damp = -Q*SideArea*C_nr*L^2*(r/V_ref)
 
     // Cooling drag: extra drag proportional to dynamic pressure and duct opening.

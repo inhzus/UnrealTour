@@ -1433,34 +1433,18 @@ class FTourContactBatchCallback final
     struct FStepCarContact
     {
         bool bHasContact = false;
-        bool bHasRealTouch = false;
-        bool bHasBarrierContact = false;
-        bool bHasTyreContact = false;
         bool bTyreCrushAppliedThisStep = false;
         FVector PreSolveVelCmS = FVector::ZeroVector;
         FQuat PreSolveRot = FQuat::Identity;
-        FVector LocalPointM = FVector::ZeroVector;
-        double ClosingVnMps = 0.0;
-        double TangentialVtMps = 0.0;
-        double OtherMassKg = 0.0;
-        double BestSeverity = -1.0;
-        TourCollisionModel::ECollisionSurface Material = TourCollisionModel::ECollisionSurface::Unknown;
+        TourCollisionModel::FStepContactAccumulator Contacts;
 
         void Reset()
         {
             bHasContact = false;
-            bHasRealTouch = false;
-            bHasBarrierContact = false;
-            bHasTyreContact = false;
             bTyreCrushAppliedThisStep = false;
             PreSolveVelCmS = FVector::ZeroVector;
             PreSolveRot = FQuat::Identity;
-            LocalPointM = FVector::ZeroVector;
-            ClosingVnMps = 0.0;
-            TangentialVtMps = 0.0;
-            OtherMassKg = 0.0;
-            BestSeverity = -1.0;
-            Material = TourCollisionModel::ECollisionSurface::Unknown;
+            Contacts.Reset();
         }
     };
 
@@ -1975,28 +1959,9 @@ class FTourContactBatchCallback final
                     SC.PreSolveVelCmS = CarVelCmS;
                     SC.PreSolveRot = CarRot;
                 }
-                if (bPairRealTouch)
-                {
-                    SC.bHasRealTouch = true;
-                }
-                if (Surface != ECollisionSurface::CarChassis)
-                {
-                    SC.bHasBarrierContact = true;
-                }
-                if (Surface == ECollisionSurface::TyreBarrier)
-                {
-                    SC.bHasTyreContact = true;
-                }
-                const double Severity = BestClosingVnMps + 0.25 * BestTangentialVtMps;
-                if (Severity > SC.BestSeverity)
-                {
-                    SC.BestSeverity = Severity;
-                    SC.LocalPointM = CarRot.UnrotateVector((BestWorldPointCm - CarPosCm) * 0.01);
-                    SC.ClosingVnMps = BestClosingVnMps;
-                    SC.TangentialVtMps = BestTangentialVtMps;
-                    SC.OtherMassKg = OtherMassKg;
-                    SC.Material = Surface;
-                }
+                const FVector LocalPtM = CarRot.UnrotateVector((BestWorldPointCm - CarPosCm) * 0.01);
+                SC.Contacts.Record(LocalPtM, BestClosingVnMps, BestTangentialVtMps,
+                    OtherMassKg, Surface, bPairRealTouch);
                 bAnyStepContact = true;
             };
 
@@ -2102,7 +2067,7 @@ class FTourContactBatchCallback final
 
             // Skip speculative non-touching Chaos pairs that produced no physical contact impulse.
             const FVector RawWorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * 0.01;
-            const bool bRealContact = SC.bHasRealTouch || SC.bTyreCrushAppliedThisStep || (RawWorldDeltaVMps.Size() > 0.05);
+            const bool bRealContact = SC.Contacts.HasAnyRealTouch() || SC.bTyreCrushAppliedThisStep || (RawWorldDeltaVMps.Size() > 0.05);
             if (!bRealContact)
             {
                 SC.Reset();
@@ -2110,23 +2075,21 @@ class FTourContactBatchCallback final
             }
 
             // 5. PT vertical/roll safety envelope on active contact ticks (barrier & car-car).
+            // Gate Barrier elevation (0.8 -> 1.2 rad/s) strictly on real barrier impact above
+            // BarrierEnvelopeMinClosingVnMps (or active tyre crush) so minor wall brushes in
+            // Car-Car pack incidents keep the tighter 0.8 rad/s Car-Car stability cap.
+            const bool bElevateBarrierEnvelope = SC.Contacts.ShouldElevateBarrierEnvelope() || SC.bTyreCrushAppliedThisStep;
             if (TourCollisionModel::ApplyPostSolveStabilityEnvelope(
-                VelCmS, AngVelRadS, BodyRot, SC.bHasBarrierContact))
+                VelCmS, AngVelRadS, BodyRot, bElevateBarrierEnvelope))
             {
                 Body->SetV(Chaos::FVec3(VelCmS), false);
                 Body->SetW(Chaos::FVec3(AngVelRadS), false);
             }
 
-            // Populate lock-free POD FTourCollisionEvent PT->GT telemetry.
-            FTourCollisionEvent Ev;
+            // Populate lock-free POD FTourCollisionEvent PT->GT telemetry from per-category summary.
             const FVector WorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * 0.01;
-            Ev.LocalDeltaVMps = SC.PreSolveRot.UnrotateVector(WorldDeltaVMps);
-            Ev.LocalPointM = SC.LocalPointM;
-            Ev.ClosingVnMps = SC.ClosingVnMps;
-            Ev.TangentialVtMps = SC.TangentialVtMps;
-            Ev.OtherMassKg = SC.OtherMassKg;
-            Ev.Material = static_cast<uint8>(SC.Material);
-            Ev.bValid = true;
+            const FTourCollisionEvent Ev = SC.Contacts.BuildCollisionEvent(
+                SC.PreSolveRot.UnrotateVector(WorldDeltaVMps));
 
             // Wave 1B: Trigger transient post-impact structural hysteresis damping strictly on impact DeltaV > 0.6 m/s.
             // Wave 2A: Consume FTourCollisionEvent read-only to inject signed CollisionTorqueNm into the 400 Hz FFB channel.

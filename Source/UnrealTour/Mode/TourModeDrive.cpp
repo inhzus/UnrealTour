@@ -25,6 +25,15 @@
 
 namespace TourModeDriveInternal
 {
+    // [Tuned] HUD/telemetry presentation-only ABS & TC steering pulse overlay constants
+    // (physics & 960 Hz DirectInput8 FFB channel are unaffected).
+    inline constexpr double HudAbsPulseDutyMin  = 0.15; // dimensionless, minimum ABS pulse duty clamp
+    inline constexpr double HudAbsPulseBaseHz   = 5.0;  // Hz, base HUD ABS pulse frequency
+    inline constexpr double HudAbsPulseSpanHz   = 9.0;  // Hz, HUD ABS pulse frequency span with duty
+    inline constexpr double HudAbsPulseGain     = 0.08; // dimensionless, normalized ABS pulse amplitude
+    inline constexpr double HudTcPulseHz        = 18.0; // Hz, HUD TC wheelspin pulse frequency
+    inline constexpr double HudTcPulseGain      = 0.02; // dimensionless, normalized TC pulse amplitude
+
     double BenchmarkTargetKph(double Station, double Length, const TourCircuit::FTourCircuitSurvey* Survey,
         TourTrackRegistry::ETourCircuitId TrackId)
     {
@@ -116,7 +125,13 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
     TourHaptics::FHapticsInput In;
     In.SpeedMps = Speed / 3.6;
     In.Contacts = Contacts;
-    In.PeakSlipAngleRad = TireState.Params.PeakSlipAngle;
+    In.PeakSlipAngleRad = TourHaptics::ResolveFrontPeakSlipAngleRad(
+        TireState.bUseTireMF62 && !bPhysicsCompat,
+        Powertrain.Wheel[0].EffectiveAlphaPeakDeg,
+        Powertrain.Wheel[1].EffectiveAlphaPeakDeg,
+        Patches[0].LoadN,
+        Patches[1].LoadN,
+        TireState.Params.PeakSlipAngle);
     for (int32 I = 0; I < 4; ++I)
     {
         In.WheelLoadN[I] = Patches[I].LoadN;
@@ -745,7 +760,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             bWheelInputActive = true;
             Pedal = FMath::Max(Pedal, float(WS.Throttle));
             Brake = FMath::Max(Brake, float(WS.Brake));
-            const double SteerRatio = bGT3 ? TourSteering::FSteerGeometry{}.SteeringRatio : 13.5;
+            const double SpecSteerRatio = Vehicle().SteeringRatio;
+            const double SteerRatio = (FMath::IsFinite(SpecSteerRatio) && SpecSteerRatio > 1.0)
+                ? SpecSteerRatio
+                : TourSteering::DefaultSteeringRatio;
             const double RoadRad = RoadWheelAngleRadFromNorm(WS.SteeringNorm,
                 double(Settings.WheelRotationDeg), SteerRatio, FMath::DegreesToRadians(MaxLockDeg));
             WheelDirectSteerDeg = float(FMath::RadiansToDegrees(RoadRad));
@@ -829,7 +847,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);
+            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
     }
     else if (bLapTest || bAutoDrive)
     {
@@ -1292,7 +1310,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             CueEnv.StaticFrontShare = TireState.Profile.StaticFrontShare;
             CueEnv.FrontAeroBalance = TireState.Profile.FrontAeroBalance;
             CueEnv.BrakeFrontShare = TireState.Profile.FrontAeroBalance;
-            CueEnv.CgHeightM = bGT3 ? FMath::Max(0.25, TireState.Profile.CgHeightM - 0.04) : 0.45;
+            CueEnv.CgHeightM = bGT3
+                ? FMath::Max(TourBrakePlanner::BrakeCueCalibration::MinCueCgHeightM,
+                    TireState.Profile.CgHeightM - TourBrakePlanner::BrakeCueCalibration::Gt3BrakingDiveCgDropM)
+                : FMath::Max(TourBrakePlanner::BrakeCueCalibration::MinCueCgHeightM,
+                    TireState.Profile.CgHeightM);
             CueEnv.BaseClA = bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
             CueEnv.BrakeDeltaClA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
             CueEnv.BaseCdA = bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
@@ -1335,13 +1357,41 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     if (!Scheduled) Body->SetWheelSpinSpeeds(CornerSpinRates);
     if (bUltra)
     {
-        TourSteering::FSteerGeometry SG;
-        SG.WheelbaseM = .01 * Layout.Base();
-        SG.TrackM = .02 * Layout.HalfTrack;
-        const double Fy = Powertrain.Wheel[0].LateralN + Powertrain.Wheel[1].LateralN;
-        const double Mz = Powertrain.Wheel[0].AlignTorqueNm + Powertrain.Wheel[1].AlignTorqueNm;
-        const auto Fb = TourSteering::FeedbackFromTire(Fy, Mz, FMath::DegreesToRadians(double(Steer)), SG,
-            TourSteering::DefaultFfbPeakTorqueNm, 30.);
+        const TourSteering::FEpsParams EpsParams;
+        double BaseTorqueNm = 0.;
+        double BaseNorm = 0.;
+        if (Scheduled && TireState.bSteeringActive && !bPhysicsCompat)
+        {
+            // P2-7: Read HUD/telemetry FFB directly from the live 960 Hz FeedbackFromFrontAxle() output
+            // (exact per-car SteeringRatio, TrailM, ScrubRadiusM, EPS curve, and gravel berm torque).
+            BaseTorqueNm = Powertrain.SteeringWheelTorqueNm;
+            BaseNorm = Powertrain.FfbNormalized;
+        }
+        else
+        {
+            const auto& SuspLut = bGT3
+                ? TourContact::GetSuspensionLutForVehicle(CarSpec.Model)
+                : TourContact::GetSuspensionLut();
+            TourSteering::FSteerGeometry SG;
+            SG.WheelbaseM = .01 * Layout.Base();
+            SG.TrackM = .02 * Layout.HalfTrack;
+            SG.SteeringRatio = (FMath::IsFinite(CarSpec.SteeringRatio) && CarSpec.SteeringRatio > 1.0)
+                ? CarSpec.SteeringRatio
+                : TourSteering::DefaultSteeringRatio;
+            SG.MechanicalTrailM = .5 * (SuspLut.TrailM[0] + SuspLut.TrailM[1]);
+            SG.ScrubRadiusM = .5 * (SuspLut.ScrubRadiusM[0] + SuspLut.ScrubRadiusM[1]);
+            TourSteering::FAxleSteerForces Axle;
+            Axle.LeftFxN = Powertrain.Wheel[0].LongitudinalN();
+            Axle.LeftFyN = Powertrain.Wheel[0].LateralN;
+            Axle.LeftAlignTorqueNm = Powertrain.Wheel[0].AlignTorqueNm;
+            Axle.RightFxN = Powertrain.Wheel[1].LongitudinalN();
+            Axle.RightFyN = Powertrain.Wheel[1].LateralN;
+            Axle.RightAlignTorqueNm = Powertrain.Wheel[1].AlignTorqueNm;
+            Axle.MeanSlipAngleRad = .5 * (Patches[0].SlipAngleRad + Patches[1].SlipAngleRad);
+            const auto Fb = TourSteering::FeedbackFromFrontAxle(Axle, SG, Velocity.Size2D(), EpsParams);
+            BaseTorqueNm = Fb.SteeringWheelTorqueNm;
+            BaseNorm = Fb.FfbNormalized;
+        }
         // Step 3 feedback: ABS/TC pulse overlaid on the physical steering
         // torque (bounded, presentation only; physics unaffected).
         double AbsPulse = 0.;
@@ -1349,15 +1399,19 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         {
             const double Duty = FMath::Clamp(.25 * (Powertrain.Wheel[0].BrakeAbsDuty +
                 Powertrain.Wheel[1].BrakeAbsDuty + Powertrain.Wheel[2].BrakeAbsDuty +
-                Powertrain.Wheel[3].BrakeAbsDuty), .15, 1.);
-            const double Hz = 5. + 9. * Duty;
-            AbsPulse = .08 * Duty * FMath::Sin(Time * 2. * UE_DOUBLE_PI * Hz);
+                Powertrain.Wheel[3].BrakeAbsDuty), TourModeDriveInternal::HudAbsPulseDutyMin, 1.);
+            const double Hz = TourModeDriveInternal::HudAbsPulseBaseHz
+                + TourModeDriveInternal::HudAbsPulseSpanHz * Duty;
+            AbsPulse = TourModeDriveInternal::HudAbsPulseGain * Duty
+                * FMath::Sin(Time * 2. * UE_DOUBLE_PI * Hz);
         }
         if (Powertrain.bAssistTcActive)
-            AbsPulse += .02 * FMath::Clamp(Powertrain.AssistDriveCut, 0., 1.) *
-                FMath::Sin(Time * 2. * UE_DOUBLE_PI * 18.);
-        SteeringWheelTorqueNm = FMath::Clamp(Fb.SteeringWheelTorqueNm + AbsPulse * 24., -35., 35.);
-        FfbNormalized = FMath::Clamp(Fb.FfbNormalized + AbsPulse, -1., 1.);
+            AbsPulse += TourModeDriveInternal::HudTcPulseGain * FMath::Clamp(Powertrain.AssistDriveCut, 0., 1.) *
+                FMath::Sin(Time * 2. * UE_DOUBLE_PI * TourModeDriveInternal::HudTcPulseHz);
+        SteeringWheelTorqueNm = FMath::Clamp(
+            BaseTorqueNm + AbsPulse * EpsParams.FfbPeakTorqueNm,
+            -EpsParams.ServoTorqueLimitNm, EpsParams.ServoTorqueLimitNm);
+        FfbNormalized = FMath::Clamp(BaseNorm + AbsPulse, -1., 1.);
     }
     UpdateGamepadHaptics(PC, Dt, Contacts, Patches);
     if (Scheduled)

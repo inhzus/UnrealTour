@@ -157,6 +157,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     const FVehicleProfile& Prof=VS.Profile;
     const bool bGT3=Prof.bGT3();
     const double WheelRadius=Prof.WheelRadiusM;
+    const double RearWheelRadius=Prof.WheelRadiusForCorner(2);
     // Active GT aero map (level reference equals the calibrated drag/downforce
     // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
     if (bGT3)
@@ -281,13 +282,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 VS.WheelDynInitialized[I]=true;
                 continue;
             }
+            const double CornerRadius=Prof.WheelRadiusForCorner(I);
             if (!VS.WheelDynInitialized[I])
             {
-                VS.WheelOmega[I]=FMath::IsFinite(C[I].SpeedMps) ? C[I].SpeedMps/WheelRadius : 0.;
+                VS.WheelOmega[I]=FMath::IsFinite(C[I].SpeedMps) ? C[I].SpeedMps/CornerRadius : 0.;
                 VS.WheelDynInitialized[I]=true;
             }
             const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
-            VS.WheelSlipMeasured[I]=FMath::Clamp((VS.WheelOmega[I]*WheelRadius-C[I].SpeedMps)/
+            VS.WheelSlipMeasured[I]=FMath::Clamp((VS.WheelOmega[I]*CornerRadius-C[I].SpeedMps)/
                 FMath::Max(.1,Den),-1.5,2.0);
         }
     }
@@ -528,7 +530,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double EffMuScale=(bUseBrakeSurface?BrakeSurfMuScale[I]:1.)*MixedSurfaceMu(I);
             AIn.WheelGripN[I]=FMath::Max(1.,C[I].LoadN*TP.SurfaceMu[0]*
                 FMath::Clamp(C[I].GripScale,0.,1.)*EffMuScale);
-            AIn.WheelBrakeCapacityNm[I]=AIn.WheelGripN[I]*WheelRadius;
+            AIn.WheelBrakeCapacityNm[I]=AIn.WheelGripN[I]*Prof.WheelRadiusForCorner(I);
             AIn.bWheelLocked[I]=VS.bWheelDynamics && VS.WheelLocked[I];
             AIn.bWheelSpinning[I]=VS.bWheelDynamics && VS.WheelSpinning[I];
             AIn.SurfaceMuScale[I]=EffMuScale;
@@ -539,7 +541,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AIn.RollRad=VS.AssistRollRad;
         AIn.SteerRateRadS=VS.AssistSteerRateRadS;
         AIn.DownforceN=VS.AssistDownforceN;
-        AIn.WheelRadiusM=WheelRadius;
+        AIn.WheelRadiusM=bGT3 ? RearWheelRadius : WheelRadius;
         AIn.bUseMeasuredWheelSlip=VS.AssistConfig.bUseWheelSlipSensor;
         AIn.bLaunchHold=!VS.bStartHold && (RawPedal>.85&&Stop>.20&&FMath::Abs(SpeedMps)<1.);
         AIn.bLaunchArmed=!VS.bStartHold && ((Gas>.9&&Stop<.05)||AIn.bLaunchHold)&&FMath::Abs(SpeedMps)<1.;
@@ -755,8 +757,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         CB.Dt=Dt;
         for (int32 I=0; I<4; ++I)
         {
+            const double CornerRadius=Prof.WheelRadiusForCorner(I);
             CB.WheelSpeedMps[I]=(VS.bWheelDynamics && VS.WheelDynInitialized[I])
-                ? (VS.WheelOmega[I]*WheelRadius) : C[I].SpeedMps;
+                ? (VS.WheelOmega[I]*CornerRadius) : C[I].SpeedMps;
             CB.SlipRatio[I]=(VS.bWheelDynamics && VS.BrakeControllerConfig.Abs.bUseWheelSlipSensor)
                 ? VS.WheelSlipMeasured[I]
                 : VS.Tire[I].RelaxKappa;
@@ -768,7 +771,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             CB.CoolingScale[I]=bUseBrakeSurface?SurfOut.WheelDebrisCoolingScale[I]:1.;
             CB.EscTorqueDeltaNm[I]=VS.bAssists ? VS.AssistBrakeDeltaNm[I] : 0.;
             CB.AvailableRegenTorqueNm[I]=bGT3 ? 0. : TourBrakeDrivetrain::AvailableRegenForceN(I,
-                C[I].SpeedMps,Dt,Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec)*WheelRadius*
+                C[I].SpeedMps,Dt,Pack.Soc,VS.RegenState.BatteryTempC,VS.RegenSpec)*CornerRadius*
                 FMath::Clamp(VS.AssistRegenScale,0.,1.);
             CB.bAbsEnabled[I]=true;
         }
@@ -797,12 +800,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         {
             FWheel& W=Out.Wheel[I];
             const auto& BO=CBOut.Wheel[I];
+            const double CornerRadius=Prof.WheelRadiusForCorner(I);
             const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
-            // Keep the old reverse-roll friction braking priority for forward gears / EV;
+            // P2-11: Scale reverse-roll standstill friction braking priority by each
+            // vehicle's actual brake hardware spec instead of hardcoded SU7 4500/2500 Nm;
             // never clamp friction brakes when intentionally driving GT3 in Reverse (-1).
-            const double FrictionTorque=(!bReverseGear && C[I].SpeedMps<-.1) ?
-                FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BO.RegenTorqueNm : BO.TotalTorqueNm;
-            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/WheelRadius,Capacity[I]);
+            const double ReverseHoldMaxTorqueNm=TourBrakeHardware::FullPedalTorqueNm(
+                VS.BrakeControllerConfig.Hardware, I<2);
+            const double FrictionTorque=(!bReverseGear && C[I].SpeedMps<ReverseRollHoldSpeedThresholdMps) ?
+                FMath::Max(Stop,Gas)*ReverseHoldMaxTorqueNm-BO.RegenTorqueNm : BO.TotalTorqueNm;
+            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/CornerRadius,Capacity[I]);
             W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
             W.DiscTempC=BO.DiscBulkC;
             W.BrakeFade=BO.CombinedFade;
@@ -862,8 +869,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         BIn.RadiusM=WheelRadius;
         for (int32 I=0; I<4; ++I)
         {
+            const double CornerRadius=Prof.WheelRadiusForCorner(I);
             const double ReqTorque=(I<2 ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm)*Stop;
-            const double CapTorque=Capacity[I]*WheelRadius;
+            const double CapTorque=Capacity[I]*CornerRadius;
             BIn.WheelSlipRatio[I]=CapTorque>1.e-6 ?
                 -FMath::Clamp(ReqTorque/FMath::Max(1.,CapTorque),0.,1.)*TP.PeakSlipRatio : 0.;
             BIn.WheelSpeedMps[I]=C[I].SpeedMps;
@@ -884,10 +892,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];
+            const double CornerRadius=Prof.WheelRadiusForCorner(I);
             const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
-            const double FrictionTorque=(!bReverseGear && C[I].SpeedMps<-.1) ?
-                FMath::Max(Stop,Gas)*(I<2 ? 4500. : 2500.)-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
-            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/WheelRadius,Capacity[I]);
+            const double ReverseHoldMaxTorqueNm=(I<2) ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm;
+            const double FrictionTorque=(!bReverseGear && C[I].SpeedMps<ReverseRollHoldSpeedThresholdMps) ?
+                FMath::Max(Stop,Gas)*ReverseHoldMaxTorqueNm-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
+            W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/CornerRadius,Capacity[I]);
             W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
             W.DiscTempC=BOut.DiscTempC[I];
             W.BrakeFade=BOut.Fade[I];
@@ -1176,7 +1186,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         auto WheelRpmForGear=[&](int32 G) -> double
         {
             const double R=FMath::Abs(GearRatioAt(G));
-            return R>1e-6 ? AbsV*R*Prof.FinalDrive*RadSToRpm/WheelRadius : 0.;
+            return R>1e-6 ? AbsV*R*Prof.FinalDrive*RadSToRpm/RearWheelRadius : 0.;
         };
 
         // 1. Advance shift ECU timers & process manual / automatic shift logic.
@@ -1460,7 +1470,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double GearRatio=GearRatioAt(VS.Gear);
         const double TotalRatio=GearRatio*Prof.FinalDrive;
         const double AbsTotalRatio=FMath::Abs(TotalRatio);
-        const double RoadOmegaAvg=.5*(C[2].SpeedMps+C[3].SpeedMps)/WheelRadius;
+        const double RoadOmegaAvg=.5*(C[2].SpeedMps+C[3].SpeedMps)/RearWheelRadius;
         double PhysWheelOmegaSum=0.;
         double MinDrivenPosSlip=1.e9;
         int32 DrivenCount=0;
@@ -1568,10 +1578,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                     {
                         EstFxN=Capacity[I]*FMath::Clamp(VS.WheelSlideScale[I],.45,1.);
                     }
+                    const double CornerRadius=Prof.WheelRadiusForCorner(I);
                     const double Dir=C[I].SpeedMps>=0. ? 1. : -1.;
                     const double BrakeNm=Dir*FMath::Max(0.,FMath::IsFinite(Out.Wheel[I].BrakeTotalTorqueNm)
                         ? Out.Wheel[I].BrakeTotalTorqueNm : 0.);
-                    EstRoadAxleNm+=EstFxN*WheelRadius+BrakeNm+Out.Wheel[I].RollingN*WheelRadius;
+                    EstRoadAxleNm+=EstFxN*CornerRadius+BrakeNm+Out.Wheel[I].RollingN*CornerRadius;
                 }
                 const double Eff=FMath::Max(.1,Prof.DrivetrainEfficiency);
                 const double AxleInertiaCrank=(double(FMath::Max(1,DrivenCount))*FSpec::WheelInertiaKgM2)
@@ -1661,7 +1672,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // discontinuity in axle torque on sequential upshifts while combustion
         // ShiftCut drops immediately to 0.
         constexpr double ShiftCutDrivelineTauS=.020; // s, rear driveshaft/mount torsional unload tau
-        const double MaxDownshiftAxleRateNmPerS=DownshiftMaxAccelRateMps3*Prof.MassKg*WheelRadius;
+        const double MaxDownshiftAxleRateNmPerS=DownshiftMaxAccelRateMps3*Prof.MassKg*RearWheelRadius;
         double AxleTorqueNm=0.;
         if (AbsTotalRatio>1e-6)
         {
@@ -1727,16 +1738,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         LsdCfg.ViscousNmPerRadPerSec=LsdViscousNmPerRadS;
         LsdCfg.LockSpeedRefRadPerSec=Gt3LsdLockSpeedRefRadS;
         TourDrivetrain::FDifferentialState LsdState;
-        const double OmegaRL=VS.bWheelDynamics&&VS.WheelDynInitialized[2] ? VS.WheelOmega[2] : C[2].SpeedMps/WheelRadius;
-        const double OmegaRR=VS.bWheelDynamics&&VS.WheelDynInitialized[3] ? VS.WheelOmega[3] : C[3].SpeedMps/WheelRadius;
+        const double OmegaRL=VS.bWheelDynamics&&VS.WheelDynInitialized[2] ? VS.WheelOmega[2] : C[2].SpeedMps/RearWheelRadius;
+        const double OmegaRR=VS.bWheelDynamics&&VS.WheelDynInitialized[3] ? VS.WheelOmega[3] : C[3].SpeedMps/RearWheelRadius;
         // P1: pass unclamped shaft torque ceiling into TourDrivetrain::Split (instead
         // of Capacity[I]*R) so the Drexler LSD transmits true post-TC torque to each
         // rear wheel without silently pre-clamping corner-exit drive under active TC.
-        const double LsdCapL=FMath::Max(Out.Wheel[2].GripN*WheelRadius*2.,FMath::Abs(AxleTorqueNm));
-        const double LsdCapR=FMath::Max(Out.Wheel[3].GripN*WheelRadius*2.,FMath::Abs(AxleTorqueNm));
+        const double LsdCapL=FMath::Max(Out.Wheel[2].GripN*RearWheelRadius*2.,FMath::Abs(AxleTorqueNm));
+        const double LsdCapR=FMath::Max(Out.Wheel[3].GripN*RearWheelRadius*2.,FMath::Abs(AxleTorqueNm));
         const TourDrivetrain::FDifferentialOutput LsdOut=TourDrivetrain::Split(
             LsdCfg,&LsdState,AxleTorqueNm,OmegaRL,OmegaRR,
-            LsdCapL,LsdCapR,WheelRadius,0.,Prof.HalfTrackM);
+            LsdCapL,LsdCapR,RearWheelRadius,0.,Prof.HalfTrackM);
         VS.LsdLockTorqueNm=LsdOut.LockTorqueNm;
 
         const bool bReverse = (VS.Gear == -1);
@@ -1750,8 +1761,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double RearCapL=Out.Wheel[2].GripN;
         const double RearCapR=Out.Wheel[3].GripN;
         const double Low[4]={0.,0.,
-            FMath::Clamp(LsdOut.TorqueLeftNm/WheelRadius,-RearCapL,RearCapL),
-            FMath::Clamp(LsdOut.TorqueRightNm/WheelRadius,-RearCapR,RearCapR)};
+            FMath::Clamp(LsdOut.TorqueLeftNm/RearWheelRadius,-RearCapL,RearCapL),
+            FMath::Clamp(LsdOut.TorqueRightNm/RearWheelRadius,-RearCapR,RearCapR)};
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];
@@ -1990,6 +2001,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         for (int32 I=0; I<4; ++I)
         {
             FWheel& W=Out.Wheel[I];
+            const double CornerRadius=Prof.WheelRadiusForCorner(I);
             const double Dir=C[I].SpeedMps>=0. ? 1. : -1.;
             const double BrakeTorque=Dir*FMath::Max(0.,FMath::IsFinite(W.BrakeTotalTorqueNm)?W.BrakeTotalTorqueNm:0.);
             const double Fx=FMath::IsFinite(W.Fx) ? W.Fx : 0.;
@@ -1998,13 +2010,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double Den=FMath::Max(FMath::Abs(C[I].SpeedMps),TP.SlipSpeedFloorMps);
             const double DriveTorque=RawReqTorque;
             const double BrakeEff=BrakeTorque;
-            const double RollingTorque=W.RollingN*WheelRadius;
+            const double RollingTorque=W.RollingN*CornerRadius;
             // Newton's 2nd law at the wheel hub: T_drive - T_brake - T_rolling - F_x_tread * R.
             // Granular PlowDragN acts on the sunk carcass/hub rather than spinning the tread,
             // so recover F_x_tread = Fx + PlowDragN (exact identity Fx when PlowDragN == 0).
             const double FxTread=Fx+(FMath::IsFinite(W.PlowDragN) ? W.PlowDragN : 0.);
-            const double NetTorque=DriveTorque-BrakeEff-RollingTorque-FxTread*WheelRadius;
-            const double CapTorqueNm=Capacity[I]*WheelRadius;
+            const double NetTorque=DriveTorque-BrakeEff-RollingTorque-FxTread*CornerRadius;
+            const double CapTorqueNm=Capacity[I]*CornerRadius;
             // Apply linearized contact-patch damping while applied torque stays within
             // the tire's longitudinal friction capacity and the wheel is within elastic
             // adhesion (eliminates phantom wheelspin during 15 ms carcass relaxation windup);
@@ -2016,19 +2028,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 ? (DriveTorque<-(CapTorqueNm+RollingTorque+1.))
                 : (DriveTorque>CapTorqueNm+RollingTorque+1.));
             const bool bTcOffForSpin=(!VS.bAssists || VS.AssistConfig.TcLevel<=1.e-6);
-            const double RoadOmega=C[I].SpeedMps/WheelRadius;
+            const double RoadOmega=C[I].SpeedMps/CornerRadius;
             const double SpinDetachThresholdRadS=FMath::Max(
                 FMath::Abs(RoadOmega)*(1.+RevFlareSlipFull),
                 FMath::Abs(RoadOmega)+StandstillSpinDetachRadS);
             const bool bKineticSpin=(bGT3 && !VS.bPhysicsCompat && bTcOffForSpin && Gas>.01
                 && C[I].SpeedMps>=0. && VS.WheelOmega[I]>SpinDetachThresholdRadS
                 && VS.WheelSlipMeasured[I]>RevFlareSlipFull);
-            const double OmegaRef=(C[I].SpeedMps/WheelRadius)*(1.+FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0));
+            const double OmegaRef=(C[I].SpeedMps/CornerRadius)*(1.+FMath::Clamp(VS.Tire[I].RelaxKappa,-1.5,2.0));
             const double KSlip=(!bExcessBrake && !bExcessDrive && !bKineticSpin)
-                ? (FMath::Max(100.,W.GripN)*WheelRadius/FMath::Max(.05,TP.PeakSlipRatio*Den))
+                ? (FMath::Max(100.,W.GripN)*CornerRadius/FMath::Max(.05,TP.PeakSlipRatio*Den))
                 : 0.;
             double Omega=VS.WheelOmega[I];
-            const double BaseMaxOmega=FMath::Abs(C[I].SpeedMps)/WheelRadius*2.5+30.;
+            const double BaseMaxOmega=FMath::Abs(C[I].SpeedMps)/CornerRadius*2.5+30.;
             double MaxOmega=BaseMaxOmega;
             if (bGT3 && !VS.bPhysicsCompat)
             {
@@ -2077,10 +2089,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 Omega=FMath::Clamp(Omega,-MaxOmega,MaxOmega);
             }
             VS.WheelOmega[I]=Omega;
-            double Kappa=FMath::Clamp((Omega*WheelRadius-C[I].SpeedMps)/FMath::Max(.1,Den),-1.5,2.0);
+            double Kappa=FMath::Clamp((Omega*CornerRadius-C[I].SpeedMps)/FMath::Max(.1,Den),-1.5,2.0);
             if (!bActiveReverse && Stop<.01 && Gas>.01 && C[I].SpeedMps>=0. && Kappa<0.)
             {
-                Omega=C[I].SpeedMps/WheelRadius;
+                Omega=C[I].SpeedMps/CornerRadius;
                 VS.WheelOmega[I]=Omega;
                 Kappa=0.;
             }
@@ -2123,7 +2135,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const FMotor& Motor=(M==0) ? FrontMotor : RearMotor;
                 const int32 L=(M==0) ? 0 : (M+1);
                 const int32 R=(M==0) ? 1 : L;
-                const double WheelTreadMps=.5*(VS.WheelOmega[L]+VS.WheelOmega[R])*WheelRadius;
+                const double WheelTreadMps=.5*(VS.WheelOmega[L]+VS.WheelOmega[R])*Prof.WheelRadiusForCorner(L);
                 Out.Rpm[M]=Motor.Rpm(WheelTreadMps);
             }
         }
@@ -2188,7 +2200,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 : FMath::Abs(TS.RelaxKappa);
             const double LegacyLonSlipVelMps=EffKappa*Veff;
             const double PhysLonSlipVelMps=(VS.bWheelDynamics && !VS.bPhysicsCompat)
-                ? FMath::Clamp(FMath::Abs(VS.WheelOmega[I]*WheelRadius-C[I].SpeedMps),0.,MaxThermalSlipVelMps)
+                ? FMath::Clamp(FMath::Abs(VS.WheelOmega[I]*Prof.WheelRadiusForCorner(I)-C[I].SpeedMps),0.,MaxThermalSlipVelMps)
                 : 0.;
             const double ThermalLonSlipVelMps=(VS.bWheelDynamics && !VS.bPhysicsCompat
                 && (FMath::Abs(VS.WheelSlipMeasured[I])>RevFlareSlipOnset || FMath::Abs(C[I].SpeedMps)<TP.SlipSpeedFloorMps))

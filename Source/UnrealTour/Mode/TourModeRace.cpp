@@ -1003,7 +1003,7 @@ void ATourDriver::TickParticipantCar(float Dt)
         Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
-            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive);
+            Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
         PeakThrottle = FMath::Max(PeakThrottle, Pedal);
         PeakBrake = FMath::Max(PeakBrake, Brake);
         PeakSpeed = FMath::Max(PeakSpeed, Speed);

@@ -138,12 +138,13 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
             VS.Gear = 5; VS.PendingGear = 5; VS.ClutchEngagement = 1.0; VS.EngineRpm = 6800.0;
             TourContact::FBody B = MakeGt3Body(220.0 / 3.6); // 220 km/h
             TourUltra::FBattery Pack;
-            // Raised 49.5 mm FIA kerb on left side (Y < -0.5 m) starting at X = 5 m,
-            // with 14 cm chamfer ramp and 6.5 mm sawtooth ribs (0.6667 m pitch -> 91.7 Hz at 220 kph).
+            // Raised 49.5 mm FIA kerb on left side (Y < -0.35 m, giving Huracan's real
+            // 305 mm front slick full plateau clearance while staying >1.1 m clear of right wheels)
+            // starting at X = 5 m, with chamfer ramp and 6.5 mm sawtooth ribs (0.6667 m pitch -> 91.7 Hz at 220 kph).
             auto KerbHeight = [](FVector P, double& Beyond)
             {
-                Beyond = (P.Y < -0.5 && P.X >= 5.0 && P.X <= 30.0) ? 0.40 : -1.0;
-                if (P.Y < -0.5 && P.X >= 5.0 && P.X <= 30.0)
+                Beyond = (P.Y < -0.35 && P.X >= 5.0 && P.X <= 30.0) ? 0.40 : -1.0;
+                if (P.Y < -0.35 && P.X >= 5.0 && P.X <= 30.0)
                 {
                     const double Ramp = FMath::Clamp((P.X - 5.0) / 0.30, 0.0, 1.0);
                     const double Rib = 0.00325 * FMath::Sin(UE_DOUBLE_TWO_PI * (P.X - 5.0) / 0.6667);

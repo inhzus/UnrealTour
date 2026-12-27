@@ -88,6 +88,9 @@ namespace TourUltra
     inline constexpr double EngineBrakeStandstillFadeStartMps=.6; // m/s, speed below which overrun engine braking fades to zero
     inline constexpr double EngineBrakeStandstillFadeEndMps=2.5;  // m/s, speed above which full overrun engine braking applies
     inline constexpr double AutoFirstFromNeutralGasThreshold=.05; // dimensionless throttle engaging 1st from Neutral (never Reverse)
+    // [Tuned] P2-11 backward-roll speed threshold (m/s) triggering standstill hill-hold brake priority
+    // in forward gears / EV (torque scales per vehicle via TourBrakeHardware::FullPedalTorqueNm / BrakeSpec).
+    inline constexpr double ReverseRollHoldSpeedThresholdMps=-0.1; // m/s
     // [Real/Estimated] P1-7 Xiaomi SU7 Ultra physical CG height & reference aero balance + P1-2 recovery idle floor:
     inline constexpr double Su7CgHeightM=0.45;                    // m, SU7 Ultra floor-battery static chassis CG height
     inline constexpr double Su7FrontAeroBalance=0.40;             // dimensionless, SU7 Ultra 40/60 reference downforce split (CopFromFrontM=1.8m)

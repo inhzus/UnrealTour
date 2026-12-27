@@ -46,6 +46,11 @@ namespace TourBrakePlanner
         inline constexpr double PinchedEntryWindowM = 90.0;       // m
         // [Rationale] Margin threshold (m) below which an unbraked cue escalates from optimal Brake to BrakeUrgent.
         inline constexpr double UrgentLateMarginM = -8.0;         // m
+        // [Estimated/Tuned] Dynamic braking-dive CG height drop (m, 40 mm) under heavy 1.8-2.2 g GT3 braking
+        // (maps static 0.42 m Huracan CG -> 0.38 m matching FBrakeEnvelope::GT3Race()).
+        inline constexpr double Gt3BrakingDiveCgDropM = 0.04;     // m
+        // [Tuned] Minimum physical CG height safety floor (m) for braking load-transfer calculation.
+        inline constexpr double MinCueCgHeightM = 0.25;           // m
     }
 
     struct FBrakeEnvelope

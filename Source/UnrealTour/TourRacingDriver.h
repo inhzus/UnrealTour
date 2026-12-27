@@ -384,10 +384,12 @@ struct FRacingDriver
     // Position and axle geometry in UE cm, velocity in m/s, yaw in rad/s,
     // measured absolute tire slip in radians and steering limit in degrees.
     // Optional bShiftActive freezes high-frequency brake chatter during gearbox shift events.
+    // Optional PositionZCm enables 3D Z-aware Project3D deck disambiguation on
+    // multi-deck crossovers (Suzuka Figure-8) if RoadEdge == INDEX_NONE.
     void Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
                double YawRate, double Slip, double Rear, double Wheelbase, double Limit,
                float& Steering, float& Throttle, float& Brake, double& TargetKph,
-               bool bShiftActive = false);
+               bool bShiftActive = false, double PositionZCm = 0.0);
 
     double SpeedCapKph = 0., PlanPowerWatts = 0.;
     void UpdateSpeeds();

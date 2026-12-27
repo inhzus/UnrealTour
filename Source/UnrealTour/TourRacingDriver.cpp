@@ -1702,6 +1702,12 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
 
     SharedPlan = Cached->SharedPlan;
     Line = Cached->Line;
+    if (Road.HasNonZeroElevation() && Road.ElevationsCm.Num() == Line.ElevationsCm.Num())
+    {
+        Line.ElevationsCm = Road.ElevationsCm;
+        Line.MinZCm = Road.MinZCm;
+        Line.MaxZCm = Road.MaxZCm;
+    }
     LinePointsM = Cached->LinePointsM;
     CenterHalfWidthsM = Cached->CenterHalfWidthsM;
     Speed = Cached->Speed;
@@ -1954,11 +1960,15 @@ void FRacingDriver::UpdateSpeeds()
 void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector2D Forward, FVector2D Velocity,
                           double YawRate, double Slip, double Rear, double Wheelbase, double Limit,
                           float& Steering, float& Throttle, float& Brake, double& TargetKph,
-                          bool bShiftActive)
+                          bool bShiftActive, double PositionZCm)
 {
     const double SafeDt = FMath::Max(1.e-4, Dt);
     // The line and survey have one-to-one knots, but arc lengths differ.
-    const auto Here = Line.Project(Position, RoadEdge);
+    // On INDEX_NONE (e.g. cold reset near Suzuka's 60 deg Figure-8 crossover),
+    // fall back to 3D Z-aware Project3D so we never snap to the wrong deck.
+    const auto Here = (RoadEdge != INDEX_NONE)
+        ? Line.Project(Position, RoadEdge)
+        : Line.Project3D(FVector(Position.X, Position.Y, PositionZCm), INDEX_NONE);
     const double V = Velocity.Size();
     const double ForwardV = FMath::Max(1., Forward | Velocity);
     const double Side = FVector2D::CrossProduct(Forward, Velocity);

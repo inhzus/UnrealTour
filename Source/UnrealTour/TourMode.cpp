@@ -786,6 +786,10 @@ void ATourDriver::ReturnToGrid()
     bRecovering = false;
     bWrongWay = false;
     ResetTrackRecoveryPrompt();
+    if (!bParticipantCar)
+    {
+        StopGamepadHaptics();
+    }
     if (bMultiReset) Lap.ResetGridSlot(ActiveGridSlot.StationOffsetM * 100., Route.Length);
     else Lap.ResetRun();
     TrackLimits.Reset();

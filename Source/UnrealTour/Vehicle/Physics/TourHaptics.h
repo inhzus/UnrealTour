@@ -338,4 +338,46 @@ namespace TourHaptics
     // both output and internal smoothing envelopes immediately.
     FHapticsOutput Step(const FHapticsInput& In, double Dt,
         const FHapticsConfig& Cfg, FHapticsState& State);
+
+    // Resolves the active front-axle peak slip angle (rad) for tactile slip-warning
+    // normalization. When MF6.2 is active, uses the load-weighted front-axle dynamic
+    // EffectiveAlphaPeakDeg converted to radians (clamped >= Defaults::MinPeakSlipAngleRad);
+    // falls back cleanly to StaticPeakSlipAngleRad otherwise.
+    inline double ResolveFrontPeakSlipAngleRad(
+        bool bUseTireMF62,
+        double FlAlphaPeakDeg, double FrAlphaPeakDeg,
+        double FlLoadN, double FrLoadN,
+        double StaticPeakSlipAngleRad)
+    {
+        const double FallbackRad = (FMath::IsFinite(StaticPeakSlipAngleRad)
+            && StaticPeakSlipAngleRad >= Defaults::MinPeakSlipAngleRad)
+            ? StaticPeakSlipAngleRad
+            : Defaults::DefaultPeakSlipAngleRad;
+        if (!bUseTireMF62)
+        {
+            return FallbackRad;
+        }
+        const bool bFlValid = FMath::IsFinite(FlAlphaPeakDeg) && FlAlphaPeakDeg > 1.0;
+        const bool bFrValid = FMath::IsFinite(FrAlphaPeakDeg) && FrAlphaPeakDeg > 1.0;
+        if (!bFlValid && !bFrValid)
+        {
+            return FallbackRad;
+        }
+        const double Wl = (bFlValid && FMath::IsFinite(FlLoadN) && FlLoadN > 0.0) ? FlLoadN : 0.0;
+        const double Wr = (bFrValid && FMath::IsFinite(FrLoadN) && FrLoadN > 0.0) ? FrLoadN : 0.0;
+        double MeanDeg = 0.0;
+        if (Wl + Wr > 1.0)
+        {
+            MeanDeg = (Wl * (bFlValid ? FlAlphaPeakDeg : 0.0) + Wr * (bFrValid ? FrAlphaPeakDeg : 0.0)) / (Wl + Wr);
+        }
+        else if (bFlValid && bFrValid)
+        {
+            MeanDeg = 0.5 * (FlAlphaPeakDeg + FrAlphaPeakDeg);
+        }
+        else
+        {
+            MeanDeg = bFlValid ? FlAlphaPeakDeg : FrAlphaPeakDeg;
+        }
+        return FMath::Max(Defaults::MinPeakSlipAngleRad, FMath::DegreesToRadians(MeanDeg));
+    }
 }

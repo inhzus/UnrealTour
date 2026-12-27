@@ -102,6 +102,64 @@ inline constexpr double McLaren720SFloorFrontOverhangM=2.26;    // m, [Real/Esti
 inline constexpr double McLaren720SFloorRearOverhangM=1.1214;   // m, [Real] CG-to-rear-axle flat floor trailing edge
 inline constexpr double McLaren720SFloorWidthM=1.22;            // m, [Real/Estimated] 720S flat splitter / skid beam span
 
+// [Real/Source] Xiaomi SU7 Ultra underbody floor geometry (SU7Layout 3.00 m wheelbase, 100 mm static ride).
+// Symmetric pitch arm (0.5 * WheelbaseM = 1.50 m) guarantees exact zero phantom pitch torque on a level
+// flat drop landing (FrontForceN == RearForceN) while restoring nose-dive / rear-squat pitch cleanly.
+inline constexpr double Su7FloorStaticHeightM   = 0.100;                                     // m (100.0 mm), [Real] nominal SU7 static underbody clearance
+inline constexpr double Su7FloorFrontOverhangM  = 0.5 * 0.01 * (SU7Layout.Front + SU7Layout.Rear); // m (1.50 m), [Real] symmetric SU7 underbody front pitch arm
+inline constexpr double Su7FloorRearOverhangM   = 0.5 * 0.01 * (SU7Layout.Front + SU7Layout.Rear); // m (1.50 m), [Real] symmetric SU7 underbody rear pitch arm
+
+// [Real/Source] Legacy SU7 non-bAeroGT front downforce share (matching TourAero::FAeroMap::Production 40/60).
+inline constexpr double LegacySu7FrontAeroShare=0.40;            // dimensionless
+
+// [Real/Estimated] Tire contact-patch footprint geometry constants (SI m).
+// Longitudinal patch half-length = 135 mm (270 mm contact length); lateral half-width
+// derives from per-car per-corner tire tread width (0.5 * TireWidthMForCorner).
+inline constexpr double ContactPatchHalfLengthM=0.135;           // m, longitudinal contact patch half-length
+inline constexpr double MinContactPatchHalfWidthM=0.080;         // m, minimum physical tread half-width safety floor
+inline constexpr double MaxContactPatchHalfWidthM=0.250;         // m, maximum physical tread half-width safety ceiling
+
+// [Real/Tuned] Smooth unilateral tire-contact air-gap blend span (m, 5.0 mm) past the
+// unloaded tire carcass surface (HubZ - RoadZ > StaticLoadN / TireRateNPerM).
+// When StepUnsprungCoupled() detects unilateral contact loss (UnsprungTireLoadN <= 0)
+// AND the wheel hub has physically separated above the unloaded carcass surface (AirGapM > 0),
+// chassis normal load blends smoothly to exact 0.0 N over [0, 5 mm] air gap (zero phantom
+// mid-air grip on sharp kerb drops/crests), while grounded compressions (AirGapM <= 0,
+// including 49.5 mm FIA kerb ramps and 0.5 m drop landings) remain exact 1.0 (bit-identical).
+inline constexpr double UnsprungAirGapFullM=0.005;               // m (5.0 mm)
+
+inline double ComputeContactPatchHalfWidthM(bool bGT3Profile, const TourUltra::FVehicleProfile& Prof, int32 Corner)
+{
+    const double WidthM = bGT3Profile
+        ? Prof.TireWidthMForCorner(Corner)
+        : SU7Layout.TireWidthForCorner(Corner);
+    return FMath::Clamp(0.5 * (FMath::IsFinite(WidthM) ? WidthM : 0.28),
+        MinContactPatchHalfWidthM, MaxContactPatchHalfWidthM);
+}
+
+inline double ComputeUnsprungContactGate(
+    double UnsprungTireLoadN, double HubZM, double RoadZM,
+    double StaticLoadN, double TireRateNPerM)
+{
+    if (!FMath::IsFinite(UnsprungTireLoadN) || UnsprungTireLoadN > 0.0)
+    {
+        return 1.0;
+    }
+    if (!FMath::IsFinite(HubZM) || !FMath::IsFinite(RoadZM))
+    {
+        return 0.0;
+    }
+    const double StaticDeflM = (FMath::IsFinite(StaticLoadN) && FMath::IsFinite(TireRateNPerM) && TireRateNPerM > 1.0)
+        ? FMath::Max(0.0, StaticLoadN / TireRateNPerM)
+        : 0.0;
+    const double AirGapM = (HubZM - RoadZM) - StaticDeflM;
+    if (AirGapM <= 0.0)
+    {
+        return 1.0;
+    }
+    return 1.0 - FMath::SmoothStep(0.0, UnsprungAirGapFullM, AirGapM);
+}
+
 // [Real/Estimated] Option B FIA Grade 1 pea-gravel soft-bed wheel sinkage & unsprung compliance
 // (FIA Appendix O 200-300 mm washed river pea-gravel beds: 15-45 mm vertical carcass sinkage,
 // softer granular bed compliance, higher rebound energy absorption, and lateral berm steering tug).
@@ -215,6 +273,11 @@ inline void GetFloorGeometryForVehicle(ETourVehicleId Id, double& OutStaticHeigh
 {
     switch (Id)
     {
+    case ETourVehicleId::Su7Ultra:
+        OutStaticHeightM = Su7FloorStaticHeightM;
+        OutFrontOverhangM = Su7FloorFrontOverhangM;
+        OutRearOverhangM = Su7FloorRearOverhangM;
+        break;
     case ETourVehicleId::Porsche992Gt3R:
         OutStaticHeightM = Porsche992FloorStaticHeightM;
         OutFrontOverhangM = Porsche992FloorFrontOverhangM;
@@ -700,9 +763,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     double FloorStaticHeightM=Gt3FloorStaticHeightM;
     double FloorFrontOverhangM=Gt3FloorFrontOverhangM;
     double FloorRearOverhangM=Gt3FloorRearOverhangM;
-    GetFloorGeometryForVehicle(Prof.VehicleId, FloorStaticHeightM, FloorFrontOverhangM, FloorRearOverhangM);
-    constexpr double PatchHL=.135;
-    constexpr double PatchHW=.14;
+    GetFloorGeometryForVehicle(bGT3Profile ? Prof.VehicleId : ETourVehicleId::Su7Ultra,
+        FloorStaticHeightM, FloorFrontOverhangM, FloorRearOverhangM);
+    const double PatchHL=ContactPatchHalfLengthM;
     Result.SlipTelemetry=TourSlip::FCarSlipTelemetrySnapshot{};
     for (int32 J=0; J<N; ++J)
     {
@@ -751,9 +814,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Patch.LongAxis=LongWheel[I];
                 Patch.LatAxis=(FVector::UpVector^LongWheel[I]).GetSafeNormal();
                 if (Patch.LatAxis.IsNearlyZero()) Patch.LatAxis=FVector::RightVector;
+                const double CornerPatchHW=ComputeContactPatchHalfWidthM(bGT3Profile, Prof, I);
                 Patch.HalfLengthM=PatchHL;
-                Patch.HalfWidthM=PatchHW;
-                QueryFootprint(Center,Patch.LongAxis,Patch.LatAxis,PatchHL,PatchHW,Patch);
+                Patch.HalfWidthM=CornerPatchHW;
+                QueryFootprint(Center,Patch.LongAxis,Patch.LatAxis,PatchHL,CornerPatchHW,Patch);
                 bPatchHandled=true;
                 if (Patch.Count<=0)
                 {
@@ -1091,6 +1155,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         // 650 N*s/m sidewall damper, and hub damper (11.13 Hz wheel-hop mode)
         // without double-counting static DC tire squish or Maxwell-softening
         // flat-road chassis braking dive, roll gradient, or drop landings.
+        double UnsprungContactGate[4]={1.,1.,1.,1.};
         if (Vehicle && Vehicle->bUnsprungDynamics && !Vehicle->bPhysicsCompat)
         {
             using namespace TourVehicle::Unsprung;
@@ -1107,13 +1172,26 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     Vehicle->UnsprungVz[I]=InitVz;
                     Vehicle->UnsprungInitialized[I]=true;
                 }
-                // Grounded hub damper references macro track-mesh grade velocity
-                // MeshRoadVzAll (not millimeter RoughVz) so ISO-8608 micro-roughness
-                // excites only the tire carcass (220 kN/m, 650 N*s/m) and is
-                // mechanically low-pass filtered by the 45 kg hub + damper,
-                // while preserving zero Maxwell softening on flat braking/kerbs.
-                const double RefBodyZ=Samples[I].Supported ? MeshRoadZAll[I] : BodyZAll[I];
-                const double RefBodyVz=Samples[I].Supported ? MeshRoadVzAll[I] : BodyVzAll[I];
+                const double GravelBedBlend = FMath::Clamp(PatchInfo[I].GravelFraction, 0., 1.);
+                const double EffTireK = GravelBedBlend > 1.e-6
+                    ? FMath::Lerp(TireRateNPerM, TireRateNPerM * GravelBedStiffnessScale, GravelBedBlend)
+                    : TireRateNPerM;
+                const double EffTireC = GravelBedBlend > 1.e-6
+                    ? FMath::Lerp(TireDampNsPerM, TireDampNsPerM * GravelBedDampingScale, GravelBedBlend)
+                    : TireDampNsPerM;
+                // Only switch the hub damper reference from chassis (BodyZ/BodyVz) to
+                // macro track plane (MeshRoadZ/MeshRoadVz) when the tire carcass is
+                // actually in unilateral contact with the road; while airborne in a
+                // drop or wheel hop (PreTireForceRaw <= 0), keep the hub damped against
+                // the chassis with WheelK so it droops naturally instead of braking
+                // against empty air.
+                const double PreTireForceRaw = Samples[I].Supported
+                    ? (StaticAll[I] + EffTireK * (RoadZAll[I] - Vehicle->UnsprungZ[I])
+                        + EffTireC * (RoadVzAll[I] - Vehicle->UnsprungVz[I]))
+                    : 0.;
+                const bool bHubGrounded = Samples[I].Supported && (PreTireForceRaw > 0.);
+                const double RefBodyZ=bHubGrounded ? MeshRoadZAll[I] : BodyZAll[I];
+                const double RefBodyVz=bHubGrounded ? MeshRoadVzAll[I] : BodyVzAll[I];
                 const double HubRelV=Vehicle->UnsprungVz[I]-RefBodyVz;
                 const double HubDamper=bUseGt3Susp
                     ? TourVehicle::DamperForceSpec(SuspSpec,HubRelV)
@@ -1129,17 +1207,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 // Grounded: road-excited wheel-hop ODE (45 kg, 220 kN/m tire,
                 // 650 N*s/m sidewall + digressive hub damper -> 11.13 Hz mode);
                 // Airborne: wheel droops smoothly under unilateral spring + damper.
-                const double PreSuspForce=Samples[I].Supported
+                const double PreSuspForce=bHubGrounded
                     ? (StaticAll[I]+HubDamper)
                     : (FMath::Max(0.,StaticAll[I]+WheelK*PreTravel)+HubDamper);
-                const double SuspTanK=Samples[I].Supported ? 0. : WheelK;
-                const double GravelBedBlend = FMath::Clamp(PatchInfo[I].GravelFraction, 0., 1.);
-                const double EffTireK = GravelBedBlend > 1.e-6
-                    ? FMath::Lerp(TireRateNPerM, TireRateNPerM * GravelBedStiffnessScale, GravelBedBlend)
-                    : TireRateNPerM;
-                const double EffTireC = GravelBedBlend > 1.e-6
-                    ? FMath::Lerp(TireDampNsPerM, TireDampNsPerM * GravelBedDampingScale, GravelBedBlend)
-                    : TireDampNsPerM;
+                const double SuspTanK=bHubGrounded ? 0. : WheelK;
                 Vehicle->UnsprungTireLoadN[I]=TourSuspension::StepUnsprungCoupled(
                     Vehicle->UnsprungZ[I],Vehicle->UnsprungVz[I],
                     Samples[I].Supported,RoadZAll[I],RoadVzAll[I],RefBodyZ,RefBodyVz,
@@ -1157,26 +1228,43 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     const auto Corner=bUseGt3Susp
                         ? TourVehicle::CornerLoadSpec(SuspSpec,StaticAll[I],NewTravel,NewVcomp,I<2)
                         : TourVehicle::CornerLoad(StaticAll[I],NewTravel,NewVcomp,MassRatio);
-                    SpringAll[I]=Corner.Spring;
-                    DamperAll[I]=Corner.Damper;
-                    BumpAll[I]=Corner.BumpStop;
-                    LoadAll[I]=Corner.Load;
+                    const double EffectiveSpringLoadN=FMath::Max(StaticAll[I],Corner.Spring);
+                    const double Gate=ComputeUnsprungContactGate(
+                        Vehicle->UnsprungTireLoadN[I],Vehicle->UnsprungZ[I],RoadZAll[I],
+                        EffectiveSpringLoadN,EffTireK);
+                    UnsprungContactGate[I]=Gate;
+                    SpringAll[I]=Corner.Spring*Gate;
+                    DamperAll[I]=Corner.Damper*Gate;
+                    BumpAll[I]=Corner.BumpStop*Gate;
+                    LoadAll[I]=Corner.Load*Gate;
                 }
                 else
                 {
+                    UnsprungContactGate[I]=0.;
                     SpringAll[I]=DamperAll[I]=BumpAll[I]=LoadAll[I]=0.;
                 }
             }
         }
         if (bUseGt3Susp) TourVehicle::AntiRollSpec(SuspSpec,TravelAll,LoadAll,ArbAll);
         else TourVehicle::AntiRoll(MassRatio,TravelAll,LoadAll,ArbAll);
+        if (Vehicle && Vehicle->bUnsprungDynamics && !Vehicle->bPhysicsCompat)
+        {
+            for (int32 I=0; I<4; ++I)
+            {
+                if (UnsprungContactGate[I]<1.)
+                {
+                    LoadAll[I]*=UnsprungContactGate[I];
+                }
+            }
+        }
         const auto& SuspLut=bUseGt3Susp ? GetSuspensionLutForVehicle(Prof.VehicleId) : GetSuspensionLut();
         // Step 7: zero-sum wishbone anti-dive / anti-squat load transfer for GT3.
         // Transfers a kinematic fraction of longitudinal pitch load through the
         // suspension links (opposing nose dive under braking and rear squat under
         // acceleration) while preserving exact total vertical normal force.
         if (bUseGt3Susp && Samples[0].Supported && Samples[1].Supported &&
-            Samples[2].Supported && Samples[3].Supported)
+            Samples[2].Supported && Samples[3].Supported &&
+            LoadAll[0]>0. && LoadAll[1]>0. && LoadAll[2]>0. && LoadAll[3]>0.)
         {
             const double AntiDiveFrac=FMath::Clamp(SuspLut.AntiDivePct[0]/100.,0.,.50);
             const double AntiSquatFrac=FMath::Clamp(SuspLut.AntiSquatPct[2]/100.,0.,.50);
@@ -1394,8 +1482,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const FVector Aero=-Up*Power.DownN;
             Step.AeroDownforce=Aero;
             Step.AeroDrag=-State.V.GetSafeNormal()*Power.DragN;
-            Step.TorqueAero=(Forward*(bGT3Profile ? .01*(.4*WheelbaseM-Prof.RearAxleM) :
-                .01*(.4*SU7Layout.Base()-SU7Layout.Rear)))^Aero;
+            Step.TorqueAero=(Forward*(bGT3Profile
+                ? (Prof.FrontAeroBalance*WheelbaseM-Prof.RearAxleM)
+                : .01*(LegacySu7FrontAeroShare*SU7Layout.Base()-SU7Layout.Rear)))^Aero;
             Force=Aero+Step.AeroDrag;
             Torque=Step.TorqueAero;
             Step.DownforceN=Power.DownN;
@@ -1651,16 +1740,13 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     -State.V.GetSafeNormal2D()*Floor.DragForceN;
                 Step.Floor+=Ffloor;
                 Force+=Ffloor;
-                if (bUseGt3Floor)
-                {
-                    // Pitch-restoring titanium skid-block moment about CG at the vehicle's
-                    // front splitter and rear flat-floor lever arms; closed in
-                    // Step.TorqueFloor so FForceLedger::Validate() remains exact.
-                    const FVector Tfloor=((Forward*FloorFrontOverhangM)^(Up*Floor.FrontForceN))
-                        +((-Forward*FloorRearOverhangM)^(Up*Floor.RearForceN));
-                    Step.TorqueFloor+=Tfloor;
-                    Torque+=Tfloor;
-                }
+                // Pitch-restoring underbody/skid-block moment about CG at the vehicle's
+                // front and rear floor lever arms (GT3 titanium skid-block + SU7 underbody);
+                // closed in Step.TorqueFloor so FForceLedger::Validate() remains exact.
+                const FVector Tfloor=((Forward*FloorFrontOverhangM)^(Up*Floor.FrontForceN))
+                    +((-Forward*FloorRearOverhangM)^(Up*Floor.RearForceN));
+                Step.TorqueFloor+=Tfloor;
+                Torque+=Tfloor;
             }
         }
         Step.Applied=Force;

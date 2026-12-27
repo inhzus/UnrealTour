@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          2019 Mercedes-Benz Sprinter
+Author:         tonielpro520 (@tonielpro520)
+Author profile: https://sketchfab.com/tonielpro520
+Model URL:      https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1
+Model UID:      5788a290ddb5483fbbd5831aeef829a1
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:40Z (UTC) from Sketchfab
+Format:         gltf (archive 6.5 MiB)
+Model file:     scene.gltf
+Package:        4 file(s), 15.6 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.95.0
+  meshes:       62  triangles: 153,487  vertices: 445,908
+  materials:    20  textures: 1  images: 1
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"2019 Mercedes-Benz Sprinter" by tonielpro520 (https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[2019 Mercedes-Benz Sprinter](https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1) by [tonielpro520](https://sketchfab.com/tonielpro520) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

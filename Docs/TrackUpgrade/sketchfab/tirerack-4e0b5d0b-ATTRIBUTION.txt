@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Tire rack - Free 3D Model
+Author:         Horrd (@horrd)
+Author profile: https://sketchfab.com/horrd
+Model URL:      https://sketchfab.com/3d-models/tire-rack-free-3d-model-4e0b5d0b53824096878a96a0be0bf74c
+Model UID:      4e0b5d0b53824096878a96a0be0bf74c
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:51Z (UTC) from Sketchfab
+Format:         gltf (archive 6.8 MiB)
+Model file:     scene.gltf
+Package:        9 file(s), 10.1 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-0.33.0
+  meshes:       18  triangles: 49,768  vertices: 47,788
+  materials:    2  textures: 6  images: 6
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Tire rack - Free 3D Model" by Horrd (@horrd) (https://sketchfab.com/3d-models/tire-rack-free-3d-model-4e0b5d0b53824096878a96a0be0bf74c) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Tire rack - Free 3D Model](https://sketchfab.com/3d-models/tire-rack-free-3d-model-4e0b5d0b53824096878a96a0be0bf74c) by [Horrd (@horrd)](https://sketchfab.com/horrd) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

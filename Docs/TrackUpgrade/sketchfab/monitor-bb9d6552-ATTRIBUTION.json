@@ -1,0 +1,164 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "bb9d6552c2604ef19fa3d879ca6642e7",
+  "title": "Dell P2314H 23\" LED Monitor",
+  "author": {
+    "username": "dub12",
+    "display_name": "dub",
+    "profile_url": "https://sketchfab.com/dub12"
+  },
+  "model_url": "https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:58Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/bb9d6552c2604ef19fa3d879ca6642e7",
+  "download_format": "gltf",
+  "archive_bytes": 59131956,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-0.24.0",
+      "gltf_version": "2.0",
+      "meshes": 64,
+      "nodes": 130,
+      "materials": 28,
+      "textures": 22,
+      "images": 22,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 12129,
+      "vertices": 12037,
+      "extensions_used": [
+        "KHR_materials_emissive_strength"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 710
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 825732
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 169192
+      },
+      {
+        "path": "textures/Material.001_baseColor.png",
+        "bytes": 119264
+      },
+      {
+        "path": "textures/Material.001_metallicRoughness.png",
+        "bytes": 617
+      },
+      {
+        "path": "textures/Material.001_normal.png",
+        "bytes": 12185333
+      },
+      {
+        "path": "textures/Material.002_metallicRoughness.png",
+        "bytes": 4303240
+      },
+      {
+        "path": "textures/Material.002_normal.jpeg",
+        "bytes": 941489
+      },
+      {
+        "path": "textures/Material.004_baseColor.png",
+        "bytes": 1040949
+      },
+      {
+        "path": "textures/Material.004_normal.png",
+        "bytes": 1681389
+      },
+      {
+        "path": "textures/Material.005_baseColor.png",
+        "bytes": 1323182
+      },
+      {
+        "path": "textures/Material.005_metallicRoughness.png",
+        "bytes": 2026171
+      },
+      {
+        "path": "textures/Material.005_normal.png",
+        "bytes": 7136910
+      },
+      {
+        "path": "textures/Material.008_baseColor.png",
+        "bytes": 992620
+      },
+      {
+        "path": "textures/Material.008_normal.jpeg",
+        "bytes": 1320248
+      },
+      {
+        "path": "textures/Material.010_baseColor.png",
+        "bytes": 2867824
+      },
+      {
+        "path": "textures/Material.010_metallicRoughness.png",
+        "bytes": 1996810
+      },
+      {
+        "path": "textures/Material.010_normal.png",
+        "bytes": 4573802
+      },
+      {
+        "path": "textures/Material.014_metallicRoughness.png",
+        "bytes": 4303240
+      },
+      {
+        "path": "textures/Material.025_baseColor.png",
+        "bytes": 1040949
+      },
+      {
+        "path": "textures/Material.025_normal.png",
+        "bytes": 1681389
+      },
+      {
+        "path": "textures/Material_baseColor.png",
+        "bytes": 2881660
+      },
+      {
+        "path": "textures/Material_metallicRoughness.png",
+        "bytes": 2004456
+      },
+      {
+        "path": "textures/Material_normal.png",
+        "bytes": 4582203
+      },
+      {
+        "path": "textures/power-icon-white_baseColor.png",
+        "bytes": 18036
+      }
+    ],
+    "total_bytes": 60017415,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Dell P2314H 23\" LED Monitor\" by dub (@dub12) (https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Dell P2314H 23\" LED Monitor](https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7) by [dub (@dub12)](https://sketchfab.com/dub12) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

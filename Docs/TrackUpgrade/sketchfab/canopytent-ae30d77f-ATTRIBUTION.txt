@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          10ft x 10ft Casita Canopy Tent - One Choice
+Author:         xyzDisplays (@xyzdisplayscloud)
+Author profile: https://sketchfab.com/xyzdisplayscloud
+Model URL:      https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84
+Model UID:      ae30d77f5f9049b19a4dbbdc74497b84
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:43Z (UTC) from Sketchfab
+Format:         gltf (archive 333.5 KiB)
+Model file:     scene.gltf
+Package:        6 file(s), 619.8 KiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.31.0
+  meshes:       23  triangles: 11,944  vertices: 10,608
+  materials:    9  textures: 3  images: 3
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"10ft x 10ft Casita Canopy Tent - One Choice" by xyzDisplays (@xyzdisplayscloud) (https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[10ft x 10ft Casita Canopy Tent - One Choice](https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84) by [xyzDisplays (@xyzdisplayscloud)](https://sketchfab.com/xyzdisplayscloud) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

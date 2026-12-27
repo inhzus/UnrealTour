@@ -105,6 +105,50 @@ the static meshes. Full records are in
 [`Docs/TrackUpgrade/SketchfabAssets.md`](Docs/TrackUpgrade/SketchfabAssets.md).
 No endorsement by the authors is implied.
 
+## Wave 2B trackside operational, recovery & paddock hero props (Silverstone, Spa & Suzuka)
+
+Eight curated operational, recovery, marshal and paddock hero props downloaded
+through Sketchfab's downloadable-model API (`Tools/Sketchfab/sketchfab.ps1`) on
+2026-12-27 replace legacy blocky vehicles/huts/tents/transporters and populate
+FIA-authentic recovery bays, marshal posts, pit-wall stands and paddocks across
+Silverstone GP, Spa-Francorchamps and Suzuka GP. All eight are licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/);
+raw downloads and `ATTRIBUTION.txt`/`ATTRIBUTION.json` records remain in
+git-ignored `Saved/Sketchfab/wave2b/`, with attribution copies stored in
+`Docs/TrackUpgrade/sketchfab/`:
+
+- [Telehandler (Telescopic Forklift)](https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040)
+  by [doty_aecom](https://sketchfab.com/doty_aecom) — CC Attribution 4.0
+  (UID `bf47ad2e581d4850ba73b45aa0f88040`, `SM_RecoveryTelehandler`).
+- [2012 Mercedes-Benz Sprinter Tow](https://sketchfab.com/3d-models/2012-mercedes-benz-sprinter-tow-ca8895c45272400d96388278900d388a)
+  by [tonielpro520](https://sketchfab.com/tonielpro520) — CC Attribution 4.0
+  (UID `ca8895c45272400d96388278900d388a`, `SM_RecoveryFlatbed`).
+- [2019 Mercedes-Benz Sprinter](https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1)
+  by [tonielpro520](https://sketchfab.com/tonielpro520) — CC Attribution 4.0
+  (UID `5788a290ddb5483fbbd5831aeef829a1`, `SM_MedicalVan`).
+- [Security/Parking Booth - Game Asset](https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be)
+  by [AspectStudios (@AspectStudio)](https://sketchfab.com/AspectStudio) — CC Attribution 4.0
+  (UID `4f557163e6ad4a63ad12c9182ceba0be`, `SM_MarshalHut`, `SM_MarshalPost`, `SM_SuzukaMarshalHut`).
+- [10ft x 10ft Casita Canopy Tent - One Choice](https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84)
+  by [xyzDisplays (@xyzdisplayscloud)](https://sketchfab.com/xyzdisplayscloud) — CC Attribution 4.0
+  (UID `ae30d77f5f9049b19a4dbbdc74497b84`, `SM_HospitalityTent`).
+- [Semi Truck](https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40)
+  by [vividvision0274](https://sketchfab.com/vividvision0274) — CC Attribution 4.0
+  (UID `51797d86753e4192a66eb4dabf23ff40`, `SM_RaceTransporter`).
+- [Tire rack - Free 3D Model](https://sketchfab.com/3d-models/tire-rack-free-3d-model-4e0b5d0b53824096878a96a0be0bf74c)
+  by [Horrd (@horrd)](https://sketchfab.com/horrd) — CC Attribution 4.0
+  (UID `4e0b5d0b53824096878a96a0be0bf74c`, `SM_TyreRack`).
+- [Dell P2314H 23" LED Monitor](https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7)
+  by [dub (@dub12)](https://sketchfab.com/dub12) — CC Attribution 4.0
+  (UID `bb9d6552c2604ef19fa3d879ca6642e7`, mounted in `SM_PitWallTelemetryStand`, `SM_PitWallStand`, `SM_SpaPitWallStand`, `SM_SuzukaPitWallStand`).
+
+`Tools/Track/BuildWave2BProps.py` de-brands, rescales to real-world metre
+dimensions, decimates to <= 75k triangles, caps textures at 1024 px, adds
+hillside concrete plinths / FIA lightbars / pit-wall gantry assemblies where
+needed, and exports Nanite-ready FBX meshes. `Tools/Track/ImportWave2BProps.py`
+binds unified weathered PBR & glass materials and cooks Nanite static meshes.
+No endorsement by the authors or manufacturers is implied.
+
 ## Xiaomi SU7
 
 The inferred source is [Xiaomi SU7](https://sketchfab.com/3d-models/xiaomi-su7-ca2cda599f5341068c992c9f44551bf9)

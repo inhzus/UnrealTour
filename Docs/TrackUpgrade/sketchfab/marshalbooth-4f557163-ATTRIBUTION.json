@@ -1,0 +1,124 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "4f557163e6ad4a63ad12c9182ceba0be",
+  "title": "Security/Parking Booth - Game Asset",
+  "author": {
+    "username": "AspectStudio",
+    "display_name": "AspectStudios",
+    "profile_url": "https://sketchfab.com/AspectStudio"
+  },
+  "model_url": "https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:47Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/4f557163e6ad4a63ad12c9182ceba0be",
+  "download_format": "gltf",
+  "archive_bytes": 42770751,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.72.0",
+      "gltf_version": "2.0",
+      "meshes": 8,
+      "nodes": 16,
+      "materials": 5,
+      "textures": 12,
+      "images": 12,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 1981,
+      "vertices": 2567,
+      "extensions_used": [
+        "KHR_materials_specular"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 772
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 199756
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 27783
+      },
+      {
+        "path": "textures/Frames_baseColor.png",
+        "bytes": 2398988
+      },
+      {
+        "path": "textures/Frames_metallicRoughness.png",
+        "bytes": 954211
+      },
+      {
+        "path": "textures/Frames_normal.png",
+        "bytes": 2485863
+      },
+      {
+        "path": "textures/Metal_baseColor.png",
+        "bytes": 4475565
+      },
+      {
+        "path": "textures/Metal_metallicRoughness.png",
+        "bytes": 2302583
+      },
+      {
+        "path": "textures/Metal_normal.png",
+        "bytes": 4181469
+      },
+      {
+        "path": "textures/Rusty-Metal_baseColor.png",
+        "bytes": 5327671
+      },
+      {
+        "path": "textures/Rusty-Metal_metallicRoughness.png",
+        "bytes": 1834187
+      },
+      {
+        "path": "textures/Rusty-Metal_normal.png",
+        "bytes": 4259945
+      },
+      {
+        "path": "textures/Wood_baseColor.png",
+        "bytes": 7205462
+      },
+      {
+        "path": "textures/Wood_metallicRoughness.png",
+        "bytes": 2201446
+      },
+      {
+        "path": "textures/Wood_normal.png",
+        "bytes": 5195874
+      }
+    ],
+    "total_bytes": 43051575,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Security/Parking Booth - Game Asset\" by AspectStudios (@AspectStudio) (https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Security/Parking Booth - Game Asset](https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be) by [AspectStudios (@AspectStudio)](https://sketchfab.com/AspectStudio) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

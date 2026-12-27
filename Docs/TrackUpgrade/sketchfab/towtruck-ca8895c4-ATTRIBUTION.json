@@ -1,0 +1,122 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "ca8895c45272400d96388278900d388a",
+  "title": "2012 Mercedes-Benz Sprinter Tow",
+  "author": {
+    "username": "tonielpro520",
+    "display_name": "tonielpro520",
+    "profile_url": "https://sketchfab.com/tonielpro520"
+  },
+  "model_url": "https://sketchfab.com/3d-models/2012-mercedes-benz-sprinter-tow-ca8895c45272400d96388278900d388a",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:37Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/ca8895c45272400d96388278900d388a",
+  "download_format": "gltf",
+  "archive_bytes": 2737498,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.95.0",
+      "gltf_version": "2.0",
+      "meshes": 71,
+      "nodes": 73,
+      "materials": 55,
+      "textures": 12,
+      "images": 12,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 130191,
+      "vertices": 234523,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 760
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 9067028
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 118426
+      },
+      {
+        "path": "textures/Fencing_Diamond_Mesh_2_baseColor.png",
+        "bytes": 3830
+      },
+      {
+        "path": "textures/material_43_baseColor.png",
+        "bytes": 4328
+      },
+      {
+        "path": "textures/material_baseColor.jpeg",
+        "bytes": 1823
+      },
+      {
+        "path": "textures/Metal_Aluminum_Anodized_1_baseColor.jpeg",
+        "bytes": 6036
+      },
+      {
+        "path": "textures/Metal_Aluminum_Anodized_2_baseColor.jpeg",
+        "bytes": 6036
+      },
+      {
+        "path": "textures/Metal_Aluminum_Anodized_7_baseColor.jpeg",
+        "bytes": 6036
+      },
+      {
+        "path": "textures/Metal_Aluminum_Anodized_baseColor.jpeg",
+        "bytes": 7815
+      },
+      {
+        "path": "textures/Metal_Rough_baseColor.jpeg",
+        "bytes": 2730
+      },
+      {
+        "path": "textures/Metal_Rough_metallicRoughness.png",
+        "bytes": 6789
+      },
+      {
+        "path": "textures/Metal_Seamed_2_baseColor.jpeg",
+        "bytes": 2510
+      },
+      {
+        "path": "textures/Metal_Steel_Textured_White_baseColor.jpeg",
+        "bytes": 14851
+      },
+      {
+        "path": "textures/Translucent_Glass_Gold_baseColor.jpeg",
+        "bytes": 6150
+      }
+    ],
+    "total_bytes": 9255148,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"2012 Mercedes-Benz Sprinter Tow\" by tonielpro520 (https://sketchfab.com/3d-models/2012-mercedes-benz-sprinter-tow-ca8895c45272400d96388278900d388a) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[2012 Mercedes-Benz Sprinter Tow](https://sketchfab.com/3d-models/2012-mercedes-benz-sprinter-tow-ca8895c45272400d96388278900d388a) by [tonielpro520](https://sketchfab.com/tonielpro520) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

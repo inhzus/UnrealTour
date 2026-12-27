@@ -211,6 +211,9 @@ void BuildSpaScenery(
     TArray<FTransform> EauRougeStands, MainStands, F1Pits, ControlTowers, EndurancePits, StartGantries;
     TArray<FTransform> NearSpruce, NearPine, NearBirch, MidSpruce, MidPine, MidBirch, FarSpruce, FarPine, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSpa;
+    // Wave 2B Curated Sketchfab CC-BY recovery vehicles, marshal huts, paddock tents, transporters & tyre racks
+    TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, MarshalHuts;
+    TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
     TArray<FSpaExclusionBox> ForestExclusions;
 
     auto WrapStationCm = [&](double StationM) -> double
@@ -450,6 +453,78 @@ void BuildSpaScenery(
     PlaceLandmark( 488.0, +1, 2080.0,   0.0,  -55.0, 5600.0, EndurancePits);
     PlaceLandmark( 602.0, +1, 2080.0,   0.0,  -55.0, 5600.0, EndurancePits);
 
+    // -----------------------------------------------------------------------
+    // 7b. Wave 2B FIA-Authentic Trackside Recovery Bays, Marshal Huts & Paddock Props!
+    //     Strictly outside racing/runoff barriers (NoCollision Nanite ISMs + ForestExclusions).
+    // -----------------------------------------------------------------------
+    {
+        auto PlaceSpaOperational = [&](double StationM, int32 Side, double BackFromWallCm, double ExtraYawDeg,
+                                       double ExclRadiusCm, TArray<FTransform>& Dest)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StationM));
+            const double Wall = Survey.Wall(Row, Side > 0 ? 1 : 0);
+            const FVector Base = SpaRoadOffsetSurface(Survey, Row, double(Side) * (Wall + BackFromWallCm), 0.0);
+            if (SpaMask.SampleFlags(Base.X, Base.Y) != 0u) return;
+            const double TerrainZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + ExtraYawDeg;
+            Dest.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, TerrainZ - 12.0), FVector::OneVector);
+            ForestExclusions.Add({FVector2D(Base.X, Base.Y), ExclRadiusCm});
+        };
+
+        // FIA Recovery Bays (0 = Telehandler Crane, 1 = Flatbed Recovery Truck, 2 = Medical Intervention Van)
+        struct FSpaRecoverySpec { double StationM; int32 Side; double BackCm; double YawDeg; int32 Kind; };
+        static constexpr FSpaRecoverySpec SpaRecoveryBays[] = {
+            { 155.0, +1, 1350.0,  172.0, 2 }, // F1 Pit Exit FIA medical intervention van
+            { 334.0, -1, 1040.0,   18.0, 0 }, // La Source outer recovery telehandler crane (clear of La Source grandstand)
+            { 308.0, -1, 1020.0,   -8.0, 1 }, // La Source outer flatbed recovery truck
+            { 765.0, +1, 1180.0,  165.0, 2 }, // Eau Rouge bottom FIA medical intervention van
+            { 890.0, +1, 1150.0,  155.0, 0 }, // Raidillon right recovery telehandler crane
+            {2205.0, -1, 1120.0,   20.0, 0 }, // Les Combes end-of-Kemmel recovery crane
+            {2238.0, -1, 1160.0,   -6.0, 1 }, // Les Combes flatbed recovery truck
+            {2845.0, -1, 1120.0,   15.0, 0 }, // Bruxelles / Rivage hairpin recovery crane
+            {3695.0, +1, 1180.0,  160.0, 0 }, // Pouhon outer amphitheater recovery crane
+            {3735.0, +1, 1200.0,  175.0, 1 }, // Pouhon flatbed recovery truck
+            {3772.0, +1, 1200.0,  168.0, 2 }, // Pouhon FIA medical intervention van
+            {4865.0, -1, 1140.0,   22.0, 0 }, // Stavelot recovery telehandler crane
+            {5980.0, +1, 1180.0,  170.0, 1 }, // Blanchimont flatbed recovery truck
+            {6655.0, -1, 1060.0,   18.0, 0 }, // Bus Stop chicane recovery crane
+            {6688.0, -1, 1100.0,   -6.0, 1 }, // Bus Stop flatbed recovery truck
+            {6722.0, -1, 1100.0,   10.0, 2 }, // Bus Stop FIA medical van
+        };
+        for (const FSpaRecoverySpec& R : SpaRecoveryBays)
+        {
+            if (R.Kind == 0) PlaceSpaOperational(R.StationM, R.Side, R.BackCm, R.YawDeg, 1300.0, RecoveryTelehandlers);
+            else if (R.Kind == 1) PlaceSpaOperational(R.StationM, R.Side, R.BackCm, R.YawDeg, 1200.0, RecoveryFlatbeds);
+            else PlaceSpaOperational(R.StationM, R.Side, R.BackCm, R.YawDeg, 1200.0, MedicalVans);
+        }
+
+        // 10 Realistic Corrugated/Glass-Mullioned FIA Marshal Huts behind Spa outer barriers
+        struct FSpaMarshalHutSpec { double StationM; int32 Side; };
+        static constexpr FSpaMarshalHutSpec SpaHuts[] = {
+            { 255.0, -1 }, { 960.0, +1 }, {1620.0, -1 }, {2165.0, -1 }, {2560.0, +1 },
+            {2890.0, -1 }, {3640.0, +1 }, {4340.0, -1 }, {4920.0, -1 }, {6615.0, -1 },
+        };
+        for (const FSpaMarshalHutSpec& H : SpaHuts)
+        {
+            PlaceSpaOperational(H.StationM, H.Side, 460.0, H.Side > 0 ? 180.0 : 0.0, 900.0, MarshalHuts);
+        }
+
+        // F1 & Endurance Paddock Race Transporters, Creased Hospitality Tents & Stacked Tyre Racks
+        for (double StM : {6848.0, 6878.0, 6908.0, 6938.0, 6968.0, 6998.0, 28.0, 62.0})
+        {
+            PlaceSpaOperational(StM, +1, 3780.0, 90.0, 1500.0, RaceTransporters);
+            PlaceSpaOperational(StM + 8.0, +1, 3180.0, 0.0, 500.0, TyreRacks);
+        }
+        for (double StM : {6862.0, 6916.0, 6970.0, 18.0, 88.0, 488.0, 565.0})
+        {
+            PlaceSpaOperational(StM, +1, 4650.0, 0.0, 1400.0, HospitalityTents);
+        }
+        for (double StM : {465.0, 515.0, 565.0, 615.0})
+        {
+            PlaceSpaOperational(StM, +1, 3450.0, 90.0, 1400.0, RaceTransporters);
+        }
+    }
+
     // Keep Eau Rouge / Raidillon valley sightline & Main Straight / F1 Paddock plaza cleanly OPEN!
     for (double OpenM : {760.0, 815.0, 870.0, 925.0, 980.0})
     {
@@ -678,7 +753,7 @@ void BuildSpaScenery(
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaF1PitBuilding.SM_SpaF1PitBuilding"),       F1Pits,         true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaRaceControlTower.SM_SpaRaceControlTower"), ControlTowers,  true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaEndurancePits.SM_SpaEndurancePits"),       EndurancePits,  true, 0, 0, false, true);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaStartGantry.SM_SpaStartGantry"),           StartGantries,  true, 0, 0, false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaStartGantry.SM_SpaStartGantry"),           StartGantries,  true, 0, 0, false, false);
 
     // Wave 2A: Continuous Gap-Free FIA Grade 1 Wire Catch Fencing along Main Straight, La Source,
     // Eau Rouge/Raidillon & Bus Stop (M_Wire mesh + tension cables + galvanized stanchions!)
@@ -786,6 +861,15 @@ void BuildSpaScenery(
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_GPSeries.SM_SponsorBoard_GPSeries"),     SponsorGPSeries,   true, 95000, 140000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Chrono.SM_SponsorBoard_Chrono"),         SponsorChrono,     true, 95000, 140000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Spa.SM_SponsorBoard_Spa"),               SponsorSpa,        true, 95000, 140000, false, false);
+
+    // Wave 2B Curated Sketchfab CC-BY Recovery Vehicles, Marshal Huts & Paddock Props (Nanite ISM, NoCollision)
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_RecoveryTelehandler.SM_RecoveryTelehandler"), RecoveryTelehandlers, true,  65000,  95000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_RecoveryFlatbed.SM_RecoveryFlatbed"),         RecoveryFlatbeds,     true,  65000,  95000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"),                   MedicalVans,          true,  65000,  95000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_MarshalHut.SM_MarshalHut"),                   MarshalHuts,          true,  75000, 110000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_HospitalityTent.SM_HospitalityTent"),         HospitalityTents,     true,  80000, 115000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_RaceTransporter.SM_RaceTransporter"),         RaceTransporters,     true,  85000, 125000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"),                       TyreRacks,            false, 42000,  65000, false, false);
 
     // Wave 1: Dense Static Zero-Shimmer 3D Near-Track Nanite Grass & Verge Tufts (35k-55k instances)
     // Concentrated strictly in the 0.3-14 m verge corridor & 0.15-2.1 m barrier/kerb/gravel-foot seam!

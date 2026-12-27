@@ -223,6 +223,9 @@ void BuildSuzukaScenery(
     TArray<FTransform> StartGantries, BridgeArches;
     TArray<FTransform> NearCedar, NearPine, NearMaple, NearBirch, MidCedar, MidPine, MidMaple, MidBirch, FarCedar, FarPine, FarMaple, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSuzuka;
+    // Wave 2B Curated Sketchfab CC-BY recovery vehicles & paddock hero props
+    TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans;
+    TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
     TArray<FSuzukaExclusionCircle> ForestExclusions;
     int32 SplineCatchFencePanels = 0;
 
@@ -583,6 +586,69 @@ void BuildSuzukaScenery(
     PlaceLandmark(5215.0, -1, 1480.0, -6.0, -45.0, 4800.0, BankStands); // T16-T17 Casio Triangle outer stand
     PlaceLandmark(5365.0, -1, 1500.0, -4.0, -45.0, 4800.0, BankStands); // T18 Last Curve outer stand
 
+    // -----------------------------------------------------------------------
+    // 7b. Wave 2B FIA-Authentic Trackside Recovery Bays & Bustling Rear Paddock!
+    //     Strictly outside barriers & crossover corridor (NoCollision Nanite ISMs).
+    // -----------------------------------------------------------------------
+    {
+        auto PlaceSuzukaOperational = [&](double StationM, int32 Side, double BackFromWallCm, double ExtraYawDeg,
+                                          double ExclRadiusCm, TArray<FTransform>& Dest)
+        {
+            if (FMath::Abs(StationM - SuzukaMeta::UnderpassCenterM) < 85.0 ||
+                FMath::Abs(StationM - SuzukaMeta::OverpassCenterM) < 85.0)
+            {
+                return;
+            }
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StationM));
+            const double Wall = Survey.Wall(Row, Side > 0 ? 1 : 0);
+            const FVector Base = SuzukaRoadOffsetSurface(Survey, Row, double(Side) * (Wall + BackFromWallCm), 0.0);
+            if (SuzukaMask.SampleFlags(Base.X, Base.Y) != 0u) return;
+            const double TerrainZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + ExtraYawDeg;
+            Dest.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, TerrainZ - 12.0), FVector::OneVector);
+            ForestExclusions.Add({FVector2D(Base.X, Base.Y), ExclRadiusCm});
+        };
+
+        // FIA Recovery Bays (0 = Telehandler Crane, 1 = Flatbed Recovery Truck, 2 = Medical Intervention Van)
+        struct FSuzukaRecoverySpec { double StationM; int32 Side; double BackCm; double YawDeg; int32 Kind; };
+        static constexpr FSuzukaRecoverySpec SuzukaRecoveryBays[] = {
+            { 205.0, +1, 1280.0,  170.0, 2 }, // Pit Exit FIA medical intervention van
+            { 445.0, -1, 1080.0,   18.0, 0 }, // T1 First Curve recovery telehandler crane
+            { 482.0, -1, 1120.0,   -8.0, 1 }, // T1 First Curve flatbed recovery truck
+            {1120.0, +1, 1120.0,  160.0, 0 }, // S-Curves recovery telehandler crane
+            {1650.0, +1, 1140.0,  172.0, 2 }, // Dunlop FIA medical intervention van
+            {2065.0, -1, 1120.0,   20.0, 0 }, // Degner 1 recovery telehandler crane
+            {2102.0, -1, 1160.0,   -6.0, 1 }, // Degner 1 flatbed recovery truck
+            {2665.0, +1, 1120.0,  158.0, 0 }, // T11 Hairpin recovery crane
+            {2702.0, +1, 1150.0,  176.0, 1 }, // T11 Hairpin flatbed recovery truck
+            {2738.0, +1, 1150.0,  166.0, 2 }, // T11 Hairpin FIA medical van
+            {3620.0, +1, 1180.0,  160.0, 0 }, // T13 Spoon Curve recovery crane
+            {3662.0, +1, 1200.0,  174.0, 1 }, // T13 Spoon Curve flatbed recovery truck
+            {5180.0, -1, 1080.0,   18.0, 0 }, // T16 Casio Triangle recovery crane
+            {5222.0, -1, 1120.0,   -8.0, 1 }, // T16 Casio Triangle flatbed recovery truck
+            {5262.0, -1, 1120.0,    8.0, 2 }, // T16 Casio Triangle FIA medical van
+        };
+        for (const FSuzukaRecoverySpec& R : SuzukaRecoveryBays)
+        {
+            if (R.Kind == 0) PlaceSuzukaOperational(R.StationM, R.Side, R.BackCm, R.YawDeg, 1300.0, RecoveryTelehandlers);
+            else if (R.Kind == 1) PlaceSuzukaOperational(R.StationM, R.Side, R.BackCm, R.YawDeg, 1200.0, RecoveryFlatbeds);
+            else PlaceSuzukaOperational(R.StationM, R.Side, R.BackCm, R.YawDeg, 1200.0, MedicalVans);
+        }
+
+        // Suzuka Rear Paddock behind the newly detailed multi-story SM_SuzukaPitBuilding rear facade!
+        // Populates team race transporters, tensioned-fabric hospitality tents, standby medical van & tyre racks!
+        for (double StM : {5586.0, 5616.0, 5646.0, 5676.0, 5706.0, 5736.0, 5766.0, 88.0, 122.0, 156.0})
+        {
+            PlaceSuzukaOperational(StM, +1, 3850.0, 90.0, 1500.0, RaceTransporters);
+            PlaceSuzukaOperational(StM + 6.0, +1, 3260.0, 0.0, 500.0, TyreRacks);
+        }
+        for (double StM : {5600.0, 5652.0, 5704.0, 5756.0, 98.0, 148.0})
+        {
+            PlaceSuzukaOperational(StM, +1, 4780.0, 0.0, 1400.0, HospitalityTents);
+        }
+        PlaceSuzukaOperational(5782.0, +1, 3420.0, 180.0, 1200.0, MedicalVans);
+    }
+
     // Keep Crossover Bridge corridor & Main Straight / Paddock / Ferris Wheel sightline cleanly OPEN!
     ForestExclusions.Add({FVector2D(SuzukaMeta::CrossingXCm, SuzukaMeta::CrossingYCm), 7200.0});
     for (double PaddockM : {5540.0, 5600.0, 5660.0, 5720.0, 5780.0, 30.0, 90.0, 150.0, 210.0})
@@ -812,8 +878,8 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaRaceControlTower.SM_SuzukaRaceControlTower"),       ControlTowers,  true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaMainGrandstand.SM_SuzukaMainGrandstand"),           MainStands,     true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBankGrandstand.SM_SuzukaBankGrandstand"),           BankStands,     true, 0, 0, false, true);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaStartGantry.SM_SuzukaStartGantry"),                 StartGantries,  true, 0, 0, false, true);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, false, true);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaStartGantry.SM_SuzukaStartGantry"),                 StartGantries,  true, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaCatchFence.SM_SuzukaCatchFence"),                   CatchFences,    false, 65000, 95000, false, false);
 
     // Wave 2A: Near-track (< 75 m) Shadow-Casting + Mid-ground (75..115 m) Shadowless Curated Sketchfab CC-BY
@@ -836,6 +902,14 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_GPSeries.SM_SponsorBoard_GPSeries"),     SponsorGPSeries,   true, 95000, 140000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Chrono.SM_SponsorBoard_Chrono"),         SponsorChrono,     true, 95000, 140000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Furniture/SM_SponsorBoard_Suzuka.SM_SponsorBoard_Suzuka"),         SponsorSuzuka,     true, 95000, 140000, false, false);
+
+    // Wave 2B Curated Sketchfab CC-BY Recovery Vehicles & Rear Paddock Hero Props (Nanite ISM, NoCollision)
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_RecoveryTelehandler.SM_RecoveryTelehandler"), RecoveryTelehandlers, true,  65000,  95000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_RecoveryFlatbed.SM_RecoveryFlatbed"),         RecoveryFlatbeds,     true,  65000,  95000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"),                   MedicalVans,          true,  65000,  95000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_HospitalityTent.SM_HospitalityTent"),         HospitalityTents,     true,  80000, 115000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_RaceTransporter.SM_RaceTransporter"),         RaceTransporters,     true,  85000, 125000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"),                       TyreRacks,            false, 42000,  65000, false, false);
 
     // Wave 1: Dense Static Zero-Shimmer 3D Near-Track Nanite Grass & Verge Tufts (35k-55k instances)
     // Concentrated strictly in the 0.3-14 m verge corridor & 0.15-2.1 m barrier/kerb/gravel-foot seam,

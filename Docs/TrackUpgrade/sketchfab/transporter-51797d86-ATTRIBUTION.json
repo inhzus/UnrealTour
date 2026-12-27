@@ -1,0 +1,90 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "51797d86753e4192a66eb4dabf23ff40",
+  "title": "Semi Truck",
+  "author": {
+    "username": "vividvision0274",
+    "display_name": "vividvision0274",
+    "profile_url": "https://sketchfab.com/vividvision0274"
+  },
+  "model_url": "https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:47Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/51797d86753e4192a66eb4dabf23ff40",
+  "download_format": "gltf",
+  "archive_bytes": 1317202,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-0.33.0",
+      "gltf_version": "2.0",
+      "meshes": 37,
+      "nodes": 41,
+      "materials": 37,
+      "textures": 4,
+      "images": 4,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 118210,
+      "vertices": 96445,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 688
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 4519128
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 63436
+      },
+      {
+        "path": "textures/Diamond_Plate_Displacement_normal.png",
+        "bytes": 61445
+      },
+      {
+        "path": "textures/Grille_Honeycomb_Displacement_normal.png",
+        "bytes": 293208
+      },
+      {
+        "path": "textures/Tire_Tread_Displacement_normal.png",
+        "bytes": 234801
+      },
+      {
+        "path": "textures/Trailer_Panel_Displacement_normal.png",
+        "bytes": 35793
+      }
+    ],
+    "total_bytes": 5208499,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Semi Truck\" by vividvision0274 (https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Semi Truck](https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40) by [vividvision0274](https://sketchfab.com/vividvision0274) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

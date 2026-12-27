@@ -1,0 +1,86 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "ae30d77f5f9049b19a4dbbdc74497b84",
+  "title": "10ft x 10ft Casita Canopy Tent - One Choice",
+  "author": {
+    "username": "xyzdisplayscloud",
+    "display_name": "xyzDisplays",
+    "profile_url": "https://sketchfab.com/xyzdisplayscloud"
+  },
+  "model_url": "https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:43Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/ae30d77f5f9049b19a4dbbdc74497b84",
+  "download_format": "gltf",
+  "archive_bytes": 341495,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.31.0",
+      "gltf_version": "2.0",
+      "meshes": 23,
+      "nodes": 41,
+      "materials": 9,
+      "textures": 3,
+      "images": 3,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 11944,
+      "vertices": 10608,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 810
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 402656
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 40902
+      },
+      {
+        "path": "textures/Material_135_baseColor.jpeg",
+        "bytes": 96935
+      },
+      {
+        "path": "textures/Material_1807_baseColor.jpeg",
+        "bytes": 64197
+      },
+      {
+        "path": "textures/Material_1808_baseColor.jpeg",
+        "bytes": 29138
+      }
+    ],
+    "total_bytes": 634638,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"10ft x 10ft Casita Canopy Tent - One Choice\" by xyzDisplays (@xyzdisplayscloud) (https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[10ft x 10ft Casita Canopy Tent - One Choice](https://sketchfab.com/3d-models/10ft-x-10ft-casita-canopy-tent-one-choice-ae30d77f5f9049b19a4dbbdc74497b84) by [xyzDisplays (@xyzdisplayscloud)](https://sketchfab.com/xyzdisplayscloud) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

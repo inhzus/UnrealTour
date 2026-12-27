@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Telehandler (Telescopic Forklift)
+Author:         doty_aecom (@doty_aecom)
+Author profile: https://sketchfab.com/doty_aecom
+Model URL:      https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040
+Model UID:      bf47ad2e581d4850ba73b45aa0f88040
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:33Z (UTC) from Sketchfab
+Format:         gltf (archive 1.8 MiB)
+Model file:     scene.gltf
+Package:        4 file(s), 4.1 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-17.8.0
+  meshes:       36  triangles: 139,197  vertices: 105,896
+  materials:    26  textures: 1  images: 1
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Telehandler (Telescopic Forklift)" by doty_aecom (https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Telehandler (Telescopic Forklift)](https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040) by [doty_aecom](https://sketchfab.com/doty_aecom) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

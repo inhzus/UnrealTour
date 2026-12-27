@@ -105,6 +105,54 @@ class Builder:
                 pass
         self._assign_mat(faces, mat_idx)
 
+    def beam(self, a, b, radius, segs, mat_idx):
+        """3D cylindrical steel strut/truss web from point a to point b."""
+        va, vb = Vector(a), Vector(b)
+        d = vb - va
+        ln = d.length
+        if ln < 1e-4:
+            return
+        mid = (va + vb) * 0.5
+        quat = Vector((0.0, 0.0, 1.0)).rotation_difference(d.normalized())
+        mat = Matrix.Translation(mid) @ quat.to_matrix().to_4x4()
+        res = bmesh.ops.create_cone(
+            self.bm, cap_ends=True, cap_tris=False, segments=segs,
+            radius1=radius, radius2=radius, depth=ln, matrix=mat,
+        )
+        verts = set(res["verts"])
+        faces = [f for f in self.bm.faces if all(v in verts for v in f.verts)]
+        self._assign_mat(faces, mat_idx)
+
+    def beveled_pillar(self, cx, cy, z0, z1, sx, sy, mat_idx):
+        """Chamfered 8-sided architectural pillar with base shoe & capital flange."""
+        h = z1 - z0
+        cz = 0.5 * (z0 + z1)
+        self.cylinder(cx, cy, cz, max(sx, sy) * 0.52, max(sx, sy) * 0.52, h, 8, mat_idx, rot_z=22.5)
+        self.box(cx, cy, z0 + 0.14, sx * 1.24, sy * 1.24, 0.28, mat_idx)
+        self.box(cx, cy, z1 - 0.12, sx * 1.20, sy * 1.20, 0.24, mat_idx)
+
+    def handrail(self, a, b, height, mat_idx, post_step=1.8):
+        va, vb = Vector(a), Vector(b)
+        ln = (vb - va).length
+        if ln < 0.1:
+            return
+        self.beam((va.x, va.y, va.z + height), (vb.x, vb.y, vb.z + height), 0.028, 6, mat_idx)
+        self.beam((va.x, va.y, va.z + height * 0.52), (vb.x, vb.y, vb.z + height * 0.52), 0.020, 6, mat_idx)
+        steps = max(1, int(round(ln / post_step)))
+        for i in range(steps + 1):
+            p = va.lerp(vb, i / float(steps))
+            self.beam((p.x, p.y, p.z), (p.x, p.y, p.z + height), 0.022, 6, mat_idx)
+
+    def hvac_unit(self, cx, cy, z_base, sx, sy, sz, body_mat, trim_mat):
+        self.box(cx, cy, z_base + sz * 0.5, sx, sy, sz, body_mat)
+        self.box(cx, cy, z_base + sz + 0.05, sx * 1.04, sy * 1.04, 0.08, trim_mat)
+        # Dual top fan exhaust cowlings & side intake louver ribs
+        for fx in (-sx * 0.24, sx * 0.24):
+            self.cylinder(cx + fx, cy, z_base + sz + 0.18, min(sx, sy) * 0.20, min(sx, sy) * 0.18, 0.20, 12, trim_mat)
+        for rz in (0.28, 0.52, 0.76):
+            self.box(cx, cy + sy * 0.51, z_base + sz * rz, sx * 0.78, 0.05, 0.06, trim_mat)
+            self.box(cx, cy - sy * 0.51, z_base + sz * rz, sx * 0.78, 0.05, 0.06, trim_mat)
+
     def export(self):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
@@ -179,39 +227,58 @@ def build_pavilion():
     for x in (-15.0, -5.0, 5.0, 15.0):
         b.box(x - 0.8, 7.9, 6.8, 0.22, 0.22, 3.4, 1, rot_y=22.0, rot_x=-14.0)
         b.box(x + 0.8, 7.9, 6.8, 0.22, 0.22, 3.4, 1, rot_y=-22.0, rot_x=-14.0)
-    # Rooftop HVAC & telemetry equipment pods
-    b.box(-8.0, -2.5, 9.6, 4.2, 2.6, 1.1, 1)
-    b.box(7.5, -2.5, 9.6, 3.6, 2.4, 1.0, 1)
-    b.box(0.0, -3.5, 9.45, 5.0, 2.0, 0.75, 0)
+    # Rooftop HVAC chiller units, perimeter safety handrail & telemetry comms mast
+    b.hvac_unit(-9.0, -2.5, 9.05, 4.4, 2.6, 1.15, 0, 1)
+    b.hvac_unit( 8.0, -2.5, 9.05, 3.8, 2.4, 1.05, 0, 1)
+    b.hvac_unit( 0.0, -3.5, 9.05, 4.6, 2.2, 0.85, 0, 1)
+    b.handrail((-19.5, -7.2, 9.25), (+19.5, -7.2, 9.25), 1.05, 1, 2.4)
+    b.cylinder(14.5, -5.2, 11.4, 0.07, 0.03, 4.4, 8, 1)
+    b.cylinder(14.5, -5.2, 12.6, 0.48, 0.08, 0.35, 12, 0, rot_x=38.0)
+    # Rear service facade: recessed doors, canopy awning & exterior steel fire-escape staircase
+    for rx in (-12.0, -4.0, +4.0, +12.0):
+        b.box(rx, -7.06, 1.9, 3.2, 0.24, 3.4, 1)
+        b.box(rx, -7.14, 1.8, 2.8, 0.10, 3.1, 7)
+    b.box(0, -8.2, 3.85, 33.5, 2.2, 0.18, 1, rot_x=-5.0)
+    b.box(0, -7.12, 6.2, 31.5, 0.24, 2.1, 2)
+    for mx in range(-7, 8):
+        b.box(mx * 2.2, -7.24, 6.2, 0.14, 0.20, 2.2, 1)
     b.export()
 
 
 def build_team_garage():
-    """Six-bay paddock support garage / scrutineering block (32 x 13 x 6.2 m)."""
+    """Six-bay paddock support garage / scrutineering block (32 x 13 x 6.2 m) — Wave 2B detailed."""
     b = Builder("SM_TeamGarage")
     b.box(0, 0, 0.15, 33.4, 14.4, 0.3, 3)
-    b.box(0, 0, 3.1, 32.0, 12.4, 5.6, 0)
-    # Dark roof parapet & motorsport accent stripe
+    b.box(0, -0.45, 3.1, 32.0, 11.5, 5.6, 0)
+    # Dark roof parapet & motorsport accent stripe + safety roof handrail
     b.box(0, 0, 6.05, 32.6, 13.0, 0.42, 1)
     b.box(0, 6.45, 5.45, 32.3, 0.18, 0.35, 4)
-    # Cantilevered front pit-box awning
+    b.handrail((-15.8, -6.1, 6.26), (+15.8, -6.1, 6.26), 1.0, 1, 2.4)
+    # Cantilevered front pit-box awning with diagonal steel tie-rods
     b.box(0, 7.6, 4.95, 32.4, 2.8, 0.22, 1, rot_x=4.0)
-    # 6 recessed garage roller-shutter bays
+    for sx in (-15.0, -10.0, -5.0, 0.0, 5.0, 10.0, 15.0):
+        b.beam((sx, 6.2, 5.9), (sx, 8.6, 5.05), 0.045, 6, 1)
+    # 6 deeper recessed garage roller-shutter bays with beveled divider piers
     for i in range(6):
         x = -12.5 + i * 5.0
-        b.box(x, 6.22, 2.2, 3.9, 0.22, 3.8, 1)
-        b.box(x, 6.34, 2.2, 3.5, 0.08, 3.5, 7)
-        # Horizontal roller slats
-        for s in range(5):
-            b.box(x, 6.39, 0.8 + s * 0.68, 3.45, 0.06, 0.07, 1)
-        # Bay pillar & overhead lamp box
-        b.box(x - 2.45, 6.30, 2.5, 0.35, 0.32, 4.6, 1)
+        # Recessed inner shadow pocket (1.1 m deep) + lintel + roller slats
+        b.box(x, 5.80, 2.2, 3.9, 0.95, 3.8, 1)
+        b.box(x, 5.48, 2.1, 3.55, 0.14, 3.55, 7)
+        for s in range(6):
+            b.box(x, 5.56, 0.65 + s * 0.56, 3.50, 0.06, 0.07, 1)
+        # Beveled concrete/steel bay pillar & overhead lamp box
+        b.beveled_pillar(x - 2.45, 6.22, 0.3, 5.1, 0.44, 0.44, 1)
         b.box(x, 7.8, 4.82, 1.6, 0.25, 0.12, 8)
-    b.box(15.0, 6.30, 2.5, 0.35, 0.32, 4.6, 1)
-    # Rear upper clerestory strip windows & roof vents
-    b.box(0, -6.24, 4.7, 29.0, 0.14, 0.9, 2)
+    b.beveled_pillar(15.0, 6.22, 0.3, 5.1, 0.44, 0.44, 1)
+    # Rear upper clerestory strip windows with mullions, service doors & rooftop HVAC units
+    b.box(0, -6.24, 4.7, 29.0, 0.18, 1.0, 2)
+    for mx in range(-14, 15, 2):
+        b.box(float(mx), -6.34, 4.7, 0.12, 0.16, 1.05, 1)
+    for rx in (-10.0, 0.0, +10.0):
+        b.box(rx, -6.24, 1.4, 2.2, 0.18, 2.4, 1)
+        b.box(rx, -6.85, 2.75, 2.6, 1.2, 0.12, 1, rot_x=-6.0)
     for x in (-10.0, -3.5, 3.5, 10.0):
-        b.box(x, -1.5, 6.55, 1.8, 1.8, 0.7, 1)
+        b.hvac_unit(x, -1.5, 6.25, 2.0, 1.8, 0.80, 0, 1)
     b.export()
 
 
@@ -345,36 +412,84 @@ def build_big_screen():
 
 
 def build_spectator_stand():
-    """Covered 14-tier motorsport spectator grandstand (36 x 13 x 11.5 m)."""
+    """Covered 14-tier motorsport spectator grandstand (36 x 13 x 11.5 m) — Wave 2B detailed:
+    beveled structural pillars, open diagonal steel roof truss webbing, stepped concrete aisle
+    staircases, tubular safety handrails, under-canopy spotlights & rooftop comms."""
     b = Builder("SM_SpectatorStand")
-    # Concrete foundation & rear concourse wall
+    # Concrete foundation & rear concourse wall with rear access doors & clerestory glazing
     b.box(0, 0, 0.25, 36.8, 13.6, 0.5, 3)
     b.box(0, -6.2, 4.6, 36.2, 0.45, 8.4, 0)
-    # 14 stepped seating tiers
+    b.box(0, -6.48, 7.0, 33.4, 0.16, 1.5, 2)
+    for rx in (-12.0, 0.0, +12.0):
+        b.box(rx, -6.48, 1.5, 2.4, 0.16, 2.5, 1)
+    # 14 stepped seating tiers + 2 stepped concrete aisle staircases (X = -5.8, +5.8)
     tiers = 14
     for i in range(tiers):
         y = 5.4 - i * 0.78
         z = 0.85 + i * 0.46
         # Concrete step
         b.box(0, y, z * 0.5 + 0.25, 36.0, 0.80, z, 3)
-        # Navy seating bank split into 3 blocks with concrete aisles
+        # Stepped intermediate concrete stair treads in both aisles
+        for ax in (-5.8, +5.8):
+            b.box(ax, y + 0.20, z + 0.12, 1.35, 0.38, 0.22, 3)
+            b.box(ax, y - 0.19, z + 0.34, 1.35, 0.38, 0.22, 3)
+        # Navy seating banks with backrest ledges
         for bx in (-11.6, 0.0, 11.6):
-            b.box(bx, y + 0.08, z + 0.30, 10.4, 0.45, 0.42, 5)
-    # Front safety wall & handrail
+            b.box(bx, y + 0.08, z + 0.22, 10.2, 0.42, 0.18, 5)
+            b.box(bx, y - 0.14, z + 0.44, 10.2, 0.10, 0.34, 5)
+    # Front safety wall & tubular handrail + center aisle handrails
     b.box(0, 6.1, 1.15, 36.2, 0.22, 1.4, 3)
     b.box(0, 6.1, 1.92, 36.2, 0.26, 0.14, 4)
-    # Side windbreak cladding panels
+    b.handrail((-18.0, 6.1, 1.98), (+18.0, 6.1, 1.98), 0.72, 1, 2.4)
+    for ax in (-5.8, +5.8):
+        b.handrail((ax, 5.5, 1.1), (ax, 5.4 - 13 * 0.78, 0.85 + 13 * 0.46 + 0.45), 0.92, 1, 2.0)
+    # Side windbreak cladding panels with glazed upper corner vision panels
     for sx in (-18.15, 18.15):
         b.box(sx, -1.0, 4.8, 0.30, 11.4, 8.6, 0)
-    # Steel portal frame columns along back & cantilevered roof trusses
+        b.box(sx, 2.8, 7.6, 0.12, 3.8, 2.6, 2)
+    # Beveled steel portal columns along back & OPEN DIAGONAL STEEL ROOF TRUSS WEBBING!
+    rad = math.radians(-7.0)
     for i in range(7):
         x = -17.4 + i * 5.8
-        b.box(x, -6.35, 5.7, 0.42, 0.48, 11.0, 1)
-        # Cantilever roof beam reaching over seating
-        b.box(x, 0.4, 10.9, 0.32, 14.8, 0.52, 1, rot_x=-7.0)
-    # Corrugated architectural steel canopy roof + fascia
-    b.box(0, 0.6, 11.3, 37.6, 15.6, 0.28, 0, rot_x=-7.0)
-    b.box(0, 8.2, 10.3, 37.8, 0.28, 0.55, 4)
+        b.beveled_pillar(x, -6.35, 0.4, 11.2, 0.48, 0.52, 1)
+        # Top & bottom chords of open Warren cantilevered roof truss (Y: -6.4 -> +7.8)
+        y_start, y_end = -6.4, 7.8
+        n_bays = 7
+        for j in range(n_bays):
+            t0 = j / float(n_bays)
+            t1 = (j + 1) / float(n_bays)
+            y0 = y_start + (y_end - y_start) * t0
+            y1 = y_start + (y_end - y_start) * t1
+            # Roof slopes slightly downward toward front (+Y) at -7 deg
+            zt0 = 11.75 + (y0 - 0.6) * math.tan(rad)
+            zt1 = 11.75 + (y1 - 0.6) * math.tan(rad)
+            # Truss deepens at rear support and tapers gracefully toward front overhang
+            d0 = 1.25 * (1.0 - 0.52 * t0)
+            d1 = 1.25 * (1.0 - 0.52 * t1)
+            zb0, zb1 = zt0 - d0, zt1 - d1
+            b.beam((x, y0, zt0), (x, y1, zt1), 0.11, 6, 1)
+            b.beam((x, y0, zb0), (x, y1, zb1), 0.10, 6, 1)
+            b.beam((x, y0, zb0), (x, y0, zt0), 0.065, 6, 1)
+            # Alternating diagonal steel web brace
+            if j % 2 == 0:
+                b.beam((x, y0, zb0), (x, y1, zt1), 0.065, 6, 1)
+            else:
+                b.beam((x, y0, zt0), (x, y1, zb1), 0.065, 6, 1)
+        # Rear diagonal knee strut tying column to truss bottom chord
+        b.beam((x, -6.35, 8.2), (x, -3.2, 10.85), 0.095, 6, 1)
+        # Under-canopy stadium spotlight housing at front overhang
+        b.box(x, 6.6, 9.75, 0.72, 0.36, 0.28, 1, rot_x=24.0)
+        b.box(x, 6.72, 9.66, 0.58, 0.08, 0.18, 8, rot_x=24.0)
+    # Longitudinal steel roof purlins tying truss bays together
+    for py in (-4.2, -0.8, +2.6, +6.0):
+        pz = 11.82 + (py - 0.6) * math.tan(rad)
+        b.beam((-17.6, py, pz), (+17.6, py, pz), 0.07, 6, 1)
+    # Corrugated architectural steel canopy roof + fascia + rooftop comms/HVAC
+    b.box(0, 0.6, 11.95, 37.6, 15.6, 0.26, 0, rot_x=-7.0)
+    b.box(0, 8.2, 10.95, 37.8, 0.28, 0.55, 4)
+    b.hvac_unit(-11.0, -5.2, 12.6, 2.8, 1.8, 0.85, 0, 1)
+    b.hvac_unit(+11.0, -5.2, 12.6, 2.8, 1.8, 0.85, 0, 1)
+    b.cylinder(0.0, -5.6, 14.5, 0.06, 0.025, 3.8, 8, 1)
     b.export()
 
 

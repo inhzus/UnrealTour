@@ -1,0 +1,78 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "5788a290ddb5483fbbd5831aeef829a1",
+  "title": "2019 Mercedes-Benz Sprinter",
+  "author": {
+    "username": "tonielpro520",
+    "display_name": "tonielpro520",
+    "profile_url": "https://sketchfab.com/tonielpro520"
+  },
+  "model_url": "https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:40Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/5788a290ddb5483fbbd5831aeef829a1",
+  "download_format": "gltf",
+  "archive_bytes": 6796293,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.95.0",
+      "gltf_version": "2.0",
+      "meshes": 62,
+      "nodes": 64,
+      "materials": 20,
+      "textures": 1,
+      "images": 1,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 153487,
+      "vertices": 445908,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 744
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 16110900
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 97326
+      },
+      {
+        "path": "textures/Philippine_License_Plate_Recovered_baseColor.jpeg",
+        "bytes": 114499
+      }
+    ],
+    "total_bytes": 16323469,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"2019 Mercedes-Benz Sprinter\" by tonielpro520 (https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[2019 Mercedes-Benz Sprinter](https://sketchfab.com/3d-models/2019-mercedes-benz-sprinter-5788a290ddb5483fbbd5831aeef829a1) by [tonielpro520](https://sketchfab.com/tonielpro520) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

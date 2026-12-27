@@ -503,9 +503,12 @@ int32 UCookSilverstoneNaniteCommandlet::Main(const FString& Params)
 			GroundMask.MarkVenueLayer(Id, MaskBatch);
 		}
 
-		// Skip layers that stay procedural (ground surfaces on LandscapeMesh + dynamic knockable boards).
+		// Skip layers that stay procedural (ground surfaces on LandscapeMesh + dynamic knockable boards),
+		// AND retire legacy blocky toy vehicle layers (L11 TV_Stuff trucks, L12 tractor cranes, L43 Sprinter vans)
+		// replaced in Wave 2B by curated Sketchfab CC-BY Nanite recovery cranes, flatbeds & FIA medical vans!
 		if (Role == TourTrackCollision::EVenueLayerRole::Ground ||
-			Role == TourTrackCollision::EVenueLayerRole::KnockableBoard)
+			Role == TourTrackCollision::EVenueLayerRole::KnockableBoard ||
+			Id == 11 || Id == 12 || Id == 43)
 		{
 			ParsedLayers.Pop(EAllowShrinking::No);
 		}

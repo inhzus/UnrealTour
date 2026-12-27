@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Security/Parking Booth - Game Asset
+Author:         AspectStudios (@AspectStudio)
+Author profile: https://sketchfab.com/AspectStudio
+Model URL:      https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be
+Model UID:      4f557163e6ad4a63ad12c9182ceba0be
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:47Z (UTC) from Sketchfab
+Format:         gltf (archive 40.8 MiB)
+Model file:     scene.gltf
+Package:        15 file(s), 41.1 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.72.0
+  meshes:       8  triangles: 1,981  vertices: 2,567
+  materials:    5  textures: 12  images: 12
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Security/Parking Booth - Game Asset" by AspectStudios (@AspectStudio) (https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Security/Parking Booth - Game Asset](https://sketchfab.com/3d-models/securityparking-booth-game-asset-4f557163e6ad4a63ad12c9182ceba0be) by [AspectStudios (@AspectStudio)](https://sketchfab.com/AspectStudio) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

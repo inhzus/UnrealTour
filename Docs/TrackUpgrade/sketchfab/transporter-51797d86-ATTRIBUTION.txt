@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Semi Truck
+Author:         vividvision0274 (@vividvision0274)
+Author profile: https://sketchfab.com/vividvision0274
+Model URL:      https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40
+Model UID:      51797d86753e4192a66eb4dabf23ff40
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:47Z (UTC) from Sketchfab
+Format:         gltf (archive 1.3 MiB)
+Model file:     scene.gltf
+Package:        7 file(s), 5.0 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-0.33.0
+  meshes:       37  triangles: 118,210  vertices: 96,445
+  materials:    37  textures: 4  images: 4
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Semi Truck" by vividvision0274 (https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Semi Truck](https://sketchfab.com/3d-models/semi-truck-51797d86753e4192a66eb4dabf23ff40) by [vividvision0274](https://sketchfab.com/vividvision0274) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

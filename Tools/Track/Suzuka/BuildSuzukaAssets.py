@@ -214,6 +214,142 @@ class ObjBuilder:
                 uv2 = (0.5 + 0.5 * math.cos(a1), 0.5 + 0.5 * math.sin(a1))
             self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
 
+    def add_beveled_pillar(self, mat, cx, cy, z0, z1, rx, ry=None, segs=8):
+        """Chamfered 8-sided architectural pillar with concrete/steel base & capital collar."""
+        if ry is None:
+            ry = rx
+        r = max(rx, ry) * 0.56
+        self.add_cylinder_z(mat, cx, cy, z0, z1, r, r, segs=segs)
+        self.add_box(mat, cx, cy, z0 + 18.0, rx * 1.28, ry * 1.28, 36.0)
+        self.add_box(mat, cx, cy, z1 - 16.0, rx * 1.22, ry * 1.22, 32.0)
+
+    def add_handrail(self, mat, a, b, height=105.0, post_step=240.0):
+        ax, ay, az = a
+        bx, by, bz = b
+        ln = math.sqrt((bx - ax) ** 2 + (by - ay) ** 2 + (bz - az) ** 2)
+        if ln < 20.0:
+            return
+        self.add_beam(mat, (ax, ay, az + height), (bx, by, bz + height), 3.6, segs=6)
+        self.add_beam(mat, (ax, ay, az + height * 0.52), (bx, by, bz + height * 0.52), 2.4, segs=5)
+        steps = max(1, int(round(ln / post_step)))
+        for i in range(steps + 1):
+            t = i / float(steps)
+            px = ax + (bx - ax) * t
+            py = ay + (by - ay) * t
+            pz = az + (bz - az) * t
+            self.add_beam(mat, (px, py, pz), (px, py, pz + height), 2.8, segs=5)
+
+    def add_aisle_staircase(self, conc_mat, rail_mat, cx, y0, z0, y1, z1, width=175.0, steps=26):
+        """Actual stepped concrete grandstand aisle staircase + center tubular safety handrail."""
+        dy = (y1 - y0) / float(steps)
+        dz = (z1 - z0) / float(steps)
+        for s in range(steps):
+            sy = y0 + (s + 0.5) * dy
+            sz = z0 + (s + 0.5) * dz
+            self.add_box(conc_mat, cx, sy, sz - 12.0, width, abs(dy) + 6.0, abs(dz) + 28.0, world_uv=True)
+        self.add_handrail(rail_mat, (cx, y0, z0 + 12.0), (cx, y1, z1 + 12.0), height=98.0, post_step=210.0)
+
+    def add_roof_truss_web(self, chord_mat, web_mat, x, y_front, y_back, z_mid, pitch_deg, depth_front, depth_back, bays=7):
+        """True 3D open diagonal steel Warren roof truss under cantilevered grandstand canopies."""
+        rad = math.radians(pitch_deg)
+        y_center = 0.5 * (y_front + y_back)
+        tan_p = math.tan(rad)
+        for j in range(bays):
+            t0 = j / float(bays)
+            t1 = (j + 1) / float(bays)
+            y0 = y_front + (y_back - y_front) * t0
+            y1 = y_front + (y_back - y_front) * t1
+            zt0 = z_mid + (y0 - y_center) * tan_p
+            zt1 = z_mid + (y1 - y_center) * tan_p
+            d0 = depth_front + (depth_back - depth_front) * t0
+            d1 = depth_front + (depth_back - depth_front) * t1
+            zb0, zb1 = zt0 - d0, zt1 - d1
+            self.add_beam(chord_mat, (x, y0, zt0), (x, y1, zt1), 16.0, segs=6)
+            self.add_beam(chord_mat, (x, y0, zb0), (x, y1, zb1), 14.0, segs=6)
+            self.add_beam(web_mat, (x, y0, zb0), (x, y0, zt0), 8.5, segs=5)
+            if j % 2 == 0:
+                self.add_beam(web_mat, (x, y0, zb0), (x, y1, zt1), 8.5, segs=5)
+            else:
+                self.add_beam(web_mat, (x, y0, zt0), (x, y1, zb1), 8.5, segs=5)
+        zt_end = z_mid + (y_back - y_center) * tan_p
+        self.add_beam(web_mat, (x, y_back, zt_end - depth_back), (x, y_back, zt_end), 10.0, segs=5)
+
+    def add_hvac_unit(self, body_mat, trim_mat, cx, cy, z_base, sx, sy, sz):
+        self.add_box(body_mat, cx, cy, z_base + sz * 0.5, sx, sy, sz, world_uv=True)
+        self.add_box(trim_mat, cx, cy, z_base + sz + 6.0, sx + 14.0, sy + 14.0, 12.0)
+        for fx in (-sx * 0.24, +sx * 0.24):
+            self.add_cylinder_z(trim_mat, cx + fx, cy, z_base + sz + 8.0, z_base + sz + 34.0, min(sx, sy) * 0.21, min(sx, sy) * 0.19, segs=10)
+        for frac in (0.28, 0.54, 0.78):
+            lz = z_base + sz * frac
+            self.add_box(trim_mat, cx, cy - sy * 0.51, lz, sx * 0.80, 6.0, 8.0)
+            self.add_box(trim_mat, cx, cy + sy * 0.51, lz, sx * 0.80, 6.0, 8.0)
+
+    def add_comms_mast(self, mast_mat, dish_mat, cx, cy, z_base, height=460.0):
+        self.add_cylinder_z(mast_mat, cx, cy, z_base, z_base + height, 11.0, 4.5, segs=8)
+        self.add_box(mast_mat, cx, cy, z_base + height * 0.72, 190.0, 10.0, 10.0)
+        self.add_box(mast_mat, cx, cy, z_base + height * 0.88, 130.0, 8.0, 8.0)
+        self.add_disc_x(dish_mat, cx - 22.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=True)
+        self.add_disc_x(mast_mat, cx - 16.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=False)
+
+    def add_exterior_stair_tower(self, steel_mat, rail_mat, cx, cy, z0, z1, width=260.0, depth=380.0):
+        """Multi-flight exterior steel paddock/fire-escape staircase with landings & handrails."""
+        for dx in (-width * 0.5, +width * 0.5):
+            for dy in (-depth * 0.5, +depth * 0.5):
+                self.add_beam(steel_mat, (cx + dx, cy + dy, z0), (cx + dx, cy + dy, z1 + 115.0), 9.0, segs=6)
+        flights = max(2, int(round((z1 - z0) / 360.0)))
+        for f in range(flights):
+            zf0 = z0 + (z1 - z0) * (f / float(flights))
+            zf1 = z0 + (z1 - z0) * ((f + 1) / float(flights))
+            zmid = 0.5 * (zf0 + zf1)
+            # Floor landing & mid-turn landing
+            self.add_box(steel_mat, cx, cy - depth * 0.36, zf0 + 8.0, width + 16.0, depth * 0.30, 16.0)
+            self.add_box(steel_mat, cx, cy + depth * 0.36, zmid + 8.0, width + 16.0, depth * 0.30, 16.0)
+            # Lower half-flight (-X side going toward +Y) & upper half-flight (+X side returning to -Y)
+            for s in range(7):
+                t = (s + 0.5) / 7.0
+                self.add_box(steel_mat, cx - width * 0.24, cy - depth * 0.22 + depth * 0.44 * t, zf0 + (zmid - zf0) * t, width * 0.46, 32.0, 10.0)
+                self.add_box(steel_mat, cx + width * 0.24, cy + depth * 0.22 - depth * 0.44 * t, zmid + (zf1 - zmid) * t, width * 0.46, 32.0, 10.0)
+            self.add_handrail(rail_mat, (cx - width * 0.48, cy - depth * 0.22, zf0 + 12.0), (cx - width * 0.48, cy + depth * 0.22, zmid + 12.0), 95.0, 160.0)
+            self.add_handrail(rail_mat, (cx + width * 0.48, cy + depth * 0.22, zmid + 12.0), (cx + width * 0.48, cy - depth * 0.22, zf1 + 12.0), 95.0, 160.0)
+            self.add_handrail(rail_mat, (cx - width * 0.48, cy + depth * 0.48, zmid + 12.0), (cx + width * 0.48, cy + depth * 0.48, zmid + 12.0), 95.0, 140.0)
+
+    def add_lattice_tower(self, chord_mat, web_mat, cx, cy, z0, z1, hx, hy, bays=6, chord_r=15.0, web_r=7.5):
+        """True 3D open diagonal steel lattice gantry tower (4 chords + zig-zag diagonals on all 4 faces)."""
+        corners = [
+            (cx - hx, cy - hy), (cx + hx, cy - hy),
+            (cx + hx, cy + hy), (cx - hx, cy + hy),
+        ]
+        for (px, py) in corners:
+            self.add_beam(chord_mat, (px, py, z0), (px, py, z1), chord_r, segs=6)
+        dz = (z1 - z0) / float(bays)
+        for b in range(bays):
+            zb0 = z0 + b * dz
+            zb1 = zb0 + dz
+            for k in range(4):
+                kn = (k + 1) % 4
+                p0x, p0y = corners[k]
+                p1x, p1y = corners[kn]
+                self.add_beam(web_mat, (p0x, p0y, zb0), (p1x, p1y, zb0), web_r, segs=5)
+                if (b + k) % 2 == 0:
+                    self.add_beam(web_mat, (p0x, p0y, zb0), (p1x, p1y, zb1), web_r, segs=5)
+                else:
+                    self.add_beam(web_mat, (p1x, p1y, zb0), (p0x, p0y, zb1), web_r, segs=5)
+        for k in range(4):
+            kn = (k + 1) % 4
+            self.add_beam(web_mat, (corners[k][0], corners[k][1], z1), (corners[kn][0], corners[kn][1], z1), web_r * 1.15, segs=5)
+
+    def add_camera_pod(self, body_mat, lens_mat, cx, cy, cz):
+        self.add_beam(body_mat, (cx, cy, cz + 44.0), (cx, cy, cz + 12.0), 5.5, segs=6)
+        self.add_box(body_mat, cx, cy, cz, 48.0, 28.0, 24.0)
+        self.add_box(lens_mat, cx - 26.0, cy, cz, 12.0, 18.0, 16.0)
+        self.add_box(body_mat, cx - 32.0, cy, cz + 10.0, 16.0, 24.0, 4.0)
+
+    def add_spotlight_housing(self, body_mat, glass_mat, cx, cy, cz, aim_neg_x=True):
+        sx = -1.0 if aim_neg_x else +1.0
+        self.add_beam(body_mat, (cx, cy, cz - 26.0), (cx + sx * 36.0, cy, cz), 4.5, segs=5)
+        self.add_box(body_mat, cx + sx * 42.0, cy, cz + 6.0, 28.0, 56.0, 26.0)
+        self.add_box(glass_mat, cx + sx * 28.0, cy, cz + 6.0, 6.0, 48.0, 20.0)
+
     def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 620.0)):
         """Wave 2A: Smooth organic bent-normal foliage volume for distant (>100 m) Nanite canopy!
         Computes smooth spherical outward+upward vertex normals (ZERO hard flat prism facets!)
@@ -675,71 +811,138 @@ def build_landmarks():
     counts = {}
     counts["SM_SuzukaFerrisWheel"] = build_ferris_wheel()
 
-    # (A) Authentic Suzuka Multi-Tier FIA Pit Building & Garages (96 m x 19 m x 15.6 m)
+    # (A) Authentic Suzuka Multi-Tier FIA Pit Building & Garages (96 m x 19 m x 15.6 m) — WAVE 2B OVERHAUL!
     #     FRONT faces -Y in OBJ (= +Y in UE -> faces toward Main Straight when placed on Right/SW side!)
+    #     REAR faces +Y in OBJ (= -Y in UE -> FULL MULTI-STORY PADDOCK FACADE, killing blank white shoebox!)
     b = ObjBuilder()
     # Deep stepped concrete foundation slab (-380..+40 cm) so zero floating on -2.4% downhill Main Straight!
-    b.add_box("Concrete", 0.0, +40.0, -170.0, 9800.0, 2100.0, 420.0, world_uv=True)
-    # Ground + Level 2 main architectural massing (crisp Japanese white-silver composite cladding)
-    b.add_box("Cladding", 0.0, +160.0, 680.0, 9600.0, 1680.0, 1280.0, world_uv=True)
-    # 12 recessed FIA garage bays along pit-lane front (-Y)
+    b.add_box("Concrete", 0.0, +40.0, -170.0, 9800.0, 2240.0, 420.0, world_uv=True)
+    # Recessed inner structural core so BOTH front pit bays (-Y) AND rear paddock bays (+Y) have true 140 cm recessed depth!
+    b.add_box("Cladding", 0.0, +160.0, 860.0, 9600.0, 1420.0, 940.0, world_uv=True)
+    b.add_box("Concrete", 0.0, +160.0, 230.0, 9560.0, 1280.0, 460.0, world_uv=True)
+
+    # FRONT (Pit-Lane -Y) & REAR (Paddock +Y): 12 deep recessed FIA garage & paddock service bays!
     for i in range(12):
         gx = -4290.0 + i * 780.0
-        b.add_box("DarkSteel", gx, -684.0, 235.0, 620.0, 28.0, 420.0)
-        b.add_box("RubberBelt", gx, -670.0, 230.0, 560.0, 12.0, 390.0)
-        # Garage concrete structural bay piers
-        b.add_box("Concrete", gx - 390.0, -694.0, 260.0, 120.0, 74.0, 480.0, world_uv=True)
-    b.add_box("Concrete", +4680.0, -694.0, 260.0, 120.0, 74.0, 480.0, world_uv=True)
+        # Front recessed garage shadow bay (-Y = -480..-680 cm) + ribbed roller shutter + lintel header
+        b.add_box("DarkSteel", gx, -560.0, 235.0, 640.0, 165.0, 420.0)
+        b.add_box("RubberBelt", gx, -512.0, 225.0, 580.0, 18.0, 390.0)
+        for rs in range(6):
+            b.add_box("GalvSteel", gx, -522.0, 68.0 + rs * 62.0, 574.0, 6.0, 8.0)
+        b.add_box("SuzukaRed", gx, -688.0, 446.0, 636.0, 18.0, 28.0)
+        # Beveled concrete structural bay piers (front)
+        b.add_beveled_pillar("Concrete", gx - 390.0, -686.0, 30.0, 510.0, 118.0, 92.0, segs=8)
 
-    # Signature cantilevered Suzuka pit-lane shelter canopy overhanging pit apron (-Y = -680..-1220 cm)
+        # REAR PADDOCK SERVICE BAY (+Y = +800..+1000 cm) — recessed team loading shutter + header + awning!
+        b.add_box("DarkSteel", gx, +880.0, 235.0, 620.0, 150.0, 410.0)
+        b.add_box("RubberBelt", gx, +836.0, 225.0, 560.0, 18.0, 380.0)
+        for rs in range(5):
+            b.add_box("GalvSteel", gx, +848.0, 72.0 + rs * 68.0, 552.0, 6.0, 8.0)
+        b.add_beveled_pillar("Concrete", gx - 390.0, +992.0, 30.0, 510.0, 112.0, 88.0, segs=8)
+    b.add_beveled_pillar("Concrete", +4680.0, -686.0, 30.0, 510.0, 118.0, 92.0, segs=8)
+    b.add_beveled_pillar("Concrete", +4680.0, +992.0, 30.0, 510.0, 112.0, 88.0, segs=8)
+
+    # Signature cantilevered Suzuka pit-lane shelter canopy (-Y) with open diagonal steel truss struts!
     b.add_pitched_slab("WhiteSteel", 0.0, -960.0, 540.0, 9760.0, 580.0, 46.0, pitch_x_deg=4.0)
     b.add_box("SuzukaRed", 0.0, -1248.0, 558.0, 9760.0, 18.0, 38.0)
     for bx in range(-4500, 4600, 900):
-        b.add_pitched_slab("DarkSteel", float(bx), -920.0, 508.0, 28.0, 520.0, 38.0, pitch_x_deg=4.0)
+        b.add_beam("DarkSteel", (float(bx), -680.0, 510.0), (float(bx), -1220.0, 536.0), 16.0, segs=6)
+        b.add_beam("DarkSteel", (float(bx), -680.0, 410.0), (float(bx), -1060.0, 520.0), 11.0, segs=5)
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", float(bx), -1140.0, 512.0, aim_neg_x=True)
 
-    # Level 2 panoramic Paddock Club glass VIP suites + glass terrace balustrade
-    b.add_box("ArchGlass", 0.0, -688.0, 845.0, 9320.0, 28.0, 420.0)
+    # REAR PADDOCK CANTILEVERED SERVICE AWNING (+Y = +980..+1360 cm) with diagonal steel tie-rods!
+    b.add_pitched_slab("DarkSteel", 0.0, +1160.0, 490.0, 9680.0, 380.0, 28.0, pitch_x_deg=-5.0)
+    b.add_box("SuzukaRed", 0.0, +1352.0, 474.0, 9680.0, 14.0, 26.0)
+    for bx in range(-4500, 4600, 900):
+        b.add_beam("GalvSteel", (float(bx), +980.0, 620.0), (float(bx), +1320.0, 488.0), 7.5, segs=5)
+
+    # Level 2 panoramic Paddock Club glass VIP suites — BOTH FRONT (-Y) AND REAR (+Y)!
+    b.add_box("ArchGlass", 0.0, -565.0, 845.0, 9320.0, 28.0, 420.0)
+    b.add_box("ArchGlass", 0.0, +885.0, 845.0, 9320.0, 28.0, 410.0)
+    # Concrete/cladding floor spandrel ledges wrapping all 4 sides cleanly
+    b.add_box("Concrete", 0.0, +160.0, 560.0, 9720.0, 1740.0, 48.0, world_uv=True)
+    b.add_box("WhiteSteel", 0.0, +160.0, 1082.0, 9760.0, 1780.0, 54.0)
     for mx in range(-4600, 4700, 320):
-        b.add_box("DarkSteel", float(mx), -704.0, 845.0, 16.0, 28.0, 440.0)
+        b.add_box("DarkSteel", float(mx), -584.0, 845.0, 18.0, 38.0, 450.0)
+        b.add_box("DarkSteel", float(mx), +904.0, 845.0, 18.0, 38.0, 440.0)
+    # Front VIP balcony glass balustrade + tubular handrail
     b.add_box("ArchGlass", 0.0, -1220.0, 625.0, 9680.0, 12.0, 115.0)
-    b.add_box("GalvSteel", 0.0, -1220.0, 686.0, 9720.0, 18.0, 10.0)
+    b.add_handrail("GalvSteel", (-4840.0, -1220.0, 582.0), (+4840.0, -1220.0, 582.0), height=106.0, post_step=300.0)
+    # Rear paddock Level 2 cantilevered walkway balcony + glass balustrade + tubular handrail!
+    b.add_box("Concrete", 0.0, +1040.0, 575.0, 9600.0, 320.0, 34.0, world_uv=True)
+    b.add_box("ArchGlass", 0.0, +1192.0, 640.0, 9540.0, 12.0, 105.0)
+    b.add_handrail("GalvSteel", (-4760.0, +1192.0, 592.0), (+4760.0, +1192.0, 592.0), height=105.0, post_step=300.0)
 
-    # Level 3 Media Center & VIP Rooftop Pavilion + Overhanging White/Crimson Motorsport Roof Canopy
+    # Twin Full-Height Exterior Steel Fire-Escape & Paddock Access Staircases on Rear Facade!
+    b.add_exterior_stair_tower("DarkSteel", "GalvSteel", -3120.0, +1240.0, 40.0, 1120.0, width=280.0, depth=380.0)
+    b.add_exterior_stair_tower("DarkSteel", "GalvSteel", +3120.0, +1240.0, 40.0, 1120.0, width=280.0, depth=380.0)
+
+    # Level 3 Media Center & VIP Rooftop Pavilion — FRONT & REAR panoramic glazing + mullions!
     b.add_box("Cladding", 0.0, +240.0, 1270.0, 8600.0, 1120.0, 360.0, world_uv=True)
     b.add_box("ArchGlass", 0.0, -326.0, 1265.0, 8240.0, 24.0, 270.0)
-    b.add_box("WhiteSteel", 0.0, -140.0, 1510.0, 9920.0, 2240.0, 92.0)
-    b.add_box("SuzukaRed", 0.0, -1264.0, 1522.0, 9900.0, 20.0, 52.0)
+    b.add_box("ArchGlass", 0.0, +808.0, 1265.0, 8240.0, 24.0, 270.0)
+    for mx in range(-4000, 4100, 400):
+        b.add_box("DarkSteel", float(mx), -342.0, 1265.0, 16.0, 26.0, 290.0)
+        b.add_box("DarkSteel", float(mx), +824.0, 1265.0, 16.0, 26.0, 290.0)
+    # Side-end windows on both +/-X gables so all 4 elevations read as true architecture
+    for sx in (-4808.0, +4808.0):
+        b.add_box("ArchGlass", sx, +160.0, 845.0, 24.0, 1120.0, 380.0)
+        b.add_box("SuzukaRed", sx, +160.0, 1082.0, 28.0, 1780.0, 42.0)
+
+    # Overhanging White/Crimson Motorsport Roof Canopy + Rooftop Mechanicals (HVAC, Rails, Comms!)
+    b.add_box("WhiteSteel", 0.0, -100.0, 1510.0, 9920.0, 2340.0, 92.0)
+    b.add_box("SuzukaRed", 0.0, -1274.0, 1522.0, 9900.0, 20.0, 52.0)
+    b.add_box("SuzukaRed", 0.0, +1074.0, 1522.0, 9900.0, 20.0, 42.0)
+    # 6 Detailed Rooftop HVAC Chillers + Perimeter Roof Safety Handrails + Twin Broadcast Comms Masts
+    for hx in (-3600.0, -2100.0, -600.0, +900.0, +2400.0, +3800.0):
+        b.add_hvac_unit("Cladding", "DarkSteel", hx, +260.0, 1556.0, 460.0, 280.0, 135.0)
+    b.add_handrail("GalvSteel", (-4880.0, +1020.0, 1556.0), (+4880.0, +1020.0, 1556.0), height=108.0, post_step=340.0)
+    b.add_comms_mast("GalvSteel", "WhiteSteel", -1650.0, +480.0, 1556.0, height=520.0)
+    b.add_comms_mast("GalvSteel", "WhiteSteel", +1850.0, +480.0, 1556.0, height=480.0)
+
     # Pit building fascia banner facing Main Straight (-Y in OBJ -> +Y in UE)
     b.add_quad(
         "PitBanner",
-        (-4400.0, -1276.0, 1468.0), (+4400.0, -1276.0, 1468.0),
-        (+4400.0, -1276.0, 1574.0), (-4400.0, -1276.0, 1574.0),
+        (-4400.0, -1286.0, 1468.0), (+4400.0, -1286.0, 1468.0),
+        (+4400.0, -1286.0, 1574.0), (-4400.0, -1286.0, 1574.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
     counts["SM_SuzukaPitBuilding"] = b.write(OUT / "SM_SuzukaPitBuilding.obj")
 
-    # (B) Suzuka Race Control & Iconic Vertical LED Timing Tower (20 m x 15 m x 27 m)
+    # (B) Suzuka Race Control & Iconic Vertical LED Timing Tower (20 m x 15 m x 27 m) — Wave 2B detailed
     b = ObjBuilder()
     b.add_box("Concrete", 0.0, 0.0, -170.0, 2100.0, 1680.0, 420.0, world_uv=True)
     b.add_box("Concrete", 0.0, 0.0, 440.0, 1840.0, 1420.0, 880.0, world_uv=True)
+    # Beveled architectural corner structural piers
+    for cx in (-910.0, +910.0):
+        for cy in (-700.0, +700.0):
+            b.add_beveled_pillar("Concrete", cx, cy, 40.0, 1880.0, 96.0, 96.0, segs=8)
     b.add_box("ArchGlass", 0.0, -718.0, 540.0, 1540.0, 24.0, 340.0)
-    # Mid architectural core (Z = 880..1860 cm)
+    b.add_box("ArchGlass", 0.0, +718.0, 540.0, 1540.0, 24.0, 340.0)
+    # Mid architectural core (Z = 880..1860 cm) with all-4-elevation glazing & mullions
     b.add_box("Cladding", 0.0, 0.0, 1370.0, 1640.0, 1280.0, 980.0, world_uv=True)
     for fz in (1120.0, 1540.0):
         b.add_box("ArchGlass", 0.0, -648.0, fz, 1520.0, 26.0, 270.0)
+        b.add_box("ArchGlass", 0.0, +648.0, fz, 1520.0, 26.0, 270.0)
         b.add_box("ArchGlass", -828.0, 0.0, fz, 26.0, 1140.0, 270.0)
         b.add_box("ArchGlass", +828.0, 0.0, fz, 26.0, 1140.0, 270.0)
         b.add_box("WhiteSteel", 0.0, 0.0, fz - 155.0, 1740.0, 1360.0, 38.0)
+        for mx in (-600.0, -300.0, 0.0, +300.0, +600.0):
+            b.add_box("DarkSteel", mx, -664.0, fz, 14.0, 24.0, 285.0)
+            b.add_box("DarkSteel", mx, +664.0, fz, 14.0, 24.0, 285.0)
     # Panoramic cantilevered Race Director Bridge overlooking S/F
     b.add_box("DarkSteel", 0.0, -120.0, 1900.0, 1880.0, 1560.0, 68.0)
     b.add_box("ArchGlass", 0.0, -120.0, 2110.0, 1780.0, 1460.0, 360.0)
     for mx in (-880.0, -440.0, 0.0, +440.0, +880.0):
         b.add_box("WhiteSteel", mx, -854.0, 2110.0, 24.0, 28.0, 380.0)
-    # Crisp white sculptural roof crown + Suzuka crimson fascia + broadcast mast
+    # Crisp white sculptural roof crown + Suzuka crimson fascia + HVAC + perimeter safety rail + broadcast mast
     b.add_box("WhiteSteel", 0.0, -120.0, 2335.0, 1980.0, 1660.0, 94.0)
     b.add_box("SuzukaRed", 0.0, -956.0, 2340.0, 1960.0, 20.0, 56.0)
-    b.add_cylinder_z("GalvSteel", 0.0, +200.0, 2380.0, 2920.0, 15.0, 5.0, segs=10)
-    b.add_box("GalvSteel", 0.0, +200.0, 2700.0, 360.0, 14.0, 14.0)
+    b.add_hvac_unit("Cladding", "DarkSteel", -440.0, +200.0, 2382.0, 380.0, 260.0, 120.0)
+    b.add_hvac_unit("Cladding", "DarkSteel", +440.0, +200.0, 2382.0, 340.0, 240.0, 115.0)
+    b.add_handrail("GalvSteel", (-940.0, -900.0, 2382.0), (+940.0, -900.0, 2382.0), 105.0, 240.0)
+    b.add_handrail("GalvSteel", (-940.0, +680.0, 2382.0), (+940.0, +680.0, 2382.0), 105.0, 240.0)
+    b.add_comms_mast("GalvSteel", "WhiteSteel", 0.0, +200.0, 2382.0, height=580.0)
     # Iconic Vertical Suzuka LED Race-Position Timing Pylon beside the tower (-X side)
     b.add_box("DarkSteel", -1140.0, -520.0, 1280.0, 260.0, 320.0, 2560.0)
     b.add_box("SuzukaRed", -1140.0, -520.0, 2575.0, 276.0, 336.0, 42.0)
@@ -757,115 +960,196 @@ def build_landmarks():
     )
     counts["SM_SuzukaRaceControlTower"] = b.write(OUT / "SM_SuzukaRaceControlTower.obj")
 
-    # (C) Main Straight Covered Grandstand — Grandstand V1/V2 (86 m x 20 m x 18.2 m)
+    # (C) Main Straight Covered Grandstand — Grandstand V1/V2 (86 m x 20 m x 18.2 m) — WAVE 2B OVERHAUL!
+    #     Beveled steel columns, open diagonal steel roof truss webbing, stepped concrete aisle
+    #     staircases, tubular safety handrails, under-canopy spotlights & rooftop mechanicals!
     b = ObjBuilder()
     # Deep foundation (-420..+240 cm) so zero edge floats on the -2.4% Main Straight slope
     b.add_box("Concrete", 0.0, +180.0, -90.0, 8760.0, 2060.0, 660.0, world_uv=True)
     b.add_box("Concrete", 0.0, -820.0, 160.0, 8760.0, 110.0, 320.0, world_uv=True)
     b.add_box("SuzukaRed", 0.0, -878.0, 295.0, 8720.0, 16.0, 38.0)
     b.add_box("WhiteSteel", 0.0, -878.0, 258.0, 8720.0, 16.0, 24.0)
+    # Front parapet tubular safety handrail
+    b.add_handrail("GalvSteel", (-4340.0, -820.0, 320.0), (+4340.0, -820.0, 320.0), height=96.0, post_step=280.0)
 
-    # 13 steep tiered seating rows in crisp Japanese crimson, slate & pearl white bands
+    # 13 steep tiered seating rows segmented into 6 spectator bays with backrest ridges
+    aisle_xs = (-3200.0, -1600.0, 0.0, +1600.0, +3200.0)
+    bay_spans = [(-4240.0, -3310.0), (-3090.0, -1710.0), (-1490.0, -110.0), (+110.0, +1490.0), (+1710.0, +3090.0), (+3310.0, +4240.0)]
     for t in range(13):
         ty = -680.0 + t * 116.0
         tz = 290.0 + t * 56.0
         b.add_box("Concrete", 0.0, ty, tz - 18.0, 8580.0, 118.0, 42.0, world_uv=True)
         seat_mat = "SuzukaRed" if (t % 5 in (0, 1)) else ("WhiteSteel" if (t % 5 == 4) else "SeatDark")
-        b.add_box(seat_mat, 0.0, ty - 14.0, tz + 16.0, 8460.0, 64.0, 38.0)
-    # 5 concrete stairwell aisles
-    for ax in (-3200.0, -1600.0, 0.0, +1600.0, +3200.0):
-        b.add_box("Concrete", ax, +60.0, 640.0, 175.0, 1520.0, 44.0, world_uv=True)
+        for x0, x1 in bay_spans:
+            bx = 0.5 * (x0 + x1)
+            bw = x1 - x0
+            b.add_box(seat_mat, bx, ty - 14.0, tz + 10.0, bw, 56.0, 22.0)
+            b.add_box(seat_mat, bx, ty + 14.0, tz + 30.0, bw, 12.0, 34.0)
+    # 5 Actual Stepped Concrete Aisle Staircases + Center Tubular Safety Handrails!
+    for ax in aisle_xs:
+        b.add_aisle_staircase("Concrete", "GalvSteel", ax, -720.0, 275.0, +760.0, 995.0, width=185.0, steps=26)
 
-    # Rear hospitality glass concourse
+    # Rear hospitality glass concourse with mullions + rear paddock windows
     b.add_box("Cladding", 0.0, +1040.0, 920.0, 8640.0, 380.0, 860.0, world_uv=True)
     b.add_box("ArchGlass", 0.0, +844.0, 1160.0, 8320.0, 24.0, 280.0)
-    # Soaring white steel cantilevered canopy trusses (9 bents)
+    b.add_box("ArchGlass", 0.0, +1236.0, 1140.0, 8120.0, 22.0, 250.0)
+    for mx in range(-4000, 4100, 400):
+        b.add_box("DarkSteel", float(mx), +828.0, 1160.0, 16.0, 24.0, 300.0)
+        b.add_box("DarkSteel", float(mx), +1250.0, 1140.0, 16.0, 24.0, 270.0)
+
+    # Beveled White Steel Portal Columns + OPEN DIAGONAL STEEL ROOF TRUSS WEBBING (9 structural bents)!
     for bx in range(-4000, 4200, 1000):
-        b.add_box("WhiteSteel", float(bx), +1180.0, 920.0, 62.0, 62.0, 1720.0)
-        b.add_pitched_slab("WhiteSteel", float(bx), +80.0, 1680.0, 42.0, 2420.0, 68.0, pitch_x_deg=-8.5)
-        b.add_pitched_slab("DarkSteel", float(bx), +820.0, 1460.0, 30.0, 720.0, 34.0, pitch_x_deg=32.0)
-    # Iconic clean white Suzuka Main Grandstand canopy with crimson underside trim
-    b.add_pitched_slab("WhiteSteel", 0.0, +80.0, 1755.0, 8920.0, 2500.0, 58.0, pitch_x_deg=-8.5)
-    b.add_pitched_slab("DarkSteel", 0.0, +80.0, 1712.0, 8880.0, 2460.0, 24.0, pitch_x_deg=-8.5)
-    b.add_box("SuzukaRed", 0.0, -1165.0, 1922.0, 8920.0, 24.0, 76.0)
+        b.add_beveled_pillar("WhiteSteel", float(bx), +1180.0, 60.0, 1740.0, 74.0, 74.0, segs=8)
+        b.add_roof_truss_web("WhiteSteel", "DarkSteel", float(bx), -1120.0, +1260.0, 1720.0, -8.5, 76.0, 168.0, bays=7)
+        # Diagonal rear knee strut & under-canopy stadium spotlight housing
+        b.add_beam("DarkSteel", (float(bx), +1180.0, 1280.0), (float(bx), +640.0, 1525.0), 14.0, segs=6)
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", float(bx), -960.0, 1785.0, aim_neg_x=True)
+    # Longitudinal roof steel purlins visible under canopy
+    for py in (-800.0, -160.0, +480.0, +1040.0):
+        pz = 1712.0 + (py - 80.0) * math.tan(math.radians(-8.5))
+        b.add_beam("DarkSteel", (-4420.0, py, pz), (+4420.0, py, pz), 11.0, segs=6)
+    # Iconic clean white Suzuka Main Grandstand canopy with crimson edge fascia + rooftop HVAC & comms!
+    b.add_pitched_slab("WhiteSteel", 0.0, +80.0, 1765.0, 8920.0, 2500.0, 56.0, pitch_x_deg=-8.5)
+    b.add_box("SuzukaRed", 0.0, -1165.0, 1932.0, 8920.0, 24.0, 76.0)
+    for hx in (-2800.0, 0.0, +2800.0):
+        b.add_hvac_unit("Cladding", "DarkSteel", hx, +1040.0, 1640.0, 380.0, 240.0, 115.0)
+    b.add_comms_mast("GalvSteel", "WhiteSteel", 0.0, +1160.0, 1640.0, height=440.0)
     counts["SM_SuzukaMainGrandstand"] = b.write(OUT / "SM_SuzukaMainGrandstand.obj")
 
-    # (D) Casio Triangle / Hairpin / Spoon / T1 Bank Viewing Grandstand (64 m x 16 m x 14 m)
+    # (D) Casio Triangle / Hairpin / Spoon / T1 Bank Viewing Grandstand (64 m x 16 m x 14 m) — Wave 2B detailed!
     b = ObjBuilder()
     # Deep hillside retaining foundation (-600..+200 cm) -> ZERO floating corners on Suzuka banks!
     b.add_box("Concrete", 0.0, +100.0, -200.0, 6560.0, 1680.0, 800.0, world_uv=True)
     b.add_box("Concrete", 0.0, -720.0, 130.0, 6560.0, 96.0, 260.0, world_uv=True)
     b.add_box("SuzukaRed", 0.0, -772.0, 242.0, 6520.0, 14.0, 32.0)
+    b.add_handrail("GalvSteel", (-3240.0, -720.0, 260.0), (+3240.0, -720.0, 260.0), height=94.0, post_step=270.0)
 
+    bank_aisles = (-1600.0, 0.0, +1600.0)
+    bank_bays = [(-3140.0, -1700.0), (-1500.0, -100.0), (+100.0, +1500.0), (+1700.0, +3140.0)]
     for t in range(10):
         ty = -590.0 + t * 110.0
         tz = 235.0 + t * 54.0
         b.add_box("Concrete", 0.0, ty, tz - 16.0, 6400.0, 112.0, 38.0, world_uv=True)
         seat_mat = "SuzukaRed" if (t % 4 == 0) else ("WhiteSteel" if (t % 4 == 3) else "SeatDark")
-        b.add_box(seat_mat, 0.0, ty - 12.0, tz + 14.0, 6300.0, 60.0, 34.0)
+        for x0, x1 in bank_bays:
+            bx = 0.5 * (x0 + x1)
+            bw = x1 - x0
+            b.add_box(seat_mat, bx, ty - 12.0, tz + 8.0, bw, 54.0, 20.0)
+            b.add_box(seat_mat, bx, ty + 14.0, tz + 26.0, bw, 12.0, 30.0)
+    for ax in bank_aisles:
+        b.add_aisle_staircase("Concrete", "GalvSteel", ax, -630.0, 220.0, +460.0, 760.0, width=165.0, steps=20)
 
-    # Light white canopy awning over upper 6 rows (authentic Suzuka spectator stands)
+    # Beveled columns + Open Diagonal Steel Roof Truss Webbing over upper 6 rows!
     for bx in range(-2800, 3000, 933):
-        b.add_box("WhiteSteel", float(bx), +780.0, 760.0, 50.0, 50.0, 1180.0)
-        b.add_pitched_slab("WhiteSteel", float(bx), +240.0, 1260.0, 34.0, 1360.0, 44.0, pitch_x_deg=-7.0)
-    b.add_pitched_slab("WhiteSteel", 0.0, +240.0, 1315.0, 6680.0, 1440.0, 42.0, pitch_x_deg=-7.0)
-    b.add_box("SuzukaRed", 0.0, -478.0, 1396.0, 6680.0, 18.0, 48.0)
+        b.add_beveled_pillar("WhiteSteel", float(bx), +780.0, 220.0, 1275.0, 58.0, 58.0, segs=8)
+        b.add_roof_truss_web("WhiteSteel", "DarkSteel", float(bx), -460.0, +880.0, 1280.0, -7.0, 58.0, 122.0, bays=5)
+    b.add_pitched_slab("WhiteSteel", 0.0, +240.0, 1320.0, 6680.0, 1440.0, 42.0, pitch_x_deg=-7.0)
+    b.add_box("SuzukaRed", 0.0, -478.0, 1400.0, 6680.0, 18.0, 48.0)
     counts["SM_SuzukaBankGrandstand"] = b.write(OUT / "SM_SuzukaBankGrandstand.obj")
 
-    # (E) Suzuka Start/Finish Overhead Gantry Truss (29 m nominal span, clear soffit 7.8 m)
+    # (E) Suzuka Start/Finish Overhead Open Steel Lattice Gantry Truss (29 m nominal span, clear soffit 7.8 m)
+    #     PRESERVES 100% OF DYNAMIC 3D FIA StartGantryLights AT Z = 755..783 cm!
     b = ObjBuilder()
     for py in (-1450.0, +1450.0):
-        b.add_box("Concrete", 0.0, py, -160.0, 210.0, 210.0, 360.0, world_uv=True)
-        for dx in (-54.0, +54.0):
-            for dy in (-46.0, +46.0):
-                b.add_box("WhiteSteel", dx, py + dy, 485.0, 24.0, 24.0, 1000.0)
-        for hz in (220.0, 440.0, 660.0, 880.0):
-            b.add_box("DarkSteel", 0.0, py, hz, 126.0, 108.0, 18.0)
-    # Main overhead steel box bridge (Z = 780..985 cm -> exact seat for StartGantryLights at Z = 755+28=783 cm!)
-    b.add_box("DarkSteel", 0.0, 0.0, 882.0, 168.0, 3040.0, 204.0)
-    b.add_box("WhiteSteel", 0.0, 0.0, 992.0, 178.0, 3060.0, 20.0)
+        # Beveled concrete foundation pedestal
+        b.add_box("Concrete", 0.0, py, -160.0, 230.0, 230.0, 360.0, world_uv=True)
+        b.add_box("Concrete", 0.0, py, +32.0, 198.0, 198.0, 34.0, world_uv=True)
+        # Open 3D Diagonal Steel Lattice Portal Tower (Z = 45..1005 cm)
+        b.add_lattice_tower("WhiteSteel", "DarkSteel", 0.0, py, 45.0, 1005.0, 62.0, 54.0, bays=6, chord_r=15.0, web_r=7.5)
+    # Open Diagonal Steel Lattice Overhead Bridge Truss spanning Y = -1480..+1480 cm (Z = 782..1005 cm)
+    truss_bays = 16
+    y_min, y_max = -1480.0, +1480.0
+    dy = (y_max - y_min) / float(truss_bays)
+    for lx in (-66.0, +66.0):
+        b.add_beam("DarkSteel", (lx, y_min, 788.0), (lx, y_max, 788.0), 13.0, segs=6)
+        b.add_beam("WhiteSteel", (lx, y_min, 998.0), (lx, y_max, 998.0), 13.0, segs=6)
+    for j in range(truss_bays):
+        y0 = y_min + j * dy
+        y1 = y0 + dy
+        for lx in (-66.0, +66.0):
+            b.add_beam("DarkSteel", (lx, y0, 788.0), (lx, y0, 998.0), 7.5, segs=5)
+            if j % 2 == 0:
+                b.add_beam("GalvSteel", (lx, y0, 788.0), (lx, y1, 998.0), 7.0, segs=5)
+            else:
+                b.add_beam("GalvSteel", (lx, y0, 998.0), (lx, y1, 788.0), 7.0, segs=5)
+        # Top & bottom horizontal cross-bracing between front (-X) & rear (+X) truss planes
+        b.add_beam("DarkSteel", (-66.0, y0, 788.0), (+66.0, y0, 788.0), 7.5, segs=5)
+        b.add_beam("DarkSteel", (-66.0, y0, 998.0), (+66.0, y0, 998.0), 7.5, segs=5)
+        b.add_beam("GalvSteel", (-66.0, y0, 998.0), (+66.0, y1, 998.0), 5.5, segs=4)
+    # Recessed dark backing frame + proud unobstructed Suzuka Start/Finish banners (leaving outer lattice bays open!)
+    b.add_box("DarkSteel", 0.0, 0.0, 886.0, 158.0, 2480.0, 184.0)
     b.add_quad(
         "GantryBanner",
-        (-86.0, +1360.0, 792.0), (-86.0, -1360.0, 792.0),
-        (-86.0, -1360.0, 972.0), (-86.0, +1360.0, 972.0),
+        (-81.0, +1225.0, 798.0), (-81.0, -1225.0, 798.0),
+        (-81.0, -1225.0, 974.0), (-81.0, +1225.0, 974.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
     b.add_quad(
         "GantryBanner",
-        (+86.0, -1360.0, 792.0), (+86.0, +1360.0, 792.0),
-        (+86.0, +1360.0, 972.0), (+86.0, -1360.0, 972.0),
+        (+81.0, -1225.0, 798.0), (+81.0, +1225.0, 798.0),
+        (+81.0, +1225.0, 974.0), (+81.0, -1225.0, 974.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
+    # Rear Grated Steel Maintenance Catwalk (+X side, Z = 796 cm) + Tubular Safety Handrail!
+    b.add_box("GalvSteel", +132.0, 0.0, 796.0, 96.0, 2860.0, 10.0)
+    for cy in range(-1360, 1400, 340):
+        b.add_beam("DarkSteel", (+76.0, float(cy), 792.0), (+178.0, float(cy), 792.0), 6.0, segs=5)
+    b.add_handrail("GalvSteel", (+176.0, -1410.0, 801.0), (+176.0, +1410.0, 801.0), height=106.0, post_step=240.0)
+    # 4 Overhead FIA Broadcast Camera Pods + 6 Angled Banner Spotlight Housings + Telemetry Dishes!
+    for cy in (-960.0, -320.0, +320.0, +960.0):
+        b.add_camera_pod("DarkSteel", "ArchGlass", -92.0, cy, 744.0)
+    for sy in (-1120.0, -680.0, -240.0, +240.0, +680.0, +1120.0):
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", -88.0, sy, 1018.0, aim_neg_x=True)
+    b.add_comms_mast("GalvSteel", "WhiteSteel", +110.0, -1340.0, 1005.0, height=280.0)
+    b.add_comms_mast("GalvSteel", "WhiteSteel", +110.0, +1340.0, 1005.0, height=280.0)
     counts["SM_SuzukaStartGantry"] = b.write(OUT / "SM_SuzukaStartGantry.obj")
 
-    # (F) Iconic Suzuka Crossover Bridge Overhead Sponsor Arch (Spans 16.4 m Overpass Deck!)
-    #     Seated directly onto outer faces of the 1.35 m solid concrete parapet walls (Y = +/-820 cm).
-    #     Soffit height = 6.60 m above overpass road deck -> massive clearance for cars & cameras!
+    # (F) Iconic Suzuka Crossover Bridge Overhead Open Steel Lattice Sponsor Arch (16.4 m Overpass Deck!)
+    #     Seated cleanly on the 1.35 m concrete parapets (Y = +/-830 cm), clear soffit = 6.60 m!
     b = ObjBuilder()
     for py in (-830.0, +830.0):
-        # Twin white steel portal pylons anchored cleanly atop the 1.35 m concrete parapet (Z = 135..760 cm)
-        b.add_box("WhiteSteel", -55.0, py, 445.0, 32.0, 42.0, 650.0)
-        b.add_box("WhiteSteel", +55.0, py, 445.0, 32.0, 42.0, 650.0)
-        b.add_box("Concrete", 0.0, py, 165.0, 168.0, 64.0, 72.0, world_uv=True)
-        for hz in (270.0, 440.0, 600.0):
-            b.add_box("SuzukaRed", 0.0, py, hz, 124.0, 48.0, 18.0)
-    # Sleek arched motorsport sponsor box beam (Z = 660..850 cm)
-    b.add_box("WhiteSteel", 0.0, 0.0, 755.0, 148.0, 1740.0, 190.0)
-    b.add_box("SuzukaRed", 0.0, 0.0, 858.0, 158.0, 1760.0, 22.0)
-    b.add_box("DarkSteel", 0.0, 0.0, 654.0, 152.0, 1720.0, 16.0)
-    # Front (-X, facing oncoming overpass cars) & Rear (+X) "SUZUKA GP • UNREALTOUR" sponsor banners
+        b.add_box("Concrete", 0.0, py, 165.0, 178.0, 74.0, 74.0, world_uv=True)
+        # Open diagonal steel lattice portal pylon (Z = 200..872 cm)
+        b.add_lattice_tower("WhiteSteel", "SuzukaRed", 0.0, py, 200.0, 872.0, 56.0, 34.0, bays=5, chord_r=13.5, web_r=6.5)
+    # Open diagonal steel lattice span (Z = 660..872 cm, Y = -850..+850 cm)
+    arch_bays = 10
+    ay_min, ay_max = -850.0, +850.0
+    ady = (ay_max - ay_min) / float(arch_bays)
+    for lx in (-60.0, +60.0):
+        b.add_beam("DarkSteel", (lx, ay_min, 666.0), (lx, ay_max, 666.0), 12.0, segs=6)
+        b.add_beam("SuzukaRed", (lx, ay_min, 868.0), (lx, ay_max, 868.0), 13.0, segs=6)
+    for j in range(arch_bays):
+        y0 = ay_min + j * ady
+        y1 = y0 + ady
+        for lx in (-60.0, +60.0):
+            b.add_beam("WhiteSteel", (lx, y0, 666.0), (lx, y0, 868.0), 7.0, segs=5)
+            if j % 2 == 0:
+                b.add_beam("GalvSteel", (lx, y0, 666.0), (lx, y1, 868.0), 6.5, segs=5)
+            else:
+                b.add_beam("GalvSteel", (lx, y0, 868.0), (lx, y1, 666.0), 6.5, segs=5)
+        b.add_beam("DarkSteel", (-60.0, y0, 666.0), (+60.0, y0, 666.0), 6.5, segs=5)
+        b.add_beam("DarkSteel", (-60.0, y0, 868.0), (+60.0, y0, 868.0), 6.5, segs=5)
+    # Sponsor backing box + proud unobstructed Front & Rear "SUZUKA GP • UNREALTOUR" banners (outer lattice bays open!)
+    b.add_box("WhiteSteel", 0.0, 0.0, 764.0, 146.0, 1410.0, 178.0)
     b.add_quad(
         "BridgeBanner",
-        (-76.0, +820.0, 668.0), (-76.0, -820.0, 668.0),
-        (-76.0, -820.0, 842.0), (-76.0, +820.0, 842.0),
+        (-75.0, +695.0, 678.0), (-75.0, -695.0, 678.0),
+        (-75.0, -695.0, 850.0), (-75.0, +695.0, 850.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
     b.add_quad(
         "BridgeBanner",
-        (+76.0, -820.0, 668.0), (+76.0, +820.0, 668.0),
-        (+76.0, +820.0, 842.0), (+76.0, -820.0, 842.0),
+        (+75.0, -695.0, 678.0), (+75.0, +695.0, 678.0),
+        (+75.0, +695.0, 850.0), (+75.0, -695.0, 850.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
+    # Rear steel maintenance catwalk + safety railings + 3 broadcast camera pods + 6 banner spotlights!
+    b.add_box("GalvSteel", +118.0, 0.0, 674.0, 82.0, 1620.0, 10.0)
+    b.add_handrail("GalvSteel", (+156.0, -800.0, 679.0), (+156.0, +800.0, 679.0), height=104.0, post_step=230.0)
+    for cy in (-480.0, 0.0, +480.0):
+        b.add_camera_pod("DarkSteel", "ArchGlass", -82.0, cy, 622.0)
+    for sy in (-660.0, -400.0, -140.0, +140.0, +400.0, +660.0):
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", -80.0, sy, 886.0, aim_neg_x=True)
     counts["SM_SuzukaBridgeSponsorArch"] = b.write(OUT / "SM_SuzukaBridgeSponsorArch.obj")
 
     # (G) Wave 2A FIA Safety Catch-Fence Stanchion + Wire Mesh Module (4.0 m nominal;

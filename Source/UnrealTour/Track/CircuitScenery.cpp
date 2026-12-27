@@ -30,6 +30,8 @@ struct FRoadside
     TArray<FTransform> Hedgerows, ApexMarkers;
     // Wave 2A FIA non-trademarked trackside Armco sponsor boards (4 rotating strips)
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSilverstone;
+    // Wave 2B Curated Sketchfab CC-BY operational recovery vehicles & paddock tyre racks
+    TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, TyreRacks;
     FRandomStream Variation{8349};
 
     // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak, 3 silver birch.
@@ -85,6 +87,10 @@ struct FRoadside
         Mark(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, 25.0);
         Mark(TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"), PitWallStands, 40.0);
         Mark(TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"), MarshalLEDPanels, 35.0);
+        Mark(TEXT("/Game/Track/Props/SM_RecoveryTelehandler.SM_RecoveryTelehandler"), RecoveryTelehandlers, 90.0);
+        Mark(TEXT("/Game/Track/Props/SM_RecoveryFlatbed.SM_RecoveryFlatbed"), RecoveryFlatbeds, 90.0);
+        Mark(TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"), MedicalVans, 90.0);
+        Mark(TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"), TyreRacks, 35.0);
     }
 
     void Publish(UProceduralMeshComponent* Parent, const FSceneryCollisionSink* CollisionSink) const
@@ -227,6 +233,11 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_GPSeries.SM_SponsorBoard_GPSeries"),       SponsorGPSeries,    true, 95000, 140000, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_Chrono.SM_SponsorBoard_Chrono"),           SponsorChrono,      true, 95000, 140000, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_SponsorBoard_Silverstone.SM_SponsorBoard_Silverstone"), SponsorSilverstone, true, 95000, 140000, false, false);
+        // Wave 2B Curated Sketchfab CC-BY Recovery Telehandlers, Flatbeds, FIA Medical Vans & Tyre Racks (Nanite ISM, NoCollision)
+        BatchNanite(TEXT("/Game/Track/Props/SM_RecoveryTelehandler.SM_RecoveryTelehandler"), RecoveryTelehandlers, true,  65000, 95000, false, false);
+        BatchNanite(TEXT("/Game/Track/Props/SM_RecoveryFlatbed.SM_RecoveryFlatbed"),         RecoveryFlatbeds,     true,  65000, 95000, false, false);
+        BatchNanite(TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"),                   MedicalVans,          true,  65000, 95000, false, false);
+        BatchNanite(TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"),                       TyreRacks,            false, 42000, 65000, false, false);
 
         UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D spruce=%d+%d beech=%d+%d oak=%d oldOak=%d+%d birch=%d+%d shrub=%d hedgerows=%d sponsorBoards=%d"),
                Firs.Num(), FarFirs.Num(), Beeches.Num(), FarBeeches.Num(),
@@ -870,6 +881,48 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
         const double Yaw = Course.Along(K).Rotation().Yaw + (M.Side > 0 ? -90. : 90.);
         Place(Props.MarshalPosts, Pos.X, Pos.Y, Yaw, 1.0);
     }
+
+    // --- 7. Wave 2B FIA-Authentic Trackside Recovery Bays & Paddock Tyre Racks ---
+    // Strictly behind outer/infield barriers (>= 15 m behind Wall, zero racing/runoff hazard!).
+    // Kind: 0 = Recovery Telehandler Crane, 1 = Flatbed Recovery Truck, 2 = FIA Medical Van.
+    struct FSilverstoneRecoverySpec { double StationM; int32 Side; double OffsetM; double YawOffsetDeg; int32 Kind; };
+    static constexpr FSilverstoneRecoverySpec RecoveryBays[] = {
+        { 275., -1, 17.,  20., 0 }, // Abbey outer recovery crane
+        { 305., -1, 18.,  -8., 1 }, // Abbey outer recovery flatbed
+        { 760., -1, 19.,  15., 0 }, // Village recovery telehandler
+        {1140., -1, 17.,  12., 1 }, // Aintree recovery flatbed
+        {1840., -1, 18., -22., 0 }, // Brooklands recovery telehandler
+        {2950., -1, 17.,  18., 0 }, // Copse recovery telehandler
+        {2990., -1, 18.,  -6., 2 }, // Copse FIA medical intervention van
+        {3675.,  1, 19., 165., 2 }, // Becketts infield medical van (replaces Venue.bin toy vehicles!)
+        {3710.,  1, 20., 145., 0 }, // Becketts infield recovery crane
+        {3755.,  1, 20., 172., 1 }, // Becketts infield recovery flatbed
+        {4885., -1, 17.,  24., 0 }, // Stowe outer recovery crane
+        {4930., -1, 18.,  -8., 1 }, // Stowe outer recovery flatbed
+        {5400.,  1, 16., 170., 1 }, // Vale infield recovery flatbed
+        {5590., -1, 17.,  20., 0 }, // Club outer recovery crane
+        {5625., -1, 18.,  -5., 2 }, // Club FIA medical van
+    };
+    for (const FSilverstoneRecoverySpec& R : RecoveryBays)
+    {
+        const int32 K = Course.Sample(R.StationM * 100.);
+        const double Wall = Course.Wall(K, R.Side > 0 ? 1 : 0);
+        const FVector Pos = Course.Offset(K, R.Side * (Wall + R.OffsetM * 100.), 0.);
+        const double Yaw = Course.Along(K).Rotation().Yaw + R.YawOffsetDeg;
+        if (R.Kind == 0) Place(Props.RecoveryTelehandlers, Pos.X, Pos.Y, Yaw, 1.0);
+        else if (R.Kind == 1) Place(Props.RecoveryFlatbeds, Pos.X, Pos.Y, Yaw, 1.0);
+        else Place(Props.MedicalVans, Pos.X, Pos.Y, Yaw, 1.0);
+    }
+    // Wing Paddock & National Paddock FIA Medical Intervention standby bays + stacked Tyre Racks
+    Place(Props.MedicalVans, -6200., 1850., 12., 1.0);
+    Place(Props.MedicalVans, 96500., -14000., 90., 1.0);
+    for (double RX : {-9200., -6400., -3600., -800., 2000., 4800., 7600., 10400.})
+    {
+        Place(Props.TyreRacks, RX, 1650., 0., 1.0);
+        Place(Props.TyreRacks, RX + 230., 1650., 0., 1.0);
+    }
+    for (double RY : {-20000., -16500., -13000., -9500., -6000.})
+        Place(Props.TyreRacks, 96200., RY, 90., 1.0);
 }
 
 // Tyre stacks line the outside of the barrier at the main braking corners,

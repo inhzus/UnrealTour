@@ -210,6 +210,134 @@ class ObjBuilder:
             inext = (i + 1) % segs
             self.add_quad(mat, r0_pts[i], r0_pts[inext], r1_pts[inext], r1_pts[i])
 
+    def add_beveled_pillar(self, mat, cx, cy, z0, z1, rx, ry=None, segs=8):
+        if ry is None:
+            ry = rx
+        r = max(rx, ry) * 0.56
+        self.add_cylinder_z(mat, cx, cy, z0, z1, r, r, segs=segs)
+        self.add_box(mat, cx, cy, z0 + 18.0, rx * 1.28, ry * 1.28, 36.0)
+        self.add_box(mat, cx, cy, z1 - 16.0, rx * 1.22, ry * 1.22, 32.0)
+
+    def add_handrail(self, mat, a, b, height=105.0, post_step=240.0):
+        ax, ay, az = a
+        bx, by, bz = b
+        ln = math.sqrt((bx - ax) ** 2 + (by - ay) ** 2 + (bz - az) ** 2)
+        if ln < 20.0:
+            return
+        self.add_beam(mat, (ax, ay, az + height), (bx, by, bz + height), 3.6, segs=6)
+        self.add_beam(mat, (ax, ay, az + height * 0.52), (bx, by, bz + height * 0.52), 2.4, segs=5)
+        steps = max(1, int(round(ln / post_step)))
+        for i in range(steps + 1):
+            t = i / float(steps)
+            px = ax + (bx - ax) * t
+            py = ay + (by - ay) * t
+            pz = az + (bz - az) * t
+            self.add_beam(mat, (px, py, pz), (px, py, pz + height), 2.8, segs=5)
+
+    def add_aisle_staircase(self, conc_mat, rail_mat, cx, y0, z0, y1, z1, width=180.0, steps=26):
+        dy = (y1 - y0) / float(steps)
+        dz = (z1 - z0) / float(steps)
+        for s in range(steps):
+            sy = y0 + (s + 0.5) * dy
+            sz = z0 + (s + 0.5) * dz
+            self.add_box(conc_mat, cx, sy, sz - 12.0, width, abs(dy) + 6.0, abs(dz) + 28.0, world_uv=True)
+        self.add_handrail(rail_mat, (cx, y0, z0 + 12.0), (cx, y1, z1 + 12.0), height=98.0, post_step=210.0)
+
+    def add_roof_truss_web(self, chord_mat, web_mat, x, y_front, y_back, z_mid, pitch_deg, depth_front, depth_back, bays=7):
+        rad = math.radians(pitch_deg)
+        y_center = 0.5 * (y_front + y_back)
+        tan_p = math.tan(rad)
+        for j in range(bays):
+            t0 = j / float(bays)
+            t1 = (j + 1) / float(bays)
+            y0 = y_front + (y_back - y_front) * t0
+            y1 = y_front + (y_back - y_front) * t1
+            zt0 = z_mid + (y0 - y_center) * tan_p
+            zt1 = z_mid + (y1 - y_center) * tan_p
+            d0 = depth_front + (depth_back - depth_front) * t0
+            d1 = depth_front + (depth_back - depth_front) * t1
+            zb0, zb1 = zt0 - d0, zt1 - d1
+            self.add_beam(chord_mat, (x, y0, zt0), (x, y1, zt1), 16.0, segs=6)
+            self.add_beam(chord_mat, (x, y0, zb0), (x, y1, zb1), 14.0, segs=6)
+            self.add_beam(web_mat, (x, y0, zb0), (x, y0, zt0), 8.5, segs=5)
+            if j % 2 == 0:
+                self.add_beam(web_mat, (x, y0, zb0), (x, y1, zt1), 8.5, segs=5)
+            else:
+                self.add_beam(web_mat, (x, y0, zt0), (x, y1, zb1), 8.5, segs=5)
+        zt_end = z_mid + (y_back - y_center) * tan_p
+        self.add_beam(web_mat, (x, y_back, zt_end - depth_back), (x, y_back, zt_end), 10.0, segs=5)
+
+    def add_hvac_unit(self, body_mat, trim_mat, cx, cy, z_base, sx, sy, sz):
+        self.add_box(body_mat, cx, cy, z_base + sz * 0.5, sx, sy, sz, world_uv=True)
+        self.add_box(trim_mat, cx, cy, z_base + sz + 6.0, sx + 14.0, sy + 14.0, 12.0)
+        for fx in (-sx * 0.24, +sx * 0.24):
+            self.add_cylinder_z(trim_mat, cx + fx, cy, z_base + sz + 8.0, z_base + sz + 34.0, min(sx, sy) * 0.21, min(sx, sy) * 0.19, segs=10)
+        for frac in (0.28, 0.54, 0.78):
+            lz = z_base + sz * frac
+            self.add_box(trim_mat, cx, cy - sy * 0.51, lz, sx * 0.80, 6.0, 8.0)
+            self.add_box(trim_mat, cx, cy + sy * 0.51, lz, sx * 0.80, 6.0, 8.0)
+
+    def add_comms_mast(self, mast_mat, dish_mat, cx, cy, z_base, height=460.0):
+        self.add_cylinder_z(mast_mat, cx, cy, z_base, z_base + height, 11.0, 4.5, segs=8)
+        self.add_box(mast_mat, cx, cy, z_base + height * 0.72, 190.0, 10.0, 10.0)
+        self.add_box(mast_mat, cx, cy, z_base + height * 0.88, 130.0, 8.0, 8.0)
+        self.add_disc_x(dish_mat, cx - 22.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=True)
+        self.add_disc_x(mast_mat, cx - 16.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=False)
+
+    def add_exterior_stair_tower(self, steel_mat, rail_mat, cx, cy, z0, z1, width=260.0, depth=360.0):
+        for dx in (-width * 0.5, +width * 0.5):
+            for dy in (-depth * 0.5, +depth * 0.5):
+                self.add_beam(steel_mat, (cx + dx, cy + dy, z0), (cx + dx, cy + dy, z1 + 110.0), 9.0, segs=6)
+        flights = max(2, int(round((z1 - z0) / 360.0)))
+        for f in range(flights):
+            zf0 = z0 + (z1 - z0) * (f / float(flights))
+            zf1 = z0 + (z1 - z0) * ((f + 1) / float(flights))
+            zmid = 0.5 * (zf0 + zf1)
+            self.add_box(steel_mat, cx, cy - depth * 0.36, zf0 + 8.0, width + 16.0, depth * 0.30, 16.0)
+            self.add_box(steel_mat, cx, cy + depth * 0.36, zmid + 8.0, width + 16.0, depth * 0.30, 16.0)
+            for s in range(7):
+                t = (s + 0.5) / 7.0
+                self.add_box(steel_mat, cx - width * 0.24, cy - depth * 0.22 + depth * 0.44 * t, zf0 + (zmid - zf0) * t, width * 0.46, 32.0, 10.0)
+                self.add_box(steel_mat, cx + width * 0.24, cy + depth * 0.22 - depth * 0.44 * t, zmid + (zf1 - zmid) * t, width * 0.46, 32.0, 10.0)
+            self.add_handrail(rail_mat, (cx - width * 0.48, cy - depth * 0.22, zf0 + 12.0), (cx - width * 0.48, cy + depth * 0.22, zmid + 12.0), 95.0, 160.0)
+            self.add_handrail(rail_mat, (cx + width * 0.48, cy + depth * 0.22, zmid + 12.0), (cx + width * 0.48, cy - depth * 0.22, zf1 + 12.0), 95.0, 160.0)
+
+    def add_lattice_tower(self, chord_mat, web_mat, cx, cy, z0, z1, hx, hy, bays=6, chord_r=15.0, web_r=7.5):
+        corners = [
+            (cx - hx, cy - hy), (cx + hx, cy - hy),
+            (cx + hx, cy + hy), (cx - hx, cy + hy),
+        ]
+        for (px, py) in corners:
+            self.add_beam(chord_mat, (px, py, z0), (px, py, z1), chord_r, segs=6)
+        dz = (z1 - z0) / float(bays)
+        for b in range(bays):
+            zb0 = z0 + b * dz
+            zb1 = zb0 + dz
+            for k in range(4):
+                kn = (k + 1) % 4
+                p0x, p0y = corners[k]
+                p1x, p1y = corners[kn]
+                self.add_beam(web_mat, (p0x, p0y, zb0), (p1x, p1y, zb0), web_r, segs=5)
+                if (b + k) % 2 == 0:
+                    self.add_beam(web_mat, (p0x, p0y, zb0), (p1x, p1y, zb1), web_r, segs=5)
+                else:
+                    self.add_beam(web_mat, (p1x, p1y, zb0), (p0x, p0y, zb1), web_r, segs=5)
+        for k in range(4):
+            kn = (k + 1) % 4
+            self.add_beam(web_mat, (corners[k][0], corners[k][1], z1), (corners[kn][0], corners[kn][1], z1), web_r * 1.15, segs=5)
+
+    def add_camera_pod(self, body_mat, lens_mat, cx, cy, cz):
+        self.add_beam(body_mat, (cx, cy, cz + 44.0), (cx, cy, cz + 12.0), 5.5, segs=6)
+        self.add_box(body_mat, cx, cy, cz, 48.0, 28.0, 24.0)
+        self.add_box(lens_mat, cx - 26.0, cy, cz, 12.0, 18.0, 16.0)
+        self.add_box(body_mat, cx - 32.0, cy, cz + 10.0, 16.0, 24.0, 4.0)
+
+    def add_spotlight_housing(self, body_mat, glass_mat, cx, cy, cz, aim_neg_x=True):
+        sx = -1.0 if aim_neg_x else +1.0
+        self.add_beam(body_mat, (cx, cy, cz - 26.0), (cx + sx * 36.0, cy, cz), 4.5, segs=5)
+        self.add_box(body_mat, cx + sx * 42.0, cy, cz + 6.0, 28.0, 56.0, 26.0)
+        self.add_box(glass_mat, cx + sx * 28.0, cy, cz + 6.0, 6.0, 48.0, 20.0)
+
     def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=8, is_needle=True, crown_center=(0.0, 0.0, 620.0)):
         """Wave 2A: Smooth organic spherical bent-normal foliage volume for distant (>100 m) Nanite canopy!
         Computes smooth outward+upward spherical vertex normals (ZERO flat prism facets!).
@@ -658,195 +786,267 @@ def build_furniture():
 def build_landmarks():
     counts = {}
 
-    # (A) Iconic Eau Rouge / Raidillon Steep Hillside Grandstand (96 m x 22 m x 19.5 m)
+    # (A) Iconic Eau Rouge / Raidillon Steep Hillside Grandstand (96 m x 22 m x 19.5 m) — WAVE 2B OVERHAUL!
     b = ObjBuilder()
-    # Deep terraced hillside concrete retaining foundation (Z=-1250..300 cm) so ZERO corners
-    # ever float on Raidillon's steep 16.8% Ardennes hillside!
     b.add_box("Concrete", 0.0, +220.0, -475.0, 9800.0, 2100.0, 1550.0, world_uv=True)
-    # Front retaining concourse wall & safety parapet extending down into hillside
     b.add_box("Concrete", 0.0, -800.0, -340.0, 9800.0, 120.0, 1400.0, world_uv=True)
-    # Architectural concrete side buttress ribs framing the steep retaining wall
     for rx in (-4880.0, +4880.0):
         for ry in (-600.0, -100.0, +400.0, +900.0):
-            b.add_box("DarkSteel", rx, ry, -240.0, 32.0, 64.0, 1200.0)
+            b.add_beveled_pillar("DarkSteel", rx, ry, -840.0, 360.0, 46.0, 72.0, segs=8)
     b.add_box("SpaRed", 0.0, -864.0, 340.0, 9760.0, 16.0, 36.0)
     b.add_box("SpaYellow", 0.0, -864.0, 304.0, 9760.0, 16.0, 22.0)
+    b.add_handrail("GalvSteel", (-4860.0, -800.0, 360.0), (+4860.0, -800.0, 360.0), height=98.0, post_step=280.0)
 
-    # 14 steep raked Belgian spectator tiers stepping up the Ardennes hillside!
+    # 14 steep raked Belgian spectator tiers segmented into 6 spectator bays with backrest ledges!
+    er_aisles = (-3800.0, -1900.0, 0.0, +1900.0, +3800.0)
+    er_bays = [(-4740.0, -3910.0), (-3690.0, -2010.0), (-1790.0, -110.0), (+110.0, +1790.0), (+2010.0, +3690.0), (+3910.0, +4740.0)]
     tiers = 14
     for t in range(tiers):
         ty = -680.0 + t * 112.0
         tz = 330.0 + t * 62.0
-        # Concrete step riser + tread
         b.add_box("Concrete", 0.0, ty, tz - 18.0, 9560.0, 114.0, 42.0, world_uv=True)
-        # Belgian grandstands alternating crimson red, charcoal & Belgian gold seat bands!
         seat_mat = "SpaRed" if (t % 5 in (0, 1)) else ("SpaYellow" if (t % 5 == 4) else "SeatDark")
-        b.add_box(seat_mat, 0.0, ty - 14.0, tz + 16.0, 9440.0, 64.0, 38.0)
+        for x0, x1 in er_bays:
+            bx = 0.5 * (x0 + x1)
+            bw = x1 - x0
+            b.add_box(seat_mat, bx, ty - 14.0, tz + 10.0, bw, 56.0, 22.0)
+            b.add_box(seat_mat, bx, ty + 14.0, tz + 30.0, bw, 12.0, 34.0)
 
-    # Concrete stairwell aisles dividing the 96 m grandstand into 6 crisp bays
-    for ax in (-3800.0, -1900.0, 0.0, +1900.0, +3800.0):
-        b.add_box("Concrete", ax, +80.0, 740.0, 180.0, 1640.0, 46.0, world_uv=True)
+    # 5 Actual Stepped Concrete Aisle Staircases + Center Tubular Safety Handrails!
+    for ax in er_aisles:
+        b.add_aisle_staircase("Concrete", "GalvSteel", ax, -720.0, 315.0, +820.0, 1145.0, width=185.0, steps=28)
 
-    # Rear hospitality VIP glass concourse pavilion at top of tiers (Y=+880..+1220, Z=1180..1580)
+    # Rear hospitality VIP glass concourse pavilion at top of tiers (front & rear glazing + mullions)
     b.add_box("Cladding", 0.0, +1040.0, 1360.0, 9600.0, 380.0, 420.0, world_uv=True)
     b.add_box("ArchGlass", 0.0, +844.0, 1380.0, 9320.0, 24.0, 300.0)
+    b.add_box("ArchGlass", 0.0, +1236.0, 1380.0, 9120.0, 22.0, 260.0)
     for mx in range(-4400, 4600, 440):
         b.add_box("DarkSteel", float(mx), +828.0, 1380.0, 16.0, 26.0, 340.0)
+        b.add_box("DarkSteel", float(mx), +1250.0, 1380.0, 16.0, 24.0, 280.0)
 
-    # Rear structural steel support towers & angled roof trusses (9 structural bents across 96 m)
+    # Beveled structural steel towers & OPEN DIAGONAL STEEL ROOF TRUSS WEBBING (9 structural bents)!
     for bx in range(-4600, 4800, 1150):
-        b.add_box("DarkSteel", float(bx), +1180.0, 960.0, 64.0, 64.0, 1820.0)
-        # Angled cantilevered steel roof girder sweeping forward over all 14 seating tiers
-        b.add_pitched_slab("DarkSteel", float(bx), +120.0, 1740.0, 44.0, 2420.0, 72.0, pitch_x_deg=-9.5)
-        # Diagonal brace strut
-        b.add_pitched_slab("DarkSteel", float(bx), +820.0, 1520.0, 32.0, 760.0, 36.0, pitch_x_deg=34.0)
+        b.add_beveled_pillar("DarkSteel", float(bx), +1180.0, 60.0, 1780.0, 74.0, 74.0, segs=8)
+        b.add_roof_truss_web("DarkSteel", "GalvSteel", float(bx), -1100.0, +1300.0, 1785.0, -9.5, 78.0, 176.0, bays=7)
+        b.add_beam("DarkSteel", (float(bx), +1180.0, 1340.0), (float(bx), +640.0, 1590.0), 14.0, segs=6)
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", float(bx), -960.0, 1850.0, aim_neg_x=True)
+    for py in (-780.0, -120.0, +520.0, +1080.0):
+        pz = 1775.0 + (py - 100.0) * math.tan(math.radians(-9.5))
+        b.add_beam("DarkSteel", (-4880.0, py, pz), (+4880.0, py, pz), 11.0, segs=6)
 
-    # Dramatic cantilevered Belgian red roof canopy sweeping forward over the hillside!
-    b.add_pitched_slab("SpaRoofRed", 0.0, +100.0, 1820.0, 9960.0, 2500.0, 64.0, pitch_x_deg=-9.5)
-    b.add_pitched_slab("DarkSteel", 0.0, +100.0, 1775.0, 9920.0, 2460.0, 28.0, pitch_x_deg=-9.5)
+    # Dramatic cantilevered Belgian red roof canopy sweeping forward + rooftop HVAC & comms mast!
+    b.add_pitched_slab("SpaRoofRed", 0.0, +100.0, 1830.0, 9960.0, 2500.0, 60.0, pitch_x_deg=-9.5)
+    for hx in (-3000.0, 0.0, +3000.0):
+        b.add_hvac_unit("Cladding", "DarkSteel", hx, +1060.0, 1695.0, 380.0, 240.0, 115.0)
+    b.add_comms_mast("GalvSteel", "Cladding", 0.0, +1160.0, 1695.0, height=460.0)
     # Front roof fascia banner ("EAU ROUGE • RAIDILLON • SPA") facing -Y in OBJ (= +Y in UE!)
     b.add_quad(
         "EauRougeBanner",
-        (-4920.0, -1140.0, 1930.0), (+4920.0, -1140.0, 1930.0),
-        (+4920.0, -1140.0, 2095.0), (-4920.0, -1140.0, 2095.0),
+        (-4920.0, -1140.0, 1938.0), (+4920.0, -1140.0, 1938.0),
+        (+4920.0, -1140.0, 2103.0), (-4920.0, -1140.0, 2103.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
-    b.add_box("DarkSteel", 0.0, -1124.0, 2012.0, 9960.0, 28.0, 176.0)
+    b.add_box("DarkSteel", 0.0, -1124.0, 2020.0, 9960.0, 28.0, 176.0)
     counts["SM_SpaEauRougeStand"] = b.write(OUT / "SM_SpaEauRougeStand.obj")
 
-    # (B) Main Straight & La Source Covered Grandstand (74 m x 17 m x 15 m)
+    # (B) Main Straight & La Source Covered Grandstand (74 m x 17 m x 15 m) — WAVE 2B OVERHAUL!
     b = ObjBuilder()
     b.add_box("Concrete", 0.0, +120.0, -120.0, 7560.0, 1740.0, 540.0, world_uv=True)
     b.add_box("Concrete", 0.0, -720.0, 130.0, 7560.0, 96.0, 260.0, world_uv=True)
     b.add_box("SpaRed", 0.0, -772.0, 242.0, 7520.0, 14.0, 32.0)
     b.add_box("SpaYellow", 0.0, -772.0, 212.0, 7520.0, 14.0, 18.0)
+    b.add_handrail("GalvSteel", (-3740.0, -720.0, 260.0), (+3740.0, -720.0, 260.0), height=94.0, post_step=270.0)
 
+    ms_aisles = (-2400.0, -800.0, +800.0, +2400.0)
+    ms_bays = [(-3640.0, -2500.0), (-2300.0, -900.0), (-700.0, +700.0), (+900.0, +2300.0), (+2500.0, +3640.0)]
     for t in range(11):
         ty = -610.0 + t * 108.0
         tz = 240.0 + t * 52.0
         b.add_box("Concrete", 0.0, ty, tz - 16.0, 7400.0, 110.0, 38.0, world_uv=True)
         seat_mat = "SpaRed" if (t % 4 in (0, 1)) else "SeatDark"
-        b.add_box(seat_mat, 0.0, ty - 12.0, tz + 14.0, 7300.0, 60.0, 34.0)
+        for x0, x1 in ms_bays:
+            bx = 0.5 * (x0 + x1)
+            bw = x1 - x0
+            b.add_box(seat_mat, bx, ty - 12.0, tz + 8.0, bw, 54.0, 20.0)
+            b.add_box(seat_mat, bx, ty + 14.0, tz + 26.0, bw, 12.0, 30.0)
+    for ax in ms_aisles:
+        b.add_aisle_staircase("Concrete", "GalvSteel", ax, -650.0, 225.0, +520.0, 770.0, width=165.0, steps=22)
 
-    # Rear concourse cladding & VIP windows
+    # Rear concourse cladding & VIP windows with mullions
     b.add_box("Cladding", 0.0, +820.0, 740.0, 7440.0, 340.0, 740.0, world_uv=True)
     b.add_box("ArchGlass", 0.0, +644.0, 960.0, 7180.0, 22.0, 240.0)
+    b.add_box("ArchGlass", 0.0, +994.0, 940.0, 6920.0, 20.0, 220.0)
+    for mx in range(-3400, 3500, 425):
+        b.add_box("DarkSteel", float(mx), +630.0, 960.0, 14.0, 22.0, 260.0)
+    # Beveled rear columns + OPEN DIAGONAL STEEL ROOF TRUSS WEBBING (8 structural bents)!
     for bx in range(-3500, 3700, 1000):
-        b.add_box("DarkSteel", float(bx), +940.0, 760.0, 56.0, 56.0, 1420.0)
-        b.add_pitched_slab("DarkSteel", float(bx), +80.0, 1360.0, 38.0, 1960.0, 56.0, pitch_x_deg=-7.5)
-    b.add_pitched_slab("SpaRoofRed", 0.0, +80.0, 1425.0, 7680.0, 2060.0, 52.0, pitch_x_deg=-7.5)
-    b.add_box("DarkSteel", 0.0, -930.0, 1555.0, 7680.0, 24.0, 92.0)
-    b.add_box("SpaYellow", 0.0, -944.0, 1540.0, 7640.0, 12.0, 26.0)
+        b.add_beveled_pillar("DarkSteel", float(bx), +940.0, 60.0, 1380.0, 64.0, 64.0, segs=8)
+        b.add_roof_truss_web("DarkSteel", "GalvSteel", float(bx), -900.0, +1040.0, 1405.0, -7.5, 64.0, 138.0, bays=6)
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", float(bx), -780.0, 1455.0, aim_neg_x=True)
+    b.add_pitched_slab("SpaRoofRed", 0.0, +80.0, 1435.0, 7680.0, 2060.0, 50.0, pitch_x_deg=-7.5)
+    b.add_box("DarkSteel", 0.0, -930.0, 1565.0, 7680.0, 24.0, 92.0)
+    b.add_box("SpaYellow", 0.0, -944.0, 1550.0, 7640.0, 12.0, 26.0)
+    b.add_hvac_unit("Cladding", "DarkSteel", -1800.0, +820.0, 1370.0, 340.0, 220.0, 105.0)
+    b.add_hvac_unit("Cladding", "DarkSteel", +1800.0, +820.0, 1370.0, 340.0, 220.0, 105.0)
     counts["SM_SpaMainGrandstand"] = b.write(OUT / "SM_SpaMainGrandstand.obj")
 
-    # (C) Modern Spa F1 Pit Complex & Paddock Building (88 m x 18 m x 12.8 m)
+    # (C) Modern Spa F1 Pit Complex & Paddock Building (88 m x 18 m x 12.8 m) — WAVE 2B OVERHAUL!
     b = ObjBuilder()
-    b.add_box("Concrete", 0.0, 0.0, -140.0, 9000.0, 1920.0, 340.0, world_uv=True)
-    # Main 2-story pit building shell
-    b.add_box("Cladding", 0.0, +100.0, 580.0, 8800.0, 1620.0, 1100.0, world_uv=True)
-    # Ground floor: 12 recessed F1 garage bays along track-facing front (-Y in OBJ -> +Y in UE)
+    b.add_box("Concrete", 0.0, 0.0, -140.0, 9000.0, 2040.0, 340.0, world_uv=True)
+    # Recessed core so BOTH pit-lane bays (-Y) AND paddock loading bays (+Y) have deep realistic pockets!
+    b.add_box("Cladding", 0.0, +100.0, 820.0, 8800.0, 1380.0, 680.0, world_uv=True)
+    b.add_box("Concrete", 0.0, +100.0, 230.0, 8760.0, 1220.0, 460.0, world_uv=True)
+    # 12 deep recessed F1 garage bays (front -Y) + 12 paddock service bays (rear +Y)
     for i in range(12):
         gx = -3960.0 + i * 720.0
-        b.add_box("DarkSteel", gx, -714.0, 230.0, 580.0, 24.0, 410.0)
-        b.add_box("RubberBelt", gx, -700.0, 225.0, 530.0, 12.0, 380.0)
-        # Garage divider pillar
-        b.add_box("Concrete", gx - 360.0, -724.0, 260.0, 110.0, 64.0, 480.0, world_uv=True)
-    b.add_box("Concrete", +4320.0, -724.0, 260.0, 110.0, 64.0, 480.0, world_uv=True)
-    # Mid-level cantilevered Paddock Club balcony deck + glass balustrade
+        b.add_box("DarkSteel", gx, -580.0, 230.0, 580.0, 155.0, 410.0)
+        b.add_box("RubberBelt", gx, -534.0, 220.0, 530.0, 16.0, 380.0)
+        for rs in range(6):
+            b.add_box("GalvSteel", gx, -544.0, 68.0 + rs * 60.0, 524.0, 6.0, 7.5)
+        b.add_beveled_pillar("Concrete", gx - 360.0, -714.0, 20.0, 510.0, 112.0, 84.0, segs=8)
+        # Rear paddock loading shutter
+        b.add_box("DarkSteel", gx, +780.0, 230.0, 560.0, 145.0, 395.0)
+        b.add_box("RubberBelt", gx, +736.0, 220.0, 510.0, 16.0, 370.0)
+        b.add_beveled_pillar("Concrete", gx - 360.0, +896.0, 20.0, 510.0, 108.0, 82.0, segs=8)
+    b.add_beveled_pillar("Concrete", +4320.0, -714.0, 20.0, 510.0, 112.0, 84.0, segs=8)
+    b.add_beveled_pillar("Concrete", +4320.0, +896.0, 20.0, 510.0, 108.0, 82.0, segs=8)
+    # Mid-level cantilevered Paddock Club balcony deck + glass balustrade + tubular handrail (front & rear!)
     b.add_box("DarkSteel", 0.0, -820.0, 520.0, 8920.0, 280.0, 42.0)
     b.add_box("ArchGlass", 0.0, -948.0, 600.0, 8840.0, 12.0, 120.0)
-    b.add_box("GalvSteel", 0.0, -948.0, 664.0, 8880.0, 16.0, 10.0)
-    # Upper floor full-height reflective Paddock Club VIP curtain glazing with mullions
-    b.add_box("ArchGlass", 0.0, -716.0, 830.0, 8560.0, 26.0, 460.0)
+    b.add_handrail("GalvSteel", (-4440.0, -948.0, 548.0), (+4440.0, -948.0, 548.0), height=114.0, post_step=290.0)
+    # Rear paddock canopy awning & walkway
+    b.add_pitched_slab("DarkSteel", 0.0, +1060.0, 495.0, 8860.0, 340.0, 26.0, pitch_x_deg=-5.0)
+    b.add_exterior_stair_tower("DarkSteel", "GalvSteel", -2860.0, +1140.0, 30.0, 1120.0, width=260.0, depth=350.0)
+    b.add_exterior_stair_tower("DarkSteel", "GalvSteel", +2860.0, +1140.0, 30.0, 1120.0, width=260.0, depth=350.0)
+    # Upper floor full-height reflective Paddock Club VIP curtain glazing with mullions (front & rear!)
+    b.add_box("ArchGlass", 0.0, -600.0, 830.0, 8560.0, 26.0, 460.0)
+    b.add_box("ArchGlass", 0.0, +800.0, 830.0, 8560.0, 26.0, 440.0)
     for mx in range(-4200, 4400, 350):
-        b.add_box("DarkSteel", float(mx), -732.0, 830.0, 16.0, 28.0, 480.0)
-    # Roof parapet + dramatic overhanging Spa red & yellow motorsport fascia
-    b.add_box("DarkSteel", 0.0, -60.0, 1170.0, 9040.0, 2060.0, 92.0)
-    b.add_box("SpaRed", 0.0, -1094.0, 1185.0, 9020.0, 18.0, 54.0)
-    b.add_box("SpaYellow", 0.0, -1094.0, 1142.0, 9020.0, 18.0, 24.0)
-    # Rooftop hospitality terrace canopies & broadcast pods
-    for rx in (-2800.0, 0.0, +2800.0):
-        b.add_box("DarkSteel", rx, +180.0, 1290.0, 920.0, 480.0, 150.0)
+        b.add_box("DarkSteel", float(mx), -618.0, 830.0, 18.0, 36.0, 480.0)
+        b.add_box("DarkSteel", float(mx), +818.0, 830.0, 18.0, 36.0, 460.0)
+    # Roof parapet + dramatic overhanging Spa red & yellow motorsport fascia + HVAC + comms + safety rail!
+    b.add_box("DarkSteel", 0.0, -60.0, 1170.0, 9040.0, 2120.0, 92.0)
+    b.add_box("SpaRed", 0.0, -1124.0, 1185.0, 9020.0, 18.0, 54.0)
+    b.add_box("SpaYellow", 0.0, -1124.0, 1142.0, 9020.0, 18.0, 24.0)
+    for hx in (-3200.0, -1600.0, 0.0, +1600.0, +3200.0):
+        b.add_hvac_unit("Cladding", "DarkSteel", hx, +200.0, 1216.0, 440.0, 270.0, 130.0)
+    b.add_handrail("GalvSteel", (-4460.0, +960.0, 1216.0), (+4460.0, +960.0, 1216.0), height=106.0, post_step=320.0)
+    b.add_comms_mast("GalvSteel", "Cladding", -1200.0, +420.0, 1216.0, height=480.0)
+    b.add_comms_mast("GalvSteel", "Cladding", +1200.0, +420.0, 1216.0, height=460.0)
     counts["SM_SpaF1PitBuilding"] = b.write(OUT / "SM_SpaF1PitBuilding.obj")
 
-    # (D) Spa Race Control & Timing Tower (18 m x 14 m x 25 m)
+    # (D) Spa Race Control & Timing Tower (18 m x 14 m x 25 m) — Wave 2B detailed
     b = ObjBuilder()
     b.add_box("Concrete", 0.0, 0.0, -120.0, 1960.0, 1560.0, 320.0, world_uv=True)
-    # Lower podium core
     b.add_box("Concrete", 0.0, 0.0, 420.0, 1720.0, 1340.0, 840.0, world_uv=True)
+    for cx in (-850.0, +850.0):
+        for cy in (-660.0, +660.0):
+            b.add_beveled_pillar("Concrete", cx, cy, 40.0, 1780.0, 92.0, 92.0, segs=8)
     b.add_box("ArchGlass", 0.0, -676.0, 520.0, 1460.0, 22.0, 320.0)
-    # Mid control floors (Z=840..1760 cm)
+    b.add_box("ArchGlass", 0.0, +676.0, 520.0, 1460.0, 22.0, 320.0)
     b.add_box("Cladding", 0.0, 0.0, 1300.0, 1560.0, 1220.0, 920.0, world_uv=True)
     for fz in (1080.0, 1480.0):
         b.add_box("ArchGlass", 0.0, -618.0, fz, 1440.0, 24.0, 260.0)
+        b.add_box("ArchGlass", 0.0, +618.0, fz, 1440.0, 24.0, 260.0)
         b.add_box("ArchGlass", -788.0, 0.0, fz, 24.0, 1080.0, 260.0)
         b.add_box("ArchGlass", +788.0, 0.0, fz, 24.0, 1080.0, 260.0)
         b.add_box("DarkSteel", 0.0, 0.0, fz - 150.0, 1620.0, 1280.0, 32.0)
-    # Top panoramic Race Director glass bridge projecting toward track
+        for mx in (-520.0, -260.0, 0.0, +260.0, +520.0):
+            b.add_box("DarkSteel", mx, -634.0, fz, 14.0, 22.0, 275.0)
+            b.add_box("DarkSteel", mx, +634.0, fz, 14.0, 22.0, 275.0)
     b.add_box("DarkSteel", 0.0, -80.0, 1800.0, 1780.0, 1460.0, 64.0)
     b.add_box("ArchGlass", 0.0, -80.0, 2000.0, 1680.0, 1360.0, 340.0)
     for mx in (-840.0, -420.0, 0.0, +420.0, +840.0):
         b.add_box("DarkSteel", mx, -764.0, 2000.0, 22.0, 26.0, 360.0)
-    # Signature Belgian red-yellow roof crown + broadcast antenna mast
     b.add_box("DarkSteel", 0.0, -80.0, 2210.0, 1860.0, 1540.0, 88.0)
     b.add_box("SpaRed", 0.0, -856.0, 2224.0, 1840.0, 18.0, 48.0)
     b.add_box("SpaYellow", 0.0, -856.0, 2184.0, 1840.0, 18.0, 24.0)
-    b.add_cylinder_z("GalvSteel", 0.0, +180.0, 2250.0, 2760.0, 14.0, 5.0, segs=10)
-    b.add_box("GalvSteel", 0.0, +180.0, 2560.0, 340.0, 12.0, 12.0)
+    b.add_hvac_unit("Cladding", "DarkSteel", -400.0, +180.0, 2254.0, 340.0, 240.0, 110.0)
+    b.add_hvac_unit("Cladding", "DarkSteel", +400.0, +180.0, 2254.0, 340.0, 240.0, 110.0)
+    b.add_handrail("GalvSteel", (-880.0, -800.0, 2254.0), (+880.0, -800.0, 2254.0), 104.0, 230.0)
+    b.add_handrail("GalvSteel", (-880.0, +640.0, 2254.0), (+880.0, +640.0, 2254.0), 104.0, 230.0)
+    b.add_comms_mast("GalvSteel", "Cladding", 0.0, +180.0, 2254.0, height=560.0)
     counts["SM_SpaRaceControlTower"] = b.write(OUT / "SM_SpaRaceControlTower.obj")
 
-    # (E) Classic Red-Roofed Historic Belgian Spa Endurance Pit Complex (76 m x 16 m x 12.5 m)
+    # (E) Classic Red-Roofed Historic Belgian Spa Endurance Pit Complex (76 m x 16 m x 12.5 m) — Wave 2B detailed
     b = ObjBuilder()
-    # Deep stepped concrete retaining foundation for the La Source -> Eau Rouge descent!
     b.add_box("Concrete", 0.0, 0.0, -280.0, 7760.0, 1720.0, 640.0, world_uv=True)
-    # Heritage whitewashed/cream Belgian masonry body
-    b.add_box("HeritageWall", 0.0, 0.0, 440.0, 7600.0, 1520.0, 840.0, world_uv=True)
-    # 10 recessed historic Endurance pit garage bays facing -Y in OBJ (= +Y in UE)
+    b.add_box("HeritageWall", 0.0, 0.0, 440.0, 7600.0, 1420.0, 840.0, world_uv=True)
     for i in range(10):
         gx = -3240.0 + i * 720.0
-        b.add_box("DarkSteel", gx, -766.0, 210.0, 560.0, 22.0, 370.0)
-        b.add_box("RubberBelt", gx, -752.0, 205.0, 510.0, 12.0, 340.0)
-        # Upper heritage pit-lane windows
-        b.add_box("ArchGlass", gx, -766.0, 610.0, 440.0, 20.0, 185.0)
-        b.add_box("DarkSteel", gx, -778.0, 610.0, 14.0, 18.0, 195.0)
-    # Balcony ledge & classic Belgian red-yellow trim along facade
+        # Deeper recessed heritage Endurance garage bays (front -Y) + rear service bays (+Y)
+        b.add_box("DarkSteel", gx, -700.0, 210.0, 560.0, 120.0, 370.0)
+        b.add_box("RubberBelt", gx, -660.0, 200.0, 510.0, 16.0, 340.0)
+        b.add_beveled_pillar("Concrete", gx - 360.0, -760.0, 20.0, 435.0, 86.0, 72.0, segs=8)
+        b.add_box("ArchGlass", gx, -722.0, 610.0, 440.0, 22.0, 185.0)
+        b.add_box("DarkSteel", gx, -736.0, 610.0, 16.0, 20.0, 195.0)
+        # Rear paddock bay doors & upper windows
+        b.add_box("DarkSteel", gx, +716.0, 205.0, 480.0, 24.0, 355.0)
+        b.add_box("ArchGlass", gx, +718.0, 610.0, 420.0, 22.0, 180.0)
+    b.add_beveled_pillar("Concrete", +3600.0, -760.0, 20.0, 435.0, 86.0, 72.0, segs=8)
     b.add_box("Concrete", 0.0, -810.0, 445.0, 7680.0, 140.0, 34.0, world_uv=True)
     b.add_box("SpaRed", 0.0, -884.0, 452.0, 7660.0, 14.0, 26.0)
-    # Iconic steep-pitched Belgian terracotta/crimson gabled roof!
+    b.add_handrail("GalvSteel", (-3800.0, -860.0, 462.0), (+3800.0, -860.0, 462.0), height=96.0, post_step=280.0)
     b.add_pitched_slab("SpaRoofRed", 0.0, -455.0, 1020.0, 7920.0, 1020.0, 46.0, pitch_x_deg=24.0)
     b.add_pitched_slab("SpaRoofRed", 0.0, +455.0, 1020.0, 7920.0, 1020.0, 46.0, pitch_x_deg=-24.0)
-    # Ridge cap & dark gable end fills
     b.add_box("DarkSteel", 0.0, 0.0, 1235.0, 7940.0, 52.0, 42.0)
     b.add_box("HeritageWall", -3760.0, 0.0, 980.0, 44.0, 1180.0, 280.0, world_uv=True)
     b.add_box("HeritageWall", +3760.0, 0.0, 980.0, 44.0, 1180.0, 280.0, world_uv=True)
     counts["SM_SpaEndurancePits"] = b.write(OUT / "SM_SpaEndurancePits.obj")
 
-    # (F) Spa Start/Finish Overhead Gantry Truss (26 m span along Y, clear height 7.8 m)
+    # (F) Spa Start/Finish Overhead Open Steel Lattice Gantry Truss (26 m span, clear height 7.8 m)
+    #     PRESERVES 100% OF DYNAMIC 3D FIA StartGantryLights AT Z = 755..783 cm!
     b = ObjBuilder()
-    # Twin structural steel tower legs outside left & right Armco barriers (Y = +/-1340 cm)
     for py in (-1340.0, +1340.0):
-        b.add_box("Concrete", 0.0, py, -100.0, 190.0, 190.0, 240.0, world_uv=True)
-        for dx in (-52.0, +52.0):
-            for dy in (-44.0, +44.0):
-                b.add_box("DarkSteel", dx, py + dy, 480.0, 22.0, 22.0, 980.0)
-        for hz in (220.0, 440.0, 660.0, 880.0):
-            b.add_box("GalvSteel", 0.0, py, hz, 122.0, 104.0, 16.0)
-    # Main overhead steel box bridge (Z = 780..980 cm)
-    b.add_box("DarkSteel", 0.0, 0.0, 880.0, 164.0, 2820.0, 200.0)
-    b.add_box("GalvSteel", 0.0, 0.0, 986.0, 174.0, 2840.0, 18.0)
-    # Front (-X, facing grid cars) and Rear (+X) "SPA-FRANCORCHAMPS" Belgian red-yellow banners
+        b.add_box("Concrete", 0.0, py, -100.0, 210.0, 210.0, 240.0, world_uv=True)
+        b.add_box("Concrete", 0.0, py, +32.0, 184.0, 184.0, 32.0, world_uv=True)
+        # Open 3D Diagonal Steel Lattice Portal Tower (Z = 45..1000 cm)
+        b.add_lattice_tower("DarkSteel", "GalvSteel", 0.0, py, 45.0, 1000.0, 60.0, 50.0, bays=6, chord_r=15.0, web_r=7.5)
+    # Open Diagonal Steel Lattice Overhead Bridge Truss spanning Y = -1380..+1380 cm (Z = 782..1000 cm)
+    truss_bays = 16
+    y_min, y_max = -1380.0, +1380.0
+    dy = (y_max - y_min) / float(truss_bays)
+    for lx in (-64.0, +64.0):
+        b.add_beam("DarkSteel", (lx, y_min, 788.0), (lx, y_max, 788.0), 13.0, segs=6)
+        b.add_beam("GalvSteel", (lx, y_min, 994.0), (lx, y_max, 994.0), 13.0, segs=6)
+    for j in range(truss_bays):
+        y0 = y_min + j * dy
+        y1 = y0 + dy
+        for lx in (-64.0, +64.0):
+            b.add_beam("DarkSteel", (lx, y0, 788.0), (lx, y0, 994.0), 7.5, segs=5)
+            if j % 2 == 0:
+                b.add_beam("GalvSteel", (lx, y0, 788.0), (lx, y1, 994.0), 7.0, segs=5)
+            else:
+                b.add_beam("GalvSteel", (lx, y0, 994.0), (lx, y1, 788.0), 7.0, segs=5)
+        b.add_beam("DarkSteel", (-64.0, y0, 788.0), (+64.0, y0, 788.0), 7.5, segs=5)
+        b.add_beam("DarkSteel", (-64.0, y0, 994.0), (+64.0, y0, 994.0), 7.5, segs=5)
+        b.add_beam("GalvSteel", (-64.0, y0, 994.0), (+64.0, y1, 994.0), 5.5, segs=4)
+    # Recessed sponsor backing frame + proud unobstructed "SPA-FRANCORCHAMPS" banners (outer lattice bays open!)
+    b.add_box("DarkSteel", 0.0, 0.0, 886.0, 154.0, 2240.0, 184.0)
     b.add_quad(
         "GantryBanner",
-        (-84.0, +1240.0, 792.0), (-84.0, -1240.0, 792.0),
-        (-84.0, -1240.0, 968.0), (-84.0, +1240.0, 968.0),
+        (-79.0, +1105.0, 796.0), (-79.0, -1105.0, 796.0),
+        (-79.0, -1105.0, 972.0), (-79.0, +1105.0, 972.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
     b.add_quad(
         "GantryBanner",
-        (+84.0, -1240.0, 792.0), (+84.0, +1240.0, 792.0),
-        (+84.0, +1240.0, 968.0), (+84.0, -1240.0, 968.0),
+        (+79.0, -1105.0, 796.0), (+79.0, +1105.0, 796.0),
+        (+79.0, +1105.0, 972.0), (+79.0, -1105.0, 972.0),
         (0, 0), (1, 0), (1, 1), (0, 1),
     )
+    # Rear Grated Steel Maintenance Catwalk (+X side, Z = 796 cm) + Tubular Safety Handrail!
+    b.add_box("GalvSteel", +128.0, 0.0, 796.0, 94.0, 2660.0, 10.0)
+    for cy in range(-1260, 1300, 315):
+        b.add_beam("DarkSteel", (+74.0, float(cy), 792.0), (+172.0, float(cy), 792.0), 6.0, segs=5)
+    b.add_handrail("GalvSteel", (+170.0, -1310.0, 801.0), (+170.0, +1310.0, 801.0), height=106.0, post_step=240.0)
+    # 4 Overhead FIA Broadcast Camera Pods + 6 Angled Spotlight Housings + Telemetry Dishes!
+    for cy in (-900.0, -300.0, +300.0, +900.0):
+        b.add_camera_pod("DarkSteel", "ArchGlass", -88.0, cy, 744.0)
+    for sy in (-1040.0, -620.0, -210.0, +210.0, +620.0, +1040.0):
+        b.add_spotlight_housing("DarkSteel", "ArchGlass", -84.0, sy, 1014.0, aim_neg_x=True)
+    b.add_comms_mast("GalvSteel", "Cladding", +105.0, -1240.0, 1000.0, height=280.0)
+    b.add_comms_mast("GalvSteel", "Cladding", +105.0, +1240.0, 1000.0, height=280.0)
     counts["SM_SpaStartGantry"] = b.write(OUT / "SM_SpaStartGantry.obj")
 
     # (G) Wave 2A FIA Grade 1 Wire Catch-Fence Module for Spa Main Straight, La Source, Eau Rouge & Bus Stop

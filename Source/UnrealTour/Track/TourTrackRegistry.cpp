@@ -396,6 +396,7 @@ namespace
         D.TelemetryZones[2] = {TEXT("BusStop"), 6460.0, 6640.0, 6630.0, 6755.0, 6755.0, 6840.0};
 
         D.PhotoAuditViews = {
+            {TEXT("00-grid-gantry-pits"), -42.0, -6.0,  7.0, 2400.0, 68.f, false},
             {TEXT("01-lasource"),     280.0,  -22.0, 17.0,   4200.0, 68.f, false},
             {TEXT("02-eaurouge"),     835.0,   -8.0, 13.0,   5200.0, 70.f, false},
             {TEXT("03-kemmel"),      1580.0,  -12.0, 14.0,   4800.0, 68.f, false},
@@ -616,6 +617,7 @@ namespace
             {TEXT("05-hairpin-gravel"),       2688.0, -18.0, 20.0,  4600.0, 70.f, false},
             {TEXT("06-spoon-130r"),           3680.0, -14.0, 19.0,  5000.0, 70.f, false},
             {TEXT("07-casio-ferris-wheel"),   5165.0,  20.0, 10.0,  3800.0, 68.f, false},
+            {TEXT("08-pit-rear-paddock"),     5690.0, -62.0, 18.0,  9600.0, 68.f, false},
         };
 
         D.BuildSurvey = []() { return TourCircuit::BuildSuzukaSurvey(); };

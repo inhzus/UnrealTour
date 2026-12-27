@@ -1,0 +1,84 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "bf47ad2e581d4850ba73b45aa0f88040",
+  "title": "Telehandler (Telescopic Forklift)",
+  "author": {
+    "username": "doty_aecom",
+    "display_name": "doty_aecom",
+    "profile_url": "https://sketchfab.com/doty_aecom"
+  },
+  "model_url": "https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T05:24:33Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/bf47ad2e581d4850ba73b45aa0f88040",
+  "download_format": "gltf",
+  "archive_bytes": 1864868,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-17.8.0",
+      "gltf_version": "2.0",
+      "meshes": 36,
+      "nodes": 79,
+      "materials": 26,
+      "textures": 1,
+      "images": 1,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 139197,
+      "vertices": 105896,
+      "extensions_used": [
+        "KHR_materials_pbrSpecularGlossiness"
+      ],
+      "extensions_required": [
+        "KHR_materials_pbrSpecularGlossiness"
+      ]
+    },
+    "warnings": [
+      "Requires glTF extensions: KHR_materials_pbrSpecularGlossiness (verify Blender/Unreal support)."
+    ]
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 756
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 4213484
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 58760
+      },
+      {
+        "path": "textures/Translucent_Glass_Sky_Reflection_diffuse.jpeg",
+        "bytes": 6483
+      }
+    ],
+    "total_bytes": 4279483,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Telehandler (Telescopic Forklift)\" by doty_aecom (https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Telehandler (Telescopic Forklift)](https://sketchfab.com/3d-models/telehandler-telescopic-forklift-bf47ad2e581d4850ba73b45aa0f88040) by [doty_aecom](https://sketchfab.com/doty_aecom) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

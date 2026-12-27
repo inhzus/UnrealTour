@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Dell P2314H 23" LED Monitor
+Author:         dub (@dub12)
+Author profile: https://sketchfab.com/dub12
+Model URL:      https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7
+Model UID:      bb9d6552c2604ef19fa3d879ca6642e7
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T05:24:58Z (UTC) from Sketchfab
+Format:         gltf (archive 56.4 MiB)
+Model file:     scene.gltf
+Package:        25 file(s), 57.2 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-0.24.0
+  meshes:       64  triangles: 12,129  vertices: 12,037
+  materials:    28  textures: 22  images: 22
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Dell P2314H 23" LED Monitor" by dub (@dub12) (https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Dell P2314H 23" LED Monitor](https://sketchfab.com/3d-models/dell-p2314h-23-led-monitor-bb9d6552c2604ef19fa3d879ca6642e7) by [dub (@dub12)](https://sketchfab.com/dub12) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

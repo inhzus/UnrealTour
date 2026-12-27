@@ -889,11 +889,13 @@ namespace
 
 int32 FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler Mode)
 {
+	// Item 298/299 (Option A): Use DLSS 4.5 2nd-gen Transformer Preset M (13) across all
+	// DLSS modes. 60 FPS Silverstone video ablation proved Preset M cuts moving shadow-wake
+	// ghosting by -38.7% to -45.1% vs Preset K while holding 111+ FPS at 4K.
 	switch (Mode)
 	{
 	case TourSettings::EUpscaler::DlssQuality:
 	case TourSettings::EUpscaler::DlssBalanced:
-		return DlssPresetK;
 	case TourSettings::EUpscaler::DlssPerformance:
 		return DlssPresetM;
 	default:
@@ -903,7 +905,29 @@ int32 FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler Mode)
 
 int32 FTourLookDev::ResolveDlssRRPreset(bool bRayReconstruction)
 {
-	return bRayReconstruction ? DlssRRPresetE : 0;
+	// Item 298/299 (Option A): Upgrade Ray Reconstruction from legacy RR1 (Preset E = 5)
+	// to RR2 (Preset F = 6) while keeping bRayReconstruction disabled by default.
+	return bRayReconstruction ? DlssRRPresetF : 0;
+}
+
+void FTourLookDev::ApplyDlssModeCVars(TourSettings::EUpscaler Mode)
+{
+	const int32 Preset = ResolveDlssPresetForMode(Mode);
+	if (Preset <= 0)
+	{
+		return;
+	}
+	if (IConsoleVariable* PresetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset")))
+	{
+		PresetVar->Set(Preset, ECVF_SetByCode);
+	}
+	// Item 298/299 (Option A): Disable DLSS internal auto-exposure whenever DLSS is active
+	// to match UnrealTour's fixed manual exposure (r.DefaultFeature.AutoExposure=False) and
+	// eliminate exposure lag across bright-asphalt / dark-shadow transitions.
+	if (IConsoleVariable* AutoExpVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.AutoExposure")))
+	{
+		AutoExpVar->Set(0, ECVF_SetByCode);
+	}
 }
 
 bool FTourLookDev::ShouldDilateStreamlineMotionVectors(int32 FrameGenerationMultiplier)
@@ -1071,11 +1095,7 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 		if (bSupported && Scale > 0.f)
 		{
 			AppliedDlssPreset = ResolveDlssPresetForMode(Options.Mode);
-			if (AppliedDlssPreset > 0)
-			{
-				if (IConsoleVariable* PresetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset")))
-					PresetVar->Set(AppliedDlssPreset, ECVF_SetByCode);
-			}
+			ApplyDlssModeCVars(Options.Mode);
 			UDLSSLibrary::EnableDLSS(true);
 			bDlss = UDLSSLibrary::IsDLSSEnabled();
 			if (bDlss && Options.bRayReconstruction && UDLSSLibrary::IsRayTracingAvailable() && UDLSSLibrary::IsDLSSRRSupported())

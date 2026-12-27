@@ -9,6 +9,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/Scene.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
@@ -163,22 +164,23 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(std::numeric_limits<double>::quiet_NaN(), 40.0, false), 1.0f, 1.e-3f) &&
 			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, std::numeric_limits<double>::quiet_NaN(), false), 1.0f, 1.e-3f));
 
-		// Item 274: NVIDIA DLSS 4.5 Preset K/M mapping, RR Preset E transformer, and DLSS-G MV dilation.
-		TestEqual(TEXT("Item 274: DLSS Quality maps to Preset K (11)"),
-			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssQuality), 11);
-		TestEqual(TEXT("Item 274: DLSS Balanced maps to Preset K (11)"),
-			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssBalanced), 11);
-		TestEqual(TEXT("Item 274: DLSS Performance maps to Preset M (13)"),
-			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssPerformance), 13);
-		TestEqual(TEXT("Item 274: Non-DLSS modes return preset 0"),
+		// Item 298/299 (Option A): NVIDIA DLSS 4.5 Preset M (13) across all modes, RR2 Preset F (6),
+		// r.NGX.DLSS.AutoExposure = 0 when DLSS is active, and DLSS-G MV dilation.
+		TestEqual(TEXT("Item 299: DLSS Quality maps to Preset M (13)"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssQuality), FTourLookDev::DlssPresetM);
+		TestEqual(TEXT("Item 299: DLSS Balanced maps to Preset M (13)"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssBalanced), FTourLookDev::DlssPresetM);
+		TestEqual(TEXT("Item 299: DLSS Performance maps to Preset M (13)"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssPerformance), FTourLookDev::DlssPresetM);
+		TestEqual(TEXT("Item 299: Non-DLSS modes return preset 0"),
 			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::Native) +
 			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::TsrQuality) +
 			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::TsrBalanced), 0);
-		TestEqual(TEXT("Item 274: Ray Reconstruction enabled forces Preset E (5)"),
-			FTourLookDev::ResolveDlssRRPreset(true), 5);
-		TestEqual(TEXT("Item 274: Ray Reconstruction disabled returns preset 0"),
+		TestEqual(TEXT("Item 299: Ray Reconstruction enabled forces RR2 Preset F (6)"),
+			FTourLookDev::ResolveDlssRRPreset(true), FTourLookDev::DlssRRPresetF);
+		TestEqual(TEXT("Item 299: Ray Reconstruction disabled returns preset 0"),
 			FTourLookDev::ResolveDlssRRPreset(false), 0);
-		TestFalse(TEXT("Item 274: Ray Reconstruction stays default OFF"),
+		TestFalse(TEXT("Item 274/299: Ray Reconstruction stays default OFF"),
 			TourSettings::FTourSettings{}.bRayReconstruction ||
 			TourSettings::FUpscaling{}.bRayReconstruction ||
 			TourSettings::ReadDefaultGameUpscaling().bRayReconstruction);
@@ -190,6 +192,63 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			FTourLookDev::ShouldDilateStreamlineMotionVectors(2) &&
 			FTourLookDev::ShouldDilateStreamlineMotionVectors(3) &&
 			FTourLookDev::ShouldDilateStreamlineMotionVectors(4));
+
+		// Verify ApplyDlssModeCVars sets r.NGX.DLSS.Preset=13 and r.NGX.DLSS.AutoExposure=0 when DLSS is active,
+		// and leaves CVars untouched for non-DLSS modes (works in both -NoDLSS and -WithDLSS builds).
+		{
+			IConsoleManager& ConsoleMgr = IConsoleManager::Get();
+			IConsoleVariable* PresetVar = ConsoleMgr.FindConsoleVariable(TEXT("r.NGX.DLSS.Preset"));
+			IConsoleVariable* AutoExpVar = ConsoleMgr.FindConsoleVariable(TEXT("r.NGX.DLSS.AutoExposure"));
+			const bool bCreatedPreset = (PresetVar == nullptr);
+			const bool bCreatedAutoExp = (AutoExpVar == nullptr);
+			const int32 PrevPreset = PresetVar ? PresetVar->GetInt() : 0;
+			const int32 PrevAutoExp = AutoExpVar ? AutoExpVar->GetInt() : 1;
+
+			if (bCreatedPreset)
+			{
+				PresetVar = ConsoleMgr.RegisterConsoleVariable(TEXT("r.NGX.DLSS.Preset"), FTourLookDev::DlssPresetK, TEXT("Test mock"), ECVF_Default);
+			}
+			if (bCreatedAutoExp)
+			{
+				AutoExpVar = ConsoleMgr.RegisterConsoleVariable(TEXT("r.NGX.DLSS.AutoExposure"), 1, TEXT("Test mock"), ECVF_Default);
+			}
+
+			PresetVar->Set(FTourLookDev::DlssPresetK, ECVF_SetByCode);
+			AutoExpVar->Set(1, ECVF_SetByCode);
+			FTourLookDev::ApplyDlssModeCVars(TourSettings::EUpscaler::Native);
+			TestEqual(TEXT("Item 299: Native mode does not override r.NGX.DLSS.AutoExposure"), AutoExpVar->GetInt(), 1);
+
+			for (const TourSettings::EUpscaler Mode : {
+				TourSettings::EUpscaler::DlssQuality,
+				TourSettings::EUpscaler::DlssBalanced,
+				TourSettings::EUpscaler::DlssPerformance })
+			{
+				PresetVar->Set(FTourLookDev::DlssPresetK, ECVF_SetByCode);
+				AutoExpVar->Set(1, ECVF_SetByCode);
+				FTourLookDev::ApplyDlssModeCVars(Mode);
+				TestEqual(TEXT("Item 299: ApplyDlssModeCVars sets r.NGX.DLSS.Preset == 13 (Preset M)"),
+					PresetVar->GetInt(), FTourLookDev::DlssPresetM);
+				TestEqual(TEXT("Item 299: ApplyDlssModeCVars sets r.NGX.DLSS.AutoExposure == 0"),
+					AutoExpVar->GetInt(), 0);
+			}
+
+			if (bCreatedPreset)
+			{
+				ConsoleMgr.UnregisterConsoleObject(PresetVar, false);
+			}
+			else
+			{
+				PresetVar->Set(PrevPreset, ECVF_SetByCode);
+			}
+			if (bCreatedAutoExp)
+			{
+				ConsoleMgr.UnregisterConsoleObject(AutoExpVar, false);
+			}
+			else
+			{
+				AutoExpVar->Set(PrevAutoExp, ECVF_SetByCode);
+			}
+		}
 	}
 
 	// 3. Config invariants: Item 295 Option B + Item 237/274 TSR/Lumen/DLSS-G anti-ghosting calibration.
@@ -198,10 +257,11 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		EngineIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultEngine.ini"));
 		int32 DeadCloudShadowRes = 0, CloudShadowMaxRes = 0, CloudSkyAOMaxRes = 0, CloudShadowSamples = 0;
 		int32 CloudViewSamples = 0, CloudShadowViewSamples = 0, StreamPoolSize = 0, StreamAmortize = 0;
-		int32 FastClamp = 0, MaxFrames = 0, TsrSamples = 0, ReflMaxFrames = 0, RejectNormal = 0;
+		int32 FastClamp = 0, MaxFrames = 0, TsrSamples = 0, TsrThinGeomAntiFlicker = -1, ReflMaxFrames = 0, RejectNormal = 0;
 		int32 ShortRangeAO = -1, DilateMV = -1, ScreenTraces = 1, TemporalFilterProbes = 1;
 		float MaxFastUpdate = 0.f, FracMoving = 0.f;
-		float TsrWeightClamp = 0.f, TsrPixelSpeed = 0.f, TsrShadingSamples = 0.f, ReflClamp = 0.f;
+		float TsrWeightClamp = 0.f, TsrPixelSpeed = 0.f, TsrShadingSamples = 0.f;
+		float TsrFlickerMaxParallax = 0.f, TsrFlickerPeriod = 0.f, ReflClamp = 0.f;
 
 		TestFalse(TEXT("Item 295 (T1.1): Dead CVar ShadowMap.Resolution removed"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.Resolution"), DeadCloudShadowRes));
@@ -233,25 +293,39 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Streaming.AmortizeCPUToGPUCopy"), StreamAmortize));
 		TestEqual(TEXT("Item 295 (T1.7): r.Streaming.AmortizeCPUToGPUCopy == 1"), StreamAmortize, 1);
 
-		// Item 237 TSR anti-ghosting invariants
-		TestTrue(TEXT("Item 237: r.TSR.History.SampleCount present"),
+		// Item 298/299 (Option A) surgical TSR anti-ghosting invariants
+		TestTrue(TEXT("Item 299: r.TSR.History.SampleCount present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.TSR.History.SampleCount"), TsrSamples));
-		TestEqual(TEXT("Item 237: r.TSR.History.SampleCount == 16"), TsrSamples, 16);
+		TestEqual(TEXT("Item 299: r.TSR.History.SampleCount == 10"), TsrSamples, 10);
 
-		TestTrue(TEXT("1a632da/237: r.TSR.Velocity.WeightClampingSampleCount present"),
+		TestTrue(TEXT("Item 299: r.TSR.Velocity.WeightClampingSampleCount present"),
 			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.Velocity.WeightClampingSampleCount"), TsrWeightClamp));
-		TestTrue(TEXT("1a632da/237: r.TSR.Velocity.WeightClampingSampleCount == 2.0"),
-			FMath::IsNearlyEqual(TsrWeightClamp, 2.0f, 1.e-4f));
+		TestTrue(TEXT("Item 299: r.TSR.Velocity.WeightClampingSampleCount == 1.5"),
+			FMath::IsNearlyEqual(TsrWeightClamp, 1.5f, 1.e-4f));
 
-		TestTrue(TEXT("Item 237: r.TSR.Velocity.WeightClampingPixelSpeed present"),
+		TestTrue(TEXT("Item 299: r.TSR.Velocity.WeightClampingPixelSpeed present"),
 			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.Velocity.WeightClampingPixelSpeed"), TsrPixelSpeed));
-		TestTrue(TEXT("Item 237: r.TSR.Velocity.WeightClampingPixelSpeed == 0.35"),
-			FMath::IsNearlyEqual(TsrPixelSpeed, 0.35f, 1.e-4f));
+		TestTrue(TEXT("Item 299: r.TSR.Velocity.WeightClampingPixelSpeed == 0.15"),
+			FMath::IsNearlyEqual(TsrPixelSpeed, 0.15f, 1.e-4f));
 
-		TestTrue(TEXT("Item 237: r.TSR.ShadingRejection.SampleCount present"),
+		TestTrue(TEXT("Item 299: r.TSR.ShadingRejection.SampleCount present"),
 			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.ShadingRejection.SampleCount"), TsrShadingSamples));
-		TestTrue(TEXT("Item 237: r.TSR.ShadingRejection.SampleCount == 1.25"),
-			FMath::IsNearlyEqual(TsrShadingSamples, 1.25f, 1.e-4f));
+		TestTrue(TEXT("Item 299: r.TSR.ShadingRejection.SampleCount == 1.0"),
+			FMath::IsNearlyEqual(TsrShadingSamples, 1.0f, 1.e-4f));
+
+		TestTrue(TEXT("Item 299: r.TSR.ShadingRejection.Flickering.MaxParallaxVelocity present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.ShadingRejection.Flickering.MaxParallaxVelocity"), TsrFlickerMaxParallax));
+		TestTrue(TEXT("Item 299: r.TSR.ShadingRejection.Flickering.MaxParallaxVelocity == 0.35"),
+			FMath::IsNearlyEqual(TsrFlickerMaxParallax, 0.35f, 1.e-4f));
+
+		TestTrue(TEXT("Item 299: r.TSR.ShadingRejection.Flickering.Period present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.TSR.ShadingRejection.Flickering.Period"), TsrFlickerPeriod));
+		TestTrue(TEXT("Item 299: r.TSR.ShadingRejection.Flickering.Period == 1.5"),
+			FMath::IsNearlyEqual(TsrFlickerPeriod, 1.5f, 1.e-4f));
+
+		TestTrue(TEXT("Item 299: r.TSR.ThinGeometryDetection.AntiFlickering present"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.TSR.ThinGeometryDetection.AntiFlickering"), TsrThinGeomAntiFlicker));
+		TestEqual(TEXT("Item 299: r.TSR.ThinGeometryDetection.AntiFlickering == 0"), TsrThinGeomAntiFlicker, 0);
 
 		// Item 237/274 Lumen temporal & Streamline MV anti-ghosting invariants
 		TestTrue(TEXT("Item 237: Lumen Reflections MaxFramesAccumulated present"),
@@ -310,7 +384,8 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		int32 EpicSpgDown = 0, CineSpgDown = 0, EpicRadCache = 0, EpicProbesBudget = 0;
 		int32 EpicIrrFmt = -1, EpicStoch = -1, EpicFoliageBackface = -1, EpicTransVolGrid = 0, EpicTraceVol = -1;
 		int32 EpicHitLight = -1, HighHitLight = -1;
-		int32 EpicTsrR11 = -1, EpicTsrUpd = -1, EpicTsrRej = -1, EpicSceneFmt = 0, EpicLightShaft = -1;
+		int32 EpicTsrR11 = -1, EpicTsrHistPct = -1, EpicTsrFlicker = -1, CineTsrHistPct = -1, CineTsrFlicker = -1;
+		int32 EpicTsrUpd = -1, EpicTsrRej = -1, EpicSceneFmt = 0, EpicLightShaft = -1;
 		int32 EpicTexPool = 0, EpicTexAmortize = 0;
 		float EpicMaxRough = 0.f, CineMaxRough = 0.f, EpicVsmBias = -99.f, EpicVsmBiasMov = -99.f;
 
@@ -366,9 +441,17 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Ultra (@Cine) VSM SMRT SamplesPerRayDirectional preserved == 4"),
 			ScalabilityIni.GetInt(TEXT("ShadowQuality@Cine"), TEXT("r.Shadow.Virtual.SMRT.SamplesPerRayDirectional"), CineSmrt) && CineSmrt == 4);
 
-		// Item 295 (T1.3 + T2.4 + T1.7): TSR, SceneColor, LightShafts, Texture Streaming Pool
+		// Item 295 (T1.3 + T2.4 + T1.7) + Item 299 (Option A TSR H150/Flickering=1): TSR, SceneColor, LightShafts, Texture Streaming Pool
 		TestTrue(TEXT("Item 295: Epic TSR History.R11G11B10 == 1"),
 			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.History.R11G11B10"), EpicTsrR11) && EpicTsrR11 == 1);
+		TestTrue(TEXT("Item 299: Epic TSR History.ScreenPercentage == 150"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.History.ScreenPercentage"), EpicTsrHistPct) && EpicTsrHistPct == 150);
+		TestTrue(TEXT("Item 299: Epic TSR ShadingRejection.Flickering == 1"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.ShadingRejection.Flickering"), EpicTsrFlicker) && EpicTsrFlicker == 1);
+		TestTrue(TEXT("Item 299: Ultra (@Cine) TSR History.ScreenPercentage == 150"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@Cine"), TEXT("r.TSR.History.ScreenPercentage"), CineTsrHistPct) && CineTsrHistPct == 150);
+		TestTrue(TEXT("Item 299: Ultra (@Cine) TSR ShadingRejection.Flickering == 1"),
+			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@Cine"), TEXT("r.TSR.ShadingRejection.Flickering"), CineTsrFlicker) && CineTsrFlicker == 1);
 		TestTrue(TEXT("Item 295: Epic TSR History.UpdateQuality == 2"),
 			ScalabilityIni.GetInt(TEXT("AntiAliasingQuality@3"), TEXT("r.TSR.History.UpdateQuality"), EpicTsrUpd) && EpicTsrUpd == 2);
 		TestTrue(TEXT("Item 295: Epic TSR RejectionAntiAliasingQuality == 1"),

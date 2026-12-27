@@ -113,26 +113,66 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestEqual(TEXT("NaN distance defaults to HeroClose"),
 			ATourCarBody::ComputeDetailTier(std::numeric_limits<double>::quiet_NaN(), ETier::DistantFar, false), ETier::HeroClose);
 
-		// Moving rival M_ContactAO attenuation: full grounding for hero/close/stationary, attenuated for fast rivals > 15 m.
+		// Item 274: Moving rival M_ContactAO fades cleanly 1.0 -> 0.0 for fast distant non-hero rivals,
+		// while preserving 1.0 in Showroom, at grid launch, and on the player/close car.
 		TestTrue(TEXT("Showroom hero ContactAO stays 1.0"),
 			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 50.0, true), 1.0f, 1.e-3f));
 		TestTrue(TEXT("Player/close car (6 m, 60 m/s) ContactAO stays 1.0"),
 			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(600.0, 60.0, false), 1.0f, 1.e-3f));
-		TestTrue(TEXT("Stationary distant rival (40 m, 0 m/s) ContactAO stays 1.0"),
+		TestTrue(TEXT("Close boundary rival (15 m, 45 m/s) ContactAO stays 1.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(1500.0, 45.0, false), 1.0f, 1.e-3f));
+		TestTrue(TEXT("Stationary distant rival at grid launch (40 m, 0 m/s) ContactAO stays 1.0"),
 			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 0.0, false), 1.0f, 1.e-3f));
-		TestTrue(TEXT("Fast drafting rival (25 m, 28 m/s) ContactAO smoothly attenuated"),
-			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(2500.0, 28.0, false), 0.65f, 1.e-3f));
-		TestTrue(TEXT("Fast distant rival (40 m, 45 m/s) ContactAO attenuated to 0.30"),
-			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 45.0, false), 0.30f, 1.e-3f));
+		TestTrue(TEXT("Slow rolling distant rival (40 m, 4 m/s) ContactAO stays 1.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 4.0, false), 1.0f, 1.e-3f));
+		TestTrue(TEXT("Fast mid-range rival (25 m, 26 m/s) ContactAO smoothly attenuated to 0.50"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(2500.0, 26.0, false), 0.50f, 1.e-3f));
+		TestTrue(TEXT("Fast distant rival (35 m, 25 m/s) ContactAO fades cleanly to 0.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(3500.0, 25.0, false), 0.0f, 1.e-3f));
+		TestTrue(TEXT("Fast distant rival (40 m, 45 m/s) ContactAO fades cleanly to 0.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, 45.0, false), 0.0f, 1.e-3f));
+		TestTrue(TEXT("Non-finite distance/speed safely preserve ContactAO 1.0"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(std::numeric_limits<double>::quiet_NaN(), 40.0, false), 1.0f, 1.e-3f) &&
+			FMath::IsNearlyEqual(ATourCarBody::ComputeContactAOStrength(4000.0, std::numeric_limits<double>::quiet_NaN(), false), 1.0f, 1.e-3f));
+
+		// Item 274: NVIDIA DLSS 4.5 Preset K/M mapping, RR Preset E transformer, and DLSS-G MV dilation.
+		TestEqual(TEXT("Item 274: DLSS Quality maps to Preset K (11)"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssQuality), 11);
+		TestEqual(TEXT("Item 274: DLSS Balanced maps to Preset K (11)"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssBalanced), 11);
+		TestEqual(TEXT("Item 274: DLSS Performance maps to Preset M (13)"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::DlssPerformance), 13);
+		TestEqual(TEXT("Item 274: Non-DLSS modes return preset 0"),
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::Native) +
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::TsrQuality) +
+			FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler::TsrBalanced), 0);
+		TestEqual(TEXT("Item 274: Ray Reconstruction enabled forces Preset E (5)"),
+			FTourLookDev::ResolveDlssRRPreset(true), 5);
+		TestEqual(TEXT("Item 274: Ray Reconstruction disabled returns preset 0"),
+			FTourLookDev::ResolveDlssRRPreset(false), 0);
+		TestFalse(TEXT("Item 274: Ray Reconstruction stays default OFF"),
+			TourSettings::FTourSettings{}.bRayReconstruction ||
+			TourSettings::FUpscaling{}.bRayReconstruction ||
+			TourSettings::ReadDefaultGameUpscaling().bRayReconstruction);
+		TestFalse(TEXT("Item 274: DLSS-G MV dilation off when FG disabled"),
+			FTourLookDev::ShouldDilateStreamlineMotionVectors(0));
+		TestFalse(TEXT("Item 274: DLSS-G MV dilation off when FG == 1"),
+			FTourLookDev::ShouldDilateStreamlineMotionVectors(1));
+		TestTrue(TEXT("Item 274: DLSS-G MV dilation enabled for FG 2x/3x/4x"),
+			FTourLookDev::ShouldDilateStreamlineMotionVectors(2) &&
+			FTourLookDev::ShouldDilateStreamlineMotionVectors(3) &&
+			FTourLookDev::ShouldDilateStreamlineMotionVectors(4));
 	}
 
-	// 3. Config invariants: Wave C tuning & Item 237 TSR/Lumen anti-ghosting calibration.
+	// 3. Config invariants: Wave C tuning & Item 237/274 TSR/Lumen/DLSS-G anti-ghosting calibration.
 	{
 		FConfigFile EngineIni;
 		EngineIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultEngine.ini"));
 		int32 CloudShadowRes = 0, CloudViewSamples = 0, CloudShadowViewSamples = 0;
 		int32 FastClamp = 0, MaxFrames = 0, TsrSamples = 0, ReflMaxFrames = 0, RejectNormal = 0;
-		float ShortRangeClamp = 0.f, TsrWeightClamp = 0.f, TsrPixelSpeed = 0.f, TsrShadingSamples = 0.f, ReflClamp = 0.f;
+		int32 ShortRangeAO = -1, DilateMV = -1, ScreenTraces = 1, TemporalFilterProbes = 1;
+		float MaxFastUpdate = 0.f, FracMoving = 0.f;
+		float TsrWeightClamp = 0.f, TsrPixelSpeed = 0.f, TsrShadingSamples = 0.f, ReflClamp = 0.f;
 
 		TestTrue(TEXT("Cloud ShadowMap.Resolution configured"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.VolumetricCloud.ShadowMap.Resolution"), CloudShadowRes));
@@ -166,7 +206,7 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Item 237: r.TSR.ShadingRejection.SampleCount == 1.25"),
 			FMath::IsNearlyEqual(TsrShadingSamples, 1.25f, 1.e-4f));
 
-		// Item 237 Lumen temporal anti-ghosting invariants
+		// Item 237/274 Lumen temporal & Streamline MV anti-ghosting invariants
 		TestTrue(TEXT("Item 237: Lumen Reflections MaxFramesAccumulated present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.Reflections.Temporal.MaxFramesAccumulated"), ReflMaxFrames));
 		TestEqual(TEXT("Item 237: Lumen Reflections MaxFramesAccumulated == 4"), ReflMaxFrames, 4);
@@ -176,22 +216,45 @@ bool FTourLookDevPerfWaveACTest::RunTest(const FString&)
 		TestTrue(TEXT("Item 237: Lumen Reflections NeighborhoodClampScale == 0.75"),
 			FMath::IsNearlyEqual(ReflClamp, 0.75f, 1.e-4f));
 
-		TestTrue(TEXT("1a632da: FastUpdateModeUseNeighborhoodClamp present"),
+		TestTrue(TEXT("Item 274: r.Lumen.ScreenProbeGather.ShortRangeAO present"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO"), ShortRangeAO));
+		TestEqual(TEXT("Item 274: r.Lumen.ScreenProbeGather.ShortRangeAO == 0"), ShortRangeAO, 0);
+
+		TestTrue(TEXT("Item 274: FastUpdateModeUseNeighborhoodClamp present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.FastUpdateModeUseNeighborhoodClamp"), FastClamp));
-		TestEqual(TEXT("1a632da: FastUpdateModeUseNeighborhoodClamp == 1"), FastClamp, 1);
+		TestEqual(TEXT("Item 274: FastUpdateModeUseNeighborhoodClamp == 1"), FastClamp, 1);
 
-		TestTrue(TEXT("Item 237: ScreenProbeGather MaxFramesAccumulated present"),
+		TestTrue(TEXT("Item 274: ScreenProbeGather MaxFramesAccumulated present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFramesAccumulated"), MaxFrames));
-		TestEqual(TEXT("Item 237: ScreenProbeGather MaxFramesAccumulated == 3"), MaxFrames, 3);
+		TestEqual(TEXT("Item 274: ScreenProbeGather MaxFramesAccumulated == 2"), MaxFrames, 2);
 
-		TestTrue(TEXT("Item 237: ScreenProbeGather RejectBasedOnNormal present"),
+		TestTrue(TEXT("Item 274: ScreenProbeGather RejectBasedOnNormal present"),
 			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.RejectBasedOnNormal"), RejectNormal));
-		TestEqual(TEXT("Item 237: ScreenProbeGather RejectBasedOnNormal == 1"), RejectNormal, 1);
+		TestEqual(TEXT("Item 274: ScreenProbeGather RejectBasedOnNormal == 1"), RejectNormal, 1);
 
-		TestTrue(TEXT("1a632da: ShortRangeAO.Temporal.NeighborhoodClampScale present"),
-			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO.Temporal.NeighborhoodClampScale"), ShortRangeClamp));
-		TestTrue(TEXT("1a632da: ShortRangeAO.Temporal.NeighborhoodClampScale == 0.25"),
-			FMath::IsNearlyEqual(ShortRangeClamp, 0.25f, 1.e-4f));
+		TestTrue(TEXT("Item 274: ScreenProbeGather MaxFastUpdateModeAmount present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.MaxFastUpdateModeAmount"), MaxFastUpdate));
+		TestTrue(TEXT("Item 274: ScreenProbeGather MaxFastUpdateModeAmount == 1.0"),
+			FMath::IsNearlyEqual(MaxFastUpdate, 1.0f, 1.e-4f));
+
+		TestTrue(TEXT("Item 274: ScreenProbeGather FractionOfLightingMovingForFastUpdateMode present"),
+			EngineIni.GetFloat(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.Temporal.FractionOfLightingMovingForFastUpdateMode"), FracMoving));
+		TestTrue(TEXT("Item 274: ScreenProbeGather FractionOfLightingMovingForFastUpdateMode == 0.02"),
+			FMath::IsNearlyEqual(FracMoving, 0.02f, 1.e-4f));
+
+		TestTrue(TEXT("Item 274: r.Streamline.DilateMotionVectors present"),
+			EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Streamline.DilateMotionVectors"), DilateMV));
+		TestEqual(TEXT("Item 274: r.Streamline.DilateMotionVectors == 1"), DilateMV, 1);
+
+		// Keep ScreenTraces=1 and TemporalFilterProbes=1 intact (never forced to 0).
+		if (EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.ScreenTraces"), ScreenTraces))
+		{
+			TestEqual(TEXT("Item 274: ScreenProbeGather.ScreenTraces remains enabled (1)"), ScreenTraces, 1);
+		}
+		if (EngineIni.GetInt(TEXT("SystemSettings"), TEXT("r.Lumen.ScreenProbeGather.TemporalFilterProbes"), TemporalFilterProbes))
+		{
+			TestEqual(TEXT("Item 274: ScreenProbeGather.TemporalFilterProbes remains enabled (1)"), TemporalFilterProbes, 1);
+		}
 
 		FConfigFile ScalabilityIni;
 		ScalabilityIni.Read(FPaths::ProjectConfigDir() / TEXT("DefaultScalability.ini"));

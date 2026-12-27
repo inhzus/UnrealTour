@@ -47,6 +47,14 @@ namespace TourLookDev
 class UNREALTOUR_API FTourLookDev
 {
 public:
+	static constexpr int32 DlssPresetK = 11;
+	static constexpr int32 DlssPresetM = 13;
+	static constexpr int32 DlssRRPresetE = 5;
+
+	static int32 ResolveDlssPresetForMode(TourSettings::EUpscaler Mode);
+	static int32 ResolveDlssRRPreset(bool bRayReconstruction);
+	static bool ShouldDilateStreamlineMotionVectors(int32 FrameGenerationMultiplier);
+
 	static TourSettings::FUpscalingCapabilities QueryUpscalingCapabilities();
 	static TourLookDev::FTourUpscalingState GetActiveUpscalingState();
 	static TourSettings::FUpscalingApplyResult ApplyUpscaling(const TourSettings::FUpscaling& Options,

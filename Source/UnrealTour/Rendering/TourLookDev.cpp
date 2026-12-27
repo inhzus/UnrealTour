@@ -807,6 +807,30 @@ namespace
 	TourLookDev::FTourUpscalingState GActiveUpscalingState;
 }
 
+int32 FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler Mode)
+{
+	switch (Mode)
+	{
+	case TourSettings::EUpscaler::DlssQuality:
+	case TourSettings::EUpscaler::DlssBalanced:
+		return DlssPresetK;
+	case TourSettings::EUpscaler::DlssPerformance:
+		return DlssPresetM;
+	default:
+		return 0;
+	}
+}
+
+int32 FTourLookDev::ResolveDlssRRPreset(bool bRayReconstruction)
+{
+	return bRayReconstruction ? DlssRRPresetE : 0;
+}
+
+bool FTourLookDev::ShouldDilateStreamlineMotionVectors(int32 FrameGenerationMultiplier)
+{
+	return FrameGenerationMultiplier >= 2;
+}
+
 TourLookDev::FTourUpscalingState FTourLookDev::GetActiveUpscalingState()
 {
 	TourLookDev::FTourUpscalingState Out = GActiveUpscalingState;
@@ -952,6 +976,8 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 
 	bool bDlss = false, bRR = false, bReflex = false;
 	int32 Multiplier = 0;
+	int32 AppliedDlssPreset = 0;
+	int32 AppliedRrPreset = 0;
 #if TOUR_WITH_NVIDIA
 	if (bRequestedDlss)
 	{
@@ -964,12 +990,19 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 			bFixed, MinScale, MaxScale, DeprecatedSharpness);
 		if (bSupported && Scale > 0.f)
 		{
-			if (IConsoleVariable* PresetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset")))
-				PresetVar->Set(13, ECVF_SetByCode);
+			AppliedDlssPreset = ResolveDlssPresetForMode(Options.Mode);
+			if (AppliedDlssPreset > 0)
+			{
+				if (IConsoleVariable* PresetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSS.Preset")))
+					PresetVar->Set(AppliedDlssPreset, ECVF_SetByCode);
+			}
 			UDLSSLibrary::EnableDLSS(true);
 			bDlss = UDLSSLibrary::IsDLSSEnabled();
 			if (bDlss && Options.bRayReconstruction && UDLSSLibrary::IsRayTracingAvailable() && UDLSSLibrary::IsDLSSRRSupported())
 			{
+				AppliedRrPreset = ResolveDlssRRPreset(true);
+				if (IConsoleVariable* RrPresetVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.NGX.DLSSRR.Preset")))
+					RrPresetVar->Set(AppliedRrPreset, ECVF_SetByCode);
 				UDLSSLibrary::EnableDLSSRR(true);
 				bRR = UDLSSLibrary::IsDLSSRREnabled();
 			}
@@ -1022,6 +1055,11 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 			: Options.FrameGeneration == 3 ? EStreamlineDLSSGMode::On3X : EStreamlineDLSSGMode::On2X;
 		if (UStreamlineLibraryDLSSG::IsDLSSGModeSupported(FG))
 		{
+			if (ShouldDilateStreamlineMotionVectors(Options.FrameGeneration))
+			{
+				if (IConsoleVariable* DilateVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streamline.DilateMotionVectors")))
+					DilateVar->Set(1, ECVF_SetByCode);
+			}
 			UStreamlineLibraryDLSSG::SetDLSSGMode(FG);
 			if (UStreamlineLibraryDLSSG::GetDLSSGMode() == FG) Multiplier = Options.FrameGeneration;
 		}
@@ -1061,7 +1099,8 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 	if (bRequestedDlss && !bDlss) Parts.Add(TEXT("DLSS fallback to TSR"));
 	Result.StatusMessage = FString::Join(Parts, TEXT(" + "));
 
-	UE_LOG(LogTemp, Display, TEXT("TOUR upscaler=%s scale=%.2f RR=%d Reflex=%d FG=%d runtime=%d"),
-		bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale, bRR, bReflex, Multiplier, bRuntimeSwitch ? 1 : 0);
+	UE_LOG(LogTemp, Display, TEXT("TOUR upscaler=%s scale=%.2f RR=%d Reflex=%d FG=%d runtime=%d preset=%d rrPreset=%d"),
+		bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale, bRR, bReflex, Multiplier, bRuntimeSwitch ? 1 : 0,
+		AppliedDlssPreset, AppliedRrPreset);
 	return Result;
 }

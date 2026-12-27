@@ -1691,11 +1691,12 @@ float ATourCarBody::ComputeContactAOStrength(double CameraDistanceCm, double Spe
 	{
 		return 1.0f;
 	}
-	// Attenuate moving M_ContactAO decal smoothly across 15..35 m and 4..28 m/s
-	// where VSM + Contact Shadows already ground fast rivals cleanly.
+	// Item 274: Fade moving M_ContactAO decal smoothly from 1.0 -> 0.0 across 15..35 m and
+	// 4..25 m/s so fast distant rivals emit zero un-vectored dark asphalt decal pixels for
+	// DLSS-G optical flow while Showroom, grid launch, and the player car stay at 1.0.
 	const float DistT = FMath::Clamp(float((CameraDistanceCm - 1500.0) / 2000.0), 0.f, 1.f);
-	const float SpeedT = FMath::Clamp(float((SpeedMps - 4.0) / 24.0), 0.f, 1.f);
-	return FMath::Lerp(1.0f, 0.30f, DistT * SpeedT);
+	const float SpeedT = FMath::Clamp(float((SpeedMps - 4.0) / 21.0), 0.f, 1.f);
+	return FMath::Lerp(1.0f, 0.0f, DistT * SpeedT);
 }
 
 void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds)
@@ -1735,7 +1736,9 @@ void ATourCarBody::UpdateContactAOStrength(double CameraDistanceCm, float DeltaS
 	}
 
 	const float TargetStrength = ComputeContactAOStrength(CameraDistanceCm, SpeedMps, bShowroomHeroLOD);
-	if (LastContactAOStrength < 0.f || !FMath::IsNearlyEqual(LastContactAOStrength, TargetStrength, 0.02f))
+	const bool bHitEndpoint = (TargetStrength <= 0.f && LastContactAOStrength > 0.f)
+		|| (TargetStrength >= 1.f && LastContactAOStrength < 1.f);
+	if (LastContactAOStrength < 0.f || bHitEndpoint || !FMath::IsNearlyEqual(LastContactAOStrength, TargetStrength, 0.02f))
 	{
 		MID->SetScalarParameterValue(TEXT("AOStrength"), TargetStrength);
 		LastContactAOStrength = TargetStrength;

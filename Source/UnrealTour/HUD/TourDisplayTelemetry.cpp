@@ -703,8 +703,11 @@ FTourHudV4Palette GetHudV4Palette()
     Out.HeaderBg      = FLinearColor::FromSRGBColor(FColor( 35,  35,  38, 255)); // #232326
     Out.RuleBorder    = FLinearColor::FromSRGBColor(FColor( 65,  65,  68, 255)); // #414144
     Out.PedalSocket   = FLinearColor::FromSRGBColor(FColor(  9,   9,   9, 255)); // #090909
-    Out.PrepareBg     = FLinearColor::FromSRGBColor(FColor(144,  59,  63, 255)); // #903B3F
-    Out.BrakeBg       = FLinearColor::FromSRGBColor(FColor( 98,  15,  27, 255)); // #620F1B
+    Out.PrepareStartBg = FLinearColor::FromSRGBColor(FColor( 48,  23,  28, 255)); // #30171C (Option A p=0.0)
+    Out.PrepareMidBg   = FLinearColor::FromSRGBColor(FColor( 73,  20,  28, 255)); // #49141C (Option A p=0.5)
+    Out.PrepareBg      = Out.PrepareMidBg;                                        // #49141C (Option A mid alias)
+    Out.BrakeBg        = FLinearColor::FromSRGBColor(FColor( 98,  15,  27, 255)); // #620F1B (Option A p=1.0 / Optimal / Responding)
+    Out.BrakeUrgentBg  = FLinearColor::FromSRGBColor(FColor(108,  16,  29, 255)); // #6C101D (Option A BrakeUrgent M < -8 m)
     Out.BrakeCell     = FLinearColor::FromSRGBColor(FColor(212,  34,  48, 255)); // #D42230
     Out.Primary       = FLinearColor::FromSRGBColor(FColor(250, 249, 245, 255)); // #FAF9F5
     Out.Secondary     = FLinearColor::FromSRGBColor(FColor(193, 191, 185, 255)); // #C1BFB9
@@ -723,15 +726,25 @@ FTourHudV4Palette GetHudV4Palette()
     return Out;
 }
 
-FLinearColor SelectHudV4BackgroundColor(ETourBrakeCuePhase Phase)
+FLinearColor SelectHudV4BackgroundColor(ETourBrakeCuePhase Phase, float PrepareProgress)
 {
     const FTourHudV4Palette Pal = GetHudV4Palette();
     switch (Phase)
     {
         case ETourBrakeCuePhase::Prepare:
-            return Pal.PrepareBg;
-        case ETourBrakeCuePhase::BrakeOptimal:
+        {
+            // Owner-approved Option A (Wine Red Progressive): piecewise linear interpolation in linear RGB
+            // across p=0.0 (#30171C) -> p=0.5 (#49141C) -> p=1.0 (#620F1B).
+            const float P = FMath::IsFinite(PrepareProgress) ? FMath::Clamp(PrepareProgress, 0.f, 1.f) : 0.f;
+            FLinearColor Out = (P <= 0.5f)
+                ? FMath::Lerp(Pal.PrepareStartBg, Pal.PrepareMidBg, P * 2.f)
+                : FMath::Lerp(Pal.PrepareMidBg, Pal.BrakeBg, (P - 0.5f) * 2.f);
+            Out.A = 1.f;
+            return Out;
+        }
         case ETourBrakeCuePhase::BrakeUrgent:
+            return Pal.BrakeUrgentBg;
+        case ETourBrakeCuePhase::BrakeOptimal:
         case ETourBrakeCuePhase::BrakeResponding:
             return Pal.BrakeBg;
         case ETourBrakeCuePhase::Idle:
@@ -749,9 +762,14 @@ FString FormatV4TurnNumber(int32 Turn)
 
 FString FormatV4PrepareAction(double MarginM)
 {
-    if (!FMath::IsFinite(MarginM)) return TEXT("BRAKE IN -- m");
+    if (!FMath::IsFinite(MarginM))
+    {
+        return TourLoc::Pick(TEXT("BRAKE IN -- m"), TEXT("-- m \u540E\u5239\u8F66"));
+    }
     const int32 DistM = FMath::Max(1, FMath::CeilToInt(MarginM));
-    return FString::Printf(TEXT("BRAKE IN %d m"), DistM);
+    return TourLoc::IsChinese()
+        ? FString::Printf(TEXT("%d m \u540E\u5239\u8F66"), DistM)
+        : FString::Printf(TEXT("BRAKE IN %d m"), DistM);
 }
 
 FString FormatV4TargetKph(double TargetKph)
@@ -763,7 +781,9 @@ FString FormatV4TargetKph(double TargetKph)
 FString FormatV4NextGear(int32 SuggestedGear)
 {
     if (SuggestedGear <= 0) return FString();
-    return FString::Printf(TEXT("NEXT GEAR  %d"), SuggestedGear);
+    return TourLoc::IsChinese()
+        ? FString::Printf(TEXT("\u5EFA\u8BAE %d \u6321"), SuggestedGear)
+        : FString::Printf(TEXT("NEXT GEAR  %d"), SuggestedGear);
 }
 
 FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps)
@@ -841,16 +861,24 @@ const TCHAR* RecoverToTrackHintLabel()
     return TourLoc::Pick(TEXT("R   RECOVER TO TRACK"), TEXT("R   \u653E\u56DE\u8D5B\u9053"));
 }
 
+const TCHAR* BrakeTurnLabel()
+{
+    return TourLoc::Pick(TEXT("TURN"), TEXT("\u5F2F\u89D2"));
+}
+
+const TCHAR* BrakeTargetLabel()
+{
+    return TourLoc::Pick(TEXT("TARGET"), TEXT("\u76EE\u6807"));
+}
+
 const TCHAR* BrakeCueLabel()
 {
-    // Invariant pure English for the bottom instrument strip across all UI locales (HUD v4 spec).
-    return TEXT("BRAKE");
+    return TourLoc::Pick(TEXT("BRAKE"), TEXT("\u5239\u8F66"));
 }
 
 const TCHAR* OverRevProtectLabel()
 {
-    // Invariant pure English for the bottom instrument strip across all UI locales (HUD v4 spec).
-    return TEXT("PROTECT");
+    return TourLoc::Pick(TEXT("PROTECT"), TEXT("\u4FDD\u62A4"));
 }
 
 const TCHAR* StandingsGapLabel()

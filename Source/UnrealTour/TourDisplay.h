@@ -437,8 +437,11 @@ namespace TourHudLayout
         FLinearColor HeaderBg;      // #232326 (35, 35, 38, 255) — headers & compact footers
         FLinearColor RuleBorder;    // #414144 (65, 65, 68, 255) — 1 px structural rules
         FLinearColor PedalSocket;   // #090909 (9, 9, 9, 255) — permanent black pedal & light sockets
-        FLinearColor PrepareBg;     // #903B3F (144, 59, 63, 255) — braking approach strip fill
-        FLinearColor BrakeBg;       // #620F1B (98, 15, 27, 255) — active braking strip fill
+        FLinearColor PrepareStartBg;// #30171C (48, 23, 28, 255) — Option A Prepare p=0.0 early wine-red
+        FLinearColor PrepareMidBg;  // #49141C (73, 20, 28, 255) — Option A Prepare p=0.5 mid wine-red
+        FLinearColor PrepareBg;     // #49141C (73, 20, 28, 255) — Option A Prepare midpoint alias
+        FLinearColor BrakeBg;       // #620F1B (98, 15, 27, 255) — active braking & Prepare p=1.0 anchor
+        FLinearColor BrakeUrgentBg; // #6C101D (108, 16, 29, 255) — late-brake urgent strip fill (M < -8 m)
         FLinearColor BrakeCell;     // #D42230 (212, 34, 48, 255) — active BRAKE center cell
         FLinearColor Primary;       // #FAF9F5 (250, 249, 245, 255) — primary text, white indicators
         FLinearColor Secondary;     // #C1BFB9 (193, 191, 185, 255) — secondary captions & metadata
@@ -457,13 +460,13 @@ namespace TourHudLayout
     };
 
     UNREALTOUR_API FTourHudV4Palette GetHudV4Palette();
-    UNREALTOUR_API FLinearColor SelectHudV4BackgroundColor(ETourBrakeCuePhase Phase);
+    UNREALTOUR_API FLinearColor SelectHudV4BackgroundColor(ETourBrakeCuePhase Phase, float PrepareProgress = 0.f);
     UNREALTOUR_API FString FormatV4TurnNumber(int32 Turn);
     UNREALTOUR_API FString FormatV4PrepareAction(double MarginM);
     UNREALTOUR_API FString FormatV4TargetKph(double TargetKph);
     UNREALTOUR_API FString FormatV4NextGear(int32 SuggestedGear);
 
-    // Localized player-facing HUD prompts, banners, and compact section labels (Item 213 / 232).
+    // Localized player-facing HUD prompts, banners, BrakeCue labels, and compact section labels (Item 213 / 232 / 320).
     // Standard motorsport units/abbreviations (ABS, TC, eTCS, TV, ESP, LC, RPM, KM/H,
     // MAN/AUTO, G, BRK, THR, P1..P8, S1..S3, SU7, HUR, 992, +3.0s, +5.0s, DLSS, TSR, FPS, MS) stay authentic English.
     UNREALTOUR_API FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps = 0);
@@ -475,6 +478,8 @@ namespace TourHudLayout
     UNREALTOUR_API const TCHAR* BestLapLabel();
     UNREALTOUR_API const TCHAR* RecoverToTrackActionLabel();
     UNREALTOUR_API const TCHAR* RecoverToTrackHintLabel();
+    UNREALTOUR_API const TCHAR* BrakeTurnLabel();
+    UNREALTOUR_API const TCHAR* BrakeTargetLabel();
     UNREALTOUR_API const TCHAR* BrakeCueLabel();
     UNREALTOUR_API const TCHAR* OverRevProtectLabel();
     UNREALTOUR_API const TCHAR* StandingsGapLabel();

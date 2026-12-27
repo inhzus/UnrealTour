@@ -718,6 +718,10 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TestEqual(TEXT("EN KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
     TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
     TestEqual(TEXT("EN Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
+    TestEqual(TEXT("EN Brake turn label"), FString(BrakeTurnLabel()), FString(TEXT("TURN")));
+    TestEqual(TEXT("EN Brake target label"), FString(BrakeTargetLabel()), FString(TEXT("TARGET")));
+    TestEqual(TEXT("EN Brake prepare action"), FormatV4PrepareAction(45.0), FString(TEXT("BRAKE IN 45 m")));
+    TestEqual(TEXT("EN Brake next gear"), FormatV4NextGear(3), FString(TEXT("NEXT GEAR  3")));
     TestEqual(TEXT("EN Brake cue"), FString(BrakeCueLabel()), FString(TEXT("BRAKE")));
     TestEqual(TEXT("EN Over-rev protect"), FString(OverRevProtectLabel()), FString(TEXT("PROTECT")));
     TestEqual(TEXT("EN Standings gap"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
@@ -740,8 +744,18 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
     TestTrue(TEXT("ZH KBM Recover hint is R   放回赛道"),
         MatchesUtf16(RecoverToTrackHintLabel(), {'R', ' ', ' ', ' ', 0x653E, 0x56DE, 0x8D5B, 0x9053}));
-    TestEqual(TEXT("ZH bottom strip Brake cue stays invariant English BRAKE"), FString(BrakeCueLabel()), FString(TEXT("BRAKE")));
-    TestEqual(TEXT("ZH bottom strip Over-rev protect stays invariant English PROTECT"), FString(OverRevProtectLabel()), FString(TEXT("PROTECT")));
+    TestTrue(TEXT("ZH Brake turn label is 弯角"),
+        MatchesUtf16(BrakeTurnLabel(), {0x5F2F, 0x89D2}));
+    TestTrue(TEXT("ZH Brake target label is 目标"),
+        MatchesUtf16(BrakeTargetLabel(), {0x76EE, 0x6807}));
+    TestTrue(TEXT("ZH Brake prepare action is 45 m 后刹车"),
+        MatchesUtf16(FormatV4PrepareAction(45.0), {'4', '5', ' ', 'm', ' ', 0x540E, 0x5239, 0x8F66}));
+    TestTrue(TEXT("ZH Brake next gear is 建议 3 挡"),
+        MatchesUtf16(FormatV4NextGear(3), {0x5EFA, 0x8BAE, ' ', '3', ' ', 0x6321}));
+    TestTrue(TEXT("ZH Brake cue is 刹车"),
+        MatchesUtf16(BrakeCueLabel(), {0x5239, 0x8F66}));
+    TestTrue(TEXT("ZH Over-rev protect is 保护"),
+        MatchesUtf16(OverRevProtectLabel(), {0x4FDD, 0x62A4}));
     TestTrue(TEXT("ZH Standings gap is 差距"),
         MatchesUtf16(StandingsGapLabel(), {0x5DEE, 0x8DDD}));
     TestTrue(TEXT("ZH Spectate mode is 观战模式"),
@@ -850,7 +864,12 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
         TestTrue(TEXT("ZH Lap header fits 92 px slot"), EstimateDesignWidth(FormatLapHeader(99), 17.f) <= 92.f);
         TestTrue(TEXT("ZH Best label fits 50 px slot before timestamp"), EstimateDesignWidth(BestLapLabel(), 13.f) <= 50.f);
         TestTrue(TEXT("ZH Recover hint fits 264 px slot"), EstimateDesignWidth(RecoverToTrackHintLabel(), 14.f) <= 264.f);
-        TestTrue(TEXT("Bottom strip Brake cue fits 164 px center cell"), EstimateDesignWidth(BrakeCueLabel(), 26.f) <= 164.f);
+        TestTrue(TEXT("ZH Brake turn label fits 46 px slot"), EstimateDesignWidth(BrakeTurnLabel(), 14.f) <= 46.f);
+        TestTrue(TEXT("ZH Brake target label fits 56 px slot"), EstimateDesignWidth(BrakeTargetLabel(), 14.f) <= 56.f);
+        TestTrue(TEXT("ZH Brake prepare action (115 m) fits 194 px center cell"), EstimateDesignWidth(FormatV4PrepareAction(115.0), 19.f) <= 194.f);
+        TestTrue(TEXT("ZH Brake cue fits 164 px center cell"), EstimateDesignWidth(BrakeCueLabel(), 26.f) <= 164.f);
+        TestTrue(TEXT("ZH Brake next gear fits 144 px slot"), EstimateDesignWidth(FormatV4NextGear(6), 15.f) <= 144.f);
+        TestTrue(TEXT("ZH Over-rev protect fits 144 px slot"), EstimateDesignWidth(OverRevProtectLabel(), 15.f) <= 144.f);
         TestTrue(TEXT("ZH Standings gap fits 64 px slot"), EstimateDesignWidth(StandingsGapLabel(), 12.f) <= 64.f);
         TestTrue(TEXT("ZH Exit AI fits 234 px left footer"), EstimateDesignWidth(ExitAutoDriveLabel(), 15.f) <= 234.f);
         TestTrue(TEXT("ZH Exit Spectate fits 148 px center footer"), EstimateDesignWidth(ExitSpectateLabel(), 15.f) <= 148.f);
@@ -1803,28 +1822,75 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
                 FMath::IsNearlyEqual(Actual.B, Exp.B, 1.e-4f) &&
                 FMath::IsNearlyEqual(Actual.A, Exp.A, 1.e-4f));
         };
-        CheckSrgb(TEXT("NormalBg (#151517)"),      P.NormalBg,      0x15, 0x15, 0x17);
-        CheckSrgb(TEXT("HeaderBg (#232326)"),      P.HeaderBg,      0x23, 0x23, 0x26);
-        CheckSrgb(TEXT("RuleBorder (#414144)"),    P.RuleBorder,    0x41, 0x41, 0x44);
-        CheckSrgb(TEXT("PedalSocket (#090909)"),   P.PedalSocket,   0x09, 0x09, 0x09);
-        CheckSrgb(TEXT("PrepareBg (#903B3F)"),     P.PrepareBg,     0x90, 0x3B, 0x3F);
-        CheckSrgb(TEXT("BrakeBg (#620F1B)"),       P.BrakeBg,       0x62, 0x0F, 0x1B);
-        CheckSrgb(TEXT("BrakeCell (#D42230)"),     P.BrakeCell,     0xD4, 0x22, 0x30);
-        CheckSrgb(TEXT("Primary (#FAF9F5)"),       P.Primary,       0xFA, 0xF9, 0xF5);
-        CheckSrgb(TEXT("Secondary (#C1BFB9)"),     P.Secondary,     0xC1, 0xBF, 0xB9);
-        CheckSrgb(TEXT("PendingSector (#656568)"), P.PendingSector, 0x65, 0x65, 0x68);
-        CheckSrgb(TEXT("FocusAmber (#FFBD43)"),    P.FocusAmber,    0xFF, 0xBD, 0x43);
-        CheckSrgb(TEXT("Positive (#91CE73)"),      P.Positive,      0x91, 0xCE, 0x73);
-        CheckSrgb(TEXT("Caution (#FFBC87)"),       P.Caution,       0xFF, 0xBC, 0x87);
-        CheckSrgb(TEXT("Critical (#FF6858)"),      P.Critical,      0xFF, 0x68, 0x58);
-        CheckSrgb(TEXT("MapRibbon (#DEDDD7)"),     P.MapRibbon,     0xDE, 0xDD, 0xD7);
+        auto CheckLinear = [&](const TCHAR* Name, const FLinearColor& Actual, float R, float G, float B, float A = 1.f)
+        {
+            TestTrue(Name,
+                FMath::IsNearlyEqual(Actual.R, R, 1.e-5f) &&
+                FMath::IsNearlyEqual(Actual.G, G, 1.e-5f) &&
+                FMath::IsNearlyEqual(Actual.B, B, 1.e-5f) &&
+                FMath::IsNearlyEqual(Actual.A, A, 1.e-5f));
+        };
+        CheckSrgb(TEXT("NormalBg (#151517)"),       P.NormalBg,       0x15, 0x15, 0x17);
+        CheckSrgb(TEXT("HeaderBg (#232326)"),       P.HeaderBg,       0x23, 0x23, 0x26);
+        CheckSrgb(TEXT("RuleBorder (#414144)"),     P.RuleBorder,     0x41, 0x41, 0x44);
+        CheckSrgb(TEXT("PedalSocket (#090909)"),    P.PedalSocket,    0x09, 0x09, 0x09);
+        CheckSrgb(TEXT("PrepareStartBg (#30171C)"), P.PrepareStartBg, 0x30, 0x17, 0x1C);
+        CheckSrgb(TEXT("PrepareMidBg (#49141C)"),   P.PrepareMidBg,   0x49, 0x14, 0x1C);
+        CheckSrgb(TEXT("PrepareBg (#49141C)"),      P.PrepareBg,      0x49, 0x14, 0x1C);
+        CheckSrgb(TEXT("BrakeBg (#620F1B)"),        P.BrakeBg,        0x62, 0x0F, 0x1B);
+        CheckSrgb(TEXT("BrakeUrgentBg (#6C101D)"),  P.BrakeUrgentBg,  0x6C, 0x10, 0x1D);
+        CheckSrgb(TEXT("BrakeCell (#D42230)"),      P.BrakeCell,      0xD4, 0x22, 0x30);
+        CheckSrgb(TEXT("Primary (#FAF9F5)"),        P.Primary,        0xFA, 0xF9, 0xF5);
+        CheckSrgb(TEXT("Secondary (#C1BFB9)"),      P.Secondary,      0xC1, 0xBF, 0xB9);
+        CheckSrgb(TEXT("PendingSector (#656568)"),  P.PendingSector,  0x65, 0x65, 0x68);
+        CheckSrgb(TEXT("FocusAmber (#FFBD43)"),     P.FocusAmber,     0xFF, 0xBD, 0x43);
+        CheckSrgb(TEXT("Positive (#91CE73)"),       P.Positive,       0x91, 0xCE, 0x73);
+        CheckSrgb(TEXT("Caution (#FFBC87)"),        P.Caution,        0xFF, 0xBC, 0x87);
+        CheckSrgb(TEXT("Critical (#FF6858)"),       P.Critical,       0xFF, 0x68, 0x58);
+        CheckSrgb(TEXT("MapRibbon (#DEDDD7)"),      P.MapRibbon,      0xDE, 0xDD, 0xD7);
+
+        // Exact Option A (Wine Red Progressive) linear RGB stops from item317 spec.
+        const FLinearColor PrepP0   = SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, 0.0f);
+        const FLinearColor PrepP25  = SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, 0.25f);
+        const FLinearColor PrepP50  = SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, 0.5f);
+        const FLinearColor PrepP75  = SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, 0.75f);
+        const FLinearColor PrepP100 = SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, 1.0f);
+        const FLinearColor OptCol   = SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeOptimal);
+        const FLinearColor RespCol  = SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeResponding);
+        const FLinearColor UrgCol   = SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeUrgent);
 
         TestTrue(TEXT("Idle uses NormalBg #151517"),            SelectHudV4BackgroundColor(ETourBrakeCuePhase::Idle).Equals(P.NormalBg, 1.e-5f));
         TestTrue(TEXT("Advisory uses NormalBg #151517"),        SelectHudV4BackgroundColor(ETourBrakeCuePhase::Advisory).Equals(P.NormalBg, 1.e-5f));
-        TestTrue(TEXT("Prepare uses PrepareBg #903B3F"),        SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare).Equals(P.PrepareBg, 1.e-5f));
-        TestTrue(TEXT("BrakeOptimal uses BrakeBg #620F1B"),     SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeOptimal).Equals(P.BrakeBg, 1.e-5f));
-        TestTrue(TEXT("BrakeUrgent uses BrakeBg #620F1B"),      SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeUrgent).Equals(P.BrakeBg, 1.e-5f));
-        TestTrue(TEXT("BrakeResponding uses BrakeBg #620F1B"),  SelectHudV4BackgroundColor(ETourBrakeCuePhase::BrakeResponding).Equals(P.BrakeBg, 1.e-5f));
+        CheckLinear(TEXT("Option A Prepare p=0.0 (#30171C)"),   PrepP0,   0.0295568f, 0.0085681f, 0.0116122f, 1.0f);
+        CheckLinear(TEXT("Option A Prepare p=0.5 (#49141C)"),   PrepP50,  0.0666259f, 0.0069954f, 0.0116122f, 1.0f);
+        CheckLinear(TEXT("Option A Prepare p=1.0 (#620F1B)"),   PrepP100, 0.1221388f, 0.0047770f, 0.0109601f, 1.0f);
+        CheckLinear(TEXT("Option A BrakeOptimal (#620F1B)"),    OptCol,   0.1221388f, 0.0047770f, 0.0109601f, 1.0f);
+        CheckLinear(TEXT("Option A BrakeResponding (#620F1B)"), RespCol,  0.1221388f, 0.0047770f, 0.0109601f, 1.0f);
+        CheckLinear(TEXT("Option A BrakeUrgent (#6C101D)"),     UrgCol,   0.1499598f, 0.0051815f, 0.0122865f, 1.0f);
+        TestTrue(TEXT("Option A Prepare p=0.25 piecewise linear RGB midpoint"),
+            PrepP25.Equals(FMath::Lerp(P.PrepareStartBg, P.PrepareMidBg, 0.5f), 1.e-5f));
+        TestTrue(TEXT("Option A Prepare p=0.75 piecewise linear RGB midpoint"),
+            PrepP75.Equals(FMath::Lerp(P.PrepareMidBg, P.BrakeBg, 0.5f), 1.e-5f));
+        TestTrue(TEXT("Option A Prepare clamps negative / NaN to p=0.0"),
+            SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, -0.5f).Equals(P.PrepareStartBg, 1.e-5f) &&
+            SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, std::numeric_limits<float>::quiet_NaN()).Equals(P.PrepareStartBg, 1.e-5f));
+        TestTrue(TEXT("Option A Prepare clamps >1 to p=1.0 (#620F1B)"),
+            SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, 1.5f).Equals(P.BrakeBg, 1.e-5f));
+
+        // Monotonic perceptual relative luminance Y = 0.2126 R + 0.7152 G + 0.0722 B (no luminance inversion!).
+        auto RelLum = [](const FLinearColor& Col) -> double
+        {
+            return 0.2126 * double(Col.R) + 0.7152 * double(Col.G) + 0.0722 * double(Col.B);
+        };
+        const double YNormal = RelLum(P.NormalBg);
+        const double YP0     = RelLum(PrepP0);
+        const double YP25    = RelLum(PrepP25);
+        const double YP50    = RelLum(PrepP50);
+        const double YP75    = RelLum(PrepP75);
+        const double YOpt    = RelLum(OptCol);
+        const double YUrg    = RelLum(UrgCol);
+        TestTrue(TEXT("Option A luminance strictly monotonic: Normal < p=0 < p=0.25 < p=0.5 < p=0.75 < BrakeOptimal < BrakeUrgent"),
+            YNormal < YP0 && YP0 < YP25 && YP25 < YP50 && YP50 < YP75 && YP75 < YOpt && YOpt < YUrg);
 
         // Verify new 6-stop Tyre Thermal Ramp (replaces cyan/mint/lime completely, respects vehicle optimum bounds).
         CheckSrgb(TEXT("Tyre 55 C (#8495C9)"),         HudThermalColor(55.0,  75.0, 105.0), 0x84, 0x95, 0xC9);
@@ -1840,17 +1906,45 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
     }
 
     // 3. All 6 cue phases (Normal / Advisory / Prepare / BrakeOptimal / BrakeUrgent / BrakeResponding)
-    //    + pure English invariance under zh-CN locale while top-rail stays zh-CN.
+    //    + Option A progressive strip colors + EN/zh-CN localized BrakeCue strings (while motorsport units stay English).
     {
-        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-        TestFalse(TEXT("Top-rail Lap header stays zh-CN"), FormatLapHeader(2, 3).Contains(TEXT("LAP")));
-        TestNotEqual(TEXT("Top-rail Standings GAP stays zh-CN"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
-
         const FTourHudV4Palette Pal = GetHudV4Palette();
         FTourTelemetry T = MakeValidGt3();
         const FAssistTelemetryView A = EvaluateAssistTelemetryView(T, true);
 
-        // 3a. Idle (far ahead): NormalBg, stable cue bed with em-dash TURN/TARGET, centered English model label; overrev replaces with PROTECT.
+        // 3a. English mode stays 100% crisp and unchanged.
+        TourLoc::SetLanguage(ETourLanguage::English);
+        {
+            TourDrive::FBrakeCue EnCue;
+            EnCue.Turn = 1;
+            EnCue.TargetKph = 145.0;
+            EnCue.MarginM = 32.0;
+            EnCue.bBrake = false;
+            const FBottomHudV4View EnPrep = EvaluateBottomHudV4View(
+                T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
+                EnCue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
+            TestEqual(TEXT("EN Turn label"), EnPrep.TurnLabel, FString(TEXT("TURN")));
+            TestEqual(TEXT("EN Target label"), EnPrep.TargetLabel, FString(TEXT("TARGET")));
+            TestEqual(TEXT("EN Prepare action"), EnPrep.CenterActionText, FString(TEXT("BRAKE IN 32 m")));
+            TestEqual(TEXT("EN Next gear suggestion"), EnPrep.RightBottomText, FString(TEXT("NEXT GEAR  3")));
+            TestEqual(TEXT("EN Ceil 31.1 m -> BRAKE IN 32 m"), FormatV4PrepareAction(31.1), FString(TEXT("BRAKE IN 32 m")));
+            TestEqual(TEXT("EN Ceil 0.2 m -> BRAKE IN 1 m"), FormatV4PrepareAction(0.2), FString(TEXT("BRAKE IN 1 m")));
+            TestEqual(TEXT("EN Non-finite margin"), FormatV4PrepareAction(std::numeric_limits<double>::quiet_NaN()), FString(TEXT("BRAKE IN -- m")));
+
+            EnCue.bBrake = true;
+            EnCue.MarginM = 0.0;
+            const FBottomHudV4View EnBrake = EvaluateBottomHudV4View(
+                T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
+                EnCue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
+            TestEqual(TEXT("EN Brake active text"), EnBrake.CenterActionText, FString(TEXT("BRAKE")));
+        }
+
+        // 3b. Simplified Chinese mode: top-rail & BrakeCue labels localized cleanly; motorsport units & car model stay English.
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestFalse(TEXT("Top-rail Lap header stays zh-CN"), FormatLapHeader(2, 3).Contains(TEXT("LAP")));
+        TestNotEqual(TEXT("Top-rail Standings GAP stays zh-CN"), FString(StandingsGapLabel()), FString(TEXT("GAP")));
+
+        // Idle (far ahead): NormalBg, stable cue bed with zh-CN 弯角/目标 & em-dash, centered model label; overrev replaces with 保护.
         TourDrive::FBrakeCue Cue;
         Cue.Turn = 1;
         Cue.TargetKph = 157.0;
@@ -1860,9 +1954,11 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("Far-ahead Idle phase"), IdleV.CuePhase, ETourBrakeCuePhase::Idle);
+        TestEqual(TEXT("ZH Idle Turn label is 弯角"), IdleV.TurnLabel, FString(TEXT("\u5F2F\u89D2")));
+        TestEqual(TEXT("ZH Idle Target label is 目标"), IdleV.TargetLabel, FString(TEXT("\u76EE\u6807")));
         TestTrue(TEXT("Idle keeps stable cue bed with em-dash TURN & TARGET"),
             IdleV.bShowCueBed && IdleV.TurnNumberText == TEXT("\u2014") && IdleV.TargetNumberText == TEXT("\u2014"));
-        TestTrue(TEXT("Idle shows centered English model label under zh-CN"),
+        TestTrue(TEXT("Idle shows centered model label under zh-CN"),
             IdleV.bShowIdleModel && IdleV.IdleCenterText == TEXT("HURACAN GT3"));
         TestTrue(TEXT("Idle uses NormalBg #151517"), IdleV.BackgroundColor.Equals(Pal.NormalBg, 1.e-5f));
         TestEqual(TEXT("Idle RPM digits stay pure numeric"), IdleV.RightTopText, FString(TEXT("7390")));
@@ -1872,11 +1968,11 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         const FBottomHudV4View IdleProt = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestTrue(TEXT("Over-rev Idle replaces model with pure English PROTECT under zh-CN"),
-            !IdleProt.bShowIdleModel && IdleProt.bShowIdleProtect && IdleProt.IdleCenterText == TEXT("PROTECT"));
+        TestTrue(TEXT("Over-rev Idle replaces model with localized 保护 under zh-CN"),
+            !IdleProt.bShowIdleModel && IdleProt.bShowIdleProtect && IdleProt.IdleCenterText == TEXT("\u4FDD\u62A4"));
         T.bOverRevProtected = false;
 
-        // 3b. Advisory (already slow enough inside horizon): NormalBg, cue bed with TURN 01 & TARGET 157, neutral center.
+        // Advisory (already slow enough inside horizon): NormalBg, cue bed with 弯角 01 & 目标 157, neutral center.
         Cue.MarginM = 32.0;
         const FBottomHudV4View AdvV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
@@ -1888,28 +1984,48 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         TestEqual(TEXT("Advisory formats minimum two-digit turn 01"), AdvV.TurnNumberText, FString(TEXT("01")));
         TestEqual(TEXT("Advisory formats integer target 157"), AdvV.TargetNumberText, FString(TEXT("157")));
 
-        // 3c. Prepare (189 km/h, 32 m): #903B3F base, BRAKE IN 32 m, progress ~121 px of 204 px, NEXT GEAR!
+        // Prepare (189 km/h, 32 m): Option A progressive wine-red ramp, 32 m 后刹车, progress ~121 px of 204 px, 建议 3 挡!
         const FBottomHudV4View PrepV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("Prepare phase"), PrepV.CuePhase, ETourBrakeCuePhase::Prepare);
-        TestTrue(TEXT("Prepare uses PrepareBg #903B3F"), PrepV.BackgroundColor.Equals(Pal.PrepareBg, 1.e-5f));
+        TestTrue(TEXT("Prepare uses Option A progressive ramp matching PrepareProgress"),
+            PrepV.BackgroundColor.Equals(SelectHudV4BackgroundColor(ETourBrakeCuePhase::Prepare, PrepV.PrepareProgress), 1.e-5f));
         TestTrue(TEXT("Prepare shows cue bed + prepare inset"), PrepV.bShowCueBed && PrepV.bShowPrepareInset && !PrepV.bShowBrakeCell);
-        TestEqual(TEXT("Prepare action is pure English BRAKE IN 32 m under zh-CN"), PrepV.CenterActionText, FString(TEXT("BRAKE IN 32 m")));
+        TestEqual(TEXT("Prepare action is localized 32 m 后刹车 under zh-CN"), PrepV.CenterActionText, FString(TEXT("32 m \u540E\u5239\u8F66")));
         TestTrue(TEXT("Prepare progress at 189 km/h and 32 m yields ~121 px of 204 px"),
             FMath::IsNearlyEqual(204.f * PrepV.PrepareProgress, 121.1f, 0.6f));
 
-        // Verify NEXT GEAR suggestion when TargetKph requires downshift (e.g. 145 km/h from 4th -> 3rd).
+        // Verify Option A exact Prepare stops through EvaluateBottomHudV4View (H=90 m at 216 km/h: +90 m -> p=0, +45 m -> p=0.5).
+        TourDrive::FBrakeCue RampCue;
+        RampCue.Turn = 2;
+        RampCue.TargetKph = 92.0;
+        RampCue.PrepareHorizonM = 90.0;
+        RampCue.MarginM = 90.0;
+        const FBottomHudV4View PrepEarly = EvaluateBottomHudV4View(
+            T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
+            RampCue, 216.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
+        TestTrue(TEXT("Prepare early (+90 m, p=0.0) hits exact #30171C"),
+            PrepEarly.BackgroundColor.Equals(Pal.PrepareStartBg, 1.e-5f));
+        RampCue.MarginM = 45.0;
+        const FBottomHudV4View PrepMid = EvaluateBottomHudV4View(
+            T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
+            RampCue, 216.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
+        TestTrue(TEXT("Prepare mid (+45 m, p=0.5) hits exact #49141C"),
+            PrepMid.BackgroundColor.Equals(Pal.PrepareMidBg, 1.e-5f));
+
+        // Verify localized NEXT GEAR suggestion when TargetKph requires downshift (e.g. 145 km/h from 4th -> 3rd).
         TourDrive::FBrakeCue DownshiftCue = Cue;
         DownshiftCue.TargetKph = 145.0;
         const FBottomHudV4View PrepDownshift = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             DownshiftCue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestEqual(TEXT("Prepare suggests NEXT GEAR  3 for 145 km/h from 4th"), PrepDownshift.RightBottomText, FString(TEXT("NEXT GEAR  3")));
+        TestEqual(TEXT("ZH Prepare suggests 建议 3 挡 for 145 km/h from 4th"), PrepDownshift.RightBottomText, FString(TEXT("\u5EFA\u8BAE 3 \u6321")));
 
-        // Ceil rounding check (31.1 m -> BRAKE IN 32 m, 0.2 m -> BRAKE IN 1 m) and 2-digit turn 12.
-        TestEqual(TEXT("Ceil 31.1 m -> BRAKE IN 32 m"), FormatV4PrepareAction(31.1), FString(TEXT("BRAKE IN 32 m")));
-        TestEqual(TEXT("Ceil 0.2 m -> BRAKE IN 1 m"), FormatV4PrepareAction(0.2), FString(TEXT("BRAKE IN 1 m")));
+        // Ceil rounding check in zh-CN (31.1 m -> 32 m 后刹车, 0.2 m -> 1 m 后刹车) and 2-digit turn 12.
+        TestEqual(TEXT("ZH Ceil 31.1 m -> 32 m 后刹车"), FormatV4PrepareAction(31.1), FString(TEXT("32 m \u540E\u5239\u8F66")));
+        TestEqual(TEXT("ZH Ceil 0.2 m -> 1 m 后刹车"), FormatV4PrepareAction(0.2), FString(TEXT("1 m \u540E\u5239\u8F66")));
+        TestEqual(TEXT("ZH Non-finite margin -> -- m 后刹车"), FormatV4PrepareAction(std::numeric_limits<double>::quiet_NaN()), FString(TEXT("-- m \u540E\u5239\u8F66")));
         TestEqual(TEXT("Turn 12 stays 12"), FormatV4TurnNumber(12), FString(TEXT("12")));
 
         // PROTECT takes priority over NEXT GEAR during cue.
@@ -1917,11 +2033,11 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         const FBottomHudV4View PrepProt = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
-        TestTrue(TEXT("PROTECT overrides NEXT GEAR during cue"),
-            PrepProt.bRightBottomIsProtect && PrepProt.RightBottomText == TEXT("PROTECT"));
+        TestTrue(TEXT("ZH PROTECT overrides NEXT GEAR during cue"),
+            PrepProt.bRightBottomIsProtect && PrepProt.RightBottomText == TEXT("\u4FDD\u62A4"));
         T.bOverRevProtected = false;
 
-        // 3d. BrakeOptimal (bBrake, margin=0, no pedal): #620F1B base, solid #D42230 BRAKE cell, NO pulse, NO margin in command.
+        // BrakeOptimal (bBrake, margin=0, no pedal): #620F1B base, solid #D42230 刹车 cell, NO pulse.
         Cue.bBrake = true;
         Cue.MarginM = 0.0;
         const FBottomHudV4View OptV = EvaluateBottomHudV4View(
@@ -1929,23 +2045,25 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             Cue, 189.0, 0.0f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("BrakeOptimal phase"), OptV.CuePhase, ETourBrakeCuePhase::BrakeOptimal);
         TestTrue(TEXT("BrakeOptimal uses BrakeBg #620F1B"), OptV.BackgroundColor.Equals(Pal.BrakeBg, 1.e-5f));
-        TestTrue(TEXT("BrakeOptimal shows steady BRAKE cell"),
-            OptV.bShowBrakeCell && !OptV.bPulseUrgentBorder && OptV.CenterActionText == TEXT("BRAKE"));
+        TestTrue(TEXT("BrakeOptimal shows steady localized 刹车 cell"),
+            OptV.bShowBrakeCell && !OptV.bPulseUrgentBorder && OptV.CenterActionText == TEXT("\u5239\u8F66"));
 
-        // 3e. BrakeUrgent (margin < -8 m without response): pulses 2 px white inside border only.
+        // BrakeUrgent (margin < -8 m without response): #6C101D base + pulses 2 px white inside border only.
         Cue.MarginM = -10.0;
         const FBottomHudV4View UrgV = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 189.0, 0.05f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("BrakeUrgent phase"), UrgV.CuePhase, ETourBrakeCuePhase::BrakeUrgent);
+        TestTrue(TEXT("BrakeUrgent uses Option A BrakeUrgentBg #6C101D"), UrgV.BackgroundColor.Equals(Pal.BrakeUrgentBg, 1.e-5f));
         TestTrue(TEXT("BrakeUrgent enables 2 px inside white border pulse"),
-            UrgV.bShowBrakeCell && UrgV.bPulseUrgentBorder && UrgV.CenterActionText == TEXT("BRAKE"));
+            UrgV.bShowBrakeCell && UrgV.bPulseUrgentBorder && UrgV.CenterActionText == TEXT("\u5239\u8F66"));
 
-        // 3f. BrakeResponding (brake >= 0.20 or enabled ABS active): steady cell (no border pulse).
+        // BrakeResponding (brake >= 0.20 or enabled ABS active): returns to #620F1B & steady cell (no border pulse).
         const FBottomHudV4View RespPedal = EvaluateBottomHudV4View(
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 163.0, 0.85f, 0.34, 4.37, Gt3Ratios, 8600.0, A);
         TestEqual(TEXT("BrakeResponding via pedal"), RespPedal.CuePhase, ETourBrakeCuePhase::BrakeResponding);
+        TestTrue(TEXT("BrakeResponding returns to BrakeBg #620F1B"), RespPedal.BackgroundColor.Equals(Pal.BrakeBg, 1.e-5f));
         TestFalse(TEXT("BrakeResponding disables urgent border pulse"), RespPedal.bPulseUrgentBorder);
 
         T.bAbsActive = true;
@@ -1953,6 +2071,7 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
             T, ETourVehicleId::HuracanGt3, true, true, false, true, true,
             Cue, 163.0, 0.05f, 0.34, 4.37, Gt3Ratios, 8600.0, EvaluateAssistTelemetryView(T, true));
         TestEqual(TEXT("BrakeResponding via enabled ABS"), RespAbs.CuePhase, ETourBrakeCuePhase::BrakeResponding);
+        TestTrue(TEXT("ABS BrakeResponding returns to BrakeBg #620F1B"), RespAbs.BackgroundColor.Equals(Pal.BrakeBg, 1.e-5f));
         TestFalse(TEXT("ABS BrakeResponding disables urgent border pulse"), RespAbs.bPulseUrgentBorder);
     }
 

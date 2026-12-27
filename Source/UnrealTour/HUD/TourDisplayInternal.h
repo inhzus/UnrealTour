@@ -64,8 +64,11 @@ namespace RaceHud
     inline const C Positive     = RGB(0x91ce73, 1.f);
     inline const C Caution      = RGB(0xffbc87, 1.f);
     inline const C Critical     = RGB(0xff6858, 1.f);
-    inline const C PrepareBg    = RGB(0x903b3f, 1.f);
-    inline const C BrakeBg      = RGB(0x620f1b, 1.f);
+    inline const C PrepareStartBg = RGB(0x30171c, 1.f);
+    inline const C PrepareMidBg   = RGB(0x49141c, 1.f);
+    inline const C PrepareBg      = RGB(0x49141c, 1.f);
+    inline const C BrakeBg        = RGB(0x620f1b, 1.f);
+    inline const C BrakeUrgentBg  = RGB(0x6c101d, 1.f);
     inline const C BrakeCell    = RGB(0xd42230, 1.f);
     inline const C MapRibbon    = RGB(0xdeddd7, 1.f);
     inline const C StartRedLens = RGB(0xe5252a, 1.f);
@@ -582,10 +585,20 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     const bool bAbsActive = !bStale && (Data.AbsModeIndex > 0) && (Data.bAbsActive || Data.AbsState == ETourAidState::Active);
     Out.bCueAllowed = bShowCue && !bWrongWay && bManualDrive && bViewingOwnCar && !bStale;
     Out.CuePhase = TourHudLayout::EvaluateBrakeCuePhase(Out.bCueAllowed, Cue, SpeedKph, BrakeInput, bAbsActive);
-    Out.BackgroundColor = TourHudLayout::SelectHudV4BackgroundColor(Out.CuePhase);
     Out.bCueBraking = (Out.CuePhase == ETourBrakeCuePhase::BrakeOptimal
         || Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent
         || Out.CuePhase == ETourBrakeCuePhase::BrakeResponding);
+    if (Out.CuePhase == ETourBrakeCuePhase::Prepare)
+    {
+        Out.PrepareProgress = TourHudLayout::ComputeBrakePrepareProgress(Cue, SpeedKph);
+    }
+    else if (Out.bCueBraking)
+    {
+        Out.PrepareProgress = 1.f;
+    }
+    Out.BackgroundColor = TourHudLayout::SelectHudV4BackgroundColor(Out.CuePhase, Out.PrepareProgress);
+    Out.TurnLabel = TourHudLayout::BrakeTurnLabel();
+    Out.TargetLabel = TourHudLayout::BrakeTargetLabel();
 
     // Stable 110 / 204 / 110 cue bed row: inactive TURN & TARGET stay stable with em-dash;
     // model label or PROTECT occupies the idle center instruction slot.
@@ -614,13 +627,11 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
         if (Out.CuePhase == ETourBrakeCuePhase::Prepare)
         {
             Out.bShowPrepareInset = true;
-            Out.PrepareProgress = TourHudLayout::ComputeBrakePrepareProgress(Cue, SpeedKph);
             Out.CenterActionText = TourHudLayout::FormatV4PrepareAction(Cue.MarginM);
         }
         else if (Out.bCueBraking)
         {
             Out.bShowBrakeCell = true;
-            Out.PrepareProgress = 1.f;
             Out.CenterActionText = TourHudLayout::BrakeCueLabel();
             Out.bPulseUrgentBorder = (Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent);
         }

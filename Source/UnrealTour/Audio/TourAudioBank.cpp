@@ -122,6 +122,55 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
         {ESampleId::Gt3Flat6DownshiftBlip,TEXT("gt3_flat6_downshift_blip.wav"),&B->Gt3Flat6DownshiftBlip},
         {ESampleId::Gt3Flat6ExhaustPop,   TEXT("gt3_flat6_exhaust_pop.wav"),   &B->Gt3Flat6ExhaustPop},
 
+        {ESampleId::Gt3V8AmgOn1250,       TEXT("gt3_v8amg_on_1250.wav"),       &B->Gt3V8AmgOn[0]},
+        {ESampleId::Gt3V8AmgOn2400,       TEXT("gt3_v8amg_on_2400.wav"),       &B->Gt3V8AmgOn[1]},
+        {ESampleId::Gt3V8AmgOn3600,       TEXT("gt3_v8amg_on_3600.wav"),       &B->Gt3V8AmgOn[2]},
+        {ESampleId::Gt3V8AmgOn4900,       TEXT("gt3_v8amg_on_4900.wav"),       &B->Gt3V8AmgOn[3]},
+        {ESampleId::Gt3V8AmgOn6100,       TEXT("gt3_v8amg_on_6100.wav"),       &B->Gt3V8AmgOn[4]},
+        {ESampleId::Gt3V8AmgOn7300,       TEXT("gt3_v8amg_on_7300.wav"),       &B->Gt3V8AmgOn[5]},
+        {ESampleId::Gt3V8AmgOff2100,      TEXT("gt3_v8amg_off_2100.wav"),      &B->Gt3V8AmgOff[0]},
+        {ESampleId::Gt3V8AmgOff3800,      TEXT("gt3_v8amg_off_3800.wav"),      &B->Gt3V8AmgOff[1]},
+        {ESampleId::Gt3V8AmgOff5400,      TEXT("gt3_v8amg_off_5400.wav"),      &B->Gt3V8AmgOff[2]},
+        {ESampleId::Gt3V8AmgOff7000,      TEXT("gt3_v8amg_off_7000.wav"),      &B->Gt3V8AmgOff[3]},
+        {ESampleId::Gt3V8AmgGearbox,      TEXT("gt3_v8amg_gearbox_whine.wav"), &B->Gt3V8AmgGearbox},
+        {ESampleId::Gt3V8AmgUpshiftBark,  TEXT("gt3_v8amg_upshift_bark.wav"),  &B->Gt3V8AmgUpshiftBark},
+        {ESampleId::Gt3V8AmgDownshiftBlip,TEXT("gt3_v8amg_downshift_blip.wav"),&B->Gt3V8AmgDownshiftBlip},
+        {ESampleId::Gt3V8AmgExhaustPop,   TEXT("gt3_v8amg_exhaust_pop.wav"),   &B->Gt3V8AmgExhaustPop},
+
+        {ESampleId::Gt3TurboI6On1300,           TEXT("gt3_turboi6_on_1300.wav"),           &B->Gt3TurboI6On[0]},
+        {ESampleId::Gt3TurboI6On2400,           TEXT("gt3_turboi6_on_2400.wav"),           &B->Gt3TurboI6On[1]},
+        {ESampleId::Gt3TurboI6On3600,           TEXT("gt3_turboi6_on_3600.wav"),           &B->Gt3TurboI6On[2]},
+        {ESampleId::Gt3TurboI6On4800,           TEXT("gt3_turboi6_on_4800.wav"),           &B->Gt3TurboI6On[3]},
+        {ESampleId::Gt3TurboI6On6000,           TEXT("gt3_turboi6_on_6000.wav"),           &B->Gt3TurboI6On[4]},
+        {ESampleId::Gt3TurboI6On7100,           TEXT("gt3_turboi6_on_7100.wav"),           &B->Gt3TurboI6On[5]},
+        {ESampleId::Gt3TurboI6Off2200,          TEXT("gt3_turboi6_off_2200.wav"),          &B->Gt3TurboI6Off[0]},
+        {ESampleId::Gt3TurboI6Off3700,          TEXT("gt3_turboi6_off_3700.wav"),          &B->Gt3TurboI6Off[1]},
+        {ESampleId::Gt3TurboI6Off5300,          TEXT("gt3_turboi6_off_5300.wav"),          &B->Gt3TurboI6Off[2]},
+        {ESampleId::Gt3TurboI6Off6900,          TEXT("gt3_turboi6_off_6900.wav"),          &B->Gt3TurboI6Off[3]},
+        {ESampleId::Gt3TurboI6Gearbox,          TEXT("gt3_turboi6_gearbox_whine.wav"),     &B->Gt3TurboI6Gearbox},
+        {ESampleId::Gt3TurboI6TurboSpool,       TEXT("gt3_turboi6_turbo_spool.wav"),       &B->Gt3TurboI6TurboSpool},
+        {ESampleId::Gt3TurboI6WastegateFlutter, TEXT("gt3_turboi6_wastegate_flutter.wav"), &B->Gt3TurboI6WastegateFlutter},
+        {ESampleId::Gt3TurboI6UpshiftBark,      TEXT("gt3_turboi6_upshift_bark.wav"),      &B->Gt3TurboI6UpshiftBark},
+        {ESampleId::Gt3TurboI6DownshiftBlip,    TEXT("gt3_turboi6_downshift_blip.wav"),    &B->Gt3TurboI6DownshiftBlip},
+        {ESampleId::Gt3TurboI6ExhaustPop,       TEXT("gt3_turboi6_exhaust_pop.wav"),       &B->Gt3TurboI6ExhaustPop},
+
+        {ESampleId::Gt3TurboV8On1400,           TEXT("gt3_turbov8_on_1400.wav"),           &B->Gt3TurboV8On[0]},
+        {ESampleId::Gt3TurboV8On2700,           TEXT("gt3_turbov8_on_2700.wav"),           &B->Gt3TurboV8On[1]},
+        {ESampleId::Gt3TurboV8On4100,           TEXT("gt3_turbov8_on_4100.wav"),           &B->Gt3TurboV8On[2]},
+        {ESampleId::Gt3TurboV8On5500,           TEXT("gt3_turbov8_on_5500.wav"),           &B->Gt3TurboV8On[3]},
+        {ESampleId::Gt3TurboV8On6900,           TEXT("gt3_turbov8_on_6900.wav"),           &B->Gt3TurboV8On[4]},
+        {ESampleId::Gt3TurboV8On8100,           TEXT("gt3_turbov8_on_8100.wav"),           &B->Gt3TurboV8On[5]},
+        {ESampleId::Gt3TurboV8Off2400,          TEXT("gt3_turbov8_off_2400.wav"),          &B->Gt3TurboV8Off[0]},
+        {ESampleId::Gt3TurboV8Off4300,          TEXT("gt3_turbov8_off_4300.wav"),          &B->Gt3TurboV8Off[1]},
+        {ESampleId::Gt3TurboV8Off6200,          TEXT("gt3_turbov8_off_6200.wav"),          &B->Gt3TurboV8Off[2]},
+        {ESampleId::Gt3TurboV8Off7900,          TEXT("gt3_turbov8_off_7900.wav"),          &B->Gt3TurboV8Off[3]},
+        {ESampleId::Gt3TurboV8Gearbox,          TEXT("gt3_turbov8_gearbox_whine.wav"),     &B->Gt3TurboV8Gearbox},
+        {ESampleId::Gt3TurboV8TurboSpool,       TEXT("gt3_turbov8_turbo_spool.wav"),       &B->Gt3TurboV8TurboSpool},
+        {ESampleId::Gt3TurboV8WastegateFlutter, TEXT("gt3_turbov8_wastegate_flutter.wav"), &B->Gt3TurboV8WastegateFlutter},
+        {ESampleId::Gt3TurboV8UpshiftBark,      TEXT("gt3_turbov8_upshift_bark.wav"),      &B->Gt3TurboV8UpshiftBark},
+        {ESampleId::Gt3TurboV8DownshiftBlip,    TEXT("gt3_turbov8_downshift_blip.wav"),    &B->Gt3TurboV8DownshiftBlip},
+        {ESampleId::Gt3TurboV8ExhaustPop,       TEXT("gt3_turbov8_exhaust_pop.wav"),       &B->Gt3TurboV8ExhaustPop},
+
         {ESampleId::EvInverterLow,   TEXT("ev_su7_inverter_low.wav"), &B->EvInverterLow},
         {ESampleId::EvMotorHigh,     TEXT("ev_su7_motor_high.wav"),   &B->EvMotorHigh},
         {ESampleId::EvRegenWhine,    TEXT("ev_su7_regen_whine.wav"),  &B->EvRegenWhine},
@@ -184,6 +233,20 @@ static TSharedRef<const TourSound::FSampleBank, ESPMode::ThreadSafe> BuildSample
     AddToGroup(ESampleGroup::Gt3Flat6UpshiftBark,   ESampleId::Gt3Flat6UpshiftBark);
     AddToGroup(ESampleGroup::Gt3Flat6DownshiftBlip, ESampleId::Gt3Flat6DownshiftBlip);
     AddToGroup(ESampleGroup::Gt3Flat6ExhaustPop,    ESampleId::Gt3Flat6ExhaustPop);
+
+    AddToGroup(ESampleGroup::Gt3V8AmgUpshiftBark,   ESampleId::Gt3V8AmgUpshiftBark);
+    AddToGroup(ESampleGroup::Gt3V8AmgDownshiftBlip, ESampleId::Gt3V8AmgDownshiftBlip);
+    AddToGroup(ESampleGroup::Gt3V8AmgExhaustPop,    ESampleId::Gt3V8AmgExhaustPop);
+
+    AddToGroup(ESampleGroup::Gt3TurboI6UpshiftBark,      ESampleId::Gt3TurboI6UpshiftBark);
+    AddToGroup(ESampleGroup::Gt3TurboI6DownshiftBlip,    ESampleId::Gt3TurboI6DownshiftBlip);
+    AddToGroup(ESampleGroup::Gt3TurboI6ExhaustPop,       ESampleId::Gt3TurboI6ExhaustPop);
+    AddToGroup(ESampleGroup::Gt3TurboI6WastegateFlutter, ESampleId::Gt3TurboI6WastegateFlutter);
+
+    AddToGroup(ESampleGroup::Gt3TurboV8UpshiftBark,      ESampleId::Gt3TurboV8UpshiftBark);
+    AddToGroup(ESampleGroup::Gt3TurboV8DownshiftBlip,    ESampleId::Gt3TurboV8DownshiftBlip);
+    AddToGroup(ESampleGroup::Gt3TurboV8ExhaustPop,       ESampleId::Gt3TurboV8ExhaustPop);
+    AddToGroup(ESampleGroup::Gt3TurboV8WastegateFlutter, ESampleId::Gt3TurboV8WastegateFlutter);
 
     AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco01);
     AddToGroup(ESampleGroup::ImpactHardBarrier,  ESampleId::ImpactArmco02);

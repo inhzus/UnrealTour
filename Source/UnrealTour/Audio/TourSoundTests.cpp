@@ -308,7 +308,39 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     CheckSample(TEXT("Gt3Flat6DownshiftBlip"),Bank->Gt3Flat6DownshiftBlip,false);
     CheckSample(TEXT("Gt3Flat6ExhaustPop"),Bank->Gt3Flat6ExhaustPop,false);
 
-    // Item 206 Fix 2: all 4 GT3 one-shot WAV heads start click-free (|L[0]| < 0.002 && |R[0]| < 0.002).
+    // Wave 1C: Mercedes-AMG GT3 Evo (6.2L NA Cross-Plane V8), BMW M4 GT3 (3.0L TT I6), McLaren 720S GT3 (4.0L Flat-Plane TT V8).
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3V8AmgOnCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3V8AmgOn[%d]"),I),Bank->Gt3V8AmgOn[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3V8AmgOffCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3V8AmgOff[%d]"),I),Bank->Gt3V8AmgOff[I],true);
+    CheckSample(TEXT("Gt3V8AmgGearbox"),Bank->Gt3V8AmgGearbox,true);
+    CheckSample(TEXT("Gt3V8AmgUpshiftBark"),Bank->Gt3V8AmgUpshiftBark,false);
+    CheckSample(TEXT("Gt3V8AmgDownshiftBlip"),Bank->Gt3V8AmgDownshiftBlip,false);
+    CheckSample(TEXT("Gt3V8AmgExhaustPop"),Bank->Gt3V8AmgExhaustPop,false);
+
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboI6OnCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3TurboI6On[%d]"),I),Bank->Gt3TurboI6On[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboI6OffCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3TurboI6Off[%d]"),I),Bank->Gt3TurboI6Off[I],true);
+    CheckSample(TEXT("Gt3TurboI6Gearbox"),Bank->Gt3TurboI6Gearbox,true);
+    CheckSample(TEXT("Gt3TurboI6TurboSpool"),Bank->Gt3TurboI6TurboSpool,true);
+    CheckSample(TEXT("Gt3TurboI6WastegateFlutter"),Bank->Gt3TurboI6WastegateFlutter,false);
+    CheckSample(TEXT("Gt3TurboI6UpshiftBark"),Bank->Gt3TurboI6UpshiftBark,false);
+    CheckSample(TEXT("Gt3TurboI6DownshiftBlip"),Bank->Gt3TurboI6DownshiftBlip,false);
+    CheckSample(TEXT("Gt3TurboI6ExhaustPop"),Bank->Gt3TurboI6ExhaustPop,false);
+
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboV8OnCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3TurboV8On[%d]"),I),Bank->Gt3TurboV8On[I],true);
+    for (int32 I=0; I<TourSound::FSampleBank::Gt3TurboV8OffCount; ++I)
+        CheckSample(*FString::Printf(TEXT("Gt3TurboV8Off[%d]"),I),Bank->Gt3TurboV8Off[I],true);
+    CheckSample(TEXT("Gt3TurboV8Gearbox"),Bank->Gt3TurboV8Gearbox,true);
+    CheckSample(TEXT("Gt3TurboV8TurboSpool"),Bank->Gt3TurboV8TurboSpool,true);
+    CheckSample(TEXT("Gt3TurboV8WastegateFlutter"),Bank->Gt3TurboV8WastegateFlutter,false);
+    CheckSample(TEXT("Gt3TurboV8UpshiftBark"),Bank->Gt3TurboV8UpshiftBark,false);
+    CheckSample(TEXT("Gt3TurboV8DownshiftBlip"),Bank->Gt3TurboV8DownshiftBlip,false);
+    CheckSample(TEXT("Gt3TurboV8ExhaustPop"),Bank->Gt3TurboV8ExhaustPop,false);
+
+    // Item 206 Fix 2 + Wave 1C: all GT3 one-shot WAV heads start click-free (|L[0]| < 0.002 && |R[0]| < 0.002).
     auto CheckHeadZero = [&](const TCHAR* Name, const TourSound::FSample& S)
     {
         const float Head = (S.NumFrames > 0) ? FMath::Max(FMath::Abs(S.Left[0]), FMath::Abs(S.Right[0])) : 1.f;
@@ -318,6 +350,17 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     CheckHeadZero(TEXT("Gt3DownshiftBlip"), Bank->Gt3DownshiftBlip);
     CheckHeadZero(TEXT("Gt3Flat6UpshiftBark"), Bank->Gt3Flat6UpshiftBark);
     CheckHeadZero(TEXT("Gt3Flat6ExhaustPop"), Bank->Gt3Flat6ExhaustPop);
+    CheckHeadZero(TEXT("Gt3V8AmgUpshiftBark"), Bank->Gt3V8AmgUpshiftBark);
+    CheckHeadZero(TEXT("Gt3V8AmgDownshiftBlip"), Bank->Gt3V8AmgDownshiftBlip);
+    CheckHeadZero(TEXT("Gt3V8AmgExhaustPop"), Bank->Gt3V8AmgExhaustPop);
+    CheckHeadZero(TEXT("Gt3TurboI6WastegateFlutter"), Bank->Gt3TurboI6WastegateFlutter);
+    CheckHeadZero(TEXT("Gt3TurboI6UpshiftBark"), Bank->Gt3TurboI6UpshiftBark);
+    CheckHeadZero(TEXT("Gt3TurboI6DownshiftBlip"), Bank->Gt3TurboI6DownshiftBlip);
+    CheckHeadZero(TEXT("Gt3TurboI6ExhaustPop"), Bank->Gt3TurboI6ExhaustPop);
+    CheckHeadZero(TEXT("Gt3TurboV8WastegateFlutter"), Bank->Gt3TurboV8WastegateFlutter);
+    CheckHeadZero(TEXT("Gt3TurboV8UpshiftBark"), Bank->Gt3TurboV8UpshiftBark);
+    CheckHeadZero(TEXT("Gt3TurboV8DownshiftBlip"), Bank->Gt3TurboV8DownshiftBlip);
+    CheckHeadZero(TEXT("Gt3TurboV8ExhaustPop"), Bank->Gt3TurboV8ExhaustPop);
 
     CheckSample(TEXT("EvInverterLow"),Bank->EvInverterLow,true);
     CheckSample(TEXT("EvMotorHigh"),Bank->EvMotorHigh,true);
@@ -608,6 +651,25 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
             I,Flat6OffSpec[I].CentroidHz,I-1,Flat6OffSpec[I-1].CentroidHz),
             Flat6OffSpec[I].CentroidHz>Flat6OffSpec[I-1].CentroidHz*1.2);
     }
+
+    auto CheckMonotonicBank = [&](const TCHAR* Label, const TourSound::FSample* Samples, int32 Count, double MinStep)
+    {
+        FSpectrumMetrics Prev = SampleSpec(Samples[0]);
+        for (int32 I = 1; I < Count; ++I)
+        {
+            const FSpectrumMetrics Cur = SampleSpec(Samples[I]);
+            TestTrue(FString::Printf(TEXT("%s centroid climbs monotonically [%d]=%.1fHz > [%d]=%.1fHz"),
+                Label, I, Cur.CentroidHz, I - 1, Prev.CentroidHz),
+                Cur.CentroidHz > Prev.CentroidHz * MinStep);
+            Prev = Cur;
+        }
+    };
+    CheckMonotonicBank(TEXT("AMG V8 on-throttle"), Bank->Gt3V8AmgOn, TourSound::FSampleBank::Gt3V8AmgOnCount, 1.18);
+    CheckMonotonicBank(TEXT("AMG V8 off-throttle"), Bank->Gt3V8AmgOff, TourSound::FSampleBank::Gt3V8AmgOffCount, 1.20);
+    CheckMonotonicBank(TEXT("BMW M4 TT-I6 on-throttle"), Bank->Gt3TurboI6On, TourSound::FSampleBank::Gt3TurboI6OnCount, 1.18);
+    CheckMonotonicBank(TEXT("BMW M4 TT-I6 off-throttle"), Bank->Gt3TurboI6Off, TourSound::FSampleBank::Gt3TurboI6OffCount, 1.20);
+    CheckMonotonicBank(TEXT("McLaren 720S TT-V8 on-throttle"), Bank->Gt3TurboV8On, TourSound::FSampleBank::Gt3TurboV8OnCount, 1.18);
+    CheckMonotonicBank(TEXT("McLaren 720S TT-V8 off-throttle"), Bank->Gt3TurboV8Off, TourSound::FSampleBank::Gt3TurboV8OffCount, 1.20);
 
     // Live FVoice WOT checks at 8200 RPM (GT3) and 250 km/h (SU7 Ultra EV).
     TourSound::FFrame Gt3Wot=Gt3Frame;
@@ -2865,13 +2927,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Sample Bank Completeness (61 WAVs) & Multi-Variation Round-Robin
+    // 1) Sample Bank Completeness (107 WAVs) & Multi-Variation Round-Robin
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
         TestTrue(FString::Printf(TEXT("Sample bank loads all %d production WAVs (%d loaded)"),
             TourSound::NumSampleIds, Bank->LoadedCount),
-            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 61);
+            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 107);
 
         const TourSound::ESampleGroup Stage3Groups[6] = {
             TourSound::ESampleGroup::ImpactHardBarrier,
@@ -4674,6 +4736,430 @@ bool FTourAudioMenuBgmTest::RunTest(const FString&)
     AddInfo(FString::Printf(
         TEXT("MenuBgm PASS: dur=%.2fs pk=%.2fdBFS rms=%.4f seam=%.5f/%.5f side/mid=%.3f mean=%.4fms/512"),
         DurationSec, PeakDbfs, Rms, SeamDeltaL, SeamDeltaR, SideMidRatio, MeanBlockMs));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioWave1CGt3EnginesTest, "UnrealTour.Audio.Wave1CGt3Engines",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioWave1CGt3EnginesTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    // 1. Verify 1:1 Wave 0 -> Wave 1C profile seam mapping and GT3 ICE classification.
+    TestEqual(TEXT("Gt3V8Amg maps to GT3_V8_AMG"),
+        TourSound::ToAudioVehicleProfile(ETourAudioProfileId::Gt3V8Amg), TourSound::EVehicleProfile::GT3_V8_AMG);
+    TestEqual(TEXT("Gt3TurboI6BmwM4 maps to GT3_TurboI6_BmwM4"),
+        TourSound::ToAudioVehicleProfile(ETourAudioProfileId::Gt3TurboI6BmwM4), TourSound::EVehicleProfile::GT3_TurboI6_BmwM4);
+    TestEqual(TEXT("Gt3TurboV8McLaren720S maps to GT3_TurboV8_McLaren720S"),
+        TourSound::ToAudioVehicleProfile(ETourAudioProfileId::Gt3TurboV8McLaren720S), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S);
+    TestTrue(TEXT("All 3 Wave 1C profiles classify as GT3 ICE"),
+        TourSound::IsGt3IceProfile(TourSound::EVehicleProfile::GT3_V8_AMG) &&
+        TourSound::IsGt3IceProfile(TourSound::EVehicleProfile::GT3_TurboI6_BmwM4) &&
+        TourSound::IsGt3IceProfile(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S));
+
+    // Exact Goertzel band peak detector for firing-order harmonic separation proofs.
+    auto GoertzelBandPeakPower = [&](const TArray<float>& Mono, double CenterHz, double HalfBandHz, double StepHz) -> double
+    {
+        const int32 N = Mono.Num();
+        if (N < 64) return 0.;
+        double BestPwr = 0.;
+        for (double Hz = FMath::Max(20., CenterHz - HalfBandHz); Hz <= CenterHz + HalfBandHz + 1e-6; Hz += StepHz)
+        {
+            const double W = 2.0 * UE_DOUBLE_PI * Hz / double(Rate);
+            const double Coeff = 2.0 * FMath::Cos(W);
+            double S0 = 0., S1 = 0., S2 = 0.;
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                S0 = double(Mono[I]) * Win + Coeff * S1 - S2;
+                S2 = S1; S1 = S0;
+            }
+            const double Pwr = FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.) / (double(N) * double(N));
+            BestPwr = FMath::Max(BestPwr, Pwr);
+        }
+        return BestPwr;
+    };
+
+    // Fast radix-2 FFT spectral summary (centroid + low/mid/turbo-HF band energy fractions).
+    struct FWave1CSpectrum
+    {
+        double CentroidHz = 0.;
+        double Frac60To350 = 0.;
+        double Frac350To1500 = 0.;
+        double Frac2500To7500 = 0.;
+        double Rms = 0.;
+        double Dc = 0.;
+        float Peak = 0.f;
+        float FinalBoost = 0.f;
+        bool bFinite = true;
+    };
+
+    auto AnalyzeMonoFft = [&](const TArray<float>& Mono, FWave1CSpectrum& Out)
+    {
+        constexpr int32 N = 4096;
+        if (Mono.Num() < N) return;
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        const int32 Start = Mono.Num() - N;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+            Re[I] = double(Mono[Start + I]) * Win;
+        }
+        for (int32 I = 1, J = 0; I < N; ++I)
+        {
+            int32 Bit = N >> 1;
+            for (; J & Bit; Bit >>= 1) J ^= Bit;
+            J ^= Bit;
+            if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+        }
+        for (int32 Len = 2; Len <= N; Len <<= 1)
+        {
+            const double Ang = -2.0 * UE_DOUBLE_PI / double(Len);
+            const double WLenRe = FMath::Cos(Ang), WLenIm = FMath::Sin(Ang);
+            for (int32 I = 0; I < N; I += Len)
+            {
+                double WRe = 1., WIm = 0.;
+                for (int32 J = 0; J < Len / 2; ++J)
+                {
+                    const double URe = Re[I + J], UIm = Im[I + J];
+                    const double VRe = Re[I + J + Len / 2] * WRe - Im[I + J + Len / 2] * WIm;
+                    const double VIm = Re[I + J + Len / 2] * WIm + Im[I + J + Len / 2] * WRe;
+                    Re[I + J] = URe + VRe; Im[I + J] = UIm + VIm;
+                    Re[I + J + Len / 2] = URe - VRe; Im[I + J + Len / 2] = UIm - VIm;
+                    const double NRe = WRe * WLenRe - WIm * WLenIm;
+                    WIm = WRe * WLenIm + WIm * WLenRe;
+                    WRe = NRe;
+                }
+            }
+        }
+        double Total = 0., Num = 0., ELo = 0., EMid = 0., EHi = 0.;
+        for (int32 K = 1; K < N / 2; ++K)
+        {
+            const double Hz = double(K) * double(Rate) / double(N);
+            const double P = Re[K] * Re[K] + Im[K] * Im[K];
+            Total += P;
+            Num += Hz * P;
+            if (Hz >= 60. && Hz < 350.) ELo += P;
+            if (Hz >= 350. && Hz < 1500.) EMid += P;
+            if (Hz >= 2500. && Hz < 7500.) EHi += P;
+        }
+        if (Total > 1e-18)
+        {
+            Out.CentroidHz = Num / Total;
+            Out.Frac60To350 = ELo / Total;
+            Out.Frac350To1500 = EMid / Total;
+            Out.Frac2500To7500 = EHi / Total;
+        }
+    };
+
+    auto RenderSteady = [&](const TourSound::FFrame& Frame, int32 WarmupBlocks, int32 MeasBlocks,
+        FWave1CSpectrum& OutSpec, double* OutMeanMs = nullptr) -> TArray<float>
+    {
+        TourSound::FVoice V(Rate);
+        TArray<float> Mono;
+        Mono.Reserve(MeasBlocks * Blk);
+        double SumSq = 0., Sum = 0., TotalSec = 0.;
+        OutSpec = {};
+        for (int32 B = 0; B < WarmupBlocks + MeasBlocks; ++B)
+        {
+            const double T0 = FPlatformTime::Seconds();
+            V.Render(Frame, Buf, Blk);
+            if (B >= WarmupBlocks)
+            {
+                TotalSec += FPlatformTime::Seconds() - T0;
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    OutSpec.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    OutSpec.Peak = FMath::Max(OutSpec.Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumSq += double(L) * L + double(R) * R;
+                    Sum += double(L) + double(R);
+                    Mono.Add(0.5f * (L + R));
+                }
+            }
+        }
+        OutSpec.Rms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(Mono.Num(), 1))));
+        OutSpec.Dc = FMath::Abs(Sum / (2. * double(FMath::Max(Mono.Num(), 1))));
+        OutSpec.FinalBoost = V.GetTurboBoost();
+        if (OutMeanMs) *OutMeanMs = TotalSec * 1000.0 / double(FMath::Max(MeasBlocks, 1));
+        AnalyzeMonoFft(Mono, OutSpec);
+        return Mono;
+    };
+
+    auto MakeEngineOnlyFrame = [](TourSound::EVehicleProfile Prof, float Rpm, float Redline, float Kph, float Thr)
+    {
+        TourSound::FFrame F;
+        F.Profile = Prof;
+        F.Master = 1.f; F.Engine = 1.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f;
+        F.bPhysicsGearbox = true;
+        F.Rpm = Rpm; F.RedlineRpm = Redline; F.SpeedKph = Kph; F.Gear = 5; F.Throttle = Thr; F.ForwardG = Thr * 0.65f;
+        return F;
+    };
+
+    // 2. Render all 5 GT3 engines at representative full-throttle WOT near redline.
+    FWave1CSpectrum AmgSpec, BmwSpec, MacSpec, V10Spec, F6Spec;
+    double AmgMs = 0., BmwMs = 0., MacMs = 0.;
+    const TArray<float> AmgMono = RenderSteady(MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_V8_AMG, 7000.f, 7500.f, 232.f, 1.f), 80, 96, AmgSpec, &AmgMs);
+    const TArray<float> BmwMono = RenderSteady(MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_TurboI6_BmwM4, 7000.f, 7200.f, 234.f, 1.f), 80, 96, BmwSpec, &BmwMs);
+    const TArray<float> MacMono = RenderSteady(MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 8000.f, 8200.f, 244.f, 1.f), 80, 96, MacSpec, &MacMs);
+    const TArray<float> V10Mono = RenderSteady(MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_V10, 8000.f, 8600.f, 236.f, 1.f), 80, 96, V10Spec);
+    const TArray<float> F6Mono  = RenderSteady(MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_Flat6, 8800.f, 9250.f, 248.f, 1.f), 80, 96, F6Spec);
+
+    // 2a. Zero-clipping (<= -1 dBFS => Peak <= 0.8913), zero-NaN, low-DC, WOT RMS parity, and < 0.1 ms/voice CPU budget!
+    auto CheckWotHealth = [&](const TCHAR* Name, const FWave1CSpectrum& S, double MeanMs)
+    {
+        const double DiffDb = 20.0 * FMath::LogX(10.0, (S.Rms + 1e-9) / (V10Spec.Rms + 1e-9));
+        TestTrue(FString::Printf(TEXT("%s WOT is finite, non-clipping (pk=%.4f<=0.891), low DC (%.6f), WOT parity (%+.2fdB)"),
+            Name, S.Peak, S.Dc, DiffDb),
+            S.bFinite && S.Peak <= 0.892f && S.Dc < 0.002 && S.Rms > 0.15 && S.Rms < 0.28 && FMath::Abs(DiffDb) < 2.5);
+        TestTrue(FString::Printf(TEXT("%s single-voice DSP cost < 0.10 ms / 512 frames (%.4f ms)"), Name, MeanMs),
+            MeanMs < 0.10);
+    };
+    CheckWotHealth(TEXT("AMG GT3 Evo"), AmgSpec, AmgMs);
+    CheckWotHealth(TEXT("BMW M4 GT3"), BmwSpec, BmwMs);
+    CheckWotHealth(TEXT("McLaren 720S GT3"), MacSpec, MacMs);
+
+    // 2b. AMG GT3 Evo (Cross-Plane 90-deg NA V8) spectral & firing-order proof:
+    //     At 7,000 RPM (f1 = 116.67 Hz): strong 1.5x/2.0x/2.5x/3.5x cross-plane sub-harmonics + lowest centroid + zero turbo boost!
+    const double AmgSubPwr = GoertzelBandPeakPower(AmgMono, 175.0, 12.0, 2.0)   // 1.5x
+                           + GoertzelBandPeakPower(AmgMono, 233.3, 12.0, 2.0)   // 2.0x
+                           + GoertzelBandPeakPower(AmgMono, 291.7, 12.0, 2.0)   // 2.5x
+                           + GoertzelBandPeakPower(AmgMono, 408.3, 12.0, 2.0);  // 3.5x
+    const double Amg4xPwr  = GoertzelBandPeakPower(AmgMono, 466.7, 12.0, 2.0);  // 4.0x
+    const double MacSubPwr = GoertzelBandPeakPower(MacMono, 200.0, 12.0, 2.0)   // 1.5x @ 8000
+                           + GoertzelBandPeakPower(MacMono, 266.7, 12.0, 2.0)   // 2.0x @ 8000
+                           + GoertzelBandPeakPower(MacMono, 333.3, 12.0, 2.0)   // 2.5x @ 8000
+                           + GoertzelBandPeakPower(MacMono, 466.7, 12.0, 2.0);  // 3.5x @ 8000
+    const double AmgVsMacSubDb = 10.0 * FMath::LogX(10.0, (AmgSubPwr + 1e-18) / (MacSubPwr + 1e-18));
+
+    TestTrue(FString::Printf(TEXT("AMG 6.2L NA Cross-Plane V8 has zero turbo boost (%.4f) and massive cross-plane sub-harmonic dominance over McLaren Flat-Plane V8 (+%.1f dB)"),
+        AmgSpec.FinalBoost, AmgVsMacSubDb),
+        AmgSpec.FinalBoost == 0.f && Amg4xPwr > 1e-7 && AmgVsMacSubDb > 10.0);
+    TestTrue(FString::Printf(TEXT("AMG Cross-Plane V8 has deepest spectral centroid (%.1f Hz) vs McLaren 720S (%.1f Hz), Huracan V10 (%.1f Hz), Porsche Flat-6 (%.1f Hz)"),
+        AmgSpec.CentroidHz, MacSpec.CentroidHz, V10Spec.CentroidHz, F6Spec.CentroidHz),
+        AmgSpec.CentroidHz < MacSpec.CentroidHz * 0.72 &&
+        AmgSpec.CentroidHz < V10Spec.CentroidHz * 0.78 &&
+        AmgSpec.CentroidHz < F6Spec.CentroidHz * 0.78);
+
+    // 2c. BMW M4 GT3 (3.0L Twin-Turbo Inline-6) spectral, firing-order & turbo spool/flutter proof:
+    //     At 7,000 RPM (f1 = 116.67 Hz): 3.0x = 350 Hz, 6.0x = 700 Hz, 9.0x = 1050 Hz dominate over 4.0x (467 Hz) & 5.0x (583 Hz)!
+    const double Bmw3x6xPwr = FMath::Max(GoertzelBandPeakPower(BmwMono, 350.0, 14.0, 2.0),
+                                         GoertzelBandPeakPower(BmwMono, 700.0, 14.0, 2.0));
+    const double Bmw4xPwr   = GoertzelBandPeakPower(BmwMono, 466.7, 14.0, 2.0);
+    const double Bmw5xPwr   = GoertzelBandPeakPower(BmwMono, 583.3, 14.0, 2.0);
+    const double BmwVs4xDb  = 10.0 * FMath::LogX(10.0, (Bmw3x6xPwr + 1e-18) / (Bmw4xPwr + 1e-18));
+    const double BmwVs5xDb  = 10.0 * FMath::LogX(10.0, (Bmw3x6xPwr + 1e-18) / (Bmw5xPwr + 1e-18));
+
+    // Compare BMW M4 with active boost vs zero-boost override to prove live turbo spool HF DSP contribution.
+    TourSound::FFrame BmwNoBoost = MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_TurboI6_BmwM4, 7000.f, 7200.f, 234.f, 1.f);
+    BmwNoBoost.TurboBoost = 0.f;
+    FWave1CSpectrum BmwNoBoostSpec;
+    RenderSteady(BmwNoBoost, 80, 96, BmwNoBoostSpec);
+
+    TestTrue(FString::Printf(TEXT("BMW M4 TT-I6 @ 7000 RPM is dominated by 3x/6x straight-6 orders over V8 4x (+%.1fdB) & V10 5x (+%.1fdB)"),
+        BmwVs4xDb, BmwVs5xDb),
+        BmwVs4xDb > 12.0 && BmwVs5xDb > 12.0);
+    TestTrue(FString::Printf(TEXT("BMW M4 spools twin-turbo boost (%.3f) adding measurable 2.5-7.5 kHz compressor whistle (boosted=%.3f > offBoost=%.3f) vs NA Flat-6 (boost=%.2f)"),
+        BmwSpec.FinalBoost, BmwSpec.Frac2500To7500, BmwNoBoostSpec.Frac2500To7500, F6Spec.FinalBoost),
+        BmwSpec.FinalBoost > 0.80f && F6Spec.FinalBoost == 0.f && BmwSpec.Frac2500To7500 > BmwNoBoostSpec.Frac2500To7500 * 1.15);
+
+    // 2d. McLaren 720S GT3 (4.0L Twin-Turbo Flat-Plane 180-deg V8) spectral, firing-order & turbo spool proof:
+    //     At 8,000 RPM (f1 = 133.33 Hz): 4.0x = 533.3 Hz, 8.0x = 1066.7 Hz dominate over V10 5.0x (666.7 Hz) & 6-cyl 3.0x (400 Hz)!
+    const double Mac4x8xPwr = FMath::Max(GoertzelBandPeakPower(MacMono, 533.3, 14.0, 2.0),
+                                         GoertzelBandPeakPower(MacMono, 1066.7, 14.0, 2.0));
+    const double Mac5xPwr   = GoertzelBandPeakPower(MacMono, 666.7, 14.0, 2.0);
+    const double Mac3xPwr   = GoertzelBandPeakPower(MacMono, 400.0, 14.0, 2.0);
+    const double MacVs5xDb  = 10.0 * FMath::LogX(10.0, (Mac4x8xPwr + 1e-18) / (Mac5xPwr + 1e-18));
+    const double MacVs3xDb  = 10.0 * FMath::LogX(10.0, (Mac4x8xPwr + 1e-18) / (Mac3xPwr + 1e-18));
+
+    TourSound::FFrame MacNoBoost = MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 8000.f, 8200.f, 244.f, 1.f);
+    MacNoBoost.TurboBoost = 0.f;
+    FWave1CSpectrum MacNoBoostSpec;
+    RenderSteady(MacNoBoost, 80, 96, MacNoBoostSpec);
+
+    TestTrue(FString::Printf(TEXT("McLaren 720S Flat-Plane TT-V8 @ 8000 RPM is dominated by 4x/8x over V10 5x (+%.1fdB) & I6 3x (+%.1fdB)"),
+        MacVs5xDb, MacVs3xDb),
+        MacVs5xDb > 12.0 && MacVs3xDb > 12.0);
+    TestTrue(FString::Printf(TEXT("McLaren 720S spools high-pressure twin-turbo boost (%.3f) adding crisp 2.5-7.5 kHz HF spool (boosted=%.3f > offBoost=%.3f) & higher centroid (%.1fHz > AMG %.1fHz)"),
+        MacSpec.FinalBoost, MacSpec.Frac2500To7500, MacNoBoostSpec.Frac2500To7500, MacSpec.CentroidHz, AmgSpec.CentroidHz),
+        MacSpec.FinalBoost > 0.80f && MacSpec.Frac2500To7500 > MacNoBoostSpec.Frac2500To7500 * 1.10 &&
+        MacSpec.CentroidHz > AmgSpec.CentroidHz * 1.40);
+
+    // 3. Full dynamic lifecycle test for ALL 3 new cars: Idle -> WOT pull -> Upshift Cut -> Lift-Off Overrun/Flutter -> AI Pass-By!
+    const TourSound::EVehicleProfile Wave1CProfiles[3] = {
+        TourSound::EVehicleProfile::GT3_V8_AMG,
+        TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+        TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S
+    };
+    const TCHAR* Wave1CNames[3] = { TEXT("AMG_V8"), TEXT("BMW_M4_TTI6"), TEXT("McLaren_720S_TTV8") };
+    const float Wave1CRedlines[3] = { 7500.f, 7200.f, 8200.f };
+    const bool Wave1CTurbo[3] = { false, true, true };
+
+    for (int32 PIdx = 0; PIdx < 3; ++PIdx)
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F = MakeEngineOnlyFrame(Wave1CProfiles[PIdx], 1300.f, Wave1CRedlines[PIdx], 0.f, 0.f);
+        F.Gear = 1;
+        bool bFin = true;
+        float Pk = 0.f;
+        double IdleSq = 0., PullSq = 0., ShiftSq = 0., LiftSq = 0.;
+
+        auto RunStage = [&](int32 Blocks, double& OutSq, TFunctionRef<void(int32)> UpdateFn)
+        {
+            OutSq = 0.;
+            for (int32 B = 0; B < Blocks; ++B)
+            {
+                UpdateFn(B);
+                V.Render(F, Buf, Blk);
+                for (float X : Buf)
+                {
+                    bFin &= FMath::IsFinite(X);
+                    Pk = FMath::Max(Pk, FMath::Abs(X));
+                    OutSq += double(X) * X;
+                }
+            }
+            OutSq = FMath::Sqrt(OutSq / double(Blocks * Blk * 2));
+        };
+
+        // 3a. Idle
+        RunStage(40, IdleSq, [&](int32) { F.Rpm = 1300.f; F.SpeedKph = 0.f; F.Throttle = 0.f; F.PhysicsShiftCut = 0.f; });
+        // 3b. WOT pull to near-redline (builds full boost on M4 & 720S)
+        RunStage(70, PullSq, [&](int32 B)
+        {
+            const float U = float(B) / 69.f;
+            F.Gear = 3;
+            F.Rpm = FMath::Lerp(3400.f, Wave1CRedlines[PIdx] - 250.f, U);
+            F.SpeedKph = FMath::Lerp(110.f, 215.f, U);
+            F.Throttle = 1.f;
+        });
+        const float PeakBoostBeforeLift = V.GetTurboBoost();
+        const uint64 TriggersBeforeShift = V.GetOneShotPool().GetTriggerCount();
+        // 3c. Crisp upshift ignition cut
+        RunStage(24, ShiftSq, [&](int32 B)
+        {
+            F.PhysicsShiftCut = (B < 7) ? 0.92f : 0.f;
+            F.Throttle = (B < 7) ? 0.f : 1.f;
+            if (B >= 7) { F.Gear = 4; F.Rpm = Wave1CRedlines[PIdx] - 1100.f; }
+        });
+        const uint64 TriggersAfterShift = V.GetOneShotPool().GetTriggerCount();
+        // 3d. High-RPM lift-off overrun + wastegate/BOV flutter (for TT cars)
+        RunStage(45, LiftSq, [&](int32 B)
+        {
+            F.PhysicsShiftCut = 0.f;
+            F.Throttle = 0.f;
+            F.Rpm = FMath::Max(3200.f, (Wave1CRedlines[PIdx] - 900.f) - 55.f * float(B));
+            F.SpeedKph = FMath::Max(120.f, 220.f - 1.5f * float(B));
+        });
+        const uint64 TriggersAfterLift = V.GetOneShotPool().GetTriggerCount();
+
+        TestTrue(FString::Printf(TEXT("%s lifecycle (idle=%.4f pull=%.4f shift=%.4f lift=%.4f pk=%.4f trig=%llu/%llu/%llu boost=%.2f)"),
+            Wave1CNames[PIdx], IdleSq, PullSq, ShiftSq, LiftSq, Pk,
+            TriggersBeforeShift, TriggersAfterShift, TriggersAfterLift, PeakBoostBeforeLift),
+            bFin && Pk <= 0.892f && IdleSq > 0.015 && PullSq > IdleSq * 1.8 &&
+            ShiftSq > 0.02 && LiftSq > 0.02 && TriggersAfterShift > TriggersBeforeShift &&
+            (!Wave1CTurbo[PIdx] || (PeakBoostBeforeLift > 0.75f && TriggersAfterLift > TriggersAfterShift)));
+
+        // 3e. AI distant spatial pass-by (-35m -> +35m Doppler flyby)
+        TourSound::FVoice RivV(Rate);
+        TourSound::FFrame RF;
+        RF.Profile = TourSound::EVehicleProfile::GT3_V10;
+        RF.Master = 1.f; RF.Engine = 0.f; RF.Wind = 0.f; RF.Tires = 0.f; RF.Brakes = 0.f; RF.Ambience = 0.5f; RF.Rivals = 1.f;
+        RF.NumRivals = 1;
+        bool bRivFin = true;
+        float RivPk = 0.f;
+        double RivSq = 0.;
+        for (int32 B = 0; B < 60; ++B)
+        {
+            const float Along = FMath::Lerp(-35.f, 35.f, float(B) / 59.f);
+            const float Lat = 4.5f;
+            const float Dist = FMath::Sqrt(Along * Along + Lat * Lat);
+            const float DirX = Along / FMath::Max(Dist, 0.5f);
+            TourSound::FRivalFrame& R = RF.RivalSlots[0];
+            R = {};
+            R.CarIndex = PIdx + 2;
+            R.Profile = Wave1CProfiles[PIdx];
+            R.DistanceM = Dist;
+            R.Pan = FMath::Clamp(Lat / FMath::Max(Dist, 1.5f), -1.f, 1.f);
+            R.FrontDot = DirX;
+            R.ExhaustDot = DirX;
+            R.RadialVelMps = -26.f * DirX;
+            R.SpeedKph = 240.f;
+            R.Rpm = Wave1CRedlines[PIdx] - 500.f;
+            R.RedlineRpm = Wave1CRedlines[PIdx];
+            R.Gear = 5;
+            R.Throttle = (B < 48) ? 1.f : 0.f;
+            R.bPhysicsGearbox = true;
+            RivV.Render(RF, Buf, Blk);
+            for (float X : Buf) { bRivFin &= FMath::IsFinite(X); RivPk = FMath::Max(RivPk, FMath::Abs(X)); RivSq += double(X) * X; }
+        }
+        const double RivRms = FMath::Sqrt(RivSq / double(60 * Blk * 2));
+        TestTrue(FString::Printf(TEXT("%s AI distant pass-by renders cleanly (rms=%.4f pk=%.4f)"), Wave1CNames[PIdx], RivRms, RivPk),
+            bRivFin && RivPk <= 0.892f && RivRms > 0.015);
+    }
+
+    // 4. Full 5-GT3 mixed-manufacturer 7-rival pack DSP budget (< 0.50 ms / 512 frames).
+    {
+        TourSound::FVoice PackVoice(Rate);
+        TourSound::FFrame PF = MakeEngineOnlyFrame(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 7900.f, 8200.f, 245.f, 1.f);
+        PF.Rivals = 1.f; PF.Tires = 1.f; PF.Brakes = 1.f; PF.Wind = 1.f; PF.Ambience = 1.f; PF.Impacts = 0.9f;
+        for (int32 W = 0; W < 4; ++W) PF.Road.AddWheel(1.f, 0.08f, 0.2f, 0.f, 0.25f, 0.04f);
+        PF.NumRivals = TourSound::MaxRivals;
+        const TourSound::EVehicleProfile PackProfiles[TourSound::MaxRivals] = {
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+            TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+            TourSound::EVehicleProfile::GT3_V10,
+            TourSound::EVehicleProfile::GT3_Flat6,
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::EV_SU7Ultra
+        };
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            TourSound::FRivalFrame& RF = PF.RivalSlots[R];
+            RF = {};
+            RF.CarIndex = R + 1;
+            RF.Profile = PackProfiles[R];
+            RF.DistanceM = 6.f + 8.f * float(R);
+            RF.Pan = (R % 2) ? 0.62f : -0.62f;
+            RF.FrontDot = 0.35f; RF.ExhaustDot = 0.85f;
+            RF.RadialVelMps = (R % 2) ? -10.f : 14.f;
+            RF.SpeedKph = 240.f;
+            RF.Rpm = (RF.Profile == TourSound::EVehicleProfile::GT3_Flat6) ? 8800.f
+                : (RF.Profile == TourSound::EVehicleProfile::GT3_V8_AMG ? 7100.f
+                : (RF.Profile == TourSound::EVehicleProfile::GT3_TurboI6_BmwM4 ? 6900.f : 7800.f));
+            RF.RedlineRpm = 8200.f;
+            RF.Gear = 5; RF.Throttle = 0.96f; RF.bPhysicsGearbox = true;
+            RF.MotorRpm = 20000.f; RF.MotorLoad = 0.90f;
+            RF.TireScrub = (R < 2) ? 0.50f : 0.f;
+        }
+        for (int32 B = 0; B < 24; ++B) PackVoice.Render(PF, Buf, Blk);
+        constexpr int32 BenchBlocks = 250;
+        double TotalSec = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            const double T0 = FPlatformTime::Seconds();
+            PackVoice.Render(PF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf) { bFin &= FMath::IsFinite(X); Peak = FMath::Max(Peak, FMath::Abs(X)); }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        TestTrue(FString::Printf(TEXT("5-GT3 mixed 7-rival pack stays finite, under -1dBFS (pk=%.4f), and < 0.50ms/512 frames (%.3fms)"), Peak, MeanMs),
+            bFin && Peak <= 0.892f && MeanMs < 0.50);
+        AddInfo(FString::Printf(
+            TEXT("Wave1C GT3 Spectral Gate PASS | Centroids: AMG=%.0fHz M4=%.0fHz 720S=%.0fHz V10=%.0fHz Flat6=%.0fHz | AMG/720S sub=+%.1fdB | M4 3x6x/4x=+%.1fdB (turboHF %.3f->%.3f) | 720S 4x8x/5x=+%.1fdB (turboHF %.3f->%.3f) | SingleVoice=%.3f/%.3f/%.3fms Pack7=%.3fms"),
+            AmgSpec.CentroidHz, BmwSpec.CentroidHz, MacSpec.CentroidHz, V10Spec.CentroidHz, F6Spec.CentroidHz,
+            AmgVsMacSubDb, BmwVs4xDb, BmwNoBoostSpec.Frac2500To7500, BmwSpec.Frac2500To7500,
+            MacVs5xDb, MacNoBoostSpec.Frac2500To7500, MacSpec.Frac2500To7500,
+            AmgMs, BmwMs, MacMs, MeanMs));
+    }
+
     return true;
 }
 #endif

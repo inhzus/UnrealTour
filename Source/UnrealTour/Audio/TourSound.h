@@ -24,6 +24,7 @@ public:
     int32 GetGear() const { return State.Gear; }
     float GetShiftCut() const { return Cut; }
     float GetLimiterCut() const { return LimiterCut; }
+    float GetTurboBoost() const { return TurboBoost; }
     float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
@@ -71,6 +72,7 @@ private:
         float Rpm = 950.f, SpeedKph = 0.f, Throttle = 0.f;
         float PrevThrottle = 0.f, Lift = 0.f, PopCooldown = 0.f;
         float LoadSmooth = 0.f, Overrun = 0.f;
+        float TurboBoost = 0.f, PrevTurboBoost = 0.f, TurboFlutterCooldown = 0.f;
         float MotorRpm = 0.f, MotorLoad = 0.f, RegenLoad = 0.f;
         float TireScrub = 0.f, Kerb = 0.f;
         float DistanceM = 100.f, Pan = 0.f, FrontDot = 0.f, ExhaustDot = 0.f;
@@ -83,6 +85,7 @@ private:
         // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
         double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
         double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
+        double Gt3TurboSpoolPos = 0.0;
         double EvLowPos = 0.0, EvHighPos = 0.0, EvRegenPos = 0.0;
         double SquealPos = 0.0, KerbPos = 0.0;
         FRivalOneShot OneShots[MaxRivalOneShots] = {};
@@ -223,6 +226,7 @@ private:
     double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
     double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
     double Gt3GearboxPos = 0.0;
+    double Gt3TurboSpoolPos = 0.0;
 
     double EvLowPos = 0.0;
     double EvHighPos = 0.0;
@@ -242,6 +246,7 @@ private:
     // Drive envelopes and event detectors.
     float ShiftTime = 0.f, Cut = 0.f, Blip = 0.f, Lift = 0.f;
     float Overrun = 0.f, LoadSmooth = 0.f;
+    float TurboBoost = 0.f, PrevTurboBoost = 0.f, TurboFlutterCooldown = 0.f;
     float RawTach = 950.f, RawThrottle = 0.f;
     float LimiterPhase = 0.f, LimiterCut = 0.f;
     float PopCooldown = 0.f;

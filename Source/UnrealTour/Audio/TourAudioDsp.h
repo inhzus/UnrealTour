@@ -69,6 +69,22 @@ struct FEngineAudioProfile
     float GearboxGearStep = 0.085f;
     float GearboxGainScale = 1.0f;
     float GearboxHoodBoost = 0.60f;
+
+    // Twin-turbocharger compressor spool & off-throttle wastegate/BOV flutter DSP parameters
+    // (bTurbocharged == false skips the turbo branch completely -> zero cycles on NA V10/Flat-6/AMG V8).
+    bool bTurbocharged = false;
+    TourSound::ESampleId TurboSpoolSample = TourSound::ESampleId::Count;
+    TourSound::ESampleGroup WastegateFlutterGroup = TourSound::ESampleGroup::Gt3ExhaustPop;
+    float TurboSpoolMinRpm = 2400.f;
+    float TurboSpoolFullRpm = 5600.f;
+    float TurboSpoolTauSec = 0.14f;
+    float TurboDumpTauSec = 0.045f;
+    float TurboPitchMin = 0.72f;
+    float TurboPitchMax = 1.48f;
+    float TurboSpoolGain = 0.34f;
+    float TurboHoodBoost = 0.42f;
+    float TurboFlutterGain = 0.66f;
+    float TurboFlutterShiftGain = 0.36f;
 };
 
 inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfile Profile)
@@ -129,10 +145,212 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxHoodBoost = 0.78f;
         return P;
     }();
+    static const FEngineAudioProfile MercedesAmgV8 = []()
+    {
+        // Mercedes-AMG GT3 Evo: 6.2L NA Cross-Plane 90-deg V8 (M159, ~7,500 RPM) + front-mid rear transaxle.
+        FEngineAudioProfile P = HuracanV10;
+        P.OnCount = TourSound::FSampleBank::Gt3V8AmgOnCount;
+        P.OnSamples[0] = TourSound::ESampleId::Gt3V8AmgOn1250;
+        P.OnSamples[1] = TourSound::ESampleId::Gt3V8AmgOn2400;
+        P.OnSamples[2] = TourSound::ESampleId::Gt3V8AmgOn3600;
+        P.OnSamples[3] = TourSound::ESampleId::Gt3V8AmgOn4900;
+        P.OnSamples[4] = TourSound::ESampleId::Gt3V8AmgOn6100;
+        P.OnSamples[5] = TourSound::ESampleId::Gt3V8AmgOn7300;
+        P.OnRpms[0] = 1250.f;
+        P.OnRpms[1] = 2400.f;
+        P.OnRpms[2] = 3600.f;
+        P.OnRpms[3] = 4900.f;
+        P.OnRpms[4] = 6100.f;
+        P.OnRpms[5] = 7300.f;
+
+        P.OffCount = TourSound::FSampleBank::Gt3V8AmgOffCount;
+        P.OffSamples[0] = TourSound::ESampleId::Gt3V8AmgOff2100;
+        P.OffSamples[1] = TourSound::ESampleId::Gt3V8AmgOff3800;
+        P.OffSamples[2] = TourSound::ESampleId::Gt3V8AmgOff5400;
+        P.OffSamples[3] = TourSound::ESampleId::Gt3V8AmgOff7000;
+        P.OffRpms[0] = 2100.f;
+        P.OffRpms[1] = 3800.f;
+        P.OffRpms[2] = 5400.f;
+        P.OffRpms[3] = 7000.f;
+
+        P.GearboxSample = TourSound::ESampleId::Gt3V8AmgGearbox;
+        P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3V8AmgUpshiftBark;
+        P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3V8AmgDownshiftBlip;
+        P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3V8AmgExhaustPop;
+
+        P.MinRpm = 850.f;
+        P.MaxRpm = 7800.f;
+        P.RevBaseRpm = 1100.f;
+        P.RevSpanRpm = 6400.f; // Rev == 1.0 at 7,500 RPM redline
+        P.IdleFloorBase = 0.25f;
+        P.IdleFloorRise = 0.14f;
+        P.MasterEngineGain = 0.72f;
+        P.SatDriveBase = 0.38f;
+        P.SatDriveRev = 0.74f;
+        P.SatAsym = 0.22f;
+        P.IntakePresence = 0.28f;
+        P.LimiterBaseHz = 14.f;
+        P.LimiterRevHz = 6.f;
+        P.ExhaustPopProbScale = 1.32f; // Iconic deep AMG deceleration burble & overrun pops
+
+        // Front-mid rear-mounted transaxle sequential whine (deeper, slightly softer than mid-rear cars).
+        P.GearboxPitchBase = 0.34f;
+        P.GearboxPitchSpeed = 1.50f;
+        P.GearboxGearBase = 0.58f;
+        P.GearboxGearStep = 0.080f;
+        P.GearboxGainScale = 0.88f;
+        P.GearboxHoodBoost = 0.48f;
+        P.bTurbocharged = false; // Strictly Naturally Aspirated!
+        return P;
+    }();
+    static const FEngineAudioProfile BmwM4TurboI6 = []()
+    {
+        // BMW M4 GT3: 3.0L Twin-Turbo Inline-6 (P58, ~7,200 RPM) + Xtrac sequential + twin-turbo spool/BOV.
+        FEngineAudioProfile P = HuracanV10;
+        P.OnCount = TourSound::FSampleBank::Gt3TurboI6OnCount;
+        P.OnSamples[0] = TourSound::ESampleId::Gt3TurboI6On1300;
+        P.OnSamples[1] = TourSound::ESampleId::Gt3TurboI6On2400;
+        P.OnSamples[2] = TourSound::ESampleId::Gt3TurboI6On3600;
+        P.OnSamples[3] = TourSound::ESampleId::Gt3TurboI6On4800;
+        P.OnSamples[4] = TourSound::ESampleId::Gt3TurboI6On6000;
+        P.OnSamples[5] = TourSound::ESampleId::Gt3TurboI6On7100;
+        P.OnRpms[0] = 1300.f;
+        P.OnRpms[1] = 2400.f;
+        P.OnRpms[2] = 3600.f;
+        P.OnRpms[3] = 4800.f;
+        P.OnRpms[4] = 6000.f;
+        P.OnRpms[5] = 7100.f;
+
+        P.OffCount = TourSound::FSampleBank::Gt3TurboI6OffCount;
+        P.OffSamples[0] = TourSound::ESampleId::Gt3TurboI6Off2200;
+        P.OffSamples[1] = TourSound::ESampleId::Gt3TurboI6Off3700;
+        P.OffSamples[2] = TourSound::ESampleId::Gt3TurboI6Off5300;
+        P.OffSamples[3] = TourSound::ESampleId::Gt3TurboI6Off6900;
+        P.OffRpms[0] = 2200.f;
+        P.OffRpms[1] = 3700.f;
+        P.OffRpms[2] = 5300.f;
+        P.OffRpms[3] = 6900.f;
+
+        P.GearboxSample = TourSound::ESampleId::Gt3TurboI6Gearbox;
+        P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3TurboI6UpshiftBark;
+        P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3TurboI6DownshiftBlip;
+        P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3TurboI6ExhaustPop;
+
+        P.MinRpm = 900.f;
+        P.MaxRpm = 7600.f;
+        P.RevBaseRpm = 1200.f;
+        P.RevSpanRpm = 6100.f; // Rev == 1.0 at 7,300 RPM redline
+        P.MasterEngineGain = 0.70f;
+        P.SatDriveBase = 0.34f;
+        P.SatDriveRev = 0.72f;
+        P.SatAsym = 0.16f;
+        P.IntakePresence = 0.40f;
+        P.LimiterBaseHz = 15.f;
+        P.LimiterRevHz = 6.5f;
+        P.ExhaustPopProbScale = 1.15f;
+
+        P.GearboxPitchBase = 0.37f;
+        P.GearboxPitchSpeed = 1.62f;
+        P.GearboxGearBase = 0.61f;
+        P.GearboxGearStep = 0.085f;
+        P.GearboxGainScale = 0.95f;
+        P.GearboxHoodBoost = 0.56f;
+
+        // Authentic P58 twin-turbo compressor spool + crisp off-throttle wastegate/BOV flutter!
+        P.bTurbocharged = true;
+        P.TurboSpoolSample = TourSound::ESampleId::Gt3TurboI6TurboSpool;
+        P.WastegateFlutterGroup = TourSound::ESampleGroup::Gt3TurboI6WastegateFlutter;
+        P.TurboSpoolMinRpm = 2300.f;
+        P.TurboSpoolFullRpm = 5400.f;
+        P.TurboSpoolTauSec = 0.14f;
+        P.TurboDumpTauSec = 0.045f;
+        P.TurboPitchMin = 0.74f;
+        P.TurboPitchMax = 1.46f;
+        P.TurboSpoolGain = 0.38f;
+        P.TurboHoodBoost = 0.48f;
+        P.TurboFlutterGain = 0.68f;
+        P.TurboFlutterShiftGain = 0.38f;
+        return P;
+    }();
+    static const FEngineAudioProfile McLaren720STurboV8 = []()
+    {
+        // McLaren 720S GT3: 4.0L Twin-Turbo Flat-Plane 180-deg V8 (M840T, ~8,200 RPM) + mid-rear sequential + high-pressure TT.
+        FEngineAudioProfile P = HuracanV10;
+        P.OnCount = TourSound::FSampleBank::Gt3TurboV8OnCount;
+        P.OnSamples[0] = TourSound::ESampleId::Gt3TurboV8On1400;
+        P.OnSamples[1] = TourSound::ESampleId::Gt3TurboV8On2700;
+        P.OnSamples[2] = TourSound::ESampleId::Gt3TurboV8On4100;
+        P.OnSamples[3] = TourSound::ESampleId::Gt3TurboV8On5500;
+        P.OnSamples[4] = TourSound::ESampleId::Gt3TurboV8On6900;
+        P.OnSamples[5] = TourSound::ESampleId::Gt3TurboV8On8100;
+        P.OnRpms[0] = 1400.f;
+        P.OnRpms[1] = 2700.f;
+        P.OnRpms[2] = 4100.f;
+        P.OnRpms[3] = 5500.f;
+        P.OnRpms[4] = 6900.f;
+        P.OnRpms[5] = 8100.f;
+
+        P.OffCount = TourSound::FSampleBank::Gt3TurboV8OffCount;
+        P.OffSamples[0] = TourSound::ESampleId::Gt3TurboV8Off2400;
+        P.OffSamples[1] = TourSound::ESampleId::Gt3TurboV8Off4300;
+        P.OffSamples[2] = TourSound::ESampleId::Gt3TurboV8Off6200;
+        P.OffSamples[3] = TourSound::ESampleId::Gt3TurboV8Off7900;
+        P.OffRpms[0] = 2400.f;
+        P.OffRpms[1] = 4300.f;
+        P.OffRpms[2] = 6200.f;
+        P.OffRpms[3] = 7900.f;
+
+        P.GearboxSample = TourSound::ESampleId::Gt3TurboV8Gearbox;
+        P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3TurboV8UpshiftBark;
+        P.DownshiftBlipGroup = TourSound::ESampleGroup::Gt3TurboV8DownshiftBlip;
+        P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3TurboV8ExhaustPop;
+
+        P.MinRpm = 950.f;
+        P.MaxRpm = 8500.f;
+        P.RevBaseRpm = 1300.f;
+        P.RevSpanRpm = 6900.f; // Rev == 1.0 at 8,200 RPM redline
+        P.MasterEngineGain = 0.70f;
+        P.SatDriveBase = 0.35f;
+        P.SatDriveRev = 0.76f;
+        P.SatAsym = 0.15f;
+        P.IntakePresence = 0.44f;
+        P.LimiterBaseHz = 18.f;
+        P.LimiterRevHz = 7.5f;
+        P.ExhaustPopProbScale = 1.24f;
+
+        P.GearboxPitchBase = 0.40f;
+        P.GearboxPitchSpeed = 1.72f;
+        P.GearboxGearBase = 0.64f;
+        P.GearboxGearStep = 0.090f;
+        P.GearboxGainScale = 1.04f;
+        P.GearboxHoodBoost = 0.68f;
+
+        // High-pressure M840T twin-turbo spool + crisp rapid wastegate flutter!
+        P.bTurbocharged = true;
+        P.TurboSpoolSample = TourSound::ESampleId::Gt3TurboV8TurboSpool;
+        P.WastegateFlutterGroup = TourSound::ESampleGroup::Gt3TurboV8WastegateFlutter;
+        P.TurboSpoolMinRpm = 2600.f;
+        P.TurboSpoolFullRpm = 6200.f;
+        P.TurboSpoolTauSec = 0.11f;
+        P.TurboDumpTauSec = 0.040f;
+        P.TurboPitchMin = 0.78f;
+        P.TurboPitchMax = 1.54f;
+        P.TurboSpoolGain = 0.40f;
+        P.TurboHoodBoost = 0.52f;
+        P.TurboFlutterGain = 0.66f;
+        P.TurboFlutterShiftGain = 0.40f;
+        return P;
+    }();
     switch (Profile)
     {
     case TourSound::EVehicleProfile::GT3_Flat6:
         return Porsche992Flat6;
+    case TourSound::EVehicleProfile::GT3_V8_AMG:
+        return MercedesAmgV8;
+    case TourSound::EVehicleProfile::GT3_TurboI6_BmwM4:
+        return BmwM4TurboI6;
+    case TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S:
+        return McLaren720STurboV8;
     case TourSound::EVehicleProfile::GT3_V10:
     default:
         return HuracanV10;

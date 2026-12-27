@@ -61,6 +61,14 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             TriggerEgoOneShot(EngProf.UpshiftBarkGroup, 0.94f + 0.14f * Rev, 0.82f, 0.82f);
         else if (Thr > 0.25f)
             TriggerEgoOneShot(EngProf.ExhaustPopGroup, 0.98f + 0.10f * Rng.NextSigned(), 0.58f, 0.55f);
+
+        // Twin-turbo upshift pressure-release flutter on high-boost shift cut.
+        if (EngProf.bTurbocharged && TurboBoost > 0.48f && TurboFlutterCooldown <= 0.f)
+        {
+            TriggerEgoOneShot(EngProf.WastegateFlutterGroup, 0.96f + 0.14f * TurboBoost,
+                EngProf.TurboFlutterShiftGain * TurboBoost, 0.62f);
+            TurboFlutterCooldown = 0.26f;
+        }
     }
 
     if (State.bPhysicsGearbox)
@@ -158,6 +166,56 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             * (1.f + EngProf.GearboxHoodBoost * State.Hood) * EngProf.GearboxGainScale;
     }
 
+    // Twin-turbocharger boost pressure, continuous compressor spool & off-throttle wastegate/BOV flutter.
+    // Skipped completely for NA profiles (Huracan V10, Porsche 992 Flat-6, Mercedes-AMG V8 -> 0 extra cycles).
+    const FSample* TurboSample = nullptr;
+    double TurboStep = 0.0;
+    float TurboGain = 0.f;
+    if (EngProf.bTurbocharged)
+    {
+        float TargetBoost = 0.f;
+        if (State.TurboBoost >= 0.f && FMath::IsFinite(State.TurboBoost))
+        {
+            TargetBoost = Unit(State.TurboBoost);
+        }
+        else
+        {
+            const float ExhaustFlow = FMath::SmoothStep(EngProf.TurboSpoolMinRpm, EngProf.TurboSpoolFullRpm, Rpm);
+            const float ThrDemand = 0.12f + 0.88f * FMath::Max(Thr, 0.55f * Blip);
+            TargetBoost = Unit(ExhaustFlow * ThrDemand * (1.f - 0.52f * Cut));
+        }
+        const float Tau = (TargetBoost >= TurboBoost) ? EngProf.TurboSpoolTauSec : EngProf.TurboDumpTauSec;
+        const float BoostAlpha = 1.f - FMath::Exp(-SubDt / FMath::Max(Tau, 0.01f));
+        PrevTurboBoost = TurboBoost;
+        TurboBoost += BoostAlpha * (TargetBoost - TurboBoost);
+
+        TurboFlutterCooldown = FMath::Max(0.f, TurboFlutterCooldown - SubDt);
+        if (PrevTurboBoost > 0.40f && Thr < 0.18f && TurboFlutterCooldown <= 0.f)
+        {
+            const float FlutterPitch = 0.90f + 0.22f * PrevTurboBoost + 0.05f * Rng.NextSigned();
+            const float FlutterGain = EngProf.TurboFlutterGain * FMath::SmoothStep(0.32f, 0.95f, PrevTurboBoost);
+            TriggerEgoOneShot(EngProf.WastegateFlutterGroup, FlutterPitch, FlutterGain, 0.72f);
+            TurboFlutterCooldown = 0.38f;
+        }
+
+        TurboSample = Bank->GetSample(EngProf.TurboSpoolSample);
+        if (TurboSample && TurboBoost > 0.04f)
+        {
+            const float TurboPitch = FMath::Lerp(EngProf.TurboPitchMin, EngProf.TurboPitchMax,
+                Unit(0.35f * Rev + 0.65f * TurboBoost));
+            TurboStep = double(FMath::Clamp(TurboPitch, 0.55f, 1.95f)) * double(RateScale);
+            TurboGain = FMath::SmoothStep(0.08f, 0.95f, TurboBoost)
+                * (0.42f + 0.58f * LoadSmooth)
+                * (1.f + EngProf.TurboHoodBoost * State.Hood)
+                * EngProf.TurboSpoolGain;
+        }
+    }
+    else
+    {
+        TurboBoost = 0.f;
+        PrevTurboBoost = 0.f;
+    }
+
     const float RearPersp = 1.f - 0.18f * State.Hood;
     const float IntakePresence = EngProf.IntakePresence * State.Hood;
     const float FarRoll = 1.f - 0.18f * Unit(State.Far);
@@ -207,13 +265,21 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             GbR *= GbGain;
         }
 
+        float TbL = 0.f, TbR = 0.f;
+        if (TurboSample && TurboGain > 0.001f)
+        {
+            SampleLoopCubic(*TurboSample, Gt3TurboSpoolPos, TurboStep, TbL, TbR);
+            TbL *= TurboGain;
+            TbR *= TurboGain;
+        }
+
         HoodLpL += HoodLpCoef * (EngL - HoodLpL);
         HoodLpR += HoodLpCoef * (EngR - HoodLpR);
         const float IntakeHiL = EngL - HoodLpL;
         const float IntakeHiR = EngR - HoodLpR;
 
-        EgoBus.BufL[I] += EngL * RearPersp + IntakeHiL * IntakePresence + GbL;
-        EgoBus.BufR[I] += EngR * RearPersp + IntakeHiR * IntakePresence + GbR;
+        EgoBus.BufL[I] += EngL * RearPersp + IntakeHiL * IntakePresence + GbL + TbL;
+        EgoBus.BufR[I] += EngR * RearPersp + IntakeHiR * IntakePresence + GbR + TbR;
     }
 }
 

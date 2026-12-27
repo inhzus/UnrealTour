@@ -355,6 +355,61 @@ bool FTourAudioBenchTest::RunTest(const FString&)
         }
     });
 
+    // 9c. Wave 1C 8-second rev-pull + upshift + lift-off flutter + downshift audition clips
+    //     for Mercedes-AMG GT3 Evo (NA Cross-Plane V8), BMW M4 GT3 (TT Inline-6), and McLaren 720S GT3 (Flat-Plane TT V8).
+    auto RenderWave1CAudition = [&](const TCHAR* Name, TourSound::EVehicleProfile Prof, float IdleRpm, float RedlineRpm)
+    {
+        Render(Name, 8.0, [&](TourSound::FFrame& F, double T)
+        {
+            Stem(F);
+            F.Profile = Prof;
+            F.bPhysicsGearbox = true;
+            F.RedlineRpm = RedlineRpm;
+            if (T < 0.8)
+            {
+                // Idle + quick launch rev
+                F.Gear = 1;
+                F.Rpm = IdleRpm + (T > 0.55 ? float((T - 0.55) / 0.25) * 1800.f : 0.f);
+                F.SpeedKph = 0.f;
+                F.Throttle = (T > 0.55) ? 0.85f : 0.f;
+                F.ForwardG = 0.f;
+            }
+            else if (T < 5.0)
+            {
+                // Hard WOT pull across gears 1 -> 4 with crisp ignition-cut upshifts
+                const double Pt = T - 0.8;
+                const int32 GearIdx = FMath::Clamp(int32(Pt / 1.05), 0, 3);
+                const float LocalT = float(FMath::Fmod(Pt, 1.05)) / 1.05f;
+                F.Gear = GearIdx + 1;
+                const float LowRpm = FMath::Lerp(IdleRpm + 1400.f, RedlineRpm * 0.68f, GearIdx > 0 ? 1.f : 0.f);
+                F.Rpm = FMath::Lerp(LowRpm, RedlineRpm - 120.f, LocalT);
+                F.SpeedKph = 35.f + 46.f * float(GearIdx) + 42.f * LocalT;
+                F.Throttle = (LocalT > 0.93f) ? 0.f : 1.f;
+                F.PhysicsShiftCut = (LocalT > 0.93f) ? 0.92f : 0.f;
+                F.PhysicsBlip = 0.f;
+                F.ForwardG = 0.82f;
+            }
+            else
+            {
+                // Sudden high-boost throttle lift (triggers wastegate flutter on TT cars + burble on AMG) & 3 downshift blips
+                const double Bt = T - 5.0;
+                const int32 Step = FMath::Clamp(int32(Bt / 0.75), 0, 3);
+                const float LocalT = float(FMath::Fmod(Bt, 0.75)) / 0.75f;
+                F.Gear = FMath::Max(1, 4 - Step);
+                const float BaseRpm = FMath::Lerp(RedlineRpm * 0.90f, RedlineRpm * 0.52f, LocalT);
+                F.Rpm = FMath::Clamp(BaseRpm + ((Step > 0 && LocalT < 0.16f) ? 950.f : 0.f), IdleRpm, RedlineRpm);
+                F.SpeedKph = FMath::Max(55.f, 225.f - 52.f * float(Bt));
+                F.Throttle = 0.f;
+                F.PhysicsShiftCut = 0.f;
+                F.PhysicsBlip = (Step > 0 && LocalT < 0.16f) ? 0.86f : 0.f;
+                F.ForwardG = -1.40f;
+            }
+        });
+    };
+    RenderWave1CAudition(TEXT("Engine_AMG_GT3_V8_Preview"), TourSound::EVehicleProfile::GT3_V8_AMG, 1250.f, 7500.f);
+    RenderWave1CAudition(TEXT("Engine_BMW_M4_GT3_TTI6_Preview"), TourSound::EVehicleProfile::GT3_TurboI6_BmwM4, 1300.f, 7200.f);
+    RenderWave1CAudition(TEXT("Engine_McLaren_720S_GT3_TTV8_Preview"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1400.f, 8200.f);
+
     // 10. Stage 1 full-load 8-bus + mixed-GT3 7-rival (V10 + Flat-6 + SU7) + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
     {
         TourSound::FVoice BenchVoice(Rate);

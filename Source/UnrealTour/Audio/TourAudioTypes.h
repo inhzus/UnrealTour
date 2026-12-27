@@ -45,10 +45,13 @@ static constexpr int32 MaxScrapeChannels = static_cast<int32>(EScrapeChannel::Co
 
 enum class EVehicleProfile : uint8
 {
-    GT3_V10     = 0, // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
-    EV_SU7Ultra = 1, // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
-    GT3_Flat6   = 2, // Porsche 911 GT3 R (992) (4.2L NA Flat-6 + 6-spd sequential)
-    Count       = 3
+    GT3_V10                 = 0, // Lamborghini Huracan GT3 EVO2 (5.2L NA V10 + straight-cut 6-spd sequential)
+    EV_SU7Ultra             = 1, // Xiaomi SU7 Ultra (tri-motor track EV + inverter + regen)
+    GT3_Flat6               = 2, // Porsche 911 GT3 R (992) (4.2L NA Flat-6 + 6-spd sequential)
+    GT3_V8_AMG              = 3, // Mercedes-AMG GT3 Evo (6.2L NA Cross-Plane 90-deg V8 M159 + transaxle 6-spd)
+    GT3_TurboI6_BmwM4       = 4, // BMW M4 GT3 (3.0L Twin-Turbo Inline-6 P58 + turbo spool/BOV + 6-spd sequential)
+    GT3_TurboV8_McLaren720S = 5, // McLaren 720S GT3 (4.0L Twin-Turbo Flat-Plane 180-deg V8 M840T + turbo spool/BOV)
+    Count                   = 6
 };
 
 FORCEINLINE bool IsGt3IceProfile(EVehicleProfile Profile)
@@ -60,14 +63,13 @@ FORCEINLINE EVehicleProfile ToAudioVehicleProfile(ETourAudioProfileId Id)
 {
     switch (Id)
     {
-    case ETourAudioProfileId::EvSu7Ultra:         return EVehicleProfile::EV_SU7Ultra;
-    case ETourAudioProfileId::Gt3Flat6Porsche992: return EVehicleProfile::GT3_Flat6;
-    // Wave 1C audio seams (temporary fallback -> GT3_V10 until dedicated V8 / TT-I6 / Flat-Plane TT-V8 WAV banks land).
-    case ETourAudioProfileId::Gt3V8Amg:
-    case ETourAudioProfileId::Gt3TurboI6BmwM4:
-    case ETourAudioProfileId::Gt3TurboV8McLaren720S:
+    case ETourAudioProfileId::EvSu7Ultra:            return EVehicleProfile::EV_SU7Ultra;
+    case ETourAudioProfileId::Gt3Flat6Porsche992:    return EVehicleProfile::GT3_Flat6;
+    case ETourAudioProfileId::Gt3V8Amg:              return EVehicleProfile::GT3_V8_AMG;
+    case ETourAudioProfileId::Gt3TurboI6BmwM4:       return EVehicleProfile::GT3_TurboI6_BmwM4;
+    case ETourAudioProfileId::Gt3TurboV8McLaren720S: return EVehicleProfile::GT3_TurboV8_McLaren720S;
     case ETourAudioProfileId::Gt3V10Huracan:
-    default:                                      return EVehicleProfile::GT3_V10;
+    default:                                         return EVehicleProfile::GT3_V10;
     }
 }
 
@@ -224,6 +226,8 @@ struct FRivalFrame
     float PhysicsShiftCut = 0.f;
     float PhysicsBlip = 0.f;
     bool bPhysicsLimiter = false;
+    // Optional normalized turbo boost override [0..1]; < 0 uses internal physical spool model for TT profiles.
+    float TurboBoost = -1.f;
     float MotorRpm = 0.f;
     float MotorLoad = 0.f;
     float RegenLoad = 0.f;
@@ -255,6 +259,8 @@ struct FFrame
     float PhysicsShiftCut = 0.f;
     float PhysicsBlip = 0.f;
     bool bPhysicsLimiter = false;
+    // Optional normalized turbo boost override [0..1]; < 0 uses internal physical spool model for TT profiles.
+    float TurboBoost = -1.f;
     // Live EV tri-motor telemetry (used by EV_SU7Ultra profile).
     float MotorRpm = 0.f;    // Mean tri-motor rotor RPM (0..27200)
     float MotorLoad = 0.f;   // Normalized traction power [0..1]

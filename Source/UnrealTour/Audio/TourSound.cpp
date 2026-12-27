@@ -65,6 +65,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.RedlineRpm = Target.RedlineRpm;
     State.bPhysicsGearbox = Target.bPhysicsGearbox;
     State.bPhysicsLimiter = Target.bPhysicsLimiter;
+    State.TurboBoost = Target.TurboBoost;
     State.Gear = Target.Gear;
     const float ResetMaxRpm = IsGt3IceProfile(State.Profile)
         ? FMath::Max(9000.f, GetEngineAudioProfile(State.Profile).MaxRpm)
@@ -93,7 +94,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
-    Gt3GearboxPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
+    Gt3GearboxPos = Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
     TiresBrakes.Reset();
 
@@ -107,6 +108,9 @@ void FVoice::ResetVoiceState(const FFrame& Target)
         : Unit((State.Rpm - 1200.f) / 7400.f);
     LoadSmooth = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.MotorLoad : Unit(State.Throttle * 0.90f + 0.78f * Blip);
     Overrun = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.RegenLoad : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * State.Throttle);
+    TurboBoost = 0.f;
+    PrevTurboBoost = 0.f;
+    TurboFlutterCooldown = 0.f;
     RawTach = State.Rpm;
     RawThrottle = State.Throttle;
     LimiterPhase = 0.f;
@@ -418,6 +422,7 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     State.RedlineRpm = Target.RedlineRpm;
     State.bPhysicsGearbox = Target.bPhysicsGearbox;
     State.bPhysicsLimiter = Target.bPhysicsLimiter;
+    State.TurboBoost = Target.TurboBoost;
     SelectGear(Target);
     if (IsGt3IceProfile(State.Profile) && State.Throttle > 0.5f && Target.Throttle < 0.12f)
     {

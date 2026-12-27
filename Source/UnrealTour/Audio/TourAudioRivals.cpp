@@ -26,6 +26,7 @@ void FVoice::FRivalVoice::Reset()
     Rpm = 950.f; SpeedKph = 0.f; Throttle = 0.f;
     PrevThrottle = 0.f; Lift = 0.f; PopCooldown = 0.f;
     LoadSmooth = 0.f; Overrun = 0.f;
+    TurboBoost = 0.f; PrevTurboBoost = 0.f; TurboFlutterCooldown = 0.f;
     MotorRpm = 0.f; MotorLoad = 0.f; RegenLoad = 0.f;
     TireScrub = 0.f; Kerb = 0.f;
     DistanceM = 100.f; Pan = 0.f; FrontDot = 0.f; ExhaustDot = 0.f;
@@ -36,6 +37,7 @@ void FVoice::FRivalVoice::Reset()
     bBlipEngaged = false;
     for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = 0.0;
     for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = 0.0;
+    Gt3TurboSpoolPos = 0.0;
     EvLowPos = EvHighPos = EvRegenPos = SquealPos = KerbPos = 0.0;
     for (int32 I = 0; I < MaxRivalOneShots; ++I) OneShots[I] = {};
     AirLp = 0.f;
@@ -90,6 +92,7 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     const uint32 Seed = uint32(FMath::Max(CarIndex, 0) + 1);
     for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(Seed * 7919u + uint32(I) * 2311u);
     for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(Seed * 6131u + uint32(I) * 1997u);
+    Gt3TurboSpoolPos = double(Seed * 4817u);
     EvLowPos = double(Seed * 5381u);
     EvHighPos = double(Seed * 4219u);
     EvRegenPos = double(Seed * 3571u);
@@ -254,6 +257,37 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     const int32 GIdx = FMath::Clamp(static_cast<int32>(Group), 0, NumSampleGroups - 1);
                     return Bank->PickGroupSample(Group, GroupCursors[GIdx]);
                 };
+
+                if (EngProf.bTurbocharged)
+                {
+                    float TargetBoost = 0.f;
+                    if (Src.TurboBoost >= 0.f && FMath::IsFinite(Src.TurboBoost))
+                    {
+                        TargetBoost = Unit(Src.TurboBoost);
+                    }
+                    else
+                    {
+                        const float ExhaustFlow = FMath::SmoothStep(EngProf.TurboSpoolMinRpm, EngProf.TurboSpoolFullRpm, RV.Rpm);
+                        TargetBoost = Unit(ExhaustFlow * (0.12f + 0.88f * RV.Throttle) * (1.f - 0.52f * RV.Cut));
+                    }
+                    const float Tau = (TargetBoost >= RV.TurboBoost) ? EngProf.TurboSpoolTauSec : EngProf.TurboDumpTauSec;
+                    const float BoostAlpha = 1.f - FMath::Exp(-SubDt / FMath::Max(Tau, 0.01f));
+                    RV.PrevTurboBoost = RV.TurboBoost;
+                    RV.TurboBoost += BoostAlpha * (TargetBoost - RV.TurboBoost);
+                    RV.TurboFlutterCooldown = FMath::Max(0.f, RV.TurboFlutterCooldown - SubDt);
+                    if (RV.PrevTurboBoost > 0.42f && TargetThr < 0.18f && RV.TurboFlutterCooldown <= 0.f && RV.DistanceM < 65.f)
+                    {
+                        if (const FSample* FlutS = PickOneShot(EngProf.WastegateFlutterGroup))
+                            RV.TriggerOneShot(*FlutS, (0.92f + 0.20f * RV.PrevTurboBoost) * RV.Detune * RV.Doppler,
+                                EngProf.TurboFlutterGain * 0.82f * FMath::SmoothStep(0.32f, 0.95f, RV.PrevTurboBoost));
+                        RV.TurboFlutterCooldown = 0.42f;
+                    }
+                }
+                else
+                {
+                    RV.TurboBoost = 0.f;
+                    RV.PrevTurboBoost = 0.f;
+                }
 
                 RV.PopCooldown = FMath::Max(0.f, RV.PopCooldown - SubDt);
                 if (RV.PrevThrottle > 0.50f && TargetThr < 0.15f)
@@ -422,6 +456,17 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float SatAsym = EngProf.SatAsym * RV.LoadSmooth * (0.40f + 0.60f * Rev);
                 const float SatNorm = 1.f / (1.f + 0.36f * (SatDrive - 1.f));
 
+                const FSample* RivTurboSample = (EngProf.bTurbocharged && RV.TurboBoost > 0.05f)
+                    ? Bank->GetSample(EngProf.TurboSpoolSample) : nullptr;
+                const double RivTurboStep = RivTurboSample
+                    ? double(FMath::Clamp(FMath::Lerp(EngProf.TurboPitchMin, EngProf.TurboPitchMax,
+                        Unit(0.35f * Rev + 0.65f * RV.TurboBoost)), 0.55f, 1.95f) * PitchMul)
+                    : 0.0;
+                const float RivTurboGain = RivTurboSample
+                    ? (FMath::SmoothStep(0.08f, 0.95f, RV.TurboBoost) * (0.42f + 0.58f * RV.LoadSmooth)
+                        * EngProf.TurboSpoolGain * 0.85f)
+                    : 0.f;
+
                 for (int32 I = 0; I < Count; ++I)
                 {
                     GainL += StepGainL;
@@ -439,6 +484,8 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     const float EngRaw = (OnS * OnWeight + OffS * OffWeight) * EngGain;
                     const float D = EngRaw * SatDrive;
                     float Mono = FastTanh(D + SatAsym * D * D) * SatNorm;
+                    if (RivTurboSample && RivTurboGain > 0.002f)
+                        Mono += SampleLoopLinearMono(*RivTurboSample, RV.Gt3TurboSpoolPos, RivTurboStep) * RivTurboGain;
 
                     for (int32 K = 0; K < MaxRivalOneShots; ++K)
                     {

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourCollisionModel.h"
 
 // Step 11B-1: Pure deterministic gamepad haptics synthesizer (SI units, zero
 // UObject/world dependencies). Maps 960 Hz / 60 Hz vehicle telemetry into
@@ -139,6 +140,47 @@ namespace TourHaptics
         // Asymmetric Envelope Shaping.
         inline constexpr double AttackTauS = 0.015;               // [Tuned] s (15 ms), fast attack for crisp kerb & ABS edges
         inline constexpr double ReleaseTauS = 0.065;              // [Tuned] s (65 ms), smooth release to prevent 60 Hz motor stutter
+
+        // Wave 2A: Directional L/R Two-Stage Impact Thud & Continuous Surface Scrape (FTourCollisionEvent).
+        inline constexpr double CollisionSidePrimaryShare = 0.75;       // [Tuned] dimensionless, 75% hit-side motor bias
+        inline constexpr double CollisionSideOppositeShare = 0.25;      // [Tuned] dimensionless, 25% opposite-side cross-bleed
+        inline constexpr double CollisionCenterDeadbandYM = 0.12;       // [Tuned] m, +/-12 cm centerline band -> symmetric 50%/50%
+        inline constexpr double CollisionFullSideYM = 0.35;             // [Tuned] m, lateral offset reaching full 75%/25% L/R bias
+        inline constexpr double CollisionOnsetVnMps = 0.45;             // [Tuned] m/s, normal impact speed onset floor (Wave 2A RFC)
+        inline constexpr double CollisionFullVnMps = 14.0;              // [Tuned] m/s, full-scale impact saturation speed
+        inline constexpr double CollisionMinOnsetAmp = 0.08;            // [Tuned] dimensionless, tactile onset floor at 0.45 m/s
+        inline constexpr double CollisionSpeedExponent = 0.55;          // [Tuned] dimensionless, concave psychophysical impact curve
+        inline constexpr double ReferenceVehicleMassKg = 1300.0;        // [Real] kg, FIA GT3 BoP reference chassis mass (Huracan/992)
+        inline constexpr double MinVehicleMassWeight = 0.85;            // [Tuned] dimensionless, lower vehicle mass weight clamp
+        inline constexpr double MaxVehicleMassWeight = 1.35;            // [Tuned] dimensionless, upper vehicle mass weight clamp (SU7 2435 kg)
+        inline constexpr double CollisionPunchMassScaleBlend = 0.25;    // [Tuned] dimensionless, initial punch boost from vehicle mass
+        inline constexpr double CollisionTailTauMassScaleBlend = 0.50;  // [Tuned] dimensionless, longer chassis ring-down for heavier cars
+        inline constexpr double CollisionPunchTauS = 0.080;             // [Tuned] s (80 ms), Stage 1 sharp initial heavy motor punch decay
+        inline constexpr double CollisionTailTauS = 0.240;              // [Tuned] s (240 ms), Stage 2 short chassis settle decay tail (at 1300 kg)
+        inline constexpr double CollisionPunchMixShare = 0.65;          // [Tuned] dimensionless, Stage 1 punch blend weight
+        inline constexpr double CollisionTailMixShare = 0.35;           // [Tuned] dimensionless, Stage 2 chassis settle blend weight
+        inline constexpr double CollisionEnvCutoff = 1e-4;              // [Tuned] dimensionless, exact-zero denormal cutoff
+        inline constexpr double CollisionScrapeOnsetVtMps = 1.0;        // [Tuned] m/s, continuous scrape tangential onset (matches Wave 2C Audio)
+        inline constexpr double CollisionScrapeFullVtMps = 25.0;        // [Tuned] m/s (90 km/h), full-scale tangential scrape saturation
+        inline constexpr double CollisionScrapeMinOnsetAmp = 0.12;      // [Tuned] dimensionless, scrape onset floor at 1.0 m/s
+        inline constexpr double CollisionScrapeSpeedExponent = 0.65;    // [Tuned] dimensionless, concave tangential slide speed ramp
+        inline constexpr double CollisionScrapeAttackTauS = 0.025;      // [Tuned] s (25 ms), smooth scrape onset attack
+        inline constexpr double CollisionScrapeDecayTauS = 0.090;       // [Tuned] s (90 ms), clean exponential decay to 0 when contact ends
+        inline constexpr double CollisionScrapeCarrierBase = 0.78;      // [Tuned] dimensionless, continuous scrape DC floor
+        inline constexpr double CollisionScrapeCarrierMod = 0.22;       // [Tuned] dimensionless, continuous scrape rhythmic AC texture
+        // Per-material continuous scrape gains & carrier frequencies (Concrete / Armco / Tyre / CarChassis).
+        inline constexpr double ScrapeConcreteHeavyMaxAmp = 0.58;       // [Tuned] dimensionless, coarse brushed concrete heavy grind (mu=0.42)
+        inline constexpr double ScrapeConcreteLightMaxAmp = 0.62;       // [Tuned] dimensionless, concrete high-freq grit rasp
+        inline constexpr double ScrapeConcreteFreqHz = 26.0;            // [Tuned] Hz, gritty concrete contact chatter carrier
+        inline constexpr double ScrapeArmcoHeavyMaxAmp = 0.48;          // [Tuned] dimensionless, corrugated steel Armco heavy rumble (mu=0.24)
+        inline constexpr double ScrapeArmcoLightMaxAmp = 0.50;          // [Tuned] dimensionless, Armco metallic rib buzz
+        inline constexpr double ScrapeArmcoFreqHz = 32.0;               // [Tuned] Hz, corrugated steel guardrail rib cadence
+        inline constexpr double ScrapeCarChassisHeavyMaxAmp = 0.36;     // [Tuned] dimensionless, painted carbon/metal door rub heavy layer (mu=0.18)
+        inline constexpr double ScrapeCarChassisLightMaxAmp = 0.42;     // [Tuned] dimensionless, bodywork panel-on-panel rub light layer
+        inline constexpr double ScrapeCarChassisFreqHz = 22.0;          // [Tuned] Hz, carbon/composite bodywork rub texture
+        inline constexpr double ScrapeTyreHeavyMaxAmp = 0.52;           // [Tuned] dimensionless, FIA rubber tyre barrier heavy drag (mu=0.72)
+        inline constexpr double ScrapeTyreLightMaxAmp = 0.18;           // [Tuned] dimensionless, muffled rubber high-freq rasp
+        inline constexpr double ScrapeTyreFreqHz = 14.0;                // [Tuned] Hz, low-frequency rubber belt drag carrier
     }
 
     struct FHapticsConfig
@@ -201,6 +243,15 @@ namespace TourHaptics
         // Envelope shaping.
         double AttackTauS = Defaults::AttackTauS;                         // s
         double ReleaseTauS = Defaults::ReleaseTauS;                       // s
+        // Wave 2A: directional two-stage collision thud & continuous surface scrape.
+        double CollisionOnsetVnMps = Defaults::CollisionOnsetVnMps;             // m/s
+        double CollisionFullVnMps = Defaults::CollisionFullVnMps;               // m/s
+        double CollisionPunchTauS = Defaults::CollisionPunchTauS;               // s
+        double CollisionTailTauS = Defaults::CollisionTailTauS;                 // s
+        double CollisionScrapeOnsetVtMps = Defaults::CollisionScrapeOnsetVtMps; // m/s
+        double CollisionScrapeFullVtMps = Defaults::CollisionScrapeFullVtMps;   // m/s
+        double CollisionScrapeAttackTauS = Defaults::CollisionScrapeAttackTauS; // s
+        double CollisionScrapeDecayTauS = Defaults::CollisionScrapeDecayTauS;   // s
     };
 
     struct FHapticsInput
@@ -233,6 +284,9 @@ namespace TourHaptics
         double WheelGravelDust[4] = {};                                   // [0..1] GravelDustIntensity
         double WheelVSlipLonMps[4] = {};                                  // m/s, signed VSlipLonMps
         double WheelOmegaRad[4] = {};                                     // rad/s, physical WheelOmegaRad
+        // Wave 2A: authoritative Physics-Thread collision telemetry & vehicle mass for directional thud + scrape.
+        FTourCollisionEvent CollisionEvent;                               // read-only PT->GT collision snapshot
+        double VehicleMassKg = Defaults::ReferenceVehicleMassKg;          // kg, vehicle chassis mass for thud tail weight
     };
 
     struct FHapticsOutput
@@ -259,11 +313,25 @@ namespace TourHaptics
         double PrevLoadN[4] = {};
         int32 PrevAbsCycles[4] = {};
         double HitEnvelope = 0.0;
+        // Wave 2A: directional L/R two-stage collision thud & continuous scrape envelopes (0=Left, 1=Right).
+        double CollisionPunchEnv[2] = {};
+        double CollisionTailEnv[2] = {};
+        double CollisionTailTauS = Defaults::CollisionTailTauS;
+        double ScrapeHeavyEnv[2] = {};
+        double ScrapeLightEnv[2] = {};
+        double ScrapePhaseRad = 0.0;
+        double ScrapeCarrierHz = Defaults::ScrapeArmcoFreqHz;
         double SmoothLL = 0.0, SmoothLS = 0.0, SmoothRL = 0.0, SmoothRS = 0.0;
         bool bInitialized = false;
 
         void Reset() { *this = FHapticsState{}; }
     };
+
+    // Computes peak-normalized directional L/R weights from chassis-local impact Y (m; Y < 0 left, Y > 0 right):
+    //   - Left hit  (Y <= -0.35 m): OutLeft = 1.000, OutRight = 0.333 -> exact 75% / 25% L/R share
+    //   - Center    (|Y| <= 0.12 m): OutLeft = 0.667, OutRight = 0.667 -> exact 50% / 50% symmetry
+    //   - Right hit (Y >= +0.35 m): OutLeft = 0.333, OutRight = 1.000 -> exact 25% / 75% L/R share
+    void ComputeCollisionSideWeights(double LocalPointYM, double& OutLeftWeight, double& OutRightWeight);
 
     // Synthesizes one deterministic haptics step in [0, 1] per channel.
     // Any non-finite input is sanitized to 0; disabled/suppressed gates zero

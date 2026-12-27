@@ -779,3 +779,126 @@ struct FTourCollisionEvent
         TangentialVtMps = FMath::Max(TangentialVtMps, Other.TangentialVtMps);
     }
 };
+
+// ============================================================================
+// Wave 2A: Pure Deterministic 400 Hz DirectInput8 FFB CollisionTorqueNm Model
+//
+// Consumes FTourCollisionEvent strictly read-only to synthesize a signed,
+// wrist-safe steering-wheel rim shock torque (N*m, + = right) decaying
+// exponentially with tau = 0.055 s and hard-clamped to +/-10.0 N*m.
+// ============================================================================
+namespace TourCollisionModel
+{
+    // [Tuned] Minimum chassis velocity change (m/s) to excite collision rim torque;
+    // rejects benign solver contact micro-jitter on direct-drive wheels.
+    inline constexpr double FfbCollisionMinDeltaVMps        = 0.35;  // m/s
+    // [Tuned] Minimum normal impact closing speed (m/s) matching Wave 2A haptics onset floor.
+    inline constexpr double FfbCollisionMinClosingVnMps     = 0.45;  // m/s
+    // [Tuned] Lateral chassis DeltaV-to-rim-torque gain (N*m per m/s; Wave 2A RFC = 1.4).
+    // Right-side hit pushes chassis left (LocalDeltaVMps.Y < 0) -> positive (+) rightward rim kick.
+    inline constexpr double FfbCollisionLateralGainNmPerMps = 1.40;  // N*m/(m/s)
+    // [Tuned] Fore/aft lever-arm modulation scaling lateral rim kick stronger on front-axle hits
+    // (+X > 0) and softer on rear-axle hits (-X < 0).
+    inline constexpr double FfbCollisionFrontLeverGainNmPerMps = 0.45; // N*m/(m/s)
+    // [Tuned] Off-center longitudinal drag snag torque gain from (LocalPointM.Y / RefHalfWidth) * (-LocalDeltaVMps.X);
+    // front-right corner snag (Y > 0, DeltaV.X < 0) pulls rim right (+), matching rigid-body yaw torque.
+    inline constexpr double FfbCollisionLongLeverGainNmPerMps  = 0.65; // N*m/(m/s)
+    // [Tuned] Fallback lateral scaling when a synthetic event supplies ClosingVnMps & LocalPointM.Y with zero DeltaV.
+    inline constexpr double FfbCollisionClosingFallbackScale   = 0.50; // dimensionless
+    // [Tuned] Dead-center lateral band (m) below which symmetric head-on/rear hits produce zero side torque.
+    inline constexpr double FfbCollisionCenterDeadbandYM       = 0.05; // m
+    // [Real] Reference race-car half-length (m; SU7=2.44 m, Huracan=2.34 m, 992=2.33 m).
+    inline constexpr double FfbCollisionRefHalfLengthM         = 2.35; // m
+    // [Real] Reference race-car half-width (m; SU7=0.98 m, Huracan=1.025 m, 992=1.0245 m).
+    inline constexpr double FfbCollisionRefHalfWidthM          = 1.00; // m
+    // [Tuned] Wrist-safe hard ceiling on signed collision rim shock torque (N*m, Wave 2A RFC +/-10.0 N*m).
+    inline constexpr double FfbCollisionTorqueMaxNm            = 10.0; // N*m
+    // [Tuned] Exponential collision rim shock decay time constant (s, 55 ms per Wave 2A RFC).
+    inline constexpr double FfbCollisionDecayTauS              = 0.055; // s
+    // [Tuned] Exact-zero denormal cutoff (N*m) preventing lingering micro-torque during clean driving.
+    inline constexpr double FfbCollisionCutoffNm               = 1.e-4; // N*m
+
+    // Computes signed, safety-clamped steering-wheel collision rim torque (N*m, + = right)
+    // strictly read-only from FTourCollisionEvent. Returns exact 0.0 for invalid, non-finite,
+    // sub-threshold, or dead-center symmetric impacts.
+    inline double ComputeCollisionFfbTorqueNm(const FTourCollisionEvent& Event)
+    {
+        if (!Event.bValid)
+        {
+            return 0.0;
+        }
+        if (!FMath::IsFinite(Event.LocalDeltaVMps.X) || !FMath::IsFinite(Event.LocalDeltaVMps.Y) || !FMath::IsFinite(Event.LocalDeltaVMps.Z) ||
+            !FMath::IsFinite(Event.LocalPointM.X)    || !FMath::IsFinite(Event.LocalPointM.Y)    || !FMath::IsFinite(Event.LocalPointM.Z))
+        {
+            return 0.0;
+        }
+
+        const double ClosingVn = (FMath::IsFinite(Event.ClosingVnMps) && Event.ClosingVnMps > 0.0)
+            ? Event.ClosingVnMps : 0.0;
+        const double DeltaVSpeed = Event.LocalDeltaVMps.Size();
+        if (DeltaVSpeed < FfbCollisionMinDeltaVMps && ClosingVn < FfbCollisionMinClosingVnMps)
+        {
+            return 0.0;
+        }
+
+        const double NormX = FMath::Clamp(Event.LocalPointM.X / FfbCollisionRefHalfLengthM, -1.0, 1.0);
+        const double AbsY = FMath::Abs(Event.LocalPointM.Y);
+        const double NormY = (AbsY <= FfbCollisionCenterDeadbandYM)
+            ? 0.0
+            : FMath::Clamp(Event.LocalPointM.Y / FfbCollisionRefHalfWidthM, -1.0, 1.0);
+
+        const double LatTermNm        = -Event.LocalDeltaVMps.Y * FfbCollisionLateralGainNmPerMps;
+        const double FrontLeverTermNm = -NormX * Event.LocalDeltaVMps.Y * FfbCollisionFrontLeverGainNmPerMps;
+        const double LongLeverTermNm  =  NormY * (-Event.LocalDeltaVMps.X) * FfbCollisionLongLeverGainNmPerMps;
+        double RawTorqueNm = LatTermNm + FrontLeverTermNm + LongLeverTermNm;
+
+        // If an event carries normal closing speed & off-center contact point with negligible DeltaV,
+        // derive a bounded directional kick toward the contacted side (+Y right -> +, -Y left -> -).
+        if (FMath::Abs(RawTorqueNm) < 1.e-6 && ClosingVn >= FfbCollisionMinClosingVnMps && NormY != 0.0)
+        {
+            RawTorqueNm = NormY * ClosingVn * FfbCollisionLateralGainNmPerMps * FfbCollisionClosingFallbackScale;
+        }
+
+        if (!FMath::IsFinite(RawTorqueNm))
+        {
+            return 0.0;
+        }
+        return FMath::Clamp(RawTorqueNm, -FfbCollisionTorqueMaxNm, FfbCollisionTorqueMaxNm);
+    }
+
+    // Injects an impact's signed collision torque into persistent state with hard safety saturation.
+    // Returns true iff a non-zero torque contribution was applied.
+    inline bool InjectCollisionFfbTorque(double& InOutTorqueNm, const FTourCollisionEvent& Event)
+    {
+        if (!FMath::IsFinite(InOutTorqueNm))
+        {
+            InOutTorqueNm = 0.0;
+        }
+        const double AddedNm = ComputeCollisionFfbTorqueNm(Event);
+        if (FMath::Abs(AddedNm) <= 0.0)
+        {
+            return false;
+        }
+        InOutTorqueNm = FMath::Clamp(InOutTorqueNm + AddedNm, -FfbCollisionTorqueMaxNm, FfbCollisionTorqueMaxNm);
+        return true;
+    }
+
+    // Decays persistent collision rim torque exponentially with tau = 0.055 s, snapping to exact 0.0 below cutoff.
+    inline void DecayCollisionFfbTorque(double& InOutTorqueNm, double DtS)
+    {
+        if (!FMath::IsFinite(InOutTorqueNm) || FMath::Abs(InOutTorqueNm) <= 0.0)
+        {
+            InOutTorqueNm = 0.0;
+            return;
+        }
+        if (!FMath::IsFinite(DtS) || DtS <= 0.0)
+        {
+            return;
+        }
+        InOutTorqueNm *= FMath::Exp(-DtS / FfbCollisionDecayTauS);
+        if (FMath::Abs(InOutTorqueNm) < FfbCollisionCutoffNm)
+        {
+            InOutTorqueNm = 0.0;
+        }
+    }
+} // namespace TourCollisionModel

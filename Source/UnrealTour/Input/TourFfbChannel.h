@@ -27,6 +27,15 @@ namespace TourFfbConstants
     // [Tuned] Wait-free bounded retry limit on consumer ReadLatest before
     // falling back to the previously read snapshot (dimensionless count).
     inline constexpr int32 SeqlockMaxRetries = 8; // retries
+
+    // [Tuned] Wave 2A hard safety ceiling on signed collision rim shock torque (N*m).
+    // Capped at 10.0 N*m (~55.6% of 18 N*m GT3 peak before soft tanh saturation) so
+    // heavy wall/car impacts feel authoritative without unsafe direct-drive wrist snaps.
+    inline constexpr double CollisionTorqueMaxNm = 10.0; // N*m
+
+    // [Tuned] Wave 2A exponential decay time constant for collision rim shock (s, 55 ms)
+    // per Item 251 Wave 2A RFC.
+    inline constexpr double CollisionDecayTauS = 0.055; // s
 }
 
 struct alignas(TourFfbConstants::CacheLineBytes) FTourFfbSnapshot
@@ -39,9 +48,10 @@ struct alignas(TourFfbConstants::CacheLineBytes) FTourFfbSnapshot
     double SpeedMps = 0.0;                                             // m/s, vehicle ground speed
     float Gain = TourFfbConstants::DefaultFfbGain;                     // dimensionless [0.0, 1.5]
     float Damping = TourFfbConstants::DefaultFfbDamping;               // dimensionless [0.0, 1.0]
+    float CollisionTorqueNm = 0.0f;                                    // N*m, signed safety-clamped collision rim shock (+ = right, tau=55 ms)
     uint8 bActive = 0;                                                 // 0 = paused/menu/unfocused -> force 0
     uint8 bInvert = 0;                                                 // 1 = invert constant-force polarity
-    uint16 Reserved = 0;                                               // explicit alignment padding
+    uint16 Reserved = 0;                                               // explicit alignment padding (zero hidden padding bytes)
 };
 
 static_assert(std::is_trivially_copyable_v<FTourFfbSnapshot>,

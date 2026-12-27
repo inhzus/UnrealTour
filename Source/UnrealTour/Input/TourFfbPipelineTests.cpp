@@ -79,6 +79,7 @@ public:
             Snap.SpeedMps = 10.0 + static_cast<double>(K) * 0.01;
             Snap.Gain = 1.0f;
             Snap.Damping = 0.15f;
+            Snap.CollisionTorqueNm = static_cast<float>((K % 21) - 10) * 0.5f;
             Snap.bActive = static_cast<uint8>(K & 1);
             Snap.bInvert = static_cast<uint8>((K >> 1) & 1);
             Snap.Reserved = static_cast<uint16>(K & 0xFFFF);
@@ -154,6 +155,7 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
         First.SpeedMps = 55.0;
         First.Gain = 1.1f;
         First.Damping = 0.2f;
+        First.CollisionTorqueNm = -4.25f;
         First.bActive = 1;
         First.bInvert = 1;
         Channel->Publish(First);
@@ -164,6 +166,7 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
         TestEqual(TEXT("Round-trip SteeringWheelTorqueNm matches"), Out.SteeringWheelTorqueNm, 7.5, 1e-12);
         TestEqual(TEXT("Round-trip KerbImpulseNm matches"), Out.KerbImpulseNm, -2.0, 1e-12);
         TestEqual(TEXT("Round-trip AbsPulseNm matches"), Out.AbsPulseNm, 1.25, 1e-12);
+        TestEqual(TEXT("Round-trip CollisionTorqueNm matches"), static_cast<double>(Out.CollisionTorqueNm), -4.25, 1e-6);
         TestEqual(TEXT("Round-trip bInvert matches"), Out.bInvert, static_cast<uint8>(1));
 
         Channel->Reset();
@@ -197,6 +200,7 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
                     && FMath::Abs(Sample.KerbImpulseNm - (-static_cast<double>(K) * 0.125)) < 1e-9
                     && FMath::Abs(Sample.AbsPulseNm - static_cast<double>(K) * 0.0625) < 1e-9
                     && FMath::Abs(Sample.SpeedMps - (10.0 + static_cast<double>(K) * 0.01)) < 1e-9
+                    && FMath::Abs(static_cast<double>(Sample.CollisionTorqueNm) - static_cast<double>((K % 21) - 10) * 0.5) < 1e-6
                     && Sample.bActive == static_cast<uint8>(K & 1)
                     && Sample.bInvert == static_cast<uint8>((K >> 1) & 1)
                     && Sample.Reserved == static_cast<uint16>(K & 0xFFFF);

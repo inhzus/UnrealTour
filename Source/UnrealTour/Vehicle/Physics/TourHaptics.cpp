@@ -59,7 +59,63 @@ inline double SmoothAsymmetric(double Current, double Target, double Dt, double 
     const double Alpha = 1.0 - FMath::Exp(-Dt / Tau);
     return UnitClamp(Cur + (Tgt - Cur) * Alpha);
 }
+
+struct FScrapeMaterialProfile
+{
+    double HeavyMaxAmp = Defaults::ScrapeArmcoHeavyMaxAmp;
+    double LightMaxAmp = Defaults::ScrapeArmcoLightMaxAmp;
+    double CarrierHz = Defaults::ScrapeArmcoFreqHz;
+};
+
+inline FScrapeMaterialProfile SelectScrapeMaterialProfile(uint8 MaterialByte)
+{
+    using TourCollisionModel::ECollisionSurface;
+    FScrapeMaterialProfile Profile;
+    switch (static_cast<ECollisionSurface>(MaterialByte))
+    {
+    case ECollisionSurface::ConcreteWall:
+        Profile.HeavyMaxAmp = Defaults::ScrapeConcreteHeavyMaxAmp;
+        Profile.LightMaxAmp = Defaults::ScrapeConcreteLightMaxAmp;
+        Profile.CarrierHz = Defaults::ScrapeConcreteFreqHz;
+        break;
+    case ECollisionSurface::CarChassis:
+        Profile.HeavyMaxAmp = Defaults::ScrapeCarChassisHeavyMaxAmp;
+        Profile.LightMaxAmp = Defaults::ScrapeCarChassisLightMaxAmp;
+        Profile.CarrierHz = Defaults::ScrapeCarChassisFreqHz;
+        break;
+    case ECollisionSurface::TyreBarrier:
+        Profile.HeavyMaxAmp = Defaults::ScrapeTyreHeavyMaxAmp;
+        Profile.LightMaxAmp = Defaults::ScrapeTyreLightMaxAmp;
+        Profile.CarrierHz = Defaults::ScrapeTyreFreqHz;
+        break;
+    case ECollisionSurface::ArmcoBarrier:
+    default:
+        Profile.HeavyMaxAmp = Defaults::ScrapeArmcoHeavyMaxAmp;
+        Profile.LightMaxAmp = Defaults::ScrapeArmcoLightMaxAmp;
+        Profile.CarrierHz = Defaults::ScrapeArmcoFreqHz;
+        break;
+    }
+    return Profile;
+}
 } // namespace
+
+void ComputeCollisionSideWeights(double LocalPointYM, double& OutLeftWeight, double& OutRightWeight)
+{
+    const double SafeY = FiniteOr(LocalPointYM, 0.0);
+    const double AbsY = FMath::Abs(SafeY);
+    double SideBias = 0.0;
+    if (AbsY > Defaults::CollisionCenterDeadbandYM)
+    {
+        const double SideMag = Smooth01(Defaults::CollisionCenterDeadbandYM, Defaults::CollisionFullSideYM, AbsY);
+        SideBias = (SafeY > 0.0) ? SideMag : -SideMag;
+    }
+    const double HalfDiff = 0.5 * (Defaults::CollisionSidePrimaryShare - Defaults::CollisionSideOppositeShare);
+    const double LeftShare = 0.5 - HalfDiff * SideBias;
+    const double RightShare = 0.5 + HalfDiff * SideBias;
+    const double InvPrimary = 1.0 / Defaults::CollisionSidePrimaryShare;
+    OutLeftWeight = UnitClamp(LeftShare * InvPrimary);
+    OutRightWeight = UnitClamp(RightShare * InvPrimary);
+}
 
 FHapticsOutput Step(const FHapticsInput& In, double Dt,
     const FHapticsConfig& Cfg, FHapticsState& State)
@@ -121,6 +177,10 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         State.SmoothRL = 0.0;
         State.SmoothRS = 0.0;
         State.HitEnvelope = 0.0;
+        State.CollisionPunchEnv[0] = State.CollisionPunchEnv[1] = 0.0;
+        State.CollisionTailEnv[0] = State.CollisionTailEnv[1] = 0.0;
+        State.ScrapeHeavyEnv[0] = State.ScrapeHeavyEnv[1] = 0.0;
+        State.ScrapeLightEnv[0] = State.ScrapeLightEnv[1] = 0.0;
         for (int32 I = 0; I < 4; ++I)
         {
             State.PrevLoadN[I] = LoadN[I];
@@ -279,6 +339,127 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     }
     const double HitHeavy = State.HitEnvelope;
 
+    // 1c2. Wave 2A: Directional L/R two-stage collision thud (0.45 m/s onset, 75%/25% L/R bias,
+    // 50%/50% center symmetry, mass-scaled settle tail) + continuous surface scrape channel.
+    // Executes strictly 0 modulation when no collision event or residual envelope is active
+    // (100% bit-identical non-collision driving haptics).
+    double CollisionHeavySide[2] = {0.0, 0.0};
+    double CollisionScrapeLightSide[2] = {0.0, 0.0};
+    const bool bHasCollisionState =
+        State.CollisionPunchEnv[0] > 0.0 || State.CollisionPunchEnv[1] > 0.0 ||
+        State.CollisionTailEnv[0] > 0.0  || State.CollisionTailEnv[1] > 0.0 ||
+        State.ScrapeHeavyEnv[0] > 0.0    || State.ScrapeHeavyEnv[1] > 0.0 ||
+        State.ScrapeLightEnv[0] > 0.0    || State.ScrapeLightEnv[1] > 0.0;
+    if (In.CollisionEvent.bValid || bHasCollisionState)
+    {
+        const double PunchTauS = FMath::Max(1e-4, FiniteOr(Cfg.CollisionPunchTauS, Defaults::CollisionPunchTauS));
+        const double ActiveTailTauS = FMath::Max(1e-4, FiniteOr(State.CollisionTailTauS, Defaults::CollisionTailTauS));
+        const double PunchDecay = (SafeDt > 0.0) ? FMath::Exp(-SafeDt / PunchTauS) : 1.0;
+        const double TailDecay = (SafeDt > 0.0) ? FMath::Exp(-SafeDt / ActiveTailTauS) : 1.0;
+
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            State.CollisionPunchEnv[Side] = UnitClamp(State.CollisionPunchEnv[Side]) * PunchDecay;
+            State.CollisionTailEnv[Side] = UnitClamp(State.CollisionTailEnv[Side]) * TailDecay;
+            if (State.CollisionPunchEnv[Side] < Defaults::CollisionEnvCutoff) State.CollisionPunchEnv[Side] = 0.0;
+            if (State.CollisionTailEnv[Side] < Defaults::CollisionEnvCutoff) State.CollisionTailEnv[Side] = 0.0;
+        }
+
+        double TargetScrapeHeavy[2] = {0.0, 0.0};
+        double TargetScrapeLight[2] = {0.0, 0.0};
+        if (In.CollisionEvent.bValid)
+        {
+            double SideWeight[2] = {0.0, 0.0};
+            ComputeCollisionSideWeights(In.CollisionEvent.LocalPointM.Y, SideWeight[0], SideWeight[1]);
+
+            const double ClosingVnMps = NonNeg(In.CollisionEvent.ClosingVnMps);
+            const double OnsetVnMps = FMath::Max(0.0, FiniteOr(Cfg.CollisionOnsetVnMps, Defaults::CollisionOnsetVnMps));
+            const double FullVnMps = FMath::Max(OnsetVnMps + 1e-3, FiniteOr(Cfg.CollisionFullVnMps, Defaults::CollisionFullVnMps));
+
+            // Two-stage impact thud strictly gated at normal impact onset floor (0.45 m/s).
+            if (ClosingVnMps >= OnsetVnMps)
+            {
+                const double DvX = FiniteOr(In.CollisionEvent.LocalDeltaVMps.X, 0.0);
+                const double DvY = FiniteOr(In.CollisionEvent.LocalDeltaVMps.Y, 0.0);
+                const double DvZ = FiniteOr(In.CollisionEvent.LocalDeltaVMps.Z, 0.0);
+                const double DeltaVSpeedMps = FMath::Sqrt(DvX * DvX + DvY * DvY + DvZ * DvZ);
+                const double EffectiveSpeedMps = FMath::Max(ClosingVnMps, DeltaVSpeedMps);
+
+                const double SpeedU = FMath::Clamp((EffectiveSpeedMps - OnsetVnMps) / (FullVnMps - OnsetVnMps), 0.0, 1.0);
+                const double BaseStrength = Defaults::CollisionMinOnsetAmp
+                    + (1.0 - Defaults::CollisionMinOnsetAmp) * FMath::Pow(SpeedU, Defaults::CollisionSpeedExponent);
+
+                const double SafeMassKg = (FMath::IsFinite(In.VehicleMassKg) && In.VehicleMassKg > 0.0)
+                    ? In.VehicleMassKg : Defaults::ReferenceVehicleMassKg;
+                const double MassWeight = FMath::Clamp(
+                    SafeMassKg / Defaults::ReferenceVehicleMassKg,
+                    Defaults::MinVehicleMassWeight,
+                    Defaults::MaxVehicleMassWeight);
+
+                const double PunchAmp = UnitClamp(BaseStrength * FMath::Lerp(1.0, MassWeight, Defaults::CollisionPunchMassScaleBlend));
+                const double TailAmp = UnitClamp(BaseStrength * MassWeight);
+                const double BaseTailTauS = FMath::Max(1e-4, FiniteOr(Cfg.CollisionTailTauS, Defaults::CollisionTailTauS));
+                State.CollisionTailTauS = BaseTailTauS * FMath::Lerp(1.0, MassWeight, Defaults::CollisionTailTauMassScaleBlend);
+
+                for (int32 Side = 0; Side < 2; ++Side)
+                {
+                    State.CollisionPunchEnv[Side] = FMath::Max(State.CollisionPunchEnv[Side], UnitClamp(PunchAmp * SideWeight[Side]));
+                    State.CollisionTailEnv[Side] = FMath::Max(State.CollisionTailEnv[Side], UnitClamp(TailAmp * SideWeight[Side]));
+                }
+            }
+
+            // Continuous wall/chassis scrape rumble modulated by tangential slide speed & surface material.
+            const double TangentialVtMps = NonNeg(In.CollisionEvent.TangentialVtMps);
+            const double ScrapeOnsetMps = FMath::Max(0.0, FiniteOr(Cfg.CollisionScrapeOnsetVtMps, Defaults::CollisionScrapeOnsetVtMps));
+            const double ScrapeFullMps = FMath::Max(ScrapeOnsetMps + 1e-3, FiniteOr(Cfg.CollisionScrapeFullVtMps, Defaults::CollisionScrapeFullVtMps));
+            if (TangentialVtMps >= ScrapeOnsetMps)
+            {
+                const double ScrapeU = FMath::Clamp((TangentialVtMps - ScrapeOnsetMps) / (ScrapeFullMps - ScrapeOnsetMps), 0.0, 1.0);
+                const double ScrapeSpeedEnv = Defaults::CollisionScrapeMinOnsetAmp
+                    + (1.0 - Defaults::CollisionScrapeMinOnsetAmp) * FMath::Pow(ScrapeU, Defaults::CollisionScrapeSpeedExponent);
+                const FScrapeMaterialProfile Mat = SelectScrapeMaterialProfile(In.CollisionEvent.Material);
+                State.ScrapeCarrierHz = Mat.CarrierHz;
+                for (int32 Side = 0; Side < 2; ++Side)
+                {
+                    TargetScrapeHeavy[Side] = UnitClamp(Mat.HeavyMaxAmp * ScrapeSpeedEnv * SideWeight[Side]);
+                    TargetScrapeLight[Side] = UnitClamp(Mat.LightMaxAmp * ScrapeSpeedEnv * SideWeight[Side]);
+                }
+            }
+        }
+
+        const double ScrapeAtkTau = FMath::Max(1e-4, FiniteOr(Cfg.CollisionScrapeAttackTauS, Defaults::CollisionScrapeAttackTauS));
+        const double ScrapeDecTau = FMath::Max(1e-4, FiniteOr(Cfg.CollisionScrapeDecayTauS, Defaults::CollisionScrapeDecayTauS));
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            State.ScrapeHeavyEnv[Side] = SmoothAsymmetric(State.ScrapeHeavyEnv[Side], TargetScrapeHeavy[Side], SafeDt, ScrapeAtkTau, ScrapeDecTau);
+            State.ScrapeLightEnv[Side] = SmoothAsymmetric(State.ScrapeLightEnv[Side], TargetScrapeLight[Side], SafeDt, ScrapeAtkTau, ScrapeDecTau);
+            if (TargetScrapeHeavy[Side] == 0.0 && State.ScrapeHeavyEnv[Side] < Defaults::CollisionEnvCutoff) State.ScrapeHeavyEnv[Side] = 0.0;
+            if (TargetScrapeLight[Side] == 0.0 && State.ScrapeLightEnv[Side] < Defaults::CollisionEnvCutoff) State.ScrapeLightEnv[Side] = 0.0;
+        }
+
+        const bool bAnyScrapeActive =
+            State.ScrapeHeavyEnv[0] > 0.0 || State.ScrapeHeavyEnv[1] > 0.0 ||
+            State.ScrapeLightEnv[0] > 0.0 || State.ScrapeLightEnv[1] > 0.0;
+        double ScrapeCarrier = Defaults::CollisionScrapeCarrierBase;
+        if (bAnyScrapeActive)
+        {
+            const double ScrapeHz = FMath::Max(1.0, FiniteOr(State.ScrapeCarrierHz, Defaults::ScrapeArmcoFreqHz));
+            State.ScrapePhaseRad = WrapPhase(State.ScrapePhaseRad + UE_DOUBLE_TWO_PI * ScrapeHz * SafeDt);
+            ScrapeCarrier = Defaults::CollisionScrapeCarrierBase
+                + Defaults::CollisionScrapeCarrierMod * FMath::Sin(State.ScrapePhaseRad);
+        }
+
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            const double Thud = UnitClamp(
+                Defaults::CollisionPunchMixShare * State.CollisionPunchEnv[Side]
+                + Defaults::CollisionTailMixShare * State.CollisionTailEnv[Side]);
+            const double ScrapeH = UnitClamp(State.ScrapeHeavyEnv[Side] * ScrapeCarrier);
+            CollisionHeavySide[Side] = FMath::Max(Thud, ScrapeH);
+            CollisionScrapeLightSide[Side] = UnitClamp(State.ScrapeLightEnv[Side] * ScrapeCarrier);
+        }
+    }
+
     // 1d. Option B: FIA pea-gravel & grass verge spatially split L/R rumble,
     // aligned with unified WheelGravelDust[4] (also catches wheelspin dig-in at low speed).
     // Strictly zero when all GravelFrac, GrassFrac & WheelGravelDust == 0 (bit-identical on dry asphalt/kerbs).
@@ -401,14 +582,16 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         }
     }
 
-    // Combine heavy motor channels (Kerb, Surface/Gravel, TC, Burnout, Rear Drift, Lockup Shudder, Floor, Barrier Hit).
+    // Combine heavy motor channels (Kerb, Surface/Gravel, TC, Burnout, Rear Drift, Lockup Shudder, Floor, Barrier/Collision Hit & Scrape).
     const double SpinDriveHeavyL = FMath::Max(FMath::Max(TcRumble, BurnoutSide[0]), FMath::Max(RearDriftSide[0], LockHeavySide[0]));
     const double SpinDriveHeavyR = FMath::Max(FMath::Max(TcRumble, BurnoutSide[1]), FMath::Max(RearDriftSide[1], LockHeavySide[1]));
+    const double ImpactHeavyL = FMath::Max(HitHeavy, CollisionHeavySide[0]);
+    const double ImpactHeavyR = FMath::Max(HitHeavy, CollisionHeavySide[1]);
     const double RawLL = UnitClamp(
-        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], SurfaceHeavy[0]), SpinDriveHeavyL), FMath::Max(FloorHeavy, HitHeavy))
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], SurfaceHeavy[0]), SpinDriveHeavyL), FMath::Max(FloorHeavy, ImpactHeavyL))
         + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[0], TcRumble));
     const double RawRL = UnitClamp(
-        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], SurfaceHeavy[1]), SpinDriveHeavyR), FMath::Max(FloorHeavy, HitHeavy))
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], SurfaceHeavy[1]), SpinDriveHeavyR), FMath::Max(FloorHeavy, ImpactHeavyR))
         + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[1], TcRumble));
 
     // 2c. High-speed aero micro-buzz (> 40 m/s).
@@ -420,8 +603,8 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         AeroBuzz = UnitClamp(Cfg.AeroBuzzMaxAmp) * AeroNorm * AeroNorm;
     }
 
-    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, SurfaceLight[0]), AbsLightSide[0]), AeroBuzz));
-    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, SurfaceLight[1]), AbsLightSide[1]), AeroBuzz));
+    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, SurfaceLight[0]), AbsLightSide[0]), FMath::Max(AeroBuzz, CollisionScrapeLightSide[0])));
+    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, SurfaceLight[1]), AbsLightSide[1]), FMath::Max(AeroBuzz, CollisionScrapeLightSide[1])));
 
     // -------------------------------------------------------------------------
     // 3. Asymmetric Attack/Release Smoothing & Master Gain

@@ -142,7 +142,12 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
     In.AssistDriveCut = Powertrain.AssistDriveCut;
     In.bAbsActive = Powertrain.bBrakeAbsActive;
     In.bTcActive = Powertrain.bAssistTcActive;
-    In.ImpactDeltaVMps = PendingImpactDeltaVMps;
+    // Wave 2A: consume Physics-Thread FTourCollisionEvent strictly read-only (zero mutation
+    // of LastCollisionEvent so Camera Wave 2B and Audio Wave 2C read identical telemetry).
+    In.VehicleMassKg = bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
+    In.CollisionEvent = GetLastCollisionEvent();
+    // Legacy NotifyHit DeltaV fallback runs only on non-ContactSim paths to avoid double-triggering.
+    In.ImpactDeltaVMps = (!In.CollisionEvent.bValid && !ContactSim.IsValid()) ? PendingImpactDeltaVMps : 0.;
     PendingImpactDeltaVMps = 0.;
     In.bSuppressOutput = false;
 

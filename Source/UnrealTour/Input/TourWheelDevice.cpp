@@ -138,10 +138,18 @@ double EvaluateWheelFfbCommand(const FTourFfbSnapshot& Snap, double NowS,
     const double KerbTauS = FiniteOr(Cfg.KerbDecayTauS, TourWheelConstants::KerbDecayTauS);
     const double KerbDecay = (KerbTauS > 1e-6) ? FMath::Exp(-AgeS / KerbTauS) : 1.0;
 
+    const double CollisionTauS = FiniteOr(Cfg.CollisionDecayTauS, TourWheelConstants::CollisionDecayTauS);
+    const double CollisionDecay = (CollisionTauS > 1e-6) ? FMath::Exp(-AgeS / CollisionTauS) : 1.0;
+    const double RawCollisionNm = FMath::Clamp(
+        FiniteOr(static_cast<double>(Snap.CollisionTorqueNm), 0.0),
+        -TourWheelConstants::CollisionTorqueMaxNm,
+        TourWheelConstants::CollisionTorqueMaxNm);
+
     const double SteeringTorqueNm = FiniteOr(Snap.SteeringWheelTorqueNm, 0.0);
     const double KerbTorqueNm = FiniteOr(Snap.KerbImpulseNm, 0.0) * KerbDecay;
     const double AbsTorqueNm = FiniteOr(Snap.AbsPulseNm, 0.0);
-    const double BaseNorm = (SteeringTorqueNm + KerbTorqueNm + AbsTorqueNm) / PeakNm;
+    const double CollisionTorqueNm = RawCollisionNm * CollisionDecay;
+    const double BaseNorm = (SteeringTorqueNm + KerbTorqueNm + AbsTorqueNm + CollisionTorqueNm) / PeakNm;
 
     const double Damping = FMath::Clamp(
         FiniteOr(static_cast<double>(Snap.Damping), 0.0),

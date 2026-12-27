@@ -31,6 +31,10 @@ namespace TourWheelConstants
     inline constexpr double DampingRefRadS = 12.0; // rad/s
     // [Tuned] Exponential decay time constant for transient kerb micro-impulse overlay.
     inline constexpr double KerbDecayTauS = 0.012; // s
+    // [Tuned] Wave 2A exponential decay time constant for signed collision rim shock (55 ms).
+    inline constexpr double CollisionDecayTauS = TourFfbConstants::CollisionDecayTauS; // s
+    // [Tuned] Wave 2A hard safety ceiling on signed collision rim shock torque (10.0 N*m).
+    inline constexpr double CollisionTorqueMaxNm = TourFfbConstants::CollisionTorqueMaxNm; // N*m
     // [Tuned] Normalized torque knee above which soft tanh saturation compresses peaks.
     inline constexpr double SoftSatKnee = 0.85; // dimensionless
     // [Tuned] Soft tanh compression slope above SoftSatKnee (Plan Section 3.1: 1.15).
@@ -130,6 +134,7 @@ struct FTourFfbWorkerConfig
     double WatchdogDecayS = TourWheelConstants::WatchdogDecayS;      // s (150 ms smooth ramp to 0)
     double DampingRefRadS = TourWheelConstants::DampingRefRadS;      // rad/s local damper velocity scale
     double KerbDecayTauS = TourWheelConstants::KerbDecayTauS;        // s (12 ms kerb micro-impulse decay)
+    double CollisionDecayTauS = TourWheelConstants::CollisionDecayTauS; // s (55 ms collision rim shock decay)
     double SoftSatKnee = TourWheelConstants::SoftSatKnee;            // dimensionless (0.85 soft knee)
     double SoftSatSlope = TourWheelConstants::SoftSatSlope;          // dimensionless (1.15 tanh slope)
 };

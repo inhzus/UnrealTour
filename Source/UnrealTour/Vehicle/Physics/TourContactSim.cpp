@@ -1381,8 +1381,16 @@ class FTourContactBatchCallback final
         TourUltra::FVehicleState Vehicle;
         TourCollisionModel::FTyreCrushState TyreCrush;
         TourCollisionModel::FPostImpactDampingState PostImpactDamp;
+        double FfbCollisionTorqueNm = 0.0; // Wave 2A: signed 400 Hz FFB collision rim shock (N*m, tau=55 ms)
+        FTourFfbSnapshot LastFfbSnap{};    // Last published 960 Hz FFB snapshot for immediate post-solve shock update
+        bool bHasLastFfbSnap = false;
         uint64 LastSeenStep = 0;
     };
+
+    static_assert(TourCollisionModel::FfbCollisionTorqueMaxNm == TourFfbConstants::CollisionTorqueMaxNm,
+        "TourCollisionModel and TourFfbConstants CollisionTorqueMaxNm must stay in sync.");
+    static_assert(TourCollisionModel::FfbCollisionDecayTauS == TourFfbConstants::CollisionDecayTauS,
+        "TourCollisionModel and TourFfbConstants CollisionDecayTauS must stay in sync.");
 
     struct FCarJob
     {
@@ -1529,6 +1537,8 @@ class FTourContactBatchCallback final
                 State.Epoch = In.Epoch;
                 State.TyreCrush.Reset();
                 State.PostImpactDamp.Reset();
+                State.FfbCollisionTorqueNm = 0.0;
+                State.bHasLastFfbSnap = false;
             }
             if (State.Serial != In.Serial)
             {
@@ -1634,6 +1644,11 @@ class FTourContactBatchCallback final
                             Out.Invalid = true;
 #endif
                     }
+                    // Wave 2A: decay 400 Hz FFB collision rim shock cleanly at 960 Hz (0 ops when idle).
+                    if (State.FfbCollisionTorqueNm != 0.0)
+                    {
+                        TourCollisionModel::DecayCollisionFfbTorque(State.FfbCollisionTorqueNm, Job.Plan.SubstepDt);
+                    }
                     // Step 11B-2: wait-free 960 Hz lock-free FFB snapshot publish (<15 ns, zero allocs).
                     if (In.FfbChannel)
                     {
@@ -1649,6 +1664,7 @@ class FTourContactBatchCallback final
                         {
                             Snap.SteeringWheelTorqueNm = Step.Power.SteeringWheelTorqueNm;
                             Snap.SpeedMps = BodyStep.V.Size2D();
+                            Snap.CollisionTorqueNm = static_cast<float>(State.FfbCollisionTorqueNm);
                             const double KerbDiffM = Step.Patch[1].HeightRangeM - Step.Patch[0].HeightRangeM;
                             const double KerbNm = FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
                                 -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
@@ -1675,6 +1691,8 @@ class FTourContactBatchCallback final
                             }
                         }
                         In.FfbChannel->Publish(Snap);
+                        State.LastFfbSnap = Snap;
+                        State.bHasLastFfbSnap = true;
                     }
                 }, Out.Result, &State.Vehicle,
                 [&](const FPoint& P) { return TilesRef.Classify(P.Ground, CarEdge, P.Beyond); },
@@ -2088,10 +2106,20 @@ class FTourContactBatchCallback final
             Ev.bValid = true;
 
             // Wave 1B: Trigger transient post-impact structural hysteresis damping strictly on impact DeltaV > 0.6 m/s.
+            // Wave 2A: Consume FTourCollisionEvent read-only to inject signed CollisionTorqueNm into the 400 Hz FFB channel.
             if (CarStates.IsValidIndex(WorkJobs[JobIdx].StateIdx))
             {
+                FCarSimState& CarState = CarStates[WorkJobs[JobIdx].StateIdx];
                 TourCollisionModel::TriggerPostImpactDamping(
-                    CarStates[WorkJobs[JobIdx].StateIdx].PostImpactDamp, WorldDeltaVMps.Size());
+                    CarState.PostImpactDamp, WorldDeltaVMps.Size());
+                if (TourCollisionModel::InjectCollisionFfbTorque(CarState.FfbCollisionTorqueNm, Ev) &&
+                    WorkJobs[JobIdx].Input && WorkJobs[JobIdx].Input->FfbChannel &&
+                    WorkJobs[JobIdx].Input->bFfbActive && CarState.bHasLastFfbSnap)
+                {
+                    CarState.LastFfbSnap.TimestampS = FPlatformTime::Seconds();
+                    CarState.LastFfbSnap.CollisionTorqueNm = static_cast<float>(CarState.FfbCollisionTorqueNm);
+                    WorkJobs[JobIdx].Input->FfbChannel->Publish(CarState.LastFfbSnap);
+                }
             }
 
             if (BatchOut.Cars.IsValidIndex(JobIdx))

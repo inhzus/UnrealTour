@@ -1,0 +1,498 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "name": "length_5807m",
+      "passed": true,
+      "detail": "5807.0000 m (req 5807.0 +/- 0.5 m)"
+    },
+    {
+      "name": "sample_count_2904",
+      "passed": true,
+      "detail": "2904 (req 2904)"
+    },
+    {
+      "name": "world_bounds_xy",
+      "passed": true,
+      "detail": "X=[-983.0, 983.0], Y=[-525.0, 525.0] m"
+    },
+    {
+      "name": "gps_rms_fit_1m",
+      "passed": true,
+      "detail": "0.263 m (req <= 1.0 m)"
+    },
+    {
+      "name": "gsi_dem_rms_fit",
+      "passed": true,
+      "detail": "0.347 m (non-bridge vs raw GSI 5 m LiDAR)"
+    },
+    {
+      "name": "periodic_closure_pos",
+      "passed": true,
+      "detail": "0.00e+00 m (req < 1e-6 m)"
+    },
+    {
+      "name": "periodic_closure_tangent",
+      "passed": true,
+      "detail": "0.00410 deg (req < 0.05 deg)"
+    },
+    {
+      "name": "periodic_closure_curv",
+      "passed": true,
+      "detail": "6.75e-07 m^-1 (req < 1e-4 m^-1)"
+    },
+    {
+      "name": "figure8_winding_zero",
+      "passed": true,
+      "detail": "0.000000 deg (req |sum| < 0.05 deg)"
+    },
+    {
+      "name": "single_2d_crossing",
+      "passed": true,
+      "detail": "1 crossing(s) at s_under=2312.94 m, s_over=4691.52 m"
+    },
+    {
+      "name": "crossing_angle_authentic_gps",
+      "passed": true,
+      "detail": "60.07 deg (authentic FIA Suzuka oblique skew bridge; TUMFTM GPS = 60.1 deg)"
+    },
+    {
+      "name": "bridge_separation_35m_footprint",
+      "passed": true,
+      "detail": "min dZ=7.485 m, center dZ=7.704 m (req >= 7.20 m; net soffit=6.485 m >= 6.20 m)"
+    },
+    {
+      "name": "no_other_3d_self_intersections",
+      "passed": true,
+      "detail": "min non-crossing XY gap=1000000000.0 m"
+    },
+    {
+      "name": "max_grade_9_5pct",
+      "passed": true,
+      "detail": "6.92% (req <= 9.5%)"
+    },
+    {
+      "name": "max_dgrade_0_006",
+      "passed": true,
+      "detail": "0.00151 (req <= 0.006)"
+    },
+    {
+      "name": "min_vertical_radius_280m",
+      "passed": true,
+      "detail": "Rv_valley=1332.7 m, Rv_crest=1867.6 m (req >= 280 m)"
+    },
+    {
+      "name": "min_road_normal_z_0_96",
+      "passed": true,
+      "detail": "0.99716 (req >= 0.96)"
+    },
+    {
+      "name": "abutment_smoothness",
+      "passed": true,
+      "detail": "max|dGrade|=0.00024, minRv=8492.0 m on s_over +/- 45 m"
+    },
+    {
+      "name": "camber_bounds_and_rate",
+      "passed": true,
+      "detail": "max|camber|=0.0320 rad, max|dCamber/ds|=0.00099 rad/m (req <= 0.0012)"
+    },
+    {
+      "name": "carriageway_width_10_16m",
+      "passed": true,
+      "detail": "[12.01, 15.80] m (req 10.0-16.0 m)"
+    },
+    {
+      "name": "sf_downhill_into_t1",
+      "passed": true,
+      "detail": "S/F grade=-2.86% (downhill into T1)"
+    },
+    {
+      "name": "casio_shortcut_chord_18m",
+      "passed": true,
+      "detail": "[5120..5250 m] saves 20.05 m (max T16-T17 cut=26.44 m, req >= 18.0 m)"
+    },
+    {
+      "name": "hairpin_2wide_driveable",
+      "passed": true,
+      "detail": "T11 Hairpin MinR=17.76 m, Width=14.46 m"
+    },
+    {
+      "name": "terrain_fallback_underpass_clean",
+      "passed": true,
+      "detail": "center FB=25.060 m vs Z_under=25.279 m (max corridor delta=-0.213 m <= -0.10 m)"
+    },
+    {
+      "name": "gravel_clear_of_crossover_80m",
+      "passed": true,
+      "detail": "min gravel distance to crossover=82.9 m (req >= 80 m)"
+    }
+  ],
+  "metrics": {
+    "length_m": 5807.0,
+    "spacing_cm": 199.9656,
+    "num_samples": 2904,
+    "bounds_m": {
+      "min_x": -982.994,
+      "max_x": 982.994,
+      "min_y": -525.007,
+      "max_y": 525.007,
+      "min_z": 0.0,
+      "max_z": 40.4,
+      "relief_m": 40.4
+    },
+    "gps_rms_fit_m": 0.2626,
+    "gsi_dem_rms_m": 0.3466,
+    "closure_tang_jump_deg": 0.004104,
+    "closure_curv_jump_inv_m": 6.745775296403768e-07,
+    "total_heading_deg": 0.0,
+    "crossover": {
+      "s_under_m": 2312.939,
+      "s_over_m": 4691.523,
+      "underpass_start_m": 2265.0,
+      "underpass_end_m": 2360.0,
+      "overpass_start_m": 4645.0,
+      "overpass_end_m": 4738.0,
+      "overpass_terrain_exclude_start_m": 4625.0,
+      "overpass_terrain_exclude_end_m": 4758.0,
+      "x_m": -189.553,
+      "y_m": -32.693,
+      "angle_deg": 60.07,
+      "z_under_m": 25.279,
+      "z_over_m": 32.983,
+      "overpass_soffit_z_m": 31.983,
+      "center_dz_m": 7.704,
+      "min_dz_35m_m": 7.485,
+      "net_soffit_clearance_m": 6.485,
+      "terrain_fallback_center_z_m": 25.06,
+      "aabb_m": [
+        -235.91,
+        -80.62,
+        -143.36,
+        15.83
+      ]
+    },
+    "smoothness": {
+      "min_grade_pct": -6.875,
+      "max_grade_pct": 6.925,
+      "sf_grade_pct": -2.858,
+      "max_dgrade": 0.001507,
+      "rv_valley_m": 1332.67,
+      "rv_crest_m": 1867.63,
+      "min_normal_z": 0.997162,
+      "max_dcamber_ds": 0.000992,
+      "abutment_max_dgrade": 0.000237,
+      "abutment_min_rv_m": 8492.02
+    },
+    "casio_shortcut_saving_m": 20.047,
+    "casio_max_cut_saving_m": 26.443,
+    "hairpin_min_r_m": 17.76,
+    "hairpin_width_m": 14.458,
+    "sectors_m": {
+      "s1_end": 1920.0,
+      "s2_end": 4140.0,
+      "s3_end": 5807.0
+    },
+    "terrain_fallback": {
+      "nx": 353,
+      "ny": 239,
+      "cell_m": 8.0,
+      "bounds_m": [
+        -1408.0,
+        -952.0,
+        1408.0,
+        952.0
+      ],
+      "excluded_overpass_samples": 67
+    }
+  },
+  "corners": [
+    {
+      "turn": 1,
+      "id": "FirstCurve1",
+      "name_en": "First Curve Entry",
+      "name_zh": "1号弯入弯",
+      "entry_m": 405.0,
+      "apex_m": 478.0,
+      "exit_m": 525.0,
+      "dir": "+R",
+      "signed_angle_deg": 56.52,
+      "min_r4_m": 70.52,
+      "width_m": 14.49,
+      "z_entry_m": 2.89,
+      "z_exit_m": 0.07,
+      "camber_rad": 0.03
+    },
+    {
+      "turn": 2,
+      "id": "FirstCurve2",
+      "name_en": "First Curve Exit",
+      "name_zh": "2号弯",
+      "entry_m": 535.0,
+      "apex_m": 658.0,
+      "exit_m": 705.0,
+      "dir": "+R",
+      "signed_angle_deg": 131.57,
+      "min_r4_m": 49.11,
+      "width_m": 13.5,
+      "z_entry_m": 0.01,
+      "z_exit_m": 2.87,
+      "camber_rad": 0.03195
+    },
+    {
+      "turn": 3,
+      "id": "Esses1",
+      "name_en": "S-Curves 1",
+      "name_zh": "S弯 1",
+      "entry_m": 825.0,
+      "apex_m": 868.0,
+      "exit_m": 928.0,
+      "dir": "-L",
+      "signed_angle_deg": -54.28,
+      "min_r4_m": 70.4,
+      "width_m": 12.5,
+      "z_entry_m": 4.9,
+      "z_exit_m": 7.4,
+      "camber_rad": -0.02388
+    },
+    {
+      "turn": 4,
+      "id": "Esses2",
+      "name_en": "S-Curves 2",
+      "name_zh": "S弯 2",
+      "entry_m": 938.0,
+      "apex_m": 1018.0,
+      "exit_m": 1045.0,
+      "dir": "+R",
+      "signed_angle_deg": 73.44,
+      "min_r4_m": 64.09,
+      "width_m": 12.5,
+      "z_entry_m": 7.75,
+      "z_exit_m": 12.16,
+      "camber_rad": 0.0233
+    },
+    {
+      "turn": 5,
+      "id": "Esses3",
+      "name_en": "S-Curves 3",
+      "name_zh": "S弯 3",
+      "entry_m": 1085.0,
+      "apex_m": 1162.0,
+      "exit_m": 1222.0,
+      "dir": "-L",
+      "signed_angle_deg": -75.15,
+      "min_r4_m": 75.81,
+      "width_m": 12.5,
+      "z_entry_m": 13.98,
+      "z_exit_m": 19.97,
+      "camber_rad": -0.02499
+    },
+    {
+      "turn": 6,
+      "id": "Esses4",
+      "name_en": "S-Curves 4",
+      "name_zh": "S弯 4",
+      "entry_m": 1240.0,
+      "apex_m": 1264.0,
+      "exit_m": 1412.0,
+      "dir": "+R",
+      "signed_angle_deg": 108.93,
+      "min_r4_m": 64.36,
+      "width_m": 12.5,
+      "z_entry_m": 20.53,
+      "z_exit_m": 20.38,
+      "camber_rad": 0.02047
+    },
+    {
+      "turn": 7,
+      "id": "Dunlop",
+      "name_en": "Dunlop Curve",
+      "name_zh": "邓禄普弯",
+      "entry_m": 1460.0,
+      "apex_m": 1550.0,
+      "exit_m": 1895.0,
+      "dir": "-L",
+      "signed_angle_deg": -157.33,
+      "min_r4_m": 74.42,
+      "width_m": 13.0,
+      "z_entry_m": 20.96,
+      "z_exit_m": 32.3,
+      "camber_rad": -0.03
+    },
+    {
+      "turn": 8,
+      "id": "Degner1",
+      "name_en": "Degner 1",
+      "name_zh": "德格纳 1",
+      "entry_m": 2040.0,
+      "apex_m": 2068.0,
+      "exit_m": 2095.0,
+      "dir": "+R",
+      "signed_angle_deg": 45.47,
+      "min_r4_m": 28.21,
+      "width_m": 12.01,
+      "z_entry_m": 30.41,
+      "z_exit_m": 29.3,
+      "camber_rad": 0.02084
+    },
+    {
+      "turn": 9,
+      "id": "Degner2",
+      "name_en": "Degner 2",
+      "name_zh": "德格纳 2",
+      "entry_m": 2185.0,
+      "apex_m": 2226.0,
+      "exit_m": 2250.0,
+      "dir": "+R",
+      "signed_angle_deg": 84.64,
+      "min_r4_m": 19.62,
+      "width_m": 12.03,
+      "z_entry_m": 26.89,
+      "z_exit_m": 25.68,
+      "camber_rad": 0.01824
+    },
+    {
+      "turn": 10,
+      "id": "UnderpassKink",
+      "name_en": "Underpass Exit Kink",
+      "name_zh": "10号弯",
+      "entry_m": 2500.0,
+      "apex_m": 2544.0,
+      "exit_m": 2595.0,
+      "dir": "+R",
+      "signed_angle_deg": 34.59,
+      "min_r4_m": 74.85,
+      "width_m": 12.5,
+      "z_entry_m": 30.02,
+      "z_exit_m": 34.46,
+      "camber_rad": 0.01196
+    },
+    {
+      "turn": 11,
+      "id": "Hairpin",
+      "name_en": "Hairpin",
+      "name_zh": "发卡弯",
+      "entry_m": 2640.0,
+      "apex_m": 2688.0,
+      "exit_m": 2745.0,
+      "dir": "-L",
+      "signed_angle_deg": -178.61,
+      "min_r4_m": 17.94,
+      "width_m": 14.5,
+      "z_entry_m": 36.27,
+      "z_exit_m": 38.36,
+      "camber_rad": -0.01797
+    },
+    {
+      "turn": 12,
+      "id": "Turn200R",
+      "name_en": "200R",
+      "name_zh": "200R 弯",
+      "entry_m": 2850.0,
+      "apex_m": 2984.0,
+      "exit_m": 3400.0,
+      "dir": "+R",
+      "signed_angle_deg": 122.89,
+      "min_r4_m": 85.36,
+      "width_m": 13.0,
+      "z_entry_m": 39.08,
+      "z_exit_m": 39.11,
+      "camber_rad": 0.024
+    },
+    {
+      "turn": 13,
+      "id": "Spoon1",
+      "name_en": "Spoon Entry",
+      "name_zh": "勺子弯 1",
+      "entry_m": 3535.0,
+      "apex_m": 3560.0,
+      "exit_m": 3660.0,
+      "dir": "-L",
+      "signed_angle_deg": -76.06,
+      "min_r4_m": 53.36,
+      "width_m": 13.5,
+      "z_entry_m": 40.32,
+      "z_exit_m": 40.4,
+      "camber_rad": -0.02694
+    },
+    {
+      "turn": 14,
+      "id": "Spoon2",
+      "name_en": "Spoon Exit",
+      "name_zh": "勺子弯 2",
+      "entry_m": 3660.0,
+      "apex_m": 3715.0,
+      "exit_m": 3865.0,
+      "dir": "-L",
+      "signed_angle_deg": -129.85,
+      "min_r4_m": 40.74,
+      "width_m": 13.5,
+      "z_entry_m": 40.4,
+      "z_exit_m": 34.9,
+      "camber_rad": -0.028
+    },
+    {
+      "turn": 15,
+      "id": "Turn130R",
+      "name_en": "130R",
+      "name_zh": "130R 弯",
+      "entry_m": 4745.0,
+      "apex_m": 4760.0,
+      "exit_m": 4920.0,
+      "dir": "-L",
+      "signed_angle_deg": -37.72,
+      "min_r4_m": 78.12,
+      "width_m": 13.7,
+      "z_entry_m": 32.88,
+      "z_exit_m": 34.13,
+      "camber_rad": -0.02278
+    },
+    {
+      "turn": 16,
+      "id": "Casio1",
+      "name_en": "Casio Triangle Entry",
+      "name_zh": "卡西欧三角弯 1",
+      "entry_m": 5135.0,
+      "apex_m": 5155.0,
+      "exit_m": 5188.0,
+      "dir": "+R",
+      "signed_angle_deg": 82.45,
+      "min_r4_m": 19.58,
+      "width_m": 12.51,
+      "z_entry_m": 37.32,
+      "z_exit_m": 37.01,
+      "camber_rad": 0.0
+    },
+    {
+      "turn": 17,
+      "id": "Casio2",
+      "name_en": "Casio Triangle Exit",
+      "name_zh": "卡西欧三角弯 2",
+      "entry_m": 5188.0,
+      "apex_m": 5211.0,
+      "exit_m": 5242.0,
+      "dir": "-L",
+      "signed_angle_deg": -87.3,
+      "min_r4_m": 20.78,
+      "width_m": 12.74,
+      "z_entry_m": 37.01,
+      "z_exit_m": 35.91,
+      "camber_rad": 0.00102
+    },
+    {
+      "turn": 18,
+      "id": "LastCurve",
+      "name_en": "Last Curve",
+      "name_zh": "18号弯",
+      "entry_m": 5250.0,
+      "apex_m": 5329.0,
+      "exit_m": 5500.0,
+      "dir": "+R",
+      "signed_angle_deg": 88.17,
+      "min_r4_m": 84.41,
+      "width_m": 14.5,
+      "z_entry_m": 35.68,
+      "z_exit_m": 23.17,
+      "camber_rad": 0.015
+    }
+  ]
+}

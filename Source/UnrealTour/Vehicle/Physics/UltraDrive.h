@@ -136,10 +136,13 @@ namespace TourUltra
     inline constexpr double Porsche992ShiftEngageDurationS = 0.056;   // s, fast dog-ring torque restoration [Estimated]
     inline constexpr double Porsche992ShiftBlipDurationS = 0.070;     // s, faster downshift auto-blip matching lighter 0.18 kg*m^2 flat-6 [Real/Estimated]
     inline constexpr double Porsche992AutoUpMinRpm = 6200.0;          // RPM, light-throttle cruise upshift matching 9,250 RPM rev range [Tuned]
-    inline constexpr double Porsche992AutoDownBaseRpm = 4800.0;       // RPM, coasting auto-downshift threshold [Tuned]
-    inline constexpr double Porsche992AutoDownLugRpm = 3900.0;        // RPM, mid-corner lugging floor for 4.2L flat-6 [Tuned]
-    inline constexpr double Porsche992AutoDownBrakeRpm = 5850.0;      // RPM, full-braking downshift threshold into 6,800-7,800 RPM sweet spot [Tuned]
+    inline constexpr double Porsche992AutoDownBaseRpm = 5250.0;       // RPM, coasting auto-downshift threshold keeping 9,250 RPM flat-6 in 6,000+ RPM corner-exit band [Real/Tuned]
+    inline constexpr double Porsche992AutoDownLugRpm = 4350.0;        // RPM, mid-corner lugging floor preventing 3rd-gear trapping in 70-85 km/h hairpins (La Source/Bus Stop) [Real/Tuned]
+    inline constexpr double Porsche992AutoDownBrakeRpm = 6250.0;      // RPM, full-braking downshift threshold into 7,000-8,000 RPM flat-6 sweet spot [Real/Tuned]
+    inline constexpr double Porsche992AutoDownPowerLugRpm = 3600.0;   // RPM, power-on severe lugging recovery downshift floor for 4.2L flat-6 [Real/Tuned]
     inline constexpr double Porsche992LaunchPreloadRpm = 5300.0;      // RPM, standstill launch hold for 4.2L flat-6 [Estimated]
+    inline constexpr double Porsche992LaunchClutchEngageRpm = 4800.0; // RPM, multi-plate carbon launch clutch engagement ceiling matching 6,750 RPM flat-6 torque band [Real/Tuned]
+    inline constexpr double Porsche992LaunchClutchFullSpeedMps = 10.5;// m/s (37.8 km/h), 1st-gear speed where flat-6 shaft reaches ~4,100 RPM for full clutch lockup [Real/Tuned]
     inline constexpr double Porsche992LsdLockCapNm = 680.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
 
     // [Real/Tuned] Porsche 911 GT3 R (992) dual-stage Bosch MS6.4 TC1/TC2 calibration:
@@ -251,7 +254,10 @@ namespace TourUltra
         double AutoDownBaseRpm = 4300.;
         double AutoDownLugRpm = 3500.;
         double AutoDownBrakeRpm = 5250.;
+        double AutoDownPowerLugRpm = TourUltra::AutoDownPowerLugRpm;
         double LaunchPreloadRpm = 4800.;
+        double LaunchClutchEngageRpm = 3400.;
+        double LaunchClutchFullSpeedMps = 7.5;
         double LsdLockCapNm = 650.;
 
         static FShiftTuning HuracanGt3() { return FShiftTuning{}; }
@@ -266,7 +272,10 @@ namespace TourUltra
             T.AutoDownBaseRpm = Porsche992AutoDownBaseRpm;
             T.AutoDownLugRpm = Porsche992AutoDownLugRpm;
             T.AutoDownBrakeRpm = Porsche992AutoDownBrakeRpm;
+            T.AutoDownPowerLugRpm = Porsche992AutoDownPowerLugRpm;
             T.LaunchPreloadRpm = Porsche992LaunchPreloadRpm;
+            T.LaunchClutchEngageRpm = Porsche992LaunchClutchEngageRpm;
+            T.LaunchClutchFullSpeedMps = Porsche992LaunchClutchFullSpeedMps;
             T.LsdLockCapNm = Porsche992LsdLockCapNm;
             return T;
         }

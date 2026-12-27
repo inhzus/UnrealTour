@@ -412,6 +412,32 @@ namespace TourRace
         double AiTickTimeSumMs = 0.0;
         int32 AiTickSamples = 0;
 
+        // AI 4.0 Wave 0 zero-heap R9 Pack-Compression & FIA Timing Accuracy telemetry.
+        // Purely observational POD arrays (0 heap allocations, zero impact on AI/physics determinism).
+        static constexpr int32 PackMaxCars = 16;
+        static constexpr int32 PackMilestoneCount = 256; // 100 m milestones up to 25.6 km (>3 laps of Spa)
+        static constexpr double PackMilestoneStepM = 100.0;
+        static constexpr double PackCornerMinLaunchProgressM = 150.0; // m: post-launch corner min-speed window
+
+        bool bPackTelemetryInit = false;
+        bool bCapturedT40 = false;
+        double T40TrueGapS = 0.0;
+        double T40HudGapS = 0.0;
+        double EndLap1GapS = 0.0;
+        double EndLap2GapS = 0.0;
+        double HudVsTrueGapMaxErrS = 0.0;
+        int32 HudVsTrueGapSamples = 0;
+        int32 PackCarCountObserved = 0;
+        double PackPrevElapsedS = -1.0;
+        double PackPrevLeaderProgressM = -1.0;
+
+        TStaticArray<double, PackMilestoneCount> LeaderMilestoneTimeS;
+        TStaticArray<double, PackMaxCars> CarPrevProgressM;
+        TStaticArray<double, PackMaxCars> CarPrevHudGapS;
+        TStaticArray<double, PackMaxCars> CarMinCornerSpeedKph;
+        TStaticArray<double, PackMaxCars> CarLap1FinishTimeS;
+        TStaticArray<double, PackMaxCars> CarLap2FinishTimeS;
+
         void Reset();
         void Record(double Dt, int32 LapIndex, double StationM, double SpeedKph,
             float Throttle, float Brake, float Steer,
@@ -422,7 +448,11 @@ namespace TourRace
             bool bHasCloseRearThreat, double RearThreatLateralM,
             const TourAI::FPressureMistakeState* PressureState = nullptr,
             const TourAI::FAITireThermalSnapshot* Thermal = nullptr);
-        void RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs);
+        void RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs,
+            const TArray<FCarStanding>* Standings = nullptr,
+            const FLeaderTimingBuffer* LeaderTiming = nullptr);
+        void ComputePackCornerMinSpeedStats(int32 LeaderCarIndex,
+            double& OutSlowestMinKph, double& OutLeaderMinKph, double& OutMinVRatio) const;
         double MedianPackLatDivergenceM() const;
         double SingleFileOccupancyFrac() const
         {

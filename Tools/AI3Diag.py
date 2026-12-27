@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""AI 3.0 3-Circuit Headless R1-R8 Acceptance Harness (Silverstone GP, Spa-Francorchamps & Suzuka Circuit).
+"""AI 3.0 / AI 4.0 Wave 0 3-Circuit Headless R1-R9 Acceptance Harness (Silverstone GP, Spa-Francorchamps & Suzuka Circuit).
 
 Runs strictly headless (-NullRHI -nosound -unattended -nosplash -nop4) captures
 (ZERO visible windows or focus stealing) and evaluates all R1-R8 Milestone 3.0-C
-acceptance criteria from Docs/AI/RFC-AI-3.0-Racecraft.md.
+acceptance criteria plus the AI 4.0 Wave 0 R9 Pack-Compression & Broadcast Timing gate.
 
 Python 3 standard library only. Usage:
   mise exec -- python Tools/AI3Diag.py --capture
@@ -54,6 +54,14 @@ TRACK_SPECS: dict[str, dict[str, Any]] = {
         # (car-side count <= 12 == <= 6 light pair rubs across 3 laps) while strictly enforcing
         # severe==0, walls==0, contactLoss==0, and FIA violations==0.
         "max_light_rub_counts": 12,
+        # R9 Pack-Compression & Broadcast Timing targets (AI 4.0 Wave 0).
+        # Catches Item 261 braking-cascade blowouts (t40=8.8s, L1=10.9s, L2=12.2s, minV=5-19%, hudErr=6.3s)
+        # while recording passes cleanly without blocking Wave 0 on legacy AI 3.x overtaking thresholds.
+        "r9_max_t40_s": 5.0,
+        "r9_max_l1_s": 7.5,
+        "r9_max_l2_s": 8.5,
+        "r9_min_v_ratio": 0.60,
+        "r9_max_hud_err_s": 0.05,
     },
     "Spa": {
         "cli": "Spa",
@@ -65,6 +73,11 @@ TRACK_SPECS: dict[str, dict[str, Any]] = {
         "min_sbs_sec": 12.0,
         "min_sbs_2s": 2,
         "max_light_rub_counts": 12,
+        "r9_max_t40_s": 5.0,
+        "r9_max_l1_s": 7.5,
+        "r9_max_l2_s": 8.5,
+        "r9_min_v_ratio": 0.60,
+        "r9_max_hud_err_s": 0.05,
     },
     "Suzuka": {
         "cli": "Suzuka",
@@ -79,6 +92,11 @@ TRACK_SPECS: dict[str, dict[str, Any]] = {
         "min_sbs_sec": 10.0,
         "min_sbs_2s": 2,
         "max_light_rub_counts": 12,
+        "r9_max_t40_s": 5.0,
+        "r9_max_l1_s": 7.5,
+        "r9_max_l2_s": 8.5,
+        "r9_min_v_ratio": 0.60,
+        "r9_max_hud_err_s": 0.05,
     },
 }
 
@@ -130,6 +148,7 @@ def parse_unit_log(log_path: Path) -> dict[str, Any]:
     out: dict[str, Any] = {
         "exists": log_path.exists(),
         "passed": False,
+        "ai4_control_passed": False,
         "perf_8car_ms": None,
         "spread": {},
         "line_family": {},
@@ -143,6 +162,11 @@ def parse_unit_log(log_path: Path) -> dict[str, Any]:
     out["passed"] = (
         "Test Completed. Result={Success}" in txt
         and "Path={UnrealTour.Drive.AI3Racecraft}" in txt
+        and "Result={Fail}" not in txt
+    )
+    out["ai4_control_passed"] = (
+        "Test Completed. Result={Success}" in txt
+        and "Path={UnrealTour.Drive.AI4ControlTests}" in txt
         and "Result={Fail}" not in txt
     )
 
@@ -229,6 +253,7 @@ def parse_multicar_log(log_path: Path) -> dict[str, Any]:
         "cars": [],
         "ai3_cars": {},
         "summary": {},
+        "pack_r9": {},
         "total_time_s": 0.0,
     }
     if not log_path.exists():
@@ -332,6 +357,26 @@ def parse_multicar_log(log_path: Path) -> dict[str, Any]:
             "therm_samp": int(m_sum.group(14)),
             "ai_tick_avg_ms": float(m_sum.group(15)),
             "digest": m_sum.group(16).lower(),
+        }
+
+    pack_pat = re.compile(
+        r"TOUR MULTI AI4 PACK t40True=([\d.]+)s t40Hud=([\d.]+)s l1Gap=([\d.]+)s l2Gap=([\d.]+)s "
+        r"minVRatio=([\d.]+) slowestMinKph=([\d.]+) p1MinKph=([\d.]+) "
+        r"hudErrMax=([\d.]+)s hudErrSamp=(\d+) passes=(\d+)"
+    )
+    m_pack = pack_pat.search(txt)
+    if m_pack:
+        out["pack_r9"] = {
+            "t40_true_s": float(m_pack.group(1)),
+            "t40_hud_s": float(m_pack.group(2)),
+            "l1_gap_s": float(m_pack.group(3)),
+            "l2_gap_s": float(m_pack.group(4)),
+            "min_v_ratio": float(m_pack.group(5)),
+            "slowest_min_kph": float(m_pack.group(6)),
+            "p1_min_kph": float(m_pack.group(7)),
+            "hud_err_max_s": float(m_pack.group(8)),
+            "hud_err_samp": int(m_pack.group(9)),
+            "passes": int(m_pack.group(10)),
         }
     return out
 
@@ -539,22 +584,66 @@ def evaluate_track_gates(
         )
     )
 
+    # --- R9 (AI 4.0 Wave 0): Pack Compression, Corner Min-Speed Ratio & Broadcast Timing Accuracy ---
+    p9 = mc1.get("pack_r9", {})
+    has_r9 = bool(p9)
+    t40_true = p9.get("t40_true_s", 99.0)
+    t40_hud = p9.get("t40_hud_s", 99.0)
+    l1_gap = p9.get("l1_gap_s", 99.0)
+    l2_gap = p9.get("l2_gap_s", 99.0)
+    min_v_ratio = p9.get("min_v_ratio", 0.0)
+    slowest_kph = p9.get("slowest_min_kph", 0.0)
+    p1_kph = p9.get("p1_min_kph", 0.0)
+    hud_err_max = p9.get("hud_err_max_s", 99.0)
+    hud_err_samp = p9.get("hud_err_samp", 0)
+    r9_passes = p9.get("passes", s1.get("passes", 0))
+    r9_ok = (
+        has_r9
+        and t40_true > 0.0
+        and t40_true <= spec["r9_max_t40_s"]
+        and t40_hud <= spec["r9_max_t40_s"]
+        and l1_gap > 0.0
+        and l1_gap <= spec["r9_max_l1_s"]
+        and (l2_gap <= 0.0 or l2_gap <= spec["r9_max_l2_s"])
+        and min_v_ratio >= spec["r9_min_v_ratio"]
+        and hud_err_samp > 0
+        and hud_err_max <= spec["r9_max_hud_err_s"]
+        and unit.get("ai4_control_passed", False)
+    )
+    r9_metric = (
+        f"t40={t40_true:.2f}/{t40_hud:.2f}s, L1={l1_gap:.2f}s, L2={l2_gap:.2f}s, "
+        f"minV={min_v_ratio*100:.0f}%({slowest_kph:.0f}/{p1_kph:.0f}), hudErr={hud_err_max:.3f}s, pass={r9_passes}"
+        if has_r9
+        else "MISSING TOUR MULTI AI4 PACK telemetry"
+    )
+    gates.append(
+        GateResult(
+            gate="R9",
+            passed=r9_ok,
+            metric=r9_metric,
+            target=(
+                f"t40<={spec['r9_max_t40_s']:.1f}s, L1<={spec['r9_max_l1_s']:.1f}s, L2<={spec['r9_max_l2_s']:.1f}s, "
+                f"minV>={spec['r9_min_v_ratio']*100:.0f}%, hudErr<={spec['r9_max_hud_err_s']:.2f}s, AI4Ctrl=PASS"
+            ),
+        )
+    )
+
     return gates
 
 
 def capture_suite(tracks: list[str], laps: int, det_laps: int, skip_existing: bool) -> None:
     DIAG_ROOT.mkdir(parents=True, exist_ok=True)
 
-    # 1. Headless AI 3.0 Automation Unit Suite (R1 spread, R2 V/U, R6/R7 invariants, R8 perf/0-alloc).
+    # 1. Headless AI 3.0 + AI 4.0 Wave 0 Automation Unit Suite (R1 spread, R2 V/U, R6/R7, R8 perf, R9 control proofs).
     unit_log = DIAG_ROOT / "unit_ai3.log"
     if not (skip_existing and unit_log.exists()):
         run_ue_headless(
             [
-                "-ExecCmds=Automation RunTests UnrealTour.Drive.AI3Racecraft;Quit",
+                "-ExecCmds=Automation RunTests UnrealTour.Drive.AI3Racecraft+UnrealTour.Drive.AI4ControlTests;Quit",
                 "-TestExit=Automation Test Queue Empty",
             ],
             unit_log,
-            "Automation UnrealTour.Drive.AI3Racecraft",
+            "Automation UnrealTour.Drive.AI3Racecraft + AI4ControlTests",
             timeout_s=300,
         )
 
@@ -628,7 +717,7 @@ def capture_suite(tracks: list[str], laps: int, det_laps: int, skip_existing: bo
 def print_track_report(track: str, mc1: dict[str, Any], gates: list[GateResult]) -> bool:
     spec = TRACK_SPECS[track]
     print(f"\n{'='*104}")
-    print(f"AI 3.0-C R1-R8 ACCEPTANCE SCORECARD — {spec['label'].upper()}")
+    print(f"AI 4.0 WAVE 0 R1-R9 ACCEPTANCE SCORECARD — {spec['label'].upper()}")
     print(f"{'='*104}")
     print(f"{'Gate':<6} {'Result':<6} {'Observed Metric':<56} {'Target'}")
     print(f"{'-'*6} {'-'*6} {'-'*56} {'-'*32}")
@@ -698,11 +787,12 @@ def main() -> int:
             "solo": solo,
             "summary_r1": mc1.get("summary", {}),
             "summary_r2": mc2.get("summary", {}),
+            "pack_r9": mc1.get("pack_r9", {}),
             "gates": [g.__dict__ for g in gates],
         }
 
     print(f"\n{'='*104}")
-    print(f"OVERALL AI 3.0-C R1-R8 VERDICT: {'ALL PASS' if overall_pass else 'FAIL'}")
+    print(f"OVERALL AI 4.0 WAVE 0 R1-R9 VERDICT: {'ALL PASS' if overall_pass else 'FAIL'}")
     print(f"{'='*104}")
 
     if args.json:

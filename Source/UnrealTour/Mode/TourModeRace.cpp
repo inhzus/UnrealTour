@@ -544,7 +544,7 @@ void ATourDriver::UpdateRaceSession(float Dt)
     const double AiEvalElapsedMs = (FPlatformTime::Seconds() - AiEvalStartS) * 1000.0;
     if (!bStartHold)
     {
-        RaceStats.RecordPackTick(CarTrackStates, TrackLengthM, AiEvalElapsedMs);
+        RaceStats.RecordPackTick(CarTrackStates, TrackLengthM, AiEvalElapsedMs, &Standings, &LeaderTimingHistory);
     }
 }
 
@@ -852,6 +852,15 @@ void ATourDriver::CheckMultiCarCompletion()
         TotalMistakes, TotalCleanAirMistakes, TotalFiaViol,
         MaxFlashAllC, WorstThermalMinScale, TotalThermalSamples,
         RaceStats.MeanAiTickMs(), DeterminismDigest);
+    const int32 WinnerCarIdx = !Standings.IsEmpty() ? Standings[0].CarIndex : 0;
+    double SlowestCornerMinKph = 0.0, LeaderCornerMinKph = 0.0, MinVRatio = 0.0;
+    RaceStats.ComputePackCornerMinSpeedStats(WinnerCarIdx, SlowestCornerMinKph, LeaderCornerMinKph, MinVRatio);
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR MULTI AI4 PACK t40True=%.3fs t40Hud=%.3fs l1Gap=%.3fs l2Gap=%.3fs minVRatio=%.3f slowestMinKph=%.1f p1MinKph=%.1f hudErrMax=%.4fs hudErrSamp=%d passes=%d"),
+        RaceStats.T40TrueGapS, RaceStats.T40HudGapS,
+        RaceStats.EndLap1GapS, RaceStats.EndLap2GapS,
+        MinVRatio, SlowestCornerMinKph, LeaderCornerMinKph,
+        RaceStats.HudVsTrueGapMaxErrS, RaceStats.HudVsTrueGapSamples, TotalPasses);
     UE_LOG(LogTemp, Display, TEXT("TOUR MULTI AI %s cars=%d goalLaps=%d time=%.3f s"),
         bOk ? TEXT("PASS") : TEXT("FAIL"), RaceCars.Num(), AutoLapGoal, GetRaceElapsedSeconds());
     FPlatformMisc::RequestExitWithStatus(false, bOk ? 0 : 1);

@@ -1335,7 +1335,8 @@ int32 FCarTelemetryStats::DistinctDefensivePlaysTriggered() const
     return Count;
 }
 
-void FCarTelemetryStats::RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs)
+void FCarTelemetryStats::RecordPackTick(const TArray<FCarTrackState>& AllCars, double TrackLengthM, double AiTickDurationMs,
+    const TArray<FCarStanding>* Standings, const FLeaderTimingBuffer* LeaderTiming)
 {
     if (AiTickDurationMs >= 0.0 && FMath::IsFinite(AiTickDurationMs))
     {
@@ -1345,6 +1346,25 @@ void FCarTelemetryStats::RecordPackTick(const TArray<FCarTrackState>& AllCars, d
 
     const int32 N = AllCars.Num();
     if (N < 2 || TrackLengthM <= 1.0) return;
+
+    if (!bPackTelemetryInit)
+    {
+        bPackTelemetryInit = true;
+        for (int32 M = 0; M < PackMilestoneCount; ++M) LeaderMilestoneTimeS[M] = -1.0;
+        for (int32 C = 0; C < PackMaxCars; ++C)
+        {
+            CarPrevProgressM[C] = -1.0e9;
+            CarPrevHudGapS[C] = 0.0;
+            CarMinCornerSpeedKph[C] = 999.0;
+            CarLap1FinishTimeS[C] = -1.0;
+            CarLap2FinishTimeS[C] = -1.0;
+        }
+        PackPrevElapsedS = -1.0;
+        PackPrevLeaderProgressM = -1.0;
+    }
+
+    const int32 TrackedN = FMath::Min(N, PackMaxCars);
+    PackCarCountObserved = FMath::Max(PackCarCountObserved, TrackedN);
 
     for (int32 I = 0; I < N; ++I)
     {
@@ -1374,6 +1394,192 @@ void FCarTelemetryStats::RecordPackTick(const TArray<FCarTrackState>& AllCars, d
             }
         }
     }
+
+    // --- AI 4.0 R9 Pack-Compression & FIA Timing Accuracy Telemetry ---
+    const double RaceElapsedS = AllCars[0].RaceElapsedS;
+    if (AllCars[0].bStartHold || !FMath::IsFinite(RaceElapsedS))
+    {
+        return;
+    }
+
+    // Find current leader progress & per-car HUD GapToLeaderS from Standings (zero-heap stack lookup).
+    TStaticArray<double, PackMaxCars> CurHudGapByCar;
+    for (int32 C = 0; C < PackMaxCars; ++C) CurHudGapByCar[C] = 0.0;
+    int32 LeaderCarIdx = 0;
+    double LeaderProgressM = -1.0e9;
+    for (int32 I = 0; I < TrackedN; ++I)
+    {
+        if (AllCars[I].TotalProgressM > LeaderProgressM)
+        {
+            LeaderProgressM = AllCars[I].TotalProgressM;
+            LeaderCarIdx = I;
+        }
+    }
+    if (Standings && Standings->Num() >= 2)
+    {
+        LeaderCarIdx = FMath::Clamp((*Standings)[0].CarIndex, 0, TrackedN - 1);
+        LeaderProgressM = (*Standings)[0].TotalProgressM;
+        for (const FCarStanding& Row : *Standings)
+        {
+            if (Row.CarIndex >= 0 && Row.CarIndex < PackMaxCars)
+            {
+                CurHudGapByCar[Row.CarIndex] = Row.GapToLeaderS;
+            }
+        }
+    }
+
+    // 1. Record exact leader crossing times at independent 100 m progress milestones.
+    if (PackPrevElapsedS >= 0.0 && RaceElapsedS > PackPrevElapsedS && LeaderProgressM > PackPrevLeaderProgressM)
+    {
+        const int32 StartM = FMath::Max(1, int32(FMath::FloorToDouble(FMath::Max(0.0, PackPrevLeaderProgressM) / PackMilestoneStepM)) + 1);
+        const int32 EndM = FMath::Min(PackMilestoneCount - 1, int32(FMath::FloorToDouble(LeaderProgressM / PackMilestoneStepM)));
+        const double DProg = LeaderProgressM - PackPrevLeaderProgressM;
+        for (int32 M = StartM; M <= EndM; ++M)
+        {
+            if (LeaderMilestoneTimeS[M] < 0.0)
+            {
+                const double TargetM = double(M) * PackMilestoneStepM;
+                const double Frac = FMath::Clamp((TargetM - PackPrevLeaderProgressM) / DProg, 0.0, 1.0);
+                LeaderMilestoneTimeS[M] = FMath::Lerp(PackPrevElapsedS, RaceElapsedS, Frac);
+            }
+        }
+    }
+
+    // 2. Per-car post-launch corner min speed, exact End-L1/End-L2 crossing times,
+    //    and independent HUD vs True Gap accuracy audit at every 100 m milestone.
+    bool bAllFinishedL1 = true;
+    bool bAllFinishedL2 = true;
+    double MinL1T = 1.0e9, MaxL1T = -1.0;
+    double MinL2T = 1.0e9, MaxL2T = -1.0;
+
+    for (int32 I = 0; I < TrackedN; ++I)
+    {
+        const FCarTrackState& St = AllCars[I];
+        const double CurProg = St.TotalProgressM;
+        const double PrevProg = CarPrevProgressM[I];
+        const double CurHudGap = CurHudGapByCar[I];
+        const double SpeedKph = St.SpeedMps * 3.6;
+
+        if (CurProg >= PackCornerMinLaunchProgressM && FMath::IsFinite(SpeedKph))
+        {
+            CarMinCornerSpeedKph[I] = FMath::Min(CarMinCornerSpeedKph[I], SpeedKph);
+        }
+
+        if (PackPrevElapsedS >= 0.0 && RaceElapsedS > PackPrevElapsedS && PrevProg > -1.0e8 && CurProg > PrevProg)
+        {
+            const double DProg = CurProg - PrevProg;
+            if (CarLap1FinishTimeS[I] < 0.0 && PrevProg < TrackLengthM && CurProg >= TrackLengthM)
+            {
+                const double Frac = FMath::Clamp((TrackLengthM - PrevProg) / DProg, 0.0, 1.0);
+                CarLap1FinishTimeS[I] = FMath::Lerp(PackPrevElapsedS, RaceElapsedS, Frac);
+            }
+            if (CarLap2FinishTimeS[I] < 0.0 && PrevProg < 2.0 * TrackLengthM && CurProg >= 2.0 * TrackLengthM)
+            {
+                const double Frac = FMath::Clamp((2.0 * TrackLengthM - PrevProg) / DProg, 0.0, 1.0);
+                CarLap2FinishTimeS[I] = FMath::Lerp(PackPrevElapsedS, RaceElapsedS, Frac);
+            }
+
+            if (I != LeaderCarIdx && Standings && Standings->Num() >= 2)
+            {
+                const int32 StartM = FMath::Max(1, int32(FMath::FloorToDouble(FMath::Max(0.0, PrevProg) / PackMilestoneStepM)) + 1);
+                const int32 EndM = FMath::Min(PackMilestoneCount - 1, int32(FMath::FloorToDouble(CurProg / PackMilestoneStepM)));
+                for (int32 M = StartM; M <= EndM; ++M)
+                {
+                    if (LeaderMilestoneTimeS[M] >= 0.0)
+                    {
+                        const double TargetM = double(M) * PackMilestoneStepM;
+                        const double Frac = FMath::Clamp((TargetM - PrevProg) / DProg, 0.0, 1.0);
+                        const double CarCrossT = FMath::Lerp(PackPrevElapsedS, RaceElapsedS, Frac);
+                        const double TrueGapS = FMath::Max(0.0, CarCrossT - LeaderMilestoneTimeS[M]);
+                        const double HudGapAtCrossS = FMath::Lerp(CarPrevHudGapS[I], CurHudGap, Frac);
+                        const double AbsErrS = FMath::Abs(HudGapAtCrossS - TrueGapS);
+                        if (FMath::IsFinite(AbsErrS))
+                        {
+                            HudVsTrueGapMaxErrS = FMath::Max(HudVsTrueGapMaxErrS, AbsErrS);
+                            ++HudVsTrueGapSamples;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (CarLap1FinishTimeS[I] >= 0.0)
+        {
+            MinL1T = FMath::Min(MinL1T, CarLap1FinishTimeS[I]);
+            MaxL1T = FMath::Max(MaxL1T, CarLap1FinishTimeS[I]);
+        }
+        else
+        {
+            bAllFinishedL1 = false;
+        }
+        if (CarLap2FinishTimeS[I] >= 0.0)
+        {
+            MinL2T = FMath::Min(MinL2T, CarLap2FinishTimeS[I]);
+            MaxL2T = FMath::Max(MaxL2T, CarLap2FinishTimeS[I]);
+        }
+        else
+        {
+            bAllFinishedL2 = false;
+        }
+
+        CarPrevProgressM[I] = CurProg;
+        CarPrevHudGapS[I] = CurHudGap;
+    }
+
+    if (bAllFinishedL1 && MaxL1T >= MinL1T)
+    {
+        EndLap1GapS = MaxL1T - MinL1T;
+    }
+    if (bAllFinishedL2 && MaxL2T >= MinL2T)
+    {
+        EndLap2GapS = MaxL2T - MinL2T;
+    }
+
+    // 3. Capture t = 40 s P1-P8 True & HUD pack compression snapshot.
+    if (!bCapturedT40 && RaceElapsedS >= 40.0 && Standings && Standings->Num() >= 2)
+    {
+        bCapturedT40 = true;
+        const FCarStanding& LastRow = Standings->Last();
+        T40HudGapS = LastRow.GapToLeaderS;
+        double LeaderT = 0.0;
+        if (LeaderTiming && LeaderTiming->TryLeaderTimeAtProgress(LastRow.TotalProgressM, LeaderT))
+        {
+            T40TrueGapS = FMath::Max(0.0, RaceElapsedS - LeaderT);
+        }
+        else
+        {
+            T40TrueGapS = T40HudGapS;
+        }
+    }
+
+    PackPrevElapsedS = RaceElapsedS;
+    PackPrevLeaderProgressM = LeaderProgressM;
+}
+
+void FCarTelemetryStats::ComputePackCornerMinSpeedStats(int32 LeaderCarIndex,
+    double& OutSlowestMinKph, double& OutLeaderMinKph, double& OutMinVRatio) const
+{
+    OutSlowestMinKph = 0.0;
+    OutLeaderMinKph = 0.0;
+    OutMinVRatio = 0.0;
+    if (!bPackTelemetryInit || PackCarCountObserved < 2) return;
+
+    const int32 N = FMath::Min(PackCarCountObserved, PackMaxCars);
+    const int32 ClampedLeader = FMath::Clamp(LeaderCarIndex, 0, N - 1);
+    const double P1Min = CarMinCornerSpeedKph[ClampedLeader];
+    if (P1Min >= 900.0 || P1Min <= 1.0) return;
+
+    double Slowest = P1Min;
+    for (int32 I = 0; I < N; ++I)
+    {
+        if (CarMinCornerSpeedKph[I] < 900.0)
+        {
+            Slowest = FMath::Min(Slowest, CarMinCornerSpeedKph[I]);
+        }
+    }
+    OutSlowestMinKph = Slowest;
+    OutLeaderMinKph = P1Min;
+    OutMinVRatio = Slowest / P1Min;
 }
 
 double FCarTelemetryStats::MedianPackLatDivergenceM() const

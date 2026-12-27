@@ -1081,9 +1081,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double AutoDownBaseRpm = ShiftCfg.AutoDownBaseRpm;
         const double AutoDownLugRpm = ShiftCfg.AutoDownLugRpm;
         const double AutoDownBrakeRpm = ShiftCfg.AutoDownBrakeRpm;
+        const double PowerLugRpm = ShiftCfg.AutoDownPowerLugRpm;
         constexpr double AutoShiftLatGInhibitMps2=8.5;  // [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit (m/s^2)
         constexpr double AutoShiftRedlineBypassRpm=180.; // [Estimated] allow upshift near redline even at high lat-G (rpm)
         const double LaunchPreloadRpm = ShiftCfg.LaunchPreloadRpm;
+        const double LaunchClutchEngageRpm = ShiftCfg.LaunchClutchEngageRpm;
+        const double LaunchClutchFullSpeedMps = ShiftCfg.LaunchClutchFullSpeedMps;
         constexpr double ThrottleBodyTauS=.022;         // [Estimated] electronic throttle actuator lag (s)
         constexpr double LimiterHysteresisRpm=130.;     // [Estimated] hard ignition-cut restore band (rpm)
         constexpr double EngineBaseFrictionNm=18.;      // [Estimated] bearing/oil/accessory drag at idle (N*m)
@@ -1240,7 +1243,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const bool bHighLatG=FMath::Abs(VS.AssistLateralAccelMps2)>AutoShiftLatGInhibitMps2;
         const bool bPowerOnThrottle=(Gas>AutoDownThrottleInhibit);
         const bool bCornerDownAllowed=bPowerOnThrottle
-            ? (VS.EngineRpm<AutoDownPowerLugRpm)
+            ? (VS.EngineRpm<PowerLugRpm)
             : (!bHighLatG || Stop>AutoDownLatGBrakeBypass || VS.EngineRpm<AutoDownLugRpm);
         if (ManReq!=0 && !bShiftInFlight)
         {
@@ -1269,7 +1272,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const double UpThresh=FMath::Lerp(AutoUpMinRpm,Prof.UpshiftRpm,FMath::Clamp((Gas-.10)/.65,0.,1.));
                 const double BaseDownThresh=FMath::Lerp(AutoDownBaseRpm,AutoDownBrakeRpm,FMath::Clamp(Stop,0.,1.));
                 const double CoastBrakeDownThresh=BaseDownThresh-(bHighLatG ? AutoDownHysteresisRpm : 0.);
-                double DownThresh=bPowerOnThrottle ? AutoDownPowerLugRpm : CoastBrakeDownThresh;
+                double DownThresh=bPowerOnThrottle ? PowerLugRpm : CoastBrakeDownThresh;
                 if (VS.Gear==2) DownThresh=FMath::Min(DownThresh,AutoDownFirstGearRpm);
                 const double MaxRearSpinSlip=VS.bWheelDynamics
                     ? FMath::Max(FMath::Max(0.,VS.WheelSlipMeasured[2]),FMath::Max(0.,VS.WheelSlipMeasured[3]))
@@ -1387,16 +1390,16 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // only neutral, standing-start hold, launch preload, and downshift rev-match blip open the clutch.
         if (VS.bStartHold || VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
             TargetClutch=0.;
-        else if (AbsV<10. && VS.Gear==1)
+        else if (AbsV<FMath::Max(10.,LaunchClutchFullSpeedMps+1.) && VS.Gear==1)
         {
             if (Gas>.05)
             {
                 // Progressive launch clutch engagement with RPM & road speed.
-                const double RpmEngage=FMath::SmoothStep(Prof.IdleRpm+150.,3400.,VS.EngineRpm);
-                const double SpdEngage=FMath::SmoothStep(.5,7.5,AbsV);
+                const double RpmEngage=FMath::SmoothStep(Prof.IdleRpm+150.,LaunchClutchEngageRpm,VS.EngineRpm);
+                const double SpdEngage=FMath::SmoothStep(.5,LaunchClutchFullSpeedMps,AbsV);
                 const bool bTcOffForBurnout=(!VS.bAssists || VS.AssistConfig.TcLevel<=1.e-6);
                 const double BurnoutFullLock=(Gas>BurnoutClutchFullLockGas && bTcOffForBurnout)
-                    ? FMath::SmoothStep(3400.,BurnoutClutchFullLockRpm,VS.EngineRpm)
+                    ? FMath::SmoothStep(LaunchClutchEngageRpm,FMath::Max(BurnoutClutchFullLockRpm,LaunchClutchEngageRpm+800.),VS.EngineRpm)
                     : 0.;
                 const double RpmEngageCap=FMath::Lerp(.85,1.,BurnoutFullLock);
                 TargetClutch=FMath::Clamp(FMath::Max(RpmEngage*RpmEngageCap,SpdEngage),0.,1.);

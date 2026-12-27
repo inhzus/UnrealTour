@@ -529,29 +529,26 @@ def build_amg_v8_bank(report: list[str]) -> None:
         env_mod = np.clip(0.55 + 0.45 * (env_lp / (float(np.mean(env_lp)) + 1e-9)), 0.35, 1.60)
         p_l = 0.45 + 0.35 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f4 * t)) + 0.20 * (0.5 + 0.5 * np.cos(2.0 * math.pi * (4.0 * f_half_q) * t))
         p_r = 0.45 + 0.35 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f4 * t + 0.7)) + 0.20 * (0.5 + 0.5 * np.cos(2.0 * math.pi * (4.0 * f_half_q) * t + 1.1))
-        rasp_lo = 380.0 + 620.0 * rev
-        rasp_hi = 2200.0 + 3400.0 * rev
-        rasp = periodic_noise(n, rng, rasp_lo, rasp_hi, tilt=-0.35) * env_mod[:, None]
+        rasp_lo = 340.0 + 520.0 * rev
+        rasp_hi = 1950.0 + 2800.0 * rev
+        rasp = periodic_noise(n, rng, rasp_lo, rasp_hi, tilt=-0.42) * env_mod[:, None]
         rasp[:, 0] *= p_l
         rasp[:, 1] *= p_r
-        # Slight burble flutter on off-throttle overrun
+        # Strong deep burble flutter + hollow decel air on off-throttle overrun (enhances On-vs-Off contrast >= 7.5 dB!)
         if is_off:
-            burble = periodic_noise(n, rng, 110.0, 580.0, tilt=-0.35) * (0.5 + 0.5 * np.sin(2.0 * math.pi * (max(2, int(round(16.0 * n / SR))) * SR / n) * t)[:, None])
-            rasp = rasp * 0.78 + burble * 0.48
+            burble = periodic_noise(n, rng, 95.0, 480.0, tilt=-0.40) * (0.5 + 0.5 * np.sin(2.0 * math.pi * (max(2, int(round(14.0 * n / SR))) * SR / n) * t)[:, None])
+            rasp = rasp * 0.65 + burble * 0.65
+            body = body * 0.72
         rasp /= float(np.sqrt(np.mean(rasp**2))) + 1e-9
 
-        out = body + rasp * (0.14 + 0.28 * rev + (0.05 if is_off else 0.0))
+        out = body + rasp * (0.18 + 0.28 * rev + (0.12 if is_off else 0.0))
 
-        # 5) 6.2L AMG exhaust collector & chesty low-mid resonance formants (strictly monotonic centroid climb!)
-        hp_hz = 36.0 + 44.0 * rev
-        lp_hz = 1150.0 + 5200.0 * (rev ** 1.15) if not is_off else (950.0 + 4200.0 * (rev ** 1.15))
+        # 5) Wave 1: Keep stationary cavity EQ neutral offline (NO sliding peaking_eq!) so runtime 95/230/780 Hz
+        #    stationary physical formant bank shapes the real exhaust cavity cleanly across all RPMs!
+        hp_hz = 34.0 + 40.0 * rev
+        lp_hz = 1050.0 + 4200.0 * (rev ** 1.20) if not is_off else (650.0 + 3200.0 * (rev ** 1.35))
         out = circular_highpass(out, hp_hz, order=2)
         out = circular_lowpass(out, lp_hz, order=2)
-        # Chesty 6.2L V8 bass/low-mid authority + aggressive race-header upper bark at high RPM
-        out = peaking_eq(out, 115.0 + 145.0 * rev, 1.15, 3.4 - 1.5 * rev, circular=True)
-        out = peaking_eq(out, 300.0 + 480.0 * rev, 1.15, 2.5, circular=True)
-        if rev > 0.25:
-            out = peaking_eq(out, 1150.0 + 1350.0 * rev, 1.15, 3.4 * (rev - 0.25), circular=True)
         return normalize_and_master(out, rms_db, -2.1)
 
     on_specs = [
@@ -566,71 +563,74 @@ def build_amg_v8_bank(report: list[str]) -> None:
         write_sample(f"gt3_v8amg_on_{int(rpm)}.wav", render_amg_band(rpm, dur, rms_db, False), True, report)
 
     off_specs = [
-        (2100.0, 1.36, -16.0),
-        (3800.0, 1.28, -15.5),
-        (5400.0, 1.24, -15.1),
-        (7000.0, 1.20, -14.8),
+        (2100.0, 1.36, -16.8),
+        (3800.0, 1.28, -16.3),
+        (5400.0, 1.24, -15.8),
+        (7000.0, 1.20, -15.5),
     ]
     for rpm, dur, rms_db in off_specs:
         write_sample(f"gt3_v8amg_off_{int(rpm)}.wav", render_amg_band(rpm, dur, rms_db, True), True, report)
 
-    # Deeper front-mid rear-transaxle straight-cut sequential whine (860 Hz nominal)
-    build_gearbox_sample("gt3_v8amg_gearbox_whine.wav", 860.0, 45.0, 560.0, 2200.0, 1.5, rng, report)
+    # Deepest front-mid rear-transaxle straight-cut sequential whine (780 Hz nominal)
+    build_gearbox_sample("gt3_v8amg_gearbox_whine.wav", 780.0, 42.0, 510.0, 1950.0, 1.2, rng, report)
 
-    # AMG throaty upshift cut bark + heavy transaxle dog-ring thud (0.30s)
-    n_up = int(0.30 * SR)
-    tu = np.arange(n_up) / SR
-    thud_f = 132.0 * (1.0 + 0.55 * np.exp(-tu / 0.018))
-    thud = np.sin(2.0 * math.pi * np.cumsum(thud_f) / SR)[:, None] * np.exp(-tu / 0.028)[:, None]
-    v8_cut_f = 220.0 * (1.0 + 0.25 * np.exp(-tu / 0.04))
-    v8_cut = (
-        np.sin(2.0 * math.pi * np.cumsum(v8_cut_f) / SR)[:, None]
-        + 0.65 * np.sin(2.0 * math.pi * np.cumsum(v8_cut_f * 0.5) / SR)[:, None]
-    ) * np.exp(-tu / 0.055)[:, None]
-    un = rng.standard_normal((n_up, 2))
-    boom = (
-        bandpass(un, 75.0, 360.0) * 1.45 * np.exp(-tu / 0.032)[:, None]
-        + bandpass(un, 480.0, 2600.0) * 0.85 * np.exp(-tu / 0.018)[:, None]
-    )
-    up = thud * 0.72 + v8_cut * 0.45 + boom * 1.05
-    up = apply_oneshot_fades(up, head_ms=1.2, tail_ms=32.0)
-    write_sample("gt3_v8amg_upshift_bark.wav", normalize_and_master(up, -13.0, -1.5), False, report)
+    # 3-variant round-robin AMG UpshiftBark, DownshiftBlip & ExhaustPop (zero machine-gunning!)
+    for v_idx, suf in enumerate(["", "_02", "_03"]):
+        vrng = np.random.default_rng(62080 + v_idx * 173)
+        # AMG throaty upshift cut bark + heavy transaxle dog-ring thud
+        n_up = int(round((0.29 + 0.022 * v_idx) * SR))
+        tu = np.arange(n_up) / SR
+        thud_f = (126.0 + 12.0 * v_idx) * (1.0 + 0.55 * np.exp(-tu / (0.017 + 0.003 * v_idx)))
+        thud = np.sin(2.0 * math.pi * np.cumsum(thud_f) / SR)[:, None] * np.exp(-tu / (0.026 + 0.004 * v_idx))[:, None]
+        v8_cut_f = (210.0 + 18.0 * v_idx) * (1.0 + 0.25 * np.exp(-tu / 0.04))
+        v8_cut = (
+            np.sin(2.0 * math.pi * np.cumsum(v8_cut_f) / SR)[:, None]
+            + 0.65 * np.sin(2.0 * math.pi * np.cumsum(v8_cut_f * 0.5) / SR)[:, None]
+        ) * np.exp(-tu / 0.055)[:, None]
+        un = vrng.standard_normal((n_up, 2))
+        boom = (
+            bandpass(un, 70.0 + 10.0 * v_idx, 340.0 + 40.0 * v_idx) * 1.48 * np.exp(-tu / 0.032)[:, None]
+            + bandpass(un, 460.0 + 60.0 * v_idx, 2400.0 + 250.0 * v_idx) * 0.85 * np.exp(-tu / 0.018)[:, None]
+        )
+        up = thud * 0.72 + v8_cut * 0.45 + boom * 1.05
+        up = apply_oneshot_fades(up, head_ms=1.2, tail_ms=32.0)
+        write_sample(f"gt3_v8amg_upshift_bark{suf}.wav", normalize_and_master(up, -13.0, -1.5), False, report)
 
-    # AMG baritone downshift throttle blip (0.34s)
-    n_dn = int(0.34 * SR)
-    td = np.arange(n_dn) / SR
-    env_dn = (np.sin(math.pi * np.minimum(td / 0.26, 1.0)) ** 1.25) * np.exp(-td / 0.16)
-    f_blip = 260.0 + 170.0 * np.sin(math.pi * np.minimum(td / 0.14, 1.0))
-    ph_b = 2.0 * math.pi * np.cumsum(f_blip) / SR
-    blip_body = np.stack(
-        [
-            0.75 * np.sin(0.5 * ph_b) + 1.0 * np.sin(ph_b) + 0.55 * np.sin(1.5 * ph_b + 0.3) + 0.45 * np.sin(2.0 * ph_b + 0.7),
-            0.75 * np.sin(0.5 * ph_b + 0.4) + 1.0 * np.sin(ph_b + 0.2) + 0.55 * np.sin(1.5 * ph_b + 0.8) + 0.45 * np.sin(2.0 * ph_b + 1.0),
-        ],
-        axis=1,
-    )
-    blip_body = np.tanh(blip_body * 1.65)
-    dn_grit = bandpass(rng.standard_normal((n_dn, 2)), 180.0, 2200.0) * 0.42
-    mech_dn = np.sin(2.0 * math.pi * 112.0 * td)[:, None] * np.exp(-td / 0.025)[:, None] * 0.48
-    dn = (blip_body + dn_grit) * env_dn[:, None] + mech_dn
-    dn = highpass(dn, 42.0)
-    dn = apply_oneshot_fades(dn, head_ms=1.5, tail_ms=35.0)
-    write_sample("gt3_v8amg_downshift_blip.wav", normalize_and_master(dn, -13.4, -1.5), False, report)
+        # AMG baritone downshift throttle blip
+        n_dn = int(round((0.33 + 0.022 * v_idx) * SR))
+        td = np.arange(n_dn) / SR
+        env_dn = (np.sin(math.pi * np.minimum(td / (0.25 + 0.018 * v_idx), 1.0)) ** 1.25) * np.exp(-td / 0.16)
+        f_blip = (250.0 + 18.0 * v_idx) + (165.0 + 14.0 * v_idx) * np.sin(math.pi * np.minimum(td / 0.14, 1.0))
+        ph_b = 2.0 * math.pi * np.cumsum(f_blip) / SR
+        blip_body = np.stack(
+            [
+                0.75 * np.sin(0.5 * ph_b) + 1.0 * np.sin(ph_b) + 0.55 * np.sin(1.5 * ph_b + 0.3) + 0.45 * np.sin(2.0 * ph_b + 0.7),
+                0.75 * np.sin(0.5 * ph_b + 0.4) + 1.0 * np.sin(ph_b + 0.2) + 0.55 * np.sin(1.5 * ph_b + 0.8) + 0.45 * np.sin(2.0 * ph_b + 1.0),
+            ],
+            axis=1,
+        )
+        blip_body = np.tanh(blip_body * (1.60 + 0.10 * v_idx))
+        dn_grit = bandpass(vrng.standard_normal((n_dn, 2)), 170.0 + 25.0 * v_idx, 2100.0 + 200.0 * v_idx) * 0.42
+        mech_dn = np.sin(2.0 * math.pi * (108.0 + 8.0 * v_idx) * td)[:, None] * np.exp(-td / 0.025)[:, None] * 0.48
+        dn = (blip_body + dn_grit) * env_dn[:, None] + mech_dn
+        dn = highpass(dn, 42.0)
+        dn = apply_oneshot_fades(dn, head_ms=1.5, tail_ms=35.0)
+        write_sample(f"gt3_v8amg_downshift_blip{suf}.wav", normalize_and_master(dn, -13.4, -1.5), False, report)
 
-    # AMG deep deceleration burble & big-displacement overrun pop (0.28s)
-    n_pop = int(0.28 * SR)
-    tp = np.arange(n_pop) / SR
-    pn = rng.standard_normal((n_pop, 2))
-    pop_sub = bandpass(pn, 65.0, 280.0) * np.exp(-tp / 0.042)[:, None] * 1.65
-    pop_mid = bandpass(pn, 280.0, 1250.0) * np.exp(-tp / 0.022)[:, None] * 1.10
-    pop_snap = bandpass(pn, 1200.0, 3800.0) * np.exp(-tp / 0.009)[:, None] * 0.72
-    # Secondary mini-burble echo 75ms later (classic AMG decel burble!)
-    t_echo = np.maximum(tp - 0.075, 0.0)
-    echo_mask = (tp >= 0.075).astype(np.float64)[:, None]
-    pop_echo = bandpass(rng.standard_normal((n_pop, 2)), 85.0, 620.0) * np.exp(-t_echo / 0.028)[:, None] * echo_mask * 0.62
-    pop = pop_sub + pop_mid + pop_snap + pop_echo
-    pop = apply_oneshot_fades(pop, head_ms=1.2, tail_ms=32.0)
-    write_sample("gt3_v8amg_exhaust_pop.wav", normalize_and_master(pop, -13.6, -1.5), False, report)
+        # AMG deep deceleration burble & big-displacement cannon overrun pop
+        n_pop = int(round((0.27 + 0.028 * v_idx) * SR))
+        tp = np.arange(n_pop) / SR
+        pn = vrng.standard_normal((n_pop, 2))
+        pop_sub = bandpass(pn, 60.0 + 8.0 * v_idx, 260.0 + 30.0 * v_idx) * np.exp(-tp / (0.040 + 0.005 * v_idx))[:, None] * 1.72
+        pop_mid = bandpass(pn, 260.0 + 35.0 * v_idx, 1180.0 + 120.0 * v_idx) * np.exp(-tp / 0.022)[:, None] * 1.10
+        pop_snap = bandpass(pn, 1150.0 + 140.0 * v_idx, 3600.0) * np.exp(-tp / 0.009)[:, None] * 0.72
+        delay = 0.068 + 0.018 * v_idx
+        t_echo = np.maximum(tp - delay, 0.0)
+        echo_mask = (tp >= delay).astype(np.float64)[:, None]
+        pop_echo = bandpass(vrng.standard_normal((n_pop, 2)), 80.0, 580.0) * np.exp(-t_echo / 0.028)[:, None] * echo_mask * (0.62 if v_idx != 2 else 0.78)
+        pop = pop_sub + pop_mid + pop_snap + pop_echo
+        pop = apply_oneshot_fades(pop, head_ms=1.2, tail_ms=32.0)
+        write_sample(f"gt3_v8amg_exhaust_pop{suf}.wav", normalize_and_master(pop, -13.6, -1.5), False, report)
 
 
 # =============================================================================
@@ -696,35 +696,33 @@ def build_bmw_turbo_i6_bank(report: list[str]) -> None:
 
         # 3) Metallic straight-six tube saturation (odd+even metallic rasp)
         core = pulse_st * 0.38 + harm * 0.82
-        drive = (1.75 + 1.65 * rev) * (0.78 if is_off else 1.0)
+        drive = (1.65 + 1.85 * (rev ** 1.25)) * (0.78 if is_off else 1.0)
         shaped = np.tanh(core * drive + 0.19 * (core * drive) ** 2) - 0.08 * core
         rasp_harm = circular_bandpass(shaped, max(550.0, f3 * 1.8), 5800.0, order=2)
         rasp_harm /= float(np.sqrt(np.mean(rasp_harm**2))) + 1e-9
-        body = core * 0.52 + shaped * 0.54 + rasp_harm * (0.08 + 0.26 * rev)
+        body = core * 0.54 + shaped * 0.50 + rasp_harm * (0.06 + 0.34 * (rev ** 1.45))
 
         # 4) Pressurized twin-turbo exhaust gas rush + metallic rasp pulsed at 3.0x firing rate
         env_raw = np.abs(pulse_st.mean(axis=1))
         env_lp = circular_lowpass(env_raw[:, None], 48.0, order=2)[:, 0]
         env_mod = np.clip(0.58 + 0.42 * (env_lp / (float(np.mean(env_lp)) + 1e-9)), 0.40, 1.55)
         p3 = 0.48 + 0.52 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f3 * t))
-        rasp = periodic_noise(n, rng, 680.0 + 620.0 * rev, 3600.0 + 2600.0 * rev, tilt=-0.24) * env_mod[:, None] * p3[:, None]
-        # Subtle under-load turbo turbine exhaust-gas pressure whoosh baked gently into upper on-load bands
-        if not is_off and rev > 0.22:
-            whoosh = periodic_noise(n, rng, 2000.0, 5600.0, tilt=-0.25) * (0.24 * (rev - 0.22))
-            rasp = rasp + whoosh
+        rasp = periodic_noise(n, rng, 560.0 + 580.0 * rev, 2400.0 + 2400.0 * (rev ** 1.35), tilt=-0.34) * env_mod[:, None] * p3[:, None]
+        if is_off:
+            # Wet turbo decel overrun hollowing for strong On-vs-Off dynamic contrast (>= 7.5 dB!)
+            body = body * 0.68
+            decel_air = periodic_noise(n, rng, 180.0, 950.0, tilt=-0.32) * (0.5 + 0.5 * np.sin(2.0 * math.pi * (max(2, int(round(15.0 * n / SR))) * SR / n) * t)[:, None])
+            rasp = rasp * 0.65 + decel_air * 0.60
         rasp /= float(np.sqrt(np.mean(rasp**2))) + 1e-9
 
-        out = body + rasp * (0.16 + 0.24 * rev)
+        out = body + rasp * (0.14 + 0.28 * (rev ** 1.30) + (0.08 if is_off else 0.0))
 
-        # 5) BMW P58 side-exit metallic resonance formants + turbo-damped smooth top end
-        hp_hz = max(48.0, f3 * 0.68)
-        lp_hz = 1300.0 + 5600.0 * (rev ** 1.15) if not is_off else (1100.0 + 4600.0 * (rev ** 1.15))
+        # 5) Wave 1: Keep stationary cavity EQ neutral offline (NO sliding peaking_eq!) + authentic twin-turbo
+        #    turbine HF damping so runtime 155/640 Hz formants + >4.2 kHz boost LP shape the real P58 exhaust!
+        hp_hz = max(46.0, f3 * 0.68)
+        lp_hz = 960.0 + 4200.0 * (rev ** 1.42) if not is_off else (760.0 + 2600.0 * (rev ** 1.25))
         out = circular_highpass(out, hp_hz, order=2)
         out = circular_lowpass(out, lp_hz, order=2)
-        # Punchy turbo-muffled mid-bass + unmistakable BMW straight-six metallic rasp formant!
-        out = peaking_eq(out, 220.0 + 280.0 * rev, 1.2, 1.8 - 0.8 * rev, circular=True)
-        out = peaking_eq(out, 800.0 + 950.0 * rev, 1.40, 3.4, circular=True)
-        out = peaking_eq(out, 2100.0 + 1100.0 * rev, 1.2, 2.2 * rev, circular=True)
         return normalize_and_master(out, rms_db, -2.1)
 
     on_specs = [
@@ -739,69 +737,81 @@ def build_bmw_turbo_i6_bank(report: list[str]) -> None:
         write_sample(f"gt3_turboi6_on_{int(rpm)}.wav", render_i6_band(rpm, dur, rms_db, False), True, report)
 
     off_specs = [
-        (2200.0, 1.35, -16.0),
-        (3700.0, 1.28, -15.5),
-        (5300.0, 1.24, -15.1),
-        (6900.0, 1.20, -14.8),
+        (2200.0, 1.35, -16.8),
+        (3700.0, 1.28, -16.3),
+        (5300.0, 1.24, -15.8),
+        (6900.0, 1.20, -15.5),
     ]
     for rpm, dur, rms_db in off_specs:
         write_sample(f"gt3_turboi6_off_{int(rpm)}.wav", render_i6_band(rpm, dur, rms_db, True), True, report)
 
-    # Crisp Xtrac carbon-driveline sequential whine (960 Hz nominal)
-    build_gearbox_sample("gt3_turboi6_gearbox_whine.wav", 960.0, 48.0, 625.0, 2600.0, 1.8, rng, report)
+    # Industrial Xtrac carbon-driveline sequential whine (920 Hz nominal)
+    build_gearbox_sample("gt3_turboi6_gearbox_whine.wav", 920.0, 48.0, 600.0, 2450.0, 1.7, rng, report)
 
-    # P58 Twin-Turbo Spool (nominal 3150 Hz impeller whistle + 2.0-5.8 kHz pressurized air)
-    build_turbo_spool_sample("gt3_turboi6_turbo_spool.wav", 3150.0, 52.0, 1850.0, 5800.0, rng, report)
+    # P58 Twin-Turbo Spool (3050 Hz impeller whistle + broad 1.7-5.6 kHz pressurized intake air rush)
+    build_turbo_spool_sample("gt3_turboi6_turbo_spool.wav", 3050.0, 48.0, 1700.0, 5600.0, rng, report)
 
-    # P58 Off-Throttle Wastegate / BOV Flutter (0.42s, crisp 16.5 Hz 'stututu' surge pulses)
-    build_wastegate_flutter_sample("gt3_turboi6_wastegate_flutter.wav", 0.42, 16.5, 1350.0, 3900.0, 0.58, rng, report)
+    # 3-variant round-robin M4 WastegateFlutter (heavy ~15 Hz 'stututu'), UpshiftBark, DownshiftBlip, ExhaustPop
+    m4_flutter_rates = [14.6, 15.3, 16.0]
+    for v_idx, suf in enumerate(["", "_02", "_03"]):
+        vrng = np.random.default_rng(30060 + v_idx * 191)
+        build_wastegate_flutter_sample(
+            f"gt3_turboi6_wastegate_flutter{suf}.wav",
+            0.44 + 0.03 * v_idx,
+            m4_flutter_rates[v_idx],
+            1250.0 + 90.0 * v_idx,
+            3750.0 + 180.0 * v_idx,
+            0.52 + 0.06 * v_idx,
+            vrng,
+            report,
+        )
 
-    # BMW M4 punchy turbo-muffled upshift bark + boost-dump chirp (0.28s)
-    n_up = int(0.28 * SR)
-    tu = np.arange(n_up) / SR
-    clunk_f = 162.0 * (1.0 + 0.48 * np.exp(-tu / 0.014))
-    clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.020)[:, None]
-    un = rng.standard_normal((n_up, 2))
-    bark = (
-        bandpass(un, 130.0, 680.0) * 1.25 * np.exp(-tu / 0.022)[:, None]
-        + bandpass(un, 1200.0, 4400.0) * 0.90 * np.exp(-tu / 0.016)[:, None]
-        + bandpass(un, 2400.0, 6200.0) * 0.50 * np.exp(-tu / 0.045)[:, None]  # brief turbo dump air
-    )
-    up = clunk * 0.62 + bark * 1.05
-    up = apply_oneshot_fades(up, head_ms=1.0, tail_ms=28.0)
-    write_sample("gt3_turboi6_upshift_bark.wav", normalize_and_master(up, -13.0, -1.5), False, report)
+        # BMW M4 punchy turbo-muffled upshift bark + boost-dump chirp
+        n_up = int(round((0.27 + 0.020 * v_idx) * SR))
+        tu = np.arange(n_up) / SR
+        clunk_f = (156.0 + 12.0 * v_idx) * (1.0 + 0.48 * np.exp(-tu / 0.014))
+        clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.020)[:, None]
+        un = vrng.standard_normal((n_up, 2))
+        bark = (
+            bandpass(un, 125.0 + 15.0 * v_idx, 660.0 + 60.0 * v_idx) * 1.28 * np.exp(-tu / 0.022)[:, None]
+            + bandpass(un, 1150.0 + 130.0 * v_idx, 4200.0 + 250.0 * v_idx) * 0.88 * np.exp(-tu / 0.016)[:, None]
+            + bandpass(un, 2300.0 + 180.0 * v_idx, 6000.0) * 0.56 * np.exp(-tu / (0.044 + 0.006 * v_idx))[:, None]
+        )
+        up = clunk * 0.62 + bark * 1.05
+        up = apply_oneshot_fades(up, head_ms=1.0, tail_ms=28.0)
+        write_sample(f"gt3_turboi6_upshift_bark{suf}.wav", normalize_and_master(up, -13.0, -1.5), False, report)
 
-    # BMW M4 aggressive straight-6 metallic downshift blip (0.31s)
-    n_dn = int(0.31 * SR)
-    td = np.arange(n_dn) / SR
-    env_dn = (np.sin(math.pi * np.minimum(td / 0.23, 1.0)) ** 1.3) * np.exp(-td / 0.13)
-    f_blip = 310.0 + 210.0 * np.sin(math.pi * np.minimum(td / 0.12, 1.0))
-    ph_b = 2.0 * math.pi * np.cumsum(f_blip) / SR
-    blip_body = np.stack(
-        [
-            1.0 * np.sin(ph_b) + 0.78 * np.sin(2.0 * ph_b + 0.2) + 0.42 * np.sin(3.0 * ph_b + 0.6),
-            1.0 * np.sin(ph_b + 0.25) + 0.78 * np.sin(2.0 * ph_b + 0.5) + 0.42 * np.sin(3.0 * ph_b + 0.9),
-        ],
-        axis=1,
-    )
-    blip_body = np.tanh(blip_body * 1.75)
-    dn_rasp = bandpass(rng.standard_normal((n_dn, 2)), 750.0, 4200.0) * 0.46
-    mech_dn = np.sin(2.0 * math.pi * 140.0 * td)[:, None] * np.exp(-td / 0.020)[:, None] * 0.44
-    dn = (blip_body + dn_rasp) * env_dn[:, None] + mech_dn
-    dn = highpass(dn, 55.0)
-    dn = apply_oneshot_fades(dn, head_ms=1.2, tail_ms=30.0)
-    write_sample("gt3_turboi6_downshift_blip.wav", normalize_and_master(dn, -13.4, -1.5), False, report)
+        # BMW M4 straight-6 metallic downshift blip
+        n_dn = int(round((0.30 + 0.020 * v_idx) * SR))
+        td = np.arange(n_dn) / SR
+        env_dn = (np.sin(math.pi * np.minimum(td / (0.22 + 0.015 * v_idx), 1.0)) ** 1.3) * np.exp(-td / 0.13)
+        f_blip = (300.0 + 20.0 * v_idx) + (205.0 + 18.0 * v_idx) * np.sin(math.pi * np.minimum(td / 0.12, 1.0))
+        ph_b = 2.0 * math.pi * np.cumsum(f_blip) / SR
+        blip_body = np.stack(
+            [
+                1.0 * np.sin(ph_b) + 0.78 * np.sin(2.0 * ph_b + 0.2) + 0.42 * np.sin(3.0 * ph_b + 0.6),
+                1.0 * np.sin(ph_b + 0.25) + 0.78 * np.sin(2.0 * ph_b + 0.5) + 0.42 * np.sin(3.0 * ph_b + 0.9),
+            ],
+            axis=1,
+        )
+        blip_body = np.tanh(blip_body * (1.72 + 0.10 * v_idx))
+        dn_rasp = bandpass(vrng.standard_normal((n_dn, 2)), 720.0 + 90.0 * v_idx, 3900.0 + 250.0 * v_idx) * 0.46
+        mech_dn = np.sin(2.0 * math.pi * (136.0 + 10.0 * v_idx) * td)[:, None] * np.exp(-td / 0.020)[:, None] * 0.44
+        dn = (blip_body + dn_rasp) * env_dn[:, None] + mech_dn
+        dn = highpass(dn, 55.0)
+        dn = apply_oneshot_fades(dn, head_ms=1.2, tail_ms=30.0)
+        write_sample(f"gt3_turboi6_downshift_blip{suf}.wav", normalize_and_master(dn, -13.4, -1.5), False, report)
 
-    # BMW M4 sharp side-exit anti-lag / overrun exhaust crack (0.23s)
-    n_pop = int(0.23 * SR)
-    tp = np.arange(n_pop) / SR
-    pn = rng.standard_normal((n_pop, 2))
-    pop_body = bandpass(pn, 120.0, 560.0) * np.exp(-tp / 0.022)[:, None] * 1.25
-    pop_snap = bandpass(pn, 1300.0, 5400.0) * np.exp(-tp / 0.008)[:, None] * 1.40
-    pop_tail = bandpass(pn, 400.0, 2200.0) * np.exp(-tp / 0.048)[:, None] * 0.36
-    pop = pop_body + pop_snap + pop_tail
-    pop = apply_oneshot_fades(pop, head_ms=1.0, tail_ms=26.0)
-    write_sample("gt3_turboi6_exhaust_pop.wav", normalize_and_master(pop, -13.6, -1.5), False, report)
+        # BMW M4 side-exit wet anti-lag / overrun pop
+        n_pop = int(round((0.23 + 0.024 * v_idx) * SR))
+        tp = np.arange(n_pop) / SR
+        pn = vrng.standard_normal((n_pop, 2))
+        pop_body = bandpass(pn, 115.0 + 15.0 * v_idx, 540.0 + 50.0 * v_idx) * np.exp(-tp / (0.022 + 0.004 * v_idx))[:, None] * 1.32
+        pop_snap = bandpass(pn, 1200.0 + 150.0 * v_idx, 4800.0 + 300.0 * v_idx) * np.exp(-tp / 0.008)[:, None] * 1.28
+        pop_tail = bandpass(pn, 380.0, 2100.0) * np.exp(-tp / 0.048)[:, None] * 0.38
+        pop = pop_body + pop_snap + pop_tail
+        pop = apply_oneshot_fades(pop, head_ms=1.0, tail_ms=26.0)
+        write_sample(f"gt3_turboi6_exhaust_pop{suf}.wav", normalize_and_master(pop, -13.6, -1.5), False, report)
 
 
 # =============================================================================
@@ -875,20 +885,21 @@ def build_mclaren_flatplane_v8_bank(report: list[str]) -> None:
         env_lp = circular_lowpass(env_raw[:, None], 52.0, order=2)[:, 0]
         env_mod = np.clip(0.58 + 0.42 * (env_lp / (float(np.mean(env_lp)) + 1e-9)), 0.40, 1.55)
         p4 = 0.45 + 0.38 * (0.5 + 0.5 * np.cos(2.0 * math.pi * f4 * t)) + 0.17 * (0.5 + 0.5 * np.cos(2.0 * math.pi * (2.0 * f4) * t))
-        rasp = periodic_noise(n, rng, 1100.0 + 750.0 * rev, 4800.0 + 2600.0 * rev, tilt=-0.22) * env_mod[:, None] * p4[:, None]
+        rasp = periodic_noise(n, rng, 880.0 + 620.0 * rev, 3400.0 + 1800.0 * rev, tilt=-0.35) * env_mod[:, None] * p4[:, None]
+        if is_off:
+            body = body * 0.66
+            decel = periodic_noise(n, rng, 260.0, 1400.0, tilt=-0.30) * (0.5 + 0.5 * np.sin(2.0 * math.pi * (max(2, int(round(20.0 * n / SR))) * SR / n) * t)[:, None])
+            rasp = rasp * 0.62 + decel * 0.62
         rasp /= float(np.sqrt(np.mean(rasp**2))) + 1e-9
 
-        out = body + rasp * (0.16 + 0.22 * rev)
+        out = body + rasp * (0.18 + 0.22 * rev + (0.08 if is_off else 0.0))
 
-        # 5) High-revving exotic flat-plane formants (cleanly brighter & sharper than AMG V8!)
-        hp_hz = 64.0 + 82.0 * rev
-        lp_hz = 1650.0 + 6500.0 * (rev ** 1.15) if not is_off else (1350.0 + 5400.0 * (rev ** 1.15))
+        # 5) Wave 1: Neutral stationary EQ offline (NO sliding peaking_eq!) + twin-turbo turbine HF damping
+        #    so runtime 290/1150/2800 Hz carbon-tub formants + boost LP keep pure exhaust darker than NA screamers!
+        hp_hz = max(68.0, f4 * 0.78)
+        lp_hz = 1350.0 + 3800.0 * (rev ** 1.15) if not is_off else (920.0 + 2500.0 * (rev ** 1.15))
         out = circular_highpass(out, hp_hz, order=2)
         out = circular_lowpass(out, lp_hz, order=2)
-        # Sculpt away heavy cross-plane low boom, boost crisp 1.1-3.8 kHz flat-plane scream!
-        out = peaking_eq(out, 160.0, 1.1, -2.5 * rev, circular=True)
-        out = peaking_eq(out, 620.0 + 1150.0 * rev, 1.25, 3.0, circular=True)
-        out = peaking_eq(out, 1800.0 + 2100.0 * rev, 1.15, 2.8 * rev, circular=True)
         return normalize_and_master(out, rms_db, -2.0)
 
     on_specs = [
@@ -903,69 +914,81 @@ def build_mclaren_flatplane_v8_bank(report: list[str]) -> None:
         write_sample(f"gt3_turbov8_on_{int(rpm)}.wav", render_fpv8_band(rpm, dur, rms_db, False), True, report)
 
     off_specs = [
-        (2400.0, 1.35, -16.0),
-        (4300.0, 1.26, -15.5),
-        (6200.0, 1.22, -15.1),
-        (7900.0, 1.20, -14.8),
+        (2400.0, 1.35, -16.8),
+        (4300.0, 1.26, -16.2),
+        (6200.0, 1.22, -15.8),
+        (7900.0, 1.20, -15.4),
     ]
     for rpm, dur, rms_db in off_specs:
         write_sample(f"gt3_turbov8_off_{int(rpm)}.wav", render_fpv8_band(rpm, dur, rms_db, True), True, report)
 
-    # Close-coupled mid-rear sequential gearbox whine (1060 Hz nominal, sharper than AMG & M4)
-    build_gearbox_sample("gt3_turbov8_gearbox_whine.wav", 1060.0, 52.0, 690.0, 3100.0, 2.2, rng, report)
+    # Close-coupled mid-rear carbon-tub sequential gearbox whine (1120 Hz nominal)
+    build_gearbox_sample("gt3_turbov8_gearbox_whine.wav", 1120.0, 54.0, 730.0, 3250.0, 2.3, rng, report)
 
-    # M840T High-Pressure Twin-Turbo Spool (higher 3750 Hz impeller shriek + 2.4-6.8 kHz air)
-    build_turbo_spool_sample("gt3_turbov8_turbo_spool.wav", 3750.0, 68.0, 2300.0, 6800.0, rng, report)
+    # M840T High-Pressure Twin-Turbo Spool (3850 Hz impeller shriek + 2.3-6.8 kHz jet air rush)
+    build_turbo_spool_sample("gt3_turbov8_turbo_spool.wav", 3850.0, 64.0, 2300.0, 6800.0, rng, report)
 
-    # M840T Sharp High-Pressure Wastegate / BOV Flutter (0.38s, faster 21 Hz crisp exotic flutter)
-    build_wastegate_flutter_sample("gt3_turbov8_wastegate_flutter.wav", 0.38, 21.0, 1750.0, 4800.0, 0.72, rng, report)
+    # 3-variant round-robin 720S WastegateFlutter (sharp ~22 Hz hiss-flutter!), UpshiftBark, DownshiftBlip, ExhaustPop
+    mac_flutter_rates = [21.2, 22.4, 23.6]
+    for v_idx, suf in enumerate(["", "_02", "_03"]):
+        vrng = np.random.default_rng(72080 + v_idx * 197)
+        build_wastegate_flutter_sample(
+            f"gt3_turbov8_wastegate_flutter{suf}.wav",
+            0.36 + 0.025 * v_idx,
+            mac_flutter_rates[v_idx],
+            1850.0 + 140.0 * v_idx,
+            5100.0 + 220.0 * v_idx,
+            0.78 + 0.06 * v_idx,
+            vrng,
+            report,
+        )
 
-    # McLaren 720S razor-sharp flat-plane ignition-cut crack + pressurized turbo sneeze (0.26s)
-    n_up = int(0.26 * SR)
-    tu = np.arange(n_up) / SR
-    clunk_f = 195.0 * (1.0 + 0.45 * np.exp(-tu / 0.011))
-    clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.016)[:, None]
-    un = rng.standard_normal((n_up, 2))
-    crack = (
-        bandpass(un, 200.0, 950.0) * 1.05 * np.exp(-tu / 0.015)[:, None]
-        + bandpass(un, 1600.0, 6400.0) * 1.15 * np.exp(-tu / 0.012)[:, None]
-        + bandpass(un, 2800.0, 7200.0) * 0.62 * np.exp(-tu / 0.038)[:, None]  # crisp twin-turbo pressure pop
-    )
-    up = clunk * 0.56 + crack * 1.05
-    up = apply_oneshot_fades(up, head_ms=0.9, tail_ms=25.0)
-    write_sample("gt3_turbov8_upshift_bark.wav", normalize_and_master(up, -13.0, -1.5), False, report)
+        # McLaren 720S razor-sharp flat-plane ignition-cut crack + pressurized turbo sneeze
+        n_up = int(round((0.25 + 0.018 * v_idx) * SR))
+        tu = np.arange(n_up) / SR
+        clunk_f = (190.0 + 15.0 * v_idx) * (1.0 + 0.45 * np.exp(-tu / 0.011))
+        clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.016)[:, None]
+        un = vrng.standard_normal((n_up, 2))
+        crack = (
+            bandpass(un, 190.0 + 25.0 * v_idx, 920.0 + 90.0 * v_idx) * 1.05 * np.exp(-tu / 0.015)[:, None]
+            + bandpass(un, 1550.0 + 180.0 * v_idx, 6200.0 + 300.0 * v_idx) * 1.15 * np.exp(-tu / 0.012)[:, None]
+            + bandpass(un, 2750.0 + 200.0 * v_idx, 7200.0) * 0.66 * np.exp(-tu / (0.038 + 0.005 * v_idx))[:, None]
+        )
+        up = clunk * 0.56 + crack * 1.05
+        up = apply_oneshot_fades(up, head_ms=0.9, tail_ms=25.0)
+        write_sample(f"gt3_turbov8_upshift_bark{suf}.wav", normalize_and_master(up, -13.0, -1.5), False, report)
 
-    # McLaren 720S high-revving flat-plane downshift bark (0.30s)
-    n_dn = int(0.30 * SR)
-    td = np.arange(n_dn) / SR
-    env_dn = (np.sin(math.pi * np.minimum(td / 0.22, 1.0)) ** 1.35) * np.exp(-td / 0.12)
-    f_blip = 420.0 + 260.0 * np.sin(math.pi * np.minimum(td / 0.11, 1.0))
-    ph_b = 2.0 * math.pi * np.cumsum(f_blip) / SR
-    blip_body = np.stack(
-        [
-            1.0 * np.sin(ph_b) + 0.82 * np.sin(2.0 * ph_b + 0.3) + 0.48 * np.sin(3.0 * ph_b + 0.8),
-            1.0 * np.sin(ph_b + 0.3) + 0.82 * np.sin(2.0 * ph_b + 0.6) + 0.48 * np.sin(3.0 * ph_b + 1.1),
-        ],
-        axis=1,
-    )
-    blip_body = np.tanh(blip_body * 1.85)
-    dn_rasp = bandpass(rng.standard_normal((n_dn, 2)), 1300.0, 6200.0) * 0.48
-    mech_dn = np.sin(2.0 * math.pi * 165.0 * td)[:, None] * np.exp(-td / 0.018)[:, None] * 0.40
-    dn = (blip_body + dn_rasp) * env_dn[:, None] + mech_dn
-    dn = highpass(dn, 70.0)
-    dn = apply_oneshot_fades(dn, head_ms=1.0, tail_ms=28.0)
-    write_sample("gt3_turbov8_downshift_blip.wav", normalize_and_master(dn, -13.3, -1.5), False, report)
+        # McLaren 720S high-revving flat-plane downshift bark
+        n_dn = int(round((0.29 + 0.018 * v_idx) * SR))
+        td = np.arange(n_dn) / SR
+        env_dn = (np.sin(math.pi * np.minimum(td / (0.21 + 0.015 * v_idx), 1.0)) ** 1.35) * np.exp(-td / 0.12)
+        f_blip = (410.0 + 24.0 * v_idx) + (255.0 + 20.0 * v_idx) * np.sin(math.pi * np.minimum(td / 0.11, 1.0))
+        ph_b = 2.0 * math.pi * np.cumsum(f_blip) / SR
+        blip_body = np.stack(
+            [
+                1.0 * np.sin(ph_b) + 0.82 * np.sin(2.0 * ph_b + 0.3) + 0.48 * np.sin(3.0 * ph_b + 0.8),
+                1.0 * np.sin(ph_b + 0.3) + 0.82 * np.sin(2.0 * ph_b + 0.6) + 0.48 * np.sin(3.0 * ph_b + 1.1),
+            ],
+            axis=1,
+        )
+        blip_body = np.tanh(blip_body * (1.82 + 0.10 * v_idx))
+        dn_rasp = bandpass(vrng.standard_normal((n_dn, 2)), 1250.0 + 150.0 * v_idx, 6000.0) * 0.48
+        mech_dn = np.sin(2.0 * math.pi * (160.0 + 12.0 * v_idx) * td)[:, None] * np.exp(-td / 0.018)[:, None] * 0.40
+        dn = (blip_body + dn_rasp) * env_dn[:, None] + mech_dn
+        dn = highpass(dn, 70.0)
+        dn = apply_oneshot_fades(dn, head_ms=1.0, tail_ms=28.0)
+        write_sample(f"gt3_turbov8_downshift_blip{suf}.wav", normalize_and_master(dn, -13.3, -1.5), False, report)
 
-    # McLaren 720S snappy high-pressure overrun exhaust crackle/pop (0.22s)
-    n_pop = int(0.22 * SR)
-    tp = np.arange(n_pop) / SR
-    pn = rng.standard_normal((n_pop, 2))
-    pop_body = bandpass(pn, 150.0, 650.0) * np.exp(-tp / 0.018)[:, None] * 1.10
-    pop_snap = bandpass(pn, 1600.0, 6800.0) * np.exp(-tp / 0.007)[:, None] * 1.55
-    pop_tail = bandpass(pn, 550.0, 2800.0) * np.exp(-tp / 0.036)[:, None] * 0.34
-    pop = pop_body + pop_snap + pop_tail
-    pop = apply_oneshot_fades(pop, head_ms=0.9, tail_ms=24.0)
-    write_sample("gt3_turbov8_exhaust_pop.wav", normalize_and_master(pop, -13.5, -1.5), False, report)
+        # McLaren 720S snappy high-pressure overrun exhaust crackle/pop
+        n_pop = int(round((0.21 + 0.022 * v_idx) * SR))
+        tp = np.arange(n_pop) / SR
+        pn = vrng.standard_normal((n_pop, 2))
+        pop_body = bandpass(pn, 145.0 + 20.0 * v_idx, 640.0 + 60.0 * v_idx) * np.exp(-tp / 0.018)[:, None] * 1.10
+        pop_snap = bandpass(pn, 1550.0 + 180.0 * v_idx, 6600.0) * np.exp(-tp / (0.007 + 0.0012 * v_idx))[:, None] * 1.55
+        pop_tail = bandpass(pn, 520.0, 2700.0) * np.exp(-tp / 0.036)[:, None] * 0.34
+        pop = pop_body + pop_snap + pop_tail
+        pop = apply_oneshot_fades(pop, head_ms=0.9, tail_ms=24.0)
+        write_sample(f"gt3_turbov8_exhaust_pop{suf}.wav", normalize_and_master(pop, -13.5, -1.5), False, report)
 
 
 def main() -> int:

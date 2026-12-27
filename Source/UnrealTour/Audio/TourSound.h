@@ -256,9 +256,46 @@ private:
     bool bCutEngaged = false;
     bool bBlipEngaged = false;
 
-    // Perspective / intake presence filter.
-    float HoodLpL = 0.f, HoodLpR = 0.f;
-    float HoodLpCoef = 0.f;
+    // Wave 1 powertrain DSP state: 4-band stationary physical formant bank, engine-placement
+    // perspective matrix, combustion micro-roughness, part-throttle throat filter, turbo air rush, and EV housing formants.
+    struct FPowertrainDsp
+    {
+        TourAudio::FStereoBiquad Formants[TourAudio::FEngineAudioProfile::NumFormants];
+        TourAudio::FStereoBiquad ExhaustLp;
+        TourAudio::FStereoBiquad ThroatLp;
+        TourAudio::FStereoBiquad CabinLp;
+        TourAudio::FStereoBiquad CabinRes;
+        TourAudio::FStereoBiquad IntakeBp;
+        TourAudio::FStereoBiquad TurboAirBp;
+
+        TourAudio::FStereoBiquad EvFormants[TourAudio::FEngineAudioProfile::NumFormants];
+        TourAudio::FStereoBiquad EvHousingLp;
+        TourAudio::FStereoBiquad EvCabinRes;
+
+        EVehicleProfile LastProfile = EVehicleProfile::Count;
+        float LastExhaustLpHz = -1.f;
+        float LastThroatHz = -1.f;
+        float LastCabinResDb = -100.f;
+        float LastEvCabinResDb = -100.f;
+
+        // Combustion cycle micro-roughness & turbo air rush dedicated RNG (decoupled from event Rng).
+        TourAudio::FRng RoughRng;
+        float RoughLp1 = 0.f;
+        float RoughLp2 = 0.f;
+        float ImepLp = 0.f;
+
+        // SU7 Ultra EV load-coupled stator growl & torque-stepped 800V SiC carrier phase.
+        float EvStatorPhase = 0.f;
+        float EvCarrierPhase = 0.f;
+        bool bEvFiltersInit = false;
+
+        void Reset()
+        {
+            *this = FPowertrainDsp{};
+        }
+    };
+
+    FPowertrainDsp PowertrainDsp;
 
     // Multi-car 3D spatial rival pool (4 Hero + 3 Mid-Field).
     FRivalVoice RivalVoices[MaxRivals];

@@ -21,6 +21,34 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float SubFast = 1.f - FMath::Exp(-SubDt * 140.f);
     const float SubSlow = 1.f - FMath::Exp(-SubDt * 26.f);
 
+    // Precompute stationary per-car formant bank & perspective filter coefficients ONLY on profile change.
+    if (PowertrainDsp.LastProfile != State.Profile)
+    {
+        for (int32 FIdx = 0; FIdx < FEngineAudioProfile::NumFormants; ++FIdx)
+        {
+            PowertrainDsp.Formants[FIdx].Reset();
+            PowertrainDsp.Formants[FIdx].SetPeaking(Rate,
+                EngProf.Formants[FIdx].Hz, EngProf.Formants[FIdx].Q, EngProf.Formants[FIdx].GainDb);
+        }
+        PowertrainDsp.ExhaustLp.Reset();
+        PowertrainDsp.ThroatLp.Reset();
+        PowertrainDsp.CabinLp.Reset();
+        PowertrainDsp.CabinLp.SetLowPass(Rate, EngProf.CabinLpHz, 0.7071f);
+        PowertrainDsp.CabinRes.Reset();
+        PowertrainDsp.IntakeBp.Reset();
+        PowertrainDsp.IntakeBp.SetBandPass(Rate, EngProf.IntakeBandLoHz, EngProf.IntakeBandHiHz);
+        PowertrainDsp.TurboAirBp.Reset();
+        if (EngProf.bTurbocharged && EngProf.TurboAirGain > 0.001f)
+            PowertrainDsp.TurboAirBp.SetBandPass(Rate, EngProf.TurboAirBandLoHz, EngProf.TurboAirBandHiHz);
+        else
+            PowertrainDsp.TurboAirBp.SetBypass();
+
+        PowertrainDsp.LastExhaustLpHz = -1.f;
+        PowertrainDsp.LastThroatHz = -1.f;
+        PowertrainDsp.LastCabinResDb = -100.f;
+        PowertrainDsp.LastProfile = State.Profile;
+    }
+
     const float Rpm = FMath::Clamp(State.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
     const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
     const float Thr = Unit(State.Throttle);
@@ -30,18 +58,21 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     Overrun += SubSlow * (OverrunWant - Overrun);
     const float RateScale = 48000.f / Rate;
 
-    // Hard ignition-cut limiter (physics-driven on GT3, presentation fallback on legacy).
+    // Distinct per-car ECU rev-limiter (custom frequency, duty cycle, cut depth & pop rate).
     const bool bLimWant = State.bPhysicsGearbox ? State.bPhysicsLimiter :
         (RawTach >= State.RedlineRpm - 120.f && RawThrottle > 0.55f);
     if (bLimWant)
     {
         LimiterPhase += SubDt * (EngProf.LimiterBaseHz + EngProf.LimiterRevHz * Rev);
         if (LimiterPhase >= 1.f) LimiterPhase -= FMath::FloorToFloat(LimiterPhase);
-        const bool bCut = LimiterPhase < 0.50f;
+        const bool bCut = LimiterPhase < EngProf.LimiterDutyCycle;
         if (bCut != bLimiterCutting && PopCooldown <= 0.f)
         {
-            TriggerEgoOneShot(EngProf.ExhaustPopGroup, 1.05f + 0.12f * Rng.NextSigned(), 0.65f, 0.62f);
-            PopCooldown = 0.065f;
+            if (Rng.NextUnit() < EngProf.LimiterPopRate)
+            {
+                TriggerEgoOneShot(EngProf.ExhaustPopGroup, 1.04f + 0.12f * Rng.NextSigned(), 0.65f, 0.62f);
+            }
+            PopCooldown = EngProf.LimiterPopCooldownSec;
         }
         bLimiterCutting = bCut;
     }
@@ -84,19 +115,30 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         }
     }
 
-    // Occasional overrun exhaust pops on high-RPM lift-off.
+    // Occasional overrun exhaust pops on high-RPM lift-off (physically attenuated behind the cabin in Hood view).
     PopCooldown = FMath::Max(0.f, PopCooldown - SubDt);
     if (Overrun > 0.22f && Thr < 0.18f && PopCooldown <= 0.f)
     {
         const float Prob = (0.65f + 2.2f * Overrun + 1.6f * Lift) * EngProf.ExhaustPopProbScale * SubDt;
         if (Rng.NextUnit() < Prob)
         {
+            const float HoodPopScale = FMath::Lerp(1.f,
+                FMath::Clamp((1.f - EngProf.RearExhaustHoodAtten) * EngProf.HoodMakeupGain * 1.4f, 0.25f, 0.85f),
+                Unit(State.Hood));
             TriggerEgoOneShot(EngProf.ExhaustPopGroup, 0.86f + 0.28f * Rev + 0.08f * Rng.NextSigned(),
-                0.42f + 0.28f * Overrun, 0.50f);
+                (0.42f + 0.28f * Overrun) * HoodPopScale, 0.50f);
             PopCooldown = 0.11f + 0.14f * FMath::Abs(Rng.NextSigned());
         }
     }
     Lift *= FMath::Max(0.f, 1.f - 2.8f * SubDt);
+
+    // Firing-frequency coupled combustion cycle micro-roughness (updated at 1/4 sample rate = 12 kHz;
+    // since FiringHz <= 520 Hz, 12 kHz control rate is >23x oversampled and cuts inner-loop overhead!).
+    const float FiringHz = FMath::Clamp(Rpm * EngProf.PrimaryFiringOrder / 60.f, 20.f, 520.f);
+    const float RoughDt = Dt * 4.f;
+    const float RoughCoef = 1.f - FMath::Exp(-2.f * UE_PI * FiringHz * RoughDt);
+    const float ImepCoef = 1.f - FMath::Exp(-2.f * UE_PI * (14.f + 16.f * Rev) * RoughDt);
+    const double PitchJitter = 1.0 + double(EngProf.RoughnessPitchDepth * PowertrainDsp.ImepLp);
 
     // Hoist RPM band lookup, playback pitch steps & dynamic envelope once per 32-sample sub-block.
     int32 OnHi = OnCount - 1;
@@ -109,10 +151,12 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float OnAlpha = (OnLo == OnHi) ? 0.f : Unit((Rpm - EngProf.OnRpms[OnLo]) / OnSpan);
     const float OnWLo = FMath::Cos(OnAlpha * 0.5f * UE_PI);
     const float OnWHi = FMath::Sin(OnAlpha * 0.5f * UE_PI);
-    const double OnPitch0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnLo], 1.f), 0.55f, 1.45f)) * double(RateScale);
-    const double OnPitch1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnHi], 1.f), 0.55f, 1.45f)) * double(RateScale);
+    const double OnPitch0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnLo], 1.f), 0.55f, 1.45f)) * double(RateScale) * PitchJitter;
+    const double OnPitch1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnHi], 1.f), 0.55f, 1.45f)) * double(RateScale) * PitchJitter;
 
-    const bool bUseOff = (Overrun > 0.01f || LoadSmooth < 0.75f);
+    const float PartOff = FMath::Pow(Unit(1.f - LoadSmooth), 1.35f) * 0.62f * Unit((Rpm - 1450.f) / 1500.f);
+    const float OffMix = Unit(FMath::Max(Overrun * 0.94f, PartOff));
+    const bool bUseOff = (OffMix > 0.01f);
     int32 OffHi = OffCount - 1;
     int32 OffLo = 0;
     float OffWLo = 1.f, OffWHi = 0.f;
@@ -128,8 +172,8 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         const float OffAlpha = (OffLo == OffHi) ? 0.f : Unit((Rpm - EngProf.OffRpms[OffLo]) / OffSpan);
         OffWLo = FMath::Cos(OffAlpha * 0.5f * UE_PI);
         OffWHi = FMath::Sin(OffAlpha * 0.5f * UE_PI);
-        OffPitch0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffLo], 1.f), 0.55f, 1.45f)) * double(RateScale);
-        OffPitch1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffHi], 1.f), 0.55f, 1.45f)) * double(RateScale);
+        OffPitch0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffLo], 1.f), 0.55f, 1.45f)) * double(RateScale) * PitchJitter;
+        OffPitch1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffHi], 1.f), 0.55f, 1.45f)) * double(RateScale) * PitchJitter;
     }
 
     const FSample* OnSampleLo = Bank->GetSample(EngProf.OnSamples[OnLo]);
@@ -138,39 +182,46 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const FSample* OffSampleHi = bUseOff ? Bank->GetSample(EngProf.OffSamples[OffHi]) : nullptr;
     const FSample* GbSample = Bank->GetSample(EngProf.GearboxSample);
 
-    const float OffMix = Unit(Overrun * 0.88f + (1.f - LoadSmooth) * 0.28f * Unit((Rpm - 1800.f) / 2000.f));
     const float OnWeight = FMath::Cos(OffMix * 0.5f * UE_PI);
-    const float OffWeight = FMath::Sin(OffMix * 0.5f * UE_PI);
+    const float OffWeight = FMath::Sin(OffMix * 0.5f * UE_PI) * FMath::Lerp(1.f, EngProf.OffLoadGainScale, Overrun);
 
     const float IdleFloor = EngProf.IdleFloorBase + EngProf.IdleFloorRise * FMath::SmoothStep(EngProf.MinRpm, 1800.f, Rpm);
     const float RpmBuild = EngProf.RpmBuildBase + EngProf.RpmBuildScale * FMath::Pow(Rev, EngProf.RpmBuildExp);
     const float LoadBoost = EngProf.LoadBoostBase + EngProf.LoadBoostScale * LoadSmooth;
-    const float CutMul = (1.f - 0.68f * Cut) * (1.f - 0.82f * LimiterCut);
-    const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * CutMul * EngProf.MasterEngineGain;
+    const float CutMul = (1.f - 0.68f * Cut) * (1.f - EngProf.LimiterCutDepth * LimiterCut);
+    const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * CutMul * EngProf.MasterEngineGain * EngProf.EgoFormantMakeupGain;
 
     const float SatDrive = 1.f + LoadSmooth * (EngProf.SatDriveBase + EngProf.SatDriveRev * Rev);
     const float SatAsym = EngProf.SatAsym * LoadSmooth * (0.40f + 0.60f * Rev);
     const float SatNorm = 1.f / (1.f + 0.36f * (SatDrive - 1.f));
 
+    // Gear-ratio-coupled straight-cut sequential gearbox whine (distinct per-gear ratio step + per-car prominence).
     const bool bUseGearbox = (State.Gear > 0 && State.SpeedKph > 4.f && GbSample != nullptr);
     double GbStep = 0.0;
     float GbGain = 0.f;
     if (bUseGearbox)
     {
         const float SpeedNorm = Unit(State.SpeedKph / 280.f);
-        const float GearRatioFactor = FMath::Clamp(EngProf.GearboxGearBase + EngProf.GearboxGearStep * float(State.Gear), 0.65f, 1.28f);
-        const float GbPitch = FMath::Clamp((EngProf.GearboxPitchBase + EngProf.GearboxPitchSpeed * SpeedNorm) * GearRatioFactor, 0.35f, 2.55f);
+        const int32 GearIdx = FMath::Clamp(State.Gear - 1, 0, 5);
+        const float PhysRatio = FMath::Max(EngProf.GearRatios[GearIdx], 0.5f);
+        const float RatioPitchOffset = FMath::Pow(1.48f / PhysRatio, 0.36f);
+        const float GearStepFactor = FMath::Clamp(
+            (EngProf.GearboxGearBase + EngProf.GearboxGearStep * float(State.Gear)) * (0.55f + 0.45f * RatioPitchOffset),
+            0.62f, 1.38f);
+        const float GbPitch = FMath::Clamp((EngProf.GearboxPitchBase + EngProf.GearboxPitchSpeed * SpeedNorm) * GearStepFactor, 0.35f, 2.65f);
         GbStep = double(GbPitch) * double(RateScale);
-        const float GbLoad = 0.32f + 0.68f * FMath::Max(LoadSmooth, Overrun * 0.85f);
+        const float GbLoad = 0.24f + 0.76f * FMath::Max(LoadSmooth, Overrun * 0.40f);
         GbGain = Unit(State.SpeedKph / 28.f) * (0.16f + 0.28f * SpeedNorm) * GbLoad
             * (1.f + EngProf.GearboxHoodBoost * State.Hood) * EngProf.GearboxGainScale;
     }
 
-    // Twin-turbocharger boost pressure, continuous compressor spool & off-throttle wastegate/BOV flutter.
+    // Twin-turbocharger boost pressure (wired from physics TourModeAudio!), continuous compressor spool,
+    // bandpass turbulent compressor air rush & distinct wastegate flutter cadence.
     // Skipped completely for NA profiles (Huracan V10, Porsche 992 Flat-6, Mercedes-AMG V8 -> 0 extra cycles).
     const FSample* TurboSample = nullptr;
     double TurboStep = 0.0;
     float TurboGain = 0.f;
+    float TurboAirOutGain = 0.f;
     if (EngProf.bTurbocharged)
     {
         float TargetBoost = 0.f;
@@ -204,10 +255,11 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             const float TurboPitch = FMath::Lerp(EngProf.TurboPitchMin, EngProf.TurboPitchMax,
                 Unit(0.35f * Rev + 0.65f * TurboBoost));
             TurboStep = double(FMath::Clamp(TurboPitch, 0.55f, 1.95f)) * double(RateScale);
-            TurboGain = FMath::SmoothStep(0.08f, 0.95f, TurboBoost)
+            const float BoostEnv = FMath::SmoothStep(0.08f, 0.95f, TurboBoost)
                 * (0.42f + 0.58f * LoadSmooth)
-                * (1.f + EngProf.TurboHoodBoost * State.Hood)
-                * EngProf.TurboSpoolGain;
+                * (1.f + EngProf.TurboHoodBoost * State.Hood);
+            TurboGain = BoostEnv * EngProf.TurboSpoolGain;
+            TurboAirOutGain = BoostEnv * EngProf.TurboAirGain;
         }
     }
     else
@@ -216,14 +268,52 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PrevTurboBoost = 0.f;
     }
 
-    const float RearPersp = 1.f - 0.18f * State.Hood;
-    const float IntakePresence = EngProf.IntakePresence * State.Hood;
+    // Sub-block dynamic filter updates (recomputed only when parameter shifts > threshold -> minimal CPU!).
+    const float TargetExhaustLpHz = FMath::Max(1600.f, EngProf.ExhaustLpBaseHz - TurboBoost * EngProf.ExhaustLpBoostDropHz);
+    if (FMath::Abs(TargetExhaustLpHz - PowertrainDsp.LastExhaustLpHz) > 35.f)
+    {
+        PowertrainDsp.ExhaustLp.SetLowPass(Rate, TargetExhaustLpHz, EngProf.ExhaustLpQ);
+        PowertrainDsp.LastExhaustLpHz = TargetExhaustLpHz;
+    }
+
+    const float ThroatOpenCurve = FMath::Pow(Unit(LoadSmooth), 0.72f);
+    const float TargetThroatHz = FMath::Lerp(
+        EngProf.ThroatClosedHz * (1.f - 0.28f * Overrun),
+        EngProf.ThroatOpenHz,
+        ThroatOpenCurve);
+    if (FMath::Abs(TargetThroatHz - PowertrainDsp.LastThroatHz) > 30.f)
+    {
+        if (TargetThroatHz >= 9500.f)
+            PowertrainDsp.ThroatLp.SetBypass();
+        else
+            PowertrainDsp.ThroatLp.SetLowPass(Rate, TargetThroatHz, 0.82f);
+        PowertrainDsp.LastThroatHz = TargetThroatHz;
+    }
+
+    const float HoodAmt = Unit(State.Hood);
+    const float TargetCabinResDb = EngProf.CabinResDb * HoodAmt;
+    if (FMath::Abs(TargetCabinResDb - PowertrainDsp.LastCabinResDb) > 0.12f)
+    {
+        PowertrainDsp.CabinRes.SetPeaking(Rate, EngProf.CabinResHz, EngProf.CabinResQ, TargetCabinResDb);
+        PowertrainDsp.LastCabinResDb = TargetCabinResDb;
+    }
+
+    const float ExhaustRearScale = 1.f - EngProf.RearExhaustHoodAtten * HoodAmt;
+    const float CabinBlend = EngProf.CabinLpWet * HoodAmt;
+    const float IntakeMix = HoodAmt * EngProf.IntakePresence * (0.42f + EngProf.IntakeLoadBoost * LoadSmooth);
+    const float HoodOutScale = FMath::Lerp(1.f, EngProf.HoodMakeupGain, HoodAmt);
+    const float RoughDepth = EngProf.RoughnessAmpDepth * (1.25f - 0.35f * LoadSmooth);
     const float FarRoll = 1.f - 0.18f * Unit(State.Far);
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
     // Consolidated AmbienceReverbBus wet send: matches bone-dry Hood (0.0), minimal Close (0.08),
     // and ambient Far (0.56 * FarRoll).
     EgoBus.ReverbSend = GetReflectWet() * FarRoll;
+
+    const bool bUseHood = (HoodAmt > 0.001f);
+    const bool bUseTurbo = (TurboSample != nullptr && TurboGain > 0.001f);
+    const bool bUseTurboAir = (bUseTurbo && TurboAirOutGain > 0.001f);
+    float Breath = 1.f + RoughDepth * (0.60f * PowertrainDsp.RoughLp2 + 0.40f * PowertrainDsp.ImepLp);
 
     for (int32 I = 0; I < Count; ++I)
     {
@@ -250,12 +340,51 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             }
         }
 
-        const float RawL = (OnL * OnWeight + OffL * OffWeight) * EngGain;
-        const float RawR = (OnR * OnWeight + OffR * OffWeight) * EngGain;
+        // Firing-frequency combustion cycle micro-roughness breathing (12 kHz control rate -> zero audible stepping, 4x faster).
+        if ((I & 3) == 0)
+        {
+            const float NoiseSample = PowertrainDsp.RoughRng.NextSigned();
+            PowertrainDsp.RoughLp1 += RoughCoef * (NoiseSample - PowertrainDsp.RoughLp1);
+            PowertrainDsp.RoughLp2 += RoughCoef * (PowertrainDsp.RoughLp1 - PowertrainDsp.RoughLp2);
+            PowertrainDsp.ImepLp += ImepCoef * (PowertrainDsp.RoughLp2 - PowertrainDsp.ImepLp);
+            Breath = 1.f + RoughDepth * (0.60f * PowertrainDsp.RoughLp2 + 0.40f * PowertrainDsp.ImepLp);
+        }
+
+        const float RawL = (OnL * OnWeight + OffL * OffWeight) * EngGain * Breath;
+        const float RawR = (OnR * OnWeight + OffR * OffWeight) * EngGain * Breath;
         const float DL = RawL * SatDrive;
         const float DR = RawR * SatDrive;
-        const float EngL = FMath::Tanh(DL + SatAsym * DL * DL) * SatNorm;
-        const float EngR = FMath::Tanh(DR + SatAsym * DR * DR) * SatNorm;
+        float EngL = FastTanh(DL + SatAsym * DL * DL) * SatNorm;
+        float EngR = FastTanh(DR + SatAsym * DR * DR) * SatNorm;
+
+        // Dynamic part-throttle / off-load throat filter (bypassed at WOT -> 0 cycles at full throttle).
+        PowertrainDsp.ThroatLp.Process(EngL, EngR);
+
+        // Stationary 4-band physical formant filter bank (3 peaking cavities + boost-coupled HF LP).
+        PowertrainDsp.Formants[0].Process(EngL, EngR);
+        PowertrainDsp.Formants[1].Process(EngL, EngR);
+        PowertrainDsp.Formants[2].Process(EngL, EngR);
+        PowertrainDsp.ExhaustLp.Process(EngL, EngR);
+
+        // Engine-placement perspective matrix (Front/Mid/Rear cabin occlusion + cavity resonance + load-coupled intake).
+        float OutEngL = EngL;
+        float OutEngR = EngR;
+        if (bUseHood)
+        {
+            float CabL = EngL, CabR = EngR;
+            PowertrainDsp.CabinLp.Process(CabL, CabR);
+            OutEngL = FMath::Lerp(EngL, CabL, CabinBlend) * ExhaustRearScale;
+            OutEngR = FMath::Lerp(EngR, CabR, CabinBlend) * ExhaustRearScale;
+
+            float IntL = EngL, IntR = EngR;
+            PowertrainDsp.IntakeBp.Process(IntL, IntR);
+            OutEngL += IntL * IntakeMix;
+            OutEngR += IntR * IntakeMix;
+
+            PowertrainDsp.CabinRes.Process(OutEngL, OutEngR);
+            OutEngL *= HoodOutScale;
+            OutEngR *= HoodOutScale;
+        }
 
         float GbL = 0.f, GbR = 0.f;
         if (bUseGearbox)
@@ -266,25 +395,44 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         }
 
         float TbL = 0.f, TbR = 0.f;
-        if (TurboSample && TurboGain > 0.001f)
+        if (bUseTurbo)
         {
             SampleLoopCubic(*TurboSample, Gt3TurboSpoolPos, TurboStep, TbL, TbR);
             TbL *= TurboGain;
             TbR *= TurboGain;
+            if (bUseTurboAir)
+            {
+                float AirL = PowertrainDsp.RoughRng.NextSigned();
+                float AirR = 0.68f * AirL + 0.32f * PowertrainDsp.RoughRng.NextSigned();
+                PowertrainDsp.TurboAirBp.Process(AirL, AirR);
+                TbL += AirL * TurboAirOutGain;
+                TbR += AirR * TurboAirOutGain;
+            }
         }
 
-        HoodLpL += HoodLpCoef * (EngL - HoodLpL);
-        HoodLpR += HoodLpCoef * (EngR - HoodLpR);
-        const float IntakeHiL = EngL - HoodLpL;
-        const float IntakeHiR = EngR - HoodLpR;
-
-        EgoBus.BufL[I] += EngL * RearPersp + IntakeHiL * IntakePresence + GbL + TbL;
-        EgoBus.BufR[I] += EngR * RearPersp + IntakeHiR * IntakePresence + GbR + TbR;
+        EgoBus.BufL[I] += OutEngL + GbL + TbL;
+        EgoBus.BufR[I] += OutEngR + GbR + TbR;
     }
 }
 
 void FVoice::RenderEvPowertrainSubBlock(int32 Count)
 {
+    // Stationary 4-band SU7 Ultra EV housing formant bank (420 / 2100 / 4800 Hz + 12 kHz LP).
+    if (!PowertrainDsp.bEvFiltersInit)
+    {
+        PowertrainDsp.EvFormants[0].Reset();
+        PowertrainDsp.EvFormants[0].SetPeaking(Rate, 420.f,  1.85f, 2.2f);
+        PowertrainDsp.EvFormants[1].Reset();
+        PowertrainDsp.EvFormants[1].SetPeaking(Rate, 2100.f, 1.45f, 3.2f);
+        PowertrainDsp.EvFormants[2].Reset();
+        PowertrainDsp.EvFormants[2].SetPeaking(Rate, 4800.f, 1.35f, 3.2f);
+        PowertrainDsp.EvHousingLp.Reset();
+        PowertrainDsp.EvHousingLp.SetLowPass(Rate, 12000.f, 0.7071f);
+        PowertrainDsp.EvCabinRes.Reset();
+        PowertrainDsp.LastEvCabinResDb = -100.f;
+        PowertrainDsp.bEvFiltersInit = true;
+    }
+
     const float SubDt = Dt * float(Count);
     const float SubSlow = 1.f - FMath::Exp(-SubDt * 26.f);
 
@@ -309,21 +457,39 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
     const double LowStep = double(FMath::Clamp(0.42f + 1.85f * FMath::Pow(MotorNorm, 0.75f), 0.40f, 2.35f)) * double(RateScale);
     const float LowPresence = FMath::Max(Unit(SpeedKph / 6.f), Unit(MotorRpm / 3500.f) * 0.75f)
         * (1.f - 0.55f * FMath::SmoothStep(0.45f, 0.95f, MotorNorm));
-    const float LowGain = (0.07f + 0.56f * LowPresence) * (0.42f + 0.58f * FMath::Max(LoadSmooth, Overrun * 0.85f));
+    const float LowGain = (0.045f + 0.36f * LowPresence) * (0.42f + 0.58f * FMath::Max(LoadSmooth, Overrun * 0.85f));
 
     const double HiStep = double(FMath::Clamp(0.40f + 1.95f * FMath::Pow(MotorNorm, 0.85f), 0.38f, 2.40f)) * double(RateScale);
     const float HiFade = FMath::SmoothStep(0.04f, 0.35f, MotorNorm);
     // Crossfade motor drive whine smoothly down during pure regenerative braking so it hands off
     // cleanly into the regen inverter layer instead of stacking both at full level under braking.
-    const float HiGain = HiFade * (0.52f + 1.26f * MotorNorm) * (0.28f + 0.98f * LoadSmooth) * (1.f - 0.32f * Overrun);
+    const float HiGain = HiFade * (0.36f + 0.82f * MotorNorm) * (0.28f + 0.96f * LoadSmooth) * (1.f - 0.32f * Overrun);
 
     const double TqStep = double(FMath::Clamp(0.50f + 1.55f * MotorNorm, 0.48f, 2.10f)) * double(RateScale);
-    const float TqGain = LoadSmooth * LoadSmooth * (0.26f + 0.88f * Unit(SpeedKph / 25.f));
+    const float TqGain = LoadSmooth * LoadSmooth * (0.18f + 0.58f * Unit(SpeedKph / 25.f));
 
     const double RgStep = double(FMath::Clamp(0.52f + 1.65f * MotorNorm * (1.f - 0.08f * Overrun), 0.45f, 2.20f)) * double(RateScale);
-    const float RgGain = Overrun * Unit(SpeedKph / 12.f) * (0.68f + 0.42f * MotorNorm);
+    const float RgGain = Overrun * Unit(SpeedKph / 12.f) * (0.50f + 0.32f * MotorNorm);
 
-    const float CabinBoost = 1.f + 0.26f * State.Hood;
+    // Torque-stepped 800V SiC inverter carrier switching frequency & load-coupled electromagnetic stator growl
+    // (kept above 360 Hz so EV never triggers the 220 Hz ICE rival mud-carve detector!).
+    const float SicCarrierHz = (MotorNorm < 0.30f) ? 3400.f : ((MotorNorm < 0.65f) ? 4600.f : 5800.f);
+    const float SicPhaseStep = 2.f * UE_PI * SicCarrierHz * Dt;
+    const float StatorGrowlHz = 380.f + 240.f * MotorNorm;
+    const float StatorPhaseStep = 2.f * UE_PI * StatorGrowlHz * Dt;
+    const float MovingEv = Unit(SpeedKph / 8.f);
+    const float SicCarrierGain = MovingEv * (0.014f + 0.032f * FMath::Max(LoadSmooth, Overrun * 0.8f));
+    const float StatorGrowlGain = MovingEv * LoadSmooth * LoadSmooth * 0.030f;
+
+    const float HoodAmt = Unit(State.Hood);
+    const float TargetEvCabDb = 3.8f * HoodAmt;
+    if (FMath::Abs(TargetEvCabDb - PowertrainDsp.LastEvCabinResDb) > 0.12f)
+    {
+        PowertrainDsp.EvCabinRes.SetPeaking(Rate, 420.f, 1.4f, TargetEvCabDb);
+        PowertrainDsp.LastEvCabinResDb = TargetEvCabDb;
+    }
+
+    const float CabinBoost = 1.f + 0.24f * HoodAmt;
     const float FarRoll = 1.f - 0.18f * Unit(State.Far);
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
@@ -341,8 +507,27 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
         float RgL = 0.f, RgR = 0.f;
         SampleLoopCubic(Bank->EvRegenWhine, EvRegenPos, RgStep, RgL, RgR);
 
-        float L = (LowL * LowGain + HiL * HiGain + TqL * TqGain + RgL * RgGain) * CabinBoost;
-        float R = (LowR * LowGain + HiR * HiGain + TqR * TqGain + RgR * RgGain) * CabinBoost;
+        // Load-coupled stator electromagnetic growl + torque-stepped 800V SiC carrier shimmer (phase-coherent L/R).
+        PowertrainDsp.EvStatorPhase += StatorPhaseStep;
+        if (PowertrainDsp.EvStatorPhase > 2.f * UE_PI) PowertrainDsp.EvStatorPhase -= 2.f * UE_PI;
+        PowertrainDsp.EvCarrierPhase += SicPhaseStep;
+        if (PowertrainDsp.EvCarrierPhase > 2.f * UE_PI) PowertrainDsp.EvCarrierPhase -= 2.f * UE_PI;
+        const float StatorSig = (FMath::Sin(PowertrainDsp.EvStatorPhase)
+            + 0.45f * FMath::Sin(2.f * PowertrainDsp.EvStatorPhase + 0.35f)) * StatorGrowlGain;
+        const float SicMod = 0.75f + 0.25f * FMath::Sin(PowertrainDsp.EvStatorPhase * 0.25f);
+        const float SicL = FMath::Sin(PowertrainDsp.EvCarrierPhase) * SicMod * SicCarrierGain;
+        const float SicR = FMath::Sin(PowertrainDsp.EvCarrierPhase + 0.28f) * SicMod * SicCarrierGain;
+
+        float L = (LowL * LowGain + HiL * HiGain + TqL * TqGain + RgL * RgGain + StatorSig + SicL) * CabinBoost;
+        float R = (LowR * LowGain + HiR * HiGain + TqR * TqGain + RgR * RgGain + StatorSig + SicR) * CabinBoost;
+
+        // Stationary 4-band EV housing formants (420 / 2100 / 4800 Hz + 12 kHz LP).
+        PowertrainDsp.EvFormants[0].Process(L, R);
+        PowertrainDsp.EvFormants[1].Process(L, R);
+        PowertrainDsp.EvFormants[2].Process(L, R);
+        PowertrainDsp.EvHousingLp.Process(L, R);
+        if (HoodAmt > 0.001f)
+            PowertrainDsp.EvCabinRes.Process(L, R);
 
         const float Mid = 0.5f * (L + R);
         const float Side = 0.5f * (L - R);

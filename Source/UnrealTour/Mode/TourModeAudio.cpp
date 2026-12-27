@@ -250,6 +250,24 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     Sound.PhysicsShiftCut = bGT3 ? float(FMath::Clamp(1. - Powertrain.ShiftCut, 0., 1.)) : 0.f;
     Sound.PhysicsBlip = bGT3 ? float(Powertrain.ShiftBlip) : 0.f;
     Sound.bPhysicsLimiter = bGT3 && Powertrain.bLimiterActive;
+    // Wave 1: Wire authoritative physics TurboBoostNorm directly into audio (0 on NA/EV, live [0..1] on TT GT3).
+    if (bGT3)
+    {
+        if (TireState.Profile.bTurbocharged)
+        {
+            Sound.TurboBoost = bUltra
+                ? float(FMath::Clamp(FMath::IsFinite(Powertrain.TurboBoostNorm) ? Powertrain.TurboBoostNorm : 0., 0., 1.))
+                : -1.f;
+        }
+        else
+        {
+            Sound.TurboBoost = 0.f;
+        }
+    }
+    else
+    {
+        Sound.TurboBoost = 0.f;
+    }
 
     // 1D-station concrete underpass early-reflection reverb boost (zero raycasts; 0% effect when !bActive).
     Sound.UnderpassReverbBoost = 0.f;
@@ -869,6 +887,7 @@ void ATourDriver::PublishFocusedAudio()
             Dst.PhysicsShiftCut = Src.PhysicsShiftCut;
             Dst.PhysicsBlip = Src.PhysicsBlip;
             Dst.bPhysicsLimiter = Src.bPhysicsLimiter;
+            Dst.TurboBoost = Src.TurboBoost;
             Dst.MotorRpm = Src.MotorRpm;
             Dst.MotorLoad = Src.MotorLoad;
             Dst.RegenLoad = Src.RegenLoad;

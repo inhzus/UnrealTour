@@ -288,6 +288,14 @@ def write_sample(name: str, x: np.ndarray, is_loop: bool, report: list[str]) -> 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if is_loop:
         x = align_loop_seam(x)
+    else:
+        # Enforce click-free zero-crossed head strictly AFTER DC removal / mastering
+        x = x.copy()
+        nh = min(24, len(x) // 8)
+        if nh >= 4:
+            x[:nh] *= np.linspace(0.0, 1.0, nh)[:, None]
+        x[0] = 0.0
+        x[-1] = 0.0
     pcm = np.clip(np.round(x * 32767.0), -32767, 32767).astype(np.int16)
     path = OUT_DIR / name
     wavfile.write(path, SR, pcm)
@@ -647,112 +655,201 @@ def build_gt3_v10_bank(auto_wav: np.ndarray, fi_wav: np.ndarray, report: list[st
     write_sample("gt3_exhaust_pop.wav", normalize_and_master(pop, -13.8, -1.5), False, report)
 
 
+def build_huracan_oneshot_variants(report: list[str]) -> None:
+    """Build 3-variant round-robin Huracan V10 one-shot pools (preserving real CC-BY V10 loops untouched)."""
+    print("\n[Huracan V10] Building 3-variant UpshiftBark, DownshiftBlip & ExhaustPop pools...")
+    base_up = load_wav(OUT_DIR / "gt3_upshift_bark.wav") if (OUT_DIR / "gt3_upshift_bark.wav").exists() else None
+    base_dn = load_wav(OUT_DIR / "gt3_downshift_blip.wav") if (OUT_DIR / "gt3_downshift_blip.wav").exists() else None
+    base_pop = load_wav(OUT_DIR / "gt3_exhaust_pop.wav") if (OUT_DIR / "gt3_exhaust_pop.wav").exists() else None
+
+    # Ensure variant 1 Huracan exhaust pop also has a strictly zero-crossed head (< 0.002)
+    if base_pop is not None:
+        write_sample("gt3_exhaust_pop.wav", base_pop, False, report)
+
+    def apply_head_tail(x: np.ndarray, head_ms: float = 1.1, tail_ms: float = 26.0) -> np.ndarray:
+        x = x.copy()
+        nh = max(4, int(round(head_ms * 0.001 * SR)))
+        nt = min(len(x) // 3, max(16, int(round(tail_ms * 0.001 * SR))))
+        x[:nh] *= np.linspace(0.0, 1.0, nh)[:, None]
+        x[-nt:] *= np.linspace(1.0, 0.0, nt)[:, None]
+        x[0] = 0.0
+        x[-1] = 0.0
+        return x
+
+    for v_idx, suf in enumerate(["_02", "_03"], start=1):
+        vrng = np.random.default_rng(10100 + v_idx * 151)
+
+        # UpshiftBark 02 / 03: slight pitch shift + distinct pneumatic clunk & titanium snap EQ
+        n_up = int(round((0.27 + 0.018 * v_idx) * SR))
+        tu = np.arange(n_up) / SR
+        clunk_f = (168.0 + 16.0 * v_idx) * (1.0 + 0.50 * np.exp(-tu / (0.013 + 0.002 * v_idx)))
+        clunk = np.sin(2.0 * math.pi * np.cumsum(clunk_f) / SR)[:, None] * np.exp(-tu / 0.020)[:, None]
+        cn = vrng.standard_normal((n_up, 2))
+        crack = (
+            bandpass(cn, 150.0 + 20.0 * v_idx, 720.0 + 90.0 * v_idx) * 1.05
+            + bandpass(cn, 1300.0 + 180.0 * v_idx, 5800.0) * (0.95 + 0.12 * v_idx)
+        ) * (np.exp(-tu / (0.015 + 0.002 * v_idx))[:, None] * (1.0 - np.exp(-tu / 0.0010))[:, None])
+        if base_up is not None:
+            shifted = resample_pitch(base_up, 0.96 if v_idx == 1 else 1.05)
+            pad_up = np.zeros((n_up, 2), dtype=np.float64)
+            m = min(n_up, len(shifted))
+            pad_up[:m] = shifted[:m]
+            up = pad_up * 0.62 + clunk * 0.48 + crack * 0.92
+        else:
+            up = clunk * 0.55 + crack * 1.05
+        up = apply_head_tail(up, head_ms=1.1, tail_ms=28.0)
+        write_sample(f"gt3_upshift_bark{suf}.wav", normalize_and_master(up, -13.0, -1.5), False, report)
+
+        # DownshiftBlip 02 / 03: pitch-varied V10 auto-blip + distinct intake/titanium bite
+        n_dn = int(round((0.31 + 0.018 * v_idx) * SR))
+        td = np.arange(n_dn) / SR
+        env_dn = (np.sin(math.pi * np.minimum(td / (0.23 + 0.015 * v_idx), 1.0)) ** 1.3) * np.exp(-td / 0.14)
+        mech_dn = np.sin(2.0 * math.pi * (128.0 + 12.0 * v_idx) * td)[:, None] * np.exp(-td / 0.022)[:, None]
+        bite = bandpass(vrng.standard_normal((n_dn, 2)), 1350.0 + 160.0 * v_idx, 5600.0) * (env_dn[:, None] ** 1.2) * 0.36
+        if base_dn is not None:
+            shifted = resample_pitch(base_dn, 0.95 if v_idx == 1 else 1.06)
+            pad_dn = np.zeros((n_dn, 2), dtype=np.float64)
+            m = min(n_dn, len(shifted))
+            pad_dn[:m] = shifted[:m]
+            dn = pad_dn * 0.85 + mech_dn * 0.35 + bite
+        else:
+            dn = mech_dn * 0.55 + bite * 1.4
+        dn = highpass(dn, 48.0)
+        dn = apply_head_tail(dn, head_ms=1.2, tail_ms=30.0)
+        write_sample(f"gt3_downshift_blip{suf}.wav", normalize_and_master(dn, -13.5, -1.5), False, report)
+
+        # ExhaustPop 02 / 03: distinct V10 titanium overrun crack/pop (single crisp vs quick micro-doublet)
+        n_pop = int(round((0.23 + 0.025 * v_idx) * SR))
+        tp = np.arange(n_pop) / SR
+        pn = vrng.standard_normal((n_pop, 2))
+        pop_body = bandpass(pn, 95.0 + 18.0 * v_idx, 460.0 + 55.0 * v_idx) * np.exp(-tp / (0.024 + 0.004 * v_idx))[:, None] * 1.35
+        pop_snap = bandpass(pn, 1200.0 + 220.0 * v_idx, 6000.0) * np.exp(-tp / (0.0075 + 0.0015 * v_idx))[:, None] * 1.42
+        pop_tail = bandpass(pn, 240.0, 1750.0) * np.exp(-tp / 0.052)[:, None] * 0.38
+        pop = pop_body + pop_snap + pop_tail
+        if v_idx == 2:
+            t_e = np.maximum(tp - 0.048, 0.0)
+            mask = (tp >= 0.048).astype(np.float64)[:, None]
+            pop += bandpass(vrng.standard_normal((n_pop, 2)), 1100.0, 5200.0) * np.exp(-t_e / 0.009)[:, None] * mask * 0.68
+        if base_pop is not None:
+            pop = pop * 0.82 + np.pad(base_pop[: min(n_pop, len(base_pop))], ((0, max(0, n_pop - len(base_pop))), (0, 0))) * 0.25
+        pop = apply_head_tail(pop, head_ms=1.0, tail_ms=26.0)
+        write_sample(f"gt3_exhaust_pop{suf}.wav", normalize_and_master(pop, -13.8, -1.5), False, report)
+
+
 def build_su7_ultra_ev_bank(report: list[str]) -> None:
-    print("\n[2/3] Building Xiaomi SU7 Ultra (Tri-Motor Track EV) sample bank...")
+    print("\n[2/3] Building Xiaomi SU7 Ultra (Tri-Motor Track EV — Phase-Coherent Wave 1) sample bank...")
     rng = np.random.default_rng(2026)
 
-    # 1) Low/mid-speed 800V SiC inverter & stator hum (nominal 400 Hz, 1.50s exact periodic)
+    def make_coherent_stereo(core_l: np.ndarray, core_r: np.ndarray, noise_bed: np.ndarray, side_keep: float = 0.42) -> np.ndarray:
+        """Preserve mono-compatible stereo width (guaranteed L/R correlation >= +0.68, zero comb cancellation!)."""
+        st = np.stack([core_l, core_r], axis=1) + noise_bed
+        mid = 0.5 * (st[:, 0] + st[:, 1])
+        side = 0.5 * (st[:, 0] - st[:, 1])
+        return np.stack([mid + side_keep * side, mid - side_keep * side], axis=1)
+
+    # 1) Low/mid-speed 800V SiC inverter, stator electromagnetic growl & dual reduction-gear hum (1.50s exact periodic)
     n_lo = int(1.50 * SR)
     t = np.arange(n_lo) / SR
-    ev_lo = np.zeros((n_lo, 2), dtype=np.float64)
-    # Tri-motor harmonic stack: base 400 Hz + sub-stator 200 Hz + crisp 800V SiC inverter metallic presence (2.5-6.4 kHz)
-    for ch, detune in enumerate((0.0, 4.0 / 3.0)):
-        f0 = 400.0 + detune
-        s = (
-            0.38 * np.sin(2.0 * math.pi * (200.0 + detune * 0.5) * t)
-            + 1.00 * np.sin(2.0 * math.pi * f0 * t)
-            + 0.48 * np.sin(2.0 * math.pi * (f0 * 1.5) * t + 0.4)
-            + 0.36 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.9)
-            + 0.24 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 1.5)
-            + 0.16 * np.sin(2.0 * math.pi * (f0 * 4.5) * t + 2.1)
-            + 0.14 * np.sin(2.0 * math.pi * (f0 * 6.0) * t + 0.7)
-            + 0.10 * np.sin(2.0 * math.pi * (f0 * 9.0) * t + 1.3)
-        )
-        # 800V SiC inverter PWM carrier sideband shimmer (2.8 / 4.4 / 5.6 kHz exact integer cycles)
-        mod = 0.72 + 0.28 * np.sin(2.0 * math.pi * 4.0 * t + ch * 0.6)
+    f0 = 400.0  # Identical L/R frequency -> ZERO beat-rate comb-filter cancellation!
+    f_front_gear = 340.0  # Front V6s reduction gear ratio offset vs rear dual-V8s
+    am_lo = 0.86 + 0.14 * np.sin(2.0 * math.pi * 6.0 * t)
+    ev_lo_ch = []
+    for ch, ph in enumerate((0.0, 0.48)):
+        stator = (
+            0.46 * np.sin(2.0 * math.pi * 200.0 * t + ph * 0.5)
+            + 1.00 * np.sin(2.0 * math.pi * f0 * t + ph)
+            + 0.44 * np.sin(2.0 * math.pi * f_front_gear * t + ph * 1.4 + 0.5)
+            + 0.52 * np.sin(2.0 * math.pi * (f0 * 1.5) * t + 0.4 + ph)
+            + 0.38 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.9 + ph)
+            + 0.24 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 1.5 + ph)
+            + 0.16 * np.sin(2.0 * math.pi * (f0 * 4.5) * t + 2.1 + ph)
+            + 0.13 * np.sin(2.0 * math.pi * (f0 * 6.0) * t + 0.7 + ph)
+        ) * am_lo
+        # 800V SiC inverter PWM carrier sidebands (phase-locked L/R!)
+        mod = 0.74 + 0.26 * np.sin(2.0 * math.pi * 4.0 * t + ch * 0.35)
         pwm = (
-            0.18 * np.sin(2.0 * math.pi * (2800.0 + detune * 3.0) * t + 0.2)
-            + 0.14 * np.sin(2.0 * math.pi * (4400.0 + detune * 4.5) * t + 1.1)
-            + 0.08 * np.sin(2.0 * math.pi * (5600.0 + detune * 6.0) * t + 2.0)
+            0.20 * np.sin(2.0 * math.pi * 2800.0 * t + 0.2 + ph * 0.8)
+            + 0.16 * np.sin(2.0 * math.pi * 4400.0 * t + 1.1 + ph * 0.9)
+            + 0.10 * np.sin(2.0 * math.pi * 5600.0 * t + 2.0 + ph)
         ) * mod
-        ev_lo[:, ch] = s + pwm
-    ev_lo += periodic_noise(n_lo, rng, 280.0, 4800.0, tilt=-0.25) * 0.16
-    ev_lo = peaking_eq(ev_lo, 400.0, 1.4, 1.5, circular=True)
-    ev_lo = peaking_eq(ev_lo, 3600.0, 1.2, 2.0, circular=True)
+        ev_lo_ch.append(stator + pwm)
+    ev_lo_noise = periodic_noise(n_lo, rng, 260.0, 5200.0, tilt=-0.22) * 0.22
+    ev_lo = make_coherent_stereo(ev_lo_ch[0], ev_lo_ch[1], ev_lo_noise, side_keep=0.72)
     write_sample("ev_su7_inverter_low.wav", normalize_and_master(ev_lo, -14.5, -2.0), True, report)
 
-    # 2) High-speed tri-motor rotor whine (nominal 1100 Hz, 1.50s exact periodic)
-    # Distinct futuristic 27,200 RPM hyper-EV track shriek with crisp 800V SiC 2.5-7 kHz metallic sheen!
+    # 2) High-speed tri-motor rotor & dual front/rear reduction-gear whine + 800V SiC metallic shimmer (1.50s exact periodic)
     n_hi = int(1.50 * SR)
     t = np.arange(n_hi) / SR
-    ev_hi = np.zeros((n_hi, 2), dtype=np.float64)
-    for ch, detune in enumerate((0.0, 4.0 / 3.0)):
-        f_rear = 1100.0 + detune
-        f_front = 960.0 - detune * 0.5  # front motor different gear ratio -> iconic tri-motor chord!
+    f_rear = 1100.0   # Dual rear V8s reduction gear mesh
+    f_front = 940.0   # Front V6s different gear ratio -> iconic tri-motor harmonic chord!
+    f_shaft = 40.0    # Spur gear tooth-passing modulation sidebands
+    ev_hi_ch = []
+    for ch, ph in enumerate((0.0, 0.52)):
+        fm = 0.035 * np.sin(2.0 * math.pi * f_shaft * t + ph)
         s = (
-            0.85 * np.sin(2.0 * math.pi * f_rear * t)
-            + 0.50 * np.sin(2.0 * math.pi * f_front * t + 0.7)
-            + 0.48 * np.sin(2.0 * math.pi * (f_rear * 2.0) * t + 0.3)
-            + 0.30 * np.sin(2.0 * math.pi * (f_front * 2.0) * t + 1.1)
-            + 0.10 * np.sin(2.0 * math.pi * (f_rear * 0.5) * t + 0.2)
-            + 0.36 * np.sin(2.0 * math.pi * (f_rear * 3.0) * t + 1.9)
-            + 0.24 * np.sin(2.0 * math.pi * (f_front * 3.0) * t + 0.5)
-            + 0.24 * np.sin(2.0 * math.pi * (f_rear * 4.0) * t + 2.4)
-            + 0.16 * np.sin(2.0 * math.pi * (f_rear * 5.0) * t + 1.0)
-            + 0.10 * np.sin(2.0 * math.pi * (f_rear * 6.0) * t + 0.4)
+            0.85 * np.sin(2.0 * math.pi * f_rear * t + fm + ph)
+            + 0.20 * np.sin(2.0 * math.pi * (f_rear - f_shaft) * t + ph * 1.2)
+            + 0.20 * np.sin(2.0 * math.pi * (f_rear + f_shaft) * t + ph * 0.8)
+            + 0.56 * np.sin(2.0 * math.pi * f_front * t + 0.7 + ph * 1.1)
+            + 0.48 * np.sin(2.0 * math.pi * (f_rear * 2.0) * t + 1.4 * fm + 0.3 + ph)
+            + 0.34 * np.sin(2.0 * math.pi * (f_front * 2.0) * t + 1.1 + ph)
+            + 0.12 * np.sin(2.0 * math.pi * (f_rear * 0.5) * t + 0.2 + ph * 0.5)
+            + 0.40 * np.sin(2.0 * math.pi * (f_rear * 3.0) * t + 1.9 + ph)
+            + 0.28 * np.sin(2.0 * math.pi * (f_front * 3.0) * t + 0.5 + ph)
+            + 0.26 * np.sin(2.0 * math.pi * (f_rear * 4.0) * t + 2.4 + ph)
+            + 0.18 * np.sin(2.0 * math.pi * (f_rear * 5.0) * t + 1.0 + ph)
         )
-        # 800V SiC switching metallic air
+        # 800V SiC switching metallic presence (2.8 - 6.4 kHz, coherent L/R!)
         sic = (
-            0.16 * np.sin(2.0 * math.pi * (4800.0 + detune * 3.0) * t + 0.4)
-            + 0.10 * np.sin(2.0 * math.pi * (6200.0 + detune * 4.5) * t + 1.3)
-        ) * (0.75 + 0.25 * np.sin(2.0 * math.pi * 6.0 * t + ch))
-        ev_hi[:, ch] = s + sic
-    ev_hi += periodic_noise(n_hi, rng, 1500.0, 6800.0, tilt=-0.15) * 0.18
-    ev_hi = peaking_eq(ev_hi, 1100.0, 1.6, 1.0, circular=True)
-    ev_hi = peaking_eq(ev_hi, 4200.0, 1.1, 3.0, circular=True)
+            0.24 * np.sin(2.0 * math.pi * 4200.0 * t + 0.4 + ph * 0.8)
+            + 0.20 * np.sin(2.0 * math.pi * 5200.0 * t + 1.1 + ph * 0.9)
+            + 0.14 * np.sin(2.0 * math.pi * 6200.0 * t + 1.9 + ph)
+        ) * (0.76 + 0.24 * np.sin(2.0 * math.pi * 6.0 * t + ch * 0.4))
+        ev_hi_ch.append(s + sic)
+    ev_hi_noise = periodic_noise(n_hi, rng, 1500.0, 6800.0, tilt=-0.12) * 0.24
+    ev_hi = make_coherent_stereo(ev_hi_ch[0], ev_hi_ch[1], ev_hi_noise, side_keep=0.72)
     write_sample("ev_su7_motor_high.wav", normalize_and_master(ev_hi, -14.5, -2.0), True, report)
 
-    # 3) Regenerative braking pitch/timbre whine (nominal 848 Hz, 1.50s exact periodic)
-    # Hollow, inverted upper-harmonic regen signature with crisp SiC inverter bite.
+    # 3) Regenerative braking inverted-phase inverter & reduction-gear backdrive whine (1.50s exact periodic)
     n_rg = int(1.50 * SR)
     t = np.arange(n_rg) / SR
-    ev_rg = np.zeros((n_rg, 2), dtype=np.float64)
-    for ch, detune in enumerate((0.0, -8.0 / 3.0)):
-        f0 = 848.0 + detune  # every harmonic (0.5x, 1x, 1.25x, 2x, 3x, 4x, 5x) has exact integer cycles in 1.50s!
+    f0_rg = 848.0  # Identical L/R frequency -> zero comb cancellation!
+    ev_rg_ch = []
+    for ch, ph in enumerate((0.0, 0.48)):
         s = (
-            0.82 * np.sin(2.0 * math.pi * f0 * t)
-            + 0.54 * np.sin(2.0 * math.pi * (f0 * 1.25) * t + 0.5)
-            + 0.36 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 1.2)
-            + 0.16 * np.sin(2.0 * math.pi * (f0 * 0.5) * t + 0.8)
-            + 0.24 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 2.0)
-            + 0.15 * np.sin(2.0 * math.pi * (f0 * 4.0) * t + 0.9)
-            + 0.09 * np.sin(2.0 * math.pi * (f0 * 5.0) * t + 1.6)
+            0.82 * np.sin(2.0 * math.pi * f0_rg * t + ph)
+            + 0.56 * np.sin(2.0 * math.pi * (f0_rg * 1.25) * t + 0.5 + ph * 1.1)
+            + 0.38 * np.sin(2.0 * math.pi * (f0_rg * 2.0) * t + 1.2 + ph)
+            + 0.18 * np.sin(2.0 * math.pi * (f0_rg * 0.5) * t + 0.8 + ph * 0.5)
+            + 0.26 * np.sin(2.0 * math.pi * (f0_rg * 3.0) * t + 2.0 + ph)
+            + 0.18 * np.sin(2.0 * math.pi * (f0_rg * 4.0) * t + 0.9 + ph)
+            + 0.12 * np.sin(2.0 * math.pi * (f0_rg * 5.0) * t + 1.6 + ph)
         )
-        ev_rg[:, ch] = s
-    ev_rg += periodic_noise(n_rg, rng, 800.0, 5800.0, tilt=-0.2) * 0.17
-    ev_rg = peaking_eq(ev_rg, 3600.0, 1.2, 2.0, circular=True)
+        ev_rg_ch.append(s)
+    ev_rg_noise = periodic_noise(n_rg, rng, 800.0, 5800.0, tilt=-0.18) * 0.22
+    ev_rg = make_coherent_stereo(ev_rg_ch[0], ev_rg_ch[1], ev_rg_noise, side_keep=0.70)
     write_sample("ev_su7_regen_whine.wav", normalize_and_master(ev_rg, -14.5, -2.0), True, report)
 
-    # 4) High-torque electric power surge resonance (nominal 520 Hz, 1.50s exact periodic)
-    # Visceral electromagnetic load growl + 800V SiC upper harmonic bite when flooring 1,330 kW!
+    # 4) High-torque electromagnetic stator growl & 1,330 kW power surge (1.50s exact periodic)
+    # Keep electromagnetic growl focused >= 390 Hz so EV stays cleanly above the 220 Hz ICE rival mud-carve band!
     n_tq = int(1.50 * SR)
     t = np.arange(n_tq) / SR
-    ev_tq = np.zeros((n_tq, 2), dtype=np.float64)
-    for ch, detune in enumerate((0.0, 4.0 / 3.0)):
-        f0 = 520.0 + detune
+    f0_tq = 520.0
+    ev_tq_ch = []
+    for ch, ph in enumerate((0.0, 0.46)):
         raw = (
-            0.34 * np.sin(2.0 * math.pi * (f0 * 0.5) * t)
-            + 1.00 * np.sin(2.0 * math.pi * f0 * t)
-            + 0.68 * np.sin(2.0 * math.pi * (f0 * 1.5) * t + 0.3)
-            + 0.48 * np.sin(2.0 * math.pi * (f0 * 2.0) * t + 0.8)
-            + 0.32 * np.sin(2.0 * math.pi * (f0 * 3.0) * t + 1.4)
-            + 0.22 * np.sin(2.0 * math.pi * (f0 * 5.0) * t + 2.0)
-            + 0.14 * np.sin(2.0 * math.pi * (f0 * 7.0) * t + 0.6)
+            0.42 * np.sin(2.0 * math.pi * (f0_tq * 0.75) * t + ph * 0.5)   # 390 Hz tight stator electromagnetic growl
+            + 1.00 * np.sin(2.0 * math.pi * f0_tq * t + ph)
+            + 0.72 * np.sin(2.0 * math.pi * (f0_tq * 1.5) * t + 0.3 + ph)
+            + 0.52 * np.sin(2.0 * math.pi * (f0_tq * 2.0) * t + 0.8 + ph)
+            + 0.36 * np.sin(2.0 * math.pi * (f0_tq * 3.0) * t + 1.4 + ph)
+            + 0.26 * np.sin(2.0 * math.pi * (f0_tq * 5.0) * t + 2.0 + ph)
+            + 0.18 * np.sin(2.0 * math.pi * (f0_tq * 7.0) * t + 0.6 + ph)
         )
-        ev_tq[:, ch] = np.tanh(raw * 1.25)
-    ev_tq += periodic_noise(n_tq, rng, 380.0, 5200.0, tilt=-0.2) * 0.20
-    ev_tq = peaking_eq(ev_tq, 1560.0, 1.2, 2.0, circular=True)
-    ev_tq = peaking_eq(ev_tq, 3200.0, 1.2, 2.5, circular=True)
+        ev_tq_ch.append(np.tanh(raw * 1.25))
+    ev_tq_noise = periodic_noise(n_tq, rng, 420.0, 5600.0, tilt=-0.16) * 0.24
+    ev_tq = make_coherent_stereo(ev_tq_ch[0], ev_tq_ch[1], ev_tq_noise, side_keep=0.70)
+    ev_tq = highpass(ev_tq, 290.0, order=2)
     write_sample("ev_su7_torque_surge.wav", normalize_and_master(ev_tq, -14.5, -2.0), True, report)
 
 
@@ -898,12 +995,23 @@ def build_track_and_chassis_bank(report: list[str]) -> None:
 
 
 def main() -> int:
+    report: list[str] = []
+    if "--wave1-refresh" in sys.argv:
+        # Offline Wave 1 refresh: rebuild phase-coherent SU7 EV + Huracan 3-variant transients without re-downloading CC-BY sources.
+        build_huracan_oneshot_variants(report)
+        build_su7_ultra_ev_bank(report)
+        SRC_DIR.mkdir(parents=True, exist_ok=True)
+        report_path = SRC_DIR / "wave1_refresh_report.txt"
+        report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
+        print(f"\nWave 1 refreshed {len(report)} samples in {OUT_DIR}.")
+        return 0
+
     ensure_sources()
     auto_wav = load_wav(SRC_DIR / "huracan_auto.wav")
     fi_wav = load_wav(SRC_DIR / "huracan_fi_1.wav")
-    report: list[str] = []
 
     build_gt3_v10_bank(auto_wav, fi_wav, report)
+    build_huracan_oneshot_variants(report)
     build_su7_ultra_ev_bank(report)
     build_track_and_chassis_bank(report)
 

@@ -11,11 +11,20 @@ inline constexpr float Gt3OnRpms[TourSound::FSampleBank::Gt3OnCount] = {1450.f, 
 inline constexpr float Gt3OffRpms[TourSound::FSampleBank::Gt3OffCount] = {2600.f, 4800.f, 7200.f};
 
 // Data-driven per-vehicle ICE acoustic profile (zero heap allocation, lock-free audio-thread read).
-// Wave 1 audio override slot: drop Porsche 911 GT3 R (992) 4.2L Flat-6 WAVs & voicing into GT3_Flat6.
+// Wave 1 Timbre Upgrade: stationary physical formant bank, engine-placement perspective matrix,
+// combustion micro-roughness, custom rev-limiters, gear-ratio-coupled straight-cut gearboxes & turbo split.
+struct FFormantBand
+{
+    float Hz = 1000.f;
+    float Q = 1.2f;
+    float GainDb = 0.f;
+};
+
 struct FEngineAudioProfile
 {
     static constexpr int32 MaxOnBands  = 6;
     static constexpr int32 MaxOffBands = 4;
+    static constexpr int32 NumFormants = 3;
 
     int32 OnCount = TourSound::FSampleBank::Gt3OnCount;
     TourSound::ESampleId OnSamples[MaxOnBands] = {
@@ -46,31 +55,72 @@ struct FEngineAudioProfile
     float MaxRpm = 9200.f;
     float RevBaseRpm = 1200.f;
     float RevSpanRpm = 7400.f;
-    float IdleFloorBase = 0.22f;
-    float IdleFloorRise = 0.14f;
-    float RpmBuildBase = 0.26f;
-    float RpmBuildScale = 1.04f;
+    float IdleFloorBase = 0.20f;
+    float IdleFloorRise = 0.13f;
+    float RpmBuildBase = 0.24f;
+    float RpmBuildScale = 1.00f;
     float RpmBuildExp = 0.85f;
-    float LoadBoostBase = 0.64f;
-    float LoadBoostScale = 0.64f;
-    float MasterEngineGain = 0.71f;
+    float LoadBoostBase = 0.56f;
+    float LoadBoostScale = 0.72f;
+    float MasterEngineGain = 0.71f;       // Shared pre-formant base gain (keeps Rival SNR 100% calibrated!)
+    float EgoFormantMakeupGain = 0.68f;   // Compensates Ego 4-band stationary formant gain back to target WOT LUFS
+    float HoodMakeupGain = 0.45f;         // Keeps Hood/Chase loudness balanced so Hood 5m Rival SNR stays calibrated (~-6.5 dB)
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
     float SatAsym = 0.14f;
-    float IntakePresence = 0.36f;
-    float LimiterBaseHz = 16.f;
-    float LimiterRevHz = 7.f;
+    float IntakePresence = 1.25f;
+
+    // Distinct per-car ECU rev-limiter cadence, cut depth & backfire pop rate.
+    float LimiterBaseHz = 15.5f;
+    float LimiterRevHz = 4.0f;       // Huracan: ~19.5 Hz sharp F1 hard cut
+    float LimiterDutyCycle = 0.50f;
+    float LimiterCutDepth = 0.88f;
+    float LimiterPopRate = 0.78f;
+    float LimiterPopCooldownSec = 0.050f;
     float ExhaustPopProbScale = 1.0f;
 
-    // Speed/gear-coupled straight-cut sequential gearbox whine voicing (defaults preserve Huracan V10 parity).
+    // 4-band stationary physical formant filter bank (3 fixed peaking formants + 1 exhaust/turbo HF rolloff LP).
+    // Frequencies stay physically anchored (NOT sliding with RPM!) so engine orders sweep through real cavities.
+    // Defaults: Huracan GT3 EVO2 5.2L NA V10 equal-length collector (340 / 1350 / 3400 Hz, open NA LP).
+    FFormantBand Formants[NumFormants] = {
+        {340.f,  1.25f,  2.2f},
+        {1350.f, 1.35f,  3.4f},
+        {3400.f, 1.25f,  4.4f}
+    };
+    float ExhaustLpBaseHz = 11500.f;
+    float ExhaustLpBoostDropHz = 0.f;
+    float ExhaustLpQ = 0.7071f;
+
+    // Engine-placement perspective matrix (retires shared 1650 Hz Hood copy).
+    // Defaults: Huracan Mid-Rear V10 (carbon plenum right behind cockpit bulkhead -> crisp bright Hood presence!).
+    float CabinLpHz = 7200.f;
+    float CabinLpWet = 0.25f;
+    float CabinResHz = 2850.f;
+    float CabinResQ = 1.15f;
+    float CabinResDb = 5.4f;
+    float IntakeBandLoHz = 1750.f;
+    float IntakeBandHiHz = 6800.f;
+    float IntakeLoadBoost = 0.88f;
+    float RearExhaustHoodAtten = 0.60f;
+
+    // Real-time combustion cycle micro-roughness & part-throttle throat filter.
+    float PrimaryFiringOrder = 5.0f;
+    float RoughnessAmpDepth = 0.085f;
+    float RoughnessPitchDepth = 0.0042f;
+    float ThroatClosedHz = 540.f;
+    float ThroatOpenHz = 11000.f;
+    float OffLoadGainScale = 0.65f;
+
+    // Speed + gear-ratio-coupled straight-cut sequential gearbox whine voicing.
+    float GearRatios[6] = {2.85f, 1.95f, 1.48f, 1.20f, 1.00f, 0.86f};
     float GearboxPitchBase = 0.38f;
     float GearboxPitchSpeed = 1.65f;
     float GearboxGearBase = 0.62f;
     float GearboxGearStep = 0.085f;
     float GearboxGainScale = 1.0f;
-    float GearboxHoodBoost = 0.60f;
+    float GearboxHoodBoost = 0.65f;
 
-    // Twin-turbocharger compressor spool & off-throttle wastegate/BOV flutter DSP parameters
+    // Twin-turbocharger compressor spool, pressurized air rush & off-throttle wastegate/BOV flutter.
     // (bTurbocharged == false skips the turbo branch completely -> zero cycles on NA V10/Flat-6/AMG V8).
     bool bTurbocharged = false;
     TourSound::ESampleId TurboSpoolSample = TourSound::ESampleId::Count;
@@ -85,6 +135,9 @@ struct FEngineAudioProfile
     float TurboHoodBoost = 0.42f;
     float TurboFlutterGain = 0.66f;
     float TurboFlutterShiftGain = 0.36f;
+    float TurboAirBandLoHz = 1800.f;
+    float TurboAirBandHiHz = 5400.f;
+    float TurboAirGain = 0.0f;
 };
 
 inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfile Profile)
@@ -128,21 +181,56 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.RevBaseRpm = 1350.f;
         P.RevSpanRpm = 7900.f; // Rev == 1.0 at 9,250 RPM redline
         P.MasterEngineGain = 0.70f;
+        P.EgoFormantMakeupGain = 0.62f;
+        P.HoodMakeupGain = 0.78f;
         P.SatDriveBase = 0.36f;
         P.SatDriveRev = 0.78f;
         P.SatAsym = 0.19f;
-        P.IntakePresence = 0.46f;
-        P.LimiterBaseHz = 19.f;
-        P.LimiterRevHz = 8.f;
-        P.ExhaustPopProbScale = 1.22f;
+        P.IntakePresence = 1.25f;
 
-        // Rear-mounted Porsche Motorsport 6-speed sequential right behind the cockpit firewall.
-        P.GearboxPitchBase = 0.42f;
+        // Porsche iconic ~26 Hz high-frequency metallic chatter limiter.
+        P.LimiterBaseHz = 21.0f;
+        P.LimiterRevHz = 5.5f;
+        P.LimiterDutyCycle = 0.46f;
+        P.LimiterCutDepth = 0.86f;
+        P.LimiterPopRate = 0.74f;
+        P.LimiterPopCooldownSec = 0.036f;
+        P.ExhaustPopProbScale = 1.24f;
+
+        // Stationary short rear-pipe metallic shriek formants (240 Hz dry cut / 1750 / 3900 Hz shriek).
+        P.Formants[0] = {240.f,  1.10f, -4.4f};
+        P.Formants[1] = {1750.f, 1.50f,  4.8f};
+        P.Formants[2] = {3900.f, 1.30f,  5.4f};
+        P.ExhaustLpBaseHz = 12500.f;
+        P.ExhaustLpBoostDropHz = 0.f;
+
+        // Rear-mounted engine & sequential bolted right behind cockpit firewall -> bright mechanical Hood view!
+        P.CabinLpHz = 9500.f;
+        P.CabinLpWet = 0.20f;
+        P.CabinResHz = 2550.f;
+        P.CabinResQ = 1.10f;
+        P.CabinResDb = 5.4f;
+        P.IntakeBandLoHz = 2000.f;
+        P.IntakeBandHiHz = 7400.f;
+        P.IntakeLoadBoost = 0.90f;
+        P.RearExhaustHoodAtten = 0.62f;
+
+        P.PrimaryFiringOrder = 3.0f;
+        P.RoughnessAmpDepth = 0.080f;
+        P.RoughnessPitchDepth = 0.0040f;
+        P.ThroatClosedHz = 680.f;
+        P.ThroatOpenHz = 12000.f;
+        P.OffLoadGainScale = 0.52f;
+
+        // Rear-mounted Porsche Motorsport 6-speed sequential right behind the cockpit firewall (loudest piercing 1450 Hz whine).
+        P.GearRatios[0] = 2.98f; P.GearRatios[1] = 2.08f; P.GearRatios[2] = 1.56f;
+        P.GearRatios[3] = 1.24f; P.GearRatios[4] = 1.02f; P.GearRatios[5] = 0.85f;
+        P.GearboxPitchBase = 0.44f;
         P.GearboxPitchSpeed = 1.78f;
         P.GearboxGearBase = 0.66f;
         P.GearboxGearStep = 0.095f;
-        P.GearboxGainScale = 1.12f;
-        P.GearboxHoodBoost = 0.78f;
+        P.GearboxGainScale = 1.32f;
+        P.GearboxHoodBoost = 1.25f;
         return P;
     }();
     static const FEngineAudioProfile MercedesAmgV8 = []()
@@ -182,24 +270,59 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.MaxRpm = 7800.f;
         P.RevBaseRpm = 1100.f;
         P.RevSpanRpm = 6400.f; // Rev == 1.0 at 7,500 RPM redline
-        P.IdleFloorBase = 0.25f;
+        P.IdleFloorBase = 0.24f;
         P.IdleFloorRise = 0.14f;
         P.MasterEngineGain = 0.72f;
-        P.SatDriveBase = 0.38f;
-        P.SatDriveRev = 0.74f;
-        P.SatAsym = 0.22f;
-        P.IntakePresence = 0.28f;
-        P.LimiterBaseHz = 14.f;
-        P.LimiterRevHz = 6.f;
-        P.ExhaustPopProbScale = 1.32f; // Iconic deep AMG deceleration burble & overrun pops
+        P.EgoFormantMakeupGain = 0.65f;
+        P.HoodMakeupGain = 0.92f;
+        P.SatDriveBase = 0.40f;
+        P.SatDriveRev = 0.76f;
+        P.SatAsym = 0.24f;
+        P.IntakePresence = 0.85f;
 
-        // Front-mid rear-mounted transaxle sequential whine (deeper, slightly softer than mid-rear cars).
+        // AMG iconic 12 Hz heavy cannon limiter!
+        P.LimiterBaseHz = 10.5f;
+        P.LimiterRevHz = 2.0f;
+        P.LimiterDutyCycle = 0.58f;
+        P.LimiterCutDepth = 0.90f;
+        P.LimiterPopRate = 0.94f;
+        P.LimiterPopCooldownSec = 0.070f;
+        P.ExhaustPopProbScale = 1.36f; // Iconic deep AMG deceleration burble & overrun pops
+
+        // Stationary long dual side-pipe thunder formants (95 / 230 / 780 Hz + warm 4.2 kHz rolloff).
+        P.Formants[0] = {95.f,  1.05f, 5.6f};
+        P.Formants[1] = {230.f, 1.20f, 5.2f};
+        P.Formants[2] = {780.f, 1.30f, 2.6f};
+        P.ExhaustLpBaseHz = 4200.f;
+        P.ExhaustLpBoostDropHz = 0.f;
+
+        // Front-Mid 6.2L V8 under long hood: rear exhaust darkens in Hood while deep front airbox roar surges!
+        P.CabinLpHz = 950.f;
+        P.CabinLpWet = 0.92f;
+        P.CabinResHz = 165.f;
+        P.CabinResQ = 1.25f;
+        P.CabinResDb = 5.6f;
+        P.IntakeBandLoHz = 180.f;
+        P.IntakeBandHiHz = 820.f;
+        P.IntakeLoadBoost = 0.90f;
+        P.RearExhaustHoodAtten = 0.60f;
+
+        P.PrimaryFiringOrder = 4.0f;
+        P.RoughnessAmpDepth = 0.135f; // Raw heavy cross-plane V8 lope & combustion breathing
+        P.RoughnessPitchDepth = 0.0055f;
+        P.ThroatClosedHz = 250.f;
+        P.ThroatOpenHz = 6500.f;
+        P.OffLoadGainScale = 0.48f;
+
+        // Front-mid rear-mounted transaxle sequential whine (deepest 780 Hz, most restrained).
+        P.GearRatios[0] = 2.80f; P.GearRatios[1] = 1.94f; P.GearRatios[2] = 1.48f;
+        P.GearRatios[3] = 1.20f; P.GearRatios[4] = 1.00f; P.GearRatios[5] = 0.86f;
         P.GearboxPitchBase = 0.34f;
-        P.GearboxPitchSpeed = 1.50f;
+        P.GearboxPitchSpeed = 1.48f;
         P.GearboxGearBase = 0.58f;
         P.GearboxGearStep = 0.080f;
-        P.GearboxGainScale = 0.88f;
-        P.GearboxHoodBoost = 0.48f;
+        P.GearboxGainScale = 0.78f;
+        P.GearboxHoodBoost = 0.42f;
         P.bTurbocharged = false; // Strictly Naturally Aspirated!
         return P;
     }();
@@ -241,40 +364,78 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.RevBaseRpm = 1200.f;
         P.RevSpanRpm = 6100.f; // Rev == 1.0 at 7,300 RPM redline
         P.MasterEngineGain = 0.70f;
+        P.EgoFormantMakeupGain = 0.70f;
+        P.HoodMakeupGain = 0.92f;
         P.SatDriveBase = 0.34f;
-        P.SatDriveRev = 0.72f;
+        P.SatDriveRev = 0.70f;
         P.SatAsym = 0.16f;
-        P.IntakePresence = 0.40f;
-        P.LimiterBaseHz = 15.f;
-        P.LimiterRevHz = 6.5f;
+        P.IntakePresence = 1.20f;
+
+        // BMW M4 soft turbo anti-lag burble limiter (~16 Hz, softer cut depth).
+        P.LimiterBaseHz = 13.0f;
+        P.LimiterRevHz = 3.0f;
+        P.LimiterDutyCycle = 0.42f;
+        P.LimiterCutDepth = 0.58f;
+        P.LimiterPopRate = 0.82f;
+        P.LimiterPopCooldownSec = 0.062f;
         P.ExhaustPopProbScale = 1.15f;
 
+        // Stationary post-turbo industrial I6 formants (155 / 480 Hz + upper-mid turbo dip + >2.85 kHz boost LP!).
+        P.Formants[0] = {155.f,  1.10f,  6.5f};
+        P.Formants[1] = {480.f,  1.50f,  6.2f};
+        P.Formants[2] = {2400.f, 1.00f, -6.5f};
+        P.ExhaustLpBaseHz = 2850.f;
+        P.ExhaustLpBoostDropHz = 1100.f; // Drops to ~1750 Hz under full boost!
+
+        // Front-mounted TT-I6: exhaust recedes & darkens in Hood while front intake + twin-turbo whistle surge!
+        P.CabinLpHz = 320.f;
+        P.CabinLpWet = 0.99f;
+        P.CabinResHz = 165.f;
+        P.CabinResQ = 1.25f;
+        P.CabinResDb = 11.5f;
+        P.IntakeBandLoHz = 175.f;
+        P.IntakeBandHiHz = 680.f;
+        P.IntakeLoadBoost = 0.96f;
+        P.RearExhaustHoodAtten = 0.90f;
+
+        P.PrimaryFiringOrder = 3.0f;
+        P.RoughnessAmpDepth = 0.058f; // Smooth twin-turbo inline-6 turbine-damped delivery
+        P.RoughnessPitchDepth = 0.0034f;
+        P.ThroatClosedHz = 480.f;
+        P.ThroatOpenHz = 6200.f;
+        P.OffLoadGainScale = 0.50f;
+
+        P.GearRatios[0] = 2.86f; P.GearRatios[1] = 1.97f; P.GearRatios[2] = 1.49f;
+        P.GearRatios[3] = 1.21f; P.GearRatios[4] = 1.01f; P.GearRatios[5] = 0.85f;
         P.GearboxPitchBase = 0.37f;
         P.GearboxPitchSpeed = 1.62f;
         P.GearboxGearBase = 0.61f;
         P.GearboxGearStep = 0.085f;
-        P.GearboxGainScale = 0.95f;
-        P.GearboxHoodBoost = 0.56f;
+        P.GearboxGainScale = 0.94f;
+        P.GearboxHoodBoost = 0.58f;
 
-        // Authentic P58 twin-turbo compressor spool + crisp off-throttle wastegate/BOV flutter!
+        // Authentic P58 twin-turbo compressor spool (aligned with UltraDrive.h 1600-2700 RPM) + heavy 15 Hz stututu!
         P.bTurbocharged = true;
         P.TurboSpoolSample = TourSound::ESampleId::Gt3TurboI6TurboSpool;
         P.WastegateFlutterGroup = TourSound::ESampleGroup::Gt3TurboI6WastegateFlutter;
-        P.TurboSpoolMinRpm = 2300.f;
-        P.TurboSpoolFullRpm = 5400.f;
+        P.TurboSpoolMinRpm = 1600.f;
+        P.TurboSpoolFullRpm = 2700.f;
         P.TurboSpoolTauSec = 0.14f;
-        P.TurboDumpTauSec = 0.045f;
-        P.TurboPitchMin = 0.74f;
-        P.TurboPitchMax = 1.46f;
-        P.TurboSpoolGain = 0.38f;
-        P.TurboHoodBoost = 0.48f;
-        P.TurboFlutterGain = 0.68f;
-        P.TurboFlutterShiftGain = 0.38f;
+        P.TurboDumpTauSec = 0.040f;
+        P.TurboPitchMin = 0.76f;
+        P.TurboPitchMax = 1.44f;
+        P.TurboSpoolGain = 0.34f;
+        P.TurboHoodBoost = 2.85f;
+        P.TurboFlutterGain = 0.74f;
+        P.TurboFlutterShiftGain = 0.44f;
+        P.TurboAirBandLoHz = 1800.f;
+        P.TurboAirBandHiHz = 4800.f;
+        P.TurboAirGain = 0.10f;
         return P;
     }();
     static const FEngineAudioProfile McLaren720STurboV8 = []()
     {
-        // McLaren 720S GT3: 4.0L Twin-Turbo Flat-Plane 180-deg V8 (M840T, ~8,200 RPM) + mid-rear sequential + high-pressure TT.
+        // McLaren 720S GT3: 4.0L Twin-Turbo Flat-Plane 180-deg V8 (M840T, ~8,200 RPM) + mid-rear carbon tub + high-pressure TT.
         FEngineAudioProfile P = HuracanV10;
         P.OnCount = TourSound::FSampleBank::Gt3TurboV8OnCount;
         P.OnSamples[0] = TourSound::ESampleId::Gt3TurboV8On1400;
@@ -310,35 +471,73 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.RevBaseRpm = 1300.f;
         P.RevSpanRpm = 6900.f; // Rev == 1.0 at 8,200 RPM redline
         P.MasterEngineGain = 0.70f;
+        P.EgoFormantMakeupGain = 0.66f;
+        P.HoodMakeupGain = 0.88f;
         P.SatDriveBase = 0.35f;
-        P.SatDriveRev = 0.76f;
+        P.SatDriveRev = 0.74f;
         P.SatAsym = 0.15f;
-        P.IntakePresence = 0.44f;
-        P.LimiterBaseHz = 18.f;
-        P.LimiterRevHz = 7.5f;
+        P.IntakePresence = 0.90f;
+
+        // McLaren 720S compact hybrid soft/hard turbo limiter (~20 Hz).
+        P.LimiterBaseHz = 16.5f;
+        P.LimiterRevHz = 3.5f;
+        P.LimiterDutyCycle = 0.44f;
+        P.LimiterCutDepth = 0.64f;
+        P.LimiterPopRate = 0.76f;
+        P.LimiterPopCooldownSec = 0.052f;
         P.ExhaustPopProbScale = 1.24f;
 
+        // Stationary carbon-tub cavity (295 Hz) + top-exit collector (980 Hz) + jet air dip (3400 Hz) + turbine HF rolloff.
+        P.Formants[0] = {295.f,  1.80f,  5.4f}; // Distinct carbon-tub cavity while preserving AMG vs 720S sub separation!
+        P.Formants[1] = {980.f,  1.55f,  6.0f};
+        P.Formants[2] = {3400.f, 1.15f, -5.8f};
+        P.ExhaustLpBaseHz = 3150.f;
+        P.ExhaustLpBoostDropHz = 1250.f; // Drops to ~1900 Hz under full boost!
+
+        // Mid-engine Carbon MonoCage II tub: strong hollow 290 Hz cavity + ear-side dual turbo rush in Hood!
+        P.CabinLpHz = 1150.f;
+        P.CabinLpWet = 0.90f;
+        P.CabinResHz = 290.f;
+        P.CabinResQ = 1.45f;
+        P.CabinResDb = 8.0f;
+        P.IntakeBandLoHz = 950.f;
+        P.IntakeBandHiHz = 4500.f;
+        P.IntakeLoadBoost = 0.88f;
+        P.RearExhaustHoodAtten = 0.66f;
+
+        P.PrimaryFiringOrder = 4.0f;
+        P.RoughnessAmpDepth = 0.062f;
+        P.RoughnessPitchDepth = 0.0036f;
+        P.ThroatClosedHz = 420.f;
+        P.ThroatOpenHz = 6800.f;
+        P.OffLoadGainScale = 0.56f;
+
+        P.GearRatios[0] = 3.08f; P.GearRatios[1] = 2.00f; P.GearRatios[2] = 1.52f;
+        P.GearRatios[3] = 1.23f; P.GearRatios[4] = 1.02f; P.GearRatios[5] = 0.86f;
         P.GearboxPitchBase = 0.40f;
         P.GearboxPitchSpeed = 1.72f;
         P.GearboxGearBase = 0.64f;
         P.GearboxGearStep = 0.090f;
-        P.GearboxGainScale = 1.04f;
-        P.GearboxHoodBoost = 0.68f;
+        P.GearboxGainScale = 1.08f;
+        P.GearboxHoodBoost = 0.78f;
 
-        // High-pressure M840T twin-turbo spool + crisp rapid wastegate flutter!
+        // High-pressure M840T twin-turbo spool (aligned with UltraDrive.h 2000-3600 RPM) + sharp 22 Hz hiss-flutter!
         P.bTurbocharged = true;
         P.TurboSpoolSample = TourSound::ESampleId::Gt3TurboV8TurboSpool;
         P.WastegateFlutterGroup = TourSound::ESampleGroup::Gt3TurboV8WastegateFlutter;
-        P.TurboSpoolMinRpm = 2600.f;
-        P.TurboSpoolFullRpm = 6200.f;
-        P.TurboSpoolTauSec = 0.11f;
-        P.TurboDumpTauSec = 0.040f;
-        P.TurboPitchMin = 0.78f;
+        P.TurboSpoolMinRpm = 2000.f;
+        P.TurboSpoolFullRpm = 3600.f;
+        P.TurboSpoolTauSec = 0.12f;
+        P.TurboDumpTauSec = 0.038f;
+        P.TurboPitchMin = 0.80f;
         P.TurboPitchMax = 1.54f;
-        P.TurboSpoolGain = 0.40f;
-        P.TurboHoodBoost = 0.52f;
-        P.TurboFlutterGain = 0.66f;
-        P.TurboFlutterShiftGain = 0.40f;
+        P.TurboSpoolGain = 0.44f;
+        P.TurboHoodBoost = 1.55f;
+        P.TurboFlutterGain = 0.72f;
+        P.TurboFlutterShiftGain = 0.46f;
+        P.TurboAirBandLoHz = 2300.f;
+        P.TurboAirBandHiHz = 6200.f;
+        P.TurboAirGain = 0.14f;
         return P;
     }();
     switch (Profile)
@@ -389,6 +588,106 @@ FORCEINLINE float PowerToLufs(float StereoMeanSqSum)
     if (StereoMeanSqSum <= 1e-12f) return -120.f;
     return -0.691f + 10.f * FMath::LogX(10.f, StereoMeanSqSum);
 }
+
+// Zero-allocation stereo Direct Form II Transposed biquad filter (peaking / low-pass / band-pass).
+struct FStereoBiquad
+{
+    float B0 = 1.f, B1 = 0.f, B2 = 0.f, A1 = 0.f, A2 = 0.f;
+    float Z1L = 0.f, Z2L = 0.f, Z1R = 0.f, Z2R = 0.f;
+    bool bBypass = true;
+
+    void Reset()
+    {
+        Z1L = Z2L = Z1R = Z2R = 0.f;
+    }
+
+    void SetBypass()
+    {
+        B0 = 1.f; B1 = 0.f; B2 = 0.f; A1 = 0.f; A2 = 0.f;
+        bBypass = true;
+    }
+
+    void SetPeaking(float SampleRate, float Hz, float Q, float GainDb)
+    {
+        if (FMath::Abs(GainDb) < 0.05f || Hz <= 15.f || SampleRate <= 1000.f)
+        {
+            SetBypass();
+            return;
+        }
+        const float SafeHz = FMath::Clamp(Hz, 20.f, SampleRate * 0.45f);
+        const float SafeQ = FMath::Max(Q, 0.25f);
+        const float A = FMath::Pow(10.f, GainDb * 0.025f);
+        const float W0 = 2.f * UE_PI * (SafeHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * SafeQ);
+        const float InvA0 = 1.f / (1.f + Alpha / A);
+        B0 = (1.f + Alpha * A) * InvA0;
+        B1 = (-2.f * CosW0) * InvA0;
+        B2 = (1.f - Alpha * A) * InvA0;
+        A1 = (-2.f * CosW0) * InvA0;
+        A2 = (1.f - Alpha / A) * InvA0;
+        bBypass = false;
+    }
+
+    void SetLowPass(float SampleRate, float Hz, float Q = 0.7071f)
+    {
+        if (SampleRate <= 1000.f || Hz >= SampleRate * 0.46f)
+        {
+            SetBypass();
+            return;
+        }
+        const float SafeHz = FMath::Clamp(Hz, 40.f, SampleRate * 0.45f);
+        const float SafeQ = FMath::Max(Q, 0.35f);
+        const float W0 = 2.f * UE_PI * (SafeHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * SafeQ);
+        const float OneMinusCos = 1.f - CosW0;
+        const float InvA0 = 1.f / (1.f + Alpha);
+        B0 = (0.5f * OneMinusCos) * InvA0;
+        B1 = OneMinusCos * InvA0;
+        B2 = (0.5f * OneMinusCos) * InvA0;
+        A1 = (-2.f * CosW0) * InvA0;
+        A2 = (1.f - Alpha) * InvA0;
+        bBypass = false;
+    }
+
+    void SetBandPass(float SampleRate, float LoHz, float HiHz)
+    {
+        if (SampleRate <= 1000.f || HiHz <= LoHz + 20.f)
+        {
+            SetBypass();
+            return;
+        }
+        const float SafeLo = FMath::Clamp(LoHz, 40.f, SampleRate * 0.40f);
+        const float SafeHi = FMath::Clamp(HiHz, SafeLo + 40.f, SampleRate * 0.45f);
+        const float CenterHz = FMath::Sqrt(SafeLo * SafeHi);
+        const float Q = FMath::Clamp(CenterHz / FMath::Max(SafeHi - SafeLo, 40.f), 0.35f, 4.0f);
+        const float W0 = 2.f * UE_PI * (CenterHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * Q);
+        const float InvA0 = 1.f / (1.f + Alpha);
+        B0 = Alpha * InvA0;
+        B1 = 0.f;
+        B2 = -Alpha * InvA0;
+        A1 = (-2.f * CosW0) * InvA0;
+        A2 = (1.f - Alpha) * InvA0;
+        bBypass = false;
+    }
+
+    FORCEINLINE void Process(float& L, float& R)
+    {
+        if (bBypass) return;
+        const float OutL = B0 * L + Z1L;
+        Z1L = B1 * L - A1 * OutL + Z2L;
+        Z2L = B2 * L - A2 * OutL;
+        L = OutL;
+
+        const float OutR = B0 * R + Z1R;
+        Z1R = B1 * R - A1 * OutR + Z2R;
+        Z2R = B2 * R - A2 * OutR;
+        R = OutR;
+    }
+};
 
 // Deterministic lock-free xorshift32 noise generator for audio-thread synthesis.
 struct FRng

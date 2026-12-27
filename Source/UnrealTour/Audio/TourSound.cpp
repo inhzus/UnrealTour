@@ -39,7 +39,6 @@ FVoice::FVoice(float SampleRate)
       Dt(1.f / Rate)
 {
     State.Master = 0.f;
-    HoodLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 1650.f * Dt);
 
     Mixer.Init(Rate);
     OneShotPool.Init(Rate);
@@ -121,7 +120,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     bLimiterCutting = false;
     bCutEngaged = Cut > 0.48f;
     bBlipEngaged = Blip > 0.35f;
-    HoodLpL = HoodLpR = 0.f;
+    PowertrainDsp.Reset();
 
     Mixer.Reset();
     OneShotPool.Reset();

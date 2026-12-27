@@ -410,6 +410,26 @@ bool FTourAudioBenchTest::RunTest(const FString&)
     RenderWave1CAudition(TEXT("Engine_BMW_M4_GT3_TTI6_Preview"), TourSound::EVehicleProfile::GT3_TurboI6_BmwM4, 1300.f, 7200.f);
     RenderWave1CAudition(TEXT("Engine_McLaren_720S_GT3_TTV8_Preview"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1400.f, 8200.f);
 
+    // 9d. Wave 1 Front-Mid (AMG) vs Rear (Porsche 992) Hood perspective audition clips.
+    auto RenderHoodCompare = [&](const TCHAR* Name, TourSound::EVehicleProfile Prof, float Rpm, float Redline)
+    {
+        Render(Name, 3.0, [&](TourSound::FFrame& F, double)
+        {
+            Stem(F);
+            F.Profile = Prof;
+            F.bPhysicsGearbox = true;
+            F.Hood = 1.f;
+            F.Gear = 5;
+            F.Rpm = Rpm;
+            F.RedlineRpm = Redline;
+            F.SpeedKph = 235.f;
+            F.Throttle = 1.f;
+            F.ForwardG = 0.65f;
+        });
+    };
+    RenderHoodCompare(TEXT("Wave1_AMG_V8_Hood"), TourSound::EVehicleProfile::GT3_V8_AMG, 6600.f, 7500.f);
+    RenderHoodCompare(TEXT("Wave1_Porsche992_Hood"), TourSound::EVehicleProfile::GT3_Flat6, 8400.f, 9250.f);
+
     // 10. Stage 1 full-load 8-bus + mixed-GT3 7-rival (V10 + Flat-6 + SU7) + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
     {
         TourSound::FVoice BenchVoice(Rate);

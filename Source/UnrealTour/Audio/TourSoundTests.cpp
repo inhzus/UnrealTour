@@ -362,6 +362,42 @@ bool FTourAudioSampleBankAndProfilesTest::RunTest(const FString&)
     CheckHeadZero(TEXT("Gt3TurboV8DownshiftBlip"), Bank->Gt3TurboV8DownshiftBlip);
     CheckHeadZero(TEXT("Gt3TurboV8ExhaustPop"), Bank->Gt3TurboV8ExhaustPop);
 
+    // Check all 17 GT3 3-variant one-shot pools (loaded, finite, headroom, DC, zero-crossed head).
+    const TourSound::ESampleGroup Gt3OneShotGroups[] = {
+        TourSound::ESampleGroup::Gt3UpshiftBark,
+        TourSound::ESampleGroup::Gt3DownshiftBlip,
+        TourSound::ESampleGroup::Gt3ExhaustPop,
+        TourSound::ESampleGroup::Gt3Flat6UpshiftBark,
+        TourSound::ESampleGroup::Gt3Flat6DownshiftBlip,
+        TourSound::ESampleGroup::Gt3Flat6ExhaustPop,
+        TourSound::ESampleGroup::Gt3V8AmgUpshiftBark,
+        TourSound::ESampleGroup::Gt3V8AmgDownshiftBlip,
+        TourSound::ESampleGroup::Gt3V8AmgExhaustPop,
+        TourSound::ESampleGroup::Gt3TurboI6UpshiftBark,
+        TourSound::ESampleGroup::Gt3TurboI6DownshiftBlip,
+        TourSound::ESampleGroup::Gt3TurboI6ExhaustPop,
+        TourSound::ESampleGroup::Gt3TurboI6WastegateFlutter,
+        TourSound::ESampleGroup::Gt3TurboV8UpshiftBark,
+        TourSound::ESampleGroup::Gt3TurboV8DownshiftBlip,
+        TourSound::ESampleGroup::Gt3TurboV8ExhaustPop,
+        TourSound::ESampleGroup::Gt3TurboV8WastegateFlutter,
+    };
+    for (int32 GIdx = 0; GIdx < UE_ARRAY_COUNT(Gt3OneShotGroups); ++GIdx)
+    {
+        const TourSound::FSampleVariationGroup& Grp = Bank->GetGroup(Gt3OneShotGroups[GIdx]);
+        TestEqual(FString::Printf(TEXT("GT3 one-shot group %d has 3 round-robin variants"), GIdx), Grp.Count, 3);
+        for (int32 V = 0; V < Grp.Count; ++V)
+        {
+            const TourSound::FSample* S = Bank->GetSample(Grp.Variations[V]);
+            TestTrue(FString::Printf(TEXT("GT3 one-shot group %d var %d loaded"), GIdx, V), S != nullptr);
+            if (S)
+            {
+                CheckSample(*FString::Printf(TEXT("Gt3Group%dVar%d"), GIdx, V), *S, false);
+                CheckHeadZero(*FString::Printf(TEXT("Gt3Group%dVar%d"), GIdx, V), *S);
+            }
+        }
+    }
+
     CheckSample(TEXT("EvInverterLow"),Bank->EvInverterLow,true);
     CheckSample(TEXT("EvMotorHigh"),Bank->EvMotorHigh,true);
     CheckSample(TEXT("EvRegenWhine"),Bank->EvRegenWhine,true);
@@ -2927,13 +2963,13 @@ bool FTourAudioStage3CollisionsScrapesTest::RunTest(const FString&)
     };
 
     // ------------------------------------------------------------------
-    // 1) Sample Bank Completeness (107 WAVs) & Multi-Variation Round-Robin
+    // 1) Sample Bank Completeness (141 WAVs) & Multi-Variation Round-Robin
     // ------------------------------------------------------------------
     {
         const auto Bank = TourSound::FSampleBank::Get();
         TestTrue(FString::Printf(TEXT("Sample bank loads all %d production WAVs (%d loaded)"),
             TourSound::NumSampleIds, Bank->LoadedCount),
-            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 107);
+            Bank->IsComplete() && Bank->LoadedCount == TourSound::NumSampleIds && TourSound::NumSampleIds == 141);
 
         const TourSound::ESampleGroup Stage3Groups[6] = {
             TourSound::ESampleGroup::ImpactHardBarrier,
@@ -5158,6 +5194,443 @@ bool FTourAudioWave1CGt3EnginesTest::RunTest(const FString&)
             AmgVsMacSubDb, BmwVs4xDb, BmwNoBoostSpec.Frac2500To7500, BmwSpec.Frac2500To7500,
             MacVs5xDb, MacNoBoostSpec.Frac2500To7500, MacSpec.Frac2500To7500,
             AmgMs, BmwMs, MacMs, MeanMs));
+    }
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioWave1TimbreUpgradeTest, "UnrealTour.Audio.Wave1TimbreUpgrade",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioWave1TimbreUpgradeTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    constexpr int32 NumBarkBands = 24;
+    float Buf[Blk * 2];
+
+    struct F24BandProfile
+    {
+        double BandDb[NumBarkBands] = {};
+        double CentroidHz = 0.;
+        double FracGt3500 = 0.;
+        double Frac2500To6500 = 0.;
+        double FracLo = 0.; // 60-600 Hz
+        double FracHi = 0.; // 1800-8000 Hz
+        double Rms = 0.;
+        double Dc = 0.;
+        double LrCorr = 0.;
+        float Peak = 0.f;
+        bool bFinite = true;
+    };
+
+    auto Compute24Bands = [&](const TArray<float>& Mono, F24BandProfile& Out)
+    {
+        constexpr int32 N = 4096;
+        if (Mono.Num() < N) return;
+        // Average 4 overlapping 4096-sample Hann-windowed spectra across the rendered steady buffer.
+        TArray<double> PwrAvg;
+        PwrAvg.SetNumZeroed(N / 2 + 1);
+        const int32 NumSlices = FMath::Clamp((Mono.Num() - N) / (N / 2) + 1, 1, 6);
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+
+        for (int32 S = 0; S < NumSlices; ++S)
+        {
+            const int32 Start = FMath::Clamp(S * (N / 2), 0, Mono.Num() - N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                Re[I] = double(Mono[Start + I]) * Win;
+                Im[I] = 0.0;
+            }
+            for (int32 I = 1, J = 0; I < N; ++I)
+            {
+                int32 Bit = N >> 1;
+                for (; J & Bit; Bit >>= 1) J ^= Bit;
+                J ^= Bit;
+                if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+            }
+            for (int32 Len = 2; Len <= N; Len <<= 1)
+            {
+                const double Ang = -2.0 * UE_DOUBLE_PI / double(Len);
+                const double WLenRe = FMath::Cos(Ang), WLenIm = FMath::Sin(Ang);
+                for (int32 I = 0; I < N; I += Len)
+                {
+                    double WRe = 1., WIm = 0.;
+                    for (int32 J = 0; J < Len / 2; ++J)
+                    {
+                        const double URe = Re[I + J], UIm = Im[I + J];
+                        const double VRe = Re[I + J + Len / 2] * WRe - Im[I + J + Len / 2] * WIm;
+                        const double VIm = Re[I + J + Len / 2] * WIm + Im[I + J + Len / 2] * WRe;
+                        Re[I + J] = URe + VRe; Im[I + J] = UIm + VIm;
+                        Re[I + J + Len / 2] = URe - VRe; Im[I + J + Len / 2] = UIm - VIm;
+                        const double NRe = WRe * WLenRe - WIm * WLenIm;
+                        WIm = WRe * WLenIm + WIm * WLenRe;
+                        WRe = NRe;
+                    }
+                }
+            }
+            for (int32 K = 1; K <= N / 2; ++K)
+                PwrAvg[K] += (Re[K] * Re[K] + Im[K] * Im[K]) / double(NumSlices);
+        }
+
+        const double LoMin = 60.0, HiMax = 10000.0;
+        const double LogSpan = FMath::Loge(HiMax / LoMin);
+        double BandE[NumBarkBands] = {};
+        double Total = 1e-18, NumCent = 0., E35 = 0., E2565 = 0., ELo = 0., EHi = 0.;
+        for (int32 K = 1; K < N / 2; ++K)
+        {
+            const double Hz = double(K) * double(Rate) / double(N);
+            const double P = PwrAvg[K];
+            Total += P;
+            NumCent += Hz * P;
+            if (Hz >= 3500.0) E35 += P;
+            if (Hz >= 2500.0 && Hz < 6500.0) E2565 += P;
+            if (Hz >= 60.0 && Hz < 600.0) ELo += P;
+            if (Hz >= 1800.0 && Hz < 8000.0) EHi += P;
+            if (Hz >= LoMin && Hz < HiMax)
+            {
+                const int32 B = FMath::Clamp(int32(FMath::FloorToDouble(double(NumBarkBands) * FMath::Loge(Hz / LoMin) / LogSpan)), 0, NumBarkBands - 1);
+                BandE[B] += P;
+            }
+        }
+        Out.CentroidHz = NumCent / Total;
+        Out.FracGt3500 = E35 / Total;
+        Out.Frac2500To6500 = E2565 / Total;
+        Out.FracLo = ELo / Total;
+        Out.FracHi = EHi / Total;
+        for (int32 B = 0; B < NumBarkBands; ++B)
+        {
+            Out.BandDb[B] = 10.0 * FMath::LogX(10.0, FMath::Max(BandE[B] / Total, 1e-9));
+        }
+    };
+
+    auto BandRmseDb = [](const F24BandProfile& A, const F24BandProfile& B) -> double
+    {
+        double Sum = 0.;
+        for (int32 I = 0; I < NumBarkBands; ++I)
+        {
+            const double D = A.BandDb[I] - B.BandDb[I];
+            Sum += D * D;
+        }
+        return FMath::Sqrt(Sum / double(NumBarkBands));
+    };
+
+    auto BandCosineSim = [](const F24BandProfile& A, const F24BandProfile& B) -> double
+    {
+        double MeanA = 0., MeanB = 0.;
+        for (int32 I = 0; I < NumBarkBands; ++I) { MeanA += A.BandDb[I]; MeanB += B.BandDb[I]; }
+        MeanA /= double(NumBarkBands);
+        MeanB /= double(NumBarkBands);
+        double Dot = 0., Na = 1e-18, Nb = 1e-18;
+        for (int32 I = 0; I < NumBarkBands; ++I)
+        {
+            const double DA = A.BandDb[I] - MeanA;
+            const double DB = B.BandDb[I] - MeanB;
+            Dot += DA * DB;
+            Na += DA * DA;
+            Nb += DB * DB;
+        }
+        return Dot / FMath::Sqrt(Na * Nb);
+    };
+
+    auto Render24 = [&](const TourSound::FFrame& Frame, int32 WarmupBlocks, int32 MeasBlocks) -> F24BandProfile
+    {
+        TourSound::FVoice V(Rate);
+        TArray<float> Mono;
+        Mono.Reserve(MeasBlocks * Blk);
+        F24BandProfile Out;
+        double SumSq = 0., Sum = 0., SumL2 = 0., SumR2 = 0., SumLR = 0.;
+        for (int32 B = 0; B < WarmupBlocks + MeasBlocks; ++B)
+        {
+            V.Render(Frame, Buf, Blk);
+            if (B >= WarmupBlocks)
+            {
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    Out.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    Out.Peak = FMath::Max(Out.Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumSq += double(L) * L + double(R) * R;
+                    Sum += double(L) + double(R);
+                    SumL2 += double(L) * L;
+                    SumR2 += double(R) * R;
+                    SumLR += double(L) * R;
+                    Mono.Add(0.5f * (L + R));
+                }
+            }
+        }
+        Out.Rms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(Mono.Num(), 1))));
+        Out.Dc = FMath::Abs(Sum / (2. * double(FMath::Max(Mono.Num(), 1))));
+        Out.LrCorr = SumLR / FMath::Sqrt(FMath::Max(SumL2 * SumR2, 1e-18));
+        Compute24Bands(Mono, Out);
+        return Out;
+    };
+
+    struct FGt3Case
+    {
+        const TCHAR* Name;
+        TourSound::EVehicleProfile Prof;
+        float RevBase;
+        float RevSpan;
+        float Redline;
+        bool bTurbo;
+    };
+    const FGt3Case Cars[5] = {
+        { TEXT("Huracan_V10"),  TourSound::EVehicleProfile::GT3_V10,                 1200.f, 7400.f, 8600.f, false },
+        { TEXT("Porsche_992"),  TourSound::EVehicleProfile::GT3_Flat6,               1350.f, 7900.f, 9250.f, false },
+        { TEXT("AMG_V8"),       TourSound::EVehicleProfile::GT3_V8_AMG,              1100.f, 6400.f, 7500.f, false },
+        { TEXT("BMW_M4_TTI6"),  TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,       1200.f, 6100.f, 7300.f, true  },
+        { TEXT("McLaren_720S"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1300.f, 6900.f, 8200.f, true  },
+    };
+
+    auto MakeFrame = [](const FGt3Case& C, float RevFrac, float Thr, float Hood, float BoostOverride = -1.f)
+    {
+        TourSound::FFrame F;
+        F.Profile = C.Prof;
+        F.Master = 1.f; F.Engine = 1.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f;
+        F.bPhysicsGearbox = true;
+        F.Rpm = C.RevBase + C.RevSpan * RevFrac;
+        F.RedlineRpm = C.Redline;
+        F.SpeedKph = 110.f + 130.f * RevFrac;
+        F.Gear = (RevFrac > 0.7f) ? 5 : 4;
+        F.Throttle = Thr;
+        F.ForwardG = (Thr > 0.5f) ? 0.70f : -0.35f;
+        F.Hood = Hood;
+        F.TurboBoost = BoostOverride;
+        return F;
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Wave 1 Inter-Car Spectral Separation (5 GT3s at Rev = 0.85 WOT)
+    // ------------------------------------------------------------------
+    F24BandProfile WotProf[5];
+    for (int32 I = 0; I < 5; ++I)
+    {
+        WotProf[I] = Render24(MakeFrame(Cars[I], 0.85f, 1.0f, 0.0f), 64, 64);
+        TestTrue(FString::Printf(TEXT("%s Wave1 WOT finite, peak < -1.1 dBFS (%.4f < 0.885), DC < 0.002 (%.6f)"),
+            Cars[I].Name, WotProf[I].Peak, WotProf[I].Dc),
+            WotProf[I].bFinite && WotProf[I].Peak < 0.885f && WotProf[I].Dc < 0.002);
+    }
+    double MinPairRmse = 1e9, MaxPairCos = -1.0;
+    FString PairSummary;
+    for (int32 I = 0; I < 5; ++I)
+    {
+        for (int32 J = I + 1; J < 5; ++J)
+        {
+            const double Rmse = BandRmseDb(WotProf[I], WotProf[J]);
+            const double Cos = BandCosineSim(WotProf[I], WotProf[J]);
+            MinPairRmse = FMath::Min(MinPairRmse, Rmse);
+            MaxPairCos = FMath::Max(MaxPairCos, Cos);
+            PairSummary += FString::Printf(TEXT("%s/%s=%.1fdB(cos=%+.2f) "), Cars[I].Name, Cars[J].Name, Rmse, Cos);
+        }
+    }
+    // Wave 1 stationary formants cleanly separate all 10 GT3 pairs (baseline worst pair was 992/720S at 7.1 dB / +0.96).
+    const double Rmse992Vs720S = BandRmseDb(WotProf[1], WotProf[4]);
+    const double Cos992Vs720S  = BandCosineSim(WotProf[1], WotProf[4]);
+    const double RmseM4Vs720S  = BandRmseDb(WotProf[3], WotProf[4]);
+    TestTrue(FString::Printf(TEXT("Wave1 inter-car spectral separation breaks baseline clustering (minRMSE=%.1fdB, 992/720S=%.1fdB cos=%+.2f, M4/720S=%.1fdB)"),
+        MinPairRmse, Rmse992Vs720S, Cos992Vs720S, RmseM4Vs720S),
+        MinPairRmse >= 8.5 && Rmse992Vs720S >= 11.0 && Cos992Vs720S < 0.84);
+
+    // ------------------------------------------------------------------
+    // 2) On-Load vs Off-Load Dynamic Split (>= 7.5 dB) & Part-Throttle Opening
+    // ------------------------------------------------------------------
+    double MinOnOffRmse = 1e9;
+    FString OnOffSummary;
+    for (int32 I = 0; I < 5; ++I)
+    {
+        const F24BandProfile OnMid   = Render24(MakeFrame(Cars[I], 0.58f, 1.00f, 0.0f), 64, 64);
+        const F24BandProfile PartMid = Render24(MakeFrame(Cars[I], 0.58f, 0.40f, 0.0f), 64, 64);
+        const F24BandProfile OffMid  = Render24(MakeFrame(Cars[I], 0.58f, 0.00f, 0.0f), 64, 64);
+        const double OnOffDb = BandRmseDb(OnMid, OffMid);
+        MinOnOffRmse = FMath::Min(MinOnOffRmse, OnOffDb);
+        OnOffSummary += FString::Printf(TEXT("%s=%.1fdB "), Cars[I].Name, OnOffDb);
+        TestTrue(FString::Printf(TEXT("%s On-Load vs Off-Load 24-band contrast >= 7.5 dB (%.2f dB) & smooth part-throttle (off=%.4f < part=%.4f < on=%.4f)"),
+            Cars[I].Name, OnOffDb, OffMid.Rms, PartMid.Rms, OnMid.Rms),
+            OnOffDb >= 7.5 && PartMid.Rms > OffMid.Rms && PartMid.Rms < OnMid.Rms);
+    }
+
+    // ------------------------------------------------------------------
+    // 3) Turbo vs NA HF Inversion Fix + True TurboBoost Wiring
+    // ------------------------------------------------------------------
+    const F24BandProfile M4PureExh  = Render24(MakeFrame(Cars[3], 0.85f, 1.0f, 0.0f, 0.0f), 64, 64);
+    const F24BandProfile MacPureExh = Render24(MakeFrame(Cars[4], 0.85f, 1.0f, 0.0f, 0.0f), 64, 64);
+    const F24BandProfile M4Boosted  = Render24(MakeFrame(Cars[3], 0.85f, 1.0f, 0.0f, 0.95f), 64, 64);
+    const F24BandProfile MacBoosted = Render24(MakeFrame(Cars[4], 0.85f, 1.0f, 0.0f, 0.95f), 64, 64);
+    const double NaMinHf35 = FMath::Min(WotProf[0].FracGt3500, WotProf[1].FracGt3500);
+    const double TurboMaxPureHf35 = FMath::Max(M4PureExh.FracGt3500, MacPureExh.FracGt3500);
+    TestTrue(FString::Printf(TEXT("Turbo pure-exhaust >3.5kHz (M4=%.3f, 720S=%.3f) stays strictly below NA screamers (V10=%.3f, 992=%.3f)"),
+        M4PureExh.FracGt3500, MacPureExh.FracGt3500, WotProf[0].FracGt3500, WotProf[1].FracGt3500),
+        TurboMaxPureHf35 < NaMinHf35);
+    TestTrue(FString::Printf(TEXT("Boosted twin-turbo overlay lifts 2.5-6.5kHz compressor/air energy (M4 %.3f->%.3f, 720S %.3f->%.3f)"),
+        M4PureExh.Frac2500To6500, M4Boosted.Frac2500To6500, MacPureExh.Frac2500To6500, MacBoosted.Frac2500To6500),
+        M4Boosted.Frac2500To6500 > M4PureExh.Frac2500To6500 * 1.15 &&
+        MacBoosted.Frac2500To6500 > MacPureExh.Frac2500To6500 * 1.12);
+
+    // Explicit physics TurboBoost passthrough check on TT vs NA voices.
+    {
+        TourSound::FVoice M4V(Rate), AmgV(Rate);
+        TourSound::FFrame M4F = MakeFrame(Cars[3], 0.70f, 1.0f, 0.0f, 0.62f);
+        TourSound::FFrame AmgF = MakeFrame(Cars[2], 0.70f, 1.0f, 0.0f, 0.62f);
+        for (int32 B = 0; B < 48; ++B) { M4V.Render(M4F, Buf, Blk); AmgV.Render(AmgF, Buf, Blk); }
+        TestTrue(FString::Printf(TEXT("Physics TurboBoost override tracks cleanly on TT M4 (%.3f ~ 0.62) and stays 0.0 on NA AMG (%.3f)"),
+            M4V.GetTurboBoost(), AmgV.GetTurboBoost()),
+            FMath::IsNearlyEqual(M4V.GetTurboBoost(), 0.62f, 0.03f) && AmgV.GetTurboBoost() == 0.f);
+    }
+
+    // ------------------------------------------------------------------
+    // 4) Engine-Placement Perspective Matrix: Hood vs Close Chase >= 5.0 dB + Opposite Front vs Rear Tilt!
+    // ------------------------------------------------------------------
+    F24BandProfile HoodProf[5];
+    double MinPerspRmse = 1e9;
+    FString PerspSummary;
+    for (int32 I = 0; I < 5; ++I)
+    {
+        HoodProf[I] = Render24(MakeFrame(Cars[I], 0.80f, 1.0f, 1.0f), 64, 64);
+        const F24BandProfile Chase80 = Render24(MakeFrame(Cars[I], 0.80f, 1.0f, 0.0f), 64, 64);
+        const double DeltaDb = BandRmseDb(HoodProf[I], Chase80);
+        MinPerspRmse = FMath::Min(MinPerspRmse, DeltaDb);
+        PerspSummary += FString::Printf(TEXT("%s=%.1fdB(cent %.0f->%.0f) "), Cars[I].Name, DeltaDb, Chase80.CentroidHz, HoodProf[I].CentroidHz);
+        TestTrue(FString::Printf(TEXT("%s Hood vs Close Chase spectral delta >= 5.0 dB (%.2f dB)"), Cars[I].Name, DeltaDb),
+            DeltaDb >= 5.0);
+    }
+    // Opposite layout tilt: Front-Mid AMG darkens in Hood (centroid drops), Rear 992 brightens in Hood (centroid rises)!
+    const F24BandProfile AmgChase = Render24(MakeFrame(Cars[2], 0.80f, 1.0f, 0.0f), 64, 64);
+    const F24BandProfile P992Chase = Render24(MakeFrame(Cars[1], 0.80f, 1.0f, 0.0f), 64, 64);
+    TestTrue(FString::Printf(TEXT("Front-Mid AMG Hood tilts darker (%.0f->%.0f Hz) while Rear 992 Hood tilts brighter (%.0f->%.0f Hz)"),
+        AmgChase.CentroidHz, HoodProf[2].CentroidHz, P992Chase.CentroidHz, HoodProf[1].CentroidHz),
+        HoodProf[2].CentroidHz < AmgChase.CentroidHz * 0.92 &&
+        HoodProf[1].CentroidHz > P992Chase.CentroidHz * 1.04);
+
+    // ------------------------------------------------------------------
+    // 5) Custom Rev-Limiters & Gear-Ratio-Coupled Straight-Cut Gearboxes
+    // ------------------------------------------------------------------
+    {
+        const TourAudio::FEngineAudioProfile& AmgP = TourAudio::GetEngineAudioProfile(TourSound::EVehicleProfile::GT3_V8_AMG);
+        const TourAudio::FEngineAudioProfile& P992P = TourAudio::GetEngineAudioProfile(TourSound::EVehicleProfile::GT3_Flat6);
+        const TourAudio::FEngineAudioProfile& M4P = TourAudio::GetEngineAudioProfile(TourSound::EVehicleProfile::GT3_TurboI6_BmwM4);
+        TestTrue(TEXT("Per-car rev-limiters differentiate AMG 12 Hz heavy cannon vs 992 26 Hz chatter vs M4 soft turbo burble"),
+            (AmgP.LimiterBaseHz + AmgP.LimiterRevHz) < 14.f &&
+            (P992P.LimiterBaseHz + P992P.LimiterRevHz) > 24.f &&
+            M4P.LimiterCutDepth < AmgP.LimiterCutDepth - 0.20f &&
+            P992P.GearboxGainScale > AmgP.GearboxGainScale * 1.4f);
+
+        // Gear-ratio pitch step check on Porsche 992 (Gear 2 vs Gear 5 at same speed shifts gearbox pitch).
+        TourSound::FFrame G2 = MakeFrame(Cars[1], 0.50f, 0.6f, 1.0f); G2.Gear = 2; G2.SpeedKph = 140.f;
+        TourSound::FFrame G5 = G2; G5.Gear = 5;
+        const F24BandProfile G2Spec = Render24(G2, 48, 48);
+        const F24BandProfile G5Spec = Render24(G5, 48, 48);
+        TestTrue(FString::Printf(TEXT("Gear-ratio-coupled gearbox changes spectral signature between Gear 2 and Gear 5 (delta=%.2f dB)"),
+            BandRmseDb(G2Spec, G5Spec)),
+            BandRmseDb(G2Spec, G5Spec) > 0.35);
+    }
+
+    // ------------------------------------------------------------------
+    // 6) Xiaomi SU7 Ultra EV Stereo Phase Compatibility (lr_corr >= +0.55)
+    // ------------------------------------------------------------------
+    {
+        const auto Bank = TourSound::FSampleBank::Get();
+        const TourSound::FSample* EvSamples[4] = {
+            &Bank->EvInverterLow, &Bank->EvMotorHigh, &Bank->EvRegenWhine, &Bank->EvTorqueSurge
+        };
+        double MinEvCorr = 1.0;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const TourSound::FSample& S = *EvSamples[I];
+            double SL2 = 0., SR2 = 0., SLR = 0.;
+            for (int32 F = 0; F < S.NumFrames; ++F)
+            {
+                SL2 += double(S.Left[F]) * S.Left[F];
+                SR2 += double(S.Right[F]) * S.Right[F];
+                SLR += double(S.Left[F]) * S.Right[F];
+            }
+            const double Corr = SLR / FMath::Sqrt(FMath::Max(SL2 * SR2, 1e-18));
+            MinEvCorr = FMath::Min(MinEvCorr, Corr);
+            TestTrue(FString::Printf(TEXT("SU7 EV sample %d stereo correlation >= +0.55 (got %+.4f)"), I, Corr),
+                Corr >= 0.55);
+        }
+        TourSound::FFrame EvF;
+        EvF.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+        EvF.Master = 1.f; EvF.Engine = 1.f; EvF.Wind = 0.f; EvF.Tires = 0.f; EvF.Brakes = 0.f; EvF.Ambience = 0.f;
+        EvF.SpeedKph = 230.f; EvF.MotorRpm = 18000.f; EvF.MotorLoad = 0.90f; EvF.Throttle = 1.f;
+        const F24BandProfile EvLive = Render24(EvF, 48, 48);
+        TestTrue(FString::Printf(TEXT("SU7 EV live FVoice stereo correlation >= +0.55 (%+.4f), peak < 0.885 (%.4f), DC < 0.002 (%.6f)"),
+            EvLive.LrCorr, EvLive.Peak, EvLive.Dc),
+            EvLive.bFinite && EvLive.LrCorr >= 0.55 && EvLive.Peak < 0.885f && EvLive.Dc < 0.002);
+        AddInfo(FString::Printf(TEXT("SU7 EV Phase Gate PASS: minSampleCorr=%+.4f liveCorr=%+.4f"), MinEvCorr, EvLive.LrCorr));
+    }
+
+    // ------------------------------------------------------------------
+    // 7) 3-Variant Round-Robin One-Shot Pool Verification
+    // ------------------------------------------------------------------
+    {
+        const auto Bank = TourSound::FSampleBank::Get();
+        uint32 Cur = 0;
+        const TourSound::ESampleId P0 = Bank->GetGroup(TourSound::ESampleGroup::Gt3V8AmgExhaustPop).PickRoundRobin(Cur);
+        const TourSound::ESampleId P1 = Bank->GetGroup(TourSound::ESampleGroup::Gt3V8AmgExhaustPop).PickRoundRobin(Cur);
+        const TourSound::ESampleId P2 = Bank->GetGroup(TourSound::ESampleGroup::Gt3V8AmgExhaustPop).PickRoundRobin(Cur);
+        const TourSound::ESampleId P3 = Bank->GetGroup(TourSound::ESampleGroup::Gt3V8AmgExhaustPop).PickRoundRobin(Cur);
+        TestTrue(TEXT("3-variant GT3 one-shot pool cycles 0->1->2->0 across distinct samples"),
+            P0 != P1 && P1 != P2 && P0 != P2 && P3 == P0);
+    }
+
+    // ------------------------------------------------------------------
+    // 8) Full-Load 8-Bus + 7-Rival + Impacts + Scrapes CPU Budget (< 0.28 ms target, < 0.50 ms hard cap)
+    // ------------------------------------------------------------------
+    {
+        TourSound::FVoice PackVoice(Rate);
+        TourSound::FFrame PF = MakeFrame(Cars[4], 0.92f, 1.0f, 1.0f, 0.95f); // Worst-case: TT 720S + Hood perspective + Formants + TurboAir
+        PF.Rivals = 1.f; PF.Tires = 1.f; PF.Brakes = 1.f; PF.Wind = 1.f; PF.Ambience = 1.f; PF.Impacts = 0.9f;
+        for (int32 W = 0; W < 4; ++W) PF.Road.AddWheel(1.f, 0.10f, 0.25f, 0.f, 0.35f, 0.05f);
+        PF.NumRivals = TourSound::MaxRivals;
+        const TourSound::EVehicleProfile Grid[TourSound::MaxRivals] = {
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+            TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+            TourSound::EVehicleProfile::GT3_V10,
+            TourSound::EVehicleProfile::GT3_Flat6,
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::EV_SU7Ultra
+        };
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            TourSound::FRivalFrame& RF = PF.RivalSlots[R];
+            RF = {};
+            RF.CarIndex = R + 1;
+            RF.Profile = Grid[R];
+            RF.DistanceM = 6.f + 8.f * float(R);
+            RF.Pan = (R % 2) ? 0.65f : -0.65f;
+            RF.FrontDot = 0.4f; RF.ExhaustDot = 0.85f;
+            RF.RadialVelMps = (R % 2) ? -12.f : 16.f;
+            RF.SpeedKph = 240.f; RF.Rpm = 7600.f; RF.RedlineRpm = 8200.f;
+            RF.Gear = 5; RF.Throttle = 0.96f; RF.bPhysicsGearbox = true;
+            RF.TurboBoost = (R == 1 || R == 2) ? 0.90f : 0.f;
+            RF.MotorRpm = 20000.f; RF.MotorLoad = 0.90f;
+            RF.TireScrub = (R < 2) ? 0.55f : 0.f;
+        }
+        PF.ScrapeContacts[0] = { TourSound::EImpactMaterial::HardBarrier, 0.50f, 38.f, -0.8f, 2.f, true };
+        for (int32 B = 0; B < 24; ++B) PackVoice.Render(PF, Buf, Blk);
+        constexpr int32 BenchBlocks = 300;
+        double TotalSec = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            const double T0 = FPlatformTime::Seconds();
+            PackVoice.Render(PF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf) { bFin &= FMath::IsFinite(X); Peak = FMath::Max(Peak, FMath::Abs(X)); }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        TestTrue(FString::Printf(TEXT("Wave1 full-load 8-bus + 7-rival + Hood formants + TurboAir stays finite, peak < 0.885 (%.4f), and < 0.50ms/512f (%.3f ms)"), Peak, MeanMs),
+            bFin && Peak < 0.885f && MeanMs < 0.50);
+        AddInfo(FString::Printf(TEXT("Wave1 Timbre Gate PASS | FullLoad=%.3fms/512f pk=%.4f | MinPairRMSE=%.1fdB MaxCos=%+.2f | MinOnOff=%.1fdB | MinHoodChase=%.1fdB"),
+            MeanMs, Peak, MinPairRmse, MaxPairCos, MinOnOffRmse, MinPerspRmse));
+        AddInfo(FString::Printf(TEXT("Wave1 Pairs: %s"), *PairSummary));
+        AddInfo(FString::Printf(TEXT("Wave1 On/Off: %s | Hood/Chase: %s"), *OnOffSummary, *PerspSummary));
     }
 
     return true;

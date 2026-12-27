@@ -228,6 +228,13 @@ struct FRacecraftInput
     double ThermalPaceScale = 1.0;
     double ThermalGripConservatism = 1.0;
     TourAI::FAITireThermalSnapshot Thermal;
+    // Direct C^2 quintic Frenet trajectory & 35 m unified track-centerline proximity (Item 329 Wave 4).
+    TourAI::FQuinticLateralPoly QuinticPoly;
+    double QuinticNextLatM = 0.0;
+    double QuinticSlope = 0.0;
+    double QuinticCurvInvM = 0.0;
+    double NearestRivalGapM = 999.0;
+    bool bHasQuinticPoly = false;
     // Bounded, recoverable pressure-gated micro-mistake terms (strictly neutral in clean air).
     double MistakeBrakeDelayM = 0.0;
     double MistakeApexWideOffsetM = 0.0;
@@ -365,7 +372,14 @@ struct FRacingDriver
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
     double GetCurrentTrackLateralM() const { return CurrentTrackLateralM; }
     bool IsTrackingCenterlineLat() const { return bTrackingCenterlineLat; }
+    double GetLastAppliedFfWeight() const { return LastAppliedFfWeight; }
+    double GetLastQuinticCurvFfInvM() const { return LastQuinticCurvFfInvM; }
     double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }
+    // Physical mid-corner dirty-air cornering speed budget scale (Item 329 Wave 4):
+    //   sqrt(max(MinBudgetScale^2, 1 - FrontAeroCornerGain * Gt3DraftFrontDownforceLoss * LiveDraft * AeroCornerW))
+    // Strictly 1.0 in clean air (LiveDraft == 0) and on straights (AbsCurvInvM <= CurvOnsetInvM).
+    static double ComputeDirtyAirCornerSpeedScale(
+        double LiveDraft, double SpeedMps, double AbsCurvInvM, double VerticalCurvInvM = 0.0);
     double SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const;
     double SamplePlannedLateralOffsetM(int32 EdgeIndex) const;
     double SampleHalfWidthM(int32 EdgeIndex) const;
@@ -401,6 +415,18 @@ private:
     double CurrentLateralOffsetM = 0.;
     double CurrentTrackLateralM = 0.;
     bool bTrackingCenterlineLat = false;
+    double UnifiedCenterlineHoldTimerS = 0.;
+    double PrevHerePlanOffM = 0.;
+    bool bHasPrevHerePlanOff = false;
+    double LastActiveQuinticSlope = 0.;
+    double LastActiveQuinticCurvInvM = 0.;
+    TourAI::FQuinticLateralPoly ActiveExecQuinticPoly;
+    double ActiveExecQuinticProgressM = 0.;
+    double ActiveExecQuinticTargetLatM = 0.;
+    bool bHasActiveExecQuintic = false;
+    bool bActiveExecQuinticIsReturn = false;
+    double LastAppliedFfWeight = 0.58;
+    double LastQuinticCurvFfInvM = 0.;
     double LateralOffsetBlendRateMps = 2.5;
     FRacecraftInput ActiveRacecraft;
     double FilteredSteerRad = 0.;
@@ -490,6 +516,54 @@ namespace LateralControlCalibration
     // slope/curvature compensation strictly to near-straight sections (1.0 <= 0.0020, 0.0 >= 0.0045).
     inline constexpr double CenterlineStraightCompFadeStartInvM = 0.0020; // 1/m
     inline constexpr double CenterlineStraightCompFadeEndInvM = 0.0045;   // 1/m
+    // [Physical] Unified 35 m track-centerline state hysteresis & C^2 quintic execution constants (Item 329 Wave 4).
+    inline constexpr double UnifiedCenterlineEnterRangeM = 35.0;          // m: rival proximity entering unified frame
+    inline constexpr double UnifiedCenterlineExitRangeM = 45.0;           // m: hysteresis distance exiting unified frame
+    inline constexpr double UnifiedCenterlineSettleHoldS = 1.20;          // s: post-maneuver settle timer avoiding mode chatter
+    inline constexpr double UnifiedCenterlineReleaseErrM = 0.08;          // m: max offset from racing line to release to solo frame
+    inline constexpr double QuinticLaneChangeFeedforwardWeight = 0.52;    // dimensionless: smooth C^2 curvature FF during lane changes
+    inline constexpr double SideBySideUrgentFeedforwardWeight = 0.28;   // dimensionless: responsive pursuit FF during urgent 2-wide door clearance
+    inline constexpr double QuinticPeakSlopeFactor = 1.875;             // dimensionless: exact 15/8 peak derivative factor of C^2 quintic (10x^3-15x^4+6x^5)
+    inline constexpr double QuinticResolveTargetTolM = 0.35;            // m: persistent quintic target-change deadband preventing fixed-L re-solve instability
+    inline constexpr double QuinticResolveCurvDamp = 0.50;              // dimensionless: damping on NDoublePrime0 on target change for unconditional stability
+    inline constexpr double QuinticMaxInitSlope = 0.15;                 // rad/m: initial slope bound when solving a fresh C^2 quintic
+    inline constexpr double QuinticMaxInitCurvInvM = 0.008;             // 1/m: initial curvature bound when solving a fresh C^2 quintic
+    inline constexpr double QuinticAimPreviewFrac = 0.25;               // dimensionless: gentle C^2 lookahead fraction avoiding 32 m launch-horizon overshoot
+    inline constexpr double QuinticAimPreviewCapM = 5.0;                // m: cap on quintic aim preview distance beyond CurrentTrackLateralM
+    inline constexpr double QuinticMaxSlopeFeedforward = 0.25;            // rad/m (dn/ds clamp ~14 deg)
+    inline constexpr double QuinticMaxCurvFeedforwardInvM = 0.020;        // 1/m: C^2 quintic curvature feedforward clamp
+    inline constexpr double QuinticReturnMinLenM = 22.0;                  // m: minimum smooth C^2 return-to-line horizon
+    inline constexpr double QuinticReturnMaxLenM = 75.0;                  // m: maximum smooth C^2 return-to-line horizon
+    inline constexpr double QuinticReturnTimeS = 1.15;                    // s: time-scaled return-to-line transition length
+    // [Control-Theory] Critically-damped (zeta = 1.0) C^2 track-centerline return-to-C0 gains (Item 329 Wave 4):
+    // Tracks rapidly moving HerePlanOffM(s) directly in track-centerline coordinates with zero overshoot
+    // and zero stale relative-offset shove-off across hairpins/chicanes (La Source, Vale, Becketts, Rivage).
+    inline constexpr double CenterlineReturnOmegaPerS = 3.20;             // rad/s: critically-damped natural frequency
+    inline constexpr double CenterlineReturnMaxAccelMps2 = 10.0;          // m/s^2: C^2 lateral acceleration cap during return
+}
+
+// Named SI calibration constants for physical mid-corner dirty-air cornering speed budget (Item 329 Wave 4).
+// Reflects TourAero's -14% physical front-splitter downforce washout in 150-235 kph high-aero corners
+// (Maggotts/Becketts, Suzuka Degner 1 -> ~2.8-4.0% smooth cornering speed budget trim), while remaining
+// strictly 1.000 (0.0% trim) in clean air, on straights, and in low-speed mechanical-grip hairpins.
+namespace DirtyAirCornerBudgetCal
+{
+    // [Physical] 1/m: road curvature onset (R = 357 m; strictly 0 on straights) and full aero cornering load (R = 139 m).
+    inline constexpr double CurvOnsetInvM = 0.0028;
+    inline constexpr double CurvFullInvM  = 0.0072;
+    // [Physical] m/s: speed onset (~108 kph) and full high-aero sensitivity (~158 kph; covers Degner 1 & Maggotts).
+    inline constexpr double SpeedOnsetMps = 30.0;
+    inline constexpr double SpeedFullMps  = 44.0;
+    // [Physical] dimensionless k_aero in sqrt(1 - k_aero * Gt3DraftFrontDownforceLoss * LiveDraft * AeroCornerW):
+    // At Draft = 0.70..1.00, AeroCornerW = 1.0 -> sqrt(1 - 0.65*0.14*(0.70..1.00)) = 0.968..0.953 (-3.2..-4.7%).
+    inline constexpr double FrontAeroCornerGain = 0.65;
+    // [Physical] dimensionless lower safety floor on dirty-air cornering speed budget scale.
+    inline constexpr double MinBudgetScale = 0.90;
+    // [Physical] dimensionless valley-compression normal-load credit (VertK > 0, e.g. Spa Eau Rouge adds +0.8 g
+    // mechanical vertical load, offsetting fractional aero normal-load loss while remaining 0 on flat corners).
+    inline constexpr double ValleyCompressionCreditScale = 0.85;
+    // [Physical] m/s^2: standard gravitational acceleration for valley-compression G normalization.
+    inline constexpr double GravityMps2 = 9.81;
 }
 
 // [Estimated/Tuned] Option B minimal AI gravel-escape & dirty-tire cornering awareness constants.

@@ -1316,6 +1316,12 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.TargetTrackLateralM = ClampedTrackLat;
     Out.DriverInput.bUseTrackCenterlineLat = ManPlan.bUseTrackCenterlineLat;
     Out.DriverInput.BlendRateMps = ManPlan.BlendRateMps;
+    Out.DriverInput.QuinticPoly = ManPlan.QuinticPoly;
+    Out.DriverInput.QuinticNextLatM = ManPlan.QuinticNextLatM;
+    Out.DriverInput.QuinticSlope = ManPlan.QuinticSlope;
+    Out.DriverInput.QuinticCurvInvM = ManPlan.QuinticCurvInvM;
+    Out.DriverInput.NearestRivalGapM = SpatialField.NearestGapM;
+    Out.DriverInput.bHasQuinticPoly = ManPlan.bHasQuinticPoly;
     Out.DriverInput.LongitudinalSpeedCapMps = ManPlan.SpeedCapMps;
     Out.DriverInput.LeadAccelMps2 = ManPlan.LeadAccelMps2;
     Out.DriverInput.GapErrorM = ManPlan.GapErrorM;

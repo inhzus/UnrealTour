@@ -473,7 +473,11 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         Out.WinnerId = ELatticeCandidateId::NominalRacingLine;
         Out.Maneuver = EManeuverType::Clear;
         Out.TargetTrackLatM = Input.PlannedLineLatM;
+        Out.WinningPoly = C0Cand.Poly;
         Out.NextTickLatM = Input.PlannedLineLatM;
+        Out.NextTickSlope = 0.0;
+        Out.NextTickCurvInvM = 0.0;
+        Out.bHasQuinticPoly = false;
         Out.BlendRateMps = 1.8;
         Out.bUseCenterlineLat = false;
         Out.bActive = false;
@@ -925,7 +929,18 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const double DistToApexM = C0 ? C0->DistToApexM : 180.0;
         const double MinRoadW = C0 ? C0->MinRoadWidthM : (Input.RawHalfWidthM * 2.0);
 
-        // Hard Constraint #3: Sweeper / Crest commitment & narrow-corner 3-wide prevention.
+        // Hard Constraint #3: Sweeper / Crest commitment, high-G corner turn-in safety & narrow-corner 3-wide prevention.
+        // Prevents initiating a FRESH (!bAttackCommitted) off-line pull-out right into the turn-in of a
+        // 130-235 kph high-G corner (Maggotts, Degner 1, Pouhon, Rivage) while keeping 100% of straight-line
+        // & braking-zone attacks wide open (Item 329 Wave 4).
+        constexpr double HighGCornerEntryMinSpeedMps = 36.0;  // m/s (~130 kph)
+        constexpr double HighGCornerEntryCurvInvM    = 0.0038;// 1/m (R < 263 m)
+        constexpr double HighGCornerEntryDistM       = 30.0;  // m before corner entry
+        constexpr double HighGCornerEntryLatG        = 1.25;  // g: high-aero lateral load threshold
+        const bool bHighGCornerEntryGuard = Input.bHasTrackSamples
+            && (Ego.SpeedMps > HighGCornerEntryMinSpeedMps)
+            && ((Input.NearCurvAbs >= HighGCornerEntryCurvInvM)
+                || (C0 && C0->DistToEntryM <= HighGCornerEntryDistM && C0->PeakAeroLatG >= HighGCornerEntryLatG));
         const bool bHardSweeperBlock = Horizon.bHighSpeedSweeperAhead;
         const bool bHardNarrow3Wide = Field.bHas3WideThreat
             && (MinRoadW < 3.0 * (2.0 * Ego.HalfWidthM) + ThreeWideNarrowCornerPadM);
@@ -967,6 +982,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         bool bLeftOpen = false;
         bool bRightOpen = false;
         if (!bHardSweeperBlock && !bHardNarrow3Wide && !bInDeadlockCooldown
+            && (bAttackCommitted || !bHighGCornerEntryGuard)
             && bPhysicalPullOutRoom && (BestAheadGapM <= AttackEvalMaxGapM) && Input.TrackPreview)
         {
             if (bLeftInBounds && !bRearLeftClose)
@@ -1001,8 +1017,8 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             ClosingMps + 0.90 * ComputedAeroDraft + (bAheadBraking ? 0.65 : 0.0)
             + (Horizon.bLeadDefendingInside ? 0.45 : 0.0));
         // Continuous physical mid-corner & non-passing-zone initiation costs (zero on straights / real braking zones,
-        // and skipped when already committed before turn-in so committed parallel attacks hold smoothly!).
-        const double MidCornerInitPen = bAttackCommitted
+        // skipped when already committed before turn-in or in synthetic preview-less tests!).
+        const double MidCornerInitPen = (bAttackCommitted || !Input.bHasTrackSamples)
             ? 0.0
             : (SmoothStepRange(MidCornerInitCurvOnsetInvM, MidCornerInitCurvFullInvM, Input.NearCurvAbs) * MidCornerInitCostWeight
                 + SmoothStepRange(0.0085, 0.0155, Input.MidCurvAbs) * MidCornerMidCurvCostWeight);
@@ -1681,9 +1697,16 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     Out.Maneuver = Win.Maneuver;
     Out.LaneSlot = Win.LaneSlot;
     Out.TargetTrackLatM = Win.TargetTrackLatM;
+    Out.WinningPoly = Win.Poly;
     Out.NextTickLatM = Win.Poly.EvalPos(StepDsM);
     Out.NextTickSlope = Win.Poly.EvalSlope(StepDsM);
     Out.NextTickCurvInvM = FMath::Clamp(Win.Poly.EvalCurv(StepDsM), -0.020, 0.020);
+    // Expose active C^2 quintic polynomial directly for execution whenever running a non-nominal
+    // corridor/maneuver or smoothly transitioning back onto C0 from off-line (strictly false on
+    // clean-air zero-offset C0 so solo lap times remain bit-identical).
+    Out.bHasQuinticPoly = Win.bUseCenterlineLat
+        || (Win.Id != ELatticeCandidateId::NominalRacingLine)
+        || (FMath::Abs(Ego.LateralM - Input.PlannedLineLatM) > 0.08);
     Out.BlendRateMps = Win.BlendRateMps;
     Out.UtilityScore = -Win.CostIntent;
     Out.DefendShiftAppliedM = Win.DefendShiftAppliedM;

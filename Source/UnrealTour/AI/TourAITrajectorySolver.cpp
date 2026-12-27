@@ -268,7 +268,16 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         {
             const double InsideM = FMath::Abs(AppliedOff[I]);
             const double ROpt = 1.0 / AbsOptK;
-            const double REff = FMath::Max(8.0, ROpt - InsideM * 1.05);
+            // For track-centerline parallel corridors (Item 329 Wave 4), SignedKDisp already captures
+            // the exact 2D parallel path curvature; cap the analytic inside-radius reduction so wide
+            // racing-line entry swings (e.g. Spa La Source PlanLat -5.9 -> +4.0 m) do not shrink
+            // ROpt = 15 m down to 8 m and stall inside-column cars to 36 kph!
+            constexpr double CenterlineInsideMaxAnalyticOffsetM = 2.50; // m
+            constexpr double CenterlineInsideAnalyticScale = 0.65;      // dimensionless
+            constexpr double MinCenterlineHairpinRadiusM = 12.5;        // m
+            const double REff = Input.bUseTrackCenterlineLat
+                ? FMath::Max(MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, CenterlineInsideMaxAnalyticOffsetM) * CenterlineInsideAnalyticScale)
+                : FMath::Max(8.0, ROpt - InsideM * 1.05);
             const double AnalyticAbsK = 1.0 / REff;
             EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), AnalyticAbsK);
         }

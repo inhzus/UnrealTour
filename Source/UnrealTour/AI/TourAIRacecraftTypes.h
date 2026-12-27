@@ -538,6 +538,32 @@ namespace TourAI
         double ThermalRearExitRisk = 0.0;
     };
 
+    // Exact closed-form C^2 quintic Frenet lateral polynomial (moved to shared POD header for
+    // direct FManeuverPlan -> FRacecraftInput -> FRacingDriver C^2 execution wiring, Item 329 Wave 4):
+    //   n(xi) = c0 + c1*xi + c2*xi^2 + c3*xi^3 + c4*xi^4 + c5*xi^5,  xi = clamp(ds / L_tr, 0, 1)
+    // Satisfies n(0)=n0, n'(0)=n'0, n''(0)=n''0 and n(1)=nf, n'(1)=n'f, n''(1)=0 in ~25 FLOPs, 0 heap allocs.
+    struct FQuinticLateralPoly
+    {
+        double C0 = 0.0;
+        double C1 = 0.0;
+        double C2 = 0.0;
+        double C3 = 0.0;
+        double C4 = 0.0;
+        double C5 = 0.0;
+        double LengthM = 40.0;
+        double TargetLatM = 0.0;
+        double TargetSlope = 0.0;
+
+        static FQuinticLateralPoly Solve(
+            double N0, double NPrime0, double NDoublePrime0,
+            double NF, double NPrimeF, double TransitionLenM);
+
+        double EvalPos(double DsM) const;
+        double EvalSlope(double DsM) const;
+        double EvalCurv(double DsM) const;
+        double EvalThirdDeriv(double DsM) const;
+    };
+
     // Output of TourAIManeuverEngine (POD, zero heap).
     struct FManeuverPlan
     {
@@ -565,6 +591,12 @@ namespace TourAI
         bool bFiaMovingUnderBrakingViolation = false;
         bool bFiaDoubleMoveViolation = false;
         bool bCommittedAttack = false;
+        // Direct C^2 quintic Frenet trajectory wired into FRacingDriver execution (Item 329 Wave 4).
+        FQuinticLateralPoly QuinticPoly;
+        double QuinticNextLatM = 0.0;
+        double QuinticSlope = 0.0;
+        double QuinticCurvInvM = 0.0;
+        bool bHasQuinticPoly = false;
         // Observational diagnostics (zero behavior / determinism impact).
         uint8 LatticeWinnerId = 0;
         uint16 LatticeValidMask = 0;

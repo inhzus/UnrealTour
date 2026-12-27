@@ -2697,6 +2697,273 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // 18. BOT ITEM 329 — AI 4.1 WAVE 4 (C^2 QUINTIC EXECUTION, UNIFIED 35m
+    //     TRACK-CENTERLINE STATE, PHYSICAL DIRTY-AIR CORNER BUDGET & LA SOURCE FUNNEL)
+    //     18A: FQuinticLateralPoly C^2 continuity & direct steering/curvature FF wiring
+    //     18B: Unified 35m track-centerline frame continuity across C0 <-> C1/C5/C7
+    //     18C: Physical mid-corner dirty-air speed budget sqrt(1 - k_aero*DfLoss*Draft*AeroW)
+    //     18D: Spa La Source Lap 1 hairpin multi-car funnel non-stall invariant
+    // =========================================================================
+    {
+        TourDrive::FRoute SilverRoad, SpaRoad, SuzRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        SpaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+        SuzRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        const double SilverLenM = SilverRoad.Length * 0.01;
+        const double SpaLenM = SpaRoad.Length * 0.01;
+
+        TourDrive::FRacingDriver SilvDrv, SpaDrv, SuzDrv;
+        SilvDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        SpaDrv.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        SuzDrv.Plan(SuzRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const FTrackPreviewView SilvView = SilvDrv.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 68.0);
+        const FTrackPreviewView SpaView = SpaDrv.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, 0.0, 68.0);
+
+        // 18A. FQuinticLateralPoly C^2 continuity & direct execution steering/curvature feedforward wiring:
+        //      Verify EvaluateRacecraft populates bHasQuinticPoly + QuinticPoly/Slope/Curv, and FRacingDriver::Drive()
+        //      consumes it directly with smooth FfWeight (>= 0.50, zero 0.58 -> 0.15 drop) and zero step discontinuity.
+        {
+            const TourDrive::FAIPersonalityProfile PApex = TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::ApexHunter);
+            FCarTrackState LeadA, EgoA;
+            LeadA.CarIndex = 0; LeadA.StationM = 4648.6; LeadA.LateralM = -2.2; LeadA.SpeedMps = 62.5;
+            LeadA.LapCount = 1; LeadA.TotalProgressM = SilverLenM + 4648.6; LeadA.HalfWidthM = 1.0; LeadA.HalfLengthM = 2.3;
+            EgoA.CarIndex = 1; EgoA.StationM = 4630.0; EgoA.LateralM = -2.2; EgoA.SpeedMps = 67.5;
+            EgoA.LapCount = 1; EgoA.TotalProgressM = SilverLenM + 4630.0; EgoA.HalfWidthM = 1.0; EgoA.HalfLengthM = 2.3;
+
+            FRacecraftMemory MemA;
+            const FRacecraftDecision DecPull = EvaluateRacecraft(
+                EgoA, { LeadA, EgoA }, SilverLenM, 7.5, -2.2, 0.0, PApex, 1.0 / 60.0, MemA, &SilvView);
+            TestTrue(FString::Printf(TEXT("AI4-18A(i): Active C1/C2 pull-out populates C^2 QuinticPoly (hasPoly=%d, len=%.1f, tgt=%.2f)"),
+                DecPull.DriverInput.bHasQuinticPoly ? 1 : 0, DecPull.DriverInput.QuinticPoly.LengthM, DecPull.DriverInput.TargetTrackLateralM),
+                DecPull.DriverInput.bHasQuinticPoly
+                && DecPull.DriverInput.QuinticPoly.LengthM >= 15.0
+                && FMath::IsNearlyEqual(DecPull.DriverInput.QuinticPoly.EvalPos(0.0), EgoA.LateralM, 1.e-4));
+
+            // Drive FRacingDriver across C0 -> C1 -> C0 at Hangar Straight (s ~ 4630 m)
+            TourDrive::FRacingDriver ExecDrv;
+            ExecDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const double StartCm = 4630.0 * 100.0;
+            const FVector2D BasePt = ExecDrv.Line.At(StartCm);
+            const FVector2D BaseFwd = (ExecDrv.Line.At(StartCm + 200.0) - ExecDrv.Line.At(StartCm - 200.0)).GetSafeNormal();
+            const int32 BaseEdge = ExecDrv.Line.SampleIndex(StartCm);
+            const double PlanLat0 = ExecDrv.SamplePlannedLateralOffsetM(BaseEdge);
+
+            TourDrive::FRacecraftInput C0In;
+            C0In.bActive = true;
+            C0In.bUseTrackCenterlineLat = false;
+            C0In.TargetTrackLateralM = PlanLat0;
+            C0In.LateralOffsetM = 0.0;
+            C0In.NearestRivalGapM = 18.0;
+            ExecDrv.SetRacecraftInput(C0In);
+
+            float Str0 = 0.f, Thr0 = 0.f, Brk0 = 0.f; double Goal0 = 0.0;
+            ExecDrv.Drive(1.0 / 60.0, BaseEdge, BasePt, BaseFwd, BaseFwd * 65.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str0, Thr0, Brk0, Goal0);
+            const double LatBeforeC1 = ExecDrv.GetCurrentTrackLateralM();
+
+            // Transition C0 -> C1 with C^2 quintic starting at LatBeforeC1 -> LatBeforeC1 + 3.0 m
+            TourDrive::FRacecraftInput C1In = C0In;
+            C1In.bUseTrackCenterlineLat = true;
+            C1In.TargetTrackLateralM = FMath::Clamp(LatBeforeC1 + 3.0, -4.5, 4.5);
+            C1In.LateralOffsetM = C1In.TargetTrackLateralM - PlanLat0;
+            C1In.QuinticPoly = FQuinticLateralPoly::Solve(LatBeforeC1, 0.0, 0.0, C1In.TargetTrackLateralM, 0.0, 50.0);
+            C1In.QuinticNextLatM = C1In.QuinticPoly.EvalPos(65.0 / 60.0);
+            C1In.QuinticSlope = C1In.QuinticPoly.EvalSlope(65.0 / 60.0);
+            C1In.QuinticCurvInvM = C1In.QuinticPoly.EvalCurv(65.0 / 60.0);
+            C1In.bHasQuinticPoly = true;
+            ExecDrv.SetRacecraftInput(C1In);
+
+            float Str1 = 0.f, Thr1 = 0.f, Brk1 = 0.f; double Goal1 = 0.0;
+            ExecDrv.Drive(1.0 / 60.0, BaseEdge, BasePt, BaseFwd, BaseFwd * 65.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str1, Thr1, Brk1, Goal1);
+            const double LatAfterC1 = ExecDrv.GetCurrentTrackLateralM();
+            const double FfOnC1 = ExecDrv.GetLastAppliedFfWeight();
+            const double QCurvOnC1 = ExecDrv.GetLastQuinticCurvFfInvM();
+
+            TestTrue(FString::Printf(TEXT("AI4-18A(ii): Quintic execution keeps smooth FfWeight=%.3f (>=0.50), injects signed curv FF=%.5f (>0), and zero position jump (dLat=%.4f m, dStr=%.4f)"),
+                FfOnC1, QCurvOnC1, FMath::Abs(LatAfterC1 - LatBeforeC1), FMath::Abs(double(Str1 - Str0))),
+                FfOnC1 >= 0.50 && QCurvOnC1 > 1.e-4 && FMath::Abs(LatAfterC1 - LatBeforeC1) < 0.08 && FMath::Abs(double(Str1 - Str0)) < 0.12);
+        }
+
+        // 18B. Unified 35m track-centerline frame continuity (C0 <-> C1/C5/C7 zero mode-flip & zero re-seed jump,
+        //      clean release only > 45 m + settle, and zero activation in clean solo air).
+        {
+            TourDrive::FRacingDriver UniDrv, SoloDrv;
+            UniDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            SoloDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const double StartCm = 3350.0 * 100.0;
+            const FVector2D Pos = UniDrv.Line.At(StartCm);
+            const FVector2D Fwd = (UniDrv.Line.At(StartCm + 200.0) - UniDrv.Line.At(StartCm - 200.0)).GetSafeNormal();
+            const int32 Edge = UniDrv.Line.SampleIndex(StartCm);
+            const double PlanLat = UniDrv.SamplePlannedLateralOffsetM(Edge);
+            float Str = 0.f, Thr = 0.f, Brk = 0.f; double GoalKph = 0.0;
+
+            // Clean solo air must NEVER enter centerline tracking
+            SoloDrv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * 60.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GoalKph);
+            TestTrue(TEXT("AI4-18B(i): Clean solo air never enters unified centerline mode"),
+                !SoloDrv.IsTrackingCenterlineLat());
+
+            // Rival within 20 m (<= 35 m): enter unified frame on C0, transition C0 -> C1 -> C0 -> C5 -> C0
+            TourDrive::FRacecraftInput InC0;
+            InC0.bActive = true; InC0.bUseTrackCenterlineLat = false;
+            InC0.TargetTrackLateralM = PlanLat; InC0.LateralOffsetM = 0.0;
+            InC0.NearestRivalGapM = 20.0;
+            UniDrv.SetRacecraftInput(InC0);
+            UniDrv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * 60.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GoalKph);
+            const bool bClOnC0 = UniDrv.IsTrackingCenterlineLat();
+            const double Lat0 = UniDrv.GetCurrentTrackLateralM();
+
+            TourDrive::FRacecraftInput InC1 = InC0;
+            InC1.bUseTrackCenterlineLat = true;
+            InC1.TargetTrackLateralM = FMath::Clamp(Lat0 + 2.4, -4.5, 4.5);
+            InC1.LateralOffsetM = InC1.TargetTrackLateralM - PlanLat;
+            InC1.QuinticPoly = FQuinticLateralPoly::Solve(Lat0, 0.0, 0.0, InC1.TargetTrackLateralM, 0.0, 48.0);
+            InC1.bHasQuinticPoly = true;
+            UniDrv.SetRacecraftInput(InC1);
+            UniDrv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * 60.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GoalKph);
+            const bool bClOnC1 = UniDrv.IsTrackingCenterlineLat();
+            const double Lat1 = UniDrv.GetCurrentTrackLateralM();
+
+            // Return to C0 with rival still at 22 m: stays unified, zero mode toggle, zero re-seed jump!
+            InC0.NearestRivalGapM = 22.0;
+            UniDrv.SetRacecraftInput(InC0);
+            UniDrv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * 60.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GoalKph);
+            const bool bClBackC0 = UniDrv.IsTrackingCenterlineLat();
+            const double Lat2 = UniDrv.GetCurrentTrackLateralM();
+
+            TestTrue(FString::Printf(TEXT("AI4-18B(ii): Unified 35m centerline frame stays continuous across C0->C1->C0 (cl=%d/%d/%d, lat=%.3f->%.3f->%.3f)"),
+                bClOnC0 ? 1 : 0, bClOnC1 ? 1 : 0, bClBackC0 ? 1 : 0, Lat0, Lat1, Lat2),
+                bClOnC0 && bClOnC1 && bClBackC0
+                && FMath::Abs(Lat1 - Lat0) < 0.12 && FMath::Abs(Lat2 - Lat1) < 0.12);
+
+            // Rival clears past 45 m (60 m) + settle timer expires (1.5 s) -> cleanly releases centerline mode
+            InC0.NearestRivalGapM = 60.0;
+            UniDrv.SetRacecraftInput(InC0);
+            for (int32 K = 0; K < 100; ++K)
+            {
+                UniDrv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * 60.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GoalKph);
+            }
+            TestTrue(TEXT("AI4-18B(iii): Releases unified centerline frame cleanly once rival > 45 m and settled on C0"),
+                !UniDrv.IsTrackingCenterlineLat());
+        }
+
+        // 18C. Physical mid-corner dirty-air speed budget proof:
+        //      0.0% trim in clean air / straights / slow hairpins, exact physical sqrt(1 - k_aero * DfLoss * Draft * AeroW)
+        //      in 150-235 kph high-aero corners (Maggotts / Degner 1), and valley-compression credit at Eau Rouge.
+        {
+            const double CleanScale = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(0.0, 62.0, 0.0080, 0.0);
+            const double StraightScale = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(0.85, 72.0, 0.0010, 0.0);
+            const double HairpinScale = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(0.85, 22.0, 0.0180, 0.0);
+            const double MaggottsScale = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(0.75, 62.0, 0.0075, 0.0);
+            const double Degner1Scale = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(0.85, 44.0, 0.0080, 0.0);
+            const double EauRougeScale = TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(0.60, 65.0, 0.0040, 0.0020);
+            const double ExpectedMaggotts = FMath::Sqrt(1.0 - TourDrive::DirtyAirCornerBudgetCal::FrontAeroCornerGain * Gt3DraftFrontDownforceLoss * 0.75);
+            const double ExpectedDegner1 = FMath::Sqrt(1.0 - TourDrive::DirtyAirCornerBudgetCal::FrontAeroCornerGain * Gt3DraftFrontDownforceLoss * 0.85);
+
+            TestTrue(FString::Printf(TEXT("AI4-18C(i): DirtyAirCornerSpeedScale exact 1.0 in clean air (%.4f), straight (%.4f), slow hairpin (%.4f)"),
+                CleanScale, StraightScale, HairpinScale),
+                FMath::IsNearlyEqual(CleanScale, 1.0, 1.e-6)
+                && FMath::IsNearlyEqual(StraightScale, 1.0, 1.e-6)
+                && FMath::IsNearlyEqual(HairpinScale, 1.0, 1.e-6));
+            TestTrue(FString::Printf(TEXT("AI4-18C(ii): High-aero dirty-air trim matches physical sqrt(1-k*DfLoss*Draft) (Maggotts=%.4f vs %.4f, Degner1=%.4f vs %.4f, EauRouge=%.4f)"),
+                MaggottsScale, ExpectedMaggotts, Degner1Scale, ExpectedDegner1, EauRougeScale),
+                FMath::IsNearlyEqual(MaggottsScale, ExpectedMaggotts, 1.e-4)
+                && FMath::IsNearlyEqual(Degner1Scale, ExpectedDegner1, 1.e-4)
+                && MaggottsScale >= 0.955 && MaggottsScale <= 0.975
+                && Degner1Scale >= 0.955 && Degner1Scale <= 0.975
+                && EauRougeScale >= 0.990);
+
+            // End-to-end FRacingDriver::Drive() verification at Suzuka Degner 1 (s ~ 2020 m, ~155 kph, K > 0.006)
+            int32 DegnerIdx = INDEX_NONE;
+            for (int32 I = 0; I < SuzDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SuzDrv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 1980.0 && S.CenterStationM <= 2070.0 && S.CurvatureInvM >= 0.0065 && S.TargetSpeedMps >= 38.0)
+                {
+                    DegnerIdx = I;
+                    break;
+                }
+            }
+            if (DegnerIdx != INDEX_NONE)
+            {
+                auto ProbeCornerGoal = [&](double DraftVal) -> double
+                {
+                    TourDrive::FRacingDriver D;
+                    D.Plan(SuzRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                    TourDrive::FRacecraftInput Rc;
+                    Rc.bActive = (DraftVal > 0.0);
+                    Rc.AeroDraft = DraftVal;
+                    D.SetRacecraftInput(Rc);
+                    const int32 NS = D.SharedPlan.Samples.Num();
+                    const FVector2D P = D.Line.Points[DegnerIdx];
+                    const FVector2D F = (D.Line.Points[(DegnerIdx + 1) % NS] - P).GetSafeNormal();
+                    const double V0 = D.Speed[DegnerIdx];
+                    float S = 0.f, T = 0.f, B = 0.f; double GKph = 0.0;
+                    D.Drive(1.0 / 60.0, DegnerIdx, P, F, F * V0, V0 * D.SignedCurvature[DegnerIdx], 0.03, 145.0, 265.0, 26.0, S, T, B, GKph);
+                    return GKph;
+                };
+                const double GoalClean = ProbeCornerGoal(0.0);
+                const double GoalDirty = ProbeCornerGoal(0.80);
+                const double TrimPct = 100.0 * (1.0 - GoalDirty / FMath::Max(1.0, GoalClean));
+                TestTrue(FString::Printf(TEXT("AI4-18C(iii): Degner 1 dirty-air goal smoothly trimmed by %.2f%% (clean=%.1f kph -> dirty=%.1f kph)"),
+                    TrimPct, GoalClean, GoalDirty),
+                    TrimPct >= 2.2 && TrimPct <= 4.8);
+            }
+        }
+
+        // 18D. Spa La Source Lap 1 hairpin multi-car funnel non-stall invariant:
+        //      Adjacent staggered grid column at |dn| = 3.5 m synchronizes hairpin braking cleanly
+        //      (preventing 8-car contacts) while flooring cap >= 78% of apex speed / >= 90% of lead
+        //      speed (eliminating 31-33 kph accordion cascades), and inline column keeps full protection.
+        {
+            const TourDrive::FAIPersonalityProfile PBal = TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::Balanced);
+            // (i) Post-launch-hold Lap 1 braking into La Source (s=185 m vs 193 m, 8 m stagger = 3.4 m bumper gap, |dn|=3.5 m)
+            FCarTrackState LeftCol, RightCol;
+            LeftCol.CarIndex = 0; LeftCol.StationM = 193.0; LeftCol.LateralM = -1.75; LeftCol.GridLateralOffsetM = -1.75;
+            LeftCol.SpeedMps = 40.0; LeftCol.AccelMps2 = -8.5; LeftCol.LapCount = 0; LeftCol.TotalProgressM = 200.0;
+            LeftCol.RaceElapsedS = 6.5; LeftCol.HalfWidthM = 1.0; LeftCol.HalfLengthM = 2.3;
+
+            RightCol = LeftCol;
+            RightCol.CarIndex = 1; RightCol.StationM = 185.0; RightCol.LateralM = +1.75; RightCol.GridLateralOffsetM = +1.75;
+            RightCol.SpeedMps = 41.0; RightCol.AccelMps2 = -7.0; RightCol.TotalProgressM = 192.0;
+
+            FRacecraftMemory MemAdj;
+            const FRacecraftDecision DecAdj = EvaluateRacecraft(
+                RightCol, { LeftCol, RightCol }, SpaLenM, 7.0, -3.5, +0.008, PBal, 1.0 / 60.0, MemAdj, &SpaView);
+            TestTrue(FString::Printf(TEXT("AI4-18D(i): La Source Lap 1 adjacent-column funnel smoothly pace-matches without panic stall (hasFollow=%d, cap=%.1f >= 35.5, acc=%.1f >= -11.6)"),
+                DecAdj.DriverInput.bHasContinuousFollow ? 1 : 0, DecAdj.DriverInput.LongitudinalSpeedCapMps, DecAdj.DriverInput.FollowAccelCmdMps2),
+                DecAdj.DriverInput.bHasContinuousFollow
+                && DecAdj.DriverInput.LongitudinalSpeedCapMps >= 35.5
+                && DecAdj.DriverInput.FollowAccelCmdMps2 >= -11.6);
+
+            // (ii) Deep hairpin apex (LeftCol slowed to 19.5 m/s = 70 kph at La Source apex, |dn| = 3.5 m, gap = 3.4 m):
+            //      Non-stall funnel floor MUST stay >= 15.0 m/s (54 kph -> minVRatio >= 0.77, NEVER 31 kph!).
+            LeftCol.StationM = 250.0; LeftCol.SpeedMps = 19.5; LeftCol.AccelMps2 = -5.0; LeftCol.TotalProgressM = 257.0;
+            RightCol.StationM = 242.0; RightCol.SpeedMps = 20.5; RightCol.AccelMps2 = -4.0; RightCol.TotalProgressM = 249.0;
+            FRacecraftMemory MemApex;
+            const FRacecraftDecision DecApex = EvaluateRacecraft(
+                RightCol, { LeftCol, RightCol }, SpaLenM, 7.0, -1.5, +0.018, PBal, 1.0 / 60.0, MemApex, &SpaView);
+            TestTrue(FString::Printf(TEXT("AI4-18D(ii): La Source Lap 1 apex adjacent-column funnel preserves non-stall floor >= 15.0 m/s (cap=%.1f m/s)"),
+                DecApex.DriverInput.LongitudinalSpeedCapMps),
+                !DecApex.DriverInput.bHasContinuousFollow || DecApex.DriverInput.LongitudinalSpeedCapMps >= 15.0);
+
+            // (iii) Same-column car ahead (|dn| = 0.15 m, 11.4 m bumper gap) engages full continuous following (>= 18 m/s)
+            FCarTrackState SameColLead = LeftCol;
+            SameColLead.CarIndex = 2; SameColLead.StationM = 201.0; SameColLead.LateralM = +1.60; SameColLead.SpeedMps = 36.0;
+            SameColLead.AccelMps2 = -8.5; SameColLead.TotalProgressM = 208.0;
+            RightCol.StationM = 185.0; RightCol.SpeedMps = 41.0; RightCol.TotalProgressM = 192.0;
+            FRacecraftMemory MemSame;
+            const FRacecraftDecision DecSame = EvaluateRacecraft(
+                RightCol, { SameColLead, RightCol }, SpaLenM, 7.0, -3.5, +0.008, PBal, 1.0 / 60.0, MemSame, &SpaView);
+            TestTrue(FString::Printf(TEXT("AI4-18D(iii): La Source Lap 1 same-column lead (|dn|=0.15 m, gap=11.4 m) maintains smooth non-stall cap (hasFollow=%d, cap=%.1f m/s)"),
+                DecSame.DriverInput.bHasContinuousFollow ? 1 : 0, DecSame.DriverInput.LongitudinalSpeedCapMps),
+                DecSame.DriverInput.bHasContinuousFollow && DecSame.DriverInput.LongitudinalSpeedCapMps >= 18.0);
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

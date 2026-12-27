@@ -152,32 +152,13 @@ namespace TourAI
         inline constexpr double FiaRule1MinOffLineOffsetM    = 0.35;
         // [Physical] m: minimum outward increase in |lat - PlannedLineLat| confirming movement away from racing line.
         inline constexpr double FiaRule1MoveAwayFromPlanTolM = 0.10;
+
+        // [Physical] m: unified track-centerline frame entry/exit proximity hysteresis (Item 329 Wave 4).
+        inline constexpr double UnifiedCenterlineRangeM     = 35.0;
+        inline constexpr double UnifiedCenterlineExitRangeM = 45.0;
     }
 
-    // Exact closed-form C^2 quintic Frenet lateral polynomial:
-    //   n(xi) = c0 + c1*xi + c2*xi^2 + c3*xi^3 + c4*xi^4 + c5*xi^5,  xi = clamp(ds / L_tr, 0, 1)
-    // Satisfies n(0)=n0, n'(0)=n'0, n''(0)=n''0 and n(1)=nf, n'(1)=n'f, n''(1)=0 in ~25 FLOPs, 0 heap allocs.
-    struct FQuinticLateralPoly
-    {
-        double C0 = 0.0;
-        double C1 = 0.0;
-        double C2 = 0.0;
-        double C3 = 0.0;
-        double C4 = 0.0;
-        double C5 = 0.0;
-        double LengthM = 40.0;
-        double TargetLatM = 0.0;
-        double TargetSlope = 0.0;
-
-        static FQuinticLateralPoly Solve(
-            double N0, double NPrime0, double NDoublePrime0,
-            double NF, double NPrimeF, double TransitionLenM);
-
-        double EvalPos(double DsM) const;
-        double EvalSlope(double DsM) const;
-        double EvalCurv(double DsM) const;
-        double EvalThirdDeriv(double DsM) const;
-    };
+    // FQuinticLateralPoly is declared in TourAIRacecraftTypes.h (shared POD) and implemented in TourAIFrenetLattice.cpp.
 
     // Single evaluated candidate trajectory inside the 9-candidate Frenet lattice (strictly POD).
     struct FLatticeCandidate
@@ -285,9 +266,11 @@ namespace TourAI
         EManeuverType Maneuver = EManeuverType::Clear;
         ELaneSlot LaneSlot = ELaneSlot::None;
         double TargetTrackLatM = 0.0;
+        FQuinticLateralPoly WinningPoly;
         double NextTickLatM = 0.0;
         double NextTickSlope = 0.0;
         double NextTickCurvInvM = 0.0;
+        bool bHasQuinticPoly = false;
         double BlendRateMps = 2.0;
         double UtilityScore = 0.0;
         double DefendShiftAppliedM = 0.0;

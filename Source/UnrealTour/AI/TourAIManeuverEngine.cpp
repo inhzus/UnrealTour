@@ -105,6 +105,26 @@ namespace ManeuverDetail
         inline constexpr double LaunchBrakeGuardDistM = 38.0;
         inline constexpr double LaunchCoastGuardDistM = 16.0;
         inline constexpr double LaunchCloseCoastDistM = 12.0;
+        // [Physical] m & dimensionless: Lap 1 hairpin funnel two-tier corridor constants (Item 329 Wave 4).
+        // Inline corridor (AbsDn < CombW + 1.15 m) uses full collision-avoidance follower; adjacent
+        // staggered grid column (CombW + 0.35 m .. 5.8 m) uses a smooth pace-matching funnel cap floored
+        // at >= 78% of hairpin apex speed so 8 staggered cars brake cleanly into Spa La Source with
+        // ZERO contacts AND ZERO 31-33 kph accordion stall (minVRatio >= 0.72)!
+        inline constexpr double HairpinFunnelInlineInnerPadM = 0.25;  // m: CombW + 0.25 (~2.25 m)
+        inline constexpr double HairpinFunnelInlineOuterPadM = 1.15;  // m: CombW + 1.15 (~3.15 m < 3.5 m)
+        inline constexpr double HairpinFunnelAdjInnerM       = 3.40;  // m: adjacent-column funnel full weight
+        inline constexpr double HairpinFunnelAdjOuterM       = 6.40;  // m: adjacent-column funnel fade-out
+        inline constexpr double HairpinFunnelLeadSpeedFrac   = 0.90;  // dimensionless: smooth adjacent-column pace match
+        inline constexpr double HairpinFunnelMinApexFrac     = 0.78;  // dimensionless: non-stall hairpin apex speed floor
+        inline constexpr double HairpinFunnelMinApexFloorMps = 16.0;  // m/s (~58 kph) fallback apex speed floor
+        inline constexpr double HairpinFunnelMaxBrakeMps2    = -11.5; // m/s^2: smooth adjacent-column funnel decel cap
+        inline constexpr double Lap1HairpinSideAntiRearPadM  = 0.85;  // m: side-by-side anti-rear-end lateral pad
+        // [Control-Theory] Compact Lap 1 hairpin moving-pack CloseCap non-cascade floor (Item 329 Wave 4):
+        // When Ahead is actively moving (>= 12 m/s) through T1, prevent stacked -1.8*Pen drops from
+        // cascading 65 -> 46 -> 31 -> 22 kph across rows 5..8 while preserving full stop for stalled cars.
+        inline constexpr double CompactCloseCapMovingLeadMps = 12.0;  // m/s (~43 kph)
+        inline constexpr double CompactCloseCapMinLeadFrac   = 0.80;  // dimensionless
+        inline constexpr double CompactCloseCapPenSlopePerS  = 1.15;  // 1/s
     }
 
     struct FTrackFollowContext
@@ -379,8 +399,10 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     if (GapArcM < HardBumperBufferM)
     {
         const double Pen = FMath::Clamp(HardBumperBufferM - FMath::Max(0.0, GapArcM), 0.0, HardBumperBufferM);
-        const double CloseCap = FMath::Max(4.0,
-            Ahead.SpeedMps - 1.8 * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen));
+        const double RawCloseCap = Ahead.SpeedMps - 1.8 * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen);
+        const double CloseCap = (In.bCompactPackStart && Ahead.SpeedMps >= CompactCloseCapMovingLeadMps)
+            ? FMath::Max(CompactCloseCapMinLeadFrac * Ahead.SpeedMps, Ahead.SpeedMps - CompactCloseCapPenSlopePerS * Pen)
+            : FMath::Max(4.0, RawCloseCap);
         VKin = FMath::Min(VKin, CloseCap);
     }
     Out.SpeedEnvelopeMps = VKin;
@@ -775,6 +797,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     Plan.bSideBySide = LatOut.bSideBySide;
     Plan.bActive = LatOut.bActive;
     Plan.bThreatenedDefenseApproach = LatOut.bThreatenedDefenseApproach;
+    Plan.QuinticPoly = LatOut.WinningPoly;
+    Plan.QuinticNextLatM = LatOut.NextTickLatM;
+    Plan.QuinticSlope = LatOut.NextTickSlope;
+    Plan.QuinticCurvInvM = LatOut.NextTickCurvInvM;
+    Plan.bHasQuinticPoly = LatOut.bHasQuinticPoly;
     Plan.LatticeWinnerId = uint8(LatOut.WinnerId);
     Plan.NominalLineLatM = Input.PlannedLineLatM;
     {
@@ -1086,7 +1113,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 if (!AheadCar) continue;
                 const double DnAhead = FMath::Abs(AheadCar->LateralM - Ego.LateralM);
                 const double AheadCombW = Ego.HalfWidthM + AheadCar->HalfWidthM;
-                const double LatPad = (AheadCar->CarIndex == ClosestSide->CarIndex) ? 0.45 : (bLap1HairpinSurvival ? 0.95 : 0.60);
+                const double LatPad = (AheadCar->CarIndex == ClosestSide->CarIndex)
+                    ? 0.45 : (bLap1HairpinSurvival ? ManeuverDetail::FollowControlCal::Lap1HairpinSideAntiRearPadM : 0.60);
                 const double DirectW = 1.0 - SmoothStepRange(AheadCombW + 0.15, AheadCombW + LatPad + 0.40, DnAhead);
                 const double TtcW = (AheadCar->CarIndex == ClosestSide->CarIndex) ? 0.0 : (1.0 - SmoothStepRange(1.20, 2.20, Nb.MinTtcS));
                 const double PackW = FMath::Max(DirectW, TtcW);
@@ -1154,11 +1182,29 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double BrakeOverlapW = (!bParallelPassEstablished && AheadPred.bPredictedOverlap)
                 ? (SmoothStepRange(5.0, 10.5, -AheadAccLpf) * (1.0 - SmoothStepRange(0.5, 2.2, AheadPred.MinLatClearanceM)))
                 : 0.0;
-            const double FunnelConvW = (bLap1HairpinSurvival && !LatOut.bInLaunchZipper && AheadGapArcM > 0.25)
-                ? ((1.0 - SmoothStepRange(3.6, 6.8, AbsDn))
-                    * FMath::Max(SmoothStepRange(0.25, 1.5, -AheadAccLpf), 1.0 - SmoothStepRange(5.0, 11.0, AheadGapArcM)))
-                : 0.0;
-            const double BaseLaneW = FMath::Clamp(FMath::Max(FMath::Max(DirectLaneW, TtcConvW), FMath::Max(BrakeOverlapW, FunnelConvW)), 0.0, 1.0);
+            // Two-tier Lap 1 hairpin funnel guard (Item 329 Wave 4):
+            // Tier 1 (inline AbsDn < CombW + 1.15 m): full collision-avoidance continuous follower.
+            // Tier 2 (adjacent staggered column AbsDn in [CombW + 0.35, 6.4 m]): smooth pace-matching
+            // funnel cap floored at >= 78% of hairpin apex speed — prevents both 8-car La Source
+            // contacts AND 31-33 kph cross-column accordion braking stalls!
+            double InlineFunnelW = 0.0;
+            double AdjFunnelW = 0.0;
+            if (bLap1HairpinSurvival && !LatOut.bInLaunchZipper && AheadGapArcM > 0.25)
+            {
+                using namespace ManeuverDetail::FollowControlCal;
+                const double FunnelTriggerW = FMath::Max(
+                    SmoothStepRange(0.25, 1.5, -AheadAccLpf),
+                    1.0 - SmoothStepRange(5.0, 11.0, AheadGapArcM));
+                InlineFunnelW = (1.0 - SmoothStepRange(
+                    CombW + HairpinFunnelInlineInnerPadM, CombW + HairpinFunnelInlineOuterPadM, AbsDn))
+                    * FunnelTriggerW;
+                if (AbsDn >= CombW + 0.35)
+                {
+                    AdjFunnelW = (1.0 - SmoothStepRange(HairpinFunnelAdjInnerM, HairpinFunnelAdjOuterM, AbsDn))
+                        * FunnelTriggerW;
+                }
+            }
+            const double BaseLaneW = FMath::Clamp(FMath::Max(FMath::Max(DirectLaneW, TtcConvW), FMath::Max(BrakeOverlapW, InlineFunnelW)), 0.0, 1.0);
             const double RawLaneW = bParallelPassEstablished
                 ? 0.0 : (BaseLaneW * (1.0 - ClearBeforeBumperW));
             const double FollowHorizonM = FMath::Clamp(0.68 * Ego.SpeedMps, 34.0, 64.0)
@@ -1175,7 +1221,45 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
                     bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact);
                 MOut.SpeedEnvelopeMps += 45.0 * (1.0 - LaneW) * (1.0 - LaneW);
+                // When the rival is laterally separated in the adjacent staggered column on Lap 1
+                // hairpin entry (AbsDn >= CombW + 0.55 m), floor the continuous cap at the non-stall
+                // hairpin funnel pace so TtcConvW alone cannot trigger a 31 kph accordion cascade.
+                if (bLap1HairpinSurvival && AbsDn >= CombW + 0.55 && AheadGapArcM > HardBumperBufferM)
+                {
+                    using namespace ManeuverDetail::FollowControlCal;
+                    const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > 10.0)
+                        ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
+                    const double NonStallFloorMps = FMath::Max(
+                        HairpinFunnelMinApexFrac * ApexRefMps,
+                        HairpinFunnelLeadSpeedFrac * ClosestAhead->SpeedMps);
+                    MOut.SpeedEnvelopeMps = FMath::Max(MOut.SpeedEnvelopeMps, NonStallFloorMps);
+                    MOut.AccelCmdMps2 = FMath::Max(MOut.AccelCmdMps2,
+                        FMath::Clamp(AheadAccLpf * 0.75 + 1.15 * (NonStallFloorMps - Ego.SpeedMps), HairpinFunnelMaxBrakeMps2, 4.0));
+                }
                 AccumulateFollow(MOut, LaneW, AheadPred.MinTtcS, AheadGapArcM, ClosestAhead->CarIndex);
+            }
+            if (AdjFunnelW > 0.05 && !bParallelPassEstablished)
+            {
+                using namespace ManeuverDetail::FollowControlCal;
+                const double AdjEffW = AdjFunnelW * RangeFadeW;
+                if (AdjEffW > 0.05)
+                {
+                    const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > 10.0)
+                        ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
+                    const double FunnelPaceCapMps = FMath::Max(
+                        HairpinFunnelMinApexFrac * ApexRefMps,
+                        HairpinFunnelLeadSpeedFrac * ClosestAhead->SpeedMps);
+                    FContinuousFollowOutput AdjOut;
+                    AdjOut.bActive = true;
+                    AdjOut.SpeedEnvelopeMps = FunnelPaceCapMps + 25.0 * (1.0 - AdjEffW) * (1.0 - AdjEffW);
+                    AdjOut.AccelCmdMps2 = FMath::Clamp(
+                        AheadAccLpf * 0.75 + 1.15 * (FunnelPaceCapMps - Ego.SpeedMps),
+                        HairpinFunnelMaxBrakeMps2, 4.0);
+                    AdjOut.LeadAccelLpfMps2 = AheadAccLpf;
+                    AdjOut.GapErrorM = FMath::Max(0.0, AheadGapArcM - HardBumperBufferM);
+                    AdjOut.DirectTtcS = AheadPred.MinTtcS;
+                    AccumulateFollow(AdjOut, AdjEffW, AheadPred.MinTtcS, AheadGapArcM, ClosestAhead->CarIndex);
+                }
             }
 
             // Cutback setup speed modulation when pivoting underneath a tight inside defender.
@@ -1208,11 +1292,21 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     * (1.0 - SmoothStepRange(28.0, 38.0, Nb.InitialBumperGapArcM));
                 if (OtherLaneW > 0.08)
                 {
-                    const FContinuousFollowOutput OOut = ManeuverDetail::ComputeContinuousFollower(
+                    FContinuousFollowOutput OOut = ManeuverDetail::ComputeContinuousFollower(
                         Ego, *OtherAhead, Nb.InitialBumperGapArcM, HardBumperBufferM,
                         AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                         DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
                         bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact);
+                    if (bLap1HairpinSurvival && DnToEgo >= OtherCombW + 0.55 && Nb.InitialBumperGapArcM > HardBumperBufferM)
+                    {
+                        using namespace ManeuverDetail::FollowControlCal;
+                        const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > 10.0)
+                            ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
+                        const double NonStallFloorMps = FMath::Max(
+                            HairpinFunnelMinApexFrac * ApexRefMps,
+                            HairpinFunnelLeadSpeedFrac * OtherAhead->SpeedMps);
+                        OOut.SpeedEnvelopeMps = FMath::Max(OOut.SpeedEnvelopeMps, NonStallFloorMps);
+                    }
                     AccumulateFollow(OOut, OtherLaneW, Nb.MinTtcS, Nb.InitialBumperGapArcM, OtherAhead->CarIndex);
                 }
             }
@@ -1305,7 +1399,24 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             }
         }
 
+        const double PreSafetyLatM = Plan.TargetTrackLatM;
         EnforceFIAContract(Input, Mem, Plan);
+        // Keep C^2 quintic execution polynomial strictly synchronized with CBF / FIA safety clamps
+        // so Hard CBF & FIA rules are NEVER bypassed by a pre-clamp polynomial (Item 329 Wave 4).
+        if (Plan.bHasQuinticPoly && FMath::Abs(Plan.TargetTrackLatM - PreSafetyLatM) > 1.e-4)
+        {
+            const double SafeSpd = FMath::Max(5.0, Ego.SpeedMps);
+            const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / FMath::Max(10.0, Ego.SpeedMps), -0.22, 0.22);
+            const double NDoublePrime0 = FMath::Clamp(Mem.LatticeMem.LastLatCurvInvM, -0.020, 0.020);
+            const double PolyLen = FMath::Max(15.0, Plan.QuinticPoly.LengthM);
+            Plan.QuinticPoly = FQuinticLateralPoly::Solve(
+                Ego.LateralM, NPrime0, NDoublePrime0, Plan.TargetTrackLatM, 0.0, PolyLen);
+            const double StepDsM = FMath::Max(0.25, SafeSpd * SafeDt);
+            Plan.QuinticNextLatM = Plan.QuinticPoly.EvalPos(StepDsM);
+            Plan.QuinticSlope = Plan.QuinticPoly.EvalSlope(StepDsM);
+            Plan.QuinticCurvInvM = FMath::Clamp(Plan.QuinticPoly.EvalCurv(StepDsM), -0.020, 0.020);
+            Mem.LatticeMem.LastLatCurvInvM = Plan.QuinticCurvInvM;
+        }
     }
 
     // Mark committed physics-legal attack push for direct passing plays (O1/O2/O3) or nose-ahead

@@ -25,6 +25,7 @@ public:
     float GetShiftCut() const { return Cut; }
     float GetLimiterCut() const { return LimiterCut; }
     float GetTurboBoost() const { return TurboBoost; }
+    float GetWallSlapbackGain() const { return PowertrainDsp.WallSlapGain; }
     float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
@@ -85,10 +86,19 @@ private:
         // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
         double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
         double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
+        double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
         double Gt3TurboSpoolPos = 0.0;
         double EvLowPos = 0.0, EvHighPos = 0.0, EvRegenPos = 0.0;
         double SquealPos = 0.0, KerbPos = 0.0;
         FRivalOneShot OneShots[MaxRivalOneShots] = {};
+
+        // Wave 3: Hero rival directional front-intake vs rear-exhaust formant filters (2 mono biquads + nose LP).
+        TourAudio::FMonoBiquad ExhaustFormant0;
+        TourAudio::FMonoBiquad ExhaustFormant1;
+        TourAudio::FMonoBiquad NoseLp;
+        EVehicleProfile LastFilterProfile = EVehicleProfile::Count;
+        float LastRearFactor = -1.f;
+        float LastNoseFactor = -1.f;
 
         // Spatial filters: 1-pole air-absorption LPF + unified micro-ITD delay line.
         float AirLp = 0.f;
@@ -289,6 +299,16 @@ private:
         float EvStatorPhase = 0.f;
         float EvCarrierPhase = 0.f;
         bool bEvFiltersInit = false;
+
+        // Wave 3: 64-tap short FIR cabin/exhaust IR convolver & trackside wall slapback early reflection.
+        TourAudio::FShortFirConvolver64 FirConvolver;
+        EVehicleProfile LastFirProfile = EVehicleProfile::Count;
+        float LastFirHood = -1.f;
+        TourAudio::FWallSlapbackDelay WallSlapback;
+        float WallSlapGain = 0.f;
+        float WallSlapGainL = 0.f;
+        float WallSlapGainR = 0.f;
+        float WallSlapDelaySamples = 288.f;
 
         void Reset()
         {

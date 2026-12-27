@@ -87,6 +87,8 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.UnderpassReverbBoost = FMath::Clamp(
         FMath::IsFinite(Target.UnderpassReverbBoost) ? Target.UnderpassReverbBoost : 0.f,
         0.f, UnderpassReverbBoostMax);
+    State.WallDistanceM = FMath::IsFinite(Target.WallDistanceM) ? FMath::Clamp(Target.WallDistanceM, 0.25f, 100.f) : 100.f;
+    State.WallPan = FMath::IsFinite(Target.WallPan) ? FMath::Clamp(Target.WallPan, -1.f, 1.f) : 0.f;
     State.Rivals = Unit(Target.Rivals);
     State.Impacts = Unit(Target.Impacts);
     State.StartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
@@ -297,6 +299,9 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             0.f, UnderpassReverbBoostMax);
         const float UnderpassCoef = 1.f - FMath::Exp(-SubDt / UnderpassReverbEnvelopeSec);
         State.UnderpassReverbBoost += UnderpassCoef * (TargetUnderpassBoost - State.UnderpassReverbBoost);
+        State.WallDistanceM = FMath::IsFinite(Target.WallDistanceM) ? FMath::Clamp(Target.WallDistanceM, 0.25f, 100.f) : 100.f;
+        const float TargetWallPan = FMath::IsFinite(Target.WallPan) ? FMath::Clamp(Target.WallPan, -1.f, 1.f) : 0.f;
+        State.WallPan += SubSlow * (TargetWallPan - State.WallPan);
         State.Rivals += SubSlow * (Unit(Target.Rivals) - State.Rivals);
         State.Impacts += SubSlow * (Unit(Target.Impacts) - State.Impacts);
         const float TargetStartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);

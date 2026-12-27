@@ -17,6 +17,11 @@ static constexpr int32 SubBlockMax = 32;
 inline constexpr float UnderpassReverbBoostMax    = 0.25f; // dimensionless, additive wet reverb send boost inside concrete underpass
 inline constexpr float UnderpassReverbEnvelopeSec = 0.15f; // s, smooth attack/release envelope time constant
 
+// [Tuned] Wave 3 trackside barrier / concrete pit-wall close-range slapback early reflection threshold.
+inline constexpr float WallSlapbackMaxDistM       = 6.0f;  // m, exact 0.0 slapback when clearance >= 6.0 m (open track)
+inline constexpr float WallSlapbackMinDelayMs     = 4.0f;  // ms, minimum early-reflection tap delay (~0.7 m wall)
+inline constexpr float WallSlapbackMaxDelayMs     = 18.0f; // ms, maximum early-reflection tap delay (~3.1 m wall)
+
 // 8-bus lock-free submix topology feeding Master (UIAndRaceSignals bypasses vehicle limiter).
 enum class EAudioBus : uint8
 {
@@ -249,6 +254,9 @@ struct FFrame
     float Brakes = 1.0f, Ambience = 1.0f;
     // Additive early-reflection reverb boost inside a 3D crossover concrete underpass [0..UnderpassReverbBoostMax].
     float UnderpassReverbBoost = 0.f;
+    // Wave 3: Nearest trackside barrier/wall clearance (m, >= WallSlapbackMaxDistM -> exact 0.0 open track) & side pan [-1..+1].
+    float WallDistanceM = 100.f;
+    float WallPan = 0.f;
     // Optional per-bus diagnostic mute/solo bitmasks (bit N = EAudioBus(N)) & linear trim multipliers.
     uint16 BusMuteMask = 0;
     uint16 BusSoloMask = 0;

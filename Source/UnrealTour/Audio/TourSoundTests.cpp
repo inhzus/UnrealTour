@@ -6086,4 +6086,458 @@ bool FTourAudioWave2RealRecordingsTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioWave3SpatialAndIrTest, "UnrealTour.Audio.Wave3SpatialAndIr",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioWave3SpatialAndIrTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    constexpr int32 NumBands = 24;
+    float Buf[Blk * 2];
+
+    auto ComputeSpectrum = [&](const TArray<float>& Mono, double OutBandDb[NumBands], double& OutCentroidHz)
+    {
+        constexpr int32 N = 4096;
+        OutCentroidHz = 0.;
+        if (Mono.Num() < N) return;
+        TArray<double> PwrAvg;
+        PwrAvg.SetNumZeroed(N / 2 + 1);
+        const int32 NumSlices = FMath::Clamp((Mono.Num() - N) / (N / 2) + 1, 1, 6);
+        TArray<double> Re, Im;
+        Re.SetNumZeroed(N);
+        Im.SetNumZeroed(N);
+        for (int32 S = 0; S < NumSlices; ++S)
+        {
+            const int32 Start = FMath::Clamp(S * (N / 2), 0, Mono.Num() - N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                Re[I] = double(Mono[Start + I]) * Win;
+                Im[I] = 0.0;
+            }
+            for (int32 I = 1, J = 0; I < N; ++I)
+            {
+                int32 Bit = N >> 1;
+                for (; J & Bit; Bit >>= 1) J ^= Bit;
+                J ^= Bit;
+                if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+            }
+            for (int32 Len = 2; Len <= N; Len <<= 1)
+            {
+                const double Ang = -2.0 * UE_DOUBLE_PI / double(Len);
+                const double WLenRe = FMath::Cos(Ang), WLenIm = FMath::Sin(Ang);
+                for (int32 I = 0; I < N; I += Len)
+                {
+                    double WRe = 1., WIm = 0.;
+                    for (int32 J = 0; J < Len / 2; ++J)
+                    {
+                        const double URe = Re[I + J], UIm = Im[I + J];
+                        const double VRe = Re[I + J + Len / 2] * WRe - Im[I + J + Len / 2] * WIm;
+                        const double VIm = Re[I + J + Len / 2] * WIm + Im[I + J + Len / 2] * WRe;
+                        Re[I + J] = URe + VRe; Im[I + J] = UIm + VIm;
+                        Re[I + J + Len / 2] = URe - VRe; Im[I + J + Len / 2] = UIm - VIm;
+                        const double NRe = WRe * WLenRe - WIm * WLenIm;
+                        WIm = WRe * WLenIm + WIm * WLenRe;
+                        WRe = NRe;
+                    }
+                }
+            }
+            for (int32 K = 1; K <= N / 2; ++K)
+                PwrAvg[K] += (Re[K] * Re[K] + Im[K] * Im[K]) / double(NumSlices);
+        }
+        const double LoMin = 60.0, HiMax = 10000.0;
+        const double LogSpan = FMath::Loge(HiMax / LoMin);
+        double BandE[NumBands] = {};
+        double Total = 1e-18, NumCent = 0.;
+        for (int32 K = 1; K < N / 2; ++K)
+        {
+            const double Hz = double(K) * double(Rate) / double(N);
+            const double P = PwrAvg[K];
+            Total += P;
+            NumCent += Hz * P;
+            if (Hz >= LoMin && Hz < HiMax)
+            {
+                const int32 B = FMath::Clamp(int32(FMath::FloorToDouble(double(NumBands) * FMath::Loge(Hz / LoMin) / LogSpan)), 0, NumBands - 1);
+                BandE[B] += P;
+            }
+        }
+        OutCentroidHz = NumCent / Total;
+        for (int32 B = 0; B < NumBands; ++B)
+            OutBandDb[B] = 10.0 * FMath::LogX(10.0, FMath::Max(BandE[B] / Total, 1e-9));
+    };
+
+    auto BandRmse = [](const double A[NumBands], const double B[NumBands]) -> double
+    {
+        double Sum = 0.;
+        for (int32 I = 0; I < NumBands; ++I) { const double D = A[I] - B[I]; Sum += D * D; }
+        return FMath::Sqrt(Sum / double(NumBands));
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Wave 3 Gate 1: 64-Tap Short FIR Cabin / Exhaust IR Verification
+    //    - Finite, unit-L2 energy normalized, zero-DC reflection tail, zero latency (tap 0 dominant)
+    //    - Measurably distinct across Chase vs Hood AND across all 6 vehicles
+    //    - Exact SIMD convolver impulse reproduction & zero DC/clipping on live voice output
+    // ------------------------------------------------------------------
+    const TourSound::EVehicleProfile All6[6] = {
+        TourSound::EVehicleProfile::GT3_V10,
+        TourSound::EVehicleProfile::GT3_Flat6,
+        TourSound::EVehicleProfile::GT3_V8_AMG,
+        TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+        TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+        TourSound::EVehicleProfile::EV_SU7Ultra
+    };
+    const TCHAR* All6Names[6] = {
+        TEXT("Huracan_V10"), TEXT("Porsche_992"), TEXT("AMG_V8"),
+        TEXT("BMW_M4_TTI6"), TEXT("McLaren_720S"), TEXT("SU7_Ultra_EV")
+    };
+
+    constexpr int32 FirN = TourAudio::FShortFirSpec::NumTaps;
+    float ChaseK[6][FirN], HoodK[6][FirN];
+    double MinPerspDiff = 1e9;
+    for (int32 C = 0; C < 6; ++C)
+    {
+        float KL[FirN], KR[FirN], HL[FirN], HR[FirN];
+        TourAudio::BuildVehicleFirKernel(All6[C], 0.f, KL, KR);
+        TourAudio::BuildVehicleFirKernel(All6[C], 1.f, HL, HR);
+
+        auto CheckKernel = [&](const TCHAR* Persp, const float* K)
+        {
+            bool bFin = true;
+            double Energy = 0., TailSum = 0.;
+            for (int32 T = 0; T < FirN; ++T)
+            {
+                bFin &= FMath::IsFinite(K[T]);
+                Energy += double(K[T]) * double(K[T]);
+                if (T > 0) TailSum += double(K[T]);
+            }
+            TestTrue(FString::Printf(TEXT("FIR %s %s finite, L2==1 (%.6f), zero-DC tail (%.6f), direct tap0>=0.85 (%.3f)"),
+                All6Names[C], Persp, Energy, TailSum, K[0]),
+                bFin && FMath::Abs(Energy - 1.0) < 1e-4 && FMath::Abs(TailSum) < 1e-4 && K[0] >= 0.85f);
+        };
+        CheckKernel(TEXT("ChaseL"), KL);
+        CheckKernel(TEXT("ChaseR"), KR);
+        CheckKernel(TEXT("HoodL"), HL);
+        CheckKernel(TEXT("HoodR"), HR);
+
+        double PerspDiffSq = 0.;
+        for (int32 T = 0; T < FirN; ++T)
+        {
+            ChaseK[C][T] = KL[T];
+            HoodK[C][T] = HL[T];
+            const double D = double(KL[T]) - double(HL[T]);
+            PerspDiffSq += D * D;
+        }
+        const double PerspDiff = FMath::Sqrt(PerspDiffSq);
+        MinPerspDiff = FMath::Min(MinPerspDiff, PerspDiff);
+        TestTrue(FString::Printf(TEXT("FIR %s Chase vs Hood differs measurably (L2=%.4f >= 0.20)"), All6Names[C], PerspDiff),
+            PerspDiff >= 0.20);
+    }
+
+    // Verify all 15 vehicle pairs have distinct Chase & Hood 64-tap FIR kernels.
+    double MinCrossChase = 1e9, MinCrossHood = 1e9;
+    for (int32 A = 0; A < 6; ++A)
+    {
+        for (int32 B = A + 1; B < 6; ++B)
+        {
+            double DiffC = 0., DiffH = 0.;
+            for (int32 T = 0; T < FirN; ++T)
+            {
+                const double DC = double(ChaseK[A][T]) - double(ChaseK[B][T]);
+                const double DH = double(HoodK[A][T]) - double(HoodK[B][T]);
+                DiffC += DC * DC;
+                DiffH += DH * DH;
+            }
+            MinCrossChase = FMath::Min(MinCrossChase, FMath::Sqrt(DiffC));
+            MinCrossHood = FMath::Min(MinCrossHood, FMath::Sqrt(DiffH));
+        }
+    }
+    TestTrue(FString::Printf(TEXT("FIR kernels differ across all 15 vehicle pairs (minChaseL2=%.4f >= 0.15, minHoodL2=%.4f >= 0.15)"),
+        MinCrossChase, MinCrossHood),
+        MinCrossChase >= 0.15 && MinCrossHood >= 0.15);
+
+    // Exact impulse-response reproduction check on SIMD FShortFirConvolver64.
+    {
+        TourAudio::FShortFirConvolver64 Conv;
+        Conv.Reset();
+        Conv.SetKernel(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1.f);
+        float RefL[FirN], RefR[FirN];
+        TourAudio::BuildVehicleFirKernel(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1.f, RefL, RefR);
+
+        float ImpL[TourSound::SubBlockMax] = {};
+        float ImpR[TourSound::SubBlockMax] = {};
+        float OutL[FirN] = {}, OutR[FirN] = {};
+        ImpL[0] = 1.f; ImpR[0] = 1.f;
+        Conv.ProcessBlock(ImpL, ImpR, TourSound::SubBlockMax);
+        for (int32 I = 0; I < TourSound::SubBlockMax; ++I) { OutL[I] = ImpL[I]; OutR[I] = ImpR[I]; }
+        FMemory::Memzero(ImpL, sizeof(ImpL));
+        FMemory::Memzero(ImpR, sizeof(ImpR));
+        Conv.ProcessBlock(ImpL, ImpR, TourSound::SubBlockMax);
+        for (int32 I = 0; I < TourSound::SubBlockMax; ++I) { OutL[TourSound::SubBlockMax + I] = ImpL[I]; OutR[TourSound::SubBlockMax + I] = ImpR[I]; }
+
+        float MaxErr = 0.f;
+        for (int32 T = 0; T < FirN; ++T)
+        {
+            MaxErr = FMath::Max(MaxErr, FMath::Abs(OutL[T] - RefL[T]));
+            MaxErr = FMath::Max(MaxErr, FMath::Abs(OutR[T] - RefR[T]));
+        }
+        TestTrue(FString::Printf(TEXT("SIMD 64-tap FIR convolver reproduces impulse response exactly (maxErr=%.2e < 1e-5)"), MaxErr),
+            MaxErr < 1e-5f);
+    }
+    AddInfo(FString::Printf(TEXT("Wave3 FIR Gate: minChaseVsHood=%.3f minCrossChase=%.3f minCrossHood=%.3f"),
+        MinPerspDiff, MinCrossChase, MinCrossHood));
+
+    // ------------------------------------------------------------------
+    // 2) Wave 3 Gate 2: Directional Rival Pass-By Soundfield
+    //    Approaching nose-on (ExhaustDot = -1) vs departing tail-on (ExhaustDot = +1)
+    //    for NA (AMG V8, Porsche 992), Turbo (BMW M4, McLaren 720S) & EV (SU7 Ultra)!
+    // ------------------------------------------------------------------
+    auto MeasureRivalOrientation = [&](TourSound::EVehicleProfile Prof, float Rpm, float TurboBoost, float ExhaustDot,
+        double OutBand[NumBands], double& OutCentHz, double& OutRms, float& OutPeak, double& OutDc)
+    {
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F;
+        F.Profile = TourSound::EVehicleProfile::GT3_V10;
+        F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f; F.Rivals = 1.f;
+        F.NumRivals = 1;
+        TourSound::FRivalFrame& R = F.RivalSlots[0];
+        R = {};
+        R.CarIndex = 1;
+        R.Profile = Prof;
+        R.DistanceM = 8.0f;
+        R.Pan = 0.0f;
+        R.FrontDot = 0.f;
+        R.ExhaustDot = ExhaustDot;
+        R.RadialVelMps = 0.f; // Hold Doppler constant to isolate pure directional soundfield shift!
+        R.SpeedKph = 210.f;
+        R.Rpm = Rpm;
+        R.RedlineRpm = 9000.f;
+        R.Gear = 4;
+        R.Throttle = 1.0f;
+        R.bPhysicsGearbox = (Prof != TourSound::EVehicleProfile::EV_SU7Ultra);
+        R.TurboBoost = TurboBoost;
+        R.MotorRpm = 20000.f;
+        R.MotorLoad = 0.92f;
+
+        TArray<float> Mono;
+        Mono.Reserve(48 * Blk);
+        double SumSq = 0., Sum = 0.;
+        OutPeak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < 88; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            if (B >= 40)
+            {
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], Rch = Buf[I * 2 + 1];
+                    bFin &= FMath::IsFinite(L) && FMath::IsFinite(Rch);
+                    OutPeak = FMath::Max(OutPeak, FMath::Max(FMath::Abs(L), FMath::Abs(Rch)));
+                    SumSq += double(L) * L + double(Rch) * Rch;
+                    Sum += double(L) + double(Rch);
+                    Mono.Add(0.5f * (L + Rch));
+                }
+            }
+        }
+        OutRms = FMath::Sqrt(SumSq / (2. * double(Mono.Num())));
+        OutDc = FMath::Abs(Sum / (2. * double(Mono.Num())));
+        ComputeSpectrum(Mono, OutBand, OutCentHz);
+        TestTrue(TEXT("Rival orientation render finite, peak < 0.885, DC < 0.002"),
+            bFin && OutPeak < 0.885f && OutDc < 0.002);
+    };
+
+    struct FRivalDirCase
+    {
+        const TCHAR* Name;
+        TourSound::EVehicleProfile Prof;
+        float Rpm;
+        float TurboBoost;
+        bool bExpectDepartBrighter;
+    };
+    const FRivalDirCase DirCases[5] = {
+        { TEXT("AMG_V8_NA"),       TourSound::EVehicleProfile::GT3_V8_AMG,              6200.f, 0.0f, true  },
+        { TEXT("Porsche_992_NA"),  TourSound::EVehicleProfile::GT3_Flat6,               8200.f, 0.0f, true  },
+        { TEXT("BMW_M4_Turbo"),    TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,       6000.f, 0.95f, false },
+        { TEXT("McLaren_720S_TT"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 7000.f, 0.95f, false },
+        { TEXT("SU7_Ultra_EV"),    TourSound::EVehicleProfile::EV_SU7Ultra,             6000.f, 0.0f, false },
+    };
+    for (int32 C = 0; C < 5; ++C)
+    {
+        double BandApp[NumBands], BandDep[NumBands];
+        double CentApp = 0., CentDep = 0., RmsApp = 0., RmsDep = 0., DcApp = 0., DcDep = 0.;
+        float PkApp = 0.f, PkDep = 0.f;
+        MeasureRivalOrientation(DirCases[C].Prof, DirCases[C].Rpm, DirCases[C].TurboBoost, -1.f, BandApp, CentApp, RmsApp, PkApp, DcApp);
+        MeasureRivalOrientation(DirCases[C].Prof, DirCases[C].Rpm, DirCases[C].TurboBoost, +1.f, BandDep, CentDep, RmsDep, PkDep, DcDep);
+        const double SpecShiftDb = BandRmse(BandApp, BandDep);
+        const bool bPolarityOk = DirCases[C].bExpectDepartBrighter ? (CentDep > CentApp * 1.08) : (CentApp > CentDep * 1.04);
+        const double MinShiftDb = (DirCases[C].Prof == TourSound::EVehicleProfile::EV_SU7Ultra) ? 1.2 : 3.0;
+        TestTrue(FString::Printf(TEXT("Wave3 Directional Rival %s: Nose(-1) vs Exhaust(+1) spectral shift %.2f dB >= %.1f dB, centroid %.0f Hz -> %.0f Hz"),
+            DirCases[C].Name, SpecShiftDb, MinShiftDb, CentApp, CentDep),
+            SpecShiftDb >= MinShiftDb && bPolarityOk);
+        AddInfo(FString::Printf(TEXT("Wave3 Rival Pass-By %s: RMSE=%.2fdB | Nose=%.0fHz(rms=%.4f) -> Exhaust=%.0fHz(rms=%.4f)"),
+            DirCases[C].Name, SpecShiftDb, CentApp, RmsApp, CentDep, RmsDep));
+    }
+
+    // ------------------------------------------------------------------
+    // 3) Wave 3 Gate 3: Trackside Barrier / Wall Slapback Early Reflection
+    //    - Exact 0.0 in open track (>= 6.0 m)
+    //    - Smooth monotonic activation < 6.0 m (1.5 m > 3.5 m > 0.0)
+    //    - Stereo wall pan localization (left wall -> L > R, right wall -> R > L)
+    //    - Zero feedback runaway & clean return to exact 0.0 in open track
+    // ------------------------------------------------------------------
+    {
+        TourSound::FFrame BaseF;
+        BaseF.Profile = TourSound::EVehicleProfile::GT3_Flat6;
+        BaseF.Master = 1.f; BaseF.Engine = 1.f; BaseF.Wind = 0.f; BaseF.Tires = 0.f; BaseF.Brakes = 0.f; BaseF.Ambience = 0.f;
+        BaseF.bPhysicsGearbox = true;
+        BaseF.Rpm = 7800.f; BaseF.RedlineRpm = 9250.f; BaseF.SpeedKph = 225.f; BaseF.Gear = 4; BaseF.Throttle = 1.f; BaseF.ForwardG = 0.75f;
+
+        auto RenderWall = [&](float WallDistM, float WallPan, TArray<float>& OutL, TArray<float>& OutR, float& OutGain, float& OutPeak, double& OutDc)
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F = BaseF;
+            F.WallDistanceM = WallDistM;
+            F.WallPan = WallPan;
+            OutL.Reset(); OutR.Reset();
+            OutL.Reserve(32 * Blk); OutR.Reserve(32 * Blk);
+            OutPeak = 0.f;
+            double Sum = 0.;
+            for (int32 B = 0; B < 64; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                if (B >= 32)
+                {
+                    for (int32 I = 0; I < Blk; ++I)
+                    {
+                        const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                        OutL.Add(L); OutR.Add(R);
+                        OutPeak = FMath::Max(OutPeak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                        Sum += double(L) + double(R);
+                    }
+                }
+            }
+            OutGain = V.GetWallSlapbackGain();
+            OutDc = FMath::Abs(Sum / (2. * double(OutL.Num())));
+        };
+
+        TArray<float> Open100L, Open100R, Open65L, Open65R, Mid35L, Mid35R, CloseLeftL, CloseLeftR, CloseRightL, CloseRightR;
+        float Gain100 = 0.f, Gain65 = 0.f, Gain35 = 0.f, Gain15L = 0.f, Gain15R = 0.f;
+        float Pk100 = 0.f, Pk65 = 0.f, Pk35 = 0.f, Pk15L = 0.f, Pk15R = 0.f;
+        double Dc100 = 0., Dc65 = 0., Dc35 = 0., Dc15L = 0., Dc15R = 0.;
+
+        RenderWall(100.f, 0.f, Open100L, Open100R, Gain100, Pk100, Dc100);
+        RenderWall(6.5f, -1.f, Open65L, Open65R, Gain65, Pk65, Dc65);
+        RenderWall(3.5f, -1.f, Mid35L, Mid35R, Gain35, Pk35, Dc35);
+        RenderWall(1.5f, -1.f, CloseLeftL, CloseLeftR, Gain15L, Pk15L, Dc15L);
+        RenderWall(1.5f, +1.f, CloseRightL, CloseRightR, Gain15R, Pk15R, Dc15R);
+
+        float MaxOpenDiff = 0.f;
+        double DiffCloseL_L = 0., DiffCloseL_R = 0., DiffCloseR_L = 0., DiffCloseR_R = 0.;
+        for (int32 I = 0; I < Open100L.Num(); ++I)
+        {
+            MaxOpenDiff = FMath::Max(MaxOpenDiff, FMath::Abs(Open100L[I] - Open65L[I]));
+            MaxOpenDiff = FMath::Max(MaxOpenDiff, FMath::Abs(Open100R[I] - Open65R[I]));
+            const double DLL = double(CloseLeftL[I]) - double(Open100L[I]);
+            const double DLR = double(CloseLeftR[I]) - double(Open100R[I]);
+            const double DRL = double(CloseRightL[I]) - double(Open100L[I]);
+            const double DRR = double(CloseRightR[I]) - double(Open100R[I]);
+            DiffCloseL_L += DLL * DLL; DiffCloseL_R += DLR * DLR;
+            DiffCloseR_L += DRL * DRL; DiffCloseR_R += DRR * DRR;
+        }
+        const double RmsDiffLL = FMath::Sqrt(DiffCloseL_L / double(Open100L.Num()));
+        const double RmsDiffLR = FMath::Sqrt(DiffCloseL_R / double(Open100L.Num()));
+        const double RmsDiffRL = FMath::Sqrt(DiffCloseR_L / double(Open100L.Num()));
+        const double RmsDiffRR = FMath::Sqrt(DiffCloseR_R / double(Open100L.Num()));
+
+        TestTrue(FString::Printf(TEXT("Wall Slapback exact 0.0 in open track (100m=%.6f, 6.5m=%.6f, maxPcmDiff=%.2e)"),
+            Gain100, Gain65, MaxOpenDiff),
+            Gain100 == 0.f && Gain65 == 0.f && MaxOpenDiff == 0.f);
+        TestTrue(FString::Printf(TEXT("Wall Slapback activates smoothly & monotonically < 6m (1.5m=%.4f > 3.5m=%.4f > 0, pk=%.4f < 0.885, dc=%.6f < 0.002)"),
+            Gain15L, Gain35, Pk15L, Dc15L),
+            Gain15L > Gain35 * 2.0f && Gain35 > 0.02f && Pk15L < 0.885f && Dc15L < 0.002);
+        TestTrue(FString::Printf(TEXT("Wall Slapback localizes toward wall side (LeftWall L=%.4f > R=%.4f; RightWall R=%.4f > L=%.4f)"),
+            RmsDiffLL, RmsDiffLR, RmsDiffRR, RmsDiffRL),
+            RmsDiffLL > RmsDiffLR * 2.5 && RmsDiffRR > RmsDiffRL * 2.5 && RmsDiffLL > 0.008);
+
+        // Verify smooth exit back to exact 0.0 in open track without clicks or feedback runaway.
+        TourSound::FVoice ExitV(Rate);
+        TourSound::FFrame F = BaseF;
+        F.WallDistanceM = 1.2f; F.WallPan = -1.f;
+        for (int32 B = 0; B < 40; ++B) ExitV.Render(F, Buf, Blk);
+        const float ActiveGain = ExitV.GetWallSlapbackGain();
+        F.WallDistanceM = 12.f;
+        for (int32 B = 0; B < 60; ++B) ExitV.Render(F, Buf, Blk);
+        const float ReturnedGain = ExitV.GetWallSlapbackGain();
+        TestTrue(FString::Printf(TEXT("Wall Slapback exits cleanly back to exact 0.0 in open track (%.4f -> %.6f)"),
+            ActiveGain, ReturnedGain),
+            ActiveGain > 0.12f && ReturnedGain == 0.f);
+        AddInfo(FString::Printf(TEXT("Wave3 Wall Slapback: 100m=%.4f 6.5m=%.4f 3.5m=%.4f 1.5m=%.4f | LeftDiff(L=%.4f,R=%.4f) RightDiff(L=%.4f,R=%.4f)"),
+            Gain100, Gain65, Gain35, Gain15L, RmsDiffLL, RmsDiffLR, RmsDiffRL, RmsDiffRR));
+    }
+
+    // ------------------------------------------------------------------
+    // 4) Wave 3 Full-Load CPU Budget (8-bus + 7 mixed directional rivals + 64-tap FIR + active wall slapback + scrapes)
+    //    Target < 0.35 ms / 512f (hard redline < 0.50 ms), peak < -1.1 dBFS (< 0.885).
+    // ------------------------------------------------------------------
+    {
+        TourSound::FVoice PackVoice(Rate);
+        TourSound::FFrame PF;
+        PF.Profile = TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S;
+        PF.Master = 1.f; PF.Engine = 1.f; PF.Rivals = 1.f; PF.Tires = 1.f; PF.Brakes = 1.f;
+        PF.Wind = 1.f; PF.Ambience = 1.f; PF.Impacts = 0.9f;
+        PF.Hood = 1.f; PF.bPhysicsGearbox = true;
+        PF.Rpm = 7500.f; PF.RedlineRpm = 8200.f; PF.SpeedKph = 240.f; PF.Gear = 5; PF.Throttle = 1.f; PF.ForwardG = 0.72f;
+        PF.TurboBoost = 0.95f;
+        PF.WallDistanceM = 2.0f; PF.WallPan = -0.9f; // Active wall slapback under full load!
+        for (int32 W = 0; W < 4; ++W) PF.Road.AddWheel(1.f, 0.10f, 0.25f, 0.f, 0.35f, 0.05f);
+        PF.NumRivals = TourSound::MaxRivals;
+        const TourSound::EVehicleProfile Grid[TourSound::MaxRivals] = {
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+            TourSound::EVehicleProfile::GT3_Flat6,
+            TourSound::EVehicleProfile::GT3_V10,
+            TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::EV_SU7Ultra
+        };
+        for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+        {
+            TourSound::FRivalFrame& RF = PF.RivalSlots[R];
+            RF = {};
+            RF.CarIndex = R + 1; RF.Profile = Grid[R];
+            RF.DistanceM = 6.f + 8.f * float(R); RF.Pan = (R % 2) ? 0.65f : -0.65f;
+            RF.FrontDot = (R < 2) ? -0.5f : 0.5f;
+            // Mix approaching nose-on (R=0,1 -> intake + turbo active!) AND departing tail-on (R=2..6 -> exhaust formants active!)
+            RF.ExhaustDot = (R < 2) ? -0.85f : 0.85f;
+            RF.RadialVelMps = (R < 2) ? +18.f : -14.f;
+            RF.SpeedKph = 242.f; RF.Rpm = 7600.f; RF.RedlineRpm = 8600.f;
+            RF.Gear = 5; RF.Throttle = 0.96f; RF.bPhysicsGearbox = true;
+            RF.TurboBoost = (R == 1 || R == 4) ? 0.92f : 0.f;
+            RF.MotorRpm = 20000.f; RF.MotorLoad = 0.90f;
+            RF.TireScrub = (R < 2) ? 0.55f : 0.f;
+        }
+        PF.ScrapeContacts[0] = { TourSound::EImpactMaterial::HardBarrier, 0.50f, 38.f, -0.8f, 2.f, true };
+        for (int32 B = 0; B < 24; ++B) PackVoice.Render(PF, Buf, Blk);
+        constexpr int32 BenchBlocks = 300;
+        double TotalSec = 0.;
+        float Peak = 0.f;
+        bool bFin = true;
+        for (int32 B = 0; B < BenchBlocks; ++B)
+        {
+            const double T0 = FPlatformTime::Seconds();
+            PackVoice.Render(PF, Buf, Blk);
+            TotalSec += FPlatformTime::Seconds() - T0;
+            for (float X : Buf) { bFin &= FMath::IsFinite(X); Peak = FMath::Max(Peak, FMath::Abs(X)); }
+        }
+        const double MeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        TestTrue(FString::Printf(TEXT("Wave3 full-load 8-bus + 7-rival (approach+depart) + 64-tap FIR + wall slapback stays finite, peak < 0.885 (%.4f), and < 0.35ms/512f (%.3f ms)"), Peak, MeanMs),
+            bFin && Peak < 0.885f && MeanMs < 0.35);
+        AddInfo(FString::Printf(TEXT("Wave3 Full-Load CPU: %.3f ms / 512f (pk=%.4f)"), MeanMs, Peak));
+    }
+
+    return true;
+}
 #endif

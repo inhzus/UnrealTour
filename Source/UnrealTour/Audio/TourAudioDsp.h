@@ -78,7 +78,7 @@ struct FEngineAudioProfile
     float LoadBoostScale = 0.72f;
     float MasterEngineGain = 0.71f;       // Shared pre-formant base gain (keeps Rival SNR 100% calibrated!)
     float EgoFormantMakeupGain = 0.81f;   // Compensates Ego 4-band stationary formant gain back to target WOT LUFS
-    float HoodMakeupGain = 0.78f;         // Keeps Hood/Chase loudness balanced so Hood 5m Rival SNR stays calibrated (~-6.8 dB)
+    float HoodMakeupGain = 0.72f;         // Keeps Hood/Chase loudness balanced so Hood 5m/35m/80m Rival SNR stays dead-center at -6.5 dB
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
     float SatAsym = 0.14f;
@@ -748,6 +748,499 @@ struct FStereoBiquad
         R = OutR;
     }
 };
+
+// Zero-allocation mono Direct Form II Transposed biquad filter (Hero rival directional formants & wall slapback BP).
+struct FMonoBiquad
+{
+    float B0 = 1.f, B1 = 0.f, B2 = 0.f, A1 = 0.f, A2 = 0.f;
+    float Z1 = 0.f, Z2 = 0.f;
+    bool bBypass = true;
+
+    void Reset()
+    {
+        Z1 = Z2 = 0.f;
+    }
+
+    void SetBypass()
+    {
+        B0 = 1.f; B1 = 0.f; B2 = 0.f; A1 = 0.f; A2 = 0.f;
+        bBypass = true;
+    }
+
+    void SetPeaking(float SampleRate, float Hz, float Q, float GainDb)
+    {
+        if (FMath::Abs(GainDb) < 0.05f || Hz <= 15.f || SampleRate <= 1000.f)
+        {
+            SetBypass();
+            return;
+        }
+        const float SafeHz = FMath::Clamp(Hz, 20.f, SampleRate * 0.45f);
+        const float SafeQ = FMath::Max(Q, 0.25f);
+        const float A = FMath::Pow(10.f, GainDb * 0.025f);
+        const float W0 = 2.f * UE_PI * (SafeHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * SafeQ);
+        const float InvA0 = 1.f / (1.f + Alpha / A);
+        B0 = (1.f + Alpha * A) * InvA0;
+        B1 = (-2.f * CosW0) * InvA0;
+        B2 = (1.f - Alpha * A) * InvA0;
+        A1 = (-2.f * CosW0) * InvA0;
+        A2 = (1.f - Alpha / A) * InvA0;
+        bBypass = false;
+    }
+
+    void SetLowPass(float SampleRate, float Hz, float Q = 0.7071f)
+    {
+        if (SampleRate <= 1000.f || Hz >= SampleRate * 0.46f)
+        {
+            SetBypass();
+            return;
+        }
+        const float SafeHz = FMath::Clamp(Hz, 40.f, SampleRate * 0.45f);
+        const float SafeQ = FMath::Max(Q, 0.35f);
+        const float W0 = 2.f * UE_PI * (SafeHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * SafeQ);
+        const float OneMinusCos = 1.f - CosW0;
+        const float InvA0 = 1.f / (1.f + Alpha);
+        B0 = (0.5f * OneMinusCos) * InvA0;
+        B1 = OneMinusCos * InvA0;
+        B2 = (0.5f * OneMinusCos) * InvA0;
+        A1 = (-2.f * CosW0) * InvA0;
+        A2 = (1.f - Alpha) * InvA0;
+        bBypass = false;
+    }
+
+    void SetBandPass(float SampleRate, float LoHz, float HiHz)
+    {
+        if (SampleRate <= 1000.f || HiHz <= LoHz + 20.f)
+        {
+            SetBypass();
+            return;
+        }
+        const float SafeLo = FMath::Clamp(LoHz, 40.f, SampleRate * 0.40f);
+        const float SafeHi = FMath::Clamp(HiHz, SafeLo + 40.f, SampleRate * 0.45f);
+        const float CenterHz = FMath::Sqrt(SafeLo * SafeHi);
+        const float Q = FMath::Clamp(CenterHz / FMath::Max(SafeHi - SafeLo, 40.f), 0.35f, 4.0f);
+        const float W0 = 2.f * UE_PI * (CenterHz / SampleRate);
+        const float CosW0 = FMath::Cos(W0);
+        const float Alpha = FMath::Sin(W0) / (2.f * Q);
+        const float InvA0 = 1.f / (1.f + Alpha);
+        B0 = Alpha * InvA0;
+        B1 = 0.f;
+        B2 = -Alpha * InvA0;
+        A1 = (-2.f * CosW0) * InvA0;
+        A2 = (1.f - Alpha) * InvA0;
+        bBypass = false;
+    }
+
+    FORCEINLINE float Process(float X)
+    {
+        if (bBypass) return X;
+        const float Y = B0 * X + Z1;
+        Z1 = B1 * X - A1 * Y + Z2;
+        Z2 = B2 * X - A2 * Y;
+        return Y;
+    }
+};
+
+// Wave 3: 64-tap (1.33 ms @ 48 kHz) physically grounded cabin / tailpipe short FIR impulse-response generator & SIMD convolver.
+// Zero heap allocations, zero latency (direct path at tap 0), exact L2 energy normalization (RMS-neutral), zero-DC reflection tail.
+struct FShortFirSpec
+{
+    static constexpr int32 NumTaps = 64;
+    static constexpr int32 NumReflections = 6;
+
+    struct FTap
+    {
+        int32 Delay;
+        float Gain;
+        int32 StereoShift;
+    };
+
+    float WetStrength;   // L2 reflection energy weight [0..0.48], direct tap0 = sqrt(1 - Wet^2)
+    float TailLpCoef;    // 0.0 = bright crisp metallic/glass reflections, up to 0.72 = warm insulated/long-pipe tail
+    float Dispersion;    // +/-1 tap local scattering weight (0.08 = sharp metallic tip, 0.30 = broad floor/cabin)
+    FTap Taps[NumReflections];
+};
+
+inline const FShortFirSpec& GetVehicleFirSpec(TourSound::EVehicleProfile Profile, bool bHood)
+{
+    // 1. Lamborghini Huracan GT3 EVO2 (5.2L Mid-Rear NA V10)
+    static constexpr FShortFirSpec HuracanChase = {
+        0.28f, 0.22f, 0.16f,
+        {{6, 0.56f, 1}, {12, -0.44f, -1}, {19, 0.36f, 2}, {28, -0.28f, -1}, {39, 0.21f, 1}, {52, -0.15f, -2}}
+    };
+    static constexpr FShortFirSpec HuracanHood = {
+        0.30f, 0.20f, 0.16f,
+        {{8, -0.44f, 1}, {17, 0.48f, -2}, {26, -0.34f, 1}, {34, 0.28f, -1}, {44, -0.22f, 2}, {54, 0.16f, -1}}
+    };
+
+    // 2. Porsche 911 GT3 R (992) (4.2L Rear NA Flat-6: crisp ultra-short metallic tailpipe shimmer & close firewall/roll-cage)
+    static constexpr FShortFirSpec PorscheChase = {
+        0.32f, 0.06f, 0.10f,
+        {{4, 0.62f, 1}, {8, -0.52f, -1}, {13, 0.42f, 1}, {20, -0.32f, -1}, {29, 0.22f, 2}, {41, -0.14f, -1}}
+    };
+    static constexpr FShortFirSpec PorscheHood = {
+        0.30f, 0.24f, 0.16f,
+        {{7, 0.52f, 1}, {14, -0.42f, -2}, {22, 0.36f, 1}, {32, -0.28f, -1}, {43, 0.22f, 2}, {54, -0.15f, -1}}
+    };
+
+    // 3. Mercedes-AMG GT3 Evo (6.2L Front-Mid NA V8: deep long-pipe floor resonance & warm long-hood cabin)
+    static constexpr FShortFirSpec AmgChase = {
+        0.34f, 0.58f, 0.28f,
+        {{14, 0.56f, 1}, {23, 0.44f, -2}, {33, -0.34f, 1}, {43, 0.28f, -2}, {52, -0.20f, 1}, {59, 0.15f, -1}}
+    };
+    static constexpr FShortFirSpec AmgHood = {
+        0.38f, 0.68f, 0.32f,
+        {{18, 0.52f, 2}, {28, 0.42f, -2}, {38, -0.32f, 1}, {47, 0.26f, -1}, {55, -0.19f, 2}, {60, 0.14f, -1}}
+    };
+
+    // 4. BMW M4 GT3 (3.0L Front TT-I6: post-turbo damped side-pipe & insulated front-engine GT3 cabin)
+    static constexpr FShortFirSpec BmwChase = {
+        0.32f, 0.46f, 0.22f,
+        {{11, 0.52f, 1}, {19, -0.40f, -1}, {29, 0.34f, 2}, {39, -0.26f, -2}, {48, 0.20f, 1}, {57, -0.14f, -1}}
+    };
+    static constexpr FShortFirSpec BmwHood = {
+        0.36f, 0.62f, 0.28f,
+        {{15, 0.48f, 2}, {25, -0.38f, -1}, {35, 0.32f, 2}, {45, -0.25f, -2}, {53, 0.18f, 1}, {60, -0.13f, -1}}
+    };
+
+    // 5. McLaren 720S GT3 (4.0L Mid-Rear Flat-Plane TT V8: short top-exit collector & hollow Carbon MonoCage II tub)
+    static constexpr FShortFirSpec McLarenChase = {
+        0.33f, 0.24f, 0.14f,
+        {{7, 0.56f, 1}, {14, -0.44f, -1}, {22, 0.36f, 2}, {31, -0.28f, -1}, {42, 0.20f, 1}, {53, -0.15f, -2}}
+    };
+    static constexpr FShortFirSpec McLarenHood = {
+        0.38f, 0.18f, 0.16f,
+        {{10, 0.58f, 1}, {19, 0.44f, -1}, {28, -0.40f, 2}, {38, 0.32f, -2}, {48, -0.24f, 1}, {57, 0.18f, -1}}
+    };
+
+    // 6. Xiaomi SU7 Ultra (Tri-Motor 800V EV: clean aero rear diffuser & quiet glass-roof cabin, high L/R correlation)
+    static constexpr FShortFirSpec EvChase = {
+        0.20f, 0.16f, 0.12f,
+        {{11, 0.52f, 0}, {20, -0.42f, 1}, {31, 0.32f, 0}, {43, -0.24f, -1}, {54, 0.16f, 0}, {60, -0.11f, 0}}
+    };
+    static constexpr FShortFirSpec EvHood = {
+        0.28f, 0.30f, 0.18f,
+        {{14, 0.50f, 0}, {24, 0.38f, 1}, {35, -0.30f, 0}, {46, 0.22f, -1}, {55, -0.16f, 0}, {61, 0.11f, 0}}
+    };
+
+    switch (Profile)
+    {
+    case TourSound::EVehicleProfile::GT3_Flat6:
+        return bHood ? PorscheHood : PorscheChase;
+    case TourSound::EVehicleProfile::GT3_V8_AMG:
+        return bHood ? AmgHood : AmgChase;
+    case TourSound::EVehicleProfile::GT3_TurboI6_BmwM4:
+        return bHood ? BmwHood : BmwChase;
+    case TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S:
+        return bHood ? McLarenHood : McLarenChase;
+    case TourSound::EVehicleProfile::EV_SU7Ultra:
+        return bHood ? EvHood : EvChase;
+    case TourSound::EVehicleProfile::GT3_V10:
+    default:
+        return bHood ? HuracanHood : HuracanChase;
+    }
+}
+
+// Build exact unit-L2-normalized 64-tap stereo FIR kernel from a single perspective spec (zero-DC reflection tail).
+inline void BuildFirKernelFromSpec(const FShortFirSpec& Spec, float OutL[FShortFirSpec::NumTaps], float OutR[FShortFirSpec::NumTaps])
+{
+    constexpr int32 N = FShortFirSpec::NumTaps;
+    float TailL[N] = {};
+    float TailR[N] = {};
+
+    auto AddScatteredTap = [&](float* Tail, int32 Center, float Gain)
+    {
+        if (Center >= 1 && Center < N)
+            Tail[Center] += Gain;
+        const float Wing = Gain * Spec.Dispersion;
+        if (Center - 1 >= 1 && Center - 1 < N)
+            Tail[Center - 1] += Wing;
+        if (Center + 1 >= 1 && Center + 1 < N)
+            Tail[Center + 1] += Wing;
+    };
+
+    for (int32 T = 0; T < FShortFirSpec::NumReflections; ++T)
+    {
+        const FShortFirSpec::FTap& Tap = Spec.Taps[T];
+        AddScatteredTap(TailL, FMath::Clamp(Tap.Delay, 2, N - 2), Tap.Gain);
+        AddScatteredTap(TailR, FMath::Clamp(Tap.Delay + Tap.StereoShift, 2, N - 2), Tap.Gain);
+    }
+
+    // Apply physical surface damping along the reflection tail (taps 1..63).
+    const float Damp = FMath::Clamp(Spec.TailLpCoef, 0.f, 0.80f);
+    if (Damp > 0.001f)
+    {
+        float PrevL = 0.f, PrevR = 0.f;
+        const float Keep = 1.f - Damp;
+        for (int32 K = 1; K < N; ++K)
+        {
+            PrevL = Keep * TailL[K] + Damp * PrevL;
+            PrevR = Keep * TailR[K] + Damp * PrevR;
+            TailL[K] = PrevL;
+            TailR[K] = PrevR;
+        }
+    }
+
+    // Zero-DC reflection tail guarantee + exact unit L2 energy normalization on direct + wet blend.
+    auto FinalizeChannel = [&](float* Tail, float* Out)
+    {
+        double Mean = 0.0;
+        for (int32 K = 1; K < N; ++K) Mean += double(Tail[K]);
+        Mean /= double(N - 1);
+        double TailEnergy = 0.0;
+        for (int32 K = 1; K < N; ++K)
+        {
+            Tail[K] = float(double(Tail[K]) - Mean);
+            TailEnergy += double(Tail[K]) * double(Tail[K]);
+        }
+        const float Wet = FMath::Clamp(Spec.WetStrength, 0.f, 0.48f);
+        const float Direct = FMath::Sqrt(FMath::Max(1.f - Wet * Wet, 0.01f));
+        const float TailScale = (TailEnergy > 1e-12) ? (Wet / float(FMath::Sqrt(TailEnergy))) : 0.f;
+
+        Out[0] = Direct;
+        double TotalEnergy = double(Out[0]) * double(Out[0]);
+        for (int32 K = 1; K < N; ++K)
+        {
+            Out[K] = Tail[K] * TailScale;
+            TotalEnergy += double(Out[K]) * double(Out[K]);
+        }
+        const float InvNorm = (TotalEnergy > 1e-12) ? float(1.0 / FMath::Sqrt(TotalEnergy)) : 1.f;
+        for (int32 K = 0; K < N; ++K)
+        {
+            Out[K] *= InvNorm;
+        }
+    };
+
+    FinalizeChannel(TailL, OutL);
+    FinalizeChannel(TailR, OutR);
+}
+
+// Build smooth perspective-interpolated, exact unit-L2-normalized 64-tap stereo FIR kernel for any vehicle & Hood blend [0..1].
+inline void BuildVehicleFirKernel(TourSound::EVehicleProfile Profile, float HoodAmt,
+    float OutL[FShortFirSpec::NumTaps], float OutR[FShortFirSpec::NumTaps])
+{
+    constexpr int32 N = FShortFirSpec::NumTaps;
+    const float H = FMath::Clamp(HoodAmt, 0.f, 1.f);
+    if (H <= 0.001f)
+    {
+        BuildFirKernelFromSpec(GetVehicleFirSpec(Profile, false), OutL, OutR);
+        return;
+    }
+    if (H >= 0.999f)
+    {
+        BuildFirKernelFromSpec(GetVehicleFirSpec(Profile, true), OutL, OutR);
+        return;
+    }
+
+    float ChaseL[N], ChaseR[N], HoodL[N], HoodR[N];
+    BuildFirKernelFromSpec(GetVehicleFirSpec(Profile, false), ChaseL, ChaseR);
+    BuildFirKernelFromSpec(GetVehicleFirSpec(Profile, true), HoodL, HoodR);
+
+    double EnergyL = 0.0, EnergyR = 0.0;
+    for (int32 K = 0; K < N; ++K)
+    {
+        OutL[K] = FMath::Lerp(ChaseL[K], HoodL[K], H);
+        OutR[K] = FMath::Lerp(ChaseR[K], HoodR[K], H);
+        EnergyL += double(OutL[K]) * double(OutL[K]);
+        EnergyR += double(OutR[K]) * double(OutR[K]);
+    }
+    const float InvL = (EnergyL > 1e-12) ? float(1.0 / FMath::Sqrt(EnergyL)) : 1.f;
+    const float InvR = (EnergyR > 1e-12) ? float(1.0 / FMath::Sqrt(EnergyR)) : 1.f;
+    for (int32 K = 0; K < N; ++K)
+    {
+        OutL[K] *= InvL;
+        OutR[K] *= InvR;
+    }
+}
+
+// Zero-allocation SIMD 64-tap stereo FIR convolver using contiguous linear history (zero modulo branches).
+struct FShortFirConvolver64
+{
+    static constexpr int32 NumTaps = FShortFirSpec::NumTaps;
+    static constexpr int32 HistLen = (NumTaps - 1) + TourSound::SubBlockMax;
+
+    alignas(16) float RevKernelL[NumTaps] = {};
+    alignas(16) float RevKernelR[NumTaps] = {};
+    alignas(16) float HistL[HistLen] = {};
+    alignas(16) float HistR[HistLen] = {};
+    bool bKernelReady = false;
+
+    void Reset()
+    {
+        FMemory::Memzero(HistL, sizeof(HistL));
+        FMemory::Memzero(HistR, sizeof(HistR));
+        bKernelReady = false;
+    }
+
+    void SetKernel(TourSound::EVehicleProfile Profile, float HoodAmt)
+    {
+        float KernelL[NumTaps], KernelR[NumTaps];
+        BuildVehicleFirKernel(Profile, HoodAmt, KernelL, KernelR);
+        // Store time-reversed so convolution is a contiguous forward SIMD dot product with Hist[I..I+63].
+        for (int32 K = 0; K < NumTaps; ++K)
+        {
+            RevKernelL[K] = KernelL[(NumTaps - 1) - K];
+            RevKernelR[K] = KernelR[(NumTaps - 1) - K];
+        }
+        bKernelReady = true;
+    }
+
+    void ProcessBlock(float* RESTRICT BufL, float* RESTRICT BufR, int32 Count)
+    {
+        if (!bKernelReady || Count <= 0 || Count > TourSound::SubBlockMax) return;
+
+        // Append current sub-block into contiguous sliding window after the 63 prior history samples.
+        FMemory::Memcpy(HistL + (NumTaps - 1), BufL, sizeof(float) * Count);
+        FMemory::Memcpy(HistR + (NumTaps - 1), BufR, sizeof(float) * Count);
+
+        const float* RESTRICT KrnL = RevKernelL;
+        const float* RESTRICT KrnR = RevKernelR;
+
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float* RESTRICT SrcL = HistL + I;
+            const float* RESTRICT SrcR = HistR + I;
+            VectorRegister4Float SumL = VectorZeroFloat();
+            VectorRegister4Float SumR = VectorZeroFloat();
+            for (int32 K = 0; K < NumTaps; K += 4)
+            {
+                SumL = VectorMultiplyAdd(VectorLoad(SrcL + K), VectorLoadAligned(KrnL + K), SumL);
+                SumR = VectorMultiplyAdd(VectorLoad(SrcR + K), VectorLoadAligned(KrnR + K), SumR);
+            }
+            alignas(16) float TmpL[4];
+            alignas(16) float TmpR[4];
+            VectorStoreAligned(SumL, TmpL);
+            VectorStoreAligned(SumR, TmpR);
+            BufL[I] = (TmpL[0] + TmpL[1]) + (TmpL[2] + TmpL[3]);
+            BufR[I] = (TmpR[0] + TmpR[1]) + (TmpR[2] + TmpR[3]);
+        }
+
+        // Shift trailing 63 samples to the front for the next sub-block.
+        FMemory::Memmove(HistL, HistL + Count, sizeof(float) * (NumTaps - 1));
+        FMemory::Memmove(HistR, HistR + Count, sizeof(float) * (NumTaps - 1));
+    }
+};
+
+// Wave 3: Feed-forward trackside barrier / concrete wall slapback early reflection (4-18 ms, 600-4500 Hz BP, zero feedback).
+// Stays exact 0.0 (and zero CPU) when WallDistanceM >= WallSlapbackMaxDistM (open track).
+struct FWallSlapbackDelay
+{
+    static constexpr int32 BufSize = 1024; // 21.3 ms @ 48 kHz (covers full 4-18 ms + 2nd scatter tap)
+    float Buf[BufSize] = {};
+    int32 Cursor = 0;
+    FMonoBiquad BandPass;
+    bool bFilterInit = false;
+    bool bDirty = false;
+
+    void Reset()
+    {
+        FMemory::Memzero(Buf, sizeof(Buf));
+        Cursor = 0;
+        BandPass.Reset();
+        bFilterInit = false;
+        bDirty = false;
+    }
+
+    void ClearIfDirty()
+    {
+        if (bDirty)
+        {
+            FMemory::Memzero(Buf, sizeof(Buf));
+            Cursor = 0;
+            BandPass.Reset();
+            bDirty = false;
+        }
+    }
+
+    void ProcessBlock(float* RESTRICT BufL, float* RESTRICT BufR, int32 Count, float SampleRate,
+        float DelaySamplesStart, float DelaySamplesEnd, float GainLStart, float GainLEnd,
+        float GainRStart, float GainREnd)
+    {
+        if (Count <= 0) return;
+        if (!bFilterInit)
+        {
+            BandPass.SetBandPass(SampleRate, 600.f, 4500.f);
+            bFilterInit = true;
+        }
+        bDirty = true;
+
+        const float InvN = 1.f / float(Count);
+        const float DelayStep = (DelaySamplesEnd - DelaySamplesStart) * InvN;
+        const float StepL = (GainLEnd - GainLStart) * InvN;
+        const float StepR = (GainREnd - GainRStart) * InvN;
+        float Delay = DelaySamplesStart;
+        float GL = GainLStart;
+        float GR = GainRStart;
+
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float Mono = 0.5f * (BufL[I] + BufR[I]);
+            const float Filt = BandPass.Process(Mono);
+            Buf[Cursor] = Filt;
+
+            const float SafeD1 = FMath::Clamp(Delay, 16.f, float(BufSize - 8));
+            const int32 I1 = int32(SafeD1);
+            const float F1 = SafeD1 - float(I1);
+            const int32 P1A = (Cursor - I1) & (BufSize - 1);
+            const int32 P1B = (P1A - 1) & (BufSize - 1);
+            const float Tap1 = Buf[P1A] + F1 * (Buf[P1B] - Buf[P1A]);
+
+            // Subtle secondary diffuse wall-post scatter tap (+1.18x delay @ -10 dB, strictly feed-forward).
+            const float SafeD2 = FMath::Clamp(SafeD1 * 1.18f, 20.f, float(BufSize - 4));
+            const int32 I2 = int32(SafeD2);
+            const int32 P2A = (Cursor - I2) & (BufSize - 1);
+            const float Tap2 = Buf[P2A];
+
+            const float Slap = Tap1 + 0.30f * Tap2;
+            BufL[I] += Slap * GL;
+            BufR[I] += Slap * GR;
+
+            Cursor = (Cursor + 1) & (BufSize - 1);
+            Delay += DelayStep;
+            GL += StepL;
+            GR += StepR;
+        }
+    }
+};
+
+// Wave 3: Select the 2 most acoustically identifying stationary exhaust formants per GT3 vehicle for Hero rivals
+// (plus RMS-preserving makeup gain when RearFactor == 1.0 so calibrated 5/15/35/80 m rival SNR stays locked).
+inline void GetRivalSignatureFormants(TourSound::EVehicleProfile Profile, FFormantBand& Out0, FFormantBand& Out1, float& OutRearMakeup)
+{
+    const FEngineAudioProfile& P = GetEngineAudioProfile(Profile);
+    switch (Profile)
+    {
+    case TourSound::EVehicleProfile::GT3_Flat6:
+        Out0 = P.Formants[0]; // 300 Hz lean cut
+        Out1 = P.Formants[2]; // 5600 Hz metallic chainsaw shriek
+        OutRearMakeup = 0.72f;
+        break;
+    case TourSound::EVehicleProfile::GT3_V8_AMG:
+        Out0 = P.Formants[0]; // 92 Hz long-pipe thunder
+        Out1 = P.Formants[2]; // 2200 Hz dark rolloff
+        OutRearMakeup = 0.90f;
+        break;
+    case TourSound::EVehicleProfile::GT3_TurboI6_BmwM4:
+        Out0 = P.Formants[1]; // 420 Hz post-turbo industrial chest
+        Out1 = P.Formants[2]; // 2800 Hz turbine HF valley
+        OutRearMakeup = 0.92f;
+        break;
+    case TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S:
+        Out0 = P.Formants[1]; // 1080 Hz top-exit flat-plane bark
+        Out1 = P.Formants[2]; // 3800 Hz turbine HF valley
+        OutRearMakeup = 0.86f;
+        break;
+    case TourSound::EVehicleProfile::GT3_V10:
+    default:
+        Out0 = P.Formants[0];           // 340 Hz warm equal-length collector
+        Out1 = {2400.f, 1.05f, 3.6f};   // Smooth 2.4 kHz V10 upper-mid harmonic howl (zero harshness in 8-car pack)
+        OutRearMakeup = 0.90f;
+        break;
+    }
+}
 
 // Deterministic lock-free xorshift32 noise generator for audio-thread synthesis.
 struct FRng

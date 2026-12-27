@@ -465,6 +465,288 @@ bool FTourAudioBenchTest::RunTest(const FString&)
     RenderWave2BlindClip(TEXT("Wave2_BMW_M4_TTI6_BlindTest"), TourSound::EVehicleProfile::GT3_TurboI6_BmwM4, 4100.f, 7200.f);
     RenderWave2BlindClip(TEXT("Wave2_McLaren_720S_BlindTest"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 4600.f, 8200.f);
 
+    // 9f. Wave 3 Standardized 6-Car A/B Blind-Test Audition Pack (12-sec Chase + Hood per car + 18-sec 6-car medley).
+    //     Written strictly OUTSIDE the git repo into the owner scratch audition folder when present.
+    {
+        const FString ScratchParent = TEXT("C:/Users/suun/AppData/Roaming/orca/chat-scratch/842c5d966c8e8b331ba5cfd47e24daaf");
+        const FString AuditionDir = IFileManager::Get().DirectoryExists(*ScratchParent)
+            ? FPaths::Combine(ScratchParent, TEXT("audio_wave3_audition"))
+            : FPaths::Combine(Dir, TEXT("Wave3Audition"));
+        IFileManager::Get().MakeDirectory(*AuditionDir, true);
+
+        struct FAuditionCar
+        {
+            const TCHAR* Slug;
+            TourSound::EVehicleProfile Prof;
+            float IdleRpm;
+            float RedlineRpm;
+            bool bEv;
+        };
+        const FAuditionCar All6[6] = {
+            { TEXT("01_huracan_v10"),       TourSound::EVehicleProfile::GT3_V10,                 1350.f, 8600.f, false },
+            { TEXT("02_porsche_992_flat6"), TourSound::EVehicleProfile::GT3_Flat6,               1450.f, 9250.f, false },
+            { TEXT("03_amg_gt3_v8"),        TourSound::EVehicleProfile::GT3_V8_AMG,              1200.f, 7500.f, false },
+            { TEXT("04_bmw_m4_tti6"),       TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,       1250.f, 7300.f, false },
+            { TEXT("05_mclaren_720s_ttv8"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1350.f, 8200.f, false },
+            { TEXT("06_su7_ultra_ev"),      TourSound::EVehicleProfile::EV_SU7Ultra,              950.f, 8200.f, true  },
+        };
+
+        auto Script12s = [&](const FAuditionCar& Car, float Hood, TourSound::FFrame& F, double T)
+        {
+            Stem(F);
+            F.Profile = Car.Prof;
+            F.Hood = Hood;
+            F.bPhysicsGearbox = !Car.bEv;
+            F.RedlineRpm = Car.RedlineRpm;
+            F.WallDistanceM = 100.f;
+            F.WallPan = 0.f;
+
+            if (Car.bEv)
+            {
+                // Standardized 12s EV track script: 2 launch precharge blips -> WOT pull -> heavy regen -> corner exit.
+                F.Gear = 1;
+                if (T < 2.20)
+                {
+                    const bool bBlip1 = (T >= 0.45 && T < 0.85);
+                    const bool bBlip2 = (T >= 1.20 && T < 1.70);
+                    const float Pulse = bBlip1 ? 0.52f : (bBlip2 ? 0.84f : 0.f);
+                    F.SpeedKph = Pulse * 26.f;
+                    F.MotorRpm = Pulse * 8200.f;
+                    F.Throttle = Pulse;
+                    F.MotorLoad = Pulse * 0.85f;
+                    F.RegenLoad = 0.f;
+                    F.ForwardG = Pulse * 0.45f;
+                }
+                else if (T < 6.80)
+                {
+                    const float U = float((T - 2.20) / 4.60);
+                    F.SpeedKph = 25.f + 245.f * FMath::Pow(U, 0.72f);
+                    F.MotorRpm = F.SpeedKph / 350.f * 27200.f;
+                    F.Throttle = 1.f;
+                    F.MotorLoad = 0.96f;
+                    F.RegenLoad = 0.f;
+                    F.ForwardG = 0.95f;
+                    if (T >= 4.20 && T < 6.40) { F.WallDistanceM = 2.4f; F.WallPan = -0.85f; }
+                }
+                else if (T < 9.60)
+                {
+                    const float U = float((T - 6.80) / 2.80);
+                    F.SpeedKph = FMath::Max(75.f, 270.f - 195.f * U);
+                    F.MotorRpm = F.SpeedKph / 350.f * 27200.f;
+                    F.Throttle = 0.f;
+                    F.MotorLoad = 0.f;
+                    F.RegenLoad = 0.90f;
+                    F.ForwardG = -1.35f;
+                }
+                else
+                {
+                    const float U = float((T - 9.60) / 2.40);
+                    F.SpeedKph = 75.f + 115.f * U;
+                    F.MotorRpm = F.SpeedKph / 350.f * 27200.f;
+                    F.Throttle = FMath::Lerp(0.28f, 0.92f, U);
+                    F.MotorLoad = FMath::Lerp(0.32f, 0.90f, U);
+                    F.RegenLoad = 0.f;
+                    F.ForwardG = 0.55f;
+                }
+                return;
+            }
+
+            // Standardized 12s GT3 track script:
+            //   0.0-2.2s : Idle + 2 neutral rev blips
+            //   2.2-6.8s : 1st -> 4th WOT redline upshifts (with pit-wall slapback pass at 4.2-6.4s)
+            //   6.8-9.6s : Abrupt off-throttle heavy-brake triple downshift pops / turbo wastegate flutter
+            //   9.6-12.0s: Part-throttle corner-exit pull (2nd -> 3rd gear)
+            F.PhysicsShiftCut = 0.f;
+            F.PhysicsBlip = 0.f;
+            if (T < 2.20)
+            {
+                F.Gear = 1;
+                F.SpeedKph = 0.f;
+                float BlipRev = 0.f;
+                float Thr = 0.f;
+                if (T >= 0.45 && T < 0.85)
+                {
+                    const float U = float((T - 0.45) / 0.40);
+                    BlipRev = FMath::Sin(U * UE_PI) * 0.52f;
+                    Thr = (U < 0.55f) ? 0.65f : 0.f;
+                }
+                else if (T >= 1.20 && T < 1.75)
+                {
+                    const float U = float((T - 1.20) / 0.55);
+                    BlipRev = FMath::Sin(U * UE_PI) * 0.82f;
+                    Thr = (U < 0.55f) ? 0.92f : 0.f;
+                }
+                F.Rpm = FMath::Lerp(Car.IdleRpm, Car.RedlineRpm - 250.f, BlipRev);
+                F.Throttle = Thr;
+                F.ForwardG = 0.f;
+            }
+            else if (T < 6.80)
+            {
+                const double Pt = T - 2.20;
+                const int32 GearIdx = FMath::Clamp(int32(Pt / 1.15), 0, 3);
+                const float LocalT = float(FMath::Fmod(Pt, 1.15)) / 1.15f;
+                F.Gear = GearIdx + 1;
+                const float StartRpm = (GearIdx == 0) ? (Car.IdleRpm + 1400.f) : (Car.RedlineRpm * 0.69f);
+                F.Rpm = FMath::Lerp(StartRpm, Car.RedlineRpm - 90.f, LocalT);
+                F.SpeedKph = 40.f + 48.f * float(GearIdx) + 44.f * LocalT;
+                const bool bCut = (LocalT > 0.935f);
+                F.Throttle = bCut ? 0.f : 1.f;
+                F.PhysicsShiftCut = bCut ? 0.92f : 0.f;
+                F.ForwardG = 0.85f;
+                // Pit-wall straightaway slapback pass on 3rd & 4th gear WOT pull.
+                if (T >= 4.20 && T < 6.40) { F.WallDistanceM = 2.4f; F.WallPan = -0.85f; }
+            }
+            else if (T < 9.60)
+            {
+                const double Bt = T - 6.80;
+                const int32 Step = FMath::Clamp(int32(Bt / 0.70), 0, 3);
+                const float LocalT = float(FMath::Fmod(Bt, 0.70)) / 0.70f;
+                F.Gear = FMath::Max(1, 4 - Step);
+                const float BaseRpm = FMath::Lerp(Car.RedlineRpm * 0.91f, Car.RedlineRpm * 0.52f, LocalT);
+                const bool bDoBlip = (Step > 0 && LocalT < 0.16f);
+                F.Rpm = FMath::Clamp(BaseRpm + (bDoBlip ? 980.f : 0.f), Car.IdleRpm, Car.RedlineRpm);
+                F.SpeedKph = FMath::Max(62.f, 232.f - 58.f * float(Bt));
+                F.Throttle = 0.f;
+                F.PhysicsBlip = bDoBlip ? 0.88f : 0.f;
+                F.ForwardG = -1.45f;
+            }
+            else
+            {
+                const double Et = T - 9.60;
+                const bool bThird = (Et >= 1.35);
+                const float LocalT = bThird ? float((Et - 1.35) / 1.05) : float(Et / 1.35);
+                F.Gear = bThird ? 3 : 2;
+                const float StartRpm = bThird ? (Car.RedlineRpm * 0.66f) : (Car.RedlineRpm * 0.50f);
+                const float EndRpm = bThird ? (Car.RedlineRpm * 0.93f) : (Car.RedlineRpm * 0.94f);
+                F.Rpm = FMath::Lerp(StartRpm, EndRpm, LocalT);
+                F.SpeedKph = 72.f + 48.f * float(Et);
+                const bool bCut = (!bThird && LocalT > 0.94f);
+                F.Throttle = bCut ? 0.f : FMath::Clamp(0.28f + 0.68f * float(Et / 2.40), 0.25f, 0.96f);
+                F.PhysicsShiftCut = bCut ? 0.90f : 0.f;
+                F.ForwardG = 0.58f;
+            }
+        };
+
+        auto RenderToPath = [&](const FString& FullPath, const TCHAR* Label, double Seconds,
+            TFunctionRef<void(TourSound::FFrame&, double)> Script)
+        {
+            TourSound::FVoice Voice(Rate);
+            TourSound::FFrame Frame;
+            const int32 Total = int32(FMath::RoundToDouble(Seconds * Rate));
+            TArray<int16> Pcm;
+            Pcm.Reserve(Total * 2);
+            float Buffer[Block * 2];
+            float Peak = 0.f;
+            double SumSq = 0., Sum = 0.;
+            bool bFinite = true;
+            for (int32 At = 0; At < Total; At += Block)
+            {
+                const int32 Chunk = FMath::Min(Block, Total - At);
+                const double T = double(At) / double(Rate);
+                Script(Frame, T);
+                Voice.Render(Frame, Buffer, Chunk);
+                for (int32 I = 0; I < Chunk; ++I)
+                {
+                    const float L = Buffer[I * 2], R = Buffer[I * 2 + 1];
+                    bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SumSq += double(L) * L + double(R) * R;
+                    Sum += double(L) + double(R);
+                    Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(L, -1.f, 1.f) * 32767.f)));
+                    Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(R, -1.f, 1.f) * 32767.f)));
+                }
+            }
+            const double Rms = FMath::Sqrt(SumSq / (2. * double(FMath::Max(Total, 1))));
+            const double Dc = FMath::Abs(Sum / (2. * double(FMath::Max(Total, 1))));
+            TourAudioBench::WriteWav(FullPath, Pcm, Rate);
+            TestTrue(FString::Printf(TEXT("Wave3 Audition %s finite, peak < 0.885 (%.4f), |dc| < 0.002 (%.6f), active RMS > 0.03 (%.4f)"),
+                Label, Peak, Dc, Rms),
+                bFinite && Peak < 0.885f && Dc < 0.002 && Rms > 0.03);
+            AddInfo(FString::Printf(TEXT("Wave3 Audition %s -> %s (pk=%.4f, rms=%.4f, dc=%.6f)"),
+                Label, *FullPath, Peak, Rms, Dc));
+        };
+
+        for (int32 C = 0; C < 6; ++C)
+        {
+            const FAuditionCar& Car = All6[C];
+            const FString ChaseName = FString::Printf(TEXT("%s_chase_12s.wav"), Car.Slug);
+            const FString HoodName  = FString::Printf(TEXT("%s_hood_12s.wav"), Car.Slug);
+            RenderToPath(FPaths::Combine(AuditionDir, ChaseName), *ChaseName, 12.0,
+                [&](TourSound::FFrame& F, double T) { Script12s(Car, 0.f, F, T); });
+            RenderToPath(FPaths::Combine(AuditionDir, HoodName), *HoodName, 12.0,
+                [&](TourSound::FFrame& F, double T) { Script12s(Car, 1.f, F, T); });
+        }
+
+        // 18-second 6-car continuous 3-second medley WAV (all6_blind_test_medley.wav) with click-free 35 ms crossfades.
+        {
+            constexpr int32 SliceFrames = 3 * Rate;
+            constexpr int32 FadeFrames = int32(0.035 * Rate); // 35 ms smooth raised-cosine splice
+            constexpr int32 TotalMedleyFrames = 6 * SliceFrames;
+            TArray<float> MedleyL, MedleyR;
+            MedleyL.SetNumZeroed(TotalMedleyFrames);
+            MedleyR.SetNumZeroed(TotalMedleyFrames);
+
+            float Buffer[Block * 2];
+            for (int32 C = 0; C < 6; ++C)
+            {
+                const FAuditionCar& Car = All6[C];
+                TourSound::FVoice Voice(Rate);
+                TourSound::FFrame Frame;
+                // Warm up 0.25 s at start of WOT 3rd-gear pull so each 3s medley slice hits with instant signature impact.
+                for (int32 W = 0; W < 24; ++W)
+                {
+                    Script12s(Car, 0.f, Frame, 4.55);
+                    Voice.Render(Frame, Buffer, Block);
+                }
+                const int32 BaseOut = C * SliceFrames;
+                for (int32 At = 0; At < SliceFrames; At += Block)
+                {
+                    const int32 Chunk = FMath::Min(Block, SliceFrames - At);
+                    const double LocalT = double(At) / double(Rate);
+                    // Extract the most recognizable 3.0 s window (4.55s..7.55s: 3rd->4th WOT redline upshift + pit wall + abrupt lift/flutter/pop + 1st downshift!).
+                    Script12s(Car, 0.f, Frame, 4.55 + LocalT);
+                    Voice.Render(Frame, Buffer, Chunk);
+                    for (int32 I = 0; I < Chunk; ++I)
+                    {
+                        const int32 Pos = At + I;
+                        float Env = 1.f;
+                        if (Pos < FadeFrames)
+                            Env = 0.5f * (1.f - FMath::Cos(UE_PI * float(Pos) / float(FadeFrames)));
+                        else if (Pos >= SliceFrames - FadeFrames)
+                            Env = 0.5f * (1.f - FMath::Cos(UE_PI * float(SliceFrames - 1 - Pos) / float(FadeFrames)));
+                        MedleyL[BaseOut + Pos] = Buffer[I * 2] * Env;
+                        MedleyR[BaseOut + Pos] = Buffer[I * 2 + 1] * Env;
+                    }
+                }
+            }
+
+            TArray<int16> Pcm;
+            Pcm.Reserve(TotalMedleyFrames * 2);
+            float Peak = 0.f;
+            double SumSq = 0., Sum = 0.;
+            bool bFinite = true;
+            for (int32 I = 0; I < TotalMedleyFrames; ++I)
+            {
+                const float L = MedleyL[I], R = MedleyR[I];
+                bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                SumSq += double(L) * L + double(R) * R;
+                Sum += double(L) + double(R);
+                Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(L, -1.f, 1.f) * 32767.f)));
+                Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(R, -1.f, 1.f) * 32767.f)));
+            }
+            const double Rms = FMath::Sqrt(SumSq / (2. * double(TotalMedleyFrames)));
+            const double Dc = FMath::Abs(Sum / (2. * double(TotalMedleyFrames)));
+            const FString MedleyPath = FPaths::Combine(AuditionDir, TEXT("all6_blind_test_medley.wav"));
+            TourAudioBench::WriteWav(MedleyPath, Pcm, Rate);
+            TestTrue(FString::Printf(TEXT("Wave3 18s 6-car medley finite, peak < 0.885 (%.4f), |dc| < 0.002 (%.6f), RMS > 0.04 (%.4f)"),
+                Peak, Dc, Rms),
+                bFinite && Peak < 0.885f && Dc < 0.002 && Rms > 0.04);
+            AddInfo(FString::Printf(TEXT("Wave3 Audition Medley -> %s (18.0s, pk=%.4f, rms=%.4f, dc=%.6f)"),
+                *MedleyPath, Peak, Rms, Dc));
+        }
+    }
+
     // 10. Stage 1 full-load 8-bus + mixed-GT3 7-rival (V10 + Flat-6 + SU7) + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
     {
         TourSound::FVoice BenchVoice(Rate);

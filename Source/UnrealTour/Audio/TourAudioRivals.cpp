@@ -37,9 +37,19 @@ void FVoice::FRivalVoice::Reset()
     bBlipEngaged = false;
     for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = 0.0;
     for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = 0.0;
+    for (int32 I = 0; I < FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = 0.0;
     Gt3TurboSpoolPos = 0.0;
     EvLowPos = EvHighPos = EvRegenPos = SquealPos = KerbPos = 0.0;
     for (int32 I = 0; I < MaxRivalOneShots; ++I) OneShots[I] = {};
+    ExhaustFormant0.Reset();
+    ExhaustFormant0.SetBypass();
+    ExhaustFormant1.Reset();
+    ExhaustFormant1.SetBypass();
+    NoseLp.Reset();
+    NoseLp.SetBypass();
+    LastFilterProfile = EVehicleProfile::Count;
+    LastRearFactor = -1.f;
+    LastNoseFactor = -1.f;
     AirLp = 0.f;
     PrevGainL = PrevGainR = PrevRefGain = 0.f;
     Itd.Reset();
@@ -92,6 +102,7 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     const uint32 Seed = uint32(FMath::Max(CarIndex, 0) + 1);
     for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(Seed * 7919u + uint32(I) * 2311u);
     for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(Seed * 6131u + uint32(I) * 1997u);
+    for (int32 I = 0; I < FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(Seed * 5233u + uint32(I) * 1741u);
     Gt3TurboSpoolPos = double(Seed * 4817u);
     EvLowPos = double(Seed * 5381u);
     EvHighPos = double(Seed * 4219u);
@@ -277,9 +288,10 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.TurboFlutterCooldown = FMath::Max(0.f, RV.TurboFlutterCooldown - SubDt);
                     if (RV.PrevTurboBoost > 0.42f && TargetThr < 0.18f && RV.TurboFlutterCooldown <= 0.f && RV.DistanceM < 65.f)
                     {
+                        const float FlutterFrontScale = 0.78f + 0.42f * Unit(-RV.ExhaustDot);
                         if (const FSample* FlutS = PickOneShot(EngProf.WastegateFlutterGroup))
                             RV.TriggerOneShot(*FlutS, (0.92f + 0.20f * RV.PrevTurboBoost) * RV.Detune * RV.Doppler,
-                                EngProf.TurboFlutterGain * 0.82f * FMath::SmoothStep(0.32f, 0.95f, RV.PrevTurboBoost));
+                                EngProf.TurboFlutterGain * 0.82f * FlutterFrontScale * FMath::SmoothStep(0.32f, 0.95f, RV.PrevTurboBoost));
                         RV.TurboFlutterCooldown = 0.42f;
                     }
                 }
@@ -289,6 +301,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     RV.PrevTurboBoost = 0.f;
                 }
 
+                const float PopRearScale = 0.62f + 0.48f * Unit(RV.ExhaustDot);
                 RV.PopCooldown = FMath::Max(0.f, RV.PopCooldown - SubDt);
                 if (RV.PrevThrottle > 0.50f && TargetThr < 0.15f)
                 {
@@ -296,7 +309,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     if (RV.PopCooldown <= 0.f && RV.Rpm > 3400.f && RV.DistanceM < 65.f)
                     {
                         if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
-                            RV.TriggerOneShot(*PopS, (0.94f + 0.16f * Unit(RV.Rpm / FMath::Max(Src.RedlineRpm, 1000.f))) * RV.Detune * RV.Doppler, 0.52f);
+                            RV.TriggerOneShot(*PopS, (0.94f + 0.16f * Unit(RV.Rpm / FMath::Max(Src.RedlineRpm, 1000.f))) * RV.Detune * RV.Doppler, 0.52f * PopRearScale);
                         RV.PopCooldown = 0.14f;
                     }
                 }
@@ -308,7 +321,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     {
                         if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
                             RV.TriggerOneShot(*PopS, (0.88f + 0.26f * Rev + 0.06f * Rng.NextSigned()) * RV.Detune * RV.Doppler,
-                                0.40f + 0.26f * RV.Overrun);
+                                (0.40f + 0.26f * RV.Overrun) * PopRearScale);
                         RV.PopCooldown = 0.14f + 0.16f * FMath::Abs(Rng.NextSigned());
                     }
                 }
@@ -321,13 +334,13 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     {
                         RV.bCutEngaged = false;
                         if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
-                            RV.TriggerOneShot(*UpS, (0.94f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.78f);
+                            RV.TriggerOneShot(*UpS, (0.94f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.78f * PopRearScale);
                     }
                     if (RV.Blip > 0.35f && !RV.bBlipEngaged)
                     {
                         RV.bBlipEngaged = true;
                         if (const FSample* DnS = PickOneShot(EngProf.DownshiftBlipGroup))
-                            RV.TriggerOneShot(*DnS, (0.92f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.74f);
+                            RV.TriggerOneShot(*DnS, (0.92f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.74f * PopRearScale);
                     }
                     else if (RV.Blip < 0.12f)
                     {
@@ -339,12 +352,12 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     if (Src.Gear < RV.Gear)
                     {
                         if (const FSample* DnS = PickOneShot(EngProf.DownshiftBlipGroup))
-                            RV.TriggerOneShot(*DnS, (0.94f + 0.10f * Rev) * RV.Detune * RV.Doppler, 0.72f);
+                            RV.TriggerOneShot(*DnS, (0.94f + 0.10f * Rev) * RV.Detune * RV.Doppler, 0.72f * PopRearScale);
                     }
                     else
                     {
                         if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
-                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * RV.Throttle) * RV.Detune * RV.Doppler, 0.76f);
+                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * RV.Throttle) * RV.Detune * RV.Doppler, 0.76f * PopRearScale);
                     }
                 }
             }
@@ -456,6 +469,64 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float SatAsym = EngProf.SatAsym * RV.LoadSmooth * (0.40f + 0.60f * Rev);
                 const float SatNorm = 1.f / (1.f + 0.36f * (SatDrive - 1.f));
 
+                // Wave 3 (2): Directional Rival Pass-By Soundfield (ExhaustDot < 0 nose-on approach vs ExhaustDot > 0 tail-on departure).
+                const float NoseFactor = Unit(-RV.ExhaustDot);
+                const float RearFactor = Unit(RV.ExhaustDot);
+                FFormantBand SigF0, SigF1;
+                float RearMakeup = 1.f;
+                GetRivalSignatureFormants(RV.Profile, SigF0, SigF1, RearMakeup);
+                if (RV.LastFilterProfile != RV.Profile
+                    || FMath::Abs(RearFactor - RV.LastRearFactor) > 0.04f
+                    || FMath::Abs(NoseFactor - RV.LastNoseFactor) > 0.04f)
+                {
+                    if (RV.LastFilterProfile != RV.Profile)
+                    {
+                        RV.ExhaustFormant0.Reset();
+                        RV.ExhaustFormant1.Reset();
+                        RV.NoseLp.Reset();
+                    }
+                    const float FormantScale = 0.15f + 0.55f * RearFactor;
+                    RV.ExhaustFormant0.SetPeaking(Rate, SigF0.Hz, SigF0.Q, SigF0.GainDb * FormantScale);
+                    RV.ExhaustFormant1.SetPeaking(Rate, SigF1.Hz, SigF1.Q, SigF1.GainDb * FormantScale);
+                    if (NoseFactor > 0.05f)
+                        RV.NoseLp.SetLowPass(Rate, FMath::Lerp(6800.f, 1350.f, NoseFactor), 0.7071f);
+                    else
+                        RV.NoseLp.SetBypass();
+                    RV.LastFilterProfile = RV.Profile;
+                    RV.LastRearFactor = RearFactor;
+                    RV.LastNoseFactor = NoseFactor;
+                }
+                const float TailpipeOrientScale = (1.f - 0.34f * NoseFactor) * FMath::Lerp(1.f, RearMakeup, RearFactor);
+
+                // Dedicated front-intake stem emphasized on nose-on approach (skipped completely when departing -> 0 extra cycles!).
+                // Rear-engine Porsche 992 has its intake behind the rear axle so nose-on intake radiates less brightly than its rear tailpipe shriek.
+                const int32 IntakeCount = FMath::Clamp(EngProf.IntakeCount, 0, FEngineAudioProfile::MaxIntakeBands);
+                const float LayoutIntakeScale = (RV.Profile == EVehicleProfile::GT3_Flat6) ? 0.30f : 1.0f;
+                const float RivIntakeGain = (NoseFactor > 0.05f && IntakeCount > 0)
+                    ? ((0.06f + 0.54f * NoseFactor) * LayoutIntakeScale * (0.35f + 0.65f * RV.Throttle) * EngGain)
+                    : 0.f;
+                const bool bUseRivIntake = (RivIntakeGain > 0.004f);
+                int32 InHi = FMath::Max(0, IntakeCount - 1), InLo = 0;
+                float InWLo = 1.f, InWHi = 0.f;
+                double InStep0 = 1.0, InStep1 = 1.0;
+                const FSample* InSampleLo = nullptr;
+                const FSample* InSampleHi = nullptr;
+                if (bUseRivIntake)
+                {
+                    for (int32 I = 0; I < IntakeCount; ++I) { if (Rpm <= EngProf.IntakeRpms[I]) { InHi = I; break; } }
+                    InLo = FMath::Max(0, InHi - 1);
+                    const float InSpan = FMath::Max(EngProf.IntakeRpms[InHi] - EngProf.IntakeRpms[InLo], 1.f);
+                    const float InAlpha = (InLo == InHi) ? 0.f : Unit((Rpm - EngProf.IntakeRpms[InLo]) / InSpan);
+                    InWLo = FMath::Cos(InAlpha * 0.5f * UE_PI);
+                    InWHi = FMath::Sin(InAlpha * 0.5f * UE_PI);
+                    InStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InLo], 1.f), 0.50f, 1.55f) * PitchMul);
+                    InStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InHi], 1.f), 0.50f, 1.55f) * PitchMul);
+                    InSampleLo = Bank->GetSample(EngProf.IntakeSamples[InLo]);
+                    InSampleHi = (InHi != InLo) ? Bank->GetSample(EngProf.IntakeSamples[InHi]) : nullptr;
+                }
+
+                // Turbo compressor spool surges forward when approaching nose-on and recedes behind exhaust when departing.
+                const float TurboOrientScale = 1.0f + 1.55f * NoseFactor - 0.25f * RearFactor;
                 const FSample* RivTurboSample = (EngProf.bTurbocharged && RV.TurboBoost > 0.05f)
                     ? Bank->GetSample(EngProf.TurboSpoolSample) : nullptr;
                 const double RivTurboStep = RivTurboSample
@@ -464,7 +535,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     : 0.0;
                 const float RivTurboGain = RivTurboSample
                     ? (FMath::SmoothStep(0.08f, 0.95f, RV.TurboBoost) * (0.42f + 0.58f * RV.LoadSmooth)
-                        * EngProf.TurboSpoolGain * 0.85f)
+                        * EngProf.TurboSpoolGain * 0.95f * TurboOrientScale)
                     : 0.f;
 
                 for (int32 I = 0; I < Count; ++I)
@@ -484,6 +555,15 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     const float EngRaw = (OnS * OnWeight + OffS * OffWeight) * EngGain;
                     const float D = EngRaw * SatDrive;
                     float Mono = FastTanh(D + SatAsym * D * D) * SatNorm;
+                    Mono = RV.ExhaustFormant0.Process(Mono);
+                    Mono = RV.ExhaustFormant1.Process(Mono);
+                    Mono = RV.NoseLp.Process(Mono) * TailpipeOrientScale;
+                    if (bUseRivIntake && InSampleLo)
+                    {
+                        float InS = SampleLoopLinearMono(*InSampleLo, RV.Gt3IntakePos[InLo], InStep0) * InWLo;
+                        if (InSampleHi) InS += SampleLoopLinearMono(*InSampleHi, RV.Gt3IntakePos[InHi], InStep1) * InWHi;
+                        Mono += InS * RivIntakeGain;
+                    }
                     if (RivTurboSample && RivTurboGain > 0.002f)
                         Mono += SampleLoopLinearMono(*RivTurboSample, RV.Gt3TurboSpoolPos, RivTurboStep) * RivTurboGain;
 
@@ -519,10 +599,14 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const double LowStep = double(FMath::Clamp(0.42f + 1.85f * FMath::Pow(MotorNorm, 0.75f), 0.38f, 2.45f) * PitchMul);
                 const double HiStep = double(FMath::Clamp(0.40f + 1.95f * FMath::Pow(MotorNorm, 0.85f), 0.36f, 2.50f) * PitchMul);
                 const double RgStep = double(FMath::Clamp(0.52f + 1.65f * MotorNorm, 0.42f, 2.30f) * PitchMul);
+                const float EvNose = Unit(-RV.ExhaustDot);
+                const float EvRear = Unit(RV.ExhaustDot);
                 const float LowPresence = FMath::Max(Unit(RV.SpeedKph / 6.f), Unit(RV.MotorRpm / 3500.f) * 0.75f)
                     * (1.f - 0.55f * FMath::SmoothStep(0.45f, 0.95f, MotorNorm));
-                const float LowGain = (0.07f + 0.58f * LowPresence) * (0.45f + 0.55f * FMath::Max(RV.MotorLoad, RV.RegenLoad));
-                const float HiGain = FMath::SmoothStep(0.04f, 0.35f, MotorNorm) * (0.52f + 1.26f * MotorNorm) * (0.44f + 0.82f * RV.MotorLoad);
+                const float LowGain = (0.07f + 0.58f * LowPresence) * (0.45f + 0.55f * FMath::Max(RV.MotorLoad, RV.RegenLoad))
+                    * (1.f - 0.22f * EvNose + 0.14f * EvRear);
+                const float HiGain = FMath::SmoothStep(0.04f, 0.35f, MotorNorm) * (0.52f + 1.26f * MotorNorm) * (0.44f + 0.82f * RV.MotorLoad)
+                    * (1.f + 0.38f * EvNose - 0.08f * EvRear);
                 const float RgGain = RV.RegenLoad * Unit(RV.SpeedKph / 12.f) * (0.88f + 0.56f * MotorNorm);
 
                 for (int32 I = 0; I < Count; ++I)

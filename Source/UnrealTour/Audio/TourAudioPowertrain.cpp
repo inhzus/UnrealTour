@@ -10,6 +10,71 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
         RenderEvPowertrainSubBlock(Count);
     else
         RenderGt3PowertrainSubBlock(Count);
+
+    // Wave 3 (1): 64-tap short FIR cabin / exhaust impulse-response convolution (Ego bus only, SIMD, RMS-neutral).
+    const float HoodAmt = Unit(State.Hood);
+    if (PowertrainDsp.LastFirProfile != State.Profile || FMath::Abs(HoodAmt - PowertrainDsp.LastFirHood) > 0.015f)
+    {
+        if (PowertrainDsp.LastFirProfile != State.Profile)
+            PowertrainDsp.FirConvolver.Reset();
+        PowertrainDsp.FirConvolver.SetKernel(State.Profile, HoodAmt);
+        PowertrainDsp.LastFirProfile = State.Profile;
+        PowertrainDsp.LastFirHood = HoodAmt;
+    }
+
+    FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
+    PowertrainDsp.FirConvolver.ProcessBlock(EgoBus.BufL, EgoBus.BufR, Count);
+
+    // Wave 3 (3): Trackside barrier / concrete pit-wall close-range slapback early reflection
+    // (4-18 ms feed-forward tap, 600-4500 Hz bandpass, exact 0.0 & zero CPU in open track >= 6.0 m).
+    const float SafeWallDistM = FMath::IsFinite(State.WallDistanceM) ? FMath::Max(State.WallDistanceM, 0.25f) : 100.f;
+    const bool bNearWall = (SafeWallDistM < WallSlapbackMaxDistM);
+    float TargetSlapGain = 0.f;
+    if (bNearWall)
+    {
+        const float Prox = Unit(1.f - SafeWallDistM / WallSlapbackMaxDistM);
+        // Smooth quadratic proximity envelope with gentle Hood cabin attenuation.
+        TargetSlapGain = Prox * Prox * 0.26f * FMath::Lerp(1.f, 0.55f, HoodAmt);
+    }
+
+    const float SubDt = Dt * float(Count);
+    const float SlapCoef = 1.f - FMath::Exp(-SubDt * 24.f);
+    const float PrevGainL = PowertrainDsp.WallSlapGainL;
+    const float PrevGainR = PowertrainDsp.WallSlapGainR;
+    const float PrevDelay = PowertrainDsp.WallSlapDelaySamples;
+
+    PowertrainDsp.WallSlapGain += SlapCoef * (TargetSlapGain - PowertrainDsp.WallSlapGain);
+    if (!bNearWall && PowertrainDsp.WallSlapGain < 1.e-4f)
+    {
+        PowertrainDsp.WallSlapGain = 0.f;
+        PowertrainDsp.WallSlapGainL = 0.f;
+        PowertrainDsp.WallSlapGainR = 0.f;
+        PowertrainDsp.WallSlapback.ClearIfDirty();
+    }
+    else if (PowertrainDsp.WallSlapGain > 0.f || PrevGainL > 0.f || PrevGainR > 0.f)
+    {
+        // Physical round-trip delay 2*d / 343 m/s clamped to [4.0, 18.0] ms.
+        const float TargetDelayMs = FMath::Clamp((2.f * SafeWallDistM / 343.f) * 1000.f,
+            WallSlapbackMinDelayMs, WallSlapbackMaxDelayMs);
+        const float TargetDelaySamples = FMath::Clamp(TargetDelayMs * 0.001f * Rate, 16.f, float(FWallSlapbackDelay::BufSize - 8));
+        if (!PowertrainDsp.WallSlapback.bDirty)
+            PowertrainDsp.WallSlapDelaySamples = TargetDelaySamples;
+        else
+            PowertrainDsp.WallSlapDelaySamples += SlapCoef * (TargetDelaySamples - PowertrainDsp.WallSlapDelaySamples);
+
+        const float SafePan = FMath::Clamp(FMath::IsFinite(State.WallPan) ? State.WallPan : 0.f, -1.f, 1.f);
+        const float Theta = (SafePan * 0.72f + 1.f) * 0.25f * UE_PI;
+        const float NextGainL = PowertrainDsp.WallSlapGain * FMath::Cos(Theta) * 1.41421356f;
+        const float NextGainR = PowertrainDsp.WallSlapGain * FMath::Sin(Theta) * 1.41421356f;
+        PowertrainDsp.WallSlapGainL = NextGainL;
+        PowertrainDsp.WallSlapGainR = NextGainR;
+
+        PowertrainDsp.WallSlapback.ProcessBlock(
+            EgoBus.BufL, EgoBus.BufR, Count, Rate,
+            PowertrainDsp.WallSlapback.bDirty ? PrevDelay : PowertrainDsp.WallSlapDelaySamples,
+            PowertrainDsp.WallSlapDelaySamples,
+            PrevGainL, NextGainL, PrevGainR, NextGainR);
+    }
 }
 
 void FVoice::RenderGt3PowertrainSubBlock(int32 Count)

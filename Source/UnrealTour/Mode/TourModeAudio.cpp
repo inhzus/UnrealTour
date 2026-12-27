@@ -278,6 +278,38 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         const bool bInUnderpass = (StationM >= Cross.UnderpassStartM && StationM <= Cross.UnderpassEndM);
         Sound.UnderpassReverbBoost = bInUnderpass ? TourSound::UnderpassReverbBoostMax : 0.f;
     }
+
+    // Wave 3: Read-only 1D trackside barrier / concrete pit-wall clearance & side pan for close-wall slapback
+    // (zero track geometry changes, zero raycasts; exact 0.0 audio effect in open track >= 6.0 m).
+    Sound.WallDistanceM = 100.f;
+    Sound.WallPan = 0.f;
+    if (Route.Length > 0. && !Route.Points.IsEmpty())
+    {
+        const FVector WallCarPosCm = Chassis ? Chassis->GetComponentLocation() : GetActorLocation();
+        const FQuat WallCarQuat = Chassis ? Chassis->GetComponentQuat() : GetActorQuat();
+        const TourDrive::FProjection WallProj = Route.Project3D(WallCarPosCm, LastRoadEdge);
+        const FVector2D TrackRight(-WallProj.Tangent.Y, WallProj.Tangent.X);
+        const double SignedLatCm = (FVector2D(WallCarPosCm.X, WallCarPosCm.Y) - WallProj.Point) | TrackRight;
+        constexpr double CarHalfWidthCm = 100.0;
+        const double LeftClearM  = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 0) + SignedLatCm - CarHalfWidthCm) * 0.01);
+        const double RightClearM = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 1) - SignedLatCm - CarHalfWidthCm) * 0.01);
+        const double MinClearM = FMath::Min(LeftClearM, RightClearM);
+        if (FMath::IsFinite(MinClearM))
+        {
+            Sound.WallDistanceM = float(FMath::Clamp(MinClearM, 0.25, 100.0));
+            const FVector CarFwd = WallCarQuat.GetAxisX();
+            const float HeadingSign = ((FVector2D(CarFwd.X, CarFwd.Y) | WallProj.Tangent) >= 0.0) ? 1.f : -1.f;
+            const float RawWallSide = (LeftClearM <= RightClearM) ? -1.f : 1.f;
+            const float Asym = float(FMath::Clamp(FMath::Abs(RightClearM - LeftClearM) / 3.0, 0.0, 1.0));
+            Sound.WallPan = FMath::Clamp(RawWallSide * HeadingSign * Asym, -1.f, 1.f);
+        }
+    }
+    if (Sound.UnderpassReverbBoost > 0.01f)
+    {
+        // Tight concrete bridge piers / soffit inside Suzuka crossover underpass produce bilateral close slapback.
+        Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, 2.2f);
+        Sound.WallPan *= 0.25f;
+    }
     if (!bGT3)
     {
         const double MeanMotorRpm = (FMath::Abs(Powertrain.Rpm[0]) + FMath::Abs(Powertrain.Rpm[1]) + FMath::Abs(Powertrain.Rpm[2])) / 3.;

@@ -3,6 +3,20 @@ setlocal
 cd /d "%~dp0"
 if not defined UE_ROOT set "UE_ROOT=C:\Program Files\Epic Games\UE_5.9"
 set "UE_CMD=%UE_ROOT%\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"
+set "TEST_PRIORITY=BelowNormal"
+if defined TOUR_TEST_PRIORITY set "TEST_PRIORITY=%TOUR_TEST_PRIORITY%"
+set "TEST_PRIORITY_FLAG="
+if /i "%TEST_PRIORITY%"=="BelowNormal" set "TEST_PRIORITY_FLAG=/BELOWNORMAL"
+if /i "%TEST_PRIORITY%"=="Normal" set "TEST_PRIORITY_FLAG=/NORMAL"
+if /i "%TEST_PRIORITY%"=="Idle" set "TEST_PRIORITY_FLAG=/LOW"
+if /i "%TEST_PRIORITY%"=="Low" set "TEST_PRIORITY_FLAG=/LOW"
+if /i "%TEST_PRIORITY%"=="AboveNormal" set "TEST_PRIORITY_FLAG=/ABOVENORMAL"
+if /i "%TEST_PRIORITY%"=="High" set "TEST_PRIORITY_FLAG=/HIGH"
+if not defined TEST_PRIORITY_FLAG (
+  echo [Check] WARNING: Unknown TOUR_TEST_PRIORITY="%TEST_PRIORITY%"; defaulting to BelowNormal.
+  set "TEST_PRIORITY=BelowNormal"
+  set "TEST_PRIORITY_FLAG=/BELOWNORMAL"
+)
 set "EXISTING_BUILD=0"
 set "TRACK_CLI="
 set "TRACK_SUFFIX="
@@ -44,7 +58,7 @@ if not exist "%~dp0Binaries\Win64\UnrealEditor-UnrealTour.dll" exit /b 1
 set "AUTO_LOG=%~dp0Saved\Logs\Automated.log"
 if exist "%AUTO_LOG%" del /q "%AUTO_LOG%"
 if exist "%AUTO_LOG%" exit /b 1
-"%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%AUTO_LOG%"
+start "" /b /wait %TEST_PRIORITY_FLAG% "%UE_CMD%" "%~dp0UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -stdout -ExecCmds="Automation RunTests UnrealTour.;Quit" -TestExit="Automation Test Queue Empty" -abslog="%AUTO_LOG%"
 if errorlevel 1 exit /b 1
 rem Require one successful completion for every path discovered by the UnrealTour. filter.
 powershell -NoProfile -Command ^
@@ -65,12 +79,12 @@ for %%T in (Audio.Bench Audio.Drive Audio.SampleBankAndProfiles Camera.Look Came
   findstr /i /c:"Test Completed. Result={Success}" "%~dp0Saved\Logs\Automated.log" | findstr /i /c:"Path={UnrealTour.%%T}" >nul
   if errorlevel 1 exit /b 1
 )
-"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\Smoke%TRACK_SUFFIX%.log"
+start "" /b /wait %TEST_PRIORITY_FLAG% "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-TourSmoke -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\Smoke%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
 findstr /c:"TOUR SMOKE PASS" "%~dp0Saved\Logs\Smoke%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
 for %%T in (Probe LapTest) do (
-  "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-Tour%%T -benchmark -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\%%T%TRACK_SUFFIX%.log"
+  start "" /b /wait %TEST_PRIORITY_FLAG% "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-Tour%%T -benchmark -UseFixedTimeStep -FPS=120 -abslog="%~dp0Saved\Logs\%%T%TRACK_SUFFIX%.log"
   if errorlevel 1 exit /b 1
 )
 findstr /c:"TOUR PROBE PASS" "%~dp0Saved\Logs\Probe%TRACK_SUFFIX%.log"
@@ -78,7 +92,7 @@ if errorlevel 1 exit /b 1
 findstr /c:"TOUR LAP PASS" "%~dp0Saved\Logs\LapTest%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
 rem Check the transition into a flying lap with the same racing driver as DriveAI.cmd.
-"%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="%~dp0Saved\Logs\AutoDrive%TRACK_SUFFIX%.log"
+start "" /b /wait %TEST_PRIORITY_FLAG% "%UE_CMD%" "%~dp0UnrealTour.uproject" -game -nullrhi -nosound -unattended -nosplash -nop4 -stdout %TRACK_CLI%-TourAI -TourAILaps=2 -benchmark -UseFixedTimeStep -FPS=60 -abslog="%~dp0Saved\Logs\AutoDrive%TRACK_SUFFIX%.log"
 if errorlevel 1 exit /b 1
 findstr /c:"TOUR AI PASS laps=2 " "%~dp0Saved\Logs\AutoDrive%TRACK_SUFFIX%.log"
 exit /b %errorlevel%

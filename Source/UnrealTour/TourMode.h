@@ -24,6 +24,7 @@
 #include "Audio/TourSound.h"
 #include "HUD/TourSlatePauseMenu.h"
 #include "HUD/TourSlateAIGrid.h"
+#include "HUD/TourDisplayRadar.h"
 #include "Menu/TourMenuModel.h"
 #include "Mode/TourMenuPrewarmer.h"
 #include "Track/TourTrackRegistry.h"
@@ -376,6 +377,8 @@ public:
     bool AdjustSettingsDraft(TourSettings::ESettingId Id, int32 Direction, bool bToggleOnly = false);
     bool ApplyUpscalingQuickControl(TourSettings::ESettingId Id, int32 Direction);
     const TourPerf::FTourPerfOverlayStats& GetPerfOverlayStats() const;
+    const TourRadar::FRuntimeState& GetProximityRadar() const { return ProximityRadar; }
+    void UpdateProximityRadar(float Dt);
     FString SettingsPath;
     FString SettingsStatus;
     float SettingsStatusUntil = 0.f;
@@ -620,6 +623,7 @@ private:
     TOptional<bool> MenuTrackOverviewAtmosphereState;
     TUniquePtr<FTourMenuPrewarmer> MenuPrewarmer;
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
+    TourRadar::FRuntimeState ProximityRadar;
 
     // --- In-Game Pause Menu Runtime State ---
     TourPauseMenu::FState PauseMenu;

@@ -46,7 +46,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         D.bCornerAdvice&&D.AiDifficulty==EAIDifficulty::Medium&&D.AiSpeedCapKph==0);
     TestTrue(TEXT("Default camera/display"),
         D.CameraView==ECameraView::Close&&FMath::IsNearlyZero(D.FovOffsetDeg)&&
-        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.PerfOverlay==EPerfOverlayMode::Compact&&
+        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.bShowProximityRadar&&D.PerfOverlay==EPerfOverlayMode::Compact&&
         D.WindowMode==ETourWindowMode::Default&&
         D.Resolution==TEXT("default")&&!D.bVSync&&D.FpsCap==120&&
         D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds&&
@@ -90,7 +90,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     // Descriptor schema and category counts (Item 215 Essentials-Only 13 -> 6 Assist Simplification:
     // Tab 0 has Language + 6 essential discrete assists = 7 rows max, zero scrolling, zero N/A rows).
     TestEqual(TEXT("Default language is English"),D.Language,ETourLanguage::English);
-    TestEqual(TEXT("Option count"),Options().Num(),39);
+    TestEqual(TEXT("Option count"),Options().Num(),40);
     TestEqual(TEXT("Assists & Physics full options (Language + 6 essentials)"),CategoryOptions(ECategory::PhysicsBrakes).Num(),7);
     TestEqual(TEXT("Language is row 0 of first tab"),CategoryOptions(ECategory::PhysicsBrakes)[0],ESettingId::Language);
     TestEqual(TEXT("Row 1 is Gearbox"),CategoryOptions(ECategory::PhysicsBrakes)[1],ESettingId::ManualShiftMode);
@@ -119,7 +119,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
             Su7WheelRows.Contains(ESettingId::ManualShiftMode) || Su7WheelRows.Contains(ESettingId::CountersteerAssist));
     }
     TestEqual(TEXT("Language choice count"),ChoiceKeys(ESettingId::Language).Num(),2);
-    TestEqual(TEXT("Driving & Camera options (CornerAdvice merged into BrakingAid)"),CategoryOptions(ECategory::Driving).Num(),6);
+    TestEqual(TEXT("Driving & Camera options (CornerAdvice merged into BrakingAid + ProximityRadar)"),CategoryOptions(ECategory::Driving).Num(),7);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),6);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
@@ -150,7 +150,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
     TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%")&&
         ValueText(D,ESettingId::AudioRivals)==TEXT("100%"));
-    TestTrue(TEXT("Toggle value text"),ValueText(D,ESettingId::Hud)==TEXT("ON"));
+    TestTrue(TEXT("Toggle value text"),ValueText(D,ESettingId::Hud)==TEXT("ON")&&ValueText(D,ESettingId::ProximityRadar)==TEXT("ON"));
 
     // Adjust/activate semantics: slider snapping, clamping, toggle, discrete assist choice wrap.
     FTourSettings Edit=D;
@@ -266,7 +266,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Driving & Camera category"),Menu.Category==1&&Menu.Selection==0);
-    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),6);
+    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),7);
     TestTrue(TEXT("Adjust selected driving camera marks dirty"),Menu.AdjustSelected(1)&&Menu.bDirty&&
         Menu.Draft.CameraView==ECameraView::Far);
     Menu.MoveCategory(1);
@@ -328,7 +328,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.bManualShiftMode=true;
     Custom.AiDifficulty=EAIDifficulty::High; Custom.AiSpeedCapKph=130;
     Custom.CameraView=ECameraView::Hood; Custom.FovOffsetDeg=6.; Custom.HeightOffsetCm=-15.;
-    Custom.bHud=false; Custom.PerfOverlay=EPerfOverlayMode::Detailed;
+    Custom.bHud=false; Custom.bShowProximityRadar=false; Custom.PerfOverlay=EPerfOverlayMode::Detailed;
     Custom.WindowMode=ETourWindowMode::Windowed; Custom.Resolution=TEXT("1600x900");
     Custom.bVSync=true; Custom.FpsCap=60; Custom.Quality=EQualityPreset::High;
     Custom.bReflections=false; Custom.bClouds=false;

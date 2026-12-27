@@ -645,6 +645,7 @@ namespace
         {
         case ESettingId::ManualShiftMode: S.bManualShiftMode = bValue; return true;
         case ESettingId::Hud: S.bHud = bValue; return true;
+        case ESettingId::ProximityRadar: S.bShowProximityRadar = bValue; return true;
         case ESettingId::VSync: S.bVSync = bValue; return true;
         case ESettingId::Reflections: S.bReflections = bValue; return true;
         case ESettingId::Clouds: S.bClouds = bValue; return true;
@@ -665,6 +666,7 @@ namespace
         {
         case ESettingId::ManualShiftMode: bOut = S.bManualShiftMode; return true;
         case ESettingId::Hud: bOut = S.bHud; return true;
+        case ESettingId::ProximityRadar: bOut = S.bShowProximityRadar; return true;
         case ESettingId::VSync: bOut = S.bVSync; return true;
         case ESettingId::Reflections: bOut = S.bReflections; return true;
         case ESettingId::Clouds: bOut = S.bClouds; return true;
@@ -1017,6 +1019,8 @@ const TArray<FOptionDef>& Options()
             -30.0, 50.0, 5.0, false, TEXT("CM")},
         {ESettingId::Hud, ECategory::Driving, EOptionKind::Toggle, TEXT("HUD Visible"), TEXT("Display"), TEXT("Hud"),
             TEXT("Show the in-game driving HUD. Settings (F1) and its overlay stay available.")},
+        {ESettingId::ProximityRadar, ECategory::Driving, EOptionKind::Toggle, TEXT("Proximity Radar"), TEXT("Display"), TEXT("ProximityRadar"),
+            TEXT("Auto-show the GT7-style circular proximity radar when rival cars approach from behind or alongside.")},
         {ESettingId::AiDifficulty, ECategory::Driving, EOptionKind::Choice, TEXT("AI Driver Difficulty"), TEXT("AI"), TEXT("Difficulty"),
             TEXT("Racing AI skill tier: Low (conservative), Medium (clean out-in-out), High (full trail-braking & apex kerb). -TourAIDifficulty overrides.")},
         {ESettingId::AiSpeedCap, ECategory::Driving, EOptionKind::Choice, TEXT("AI Speed Cap"), TEXT("AI"), TEXT("SpeedCapKph"),
@@ -1115,6 +1119,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::FovOffset: return TEXT("FOV \u89C6\u91CE\u504F\u79FB");
     case ESettingId::HeightOffset: return TEXT("\u89C6\u89D2\u9AD8\u5EA6\u504F\u79FB");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u9A7E\u9A76 HUD");
+    case ESettingId::ProximityRadar: return TEXT("\u8FD1\u8F66\u96F7\u8FBE");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u96BE\u5EA6");
     case ESettingId::AiSpeedCap: return TEXT("AI \u901F\u5EA6\u4E0A\u9650");
     case ESettingId::WindowMode: return TEXT("\u7A97\u53E3\u6A21\u5F0F");
@@ -1171,6 +1176,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
+    case ESettingId::ProximityRadar: return TEXT("\u5F53\u540E\u65B9\u6216\u4FA7\u65B9\u6709\u5BF9\u624B\u8F66\u8F86\u63A5\u8FD1\u65F6\uFF0C\u81EA\u52A8\u663E\u793A GT7 \u98CE\u683C\u5706\u5F62\u8FD1\u8F66\u96F7\u8FBE\u9884\u8B66\u3002");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u7ADE\u6280\u6C34\u5E73\uFF1A\u4F4E\uFF08\u7A33\u5065\uFF09\u3001\u4E2D\uFF08\u6807\u51C6\u8D70\u7EBF\uFF09\u3001\u9AD8\uFF08\u6781\u9650\u5FAA\u8FF9\u5239\u8F66\u4E0E\u538B\u8DEF\u80A9\uFF09\u3002");
     case ESettingId::AiSpeedCap: return TEXT("\u4EA4\u4E92\u5F0F AI \u7684\u6700\u9AD8\u9650\u901F\uFF1B\u9ED8\u8BA4\u65E0\u9650\u5236\u3002");
     case ESettingId::WindowMode: return TEXT("\u9009\u62E9\u542F\u52A8\u9ED8\u8BA4\u3001\u5168\u5C4F\u6216\u7A97\u53E3\u5316\u663E\u793A\u6A21\u5F0F\uFF08\u901A\u8FC7 r.SetRes \u5373\u65F6\u751F\u6548\uFF09\u3002");
@@ -1530,7 +1536,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         bCornerAdvice == O.bCornerAdvice &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
-        bHud == O.bHud && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
+        bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
         UpscalingEquals(O) &&
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
@@ -2639,12 +2645,12 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d radar=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, TourLoc::LanguageKey(S.Language), PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
         CountersteerAssistKey(S.CountersteerAssist), S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
-        S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
+        S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, S.bShowProximityRadar ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
         S.MasterVolume, S.EngineVolume, S.RivalVolume, S.TireVolume, S.WindVolume, S.MenuMusicVolume,

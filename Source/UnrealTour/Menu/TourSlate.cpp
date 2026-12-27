@@ -200,6 +200,7 @@ namespace TourSlateInternal
         uint8 Language = 0;
         uint8 InputDevice = 0;
         bool bHud = false;
+        bool bShowProximityRadar = true;
         uint8 PerfOverlay = 0;
         bool bInspect = false;
         bool bPauseOpen = false;
@@ -226,6 +227,7 @@ namespace TourSlateInternal
             S.Language = static_cast<uint8>(TourLoc::GetLanguage());
             S.InputDevice = static_cast<uint8>(TourInput::GetActiveDevice());
             S.bHud = Driver.Settings.bHud;
+            S.bShowProximityRadar = Driver.Settings.bShowProximityRadar;
             S.PerfOverlay = static_cast<uint8>(Driver.Settings.PerfOverlay);
             S.bInspect = Driver.bInspect;
             S.bPauseOpen = Driver.IsPauseMenuOpen();
@@ -263,6 +265,7 @@ namespace TourSlateInternal
                 Language == O.Language &&
                 InputDevice == O.InputDevice &&
                 bHud == O.bHud &&
+                bShowProximityRadar == O.bShowProximityRadar &&
                 PerfOverlay == O.PerfOverlay &&
                 bInspect == O.bInspect &&
                 bPauseOpen == O.bPauseOpen &&

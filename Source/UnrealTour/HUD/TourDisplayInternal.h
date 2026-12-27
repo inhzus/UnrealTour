@@ -1112,6 +1112,7 @@ private:
     void DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawLapTimerAndAlerts(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const;
+    void DrawProximityRadar(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawPerfOverlay(const ATourDriver& Car) const;
     void DrawStartLights(const ATourDriver& Car) const;

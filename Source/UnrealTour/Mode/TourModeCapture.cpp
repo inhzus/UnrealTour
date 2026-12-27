@@ -408,6 +408,128 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         }
     }
 
+    FString RadarShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourRadarShot="), RadarShotDir, false) && !RadarShotDir.IsEmpty())
+    {
+        // Deterministic 3-shot 1080p in-race visual proof for Bot Item 318 (GT7 Proximity Radar):
+        //   0: radar_rear_approach.png     (approaching + closing rear rivals -> white/amber markers + rear arc)
+        //   1: radar_side_by_side_alert.png (3-wide pack battle -> vivid GT7 red markers + Left/Right/Rear red arcs)
+        //   2: radar_clean_air_hidden.png   (clean air -> radar smoothly faded to alpha=0, zero HUD clutter)
+        static int32 RadarStage = 0;
+        static double RadarStageStart = -1.0;
+        static bool bRadarShotTaken = false;
+        static bool bRadarInit = false;
+
+        if (!bRadarInit)
+        {
+            bRadarInit = true;
+            StartSequence.Reset(false);
+            Settings.bHud = true;
+            Settings.bShowProximityRadar = true;
+            Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Compact;
+            RadarStageStart = Time;
+        }
+
+        const FString OutDir = FPaths::IsRelative(RadarShotDir)
+            ? (FPaths::ProjectDir() / RadarShotDir) : RadarShotDir;
+
+        // Keep cars rolling cleanly down sunlit Hangar Straight at ~175 km/h with exact relative offsets.
+        const double StageElapsed = FMath::Max(0.0, Time - RadarStageStart);
+        const double BaseStationM = 4020.0 + FMath::Fmod(Time * 48.0, 420.0);
+        auto PlaceOnStraight = [&](ATourDriver* Target, double OffsetFwdM, double OffsetRightM, double SpeedKph)
+        {
+            if (!IsValid(Target) || !Route.Survey.IsValid()) return;
+            const double D = FMath::Fmod((BaseStationM + OffsetFwdM) * 100.0 + Route.Length, Route.Length);
+            const FVector2D Center2D = Route.At(D);
+            const FVector2D Fwd2D = (Route.At(D + 200.0) - Route.At(D - 200.0)).GetSafeNormal();
+            const FVector2D Right2D(-Fwd2D.Y, Fwd2D.X);
+            const double LatCm = OffsetRightM * 100.0;
+            const double Camber = Route.CamberAt(D);
+            const double Z = Route.ElevationAt(D) - LatCm * FMath::Tan(Camber) + 51.0;
+            const FVector Pos(Center2D + Right2D * LatCm, Z);
+            const FVector Fwd3(Fwd2D.X, Fwd2D.Y, 0.0);
+            Target->SetActorLocationAndRotation(Pos, Fwd3.Rotation(), false, nullptr, ETeleportType::TeleportPhysics);
+            Target->LastRoadEdge = INDEX_NONE;
+            const FVector VelCmps = Fwd3 * (SpeedKph / 0.036);
+            if (Target->Chassis)
+            {
+                Target->Chassis->SetPhysicsLinearVelocity(VelCmps);
+                Target->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+            }
+            Target->Speed = SpeedKph;
+            Target->ThrottleInput = 0.72f;
+            Target->BrakeInput = 0.0f;
+            Target->TireState.Gear = 4;
+            Target->TireState.EngineRpm = 6850.0;
+            Target->Instruments.bHasValidSample = true;
+            Target->Instruments.SampleStaleS = 0.0;
+            Target->Instruments.SignedSpeedKph = SpeedKph;
+            Target->Instruments.Gear = 4;
+            Target->Instruments.Rpm = 6850.0;
+        };
+
+        PlaceOnStraight(this, 0.0, 0.0, 178.0);
+        if (RadarStage == 0)
+        {
+            // Rear approach: one approaching car (15.5 m behind -> crisp white) + one closing car (7.6 m behind -> amber + rear arc).
+            if (ATourDriver* R1 = GetRaceCar(1)) PlaceOnStraight(R1, -15.5,  0.6, 192.0);
+            if (ATourDriver* R2 = GetRaceCar(2)) PlaceOnStraight(R2,  -7.6, -1.5, 186.0);
+            if (ATourDriver* R3 = GetRaceCar(3)) PlaceOnStraight(R3, -65.0,  2.0, 175.0);
+            if (ATourDriver* R4 = GetRaceCar(4)) PlaceOnStraight(R4, -85.0, -2.0, 175.0);
+        }
+        else if (RadarStage == 1)
+        {
+            // Side-by-side pack battle: Left overlap + Right overlap + tight rear tailgater + approaching car.
+            if (ATourDriver* R1 = GetRaceCar(1)) PlaceOnStraight(R1,  -0.4, -3.1, 180.0);
+            if (ATourDriver* R2 = GetRaceCar(2)) PlaceOnStraight(R2,   1.4,  3.2, 179.0);
+            if (ATourDriver* R3 = GetRaceCar(3)) PlaceOnStraight(R3,  -5.6, -0.2, 184.0);
+            if (ATourDriver* R4 = GetRaceCar(4)) PlaceOnStraight(R4, -14.5,  2.6, 182.0);
+        }
+        else
+        {
+            // Clean air: all rivals far behind -> radar completes hysteresis hold + 0.55 s fade-out to alpha=0.
+            for (int32 I = 1; I < GetRaceCarCount(); ++I)
+            {
+                if (ATourDriver* Ri = GetRaceCar(I)) PlaceOnStraight(Ri, -80.0 - 20.0 * double(I), 0.0, 170.0);
+            }
+        }
+
+        UpdateProximityRadar(Dt);
+
+        const double SettleS = (RadarStage == 0) ? 1.4 : (RadarStage == 1 ? 0.85 : 1.25);
+        static const TCHAR* RadarShotNames[3] = {
+            TEXT("radar_rear_approach.png"),
+            TEXT("radar_side_by_side_alert.png"),
+            TEXT("radar_clean_air_hidden.png")
+        };
+
+        if (RadarStage < 3 && !bRadarShotTaken && StageElapsed >= SettleS)
+        {
+            bRadarShotTaken = true;
+            IFileManager::Get().MakeDirectory(*OutDir, true);
+            const FString FullPath = OutDir / RadarShotNames[RadarStage];
+            FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR RADAR SHOT %s stage=%d alpha=%.3f engaged=%d blips=%d left=%d(%.2f) right=%d(%.2f) rear=%d(%.2f)"),
+                *FullPath, RadarStage, ProximityRadar.Alpha, ProximityRadar.bEngaged ? 1 : 0,
+                ProximityRadar.Blips.Num(),
+                int32(ProximityRadar.LeftArc.DisplayTier), ProximityRadar.LeftArc.SmoothedIntensity,
+                int32(ProximityRadar.RightArc.DisplayTier), ProximityRadar.RightArc.SmoothedIntensity,
+                int32(ProximityRadar.RearArc.DisplayTier), ProximityRadar.RearArc.SmoothedIntensity);
+        }
+        else if (bRadarShotTaken && StageElapsed >= SettleS + 0.45)
+        {
+            ++RadarStage;
+            bRadarShotTaken = false;
+            RadarStageStart = Time;
+            if (RadarStage >= 3)
+            {
+                FPlatformMisc::RequestExit(false);
+                return true;
+            }
+        }
+    }
+
     FString HudShotPath;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudShot="), HudShotPath, false) && !HudShotPath.IsEmpty())
     {

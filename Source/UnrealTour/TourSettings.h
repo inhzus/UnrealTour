@@ -132,6 +132,7 @@ namespace TourSettings
         FovOffset,
         HeightOffset,
         Hud,
+        ProximityRadar,
         PerfOverlay,
         WindowMode,
         Resolution,
@@ -197,6 +198,7 @@ namespace TourSettings
         double FovOffsetDeg = 0.0;
         double HeightOffsetCm = 0.0;
         bool bHud = true;
+        bool bShowProximityRadar = true;
         EPerfOverlayMode PerfOverlay = EPerfOverlayMode::Compact;
         ETourWindowMode WindowMode = ETourWindowMode::Default;
         FString Resolution = TEXT("default");

@@ -811,6 +811,7 @@ void ATourDriver::ReturnToGrid()
     Chase.Reset();
     Cue = {};
     Instruments.ResetRun();
+    ProximityRadar.Reset();
     LastSoundFrame = {};
     LastSoundFrame.Profile = TourSound::ToAudioVehicleProfile(Vehicle().AudioProfile);
     LastSoundFrame.RedlineRpm = Instruments.DisplayRedline;
@@ -1228,6 +1229,7 @@ bool ATourDriver::RecoverPlayerToTrack()
     Lap.Previous = TargetSpot.StationCm;
     Chase.Reset();
     Instruments.ResetHudVisualHistory();
+    ProximityRadar.Reset();
     Instruments.Gear = bGT3 ? 1 : 0;
     Instruments.Rpm = SafeIdleRpm;
     PendingImpactDeltaVMps = 0.;
@@ -1249,6 +1251,52 @@ bool ATourDriver::RecoverPlayerToTrack()
     UE_LOG(LogTemp, Display, TEXT("TOUR player recover to track reason=%d station=%.1f m lat=%.2f m"),
         int32(Elig.Reason), TargetSpot.StationCm * 0.01, TargetSpot.LateralCm * 0.01);
     return true;
+}
+
+void ATourDriver::UpdateProximityRadar(float Dt)
+{
+    const bool bAllowed = !bParticipantCar
+        && Settings.bHud
+        && Settings.bShowProximityRadar
+        && !bMenu
+        && !IsSettingsOpen()
+        && !IsPauseMenuOpen()
+        && !IsRaceResultsOpen()
+        && !bInspect
+        && (Route.Length > 0.0)
+        && IsMultiCarSession();
+
+    if (!bAllowed)
+    {
+        ProximityRadar.Reset();
+        return;
+    }
+
+    const ATourDriver* Focus = GetFocusedCar();
+    if (!Focus) Focus = this;
+
+    auto MakePose = [](const ATourDriver* Driver) -> TourRadar::FCarPoseInput
+    {
+        TourRadar::FCarPoseInput Pose;
+        Pose.WorldPosCm = Driver->GetActorLocation();
+        Pose.WorldForward = Driver->GetActorForwardVector();
+        Pose.WorldVelCmps = Driver->Chassis ? Driver->Chassis->GetPhysicsLinearVelocity() : Driver->GetVelocity();
+        Pose.LengthM = Driver->Vehicle().LengthM;
+        Pose.WidthM = Driver->Vehicle().WidthM;
+        return Pose;
+    };
+
+    const TourRadar::FCarPoseInput FocusPose = MakePose(Focus);
+    TArray<TourRadar::FCarPoseInput, TInlineAllocator<16>> RivalPoses;
+    const int32 CarCount = GetRaceCarCount();
+    for (int32 I = 0; I < CarCount; ++I)
+    {
+        const ATourDriver* Other = GetRaceCar(I);
+        if (!IsValid(Other) || Other == Focus) continue;
+        RivalPoses.Add(MakePose(Other));
+    }
+
+    TourRadar::UpdateState(ProximityRadar, Dt, true, FocusPose, RivalPoses);
 }
 
 void ATourDriver::Tick(float Dt)
@@ -1297,4 +1345,5 @@ void ATourDriver::Tick(float Dt)
 
     StepPrimaryVehicleDrive(PC, Dt, Live, bMenuBlocking, bReference, bKerbGrassPhotos, bCircuitPhotos);
     UpdateRaceFinishState(Dt);
+    UpdateProximityRadar(Dt);
 }

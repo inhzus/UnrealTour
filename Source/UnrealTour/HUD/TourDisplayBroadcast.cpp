@@ -16,6 +16,7 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     DrawRaceOrder(Car,View);
     DrawLapTimerAndAlerts(Car,View);
     DrawMinimap(Car,View);
+    DrawProximityRadar(Car,View);
     DrawInstrumentCluster(Car,View);
     DrawStartLights(Car);
     DrawPerfOverlay(Car);

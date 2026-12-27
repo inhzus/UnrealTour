@@ -12,30 +12,37 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourCameraGt7AccChecks, "UnrealTour.Camera.Gt7
 bool FTourCameraGt7AccChecks::RunTest(const FString&)
 {
     constexpr double HudTopY = 927.0 / 1080.0; // 85.833% (unified 768x126 bottom HUD at 1920x1080)
-    const ETourVehicleId Vehicles[3] = {
+    constexpr int32 NumVehicles = 6;
+    const ETourVehicleId Vehicles[NumVehicles] = {
         ETourVehicleId::Su7Ultra,
         ETourVehicleId::HuracanGt3,
-        ETourVehicleId::Porsche992Gt3R
+        ETourVehicleId::Porsche992Gt3R,
+        ETourVehicleId::MercedesAmgGt3Evo,
+        ETourVehicleId::BmwM4Gt3,
+        ETourVehicleId::McLaren720SGt3
     };
-    const TCHAR* VehicleNames[3] = {
+    const TCHAR* VehicleNames[NumVehicles] = {
         TEXT("SU7Ultra"),
         TEXT("HuracanGt3"),
-        TEXT("Porsche992Gt3R")
+        TEXT("Porsche992Gt3R"),
+        TEXT("MercedesAmgGt3Evo"),
+        TEXT("BmwM4Gt3"),
+        TEXT("McLaren720SGt3")
     };
-    const double ExpectedHoodGndM[3] = { 1.29, 1.10, 1.12 };
+    const double ExpectedHoodGndM[NumVehicles] = { 1.29, 1.10, 1.12, 1.10, 1.10, 1.10 };
 
-    double ClosePitchDeg[3] = { 0.0, 0.0, 0.0 };
-    double CloseHorizonY[3] = { 0.0, 0.0, 0.0 };
-    double CloseCarHeight[3] = { 0.0, 0.0, 0.0 };
-    double CloseBumperGapM[3] = { 0.0, 0.0, 0.0 };
-    double CloseOverTopIdleDeg[3] = { 0.0, 0.0, 0.0 };
-    double CloseOverTopFastDeg[3] = { 0.0, 0.0, 0.0 };
-    double FarPitchDeg[3] = { 0.0, 0.0, 0.0 };
-    double FarHorizonY[3] = { 0.0, 0.0, 0.0 };
-    double FarCarHeight[3] = { 0.0, 0.0, 0.0 };
-    double FarOverTopDeg[3] = { 0.0, 0.0, 0.0 };
+    double ClosePitchDeg[NumVehicles] = {};
+    double CloseHorizonY[NumVehicles] = {};
+    double CloseCarHeight[NumVehicles] = {};
+    double CloseBumperGapM[NumVehicles] = {};
+    double CloseOverTopIdleDeg[NumVehicles] = {};
+    double CloseOverTopFastDeg[NumVehicles] = {};
+    double FarPitchDeg[NumVehicles] = {};
+    double FarHorizonY[NumVehicles] = {};
+    double FarCarHeight[NumVehicles] = {};
+    double FarOverTopDeg[NumVehicles] = {};
 
-    for (int32 VIdx = 0; VIdx < 3; ++VIdx)
+    for (int32 VIdx = 0; VIdx < NumVehicles; ++VIdx)
     {
         const ETourVehicleId VehId = Vehicles[VIdx];
         const TCHAR* Name = VehicleNames[VIdx];

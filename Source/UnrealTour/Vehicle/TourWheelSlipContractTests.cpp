@@ -72,10 +72,13 @@ bool FTourWheelSlipContractTest::RunTest(const FString&)
 
     TestTrue(TEXT("AWD EV drives all 4 wheels"),
         IsDrivenWheel(ETourDrivetrainLayout::AwdEv, 0) && IsDrivenWheel(ETourDrivetrainLayout::AwdEv, 3));
-    TestTrue(TEXT("RWD GT3 drives rear wheels only"),
+    TestTrue(TEXT("RWD GT3 drives rear wheels only across all 5 GT3 layouts"),
         !IsDrivenWheel(ETourDrivetrainLayout::MidV10, 0) && !IsDrivenWheel(ETourDrivetrainLayout::MidV10, 1) &&
         IsDrivenWheel(ETourDrivetrainLayout::MidV10, 2) && IsDrivenWheel(ETourDrivetrainLayout::MidV10, 3) &&
-        !IsDrivenWheel(ETourDrivetrainLayout::RearFlat6, 1) && IsDrivenWheel(ETourDrivetrainLayout::RearFlat6, 2));
+        !IsDrivenWheel(ETourDrivetrainLayout::RearFlat6, 1) && IsDrivenWheel(ETourDrivetrainLayout::RearFlat6, 2) &&
+        !IsDrivenWheel(ETourDrivetrainLayout::FrontMidV8, 0) && IsDrivenWheel(ETourDrivetrainLayout::FrontMidV8, 2) &&
+        !IsDrivenWheel(ETourDrivetrainLayout::FrontTurboI6, 1) && IsDrivenWheel(ETourDrivetrainLayout::FrontTurboI6, 3) &&
+        !IsDrivenWheel(ETourDrivetrainLayout::MidTurboV8, 0) && IsDrivenWheel(ETourDrivetrainLayout::MidTurboV8, 3));
 
     // 4. ATourDriver read-only accessor & clean default initialization.
     const ATourDriver* DriverCDO = GetDefault<ATourDriver>();

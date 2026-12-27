@@ -132,9 +132,12 @@ void FPanel::Menu(const ATourDriver& Car) const
         {
             const bool VehFocused = Focus==EFocus::Vehicle;
             const bool PaintFocused = Focus==EFocus::Paint;
-            // Flanking LT/RT (Gamepad) or [<-]/[->] (KB/M) perched cleanly above the 3-car dock.
+            // Flanking LT/RT (Gamepad) or [<-]/[->] (KB/M) perched cleanly above the 3-car sliding dock.
             TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadLT : ETourGlyph::KeyLeft, 76.f, 709.f, 0.84f, false, VehFocused, 2);
-            Text(335.f, 709.f, TourLoc::Pick(TEXT("SELECT VEHICLE"), TEXT("\u5207\u6362\u8F66\u8F86")), 10, VehFocused ? Lime : Mist, 240.f, true);
+            const FString SelectVehLabel = bZh
+                ? FString::Printf(TEXT("\u5207\u6362\u8F66\u8F86   %02d / %02d"), WrapIndex(M.Vehicle, Vehicles().Num()) + 1, Vehicles().Num())
+                : FString::Printf(TEXT("SELECT VEHICLE   %02d / %02d"), WrapIndex(M.Vehicle, Vehicles().Num()) + 1, Vehicles().Num());
+            Text(335.f, 709.f, SelectVehLabel, 10, VehFocused ? Lime : Mist, 290.f, true);
             TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadRT : ETourGlyph::KeyRight, 595.f, 709.f, 0.84f, false, VehFocused, 2);
 
             // Contextual showroom orbit badge (RS on Gamepad, Drag hint on Mouse) perched above CTA.

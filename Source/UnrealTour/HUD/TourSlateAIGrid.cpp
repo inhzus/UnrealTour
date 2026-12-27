@@ -42,12 +42,10 @@ namespace
 
     FString VehicleChipLabel(const TourVehicleRegistry::FVehicleEntry& Spec)
     {
-        if (Spec.Model == ETourVehicleId::Porsche992Gt3R)
-            return TEXT("911 GT3 R (992)");
-        if (Spec.Model == ETourVehicleId::HuracanGt3)
-            return TEXT("Hurac\u00E1n GT3 EVO2");
         if (Spec.HeroTitle && *Spec.HeroTitle)
             return FString(Spec.HeroTitle);
+        if (Spec.HudModelLabel && *Spec.HudModelLabel)
+            return FString(Spec.HudModelLabel);
         if (Spec.DisplayName && *Spec.DisplayName)
             return FString(Spec.DisplayName);
         return FString(Spec.Id);
@@ -278,10 +276,21 @@ FTourHudRect ComputeCardRectSlate()
 FTourHudRect ComputePoolChipRectDesign(int32 Index, int32 VehicleCount)
 {
     if (VehicleCount <= 0 || Index < 0 || Index >= VehicleCount) return {};
-    constexpr float Gap = 12.f;
-    const float ChipW = FMath::FloorToFloat((ContentDesignW - Gap * float(VehicleCount - 1)) / float(VehicleCount));
-    const float X = ContentDesignX + float(Index) * (ChipW + Gap);
-    return FTourHudRect{X, PoolChipsDesignY, ChipW, PoolChipsDesignH, true};
+    constexpr float GapX = 12.f;
+    if (VehicleCount <= 3)
+    {
+        const float ChipW = FMath::FloorToFloat((ContentDesignW - GapX * float(VehicleCount - 1)) / float(VehicleCount));
+        const float X = ContentDesignX + float(Index) * (ChipW + GapX);
+        return FTourHudRect{X, PoolChipsDesignY, ChipW, PoolChipsDesignH, true};
+    }
+
+    const int32 Cols = FMath::DivideAndRoundUp(VehicleCount, 2);
+    const int32 Row = Index / Cols;
+    const int32 Col = Index % Cols;
+    const float ChipW = FMath::FloorToFloat((ContentDesignW - GapX * float(Cols - 1)) / float(Cols));
+    const float X = ContentDesignX + float(Col) * (ChipW + GapX);
+    const float Y = PoolChipsDesignY + float(Row) * (PoolChipsMultiRowH + PoolChipsRowGapY);
+    return FTourHudRect{X, Y, ChipW, PoolChipsMultiRowH, true};
 }
 
 FTourHudRect ComputePoolChipRectSlate(int32 Index, int32 VehicleCount)
@@ -742,7 +751,7 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
         P.StrokeBoxF(CR.X * K, CR.Y * K, CR.W * K, CR.H * K, ChipFill, 8.f, ChipBorder, bFocused ? 1.8f : 1.f, BaseDepth + 2);
 
         // Left 4 px brand accent bar.
-        P.HudBox(CR.X + 8.f, CR.Y + 12.f, 4.f, CR.H - 24.f, bChecked ? BrandCol : ScaleAlpha(BrandCol, 0.40f), BaseDepth + 3);
+        P.HudBox(CR.X + 8.f, CR.Y + 10.f, 4.f, CR.H - 20.f, bChecked ? BrandCol : ScaleAlpha(BrandCol, 0.40f), BaseDepth + 3);
 
         // Active checkbox square + crisp vector checkmark.
         const float CbSize = 20.f;
@@ -762,7 +771,7 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
             P.StrokeBoxF(CbX * K, CbY * K, CbSize * K, CbSize * K, RGB(0x000000, 0.35f), 4.f, RGB(0xffffff, 0.32f), 1.2f, BaseDepth + 3);
         }
 
-        // Short vehicle tag pill ([SU7] / [HUR] / [992]).
+        // Short vehicle tag pill ([SU7] / [HUR] / [992] / [AMG] / [M4] / [720]).
         const float TagX = CbX + CbSize + 12.f;
         const float TagY = CR.Y + (CR.H - 24.f) * 0.5f;
         const float TagW = 50.f;
@@ -771,14 +780,14 @@ void DrawOverlay(const TourUI::FPanel& P, const ATourDriver& Car)
         P.HudBox(TagX, TagY, TagW, TagH, ScaleAlpha(BrandCol, bChecked ? 0.22f : 0.10f), BaseDepth + 3);
         P.HudRuleH(TagX, TagY, TagW, ScaleAlpha(BrandCol, bChecked ? 0.55f : 0.25f), BaseDepth + 4);
         P.HudRuleH(TagX, TagY + TagH - 1.f, TagW, ScaleAlpha(BrandCol, bChecked ? 0.55f : 0.25f), BaseDepth + 4);
-        P.HudText(TagX + TagW * 0.5f, CR.Y + 34.f, ShortTag, 12.f,
+        P.HudText(TagX + TagW * 0.5f, TagY + 17.f, ShortTag, 12.f,
             bChecked ? TintPaperWithAccent(BrandCol, 0.22f) : ScaleAlpha(HudSecondary, 0.72f),
             0, "Bold", true, BaseDepth + 4, TagW - 6.f, 9.5f);
 
         // Authentic vehicle title (never over-translated).
         const float TitleX = TagX + TagW + 12.f;
         const float TitleMaxW = FMath::Max(60.f, (CR.X + CR.W - 12.f) - TitleX);
-        P.HudText(TitleX, CR.Y + 35.f, VehicleChipLabel(Spec), 15.f,
+        P.HudText(TitleX, CR.Y + CR.H * 0.5f + 5.5f, VehicleChipLabel(Spec), 14.5f,
             bChecked ? (bFocused ? HudFocus : HudPaper) : ScaleAlpha(HudSecondary, 0.65f),
             -1, "Bold", false, BaseDepth + 4, TitleMaxW, 11.f);
     }

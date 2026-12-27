@@ -53,6 +53,8 @@ namespace TourVehicleRegistry
         Su7.Category = TEXT("Electric hyper-saloon");
         Su7.Drivetrain = TEXT("AWD");
         Su7.DrivetrainLabel = TEXT("Tri-motor AWD");
+        Su7.EngineLayout = TEXT("AWD Tri-Motor");
+        Su7.Aspiration = TEXT("Electric");
         Su7.PhysicsLabel = TEXT("TourUltra envelope  /  active physics");
         Su7.DriveLog = TEXT("Ultra2025");
         Su7.Finish = TEXT("Yellow");
@@ -127,6 +129,8 @@ namespace TourVehicleRegistry
         Gt3.Category = TEXT("GT3");
         Gt3.Drivetrain = TEXT("RWD");
         Gt3.DrivetrainLabel = TEXT("5.2L V10 RWD (6-spd)");
+        Gt3.EngineLayout = TEXT("Mid 42/58");
+        Gt3.Aspiration = TEXT("Naturally Aspirated");
         Gt3.PhysicsLabel = TEXT("GT3RWD active profile  /  no regen");
         Gt3.DriveLog = TEXT("GT3V10RWD");
         Gt3.Finish = TEXT("Iron Dames #83");
@@ -212,6 +216,8 @@ namespace TourVehicleRegistry
         P992.Category = TEXT("GT3");
         P992.Drivetrain = TEXT("RWD");
         P992.DrivetrainLabel = TEXT("4.2L Flat-6 RWD (6-spd)");
+        P992.EngineLayout = TEXT("Rear 39/61");
+        P992.Aspiration = TEXT("Naturally Aspirated");
         P992.PhysicsLabel = TEXT("FIA GT3 RWD  /  no regen");
         P992.DriveLog = TEXT("GT3Flat6RWD");
         P992.Finish = TEXT("AO Racing #80 Rexy");
@@ -325,6 +331,236 @@ namespace TourVehicleRegistry
         return P992;
     }
 
+    // Shared Wave 0 temporary visual/collision/physics fallback helper:
+    // delegates visual asset paths, wheel layout, collision hull, and baseline GT3 dynamics
+    // to Huracan GT3 EVO2 so selecting/spawning new GT3s works cleanly on day 0 with zero
+    // missing assets, zero fender clipping, and zero warnings until Wave 1A/1B replace them.
+    static void ApplyWave0HuracanFallbackGeometryAndPhysics(FVehicleEntry& Car, ETourVehicleId Id)
+    {
+        Car.bUsesSplitStaticPackage = true;
+        Car.bUsesTemporaryFallbackAssets = true;
+        Car.AssetRoot = TEXT("/Game/Vehicle/GT3");
+        Car.AssetPrefix = TEXT("GT3");
+        Car.BrakeLightIdleEmissive = HuracanBrakeLightIdleEmissive;
+        Car.BrakeLightPeakEmissive = HuracanBrakeLightPeakEmissive;
+        Car.StaticShellLiftM = TourVehicle::Gt3Susp::StaticShellLiftM;
+        Car.CameraScale = .90;
+        Car.BodyCentreCm = 34.5;
+        Car.RearSightlineLiftCm = 15.0;
+        Car.FrontNoseAheadCm = 267.5;
+        Car.CollisionExtentCm = Gt3CollisionExtentCm;
+        Car.CollisionCenterOffsetCm = Gt3CollisionCenterOffsetCm;
+        Car.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::HuracanHullFrontNoseXCm;
+        Car.ChamferedHullSpec.FrontShoulderXCm = GT3Layout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        Car.ChamferedHullSpec.RearShoulderXCm = -(GT3Layout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        Car.ChamferedHullSpec.RearTailXCm = TourCollisionModel::HuracanHullRearTailXCm;
+        Car.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::HuracanHullMidHalfWidthCm;
+        Car.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::HuracanHullFrontNoseTaperCm;
+        Car.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::HuracanHullRearTailTaperCm;
+        Car.StaticFrontCamberDeg = TourVehicle::Gt3Susp::StaticFrontCamberDeg;
+        Car.StaticRearCamberDeg = TourVehicle::Gt3Susp::StaticRearCamberDeg;
+        Car.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;
+        Car.VisualArchBumpMaxRearM = TourVehicle::Gt3Susp::VisualArchBumpMaxRearM;
+        Car.bRenderDynamicCamber = true;
+        Car.SteerMaxLockDeg = 26.0;
+        Car.SteeringRatio = 13.5;
+        Car.EstMaxLatG = 2.05;
+
+        SetLayout(Car, GT3Layout);
+        Car.MassKg = 1300.;
+        Car.CgHeightM = 0.42;
+        Car.LengthM = 4.66; Car.WidthM = 2.05; Car.HeightM = 1.17;
+        Car.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(Id);
+        Car.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(Id);
+    }
+
+    static FVehicleEntry MakeMercedesAmgGt3EvoEntry()
+    {
+        FVehicleEntry Amg;
+        Amg.Id = TEXT("MercedesAmgGT3Evo");
+        Amg.MenuId = TEXT("mercedes-amg-gt3-evo");
+        Amg.Model = ETourVehicleId::MercedesAmgGt3Evo;
+        Amg.VehicleId = ETourVehicleId::MercedesAmgGt3Evo;
+        Amg.VehicleClass = ETourVehicleClass::Gt3;
+        Amg.DrivetrainLayout = ETourDrivetrainLayout::FrontMidV8;
+        Amg.AudioProfile = ETourAudioProfileId::Gt3V8Amg;
+        Amg.Kind = TourUltra::EVehicleKind::GT3RWD;
+
+        Amg.Brand = TEXT("MERCEDES-AMG");
+        Amg.BannerTag = TEXT("GT3");
+        Amg.HeroTitle = TEXT("AMG GT3 Evo");
+        Amg.DisplayName = TEXT("Mercedes-AMG GT3 Evo");
+        Amg.ShortName = TEXT("AMG GT3 EVO");
+        Amg.HudShortTag = TEXT("AMG");
+        Amg.HudModelLabel = TEXT("AMG GT3 EVO");
+        Amg.HudAccentColor = FLinearColor::FromSRGBColor(FColor(0x25, 0x63, 0xEB)); // #2563EB Red Bull cobalt blue
+        Amg.Category = TEXT("GT3");
+        Amg.Drivetrain = TEXT("RWD");
+        Amg.DrivetrainLabel = TEXT("6.2L NA V8 RWD (6-spd)");
+        Amg.EngineLayout = TEXT("Front-Mid 51/49");
+        Amg.Aspiration = TEXT("Naturally Aspirated");
+        Amg.PhysicsLabel = TEXT("FIA GT3 Front-Mid V8  /  no regen");
+        Amg.DriveLog = TEXT("GT3V8AmgRWD");
+        Amg.Finish = TEXT("Red Bull #3");
+        Amg.CreditLine = TEXT("Mercedes-AMG GT3 (Red Bull #3)  /  toddeppe  /  CC BY 4.0");
+        Amg.SourceUrl = TEXT("sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a");
+        Amg.Adaptation = TEXT("Red Bull #3 DTM livery (Wave 0 Huracan fallback pending Wave 1A/1B/1C)");
+
+        // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
+        Amg.DisplayPeakPowerKw = 423.0;
+        Amg.DisplayTorqueNm = 635.0;
+        Amg.DisplayMassKg = 1330.0;
+        Amg.DisplayWheelbaseM = 2.625;
+        Amg.DisplayZeroTo100S = 3.18;
+        Amg.DisplayTopSpeedKph = 290.0;
+
+        Amg.Aliases = {
+            TEXT("AMG"), TEXT("AMG_GT3"), TEXT("AMG_GT3_EVO"), TEXT("MERCEDES"),
+            TEXT("MERCEDES_AMG"), TEXT("MERCEDES_AMG_GT3"), TEXT("MERCEDES_AMG_GT3_EVO"),
+            TEXT("MERC"), TEXT("REDBULL_AMG")
+        };
+        Amg.Paints = {
+            // Coat == 0.f selects unmodified Red Bull #3 racing livery once Wave 1A lands.
+            {TEXT("red-bull-3"), TEXT("Red Bull #3"), FLinearColor(0.03f, 0.14f, 0.56f), 0.28f, 0.20f, 0.0f, 0.06f},
+            {TEXT("selenite-grey"), TEXT("Selenite Grey"), FLinearColor(0.32f, 0.34f, 0.38f), 0.78f, 0.26f, 0.78f, 0.08f},
+            {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.018f, 0.020f, 0.026f), 0.62f, 0.16f, 0.86f, 0.05f},
+            {TEXT("sunbeam-yellow"), TEXT("Solarbeam Yellow"), FLinearColor(0.94f, 0.56f, 0.012f), 0.32f, 0.18f, 0.86f, 0.05f},
+            {TEXT("emerald-green"), TEXT("Green Hell Magno"), FLinearColor(0.020f, 0.42f, 0.12f), 0.54f, 0.34f, 0.40f, 0.24f},
+            {TEXT("polar-white"), TEXT("Polar White"), FLinearColor(0.84f, 0.85f, 0.83f), 0.16f, 0.18f, 0.84f, 0.06f},
+        };
+        Amg.PreferredAiPaintOrder = {
+            TEXT("red-bull-3"), TEXT("selenite-grey"), TEXT("sunbeam-yellow"),
+            TEXT("emerald-green"), TEXT("polar-white"), TEXT("obsidian-black")
+        };
+
+        ApplyWave0HuracanFallbackGeometryAndPhysics(Amg, ETourVehicleId::MercedesAmgGt3Evo);
+        return Amg;
+    }
+
+    static FVehicleEntry MakeBmwM4Gt3Entry()
+    {
+        FVehicleEntry Bmw;
+        Bmw.Id = TEXT("BmwM4GT3");
+        Bmw.MenuId = TEXT("bmw-m4-gt3");
+        Bmw.Model = ETourVehicleId::BmwM4Gt3;
+        Bmw.VehicleId = ETourVehicleId::BmwM4Gt3;
+        Bmw.VehicleClass = ETourVehicleClass::Gt3;
+        Bmw.DrivetrainLayout = ETourDrivetrainLayout::FrontTurboI6;
+        Bmw.AudioProfile = ETourAudioProfileId::Gt3TurboI6BmwM4;
+        Bmw.Kind = TourUltra::EVehicleKind::GT3RWD;
+
+        Bmw.Brand = TEXT("BMW");
+        Bmw.BannerTag = TEXT("GT3");
+        Bmw.HeroTitle = TEXT("M4 GT3");
+        Bmw.DisplayName = TEXT("BMW M4 GT3");
+        Bmw.ShortName = TEXT("M4 GT3");
+        Bmw.HudShortTag = TEXT("M4");
+        Bmw.HudModelLabel = TEXT("BMW M4 GT3");
+        Bmw.HudAccentColor = FLinearColor::FromSRGBColor(FColor(0x38, 0xBD, 0xF8)); // #38BDF8 BMW M-Motorsport ice cyan
+        Bmw.Category = TEXT("GT3");
+        Bmw.Drivetrain = TEXT("RWD");
+        Bmw.DrivetrainLabel = TEXT("3.0L TT Inline-6 RWD (6-spd)");
+        Bmw.EngineLayout = TEXT("Front 50/50");
+        Bmw.Aspiration = TEXT("Twin-Turbocharged");
+        Bmw.PhysicsLabel = TEXT("FIA GT3 Long-WB TT I6  /  no regen");
+        Bmw.DriveLog = TEXT("GT3TurboI6BmwRWD");
+        Bmw.Finish = TEXT("Team WRT #46 Rossi");
+        Bmw.CreditLine = TEXT("BMW M4 GT3 (Team WRT #46)  /  toddeppe  /  CC BY 4.0");
+        Bmw.SourceUrl = TEXT("sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853");
+        Bmw.Adaptation = TEXT("Team WRT #46 Valentino Rossi livery (Wave 0 Huracan fallback pending Wave 1A/1B/1C)");
+
+        // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
+        Bmw.DisplayPeakPowerKw = 425.0;
+        Bmw.DisplayTorqueNm = 650.0;
+        Bmw.DisplayMassKg = 1325.0;
+        Bmw.DisplayWheelbaseM = 2.917;
+        Bmw.DisplayZeroTo100S = 3.15;
+        Bmw.DisplayTopSpeedKph = 291.0;
+
+        Bmw.Aliases = {
+            TEXT("BMW"), TEXT("M4"), TEXT("M4_GT3"), TEXT("BMW_M4"),
+            TEXT("BMW_M4_GT3"), TEXT("WRT"), TEXT("ROSSI"), TEXT("G82_GT3")
+        };
+        Bmw.Paints = {
+            // Coat == 0.f selects unmodified Team WRT #46 Rossi livery once Wave 1A lands.
+            {TEXT("wrt-46-rossi"), TEXT("Team WRT #46 Rossi"), FLinearColor(0.04f, 0.52f, 0.94f), 0.24f, 0.20f, 0.0f, 0.06f},
+            {TEXT("alpine-white"), TEXT("Alpine White"), FLinearColor(0.86f, 0.87f, 0.85f), 0.14f, 0.18f, 0.86f, 0.05f},
+            {TEXT("san-marino-blue"), TEXT("San Marino Blue"), FLinearColor(0.015f, 0.14f, 0.62f), 0.56f, 0.20f, 0.88f, 0.05f},
+            {TEXT("isle-of-man-green"), TEXT("Isle of Man Green"), FLinearColor(0.012f, 0.34f, 0.18f), 0.52f, 0.21f, 0.86f, 0.05f},
+            {TEXT("toronto-red"), TEXT("Toronto Red"), FLinearColor(0.66f, 0.028f, 0.016f), 0.30f, 0.18f, 0.88f, 0.05f},
+            {TEXT("brooklyn-grey"), TEXT("Brooklyn Grey"), FLinearColor(0.42f, 0.45f, 0.49f), 0.38f, 0.20f, 0.84f, 0.06f},
+        };
+        Bmw.PreferredAiPaintOrder = {
+            TEXT("wrt-46-rossi"), TEXT("alpine-white"), TEXT("san-marino-blue"),
+            TEXT("isle-of-man-green"), TEXT("toronto-red"), TEXT("brooklyn-grey")
+        };
+
+        ApplyWave0HuracanFallbackGeometryAndPhysics(Bmw, ETourVehicleId::BmwM4Gt3);
+        return Bmw;
+    }
+
+    static FVehicleEntry MakeMcLaren720SGt3Entry()
+    {
+        FVehicleEntry Mac;
+        Mac.Id = TEXT("McLaren720SGT3");
+        Mac.MenuId = TEXT("mclaren-720s-gt3");
+        Mac.Model = ETourVehicleId::McLaren720SGt3;
+        Mac.VehicleId = ETourVehicleId::McLaren720SGt3;
+        Mac.VehicleClass = ETourVehicleClass::Gt3;
+        Mac.DrivetrainLayout = ETourDrivetrainLayout::MidTurboV8;
+        Mac.AudioProfile = ETourAudioProfileId::Gt3TurboV8McLaren720S;
+        Mac.Kind = TourUltra::EVehicleKind::GT3RWD;
+
+        Mac.Brand = TEXT("McLAREN");
+        Mac.BannerTag = TEXT("GT3");
+        Mac.HeroTitle = TEXT("720S GT3");
+        Mac.DisplayName = TEXT("McLaren 720S GT3");
+        Mac.ShortName = TEXT("720S GT3");
+        Mac.HudShortTag = TEXT("720");
+        Mac.HudModelLabel = TEXT("720S GT3");
+        Mac.HudAccentColor = FLinearColor::FromSRGBColor(FColor(0xF9, 0x73, 0x16)); // #F97316 McLaren papaya orange
+        Mac.Category = TEXT("GT3");
+        Mac.Drivetrain = TEXT("RWD");
+        Mac.DrivetrainLabel = TEXT("4.0L Flat-Plane TT V8 RWD (6-spd)");
+        Mac.EngineLayout = TEXT("Mid 42/58");
+        Mac.Aspiration = TEXT("Twin-Turbocharged");
+        Mac.PhysicsLabel = TEXT("FIA GT3 Mid TT V8  /  no regen");
+        Mac.DriveLog = TEXT("GT3TurboV8McLarenRWD");
+        Mac.Finish = TEXT("Inception #70 Papaya");
+        Mac.CreditLine = TEXT("McLaren 720S GT3 (Inception #70)  /  toddeppe (base: MattDoesBlender)  /  CC BY 4.0");
+        Mac.SourceUrl = TEXT("sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116");
+        Mac.Adaptation = TEXT("Inception Racing #70 Papaya livery (Wave 0 Huracan fallback pending Wave 1A/1B/1C)");
+
+        // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
+        Mac.DisplayPeakPowerKw = 419.0;
+        Mac.DisplayTorqueNm = 640.0;
+        Mac.DisplayMassKg = 1290.0;
+        Mac.DisplayWheelbaseM = 2.670;
+        Mac.DisplayZeroTo100S = 3.10;
+        Mac.DisplayTopSpeedKph = 293.0;
+
+        Mac.Aliases = {
+            TEXT("MCLAREN"), TEXT("720S"), TEXT("720S_GT3"), TEXT("MCLAREN_720S"),
+            TEXT("MCLAREN_720S_GT3"), TEXT("INCEPTION"), TEXT("PAPAYA")
+        };
+        Mac.Paints = {
+            // Coat == 0.f selects unmodified Inception #70 Papaya livery once Wave 1A lands.
+            {TEXT("inception-70"), TEXT("Inception #70 Papaya"), FLinearColor(0.95f, 0.17f, 0.008f), 0.24f, 0.18f, 0.0f, 0.05f},
+            {TEXT("papaya-spark"), TEXT("Papaya Spark"), FLinearColor(0.96f, 0.24f, 0.012f), 0.34f, 0.17f, 0.88f, 0.05f},
+            {TEXT("volcano-red"), TEXT("Volcano Red"), FLinearColor(0.68f, 0.020f, 0.012f), 0.42f, 0.18f, 0.88f, 0.05f},
+            {TEXT("mclaren-silver"), TEXT("Supernova Silver"), FLinearColor(0.50f, 0.52f, 0.56f), 0.84f, 0.20f, 0.86f, 0.05f},
+            {TEXT("onyx-black"), TEXT("Onyx Black"), FLinearColor(0.016f, 0.018f, 0.022f), 0.58f, 0.15f, 0.88f, 0.05f},
+            {TEXT("burton-blue"), TEXT("Burton Blue"), FLinearColor(0.018f, 0.16f, 0.54f), 0.48f, 0.20f, 0.86f, 0.05f},
+        };
+        Mac.PreferredAiPaintOrder = {
+            TEXT("inception-70"), TEXT("papaya-spark"), TEXT("mclaren-silver"),
+            TEXT("burton-blue"), TEXT("volcano-red"), TEXT("onyx-black")
+        };
+
+        ApplyWave0HuracanFallbackGeometryAndPhysics(Mac, ETourVehicleId::McLaren720SGt3);
+        return Mac;
+    }
+
     const TArray<FVehicleEntry>& All()
     {
         static const TArray<FVehicleEntry> Entries = []()
@@ -333,6 +569,9 @@ namespace TourVehicleRegistry
             List.Add(MakeSu7Entry());
             List.Add(MakeHuracanGt3Entry());
             List.Add(MakePorsche992Gt3REntry());
+            List.Add(MakeMercedesAmgGt3EvoEntry());
+            List.Add(MakeBmwM4Gt3Entry());
+            List.Add(MakeMcLaren720SGt3Entry());
             return List;
         }();
         return Entries;

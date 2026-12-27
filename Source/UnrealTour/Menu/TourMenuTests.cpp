@@ -46,19 +46,57 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
 {
     using namespace TourMenu;
     const TArray<FVehicleEntry>& Vehicles = TourMenu::Vehicles();
-    TestTrue(TEXT("Three vehicles are registered"), Vehicles.Num() >= 3);
+    TestEqual(TEXT("Six vehicles are registered (SU7 + 5 GT3s)"), Vehicles.Num(), 6);
     int32 Su7Index = INDEX_NONE;
     int32 Gt3Index = INDEX_NONE;
     int32 PorscheIndex = INDEX_NONE;
+    int32 AmgIndex = INDEX_NONE;
+    int32 BmwIndex = INDEX_NONE;
+    int32 McLarenIndex = INDEX_NONE;
     for (int32 I = 0; I < Vehicles.Num(); ++I)
     {
         if (Vehicles[I].Id == TEXT("su7-ultra")) Su7Index = I;
         if (Vehicles[I].Id == TEXT("huracan-gt3")) Gt3Index = I;
         if (Vehicles[I].Id == TEXT("porsche-992-gt3-r")) PorscheIndex = I;
+        if (Vehicles[I].Id == TEXT("mercedes-amg-gt3-evo")) AmgIndex = I;
+        if (Vehicles[I].Id == TEXT("bmw-m4-gt3")) BmwIndex = I;
+        if (Vehicles[I].Id == TEXT("mclaren-720s-gt3")) McLarenIndex = I;
     }
     TestTrue(TEXT("Xiaomi SU7 Ultra is registered"), Su7Index != INDEX_NONE);
     TestTrue(TEXT("Lamborghini Huracan GT3 is registered"), Gt3Index != INDEX_NONE);
     TestTrue(TEXT("Porsche 911 GT3 R (992) is registered"), PorscheIndex != INDEX_NONE);
+    TestTrue(TEXT("Mercedes-AMG GT3 Evo is registered"), AmgIndex != INDEX_NONE);
+    TestTrue(TEXT("BMW M4 GT3 is registered"), BmwIndex != INDEX_NONE);
+    TestTrue(TEXT("McLaren 720S GT3 is registered"), McLarenIndex != INDEX_NONE);
+    if (AmgIndex != INDEX_NONE && BmwIndex != INDEX_NONE && McLarenIndex != INDEX_NONE)
+    {
+        TestEqual(TEXT("AMG registry id"), Vehicles[AmgIndex].RegistryId, FString(TEXT("MercedesAmgGT3Evo")));
+        TestTrue(TEXT("AMG authentic showcase specs (423 kW / 635 Nm / 1330 kg)"),
+            FMath::IsNearlyEqual(Vehicles[AmgIndex].PeakPowerKw, 423.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[AmgIndex].TorqueNm, 635.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[AmgIndex].MassKg, 1330.0, 0.5));
+        TestEqual(TEXT("BMW registry id"), Vehicles[BmwIndex].RegistryId, FString(TEXT("BmwM4GT3")));
+        TestTrue(TEXT("BMW authentic showcase specs (425 kW / 650 Nm / 1325 kg / 2.917 m WB)"),
+            FMath::IsNearlyEqual(Vehicles[BmwIndex].PeakPowerKw, 425.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[BmwIndex].TorqueNm, 650.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[BmwIndex].MassKg, 1325.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[BmwIndex].WheelbaseM, 2.917, 0.002));
+        TestEqual(TEXT("McLaren registry id"), Vehicles[McLarenIndex].RegistryId, FString(TEXT("McLaren720SGT3")));
+        TestTrue(TEXT("McLaren authentic showcase specs (419 kW / 640 Nm / 1290 kg)"),
+            FMath::IsNearlyEqual(Vehicles[McLarenIndex].PeakPowerKw, 419.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[McLarenIndex].TorqueNm, 640.0, 0.5) &&
+            FMath::IsNearlyEqual(Vehicles[McLarenIndex].MassKg, 1290.0, 0.5));
+
+        // Verify CLI alias resolution & cycling across all 6 vehicles cleanly.
+        FMenuState AliasState;
+        FConfigValues Cli;
+        Cli.Vehicle = TEXT("AMG"); ApplyConfig(AliasState, Cli);
+        TestEqual(TEXT("AMG alias selects mercedes-amg-gt3-evo"), GetVehicle(AliasState).Id, FString(TEXT("mercedes-amg-gt3-evo")));
+        Cli.Vehicle = TEXT("M4"); ApplyConfig(AliasState, Cli);
+        TestEqual(TEXT("M4 alias selects bmw-m4-gt3"), GetVehicle(AliasState).Id, FString(TEXT("bmw-m4-gt3")));
+        Cli.Vehicle = TEXT("720S"); ApplyConfig(AliasState, Cli);
+        TestEqual(TEXT("720S alias selects mclaren-720s-gt3"), GetVehicle(AliasState).Id, FString(TEXT("mclaren-720s-gt3")));
+    }
     if (PorscheIndex != INDEX_NONE)
     {
         const FVehicleEntry& P992 = Vehicles[PorscheIndex];
@@ -77,8 +115,8 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestEqual(TEXT("992 alias selects porsche-992-gt3-r"), GetVehicle(P992State).Id, FString(TEXT("porsche-992-gt3-r")));
     }
 
-    // Verify responsive Garage vehicle-card layout never overflows into Paint panel (X=625) for 2, 3, or 4+ vehicles.
-    for (const int32 Count : {2, 3, 4})
+    // Verify responsive Garage vehicle-card layout never overflows into Paint panel (X=625) for 2..6 vehicles.
+    for (const int32 Count : {2, 3, 4, 5, 6})
     {
         for (int32 Sel = 0; Sel < Count; ++Sel)
         {
@@ -1260,11 +1298,31 @@ bool FTourAILineupTest::RunTest(const FString&)
             else if (V == ETourVehicleId::Porsche992Gt3R) ++P992Count;
         }
         TestTrue(TEXT("3-car pool guarantees all 3 models appear in active grid"), Su7Count >= 1 && HurCount >= 1 && P992Count >= 1);
-        TestEqual(TEXT("EN 3-car pool summary shows ALL 3"), FormatAILineupSummary(State), FString::Printf(TEXT("ALL %d"), AllVeh.Num()));
+    }
+
+    // Toggle AMG + M4 + 720 ON -> full 6-car pool; all 6 models guaranteed present in 7 active AI slots -> ALL 6 / 全部车型!
+    TestTrue(TEXT("Toggle AMG ON succeeds"), ToggleAIVehiclePool(State, ETourVehicleId::MercedesAmgGt3Evo));
+    TestTrue(TEXT("Toggle BMW M4 ON succeeds"), ToggleAIVehiclePool(State, ETourVehicleId::BmwM4Gt3));
+    TestTrue(TEXT("Toggle McLaren 720S ON succeeds"), ToggleAIVehiclePool(State, ETourVehicleId::McLaren720SGt3));
+    TestEqual(TEXT("Pool has all 6 checked models"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), AllVeh.Num());
+    {
+        TSet<ETourVehicleId> SeenModels;
+        for (int32 I = 0; I < EffectiveAICount(State); ++I)
+        {
+            SeenModels.Add(ResolveAIVehicleSlot(State, I));
+        }
+        TestEqual(TEXT("Full 6-car pool guarantees all 6 models appear in 7-car active AI grid"), SeenModels.Num(), AllVeh.Num());
+        TestEqual(TEXT("EN full 6-car pool summary shows ALL 6"), FormatAILineupSummary(State), FString::Printf(TEXT("ALL %d"), AllVeh.Num()));
         TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-        TestEqual(TEXT("ZH 3-car pool summary shows 全部车型"), FormatAILineupSummary(State), FString(TEXT("\u5168\u90E8\u8F66\u578B")));
+        TestEqual(TEXT("ZH full 6-car pool summary shows 全部车型"), FormatAILineupSummary(State), FString(TEXT("\u5168\u90E8\u8F66\u578B")));
         TourLoc::SetLanguage(ETourLanguage::English);
     }
+
+    // Turn off the 3 new GT3s to continue deterministic 3->2->1 transition checks below.
+    TestTrue(TEXT("Toggle AMG OFF"), ToggleAIVehiclePool(State, ETourVehicleId::MercedesAmgGt3Evo));
+    TestTrue(TEXT("Toggle BMW M4 OFF"), ToggleAIVehiclePool(State, ETourVehicleId::BmwM4Gt3));
+    TestTrue(TEXT("Toggle McLaren 720S OFF"), ToggleAIVehiclePool(State, ETourVehicleId::McLaren720SGt3));
+    TestEqual(TEXT("Pool back to 3 models {SU7, HUR, 992}"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 3);
 
     // Seed determinism & fresh re-roll on Random Fill.
     const uint32 SeedBefore = State.AILineupSeed;
@@ -1300,10 +1358,13 @@ bool FTourAILineupTest::RunTest(const FString&)
     TestFalse(TEXT("Unchecking last remaining vehicle 992 is blocked"), ToggleAIVehiclePool(State, ETourVehicleId::Porsche992Gt3R));
     TestEqual(TEXT("Pool still has 1 model after blocked uncheck"), CountAIVehiclePoolModels(State.AIVehiclePoolMask), 1);
 
-    // 3. Per-slot manual override -> summary switches to CUSTOM / 自定义.
+    // 3. Per-slot manual override (including all 3 new GT3s!) -> summary switches to CUSTOM / 自定义.
     SetAIVehicleSlot(State, 0, ETourVehicleId::Su7Ultra);
     SetAIVehicleSlot(State, 1, ETourVehicleId::HuracanGt3);
     SetAIVehicleSlot(State, 2, ETourVehicleId::Porsche992Gt3R);
+    SetAIVehicleSlot(State, 3, ETourVehicleId::MercedesAmgGt3Evo);
+    SetAIVehicleSlot(State, 4, ETourVehicleId::BmwM4Gt3);
+    SetAIVehicleSlot(State, 5, ETourVehicleId::McLaren720SGt3);
     TestEqual(TEXT("Manual override outside pool shows CUSTOM"), FormatAILineupSummary(State), FString(TEXT("CUSTOM")));
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
     TestEqual(TEXT("ZH manual override shows 自定义"), FormatAILineupSummary(State), FString(TEXT("\u81EA\u5B9A\u4E49")));
@@ -1332,9 +1393,12 @@ bool FTourAILineupTest::RunTest(const FString&)
     TestEqual(TEXT("Restored slot 0 is SU7"), ResolveAIVehicleSlot(Restored, 0), ETourVehicleId::Su7Ultra);
     TestEqual(TEXT("Restored slot 1 is HUR"), ResolveAIVehicleSlot(Restored, 1), ETourVehicleId::HuracanGt3);
     TestEqual(TEXT("Restored slot 2 is 992"), ResolveAIVehicleSlot(Restored, 2), ETourVehicleId::Porsche992Gt3R);
+    TestEqual(TEXT("Restored slot 3 is AMG"), ResolveAIVehicleSlot(Restored, 3), ETourVehicleId::MercedesAmgGt3Evo);
+    TestEqual(TEXT("Restored slot 4 is M4"), ResolveAIVehicleSlot(Restored, 4), ETourVehicleId::BmwM4Gt3);
+    TestEqual(TEXT("Restored slot 5 is 720"), ResolveAIVehicleSlot(Restored, 5), ETourVehicleId::McLaren720SGt3);
     IFileManager::Get().DeleteDirectory(*Dir, false, true);
 
-    // 5. TourRace::BuildGrid spawns custom mixed SU7 + HUR + 992 grids cleanly across Race, Qualifying, Spectate.
+    // 5. TourRace::BuildGrid spawns custom mixed 6-model grids cleanly across Race, Qualifying, Spectate.
     {
         const TArray<TourRace::FGridSlotSpec> RaceGrid = TourRace::BuildGrid(Restored);
         TestEqual(TEXT("Custom Race grid has 8 cars (Player + 7 AI)"), RaceGrid.Num(), 8);
@@ -1343,9 +1407,12 @@ bool FTourAILineupTest::RunTest(const FString&)
             TestEqual(TEXT("Race AI slot 0 spawned SU7"), RaceGrid[1].Identity.VehicleId, FString(TEXT("su7-ultra")));
             TestEqual(TEXT("Race AI slot 1 spawned HUR"), RaceGrid[2].Identity.VehicleId, FString(TEXT("huracan-gt3")));
             TestEqual(TEXT("Race AI slot 2 spawned 992"), RaceGrid[3].Identity.VehicleId, FString(TEXT("porsche-992-gt3-r")));
-            // Remaining AI slots (3..6) are also 992 -> verify distinct paints across multiple 992s!
+            TestEqual(TEXT("Race AI slot 3 spawned AMG"), RaceGrid[4].Identity.VehicleId, FString(TEXT("mercedes-amg-gt3-evo")));
+            TestEqual(TEXT("Race AI slot 4 spawned M4"), RaceGrid[5].Identity.VehicleId, FString(TEXT("bmw-m4-gt3")));
+            TestEqual(TEXT("Race AI slot 5 spawned 720S"), RaceGrid[6].Identity.VehicleId, FString(TEXT("mclaren-720s-gt3")));
+            // AI slot 6 is also 992 -> verify distinct paints across multiple 992s!
             TestNotEqual(TEXT("Multiple custom 992s receive distinct paints"),
-                RaceGrid[3].Identity.PaintId, RaceGrid[4].Identity.PaintId);
+                RaceGrid[3].Identity.PaintId, RaceGrid[7].Identity.PaintId);
         }
 
         // Spectate 8 AI uses slots 0..7 directly.
@@ -1403,20 +1470,28 @@ bool FTourAILineupTest::RunTest(const FString&)
         TestTrue(TEXT("AI Lineup card centered horizontally at 1080p"),
             FMath::IsNearlyEqual(CardD.X + CardD.W * 0.5f, TourHudLayout::DesignRefW * 0.5f, 0.01f));
 
-        // Data-driven pool chips fit inside card without overlap for 2, 3, and 4 vehicles.
-        for (const int32 VehN : {2, 3, 4})
+        // Data-driven pool chips fit inside card without 2D overlap or width cramping for 2..6 vehicles.
+        auto RectsOverlap = [](const FTourHudRect& A, const FTourHudRect& B) -> bool
         {
-            float PrevRight = -1.f;
+            return A.X < B.X + B.W && A.X + A.W > B.X && A.Y < B.Y + B.H && A.Y + A.H > B.Y;
+        };
+        for (const int32 VehN : {2, 3, 4, 5, 6})
+        {
+            TArray<FTourHudRect> ChipRects;
+            ChipRects.Reserve(VehN);
             for (int32 I = 0; I < VehN; ++I)
             {
                 const FTourHudRect C = ComputePoolChipRectDesign(I, VehN);
-                TestTrue(*FString::Printf(TEXT("Pool chip %d/%d inside card"), I, VehN),
-                    C.bVisible && C.X >= ContentDesignX - 0.1f && C.X + C.W <= ContentDesignX + ContentDesignW + 0.5f);
-                if (PrevRight > 0.f)
+                TestTrue(*FString::Printf(TEXT("Pool chip %d/%d inside card & above Actions with >= 240 px width"), I, VehN),
+                    C.bVisible && C.W >= 240.f &&
+                    C.X >= ContentDesignX - 0.1f && C.X + C.W <= ContentDesignX + ContentDesignW + 0.5f &&
+                    C.Y >= PoolChipsDesignY - 0.1f && C.Y + C.H <= ActionsDesignY - 4.f);
+                for (int32 Prev = 0; Prev < ChipRects.Num(); ++Prev)
                 {
-                    TestTrue(*FString::Printf(TEXT("Pool chip %d/%d does not overlap previous"), I, VehN), C.X >= PrevRight + 4.f);
+                    TestFalse(*FString::Printf(TEXT("Pool chip %d/%d does not overlap chip %d"), I, VehN, Prev),
+                        RectsOverlap(C, ChipRects[Prev]));
                 }
-                PrevRight = C.X + C.W;
+                ChipRects.Add(C);
             }
         }
 

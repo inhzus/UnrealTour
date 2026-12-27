@@ -78,8 +78,8 @@ namespace TourMenu
                 Entry.LengthM = Reg.LengthM;
                 Entry.WidthM = Reg.WidthM;
                 Entry.HeightM = Reg.HeightM;
-                Entry.WheelbaseM = Reg.WheelbaseM;
-                Entry.MassKg = Reg.MassKg;
+                Entry.WheelbaseM = Reg.DisplayWheelbaseM > 0. ? Reg.DisplayWheelbaseM : Reg.WheelbaseM;
+                Entry.MassKg = Reg.DisplayMassKg > 0. ? Reg.DisplayMassKg : Reg.MassKg;
                 Entry.ZeroTo100S = Reg.DisplayZeroTo100S;
                 Entry.TopSpeedKph = Reg.DisplayTopSpeedKph;
 
@@ -96,10 +96,10 @@ namespace TourMenu
                 else
                 {
                     Entry.MotorCount = 0;
-                    Entry.PeakPowerKw = Reg.PeakPowerW * 0.001;
+                    Entry.PeakPowerKw = Reg.DisplayPeakPowerKw > 0. ? Reg.DisplayPeakPowerKw : (Reg.PeakPowerW * 0.001);
                     Entry.RatedPowerKw = Entry.PeakPowerKw;
                     Entry.MotorPowerKw = 0.;
-                    Entry.TorqueNm = Reg.PeakTorqueNm;
+                    Entry.TorqueNm = Reg.DisplayTorqueNm > 0. ? Reg.DisplayTorqueNm : Reg.PeakTorqueNm;
                     Entry.BatteryKwh = 0.;
                     Entry.InitialSoc = 0.;
                 }
@@ -390,6 +390,9 @@ namespace TourMenu
         if (Vehicle.Id == TEXT("su7-ultra")) return TEXT("\u4E09\u7535\u673A AWD");
         if (Vehicle.Id == TEXT("huracan-gt3")) return TEXT("5.2L V10 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
         if (Vehicle.Id == TEXT("porsche-992-gt3-r")) return TEXT("4.2L Flat-6 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
+        if (Vehicle.Id == TEXT("mercedes-amg-gt3-evo")) return TEXT("6.2L NA V8 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
+        if (Vehicle.Id == TEXT("bmw-m4-gt3")) return TEXT("3.0L \u53CC\u6DA1\u8F6E I6 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
+        if (Vehicle.Id == TEXT("mclaren-720s-gt3")) return TEXT("4.0L \u5E73\u9762\u66F2\u8F74\u53CC\u6DA1\u8F6E V8 RWD (6 \u901F\u5E8F\u5217\u5F0F)");
         return Vehicle.Drivetrain;
     }
 
@@ -406,8 +409,22 @@ namespace TourMenu
         if (Paint.Id == TEXT("racing-yellow")) return TEXT("\u7ADE\u901F\u9EC4");
         if (Paint.Id == TEXT("gt-silver")) return TEXT("GT \u94F6");
         if (Paint.Id == TEXT("carrara-white")) return TEXT("\u5361\u62C9\u62C9\u767D");
-        // Keep iconic racing liveries (Iron Dames #83, AO Racing #80 Rexy, Roxy #77 Pink)
-        // and authentic Italian factory paint names untouched.
+        if (Paint.Id == TEXT("selenite-grey")) return TEXT("\u7852\u94F6\u7070");
+        if (Paint.Id == TEXT("sunbeam-yellow")) return TEXT("\u6674\u5149\u9EC4");
+        if (Paint.Id == TEXT("emerald-green")) return TEXT("\u7EFF\u5730\u72F1\u54D1\u5149\u7EFF");
+        if (Paint.Id == TEXT("polar-white")) return TEXT("\u6781\u5730\u767D");
+        if (Paint.Id == TEXT("alpine-white")) return TEXT("\u963F\u5C14\u5351\u65AF\u767D");
+        if (Paint.Id == TEXT("san-marino-blue")) return TEXT("\u5723\u9A6C\u529B\u8BFA\u84DD");
+        if (Paint.Id == TEXT("isle-of-man-green")) return TEXT("\u66FC\u5C9B\u7EFF");
+        if (Paint.Id == TEXT("toronto-red")) return TEXT("\u591A\u4F26\u591A\u7EA2");
+        if (Paint.Id == TEXT("brooklyn-grey")) return TEXT("\u5E03\u9C81\u514B\u6797\u7070");
+        if (Paint.Id == TEXT("papaya-spark")) return TEXT("\u6728\u74DC\u6A59");
+        if (Paint.Id == TEXT("volcano-red")) return TEXT("\u706B\u5C71\u7EA2");
+        if (Paint.Id == TEXT("mclaren-silver")) return TEXT("\u8D85\u65B0\u661F\u94F6");
+        if (Paint.Id == TEXT("onyx-black")) return TEXT("\u739B\u7459\u9ED1");
+        if (Paint.Id == TEXT("burton-blue")) return TEXT("\u4F2F\u987F\u84DD");
+        // Keep iconic racing liveries (Iron Dames #83, AO Racing #80 Rexy, Roxy #77 Pink,
+        // Red Bull #3, Team WRT #46 Rossi, Inception #70 Papaya) and authentic Italian paint names untouched.
         return Paint.Name;
     }
 

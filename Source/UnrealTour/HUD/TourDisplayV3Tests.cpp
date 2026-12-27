@@ -873,17 +873,23 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
         ~FScopedLangGuard() { TourLoc::SetLanguage(Saved); }
     } LangGuard;
 
-    // 1. Data-driven vehicle HUD metadata: all 3 vehicles expose non-empty, pairwise-distinct
+    // 1. Data-driven vehicle HUD metadata: all 6 vehicles expose non-empty, pairwise-distinct
     //    HudShortTag, HudModelLabel, and HudAccentColor via TourVehicleRegistry::GetVehicleSpec.
-    const ETourVehicleId Vehicles[3] = {
+    const ETourVehicleId Vehicles[6] = {
         ETourVehicleId::Su7Ultra,
         ETourVehicleId::HuracanGt3,
         ETourVehicleId::Porsche992Gt3R,
+        ETourVehicleId::MercedesAmgGt3Evo,
+        ETourVehicleId::BmwM4Gt3,
+        ETourVehicleId::McLaren720SGt3,
     };
-    const TCHAR* ExpectedTags[3] = {TEXT("SU7"), TEXT("HUR"), TEXT("992")};
-    const TCHAR* ExpectedLabels[3] = {TEXT("SU7 ULTRA"), TEXT("HURACAN GT3"), TEXT("911 GT3 R (992)")};
+    const TCHAR* ExpectedTags[6] = {TEXT("SU7"), TEXT("HUR"), TEXT("992"), TEXT("AMG"), TEXT("M4"), TEXT("720")};
+    const TCHAR* ExpectedLabels[6] = {
+        TEXT("SU7 ULTRA"), TEXT("HURACAN GT3"), TEXT("911 GT3 R (992)"),
+        TEXT("AMG GT3 EVO"), TEXT("BMW M4 GT3"), TEXT("720S GT3")
+    };
 
-    for (int32 I = 0; I < 3; ++I)
+    for (int32 I = 0; I < 6; ++I)
     {
         const auto& Spec = TourVehicleRegistry::GetVehicleSpec(Vehicles[I]);
         TestEqual(*FString::Printf(TEXT("Vehicle %d HudShortTag"), I), FString(Spec.HudShortTag), FString(ExpectedTags[I]));
@@ -894,7 +900,7 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
             FMath::IsNearlyEqual(Spec.HudAccentColor.A, 1.f, 1.e-3f) &&
             (Spec.HudAccentColor.R > 0.05f || Spec.HudAccentColor.G > 0.05f || Spec.HudAccentColor.B > 0.05f));
 
-        for (int32 J = I + 1; J < 3; ++J)
+        for (int32 J = I + 1; J < 6; ++J)
         {
             const auto& Other = TourVehicleRegistry::GetVehicleSpec(Vehicles[J]);
             TestNotEqual(*FString::Printf(TEXT("Distinct HudShortTag (%d vs %d)"), I, J),
@@ -950,8 +956,7 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
         TourRace::ComputeStandings(States, Identities, Standings, 5891.0);
         TestEqual(TEXT("Standings contains all 8 cars"), Standings.Num(), 8);
 
-        int32 HuracanCount = 0;
-        int32 PorscheCount = 0;
+        TSet<ETourVehicleId> SeenGt3Models;
         struct FResCase { const TCHAR* Name; float W, H; };
         const FResCase ResCases[] = {
             {TEXT("1080p"), 1920.f, 1080.f},
@@ -960,13 +965,12 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
 
         for (int32 I = 0; I < Standings.Num(); ++I)
         {
-            if (Standings[I].VehicleId == ETourVehicleId::HuracanGt3) ++HuracanCount;
-            if (Standings[I].VehicleId == ETourVehicleId::Porsche992Gt3R) ++PorscheCount;
+            const auto& RowSpec = TourVehicleRegistry::GetVehicleSpec(Standings[I].VehicleId);
+            TestTrue(FString::Printf(TEXT("Standings row %d is GT3 class"), I), RowSpec.IsGt3Class());
+            SeenGt3Models.Add(Standings[I].VehicleId);
 
             const FStandingsRowView RV = EvaluateStandingsRowView(Standings[I], I, I == 0);
-            const FString ExpectedTag = (Standings[I].VehicleId == ETourVehicleId::Porsche992Gt3R)
-                ? FString(TEXT("992"))
-                : FString(TEXT("HUR"));
+            const FString ExpectedTag(RowSpec.HudShortTag);
             TestEqual(*FString::Printf(TEXT("Standings row %d ShortTag matches vehicle"), I), RV.ShortTag, ExpectedTag);
 
             const FAssistHudRect RowCols[] = {
@@ -1002,20 +1006,20 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
                 }
             }
         }
-        TestTrue(TEXT("Mixed-GT3 8-car Standings includes both HuracanGt3 and Porsche992Gt3R"),
-            HuracanCount >= 1 && PorscheCount >= 1 && (HuracanCount + PorscheCount == 8));
+        TestEqual(TEXT("Mixed-GT3 8-car Standings includes all 5 FIA GT3 models"),
+            SeenGt3Models.Num(), 5);
     }
 
-    // 3. Active / Spectated car HUD badge across all 3 models in English and Simplified Chinese:
+    // 3. Active / Spectated car HUD badge across all 6 models in English and Simplified Chinese:
     //    preserves authentic English model labels, strictly stays inside Center Instruments
-    //    (776..1144, 927..1053) with zero overlap at 1080p & 4K, and never intrudes above y=927 (+20 px chase clearance).
+    //    (732..1188, 904..1056) with zero overlap at 1080p & 4K, and never intrudes above y=904.
     const ETourLanguage Langs[2] = {ETourLanguage::English, ETourLanguage::SimplifiedChinese};
     for (ETourLanguage Lang : Langs)
     {
         TourLoc::SetLanguage(Lang);
         const TCHAR* LangTag = (Lang == ETourLanguage::English) ? TEXT("EN") : TEXT("ZH");
 
-        for (int32 I = 0; I < 3; ++I)
+        for (int32 I = 0; I < 6; ++I)
         {
             const bool bIsGT3 = (Vehicles[I] != ETourVehicleId::Su7Ultra);
             const FActiveVehicleBadgeView Badge = EvaluateActiveVehicleBadge(Vehicles[I], bIsGT3, false, false);

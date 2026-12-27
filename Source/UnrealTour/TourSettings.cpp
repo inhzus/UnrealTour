@@ -213,14 +213,33 @@ double TcLevelToScalar(ETcLevel Level)
 double Tc2LevelForVehicle(ETcLevel Level, ETourVehicleId VehicleId)
 {
     if (VehicleId == ETourVehicleId::Su7Ultra) return -1.0;
-    const bool bPorsche992 = (VehicleId == ETourVehicleId::Porsche992Gt3R);
+
+    // Clean per-vehicle TC2 calibration seam (Wave 1B physics replaces fallback cases for new GT3s).
+    double LowTc2 = TourAssists::Constants::Gt3DefaultTc2Level;
+    double MedTc2 = 0.65;
+    double HighTc2 = 0.80;
+    switch (VehicleId)
+    {
+    case ETourVehicleId::Porsche992Gt3R:
+        LowTc2 = TourUltra::Porsche992DefaultTc2Level;
+        MedTc2 = 0.60;
+        HighTc2 = 0.75;
+        break;
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
+    case ETourVehicleId::HuracanGt3:
+    default:
+        break;
+    }
+
     switch (Level)
     {
     case ETcLevel::Off:    return 0.00;
-    case ETcLevel::Low:    return bPorsche992 ? TourUltra::Porsche992DefaultTc2Level : TourAssists::Constants::Gt3DefaultTc2Level;
-    case ETcLevel::Medium: return bPorsche992 ? 0.60 : 0.65;
-    case ETcLevel::High:   return bPorsche992 ? 0.75 : 0.80;
-    default:               return bPorsche992 ? TourUltra::Porsche992DefaultTc2Level : TourAssists::Constants::Gt3DefaultTc2Level;
+    case ETcLevel::Low:    return LowTc2;
+    case ETcLevel::Medium: return MedTc2;
+    case ETcLevel::High:   return HighTc2;
+    default:               return LowTc2;
     }
 }
 

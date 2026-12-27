@@ -237,6 +237,10 @@ namespace TourUltra
             {
             case ETourVehicleId::Porsche992Gt3R:
                 return Porsche992Flat6();
+            // Wave 1B physics seams (temporary Huracan GT3 V10 fallback until dedicated curves land).
+            case ETourVehicleId::MercedesAmgGt3Evo:
+            case ETourVehicleId::BmwM4Gt3:
+            case ETourVehicleId::McLaren720SGt3:
             case ETourVehicleId::HuracanGt3:
             default:
                 return HuracanGt3V10();
@@ -286,6 +290,10 @@ namespace TourUltra
             {
             case ETourVehicleId::Porsche992Gt3R:
                 return Porsche992Gt3R();
+            // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated shift/launch tuning lands).
+            case ETourVehicleId::MercedesAmgGt3Evo:
+            case ETourVehicleId::BmwM4Gt3:
+            case ETourVehicleId::McLaren720SGt3:
             case ETourVehicleId::HuracanGt3:
             default:
                 return HuracanGt3();
@@ -350,10 +358,14 @@ namespace TourUltra
         {
             switch (VehicleId)
             {
-            case ETourVehicleId::HuracanGt3:
-                return GT3Layout.TireWidthForCorner(Corner);
             case ETourVehicleId::Porsche992Gt3R:
                 return Porsche992GT3RLayout.TireWidthForCorner(Corner);
+            // Wave 1B physics seams (temporary Huracan GT3 fallback matching Wave 0 visual/tire fallback).
+            case ETourVehicleId::MercedesAmgGt3Evo:
+            case ETourVehicleId::BmwM4Gt3:
+            case ETourVehicleId::McLaren720SGt3:
+            case ETourVehicleId::HuracanGt3:
+                return GT3Layout.TireWidthForCorner(Corner);
             case ETourVehicleId::Su7Ultra:
             default:
                 return SU7Layout.TireWidthForCorner(Corner);
@@ -862,11 +874,20 @@ namespace TourUltra
                 AssistConfig.EscSideslipThresholdRad=.09;
                 AssistConfig.EscMaxYawMomentNm=900.;
                 AssistConfig.bUseWheelSlipSensor=true;
-                if (Profile.VehicleId==ETourVehicleId::Porsche992Gt3R)
+                switch (Profile.VehicleId)
                 {
+                case ETourVehicleId::Porsche992Gt3R:
                     AssistConfig.TcTargetSlipRatio=Porsche992TcTargetSlipRatio;
                     AssistConfig.Tc2Level=Porsche992DefaultTc2Level;
                     AssistConfig.TcIgnitionCutPeriodS=Porsche992TcIgnitionCutPeriodS;
+                    break;
+                // Wave 1B physics seams (temporary Huracan GT3 TC defaults until dedicated tuning lands).
+                case ETourVehicleId::MercedesAmgGt3Evo:
+                case ETourVehicleId::BmwM4Gt3:
+                case ETourVehicleId::McLaren720SGt3:
+                case ETourVehicleId::HuracanGt3:
+                default:
+                    break;
                 }
                 AssistState.Reset();
             }

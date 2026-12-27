@@ -133,14 +133,44 @@ struct FTourChaseCamera
             return R;
         }
 
+        static FVehicleRig MercedesAmgGt3Evo()
+        {
+            // Wave 0 temporary fallback aligned to Huracan GT3 visual shell bounds;
+            // Wave 1A/2 recalibrates to exact imported SM_MercedesAmgGt3Evo_Shell bounds.
+            FVehicleRig R=HuracanGt3();
+            R.VehicleId=ETourVehicleId::MercedesAmgGt3Evo;
+            return R;
+        }
+
+        static FVehicleRig BmwM4Gt3()
+        {
+            // Wave 0 temporary fallback aligned to Huracan GT3 visual shell bounds;
+            // Wave 1A/2 recalibrates to exact imported SM_BmwM4Gt3_Shell bounds.
+            FVehicleRig R=HuracanGt3();
+            R.VehicleId=ETourVehicleId::BmwM4Gt3;
+            return R;
+        }
+
+        static FVehicleRig McLaren720SGt3()
+        {
+            // Wave 0 temporary fallback aligned to Huracan GT3 visual shell bounds;
+            // Wave 1A/2 recalibrates to exact imported SM_McLaren720SGt3_Shell bounds.
+            FVehicleRig R=HuracanGt3();
+            R.VehicleId=ETourVehicleId::McLaren720SGt3;
+            return R;
+        }
+
         static FVehicleRig ForVehicle(ETourVehicleId Id)
         {
             switch (Id)
             {
-            case ETourVehicleId::HuracanGt3:     return HuracanGt3();
-            case ETourVehicleId::Porsche992Gt3R: return Porsche992Gt3R();
+            case ETourVehicleId::HuracanGt3:        return HuracanGt3();
+            case ETourVehicleId::Porsche992Gt3R:    return Porsche992Gt3R();
+            case ETourVehicleId::MercedesAmgGt3Evo: return MercedesAmgGt3Evo();
+            case ETourVehicleId::BmwM4Gt3:          return BmwM4Gt3();
+            case ETourVehicleId::McLaren720SGt3:    return McLaren720SGt3();
             case ETourVehicleId::Su7Ultra:
-            default:                             return Su7Ultra();
+            default:                                return Su7Ultra();
             }
         }
     };

@@ -422,6 +422,10 @@ FVehicleGeometry FVehicleGeometry::MakeForVehicle(ETourVehicleId Id)
         return MakeSU7();
     case ETourVehicleId::Porsche992Gt3R:
         return MakePorsche992GT3R();
+    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated hardpoints land).
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
     case ETourVehicleId::HuracanGt3:
     default:
         return MakeGT3();

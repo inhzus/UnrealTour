@@ -66,28 +66,31 @@ namespace TourAIGrid
         void Activate(TourMenu::FMenuState& Menu, int32 VehicleCount, int32 ActiveAICount, bool& bOutChanged, bool& bOutClose);
     };
 
-    // 1920x1080 design-space card geometry (1080 x 832 centered on 1920x1080).
-    inline constexpr float CardDesignX      = 420.f;
-    inline constexpr float CardDesignY      = 124.f;
-    inline constexpr float CardDesignW      = 1080.f;
-    inline constexpr float CardDesignH      = 832.f;
+    // 1920x1080 design-space card geometry (1080 x 872 centered on 1920x1080).
+    // Supports responsive 1-row (<=3 vehicles) or 2-row (4..6+ vehicles) pool chip grids with zero overflow.
+    inline constexpr float CardDesignX         = 420.f;
+    inline constexpr float CardDesignY         = 104.f;
+    inline constexpr float CardDesignW         = 1080.f;
+    inline constexpr float CardDesignH         = 872.f;
 
-    inline constexpr float ContentPadX      = 28.f;
-    inline constexpr float ContentDesignX   = CardDesignX + ContentPadX;                 // 448
-    inline constexpr float ContentDesignW   = CardDesignW - ContentPadX * 2.f;           // 1024
+    inline constexpr float ContentPadX         = 28.f;
+    inline constexpr float ContentDesignX      = CardDesignX + ContentPadX;              // 448
+    inline constexpr float ContentDesignW      = CardDesignW - ContentPadX * 2.f;        // 1024
 
-    inline constexpr float HeaderDesignH    = 92.f;
-    inline constexpr float PoolSecDesignY   = CardDesignY + HeaderDesignH;               // 216
-    inline constexpr float PoolChipsDesignY = 252.f;
-    inline constexpr float PoolChipsDesignH = 58.f;
-    inline constexpr float ActionsDesignY   = 320.f;
-    inline constexpr float ActionsDesignH   = 44.f;
-    inline constexpr float SlotsSecDesignY  = 374.f;
-    inline constexpr float SlotsListDesignY = 412.f;
-    inline constexpr float SlotRowDesignH   = 54.f;
-    inline constexpr float SlotRowPitch     = 58.f;
-    inline constexpr float FooterDesignY    = CardDesignY + CardDesignH - 46.f;          // 910
-    inline constexpr float FooterDesignH    = 46.f;
+    inline constexpr float HeaderDesignH       = 88.f;
+    inline constexpr float PoolSecDesignY      = CardDesignY + HeaderDesignH;            // 192
+    inline constexpr float PoolChipsDesignY    = 226.f;
+    inline constexpr float PoolChipsDesignH    = 54.f;  // Single-row chip height (<=3 vehicles)
+    inline constexpr float PoolChipsMultiRowH  = 48.f;  // 2-row grid chip height (4..6+ vehicles)
+    inline constexpr float PoolChipsRowGapY    = 8.f;   // Vertical gap between pool chip rows (226 + 48 + 8 + 48 = 330 < 342)
+    inline constexpr float ActionsDesignY      = 342.f;
+    inline constexpr float ActionsDesignH      = 44.f;
+    inline constexpr float SlotsSecDesignY     = 396.f;
+    inline constexpr float SlotsListDesignY    = 432.f;
+    inline constexpr float SlotRowDesignH      = 54.f;
+    inline constexpr float SlotRowPitch        = 58.f;  // 8 rows: 432 + 7*58 + 54 = 892 (< 930)
+    inline constexpr float FooterDesignY       = CardDesignY + CardDesignH - 46.f;       // 930
+    inline constexpr float FooterDesignH       = 46.f;
 
     // Stepper sub-regions inside each slot row (X = 448..1472).
     inline constexpr float StepperPrevDesignX   = 876.f;

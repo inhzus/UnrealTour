@@ -139,6 +139,10 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         Map.AeroCpBehindCgM = Porsche992Aero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
+    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated aero maps land).
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
     case ETourVehicleId::HuracanGt3:
     default:
         break;

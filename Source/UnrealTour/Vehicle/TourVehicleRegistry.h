@@ -126,6 +126,8 @@ namespace TourVehicleRegistry
         const TCHAR* Category = TEXT("Performance EV");
         const TCHAR* Drivetrain = TEXT("AWD");
         const TCHAR* DrivetrainLabel = TEXT("Tri-motor AWD");
+        const TCHAR* EngineLayout = TEXT("");     // e.g. "Front-Mid 51/49", "Front 50/50", "Mid 42/58"
+        const TCHAR* Aspiration = TEXT("");       // e.g. "Naturally Aspirated", "Twin-Turbocharged", "Electric"
         const TCHAR* PhysicsLabel = TEXT("TourUltra envelope  /  active physics");
         const TCHAR* DriveLog = TEXT("Ultra2025");
         const TCHAR* Finish = TEXT("Yellow");
@@ -133,6 +135,13 @@ namespace TourVehicleRegistry
         const TCHAR* Adaptation = TEXT("");
         double DisplayZeroTo100S = 2.39;
         double DisplayTopSpeedKph = 362.0;
+        // Optional authentic UI/Showroom metadata overrides (0 = derive directly from live physics profile).
+        // Lets Wave 0 show real-world FIA GT3 specs in Garage while physics/visuals cleanly delegate to Huracan GT3 fallback.
+        double DisplayPeakPowerKw = 0.0;
+        double DisplayTorqueNm = 0.0;
+        double DisplayMassKg = 0.0;
+        double DisplayWheelbaseM = 0.0;
+        bool bUsesTemporaryFallbackAssets = false; // True in Wave 0 until Wave 1A drops dedicated /Game/Vehicle/<Car>/ assets
 
         // Driver control / steering ergonomics (replaces hardcoded bGT3 ? 26 : 31 ternaries).
         double SteerMaxLockDeg = 31.0;

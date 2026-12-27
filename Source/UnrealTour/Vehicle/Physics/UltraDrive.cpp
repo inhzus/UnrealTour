@@ -1098,9 +1098,22 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // Data-driven per-vehicle ICE full-load torque curve (zero-alloc per-vehicle fallback).
         static const FEngineTorqueCurve FallbackV10Curve = FEngineTorqueCurve::HuracanGt3V10();
         static const FEngineTorqueCurve FallbackFlat6Curve = FEngineTorqueCurve::Porsche992Flat6();
-        const FEngineTorqueCurve& DefaultCurve = (Prof.VehicleId == ETourVehicleId::Porsche992Gt3R)
-            ? FallbackFlat6Curve : FallbackV10Curve;
-        const FEngineTorqueCurve& TorqueCurve = (Prof.EngineTorqueCurve.Count > 0) ? Prof.EngineTorqueCurve : DefaultCurve;
+        const FEngineTorqueCurve* DefaultCurvePtr = &FallbackV10Curve;
+        switch (Prof.VehicleId)
+        {
+        case ETourVehicleId::Porsche992Gt3R:
+            DefaultCurvePtr = &FallbackFlat6Curve;
+            break;
+        // Wave 1B physics seams (temporary Huracan GT3 V10 fallback until dedicated curves land).
+        case ETourVehicleId::MercedesAmgGt3Evo:
+        case ETourVehicleId::BmwM4Gt3:
+        case ETourVehicleId::McLaren720SGt3:
+        case ETourVehicleId::HuracanGt3:
+        default:
+            DefaultCurvePtr = &FallbackV10Curve;
+            break;
+        }
+        const FEngineTorqueCurve& TorqueCurve = (Prof.EngineTorqueCurve.Count > 0) ? Prof.EngineTorqueCurve : *DefaultCurvePtr;
         auto IceCombustionTorque=[&TorqueCurve](double Rpm) -> double
         {
             return TorqueCurve.Evaluate(Rpm);

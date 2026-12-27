@@ -164,11 +164,37 @@ inline TourSurface::FFloorConfig MakeFloorConfigForVehicle(ETourVehicleId Id, bo
         Cfg.WheelbaseM = Porsche992FloorFrontOverhangM + Porsche992FloorRearOverhangM;
         Cfg.TrackM = Porsche992FloorWidthM;
         break;
+    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated floor specs land).
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
     case ETourVehicleId::HuracanGt3:
     default:
         break;
     }
     return Cfg;
+}
+
+inline void GetFloorGeometryForVehicle(ETourVehicleId Id, double& OutStaticHeightM, double& OutFrontOverhangM, double& OutRearOverhangM)
+{
+    switch (Id)
+    {
+    case ETourVehicleId::Porsche992Gt3R:
+        OutStaticHeightM = Porsche992FloorStaticHeightM;
+        OutFrontOverhangM = Porsche992FloorFrontOverhangM;
+        OutRearOverhangM = Porsche992FloorRearOverhangM;
+        break;
+    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated floor geometry lands).
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
+    case ETourVehicleId::HuracanGt3:
+    default:
+        OutStaticHeightM = Gt3FloorStaticHeightM;
+        OutFrontOverhangM = Gt3FloorFrontOverhangM;
+        OutRearOverhangM = Gt3FloorRearOverhangM;
+        break;
+    }
 }
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
@@ -263,6 +289,9 @@ inline const FSuspensionLut& GetSuspensionLutForVehicle(ETourVehicleId Id)
         FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::Su7Ultra)),
         FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::HuracanGt3)),
         FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::Porsche992Gt3R)),
+        FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::MercedesAmgGt3Evo)),
+        FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::BmwM4Gt3)),
+        FSuspensionLut(TourSuspension::FVehicleGeometry::MakeForVehicle(ETourVehicleId::McLaren720SGt3)),
     };
     return Luts[VehicleIdIndex(Id)];
 }
@@ -621,12 +650,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         ? TourVehicle::FSuspensionSpec::ForVehicle(Prof.VehicleId)
         : TourVehicle::FSuspensionSpec{};
     const TourSurface::FFloorConfig FloorCfg=MakeFloorConfigForVehicle(Prof.VehicleId, bUseGt3Floor);
-    const double FloorStaticHeightM=(Prof.VehicleId==ETourVehicleId::Porsche992Gt3R)
-        ? Porsche992FloorStaticHeightM : Gt3FloorStaticHeightM;
-    const double FloorFrontOverhangM=(Prof.VehicleId==ETourVehicleId::Porsche992Gt3R)
-        ? Porsche992FloorFrontOverhangM : Gt3FloorFrontOverhangM;
-    const double FloorRearOverhangM=(Prof.VehicleId==ETourVehicleId::Porsche992Gt3R)
-        ? Porsche992FloorRearOverhangM : Gt3FloorRearOverhangM;
+    double FloorStaticHeightM=Gt3FloorStaticHeightM;
+    double FloorFrontOverhangM=Gt3FloorFrontOverhangM;
+    double FloorRearOverhangM=Gt3FloorRearOverhangM;
+    GetFloorGeometryForVehicle(Prof.VehicleId, FloorStaticHeightM, FloorFrontOverhangM, FloorRearOverhangM);
     constexpr double PatchHL=.135;
     constexpr double PatchHW=.14;
     Result.SlipTelemetry=TourSlip::FCarSlipTelemetrySnapshot{};

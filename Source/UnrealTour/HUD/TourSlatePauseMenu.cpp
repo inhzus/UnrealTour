@@ -66,17 +66,14 @@ namespace TourPauseMenu
     {
         const TourTrackRegistry::FTourTrackDescriptor& TrackDesc = TourTrackRegistry::ById(CircuitId);
         FString VehicleName;
-        if (Vehicle.Model == ETourVehicleId::Porsche992Gt3R)
+        if (Vehicle.DisplayName && *Vehicle.DisplayName)
         {
-            VehicleName = TEXT("Porsche 911 GT3 R");
+            VehicleName = Vehicle.DisplayName;
+            VehicleName.ReplaceInline(TEXT("Huracan"), TEXT("Hurac\u00E1n"));
         }
         else if (Vehicle.HeroTitle && *Vehicle.HeroTitle)
         {
             VehicleName = Vehicle.HeroTitle;
-        }
-        else if (Vehicle.DisplayName && *Vehicle.DisplayName)
-        {
-            VehicleName = Vehicle.DisplayName;
         }
         else
         {

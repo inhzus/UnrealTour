@@ -62,6 +62,10 @@ FORCEINLINE EVehicleProfile ToAudioVehicleProfile(ETourAudioProfileId Id)
     {
     case ETourAudioProfileId::EvSu7Ultra:         return EVehicleProfile::EV_SU7Ultra;
     case ETourAudioProfileId::Gt3Flat6Porsche992: return EVehicleProfile::GT3_Flat6;
+    // Wave 1C audio seams (temporary fallback -> GT3_V10 until dedicated V8 / TT-I6 / Flat-Plane TT-V8 WAV banks land).
+    case ETourAudioProfileId::Gt3V8Amg:
+    case ETourAudioProfileId::Gt3TurboI6BmwM4:
+    case ETourAudioProfileId::Gt3TurboV8McLaren720S:
     case ETourAudioProfileId::Gt3V10Huracan:
     default:                                      return EVehicleProfile::GT3_V10;
     }

@@ -460,11 +460,15 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
 {
     using namespace TourVehicleRegistry;
 
-    // 1. Orthogonal 3-vehicle registry & class/capability separation.
-    TestEqual(TEXT("3 vehicles registered"), All().Num(), 3);
+    // 1. Orthogonal 6-vehicle registry & class/capability separation (1 EV + 5 GT3s).
+    TestEqual(TEXT("6 vehicles registered (SU7 + 5 GT3s)"), All().Num(), 6);
+    TestEqual(TEXT("ETourVehicleId::Count == 6"), int32(ETourVehicleId::Count), 6);
     const FVehicleEntry& Su7 = GetVehicleSpec(ETourVehicleId::Su7Ultra);
     const FVehicleEntry& Huracan = GetVehicleSpec(ETourVehicleId::HuracanGt3);
     const FVehicleEntry& Porsche = GetVehicleSpec(ETourVehicleId::Porsche992Gt3R);
+    const FVehicleEntry& Amg = GetVehicleSpec(ETourVehicleId::MercedesAmgGt3Evo);
+    const FVehicleEntry& Bmw = GetVehicleSpec(ETourVehicleId::BmwM4Gt3);
+    const FVehicleEntry& McLaren = GetVehicleSpec(ETourVehicleId::McLaren720SGt3);
 
     TestTrue(TEXT("SU7 orthogonal classification"),
         Su7.Model == ETourVehicleId::Su7Ultra &&
@@ -487,14 +491,66 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
         Porsche.AudioProfile == ETourAudioProfileId::Gt3Flat6Porsche992 &&
         Porsche.IsGt3Class() && Porsche.HasSequentialGearbox() && !Porsche.HasTorqueVectoring() && !Porsche.HasRegenBraking() && Porsche.IsRwd());
 
-    TestEqual(TEXT("ByClass(Gt3) returns 2 FIA GT3 cars"), ByClass(ETourVehicleClass::Gt3).Num(), 2);
+    TestTrue(TEXT("Mercedes-AMG GT3 Evo orthogonal classification"),
+        Amg.Model == ETourVehicleId::MercedesAmgGt3Evo &&
+        Amg.VehicleClass == ETourVehicleClass::Gt3 &&
+        Amg.DrivetrainLayout == ETourDrivetrainLayout::FrontMidV8 &&
+        Amg.AudioProfile == ETourAudioProfileId::Gt3V8Amg &&
+        Amg.IsGt3Class() && Amg.HasSequentialGearbox() && !Amg.HasTorqueVectoring() && !Amg.HasRegenBraking() && Amg.IsRwd());
+
+    TestTrue(TEXT("BMW M4 GT3 orthogonal classification"),
+        Bmw.Model == ETourVehicleId::BmwM4Gt3 &&
+        Bmw.VehicleClass == ETourVehicleClass::Gt3 &&
+        Bmw.DrivetrainLayout == ETourDrivetrainLayout::FrontTurboI6 &&
+        Bmw.AudioProfile == ETourAudioProfileId::Gt3TurboI6BmwM4 &&
+        Bmw.IsGt3Class() && Bmw.HasSequentialGearbox() && !Bmw.HasTorqueVectoring() && !Bmw.HasRegenBraking() && Bmw.IsRwd());
+
+    TestTrue(TEXT("McLaren 720S GT3 orthogonal classification"),
+        McLaren.Model == ETourVehicleId::McLaren720SGt3 &&
+        McLaren.VehicleClass == ETourVehicleClass::Gt3 &&
+        McLaren.DrivetrainLayout == ETourDrivetrainLayout::MidTurboV8 &&
+        McLaren.AudioProfile == ETourAudioProfileId::Gt3TurboV8McLaren720S &&
+        McLaren.IsGt3Class() && McLaren.HasSequentialGearbox() && !McLaren.HasTorqueVectoring() && !McLaren.HasRegenBraking() && McLaren.IsRwd());
+
+    TestEqual(TEXT("ByClass(Gt3) returns 5 FIA GT3 cars"), ByClass(ETourVehicleClass::Gt3).Num(), 5);
     TestEqual(TEXT("ByClass(EvTrack) returns 1 EV car"), ByClass(ETourVehicleClass::EvTrack).Num(), 1);
 
-    // 2. CLI / INI alias resolution for Porsche 911 GT3 R (992).
+    // Pairwise-unique Id, MenuId, HudShortTag, and distinct HudAccentColor across all 6 registered vehicles.
+    for (int32 I = 0; I < All().Num(); ++I)
+    {
+        const FVehicleEntry& A = All()[I];
+        TestTrue(FString::Printf(TEXT("Vehicle %s has valid paints & metadata"), A.Id),
+            A.Paints.Num() >= 5 && FCString::Strlen(A.HudShortTag) >= 2 && FCString::Strlen(A.HudModelLabel) > 0 &&
+            FCString::Strlen(A.EngineLayout) > 0 && FCString::Strlen(A.Aspiration) > 0);
+        for (int32 J = I + 1; J < All().Num(); ++J)
+        {
+            const FVehicleEntry& B = All()[J];
+            TestNotEqual(FString::Printf(TEXT("Unique Id %s vs %s"), A.Id, B.Id), FString(A.Id), FString(B.Id));
+            TestNotEqual(FString::Printf(TEXT("Unique MenuId %s vs %s"), A.MenuId, B.MenuId), FString(A.MenuId), FString(B.MenuId));
+            TestNotEqual(FString::Printf(TEXT("Unique HudShortTag %s vs %s"), A.HudShortTag, B.HudShortTag), FString(A.HudShortTag), FString(B.HudShortTag));
+        }
+    }
+
+    // 2. CLI / INI alias resolution for Porsche 992 & Wave 0 new GT3 cars.
     for (const TCHAR* Alias : {TEXT("Porsche992GT3R"), TEXT("porsche-992-gt3-r"), TEXT("992"), TEXT("Porsche"), TEXT("911"), TEXT("Rexy")})
     {
         TestTrue(FString::Printf(TEXT("Alias '%s' resolves to Porsche992GT3R"), Alias),
             Find(Alias) == &Porsche);
+    }
+    for (const TCHAR* Alias : {TEXT("MercedesAmgGT3Evo"), TEXT("mercedes-amg-gt3-evo"), TEXT("AMG"), TEXT("Mercedes"), TEXT("AMG_GT3")})
+    {
+        TestTrue(FString::Printf(TEXT("Alias '%s' resolves to MercedesAmgGT3Evo"), Alias),
+            Find(Alias) == &Amg);
+    }
+    for (const TCHAR* Alias : {TEXT("BmwM4GT3"), TEXT("bmw-m4-gt3"), TEXT("BMW"), TEXT("M4"), TEXT("Rossi")})
+    {
+        TestTrue(FString::Printf(TEXT("Alias '%s' resolves to BmwM4GT3"), Alias),
+            Find(Alias) == &Bmw);
+    }
+    for (const TCHAR* Alias : {TEXT("McLaren720SGT3"), TEXT("mclaren-720s-gt3"), TEXT("McLaren"), TEXT("720S"), TEXT("Papaya")})
+    {
+        TestTrue(FString::Printf(TEXT("Alias '%s' resolves to McLaren720SGT3"), Alias),
+            Find(Alias) == &McLaren);
     }
 
     // 3. Exact Model-Spec.md geometry & collision contract.
@@ -588,7 +644,70 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
     const TourAudio::FEngineAudioProfile& P992AudioSpec = TourAudio::GetEngineAudioProfile(P992Audio);
     TestTrue(TEXT("Porsche audio profile supports >= 9250 RPM"), P992AudioSpec.MaxRpm >= 9250.f && P992AudioSpec.OnCount >= 5);
 
-    // 6. Pure physics step smoke check for Porsche992Gt3R (zero NaN, valid 6-speed RWD).
+    // 6. Pure physics step + asset + audio seam smoke check across ALL 5 GT3 vehicles (zero NaN, zero missing assets).
+    const ETourVehicleId NewGt3Ids[3] = {
+        ETourVehicleId::MercedesAmgGt3Evo,
+        ETourVehicleId::BmwM4Gt3,
+        ETourVehicleId::McLaren720SGt3
+    };
+    for (ETourVehicleId NewId : NewGt3Ids)
+    {
+        const FVehicleEntry& Entry = GetVehicleSpec(NewId);
+        // Verify day-0 fallback split-package meshes & brake material load cleanly with zero missing assets.
+        TestNotNull(FString::Printf(TEXT("%s Shell asset loads cleanly"), Entry.Id),
+            LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Shell"))));
+        TestNotNull(FString::Printf(TEXT("%s BrakeLight material loads cleanly"), Entry.Id),
+            LoadObject<UMaterialInterface>(nullptr, *Entry.AssetPath(TEXT("MI"), Entry.BrakeLightMaterialPart)));
+        for (int32 Corner = 0; Corner < 4; ++Corner)
+        {
+            TestNotNull(FString::Printf(TEXT("%s Wheel %d loads cleanly"), Entry.Id, Corner),
+                LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Wheel"), Corner)));
+            TestNotNull(FString::Printf(TEXT("%s Brake %d loads cleanly"), Entry.Id, Corner),
+                LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Brake"), Corner)));
+        }
+
+        // Verify Wave 1B physics & Wave 1C audio seams dispatch cleanly with zero NaN.
+        const TourVehicle::FSuspensionSpec Susp = TourVehicle::FSuspensionSpec::ForVehicle(NewId);
+        TestTrue(FString::Printf(TEXT("%s FSuspensionSpec active"), Entry.Id), Susp.bUseSpec && Susp.FrontWheelRateNPerM > 0.);
+        const TourContact::FSuspensionLut& Lut = TourContact::GetSuspensionLutForVehicle(NewId);
+        double LutC = 0., LutT = 0.;
+        Lut.Eval(0, 0.02, LutC, LutT);
+        TestTrue(FString::Printf(TEXT("%s GetSuspensionLutForVehicle finite"), Entry.Id), FMath::IsFinite(LutC) && FMath::IsFinite(LutT));
+        TestTrue(FString::Printf(TEXT("%s MakeFloorConfigForVehicle valid"), Entry.Id),
+            TourContact::MakeFloorConfigForVehicle(NewId, true).ClearanceM > 0.);
+        TestTrue(FString::Printf(TEXT("%s MF62 ForGt3Axle valid"), Entry.Id),
+            TourTireMF62::FMF62Params::ForGt3Axle(NewId, true).NominalLoadN > 1000. &&
+            TourTireMF62::FMF62Params::ForGt3Axle(NewId, false).NominalLoadN > 1000.);
+        TestTrue(FString::Printf(TEXT("%s ForGt3Vehicle brake config valid"), Entry.Id),
+            TourBrakeController::FControllerConfig::ForGt3Vehicle(NewId).bHardwarePackage);
+        const TourSound::EVehicleProfile AudioProf = TourSound::ToAudioVehicleProfile(Entry.AudioProfile);
+        TestTrue(FString::Printf(TEXT("%s maps to valid GT3 ICE audio profile"), Entry.Id),
+            TourSound::IsGt3IceProfile(AudioProf) && TourAudio::GetEngineAudioProfile(AudioProf).OnCount >= 5);
+
+        const TourUltra::FVehicleProfile NewProf = MakeProfile(Entry);
+        const TourAero::FAeroMap NewAero = TourAero::FAeroMap::ForVehicle(NewProf);
+        TestTrue(FString::Printf(TEXT("%s FAeroMap valid"), Entry.Id), NewAero.DownArea > 1.0 && NewAero.CdA > 0.5);
+
+        TourUltra::FVehicleState NewState;
+        NewState.ApplyProfile(NewProf);
+        TourUltra::FContact Contacts[4];
+        for (int32 I = 0; I < 4; ++I)
+        {
+            Contacts[I].LoadN = (I < 2 ? 2700. : 3700.);
+            Contacts[I].SpeedMps = 30.0;
+            Contacts[I].Asphalt = true;
+        }
+        TourUltra::FBattery DummyPack;
+        TourUltra::FOutput StepOut;
+        for (int32 StepIdx = 0; StepIdx < 30; ++StepIdx)
+        {
+            StepOut = TourUltra::Step(Contacts, 30.0, 1.0, 0.0, DummyPack, &NewState, 0.01);
+        }
+        TestTrue(FString::Printf(TEXT("%s UltraDrive step produces finite RWD drive force"), Entry.Id),
+            FMath::IsFinite(StepOut.DriveN) && StepOut.DriveN > 1000. && FMath::IsFinite(StepOut.DownN) && StepOut.DownN > 0.);
+    }
+
+    // 7. Pure physics step smoke check for Porsche992Gt3R (zero NaN, valid 6-speed RWD).
     TourUltra::FVehicleState P992State;
     P992State.ApplyProfile(P992Prof);
     TourUltra::FContact Contacts[4];
@@ -669,10 +788,11 @@ bool FTourTaillightCalibrationTest::RunTest(const FString&)
     //    GT3s isolate rear lamps + covers into BRAKELIGHT so cabin GLASS swap is safe.
     TestFalse(TEXT("Distant tier (>23 m) does not swap opaque glass over SU7 taillights"),
         ATourCarBody::ShouldSwapGlassForDistantTier(Su7));
-    TestTrue(TEXT("Distant tier (>23 m) safely swaps cabin GLASS on Huracan GT3"),
-        ATourCarBody::ShouldSwapGlassForDistantTier(Huracan));
-    TestTrue(TEXT("Distant tier (>23 m) safely swaps cabin GLASS on Porsche 992 GT3 R"),
-        ATourCarBody::ShouldSwapGlassForDistantTier(Porsche));
+    for (const FVehicleEntry* Gt3Entry : ByClass(ETourVehicleClass::Gt3))
+    {
+        TestTrue(FString::Printf(TEXT("Distant tier (>23 m) safely swaps cabin GLASS on %s"), Gt3Entry->Id),
+            ATourCarBody::ShouldSwapGlassForDistantTier(*Gt3Entry));
+    }
 
     // 4. Cooked material asset checks for Huracan GT3 & Porsche 992 GT3 R.
     UMaterialInstanceConstant* Gt3BrakeMI = LoadObject<UMaterialInstanceConstant>(

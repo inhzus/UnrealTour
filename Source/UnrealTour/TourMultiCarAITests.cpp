@@ -1800,6 +1800,64 @@ bool FTourRaceSessionWave0Test::RunTest(const FString&)
         TestTrue(TEXT("Projected times are strictly monotonic"), Results[3].AdjustedTotalTimeS > Results[2].AdjustedTotalTimeS);
     }
 
+    // 5. Mixed-GT3 8-car grid spawning across all 5 FIA GT3 models + ComputeFinalResults tag mapping.
+    {
+        FMenuState Gt3GridMenu;
+        Gt3GridMenu.RaceMode = ERaceMode::Race;
+        Gt3GridMenu.AICount = 7;
+        for (int32 V = 0; V < Vehicles().Num(); ++V)
+        {
+            if (Vehicles()[V].Id == TEXT("mercedes-amg-gt3-evo"))
+            {
+                Gt3GridMenu.Vehicle = V;
+                break;
+            }
+        }
+        const TArray<FGridSlotSpec> Grid5Gt3 = BuildGrid(Gt3GridMenu);
+        TestEqual(TEXT("Mixed-GT3 Race grid from AMG has 8 cars"), Grid5Gt3.Num(), 8);
+        TSet<FString> GridVehicleIds;
+        for (const FGridSlotSpec& Slot : Grid5Gt3)
+        {
+            GridVehicleIds.Add(Slot.Identity.VehicleId);
+        }
+        TestTrue(TEXT("Mixed-GT3 8-car grid spawns all 5 FIA GT3 models"),
+            GridVehicleIds.Contains(TEXT("huracan-gt3")) &&
+            GridVehicleIds.Contains(TEXT("porsche-992-gt3-r")) &&
+            GridVehicleIds.Contains(TEXT("mercedes-amg-gt3-evo")) &&
+            GridVehicleIds.Contains(TEXT("bmw-m4-gt3")) &&
+            GridVehicleIds.Contains(TEXT("mclaren-720s-gt3")) &&
+            !GridVehicleIds.Contains(TEXT("su7-ultra")));
+
+        TArray<FCarFinishInput> NewGt3Inputs;
+        const ETourVehicleId ThreeNew[3] = {
+            ETourVehicleId::MercedesAmgGt3Evo,
+            ETourVehicleId::BmwM4Gt3,
+            ETourVehicleId::McLaren720SGt3
+        };
+        const TCHAR* ExpectedNewTags[3] = {TEXT("AMG"), TEXT("M4"), TEXT("720")};
+        for (int32 K = 0; K < 3; ++K)
+        {
+            FCarFinishInput In;
+            In.CarIndex = K;
+            In.Identity.CarIndex = K;
+            In.Identity.GridSlot = K;
+            In.Identity.Role = (K == 0) ? ECarRole::Human : ECarRole::AI;
+            In.VehicleId = ThreeNew[K];
+            In.CompletedLaps = 3;
+            In.TotalProgressM = 3.0 * 5891.0;
+            In.bFinished = true;
+            In.RawFinishTimeS = 360.0 + double(K);
+            NewGt3Inputs.Add(In);
+        }
+        const TArray<FCarRaceResult> NewGt3Results = ComputeFinalResults(NewGt3Inputs, 3, 5891.0, 365.0);
+        TestEqual(TEXT("ComputeFinalResults handles 3 new GT3 models"), NewGt3Results.Num(), 3);
+        for (int32 K = 0; K < 3; ++K)
+        {
+            TestEqual(FString::Printf(TEXT("New GT3 result %d HudShortTag"), K),
+                NewGt3Results[K].HudShortTag, FString(ExpectedNewTags[K]));
+        }
+    }
+
     return true;
 }
 #endif

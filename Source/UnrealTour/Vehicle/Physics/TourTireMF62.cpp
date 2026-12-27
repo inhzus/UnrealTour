@@ -131,6 +131,10 @@ FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
     {
     case ETourVehicleId::Porsche992Gt3R:
         return bFront ? PirelliDhePorsche992Front() : PirelliDhePorsche992Rear();
+    // Wave 1B physics seams (temporary Huracan GT3 Pirelli P Zero DHE fallback until axle load refs land).
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
     case ETourVehicleId::HuracanGt3:
     default:
         return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();

@@ -202,6 +202,10 @@ struct FSuspensionSpec
             return FSuspensionSpec{}; // bUseSpec == false -> legacy SU7 path
         case ETourVehicleId::Porsche992Gt3R:
             return Porsche992Gt3R();
+        // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated suspension specs land).
+        case ETourVehicleId::MercedesAmgGt3Evo:
+        case ETourVehicleId::BmwM4Gt3:
+        case ETourVehicleId::McLaren720SGt3:
         case ETourVehicleId::HuracanGt3:
         default:
             return HuracanGt3();

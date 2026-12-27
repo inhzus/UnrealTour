@@ -6,42 +6,51 @@
 // Zero project dependencies so Physics, Audio, Vehicle, Track, HUD, and Menu share exact enums
 // without circular header dependencies.
 
-// 1. Unique Vehicle Identity (ordered catalogue key; Su7Ultra=0, HuracanGt3=1 preserved!).
+// 1. Unique Vehicle Identity (ordered catalogue key; Su7Ultra=0, HuracanGt3=1, Porsche992Gt3R=2 preserved!).
 enum class ETourVehicleId : uint8
 {
-    Su7Ultra       = 0,
-    HuracanGt3     = 1,
-    Porsche992Gt3R = 2,
-    Count          = 3,
+    Su7Ultra          = 0,
+    HuracanGt3        = 1,
+    Porsche992Gt3R    = 2,
+    MercedesAmgGt3Evo = 3,
+    BmwM4Gt3          = 4,
+    McLaren720SGt3    = 5,
+    Count             = 6,
 
-    // Backward-compatible enumerator aliases matching legacy TourVehicleRegistry::EKind.
+    // Backward-compatible enumerator aliases matching legacy TourVehicleRegistry::EKind & RFC shorthand.
     SU7Ultra   = Su7Ultra,
     HuracanGT3 = HuracanGt3,
+    AmgGt3Evo  = MercedesAmgGt3Evo,
 };
 
 // 2. Regulatory / Racing Class (drives FIA rules, HUD layout, Settings gating, AI pack matching).
 enum class ETourVehicleClass : uint8
 {
     EvTrack = 0, // Road/track electric hyper-saloon (Xiaomi SU7 Ultra)
-    Gt3     = 1, // Homologated FIA GT3 race car (Huracan GT3 EVO2, Porsche 911 GT3 R 992, ...)
+    Gt3     = 1, // Homologated FIA GT3 race car (Huracan GT3 EVO2, Porsche 911 GT3 R 992, AMG GT3 Evo, BMW M4 GT3, McLaren 720S GT3)
 };
 
 // 3. Drivetrain & Engine Architecture (drives physics defaults, telemetry badges, technical specs).
 enum class ETourDrivetrainLayout : uint8
 {
-    AwdEv     = 0, // Tri-motor AWD EV (no gearbox, regen + electric torque vectoring)
-    MidV10    = 1, // Mid-rear NA V10 RWD 6-spd sequential (Lamborghini Huracan GT3 EVO2)
-    RearFlat6 = 2, // Rear-mounted NA Flat-6 RWD 6-spd sequential (Porsche 911 GT3 R 992)
-    FrontMidV8 = 3, // Reserved future front-mid V8 RWD FIA GT3 architecture
+    AwdEv        = 0, // Tri-motor AWD EV (no gearbox, regen + electric torque vectoring)
+    MidV10       = 1, // Mid-rear NA V10 RWD 6-spd sequential (Lamborghini Huracan GT3 EVO2)
+    RearFlat6    = 2, // Rear-mounted NA Flat-6 RWD 6-spd sequential (Porsche 911 GT3 R 992)
+    FrontMidV8   = 3, // Front-mid NA Cross-Plane V8 RWD 6-spd sequential (Mercedes-AMG GT3 Evo)
+    FrontTurboI6 = 4, // Front-mounted Twin-Turbo Inline-6 RWD 6-spd sequential (BMW M4 GT3)
+    MidTurboV8   = 5, // Mid-mounted Flat-Plane Twin-Turbo V8 RWD 6-spd sequential (McLaren 720S GT3)
 };
 
 // 4. Acoustic Profile ID (1:1 mapping into TourSound::EVehicleProfile / FEngineAudioProfile table).
 enum class ETourAudioProfileId : uint8
 {
-    Gt3V10Huracan      = 0, // Matches TourSound::EVehicleProfile::GT3_V10
-    EvSu7Ultra         = 1, // Matches TourSound::EVehicleProfile::EV_SU7Ultra
-    Gt3Flat6Porsche992 = 2, // Matches TourSound::EVehicleProfile::GT3_Flat6
-    Count              = 3,
+    Gt3V10Huracan         = 0, // Matches TourSound::EVehicleProfile::GT3_V10
+    EvSu7Ultra            = 1, // Matches TourSound::EVehicleProfile::EV_SU7Ultra
+    Gt3Flat6Porsche992    = 2, // Matches TourSound::EVehicleProfile::GT3_Flat6
+    Gt3V8Amg              = 3, // Wave 1C audio seam: Mercedes-AMG GT3 Evo 6.2L NA Cross-Plane V8
+    Gt3TurboI6BmwM4       = 4, // Wave 1C audio seam: BMW M4 GT3 3.0L Twin-Turbo Inline-6
+    Gt3TurboV8McLaren720S = 5, // Wave 1C audio seam: McLaren 720S GT3 4.0L Flat-Plane TT V8
+    Count                 = 6,
 };
 
 FORCEINLINE bool IsValidVehicleId(ETourVehicleId Id)
@@ -110,3 +119,10 @@ inline constexpr FTourWheelLayout GT3Layout{153.7, 111.3, 79.92, 34.0, 0., 0., 0
 // 39/61 rear-engine weight split, 34 cm rolling radius, 81.50 cm half track (163.00 cm track),
 // FIA GT3 slick 318/680-18 front (0.318 m), 358/710-18 rear (0.358 m).
 inline constexpr FTourWheelLayout Porsche992GT3RLayout{153.66, 98.24, 81.50, 34.0, 0., 0., 0.318, 0.358};
+// Target FIA GT3 wheel layouts for Wave 1A/1B replacement (nominal real-world SI specs; locked to UE bounds in Wave 1A/2):
+// Mercedes-AMG GT3 Evo: 2,625 mm WB, 51/49 front-mid split (Rear/Base = 0.51), 167.0 cm track, 34 cm radius.
+inline constexpr FTourWheelLayout MercedesAmgGt3EvoLayout{128.625, 133.875, 83.50, 34.0, 0., 0., 0.315, 0.335};
+// BMW M4 GT3: 2,917 mm long WB, 50/50 front-engine split (Rear/Base = 0.50), 168.5 cm track, 34 cm radius.
+inline constexpr FTourWheelLayout BmwM4Gt3Layout{145.85, 145.85, 84.25, 34.0, 0., 0., 0.315, 0.335};
+// McLaren 720S GT3: 2,670 mm WB, 42/58 mid-engine split (Rear/Base = 0.42), 166.5 cm track, 34 cm radius.
+inline constexpr FTourWheelLayout McLaren720SGt3Layout{154.86, 112.14, 83.25, 34.0, 0., 0., 0.305, 0.335};

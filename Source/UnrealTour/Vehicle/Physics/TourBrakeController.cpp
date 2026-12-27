@@ -249,6 +249,10 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
         C.Ebd.ReferenceShare = EbdReferenceShare;
         break;
     }
+    // Wave 1B physics seams (temporary Huracan GT3 brake package fallback until dedicated rotor/bias specs land).
+    case ETourVehicleId::MercedesAmgGt3Evo:
+    case ETourVehicleId::BmwM4Gt3:
+    case ETourVehicleId::McLaren720SGt3:
     case ETourVehicleId::HuracanGt3:
     default:
     {

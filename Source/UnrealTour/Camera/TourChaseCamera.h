@@ -297,6 +297,49 @@ struct FTourChaseCamera
     static constexpr double UnderpassSoffitMarginCm  = 45.0; // [Tuned] cm, vertical clearance below overpass soffit
     static constexpr double UnderpassApproachMarginM = 30.0; // [Tuned] m, longitudinal corridor margin around underpass
 
+    // [Tuned] Wave 2B collision shock oscillator, horizon knock, chassis shudder & safety guard constants.
+    static constexpr double CollisionShockMinDeltaVMps              = 0.45;   // [Tuned] m/s, minimum |LocalDeltaVMps| threshold to trigger shock
+    static constexpr double CollisionShockSmoothMinMps              = 0.50;   // [Tuned] m/s, lower SmoothStep edge for directional punch & knock scaling
+    static constexpr double CollisionShockSmoothMaxMps              = 14.0;   // [Tuned] m/s, upper SmoothStep edge (full-scale severe impact)
+    static constexpr double CollisionShockAngleOnsetMaxMps          = 1.50;   // [Tuned] m/s, SmoothStep onset ramp for horizon knock & shudder above threshold
+    static constexpr double CollisionShockOmegaNRadS                = 28.0;   // [Tuned] rad/s, natural frequency of unclamped 2nd-order shock oscillator
+    static constexpr double CollisionShockZeta                      = 0.72;   // [Tuned] dimensionless, damping ratio of 2nd-order shock oscillator
+    static constexpr double CollisionShockMaxPunchCm                = 14.0;   // [Tuned] cm, maximum directional translational boom punch magnitude
+    static constexpr double CollisionShockVerticalPunchScale        = 0.35;   // [Tuned] dimensionless, vertical-axis attenuation for translational shock punch
+    static constexpr double CollisionShockMinAngleDeg               = 0.60;   // [Tuned] deg, baseline horizon roll/pitch knock angle at light-moderate impacts
+    static constexpr double CollisionShockMaxAngleDeg               = 3.20;   // [Tuned] deg, maximum horizon roll/pitch knock angle at heavy impacts
+    static constexpr double CollisionShockCornerRollBias            = 0.25;   // [Tuned] dimensionless, lateral contact side-sign bias for glancing corner hits
+    static constexpr double CollisionShockShudderFreq1Hz            = 22.0;   // [Tuned] Hz, primary high-frequency chassis shudder sine frequency
+    static constexpr double CollisionShockShudderFreq2Hz            = 37.0;   // [Tuned] Hz, secondary incommensurate chassis shudder sine frequency
+    static constexpr double CollisionShockShudderWeight1            = 0.62;   // [Tuned] dimensionless, primary shudder harmonic weight (Weight1 + Weight2 = 1.0)
+    static constexpr double CollisionShockShudderWeight2            = 0.38;   // [Tuned] dimensionless, secondary shudder harmonic weight
+    static constexpr double CollisionShockShudderTauS               = 0.16;   // [Tuned] s, exponential decay time constant of chassis shudder
+    static constexpr double CollisionShockShudderFadeStartS         = 0.30;   // [Tuned] s, smooth C1 tail fade start so shudder settles cleanly to 0.0
+    static constexpr double CollisionShockShudderDurationS          = 0.46;   // [Tuned] s, smooth C1 tail fade completion (~0.4 s shudder window; zero jitter after)
+    static constexpr double CollisionShockShudderMinCm              = 0.30;   // [Tuned] cm, minimum chassis shudder amplitude on light impacts
+    static constexpr double CollisionShockShudderMaxCm              = 1.80;   // [Tuned] cm, maximum chassis shudder amplitude on heavy impacts
+    static constexpr double CollisionShockSettleEpsilonPosCm        = 1.0e-3; // [Tuned] cm, translational oscillator auto-zero sleep threshold
+    static constexpr double CollisionShockSettleEpsilonVelCmS       = 1.0e-2; // [Tuned] cm/s, translational oscillator velocity sleep threshold
+    static constexpr double CollisionShockSettleEpsilonAngleDeg     = 1.0e-3; // [Tuned] deg, angular oscillator auto-zero sleep threshold
+    static constexpr double CollisionShockSettleEpsilonAngleRateDegS= 1.0e-2; // [Tuned] deg/s, angular oscillator rate sleep threshold
+    static constexpr double CollisionShockMaxBumperScreenY          = 0.854;  // [Tuned] screen-height fraction, keeps rear bumper above 768x126 HUD (927/1080 = 0.8583)
+    static constexpr double CollisionShockHoodPunchScale            = 0.25;   // [Tuned] dimensionless, Hood Cam translational punch scale (<= 3.5 cm)
+    static constexpr double CollisionShockHoodShudderScale          = 0.35;   // [Tuned] dimensionless, Hood Cam chassis shudder scale (<= 0.63 cm)
+    static constexpr double CollisionShockHoodAngleScale            = 0.60;   // [Tuned] dimensionless, Hood Cam horizon knock scale (<= 1.92 deg)
+    static constexpr double CollisionShockHoodMaxDownCm             = 1.0;    // [Tuned] cm, Hood Cam downward shock clamp preventing hood mesh clipping
+
+    // Active applied collision shock telemetry (strictly zero during clean driving).
+    FVector ShockOffsetCm=FVector::ZeroVector;
+    double ShockPitchDeg=0.0;
+    double ShockRollDeg=0.0;
+
+    // Triggers an unclamped 2nd-order directional impact punch, horizon knock, and dual-sine
+    // chassis shudder from a chassis-local collision delta-V (m/s) and lateral impact side sign
+    // (-1 = left, +1 = right, 0 = centered). Ignores impacts with |LocalDeltaVMps| < 0.45 m/s.
+    void NotifyCollision(const FVector& LocalDeltaVMps, double LateralSideSign=0.0);
+    void ResetCollisionShock();
+    bool IsCollisionShockActive() const { return bCollisionShockActive; }
+
     // Pure zero-raycast ceiling clamp protecting chase & free-orbit cameras inside a Figure-8 underpass.
     // Clamps InOutCamPosCm.Z <= OverpassSoffitZCm - UnderpassSoffitMarginCm when Crossover.bActive,
     // the car is near the underpass corridor, and camera XY lies inside Crossover.AabbCm.
@@ -334,9 +377,23 @@ private:
         double Value=0., Rate=0.;
         double Advance(double Target, double Frequency, double Dt);
     };
+    struct FDampedOscillator
+    {
+        double Value=0., Velocity=0.;
+        void Advance(double OmegaN, double Zeta, double Dt);
+        double PredictPeakAbs(double OmegaN, double Zeta) const;
+    };
     FSpring Speed, Surge, Sway, YawLag, Rumble, SlopePitch;
     FSpring LookYaw, LookPitch;
     FTourLookInput::EGlance LastGlance=FTourLookInput::EGlance::None;
+    // Unclamped collision shock state (strictly separate from G-load springs).
+    FDampedOscillator ShockPosX, ShockPosY, ShockPosZ;
+    FDampedOscillator ShockAnglePitch, ShockAngleRoll;
+    double ShockShudderAmpCm=0.0;
+    double ShockShudderElapsedS=0.0;
+    FVector ShockShudderCm=FVector::ZeroVector;
+    bool bCollisionShockActive=false;
+    void AdvanceCollisionShock(double Dt);
     void ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg);
     void ApplyLook(double Dt, const FTourLookInput& Input);
     FVector PreviousVelocity=FVector::ZeroVector;

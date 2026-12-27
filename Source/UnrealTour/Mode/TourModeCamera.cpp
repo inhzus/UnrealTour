@@ -164,6 +164,17 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     const double SignedRoadGrade = Route.GradeAt(FocusRoad.Along) * HeadingAlign;
 
     Chase.SetVehicle(FocusCar->Vehicle().Model);
+    // Wave 2B: Feed lock-free PT->GT collision telemetry into the chase/hood shock oscillator.
+    if (!bInspect)
+    {
+        const FTourCollisionEvent& CollisionEvent = FocusCar->GetLastCollisionEvent();
+        if (CollisionEvent.bValid &&
+            CollisionEvent.LocalDeltaVMps.Size() >= FTourChaseCamera::CollisionShockMinDeltaVMps)
+        {
+            const double LateralSideSign = FMath::Sign(CollisionEvent.LocalPointM.Y);
+            Chase.NotifyCollision(CollisionEvent.LocalDeltaVMps, LateralSideSign);
+        }
+    }
     FTourChaseCamera::FContext CamContext;
     CamContext.HeightOffsetCm = Settings.HeightOffsetCm;
     CamContext.FovOffsetDeg = Settings.FovOffsetDeg;

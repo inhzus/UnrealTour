@@ -13,9 +13,243 @@ double FTourChaseCamera::FSpring::Advance(double Target, double Frequency, doubl
     return Value;
 }
 
+void FTourChaseCamera::FDampedOscillator::Advance(double OmegaN, double Zeta, double Dt)
+{
+    if (!FMath::IsFinite(Dt) || Dt<=0.0 || OmegaN<=0.0) return;
+    const double ClampedZeta=FMath::Clamp(Zeta,0.05,0.999);
+    const double Sigma=ClampedZeta*OmegaN;
+    const double OmegaD=OmegaN*FMath::Sqrt(1.0-ClampedZeta*ClampedZeta);
+    const double CoeffA=Value;
+    const double CoeffB=(Velocity+Sigma*Value)/OmegaD;
+    const double Decay=FMath::Exp(-Sigma*Dt);
+    const double CosT=FMath::Cos(OmegaD*Dt);
+    const double SinT=FMath::Sin(OmegaD*Dt);
+    Value=Decay*(CoeffA*CosT+CoeffB*SinT);
+    Velocity=Decay*((CoeffB*OmegaD-CoeffA*Sigma)*CosT-(CoeffA*OmegaD+CoeffB*Sigma)*SinT);
+}
+
+double FTourChaseCamera::FDampedOscillator::PredictPeakAbs(double OmegaN, double Zeta) const
+{
+    const double ClampedZeta=FMath::Clamp(Zeta,0.05,0.999);
+    const double Sigma=ClampedZeta*OmegaN;
+    const double OmegaD=OmegaN*FMath::Sqrt(1.0-ClampedZeta*ClampedZeta);
+    const double CoeffA=Value;
+    const double CoeffB=(Velocity+Sigma*Value)/OmegaD;
+    double PeakAbs=FMath::Abs(Value);
+    const double Num=CoeffB*OmegaD-CoeffA*Sigma;
+    const double Den=CoeffA*OmegaD+CoeffB*Sigma;
+    if (FMath::Abs(Num)>1.0e-12 || FMath::Abs(Den)>1.0e-12)
+    {
+        double PhaseT=FMath::Atan2(Num,Den);
+        if (PhaseT<0.0) PhaseT+=UE_DOUBLE_PI;
+        const double PeakT=PhaseT/OmegaD;
+        const double ValAtPeak=FMath::Exp(-Sigma*PeakT)
+            *(CoeffA*FMath::Cos(PhaseT)+CoeffB*FMath::Sin(PhaseT));
+        PeakAbs=FMath::Max(PeakAbs,FMath::Abs(ValAtPeak));
+    }
+    return PeakAbs;
+}
+
+namespace TourChaseCameraShockInternal
+{
+    // Exact velocity impulse needed from rest (x=0) so an underdamped oscillator
+    // (OmegaN, Zeta) reaches peak displacement == 1.0 at its first extremum.
+    double ImpulseVelocityForUnitPeak(double OmegaN, double Zeta)
+    {
+        const double ClampedZeta=FMath::Clamp(Zeta,0.05,0.999);
+        const double SqrtTerm=FMath::Sqrt(1.0-ClampedZeta*ClampedZeta);
+        const double PeakFactor=FMath::Exp(-(ClampedZeta/SqrtTerm)*FMath::Acos(ClampedZeta));
+        return OmegaN/FMath::Max(1.0e-6,PeakFactor);
+    }
+
+    FVector EvaluateDualSineShudderCm(double AmpCm, double ElapsedS)
+    {
+        if (AmpCm<=0.0 || ElapsedS<0.0 || ElapsedS>=FTourChaseCamera::CollisionShockShudderDurationS)
+        {
+            return FVector::ZeroVector;
+        }
+        const double ExpEnv=FMath::Exp(-ElapsedS/FTourChaseCamera::CollisionShockShudderTauS);
+        const double TailFade=1.0-FMath::SmoothStep(
+            FTourChaseCamera::CollisionShockShudderFadeStartS,
+            FTourChaseCamera::CollisionShockShudderDurationS,
+            ElapsedS);
+        const double EnvCm=AmpCm*ExpEnv*TailFade;
+        const double Phase1=2.0*UE_DOUBLE_PI*FTourChaseCamera::CollisionShockShudderFreq1Hz*ElapsedS;
+        const double Phase2=2.0*UE_DOUBLE_PI*FTourChaseCamera::CollisionShockShudderFreq2Hz*ElapsedS;
+        // Quadrature (sin, cos) dual-sine guarantees sqrt(Y^2 + Z^2) <= EnvCm via triangle inequality.
+        const double WaveY=FTourChaseCamera::CollisionShockShudderWeight1*FMath::Sin(Phase1)
+            +FTourChaseCamera::CollisionShockShudderWeight2*FMath::Sin(Phase2);
+        const double WaveZ=FTourChaseCamera::CollisionShockShudderWeight1*FMath::Cos(Phase1)
+            +FTourChaseCamera::CollisionShockShudderWeight2*FMath::Cos(Phase2);
+        return FVector(0.0,EnvCm*WaveY,EnvCm*WaveZ);
+    }
+}
+
+void FTourChaseCamera::ResetCollisionShock()
+{
+    ShockPosX={};
+    ShockPosY={};
+    ShockPosZ={};
+    ShockAnglePitch={};
+    ShockAngleRoll={};
+    ShockShudderAmpCm=0.0;
+    ShockShudderElapsedS=0.0;
+    ShockShudderCm=FVector::ZeroVector;
+    ShockOffsetCm=FVector::ZeroVector;
+    ShockPitchDeg=0.0;
+    ShockRollDeg=0.0;
+    bCollisionShockActive=false;
+}
+
+void FTourChaseCamera::NotifyCollision(const FVector& LocalDeltaVMps, double LateralSideSign)
+{
+    if (!FMath::IsFinite(LocalDeltaVMps.X) || !FMath::IsFinite(LocalDeltaVMps.Y) || !FMath::IsFinite(LocalDeltaVMps.Z))
+    {
+        return;
+    }
+    const double DeltaVMag=LocalDeltaVMps.Size();
+    if (!FMath::IsFinite(DeltaVMag) || DeltaVMag<CollisionShockMinDeltaVMps)
+    {
+        return;
+    }
+
+    const double Intensity=FMath::SmoothStep(CollisionShockSmoothMinMps,CollisionShockSmoothMaxMps,DeltaVMag);
+    const double OnsetRamp=FMath::SmoothStep(CollisionShockMinDeltaVMps,CollisionShockAngleOnsetMaxMps,DeltaVMag);
+    const double VelPerUnitPeak=TourChaseCameraShockInternal::ImpulseVelocityForUnitPeak(
+        CollisionShockOmegaNRadS,CollisionShockZeta);
+
+    // Camera lurches opposite to chassis DeltaV due to inertia (e.g. frontal impact DeltaV.X < 0
+    // drives camera +X forward toward the car; left-side hit DeltaV.Y > 0 kicks camera -Y left).
+    FVector PunchDir(-LocalDeltaVMps.X,-LocalDeltaVMps.Y,-LocalDeltaVMps.Z*CollisionShockVerticalPunchScale);
+    const double PunchDirLen=PunchDir.Size();
+    if (PunchDirLen>1.0e-9)
+    {
+        PunchDir/=PunchDirLen;
+    }
+    const double TargetPunchCm=CollisionShockMaxPunchCm*Intensity;
+    if (TargetPunchCm>0.0)
+    {
+        ShockPosX.Velocity+=PunchDir.X*TargetPunchCm*VelPerUnitPeak;
+        ShockPosY.Velocity+=PunchDir.Y*TargetPunchCm*VelPerUnitPeak;
+        ShockPosZ.Velocity+=PunchDir.Z*TargetPunchCm*VelPerUnitPeak;
+
+        // Bound combined 3D predicted peak strictly <= CollisionShockMaxPunchCm even on multi-frame scrapes.
+        const double PredX=ShockPosX.PredictPeakAbs(CollisionShockOmegaNRadS,CollisionShockZeta);
+        const double PredY=ShockPosY.PredictPeakAbs(CollisionShockOmegaNRadS,CollisionShockZeta);
+        const double PredZ=ShockPosZ.PredictPeakAbs(CollisionShockOmegaNRadS,CollisionShockZeta);
+        const double PredNorm=FMath::Sqrt(PredX*PredX+PredY*PredY+PredZ*PredZ);
+        if (PredNorm>CollisionShockMaxPunchCm && PredNorm>1.0e-9)
+        {
+            const double Scale=CollisionShockMaxPunchCm/PredNorm;
+            ShockPosX.Value*=Scale; ShockPosX.Velocity*=Scale;
+            ShockPosY.Value*=Scale; ShockPosY.Velocity*=Scale;
+            ShockPosZ.Value*=Scale; ShockPosZ.Velocity*=Scale;
+        }
+    }
+
+    // Horizon pitch/roll knock: frontal hit (DeltaV.X < 0) pitches nose down (< 0);
+    // left-side hit (DeltaV.Y > 0, SideSign = -1) rolls camera cleanly left (< 0).
+    const double SafeSideSign=FMath::IsFinite(LateralSideSign) ? FMath::Clamp(LateralSideSign,-1.0,1.0) : 0.0;
+    double PitchDir=FMath::Clamp(LocalDeltaVMps.X/DeltaVMag,-1.0,1.0);
+    const double LatFrac=FMath::Clamp(-LocalDeltaVMps.Y/DeltaVMag,-1.0,1.0);
+    double RollDir=FMath::Clamp(
+        LatFrac+CollisionShockCornerRollBias*SafeSideSign*(1.0-FMath::Abs(LatFrac)),
+        -1.0,1.0);
+    const double AngleDirNorm=FMath::Sqrt(PitchDir*PitchDir+RollDir*RollDir);
+    if (AngleDirNorm>1.0)
+    {
+        PitchDir/=AngleDirNorm;
+        RollDir/=AngleDirNorm;
+    }
+
+    const double TargetAngleDeg=FMath::Lerp(CollisionShockMinAngleDeg,CollisionShockMaxAngleDeg,Intensity)*OnsetRamp;
+    if (TargetAngleDeg>0.0)
+    {
+        ShockAnglePitch.Velocity+=PitchDir*TargetAngleDeg*VelPerUnitPeak;
+        ShockAngleRoll.Velocity+=RollDir*TargetAngleDeg*VelPerUnitPeak;
+
+        const double PredPitch=ShockAnglePitch.PredictPeakAbs(CollisionShockOmegaNRadS,CollisionShockZeta);
+        const double PredRoll=ShockAngleRoll.PredictPeakAbs(CollisionShockOmegaNRadS,CollisionShockZeta);
+        const double PredAngleNorm=FMath::Sqrt(PredPitch*PredPitch+PredRoll*PredRoll);
+        if (PredAngleNorm>CollisionShockMaxAngleDeg && PredAngleNorm>1.0e-9)
+        {
+            const double Scale=CollisionShockMaxAngleDeg/PredAngleNorm;
+            ShockAnglePitch.Value*=Scale; ShockAnglePitch.Velocity*=Scale;
+            ShockAngleRoll.Value*=Scale;  ShockAngleRoll.Velocity*=Scale;
+        }
+    }
+
+    // High-frequency chassis shudder (22 Hz + 37 Hz dual-sine, Tau = 0.16 s).
+    const double TargetShudderCm=FMath::Lerp(CollisionShockShudderMinCm,CollisionShockShudderMaxCm,Intensity)*OnsetRamp;
+    const double CurrentShudderEnvCm=(ShockShudderAmpCm>0.0 && ShockShudderElapsedS<CollisionShockShudderDurationS)
+        ? ShockShudderAmpCm*FMath::Exp(-ShockShudderElapsedS/CollisionShockShudderTauS)
+        : 0.0;
+    if (TargetShudderCm>=CurrentShudderEnvCm)
+    {
+        ShockShudderAmpCm=FMath::Min(CollisionShockShudderMaxCm,TargetShudderCm);
+        ShockShudderElapsedS=0.0;
+    }
+    bCollisionShockActive=true;
+}
+
+void FTourChaseCamera::AdvanceCollisionShock(double Dt)
+{
+    if (!bCollisionShockActive) return;
+    if (!FMath::IsFinite(Dt) || Dt<=0.0) return;
+
+    ShockPosX.Advance(CollisionShockOmegaNRadS,CollisionShockZeta,Dt);
+    ShockPosY.Advance(CollisionShockOmegaNRadS,CollisionShockZeta,Dt);
+    ShockPosZ.Advance(CollisionShockOmegaNRadS,CollisionShockZeta,Dt);
+    ShockAnglePitch.Advance(CollisionShockOmegaNRadS,CollisionShockZeta,Dt);
+    ShockAngleRoll.Advance(CollisionShockOmegaNRadS,CollisionShockZeta,Dt);
+
+    if (ShockShudderAmpCm>0.0)
+    {
+        ShockShudderElapsedS+=Dt;
+        if (ShockShudderElapsedS>=CollisionShockShudderDurationS)
+        {
+            ShockShudderAmpCm=0.0;
+            ShockShudderElapsedS=0.0;
+            ShockShudderCm=FVector::ZeroVector;
+        }
+        else
+        {
+            ShockShudderCm=TourChaseCameraShockInternal::EvaluateDualSineShudderCm(
+                ShockShudderAmpCm,ShockShudderElapsedS);
+        }
+    }
+    else
+    {
+        ShockShudderCm=FVector::ZeroVector;
+    }
+
+    const bool bPosSettled=
+        FMath::Abs(ShockPosX.Value)<CollisionShockSettleEpsilonPosCm &&
+        FMath::Abs(ShockPosY.Value)<CollisionShockSettleEpsilonPosCm &&
+        FMath::Abs(ShockPosZ.Value)<CollisionShockSettleEpsilonPosCm &&
+        FMath::Abs(ShockPosX.Velocity)<CollisionShockSettleEpsilonVelCmS &&
+        FMath::Abs(ShockPosY.Velocity)<CollisionShockSettleEpsilonVelCmS &&
+        FMath::Abs(ShockPosZ.Velocity)<CollisionShockSettleEpsilonVelCmS;
+    const bool bAngleSettled=
+        FMath::Abs(ShockAnglePitch.Value)<CollisionShockSettleEpsilonAngleDeg &&
+        FMath::Abs(ShockAngleRoll.Value)<CollisionShockSettleEpsilonAngleDeg &&
+        FMath::Abs(ShockAnglePitch.Velocity)<CollisionShockSettleEpsilonAngleRateDegS &&
+        FMath::Abs(ShockAngleRoll.Velocity)<CollisionShockSettleEpsilonAngleRateDegS;
+    const bool bShudderSettled=(ShockShudderAmpCm<=0.0);
+
+    if (bPosSettled && bAngleSettled && bShudderSettled)
+    {
+        ResetCollisionShock();
+    }
+}
+
 void FTourChaseCamera::SetVehicle(ETourVehicleId InVehicleId)
 {
     if (VehicleRig.VehicleId==InVehicleId && bHasUpdated) return;
+    if (VehicleRig.VehicleId!=InVehicleId)
+    {
+        ResetCollisionShock();
+    }
     VehicleRig=FVehicleRig::ForVehicle(InVehicleId);
     if (!bHasUpdated)
     {
@@ -26,6 +260,7 @@ void FTourChaseCamera::SetVehicle(ETourVehicleId InVehicleId)
 void FTourChaseCamera::CycleView()
 {
     View=View==EView::Close ? EView::Far : View==EView::Far ? EView::Hood : EView::Close;
+    ResetCollisionShock();
 }
 
 void FTourChaseCamera::Reset()
@@ -116,6 +351,10 @@ double FTourChaseCamera::ComputeForwardTrackBand() const
 
 void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, double HeightOffsetCm, double FovOffsetDeg)
 {
+    if (bHasUpdated && AppliedView!=View)
+    {
+        ResetCollisionShock();
+    }
     AppliedHeightOffsetCm=HeightOffsetCm;
     AppliedFovOffsetDeg=FovOffsetDeg;
     AppliedView=View;
@@ -135,6 +374,42 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
             Tuning.HoodPitchDeg+SlopePitchDeg+.75*LongitudinalG,
             Lag*Tuning.HoodYawLagScale,
             Tuning.HoodAimRollDegPerG*LateralG);
+        if (bCollisionShockActive)
+        {
+            FVector HoodShock(
+                ShockPosX.Value*CollisionShockHoodPunchScale,
+                ShockPosY.Value*CollisionShockHoodPunchScale,
+                ShockPosZ.Value*CollisionShockHoodPunchScale);
+            HoodShock+=ShockShudderCm*CollisionShockHoodShudderScale;
+            const double MaxHoodShockCm=CollisionShockMaxPunchCm*CollisionShockHoodPunchScale;
+            const double HoodShockLen=HoodShock.Size();
+            if (HoodShockLen>MaxHoodShockCm && HoodShockLen>1.0e-9)
+            {
+                HoodShock*=(MaxHoodShockCm/HoodShockLen);
+            }
+            // Prevent cowl camera from ever dipping downward into the painted hood mesh.
+            HoodShock.Z=FMath::Max(HoodShock.Z,-CollisionShockHoodMaxDownCm);
+            const double HoodPitchShock=FMath::Clamp(
+                ShockAnglePitch.Value*CollisionShockHoodAngleScale,
+                -CollisionShockMaxAngleDeg*CollisionShockHoodAngleScale,
+                CollisionShockMaxAngleDeg*CollisionShockHoodAngleScale);
+            const double HoodRollShock=FMath::Clamp(
+                ShockAngleRoll.Value*CollisionShockHoodAngleScale,
+                -CollisionShockMaxAngleDeg*CollisionShockHoodAngleScale,
+                CollisionShockMaxAngleDeg*CollisionShockHoodAngleScale);
+            ShockOffsetCm=HoodShock;
+            ShockPitchDeg=HoodPitchShock;
+            ShockRollDeg=HoodRollShock;
+            Offset+=HoodShock;
+            Aim.Pitch+=HoodPitchShock;
+            Aim.Roll+=HoodRollShock;
+        }
+        else
+        {
+            ShockOffsetCm=FVector::ZeroVector;
+            ShockPitchDeg=0.0;
+            ShockRollDeg=0.0;
+        }
         return;
     }
 
@@ -180,6 +455,55 @@ void FTourChaseCamera::ComposePose(double Pace, double Lag, double Vibration, do
         -PitchDownDeg+SlopePitchDeg+Tuning.AimSurgePitchDegPerG*LongitudinalG+.025*Vibration,
         Orbit+Tuning.AimLateralLeadDegPerG*LateralG,
         Tuning.AimRollDegPerG*LateralG+.038*Vibration);
+
+    if (bCollisionShockActive)
+    {
+        FVector ChaseShock(ShockPosX.Value,ShockPosY.Value,ShockPosZ.Value);
+        ChaseShock+=ShockShudderCm;
+        const double ChaseShockLen=ChaseShock.Size();
+        if (ChaseShockLen>CollisionShockMaxPunchCm && ChaseShockLen>1.0e-9)
+        {
+            ChaseShock*=(CollisionShockMaxPunchCm/ChaseShockLen);
+        }
+        const FVector BaseChaseOffset=Offset;
+        const double BaseChasePitch=Aim.Pitch;
+
+        Offset+=ChaseShock;
+        // Strict safety guard: never violate MinArmBehindBumperCm even under combined -1.4g braking + crash.
+        if (Offset.X>-MinArmCm)
+        {
+            Offset.X=-MinArmCm;
+        }
+        const double ClampedPitchShock=FMath::Clamp(
+            ShockAnglePitch.Value,-CollisionShockMaxAngleDeg,CollisionShockMaxAngleDeg);
+        const double ClampedRollShock=FMath::Clamp(
+            ShockAngleRoll.Value,-CollisionShockMaxAngleDeg,CollisionShockMaxAngleDeg);
+        Aim.Pitch+=ClampedPitchShock;
+        Aim.Roll+=ClampedRollShock;
+
+        // Strict HUD clearance guard: never push rear bumper downward into the 768x126 bottom HUD.
+        const FVector BumperLocalCm(VehicleRig.RearBumperXCm,0.0,VehicleRig.RearBumperZCm);
+        const double BumperY=ProjectLocalPointScreenY(Offset,Aim.Pitch,Fov,BumperLocalCm,SafeAspect);
+        if (BumperY>CollisionShockMaxBumperScreenY)
+        {
+            const double Dx=FMath::Max(1.0,BumperLocalCm.X-Offset.X);
+            const double Dz=Offset.Z-BumperLocalCm.Z;
+            const double DepressionRad=FMath::Atan2(Dz,Dx);
+            const double MaxAngleBelowAxisRad=FMath::Atan((2.0*CollisionShockMaxBumperScreenY-1.0)*TanHalfVfov);
+            const double MinPitchDownDeg=FMath::RadiansToDegrees(DepressionRad-MaxAngleBelowAxisRad);
+            Aim.Pitch=FMath::Min(Aim.Pitch,-MinPitchDownDeg);
+        }
+
+        ShockOffsetCm=Offset-BaseChaseOffset;
+        ShockPitchDeg=Aim.Pitch-BaseChasePitch;
+        ShockRollDeg=ClampedRollShock;
+    }
+    else
+    {
+        ShockOffsetCm=FVector::ZeroVector;
+        ShockPitchDeg=0.0;
+        ShockRollDeg=0.0;
+    }
 }
 
 void FTourChaseCamera::ReapplySettingsOffsets(double HeightOffsetCm, double FovOffsetDeg)
@@ -252,6 +576,7 @@ void FTourChaseCamera::ApplyLook(double Dt, const FTourLookInput& Input)
 void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Heading, double YawRateDeg,
                              double Kerb, const FTourLookInput& Look, const FContext& Context)
 {
+    const bool bWasUpdated=bHasUpdated;
     bHasUpdated=true;
     const double Kph=VelocityMps.Size2D()*3.6;
     // Velocity is sampled pre-physics. The change belongs to the preceding step.
@@ -285,6 +610,11 @@ void FTourChaseCamera::Update(double Dt, const FVector& VelocityMps, double Head
     BodyLean=FRotator(.95*LongitudinalG,0,-1.25*LateralG);
     BodyHeave=.65*Vibration;
 
+    if (bWasUpdated && AppliedView!=View)
+    {
+        ResetCollisionShock();
+    }
+    AdvanceCollisionShock(Dt);
     ComposePose(Pace,Lag,Vibration,Context.HeightOffsetCm,Context.FovOffsetDeg);
     ApplyLook(Dt,Look);
 }

@@ -73,6 +73,8 @@ void UTourAudioComponent::TriggerImpact(TourSound::FImpactEvent Event)
     Event.Pan = FMath::Clamp(Event.Pan, -1.f, 1.f);
     Event.DistanceM = FMath::Max(Event.DistanceM, 0.f);
     Event.Scrape = FMath::Clamp(Event.Scrape, 0.f, 1.f);
+    Event.VehicleMassKg = (FMath::IsFinite(Event.VehicleMassKg) && Event.VehicleMassKg > 0.f)
+        ? FMath::Clamp(Event.VehicleMassKg, 500.f, 5000.f) : 0.f;
     if (Event.Intensity <= 0.01f) return;
     Event.EventId = ++NextImpactEventId;
     RecentImpacts[NextImpactSlot] = Event;

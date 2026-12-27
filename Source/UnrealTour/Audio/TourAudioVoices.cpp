@@ -1,4 +1,5 @@
 #include "TourAudioVoices.h"
+#include "TourAudioCollision.h"
 
 namespace TourAudio
 {
@@ -157,14 +158,18 @@ bool FHybridOneShotPool::TriggerImpact(
     IV.Material = Event.Material;
     IV.Time = 0.f;
 
+    const FMonocoqueSubThumpParams Sub = ComputeMonocoqueSubThump(Event.VehicleMassKg);
+
     const bool bHasWav = (OptionalWavLayer && OptionalWavLayer->bLoaded && OptionalWavLayer->NumFrames >= 16);
     if (bHasWav)
     {
         IV.Kind = EOneShotKind::HybridWavAndSub;
         IV.Sample = OptionalWavLayer;
         IV.Cursor = 0.0;
-        // Keep pitch >= 0.88 so 0.35 s WAV one-shots always complete well under 0.45 s.
-        IV.Pitch = FMath::Clamp(0.94f + 0.12f * Intensity + 0.04f * Rng.NextSigned(), 0.88f, 1.15f);
+        // Subtle mass-weighted pitch bias on the WAV transient while keeping pitch >= 0.88
+        // so 0.35 s WAV one-shots always complete cleanly well under 0.45 s.
+        const float WavMassPitch = FMath::Lerp(1.0f, 0.92f, FMath::Max(Sub.MassT, 0.f));
+        IV.Pitch = FMath::Clamp((0.94f + 0.12f * Intensity + 0.04f * Rng.NextSigned()) * WavMassPitch, 0.88f, 1.15f);
         IV.WavGain = FMath::Clamp(WavLayerGain, 0.f, 1.8f);
         IV.bStereoWav = false;
     }
@@ -175,36 +180,36 @@ bool FHybridOneShotPool::TriggerImpact(
 
     const float Scrape = Unit(Event.Scrape);
     const float Jitter = 1.f + 0.05f * Rng.NextSigned();
-    // Scale physical low-frequency sub-thump dynamically with collision severity.
-    const float SubVelScale = 0.42f + 0.58f * Intensity;
+    // Scale physical low-frequency sub-thump dynamically with collision severity & vehicle mass.
+    const float SubVelScale = 0.44f + 0.56f * Intensity;
     const float ProcSupport = bHasWav ? 0.48f : 1.0f;
 
     if (Event.Material == TourSound::EImpactMaterial::TyreBarrier)
     {
-        // Deep rubber tyre-stack muffled thump + elastic rebound, ZERO metallic ring.
-        IV.Duration = 0.34f;
-        IV.SubFreq0 = 84.f * Jitter;
-        IV.SubFreq1 = 32.f;
-        IV.SubDecay = 11.5f;
-        IV.SubMix = (bHasWav ? 0.52f : 0.68f) * SubVelScale;
-        IV.NoiseMix = 0.32f * ProcSupport;
+        // Deep rubber tyre-stack muffled thump + elastic rebound, ZERO metallic ring & reduced clatter.
+        IV.Duration = FMath::Lerp(0.35f, 0.39f, FMath::Max(Sub.MassT, 0.f));
+        IV.SubFreq0 = FMath::Clamp(84.f * Sub.FreqRatio, 62.f, 92.f) * Jitter;
+        IV.SubFreq1 = FMath::Clamp(32.f * FMath::Lerp(1.0f, 0.86f, FMath::Max(Sub.MassT, 0.f)), 26.f, 36.f);
+        IV.SubDecay = FMath::Clamp(11.0f * Sub.DecayRatio, 8.8f, 13.0f);
+        IV.SubMix = (bHasWav ? 0.56f : 0.72f) * SubVelScale * Sub.SubGainScale;
+        IV.NoiseMix = 0.28f * ProcSupport;
         IV.NoiseDecay = 19.f;
         IV.RingMix = 0.f;
         IV.ScrapeMix = 0.06f * Scrape * ProcSupport;
         IV.ScrapeDecay = 10.f;
         IV.BounceDelay = 0.062f;
         IV.BounceMix = 0.28f * SubVelScale;
-        IV.CrunchBp.Tune(Rate, 195.f, 1.1f);
-        IV.ScrapeBp.Tune(Rate, 360.f, 1.2f);
+        IV.CrunchBp.Tune(Rate, 180.f, 1.1f);
+        IV.ScrapeBp.Tune(Rate, 320.f, 1.2f);
     }
     else if (Event.Material == TourSound::EImpactMaterial::ConcreteWall)
     {
-        // Heavy dry concrete / pit wall masonry thud + coarse aggregate grit, ZERO metallic ring.
-        IV.Duration = 0.32f;
-        IV.SubFreq0 = 98.f * Jitter;
-        IV.SubFreq1 = 36.f;
-        IV.SubDecay = 16.f;
-        IV.SubMix = (bHasWav ? 0.48f : 0.68f) * SubVelScale;
+        // Heavy dry concrete / pit wall masonry thud + coarse aggregate grit + mass-scaled sub-thump, ZERO metallic ring.
+        IV.Duration = FMath::Lerp(0.33f, 0.38f, FMath::Max(Sub.MassT, 0.f));
+        IV.SubFreq0 = FMath::Clamp(98.f * Sub.FreqRatio, 74.f, 108.f) * Jitter;
+        IV.SubFreq1 = FMath::Clamp(36.f * FMath::Lerp(1.0f, 0.85f, FMath::Max(Sub.MassT, 0.f)), 30.f, 40.f);
+        IV.SubDecay = FMath::Clamp(15.0f * Sub.DecayRatio, 11.5f, 17.0f);
+        IV.SubMix = (bHasWav ? 0.50f : 0.70f) * SubVelScale * Sub.SubGainScale;
         IV.NoiseMix = 0.58f * ProcSupport;
         IV.NoiseDecay = 25.f;
         IV.RingMix = 0.f;
@@ -215,12 +220,12 @@ bool FHybridOneShotPool::TriggerImpact(
     }
     else if (Event.Material == TourSound::EImpactMaterial::HardBarrier)
     {
-        // Armco corrugated steel guardrail: crisp metallic clang + bright steel plate ring + rail crunch.
-        IV.Duration = 0.36f;
-        IV.SubFreq0 = 118.f * Jitter;
-        IV.SubFreq1 = 42.f;
-        IV.SubDecay = 14.5f;
-        IV.SubMix = (bHasWav ? 0.28f : 0.60f) * SubVelScale;
+        // Armco corrugated steel guardrail: crisp metallic clang + steel plate ring + mass-scaled structural sub-thump.
+        IV.Duration = FMath::Lerp(0.36f, 0.40f, FMath::Max(Sub.MassT, 0.f));
+        IV.SubFreq0 = FMath::Clamp(118.f * Sub.FreqRatio, 88.f, 128.f) * Jitter;
+        IV.SubFreq1 = FMath::Clamp(42.f * FMath::Lerp(1.0f, 0.84f, FMath::Max(Sub.MassT, 0.f)), 34.f, 46.f);
+        IV.SubDecay = FMath::Clamp(14.0f * Sub.DecayRatio, 10.8f, 16.0f);
+        IV.SubMix = (bHasWav ? 0.34f : 0.62f) * SubVelScale * Sub.SubGainScale;
         IV.NoiseMix = 0.64f * ProcSupport;
         IV.NoiseDecay = 22.f;
         IV.RingFreq1 = 510.f * Jitter;
@@ -234,12 +239,14 @@ bool FHybridOneShotPool::TriggerImpact(
     }
     else
     {
-        // Car-to-car carbon-fiber/composite bodywork crunch + rigid tub punch.
-        IV.Duration = 0.30f;
-        IV.SubFreq0 = 136.f * Jitter;
-        IV.SubFreq1 = 46.f;
-        IV.SubDecay = 17.5f;
-        IV.SubMix = (bHasWav ? 0.40f : 0.65f) * SubVelScale;
+        // Car-to-car carbon-fiber/composite bodywork crunch + mass-scaled 35-75 Hz monocoque sub-thump:
+        //   - 1,300-1,305 kg GT3: 115 -> 40 Hz, SubDecay = 12.5 (crisp resonant carbon-tub punch)
+        //   - 2,435 kg SU7 Ultra:  88 -> 34 Hz, SubDecay = 10.5 (deep 2.4-tonne sedan structural thump)
+        IV.Duration = FMath::Lerp(0.34f, 0.39f, FMath::Max(Sub.MassT, 0.f));
+        IV.SubFreq0 = Sub.SubFreq0Hz * Jitter;
+        IV.SubFreq1 = Sub.SubFreq1Hz;
+        IV.SubDecay = Sub.SubDecay;
+        IV.SubMix = (bHasWav ? 0.50f : 0.72f) * SubVelScale * Sub.SubGainScale;
         IV.NoiseMix = 0.62f * ProcSupport;
         IV.NoiseDecay = 24.f;
         IV.RingFreq1 = 680.f * Jitter;
@@ -465,11 +472,14 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
 
             if (bWavAlive)
             {
+                constexpr float WavAttackDurS = 0.0010f; // 1.0 ms C1 raised-cosine attack prevents sample-0 clicks
+                const float Wu = FMath::Clamp(T / WavAttackDurS, 0.f, 1.f);
+                const float WavAttack = (Wu < 1.f) ? (0.5f * (1.f - FMath::Cos(UE_PI * Wu))) : 1.f;
                 const int32 Idx = int32(S.Cursor);
                 const float Frac = float(S.Cursor - double(Idx));
                 const float WL = S.Sample->Left[Idx] + Frac * (S.Sample->Left[Idx + 1] - S.Sample->Left[Idx]);
                 const float WR = S.Sample->Right[Idx] + Frac * (S.Sample->Right[Idx + 1] - S.Sample->Right[Idx]);
-                Mono += 0.5f * (WL + WR) * S.WavGain;
+                Mono += 0.5f * (WL + WR) * S.WavGain * WavAttack;
                 S.Cursor += WavStep;
             }
 
@@ -506,7 +516,9 @@ int32 FHybridOneShotPool::GetActiveCountForBus(TourSound::EAudioBus Bus) const
 void FContinuousScrapePool::FScrapeChannelState::Reset(double InitialLoopPos)
 {
     bActive = false;
+    bFilterTuned = false;
     Material = TourSound::EImpactMaterial::HardBarrier;
+    TunedMaterial = TourSound::EImpactMaterial::HardBarrier;
     Env = 0.f;
     SpeedMps = 0.f;
     PrevGainL = PrevGainR = PrevRevSend = 0.f;
@@ -589,7 +601,16 @@ void FContinuousScrapePool::RenderSubBlock(
 
         const float RawIntensity = (In.bActive && FMath::IsFinite(In.Intensity)) ? Unit(In.Intensity) : 0.f;
         const float RawSpeed = FMath::IsFinite(In.SpeedMps) ? FMath::Clamp(In.SpeedMps, 0.f, 110.f) : 0.f;
-        const float SpeedGate = FMath::SmoothStep(0.5f, 8.0f, RawSpeed);
+        // Wave 2C lowered scrape onset (>= 1.0 m/s audible, strictly 0.0 below 0.70 m/s silence floor).
+        float SpeedGate = 0.f;
+        if (RawSpeed > ScrapeGateSilenceFloorMps)
+        {
+            const float OnsetMps = float(ContinuousScrapeVtOnsetMps);
+            const float OnsetRamp = FMath::SmoothStep(ScrapeGateSilenceFloorMps, OnsetMps, RawSpeed);
+            const float SpeedClimb = ScrapeGateOnsetLevel +
+                (1.f - ScrapeGateOnsetLevel) * FMath::SmoothStep(OnsetMps, ScrapeGateRampFullMps, RawSpeed);
+            SpeedGate = OnsetRamp * SpeedClimb;
+        }
         const float TargetEnv = RawIntensity * SpeedGate;
 
         const bool bIsFloorSkid = (C == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid));
@@ -615,6 +636,52 @@ void FContinuousScrapePool::RenderSubBlock(
             Ch.Material = In.Material;
         }
         Ch.SpeedMps += ChanAtk * (RawSpeed - Ch.SpeedMps);
+
+        // Material-specific scrape timbre tuning (zero alloc, smooth coefficient update):
+        //   - HardBarrier  : corrugated steel Armco metallic rasp (2050 / 3900 Hz)
+        //   - ConcreteWall : coarse dry masonry grit (920 / 1850 Hz)
+        //   - TyreBarrier  : muffled rubber squeal/scrub thrum (260 / 680 Hz)
+        //   - CarToCar     : carbon-fiber/metal door rub scrape (1320 / 2550 Hz)
+        //   - FloorSkid    : GT3 titanium skid block (2650 / 4850 Hz) or SU7 composite undertray (1100 / 2100 Hz)
+        if (!Ch.bFilterTuned || Ch.TunedMaterial != Ch.Material)
+        {
+            Ch.TunedMaterial = Ch.Material;
+            Ch.bFilterTuned = true;
+            if (bIsFloorSkid)
+            {
+                if (Ch.Material == TourSound::EImpactMaterial::ConcreteWall)
+                {
+                    Ch.PrimaryBp.Tune(Rate, 1100.f, 1.8f);
+                    Ch.GritBp.Tune(Rate, 2100.f, 1.6f);
+                }
+                else
+                {
+                    Ch.PrimaryBp.Tune(Rate, 2650.f, 2.2f);
+                    Ch.GritBp.Tune(Rate, 4850.f, 1.8f);
+                }
+            }
+            else if (Ch.Material == TourSound::EImpactMaterial::TyreBarrier)
+            {
+                Ch.PrimaryBp.Tune(Rate, 260.f, 1.3f);
+                Ch.GritBp.Tune(Rate, 680.f, 1.8f);
+            }
+            else if (Ch.Material == TourSound::EImpactMaterial::ConcreteWall)
+            {
+                Ch.PrimaryBp.Tune(Rate, 920.f, 1.5f);
+                Ch.GritBp.Tune(Rate, 1850.f, 1.6f);
+            }
+            else if (Ch.Material == TourSound::EImpactMaterial::CarToCar)
+            {
+                Ch.PrimaryBp.Tune(Rate, 1320.f, 2.0f);
+                Ch.GritBp.Tune(Rate, 2550.f, 1.8f);
+            }
+            else
+            {
+                const float SideDetune = (C == static_cast<int32>(TourSound::EScrapeChannel::RightWall)) ? 1.035f : 1.0f;
+                Ch.PrimaryBp.Tune(Rate, 2050.f * SideDetune, 2.4f);
+                Ch.GritBp.Tune(Rate, 3900.f * SideDetune, 2.0f);
+            }
+        }
 
         // Evaluate via Unified Dual-Anchor Spatializer.
         FSpatialSourceParams SpParams;

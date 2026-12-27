@@ -113,10 +113,11 @@ struct FImpactEvent
 {
     uint32 EventId = 0;
     EImpactMaterial Material = EImpactMaterial::CarToCar;
-    float Intensity = 0.f;  // Normalized severity [0..1]
-    float Pan = 0.f;        // Listener-relative lateral pan [-1 = left, +1 = right]
-    float DistanceM = 0.f;  // 3D distance from listener anchor (m)
-    float Scrape = 0.f;     // Tangential sliding scrape intensity [0..1]
+    float Intensity = 0.f;      // Normalized severity [0..1]
+    float Pan = 0.f;            // Listener-relative lateral pan [-1 = left, +1 = right]
+    float DistanceM = 0.f;      // 3D distance from listener anchor (m)
+    float Scrape = 0.f;         // Tangential sliding scrape intensity [0..1]
+    float VehicleMassKg = 0.f;  // Impacted chassis mass (kg); <= 0 uses reference GT3 mass (1300 kg)
 };
 
 // Spatialized knockable-prop impact event delivered lock-free through the frame triple buffer.

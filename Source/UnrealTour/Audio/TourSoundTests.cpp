@@ -4056,4 +4056,389 @@ bool FTourAudioPorsche992Flat6Test::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioCollisionWeightTest, "UnrealTour.Audio.CollisionWeight",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioCollisionWeightTest::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    auto MakeQuietImpactFrame = []()
+    {
+        TourSound::FFrame F;
+        F.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+        F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f;
+        F.Rivals = 0.f; F.Impacts = 1.f; F.Ambience = 0.f; F.StartLights = 0.f;
+        F.BusSoloMask = uint16(1u << static_cast<int32>(TourSound::EAudioBus::ImpactsAndScrapes));
+        return F;
+    };
+
+    // Goertzel band energy helper for deterministic sub-bass frequency separation measurement.
+    auto BandRmsHz = [&](const TArray<float>& Mono, double MinHz, double MaxHz, double StepHz) -> double
+    {
+        const int32 N = Mono.Num();
+        if (N < 64) return 0.;
+        double SumPower = 0.;
+        int32 Bins = 0;
+        for (double Hz = MinHz; Hz <= MaxHz + 1e-6; Hz += StepHz)
+        {
+            const double W = 2.0 * UE_DOUBLE_PI * Hz / double(Rate);
+            const double Coeff = 2.0 * FMath::Cos(W);
+            double S0 = 0., S1 = 0., S2 = 0.;
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                S0 = double(Mono[I]) * Win + Coeff * S1 - S2;
+                S2 = S1; S1 = S0;
+            }
+            const double P = FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.0) / (double(N) * double(N));
+            SumPower += P;
+            ++Bins;
+        }
+        return FMath::Sqrt(SumPower / double(FMath::Max(Bins, 1)));
+    };
+
+    auto SubBandCentroidHz = [&](const TArray<float>& Mono, double MinHz, double MaxHz, double StepHz) -> double
+    {
+        const int32 N = Mono.Num();
+        if (N < 64) return 0.;
+        double Num = 0., Den = 1e-18;
+        for (double Hz = MinHz; Hz <= MaxHz + 1e-6; Hz += StepHz)
+        {
+            const double W = 2.0 * UE_DOUBLE_PI * Hz / double(Rate);
+            const double Coeff = 2.0 * FMath::Cos(W);
+            double S0 = 0., S1 = 0., S2 = 0.;
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(N - 1)));
+                S0 = double(Mono[I]) * Win + Coeff * S1 - S2;
+                S2 = S1; S1 = S0;
+            }
+            const double P = FMath::Max(S1 * S1 + S2 * S2 - Coeff * S1 * S2, 0.0);
+            Num += Hz * P;
+            Den += P;
+        }
+        return Num / Den;
+    };
+
+    // ------------------------------------------------------------------
+    // 1) Mild Car-to-Car Door Rub Onset (0.55 m/s audible vs < 0.30 m/s silent)
+    // ------------------------------------------------------------------
+    {
+        FTourCollisionEvent MildRubEv;
+        MildRubEv.bValid = true;
+        MildRubEv.Material = static_cast<uint8>(TourCollisionModel::ECollisionSurface::CarChassis);
+        MildRubEv.ClosingVnMps = 0.55;
+        MildRubEv.TangentialVtMps = 0.25;
+        MildRubEv.LocalDeltaVMps = FVector(0.0, 0.55, 0.0);
+        MildRubEv.LocalPointM = FVector(0.2, 0.98, 0.0);
+
+        const TourAudio::FCollisionAudioDecision MildDec =
+            TourAudio::EvaluateCollisionAudio(MildRubEv, 1300.f, false);
+        TestTrue(TEXT("0.55 m/s mild car-car door rub triggers weighted one-shot impact"),
+            MildDec.bTriggerOneShot && MildDec.OneShotIntensity >= 0.14f &&
+            MildDec.Material == TourSound::EImpactMaterial::CarToCar &&
+            !MildDec.bTriggerScrape);
+
+        FTourCollisionEvent MicroJitterEv = MildRubEv;
+        MicroJitterEv.ClosingVnMps = 0.29;
+        MicroJitterEv.LocalDeltaVMps = FVector(0.0, 0.25, 0.0);
+        MicroJitterEv.TangentialVtMps = 0.40;
+        const TourAudio::FCollisionAudioDecision SilentDec =
+            TourAudio::EvaluateCollisionAudio(MicroJitterEv, 1300.f, false);
+        TestTrue(TEXT("< 0.30 m/s micro-contact jitter produces strictly zero audio trigger"),
+            !SilentDec.bTriggerOneShot && !SilentDec.bTriggerScrape && SilentDec.OneShotIntensity == 0.f);
+
+        // Render both decisions through FVoice and verify audible non-zero RMS vs exact 0.0 silence.
+        auto RenderDecision = [&](const TourAudio::FCollisionAudioDecision& Dec, float& OutPeak, bool& bOutFinite) -> double
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F = MakeQuietImpactFrame();
+            for (int32 B = 0; B < 16; ++B) V.Render(F, Buf, Blk);
+            if (Dec.bTriggerOneShot)
+            {
+                F.NumImpacts = 1;
+                F.ImpactEvents[0] = {1u, Dec.Material, Dec.OneShotIntensity, 0.f, 2.5f, Dec.OneShotScrape, Dec.VehicleMassKg};
+            }
+            double SumSq = 0.;
+            OutPeak = 0.f;
+            bOutFinite = true;
+            for (int32 B = 0; B < 24; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                for (float X : Buf)
+                {
+                    bOutFinite &= FMath::IsFinite(X);
+                    OutPeak = FMath::Max(OutPeak, FMath::Abs(X));
+                    SumSq += double(X) * X;
+                }
+            }
+            return FMath::Sqrt(SumSq / double(24 * Blk * 2));
+        };
+
+        float MildPeak = 0.f, SilentPeak = 0.f;
+        bool bMildFinite = true, bSilentFinite = true;
+        const double MildRms = RenderDecision(MildDec, MildPeak, bMildFinite);
+        const double SilentRms = RenderDecision(SilentDec, SilentPeak, bSilentFinite);
+        TestTrue(FString::Printf(TEXT("0.55 m/s car-car door rub renders audible RMS (%.4f, pk=%.4f) while <0.30 m/s stays silent (rms=%.6f, pk=%.6f)"),
+            MildRms, MildPeak, SilentRms, SilentPeak),
+            bMildFinite && bSilentFinite && MildRms > 0.015 && MildPeak < 0.90f &&
+            SilentRms == 0.0 && SilentPeak == 0.f);
+
+        // Verify TagConcreteBarrier + FTourCollisionEvent surface enum mapping.
+        UBoxComponent* ConcreteTagged = NewObject<UBoxComponent>(GetTransientPackage(), TEXT("SuzukaParapet"));
+        ConcreteTagged->ComponentTags.Add(TourTrackCollision::TagBarrier);
+        ConcreteTagged->ComponentTags.Add(TourTrackCollision::TagConcreteBarrier);
+        TestTrue(TEXT("ClassifyBarrierMaterial & ToImpactMaterial map all Wave 1A surfaces accurately"),
+            TourAudio::ClassifyBarrierMaterial(ConcreteTagged) == TourSound::EImpactMaterial::ConcreteWall &&
+            TourAudio::ToImpactMaterial(TourCollisionModel::ECollisionSurface::CarChassis) == TourSound::EImpactMaterial::CarToCar &&
+            TourAudio::ToImpactMaterial(TourCollisionModel::ECollisionSurface::ArmcoBarrier) == TourSound::EImpactMaterial::HardBarrier &&
+            TourAudio::ToImpactMaterial(TourCollisionModel::ECollisionSurface::ConcreteWall) == TourSound::EImpactMaterial::ConcreteWall &&
+            TourAudio::ToImpactMaterial(TourCollisionModel::ECollisionSurface::TyreBarrier) == TourSound::EImpactMaterial::TyreBarrier);
+    }
+
+    // ------------------------------------------------------------------
+    // 2) Mass-Scaled 35-75 Hz Monocoque Sub-Thump (2,435 kg SU7 Ultra vs 1,300 kg GT3)
+    // ------------------------------------------------------------------
+    {
+        const TourAudio::FMonocoqueSubThumpParams Su7Sub = TourAudio::ComputeMonocoqueSubThump(2435.f);
+        const TourAudio::FMonocoqueSubThumpParams Gt3Sub = TourAudio::ComputeMonocoqueSubThump(1300.f);
+        const TourAudio::FMonocoqueSubThumpParams PorscheSub = TourAudio::ComputeMonocoqueSubThump(1305.f);
+
+        TestTrue(FString::Printf(TEXT("Mass-scaled sub-thump params match SU7 (%.0f->%.0fHz dec=%.1f w=%.2f) vs GT3 (%.0f->%.0fHz dec=%.1f w=%.2f)"),
+            Su7Sub.SubFreq0Hz, Su7Sub.SubFreq1Hz, Su7Sub.SubDecay, Su7Sub.MassWeight,
+            Gt3Sub.SubFreq0Hz, Gt3Sub.SubFreq1Hz, Gt3Sub.SubDecay, Gt3Sub.MassWeight),
+            FMath::IsNearlyEqual(Su7Sub.MassWeight, 1.50f, 1e-4f) &&
+            FMath::IsNearlyEqual(Su7Sub.SubFreq0Hz, 88.0f, 1e-3f) &&
+            FMath::IsNearlyEqual(Su7Sub.SubFreq1Hz, 34.0f, 1e-3f) &&
+            FMath::IsNearlyEqual(Su7Sub.SubDecay, 10.5f, 1e-3f) &&
+            FMath::IsNearlyEqual(Gt3Sub.MassWeight, 1.00f, 1e-4f) &&
+            FMath::IsNearlyEqual(Gt3Sub.SubFreq0Hz, 115.0f, 1e-3f) &&
+            FMath::IsNearlyEqual(Gt3Sub.SubFreq1Hz, 40.0f, 1e-3f) &&
+            FMath::IsNearlyEqual(Gt3Sub.SubDecay, 12.5f, 1e-3f) &&
+            PorscheSub.MassWeight > 1.00f && PorscheSub.MassWeight < 1.01f);
+
+        // Render pure procedural sub-thump (zero WAV masking) to directly measure 34-88 Hz vs 40-115 Hz separation.
+        auto RenderProceduralImpact = [&](TourSound::EImpactMaterial Mat, float MassKg,
+            TArray<float>& OutMono, double& OutTailRms, float& OutPeak, bool& bOutFinite)
+        {
+            TourAudio::FAudioMixerGraph Mixer;
+            TourAudio::FHybridOneShotPool Pool;
+            TourAudio::FRng Rng;
+            Mixer.Init(float(Rate));
+            Pool.Init(float(Rate));
+
+            TourSound::FImpactEvent Ev;
+            Ev.EventId = 1u;
+            Ev.Material = Mat;
+            Ev.Intensity = 0.85f;
+            Ev.Pan = 0.f;
+            Ev.DistanceM = 3.0f;
+            Ev.Scrape = 0.25f;
+            Ev.VehicleMassKg = MassKg;
+            Pool.TriggerImpact(Ev, 0.f, 0.f, Rng, nullptr, 0.f);
+
+            OutMono.Reset();
+            constexpr int32 TotalFrames = 19200; // 400 ms @ 48 kHz
+            OutMono.Reserve(TotalFrames);
+            OutPeak = 0.f;
+            bOutFinite = true;
+            double TailSq = 0.;
+            int32 TailCount = 0;
+            for (int32 Off = 0; Off < TotalFrames; Off += TourSound::SubBlockMax)
+            {
+                const int32 N = FMath::Min(TourSound::SubBlockMax, TotalFrames - Off);
+                Mixer.BeginSubBlock(N);
+                Pool.RenderSubBlock(Mixer, N, 0.f, 1.f, Rng);
+                const TourAudio::FAudioBusStrip& ImpBus = Mixer.Bus(TourSound::EAudioBus::ImpactsAndScrapes);
+                for (int32 I = 0; I < N; ++I)
+                {
+                    const float M = 0.5f * (ImpBus.BufL[I] + ImpBus.BufR[I]);
+                    bOutFinite &= FMath::IsFinite(M);
+                    OutPeak = FMath::Max(OutPeak, FMath::Abs(M));
+                    OutMono.Add(M);
+                    const int32 SampleIdx = Off + I;
+                    // Measure sustained chassis thump tail window [110 ms .. 250 ms].
+                    if (SampleIdx >= 5280 && SampleIdx < 12000)
+                    {
+                        TailSq += double(M) * M;
+                        ++TailCount;
+                    }
+                }
+            }
+            OutTailRms = FMath::Sqrt(TailSq / double(FMath::Max(TailCount, 1)));
+        };
+
+        TArray<float> Su7Mono, Gt3Mono, TyreMono, ArmcoMono;
+        double Su7Tail = 0., Gt3Tail = 0., TyreTail = 0., ArmcoTail = 0.;
+        float Su7Pk = 0.f, Gt3Pk = 0.f, TyrePk = 0.f, ArmcoPk = 0.f;
+        bool bSu7Fin = true, bGt3Fin = true, bTyreFin = true, bArmcoFin = true;
+
+        RenderProceduralImpact(TourSound::EImpactMaterial::CarToCar, 2435.f, Su7Mono, Su7Tail, Su7Pk, bSu7Fin);
+        RenderProceduralImpact(TourSound::EImpactMaterial::CarToCar, 1300.f, Gt3Mono, Gt3Tail, Gt3Pk, bGt3Fin);
+        RenderProceduralImpact(TourSound::EImpactMaterial::TyreBarrier, 1300.f, TyreMono, TyreTail, TyrePk, bTyreFin);
+        RenderProceduralImpact(TourSound::EImpactMaterial::HardBarrier, 1300.f, ArmcoMono, ArmcoTail, ArmcoPk, bArmcoFin);
+
+        const double Su7Sub32To68 = BandRmsHz(Su7Mono, 32.0, 68.0, 2.0);
+        const double Gt3Sub32To68 = BandRmsHz(Gt3Mono, 32.0, 68.0, 2.0);
+        const double Su7SubCent = SubBandCentroidHz(Su7Mono, 28.0, 160.0, 2.0);
+        const double Gt3SubCent = SubBandCentroidHz(Gt3Mono, 28.0, 160.0, 2.0);
+
+        TestTrue(FString::Printf(TEXT("2,435 kg SU7 Ultra renders deeper 32-68 Hz sub-thump & longer sustain than 1,300 kg GT3 (SU7 sub=%.4f cent=%.1fHz tail=%.4f vs GT3 sub=%.4f cent=%.1fHz tail=%.4f)"),
+            Su7Sub32To68, Su7SubCent, Su7Tail, Gt3Sub32To68, Gt3SubCent, Gt3Tail),
+            bSu7Fin && bGt3Fin && Su7Pk < 0.90f && Gt3Pk < 0.90f &&
+            Su7Sub32To68 > Gt3Sub32To68 * 1.25 &&
+            Su7SubCent < Gt3SubCent - 7.0 &&
+            Su7Tail > Gt3Tail * 1.20);
+
+        // Also verify full FVoice hybrid WAV + Sub path preserves mass-scaled 32-68 Hz weight separation.
+        auto RenderVoiceSub = [&](float MassKg) -> double
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F = MakeQuietImpactFrame();
+            for (int32 B = 0; B < 16; ++B) V.Render(F, Buf, Blk);
+            F.NumImpacts = 1;
+            F.ImpactEvents[0] = {1u, TourSound::EImpactMaterial::CarToCar, 0.85f, 0.f, 3.0f, 0.25f, MassKg};
+            TArray<float> Mono;
+            Mono.Reserve(20 * Blk);
+            for (int32 B = 0; B < 20; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I) Mono.Add(0.5f * (Buf[I * 2] + Buf[I * 2 + 1]));
+            }
+            return BandRmsHz(Mono, 32.0, 68.0, 2.0);
+        };
+        const double HybridSu7Sub = RenderVoiceSub(2435.f);
+        const double HybridGt3Sub = RenderVoiceSub(1300.f);
+        TestTrue(FString::Printf(TEXT("Full hybrid WAV+Sub FVoice gives 2,435 kg SU7 heavier 32-68 Hz punch than 1,300 kg GT3 (SU7=%.4f > GT3=%.4f)"),
+            HybridSu7Sub, HybridGt3Sub),
+            HybridSu7Sub > HybridGt3Sub * 1.15);
+
+        // Verify Tyre-Wall muted deep rubber vs Armco sharp metallic clatter separation.
+        const double TyreHi = BandRmsHz(TyreMono, 1200.0, 4000.0, 50.0);
+        const double ArmcoHi = BandRmsHz(ArmcoMono, 1200.0, 4000.0, 50.0);
+        TestTrue(FString::Printf(TEXT("Tyre-wall impact suppresses metallic clatter vs Armco (Tyre hi=%.5f << Armco hi=%.5f)"),
+            TyreHi, ArmcoHi),
+            bTyreFin && bArmcoFin && ArmcoHi > TyreHi * 5.0);
+    }
+
+    // ------------------------------------------------------------------
+    // 3) Continuous Scrape >= 1.0 m/s Smooth Engagement, Decay to Exact 0.0 & Zero Idle Hiss
+    // ------------------------------------------------------------------
+    {
+        FTourCollisionEvent Scrape1MpsEv;
+        Scrape1MpsEv.bValid = true;
+        Scrape1MpsEv.Material = static_cast<uint8>(TourCollisionModel::ECollisionSurface::CarChassis);
+        Scrape1MpsEv.ClosingVnMps = 0.15;
+        Scrape1MpsEv.TangentialVtMps = 1.0;
+        Scrape1MpsEv.LocalPointM = FVector(0.0, 0.98, 0.0);
+
+        const TourAudio::FCollisionAudioDecision ScrapeOnDec =
+            TourAudio::EvaluateCollisionAudio(Scrape1MpsEv, 1300.f, false);
+        TestTrue(TEXT("Continuous DoorRub scrape activates at 1.0 m/s tangential speed"),
+            ScrapeOnDec.bTriggerScrape &&
+            ScrapeOnDec.ScrapeChannel == TourSound::EScrapeChannel::DoorRub &&
+            ScrapeOnDec.ScrapeSpeedMps >= 1.0f &&
+            ScrapeOnDec.ScrapeIntensity >= 0.18f);
+
+        FTourCollisionEvent ScrapeSubEv = Scrape1MpsEv;
+        ScrapeSubEv.TangentialVtMps = 0.65;
+        const TourAudio::FCollisionAudioDecision ScrapeOffDec =
+            TourAudio::EvaluateCollisionAudio(ScrapeSubEv, 1300.f, false);
+        TestTrue(TEXT("Sub-threshold < 1.0 m/s tangential contact does not trigger scrape"),
+            !ScrapeOffDec.bTriggerScrape);
+
+        TourSound::FVoice V(Rate);
+        TourSound::FFrame F = MakeQuietImpactFrame();
+        // Phase A: idle silence check (zero hiss/ticking/clicking when no impact/scrape is active).
+        float IdlePeak = 0.f;
+        bool bAllFinite = true;
+        for (int32 B = 0; B < 24; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (float X : Buf)
+            {
+                bAllFinite &= FMath::IsFinite(X);
+                IdlePeak = FMath::Max(IdlePeak, FMath::Abs(X));
+            }
+        }
+        TestTrue(FString::Printf(TEXT("Idle impact/scrape path emits exact 0.0 silence (peak=%.7f)"), IdlePeak),
+            bAllFinite && IdlePeak == 0.f && V.GetActiveScrapeCount() == 0 && V.GetActiveImpactCount() == 0);
+
+        // Phase B: engage 1.0 m/s DoorRub scrape and verify smooth click-free attack + audible RMS.
+        const int32 DoorIdx = static_cast<int32>(TourSound::EScrapeChannel::DoorRub);
+        F.ScrapeContacts[DoorIdx] = {
+            ScrapeOnDec.Material, ScrapeOnDec.ScrapeIntensity, ScrapeOnDec.ScrapeSpeedMps, 0.65f, 2.0f, true
+        };
+        float PrevL = 0.f, PrevR = 0.f;
+        float MaxStep = 0.f, ActivePeak = 0.f;
+        double ActiveSq = 0.;
+        int32 ActiveSamples = 0;
+        for (int32 B = 0; B < 28; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bAllFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                MaxStep = FMath::Max(MaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(R - PrevR)));
+                ActivePeak = FMath::Max(ActivePeak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                PrevL = L; PrevR = R;
+                if (B >= 8)
+                {
+                    ActiveSq += double(L) * L + double(R) * R;
+                    ++ActiveSamples;
+                }
+            }
+        }
+        const double ActiveRms = FMath::Sqrt(ActiveSq / double(FMath::Max(ActiveSamples * 2, 1)));
+        TestTrue(FString::Printf(TEXT("1.0 m/s continuous DoorRub engages smoothly without clicks (rms=%.4f, pk=%.4f, maxStep=%.4f)"),
+            ActiveRms, ActivePeak, MaxStep),
+            bAllFinite && ActiveRms > 0.0025 && ActivePeak < 0.90f && MaxStep < 0.08f && V.GetActiveScrapeCount() == 1);
+
+        // Phase C: separate contact and verify smooth click-free release all the way to exact 0.0!
+        F.ScrapeContacts[DoorIdx].bActive = false;
+        float ReleaseMaxStep = 0.f;
+        for (int32 B = 0; B < 40; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                bAllFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                ReleaseMaxStep = FMath::Max(ReleaseMaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(R - PrevR)));
+                PrevL = L; PrevR = R;
+            }
+        }
+        // Final settled blocks after release must emit exact 0.0 on ImpactsAndScrapes (< 1e-6f master DC-blocker tail).
+        float PostReleasePeak = 0.f;
+        for (int32 B = 0; B < 8; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            for (float X : Buf) PostReleasePeak = FMath::Max(PostReleasePeak, FMath::Abs(X));
+        }
+        const TourSound::FBusMeterSnapshot& ImpMeter =
+            V.GetBusMetersSnapshot().Bus[static_cast<int32>(TourSound::EAudioBus::ImpactsAndScrapes)];
+        TestTrue(FString::Printf(TEXT("Separated scrape decays smoothly to exact 0.0 (relStep=%.4f, impRms=%.7f/%.7f, postPk=%.7f, active=%d)"),
+            ReleaseMaxStep, ImpMeter.RmsL, ImpMeter.RmsR, PostReleasePeak, V.GetActiveScrapeCount()),
+            bAllFinite && ReleaseMaxStep < 0.08f &&
+            ImpMeter.RmsL == 0.f && ImpMeter.RmsR == 0.f &&
+            PostReleasePeak < 1e-6f && V.GetActiveScrapeCount() == 0);
+
+        // Non-finite FTourCollisionEvent guard check.
+        FTourCollisionEvent BadEv;
+        BadEv.bValid = true;
+        BadEv.ClosingVnMps = NAN;
+        BadEv.TangentialVtMps = INFINITY;
+        BadEv.LocalDeltaVMps = FVector(NAN, INFINITY, -INFINITY);
+        const TourAudio::FCollisionAudioDecision BadDec = TourAudio::EvaluateCollisionAudio(BadEv, NAN, false);
+        TestTrue(TEXT("Non-finite FTourCollisionEvent fields stay safely inert without NaN propagation"),
+            !BadDec.bTriggerOneShot && !BadDec.bTriggerScrape && FMath::IsFinite(BadDec.VehicleMassKg));
+    }
+
+    return true;
+}
 #endif

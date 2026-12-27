@@ -81,25 +81,35 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
                 UE_LOG(LogTemp, Display, TEXT("TOUR RACE car contact %s <-> %s rel=%.2f m/s at %.2f s"),
                     *DriverIdentity.ShortCode, *OtherCar->DriverIdentity.ShortCode, RelSpeedMps, Time);
             }
-            // Spatialized car-to-car impact & continuous door-rub audio: deduplicated by lower pointer address.
-            if (this < OtherCar && Chassis && OtherCar->Chassis)
+            // Spatialized car-to-car impact & continuous door-rub audio:
+            // ContactSim cars consume authoritative PT FTourCollisionEvent in TourModeAudio::PublishFocusedAudio()
+            // (zero single-substep Impulse/m noise). Non-ContactSim fallback shares the exact Wave 2C thresholds.
+            const bool bUsePtCollisionAudio = ContactSim.IsValid() && OtherCar->ContactSim.IsValid();
+            if (!bUsePtCollisionAudio && this < OtherCar && Chassis && OtherCar->Chassis)
             {
                 const FVector RelVelMps = (Chassis->GetPhysicsLinearVelocity() - OtherCar->Chassis->GetPhysicsLinearVelocity()) * .01;
                 const FVector N = Normal.GetSafeNormal();
                 if (N.SizeSquared() > 1.e-8 && FMath::IsFinite(RelVelMps.X) && FMath::IsFinite(RelVelMps.Y) && FMath::IsFinite(RelVelMps.Z))
                 {
-                    const double Vn = FMath::Abs(RelVelMps | N);
-                    const double Vt = (RelVelMps - N * (RelVelMps | N)).Size();
                     ATourDriver* AudioHost = SessionOwner ? SessionOwner.Get() : this;
                     const FVector ImpactLoc = FMath::IsFinite(Hit.ImpactPoint.X) && FMath::IsFinite(Hit.ImpactPoint.Y) && FMath::IsFinite(Hit.ImpactPoint.Z)
                         ? FVector(Hit.ImpactPoint) : Location;
+                    FTourCollisionEvent FallbackEv;
+                    FallbackEv.bValid = true;
+                    FallbackEv.Material = static_cast<uint8>(TourCollisionModel::ECollisionSurface::CarChassis);
+                    FallbackEv.ClosingVnMps = FMath::Abs(RelVelMps | N);
+                    FallbackEv.TangentialVtMps = (RelVelMps - N * (RelVelMps | N)).Size();
+                    FallbackEv.LocalPointM = GetActorQuat().UnrotateVector((ImpactLoc - GetActorLocation()) * 0.01);
 
-                    // Feed continuous DoorRub channel on every sustained side-by-side contact tick (zero 140 ms stutter).
-                    bool bDoorRubWasFresh = false;
-                    if (AudioHost && AudioHost->DriveSound && Vt > 1.8)
+                    const bool bDoorRubWasFresh = (AudioHost && AudioHost->DriveSound)
+                        ? AudioHost->DriveSound->IsScrapeChannelFresh(
+                            TourSound::EScrapeChannel::DoorRub, WorldNowSec, TourAudio::ScrapeFreshWindowSec)
+                        : false;
+                    const TourAudio::FCollisionAudioDecision Decision =
+                        TourAudio::EvaluateCollisionAudio(FallbackEv, float(Vehicle().MassKg), bDoorRubWasFresh);
+
+                    if (AudioHost && AudioHost->DriveSound && Decision.bTriggerScrape)
                     {
-                        bDoorRubWasFresh = AudioHost->DriveSound->IsScrapeChannelFresh(
-                            TourSound::EScrapeChannel::DoorRub, WorldNowSec, 0.24);
                         const ATourDriver* Focus = AudioHost->GetFocusedCar();
                         const FVector FocusPos = Focus ? Focus->GetActorLocation() : AudioHost->GetActorLocation();
                         FVector ListenerPos, ListenerVelMps;
@@ -110,21 +120,18 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
                             FocusPos, ListenerPos, ListenerRot, ListenerVelMps);
                         if (FMath::IsFinite(Geom.DistanceM) && Geom.DistanceM <= TourAudio::FSpatializer::EventCullEndM)
                         {
-                            const float RubIntensity = float(FMath::Clamp((Vt - 1.5) / 14.0, 0.16, 1.0));
                             AudioHost->DriveSound->ReportScrapeContact(
-                                TourSound::EScrapeChannel::DoorRub, TourSound::EImpactMaterial::CarToCar,
-                                RubIntensity, float(Vt), Geom.Pan, Geom.DistanceM, WorldNowSec);
+                                Decision.ScrapeChannel, Decision.Material,
+                                Decision.ScrapeIntensity, Decision.ScrapeSpeedMps,
+                                Geom.Pan, Geom.DistanceM, WorldNowSec);
                         }
                     }
 
-                    // Fire one-shot carbon/composite impact on genuine normal impact OR fresh contact onset.
-                    if (Time - LastImpactAudioTime > 0.14 && (Vn > 1.0 || (!bDoorRubWasFresh && Vt > 3.0)))
+                    if (AudioHost && Decision.bTriggerOneShot &&
+                        (Time - LastImpactAudioTime) > TourAudio::CarCarImpactCooldownSec)
                     {
-                        const float Intensity = (Vn > 1.0)
-                            ? float(FMath::Clamp((Vn - 0.6) / 13.0, 0.14, 1.0))
-                            : float(FMath::Clamp(Vt / 18.0, 0.10, 0.42));
-                        const float Scrape = float(FMath::Clamp(Vt / 15.0, 0.0, 1.0));
-                        AudioHost->TriggerImpactAudio(ImpactLoc, TourSound::EImpactMaterial::CarToCar, Intensity, Scrape);
+                        AudioHost->TriggerImpactAudio(
+                            ImpactLoc, Decision.Material, Decision.OneShotIntensity, Decision.OneShotScrape);
                         LastImpactAudioTime = Time;
                     }
                 }
@@ -170,9 +177,11 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
                 }
             }
         }
-        // Spatialized barrier collision impact & continuous LeftWall / RightWall scrape audio
-        // (Armco corrugated steel vs Concrete/Pit wall vs soft rubber Tyre barrier).
-        if (bSolidBarrier && Chassis)
+        // Spatialized barrier collision impact & continuous LeftWall / RightWall scrape audio:
+        // ContactSim cars on a registered Circuit consume authoritative PT FTourCollisionEvent
+        // in TourModeAudio::PublishFocusedAudio(); keep non-ContactSim fallback on shared Wave 2C rules.
+        const bool bUsePtBarrierAudio = ContactSim.IsValid() && IsValid(Circuit);
+        if (!bUsePtBarrierAudio && bSolidBarrier && Chassis)
         {
             const double CarMass = FMath::Max(1., double(Chassis->GetMass()) > 100. ? double(Chassis->GetMass()) : TourUltra::FSpec::Mass);
             const FVector N = Normal.GetSafeNormal();
@@ -182,22 +191,35 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
                 FMath::IsFinite(DeltaVMps.X) && FMath::IsFinite(DeltaVMps.Y) && FMath::IsFinite(DeltaVMps.Z) &&
                 FMath::IsFinite(VelMps.X) && FMath::IsFinite(VelMps.Y) && FMath::IsFinite(VelMps.Z))
             {
-                const double ImpactVn = FMath::Abs(DeltaVMps | N);
-                const double ScrapeVt = (VelMps - N * (VelMps | N)).Size();
                 const TourSound::EImpactMaterial Mat = TourAudio::ClassifyBarrierMaterial(OtherComp);
                 ATourDriver* AudioHost = SessionOwner ? SessionOwner.Get() : this;
                 const FVector ImpactLoc = FMath::IsFinite(Hit.ImpactPoint.X) && FMath::IsFinite(Hit.ImpactPoint.Y) && FMath::IsFinite(Hit.ImpactPoint.Z)
                     ? FVector(Hit.ImpactPoint) : Location;
-                const bool bRightSide = ((ImpactLoc - GetActorLocation()) | GetActorRightVector()) >= 0.;
-                const TourSound::EScrapeChannel SideChan = bRightSide
+
+                FTourCollisionEvent FallbackEv;
+                FallbackEv.bValid = true;
+                FallbackEv.ClosingVnMps = FMath::Abs(DeltaVMps | N);
+                FallbackEv.TangentialVtMps = (VelMps - N * (VelMps | N)).Size();
+                FallbackEv.LocalPointM = GetActorQuat().UnrotateVector((ImpactLoc - GetActorLocation()) * 0.01);
+                if (Mat == TourSound::EImpactMaterial::TyreBarrier)
+                    FallbackEv.Material = static_cast<uint8>(TourCollisionModel::ECollisionSurface::TyreBarrier);
+                else if (Mat == TourSound::EImpactMaterial::ConcreteWall)
+                    FallbackEv.Material = static_cast<uint8>(TourCollisionModel::ECollisionSurface::ConcreteWall);
+                else
+                    FallbackEv.Material = static_cast<uint8>(TourCollisionModel::ECollisionSurface::ArmcoBarrier);
+
+                const TourSound::EScrapeChannel SideChan = (FallbackEv.LocalPointM.Y >= 0.0)
                     ? TourSound::EScrapeChannel::RightWall
                     : TourSound::EScrapeChannel::LeftWall;
+                const bool bWallScrapeWasFresh = (AudioHost && AudioHost->DriveSound)
+                    ? AudioHost->DriveSound->IsScrapeChannelFresh(
+                        SideChan, WorldNowSec, TourAudio::ScrapeFreshWindowSec)
+                    : false;
+                const TourAudio::FCollisionAudioDecision Decision =
+                    TourAudio::EvaluateCollisionAudio(FallbackEv, float(CarMass), bWallScrapeWasFresh);
 
-                // Continuous tangential wall scrape: updated on every contact tick for smooth envelope without 160 ms stutter!
-                bool bWallScrapeWasFresh = false;
-                if (AudioHost && AudioHost->DriveSound && ScrapeVt > 1.8)
+                if (AudioHost && AudioHost->DriveSound && Decision.bTriggerScrape)
                 {
-                    bWallScrapeWasFresh = AudioHost->DriveSound->IsScrapeChannelFresh(SideChan, WorldNowSec, 0.25);
                     const ATourDriver* Focus = AudioHost->GetFocusedCar();
                     const FVector FocusPos = Focus ? Focus->GetActorLocation() : AudioHost->GetActorLocation();
                     FVector ListenerPos, ListenerVelMps;
@@ -208,20 +230,18 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
                         FocusPos, ListenerPos, ListenerRot, ListenerVelMps);
                     if (FMath::IsFinite(Geom.DistanceM) && Geom.DistanceM <= TourAudio::FSpatializer::EventCullEndM)
                     {
-                        const float WallScrapeInt = float(FMath::Clamp((ScrapeVt - 1.5) / 22.0 + ImpactVn * 0.08, 0.16, 1.0));
                         AudioHost->DriveSound->ReportScrapeContact(
-                            SideChan, Mat, WallScrapeInt, float(ScrapeVt), Geom.Pan, Geom.DistanceM, WorldNowSec);
+                            Decision.ScrapeChannel, Decision.Material,
+                            Decision.ScrapeIntensity, Decision.ScrapeSpeedMps,
+                            Geom.Pan, Geom.DistanceM, WorldNowSec);
                     }
                 }
 
-                // One-shot WAV-layered impact: fires on genuine normal impact OR initial wall brush onset.
-                if (Time - LastImpactAudioTime > 0.16 && (ImpactVn > 1.2 || (!bWallScrapeWasFresh && ScrapeVt > 4.5)))
+                if (AudioHost && Decision.bTriggerOneShot &&
+                    (Time - LastImpactAudioTime) > TourAudio::BarrierImpactCooldownSec)
                 {
-                    const float Intensity = (ImpactVn > 1.2)
-                        ? float(FMath::Clamp((ImpactVn - 0.8) / 14.0, 0.16, 1.0))
-                        : float(FMath::Clamp(ScrapeVt / 22.0, 0.10, 0.45));
-                    const float Scrape = float(FMath::Clamp(ScrapeVt / 18.0, 0.0, 1.0));
-                    AudioHost->TriggerImpactAudio(ImpactLoc, Mat, Intensity, Scrape);
+                    AudioHost->TriggerImpactAudio(
+                        ImpactLoc, Decision.Material, Decision.OneShotIntensity, Decision.OneShotScrape);
                     LastImpactAudioTime = Time;
                 }
             }

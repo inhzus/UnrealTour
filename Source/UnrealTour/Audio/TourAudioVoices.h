@@ -138,7 +138,9 @@ private:
     struct FScrapeChannelState
     {
         bool bActive = false;
+        bool bFilterTuned = false;
         TourSound::EImpactMaterial Material = TourSound::EImpactMaterial::HardBarrier;
+        TourSound::EImpactMaterial TunedMaterial = TourSound::EImpactMaterial::HardBarrier;
         float Env = 0.f;
         float SpeedMps = 0.f;
         float PrevGainL = 0.f;

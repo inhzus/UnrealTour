@@ -613,6 +613,7 @@ void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EI
     Ev.Pan = Geom.Pan;
     Ev.DistanceM = Geom.DistanceM;
     Ev.Scrape = FMath::Clamp(Scrape, 0.f, 1.f);
+    Ev.VehicleMassKg = float(FMath::Max(Focus ? Focus->Vehicle().MassKg : Vehicle().MassKg, 500.0));
     DriveSound->TriggerImpact(Ev);
     LastGlobalImpactAudioTime = Time;
     LastGlobalImpactIntensity = ClampedIntensity;
@@ -622,6 +623,94 @@ void ATourDriver::PublishFocusedAudio()
 {
     const ATourDriver* Focus = GetFocusedCar();
     if (!Focus) return;
+
+    // Wave 2C: Consume authoritative Physics-Thread FTourCollisionEvent telemetry
+    // (clean ClosingVnMps, TangentialVtMps, LocalDeltaVMps, Material & Vehicle MassKg)
+    // strictly read-only so Wave 1B / Wave 2B / Wave 1A tests observe unmodified events.
+    if (DriveSound)
+    {
+        const double WorldNowSec = GetWorld() ? GetWorld()->GetTimeSeconds() : Time;
+        const FVector FocusPos = Focus->GetActorLocation();
+        FVector ListenerPos, ListenerVelMps;
+        FRotator ListenerRot;
+        ComputeAudioListener(ListenerPos, ListenerRot, ListenerVelMps);
+
+        auto ConsumeCollisionEventAudio = [&](ATourDriver* Car)
+        {
+            if (!IsValid(Car)) return;
+            const FTourCollisionEvent& ColEv = Car->GetLastCollisionEvent();
+            if (!ColEv.bValid) return;
+
+            const auto Surface = static_cast<TourCollisionModel::ECollisionSurface>(ColEv.Material);
+            const bool bCarToCar = (Surface == TourCollisionModel::ECollisionSurface::CarChassis);
+            const TourSound::EScrapeChannel PreviewChan = bCarToCar
+                ? TourSound::EScrapeChannel::DoorRub
+                : ((FMath::IsFinite(ColEv.LocalPointM.Y) && ColEv.LocalPointM.Y < 0.0)
+                    ? TourSound::EScrapeChannel::LeftWall
+                    : TourSound::EScrapeChannel::RightWall);
+            const bool bScrapeFresh = DriveSound->IsScrapeChannelFresh(
+                PreviewChan, WorldNowSec, TourAudio::ScrapeFreshWindowSec);
+
+            const float CarMassKg = float(FMath::Max(Car->Vehicle().MassKg, 500.0));
+            const TourAudio::FCollisionAudioDecision Decision =
+                TourAudio::EvaluateCollisionAudio(ColEv, CarMassKg, bScrapeFresh);
+            if (!Decision.bTriggerScrape && !Decision.bTriggerOneShot) return;
+
+            const FVector LocalCm = (FMath::IsFinite(ColEv.LocalPointM.X) &&
+                                     FMath::IsFinite(ColEv.LocalPointM.Y) &&
+                                     FMath::IsFinite(ColEv.LocalPointM.Z))
+                ? (ColEv.LocalPointM * 100.0) : FVector::ZeroVector;
+            const FVector WorldImpactLoc = Car->GetActorLocation() + Car->GetActorQuat().RotateVector(LocalCm);
+            const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+                WorldImpactLoc, FVector::ZeroVector, FVector::ForwardVector,
+                FocusPos, ListenerPos, ListenerRot, ListenerVelMps);
+            if (!FMath::IsFinite(Geom.DistanceM) || Geom.DistanceM > TourAudio::FSpatializer::EventCullEndM)
+                return;
+
+            if (Decision.bTriggerScrape)
+            {
+                DriveSound->ReportScrapeContact(
+                    Decision.ScrapeChannel, Decision.Material,
+                    Decision.ScrapeIntensity, Decision.ScrapeSpeedMps,
+                    Geom.Pan, Geom.DistanceM, WorldNowSec);
+            }
+
+            const double CooldownSec = bCarToCar
+                ? TourAudio::CarCarImpactCooldownSec
+                : TourAudio::BarrierImpactCooldownSec;
+            if (Decision.bTriggerOneShot && (Car->Time - Car->LastImpactAudioTime) > CooldownSec)
+            {
+                if (Time - LastGlobalImpactAudioTime >= 0.065 ||
+                    Decision.OneShotIntensity > LastGlobalImpactIntensity * 1.25f)
+                {
+                    TourSound::FImpactEvent Ev;
+                    Ev.Material = Decision.Material;
+                    Ev.Intensity = Decision.OneShotIntensity;
+                    Ev.Pan = Geom.Pan;
+                    Ev.DistanceM = Geom.DistanceM;
+                    Ev.Scrape = Decision.OneShotScrape;
+                    Ev.VehicleMassKg = Decision.VehicleMassKg;
+                    DriveSound->TriggerImpact(Ev);
+                    Car->LastImpactAudioTime = Car->Time;
+                    LastGlobalImpactAudioTime = Time;
+                    LastGlobalImpactIntensity = Decision.OneShotIntensity;
+                }
+            }
+        };
+
+        // Process the focused car first so its chassis mass & perspective win any car-car deduplication.
+        ATourDriver* FocusMut = GetFocusedCarMutable();
+        ConsumeCollisionEventAudio(FocusMut);
+        for (int32 I = 0; I < RaceCars.Num(); ++I)
+        {
+            ATourDriver* Car = RaceCars[I].Get();
+            if (IsValid(Car) && Car != FocusMut)
+            {
+                ConsumeCollisionEventAudio(Car);
+            }
+        }
+    }
+
     TourSound::FFrame Sound = Focus->LastSoundFrame;
     Sound.Hood = !bInspect && Chase.View == FTourChaseCamera::EView::Hood;
     Sound.Far = bInspect || Chase.View == FTourChaseCamera::EView::Far;

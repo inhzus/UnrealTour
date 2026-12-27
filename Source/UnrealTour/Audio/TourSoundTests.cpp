@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourAudioCollision.h"
+#include "TourMenuBgm.h"
 #include "../TourDisplay.h"
 #include "../TourStartSequence.h"
 #include "Components/BoxComponent.h"
@@ -4439,6 +4440,240 @@ bool FTourAudioCollisionWeightTest::RunTest(const FString&)
             !BadDec.bTriggerOneShot && !BadDec.bTriggerScrape && FMath::IsFinite(BadDec.VehicleMassKg));
     }
 
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioMenuBgmTest, "UnrealTour.Audio.MenuBgm",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioMenuBgmTest::RunTest(const FString&)
+{
+    // 1. Track asset integrity, loudness headroom, stereo width, multi-section balance & seamless loop seam.
+    const TSharedRef<const TourSound::FMenuBgmTrack, ESPMode::ThreadSafe> Track = TourSound::FMenuBgmTrack::Get();
+    TestTrue(TEXT("Menu BGM track WAV loaded from Content/Audio/Music/menu_bgm_showroom.wav"),
+        Track->bLoaded && Track->NumFrames > 0);
+    if (!Track->bLoaded || Track->NumFrames <= 0)
+    {
+        return false;
+    }
+
+    const double DurationSec = Track->DurationSeconds();
+    TestEqual(TEXT("Menu BGM sample rate is 48 kHz"), Track->SampleRate, 48000);
+    TestTrue(FString::Printf(TEXT("Menu BGM duration %.2f s is within 60-90 s seamless loop target"), DurationSec),
+        DurationSec >= 60.0 && DurationSec <= 90.0);
+
+    const int32 N = Track->NumFrames;
+    bool bAllFinite = true;
+    float Peak = 0.0f;
+    double SumSqL = 0.0, SumSqR = 0.0, SumL = 0.0, SumR = 0.0;
+    double SumMidSq = 0.0, SumSideSq = 0.0;
+    double QuarterSq[4] = {0.0, 0.0, 0.0, 0.0};
+    int32 QuarterCount[4] = {0, 0, 0, 0};
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const float L = Track->Left[I];
+        const float R = Track->Right[I];
+        bAllFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+        Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+        SumL += double(L);
+        SumR += double(R);
+        SumSqL += double(L) * L;
+        SumSqR += double(R) * R;
+        const double Mid = 0.5 * (double(L) + double(R));
+        const double Side = 0.5 * (double(L) - double(R));
+        SumMidSq += Mid * Mid;
+        SumSideSq += Side * Side;
+        const int32 Q = FMath::Clamp(int32((int64(I) * 4) / N), 0, 3);
+        QuarterSq[Q] += double(L) * L + double(R) * R;
+        ++QuarterCount[Q];
+    }
+
+    const double Rms = FMath::Sqrt((SumSqL + SumSqR) / (2.0 * double(N)));
+    const double DcL = SumL / double(N);
+    const double DcR = SumR / double(N);
+    const double SideMidRatio = FMath::Sqrt(SumSideSq / FMath::Max(SumMidSq, 1e-18));
+    const float PeakDbfs = 20.0f * FMath::LogX(10.0f, FMath::Max(Peak, 1e-12f));
+
+    TestTrue(FString::Printf(TEXT("Menu BGM finite, non-silent, headroom <= -3 dBFS (rms=%.4f, pk=%.4f / %.2f dBFS)"),
+        Rms, Peak, PeakDbfs),
+        bAllFinite && Rms > 0.03 && Rms < 0.25 && Peak <= 0.708f);
+    TestTrue(FString::Printf(TEXT("Menu BGM low DC offset (L=%.6f, R=%.6f)"), DcL, DcR),
+        FMath::Abs(DcL) < 0.005 && FMath::Abs(DcR) < 0.005);
+    TestTrue(FString::Printf(TEXT("Menu BGM genuine stereo image (side/mid=%.3f)"), SideMidRatio),
+        SideMidRatio > 0.15 && SideMidRatio < 1.25);
+
+    double SecRms[4] = {};
+    for (int32 Q = 0; Q < 4; ++Q)
+    {
+        SecRms[Q] = FMath::Sqrt(QuarterSq[Q] / (2.0 * double(FMath::Max(QuarterCount[Q], 1))));
+    }
+    TestTrue(FString::Printf(TEXT("All 4 musical sections A/B/C/A' active and balanced (%.4f / %.4f / %.4f / %.4f)"),
+        SecRms[0], SecRms[1], SecRms[2], SecRms[3]),
+        SecRms[0] > 0.03 && SecRms[1] > 0.03 && SecRms[2] > 0.03 && SecRms[3] > 0.03 &&
+        FMath::Max(FMath::Max(SecRms[0], SecRms[1]), FMath::Max(SecRms[2], SecRms[3])) <
+            2.2 * FMath::Min(FMath::Min(SecRms[0], SecRms[1]), FMath::Min(SecRms[2], SecRms[3])));
+
+    // Seamless loop boundary check (sample delta + 250 ms head/tail RMS continuity).
+    const float SeamDeltaL = FMath::Abs(Track->Left[0] - Track->Left[N - 1]);
+    const float SeamDeltaR = FMath::Abs(Track->Right[0] - Track->Right[N - 1]);
+    const int32 EdgeWin = FMath::Min(N / 4, Track->SampleRate / 4); // 250 ms
+    double HeadSq = 0.0, TailSq = 0.0;
+    for (int32 I = 0; I < EdgeWin; ++I)
+    {
+        HeadSq += double(Track->Left[I]) * Track->Left[I] + double(Track->Right[I]) * Track->Right[I];
+        const int32 Ti = N - EdgeWin + I;
+        TailSq += double(Track->Left[Ti]) * Track->Left[Ti] + double(Track->Right[Ti]) * Track->Right[Ti];
+    }
+    const double HeadRms = FMath::Sqrt(HeadSq / (2.0 * double(EdgeWin)));
+    const double TailRms = FMath::Sqrt(TailSq / (2.0 * double(EdgeWin)));
+    TestTrue(FString::Printf(TEXT("Seamless loop boundary has zero click (dL=%.5f, dR=%.5f, headRms=%.4f, tailRms=%.4f)"),
+        SeamDeltaL, SeamDeltaR, HeadRms, TailRms),
+        SeamDeltaL < 0.02f && SeamDeltaR < 0.02f &&
+        HeadRms > 0.02 && TailRms > 0.02 &&
+        FMath::Max(HeadRms, TailRms) < 2.0 * FMath::Min(HeadRms, TailRms));
+
+    // 2. Deterministic lifecycle state machine: Inactive -> Fade-In -> Loop Wrap -> Fade-Out -> On-Track Silence -> Resume -> Mute.
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+    TourSound::FMenuBgmVoice Voice(48000.0f, Track);
+    TourSound::FMenuBgmFrame Frame;
+    Frame.bMenuActive = false;
+    Frame.MasterGain = 1.0f;
+    Frame.MusicGain = 1.0f;
+    Frame.ResetId = 0;
+
+    auto RenderBlocks = [&](int32 NumBlocks, float& OutPeak, double& OutRms, float& OutMaxStep, bool& bOutFinite)
+    {
+        OutPeak = 0.0f;
+        OutMaxStep = 0.0f;
+        bOutFinite = true;
+        double SumSq = 0.0;
+        float PrevL = 0.0f, PrevR = 0.0f;
+        bool bHavePrev = false;
+        for (int32 B = 0; B < NumBlocks; ++B)
+        {
+            Voice.Render(Frame, Buf, Blk);
+            for (int32 I = 0; I < Blk; ++I)
+            {
+                const float L = Buf[I * 2];
+                const float R = Buf[I * 2 + 1];
+                bOutFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                OutPeak = FMath::Max(OutPeak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                SumSq += double(L) * L + double(R) * R;
+                if (bHavePrev)
+                {
+                    OutMaxStep = FMath::Max(OutMaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(R - PrevR)));
+                }
+                PrevL = L;
+                PrevR = R;
+                bHavePrev = true;
+            }
+        }
+        OutRms = FMath::Sqrt(SumSq / double(FMath::Max(NumBlocks * Blk * 2, 1)));
+    };
+
+    float Pk = 0.0f, MaxStep = 0.0f;
+    double MeasRms = 0.0;
+    bool bFin = true;
+
+    // 2a. Initially inactive -> strictly 0.0 silence.
+    RenderBlocks(10, Pk, MeasRms, MaxStep, bFin);
+    TestTrue(TEXT("Menu BGM starts strictly silent while inactive"),
+        bFin && Pk == 0.0f && Voice.IsSilent() && Voice.GetFadeEnvelope() == 0.0f);
+
+    // 2b. Enter Menu -> smooth fade-in (~1.05 s) to target gain.
+    Frame.bMenuActive = true;
+    // 48 blocks ~= 0.512 s (midway through 1.05 s fade-in).
+    RenderBlocks(48, Pk, MeasRms, MaxStep, bFin);
+    const float MidFadeInEnv = Voice.GetFadeEnvelope();
+    TestTrue(FString::Printf(TEXT("Fade-in at ~0.51 s is smoothly mid-ramp (env=%.3f, maxStep=%.4f)"), MidFadeInEnv, MaxStep),
+        bFin && MidFadeInEnv > 0.25f && MidFadeInEnv < 0.75f && MaxStep < 0.08f);
+
+    // Next 65 blocks ~= +0.693 s (total ~1.205 s -> fully settled at 1.0).
+    const double BenchStart = FPlatformTime::Seconds();
+    RenderBlocks(65, Pk, MeasRms, MaxStep, bFin);
+    const double MeanBlockMs = (FPlatformTime::Seconds() - BenchStart) * 1000.0 / 65.0;
+    const float FullFadeInEnv = Voice.GetFadeEnvelope();
+    double FullSteadyRms = 0.0;
+    RenderBlocks(40, Pk, FullSteadyRms, MaxStep, bFin);
+    TestTrue(FString::Printf(TEXT("Fade-in completes cleanly to 1.0 with musical output (env=%.3f, rms=%.4f, pk=%.4f)"),
+        FullFadeInEnv, FullSteadyRms, Pk),
+        bFin && FullFadeInEnv >= 0.999f && FullSteadyRms > 0.03 && Pk <= 0.72f);
+
+    // 2c. Seamless wrap across loop end inside FMenuBgmVoice::Render().
+    Voice.SetCursorFrameForTest(double(N - 256));
+    RenderBlocks(4, Pk, MeasRms, MaxStep, bFin);
+    const double PostWrapCursorSec = Voice.GetPlaybackCursorSec();
+    TestTrue(FString::Printf(TEXT("Voice wraps seamlessly across loop boundary (cursor=%.4f s, maxStep=%.4f)"),
+        PostWrapCursorSec, MaxStep),
+        bFin && PostWrapCursorSec < 0.15 && MaxStep < 0.08f);
+
+    // 2d. Start Race -> smooth fade-out (~0.65 s) strictly down to exact 0.0!
+    Frame.bMenuActive = false;
+    // 30 blocks ~= 0.320 s (midway through 0.65 s fade-out).
+    RenderBlocks(30, Pk, MeasRms, MaxStep, bFin);
+    const float MidFadeOutEnv = Voice.GetFadeEnvelope();
+    TestTrue(FString::Printf(TEXT("Race start fade-out at ~0.32 s is smoothly mid-ramp (env=%.3f, maxStep=%.4f)"), MidFadeOutEnv, MaxStep),
+        bFin && MidFadeOutEnv > 0.15f && MidFadeOutEnv < 0.80f && MaxStep < 0.08f);
+
+    // Finish fade-out (45 more blocks ~= +0.48 s, total ~0.80 s > 0.65 s).
+    RenderBlocks(45, Pk, MeasRms, MaxStep, bFin);
+    TestTrue(FString::Printf(TEXT("Fade-out reaches strict 0.0 envelope (env=%.6f, silent=%d)"),
+        Voice.GetFadeEnvelope(), Voice.IsSilent() ? 1 : 0),
+        bFin && Voice.GetFadeEnvelope() == 0.0f && Voice.IsSilent());
+
+    // Sustained on-track silence across Countdown / Racing / Finished / Spectate / Pause (100 blocks ~= 1.07 s).
+    RenderBlocks(100, Pk, MeasRms, MaxStep, bFin);
+    TestTrue(FString::Printf(TEXT("On-track racing/countdown/spectate/pause produces exact 0.0 silence (pk=%.8f)"), Pk),
+        bFin && Pk == 0.0f && MeasRms == 0.0 && Voice.IsSilent());
+
+    // 2e. Return to Menu -> reset cursor & smooth fade-in resume!
+    Frame.bMenuActive = true;
+    ++Frame.ResetId;
+    RenderBlocks(115, Pk, MeasRms, MaxStep, bFin);
+    TestTrue(FString::Printf(TEXT("Return to Menu resumes cleanly via smooth fade-in (env=%.3f, rms=%.4f)"),
+        Voice.GetFadeEnvelope(), MeasRms),
+        bFin && Voice.GetFadeEnvelope() >= 0.999f && MeasRms > 0.03);
+
+    // 2f. Settings volume scaling & mute (Master=0, Music=0, Music=0.5).
+    Frame.MasterGain = 0.0f;
+    RenderBlocks(40, Pk, MeasRms, MaxStep, bFin);
+    RenderBlocks(10, Pk, MeasRms, MaxStep, bFin);
+    TestTrue(FString::Printf(TEXT("MasterVolume=0 mutes menu BGM strictly to 0.0 (pk=%.8f)"), Pk),
+        bFin && Pk == 0.0f && Voice.IsSilent());
+
+    Frame.MasterGain = 1.0f;
+    Frame.MusicGain = 0.0f;
+    RenderBlocks(40, Pk, MeasRms, MaxStep, bFin);
+    RenderBlocks(10, Pk, MeasRms, MaxStep, bFin);
+    TestTrue(FString::Printf(TEXT("MenuMusicVolume=0 mutes menu BGM strictly to 0.0 (pk=%.8f)"), Pk),
+        bFin && Pk == 0.0f && Voice.IsSilent());
+
+    // Compare steady RMS at 100% vs 50% MusicGain over the exact same track segment.
+    Frame.MasterGain = 1.0f;
+    Frame.MusicGain = 1.0f;
+    ++Frame.ResetId;
+    RenderBlocks(120, Pk, MeasRms, MaxStep, bFin);
+    Voice.SetCursorFrameForTest(double(Track->SampleRate * 10));
+    double RmsFull = 0.0;
+    RenderBlocks(60, Pk, RmsFull, MaxStep, bFin);
+
+    Frame.MusicGain = 0.5f;
+    RenderBlocks(40, Pk, MeasRms, MaxStep, bFin); // let 45 ms gain smoother settle
+    Voice.SetCursorFrameForTest(double(Track->SampleRate * 10));
+    double RmsHalf = 0.0;
+    RenderBlocks(60, Pk, RmsHalf, MaxStep, bFin);
+
+    const double Ratio = RmsHalf / FMath::Max(RmsFull, 1e-12);
+    TestTrue(FString::Printf(TEXT("50%% MenuMusicVolume scales RMS cleanly by 0.5x (ratio=%.4f)"), Ratio),
+        FMath::IsNearlyEqual(Ratio, 0.5, 0.02));
+    TestTrue(FString::Printf(TEXT("Menu BGM DSP cost well under budget (mean %.4f ms / 512 frames)"), MeanBlockMs),
+        MeanBlockMs < 0.15);
+
+    AddInfo(FString::Printf(
+        TEXT("MenuBgm PASS: dur=%.2fs pk=%.2fdBFS rms=%.4f seam=%.5f/%.5f side/mid=%.3f mean=%.4fms/512"),
+        DurationSec, PeakDbfs, Rms, SeamDeltaL, SeamDeltaR, SideMidRatio, MeanBlockMs));
     return true;
 }
 #endif

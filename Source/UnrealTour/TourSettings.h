@@ -149,6 +149,7 @@ namespace TourSettings
         AudioRivals,
         AudioTires,
         AudioWind,
+        AudioMenuMusic,
         SteeringSensitivity,
         SteeringCurve,
         SteeringDeadzone,
@@ -218,6 +219,7 @@ namespace TourSettings
         double RivalVolume = 1.0;
         double TireVolume = 1.0;
         double WindVolume = 1.0;
+        double MenuMusicVolume = 1.0;
         // Controls
         double SteeringSensitivity = 1.0;
         double SteeringCurve = 1.0;

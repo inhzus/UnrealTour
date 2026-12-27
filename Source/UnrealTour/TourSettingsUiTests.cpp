@@ -376,10 +376,11 @@ namespace
                     H.Car->SettingsMenu.Draft.PerfOverlay == TourSettings::EPerfOverlayMode::Detailed)) return true;
                 // Navigate to Audio tab (Category 3) and verify Opponent Volume (AudioRivals) slider + persistence.
                 H.Car->SettingsMenu.MoveCategory(int32(TourSettings::ECategory::Audio) - H.Car->SettingsMenu.Category);
-                if (!CheckText(TEXT("Audio tab exposes 5 rows including Opponent Volume (AudioRivals)"),
+                if (!CheckText(TEXT("Audio tab exposes 6 rows including Opponent Volume (AudioRivals) and Menu Music Volume"),
                     H.Car->SettingsMenu.Category == int32(TourSettings::ECategory::Audio) &&
-                    H.Car->SettingsMenu.RowCount() == 5 &&
+                    H.Car->SettingsMenu.RowCount() == 6 &&
                     H.Car->SettingsMenu.RowId(2) == TourSettings::ESettingId::AudioRivals &&
+                    H.Car->SettingsMenu.RowId(5) == TourSettings::ESettingId::AudioMenuMusic &&
                     FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.RivalVolume, 1.0, 1e-6))) return true;
                 H.Car->SettingsMenu.MoveSelection(2);
                 Tap(H, EKeys::Left, 19);
@@ -493,7 +494,7 @@ namespace
                 SendViewportKey(H, EKeys::Gamepad_DPad_Left, false);
                 if (!CheckText(TEXT("Held D-Pad Left smoothly hold-repeats continuous slider below 95%"),
                     AfterHold <= 0.90 + 1e-6 && H.Car->SettingsMenu.bDirty)) return true;
-                // Navigate Down past last Audio row (row 2 -> 3 -> 4 -> Actions!)
+                // Navigate Down past last Audio row (row 2 -> 3 -> 4 -> 5 -> Actions!)
                 Tap(H, EKeys::Gamepad_DPad_Down, 212);
                 return false;
             }
@@ -501,6 +502,9 @@ namespace
                 Tap(H, EKeys::Gamepad_DPad_Down, 213);
                 return false;
             case 213:
+                Tap(H, EKeys::Gamepad_DPad_Down, 2131);
+                return false;
+            case 2131:
                 Tap(H, EKeys::Gamepad_DPad_Down, 214);
                 return false;
             case 214:

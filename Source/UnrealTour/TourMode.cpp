@@ -713,6 +713,7 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
     if (Replay) Replay->Stop();
 #endif
     if (ContactSim) ContactSim->Stop();
+    StopMenuBgmImmediate();
     if (Body && !Body->IsActorBeingDestroyed()) { Body->Destroy(); Body = nullptr; }
     if (MenuPrewarmer) { MenuPrewarmer->Reset(); MenuPrewarmer.Reset(); }
     if (MenuStage) { MenuStage->Destroy(); MenuStage = nullptr; }
@@ -1305,6 +1306,10 @@ void ATourDriver::Tick(float Dt)
     {
         TickMenu(Dt);
         return;
+    }
+    if (MenuBgm)
+    {
+        UpdateMenuBgm(Dt);
     }
     APlayerController* PC = Cast<APlayerController>(GetController());
     if (!PC || !Body || Dt <= 0.f) return;

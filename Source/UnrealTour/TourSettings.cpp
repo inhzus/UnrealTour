@@ -656,6 +656,7 @@ namespace
         case ESettingId::AudioRivals: Out = S.RivalVolume; return true;
         case ESettingId::AudioTires: Out = S.TireVolume; return true;
         case ESettingId::AudioWind: Out = S.WindVolume; return true;
+        case ESettingId::AudioMenuMusic: Out = S.MenuMusicVolume; return true;
         case ESettingId::SteeringSensitivity: Out = S.SteeringSensitivity; return true;
         case ESettingId::SteeringCurve: Out = S.SteeringCurve; return true;
         case ESettingId::SteeringDeadzone: Out = S.SteeringDeadzone; return true;
@@ -676,6 +677,7 @@ namespace
         case ESettingId::AudioRivals: S.RivalVolume = Value; return true;
         case ESettingId::AudioTires: S.TireVolume = Value; return true;
         case ESettingId::AudioWind: S.WindVolume = Value; return true;
+        case ESettingId::AudioMenuMusic: S.MenuMusicVolume = Value; return true;
         case ESettingId::SteeringSensitivity: S.SteeringSensitivity = Value; return true;
         case ESettingId::SteeringCurve: S.SteeringCurve = Value; return true;
         case ESettingId::SteeringDeadzone: S.SteeringDeadzone = Value; return true;
@@ -1027,6 +1029,9 @@ const TArray<FOptionDef>& Options()
         {ESettingId::AudioWind, ECategory::Audio, EOptionKind::Slider, TEXT("Wind Volume"), TEXT("Audio"), TEXT("Wind"),
             TEXT("Aerodynamic wind rush gain."),
             0.0, 1.0, 0.05, true, TEXT("")},
+        {ESettingId::AudioMenuMusic, ECategory::Audio, EOptionKind::Slider, TEXT("Menu Music Volume"), TEXT("Audio"), TEXT("MenuMusic"),
+            TEXT("Main menu showroom background music volume (0% = mute). Automatically silent on track."),
+            0.0, 1.0, 0.05, true, TEXT("")},
         {ESettingId::SteeringSensitivity, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Sensitivity"), TEXT("Controls"), TEXT("SteeringSensitivity"),
             TEXT("Manual steering lock scale for gamepad stick and keyboard targets (100% default)."),
             0.50, 1.50, 0.05, true, TEXT("")},
@@ -1098,6 +1103,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::AudioRivals: return TEXT("\u5BF9\u624B\u8F66\u8F86\u97F3\u91CF");
     case ESettingId::AudioTires: return TEXT("\u8F6E\u80CE\u4E0E\u8DEF\u9762\u97F3\u91CF");
     case ESettingId::AudioWind: return TEXT("\u98CE\u566A\u97F3\u91CF");
+    case ESettingId::AudioMenuMusic: return TEXT("\u83DC\u5355\u80CC\u666F\u97F3\u4E50\u97F3\u91CF");
     case ESettingId::SteeringSensitivity: return TEXT("\u8F6C\u5411\u7075\u654F\u5EA6");
     case ESettingId::SteeringCurve: return TEXT("\u8F6C\u5411\u7EBF\u6027\u66F2\u7EBF");
     case ESettingId::SteeringDeadzone: return TEXT("\u8F6C\u5411\u6B7B\u533A");
@@ -1153,6 +1159,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::AudioRivals: return TEXT("\u5468\u56F4\u5BF9\u624B\u8F66\u8F86\u5F15\u64CE\u3001\u6392\u6C14\u4E0E\u7A7A\u95F4\u5B9A\u4F4D\u6DF7\u97F3\u97F3\u91CF\u3002");
     case ESettingId::AudioTires: return TEXT("\u8F6E\u80CE\u6ED1\u79FB\u3001\u8DEF\u9762\u8D28\u611F\u3001\u8DEF\u80A9\u3001\u7802\u77F3\u533A\u4E0E\u5239\u8F66\u58F0\u6548\u97F3\u91CF\u3002");
     case ESettingId::AudioWind: return TEXT("\u9AD8\u901F\u6C14\u52A8\u98CE\u566A\u97F3\u6548\u97F3\u91CF\u3002");
+    case ESettingId::AudioMenuMusic: return TEXT("\u4E3B\u83DC\u5355\u5C55\u5385\u80CC\u666F\u97F3\u4E50\u97F3\u91CF\uFF080% \u4E3A\u9759\u97F3\uFF09\uFF1B\u8FDB\u5165\u8D5B\u9053\u9A7E\u9A76\u65F6\u81EA\u52A8\u5B8C\u5168\u9759\u97F3\u3002");
     case ESettingId::SteeringSensitivity: return TEXT("\u624B\u67C4\u6447\u6746\u4E0E\u952E\u76D8\u624B\u52A8\u8F6C\u5411\u5E45\u5EA6\u500D\u7387\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
     case ESettingId::SteeringCurve: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u975E\u7EBF\u6027\u66F2\u7EBF\u6307\u6570\uFF08\u9ED8\u8BA4 1.00\uFF0C\u8D8A\u4F4E\u54CD\u5E94\u8D8A\u7075\u654F\uFF09\u3002");
     case ESettingId::SteeringDeadzone: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u4E2D\u5FC3\u6B7B\u533A\u6BD4\u4F8B\uFF08\u9ED8\u8BA4 11%\uFF09\u3002");
@@ -1467,6 +1474,7 @@ void Validate(FTourSettings& S)
     S.RivalVolume = ClampFinite(S.RivalVolume, 0.0, 1.0, 1.0);
     S.TireVolume = ClampFinite(S.TireVolume, 0.0, 1.0, 1.0);
     S.WindVolume = ClampFinite(S.WindVolume, 0.0, 1.0, 1.0);
+    S.MenuMusicVolume = ClampFinite(S.MenuMusicVolume, 0.0, 1.0, 1.0);
     S.SteeringSensitivity = ClampFinite(S.SteeringSensitivity, 0.50, 1.50, 1.00);
     S.SteeringCurve = ClampFinite(S.SteeringCurve, 0.60, 2.00, 1.00);
     S.SteeringDeadzone = ClampFinite(S.SteeringDeadzone, 0.0, 0.30, 0.11);
@@ -1497,6 +1505,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
         Nearly(RivalVolume, O.RivalVolume) &&
         Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
+        Nearly(MenuMusicVolume, O.MenuMusicVolume) &&
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
         Nearly(SteeringDeadzone, O.SteeringDeadzone) &&
         bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
@@ -2166,6 +2175,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
             Out.RivalVolume = Defaults.RivalVolume;
             Out.TireVolume = Defaults.TireVolume;
             Out.WindVolume = Defaults.WindVolume;
+            Out.MenuMusicVolume = Defaults.MenuMusicVolume;
         }
     }
     if (Cli.PhysicsMode.IsSet()) Out.PhysicsMode = Cli.PhysicsMode.GetValue();
@@ -2393,6 +2403,7 @@ TArray<FString> BuildAudioCommands(const FTourSettings& Settings)
     Commands.Add(FString::Printf(TEXT("tour.Audio.Rivals %.3f"), Settings.RivalVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.Tires %.3f"), Settings.TireVolume));
     Commands.Add(FString::Printf(TEXT("tour.Audio.Wind %.3f"), Settings.WindVolume));
+    Commands.Add(FString::Printf(TEXT("tour.Audio.MenuMusic %.3f"), Settings.MenuMusicVolume));
     return Commands;
 }
 
@@ -2439,7 +2450,7 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, TourLoc::LanguageKey(S.Language), PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
         CountersteerAssistKey(S.CountersteerAssist), S.VectorLevel,
@@ -2447,7 +2458,7 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
         S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
-        S.MasterVolume, S.EngineVolume, S.RivalVolume, S.TireVolume, S.WindVolume,
+        S.MasterVolume, S.EngineVolume, S.RivalVolume, S.TireVolume, S.WindVolume, S.MenuMusicVolume,
         S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone,
         S.bGamepadHaptics ? 1 : 0, S.FfbGain, S.FfbDamping, S.bFfbInvert ? 1 : 0, S.WheelRotationDeg, *Overrides);
 }

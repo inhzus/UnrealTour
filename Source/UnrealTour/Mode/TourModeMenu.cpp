@@ -730,6 +730,7 @@ void ATourDriver::EnterMenu()
         PC->bEnableClickEvents = true;
         FocusGameViewportForMenu(PC, true);
     }
+    StartMenuBgm();
     UE_LOG(LogTemp, Display, TEXT("TOUR MENU open vehicle=%s paint=%s track=%s view=%s stage=%d"),
         *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id, *TourMenu::GetTrack(Menu).Id,
         *TourMenu::MapViewId(Menu.MapView), MenuStage ? 1 : 0);
@@ -744,6 +745,7 @@ void ATourDriver::StartDriveFromMenu()
 {
     if (!bMenu) return;
     if (bMenuStartTransitionPending) return;
+    FadeOutMenuBgm();
 
     const TourTrackRegistry::ETourCircuitId TargetId = TourMenu::GetTrack(Menu).CircuitId;
     const bool bWarmTrackAndTiles = IsValid(Circuit)
@@ -768,6 +770,7 @@ void ATourDriver::StartDriveFromMenu()
 void ATourDriver::ExecuteStartDriveFromMenu()
 {
     if (!bMenu) return;
+    FadeOutMenuBgm();
     const double StartClickS = FPlatformTime::Seconds();
     const bool bWasPrewarmed = IsMenuPrewarmReady();
     bMenuStartTransitionPending = false;
@@ -834,6 +837,7 @@ void ATourDriver::RequestMenuShot(const FString& Name)
 void ATourDriver::TickMenu(float Dt)
 {
     Menu.Clock += Dt;
+    UpdateMenuBgm(Dt);
     if (bMenuStartTransitionPending)
     {
         if (GFrameCounter != MenuStartTransitionFrame)

@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../Audio/TourAudioComponent.h"
 #include "../Audio/TourAudioCollision.h"
+#include "../Audio/TourMenuBgm.h"
 #include "../Audio/TourAudioSpatial.h"
 #include "../Track/CircuitVerge.h"
 #include "../Track/TourCircuitSurvey.h"
@@ -153,6 +154,87 @@ void ATourDriver::InitDriveAudio()
     DriveSound->SetupAttachment(Chassis);
     DriveSound->RegisterComponent();
     DriveSound->Start();
+}
+
+void ATourDriver::StartMenuBgm()
+{
+    if (bParticipantCar || bPhoto || !GetWorld() || !GetWorld()->GetAudioDeviceRaw()
+        || FParse::Param(FCommandLine::Get(), TEXT("NoTourAudio")))
+    {
+        return;
+    }
+
+    TourSound::FMenuBgmTrack::StartAsyncPrewarm();
+
+    const bool bNewlyCreated = (MenuBgm == nullptr);
+    if (bNewlyCreated)
+    {
+        MenuBgm = NewObject<UTourMenuBgmComponent>(this);
+        MenuBgm->SetupAttachment(Chassis);
+        MenuBgm->RegisterComponent();
+    }
+
+    bMenuBgmActive = true;
+    MenuBgmFadeOutElapsed = 0.0;
+    if (bNewlyCreated || MenuBgm->IsFullySilent())
+    {
+        MenuBgm->ResetPlayback();
+    }
+    MenuBgm->PublishFromCvars(true);
+    if (!MenuBgm->IsPlaying())
+    {
+        MenuBgm->Start();
+    }
+}
+
+void ATourDriver::FadeOutMenuBgm()
+{
+    bMenuBgmActive = false;
+    MenuBgmFadeOutElapsed = 0.0;
+    if (MenuBgm)
+    {
+        MenuBgm->PublishFromCvars(false);
+    }
+}
+
+void ATourDriver::StopMenuBgmImmediate()
+{
+    bMenuBgmActive = false;
+    MenuBgmFadeOutElapsed = 0.0;
+    if (MenuBgm)
+    {
+        MenuBgm->Publish(false, 0.0f, 0.0f);
+        MenuBgm->Stop();
+        MenuBgm->DestroyComponent();
+        MenuBgm = nullptr;
+    }
+}
+
+void ATourDriver::UpdateMenuBgm(float Dt)
+{
+    if (!MenuBgm) return;
+
+    const bool bWantActive = bMenu && bMenuBgmActive && !bMenuStartTransitionPending;
+    if (bWantActive)
+    {
+        MenuBgmFadeOutElapsed = 0.0;
+        // Live-preview Draft Master/MenuMusic sliders while Settings is open inside the menu.
+        const bool bPreviewDraft = IsSettingsOpen() && SettingsMenu.bDirty &&
+            (!FMath::IsNearlyEqual(SettingsMenu.Draft.MasterVolume, Settings.MasterVolume, 1.e-6) ||
+             !FMath::IsNearlyEqual(SettingsMenu.Draft.MenuMusicVolume, Settings.MenuMusicVolume, 1.e-6));
+        MenuBgm->PublishFromCvars(true, bPreviewDraft,
+            float(SettingsMenu.Draft.MasterVolume), float(SettingsMenu.Draft.MenuMusicVolume));
+        return;
+    }
+
+    // Smoothly fade out to exact 0.0 when launching into a race / on-track session, then tear down.
+    MenuBgm->PublishFromCvars(false);
+    const double StepDt = (Dt > 0.f && FMath::IsFinite(Dt)) ? double(Dt) : (1.0 / 60.0);
+    MenuBgmFadeOutElapsed += StepDt;
+    if (MenuBgm->IsFullySilent() || MenuBgmFadeOutElapsed >= (double(TourSound::FMenuBgmVoice::FadeOutSeconds) + 0.35))
+    {
+        StopMenuBgmImmediate();
+    }
 }
 
 void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const

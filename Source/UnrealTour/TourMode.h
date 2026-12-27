@@ -38,6 +38,7 @@ class UBoxComponent;
 class UCameraComponent;
 class UPhysicalMaterial;
 class UTourAudioComponent;
+class UTourMenuBgmComponent;
 
 // Pure track-recovery eligibility gate & AI-avoiding recovery target selector (Item 209).
 // Zero UObject/World access so on-track protection, off-track/gravel/overturned/stuck
@@ -420,6 +421,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<UPhysicalMaterial> ChassisPhysMat;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
+    UPROPERTY(Transient) TObjectPtr<UTourMenuBgmComponent> MenuBgm;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;
     UPROPERTY() TObjectPtr<ATourTrack> Circuit;
 
@@ -455,6 +457,10 @@ private:
     void TickParticipantCar(float Dt);
     void CheckMultiCarCompletion();
     void InitDriveAudio();                                                   // Mode/TourModeAudio.cpp
+    void StartMenuBgm();
+    void FadeOutMenuBgm();
+    void StopMenuBgmImmediate();
+    void UpdateMenuBgm(float Dt);
     void BuildCarSoundFrame(TourSound::FFrame& Sound) const;
     void ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const;
     void TriggerImpactAudio(const FVector& WorldLocation, TourSound::EImpactMaterial Material, float Intensity, float Scrape);
@@ -605,6 +611,8 @@ private:
     double MenuHeavySwitchCooldownUntil = 0.;
     uint64 MenuHeavySwitchFrame = 0;
     bool bStartedFromMenu = false;
+    bool bMenuBgmActive = false;
+    double MenuBgmFadeOutElapsed = 0.;
     bool bMenuStartTransitionPending = false;
     uint64 MenuStartTransitionFrame = 0;
     TOptional<bool> MenuTrackShowcaseState;

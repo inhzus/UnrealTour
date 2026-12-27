@@ -1,5 +1,6 @@
 #include "TourDisplayInternal.h"
 #include "TourSlateAIGrid.h"
+#include "../Menu/TourBrandAssets.h"
 #include "../Menu/TourMenuSafeFrame.h"
 #include "../Menu/TourMenuStage.h"
 
@@ -26,8 +27,19 @@ FString GridRoleTag(ERaceMode Mode,int32 AiCount)
 void FPanel::HeaderBar(int Selected,bool bInMenu) const
 {
     GlassBox(60,25,1480,66,RGB(0x080f19,.74f),15);
-    for (int I=0;I<3;++I) Path({{86.+I*13,69},{98.+I*13,46}},Lime,8);
-    Text(139,58,TEXT("UNREALTOUR"),17,Paper,178,false,"BoldItalic");
+    if (const FSlateBrush* LockupBrush = TourBrand::GetLockupDarkBrush())
+    {
+        FSlateDrawElement::MakeBox(
+            List, Z + 1,
+            At(TourBrand::HeaderLockupX, TourBrand::HeaderLockupY, TourBrand::HeaderLockupW, TourBrand::HeaderLockupH),
+            LockupBrush, ESlateDrawEffect::None, FLinearColor::White);
+    }
+    else
+    {
+        // Graceful fallback when running headless (-nullrhi) or if brand texture is unavailable.
+        for (int I=0;I<3;++I) Path({{86.+I*13,69},{98.+I*13,46}},Lime,8);
+        Text(139,58,TEXT("UNREALTOUR"),17,Paper,178,false,"BoldItalic");
+    }
     if (bInMenu)
     {
         const bool bPad = TourInput::IsGamepad();

@@ -477,34 +477,155 @@ void BuildVergeApronSkirt(const FLayout& Course, const FVenueGroundMask& Mask, F
     }
 }
 
+void BuildVenueEdgeTransitionSkirts(const UProceduralMeshComponent* LandscapeMesh,
+                                    int32 GravelL32Section, int32 RunoffL55Section,
+                                    const FVenueGroundMask& Mask, FBatch& OutSkirt)
+{
+    if (!LandscapeMesh || !Mask.bBuilt) return;
+    const FElevationSampler& Elev = GetSilverstoneElevation();
+
+    auto AppendLayerSkirt = [&](int32 SectionIdx, bool bIsGravel)
+    {
+        if (SectionIdx == INDEX_NONE) return;
+        const FProcMeshSection* Sec = const_cast<UProceduralMeshComponent*>(LandscapeMesh)->GetProcMeshSection(SectionIdx);
+        if (!Sec || Sec->ProcVertexBuffer.IsEmpty() || Sec->ProcIndexBuffer.Num() < 3) return;
+
+        // Quantize XY to 2 cm grid so duplicate split vertices along seams share identical edge keys
+        auto QuantKey = [](const FVector& P) -> uint64
+        {
+            const int32 Qx = FMath::RoundToInt(P.X * 0.5);
+            const int32 Qy = FMath::RoundToInt(P.Y * 0.5);
+            return (uint64(uint32(Qx)) << 32) | uint64(uint32(Qy));
+        };
+
+        struct FEdgeRec
+        {
+            FVector A;
+            FVector B;
+            FVector Opp;
+            int32 Count = 0;
+        };
+        TMap<TPair<uint64, uint64>, FEdgeRec> EdgeMap;
+        EdgeMap.Reserve(Sec->ProcIndexBuffer.Num());
+
+        const auto& Verts = Sec->ProcVertexBuffer;
+        const auto& Idx = Sec->ProcIndexBuffer;
+        for (int32 T = 0; T + 2 < Idx.Num(); T += 3)
+        {
+            const FVector P[3] = { Verts[Idx[T]].Position, Verts[Idx[T + 1]].Position, Verts[Idx[T + 2]].Position };
+            const uint64 K[3] = { QuantKey(P[0]), QuantKey(P[1]), QuantKey(P[2]) };
+            for (int32 E = 0; E < 3; ++E)
+            {
+                const int32 E1 = (E + 1) % 3;
+                const int32 E2 = (E + 2) % 3;
+                if (K[E] == K[E1]) continue;
+                const TPair<uint64, uint64> Key = (K[E] < K[E1]) ? TPair<uint64, uint64>(K[E], K[E1])
+                                                                  : TPair<uint64, uint64>(K[E1], K[E]);
+                FEdgeRec& Rec = EdgeMap.FindOrAdd(Key);
+                if (Rec.Count == 0)
+                {
+                    Rec.A = P[E];
+                    Rec.B = P[E1];
+                    Rec.Opp = P[E2];
+                }
+                ++Rec.Count;
+            }
+        }
+
+        const FColor InnerCol(255, 255, 255, 255);
+        const FColor OuterCol(255, 255, 255, 0);
+        const FVector2D TypeUV1(bIsGravel ? 1.0 : 0.0, 0.0);
+
+        for (const auto& Pair : EdgeMap)
+        {
+            const FEdgeRec& E = Pair.Value;
+            if (E.Count != 1) continue; // internal shared edge
+
+            const FVector2D Dir2D(E.B.X - E.A.X, E.B.Y - E.A.Y);
+            const double Len = Dir2D.Size();
+            if (Len < 8.0) continue;
+            FVector2D OutN(Dir2D.Y / Len, -Dir2D.X / Len);
+            const FVector2D ToOpp(E.Opp.X - E.A.X, E.Opp.Y - E.A.Y);
+            if (FVector2D::DotProduct(OutN, ToOpp) > 0.0)
+            {
+                OutN = -OutN;
+            }
+
+            const FVector2D Mid2D(0.5 * (E.A.X + E.B.X), 0.5 * (E.A.Y + E.B.Y));
+            const FVector2D Probe = Mid2D + OutN * 52.0;
+            if (!Mask.IsGrass(Probe.X, Probe.Y)) continue;
+
+            // Organic 42..55 cm skirt width from deterministic spatial noise
+            const double WidthA = 48.0 + 7.0 * FMath::PerlinNoise2D(FVector2D(E.A.X, E.A.Y) * 0.0025);
+            const double WidthB = 48.0 + 7.0 * FMath::PerlinNoise2D(FVector2D(E.B.X, E.B.Y) * 0.0025);
+
+            // Slightly inset inner edge sits 2 mm above slab lip; outer edge lands cleanly flush on M_Verge
+            const FVector2D InA2 = FVector2D(E.A.X, E.A.Y) - OutN * 8.0;
+            const FVector2D InB2 = FVector2D(E.B.X, E.B.Y) - OutN * 8.0;
+            const FVector2D OutA2 = FVector2D(E.A.X, E.A.Y) + OutN * WidthA;
+            const FVector2D OutB2 = FVector2D(E.B.X, E.B.Y) + OutN * WidthB;
+
+            const FVector IA(InA2.X, InA2.Y, E.A.Z + 0.22);
+            const FVector IB(InB2.X, InB2.Y, E.B.Z + 0.22);
+            const FVector OA(OutA2.X, OutA2.Y, Elev.GroundElevationCm(OutA2.X, OutA2.Y) + FieldHeight + 0.22);
+            const FVector OB(OutB2.X, OutB2.Y, Elev.GroundElevationCm(OutB2.X, OutB2.Y) + FieldHeight + 0.22);
+
+            // Ensure upward-facing triangle winding
+            const FVector Cross = (IB - IA) ^ (OB - IA);
+            const int32 Base = OutSkirt.Points.Num();
+            if (Cross.Z >= 0.0)
+            {
+                OutSkirt.Quad(IA, IB, OB, OA, InnerCol);
+                OutSkirt.Colors[Base + 2] = OuterCol;
+                OutSkirt.Colors[Base + 3] = OuterCol;
+            }
+            else
+            {
+                OutSkirt.Quad(IA, OA, OB, IB, InnerCol);
+                OutSkirt.Colors[Base + 1] = OuterCol;
+                OutSkirt.Colors[Base + 2] = OuterCol;
+            }
+            for (int32 V = 0; V < 4; ++V)
+            {
+                const FVector& P = OutSkirt.Points[Base + V];
+                OutSkirt.UVs.Emplace(P.X * 0.01, P.Y * 0.01);
+                OutSkirt.UV1.Add(TypeUV1);
+            }
+        }
+    };
+
+    AppendLayerSkirt(GravelL32Section, true);
+    AppendLayerSkirt(RunoffL55Section, false);
+}
+
 int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Parent,
                             const FVenueGroundMask& Mask)
 {
     if (!Parent || !Mask.bBuilt) return 0;
 
-    UStaticMesh* ShortMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_GrassTuftShort.SM_GrassTuftShort"));
-    UStaticMesh* VergeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_GrassTuftVerge.SM_GrassTuftVerge"));
-    UStaticMesh* CloverMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_CloverWeedPatch.SM_CloverWeedPatch"));
-    if (!ShortMesh || !VergeMesh || !CloverMesh)
+    UStaticMesh* SwardMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_GrassSwardDense.SM_GrassSwardDense"));
+    UStaticMesh* TussockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_VergeTussockWild.SM_VergeTussockWild"));
+    UStaticMesh* CloverMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_WeedCloverCluster.SM_WeedCloverCluster"));
+    UMaterialInterface* SilverstoneMat = LoadObject<UMaterialInterface>(
+        nullptr, TEXT("/Game/Track/MI_GrassTuft_Silverstone.MI_GrassTuft_Silverstone"));
+    if (!SwardMesh || !TussockMesh || !CloverMesh)
     {
-        UE_LOG(LogTemp, Warning, TEXT("TOUR grass clump assets missing (Short=%d Verge=%d Clover=%d)"),
-               ShortMesh != nullptr, VergeMesh != nullptr, CloverMesh != nullptr);
+        UE_LOG(LogTemp, Warning, TEXT("TOUR Wave 1 grass clump assets missing (Sward=%d Tussock=%d Clover=%d)"),
+               SwardMesh != nullptr, TussockMesh != nullptr, CloverMesh != nullptr);
         return 0;
     }
 
-    TArray<FTransform> ShortXforms;
-    TArray<FTransform> VergeXforms;
+    TArray<FTransform> SwardXforms;
+    TArray<FTransform> TussockXforms;
     TArray<FTransform> CloverXforms;
-    ShortXforms.Reserve(22000);
-    VergeXforms.Reserve(14000);
-    CloverXforms.Reserve(7000);
+    SwardXforms.Reserve(26000);
+    TussockXforms.Reserve(18000);
+    CloverXforms.Reserve(10000);
 
     FRandomStream Rng(202612);
     FBox2D CourseBounds(ForceInit);
     for (const FVector& P : Course.Line) CourseBounds += FVector2D(P.X, P.Y);
 
-    // 10 m precomputed point-in-polygon LUT (0=out, 1=in, 2=boundary -> exact fallback).
-    // Replaces ~140k x 2,946 = 412M point-in-polygon checks (~938 ms) with O(1) lookups (~15 ms).
     auto ExactInside = [&Course, &CourseBounds](double X, double Y) -> bool
     {
         if (!CourseBounds.IsInside(FVector2D(X, Y))) return false;
@@ -540,7 +661,6 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
             InsideLut[Iy * LutNX + Ix] = (C00 == C10 && C00 == C01 && C00 == C11) ? (C00 ? 1u : 0u) : 2u;
         }
     });
-    // Mark cells straddling any polygon vertex/edge as boundary (2u) so concave tips stay 100% exact.
     for (int32 I = 0; I < Samples; ++I)
     {
         const int32 Cx = FMath::FloorToInt((Course.Line[I].X - LutMinX) / LutStepCm);
@@ -580,7 +700,7 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
         return (Tilt * Spin).Rotator();
     };
 
-    // ------------------------------------------------------------------ Zone A: Dense closely-mown kerb & apron verge ribbon
+    // ------------------------------------------------------------------ Zone A: Dense kerb & apron verge ribbon (0.3..4.2 m outside apron)
     for (int32 I = 0; I < Samples; ++I)
     {
         const FVector Along = Course.Along(I);
@@ -588,138 +708,159 @@ int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Par
         {
             const double S = Side ? 1.0 : -1.0;
             const double W = Course.Width(I);
-            // 2 staggered clusters per 2 m row kissing the weathered soil lip (2.22..5.40 m).
             for (int32 Sub = 0; Sub < 2; ++Sub)
             {
-                const double AlongOff = (Sub - 0.5) * 100.0 + Rng.FRandRange(-24.0, 24.0);
-                // Inner verge row right next to apron drop (2.24..3.25 m).
+                const double AlongOff = (Sub - 0.5) * 100.0 + Rng.FRandRange(-28.0, 28.0);
+                // Innermost kerb/apron lip row (2.30..3.35 m from tarmac edge -> ~0.2..1.25 m outside apron)
                 {
-                    const double LatOff = W + Rng.FRandRange(224.0, 325.0);
+                    const double LatOff = W + Rng.FRandRange(230.0, 335.0);
                     const FVector P = Course.Offset(I, S * LatOff) + Along * AlongOff;
                     if (Mask.IsGrass(P.X, P.Y))
                     {
-                        const double Z = GrassZ(P.X, P.Y, LatOff) - 0.3;
+                        const double Z = GrassZ(P.X, P.Y, LatOff) - 0.6;
                         const double Yaw = Rng.FRandRange(0.0, 360.0);
                         const double Roll = Rng.FRand();
-                        const double Sxy = Rng.FRandRange(0.95, 1.32);
-                        const double Sz = Rng.FRandRange(0.80, 1.12);
+                        const double Sxy = Rng.FRandRange(0.92, 1.24);
+                        const double Sz = Rng.FRandRange(0.84, 1.12);
                         const FTransform Tx(SurfaceRot(P.X, P.Y, LatOff, Yaw), FVector(P.X, P.Y, Z), FVector(Sxy, Sxy, Sz));
-                        if (Roll < 0.52) VergeXforms.Add(Tx);
-                        else if (Roll < 0.78) CloverXforms.Add(Tx);
-                        else ShortXforms.Add(Tx);
+                        if (Roll < 0.36) TussockXforms.Add(Tx);
+                        else if (Roll < 0.56) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
                     }
                 }
-                // Secondary overlapping turf carpet row (3.25..5.25 m).
+                // Secondary dense overlapping verge sward row (3.35..5.60 m)
+                if (Sub == 0 || Rng.FRand() < 0.65)
                 {
-                    const double LatOff = W + Rng.FRandRange(325.0, 525.0);
+                    const double LatOff = W + Rng.FRandRange(335.0, 560.0);
                     const FVector P = Course.Offset(I, S * LatOff) + Along * AlongOff;
                     if (Mask.IsGrass(P.X, P.Y))
                     {
-                        const double Z = GrassZ(P.X, P.Y, LatOff) - 0.3;
+                        const double Z = GrassZ(P.X, P.Y, LatOff) - 0.6;
                         const double Yaw = Rng.FRandRange(0.0, 360.0);
                         const double Roll = Rng.FRand();
-                        const double Sxy = Rng.FRandRange(1.05, 1.42);
-                        const double Sz = Rng.FRandRange(0.82, 1.14);
+                        const double Sxy = Rng.FRandRange(0.98, 1.32);
+                        const double Sz = Rng.FRandRange(0.84, 1.14);
                         const FTransform Tx(SurfaceRot(P.X, P.Y, LatOff, Yaw), FVector(P.X, P.Y, Z), FVector(Sxy, Sxy, Sz));
-                        if (Roll < 0.16) VergeXforms.Add(Tx);
-                        else if (Roll < 0.38) CloverXforms.Add(Tx);
-                        else ShortXforms.Add(Tx);
+                        if (Roll < 0.18) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
                     }
                 }
             }
         }
     }
 
-    // ------------------------------------------------------------------ Zone B & C: Gravel/runoff/barrier borders + overlapping infield sward
-    // Walk the 1.0 m occupancy grid with stride 2 (2.0 m cells) so 1.4-1.9 m scaled grass swards overlap smoothly at ~80 FPS.
-    for (int32 Iy = 1; Iy < FVenueGroundMask::NY - 1; Iy += 2)
+    // ------------------------------------------------------------------ Zone B & C: Barrier/gravel-foot seam (0.15-1.4 m) & 0.3-14 m verge corridor
+    // Concentrated tightly in the high-impact near-track corridor (NOT wasted 45 m out in the infield!).
+    constexpr int32 MaxTotalSilverstoneTufts = 52000;
+    for (int32 Iy = 1; Iy < FVenueGroundMask::NY - 1; ++Iy)
     {
-        for (int32 Ix = 1; Ix < FVenueGroundMask::NX - 1; Ix += 2)
+        for (int32 Ix = 1; Ix < FVenueGroundMask::NX - 1; ++Ix)
         {
+            if (SwardXforms.Num() + TussockXforms.Num() + CloverXforms.Num() >= MaxTotalSilverstoneTufts) break;
             const int32 Idx = Iy * FVenueGroundMask::NX + Ix;
             if (Mask.Flags[Idx] != 0u) continue; // strictly grass only
 
-            const double RoadM = double(Mask.DistRoadCenter[Idx]) * FVenueGroundMask::DistUnitM;
-            if (RoadM > 52.0) continue;
-
             const double BorderM = double(Mask.DistBorder[Idx]) * FVenueGroundMask::DistUnitM;
             const double BarrM = double(Mask.DistBarrier[Idx]) * FVenueGroundMask::DistUnitM;
+            const double GravelM = double(Mask.DistGravel[Idx]) * FVenueGroundMask::DistUnitM;
+            const double RoadM = double(Mask.DistRoadCenter[Idx]) * FVenueGroundMask::DistUnitM;
+
+            const bool bBarrierSeam = (BarrM >= 0.15 && BarrM <= 1.65);
+            const bool bGravelSeam = (GravelM >= 0.15 && GravelM <= 1.55);
+            const bool bBorderSeam = (BorderM >= 0.30 && BorderM <= 2.20);
+            const bool bInCorridor = (BorderM >= 0.30 && BorderM <= 9.5);
+
+            if (!bBarrierSeam && !bGravelSeam && !bInCorridor) continue;
+            // Use 1.0 m cells on the barrier/gravel/border seam for dense continuous sward (zero lonely polka-dots!)
+            if (!bBarrierSeam && !bGravelSeam && !bBorderSeam && ((Ix & 1) != 0 || (Iy & 1) != 0)) continue;
+            // Skip immediate track shoulder already densely covered by Zone A
+            if (RoadM < 3.4 && !bBarrierSeam && !bGravelSeam) continue;
+
             const double BaseX = FVenueGroundMask::MinX + (Ix + 0.5) * FVenueGroundMask::CellCm;
             const double BaseY = FVenueGroundMask::MinY + (Iy + 0.5) * FVenueGroundMask::CellCm;
-
-            if (RoadM < 3.0 && BorderM < 3.0 && BarrM > 2.2) continue;
-
-            const bool bNearBorderOrBarrier = (BorderM <= 2.4) || (BarrM <= 2.2);
             const double H0 = Hash21(Ix, Iy, 11u);
             const double H1 = Hash21(Ix, Iy, 29u);
             const double H2 = Hash21(Ix, Iy, 47u);
             const double H3 = Hash21(Ix, Iy, 73u);
             const double ApproxTrackDistCm = (RoadM + 9.5) * 100.0;
 
-            if (bNearBorderOrBarrier)
+            if (bBarrierSeam || bGravelSeam)
             {
-                if (H0 > 0.78) continue;
-                const double Px = BaseX + (H1 - 0.5) * 145.0;
-                const double Py = BaseY + (H2 - 0.5) * 145.0;
-                if (!Mask.IsGrass(Px, Py)) continue;
-                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.3;
-                const double Sxy = 1.00 + 0.42 * H3;
-                const double Sz = 0.82 + 0.32 * Hash21(Ix, Iy, 97u);
+                // High-impact tall wild fescue tussocks & weeds hugging every Armco rail, wall base & gravel lip!
+                const double KeepProb = bBarrierSeam ? 0.58 : 0.52;
+                if (H0 > KeepProb) continue;
+                const double Px = BaseX + (H1 - 0.5) * 85.0;
+                const double Py = BaseY + (H2 - 0.5) * 85.0;
+                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.35) continue;
+                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.8;
+                const double Sxy = 0.90 + 0.36 * H3;
+                const double Sz = 0.85 + 0.30 * Hash21(Ix, Iy, 97u);
                 const FTransform Tx(SurfaceRot(Px, Py, ApproxTrackDistCm, H1 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
-                if (H0 < 0.36) VergeXforms.Add(Tx);
-                else if (H0 < 0.58) CloverXforms.Add(Tx);
-                else ShortXforms.Add(Tx);
+                if (H0 < KeepProb * 0.68) TussockXforms.Add(Tx);
+                else if (H0 < KeepProb * 0.84) CloverXforms.Add(Tx);
+                else SwardXforms.Add(Tx);
+            }
+            else if (bBorderSeam)
+            {
+                // Continuous dense overlapping verge ribbon (0.3..2.2 m along kerbs, runoff & gravel lips)
+                if (H0 > 0.56) continue;
+                const double Px = BaseX + (H1 - 0.5) * 90.0;
+                const double Py = BaseY + (H2 - 0.5) * 90.0;
+                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.35) continue;
+                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.6;
+                const double Sxy = 0.96 + 0.34 * H3;
+                const double Sz = 0.84 + 0.26 * Hash21(Ix, Iy, 97u);
+                const FTransform Tx(SurfaceRot(Px, Py, ApproxTrackDistCm, H2 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
+                if (H0 < 0.16) TussockXforms.Add(Tx);
+                else if (H0 < 0.24) CloverXforms.Add(Tx);
+                else SwardXforms.Add(Tx);
             }
             else
             {
-                // P1.3: Gradual mid-field taper out to 52 m with wide low-profile grass clumps
-                // that pair invisibly with M_GrassTuft's 36-86 m WPO height-scale fade-out.
-                const double KeepProb = RoadM < 18.0 ? 0.74 : (RoadM < 32.0 ? 0.42 : (RoadM < 44.0 ? 0.20 : 0.10));
+                // Dense near-track verge tapering smoothly out by 9.5 m (zero isolated dots in mowed midfield!)
+                const double KeepProb = (BorderM < 5.2) ? 0.62 : 0.24;
                 if (H0 > KeepProb) continue;
-                const double Px = BaseX + (H1 - 0.5) * 165.0;
-                const double Py = BaseY + (H2 - 0.5) * 165.0;
-                if (!Mask.IsGrass(Px, Py)) continue;
-                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.3;
-                const double MidStretch = RoadM > 28.0 ? 1.22 : 1.0;
-                const double MidFlatten = RoadM > 28.0 ? 0.78 : 1.0;
-                const double Sxy = (1.12 + 0.48 * H3) * MidStretch;
-                const double Sz = (0.85 + 0.30 * Hash21(Ix, Iy, 131u)) * MidFlatten;
+                const double Px = BaseX + (H1 - 0.5) * 145.0;
+                const double Py = BaseY + (H2 - 0.5) * 145.0;
+                if (!Mask.IsGrass(Px, Py) || Mask.RoadDistM(Px, Py) < 0.35) continue;
+                const double Z = GrassZ(Px, Py, ApproxTrackDistCm) - 0.6;
+                const double Sxy = 1.04 + 0.38 * H3;
+                const double Sz = 0.78 + 0.24 * Hash21(Ix, Iy, 131u);
                 const FTransform Tx(SurfaceRot(Px, Py, ApproxTrackDistCm, H2 * 360.0), FVector(Px, Py, Z), FVector(Sxy, Sxy, Sz));
-                if (H0 < KeepProb * 0.22) CloverXforms.Add(Tx);
-                else ShortXforms.Add(Tx);
+                if (H0 < KeepProb * 0.12) CloverXforms.Add(Tx);
+                else SwardXforms.Add(Tx);
             }
         }
     }
 
-    auto PublishGrass = [Parent](UStaticMesh* Mesh, const TArray<FTransform>& Transforms,
-                                 int32 StartCullCm, int32 EndCullCm, bool bCastShadow) -> int32
+    auto PublishGrass = [Parent, SilverstoneMat](UStaticMesh* Mesh, const TArray<FTransform>& Transforms,
+                                                 int32 StartCullCm, int32 EndCullCm) -> int32
     {
         if (!Mesh || Transforms.IsEmpty()) return 0;
-        // Native ISM with Nanite uses GPU-driven per-instance culling (much faster than HISM on Nanite).
         auto* ISM = NewObject<UInstancedStaticMeshComponent>(Parent->GetOwner());
         ISM->SetMobility(EComponentMobility::Static);
         ISM->SetupAttachment(Parent);
         ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         ISM->SetGenerateOverlapEvents(false);
         ISM->SetCanEverAffectNavigation(false);
-        ISM->SetCastShadow(bCastShadow);
+        ISM->SetCastShadow(false);
         ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
         ISM->bVisibleInRayTracing = false;
         ISM->bAffectDistanceFieldLighting = false;
         ISM->SetCullDistances(StartCullCm, EndCullCm);
         ISM->SetStaticMesh(Mesh);
+        if (SilverstoneMat) ISM->SetMaterial(0, SilverstoneMat);
         ISM->AddInstances(Transforms, false, false, false);
         ISM->RegisterComponent();
         return Transforms.Num();
     };
 
-    // Extended cull windows sit cleanly beyond M_GrassTuft's 36-86 m WPO height-taper
-    // so blades shrink invisibly into the 2K M_Verge turf before culling.
-    const int32 NShort = PublishGrass(ShortMesh, ShortXforms, 5500, 9400, false);
-    const int32 NVerge = PublishGrass(VergeMesh, VergeXforms, 7200, 11800, false);
-    const int32 NClover = PublishGrass(CloverMesh, CloverXforms, 4500, 8200, false);
-    UE_LOG(LogTemp, Display, TEXT("TOUR grass tufts short=%d verge=%d clover=%d total=%d"),
-           NShort, NVerge, NClover, NShort + NVerge + NClover);
-    return NShort + NVerge + NClover;
+    // Strict Wave 1 cull windows (82-95 m) sit cleanly beyond M_GrassTuft's 45-78 m static ground-sink fade
+    const int32 NSward = PublishGrass(SwardMesh, SwardXforms, 5200, 8400);
+    const int32 NTussock = PublishGrass(TussockMesh, TussockXforms, 6000, 9500);
+    const int32 NClover = PublishGrass(CloverMesh, CloverXforms, 4800, 8200);
+    UE_LOG(LogTemp, Display, TEXT("TOUR Silverstone Wave 1 grass tufts sward=%d tussock=%d clover=%d total=%d"),
+           NSward, NTussock, NClover, NSward + NTussock + NClover);
+    return NSward + NTussock + NClover;
 }
 }

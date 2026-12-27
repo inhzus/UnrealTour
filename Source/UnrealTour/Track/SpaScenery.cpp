@@ -53,6 +53,36 @@ double EvalTerrainZCm(const FTourCircuitSurvey& Survey, const FSpaTerrainEvaluat
     const double H = Survey.FallbackHeightM(X, Y, bCov);
     return bCov ? (H * 100.0) : FallbackZCm;
 }
+
+double SpaGrassHash21(int32 X, int32 Y, uint32 Seed)
+{
+    uint32 H = uint32(X) * 374761393u + uint32(Y) * 668265263u + Seed * 2246822519u;
+    H = (H ^ (H >> 13)) * 1274126177u;
+    return double((H ^ (H >> 16)) & 0xFFFFFFu) / 16777215.0;
+}
+
+int32 SpaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticMesh* Mesh,
+                         UMaterialInterface* MatOverride, const TArray<FTransform>& Transforms,
+                         int32 StartCullCm, int32 EndCullCm)
+{
+    if (!Mesh || Transforms.IsEmpty()) return 0;
+    auto* ISM = NewObject<UInstancedStaticMeshComponent>(&Track);
+    ISM->SetMobility(EComponentMobility::Static);
+    ISM->SetupAttachment(Parent);
+    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ISM->SetGenerateOverlapEvents(false);
+    ISM->SetCanEverAffectNavigation(false);
+    ISM->SetCastShadow(false);
+    ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+    ISM->bVisibleInRayTracing = false;
+    ISM->bAffectDistanceFieldLighting = false;
+    ISM->SetCullDistances(StartCullCm, EndCullCm);
+    ISM->SetStaticMesh(Mesh);
+    if (MatOverride) ISM->SetMaterial(0, MatOverride);
+    ISM->AddInstances(Transforms, false, false, false);
+    ISM->RegisterComponent();
+    return Transforms.Num();
+}
 } // namespace
 
 void BuildSpaScenery(
@@ -537,6 +567,112 @@ void BuildSpaScenery(
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesSpruce.SM_SpaArdennesSpruce"), FarSpruce,  false, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesPine.SM_SpaArdennesPine"),     FarPine,    false, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesShrub.SM_SpaArdennesShrub"),   Shrubs,     false, 55000, 82000, false, false);
+
+    // Wave 1: Dense Static Zero-Shimmer 3D Near-Track Nanite Grass & Verge Tufts (35k-55k instances)
+    // Concentrated strictly in the 0.3-14 m verge corridor & 0.15-2.1 m barrier/kerb/gravel-foot seam!
+    if (SpaMask.bBuilt && TerrainEval.IsValid())
+    {
+        UStaticMesh* SwardMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_GrassSwardDense.SM_GrassSwardDense"));
+        UStaticMesh* TussockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_VergeTussockWild.SM_VergeTussockWild"));
+        UStaticMesh* CloverMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_WeedCloverCluster.SM_WeedCloverCluster"));
+        UMaterialInterface* SpaGrassMat = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Track/MI_GrassTuft_Spa.MI_GrassTuft_Spa"));
+        if (SwardMesh && TussockMesh && CloverMesh)
+        {
+            TArray<FTransform> SwardXforms, TussockXforms, CloverXforms;
+            SwardXforms.Reserve(26000);
+            TussockXforms.Reserve(18000);
+            CloverXforms.Reserve(10000);
+
+            auto SpaSurfaceRot = [&](double X, double Y, double YawDeg) -> FRotator
+            {
+                const double Hc = TerrainEval.EvalZCm(X, Y);
+                const double Hx = TerrainEval.EvalZCm(X + 120.0, Y);
+                const double Hy = TerrainEval.EvalZCm(X, Y + 120.0);
+                const FVector N = FVector(-(Hx - Hc) / 120.0, -(Hy - Hc) / 120.0, 1.0).GetSafeNormal();
+                const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, N);
+                const FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(YawDeg));
+                return (Tilt * Spin).Rotator();
+            };
+
+            constexpr int32 SpaMaxGrassTufts = 50000;
+            // Walk the 0.75 m SpaMask grid with stride 2 (1.50 m cells)
+            for (int32 Iy = 2; Iy < SpaMask.NY - 2; Iy += 2)
+            {
+                if (SwardXforms.Num() + TussockXforms.Num() + CloverXforms.Num() >= SpaMaxGrassTufts) break;
+                const double BaseY = SpaMask.MinY + (Iy + 0.5) * FSpaGroundMask::CellCm;
+                const int32 RowOff = Iy * SpaMask.NX;
+                for (int32 Ix = 2; Ix < SpaMask.NX - 2; Ix += 2)
+                {
+                    const int32 Idx = RowOff + Ix;
+                    if (SpaMask.Flags[Idx] != 0u) continue;
+
+                    const double BorderM = double(SpaMask.DistBorder[Idx]) * FSpaGroundMask::DistUnitM;
+                    const double BarrM = double(SpaMask.DistBarrier[Idx]) * FSpaGroundMask::DistUnitM;
+                    const double GravelM = double(SpaMask.DistGravel[Idx]) * FSpaGroundMask::DistUnitM;
+
+                    const bool bBarrierSeam = (BarrM >= 0.15 && BarrM <= 2.45);
+                    const bool bGravelSeam = (GravelM >= 0.15 && GravelM <= 1.75);
+                    const bool bBorderSeam = (BorderM >= 0.30 && BorderM <= 1.85);
+                    const bool bInCorridor = (BorderM >= 0.30 && BorderM <= 14.0);
+                    if (!bBarrierSeam && !bGravelSeam && !bInCorridor) continue;
+
+                    const double H0 = SpaGrassHash21(Ix, Iy, 17u);
+                    double KeepProb = 0.0;
+                    if (bBarrierSeam || bGravelSeam) KeepProb = 0.88;
+                    else if (bBorderSeam) KeepProb = 0.78;
+                    else KeepProb = (BorderM <= 6.5) ? 0.66 : 0.36;
+                    if (H0 > KeepProb) continue;
+
+                    const double BaseX = SpaMask.MinX + (Ix + 0.5) * FSpaGroundMask::CellCm;
+                    const double H1 = SpaGrassHash21(Ix, Iy, 37u);
+                    const double H2 = SpaGrassHash21(Ix, Iy, 59u);
+                    const double H3 = SpaGrassHash21(Ix, Iy, 83u);
+                    const double Px = BaseX + (H1 - 0.5) * 125.0;
+                    const double Py = BaseY + (H2 - 0.5) * 125.0;
+                    if (SpaMask.SampleFlags(Px, Py) != 0u) continue;
+                    if (TerrainEval.LandmarkClearMask(Px, Py) < 0.55) continue;
+
+                    double AbsDistCm = 1e6;
+                    double ClearWallM = 1e4;
+                    const double TerZ = TerrainEval.EvalZCm(Px, Py, &AbsDistCm, &ClearWallM);
+                    // Only place where terrain has cleared beneath the wall/road depression
+                    if (ClearWallM < 0.75) continue;
+
+                    const double Sxy = 0.92 + 0.40 * H3;
+                    const double Sz = (bBarrierSeam || bGravelSeam)
+                        ? (0.88 + 0.34 * SpaGrassHash21(Ix, Iy, 109u))
+                        : (0.82 + 0.28 * SpaGrassHash21(Ix, Iy, 109u));
+                    const FTransform Tx(SpaSurfaceRot(Px, Py, H1 * 360.0), FVector(Px, Py, TerZ - 1.2), FVector(Sxy, Sxy, Sz));
+
+                    if (bBarrierSeam || bGravelSeam)
+                    {
+                        if (H0 < KeepProb * 0.66) TussockXforms.Add(Tx);
+                        else if (H0 < KeepProb * 0.88) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
+                    }
+                    else if (bBorderSeam)
+                    {
+                        if (H0 < KeepProb * 0.30) TussockXforms.Add(Tx);
+                        else if (H0 < KeepProb * 0.50) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
+                    }
+                    else
+                    {
+                        if (H0 < KeepProb * 0.18) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
+                    }
+                }
+            }
+
+            const int32 NSward = SpaPublishGrassISM(Track, VisualRoot, SwardMesh, SpaGrassMat, SwardXforms, 5200, 8400);
+            const int32 NTussock = SpaPublishGrassISM(Track, VisualRoot, TussockMesh, SpaGrassMat, TussockXforms, 6000, 9500);
+            const int32 NClover = SpaPublishGrassISM(Track, VisualRoot, CloverMesh, SpaGrassMat, CloverXforms, 4800, 8200);
+            OutStats.GrassTufts = NSward + NTussock + NClover;
+            UE_LOG(LogTemp, Display, TEXT("TOUR Spa Wave 1 grass tufts sward=%d tussock=%d clover=%d total=%d"),
+                   NSward, NTussock, NClover, OutStats.GrassTufts);
+        }
+    }
 
     OutStats.TyreConveyorBelts = TyreBelts.Num();
     OutStats.MarshalLEDPanels = MarshalLEDs.Num();

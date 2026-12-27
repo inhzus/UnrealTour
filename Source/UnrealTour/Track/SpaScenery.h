@@ -28,6 +28,7 @@ struct FSpaSceneryStats
     int32 NearConifers = 0;
     int32 FarConifers = 0;
     int32 Shrubs = 0;
+    int32 GrassTufts = 0;
 };
 
 // Spa P1.2 & P1.3 (+ P2 terrain seating): Populate FIA micro-furniture (knockable brake boards + Nanite ISM),

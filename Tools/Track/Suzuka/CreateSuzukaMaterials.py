@@ -19,8 +19,12 @@ Run as an Unreal Python commandlet:
 
 from __future__ import annotations
 
+from pathlib import Path
 import unreal as u
 
+ROOT = Path(__file__).resolve().parents[3]
+SUZUKA_PBR_SRC = ROOT / "Saved" / "SuzukaPBR"
+SUZUKA_TEX_FOLDER = "/Game/Track/Suzuka/Textures"
 SPA_TEX_FOLDER = "/Game/Track/Spa/Textures"
 MAT_FOLDER = "/Game/Track/Suzuka/Materials"
 
@@ -34,12 +38,56 @@ WRAP_SHARED = u.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS
 CLAMP_SHARED = u.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
 
 
+def import_suzuka_pbr_textures() -> dict[str, u.Texture2D]:
+    expected = [
+        "T_Suzuka_GrassMie_Base", "T_Suzuka_GrassMie_Normal", "T_Suzuka_GrassMie_ORM",
+        "T_Suzuka_SoilMie_Base", "T_Suzuka_SoilMie_Normal", "T_Suzuka_SoilMie_ORM",
+    ]
+    pngs = sorted(SUZUKA_PBR_SRC.glob("T_Suzuka_*.png")) if SUZUKA_PBR_SRC.exists() else []
+    tasks = []
+    for png in pngs:
+        task = u.AssetImportTask()
+        task.filename = str(png.resolve())
+        task.destination_path = SUZUKA_TEX_FOLDER
+        task.destination_name = png.stem
+        task.replace_existing = True
+        task.automated = True
+        task.save = False
+        tasks.append(task)
+    if tasks:
+        tools.import_asset_tasks(tasks)
+
+    imported_stems = {p.stem for p in pngs}
+    loaded: dict[str, u.Texture2D] = {}
+    for stem in sorted(set(expected) | imported_stems):
+        asset_path = f"{SUZUKA_TEX_FOLDER}/{stem}"
+        t = assets.load_asset(asset_path)
+        assert t, f"Missing dedicated Suzuka texture {asset_path}; run BuildSuzukaPBRTextures.py first"
+        if stem in imported_stems:
+            if stem.endswith("_Normal"):
+                t.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
+                t.set_editor_property("srgb", False)
+            elif stem.endswith("_ORM"):
+                t.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
+                t.set_editor_property("srgb", False)
+            else:
+                t.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+                t.set_editor_property("srgb", True)
+            t.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
+            assert assets.save_loaded_asset(t, False)
+            u.log(f"Imported dedicated Suzuka texture {asset_path} ({t.blueprint_get_size_x()}x{t.blueprint_get_size_y()})")
+        loaded[stem] = t
+    return loaded
+
+
 def load_shared_tex(name: str) -> u.Texture2D:
     path = f"{SPA_TEX_FOLDER}/{name}"
     t = assets.load_asset(path)
     assert t, f"Missing shared 2K PBR texture {path}"
     return t
 
+
+suzuka_tex = import_suzuka_pbr_textures()
 
 tex = {
     "Asphalt_Base": load_shared_tex("T_Spa_Asphalt_Base"),
@@ -55,12 +103,12 @@ tex = {
     "Gravel_Base": load_shared_tex("T_Spa_GravelArdennes_Base"),
     "Gravel_Normal": load_shared_tex("T_Spa_GravelArdennes_Normal"),
     "Gravel_ORM": load_shared_tex("T_Spa_GravelArdennes_ORM"),
-    "Grass_Base": load_shared_tex("T_Spa_GrassArdennes_Base"),
-    "Grass_Normal": load_shared_tex("T_Spa_GrassArdennes_Normal"),
-    "Grass_ORM": load_shared_tex("T_Spa_GrassArdennes_ORM"),
-    "Soil_Base": load_shared_tex("T_Spa_SoilArdennes_Base"),
-    "Soil_Normal": load_shared_tex("T_Spa_SoilArdennes_Normal"),
-    "Soil_ORM": load_shared_tex("T_Spa_SoilArdennes_ORM"),
+    "Grass_Base": suzuka_tex["T_Suzuka_GrassMie_Base"],
+    "Grass_Normal": suzuka_tex["T_Suzuka_GrassMie_Normal"],
+    "Grass_ORM": suzuka_tex["T_Suzuka_GrassMie_ORM"],
+    "Soil_Base": suzuka_tex["T_Suzuka_SoilMie_Base"],
+    "Soil_Normal": suzuka_tex["T_Suzuka_SoilMie_Normal"],
+    "Soil_ORM": suzuka_tex["T_Suzuka_SoilMie_ORM"],
     "Rock_Base": load_shared_tex("T_Spa_SlateRock_Base"),
     "Rock_Normal": load_shared_tex("T_Spa_SlateRock_Normal"),
     "Rock_ORM": load_shared_tex("T_Spa_SlateRock_ORM"),
@@ -807,18 +855,19 @@ node, output, shader, tex_sample, sample_gm = make_builder(mat)
 
 wpos = node("WorldPosition", -2320, 40)
 vnorm = node("VertexNormalWS", -2320, 260)
-gm4 = sample_gm(wpos, -1800, 720)
+camvec = node("CameraVectorWS", -2320, 440)
+gm4 = sample_gm(wpos, -1800, 860)
 
-uv_g1 = shader(-1840, -520, "Suzuka Grass 2.8m micro UV", "return Pos.xy * 0.01 / 2.80;", 2, Pos=wpos)
+uv_g1 = shader(-1840, -520, "Suzuka Mie Grass 3.1m micro UV", "return Pos.xy * 0.01 / 3.10;", 2, Pos=wpos)
 uv_g2 = shader(
     -1840,
     -360,
-    "Suzuka Grass 9.7m oblique macro UV",
-    "float2 m = Pos.xy * 0.01; return float2(0.819 * m.x - 0.574 * m.y, 0.574 * m.x + 0.819 * m.y) / 9.70;",
+    "Suzuka Mie Grass 10.2m oblique mid/macro UV (35 deg)",
+    "float2 m = Pos.xy * 0.01; return float2(0.819 * m.x - 0.574 * m.y, 0.574 * m.x + 0.819 * m.y) / 10.20;",
     2,
     Pos=wpos,
 )
-uv_soil = shader(-1840, -160, "Suzuka Soil 2.1m UV", "return Pos.xy * 0.01 / 2.10;", 2, Pos=wpos)
+uv_soil = shader(-1840, -160, "Suzuka Mie Clay-Loam 2.1m UV", "return Pos.xy * 0.01 / 2.10;", 2, Pos=wpos)
 uv_rock = shader(
     -1840,
     20,
@@ -833,40 +882,46 @@ return uv / 4.20;
     Pos=wpos,
     N=vnorm,
 )
+uv_org = shader(-1840, 180, "Suzuka Organic verge noise UV", "return Pos.xy * 0.01 / 7.5;", 2, Pos=wpos)
 
 g1_base = tex_sample(tex["Grass_Base"], uv_g1, -1480, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 g1_norm = tex_sample(tex["Grass_Normal"], uv_g1, -1480, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 g1_orm = tex_sample(tex["Grass_ORM"], uv_g1, -1480, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 g2_base = tex_sample(tex["Grass_Base"], uv_g2, -1480, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+g2_norm = tex_sample(tex["Grass_Normal"], uv_g2, -1480, -40, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 
-soil_base = tex_sample(tex["Soil_Base"], uv_soil, -1480, -20, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-soil_norm = tex_sample(tex["Soil_Normal"], uv_soil, -1480, 140, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-soil_orm = tex_sample(tex["Soil_ORM"], uv_soil, -1480, 300, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+soil_base = tex_sample(tex["Soil_Base"], uv_soil, -1480, 120, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+soil_norm = tex_sample(tex["Soil_Normal"], uv_soil, -1480, 280, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+soil_orm = tex_sample(tex["Soil_ORM"], uv_soil, -1480, 440, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
-rock_base = tex_sample(tex["Rock_Base"], uv_rock, -1480, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-rock_norm = tex_sample(tex["Rock_Normal"], uv_rock, -1480, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-rock_orm = tex_sample(tex["Rock_ORM"], uv_rock, -1480, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+rock_base = tex_sample(tex["Rock_Base"], uv_rock, -1480, 600, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+rock_norm = tex_sample(tex["Rock_Normal"], uv_rock, -1480, 760, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+rock_orm = tex_sample(tex["Rock_ORM"], uv_rock, -1480, 920, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+org_noise = tex_sample(noise, uv_org, -1480, 1080, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
 
 terrain_weights = shader(
     -920,
     240,
-    "Suzuka 2048x2048 GroundMask Height-Lerp grass/verge/soil & rock slope weights",
+    "Suzuka Wave 1 GroundMask Height-Lerp barrier/verge soil & rock slope weights",
     """
 float borderM  = GM.r * 16.0;
 float barrierM = GM.g * 10.0;
 float gravelM  = GM.b * 12.0;
 
-float borderWear  = 1.0 - smoothstep(0.10, 2.10, borderM);
-float barrierWear = 1.0 - smoothstep(0.10, 1.85, barrierM);
-float rawWear = max(borderWear * 0.88, barrierWear * 0.76);
-float gravelProx = 1.0 - smoothstep(0.05, 1.80, gravelM);
+// Wave 1 fix: widen barrierWear (0.65..3.10 m) & borderWear (0.25..2.40 m) and lower Height-Lerp floor
+// to -0.18 with organic modulation so warm Mie clay-loam verge wear anchors EVERY wall, kerb & gravel edge!
+float organic = (OrgNoise - 0.5) * 0.22;
+float borderWear  = 1.0 - smoothstep(0.25, 2.40, borderM);
+float barrierWear = 1.0 - smoothstep(0.65, 3.10, barrierM);
+float rawWear = max(borderWear * 0.92, barrierWear * 0.88);
+float gravelProx = 1.0 - smoothstep(0.15, 2.30, gravelM);
 
 float hGrass = GrassORM.b;
 float hSoil  = SoilORM.b;
 float hRock  = RockORM.b;
 
-float soilBlend   = saturate((rawWear * 1.10 + (hSoil - hGrass) * 0.52 - 0.34) / 0.24) * smoothstep(0.04, 0.24, rawWear);
-float gravelBlend = saturate((gravelProx * 0.94 + (hSoil - hGrass) * 0.56 - 0.38) / 0.22) * smoothstep(0.05, 0.26, gravelProx);
+float soilBlend   = saturate((rawWear * 1.15 + (hSoil - hGrass) * 0.46 + organic - 0.18) / 0.24) * smoothstep(0.03, 0.20, rawWear);
+float gravelBlend = saturate((gravelProx * 1.02 + (hSoil - hGrass) * 0.52 + organic - 0.22) / 0.22) * smoothstep(0.04, 0.22, gravelProx);
 float steep = smoothstep(0.16, 0.40, 1.0 - saturate(N.z));
 float rockBlend = saturate((steep * 1.08 + (hRock - hGrass) * 0.48 - 0.30) / 0.26) * smoothstep(0.04, 0.22, steep);
 float nearMask = 1.0 - smoothstep(10.0, 16.0, borderM);
@@ -878,13 +933,14 @@ return float4(soilBlend, gravelBlend, rockBlend, nearMask);
     GrassORM=(g1_orm, "RGB"),
     SoilORM=(soil_orm, "RGB"),
     RockORM=(rock_orm, "RGB"),
+    OrgNoise=(org_noise, "R"),
 )
 
 output(
     shader(
         -420,
         -280,
-        "Japanese Autumn Afternoon Mie Prefecture Turf + Warm Autumn Hillside Undergrowth",
+        "Wave 1 Dedicated Mie Prefecture Autumn Turf + Clay-Loam Verge + Grazing Fuzz",
         """
 struct MieNoise {
     float H21(float2 p) {
@@ -909,33 +965,38 @@ float gravelBlend = W.y;
 float rockBlend   = W.z;
 float nearMask    = W.w;
 
-// Crisp Japanese autumn afternoon turf (slightly warmer golden-green than Belgian Ardennes!)
-float3 gMix = lerp(Grass1, Grass2, 0.38) * float3(0.94, 1.04, 0.74);
+// Wave 1: Dedicated T_Suzuka_GrassMie_* (decoupled from Spa; warm Mie olive + golden-ochre dry zoysia)
+float3 gMix = lerp(Grass1, Grass2, 0.38);
 float macroPatch = n.FBM(m * 0.024 + 5.1);
 float medClump   = n.VN(m * 0.15 + 19.7);
 float canopy     = n.FBM(m * 0.0068 + 31.4);
 float autumnPatch = n.VN(m * 0.0042 + 12.6);
 
-gMix *= lerp(0.74, 1.24, macroPatch) * lerp(0.86, 1.14, medClump) * lerp(0.80, 1.10, GrassORM.r);
+gMix *= lerp(0.74, 1.24, macroPatch) * lerp(0.86, 1.14, medClump) * lerp(0.76, 1.10, GrassORM.r);
 
-// Clean Japanese trackside mown turf stripes within 14 m of the track
+// Clean Japanese trackside mown turf stripes within 15 m (+/-6.5% albedo)
 float stripeWave = sin(dot(m, float2(0.78, 0.62)) * 0.54);
 float stripe = smoothstep(-0.60, 0.60, stripeWave);
-gMix *= 1.0 + (stripe - 0.5) * 0.080 * nearMask * (1.0 - soilBlend * 0.85);
+gMix *= 1.0 + (stripe - 0.5) * 0.130 * nearMask * (1.0 - soilBlend * 0.85);
 
-// Outer Mie Prefecture hillsides: deep cedar forest floor + subtle warm autumn russet/ochre susuki grass patches
+// Warm-ochre/olive autumn grazing chlorophyll fuzz
+float ndotv = saturate(dot(normalize(VNorm), normalize(CamVec)));
+float fuzz = pow(1.0 - ndotv, 3.8);
+gMix += fuzz * 0.036 * float3(0.145, 0.128, 0.044) * (1.0 - soilBlend * 0.85);
+
+// Outer Mie Prefecture hillsides: cedar floor + warm autumn russet/golden-ochre susuki patches
 float elevFrac = saturate(Pos.z / 4040.0);
 float cedarFloor = smoothstep(0.30, 0.74, canopy + (1.0 - nearMask) * 0.16);
-float3 deepCedar = gMix * float3(0.52, 0.66, 0.54);
-float3 warmTurf  = gMix * float3(1.06, 0.98, 0.74);
+float3 deepCedar = gMix * float3(0.56, 0.68, 0.54);
+float3 warmTurf  = gMix * float3(1.06, 0.98, 0.78);
 float3 hillside  = lerp(warmTurf, deepCedar, cedarFloor);
 
-float susuki = smoothstep(0.54, 0.86, autumnPatch) * (0.38 + 0.62 * elevFrac) * (1.0 - nearMask);
-hillside = lerp(hillside, hillside * float3(1.38, 1.08, 0.64), susuki * 0.42);
+float susuki = smoothstep(0.52, 0.84, autumnPatch) * (0.38 + 0.62 * elevFrac) * (1.0 - nearMask * 0.72);
+hillside = lerp(hillside, hillside * float3(1.36, 1.08, 0.64), susuki * 0.44);
 
 float3 turfCol = lerp(hillside, gMix, nearMask * 0.72);
-float3 soilCol = SoilBase * lerp(0.78, 1.08, SoilORM.r) * 0.90;
-float3 gravCol = SoilBase * float3(1.48, 1.44, 1.36) * lerp(0.84, 1.12, SoilORM.b);
+float3 soilCol = SoilBase * lerp(0.76, 1.08, SoilORM.r) * 0.92;
+float3 gravCol = SoilBase * float3(1.38, 1.38, 1.36) * lerp(0.84, 1.12, SoilORM.b);
 float3 col = lerp(turfCol, soilCol, soilBlend);
 col = lerp(col, gravCol, gravelBlend * 0.80);
 
@@ -946,6 +1007,8 @@ return max(col, 0.0);
         3,
         Pos=wpos,
         W=terrain_weights,
+        VNorm=vnorm,
+        CamVec=camvec,
         Grass1=(g1_base, "RGB"),
         Grass2=(g2_base, "RGB"),
         GrassORM=(g1_orm, "RGB"),
@@ -960,17 +1023,25 @@ output(
     shader(
         -420,
         120,
-        "Suzuka terrain Height-Lerp normal",
+        "Wave 1 dual-scale near+mid Suzuka turf, clay-loam & rock normal (survives 15-120 m)",
         """
-float distFade = 1.0 - smoothstep(0.06, 0.44, length(fwidth(Pos.xy) * 0.01));
-float2 n = lerp(GrassN.xy * 0.92, SoilN.xy * 0.86, max(W.x, W.y * 0.75));
-n = lerp(n, RockN.xy * 1.15, W.z * 0.85);
-return normalize(float3(n * distFade, 1.0));
+float fw = length(fwidth(Pos.xy) * 0.01);
+float nearFade = 1.0 - smoothstep(0.08, 0.55, fw);
+float midFade  = 1.0 - smoothstep(0.45, 2.20, fw);
+// Un-rotate GrassN2 from uv_g2's 35 deg rotation (cos=0.819, sin=0.574)
+float2 nMid = float2(0.819 * GrassN2.x + 0.574 * GrassN2.y, -0.574 * GrassN2.x + 0.819 * GrassN2.y);
+float2 nGrass = GrassN1.xy * (0.85 * nearFade) + nMid * (0.72 * midFade);
+float2 nSoil  = SoilN.xy * (0.86 * nearFade + 0.34 * midFade);
+float2 nRock  = RockN.xy * (1.10 * nearFade + 0.58 * midFade);
+float2 n = lerp(nGrass, nSoil, max(W.x, W.y * 0.78));
+n = lerp(n, nRock, W.z * 0.85);
+return normalize(float3(n, 1.0));
 """,
         3,
         Pos=wpos,
         W=terrain_weights,
-        GrassN=(g1_norm, "RGB"),
+        GrassN1=(g1_norm, "RGB"),
+        GrassN2=(g2_norm, "RGB"),
         SoilN=(soil_norm, "RGB"),
         RockN=(rock_norm, "RGB"),
     ),
@@ -980,16 +1051,21 @@ output(
     shader(
         -420,
         340,
-        "Suzuka terrain roughness",
+        "Wave 1 matte Suzuka terrain roughness with mower-stripe shift",
         """
-float grassR = clamp(0.84 + (GrassORM.g - 0.82) * 0.55, 0.72, 0.96);
-float soilR  = clamp(0.86 + (SoilORM.g - 0.86) * 0.50, 0.70, 0.96);
-float rockR  = clamp(0.82 + (RockORM.g - 0.82) * 0.45, 0.64, 0.96);
-float r = lerp(grassR, soilR, max(W.x, W.y * 0.7));
+float2 m = Pos.xy * 0.01;
+float stripeWave = sin(dot(m, float2(0.78, 0.62)) * 0.54);
+float stripe = smoothstep(-0.60, 0.60, stripeWave);
+float stripeRough = (stripe - 0.5) * -0.120 * W.w * (1.0 - W.x * 0.85);
+float grassR = clamp(0.90 + (GrassORM.g - 0.90) * 0.65 + stripeRough, 0.84, 0.96);
+float soilR  = clamp(0.88 + (SoilORM.g - 0.86) * 0.50, 0.80, 0.96);
+float rockR  = clamp(0.84 + (RockORM.g - 0.82) * 0.45, 0.70, 0.96);
+float r = lerp(grassR, soilR, max(W.x, W.y * 0.75));
 r = lerp(r, rockR, W.z * 0.82);
 return r;
 """,
         1,
+        Pos=wpos,
         W=terrain_weights,
         GrassORM=(g1_orm, "RGB"),
         SoilORM=(soil_orm, "RGB"),
@@ -1001,8 +1077,8 @@ output(
     shader(
         -420,
         520,
-        "Suzuka terrain specular",
-        "return lerp(lerp(0.18, 0.14, W.x), 0.24, W.z);",
+        "Wave 1 matte dielectric Suzuka terrain specular",
+        "return lerp(lerp(0.115, 0.130, max(W.x, W.y)), 0.20, W.z);",
         1,
         W=terrain_weights,
     ),

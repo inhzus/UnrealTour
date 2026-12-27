@@ -22,10 +22,10 @@ namespace
     // Bump builder version constants whenever any procedural generator formula changes.
     constexpr uint32 SilverstoneVenueBuilderVer = 1u;
     constexpr uint32 SilverstoneGroundMaskBuilderVer = 1u;
-    constexpr uint32 SpaGroundMaskBuilderVer = 1u;
+    constexpr uint32 SpaGroundMaskBuilderVer = 2u;       // Wave 1: 75 cm GroundMask pitch
     constexpr uint32 SpaGeometryBuilderVer = 1u;
-    constexpr uint32 CircuitGroundMaskBuilderVer = 2u;
-    constexpr uint32 CircuitGeometryBuilderVer = 5u;
+    constexpr uint32 CircuitGroundMaskBuilderVer = 3u;   // Wave 1: 75 cm GroundMask pitch
+    constexpr uint32 CircuitGeometryBuilderVer = 6u;     // Wave 1: Suzuka 2-pass 3x3 binomial FineZ smoothing
 
     struct FCacheFileHeader
     {

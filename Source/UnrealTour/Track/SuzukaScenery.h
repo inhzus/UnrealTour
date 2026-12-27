@@ -31,6 +31,7 @@ struct FSuzukaSceneryStats
     int32 FarTrees = 0;
     int32 AutumnMaples = 0;
     int32 Shrubs = 0;
+    int32 GrassTufts = 0;
 
     int32 TotalTrees() const { return NearTrees + FarTrees; }
 };

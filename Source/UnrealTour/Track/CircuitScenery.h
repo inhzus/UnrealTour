@@ -23,6 +23,8 @@ struct FVenueNaniteResult
     int32 TotalTris = 0;
     int32 NearTerrainMeshCount = 0;
     int32 NearTerrainTris = 0;
+    int32 GravelL32Section = INDEX_NONE;
+    int32 RunoffL55Section = INDEX_NONE;
 };
 
 struct FVenueCollisionSink

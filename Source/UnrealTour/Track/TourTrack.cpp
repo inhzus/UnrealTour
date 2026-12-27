@@ -543,6 +543,29 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
         VergeSkirt.Publish(LandscapeMesh,false,7);
         LandscapeMesh->SetMaterial(7,GrassMat);
     }
+    // Wave 1: Feathered 42-55 cm vertex-alpha transition skirts along Silverstone L32 gravel & L55 runoff edges
+    // Published onto a dedicated zero-collision visual component so LandscapeMesh GroundSections (>= 8) stay untouched!
+    FBatch EdgeTransitionSkirts;
+    BuildVenueEdgeTransitionSkirts(LandscapeMesh, NaniteResult.GravelL32Section, NaniteResult.RunoffL55Section,
+                                   GroundMask, EdgeTransitionSkirts);
+    if (!EdgeTransitionSkirts.Indices.IsEmpty())
+    {
+        auto* SkirtComp = NewObject<UProceduralMeshComponent>(this, TEXT("VergeTransitionSkirts"));
+        SkirtComp->SetMobility(EComponentMobility::Static);
+        SkirtComp->SetupAttachment(LandscapeMesh);
+        SkirtComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        SkirtComp->SetGenerateOverlapEvents(false);
+        SkirtComp->SetCanEverAffectNavigation(false);
+        SkirtComp->SetCastShadow(false);
+        SkirtComp->bVisibleInRayTracing = false;
+        SkirtComp->bAffectDistanceFieldLighting = false;
+        EdgeTransitionSkirts.Publish(SkirtComp, false, 0);
+        auto* SkirtMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_VergeSkirt.M_VergeSkirt"));
+        SkirtComp->SetMaterial(0, SkirtMat ? SkirtMat : GrassMat);
+        SkirtComp->RegisterComponent();
+        UE_LOG(LogTemp, Display, TEXT("TOUR Silverstone L32/L55 feathered transition skirts built: tris=%d"),
+               EdgeTransitionSkirts.Indices.Num() / 3);
+    }
     UE_LOG(LogTemp,Display,TEXT("TOUR terrain points=%d uv1=%d indices=%d sections=%d nearNanite=%d material=%s"),
            Verge.Points.Num(),Verge.UV1.Num(),Verge.Indices.Num(),LandscapeMesh->GetNumSections(),
            NaniteResult.NearTerrainMeshCount,*GetNameSafe(LandscapeMesh->GetMaterial(6)));

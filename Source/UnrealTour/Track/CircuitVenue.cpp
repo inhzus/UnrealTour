@@ -383,6 +383,11 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                         const int32 Sec = Decor++;
                         L.Batch.Publish(Scene, false, Sec);
                         if (GroundSections) GroundSections->Add(Sec);
+                        if (NaniteResult)
+                        {
+                            if (L.Id == 32) NaniteResult->GravelL32Section = Sec;
+                            else if (L.Id == 55) NaniteResult->RunoffL55Section = Sec;
+                        }
                         auto* Mat = CreateLayerMat(L.Id, L.Style, Texture, Scene);
                         Scene->SetMaterial(Sec, Mat);
                     }
@@ -650,6 +655,11 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
                     Batch.Publish(Mesh, false, Section);
                 }
                 if (bGround && GroundSections) GroundSections->Add(Section);
+                if (bGround && NaniteResult)
+                {
+                    if (Id == 32) NaniteResult->GravelL32Section = Section;
+                    else if (Id == 55) NaniteResult->RunoffL55Section = Section;
+                }
                 if (!bCollisionOnlyWall)
                 {
                     auto* Mat = CreateLayerMat(Id, Style, Texture, Mesh);

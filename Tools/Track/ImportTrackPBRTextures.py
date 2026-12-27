@@ -40,6 +40,8 @@ for png in pngs:
     elif png.stem.endswith("_ORM"):
         tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
         tex.set_editor_property("srgb", False)
+        if png.stem == "T_PBR_GrassParkland_ORM":
+            tex.set_editor_property("compression_no_alpha", False)
     else:
         tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
         tex.set_editor_property("srgb", True)

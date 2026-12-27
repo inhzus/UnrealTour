@@ -371,7 +371,7 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
     {
         if (!ISM || !ISM->GetStaticMesh()) continue;
         const FString MeshName = ISM->GetStaticMesh()->GetName();
-        if (!MeshName.Contains(TEXT("Grass")) && !MeshName.Contains(TEXT("Clover"))) continue;
+        if (!MeshName.Contains(TEXT("Grass")) && !MeshName.Contains(TEXT("Clover")) && !MeshName.Contains(TEXT("Tussock"))) continue;
 
         const int32 Count = ISM->GetInstanceCount();
         TotalGrassTufts += Count;
@@ -436,7 +436,7 @@ bool FTourKerbsAndGrassTest::RunTest(const FString&)
             {
                 if (!ISM || !ISM->GetStaticMesh()) continue;
                 const FString MeshName = ISM->GetStaticMesh()->GetName();
-                if (!MeshName.Contains(TEXT("Grass")) && !MeshName.Contains(TEXT("Clover"))) continue;
+                if (!MeshName.Contains(TEXT("Grass")) && !MeshName.Contains(TEXT("Clover")) && !MeshName.Contains(TEXT("Tussock"))) continue;
                 const int32 Count = ISM->GetInstanceCount();
                 for (int32 I = 0; I < Count; ++I)
                 {

@@ -95,12 +95,12 @@ struct UNREALTOUR_API FSpaTerrainEvaluator
     double EvalZCm(double X, double Y, double* OutAbsDistCm = nullptr, double* OutClearWallM = nullptr) const;
 };
 
-// 1.5 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 7.004 km Spa-Francorchamps
-// circuit so 2048x2048 Height-Lerp grass/verge/mud and gravel/runoff transitions have zero hard seams.
+// 0.75 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 7.004 km Spa-Francorchamps
+// circuit so 2048x2048 Height-Lerp grass/verge/mud and gravel/runoff transitions have crisp seams.
 struct FSpaGroundMask
 {
-    static constexpr double CellCm = 150.0;
-    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 3-4 Chamfer thirds-of-a-cell
+    static constexpr double CellCm = 75.0;
+    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 3-4 Chamfer thirds-of-a-cell (0.25 m)
 
     static constexpr uint8 FlagPaved = 1u << 0;     // Asphalt runoff & pit lanes
     static constexpr uint8 FlagGravel = 1u << 1;    // Raked Ardennes gravel traps

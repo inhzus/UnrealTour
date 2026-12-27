@@ -438,22 +438,29 @@ uv = node('TextureCoordinate', -2350, -320)
 uv1 = node('TextureCoordinate', -2350, -120, coordinate_index=1)
 tint = node('VertexColor', -2350, -520)
 wpos = node('WorldPosition', -2350, 120)
+vnorm = node('VertexNormalWS', -2350, 280)
+camvec = node('CameraVectorWS', -2350, 440)
 
-gm4 = sample_ground_mask(wpos, -1820, 480)
+gm4 = sample_ground_mask(wpos, -1820, 620)
 
 uv_g1 = shader(-1860, -520, '2K Grass micro UV', 'return UV * 0.28;', 2, UV=uv)
-uv_g2 = shader(-1860, -360, '2K Grass oblique macro UV', """
-return float2(0.068 * UV.x - 0.051 * UV.y, 0.051 * UV.x + 0.068 * UV.y);
+uv_g2 = shader(-1860, -360, '2K Grass oblique mid/macro UV (37 deg)', """
+return float2(0.076 * UV.x - 0.057 * UV.y, 0.057 * UV.x + 0.076 * UV.y);
 """, 2, UV=uv)
 uv_soil = shader(-1860, -140, '2K Soil UV', 'return UV * 0.45;', 2, UV=uv)
 
 g1_base = tex_sample(t_grass_base, uv_g1, -1520, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
 g1_norm = tex_sample(t_grass_norm, uv_g1, -1520, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 g1_orm = tex_sample(t_grass_orm, uv_g1, -1520, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+g1_orm4 = node('AppendVector', -1260, -360)
+assert edit.connect_material_expressions(g1_orm, '', g1_orm4, 'A')
+assert edit.connect_material_expressions(g1_orm, 'A', g1_orm4, 'B')
 g2_base = tex_sample(t_grass_base, uv_g2, -1520, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+g2_norm = tex_sample(t_grass_norm, uv_g2, -1520, -40, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
 
-soil_base = tex_sample(t_soil_base, uv_soil, -1520, -20, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-soil_orm = tex_sample(t_soil_orm, uv_soil, -1520, 140, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+soil_base = tex_sample(t_soil_base, uv_soil, -1520, 120, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+soil_norm = tex_sample(t_soil_norm, uv_soil, -1520, 280, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+soil_orm = tex_sample(t_soil_orm, uv_soil, -1520, 440, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
 # Compute pixel-accurate Height-Lerp weights once and share across Albedo / Normal / Roughness / Specular
 # Returns float4(soilBlend, gravelBlend, stripeMask, turfMask)
@@ -465,29 +472,30 @@ float gravelM  = GM.b * 12.0;
 
 // Combine pixel-level 2K distance field with VergeApronSkirt vertex seam (Mask.y > 0)
 float skirtDirt = saturate(Mask.y);
-// Tight, crisp 0.08..1.05 m worn soil & thatch margin (eliminates 19.6 m vertex smear & wide beige halos!)
-float borderWear  = max(1.0 - smoothstep(0.08, 1.05, borderM), skirtDirt * 0.90);
-float barrierWear = 1.0 - smoothstep(0.08, 1.25, barrierM);
-float rawWear = max(borderWear * 0.88, barrierWear * 0.72);
+// Organic worn soil & thatch margin along track/runoff/barrier bases
+float borderWear  = max(1.0 - smoothstep(0.12, 1.45, borderM), skirtDirt * 0.92);
+float barrierWear = 1.0 - smoothstep(0.15, 1.85, barrierM);
+float rawWear = max(borderWear * 0.90, barrierWear * 0.82);
 
-// Crisp natural pebble scatter spilling 0.05..1.25 m from gravel traps onto adjacent grass verge
-float gravelProximity = 1.0 - smoothstep(0.05, 1.25, gravelM);
+// Crisp natural pebble & gravel-dust bleed spilling 0.08..1.75 m from gravel traps onto adjacent grass verge
+float gravelProximity = 1.0 - smoothstep(0.08, 1.75, gravelM);
 
-// Height-Lerp using 2K ORM.b height maps so grass blades interlock naturally with soil & grit
+// Height-Lerp using 2K ORM.b height maps + ORM.a gravel-bleed mask so grass blades interlock with soil & grit
 float hGrass = GrassORM.b;
+float bleedMask = GrassORM.a;
 float hSoil  = SoilORM.b;
 
-float soilBlend = saturate((rawWear * 1.08 + (hSoil - hGrass) * 0.52 - 0.34) / 0.24) * smoothstep(0.05, 0.24, rawWear);
-float gravelBlend = saturate((gravelProximity * 0.92 + (hSoil - hGrass) * 0.58 - 0.40) / 0.20) * smoothstep(0.06, 0.28, gravelProximity);
+float soilBlend = saturate((rawWear * 1.12 + (hSoil - hGrass) * 0.50 - 0.24) / 0.24) * smoothstep(0.04, 0.22, rawWear);
+float gravelBlend = saturate((gravelProximity * 0.98 + (bleedMask - 0.45) * 0.55 + (hSoil - hGrass) * 0.35 - 0.26) / 0.22) * smoothstep(0.05, 0.24, gravelProximity);
 // Keep skirtDirt cleanly visible on the narrow 85 cm beveled curb drop skirt
-soilBlend = max(soilBlend, smoothstep(0.24, 0.84, skirtDirt * (0.78 + 0.45 * hSoil)));
+soilBlend = max(soilBlend, smoothstep(0.22, 0.82, skirtDirt * (0.78 + 0.45 * hSoil)));
 
 float stripeWave = sin(dot(UV, float2(0.89, 0.456)) * 0.5712); // ~5.5 m parallel mower stripes
 float stripe = smoothstep(-0.62, 0.62, stripeWave);
 return float4(soilBlend, gravelBlend, stripe, turfMask);
-""", 4, UV=uv, Mask=uv1, GM=gm4, GrassORM=(g1_orm, 'RGB'), SoilORM=(soil_orm, 'RGB'))
+""", 4, UV=uv, Mask=uv1, GM=gm4, GrassORM=g1_orm4, SoilORM=(soil_orm, 'RGB'))
 
-output(shader(-420, -280, '2K PBR parkland grass, Height-Lerp soil/gravel & Voronoi outfield', """
+output(shader(-420, -280, 'Wave 1 3-octave parkland grass, Height-Lerp soil/gravel, grazing fuzz & Voronoi outfield', """
 struct LandNoise {
     float H21(float2 p) {
         p = frac(p * float2(127.1, 311.7)); p += dot(p, p + 34.7); return frac(p.x * p.y);
@@ -513,24 +521,29 @@ float stripe      = W.z;
 float turfMask    = W.w;
 float hillFactor  = saturate(-Mask.y);
 
-// Dual-scale 2K British parkland grass calibrated to muted Northamptonshire green
-// (matches M_GrassTuft and Voronoi lowland pastures seamlessly under 2ce4a55 EV).
-float3 gMix = lerp(Grass1, Grass2, 0.38) * float3(1.00, 1.16, 0.98);
+// Wave 1: Desaturated living Northamptonshire ryegrass (zero neon astro-turf, natural green luma)
+float3 gMix = lerp(Grass1, Grass2, 0.38) * float3(1.06, 1.24, 1.00);
 float macroPatch = n.FBM(UV * 0.022 + 4.1);
 float medClump = n.VN(UV * 0.14 + 13.7);
-float dryPatch = smoothstep(0.46, 0.84, n.VN(UV * 0.012 + 21.3));
-gMix *= lerp(0.76, 1.20, macroPatch) * lerp(0.90, 1.10, medClump) * lerp(0.84, 1.08, GrassORM.r);
-gMix = lerp(gMix, gMix * float3(1.26, 1.05, 0.84), dryPatch * 0.38);
-// Subtle 5.5 m parallel mower stripes (attenuated near borders)
-float stripeFactor = 1.0 + (stripe - 0.5) * 0.105 * (1.0 - soilBlend * 0.85);
-gMix *= stripeFactor;
-gMix *= lerp(float3(1.0, 1.0, 1.0), Tint / max(float3(0.112, 0.183, 0.055), 0.001), 0.22);
+float dryPatch = smoothstep(0.48, 0.84, n.VN(UV * 0.012 + 21.3));
+gMix *= lerp(0.80, 1.22, macroPatch) * lerp(0.90, 1.12, medClump) * lerp(0.82, 1.12, GrassORM.r);
+gMix = lerp(gMix, gMix * float3(1.22, 1.06, 0.80), dryPatch * 0.32);
 
-// Rich damp British loam soil & pea-gravel dust Height-Lerp border transitions (reuses 2K Soil texture -> 45% fewer fetches!)
-float3 soilCol = SoilBase * lerp(0.78, 1.06, SoilORM.r) * 0.78;
-float3 gravCol = SoilBase * float3(1.52, 1.56, 1.62) * lerp(0.82, 1.12, SoilORM.b);
+// Natural FIA broadcast 5.5 m parallel mower stripes (+/-8.5% albedo, attenuated near soil borders)
+float stripeFactor = 1.0 + (stripe - 0.5) * 0.170 * (1.0 - soilBlend * 0.85);
+gMix *= stripeFactor;
+gMix *= lerp(float3(1.0, 1.0, 1.0), Tint / max(float3(0.112, 0.183, 0.055), 0.001), 0.14);
+
+// Subtle warm-olive grazing chlorophyll fuzz (replaces plastic specular sheen!)
+float ndotv = saturate(dot(normalize(VNorm), normalize(CamVec)));
+float fuzz = pow(1.0 - ndotv, 3.8);
+gMix += fuzz * 0.036 * float3(0.125, 0.138, 0.044) * (1.0 - soilBlend * 0.85) * (0.78 + 0.44 * stripe);
+
+// Rich damp British loam soil & pea-gravel dust Height-Lerp border transitions
+float3 soilCol = SoilBase * lerp(0.76, 1.08, SoilORM.r) * 0.80;
+float3 gravCol = SoilBase * float3(1.50, 1.54, 1.60) * lerp(0.82, 1.12, SoilORM.b);
 float3 nearCol = lerp(gMix, soilCol, soilBlend);
-nearCol = lerp(nearCol, gravCol, gravelBlend);
+nearCol = lerp(nearCol, gravCol, gravelBlend * 0.86);
 
 // Distant Northamptonshire Voronoi pastures & wooded hills (skipped completely on near trackside!)
 float3 outCol = nearCol;
@@ -558,54 +571,127 @@ if (turfMask < 0.995)
     float r3 = n.H21(bestCell + 21.3);
 
     float3 field;
-    if (r1 < 0.34)      field = float3(0.072, 0.104, 0.038);
-    else if (r1 < 0.62) field = float3(0.058, 0.090, 0.033);
-    else if (r1 < 0.78) field = float3(0.098, 0.118, 0.048);
-    else if (r1 < 0.90) field = float3(0.138, 0.130, 0.070);
-    else                field = float3(0.108, 0.098, 0.058);
+    if (r1 < 0.34)      field = float3(0.072, 0.098, 0.038);
+    else if (r1 < 0.62) field = float3(0.058, 0.084, 0.033);
+    else if (r1 < 0.78) field = float3(0.098, 0.114, 0.048);
+    else if (r1 < 0.90) field = float3(0.138, 0.128, 0.068);
+    else                field = float3(0.108, 0.096, 0.056);
     field *= (0.88 + 0.24 * r3);
 
     float rowAngle = r2 * 6.2831853;
     float rows = sin(dot(UV, float2(cos(rowAngle), sin(rowAngle))) * 0.42);
     field *= 1.0 + 0.032 * rows * lerp(0.20, 1.0, smoothstep(0.68, 0.88, r1));
-    // Infuse crisp 2K grass macro texture into outfield pastures so horizon never smears
-    float texLum = dot(Grass2, float3(0.3, 0.59, 0.11)) / 0.062;
-    field *= clamp(lerp(1.0, texLum, 0.42), 0.76, 1.24);
+    float texLum = dot(Grass2, float3(0.3, 0.59, 0.11)) / 0.068;
+    field *= clamp(lerp(1.0, texLum, 0.44), 0.74, 1.26);
     field *= 0.86 + 0.28 * n.VN(UV * 0.011 + r3 * 19.0);
 
     float hn = n.VN(UV * 0.11 + 17.0);
     float hedge = 1.0 - smoothstep(1.5, 11.0, borderDist + (hn - 0.5) * 6.0);
-    field = lerp(field, lerp(float3(0.034, 0.056, 0.022), float3(0.060, 0.084, 0.034), hn), hedge * 0.46);
+    field = lerp(field, lerp(float3(0.034, 0.054, 0.022), float3(0.060, 0.080, 0.034), hn), hedge * 0.46);
 
     float hillWood = smoothstep(0.30, 0.78, n.VN(UV * 0.0065 + 7.1));
-    float3 hillCol = lerp(float3(0.060, 0.092, 0.038), float3(0.036, 0.062, 0.028), hillWood);
+    float3 hillCol = lerp(float3(0.060, 0.086, 0.038), float3(0.036, 0.058, 0.028), hillWood);
     field = lerp(field, hillCol, hillFactor * 0.62);
 
     outCol = lerp(field, nearCol, turfMask);
 }
 return max(outCol, 0.0);
-""", 3, UV=uv, Tint=tint, Mask=uv1, W=verge_weights,
-              Grass1=(g1_base, 'RGB'), Grass2=(g2_base, 'RGB'), GrassORM=(g1_orm, 'RGB'),
+""", 3, UV=uv, Tint=tint, Mask=uv1, W=verge_weights, VNorm=vnorm, CamVec=camvec,
+              Grass1=(g1_base, 'RGB'), Grass2=(g2_base, 'RGB'), GrassORM=g1_orm4,
               SoilBase=(soil_base, 'RGB'), SoilORM=(soil_orm, 'RGB')), 'BASE_COLOR')
 
-output(shader(-420, 120, '2K PBR Height-Lerp verge normal', """
-float distFade = 1.0 - smoothstep(0.06, 0.42, length(fwidth(UV)));
-float strength = lerp(0.45, 0.92, W.w) * lerp(1.0, 0.72, max(W.x, W.y)) * distFade;
-return normalize(float3(GrassN.xy * strength, 1.0));
-""", 3, UV=uv, W=verge_weights, GrassN=(g1_norm, 'RGB')), 'NORMAL')
+output(shader(-420, 120, 'Wave 1 dual-scale near+mid turf & soil normal (survives 15-120 m)', """
+float fw = length(fwidth(UV));
+float nearFade = 1.0 - smoothstep(0.08, 0.55, fw);
+float midFade  = 1.0 - smoothstep(0.45, 2.20, fw);
+// Un-rotate GrassN2 from uv_g2's 37 deg rotation (cos=0.80, sin=0.60)
+float2 nMid = float2(0.80 * GrassN2.x + 0.60 * GrassN2.y, -0.60 * GrassN2.x + 0.80 * GrassN2.y);
+float2 nGrass = GrassN1.xy * (0.85 * nearFade) + nMid * (0.72 * midFade);
+float2 nSoil  = SoilN.xy * (0.85 * nearFade + 0.34 * midFade);
+float2 nMix = lerp(nGrass, nSoil, max(W.x, W.y * 0.85));
+float strength = lerp(0.55, 1.00, W.w);
+return normalize(float3(nMix * strength, 1.0));
+""", 3, UV=uv, W=verge_weights, GrassN1=(g1_norm, 'RGB'), GrassN2=(g2_norm, 'RGB'), SoilN=(soil_norm, 'RGB')), 'NORMAL')
 
-output(shader(-420, 340, '2K PBR verge roughness', """
-float stripeRough = (W.z - 0.5) * -0.055 * (1.0 - W.x * 0.85);
-float grassR = clamp(0.84 + (GrassORM.g - 0.84) * 0.55 + stripeRough, 0.74, 0.96);
-float soilR  = clamp(0.90 + (SoilORM.g - 0.88) * 0.45, 0.80, 0.98);
+output(shader(-420, 340, 'Wave 1 matte fibrous verge roughness with mower-stripe shift', """
+float stripeRough = (W.z - 0.5) * -0.130 * (1.0 - W.x * 0.85);
+float grassR = clamp(0.90 + (GrassORM.g - 0.90) * 0.65 + stripeRough, 0.84, 0.96);
+float soilR  = clamp(0.89 + (SoilORM.g - 0.88) * 0.45, 0.82, 0.96);
 float r = lerp(grassR, soilR, max(W.x, W.y));
-return lerp(0.93, r, W.w);
-""", 1, W=verge_weights, GrassORM=(g1_orm, 'RGB'), SoilORM=(soil_orm, 'RGB')), 'ROUGHNESS')
+return lerp(0.94, r, W.w);
+""", 1, W=verge_weights, GrassORM=g1_orm4, SoilORM=(soil_orm, 'RGB')), 'ROUGHNESS')
 
-output(shader(-420, 520, 'Verge specular', """
-float baseSpec = lerp(0.18, 0.13, max(W.x, W.y));
-return lerp(0.12, baseSpec, W.w);
+output(shader(-420, 520, 'Wave 1 matte dielectric verge specular (kills plastic sheen)', """
+float baseSpec = lerp(0.115, 0.128, max(W.x, W.y));
+return lerp(0.11, baseSpec, W.w);
 """, 1, W=verge_weights), 'SPECULAR')
+save()
+
+
+# ==============================================================================
+# M_VergeSkirt — Wave 1 Feathered 40-55 cm Transition Skirt for Silverstone L32 Gravel
+#   & L55 Runoff Outer Edges (eliminates razor-sharp 3.5 cm floating polygon knife-edges!)
+#   VertexColor.a = geometric feather [1.0 inner lip -> 0.0 outer grass]
+#   UV1.x = 0.0 (L55 runoff edge) | 1.0 (L32 gravel trap edge)
+# ==============================================================================
+mat = material('M_VergeSkirt')
+mat.set_editor_property('blend_mode', u.BlendMode.BLEND_TRANSLUCENT)
+mat.set_editor_property('two_sided', False)
+wpos_sk = node('WorldPosition', -2100, 40)
+vcol_sk = node('VertexColor', -2100, -320)
+vcol_sk4 = node('AppendVector', -1840, -320)
+assert edit.connect_material_expressions(vcol_sk, '', vcol_sk4, 'A')
+assert edit.connect_material_expressions(vcol_sk, 'A', vcol_sk4, 'B')
+uv1_sk = node('TextureCoordinate', -2100, -140, coordinate_index=1)
+
+uv_sk_soil = shader(-1740, -120, 'Skirt Soil UV', 'return Pos.xy * 0.01 * 0.48;', 2, Pos=wpos_sk)
+uv_sk_grav = shader(-1740, 40, 'Skirt Gravel UV', 'return Pos.xy * 0.01 * 0.52;', 2, Pos=wpos_sk)
+uv_sk_grass = shader(-1740, 200, 'Skirt Grass Bleed UV', 'return Pos.xy * 0.01 * 0.30;', 2, Pos=wpos_sk)
+
+sk_soil_b = tex_sample(t_soil_base, uv_sk_soil, -1400, -240, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+sk_soil_n = tex_sample(t_soil_norm, uv_sk_soil, -1400, -80, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+sk_soil_orm = tex_sample(t_soil_orm, uv_sk_soil, -1400, 80, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+sk_grav_b = tex_sample(t_gravel_base, uv_sk_grav, -1400, 240, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+sk_grav_n = tex_sample(t_gravel_norm, uv_sk_grav, -1400, 400, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+sk_grav_orm = tex_sample(t_gravel_orm, uv_sk_grav, -1400, 560, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+sk_grass_orm = tex_sample(t_grass_orm, uv_sk_grass, -1400, 720, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+sk_grass_orm4 = node('AppendVector', -1140, 720)
+assert edit.connect_material_expressions(sk_grass_orm, '', sk_grass_orm4, 'A')
+assert edit.connect_material_expressions(sk_grass_orm, 'A', sk_grass_orm4, 'B')
+
+skirt_rgba = shader(-560, -120, 'Feathered gravel-dust & soil transition skirt RGBA', """
+float feather = saturate(VCol.a);
+float isGravel = saturate(UV1.x);
+float bleed = GrassORM.a;
+float hDetail = lerp(SoilORM.b, GravORM.b, isGravel);
+
+// Break up straight polygon border with organic soil/pebble height-lerp + gravel-bleed mask
+float organic = (hDetail - 0.5) * 0.42 + (bleed - 0.5) * 0.36;
+float alpha = smoothstep(0.06, 0.88, feather * 1.12 + organic * (1.0 - abs(feather * 2.0 - 1.0)));
+alpha *= smoothstep(0.0, 0.08, feather);
+
+float3 soilCol = SoilBase * lerp(0.76, 1.06, SoilORM.r) * 0.82;
+float3 gravCol = GravBase * lerp(0.78, 1.12, GravORM.r) * 0.94;
+// Mix damp loam & scattered pebbles on gravel edges; damp soil & asphalt dust on L55 runoff edges
+float3 runCol = lerp(soilCol, float3(0.062, 0.060, 0.056), smoothstep(0.55, 0.98, feather) * 0.65);
+float3 grvMix = lerp(soilCol * 1.08, gravCol, smoothstep(0.22, 0.82, feather + (GravORM.b - 0.5) * 0.35));
+float3 col = lerp(runCol, grvMix, isGravel);
+return float4(max(col, 0.0), saturate(alpha * 0.94));
+""", 4, VCol=vcol_sk4, UV1=uv1_sk, SoilBase=(sk_soil_b, 'RGB'), SoilORM=(sk_soil_orm, 'RGB'),
+                    GravBase=(sk_grav_b, 'RGB'), GravORM=(sk_grav_orm, 'RGB'), GrassORM=sk_grass_orm4)
+
+output(shader(-200, -180, 'VergeSkirt RGB', 'return RGBA.rgb;', 3, RGBA=skirt_rgba), 'BASE_COLOR')
+output(shader(-200, -20, 'VergeSkirt Opacity', 'return RGBA.a;', 1, RGBA=skirt_rgba), 'OPACITY')
+output(shader(-200, 140, 'VergeSkirt Roughness', """
+return clamp(lerp(0.90, 0.93, saturate(UV1.x)) + (SoilORM.g - 0.90) * 0.35, 0.84, 0.96);
+""", 1, UV1=uv1_sk, SoilORM=(sk_soil_orm, 'RGB')), 'ROUGHNESS')
+output(node('Constant', -200, 280, r=0.12), 'SPECULAR')
+output(shader(-200, 420, 'VergeSkirt Normal', """
+float fw = length(fwidth(Pos.xy) * 0.01);
+float fade = 1.0 - smoothstep(0.08, 0.65, fw);
+float2 n = lerp(SoilN.xy * 0.72, GravN.xy * 0.85, saturate(UV1.x));
+return normalize(float3(n * fade, 1.0));
+""", 3, Pos=wpos_sk, UV1=uv1_sk, SoilN=(sk_soil_n, 'RGB'), GravN=(sk_grav_n, 'RGB')), 'NORMAL')
 save()
 
 

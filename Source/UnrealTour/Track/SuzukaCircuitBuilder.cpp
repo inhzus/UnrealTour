@@ -1412,6 +1412,8 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
 
                     TArray<double> FineZ;
                     FineZ.SetNumZeroed(FineW * FineH);
+                    TArray<uint8> FineSmoothMask;
+                    FineSmoothMask.SetNumZeroed(FineW * FineH);
                     TArray<FColor> FineCols;
                     FineCols.SetNumZeroed(FineW * FineH);
                     TArray<int32> FineVertIdx;
@@ -1426,11 +1428,45 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                             if (!ActiveFine[K]) continue;
                             const double X = FineMinX + double(Fx) * FineStep;
                             double AbsDistCm = 1e6;
-                            const double Z = ActiveEval.EvalZCm(X, Y, &AbsDistCm);
+                            double ClearWallM = 1e4;
+                            const double Z = ActiveEval.EvalZCm(X, Y, &AbsDistCm, &ClearWallM);
                             FineZ[K] = Z;
+                            // Smooth interior hillside grass strictly clear of walls/roads & crossover bridge abutments
+                            const double CrossDistCm = FVector2D::Distance(
+                                FVector2D(X, Y), FVector2D(SuzukaMeta::CrossingXCm, SuzukaMeta::CrossingYCm));
+                            FineSmoothMask[K] = (ClearWallM > 2.6 && AbsDistCm < 10000.0 && CrossDistCm > 5200.0) ? 1u : 0u;
                             FineCols[K] = MakeAutumnTerrainColor(Z, FMath::Min(AbsDistCm * 0.01, 120.0));
                         }
                     });
+
+                    // Wave 1: Port Spa's 2-pass 3x3 binomial smoothing onto Suzuka FineZ NearTerrain grid
+                    // (eliminates Esses & Spoon hillside polygon faceting while strictly preserving all
+                    // road/kerb/swale/bridge clearances before watertight FarTerrain stitching!).
+                    TArray<double> FineZScratch = FineZ;
+                    for (int32 Pass = 0; Pass < 2; ++Pass)
+                    {
+                        for (int32 Fy = 1; Fy < FineH - 1; ++Fy)
+                        {
+                            for (int32 Fx = 1; Fx < FineW - 1; ++Fx)
+                            {
+                                const int32 K = Fy * FineW + Fx;
+                                if (!FineSmoothMask[K]) continue;
+                                if (!ActiveFine[(Fy - 1) * FineW + (Fx - 1)] || !ActiveFine[(Fy - 1) * FineW + Fx] ||
+                                    !ActiveFine[(Fy - 1) * FineW + (Fx + 1)] || !ActiveFine[Fy * FineW + (Fx - 1)] ||
+                                    !ActiveFine[Fy * FineW + (Fx + 1)] || !ActiveFine[(Fy + 1) * FineW + (Fx - 1)] ||
+                                    !ActiveFine[(Fy + 1) * FineW + Fx] || !ActiveFine[(Fy + 1) * FineW + (Fx + 1)])
+                                {
+                                    continue;
+                                }
+                                const double S =
+                                    4.0 * FineZ[K] +
+                                    2.0 * (FineZ[K - 1] + FineZ[K + 1] + FineZ[K - FineW] + FineZ[K + FineW]) +
+                                    1.0 * (FineZ[K - FineW - 1] + FineZ[K - FineW + 1] + FineZ[K + FineW - 1] + FineZ[K + FineW + 1]);
+                                FineZScratch[K] = S * (1.0 / 16.0);
+                            }
+                        }
+                        Swap(FineZ, FineZScratch);
+                    }
 
                     // Watertight linear Z-stitch along FarTerrain borders
                     for (int32 Cy = MinCy; Cy <= MaxCy; ++Cy)
@@ -1674,7 +1710,7 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
 
 namespace
 {
-constexpr uint8 SuzukaMaxDistThirds = 180u;
+constexpr uint8 SuzukaMaxDistThirds = 240u; // 240 * 0.25 m = 60.0 m at 75 cm cell pitch
 
 void ComputeSuzukaDistanceField(const TArray<uint8>& Flags, int32 NX, int32 NY,
                                 uint8 TargetMask, bool bZeroIsTarget, TArray<uint8>& OutDist)

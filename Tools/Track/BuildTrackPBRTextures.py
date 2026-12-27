@@ -111,7 +111,8 @@ def linear_to_srgb_u8(lin: np.ndarray) -> np.ndarray:
 
 
 def save_set(name: str, base_lin: np.ndarray | None, normal_u8: np.ndarray,
-             ao: np.ndarray, rough: np.ndarray, height: np.ndarray) -> None:
+             ao: np.ndarray, rough: np.ndarray, height: np.ndarray,
+             orm_alpha: np.ndarray | None = None) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if base_lin is not None:
         Image.fromarray(linear_to_srgb_u8(base_lin), mode="RGB").save(
@@ -120,14 +121,22 @@ def save_set(name: str, base_lin: np.ndarray | None, normal_u8: np.ndarray,
     Image.fromarray(normal_u8, mode="RGB").save(
         OUT_DIR / f"{name}_Normal.png", compress_level=4
     )
-    orm = np.stack([
+    channels = [
         np.clip(ao * 255.0 + 0.5, 0, 255).astype(np.uint8),
         np.clip(rough * 255.0 + 0.5, 0, 255).astype(np.uint8),
         np.clip(height * 255.0 + 0.5, 0, 255).astype(np.uint8),
-    ], axis=-1)
-    Image.fromarray(orm, mode="RGB").save(
-        OUT_DIR / f"{name}_ORM.png", compress_level=4
-    )
+    ]
+    if orm_alpha is not None:
+        channels.append(np.clip(orm_alpha * 255.0 + 0.5, 0, 255).astype(np.uint8))
+        orm = np.stack(channels, axis=-1)
+        Image.fromarray(orm, mode="RGBA").save(
+            OUT_DIR / f"{name}_ORM.png", compress_level=4
+        )
+    else:
+        orm = np.stack(channels, axis=-1)
+        Image.fromarray(orm, mode="RGB").save(
+            OUT_DIR / f"{name}_ORM.png", compress_level=4
+        )
     print(f"  saved {name} ({normal_u8.shape[1]}x{normal_u8.shape[0]})", flush=True)
 
 
@@ -308,57 +317,114 @@ def build_gravel_silverstone(size: int = 2048):
     save_set("T_PBR_GravelSilverstone", base, normal, ao, rough, height)
 
 
-# ------------------------------------------------------------------ 4a. British Short Parkland Grass
+# ------------------------------------------------------------------ 4a. British Short Parkland Grass (Wave 1 Multi-Scale)
 def build_grass_parkland(size: int = 2048):
-    # High-density individual short mown ryegrass/fescue blades + dry thatch + dark soil roots
-    # (2.5 m tile -> 819 px/m). Calibrated to 2ce4a55 & M_GrassTuft muted Northamptonshire green.
+    # Wave 1 3-octave Northamptonshire ryegrass/fescue turf surviving Mip 0..4:
+    #   Octave 1 (Macro 25-70 cm): cellular tussock mounds + recessed thatch/root cavities (+/-24% luma contrast)
+    #   Octave 2 (Mid 4-15 cm): wide directional multi-blade fanned sprays + clover/dry-straw flecks
+    #   Octave 3 (Micro 1-2 px): crisp individual curved blade tips for <12 m close-ups
+    #   ORM.A: organic gravel-bleed & thatch-pocket mask channel for L32/L55 verge transitions.
     rng = np.random.default_rng(401)
-    macro = periodic_fbm(size, [(3, 0.45), (8, 0.35), (20, 0.20)], seed=402)
-    clump = periodic_fbm(size, [(16, 0.40), (48, 0.35), (128, 0.25)], seed=403)
+    macro_fbm = periodic_fbm(size, [(3, 0.42), (7, 0.34), (16, 0.24)], seed=402)
+    dry_zone = periodic_fbm(size, [(2, 0.45), (5, 0.35), (12, 0.20)], seed=409)
+    clump = periodic_fbm(size, [(14, 0.40), (42, 0.35), (112, 0.25)], seed=403)
     soil_h = periodic_fbm(size, [(32, 0.40), (128, 0.35), (384, 0.25)], seed=404)
 
-    # Start with dark earthy thatch bed
-    height = 0.08 + 0.16 * soil_h
-    albedo = np.empty((size, size, 3), dtype=np.float32)
-    albedo[..., 0] = 0.044 + 0.024 * soil_h
-    albedo[..., 1] = 0.052 + 0.022 * soil_h
-    albedo[..., 2] = 0.022 + 0.010 * soil_h
+    # Octave 1: Macro tussock domes (cells=9 & 16 -> ~22-40 cm clumps on 3.5 m tile) that survive Mip 2..4
+    d1_t1, ed_t1, h1_t1, _ = periodic_voronoi_stones(size, 9, seed=405, jitter=0.88)
+    d1_t2, ed_t2, h1_t2, _ = periodic_voronoi_stones(size, 17, seed=406, jitter=0.88)
+    tussock_a = np.clip(1.0 - d1_t1 * 1.15, 0.0, 1.0) ** 1.25 * (0.60 + 0.40 * h1_t1)
+    tussock_b = np.clip(1.0 - d1_t2 * 1.10, 0.0, 1.0) ** 1.20 * (0.55 + 0.45 * h1_t2)
+    tussock_raw = 0.58 * tussock_a + 0.42 * tussock_b
+    macro_h = periodic_blur(0.55 * tussock_raw + 0.45 * macro_fbm, sigma_px=12.0)
+    mn, mx = float(macro_h.min()), float(macro_h.max())
+    macro_h = (macro_h - mn) / max(mx - mn, 1e-5)
 
-    # Vectorized multi-pass directional blade splatting (160,000 crisp curved blades wrapped mod 2048)
-    # Using vectorized stamp offsets along each blade's length (6..16 px long, 1..2 px wide)
-    n_blades = 165000
+    # Dark earthy thatch & root cavity bed (exposed between macro tussocks)
+    thatch_bed = np.clip(0.32 * macro_h + 0.14 * soil_h, 0.0, 0.55)
+    height = thatch_bed.copy()
+    albedo = np.empty((size, size, 3), dtype=np.float32)
+    bed_warm = np.clip((dry_zone - 0.35) * 1.4, 0.0, 1.0)
+    albedo[..., 0] = (0.036 + 0.026 * soil_h) * (1.0 + 0.38 * bed_warm)
+    albedo[..., 1] = (0.040 + 0.022 * soil_h) * (1.0 + 0.20 * bed_warm)
+    albedo[..., 2] = (0.018 + 0.010 * soil_h) * (1.0 + 0.12 * bed_warm)
+
+    # Octave 2: 36,000 wider (3-4 px) multi-blade fanned sprays + dry-thatch/clover tufts (survives Mip 1..3)
+    n_mid = 36000
+    mx0 = rng.integers(0, size, size=n_mid, dtype=np.int32)
+    my0 = rng.integers(0, size, size=n_mid, dtype=np.int32)
+    m_ang = clump[my0, mx0] * (2.0 * np.pi) + rng.normal(0.0, 0.65, size=n_mid).astype(np.float32)
+    mdx = np.cos(m_ang)
+    mdy = np.sin(m_ang)
+    mcx = -mdy * rng.uniform(-0.28, 0.28, size=n_mid).astype(np.float32)
+    mcy = mdx * rng.uniform(-0.28, 0.28, size=n_mid).astype(np.float32)
+    mlen = rng.uniform(14.0, 32.0, size=n_mid).astype(np.float32)
+    m_tuss = macro_h[my0, mx0]
+    m_dry = dry_zone[my0, mx0]
+
+    m_roll = rng.random(n_mid, dtype=np.float32)
+    m_straw = m_roll > (0.84 - 0.18 * m_dry)
+    m_olive = (m_roll > 0.42) & (~m_straw)
+    # Natural desaturated Northamptonshire ryegrass linear palette (zero neon/astro-turf)
+    mr = np.where(m_straw, 0.132, np.where(m_olive, 0.072, 0.048)).astype(np.float32)
+    mg = np.where(m_straw, 0.114, np.where(m_olive, 0.096, 0.074)).astype(np.float32)
+    mb = np.where(m_straw, 0.052, np.where(m_olive, 0.034, 0.026)).astype(np.float32)
+    m_jit = rng.uniform(0.78, 1.24, size=n_mid).astype(np.float32) * (0.76 + 0.48 * m_tuss)
+    mr *= m_jit; mg *= m_jit; mb *= m_jit
+    mh_peak = (0.38 + 0.44 * m_tuss) * rng.uniform(0.82, 1.14, size=n_mid).astype(np.float32)
+
+    m_px_perp_x = np.round(-mdy).astype(np.int32)
+    m_px_perp_y = np.round(mdx).astype(np.int32)
+    for s in range(13):
+        t = s / 12.0
+        px = np.round(mx0 + (mdx * t + mcx * t * t) * mlen).astype(np.int32) % size
+        py = np.round(my0 + (mdy * t + mcy * t * t) * mlen).astype(np.int32) % size
+        h_val = (0.20 + 0.80 * (t ** 0.62)) * mh_peak
+        shade = 0.48 + 0.64 * (t ** 0.72)
+        offsets = (0, -1, 1) if t < 0.68 else (0, 1)
+        for off in offsets:
+            ox = (px + m_px_perp_x * off) % size
+            oy = (py + m_px_perp_y * off) % size
+            hv = h_val * (1.0 if off == 0 else 0.93)
+            sh = shade * (1.0 if off == 0 else 0.92)
+            mask = hv > height[oy, ox]
+            if np.any(mask):
+                yy, xx = oy[mask], ox[mask]
+                height[yy, xx] = hv[mask]
+                albedo[yy, xx, 0] = mr[mask] * sh
+                albedo[yy, xx, 1] = mg[mask] * sh
+                albedo[yy, xx, 2] = mb[mask] * sh
+
+    # Octave 3: 135,000 crisp curved fine blades for <12 m cockpit/close-up readability
+    n_blades = 135000
     bx = rng.integers(0, size, size=n_blades, dtype=np.int32)
     by = rng.integers(0, size, size=n_blades, dtype=np.int32)
-    # Organic swirled tuft orientation from clump noise + random scatter
-    base_ang = clump[by, bx] * (2.0 * np.pi) + rng.normal(0.0, 0.95, size=n_blades).astype(np.float32)
+    base_ang = clump[by, bx] * (2.0 * np.pi) + rng.normal(0.0, 0.90, size=n_blades).astype(np.float32)
     dx = np.cos(base_ang)
     dy = np.sin(base_ang)
-    # Slight curve perpendicular to blade
-    cx = -dy * rng.uniform(-0.22, 0.22, size=n_blades).astype(np.float32)
-    cy = dx * rng.uniform(-0.22, 0.22, size=n_blades).astype(np.float32)
+    cx = -dy * rng.uniform(-0.24, 0.24, size=n_blades).astype(np.float32)
+    cy = dx * rng.uniform(-0.24, 0.24, size=n_blades).astype(np.float32)
     length = rng.uniform(7.0, 18.0, size=n_blades).astype(np.float32)
+    b_tuss = macro_h[by, bx]
+    b_dry = dry_zone[by, bx]
 
-    # Blade palette: deep ryegrass, mid English meadow, warm olive tip, occasional dry straw
     roll = rng.random(n_blades, dtype=np.float32)
-    is_straw = roll > 0.87
-    is_olive = (roll > 0.52) & (~is_straw)
-    br = np.where(is_straw, 0.135, np.where(is_olive, 0.068, 0.042)).astype(np.float32)
-    bg = np.where(is_straw, 0.118, np.where(is_olive, 0.098, 0.076)).astype(np.float32)
-    bb = np.where(is_straw, 0.054, np.where(is_olive, 0.030, 0.021)).astype(np.float32)
-    jitter_l = rng.uniform(0.80, 1.22, size=n_blades).astype(np.float32)
+    is_straw = roll > (0.85 - 0.16 * b_dry)
+    is_olive = (roll > 0.45) & (~is_straw)
+    br = np.where(is_straw, 0.142, np.where(is_olive, 0.078, 0.050)).astype(np.float32)
+    bg = np.where(is_straw, 0.122, np.where(is_olive, 0.104, 0.078)).astype(np.float32)
+    bb = np.where(is_straw, 0.056, np.where(is_olive, 0.036, 0.027)).astype(np.float32)
+    jitter_l = rng.uniform(0.80, 1.24, size=n_blades).astype(np.float32) * (0.78 + 0.44 * b_tuss)
     br *= jitter_l; bg *= jitter_l; bb *= jitter_l
-    bh_peak = rng.uniform(0.45, 0.98, size=n_blades).astype(np.float32)
+    bh_peak = np.clip((0.46 + 0.52 * b_tuss) * rng.uniform(0.82, 1.12, size=n_blades).astype(np.float32), 0.25, 1.0)
 
     steps = 11
     for s in range(steps):
         t = s / float(steps - 1)
-        # Quadratic curved blade path
         px = np.round(bx + (dx * t + cx * t * t) * length).astype(np.int32) % size
         py = np.round(by + (dy * t + cy * t * t) * length).astype(np.int32) % size
-        # Root darker & lower -> sunlit tip brighter & higher
         h_val = (0.18 + 0.82 * (t ** 0.65)) * bh_peak
-        shade = 0.62 + 0.50 * (t ** 0.7)
-        # Update where this blade sits above current height
+        shade = 0.44 + 0.70 * (t ** 0.68)
         mask = h_val > height[py, px]
         if np.any(mask):
             my, mx = py[mask], px[mask]
@@ -366,7 +432,6 @@ def build_grass_parkland(size: int = 2048):
             albedo[my, mx, 0] = br[mask] * shade
             albedo[my, mx, 1] = bg[mask] * shade
             albedo[my, mx, 2] = bb[mask] * shade
-        # 2nd pixel thickness near blade base (t < 0.55) for fuller turf coverage
         if t < 0.55:
             px2 = (px + (1 if (s & 1) == 0 else -1)) % size
             h_val2 = h_val * 0.92
@@ -374,17 +439,43 @@ def build_grass_parkland(size: int = 2048):
             if np.any(mask2):
                 my2, mx2 = py[mask2], px2[mask2]
                 height[my2, mx2] = h_val2[mask2]
-                sh2 = shade * 0.92
+                sh2 = shade * 0.90
                 albedo[my2, mx2, 0] = br[mask2] * sh2
                 albedo[my2, mx2, 1] = bg[mask2] * sh2
                 albedo[my2, mx2, 2] = bb[mask2] * sh2
 
-    # Gentle macro meadow modulation (preserves rich crisp blades without blurring)
-    albedo *= (0.88 + 0.24 * macro)[..., None]
-    ao = height_to_ao(height, radius_px=4.0, strength=2.4)
-    rough = np.clip(0.90 - 0.18 * height + 0.06 * (macro - 0.5), 0.68, 0.96)
-    normal = height_to_normal(height, strength=5.2)
-    save_set("T_PBR_GrassParkland", albedo, normal, ao, rough, height)
+    # Strong Mip-surviving macro tussock/thatch contrast (+/-24%) + dark root cavities
+    macro_contrast = 0.76 + 0.48 * macro_h
+    albedo *= macro_contrast[..., None]
+    dry_tint = np.array([1.22, 1.06, 0.78], dtype=np.float32)
+    dry_blend = np.clip((dry_zone - 0.52) * 1.8, 0.0, 0.42)[..., None]
+    albedo = albedo * (1.0 - dry_blend) + (albedo * dry_tint) * dry_blend
+
+    # Multi-scale AO (micro blade cavities + macro tussock troughs, 0.38..1.00)
+    ao_micro = height_to_ao(height, radius_px=4.0, strength=2.4)
+    ao_macro = height_to_ao(macro_h, radius_px=26.0, strength=2.2)
+    ao = np.clip(ao_micro * (0.64 + 0.36 * ao_macro) * (0.72 + 0.28 * macro_h), 0.38, 1.0)
+    albedo *= (0.76 + 0.24 * ao_macro)[..., None]
+
+    # Matte fibrous dielectric roughness (0.84..0.96, zero plastic sheen)
+    rough = np.clip(0.95 - 0.09 * height + 0.04 * (1.0 - macro_h) + 0.03 * (dry_zone - 0.5), 0.84, 0.96)
+
+    # Multi-scale composite height & normal: macro tussock relief survives Mip 2..5!
+    height_out = np.clip(0.42 * macro_h + 0.58 * height, 0.0, 1.0)
+    n_micro = (height_to_normal(height, strength=4.8).astype(np.float32) / 255.0) * 2.0 - 1.0
+    n_macro = (height_to_normal(macro_h, strength=18.0).astype(np.float32) / 255.0) * 2.0 - 1.0
+    nx = n_micro[..., 0] * 0.72 + n_macro[..., 0] * 0.68
+    ny = n_micro[..., 1] * 0.72 + n_macro[..., 1] * 0.68
+    nz = np.ones_like(nx, dtype=np.float32)
+    inv_l = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
+    normal = np.clip((np.stack([nx * inv_l, ny * inv_l, nz * inv_l], axis=-1) * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+    # Gravel-bleed mask channel packed into ORM.A: higher in recessed thatch pockets & pebble scatter cells
+    _, ed_grv, h1_grv, _ = periodic_voronoi_stones(size, 110, seed=408, jitter=0.90)
+    peb_speck = np.clip(ed_grv * 3.5, 0.0, 1.0) * (h1_grv > 0.62).astype(np.float32)
+    gravel_bleed_mask = np.clip(0.55 * (1.0 - macro_h) + 0.30 * (1.0 - height) + 0.38 * peb_speck, 0.0, 1.0)
+
+    save_set("T_PBR_GrassParkland", albedo, normal, ao, rough, height_out, orm_alpha=gravel_bleed_mask)
 
 
 # ------------------------------------------------------------------ 4b. Organic Verge Soil & Grit

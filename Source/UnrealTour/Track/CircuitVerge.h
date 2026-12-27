@@ -73,6 +73,12 @@ struct FVenueGroundMask
 // along grass-bordered track edges (eliminates floating razor-flat apron seams).
 void BuildVergeApronSkirt(const FLayout& Course, const FVenueGroundMask& Mask, FBatch& OutSkirt);
 
+// Wave 1: Build feathered 42-55 cm vertex-alpha transition skirts (M_VergeSkirt)
+// along Silverstone L32 gravel trap and L55 asphalt runoff outer grass edges.
+void BuildVenueEdgeTransitionSkirts(const UProceduralMeshComponent* LandscapeMesh,
+                                    int32 GravelL32Section, int32 RunoffL55Section,
+                                    const FVenueGroundMask& Mask, FBatch& OutSkirt);
+
 // Scatter true 3D Nanite ground-cover grass tufts, wild verge grass & clover/weeds
 // along kerb borders, gravel/runoff seams, barrier bases and trackside infield meadows.
 int32 ScatterTracksideGrass(const FLayout& Course, UProceduralMeshComponent* Parent,

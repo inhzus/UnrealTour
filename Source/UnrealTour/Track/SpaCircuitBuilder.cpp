@@ -1823,7 +1823,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
 
 namespace
 {
-constexpr uint8 SpaMaxDistThirds = 180u;
+constexpr uint8 SpaMaxDistThirds = 240u; // 240 * 0.25 m = 60.0 m at 75 cm cell pitch
 
 void ComputeSpaDistanceField(const TArray<uint8>& Flags, int32 NX, int32 NY,
                              uint8 TargetMask, bool bZeroIsTarget, TArray<uint8>& OutDist)

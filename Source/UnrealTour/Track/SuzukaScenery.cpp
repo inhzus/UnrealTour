@@ -56,6 +56,36 @@ double EvalSuzukaTerrainZCm(const FTourCircuitSurvey& Survey, const FSuzukaTerra
     const double H = Survey.FallbackHeightM(X, Y, bCov);
     return bCov ? (H * 100.0) : FallbackZCm;
 }
+
+double SuzukaGrassHash21(int32 X, int32 Y, uint32 Seed)
+{
+    uint32 H = uint32(X) * 374761393u + uint32(Y) * 668265263u + Seed * 2246822519u;
+    H = (H ^ (H >> 13)) * 1274126177u;
+    return double((H ^ (H >> 16)) & 0xFFFFFFu) / 16777215.0;
+}
+
+int32 SuzukaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticMesh* Mesh,
+                            UMaterialInterface* MatOverride, const TArray<FTransform>& Transforms,
+                            int32 StartCullCm, int32 EndCullCm)
+{
+    if (!Mesh || Transforms.IsEmpty()) return 0;
+    auto* ISM = NewObject<UInstancedStaticMeshComponent>(&Track);
+    ISM->SetMobility(EComponentMobility::Static);
+    ISM->SetupAttachment(Parent);
+    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ISM->SetGenerateOverlapEvents(false);
+    ISM->SetCanEverAffectNavigation(false);
+    ISM->SetCastShadow(false);
+    ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+    ISM->bVisibleInRayTracing = false;
+    ISM->bAffectDistanceFieldLighting = false;
+    ISM->SetCullDistances(StartCullCm, EndCullCm);
+    ISM->SetStaticMesh(Mesh);
+    if (MatOverride) ISM->SetMaterial(0, MatOverride);
+    ISM->AddInstances(Transforms, false, false, false);
+    ISM->RegisterComponent();
+    return Transforms.Num();
+}
 } // namespace
 
 void BuildSuzukaScenery(
@@ -606,6 +636,114 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapanesePine.SM_SuzukaJapanesePine"),   FarPine,   false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaAutumnMaple.SM_SuzukaAutumnMaple"),     FarMaple,  false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaShrub.SM_SuzukaShrub"),                 Shrubs,    false, 55000, 82000, false, false);
+
+    // Wave 1: Dense Static Zero-Shimmer 3D Near-Track Nanite Grass & Verge Tufts (35k-55k instances)
+    // Concentrated strictly in the 0.3-14 m verge corridor & 0.15-2.1 m barrier/kerb/gravel-foot seam,
+    // strictly excluding the Crossover Bridge/Underpass corridor & non-grass cells!
+    if (SuzukaMask.bBuilt && TerrainEval.IsValid())
+    {
+        UStaticMesh* SwardMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_GrassSwardDense.SM_GrassSwardDense"));
+        UStaticMesh* TussockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_VergeTussockWild.SM_VergeTussockWild"));
+        UStaticMesh* CloverMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/SM_WeedCloverCluster.SM_WeedCloverCluster"));
+        UMaterialInterface* SuzukaGrassMat = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Track/MI_GrassTuft_Suzuka.MI_GrassTuft_Suzuka"));
+        if (SwardMesh && TussockMesh && CloverMesh)
+        {
+            TArray<FTransform> SwardXforms, TussockXforms, CloverXforms;
+            SwardXforms.Reserve(26000);
+            TussockXforms.Reserve(18000);
+            CloverXforms.Reserve(10000);
+
+            auto SuzukaSurfaceRot = [&](double X, double Y, double YawDeg) -> FRotator
+            {
+                const double Hc = TerrainEval.EvalZCm(X, Y);
+                const double Hx = TerrainEval.EvalZCm(X + 120.0, Y);
+                const double Hy = TerrainEval.EvalZCm(X, Y + 120.0);
+                const FVector N = FVector(-(Hx - Hc) / 120.0, -(Hy - Hc) / 120.0, 1.0).GetSafeNormal();
+                const FQuat Tilt = FQuat::FindBetweenNormals(FVector::UpVector, N);
+                const FQuat Spin(FVector::UpVector, FMath::DegreesToRadians(YawDeg));
+                return (Tilt * Spin).Rotator();
+            };
+
+            constexpr int32 SuzukaMaxGrassTufts = 50000;
+            for (int32 Iy = 2; Iy < SuzukaMask.NY - 2; Iy += 2)
+            {
+                if (SwardXforms.Num() + TussockXforms.Num() + CloverXforms.Num() >= SuzukaMaxGrassTufts) break;
+                const double BaseY = SuzukaMask.MinY + (Iy + 0.5) * FSuzukaGroundMask::CellCm;
+                const int32 RowOff = Iy * SuzukaMask.NX;
+                for (int32 Ix = 2; Ix < SuzukaMask.NX - 2; Ix += 2)
+                {
+                    const int32 Idx = RowOff + Ix;
+                    if (SuzukaMask.Flags[Idx] != 0u) continue;
+
+                    const double BorderM = double(SuzukaMask.DistBorder[Idx]) * FSuzukaGroundMask::DistUnitM;
+                    const double BarrM = double(SuzukaMask.DistBarrier[Idx]) * FSuzukaGroundMask::DistUnitM;
+                    const double GravelM = double(SuzukaMask.DistGravel[Idx]) * FSuzukaGroundMask::DistUnitM;
+
+                    const bool bBarrierSeam = (BarrM >= 0.15 && BarrM <= 2.45);
+                    const bool bGravelSeam = (GravelM >= 0.15 && GravelM <= 1.75);
+                    const bool bBorderSeam = (BorderM >= 0.30 && BorderM <= 1.85);
+                    const bool bInCorridor = (BorderM >= 0.30 && BorderM <= 14.0);
+                    if (!bBarrierSeam && !bGravelSeam && !bInCorridor) continue;
+
+                    const double H0 = SuzukaGrassHash21(Ix, Iy, 23u);
+                    double KeepProb = 0.0;
+                    if (bBarrierSeam || bGravelSeam) KeepProb = 0.92;
+                    else if (bBorderSeam) KeepProb = 0.84;
+                    else KeepProb = (BorderM <= 6.5) ? 0.78 : 0.48;
+                    if (H0 > KeepProb) continue;
+
+                    const double BaseX = SuzukaMask.MinX + (Ix + 0.5) * FSuzukaGroundMask::CellCm;
+                    const double H1 = SuzukaGrassHash21(Ix, Iy, 43u);
+                    const double H2 = SuzukaGrassHash21(Ix, Iy, 67u);
+                    const double H3 = SuzukaGrassHash21(Ix, Iy, 89u);
+                    const double Px = BaseX + (H1 - 0.5) * 125.0;
+                    const double Py = BaseY + (H2 - 0.5) * 125.0;
+                    if (SuzukaMask.SampleFlags(Px, Py) != 0u) continue;
+
+                    // Strictly clear the Figure-8 Crossover Bridge/Underpass abutments & deck shadow corridor
+                    const double CrossDistSq = FMath::Square(Px - SuzukaMeta::CrossingXCm) + FMath::Square(Py - SuzukaMeta::CrossingYCm);
+                    if (CrossDistSq < FMath::Square(4200.0)) continue;
+
+                    double AbsDistCm = 1e6;
+                    double ClearWallM = 1e4;
+                    const double TerZ = TerrainEval.EvalZCm(Px, Py, &AbsDistCm, &ClearWallM);
+                    if (ClearWallM < 0.75) continue;
+
+                    const double Sxy = 0.92 + 0.40 * H3;
+                    const double Sz = (bBarrierSeam || bGravelSeam)
+                        ? (0.88 + 0.34 * SuzukaGrassHash21(Ix, Iy, 113u))
+                        : (0.82 + 0.28 * SuzukaGrassHash21(Ix, Iy, 113u));
+                    const FTransform Tx(SuzukaSurfaceRot(Px, Py, H1 * 360.0), FVector(Px, Py, TerZ - 1.2), FVector(Sxy, Sxy, Sz));
+
+                    if (bBarrierSeam || bGravelSeam)
+                    {
+                        if (H0 < KeepProb * 0.66) TussockXforms.Add(Tx);
+                        else if (H0 < KeepProb * 0.88) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
+                    }
+                    else if (bBorderSeam)
+                    {
+                        if (H0 < KeepProb * 0.30) TussockXforms.Add(Tx);
+                        else if (H0 < KeepProb * 0.50) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
+                    }
+                    else
+                    {
+                        if (H0 < KeepProb * 0.18) CloverXforms.Add(Tx);
+                        else SwardXforms.Add(Tx);
+                    }
+                }
+            }
+
+            const int32 NSward = SuzukaPublishGrassISM(Track, VisualRoot, SwardMesh, SuzukaGrassMat, SwardXforms, 5200, 8400);
+            const int32 NTussock = SuzukaPublishGrassISM(Track, VisualRoot, TussockMesh, SuzukaGrassMat, TussockXforms, 6000, 9500);
+            const int32 NClover = SuzukaPublishGrassISM(Track, VisualRoot, CloverMesh, SuzukaGrassMat, CloverXforms, 4800, 8200);
+            OutStats.GrassTufts = NSward + NTussock + NClover;
+            UE_LOG(LogTemp, Display, TEXT("TOUR Suzuka Wave 1 grass tufts sward=%d tussock=%d clover=%d total=%d"),
+                   NSward, NTussock, NClover, OutStats.GrassTufts);
+        }
+    }
 
     OutStats.TyreConveyorBelts = TyreBelts.Num();
     OutStats.MarshalLEDPanels = MarshalLEDs.Num();

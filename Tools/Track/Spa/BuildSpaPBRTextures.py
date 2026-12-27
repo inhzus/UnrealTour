@@ -398,45 +398,104 @@ def build_spa_gravel_ardennes(size: int = 2048):
     save_set("T_Spa_GravelArdennes", base, normal, ao, rough, height)
 
 
-# ------------------------------------------------------------------ 6. Lush Dark-Green Ardennes Forest Turf
+# ------------------------------------------------------------------ 6. Damp Ardennes Forest Turf (Wave 1 Multi-Scale)
 def build_spa_grass_ardennes(size: int = 2048):
-    # Lush, deep, cool dark-green Belgian Ardennes forest-meadow grass (2.5 m tile -> 819 px/m)
-    # Distinct from Silverstone's flatter, sunnier yellow-olive British airfield turf!
+    # Wave 1 3-octave damp Belgian Ardennes moss-olive grass + humus + pine-needle litter
+    # surviving Mip 0..4 (eliminates billiard-felt emerald washout).
     rng = np.random.default_rng(1601)
-    macro = periodic_fbm(size, [(3, 0.45), (8, 0.35), (20, 0.20)], seed=1602)
-    clump = periodic_fbm(size, [(16, 0.40), (48, 0.35), (128, 0.25)], seed=1603)
+    macro_fbm = periodic_fbm(size, [(3, 0.42), (7, 0.34), (16, 0.24)], seed=1602)
+    moss_zone = periodic_fbm(size, [(2, 0.45), (6, 0.35), (14, 0.20)], seed=1609)
+    clump = periodic_fbm(size, [(14, 0.40), (42, 0.35), (112, 0.25)], seed=1603)
     soil_h = periodic_fbm(size, [(32, 0.40), (128, 0.35), (384, 0.25)], seed=1604)
 
-    # Dark moist Ardennes forest humus/moss root bed
-    height = 0.08 + 0.16 * soil_h
-    albedo = np.empty((size, size, 3), dtype=np.float32)
-    albedo[..., 0] = 0.022 + 0.014 * soil_h
-    albedo[..., 1] = 0.040 + 0.018 * soil_h
-    albedo[..., 2] = 0.016 + 0.008 * soil_h
+    # Octave 1: Macro Ardennes tussocks & damp humus hollows (survives Mip 2..4)
+    d1_t1, _, h1_t1, _ = periodic_voronoi_stones(size, 8, seed=1605, jitter=0.88)
+    d1_t2, _, h1_t2, _ = periodic_voronoi_stones(size, 15, seed=1606, jitter=0.88)
+    tussock_a = np.clip(1.0 - d1_t1 * 1.15, 0.0, 1.0) ** 1.25 * (0.58 + 0.42 * h1_t1)
+    tussock_b = np.clip(1.0 - d1_t2 * 1.10, 0.0, 1.0) ** 1.20 * (0.55 + 0.45 * h1_t2)
+    macro_h = periodic_blur(0.56 * (0.58 * tussock_a + 0.42 * tussock_b) + 0.44 * macro_fbm, sigma_px=13.0)
+    mn, mx = float(macro_h.min()), float(macro_h.max())
+    macro_h = (macro_h - mn) / max(mx - mn, 1e-5)
 
-    n_blades = 175000
+    # Damp dark Ardennes humus & moss root bed
+    height = np.clip(0.30 * macro_h + 0.14 * soil_h, 0.0, 0.55)
+    albedo = np.empty((size, size, 3), dtype=np.float32)
+    albedo[..., 0] = 0.028 + 0.018 * soil_h
+    albedo[..., 1] = 0.036 + 0.018 * soil_h
+    albedo[..., 2] = 0.015 + 0.008 * soil_h
+
+    # Octave 2: 38,000 wider (3-4 px) damp Ardennes moss-olive tufts + fallen pine-needle clusters
+    n_mid = 38000
+    mx0 = rng.integers(0, size, size=n_mid, dtype=np.int32)
+    my0 = rng.integers(0, size, size=n_mid, dtype=np.int32)
+    m_ang = clump[my0, mx0] * (2.0 * np.pi) + rng.normal(0.0, 0.70, size=n_mid).astype(np.float32)
+    mdx = np.cos(m_ang)
+    mdy = np.sin(m_ang)
+    mcx = -mdy * rng.uniform(-0.28, 0.28, size=n_mid).astype(np.float32)
+    mcy = mdx * rng.uniform(-0.28, 0.28, size=n_mid).astype(np.float32)
+    mlen = rng.uniform(14.0, 32.0, size=n_mid).astype(np.float32)
+    m_tuss = macro_h[my0, mx0]
+    m_moss = moss_zone[my0, mx0]
+
+    m_roll = rng.random(n_mid, dtype=np.float32)
+    m_needle = m_roll > 0.85
+    m_olive = (m_roll > 0.42) & (~m_needle)
+    # Damp Ardennes olive/moss/humus/pine-needle linear palette (natural, non-neon)
+    mr = np.where(m_needle, 0.088, np.where(m_olive, 0.056, 0.036)).astype(np.float32)
+    mg = np.where(m_needle, 0.064, np.where(m_olive, 0.082, 0.062)).astype(np.float32)
+    mb = np.where(m_needle, 0.030, np.where(m_olive, 0.028, 0.022)).astype(np.float32)
+    m_jit = rng.uniform(0.76, 1.26, size=n_mid).astype(np.float32) * (0.74 + 0.50 * m_tuss)
+    # Subtle warm moss shift in damp pockets
+    mr *= m_jit * (0.94 + 0.14 * m_moss)
+    mg *= m_jit * (0.95 + 0.12 * m_moss)
+    mb *= m_jit
+    mh_peak = (0.38 + 0.44 * m_tuss) * rng.uniform(0.82, 1.14, size=n_mid).astype(np.float32)
+
+    m_px_perp_x = np.round(-mdy).astype(np.int32)
+    m_px_perp_y = np.round(mdx).astype(np.int32)
+    for s in range(13):
+        t = s / 12.0
+        px = np.round(mx0 + (mdx * t + mcx * t * t) * mlen).astype(np.int32) % size
+        py = np.round(my0 + (mdy * t + mcy * t * t) * mlen).astype(np.int32) % size
+        h_val = (0.20 + 0.80 * (t ** 0.62)) * mh_peak
+        shade = 0.44 + 0.68 * (t ** 0.72)
+        offsets = (0, -1, 1) if t < 0.68 else (0, 1)
+        for off in offsets:
+            ox = (px + m_px_perp_x * off) % size
+            oy = (py + m_px_perp_y * off) % size
+            hv = h_val * (1.0 if off == 0 else 0.93)
+            sh = shade * (1.0 if off == 0 else 0.92)
+            mask = hv > height[oy, ox]
+            if np.any(mask):
+                yy, xx = oy[mask], ox[mask]
+                height[yy, xx] = hv[mask]
+                albedo[yy, xx, 0] = mr[mask] * sh
+                albedo[yy, xx, 1] = mg[mask] * sh
+                albedo[yy, xx, 2] = mb[mask] * sh
+
+    # Octave 3: 140,000 crisp fine Ardennes blades + fallen conifer needles
+    n_blades = 140000
     bx = rng.integers(0, size, size=n_blades, dtype=np.int32)
     by = rng.integers(0, size, size=n_blades, dtype=np.int32)
-    base_ang = clump[by, bx] * (2.0 * np.pi) + rng.normal(0.0, 0.95, size=n_blades).astype(np.float32)
+    base_ang = clump[by, bx] * (2.0 * np.pi) + rng.normal(0.0, 0.92, size=n_blades).astype(np.float32)
     dx = np.cos(base_ang)
     dy = np.sin(base_ang)
     cx = -dy * rng.uniform(-0.24, 0.24, size=n_blades).astype(np.float32)
     cy = dx * rng.uniform(-0.24, 0.24, size=n_blades).astype(np.float32)
     length = rng.uniform(7.5, 19.5, size=n_blades).astype(np.float32)
+    b_tuss = macro_h[by, bx]
 
-    # Ardennes palette: rich deep emerald forest grass, cool pine-shadowed green,
-    # lush clover/moss midtone, and sparse fallen conifer needle / dry stalk accents
     roll = rng.random(n_blades, dtype=np.float32)
-    is_needle = roll > 0.92
-    is_emerald = (roll > 0.48) & (~is_needle)
-    br = np.where(is_needle, 0.088, np.where(is_emerald, 0.030, 0.020)).astype(np.float32)
-    bg = np.where(is_needle, 0.072, np.where(is_emerald, 0.088, 0.062)).astype(np.float32)
-    bb = np.where(is_needle, 0.032, np.where(is_emerald, 0.026, 0.018)).astype(np.float32)
-    jitter_l = rng.uniform(0.78, 1.24, size=n_blades).astype(np.float32)
+    is_needle = roll > 0.86
+    is_moss = (roll > 0.44) & (~is_needle)
+    br = np.where(is_needle, 0.094, np.where(is_moss, 0.060, 0.038)).astype(np.float32)
+    bg = np.where(is_needle, 0.068, np.where(is_moss, 0.088, 0.066)).astype(np.float32)
+    bb = np.where(is_needle, 0.032, np.where(is_moss, 0.030, 0.024)).astype(np.float32)
+    jitter_l = rng.uniform(0.78, 1.26, size=n_blades).astype(np.float32) * (0.76 + 0.46 * b_tuss)
     br *= jitter_l
     bg *= jitter_l
     bb *= jitter_l
-    bh_peak = rng.uniform(0.45, 0.98, size=n_blades).astype(np.float32)
+    bh_peak = np.clip((0.46 + 0.52 * b_tuss) * rng.uniform(0.82, 1.12, size=n_blades).astype(np.float32), 0.25, 1.0)
 
     steps = 11
     for s in range(steps):
@@ -444,7 +503,7 @@ def build_spa_grass_ardennes(size: int = 2048):
         px = np.round(bx + (dx * t + cx * t * t) * length).astype(np.int32) % size
         py = np.round(by + (dy * t + cy * t * t) * length).astype(np.int32) % size
         h_val = (0.18 + 0.82 * (t ** 0.65)) * bh_peak
-        shade = 0.58 + 0.54 * (t ** 0.70)
+        shade = 0.42 + 0.72 * (t ** 0.70)
         mask = h_val > height[py, px]
         if np.any(mask):
             my, mx = py[mask], px[mask]
@@ -459,16 +518,32 @@ def build_spa_grass_ardennes(size: int = 2048):
             if np.any(mask2):
                 my2, mx2 = py[mask2], px2[mask2]
                 height[my2, mx2] = h_val2[mask2]
-                sh2 = shade * 0.92
+                sh2 = shade * 0.90
                 albedo[my2, mx2, 0] = br[mask2] * sh2
                 albedo[my2, mx2, 1] = bg[mask2] * sh2
                 albedo[my2, mx2, 2] = bb[mask2] * sh2
 
-    albedo *= (0.86 + 0.28 * macro)[..., None]
-    ao = height_to_ao(height, radius_px=4.0, strength=2.6)
-    rough = np.clip(0.88 - 0.18 * height + 0.06 * (macro - 0.5), 0.66, 0.95)
-    normal = height_to_normal(height, strength=5.6)
-    save_set("T_Spa_GrassArdennes", albedo, normal, ao, rough, height)
+    # Mip-surviving macro tussock/humus contrast (+/-25%)
+    albedo *= (0.75 + 0.50 * macro_h)[..., None]
+    ao_micro = height_to_ao(height, radius_px=4.0, strength=2.6)
+    ao_macro = height_to_ao(macro_h, radius_px=26.0, strength=2.4)
+    ao = np.clip(ao_micro * (0.62 + 0.38 * ao_macro) * (0.70 + 0.30 * macro_h), 0.36, 1.0)
+    albedo *= (0.74 + 0.26 * ao_macro)[..., None]
+
+    # Matte damp Ardennes fibrous roughness (0.84..0.96, zero plastic sheen)
+    rough = np.clip(0.95 - 0.09 * height + 0.04 * (1.0 - macro_h) - 0.02 * moss_zone, 0.84, 0.96)
+
+    # Multi-scale composite height & normal surviving Mip 2..5
+    height_out = np.clip(0.42 * macro_h + 0.58 * height, 0.0, 1.0)
+    n_micro = (height_to_normal(height, strength=5.0).astype(np.float32) / 255.0) * 2.0 - 1.0
+    n_macro = (height_to_normal(macro_h, strength=19.0).astype(np.float32) / 255.0) * 2.0 - 1.0
+    nx = n_micro[..., 0] * 0.72 + n_macro[..., 0] * 0.70
+    ny = n_micro[..., 1] * 0.72 + n_macro[..., 1] * 0.70
+    nz = np.ones_like(nx, dtype=np.float32)
+    inv_l = 1.0 / np.sqrt(nx * nx + ny * ny + nz * nz + 1e-8)
+    normal = np.clip((np.stack([nx * inv_l, ny * inv_l, nz * inv_l], axis=-1) * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+    save_set("T_Spa_GrassArdennes", albedo, normal, ao, rough, height_out)
 
 
 # ------------------------------------------------------------------ 7. Damp Ardennes Forest Verge Soil / Mud

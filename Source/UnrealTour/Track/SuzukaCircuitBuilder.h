@@ -71,13 +71,13 @@ struct UNREALTOUR_API FSuzukaTerrainEvaluator
     double EvalZCm(double X, double Y, double* OutAbsDistCm = nullptr, double* OutClearWallM = nullptr) const;
 };
 
-// 1.5 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 5.807 km Suzuka circuit.
+// 0.75 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 5.807 km Suzuka circuit.
 // Strictly omits elevated overpass walls/deck from stamping FlagStructure onto the 2D ground mask
 // so the underpass roadway below remains 100% clean FlagRoad.
 struct FSuzukaGroundMask
 {
-    static constexpr double CellCm = 150.0;
-    static constexpr double DistUnitM = CellCm * 0.01 / 3.0;
+    static constexpr double CellCm = 75.0;
+    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 0.25 m per Chamfer third
 
     static constexpr uint8 FlagPaved = 1u << 0;     // Paved asphalt runoff & pit lane
     static constexpr uint8 FlagGravel = 1u << 1;    // FIA raked gravel traps

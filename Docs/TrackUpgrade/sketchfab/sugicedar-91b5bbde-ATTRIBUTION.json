@@ -1,0 +1,90 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "91b5bbde09f244d5a90495eb541f523f",
+  "title": "Sugi (Japanese cedar) (B&B Sengoku)",
+  "author": {
+    "username": "LoneFennec",
+    "display_name": "LoneFennec",
+    "profile_url": "https://sketchfab.com/LoneFennec"
+  },
+  "model_url": "https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T07:04:42Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/91b5bbde09f244d5a90495eb541f523f",
+  "download_format": "gltf",
+  "archive_bytes": 3358341,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-0.28.0",
+      "gltf_version": "2.0",
+      "meshes": 4,
+      "nodes": 11,
+      "materials": 3,
+      "textures": 4,
+      "images": 4,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 45792,
+      "vertices": 46116,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 758
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 3869856
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 13791
+      },
+      {
+        "path": "textures/material_0_baseColor.png",
+        "bytes": 509669
+      },
+      {
+        "path": "textures/material_0_normal.png",
+        "bytes": 201446
+      },
+      {
+        "path": "textures/material_1_baseColor.png",
+        "bytes": 457506
+      },
+      {
+        "path": "textures/material_2_baseColor.png",
+        "bytes": 500209
+      }
+    ],
+    "total_bytes": 5553235,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Sugi (Japanese cedar) (B&B Sengoku)\" by LoneFennec (https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Sugi (Japanese cedar) (B&B Sengoku)](https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f) by [LoneFennec](https://sketchfab.com/LoneFennec) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

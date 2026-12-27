@@ -1,0 +1,284 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "f2d9ffd3e6a94cf0b9464ccd66a4c2f8",
+  "title": "Bush models pack (gameready, LODs)",
+  "author": {
+    "username": "lolipop_1707",
+    "display_name": "LOLIPOP",
+    "profile_url": "https://sketchfab.com/lolipop_1707"
+  },
+  "model_url": "https://sketchfab.com/3d-models/bush-models-pack-gameready-lods-f2d9ffd3e6a94cf0b9464ccd66a4c2f8",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T07:00:52Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/f2d9ffd3e6a94cf0b9464ccd66a4c2f8",
+  "download_format": "gltf",
+  "archive_bytes": 7311873,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-17.17.0",
+      "gltf_version": "2.0",
+      "meshes": 92,
+      "nodes": 172,
+      "materials": 19,
+      "textures": 52,
+      "images": 52,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 23301,
+      "vertices": 22787,
+      "extensions_used": [
+        "KHR_materials_specular"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 756
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 1417116
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 234649
+      },
+      {
+        "path": "textures/Bark_material_baseColor.png",
+        "bytes": 279318
+      },
+      {
+        "path": "textures/Bark_material_metallicRoughness.png",
+        "bytes": 75166
+      },
+      {
+        "path": "textures/Bark_material_normal.png",
+        "bytes": 245422
+      },
+      {
+        "path": "textures/Brunch_material_baseColor.png",
+        "bytes": 674788
+      },
+      {
+        "path": "textures/Brunch_material_metallicRoughness.png",
+        "bytes": 160965
+      },
+      {
+        "path": "textures/Brunch_material_normal.png",
+        "bytes": 672717
+      },
+      {
+        "path": "textures/Bush_big_001_Billboard_Mat_baseColor.png",
+        "bytes": 241267
+      },
+      {
+        "path": "textures/Bush_big_001_Billboard_Mat_normal.png",
+        "bytes": 303986
+      },
+      {
+        "path": "textures/Bush_big_002_Billboard_Mat_baseColor.png",
+        "bytes": 267997
+      },
+      {
+        "path": "textures/Bush_big_002_Billboard_Mat_metallicRoughness.png",
+        "bytes": 126
+      },
+      {
+        "path": "textures/Bush_big_002_Billboard_Mat_normal.png",
+        "bytes": 338451
+      },
+      {
+        "path": "textures/Bush_big_003_Billboard_Mat_baseColor.png",
+        "bytes": 276530
+      },
+      {
+        "path": "textures/Bush_big_003_Billboard_Mat_metallicRoughness.png",
+        "bytes": 126
+      },
+      {
+        "path": "textures/Bush_big_003_Billboard_Mat_normal.png",
+        "bytes": 351430
+      },
+      {
+        "path": "textures/Bush_big_004_Billboard_Mat_baseColor.png",
+        "bytes": 249551
+      },
+      {
+        "path": "textures/Bush_big_004_Billboard_Mat_metallicRoughness.png",
+        "bytes": 126
+      },
+      {
+        "path": "textures/Bush_big_004_Billboard_Mat_normal.png",
+        "bytes": 316823
+      },
+      {
+        "path": "textures/Bush_big_005_Billboard_Mat_baseColor.png",
+        "bytes": 253236
+      },
+      {
+        "path": "textures/Bush_big_005_Billboard_Mat_metallicRoughness.png",
+        "bytes": 126
+      },
+      {
+        "path": "textures/Bush_big_005_Billboard_Mat_normal.png",
+        "bytes": 318950
+      },
+      {
+        "path": "textures/Bush_medium_001_Billboard_Mat_baseColor.png",
+        "bytes": 47184
+      },
+      {
+        "path": "textures/Bush_medium_001_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_medium_001_Billboard_Mat_normal.png",
+        "bytes": 58602
+      },
+      {
+        "path": "textures/Bush_medium_002_Billboard_Mat_baseColor.png",
+        "bytes": 52551
+      },
+      {
+        "path": "textures/Bush_medium_002_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_medium_002_Billboard_Mat_normal.png",
+        "bytes": 66356
+      },
+      {
+        "path": "textures/Bush_medium_003_Billboard_Mat_baseColor.png",
+        "bytes": 58134
+      },
+      {
+        "path": "textures/Bush_medium_003_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_medium_003_Billboard_Mat_normal.png",
+        "bytes": 75275
+      },
+      {
+        "path": "textures/Bush_medium_004_Billboard_Mat_baseColor.png",
+        "bytes": 48940
+      },
+      {
+        "path": "textures/Bush_medium_004_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_medium_004_Billboard_Mat_normal.png",
+        "bytes": 61882
+      },
+      {
+        "path": "textures/Bush_medium_005_Billboard_Mat_baseColor.png",
+        "bytes": 57367
+      },
+      {
+        "path": "textures/Bush_medium_005_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_medium_005_Billboard_Mat_normal.png",
+        "bytes": 73641
+      },
+      {
+        "path": "textures/Bush_small_001_Billboard_Mat_baseColor.png",
+        "bytes": 58991
+      },
+      {
+        "path": "textures/Bush_small_001_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_small_001_Billboard_Mat_normal.png",
+        "bytes": 74903
+      },
+      {
+        "path": "textures/Bush_small_002_Billboard_Mat_baseColor.png",
+        "bytes": 58151
+      },
+      {
+        "path": "textures/Bush_small_002_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_small_002_Billboard_Mat_normal.png",
+        "bytes": 74082
+      },
+      {
+        "path": "textures/Bush_small_003_Billboard_Mat_baseColor.png",
+        "bytes": 56620
+      },
+      {
+        "path": "textures/Bush_small_003_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_small_003_Billboard_Mat_normal.png",
+        "bytes": 71411
+      },
+      {
+        "path": "textures/Bush_small_004_Billboard_Mat_baseColor.png",
+        "bytes": 62559
+      },
+      {
+        "path": "textures/Bush_small_004_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_small_004_Billboard_Mat_normal.png",
+        "bytes": 78841
+      },
+      {
+        "path": "textures/Bush_small_005_Billboard_Mat_baseColor.png",
+        "bytes": 55364
+      },
+      {
+        "path": "textures/Bush_small_005_Billboard_Mat_metallicRoughness.png",
+        "bytes": 103
+      },
+      {
+        "path": "textures/Bush_small_005_Billboard_Mat_normal.png",
+        "bytes": 69653
+      },
+      {
+        "path": "textures/Checker_mat_baseColor.png",
+        "bytes": 16667
+      },
+      {
+        "path": "textures/Man_ref_baseColor.png",
+        "bytes": 186230
+      }
+    ],
+    "total_bytes": 8144056,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Bush models pack (gameready, LODs)\" by LOLIPOP (@lolipop_1707) (https://sketchfab.com/3d-models/bush-models-pack-gameready-lods-f2d9ffd3e6a94cf0b9464ccd66a4c2f8) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Bush models pack (gameready, LODs)](https://sketchfab.com/3d-models/bush-models-pack-gameready-lods-f2d9ffd3e6a94cf0b9464ccd66a4c2f8) by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

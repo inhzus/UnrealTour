@@ -11,6 +11,7 @@ Run after BuildSpaP1Assets.py:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import unreal as u
 
@@ -556,22 +557,24 @@ def main():
     fol_mat = build_ardennes_foliage_material()
     fol_mats = {"ArdennesFoliage": fol_mat}
 
-    # 4. Import knockable brake boards (non-Nanite dynamic Chaos rigid bodies)
-    for bname in ("SM_SpaBrakeBoard_150", "SM_SpaBrakeBoard_100", "SM_SpaBrakeBoard_50"):
-        import_obj(bname, FURN_DEST, furn_mats, enable_nanite=False)
+    landmarks_only = os.getenv("LANDMARKS_ONLY") == "1"
+    if not landmarks_only:
+        # 4. Import knockable brake boards (non-Nanite dynamic Chaos rigid bodies)
+        for bname in ("SM_SpaBrakeBoard_150", "SM_SpaBrakeBoard_100", "SM_SpaBrakeBoard_50"):
+            import_obj(bname, FURN_DEST, furn_mats, enable_nanite=False)
 
-    # 5. Import static Nanite FIA micro-furniture + BigScreen
-    for fname in (
-        "SM_SpaTyreConveyorBelt",
-        "SM_SpaMarshalLEDPanel",
-        "SM_SpaPitWallStand",
-        "SM_SpaPitSpeedSign_80",
-        "SM_SpaStartLightPod",
-        "SM_SpaArmcoPostReflector",
-        "SM_SpaDrainageGrate",
-        "SM_SpaBigScreen",
-    ):
-        import_obj(fname, FURN_DEST, furn_mats, enable_nanite=True)
+        # 5. Import static Nanite FIA micro-furniture + BigScreen
+        for fname in (
+            "SM_SpaTyreConveyorBelt",
+            "SM_SpaMarshalLEDPanel",
+            "SM_SpaPitWallStand",
+            "SM_SpaPitSpeedSign_80",
+            "SM_SpaStartLightPod",
+            "SM_SpaArmcoPostReflector",
+            "SM_SpaDrainageGrate",
+            "SM_SpaBigScreen",
+        ):
+            import_obj(fname, FURN_DEST, furn_mats, enable_nanite=True)
 
     # 6. Import Iconic Spa Architectural Landmarks & FIA Grade 1 Catch Fencing (Nanite)
     for lname in (
@@ -585,9 +588,10 @@ def main():
     ):
         import_obj(lname, LAND_DEST, land_mats, enable_nanite=True)
 
-    # 7. Import Distant (>100 m) Smooth Bent-Normal Ardennes Canopy Meshes (Solid Opaque Nanite)
-    for tname in ("SM_SpaArdennesSpruce", "SM_SpaArdennesPine", "SM_SpaArdennesShrub"):
-        import_obj(tname, FOL_DEST, fol_mats, enable_nanite=True, fallback_err=1.6)
+    if not landmarks_only:
+        # 7. Import Distant (>100 m) Smooth Bent-Normal Ardennes Canopy Meshes (Solid Opaque Nanite)
+        for tname in ("SM_SpaArdennesSpruce", "SM_SpaArdennesPine"):
+            import_obj(tname, FOL_DEST, fol_mats, enable_nanite=True, fallback_err=1.6)
 
     u.log("All Spa Wave 2A weathering, furniture, landmarks, catch fencing & distant canopy assets imported cleanly!")
 

@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Sugi (Japanese cedar) (B&B Sengoku)
+Author:         LoneFennec (@LoneFennec)
+Author profile: https://sketchfab.com/LoneFennec
+Model URL:      https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f
+Model UID:      91b5bbde09f244d5a90495eb541f523f
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T07:04:42Z (UTC) from Sketchfab
+Format:         gltf (archive 3.2 MiB)
+Model file:     scene.gltf
+Package:        7 file(s), 5.3 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-0.28.0
+  meshes:       4  triangles: 45,792  vertices: 46,116
+  materials:    3  textures: 4  images: 4
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Sugi (Japanese cedar) (B&B Sengoku)" by LoneFennec (https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Sugi (Japanese cedar) (B&B Sengoku)](https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f) by [LoneFennec](https://sketchfab.com/LoneFennec) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

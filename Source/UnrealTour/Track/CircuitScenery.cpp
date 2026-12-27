@@ -38,8 +38,8 @@ struct FRoadside
     void Plant(const FVector& Root, double Height, bool Pine, int32 Species = 0, bool bFar = false)
     {
         const bool Bush = Height < 350.;
-        const double Scale = Bush ? (Height / 260.) : (Height / 1000.);
-        const double Width = Scale * Variation.FRandRange(.80, 1.18);
+        const double Scale = Bush ? FMath::Clamp(Height / 175., 0.72, 1.38) : (Height / 1000.);
+        const double Width = Scale * Variation.FRandRange(.86, 1.22);
         const FRotator Rotation(0, Variation.FRandRange(-180., 180.), 0);
         if (Bush)
         {
@@ -1398,15 +1398,15 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
         const bool bFarSite = !bIn && Dist > 13500.;
         Plants.Plant(Root, Height, bPine, Species, bFarSite);
 
-        // Add natural 3D hedgerow shrubs around near/mid woodland edges.
-        if (!bFarSite && Random.FRand() < 0.42)
+        // Add wide spreading woodland bushes around near/mid tree bases to ground trunks naturally.
+        if (!bFarSite && Random.FRand() < 0.58)
         {
-            for (int32 I = -1; I <= 1; ++I)
+            for (int32 I = -1; I <= 1; I += 2)
             {
-                const double SX = Site.X + I * 210. + Random.FRandRange(-80., 80.);
-                const double SY = Site.Y + Random.FRandRange(-180., 180.);
-                Plants.Plant(FVector(SX, SY, TerrainSurfaceZCm(SX, SY, GroundMask, Dist, bIn) - 10.),
-                             Random.FRandRange(125., 265.), false);
+                const double SX = Site.X + I * 190. + Random.FRandRange(-75., 75.);
+                const double SY = Site.Y + Random.FRandRange(-175., 175.);
+                Plants.Plant(FVector(SX, SY, TerrainSurfaceZCm(SX, SY, GroundMask, Dist, bIn) - 12.),
+                             Random.FRandRange(130., 230.), false);
             }
         }
         if (!bFarSite && Random.FRand() < 0.06)

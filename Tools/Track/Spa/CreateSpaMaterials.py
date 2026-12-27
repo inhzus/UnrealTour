@@ -1101,19 +1101,22 @@ float ndotv = saturate(dot(normalize(VNorm), normalize(CamVec)));
 float fuzz = pow(1.0 - ndotv, 3.8);
 gMix += fuzz * 0.032 * float3(0.105, 0.122, 0.040) * (1.0 - soilBlend * 0.85);
 
-// Outer Ardennes conifer-forest & mossy hillside variation + pine-needle humus near trees
+// Outer Ardennes conifer-forest & mossy hillside variation + shaded woodland duff floor darkening
+// (eliminates bright bare olive clay shining between conifer trunks on Kemmel/Stavelot/Blanchimont hills!)
 float elevFrac = saturate(Pos.z / 10220.0);
-float spruceBand = smoothstep(0.28, 0.72, forestCanopy + (1.0 - nearMask) * 0.18);
-float3 spruceDeep = gMix * float3(0.56, 0.66, 0.54);
-float3 pineHumus  = float3(0.068, 0.052, 0.028) * lerp(0.80, 1.16, macroPatch);
-float3 fernMoss   = gMix * float3(0.94, 0.98, 0.76);
-float3 hillside = lerp(fernMoss, lerp(spruceDeep, pineHumus, 0.28), spruceBand);
-float bracken = smoothstep(0.56, 0.85, gladeNoise) * (0.35 + 0.65 * elevFrac) * (1.0 - nearMask);
-hillside = lerp(hillside, hillside * float3(1.24, 1.04, 0.72), bracken * 0.44);
-float valleyDamp = (1.0 - smoothstep(0.0, 0.28, elevFrac));
-hillside *= lerp(float3(1.0, 1.0, 1.0), float3(0.86, 0.94, 0.88), valleyDamp * 0.30);
+float spruceBand = smoothstep(0.22, 0.70, forestCanopy + (1.0 - nearMask) * 0.24);
+float3 spruceDeep = gMix * float3(0.46, 0.56, 0.44);
+float3 pineHumus  = float3(0.044, 0.036, 0.020) * lerp(0.76, 1.14, macroPatch);
+float3 mossShade  = float3(0.032, 0.046, 0.022) * lerp(0.80, 1.14, medClump);
+float3 fernMoss   = gMix * float3(0.84, 0.90, 0.68);
+float3 forestFloor = lerp(lerp(spruceDeep, pineHumus, 0.44), mossShade, 0.26);
+float3 hillside = lerp(fernMoss, forestFloor, spruceBand);
+float bracken = smoothstep(0.58, 0.86, gladeNoise) * (0.32 + 0.68 * elevFrac) * (1.0 - nearMask);
+hillside = lerp(hillside, hillside * float3(1.18, 1.00, 0.68), bracken * 0.36);
+float valleyDamp = (1.0 - smoothstep(0.0, 0.32, elevFrac));
+hillside *= lerp(float3(1.0, 1.0, 1.0), float3(0.80, 0.88, 0.82), valleyDamp * 0.34);
 
-float3 turfCol = lerp(hillside, gMix, nearMask * 0.70);
+float3 turfCol = lerp(hillside, gMix, nearMask * 0.78);
 
 // Damp Ardennes humus/mud & Ardennes slate-gravel edge Height-Lerp transitions
 float3 soilCol = SoilBase * lerp(0.76, 1.08, SoilORM.r) * 0.88;

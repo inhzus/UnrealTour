@@ -285,11 +285,79 @@ class ObjBuilder:
             self.add_box(trim_mat, cx, cy + sy * 0.51, lz, sx * 0.80, 6.0, 8.0)
 
     def add_comms_mast(self, mast_mat, dish_mat, cx, cy, z_base, height=460.0):
-        self.add_cylinder_z(mast_mat, cx, cy, z_base, z_base + height, 11.0, 4.5, segs=8)
-        self.add_box(mast_mat, cx, cy, z_base + height * 0.72, 190.0, 10.0, 10.0)
-        self.add_box(mast_mat, cx, cy, z_base + height * 0.88, 130.0, 8.0, 8.0)
-        self.add_disc_x(dish_mat, cx - 22.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=True)
-        self.add_disc_x(mast_mat, cx - 16.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=False)
+        """Realistic open galvanized-steel FIA broadcast telemetry mast:
+        tapered 3-leg lattice base + slender pole + compact dark-charcoal concave
+        parabolic dish (R=24 cm with feed horn) + slim Yagi/whip antennae.
+        (Replaces cartoonish 1.16 m flat white paper-plate lollipop discs.)
+        """
+        dark_mat = "DarkSteel"
+        self.add_box(dark_mat, cx, cy, z_base + 4.0, 46.0, 46.0, 8.0)
+
+        lat_h = height * 0.54
+        r_bot, r_top = 18.0, 7.0
+        bays = 4
+        legs = []
+        for k in range(3):
+            a = 2.0 * math.pi * k / 3.0 + math.pi / 6.0
+            p_bot = (cx + r_bot * math.cos(a), cy + r_bot * math.sin(a), z_base + 8.0)
+            p_top = (cx + r_top * math.cos(a), cy + r_top * math.sin(a), z_base + lat_h)
+            self.add_beam(mast_mat, p_bot, p_top, 2.4, segs=5)
+            legs.append((p_bot, p_top))
+        for b in range(bays):
+            t0 = b / float(bays)
+            t1 = (b + 1) / float(bays)
+            for k in range(3):
+                kn = (k + 1) % 3
+                a0 = tuple(legs[k][0][i] * (1.0 - t0) + legs[k][1][i] * t0 for i in range(3))
+                b0 = tuple(legs[kn][0][i] * (1.0 - t0) + legs[kn][1][i] * t0 for i in range(3))
+                a1 = tuple(legs[k][0][i] * (1.0 - t1) + legs[k][1][i] * t1 for i in range(3))
+                b1 = tuple(legs[kn][0][i] * (1.0 - t1) + legs[kn][1][i] * t1 for i in range(3))
+                self.add_beam(mast_mat, a0, b0, 1.5, segs=4)
+                self.add_beam(mast_mat, a0, b1, 1.3, segs=4)
+
+        self.add_cylinder_z(mast_mat, cx, cy, z_base + lat_h - 10.0, z_base + height, 6.2, 2.6, segs=8)
+        self.add_cylinder_z(dark_mat, cx, cy, z_base + height, z_base + height + 82.0, 1.4, 0.7, segs=6)
+
+        dz = z_base + height * 0.58
+        dx_arm = cx - 22.0
+        self.add_beam(dark_mat, (cx, cy, dz), (dx_arm + 6.0, cy, dz), 2.8, segs=6)
+        self.add_box(dark_mat, dx_arm + 6.0, cy, dz, 10.0, 14.0, 14.0)
+        dish_r = 24.0
+        dish_depth = 8.5
+        segs = 14
+        rings = [(0.0, 0.0), (0.35, 0.14), (0.72, 0.52), (1.0, 1.0)]
+        ring_pts = []
+        for rf, df in rings:
+            rr = dish_r * rf
+            xx = dx_arm - dish_depth * df
+            pts = [(xx, cy + rr * math.cos(2.0 * math.pi * i / segs), dz + rr * math.sin(2.0 * math.pi * i / segs)) for i in range(segs)]
+            ring_pts.append(pts)
+        for ri in range(len(rings) - 1):
+            for i in range(segs):
+                inext = (i + 1) % segs
+                p00, p01 = ring_pts[ri][i], ring_pts[ri][inext]
+                p11, p10 = ring_pts[ri + 1][inext], ring_pts[ri + 1][i]
+                self.add_quad(dark_mat, p00, p01, p11, p10)
+                q00 = (p00[0] + 2.5, p00[1], p00[2])
+                q01 = (p01[0] + 2.5, p01[1], p01[2])
+                q11 = (p11[0] + 2.5, p11[1], p11[2])
+                q10 = (p10[0] + 2.5, p10[1], p10[2])
+                self.add_quad(dark_mat, q01, q00, q10, q11)
+        feed_pt = (dx_arm - dish_depth - 12.0, cy, dz)
+        self.add_beam(dark_mat, (dx_arm, cy, dz), feed_pt, 2.2, segs=6)
+        self.add_box(dark_mat, feed_pt[0] - 2.0, cy, dz, 7.0, 6.0, 6.0)
+        for k in range(3):
+            a = 2.0 * math.pi * k / 3.0
+            rim_pt = (dx_arm - dish_depth * 0.92, cy + dish_r * 0.90 * math.cos(a), dz + dish_r * 0.90 * math.sin(a))
+            self.add_beam(mast_mat, rim_pt, feed_pt, 0.9, segs=4)
+
+        yz = z_base + height * 0.78
+        self.add_beam(mast_mat, (cx + 18.0, cy, yz), (cx - 64.0, cy, yz), 1.8, segs=5)
+        for ex, elen in ((cx + 12.0, 34.0), (cx - 10.0, 30.0), (cx - 32.0, 26.0), (cx - 56.0, 22.0)):
+            self.add_beam(mast_mat, (ex, cy - elen, yz), (ex, cy + elen, yz), 1.0, segs=4)
+        wz = z_base + height * 0.88
+        self.add_beam(mast_mat, (cx, cy, wz), (cx, cy + 36.0, wz), 1.5, segs=4)
+        self.add_cylinder_z(dark_mat, cx, cy + 36.0, wz - 12.0, wz + 68.0, 1.1, 0.6, segs=5)
 
     def add_exterior_stair_tower(self, steel_mat, rail_mat, cx, cy, z0, z1, width=260.0, depth=380.0):
         """Multi-flight exterior steel paddock/fire-escape staircase with landings & handrails."""
@@ -704,15 +772,94 @@ def build_banner_textures():
 #    Local convention: wheel rotates in the X-Z plane (broad circular face looks
 #    along +/-Y so rotating Yaw puts its iconic wheel silhouette toward Main Straight & Casio!)
 # ==============================================================================
-def build_ferris_wheel():
-    b = ObjBuilder()
-    hub_z = 4100.0        # 41 m axle hub height -> top of 50 m wheel reaches 66 m towering over Main Grandstand!
-    r_outer = 2500.0      # 50.0 m diameter outer rim (R = 25.0 m)
-    r_inner = 2240.0      # 44.8 m inner truss ring (2.6 m truss ring depth)
-    r_mid = 1400.0        # Mid stiffening ring
-    r_hub = 320.0         # Central hub drum
-    half_w = 210.0        # Rim axial half-width (+/-2.1 m -> 4.2 m crisp 3D depth)
+def _add_ferris_capsule_gondola(b: ObjBuilder, px: float, py: float, pz: float, accent_mat: str):
+    """Photorealistic chamfered/rounded 12-sided Suzuka Ferris Wheel capsule gondola
+    hanging vertically beneath axle pin (px, py, pz):
+      - Articulated steel hanger yoke (twin curved suspension forks + pivot collar)
+      - Chamfered domed capsule roof + upper ventilation shroud
+      - Wrap-around recessed dark-tinted glazing (ArchGlass -> M_TrackGlassParallax)
+        with slim vertical window mullions & visible dark interior bench silhouette
+      - Rounded chamfered lower capsule hull with subtle desaturated Suzuka accent band
+    """
+    # Articulated steel hanger yoke + central damper collar
+    b.add_beam("DarkSteel", (px, py - 95.0, pz), (px, py + 95.0, pz), 11.0, segs=8)
+    b.add_beam("DarkSteel", (px, py - 68.0, pz), (px, py - 42.0, pz - 102.0), 8.5, segs=8)
+    b.add_beam("DarkSteel", (px, py + 68.0, pz), (px, py + 42.0, pz - 102.0), 8.5, segs=8)
+    b.add_beam("GalvSteel", (px - 22.0, py - 50.0, pz - 56.0), (px + 22.0, py - 50.0, pz - 56.0), 5.0, segs=6)
+    b.add_beam("GalvSteel", (px - 22.0, py + 50.0, pz - 56.0), (px + 22.0, py + 50.0, pz - 56.0), 5.0, segs=6)
+    b.add_cylinder_z("DarkSteel", px, py, pz - 114.0, pz - 94.0, 48.0, 34.0, segs=12)
 
+    # Rounded capsule profile (12-sided super-elliptical horizontal cross-section)
+    segs = 12
+
+    def capsule_ring(z_val: float, rx: float, ry: float):
+        pts = []
+        for i in range(segs):
+            a = 2.0 * math.pi * i / segs
+            ca, sa = math.cos(a), math.sin(a)
+            # Gentle rounded-square superellipse (exp=0.78) reads like real Swiss/Japanese Ferris pods
+            sx = math.copysign(abs(ca) ** 0.78, ca) * rx
+            sy = math.copysign(abs(sa) ** 0.78, sa) * ry
+            pts.append((px + sx, py + sy, z_val))
+        return pts
+
+    def loft(mat_name: str, rings_data):
+        rings = [capsule_ring(z, rx, ry) for z, rx, ry in rings_data]
+        for r in range(len(rings) - 1):
+            for i in range(segs):
+                inext = (i + 1) % segs
+                p00, p01 = rings[r][i], rings[r][inext]
+                p11, p10 = rings[r + 1][inext], rings[r + 1][i]
+                b.add_quad(mat_name, p00, p01, p11, p10, (i / segs, 0.0), ((i + 1) / segs, 0.0), ((i + 1) / segs, 1.0), (i / segs, 1.0))
+
+    # 1. Domed capsule roof (weathered white painted steel)
+    loft("GondolaWhite", [
+        (pz - 108.0,  34.0,  32.0),
+        (pz - 116.0,  92.0,  86.0),
+        (pz - 134.0, 114.0, 106.0),
+        (pz - 146.0, 116.0, 108.0),
+    ])
+    # 2. Recessed panoramic dark-tinted glazing band (ArchGlass)
+    loft("ArchGlass", [
+        (pz - 144.0, 107.0, 100.0),
+        (pz - 188.0, 110.0, 103.0),
+        (pz - 252.0, 108.0, 101.0),
+    ])
+    # 4 slim dark-steel vertical window mullions + sill/header trim frames
+    for m_idx in (1, 4, 7, 10):
+        a = 2.0 * math.pi * m_idx / segs
+        ca, sa = math.cos(a), math.sin(a)
+        mx = px + math.copysign(abs(ca) ** 0.78, ca) * 111.0
+        my = py + math.copysign(abs(sa) ** 0.78, sa) * 104.0
+        b.add_beam("DarkSteel", (mx, my, pz - 142.0), (mx, my, pz - 256.0), 4.2, segs=6)
+    # Visible dark interior bench silhouette & floor recessed behind glazing
+    b.add_box("DarkSteel", px, py, pz - 248.0, 148.0, 136.0, 12.0)
+    b.add_box("DarkSteel", px - 48.0, py, pz - 222.0, 32.0, 116.0, 44.0)
+    b.add_box("DarkSteel", px + 48.0, py, pz - 222.0, 32.0, 116.0, 44.0)
+
+    # 3. Subtle desaturated Suzuka livery accent band around mid-belly waist
+    loft(accent_mat, [
+        (pz - 250.0, 115.0, 108.0),
+        (pz - 284.0, 118.0, 110.0),
+    ])
+    # 4. Rounded chamfered lower capsule hull + dark under-bumper skirt
+    loft("GondolaWhite", [
+        (pz - 284.0, 118.0, 110.0),
+        (pz - 332.0, 110.0, 102.0),
+        (pz - 362.0,  82.0,  76.0),
+    ])
+    loft("DarkSteel", [
+        (pz - 362.0,  82.0,  76.0),
+        (pz - 374.0,  42.0,  38.0),
+        (pz - 376.0,   4.0,   4.0),
+    ])
+
+
+def _append_ferris_base(b: ObjBuilder, hub_z: float):
+    """Static base of Suzuka Hero Ferris Wheel: concrete plaza, boarding pavilion,
+    chamfered concrete anchor piers, smooth 16-segment tubular steel A-frame towers
+    with diagonal cross-bracing gussets, and central stationary axle bearing saddles.
+    """
     # Deep stepped concrete hillside foundation plaza (Z = -450..+120 cm) -> ZERO floating!
     b.add_box("Concrete", 0.0, 0.0, -165.0, 4400.0, 2600.0, 570.0, world_uv=True)
     b.add_box("Concrete", 0.0, 0.0, 155.0, 3900.0, 2100.0, 70.0, world_uv=True)
@@ -720,88 +867,162 @@ def build_ferris_wheel():
     b.add_box("WhiteSteel", 0.0, 0.0, 420.0, 1800.0, 960.0, 460.0)
     b.add_box("ArchGlass", 0.0, -486.0, 430.0, 1500.0, 18.0, 280.0)
     b.add_box("ArchGlass", 0.0, +486.0, 430.0, 1500.0, 18.0, 280.0)
+    for mx in range(-660, 700, 220):
+        b.add_box("DarkSteel", float(mx), -496.0, 430.0, 14.0, 18.0, 290.0)
+        b.add_box("DarkSteel", float(mx), +496.0, 430.0, 14.0, 18.0, 290.0)
     b.add_box("SuzukaRed", 0.0, 0.0, 665.0, 1920.0, 1080.0, 42.0)
+    b.add_handrail("GalvSteel", (-1880.0, -980.0, 190.0), (+1880.0, -980.0, 190.0), height=104.0, post_step=240.0)
+    b.add_handrail("GalvSteel", (-1880.0, +980.0, 190.0), (+1880.0, +980.0, 190.0), height=104.0, post_step=240.0)
 
-    # Twin White Steel A-Frame Support Towers (left & right of the wheel at Y = +/-420..920 cm)
+    # Twin smooth 16-segment White Steel A-Frame Support Towers + concrete anchor piers + cross-bracing gussets
     for sy in (-1.0, +1.0):
-        hub_pt = (0.0, sy * 430.0, hub_z)
-        foot_f = (-1750.0, sy * 920.0, 80.0)
-        foot_b = (+1750.0, sy * 920.0, 80.0)
-        # Concrete pier shoes anchoring A-frame legs
-        for fx in (-1750.0, +1750.0):
-            b.add_box("Concrete", fx, sy * 920.0, -40.0, 380.0, 320.0, 340.0, world_uv=True)
-        # Main heavy tubular A-frame legs
-        b.add_beam("WhiteSteel", foot_f, hub_pt, 78.0, segs=8)
-        b.add_beam("WhiteSteel", foot_b, hub_pt, 78.0, segs=8)
-        # Inner secondary A-frame reinforcement struts
-        b.add_beam("WhiteSteel", (-1320.0, sy * 780.0, 80.0), (0.0, sy * 430.0, hub_z - 360.0), 46.0, segs=6)
-        b.add_beam("WhiteSteel", (+1320.0, sy * 780.0, 80.0), (0.0, sy * 430.0, hub_z - 360.0), 46.0, segs=6)
-        # Horizontal A-frame crossbars
-        for frac in (0.30, 0.58, 0.80):
-            lx = -1750.0 * (1.0 - frac)
-            rx = +1750.0 * (1.0 - frac)
-            ly = sy * (920.0 * (1.0 - frac) + 430.0 * frac)
-            lz = 80.0 * (1.0 - frac) + hub_z * frac
-            b.add_beam("WhiteSteel", (lx, ly, lz), (rx, ly, lz), 38.0, segs=6)
+        hub_pt = (0.0, sy * 435.0, hub_z)
+        foot_f = (-1780.0, sy * 940.0, 120.0)
+        foot_b = (+1780.0, sy * 940.0, 120.0)
+        for fx in (-1780.0, +1780.0):
+            # Stepped chamfered concrete anchor pier + dark-steel anchor shoe collar
+            b.add_box("Concrete", fx, sy * 940.0, -55.0, 440.0, 380.0, 360.0, world_uv=True)
+            b.add_box("Concrete", fx, sy * 940.0, 145.0, 310.0, 270.0, 65.0, world_uv=True)
+            b.add_box("DarkSteel", fx, sy * 940.0, 186.0, 230.0, 200.0, 24.0)
+        # Main heavy 16-segment smooth tubular A-frame legs
+        b.add_beam("WhiteSteel", foot_f, hub_pt, 76.0, segs=16)
+        b.add_beam("WhiteSteel", foot_b, hub_pt, 76.0, segs=16)
+        # Inner secondary tubular reinforcement struts (12-segment)
+        b.add_beam("WhiteSteel", (-1340.0, sy * 790.0, 120.0), (0.0, sy * 435.0, hub_z - 380.0), 42.0, segs=12)
+        b.add_beam("WhiteSteel", (+1340.0, sy * 790.0, 120.0), (0.0, sy * 435.0, hub_z - 380.0), 42.0, segs=12)
 
-    # Central steel axle shaft & iconic Suzuka crimson-white circular hub medallion
-    b.add_beam("DarkSteel", (0.0, -520.0, hub_z), (0.0, +520.0, hub_z), 125.0, segs=12)
-    b.add_beam("SuzukaRed", (0.0, -480.0, hub_z), (0.0, +480.0, hub_z), r_hub * 0.72, segs=16)
-    b.add_beam("WhiteSteel", (0.0, -340.0, hub_z), (0.0, +340.0, hub_z), r_hub, segs=18)
+        # Horizontal crossbars & diagonal X-bracing gussets across A-frame tiers
+        tier_fracs = (0.24, 0.48, 0.70, 0.86)
+        tier_pts = []
+        for frac in tier_fracs:
+            lx = -1780.0 * (1.0 - frac)
+            rx = +1780.0 * (1.0 - frac)
+            ly = sy * (940.0 * (1.0 - frac) + 435.0 * frac)
+            lz = 120.0 * (1.0 - frac) + hub_z * frac
+            b.add_beam("WhiteSteel", (lx, ly, lz), (rx, ly, lz), 32.0, segs=12)
+            tier_pts.append(((lx, ly, lz), (rx, ly, lz)))
+        for ti in range(len(tier_pts) - 1):
+            l0, r0 = tier_pts[ti]
+            l1, r1 = tier_pts[ti + 1]
+            # Diagonal steel gusset X-bracing between A-frame bays
+            b.add_beam("GalvSteel", l0, r1, 16.0, segs=8)
+            b.add_beam("GalvSteel", r0, l1, 16.0, segs=8)
 
-    # Dual Outer & Inner Circular Truss Rims + 32 Spokes + Cross-Bracing + 28 Pastel Motorsport Gondolas
+        # Stationary steel axle bearing pillow block & saddle at top of A-frame
+        b.add_box("DarkSteel", 0.0, sy * 435.0, hub_z - 40.0, 260.0, 145.0, 240.0)
+        b.add_beam("GalvSteel", (-160.0, sy * 435.0, hub_z - 140.0), (+160.0, sy * 435.0, hub_z - 140.0), 22.0, segs=10)
+
+    # Stationary central steel axle shaft spanning twin bearings
+    b.add_beam("DarkSteel", (0.0, -525.0, hub_z), (0.0, +525.0, hub_z), 118.0, segs=16)
+
+
+def _append_ferris_rotor(b: ObjBuilder, hub_z: float):
+    """Rotating steel wheel structure (hub medallion + 16-seg outer/inner/mid rims
+    + 28 radial tubular spokes + diagonal truss webbing + fine tension cables + hanger pins).
+    When hub_z == 0.0, rotor is centered at local origin (0,0,0) for clean rotation around local Y!
+    """
+    r_outer = 2500.0
+    r_inner = 2230.0
+    r_mid = 1420.0
+    r_hub = 320.0
+    half_w = 215.0
+
+    # Central crimson-white hub medallion rotating with spokes
+    b.add_beam("SuzukaRed", (0.0, -455.0, hub_z), (0.0, +455.0, hub_z), r_hub * 0.70, segs=24)
+    b.add_beam("WhiteSteel", (0.0, -330.0, hub_z), (0.0, +330.0, hub_z), r_hub, segs=24)
+
     num_spokes = 28
-    gondola_mats = [
-        "GondolaRed",
-        "GondolaSakura",
-        "GondolaSky",
-        "GondolaGold",
-        "GondolaMint",
-        "GondolaWhite",
-    ]
     for i in range(num_spokes):
         a0 = 2.0 * math.pi * i / num_spokes
         a1 = 2.0 * math.pi * (i + 1) / num_spokes
         c0, s0 = math.cos(a0), math.sin(a0)
         c1, s1 = math.cos(a1), math.sin(a1)
 
-        # Dual rim planes (front & back Y = +/-half_w)
         for sy in (-half_w, +half_w):
-            # Outer primary rim chord
+            # Smooth 16-segment outer & 12-segment inner tubular rim rings
             b.add_beam("WhiteSteel", (c0 * r_outer, sy, hub_z + s0 * r_outer),
-                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 36.0, segs=6)
-            # Inner secondary truss rim chord
-            b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.85, hub_z + s0 * r_inner),
-                       (c1 * r_inner, sy * 0.85, hub_z + s1 * r_inner), 26.0, segs=6)
+                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 34.0, segs=16)
+            b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.86, hub_z + s0 * r_inner),
+                       (c1 * r_inner, sy * 0.86, hub_z + s1 * r_inner), 24.0, segs=12)
             # Mid stiffening tension ring
-            b.add_beam("WhiteSteel", (c0 * r_mid, sy * 0.65, hub_z + s0 * r_mid),
-                       (c1 * r_mid, sy * 0.65, hub_z + s1 * r_mid), 18.0, segs=5)
-            # Radial tension spoke from hub to outer rim
-            b.add_beam("WhiteSteel", (c0 * r_hub, sy * 0.55, hub_z + s0 * r_hub),
-                       (c0 * r_outer, sy, hub_z + s0 * r_outer), 16.0, segs=5)
-            # Diagonal rim truss web strut
-            b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.85, hub_z + s0 * r_inner),
-                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 14.0, segs=4)
+            b.add_beam("WhiteSteel", (c0 * r_mid, sy * 0.66, hub_z + s0 * r_mid),
+                       (c1 * r_mid, sy * 0.66, hub_z + s1 * r_mid), 16.0, segs=10)
+            # Primary radial tubular spoke
+            b.add_beam("WhiteSteel", (c0 * r_hub, sy * 0.56, hub_z + s0 * r_hub),
+                       (c0 * r_outer, sy, hub_z + s0 * r_outer), 15.0, segs=10)
+            # Rim truss radial & diagonal cross-bracing struts
+            b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.86, hub_z + s0 * r_inner),
+                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 11.5, segs=8)
+            b.add_beam("GalvSteel", (c0 * r_outer, sy, hub_z + s0 * r_outer),
+                       (c1 * r_inner, sy * 0.86, hub_z + s1 * r_inner), 8.5, segs=6)
+            # Fine radial steel tension cable spanning hub -> mid ring (every alternate bay)
+            if i % 2 == 0:
+                b.add_beam("GalvSteel", (c0 * r_hub, sy * 0.56, hub_z + s0 * r_hub),
+                           (c1 * r_mid, sy * 0.66, hub_z + s1 * r_mid), 4.8, segs=6)
 
-        # Axial cross-bars connecting front & back rim rings (gondola hanger axles)
+        # Axial cross-bars connecting front & back rim rings (gondola hanger axle + inner truss tie)
         px = c0 * r_outer
         pz = hub_z + s0 * r_outer
-        b.add_beam("WhiteSteel", (px, -half_w, pz), (px, +half_w, pz), 20.0, segs=5)
-        b.add_beam("WhiteSteel", (c0 * r_inner, -half_w * 0.85, hub_z + s0 * r_inner),
-                   (c0 * r_inner, +half_w * 0.85, hub_z + s0 * r_inner), 16.0, segs=4)
+        b.add_beam("WhiteSteel", (px, -half_w, pz), (px, +half_w, pz), 18.0, segs=10)
+        b.add_beam("WhiteSteel", (c0 * r_inner, -half_w * 0.86, hub_z + s0 * r_inner),
+                   (c0 * r_inner, +half_w * 0.86, hub_z + s0 * r_inner), 14.0, segs=8)
+        b.add_beam("GalvSteel", (c0 * r_inner, -half_w * 0.86, hub_z + s0 * r_inner),
+                   (c1 * r_inner, +half_w * 0.86, hub_z + s1 * r_inner), 7.0, segs=6)
 
-        # Suspended Pastel Motorsport Gondola hanging vertically beneath (px, 0, pz)!
-        g_mat = gondola_mats[i % len(gondola_mats)]
-        # Hanger arm
-        b.add_beam("DarkSteel", (px, 0.0, pz), (px, 0.0, pz - 115.0), 14.0, segs=4)
-        # Gondola roof cap
-        b.add_box(g_mat, px, 0.0, pz - 122.0, 220.0, 210.0, 38.0)
-        # Panoramic tinted cabin glazing
-        b.add_box("ArchGlass", px, 0.0, pz - 205.0, 204.0, 196.0, 130.0)
-        # Lower painted cabin hull (bright pastel motorsport accent visible from 750 m!)
-        b.add_box(g_mat, px, 0.0, pz - 320.0, 228.0, 218.0, 128.0)
 
-    return b.write(OUT / "SM_SuzukaFerrisWheel.obj")
+def build_ferris_wheel():
+    """Wave 2C Photorealistic Suzuka Hero Ferris Wheel:
+      - SM_SuzukaFerrisWheel_Base: Static Nanite concrete plaza, boarding pavilion, 16-seg tubular A-frame + cross-bracing
+      - SM_SuzukaFerrisWheel_Rotor: Pivot-centered (0,0,0) Nanite wheel rims, spokes & tension cables for smooth slow rotation
+      - SM_SuzukaFerrisWheel_Gondola_{White,Silver,Crimson,Slate}: 4 authentic desaturated rounded capsule gondola variants
+        (predominantly weathered white/silver with subtle muted crimson/slate/champagne accent bands — ZERO pastel LEGO!)
+      - SM_SuzukaFerrisWheel: Combined static fallback mesh (preserves registry prewarm & legacy references)
+    """
+    hub_z = 4100.0
+    r_outer = 2500.0
+    counts = {}
+
+    # 1. Static Base
+    b_base = ObjBuilder()
+    _append_ferris_base(b_base, hub_z)
+    counts["SM_SuzukaFerrisWheel_Base"] = b_base.write(OUT / "SM_SuzukaFerrisWheel_Base.obj")
+
+    # 2. Rotating Wheel Rotor (centered at axle origin 0,0,0!)
+    b_rotor = ObjBuilder()
+    _append_ferris_rotor(b_rotor, 0.0)
+    counts["SM_SuzukaFerrisWheel_Rotor"] = b_rotor.write(OUT / "SM_SuzukaFerrisWheel_Rotor.obj")
+
+    # 3. Four authentic desaturated Suzuka gondola capsule variants (pivoted at hanger axle 0,0,0!)
+    for suffix, mat_name in (
+        ("White", "GondolaWhite"),
+        ("Silver", "GondolaSilver"),
+        ("Crimson", "GondolaRed"),
+        ("Slate", "GondolaSlate"),
+        ("Champagne", "GondolaChampagne"),
+    ):
+        b_g = ObjBuilder()
+        _add_ferris_capsule_gondola(b_g, 0.0, 0.0, 0.0, mat_name)
+        counts[f"SM_SuzukaFerrisWheel_Gondola_{suffix}"] = b_g.write(
+            OUT / f"SM_SuzukaFerrisWheel_Gondola_{suffix}.obj"
+        )
+
+    # 4. Combined static SM_SuzukaFerrisWheel (for registry prewarm & static inspection)
+    b_full = ObjBuilder()
+    _append_ferris_base(b_full, hub_z)
+    _append_ferris_rotor(b_full, hub_z)
+    # Predominantly weathered white/silver cabins with subtle muted crimson/slate/champagne accents
+    accent_pattern = [
+        "GondolaWhite", "GondolaSilver", "GondolaWhite", "GondolaRed",
+        "GondolaWhite", "GondolaSilver", "GondolaSlate", "GondolaWhite",
+        "GondolaChampagne", "GondolaSilver",
+    ]
+    for i in range(28):
+        a0 = 2.0 * math.pi * i / 28
+        px = math.cos(a0) * r_outer
+        pz = hub_z + math.sin(a0) * r_outer
+        _add_ferris_capsule_gondola(b_full, px, 0.0, pz, accent_pattern[i % len(accent_pattern)])
+    counts["SM_SuzukaFerrisWheel"] = b_full.write(OUT / "SM_SuzukaFerrisWheel.obj")
+    return counts
 
 
 # ==============================================================================
@@ -809,7 +1030,7 @@ def build_ferris_wheel():
 # ==============================================================================
 def build_landmarks():
     counts = {}
-    counts["SM_SuzukaFerrisWheel"] = build_ferris_wheel()
+    counts.update(build_ferris_wheel())
 
     # (A) Authentic Suzuka Multi-Tier FIA Pit Building & Garages (96 m x 19 m x 15.6 m) — WAVE 2B OVERHAUL!
     #     FRONT faces -Y in OBJ (= +Y in UE -> faces toward Main Straight when placed on Right/SW side!)

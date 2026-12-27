@@ -1,0 +1,31 @@
+ATTRIBUTION - Sketchfab model
+=============================
+Title:          Realistic HD Norway spruce (17/43)
+Author:         PlantCatalog (@PlantCatalog)
+Author profile: https://sketchfab.com/PlantCatalog
+Model URL:      https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb
+Model UID:      652321a0e80c4bb3a36dbe6c9542e3cb
+License:        CC Attribution (slug: by)
+License URL:    http://creativecommons.org/licenses/by/4.0/
+Requirements:   Author must be credited. Commercial use is allowed.
+Policy:         PREFERRED - Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md.
+Downloaded:     2026-12-27T07:03:40Z (UTC) from Sketchfab
+Format:         gltf (archive 61.1 MiB)
+Model file:     scene.gltf
+Package:        27 file(s), 64.0 MiB (plus ATTRIBUTION.txt/ATTRIBUTION.json)
+glTF check:     OK
+  generator:    Sketchfab-16.14.0
+  meshes:       13  triangles: 67,069  vertices: 79,480
+  materials:    13  textures: 24  images: 24
+  animations:   0  skins: 0
+
+Attribution text
+----------------
+"Realistic HD Norway spruce (17/43)" by PlantCatalog (https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.
+
+Credits markdown (for CREDITS.md when this model is adopted)
+-----------------------------------------------------------
+[Realistic HD Norway spruce (17/43)](https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb) by [PlantCatalog](https://sketchfab.com/PlantCatalog) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/).
+
+Keep this file with any copy, conversion or derivative of the model.
+Generated automatically by Tools/Sketchfab/sketchfab.py.

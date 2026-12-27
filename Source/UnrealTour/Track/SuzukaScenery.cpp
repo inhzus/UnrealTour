@@ -4,6 +4,7 @@
 #include "SuzukaSurveyMeta.h"
 #include "TourTrack.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "ProceduralMeshComponent.h"
 
@@ -221,7 +222,7 @@ void BuildSuzukaScenery(
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens, CatchFences;
     TArray<FTransform> FerrisWheels, PitBuildings, ControlTowers, MainStands, BankStands;
     TArray<FTransform> StartGantries, BridgeArches;
-    TArray<FTransform> NearCedar, NearPine, NearMaple, NearBirch, MidCedar, MidPine, MidMaple, MidBirch, FarCedar, FarPine, FarMaple, Shrubs;
+    TArray<FTransform> NearCedar, NearPine, NearMaple, NearBirch, MidCedar, MidPine, MidMaple, MidBirch, FarClusters, FarMaple, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSuzuka;
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles & paddock hero props
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans;
@@ -552,10 +553,10 @@ void BuildSuzukaScenery(
         ForestExclusions.Add({FVector2D(Base.X, Base.Y), ExclRadiusCm});
     };
 
-    // (a) HERO ICONIC SUZUKA FERRIS WHEEL (50 m diameter wheel on 60 m white steel A-frame tower!)
+    // (a) HERO ICONIC SUZUKA FERRIS WHEEL (Wave 2C Photorealistic Split Static Base + Slowly Rotating Wheel!)
     //     Positioned cleanly on the NE skyline past the Main Grandstand / Casio-Paddock park at
     //     (X = +925 m, Y = +175 m), 89 m clear of every track edge, oriented Yaw = +66 deg so the
-    //     full circular spoked wheel & 28 pastel motorsport gondolas read unmistakably in open sky
+    //     full circular spoked wheel & 28 chamfered weathered capsules read unmistakably in open sky
     //     from the Starting Grid, Main Grandstand, Casio Triangle AND Hero Showcase Camera 0!
     {
         constexpr double WheelX = 92500.0;
@@ -661,16 +662,19 @@ void BuildSuzukaScenery(
     ForestExclusions.Add({FVector2D(84500.0, 14500.0), 6800.0});
 
     // -----------------------------------------------------------------------
-    // 8. Japanese Autumn Afternoon Foliage (<= 7,500 Solid Opaque Nanite ISM Trees)
-    //    Deep Japanese Cedars (Sugi/Hinoki) & Pines (Akamatsu) with tasteful ~14% warm
-    //    autumn Momiji Maple & Golden Ginkgo accents framing Esses, Dunlop, Degner,
-    //    Hairpin, 200R & Spoon hillsides!
+    // 8. Wave 2C Japanese Autumn Afternoon Foliage (<= 7,200 instances, 100% CC-BY Botanical
+    //    + 4-Tree Fused Mie Canopy Clusters — ZERO legacy opaque procedural trees!)
+    //    Dense Japanese Sugi Cedars & Pines with tasteful ~14% desaturated autumn Momiji
+    //    Maple accents framing Esses, Dunlop, Degner, Hairpin, 200R, Spoon & Main Grandstand hills!
     // -----------------------------------------------------------------------
     {
         FRandomStream Rng(58072026);
-        constexpr double CellCm = 940.0; // 9.4 m spatial thinning -> lush Mie hills within <= 7,200 cap
+        constexpr double CellCm = 880.0;        // 8.8 m spatial thinning for dense near/mid hillside walls
+        constexpr double ClusterCellCm = 1650.0; // 16.5 m spatial thinning for 4-tree fused Mie hillside clusters
         TSet<FIntPoint> Occupied;
+        TSet<FIntPoint> OccupiedClusters;
         Occupied.Reserve(7600);
+        OccupiedClusters.Reserve(3200);
         int32 TotalTreeCount = 0;
 
         auto IsClearForTree = [&](double X, double Y, double MinBorderM, double MinBarrierM) -> bool
@@ -689,70 +693,101 @@ void BuildSuzukaScenery(
         auto TryPlantTree = [&](double X, double Y, double HeightCm, bool bCastShadow, bool bTryShrub)
         {
             if (TotalTreeCount >= SuzukaMaxAutumnTrees) return;
-            const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
-            if (Occupied.Contains(Key)) return;
             bool bCov = false;
             const double FallbackM = Survey.FallbackHeightM(X, Y, bCov);
             if (!bCov) return;
+            const double BorderM = SuzukaMask.BorderDistM(X, Y);
+            const bool bUseSingleTree = bCastShadow || (BorderM < 115.0);
+            if (bUseSingleTree)
+            {
+                const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
+                if (Occupied.Contains(Key)) return;
+                Occupied.Add(Key);
+            }
+            else
+            {
+                const FIntPoint CKey(FMath::FloorToInt32(X / ClusterCellCm), FMath::FloorToInt32(Y / ClusterCellCm));
+                if (OccupiedClusters.Contains(CKey)) return;
+                OccupiedClusters.Add(CKey);
+            }
             const double GroundCm = EvalSuzukaTerrainZCm(Survey, TerrainEval, X, Y, FallbackM * 100.0);
-            Occupied.Add(Key);
             ++TotalTreeCount;
 
-            const double BorderM = SuzukaMask.BorderDistM(X, Y);
-            const bool bUseBotanical = bCastShadow || (BorderM < 115.0);
-            const double ScaleZ = bUseBotanical ? (HeightCm / 1000.0) : (HeightCm / 1200.0);
-            const double ScaleXY = ScaleZ * Rng.FRandRange(0.84, 1.16);
+            const double ScaleZ = HeightCm / 1000.0;
+            const double ScaleXY = ScaleZ * Rng.FRandRange(0.92, 1.22);
             const FRotator Rot(Rng.FRandRange(-2.0, 2.0), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.0, 2.0));
             // Embed root -65 cm into Mie hillside terrain so zero trunks ever float on slopes
             const FVector Loc(X, Y, GroundCm - 65.0);
 
             const float SpeciesRoll = Rng.FRand();
-            // Wave 2A: Near-track (< 75 m) shadow-casting + Mid-ground (75..115 m) shadowless Sketchfab CC-BY
-            // Japanese Sugi Cedar, Scots Pine, Desaturated Autumn Maple & Silver Birch; distant (>= 115 m) Mie canopy!
-            if (SpeciesRoll < 0.14f)
+            if (bUseSingleTree)
             {
-                const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.96, ScaleXY * 0.96, ScaleZ * 0.88));
-                if (bCastShadow) NearMaple.Add(Xf);
-                else if (bUseBotanical) MidMaple.Add(Xf);
-                else FarMaple.Add(Xf);
-                ++OutStats.AutumnMaples;
-            }
-            else if (bUseBotanical && SpeciesRoll < 0.20f)
-            {
-                const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.92, ScaleXY * 0.92, ScaleZ * 0.92));
-                if (bCastShadow) NearBirch.Add(Xf);
-                else MidBirch.Add(Xf);
-            }
-            else if (SpeciesRoll < 0.44f)
-            {
-                const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
-                if (bCastShadow) NearPine.Add(Xf);
-                else if (bUseBotanical) MidPine.Add(Xf);
-                else FarPine.Add(Xf);
+                if (SpeciesRoll < 0.14f)
+                {
+                    const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.96, ScaleXY * 0.96, ScaleZ * 0.88));
+                    if (bCastShadow) NearMaple.Add(Xf);
+                    else MidMaple.Add(Xf);
+                    ++OutStats.AutumnMaples;
+                }
+                else if (SpeciesRoll < 0.20f)
+                {
+                    const FTransform Xf(Rot, Loc, FVector(ScaleXY * 0.90, ScaleXY * 0.90, ScaleZ * 0.90));
+                    if (bCastShadow) NearBirch.Add(Xf);
+                    else MidBirch.Add(Xf);
+                }
+                else if (SpeciesRoll < 0.42f)
+                {
+                    const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                    if (bCastShadow) NearPine.Add(Xf);
+                    else MidPine.Add(Xf);
+                }
+                else
+                {
+                    const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                    if (bCastShadow) NearCedar.Add(Xf);
+                    else MidCedar.Add(Xf);
+                }
             }
             else
             {
-                const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
-                if (bCastShadow) NearCedar.Add(Xf);
-                else if (bUseBotanical) MidCedar.Add(Xf);
-                else FarCedar.Add(Xf);
+                // Wave 2C Distant (>= 115 m) 4-tree fused dense Japanese Sugi Cedar canopy cluster
+                // + occasional desaturated CC-BY Autumn Maple accents (ZERO legacy opaque procedural meshes!)
+                const double CScaleZ = HeightCm / 1050.0;
+                const double CScaleXY = CScaleZ * Rng.FRandRange(0.96, 1.24);
+                FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0), Loc, FVector(CScaleXY, CScaleXY, CScaleZ));
+                if (SpeciesRoll < 0.16f && TotalTreeCount < SuzukaMaxAutumnTrees)
+                {
+                    const double MX = X + Rng.FRandRange(-420.0, 420.0);
+                    const double MY = Y + Rng.FRandRange(-420.0, 420.0);
+                    const double MGroundCm = EvalSuzukaTerrainZCm(Survey, TerrainEval, MX, MY, GroundCm);
+                    FarMaple.Emplace(Rot, FVector(MX, MY, MGroundCm - 65.0), FVector(ScaleXY * 1.05, ScaleXY * 1.05, ScaleZ * 0.92));
+                    ++OutStats.AutumnMaples;
+                    ++TotalTreeCount;
+                }
             }
 
-            if (bTryShrub && Shrubs.Num() < 900 && Rng.FRand() < 0.34)
+            // Cluster wide spreading woodland bushes around near-track conifer bases!
+            if (bTryShrub && Shrubs.Num() < 1400 && Rng.FRand() < 0.72)
             {
-                const double SX = X + Rng.FRandRange(-340.0, 340.0);
-                const double SY = Y + Rng.FRandRange(-340.0, 340.0);
-                if (IsClearForTree(SX, SY, 7.5, 5.5))
+                const int32 BushCount = (Rng.FRand() < 0.45) ? 2 : 1;
+                for (int32 Bi = 0; Bi < BushCount && Shrubs.Num() < 1400; ++Bi)
                 {
-                    bool bSCov = false;
-                    const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
-                    if (bSCov)
+                    const double Ang = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
+                    const double Dist = Rng.FRandRange(110.0, 310.0);
+                    const double SX = X + FMath::Cos(Ang) * Dist;
+                    const double SY = Y + FMath::Sin(Ang) * Dist;
+                    if (IsClearForTree(SX, SY, 7.2, 5.2))
                     {
-                        const double SGroundCm = EvalSuzukaTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
-                        const double SS = Rng.FRandRange(0.75, 1.40);
-                        Shrubs.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0),
-                                       FVector(SX, SY, SGroundCm - 24.0),
-                                       FVector(SS, SS, SS * Rng.FRandRange(0.8, 1.2)));
+                        bool bSCov = false;
+                        const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
+                        if (bSCov)
+                        {
+                            const double SGroundCm = EvalSuzukaTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
+                            const double SS = Rng.FRandRange(0.85, 1.38);
+                            Shrubs.Emplace(FRotator(Rng.FRandRange(-3.0, 3.0), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-3.0, 3.0)),
+                                           FVector(SX, SY, SGroundCm - 18.0),
+                                           FVector(SS, SS, SS * Rng.FRandRange(0.82, 1.18)));
+                        }
                     }
                 }
             }
@@ -768,20 +803,23 @@ void BuildSuzukaScenery(
             int32 StepRows;
         };
         static constexpr FSuzukaForestCorridor Corridors[] = {
+            // Distant forested hillside backdrop behind Main Grandstands (keeps Ferris Wheel sightline open via exclusions!)
+            {5460.0, 5806.0, 1, 58.0, 92.0, 235.0, 6},
+            {   0.0,  420.0, 1, 58.0, 92.0, 235.0, 6},
             // T1-T2 outer hillside backdrop
-            { 420.0,  760.0, 1, 24.0, 62.0, 185.0, 6},
+            { 420.0,  760.0, 1, 24.0, 62.0, 200.0, 5},
             // T3-T6 S-Curves & T7 Dunlop: Iconic lush Japanese forested hillsides framing the Esses!
-            { 760.0, 1920.0, 3, 12.0, 58.0, 195.0, 5},
+            { 760.0, 1920.0, 3, 12.0, 58.0, 210.0, 4},
             // T8-T9 Degner 1 & 2 wooded cutting (stops before Underpass exclusion circle!)
-            {1920.0, 2245.0, 3, 12.0, 56.0, 190.0, 5},
+            {1920.0, 2245.0, 3, 12.0, 56.0, 200.0, 5},
             // T10-T11 Hairpin wooded hillside bowl (after Underpass)
-            {2385.0, 2820.0, 3, 14.0, 62.0, 195.0, 5},
+            {2385.0, 2820.0, 3, 14.0, 62.0, 205.0, 5},
             // T12 200R & T13-T14 Spoon Curve: Deep Mie Prefecture cedar/pine & autumn maple hills!
-            {2820.0, 3960.0, 3, 12.0, 64.0, 220.0, 5},
+            {2820.0, 3960.0, 3, 12.0, 64.0, 225.0, 5},
             // Back Straight wooded corridor approaching Crossover Bridge (stops before Bridge exclusion!)
-            {3960.0, 4590.0, 3, 12.0, 60.0, 200.0, 5},
+            {3960.0, 4590.0, 3, 12.0, 60.0, 210.0, 5},
             // T15 130R outer & Casio distant hill backdrop
-            {4790.0, 5110.0, 3, 18.0, 64.0, 185.0, 6},
+            {4790.0, 5110.0, 3, 18.0, 64.0, 200.0, 5},
         };
 
         for (const FSuzukaForestCorridor& C : Corridors)
@@ -828,19 +866,19 @@ void BuildSuzukaScenery(
             }
         }
 
-        // Pass B: Broad Mie Prefecture Rolling Hillside Wooded Patches (shadowless Nanite ISM)
+        // Pass B: Broad Mie Prefecture Rolling Hillside Wooded Patches (shadowless 4-tree Nanite canopy clusters!)
         const FBox Bounds = Survey.BoundsCm;
-        constexpr double GridStepCm = 3500.0;
+        constexpr double GridStepCm = 3300.0; // 33 m grid with 13.0 m 4-tree Sugi clusters -> lush unbroken Mie hills at <=14 ms GPU!
         for (double Y = Bounds.Min.Y - 20000.0; Y <= Bounds.Max.Y + 20000.0 && TotalTreeCount < SuzukaMaxAutumnTrees; Y += GridStepCm)
         {
             for (double X = Bounds.Min.X - 20000.0; X <= Bounds.Max.X + 20000.0 && TotalTreeCount < SuzukaMaxAutumnTrees; X += GridStepCm)
             {
                 const double NVal = FMath::PerlinNoise2D(FVector2D(X, Y) / 26000.0);
-                if (NVal < -0.14) continue;
-                const double PX = X + Rng.FRandRange(-1250.0, 1250.0);
-                const double PY = Y + Rng.FRandRange(-1250.0, 1250.0);
+                if (NVal < -0.20) continue;
+                const double PX = X + Rng.FRandRange(-1050.0, 1050.0);
+                const double PY = Y + Rng.FRandRange(-1050.0, 1050.0);
                 if (!IsClearForTree(PX, PY, 22.0, 18.0)) continue;
-                TryPlantTree(PX, PY, Rng.FRandRange(1150.0, 2000.0), false, false);
+                TryPlantTree(PX, PY, Rng.FRandRange(1200.0, 2050.0), false, false);
             }
         }
     }
@@ -872,8 +910,86 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaDrainageGrate.SM_SuzukaDrainageGrate"),             DrainageGrates, false, 24000,  40000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaBigScreen.SM_SuzukaBigScreen"),                     BigScreens,     true,      0,      0, false, false);
 
-    // Hero Suzuka Landmarks & Crossover Bridge Finish (Static Nanite ISM, Static VSM shadow cache!)
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel.SM_SuzukaFerrisWheel"),                 FerrisWheels,   true, 0, 0, false, true);
+    // Wave 2C Hero Suzuka Ferris Wheel: Static Nanite Base + Slowly Rotating Nanite Rotor + 28 Upright Capsule Gondolas!
+    // (Zero WPO shimmer, zero VSM shadow invalidation on moving rotor/gondolas -> RenderStability <= 1.40 preserved!)
+    if (!FerrisWheels.IsEmpty())
+    {
+        UStaticMesh* BaseMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Base.SM_SuzukaFerrisWheel_Base"));
+        UStaticMesh* RotorMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Rotor.SM_SuzukaFerrisWheel_Rotor"));
+        if (BaseMesh && RotorMesh)
+        {
+            PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Base.SM_SuzukaFerrisWheel_Base"), FerrisWheels, true, 0, 0, false, true);
+
+            const FTransform& WheelXf = FerrisWheels[0];
+            constexpr double HubZCm = 4100.0;
+            constexpr double RimRadiusCm = 2500.0;
+            constexpr int32 NumGondolas = 28;
+            const FTransform HubWorldXf(WheelXf.GetRotation(), WheelXf.GetLocation() + FVector(0.0, 0.0, HubZCm), FVector::OneVector);
+
+            auto* RotorComp = NewObject<UStaticMeshComponent>(&Track, TEXT("SuzukaFerrisRotor"));
+            RotorComp->SetMobility(EComponentMobility::Movable);
+            RotorComp->SetupAttachment(VisualRoot);
+            RotorComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            RotorComp->SetGenerateOverlapEvents(false);
+            RotorComp->SetCanEverAffectNavigation(false);
+            RotorComp->SetCastShadow(false); // Static Base casts VSM shadow; rotor stays zero-VSM-invalidation!
+            RotorComp->bVisibleInRayTracing = false;
+            RotorComp->bAffectDistanceFieldLighting = false;
+            RotorComp->SetStaticMesh(RotorMesh);
+            RotorComp->SetWorldTransform(HubWorldXf);
+            RotorComp->RegisterComponent();
+
+            // Predominantly weathered white/silver cabins with subtle muted crimson/slate/champagne accent bands
+            static const TCHAR* GondolaAssets[5] = {
+                TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_White.SM_SuzukaFerrisWheel_Gondola_White"),
+                TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Silver.SM_SuzukaFerrisWheel_Gondola_Silver"),
+                TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Crimson.SM_SuzukaFerrisWheel_Gondola_Crimson"),
+                TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Slate.SM_SuzukaFerrisWheel_Gondola_Slate"),
+                TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Champagne.SM_SuzukaFerrisWheel_Gondola_Champagne"),
+            };
+            static constexpr int32 Pattern[10] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
+
+            UStaticMesh* GondolaMeshes[5] = {};
+            for (int32 G = 0; G < 5; ++G)
+            {
+                GondolaMeshes[G] = LoadObject<UStaticMesh>(nullptr, GondolaAssets[G]);
+            }
+
+            TArray<UStaticMeshComponent*> GondolaComps;
+            GondolaComps.Reserve(NumGondolas);
+            const FQuat HubRot = HubWorldXf.GetRotation();
+            const FVector HubLoc = HubWorldXf.GetLocation();
+            for (int32 SlotIdx = 0; SlotIdx < NumGondolas; ++SlotIdx)
+            {
+                UStaticMesh* GMesh = GondolaMeshes[Pattern[SlotIdx % 10]];
+                if (!GMesh)
+                {
+                    GondolaComps.Add(nullptr);
+                    continue;
+                }
+                auto* GComp = NewObject<UStaticMeshComponent>(&Track);
+                GComp->SetMobility(EComponentMobility::Movable);
+                GComp->SetupAttachment(VisualRoot);
+                GComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                GComp->SetGenerateOverlapEvents(false);
+                GComp->SetCanEverAffectNavigation(false);
+                GComp->SetCastShadow(false);
+                GComp->bVisibleInRayTracing = false;
+                GComp->bAffectDistanceFieldLighting = false;
+                GComp->SetStaticMesh(GMesh);
+                const double A = UE_DOUBLE_TWO_PI * double(SlotIdx) / double(NumGondolas);
+                const FVector WorldPin = HubLoc + HubRot.RotateVector(FVector(FMath::Cos(A) * RimRadiusCm, 0.0, FMath::Sin(A) * RimRadiusCm));
+                GComp->SetWorldTransform(FTransform(HubRot, WorldPin, FVector::OneVector));
+                GComp->RegisterComponent();
+                GondolaComps.Add(GComp);
+            }
+            Track.RegisterSuzukaFerrisWheel(RotorComp, HubWorldXf, MoveTemp(GondolaComps));
+        }
+        else
+        {
+            PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel.SM_SuzukaFerrisWheel"), FerrisWheels, true, 0, 0, false, true);
+        }
+    }
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaPitBuilding.SM_SuzukaPitBuilding"),                 PitBuildings,   true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaRaceControlTower.SM_SuzukaRaceControlTower"),       ControlTowers,  true, 0, 0, false, true);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaMainGrandstand.SM_SuzukaMainGrandstand"),           MainStands,     true, 0, 0, false, true);
@@ -882,8 +998,8 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaCatchFence.SM_SuzukaCatchFence"),                   CatchFences,    false, 65000, 95000, false, false);
 
-    // Wave 2A: Near-track (< 75 m) Shadow-Casting + Mid-ground (75..115 m) Shadowless Curated Sketchfab CC-BY
-    // Botanical Japanese Sugi Cedar, Scots Pine, Desaturated Autumn Maple & Silver Birch + Distant (>= 115 m) Mie Canopy!
+    // Wave 2C: 100% Curated CC-BY Botanical Nanite Foliage + 4-Tree Fused Mie Canopy Clusters
+    //          (ZERO legacy opaque procedural SM_SuzukaJapaneseCedar / Pine / AutumnMaple!)
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSugiCedar.SM_BotanicalSugiCedar"),     NearCedar, true,  0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,  true,  0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), NearMaple, true,  0, 0, false, false);
@@ -892,9 +1008,8 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     MidPine,   false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), MidMaple,  false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirch,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapaneseCedar.SM_SuzukaJapaneseCedar"), FarCedar,  false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaJapanesePine.SM_SuzukaJapanesePine"),   FarPine,   false, 0, 0, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Foliage/SM_SuzukaAutumnMaple.SM_SuzukaAutumnMaple"),     FarMaple,  false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalConiferCluster_Mie.SM_BotanicalConiferCluster_Mie"), FarClusters, false, 0, 0, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalAutumnMaple.SM_BotanicalAutumnMaple"), FarMaple,  false, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),             Shrubs,    false, 55000, 82000, false, false);
 
     // Wave 2A FIA Trackside Non-Trademarked Armco Sponsor Boards (Nanite ISM, zero collision)
@@ -1032,7 +1147,7 @@ void BuildSuzukaScenery(
     OutStats.Landmarks = FerrisWheels.Num() + PitBuildings.Num() + ControlTowers.Num()
         + MainStands.Num() + BankStands.Num() + StartGantries.Num() + BridgeArches.Num();
     OutStats.NearTrees = NearCedar.Num() + NearPine.Num() + NearMaple.Num() + NearBirch.Num();
-    OutStats.FarTrees = MidCedar.Num() + MidPine.Num() + MidMaple.Num() + MidBirch.Num() + FarCedar.Num() + FarPine.Num() + FarMaple.Num();
+    OutStats.FarTrees = MidCedar.Num() + MidPine.Num() + MidMaple.Num() + MidBirch.Num() + FarClusters.Num() + FarMaple.Num();
     OutStats.Shrubs = Shrubs.Num();
 
     UE_LOG(LogTemp, Display,

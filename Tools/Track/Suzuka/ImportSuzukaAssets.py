@@ -12,6 +12,7 @@ Run after BuildSuzukaAssets.py:
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import unreal as u
 
@@ -368,7 +369,7 @@ def main():
     furn_mats = {
         "GalvSteel": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_GalvSteel", (0.42, 0.44, 0.46), 0.44, 0.72, 0.54, detail_kind="steel", tile_m=1.2, norm_str=0.88, rain=0.28, splash=0.34),
         "DarkSteel": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_DarkSteel", (0.048, 0.052, 0.062), 0.48, 0.54, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.78, rain=0.24, splash=0.32),
-        "WhiteSteel": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.54, 0.55, 0.54), 0.50, 0.14, 0.46, detail_kind="corrug", tile_m=2.0, norm_str=0.84, rain=0.40, splash=0.38),
+        "WhiteSteel": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.46, 0.47, 0.46), 0.46, 0.18, 0.48, detail_kind="steel", tile_m=1.8, norm_str=0.46, rain=0.34, splash=0.32),
         "RubberBelt": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_RubberBelt", (0.028, 0.030, 0.033), 0.88, 0.0, 0.24, detail_kind="rubber", tile_m=0.85, norm_str=1.18, rain=0.18, splash=0.36, scuff=0.78),
         "BoardEdge": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_BoardEdge", (0.14, 0.15, 0.16), 0.74, 0.0, 0.30, detail_kind="concrete", tile_m=1.6, norm_str=0.45, rain=0.22, splash=0.26),
         "SuzukaRed": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_Red", (0.42, 0.030, 0.024), 0.48, 0.05, 0.44, detail_kind="corrug", tile_m=1.8, norm_str=0.65, rain=0.28, splash=0.32, scuff=0.35),
@@ -395,38 +396,46 @@ def main():
         "BridgeBanner": make_textured_mat(LAND_DEST, "M_SuzukaBridgeBanner", t_bridge, rough=0.46, spec=0.46),
         "PitBanner": make_textured_mat(LAND_DEST, "M_SuzukaPitBanner", t_pitbanner, rough=0.46, spec=0.46),
         "TimingTower": make_textured_mat(LAND_DEST, "M_SuzukaTimingTower", t_timing, rough=0.20, spec=0.58, emissive_scale=0.78),
-        # Calibrated pastel motorsport gondola finishes for the Hero Suzuka Ferris Wheel
-        "GondolaRed": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Red", (0.50, 0.09, 0.09), 0.38, 0.08, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
-        "GondolaSakura": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Sakura", (0.56, 0.32, 0.38), 0.40, 0.04, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
-        "GondolaSky": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Sky", (0.16, 0.38, 0.56), 0.38, 0.06, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
-        "GondolaGold": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Gold", (0.56, 0.44, 0.12), 0.40, 0.06, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
-        "GondolaMint": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Mint", (0.18, 0.46, 0.38), 0.40, 0.04, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
-        "GondolaWhite": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_White", (0.55, 0.56, 0.56), 0.40, 0.08, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.35, rain=0.18, splash=0.12),
+        # Wave 2C Authentic desaturated Suzuka Ferris Wheel cabin finishes (ZERO pastel LEGO rainbow!)
+        "GondolaWhite": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_White", (0.47, 0.48, 0.47), 0.42, 0.10, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.30, rain=0.18, splash=0.10),
+        "GondolaSilver": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Silver", (0.34, 0.36, 0.38), 0.38, 0.42, 0.50, detail_kind="steel", tile_m=1.4, norm_str=0.32, rain=0.18, splash=0.10),
+        "GondolaRed": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Red", (0.34, 0.055, 0.052), 0.42, 0.08, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.30, rain=0.18, splash=0.10),
+        "GondolaSlate": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Slate", (0.13, 0.17, 0.22), 0.42, 0.12, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.30, rain=0.18, splash=0.10),
+        "GondolaChampagne": make_weathered_mi(LAND_DEST, "MI_SuzukaGondola_Champagne", (0.40, 0.36, 0.28), 0.42, 0.16, 0.46, detail_kind="steel", tile_m=1.4, norm_str=0.30, rain=0.18, splash=0.10),
     })
 
     fol_mat = build_japanese_autumn_foliage_material()
     fol_mats = {"SuzukaFoliage": fol_mat}
 
-    # 3. Import knockable FIA brake boards (non-Nanite Chaos dynamic rigid bodies)
-    for bname in ("SM_SuzukaBrakeBoard_150", "SM_SuzukaBrakeBoard_100", "SM_SuzukaBrakeBoard_50"):
-        import_obj(bname, FURN_DEST, furn_mats, enable_nanite=False)
+    landmarks_only = os.getenv("LANDMARKS_ONLY") == "1"
+    if not landmarks_only:
+        # 3. Import knockable FIA brake boards (non-Nanite Chaos dynamic rigid bodies)
+        for bname in ("SM_SuzukaBrakeBoard_150", "SM_SuzukaBrakeBoard_100", "SM_SuzukaBrakeBoard_50"):
+            import_obj(bname, FURN_DEST, furn_mats, enable_nanite=False)
 
-    # 4. Import static Nanite FIA micro-furniture & BigScreen
-    for fname in (
-        "SM_SuzukaTyreConveyorBelt",
-        "SM_SuzukaMarshalLEDPanel",
-        "SM_SuzukaMarshalHut",
-        "SM_SuzukaPitWallStand",
-        "SM_SuzukaPitSpeedSign_80",
-        "SM_SuzukaArmcoPostReflector",
-        "SM_SuzukaDrainageGrate",
-        "SM_SuzukaBigScreen",
-    ):
-        import_obj(fname, FURN_DEST, furn_mats, enable_nanite=True)
+        # 4. Import static Nanite FIA micro-furniture & BigScreen
+        for fname in (
+            "SM_SuzukaTyreConveyorBelt",
+            "SM_SuzukaMarshalLEDPanel",
+            "SM_SuzukaMarshalHut",
+            "SM_SuzukaPitWallStand",
+            "SM_SuzukaPitSpeedSign_80",
+            "SM_SuzukaArmcoPostReflector",
+            "SM_SuzukaDrainageGrate",
+            "SM_SuzukaBigScreen",
+        ):
+            import_obj(fname, FURN_DEST, furn_mats, enable_nanite=True)
 
-    # 5. Import Iconic Suzuka Architectural Landmarks & Hero Static Nanite Ferris Wheel
+    # 5. Import Iconic Suzuka Architectural Landmarks & Wave 2C Split Rotating Hero Ferris Wheel
     for lname in (
         "SM_SuzukaFerrisWheel",
+        "SM_SuzukaFerrisWheel_Base",
+        "SM_SuzukaFerrisWheel_Rotor",
+        "SM_SuzukaFerrisWheel_Gondola_White",
+        "SM_SuzukaFerrisWheel_Gondola_Silver",
+        "SM_SuzukaFerrisWheel_Gondola_Crimson",
+        "SM_SuzukaFerrisWheel_Gondola_Slate",
+        "SM_SuzukaFerrisWheel_Gondola_Champagne",
         "SM_SuzukaPitBuilding",
         "SM_SuzukaRaceControlTower",
         "SM_SuzukaMainGrandstand",
@@ -437,14 +446,14 @@ def main():
     ):
         import_obj(lname, LAND_DEST, land_mats, enable_nanite=True)
 
-    # 6. Import Solid Opaque Nanite Japanese Autumn Afternoon Foliage
-    for tname in (
-        "SM_SuzukaJapaneseCedar",
-        "SM_SuzukaJapanesePine",
-        "SM_SuzukaAutumnMaple",
-        "SM_SuzukaShrub",
-    ):
-        import_obj(tname, FOL_DEST, fol_mats, enable_nanite=True, fallback_err=1.6)
+    if not landmarks_only:
+        # 6. Import Solid Opaque Nanite Japanese Autumn Afternoon Foliage
+        for tname in (
+            "SM_SuzukaJapaneseCedar",
+            "SM_SuzukaJapanesePine",
+            "SM_SuzukaAutumnMaple",
+        ):
+            import_obj(tname, FOL_DEST, fol_mats, enable_nanite=True, fallback_err=1.6)
 
     u.log("All Suzuka Wave 2 furniture, iconic landmarks, Ferris Wheel & Japanese autumn foliage imported cleanly!")
 

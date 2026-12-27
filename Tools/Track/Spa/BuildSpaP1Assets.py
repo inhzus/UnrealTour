@@ -278,11 +278,87 @@ class ObjBuilder:
             self.add_box(trim_mat, cx, cy + sy * 0.51, lz, sx * 0.80, 6.0, 8.0)
 
     def add_comms_mast(self, mast_mat, dish_mat, cx, cy, z_base, height=460.0):
-        self.add_cylinder_z(mast_mat, cx, cy, z_base, z_base + height, 11.0, 4.5, segs=8)
-        self.add_box(mast_mat, cx, cy, z_base + height * 0.72, 190.0, 10.0, 10.0)
-        self.add_box(mast_mat, cx, cy, z_base + height * 0.88, 130.0, 8.0, 8.0)
-        self.add_disc_x(dish_mat, cx - 22.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=True)
-        self.add_disc_x(mast_mat, cx - 16.0, cy, z_base + height * 0.52, 58.0, segs=14, facing_neg_x=False)
+        """Realistic open galvanized-steel FIA broadcast telemetry mast:
+        tapered 3-leg lattice base + slender pole + compact dark-charcoal concave
+        parabolic dish (R=24 cm with feed horn) + slim Yagi/whip antennae.
+        (Replaces cartoonish 1.16 m flat white paper-plate lollipop discs.)
+        """
+        dark_mat = "DarkSteel"
+        # Base mounting flange plate
+        self.add_box(dark_mat, cx, cy, z_base + 4.0, 46.0, 46.0, 8.0)
+
+        # Tapered 3-leg open triangular lattice mast up to 54% height
+        lat_h = height * 0.54
+        r_bot, r_top = 18.0, 7.0
+        bays = 4
+        legs = []
+        for k in range(3):
+            a = 2.0 * math.pi * k / 3.0 + math.pi / 6.0
+            p_bot = (cx + r_bot * math.cos(a), cy + r_bot * math.sin(a), z_base + 8.0)
+            p_top = (cx + r_top * math.cos(a), cy + r_top * math.sin(a), z_base + lat_h)
+            self.add_beam(mast_mat, p_bot, p_top, 2.4, segs=5)
+            legs.append((p_bot, p_top))
+        for b in range(bays):
+            t0 = b / float(bays)
+            t1 = (b + 1) / float(bays)
+            for k in range(3):
+                kn = (k + 1) % 3
+                a0 = tuple(legs[k][0][i] * (1.0 - t0) + legs[k][1][i] * t0 for i in range(3))
+                b0 = tuple(legs[kn][0][i] * (1.0 - t0) + legs[kn][1][i] * t0 for i in range(3))
+                a1 = tuple(legs[k][0][i] * (1.0 - t1) + legs[k][1][i] * t1 for i in range(3))
+                b1 = tuple(legs[kn][0][i] * (1.0 - t1) + legs[kn][1][i] * t1 for i in range(3))
+                self.add_beam(mast_mat, a0, b0, 1.5, segs=4)
+                self.add_beam(mast_mat, a0, b1, 1.3, segs=4)
+
+        # Upper slender tapered galvanized mast shaft + slim top VHF whip antenna
+        self.add_cylinder_z(mast_mat, cx, cy, z_base + lat_h - 10.0, z_base + height, 6.2, 2.6, segs=8)
+        self.add_cylinder_z(dark_mat, cx, cy, z_base + height, z_base + height + 82.0, 1.4, 0.7, segs=6)
+
+        # Compact dark-charcoal 3D concave parabolic telemetry dish (R=24 cm) + feed horn tripod
+        dz = z_base + height * 0.58
+        dx_arm = cx - 22.0
+        self.add_beam(dark_mat, (cx, cy, dz), (dx_arm + 6.0, cy, dz), 2.8, segs=6)
+        self.add_box(dark_mat, dx_arm + 6.0, cy, dz, 10.0, 14.0, 14.0)
+        dish_r = 24.0
+        dish_depth = 8.5
+        segs = 14
+        rings = [(0.0, 0.0), (0.35, 0.14), (0.72, 0.52), (1.0, 1.0)]
+        ring_pts = []
+        for rf, df in rings:
+            rr = dish_r * rf
+            xx = dx_arm - dish_depth * df
+            pts = [(xx, cy + rr * math.cos(2.0 * math.pi * i / segs), dz + rr * math.sin(2.0 * math.pi * i / segs)) for i in range(segs)]
+            ring_pts.append(pts)
+        for ri in range(len(rings) - 1):
+            for i in range(segs):
+                inext = (i + 1) % segs
+                p00, p01 = ring_pts[ri][i], ring_pts[ri][inext]
+                p11, p10 = ring_pts[ri + 1][inext], ring_pts[ri + 1][i]
+                # Concave front face (-X) & outer shell back face (+X offset 2.5 cm)
+                self.add_quad(dark_mat, p00, p01, p11, p10)
+                q00 = (p00[0] + 2.5, p00[1], p00[2])
+                q01 = (p01[0] + 2.5, p01[1], p01[2])
+                q11 = (p11[0] + 2.5, p11[1], p11[2])
+                q10 = (p10[0] + 2.5, p10[1], p10[2])
+                self.add_quad(dark_mat, q01, q00, q10, q11)
+        # Central feed horn & 3 slim tripod support struts
+        feed_pt = (dx_arm - dish_depth - 12.0, cy, dz)
+        self.add_beam(dark_mat, (dx_arm, cy, dz), feed_pt, 2.2, segs=6)
+        self.add_box(dark_mat, feed_pt[0] - 2.0, cy, dz, 7.0, 6.0, 6.0)
+        for k in range(3):
+            a = 2.0 * math.pi * k / 3.0
+            rim_pt = (dx_arm - dish_depth * 0.92, cy + dish_r * 0.90 * math.cos(a), dz + dish_r * 0.90 * math.sin(a))
+            self.add_beam(mast_mat, rim_pt, feed_pt, 0.9, segs=4)
+
+        # Compact Yagi directional telemetry boom at 78% height (slim elements, zero cartoon cross)
+        yz = z_base + height * 0.78
+        self.add_beam(mast_mat, (cx + 18.0, cy, yz), (cx - 64.0, cy, yz), 1.8, segs=5)
+        for ex, elen in ((cx + 12.0, 34.0), (cx - 10.0, 30.0), (cx - 32.0, 26.0), (cx - 56.0, 22.0)):
+            self.add_beam(mast_mat, (ex, cy - elen, yz), (ex, cy + elen, yz), 1.0, segs=4)
+        # Side-arm slim vertical telemetry whip at 88% height
+        wz = z_base + height * 0.88
+        self.add_beam(mast_mat, (cx, cy, wz), (cx, cy + 36.0, wz), 1.5, segs=4)
+        self.add_cylinder_z(dark_mat, cx, cy + 36.0, wz - 12.0, wz + 68.0, 1.1, 0.6, segs=5)
 
     def add_exterior_stair_tower(self, steel_mat, rail_mat, cx, cy, z0, z1, width=260.0, depth=360.0):
         for dx in (-width * 0.5, +width * 0.5):

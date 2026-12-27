@@ -209,7 +209,7 @@ void BuildSpaScenery(
     TArray<FTransform> TyreBelts, MarshalLEDs, PitWallStands, PitSpeedSigns, StartPods;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> EauRougeStands, MainStands, F1Pits, ControlTowers, EndurancePits, StartGantries;
-    TArray<FTransform> NearSpruce, NearPine, NearBirch, MidSpruce, MidPine, MidBirch, FarSpruce, FarPine, Shrubs;
+    TArray<FTransform> NearSpruce, NearPine, NearBirch, MidSpruce, MidPine, MidBirch, FarClusters, Shrubs;
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSpa;
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles, marshal huts, paddock tents, transporters & tyre racks
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, MarshalHuts;
@@ -540,17 +540,21 @@ void BuildSpaScenery(
     }
 
     // -----------------------------------------------------------------------
-    // 8. P1.3 Lush Ardennes 3D Conifer Pine Forest Belts & Trackside Foliage
+    // 8. Wave 2C Dense Ardennes 3D Conifer Forest Belts, Wide Spreading Understory
+    //    & 4-Tree Fused Outer Hillside Canopy Clusters (ZERO legacy opaque procedural trees!)
     //    Respects authentic Spa sightlines:
     //      - Open valley at Eau Rouge / Raidillon & paddock complexes
-    //      - Dense towering Norway Spruce & Scots Pine walls along Kemmel Straight,
+    //      - Thick, dark, continuous Norway Spruce & Scots Pine walls along Kemmel Straight,
     //        Les Combes, Malmedy, Bruxelles, Pouhon hillside, Fagnes, Stavelot & Blanchimont!
     // -----------------------------------------------------------------------
     {
         FRandomStream Rng(70042026);
-        constexpr double CellCm = 920.0; // 9.2 m spatial thinning for crisp lush forest density
+        constexpr double CellCm = 860.0;        // 8.6 m spatial thinning for dense trackside conifer walls
+        constexpr double ClusterCellCm = 1650.0; // 16.5 m spatial thinning for 4-tree fused outer hillside clusters
         TSet<FIntPoint> Occupied;
+        TSet<FIntPoint> OccupiedClusters;
         Occupied.Reserve(7000);
+        OccupiedClusters.Reserve(3500);
 
         auto IsClearForTree = [&](double X, double Y, double MinBorderM, double MinBarrierM) -> bool
         {
@@ -568,58 +572,76 @@ void BuildSpaScenery(
 
         auto TryPlantConifer = [&](double X, double Y, double HeightCm, bool bCastShadow, bool bTryShrub)
         {
-            const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
-            if (Occupied.Contains(Key)) return;
             bool bCov = false;
             const double FallbackM = Survey.FallbackHeightM(X, Y, bCov);
             if (!bCov) return;
-            const double GroundCm = EvalTerrainZCm(Survey, TerrainEval, X, Y, FallbackM * 100.0);
-            Occupied.Add(Key);
-
             const double BorderM = SpaMask.BorderDistM(X, Y);
-            const bool bUseBotanical = bCastShadow || (BorderM < 112.0);
-            const double ScaleZ = bUseBotanical ? (HeightCm / 1000.0) : (HeightCm / 1200.0);
-            const double ScaleXY = ScaleZ * Rng.FRandRange(0.84, 1.18);
+            const bool bUseSingleTree = bCastShadow || (BorderM < 112.0);
+            if (bUseSingleTree)
+            {
+                const FIntPoint Key(FMath::FloorToInt32(X / CellCm), FMath::FloorToInt32(Y / CellCm));
+                if (Occupied.Contains(Key)) return;
+                Occupied.Add(Key);
+            }
+            else
+            {
+                const FIntPoint CKey(FMath::FloorToInt32(X / ClusterCellCm), FMath::FloorToInt32(Y / ClusterCellCm));
+                if (OccupiedClusters.Contains(CKey)) return;
+                OccupiedClusters.Add(CKey);
+            }
+            const double GroundCm = EvalTerrainZCm(Survey, TerrainEval, X, Y, FallbackM * 100.0);
+
+            const double ScaleZ = HeightCm / 1000.0;
+            const double ScaleXY = ScaleZ * Rng.FRandRange(0.92, 1.24);
             const FRotator Rot(Rng.FRandRange(-2.2, 2.2), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-2.2, 2.2));
             // Embed root 55 cm into sculpted P2 Ardennes hillsides so steep 40+ deg cuttings never show floating trunks
             const FVector Loc(X, Y, GroundCm - 55.0);
             const float SpeciesRoll = Rng.FRand();
             if (bCastShadow)
             {
-                // Wave 2A Near-track (< 75 m) shadow-casting Sketchfab CC-BY realistic botanical species!
-                if (SpeciesRoll < 0.14f) NearBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.92, ScaleXY * 0.92, ScaleZ * 0.94));
-                else if (SpeciesRoll < 0.44f) NearPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                // Wave 2C Near-track (< 75 m) shadow-casting dense CC-BY Norway Spruce, Scots Pine & toned-down Silver Birch
+                if (SpeciesRoll < 0.12f) NearBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.90, ScaleXY * 0.90, ScaleZ * 0.92));
+                else if (SpeciesRoll < 0.36f) NearPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                 else NearSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             }
-            else if (bUseBotanical)
+            else if (bUseSingleTree)
             {
-                // Wave 2A Mid-ground (75..112 m) shadowless Sketchfab CC-BY botanical species (zero cartoon cones near track!)
-                if (SpeciesRoll < 0.12f) MidBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.92, ScaleXY * 0.92, ScaleZ * 0.94));
-                else if (SpeciesRoll < 0.42f) MidPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                // Wave 2C Mid-ground (75..112 m) shadowless dense CC-BY botanical species
+                if (SpeciesRoll < 0.10f) MidBirch.Emplace(Rot, Loc, FVector(ScaleXY * 0.90, ScaleXY * 0.90, ScaleZ * 0.92));
+                else if (SpeciesRoll < 0.34f) MidPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
                 else MidSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             }
             else
             {
-                // Distant (>= 112 m) high-stability opaque smooth-bent-normal Ardennes hillside canopy
-                if (SpeciesRoll < 0.28f) FarPine.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
-                else FarSpruce.Emplace(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
+                // Wave 2C Distant (>= 112 m) 4-tree fused dense Nanite Ardennes Spruce woodland canopy cluster!
+                // Retires legacy opaque procedural SM_SpaArdennesSpruce / SM_SpaArdennesPine completely!
+                const double CScaleZ = HeightCm / 1050.0;
+                const double CScaleXY = CScaleZ * Rng.FRandRange(0.96, 1.24);
+                FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0), Loc, FVector(CScaleXY, CScaleXY, CScaleZ));
             }
 
-            if (bTryShrub && Rng.FRand() < 0.36)
+            // Cluster wide spreading woodland bushes right around near-track conifer bases to ground trunks seamlessly!
+            if (bTryShrub && Rng.FRand() < 0.72)
             {
-                const double SX = X + Rng.FRandRange(-360.0, 360.0);
-                const double SY = Y + Rng.FRandRange(-360.0, 360.0);
-                if (IsClearForTree(SX, SY, 6.5, 4.8))
+                const int32 BushCount = (Rng.FRand() < 0.45) ? 2 : 1;
+                for (int32 Bi = 0; Bi < BushCount; ++Bi)
                 {
-                    bool bSCov = false;
-                    const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
-                    if (bSCov)
+                    const double Ang = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
+                    const double Dist = Rng.FRandRange(110.0, 310.0);
+                    const double SX = X + FMath::Cos(Ang) * Dist;
+                    const double SY = Y + FMath::Sin(Ang) * Dist;
+                    if (IsClearForTree(SX, SY, 6.2, 4.5))
                     {
-                        const double SGroundCm = EvalTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
-                        const double SS = Rng.FRandRange(0.75, 1.35);
-                        Shrubs.Emplace(FRotator(0.0, Rng.FRandRange(-180.0, 180.0), 0.0),
-                                       FVector(SX, SY, SGroundCm - 22.0),
-                                       FVector(SS, SS, SS * Rng.FRandRange(0.8, 1.2)));
+                        bool bSCov = false;
+                        const double SM = Survey.FallbackHeightM(SX, SY, bSCov);
+                        if (bSCov)
+                        {
+                            const double SGroundCm = EvalTerrainZCm(Survey, TerrainEval, SX, SY, SM * 100.0);
+                            const double SS = Rng.FRandRange(0.85, 1.38);
+                            Shrubs.Emplace(FRotator(Rng.FRandRange(-3.0, 3.0), Rng.FRandRange(-180.0, 180.0), Rng.FRandRange(-3.0, 3.0)),
+                                           FVector(SX, SY, SGroundCm - 18.0),
+                                           FVector(SS, SS, SS * Rng.FRandRange(0.82, 1.18)));
+                        }
                     }
                 }
             }
@@ -700,22 +722,21 @@ void BuildSpaScenery(
             }
         }
 
-        // Pass B: Broad Ardennes Valley & Infield Wooded Hillside Patches (shadowless Nanite ISM)
-        // Gives the 7.004 km aerial overview & hillside vistas authentic Belgian pine forest coverage
-        // while keeping total instance count well inside our 65+ FPS 4K Epic GPU budget.
+        // Pass B: Broad Ardennes Valley & Infield Wooded Hillside Patches (shadowless 4-tree Nanite canopy clusters!)
+        // Multiplies apparent forest coverage ~3-4x across distant ridges while keeping ISM instance counts flat/lower.
         const FBox Bounds = Survey.BoundsCm;
-        constexpr double GridStepCm = 3400.0; // 34 m macro forest clusters
+        constexpr double GridStepCm = 2700.0; // 27 m grid with 13.7 m 4-tree fused canopy clusters -> unbroken Ardennes blanket!
         for (double Y = Bounds.Min.Y - 22000.0; Y <= Bounds.Max.Y + 22000.0; Y += GridStepCm)
         {
             for (double X = Bounds.Min.X - 22000.0; X <= Bounds.Max.X + 22000.0; X += GridStepCm)
             {
-                // Organic Ardennes clearing noise so forest forms natural glades & ridges
+                // Organic Ardennes clearing noise so forest forms natural glades & dense ridges
                 const double NVal = FMath::PerlinNoise2D(FVector2D(X, Y) / 28000.0);
-                if (NVal < -0.18) continue;
-                const double PX = X + Rng.FRandRange(-1300.0, 1300.0);
-                const double PY = Y + Rng.FRandRange(-1300.0, 1300.0);
+                if (NVal < -0.22) continue;
+                const double PX = X + Rng.FRandRange(-1050.0, 1050.0);
+                const double PY = Y + Rng.FRandRange(-1050.0, 1050.0);
                 if (!IsClearForTree(PX, PY, 22.0, 18.0)) continue;
-                TryPlantConifer(PX, PY, Rng.FRandRange(1200.0, 2100.0), false, false);
+                TryPlantConifer(PX, PY, Rng.FRandRange(1250.0, 2100.0), false, false);
             }
         }
     }
@@ -844,16 +865,15 @@ void BuildSpaScenery(
         }
     }
 
-    // Wave 2A: Near-track (< 75 m) Shadow-Casting + Mid-ground (75..112 m) Shadowless Curated Sketchfab CC-BY
-    //          Botanical Trees + Distant (>= 112 m) Smooth-Bent-Normal Opaque Nanite Ardennes Forest Canopy!
+    // Wave 2C: 100% Curated CC-BY Botanical Nanite Foliage + 4-Tree Fused Ardennes Canopy Clusters
+    //          (ZERO legacy opaque procedural SM_SpaArdennesSpruce / SM_SpaArdennesPine!)
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           NearSpruce, true,  0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,   true,  0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), NearBirch,  true,  0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           MidSpruce,  false, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     MidPine,    false, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), MidBirch,   false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesSpruce.SM_SpaArdennesSpruce"), FarSpruce, false, 0, 0, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Foliage/SM_SpaArdennesPine.SM_SpaArdennesPine"),     FarPine,   false, 0, 0, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalConiferCluster_Ardennes.SM_BotanicalConiferCluster_Ardennes"), FarClusters, false, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalShrub.SM_BotanicalShrub"),             Shrubs,     false, 55000, 82000, false, false);
 
     // Wave 2A FIA Trackside Armco Sponsor Boards (Nanite ISM, zero collision)
@@ -987,7 +1007,7 @@ void BuildSpaScenery(
     OutStats.BigScreens = BigScreens.Num();
     OutStats.Landmarks = EauRougeStands.Num() + MainStands.Num() + F1Pits.Num() + ControlTowers.Num() + EndurancePits.Num() + StartGantries.Num();
     OutStats.NearConifers = NearSpruce.Num() + NearPine.Num() + NearBirch.Num();
-    OutStats.FarConifers = MidSpruce.Num() + MidPine.Num() + MidBirch.Num() + FarSpruce.Num() + FarPine.Num();
+    OutStats.FarConifers = MidSpruce.Num() + MidPine.Num() + MidBirch.Num() + FarClusters.Num();
     OutStats.Shrubs = Shrubs.Num();
 
     UE_LOG(LogTemp, Display,

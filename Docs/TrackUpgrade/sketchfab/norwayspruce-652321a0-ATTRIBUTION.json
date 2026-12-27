@@ -1,0 +1,170 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "652321a0e80c4bb3a36dbe6c9542e3cb",
+  "title": "Realistic HD Norway spruce (17/43)",
+  "author": {
+    "username": "PlantCatalog",
+    "display_name": "PlantCatalog",
+    "profile_url": "https://sketchfab.com/PlantCatalog"
+  },
+  "model_url": "https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T07:03:40Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/652321a0e80c4bb3a36dbe6c9542e3cb",
+  "download_format": "gltf",
+  "archive_bytes": 64038031,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.14.0",
+      "gltf_version": "2.0",
+      "meshes": 13,
+      "nodes": 17,
+      "materials": 13,
+      "textures": 24,
+      "images": 24,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 67069,
+      "vertices": 79480,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 766
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 5749644
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 40274
+      },
+      {
+        "path": "textures/Picea_abies_bark_1_baseColor.png",
+        "bytes": 9402887
+      },
+      {
+        "path": "textures/Picea_abies_bark_1_normal.png",
+        "bytes": 10094624
+      },
+      {
+        "path": "textures/Picea_abies_brch_dead_baseColor.png",
+        "bytes": 4248954
+      },
+      {
+        "path": "textures/Picea_abies_brch_dead_normal.png",
+        "bytes": 3893507
+      },
+      {
+        "path": "textures/Picea_branch_normal.png",
+        "bytes": 4620541
+      },
+      {
+        "path": "textures/Picea_brch_cut_02_baseColor.png",
+        "bytes": 511733
+      },
+      {
+        "path": "textures/Picea_brch_cut_02_normal.png",
+        "bytes": 479835
+      },
+      {
+        "path": "textures/Picea_fol_1_baseColor.png",
+        "bytes": 2944288
+      },
+      {
+        "path": "textures/Picea_fol_1_dead_baseColor.png",
+        "bytes": 2296562
+      },
+      {
+        "path": "textures/Picea_fol_1_dead_normal.png",
+        "bytes": 2691647
+      },
+      {
+        "path": "textures/Picea_fol_1_dying_baseColor.png",
+        "bytes": 3246356
+      },
+      {
+        "path": "textures/Picea_fol_1_dying_normal.png",
+        "bytes": 3208643
+      },
+      {
+        "path": "textures/Picea_fol_1_normal.png",
+        "bytes": 3811346
+      },
+      {
+        "path": "textures/Picea_fol_2_baseColor.png",
+        "bytes": 609951
+      },
+      {
+        "path": "textures/Picea_fol_2_long_baseColor.png",
+        "bytes": 1204881
+      },
+      {
+        "path": "textures/Picea_fol_2_long_normal.png",
+        "bytes": 1971152
+      },
+      {
+        "path": "textures/Picea_fol_2_normal.png",
+        "bytes": 997676
+      },
+      {
+        "path": "textures/Picea_fol_2_short_baseColor.png",
+        "bytes": 316152
+      },
+      {
+        "path": "textures/Picea_fol_2_short_dead_baseColor.png",
+        "bytes": 54317
+      },
+      {
+        "path": "textures/Picea_fol_2_short_dead_normal.png",
+        "bytes": 66697
+      },
+      {
+        "path": "textures/Picea_fol_2_short_dying_baseColor.png",
+        "bytes": 374916
+      },
+      {
+        "path": "textures/Picea_fol_2_short_normal.png",
+        "bytes": 507236
+      },
+      {
+        "path": "textures/Picea_trunk_cut_baseColor.png",
+        "bytes": 1767314
+      },
+      {
+        "path": "textures/Picea_trunk_cut_normal.png",
+        "bytes": 2040087
+      }
+    ],
+    "total_bytes": 67151986,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Realistic HD Norway spruce (17/43)\" by PlantCatalog (https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Realistic HD Norway spruce (17/43)](https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb) by [PlantCatalog](https://sketchfab.com/PlantCatalog) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

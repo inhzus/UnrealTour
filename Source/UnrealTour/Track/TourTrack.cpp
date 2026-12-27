@@ -9,6 +9,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -54,7 +55,8 @@ void UTourBarrierMesh::GetMeshId(FString& OutMeshId)
 
 ATourTrack::ATourTrack()
 {
-    PrimaryActorTick.bCanEverTick = false;
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = false;
     RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Origin"));
     RootComponent->SetMobility(EComponentMobility::Static);
 
@@ -181,10 +183,62 @@ void ATourTrack::SetTrackRenderingVisible(bool bVisible)
     if (!bTyreBarriersUsingNanite && TyreBarriers) TyreBarriers->SetVisibility(bVisible, true);
     for (UPrimitiveComponent* Prop : KnockableProps)
         if (Prop) Prop->SetVisibility(bVisible, true);
+    if (SuzukaFerrisRotor)
+    {
+        SetActorTickEnabled(bVisible);
+    }
     if (SunLight)
     {
         SunLight->bCastCloudShadows = bVisible;
         SunLight->MarkRenderStateDirty();
+    }
+}
+
+void ATourTrack::RegisterSuzukaFerrisWheel(
+    UStaticMeshComponent* InRotor,
+    const FTransform& InHubWorldTransform,
+    TArray<UStaticMeshComponent*>&& InGondolas)
+{
+    SuzukaFerrisRotor = InRotor;
+    SuzukaFerrisHubTransform = InHubWorldTransform;
+    SuzukaFerrisGondolas.Reset(InGondolas.Num());
+    for (UStaticMeshComponent* Gondola : InGondolas)
+    {
+        SuzukaFerrisGondolas.Add(Gondola);
+    }
+    SuzukaFerrisAngleRad = 0.0;
+    if (SuzukaFerrisRotor)
+    {
+        PrimaryActorTick.bCanEverTick = true;
+        PrimaryActorTick.bStartWithTickEnabled = bTrackRenderingVisible;
+        SetActorTickEnabled(bTrackRenderingVisible);
+    }
+}
+
+void ATourTrack::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    if (!SuzukaFerrisRotor || !bTrackRenderingVisible || DeltaSeconds <= 0.0f) return;
+
+    constexpr double OmegaRadS = 0.06; // ~104.7 s per revolution
+    constexpr double RimRadiusCm = 2500.0;
+    const int32 NumGondolas = SuzukaFerrisGondolas.Num();
+    SuzukaFerrisAngleRad = FMath::Fmod(SuzukaFerrisAngleRad + OmegaRadS * double(FMath::Min(DeltaSeconds, 0.1f)), UE_DOUBLE_TWO_PI);
+
+    const FQuat HubRot = SuzukaFerrisHubTransform.GetRotation();
+    const FVector HubLoc = SuzukaFerrisHubTransform.GetLocation();
+    const FQuat SpinLocal(FRotator(FMath::RadiansToDegrees(SuzukaFerrisAngleRad), 0.0, 0.0));
+    SuzukaFerrisRotor->SetWorldLocationAndRotation(HubLoc, HubRot * SpinLocal, false, nullptr, ETeleportType::None);
+
+    // Keep all 28 suspended capsule gondolas strictly upright (pendulum-vertical) via transform-only updates (zero ISM rebuild)
+    for (int32 SlotIdx = 0; SlotIdx < NumGondolas; ++SlotIdx)
+    {
+        UStaticMeshComponent* Gondola = SuzukaFerrisGondolas[SlotIdx];
+        if (!Gondola) continue;
+        const double A = UE_DOUBLE_TWO_PI * double(SlotIdx) / double(NumGondolas) + SuzukaFerrisAngleRad;
+        const FVector LocalPin(FMath::Cos(A) * RimRadiusCm, 0.0, FMath::Sin(A) * RimRadiusCm);
+        const FVector WorldPin = HubLoc + HubRot.RotateVector(LocalPin);
+        Gondola->SetWorldLocation(WorldPin, false, nullptr, ETeleportType::None);
     }
 }
 

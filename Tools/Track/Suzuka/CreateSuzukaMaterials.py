@@ -984,17 +984,21 @@ float ndotv = saturate(dot(normalize(VNorm), normalize(CamVec)));
 float fuzz = pow(1.0 - ndotv, 3.8);
 gMix += fuzz * 0.036 * float3(0.145, 0.128, 0.044) * (1.0 - soilBlend * 0.85);
 
-// Outer Mie Prefecture hillsides: cedar floor + warm autumn russet/golden-ochre susuki patches
+// Outer Mie Prefecture hillsides: shaded Sugi cedar woodland duff/moss floor darkening
+// (eliminates bright bare clay shining between tree trunks on Esses & main-grandstand hills!)
 float elevFrac = saturate(Pos.z / 4040.0);
-float cedarFloor = smoothstep(0.30, 0.74, canopy + (1.0 - nearMask) * 0.16);
-float3 deepCedar = gMix * float3(0.56, 0.68, 0.54);
-float3 warmTurf  = gMix * float3(1.06, 0.98, 0.78);
-float3 hillside  = lerp(warmTurf, deepCedar, cedarFloor);
+float cedarFloor = smoothstep(0.22, 0.70, canopy + (1.0 - nearMask) * 0.24);
+float3 deepCedar = gMix * float3(0.46, 0.56, 0.44);
+float3 cedarDuff = float3(0.046, 0.038, 0.022) * lerp(0.76, 1.14, macroPatch);
+float3 mossUnder = float3(0.036, 0.048, 0.024) * lerp(0.80, 1.14, medClump);
+float3 warmTurf  = gMix * float3(0.94, 0.90, 0.72);
+float3 shadedWoodland = lerp(lerp(deepCedar, cedarDuff, 0.42), mossUnder, 0.24);
+float3 hillside  = lerp(warmTurf, shadedWoodland, cedarFloor);
 
-float susuki = smoothstep(0.52, 0.84, autumnPatch) * (0.38 + 0.62 * elevFrac) * (1.0 - nearMask * 0.72);
-hillside = lerp(hillside, hillside * float3(1.36, 1.08, 0.64), susuki * 0.44);
+float susuki = smoothstep(0.56, 0.86, autumnPatch) * (0.35 + 0.65 * elevFrac) * (1.0 - nearMask * 0.76);
+hillside = lerp(hillside, hillside * float3(1.26, 1.04, 0.64), susuki * 0.36);
 
-float3 turfCol = lerp(hillside, gMix, nearMask * 0.72);
+float3 turfCol = lerp(hillside, gMix, nearMask * 0.78);
 float3 soilCol = SoilBase * lerp(0.76, 1.08, SoilORM.r) * 0.92;
 float3 gravCol = SoilBase * float3(1.38, 1.38, 1.36) * lerp(0.84, 1.12, SoilORM.b);
 float3 col = lerp(turfCol, soilCol, soilBlend);

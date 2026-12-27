@@ -80,6 +80,37 @@ applies spherical bent canopy normals, Two-Sided Foliage SSS, mip-alpha
 coverage preservation, desaturated biome palettes, and Nanite `PreserveArea`.
 No endorsement by the authors is implied.
 
+## Wave 2C dense conifers, spreading woodland bushes & masked hedgerows (Silverstone, Spa & Suzuka)
+
+Three further CC-BY 4.0 botanical assets downloaded through Sketchfab's
+downloadable-model API (`Tools/Sketchfab/sketchfab.ps1`) on 2026-12-27 upgrade
+the Ardennes Norway Spruce, Japanese Sugi Cedar, spreading woodland understory
+bush (`SM_BotanicalShrub`), Silverstone masked hawthorn hedgerows
+(`SM_HedgerowStrip`), and 4-tree fused outer-hillside woodland canopy clusters
+(`SM_BotanicalConiferCluster_Ardennes`, `SM_BotanicalConiferCluster_Mie`). All
+three are licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/);
+raw downloads and `ATTRIBUTION.txt`/`ATTRIBUTION.json` records remain in
+git-ignored `Saved/Sketchfab/`, with attribution copies stored in
+`Docs/TrackUpgrade/sketchfab/`:
+
+- [Realistic HD Norway spruce (17/43)](https://sketchfab.com/3d-models/realistic-hd-norway-spruce-1743-652321a0e80c4bb3a36dbe6c9542e3cb)
+  by [PlantCatalog](https://sketchfab.com/PlantCatalog) — CC Attribution 4.0
+  (UID `652321a0e80c4bb3a36dbe6c9542e3cb`, `SM_BotanicalSpruce` & `SM_BotanicalConiferCluster_Ardennes`).
+- [Sugi (Japanese cedar) (B&B Sengoku)](https://sketchfab.com/3d-models/sugi-japanese-cedar-bb-sengoku-91b5bbde09f244d5a90495eb541f523f)
+  by [LoneFennec](https://sketchfab.com/LoneFennec) — CC Attribution 4.0
+  (UID `91b5bbde09f244d5a90495eb541f523f`, `SM_BotanicalSugiCedar` & `SM_BotanicalConiferCluster_Mie`).
+- [Bush models pack (gameready, LODs)](https://sketchfab.com/3d-models/bush-models-pack-gameready-lods-f2d9ffd3e6a94cf0b9464ccd66a4c2f8)
+  by [LOLIPOP (@lolipop_1707)](https://sketchfab.com/lolipop_1707) — CC Attribution 4.0
+  (UID `f2d9ffd3e6a94cf0b9464ccd66a4c2f8`, `SM_BotanicalShrub` & `SM_HedgerowStrip`).
+
+`Tools/Track/BuildParklandTrees.py` packs multi-band needle atlases, splits
+Bark/Leaves slots, applies RGB edge bleed + controlled alpha dilation, fuses
+multi-bush spreading shrubs and 4-tree canopy clusters, and exports Nanite FBX
+meshes. `Tools/Track/ImportParklandTrees.py` applies darkened root-grounded
+bark, desaturated biome palettes, mip-alpha coverage preservation (`0.58`), and
+Nanite `PreserveArea`. No endorsement by the authors is implied.
+
 ## Trackside props
 
 Four further Sketchfab models (all

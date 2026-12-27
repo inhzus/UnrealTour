@@ -19,6 +19,7 @@ public:
 };
 class UBoxComponent;
 class UDirectionalLightComponent;
+class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UPhysicalMaterial;
 class UPrimitiveComponent;
@@ -49,6 +50,12 @@ public:
     bool TraceGround(FHitResult& Hit,const FVector& Start,double Length) const;
     // Toggle off-screen track mesh & cloud-shadow rendering while in the Main Menu.
     void SetTrackRenderingVisible(bool bVisible);
+    // Register slowly rotating Suzuka Hero Ferris Wheel rotor + upright pendulum gondolas (zero WPO shimmer).
+    void RegisterSuzukaFerrisWheel(
+        UStaticMeshComponent* InRotor,
+        const FTransform& InHubWorldTransform,
+        TArray<UStaticMeshComponent*>&& InGondolas);
+    virtual void Tick(float DeltaSeconds) override;
 
     // Real-time FIA 5-pod overhead start gantry light control (zero allocations, dirty-checked).
     void SetStartLightsState(int32 LitRedPods, bool bGreenLit);
@@ -169,4 +176,14 @@ private:
     bool bTrackRenderingVisible = true;
     bool bGuardrailsUsingNanite = false;
     bool bTyreBarriersUsingNanite = false;
+
+    // Suzuka Hero Ferris Wheel slow rigid-body rotation (~0.06 rad/s, 105 s/rev; zero WPO shimmer).
+    UPROPERTY()
+    TObjectPtr<UStaticMeshComponent> SuzukaFerrisRotor;
+
+    UPROPERTY()
+    TArray<TObjectPtr<UStaticMeshComponent>> SuzukaFerrisGondolas;
+
+    FTransform SuzukaFerrisHubTransform = FTransform::Identity;
+    double SuzukaFerrisAngleRad = 0.0;
 };

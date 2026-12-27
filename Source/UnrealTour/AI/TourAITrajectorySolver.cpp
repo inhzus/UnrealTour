@@ -285,8 +285,10 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         {
             bHasTighterArcAhead = true;
             const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK);
+            // EffAbsK already captures the true displaced cornering radius; apply only a mild
+            // stability margin (0.982) instead of double-penalizing outside momentum passes by -5.5%.
             const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5)
-                ? ((OptSpeed[I] > 52.0) ? 0.945 : 0.955) : 0.980;
+                ? ((OptSpeed[I] > 52.0) ? 0.978 : 0.984) : 0.990;
             const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             MinApexV = FMath::Min(MinApexV, LocalLimit);

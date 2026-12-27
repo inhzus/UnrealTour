@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AI/TourAIRacecraftTypes.h"
+#include "AI/TourAIFrenetLattice.h"
 #include "AI/TourAIDriverProfile.h"
 #include "AI/TourAIManeuverEngine.h"
 #include "Menu/TourMenuModel.h"
@@ -298,6 +299,7 @@ namespace TourRace
         uint32 TickCounter = 0;
         TStaticArray<TourAI::FTrackedRivalMotion, 16> RivalMotion;
         TourAI::FPressureMistakeState PressureState;
+        TourAI::FLatticeMemory LatticeMem;
     };
 
     struct FRacecraftDecision

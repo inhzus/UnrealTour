@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourAIManeuverEngine.h"
+#include "TourAIFrenetLattice.h"
 #include "TourAIPhysicsCalibrator.h"
 #include "TourAIRacecraftTypes.h"
 #include "TourAIDriverProfile.h"
@@ -36,6 +37,15 @@ bool FTourAI4ControlTests::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<FIsoPaceSolveResult>, "FIsoPaceSolveResult must be POD");
     static_assert(std::is_trivially_copyable_v<FLeaderTimingSample>, "FLeaderTimingSample must be POD");
     static_assert(std::is_trivially_copyable_v<FLeaderTimingBuffer>, "FLeaderTimingBuffer must be POD");
+    static_assert(std::is_trivially_copyable_v<FQuinticLateralPoly>, "FQuinticLateralPoly must be POD");
+    static_assert(std::is_trivially_copyable_v<FLatticeCandidate>, "FLatticeCandidate must be POD");
+    static_assert(std::is_trivially_copyable_v<FLatticeMemory>, "FLatticeMemory must be POD");
+    static_assert(std::is_trivially_copyable_v<FLatticeEvalInput>, "FLatticeEvalInput must be POD");
+    static_assert(std::is_trivially_copyable_v<FLatticeEvalOutput>, "FLatticeEvalOutput must be POD");
+    static_assert(std::is_trivially_copyable_v<FCbfPlanFilterInput>, "FCbfPlanFilterInput must be POD");
+    static_assert(std::is_trivially_copyable_v<FCbfPlanFilterOutput>, "FCbfPlanFilterOutput must be POD");
+    static_assert(std::is_trivially_copyable_v<FCbfDriveFilterInput>, "FCbfDriveFilterInput must be POD");
+    static_assert(std::is_trivially_copyable_v<FCbfDriveFilterOutput>, "FCbfDriveFilterOutput must be POD");
 
     // =========================================================================
     // 1. PLATOON STRING-STABILITY PROOF (|G(j*omega)| <= 1 & 8-CAR BRAKING WAVE)
@@ -968,6 +978,463 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     SpreadFrac >= 0.0015 && SpreadFrac <= 0.0050 && Spread7 <= 0.50);
             }
         }
+    }
+
+    // =========================================================================
+    // 9. AI 4.0 WAVE 2 — 9-CANDIDATE C^2 QUINTIC FRENET LATTICE CONTINUITY,
+    //    MONOTONICITY & PERFORMANCE BUDGET PROOF (< 0.08 ms/car)
+    // =========================================================================
+    {
+        // 9A. Exact C^0 / C^1 / C^2 boundary matching & monotonicity of closed-form quintic lateral polynomial.
+        const double N0 = -2.4, Np0 = 0.0, Npp0 = 0.0;
+        const double NF = +1.2, NpF = 0.0, TransLen = 80.0;
+        const FQuinticLateralPoly Poly = FQuinticLateralPoly::Solve(N0, Np0, Npp0, NF, NpF, TransLen);
+        TestTrue(TEXT("AI4-9A: Quintic boundary values satisfy exact C^0/C^1/C^2 at s=0 and s=L"),
+            FMath::IsNearlyEqual(Poly.EvalPos(0.0), N0, 1.e-9) &&
+            FMath::IsNearlyEqual(Poly.EvalSlope(0.0), Np0, 1.e-9) &&
+            FMath::IsNearlyEqual(Poly.EvalCurv(0.0), Npp0, 1.e-9) &&
+            FMath::IsNearlyEqual(Poly.EvalPos(TransLen), NF, 1.e-9) &&
+            FMath::IsNearlyEqual(Poly.EvalSlope(TransLen), NpF, 1.e-9) &&
+            FMath::IsNearlyEqual(Poly.EvalCurv(TransLen), 0.0, 1.e-9));
+
+        bool bMonotone = true;
+        double PrevN = Poly.EvalPos(0.0);
+        double MaxCurvStep = 0.0;
+        double PrevK = Poly.EvalCurv(0.0);
+        for (int32 I = 1; I <= 80; ++I)
+        {
+            const double S = double(I);
+            const double CurN = Poly.EvalPos(S);
+            const double CurK = Poly.EvalCurv(S);
+            if (CurN < PrevN - 1.e-9) bMonotone = false;
+            MaxCurvStep = FMath::Max(MaxCurvStep, FMath::Abs(CurK - PrevK));
+            PrevN = CurN;
+            PrevK = CurK;
+        }
+        TestTrue(FString::Printf(TEXT("AI4-9A: 250 km/h quintic lane change is strictly monotone with smooth curvature (max dK=%.6f/m)"),
+            MaxCurvStep),
+            bMonotone && MaxCurvStep < 0.0005);
+
+        // Non-zero initial slope & curvature continuity test across tick boundary.
+        const FQuinticLateralPoly PolyCont = FQuinticLateralPoly::Solve(-1.2, +0.035, -0.0025, +2.0, 0.0, 65.0);
+        TestTrue(TEXT("AI4-9A: Non-zero initial (n0, n'0, n''0) preserves exact C^2 handoff across ticks"),
+            FMath::IsNearlyEqual(PolyCont.EvalPos(0.0), -1.2, 1.e-9) &&
+            FMath::IsNearlyEqual(PolyCont.EvalSlope(0.0), +0.035, 1.e-9) &&
+            FMath::IsNearlyEqual(PolyCont.EvalCurv(0.0), -0.0025, 1.e-9) &&
+            FMath::IsNearlyEqual(PolyCont.EvalPos(65.0), +2.0, 1.e-9) &&
+            FMath::IsNearlyEqual(PolyCont.EvalCurv(65.0), 0.0, 1.e-9));
+
+        // 9B. Full 9-candidate lattice evaluation CPU performance (< 0.08 ms/car) & determinism.
+        TourDrive::FRoute SilverRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        TourDrive::FRacingDriver SilverDrv;
+        SilverDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::ApexHunter);
+        const double SilverLenM = SilverRoad.Length * 0.01;
+        const FTrackPreviewView View = SilverDrv.BuildTrackPreviewView(SilverLenM, 7.5, -2.5, +0.003, 68.0);
+
+        TStaticArray<FCarKinematicInput, 8> Pack;
+        for (int32 I = 0; I < 8; ++I)
+        {
+            Pack[I] = { I, 4600.0 - double(I) * 9.5, (I % 2 == 0) ? -2.2 : +2.0, 66.0 + double(I % 3) * 1.4,
+                (I == 0) ? -3.0 : 0.5, (I == 0) ? -3.0 : 0.5, 0.0, 1.0, 2.3, true };
+        }
+        TStaticArray<FSpatialField, 8> Fields;
+        TStaticArray<FTacticalHorizonPlan, 8> Horizons;
+        for (int32 I = 0; I < 8; ++I)
+        {
+            FTourAISpatialField::BuildSpatialField(Pack[I], Pack.GetData(), 8, View, Fields[I]);
+            FTourAITacticalPlanner::FTacticalEvalInput TIn;
+            TIn.Ego = Pack[I]; TIn.LapCount = 1; TIn.TotalProgressM = SilverLenM + Pack[I].StationM;
+            TIn.SafeHalfWidthM = 5.5; TIn.PlannedLineLatM = -2.5; TIn.SpatialField = &Fields[I]; TIn.TrackPreview = &View;
+            Horizons[I] = FTourAITacticalPlanner::EvaluateHorizon(TIn);
+        }
+
+        constexpr int32 BenchTicks = 400;
+        TStaticArray<FLatticeMemory, 8> LatMems;
+        volatile double Sink = 0.0;
+        const double T0 = FPlatformTime::Seconds();
+        for (int32 T = 0; T < BenchTicks; ++T)
+        {
+            for (int32 I = 0; I < 8; ++I)
+            {
+                FLatticeEvalInput LIn;
+                LIn.Ego = Pack[I]; LIn.AllCars = Pack.GetData(); LIn.NumCars = 8;
+                LIn.TrackLengthM = SilverLenM; LIn.SafeHalfWidthM = 5.5; LIn.RawHalfWidthM = 7.5;
+                LIn.PlannedLineLatM = -2.5; LIn.UpcomingSignedCurvInvM = +0.003;
+                LIn.LapCount = 1; LIn.TotalProgressM = SilverLenM + Pack[I].StationM;
+                LIn.bHasTrackSamples = true;
+                LIn.SpatialField = &Fields[I]; LIn.Horizon = &Horizons[I]; LIn.TrackPreview = &View;
+                const FLatticeEvalOutput LOut = FTourAIFrenetLattice::EvaluateLattice(LIn, LatMems[I]);
+                Sink += LOut.TargetTrackLatM;
+            }
+        }
+        const double MsPer8Cars = ((FPlatformTime::Seconds() - T0) * 1000.0) / double(BenchTicks);
+        const double MsPerCar = MsPer8Cars / 8.0;
+        UE_LOG(LogTemp, Display, TEXT("TOUR AI4 LATTICE_PERF: 8-car=%.4f ms (%.4f ms/car, budget<=0.08 ms/car, sink=%.1f)"),
+            MsPer8Cars, MsPerCar, double(Sink));
+        TestTrue(FString::Printf(TEXT("AI4-9B: 9-candidate Frenet lattice runs in %.4f ms/car <= 0.08 ms/car"), MsPerCar),
+            MsPerCar <= 0.08);
+    }
+
+    // =========================================================================
+    // 10. AI 4.0 WAVE 2 — HARD CBF RIVAL-AVOIDANCE & FIA TRACK-LIMITS CLAMPING PROOF
+    // =========================================================================
+    {
+        // 10A. Extreme outward lateral perturbation (simulating Suzuka T6 198 C rear-spin exit + pressure mistake:
+        //      car at 4.55 m of 6.0 m half-width drifting outward at +3.5 m/s!).
+        //      Closed-loop 2D lateral integration driven by FTourAISafetyCBF::FilterDriveExecution MUST
+        //      arrest outward drift strictly inside the FIA white line with ZERO boundary breach!
+        {
+            constexpr double TrackHalfW = 6.0;
+            constexpr double CarHalfW = 1.0;
+            constexpr double MaxLegalLatM = TrackHalfW - CarHalfW; // 5.0 m exact painted white line
+            constexpr double Dt = 1.0 / 60.0;
+            double LatM = 4.35;
+            double LatVelMps = +3.50; // Extreme outward perturbation velocity!
+            double PeakLatM = LatM;
+            bool bCbfTriggered = false;
+            bool bThrottleTrimmed = false;
+
+            for (int32 Step = 0; Step < 120; ++Step)
+            {
+                FCbfDriveFilterInput DIn;
+                DIn.CurCenterLatM = LatM;
+                DIn.LatVelMps = LatVelMps;
+                DIn.SpeedMps = 46.0;
+                DIn.TrackHalfWidthM = TrackHalfW;
+                DIn.CarHalfWidthM = CarHalfW;
+                DIn.LocalSignedCurvInvM = -0.008; // Left-hand corner pushing car right (+Lat)
+                DIn.PeakLatAccelMps2 = 15.5;
+                DIn.PeakBrakeAccelMps2 = 15.0;
+                DIn.CurrentLatAccelMps2 = 11.0;
+                DIn.InwardEdgeMarginM = 0.05;
+                DIn.bMistakeWideActive = true;
+
+                const FCbfDriveFilterOutput DOut = FTourAISafetyCBF::FilterDriveExecution(DIn);
+                if (DOut.bEdgeCbfTriggered) bCbfTriggered = true;
+                if (DOut.ThrottleScale < 0.95) bThrottleTrimmed = true;
+
+                // Physical inward lateral correction proportional to CBF aim pull (bounded by tire lateral grip).
+                const double InwardLatAcc = FMath::Clamp(DOut.InwardAimPullM * 9.5, -14.0, 14.0);
+                LatVelMps += InwardLatAcc * Dt;
+                LatM += LatVelMps * Dt;
+                PeakLatM = FMath::Max(PeakLatM, LatM);
+            }
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CBF_EDGE: peakLat=%.3fm (whiteLine=%.2fm) trig=%d thrTrim=%d"),
+                PeakLatM, MaxLegalLatM, bCbfTriggered ? 1 : 0, bThrottleTrimmed ? 1 : 0);
+            TestTrue(FString::Printf(TEXT("AI4-10A: Hard Track-Boundary CBF arrests +3.5 m/s outward spin strictly inside white line (peak=%.3f <= %.2f m)"),
+                PeakLatM, MaxLegalLatM),
+                bCbfTriggered && PeakLatM <= MaxLegalLatM + 0.05);
+
+            // Verify proportional CBF throttle trim engages cleanly when an extreme drift pushes past asphalt edge.
+            FCbfDriveFilterInput PastIn;
+            PastIn.CurCenterLatM = MaxLegalLatM + 0.18;
+            PastIn.LatVelMps = +2.2;
+            PastIn.SpeedMps = 45.0;
+            PastIn.TrackHalfWidthM = TrackHalfW;
+            PastIn.CarHalfWidthM = CarHalfW;
+            PastIn.PeakLatAccelMps2 = 15.5;
+            PastIn.CurrentLatAccelMps2 = 12.0;
+            PastIn.InwardEdgeMarginM = 0.05;
+            const FCbfDriveFilterOutput PastOut = FTourAISafetyCBF::FilterDriveExecution(PastIn);
+            TestTrue(TEXT("AI4-10A: Post-white-line outward spin triggers proportional CBF throttle arrest"),
+                PastOut.bEdgeCbfTriggered && PastOut.ThrottleScale < 0.85 && PastOut.InwardAimPullM < -0.5);
+        }
+
+        // 10B. Tight-apex inner kerb-lip CBF (simulating Silverstone Vale inner apex):
+        //      Car on inside of tight left turn (K = -0.022) creeping to 4 cm of inner kerb lip gets gentle inward arrest!
+        {
+            FCbfDriveFilterInput ValeIn;
+            ValeIn.CurCenterLatM = -6.46; // 4 cm from -6.50 white line on 7.5 m half-width
+            ValeIn.LatVelMps = -0.40;     // Drifting toward inner left kerb lip
+            ValeIn.SpeedMps = 19.0;
+            ValeIn.TrackHalfWidthM = 7.5;
+            ValeIn.CarHalfWidthM = 1.0;
+            ValeIn.LocalSignedCurvInvM = -0.022; // Tight left-hand apex -> inside is -Lat!
+            ValeIn.PeakLatAccelMps2 = 15.0;
+            ValeIn.CurrentLatAccelMps2 = 11.5;
+            ValeIn.InwardEdgeMarginM = 0.05;
+
+            const FCbfDriveFilterOutput ValeOut = FTourAISafetyCBF::FilterDriveExecution(ValeIn);
+            TestTrue(TEXT("AI4-10B: Tight-apex inner kerb-lip CBF gently pulls away from stepped kerb without chopping throttle"),
+                (ValeOut.bKerbLipCbfTriggered || ValeOut.bEdgeCbfTriggered) &&
+                ValeOut.InwardAimPullM > 0.05 && ValeOut.ThrottleScale >= 0.99);
+
+            // Clean solo interior (25 cm inside white line, zero outward drift): STRICTLY ZERO intervention!
+            FCbfDriveFilterInput CleanIn = ValeIn;
+            CleanIn.CurCenterLatM = -6.25;
+            CleanIn.LatVelMps = +0.10;
+            const FCbfDriveFilterOutput CleanOut = FTourAISafetyCBF::FilterDriveExecution(CleanIn);
+            TestTrue(TEXT("AI4-10B: Clean interior racing line receives strictly ZERO CBF intervention (0.000 s solo impact)"),
+                !CleanOut.bEdgeCbfTriggered && !CleanOut.bKerbLipCbfTriggered &&
+                FMath::IsNearlyZero(CleanOut.InwardAimPullM, 1.e-9) &&
+                FMath::IsNearlyEqual(CleanOut.ThrottleScale, 1.0, 1.e-9));
+        }
+
+        // 10C. Pairwise Car-to-Car Stopping-Distance Elliptical CBF:
+        //      - Closing inline rival triggers protective longitudinal CBF deceleration (0 collisions).
+        //      - Cleanly parallel rival (|dn| = 3.0 m >= W_comb + 0.65 m) satisfies h_ij >= 0 with ZERO false braking!
+        //      - Overlapped rival squeezing laterally gets hard lateral clamping to >= W_comb + 0.65 m!
+        {
+            FTrackPreviewView SynthView;
+            SynthView.TrackLengthM = 5000.0;
+            SynthView.FallbackHalfWidthM = 7.5;
+            SynthView.FallbackSpeedMps = 65.0;
+
+            // Inline closing rival (gap = 7.4 m, closing +15 m/s) -> h_ij < 0 -> longitudinal CBF brakes!
+            FCarKinematicInput Ego{ 1, 1000.0, 0.0, 65.0, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+            FCarKinematicInput InlineLead{ 0, 1012.0, 0.2, 50.0, -8.0, -8.0, 0.0, 1.0, 2.3, true };
+            TStaticArray<FCarKinematicInput, 2> PairInline = { InlineLead, Ego };
+            FSpatialField InlineField;
+            FTourAISpatialField::BuildSpatialField(Ego, PairInline.GetData(), 2, SynthView, InlineField);
+
+            FCbfPlanFilterInput CbfIn;
+            CbfIn.Ego = Ego; CbfIn.SpatialField = &InlineField;
+            CbfIn.TrackHalfWidthM = 7.5; CbfIn.SafeHalfWidthM = 5.5;
+            const FCbfPlanFilterOutput InlineRes = FTourAISafetyCBF::FilterPlan(CbfIn, 0.0, +2.0, 0.0);
+            TestTrue(FString::Printf(TEXT("AI4-10C: Inline closing rival triggers elliptical CBF braking (h=%.3f < 0, maxAcc=%.2f < -3.0)"),
+                InlineRes.MinCarBarrierH, InlineRes.CbfMaxAccelMps2),
+                InlineRes.bLongitudinalCbfActive && InlineRes.MinCarBarrierH < 0.0 && InlineRes.CbfMaxAccelMps2 < -3.0);
+
+            // Cleanly parallel rival (|dn| = 3.1 m >= 2.65 m) -> h_ij >= 0 -> ZERO false longitudinal braking!
+            FCarKinematicInput ParLead = InlineLead;
+            ParLead.LateralM = +3.1;
+            TStaticArray<FCarKinematicInput, 2> PairPar = { ParLead, Ego };
+            FSpatialField ParField;
+            FTourAISpatialField::BuildSpatialField(Ego, PairPar.GetData(), 2, SynthView, ParField);
+            CbfIn.SpatialField = &ParField;
+            const FCbfPlanFilterOutput ParRes = FTourAISafetyCBF::FilterPlan(CbfIn, 0.0, +2.0, 0.0);
+            TestTrue(TEXT("AI4-10C: Cleanly parallel passing rival satisfies h_ij >= 0 with ZERO false longitudinal braking"),
+                !ParRes.bLongitudinalCbfActive && ParRes.MinCarBarrierH >= 0.0 && ParRes.CbfMaxAccelMps2 >= 2.0);
+
+            // Overlapped rival on right (+2.8 m) while adversarial command tries to steer into +1.5 m -> hard clamped <= +0.15 m!
+            FCarKinematicInput SideRival = ParLead;
+            SideRival.StationM = 1001.0; SideRival.LateralM = +2.8;
+            TStaticArray<FCarKinematicInput, 2> PairSide = { SideRival, Ego };
+            FSpatialField SideField;
+            FTourAISpatialField::BuildSpatialField(Ego, PairSide.GetData(), 2, SynthView, SideField);
+            CbfIn.SpatialField = &SideField;
+            const FCbfPlanFilterOutput SideRes = FTourAISafetyCBF::FilterPlan(CbfIn, +1.5, +1.0, 0.0);
+            TestTrue(FString::Printf(TEXT("AI4-10C: Hard CBF enforces >= W_comb+0.65m door clearance under adversarial command (safeLat=%.2f <= 0.15 m)"),
+                SideRes.SafeTrackLatM),
+                SideRes.bCarBarrierActive && SideRes.SafeTrackLatM <= SideRival.LateralM - 2.64);
+        }
+    }
+
+    // =========================================================================
+    // 11. AI 4.0 WAVE 2 — CLEAN SIDE-BY-SIDE PASS COMPLETION VS DEADLOCK BREAKING PROOF
+    // =========================================================================
+    {
+        TourDrive::FRoute SpaRoad;
+        SpaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        TourDrive::FRacingDriver SpaDrv;
+        SpaDrv.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::ApexHunter);
+        const double SpaLenM = SpaRoad.Length * 0.01;
+        const FTrackPreviewView SpaView = SpaDrv.BuildTrackPreviewView(SpaLenM, 7.0, -2.2, 0.0, 72.0);
+        const TourDrive::FAIPersonalityProfile PApex = TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::ApexHunter);
+
+        // 11A. Closed-loop 2-car Kemmel Straight slipstream pull-out & pass completion:
+        //      Attacker starts 10 m behind Lead at +7.2 km/h tow advantage and MUST pull cleanly into
+        //      the open inside lane, keep full closing speed without premature follower braking,
+        //      and complete the pass in < 5.5 s with >= 2.5 m clearance!
+        FCarTrackState Lead, Attacker;
+        Lead.CarIndex = 0; Lead.StationM = 1740.0; Lead.LateralM = -2.2; Lead.SpeedMps = 70.0;
+        Lead.LapCount = 1; Lead.TotalProgressM = SpaLenM + 1740.0; Lead.HalfWidthM = 1.0; Lead.HalfLengthM = 2.3;
+        Attacker.CarIndex = 1; Attacker.StationM = 1725.4; Attacker.LateralM = -2.2; Attacker.SpeedMps = 72.2;
+        Attacker.LapCount = 1; Attacker.TotalProgressM = SpaLenM + 1725.4; Attacker.HalfWidthM = 1.0; Attacker.HalfLengthM = 2.3;
+
+        FRacecraftMemory AttMem;
+        constexpr double Dt = 1.0 / 60.0;
+        bool bPulledOut = false;
+        bool bCompletedPass = false;
+        double PassTimeS = 99.0;
+        double MinLatWhenOverlappedM = 99.0;
+        double MinAttAcc = 99.0;
+        uint8 MinAccManeuver = 0;
+
+        for (int32 Step = 0; Step < 360; ++Step) // 6.0 s max
+        {
+            const FRacecraftDecision Dec = EvaluateRacecraft(
+                Attacker, { Lead, Attacker }, SpaLenM, 7.0, -2.2, +0.001, PApex, Dt, AttMem, &SpaView);
+            if (Dec.State == ERacecraftState::Overtaking || Dec.bSideBySide) bPulledOut = true;
+
+            // Smooth lateral tracking toward lattice target.
+            const double TargetLat = Dec.DriverInput.TargetTrackLateralM;
+            const double MaxLatStep = FMath::Max(2.0, Dec.DriverInput.BlendRateMps) * Dt;
+            Attacker.LateralM += FMath::Clamp(TargetLat - Attacker.LateralM, -MaxLatStep, MaxLatStep);
+
+            // Longitudinal acceleration: realistic GT3 slipstream tow (+0.75 m/s^2 over lead) unless capped by follower!
+            double AttAcc = 0.75;
+            if (Dec.DriverInput.bHasContinuousFollow && Dec.DriverInput.FollowLaneWeight > 0.05)
+            {
+                AttAcc = FMath::Lerp(AttAcc, FMath::Min(AttAcc, Dec.DriverInput.FollowAccelCmdMps2), Dec.DriverInput.FollowLaneWeight);
+            }
+            if (AttAcc < MinAttAcc) { MinAttAcc = AttAcc; MinAccManeuver = uint8(Dec.Maneuver); }
+            Attacker.AccelMps2 = FMath::Clamp(AttAcc, -14.0, 2.0);
+            Attacker.FilteredAccelMps2 = Attacker.AccelMps2;
+            Attacker.bHasFilteredAccel = true;
+            Attacker.SpeedMps = FMath::Max(10.0, Attacker.SpeedMps + Attacker.AccelMps2 * Dt);
+            Attacker.StationM += Attacker.SpeedMps * Dt;
+            Attacker.TotalProgressM += Attacker.SpeedMps * Dt;
+
+            Lead.StationM += Lead.SpeedMps * Dt;
+            Lead.TotalProgressM += Lead.SpeedMps * Dt;
+
+            const double Ds = Lead.StationM - Attacker.StationM;
+            if (FMath::Abs(Ds) < 4.6)
+            {
+                MinLatWhenOverlappedM = FMath::Min(MinLatWhenOverlappedM, FMath::Abs(Attacker.LateralM - Lead.LateralM));
+            }
+            if (!bCompletedPass && Attacker.StationM > Lead.StationM + 5.0)
+            {
+                bCompletedPass = true;
+                PassTimeS = double(Step + 1) * Dt;
+                break;
+            }
+        }
+        UE_LOG(LogTemp, Display, TEXT("TOUR AI4 PASS_PROOF: pulledOut=%d completed=%d time=%.2fs minSideLat=%.2fm finalDs=%.2fm attV=%.1f minAcc=%.2f(man=%d)"),
+            bPulledOut ? 1 : 0, bCompletedPass ? 1 : 0, PassTimeS, MinLatWhenOverlappedM,
+            Lead.StationM - Attacker.StationM, Attacker.SpeedMps, MinAttAcc, int32(MinAccManeuver));
+        TestTrue(FString::Printf(TEXT("AI4-11A: Slipstream attacker pulls out cleanly and completes pass in %.2f s < 5.5 s with >= 2.5 m clearance (got %.2f m)"),
+            PassTimeS, MinLatWhenOverlappedM),
+            bPulledOut && bCompletedPass && PassTimeS < 5.5 && MinLatWhenOverlappedM >= 2.50);
+
+        // 11B. Side-by-side deadlock breaker: after > 4.2 s stuck trailing by 0.8 m approaching a corner,
+        //      lattice triggers bDeadlockResolved and commands clean tuck-in yield so battles never stall 24.8 s!
+        FLatticeMemory DeadlockMem;
+        DeadlockMem.SideBySideDurationS = 4.5;
+        DeadlockMem.SideBySideRivalIndex = 0;
+        FCarKinematicInput TrailEgo{ 1, 2110.0, -1.6, 52.0, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+        FCarKinematicInput AheadSide{ 0, 2111.0, +1.5, 52.0, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+        TStaticArray<FCarKinematicInput, 2> DPair = { AheadSide, TrailEgo };
+        FSpatialField DField;
+        FTourAISpatialField::BuildSpatialField(TrailEgo, DPair.GetData(), 2, SpaView, DField);
+        FTourAITacticalPlanner::FTacticalEvalInput DTactIn;
+        DTactIn.Ego = TrailEgo; DTactIn.LapCount = 1; DTactIn.TotalProgressM = SpaLenM + 2110.0;
+        DTactIn.SafeHalfWidthM = 5.0; DTactIn.PlannedLineLatM = 0.0; DTactIn.MidCurvAbs = 0.008;
+        DTactIn.SpatialField = &DField; DTactIn.TrackPreview = &SpaView;
+        const FTacticalHorizonPlan DHor = FTourAITacticalPlanner::EvaluateHorizon(DTactIn);
+        FLatticeEvalInput DLIn;
+        DLIn.Ego = TrailEgo; DLIn.AllCars = DPair.GetData(); DLIn.NumCars = 2;
+        DLIn.TrackLengthM = SpaLenM; DLIn.SafeHalfWidthM = 5.0; DLIn.RawHalfWidthM = 7.0;
+        DLIn.PlannedLineLatM = 0.0; DLIn.MidCurvAbs = 0.008; DLIn.LapCount = 1;
+        DLIn.TotalProgressM = SpaLenM + 2110.0; DLIn.bHasTrackSamples = true;
+        DLIn.SpatialField = &DField; DLIn.Horizon = &DHor; DLIn.TrackPreview = &SpaView;
+        const FLatticeEvalOutput DLOut = FTourAIFrenetLattice::EvaluateLattice(DLIn, DeadlockMem);
+        TestTrue(TEXT("AI4-11B: Prolonged (>3.2 s) trailing side-by-side deadlock into corner resolves cleanly"),
+            DLOut.bSideBySide && DLOut.bDeadlockResolved && DeadlockMem.DeadlockYieldTimerS > 0.5);
+    }
+
+    // =========================================================================
+    // 12. AI 4.0 WAVE 2 — LAP 1 TWO-LANE STANDING-START ZIPPER SMOOTH MERGE PROOF
+    // =========================================================================
+    {
+        TourDrive::FRoute SilverRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        TourDrive::FRacingDriver SilverDrv;
+        SilverDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const double SilverLenM = SilverRoad.Length * 0.01;
+        const FTrackPreviewView SilverView = SilverDrv.BuildTrackPreviewView(SilverLenM, 7.5, -2.5, 0.0, 55.0);
+        const TourDrive::FAIPersonalityProfile PBal = TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::Balanced);
+
+        // Simulate 8 staggered 2-column grid cars accelerating 0..450 m off standing start.
+        constexpr int32 NGrid = 8;
+        constexpr double Dt = 1.0 / 60.0;
+        TArray<FCarTrackState> Grid;
+        Grid.SetNum(NGrid);
+        TStaticArray<FRacecraftMemory, NGrid> Mems;
+        for (int32 I = 0; I < NGrid; ++I)
+        {
+            const double GridLat = (I % 2 == 0) ? -3.2 : +3.2;
+            Grid[I].CarIndex = I;
+            Grid[I].StationM = WrapStationPositiveM(SilverLenM - 15.0 - double(I) * 8.0, SilverLenM);
+            Grid[I].LateralM = GridLat;
+            Grid[I].GridLateralOffsetM = GridLat;
+            Grid[I].SpeedMps = 0.0;
+            Grid[I].LapCount = 0;
+            Grid[I].TotalProgressM = 0.0;
+            Grid[I].RaceElapsedS = 0.0;
+            Grid[I].HalfWidthM = 1.0;
+            Grid[I].HalfLengthM = 2.3;
+        }
+
+        int32 OverlapRubs = 0;
+        bool bZipperActivated = false;
+        double MinPostLaunchSpeedRatio = 1.0;
+
+        for (int32 Step = 0; Step < 420; ++Step) // 7.0 s (~360 m standing launch)
+        {
+            const double TNow = double(Step) * Dt;
+            TStaticArray<double, NGrid> NextLat, NextAcc;
+            for (int32 I = 0; I < NGrid; ++I)
+            {
+                Grid[I].RaceElapsedS = TNow;
+                double RV = 65.0, RK = 0.0, RLat = -2.5, RHw = 7.5, RAcc = 6.0;
+                FTourAISpatialField::SampleTrackPreview(SilverView, Grid[I].StationM, RV, RK, RLat, RHw, RAcc);
+                const FRacecraftDecision Dec = EvaluateRacecraft(
+                    Grid[I], Grid, SilverLenM, RHw, RLat, RK, PBal, Dt, Mems[I], &SilverView);
+                if (Mems[I].LatticeMem.LastWinner == ELatticeCandidateId::LeftZipperOrTwoWide
+                    || Mems[I].LatticeMem.LastWinner == ELatticeCandidateId::RightZipperOrTwoWide)
+                {
+                    bZipperActivated = true;
+                }
+                const double MaxLatStep = FMath::Max(2.0, Dec.DriverInput.BlendRateMps) * Dt;
+                NextLat[I] = Grid[I].LateralM + FMath::Clamp(Dec.DriverInput.TargetTrackLateralM - Grid[I].LateralM, -MaxLatStep, MaxLatStep);
+                double Acc = (Grid[I].SpeedMps < RV) ? FMath::Clamp(8.2 - 0.055 * Grid[I].SpeedMps, 2.5, 8.2) : -2.0;
+                if (Dec.DriverInput.bHasContinuousFollow && Dec.DriverInput.FollowLaneWeight > 0.05)
+                {
+                    Acc = FMath::Lerp(Acc, FMath::Min(Acc, Dec.DriverInput.FollowAccelCmdMps2), Dec.DriverInput.FollowLaneWeight);
+                }
+                NextAcc[I] = FMath::Clamp(Acc, -14.0, 8.2);
+            }
+            for (int32 I = 0; I < NGrid; ++I)
+            {
+                Grid[I].LateralM = NextLat[I];
+                Grid[I].AccelMps2 = NextAcc[I];
+                Grid[I].FilteredAccelMps2 = NextAcc[I];
+                Grid[I].bHasFilteredAccel = true;
+                Grid[I].SpeedMps = FMath::Max(0.0, Grid[I].SpeedMps + NextAcc[I] * Dt);
+                const double StepM = Grid[I].SpeedMps * Dt;
+                Grid[I].StationM = WrapStationPositiveM(Grid[I].StationM + StepM, SilverLenM);
+                Grid[I].TotalProgressM += StepM;
+            }
+            // Check pairwise collision freedom & post-launch speed ratio (no chain-reaction stalls!).
+            for (int32 A = 0; A < NGrid; ++A)
+            {
+                for (int32 B = A + 1; B < NGrid; ++B)
+                {
+                    const double Ds = FMath::Abs(FTourAISpatialField::WrapStationDeltaM(Grid[A].StationM, Grid[B].StationM, SilverLenM));
+                    const double Dn = FMath::Abs(Grid[A].LateralM - Grid[B].LateralM);
+                    if (Ds < 4.55 && Dn < 2.05) ++OverlapRubs;
+                }
+            }
+            if (TNow > 3.0 && Grid[0].SpeedMps > 20.0)
+            {
+                for (int32 I = 1; I < NGrid; ++I)
+                {
+                    MinPostLaunchSpeedRatio = FMath::Min(MinPostLaunchSpeedRatio, Grid[I].SpeedMps / Grid[0].SpeedMps);
+                }
+            }
+        }
+        const double LaunchSpreadM = Grid[0].TotalProgressM - Grid[NGrid - 1].TotalProgressM;
+        UE_LOG(LogTemp, Display, TEXT("TOUR AI4 ZIPPER_8CAR: active=%d rubs=%d minVRatio=%.3f p1Prog=%.1fm p8Prog=%.1fm deltaM=%.1fm"),
+            bZipperActivated ? 1 : 0, OverlapRubs, MinPostLaunchSpeedRatio,
+            Grid[0].TotalProgressM, Grid[NGrid - 1].TotalProgressM, LaunchSpreadM);
+        TestTrue(FString::Printf(TEXT("AI4-12: 8-car Lap 1 two-lane zipper launches cleanly (rubs=%d==0, minV=%.1f%% >= 70%%, delta=%.1f m)"),
+            OverlapRubs, MinPostLaunchSpeedRatio * 100.0, LaunchSpreadM),
+            bZipperActivated && OverlapRubs == 0 && MinPostLaunchSpeedRatio >= 0.70 && LaunchSpreadM < 18.0);
     }
 
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;

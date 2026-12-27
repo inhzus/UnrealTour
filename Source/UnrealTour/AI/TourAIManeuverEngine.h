@@ -5,6 +5,7 @@
 #include "TourAIDriverProfile.h"
 #include "TourAISpatialField.h"
 #include "TourAITacticalPlanner.h"
+#include "TourAIFrenetLattice.h"
 
 namespace TourAI
 {
@@ -34,6 +35,7 @@ namespace TourAI
         double FollowStateHoldS = 0.0;
         double PrevFollowCapMps = 0.0;
         bool bWasYielding = false;
+        FLatticeMemory LatticeMem;
     };
 
     // Pure-C++ personality/DNA racecraft traits passed into the Maneuver Engine
@@ -97,6 +99,7 @@ namespace TourAI
             int32 NumCars = 0;
             double TrackLengthM = 0.0;
             double SafeHalfWidthM = 4.15;
+            double RawHalfWidthM = 7.2;
             double PlannedLineLatM = 0.0;
             double UpcomingSignedCurvInvM = 0.0;
             double NearCurvAbs = 0.0;

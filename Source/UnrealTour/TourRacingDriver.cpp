@@ -2,6 +2,7 @@
 #include "AI/TourAIPhysicsCalibrator.h"
 #include "AI/TourAISpatialField.h"
 #include "AI/TourAITrajectorySolver.h"
+#include "AI/TourAIFrenetLattice.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeGrip.h"
 #include "Vehicle/Physics/TourBrakeHardware.h"
@@ -2246,11 +2247,15 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             AppliedOffsetM = HereClamped - HerePlanOff;
         }
     }
-    // Edge-relative painted-white-line steering guardrail (Item 228):
-    // Scales strictly with (CenterHalfW - Car.HalfWidth) with zero hardcoded 5.15 m ceiling.
-    // Operates consistently in LookIdx centerline coordinates so rapid S-bend swings (e.g.
-    // Silverstone Maggotts-Becketts) never mix HerePlanOff with LookPoint!
+    // AI 4.0 Wave 2 — Non-Bypassable Hard Track-Boundary & Inner-Kerb-Lip CBF Filter:
+    // Replaces reactive-only steering/throttle edge guardrails with exact stopping-distance
+    // Control Barrier Function h_track(n, n_dot) = (W_half - W_car/2 - m) - |n| - max(0, sgn(n)*n_dot)^2 / (2*a_y_avail).
+    // - Strictly zero intervention on clean solo racing lines (h_track > 0 -> 0.000 s/lap impact).
+    // - Arrests outward drift/spin BEFORE crossing white line (eliminates Suzuka T6 +1.351 m washout).
+    // - Gently arrests tight-apex inner kerb-lip overshoot (eliminates Silverstone Vale single-frame loss=1).
     double GuardFfFade = 0.0;
+    double CbfThrottleScale = 1.0;
+    double CbfBrakeFloor = 0.0;
     if (SharedPlan.Samples.Num() == Speed.Num())
     {
         const int32 N = Speed.Num();
@@ -2262,27 +2267,38 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double LookCenterHalfW = CenterHalfWidthsM.IsValidIndex(LookIdx)
             ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
         const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
+        const double CenterLatVelMps = Velocity | Right(Here.Tangent);
         const bool bRacecraftGuard = bCenterlineActive || FMath::Abs(CurrentLateralOffsetM) > 0.15;
         const double GuardInwardMarginM = bRacecraftGuard
             ? LateralControlCalibration::RacecraftSteerGuardInwardMarginM
             : LateralControlCalibration::FreeAirSteerGuardInwardMarginM;
-        const double HereGuardLimitM = FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - GuardInwardMarginM);
         const double LookGuardLimitM = FMath::Max(1.0, LookCenterHalfW - Car.HalfWidth - GuardInwardMarginM);
-        const double HereAbsKGuard = FMath::Abs(SampleSignedCurvatureAhead(Here.Edge, 0.0));
-        const double OutwardLatVelMps = FMath::Max(0.0,
-            FMath::Sign(CurCenterLatM) * (V * (Forward | Right(Here.Tangent))));
-        const double PredictiveLeadM = (bRacecraftGuard && HereAbsKGuard > 0.012 && FMath::Abs(CurCenterLatM) > HereGuardLimitM - 0.15)
-            ? (FMath::Max(0.0, OutwardLatVelMps - LateralControlCalibration::OutwardEdgeVelDeadbandMps)
-                * LateralControlCalibration::RacecraftOutwardEdgeLookaheadS)
-            : 0.0;
-        const double GuardExcessM = (FMath::Abs(CurCenterLatM) + PredictiveLeadM) - HereGuardLimitM;
-        if (GuardExcessM > 0.0)
+
+        TourAI::FCbfDriveFilterInput CbfDriveIn;
+        CbfDriveIn.CurCenterLatM = CurCenterLatM;
+        CbfDriveIn.LatVelMps = CenterLatVelMps;
+        CbfDriveIn.SpeedMps = V;
+        CbfDriveIn.TrackHalfWidthM = HereCenterHalfW;
+        CbfDriveIn.CarHalfWidthM = Car.HalfWidth;
+        CbfDriveIn.LocalSignedCurvInvM = SampleSignedCurvatureAhead(Here.Edge, 0.0);
+        CbfDriveIn.PeakLatAccelMps2 = FMath::Max(8.0, Car.Grip * 9.81);
+        CbfDriveIn.PeakBrakeAccelMps2 = FMath::Max(8.0, Car.BrakeCapacityN(FMath::Max(10.0, V)) / FMath::Max(100.0, Car.Mass));
+        CbfDriveIn.CurrentLatAccelMps2 = FilteredLatAccelMps2;
+        CbfDriveIn.InwardEdgeMarginM = GuardInwardMarginM;
+        CbfDriveIn.bRacecraftOffLine = bRacecraftGuard;
+        CbfDriveIn.bMistakeWideActive = (FMath::Abs(MistakeWideM) > 1.e-4);
+
+        const TourAI::FCbfDriveFilterOutput CbfDriveOut = TourAI::FTourAISafetyCBF::FilterDriveExecution(CbfDriveIn);
+        if (CbfDriveOut.bEdgeCbfTriggered || CbfDriveOut.bKerbLipCbfTriggered)
         {
-            const double PulledLookCenterLat = LookPlanOffM + AppliedOffsetM
-                - FMath::Sign(CurCenterLatM) * FMath::Clamp(GuardExcessM * 2.45, 0.0, 2.55);
-            AppliedOffsetM = FMath::Clamp(PulledLookCenterLat, -LookGuardLimitM, LookGuardLimitM) - LookPlanOffM;
-            GuardFfFade = FMath::Clamp(GuardExcessM / 0.50, 0.0, 1.0);
+            const double PulledLookCenterLat = LookPlanOffM + AppliedOffsetM + CbfDriveOut.InwardAimPullM;
+            const double ClampLim = CbfDriveOut.bEdgeCbfTriggered
+                ? LookGuardLimitM : FMath::Max(1.0, LookCenterHalfW - Car.HalfWidth - TourAI::FrenetLatticeCal::KerbLipCbfMarginM);
+            AppliedOffsetM = FMath::Clamp(PulledLookCenterLat, -ClampLim, ClampLim) - LookPlanOffM;
+            GuardFfFade = CbfDriveOut.SteerFeedforwardFade;
         }
+        CbfThrottleScale = CbfDriveOut.ThrottleScale;
+        CbfBrakeFloor = CbfDriveOut.CbfBrakeFloor;
     }
 
     const FVector2D TargetPoint = LookPoint + Right(LookTangent) * (AppliedOffsetM * 100.);
@@ -2604,29 +2620,33 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         }
     }
 
-    // Track-agnostic edge-relative speed/throttle guardrail (Item 228):
-    // Scales strictly with (HereCenterHalfW - Car.HalfWidth) with zero hardcoded 5.72 m ceiling
-    // and zero false throttle chops on narrow Spa 6.0 m corners. In free air, triggers ONLY when
-    // pushing outside dry asphalt past the white line onto grass/runoff.
-    double TrackEdgeThrottleScale = 1.0;
-    double EdgeBrakeFloor = 0.0;
+    // Track-agnostic edge-relative speed/throttle guardrail unified with Wave 2 Hard Track-Boundary CBF:
+    // Uses CbfThrottleScale (which reacts to outward drift velocity BEFORE crossing the white line while
+    // never chopping throttle on parallel straight overtakes safely inside asphalt!) plus post-asphalt guard.
+    double TrackEdgeThrottleScale = CbfThrottleScale;
+    double EdgeBrakeFloor = CbfBrakeFloor;
     if (SharedPlan.Samples.Num() == N)
     {
         const double HerePlanOffM = SharedPlan.Samples[Here.Edge].LateralOffsetM;
         const double HereCenterHalfW = CenterHalfWidthsM.IsValidIndex(Here.Edge)
             ? CenterHalfWidthsM[Here.Edge] : (Line.HalfWidth * .01);
         const double ActualCenterLatM = HerePlanOffM + (((Position - Here.Point) | LineRight) * .01);
-        // Pillar 4 (Item 224) + Item 228: Only tighten the off-line edge guardrail when the car is ACTUALLY
-        // offset off its optimal racing line (never penalize on-line Drafting cars following their own white-line line!).
+        const double OutwardLatVelNow = FMath::Max(0.0, FMath::Sign(ActualCenterLatM) * (Velocity | LineRight));
         const bool bRacecraftNearEdge = bUseCenterLat || FMath::Abs(CurrentLateralOffsetM) > 0.15;
-        const double MaxSafeCenterM = bRacecraftNearEdge
+        // For racecraft near the edge, only trim throttle if ACTUALLY drifting outward or past asphalt edge,
+        // so parallel passing cars riding straight 25 cm inside the white line keep 100% exit/straight drive!
+        const double MaxSafeCenterM = (bRacecraftNearEdge && (OutwardLatVelNow > 0.35 || LocalCurv > 0.0045))
             ? FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - LateralControlCalibration::RacecraftThrottleGuardInwardMarginM)
             : FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth + LateralControlCalibration::FreeAirThrottleGuardOvershootM);
         const double EdgeOvershootM = FMath::Abs(ActualCenterLatM) - MaxSafeCenterM;
         if (EdgeOvershootM > 0.0)
         {
             Goal *= FMath::Clamp(1.0 - 0.40 * EdgeOvershootM, 0.60, 1.0);
-            TrackEdgeThrottleScale = FMath::Clamp(1.0 - 1.25 * EdgeOvershootM, 0.05, 1.0);
+            TrackEdgeThrottleScale = FMath::Min(TrackEdgeThrottleScale, FMath::Clamp(1.0 - 1.25 * EdgeOvershootM, 0.05, 1.0));
+        }
+        if (CbfThrottleScale < 0.99)
+        {
+            Goal *= FMath::Lerp(0.76, 1.0, CbfThrottleScale);
         }
         // Progressive edge-washout brake authority ONLY on non-High tiers (e.g. Medium 2D StandingStartAI)
         // outside clean Medium/Low white-line corridor (0.35 m inside asphalt edge, well outside Medium's
@@ -2925,10 +2945,14 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // Scale traction modulation by whether the engine actually has surplus torque over remaining rear grip.
     const double SurplusBlend = FMath::Clamp((DriveExcessRatio - FMath::Max(0.25, ExitShare)) / 0.45, 0., 1.);
     const double TractionMod = FMath::Lerp(1., FMath::Max(0.40, ExitShare), HighLatBlend * SurplusBlend);
-    // React to rear-axle oversteer slip (and overall slip on AWD), PLUS lift gently only when genuinely
-    // pushing wide toward corner-exit grass (> 1.1 m outward) so front load recovers without choking apex drive.
+    // React to rear-axle oversteer slip (and overall slip on AWD), with thermal flash stabilization
+    // when rear flash skin exceeds 128 C so high-rear-weight cars arrest wheelspin before sliding wide.
     const double ThrottleSlip = Car.bGT3 ? FMath::Max(FMath::Abs(RearSlip), Slip * 0.55) : Stress;
-    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - (Profile.SlipReserveStartRad - .008)) * 6.5, 0., 1.);
+    const double RearFlashHeatW = EffectiveThermal.bValid
+        ? TourAI::SmoothStepRange(125.0, 155.0, EffectiveThermal.RearMaxFlashC) : 0.0;
+    const double SlipGain = FMath::Lerp(6.5, 10.5, RearFlashHeatW);
+    const double SlipStartRad = Profile.SlipReserveStartRad - 0.008 - 0.018 * RearFlashHeatW;
+    const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - SlipStartRad) * SlipGain, 0., 1.);
     const double FrontPushLift = (Car.bGT3 && OutwardErrM > 0.95 && (FrontUndersteerExcessRad > 0.012 || FMath::Abs(FrontSlip) > Profile.PeakFrontSlipRad))
         ? FMath::Clamp(1. - (OutwardErrM - 0.95) * 0.50, 0.25, 1.0) : 1.0;
     // Strict mutual-exclusion interlock: never overlap slewed brake & throttle across binary brake-priority deadzones.

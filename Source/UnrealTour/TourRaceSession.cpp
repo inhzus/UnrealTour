@@ -1036,6 +1036,7 @@ FRacecraftDecision EvaluateRacecraft(
     ManMem.FollowStateHoldS = InOutMemory.FollowStateHoldS;
     ManMem.PrevFollowCapMps = InOutMemory.PrevFollowCapMps;
     ManMem.bWasYielding = InOutMemory.bWasYielding;
+    ManMem.LatticeMem = InOutMemory.LatticeMem;
 
     TourAI::FTourAIManeuverEngine::FManeuverEvalInput ManIn;
     ManIn.Ego = EgoKin;
@@ -1043,6 +1044,7 @@ FRacecraftDecision EvaluateRacecraft(
     ManIn.NumCars = NumKinCars;
     ManIn.TrackLengthM = TrackLengthM;
     ManIn.SafeHalfWidthM = SafeHalfW;
+    ManIn.RawHalfWidthM = TrackHalfWidthM;
     ManIn.PlannedLineLatM = PlannedLineLateralM;
     ManIn.UpcomingSignedCurvInvM = UpcomingSignedCurvatureInvM;
     ManIn.NearCurvAbs = NearCurvAbs;
@@ -1090,6 +1092,7 @@ FRacecraftDecision EvaluateRacecraft(
     InOutMemory.FollowStateHoldS = ManMem.FollowStateHoldS;
     InOutMemory.PrevFollowCapMps = ManMem.PrevFollowCapMps;
     InOutMemory.bWasYielding = ManMem.bWasYielding;
+    InOutMemory.LatticeMem = ManMem.LatticeMem;
 
     // 3b. Advance deterministic cognitive pressure & bounded micro-mistake model (RFC Section 4.3).
     //     Hard invariant: ZERO unforced clean-air mistakes on High or any tier!

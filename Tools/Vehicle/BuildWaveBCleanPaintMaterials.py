@@ -1,0 +1,495 @@
+"""Import Wave B 4-channel UV0 PaintMasks, de-decaled CleanBase maps, and clean OEM McLaren
+glass sunstrip into UE 5.9, and upgrade all 5 FIA GT3 body materials (M_<Car>_Body) to the
+Wave B Dual-Path GT7-craft automotive shader (retiring all 5 fragile RGB chroma-key formulas!).
+
+Run headless with UE 5.9 Python commandlet:
+  UnrealEditor-Cmd.exe UnrealTour.uproject -run=pythonscript \
+      -script=<abs_path>/Tools/Vehicle/BuildWaveBCleanPaintMaterials.py \
+      -NullRHI -nosound -unattended -nosplash -nop4
+
+Imports under /Game/Vehicle/<Car>/:
+  * T_<Car>_BODY_PaintMask  (2048x2048 RGBA, TC_BC7, sRGB=False)
+      R = BodyPaintMask, G = CarbonTrimMask, B = AccentZoneMask, A = EmblemMask
+  * T_<Car>_BODY_CleanBase  (1024x1024 RGBA, TC_DEFAULT, sRGB=True)
+  * T_McLaren720SGT3_GLASS_CleanBaseColor (2048x2048 RGBA, TC_DEFAULT, sRGB=True)
+
+Upgrades all 5 GT3 Body materials (M_GT3Body, M_Porsche992GT3R_Body, M_MercedesAmgGT3Evo_Body,
+M_BmwM4GT3_Body, M_McLaren720SGT3_Body) with:
+  * ZERO runtime RGB chroma-keying!
+  * Dual-path Repaint switch:
+      Repaint == 0 -> Authentic RaceLivery (BaseColorTex + MRTex + authored ClearCoat/CoatRoughness)
+      Repaint == 1 -> Clean UV0 4-Channel PaintMask FactoryPaint / MinimalistStripe:
+        - Fresnel metallic flop + object-space metallic flake sparkle (ported from M_Coachwork)
+        - True satin/matte & glossy ClearCoat control (PaintCoat / PaintCoatRoughness)
+        - 3D-projected geometric AccentZone (B channel * AccentStrength -> AccentColor)
+        - Authentic triplanar 2x2 twill satin-clearcoated carbon fiber on CarbonTrimMask (G channel)
+        - Crisp OEM manufacturer crests/badges from CleanBaseTex on EmblemMask (A channel)
+"""
+from pathlib import Path
+import unreal as u
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT_ROOT = ROOT / "Saved" / "WaveB_Outputs"
+
+asset_tools = u.AssetToolsHelpers.get_asset_tools()
+assets = u.EditorAssetLibrary
+lib = u.MaterialEditingLibrary
+
+CAR_SPECS = [
+    {
+        "folder": "GT3",
+        "dest": "/Game/Vehicle/GT3",
+        "prefix": "GT3",
+        "body_mat": "M_GT3Body",
+        "body_mi": "MI_GT3_Body",
+        "multi_uv": True,  # Huracan GT3: Base=UV0, MR=UV1, Normal=UV2, AO=UV3
+        "hero_clearcoat": 0.85,
+        "hero_coat_roughness": 0.035,
+    },
+    {
+        "folder": "Porsche992GT3R",
+        "dest": "/Game/Vehicle/Porsche992GT3R",
+        "prefix": "Porsche992GT3R",
+        "body_mat": "M_Porsche992GT3R_Body",
+        "body_mi": "MI_Porsche992GT3R_Body",
+        "multi_uv": False,
+        "hero_clearcoat": 0.85,
+        "hero_coat_roughness": 0.035,
+    },
+    {
+        "folder": "MercedesAmgGT3Evo",
+        "dest": "/Game/Vehicle/MercedesAmgGT3Evo",
+        "prefix": "MercedesAmgGT3Evo",
+        "body_mat": "M_MercedesAmgGT3Evo_Body",
+        "body_mi": "MI_MercedesAmgGT3Evo_Body",
+        "multi_uv": False,
+        "hero_clearcoat": 0.28,
+        "hero_coat_roughness": 0.25,
+    },
+    {
+        "folder": "BmwM4GT3",
+        "dest": "/Game/Vehicle/BmwM4GT3",
+        "prefix": "BmwM4GT3",
+        "body_mat": "M_BmwM4GT3_Body",
+        "body_mi": "MI_BmwM4GT3_Body",
+        "multi_uv": False,
+        "hero_clearcoat": 0.25,
+        "hero_coat_roughness": 0.28,
+    },
+    {
+        "folder": "McLaren720SGT3",
+        "dest": "/Game/Vehicle/McLaren720SGT3",
+        "prefix": "McLaren720SGT3",
+        "body_mat": "M_McLaren720SGT3_Body",
+        "body_mi": "MI_McLaren720SGT3_Body",
+        "multi_uv": False,
+        "hero_clearcoat": 0.85,
+        "hero_coat_roughness": 0.035,
+        "clean_glass": True,
+    },
+]
+
+
+def import_tex(src_path: Path, dest_folder: str, dest_name: str, kind: str):
+    assert src_path.is_file(), f"Missing baked texture: {src_path}"
+    task = u.AssetImportTask()
+    task.set_editor_property("filename", str(src_path))
+    task.set_editor_property("destination_path", dest_folder)
+    task.set_editor_property("destination_name", dest_name)
+    task.set_editor_property("replace_existing", True)
+    task.set_editor_property("automated", True)
+    task.set_editor_property("save", False)
+    asset_tools.import_asset_tasks([task])
+    asset_path = f"{dest_folder}/{dest_name}"
+    tex = assets.load_asset(asset_path)
+    assert tex is not None, f"Failed to import {asset_path}"
+    if kind == "paintmask_bc7":
+        tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_BC7)
+        tex.set_editor_property("srgb", False)
+        tex.set_editor_property("flip_green_channel", False)
+    else:
+        tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+        tex.set_editor_property("srgb", True)
+        tex.set_editor_property("flip_green_channel", False)
+    assert assets.save_loaded_asset(tex, False), f"Failed saving {asset_path}"
+    u.log(
+        f"[WaveBMat] Imported {asset_path} {tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()} "
+        f"comp={tex.get_editor_property('compression_settings')} srgb={tex.get_editor_property('srgb')}"
+    )
+    return tex
+
+
+def expression(mat, kind, x, y, **kwargs):
+    node = lib.create_material_expression(mat, getattr(u, "MaterialExpression" + kind), x, y)
+    for name, value in kwargs.items():
+        node.set_editor_property(name, value)
+    return node
+
+
+def wire(a, b, pin, out=""):
+    assert lib.connect_material_expressions(a, out, b, pin), f"wire {a.get_name()}->{b.get_name()}:{pin}"
+    return b
+
+
+def output(node, slot, pin=""):
+    assert lib.connect_material_property(node, pin, getattr(u.MaterialProperty, "MP_" + slot)), slot
+
+
+def scalar(mat, name, default, x, y):
+    return expression(mat, "ScalarParameter", x, y, parameter_name=name, default_value=default)
+
+
+def tex_param(mat, name, texture, uv_index, sampler, x, y):
+    uv = expression(mat, "TextureCoordinate", x - 300, y, coordinate_index=uv_index)
+    node = expression(
+        mat, "TextureSampleParameter2D", x, y,
+        parameter_name=name, sampler_type=sampler, texture=texture,
+    )
+    wire(uv, node, "UVs")
+    return node
+
+
+def custom(mat, x, y, label, code, size, **sources):
+    inputs = []
+    for name in sources:
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", name)
+        inputs.append(pin)
+    n = expression(
+        mat, "Custom", x, y, description=label, code=code, inputs=inputs,
+        output_type=getattr(u.CustomMaterialOutputType, "CMOT_FLOAT" + str(size)),
+    )
+    for name, source in sources.items():
+        expr, ch = source if isinstance(source, tuple) else (source, "")
+        wire(expr, n, name, ch)
+    return n
+
+
+def build_wave_b_body_material(spec, paint_mask_tex, clean_base_tex):
+    dest = spec["dest"]
+    prefix = spec["prefix"]
+    mat_name = spec["body_mat"]
+    mat_path = f"{dest}/{mat_name}"
+
+    base_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_BaseColor")
+    mr_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_MetallicRoughness")
+    nrm_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_Normal")
+    assert base_tex and mr_tex and nrm_tex, f"Missing existing BODY textures for {prefix}"
+
+    mat = assets.load_asset(mat_path) if assets.does_asset_exist(mat_path) else asset_tools.create_asset(
+        mat_name, dest, u.Material, u.MaterialFactoryNew()
+    )
+    lib.delete_all_material_expressions(mat)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
+
+    multi_uv = spec["multi_uv"]
+    base = tex_param(mat, "BaseColorTex", base_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -1200, -700)
+    mr = tex_param(mat, "MRTex", mr_tex, 1 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -1200, -400)
+    nrm = tex_param(mat, "NormalTex", nrm_tex, 2 if multi_uv else 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -1200, -100)
+    ao_node = tex_param(mat, "AOTex", mr_tex, 3, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -1200, 200) if multi_uv else mr
+    pmask = tex_param(mat, "PaintMaskTex", paint_mask_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, -1200, 500)
+    cbase = tex_param(mat, "CleanBaseTex", clean_base_tex, 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -1200, 800)
+
+    # Runtime paint parameters
+    repaint = scalar(mat, "Repaint", 0.0, -1200, -1100)
+    color = expression(mat, "VectorParameter", -1200, -1000, parameter_name="Color", default_value=u.LinearColor(1, 1, 1, 1))
+    accent_color = expression(mat, "VectorParameter", -1200, -860, parameter_name="AccentColor", default_value=u.LinearColor(0.02, 0.02, 0.02, 1))
+    accent_strength = scalar(mat, "AccentStrength", 0.0, -960, -1100)
+    metallic = scalar(mat, "Metallic", 0.35, -960, -1000)
+    roughness = scalar(mat, "Roughness", 0.22, -960, -900)
+    hero_coat = scalar(mat, "ClearCoat", spec["hero_clearcoat"], -960, -800)
+    hero_coat_rough = scalar(mat, "CoatRoughness", spec["hero_coat_roughness"], -960, -700)
+    paint_coat = scalar(mat, "PaintCoat", 0.85, -960, -600)
+    paint_coat_rough = scalar(mat, "PaintCoatRoughness", 0.035, -960, -500)
+    flake_strength = scalar(mat, "FlakeStrength", 0.35, -960, -400)
+    opacity_scale = scalar(mat, "OpacityScale", 1.0, -960, -300)
+
+    # Object-space coordinates & view vectors (identical to M_Coachwork)
+    cam_vec = expression(mat, "CameraVectorWS", -1200, 1100)
+    normal_ws = expression(mat, "VertexNormalWS", -1200, 1200)
+    world_pos = expression(mat, "WorldPosition", -1200, 1300)
+
+    local_pos = expression(
+        mat, "TransformPosition", -940, 1300,
+        transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+        transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+    )
+    wire(world_pos, local_pos, "")
+
+    local_normal = expression(
+        mat, "Transform", -940, 1200,
+        transform_source_type=u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+        transform_type=u.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
+    )
+    wire(normal_ws, local_normal, "")
+
+    # Procedural micro-surface detail (GT7 metallic flake sparkle + 2x2 twill satin carbon weave)
+    # Returns float4(flakeMul, flakeRoughDelta, carbonColorMul, carbonRoughDelta)
+    micro_detail = custom(
+        mat, -640, 1000, "GT7 flake sparkle & 2x2 carbon twill weave", """
+float ndv = saturate(dot(normalize(N), normalize(V)));
+float flakeMul = 1.0;
+float flakeRough = 0.0;
+if (Flake > 0.01)
+{
+    float3 cell = floor(LP * 7.5);
+    float h1 = frac(sin(dot(cell, float3(127.1, 311.7, 74.7))) * 43758.5453);
+    float h2 = frac(sin(dot(cell, float3(269.5, 183.3, 246.1))) * 43758.5453);
+    float sp = pow(h1, 14.0) * (0.40 + 0.60 * ndv) * (0.75 + 0.50 * h2);
+    flakeMul += Flake * sp * 0.16;
+    flakeRough -= Flake * sp * 0.018;
+}
+
+float3 an = abs(normalize(LN));
+float2 uv = (an.z > an.x && an.z > an.y) ? LP.xy : ((an.y > an.x) ? LP.xz : LP.yz);
+float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * 1.90;
+float2 f = frac(ruv);
+float2 id = floor(ruv);
+float diag = frac((id.x + id.y) * 0.25);
+float isWarp = step(0.5, diag);
+float uAlong = isWarp > 0.5 ? f.x : f.y;
+float uAcross = isWarp > 0.5 ? f.y : f.x;
+float towCrown = sin(uAcross * 3.14159265);
+float towArch = sin(uAlong * 3.14159265);
+float weaveVal = (0.30 + 0.70 * towCrown) * (0.75 + 0.25 * towArch);
+float glint = lerp(0.65, 1.42, isWarp) * (0.75 + 0.40 * ndv);
+float carbonMul = lerp(0.35, 1.48, weaveVal) * lerp(0.86, 1.12, saturate(glint * 0.65));
+float carbonRough = lerp(0.08, -0.05, towCrown);
+return float4(flakeMul, flakeRough, carbonMul, carbonRough);
+""",
+        4, LP=local_pos, LN=local_normal, N=normal_ws, V=cam_vec, Flake=flake_strength,
+    )
+
+    # Dual-Path BaseColor evaluation (ZERO chroma-keying!)
+    # Repaint == 0: authentic RaceLivery BaseColorTex (with subtle optional flake)
+    # Repaint == 1: PaintMask 4-channel blend:
+    #   CleanBase -> Painted Body (Fresnel flop + flake + AccentZone B) -> Carbon Aero (G) -> OEM Emblem (A)
+    base_color = custom(
+        mat, -280, -520, "Wave B Dual-Path GT7 BaseColor", """
+float rp = saturate(Repaint);
+float ndv = saturate(dot(normalize(N), normalize(V)));
+float grazing = pow(1.0 - ndv, 2.1);
+
+// Path B: Hero RaceLivery (unmodified sponsor livery texture + subtle metallic sheen)
+float3 heroRgb = HeroBase * lerp(1.0, Micro.x, 0.35);
+
+// Path A: Clean UV0 4-Channel PaintMask FactoryPaint / MinimalistStripe
+float rPaint = saturate(PMask.r);
+float gCarbon = saturate(PMask.g);
+float bAccent = saturate(PMask.b * saturate(AccentStr));
+float aEmblem = saturate(PMaskA);
+
+float3 pigment = lerp(PaintCol, AccentCol, bAccent);
+float coatW = smoothstep(0.05, 0.56, PCoat);
+// Reduce metallic flop on flat/matte finishes (high PaintCoatRough) so satin looks velvety, not plastic
+float glossFactor = saturate(1.0 - max(0.0, PCoatRough - 0.08) * 3.0);
+float flop = coatW * saturate(Metal * 1.65) * 0.44 * (0.35 + 0.65 * glossFactor);
+float3 deepTone = pigment * pigment * 0.35 + pigment * 0.65;
+float3 flopped = lerp(pigment * (1.0 + 0.08 * coatW * ndv), deepTone * (1.0 - flop * 0.52), grazing * coatW);
+// Preserve clean panel-gap/cavity AO depth without crushing bright paints
+float aoMod = lerp(0.68, 1.0, saturate(AO));
+float3 paintedRgb = saturate(flopped * Micro.x * aoMod);
+
+// Exposed motorsport satin-clearcoated 2x2 twill carbon fiber
+float3 carbonRgb = saturate(float3(0.017, 0.019, 0.023) * Micro.z * lerp(0.55, 1.0, saturate(AO)));
+
+// Composite: CleanBase hardware -> Painted coachwork -> Exposed carbon aero -> OEM manufacturer crests
+float3 cleanRgb = CleanBase;
+cleanRgb = lerp(cleanRgb, paintedRgb, rPaint);
+cleanRgb = lerp(cleanRgb, carbonRgb, gCarbon);
+cleanRgb = lerp(cleanRgb, CleanBase, aEmblem);
+
+return lerp(heroRgb, cleanRgb, rp);
+""",
+        3,
+        Repaint=repaint,
+        HeroBase=(base, "RGB"),
+        CleanBase=(cbase, "RGB"),
+        PMask=(pmask, "RGB"),
+        PMaskA=(pmask, "A"),
+        PaintCol=(color, ""),
+        AccentCol=(accent_color, ""),
+        AccentStr=accent_strength,
+        Metal=metallic,
+        PCoat=paint_coat,
+        PCoatRough=paint_coat_rough,
+        AO=(ao_node, "R"),
+        N=normal_ws,
+        V=cam_vec,
+        Micro=micro_detail,
+    )
+    output(base_color, "BASE_COLOR")
+
+    # Dual-Path PBR scalars packed in one clean custom node:
+    # float4(Metallic, Roughness, ClearCoat, ClearCoatRoughness)
+    pbr_pack = custom(
+        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack", """
+float rp = saturate(Repaint);
+float rPaint = saturate(PMask.r);
+float gCarbon = saturate(PMask.g);
+float bAccent = saturate(PMask.b * saturate(AccentStr));
+float aEmblem = saturate(PMaskA);
+
+// Hero RaceLivery PBR
+float hMetal = HeroMR.b;
+float hRough = HeroMR.g;
+float hCoat = HCoat;
+float hCoatR = HCoatRough;
+
+// Clean FactoryPaint / MinimalistStripe PBR
+float coatW = smoothstep(0.05, 0.56, PCoat);
+float pMetal = clamp(Metal + saturate(Flake * 1.6) * coatW * 0.16, 0.0, 0.94);
+float pRough = clamp(Rough + Micro.y, 0.04, 0.94);
+float pCoat = PCoat;
+float pCoatR = PCoatRough;
+
+// Dark accent stripes/roofs get a sleek subtle satin-gloss contrast
+float accLuma = dot(AccentCol, float3(0.299, 0.587, 0.114));
+if (bAccent > 0.01 && accLuma < 0.08)
+{
+    pMetal = lerp(pMetal, 0.18, bAccent);
+    pRough = lerp(pRough, 0.24, bAccent);
+    pCoat = lerp(pCoat, 0.65, bAccent);
+    pCoatR = lerp(pCoatR, 0.08, bAccent);
+}
+
+// Neutral hardware default -> Paint -> Exposed Carbon -> OEM Emblem
+float cMetal = lerp(0.55, pMetal, rPaint);
+float cRough = lerp(0.32, pRough, rPaint);
+float cCoat = lerp(0.25, pCoat, rPaint);
+float cCoatR = lerp(0.16, pCoatR, rPaint);
+
+// Satin-clearcoated 2x2 twill carbon aero (NEVER high-gloss plastic, NEVER chalky)
+cMetal = lerp(cMetal, 0.14, gCarbon);
+cRough = lerp(cRough, clamp(0.29 + Micro.w, 0.16, 0.52), gCarbon);
+cCoat = lerp(cCoat, 0.45, gCarbon);
+cCoatR = lerp(cCoatR, 0.12, gCarbon);
+
+// OEM manufacturer emblem crest
+cMetal = lerp(cMetal, 0.38, aEmblem);
+cRough = lerp(cRough, 0.18, aEmblem);
+cCoat = lerp(cCoat, 0.85, aEmblem);
+cCoatR = lerp(cCoatR, 0.04, aEmblem);
+
+return float4(
+    lerp(hMetal, cMetal, rp),
+    lerp(hRough, cRough, rp),
+    lerp(hCoat, cCoat, rp),
+    lerp(hCoatR, cCoatR, rp)
+);
+""",
+        4,
+        Repaint=repaint,
+        HeroMR=(mr, "RGB"),
+        PMask=(pmask, "RGB"),
+        PMaskA=(pmask, "A"),
+        AccentStr=accent_strength,
+        AccentCol=(accent_color, ""),
+        Metal=metallic,
+        Rough=roughness,
+        Flake=flake_strength,
+        HCoat=hero_coat,
+        HCoatRough=hero_coat_rough,
+        PCoat=paint_coat,
+        PCoatRough=paint_coat_rough,
+        Micro=micro_detail,
+    )
+
+    def mask_ch(src, r=False, g=False, b=False, a=False, x=-80, y=0):
+        m = expression(mat, "ComponentMask", x, y, r=r, g=g, b=b, a=a)
+        wire(src, m, "")
+        return m
+
+    pbr_metal = mask_ch(pbr_pack, r=True, x=-80, y=-180)
+    pbr_rough = mask_ch(pbr_pack, g=True, x=-80, y=-100)
+    pbr_coat = mask_ch(pbr_pack, b=True, x=-80, y=-20)
+    pbr_coatr = mask_ch(pbr_pack, a=True, x=-80, y=60)
+
+    output(pbr_metal, "METALLIC")
+    output(pbr_rough, "ROUGHNESS")
+    output(pbr_coat, "CUSTOM_DATA0")
+    output(pbr_coatr, "CUSTOM_DATA1")
+
+    # Urethane clear-coat dielectric specular (matching M_Coachwork)
+    spec_node = custom(
+        mat, 140, 80, "Automotive dielectric specular",
+        "return lerp(0.46, 0.62, smoothstep(0.05, 0.65, Coat));",
+        1, Coat=pbr_coat,
+    )
+    output(spec_node, "SPECULAR")
+    output(ao_node, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+
+    # Preserve exact masked alpha cutout from BaseColorTex.A
+    op_mul = expression(mat, "Multiply", -280, 320)
+    wire(base, op_mul, "A", "A")
+    wire(opacity_scale, op_mul, "B")
+    output(op_mul, "OPACITY_MASK")
+
+    assert assets.save_loaded_asset(mat, False), f"Failed saving {mat_path}"
+    u.log(f"[WaveBMat] Saved upgraded dual-path material {mat_path}")
+    return mat
+
+
+def update_body_instance(spec, body_mat, paint_mask_tex, clean_base_tex):
+    dest = spec["dest"]
+    prefix = spec["prefix"]
+    mi_path = f"{dest}/{spec['body_mi']}"
+    mi = assets.load_asset(mi_path)
+    assert mi is not None, f"Missing {mi_path}"
+    lib.set_material_instance_parent(mi, body_mat)
+
+    base_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_BaseColor")
+    mr_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_MetallicRoughness")
+    nrm_tex = assets.load_asset(f"{dest}/T_{prefix}_BODY_Normal")
+
+    lib.set_material_instance_texture_parameter_value(mi, "BaseColorTex", base_tex)
+    lib.set_material_instance_texture_parameter_value(mi, "MRTex", mr_tex)
+    lib.set_material_instance_texture_parameter_value(mi, "NormalTex", nrm_tex)
+    if spec["multi_uv"]:
+        lib.set_material_instance_texture_parameter_value(mi, "AOTex", mr_tex)
+    lib.set_material_instance_texture_parameter_value(mi, "PaintMaskTex", paint_mask_tex)
+    lib.set_material_instance_texture_parameter_value(mi, "CleanBaseTex", clean_base_tex)
+
+    lib.set_material_instance_scalar_parameter_value(mi, "OpacityScale", 1.0)
+    lib.set_material_instance_scalar_parameter_value(mi, "Repaint", 0.0)
+    lib.set_material_instance_scalar_parameter_value(mi, "AccentStrength", 0.0)
+    lib.set_material_instance_scalar_parameter_value(mi, "ClearCoat", spec["hero_clearcoat"])
+    lib.set_material_instance_scalar_parameter_value(mi, "CoatRoughness", spec["hero_coat_roughness"])
+    lib.set_material_instance_scalar_parameter_value(mi, "FlakeStrength", 0.35)
+    lib.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False), f"Failed saving {mi_path}"
+    u.log(f"[WaveBMat] Updated material instance {mi_path}")
+
+
+def main():
+    for spec in CAR_SPECS:
+        folder = spec["folder"]
+        dest = spec["dest"]
+        prefix = spec["prefix"]
+        src_dir = OUT_ROOT / folder
+
+        pm_tex = import_tex(
+            src_dir / f"T_{prefix}_BODY_PaintMask.png",
+            dest, f"T_{prefix}_BODY_PaintMask", "paintmask_bc7",
+        )
+        cb_tex = import_tex(
+            src_dir / f"T_{prefix}_BODY_CleanBase.png",
+            dest, f"T_{prefix}_BODY_CleanBase", "color",
+        )
+        if spec.get("clean_glass"):
+            import_tex(
+                src_dir / f"T_{prefix}_GLASS_CleanBaseColor.png",
+                dest, f"T_{prefix}_GLASS_CleanBaseColor", "color",
+            )
+
+        body_mat = build_wave_b_body_material(spec, pm_tex, cb_tex)
+        update_body_instance(spec, body_mat, pm_tex, cb_tex)
+
+    u.log("[WaveBMat] All 5 FIA GT3 Wave B textures & dual-path shaders built successfully!")
+
+
+main()

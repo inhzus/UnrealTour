@@ -75,11 +75,21 @@ namespace TourVehicleRegistry
     {
         const TCHAR* Id = TEXT("");
         const TCHAR* Name = TEXT("");
+        const TCHAR* NameZh = TEXT("");
+        ELiveryKind Kind = ELiveryKind::FactoryPaint;
         FLinearColor Color = FLinearColor::White;
+        FLinearColor AccentColor = FLinearColor(0.02f, 0.02f, 0.025f, 1.f);
         float Metallic = 0.f;
-        float Roughness = 0.2f;
-        float Coat = 0.f;
-        float CoatRoughness = 0.19f;
+        float Roughness = 0.20f;
+        float Coat = 0.85f;
+        float CoatRoughness = 0.035f;
+        float FlakeStrength = 0.35f;
+        bool bShowStripe = false;
+        bool bUniqueOnGrid = false;
+        uint8 HueBucket = 0; // 0=Neutral, 1=Red, 2=Orange, 3=Yellow, 4=Green, 5=Blue, 6=Pink/Purple
+        const TCHAR* BodyBaseColorPath = nullptr;
+        const TCHAR* GlassBaseColorPath = nullptr;
+        FLinearColor CaliperColor = FLinearColor(-1.f, -1.f, -1.f, 0.f); // SU7 curated caliper override (A <= 0 = default)
     };
 
     // Data-driven visual, asset-mounting, wheel-layout, collision, and lighting geometry spec.

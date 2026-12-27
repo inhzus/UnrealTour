@@ -53,6 +53,14 @@ enum class ETourAudioProfileId : uint8
     Count                 = 6,
 };
 
+// 5. Vehicle Livery / Paint Archetype (Wave B Dual-Path PaintMask System).
+enum class ELiveryKind : uint8
+{
+    RaceLivery       = 0, // Dedicated 2K BC7 works/customer motorsport race livery texture
+    FactoryPaint     = 1, // Pure clean solid / metallic / pearl / satin factory paint (zero decals)
+    MinimalistStripe = 2, // Clean factory paint + crisp 2-tone geometric accent/stripe zone
+};
+
 FORCEINLINE bool IsValidVehicleId(ETourVehicleId Id)
 {
     return static_cast<uint8>(Id) < static_cast<uint8>(ETourVehicleId::Count);

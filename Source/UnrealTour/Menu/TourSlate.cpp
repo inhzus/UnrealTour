@@ -747,7 +747,10 @@ void ATourDisplay::DrawHUD()
     if (Home || Garage)
     {
         for (int I=0;I<GetVehicle(Car->Menu).Paints.Num();++I)
-            Hit(FName(*FString::Printf(TEXT("MenuPaint%d"),I)),Garage?820+I*49:75+I*45,Garage?756:249,40,40);
+        {
+            const FVector2D Ctr = TourUI::ComputePaintSwatchCenter(Garage, I);
+            Hit(FName(*FString::Printf(TEXT("MenuPaint%d"),I)), float(Ctr.X)-19.f, float(Ctr.Y)-19.f, 38.f, 38.f);
+        }
     }
     if (Home)
     {

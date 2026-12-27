@@ -413,18 +413,18 @@ namespace
                 if (H.Car->Menu.AICount > 0) H.Car->MenuSetAICount(0);
             });
             Click({690,55},TEXT("OpenVehicle"));
-            Click({888,776},TEXT("MenuPaint1"));
+            Click({912,776},TEXT("MenuPaint1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=1)
                     return Fail(TEXT("Showroom preview did not follow the pointer"));
             });
-            Click({1036,776},TEXT("MenuPaint4"));
+            Click({1088,776},TEXT("MenuPaint5"));
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=4 ||
-                    TourMenu::GetPaint(H.Car->Menu).Id != TEXT("ferrari-red"))
-                    return Fail(TEXT("Garage swatch 5 did not select Ferrari Red"));
+                if (H.Car->MenuPage!=TourMenu::EPage::Vehicle || H.Car->Menu.Paint!=5 ||
+                    TourMenu::GetPaint(H.Car->Menu).Id != TEXT("rosso-corsa-clean"))
+                    return Fail(TEXT("Garage swatch 6 did not select Rosso Corsa"));
                 DispatchKeyDown(H,EKeys::Gamepad_FaceButton_Right);
             });
             Check([this](const FMenuHarness& H)
@@ -881,7 +881,7 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
                     return Fail(TEXT("D-pad Left on Paint did not wrap to the last GT3 paint"));
                 DispatchKeyDown(H, EKeys::Gamepad_FaceButton_Bottom);
             });
@@ -1098,15 +1098,15 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                // Advance until Ferrari Red (index 4 from 2 -> 3 -> 4).
+                // Advance to Space Silver (index 4 from 2 -> 3 -> 4).
                 if (H.Car->Menu.Paint != 3)
                     return Fail(TEXT("D-Pad Right on SU7 Paint did not advance paint swatch"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("ferrari-red"))
-                    return Fail(TEXT("D-Pad Right on SU7 Paint did not reach Ferrari Red swatch"));
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("space-silver-clean"))
+                    return Fail(TEXT("D-Pad Right on SU7 Paint did not reach Space Silver swatch"));
                 // Verify Right Stick X orbits the 3D showroom car cleanly!
                 SavedShowroomYaw = H.Car->MenuStage ? H.Car->MenuStage->GetPreviewYaw() : 0.f;
                 DispatchAnalog(H, EKeys::Gamepad_RightX, 0.85f);
@@ -1132,15 +1132,15 @@ namespace
                     return Fail(TEXT("D-Pad Up from Start in Garage did not return to Paint"));
                 bWaitingForHeavyCooldown = true;
             });
-            // Analog RT cycles Vehicle from ANY row (SU7 -> GT3 with volt paint), held RT never cascades!
+            // Analog RT cycles Vehicle from ANY row (SU7 -> GT3 with nero-nemesis paint), held RT never cascades!
             Check([this](const FMenuHarness& H)
             {
                 DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.75f);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Vehicle != 1 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
-                    return Fail(TEXT("Analog RT in Garage did not cycle SU7 -> GT3 preserving volt paint"));
+                if (H.Car->Menu.Vehicle != 1 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
+                    return Fail(TEXT("Analog RT in Garage did not cycle SU7 -> GT3 preserving nero-nemesis paint"));
                 DispatchAnalog(H, EKeys::Gamepad_RightTriggerAxis, 0.85f);
                 bWaitingForHeavyCooldown = true;
             });
@@ -1152,13 +1152,13 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                // Digital LT returns to SU7 (preserving Ferrari Red), then RT back to GT3.
+                // Digital LT returns to SU7 (preserving Space Silver), then RT back to GT3.
                 DispatchKeyDown(H, EKeys::Gamepad_LeftTrigger);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Vehicle != 0 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("ferrari-red"))
-                    return Fail(TEXT("LT in Garage did not return to SU7 preserving Ferrari Red"));
+                if (H.Car->Menu.Vehicle != 0 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("space-silver-clean"))
+                    return Fail(TEXT("LT in Garage did not return to SU7 preserving Space Silver"));
                 bWaitingForHeavyCooldown = true;
             });
             Check([this](const FMenuHarness& H)
@@ -1167,14 +1167,14 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Vehicle != 1 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
-                    return Fail(TEXT("RT in Garage did not return to GT3 with volt paint"));
-                // Left Stick X threshold test inside GARAGE (Paint focus): 0.50 ignored, 0.65 wraps volt -> index 0, held never repeats.
+                if (H.Car->Menu.Vehicle != 1 || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
+                    return Fail(TEXT("RT in Garage did not return to GT3 with nero-nemesis paint"));
+                // Left Stick X threshold test inside GARAGE (Paint focus): 0.50 ignored, 0.65 wraps nero-nemesis -> index 0, held never repeats.
                 DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.50f);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
                     return Fail(TEXT("Left Stick below 0.55 threshold moved Garage paint"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.65f);
             });
@@ -1203,13 +1203,13 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                // Re-armed below 0.25: push Left (-0.65) to wrap back to volt paint.
+                // Re-armed below 0.25: push Left (-0.65) to wrap back to nero-nemesis paint.
                 DispatchAnalog(H, EKeys::Gamepad_LeftX, -0.65f);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
-                    return Fail(TEXT("Re-armed Left Stick Left in Garage did not wrap paint back to volt"));
+                if (TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
+                    return Fail(TEXT("Re-armed Left Stick Left in Garage did not wrap paint back to nero-nemesis"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftX, 0.0f);
                 bWaitingForHeavyCooldown = true;
             });
@@ -1549,20 +1549,20 @@ namespace
                 if (H.Car->Instruments.GetSplitOne() != FTourTelemetry::SplitOne)
                     return Fail(TEXT("Silverstone sector split was not restored after Spa"));
                 if (CountCarBodies(H.World) != 1) return Fail(TEXT("Restarted drive body count is wrong"));
-                if (!H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                if (!H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
                     return Fail(TEXT("Race lost the selected GT3 finish"));
                 DispatchKeyDown(H, EKeys::M);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (!H.Car->IsInMenu() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                if (!H.Car->IsInMenu() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
                     return Fail(TEXT("GT3 paint lost on return to showroom"));
                 H.Car->MenuSetFocus(TourMenu::EFocus::Start);
                 DispatchKeyDown(H, EKeys::Enter);
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->IsInMenu() || !H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("volt"))
+                if (H.Car->IsInMenu() || !H.Car->IsGT3() || TourMenu::GetPaint(H.Car->Menu).Id != TEXT("nero-nemesis"))
                     return Fail(TEXT("GT3 paint lost on drive restart"));
                 // Manual Esc in active drive opens the in-game Pause Menu rather than quitting immediately.
                 DispatchKeyDown(H, EKeys::Escape);

@@ -71,11 +71,21 @@ namespace TourMenu
     {
         FString Id;
         FString Name;
+        FString NameZh;
+        ELiveryKind Kind = ELiveryKind::FactoryPaint;
         FLinearColor Color = FLinearColor::White;
+        FLinearColor AccentColor = FLinearColor(0.02f, 0.02f, 0.025f, 1.f);
         float Metallic = 0.f;
-        float Roughness = 0.2f;
-        float Coat = 0.f;
-        float CoatRoughness = .19f;
+        float Roughness = 0.20f;
+        float Coat = 0.85f;
+        float CoatRoughness = 0.035f;
+        float FlakeStrength = 0.35f;
+        bool bShowStripe = false;
+        bool bUniqueOnGrid = false;
+        uint8 HueBucket = 0;
+        FString BodyBaseColorPath;
+        FString GlassBaseColorPath;
+        FLinearColor CaliperColor = FLinearColor(-1.f, -1.f, -1.f, 0.f);
     };
 
     struct FVehicleEntry
@@ -285,6 +295,8 @@ namespace TourMenu
     FString LocalizedVehicleBannerTag(const FVehicleEntry& Vehicle);
     FString LocalizedVehicleDrivetrain(const FVehicleEntry& Vehicle);
     FString LocalizedPaintName(const FPaintVariant& Paint);
+    bool IsMatteOrSatinPaint(const FPaintVariant& Paint);
+    FString LocalizedPaintCategoryTag(const FPaintVariant& Paint);
     FString LocalizedTrackName(const FTrackEntry& Track);
     FString LocalizedTrackCountry(const FTrackEntry& Track);
     FString LocalizedTrackLayoutTag(const FTrackEntry& Track);

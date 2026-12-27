@@ -107,10 +107,25 @@ namespace TourMenu
                 Entry.Paints.Reserve(Reg.Paints.Num());
                 for (const TourVehicleRegistry::FVehiclePaintDescriptor& Paint : Reg.Paints)
                 {
-                    Entry.Paints.Add({
-                        Paint.Id, Paint.Name, Paint.Color,
-                        Paint.Metallic, Paint.Roughness, Paint.Coat, Paint.CoatRoughness
-                    });
+                    FPaintVariant V;
+                    V.Id = Paint.Id;
+                    V.Name = Paint.Name;
+                    V.NameZh = Paint.NameZh ? FString(Paint.NameZh) : FString();
+                    V.Kind = Paint.Kind;
+                    V.Color = Paint.Color;
+                    V.AccentColor = Paint.AccentColor;
+                    V.Metallic = Paint.Metallic;
+                    V.Roughness = Paint.Roughness;
+                    V.Coat = Paint.Coat;
+                    V.CoatRoughness = Paint.CoatRoughness;
+                    V.FlakeStrength = Paint.FlakeStrength;
+                    V.bShowStripe = Paint.bShowStripe;
+                    V.bUniqueOnGrid = Paint.bUniqueOnGrid;
+                    V.HueBucket = Paint.HueBucket;
+                    V.BodyBaseColorPath = Paint.BodyBaseColorPath ? FString(Paint.BodyBaseColorPath) : FString();
+                    V.GlassBaseColorPath = Paint.GlassBaseColorPath ? FString(Paint.GlassBaseColorPath) : FString();
+                    V.CaliperColor = Paint.CaliperColor;
+                    Entry.Paints.Add(MoveTemp(V));
                 }
                 Out.Add(MoveTemp(Entry));
             }
@@ -398,34 +413,32 @@ namespace TourMenu
 
     FString LocalizedPaintName(const FPaintVariant& Paint)
     {
-        if (!TourLoc::IsChinese()) return Paint.Name;
-        if (Paint.Id == TEXT("lightning-yellow")) return TEXT("\u95EA\u7535\u9EC4");
-        if (Paint.Id == TEXT("space-silver")) return TEXT("\u592A\u7A7A\u94F6");
-        if (Paint.Id == TEXT("pearl-white")) return TEXT("\u73CD\u73E0\u767D");
-        if (Paint.Id == TEXT("obsidian-black")) return TEXT("\u66DC\u77F3\u9ED1");
-        if (Paint.Id == TEXT("ferrari-red")) return TEXT("\u6CD5\u62C9\u5229\u7EA2");
-        if (Paint.Id == TEXT("guards-red")) return TEXT("\u536B\u58EB\u7EA2");
-        if (Paint.Id == TEXT("shark-blue")) return TEXT("\u9CA8\u9C7C\u84DD");
-        if (Paint.Id == TEXT("racing-yellow")) return TEXT("\u7ADE\u901F\u9EC4");
-        if (Paint.Id == TEXT("gt-silver")) return TEXT("GT \u94F6");
-        if (Paint.Id == TEXT("carrara-white")) return TEXT("\u5361\u62C9\u62C9\u767D");
-        if (Paint.Id == TEXT("selenite-grey")) return TEXT("\u7852\u94F6\u7070");
-        if (Paint.Id == TEXT("sunbeam-yellow")) return TEXT("\u6674\u5149\u9EC4");
-        if (Paint.Id == TEXT("emerald-green")) return TEXT("\u7EFF\u5730\u72F1\u54D1\u5149\u7EFF");
-        if (Paint.Id == TEXT("polar-white")) return TEXT("\u6781\u5730\u767D");
-        if (Paint.Id == TEXT("alpine-white")) return TEXT("\u963F\u5C14\u5351\u65AF\u767D");
-        if (Paint.Id == TEXT("san-marino-blue")) return TEXT("\u5723\u9A6C\u529B\u8BFA\u84DD");
-        if (Paint.Id == TEXT("isle-of-man-green")) return TEXT("\u66FC\u5C9B\u7EFF");
-        if (Paint.Id == TEXT("toronto-red")) return TEXT("\u591A\u4F26\u591A\u7EA2");
-        if (Paint.Id == TEXT("brooklyn-grey")) return TEXT("\u5E03\u9C81\u514B\u6797\u7070");
-        if (Paint.Id == TEXT("papaya-spark")) return TEXT("\u6728\u74DC\u6A59");
-        if (Paint.Id == TEXT("volcano-red")) return TEXT("\u706B\u5C71\u7EA2");
-        if (Paint.Id == TEXT("mclaren-silver")) return TEXT("\u8D85\u65B0\u661F\u94F6");
-        if (Paint.Id == TEXT("onyx-black")) return TEXT("\u739B\u7459\u9ED1");
-        if (Paint.Id == TEXT("burton-blue")) return TEXT("\u4F2F\u987F\u84DD");
-        // Keep iconic racing liveries (Iron Dames #83, AO Racing #80 Rexy, Roxy #77 Pink,
-        // Red Bull #3, Team WRT #46 Rossi, Inception #70 Papaya) and authentic Italian paint names untouched.
+        if (TourLoc::IsChinese() && !Paint.NameZh.IsEmpty())
+        {
+            return Paint.NameZh;
+        }
         return Paint.Name;
+    }
+
+    bool IsMatteOrSatinPaint(const FPaintVariant& Paint)
+    {
+        return Paint.Kind != ELiveryKind::RaceLivery && (Paint.Coat <= 0.45f || Paint.CoatRoughness >= 0.18f);
+    }
+
+    FString LocalizedPaintCategoryTag(const FPaintVariant& Paint)
+    {
+        switch (Paint.Kind)
+        {
+            case ELiveryKind::RaceLivery:
+                return TourLoc::Pick(TEXT("WORKS"), TEXT("\u5382\u961F\u6D82\u88C5"));
+            case ELiveryKind::MinimalistStripe:
+                return TourLoc::Pick(TEXT("STRIPE"), TEXT("\u8D5B\u9053\u6761\u7EB9"));
+            case ELiveryKind::FactoryPaint:
+            default:
+                if (IsMatteOrSatinPaint(Paint))
+                    return TourLoc::Pick(TEXT("MATTE"), TEXT("\u54D1\u5149\u6F06\u9762"));
+                return TourLoc::Pick(TEXT("FACTORY"), TEXT("\u539F\u5382\u7EAF\u8272"));
+        }
     }
 
     FString LocalizedTrackName(const FTrackEntry& Track)

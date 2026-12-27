@@ -139,7 +139,13 @@ void FPanel::Menu(const ATourDriver& Car) const
         GlassBox(1252,125,288,50,Glass,25);
         Text(1396,150,FString::Printf(TEXT("%.0f kW     /     %.0f km/h"),Vehicle.PeakPowerKw,Vehicle.TopSpeedKph),16,Paper,258,true);
         const int N=Vehicle.Paints.Num();
-        const FString ActivePaintName=LocalizedPaintName(GetPaint(M));
+        const FPaintVariant& ActivePaint=GetPaint(M);
+        const FString ActivePaintName=LocalizedPaintName(ActivePaint);
+        const FString ActiveCategoryTag=LocalizedPaintCategoryTag(ActivePaint);
+        const C CategoryColor =
+            ActivePaint.Kind == ELiveryKind::RaceLivery ? Lime :
+            ActivePaint.Kind == ELiveryKind::MinimalistStripe ? Ice :
+            IsMatteOrSatinPaint(ActivePaint) ? Mist : Paper;
         if (Garage)
         {
             const bool VehFocused = Focus==EFocus::Vehicle;
@@ -184,27 +190,63 @@ void FPanel::Menu(const ATourDriver& Car) const
                 Text(Card.X+PadX,787,CardVeh.HeroTitle,TitlePt,On?Ink:Paper,TextW,false,"BoldItalic");
             }
             GlassBox(625,729,571,94,Glass,44,PaintFocused?Lime:Edge);
-            Text(655,758,bZh
-                ? FString::Printf(TEXT("\u8F66\u6F06   %02d / %02d"),M.Paint+1,N)
-                : FString::Printf(TEXT("PAINT   %02d / %02d"),M.Paint+1,N),11,Lime,148);
-            Text(655,789,ActivePaintName,15,PaintFocused?Lime:Paper,148);
+            Text(650,756,bZh
+                ? FString::Printf(TEXT("\u6D82\u88C5 %02d/%02d"),M.Paint+1,N)
+                : FString::Printf(TEXT("LIVERY %02d/%02d"),M.Paint+1,N),10,Lime,96);
+            // Crisp bilingual category micro-badge (WORKS / FACTORY / MATTE / STRIPE).
+            const float TagPillX = 754.f;
+            const float TagPillW = bZh ? 76.f : 72.f;
+            StrokeBoxF(TagPillX, 747.f, TagPillW, 18.f, ScaleAlpha(CategoryColor, 0.14f), 9.f, ScaleAlpha(CategoryColor, 0.52f), 1.f, 1);
+            Text(TagPillX + TagPillW * 0.5f, 756.f, ActiveCategoryTag, 8.5f, CategoryColor, TagPillW - 8.f, true);
+            Text(650,790,ActivePaintName,14,PaintFocused?Lime:Paper,186);
         }
         for (int I=0;I<N;++I)
         {
-            const float X=Garage?840+I*49:95+I*45, Y=Garage?776:269;
+            const FPaintVariant& Swatch = Vehicle.Paints[I];
+            const FVector2D Ctr = ComputePaintSwatchCenter(Garage, I);
+            const float X = float(Ctr.X), Y = float(Ctr.Y);
             if (I==M.Paint)
             {
-                Box(X-20,Y-20,40,40,Focus==EFocus::Paint?Lime:Paper,20);
-                Box(X-17,Y-17,34,34,Ink,17,1);
+                Box(X-19,Y-19,38,38,Focus==EFocus::Paint?Lime:Paper,19);
+                Box(X-16,Y-16,32,32,Ink,16,1);
             }
             else
             {
                 Box(X-15,Y-15,30,30,RGB(0xffffff,.34f),15,1);
             }
-            Box(X-14,Y-14,28,28,Vehicle.Paints[I].Color,14,2);
-            Box(X-8,Y-9,13,3,Rule,2,3);
+            // Base swatch disc
+            Box(X-14,Y-14,28,28,Swatch.Color,14,2);
+            if (Swatch.Kind == ELiveryKind::MinimalistStripe || Swatch.Kind == ELiveryKind::RaceLivery)
+            {
+                // Crisp 70/30 diagonal two-tone split showing Primary + AccentColor
+                DrawCircleDiagonalSplit(X, Y, 13.8f, Swatch.AccentColor, 3);
+                Path({{X-7.8f, Y+10.5f}, {X+10.5f, Y-7.8f}}, RGB(0xffffff, .28f), 1.0f, 4);
+                if (Swatch.Kind == ELiveryKind::RaceLivery)
+                {
+                    // Motorsport checkered 2x2 accent notch distinguishing Works RaceLiveries at a glance
+                    Box(X+4, Y-14, 10, 10, Ink, 2, 5);
+                    Box(X+5, Y-13, 4, 4, Paper, 0, 6);
+                    Box(X+9, Y-9, 4, 4, Paper, 0, 6);
+                    Box(X+9, Y-13, 4, 4, Lime, 0, 6);
+                }
+            }
+            else if (IsMatteOrSatinPaint(Swatch))
+            {
+                // Subtle frosted satin-matte sheen cue
+                StrokeBoxF(X-11.5f, Y-11.5f, 23.f, 23.f, RGB(0xffffff, .06f), 11.5f, RGB(0xffffff, .22f), 1.f, 3);
+                Box(X-6, Y-8, 12, 2, RGB(0xffffff, .18f), 1, 4);
+            }
+            else
+            {
+                // Glossy single-tone factory paint highlight arc
+                Box(X-8, Y-9, 13, 3, RGB(0xffffff, .36f), 2, 3);
+            }
         }
-        if (Home) Text(418,269,ActivePaintName,12,Focus==EFocus::Paint?Lime:Paper,118);
+        if (Home)
+        {
+            Text(382,262,ActiveCategoryTag,8.5f,CategoryColor,156);
+            Text(382,277,ActivePaintName,11.5f,Focus==EFocus::Paint?Lime:Paper,156);
+        }
     }
     else
     {

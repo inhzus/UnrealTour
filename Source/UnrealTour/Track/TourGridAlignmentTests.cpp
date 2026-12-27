@@ -226,7 +226,7 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
             Cfg.AICount = TEXT("2");
             ApplyConfig(MixedMenu, Cfg);
             const TArray<FGridSlotSpec> Mixed = BuildGrid(MixedMenu,
-                TEXT("GT3:abissale:PrecisionPace,SU7:lightning-yellow:ApexHunter"), &Survey.Get());
+                TEXT("GT3:blu-cepheus:PrecisionPace,SU7:lightning-yellow:ApexHunter"), &Survey.Get());
             TestEqual(FString::Printf(TEXT("%s mixed grid has 2 slots"), C.Label), Mixed.Num(), 2);
             const FTransform Box0 = Survey->ComputeGridBoxFrontFrame(0, 0.45);
             const FTransform Box1 = Survey->ComputeGridBoxFrontFrame(1, 0.45);

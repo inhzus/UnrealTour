@@ -5,11 +5,12 @@
 #include "GameFramework/Actor.h"
 #include "TourCarBody.generated.h"
 
-namespace TourVehicleRegistry { struct FVehicleEntry; }
+namespace TourVehicleRegistry { struct FVehicleEntry; struct FVehiclePaintDescriptor; }
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class UTexture;
 
 /** Cosmetic race body. The owning pawn supplies wheel pose and all physical motion. */
 UCLASS()
@@ -66,7 +67,11 @@ public:
 	void SetWheelSpinSpeeds(const float (&RadiansPerSecond)[4]);
 	void SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond);
 	float GetWheelSpinSpeed(int32 Corner) const;
-	// Main-menu paint selection: recolours the shared Paint finish material.
+	// Main-menu / grid paint selection: applies full Wave B dual-path descriptor (RaceLivery,
+	// Clean UV0 4-Channel PaintMask FactoryPaint/MinimalistStripe, clean OEM glass sunstrip,
+	// or SU7 Ultra stripe-delete / custom stripe / curated caliper finish).
+	void SetPaintVariant(const TourVehicleRegistry::FVehiclePaintDescriptor& Paint);
+	// Backward-compatible legacy 5-parameter paint setter.
 	void SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness);
 	// Pin Showroom preview vehicles to lossless LOD0 (730k tris); track cars use multi-LOD (LOD1+ shell).
 	void SetShowroomHeroLOD(bool bHero) { bShowroomHeroLOD = bHero; }
@@ -110,8 +115,13 @@ private:
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
 	TArray<int32> WheelSpinMaterialCorners;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> StripeMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CaliperMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInterface> CloseGlassMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> CloseGlassMID;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DistantGlassMaterial;
+	UPROPERTY() TObjectPtr<UTexture> DefaultBodyBaseColorTex;
+	UPROPERTY() TObjectPtr<UTexture> DefaultGlassBaseColorTex;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
 	FVector PrevContactAOActorLoc = FVector::ZeroVector;
 	bool bHasPrevContactAOLoc = false;

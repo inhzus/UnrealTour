@@ -175,18 +175,19 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         }
         TestEqual(TEXT("Paint ids unique"), PaintIds.Num(), Car.Paints.Num());
         TestEqual(TEXT("Default paint is Lightning Yellow"), Car.Paint(0).Id, FString(TEXT("lightning-yellow")));
-        TestEqual(TEXT("SU7 has 5 paint presets including Ferrari Red"), Car.Paints.Num(), 5);
-        const int32 FerrariIdx = Car.Paints.IndexOfByPredicate([](const FPaintVariant& P) { return P.Id == TEXT("ferrari-red"); });
-        TestTrue(TEXT("Ferrari Red paint is registered on SU7 Ultra"), FerrariIdx != INDEX_NONE);
-        if (FerrariIdx != INDEX_NONE)
+        TestEqual(TEXT("SU7 has 7 curated Wave B paint presets including Rosso Corsa"), Car.Paints.Num(), 7);
+        const int32 RossoIdx = Car.Paints.IndexOfByPredicate([](const FPaintVariant& P) { return P.Id == TEXT("rosso-corsa-clean"); });
+        TestTrue(TEXT("Rosso Corsa paint is registered on SU7 Ultra"), RossoIdx != INDEX_NONE);
+        if (RossoIdx != INDEX_NONE)
         {
-            const FPaintVariant& Ferrari = Car.Paints[FerrariIdx];
-            TestEqual(TEXT("Ferrari Red display name"), Ferrari.Name, FString(TEXT("Ferrari Red")));
-            TestTrue(TEXT("Ferrari Red is crimson-dominant linear albedo"),
-                Ferrari.Color.R > 0.45f && Ferrari.Color.R < 0.75f && Ferrari.Color.G < 0.03f && Ferrari.Color.B < 0.02f);
-            TestTrue(TEXT("Ferrari Red glossy clearcoat calibration"),
-                Ferrari.Metallic >= 0.05f && Ferrari.Metallic <= 0.30f && Ferrari.Roughness >= 0.08f && Ferrari.Roughness <= 0.22f
-                && Ferrari.Coat >= 0.9f && Ferrari.CoatRoughness > 0.f && Ferrari.CoatRoughness <= 0.03f);
+            const FPaintVariant& Rosso = Car.Paints[RossoIdx];
+            TestEqual(TEXT("Rosso Corsa display name"), Rosso.Name, FString(TEXT("Rosso Corsa")));
+            TestTrue(TEXT("Rosso Corsa is crimson-dominant linear albedo"),
+                Rosso.Color.R > 0.45f && Rosso.Color.R < 0.75f && Rosso.Color.G < 0.03f && Rosso.Color.B < 0.02f);
+            TestTrue(TEXT("Rosso Corsa glossy clearcoat calibration"),
+                Rosso.Metallic >= 0.05f && Rosso.Metallic <= 0.30f && Rosso.Roughness >= 0.08f && Rosso.Roughness <= 0.22f
+                && Rosso.Coat >= 0.9f && Rosso.CoatRoughness > 0.f && Rosso.CoatRoughness <= 0.03f);
+            TestFalse(TEXT("Rosso Corsa clean factory paint uses stripe-delete"), Rosso.bShowStripe);
         }
         TestEqual(TEXT("Paint index wraps"), Car.Paint(999).Id, Car.Paint(999 % Car.Paints.Num()).Id);
     }
@@ -578,7 +579,7 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     TestTrue(TEXT("User config writes"), WriteUserConfig(UserPath, Saved, TEXT("OpenTourSettings")));
     TestTrue(TEXT("User config exists"), IFileManager::Get().FileExists(*UserPath));
     const FConfigValues Reloaded = ReadConfigFile(UserPath);
-    TestEqual(TEXT("Saved paint id"), Reloaded.Paint, FString(TEXT("pearl-white")));
+    TestEqual(TEXT("Saved paint id"), Reloaded.Paint, FString(TEXT("obsidian-gold")));
     TestEqual(TEXT("Saved map view id"), Reloaded.MapView, FString(TEXT("topdown")));
     TestEqual(TEXT("Saved track id"), Reloaded.Track, FString(TEXT("silverstone-2024-gp")));
     TestEqual(TEXT("Saved settings command"), Reloaded.SettingsCommand, FString(TEXT("OpenTourSettings")));
@@ -586,17 +587,17 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     // Precedence: shipped defaults < user file < CLI overrides.
     FConfigValues Defaults;
     Defaults.Vehicle = TEXT("su7-ultra");
-    Defaults.Paint = TEXT("space-silver");
+    Defaults.Paint = TEXT("space-silver-clean");
     Defaults.Track = TEXT("silverstone-2024-gp");
     Defaults.Variation = TEXT("gp-2024");
     Defaults.MapView = TEXT("topdown");
     Defaults.SettingsCommand = TEXT("DefaultSettingsCommand");
     FConfigValues User;
-    User.Paint = TEXT("obsidian-black");
+    User.Paint = TEXT("obsidian-gold");
     User.MapView = TEXT("cinematic");
     User.SettingsCommand = TEXT("UserSettingsCommand");
     FConfigValues Cli;
-    Cli.Paint = TEXT("pearl-white");
+    Cli.Paint = TEXT("pearl-white-track");
     Cli.Track = TEXT("missing-track");
     Cli.Variation = TEXT("missing-variation");
     Cli.MapView = TEXT("orbit");
@@ -605,7 +606,7 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     ResolveConfig(Resolved, Defaults, User, Cli, &SettingsCommand);
     TestEqual(TEXT("Defaults apply"), GetVehicle(Resolved).Id, FString(TEXT("su7-ultra")));
     TestEqual(TEXT("User overrides defaults"), GetTrack(Resolved).Id, FString(TEXT("silverstone-2024-gp")));
-    TestEqual(TEXT("CLI overrides user paint"), GetPaint(Resolved).Id, FString(TEXT("pearl-white")));
+    TestEqual(TEXT("CLI overrides user paint"), GetPaint(Resolved).Id, FString(TEXT("pearl-white-track")));
     TestTrue(TEXT("CLI overrides user map view"), Resolved.MapView == EMapView::Orbit);
     TestEqual(TEXT("Unknown track is ignored"), GetTrack(Resolved).Id, FString(TEXT("silverstone-2024-gp")));
     TestEqual(TEXT("Unknown variation keeps default"), GetVariation(Resolved).Id, FString(TEXT("gp-2024")));
@@ -629,25 +630,25 @@ bool FTourMenuConfigTest::RunTest(const FString&)
 
     // Case-insensitive matching.
     FConfigValues Upper;
-    Upper.Paint = TEXT("SPACE-SILVER");
+    Upper.Paint = TEXT("SPACE-SILVER-CLEAN");
     Upper.MapView = TEXT("CINEMATIC");
     ApplyConfig(Safe, Upper);
-    TestEqual(TEXT("Config ids are case-insensitive"), GetPaint(Safe).Id, FString(TEXT("space-silver")));
+    TestEqual(TEXT("Config ids are case-insensitive"), GetPaint(Safe).Id, FString(TEXT("space-silver-clean")));
     TestTrue(TEXT("Map view ids are case-insensitive"), Safe.MapView == EMapView::Cinematic);
 
-    // Ferrari Red persistence round-trip & case-insensitive config resolution.
-    FMenuState FerrariState;
-    FConfigValues FerrariCfg;
-    FerrariCfg.Vehicle = TEXT("su7-ultra");
-    FerrariCfg.Paint = TEXT("FERRARI-RED");
-    ApplyConfig(FerrariState, FerrariCfg);
-    TestEqual(TEXT("Ferrari Red resolves case-insensitively"), GetPaint(FerrariState).Id, FString(TEXT("ferrari-red")));
-    TestTrue(TEXT("Ferrari Red user config writes"), WriteUserConfig(UserPath, FerrariState, TEXT("")));
-    const FConfigValues FerrariReloaded = ReadConfigFile(UserPath);
-    TestEqual(TEXT("Ferrari Red saved paint id"), FerrariReloaded.Paint, FString(TEXT("ferrari-red")));
-    FMenuState FerrariRestored;
-    ResolveConfig(FerrariRestored, Defaults, FerrariReloaded, FConfigValues());
-    TestEqual(TEXT("Ferrari Red restores from user config"), GetPaint(FerrariRestored).Id, FString(TEXT("ferrari-red")));
+    // Rosso Corsa persistence round-trip & case-insensitive config resolution.
+    FMenuState RossoState;
+    FConfigValues RossoCfg;
+    RossoCfg.Vehicle = TEXT("su7-ultra");
+    RossoCfg.Paint = TEXT("ROSSO-CORSA-CLEAN");
+    ApplyConfig(RossoState, RossoCfg);
+    TestEqual(TEXT("Rosso Corsa resolves case-insensitively"), GetPaint(RossoState).Id, FString(TEXT("rosso-corsa-clean")));
+    TestTrue(TEXT("Rosso Corsa user config writes"), WriteUserConfig(UserPath, RossoState, TEXT("")));
+    const FConfigValues RossoReloaded = ReadConfigFile(UserPath);
+    TestEqual(TEXT("Rosso Corsa saved paint id"), RossoReloaded.Paint, FString(TEXT("rosso-corsa-clean")));
+    FMenuState RossoRestored;
+    ResolveConfig(RossoRestored, Defaults, RossoReloaded, FConfigValues());
+    TestEqual(TEXT("Rosso Corsa restores from user config"), GetPaint(RossoRestored).Id, FString(TEXT("rosso-corsa-clean")));
 
     // GT3 selection persistence round-trip and registry alias resolution.
     FConfigValues Gt3Alias;
@@ -658,18 +659,18 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     TestEqual(TEXT("GT3 alias selects huracan-gt3"), GetVehicle(Gt3State).Id, FString(TEXT("huracan-gt3")));
     TestEqual(TEXT("GT3 paint wraps to livery"), GetPaint(Gt3State).Id, FString(TEXT("iron-dames-83")));
     MovePaint(Gt3State, -1);
-    TestEqual(TEXT("GT3 reverse wrap"), GetPaint(Gt3State).Id, FString(TEXT("volt")));
+    TestEqual(TEXT("GT3 reverse wrap"), GetPaint(Gt3State).Id, FString(TEXT("nero-nemesis")));
     SetPaint(Gt3State, 4);
     TestTrue(TEXT("GT3 user config writes"), WriteUserConfig(UserPath, Gt3State, TEXT("")));
     const FConfigValues Gt3Reloaded = ReadConfigFile(UserPath);
     TestEqual(TEXT("GT3 saved vehicle id"), Gt3Reloaded.Vehicle, FString(TEXT("huracan-gt3")));
     FMenuState Gt3Restored;
     ApplyConfig(Gt3Restored, Gt3Reloaded);
-    TestEqual(TEXT("GT3 paint reload"), GetPaint(Gt3Restored).Id, FString(TEXT("smeraldo")));
+    TestEqual(TEXT("GT3 paint reload"), GetPaint(Gt3Restored).Id, FString(TEXT("blu-cepheus")));
     MoveVehicle(Gt3Restored, -1);
-    TestEqual(TEXT("Independent SU7 paint"), GetPaint(Gt3Restored).Id, FString(TEXT("pearl-white")));
+    TestEqual(TEXT("Independent SU7 paint"), GetPaint(Gt3Restored).Id, FString(TEXT("obsidian-gold")));
     MoveVehicle(Gt3Restored, 1);
-    TestEqual(TEXT("GT3 paint retained"), GetPaint(Gt3Restored).Id, FString(TEXT("smeraldo")));
+    TestEqual(TEXT("GT3 paint retained"), GetPaint(Gt3Restored).Id, FString(TEXT("blu-cepheus")));
     TestEqual(TEXT("GT3 restores from user config"), GetVehicle(Gt3Restored).Id, FString(TEXT("huracan-gt3")));
 
     // Spa selection persistence round-trip and -Track=Spa alias resolution.
@@ -1441,7 +1442,7 @@ bool FTourAILineupTest::RunTest(const FString&)
         }
 
         // CLI GridSpec override takes precedence over custom AI lineup (protects CI automation!).
-        const TArray<TourRace::FGridSlotSpec> CliGrid = TourRace::BuildGrid(SpecState, TEXT("GT3:corsa:ApexHunter,GT3:abissale:PrecisionPace"));
+        const TArray<TourRace::FGridSlotSpec> CliGrid = TourRace::BuildGrid(SpecState, TEXT("GT3:arancio-borealis:ApexHunter,GT3:blu-cepheus:PrecisionPace"));
         TestEqual(TEXT("CLI GridSpec override still spawns exact 2 GT3s"), CliGrid.Num(), 2);
         if (CliGrid.Num() == 2)
         {

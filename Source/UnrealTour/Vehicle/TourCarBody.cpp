@@ -8,6 +8,8 @@
 #include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture.h"
+#include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -1436,8 +1438,29 @@ void ATourCarBody::BeginPlay()
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
+			DefaultBodyBaseColorTex = nullptr;
+			if (PaintMaterial)
+			{
+				UTexture* DefaultBodyTex = nullptr;
+				if (PaintMaterial->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseColorTex")), DefaultBodyTex))
+				{
+					DefaultBodyBaseColorTex = DefaultBodyTex;
+				}
+			}
 			GlassSlotIndex = StaticShell->GetMaterialIndex(TEXT("GLASS"));
 			CloseGlassMaterial = (GlassSlotIndex != INDEX_NONE) ? StaticShell->GetMaterial(GlassSlotIndex) : nullptr;
+			CloseGlassMID = nullptr;
+			DefaultGlassBaseColorTex = nullptr;
+			if (CloseGlassMaterial)
+			{
+				UTexture* DefaultGlassTex = nullptr;
+				if (CloseGlassMaterial->GetTextureParameterValue(FMaterialParameterInfo(TEXT("BaseColorTex")), DefaultGlassTex))
+				{
+					DefaultGlassBaseColorTex = DefaultGlassTex;
+				}
+			}
+			StripeMaterial = nullptr;
+			CaliperMaterial = nullptr;
 			// Apply per-vehicle static shell vertical lift (e.g. +11.1 mm on Huracan GT3, 0.0 mm on baked Porsche 992 GT3 R).
 			StaticShell->SetRelativeLocation(FVector(0., 0., CarEntry.StaticShellLiftM * 100.));
 			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), CarEntry.BrakeLightMaterialPart)))
@@ -1537,6 +1560,8 @@ void ATourCarBody::BeginPlay()
 		TailBrakeLights = Materials[TailBrake];
 		TailLensMaterial = Materials[TailLens];
 		PaintMaterial = Materials[Paint];
+		StripeMaterial = Materials[Stripe];
+		CaliperMaterial = Materials[Caliper];
 		CreateDistantGlassMID(Base);
 	}
 	const bool bUseKestrel = FParse::Param(FCommandLine::Get(),TEXT("TourKestrel")) && !CarEntry.bGT3();
@@ -2093,26 +2118,148 @@ float ATourCarBody::GetWheelSpinSpeed(int32 Corner) const
 	return WheelSpinSpeedRad[Corner];
 }
 
-void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness)
+void ATourCarBody::SetPaintVariant(const TourVehicleRegistry::FVehiclePaintDescriptor& Paint)
 {
 	if (!PaintMaterial) return;
 	if (Vehicle().bUsesSplitStaticPackage)
 	{
-		// Zero coat selects the unmodified racing livery maps and their original clear coat.
-		PaintMaterial->SetScalarParameterValue(TEXT("Repaint"), Coat > 0.f ? 1.f : 0.f);
-		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoat"), Coat);
-		PaintMaterial->SetScalarParameterValue(TEXT("PaintCoatRoughness"), CoatRoughness);
+		const bool bIsRaceLivery = (Paint.Kind == ELiveryKind::RaceLivery);
+		PaintMaterial->SetScalarParameterValue(TEXT("Repaint"), bIsRaceLivery ? 0.f : 1.f);
+		PaintMaterial->SetVectorParameterValue(TEXT("Color"), Paint.Color);
+		PaintMaterial->SetVectorParameterValue(TEXT("AccentColor"), Paint.AccentColor);
+		PaintMaterial->SetScalarParameterValue(TEXT("AccentStrength"), (!bIsRaceLivery && Paint.bShowStripe) ? 1.f : 0.f);
+		PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Paint.Metallic);
+		PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Paint.Roughness);
+		PaintMaterial->SetScalarParameterValue(TEXT("FlakeStrength"), FMath::Max(0.f, Paint.FlakeStrength));
+
+		if (bIsRaceLivery)
+		{
+			PaintMaterial->SetScalarParameterValue(TEXT("ClearCoat"), Paint.Coat > 0.f ? Paint.Coat : 0.85f);
+			PaintMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), Paint.CoatRoughness > 0.f ? Paint.CoatRoughness : 0.035f);
+		}
+		else
+		{
+			PaintMaterial->SetScalarParameterValue(TEXT("PaintCoat"), Paint.Coat);
+			PaintMaterial->SetScalarParameterValue(TEXT("PaintCoatRoughness"), Paint.CoatRoughness);
+		}
+
+		// Optional bespoke RaceLivery body BaseColor override (or restore default hero livery texture).
+		if (Paint.BodyBaseColorPath && *Paint.BodyBaseColorPath)
+		{
+			if (UTexture2D* OverrideTex = LoadObject<UTexture2D>(nullptr, Paint.BodyBaseColorPath))
+			{
+				PaintMaterial->SetTextureParameterValue(TEXT("BaseColorTex"), OverrideTex);
+				if (bShowroomHeroLOD) OverrideTex->SetForceMipLevelsToBeResident(30.f);
+			}
+		}
+		else if (DefaultBodyBaseColorTex)
+		{
+			PaintMaterial->SetTextureParameterValue(TEXT("BaseColorTex"), DefaultBodyBaseColorTex.Get());
+		}
+
+		// Optional clean OEM windshield sunstrip swap (e.g. McLaren 720S GT3 replacing team 'inception' banner).
+		if (StaticShell && GlassSlotIndex != INDEX_NONE)
+		{
+			const bool bWantsOverrideGlass = (Paint.GlassBaseColorPath && *Paint.GlassBaseColorPath);
+			if (bWantsOverrideGlass || CloseGlassMID)
+			{
+				if (!CloseGlassMID && CloseGlassMaterial)
+				{
+					CloseGlassMID = UMaterialInstanceDynamic::Create(CloseGlassMaterial.Get(), this);
+					if (CloseGlassMID)
+					{
+						CloseGlassMaterial = CloseGlassMID;
+						if (DetailTier == ERivalDetailTier::HeroClose || !ShouldSwapGlassForDistantTier(Vehicle()))
+						{
+							StaticShell->SetMaterial(GlassSlotIndex, CloseGlassMID);
+						}
+					}
+				}
+				if (CloseGlassMID)
+				{
+					if (bWantsOverrideGlass)
+					{
+						if (UTexture2D* CleanGlass = LoadObject<UTexture2D>(nullptr, Paint.GlassBaseColorPath))
+						{
+							CloseGlassMID->SetTextureParameterValue(TEXT("BaseColorTex"), CleanGlass);
+							if (bShowroomHeroLOD) CleanGlass->SetForceMipLevelsToBeResident(30.f);
+						}
+					}
+					else if (DefaultGlassBaseColorTex)
+					{
+						CloseGlassMID->SetTextureParameterValue(TEXT("BaseColorTex"), DefaultGlassBaseColorTex.Get());
+					}
+				}
+			}
+		}
+		return;
 	}
-	else
+
+	// Xiaomi SU7 Ultra (M_Coachwork): 0-byte clean stripe-delete, custom stripe color, and curated calipers.
+	const auto& BasePaint = TourCoachwork::Finishes[TourCoachwork::Paint];
+	const float ResolvedCoat = Paint.Coat > 0.f ? Paint.Coat : BasePaint.Coat;
+	const float ResolvedCoatRough = Paint.Coat > 0.f ? Paint.CoatRoughness : BasePaint.CoatRoughness;
+	const float ResolvedFlake = FMath::Max(0.f, Paint.FlakeStrength);
+
+	PaintMaterial->SetVectorParameterValue(TEXT("Color"), Paint.Color);
+	PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Paint.Metallic);
+	PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Paint.Roughness);
+	PaintMaterial->SetScalarParameterValue(TEXT("Lacquer"), ResolvedCoat);
+	PaintMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), ResolvedCoatRough);
+	PaintMaterial->SetScalarParameterValue(TEXT("FlakeStrength"), ResolvedFlake);
+
+	if (StripeMaterial)
 	{
-		// Preserve default SU7 M_Coachwork clearcoat unless the variant overrides it.
-		const auto& BasePaint = TourCoachwork::Finishes[TourCoachwork::Paint];
-		PaintMaterial->SetScalarParameterValue(TEXT("Lacquer"), Coat > 0.f ? Coat : BasePaint.Coat);
-		PaintMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), Coat > 0.f ? CoatRoughness : BasePaint.CoatRoughness);
+		if (Paint.bShowStripe)
+		{
+			// Curated satin/metallic motorsport stripe (e.g. anthracite, champagne gold, carbon black).
+			const float StripeLuma = 0.299f * Paint.AccentColor.R + 0.587f * Paint.AccentColor.G + 0.114f * Paint.AccentColor.B;
+			const float StripeMetal = StripeLuma > 0.20f ? 0.62f : 0.28f;
+			StripeMaterial->SetVectorParameterValue(TEXT("Color"), Paint.AccentColor);
+			StripeMaterial->SetScalarParameterValue(TEXT("Metallic"), StripeMetal);
+			StripeMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.28f);
+			StripeMaterial->SetScalarParameterValue(TEXT("Lacquer"), 0.55f);
+			StripeMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), 0.085f);
+			StripeMaterial->SetScalarParameterValue(TEXT("FlakeStrength"), 0.25f);
+		}
+		else
+		{
+			// Clean stripe-delete: Stripe slot adopts exact body Paint parameters seamlessly!
+			StripeMaterial->SetVectorParameterValue(TEXT("Color"), Paint.Color);
+			StripeMaterial->SetScalarParameterValue(TEXT("Metallic"), Paint.Metallic);
+			StripeMaterial->SetScalarParameterValue(TEXT("Roughness"), Paint.Roughness);
+			StripeMaterial->SetScalarParameterValue(TEXT("Lacquer"), ResolvedCoat);
+			StripeMaterial->SetScalarParameterValue(TEXT("CoatRoughness"), ResolvedCoatRough);
+			StripeMaterial->SetScalarParameterValue(TEXT("FlakeStrength"), ResolvedFlake);
+		}
 	}
-	PaintMaterial->SetVectorParameterValue(TEXT("Color"), Color);
-	PaintMaterial->SetScalarParameterValue(TEXT("Metallic"), Metallic);
-	PaintMaterial->SetScalarParameterValue(TEXT("Roughness"), Roughness);
+
+	if (CaliperMaterial)
+	{
+		const auto& BaseCaliper = TourCoachwork::Finishes[TourCoachwork::Caliper];
+		const FLinearColor CalCol = (Paint.CaliperColor.A > 0.5f) ? Paint.CaliperColor : BaseCaliper.Color;
+		CaliperMaterial->SetVectorParameterValue(TEXT("Color"), CalCol);
+	}
+}
+
+void ATourCarBody::SetPaintVariant(const FLinearColor& Color, float Metallic, float Roughness, float Coat, float CoatRoughness)
+{
+	TourVehicleRegistry::FVehiclePaintDescriptor Desc;
+	Desc.Kind = (Vehicle().bUsesSplitStaticPackage && Coat <= 0.f)
+		? ELiveryKind::RaceLivery
+		: ELiveryKind::FactoryPaint;
+	Desc.Color = Color;
+	Desc.Metallic = Metallic;
+	Desc.Roughness = Roughness;
+	Desc.Coat = Coat > 0.f ? Coat : (Vehicle().bUsesSplitStaticPackage ? 0.85f : TourCoachwork::Finishes[TourCoachwork::Paint].Coat);
+	Desc.CoatRoughness = Coat > 0.f ? CoatRoughness : (Vehicle().bUsesSplitStaticPackage ? 0.035f : TourCoachwork::Finishes[TourCoachwork::Paint].CoatRoughness);
+	Desc.FlakeStrength = Vehicle().bUsesSplitStaticPackage ? 0.35f : TourCoachwork::Finishes[TourCoachwork::Paint].Flake;
+	Desc.bShowStripe = !Vehicle().bUsesSplitStaticPackage;
+	if (!Vehicle().bUsesSplitStaticPackage)
+	{
+		Desc.AccentColor = TourCoachwork::Finishes[TourCoachwork::Stripe].Color;
+	}
+	SetPaintVariant(Desc);
 }
 
 

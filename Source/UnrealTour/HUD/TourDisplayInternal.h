@@ -161,6 +161,18 @@ inline FGarageCardRect ComputeGarageCardLayout(int32 NumVehicles, int32 Selected
     return Out;
 }
 
+// Shared Garage & Home paint-swatch layout (Wave B):
+// Tightened 44 px Garage pitch fits up to 7-8 swatches cleanly inside the 571 px pill
+// (625..1196) with zero horizontal clipping, and keeps TourSlateMenu visuals + TourSlate hitboxes locked 1:1.
+inline FVector2D ComputePaintSwatchCenter(bool bGarage, int32 Index)
+{
+    if (bGarage)
+    {
+        return FVector2D(868.f + float(Index) * 44.f, 776.f);
+    }
+    return FVector2D(92.f + float(Index) * 41.f, 269.f);
+}
+
 // =========================================================================
 // Item 170: Upgraded P1+P2+P4 Electronics & Assists HUD Derivation Contract
 // Pure read-only view & 1920x1080 design-space layout inside the unified
@@ -788,6 +800,35 @@ struct FPanel
         auto& Brush=Brushes.FindOrAdd(Radius);
         if (!Brush) Brush=MakeUnique<FSlateRoundedBoxBrush>(C::White,float(Radius));
         FSlateDrawElement::MakeBox(List,Z+Depth,At(X,Y,W,H),Brush.Get(),ESlateDrawEffect::None,Color);
+    }
+    // Crisp circular lower-right 70/30 diagonal split wedge for 2-tone MinimalistStripe & RaceLivery swatch chips.
+    // Built from exact circular chord spans via Slate anti-aliased MakeLines so it renders identically
+    // across DX12, offscreen captures, and NullRHI with zero external brush-resource dependencies.
+    void DrawCircleDiagonalSplit(float CenterX, float CenterY, float Radius, C SplitColor, int Depth = 3) const
+    {
+        constexpr float InvSqrt2 = 0.70710678f;
+        const float R = FMath::Max(2.f, Radius - 0.6f);
+        const float StartD = R * 0.22f; // 70/30 visual split along lower-right diagonal
+        const float EndD = R - 0.8f;
+        constexpr int32 Steps = 8;
+        const float StepD = (EndD - StartD) / float(Steps);
+        const float Thickness = StepD * 1.45f;
+        const FPaintGeometry PaintGeo = Geo.ToPaintGeometry();
+        for (int32 I = 0; I <= Steps; ++I)
+        {
+            const float D = StartD + float(I) * StepD;
+            const float HalfChord = FMath::Sqrt(FMath::Max(0.f, R * R - D * D));
+            const float TrimH = FMath::Max(0.25f, HalfChord - 0.5f);
+            const float MidX = CenterX + D * InvSqrt2;
+            const float MidY = CenterY + D * InvSqrt2;
+            const float Dx = TrimH * InvSqrt2;
+            const float Dy = -TrimH * InvSqrt2;
+            TArray<FVector2D> Seg = {
+                FVector2D(MidX - Dx, MidY - Dy),
+                FVector2D(MidX + Dx, MidY + Dy),
+            };
+            FSlateDrawElement::MakeLines(List, Z + Depth, PaintGeo, Seg, ESlateDrawEffect::None, SplitColor, true, Thickness);
+        }
     }
     void BoxF(float X,float Y,float W,float H,C Color,float Radius=0.f,int Depth=0) const
     {

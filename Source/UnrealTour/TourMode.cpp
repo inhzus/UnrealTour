@@ -494,7 +494,25 @@ void ATourDriver::InitDrive()
     {
         if (const TourMenu::FPaintVariant* Paint = TourModeInternal::FindMenuPaintVariant(CarMenuEntry, DriverIdentity.PaintId))
         {
-            Body->SetPaintVariant(Paint->Color, Paint->Metallic, Paint->Roughness, Paint->Coat, Paint->CoatRoughness);
+            TourVehicleRegistry::FVehiclePaintDescriptor Desc;
+            Desc.Id = *Paint->Id;
+            Desc.Name = *Paint->Name;
+            Desc.NameZh = *Paint->NameZh;
+            Desc.Kind = Paint->Kind;
+            Desc.Color = Paint->Color;
+            Desc.AccentColor = Paint->AccentColor;
+            Desc.Metallic = Paint->Metallic;
+            Desc.Roughness = Paint->Roughness;
+            Desc.Coat = Paint->Coat;
+            Desc.CoatRoughness = Paint->CoatRoughness;
+            Desc.FlakeStrength = Paint->FlakeStrength;
+            Desc.bShowStripe = Paint->bShowStripe;
+            Desc.bUniqueOnGrid = Paint->bUniqueOnGrid;
+            Desc.HueBucket = Paint->HueBucket;
+            Desc.BodyBaseColorPath = Paint->BodyBaseColorPath.IsEmpty() ? nullptr : *Paint->BodyBaseColorPath;
+            Desc.GlassBaseColorPath = Paint->GlassBaseColorPath.IsEmpty() ? nullptr : *Paint->GlassBaseColorPath;
+            Desc.CaliperColor = Paint->CaliperColor;
+            Body->SetPaintVariant(Desc);
             DriverIdentity.AccentColor = Paint->Color;
         }
     }

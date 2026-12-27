@@ -12,7 +12,10 @@
 #include "TourCarBody.h"
 #include "TourVehicleRegistry.h"
 #include "../Camera/TourChaseCamera.h"
+#include "../HUD/TourDisplayInternal.h"
+#include "../Menu/TourMenuModel.h"
 #include "../Menu/TourMenuStage.h"
+#include "../TourRaceSession.h"
 #include "Physics/UltraDrive.h"
 #include "Physics/TourAero.h"
 #include "Physics/TourBrakeController.h"
@@ -1012,6 +1015,199 @@ bool FTourTaillightCalibrationTest::RunTest(const FString&)
             }
         }
         TestWorld->DestroyWorld(false);
+    }
+
+    return !HasAnyErrors();
+}
+
+// Wave B Clean UV 4-Channel PaintMask Dual-Path System (34 curated looks),
+// Garage split-swatch non-clipping geometry, legacy INI fallback, and Smart 8-Car AI Grid Diversity Curator.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourWaveBCleanPaintsTest, "UnrealTour.Vehicle.WaveBCleanPaints",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourWaveBCleanPaintsTest::RunTest(const FString&)
+{
+    using namespace TourVehicleRegistry;
+
+    // 1. Verify exact Option 2 curated roster: 34 looks across 6 vehicles (7 + 6 + 5 + 6 + 5 + 5).
+    const TMap<ETourVehicleId, int32> ExpectedCounts = {
+        {ETourVehicleId::Su7Ultra,          7},
+        {ETourVehicleId::HuracanGt3,        6},
+        {ETourVehicleId::Porsche992Gt3R,    5},
+        {ETourVehicleId::MercedesAmgGt3Evo, 6},
+        {ETourVehicleId::BmwM4Gt3,          5},
+        {ETourVehicleId::McLaren720SGt3,    5},
+    };
+
+    int32 TotalLooks = 0;
+    int32 TotalUniqueRaceLiveries = 0;
+    int32 TotalCleanLooks = 0;
+
+    for (const FVehicleEntry& Car : All())
+    {
+        const int32* Expected = ExpectedCounts.Find(Car.Model);
+        TestNotNull(FString::Printf(TEXT("Expected count registered for %s"), Car.Id), Expected);
+        if (Expected)
+        {
+            TestEqual(FString::Printf(TEXT("%s curated paint count"), Car.Id), Car.Paints.Num(), *Expected);
+        }
+        TotalLooks += Car.Paints.Num();
+
+        TSet<FString> SeenIds;
+        for (int32 I = 0; I < Car.Paints.Num(); ++I)
+        {
+            const FVehiclePaintDescriptor& P = Car.Paints[I];
+            TestTrue(FString::Printf(TEXT("%s paint[%d] valid Id/Name/NameZh"), Car.Id, I),
+                P.Id && *P.Id && P.Name && *P.Name && P.NameZh && *P.NameZh);
+            TestFalse(FString::Printf(TEXT("%s paint[%d] Id unique"), Car.Id, I), SeenIds.Contains(P.Id));
+            SeenIds.Add(P.Id);
+
+            const bool bFiniteColor = FMath::IsFinite(P.Color.R) && FMath::IsFinite(P.Color.G) && FMath::IsFinite(P.Color.B)
+                && P.Color.R >= 0.f && P.Color.G >= 0.f && P.Color.B >= 0.f
+                && (P.Color.R + P.Color.G + P.Color.B) > 0.01f;
+            TestTrue(FString::Printf(TEXT("%s:%s non-degenerate color"), Car.Id, P.Id), bFiniteColor);
+            TestTrue(FString::Printf(TEXT("%s:%s valid HueBucket 0..6"), Car.Id, P.Id), P.HueBucket <= 6);
+
+            if (P.Kind == ELiveryKind::RaceLivery)
+            {
+                TestTrue(FString::Printf(TEXT("%s:%s hero RaceLivery marked bUniqueOnGrid"), Car.Id, P.Id), P.bUniqueOnGrid);
+                ++TotalUniqueRaceLiveries;
+            }
+            else
+            {
+                TestFalse(FString::Printf(TEXT("%s:%s clean paint not unique-locked"), Car.Id, P.Id), P.bUniqueOnGrid);
+                ++TotalCleanLooks;
+            }
+            if (P.Kind == ELiveryKind::MinimalistStripe)
+            {
+                TestTrue(FString::Printf(TEXT("%s:%s MinimalistStripe sets bShowStripe"), Car.Id, P.Id), P.bShowStripe);
+            }
+        }
+
+        // Verify Garage swatch chip layout fits strictly inside the 571 px Garage paint pill [625, 1196] with zero clipping.
+        for (int32 I = 0; I < Car.Paints.Num(); ++I)
+        {
+            const FVector2D Ctr = TourUI::ComputePaintSwatchCenter(true, I);
+            TestTrue(FString::Printf(TEXT("%s Garage swatch %d inside [845, 1175]"), Car.Id, I),
+                Ctr.X - 19.f >= 845.f && Ctr.X + 19.f <= 1188.f);
+            if (I > 0)
+            {
+                const FVector2D Prev = TourUI::ComputePaintSwatchCenter(true, I - 1);
+                TestTrue(FString::Printf(TEXT("%s Garage swatch %d spacing >= 40 px"), Car.Id, I),
+                    (Ctr.X - Prev.X) >= 40.f);
+            }
+        }
+    }
+
+    TestEqual(TEXT("Total curated Wave B looks == 34"), TotalLooks, 34);
+    TestEqual(TEXT("Total unique hero RaceLiveries == 5"), TotalUniqueRaceLiveries, 5);
+    TestEqual(TEXT("Total clean Factory/Stripe looks == 29"), TotalCleanLooks, 29);
+
+    // 2. Verify all 5 GT3 vehicles have baked BC7 PaintMask + CleanBase assets and upgraded dual-path body materials.
+    for (const FVehicleEntry* Gt3 : ByClass(ETourVehicleClass::Gt3))
+    {
+        if (!Gt3) continue;
+        UTexture* PaintMaskTex = LoadObject<UTexture>(nullptr, *Gt3->AssetPath(TEXT("T"), TEXT("BODY_PaintMask")));
+        UTexture* CleanBaseTex = LoadObject<UTexture>(nullptr, *Gt3->AssetPath(TEXT("T"), TEXT("BODY_CleanBase")));
+        UMaterialInterface* BodyMI = LoadObject<UMaterialInterface>(nullptr, *Gt3->AssetPath(TEXT("MI"), TEXT("Body")));
+        TestNotNull(FString::Printf(TEXT("%s T_*_BODY_PaintMask loads"), Gt3->Id), PaintMaskTex);
+        TestNotNull(FString::Printf(TEXT("%s T_*_BODY_CleanBase loads"), Gt3->Id), CleanBaseTex);
+        TestNotNull(FString::Printf(TEXT("%s MI_*_Body loads"), Gt3->Id), BodyMI);
+        if (BodyMI)
+        {
+            UTexture* BoundMask = nullptr;
+            UTexture* BoundClean = nullptr;
+            float AccentStr = -1.f;
+            float FlakeStr = -1.f;
+            TestTrue(FString::Printf(TEXT("%s MI_*_Body binds PaintMaskTex"), Gt3->Id),
+                BodyMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("PaintMaskTex")), BoundMask) && BoundMask != nullptr);
+            TestTrue(FString::Printf(TEXT("%s MI_*_Body binds CleanBaseTex"), Gt3->Id),
+                BodyMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("CleanBaseTex")), BoundClean) && BoundClean != nullptr);
+            TestTrue(FString::Printf(TEXT("%s MI_*_Body exposes AccentStrength & FlakeStrength"), Gt3->Id),
+                BodyMI->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("AccentStrength")), AccentStr) &&
+                BodyMI->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("FlakeStrength")), FlakeStr));
+        }
+    }
+    TestNotNull(TEXT("McLaren clean OEM glass sunstrip texture loads"),
+        LoadObject<UTexture>(nullptr, TEXT("/Game/Vehicle/McLaren720SGT3/T_McLaren720SGT3_GLASS_CleanBaseColor.T_McLaren720SGT3_GLASS_CleanBaseColor")));
+
+    // 3. Verify legacy INI paint IDs fall back gracefully to index 0.
+    {
+        TourMenu::FMenuState FallbackState;
+        TourMenu::FConfigValues LegacyCfg;
+        LegacyCfg.Vehicle = TEXT("huracan-gt3");
+        LegacyCfg.Paint = TEXT("legacy-removed-alba");
+        TourMenu::ApplyConfig(FallbackState, LegacyCfg);
+        TestEqual(TEXT("Legacy removed paint ID falls back cleanly to index 0"), FallbackState.Paint, 0);
+        TestEqual(TEXT("Fallback resolves valid default hero look"), TourMenu::GetPaint(FallbackState).Id, FString(TEXT("iron-dames-83")));
+    }
+
+    // 4. Verify Smart 8-Car AI Grid Diversity Curator:
+    //    (A) 8-car mixed GT3 grid starting from EVERY GT3 model -> ZERO duplicate bUniqueOnGrid liveries + rich HueBucket spread!
+    auto VerifyGridDiversity = [&](const FString& Label, const TArray<TourRace::FGridSlotSpec>& Grid, int32 MinDistinctHues)
+    {
+        TestEqual(FString::Printf(TEXT("%s has 8 cars"), *Label), Grid.Num(), 8);
+        TSet<FString> SeenUnique;
+        TSet<uint8> DistinctHues;
+        for (const TourRace::FGridSlotSpec& Slot : Grid)
+        {
+            const TourMenu::FVehicleEntry* MenuVeh = TourMenu::Vehicles().FindByPredicate(
+                [&](const TourMenu::FVehicleEntry& V) { return V.Id.Equals(Slot.Identity.VehicleId, ESearchCase::IgnoreCase); });
+            if (!TestNotNull(FString::Printf(TEXT("%s slot %d vehicle valid"), *Label, Slot.Identity.GridSlot), MenuVeh))
+                continue;
+            const TourMenu::FPaintVariant* Paint = MenuVeh->Paints.FindByPredicate(
+                [&](const TourMenu::FPaintVariant& P) { return P.Id.Equals(Slot.Identity.PaintId, ESearchCase::IgnoreCase); });
+            if (!TestNotNull(FString::Printf(TEXT("%s slot %d paint '%s' valid"), *Label, Slot.Identity.GridSlot, *Slot.Identity.PaintId), Paint))
+                continue;
+            DistinctHues.Add(Paint->HueBucket);
+            if (Paint->bUniqueOnGrid)
+            {
+                const FString Key = FString::Printf(TEXT("%s::%s"), *MenuVeh->Id, *Paint->Id);
+                TestFalse(FString::Printf(TEXT("%s ZERO duplicate unique RaceLivery (%s)"), *Label, *Key), SeenUnique.Contains(Key));
+                SeenUnique.Add(Key);
+            }
+        }
+        TestTrue(FString::Printf(TEXT("%s HueBucket diversity >= %d (got %d)"), *Label, MinDistinctHues, DistinctHues.Num()),
+            DistinctHues.Num() >= MinDistinctHues);
+    };
+
+    for (int32 VehIdx = 1; VehIdx < TourMenu::Vehicles().Num(); ++VehIdx)
+    {
+        TourMenu::FMenuState MixedState;
+        MixedState.Vehicle = VehIdx;
+        MixedState.Paint = 0; // Player takes hero RaceLivery!
+        MixedState.RaceMode = TourMenu::ERaceMode::Race;
+        MixedState.AICount = 7;
+        VerifyGridDiversity(
+            FString::Printf(TEXT("MixedGT3_Player_%s"), *TourMenu::Vehicles()[VehIdx].Id),
+            TourRace::BuildGrid(MixedState), 4);
+    }
+
+    //    (B) 8-car One-Make SU7 Ultra grid -> all 7 curated SU7 paints represented across 8 cars!
+    {
+        TourMenu::FMenuState Su7State;
+        Su7State.Vehicle = 0;
+        Su7State.Paint = 0;
+        Su7State.RaceMode = TourMenu::ERaceMode::Race;
+        Su7State.AICount = 7;
+        const TArray<TourRace::FGridSlotSpec> Su7Grid = TourRace::BuildGrid(Su7State);
+        VerifyGridDiversity(TEXT("OneMake_SU7"), Su7Grid, 3);
+        TSet<FString> Su7PaintsUsed;
+        for (const auto& Slot : Su7Grid) Su7PaintsUsed.Add(Slot.Identity.PaintId);
+        TestEqual(TEXT("8-car One-Make SU7 grid showcases all 7 distinct SU7 curated paints"), Su7PaintsUsed.Num(), 7);
+    }
+
+    //    (C) 8-car One-Make GT3 grid (e.g. 8 Huracan GT3s via Custom AI Lineup) -> #83 appears at most ONCE!
+    {
+        TourMenu::FMenuState OneMakeGt3;
+        OneMakeGt3.Vehicle = 1; // Huracan GT3
+        OneMakeGt3.Paint = 0;   // Player takes Iron Dames #83
+        OneMakeGt3.RaceMode = TourMenu::ERaceMode::Race;
+        OneMakeGt3.AICount = 7;
+        OneMakeGt3.bUseCustomAILineup = true;
+        OneMakeGt3.AIVehicleSlots.Init(ETourVehicleId::HuracanGt3, 8);
+        const TArray<TourRace::FGridSlotSpec> Grid = TourRace::BuildGrid(OneMakeGt3);
+        VerifyGridDiversity(TEXT("OneMake_HuracanGT3"), Grid, 3);
     }
 
     return !HasAnyErrors();

@@ -52,33 +52,96 @@ namespace RaceSessionDetail
         return 0;
     }
 
-    // Pick contrasting, visually distinct paint slots for multi-car grids using
-    // each vehicle's PreferredAiPaintOrder from TourVehicleRegistry.
-    int32 PickDistinctPaintIndex(const TourMenu::FVehicleEntry& Vehicle, int32 AiOrdinal, int32 AvoidIndex)
+    // Wave B Smart 8-Car AI Grid Diversity Curator:
+    // 1. Strict No-Clone Rule: numbered race liveries with bUniqueOnGrid == true (#83, #80, #3, #46, #70)
+    //    are NEVER duplicated anywhere on the grid (player or AI).
+    // 2. Grid-Wide Hue Balance: tracks HueBucket counts across ALL cars on the grid so mixed GT3 and
+    //    one-make SU7 grids look vivid, balanced, and broadcast-authentic without random ugly tinting.
+    struct FGridPaintCurator
     {
-        const int32 Count = Vehicle.Paints.Num();
-        if (Count <= 1) return 0;
+        TSet<FString> UsedUniqueLiveries;
+        TMap<FString, TSet<int32>> UsedByModel;
+        TMap<uint8, int32> HueBucketCounts;
 
-        if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(Vehicle.RegistryId))
+        void RecordUsed(const TourMenu::FVehicleEntry& Vehicle, int32 PaintIdx)
         {
-            if (!Reg->PreferredAiPaintOrder.IsEmpty())
+            if (Vehicle.Paints.IsEmpty()) return;
+            const int32 SafeIdx = TourMenu::WrapIndex(PaintIdx, Vehicle.Paints.Num());
+            const TourMenu::FPaintVariant& Paint = Vehicle.Paint(SafeIdx);
+            UsedByModel.FindOrAdd(Vehicle.Id).Add(SafeIdx);
+            if (Paint.bUniqueOnGrid)
             {
-                TArray<int32> Candidates;
+                UsedUniqueLiveries.Add(FString::Printf(TEXT("%s::%s"), *Vehicle.Id, *Paint.Id));
+            }
+            HueBucketCounts.FindOrAdd(Paint.HueBucket) += 1;
+        }
+
+        int32 PickDistinctPaintIndex(const TourMenu::FVehicleEntry& Vehicle, int32 AiOrdinal, int32 AvoidIndex)
+        {
+            const int32 Count = Vehicle.Paints.Num();
+            if (Count <= 1)
+            {
+                RecordUsed(Vehicle, 0);
+                return 0;
+            }
+
+            TArray<int32> Order;
+            if (const TourVehicleRegistry::FVehicleEntry* Reg = TourVehicleRegistry::Find(Vehicle.RegistryId))
+            {
                 for (const FString& Id : Reg->PreferredAiPaintOrder)
                 {
                     const int32 Idx = FindPaintIndex(Vehicle, Id);
-                    if (Idx != AvoidIndex && !Candidates.Contains(Idx))
-                        Candidates.Add(Idx);
+                    if (!Order.Contains(Idx)) Order.Add(Idx);
                 }
-                if (!Candidates.IsEmpty())
-                    return Candidates[AiOrdinal % Candidates.Num()];
             }
-        }
+            for (int32 I = 0; I < Count; ++I)
+            {
+                if (!Order.Contains(I)) Order.Add(I);
+            }
 
-        int32 Idx = (AvoidIndex + 1 + AiOrdinal) % Count;
-        if (Idx == AvoidIndex && Count > 1) Idx = (Idx + 1) % Count;
-        return Idx;
-    }
+            const TSet<int32>* ModelUsed = UsedByModel.Find(Vehicle.Id);
+            const int32 OrderNum = Order.Num();
+            int32 BestIdx = INDEX_NONE;
+            int32 BestScore = MAX_int32;
+
+            for (int32 Step = 0; Step < OrderNum; ++Step)
+            {
+                const int32 Idx = Order[(Step + AiOrdinal) % OrderNum];
+                const TourMenu::FPaintVariant& Cand = Vehicle.Paint(Idx);
+                const FString UniqueKey = FString::Printf(TEXT("%s::%s"), *Vehicle.Id, *Cand.Id);
+
+                if (Cand.bUniqueOnGrid && UsedUniqueLiveries.Contains(UniqueKey))
+                {
+                    continue;
+                }
+
+                const bool bSameAsAvoid = (Idx == AvoidIndex);
+                const bool bAlreadyUsedByModel = ModelUsed && ModelUsed->Contains(Idx);
+                const int32 HueUses = HueBucketCounts.FindRef(Cand.HueBucket);
+                const int32 NeutralPenalty = (Cand.HueBucket == 0 && HueUses >= 1) ? 150 : 0;
+
+                const int32 Score =
+                    (bSameAsAvoid ? 100000 : 0) +
+                    (bAlreadyUsedByModel ? 10000 : 0) +
+                    (HueUses * 200) +
+                    NeutralPenalty +
+                    Step;
+
+                if (Score < BestScore)
+                {
+                    BestScore = Score;
+                    BestIdx = Idx;
+                }
+            }
+
+            if (BestIdx == INDEX_NONE)
+            {
+                BestIdx = (AvoidIndex == 0 && Count > 1) ? 1 : 0;
+            }
+            RecordUsed(Vehicle, BestIdx);
+            return BestIdx;
+        }
+    };
 
     // Build an ordered list of GT3 vehicles starting with SelectedVehicle for mixed-GT3 multi-car grids.
     TArray<const TourMenu::FVehicleEntry*> BuildClassGridPool(const TourMenu::FVehicleEntry& SelectedVehicle, bool bAllowMixedGt3)
@@ -389,6 +452,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         return DefaultVeh;
     };
     TMap<FString, int32> PerVehicleOrdinal;
+    RaceSessionDetail::FGridPaintCurator PaintCurator;
     const int32 AiCount = TourMenu::EffectiveAICount(MenuState);
 
     if (MenuState.RaceMode == TourMenu::ERaceMode::Qualifying)
@@ -424,12 +488,13 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         PlayerSlot.Identity.AccentColor = SelectedPaint.Color;
         PlaceInPaintedGridBox(PlayerSlot);
         Slots.Add(MoveTemp(PlayerSlot));
+        PaintCurator.RecordUsed(SelectedVehicle, SelectedPaintIdx);
 
         const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(0);
         const TourMenu::FVehicleEntry& AiVeh = ResolveAiVehicle(0, *GridVehiclePool[1 % GridVehiclePool.Num()]);
         const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
         const int32 AvoidPaint = AiVeh.Id.Equals(SelectedVehicle.Id, ESearchCase::IgnoreCase) ? SelectedPaintIdx : INDEX_NONE;
-        const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
+        const int32 PaintIdx = PaintCurator.PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
         const TourMenu::FPaintVariant& Paint = AiVeh.Paint(PaintIdx);
         FGridSlotSpec AiSlot;
         AiSlot.Identity.CarIndex = 1;
@@ -464,6 +529,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         PlayerSlot.Identity.AccentColor = SelectedPaint.Color;
         PlaceInPaintedGridBox(PlayerSlot);
         Slots.Add(MoveTemp(PlayerSlot));
+        PaintCurator.RecordUsed(SelectedVehicle, SelectedPaintIdx);
 
         for (int32 I = 0; I < AiCount; ++I)
         {
@@ -471,7 +537,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             const TourMenu::FVehicleEntry& AiVeh = ResolveAiVehicle(I, *GridVehiclePool[(I + 1) % GridVehiclePool.Num()]);
             const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
             const int32 AvoidPaint = AiVeh.Id.Equals(SelectedVehicle.Id, ESearchCase::IgnoreCase) ? SelectedPaintIdx : INDEX_NONE;
-            const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
+            const int32 PaintIdx = PaintCurator.PickDistinctPaintIndex(AiVeh, VehOrdinal, AvoidPaint);
             const TourMenu::FPaintVariant& Paint = AiVeh.Paint(PaintIdx);
             FGridSlotSpec Slot;
             Slot.Identity.CarIndex = I + 1;
@@ -499,7 +565,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(I);
         const TourMenu::FVehicleEntry& AiVeh = ResolveAiVehicle(I, *GridVehiclePool[I % GridVehiclePool.Num()]);
         const int32 VehOrdinal = PerVehicleOrdinal.FindOrAdd(AiVeh.Id)++;
-        const int32 PaintIdx = RaceSessionDetail::PickDistinctPaintIndex(AiVeh, VehOrdinal, INDEX_NONE);
+        const int32 PaintIdx = PaintCurator.PickDistinctPaintIndex(AiVeh, VehOrdinal, INDEX_NONE);
         const TourMenu::FPaintVariant& Paint = AiVeh.Paint(PaintIdx);
         FGridSlotSpec Slot;
         Slot.Identity.CarIndex = I;

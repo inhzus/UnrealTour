@@ -140,10 +140,10 @@ bool FTourMultiCarAIUnitTest::RunTest(const FString&)
 
         // Verify custom mixed-class CLI grid spec.
         SetRaceMode(Gt3Menu, ERaceMode::Spectate);
-        const TArray<FGridSlotSpec> MixedGrid = BuildGrid(Gt3Menu, TEXT("GT3:corsa:ApexHunter,SU7:lightning-yellow:PrecisionPace"));
+        const TArray<FGridSlotSpec> MixedGrid = BuildGrid(Gt3Menu, TEXT("GT3:arancio-borealis:ApexHunter,SU7:lightning-yellow:PrecisionPace"));
         TestEqual(TEXT("Mixed grid builds 2 slots"), MixedGrid.Num(), 2);
         TestEqual(TEXT("Slot 0 vehicle is GT3"), MixedGrid[0].Identity.VehicleId, FString(TEXT("huracan-gt3")));
-        TestEqual(TEXT("Slot 0 paint is corsa"), MixedGrid[0].Identity.PaintId, FString(TEXT("corsa")));
+        TestEqual(TEXT("Slot 0 paint is arancio-borealis"), MixedGrid[0].Identity.PaintId, FString(TEXT("arancio-borealis")));
         TestTrue(TEXT("Slot 0 personality is ApexHunter"), MixedGrid[0].Identity.Personality == EAIPersonality::ApexHunter);
         TestEqual(TEXT("Slot 1 vehicle is SU7"), MixedGrid[1].Identity.VehicleId, FString(TEXT("su7-ultra")));
 
@@ -1646,7 +1646,7 @@ bool FTourRaceSessionWave0Test::RunTest(const FString&)
 
         FConfigValues LegacyV1;
         LegacyV1.Vehicle = TEXT("huracan-gt3");
-        LegacyV1.Paint = TEXT("corsa");
+        LegacyV1.Paint = TEXT("arancio-borealis");
         LegacyV1.Track = TEXT("spa-francorchamps-gp");
         LegacyV1.MapView = TEXT("cinematic");
         LegacyV1.RaceMode = TEXT("solo");
@@ -1655,7 +1655,7 @@ bool FTourRaceSessionWave0Test::RunTest(const FString&)
         FMenuState Migrated;
         ResolveConfig(Migrated, Defaults, LegacyV1, FConfigValues());
         TestEqual(TEXT("v1 migration preserves Vehicle"), GetVehicle(Migrated).Id, FString(TEXT("huracan-gt3")));
-        TestEqual(TEXT("v1 migration preserves Paint"), GetPaint(Migrated).Id, FString(TEXT("corsa")));
+        TestEqual(TEXT("v1 migration preserves Paint"), GetPaint(Migrated).Id, FString(TEXT("arancio-borealis")));
         TestEqual(TEXT("v1 migration preserves Track"), GetTrack(Migrated).Id, FString(TEXT("spa-francorchamps-gp")));
         TestEqual(TEXT("v1 migration preserves MapView"), Migrated.MapView, EMapView::Cinematic);
         TestEqual(TEXT("v1 migration upgrades legacy solo -> Race"), Migrated.RaceMode, ERaceMode::Race);

@@ -424,8 +424,13 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
     {
         Instruments.Gear = 1;
         Instruments.Rpm = Powertrain.EngineRpm;
+        Instruments.ShiftBlip = 0.;
     }
-    else Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
+    else
+    {
+        Instruments.UpdateGear(Velocity.Dot(Forward) * 3.6, Pedal);
+        Instruments.ShiftBlip = 0.;
+    }
 
     // HUD V3 read-only telemetry snapshot (same car, same frame; zero physics side effects).
     const double SafeDt = (Dt > 0.f && FMath::IsFinite(double(Dt))) ? double(Dt) : 0.;
@@ -452,6 +457,49 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
     Instruments.UpdateAlertTimers(SafeDt, Instruments.bWheelLocked, Lap.bValid, Lap.Elapsed);
     Instruments.UpdateShiftFlash(SafeDt, bGT3, Instruments.Gear);
     Instruments.UpdateHudAccel(SafeDt, Velocity, Forward);
+
+    // Live ABS/TC/Blip pedal bar modulation snapshot (read-only; identical for Player & Spectate focus car).
+    {
+        double MeanAbsScale = 1.;
+        if (bAbsArmed && bAbsRawActive)
+        {
+            auto SafeAbsScale = [](double V) -> double { return FMath::IsFinite(V) ? FMath::Clamp(V, 0., 1.) : 1.; };
+            const double FrontScale = 0.5 * (SafeAbsScale(Powertrain.Wheel[0].AbsScale) + SafeAbsScale(Powertrain.Wheel[1].AbsScale));
+            const double RearScale  = 0.5 * (SafeAbsScale(Powertrain.Wheel[2].AbsScale) + SafeAbsScale(Powertrain.Wheel[3].AbsScale));
+            const double FrontShare = (FMath::IsFinite(Powertrain.BrakeEbdFrontShare)
+                && Powertrain.BrakeEbdFrontShare > 0.1 && Powertrain.BrakeEbdFrontShare < 0.9)
+                ? Powertrain.BrakeEbdFrontShare : 0.60;
+            MeanAbsScale = FMath::Clamp(FrontShare * FrontScale + (1.0 - FrontShare) * RearScale, 0., 1.);
+        }
+        const double TcCutFrac = (bTcArmed && bTcRawActive && FMath::IsFinite(Powertrain.AssistTcCut))
+            ? FMath::Clamp(Powertrain.AssistTcCut, 0., 1.)
+            : 0.;
+        const double BlipRaw = (bGT3 && FMath::IsFinite(Powertrain.ShiftBlip))
+            ? FMath::Clamp(Powertrain.ShiftBlip, 0., 1.)
+            : 0.;
+
+        TourHudLayout::FTourPedalModulationInput PedalIn;
+        PedalIn.RawBrakeInput = double(BrakeInput);
+        PedalIn.RawThrottleInput = double(ThrottleInput);
+        PedalIn.MeanAbsScale = MeanAbsScale;
+        PedalIn.TcCutFraction = TcCutFrac;
+        PedalIn.ShiftBlip = BlipRaw;
+        PedalIn.bAbsArmed = bAbsArmed;
+        PedalIn.bAbsActive = bAbsRawActive || (Instruments.AbsState == ETourAidState::Active);
+        PedalIn.bTcArmed = bTcArmed;
+        PedalIn.bTcActive = bTcRawActive || (Instruments.TcState == ETourAidState::Active);
+        PedalIn.bTcIgnitionCutPulse = Powertrain.bAssistTcIgnitionCutPulse;
+        PedalIn.bIsGT3 = bGT3;
+        PedalIn.bStale = false;
+        const TourHudLayout::FTourPedalModulationView PedalV = TourHudLayout::EvaluatePedalModulationView(PedalIn);
+
+        Instruments.MeanAbsScale = MeanAbsScale;
+        Instruments.EffectiveBrakeRatio = double(PedalV.EffectiveBrakeHeight);
+        Instruments.EffectiveThrottleRatio = double(PedalV.EffectiveThrottleHeight);
+        Instruments.ShiftBlipRatio = BlipRaw;
+        Instruments.bAbsBarActive = PedalV.bAbsActive;
+        Instruments.bTcBarActive = PedalV.bTcActive;
+    }
 
     const bool bUseMF62ThreeZone = bGT3 && TireState.bUseTireMF62 && !TireState.bPhysicsCompat;
     const bool bThermalOn = bUltra && TireState.bThermal;
@@ -770,6 +818,14 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             Controls.Throttle = 1.f;
             Controls.Brake = 0.f;
         }
+    }
+    else if (Live && !bMenuBlocking && !bStraight && FParse::Param(FCommandLine::Get(), TEXT("TourHudTcProbe")))
+    {
+        // Automation-only low-gear corner-exit WOT probe for live GPU HUD TCS cut bar captures.
+        Controls = {};
+        Controls.Throttle = 1.f;
+        Controls.Brake = 0.f;
+        Controls.Keys = (Time >= 1.2) ? 1.f : 0.f;
     }
 #endif
     float Pedal = bTest ? (Time < 2.5f ? .60f : 0.f) : Controls.Throttle;

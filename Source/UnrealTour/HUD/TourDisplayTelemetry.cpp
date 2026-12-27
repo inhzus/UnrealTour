@@ -125,6 +125,12 @@ void FTourTelemetry::ResetHudVisualHistory()
     LapInvalidAlertTimerS = 0.;
     bPrevLapValid = true;
     ShiftFlashTimerS = 0.;
+    MeanAbsScale = 1.;
+    EffectiveBrakeRatio = 0.;
+    EffectiveThrottleRatio = 0.;
+    ShiftBlipRatio = 0.;
+    bAbsBarActive = false;
+    bTcBarActive = false;
     for (auto& Snap : TireDisplay) Snap.ResetThermalHistory();
 }
 
@@ -309,6 +315,13 @@ void FTourTelemetry::ResetRun()
     bManualShiftHold=false;
     AbsState=ETourAidState::Off;
     TcState=ETourAidState::Off;
+    ShiftBlip=0.;
+    MeanAbsScale=1.;
+    EffectiveBrakeRatio=0.;
+    EffectiveThrottleRatio=0.;
+    ShiftBlipRatio=0.;
+    bAbsBarActive=false;
+    bTcBarActive=false;
     PrevDisplayGear=0;
     bHasValidSample=false;
     SampleStaleS=0.;
@@ -781,6 +794,59 @@ FString FormatV4NextGear(int32 SuggestedGear)
 {
     if (SuggestedGear <= 0) return FString();
     return FString::Printf(TEXT("NEXT GEAR  %d"), SuggestedGear);
+}
+
+FTourPedalModulationView EvaluatePedalModulationView(const FTourPedalModulationInput& In)
+{
+    FTourPedalModulationView Out;
+    if (In.bStale)
+    {
+        return Out;
+    }
+
+    auto SanitizeUnit = [](double V, double Fallback) -> double
+    {
+        return FMath::IsFinite(V) ? FMath::Clamp(V, 0.0, 1.0) : Fallback;
+    };
+
+    const double RawBrake = SanitizeUnit(In.RawBrakeInput, 0.0);
+    const double RawThrottle = SanitizeUnit(In.RawThrottleInput, 0.0);
+    const double AbsScale = SanitizeUnit(In.MeanAbsScale, 1.0);
+    const double TcCut = SanitizeUnit(In.TcCutFraction, 0.0);
+    const double ShiftBlip = In.bIsGT3 ? SanitizeUnit(In.ShiftBlip, 0.0) : 0.0;
+
+    // 1. BRK bar: raw pedal demand vs ABS-modulated hydraulic output.
+    Out.RawBrakeHeight = float(RawBrake);
+    const bool bAbsLive = In.bAbsArmed && In.bAbsActive && (RawBrake > 0.01);
+    Out.bAbsActive = bAbsLive;
+    const double EffBrake = bAbsLive ? FMath::Clamp(RawBrake * AbsScale, 0.0, RawBrake) : RawBrake;
+    Out.EffectiveBrakeHeight = float(EffBrake);
+    Out.AbsGhostBottom = Out.EffectiveBrakeHeight;
+    Out.AbsGhostTop = Out.RawBrakeHeight;
+    Out.bShowAbsSplit = bAbsLive && ((Out.RawBrakeHeight - Out.EffectiveBrakeHeight) > 0.012f);
+
+    // 2. THR bar: post-TC delivered green vs amber TCS cut segment.
+    Out.RawThrottleHeight = float(RawThrottle);
+    const bool bTcLive = In.bTcArmed && In.bTcActive && (RawThrottle > 0.01);
+    Out.bTcActive = bTcLive;
+    Out.bTcIgnitionCutPulse = bTcLive && In.bIsGT3 && In.bTcIgnitionCutPulse;
+    const double EffThrottle = bTcLive ? FMath::Clamp(RawThrottle * (1.0 - TcCut), 0.0, RawThrottle) : RawThrottle;
+    Out.EffectiveThrottleHeight = float(EffThrottle);
+    Out.TcCutBottom = Out.EffectiveThrottleHeight;
+    Out.TcCutTop = Out.RawThrottleHeight;
+    Out.bShowTcCut = bTcLive && ((Out.RawThrottleHeight - Out.EffectiveThrottleHeight) > 0.010f);
+
+    // 3. GT3 downshift auto-blip transient bar on THR column.
+    constexpr float BlipMinVisible = 0.02f;
+    const float BlipHeight = float(ShiftBlip);
+    if (In.bIsGT3 && BlipHeight > BlipMinVisible && BlipHeight > Out.EffectiveThrottleHeight + 0.005f)
+    {
+        Out.bShowShiftBlip = true;
+        Out.BlipBottom = Out.EffectiveThrottleHeight;
+        Out.BlipTop = BlipHeight;
+    }
+
+    return Out;
 }
 
 FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps)

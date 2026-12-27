@@ -2531,4 +2531,184 @@ bool FTourAiPersonalityRadarTest::RunTest(const FString&)
     TourLoc::SetLanguage(SavedLang);
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayPedalModulationTest, "UnrealTour.Display.PedalModulation",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayPedalModulationTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+
+    // 1. Normal braking (ABS off and ABS armed-but-inactive): EffectiveBrake == BrakeInput, zero modulation artifact.
+    {
+        FTourPedalModulationInput In;
+        In.RawBrakeInput = 0.80;
+        In.RawThrottleInput = 0.0;
+        In.MeanAbsScale = 1.0;
+        In.bAbsArmed = false;
+        In.bAbsActive = false;
+        In.bIsGT3 = true;
+        const FTourPedalModulationView VOff = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("ABS off -> EffectiveBrake == RawBrake (0.80)"),
+            FMath::IsNearlyEqual(VOff.RawBrakeHeight, 0.80f, 1e-5f) &&
+            FMath::IsNearlyEqual(VOff.EffectiveBrakeHeight, 0.80f, 1e-5f));
+        TestFalse(TEXT("ABS off -> no active ABS bar accent or split"), VOff.bAbsActive || VOff.bShowAbsSplit);
+
+        In.bAbsArmed = true;
+        In.MeanAbsScale = 0.60; // Ignored when ABS is inactive
+        const FTourPedalModulationView VIdle = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("ABS armed but inactive -> EffectiveBrake == RawBrake (0.80)"),
+            FMath::IsNearlyEqual(VIdle.EffectiveBrakeHeight, 0.80f, 1e-5f));
+        TestFalse(TEXT("ABS inactive -> no active ABS bar accent or split"), VIdle.bAbsActive || VIdle.bShowAbsSplit);
+    }
+
+    // 2. Active ABS dump (BrakeInput=1.0, MeanAbsScale=0.65): raw cap 1.0 vs modulated active height 0.65.
+    {
+        FTourPedalModulationInput In;
+        In.RawBrakeInput = 1.0;
+        In.MeanAbsScale = 0.65;
+        In.bAbsArmed = true;
+        In.bAbsActive = true;
+        In.bIsGT3 = true;
+        const FTourPedalModulationView V = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("Active ABS dump -> bAbsActive & bShowAbsSplit true"), V.bAbsActive && V.bShowAbsSplit);
+        TestTrue(TEXT("Active ABS dump -> RawBrakeHeight == 1.0"), FMath::IsNearlyEqual(V.RawBrakeHeight, 1.0f, 1e-5f));
+        TestTrue(TEXT("Active ABS dump -> EffectiveBrakeHeight == 0.65"), FMath::IsNearlyEqual(V.EffectiveBrakeHeight, 0.65f, 1e-5f));
+        TestTrue(TEXT("Active ABS dump -> Ghost zone spans 0.65..1.0"),
+            FMath::IsNearlyEqual(V.AbsGhostBottom, 0.65f, 1e-5f) &&
+            FMath::IsNearlyEqual(V.AbsGhostTop, 1.0f, 1e-5f));
+
+        // Momentary crest near 1.0 during active ABS cycle still keeps bAbsActive true (rim/pulse accent legible).
+        In.MeanAbsScale = 0.998;
+        const FTourPedalModulationView VCrest = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("Active ABS crest near 1.0 keeps bAbsActive true for rim accent"), VCrest.bAbsActive);
+        TestFalse(TEXT("Active ABS crest near 1.0 suppresses microscopic ghost split"), VCrest.bShowAbsSplit);
+    }
+
+    // 3. Active TCS cut (ThrottleInput=1.0, TcCut=0.40): delivered green 0.60 + amber cut cap 0.60..1.0.
+    {
+        FTourPedalModulationInput In;
+        In.RawThrottleInput = 1.0;
+        In.TcCutFraction = 0.40;
+        In.bTcArmed = true;
+        In.bTcActive = true;
+        In.bTcIgnitionCutPulse = true;
+        In.bIsGT3 = true;
+        const FTourPedalModulationView VGt3 = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("Active GT3 TCS cut -> bTcActive, bShowTcCut, bTcIgnitionCutPulse"),
+            VGt3.bTcActive && VGt3.bShowTcCut && VGt3.bTcIgnitionCutPulse);
+        TestTrue(TEXT("Active GT3 TCS cut -> delivered green == 0.60"),
+            FMath::IsNearlyEqual(VGt3.EffectiveThrottleHeight, 0.60f, 1e-5f));
+        TestTrue(TEXT("Active GT3 TCS cut -> amber cut spans 0.60..1.0"),
+            FMath::IsNearlyEqual(VGt3.TcCutBottom, 0.60f, 1e-5f) &&
+            FMath::IsNearlyEqual(VGt3.TcCutTop, 1.0f, 1e-5f));
+
+        // SU7 EV eTCS suppresses GT3 ignition-cut pulse highlight while keeping amber cut cap.
+        In.bIsGT3 = false;
+        const FTourPedalModulationView VEv = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("Active EV eTCS cut -> bTcActive & bShowTcCut true"), VEv.bTcActive && VEv.bShowTcCut);
+        TestFalse(TEXT("Active EV eTCS cut -> ignition-cut pulse false"), VEv.bTcIgnitionCutPulse);
+        TestTrue(TEXT("Active EV eTCS cut -> delivered green == 0.60"),
+            FMath::IsNearlyEqual(VEv.EffectiveThrottleHeight, 0.60f, 1e-5f));
+    }
+
+    // 4. GT3 downshift auto-blip (ShiftBlip=0.55 with ThrottleInput=0.0): exposes blip bar cleanly.
+    {
+        FTourPedalModulationInput In;
+        In.RawThrottleInput = 0.0;
+        In.ShiftBlip = 0.55;
+        In.bIsGT3 = true;
+        const FTourPedalModulationView VBlip = EvaluatePedalModulationView(In);
+        TestTrue(TEXT("GT3 downshift blip visible when off-throttle"), VBlip.bShowShiftBlip);
+        TestTrue(TEXT("GT3 downshift blip spans 0.0..0.55"),
+            FMath::IsNearlyEqual(VBlip.BlipBottom, 0.0f, 1e-5f) &&
+            FMath::IsNearlyEqual(VBlip.BlipTop, 0.55f, 1e-5f));
+
+        // Tiny blip <= 0.02 vanishes cleanly.
+        In.ShiftBlip = 0.015;
+        TestFalse(TEXT("Tiny ShiftBlip <= 0.02 hidden"), EvaluatePedalModulationView(In).bShowShiftBlip);
+
+        // Driver throttle above blip suppresses blip overlay.
+        In.ShiftBlip = 0.55;
+        In.RawThrottleInput = 0.80;
+        TestFalse(TEXT("Blip hidden when driver throttle exceeds blip"), EvaluatePedalModulationView(In).bShowShiftBlip);
+
+        // EV never displays GT3 downshift blip.
+        In.RawThrottleInput = 0.0;
+        In.bIsGT3 = false;
+        TestFalse(TEXT("EV suppresses GT3 downshift blip"), EvaluatePedalModulationView(In).bShowShiftBlip);
+    }
+
+    // 5. Clamping, NaN/Inf safety, stale telemetry suppression, and FTourTelemetry reset parity.
+    {
+        const double QNan = std::numeric_limits<double>::quiet_NaN();
+        const double PosInf = std::numeric_limits<double>::infinity();
+
+        FTourPedalModulationInput Bad;
+        Bad.RawBrakeInput = QNan;
+        Bad.RawThrottleInput = PosInf;
+        Bad.MeanAbsScale = -0.5;
+        Bad.TcCutFraction = 2.5;
+        Bad.ShiftBlip = QNan;
+        Bad.bAbsArmed = true;
+        Bad.bAbsActive = true;
+        Bad.bTcArmed = true;
+        Bad.bTcActive = true;
+        Bad.bIsGT3 = true;
+        const FTourPedalModulationView VBad = EvaluatePedalModulationView(Bad);
+        TestTrue(TEXT("NaN/Inf inputs produce strictly finite [0..1] brake heights"),
+            FMath::IsFinite(VBad.RawBrakeHeight) && FMath::IsFinite(VBad.EffectiveBrakeHeight) &&
+            VBad.RawBrakeHeight >= 0.f && VBad.RawBrakeHeight <= 1.f &&
+            VBad.EffectiveBrakeHeight >= 0.f && VBad.EffectiveBrakeHeight <= VBad.RawBrakeHeight);
+        TestTrue(TEXT("NaN/Inf inputs produce strictly finite [0..1] throttle heights"),
+            FMath::IsFinite(VBad.RawThrottleHeight) && FMath::IsFinite(VBad.EffectiveThrottleHeight) &&
+            VBad.RawThrottleHeight >= 0.f && VBad.RawThrottleHeight <= 1.f &&
+            VBad.EffectiveThrottleHeight >= 0.f && VBad.EffectiveThrottleHeight <= VBad.RawThrottleHeight);
+        TestFalse(TEXT("NaN ShiftBlip hides blip bar"), VBad.bShowShiftBlip);
+
+        FTourPedalModulationInput OutRange;
+        OutRange.RawBrakeInput = 1.8;
+        OutRange.MeanAbsScale = 1.5;
+        OutRange.RawThrottleInput = -0.3;
+        OutRange.TcCutFraction = -0.4;
+        OutRange.ShiftBlip = 1.6;
+        OutRange.bAbsArmed = true;
+        OutRange.bAbsActive = true;
+        OutRange.bTcArmed = true;
+        OutRange.bTcActive = true;
+        OutRange.bIsGT3 = true;
+        const FTourPedalModulationView VClamp = EvaluatePedalModulationView(OutRange);
+        TestTrue(TEXT("Out-of-range brake clamps to 1.0"),
+            FMath::IsNearlyEqual(VClamp.RawBrakeHeight, 1.0f, 1e-5f) &&
+            FMath::IsNearlyEqual(VClamp.EffectiveBrakeHeight, 1.0f, 1e-5f));
+        TestTrue(TEXT("Negative throttle clamps to 0.0"),
+            FMath::IsNearlyEqual(VClamp.RawThrottleHeight, 0.0f, 1e-5f) &&
+            FMath::IsNearlyEqual(VClamp.EffectiveThrottleHeight, 0.0f, 1e-5f));
+        TestTrue(TEXT("Out-of-range ShiftBlip clamps to 1.0"),
+            VClamp.bShowShiftBlip && FMath::IsNearlyEqual(VClamp.BlipTop, 1.0f, 1e-5f));
+
+        // Stale snapshot zeros all bars cleanly.
+        OutRange.bStale = true;
+        const FTourPedalModulationView VStale = EvaluatePedalModulationView(OutRange);
+        TestTrue(TEXT("Stale telemetry zeros all pedal bars & flags"),
+            VStale.RawBrakeHeight == 0.f && VStale.EffectiveBrakeHeight == 0.f &&
+            VStale.RawThrottleHeight == 0.f && VStale.EffectiveThrottleHeight == 0.f &&
+            !VStale.bAbsActive && !VStale.bTcActive && !VStale.bShowShiftBlip);
+
+        // FTourTelemetry ResetRun / ResetHudVisualHistory resets pedal modulation snapshot cleanly.
+        FTourTelemetry Snap;
+        Snap.MeanAbsScale = 0.65;
+        Snap.EffectiveBrakeRatio = 0.65;
+        Snap.EffectiveThrottleRatio = 0.60;
+        Snap.ShiftBlipRatio = 0.55;
+        Snap.bAbsBarActive = true;
+        Snap.bTcBarActive = true;
+        Snap.ResetHudVisualHistory();
+        TestTrue(TEXT("ResetHudVisualHistory clears pedal modulation snapshot"),
+            FMath::IsNearlyEqual(Snap.MeanAbsScale, 1.0, 1e-6) &&
+            Snap.EffectiveBrakeRatio == 0.0 && Snap.EffectiveThrottleRatio == 0.0 &&
+            Snap.ShiftBlipRatio == 0.0 && !Snap.bAbsBarActive && !Snap.bTcBarActive);
+    }
+
+    return true;
+}
 #endif

@@ -631,10 +631,28 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
 
         const bool bShotOnBrake = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnBrake"));
         const bool bShotOnPrepare = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnPrepare"));
+        const bool bShotOnAbsDump = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnAbsDump"));
+        const bool bShotOnTcCut = FParse::Param(FCommandLine::Get(), TEXT("TourHudShotOnTcCut"));
         double ShotAt = 3.2;
         FParse::Value(FCommandLine::Get(), TEXT("TourHudShotAt="), ShotAt);
         bool bTriggerNow = false;
-        if (bShotOnBrake)
+        if (bShotOnAbsDump)
+        {
+            const ATourDriver* FV = GetFocusedCar();
+            const auto& FI = FV ? FV->Instruments : Instruments;
+            const float RawB = FV ? FV->BrakeInput : BrakeInput;
+            const bool bAbsDumpVisible = FI.bAbsBarActive && RawB > 0.5f && ((double(RawB) - FI.EffectiveBrakeRatio) >= 0.12);
+            bTriggerNow = bAbsDumpVisible || (Time >= 18.0);
+        }
+        else if (bShotOnTcCut)
+        {
+            const ATourDriver* FV = GetFocusedCar();
+            const auto& FI = FV ? FV->Instruments : Instruments;
+            const float RawT = FV ? FV->ThrottleInput : ThrottleInput;
+            const bool bTcCutVisible = FI.bTcBarActive && RawT > 0.5f && ((double(RawT) - FI.EffectiveThrottleRatio) >= 0.12);
+            bTriggerNow = bTcCutVisible || (Time >= 14.0);
+        }
+        else if (bShotOnBrake)
         {
             if (Cue.bBrake && BrakeCueActiveSince < 0.) BrakeCueActiveSince = Time;
             if (!Cue.bBrake) BrakeCueActiveSince = -1.;
@@ -673,10 +691,13 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             const ATourDriver* FocusView = GetFocusedCar();
             const auto& FInst = FocusView ? FocusView->Instruments : Instruments;
             UE_LOG(LogTemp, Display,
-                TEXT("TOUR HUD SHOT %s track=%s time=%.2f kph=%.1f cueTurn=%d cueBrake=%d abs=%d dispC=[%d,%d,%d,%d] flashC=[%.1f,%.1f,%.1f,%.1f] treadMidC=[%.1f,%.1f,%.1f,%.1f] load=[%.2f,%.2f,%.2f,%.2f] rangeFlash=[%.1f,%.1f] rangeTread=[%.1f,%.1f] rangeLoad=[%.2f,%.2f]"),
+                TEXT("TOUR HUD SHOT %s track=%s time=%.2f kph=%.1f cueTurn=%d cueBrake=%d abs=%d brk=%.2f effBrk=%.2f absScale=%.2f absBar=%d thr=%.2f effThr=%.2f tcBar=%d tcPulse=%d blip=%.2f dispC=[%d,%d,%d,%d] flashC=[%.1f,%.1f,%.1f,%.1f] treadMidC=[%.1f,%.1f,%.1f,%.1f] load=[%.2f,%.2f,%.2f,%.2f] rangeFlash=[%.1f,%.1f] rangeTread=[%.1f,%.1f] rangeLoad=[%.2f,%.2f]"),
                 *FullPath, *TourTrackRegistry::ById(ActiveTrackId()).TrackId.ToString(), Time,
                 FocusView ? FocusView->Speed : Speed,
                 Cue.Turn, int32(Cue.bBrake), int32(FInst.AbsState == ETourAidState::Active),
+                FocusView ? FocusView->BrakeInput : BrakeInput, FInst.EffectiveBrakeRatio, FInst.MeanAbsScale, int32(FInst.bAbsBarActive),
+                FocusView ? FocusView->ThrottleInput : ThrottleInput, FInst.EffectiveThrottleRatio, int32(FInst.bTcBarActive),
+                int32(FInst.bTcIgnitionCutPulse), FInst.ShiftBlipRatio,
                 FInst.TireDisplay[0].DisplayTempIntC, FInst.TireDisplay[1].DisplayTempIntC,
                 FInst.TireDisplay[2].DisplayTempIntC, FInst.TireDisplay[3].DisplayTempIntC,
                 FInst.TireDisplay[0].FlashTempC, FInst.TireDisplay[1].FlashTempC,

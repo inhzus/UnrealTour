@@ -152,6 +152,13 @@ struct FTourTelemetry
     // Step 4 GT3 sequential gearbox/engine state (read-only presentation).
     double ClutchEngagement=1., ShiftCut=1., ShiftBlip=0.;
     bool bLimiterActive=false, bOverRevProtected=false;
+    // Live pedal electronic modulation snapshot (read-only; identical for Player & Spectate focus car).
+    double MeanAbsScale=1.;
+    double EffectiveBrakeRatio=0.;
+    double EffectiveThrottleRatio=0.;
+    double ShiftBlipRatio=0.;
+    bool bAbsBarActive=false;
+    bool bTcBarActive=false;
     int32 PrevDisplayGear = 0;
     double ShiftFlashTimerS = 0.;
     // V3 per-car full-range 2D G-force snapshot (45 ms tau, world-vel diff then yaw unrotate).
@@ -467,9 +474,50 @@ namespace TourHudLayout
     UNREALTOUR_API FString FormatV4TargetKph(double TargetKph);
     UNREALTOUR_API FString FormatV4NextGear(int32 SuggestedGear);
 
-    // Localized player-facing HUD prompts, banners, BrakeCue labels, and compact section labels (Item 213 / 232 / 320).
-    // Standard motorsport units/abbreviations (ABS, TC, eTCS, TV, ESP, LC, RPM, KM/H,
-    // MAN/AUTO, G, BRK, THR, P1..P8, S1..S3, SU7, HUR, 992, +3.0s, +5.0s, DLSS, TSR, FPS, MS) stay authentic English.
+    // Pure live pedal bar electronic modulation contract (GT7 / ACC-style ABS pulse, TCS amber cut, GT3 downshift blip).
+    // Shared 1:1 between TourModeDrive (Player & Spectate), TourDisplayInstruments, and unit tests.
+    struct FTourPedalModulationInput
+    {
+        double RawBrakeInput = 0.;
+        double RawThrottleInput = 0.;
+        double MeanAbsScale = 1.;
+        double TcCutFraction = 0.;
+        double ShiftBlip = 0.;
+        bool bAbsArmed = false;
+        bool bAbsActive = false;
+        bool bTcArmed = false;
+        bool bTcActive = false;
+        bool bTcIgnitionCutPulse = false;
+        bool bIsGT3 = false;
+        bool bStale = false;
+    };
+
+    struct FTourPedalModulationView
+    {
+        float RawBrakeHeight = 0.f;
+        float EffectiveBrakeHeight = 0.f;
+        float AbsGhostBottom = 0.f;
+        float AbsGhostTop = 0.f;
+        bool bAbsActive = false;
+        bool bShowAbsSplit = false;
+
+        float RawThrottleHeight = 0.f;
+        float EffectiveThrottleHeight = 0.f;
+        float TcCutBottom = 0.f;
+        float TcCutTop = 0.f;
+        bool bTcActive = false;
+        bool bShowTcCut = false;
+        bool bTcIgnitionCutPulse = false;
+
+        float BlipBottom = 0.f;
+        float BlipTop = 0.f;
+        bool bShowShiftBlip = false;
+    };
+
+    UNREALTOUR_API FTourPedalModulationView EvaluatePedalModulationView(const FTourPedalModulationInput& In);
+
+    // In-race driving & spectate HUD labels (strictly English-only regardless of UI menu language).
+    // Menus, Settings, Pause, and Post-Race Results remain bilingual via TourLocalization.
     UNREALTOUR_API FString FormatLapHeader(int32 CurrentLap, int32 TotalLaps = 0);
     UNREALTOUR_API FString FormatPenaltySecondsDetailed(double TotalPenaltyS);
     UNREALTOUR_API FString FormatPenaltySecondsCompact(double TotalPenaltyS);

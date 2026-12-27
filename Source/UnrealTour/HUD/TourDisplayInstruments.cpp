@@ -844,18 +844,124 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     }
     HudText(HudV4.GCenterDesignX, OY + 136.f, HudV4.GScalarText, 16.f, Pal.Primary, 0, "Bold", true, 3, 98.f, 12.f);
 
-    // Permanent #090909 black pedal sockets (19 x 64 rising bottom-up from y=79; left BRK #FF6858, right THR #91CE73).
-    for (int32 I = 0; I < 2; ++I)
+    // Permanent #090909 black pedal sockets (19 x 64 rising bottom-up from y=79)
+    // with live GT7/ACC-style ABS pulse modulation (BRK) and TCS amber cut + GT3 downshift blip (THR).
     {
-        const float Px = OX + ((I == 0) ? 827.f : 872.f);
-        const float Input = bStale ? 0.f : FMath::Clamp(I == 0 ? View->BrakeInput : View->ThrottleInput, 0.f, 1.f);
-        HudBox(Px, OY + 15.f, 19.f, 64.f, Pal.PedalSocket, 1);
-        const float FillH = 64.f * Input;
-        if (!bStale && FillH > 0.25f)
+        constexpr float BarTopY = OY + 15.f;
+        constexpr float BarBotY = OY + 79.f;
+        constexpr float BarW = 19.f;
+        constexpr float BarH = 64.f;
+        constexpr float BrkX = OX + 827.f;
+        constexpr float ThrX = OX + 872.f;
+
+        const float RawBrake = bStale ? 0.f : FMath::Clamp(View->BrakeInput, 0.f, 1.f);
+        const float RawThrottle = bStale ? 0.f : FMath::Clamp(View->ThrottleInput, 0.f, 1.f);
+        const double LiveTcCut = (RawThrottle > 0.01f && Data.bTcBarActive && FMath::IsFinite(Data.EffectiveThrottleRatio))
+            ? FMath::Clamp(1.0 - Data.EffectiveThrottleRatio / double(RawThrottle), 0.0, 1.0)
+            : 0.0;
+
+        TourHudLayout::FTourPedalModulationInput PedalIn;
+        PedalIn.RawBrakeInput = double(RawBrake);
+        PedalIn.RawThrottleInput = double(RawThrottle);
+        PedalIn.MeanAbsScale = Data.MeanAbsScale;
+        PedalIn.TcCutFraction = LiveTcCut;
+        PedalIn.ShiftBlip = Data.ShiftBlipRatio;
+        PedalIn.bAbsArmed = !Assists.bAbsOff;
+        PedalIn.bAbsActive = Data.bAbsBarActive;
+        PedalIn.bTcArmed = !Assists.bTcOff;
+        PedalIn.bTcActive = Data.bTcBarActive;
+        PedalIn.bTcIgnitionCutPulse = Assists.bTcIgnitionCutPulse;
+        PedalIn.bIsGT3 = bIsGT3;
+        PedalIn.bStale = bStale;
+        const TourHudLayout::FTourPedalModulationView PedalV = TourHudLayout::EvaluatePedalModulationView(PedalIn);
+
+        // --- BRK Column (left, OX + 827) ---
+        HudBox(BrkX, BarTopY, BarW, BarH, Pal.PedalSocket, 1);
+        if (!bStale && PedalV.RawBrakeHeight > 0.004f)
         {
-            HudBox(Px, OY + 79.f - FillH, 19.f, FillH, (I == 0) ? Pal.Critical : Pal.Positive, 2);
+            if (!PedalV.bAbsActive)
+            {
+                const float FillH = BarH * PedalV.RawBrakeHeight;
+                if (FillH > 0.25f)
+                {
+                    HudBox(BrkX, BarBotY - FillH, BarW, FillH, Pal.Critical, 2);
+                }
+            }
+            else
+            {
+                const float AbsPulse = 0.5f + 0.5f * FMath::Sin(float(2.0 * UE_DOUBLE_PI * Data.HudClockS * 12.0));
+                const float RawH = BarH * PedalV.RawBrakeHeight;
+                const float EffH = BarH * PedalV.EffectiveBrakeHeight;
+
+                // Dimmed crimson raw pedal demand ghost zone + crisp raw demand top cap.
+                if (PedalV.bShowAbsSplit)
+                {
+                    const float GhostH = FMath::Max(1.f, RawH - EffH);
+                    HudBox(BrkX, BarBotY - RawH, BarW, GhostH, RGB(0x5e1d24, 1.f), 2);
+                    HudBox(BrkX, BarBotY - RawH, BarW, FMath::Min(2.f, RawH), Pal.Critical, 3);
+                }
+
+                // Active ABS-modulated hydraulic output in pulsing bright coral-amber/crimson + crisp meniscus edge.
+                const C AbsFillCol = FMath::Lerp(Pal.Critical, Pal.FocusAmber, 0.35f + 0.35f * AbsPulse);
+                if (EffH > 0.25f)
+                {
+                    HudBox(BrkX, BarBotY - EffH, BarW, EffH, AbsFillCol, 3);
+                    const C MeniscusCol = FMath::Lerp(Pal.FocusAmber, Pal.Primary, 0.35f + 0.35f * AbsPulse);
+                    HudBox(BrkX, BarBotY - EffH, BarW, FMath::Min(2.f, EffH), MeniscusCol, 4);
+                }
+
+                // Crisp ABS active rim accent (stays legible even when MeanAbsScale momentarily rebounds near 1.0).
+                const C RimCol = FMath::Lerp(Pal.FocusAmber, Pal.Primary, 0.25f * AbsPulse);
+                const float RimH = FMath::Max(EffH, 2.f);
+                HudBox(BrkX, BarBotY - RimH, 1.5f, RimH, RimCol, 4);
+                HudBox(BrkX + BarW - 1.5f, BarBotY - RimH, 1.5f, RimH, RimCol, 4);
+            }
         }
-        HudText(Px + 9.5f, OY + 97.f, (I == 0) ? TEXT("BRK") : TEXT("THR"), 13.5f, Pal.Secondary, 0, "Bold", false, 3);
+        HudText(BrkX + 9.5f, OY + 97.f, TEXT("BRK"), 13.5f,
+            PedalV.bAbsActive ? Pal.FocusAmber : Pal.Secondary, 0, "Bold", false, 3);
+
+        // --- THR Column (right, OX + 872) ---
+        HudBox(ThrX, BarTopY, BarW, BarH, Pal.PedalSocket, 1);
+        if (!bStale)
+        {
+            const float EffH = BarH * PedalV.EffectiveThrottleHeight;
+            if (EffH > 0.25f)
+            {
+                HudBox(ThrX, BarBotY - EffH, BarW, EffH, Pal.Positive, 2);
+            }
+
+            if (PedalV.bShowTcCut)
+            {
+                const float RawH = BarH * PedalV.TcCutTop;
+                const float CutH = FMath::Max(1.5f, RawH - EffH);
+                const C TcCutCol = PedalV.bTcIgnitionCutPulse
+                    ? FMath::Lerp(Pal.FocusAmber, Pal.Primary, 0.35f)
+                    : Pal.FocusAmber;
+                HudBox(ThrX, BarBotY - RawH, BarW, CutH, TcCutCol, 3);
+                if (EffH > 1.5f)
+                {
+                    HudBox(ThrX, BarBotY - EffH - 1.f, BarW, 1.5f,
+                        PedalV.bTcIgnitionCutPulse ? Pal.Primary : ScaleAlpha(Pal.Primary, 0.72f), 4);
+                }
+            }
+            else if (PedalV.bTcActive && PedalV.RawThrottleHeight > 0.01f)
+            {
+                const float RawH = BarH * PedalV.RawThrottleHeight;
+                HudBox(ThrX, BarBotY - RawH, BarW, FMath::Min(2.f, RawH), Pal.FocusAmber, 3);
+            }
+
+            if (PedalV.bShowShiftBlip)
+            {
+                const float BlipTopH = BarH * PedalV.BlipTop;
+                const float BlipBotH = BarH * PedalV.BlipBottom;
+                const float BlipH = FMath::Max(2.f, BlipTopH - BlipBotH);
+                HudBox(ThrX, BarBotY - BlipTopH, BarW, BlipH, RGB(0xb8ecff, 0.92f), 3);
+                HudBox(ThrX, BarBotY - BlipTopH, BarW, FMath::Min(2.f, BlipH), Pal.Primary, 4);
+            }
+        }
+        HudText(ThrX + 9.5f, OY + 97.f, TEXT("THR"), 13.5f,
+            PedalV.bTcActive ? Pal.FocusAmber : (PedalV.bShowShiftBlip ? RGB(0xc8eeff, 1.f) : Pal.Secondary),
+            0, "Bold", false, 3);
     }
 
     // Steering rail (820, 109, 80, 3), pure white cursor (5 x 11), signed degrees (860, 136, em 16).

@@ -25,7 +25,7 @@ namespace
     constexpr uint32 SpaGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGeometryBuilderVer = 1u;
     constexpr uint32 CircuitGroundMaskBuilderVer = 2u;
-    constexpr uint32 CircuitGeometryBuilderVer = 4u;
+    constexpr uint32 CircuitGeometryBuilderVer = 5u;
 
     struct FCacheFileHeader
     {

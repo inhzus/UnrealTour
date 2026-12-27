@@ -1,0 +1,1145 @@
+"""Generate Suzuka Circuit Wave 2 textures & 3D landmark/furniture/foliage meshes:
+  - Hero Static Nanite Suzuka Ferris Wheel (50 m diameter wheel on 60 m white steel A-frame
+    tower with 28 pastel motorsport gondolas & central Suzuka hub ring)
+  - Iconic Suzuka Architectural Landmarks:
+      * FIA Pit Building & Multi-Tier VIP Hospitality Complex (SM_SuzukaPitBuilding)
+      * Suzuka Race Control & Timing Tower with LED Pylon (SM_SuzukaRaceControlTower)
+      * Main Straight Covered Wave-Canopy Grandstand (SM_SuzukaMainGrandstand)
+      * Casio Triangle / Hairpin / Spoon / T1 Bank Grandstand (SM_SuzukaBankGrandstand)
+      * Overhead FIA Start/Finish Gantry Bridge (SM_SuzukaStartGantry)
+      * Iconic Crossover Bridge Overhead Sponsor Arch (SM_SuzukaBridgeSponsorArch)
+      * Crossover Bridge Wire Safety Catch-Fence Module (SM_SuzukaCatchFence)
+  - Trackside Motorsport Props & Knockable FIA Brake Boards:
+      * Knockable 150 / 100 / 50 m FIA Brake Distance Boards
+      * FIA Tyre-Wall Conveyor Belts with Red/White Stripe Markings
+      * Glowing Green LED Marshal Panels & Trackside Marshal Huts
+      * Multi-Team Pit Wall Timing Stands, 80 km/h Pit Speed Signs
+      * Armco H-Posts with Reflectors, Flush Drainage Grates, 2K Figure-8 BigScreen
+  - Solid Opaque Nanite Japanese Autumn Afternoon Foliage (ZERO alpha-masked cards):
+      * Japanese Cedar / Cypress (Sugi / Hinoki: SM_SuzukaJapaneseCedar)
+      * Japanese Red/Black Pine (Akamatsu: SM_SuzukaJapanesePine)
+      * Japanese Autumn Maple / Ginkgo Accent Tree (Momiji / Icho: SM_SuzukaAutumnMaple)
+      * Trackside Hillside Undergrowth Shrub (SM_SuzukaShrub)
+
+Run via:
+    mise exec -- python Tools/Track/Suzuka/BuildSuzukaAssets.py
+
+Outputs cm-scale Z-up OBJ meshes and PNG textures into Saved/SuzukaAssets/
+for Tools/Track/Suzuka/ImportSuzukaAssets.py.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parents[3]
+OUT = ROOT / "Saved" / "SuzukaAssets"
+OUT.mkdir(parents=True, exist_ok=True)
+
+
+def get_font(size: int):
+    for fp in (
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/bahnschrift.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+    ):
+        if Path(fp).exists():
+            return ImageFont.truetype(fp, size)
+    return ImageFont.load_default()
+
+
+class ObjBuilder:
+    """Fast multi-material OBJ builder (cm units, Z-up).
+    UE OBJ import maps (x, y, z) -> UE (x, -y, z).
+    - Front-facing roadside signs face -X.
+    - Front-facing buildings/grandstands face -Y in OBJ (= +Y in UE).
+    """
+
+    def __init__(self):
+        self.verts: list[tuple[float, float, float]] = []
+        self.uvs: list[tuple[float, float]] = []
+        self.norms: list[tuple[float, float, float]] = []
+        self.groups: dict[str, list[tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]]] = {}
+
+    def _add_tri(self, mat, p0, p1, p2, uv0, uv1, uv2, n0=None, n1=None, n2=None):
+        e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
+        e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
+        fx = e1[1] * e2[2] - e1[2] * e2[1]
+        fy = e1[2] * e2[0] - e1[0] * e2[2]
+        fz = e1[0] * e2[1] - e1[1] * e2[0]
+        ln = math.sqrt(fx * fx + fy * fy + fz * fz)
+        if ln < 1e-8:
+            return
+        fn = (fx / ln, fy / ln, fz / ln)
+        if n0 is None:
+            n0 = n1 = n2 = fn
+        v0 = len(self.verts) + 1
+        self.verts.extend((p0, p1, p2))
+        t0 = len(self.uvs) + 1
+        self.uvs.extend((uv0, uv1, uv2))
+        no = len(self.norms) + 1
+        self.norms.extend((n0, n1, n2))
+        self.groups.setdefault(mat, []).append(
+            ((v0, t0, no), (v0 + 1, t0 + 1, no + 1), (v0 + 2, t0 + 2, no + 2))
+        )
+
+    def add_quad(self, mat, p0, p1, p2, p3, uv0=(0, 0), uv1=(1, 0), uv2=(1, 1), uv3=(0, 1)):
+        self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
+        self._add_tri(mat, p0, p2, p3, uv0, uv2, uv3)
+
+    def add_box(
+        self,
+        mat,
+        cx,
+        cy,
+        cz,
+        sx,
+        sy,
+        sz,
+        front_x_mat=None,
+        back_x_mat=None,
+        front_y_mat=None,
+        back_y_mat=None,
+        top_mat=None,
+        world_uv: bool = False,
+    ):
+        x0, x1 = cx - sx * 0.5, cx + sx * 0.5
+        y0, y1 = cy - sy * 0.5, cy + sy * 0.5
+        z0, z1 = cz - sz * 0.5, cz + sz * 0.5
+        fxm = front_x_mat or mat
+        bxm = back_x_mat or mat
+        fym = front_y_mat or mat
+        bym = back_y_mat or mat
+        tm = top_mat or mat
+
+        def q_uv(u_span, v_span):
+            if not world_uv:
+                return (0, 0), (1, 0), (1, 1), (0, 1)
+            us, vs = u_span / 200.0, v_span / 200.0
+            return (0, 0), (us, 0), (us, vs), (0, vs)
+
+        self.add_quad(fxm, (x0, y1, z0), (x0, y0, z0), (x0, y0, z1), (x0, y1, z1), *q_uv(sy, sz))
+        self.add_quad(bxm, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), *q_uv(sy, sz))
+        self.add_quad(fym, (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), *q_uv(sx, sz))
+        self.add_quad(bym, (x1, y1, z0), (x0, y1, z0), (x0, y1, z1), (x1, y1, z1), *q_uv(sx, sz))
+        self.add_quad(tm, (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), *q_uv(sx, sy))
+        self.add_quad(mat, (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (x0, y0, z0), *q_uv(sx, sy))
+
+    def add_pitched_slab(self, mat, cx, cy, cz, sx, sy, sz, pitch_x_deg=0.0):
+        rad = math.radians(pitch_x_deg)
+        c, s = math.cos(rad), math.sin(rad)
+
+        def xf(lx, ly, lz):
+            return (cx + lx, cy + ly * c - lz * s, cz + ly * s + lz * c)
+
+        hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+        p = {
+            "000": xf(-hx, -hy, -hz), "100": xf(+hx, -hy, -hz),
+            "110": xf(+hx, +hy, -hz), "010": xf(-hx, +hy, -hz),
+            "001": xf(-hx, -hy, +hz), "101": xf(+hx, -hy, +hz),
+            "111": xf(+hx, +hy, +hz), "011": xf(-hx, +hy, +hz),
+        }
+        self.add_quad(mat, p["001"], p["101"], p["111"], p["011"])
+        self.add_quad(mat, p["010"], p["110"], p["100"], p["000"])
+        self.add_quad(mat, p["000"], p["100"], p["101"], p["001"])
+        self.add_quad(mat, p["110"], p["010"], p["011"], p["111"])
+        self.add_quad(mat, p["010"], p["000"], p["001"], p["011"])
+        self.add_quad(mat, p["100"], p["110"], p["111"], p["101"])
+
+    def add_cylinder_z(self, mat, cx, cy, z0, z1, r0, r1=None, segs=10):
+        if r1 is None:
+            r1 = r0
+        for i in range(segs):
+            a0 = 2.0 * math.pi * i / segs
+            a1 = 2.0 * math.pi * (i + 1) / segs
+            p0 = (cx + r0 * math.cos(a0), cy + r0 * math.sin(a0), z0)
+            p1 = (cx + r0 * math.cos(a1), cy + r0 * math.sin(a1), z0)
+            p2 = (cx + r1 * math.cos(a1), cy + r1 * math.sin(a1), z1)
+            p3 = (cx + r1 * math.cos(a0), cy + r1 * math.sin(a0), z1)
+            self.add_quad(mat, p0, p1, p2, p3, (i / segs, 0), ((i + 1) / segs, 0), ((i + 1) / segs, 1), (i / segs, 1))
+
+    def add_beam(self, mat, a, b, radius, segs=6):
+        """3D cylindrical/polygonal steel tube or strut from point a to point b."""
+        ax, ay, az = a
+        bx, by, bz = b
+        dx, dy, dz = bx - ax, by - ay, bz - az
+        ln = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if ln < 1e-4:
+            return
+        ux, uy, uz = dx / ln, dy / ln, dz / ln
+        if abs(uz) < 0.92:
+            tx, ty, tz = -uy, ux, 0.0
+            tl = math.sqrt(tx * tx + ty * ty)
+            tx, ty = tx / tl, ty / tl
+        else:
+            tx, ty, tz = 1.0, 0.0, 0.0
+        bx_ = uy * tz - uz * ty
+        by_ = uz * tx - ux * tz
+        bz_ = ux * ty - uy * tx
+
+        r0_pts = []
+        r1_pts = []
+        for i in range(segs):
+            th = 2.0 * math.pi * i / segs
+            c, s = math.cos(th) * radius, math.sin(th) * radius
+            ox = tx * c + bx_ * s
+            oy = ty * c + by_ * s
+            oz = tz * c + bz_ * s
+            r0_pts.append((ax + ox, ay + oy, az + oz))
+            r1_pts.append((bx + ox, by + oy, bz + oz))
+        for i in range(segs):
+            inext = (i + 1) % segs
+            self.add_quad(mat, r0_pts[i], r0_pts[inext], r1_pts[inext], r1_pts[i])
+
+    def add_disc_x(self, mat, x, cy, cz, radius, segs=20, facing_neg_x=True):
+        c = (x, cy, cz)
+        for i in range(segs):
+            a0 = 2.0 * math.pi * i / segs
+            a1 = 2.0 * math.pi * (i + 1) / segs
+            y0, z0 = cy + radius * math.cos(a0), cz + radius * math.sin(a0)
+            y1, z1 = cy + radius * math.cos(a1), cz + radius * math.sin(a1)
+            if facing_neg_x:
+                p0, p1, p2 = c, (x, y1, z1), (x, y0, z0)
+                uv0 = (0.5, 0.5)
+                uv1 = (0.5 - 0.5 * math.cos(a1), 0.5 + 0.5 * math.sin(a1))
+                uv2 = (0.5 - 0.5 * math.cos(a0), 0.5 + 0.5 * math.sin(a0))
+            else:
+                p0, p1, p2 = c, (x, y0, z0), (x, y1, z1)
+                uv0 = (0.5, 0.5)
+                uv1 = (0.5 + 0.5 * math.cos(a0), 0.5 + 0.5 * math.sin(a0))
+                uv2 = (0.5 + 0.5 * math.cos(a1), 0.5 + 0.5 * math.sin(a1))
+            self._add_tri(mat, p0, p1, p2, uv0, uv1, uv2)
+
+    def add_foliage_limb(self, mat, a, b, width, depth, tone, zone_v, rng, sides=6, is_needle=True):
+        """Solid organic tapered trunk or foliage bough volume for Nanite.
+        UV.x = baked light/AO [0.18..0.99]; UV.y = zone_v (0.08=bark, 0.30=cedar, 0.52=pine, 0.72=autumn maple, 0.90=shrub).
+        """
+        ax, ay, az = a
+        bx, by, bz = b
+        sx, sy, sz = bx - ax, by - ay, bz - az
+        slen = math.sqrt(sx * sx + sy * sy + sz * sz)
+        if slen < 1e-4:
+            return
+        dx, dy, dz = sx / slen, sy / slen, sz / slen
+        if abs(dz) < 0.92:
+            xx, xy, xz = -dy, dx, 0.0
+            xl = math.sqrt(xx * xx + xy * xy)
+            xx, xy = xx / xl, xy / xl
+        else:
+            xx, xy, xz = 1.0, 0.0, 0.0
+        yx = dy * xz - dz * xy
+        yy = dz * xx - dx * xz
+        yz = dx * xy - dy * xx
+
+        rings = [(0.0, 0.14), (0.30, 1.0), (0.72, 0.82), (1.0, 0.08)] if is_needle else [(0.0, 1.0), (1.0, 0.32)]
+        ring_pts = []
+        ring_uvs = []
+        for j, (t, r) in enumerate(rings):
+            pts_j = []
+            uvs_j = []
+            for k in range(sides):
+                th = 2.0 * math.pi * k / sides + 0.32 * j
+                rough = rng.uniform(0.68, 1.24) if is_needle else 1.0
+                cx_ = math.cos(th) * width * r * rough
+                cy_ = math.sin(th) * depth * r * rough
+                px = ax + sx * t + xx * cx_ + yx * cy_
+                py = ay + sy * t + xy * cx_ + yy * cy_
+                pz = az + sz * t + xz * cx_ + yz * cy_
+                pts_j.append((px, py, pz))
+                light = min(0.99, max(0.18, tone * rng.uniform(0.80, 1.16) * (0.58 + 0.36 * t + 0.16 * math.sin(th))))
+                uvs_j.append((light, 1.0 - zone_v))
+            ring_pts.append(pts_j)
+            ring_uvs.append(uvs_j)
+
+        for j in range(len(rings) - 1):
+            for k in range(sides):
+                kn = (k + 1) % sides
+                self.add_quad(
+                    mat,
+                    ring_pts[j][k], ring_pts[j][kn], ring_pts[j + 1][kn], ring_pts[j + 1][k],
+                    ring_uvs[j][k], ring_uvs[j][kn], ring_uvs[j + 1][kn], ring_uvs[j + 1][k],
+                )
+
+    def write(self, path: Path) -> int:
+        lines = [f"# Generated by BuildSuzukaAssets.py -> {path.name}\n"]
+        for v in self.verts:
+            lines.append(f"v {v[0]:.2f} {v[1]:.2f} {v[2]:.2f}\n")
+        for t in self.uvs:
+            lines.append(f"vt {t[0]:.5f} {t[1]:.5f}\n")
+        for n in self.norms:
+            lines.append(f"vn {n[0]:.5f} {n[1]:.5f} {n[2]:.5f}\n")
+        tri_count = 0
+        for mat, tris in self.groups.items():
+            lines.append(f"usemtl {mat}\n")
+            tri_count += len(tris)
+            for a, b, c in tris:
+                lines.append(f"f {a[0]}/{a[1]}/{a[2]} {b[0]}/{b[1]}/{b[2]} {c[0]}/{c[1]}/{c[2]}\n")
+        path.write_text("".join(lines), encoding="utf-8")
+        return tri_count
+
+
+# ==============================================================================
+# 1. Textures (Brake Boards, Pit Speed 80, Marshal LED, Monitors, Suzuka BigScreen, Banners)
+# ==============================================================================
+def build_brake_board_textures():
+    for dist, bars in [(150, 3), (100, 2), (50, 1)]:
+        w, h = 1024, 512
+        img = Image.new("RGB", (w, h), (240, 240, 236))
+        d = ImageDraw.Draw(img)
+        d.rectangle([10, 10, w - 10, h - 10], outline=(22, 24, 28), width=14)
+        # Signature Japanese FIA crimson-red + crisp white header stripe
+        d.rectangle([24, 24, w - 24, 74], fill=(182, 20, 18))
+        d.rectangle([24, 74, w - 24, 86], fill=(24, 26, 30))
+        for b in range(bars):
+            bx = 56 + b * 66
+            d.polygon([(bx, 458), (bx + 42, 458), (bx + 92, 118), (bx + 50, 118)], fill=(18, 20, 24))
+        font = get_font(310)
+        txt = str(dist)
+        bbox = d.textbbox((0, 0), txt, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        tx = int(w * 0.62 - tw * 0.5) - bbox[0]
+        ty = int(h * 0.58 - th * 0.5) - bbox[1]
+        d.text((tx, ty), txt, fill=(14, 16, 20), font=font)
+        arr = np.asarray(img, dtype=np.float32)
+        rng = np.random.default_rng(dist + 5807)
+        noise = rng.normal(0.0, 3.8, arr.shape)
+        y_grad = np.linspace(0.0, 1.0, h)[:, None, None]
+        dirt = np.clip((y_grad - 0.80) / 0.20, 0.0, 1.0) * 28.0
+        arr = np.clip(arr + noise - dirt, 0, 255).astype(np.uint8)
+        Image.fromarray(arr).save(OUT / f"T_Suzuka_BrakeBoard_{dist}.png")
+
+
+def build_pit_speed_texture():
+    s = 512
+    img = Image.new("RGB", (s, s), (238, 239, 236))
+    d = ImageDraw.Draw(img)
+    d.ellipse([18, 18, s - 18, s - 18], fill=(192, 22, 18))
+    d.ellipse([78, 78, s - 78, s - 78], fill=(242, 242, 238))
+    f_big = get_font(220)
+    f_sub = get_font(44)
+    tb = d.textbbox((0, 0), "80", font=f_big)
+    d.text(((s - (tb[2] - tb[0])) // 2, 108), "80", fill=(18, 20, 24), font=f_big)
+    sb = d.textbbox((0, 0), "KM/H", font=f_sub)
+    d.text(((s - (sb[2] - sb[0])) // 2, 336), "KM/H", fill=(36, 38, 42), font=f_sub)
+    img.save(OUT / "T_Suzuka_PitSpeed_80.png")
+
+
+def build_marshal_led_texture():
+    s = 512
+    img = Image.new("RGB", (s, s), (8, 14, 10))
+    d = ImageDraw.Draw(img)
+    cols, rows = 22, 18
+    for r in range(rows):
+        for c in range(cols):
+            cx = int(28 + (c + 0.5) * (s - 56) / cols)
+            cy = int(34 + (r + 0.5) * (s - 68) / rows)
+            is_border = r in (0, rows - 1) or c in (0, cols - 1)
+            col = (24, 232, 92) if not is_border else (14, 172, 66)
+            d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=col)
+    img.save(OUT / "T_Suzuka_MarshalLED_Green.png")
+
+
+def build_pit_monitors_texture():
+    w, h = 1024, 512
+    img = Image.new("RGB", (w, h), (10, 14, 22))
+    d = ImageDraw.Draw(img)
+    f_hdr = get_font(26)
+    f_row = get_font(21)
+    for px in (0, 512):
+        d.rectangle([px + 12, 12, px + 500, h - 12], fill=(15, 20, 30), outline=(44, 62, 86), width=3)
+        d.rectangle([px + 12, 12, px + 500, 54], fill=(178, 22, 20))
+        d.rectangle([px + 12, 54, px + 500, 62], fill=(238, 238, 236))
+        title = "SUZUKA CIRCUIT LIVE" if px == 0 else "ESSES / 130R TELEMETRY"
+        d.text((px + 24, 18), title, fill=(244, 246, 250), font=f_hdr)
+    drivers = [
+        ("01", "GT3", "1:58.240", (184, 60, 224)),
+        ("02", "SU7", "1:58.612", (42, 206, 98)),
+        ("03", "TSU", "1:58.915", (42, 206, 98)),
+        ("04", "VER", "1:59.088", (228, 184, 38)),
+        ("05", "LEC", "1:59.240", (42, 206, 98)),
+        ("06", "PIA", "1:59.410", (228, 184, 38)),
+        ("07", "NOR", "1:59.585", (42, 206, 98)),
+        ("08", "HAM", "1:59.720", (228, 184, 38)),
+    ]
+    for i, (pos, code, lap, scol) in enumerate(drivers):
+        y = 76 + i * 50
+        d.rectangle([24, y, 488, y + 40], fill=(22, 30, 42))
+        d.text((34, y + 7), f"{pos}  {code}", fill=(235, 240, 246), font=f_row)
+        d.text((220, y + 7), lap, fill=(210, 225, 240), font=f_row)
+        d.rectangle([385, y + 10, 472, y + 30], fill=scol)
+    for ch, col, ybase, amp, freq in [
+        ("SPEED 298 KM/H", (65, 195, 255), 148, 56, 0.024),
+        ("THROTTLE", (52, 215, 105), 296, 44, 0.030),
+        ("BRAKE", (235, 68, 56), 420, 36, 0.040),
+    ]:
+        d.text((536, ybase - 60), ch, fill=col, font=f_row)
+        pts = [(536 + x, int(ybase + amp * math.sin(x * freq + ybase * 0.01) * math.cos(x * 0.012))) for x in range(0, 444, 6)]
+        d.line(pts, fill=col, width=4)
+    img.save(OUT / "T_Suzuka_PitWallMonitors.png")
+
+
+def build_suzuka_bigscreen_texture():
+    w, h = 2048, 1024
+    img = Image.new("RGB", (w, h), (10, 14, 22))
+    d = ImageDraw.Draw(img)
+    f_title = get_font(60)
+    f_sub = get_font(32)
+    f_row = get_font(32)
+    f_sm = get_font(25)
+
+    # Top Japanese GP header banner
+    d.rectangle([0, 0, w, 132], fill=(16, 22, 34))
+    d.rectangle([0, 118, w, 128], fill=(192, 22, 20))
+    d.rectangle([0, 128, w, 134], fill=(242, 242, 240))
+    # Japanese rising crimson emblem stripe
+    d.rectangle([38, 28, 178, 100], fill=(242, 244, 246))
+    d.ellipse([84, 40, 132, 88], fill=(196, 24, 22))
+    d.text((208, 28), "SUZUKA CIRCUIT", fill=(246, 248, 252), font=f_title)
+    d.text((820, 42), "JAPANESE GRAND PRIX  |  5.807 KM  |  FIGURE-8  |  40.4 M RELIEF", fill=(186, 204, 226), font=f_sub)
+
+    # Left panel: Live GT3 Leaderboard
+    d.rectangle([42, 168, 960, 978], fill=(14, 20, 32), outline=(44, 60, 84), width=4)
+    d.rectangle([42, 168, 960, 226], fill=(24, 34, 52))
+    d.text((68, 180), "POS   DRIVER       BEST LAP        S1     S2     S3", fill=(192, 208, 230), font=f_sm)
+    board = [
+        (" 1", "992 GT3 R",   "1:58.240", (184, 58, 226), (44, 204, 96), (184, 58, 226)),
+        (" 2", "HURACAN GT3", "1:58.512", (44, 204, 96), (184, 58, 226), (44, 204, 96)),
+        (" 3", "SU7 ULTRA",   "1:58.785", (44, 204, 96), (44, 204, 96), (228, 184, 38)),
+        (" 4", "TSUNODA",     "1:59.018", (228, 184, 38), (44, 204, 96), (44, 204, 96)),
+        (" 5", "VERSTAPPEN",  "1:59.195", (44, 204, 96), (228, 184, 38), (44, 204, 96)),
+        (" 6", "LECLERC",     "1:59.340", (228, 184, 38), (44, 204, 96), (228, 184, 38)),
+        (" 7", "PIASTRI",     "1:59.510", (44, 204, 96), (228, 184, 38), (44, 204, 96)),
+        (" 8", "NORRIS",      "1:59.680", (228, 184, 38), (228, 184, 38), (44, 204, 96)),
+        (" 9", "KOBAYASHI",   "1:59.845", (44, 204, 96), (228, 184, 38), (228, 184, 38)),
+        ("10", "HIRAKAWA",    "2:00.020", (228, 184, 38), (228, 184, 38), (44, 204, 96)),
+    ]
+    for i, (p, drv, lap, s1, s2, s3) in enumerate(board):
+        y = 240 + i * 72
+        bg = (20, 29, 44) if i % 2 == 0 else (16, 24, 37)
+        d.rectangle([58, y, 944, y + 60], fill=bg)
+        d.rectangle([58, y, 120, y + 60], fill=(192, 24, 20) if i == 0 else (34, 48, 72))
+        d.text((70, y + 10), p, fill=(246, 248, 252), font=f_row)
+        d.text((142, y + 10), drv, fill=(238, 242, 248), font=f_row)
+        d.text((442, y + 10), lap, fill=(195, 228, 255), font=f_row)
+        for k, sc in enumerate((s1, s2, s3)):
+            bx = 684 + k * 82
+            d.rectangle([bx, y + 16, bx + 64, y + 44], fill=sc)
+
+    # Right panel: Authentic 5.807 km Suzuka Figure-8 Map parsed from SuzukaSurvey.inl!
+    d.rectangle([1004, 168, 2006, 978], fill=(14, 20, 32), outline=(44, 60, 84), width=4)
+    d.text((1040, 192), "FIGURE-8 CIRCUIT MAP — 18 FIA CORNERS", fill=(192, 208, 230), font=f_sub)
+    pts = []
+    survey_path = ROOT / "Source" / "UnrealTour" / "Track" / "SuzukaSurvey.inl"
+    with open(survey_path, encoding="utf-8") as f:
+        for line in f:
+            s = line.strip()
+            if not s or s.startswith("//"):
+                continue
+            vals = [float(x) for x in s.strip("{},").split(",") if x.strip()]
+            if len(vals) >= 2:
+                pts.append((vals[0], vals[1]))
+    arr = np.array(pts[::6])
+    mn, mx = arr.min(0), arr.max(0)
+    span_x = max(mx[0] - mn[0], 1.0)
+    span_y = max(mx[1] - mn[1], 1.0)
+    scale = min(840.0 / span_x, 560.0 / span_y)
+    cx0, cy0 = 1505.0, 565.0
+    mid = (mn + mx) * 0.5
+    mpts = [(cx0 + (x - mid[0]) * scale, cy0 + (y - mid[1]) * scale) for x, y in arr]
+    mpts.append(mpts[0])
+    d.line(mpts, fill=(40, 56, 78), width=22)
+    n = len(mpts)
+    s1_i = int(n * 0.3306)
+    s2_i = int(n * 0.7129)
+    d.line(mpts[: s1_i + 1], fill=(235, 52, 44), width=11)
+    d.line(mpts[s1_i : s2_i + 1], fill=(242, 194, 34), width=11)
+    d.line(mpts[s2_i:], fill=(56, 184, 246), width=11)
+    # Bridge break highlight at overpass (~80.8% of loop)
+    b0 = int(n * 0.790)
+    b1 = int(n * 0.828)
+    d.line(mpts[b0 : b1 + 1], fill=(14, 20, 32), width=28)
+    d.line(mpts[b0 : b1 + 1], fill=(56, 184, 246), width=11)
+    sf = mpts[0]
+    d.ellipse([sf[0] - 14, sf[1] - 14, sf[0] + 14, sf[1] + 14], fill=(255, 255, 255), outline=(220, 30, 30), width=4)
+    d.text((1040, 916), "S1 ESSES-DUNLOP    S2 DEGNER-HAIRPIN-SPOON    S3 BRIDGE-130R-CASIO", fill=(168, 188, 212), font=f_sm)
+
+    px_arr = np.asarray(img, dtype=np.float32)
+    px_arr[::4, :, :] *= 0.86
+    px_arr[:, ::4, :] *= 0.90
+    Image.fromarray(np.clip(px_arr, 0, 255).astype(np.uint8)).save(OUT / "T_Suzuka_BigScreen.png")
+
+
+def build_banner_textures():
+    # 1. Start/Finish Gantry Banner
+    w, h = 2048, 384
+    img = Image.new("RGB", (w, h), (176, 20, 18))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, w, 36], fill=(242, 244, 246))
+    d.rectangle([0, h - 40, w, h], fill=(242, 244, 246))
+    d.rectangle([0, h - 52, w, h - 40], fill=(20, 22, 26))
+    # Crisp motorsport chevron accents on left & right ends
+    for sx in (36, w - 210):
+        d.polygon([(sx, 300), (sx + 40, 300), (sx + 78, 68), (sx + 38, 68)], fill=(244, 246, 248))
+        d.polygon([(sx + 54, 300), (sx + 94, 300), (sx + 132, 68), (sx + 92, 68)], fill=(22, 24, 28))
+        d.polygon([(sx + 108, 300), (sx + 148, 300), (sx + 186, 68), (sx + 146, 68)], fill=(244, 246, 248))
+    font = get_font(100)
+    txt = "SUZUKA CIRCUIT  •  FIA GRADE 1"
+    bb = d.textbbox((0, 0), txt, font=font)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    d.text(((w - tw) // 2 - bb[0], (h - th) // 2 - bb[1] - 6), txt, fill=(248, 249, 250), font=font)
+    img.save(OUT / "T_Suzuka_GantryBanner.png")
+
+    # 2. Crossover Bridge Sponsor Arch Banner (Clean non-trademarked motorsport branding!)
+    w2, h2 = 2048, 384
+    img2 = Image.new("RGB", (w2, h2), (242, 244, 246))
+    d2 = ImageDraw.Draw(img2)
+    d2.rectangle([0, 0, w2, 48], fill=(184, 22, 20))
+    d2.rectangle([0, h2 - 48, w2, h2], fill=(22, 26, 34))
+    # Crisp crimson & slate diagonal motorsport end-stripes
+    for sx in (42, w2 - 220):
+        d2.polygon([(sx, 316), (sx + 54, 316), (sx + 102, 68), (sx + 48, 68)], fill=(184, 22, 20))
+        d2.polygon([(sx + 68, 316), (sx + 122, 316), (sx + 170, 68), (sx + 116, 68)], fill=(22, 26, 34))
+    f2 = get_font(112)
+    txt2 = "SUZUKA GP   •   UNREALTOUR"
+    bb2 = d2.textbbox((0, 0), txt2, font=f2)
+    tw2, th2 = bb2[2] - bb2[0], bb2[3] - bb2[1]
+    d2.text(((w2 - tw2) // 2 - bb2[0], (h2 - th2) // 2 - bb2[1] - 6), txt2, fill=(20, 24, 32), font=f2)
+    img2.save(OUT / "T_Suzuka_BridgeBanner.png")
+
+    # 3. Pit Complex Fascia Banner
+    w3, h3 = 2048, 256
+    img3 = Image.new("RGB", (w3, h3), (24, 28, 36))
+    d3 = ImageDraw.Draw(img3)
+    d3.rectangle([0, 0, w3, 30], fill=(186, 22, 20))
+    d3.rectangle([0, h3 - 26, w3, h3], fill=(240, 242, 244))
+    f3 = get_font(92)
+    txt3 = "SUZUKA INTERNATIONAL RACING COURSE"
+    bb3 = d3.textbbox((0, 0), txt3, font=f3)
+    tw3, th3 = bb3[2] - bb3[0], bb3[3] - bb3[1]
+    d3.text(((w3 - tw3) // 2 - bb3[0], (h3 - th3) // 2 - bb3[1] - 2), txt3, fill=(246, 248, 250), font=f3)
+    img3.save(OUT / "T_Suzuka_PitBanner.png")
+
+    # 4. Vertical Timing Pylon LED Display (Positions 1..12)
+    wt, ht = 256, 1024
+    imgt = Image.new("RGB", (wt, ht), (10, 14, 20))
+    dt = ImageDraw.Draw(imgt)
+    dt.rectangle([8, 8, wt - 8, 92], fill=(184, 22, 20))
+    ft_h = get_font(44)
+    ft_r = get_font(50)
+    dt.text((34, 22), "SUZUKA", fill=(246, 248, 250), font=ft_h)
+    codes = ["1 GT3", "2 SU7", "3 TSU", "4 VER", "5 LEC", "6 PIA", "7 NOR", "8 HAM", "9 KOB", "10 HIR", "11 ALO", "12 RUS"]
+    for idx, label in enumerate(codes):
+        y = 104 + idx * 75
+        dt.rectangle([14, y, wt - 14, y + 64], fill=(18, 24, 36))
+        col = (255, 210, 48) if idx == 0 else (238, 244, 250)
+        dt.text((28, y + 6), label, fill=col, font=ft_r)
+    imgt.save(OUT / "T_Suzuka_TimingTower.png")
+
+
+# ==============================================================================
+# 2. Hero Landmark — Suzuka Iconic Ferris Wheel (50 m Wheel on 60 m A-Frame)
+#    Local convention: wheel rotates in the X-Z plane (broad circular face looks
+#    along +/-Y so rotating Yaw puts its iconic wheel silhouette toward Main Straight & Casio!)
+# ==============================================================================
+def build_ferris_wheel():
+    b = ObjBuilder()
+    hub_z = 4100.0        # 41 m axle hub height -> top of 50 m wheel reaches 66 m towering over Main Grandstand!
+    r_outer = 2500.0      # 50.0 m diameter outer rim (R = 25.0 m)
+    r_inner = 2240.0      # 44.8 m inner truss ring (2.6 m truss ring depth)
+    r_mid = 1400.0        # Mid stiffening ring
+    r_hub = 320.0         # Central hub drum
+    half_w = 210.0        # Rim axial half-width (+/-2.1 m -> 4.2 m crisp 3D depth)
+
+    # Deep stepped concrete hillside foundation plaza (Z = -450..+120 cm) -> ZERO floating!
+    b.add_box("Concrete", 0.0, 0.0, -165.0, 4400.0, 2600.0, 570.0, world_uv=True)
+    b.add_box("Concrete", 0.0, 0.0, 155.0, 3900.0, 2100.0, 70.0, world_uv=True)
+    # Boarding station pavilion at base of Ferris wheel (Z = 190..660 cm)
+    b.add_box("WhiteSteel", 0.0, 0.0, 420.0, 1800.0, 960.0, 460.0)
+    b.add_box("ArchGlass", 0.0, -486.0, 430.0, 1500.0, 18.0, 280.0)
+    b.add_box("ArchGlass", 0.0, +486.0, 430.0, 1500.0, 18.0, 280.0)
+    b.add_box("SuzukaRed", 0.0, 0.0, 665.0, 1920.0, 1080.0, 42.0)
+
+    # Twin White Steel A-Frame Support Towers (left & right of the wheel at Y = +/-420..920 cm)
+    for sy in (-1.0, +1.0):
+        hub_pt = (0.0, sy * 430.0, hub_z)
+        foot_f = (-1750.0, sy * 920.0, 80.0)
+        foot_b = (+1750.0, sy * 920.0, 80.0)
+        # Concrete pier shoes anchoring A-frame legs
+        for fx in (-1750.0, +1750.0):
+            b.add_box("Concrete", fx, sy * 920.0, -40.0, 380.0, 320.0, 340.0, world_uv=True)
+        # Main heavy tubular A-frame legs
+        b.add_beam("WhiteSteel", foot_f, hub_pt, 78.0, segs=8)
+        b.add_beam("WhiteSteel", foot_b, hub_pt, 78.0, segs=8)
+        # Inner secondary A-frame reinforcement struts
+        b.add_beam("WhiteSteel", (-1320.0, sy * 780.0, 80.0), (0.0, sy * 430.0, hub_z - 360.0), 46.0, segs=6)
+        b.add_beam("WhiteSteel", (+1320.0, sy * 780.0, 80.0), (0.0, sy * 430.0, hub_z - 360.0), 46.0, segs=6)
+        # Horizontal A-frame crossbars
+        for frac in (0.30, 0.58, 0.80):
+            lx = -1750.0 * (1.0 - frac)
+            rx = +1750.0 * (1.0 - frac)
+            ly = sy * (920.0 * (1.0 - frac) + 430.0 * frac)
+            lz = 80.0 * (1.0 - frac) + hub_z * frac
+            b.add_beam("WhiteSteel", (lx, ly, lz), (rx, ly, lz), 38.0, segs=6)
+
+    # Central steel axle shaft & iconic Suzuka crimson-white circular hub medallion
+    b.add_beam("DarkSteel", (0.0, -520.0, hub_z), (0.0, +520.0, hub_z), 125.0, segs=12)
+    b.add_beam("SuzukaRed", (0.0, -480.0, hub_z), (0.0, +480.0, hub_z), r_hub * 0.72, segs=16)
+    b.add_beam("WhiteSteel", (0.0, -340.0, hub_z), (0.0, +340.0, hub_z), r_hub, segs=18)
+
+    # Dual Outer & Inner Circular Truss Rims + 32 Spokes + Cross-Bracing + 28 Pastel Motorsport Gondolas
+    num_spokes = 28
+    gondola_mats = [
+        "GondolaRed",
+        "GondolaSakura",
+        "GondolaSky",
+        "GondolaGold",
+        "GondolaMint",
+        "GondolaWhite",
+    ]
+    for i in range(num_spokes):
+        a0 = 2.0 * math.pi * i / num_spokes
+        a1 = 2.0 * math.pi * (i + 1) / num_spokes
+        c0, s0 = math.cos(a0), math.sin(a0)
+        c1, s1 = math.cos(a1), math.sin(a1)
+
+        # Dual rim planes (front & back Y = +/-half_w)
+        for sy in (-half_w, +half_w):
+            # Outer primary rim chord
+            b.add_beam("WhiteSteel", (c0 * r_outer, sy, hub_z + s0 * r_outer),
+                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 36.0, segs=6)
+            # Inner secondary truss rim chord
+            b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.85, hub_z + s0 * r_inner),
+                       (c1 * r_inner, sy * 0.85, hub_z + s1 * r_inner), 26.0, segs=6)
+            # Mid stiffening tension ring
+            b.add_beam("WhiteSteel", (c0 * r_mid, sy * 0.65, hub_z + s0 * r_mid),
+                       (c1 * r_mid, sy * 0.65, hub_z + s1 * r_mid), 18.0, segs=5)
+            # Radial tension spoke from hub to outer rim
+            b.add_beam("WhiteSteel", (c0 * r_hub, sy * 0.55, hub_z + s0 * r_hub),
+                       (c0 * r_outer, sy, hub_z + s0 * r_outer), 16.0, segs=5)
+            # Diagonal rim truss web strut
+            b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.85, hub_z + s0 * r_inner),
+                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 14.0, segs=4)
+
+        # Axial cross-bars connecting front & back rim rings (gondola hanger axles)
+        px = c0 * r_outer
+        pz = hub_z + s0 * r_outer
+        b.add_beam("WhiteSteel", (px, -half_w, pz), (px, +half_w, pz), 20.0, segs=5)
+        b.add_beam("WhiteSteel", (c0 * r_inner, -half_w * 0.85, hub_z + s0 * r_inner),
+                   (c0 * r_inner, +half_w * 0.85, hub_z + s0 * r_inner), 16.0, segs=4)
+
+        # Suspended Pastel Motorsport Gondola hanging vertically beneath (px, 0, pz)!
+        g_mat = gondola_mats[i % len(gondola_mats)]
+        # Hanger arm
+        b.add_beam("DarkSteel", (px, 0.0, pz), (px, 0.0, pz - 115.0), 14.0, segs=4)
+        # Gondola roof cap
+        b.add_box(g_mat, px, 0.0, pz - 122.0, 220.0, 210.0, 38.0)
+        # Panoramic tinted cabin glazing
+        b.add_box("ArchGlass", px, 0.0, pz - 205.0, 204.0, 196.0, 130.0)
+        # Lower painted cabin hull (bright pastel motorsport accent visible from 750 m!)
+        b.add_box(g_mat, px, 0.0, pz - 320.0, 228.0, 218.0, 128.0)
+
+    return b.write(OUT / "SM_SuzukaFerrisWheel.obj")
+
+
+# ==============================================================================
+# 3. Iconic Suzuka Architectural Landmarks & Crossover Bridge Finish (cm, Z-up)
+# ==============================================================================
+def build_landmarks():
+    counts = {}
+    counts["SM_SuzukaFerrisWheel"] = build_ferris_wheel()
+
+    # (A) Authentic Suzuka Multi-Tier FIA Pit Building & Garages (96 m x 19 m x 15.6 m)
+    #     FRONT faces -Y in OBJ (= +Y in UE -> faces toward Main Straight when placed on Right/SW side!)
+    b = ObjBuilder()
+    # Deep stepped concrete foundation slab (-380..+40 cm) so zero floating on -2.4% downhill Main Straight!
+    b.add_box("Concrete", 0.0, +40.0, -170.0, 9800.0, 2100.0, 420.0, world_uv=True)
+    # Ground + Level 2 main architectural massing (crisp Japanese white-silver composite cladding)
+    b.add_box("Cladding", 0.0, +160.0, 680.0, 9600.0, 1680.0, 1280.0, world_uv=True)
+    # 12 recessed FIA garage bays along pit-lane front (-Y)
+    for i in range(12):
+        gx = -4290.0 + i * 780.0
+        b.add_box("DarkSteel", gx, -684.0, 235.0, 620.0, 28.0, 420.0)
+        b.add_box("RubberBelt", gx, -670.0, 230.0, 560.0, 12.0, 390.0)
+        # Garage concrete structural bay piers
+        b.add_box("Concrete", gx - 390.0, -694.0, 260.0, 120.0, 74.0, 480.0, world_uv=True)
+    b.add_box("Concrete", +4680.0, -694.0, 260.0, 120.0, 74.0, 480.0, world_uv=True)
+
+    # Signature cantilevered Suzuka pit-lane shelter canopy overhanging pit apron (-Y = -680..-1220 cm)
+    b.add_pitched_slab("WhiteSteel", 0.0, -960.0, 540.0, 9760.0, 580.0, 46.0, pitch_x_deg=4.0)
+    b.add_box("SuzukaRed", 0.0, -1248.0, 558.0, 9760.0, 18.0, 38.0)
+    for bx in range(-4500, 4600, 900):
+        b.add_pitched_slab("DarkSteel", float(bx), -920.0, 508.0, 28.0, 520.0, 38.0, pitch_x_deg=4.0)
+
+    # Level 2 panoramic Paddock Club glass VIP suites + glass terrace balustrade
+    b.add_box("ArchGlass", 0.0, -688.0, 845.0, 9320.0, 28.0, 420.0)
+    for mx in range(-4600, 4700, 320):
+        b.add_box("DarkSteel", float(mx), -704.0, 845.0, 16.0, 28.0, 440.0)
+    b.add_box("ArchGlass", 0.0, -1220.0, 625.0, 9680.0, 12.0, 115.0)
+    b.add_box("GalvSteel", 0.0, -1220.0, 686.0, 9720.0, 18.0, 10.0)
+
+    # Level 3 Media Center & VIP Rooftop Pavilion + Overhanging White/Crimson Motorsport Roof Canopy
+    b.add_box("Cladding", 0.0, +240.0, 1270.0, 8600.0, 1120.0, 360.0, world_uv=True)
+    b.add_box("ArchGlass", 0.0, -326.0, 1265.0, 8240.0, 24.0, 270.0)
+    b.add_box("WhiteSteel", 0.0, -140.0, 1510.0, 9920.0, 2240.0, 92.0)
+    b.add_box("SuzukaRed", 0.0, -1264.0, 1522.0, 9900.0, 20.0, 52.0)
+    # Pit building fascia banner facing Main Straight (-Y in OBJ -> +Y in UE)
+    b.add_quad(
+        "PitBanner",
+        (-4400.0, -1276.0, 1468.0), (+4400.0, -1276.0, 1468.0),
+        (+4400.0, -1276.0, 1574.0), (-4400.0, -1276.0, 1574.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    counts["SM_SuzukaPitBuilding"] = b.write(OUT / "SM_SuzukaPitBuilding.obj")
+
+    # (B) Suzuka Race Control & Iconic Vertical LED Timing Tower (20 m x 15 m x 27 m)
+    b = ObjBuilder()
+    b.add_box("Concrete", 0.0, 0.0, -170.0, 2100.0, 1680.0, 420.0, world_uv=True)
+    b.add_box("Concrete", 0.0, 0.0, 440.0, 1840.0, 1420.0, 880.0, world_uv=True)
+    b.add_box("ArchGlass", 0.0, -718.0, 540.0, 1540.0, 24.0, 340.0)
+    # Mid architectural core (Z = 880..1860 cm)
+    b.add_box("Cladding", 0.0, 0.0, 1370.0, 1640.0, 1280.0, 980.0, world_uv=True)
+    for fz in (1120.0, 1540.0):
+        b.add_box("ArchGlass", 0.0, -648.0, fz, 1520.0, 26.0, 270.0)
+        b.add_box("ArchGlass", -828.0, 0.0, fz, 26.0, 1140.0, 270.0)
+        b.add_box("ArchGlass", +828.0, 0.0, fz, 26.0, 1140.0, 270.0)
+        b.add_box("WhiteSteel", 0.0, 0.0, fz - 155.0, 1740.0, 1360.0, 38.0)
+    # Panoramic cantilevered Race Director Bridge overlooking S/F
+    b.add_box("DarkSteel", 0.0, -120.0, 1900.0, 1880.0, 1560.0, 68.0)
+    b.add_box("ArchGlass", 0.0, -120.0, 2110.0, 1780.0, 1460.0, 360.0)
+    for mx in (-880.0, -440.0, 0.0, +440.0, +880.0):
+        b.add_box("WhiteSteel", mx, -854.0, 2110.0, 24.0, 28.0, 380.0)
+    # Crisp white sculptural roof crown + Suzuka crimson fascia + broadcast mast
+    b.add_box("WhiteSteel", 0.0, -120.0, 2335.0, 1980.0, 1660.0, 94.0)
+    b.add_box("SuzukaRed", 0.0, -956.0, 2340.0, 1960.0, 20.0, 56.0)
+    b.add_cylinder_z("GalvSteel", 0.0, +200.0, 2380.0, 2920.0, 15.0, 5.0, segs=10)
+    b.add_box("GalvSteel", 0.0, +200.0, 2700.0, 360.0, 14.0, 14.0)
+    # Iconic Vertical Suzuka LED Race-Position Timing Pylon beside the tower (-X side)
+    b.add_box("DarkSteel", -1140.0, -520.0, 1280.0, 260.0, 320.0, 2560.0)
+    b.add_box("SuzukaRed", -1140.0, -520.0, 2575.0, 276.0, 336.0, 42.0)
+    b.add_quad(
+        "TimingTower",
+        (-1272.0, -650.0, 340.0), (-1272.0, -390.0, 340.0),
+        (-1272.0, -390.0, 2480.0), (-1272.0, -650.0, 2480.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    b.add_quad(
+        "TimingTower",
+        (-1250.0, -682.0, 340.0), (-1030.0, -682.0, 340.0),
+        (-1030.0, -682.0, 2480.0), (-1250.0, -682.0, 2480.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    counts["SM_SuzukaRaceControlTower"] = b.write(OUT / "SM_SuzukaRaceControlTower.obj")
+
+    # (C) Main Straight Covered Grandstand — Grandstand V1/V2 (86 m x 20 m x 18.2 m)
+    b = ObjBuilder()
+    # Deep foundation (-420..+240 cm) so zero edge floats on the -2.4% Main Straight slope
+    b.add_box("Concrete", 0.0, +180.0, -90.0, 8760.0, 2060.0, 660.0, world_uv=True)
+    b.add_box("Concrete", 0.0, -820.0, 160.0, 8760.0, 110.0, 320.0, world_uv=True)
+    b.add_box("SuzukaRed", 0.0, -878.0, 295.0, 8720.0, 16.0, 38.0)
+    b.add_box("WhiteSteel", 0.0, -878.0, 258.0, 8720.0, 16.0, 24.0)
+
+    # 13 steep tiered seating rows in crisp Japanese crimson, slate & pearl white bands
+    for t in range(13):
+        ty = -680.0 + t * 116.0
+        tz = 290.0 + t * 56.0
+        b.add_box("Concrete", 0.0, ty, tz - 18.0, 8580.0, 118.0, 42.0, world_uv=True)
+        seat_mat = "SuzukaRed" if (t % 5 in (0, 1)) else ("WhiteSteel" if (t % 5 == 4) else "SeatDark")
+        b.add_box(seat_mat, 0.0, ty - 14.0, tz + 16.0, 8460.0, 64.0, 38.0)
+    # 5 concrete stairwell aisles
+    for ax in (-3200.0, -1600.0, 0.0, +1600.0, +3200.0):
+        b.add_box("Concrete", ax, +60.0, 640.0, 175.0, 1520.0, 44.0, world_uv=True)
+
+    # Rear hospitality glass concourse
+    b.add_box("Cladding", 0.0, +1040.0, 920.0, 8640.0, 380.0, 860.0, world_uv=True)
+    b.add_box("ArchGlass", 0.0, +844.0, 1160.0, 8320.0, 24.0, 280.0)
+    # Soaring white steel cantilevered canopy trusses (9 bents)
+    for bx in range(-4000, 4200, 1000):
+        b.add_box("WhiteSteel", float(bx), +1180.0, 920.0, 62.0, 62.0, 1720.0)
+        b.add_pitched_slab("WhiteSteel", float(bx), +80.0, 1680.0, 42.0, 2420.0, 68.0, pitch_x_deg=-8.5)
+        b.add_pitched_slab("DarkSteel", float(bx), +820.0, 1460.0, 30.0, 720.0, 34.0, pitch_x_deg=32.0)
+    # Iconic clean white Suzuka Main Grandstand canopy with crimson underside trim
+    b.add_pitched_slab("WhiteSteel", 0.0, +80.0, 1755.0, 8920.0, 2500.0, 58.0, pitch_x_deg=-8.5)
+    b.add_pitched_slab("DarkSteel", 0.0, +80.0, 1712.0, 8880.0, 2460.0, 24.0, pitch_x_deg=-8.5)
+    b.add_box("SuzukaRed", 0.0, -1165.0, 1922.0, 8920.0, 24.0, 76.0)
+    counts["SM_SuzukaMainGrandstand"] = b.write(OUT / "SM_SuzukaMainGrandstand.obj")
+
+    # (D) Casio Triangle / Hairpin / Spoon / T1 Bank Viewing Grandstand (64 m x 16 m x 14 m)
+    b = ObjBuilder()
+    # Deep hillside retaining foundation (-600..+200 cm) -> ZERO floating corners on Suzuka banks!
+    b.add_box("Concrete", 0.0, +100.0, -200.0, 6560.0, 1680.0, 800.0, world_uv=True)
+    b.add_box("Concrete", 0.0, -720.0, 130.0, 6560.0, 96.0, 260.0, world_uv=True)
+    b.add_box("SuzukaRed", 0.0, -772.0, 242.0, 6520.0, 14.0, 32.0)
+
+    for t in range(10):
+        ty = -590.0 + t * 110.0
+        tz = 235.0 + t * 54.0
+        b.add_box("Concrete", 0.0, ty, tz - 16.0, 6400.0, 112.0, 38.0, world_uv=True)
+        seat_mat = "SuzukaRed" if (t % 4 == 0) else ("WhiteSteel" if (t % 4 == 3) else "SeatDark")
+        b.add_box(seat_mat, 0.0, ty - 12.0, tz + 14.0, 6300.0, 60.0, 34.0)
+
+    # Light white canopy awning over upper 6 rows (authentic Suzuka spectator stands)
+    for bx in range(-2800, 3000, 933):
+        b.add_box("WhiteSteel", float(bx), +780.0, 760.0, 50.0, 50.0, 1180.0)
+        b.add_pitched_slab("WhiteSteel", float(bx), +240.0, 1260.0, 34.0, 1360.0, 44.0, pitch_x_deg=-7.0)
+    b.add_pitched_slab("WhiteSteel", 0.0, +240.0, 1315.0, 6680.0, 1440.0, 42.0, pitch_x_deg=-7.0)
+    b.add_box("SuzukaRed", 0.0, -478.0, 1396.0, 6680.0, 18.0, 48.0)
+    counts["SM_SuzukaBankGrandstand"] = b.write(OUT / "SM_SuzukaBankGrandstand.obj")
+
+    # (E) Suzuka Start/Finish Overhead Gantry Truss (29 m nominal span, clear soffit 7.8 m)
+    b = ObjBuilder()
+    for py in (-1450.0, +1450.0):
+        b.add_box("Concrete", 0.0, py, -160.0, 210.0, 210.0, 360.0, world_uv=True)
+        for dx in (-54.0, +54.0):
+            for dy in (-46.0, +46.0):
+                b.add_box("WhiteSteel", dx, py + dy, 485.0, 24.0, 24.0, 1000.0)
+        for hz in (220.0, 440.0, 660.0, 880.0):
+            b.add_box("DarkSteel", 0.0, py, hz, 126.0, 108.0, 18.0)
+    # Main overhead steel box bridge (Z = 780..985 cm -> exact seat for StartGantryLights at Z = 755+28=783 cm!)
+    b.add_box("DarkSteel", 0.0, 0.0, 882.0, 168.0, 3040.0, 204.0)
+    b.add_box("WhiteSteel", 0.0, 0.0, 992.0, 178.0, 3060.0, 20.0)
+    b.add_quad(
+        "GantryBanner",
+        (-86.0, +1360.0, 792.0), (-86.0, -1360.0, 792.0),
+        (-86.0, -1360.0, 972.0), (-86.0, +1360.0, 972.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    b.add_quad(
+        "GantryBanner",
+        (+86.0, -1360.0, 792.0), (+86.0, +1360.0, 792.0),
+        (+86.0, +1360.0, 972.0), (+86.0, -1360.0, 972.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    counts["SM_SuzukaStartGantry"] = b.write(OUT / "SM_SuzukaStartGantry.obj")
+
+    # (F) Iconic Suzuka Crossover Bridge Overhead Sponsor Arch (Spans 16.4 m Overpass Deck!)
+    #     Seated directly onto outer faces of the 1.35 m solid concrete parapet walls (Y = +/-820 cm).
+    #     Soffit height = 6.60 m above overpass road deck -> massive clearance for cars & cameras!
+    b = ObjBuilder()
+    for py in (-830.0, +830.0):
+        # Twin white steel portal pylons anchored cleanly atop the 1.35 m concrete parapet (Z = 135..760 cm)
+        b.add_box("WhiteSteel", -55.0, py, 445.0, 32.0, 42.0, 650.0)
+        b.add_box("WhiteSteel", +55.0, py, 445.0, 32.0, 42.0, 650.0)
+        b.add_box("Concrete", 0.0, py, 165.0, 168.0, 64.0, 72.0, world_uv=True)
+        for hz in (270.0, 440.0, 600.0):
+            b.add_box("SuzukaRed", 0.0, py, hz, 124.0, 48.0, 18.0)
+    # Sleek arched motorsport sponsor box beam (Z = 660..850 cm)
+    b.add_box("WhiteSteel", 0.0, 0.0, 755.0, 148.0, 1740.0, 190.0)
+    b.add_box("SuzukaRed", 0.0, 0.0, 858.0, 158.0, 1760.0, 22.0)
+    b.add_box("DarkSteel", 0.0, 0.0, 654.0, 152.0, 1720.0, 16.0)
+    # Front (-X, facing oncoming overpass cars) & Rear (+X) "SUZUKA GP • UNREALTOUR" sponsor banners
+    b.add_quad(
+        "BridgeBanner",
+        (-76.0, +820.0, 668.0), (-76.0, -820.0, 668.0),
+        (-76.0, -820.0, 842.0), (-76.0, +820.0, 842.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    b.add_quad(
+        "BridgeBanner",
+        (+76.0, -820.0, 668.0), (+76.0, +820.0, 668.0),
+        (+76.0, +820.0, 842.0), (+76.0, -820.0, 842.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    counts["SM_SuzukaBridgeSponsorArch"] = b.write(OUT / "SM_SuzukaBridgeSponsorArch.obj")
+
+    # (G) Crossover Bridge Safety Catch-Fence Module (4.14 m seamless overlap along X, mounted atop 1.35 m parapet!)
+    #     Clean fine steel posts + horizontal tension cables (solid Nanite -> zero alpha shimmer!)
+    b = ObjBuilder()
+    # Base mounting rail sitting flush atop concrete parapet top (Z = 0..8 cm)
+    b.add_box("GalvSteel", 0.0, 0.0, 4.0, 416.0, 12.0, 8.0)
+    # Vertical galvanized steel stanchions every 2.0 m (Z = 0..240 cm) + inward-cantilevered top arm
+    for px in (-200.0, 0.0, +200.0):
+        b.add_box("GalvSteel", px, 0.0, 118.0, 8.0, 10.0, 236.0)
+        b.add_beam("GalvSteel", (px, 0.0, 234.0), (px, -42.0, 276.0), 4.5, segs=5)
+    # Horizontal FIA debris tension cables (8 crisp cables + 2 overhang cables -> airy wire look, zero shimmer)
+    for hz in (36.0, 68.0, 100.0, 132.0, 164.0, 196.0, 228.0):
+        b.add_box("GalvSteel", 0.0, 0.0, hz, 416.0, 2.8, 2.8)
+    b.add_box("GalvSteel", 0.0, -21.0, 255.0, 416.0, 2.8, 2.8)
+    b.add_box("GalvSteel", 0.0, -42.0, 276.0, 416.0, 3.2, 3.2)
+    counts["SM_SuzukaCatchFence"] = b.write(OUT / "SM_SuzukaCatchFence.obj")
+
+    return counts
+
+
+# ==============================================================================
+# 4. Trackside FIA Furniture & Knockable Braking Boards (cm, Z-up)
+# ==============================================================================
+def build_furniture():
+    counts = {}
+
+    for dist in (150, 100, 50):
+        b = ObjBuilder()
+        b.add_box("GalvSteel", 0.0, -44.0, 42.5, 4.5, 4.5, 85.0)
+        b.add_box("GalvSteel", 0.0, +44.0, 42.5, 4.5, 4.5, 85.0)
+        b.add_box("GalvSteel", 0.0, -44.0, 1.5, 24.0, 10.0, 3.0)
+        b.add_box("GalvSteel", 0.0, +44.0, 1.5, 24.0, 10.0, 3.0)
+        b.add_box("BoardEdge", 0.0, 0.0, 118.0, 6.0, 124.0, 72.0,
+                  front_x_mat=f"BoardFace_{dist}", back_x_mat=f"BoardFace_{dist}")
+        counts[f"SM_SuzukaBrakeBoard_{dist}"] = b.write(OUT / f"SM_SuzukaBrakeBoard_{dist}.obj")
+
+    # FIA Tyre-Wall Conveyor Belt with Crisp Red/White Japanese Safety Stripe Markings
+    b = ObjBuilder()
+    b.add_box("RubberBelt", 0.0, 0.0, 52.0, 200.0, 8.0, 104.0)
+    b.add_box("RubberBelt", 0.0, 0.0, 96.0, 200.0, 10.5, 11.0)
+    b.add_box("RubberBelt", 0.0, 0.0, 8.0, 200.0, 10.5, 11.0)
+    b.add_box("SuzukaRed", -50.0, 0.0, 98.0, 96.0, 11.2, 8.0)
+    b.add_box("WhiteSteel", +50.0, 0.0, 98.0, 96.0, 11.2, 8.0)
+    for sx in (-74.0, 0.0, 74.0):
+        b.add_box("GalvSteel", sx, 0.0, 52.0, 5.5, 11.6, 98.0)
+    counts["SM_SuzukaTyreConveyorBelt"] = b.write(OUT / "SM_SuzukaTyreConveyorBelt.obj")
+
+    # FIA Glowing Green LED Marshal Flag Panel
+    b = ObjBuilder()
+    b.add_box("GalvSteel", 0.0, 0.0, 2.0, 34.0, 34.0, 4.0)
+    b.add_cylinder_z("GalvSteel", 0.0, 0.0, 4.0, 215.0, 5.2, segs=10)
+    b.add_box("DarkSteel", 0.0, 0.0, 242.0, 18.0, 98.0, 76.0, front_x_mat="MarshalLED")
+    b.add_box("DarkSteel", -14.0, 0.0, 279.0, 16.0, 100.0, 3.5)
+    b.add_box("DarkSteel", -14.0, -49.0, 242.0, 16.0, 3.5, 76.0)
+    b.add_box("DarkSteel", -14.0, +49.0, 242.0, 16.0, 3.5, 76.0)
+    counts["SM_SuzukaMarshalLEDPanel"] = b.write(OUT / "SM_SuzukaMarshalLEDPanel.obj")
+
+    # Trackside FIA Marshal Post Shelter Hut (3.6 m x 2.2 m x 2.8 m, embedded -120 cm)
+    b = ObjBuilder()
+    b.add_box("Concrete", 0.0, 0.0, -50.0, 380.0, 240.0, 140.0, world_uv=True)
+    b.add_box("WhiteSteel", 0.0, +90.0, 145.0, 360.0, 24.0, 250.0)
+    b.add_box("WhiteSteel", -172.0, 0.0, 145.0, 24.0, 200.0, 250.0)
+    b.add_box("WhiteSteel", +172.0, 0.0, 145.0, 24.0, 200.0, 250.0)
+    b.add_box("WhiteSteel", 0.0, -90.0, 58.0, 360.0, 20.0, 92.0)
+    b.add_box("SuzukaRed", 0.0, -102.0, 88.0, 360.0, 6.0, 22.0)
+    b.add_pitched_slab("WhiteSteel", 0.0, -10.0, 278.0, 410.0, 260.0, 18.0, pitch_x_deg=-6.0)
+    b.add_box("SuzukaRed", 0.0, -138.0, 286.0, 410.0, 8.0, 24.0)
+    counts["SM_SuzukaMarshalHut"] = b.write(OUT / "SM_SuzukaMarshalHut.obj")
+
+    # Multi-team Suzuka Pit Wall Timing Stand
+    b = ObjBuilder()
+    b.add_box("DarkSteel", 0.0, 0.0, 10.0, 520.0, 165.0, 20.0)
+    for sx in (-248.0, -82.0, +82.0, +248.0):
+        b.add_box("DarkSteel", sx, -72.0, 128.0, 10.0, 10.0, 236.0)
+        b.add_box("DarkSteel", sx, +70.0, 62.0, 9.0, 9.0, 104.0)
+    b.add_box("DarkSteel", 0.0, +76.0, 62.0, 512.0, 6.0, 96.0)
+    b.add_box("SuzukaRed", 0.0, +79.5, 96.0, 506.0, 2.5, 16.0)
+    b.add_box("WhiteSteel", 0.0, +79.5, 76.0, 506.0, 2.5, 10.0)
+    b.add_box("DarkSteel", 0.0, +42.0, 106.0, 504.0, 58.0, 6.0)
+    for mx in (-185.0, -62.0, +62.0, +185.0):
+        b.add_box("DarkSteel", mx, +58.0, 134.0, 96.0, 8.0, 44.0)
+        b.add_quad("PitMonitor",
+                   (mx + 45.0, +53.5, 114.0), (mx - 45.0, +53.5, 114.0),
+                   (mx - 45.0, +53.5, 154.0), (mx + 45.0, +53.5, 154.0),
+                   (0, 0), (1, 0), (1, 1), (0, 1))
+        b.add_box("RubberBelt", mx, -24.0, 66.0, 46.0, 46.0, 10.0)
+        b.add_box("RubberBelt", mx, -46.0, 104.0, 44.0, 10.0, 74.0)
+        b.add_cylinder_z("GalvSteel", mx, -24.0, 20.0, 62.0, 4.5, segs=8)
+    b.add_box("DarkSteel", 0.0, +4.0, 246.0, 536.0, 188.0, 12.0)
+    b.add_box("SuzukaRed", 0.0, +98.5, 246.0, 532.0, 3.0, 9.0)
+    counts["SM_SuzukaPitWallStand"] = b.write(OUT / "SM_SuzukaPitWallStand.obj")
+
+    # FIA Pit-Lane 80 km/h Speed Limit Sign
+    b = ObjBuilder()
+    b.add_box("GalvSteel", 0.0, 0.0, 2.0, 28.0, 28.0, 4.0)
+    b.add_cylinder_z("GalvSteel", 0.0, 0.0, 4.0, 242.0, 4.5, segs=10)
+    b.add_box("GalvSteel", 2.0, 0.0, 250.0, 3.5, 56.0, 56.0)
+    b.add_disc_x("PitSpeed80", -2.5, 0.0, 250.0, 42.0, segs=24, facing_neg_x=True)
+    b.add_disc_x("GalvSteel", 3.8, 0.0, 250.0, 42.0, segs=24, facing_neg_x=False)
+    counts["SM_SuzukaPitSpeedSign_80"] = b.write(OUT / "SM_SuzukaPitSpeedSign_80.obj")
+
+    # Armco Guardrail I-beam H-Post + FIA Red/White Reflector
+    b = ObjBuilder()
+    b.add_box("GalvSteel", 0.0, 0.0, 62.0, 3.4, 11.5, 124.0)
+    b.add_box("GalvSteel", -5.4, 0.0, 62.0, 2.2, 12.0, 124.0)
+    b.add_box("GalvSteel", +5.4, 0.0, 62.0, 2.2, 12.0, 124.0)
+    b.add_box("DarkSteel", 0.0, 0.0, 130.0, 6.2, 12.5, 15.0)
+    b.add_box("RedReflector", -3.9, 0.0, 131.0, 1.8, 9.8, 11.0)
+    b.add_box("WhiteReflector", +3.9, 0.0, 131.0, 1.8, 9.8, 11.0)
+    counts["SM_SuzukaArmcoPostReflector"] = b.write(OUT / "SM_SuzukaArmcoPostReflector.obj")
+
+    # Flush Slotted Cast-Iron Drainage Grate
+    b = ObjBuilder()
+    b.add_box("DrainSump", 0.0, 0.0, 0.25, 92.0, 15.0, 0.5)
+    b.add_box("DarkSteel", 0.0, -8.2, 0.50, 96.0, 1.6, 1.0)
+    b.add_box("DarkSteel", 0.0, +8.2, 0.50, 96.0, 1.6, 1.0)
+    b.add_box("DarkSteel", -47.0, 0.0, 0.50, 2.0, 18.0, 1.0)
+    b.add_box("DarkSteel", +47.0, 0.0, 0.50, 2.0, 18.0, 1.0)
+    for i in range(11):
+        sx = -40.0 + i * 8.0
+        b.add_box("DarkSteel", sx, 0.0, 0.60, 3.2, 15.2, 0.9)
+    counts["SM_SuzukaDrainageGrate"] = b.write(OUT / "SM_SuzukaDrainageGrate.obj")
+
+    # Giant Suzuka Race-Day Broadcast LED BigScreen (14 m x 7 m)
+    b = ObjBuilder()
+    b.add_box("Concrete", 0.0, 0.0, -135.0, 240.0, 1150.0, 330.0)
+    for ty in (-420.0, +420.0):
+        b.add_box("WhiteSteel", 0.0, ty, 240.0, 62.0, 62.0, 840.0)
+        b.add_box("GalvSteel", 0.0, ty, 190.0, 74.0, 74.0, 14.0)
+        b.add_box("GalvSteel", 0.0, ty, 410.0, 74.0, 74.0, 14.0)
+    b.add_box("DarkSteel", 0.0, 0.0, 560.0, 48.0, 920.0, 54.0)
+    b.add_box("DarkSteel", 0.0, 0.0, 950.0, 88.0, 1460.0, 760.0)
+    b.add_box("SuzukaRed", -46.0, 0.0, 1344.0, 16.0, 1464.0, 32.0)
+    b.add_box("WhiteSteel", -46.0, 0.0, 558.0, 16.0, 1464.0, 24.0)
+    b.add_quad(
+        "SuzukaBigScreen",
+        (-45.5, +695.0, 598.0), (-45.5, -695.0, 598.0),
+        (-45.5, -695.0, 1302.0), (-45.5, +695.0, 1302.0),
+        (0, 0), (1, 0), (1, 1), (0, 1),
+    )
+    counts["SM_SuzukaBigScreen"] = b.write(OUT / "SM_SuzukaBigScreen.obj")
+    return counts
+
+
+# ==============================================================================
+# 5. Solid Opaque Nanite Japanese Autumn Afternoon Foliage (cm, Z-up, 12 m nominal)
+#    ZERO alpha-masked cards -> peak 4K Epic Nanite + VSM FPS & zero shimmer!
+# ==============================================================================
+def build_japanese_foliage():
+    counts = {}
+
+    # (A) SM_SuzukaJapaneseCedar — Tall stately Japanese Sugi/Hinoki Cedar (1250 cm)
+    b = ObjBuilder()
+    rng = np.random.default_rng(58071)
+    # Straight reddish-brown cedar trunk embedded -130 cm so steep Mie hillsides never expose roots
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, -130.0), (0, 0, 1180.0), 21.0, 21.0, 0.72, 0.08, rng, sides=7, is_needle=False)
+    num_boughs = 56
+    for j in range(num_boughs):
+        h = j / float(num_boughs)
+        ang = j * 2.39996 + rng.uniform(-0.26, 0.26)
+        ca, sa = math.cos(ang), math.sin(ang)
+        # Sleek upright Japanese Sugi silhouette (narrower and taller than European spruce)
+        length = (32.0 + 235.0 * ((1.0 - h) ** 0.80)) * rng.uniform(0.78, 1.15)
+        z_root = 210.0 + h * 970.0
+        z_tip = z_root + (44.0 - 0.14 * length)
+        tone = (0.48 + 0.44 * h) * rng.uniform(0.84, 1.14)
+        b.add_foliage_limb(
+            "SuzukaFoliage",
+            (ca * 10.0, sa * 10.0, z_root - 14.0),
+            (ca * length, sa * length, z_tip + 20.0),
+            0.23 * length + 16.0, 30.0, tone, 0.30, rng, sides=5, is_needle=True,
+        )
+        if h < 0.80:
+            for side in (-1.0, 1.0):
+                px, py = ca * length * 0.56, sa * length * 0.56
+                pz = z_root + (z_tip - z_root) * 0.56
+                lx = ca * 0.62 - sa * side * 0.78
+                ly = sa * 0.62 + ca * side * 0.78
+                sub_len = length * 0.42
+                b.add_foliage_limb(
+                    "SuzukaFoliage",
+                    (px, py, pz),
+                    (px + lx * sub_len, py + ly * sub_len, pz + rng.uniform(10.0, 34.0)),
+                    0.13 * length + 11.0, 20.0, tone * 1.12, 0.30, rng, sides=4, is_needle=True,
+                )
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, 1080.0), (0, 0, 1275.0), 38.0, 38.0, 0.96, 0.30, rng, sides=5, is_needle=True)
+    counts["SM_SuzukaJapaneseCedar"] = b.write(OUT / "SM_SuzukaJapaneseCedar.obj")
+
+    # (B) SM_SuzukaJapanesePine — Sculpted Japanese Akamatsu / Kuromatsu Pine (1180 cm)
+    b = ObjBuilder()
+    rng = np.random.default_rng(58072)
+    lean_x, lean_y = 26.0, -18.0
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, -130.0), (lean_x * 0.5, lean_y * 0.5, 600.0), 22.0, 22.0, 0.84, 0.08, rng, sides=7, is_needle=False)
+    b.add_foliage_limb("SuzukaFoliage", (lean_x * 0.5, lean_y * 0.5, 580.0), (lean_x, lean_y, 1110.0), 14.0, 14.0, 0.80, 0.08, rng, sides=6, is_needle=False)
+    num_pine = 42
+    for j in range(num_pine):
+        h = j / float(num_pine)
+        ang = j * 2.39996 + rng.uniform(-0.32, 0.32)
+        ca, sa = math.cos(ang), math.sin(ang)
+        profile = math.sin(h * math.pi * 0.85 + 0.18) * (0.48 + 0.52 * (1.0 - 0.52 * h))
+        length = (65.0 + 265.0 * profile) * rng.uniform(0.78, 1.16)
+        z0 = 400.0 + h * 725.0
+        z1 = z0 + rng.uniform(16.0, 62.0) - 0.10 * length
+        bx0 = lean_x * (0.35 + 0.65 * h)
+        by0 = lean_y * (0.35 + 0.65 * h)
+        tone = (0.52 + 0.42 * h) * rng.uniform(0.84, 1.14)
+        b.add_foliage_limb(
+            "SuzukaFoliage",
+            (bx0 + ca * 14.0, by0 + sa * 14.0, z0 - 8.0),
+            (bx0 + ca * length, by0 + sa * length, z1 + 14.0),
+            0.23 * length + 16.0, 26.0, tone, 0.52, rng, sides=5, is_needle=True,
+        )
+        if h < 0.86:
+            for side in (-1.0, 1.0):
+                px = bx0 + ca * length * 0.56
+                py = by0 + sa * length * 0.56
+                pz = z0 + (z1 - z0) * 0.56
+                lx = ca * 0.55 - sa * side * 0.83
+                ly = sa * 0.55 + ca * side * 0.83
+                sub_len = length * 0.44
+                b.add_foliage_limb(
+                    "SuzukaFoliage",
+                    (px, py, pz),
+                    (px + lx * sub_len, py + ly * sub_len, pz + rng.uniform(8.0, 30.0)),
+                    0.13 * length + 11.0, 19.0, tone * 1.10, 0.52, rng, sides=4, is_needle=True,
+                )
+    b.add_foliage_limb("SuzukaFoliage", (lean_x, lean_y, 1040.0), (lean_x, lean_y, 1210.0), 60.0, 54.0, 0.96, 0.52, rng, sides=5, is_needle=True)
+    counts["SM_SuzukaJapanesePine"] = b.write(OUT / "SM_SuzukaJapanesePine.obj")
+
+    # (C) SM_SuzukaAutumnMaple — Japanese Autumn Momiji Maple / Ginkgo Broadleaf Crown (980 cm)
+    b = ObjBuilder()
+    rng = np.random.default_rng(58073)
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, -130.0), (0, 0, 420.0), 20.0, 20.0, 0.76, 0.08, rng, sides=7, is_needle=False)
+    # 5 forked graceful broadleaf limbs supporting a rounded Japanese autumn maple/ginkgo crown
+    for k in range(5):
+        ang = 2.0 * math.pi * k / 5.0 + rng.uniform(-0.22, 0.22)
+        ca, sa = math.cos(ang), math.sin(ang)
+        mid = (ca * 140.0, sa * 140.0, 620.0 + rng.uniform(-35.0, 45.0))
+        b.add_foliage_limb("SuzukaFoliage", (0, 0, 360.0), mid, 12.0, 12.0, 0.74, 0.08, rng, sides=5, is_needle=False)
+    # 38 rounded layered autumn leaf clusters (zone_v = 0.72 -> crimson maple / burnt orange / golden ginkgo!)
+    for j in range(38):
+        h = j / 38.0
+        ang = j * 2.39996 + rng.uniform(-0.35, 0.35)
+        ca, sa = math.cos(ang), math.sin(ang)
+        shell = math.sin(h * math.pi * 0.86 + 0.14)
+        rad = (95.0 + 255.0 * shell) * rng.uniform(0.76, 1.18)
+        z0 = 360.0 + h * 540.0
+        z1 = z0 + rng.uniform(45.0, 125.0)
+        tone = (0.58 + 0.38 * h) * rng.uniform(0.86, 1.14)
+        b.add_foliage_limb(
+            "SuzukaFoliage",
+            (ca * rad * 0.32, sa * rad * 0.32, z0),
+            (ca * rad, sa * rad, z1),
+            88.0 + 44.0 * shell, 52.0, tone, 0.72, rng, sides=5, is_needle=True,
+        )
+    b.add_foliage_limb("SuzukaFoliage", (0, 0, 790.0), (0, 0, 1020.0), 135.0, 125.0, 0.96, 0.72, rng, sides=5, is_needle=True)
+    counts["SM_SuzukaAutumnMaple"] = b.write(OUT / "SM_SuzukaAutumnMaple.obj")
+
+    # (D) SM_SuzukaShrub — Hillside undergrowth clump (230 cm)
+    b = ObjBuilder()
+    rng = np.random.default_rng(58074)
+    for j in range(16):
+        ang = j * 2.39996 + rng.uniform(-0.3, 0.3)
+        ca, sa = math.cos(ang), math.sin(ang)
+        r = rng.uniform(90.0, 200.0)
+        h = rng.uniform(105.0, 225.0)
+        tone = rng.uniform(0.56, 1.02)
+        b.add_foliage_limb(
+            "SuzukaFoliage",
+            (ca * 18.0, sa * 18.0, -35.0),
+            (ca * r, sa * r, h),
+            66.0, 54.0, tone, 0.90, rng, sides=5, is_needle=True,
+        )
+    counts["SM_SuzukaShrub"] = b.write(OUT / "SM_SuzukaShrub.obj")
+    return counts
+
+
+def main():
+    build_brake_board_textures()
+    build_pit_speed_texture()
+    build_marshal_led_texture()
+    build_pit_monitors_texture()
+    build_suzuka_bigscreen_texture()
+    build_banner_textures()
+
+    c_furn = build_furniture()
+    c_land = build_landmarks()
+    c_fol = build_japanese_foliage()
+
+    print(f"Generated Suzuka Wave 2 assets in {OUT}:")
+    for group_name, d in (("Furniture", c_furn), ("Landmarks", c_land), ("Foliage", c_fol)):
+        total = sum(d.values())
+        print(f"  [{group_name}] {len(d)} meshes, {total:,} total tris:")
+        for k, v in d.items():
+            print(f"    {k:30s} {v:6,} tris")
+
+
+if __name__ == "__main__":
+    main()

@@ -10,6 +10,7 @@
 #include "../Vehicle/Physics/UltraDrive.h"
 #include "Async/Async.h"
 #include "Engine/StaticMesh.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
@@ -238,7 +239,9 @@ void FTourMenuPrewarmer::StartForSelection(const FSelectionKey& Key, const TourS
                     {
                         TourCircuit::FSuzukaBuildGeometry Geo;
                         TourCircuit::FSuzukaGroundMask SuzukaMask;
-                        TourCircuit::BuildSuzukaGeometry(*Survey, Geo, &SuzukaMask, nullptr, /*bBuildVisualTerrain=*/true);
+                        const bool bHasSuzukaNanite = IFileManager::Get().FileExists(
+                            *(FPaths::ProjectContentDir() / TEXT("Suzuka/VenueNanite.manifest")));
+                        TourCircuit::BuildSuzukaGeometry(*Survey, Geo, &SuzukaMask, nullptr, /*bBuildVisualTerrain=*/!bHasSuzukaNanite);
                         if (Generation.Load() != MyGen) return;
 
                         TArray<FColor> Pixels;
@@ -275,9 +278,12 @@ void FTourMenuPrewarmer::StartForSelection(const FSelectionKey& Key, const TourS
                         GeoBundle.Guardrails = MoveTemp(Geo.Guardrails);
                         GeoBundle.TyreBarriers = MoveTemp(Geo.TyreBarriers);
                         GeoBundle.TerrainCollision = MoveTemp(Geo.TerrainCollision);
-                        GeoBundle.Structures = MoveTemp(Geo.Structures);
-                        GeoBundle.Terrain = MoveTemp(Geo.Terrain);
-                        GeoBundle.NearTerrain = MoveTemp(Geo.NearTerrain);
+                        if (!bHasSuzukaNanite)
+                        {
+                            GeoBundle.Structures = MoveTemp(Geo.Structures);
+                            GeoBundle.Terrain = MoveTemp(Geo.Terrain);
+                            GeoBundle.NearTerrain = MoveTemp(Geo.NearTerrain);
+                        }
                         TourTrackCache::SaveCircuitGeometryBundle(TargetCircuit, GeoHash, GeoBundle);
                     }
                 }

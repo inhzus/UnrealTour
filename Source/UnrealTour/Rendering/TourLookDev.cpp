@@ -1,5 +1,6 @@
 #include "TourLookDev.h"
 #include "../TourSettings.h"
+#include "../Track/TourTrack.h"
 #include "HAL/IConsoleManager.h"
 #include "RHI.h"
 #if TOUR_WITH_NVIDIA
@@ -534,13 +535,23 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 {
 	if (World)
 	{
+		bool bIsSuzukaTrack = false;
+		for (TActorIterator<ATourTrack> TrackIt(World); TrackIt; ++TrackIt)
+		{
+			if (IsValid(*TrackIt) && TrackIt->GetTrackId() == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+			{
+				bIsSuzukaTrack = true;
+				break;
+			}
+		}
+
 		bool bAtmosphereChanged = false;
-		const float TargetShadowDist = bAerialShowcase ? 70000.0f : 22000.0f;
+		const float TargetShadowDist = bAerialShowcase ? 70000.0f : (bIsSuzukaTrack ? 24000.0f : 22000.0f);
 		const float TargetStartDepth = bAerialShowcase ? 0.90f : 0.14f;
-		const float TargetViewDistScale = bAerialShowcase ? 0.45f : 0.95f;
-		const float TargetFogDensity = bAerialShowcase ? 0.00045f : 0.0026f;
-		const float TargetFogStart = bAerialShowcase ? 140000.0f : 22000.0f;
-		const float TargetFogMaxOpacity = bAerialShowcase ? 0.08f : 0.22f;
+		const float TargetViewDistScale = bAerialShowcase ? 0.45f : (bIsSuzukaTrack ? 0.90f : 0.95f);
+		const float TargetFogDensity = bAerialShowcase ? 0.00045f : (bIsSuzukaTrack ? 0.0015f : 0.0026f);
+		const float TargetFogStart = bAerialShowcase ? 140000.0f : (bIsSuzukaTrack ? 26000.0f : 22000.0f);
+		const float TargetFogMaxOpacity = bAerialShowcase ? 0.08f : (bIsSuzukaTrack ? 0.20f : 0.22f);
 
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{

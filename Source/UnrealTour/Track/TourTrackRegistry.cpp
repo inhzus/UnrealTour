@@ -412,21 +412,26 @@ namespace
 
         D.ContentBinDir = TEXT("Suzuka");
         D.ContentTrackRoot = TEXT("/Game/Track/Suzuka");
-        D.AsphaltMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt");
-        D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
-        D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+        D.AsphaltMaterial = TEXT("/Game/Track/Suzuka/Materials/M_SuzukaAsphalt.M_SuzukaAsphalt");
+        D.VergeMaterial = TEXT("/Game/Track/Suzuka/Materials/M_SuzukaTerrain.M_SuzukaTerrain");
+        D.WeatheringMaterial = TEXT("/Game/Track/Suzuka/Materials/M_SuzukaWeathering.M_SuzukaWeathering");
         D.PrewarmMaterials = {
-            TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"),
-            TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaAsphalt.M_SuzukaAsphalt"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaKerb.M_SuzukaKerb"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaRunoff.M_SuzukaRunoff"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaGravel.M_SuzukaGravel"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaTerrain.M_SuzukaTerrain"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaArmco.M_SuzukaArmco"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaTyreWall.M_SuzukaTyreWall"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaStructure.M_SuzukaStructure"),
+            TEXT("/Game/Track/Suzuka/Materials/M_SuzukaWeathering.M_SuzukaWeathering"),
+            TEXT("/Game/Track/Suzuka/Foliage/M_SuzukaAutumnFoliage.M_SuzukaAutumnFoliage"),
+            TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel.SM_SuzukaFerrisWheel"),
+            TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaPitBuilding.SM_SuzukaPitBuilding"),
+            TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaMainGrandstand.SM_SuzukaMainGrandstand"),
         };
-        D.NaniteManifestRelPath = TEXT("");
-        D.NaniteAssetRoot = TEXT("");
+        D.NaniteManifestRelPath = TEXT("Suzuka/VenueNanite.manifest");
+        D.NaniteAssetRoot = TEXT("/Game/Track/Suzuka/Nanite");
         D.GantryAnchorForwardOffsetCm = TourStartGantry::FConfig::SuzukaAnchorForwardOffsetCm;
         D.GantryAnchorHeightCm = TourStartGantry::FConfig::SuzukaAnchorHeightCm;
         D.MinimapAspectBias = 1.65;
@@ -452,23 +457,23 @@ namespace
         D.Atmosphere.CloudCoverage = 0.35f;
         D.Atmosphere.SkyIntensity = 1.05f;
 
-        // [0] Orbit: Hero 3D Crossover Bridge & 130R showcase
-        D.ShowcaseCameras[0].TargetCm = FVector(-18955.0, -3269.0, 3000.0);
-        D.ShowcaseCameras[0].AzimuthBaseDeg = -42.0;
-        D.ShowcaseCameras[0].AzimuthSwingDeg = 18.0;
+        // [0] Orbit: Main Straight, FIA Pit Building, Start Gantry & Iconic Suzuka Ferris Wheel skyline!
+        D.ShowcaseCameras[0].TargetCm = FVector(76500.0, 10500.0, 2400.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = 148.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 14.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 24000.0;
-        D.ShowcaseCameras[0].AltitudeCm = 9600.0;
-        D.ShowcaseCameras[0].AltitudeSwingCm = 550.0;
+        D.ShowcaseCameras[0].DistanceCm = 29000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 7600.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 480.0;
         D.ShowcaseCameras[0].AltitudeFreqRadS = 0.22;
-        D.ShowcaseCameras[0].RightFrameBiasCm = 3000.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = 300.0;
+        D.ShowcaseCameras[0].RightFrameBiasCm = -4600.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = 850.0;
         D.ShowcaseCameras[0].FovDeg = 46.f;
-        D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  3D CROSSOVER BRIDGE & 130R");
-        D.ShowcaseCameras[0].CaptionZh = TEXT("3D \u7ACB\u4EA4\u6865 \u00B7 130R");
-        D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial sweep over Suzuka's iconic 3D Figure-8 Crossover Bridge");
+        D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  MAIN STRAIGHT & FERRIS WHEEL");
+        D.ShowcaseCameras[0].CaptionZh = TEXT("\u4E3B\u76F4\u9053 \u00B7 \u5927\u89C2\u89C8\u8F66");
+        D.ShowcaseCameras[0].ShortDescription = TEXT("Hero aerial over Main Straight, FIA Pits & iconic Suzuka Ferris Wheel");
 
-        // [1] TopDown: Full 5.807 km Figure-8 helicopter overview
+        // [1] TopDown: Full 5.807 km Figure-8 helicopter overview with Crossover Bridge clearly visible
         D.ShowcaseCameras[1].TargetCm = FVector(0.0, -4000.0, 2200.0);
         D.ShowcaseCameras[1].AzimuthBaseDeg = -90.0;
         D.ShowcaseCameras[1].AzimuthSwingDeg = 10.0;
@@ -480,25 +485,25 @@ namespace
         D.ShowcaseCameras[1].RightFrameBiasCm = 8000.0;
         D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
         D.ShowcaseCameras[1].FovDeg = 46.f;
-        D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SUZUKA CIRCUIT FIGURE-8");
-        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94C3\u9E7F\u8D5B\u9053 8 \u5B57\u5F62\u5168\u666F");
+        D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SUZUKA FIGURE-8");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94C3\u9E7F 8 \u5B57\u5F62\u5168\u666F");
         D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of the 5.807 km Suzuka Figure-8 loop");
 
-        // [2] Cinematic: Rhythmic S-Curves & Dunlop uphill sweep
-        D.ShowcaseCameras[2].TargetCm = FVector(58000.0, 18000.0, 1500.0);
-        D.ShowcaseCameras[2].AzimuthBaseDeg = -132.0;
-        D.ShowcaseCameras[2].AzimuthSwingDeg = 18.0;
+        // [2] Cinematic: Undulating Esses flowing toward the 3D Crossover Bridge
+        D.ShowcaseCameras[2].TargetCm = FVector(34000.0, 4500.0, 2400.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = 28.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 16.0;
         D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
-        D.ShowcaseCameras[2].DistanceCm = 24000.0;
-        D.ShowcaseCameras[2].AltitudeCm = 9200.0;
-        D.ShowcaseCameras[2].AltitudeSwingCm = 500.0;
+        D.ShowcaseCameras[2].DistanceCm = 34000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 11000.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 520.0;
         D.ShowcaseCameras[2].AltitudeFreqRadS = 0.24;
-        D.ShowcaseCameras[2].RightFrameBiasCm = 2800.0;
-        D.ShowcaseCameras[2].TargetZBiasCm = 250.0;
-        D.ShowcaseCameras[2].FovDeg = 45.f;
-        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  S-CURVES & DUNLOP CLIMB");
-        D.ShowcaseCameras[2].CaptionZh = TEXT("S \u5F2F \u00B7 \u9093\u7984\u666E\u722C\u5761");
-        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over the rhythmic S-Curves & Dunlop climb");
+        D.ShowcaseCameras[2].RightFrameBiasCm = 3200.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = 300.0;
+        D.ShowcaseCameras[2].FovDeg = 46.f;
+        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  ESSES & CROSSOVER BRIDGE");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("S \u5F2F \u00B7 \u7ACB\u4F53\u4EA4\u53C9\u6865");
+        D.ShowcaseCameras[2].ShortDescription = TEXT("Dramatic sweep over the undulating Esses toward the 3D Crossover Bridge");
 
         D.CornerNames = {
             TEXT("First Curve"), TEXT("S-Curves"), TEXT("Dunlop Curve"), TEXT("Degner 1"),
@@ -544,13 +549,13 @@ namespace
         D.TelemetryZones[2] = {TEXT("Casio"),      4940.0, 5140.0, 5130.0, 5250.0, 5250.0, 5340.0};
 
         D.PhotoAuditViews = {
-            {TEXT("01-start-grid-gantry"),   -28.0,  -8.0, 11.0,  2200.0, 66.f, false},
-            {TEXT("02-crossover-overpass"), 4660.0,  -6.0, 14.0,  3400.0, 68.f, false},
-            {TEXT("03-crossover-underpass"),2278.0,   2.0,  6.0,  2200.0, 70.f, false},
-            {TEXT("04-scurves"),            1120.0, -14.0, 22.0,  5200.0, 70.f, false},
-            {TEXT("05-hairpin"),            2688.0, -18.0, 20.0,  4600.0, 70.f, false},
-            {TEXT("06-casio"),              5180.0, -14.0, 18.0,  4400.0, 70.f, false},
-            {TEXT("07-overview"),              0.0,   0.0, 74.0, 195000.0, 76.f, true},
+            {TEXT("01-grid-pit-ferris-wheel"), -38.0,  -8.0,  6.5,  2500.0, 68.f, false},
+            {TEXT("02-esses-hills"),          1120.0, -14.0, 20.0,  5200.0, 70.f, false},
+            {TEXT("03-crossover-overpass"),   4660.0,  -6.0, 13.0,  3200.0, 68.f, false},
+            {TEXT("04-crossover-underpass"),  2278.0,   2.0,  5.5,  2200.0, 70.f, false},
+            {TEXT("05-hairpin-gravel"),       2688.0, -18.0, 20.0,  4600.0, 70.f, false},
+            {TEXT("06-spoon-130r"),           3680.0, -14.0, 19.0,  5000.0, 70.f, false},
+            {TEXT("07-casio-ferris-wheel"),   5165.0,  20.0, 10.0,  3800.0, 68.f, false},
         };
 
         D.BuildSurvey = []() { return TourCircuit::BuildSuzukaSurvey(); };

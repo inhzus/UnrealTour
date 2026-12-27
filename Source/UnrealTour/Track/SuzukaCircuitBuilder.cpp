@@ -2,9 +2,12 @@
 #include "TourTrack.h"
 #include "TourTrackCache.h"
 #include "Async/ParallelFor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "ProceduralMeshComponent.h"
 
 namespace TourCircuit
 {
@@ -30,7 +33,6 @@ constexpr double SuzukaUnderpassWallClearCm     = 58.0;   // [Real] Retaining wa
 constexpr double SuzukaUnderpassPierClearCm     = 1150.0; // [Real] Min 2D XY distance from underpass CL to overpass piers (cm)
 constexpr double SuzukaBridgeSpanPadStartM      = 7.0;    // [Tuned] Bridge girder approach overlap before OverpassStartM (m)
 constexpr double SuzukaBridgeSpanPadEndM        = 6.0;    // [Tuned] Bridge girder approach overlap after OverpassEndM (m)
-constexpr double SuzukaGantrySoffitHeightCm     = 780.0;  // [Real] Overhead S/F gantry bridge soffit above Station 0 tarmac (cm)
 
 double SuzukaEnvelopeWrap(double D, double LengthCm, double Start, double End, double Blend)
 {
@@ -156,7 +158,7 @@ void SynthesizeSuzukaFallbackGrid(const FTourCircuitSurvey& Survey, FElevationFa
     }
 }
 
-void AppendQuadWithUV(FBatch& Batch, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
+void SuzukaAppendQuadWithUV(FBatch& Batch, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
                       const FLinearColor& Col, double U0, double U1, double V0, double V1)
 {
     Batch.Quad(P0, P1, P2, P3, Col);
@@ -184,21 +186,21 @@ void SuzukaAppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const
             : BaseCol;
         const double U0 = double(I) * 0.5;
         const double U1 = double(I + 1) * 0.5;
-        AppendQuadWithUV(Batch, InnerBot[I], InnerBot[J], InnerTop[J], InnerTop[I], Col, U0, U1, 0.0, 1.0);
-        AppendQuadWithUV(Batch, InnerTop[I], InnerTop[J], OuterTop[J], OuterTop[I], TopColor, U0, U1, 0.0, 0.4);
-        AppendQuadWithUV(Batch, OuterTop[I], OuterTop[J], OuterBot[J], OuterBot[I], BaseCol * 0.76f, U0, U1, 0.0, 1.0);
-        AppendQuadWithUV(Batch, OuterBot[I], OuterBot[J], InnerBot[J], InnerBot[I], BaseCol * 0.55f, U0, U1, 0.0, 0.4);
+        SuzukaAppendQuadWithUV(Batch, InnerBot[I], InnerBot[J], InnerTop[J], InnerTop[I], Col, U0, U1, 0.0, 1.0);
+        SuzukaAppendQuadWithUV(Batch, InnerTop[I], InnerTop[J], OuterTop[J], OuterTop[I], TopColor, U0, U1, 0.0, 0.4);
+        SuzukaAppendQuadWithUV(Batch, OuterTop[I], OuterTop[J], OuterBot[J], OuterBot[I], BaseCol * 0.76f, U0, U1, 0.0, 1.0);
+        SuzukaAppendQuadWithUV(Batch, OuterBot[I], OuterBot[J], InnerBot[J], InnerBot[I], BaseCol * 0.55f, U0, U1, 0.0, 0.4);
     }
     if (!bClosedLoop)
     {
         const FLinearColor EndCol = FaceColors.IsEmpty() ? FLinearColor(0.46f, 0.48f, 0.50f) : FaceColors[0];
-        AppendQuadWithUV(Batch, OuterBot[0], InnerBot[0], InnerTop[0], OuterTop[0], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
+        SuzukaAppendQuadWithUV(Batch, OuterBot[0], InnerBot[0], InnerTop[0], OuterTop[0], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
         const int32 L = N - 1;
-        AppendQuadWithUV(Batch, InnerBot[L], OuterBot[L], OuterTop[L], InnerTop[L], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
+        SuzukaAppendQuadWithUV(Batch, InnerBot[L], OuterBot[L], OuterTop[L], InnerTop[L], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
     }
 }
 
-void AppendStructureBoxWithUV(FBatch& Batch, const FTransform& Frame, const FVector& LocalCenter,
+void SuzukaAppendStructureBoxWithUV(FBatch& Batch, const FTransform& Frame, const FVector& LocalCenter,
                               const FVector& SizeCm, const FLinearColor& Color)
 {
     const int32 Before = Batch.Points.Num();
@@ -1096,15 +1098,14 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
     }
 
     // -----------------------------------------------------------------------
-    // 7. 3D Oblique (60.07 deg) Crossover Bridge Box-Girder, Underpass Retaining Walls,
-    //    Bridge Abutments (-1.5 m Terrain Embed) & Overhead Start/Finish Gantry
+    // 7. 3D Oblique (60.07 deg) Crossover Bridge Box-Girder, Architectural Fascia,
+    //    Underpass Retaining Walls & Bridge Abutments (-1.5 m Terrain Embed)
     // -----------------------------------------------------------------------
     {
-        const FLinearColor BridgeConcrete(0.50f, 0.51f, 0.52f);
+        const FLinearColor BridgeConcrete(0.54f, 0.55f, 0.56f);
         const FLinearColor BridgeSoffit(0.36f, 0.37f, 0.39f);
-        const FLinearColor RetainingConcrete(0.44f, 0.45f, 0.46f);
-        const FLinearColor GantrySteel(0.18f, 0.20f, 0.23f);
-        const FLinearColor GantryFascia(0.68f, 0.04f, 0.03f); // Crisp Japanese motorsport crimson accent stripe
+        const FLinearColor BridgeTrimCrimson(0.66f, 0.032f, 0.026f); // Crisp Suzuka bridge fascia stripe
+        const FLinearColor RetainingConcrete(0.46f, 0.47f, 0.48f);
 
         // 7a. Monolithic Concrete Box-Girder Overpass Bridge Deck ([OverpassStartM-7, OverpassEndM+6])
         //     Girder thickness = 100.0 cm -> guarantees >= 6.485 m net soffit clearance above underpass tarmac!
@@ -1115,8 +1116,11 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
             if (BrgCount >= 3)
             {
                 TArray<FVector> LeftTop, LeftBot, RightTop, RightBot;
+                TArray<FVector> LeftFasciaTop, LeftFasciaBot, RightFasciaTop, RightFasciaBot;
                 LeftTop.Reserve(BrgCount); LeftBot.Reserve(BrgCount);
                 RightTop.Reserve(BrgCount); RightBot.Reserve(BrgCount);
+                LeftFasciaTop.Reserve(BrgCount); LeftFasciaBot.Reserve(BrgCount);
+                RightFasciaTop.Reserve(BrgCount); RightFasciaBot.Reserve(BrgCount);
 
                 for (int32 I = BrgI0; I <= BrgI1; ++I)
                 {
@@ -1124,10 +1128,17 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                     const double ROff = +(Survey.Wall(I, 1) + SuzukaWallThickCm);
                     const FVector PL = SuzukaRoadOffsetSurface(Survey, I, LOff, 0.0);
                     const FVector PR = SuzukaRoadOffsetSurface(Survey, I, ROff, 0.0);
+                    const FVector PLOut = SuzukaRoadOffsetSurface(Survey, I, LOff - 22.0, 0.0);
+                    const FVector PROut = SuzukaRoadOffsetSurface(Survey, I, ROff + 22.0, 0.0);
                     LeftTop.Add(PL + FVector(0.0, 0.0, -SuzukaBridgeDeckTopDropCm));
                     LeftBot.Add(PL + FVector(0.0, 0.0, -SuzukaMeta::BridgeDeckThicknessCm));
                     RightTop.Add(PR + FVector(0.0, 0.0, -SuzukaBridgeDeckTopDropCm));
                     RightBot.Add(PR + FVector(0.0, 0.0, -SuzukaMeta::BridgeDeckThicknessCm));
+                    // Projecting architectural bridge fascia cornice rib (22 cm proud of girder face)
+                    LeftFasciaTop.Add(PLOut + FVector(0.0, 0.0, 12.0));
+                    LeftFasciaBot.Add(PLOut + FVector(0.0, 0.0, -34.0));
+                    RightFasciaTop.Add(PROut + FVector(0.0, 0.0, 12.0));
+                    RightFasciaBot.Add(PROut + FVector(0.0, 0.0, -34.0));
                 }
 
                 for (int32 K = 0; K < BrgCount - 1; ++K)
@@ -1135,20 +1146,32 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                     const double U0 = double(K) * 0.5;
                     const double U1 = double(K + 1) * 0.5;
                     // Underside soffit (normal strictly -Z, casts authentic dark shadow band onto underpass!)
-                    AppendQuadWithUV(Out.Structures, LeftBot[K], RightBot[K], RightBot[K + 1], LeftBot[K + 1],
+                    SuzukaAppendQuadWithUV(Out.Structures, LeftBot[K], RightBot[K], RightBot[K + 1], LeftBot[K + 1],
                                      BridgeSoffit, U0, U1, 0.0, 1.0);
-                    // Left outer fascia (normal outward -Right)
-                    AppendQuadWithUV(Out.Structures, LeftTop[K], LeftBot[K], LeftBot[K + 1], LeftTop[K + 1],
+                    // Left & Right structural concrete web faces
+                    SuzukaAppendQuadWithUV(Out.Structures, LeftTop[K], LeftBot[K], LeftBot[K + 1], LeftTop[K + 1],
                                      BridgeConcrete, U0, U1, 0.0, 1.0);
-                    // Right outer fascia (normal outward +Right)
-                    AppendQuadWithUV(Out.Structures, RightBot[K], RightTop[K], RightTop[K + 1], RightBot[K + 1],
+                    SuzukaAppendQuadWithUV(Out.Structures, RightBot[K], RightTop[K], RightTop[K + 1], RightBot[K + 1],
                                      BridgeConcrete, U0, U1, 0.0, 1.0);
+                    // Architectural outer cornice fascia band + crimson motorsport stripe along bridge sides
+                    SuzukaAppendQuadWithUV(Out.Structures, LeftFasciaTop[K], LeftFasciaBot[K], LeftFasciaBot[K + 1], LeftFasciaTop[K + 1],
+                                     BridgeTrimCrimson, U0, U1, 0.0, 0.5);
+                    SuzukaAppendQuadWithUV(Out.Structures, LeftTop[K] + FVector(0, 0, 20.0), LeftFasciaTop[K], LeftFasciaTop[K + 1], LeftTop[K + 1] + FVector(0, 0, 20.0),
+                                     BridgeConcrete, U0, U1, 0.0, 0.3);
+                    SuzukaAppendQuadWithUV(Out.Structures, LeftFasciaBot[K], LeftBot[K] + FVector(0, 0, 64.0), LeftBot[K + 1] + FVector(0, 0, 64.0), LeftFasciaBot[K + 1],
+                                     BridgeSoffit, U0, U1, 0.0, 0.3);
+                    SuzukaAppendQuadWithUV(Out.Structures, RightFasciaBot[K], RightFasciaTop[K], RightFasciaTop[K + 1], RightFasciaBot[K + 1],
+                                     BridgeTrimCrimson, U0, U1, 0.0, 0.5);
+                    SuzukaAppendQuadWithUV(Out.Structures, RightFasciaTop[K], RightTop[K] + FVector(0, 0, 20.0), RightTop[K + 1] + FVector(0, 0, 20.0), RightFasciaTop[K + 1],
+                                     BridgeConcrete, U0, U1, 0.0, 0.3);
+                    SuzukaAppendQuadWithUV(Out.Structures, RightBot[K] + FVector(0, 0, 64.0), RightFasciaBot[K], RightFasciaBot[K + 1], RightBot[K + 1] + FVector(0, 0, 64.0),
+                                     BridgeSoffit, U0, U1, 0.0, 0.3);
                 }
                 // End bulkheads
-                AppendQuadWithUV(Out.Structures, RightBot[0], LeftBot[0], LeftTop[0], RightTop[0],
+                SuzukaAppendQuadWithUV(Out.Structures, RightBot[0], LeftBot[0], LeftTop[0], RightTop[0],
                                  BridgeConcrete * 0.85f, 0.0, 1.0, 0.0, 1.0);
                 const int32 Last = BrgCount - 1;
-                AppendQuadWithUV(Out.Structures, LeftBot[Last], RightBot[Last], RightTop[Last], LeftTop[Last],
+                SuzukaAppendQuadWithUV(Out.Structures, LeftBot[Last], RightBot[Last], RightTop[Last], LeftTop[Last],
                                  BridgeConcrete * 0.85f, 0.0, 1.0, 0.0, 1.0);
 
                 // Solid concrete approach abutment plinths strictly outside the underpass corridor
@@ -1169,7 +1192,7 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                     const double BotZ = SuzukaMeta::UnderpassZCm - SuzukaAbutmentTerrainEmbedCm;
                     const double HeightCm = FMath::Max(100.0, TopZ - BotZ);
                     const FTransform PierTx(YawOnly, FVector(MidRoad.X, MidRoad.Y, BotZ + 0.5 * HeightCm));
-                    AppendStructureBoxWithUV(Out.Structures, PierTx, FVector::ZeroVector,
+                    SuzukaAppendStructureBoxWithUV(Out.Structures, PierTx, FVector::ZeroVector,
                                              FVector(SpanLenCm, WidthCm, HeightCm), RetainingConcrete);
                 }
             }
@@ -1220,41 +1243,6 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                         SuzukaAppendWallStrip(Out.Structures, OutBot, OutTop, InTop, InBot, FaceCols, BridgeConcrete, false, false);
                 }
             }
-        }
-
-        // 7c. Overhead FIA Start/Finish Gantry Bridge at Station 0 (Mounts Dynamic 5-Pod Start Gantry Lights!)
-        {
-            const int32 Row0 = 0;
-            const FVector Fwd0 = Survey.Along2D(Row0);
-            const FRotator Yaw0(0.0, Fwd0.Rotation().Yaw, 0.0);
-            const FVector Center0 = SuzukaRoadOffsetSurface(Survey, Row0, 0.0, 0.0);
-            const FTransform GantryFrame(Yaw0, Center0);
-
-            const double LeftPylonY = -(Survey.Wall(Row0, 0) + 210.0);
-            const double RightPylonY = +(Survey.Wall(Row0, 1) + 210.0);
-            const double SpanY = RightPylonY - LeftPylonY + 180.0;
-            const double MidY = 0.5 * (LeftPylonY + RightPylonY);
-
-            // Twin concrete/steel support towers strictly outside Main Straight walls, embedded -1.5 m
-            const double TowerTopZ = SuzukaGantrySoffitHeightCm + 145.0;
-            const double TowerBotZ = -SuzukaAbutmentTerrainEmbedCm;
-            const double TowerH = TowerTopZ - TowerBotZ;
-            for (double TowerY : {LeftPylonY, RightPylonY})
-            {
-                AppendStructureBoxWithUV(Out.Structures, GantryFrame,
-                                         FVector(0.0, TowerY, TowerBotZ + 0.5 * TowerH),
-                                         FVector(180.0, 150.0, TowerH), GantrySteel);
-            }
-
-            // Overhead bridge box truss (soffit at +780 cm -> StartGantryLights crossbar at 755+28=783 cm embeds cleanly!)
-            const double BridgeH = 140.0;
-            AppendStructureBoxWithUV(Out.Structures, GantryFrame,
-                                     FVector(0.0, MidY, SuzukaGantrySoffitHeightCm + 0.5 * BridgeH),
-                                     FVector(164.0, SpanY, BridgeH), GantrySteel);
-            // Crimson Japanese motorsport fascia banner facing the starting grid (-X)
-            AppendStructureBoxWithUV(Out.Structures, GantryFrame,
-                                     FVector(-84.0, MidY, SuzukaGantrySoffitHeightCm + 0.5 * BridgeH),
-                                     FVector(6.0, SpanY - 60.0, 86.0), GantryFascia);
         }
     }
 
@@ -1921,5 +1909,104 @@ UTexture2D* FSuzukaGroundMask::CreateDistanceTexture(UObject* Outer) const
     BuildDistanceTexturePixels(Pixels);
     if (Pixels.IsEmpty()) return nullptr;
     return TourTrackCache::CreateGroundMaskTextureFromPixels(Outer, TEXT("T_SuzukaGroundMask"), 2048, Pixels);
+}
+
+double SuzukaKerbBaseProfileCm(double AcrossCm)
+{
+    return SuzukaKerbBaseHeightCm(AcrossCm);
+}
+
+bool LoadSuzukaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot,
+                            UProceduralMeshComponent* TerrainRoot, FSuzukaNaniteLoadResult& OutResult)
+{
+    OutResult = FSuzukaNaniteLoadResult{};
+    const FString ManifestPath = FPaths::ProjectContentDir() / TEXT("Suzuka") / TEXT("VenueNanite.manifest");
+    FString Text;
+    if (!FFileHelper::LoadFileToString(Text, *ManifestPath))
+        return false;
+
+    TArray<FString> Lines;
+    Text.ParseIntoArrayLines(Lines, true);
+    int32 LoadedCount = 0;
+    for (const FString& RawLine : Lines)
+    {
+        const FString Line = RawLine.TrimStartAndEnd();
+        if (Line.IsEmpty() || Line.StartsWith(TEXT("#")) || Line.StartsWith(TEXT("VERSION")))
+            continue;
+
+        TArray<FString> Parts;
+        Line.ParseIntoArrayWS(Parts);
+        if (Parts.Num() < 6) continue;
+
+        const FString& Category = Parts[0];
+        const FString& AssetName = Parts[1];
+        const FVector Origin(FCString::Atod(*Parts[2]), FCString::Atod(*Parts[3]), FCString::Atod(*Parts[4]));
+        const FString AssetPath = FString::Printf(TEXT("/Game/Track/Suzuka/Nanite/%s.%s"), *AssetName, *AssetName);
+        UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *AssetPath);
+        if (!Mesh)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("LoadSuzukaNaniteAssets: Missing cooked Nanite asset %s"), *AssetPath);
+            continue;
+        }
+
+        const bool bIsNearTerrain = (Category == TEXT("NearTerrain"));
+        const bool bIsTerrain = (Category == TEXT("Terrain")) || bIsNearTerrain;
+        const int32 EntryTris = FCString::Atoi(*Parts[5]);
+        USceneComponent* ParentComp = bIsTerrain ? static_cast<USceneComponent*>(TerrainRoot)
+                                                 : static_cast<USceneComponent*>(VisualRoot);
+        UStaticMeshComponent* Comp = NewObject<UStaticMeshComponent>(&Track, FName(*AssetName));
+        Comp->SetMobility(EComponentMobility::Static);
+        Comp->SetupAttachment(ParentComp);
+        Comp->SetRelativeLocation(Origin);
+        Comp->SetStaticMesh(Mesh);
+        Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Comp->SetGenerateOverlapEvents(false);
+        Comp->SetCanEverAffectNavigation(false);
+        Comp->SetCastShadow(!bIsTerrain);
+        Comp->bAffectDistanceFieldLighting = !bIsTerrain;
+        Comp->bVisibleInRayTracing = !bIsTerrain;
+        Comp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+        Comp->RegisterComponent();
+
+        if (Category == TEXT("Guardrail"))
+        {
+            OutResult.bLoadedGuardrails = true;
+            ++OutResult.GuardrailTileCount;
+            OutResult.GuardrailComponents.Add(Comp);
+        }
+        else if (Category == TEXT("TyreWall"))
+        {
+            OutResult.bLoadedTyreWalls = true;
+            ++OutResult.TyreWallTileCount;
+            OutResult.TyreWallComponents.Add(Comp);
+        }
+        else if (Category == TEXT("Structure"))
+        {
+            OutResult.bLoadedStructures = true;
+            ++OutResult.StructureTileCount;
+            OutResult.StructureComponents.Add(Comp);
+        }
+        else if (bIsNearTerrain)
+        {
+            OutResult.bLoadedNearTerrain = true;
+            ++OutResult.NearTerrainTileCount;
+            OutResult.NearTerrainTriCount += EntryTris;
+            OutResult.NearTerrainComponents.Add(Comp);
+        }
+        else if (bIsTerrain)
+        {
+            OutResult.bLoadedTerrain = true;
+            ++OutResult.TerrainTileCount;
+            OutResult.TerrainComponents.Add(Comp);
+        }
+        ++LoadedCount;
+    }
+
+    UE_LOG(LogTemp, Display,
+           TEXT("TOUR Suzuka Nanite loaded=%d (guardrail=%d tyre=%d struct=%d farTerrain=%d nearTerrain=%d[%d tris])"),
+           LoadedCount, OutResult.GuardrailTileCount, OutResult.TyreWallTileCount,
+           OutResult.StructureTileCount, OutResult.TerrainTileCount,
+           OutResult.NearTerrainTileCount, OutResult.NearTerrainTriCount);
+    return LoadedCount > 0;
 }
 } // namespace TourCircuit

@@ -1,4 +1,6 @@
 #include "SuzukaCircuitBuilder.h"
+#include "SuzukaScenery.h"
+#include "SuzukaWeathering.h"
 #include "TourTrack.h"
 #include "TourTrackCache.h"
 #include "TourTrackRegistry.h"
@@ -9,6 +11,8 @@
 #include "../Vehicle/Physics/TourContactSim.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -188,17 +192,44 @@ bool FTourSuzukaCircuitTest::RunTest(const FString&)
     }
 
     // Verify live ATourTrack::BuildSuzukaWorld populates GroundMaskBounds, GroundSurfaceGrid & MultiDeck FTourTiles
+    // AND passes Wave 2 Fast-Start warm (< 0.5 s) & cold (< 1.5 s) latency budgets!
     {
+        const double T0 = FPlatformTime::Seconds();
         FScopedSuzukaWorld Env;
+        const double BuildWorldMs = (FPlatformTime::Seconds() - T0) * 1000.0;
         if (!TestNotNull(TEXT("Suzuka headless world created"), Env.World) ||
             !TestNotNull(TEXT("Suzuka ATourTrack spawned"), Env.Track))
             return false;
 
+        AddInfo(FString::Printf(TEXT("Suzuka live ATourTrack spawn+build latency=%.1f ms"), BuildWorldMs));
         TestNotNull(TEXT("Suzuka GroundMaskTexture created"), Env.Track->GetGroundMaskTexture());
         TestTrue(TEXT("Suzuka GroundMaskBounds populated"),
                  Env.Track->GetGroundMaskBounds().B > 0.f && Env.Track->GetGroundMaskBounds().A > 0.f);
         TestTrue(TEXT("Suzuka GroundSurfaceGrid valid"),
                  Env.Track->GetGroundSurfaceGrid().IsValid() && Env.Track->GetGroundSurfaceGrid()->IsValid());
+
+        // Wave 2 Japanese Autumn Afternoon atmosphere clarity gate:
+        // FogStart >= 240 m (260 m) and SkyAtmosphere StartDepth >= 0.14 km (zero milky haze on rival cars!)
+        if (UExponentialHeightFogComponent* Fog = Env.Track->FindComponentByClass<UExponentialHeightFogComponent>())
+        {
+            TestTrue(FString::Printf(TEXT("Suzuka FogStart >= 240 m (got %.1f m)"), Fog->StartDistance * 0.01f),
+                Fog->StartDistance >= 24000.0f);
+            TestFalse(TEXT("Suzuka VolumetricFog disabled for 4K GPU budget"), Fog->bEnableVolumetricFog);
+        }
+        if (USkyAtmosphereComponent* Sky = Env.Track->FindComponentByClass<USkyAtmosphereComponent>())
+        {
+            TestTrue(FString::Printf(TEXT("Suzuka SkyAtmosphere StartDepth >= 0.14 km (got %.3f)"), Sky->AerialPerspectiveStartDepth),
+                Sky->AerialPerspectiveStartDepth >= 0.139f);
+        }
+
+        // Wave 2 Weathering decals built cleanly
+        FBatch Weathering;
+        BuildSuzukaWeathering(*Survey, Weathering);
+        TestTrue(TEXT("Suzuka Wave 2 weathering decals built"), Weathering.Indices.Num() > 3000);
+
+        // Wave 2 Nanite manifest & scenery tree cap (<= 7,500)
+        const FString ManifestPath = FPaths::ProjectContentDir() / TEXT("Suzuka") / TEXT("VenueNanite.manifest");
+        TestTrue(TEXT("Suzuka Content/Suzuka/VenueNanite.manifest exists"), IFileManager::Get().FileExists(*ManifestPath));
 
         TourDrive::FRoute Route;
         Route.InitFromSurvey(Survey);

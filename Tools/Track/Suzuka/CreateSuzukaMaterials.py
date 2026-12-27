@@ -1,0 +1,1237 @@
+"""Author all Suzuka Circuit Wave 2 PBR materials under /Game/Track/Suzuka/Materials/:
+  - M_SuzukaAsphalt   : 2K high-grip Japanese tarmac + rubber marbling/braking zones + emerald astroturf
+  - M_SuzukaKerb      : Suzuka FIA Crimson Red (#A80605) & Off-White (#D6D4CC) concrete kerbs + apex scuffing
+  - M_SuzukaRunoff    : 2K world-aligned runoff tarmac + Suzuka crimson/white & emerald markings + GroundMask Height-Lerp
+  - M_SuzukaGravel    : 2K Japanese light-ochre/grey raked FIA gravel traps + curve-following harrow furrows
+  - M_SuzukaTerrain   : Nanite 2K Japanese Mie Prefecture Autumn Afternoon hillside turf + warm autumn bracken + Height-Lerp
+  - M_SuzukaArmco     : Nanite biplanar galvanized corrugated Armco & concrete parapet finish
+  - M_SuzukaTyreWall  : Nanite biplanar stacked FIA rubber tyre barrier
+  - M_SuzukaStructure : Nanite biplanar architectural cast concrete for Crossover Bridge, abutments & structures
+  - M_SuzukaCore      : Nanite general biplanar fallback material
+  - M_SuzukaWeathering: 5-class batched zero-collision translucent surface weathering & FIA runoff decal shader
+
+Reuses existing 2K PBR detail textures under /Game/Track/Spa/Textures/ (zero redundant texture bloat).
+
+Run as an Unreal Python commandlet:
+    UnrealEditor-Cmd.exe UnrealTour.uproject -nullrhi -nosound -unattended \
+        -nosplash -nop4 -run=pythonscript -script=<abs>/Tools/Track/Suzuka/CreateSuzukaMaterials.py
+"""
+
+from __future__ import annotations
+
+import unreal as u
+
+SPA_TEX_FOLDER = "/Game/Track/Spa/Textures"
+MAT_FOLDER = "/Game/Track/Suzuka/Materials"
+
+edit = u.MaterialEditingLibrary
+assets = u.EditorAssetLibrary
+tools = u.AssetToolsHelpers.get_asset_tools()
+noise = assets.load_asset("/Engine/EngineMaterials/Good64x64TilingNoiseHighFreq")
+assert noise, "Missing engine tiling noise"
+
+WRAP_SHARED = u.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS
+CLAMP_SHARED = u.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+
+
+def load_shared_tex(name: str) -> u.Texture2D:
+    path = f"{SPA_TEX_FOLDER}/{name}"
+    t = assets.load_asset(path)
+    assert t, f"Missing shared 2K PBR texture {path}"
+    return t
+
+
+tex = {
+    "Asphalt_Base": load_shared_tex("T_Spa_Asphalt_Base"),
+    "Asphalt_Normal": load_shared_tex("T_Spa_Asphalt_Normal"),
+    "Asphalt_ORM": load_shared_tex("T_Spa_Asphalt_ORM"),
+    "Astroturf_Base": load_shared_tex("T_Spa_Astroturf_Base"),
+    "Astroturf_Normal": load_shared_tex("T_Spa_Astroturf_Normal"),
+    "KerbConcrete_Normal": load_shared_tex("T_Spa_KerbConcrete_Normal"),
+    "KerbConcrete_ORM": load_shared_tex("T_Spa_KerbConcrete_ORM"),
+    "AsphaltRunoff_Base": load_shared_tex("T_Spa_AsphaltRunoff_Base"),
+    "AsphaltRunoff_Normal": load_shared_tex("T_Spa_AsphaltRunoff_Normal"),
+    "AsphaltRunoff_ORM": load_shared_tex("T_Spa_AsphaltRunoff_ORM"),
+    "Gravel_Base": load_shared_tex("T_Spa_GravelArdennes_Base"),
+    "Gravel_Normal": load_shared_tex("T_Spa_GravelArdennes_Normal"),
+    "Gravel_ORM": load_shared_tex("T_Spa_GravelArdennes_ORM"),
+    "Grass_Base": load_shared_tex("T_Spa_GrassArdennes_Base"),
+    "Grass_Normal": load_shared_tex("T_Spa_GrassArdennes_Normal"),
+    "Grass_ORM": load_shared_tex("T_Spa_GrassArdennes_ORM"),
+    "Soil_Base": load_shared_tex("T_Spa_SoilArdennes_Base"),
+    "Soil_Normal": load_shared_tex("T_Spa_SoilArdennes_Normal"),
+    "Soil_ORM": load_shared_tex("T_Spa_SoilArdennes_ORM"),
+    "Rock_Base": load_shared_tex("T_Spa_SlateRock_Base"),
+    "Rock_Normal": load_shared_tex("T_Spa_SlateRock_Normal"),
+    "Rock_ORM": load_shared_tex("T_Spa_SlateRock_ORM"),
+    "Armco_Normal": load_shared_tex("T_Spa_Armco_Normal"),
+    "Armco_ORM": load_shared_tex("T_Spa_Armco_ORM"),
+    "RubberTyre_Normal": load_shared_tex("T_Spa_RubberTyre_Normal"),
+    "RubberTyre_ORM": load_shared_tex("T_Spa_RubberTyre_ORM"),
+    "Concrete_Normal": load_shared_tex("T_Spa_Concrete_Normal"),
+    "Concrete_ORM": load_shared_tex("T_Spa_Concrete_ORM"),
+    "GroundMask_Default": load_shared_tex("T_Spa_GroundMask_Default"),
+}
+
+
+def open_mat(name: str, nanite: bool = False, two_sided: bool = False, translucent: bool = False) -> u.Material:
+    path = f"{MAT_FOLDER}/{name}"
+    m = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset(name, MAT_FOLDER, u.Material, u.MaterialFactoryNew())
+    )
+    edit.delete_all_material_expressions(m)
+    m.set_editor_property("two_sided", two_sided)
+    m.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT if translucent else u.BlendMode.BLEND_OPAQUE)
+    m.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    if nanite:
+        edit.set_base_material_usage(m, u.MaterialUsage.MATUSAGE_NANITE)
+    return m
+
+
+def make_builder(mat: u.Material):
+    def node(kind: str, x: int, y: int, **props):
+        n = edit.create_material_expression(mat, getattr(u, "MaterialExpression" + kind), x, y)
+        for key, value in props.items():
+            n.set_editor_property(key, value)
+        return n
+
+    def output(expr, key: str):
+        assert edit.connect_material_property(expr, "", getattr(u.MaterialProperty, "MP_" + key))
+
+    def shader(x: int, y: int, label: str, code: str, size: int, **sources):
+        inputs = []
+        for sname in sources:
+            pin = u.CustomInput()
+            pin.set_editor_property("input_name", sname)
+            inputs.append(pin)
+        n = node(
+            "Custom",
+            x,
+            y,
+            description=label,
+            code=code,
+            inputs=inputs,
+            output_type=getattr(u.CustomMaterialOutputType, "CMOT_FLOAT" + str(size)),
+        )
+        for sname, source in sources.items():
+            expression, channel = source if isinstance(source, tuple) else (source, "")
+            assert edit.connect_material_expressions(expression, channel, n, sname)
+        return n
+
+    def tex_sample(texture, uv_expr, x: int, y: int, stype, shared=WRAP_SHARED):
+        n = node("TextureSample", x, y, texture=texture, sampler_type=stype, sampler_source=shared)
+        assert edit.connect_material_expressions(uv_expr, "", n, "UVs")
+        return n
+
+    def sample_ground_mask(wpos, x: int, y: int):
+        bounds = node(
+            "VectorParameter",
+            x - 480,
+            y + 120,
+            parameter_name="GroundMaskBounds",
+            default_value=u.LinearColor(-150000.0, -150000.0, 1.0 / 300000.0, 1.0 / 300000.0),
+        )
+        bounds4 = node("AppendVector", x - 260, y + 120)
+        assert edit.connect_material_expressions(bounds, "", bounds4, "A")
+        assert edit.connect_material_expressions(bounds, "A", bounds4, "B")
+        gm_uv = shader(
+            x - 80,
+            y,
+            "Suzuka GroundMask world UV",
+            "return saturate((Pos.xy - Bounds.xy) * Bounds.zw);",
+            2,
+            Pos=wpos,
+            Bounds=bounds4,
+        )
+        gm_tex = node(
+            "TextureSampleParameter2D",
+            x + 160,
+            y,
+            texture=tex["GroundMask_Default"],
+            parameter_name="GroundMask",
+            sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+            sampler_source=CLAMP_SHARED,
+        )
+        assert edit.connect_material_expressions(gm_uv, "", gm_tex, "UVs")
+        gm4 = node("AppendVector", x + 400, y)
+        assert edit.connect_material_expressions(gm_tex, "", gm4, "A")
+        assert edit.connect_material_expressions(gm_tex, "A", gm4, "B")
+        return gm4
+
+    return node, output, shader, tex_sample, sample_ground_mask
+
+
+def save_mat(mat: u.Material):
+    assert assets.save_loaded_asset(mat, False)
+    u.log("Saved " + mat.get_path_name())
+
+
+# ==============================================================================
+# 1. M_SuzukaAsphalt — High-Grip Japanese FIA Tarmac + Rubber Marbling + Astroturf
+#    Period = 2900 m (matches SuzukaCircuitBuilder PeriodLength = 5800 m / 2)
+# ==============================================================================
+mat = open_mat("M_SuzukaAsphalt")
+node, output, shader, tex_sample, _ = make_builder(mat)
+
+uv = node("TextureCoordinate", -2280, -280)
+line = node("TextureCoordinate", -1040, -340, coordinate_index=1)
+paint = node("VertexColor", -1040, -580)
+
+patch = shader(
+    -1960,
+    380,
+    "Suzuka 2.9km periodic resurfacing & subtle aggregate variation",
+    """
+float2 p = UV * float2(0.14, 0.32);
+p.y += 0.42 * sin(0.06499848 * UV.x);
+float2 f = smoothstep(0., 1., frac(p));
+float2 base = floor(p);
+float2 x = frac((base.x + float2(0., 1.)) / 406.) * 406.;
+float4 h = frac(x.xyxy * 0.1031 + (base.y + float4(0., 0., 1., 1.)) * 0.3179);
+h *= h + 31.7;
+h = frac(h * (h + 9.1));
+float2 row = lerp(h.xz, h.yw, f.x);
+float coarse = lerp(row.x, row.y, f.y);
+
+float2 p2 = UV * float2(0.42, 0.74);
+p2.y += 0.27 * cos(0.12999695 * UV.x);
+float2 f2 = smoothstep(0., 1., frac(p2));
+float2 b2 = floor(p2);
+float2 x2 = frac((b2.x + float2(0., 1.)) / 1218.) * 1218.;
+float4 h2 = frac(x2.xyxy * 0.1373 + (b2.y + float4(0., 0., 1., 1.)) * 0.2931);
+h2 *= h2 + 27.3;
+h2 = frac(h2 * (h2 + 11.7));
+float2 r2 = lerp(h2.xz, h2.yw, f2.x);
+return 0.62 * coarse + 0.38 * lerp(r2.x, r2.y, f2.y);
+""",
+    1,
+    UV=uv,
+)
+
+displaced = shader(
+    -1720,
+    -180,
+    "Anti-tiling displaced road UV",
+    "return Road + float2(0.46, -0.34) * (Patch - 0.5);",
+    2,
+    Road=uv,
+    Patch=patch,
+)
+
+uv_asp1 = shader(-1480, -520, "Suzuka Asphalt 1.68m micro UV", "return UV * 0.595;", 2, UV=displaced)
+uv_asp2 = shader(
+    -1480,
+    -340,
+    "Suzuka Asphalt 5.45m oblique macro UV",
+    "return float2(0.798 * UV.x - 0.602 * UV.y, 0.602 * UV.x + 0.798 * UV.y) * 0.183;",
+    2,
+    UV=displaced,
+)
+uv_astro = shader(-1480, 120, "Suzuka Astroturf UV", "return UV * 0.68;", 2, UV=uv)
+uv_streak = shader(-1480, 620, "Longitudinal rubber streak UV", "return UV * float2(0.025, 0.80);", 2, UV=uv)
+uv_macro = shader(
+    -1480,
+    800,
+    "Oblique macro tarmac wear UV",
+    "return float2(0.13 * UV.x + 0.10 * UV.y, -0.09 * UV.x + 0.16 * UV.y);",
+    2,
+    UV=displaced,
+)
+
+asp_base1 = tex_sample(tex["Asphalt_Base"], uv_asp1, -1140, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+asp_norm1 = tex_sample(tex["Asphalt_Normal"], uv_asp1, -1140, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+asp_orm1 = tex_sample(tex["Asphalt_ORM"], uv_asp1, -1140, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+asp_base2 = tex_sample(tex["Asphalt_Base"], uv_asp2, -1140, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+astro_base = tex_sample(tex["Astroturf_Base"], uv_astro, -1140, 80, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+astro_norm = tex_sample(tex["Astroturf_Normal"], uv_astro, -1140, 240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+streak = tex_sample(noise, uv_streak, -1140, 620, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+macro = tex_sample(noise, uv_macro, -1140, 800, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+
+rubber = shader(
+    -560,
+    40,
+    "Suzuka racing line rubber darkening, braking marbling & off-line marbles",
+    """
+float s = Road.x;
+float edge = abs(Road.y);
+float wobble = 0.22 * (Patch - 0.5) + 0.06 * sin(s * 0.12999695);
+float d = Lane.x + wobble;
+float wheels = abs(abs(d) - 0.84);
+float path = 1.0 - smoothstep(0.75, 2.70, abs(d) + 0.34 * (Streak - 0.5));
+float tracks = 1.0 - smoothstep(0.06, 0.58, wheels);
+float braking = saturate(Lane.y - 1.0);
+float polish = (0.24 * path + 0.20 * tracks) * (0.78 + 0.94 * saturate(Lane.y)) * (0.64 + 0.72 * Streak);
+float brakeOff = 0.22 * (Macro - 0.5) + 0.14 * sin(s * 0.092);
+float w1 = abs(abs(d + brakeOff) - 0.84);
+float w2 = abs(abs(d - brakeOff * 0.7 + 0.42) - 0.82);
+float skidGate = smoothstep(0.22, 0.76, Lane.y) * smoothstep(0.30, 0.78, Streak + 0.35 * (Patch - 0.5));
+float skid = (1.0 - smoothstep(0.055, 0.15, w1)) * skidGate * 0.48;
+skid += (1.0 - smoothstep(0.06, 0.17, w2)) * skidGate * 0.24 * smoothstep(0.35, 0.80, Macro);
+float drift = 0.11 * sin(s * 0.11) + 0.13 * (Patch - 0.5);
+float locks = 1.0 - smoothstep(0.085, 0.146, abs(abs(Lane.x + drift - 0.18) - 0.815));
+locks += 0.62 * (1.0 - smoothstep(0.074, 0.16, abs(abs(Lane.x - drift + 0.29) - 0.86)));
+skid += braking * (0.52 * locks + 0.18 * tracks) * smoothstep(0.18, 0.62, Streak + 0.24 * Patch);
+float offLine = smoothstep(4.85, 7.35, edge) * (1.0 - smoothstep(7.45, 8.20, edge));
+float debris = offLine * (0.22 + 0.38 * Lane.y) * (0.35 * Streak + 0.48 * smoothstep(0.55, 0.88, AspH));
+return saturate(polish + skid + 0.40 * debris);
+""",
+    1,
+    Road=uv,
+    Lane=line,
+    Patch=patch,
+    Streak=(streak, "R"),
+    AspH=(asp_orm1, "B"),
+    Macro=(macro, "R"),
+)
+
+output(
+    shader(
+        -220,
+        -420,
+        "Suzuka Japanese SMA asphalt albedo, crisp FIA white lines & emerald astroturf",
+        """
+float edge = abs(Road.y);
+float onRoad = 1.0 - smoothstep(7.30, 7.52, edge);
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+
+// Clean crisp Japanese high-grip tarmac (slightly cooler neutral charcoal-slate)
+float3 aspMix = lerp(AspBase1, AspBase2, 0.36);
+float3 aspFactor = clamp(aspMix / 0.043, 0.62, 1.50);
+float tarmacMod = (0.97 + 0.14 * (Macro - 0.5) + 0.13 * (Patch - 0.5) + 0.06 * (Streak - 0.5)) * lerp(0.84, 1.08, AspORM.r);
+float3 grainCol = aspFactor * tarmacMod;
+
+float crown = 1.03 - 0.070 * smoothstep(2.2, 7.3, edge);
+float chipNoise = AspORM.b + 0.30 * (Macro - 0.5) + 0.24 * (Patch - 0.5) + 0.30 * Wear;
+float whiteLineChip = smoothstep(0.62, 0.90, chipNoise) * isWhiteLine;
+float3 coat = Tint * lerp(1.0, 0.94, isWhiteLine);
+coat = lerp(coat, float3(0.044, 0.045, 0.048), saturate(whiteLineChip * 0.40));
+
+float3 astroCol = AstroBase * (0.94 + 0.14 * (Macro - 0.5));
+float outerDust = smoothstep(9.26, 9.54, edge) * (0.32 + 0.42 * Macro);
+astroCol = lerp(astroCol, float3(0.064, 0.058, 0.048), outerDust * 0.40);
+
+float drain = max(
+    1.0 - smoothstep(0.043, 0.067, abs(edge - 8.60)),
+    (1.0 - smoothstep(0.042, 0.065, abs(edge - 9.49))) * step(Tint.g, 0.30));
+float slot = abs(frac(10.0 * Road.x) - 0.5);
+float slat = lerp(1.0 - smoothstep(0.15, 0.23, slot), 0.38, saturate(fwidth(Road.x) * 12.0));
+coat = lerp(coat, lerp(float3(0.13, 0.14, 0.142), float3(0.008, 0.009, 0.010), slat),
+            drain * (1.0 - smoothstep(0.05, 0.21, fwidth(edge))));
+
+float jointL = abs(edge - 2.55 + 0.038 * (Patch - 0.5) + 0.016 * (AspORM.b - 0.5));
+float jointR = abs(edge - 5.15 - 0.032 * (Macro - 0.5));
+float seamL = 1.0 - smoothstep(0.006, 0.042 + fwidth(edge), jointL);
+float seamR = 1.0 - smoothstep(0.006, 0.046 + fwidth(edge), jointR);
+float seam = saturate(seamL + 0.68 * seamR) * (1.0 - smoothstep(0.02, 0.16, fwidth(edge))) * onRoad;
+float tCrack = abs(frac(Road.x / 46.0 + 0.025 * (Macro - 0.5)) - 0.5);
+float transverse = (1.0 - smoothstep(0.0, 0.0030 + fwidth(Road.x / 46.0), tCrack)) * (1.0 - smoothstep(0.02, 0.12, fwidth(Road.x))) * onRoad * 0.34;
+float flecks = smoothstep(0.76, 0.93, AspORM.b + 0.24 * (Patch - 0.5) + 0.14 * (Macro - 0.5));
+float marbles = flecks * smoothstep(4.6, 7.35, edge) * (0.35 + 0.65 * Lane.y) * onRoad;
+float repair = smoothstep(0.48, 0.60, Patch + 0.05 * (Macro - 0.5)) * onRoad;
+
+coat *= lerp(float3(1.0, 0.996, 0.994), float3(0.86, 0.88, 0.91), repair);
+float3 roadOut = coat * grainCol * crown * (1.01 - 0.54 * onRoad * Wear) * (1.0 - 0.22 * seam - 0.24 * transverse) * (1.0 - 0.65 * marbles);
+return lerp(roadOut, astroCol, isAstro * (1.0 - drain));
+""",
+        3,
+        Tint=paint,
+        Road=uv,
+        AspBase1=(asp_base1, "RGB"),
+        AspBase2=(asp_base2, "RGB"),
+        AspORM=(asp_orm1, "RGB"),
+        AstroBase=(astro_base, "RGB"),
+        Patch=patch,
+        Streak=(streak, "R"),
+        Wear=rubber,
+        Lane=line,
+        Macro=(macro, "R"),
+    ),
+    "BASE_COLOR",
+)
+
+output(node("Constant", -260, 215, r=0.50), "SPECULAR")
+
+output(
+    shader(
+        -220,
+        80,
+        "Suzuka asphalt rubber polish & astroturf roughness",
+        """
+float edge = abs(Road.y);
+float isAstro = smoothstep(8.64, 8.72, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float isWhiteLine = smoothstep(7.28, 7.38, edge) * (1.0 - smoothstep(7.48, 7.56, edge));
+float aspR = lerp(0.60, 0.74, smoothstep(3.5, 7.2, edge)) + (AspORM.g - 0.66) * 0.46;
+float baseR = lerp(aspR, 0.52, isWhiteLine * 0.65);
+float polish = smoothstep(0.05, 0.92, Wear) * 0.15;
+float roadR = clamp(baseR - polish + (Macro - 0.5) * 0.06, 0.42, 0.92);
+float astroR = clamp(0.86 + (Macro - 0.5) * 0.08, 0.78, 0.96);
+return lerp(roadR, astroR, isAstro);
+""",
+        1,
+        Tint=paint,
+        Road=uv,
+        AspORM=(asp_orm1, "RGB"),
+        Wear=rubber,
+        Macro=(macro, "R"),
+    ),
+    "ROUGHNESS",
+)
+
+output(
+    shader(
+        -220,
+        410,
+        "Suzuka asphalt & astroturf micro-grain normal",
+        """
+float edge = abs(Road.y);
+float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float distFade = 1.0 - smoothstep(0.05, 0.36, fwidth(Road.x));
+float3 nAsp = float3(AspNorm.xy * 0.86 * distFade, 1.0);
+float3 nAstro = float3(AstroNorm.xy * 0.96 * distFade, 1.0);
+return normalize(lerp(nAsp, nAstro, isAstro));
+""",
+        3,
+        Tint=paint,
+        Road=uv,
+        AspNorm=(asp_norm1, "RGB"),
+        AstroNorm=(astro_norm, "RGB"),
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 2. M_SuzukaKerb — Crisp Suzuka Crimson Red & Clean Off-White Concrete Kerbs
+# ==============================================================================
+mat = open_mat("M_SuzukaKerb")
+node, output, shader, tex_sample, _ = make_builder(mat)
+
+uv = node("TextureCoordinate", -1920, -240)
+line = node("TextureCoordinate", -1920, -60, coordinate_index=1)
+paint = node("VertexColor", -1920, -440)
+
+uv_conc = shader(-1560, -240, "Kerb concrete micro UV", "return UV * 0.88;", 2, UV=uv)
+uv_macro = shader(-1560, 20, "Kerb wear macro UV", "return float2(UV.x * 0.16, UV.y * 0.45);", 2, UV=uv)
+uv_scuff = shader(-1560, 200, "Kerb diagonal scuff UV", "return float2(UV.x * 0.42 + UV.y * 0.25, UV.y * 1.15);", 2, UV=uv)
+
+k_norm = tex_sample(tex["KerbConcrete_Normal"], uv_conc, -1220, -320, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+k_orm = tex_sample(tex["KerbConcrete_ORM"], uv_conc, -1220, -140, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+k_macro = tex_sample(noise, uv_macro, -1220, 40, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+k_scuff = tex_sample(noise, uv_scuff, -1220, 220, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+
+kerb_fx = shader(
+    -760,
+    80,
+    "Suzuka crimson-white kerb bevel wear, block joints & apex rubber scuff",
+    """
+float edge = abs(Road.y);
+float kFrac = saturate((edge - 7.50) / 1.03);
+float innerBevel = 1.0 - smoothstep(0.02, 0.22, kFrac);
+float outerBevel = smoothstep(0.76, 0.98, kFrac);
+float bevelZone = max(innerBevel * 0.95, outerBevel * 0.80);
+
+float ribPhase = frac(Road.x * 1.5);
+float ribCrest = smoothstep(0.22, 0.33, ribPhase) * (1.0 - smoothstep(0.33, 0.50, ribPhase));
+float chipField = KORM.b * 0.62 + Macro * 0.38;
+float chip = smoothstep(0.58, 0.86, chipField + bevelZone * 0.32 + ribCrest * 0.10) * (0.24 + 0.76 * bevelZone);
+
+float key = abs(frac(Road.x * 0.5 + 0.5) - 0.5);
+float distFade = 1.0 - smoothstep(0.015, 0.14, fwidth(Road.x));
+float groove = (1.0 - smoothstep(0.0, 0.024, key)) * distFade;
+
+float nearLine = 1.0 - smoothstep(1.8, 5.2, abs(Lane.x));
+float loadMask = smoothstep(0.12, 0.85, saturate(Lane.y));
+float crownBand = smoothstep(0.08, 0.26, kFrac) * (1.0 - smoothstep(0.72, 0.94, kFrac));
+float scuffBand = smoothstep(0.34, 0.82, Scuff * 0.65 + Macro * 0.35) * (0.45 + 0.55 * KORM.b);
+float rubberScuff = saturate(nearLine * (0.25 + 0.75 * loadMask) * crownBand * scuffBand * 0.70);
+return float4(chip, rubberScuff, groove, ribCrest);
+""",
+    4,
+    Road=uv,
+    Lane=line,
+    KORM=(k_orm, "RGB"),
+    Macro=(k_macro, "R"),
+    Scuff=(k_scuff, "R"),
+)
+
+output(
+    shader(
+        -320,
+        -260,
+        "Suzuka FIA Crimson Red & Off-White kerb albedo",
+        """
+float edge = abs(Road.y);
+float ribPhase = frac(Road.x * 1.5);
+float ribFade = 1.0 - smoothstep(0.06, 0.40, fwidth(Road.x));
+float ribTrough = ((1.0 - smoothstep(0.0, 0.10, ribPhase)) + smoothstep(0.90, 1.0, ribPhase)) * ribFade;
+float lipCrease = (1.0 - smoothstep(0.0, 0.042, abs(edge - 7.505))) + (1.0 - smoothstep(0.0, 0.050, abs(edge - 8.525)));
+
+float concreteAO = lerp(0.86, 1.06, KORM.r);
+float paintVar = 0.95 + 0.10 * (Macro - 0.5);
+float3 col = Tint * concreteAO * paintVar;
+
+float3 rawConcrete = float3(0.255, 0.250, 0.238) * lerp(0.82, 1.12, KORM.r);
+col = lerp(col, rawConcrete, FX.x * 0.62);
+col *= 1.0 - saturate(0.44 * FX.z + 0.080 * ribTrough + 0.24 * lipCrease);
+col *= 1.0 + 0.055 * FX.w * ribFade;
+col = lerp(col, float3(0.024, 0.024, 0.026), FX.y * 0.66);
+return max(col, 0.0);
+""",
+        3,
+        Tint=paint,
+        Road=uv,
+        KORM=(k_orm, "RGB"),
+        Macro=(k_macro, "R"),
+        FX=kerb_fx,
+    ),
+    "BASE_COLOR",
+)
+output(node("Constant", -320, 220, r=0.46), "SPECULAR")
+output(
+    shader(
+        -320,
+        40,
+        "Suzuka kerb roughness",
+        """
+float paintR = 0.55 - 0.08 * FX.w + (KORM.g - 0.62) * 0.45 + (Macro - 0.5) * 0.08;
+float r = lerp(paintR, 0.84, FX.x * 0.72);
+r = lerp(r, 0.66, FX.y * 0.60);
+r = lerp(r, 0.92, FX.z * 0.80);
+return clamp(r, 0.42, 0.94);
+""",
+        1,
+        KORM=(k_orm, "RGB"),
+        Macro=(k_macro, "R"),
+        FX=kerb_fx,
+    ),
+    "ROUGHNESS",
+)
+output(
+    shader(
+        -320,
+        380,
+        "Suzuka kerb molded concrete normal",
+        """
+float edge = abs(Road.y);
+float distFade = 1.0 - smoothstep(0.05, 0.38, fwidth(Road.x));
+float joint = frac(0.5 * Road.x + 0.5) - 0.5;
+float relief = sign(joint) * (1.0 - smoothstep(0.003, 0.024, abs(joint)));
+float ribPhase = frac(Road.x * 1.5);
+float ribRamp = (1.0 - smoothstep(0.0, 0.33, ribPhase)) * 0.10 - smoothstep(0.33, 0.95, ribPhase) * 0.042;
+float lipEdge = (1.0 - smoothstep(0.0, 0.055, abs(edge - 7.54))) * 0.22 - (1.0 - smoothstep(0.0, 0.065, abs(edge - 8.48))) * 0.22;
+float3 n = float3(
+    KNorm.x * 0.62 * distFade + (0.48 * relief + ribRamp) * distFade,
+    KNorm.y * 0.62 * distFade + lipEdge * sign(Road.y) * distFade,
+    1.0);
+return normalize(n);
+""",
+        3,
+        Road=uv,
+        KNorm=(k_norm, "RGB"),
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 3. M_SuzukaRunoff — World-Aligned Japanese Runoff Asphalt + Height-Lerp Rims
+# ==============================================================================
+mat = open_mat("M_SuzukaRunoff")
+node, output, shader, tex_sample, sample_gm = make_builder(mat)
+
+wpos = node("WorldPosition", -2160, 40)
+uv0 = node("TextureCoordinate", -2160, -340, coordinate_index=0)
+uv1 = node("TextureCoordinate", -2160, -180, coordinate_index=1)
+tint = node("VertexColor", -2160, -480)
+gm4 = sample_gm(wpos, -1660, 660)
+
+uv_r1 = shader(-1700, -280, "Suzuka Runoff 1.55m micro UV", "return Pos.xy * 0.01 / 1.55;", 2, Pos=wpos)
+uv_r2 = shader(
+    -1700,
+    -120,
+    "Suzuka Runoff 4.5m rotated UV",
+    "float2 m = Pos.xy * 0.01; return float2(0.851 * m.x - 0.525 * m.y, 0.525 * m.x + 0.851 * m.y) / 4.50;",
+    2,
+    Pos=wpos,
+)
+uv_rmacro = shader(-1700, 40, "Suzuka Runoff 15m macro UV", "return Pos.xy * 0.01 / 15.0;", 2, Pos=wpos)
+uv_rsoil = shader(-1700, 220, "Suzuka Runoff rim soil UV", "return Pos.xy * 0.01 / 2.15;", 2, Pos=wpos)
+uv_rgrav = shader(-1700, 380, "Suzuka Runoff gravel spill UV", "return Pos.xy * 0.01 / 1.85;", 2, Pos=wpos)
+
+r_base1 = tex_sample(tex["AsphaltRunoff_Base"], uv_r1, -1340, -340, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_norm1 = tex_sample(tex["AsphaltRunoff_Normal"], uv_r1, -1340, -180, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+r_orm1 = tex_sample(tex["AsphaltRunoff_ORM"], uv_r1, -1340, -20, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+r_base2 = tex_sample(tex["AsphaltRunoff_Base"], uv_r2, -1340, 140, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_macro = tex_sample(noise, uv_rmacro, -1340, 300, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+r_soil_b = tex_sample(tex["Soil_Base"], uv_rsoil, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_soil_n = tex_sample(tex["Soil_Normal"], uv_rsoil, -1340, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+r_soil_orm = tex_sample(tex["Soil_ORM"], uv_rsoil, -1340, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+r_grav_b = tex_sample(tex["Gravel_Base"], uv_rgrav, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+r_grav_orm = tex_sample(tex["Gravel_ORM"], uv_rgrav, -1340, 1100, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+runoff_rim = shader(
+    -760,
+    460,
+    "Suzuka Runoff GroundMask Height-Lerp rim weights",
+    """
+float grassDistM   = GM.a * 32.0;
+float gravelDistM  = GM.b * 12.0;
+float barrierDistM = GM.g * 10.0;
+float rimZone = 1.0 - smoothstep(0.05, 1.25, grassDistM);
+float soilRim = saturate((rimZone * 0.94 + (SoilORM.b - AspORM.b) * 0.48 - 0.30) / 0.26) * smoothstep(0.02, 0.22, rimZone);
+float gravZone = 1.0 - smoothstep(0.05, 1.75, gravelDistM);
+float gravelSpill = saturate((gravZone * 0.94 + (GravORM.b - AspORM.b) * 0.56 - 0.35) / 0.22) * smoothstep(0.03, 0.22, gravZone);
+float barrierDark = (1.0 - smoothstep(0.10, 1.85, barrierDistM)) * 0.22;
+return float3(soilRim, gravelSpill, barrierDark);
+""",
+    3,
+    GM=gm4,
+    AspORM=(r_orm1, "RGB"),
+    SoilORM=(r_soil_orm, "RGB"),
+    GravORM=(r_grav_orm, "RGB"),
+)
+
+output(
+    shader(
+        -320,
+        -260,
+        "Suzuka runoff tarmac + subtle emerald/crimson FIA borders + Height-Lerp rims",
+        """
+float3 aspMix = lerp(Base1, Base2, 0.36);
+float macroPatch = lerp(0.82, 1.16, Macro);
+float3 aspCol = aspMix * macroPatch * lerp(0.84, 1.10, AspORM.r);
+float3 col = aspCol * 0.80 * clamp(Tint / 0.070, 0.78, 1.18);
+
+// Japanese light-warm river gravel spill & autumn verge soil Height-Lerp
+float3 jpGravel = GravBase * float3(1.10, 1.05, 0.96);
+col = lerp(col, jpGravel * 0.88, Rim.y * 0.74);
+col = lerp(col, SoilBase * 0.82, Rim.x * 0.74);
+col *= (1.0 - Rim.z);
+return max(col, 0.0);
+""",
+        3,
+        Tint=tint,
+        Base1=(r_base1, "RGB"),
+        Base2=(r_base2, "RGB"),
+        AspORM=(r_orm1, "RGB"),
+        Macro=(r_macro, "R"),
+        SoilBase=(r_soil_b, "RGB"),
+        GravBase=(r_grav_b, "RGB"),
+        Rim=runoff_rim,
+    ),
+    "BASE_COLOR",
+)
+output(
+    shader(
+        -320,
+        80,
+        "Suzuka Runoff roughness",
+        """
+float r = clamp(0.79 + (AspORM.g - 0.76) * 0.46 + (Macro - 0.5) * 0.12, 0.56, 0.96);
+r = lerp(r, 0.91, Rim.x * 0.76);
+r = lerp(r, 0.90, Rim.y * 0.35);
+return r;
+""",
+        1,
+        AspORM=(r_orm1, "RGB"),
+        Macro=(r_macro, "R"),
+        Rim=runoff_rim,
+    ),
+    "ROUGHNESS",
+)
+output(node("Constant", -320, 220, r=0.44), "SPECULAR")
+output(
+    shader(
+        -320,
+        380,
+        "Suzuka Runoff normal",
+        """
+float distFade = 1.0 - smoothstep(0.05, 0.42, length(fwidth(Pos.xy) * 0.01));
+float3 n = lerp(AspN.xyz * 1.06, SoilN.xyz * 0.78, Rim.x * 0.80);
+return normalize(float3(n.xy * distFade, 1.0));
+""",
+        3,
+        Pos=wpos,
+        AspN=(r_norm1, "RGB"),
+        SoilN=(r_soil_n, "RGB"),
+        Rim=runoff_rim,
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 4. M_SuzukaGravel — 2K Japanese River-Pebble FIA Raked Gravel Traps
+# ==============================================================================
+mat = open_mat("M_SuzukaGravel")
+node, output, shader, tex_sample, sample_gm = make_builder(mat)
+
+wpos = node("WorldPosition", -2160, 40)
+uv1 = node("TextureCoordinate", -2160, -240, coordinate_index=1)
+gm4 = sample_gm(wpos, -1660, 660)
+
+uv_gr1 = shader(-1700, -280, "Suzuka Gravel 1.75m micro UV", "return Pos.xy * 0.01 / 1.75;", 2, Pos=wpos)
+uv_gr2 = shader(
+    -1700,
+    -120,
+    "Suzuka Gravel 4.75m rotated UV",
+    "float2 m = Pos.xy * 0.01; return float2(0.751 * m.x - 0.660 * m.y, 0.660 * m.x + 0.751 * m.y) / 4.75;",
+    2,
+    Pos=wpos,
+)
+uv_grmacro = shader(-1700, 40, "Suzuka Gravel 18m macro UV", "return Pos.xy * 0.01 / 18.0;", 2, Pos=wpos)
+uv_grsoil = shader(-1700, 220, "Suzuka Gravel border soil UV", "return Pos.xy * 0.01 / 2.15;", 2, Pos=wpos)
+
+gr_base1 = tex_sample(tex["Gravel_Base"], uv_gr1, -1340, -340, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+gr_norm1 = tex_sample(tex["Gravel_Normal"], uv_gr1, -1340, -180, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+gr_orm1 = tex_sample(tex["Gravel_ORM"], uv_gr1, -1340, -20, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+gr_base2 = tex_sample(tex["Gravel_Base"], uv_gr2, -1340, 140, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+gr_norm2 = tex_sample(tex["Gravel_Normal"], uv_gr2, -1340, 300, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+gr_macro = tex_sample(noise, uv_grmacro, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+gr_soil_b = tex_sample(tex["Soil_Base"], uv_grsoil, -1340, 620, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+gr_soil_n = tex_sample(tex["Soil_Normal"], uv_grsoil, -1340, 780, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+gr_soil_orm = tex_sample(tex["Soil_ORM"], uv_grsoil, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+gravel_field = shader(
+    -760,
+    440,
+    "Suzuka curve-following FIA raked furrows & Height-Lerp border",
+    """
+float trapM        = UV1.x;
+float trapFrac     = UV1.y;
+float grassDistM   = GM.a * 32.0;
+float barrierDistM = GM.g * 10.0;
+
+float phase = (trapM + 0.22 * (Macro - 0.5)) * (6.2831853 / 0.56);
+float fw = fwidth(trapM);
+float edgeMargin = smoothstep(0.45, 1.35, trapM) * (1.0 - smoothstep(0.86, 0.98, trapFrac)) * smoothstep(0.35, 1.15, barrierDistM);
+float furrowFade = (1.0 - smoothstep(0.05, 0.24, fw)) * edgeMargin;
+float furrowWave = sin(phase) * (0.74 + 0.26 * sin(phase * 0.19 + Macro * 6.283));
+
+float rimZone = max(1.0 - smoothstep(0.05, 1.25, grassDistM), smoothstep(0.91, 0.995, trapFrac) * 0.72);
+float soilBorder = saturate((rimZone * 0.94 + (SoilORM.b - GravORM.b) * 0.55 - 0.30) / 0.24) * smoothstep(0.03, 0.22, rimZone);
+return float4(furrowWave, furrowFade, soilBorder, trapM);
+""",
+    4,
+    UV1=uv1,
+    GM=gm4,
+    GravORM=(gr_orm1, "RGB"),
+    SoilORM=(gr_soil_orm, "RGB"),
+    Macro=(gr_macro, "R"),
+)
+
+output(
+    shader(
+        -320,
+        -240,
+        "Suzuka pale Japanese river-gravel trap albedo",
+        """
+float3 gMix = lerp(Base1, Base2, 0.40) * float3(1.12, 1.07, 0.96);
+float moisture = 0.86 + 0.26 * Macro;
+float3 col = gMix * moisture * lerp(0.78, 1.15, ORM.r) * 1.18;
+col *= 1.0 + Field.x * Field.y * 0.135;
+col = lerp(col, SoilBase * 0.82, Field.z * 0.74);
+return max(col, 0.0);
+""",
+        3,
+        Base1=(gr_base1, "RGB"),
+        Base2=(gr_base2, "RGB"),
+        ORM=(gr_orm1, "RGB"),
+        Macro=(gr_macro, "R"),
+        SoilBase=(gr_soil_b, "RGB"),
+        Field=gravel_field,
+    ),
+    "BASE_COLOR",
+)
+output(
+    shader(
+        -320,
+        80,
+        "Suzuka gravel roughness",
+        """
+float r = clamp(0.92 + (ORM.g - 0.88) * 0.40 - (Macro - 0.5) * 0.08, 0.78, 0.98);
+return lerp(r, 0.90, Field.z * 0.75);
+""",
+        1,
+        ORM=(gr_orm1, "RGB"),
+        Macro=(gr_macro, "R"),
+        Field=gravel_field,
+    ),
+    "ROUGHNESS",
+)
+output(node("Constant", -320, 220, r=0.20), "SPECULAR")
+output(
+    shader(
+        -320,
+        380,
+        "Suzuka gravel pebbles + curve-following raked furrow normal",
+        """
+float distFade = 1.0 - smoothstep(0.05, 0.44, length(fwidth(Pos.xy) * 0.01));
+float2 n2Rot = float2(0.751 * N2.x + 0.660 * N2.y, -0.660 * N2.x + 0.751 * N2.y);
+float2 pebbleN = (N1.xy * 0.84 + n2Rot * 0.46) * 1.38 * distFade;
+
+float relief = Field.x * Field.y * 2.60;
+float3 a = ddx(Pos);
+float3 b = ddy(Pos);
+float3 surfN = normalize(cross(a, b));
+float denom = max(0.25, length(cross(a, b)));
+float3 slopeWS = (cross(b, surfN) * ddx(relief) + cross(surfN, a) * ddy(relief)) / denom;
+float2 furrowN = -clamp(mul(Parameters.TangentToWorld, slopeWS).xy, -0.36, 0.36) * Field.y;
+
+float2 totalN = lerp(pebbleN + furrowN, SoilN.xy * 0.78 * distFade, Field.z * 0.80);
+return normalize(float3(totalN, 1.0));
+""",
+        3,
+        Pos=wpos,
+        N1=(gr_norm1, "RGB"),
+        N2=(gr_norm2, "RGB"),
+        SoilN=(gr_soil_n, "RGB"),
+        Field=gravel_field,
+    ),
+    "NORMAL",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 5. M_SuzukaTerrain — Nanite 2K Crisp Japanese Autumn Afternoon Mie Hillsides
+# ==============================================================================
+mat = open_mat("M_SuzukaTerrain", nanite=True)
+node, output, shader, tex_sample, sample_gm = make_builder(mat)
+
+wpos = node("WorldPosition", -2320, 40)
+vnorm = node("VertexNormalWS", -2320, 260)
+gm4 = sample_gm(wpos, -1800, 720)
+
+uv_g1 = shader(-1840, -520, "Suzuka Grass 2.8m micro UV", "return Pos.xy * 0.01 / 2.80;", 2, Pos=wpos)
+uv_g2 = shader(
+    -1840,
+    -360,
+    "Suzuka Grass 9.7m oblique macro UV",
+    "float2 m = Pos.xy * 0.01; return float2(0.819 * m.x - 0.574 * m.y, 0.574 * m.x + 0.819 * m.y) / 9.70;",
+    2,
+    Pos=wpos,
+)
+uv_soil = shader(-1840, -160, "Suzuka Soil 2.1m UV", "return Pos.xy * 0.01 / 2.10;", 2, Pos=wpos)
+uv_rock = shader(
+    -1840,
+    20,
+    "Suzuka Rock 4.2m biplanar UV",
+    """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / 4.20;
+""",
+    2,
+    Pos=wpos,
+    N=vnorm,
+)
+
+g1_base = tex_sample(tex["Grass_Base"], uv_g1, -1480, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+g1_norm = tex_sample(tex["Grass_Normal"], uv_g1, -1480, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+g1_orm = tex_sample(tex["Grass_ORM"], uv_g1, -1480, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+g2_base = tex_sample(tex["Grass_Base"], uv_g2, -1480, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+
+soil_base = tex_sample(tex["Soil_Base"], uv_soil, -1480, -20, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+soil_norm = tex_sample(tex["Soil_Normal"], uv_soil, -1480, 140, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+soil_orm = tex_sample(tex["Soil_ORM"], uv_soil, -1480, 300, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+rock_base = tex_sample(tex["Rock_Base"], uv_rock, -1480, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+rock_norm = tex_sample(tex["Rock_Normal"], uv_rock, -1480, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+rock_orm = tex_sample(tex["Rock_ORM"], uv_rock, -1480, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+terrain_weights = shader(
+    -920,
+    240,
+    "Suzuka 2048x2048 GroundMask Height-Lerp grass/verge/soil & rock slope weights",
+    """
+float borderM  = GM.r * 16.0;
+float barrierM = GM.g * 10.0;
+float gravelM  = GM.b * 12.0;
+
+float borderWear  = 1.0 - smoothstep(0.10, 2.10, borderM);
+float barrierWear = 1.0 - smoothstep(0.10, 1.85, barrierM);
+float rawWear = max(borderWear * 0.88, barrierWear * 0.76);
+float gravelProx = 1.0 - smoothstep(0.05, 1.80, gravelM);
+
+float hGrass = GrassORM.b;
+float hSoil  = SoilORM.b;
+float hRock  = RockORM.b;
+
+float soilBlend   = saturate((rawWear * 1.10 + (hSoil - hGrass) * 0.52 - 0.34) / 0.24) * smoothstep(0.04, 0.24, rawWear);
+float gravelBlend = saturate((gravelProx * 0.94 + (hSoil - hGrass) * 0.56 - 0.38) / 0.22) * smoothstep(0.05, 0.26, gravelProx);
+float steep = smoothstep(0.16, 0.40, 1.0 - saturate(N.z));
+float rockBlend = saturate((steep * 1.08 + (hRock - hGrass) * 0.48 - 0.30) / 0.26) * smoothstep(0.04, 0.22, steep);
+float nearMask = 1.0 - smoothstep(10.0, 16.0, borderM);
+return float4(soilBlend, gravelBlend, rockBlend, nearMask);
+""",
+    4,
+    N=vnorm,
+    GM=gm4,
+    GrassORM=(g1_orm, "RGB"),
+    SoilORM=(soil_orm, "RGB"),
+    RockORM=(rock_orm, "RGB"),
+)
+
+output(
+    shader(
+        -420,
+        -280,
+        "Japanese Autumn Afternoon Mie Prefecture Turf + Warm Autumn Hillside Undergrowth",
+        """
+struct MieNoise {
+    float H21(float2 p) {
+        p = frac(p * float2(127.1, 311.7));
+        p += dot(p, p + 34.7);
+        return frac(p.x * p.y);
+    }
+    float VN(float2 p) {
+        float2 i = floor(p), f = frac(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = H21(i), b = H21(i + float2(1., 0.)), c = H21(i + float2(0., 1.)), d = H21(i + float2(1., 1.));
+        return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+    }
+    float FBM(float2 p) {
+        return 0.54 * VN(p) + 0.29 * VN(p * 2.07 + 13.7) + 0.17 * VN(p * 4.11 + 5.9);
+    }
+};
+MieNoise n;
+float2 m = Pos.xy * 0.01;
+float soilBlend   = W.x;
+float gravelBlend = W.y;
+float rockBlend   = W.z;
+float nearMask    = W.w;
+
+// Crisp Japanese autumn afternoon turf (slightly warmer golden-green than Belgian Ardennes!)
+float3 gMix = lerp(Grass1, Grass2, 0.38) * float3(0.94, 1.04, 0.74);
+float macroPatch = n.FBM(m * 0.024 + 5.1);
+float medClump   = n.VN(m * 0.15 + 19.7);
+float canopy     = n.FBM(m * 0.0068 + 31.4);
+float autumnPatch = n.VN(m * 0.0042 + 12.6);
+
+gMix *= lerp(0.74, 1.24, macroPatch) * lerp(0.86, 1.14, medClump) * lerp(0.80, 1.10, GrassORM.r);
+
+// Clean Japanese trackside mown turf stripes within 14 m of the track
+float stripeWave = sin(dot(m, float2(0.78, 0.62)) * 0.54);
+float stripe = smoothstep(-0.60, 0.60, stripeWave);
+gMix *= 1.0 + (stripe - 0.5) * 0.080 * nearMask * (1.0 - soilBlend * 0.85);
+
+// Outer Mie Prefecture hillsides: deep cedar forest floor + subtle warm autumn russet/ochre susuki grass patches
+float elevFrac = saturate(Pos.z / 4040.0);
+float cedarFloor = smoothstep(0.30, 0.74, canopy + (1.0 - nearMask) * 0.16);
+float3 deepCedar = gMix * float3(0.52, 0.66, 0.54);
+float3 warmTurf  = gMix * float3(1.06, 0.98, 0.74);
+float3 hillside  = lerp(warmTurf, deepCedar, cedarFloor);
+
+float susuki = smoothstep(0.54, 0.86, autumnPatch) * (0.38 + 0.62 * elevFrac) * (1.0 - nearMask);
+hillside = lerp(hillside, hillside * float3(1.38, 1.08, 0.64), susuki * 0.42);
+
+float3 turfCol = lerp(hillside, gMix, nearMask * 0.72);
+float3 soilCol = SoilBase * lerp(0.78, 1.08, SoilORM.r) * 0.90;
+float3 gravCol = SoilBase * float3(1.48, 1.44, 1.36) * lerp(0.84, 1.12, SoilORM.b);
+float3 col = lerp(turfCol, soilCol, soilBlend);
+col = lerp(col, gravCol, gravelBlend * 0.80);
+
+float3 rockCol = RockBase * float3(1.04, 1.02, 0.98) * lerp(0.80, 1.12, RockORM.r) * lerp(0.86, 1.14, macroPatch);
+col = lerp(col, rockCol, rockBlend * 0.80);
+return max(col, 0.0);
+""",
+        3,
+        Pos=wpos,
+        W=terrain_weights,
+        Grass1=(g1_base, "RGB"),
+        Grass2=(g2_base, "RGB"),
+        GrassORM=(g1_orm, "RGB"),
+        SoilBase=(soil_base, "RGB"),
+        SoilORM=(soil_orm, "RGB"),
+        RockBase=(rock_base, "RGB"),
+        RockORM=(rock_orm, "RGB"),
+    ),
+    "BASE_COLOR",
+)
+output(
+    shader(
+        -420,
+        120,
+        "Suzuka terrain Height-Lerp normal",
+        """
+float distFade = 1.0 - smoothstep(0.06, 0.44, length(fwidth(Pos.xy) * 0.01));
+float2 n = lerp(GrassN.xy * 0.92, SoilN.xy * 0.86, max(W.x, W.y * 0.75));
+n = lerp(n, RockN.xy * 1.15, W.z * 0.85);
+return normalize(float3(n * distFade, 1.0));
+""",
+        3,
+        Pos=wpos,
+        W=terrain_weights,
+        GrassN=(g1_norm, "RGB"),
+        SoilN=(soil_norm, "RGB"),
+        RockN=(rock_norm, "RGB"),
+    ),
+    "NORMAL",
+)
+output(
+    shader(
+        -420,
+        340,
+        "Suzuka terrain roughness",
+        """
+float grassR = clamp(0.84 + (GrassORM.g - 0.82) * 0.55, 0.72, 0.96);
+float soilR  = clamp(0.86 + (SoilORM.g - 0.86) * 0.50, 0.70, 0.96);
+float rockR  = clamp(0.82 + (RockORM.g - 0.82) * 0.45, 0.64, 0.96);
+float r = lerp(grassR, soilR, max(W.x, W.y * 0.7));
+r = lerp(r, rockR, W.z * 0.82);
+return r;
+""",
+        1,
+        W=terrain_weights,
+        GrassORM=(g1_orm, "RGB"),
+        SoilORM=(soil_orm, "RGB"),
+        RockORM=(rock_orm, "RGB"),
+    ),
+    "ROUGHNESS",
+)
+output(
+    shader(
+        -420,
+        520,
+        "Suzuka terrain specular",
+        "return lerp(lerp(0.18, 0.14, W.x), 0.24, W.z);",
+        1,
+        W=terrain_weights,
+    ),
+    "SPECULAR",
+)
+save_mat(mat)
+
+
+# ==============================================================================
+# 6. Nanite Biplanar Materials (M_SuzukaArmco, M_SuzukaTyreWall, M_SuzukaStructure, M_SuzukaCore)
+# ==============================================================================
+def build_biplanar_nanite_mat(
+    mat_name: str,
+    det_norm_tex: u.Texture2D,
+    det_orm_tex: u.Texture2D,
+    tile_m: float,
+    base_rough: float,
+    metallic: float,
+    specular: float,
+    norm_strength: float,
+):
+    m = open_mat(mat_name, nanite=True)
+    n_fn, out_fn, sh_fn, t_fn, _ = make_builder(m)
+
+    tint = n_fn("VertexColor", -1240, -420)
+    wpos = n_fn("WorldPosition", -1800, 80)
+    vnorm = n_fn("VertexNormalWS", -1800, 280)
+
+    uv_bi = sh_fn(
+        -1360,
+        140,
+        f"{mat_name} biplanar world UV",
+        f"""
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
+return uv / {tile_m:.3f};
+""",
+        2,
+        Pos=wpos,
+        N=vnorm,
+    )
+    uv_c = sh_fn(
+        -1360,
+        -60,
+        f"{mat_name} macro weather UV",
+        "return float2(Pos.x + Pos.z * 0.45, Pos.y - Pos.z * 0.35) * 0.00055;",
+        2,
+        Pos=wpos,
+    )
+
+    det_n = t_fn(det_norm_tex, uv_bi, -980, 120, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    det_orm = t_fn(det_orm_tex, uv_bi, -980, 300, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    coarse = t_fn(noise, uv_c, -980, -80, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
+
+    out_fn(
+        sh_fn(
+            -420,
+            -220,
+            f"{mat_name} biplanar weathered albedo",
+            """
+float distFade = 1.0 - smoothstep(0.08, 0.55, length(fwidth(Pos.xyz) * 0.01));
+float microAO = lerp(1.0, lerp(0.82, 1.08, ORM.r), distFade * 0.85);
+float weather = (0.95 + 0.10 * (Coarse - 0.5)) * microAO;
+return max(Tint * weather, 0.0);
+""",
+            3,
+            Tint=tint,
+            Pos=wpos,
+            ORM=(det_orm, "RGB"),
+            Coarse=(coarse, "R"),
+        ),
+        "BASE_COLOR",
+    )
+    out_fn(
+        sh_fn(
+            -420,
+            40,
+            f"{mat_name} roughness",
+            f"""
+float distFade = 1.0 - smoothstep(0.10, 0.55, length(fwidth(Pos.xyz) * 0.01));
+return clamp({base_rough:.3f} + (Coarse - 0.5) * 0.12 + (ORM.g - {base_rough:.3f}) * 0.48 * distFade, 0.18, 0.98);
+""",
+            1,
+            Pos=wpos,
+            ORM=(det_orm, "RGB"),
+            Coarse=(coarse, "R"),
+        ),
+        "ROUGHNESS",
+    )
+    out_fn(n_fn("Constant", -420, 200, r=metallic), "METALLIC")
+    out_fn(n_fn("Constant", -420, 320, r=specular), "SPECULAR")
+    out_fn(
+        sh_fn(
+            -420,
+            460,
+            f"{mat_name} biplanar normal",
+            f"""
+float distFade = 1.0 - smoothstep(0.06, 0.48, length(fwidth(Pos.xyz) * 0.01));
+return normalize(float3(DetN.xy * {norm_strength:.3f} * distFade, 1.0));
+""",
+            3,
+            Pos=wpos,
+            DetN=(det_n, "RGB"),
+        ),
+        "NORMAL",
+    )
+    save_mat(m)
+
+
+build_biplanar_nanite_mat("M_SuzukaArmco", tex["Armco_Normal"], tex["Armco_ORM"], 1.40, 0.42, 0.58, 0.52, 0.88)
+build_biplanar_nanite_mat("M_SuzukaTyreWall", tex["RubberTyre_Normal"], tex["RubberTyre_ORM"], 1.15, 0.88, 0.0, 0.28, 1.15)
+build_biplanar_nanite_mat("M_SuzukaStructure", tex["Concrete_Normal"], tex["Concrete_ORM"], 3.00, 0.80, 0.0, 0.36, 0.92)
+build_biplanar_nanite_mat("M_SuzukaCore", tex["Concrete_Normal"], tex["Concrete_ORM"], 2.60, 0.72, 0.05, 0.42, 0.85)
+
+
+# ==============================================================================
+# 7. M_SuzukaWeathering — 5-Class Batched Zero-Collision Surface Weathering & FIA Decals
+# ==============================================================================
+mat = open_mat("M_SuzukaWeathering", translucent=True)
+node, output, shader, tex_sample, _ = make_builder(mat)
+
+uv0 = node("TextureCoordinate", -1680, -320, coordinate_index=0)
+uv1 = node("TextureCoordinate", -1680, -140, coordinate_index=1)
+vcol = node("VertexColor", -1680, -520)
+vcol4 = node("AppendVector", -1380, -520)
+assert edit.connect_material_expressions(vcol, "", vcol4, "A")
+assert edit.connect_material_expressions(vcol, "A", vcol4, "B")
+wpos = node("WorldPosition", -1680, 120)
+
+uv_asp = shader(-1380, 40, "Suzuka weathering asphalt ORM UV", "return Pos.xy * 0.01 * 0.62;", 2, Pos=wpos)
+uv_grv = shader(-1380, 220, "Suzuka weathering gravel ORM UV", "return Pos.xy * 0.01 * 0.58;", 2, Pos=wpos)
+asp_orm = tex_sample(tex["Asphalt_ORM"], uv_asp, -1060, 40, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+grv_orm = tex_sample(tex["Gravel_ORM"], uv_grv, -1060, 220, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+
+weather_rgba = shader(
+    -520,
+    -240,
+    "Suzuka skidmarks, kerb scuffs, gravel exit trails, pit oil & crimson-white FIA chevrons",
+    """
+float u = UV0.x;
+float v = UV0.y;
+float kind = UV1.x;
+float param = UV1.y;
+float3 col = Tint.rgb;
+float alpha = 0.0;
+
+if (kind < 0.5)
+{
+    // Type 0: Asymmetric heavy-braking lockup skidmarks (T1, Degner, Hairpin, Spoon, Casio)
+    float edgeFade = smoothstep(0.0, 0.16, u) * smoothstep(1.0, 0.72, u);
+    float wobble = (AspORM.b - 0.5) * 0.055;
+    float t1 = 1.0 - smoothstep(0.055, 0.138, abs(v - (0.28 + wobble)));
+    float t2 = (1.0 - smoothstep(0.050, 0.128, abs(v - (0.72 - wobble * 0.8)))) * (0.56 + 0.44 * smoothstep(0.10, 0.44, u));
+    float striation = 0.68 + 0.32 * sin((v * 58.0 + AspORM.r * 3.0) * 3.14159);
+    float micro = 0.64 + 0.56 * AspORM.b;
+    alpha = saturate(max(t1, t2) * edgeFade * striation * micro) * Tint.a;
+    col = float3(0.012, 0.012, 0.014);
+}
+else if (kind < 1.5)
+{
+    // Type 1: Apex kerb diagonal black rubber tyre-scuff marks across all 18 Suzuka corners
+    float alongFade = smoothstep(0.0, 0.20, u) * smoothstep(1.0, 0.78, u);
+    float acrossFade = smoothstep(0.04, 0.24, v) * smoothstep(0.98, 0.76, v);
+    float diag = frac(u * max(param, 5.0) + v * 0.72 + (AspORM.b - 0.5) * 0.22);
+    float band = (1.0 - smoothstep(0.08, 0.36, abs(diag - 0.5)));
+    float scrub = smoothstep(0.26, 0.78, AspORM.r * 0.65 + AspORM.b * 0.55);
+    alpha = saturate(alongFade * acrossFade * (0.36 + 0.64 * band) * scrub) * Tint.a;
+    col = float3(0.016, 0.016, 0.018);
+}
+else if (kind < 2.5)
+{
+    // Type 2: Japanese light river-gravel exit dust & pebble trails onto tarmac
+    float alongFade = smoothstep(0.0, 0.12, u) * smoothstep(1.0, 0.22, u);
+    float edgeTaper = 1.0 - smoothstep(0.08, 0.92, v + (GrvORM.b - 0.5) * 0.32);
+    float streak = 0.55 + 0.45 * smoothstep(0.25, 0.78, GrvORM.r + 0.35 * (AspORM.b - 0.5));
+    float pebbles = smoothstep(0.68, 0.92, GrvORM.b) * (1.0 - smoothstep(0.0, 0.72, v));
+    alpha = saturate(alongFade * edgeTaper * streak + pebbles * alongFade * 0.55) * Tint.a;
+    col = lerp(float3(0.155, 0.148, 0.135), float3(0.215, 0.202, 0.180), pebbles);
+}
+else if (kind < 3.5)
+{
+    // Type 3: Pit-lane box oil & carbon brake-dust staining
+    float2 q = (float2(u, v) - 0.5) * 2.0;
+    float r2 = dot(q, q);
+    float blob = 1.0 - smoothstep(0.18, 0.92, r2 + (AspORM.b - 0.5) * 0.38);
+    float oil = 1.0 - smoothstep(0.04, 0.32, length(q * float2(1.4, 1.8) + float2(0.05, 0.0)));
+    alpha = saturate((blob * 0.66 + oil * 0.56) * (0.65 + 0.55 * AspORM.r)) * Tint.a;
+    col = lerp(float3(0.022, 0.022, 0.025), float3(0.011, 0.012, 0.014), oil);
+}
+else
+{
+    // Type 4: Suzuka FIA Crimson-White / Slate-White painted runoff chevrons & pit-entry markings
+    float repeatN = max(param, 6.0);
+    float chevronCoord = u * repeatN + abs(v - 0.5) * 1.40;
+    float bar = abs(frac(chevronCoord) - 0.5);
+    float aa = clamp(fwidth(chevronCoord) * 1.15, 0.008, 0.22);
+    float stripe = 1.0 - smoothstep(0.23 - aa, 0.23 + aa, bar);
+    float frame = smoothstep(0.005, 0.075, u) * smoothstep(0.995, 0.925, u)
+                * smoothstep(0.02, 0.06, v) * smoothstep(0.98, 0.94, v);
+    float paintWear = 0.84 + 0.22 * AspORM.b;
+    float3 altCol = float3(0.76, 0.76, 0.74) * paintWear;
+    col = lerp(altCol, Tint.rgb * paintWear, stripe);
+    alpha = frame * (0.76 + 0.14 * AspORM.r) * Tint.a;
+}
+return float4(max(col, 0.0), saturate(alpha));
+""",
+    4,
+    UV0=uv0,
+    UV1=uv1,
+    Tint=vcol4,
+    AspORM=(asp_orm, "RGB"),
+    GrvORM=(grv_orm, "RGB"),
+)
+
+output(shader(-180, -240, "RGB", "return RGBA.rgb;", 3, RGBA=weather_rgba), "BASE_COLOR")
+output(shader(-180, -40, "Opacity", "return RGBA.a;", 1, RGBA=weather_rgba), "OPACITY")
+output(
+    shader(
+        -180,
+        140,
+        "Suzuka weathering roughness",
+        "float k = UV1.x; return (k < 0.5) ? 0.54 : ((k < 1.5) ? 0.62 : ((k < 2.5) ? 0.92 : ((k < 3.5) ? 0.44 : 0.72)));",
+        1,
+        UV1=uv1,
+    ),
+    "ROUGHNESS",
+)
+output(node("Constant", -180, 300, r=0.38), "SPECULAR")
+save_mat(mat)
+
+u.log("All Suzuka Wave 2 PBR materials created cleanly under /Game/Track/Suzuka/Materials/.")

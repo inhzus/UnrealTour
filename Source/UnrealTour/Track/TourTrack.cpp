@@ -30,6 +30,8 @@
 #include "SpaScenery.h"
 #include "SpaWeathering.h"
 #include "SuzukaCircuitBuilder.h"
+#include "SuzukaScenery.h"
+#include "SuzukaWeathering.h"
 #include "TourStartGantryLights.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -970,18 +972,34 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)
         Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
-    UMaterialInterface* AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"));
+    UMaterialInterface* AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaAsphalt.M_SuzukaAsphalt"));
+    if (!AsphaltMat)
+        AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"));
     if (!AsphaltMat)
         AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Circuit.M_Circuit"));
-    UMaterialInterface* KerbMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"));
+    UMaterialInterface* KerbMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaKerb.M_SuzukaKerb"));
+    if (!KerbMat)
+        KerbMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"));
     if (!KerbMat)
         KerbMat = AsphaltMat;
-    UMaterialInterface* RunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"));
-    UMaterialInterface* GravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"));
-    UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
-    UMaterialInterface* ArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"));
-    UMaterialInterface* TyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"));
-    UMaterialInterface* StructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"));
+    UMaterialInterface* RunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaRunoff.M_SuzukaRunoff"));
+    if (!RunoffMat)
+        RunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"));
+    UMaterialInterface* GravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaGravel.M_SuzukaGravel"));
+    if (!GravelMat)
+        GravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"));
+    UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaTerrain.M_SuzukaTerrain"));
+    if (!TerrainMat)
+        TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
+    UMaterialInterface* ArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaArmco.M_SuzukaArmco"));
+    if (!ArmcoMat)
+        ArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"));
+    UMaterialInterface* TyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaTyreWall.M_SuzukaTyreWall"));
+    if (!TyreMat)
+        TyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"));
+    UMaterialInterface* StructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaStructure.M_SuzukaStructure"));
+    if (!StructMat)
+        StructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"));
 
     LandscapeMesh->SetMaterial(0, Surface);
     Guardrails->SetMaterial(0, ArmcoMat ? ArmcoMat : Surface);
@@ -996,9 +1014,17 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
     TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
 
+    // Load offline-cooked Suzuka Nanite tiles FIRST so we skip building redundant procedural
+    // visual terrain/barrier/structure meshes whenever Nanite tiles are cooked & present!
+    FSuzukaNaniteLoadResult NaniteRes;
+    LoadSuzukaNaniteAssets(*this, VenueStructures, LandscapeMesh, NaniteRes);
+    bGuardrailsUsingNanite = NaniteRes.bLoadedGuardrails;
+    bTyreBarriersUsingNanite = NaniteRes.bLoadedTyreWalls;
+
     FSuzukaBuildGeometry Geo;
     FSuzukaGroundMask SuzukaMask;
     FSuzukaTerrainEvaluator TerrainEval;
+    const bool bNeedVisualFallback = !(NaniteRes.bLoadedTerrain && NaniteRes.bLoadedNearTerrain);
     const FString FallbackRel(TEXT("Suzuka/TerrainFallback.bin"));
     const uint64 MaskHash = TourTrackCache::ComputeCircuitGroundMaskHash(
         TourTrackRegistry::ETourCircuitId::SuzukaGP, Survey, FallbackRel);
@@ -1007,7 +1033,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     bool bLoadedFromCache = false;
     TSharedPtr<const TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> CachedMask;
 
-    if (!TourTrackCache::IsCacheDisabled())
+    if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled())
     {
         CachedMask = TourTrackCache::FindInMemoryGroundMaskBundle(
             TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash);
@@ -1026,8 +1052,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         if (CachedMask.IsValid()
             && CachedMask->TexSize == 2048
             && TourTrackCache::LoadCircuitGeometryBundle(TourTrackRegistry::ETourCircuitId::SuzukaGP, GeoHash, CachedGeo)
-            && !CachedGeo.Road.Indices.IsEmpty()
-            && !CachedGeo.Structures.Indices.IsEmpty())
+            && !CachedGeo.Road.Indices.IsEmpty())
         {
             Geo.Road = MoveTemp(CachedGeo.Road);
             Geo.Kerbs = MoveTemp(CachedGeo.Kerbs);
@@ -1038,8 +1063,6 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             Geo.TyreBarriers = MoveTemp(CachedGeo.TyreBarriers);
             Geo.TerrainCollision = MoveTemp(CachedGeo.TerrainCollision);
             Geo.Structures = MoveTemp(CachedGeo.Structures);
-            Geo.Terrain = MoveTemp(CachedGeo.Terrain);
-            Geo.NearTerrain = MoveTemp(CachedGeo.NearTerrain);
 
             SuzukaMask.MinX = CachedMask->MinX;
             SuzukaMask.MinY = CachedMask->MinY;
@@ -1053,6 +1076,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SuzukaMask.DistGravel = CachedMask->DistGravel;
             SuzukaMask.DistGrass = CachedMask->DistGrass;
             SuzukaMask.bBuilt = true;
+            TerrainEval.Initialize(Survey, &SuzukaMask);
             GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
                 this, TEXT("T_SuzukaGroundMask"), CachedMask->TexSize, CachedMask->TexPixels);
             GroundSurfaceGrid = MakeShared<FGroundSurfaceGrid>(CachedMask->SurfaceGrid);
@@ -1064,7 +1088,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 
     if (!bLoadedFromCache)
     {
-        BuildSuzukaGeometry(Survey, Geo, &SuzukaMask, &TerrainEval, /*bBuildVisualTerrain=*/true);
+        BuildSuzukaGeometry(Survey, Geo, &SuzukaMask, &TerrainEval, bNeedVisualFallback);
         TArray<FColor> MaskPixels;
         SuzukaMask.BuildDistanceTexturePixels(MaskPixels);
         GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
@@ -1074,7 +1098,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SuzukaMask.NX, SuzukaMask.NY, SuzukaMask.Flags,
             FSuzukaGroundMask::FlagPaved, FSuzukaGroundMask::FlagGravel);
 
-        if (!TourTrackCache::IsCacheDisabled() && SuzukaMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && SuzukaMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
         {
             TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
                 MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
@@ -1105,9 +1129,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveGeo->Guardrails = Geo.Guardrails;
             SaveGeo->TyreBarriers = Geo.TyreBarriers;
             SaveGeo->TerrainCollision = Geo.TerrainCollision;
-            SaveGeo->Structures = Geo.Structures;
-            SaveGeo->Terrain = Geo.Terrain;
-            SaveGeo->NearTerrain = Geo.NearTerrain;
+            if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
 
             Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
             {
@@ -1133,19 +1155,52 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     UMaterialInterface* RunoffBoundMat = RunoffMat ? BindSuzukaGroundMask(RunoffMat) : Surface;
     UMaterialInterface* GravelBoundMat = GravelMat ? BindSuzukaGroundMask(GravelMat) : Surface;
 
-    // Publish watertight Chaos barrier collision meshes (perimeter Armco + 1.35 m overpass Jersey parapets)
+    // Bind live 2048x2048 GroundMask Height-Lerp MID onto every cooked Suzuka Nanite far & near terrain tile,
+    // and ensure Suzuka PBR materials are applied across all Nanite barrier & crossover bridge tiles.
+    for (UStaticMeshComponent* Comp : NaniteRes.TerrainComponents)
+    {
+        if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.NearTerrainComponents)
+    {
+        if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.GuardrailComponents)
+    {
+        if (Comp && ArmcoMat) Comp->SetMaterial(0, ArmcoMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.TyreWallComponents)
+    {
+        if (Comp && TyreMat) Comp->SetMaterial(0, TyreMat);
+    }
+    for (UStaticMeshComponent* Comp : NaniteRes.StructureComponents)
+    {
+        if (Comp && StructMat) Comp->SetMaterial(0, StructMat);
+    }
+
+    // Publish watertight Chaos barrier collision meshes; hide procedural visuals when Nanite tiles replace them.
     if (!Geo.Guardrails.Indices.IsEmpty())
     {
         Geo.Guardrails.Publish(Guardrails, true, 0);
         Guardrails->SetMaterial(0, ArmcoMat ? ArmcoMat : Surface);
+        if (bGuardrailsUsingNanite)
+        {
+            Guardrails->SetVisibility(false, false);
+            Guardrails->SetCastShadow(false);
+        }
     }
     if (!Geo.TyreBarriers.Indices.IsEmpty())
     {
         Geo.TyreBarriers.Publish(TyreBarriers, true, 0);
         TyreBarriers->SetMaterial(0, TyreMat ? TyreMat : Surface);
+        if (bTyreBarriersUsingNanite)
+        {
+            TyreBarriers->SetVisibility(false, false);
+            TyreBarriers->SetCastShadow(false);
+        }
     }
-    // Publish shadow-casting 3D Crossover Bridge box-girder, abutments, retaining walls & S/F Gantry
-    if (!Geo.Structures.Indices.IsEmpty())
+    // Publish shadow-casting 3D Crossover Bridge box-girder, abutments & retaining walls when not using Nanite
+    if (!NaniteRes.bLoadedStructures && !Geo.Structures.Indices.IsEmpty())
     {
         Geo.Structures.Publish(VenueStructures, false, 0);
         VenueStructures->SetMaterial(0, StructMat ? StructMat : Surface);
@@ -1158,7 +1213,24 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         LandscapeMesh->SetMaterial(1, Surface);
     }
 
-    // Off-track overpass-excluded sculpted terrain (Section 5 hidden collision; Sections 6 & 7 visual)
+    // Suzuka Wave 2: Batched zero-collision surface weathering & FIA runoff decals in Section 2 (M_SuzukaWeathering)
+    FBatch SuzukaWeathering;
+    BuildSuzukaWeathering(Survey, SuzukaWeathering);
+    if (!SuzukaWeathering.Indices.IsEmpty())
+    {
+        SuzukaWeathering.Publish(LandscapeMesh, false, 2);
+        UMaterialInterface* WeatherMat = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaWeathering.M_SuzukaWeathering"));
+        LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
+    }
+
+    // Suzuka Wave 2: Hero Static Nanite Ferris Wheel, FIA Pit Building, Race Control Tower,
+    // Main/Casio/Hairpin/Spoon Grandstands, Crossover Bridge Sponsor Arch & Catch Fence,
+    // knockable brake boards & <= 7,500 Japanese Autumn Afternoon Cedars/Pines/Maples!
+    FSuzukaSceneryStats SceneryStats;
+    BuildSuzukaScenery(*this, Survey, SuzukaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
+
+    // Off-track overpass-excluded sculpted terrain (Section 5 hidden collision; Sections 6 & 7 visual fallback if no Nanite)
     TArray<int32> GroundSections;
     const FBatch& CollisionTerrain = !Geo.TerrainCollision.Indices.IsEmpty() ? Geo.TerrainCollision : Geo.Terrain;
     if (!CollisionTerrain.Indices.IsEmpty())
@@ -1166,12 +1238,12 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         CollisionTerrain.Publish(LandscapeMesh, false, 5);
         LandscapeMesh->SetMeshSectionVisible(5, false);
         GroundSections.Add(5);
-        if (!Geo.Terrain.Indices.IsEmpty())
+        if (!NaniteRes.bLoadedTerrain && !Geo.Terrain.Indices.IsEmpty())
         {
             Geo.Terrain.Publish(LandscapeMesh, false, 6);
             LandscapeMesh->SetMaterial(6, TerrainBoundMat);
         }
-        if (!Geo.NearTerrain.Indices.IsEmpty())
+        if (!NaniteRes.bLoadedNearTerrain && !Geo.NearTerrain.Indices.IsEmpty())
         {
             Geo.NearTerrain.Publish(LandscapeMesh, false, 7);
             LandscapeMesh->SetMaterial(7, TerrainBoundMat);
@@ -1209,7 +1281,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     Geo.Road.Publish(LandscapeMesh, true, 4);
     LandscapeMesh->SetMaterial(4, AsphaltMat ? AsphaltMat : Surface);
 
-    // Build dynamic 3D FIA 5-pod red/green start gantry lights mounted beneath the Main Straight S/F gantry
+    // Build dynamic 3D FIA 5-pod red/green start gantry lights mounted beneath SM_SuzukaStartGantry
     if (Survey.NumSamples() > 0)
     {
         const int32 Row0 = 0;
@@ -1222,12 +1294,15 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     }
 
     UE_LOG(LogTemp, Display,
-           TEXT("TOUR Suzuka Wave1B world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d structTris=%d groundMask=%dx%d cacheHit=%d"),
+           TEXT("TOUR Suzuka Wave 2 world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d nanite=(G:%d T:%d S:%d FarTer:%d NearTer:%d[%d tris]) landmarks=%d ferris=%d trees=%d groundMask=%dx%d cacheHit=%d"),
            Survey.LengthCm * 0.01, (Survey.MaxZCm - Survey.MinZCm) * 0.01,
            Geo.Road.Points.Num(), Geo.Kerbs.Points.Num(),
            Geo.RunoffAsphalt.Indices.Num() / 3, Geo.RunoffGravel.Indices.Num() / 3,
            Geo.Guardrails.Indices.Num() / 3, Geo.TyreBarriers.Indices.Num() / 3,
-           Geo.Structures.Indices.Num() / 3,
+           NaniteRes.GuardrailTileCount, NaniteRes.TyreWallTileCount,
+           NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount,
+           NaniteRes.NearTerrainTileCount, NaniteRes.NearTerrainTriCount,
+           SceneryStats.Landmarks, SceneryStats.FerrisWheels, SceneryStats.TotalTrees(),
            GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
            GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0,
            bLoadedFromCache ? 1 : 0);

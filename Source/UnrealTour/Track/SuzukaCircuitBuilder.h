@@ -6,6 +6,8 @@
 #include "SuzukaSurveyMeta.h"
 
 class ATourTrack;
+class UProceduralMeshComponent;
+class UStaticMeshComponent;
 class UTexture2D;
 
 namespace TourCircuit
@@ -21,10 +23,30 @@ struct FSuzukaBuildGeometry
     FBatch RunoffGravel;     // Continuous 3D FIA raked gravel traps >= 1.5 m from white lines (collision, Sec 9)
     FBatch Guardrails;       // Watertight perimeter Armco + continuous 1.35 m overpass concrete Jersey parapets (collision)
     FBatch TyreBarriers;     // FIA red/white/black tyre walls at high-speed & heavy-braking corners (collision)
-    FBatch Structures;       // 3D 60.07 deg oblique crossover bridge box-girder, abutments, retaining walls & S/F gantry (CastShadow)
+    FBatch Structures;       // 3D 60.07 deg oblique crossover bridge box-girder, architectural fascia, abutments & retaining walls (CastShadow)
     FBatch Terrain;          // 8 m Far Japanese Mie hillside terrain (omits near-field cells when NearTerrain is built)
-    FBatch NearTerrain;      // 4 m Near-field sculpted overpass-excluded terrain within 85 m of centerline
+    FBatch NearTerrain;      // 2.67 m Near-field sculpted overpass-excluded Nanite terrain within 110 m of centerline
     FBatch TerrainCollision; // 4 m near / 16 m far Chaos off-track collision surface (hidden Sec 5)
+};
+
+struct FSuzukaNaniteLoadResult
+{
+    bool bLoadedGuardrails = false;
+    bool bLoadedTyreWalls = false;
+    bool bLoadedStructures = false;
+    bool bLoadedTerrain = false;
+    bool bLoadedNearTerrain = false;
+    int32 GuardrailTileCount = 0;
+    int32 TyreWallTileCount = 0;
+    int32 StructureTileCount = 0;
+    int32 TerrainTileCount = 0;
+    int32 NearTerrainTileCount = 0;
+    int32 NearTerrainTriCount = 0;
+    TArray<UStaticMeshComponent*> GuardrailComponents;
+    TArray<UStaticMeshComponent*> TyreWallComponents;
+    TArray<UStaticMeshComponent*> StructureComponents;
+    TArray<UStaticMeshComponent*> TerrainComponents;
+    TArray<UStaticMeshComponent*> NearTerrainComponents;
 };
 
 struct FSuzukaGroundMask;
@@ -34,8 +56,8 @@ struct FSuzukaGroundMask;
 // so terrain flows cleanly -38 cm beneath the underpass tarmac with ZERO dirt wall blocking the underpass!
 struct UNREALTOUR_API FSuzukaTerrainEvaluator
 {
-    static constexpr double NearCorridorCm = 8500.0; // 85 m near-field corridor
-    static constexpr int32 NearSubdiv = 2;           // 8.0 m / 2 = 4.0 m watertight near-field quads
+    static constexpr double NearCorridorCm = 11000.0; // 110 m high-precision 2.67 m near-field corridor
+    static constexpr int32 NearSubdiv = 3;            // 8.0 m / 3 = 2.667 m watertight Nanite near-field quads
 
     const FTourCircuitSurvey* Survey = nullptr;
     const FSuzukaGroundMask* GroundMask = nullptr;
@@ -100,6 +122,9 @@ UNREALTOUR_API double SuzukaRoadSurfaceZCm(const FTourCircuitSurvey& Survey, int
 UNREALTOUR_API FVector SuzukaRoadOffsetSurface(const FTourCircuitSurvey& Survey, int32 Row,
                                                double LateralCm, double ExtraUpCm = 0.0);
 
+// Exact FIA 49.5 mm corrugated sawtooth kerb base height profile (cm) for decal conformity.
+UNREALTOUR_API double SuzukaKerbBaseProfileCm(double AcrossCm);
+
 // Build 2048x2048 Suzuka GroundMask distance field (strictly excluding elevated overpass walls from FlagStructure).
 UNREALTOUR_API void BuildSuzukaGroundMask(const FTourCircuitSurvey& Survey, const FSuzukaBuildGeometry& Geo,
                                           FSuzukaGroundMask& OutMask);
@@ -109,4 +134,8 @@ UNREALTOUR_API void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzuk
                                         FSuzukaGroundMask* OutMask = nullptr,
                                         FSuzukaTerrainEvaluator* OutTerrainEval = nullptr,
                                         bool bBuildVisualTerrain = true);
+
+// Load offline-cooked Nanite StaticMeshes listed in Content/Suzuka/VenueNanite.manifest if present.
+bool LoadSuzukaNaniteAssets(ATourTrack& Track, UProceduralMeshComponent* VisualRoot,
+                            UProceduralMeshComponent* TerrainRoot, FSuzukaNaniteLoadResult& OutResult);
 }

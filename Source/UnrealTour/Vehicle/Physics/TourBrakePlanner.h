@@ -73,6 +73,17 @@ namespace TourBrakePlanner
         double FrontAeroBalance = .44;
         double DrivenGripFraction = 1.;
         double DriveMu = 0.; // Optional forward-drive mu override (0 = use Mu)
+        // Optional longitudinal braking friction & load-sensitivity overrides (from MF6.2 PDx1/PDx2;
+        // 0 / < 0 falls back to Mu / LoadSlope for backward compatibility with synthetic envelopes).
+        double BrakeMu = 0.;              // [Physical] dimensionless, longitudinal peak braking mu
+        double BrakeLoadSlopeFront = -1.; // [Physical] dimensionless, front longitudinal load sensitivity (-PDx2)
+        double BrakeLoadSlopeRear = -1.;  // [Physical] dimensionless, rear longitudinal load sensitivity (-PDx2)
+        double AbsEfficiency = 1.0;       // [Derived] dimensionless, sustained ABS modulation efficiency
+        double AbsHighSpeedSlipLoss = 0.; // [Derived] dimensionless, additional ABS slip-curve loss at 90 m/s
+        double TransientLatTauS = 0.0;    // [Derived] s, yaw/roll transient curvature-rate time constant
+        double HalfTrackM = 0.85;         // [Physical] m, half track width for lateral load-transfer grip sensitivity
+        double RollStiffnessNmPerRad = 0.;// [Physical] N*m/rad, total 4-corner spring+ARB roll stiffness K_phi (0 = rigid/legacy)
+        double StaticCamberAvgRad = 0.;   // [Physical] rad, average static wheel camber (- = inward negative camber)
         double BrakeTorqueFrontNm = 7300.;
         double BrakeTorqueRearNm = 3660.;
         double BrakeUse = .92;
@@ -119,8 +130,9 @@ namespace TourBrakePlanner
         inline constexpr int32 PdasDefaultMaxIterations = 64;            // count
         // [Tuned] Internal safety ceiling on PDAS active-set iterations per SQP pass (count).
         inline constexpr int32 PdasInternalMaxIterationsCap = 80;        // count
-        // [Tuned] Per-knot active-set flip ceiling before latching to prevent 6th-order dk/ds neighbor ping-pong (count).
-        inline constexpr int32 PdasMaxFlipsPerKnot = 6;                  // count
+        // [Derived] Scaled Levenberg-Marquardt diagonal regularization ratio (dimensionless)
+        // ensuring strict diagonal dominance & monotone PDAS active-set convergence across S-complexes.
+        inline constexpr double PdasLmDiagRegularization = 1.0e-5;       // dimensionless
 
         // [Tuned] High-tier default white-line-hugging corridor (outer tire ~0.28 m inside white line, 0 kerb riding).
         inline constexpr double HighEdgeMarginM = 0.22;                  // m
@@ -228,6 +240,7 @@ namespace TourBrakePlanner
         double CurvatureInvM = 0.;
         double Grade = 0.;
         double VerticalCurvInvM = 0.;
+        double CamberRad = 0.;
         double TargetSpeedMps = 0.;
         double PlannedAccelMps2 = 0.;
         bool bBrakingZone = false;
@@ -305,13 +318,15 @@ namespace TourBrakePlanner
         FPdasConvergenceStats* OutConvergenceStats = nullptr);
 
     // Solve a physics-coupled forward-backward speed and braking profile along a closed loop.
-    // Optional per-sample Grades (dz/ds, + uphill) and VerticalCurvInvM (1/R_v, + valley / - crest)
-    // leave flat circuits (nullptr) 100% bit-identical while enabling 3D grade-aware planning (e.g. Spa).
+    // Continuous 3D road geometry (Grades dz/ds, VerticalCurvInvM 1/R_v, CamberRad transverse banking)
+    // and optional SignedCurvatureInvM (for signed transient curvature-rate bandwidth) evaluate cleanly
+    // to exact flat physics when zero/nullptr with zero binary elevation thresholds.
     void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double>& AbsCurvatureInvM,
         const FBrakeEnvelope& Env, const FSpeedProfileConfig& Config,
         TFunctionRef<double(double)> DriveForceN, TFunctionRef<double(double)> ResistanceN,
         double MaxSpeedMps, TArray<double>& OutSpeedMps, TArray<double>& OutAccelMps2,
-        const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr);
+        const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr,
+        const TArray<double>* CamberRad = nullptr, const TArray<double>* SignedCurvatureInvM = nullptr);
 
     // Build a complete shared out-in-out racing line & braking plan for a circuit + vehicle.
     FRouteBrakePlan BuildRouteBrakePlan(const TArray<FVector2D>& CenterPointsM,
@@ -322,7 +337,8 @@ namespace TourBrakePlanner
         double MaxSpeedMps,
         const TArray<double>* Grades = nullptr, const TArray<double>* VerticalCurvInvM = nullptr,
         const TArray<double>* LeftExitKerbBonusM = nullptr,
-        const TArray<double>* RightExitKerbBonusM = nullptr);
+        const TArray<double>* RightExitKerbBonusM = nullptr,
+        const TArray<double>* CamberRad = nullptr);
 
     // Query the player brake cue directly against a shared High-tier FRouteBrakePlan.
     FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterStationM,

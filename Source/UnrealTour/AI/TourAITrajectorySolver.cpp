@@ -206,8 +206,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         DispPts[I] = BasePtM + Nrm * LegalOff;
         OptSpeed[I] = FMath::Lerp(Plan.Samples[Edge].TargetSpeedMps, Plan.Samples[NextEdge].TargetSpeedMps, Alpha);
         OptSignedK[I] = FMath::Lerp(Plan.Samples[Edge].SignedCurvatureInvM, Plan.Samples[NextEdge].SignedCurvatureInvM, Alpha);
-        const double Grade = Input.bSteep3DCircuit
-            ? FMath::Lerp(Plan.Samples[Edge].Grade, Plan.Samples[NextEdge].Grade, Alpha) : 0.0;
+        const double Grade = FMath::Lerp(Plan.Samples[Edge].Grade, Plan.Samples[NextEdge].Grade, Alpha);
         GradeRad[I] = FMath::Clamp(FMath::Atan(Grade), -0.52, 0.52);
     }
 
@@ -318,8 +317,8 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     {
         const double VNext = VBack[I + 1];
         const double KMid = 0.5 * (AbsKEff[I] + AbsKEff[I + 1]);
-        const double Slope = Input.bSteep3DCircuit ? 0.5 * (GradeRad[I] + GradeRad[I + 1]) : 0.0;
-        const double GradDeg = Input.bSteep3DCircuit ? FMath::RadiansToDegrees(Slope) : 0.0;
+        const double Slope = 0.5 * (GradeRad[I] + GradeRad[I + 1]);
+        const double GradDeg = FMath::RadiansToDegrees(Slope);
 
         const TourBrakePlanner::FDecelBreakdown Dec = TourBrakePlanner::DecelAtSpeed(BrakeEnv, VNext, 1.0, 1.0, GradDeg);
         const double AeroRollN = Dec.DragN + FMath::Max(0.0, BrakeEnv.Crr) * (Dec.FrontLoadN + Dec.RearLoadN);
@@ -328,7 +327,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double MaxLatMps2 = FMath::Max(0.5, TourBrakePlanner::LateralAccelG(BrakeLatEnv, VNext, 1.0) * Gravity);
         const double RLat = FMath::Clamp((VNext * VNext * KMid) / MaxLatMps2, 0.0, 1.0);
         const double LongShare = FMath::Pow(FMath::Max(0.0, 1.0 - RLat * RLat), TrailExp);
-        const double GradeAccel = Input.bSteep3DCircuit ? (Gravity * FMath::Sin(Slope)) : 0.0;
+        const double GradeAccel = Gravity * FMath::Sin(Slope);
 
         const double CoupledBrakeMps2 = FMath::Max(0.5, (TireBrakeN * LongShare + AeroRollN) / Mass + GradeAccel);
         const double VEntry = FMath::Sqrt(VNext * VNext + 2.0 * CoupledBrakeMps2 * SegLenM[I]);

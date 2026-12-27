@@ -42,10 +42,6 @@ namespace TourAI
         // Axis 6: Step 13 3-zone tire thermal management & dirty-air escape proactivity [0.0 .. 1.0].
         double TireManagement = 0.75;
 
-        // Subtle iso-pace utilization trim calibrated purely within physical friction-circle margin
-        // so the 7 AI rivals maintain authentic tight GT3 pack spread (0.20-0.50 s/lap).
-        double IsoPaceTrimScale = 1.0;
-
         static FDriverDNA ForArchetype(EDriverArchetype InArchetype);
         static EDriverArchetype DefaultGridArchetype(int32 AiOrdinal);
         static EDriverArchetype FromLegacyPersonality(uint8 LegacyPersonality);

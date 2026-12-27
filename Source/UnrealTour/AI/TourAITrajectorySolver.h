@@ -59,7 +59,6 @@ namespace TourAI
             bool bUseTrackCenterlineLat = false;
             double BlendRateMps = 2.5;
             double DirtyAirDownforceScale = 1.0;
-            bool bSteep3DCircuit = false;
             FAITireThermalSnapshot Thermal;
         };
 

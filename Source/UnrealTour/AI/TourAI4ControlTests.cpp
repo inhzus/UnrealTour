@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourAIManeuverEngine.h"
+#include "TourAIPhysicsCalibrator.h"
 #include "TourAIRacecraftTypes.h"
 #include "TourAIDriverProfile.h"
 #include "../TourRaceSession.h"
@@ -30,6 +31,9 @@ bool FTourAI4ControlTests::RunTest(const FString&)
     // Compile-time zero-heap POD contract for Layer 2 follower and FIA leader timing buffer.
     static_assert(std::is_trivially_copyable_v<FContinuousFollowInput>, "FContinuousFollowInput must be POD");
     static_assert(std::is_trivially_copyable_v<FContinuousFollowOutput>, "FContinuousFollowOutput must be POD");
+    static_assert(std::is_trivially_copyable_v<FVehiclePhysicsInput>, "FVehiclePhysicsInput must be POD");
+    static_assert(std::is_trivially_copyable_v<FVehicleCalibrationResult>, "FVehicleCalibrationResult must be POD");
+    static_assert(std::is_trivially_copyable_v<FIsoPaceSolveResult>, "FIsoPaceSolveResult must be POD");
     static_assert(std::is_trivially_copyable_v<FLeaderTimingSample>, "FLeaderTimingSample must be POD");
     static_assert(std::is_trivially_copyable_v<FLeaderTimingBuffer>, "FLeaderTimingBuffer must be POD");
 
@@ -660,10 +664,316 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // 6. AI 4.0 WAVE 1 — LAYER 1 PHYSICS SELF-CALIBRATION MONOTONICITY PROOF
+    // =========================================================================
+    {
+        // 6A. Scaling vehicle mass, tire mu, aero ClA, CG height, and ABS target slip
+        //     shifts derived envelopes monotonically and physically with zero car/class IDs.
+        FVehiclePhysicsInput BaseCar;
+        const FVehicleCalibrationResult BaseCalib = FTourAIPhysicsCalibrator::CalibrateVehicle(BaseCar);
+
+        FVehiclePhysicsInput HeavyCar = BaseCar;
+        HeavyCar.MassKg = 2435.0;
+        HeavyCar.WheelbaseM = 3.00;
+        HeavyCar.StaticCgHeightM = 0.45;
+        HeavyCar.BaseClA = 0.48;
+        HeavyCar.LateralMu = 1.44;
+        const FVehicleCalibrationResult HeavyCalib = FTourAIPhysicsCalibrator::CalibrateVehicle(HeavyCar);
+
+        FVehiclePhysicsInput HighAeroCar = BaseCar;
+        HighAeroCar.BaseClA = 3.60;
+        const FVehicleCalibrationResult HighAeroCalib = FTourAIPhysicsCalibrator::CalibrateVehicle(HighAeroCar);
+
+        FVehiclePhysicsInput TightAbsCar = BaseCar;
+        TightAbsCar.AbsTargetSlip = 0.055;
+        TightAbsCar.AbsLowSlip = 0.045;
+        TightAbsCar.AbsHighSlip = 0.095;
+        const FVehicleCalibrationResult TightAbsCalib = FTourAIPhysicsCalibrator::CalibrateVehicle(TightAbsCar);
+
+        TestTrue(TEXT("AI4-6A: Heavy low-aero road EV naturally produces higher transient roll/yaw lag than nimble aero GT3"),
+            HeavyCalib.TransientLatTauS > BaseCalib.TransientLatTauS * 1.25 &&
+            HeavyCalib.YawInertiaKgM2 > BaseCalib.YawInertiaKgM2 * 2.0);
+        TestTrue(TEXT("AI4-6A: Higher aero ClA lowers dynamic CG via heave compression & tightens roll lag"),
+            HighAeroCalib.DynamicCgHeightM <= BaseCalib.DynamicCgHeightM &&
+            HighAeroCalib.RollTimeConstantS < BaseCalib.RollTimeConstantS);
+        TestTrue(TEXT("AI4-6A: More conservative ABS slip target lowers derived ABS braking efficiency monotonically"),
+            TightAbsCalib.AbsEfficiency < BaseCalib.AbsEfficiency &&
+            BaseCalib.AbsEfficiency > 0.85 && BaseCalib.AbsEfficiency < 1.0);
+
+        // Verify real vehicle envelopes (Huracan GT3, Porsche 992, SU7 Ultra) self-calibrate cleanly
+        // with zero VehicleId / !bGT3 hacks.
+        TourUltra::FVehicleState HurState, P992State;
+        HurState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        P992State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::Porsche992Gt3R));
+        TourDrive::FVehicleEnvelope HurEnv, P992Env, Su7Env;
+        HurEnv.UseGT3(1.0, HurState);
+        P992Env.UseGT3(1.0, P992State);
+        Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+        TestTrue(TEXT("AI4-6A: Real GT3 vehicles carry distinct MF6.2 braking slopes, dynamic CG & bicycle understeer gradients"),
+            HurEnv.BrakeMu > 1.50 && HurEnv.BrakeLoadSlopeFront > 0.13 &&
+            P992Env.CgHeightM < HurEnv.CgHeightM &&
+            P992Env.UndersteerGradientRadPerMps2 > 0.0015 && HurEnv.UndersteerGradientRadPerMps2 > 0.0015 &&
+            Su7Env.TransientLatTauS > HurEnv.TransientLatTauS * 1.45);
+
+        // 6B. Continuous 3D road camber & S-bend curvature-rate physics in SolveSpeedProfile:
+        //     - Positive inward banking (+5 deg) increases cornering speed vs flat;
+        //     - Negative off-camber (-5 deg) decreases cornering speed vs flat;
+        //     - Rapid S-bend curvature reversals (|dk/ds| > 0) reduce speed more for heavy/high-tau_lat cars.
+        constexpr int32 M = 160;
+        TArray<FVector2D> Pts;
+        TArray<double> AbsK, SignedK, ZeroPhi, BankedPhi, OffCamberPhi;
+        Pts.Reserve(M);
+        AbsK.SetNum(M);
+        SignedK.SetNum(M);
+        ZeroPhi.Init(0.0, M);
+        BankedPhi.Init(0.0, M);
+        OffCamberPhi.Init(0.0, M);
+        for (int32 I = 0; I < M; ++I)
+        {
+            const double Ang = (2.0 * UE_DOUBLE_PI * double(I)) / double(M);
+            Pts.Add(FVector2D(320.0 * FMath::Cos(Ang), 160.0 * FMath::Sin(Ang)));
+            // Smooth right-hand corner at I in [28..52], rapid constant-|K| Becketts-scale S-bend flip at I=112
+            double SK = 0.0005;
+            if (I >= 28 && I <= 52)
+                SK = 0.015 * FMath::Sin(UE_DOUBLE_PI * double(I - 28) / 24.0);
+            else if (I >= 106 && I <= 111)
+                SK = +0.0065;
+            else if (I >= 112 && I <= 117)
+                SK = -0.0065;
+            SignedK[I] = SK;
+            AbsK[I] = FMath::Abs(SK);
+            if (SK > 0.002)
+            {
+                BankedPhi[I] = FMath::DegreesToRadians(+5.0);    // +Camber = right edge lower -> banked into right turn
+                OffCamberPhi[I] = FMath::DegreesToRadians(-5.0); // Off-camber on right turn
+            }
+        }
+        auto DriveFn = [](double V) { return FMath::Min(45000.0, 1100000.0 / FMath::Max(1.0, V)); };
+        auto ResFn = [](double V) { return 200.0 + 0.65 * V * V; };
+        TourBrakePlanner::FSpeedProfileConfig SCfg;
+        SCfg.LateralUse = 0.92;
+        SCfg.BrakeUse = 0.95;
+        SCfg.DownforceUse = 0.95;
+
+        const TourBrakePlanner::FBrakeEnvelope Gt3BrkEnv = HurEnv.BuildBrakeEnvelope();
+        const TourBrakePlanner::FBrakeEnvelope Su7BrkEnv = Su7Env.BuildBrakeEnvelope();
+        TArray<double> VFlat, AFlat, VBank, ABank, VOff, AOff, VSu7ZeroTau, ASu7ZeroTau, VSu7RealTau, ASu7RealTau;
+        TourBrakePlanner::SolveSpeedProfile(Pts, AbsK, Gt3BrkEnv, SCfg, DriveFn, ResFn, 85.0, VFlat, AFlat, nullptr, nullptr, &ZeroPhi, &SignedK);
+        TourBrakePlanner::SolveSpeedProfile(Pts, AbsK, Gt3BrkEnv, SCfg, DriveFn, ResFn, 85.0, VBank, ABank, nullptr, nullptr, &BankedPhi, &SignedK);
+        TourBrakePlanner::SolveSpeedProfile(Pts, AbsK, Gt3BrkEnv, SCfg, DriveFn, ResFn, 85.0, VOff, AOff, nullptr, nullptr, &OffCamberPhi, &SignedK);
+
+        TourBrakePlanner::FBrakeEnvelope Su7ZeroTauEnv = Su7BrkEnv;
+        Su7ZeroTauEnv.TransientLatTauS = 0.0;
+        TourBrakePlanner::SolveSpeedProfile(Pts, AbsK, Su7ZeroTauEnv, SCfg, DriveFn, ResFn, 85.0, VSu7ZeroTau, ASu7ZeroTau, nullptr, nullptr, &ZeroPhi, &SignedK);
+        TourBrakePlanner::SolveSpeedProfile(Pts, AbsK, Su7BrkEnv, SCfg, DriveFn, ResFn, 85.0, VSu7RealTau, ASu7RealTau, nullptr, nullptr, &ZeroPhi, &SignedK);
+
+        const int32 CornerApexIdx = 40;
+        const int32 SBendTransitionIdx = 112;
+        TestTrue(FString::Printf(TEXT("AI4-6B: Positive 5 deg banking increases corner speed (%.2f > %.2f > %.2f m/s) while off-camber reduces it"),
+            VBank[CornerApexIdx], VFlat[CornerApexIdx], VOff[CornerApexIdx]),
+            VBank[CornerApexIdx] > VFlat[CornerApexIdx] + 0.5 &&
+            VOff[CornerApexIdx] < VFlat[CornerApexIdx] - 0.5);
+        TestTrue(FString::Printf(TEXT("AI4-6B: Transient roll/yaw bandwidth lowers rapid high-speed S-bend transition speed for heavy EV (%.2f < %.2f m/s)"),
+            VSu7RealTau[SBendTransitionIdx], VSu7ZeroTau[SBendTransitionIdx]),
+            VSu7RealTau[SBendTransitionIdx] < VSu7ZeroTau[SBendTransitionIdx] - 0.15);
+    }
+
+    // =========================================================================
+    // 7. AI 4.0 WAVE 1 — 1D BRENT ISO-PACE SOLVER & 3-CIRCUIT PARITY PROOF
+    // =========================================================================
+    {
+        // 7A. Pure-math Brent convergence proof on monotone nonlinear lap-time model T(alpha) = 125 / sqrt(alpha).
+        const FIsoPaceSolveResult PureRes = FTourAIPhysicsCalibrator::SolveIsoPaceTrimBrent(
+            124.25,
+            [](double Alpha) { return 125.0 / FMath::Sqrt(FMath::Max(0.1, Alpha)); },
+            0.94, 1.05, 0.001, 10);
+        const double ExactAlpha = FMath::Square(125.0 / 124.25);
+        TestTrue(FString::Printf(TEXT("AI4-7A: 1D Brent converges cleanly in %d <= 8 iters (alpha=%.6f vs %.6f, res=%.5fs)"),
+            PureRes.IterationsUsed, PureRes.UtilizationTrim, ExactAlpha, PureRes.ResidualS),
+            PureRes.bConverged && PureRes.IterationsUsed <= 8 &&
+            FMath::Abs(PureRes.ResidualS) <= 0.001 &&
+            FMath::Abs(PureRes.UtilizationTrim - ExactAlpha) <= 1.e-4);
+
+        // 7B. 3-circuit (Silverstone, Spa, Suzuka) V/Base/U self-calibration parity & determinism.
+        TourUltra::FVehicleState Gt3State;
+        Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3State);
+
+        const TourTrackRegistry::ETourCircuitId Circuits[3] = {
+            TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+            TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+            TourTrackRegistry::ETourCircuitId::SuzukaGP
+        };
+        const TCHAR* CircuitNames[3] = { TEXT("Silverstone"), TEXT("Spa"), TEXT("Suzuka") };
+
+        for (int32 Ci = 0; Ci < 3; ++Ci)
+        {
+            TourDrive::FRoute Road;
+            Road.InitFromSurvey(TourTrackRegistry::GetSurvey(Circuits[Ci]));
+
+            double Min7 = 1e9, Max7 = 0.0;
+            int32 MaxBrentIters = 0;
+            for (int32 Slot = 0; Slot < 7; ++Slot)
+            {
+                const EDriverArchetype Arch = FDriverDNA::DefaultGridArchetype(Slot);
+                const FDriverDNA DNA = FDriverDNA::ForArchetype(Arch);
+                TourDrive::FRacingDriver D1, D2;
+                D1.Plan(Road, Gt3Env, 0.0, TourDrive::EAIDifficulty::High,
+                    TourDrive::EAIPersonality(FDriverDNA::ToLegacyPersonality(Arch)), &DNA);
+                D2.Plan(Road, Gt3Env, 0.0, TourDrive::EAIDifficulty::High,
+                    TourDrive::EAIPersonality(FDriverDNA::ToLegacyPersonality(Arch)), &DNA);
+                const double Lap1 = FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(D1.SharedPlan);
+                const double Lap2 = FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(D2.SharedPlan);
+                TestEqual(FString::Printf(TEXT("AI4-7B: %s slot %d Brent iso-pace is bit-deterministic"), CircuitNames[Ci], Slot),
+                    Lap1, Lap2);
+                Min7 = FMath::Min(Min7, Lap1);
+                Max7 = FMath::Max(Max7, Lap1);
+                MaxBrentIters = FMath::Max(MaxBrentIters, D1.IsoPaceBrentIterations);
+            }
+            const double Spread7 = Max7 - Min7;
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI4 BRENT_3CIRCUIT %s: spread7=%.3fs (%.3f..%.3fs) maxIters=%d"),
+                CircuitNames[Ci], Spread7, Min7, Max7, MaxBrentIters);
+            TestTrue(FString::Printf(TEXT("AI4-7B: %s 7-rival Brent iso-pace spread in [0.20, 0.48] s (got %.3f s, maxIters=%d)"),
+                CircuitNames[Ci], Spread7, MaxBrentIters),
+                Spread7 >= 0.20 && Spread7 <= 0.48 && MaxBrentIters <= 10);
+        }
+    }
+
+    // =========================================================================
+    // 8. AI 4.0 WAVE 1 — UNSEEN SYNTHETIC VEHICLES x CIRCUITS GENERALIZATION PROOF
+    // =========================================================================
+    {
+        auto BuildSyntheticCircuit = [](double RxM, double RyM, double HalfWM, double AmpZM, double MaxBankDeg, int32 NumPts) -> TourDrive::FRoute
+        {
+            TArray<TourCircuit::FSurveyRow3D> Rows;
+            Rows.Reserve(NumPts);
+            for (int32 I = 0; I < NumPts; ++I)
+            {
+                const double Th = (2.0 * UE_DOUBLE_PI * double(I)) / double(NumPts);
+                // Add harmonic chicane/hairpin distortion so circuit has authentic straights + tight bends.
+                const double RadScale = 1.0 + 0.16 * FMath::Cos(3.0 * Th) - 0.08 * FMath::Sin(2.0 * Th);
+                TourCircuit::FSurveyRow3D R;
+                R.X = RxM * RadScale * FMath::Cos(Th) * 100.0;
+                R.Y = RyM * RadScale * FMath::Sin(Th) * 100.0;
+                R.Z = AmpZM * FMath::Sin(2.0 * Th) * 100.0;
+                R.HalfWidth = HalfWM * 100.0;
+                R.LeftWall = (HalfWM + 6.0) * 100.0;
+                R.RightWall = (HalfWM + 6.0) * 100.0;
+                R.CamberRad = FMath::DegreesToRadians(MaxBankDeg) * FMath::Cos(3.0 * Th);
+                Rows.Add(R);
+            }
+            TSharedRef<TourCircuit::FTourCircuitSurvey> Survey = MakeShared<TourCircuit::FTourCircuitSurvey>();
+            Survey->BuildFromRows(Rows, {});
+            TourDrive::FRoute Route;
+            Route.InitFromSurvey(Survey);
+            return Route;
+        };
+
+        auto MakeSyntheticVehicle = [](double MassKg, double PowerW, double Mu, double ClA, double CdA, double CgH, double WbM) -> TourDrive::FVehicleEnvelope
+        {
+            TourDrive::FVehicleEnvelope V;
+            V.Mass = MassKg;
+            V.Power = PowerW;
+            V.DriveForce = FMath::Min(MassKg * 14.0, PowerW / 12.0);
+            V.BrakeForce = MassKg * Mu * 12.0;
+            V.Rolling = 0.013 * MassKg * 9.81;
+            V.Crr = 0.013;
+            V.Drag = 0.5 * 1.225 * (CdA + 0.013 * ClA);
+            V.Damping = 0.0;
+            V.HalfWidth = 0.98;
+            V.Grip = Mu;
+            V.DriveGrip = Mu;
+            V.DrivenGripFraction = 0.60;
+            V.BaseClA = ClA;
+            V.BaseCdA = CdA;
+            V.LoadRefN = 0.25 * MassKg * 9.81;
+            V.LoadSlope = 0.08;
+            V.WheelbaseM = WbM;
+            V.HalfTrackM = 0.85;
+            V.StaticFrontShare = 0.44;
+            V.FrontAeroBalance = 0.42;
+            V.BrakeTorqueFrontNm = MassKg * 3.8;
+            V.BrakeTorqueRearNm = MassKg * 2.2;
+            FVehiclePhysicsInput In;
+            In.MassKg = MassKg;
+            In.WheelbaseM = WbM;
+            In.HalfTrackM = 0.85;
+            In.StaticCgHeightM = CgH;
+            In.StaticFrontShare = 0.44;
+            In.FrontAeroBalance = 0.42;
+            In.BaseClA = ClA;
+            In.LateralMu = Mu;
+            const FVehicleCalibrationResult Cal = FTourAIPhysicsCalibrator::CalibrateVehicle(In);
+            V.CgHeightM = Cal.DynamicCgHeightM;
+            V.FrontCorneringStiffNPerRad = Cal.FrontCorneringStiffNPerRad;
+            V.RearCorneringStiffNPerRad = Cal.RearCorneringStiffNPerRad;
+            V.TransientLatTauS = Cal.TransientLatTauS;
+            V.AbsEfficiency = Cal.AbsEfficiency;
+            V.AbsHighSpeedSlipLoss = Cal.AbsHighSpeedSlipLoss;
+            V.UndersteerGradientRadPerMps2 = Cal.UndersteerGradientRadPerMps2;
+            V.CalibratedBrakeAnticipationS = Cal.BrakeAnticipationBaseS;
+            return V;
+        };
+
+        const TourDrive::FRoute SynthTracks[3] = {
+            BuildSyntheticCircuit(680.0, 420.0, 7.5,  0.0, 0.0, 420), // Flat wide 15 m GP
+            BuildSyntheticCircuit(620.0, 390.0, 6.5, 65.0, 4.5, 420), // 130 m undulating banked mountain
+            BuildSyntheticCircuit(520.0, 320.0, 5.0,  8.0, 1.5, 420)  // Narrow 10 m tight street circuit
+        };
+        const TCHAR* SynthTrackNames[3] = { TEXT("FlatWideGP"), TEXT("MountainBanked"), TEXT("NarrowStreet10m") };
+
+        const TourDrive::FVehicleEnvelope SynthCars[3] = {
+            MakeSyntheticVehicle( 800.0, 620000.0, 1.85, 3.20, 1.05, 0.30, 2.90), // 800 kg Formula
+            MakeSyntheticVehicle(1300.0, 425000.0, 1.58, 2.40, 0.95, 0.42, 2.65), // 1300 kg GT3
+            MakeSyntheticVehicle(2500.0, 950000.0, 1.40, 0.50, 0.72, 0.46, 3.05)  // 2500 kg Heavy EV
+        };
+        const TCHAR* SynthCarNames[3] = { TEXT("Formula800kg"), TEXT("GT3_1300kg"), TEXT("HeavyEV2500kg") };
+
+        for (int32 Ti = 0; Ti < 3; ++Ti)
+        {
+            for (int32 Ci = 0; Ci < 3; ++Ci)
+            {
+                TourDrive::FRacingDriver DLow, DMed, DHigh;
+                DLow.Plan(SynthTracks[Ti], SynthCars[Ci], 0.0, TourDrive::EAIDifficulty::Low);
+                DMed.Plan(SynthTracks[Ti], SynthCars[Ci], 0.0, TourDrive::EAIDifficulty::Medium);
+                DHigh.Plan(SynthTracks[Ti], SynthCars[Ci], 0.0, TourDrive::EAIDifficulty::High);
+
+                const double TLow = FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(DLow.SharedPlan);
+                const double TMed = FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(DMed.SharedPlan);
+                const double THigh = FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(DHigh.SharedPlan);
+                TestTrue(FString::Printf(TEXT("AI4-8: %s x %s monotonic difficulty pacing (Low %.2f > Med %.2f > High %.2f s)"),
+                    SynthCarNames[Ci], SynthTrackNames[Ti], TLow, TMed, THigh),
+                    TLow > TMed + 0.5 && TMed > THigh + 0.3 && THigh > 20.0);
+
+                // Verify 7-rival Brent iso-pace parity automatically converges on every unseen combo!
+                double Min7 = 1e9, Max7 = 0.0;
+                for (int32 Slot = 0; Slot < 7; ++Slot)
+                {
+                    const EDriverArchetype Arch = FDriverDNA::DefaultGridArchetype(Slot);
+                    const FDriverDNA DNA = FDriverDNA::ForArchetype(Arch);
+                    TourDrive::FRacingDriver DRival;
+                    DRival.Plan(SynthTracks[Ti], SynthCars[Ci], 0.0, TourDrive::EAIDifficulty::High,
+                        TourDrive::EAIPersonality(FDriverDNA::ToLegacyPersonality(Arch)), &DNA);
+                    const double TLap = FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(DRival.SharedPlan);
+                    Min7 = FMath::Min(Min7, TLap);
+                    Max7 = FMath::Max(Max7, TLap);
+                }
+                const double Spread7 = Max7 - Min7;
+                const double SpreadFrac = Spread7 / FMath::Max(1.0, THigh);
+                TestTrue(FString::Printf(TEXT("AI4-8: %s x %s 7-rival Brent spread tightly bounded [0.15%%, 0.50%%] & <= 0.50 s (got %.3f s = %.3f%% of %.1f s lap)"),
+                    SynthCarNames[Ci], SynthTrackNames[Ti], Spread7, SpreadFrac * 100.0, THigh),
+                    SpreadFrac >= 0.0015 && SpreadFrac <= 0.0050 && Spread7 <= 0.50);
+            }
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
-    TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 2000 ms)"), ElapsedMs),
-        ElapsedMs < 2000.0);
+    TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),
+        ElapsedMs < 4000.0);
 
     return !HasAnyErrors();
 }

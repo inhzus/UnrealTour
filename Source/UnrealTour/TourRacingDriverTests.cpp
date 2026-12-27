@@ -486,17 +486,21 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
         const FRouteBrakePlan Base = FRacingDriver::BuildSharedHighPlan(Road, Env, 0.);
         const int32 N = Base.Samples.Num();
         TArray<FVector2D> LinePts;
-        TArray<double> AbsCurv, Grades, VertK;
+        TArray<double> AbsCurv, SignedCurv, Grades, VertK, Cambers;
         LinePts.SetNum(N);
         AbsCurv.SetNum(N);
+        SignedCurv.SetNum(N);
         Grades.SetNum(N);
         VertK.SetNum(N);
+        Cambers.SetNum(N);
         for (int32 I = 0; I < N; ++I)
         {
             LinePts[I] = Base.Samples[I].PointM;
             AbsCurv[I] = Base.Samples[I].CurvatureInvM;
+            SignedCurv[I] = Base.Samples[I].SignedCurvatureInvM;
             Grades[I] = Base.Samples[I].Grade;
             VertK[I] = Base.Samples[I].VerticalCurvInvM;
+            Cambers[I] = Base.Samples[I].CamberRad;
         }
         FBrakeEnvelope RealEnv = Env.BuildBrakeEnvelope();
         if (!Env.bGT3 && Env.bUltra && Env.FullBrakeDeltaClA > 0.)
@@ -512,12 +516,11 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
         RealCfg.TrailBrakeExponent = 0.50;
         const double MaxV = 120.0;
         TArray<double> Speeds, Accels;
-        const bool bUse3D = Road.HasNonZeroElevation();
         SolveSpeedProfile(LinePts, AbsCurv, RealEnv, RealCfg,
             [&Env](double V) { return Env.Drive(V); },
             [&Env](double V) { return Env.Resistance(V); },
             MaxV, Speeds, Accels,
-            bUse3D ? &Grades : nullptr, bUse3D ? &VertK : nullptr);
+            &Grades, &VertK, &Cambers, &SignedCurv);
         FRouteBrakePlan Out = Base;
         Out.Envelope = RealEnv;
         Out.SpeedConfig = RealCfg;
@@ -736,7 +739,7 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
         const double VApp = 65.5; // ~236 km/h flying approach into Spa T1
         double TriggerS = -1.;
         FBrakeCue LatchCue;
-        for (double S = 135.0; S <= 175.0; S += 0.5)
+        for (double S = 130.0; S <= 175.0; S += 0.5)
         {
             FBrakeCue Probe;
             Probe.Update(S * 100., SpaRoad.Length, 0., VApp, Gt3Env.Grip * 9.81, 0.,
@@ -748,7 +751,7 @@ bool FTourBrakeCueSynergyTest::RunTest(const FString&)
                 break;
             }
         }
-        TestTrue(TEXT("Spa T1 active braking sets bBrake cleanly"), TriggerS > 140. && LatchCue.Turn == 1 && LatchCue.bBrake);
+        TestTrue(TEXT("Spa T1 active braking sets bBrake cleanly"), TriggerS > 135. && LatchCue.Turn == 1 && LatchCue.bBrake);
 
         // Move back 3.5 m so MarginM lands cleanly in (0, +6 m]: hysteresis holds bBrake (anti-flicker).
         FBrakeCue HoldCue = LatchCue;

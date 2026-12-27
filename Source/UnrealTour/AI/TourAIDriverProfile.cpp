@@ -16,7 +16,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.72;
         D.PressureComposure = 0.75;
         D.TireManagement = 0.40;
-        D.IsoPaceTrimScale = 1.0265;
         break;
 
     case EDriverArchetype::PrecisionPace:
@@ -27,7 +26,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.50;
         D.PressureComposure = 0.92;
         D.TireManagement = 0.90;
-        D.IsoPaceTrimScale = 1.0110;
         break;
 
     case EDriverArchetype::DefensiveWall:
@@ -38,7 +36,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.95;
         D.PressureComposure = 0.82;
         D.TireManagement = 0.65;
-        D.IsoPaceTrimScale = 1.0050;
         break;
 
     case EDriverArchetype::TireWhisperer:
@@ -49,7 +46,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.55;
         D.PressureComposure = 0.88;
         D.TireManagement = 0.96;
-        D.IsoPaceTrimScale = 1.0045;
         break;
 
     case EDriverArchetype::SwitchbackArtist:
@@ -60,7 +56,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.60;
         D.PressureComposure = 0.78;
         D.TireManagement = 0.70;
-        D.IsoPaceTrimScale = 1.0295;
         break;
 
     case EDriverArchetype::QualifyingCharger:
@@ -71,7 +66,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.68;
         D.PressureComposure = 0.50;
         D.TireManagement = 0.28;
-        D.IsoPaceTrimScale = 0.9975;
         break;
 
     case EDriverArchetype::Opportunist:
@@ -82,7 +76,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.48;
         D.PressureComposure = 0.64;
         D.TireManagement = 0.62;
-        D.IsoPaceTrimScale = 0.9985;
         break;
 
     case EDriverArchetype::Balanced:
@@ -95,7 +88,6 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
         D.DefenseCommitment = 0.65;
         D.PressureComposure = 0.85;
         D.TireManagement = 0.75;
-        D.IsoPaceTrimScale = 1.0;
         break;
     }
     return D;

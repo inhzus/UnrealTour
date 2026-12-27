@@ -267,9 +267,25 @@ struct FVehicleEnvelope
     double BrakeDeltaClA = 0., BrakeDeltaCdA = 0.;
     double FullBrakeDeltaClA = 0., FullBrakeDeltaCdA = 0.; // Unscaled active braking aero for cue plan
     double LoadRefN = 6600., FrontLoadRefN = 0., RearLoadRefN = 0., LoadSlope = 0., LoadClampMin = .74, LoadClampMax = 1.08;
-    double Crr = 0., CgHeightM = .45, WheelbaseM = 3.0, WheelRadiusM = .35;
+    double Crr = 0., CgHeightM = .45, WheelbaseM = 3.0, HalfTrackM = .85, WheelRadiusM = .35;
     double StaticFrontShare = .40, FrontAeroBalance = .44;
     double BrakeTorqueFrontNm = 0., BrakeTorqueRearNm = 0.;
+    // AI 4.0 Layer 1 physics-derived calibration fields (0 / neutral defaults preserve legacy synthetic tests).
+    double PeakSlipAngleRad = 0.125;
+    double PeakSlipRatio = 0.10;
+    double BrakeMu = 0.;
+    double BrakeLoadSlopeFront = -1.;
+    double BrakeLoadSlopeRear = -1.;
+    double FrontCorneringStiffNPerRad = 0.;
+    double RearCorneringStiffNPerRad = 0.;
+    double TransientLatTauS = 0.;
+    double AbsEfficiency = 1.0;
+    double AbsHighSpeedSlipLoss = 0.;
+    double BrakeAttackTauS = 0.030;
+    double UndersteerGradientRadPerMps2 = 0.0020;
+    double CalibratedBrakeAnticipationS = 0.;
+    double RollStiffnessNmPerRad = 0.;
+    double StaticCamberAvgRad = 0.;
 
     bool bUltra = false;
     bool bGT3 = false;
@@ -299,6 +315,8 @@ struct FRacingDriver
     TourAI::FAITireThermalSnapshot LiveThermal;
     double LineFamilyCornerSpreadMaxM = 0.0;
     double LineFamilyCornerSpreadMedianM = 0.0;
+    double IsoPaceTrimApplied = 1.0;
+    int32 IsoPaceBrentIterations = 0;
     FAIDifficultyProfile Profile = FAIDifficultyProfile::ForDifficulty(EAIDifficulty::Medium);
     FAIPersonalityProfile PersonalityProfile = FAIPersonalityProfile::ForPersonality(EAIPersonality::Balanced);
     FDriverTelemetry LastTelemetry;
@@ -384,6 +402,7 @@ private:
     double FilteredCmdAccelMps2 = 0.;
     double FilteredLatAccelMps2 = 0.;
     double FilteredFrontSlipAbs = 0.;
+    double PrevSideMps = 0.;
     double SteadyBrakeTimeS = 0.;
     double SmoothedUndersteerTrim = 0.;
     double SmoothedOffLineCapMps = 0.;
@@ -395,7 +414,6 @@ private:
     double TotalDistanceM = 0.;
     double ActiveGravelFraction = 0.;
     double ActiveMaxTireDebris = 0.;
-    bool bSteep3DCircuit = false;
     bool bHasDriven = false;
 };
 

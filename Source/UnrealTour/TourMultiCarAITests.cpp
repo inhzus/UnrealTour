@@ -766,9 +766,11 @@ bool FTourSpaMultiCarAIUnitTest::RunTest(const FString&)
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     TestEqual(TEXT("Spa survey has 3,502 uniform samples"), SpaSurvey->NumSamples(), 3502);
     TestTrue(TEXT("Spa survey carries 102.2 m vertical relief"), (SpaSurvey->MaxZCm - SpaSurvey->MinZCm) > 10000.0);
-    TestTrue(TEXT("Silverstone preserves 1.0 AiBrakeUseScale while Spa calibrates steep 3D braking"),
-        FMath::IsNearlyEqual(SilverstoneSurvey->AiBrakeUseScale, 1.0, 1.e-6) &&
-        SpaSurvey->AiBrakeUseScale < 0.95 && SpaSurvey->AiBrakeUseScale >= 0.80);
+    TestTrue(TEXT("Silverstone & Spa surveys expose continuous 3D grade/camber/vertical curvature arrays (zero per-circuit brake fudge)"),
+        SilverstoneSurvey->Grade.Num() == SilverstoneSurvey->NumSamples() &&
+        SpaSurvey->Grade.Num() == SpaSurvey->NumSamples() &&
+        SpaSurvey->CamberRad.Num() == SpaSurvey->NumSamples() &&
+        SpaSurvey->VerticalCurvInvM.Num() == SpaSurvey->NumSamples());
 
     FRoute SpaRoad;
     SpaRoad.InitFromSurvey(SpaSurvey);
@@ -1402,8 +1404,10 @@ bool FTourSuzukaMultiCarAIUnitTest::RunTest(const FString&)
         (SuzukaSurvey->MaxZCm - SuzukaSurvey->MinZCm) > 3900.0 && (SuzukaSurvey->MaxZCm - SuzukaSurvey->MinZCm) < 4200.0);
     TestTrue(TEXT("Suzuka crossover is active with >= 6.20 m soffit clearance"),
         SuzukaSurvey->Crossover.bActive && SuzukaSurvey->Crossover.BridgeSoffitClearanceCm >= 620.0);
-    TestTrue(TEXT("Suzuka AiBrakeUseScale in calibrated GT3 band [0.85, 1.00]"),
-        SuzukaSurvey->AiBrakeUseScale >= 0.85 && SuzukaSurvey->AiBrakeUseScale <= 1.00);
+    TestTrue(TEXT("Suzuka survey exposes full 3D grade/camber/vertical curvature arrays for Layer 1 self-calibration"),
+        SuzukaSurvey->Grade.Num() == SuzukaSurvey->NumSamples() &&
+        SuzukaSurvey->CamberRad.Num() == SuzukaSurvey->NumSamples() &&
+        SuzukaSurvey->VerticalCurvInvM.Num() == SuzukaSurvey->NumSamples());
 
     FRoute SuzukaRoad;
     SuzukaRoad.InitFromSurvey(SuzukaSurvey);

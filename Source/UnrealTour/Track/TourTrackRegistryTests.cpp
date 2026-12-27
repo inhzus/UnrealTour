@@ -108,7 +108,6 @@ bool FTourTrackRegistryTest::RunTest(const FString&)
         TestEqual(TEXT("Suzuka direction Figure-8"), FString(SuzukaExact->Direction), FString(TEXT("Figure-8")));
         TestEqual(TEXT("Suzuka corner count 18"), SuzukaExact->CornerCount, 18);
         TestTrue(TEXT("Suzuka length 5807 m"), FMath::IsNearlyEqual(SuzukaExact->LengthM, 5807.0, 0.5));
-        TestTrue(TEXT("Suzuka AiBrakeUseScale 0.94"), FMath::IsNearlyEqual(SuzukaExact->AiBrakeUseScale, 0.94, 1e-6));
         TestEqual(TEXT("Suzuka 6 corner highlights"), SuzukaExact->Highlights.Num(), 6);
     }
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =

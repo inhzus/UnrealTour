@@ -1,4 +1,5 @@
 #include "TourRacingDriver.h"
+#include "AI/TourAIPhysicsCalibrator.h"
 #include "AI/TourAISpatialField.h"
 #include "AI/TourAITrajectorySolver.h"
 #include "Vehicle/Physics/UltraDrive.h"
@@ -6,6 +7,7 @@
 #include "Vehicle/Physics/TourBrakeHardware.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
+#include "Vehicle/Physics/TourVehicle.h"
 #include "Track/CircuitLayout.h"
 #include "Track/TourTrackCache.h"
 #include "Track/TourTrackRegistry.h"
@@ -79,8 +81,10 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-// Version 10u: Suzuka Wave 3 narrow-corridor High-tier V/Base/U iso-pace guard (100% bit-identical on Silverstone & Spa).
-constexpr uint32 AiPlanCacheBuilderVer = 10u;
+// Version 11u: AI 4.0 Wave 1 Layer 1 Physics Self-Calibration (3D camber/grade/vertK, MF6.2/ABS
+// braking envelope, yaw/roll transient curvature-rate bandwidth, 1D Brent Iso-Pace Solver;
+// retires AiBrakeUseScale, bSteep3DCircuit, !bGT3 hacks, IsoPaceTrimScale & NarrowCurvyCorridor).
+constexpr uint32 AiPlanCacheBuilderVer = 27u;
 
 struct FCachedDriverPlanData
 {
@@ -94,6 +98,8 @@ struct FCachedDriverPlanData
     TourAI::FTacticalCircuitGraph CircuitTopology;
     double LineFamilyCornerSpreadMaxM = 0.0;
     double LineFamilyCornerSpreadMedianM = 0.0;
+    double IsoPaceTrimApplied = 1.0;
+    int32 IsoPaceBrentIterations = 0;
 };
 
 FCriticalSection GAiPlanCacheLock;
@@ -123,9 +129,15 @@ uint64 HashVehicleEnvelope64(const FVehicleEnvelope& V, uint64 Seed)
     Add(V.BaseClA); Add(V.BaseCdA); Add(V.BrakeDeltaClA); Add(V.BrakeDeltaCdA);
     Add(V.FullBrakeDeltaClA); Add(V.FullBrakeDeltaCdA);
     Add(V.LoadRefN); Add(V.FrontLoadRefN); Add(V.RearLoadRefN); Add(V.LoadSlope); Add(V.LoadClampMin); Add(V.LoadClampMax);
-    Add(V.Crr); Add(V.CgHeightM); Add(V.WheelbaseM); Add(V.WheelRadiusM);
+    Add(V.Crr); Add(V.CgHeightM); Add(V.WheelbaseM); Add(V.HalfTrackM); Add(V.WheelRadiusM);
     Add(V.StaticFrontShare); Add(V.FrontAeroBalance);
     Add(V.BrakeTorqueFrontNm); Add(V.BrakeTorqueRearNm);
+    Add(V.PeakSlipAngleRad); Add(V.PeakSlipRatio);
+    Add(V.BrakeMu); Add(V.BrakeLoadSlopeFront); Add(V.BrakeLoadSlopeRear);
+    Add(V.FrontCorneringStiffNPerRad); Add(V.RearCorneringStiffNPerRad);
+    Add(V.TransientLatTauS); Add(V.AbsEfficiency); Add(V.AbsHighSpeedSlipLoss);
+    Add(V.BrakeAttackTauS); Add(V.UndersteerGradientRadPerMps2); Add(V.CalibratedBrakeAnticipationS);
+    Add(V.RollStiffnessNmPerRad); Add(V.StaticCamberAvgRad);
     const uint8 Flags = (V.bUltra ? 1u : 0u) | (V.bGT3 ? 2u : 0u);
     Add(Flags);
     Add(V.AvailableDCWatts);
@@ -146,12 +158,6 @@ uint64 HashRouteInputs64(const FRoute& Road,
     H = TourTrackCache::HashBytes64(&N, sizeof(N), H);
     H = TourTrackCache::HashBytes64(&Road.Length, sizeof(Road.Length), H);
     H = TourTrackCache::HashBytes64(&Road.HalfWidth, sizeof(Road.HalfWidth), H);
-    const bool bUse3D = Road.HasNonZeroElevation();
-    const uint8 Flag3D = bUse3D ? 1u : 0u;
-    H = TourTrackCache::HashBytes64(&Flag3D, sizeof(Flag3D), H);
-    const double SurveyBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
-        ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
-    H = TourTrackCache::HashBytes64(&SurveyBrakeScale, sizeof(SurveyBrakeScale), H);
     if (!CenterPointsM.IsEmpty())
         H = TourTrackCache::HashBytes64(CenterPointsM.GetData(), int64(CenterPointsM.Num()) * sizeof(FVector2D), H);
     if (!CenterStationsM.IsEmpty())
@@ -166,13 +172,12 @@ uint64 HashRouteInputs64(const FRoute& Road,
         H = TourTrackCache::HashBytes64(LeftExitKerb.GetData(), int64(LeftExitKerb.Num()) * sizeof(double), H);
     if (!RightExitKerb.IsEmpty())
         H = TourTrackCache::HashBytes64(RightExitKerb.GetData(), int64(RightExitKerb.Num()) * sizeof(double), H);
-    if (bUse3D)
-    {
-        if (!Road.Grades.IsEmpty())
-            H = TourTrackCache::HashBytes64(Road.Grades.GetData(), int64(Road.Grades.Num()) * sizeof(double), H);
-        if (!Road.VerticalCurvInvM.IsEmpty())
-            H = TourTrackCache::HashBytes64(Road.VerticalCurvInvM.GetData(), int64(Road.VerticalCurvInvM.Num()) * sizeof(double), H);
-    }
+    if (Road.Grades.Num() == N)
+        H = TourTrackCache::HashBytes64(Road.Grades.GetData(), int64(Road.Grades.Num()) * sizeof(double), H);
+    if (Road.VerticalCurvInvM.Num() == N)
+        H = TourTrackCache::HashBytes64(Road.VerticalCurvInvM.GetData(), int64(Road.VerticalCurvInvM.Num()) * sizeof(double), H);
+    if (Road.CambersRad.Num() == N)
+        H = TourTrackCache::HashBytes64(Road.CambersRad.GetData(), int64(Road.CambersRad.Num()) * sizeof(double), H);
     return H;
 }
 
@@ -194,7 +199,6 @@ uint64 ComputeDriverPlanKey(uint64 RouteHash, const FVehicleEnvelope& Car, doubl
         H = TourTrackCache::HashBytes64(&InDriverDNA->DefenseCommitment, sizeof(InDriverDNA->DefenseCommitment), H);
         H = TourTrackCache::HashBytes64(&InDriverDNA->PressureComposure, sizeof(InDriverDNA->PressureComposure), H);
         H = TourTrackCache::HashBytes64(&InDriverDNA->TireManagement, sizeof(InDriverDNA->TireManagement), H);
-        H = TourTrackCache::HashBytes64(&InDriverDNA->IsoPaceTrimScale, sizeof(InDriverDNA->IsoPaceTrimScale), H);
     }
     return H;
 }
@@ -271,7 +275,9 @@ bool SerializeDriverPlanData(const FCachedDriverPlanData& Data, TArray<uint8>& O
             int64(NumStraights) * sizeof(TourAI::FTacticalStraightNode));
     double SpreadMax = Data.LineFamilyCornerSpreadMaxM;
     double SpreadMed = Data.LineFamilyCornerSpreadMedianM;
-    Ar << SpreadMax << SpreadMed;
+    double IsoTrim = Data.IsoPaceTrimApplied;
+    int32 IsoIters = Data.IsoPaceBrentIterations;
+    Ar << SpreadMax << SpreadMed << IsoTrim << IsoIters;
     return !Ar.IsError();
 }
 
@@ -294,7 +300,7 @@ bool DeserializeDriverPlanData(const TArray<uint8>& Bytes, double RoadHalfWidthC
         return false;
     const int64 NeedBytes = int64(NumCorners) * int64(sizeof(TourAI::FTacticalCornerNode))
         + int64(NumStraights) * int64(sizeof(TourAI::FTacticalStraightNode))
-        + 2 * int64(sizeof(double));
+        + 3 * int64(sizeof(double)) + int64(sizeof(int32));
     if (Ar.TotalSize() - Ar.Tell() < NeedBytes) return false;
     OutData.CircuitTopology.Corners.SetNumUninitialized(NumCorners);
     if (NumCorners > 0)
@@ -302,7 +308,8 @@ bool DeserializeDriverPlanData(const TArray<uint8>& Bytes, double RoadHalfWidthC
     OutData.CircuitTopology.Straights.SetNumUninitialized(NumStraights);
     if (NumStraights > 0)
         Ar.Serialize(OutData.CircuitTopology.Straights.GetData(), int64(NumStraights) * sizeof(TourAI::FTacticalStraightNode));
-    Ar << OutData.LineFamilyCornerSpreadMaxM << OutData.LineFamilyCornerSpreadMedianM;
+    Ar << OutData.LineFamilyCornerSpreadMaxM << OutData.LineFamilyCornerSpreadMedianM
+       << OutData.IsoPaceTrimApplied << OutData.IsoPaceBrentIterations;
     if (Ar.IsError()) return false;
 
     const int32 N = OutData.SharedPlan.Samples.Num();
@@ -377,23 +384,15 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
     const TourAI::FDriverDNA LocalDNA = InDriverDNA
         ? *InDriverDNA
         : TourAI::FDriverDNA::ForArchetype(TourAI::FDriverDNA::FromLegacyPersonality(uint8(InPersonality)));
-    FAIDifficultyProfile LocalProfile = FAIDifficultyProfile::ForDifficulty(InDifficulty).ApplyDriverDNA(LocalDNA);
-    if (Vehicle.bGT3)
-    {
-        const double TrackBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
-            ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
-        LocalProfile.BrakeUse *= TrackBrakeScale;
-    }
-    else
-    {
-        LocalProfile.LateralUse *= 0.945;
-        LocalProfile.BrakeUse *= 0.940;
-        LocalProfile.DownforceUse *= 0.930;
-    }
+    const FAIDifficultyProfile BasisTier = FAIDifficultyProfile::ForDifficulty(InDifficulty);
+    const FAIDifficultyProfile LocalProfile = BasisTier.ApplyDriverDNA(LocalDNA);
 
     const double MaxSpeedMps = SolveTopSpeedMps(Vehicle, CapKph);
     const TourBrakePlanner::FBrakeEnvelope Env = Vehicle.BuildBrakeEnvelope();
-    const bool bUse3D = Road.HasNonZeroElevation();
+    const int32 NCenter = CenterPointsM.Num();
+    const TArray<double>* GradesPtr = (Road.Grades.Num() == NCenter) ? &Road.Grades : nullptr;
+    const TArray<double>* VertKPtr = (Road.VerticalCurvInvM.Num() == NCenter) ? &Road.VerticalCurvInvM : nullptr;
+    const TArray<double>* CamberPtr = (Road.CambersRad.Num() == NCenter) ? &Road.CambersRad : nullptr;
     const TourBrakePlanner::FSpeedProfileConfig SpeedCfg = LocalProfile.ToSpeedConfig(0.);
 
     TSharedRef<FCachedDriverPlanData, ESPMode::ThreadSafe> Built = MakeShared<FCachedDriverPlanData, ESPMode::ThreadSafe>();
@@ -405,20 +404,20 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
     {
         Built->LineFamilyCornerSpreadMaxM = 0.0;
         Built->LineFamilyCornerSpreadMedianM = 0.0;
+        Built->IsoPaceTrimApplied = 1.0;
+        Built->IsoPaceBrentIterations = 0;
         Built->SharedPlan = TourBrakePlanner::BuildRouteBrakePlan(
             CenterPointsM, CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb,
             Env, LocalProfile.ToLineConfig(Vehicle.HalfWidth), SpeedCfg,
             [&Vehicle](double V) { return Vehicle.Drive(V); },
             [&Vehicle](double V) { return Vehicle.Resistance(V); },
             MaxSpeedMps,
-            bUse3D ? &Road.Grades : nullptr,
-            bUse3D ? &Road.VerticalCurvInvM : nullptr,
-            &LeftExitKerb, &RightExitKerb);
+            GradesPtr, VertKPtr,
+            &LeftExitKerb, &RightExitKerb,
+            CamberPtr);
     }
     else
     {
-        // Track-adaptive corridor: preserve full surveyed width without hardcoded 4.86 m / 1.18 m shrinkage.
-        const FAIDifficultyProfile BasisTier = FAIDifficultyProfile::ForDifficulty(InDifficulty);
         const TSharedRef<const TourAI::FCircuitLineFamilyBasis> Basis =
             TourAI::FTourAITrajectorySolver::GetOrBuildLineFamilyBasis(
                 CenterPointsM, CenterStationsM, HalfWidthsM, LeftApexKerb, RightApexKerb,
@@ -446,8 +445,7 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                 [&Vehicle](double V) { return Vehicle.Drive(V); },
                 [&Vehicle](double V) { return Vehicle.Resistance(V); },
                 MaxSpeedMps, SolvedV, SolvedA,
-                bUse3D ? &Road.Grades : nullptr,
-                bUse3D ? &Road.VerticalCurvInvM : nullptr);
+                GradesPtr, VertKPtr, CamberPtr, &SignedK);
 
             TourBrakePlanner::FRouteBrakePlan OutPlan;
             OutPlan.Envelope = Env;
@@ -464,8 +462,9 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                 S.LateralOffsetM = OffsM[I];
                 S.SignedCurvatureInvM = SignedK[I];
                 S.CurvatureInvM = AbsK[I];
-                S.Grade = (bUse3D && Road.Grades.IsValidIndex(I)) ? Road.Grades[I] : 0.0;
-                S.VerticalCurvInvM = (bUse3D && Road.VerticalCurvInvM.IsValidIndex(I)) ? Road.VerticalCurvInvM[I] : 0.0;
+                S.Grade = (GradesPtr && GradesPtr->IsValidIndex(I)) ? (*GradesPtr)[I] : 0.0;
+                S.VerticalCurvInvM = (VertKPtr && VertKPtr->IsValidIndex(I)) ? (*VertKPtr)[I] : 0.0;
+                S.CamberRad = (CamberPtr && CamberPtr->IsValidIndex(I)) ? (*CamberPtr)[I] : 0.0;
                 S.TargetSpeedMps = SolvedV.IsValidIndex(I) ? SolvedV[I] : 0.0;
                 S.PlannedAccelMps2 = SolvedA.IsValidIndex(I) ? SolvedA[I] : 0.0;
                 S.bBrakingZone = S.PlannedAccelMps2 <= SCfg.BrakingAccelThresholdMps2;
@@ -475,82 +474,103 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
             return OutPlan;
         };
 
-        Built->SharedPlan = BuildPlanFromPoints(BlendedPtsM, BlendedOffsetsM, BlendedSignedK, SpeedCfg);
-        FAIDifficultyProfile RefBaseProfile = BasisTier;
-        if (Vehicle.bGT3)
+        TopoBasePlan = BuildPlanFromPoints(Basis->BasePointsM, Basis->BaseOffsetsM, Basis->BaseSignedCurvInvM,
+            BasisTier.ToSpeedConfig(0.));
+        bHaveSeparateTopoPlan = TopoBasePlan.IsValid();
+
+        // AI 4.0 Layer 1: Deterministic 1D Brent Iso-Pace Calibrator (RFC Section 2.1.3).
+        // Solves analytically for the single dimensionless friction-circle trim alpha_iso so every
+        // V / Base / U Driver DNA archetype achieves authentic FIA GT3 iso-pace parity on ANY
+        // circuit geometry with ZERO manual lookup tables and ZERO circuit-specific thresholds!
+        TourBrakePlanner::FSpeedProfileConfig FinalSpeedCfg = SpeedCfg;
+        const bool bIsNeutralBase = (LocalDNA.Archetype == TourAI::EDriverArchetype::Balanced
+            && FMath::Abs(LocalDNA.LineStyleVU) < 1.e-4);
+        if (bHaveSeparateTopoPlan && !bIsNeutralBase)
         {
-            const double TrackBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
-                ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
-            RefBaseProfile.BrakeUse *= TrackBrakeScale;
+            const double BaseLapS = TourAI::FTourAIPhysicsCalibrator::IntegratePlanLapTimeS(TopoBasePlan);
+            const double TargetFrac = TourAI::FTourAIPhysicsCalibrator::ComputeDnaTargetPaceOffsetFrac(LocalDNA);
+            const double TargetLapS = BaseLapS * (1.0 + TargetFrac);
+
+            const int32 NPts = BlendedPtsM.Num();
+            TArray<double> BlendedAbsK;
+            BlendedAbsK.SetNum(NPts);
+            for (int32 I = 0; I < NPts; ++I) BlendedAbsK[I] = FMath::Abs(BlendedSignedK[I]);
+
+            // [Physical] Tire friction-circle utilization ceilings preserving clean pack margin for
+            // dirty air (-12.9% aero), slipstream overspeed & flash heating while keeping V-vs-U >= 0.45 m.
+            const double MaxLatUseCeil = (InDifficulty == EAIDifficulty::High) ? 0.950 : 0.945;
+            const double MaxBrkUseCeil = (InDifficulty == EAIDifficulty::High) ? 0.952 : 0.980;
+            auto MakeTrimmedCfg = [&](double AlphaTrim) -> TourBrakePlanner::FSpeedProfileConfig
+            {
+                TourBrakePlanner::FSpeedProfileConfig C = SpeedCfg;
+                C.LateralUse = FMath::Clamp(SpeedCfg.LateralUse * AlphaTrim, 0.60, MaxLatUseCeil);
+                C.BrakeUse = FMath::Clamp(SpeedCfg.BrakeUse * AlphaTrim, 0.60, MaxBrkUseCeil);
+                // Preserve rear-axle corner-exit traction reserve (never push ThrottleGripUse > 0.960 on High).
+                C.ThrottleGripUse = FMath::Clamp(SpeedCfg.ThrottleGripUse * AlphaTrim, 0.65, 0.960);
+                return C;
+            };
+
+            TArray<double> TrialV, TrialA;
+            const TourAI::FIsoPaceSolveResult IsoRes = TourAI::FTourAIPhysicsCalibrator::SolveIsoPaceTrimBrent(
+                TargetLapS,
+                [&](double AlphaTrim) -> double
+                {
+                    const TourBrakePlanner::FSpeedProfileConfig TrialCfg = MakeTrimmedCfg(AlphaTrim);
+                    TourBrakePlanner::SolveSpeedProfile(
+                        BlendedPtsM, BlendedAbsK, Env, TrialCfg,
+                        [&Vehicle](double V) { return Vehicle.Drive(V); },
+                        [&Vehicle](double V) { return Vehicle.Resistance(V); },
+                        MaxSpeedMps, TrialV, TrialA,
+                        GradesPtr, VertKPtr, CamberPtr, &BlendedSignedK);
+                    return TourAI::FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(BlendedPtsM, TrialV);
+                },
+                0.945, 1.045, 0.005, 10);
+
+            FinalSpeedCfg = MakeTrimmedCfg(IsoRes.UtilizationTrim);
+            Built->IsoPaceTrimApplied = IsoRes.UtilizationTrim;
+            Built->IsoPaceBrentIterations = IsoRes.IterationsUsed;
+
+            // Stage 2 (purely physics-triggered, zero circuit thresholds!): if Stage 1 hit the physical
+            // tire-grip ceiling (ResidualS > 0.05 s because the requested |LineStyleVU| deviation incurs
+            // more geometric curvature penalty on a narrow/technical road than safe tire grip can recover),
+            // run 1D Brent on dimensionless line-style amplitude beta in [0.65, 1.00] at the grip ceiling
+            // so every archetype hits exact iso-pace parity while preserving >= 65% V-vs-U visual separation!
+            if (IsoRes.ResidualS > 0.05 && FMath::Abs(LocalDNA.LineStyleVU) > 0.05)
+            {
+                TArray<FVector2D> BetaPtsM;
+                TArray<double> BetaOffsM, BetaSignedK, BetaAbsK;
+                const TourAI::FIsoPaceSolveResult BetaRes = TourAI::FTourAIPhysicsCalibrator::SolveIsoPaceTrimBrent(
+                    TargetLapS,
+                    [&](double BetaAmp) -> double
+                    {
+                        TourAI::FTourAITrajectorySolver::BlendLineFamily(
+                            *Basis, LocalDNA.LineStyleVU * BetaAmp, BetaPtsM, BetaOffsM, BetaSignedK);
+                        const int32 NB = BetaPtsM.Num();
+                        BetaAbsK.SetNum(NB);
+                        for (int32 I = 0; I < NB; ++I) BetaAbsK[I] = FMath::Abs(BetaSignedK[I]);
+                        TourBrakePlanner::SolveSpeedProfile(
+                            BetaPtsM, BetaAbsK, Env, FinalSpeedCfg,
+                            [&Vehicle](double V) { return Vehicle.Drive(V); },
+                            [&Vehicle](double V) { return Vehicle.Resistance(V); },
+                            MaxSpeedMps, TrialV, TrialA,
+                            GradesPtr, VertKPtr, CamberPtr, &BetaSignedK);
+                        return TourAI::FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(BetaPtsM, TrialV);
+                    },
+                    0.65, 1.00, 0.005, 8);
+
+                TourAI::FTourAITrajectorySolver::BlendLineFamily(
+                    *Basis, LocalDNA.LineStyleVU * BetaRes.UtilizationTrim,
+                    BlendedPtsM, BlendedOffsetsM, BlendedSignedK);
+                Built->IsoPaceBrentIterations = FMath::Min(10, IsoRes.IterationsUsed + BetaRes.IterationsUsed);
+            }
         }
         else
         {
-            RefBaseProfile.LateralUse *= 0.945;
-            RefBaseProfile.BrakeUse *= 0.940;
-            RefBaseProfile.DownforceUse *= 0.930;
+            Built->IsoPaceTrimApplied = 1.0;
+            Built->IsoPaceBrentIterations = 0;
         }
-        TopoBasePlan = BuildPlanFromPoints(Basis->BasePointsM, Basis->BaseOffsetsM, Basis->BaseSignedCurvInvM,
-            RefBaseProfile.ToSpeedConfig(0.));
-        bHaveSeparateTopoPlan = TopoBasePlan.IsValid();
 
-        // Circuit-agnostic High-tier V/Base/U iso-pace guard for narrow technical corridors:
-        // On narrow high-curvature circuits (BaseRmsK / MeanHalfWidthM > 0.00115 m^-2, e.g. Suzuka
-        // 0.00786 / 6.0 = 0.00131 vs Silverstone 0.00104 and Spa 0.00088), large |LineStyleVU|
-        // deviations from the minimum-curvature QP line can incur > 0.50 s/lap geometric cost.
-        // Gently tapering |LineStyleVU| (preserving >= 0.72x visual V-vs-U separation so p75 >= 0.50 m
-        // and max >= 0.75 m) keeps all 7 GT3 archetypes inside [0.20, 0.50] s/lap while remaining
-        // strictly inactive (100% bit-identical) on Silverstone, Spa, and Medium/Low tiers.
-        double BaseRmsK = 0.0;
-        if (Basis->BaseSignedCurvInvM.Num() > 0)
-        {
-            double SumK2 = 0.0;
-            for (const double K : Basis->BaseSignedCurvInvM) SumK2 += K * K;
-            BaseRmsK = FMath::Sqrt(SumK2 / double(Basis->BaseSignedCurvInvM.Num()));
-        }
-        double MeanHalfWidthM = 7.0;
-        if (HalfWidthsM.Num() > 0)
-        {
-            double SumW = 0.0;
-            for (const double W : HalfWidthsM) SumW += W;
-            MeanHalfWidthM = FMath::Max(3.0, SumW / double(HalfWidthsM.Num()));
-        }
-        constexpr double NarrowCurvyCorridorThresholdInvM2 = 0.00115; // [Tuned] m^-2: above Spa (0.00088) & Silverstone (0.00104), catches narrow technical circuits (Suzuka 0.00131)
-        const bool bNarrowTechnicalCorridor = (BaseRmsK / MeanHalfWidthM) > NarrowCurvyCorridorThresholdInvM2;
-
-        if (bNarrowTechnicalCorridor && InDifficulty == EAIDifficulty::High && bHaveSeparateTopoPlan && FMath::Abs(LocalDNA.LineStyleVU) > 0.05)
-        {
-            auto EstPlanLapS = [](const TourBrakePlanner::FRouteBrakePlan& P) -> double
-            {
-                const int32 NS = P.Samples.Num();
-                if (NS < 3) return 0.0;
-                double LapS = 0.0;
-                for (int32 I = 0; I < NS; ++I)
-                {
-                    const int32 Next = (I + 1) % NS;
-                    const double SegM = (P.Samples[Next].PointM - P.Samples[I].PointM).Size();
-                    const double VAvg = FMath::Max(5.0, 0.5 * (P.Samples[I].TargetSpeedMps + P.Samples[Next].TargetSpeedMps));
-                    LapS += SegM / VAvg;
-                }
-                return LapS;
-            };
-            constexpr double StyleExcessLapPenaltyTriggerS = 0.46; // [Tuned] s: catches high-curvature circuits (>0.46 s excess) cleanly
-            constexpr double StyleTargetLapPenaltyS        = 0.39; // [Tuned] s: preserves authentic FIA GT3 0.35-0.48 s archetype spread & pack racing
-            constexpr double StyleMinTaperScale            = 0.72; // [Tuned] -: keeps V-vs-U separation well above 0.45 m p75 / 0.65 m max
-            const double BaseLapS = EstPlanLapS(TopoBasePlan);
-            const double StyleLapS = EstPlanLapS(Built->SharedPlan);
-            const double ExcessS = StyleLapS - BaseLapS;
-            if (BaseLapS > 30.0 && ExcessS > StyleExcessLapPenaltyTriggerS)
-            {
-                const double TaperScale = FMath::Clamp(
-                    FMath::Sqrt(StyleTargetLapPenaltyS / ExcessS), StyleMinTaperScale, 1.0);
-                const double TaperedVU = LocalDNA.LineStyleVU * TaperScale;
-                TArray<FVector2D> TaperPtsM;
-                TArray<double> TaperOffsM, TaperSignedK;
-                TourAI::FTourAITrajectorySolver::BlendLineFamily(
-                    *Basis, TaperedVU, TaperPtsM, TaperOffsM, TaperSignedK);
-                Built->SharedPlan = BuildPlanFromPoints(TaperPtsM, TaperOffsM, TaperSignedK, SpeedCfg);
-            }
-        }
+        Built->SharedPlan = BuildPlanFromPoints(BlendedPtsM, BlendedOffsetsM, BlendedSignedK, FinalSpeedCfg);
     }
 
     const int32 N = Built->SharedPlan.Samples.Num();
@@ -835,8 +855,7 @@ FAIPersonalityProfile FAIPersonalityProfile::ForDriverDNA(const TourAI::FDriverD
     // Preserve exact Balanced / ApexHunter / PrecisionPace legacy contracts while smoothly
     // mapping all 6 orthogonal DNA axes across all 8 FIA GT3 archetypes.
     if (DNA.Archetype == TourAI::EDriverArchetype::Balanced
-        && FMath::Abs(DNA.LineStyleVU) < 1.e-4
-        && FMath::IsNearlyEqual(DNA.IsoPaceTrimScale, 1.0, 1.e-6))
+        && FMath::Abs(DNA.LineStyleVU) < 1.e-4)
     {
         return ForPersonality(EAIPersonality::Balanced);
     }
@@ -851,24 +870,19 @@ FAIPersonalityProfile FAIPersonalityProfile::ForDriverDNA(const TourAI::FDriverD
     const double TireMgmt = FMath::Clamp(DNA.TireManagement, 0.0, 1.0);
 
     // Geometry modifiers (coupled with V/Base/U basis line solver).
-    // Default AI strictly hugs dry asphalt inside the white line with 0.00 m kerb riding;
-    // future aggressive AI archetypes opt in cleanly via non-zero kerb deltas.
     P.EdgeMarginDeltaM = 0.00;
     P.ApexKerbDeltaM = 0.00;
     P.ExitKerbDeltaM = 0.00;
     P.ExitCurvatureWeightDelta = Style * 0.12;
 
-    // Friction-circle braking, cornering & traction trade-offs (iso-pace tight GT3 pack spread):
-    // Late-brakers (high BrakeAggression) brake deeper & trail harder; smooth/momentum drivers
-    // (low BrakeAggression, U-line) carry slightly higher rolling mid-corner & exit grip.
-    // Compensate the slight curvature delta of V/U lines relative to the minimum-curvature Base line
-    // purely within real tire friction-circle utilization so all 7 AI rivals stay tightly within 0.20-0.50 s/lap!
+    // Pure driving-style friction-circle trade-offs (zero manual iso-pace fudge tables!):
+    // Late-brakers (high BrakeAggression) brake deeper & trail harder; smooth momentum drivers
+    // brake slightly earlier and carry smooth rolling corner speed & exit traction.
+    // Clean-air lap-time parity across ANY circuit is solved analytically by Layer 1's 1D Brent solver.
     const double BrakeDelta = Brake - 0.68; // [-0.68 .. +0.32]
-    const double Trim = FMath::Clamp(DNA.IsoPaceTrimScale, 0.985, 1.030);
-    const double LineGeoComp = 0.0115 * FMath::Abs(Style) + 0.0115 * FMath::Max(0.0, Style);
-    P.BrakeUseScale = FMath::Clamp((1.0 + BrakeDelta * 0.24 + 0.025 * FMath::Max(0.0, Style)) * Trim, 0.915, 1.080);
-    P.LateralUseScale = FMath::Clamp((1.0 - BrakeDelta * 0.020 + LineGeoComp) * Trim, 0.980, 1.062);
-    P.ThrottleGripUseScale = FMath::Clamp((1.0 - BrakeDelta * 0.035 + 0.014 * FMath::Abs(Style)) * Trim, 0.955, 1.080);
+    P.BrakeUseScale = FMath::Clamp(1.0 + BrakeDelta * 0.18 + 0.015 * FMath::Max(0.0, Style), 0.915, 1.060);
+    P.LateralUseScale = FMath::Clamp(1.0 - BrakeDelta * 0.015, 0.980, 1.020);
+    P.ThrottleGripUseScale = FMath::Clamp(1.0 - BrakeDelta * 0.025, 0.960, 1.030);
     P.TrailBrakeExponentDelta = FMath::Clamp(-BrakeDelta * 0.62, -0.18, 0.20);
 
     // Closed-loop pedal & steering shaping.
@@ -938,7 +952,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         P.CorridorBlend = LowCorridorBlend;
         P.CurvatureRateWeight = LowCurvatureRateWeight;
         P.LateralUse = 0.72;
-        P.BrakeUse = 0.72;
+        P.BrakeUse = 0.74;
         P.DownforceUse = 0.60;
         P.ThrottleGripUse = 0.76;
         P.TrailBrakeExponent = 1.35;
@@ -977,7 +991,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         P.CorridorBlend = HighCorridorBlend;
         P.CurvatureRateWeight = HighCurvatureRateWeight;
         P.LateralUse = 0.920;
-        P.BrakeUse = 0.930;
+        P.BrakeUse = 0.935;
         P.DownforceUse = 0.96;
         P.ThrottleGripUse = 0.96;
         P.TrailBrakeExponent = 0.50;
@@ -1015,7 +1029,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficult
         P.CorridorBlend = MediumCorridorBlend;
         P.CurvatureRateWeight = MediumCurvatureRateWeight;
         P.LateralUse = 0.865;
-        P.BrakeUse = 0.90;
+        P.BrakeUse = 0.92;
         P.DownforceUse = 0.90;
         P.ThrottleGripUse = 0.91;
         P.TrailBrakeExponent = 0.72;
@@ -1056,7 +1070,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyPersonality(EAIPersonality Perso
     Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.75);
     Out.ExitKerbAllowanceM = FMath::Clamp(ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, 0.55);
     Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.10, 0.85);
-    const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.946 : 0.960;
+    constexpr double MaxTierBrakeUse = 0.980;
     Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, MaxTierBrakeUse);
     const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.944 : 0.960;
     Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, MaxTierLatUse);
@@ -1079,8 +1093,7 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyDriverDNA(const TourAI::FDriverD
 {
     // Pure neutral Balanced DNA preserves solo High/Medium/Low bit-for-bit!
     if (DNA.Archetype == TourAI::EDriverArchetype::Balanced
-        && FMath::Abs(DNA.LineStyleVU) < 1.e-4
-        && FMath::IsNearlyEqual(DNA.IsoPaceTrimScale, 1.0, 1.e-6))
+        && FMath::Abs(DNA.LineStyleVU) < 1.e-4)
     {
         return *this;
     }
@@ -1094,9 +1107,9 @@ FAIDifficultyProfile FAIDifficultyProfile::ApplyDriverDNA(const TourAI::FDriverD
     Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.75);
     Out.ExitKerbAllowanceM = FMath::Clamp(ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, 0.55);
     Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.10, 0.85);
-    const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.946 : 0.960;
+    const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.950 : 0.980;
     Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, MaxTierBrakeUse);
-    const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.952 : 0.960;
+    const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.950 : 0.955;
     Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, MaxTierLatUse);
     Out.ThrottleGripUse = FMath::Clamp(ThrottleGripUse * Mod.ThrottleGripUseScale, 0.70, 0.990);
     Out.TrailBrakeExponent = FMath::Clamp(TrailBrakeExponent + Mod.TrailBrakeExponentDelta, 0.45, 1.50);
@@ -1126,12 +1139,29 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     Mass = FSpec::Mass;
     WheelRadiusM = FSpec::Radius;
     WheelbaseM = 3.0;
+    HalfTrackM = 0.85;
     CgHeightM = 0.45;
     StaticFrontShare = 1.45 / 3.0;
     FrontAeroBalance = 0.44;
     BaseClA = FSpec::DownArea;
     BaseCdA = FSpec::CdA;
     Crr = FSpec::Crr;
+    PeakSlipAngleRad = FSpec::PeakAngle;
+    PeakSlipRatio = FSpec::PeakSlip;
+    // Physical roll stiffness K_phi & static camber directly from TourVehicle production suspension constants.
+    {
+        const double T2 = HalfTrackM * HalfTrackM;
+        const double WheelK = TourVehicle::WheelRateBase * TourVehicle::MassScale;
+        const double ArbF = TourVehicle::AntiRollFrontBase * TourVehicle::MassScale;
+        const double ArbR = TourVehicle::AntiRollRearBase * TourVehicle::MassScale;
+        RollStiffnessNmPerRad = 2.0 * (WheelK + WheelK) * T2 + 4.0 * (ArbF + ArbR) * T2;
+        StaticCamberAvgRad = 0.0; // Road alignment static camber
+    }
+    BrakeMu = 0.;
+    BrakeLoadSlopeFront = -1.;
+    BrakeLoadSlopeRear = -1.;
+    FrontCorneringStiffNPerRad = 0.;
+    RearCorneringStiffNPerRad = 0.;
     Rolling = FSpec::Crr * Mass * FSpec::Gravity;
     Damping = 0.;
     Drag = TourUltra::Drag(1.) + FSpec::Crr * Downforce(1.);
@@ -1155,6 +1185,27 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
         BrakeTorqueFrontNm = 4500.;
         BrakeTorqueRearNm = 2500.;
         BrakeForce = 2. * (4500. + 2500.) / FSpec::Radius;
+        TourAI::FVehiclePhysicsInput CompatIn;
+        CompatIn.MassKg = Mass;
+        CompatIn.WheelbaseM = WheelbaseM;
+        CompatIn.HalfTrackM = HalfTrackM;
+        CompatIn.StaticCgHeightM = CgHeightM;
+        CompatIn.StaticFrontShare = StaticFrontShare;
+        CompatIn.FrontAeroBalance = FrontAeroBalance;
+        CompatIn.BaseClA = BaseClA;
+        CompatIn.LateralMu = Grip;
+        CompatIn.PeakSlipAngleRad = PeakSlipAngleRad;
+        CompatIn.PeakSlipRatio = PeakSlipRatio;
+        CompatIn.bAbsEnabled = false;
+        const TourAI::FVehicleCalibrationResult Calib = TourAI::FTourAIPhysicsCalibrator::CalibrateVehicle(CompatIn);
+        CgHeightM = Calib.DynamicCgHeightM;
+        FrontCorneringStiffNPerRad = Calib.FrontCorneringStiffNPerRad;
+        RearCorneringStiffNPerRad = Calib.RearCorneringStiffNPerRad;
+        TransientLatTauS = Calib.TransientLatTauS;
+        AbsEfficiency = Calib.AbsEfficiency;
+        AbsHighSpeedSlipLoss = Calib.AbsHighSpeedSlipLoss;
+        UndersteerGradientRadPerMps2 = Calib.UndersteerGradientRadPerMps2;
+        CalibratedBrakeAnticipationS = Calib.BrakeAnticipationBaseS;
         return;
     }
 
@@ -1171,6 +1222,7 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     LoadSlope = Profile.Compound.LoadSlope;
     LoadClampMin = Profile.Compound.LoadClampMin;
     LoadClampMax = Profile.Compound.LoadClampMax;
+    PeakSlipRatio = Profile.Compound.PeakSlipRatio;
     // [Rationale] Active braking aero builds with 120 ms actuator lag and retracts during
     // partial-pedal trail-braking; budget 60% effective delta-ClA/CdA in the AI speed planner
     // so heavy high-speed braking zones stay 100% physically achievable without overshoot.
@@ -1182,6 +1234,39 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
     BrakeDeltaCdA = FullBrakeDeltaCdA * ActiveAeroBrakePlanFraction;
     BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(Profile.Hardware, true);
     BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(Profile.Hardware, false);
+    BrakeAttackTauS = Profile.Hardware.Master.AttackTauS;
+
+    // AI 4.0 Layer 1 physics self-calibration from real SI chassis, tire, aero & ABS hardware specs.
+    TourAI::FVehiclePhysicsInput PhysIn;
+    PhysIn.MassKg = Mass;
+    PhysIn.WheelbaseM = WheelbaseM;
+    PhysIn.HalfTrackM = HalfTrackM;
+    PhysIn.StaticCgHeightM = CgHeightM;
+    PhysIn.StaticFrontShare = StaticFrontShare;
+    PhysIn.FrontAeroBalance = FrontAeroBalance;
+    PhysIn.BaseClA = BaseClA;
+    PhysIn.LateralMu = Grip;
+    PhysIn.PeakSlipAngleRad = PeakSlipAngleRad;
+    PhysIn.PeakSlipRatio = PeakSlipRatio;
+    PhysIn.bAbsEnabled = Profile.Controller.Abs.bEnabled;
+    PhysIn.BrakeAttackTauS = BrakeAttackTauS;
+    PhysIn.AbsTargetSlip = Profile.Controller.Abs.TargetSlip;
+    PhysIn.AbsLowSlip = Profile.Controller.Abs.LowSlip;
+    PhysIn.AbsHighSlip = Profile.Controller.Abs.HighSlip;
+    PhysIn.AbsApplyRatePerS = Profile.Controller.Abs.ApplyRatePerS;
+    PhysIn.AbsReleaseRatePerS = Profile.Controller.Abs.ReleaseRatePerS;
+    PhysIn.AbsHighSpeedSlipReduction = Profile.Controller.Abs.HighSpeedSlipReduction;
+    PhysIn.AbsHighSpeedRefMps = Profile.Controller.Abs.HighSpeedRefMps;
+    const TourAI::FVehicleCalibrationResult Calib = TourAI::FTourAIPhysicsCalibrator::CalibrateVehicle(PhysIn);
+    CgHeightM = Calib.DynamicCgHeightM;
+    FrontCorneringStiffNPerRad = Calib.FrontCorneringStiffNPerRad;
+    RearCorneringStiffNPerRad = Calib.RearCorneringStiffNPerRad;
+    TransientLatTauS = Calib.TransientLatTauS;
+    AbsEfficiency = Calib.AbsEfficiency;
+    AbsHighSpeedSlipLoss = Calib.AbsHighSpeedSlipLoss;
+    UndersteerGradientRadPerMps2 = Calib.UndersteerGradientRadPerMps2;
+    CalibratedBrakeAnticipationS = Calib.BrakeAnticipationBaseS;
+
     const TourBrakePlanner::FBrakeEnvelope Env = BuildBrakeEnvelope();
     const double PeakDecel = TourBrakePlanner::DecelAtSpeed(Env, 80., 1.).DecelMps2;
     BrakeForce = Mass * FMath::Max(6., PeakDecel);
@@ -1189,9 +1274,8 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
 
 void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& State)
 {
-    // Physics-coupled Huracan GT3 envelope: 470 kW / 570 Nm V10, 42/58 rear-drive,
-    // Pirelli DHE slicks, fixed-wing high downforce (ClA 2.40, CdA 0.95), and
-    // FIA cast-iron Brembo 6-piston / 4-piston brake hardware.
+    // Physics-coupled GT3 envelope derived purely from TourUltra::FVehicleState SI parameters
+    // (zero per-car VehicleId branches, zero hardcoded CG or understeer overrides).
     const auto& E = State.Profile;
     bUltra = true;
     bGT3 = true;
@@ -1200,18 +1284,12 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     const double WetFactor = State.BrakeControllerConfig.bWetMode ? .78 : 1.;
     Grip = Compound.DryMu * GripScale * WetFactor;
     DriveGrip = Grip;
-    // Physical rear axle static share (58%) paired with rear aero downforce & dynamic squat in solver.
     DrivenGripFraction = 1. - E.StaticFrontShare;
     AvailableDCWatts = 0.;
     const double R = FMath::Max(.05, E.WheelRadiusForCorner(2));
     WheelRadiusM = R;
     WheelbaseM = E.WheelbaseM;
-    // Per-vehicle dynamic race planner CG height (-0.04 m aero-compressed drop from static CG;
-    // preserves exact calibrated 0.38 m Huracan GT3 baseline while giving 992 boxer its 0.37 m CG).
-    static constexpr double Gt3PlannerDynamicCgOffsetM = 0.04; // m, [Estimated] aero-compressed CG drop for planner
-    CgHeightM = (E.VehicleId == ETourVehicleId::HuracanGt3)
-        ? 0.38
-        : (E.CgHeightM > 0.1 ? FMath::Max(0.25, E.CgHeightM - Gt3PlannerDynamicCgOffsetM) : 0.38);
+    HalfTrackM = E.HalfTrackM > 0.2 ? E.HalfTrackM : 0.85;
     StaticFrontShare = E.StaticFrontShare;
     FrontAeroBalance = E.FrontAeroBalance;
     BaseClA = E.BaseClA;
@@ -1227,6 +1305,41 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     LoadClampMin = Compound.LoadClampMin;
     LoadClampMax = Compound.LoadClampMax;
     Crr = Compound.RollingCrr;
+    PeakSlipAngleRad = 0.122; // ~7.0 deg Pirelli DHE peak slip angle
+    PeakSlipRatio = Compound.PeakSlipRatio;
+    // Physical race suspension roll stiffness K_phi & static negative camber from TourVehicle::FSuspensionSpec.
+    {
+        const TourVehicle::FSuspensionSpec Susp = TourVehicle::FSuspensionSpec::ForVehicle(E.VehicleId);
+        const double T2 = HalfTrackM * HalfTrackM;
+        RollStiffnessNmPerRad = 2.0 * (Susp.FrontWheelRateNPerM + Susp.RearWheelRateNPerM) * T2
+            + 4.0 * (Susp.AntiRollFrontNPerM + Susp.AntiRollRearNPerM) * T2;
+        StaticCamberAvgRad = 0.5 * (Susp.StaticFrontCamberRad + Susp.StaticRearCamberRad);
+    }
+
+    // Extract exact MF6.2 longitudinal braking friction/load-sensitivity & axle cornering stiffnesses.
+    double ExplicitCf = 0.0;
+    double ExplicitCr = 0.0;
+    if (State.bUseTireMF62)
+    {
+        BrakeMu = State.TireMF62Front.PDx1 * GripScale * WetFactor;
+        BrakeLoadSlopeFront = FMath::Max(0.0, -State.TireMF62Front.PDx2);
+        BrakeLoadSlopeRear = FMath::Max(0.0, -State.TireMF62Rear.PDx2);
+        const double StaticFrontWheelN = 0.5 * Mass * 9.81 * StaticFrontShare;
+        const double StaticRearWheelN = 0.5 * Mass * 9.81 * (1.0 - StaticFrontShare);
+        ExplicitCf = TourAI::FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(
+            StaticFrontWheelN, State.TireMF62Front.NominalLoadN,
+            State.TireMF62Front.PKy1, State.TireMF62Front.PKy2, State.TireMF62Front.PKy4);
+        ExplicitCr = TourAI::FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(
+            StaticRearWheelN, State.TireMF62Rear.NominalLoadN,
+            State.TireMF62Rear.PKy1, State.TireMF62Rear.PKy2, State.TireMF62Rear.PKy4);
+    }
+    else
+    {
+        BrakeMu = 0.;
+        BrakeLoadSlopeFront = -1.;
+        BrakeLoadSlopeRear = -1.;
+    }
+
     DriveForce = E.PeakTorqueNm * E.GearRatios[0] * E.FinalDrive * E.DrivetrainEfficiency / R;
     Power = E.PeakPowerW * E.DrivetrainEfficiency;
     Rolling = Compound.RollingCrr * Mass * 9.81;
@@ -1235,6 +1348,43 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     RedlineMps = 2. * UE_DOUBLE_PI * R * E.RedlineRpm / (60. * E.GearRatios[5] * E.FinalDrive);
     BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(State.BrakeControllerConfig.Hardware, true);
     BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(State.BrakeControllerConfig.Hardware, false);
+    BrakeAttackTauS = State.BrakeControllerConfig.Hardware.Master.AttackTauS;
+
+    // AI 4.0 Layer 1 physics self-calibration: derives dynamic CG, yaw/roll tau_lat, ABS efficiency,
+    // hydraulic brake anticipation, and analytical bicycle-model understeer gradient uniformly for all vehicles.
+    TourAI::FVehiclePhysicsInput PhysIn;
+    PhysIn.MassKg = Mass;
+    PhysIn.WheelbaseM = WheelbaseM;
+    PhysIn.HalfTrackM = HalfTrackM;
+    PhysIn.StaticCgHeightM = E.CgHeightM > 0.1 ? E.CgHeightM : 0.42;
+    PhysIn.StaticFrontShare = StaticFrontShare;
+    PhysIn.FrontAeroBalance = FrontAeroBalance;
+    PhysIn.BaseClA = BaseClA;
+    PhysIn.LateralMu = Grip;
+    PhysIn.PeakSlipAngleRad = PeakSlipAngleRad;
+    PhysIn.PeakSlipRatio = PeakSlipRatio;
+    PhysIn.FrontCorneringStiffNPerRad = ExplicitCf;
+    PhysIn.RearCorneringStiffNPerRad = ExplicitCr;
+    PhysIn.bAbsEnabled = State.BrakeControllerConfig.Abs.bEnabled;
+    PhysIn.BrakeAttackTauS = BrakeAttackTauS;
+    PhysIn.AbsTargetSlip = State.BrakeControllerConfig.Abs.TargetSlip;
+    PhysIn.AbsLowSlip = State.BrakeControllerConfig.Abs.LowSlip;
+    PhysIn.AbsHighSlip = State.BrakeControllerConfig.Abs.HighSlip;
+    PhysIn.AbsApplyRatePerS = State.BrakeControllerConfig.Abs.ApplyRatePerS;
+    PhysIn.AbsReleaseRatePerS = State.BrakeControllerConfig.Abs.ReleaseRatePerS;
+    PhysIn.AbsHighSpeedSlipReduction = State.BrakeControllerConfig.Abs.HighSpeedSlipReduction;
+    PhysIn.AbsHighSpeedRefMps = State.BrakeControllerConfig.Abs.HighSpeedRefMps;
+    const TourAI::FVehicleCalibrationResult Calib = TourAI::FTourAIPhysicsCalibrator::CalibrateVehicle(PhysIn);
+
+    CgHeightM = Calib.DynamicCgHeightM;
+    FrontCorneringStiffNPerRad = Calib.FrontCorneringStiffNPerRad;
+    RearCorneringStiffNPerRad = Calib.RearCorneringStiffNPerRad;
+    TransientLatTauS = Calib.TransientLatTauS;
+    AbsEfficiency = Calib.AbsEfficiency;
+    AbsHighSpeedSlipLoss = Calib.AbsHighSpeedSlipLoss;
+    UndersteerGradientRadPerMps2 = Calib.UndersteerGradientRadPerMps2;
+    CalibratedBrakeAnticipationS = Calib.BrakeAnticipationBaseS;
+
     const TourBrakePlanner::FBrakeEnvelope Env = BuildBrakeEnvelope();
     const double PeakDecel = TourBrakePlanner::DecelAtSpeed(Env, 70., 1.).DecelMps2;
     BrakeForce = Mass * FMath::Max(8., PeakDecel);
@@ -1248,6 +1398,15 @@ TourBrakePlanner::FBrakeEnvelope FVehicleEnvelope::BuildBrakeEnvelope() const
     Env.AirDensity = 1.225;
     Env.Mu = FMath::Max(.1, Grip);
     Env.DriveMu = FMath::Max(.1, DriveGrip);
+    Env.BrakeMu = BrakeMu;
+    Env.BrakeLoadSlopeFront = BrakeLoadSlopeFront;
+    Env.BrakeLoadSlopeRear = BrakeLoadSlopeRear;
+    Env.AbsEfficiency = AbsEfficiency;
+    Env.AbsHighSpeedSlipLoss = AbsHighSpeedSlipLoss;
+    Env.TransientLatTauS = TransientLatTauS;
+    Env.HalfTrackM = HalfTrackM;
+    Env.RollStiffnessNmPerRad = RollStiffnessNmPerRad;
+    Env.StaticCamberAvgRad = StaticCamberAvgRad;
     Env.LoadRefN = FMath::Max(100., LoadRefN);
     Env.FrontLoadRefN = (FrontLoadRefN > 1.) ? FrontLoadRefN : 0.;
     Env.RearLoadRefN = (RearLoadRefN > 1.) ? RearLoadRefN : 0.;
@@ -1370,7 +1529,10 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
     SpeedCfg.DownforceUse = TourBrakePlanner::BrakeCueCalibration::PlanDownforceUse;
     SpeedCfg.TrailBrakeExponent = TourBrakePlanner::BrakeCueCalibration::PlanTrailBrakeExponent;
 
-    const bool bUse3D = Road.HasNonZeroElevation();
+    const int32 NCenter = CenterPointsM.Num();
+    const TArray<double>* GradesPtr = (Road.Grades.Num() == NCenter) ? &Road.Grades : nullptr;
+    const TArray<double>* VertKPtr = (Road.VerticalCurvInvM.Num() == NCenter) ? &Road.VerticalCurvInvM : nullptr;
+    const TArray<double>* CamberPtr = (Road.CambersRad.Num() == NCenter) ? &Road.CambersRad : nullptr;
     TSharedRef<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe> Built =
         MakeShared<TourBrakePlanner::FRouteBrakePlan, ESPMode::ThreadSafe>(
             TourBrakePlanner::BuildRouteBrakePlan(
@@ -1379,9 +1541,9 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
                 [&Vehicle](double V) { return Vehicle.Drive(V); },
                 [&Vehicle](double V) { return Vehicle.Resistance(V); },
                 MaxSpeedMps,
-                bUse3D ? &Road.Grades : nullptr,
-                bUse3D ? &Road.VerticalCurvInvM : nullptr,
-                &LeftExitKerb, &RightExitKerb));
+                GradesPtr, VertKPtr,
+                &LeftExitKerb, &RightExitKerb,
+                CamberPtr));
 
     // Pillar 1 (Circuit-Agnostic Bends): store the active circuit's bend windows inside FRouteBrakePlan
     // once at plan build time (falling back to Silverstone only for legacy null-survey unit tests).
@@ -1489,22 +1651,16 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
         : TourAI::FDriverDNA::ForArchetype(TourAI::FDriverDNA::FromLegacyPersonality(uint8(InPersonality)));
     PersonalityProfile = FAIPersonalityProfile::ForDriverDNA(DriverDNA);
     Profile = FAIDifficultyProfile::ForDifficulty(InDifficulty).ApplyDriverDNA(DriverDNA);
-    if (Car.bGT3)
+    if (Car.CalibratedBrakeAnticipationS > 0.01)
     {
-        const double TrackBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
-            ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
-        Profile.BrakeUse *= TrackBrakeScale;
+        // Derive hydraulic brake anticipation directly from vehicle hardware attack tau + pipeline lag
+        // scaled cleanly by skill tier & DNA braking aggression (zero static anticipation tables).
+        const double TierAntScale = (InDifficulty == EAIDifficulty::High)
+            ? 1.15 : ((InDifficulty == EAIDifficulty::Medium) ? 1.35 : 1.75);
+        Profile.BrakeAnticipationS = FMath::Clamp(
+            Car.CalibratedBrakeAnticipationS * TierAntScale * PersonalityProfile.BrakeAnticipationScale,
+            0.065, 0.22);
     }
-    else
-    {
-        // Heavy street-tire road cars (e.g. 2435 kg AWD SU7 Ultra) exhibit stronger transient
-        // load-transfer grip falloff at high-speed S-bends (Becketts) than 1300 kg slick-tire GT3s;
-        // scale planned utilization proportionally while preserving Low < Medium < High monotonicity.
-        Profile.LateralUse *= 0.945;
-        Profile.BrakeUse *= 0.940;
-        Profile.DownforceUse *= 0.930;
-    }
-    bSteep3DCircuit = (Road.MaxZCm - Road.MinZCm) > 2500.0;
     Confidence = 1.;
     SpeedCapKph = CapKph;
     PlanPowerWatts = Car.AvailableDCWatts;
@@ -1518,6 +1674,7 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     FilteredCmdAccelMps2 = 0.;
     FilteredLatAccelMps2 = 0.;
     FilteredFrontSlipAbs = 0.;
+    PrevSideMps = 0.;
     SteadyBrakeTimeS = 0.;
     SmoothedUndersteerTrim = 0.;
     SmoothedOffLineCapMps = 0.;
@@ -1552,6 +1709,16 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     CircuitTopology = Cached->CircuitTopology;
     LineFamilyCornerSpreadMaxM = Cached->LineFamilyCornerSpreadMaxM;
     LineFamilyCornerSpreadMedianM = Cached->LineFamilyCornerSpreadMedianM;
+    IsoPaceTrimApplied = Cached->IsoPaceTrimApplied;
+    IsoPaceBrentIterations = Cached->IsoPaceBrentIterations;
+    // Synchronize runtime Profile utilization with the Brent-calibrated plan so Drive()
+    // friction-ellipse & displaced-arc envelopes match SharedPlan identically.
+    if (SharedPlan.IsValid())
+    {
+        Profile.LateralUse = SharedPlan.SpeedConfig.LateralUse;
+        Profile.BrakeUse = SharedPlan.SpeedConfig.BrakeUse;
+        Profile.ThrottleGripUse = SharedPlan.SpeedConfig.ThrottleGripUse;
+    }
 }
 
 void FRacingDriver::SetPowerBudget(double Watts)
@@ -1596,6 +1763,7 @@ void FRacingDriver::ResetForStandingStart()
     FilteredCmdAccelMps2 = 0.;
     FilteredLatAccelMps2 = 0.;
     FilteredFrontSlipAbs = 0.;
+    PrevSideMps = 0.;
     SteadyBrakeTimeS = 0.;
     SmoothedUndersteerTrim = 0.;
     SmoothedOffLineCapMps = 0.;
@@ -1724,13 +1892,15 @@ void FRacingDriver::UpdateSpeeds()
     const TourBrakePlanner::FBrakeEnvelope Env = Car.BuildBrakeEnvelope();
     const TourBrakePlanner::FSpeedProfileConfig SpeedCfg = Profile.ToSpeedConfig(0.);
 
-    TArray<double> SavedGrades, SavedVertK;
+    TArray<double> SavedGrades, SavedVertK, SavedCamber;
     bool bHas3D = false;
     if (SharedPlan.Samples.Num() == N)
     {
         for (int32 I = 0; I < N; ++I)
         {
-            if (FMath::Abs(SharedPlan.Samples[I].Grade) > 1.e-6 || FMath::Abs(SharedPlan.Samples[I].VerticalCurvInvM) > 1.e-6)
+            if (FMath::Abs(SharedPlan.Samples[I].Grade) > 1.e-6
+                || FMath::Abs(SharedPlan.Samples[I].VerticalCurvInvM) > 1.e-6
+                || FMath::Abs(SharedPlan.Samples[I].CamberRad) > 1.e-6)
             {
                 bHas3D = true;
                 break;
@@ -1740,10 +1910,12 @@ void FRacingDriver::UpdateSpeeds()
         {
             SavedGrades.SetNum(N);
             SavedVertK.SetNum(N);
+            SavedCamber.SetNum(N);
             for (int32 I = 0; I < N; ++I)
             {
                 SavedGrades[I] = SharedPlan.Samples[I].Grade;
                 SavedVertK[I] = SharedPlan.Samples[I].VerticalCurvInvM;
+                SavedCamber[I] = SharedPlan.Samples[I].CamberRad;
             }
         }
     }
@@ -1755,7 +1927,9 @@ void FRacingDriver::UpdateSpeeds()
         [this](double V) { return Car.Resistance(V); },
         MaxSpeedMps, NewSpeeds, NewAccels,
         bHas3D ? &SavedGrades : nullptr,
-        bHas3D ? &SavedVertK : nullptr);
+        bHas3D ? &SavedVertK : nullptr,
+        bHas3D ? &SavedCamber : nullptr,
+        &SignedCurvature);
 
     if (NewSpeeds.Num() == N)
     {
@@ -2157,9 +2331,10 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double FrontRearBalanceShift = EffectiveThermal.bValid
         ? FMath::Clamp(EffectiveThermal.RearGripScale - EffectiveThermal.FrontGripScale, -0.10, 0.10) : 0.0;
 
-    // [Estimated] Physical understeer feedforward gradient (rad/(m/s^2)) from measured front/rear slick slip delta.
+    // [Derived] Analytical bicycle-model understeer feedforward gradient K_us [rad/(m/s^2)]
+    // from real vehicle mass, axle load split, aero balance & MF6.2/tire cornering stiffnesses.
     // Slightly increases understeer compensation when Step 13 front flash skin degrades relative to rear.
-    const double UndersteerFfRadPerMps2 = (Car.bGT3 ? 0.0030 : 0.0014) * (1.0 + 1.5 * FMath::Max(0.0, FrontRearBalanceShift));
+    const double UndersteerFfRadPerMps2 = Car.UndersteerGradientRadPerMps2 * (1.0 + 1.5 * FMath::Max(0.0, FrontRearBalanceShift));
     const double FfCurvAngleRad = FMath::Atan(WheelbaseM * KPreview)
         + FMath::Clamp(UndersteerFfRadPerMps2 * V * V * KPreview, -0.062, 0.062);
 
@@ -2307,7 +2482,6 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.bUseTrackCenterlineLat = bCenterlineActive;
         SolveIn.BlendRateMps = LateralOffsetBlendRateMps;
         SolveIn.DirtyAirDownforceScale = DirtyAirDownforceScale;
-        SolveIn.bSteep3DCircuit = bSteep3DCircuit;
         SolveIn.Thermal = EffectiveThermal;
 
         const TourAI::FDisplacedArcResult ArcRes =
@@ -2629,10 +2803,9 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const double NextAccel = FMath::FInterpTo(FilteredCmdAccelMps2, RawCmdAccelMps2, SafeDt, ResponsePerS);
         FilteredCmdAccelMps2 += FMath::Clamp(NextAccel - FilteredCmdAccelMps2, -MaxJerkMps3 * SafeDt, MaxJerkMps3 * SafeDt);
     }
-    // 3D longitudinal road-grade gravity feedforward (m*g*sin(theta)) on steep undulating circuits
-    // (elevation span > 25 m, e.g. Spa +16.8% Raidillon uphill and -6..-8.7% Bruxelles/Pouhon/Endurance
-    // downhills); zero on flat/gentle-relief Silverstone to preserve its 13/13 calibration bit-for-bit.
-    const double LocalGrade = (bSteep3DCircuit && SharedPlan.Samples.Num() == N)
+    // Continuous 3D longitudinal road-grade gravity feedforward (m*g*sin(theta)) across all circuits;
+    // evaluates to exact 0.0 on flat sections with zero binary elevation relief threshold.
+    const double LocalGrade = (SharedPlan.Samples.Num() == N)
         ? FMath::Lerp(SharedPlan.Samples[I].Grade, SharedPlan.Samples[J].Grade, Fraction) : 0.;
     const double GravityResistN = (FMath::Abs(LocalGrade) > 1.e-5)
         ? (Car.Mass * 9.81 * FMath::Sin(FMath::Atan(LocalGrade))) : 0.;
@@ -2645,7 +2818,17 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     PeakLatEnv.LateralUse = FMath::Clamp(FMath::Max(Profile.LateralUse * 1.04, 0.95) * ThermalGripScale * ThermalConservatism, 0.72, 1.00);
     PeakLatEnv.DownforceUse = Profile.DownforceUse * DirtyAirDownforceScale;
     const double PeakLatMps2 = FMath::Max(1., TourBrakePlanner::LateralAccelG(PeakLatEnv, V, 1.0) * 9.81);
-    const double RawLatMps2 = FMath::Abs(YawRate) * V;
+    // [Physical] Exact 2D rigid-body lateral acceleration in body frame: a_y = v_x * r + d(v_y)/dt
+    // during stable turn-in & chicane reversals (eliminating false +1 g yaw-rate spikes), smoothly
+    // fading back toward |v_x * r| when |RearSlip| exceeds the rear-slip deadband so an oversteering
+    // RWD chassis never continues heavy trail-braking into a tail-slide.
+    const double RearStabilityW = 1.0 - TourAI::SmoothStepRange(
+        Profile.RearSlipDeadbandRad, Profile.RearSlipDeadbandRad + 0.045, FMath::Abs(RearSlip));
+    const double dSideDtMps2 = (bHasDriven && SafeDt <= 0.15)
+        ? FMath::Clamp((Side - PrevSideMps) / SafeDt, -35.0, 35.0) * RearStabilityW
+        : 0.0;
+    PrevSideMps = Side;
+    const double RawLatMps2 = FMath::Abs(ForwardV * YawRate + dSideDtMps2);
     const double RawFrontSlipAbs = FMath::Abs(FrontSlip);
     if (!bHasDriven)
     {

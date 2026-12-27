@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AI 3.0 Dual-Circuit Headless R1-R8 Acceptance Harness (Silverstone GP & Spa-Francorchamps).
+"""AI 3.0 3-Circuit Headless R1-R8 Acceptance Harness (Silverstone GP, Spa-Francorchamps & Suzuka Circuit).
 
 Runs strictly headless (-NullRHI -nosound -unattended -nosplash -nop4) captures
 (ZERO visible windows or focus stealing) and evaluates all R1-R8 Milestone 3.0-C
@@ -8,7 +8,7 @@ acceptance criteria from Docs/AI/RFC-AI-3.0-Racecraft.md.
 Python 3 standard library only. Usage:
   mise exec -- python Tools/AI3Diag.py --capture
   mise exec -- python Tools/AI3Diag.py --analyze
-  mise exec -- python Tools/AI3Diag.py --capture --tracks Silverstone,Spa
+  mise exec -- python Tools/AI3Diag.py --capture --tracks Silverstone,Spa,Suzuka
 """
 
 from __future__ import annotations
@@ -63,6 +63,20 @@ TRACK_SPECS: dict[str, dict[str, Any]] = {
         "solo_high_max_lap_s": 140.0,
         "min_passes": 6,
         "min_sbs_sec": 12.0,
+        "min_sbs_2s": 2,
+        "max_light_rub_counts": 12,
+    },
+    "Suzuka": {
+        "cli": "Suzuka",
+        "dir": "suzuka",
+        "label": "Suzuka Circuit",
+        "max_edge_exc_limit_m": 1.35,
+        "solo_high_max_lap_s": 132.0,
+        # Suzuka's narrow 12 m technical Esses/Degner/Spoon/130R layout limits pure passing zones
+        # mainly to T1 and Casio Triangle in a 3-lap GT3 sprint; require >= 1 clean pass alongside
+        # >= 2 distinct offensive plays, >= 10 s side-by-side, active defense >= 1.25 m, and 0 severe/walls/FIA.
+        "min_passes": 1,
+        "min_sbs_sec": 10.0,
         "min_sbs_2s": 2,
         "max_light_rub_counts": 12,
     },
@@ -648,10 +662,10 @@ def print_track_report(track: str, mc1: dict[str, Any], gates: list[GateResult])
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="AI 3.0-C Dual-Circuit Headless R1-R8 Acceptance Harness")
+    parser = argparse.ArgumentParser(description="AI 3.0-C 3-Circuit Headless R1-R8 Acceptance Harness")
     parser.add_argument("--capture", action="store_true", help="Run headless UE captures before analysis")
     parser.add_argument("--analyze", action="store_true", help="Analyze existing captures in Saved/AI3Diag/")
-    parser.add_argument("--tracks", default="Silverstone,Spa", help="Comma-separated tracks (Silverstone,Spa)")
+    parser.add_argument("--tracks", default="Silverstone,Spa,Suzuka", help="Comma-separated tracks (Silverstone,Spa,Suzuka)")
     parser.add_argument("--laps", type=int, default=3, help="Lap count for 8-car pack race (default: 3)")
     parser.add_argument("--det-laps", type=int, default=3, help="Lap count for determinism repeat run (default: 3)")
     parser.add_argument("--skip-existing", action="store_true", help="Skip captures whose log already exists")

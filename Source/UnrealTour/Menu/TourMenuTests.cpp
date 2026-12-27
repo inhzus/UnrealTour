@@ -152,16 +152,19 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
     }
 
     const TArray<FTrackEntry>& Tracks = TourMenu::Tracks();
-    TestTrue(TEXT("Both Silverstone and Spa are registered in Menu"), Tracks.Num() >= 2);
+    TestTrue(TEXT("All 3 circuits (Silverstone, Spa, Suzuka) are registered in Menu"), Tracks.Num() >= 3);
     int32 SilverIndex = INDEX_NONE;
     int32 SpaIndex = INDEX_NONE;
+    int32 SuzukaIndex = INDEX_NONE;
     for (int32 I = 0; I < Tracks.Num(); ++I)
     {
         if (Tracks[I].Id == TEXT("silverstone-2024-gp")) SilverIndex = I;
         if (Tracks[I].Id == TEXT("spa-francorchamps-gp")) SpaIndex = I;
+        if (Tracks[I].Id == TEXT("suzuka-gp")) SuzukaIndex = I;
     }
     TestTrue(TEXT("Silverstone 2024 GP is registered"), SilverIndex != INDEX_NONE);
     TestTrue(TEXT("Spa-Francorchamps GP is registered in Menu"), SpaIndex != INDEX_NONE);
+    TestTrue(TEXT("Suzuka Circuit GP is registered in Menu"), SuzukaIndex != INDEX_NONE);
     if (SilverIndex != INDEX_NONE)
     {
         const FTrackEntry& Track = Tracks[SilverIndex];
@@ -217,6 +220,29 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestTrue(TEXT("Spa 2D diagram points populated"), DiagramPoints(Spa.CircuitId).Num() > 1000);
         TestTrue(TEXT("Spa 2D diagram landmarks populated"), DiagramLandmarks(Spa.CircuitId).Num() >= 9);
     }
+    if (SuzukaIndex != INDEX_NONE)
+    {
+        const FTrackEntry& Suzuka = Tracks[SuzukaIndex];
+        TestEqual(TEXT("Suzuka CircuitId"), Suzuka.CircuitId, TourTrackRegistry::ETourCircuitId::SuzukaGP);
+        TestEqual(TEXT("Suzuka country tag JAPAN"), Suzuka.CountryTag, FString(TEXT("JAPAN")));
+        TestEqual(TEXT("Suzuka direction Figure-8"), Suzuka.Direction, FString(TEXT("Figure-8")));
+        TestTrue(TEXT("Suzuka FIA length 5807 m"), FMath::IsNearlyEqual(Suzuka.FiaLengthM, 5807., 0.1));
+        TestTrue(TEXT("Suzuka surveyed length ~5807 m"), FMath::IsNearlyEqual(Suzuka.LengthM, 5807., 5.0));
+        TestEqual(TEXT("Suzuka 18 FIA corners"), Suzuka.CornerCount, 18);
+        TestTrue(TEXT("Suzuka elevation relief 40.4 m"), FMath::IsNearlyEqual(Suzuka.ElevationGainM, 40.4, 0.2));
+        TestFalse(TEXT("Suzuka description present"), Suzuka.Description.IsEmpty());
+        TestFalse(TEXT("Suzuka character summary present"), Suzuka.CharacterSummary.IsEmpty());
+        TestEqual(TEXT("Suzuka 6 corner-by-corner highlights"), Suzuka.Highlights.Num(), 6);
+
+        FTrackVisualData SuzukaVisual;
+        TestTrue(TEXT("Suzuka visual data builds"), BuildTrackVisualData(Suzuka, SuzukaVisual));
+        TestEqual(TEXT("Suzuka bends converted"), SuzukaVisual.Bends.Num(), 18);
+        TestTrue(TEXT("Suzuka 2D diagram points populated"), DiagramPoints(Suzuka.CircuitId).Num() > 1000);
+        TestTrue(TEXT("Suzuka 2D diagram landmarks populated"), DiagramLandmarks(Suzuka.CircuitId).Num() >= 8);
+        int32 BrgFirst = 0, BrgLast = 0;
+        TestTrue(TEXT("Suzuka Figure-8 diagram reports overpass bridge break"),
+            DiagramOverpassRange(Suzuka.CircuitId, BrgFirst, BrgLast) && BrgLast > BrgFirst);
+    }
 
     for (int32 I = 0; I < int32(EMapView::Count); ++I)
     {
@@ -245,6 +271,15 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
             MapViewLocationCaption(EMapView::TopDown, &Tracks[SpaIndex]), FString(TEXT("SPA-FRANCORCHAMPS")));
         TestEqual(TEXT("Spa Trackside location caption"),
             MapViewLocationCaption(EMapView::Cinematic, &Tracks[SpaIndex]), FString(TEXT("POUHON DOUBLE APEX")));
+    }
+    if (SuzukaIndex != INDEX_NONE)
+    {
+        TestEqual(TEXT("Suzuka Aerial location caption"),
+            MapViewLocationCaption(EMapView::Orbit, &Tracks[SuzukaIndex]), FString(TEXT("MAIN STRAIGHT & FERRIS WHEEL")));
+        TestEqual(TEXT("Suzuka Overview location caption"),
+            MapViewLocationCaption(EMapView::TopDown, &Tracks[SuzukaIndex]), FString(TEXT("SUZUKA FIGURE-8")));
+        TestEqual(TEXT("Suzuka Trackside location caption"),
+            MapViewLocationCaption(EMapView::Cinematic, &Tracks[SuzukaIndex]), FString(TEXT("ESSES & CROSSOVER BRIDGE")));
     }
     EMapView Ignored = EMapView::Orbit;
     TestFalse(TEXT("Unknown map view rejected"), ParseMapView(TEXT("sideways"), Ignored));
@@ -614,6 +649,19 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     ResolveConfig(SpaRestored, Defaults, SpaReloaded, SilverCli);
     TestEqual(TEXT("CLI Silverstone overrides saved Spa"), GetTrack(SpaRestored).Id, FString(TEXT("silverstone-2024-gp")));
 
+    // Suzuka selection persistence round-trip and -Track=Suzuka alias resolution.
+    FMenuState SuzukaState;
+    FConfigValues SuzukaAlias;
+    SuzukaAlias.Track = TEXT("Suzuka");
+    ApplyConfig(SuzukaState, SuzukaAlias);
+    TestEqual(TEXT("Suzuka alias resolves to suzuka-gp"), GetTrack(SuzukaState).Id, FString(TEXT("suzuka-gp")));
+    TestTrue(TEXT("Suzuka user config writes"), WriteUserConfig(UserPath, SuzukaState, TEXT("")));
+    const FConfigValues SuzukaReloaded = ReadConfigFile(UserPath);
+    TestEqual(TEXT("Suzuka saved track id"), SuzukaReloaded.Track, FString(TEXT("suzuka-gp")));
+    FMenuState SuzukaRestored;
+    ResolveConfig(SuzukaRestored, Defaults, SuzukaReloaded, FConfigValues());
+    TestEqual(TEXT("Suzuka restores from user config"), GetTrack(SuzukaRestored).Id, FString(TEXT("suzuka-gp")));
+
     IFileManager::Get().DeleteDirectory(*Dir, false, true);
     return true;
 }
@@ -968,10 +1016,13 @@ bool FTourPauseMenuModelTest::RunTest(const FString&)
         const TourVehicleRegistry::FVehicleEntry& Su7 = TourVehicleRegistry::ByKind(ETourVehicleId::Su7Ultra);
         const FString SpaSub = FormatSubtitle(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, Porsche);
         const FString SilverSub = FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Su7);
+        const FString SuzukaSub = FormatSubtitle(TourTrackRegistry::ETourCircuitId::SuzukaGP, Porsche);
         TestTrue(TEXT("ZH Spa + Porsche subtitle preserves Porsche 911 GT3 R and uses 斯帕赛道"),
             SpaSub.Contains(TEXT("Porsche 911 GT3 R")) && SpaSub.Contains(TEXT("\u65AF\u5E15\u8D5B\u9053")));
         TestTrue(TEXT("ZH Silverstone + SU7 subtitle preserves SU7 Ultra and uses 银石 GP"),
             SilverSub.Contains(TEXT("SU7 Ultra")) && SilverSub.Contains(TEXT("\u94F6\u77F3 GP")));
+        TestTrue(TEXT("ZH Suzuka + Porsche subtitle preserves Porsche 911 GT3 R and uses 铃鹿赛道"),
+            SuzukaSub.Contains(TEXT("Porsche 911 GT3 R")) && SuzukaSub.Contains(TEXT("\u94C3\u9E7F\u8D5B\u9053")));
 
         // Hot-swap back to English restores Pause Menu immediately.
         TourLoc::SetLanguage(ETourLanguage::English);
@@ -1106,6 +1157,9 @@ bool FTourRaceResultsModelTest::RunTest(const FString&)
     TestTrue(TEXT("EN Subtitle includes SILVERSTONE GP & 3 LAPS"),
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("SILVERSTONE GP")) &&
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("3 LAPS")));
+    TestTrue(TEXT("EN Suzuka Subtitle includes SUZUKA CIRCUIT & 2 LAPS"),
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SuzukaGP, 2, Huracan, false).Contains(TEXT("SUZUKA CIRCUIT")) &&
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SuzukaGP, 2, Huracan, false).Contains(TEXT("2 LAPS")));
     TestTrue(TEXT("EN Singular 1 LAP"),
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 1, Huracan, false).Contains(TEXT("1 LAP")));
     TestEqual(TEXT("EN Button RaceAgain"), FString(ButtonLabel(EButton::RaceAgain)), FString(TEXT("RACE AGAIN")));
@@ -1125,6 +1179,9 @@ bool FTourRaceResultsModelTest::RunTest(const FString&)
     TestTrue(TEXT("ZH Subtitle includes 银石 GP and 3 圈"),
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("\u94F6\u77F3 GP")) &&
         FormatSubtitle(TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false).Contains(TEXT("3 \u5708")));
+    TestTrue(TEXT("ZH Suzuka Subtitle includes 铃鹿赛道 and 2 圈"),
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SuzukaGP, 2, Huracan, false).Contains(TEXT("\u94C3\u9E7F\u8D5B\u9053")) &&
+        FormatSubtitle(TourTrackRegistry::ETourCircuitId::SuzukaGP, 2, Huracan, false).Contains(TEXT("2 \u5708")));
 
     return !HasAnyErrors();
 }

@@ -94,6 +94,39 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
             MatchesUtf16Codepoints(TourRaceResults::FormatHeadline(true, 1), {0x6BD4, 0x8D5B, 0x7ED3, 0x675F}));
         TestTrue(TEXT("Race results Penalty preserves authentic +3.0s format in zh-CN"),
             TourRaceResults::FormatPenalty(3.0) == TEXT("+3.0s"));
+
+        // Verify Suzuka Circuit zh-CN localization across circuit name, country, direction, captions & corner notes.
+        const TourMenu::FTrackEntry* SuzukaTrack = nullptr;
+        for (const TourMenu::FTrackEntry& T : TourMenu::Tracks())
+        {
+            if (T.CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP) { SuzukaTrack = &T; break; }
+        }
+        TestNotNull(TEXT("Suzuka registered in TourMenu::Tracks()"), SuzukaTrack);
+        if (SuzukaTrack)
+        {
+            TestTrue(TEXT("ZH Suzuka name is 铃鹿赛道"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackName(*SuzukaTrack), {0x94C3, 0x9E7F, 0x8D5B, 0x9053}));
+            TestTrue(TEXT("ZH Suzuka country is 日本"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackCountry(*SuzukaTrack), {0x65E5, 0x672C}));
+            TestTrue(TEXT("ZH Suzuka direction is 8字形"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackDirection(*SuzukaTrack), {0x0038, 0x5B57, 0x5F62}));
+            TestTrue(TEXT("ZH Suzuka summary mentions 8 字形 & 130R"),
+                TourMenu::LocalizedTrackSummary(*SuzukaTrack).Contains(TEXT("130R")) &&
+                TourMenu::LocalizedTrackSummary(*SuzukaTrack).Contains(TEXT("\u7ACB\u4EA4\u6865")));
+            TestTrue(TEXT("ZH Suzuka Aerial caption mentions 大观览车"),
+                TourMenu::MapViewLocationCaption(TourMenu::EMapView::Orbit, SuzukaTrack).Contains(TEXT("\u5927\u89C2\u89C8\u8F66")));
+            TestTrue(TEXT("ZH Suzuka Overview caption mentions 铃鹿"),
+                TourMenu::MapViewLocationCaption(TourMenu::EMapView::TopDown, SuzukaTrack).Contains(TEXT("\u94C3\u9E7F")));
+            TestTrue(TEXT("ZH Suzuka Trackside caption mentions 立体交叉桥"),
+                TourMenu::MapViewLocationCaption(TourMenu::EMapView::Cinematic, SuzukaTrack).Contains(TEXT("\u7ACB\u4F53\u4EA4\u53C9\u6865")));
+            TestEqual(TEXT("Suzuka has 6 corner highlights"), SuzukaTrack->Highlights.Num(), 6);
+            for (int32 HIdx = 0; HIdx < SuzukaTrack->Highlights.Num(); ++HIdx)
+            {
+                const FString NoteZh = TourMenu::LocalizedCornerNote(*SuzukaTrack, HIdx);
+                TestTrue(*FString::Printf(TEXT("ZH Suzuka highlight %d note is localized"), HIdx),
+                    !NoteZh.IsEmpty() && NoteZh != SuzukaTrack->Highlights[HIdx].Note);
+            }
+        }
     }
 
     // 2. Language parsing & INI round-trip for en and zh-CN + CLI override.

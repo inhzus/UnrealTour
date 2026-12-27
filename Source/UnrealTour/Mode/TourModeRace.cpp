@@ -299,6 +299,12 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     RaceStats.LineFamilyCornerSpreadMedianM = GridSpreadMedM;
 
     UpdateRaceSession(1.f / 60.f);
+    int32 RequestedFocusCar = -1;
+    if (FParse::Value(FCommandLine::Get(), TEXT("TourFocusCar="), RequestedFocusCar)
+        && RaceCars.IsValidIndex(RequestedFocusCar) && IsValid(RaceCars[RequestedFocusCar]))
+    {
+        SetFocusCar(RequestedFocusCar);
+    }
     UE_LOG(LogTemp, Display, TEXT("TOUR RACE GRID ready mode=%s cars=%d lineSpreadMax=%.2fm lineSpreadMed=%.2fm"),
         *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num(), GridSpreadMaxM, GridSpreadMedM);
 }

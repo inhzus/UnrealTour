@@ -8,6 +8,7 @@
 #include "TourAITrajectorySolver.h"
 #include "../TourRaceSession.h"
 #include "../TourRacingDriver.h"
+#include "../Track/SuzukaSurveyMeta.h"
 #include "../Track/TourTrackRegistry.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -47,22 +48,27 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP);
 
-    FRoute SilverRoad, SpaRoad;
+    FRoute SilverRoad, SpaRoad, SuzukaRoad;
     SilverRoad.InitFromSurvey(SilverSurvey);
     SpaRoad.InitFromSurvey(SpaSurvey);
+    SuzukaRoad.InitFromSurvey(SuzukaSurvey);
 
     TourUltra::FVehicleState Gt3State;
     Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
     FVehicleEnvelope Gt3Env;
     Gt3Env.UseGT3(1.0, Gt3State);
 
-    FRacingDriver SilverDriver, SpaDriver;
+    FRacingDriver SilverDriver, SpaDriver, SuzukaDriver;
     SilverDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
     SpaDriver.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
+    SuzukaDriver.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
 
     const double SilverLenM = SilverRoad.Length * 0.01;
     const double SpaLenM = SpaRoad.Length * 0.01;
+    const double SuzukaLenM = SuzukaRoad.Length * 0.01;
 
     // 1. Realistic 65-70 m GT3 aerodynamic wake envelope & lateral wake-cone dropoff.
     {
@@ -413,18 +419,28 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
     {
         const FTacticalCircuitGraph& SilverTopo = SilverDriver.CircuitTopology;
         const FTacticalCircuitGraph& SpaTopo = SpaDriver.CircuitTopology;
+        const FTacticalCircuitGraph& SuzukaTopo = SuzukaDriver.CircuitTopology;
 
         TestTrue(TEXT("Silverstone topology extracts >= 10 corners and >= 3 straights automatically"),
             SilverTopo.IsValid() && SilverTopo.Corners.Num() >= 10 && SilverTopo.Straights.Num() >= 3);
         TestTrue(TEXT("Spa topology extracts >= 10 corners and >= 3 straights automatically"),
             SpaTopo.IsValid() && SpaTopo.Corners.Num() >= 10 && SpaTopo.Straights.Num() >= 3);
+        TestTrue(TEXT("Suzuka topology extracts >= 10 corners and >= 3 straights automatically"),
+            SuzukaTopo.IsValid() && SuzukaTopo.Corners.Num() >= 10 && SuzukaTopo.Straights.Num() >= 3);
 
-        // Verify linked complexes are detected automatically on both circuits.
-        int32 SilverLinked = 0, SpaLinked = 0;
+        // Verify linked complexes are detected automatically on all 3 circuits.
+        int32 SilverLinked = 0, SpaLinked = 0, SuzukaLinked = 0;
         for (const auto& C : SilverTopo.Corners) if (C.bIsLinkedComplex) ++SilverLinked;
         for (const auto& C : SpaTopo.Corners) if (C.bIsLinkedComplex) ++SpaLinked;
-        TestTrue(TEXT("Both circuits auto-group linked complexes (< 110 m separation)"),
-            SilverLinked >= 4 && SpaLinked >= 4);
+        for (const auto& C : SuzukaTopo.Corners) if (C.bIsLinkedComplex) ++SuzukaLinked;
+        TestTrue(TEXT("All 3 circuits auto-group linked complexes (< 110 m separation)"),
+            SilverLinked >= 4 && SpaLinked >= 4 && SuzukaLinked >= 4);
+
+        const FTacticalCornerNode* SuzukaHairpin = SuzukaTopo.FindCornerNearStation(2688.0, 140.0);
+        const FTacticalCornerNode* SuzukaCasio = SuzukaTopo.FindCornerNearStation(5155.0, 140.0);
+        TestTrue(TEXT("Suzuka topology auto-detects T11 Hairpin and T16-T17 Casio Triangle"),
+            SuzukaHairpin != nullptr && SuzukaHairpin->bIsHairpinOrChicane &&
+            SuzukaCasio != nullptr && SuzukaCasio->bIsHairpinOrChicane);
 
         // Verify heavy-braking passing zones get high U_pass:
         //   - Spa Kemmel -> Les Combes (~2200 m)
@@ -837,13 +853,17 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
 
         double SilverSpread7 = 0.0, SilverSpread8 = 0.0;
         double SpaSpread7 = 0.0, SpaSpread8 = 0.0;
+        double SuzukaSpread7 = 0.0, SuzukaSpread8 = 0.0;
         MeasureArchetypeSpread(SilverRoad, TEXT("Silverstone"), SilverSpread7, SilverSpread8);
         MeasureArchetypeSpread(SpaRoad, TEXT("Spa"), SpaSpread7, SpaSpread8);
+        MeasureArchetypeSpread(SuzukaRoad, TEXT("Suzuka"), SuzukaSpread7, SuzukaSpread8);
 
         TestTrue(TEXT("Silverstone 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
             SilverSpread7 >= 0.18 && SilverSpread7 <= 0.55);
         TestTrue(TEXT("Spa 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
             SpaSpread7 >= 0.18 && SpaSpread7 <= 0.55);
+        TestTrue(TEXT("Suzuka 7-rival GT3 archetype spread stays in tight FIA GT3 band [0.18, 0.55] s/lap"),
+            SuzukaSpread7 >= 0.18 && SuzukaSpread7 <= 0.55);
 
         // Verify causal effects of RacecraftBoldness & DefenseCommitment axes in ManeuverEngine.
         const FDriverDNA WallDNA = FDriverDNA::ForArchetype(EDriverArchetype::DefensiveWall);
@@ -909,6 +929,7 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
 
         VerifyLineFamilies(SilverRoad, TEXT("Silverstone"));
         VerifyLineFamilies(SpaRoad, TEXT("Spa"));
+        VerifyLineFamilies(SuzukaRoad, TEXT("Suzuka"));
     }
 
     // 12. Pressure-Gated Micro-Mistakes: Zero Clean-Air Errors on High + Bounded Pressure Mistakes.
@@ -1608,6 +1629,92 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
             TestFalse(TEXT("Item 250 P1D: Clean-air solo laps never activate centerline tracking or lateral offsets (0.000 s impact)"),
                 bEverTrackedCenterline);
         }
+    }
+
+    // =========================================================================
+    // 19. SUZUKA WAVE 3: 60.07 deg Figure-8 Crossover Pack / Proximity / Wake
+    //     Vertical Deck Isolation (Overpass +32.98 m vs Underpass +25.28 m)
+    // =========================================================================
+    {
+        using namespace TourCircuit::SuzukaMeta;
+        const FVector CrossUnderPos(CrossingXCm, CrossingYCm, UnderpassZCm + 51.0);
+        const FVector CrossOverPos(CrossingXCm, CrossingYCm, OverpassZCm + 51.0);
+        const double DeckDeltaZM = (CrossOverPos.Z - CrossUnderPos.Z) * 0.01;
+        TestTrue(TEXT("Suzuka crossover test deck separation >= 7.485 m"), DeckDeltaZM >= 7.485);
+
+        // Cold 3D projection directly at the exact (X, Y) crossing point separates decks cleanly.
+        const FProjection ProjUnder = SuzukaRoad.Project3D(CrossUnderPos, INDEX_NONE);
+        const FProjection ProjOver = SuzukaRoad.Project3D(CrossOverPos, INDEX_NONE);
+        const double UnderStationM = ProjUnder.Along * 0.01;
+        const double OverStationM = ProjOver.Along * 0.01;
+        const double StationGapM = FMath::Abs(FTourAISpatialField::WrapStationDeltaM(UnderStationM, OverStationM, SuzukaLenM));
+
+        TestTrue(FString::Printf(TEXT("Suzuka Project3D places underpass car near %.1f m (got %.1f m)"),
+            UnderpassCenterM, UnderStationM), FMath::Abs(UnderStationM - UnderpassCenterM) < 5.0);
+        TestTrue(FString::Printf(TEXT("Suzuka Project3D places overpass car near %.1f m (got %.1f m)"),
+            OverpassCenterM, OverStationM), FMath::Abs(OverStationM - OverpassCenterM) < 5.0);
+        TestTrue(FString::Printf(TEXT("Suzuka cross-deck Frenet separation > 2000 m (got %.1f m)"),
+            StationGapM), StationGapM > 2000.0);
+
+        // Place 3 cars: Underpass car at crossing, Overpass car directly overhead at identical (X,Y),
+        // and Same-Deck Overpass lead car 12 m ahead of the Overpass car.
+        FCarTrackState CarUnder, CarOver, CarOverLead;
+        CarUnder.CarIndex = 0;
+        CarUnder.StationM = UnderStationM;
+        CarUnder.LateralM = 0.0;
+        CarUnder.SpeedMps = 48.0;
+        CarUnder.LapCount = 1;
+        CarUnder.TotalProgressM = SuzukaLenM + UnderStationM;
+        CarUnder.HalfWidthM = 1.0;
+        CarUnder.HalfLengthM = 2.3;
+
+        CarOver.CarIndex = 1;
+        CarOver.StationM = OverStationM;
+        CarOver.LateralM = 0.0;
+        CarOver.SpeedMps = 72.0;
+        CarOver.LapCount = 1;
+        CarOver.TotalProgressM = SuzukaLenM + OverStationM;
+        CarOver.HalfWidthM = 1.0;
+        CarOver.HalfLengthM = 2.3;
+
+        CarOverLead = CarOver;
+        CarOverLead.CarIndex = 2;
+        CarOverLead.StationM = WrapStationPositiveM(OverStationM + 14.6, SuzukaLenM); // 10 m bumper gap ahead on overpass
+        CarOverLead.SpeedMps = 69.5;
+        CarOverLead.TotalProgressM = SuzukaLenM + CarOverLead.StationM;
+
+        const TArray<FCarTrackState> CrossPack = { CarUnder, CarOver, CarOverLead };
+        const FAIPersonalityProfile PApex = FAIPersonalityProfile::ForPersonality(EAIPersonality::ApexHunter);
+        FTrackPreviewView UnderView = SuzukaDriver.BuildTrackPreviewView(SuzukaLenM, 6.25, 0.0, 0.0, CarUnder.SpeedMps);
+        FTrackPreviewView OverView = SuzukaDriver.BuildTrackPreviewView(SuzukaLenM, 6.50, 0.0, 0.0, CarOver.SpeedMps);
+
+        // 1) Underpass car MUST see zero cross-deck neighbors, zero wake, and zero phantom braking/evasion!
+        FRacecraftMemory MemUnder;
+        const FRacecraftDecision DecUnder = EvaluateRacecraft(
+            CarUnder, CrossPack, SuzukaLenM, 6.25, 0.0, 0.0, PApex, 1.0 / 60.0, MemUnder, &UnderView);
+        TestTrue(TEXT("Suzuka underpass car has ZERO phantom braking/evasion or wake from overpass cars directly overhead"),
+            DecUnder.State == ERacecraftState::FreeAir &&
+            DecUnder.AeroDraft == 0.0 &&
+            !DecUnder.DriverInput.bActive &&
+            DecUnder.DriverInput.LongitudinalSpeedCapMps == 0.0 &&
+            FMath::IsNearlyEqual(DecUnder.DriverInput.LateralOffsetM, 0.0, 1.e-6));
+
+        // 2) Overpass car ignores underpass car directly below, while still tracking same-deck Overpass lead car!
+        FCarKinematicInput KinOver{ 1, CarOver.StationM, CarOver.LateralM, CarOver.SpeedMps, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+        FCarKinematicInput KinUnder{ 0, CarUnder.StationM, CarUnder.LateralM, CarUnder.SpeedMps, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+        FCarKinematicInput KinOverLead{ 2, CarOverLead.StationM, CarOverLead.LateralM, CarOverLead.SpeedMps, 0.0, 0.0, 0.0, 1.0, 2.3, true };
+        TStaticArray<FCarKinematicInput, 3> KinPack = { KinUnder, KinOver, KinOverLead };
+        FSpatialField OverField;
+        FTourAISpatialField::BuildSpatialField(KinOver, KinPack.GetData(), 3, OverView, OverField);
+
+        TestEqual(TEXT("Suzuka overpass spatial field tracks ONLY the 1 same-deck rival (excludes underpass car)"),
+            OverField.NumNeighbors, 1);
+        if (OverField.NumNeighbors == 1)
+        {
+            TestEqual(TEXT("Tracked overpass neighbor is same-deck Car 2"), OverField.Neighbors[0].CarIndex, 2);
+        }
+        TestTrue(TEXT("Suzuka overpass car still senses real slipstream wake from same-deck lead car"),
+            OverField.Wake.DraftFactor > 0.45 && OverField.Wake.LeadCarIndex == 2);
     }
 
     (void)SpaLenM;

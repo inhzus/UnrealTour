@@ -1278,6 +1278,176 @@ bool FTourStandingStartAITest::RunTest(const FString&)
         return false;
     if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa")))
         return false;
+    if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SuzukaGP, TEXT("Suzuka")))
+        return false;
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSuzukaMultiCarAIUnitTest, "UnrealTour.Drive.SuzukaMultiCarAI",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourSuzukaMultiCarAIUnitTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourDrive;
+    using namespace TourRace;
+
+    // 1. Load 5.807 km 3D Figure-8 Suzuka GP survey & verify per-circuit AI calibration metadata.
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+    TestEqual(TEXT("Suzuka survey has 2,904 uniform samples"), SuzukaSurvey->NumSamples(), 2904);
+    TestTrue(TEXT("Suzuka survey carries ~40.4 m vertical relief"),
+        (SuzukaSurvey->MaxZCm - SuzukaSurvey->MinZCm) > 3900.0 && (SuzukaSurvey->MaxZCm - SuzukaSurvey->MinZCm) < 4200.0);
+    TestTrue(TEXT("Suzuka crossover is active with >= 6.20 m soffit clearance"),
+        SuzukaSurvey->Crossover.bActive && SuzukaSurvey->Crossover.BridgeSoffitClearanceCm >= 620.0);
+    TestTrue(TEXT("Suzuka AiBrakeUseScale in calibrated GT3 band [0.85, 1.00]"),
+        SuzukaSurvey->AiBrakeUseScale >= 0.85 && SuzukaSurvey->AiBrakeUseScale <= 1.00);
+
+    FRoute SuzukaRoad;
+    SuzukaRoad.InitFromSurvey(SuzukaSurvey);
+    const double TrackLenM = SuzukaRoad.Length * 0.01;
+    TestTrue(TEXT("Suzuka route length is 5,807 m +/- 2 m"), FMath::IsNearlyEqual(TrackLenM, 5807.0, 2.0));
+    TestTrue(TEXT("Suzuka route preserves 3D elevation flag"), SuzukaRoad.HasNonZeroElevation());
+
+    // 2. Verify 8-car staggered standing-start grid fits strictly inside Suzuka downhill S/F straight.
+    {
+        FMenuState SuzukaMenu;
+        FConfigValues Cfg;
+        Cfg.Vehicle = TEXT("GT3");
+        Cfg.Track = TEXT("suzuka-gp");
+        Cfg.RaceMode = TEXT("spectate");
+        Cfg.AICount = TEXT("8");
+        ApplyConfig(SuzukaMenu, Cfg);
+
+        const TArray<FGridSlotSpec> FullGrid = BuildGrid(SuzukaMenu, TEXT(""), &SuzukaSurvey.Get());
+        TestEqual(TEXT("8-car Suzuka grid builds 8 slots"), FullGrid.Num(), 8);
+        TArray<FVector> Positions;
+        for (const FGridSlotSpec& Slot : FullGrid)
+        {
+            const FTransform Tx = ComputeGridTransform(SuzukaRoad, Slot, 51.0);
+            const FProjection Proj = SuzukaRoad.Project3D(Tx.GetLocation());
+            const double HalfW = SuzukaRoad.HalfWidthAtEdge(Proj.Edge) * 0.01;
+            const double DistM = Proj.Distance * 0.01;
+            TestTrue(TEXT("Suzuka grid slot stays strictly inside Main Straight bounds"), HalfW - DistM > 2.5);
+            for (const FVector& Prev : Positions)
+                TestTrue(TEXT("Suzuka grid slots separated with zero overlap"), FVector::Dist2D(Prev, Tx.GetLocation()) > 600.0);
+            Positions.Add(Tx.GetLocation());
+        }
+    }
+
+    // 3. Plan GT3 Low / Medium / High + SU7 Medium on 3D Suzuka with TUMFTM QP and verify
+    //    bounds, curvature reduction, strict pace monotonicity, and iconic corner speed targets.
+    TourUltra::FVehicleState Gt3State;
+    Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    FVehicleEnvelope Gt3Env;
+    Gt3Env.UseGT3(1.0, Gt3State);
+
+    FVehicleEnvelope Su7Env;
+    Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+    const int32 N = SuzukaSurvey->NumSamples();
+    double CenterRmsCurv = 0.0;
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2D A = SuzukaRoad.Points[I] - SuzukaRoad.Points[(I + N - 4) % N];
+        const FVector2D B = SuzukaRoad.Points[(I + 4) % N] - SuzukaRoad.Points[I];
+        const double Denom = A.Size() * B.Size() * (A + B).Size();
+        const double K = Denom > 1.e-6 ? (200.0 * FMath::Abs(FVector2D::CrossProduct(A, B)) / Denom) : 0.0;
+        CenterRmsCurv += K * K;
+    }
+    CenterRmsCurv = FMath::Sqrt(CenterRmsCurv / N);
+
+    auto EstLapS = [](const FRacingDriver& D) -> double
+    {
+        double T = 0.0;
+        const int32 Count = D.Speed.Num();
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const double DsM = 0.01 * (D.Line.Stations[I + 1] - D.Line.Stations[I]);
+            T += DsM / FMath::Max(1.0, 0.5 * (D.Speed[I] + D.Speed[(I + 1) % Count]));
+        }
+        return T;
+    };
+    auto RmsCurv = [](const FRacingDriver& D) -> double
+    {
+        double SumSq = 0.0;
+        for (double K : D.Curvature) SumSq += K * K;
+        return FMath::Sqrt(SumSq / FMath::Max(1, D.Curvature.Num()));
+    };
+    auto MinPlanKph = [](const FRacingDriver& D, double S0, double S1) -> double
+    {
+        double MinV = 999.0;
+        for (const auto& S : D.SharedPlan.Samples)
+            if (S.CenterStationM >= S0 && S.CenterStationM <= S1)
+                MinV = FMath::Min(MinV, S.TargetSpeedMps * 3.6);
+        return MinV;
+    };
+
+    FRacingDriver Gt3Low, Gt3Med, Gt3High, Su7Med;
+    Gt3Low.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::Low);
+    Gt3Med.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::Medium);
+    Gt3High.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::High);
+    Su7Med.Plan(SuzukaRoad, Su7Env, 0.0, EAIDifficulty::Medium);
+
+    for (const FRacingDriver* D : {&Gt3Low, &Gt3Med, &Gt3High, &Su7Med})
+    {
+        const double HalfVehM = D->Car.HalfWidth;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double OffM = (D->Line.Points[I] - SuzukaRoad.Points[I]).Size() * 0.01;
+            const double HalfWM = SuzukaRoad.HalfWidthAtEdge(I) * 0.01;
+            const double MarginM = HalfWM - OffM - HalfVehM;
+            if (MarginM < 0.20 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.0)
+            {
+                AddError(FString::Printf(TEXT("Suzuka AI line out of bounds at sample %d (off=%.2f margin=%.2f)"), I, OffM, MarginM));
+                return false;
+            }
+        }
+    }
+
+    const double TLow = EstLapS(Gt3Low), TMed = EstLapS(Gt3Med), THigh = EstLapS(Gt3High), TSu7 = EstLapS(Su7Med);
+    const double KHigh = RmsCurv(Gt3High), KMed = RmsCurv(Gt3Med), KLow = RmsCurv(Gt3Low);
+    const double HairpinHighKph = MinPlanKph(Gt3High, 2640.0, 2745.0);
+    const double Turn130RHighKph = MinPlanKph(Gt3High, 4745.0, 4920.0);
+    const double CasioHighKph = MinPlanKph(Gt3High, 5135.0, 5242.0);
+
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR SUZUKA AI PLAN GT3 lap_est(L/M/H)=%.2f/%.2f/%.2fs SU7=%.2fs Hairpin=%.1f 130R=%.1f Casio=%.1f kph rmsK=%.5f (ctr=%.5f)"),
+        TLow, TMed, THigh, TSu7, HairpinHighKph, Turn130RHighKph, CasioHighKph, KHigh, CenterRmsCurv);
+
+    TestTrue(TEXT("Suzuka TUMFTM QP reduces RMS curvature monotonically vs centerline"),
+        KHigh < KMed && KMed < KLow && KLow < CenterRmsCurv * 0.98);
+    TestTrue(TEXT("Suzuka GT3 planned pace is strictly monotonic High < Medium < Low"),
+        THigh < TMed - 3.0 && TMed < TLow - 6.0);
+    TestTrue(TEXT("Suzuka GT3 High hits authentic Hairpin (45..80), 130R (>=185), Casio (55..95) kph targets"),
+        HairpinHighKph >= 45.0 && HairpinHighKph <= 80.0 &&
+        Turn130RHighKph >= 185.0 &&
+        CasioHighKph >= 55.0 && CasioHighKph <= 95.0);
+
+    // 4. Personality braking differentiation on Suzuka (Hairpin & Casio Triangle) + iso-pace balance.
+    FRacingDriver SuzukaApex, SuzukaPrec;
+    SuzukaApex.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::Medium, EAIPersonality::ApexHunter);
+    SuzukaPrec.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::Medium, EAIPersonality::PrecisionPace);
+    auto FindBrkStart = [](const FRacingDriver& D, double S0, double S1) -> double
+    {
+        for (const auto& S : D.SharedPlan.Samples)
+            if (S.CenterStationM >= S0 && S.CenterStationM <= S1 && S.bBrakingZone)
+                return S.CenterStationM;
+        return -1.0;
+    };
+    const double FirstCurveBrkApex = FindBrkStart(SuzukaApex, 240.0, 480.0);
+    const double FirstCurveBrkPrec = FindBrkStart(SuzukaPrec, 240.0, 480.0);
+    const double CasioBrkApex = FindBrkStart(SuzukaApex, 4950.0, 5155.0);
+    const double CasioBrkPrec = FindBrkStart(SuzukaPrec, 4950.0, 5155.0);
+    const double LapSuzukaApex = EstLapS(SuzukaApex), LapSuzukaPrec = EstLapS(SuzukaPrec);
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR SUZUKA PERSONALITY: Apex(lap=%.2fs t1Brk=%.1fm casioBrk=%.1fm) vs Prec(lap=%.2fs t1Brk=%.1fm casioBrk=%.1fm)"),
+        LapSuzukaApex, FirstCurveBrkApex, CasioBrkApex, LapSuzukaPrec, FirstCurveBrkPrec, CasioBrkPrec);
+    TestTrue(TEXT("Suzuka ApexHunter brakes later into First Curve and Casio Triangle than PrecisionPace"),
+        FirstCurveBrkApex > FirstCurveBrkPrec + 6.0 && CasioBrkApex > CasioBrkPrec + 6.0);
+    TestTrue(TEXT("Suzuka ApexHunter and PrecisionPace stay iso-pace within 3.5%"),
+        FMath::Abs(LapSuzukaApex - LapSuzukaPrec) / FMath::Min(LapSuzukaApex, LapSuzukaPrec) < 0.035);
 
     return true;
 }

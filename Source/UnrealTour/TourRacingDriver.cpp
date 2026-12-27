@@ -79,8 +79,8 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-// Version 4u: Item 228 white-line-hugging corridor, opt-in kerb hook, and warm-started PDAS convergence.
-constexpr uint32 AiPlanCacheBuilderVer = 4u;
+// Version 10u: Suzuka Wave 3 narrow-corridor High-tier V/Base/U iso-pace guard (100% bit-identical on Silverstone & Spa).
+constexpr uint32 AiPlanCacheBuilderVer = 10u;
 
 struct FCachedDriverPlanData
 {
@@ -476,9 +476,81 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
         };
 
         Built->SharedPlan = BuildPlanFromPoints(BlendedPtsM, BlendedOffsetsM, BlendedSignedK, SpeedCfg);
+        FAIDifficultyProfile RefBaseProfile = BasisTier;
+        if (Vehicle.bGT3)
+        {
+            const double TrackBrakeScale = (Road.Survey.IsValid() && Road.Survey->AiBrakeUseScale > 0.5)
+                ? FMath::Clamp(Road.Survey->AiBrakeUseScale, 0.70, 1.05) : 1.0;
+            RefBaseProfile.BrakeUse *= TrackBrakeScale;
+        }
+        else
+        {
+            RefBaseProfile.LateralUse *= 0.945;
+            RefBaseProfile.BrakeUse *= 0.940;
+            RefBaseProfile.DownforceUse *= 0.930;
+        }
         TopoBasePlan = BuildPlanFromPoints(Basis->BasePointsM, Basis->BaseOffsetsM, Basis->BaseSignedCurvInvM,
-            BasisTier.ToSpeedConfig(0.));
+            RefBaseProfile.ToSpeedConfig(0.));
         bHaveSeparateTopoPlan = TopoBasePlan.IsValid();
+
+        // Circuit-agnostic High-tier V/Base/U iso-pace guard for narrow technical corridors:
+        // On narrow high-curvature circuits (BaseRmsK / MeanHalfWidthM > 0.00115 m^-2, e.g. Suzuka
+        // 0.00786 / 6.0 = 0.00131 vs Silverstone 0.00104 and Spa 0.00088), large |LineStyleVU|
+        // deviations from the minimum-curvature QP line can incur > 0.50 s/lap geometric cost.
+        // Gently tapering |LineStyleVU| (preserving >= 0.72x visual V-vs-U separation so p75 >= 0.50 m
+        // and max >= 0.75 m) keeps all 7 GT3 archetypes inside [0.20, 0.50] s/lap while remaining
+        // strictly inactive (100% bit-identical) on Silverstone, Spa, and Medium/Low tiers.
+        double BaseRmsK = 0.0;
+        if (Basis->BaseSignedCurvInvM.Num() > 0)
+        {
+            double SumK2 = 0.0;
+            for (const double K : Basis->BaseSignedCurvInvM) SumK2 += K * K;
+            BaseRmsK = FMath::Sqrt(SumK2 / double(Basis->BaseSignedCurvInvM.Num()));
+        }
+        double MeanHalfWidthM = 7.0;
+        if (HalfWidthsM.Num() > 0)
+        {
+            double SumW = 0.0;
+            for (const double W : HalfWidthsM) SumW += W;
+            MeanHalfWidthM = FMath::Max(3.0, SumW / double(HalfWidthsM.Num()));
+        }
+        constexpr double NarrowCurvyCorridorThresholdInvM2 = 0.00115; // [Tuned] m^-2: above Spa (0.00088) & Silverstone (0.00104), catches narrow technical circuits (Suzuka 0.00131)
+        const bool bNarrowTechnicalCorridor = (BaseRmsK / MeanHalfWidthM) > NarrowCurvyCorridorThresholdInvM2;
+
+        if (bNarrowTechnicalCorridor && InDifficulty == EAIDifficulty::High && bHaveSeparateTopoPlan && FMath::Abs(LocalDNA.LineStyleVU) > 0.05)
+        {
+            auto EstPlanLapS = [](const TourBrakePlanner::FRouteBrakePlan& P) -> double
+            {
+                const int32 NS = P.Samples.Num();
+                if (NS < 3) return 0.0;
+                double LapS = 0.0;
+                for (int32 I = 0; I < NS; ++I)
+                {
+                    const int32 Next = (I + 1) % NS;
+                    const double SegM = (P.Samples[Next].PointM - P.Samples[I].PointM).Size();
+                    const double VAvg = FMath::Max(5.0, 0.5 * (P.Samples[I].TargetSpeedMps + P.Samples[Next].TargetSpeedMps));
+                    LapS += SegM / VAvg;
+                }
+                return LapS;
+            };
+            constexpr double StyleExcessLapPenaltyTriggerS = 0.46; // [Tuned] s: catches high-curvature circuits (>0.46 s excess) cleanly
+            constexpr double StyleTargetLapPenaltyS        = 0.39; // [Tuned] s: preserves authentic FIA GT3 0.35-0.48 s archetype spread & pack racing
+            constexpr double StyleMinTaperScale            = 0.72; // [Tuned] -: keeps V-vs-U separation well above 0.45 m p75 / 0.65 m max
+            const double BaseLapS = EstPlanLapS(TopoBasePlan);
+            const double StyleLapS = EstPlanLapS(Built->SharedPlan);
+            const double ExcessS = StyleLapS - BaseLapS;
+            if (BaseLapS > 30.0 && ExcessS > StyleExcessLapPenaltyTriggerS)
+            {
+                const double TaperScale = FMath::Clamp(
+                    FMath::Sqrt(StyleTargetLapPenaltyS / ExcessS), StyleMinTaperScale, 1.0);
+                const double TaperedVU = LocalDNA.LineStyleVU * TaperScale;
+                TArray<FVector2D> TaperPtsM;
+                TArray<double> TaperOffsM, TaperSignedK;
+                TourAI::FTourAITrajectorySolver::BlendLineFamily(
+                    *Basis, TaperedVU, TaperPtsM, TaperOffsM, TaperSignedK);
+                Built->SharedPlan = BuildPlanFromPoints(TaperPtsM, TaperOffsM, TaperSignedK, SpeedCfg);
+            }
+        }
     }
 
     const int32 N = Built->SharedPlan.Samples.Num();

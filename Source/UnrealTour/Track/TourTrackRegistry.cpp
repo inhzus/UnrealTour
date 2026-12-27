@@ -533,15 +533,14 @@ namespace
              TEXT("\u98DE\u8DC3\u7ACB\u4EA4\u6865\u5168\u6CB9 130R\uFF0C\u63A5\u5361\u897F\u6B27\u4E09\u89D2\u5F2F\u91CD\u5239\u51B2\u7EBF")},
         };
         D.DiagramLandmarks = {
-            {TEXT("S/F"),      0.0,    FVector2D( 20., -14.), true},
-            {TEXT("T1/T2"),    520.0,  FVector2D( 18.,  10.), false},
-            {TEXT("S-CURVES"), 1100.0, FVector2D(-26.,  16.), false},
-            {TEXT("DUNLOP"),   1600.0, FVector2D( 18.,  -6.), false},
-            {TEXT("DEGNER"),   2070.0, FVector2D(  4.,  18.), false},
-            {TEXT("HAIRPIN"),  2688.0, FVector2D( 18., -12.), false},
-            {TEXT("SPOON"),    3660.0, FVector2D(-26., -14.), false},
-            {TEXT("130R"),     4780.0, FVector2D( -8.,  16.), false},
-            {TEXT("CASIO"),    5188.0, FVector2D(  4., -20.), false},
+            {TEXT("S/F"),      0.0,    FVector2D( 24., -14.), true},
+            {TEXT("T1/T2"),    520.0,  FVector2D( 22.,  16.), false},
+            {TEXT("S-CURVES"), 1100.0, FVector2D(-16.,  28.), false},
+            {TEXT("DEGNER"),   2070.0, FVector2D( -4.,  24.), false},
+            {TEXT("HAIRPIN"),  2688.0, FVector2D( 10., -20.), false},
+            {TEXT("SPOON"),    3660.0, FVector2D(  2., -18.), false},
+            {TEXT("130R"),     4780.0, FVector2D(-52.,   4.), false},
+            {TEXT("CASIO"),    5188.0, FVector2D( 22., -20.), false},
         };
 
         D.TelemetryZones[0] = {TEXT("FirstCurve"), 260.0, 455.0, 445.0, 680.0, 680.0, 770.0};

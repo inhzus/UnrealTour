@@ -15,7 +15,7 @@ namespace TourAI
         static double WrapStationDeltaM(double EgoStationM, double OtherStationM, double TrackLengthM);
 
         // Compute realistic FIA GT3 aerodynamic wake factor [0..1] for a lead car ahead at BumperGapM.
-        // Strictly 0.0 beyond 70.0 m; smooth C^1 cosine taper across [58.0, 70.0] m;
+        // Strictly 0.0 beyond 95.0 m; smooth C^1 cosine taper across [78.0, 95.0] m;
         // lateral wake half-width W_wake(d) = min(3.2, 0.5*W_lead + 0.25 + 0.028*d).
         static double ComputeWakeFactor(
             double BumperGapM,
@@ -23,6 +23,16 @@ namespace TourAI
             double EgoSpeedMps,
             double LeadHalfWidthM,
             double* OutWakeHalfWidthM = nullptr);
+
+        // Compute symmetric maximum aerodynamic wake draft [0..1] for Ego across AllCars.
+        // Shared verbatim by BuildSpatialField (AI Car 1..7) and Human Car 0 in TourModeDrive.cpp
+        // to guarantee bit-identical (<= 1e-6) Human vs AI slipstream/dirty-air parity.
+        static double ComputeMaxWakeDraft(
+            const FCarKinematicInput& Ego,
+            const FCarKinematicInput* AllCars,
+            int32 NumCars,
+            double TrackLengthM,
+            FAerodynamicWakeSample* OutSample = nullptr);
 
         // Compute full legal asphalt safe half-width for multi-car racecraft (releasing full survey width
         // instead of AI 2.0's artificial 3.45 m cap while keeping all 4 wheels strictly inside track limits).

@@ -21,18 +21,18 @@ namespace TourAI
     inline constexpr double DisplacedArcStepM = 6.0;
     inline constexpr int32 TacticalHorizonCorners = 3;    // 2-3 consecutive corners (350-650 m horizon)
 
-    // Realistic FIA GT3 aerodynamic wake envelope (RFC-AI-3.0-Racecraft Section 1.3).
-    // Strictly 0.0 draft beyond 70.0 m; C^1 cosine taper across [58.0, 70.0] m;
-    // asymmetric front-splitter-biased dirty-air downforce washout (-19% F / -9% R).
-    inline constexpr double Gt3DraftMaxRangeM = 70.0;
-    inline constexpr double Gt3DraftTaperStartM = 58.0;
-    inline constexpr double Gt3DraftDecayM = 28.0;
+    // Realistic FIA GT3 aerodynamic wake envelope (Item 327 / AI 4.1 Wave 2 calibration).
+    // Strictly 0.0 draft beyond 95.0 m; C^1 cosine taper across [78.0, 95.0] m;
+    // asymmetric front-splitter-biased dirty-air downforce washout (-14% F / -6% R).
+    inline constexpr double Gt3DraftMaxRangeM = 95.0;
+    inline constexpr double Gt3DraftTaperStartM = 78.0;
+    inline constexpr double Gt3DraftDecayM = 38.0;
     inline constexpr double Gt3DraftMinSpeedMps = 15.0;
     inline constexpr double Gt3WakeLateralCapM = 3.2;
-    inline constexpr double Gt3DraftFrontDownforceLoss = 0.19;
-    inline constexpr double Gt3DraftRearDownforceLoss = 0.09;
-    // FrontBalance=0.39 -> 0.39*0.19 + 0.61*0.09 = 0.129 (~13% net downforce washout).
-    inline constexpr double Gt3DraftNetDownforceLoss = 0.129;
+    inline constexpr double Gt3DraftFrontDownforceLoss = 0.14;
+    inline constexpr double Gt3DraftRearDownforceLoss = 0.06;
+    // FrontBalance=0.39 -> 0.39*0.14 + 0.61*0.06 = 0.0912 (~9.12% net downforce washout).
+    inline constexpr double Gt3DraftNetDownforceLoss = 0.0912;
 
     // Shared pure inline math helpers (Unity-build hygienic: no duplicate anonymous-namespace symbols).
     inline double WrapStationPositiveM(double StationM, double TrackLengthM)
@@ -244,6 +244,11 @@ namespace TourAI
         double FallbackUpcomingK = 0.0;
         double FallbackSpeedMps = 60.0;
 
+        // Vehicle-specific physical braking & lateral acceleration ceilings at current speed
+        // (derived from Car.BrakeCapacityN(V)/Car.Mass * 0.94 & LateralAccelG; <= 0 falls back).
+        double PeakBrakeDecelMps2 = 0.0;
+        double PeakLatAccelMps2 = 0.0;
+
         bool HasSamples() const { return Samples != nullptr && NumSamples >= 3 && TrackLengthM > 1.0; }
         bool HasTopology() const { return Topology != nullptr; }
     };
@@ -278,6 +283,7 @@ namespace TourAI
         double FrontOverhangM = 0.0;
         double RearOverhangM = 0.0;
         bool bHasFilteredAccel = false;
+        bool bIsHuman = false;
 
         double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
         double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }

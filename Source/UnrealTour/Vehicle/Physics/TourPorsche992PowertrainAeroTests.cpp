@@ -183,11 +183,11 @@ bool FTourPorsche992PowertrainAeroTest::RunTest(const FString&)
             P992BalanceShift, HuracanBalanceShift),
             P992BalanceShift > HuracanBalanceShift && P992BalanceShift > 0.0);
 
-        // FIA GT3 65-70 m slipstream wake & asymmetric dirty-air front washout.
+        // FIA GT3 95 m slipstream wake & asymmetric dirty-air front washout (Item 327 Wave 2).
         const double WakeAt30 = TourAero::DraftStrengthAtGap(30.0, 65.0, P992Aero);
-        const double WakeAt70 = TourAero::DraftStrengthAtGap(70.0, 65.0, P992Aero);
-        TestTrue(TEXT("Porsche 992 inherits FIA GT3 65-70 m slipstream wake cutoff"),
-            WakeAt30 > 0.20 && FMath::IsNearlyZero(WakeAt70, 1.e-12));
+        const double WakeAtMax = TourAero::DraftStrengthAtGap(TourAero::Gt3DraftingMaxRangeM, 65.0, P992Aero);
+        TestTrue(TEXT("Porsche 992 inherits FIA GT3 calibrated slipstream wake cutoff"),
+            WakeAt30 > 0.35 && FMath::IsNearlyZero(WakeAtMax, 1.e-12));
 
         TourAero::FAeroState P992Draft = P992Level;
         P992Draft.DraftFactor = 0.7;

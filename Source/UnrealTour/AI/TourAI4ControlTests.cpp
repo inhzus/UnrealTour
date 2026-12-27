@@ -2099,6 +2099,397 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // 16. BOT ITEM 327 — AI 4.1 WAVE 2 (95 m AERO, HUMAN PARITY, STATION-ANTICIPATED
+    //     STRING-STABLE FOLLOWER & PHYSICAL CBF) DETERMINISTIC PROOFS
+    //     16A: Zero brake-pumping (UnexpStopW == 0) when AI or Human lead brakes 12 m / 24 m early
+    //     16B: 8-car braking cascade string stability with h_DNA in [0.11, 0.17] s & physical GT3 brake cap
+    //     16C: Human Car 0 receives bit-identical AeroDraft (<= 1e-6) to AI Car 1 at exact same gap/offset
+    //     16D: Vehicle-specific physical CBF uses true GT3 braking capacity & releases cleanly on parallel lanes
+    //     16E: FIA Rule 1 BlendRateMps <= 1e-3 straight-hold mirror & high-speed rear-slip yaw guard
+    // =========================================================================
+    {
+        TourDrive::FRoute SilverRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        const double SilverLenM = SilverRoad.Length * 0.01;
+
+        TourDrive::FRacingDriver SilvDrv;
+        SilvDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const FTrackPreviewView SilvView = SilvDrv.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 68.0);
+
+        // 16A. Zero brake-pumping (UnexpStopW == 0) when lead car (AI or Human) brakes 12 m / 24 m early for a corner.
+        {
+            // Locate Silverstone Stowe braking onset (first sample in [4600..4900 m] with PlannedAccelMps2 <= -8.0).
+            double BrakeBoardM = -1.0;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 4600.0 && S.CenterStationM <= 4900.0 && S.PlannedAccelMps2 <= -8.0)
+                {
+                    BrakeBoardM = S.CenterStationM;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI4-16A: Found Silverstone Stowe braking board"), BrakeBoardM > 4600.0);
+            if (BrakeBoardM > 4600.0)
+            {
+                // (i) AI lead brakes 12 m early at 66 m/s (DeltaSTol = max(18, 0.35*66) = 23.1 m captures corner braking!).
+                FCarKinematicInput AiLead;
+                AiLead.CarIndex = 0; AiLead.StationM = BrakeBoardM - 12.0; AiLead.LateralM = -2.5;
+                AiLead.SpeedMps = 66.0; AiLead.AccelMps2 = -13.0; AiLead.FilteredAccelMps2 = -13.0;
+                AiLead.bHasFilteredAccel = true; AiLead.bIsHuman = false;
+                const double AiAntAcc = FTourAIManeuverEngine::SampleAnticipatedLeadPlanAccel(SilvView, AiLead);
+
+                FContinuousFollowInput AiEarlyIn;
+                AiEarlyIn.Ego = AiLead; AiEarlyIn.Ego.CarIndex = 1; AiEarlyIn.Ego.StationM = AiLead.StationM - 22.6;
+                AiEarlyIn.Ego.AccelMps2 = 0.5; AiEarlyIn.Ego.FilteredAccelMps2 = 0.5;
+                AiEarlyIn.Ahead = AiLead;
+                AiEarlyIn.GapArcM = 18.0;
+                AiEarlyIn.HardBumperBufferM = 2.95;
+                AiEarlyIn.AbsUpcomingK = 0.0005;
+                AiEarlyIn.CornerApproachWeight = 0.40;
+                AiEarlyIn.CornerSeverity = 0.75;
+                AiEarlyIn.DirtyAirDownforceScale = 0.97;
+                AiEarlyIn.AeroDraft = 0.55;
+                AiEarlyIn.RacecraftBoldness = 0.60;
+                AiEarlyIn.LeadPlanAccelMps2 = AiAntAcc;
+                AiEarlyIn.LeadPlanSpeedMps = 66.0;
+                AiEarlyIn.EgoPlanSpeedMps = 68.0;
+                AiEarlyIn.LeadApexFloorMps = 34.0;
+                AiEarlyIn.EgoPeakBrakeDecelMps2 = SilvView.PeakBrakeDecelMps2;
+                AiEarlyIn.bHasTrackPlan = true;
+
+                const FContinuousFollowOutput AiEarlyOut = FTourAIManeuverEngine::EvaluateContinuousFollower(AiEarlyIn);
+                TestTrue(FString::Printf(TEXT("AI4-16A(i): AI lead 12 m early braking yields UnexpStopW=0 (antAcc=%.2f, dUnexp=%.2f, unexpW=%.4f)"),
+                    AiAntAcc, AiEarlyOut.DeltaLeadAccUnexpectedMps2, AiEarlyOut.UnexpStopWeight),
+                    AiAntAcc <= -10.0
+                    && FMath::IsNearlyEqual(AiEarlyOut.UnexpStopWeight, 0.0, 1.e-6)
+                    && AiEarlyOut.DeltaLeadAccUnexpectedMps2 >= -2.5);
+
+                // (ii) Human lead brakes 24 m early at 66 m/s (Human DeltaSTol = max(28, 0.55*66) = 36.3 m captures corner braking!).
+                FCarKinematicInput HumanLead = AiLead;
+                HumanLead.StationM = BrakeBoardM - 24.0;
+                HumanLead.bIsHuman = true;
+                const double HumanAntAcc = FTourAIManeuverEngine::SampleAnticipatedLeadPlanAccel(SilvView, HumanLead);
+
+                FContinuousFollowInput HumanEarlyIn = AiEarlyIn;
+                HumanEarlyIn.Ahead = HumanLead;
+                HumanEarlyIn.Ego.StationM = HumanLead.StationM - 22.6;
+                HumanEarlyIn.LeadPlanAccelMps2 = HumanAntAcc;
+                const FContinuousFollowOutput HumanEarlyOut = FTourAIManeuverEngine::EvaluateContinuousFollower(HumanEarlyIn);
+                TestTrue(FString::Printf(TEXT("AI4-16A(ii): Human lead 24 m early braking yields UnexpStopW=0 (antAcc=%.2f, dUnexp=%.2f, unexpW=%.4f)"),
+                    HumanAntAcc, HumanEarlyOut.DeltaLeadAccUnexpectedMps2, HumanEarlyOut.UnexpStopWeight),
+                    HumanAntAcc <= -10.0
+                    && FMath::IsNearlyEqual(HumanEarlyOut.UnexpStopWeight, 0.0, 1.e-6));
+
+                // (iii) Genuine mid-straight brake check (150 m before braking board) STILL propagates full unexpected decel!
+                FCarKinematicInput MidStrLead = AiLead;
+                MidStrLead.StationM = BrakeBoardM - 150.0;
+                const double MidStrAntAcc = FTourAIManeuverEngine::SampleAnticipatedLeadPlanAccel(SilvView, MidStrLead);
+                FContinuousFollowInput BrakeCheckIn = AiEarlyIn;
+                BrakeCheckIn.Ahead = MidStrLead;
+                BrakeCheckIn.GapArcM = 10.0;
+                BrakeCheckIn.LeadPlanAccelMps2 = MidStrAntAcc;
+                const FContinuousFollowOutput BrakeCheckOut = FTourAIManeuverEngine::EvaluateContinuousFollower(BrakeCheckIn);
+                TestTrue(FString::Printf(TEXT("AI4-16A(iii): Genuine mid-straight brake check still triggers full unexpected-decel braking (antAcc=%.2f, cmd=%.2f)"),
+                    MidStrAntAcc, BrakeCheckOut.AccelCmdMps2),
+                    MidStrAntAcc > -1.0 && BrakeCheckOut.DeltaLeadAccUnexpectedMps2 <= -12.0 && BrakeCheckOut.AccelCmdMps2 < -6.0);
+            }
+        }
+
+        // 16B. 8-car braking cascade string stability with h_DNA in [0.11, 0.17] s & physical GT3 brake capacity.
+        {
+            constexpr int32 NCars = 8;
+            constexpr double Dt = 1.0 / 60.0;
+            constexpr double V0 = 64.0;
+            constexpr double VApex = 22.0;
+            constexpr double PeakGt3Brk = 19.5;
+            constexpr double LeadBrk = 14.5;
+            constexpr double BrakeStartM = 400.0;
+            constexpr double BrakeRampM = 18.0; // Realistic ~0.28 s GT3 hydraulic brake-rise ramp
+            constexpr double BrakeLenM = (V0 * V0 - VApex * VApex) / (2.0 * LeadBrk);
+            constexpr double ApexEndM = BrakeStartM + BrakeLenM + 40.0;
+            constexpr double InitTimeHeadwayS = 0.55; // Realistic tight pack spacing (~30.6 m bumper gap at 230 km/h -> ~7.5 m at apex)
+
+            struct FWave2Car { double S = 0.0; double V = 64.0; double Acc = 0.0; double FiltAcc = 0.0; double PeakDecel = 0.0; };
+            TStaticArray<FWave2Car, NCars> Pack;
+            for (int32 K = 0; K < NCars; ++K)
+            {
+                Pack[K].S = 320.0 - double(K) * (V0 * InitTimeHeadwayS);
+                Pack[K].V = V0;
+            }
+            double MinGapM = 999.0;
+            int32 BrakePumpCount = 0;
+            TStaticArray<bool, NCars> bWasBraking, bReleasedBrake;
+            for (int32 K = 0; K < NCars; ++K) { bWasBraking[K] = false; bReleasedBrake[K] = false; }
+
+            for (int32 Step = 0; Step < 900; ++Step) // 15 s (all 8 cars clear braking zone & apex)
+            {
+                TStaticArray<double, NCars> NextAcc;
+                for (int32 K = 0; K < NCars; ++K)
+                {
+                    auto PlanAt = [=](double S, double& OutV, double& OutA)
+                    {
+                        if (S < BrakeStartM - BrakeRampM) { OutV = V0; OutA = 0.0; }
+                        else if (S < BrakeStartM)
+                        {
+                            OutV = V0;
+                            OutA = -LeadBrk * SmoothStepRange(BrakeStartM - BrakeRampM, BrakeStartM, S);
+                        }
+                        else if (S < BrakeStartM + BrakeLenM)
+                        {
+                            OutV = FMath::Sqrt(FMath::Max(VApex * VApex, V0 * V0 - 2.0 * LeadBrk * (S - BrakeStartM)));
+                            OutA = -LeadBrk;
+                        }
+                        else if (S < ApexEndM) { OutV = VApex; OutA = 0.0; }
+                        else { OutV = FMath::Min(V0, FMath::Sqrt(VApex * VApex + 2.0 * 6.5 * (S - ApexEndM))); OutA = (OutV < V0 - 0.1) ? 6.5 : 0.0; }
+                    };
+                    double VP = 0.0, AP = 0.0;
+                    PlanAt(Pack[K].S, VP, AP);
+                    double Cmd = AP + 2.0 * (VP - Pack[K].V);
+                    if (K == 0)
+                    {
+                        Cmd = FMath::Clamp(Cmd, -LeadBrk, 6.5);
+                    }
+                    else
+                    {
+                        const FWave2Car& Lead = Pack[K - 1];
+                        const double GapM = (Lead.S - Pack[K].S) - 4.6;
+                        MinGapM = FMath::Min(MinGapM, GapM);
+                        const double DeltaSTol = FMath::Max(18.0, 0.35 * Lead.V);
+                        const double DeltaSBackTol = FMath::Max(10.0, 0.20 * Lead.V);
+                        double LeadV0 = 0.0, MinLeadA = 0.0;
+                        PlanAt(Lead.S, LeadV0, MinLeadA);
+                        for (int32 U = 1; U <= 6; ++U)
+                        {
+                            double SV = 0.0, SA = 0.0;
+                            PlanAt(Lead.S + DeltaSTol * (double(U) / 6.0), SV, SA);
+                            MinLeadA = FMath::Min(MinLeadA, SA);
+                        }
+                        for (int32 U = 1; U <= 3; ++U)
+                        {
+                            double SV = 0.0, SA = 0.0;
+                            PlanAt(Lead.S - DeltaSBackTol * (double(U) / 3.0), SV, SA);
+                            MinLeadA = FMath::Min(MinLeadA, SA);
+                        }
+                        FContinuousFollowInput FIn;
+                        FIn.Ego = { K, Pack[K].S, 0.0, Pack[K].V, Pack[K].Acc, Pack[K].FiltAcc, 0.0, 1.0, 2.3, 0.0, 0.0, true, false };
+                        FIn.Ahead = { K - 1, Lead.S, 0.0, Lead.V, Lead.Acc, Lead.FiltAcc, 0.0, 1.0, 2.3, 0.0, 0.0, true, false };
+                        FIn.GapArcM = GapM;
+                        FIn.HardBumperBufferM = FMath::Clamp(0.052 * Pack[K].V, 1.85, 2.95);
+                        FIn.AbsUpcomingK = (Pack[K].S > BrakeStartM + BrakeLenM - 25.0 && Pack[K].S < ApexEndM) ? 0.015 : 0.0;
+                        FIn.CornerApproachWeight = SmoothStepRange(BrakeStartM - 50.0, BrakeStartM, Pack[K].S);
+                        FIn.CornerSeverity = 0.70;
+                        FIn.DirtyAirDownforceScale = 0.97;
+                        FIn.AeroDraft = 0.50;
+                        FIn.RacecraftBoldness = 0.50;
+                        FIn.LeadPlanAccelMps2 = MinLeadA;
+                        FIn.LeadPlanSpeedMps = LeadV0;
+                        FIn.EgoPlanSpeedMps = VP;
+                        FIn.LeadApexFloorMps = FMath::Min(Lead.V, VApex);
+                        FIn.EgoPeakBrakeDecelMps2 = PeakGt3Brk;
+                        FIn.bHasTrackPlan = true;
+                        const FContinuousFollowOutput FOut = FTourAIManeuverEngine::EvaluateContinuousFollower(FIn);
+                        Cmd = FMath::Clamp(FMath::Min(Cmd, FOut.AccelCmdMps2), -PeakGt3Brk, 6.5);
+                    }
+                    NextAcc[K] = Cmd;
+                }
+                const double LpfA = 1.0 - FMath::Exp(-Dt / 0.085);
+                for (int32 K = 0; K < NCars; ++K)
+                {
+                    Pack[K].Acc = NextAcc[K];
+                    Pack[K].FiltAcc += (Pack[K].Acc - Pack[K].FiltAcc) * LpfA;
+                    Pack[K].V = FMath::Max(0.0, Pack[K].V + Pack[K].Acc * Dt);
+                    Pack[K].S += Pack[K].V * Dt;
+                    Pack[K].PeakDecel = FMath::Max(Pack[K].PeakDecel, -Pack[K].Acc);
+                    if (Pack[K].S < BrakeStartM + BrakeLenM - 10.0)
+                    {
+                        if (Pack[K].Acc < -5.0)
+                        {
+                            if (bReleasedBrake[K]) ++BrakePumpCount;
+                            bWasBraking[K] = true;
+                        }
+                        else if (bWasBraking[K] && Pack[K].Acc > -0.5)
+                        {
+                            bReleasedBrake[K] = true;
+                        }
+                    }
+                }
+            }
+            double WorstTrailDecel = 0.0;
+            for (int32 K = 1; K < NCars; ++K) WorstTrailDecel = FMath::Max(WorstTrailDecel, Pack[K].PeakDecel);
+            const double DecelAmpRatio = WorstTrailDecel / FMath::Max(1.0, Pack[0].PeakDecel);
+            UE_LOG(LogTemp, Display, TEXT("TOUR AI4 WAVE2_CASCADE decels=[%.2f, %.2f, %.2f, %.2f, %.2f, %.2f, %.2f, %.2f] minGap=%.2f pumps=%d"),
+                Pack[0].PeakDecel, Pack[1].PeakDecel, Pack[2].PeakDecel, Pack[3].PeakDecel,
+                Pack[4].PeakDecel, Pack[5].PeakDecel, Pack[6].PeakDecel, Pack[7].PeakDecel, MinGapM, BrakePumpCount);
+            TestTrue(FString::Printf(TEXT("AI4-16B: 8-car Wave 2 braking cascade is string-stable (minGap=%.2fm, amp=%.3f<=1.08, pumps=%d==0)"),
+                MinGapM, DecelAmpRatio, BrakePumpCount),
+                MinGapM >= 1.5 && DecelAmpRatio <= 1.08 && BrakePumpCount == 0);
+        }
+
+        // 16C. Symmetric Human Car 0 Aero Parity: bit-identical (<= 1e-6) AeroDraft vs AI Car 1 at identical gap/offset.
+        {
+            const double TestGapsM[] = { 10.0, 28.0, 52.0, 72.0, 85.0, 95.0 };
+            const double TestOffsetsM[] = { 0.0, 0.8, 1.9 };
+            bool bAllBitIdentical = true;
+            double MaxAbsDiff = 0.0;
+            for (double GapM : TestGapsM)
+            {
+                for (double OffM : TestOffsetsM)
+                {
+                    FCarKinematicInput LeadCar;
+                    LeadCar.CarIndex = 2; LeadCar.StationM = 4400.0 + 4.6 + GapM; LeadCar.LateralM = -2.0;
+                    LeadCar.SpeedMps = 70.0; LeadCar.HalfWidthM = 1.02; LeadCar.HalfLengthM = 2.30;
+
+                    FCarKinematicInput HumanCar0 = LeadCar;
+                    HumanCar0.CarIndex = 0; HumanCar0.StationM = 4400.0; HumanCar0.LateralM = -2.0 + OffM;
+                    HumanCar0.bIsHuman = true;
+
+                    FCarKinematicInput AiCar1 = HumanCar0;
+                    AiCar1.CarIndex = 1; AiCar1.bIsHuman = false;
+
+                    TStaticArray<FCarKinematicInput, 2> HumanPack = { HumanCar0, LeadCar };
+                    TStaticArray<FCarKinematicInput, 2> AiPack = { AiCar1, LeadCar };
+
+                    const double HumanDraft = FTourAISpatialField::ComputeMaxWakeDraft(
+                        HumanCar0, HumanPack.GetData(), 2, SilverLenM);
+                    FSpatialField AiField;
+                    FTourAISpatialField::BuildSpatialField(AiCar1, AiPack.GetData(), 2, SilverLenM > 0.0 ? SilvView : SilvView, AiField);
+                    const double AiDraft = AiField.Wake.DraftFactor;
+
+                    const double Diff = FMath::Abs(HumanDraft - AiDraft);
+                    MaxAbsDiff = FMath::Max(MaxAbsDiff, Diff);
+                    if (Diff > 1.e-6) bAllBitIdentical = false;
+                }
+            }
+            TestTrue(FString::Printf(TEXT("AI4-16C: Human Car 0 AeroDraft is bit-identical to AI Car 1 across all gaps/offsets (maxDiff=%.2e <= 1e-6)"), MaxAbsDiff),
+                bAllBitIdentical && MaxAbsDiff <= 1.e-6);
+        }
+
+        // 16D. Vehicle-specific physical CBF (true GT3 PeakBrakeDecelMps2, not hardcoded 15.0) & parallel-lane release.
+        {
+            const double ExpectedGt3PeakBrake = FMath::Clamp(
+                (Gt3Env.BrakeCapacityN(68.0) / Gt3Env.Mass) * FrenetLatticeCal::CbfBrakeCapacitySafetyScale,
+                FrenetLatticeCal::CbfBrakeDecelMinMps2, FrenetLatticeCal::CbfBrakeDecelMaxMps2);
+            TestTrue(FString::Printf(TEXT("AI4-16D(i): BuildTrackPreviewView exports true GT3 PeakBrakeDecel=%.2f m/s^2 (> 18.0, matches Car.BrakeCapacityN*0.94=%.2f)"),
+                SilvView.PeakBrakeDecelMps2, ExpectedGt3PeakBrake),
+                SilvView.PeakBrakeDecelMps2 > 18.0
+                && FMath::IsNearlyEqual(SilvView.PeakBrakeDecelMps2, ExpectedGt3PeakBrake, 1.e-6));
+
+            // Higher GT3 physical braking capacity yields larger stopping-distance barrier margin than hardcoded 15.0 m/s^2!
+            const double HLegacy15 = FTourAISafetyCBF::ComputePairwiseCarBarrier(10.0, 0.0, 10.0, 4.6, 2.0, 0.65, 15.0);
+            const double HGt3True  = FTourAISafetyCBF::ComputePairwiseCarBarrier(10.0, 0.0, 10.0, 4.6, 2.0, 0.65, SilvView.PeakBrakeDecelMps2);
+            TestTrue(FString::Printf(TEXT("AI4-16D(ii): True GT3 braking capacity expands safe CBF barrier over hardcoded 15 m/s^2 (h_gt3=%.3f > h_15=%.3f)"),
+                HGt3True, HLegacy15),
+                HGt3True > HLegacy15 + 0.05);
+
+            // Parallel-lane release: committed attacker at |dn| = CombW + 0.36 m (2.36 m) satisfies h_ij >= 0
+            // under W_eff = CombW + 0.35 m and carries 100% of slipstream speed with ZERO false CBF braking!
+            FCarKinematicInput EgoPar;
+            EgoPar.CarIndex = 1; EgoPar.StationM = 4400.0; EgoPar.LateralM = +2.36; EgoPar.SpeedMps = 72.0;
+            EgoPar.HalfWidthM = 1.0; EgoPar.HalfLengthM = 2.3;
+            FCarKinematicInput DefPar = EgoPar;
+            DefPar.CarIndex = 0; DefPar.StationM = 4407.5; DefPar.LateralM = 0.0; DefPar.SpeedMps = 66.0;
+            TStaticArray<FCarKinematicInput, 2> ParPair = { DefPar, EgoPar };
+            FSpatialField ParField;
+            FTourAISpatialField::BuildSpatialField(EgoPar, ParPair.GetData(), 2, SilvView, ParField);
+
+            FCbfPlanFilterInput ParCbfIn;
+            ParCbfIn.Ego = EgoPar;
+            ParCbfIn.SpatialField = &ParField;
+            ParCbfIn.TrackHalfWidthM = 7.5;
+            ParCbfIn.SafeHalfWidthM = 5.5;
+            ParCbfIn.PlannedLineLatM = 0.0;
+            ParCbfIn.MaxLatAccelMps2 = SilvView.PeakLatAccelMps2;
+            ParCbfIn.MaxBrakeDecelMps2 = SilvView.PeakBrakeDecelMps2;
+            ParCbfIn.bCommittedParallelPass = true;
+
+            const FCbfPlanFilterOutput ParCbfOut = FTourAISafetyCBF::FilterPlan(ParCbfIn, +2.40, +2.0, 0.0);
+            TestTrue(FString::Printf(TEXT("AI4-16D(iii): Parallel-lane CBF uses W_eff=CombW+0.35m and releases attacker cleanly (active=%d, h=%.3f>=0, acc=%.2f)"),
+                ParCbfOut.bLongitudinalCbfActive ? 1 : 0, ParCbfOut.MinCarBarrierH, ParCbfOut.CbfMaxAccelMps2),
+                !ParCbfOut.bLongitudinalCbfActive && ParCbfOut.MinCarBarrierH >= 0.0 && ParCbfOut.CbfMaxAccelMps2 >= 2.0);
+        }
+
+        // 16E. FIA Rule 1 BlendRateMps <= 1e-3 straight-hold mirror & high-speed rear-slip yaw-damping margin.
+        {
+            FCarKinematicInput EgoH;
+            EgoH.CarIndex = 0; EgoH.StationM = 4700.0; EgoH.LateralM = -1.5; EgoH.SpeedMps = 62.0;
+            EgoH.AccelMps2 = -8.0; EgoH.FilteredAccelMps2 = -8.0; EgoH.bHasFilteredAccel = true;
+            FCarKinematicInput RearH = EgoH;
+            RearH.CarIndex = 1; RearH.StationM = 4686.0; RearH.LateralM = +1.0; RearH.SpeedMps = 64.0;
+            TStaticArray<FCarKinematicInput, 2> HoldPair = { EgoH, RearH };
+            FSpatialField HoldField;
+            FTourAISpatialField::BuildSpatialField(EgoH, HoldPair.GetData(), 2, SilvView, HoldField);
+
+            FTacticalHorizonPlan HorHold;
+            HorHold.NumCorners = 1; HorHold.Corners[0].bValid = true; HorHold.Corners[0].DistToEntryM = 80.0;
+
+            FTourAIManeuverEngine::FManeuverEvalInput HoldIn;
+            HoldIn.Ego = EgoH; HoldIn.AllCars = HoldPair.GetData(); HoldIn.NumCars = 2;
+            HoldIn.TrackLengthM = SilverLenM; HoldIn.SafeHalfWidthM = 5.5; HoldIn.RawHalfWidthM = 7.5;
+            HoldIn.PlannedLineLatM = -2.5; HoldIn.NearCurvAbs = 0.001;
+            HoldIn.SpatialField = &HoldField; HoldIn.Horizon = &HorHold; HoldIn.TrackPreview = &SilvView;
+            FManeuverMemory HoldMem;
+            FManeuverPlan HoldPlan;
+            HoldPlan.Maneuver = EManeuverType::ProactiveOneMoveInside;
+            HoldPlan.TargetTrackLatM = -1.2; // Slight offset > 0.05 m, but BlendRateMps == 0.0 (straight hold!)
+            HoldPlan.BlendRateMps = 0.0;
+            FTourAIManeuverEngine::EnforceFIAContract(HoldIn, HoldMem, HoldPlan);
+            TestTrue(FString::Printf(TEXT("AI4-16E(i): EnforceFIAContract honors BlendRateMps <= 1e-3 straight-hold legality (flags=%u)"),
+                HoldPlan.FiaFlags),
+                (HoldPlan.FiaFlags & ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking)) == 0);
+
+            // High-speed rear-slip yaw-damping margin: strictly neutral during normal 2.0 g cornering
+            // (|RearSlip| <= 0.095 rad); engages ONLY on true post-peak breakaway (|RearSlip| = 0.155 rad
+            // AND YawRate overshooting DesiredYaw in spin direction) without 0% lift-off!
+            int32 FastIdx = INDEX_NONE;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 4200.0 && S.CenterStationM <= 4500.0
+                    && FMath::Abs(S.SignedCurvatureInvM) < 0.0008 && S.TargetSpeedMps > 62.0)
+                {
+                    FastIdx = I;
+                    break;
+                }
+            }
+            if (FastIdx != INDEX_NONE)
+            {
+                auto ProbeHighSpeedYaw = [&](double SlipRad, double OvershootYawRadS, float& OutSteer, float& OutThr)
+                {
+                    TourDrive::FRacingDriver Drv;
+                    Drv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::ApexHunter);
+                    const int32 N = Drv.SharedPlan.Samples.Num();
+                    const FVector2D Pos = Drv.Line.Points[FastIdx];
+                    const FVector2D Fwd = (Drv.Line.Points[(FastIdx + 1) % N] - Pos).GetSafeNormal();
+                    const FVector2D RightVec(-Fwd.Y, Fwd.X);
+                    const double InwardSign = (Drv.SharedPlan.Samples[FastIdx].LateralOffsetM >= 0.0) ? -1.0 : +1.0;
+                    const double VFast = 60.0;
+                    float S0 = 0.f, T0 = 0.f, B0 = 0.f; double G0 = 0.0;
+                    Drv.Drive(1.0 / 60.0, FastIdx, Pos, Fwd, Fwd * VFast, 0.0, 0.02, 145.0, 265.0, 26.0, S0, T0, B0, G0);
+                    const FVector2D SlideVel = Fwd * VFast + RightVec * (InwardSign * VFast * SlipRad);
+                    // YawError = DesiredYaw (~0) - YawRate; for YawError * RearSlip > 0, YawRate has opposite sign of InwardSign!
+                    for (int32 K = 0; K < 12; ++K)
+                    {
+                        Drv.Drive(1.0 / 60.0, FastIdx, Pos, Fwd, SlideVel, -InwardSign * OvershootYawRadS, 0.02, 145.0, 265.0, 26.0, S0, T0, B0, G0);
+                    }
+                    OutSteer = S0;
+                    OutThr = T0;
+                };
+                float SteerMild = 0.f, ThrMild = 0.f, SteerSnap = 0.f, ThrSnap = 0.f;
+                ProbeHighSpeedYaw(0.065, 0.02, SteerMild, ThrMild);
+                ProbeHighSpeedYaw(0.155, 0.35, SteerSnap, ThrSnap);
+                TestTrue(FString::Printf(TEXT("AI4-16E(ii): High-speed post-peak yaw guard catches 216 km/h snap smoothly (thr %.3f->%.3f, |str| %.3f->%.3f)"),
+                    ThrMild, ThrSnap, FMath::Abs(SteerMild), FMath::Abs(SteerSnap)),
+                    ThrSnap < ThrMild * 0.85f && ThrSnap >= 0.25f && FMath::Abs(SteerSnap) > FMath::Abs(SteerMild) + 0.08f);
+            }
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

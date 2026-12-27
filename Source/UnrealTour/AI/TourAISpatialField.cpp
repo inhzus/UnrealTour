@@ -282,6 +282,49 @@ double FTourAISpatialField::ComputeWakeFactor(
     return FMath::Clamp(LongWake * LatOverlap, 0.0, 1.0);
 }
 
+double FTourAISpatialField::ComputeMaxWakeDraft(
+    const FCarKinematicInput& Ego,
+    const FCarKinematicInput* AllCars,
+    int32 NumCars,
+    double TrackLengthM,
+    FAerodynamicWakeSample* OutSample)
+{
+    FAerodynamicWakeSample Sample;
+    if (AllCars && NumCars > 1)
+    {
+        for (int32 I = 0; I < NumCars; ++I)
+        {
+            const FCarKinematicInput& Other = AllCars[I];
+            if (Other.CarIndex == Ego.CarIndex) continue;
+
+            const double Ds = WrapStationDeltaM(Ego.StationM, Other.StationM, TrackLengthM);
+            const double CombinedHalfLen = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
+            const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
+
+            if (Ds > 0.0 && BumperGapM >= 0.0 && BumperGapM < Gt3DraftMaxRangeM)
+            {
+                double WakeHw = 0.0;
+                const double Draft = ComputeWakeFactor(BumperGapM, FMath::Abs(Other.LateralM - Ego.LateralM),
+                    Ego.SpeedMps, Other.HalfWidthM, &WakeHw);
+                if (Draft > Sample.DraftFactor)
+                {
+                    Sample.DraftFactor = Draft;
+                    Sample.FrontDownforceScale = FMath::Clamp(1.0 - Gt3DraftFrontDownforceLoss * Draft, 0.5, 1.0);
+                    Sample.RearDownforceScale = FMath::Clamp(1.0 - Gt3DraftRearDownforceLoss * Draft, 0.5, 1.0);
+                    Sample.TotalDownforceScale = FMath::Clamp(1.0 - Gt3DraftNetDownforceLoss * Draft, 0.5, 1.0);
+                    Sample.LeadCarIndex = Other.CarIndex;
+                    Sample.LeadGapM = BumperGapM;
+                    Sample.WakeHalfWidthM = WakeHw;
+                }
+            }
+        }
+    }
+    if (OutSample) *OutSample = Sample;
+    return Sample.DraftFactor;
+}
+
 double FTourAISpatialField::ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM)
 {
     // Track-adaptive edge-relative legal asphalt half-width from FTourCircuitSurvey::HalfWidthsCm (Item 228).
@@ -395,9 +438,11 @@ void FTourAISpatialField::BuildSpatialField(
     }
 
     // 1. Gather up to MaxTrackedNeighbors closest rivals within [-65 m, +140 m] AND compute
-    //    exact 65-70 m aerodynamic wake across all cars ahead.
+    //    exact calibrated aerodynamic wake across all cars ahead via shared ComputeMaxWakeDraft.
     constexpr double AheadSenseWindowM = 140.0;
     constexpr double RearSenseWindowM = 65.0;
+
+    ComputeMaxWakeDraft(Ego, AllCars, NumCars, TrackLenM, &OutField.Wake);
 
     TStaticArray<SpatialFieldDetail::FSelectedCandidate, MaxTrackedNeighbors> Selected;
     int32 NumSelected = 0;
@@ -413,24 +458,6 @@ void FTourAISpatialField::BuildSpatialField(
             Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
         const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
         OutField.NearestGapM = FMath::Min(OutField.NearestGapM, FMath::Max(0.0, BumperGapM));
-
-        // Aerodynamic wake (strictly <= 70.0 m).
-        if (Ds > 0.0 && BumperGapM >= 0.0 && BumperGapM < Gt3DraftMaxRangeM)
-        {
-            double WakeHw = 0.0;
-            const double Draft = ComputeWakeFactor(BumperGapM, FMath::Abs(Other.LateralM - Ego.LateralM),
-                Ego.SpeedMps, Other.HalfWidthM, &WakeHw);
-            if (Draft > OutField.Wake.DraftFactor)
-            {
-                OutField.Wake.DraftFactor = Draft;
-                OutField.Wake.FrontDownforceScale = FMath::Clamp(1.0 - Gt3DraftFrontDownforceLoss * Draft, 0.5, 1.0);
-                OutField.Wake.RearDownforceScale = FMath::Clamp(1.0 - Gt3DraftRearDownforceLoss * Draft, 0.5, 1.0);
-                OutField.Wake.TotalDownforceScale = FMath::Clamp(1.0 - Gt3DraftNetDownforceLoss * Draft, 0.5, 1.0);
-                OutField.Wake.LeadCarIndex = Other.CarIndex;
-                OutField.Wake.LeadGapM = BumperGapM;
-                OutField.Wake.WakeHalfWidthM = WakeHw;
-            }
-        }
 
         if (Ds > AheadSenseWindowM || Ds < -RearSenseWindowM)
             continue;

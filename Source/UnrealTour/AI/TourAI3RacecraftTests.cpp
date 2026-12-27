@@ -70,24 +70,25 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
     const double SpaLenM = SpaRoad.Length * 0.01;
     const double SuzukaLenM = SuzukaRoad.Length * 0.01;
 
-    // 1. Realistic 65-70 m GT3 aerodynamic wake envelope & lateral wake-cone dropoff.
+    // 1. Realistic 95 m GT3 aerodynamic wake envelope & lateral wake-cone dropoff (Item 327 Wave 2).
     {
-        double WakeW15 = 0.0, WakeW65 = 0.0, WakeW70 = 0.0;
+        double WakeW15 = 0.0, WakeW65 = 0.0, WakeW95 = 0.0;
         const double W10 = FTourAISpatialField::ComputeWakeFactor(10.0, 0.0, 70.0, 1.0);
         const double W15 = FTourAISpatialField::ComputeWakeFactor(15.0, 0.0, 70.0, 1.0, &WakeW15);
         const double W35 = FTourAISpatialField::ComputeWakeFactor(35.0, 0.0, 70.0, 1.0);
         const double W55 = FTourAISpatialField::ComputeWakeFactor(55.0, 0.0, 70.0, 1.0);
         const double W65 = FTourAISpatialField::ComputeWakeFactor(65.0, 0.0, 70.0, 1.0, &WakeW65);
-        const double W70 = FTourAISpatialField::ComputeWakeFactor(70.0, 0.0, 70.0, 1.0, &WakeW70);
-        const double W70_1 = FTourAISpatialField::ComputeWakeFactor(70.1, 0.0, 70.0, 1.0);
-        const double W95 = FTourAISpatialField::ComputeWakeFactor(95.0, 0.0, 70.0, 1.0);
+        const double W80 = FTourAISpatialField::ComputeWakeFactor(80.0, 0.0, 70.0, 1.0);
+        const double W95 = FTourAISpatialField::ComputeWakeFactor(95.0, 0.0, 70.0, 1.0, &WakeW95);
+        const double W95_1 = FTourAISpatialField::ComputeWakeFactor(95.1, 0.0, 70.0, 1.0);
+        const double W120 = FTourAISpatialField::ComputeWakeFactor(120.0, 0.0, 70.0, 1.0);
 
-        TestTrue(TEXT("Wake is strong at 10-35 m and decays monotonically toward 65 m"),
-            W10 > 0.65 && W15 > 0.55 && W35 > 0.25 && W55 > 0.10 && W65 > 0.01 &&
-            W10 > W15 && W15 > W35 && W35 > W55 && W55 > W65);
-        TestEqual(TEXT("Wake is strictly 0.0 at 70.0 m"), W70, 0.0);
-        TestEqual(TEXT("Wake is strictly 0.0 at 70.1 m"), W70_1, 0.0);
-        TestEqual(TEXT("Wake is strictly 0.0 at 95.0 m (no arcade slipstream)"), W95, 0.0);
+        TestTrue(TEXT("Wake is strong at 10-35 m and decays monotonically toward 80 m"),
+            W10 > 0.70 && W15 > 0.65 && W35 > 0.45 && W55 > 0.25 && W65 > 0.20 && W80 > 0.10 &&
+            W10 > W15 && W15 > W35 && W35 > W55 && W55 > W65 && W65 > W80);
+        TestEqual(TEXT("Wake is strictly 0.0 at 95.0 m"), W95, 0.0);
+        TestEqual(TEXT("Wake is strictly 0.0 at 95.1 m"), W95_1, 0.0);
+        TestEqual(TEXT("Wake is strictly 0.0 at 120.0 m (no infinite slipstream)"), W120, 0.0);
 
         // Lateral wake-cone formula W_wake(d) = min(3.2, 0.5*W_lead + 0.25 + 0.028*d).
         TestTrue(TEXT("Lateral wake half-width matches W_wake(15m) = 1.67 m"),

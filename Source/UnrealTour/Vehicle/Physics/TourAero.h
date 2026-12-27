@@ -32,21 +32,23 @@ inline constexpr double Gt3YawDampRefSpeedMps = 50.0;  // [Estimated] m/s (180 k
 inline constexpr double MaxAeroYawRateRadS = 8.0;      // [Tuned] rad/s, safety clamp on yaw-rate aero damping input
 
 // [Source/Rationale] FIA GT3 (GT World Challenge / Huracan GT3 EVO2) longitudinal
-// slipstream wake envelope (RFC-AI-3.0-Racecraft Sec 1.3 & 6.3): peak 34% CdA
-// reduction at close bumper-to-bumper gap, 28 m characteristic decay length,
-// C^1 raised-cosine taper over [58 m, 70 m], and hard physical zero cutoff at
-// 70.0 m (~1.0 s at 250 km/h) delivering realistic +4 to +8 km/h tow over 800 m.
-inline constexpr double Gt3DraftingStrength = 0.34;          // dimensionless peak CdA reduction at DraftFactor=1
-inline constexpr double Gt3DraftingDecayM = 28.0;            // m, characteristic longitudinal wake decay length
-inline constexpr double Gt3DraftingTaperStartM = 58.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
-inline constexpr double Gt3DraftingMaxRangeM = 70.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 70 m)
+// slipstream wake envelope (Item 327 / AI 4.1 Wave 2 calibration): peak 40% CdA
+// reduction at close bumper-to-bumper gap, 38 m characteristic decay length,
+// C^1 raised-cosine taper over [78 m, 95 m], and hard physical zero cutoff at
+// 95.0 m (~1.30 s at 265 km/h) so net straight-line slipstream tow exceeds
+// preceding corner dirty-air loss cleanly on Lap 2+ without arcade rubber-banding.
+inline constexpr double Gt3DraftingStrength = 0.40;          // dimensionless peak CdA reduction at DraftFactor=1
+inline constexpr double Gt3DraftingDecayM = 38.0;            // m, characteristic longitudinal wake decay length
+inline constexpr double Gt3DraftingTaperStartM = 78.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
+inline constexpr double Gt3DraftingMaxRangeM = 95.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
 
 // [Source/Rationale] FIA GT3 asymmetric dirty-air downforce washout: low-mounted
-// front splitter & diveplanes lose ~2x more downforce in turbulent wake (-19% front)
-// than the elevated rear wing (-9% rear) at DraftFactor=1.0, preserving ~-13% net
-// downforce loss while shifting aero balance rearward for authentic high-speed understeer.
-inline constexpr double Gt3DraftingFrontDownforceLoss = 0.19; // dimensionless front-axle downforce loss at DraftFactor=1
-inline constexpr double Gt3DraftingRearDownforceLoss = 0.09;  // dimensionless rear-axle downforce loss at DraftFactor=1
+// front splitter & diveplanes lose >2x more downforce in turbulent wake (-14% front)
+// than the elevated rear wing (-6% rear) at DraftFactor=1.0 (~-9.12% net at 39/61
+// balance), preserving authentic front-biased high-speed understeer while stopping
+// catastrophic corner-exit gap blowouts.
+inline constexpr double Gt3DraftingFrontDownforceLoss = 0.14; // dimensionless front-axle downforce loss at DraftFactor=1
+inline constexpr double Gt3DraftingRearDownforceLoss = 0.06;  // dimensionless rear-axle downforce loss at DraftFactor=1
 
 // [Source/Rationale] FIA GT3 turbulent wake lateral half-width expansion geometry:
 // W_wake(d) = min(3.2, 0.5 * W_lead + 0.25 + 0.028 * d) [m], matching ~1.6 deg

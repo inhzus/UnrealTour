@@ -2,6 +2,7 @@
 #include "../TourDisplay.h"
 #include "../Audio/TourAudioComponent.h"
 #include "TourModeInternal.h"
+#include "../AI/TourAISpatialField.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Track/CircuitLayout.h"
 #include "../Vehicle/TourCarBody.h"
@@ -1277,8 +1278,35 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             EffectiveFfbGain > TourHaptics::Defaults::MinActiveGain;
         ContactSim->SetFfbConfig(bFfbActive, EffectiveFfbGain, float(Settings.FfbDamping), Settings.bFfbInvert);
     }
-    const double PrimaryDraft = (bAutoDrive && Racer && RaceCars.Num() > 1) ? Racer->GetActiveAeroDraft() : 0.;
-    if (bAutoDrive && Racer) TireState.AeroDraft = PrimaryDraft;
+    // Symmetric Human Car 0 Aero Parity (Item 327 Wave 2): compute exact aerodynamic wake via the
+    // same FTourAISpatialField::ComputeMaxWakeDraft path as AI Car 1..7 when !bAutoDrive.
+    double PrimaryDraft = 0.;
+    if (bAutoDrive && Racer && RaceCars.Num() > 1)
+    {
+        PrimaryDraft = Racer->GetActiveAeroDraft();
+    }
+    else if (!bAutoDrive && !bStartHold && RaceCars.Num() > 1 && CarTrackStates.IsValidIndex(0) && Route.Length > 0.)
+    {
+        constexpr int32 MaxWakeCars = 16;
+        TStaticArray<TourAI::FCarKinematicInput, MaxWakeCars> WakeCars;
+        const int32 NumWakeCars = FMath::Min(CarTrackStates.Num(), MaxWakeCars);
+        for (int32 K = 0; K < NumWakeCars; ++K)
+        {
+            const TourRace::FCarTrackState& St = CarTrackStates[K];
+            WakeCars[K] = {};
+            WakeCars[K].CarIndex = St.CarIndex;
+            WakeCars[K].StationM = St.StationM;
+            WakeCars[K].LateralM = St.LateralM;
+            WakeCars[K].SpeedMps = St.SpeedMps;
+            WakeCars[K].HalfWidthM = St.HalfWidthM;
+            WakeCars[K].HalfLengthM = St.HalfLengthM;
+            WakeCars[K].FrontOverhangM = St.FrontOverhangM;
+            WakeCars[K].RearOverhangM = St.RearOverhangM;
+        }
+        PrimaryDraft = TourAI::FTourAISpatialField::ComputeMaxWakeDraft(
+            WakeCars[0], WakeCars.GetData(), NumWakeCars, Route.Length * 0.01);
+    }
+    if (RaceCars.Num() > 1 || (bAutoDrive && Racer)) TireState.AeroDraft = PrimaryDraft;
     const bool bPrimaryShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
     const double PrimaryLatAccelMps2 = Chassis->GetPhysicsAngularVelocityInRadians().Z * Velocity.Size2D();
     const int32 PrimaryAdvisoryShift = (bGT3 && bAutoDrive && Racer)

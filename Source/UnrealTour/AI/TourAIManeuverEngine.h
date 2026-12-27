@@ -67,6 +67,9 @@ namespace TourAI
         double LeadPlanSpeedMps = 0.0;
         double EgoPlanSpeedMps = 0.0;
         double LeadApexFloorMps = 0.0;
+        // [Physical] m/s^2: Ego vehicle-specific peak braking capacity Car.BrakeCapacityN(V)/Car.Mass * 0.94
+        // (<= 0 falls back to legacy synthetic curve for unit tests without a vehicle envelope).
+        double EgoPeakBrakeDecelMps2 = 0.0;
         bool bHasTrackPlan = false;
         bool bTightCornerMode = false;
         bool bCompactPackStart = false;
@@ -82,6 +85,7 @@ namespace TourAI
         double DirectTtcS = 99.0;               // Physical TTC to inline car ahead (for Zone 3 emergency gate)
         double LeadAccelLpfMps2 = 0.0;          // LPF lead acceleration used
         double DeltaLeadAccUnexpectedMps2 = 0.0;// Min(0, LeadAccLpf - EffectiveLeadPlanBrake)
+        double UnexpStopWeight = 0.0;           // Smooth [0..1] unexpected-stop activation weight (0 during planned corner braking)
         bool bActive = false;
     };
 
@@ -116,6 +120,12 @@ namespace TourAI
             const FTacticalHorizonPlan* Horizon = nullptr;
             const FTrackPreviewView* TrackPreview = nullptr;
         };
+
+        // Compute station-anticipated lead planned braking acceleration a_plan_lead_ant = min_{u in [0, DeltaSTol]} a_plan(s_lead + u),
+        // with DeltaSTol = max(18.0 m, 0.35 * V_lead) for AI leads and max(28.0 m, 0.55 * V_lead) for Human leads (Item 327 Wave 2).
+        static double SampleAnticipatedLeadPlanAccel(
+            const FTrackPreviewView& TrackPreview,
+            const FCarKinematicInput& Ahead);
 
         // Evaluate C^1-continuous longitudinal follower with unexpected-relative-to-plan lead
         // deceleration feedforward and corner-apex-floored kinematic braking envelope (directly unit-testable).

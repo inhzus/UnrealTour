@@ -129,6 +129,7 @@ namespace TourRace
         ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
         bool bHasVehicleId = false;
         bool bHasFilteredAccel = false;
+        bool bIsHuman = false;
         ERacecraftState RacecraftState = ERacecraftState::FreeAir;
         TourAI::FAITireThermalSnapshot Thermal;
     };

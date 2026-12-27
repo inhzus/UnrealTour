@@ -15,36 +15,50 @@ namespace ManeuverDetail
         return nullptr;
     }
 
-    // Named SI control-theory constants for string-stable longitudinal pack following (Item 268).
-    // Eliminates spatial-phase braking cascades while preserving Item 224's C^1-continuous 3-zone feel.
+    // Named SI control-theory constants for station-anticipated string-stable longitudinal pack following
+    // (Item 268 + Item 327 AI 4.1 Wave 2). Eliminates false UnexpStopW panic waves, triple brake-pumping,
+    // and Chapel/Esses pack taps while preserving C^1-continuous 3-zone feel.
     namespace FollowControlCal
     {
         // [Control-Theory] m: straight-line slipstream bumper clearance above HardBumperBufferM.
         inline constexpr double StraightGapBasePadM = 0.35;
-        // [Control-Theory] s: straight-line velocity-proportional headway (~2.2 m at 250 km/h).
-        inline constexpr double StraightTimeHeadwayS = 0.032;
         // [Control-Theory] m: compact Lap 1 pack-start corner flow buffer preventing accordion blowout.
         inline constexpr double CompactStartFlowBufferM = 0.60;
         // [Control-Theory] m: right-sized corner-entry flow buffer range [low .. high severity].
         inline constexpr double CornerFlowBufferMinM = 0.80;
         inline constexpr double CornerFlowBufferMaxM = 1.40;
-        // [Control-Theory] s: compact Lap 1 corner time headway.
-        inline constexpr double CompactStartCornerHeadwayS = 0.060;
-        // [Control-Theory] s: steady-state corner time headway range [bold .. cautious].
-        inline constexpr double CornerTimeHeadwayBoldS = 0.060;
-        inline constexpr double CornerTimeHeadwayCautiousS = 0.090;
+        // [Control-Theory] s: H_inf string-stable constant-time-headway range h_DNA in [0.11, 0.17] s
+        // (Item 327 Wave 2): keeps 8-car pelotons compressed without rear-car decel amplification or Chapel taps.
+        inline constexpr double TimeHeadwayBoldS = 0.11;
+        inline constexpr double TimeHeadwayCautiousS = 0.17;
         // [Control-Theory] s^2/m: unexpected-braking gap padding gain (zero during normal planned corner braking).
         inline constexpr double UnexpBrakeGapGainCompact = 0.04;
         inline constexpr double UnexpBrakeGapGainNormal = 0.08;
-        // [Control-Theory] m: forward route-plan sampling tolerance (~1 route sample / 0.10 s at 220 km/h)
-        // absorbing EarlyBraker vs LateBraker DNA braking-board offset without excusing mid-straight braking.
-        inline constexpr double LeadBrakeBoardToleranceM = 6.0;
+        // [Control-Theory] m & s: station-anticipated lead braking horizon [-DeltaSBackTol, +DeltaSTol] (Item 327 Wave 2).
+        // Forward horizon absorbs AI DNA / Human early braking; backward trail horizon absorbs LPF/hydraulic
+        // brake-release lag at apex and late-braker trail-braking without masking genuine straight-line brake checks.
+        inline constexpr double AiLeadBrakeHorizonMinM = 18.0;
+        inline constexpr double AiLeadBrakeHorizonTimeS = 0.35;
+        inline constexpr double AiLeadBrakeTrailMinM = 10.0;
+        inline constexpr double AiLeadBrakeTrailTimeS = 0.20;
+        inline constexpr double HumanLeadBrakeHorizonMinM = 28.0;
+        inline constexpr double HumanLeadBrakeHorizonTimeS = 0.55;
+        inline constexpr double HumanLeadBrakeTrailMinM = 14.0;
+        inline constexpr double HumanLeadBrakeTrailTimeS = 0.28;
+        inline constexpr int32 LeadBrakeHorizonSamples = 6;
+        inline constexpr int32 LeadBrakeTrailSamples = 3;
         // [Control-Theory] dimensionless fraction of LeadApexFloorMps below which a crawling/stalled lead car
         // inside a braking zone loses planned-braking credit.
         inline constexpr double LeadCrawlFloorFracInner = 0.35;
         inline constexpr double LeadCrawlFloorFracOuter = 0.65;
-        // [Control-Theory] m/s^2: unexpected deceleration band over which VKinBrake's corner-apex floor
-        // smoothly drops toward 0 m/s for genuine straight-line emergency/pileup stopping protection.
+        // [Control-Theory] dimensionless & m/s: smooth non-zero VFloor stall threshold (Item 327 Wave 2).
+        // VFloor stays smoothly above 0 while Ahead moves normally (>= 0.55 * V_apex_lead), dropping toward
+        // max(0, V_lead - 2.0) ONLY when Ahead is genuinely stalled/crawling (< 0.55 * V_apex_lead).
+        inline constexpr double LeadStallSpeedFrac = 0.55;
+        inline constexpr double LeadStallBlendMarginFrac = 0.15;
+        inline constexpr double LeadStallSafetyDropMps = 2.0;
+        inline constexpr double UnexpFloorTrimMaxFrac = 0.35;
+        // [Control-Theory] m/s^2: unexpected deceleration band over which UnexpStopW ramps smoothly [0..1].
         inline constexpr double UnexpStopFloorInnerMps2 = 2.5;
         inline constexpr double UnexpStopFloorOuterMps2 = 8.0;
         // [Control-Theory] m: tightly localized proximity window [DesiredGapM + 2.0 .. +8.0 m] for
@@ -53,12 +67,26 @@ namespace ManeuverDetail
         inline constexpr double FfProxNegOuterPadM = 8.0;
         // [Control-Theory] dimensionless: keep full positive corner-exit acceleration feedforward (1.0).
         inline constexpr double FfProxPosGain = 1.0;
-        // [Control-Theory] m and m/s: straight-line surplus-gap + kinematic headroom gate preventing
-        // premature mechanical braking on straights when GapErrorM > +2.0 m and Ego.V < VKin - 1.5 m/s.
+        // [Control-Theory] m and m/s: straight-line & flat-out sweeper surplus-gap + kinematic headroom gate
+        // preventing premature mechanical braking when Ego has ample gap and V_ego < V_kin - 1.5 m/s.
         inline constexpr double NoEarlyBrakeGapInnerM = 1.0;
         inline constexpr double NoEarlyBrakeGapOuterM = 2.0;
         inline constexpr double NoEarlyBrakeHeadroomInnerMps = 0.75;
         inline constexpr double NoEarlyBrakeHeadroomOuterMps = 1.50;
+        // [Control-Theory] m/s^2, m^-1 & m: flat-out sweeper (Eau Rouge, 130R, Blanchimont) protection constants.
+        inline constexpr double FlatOutAccelThreshMps2 = -1.0;
+        inline constexpr double FlatOutAccelMinMps2 = -2.2;
+        inline constexpr double FlatOutMaxCurvInnerInvM = 0.0065;
+        inline constexpr double FlatOutMaxCurvOuterInvM = 0.0110;
+        inline constexpr double FlatOutNoBrakeInnerPadM = 2.0;
+        inline constexpr double FlatOutNoBrakeOuterPadM = 3.0;
+        // [Physical] m/s^2: GT3 straight-line lift-off aero + engine-braking coast deceleration
+        // for Galilean-invariant moving-frame VKinCoast = V_lead + sqrt(2 * a_coast * g_safe).
+        inline constexpr double StraightCoastDecelMps2 = 3.2;
+        // [Physical] dimensionless: friction-circle corner braking fractions of vehicle-specific PeakBrakeDecelMps2.
+        inline constexpr double TightCornerBrakeFrac = 0.56;
+        inline constexpr double CornerBrakeFracLowK = 0.68;
+        inline constexpr double CornerBrakeFracHighK = 0.52;
         // [Control-Theory] m^-1: curvature band below which track segment is treated as a straight for gating.
         inline constexpr double StraightCurvGateInnerInvM = 0.0020;
         inline constexpr double StraightCurvGateOuterInvM = 0.0055;
@@ -101,20 +129,16 @@ namespace ManeuverDetail
             FTourAISpatialField::SampleTrackPreview(
                 *TrackPreview, Ahead.StationM, LeadV0, LeadK0, LeadLat0, LeadHw0, LeadAcc0);
 
-            double LeadV6 = 0.0, LeadK6 = 0.0, LeadLat6 = 0.0, LeadHw6 = 7.2, LeadAcc6 = 0.0;
-            FTourAISpatialField::SampleTrackPreview(
-                *TrackPreview, Ahead.StationM + FollowControlCal::LeadBrakeBoardToleranceM,
-                LeadV6, LeadK6, LeadLat6, LeadHw6, LeadAcc6);
-
             double EgoV0 = 0.0, EgoK0 = 0.0, EgoLat0 = 0.0, EgoHw0 = 7.2, EgoAcc0 = 0.0;
             FTourAISpatialField::SampleTrackPreview(
                 *TrackPreview, Ego.StationM, EgoV0, EgoK0, EgoLat0, EgoHw0, EgoAcc0);
 
-            Ctx.LeadPlanAccelMps2 = FMath::Min(LeadAcc0, LeadAcc6);
+            // Station-anticipated braking horizon: min_{u in [0, DeltaSTol]} a_plan(s_lead + u).
+            Ctx.LeadPlanAccelMps2 = FTourAIManeuverEngine::SampleAnticipatedLeadPlanAccel(*TrackPreview, Ahead);
             Ctx.LeadPlanSpeedMps = LeadV0;
             Ctx.EgoPlanSpeedMps = EgoV0;
 
-            double ApexFloorMps = FMath::Min(LeadV0, LeadV6);
+            double ApexFloorMps = LeadV0;
             const double BrakeLookM = FMath::Clamp((Ahead.SpeedMps * Ahead.SpeedMps) / 22.0, 20.0, 140.0);
             for (double Frac : { 0.25, 0.50, 0.75, 1.0 })
             {
@@ -172,11 +196,53 @@ namespace ManeuverDetail
         In.LeadPlanSpeedMps = Ctx.LeadPlanSpeedMps;
         In.EgoPlanSpeedMps = Ctx.EgoPlanSpeedMps;
         In.LeadApexFloorMps = Ctx.LeadApexFloorMps;
+        In.EgoPeakBrakeDecelMps2 = (TrackPreview && TrackPreview->PeakBrakeDecelMps2 > 1.0)
+            ? TrackPreview->PeakBrakeDecelMps2 : 0.0;
         In.bHasTrackPlan = Ctx.bHasPlan;
         In.bTightCornerMode = bTightCornerMode;
         In.bCompactPackStart = bCompactPackStart;
         return FTourAIManeuverEngine::EvaluateContinuousFollower(In);
     }
+}
+
+double FTourAIManeuverEngine::SampleAnticipatedLeadPlanAccel(
+    const FTrackPreviewView& TrackPreview,
+    const FCarKinematicInput& Ahead)
+{
+    using namespace ManeuverDetail::FollowControlCal;
+
+    if (!TrackPreview.HasSamples())
+    {
+        return 0.0;
+    }
+    double LeadV0 = 0.0, LeadK0 = 0.0, LeadLat0 = 0.0, LeadHw0 = 7.2, MinPlanAcc = 0.0;
+    FTourAISpatialField::SampleTrackPreview(
+        TrackPreview, Ahead.StationM, LeadV0, LeadK0, LeadLat0, LeadHw0, MinPlanAcc);
+
+    const double SafeLeadSpeedMps = FMath::Max(0.0, Ahead.SpeedMps);
+    const double DeltaSTolM = Ahead.bIsHuman
+        ? FMath::Max(HumanLeadBrakeHorizonMinM, HumanLeadBrakeHorizonTimeS * SafeLeadSpeedMps)
+        : FMath::Max(AiLeadBrakeHorizonMinM, AiLeadBrakeHorizonTimeS * SafeLeadSpeedMps);
+    const double DeltaSBackTolM = Ahead.bIsHuman
+        ? FMath::Max(HumanLeadBrakeTrailMinM, HumanLeadBrakeTrailTimeS * SafeLeadSpeedMps)
+        : FMath::Max(AiLeadBrakeTrailMinM, AiLeadBrakeTrailTimeS * SafeLeadSpeedMps);
+    for (int32 K = 1; K <= LeadBrakeHorizonSamples; ++K)
+    {
+        const double U = DeltaSTolM * (double(K) / double(LeadBrakeHorizonSamples));
+        double SV = 0.0, SK = 0.0, SLat = 0.0, SHw = 7.2, SAcc = 0.0;
+        FTourAISpatialField::SampleTrackPreview(
+            TrackPreview, Ahead.StationM + U, SV, SK, SLat, SHw, SAcc);
+        MinPlanAcc = FMath::Min(MinPlanAcc, SAcc);
+    }
+    for (int32 K = 1; K <= LeadBrakeTrailSamples; ++K)
+    {
+        const double U = DeltaSBackTolM * (double(K) / double(LeadBrakeTrailSamples));
+        double SV = 0.0, SK = 0.0, SLat = 0.0, SHw = 7.2, SAcc = 0.0;
+        FTourAISpatialField::SampleTrackPreview(
+            TrackPreview, Ahead.StationM - U, SV, SK, SLat, SHw, SAcc);
+        MinPlanAcc = FMath::Min(MinPlanAcc, SAcc);
+    }
+    return MinPlanAcc;
 }
 
 FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const FContinuousFollowInput& In)
@@ -218,16 +284,28 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         + FMath::Sqrt(DeltaLeadAccUnexpected * DeltaLeadAccUnexpected + 1.0));
     const double UnexpBrakeW = SmoothStepRange(0.45, 2.80, -DeltaLeadAccUnexpected);
 
-    const double StraightDesGapM = HardBumperBufferM + StraightGapBasePadM + StraightTimeHeadwayS * Ego.SpeedMps;
+    // High-speed flat-out sweeper detection (Eau Rouge, 130R, Blanchimont, straights):
+    // When both planned and live lead acceleration stay flat-out (> -1.0 m/s^2), suppress corner pad
+    // inflation and enable flat-out NoEarlyBrakeW protection so trailing cars stay committed!
+    const double FlatOutLeadW = SmoothStepRange(FlatOutAccelMinMps2, FlatOutAccelThreshMps2, LeadAcc);
+    const double FlatOutPlanW = In.bHasTrackPlan
+        ? SmoothStepRange(FlatOutAccelMinMps2, FlatOutAccelThreshMps2, In.LeadPlanAccelMps2)
+        : 1.0;
+    const double FlatOutSweeperW = FlatOutLeadW * FlatOutPlanW
+        * (1.0 - SmoothStepRange(FlatOutMaxCurvInnerInvM, FlatOutMaxCurvOuterInvM, In.AbsUpcomingK));
+
+    // Constant-time-headway H_inf string-stable desired gap: g_des = g_hard + g_pad(K) + h_DNA * V_ego,
+    // with h_DNA in [0.11 s (bold), 0.17 s (cautious)].
+    const double HeadwayDnaS = In.bCompactPackStart
+        ? TimeHeadwayBoldS
+        : FMath::Lerp(TimeHeadwayCautiousS, TimeHeadwayBoldS, FMath::Clamp(In.RacecraftBoldness, 0.0, 1.0));
     const double FlowBufferM = In.bCompactPackStart
         ? CompactStartFlowBufferM
         : FMath::Lerp(CornerFlowBufferMinM, CornerFlowBufferMaxM, FMath::Clamp(In.CornerSeverity, 0.0, 1.0));
-    const double CornerTimeHeadwayS = In.bCompactPackStart
-        ? CompactStartCornerHeadwayS
-        : FMath::Lerp(CornerTimeHeadwayCautiousS, CornerTimeHeadwayBoldS, FMath::Clamp(In.RacecraftBoldness, 0.0, 1.0));
-    const double CornerDesGapM = HardBumperBufferM + FlowBufferM + CornerTimeHeadwayS * Ego.SpeedMps;
+    const double EffectiveCornerPadW = CornerW * (1.0 - FlatOutSweeperW);
+    const double GapPadM = FMath::Lerp(StraightGapBasePadM, FlowBufferM, EffectiveCornerPadW);
 
-    double DesiredGapM = FMath::Lerp(StraightDesGapM, CornerDesGapM, CornerW);
+    double DesiredGapM = HardBumperBufferM + GapPadM + HeadwayDnaS * Ego.SpeedMps;
     const double UnexpBrakeGapGain = In.bCompactPackStart ? UnexpBrakeGapGainCompact : UnexpBrakeGapGainNormal;
     DesiredGapM += UnexpBrakeGapGain * UnexpBrakeSmooth * (1.0 + 0.35 * In.AeroDraft);
     Out.DesiredGapM = DesiredGapM;
@@ -236,34 +314,66 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     const double HighDraftBrakeW = SmoothStepRange(6.0, 11.0, -DeltaLeadAccUnexpected)
         * SmoothStepRange(0.20, 0.55, In.AeroDraft);
     const double DraftReactGain = FMath::Lerp(0.10, 0.32, HighDraftBrakeW);
-    const double ReactDistM = (0.22 * UnexpBrakeW + 0.08 * CornerW + DraftReactGain * In.AeroDraft)
+    const double ReactDistM = (0.22 * UnexpBrakeW + 0.08 * EffectiveCornerPadW + DraftReactGain * In.AeroDraft)
         * FMath::Max(0.0, ClosingMps) + 0.030 * UnexpBrakeSmooth;
     const double SafeGapM = FMath::Max(0.0, GapArcM - HardBumperBufferM - ReactDistM);
 
-    const double HighSpeedTaper = SmoothStepRange(68.0, 78.0, Ego.SpeedMps);
-    const double StraightMaxBrake = FMath::Lerp(15.2, 13.4, HighSpeedTaper);
-    const double CornerMaxBrake = In.bTightCornerMode
-        ? 9.4 : FMath::Lerp(11.6, 8.8, SmoothStepRange(0.006, 0.016, In.AbsUpcomingK));
+    // Ego physical braking capacity a_brk_ego(V) from Car.BrakeCapacityN(V)/Car.Mass * 0.94 when available.
+    double StraightMaxBrake = 0.0;
+    double CornerMaxBrake = 0.0;
+    if (In.EgoPeakBrakeDecelMps2 > 1.0)
+    {
+        StraightMaxBrake = In.EgoPeakBrakeDecelMps2;
+        const double CornerFrac = In.bTightCornerMode
+            ? TightCornerBrakeFrac
+            : FMath::Lerp(CornerBrakeFracLowK, CornerBrakeFracHighK, SmoothStepRange(0.006, 0.016, In.AbsUpcomingK));
+        CornerMaxBrake = In.EgoPeakBrakeDecelMps2 * CornerFrac;
+    }
+    else
+    {
+        const double HighSpeedTaper = SmoothStepRange(68.0, 78.0, Ego.SpeedMps);
+        StraightMaxBrake = FMath::Lerp(15.2, 13.4, HighSpeedTaper);
+        CornerMaxBrake = In.bTightCornerMode
+            ? 9.4 : FMath::Lerp(11.6, 8.8, SmoothStepRange(0.006, 0.016, In.AbsUpcomingK));
+    }
     const double PlanBrakeCapMps2 = In.bHasTrackPlan ? FMath::Clamp(-In.LeadPlanAccelMps2, 0.0, 21.0) : 0.0;
     const double BaseEgoMaxBrake = FMath::Max(
         FMath::Lerp(StraightMaxBrake, CornerMaxBrake, CurvW),
         PlanBrakeCapMps2);
     const double EgoMaxBrake = BaseEgoMaxBrake * In.DirtyAirDownforceScale;
 
-    const double CoastDecel = FMath::Lerp(10.8, 5.2, CornerW) * In.DirtyAirDownforceScale;
-    const double VKinCoast = FMath::Sqrt(FMath::Max(0.0,
-        Ahead.SpeedMps * Ahead.SpeedMps + 2.0 * CoastDecel * SafeGapM));
+    // Galilean-invariant moving-frame kinematic envelopes (Item 327 Wave 2):
+    // While Ego brakes from V_ego to V_floor over t_E = (V_ego - V_floor)/a_E and Lead brakes to V_floor
+    // over t_L = (V_lead - V_floor)/a_L, Lead continues rolling at V_floor during (t_E - t_L), giving the exact
+    // non-collision boundary:
+    //   (V_ego - V_floor)^2 / (2*a_E) <= g_safe + max(0, V_lead - V_floor)^2 / (2*a_L)
+    //   => VKinBrake = V_floor + sqrt(2 * a_E * (g_safe + max(0, V_lead - V_floor)^2 / (2*a_L)))
+    // Reduces identically to sqrt(V_lead^2*(a_E/a_L) + 2*a_E*g_safe) when V_floor == 0 (stalled car),
+    // and eliminates artificial -8 m/s apex-approach VKin collapse that amplified 8-car braking cascades!
+    const double CoastDecel = FMath::Lerp(StraightCoastDecelMps2 * In.DirtyAirDownforceScale, EgoMaxBrake, CornerW);
+    const double VKinCoast = Ahead.SpeedMps + FMath::Sqrt(FMath::Max(0.0, 2.0 * CoastDecel * SafeGapM));
 
+    // Smooth non-zero VFloor: never collapses to 0 m/s unless Ahead is genuinely stalled (< 0.55 * V_apex_lead).
     const double UnexpStopW = SmoothStepRange(
         UnexpStopFloorInnerMps2, UnexpStopFloorOuterMps2, -DeltaLeadAccUnexpected);
-    const double VFloorEffMps = BaseApexFloorMps * (1.0 - UnexpStopW);
+    Out.UnexpStopWeight = UnexpStopW;
+    const double MovingFloorMps = BaseApexFloorMps * (1.0 - UnexpFloorTrimMaxFrac * UnexpStopW);
+    const double StalledFloorMps = FMath::Min(BaseApexFloorMps, FMath::Max(0.0, Ahead.SpeedMps - LeadStallSafetyDropMps));
+    const double RefApexForStallMps = FMath::Max(MinCircuitApexFloorMps, In.LeadApexFloorMps);
+    const double MovingAheadW = (BaseApexFloorMps > 1.e-3)
+        ? SmoothStepRange(
+            (LeadStallSpeedFrac - LeadStallBlendMarginFrac) * RefApexForStallMps,
+            LeadStallSpeedFrac * RefApexForStallMps,
+            Ahead.SpeedMps)
+        : 0.0;
+    const double VFloorEffMps = FMath::Lerp(StalledFloorMps, MovingFloorMps, MovingAheadW);
 
     const double LeadDecelMps2 = FMath::Max(0.0, -LeadAcc);
     const double EffLeadDecelMps2 = FMath::Max(LeadDecelMps2, FMath::Max(1.e-3, EgoMaxBrake));
-    const double LeadBrakeDistToFloorM = FMath::Max(0.0,
-        Ahead.SpeedMps * Ahead.SpeedMps - VFloorEffMps * VFloorEffMps) / (2.0 * EffLeadDecelMps2);
-    const double VKinBrake = FMath::Sqrt(FMath::Max(0.0,
-        VFloorEffMps * VFloorEffMps + 2.0 * EgoMaxBrake * (SafeGapM + LeadBrakeDistToFloorM)));
+    const double LeadRelToFloorMps = FMath::Max(0.0, Ahead.SpeedMps - VFloorEffMps);
+    const double LeadRelBrakeDistM = (LeadRelToFloorMps * LeadRelToFloorMps) / (2.0 * EffLeadDecelMps2);
+    const double VKinBrake = VFloorEffMps + FMath::Sqrt(FMath::Max(0.0,
+        2.0 * EgoMaxBrake * (SafeGapM + LeadRelBrakeDistM)));
 
     double VKin = FMath::Lerp(VKinCoast, VKinBrake, LeadBrakeW);
     if (GapArcM < HardBumperBufferM)
@@ -281,7 +391,7 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         ? (DeltaLeadAccUnexpected * FfProxNeg)
         : (LeadAcc * FfProxPosGain);
 
-    const double OpenStraightRelax = (1.0 - CornerW) * (1.0 - UnexpBrakeW);
+    const double OpenStraightRelax = (1.0 - EffectiveCornerPadW) * (1.0 - UnexpBrakeW);
     const double SurplusGapFade = FMath::Lerp(1.0, 0.25, SmoothStepRange(1.5, 7.5, Out.GapErrorM));
     const double NotHardUnexpBrake = 1.0 - SmoothStepRange(2.5, 6.0, -DeltaLeadAccUnexpected);
     const double CloseDampW = FMath::Lerp(
@@ -319,9 +429,12 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         StraightCurvGateInnerInvM, StraightCurvGateOuterInvM, In.AbsUpcomingK);
     const double SurplusGateW = SmoothStepRange(
         NoEarlyBrakeGapInnerM, NoEarlyBrakeGapOuterM, Out.GapErrorM);
+    const double FlatOutSurplusGateW = SmoothStepRange(
+        FlatOutNoBrakeInnerPadM, FlatOutNoBrakeOuterPadM, GapArcM - HardBumperBufferM);
     const double KinHeadroomGateW = SmoothStepRange(
         NoEarlyBrakeHeadroomInnerMps, NoEarlyBrakeHeadroomOuterMps, VKin - Ego.SpeedMps);
-    const double NoEarlyBrakeW = StraightGateW * SurplusGateW * KinHeadroomGateW * (1.0 - UnexpStopW);
+    const double NoEarlyBrakeW = FMath::Max(StraightGateW * SurplusGateW, FlatOutSweeperW * FlatOutSurplusGateW)
+        * KinHeadroomGateW * (1.0 - UnexpStopW);
     if (AccelCmd < 0.0 && NoEarlyBrakeW > 0.0)
     {
         AccelCmd = FMath::Lerp(AccelCmd, 0.0, NoEarlyBrakeW);
@@ -370,7 +483,8 @@ void FTourAIManeuverEngine::EnforceFIAContract(
     // Turning into the corner toward the apex (DistToEntryM <= 14 m or |K_near| >= 0.0042) or holding
     // an already-established straight line (|DesiredDeltaLat| <= 0.05 m) is NEVER frozen!
     const double PlanDeltaLatNow = InOutPlan.TargetTrackLatM - Ego.LateralM;
-    const bool bHoldingStraightUnderBrake = FMath::Abs(PlanDeltaLatNow) <= FrenetLatticeCal::FiaRule1StraightHoldTolM;
+    const bool bHoldingStraightUnderBrake = (FMath::Abs(PlanDeltaLatNow) <= FrenetLatticeCal::FiaRule1StraightHoldTolM)
+        || (InOutPlan.BlendRateMps <= FrenetLatticeCal::FiaRule1StraightHoldBlendRateMps);
     const double FiaDistToEntryM = C0 ? C0->DistToEntryM : 999.0;
     const bool bBeforeCornerTurnIn = (Input.NearCurvAbs < FrenetLatticeCal::FiaRule1MaxStraightCurvInvM)
         && (FiaDistToEntryM > FrenetLatticeCal::FiaRule1MinDistToEntryM);
@@ -383,8 +497,9 @@ void FTourAIManeuverEngine::EnforceFIAContract(
         && !bHoldingStraightUnderBrake;
 
     const bool bIsOffensiveOrCleanAir = IsOffensivePlay(InOutPlan.Maneuver)
-        || (InOutPlan.Maneuver == EManeuverType::DirtyAirEscape);
-    if (!bIsOffensiveOrCleanAir && (bInStraightBrakeZone || bDefendBraking))
+        || (InOutPlan.Maneuver == EManeuverType::DirtyAirEscape)
+        || (InOutPlan.Maneuver == EManeuverType::StrategicYield);
+    if (!bIsOffensiveOrCleanAir && !bHoldingStraightUnderBrake && (bInStraightBrakeZone || bDefendBraking))
     {
         const double CurOffFromPlanM = FMath::Abs(Ego.LateralM - Input.PlannedLineLatM);
         const double TgtOffFromPlanM = FMath::Abs(InOutPlan.TargetTrackLatM - Input.PlannedLineLatM);
@@ -1072,6 +1187,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     // -------------------------------------------------------------------------
     if (!bInLaunchHold)
     {
+        const double EgoPeakBrakeMps2 = (Input.TrackPreview && Input.TrackPreview->PeakBrakeDecelMps2 > 1.0)
+            ? Input.TrackPreview->PeakBrakeDecelMps2 : FrenetLatticeCal::CbfFallbackBrakeDecelMps2;
+        const double EgoPeakLatMps2 = (Input.TrackPreview && Input.TrackPreview->PeakLatAccelMps2 > 1.0)
+            ? Input.TrackPreview->PeakLatAccelMps2 : FrenetLatticeCal::CbfFallbackLatAccelMps2;
         FCbfPlanFilterInput CbfIn;
         CbfIn.Ego = Ego;
         CbfIn.SpatialField = Input.SpatialField;
@@ -1079,12 +1198,13 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         CbfIn.SafeHalfWidthM = SafeHalfW;
         CbfIn.PlannedLineLatM = Input.PlannedLineLatM;
         CbfIn.UpcomingAbsCurvInvM = AbsUpcomingKGlobal;
-        CbfIn.MaxLatAccelMps2 = 16.0;
-        CbfIn.MaxBrakeDecelMps2 = 15.0;
+        CbfIn.MaxLatAccelMps2 = EgoPeakLatMps2;
+        CbfIn.MaxBrakeDecelMps2 = EgoPeakBrakeMps2;
         CbfIn.Dt = SafeDt;
         CbfIn.bPreserveExactPlannedLine = FMath::IsNearlyEqual(Plan.TargetTrackLatM, Input.PlannedLineLatM, 1.e-6)
             && (Plan.FiaFlags == 0);
         CbfIn.bIsSideBySide = Plan.bSideBySide;
+        CbfIn.bCommittedParallelPass = IsOffensivePlay(Plan.Maneuver) && (Plan.Maneuver != EManeuverType::DummyFeint);
 
         const FCbfPlanFilterOutput CbfOut = FTourAISafetyCBF::FilterPlan(
             CbfIn, Plan.TargetTrackLatM,

@@ -215,9 +215,22 @@ FCbfPlanFilterOutput FTourAISafetyCBF::FilterPlan(
             if (FMath::Abs(Nb.InitialDsM) > 45.0) continue;
 
             const double ClosingMps = (Nb.InitialDsM > 0.0) ? (Ego.SpeedMps - Nb.SpeedMps) : 0.0;
+            const double AbsDnNow = FMath::Abs(Nb.InitialDnM);
+            const double AbsDnTarget = FMath::Abs(RivalLatM - Out.SafeTrackLatM);
+            // Parallel-Lane Longitudinal CBF Release (Item 327 Wave 2):
+            // When Ego is committed to an open parallel passing corridor (|dn| >= CombW + 0.35 m),
+            // use strictly door clearance width W_eff = CombW + 0.35 m in longitudinal CBF so the
+            // attacker carries 100% of its slipstream speed past the defender.
+            const bool bParallelPassCorridor = Input.bCommittedParallelPass
+                && !Nb.bLongitudinalOverlapNow
+                && (AbsDnNow >= CombHalfW + CbfParallelPassDoorMarginM
+                    || AbsDnTarget >= CombHalfW + CbfParallelPassDoorMarginM);
+            const double LongDoorMarginM = bParallelPassCorridor
+                ? CbfParallelPassDoorMarginM
+                : FiaMandatoryDoorMarginM;
             const double HCar = ComputePairwiseCarBarrier(
                 Nb.InitialDsM, Nb.InitialDnM, ClosingMps,
-                CombHalfLen, CombHalfW, FiaMandatoryDoorMarginM, Input.MaxBrakeDecelMps2);
+                CombHalfLen, CombHalfW, LongDoorMarginM, Input.MaxBrakeDecelMps2);
             Out.MinCarBarrierH = FMath::Min(Out.MinCarBarrierH, HCar);
 
             // A. Lateral door barrier when longitudinally overlapped (mandatory >= W_comb + 0.65 m).
@@ -248,13 +261,17 @@ FCbfPlanFilterOutput FTourAISafetyCBF::FilterPlan(
                 }
             }
             // B. Longitudinal stopping-distance barrier ONLY when rival is ahead AND laterally overlapping
-            //    our trajectory (|dn| < CombHalfW + 0.45 m). Cleanly parallel passing cars (|dn| >= W_comb + 0.65 m)
-            //    satisfy h_ij >= 0 automatically and NEVER receive false braking!
+            //    our trajectory. Committed parallel passers (|dn| >= W_comb + 0.35 m) satisfy h_ij >= 0
+            //    under W_eff = W_comb + 0.35 m and NEVER receive false longitudinal braking!
             else if (Nb.InitialDsM > CombHalfLen + 0.10 && HCar < 0.0)
             {
-                const double AbsDnNow = FMath::Abs(Nb.InitialDnM);
-                const double AbsDnTarget = FMath::Abs(RivalLatM - Out.SafeTrackLatM);
-                if (AbsDnNow < CombHalfW + 0.45 && AbsDnTarget < CombHalfW + 0.55)
+                const double LatCheckNowM = bParallelPassCorridor
+                    ? (CombHalfW + CbfParallelPassDoorMarginM)
+                    : (CombHalfW + 0.45);
+                const double LatCheckTargetM = bParallelPassCorridor
+                    ? (CombHalfW + CbfParallelPassDoorMarginM)
+                    : (CombHalfW + 0.55);
+                if (AbsDnNow < LatCheckNowM && AbsDnTarget < LatCheckTargetM)
                 {
                     // Compute exact minimal CBF braking acceleration enforcing h_dot + gamma * h >= 0.
                     const double SafeGap = FMath::Max(0.05, Nb.InitialBumperGapArcM - 1.35);
@@ -1400,16 +1417,17 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         // Offensive overtaking plays against a car ahead (C1/C2/C7), CleanAirWakeEscape (C6), apex turn-in,
         // and holding an established straight line are NEVER flagged as defensive moving under braking!
         const bool bIsOffensiveOrCleanAir = IsOffensivePlay(Cand.Maneuver)
-            || (Cand.Maneuver == EManeuverType::DirtyAirEscape);
+            || (Cand.Maneuver == EManeuverType::DirtyAirEscape)
+            || (Cand.Maneuver == EManeuverType::StrategicYield);
         const double CandDeltaLat = Cand.TargetTrackLatM - Ego.LateralM;
         const bool bIsStraightLineHold = (FMath::Abs(CandDeltaLat) <= FiaRule1StraightHoldTolM)
-            || (Cand.BlendRateMps <= 1.e-3);
+            || (Cand.BlendRateMps <= FiaRule1StraightHoldBlendRateMps);
         const bool bDefBrk = bBeforeCornerTurnIn
             && (Ego.AccelMps2 < FiaRule1DefendBrakeAccelMps2)
             && IsDefensivePlay(Cand.Maneuver)
             && (Cand.Maneuver != EManeuverType::ExitProtectionDefense)
             && !bIsStraightLineHold;
-        if (!bIsOffensiveOrCleanAir && (bInStraightBrakeZone || bDefBrk))
+        if (!bIsOffensiveOrCleanAir && !bIsStraightLineHold && (bInStraightBrakeZone || bDefBrk))
         {
             const double CandOffFromPlanM = FMath::Abs(Cand.TargetTrackLatM - Input.PlannedLineLatM);
             const bool bMovingAwayFromPlan = (CandOffFromPlanM > FiaRule1MinOffLineOffsetM)
@@ -1420,7 +1438,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 if (Nb.InitialDsM >= 0.0 || Nb.InitialBumperGapM > FiaRule1RearRivalMaxGapM) continue;
                 const bool bTowardRear = (CandDeltaLat * Nb.InitialDnM > 0.0)
                     && (FMath::Abs(CandDeltaLat) > FiaRule1MinMoveTowardRivalM);
-                if (bDefBrk || (bInStraightBrakeZone && bTowardRear && bMovingAwayFromPlan && !Out.bSideBySide))
+                if (bDefBrk || (bInStraightBrakeZone && bTowardRear && bMovingAwayFromPlan && !Out.bSideBySide && !Out.bInLaunchZipper))
                 {
                     Cand.bMasked = true;
                     Cand.FiaBlockFlags |= ToMask(EFIAEnforcementFlags::BlockedMoveUnderBraking);

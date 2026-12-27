@@ -54,25 +54,40 @@ namespace TourAI
         inline constexpr double CbfCarGammaPerS   = 3.4;
 
         // [Physical] m: mandatory FIA door clearance margin and kerb-lip inward asphalt buffer.
-        inline constexpr double FiaMandatoryDoorMarginM = 0.65;
-        inline constexpr double KerbLipCbfMarginM       = 0.23;
-        inline constexpr double FreeAirWhiteLineMarginM = 0.04;
+        inline constexpr double FiaMandatoryDoorMarginM    = 0.65;
+        // [Physical] m: strict door clearance width (W_eff = CombW + 0.35 m) for longitudinal CBF
+        // when committed to an open parallel passing corridor (Item 327 Wave 2).
+        inline constexpr double CbfParallelPassDoorMarginM = 0.35;
+        inline constexpr double KerbLipCbfMarginM          = 0.23;
+        inline constexpr double FreeAirWhiteLineMarginM    = 0.04;
+
+        // [Physical] Vehicle-specific CBF braking & lateral ceiling bounds (Item 327 Wave 2):
+        // PeakBrakeDecelMps2 derived from Car.BrakeCapacityN(V)/Car.Mass * 0.94 (~19.2-20.4 m/s^2 GT3).
+        inline constexpr double CbfBrakeCapacitySafetyScale = 0.94;  // dimensionless usable brake margin
+        inline constexpr double CbfBrakeDecelMinMps2        = 11.0;  // m/s^2 lower safety clamp
+        inline constexpr double CbfBrakeDecelMaxMps2        = 20.5;  // m/s^2 upper GT3 aero-brake clamp
+        inline constexpr double CbfFallbackBrakeDecelMps2   = 15.0;  // m/s^2 legacy synthetic fallback when preview lacks envelope
+        inline constexpr double CbfLatAccelMinMps2          = 10.0;  // m/s^2 lower lateral capacity clamp
+        inline constexpr double CbfLatAccelMaxMps2          = 24.0;  // m/s^2 upper GT3 aero-cornering clamp
+        inline constexpr double CbfFallbackLatAccelMps2     = 16.0;  // m/s^2 legacy synthetic fallback when preview lacks envelope
 
         // [FIA Rule 1] Corner-safe straight-line braking zone bounds (Wave 1 Item 326):
         // Restricts moving-under-braking enforcement strictly to straight-line braking zones
         // BEFORE corner turn-in so normal apex turn-in is never frozen mid-corner.
         // [Physical] m^-1: maximum road curvature for straight-line braking zone (R > 238 m).
-        inline constexpr double FiaRule1MaxStraightCurvInvM  = 0.0042;
+        inline constexpr double FiaRule1MaxStraightCurvInvM      = 0.0042;
         // [Physical] m: minimum distance ahead of corner entry before turn-in begins.
-        inline constexpr double FiaRule1MinDistToEntryM      = 14.0;
+        inline constexpr double FiaRule1MinDistToEntryM          = 14.0;
         // [Physical] m/s^2: straight-line braking deceleration threshold for reactive move guard.
-        inline constexpr double FiaRule1HardBrakeAccelMps2   = -2.5;
+        inline constexpr double FiaRule1HardBrakeAccelMps2       = -2.5;
         // [Physical] m/s^2: braking deceleration threshold for active defensive plays before turn-in.
-        inline constexpr double FiaRule1DefendBrakeAccelMps2 = -1.2;
+        inline constexpr double FiaRule1DefendBrakeAccelMps2     = -1.2;
         // [Physical] m: rear challenger proximity window for FIA Rule 1.
-        inline constexpr double FiaRule1RearRivalMaxGapM     = 22.0;
+        inline constexpr double FiaRule1RearRivalMaxGapM         = 22.0;
         // [Physical] m: lateral tolerance within which holding an established line is strictly straight.
-        inline constexpr double FiaRule1StraightHoldTolM     = 0.05;
+        inline constexpr double FiaRule1StraightHoldTolM         = 0.05;
+        // [Physical] m/s: blend rate threshold at or below which a hold command is strictly straight (no lateral slew).
+        inline constexpr double FiaRule1StraightHoldBlendRateMps = 1.e-3;
         // [Physical] m: minimum lateral shift toward a rear rival to count as a blocking move.
         inline constexpr double FiaRule1MinMoveTowardRivalM  = 0.15;
         // [Physical] m: minimum off-line deviation from planned racing line for reactive move-away guard.
@@ -249,6 +264,7 @@ namespace TourAI
         double Dt = 1.0 / 60.0;
         bool bPreserveExactPlannedLine = false;
         bool bIsSideBySide = false;
+        bool bCommittedParallelPass = false;
     };
 
     // Output of planning-layer CBF safety projection.

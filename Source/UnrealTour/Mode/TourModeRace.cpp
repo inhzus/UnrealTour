@@ -498,6 +498,7 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.bRecovering = Car->bRecovering;
         St.bStartHold = bStartHold;
         St.bHighDifficulty = (Car->Racer && Car->Racer->Difficulty == TourDrive::EAIDifficulty::High);
+        St.bIsHuman = (Car->DriverIdentity.Role == TourRace::ECarRole::Human);
         St.VehicleId = Car->Vehicle().Model;
         St.bHasVehicleId = true;
         St.RacecraftState = bStartHold ? TourRace::ERacecraftState::FreeAir : Car->CurrentRacecraftState;

@@ -404,7 +404,7 @@ namespace TourVehicleRegistry
         Amg.Finish = TEXT("Red Bull #3");
         Amg.CreditLine = TEXT("Mercedes-AMG GT3 (Red Bull #3)  /  toddeppe  /  CC BY 4.0");
         Amg.SourceUrl = TEXT("sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a");
-        Amg.Adaptation = TEXT("Red Bull #3 DTM livery (Wave 0 Huracan fallback pending Wave 1A/1B/1C)");
+        Amg.Adaptation = TEXT("Red Bull #3 DTM livery, 2.625 m 51/49 normalization, subdivided 2,304-tri slicks, 3-ch ACES taillights & multi-LODs");
 
         // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
         Amg.DisplayPeakPowerKw = 423.0;
@@ -420,7 +420,7 @@ namespace TourVehicleRegistry
             TEXT("MERC"), TEXT("REDBULL_AMG")
         };
         Amg.Paints = {
-            // Coat == 0.f selects unmodified Red Bull #3 racing livery once Wave 1A lands.
+            // Coat == 0.f selects unmodified Red Bull #3 racing livery.
             {TEXT("red-bull-3"), TEXT("Red Bull #3"), FLinearColor(0.03f, 0.14f, 0.56f), 0.28f, 0.20f, 0.0f, 0.06f},
             {TEXT("selenite-grey"), TEXT("Selenite Grey"), FLinearColor(0.32f, 0.34f, 0.38f), 0.78f, 0.26f, 0.78f, 0.08f},
             {TEXT("obsidian-black"), TEXT("Obsidian Black"), FLinearColor(0.018f, 0.020f, 0.026f), 0.62f, 0.16f, 0.86f, 0.05f},
@@ -434,6 +434,31 @@ namespace TourVehicleRegistry
         };
 
         ApplyWave0HuracanFallbackGeometryAndPhysics(Amg, ETourVehicleId::MercedesAmgGt3Evo);
+        // Wave 1A dedicated /Game/Vehicle/MercedesAmgGT3Evo/ visual & UE-verified geometry contract.
+        Amg.bUsesTemporaryFallbackAssets = false;
+        Amg.AssetRoot = TEXT("/Game/Vehicle/MercedesAmgGT3Evo");
+        Amg.AssetPrefix = TEXT("MercedesAmgGT3Evo");
+        Amg.BrakeLightIdleEmissive = MercedesAmgBrakeLightIdleEmissive;
+        Amg.BrakeLightPeakEmissive = MercedesAmgBrakeLightPeakEmissive;
+        Amg.StaticShellLiftM = 0.0;
+        Amg.BodyCentreCm = -5.83;
+        Amg.FrontNoseAheadCm = 225.71;
+        Amg.LengthM = 4.631; Amg.WidthM = 2.048; Amg.HeightM = 1.264;
+        Amg.CollisionExtentCm = MercedesAmgGT3EvoCollisionExtentCm;
+        Amg.CollisionCenterOffsetCm = MercedesAmgGT3EvoCollisionCenterOffsetCm;
+        const FTourWheelLayout AmgVisualLayout{128.625, 133.875, 82.00, 34.0, 0., 0., 0.315, 0.335};
+        SetLayout(Amg, AmgVisualLayout);
+        Amg.ChamferedHullSpec.FrontNoseXCm = 225.71;
+        Amg.ChamferedHullSpec.FrontShoulderXCm = AmgVisualLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        Amg.ChamferedHullSpec.RearShoulderXCm = -(AmgVisualLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        Amg.ChamferedHullSpec.RearTailXCm = -237.37;
+        Amg.ChamferedHullSpec.MidHalfWidthCm = 102.39;
+        Amg.ChamferedHullSpec.FrontNoseTaperCm = 28.0;
+        Amg.ChamferedHullSpec.RearTailTaperCm = 18.0;
+        Amg.StaticFrontCamberDeg = -2.6;
+        Amg.StaticRearCamberDeg = -2.2;
+        Amg.VisualArchBumpMaxFrontM = 0.038;
+        Amg.VisualArchBumpMaxRearM = 0.045;
         return Amg;
     }
 
@@ -467,7 +492,7 @@ namespace TourVehicleRegistry
         Bmw.Finish = TEXT("Team WRT #46 Rossi");
         Bmw.CreditLine = TEXT("BMW M4 GT3 (Team WRT #46)  /  toddeppe  /  CC BY 4.0");
         Bmw.SourceUrl = TEXT("sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853");
-        Bmw.Adaptation = TEXT("Team WRT #46 Valentino Rossi livery (Wave 0 Huracan fallback pending Wave 1A/1B/1C)");
+        Bmw.Adaptation = TEXT("Team WRT #46 Rossi livery, un-subdivided 494k hero mesh, 2.917 m 50/50 normalization, 3-ch ACES taillights & multi-LODs");
 
         // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
         Bmw.DisplayPeakPowerKw = 425.0;
@@ -482,7 +507,7 @@ namespace TourVehicleRegistry
             TEXT("BMW_M4_GT3"), TEXT("WRT"), TEXT("ROSSI"), TEXT("G82_GT3")
         };
         Bmw.Paints = {
-            // Coat == 0.f selects unmodified Team WRT #46 Rossi livery once Wave 1A lands.
+            // Coat == 0.f selects unmodified Team WRT #46 Rossi livery.
             {TEXT("wrt-46-rossi"), TEXT("Team WRT #46 Rossi"), FLinearColor(0.04f, 0.52f, 0.94f), 0.24f, 0.20f, 0.0f, 0.06f},
             {TEXT("alpine-white"), TEXT("Alpine White"), FLinearColor(0.86f, 0.87f, 0.85f), 0.14f, 0.18f, 0.86f, 0.05f},
             {TEXT("san-marino-blue"), TEXT("San Marino Blue"), FLinearColor(0.015f, 0.14f, 0.62f), 0.56f, 0.20f, 0.88f, 0.05f},
@@ -496,6 +521,31 @@ namespace TourVehicleRegistry
         };
 
         ApplyWave0HuracanFallbackGeometryAndPhysics(Bmw, ETourVehicleId::BmwM4Gt3);
+        // Wave 1A dedicated /Game/Vehicle/BmwM4GT3/ visual & UE-verified geometry contract.
+        Bmw.bUsesTemporaryFallbackAssets = false;
+        Bmw.AssetRoot = TEXT("/Game/Vehicle/BmwM4GT3");
+        Bmw.AssetPrefix = TEXT("BmwM4GT3");
+        Bmw.BrakeLightIdleEmissive = BmwM4BrakeLightIdleEmissive;
+        Bmw.BrakeLightPeakEmissive = BmwM4BrakeLightPeakEmissive;
+        Bmw.StaticShellLiftM = 0.0;
+        Bmw.BodyCentreCm = -14.95;
+        Bmw.FrontNoseAheadCm = 237.03;
+        Bmw.LengthM = 5.040; Bmw.WidthM = 2.080; Bmw.HeightM = 1.455;
+        Bmw.CollisionExtentCm = BmwM4GT3CollisionExtentCm;
+        Bmw.CollisionCenterOffsetCm = BmwM4GT3CollisionCenterOffsetCm;
+        const FTourWheelLayout BmwVisualLayout{145.85, 145.85, 81.50, 34.0, 0., 0., 0.315, 0.335};
+        SetLayout(Bmw, BmwVisualLayout);
+        Bmw.ChamferedHullSpec.FrontNoseXCm = 237.03;
+        Bmw.ChamferedHullSpec.FrontShoulderXCm = BmwVisualLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        Bmw.ChamferedHullSpec.RearShoulderXCm = -(BmwVisualLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        Bmw.ChamferedHullSpec.RearTailXCm = -254.12;
+        Bmw.ChamferedHullSpec.MidHalfWidthCm = 101.56;
+        Bmw.ChamferedHullSpec.FrontNoseTaperCm = 26.0;
+        Bmw.ChamferedHullSpec.RearTailTaperCm = 18.0;
+        Bmw.StaticFrontCamberDeg = -2.4;
+        Bmw.StaticRearCamberDeg = -2.2;
+        Bmw.VisualArchBumpMaxFrontM = 0.036;
+        Bmw.VisualArchBumpMaxRearM = 0.045;
         return Bmw;
     }
 
@@ -529,7 +579,7 @@ namespace TourVehicleRegistry
         Mac.Finish = TEXT("Inception #70 Papaya");
         Mac.CreditLine = TEXT("McLaren 720S GT3 (Inception #70)  /  toddeppe (base: MattDoesBlender)  /  CC BY 4.0");
         Mac.SourceUrl = TEXT("sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116");
-        Mac.Adaptation = TEXT("Inception Racing #70 Papaya livery (Wave 0 Huracan fallback pending Wave 1A/1B/1C)");
+        Mac.Adaptation = TEXT("Inception Racing #70 Papaya livery, 2.670 m 42/58 normalization, 3-ch ACES taillights & multi-LODs");
 
         // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
         Mac.DisplayPeakPowerKw = 419.0;
@@ -544,7 +594,7 @@ namespace TourVehicleRegistry
             TEXT("MCLAREN_720S_GT3"), TEXT("INCEPTION"), TEXT("PAPAYA")
         };
         Mac.Paints = {
-            // Coat == 0.f selects unmodified Inception #70 Papaya livery once Wave 1A lands.
+            // Coat == 0.f selects unmodified Inception #70 Papaya livery.
             {TEXT("inception-70"), TEXT("Inception #70 Papaya"), FLinearColor(0.95f, 0.17f, 0.008f), 0.24f, 0.18f, 0.0f, 0.05f},
             {TEXT("papaya-spark"), TEXT("Papaya Spark"), FLinearColor(0.96f, 0.24f, 0.012f), 0.34f, 0.17f, 0.88f, 0.05f},
             {TEXT("volcano-red"), TEXT("Volcano Red"), FLinearColor(0.68f, 0.020f, 0.012f), 0.42f, 0.18f, 0.88f, 0.05f},
@@ -558,6 +608,31 @@ namespace TourVehicleRegistry
         };
 
         ApplyWave0HuracanFallbackGeometryAndPhysics(Mac, ETourVehicleId::McLaren720SGt3);
+        // Wave 1A dedicated /Game/Vehicle/McLaren720SGT3/ visual & UE-verified geometry contract.
+        Mac.bUsesTemporaryFallbackAssets = false;
+        Mac.AssetRoot = TEXT("/Game/Vehicle/McLaren720SGT3");
+        Mac.AssetPrefix = TEXT("McLaren720SGT3");
+        Mac.BrakeLightIdleEmissive = McLaren720SBrakeLightIdleEmissive;
+        Mac.BrakeLightPeakEmissive = McLaren720SBrakeLightPeakEmissive;
+        Mac.StaticShellLiftM = 0.0;
+        Mac.BodyCentreCm = 33.52;
+        Mac.FrontNoseAheadCm = 269.17;
+        Mac.LengthM = 4.713; Mac.WidthM = 2.095; Mac.HeightM = 1.176;
+        Mac.CollisionExtentCm = McLaren720SGT3CollisionExtentCm;
+        Mac.CollisionCenterOffsetCm = McLaren720SGT3CollisionCenterOffsetCm;
+        const FTourWheelLayout MacVisualLayout{154.86, 112.14, 82.50, 34.0, 0., 0., 0.305, 0.335};
+        SetLayout(Mac, MacVisualLayout);
+        Mac.ChamferedHullSpec.FrontNoseXCm = 269.17;
+        Mac.ChamferedHullSpec.FrontShoulderXCm = MacVisualLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
+        Mac.ChamferedHullSpec.RearShoulderXCm = -(MacVisualLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
+        Mac.ChamferedHullSpec.RearTailXCm = -189.86;
+        Mac.ChamferedHullSpec.MidHalfWidthCm = 104.78;
+        Mac.ChamferedHullSpec.FrontNoseTaperCm = 28.0;
+        Mac.ChamferedHullSpec.RearTailTaperCm = 20.0;
+        Mac.StaticFrontCamberDeg = -1.8;
+        Mac.StaticRearCamberDeg = -2.6;
+        Mac.VisualArchBumpMaxFrontM = 0.020;
+        Mac.VisualArchBumpMaxRearM = 0.042;
         return Mac;
     }
 

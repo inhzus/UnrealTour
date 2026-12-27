@@ -1,0 +1,156 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "3291b17466264d06bbb7f21881254116",
+  "title": "McLaren 720s GT3 (Inception)",
+  "author": {
+    "username": "toddeppe",
+    "display_name": "toddeppe",
+    "profile_url": "https://sketchfab.com/toddeppe"
+  },
+  "model_url": "https://sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T06:11:01Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/3291b17466264d06bbb7f21881254116",
+  "download_format": "gltf",
+  "archive_bytes": 64314415,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-17.14.0",
+      "gltf_version": "2.0",
+      "meshes": 99,
+      "nodes": 210,
+      "materials": 6,
+      "textures": 20,
+      "images": 20,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 407194,
+      "vertices": 298515,
+      "extensions_used": [
+        "KHR_materials_specular"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 728
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 26379408
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 326235
+      },
+      {
+        "path": "textures/Body_baseColor.png",
+        "bytes": 3539272
+      },
+      {
+        "path": "textures/Body_metallicRoughness.png",
+        "bytes": 1838887
+      },
+      {
+        "path": "textures/Body_normal.png",
+        "bytes": 2405229
+      },
+      {
+        "path": "textures/Body_specularf0.png",
+        "bytes": 1429652
+      },
+      {
+        "path": "textures/Chassis_baseColor.png",
+        "bytes": 2266948
+      },
+      {
+        "path": "textures/Chassis_metallicRoughness.png",
+        "bytes": 2344148
+      },
+      {
+        "path": "textures/Chassis_normal.png",
+        "bytes": 1109414
+      },
+      {
+        "path": "textures/Glass_baseColor.png",
+        "bytes": 533232
+      },
+      {
+        "path": "textures/Glass_metallicRoughness.png",
+        "bytes": 325430
+      },
+      {
+        "path": "textures/Glass_normal.png",
+        "bytes": 1450271
+      },
+      {
+        "path": "textures/Interior_baseColor.png",
+        "bytes": 5877001
+      },
+      {
+        "path": "textures/Interior_metallicRoughness.png",
+        "bytes": 3648276
+      },
+      {
+        "path": "textures/Interior_normal.png",
+        "bytes": 5644126
+      },
+      {
+        "path": "textures/Interior_specularf0.png",
+        "bytes": 3548742
+      },
+      {
+        "path": "textures/Tyre_baseColor.png",
+        "bytes": 637694
+      },
+      {
+        "path": "textures/Tyre_metallicRoughness.png",
+        "bytes": 2387495
+      },
+      {
+        "path": "textures/Tyre_normal.png",
+        "bytes": 5619946
+      },
+      {
+        "path": "textures/Wheel_baseColor.png",
+        "bytes": 1733015
+      },
+      {
+        "path": "textures/Wheel_metallicRoughness.png",
+        "bytes": 2255727
+      },
+      {
+        "path": "textures/Wheel_normal.png",
+        "bytes": 1299368
+      }
+    ],
+    "total_bytes": 76600244,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"McLaren 720s GT3 (Inception)\" by toddeppe (https://sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[McLaren 720s GT3 (Inception)](https://sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116) by [toddeppe](https://sketchfab.com/toddeppe) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

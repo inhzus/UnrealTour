@@ -220,6 +220,84 @@ The AO Racing "Rexy" livery, Porsche marks, and sponsor logos belong to their
 respective owners; no endorsement is implied. Keep this credit with distributed
 builds that include the model.
 
+## Mercedes-AMG GT3 Evo
+
+[Mercedes Benz AMG GT3 Red Bull](https://sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a)
+by [toddeppe](https://sketchfab.com/toddeppe) is licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+Downloaded from Sketchfab through the Tools/Sketchfab workflow on 2026-12-27
+(UID `83c34fe5c0d64d838bc3c5e0f2d7f56a`); the raw package remains in git-ignored
+`Saved/MercedesAmgGT3Evo/source/` and an attribution record is stored in
+[`Docs/Vehicles/MercedesAmgGT3Evo/ATTRIBUTION.json`](Docs/Vehicles/MercedesAmgGT3Evo/ATTRIBUTION.json).
+
+The source carries the Red Bull #3 DTM livery. UnrealTour oriented the model
+to `+X` forward, scaled it to the exact 2,625 mm FIA GT3 wheelbase and 51/49
+front-mid CG layout (1,640 mm track), subdivided all four tires from 576 to
+2,304 smooth triangles per tire, normalized all four wheels to 34.0 cm rolling
+radius (315 mm front / 335 mm rear slicks) with exact hub-centered pivots,
+enforced left/right brake caliper & duct symmetry, recessed inner wheel-well
+liners for >= 40 mm full-lock clearance, isolated rear taillight blades, brake
+clusters, outer covers, and a flush FIA center rain light into the dedicated
+`BRAKELIGHT` slot with an ACES-safe 3-channel crimson emissive shader
+(`MetallicScale = 0.0`, `output_translucent_velocity = True`), and generated
+precision 4-LOD shell and 3-LOD wheel/brake chains. See
+[`Docs/Vehicles/MercedesAmgGT3Evo/Model-Spec.md`](Docs/Vehicles/MercedesAmgGT3Evo/Model-Spec.md).
+The Red Bull #3 livery, Mercedes-AMG marks, and sponsor logos belong to their
+respective owners; no endorsement is implied. Keep this credit with distributed
+builds that include the model.
+
+## BMW M4 GT3
+
+[BMW M4 GT3](https://sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853)
+by [toddeppe](https://sketchfab.com/toddeppe) is licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+Downloaded from Sketchfab through the Tools/Sketchfab workflow on 2026-12-27
+(UID `cbf6fd3ea47f41b3aad3f385ee0ee853`); the raw package remains in git-ignored
+`Saved/BmwM4GT3/source/` and an attribution record is stored in
+[`Docs/Vehicles/BmwM4GT3/ATTRIBUTION.json`](Docs/Vehicles/BmwM4GT3/ATTRIBUTION.json).
+
+The source carries the Team WRT #46 Valentino Rossi livery. UnrealTour cleanly
+un-subdivided the 2.56M-triangle studio mesh to ~494k hero LOD0 triangles,
+scaled it to the exact 2,917 mm FIA GT3 long wheelbase and 50/50 front-engine
+CG layout (1,630 mm track), normalized all four wheels to 34.0 cm rolling radius
+(315 mm front / 335 mm rear slicks) with exact hub-centered pivots, enforced
+left/right brake caliper symmetry, recessed inner wheel-well liners for >= 39 mm
+full-lock clearance, preserved motorsport-yellow front DRLs, isolated rear OLED
+L-blades, inner brake clusters, outer covers, and a flush FIA center rain light
+into the dedicated `BRAKELIGHT` slot with an ACES-safe 3-channel crimson
+emissive shader (`MetallicScale = 0.0`, `output_translucent_velocity = True`),
+and generated precision 4-LOD shell and 3-LOD wheel/brake chains. See
+[`Docs/Vehicles/BmwM4GT3/Model-Spec.md`](Docs/Vehicles/BmwM4GT3/Model-Spec.md).
+The Team WRT #46 livery, BMW Motorsport marks, and sponsor logos belong to their
+respective owners; no endorsement is implied. Keep this credit with distributed
+builds that include the model.
+
+## McLaren 720S GT3
+
+[McLaren 720s GT3 (Inception)](https://sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116)
+by [toddeppe](https://sketchfab.com/toddeppe) (base model credited to
+[MattDoesBlender](https://sketchfab.com/MattDoesBlender)) is licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+Downloaded from Sketchfab through the Tools/Sketchfab workflow on 2026-12-27
+(UID `3291b17466264d06bbb7f21881254116`); the raw package remains in git-ignored
+`Saved/McLaren720SGT3/source/` and an attribution record is stored in
+[`Docs/Vehicles/McLaren720SGT3/ATTRIBUTION.json`](Docs/Vehicles/McLaren720SGT3/ATTRIBUTION.json).
+
+The source carries the Inception Racing #70 Papaya Orange livery. UnrealTour
+oriented the model to `+X` forward, scaled it to the exact 2,670 mm FIA GT3
+wheelbase and 42/58 mid-engine CG layout (1,650 mm track), normalized all four
+wheels to 34.0 cm rolling radius (305 mm front / 335 mm rear slicks) with exact
+hub-centered pivots, enforced left/right brake caliper symmetry, recessed inner
+wheel-well liners for clean full-lock clearance, isolated the curved LED tail
+blades, outer brake clusters, covers, and built-in center FIA rain light into
+the dedicated `BRAKELIGHT` slot with an ACES-safe 3-channel crimson emissive
+shader (`MetallicScale = 0.0`, `output_translucent_velocity = True`), and
+generated precision 4-LOD shell and 3-LOD wheel/brake chains. See
+[`Docs/Vehicles/McLaren720SGT3/Model-Spec.md`](Docs/Vehicles/McLaren720SGT3/Model-Spec.md).
+The Inception Racing #70 livery, McLaren marks, and sponsor logos belong to
+their respective owners; no endorsement is implied. Keep this credit with
+distributed builds that include the model.
+
 
 ## Audio (Huracán GT3 EVO2 5.2L NA V10)
 

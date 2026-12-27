@@ -1,0 +1,162 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "cbf6fd3ea47f41b3aad3f385ee0ee853",
+  "title": "BMW M4 GT3",
+  "author": {
+    "username": "toddeppe",
+    "display_name": "toddeppe",
+    "profile_url": "https://sketchfab.com/toddeppe"
+  },
+  "model_url": "https://sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T06:11:46Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/cbf6fd3ea47f41b3aad3f385ee0ee853",
+  "download_format": "gltf",
+  "archive_bytes": 120535952,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-16.56.0",
+      "gltf_version": "2.0",
+      "meshes": 136,
+      "nodes": 278,
+      "materials": 7,
+      "textures": 22,
+      "images": 22,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 2560887,
+      "vertices": 1461391,
+      "extensions_used": [],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 660
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 148633236
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 463622
+      },
+      {
+        "path": "textures/BODY_baseColor.png",
+        "bytes": 912392
+      },
+      {
+        "path": "textures/BODY_metallicRoughness.png",
+        "bytes": 2574760
+      },
+      {
+        "path": "textures/BODY_normal.png",
+        "bytes": 1549459
+      },
+      {
+        "path": "textures/FLOOR_baseColor.jpeg",
+        "bytes": 309480
+      },
+      {
+        "path": "textures/FLOOR_metallicRoughness.png",
+        "bytes": 2719309
+      },
+      {
+        "path": "textures/FLOOR_normal.png",
+        "bytes": 662490
+      },
+      {
+        "path": "textures/GLASS_baseColor.png",
+        "bytes": 459855
+      },
+      {
+        "path": "textures/GLASS_emissive.jpeg",
+        "bytes": 85220
+      },
+      {
+        "path": "textures/GLASS_metallicRoughness.png",
+        "bytes": 1622502
+      },
+      {
+        "path": "textures/GLASS_normal.png",
+        "bytes": 883374
+      },
+      {
+        "path": "textures/INSIDE_baseColor.jpeg",
+        "bytes": 447781
+      },
+      {
+        "path": "textures/INSIDE_metallicRoughness.png",
+        "bytes": 3808802
+      },
+      {
+        "path": "textures/INSIDE_normal.png",
+        "bytes": 5202983
+      },
+      {
+        "path": "textures/INTERIOR_baseColor.jpeg",
+        "bytes": 522072
+      },
+      {
+        "path": "textures/INTERIOR_metallicRoughness.png",
+        "bytes": 3066836
+      },
+      {
+        "path": "textures/INTERIOR_normal.png",
+        "bytes": 1341019
+      },
+      {
+        "path": "textures/TIRE_baseColor.jpeg",
+        "bytes": 127246
+      },
+      {
+        "path": "textures/TIRE_metallicRoughness.png",
+        "bytes": 1127010
+      },
+      {
+        "path": "textures/TIRE_normal.png",
+        "bytes": 1873653
+      },
+      {
+        "path": "textures/WHEEL_baseColor.jpeg",
+        "bytes": 207889
+      },
+      {
+        "path": "textures/WHEEL_metallicRoughness.png",
+        "bytes": 1267679
+      },
+      {
+        "path": "textures/WHEEL_normal.png",
+        "bytes": 611471
+      }
+    ],
+    "total_bytes": 180480800,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"BMW M4 GT3\" by toddeppe (https://sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[BMW M4 GT3](https://sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853) by [toddeppe](https://sketchfab.com/toddeppe) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

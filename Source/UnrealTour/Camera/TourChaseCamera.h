@@ -135,28 +135,82 @@ struct FTourChaseCamera
 
         static FVehicleRig MercedesAmgGt3Evo()
         {
-            // Wave 0 temporary fallback aligned to Huracan GT3 visual shell bounds;
-            // Wave 1A/2 recalibrates to exact imported SM_MercedesAmgGt3Evo_Shell bounds.
-            FVehicleRig R=HuracanGt3();
+            // Calibrated to exact SM_MercedesAmgGT3Evo_Shell UE bounds:
+            // X=[-237.37, +225.71] cm, Z=[-42.40, +76.35] cm (126.35 cm gnd top).
+            // Matches Huracan/992 framing parity: horizon ~22.7%, car height ~43.5%, over-top 8.58 deg.
+            FVehicleRig R;
             R.VehicleId=ETourVehicleId::MercedesAmgGt3Evo;
+            R.CloseArmCm=590.0;                  // 3.53 m bumper gap @ 0 km/h
+            R.CloseHeightCm=158.0;               // Z_gnd = 2.08 m (+0.82 m over 1.26 m roof/wing -> 8.58 deg over-top)
+            R.CloseSpeedPullInCm=10.0;
+            R.CloseSpeedLiftCm=4.0;
+            R.FarArmCm=690.0;
+            R.FarHeightCm=194.0;                 // Z_gnd = 2.44 m (+36 cm over Close)
+            R.FarSpeedPullInCm=14.0;
+            R.FarSpeedLiftCm=5.0;
+            R.HoodXCm=78.0;
+            R.HoodZCm=60.0;                      // Z_gnd = 1.10 m (GT3 cowl parity)
+            R.HoodRearSightlineLiftCm=28.0;
+            R.RearBumperXCm=-237.4;              // SM_MercedesAmgGT3Evo_Shell Min.X
+            R.RearBumperZCm=-42.4;               // SM_MercedesAmgGT3Evo_Shell Min.Z (7.60 cm gnd)
+            R.RoofTopXCm=-20.0;
+            R.RoofTopZCm=72.0;                   // 122.0 cm gnd roofline
+            R.WingTopXCm=-235.0;
+            R.WingTopZCm=76.4;                   // 126.4 cm gnd rear wing top
             return R;
         }
 
         static FVehicleRig BmwM4Gt3()
         {
-            // Wave 0 temporary fallback aligned to Huracan GT3 visual shell bounds;
-            // Wave 1A/2 recalibrates to exact imported SM_BmwM4Gt3_Shell bounds.
-            FVehicleRig R=HuracanGt3();
+            // Calibrated to exact SM_BmwM4GT3_Shell UE bounds:
+            // X=[-266.93, +237.03] cm, Z=[-42.43, +95.49] cm (145.49 cm gnd swan-neck wing top).
+            // Matches Huracan/992 framing parity: horizon ~22.0%, car height ~44.2%, over-top 8.80 deg.
+            FVehicleRig R;
             R.VehicleId=ETourVehicleId::BmwM4Gt3;
+            R.CloseArmCm=638.0;                  // 3.71 m bumper gap @ 0 km/h -> 3.61 m @ 240 km/h (CG arm <= 6.4 m)
+            R.CloseHeightCm=178.0;               // Z_gnd = 2.28 m (+0.83 m over 1.45 m wing -> 8.80 deg over-top)
+            R.CloseSpeedPullInCm=10.0;
+            R.CloseSpeedLiftCm=4.0;
+            R.FarArmCm=738.0;
+            R.FarHeightCm=214.0;                 // Z_gnd = 2.64 m (+36 cm over Close)
+            R.FarSpeedPullInCm=14.0;
+            R.FarSpeedLiftCm=5.0;
+            R.HoodXCm=82.0;
+            R.HoodZCm=60.0;                      // Z_gnd = 1.10 m (GT3 cowl parity)
+            R.HoodRearSightlineLiftCm=40.0;
+            R.RearBumperXCm=-266.9;              // SM_BmwM4GT3_Shell Min.X
+            R.RearBumperZCm=-42.4;               // SM_BmwM4GT3_Shell Min.Z (7.57 cm gnd)
+            R.RoofTopXCm=-30.0;
+            R.RoofTopZCm=84.0;                   // 134.0 cm gnd roofline
+            R.WingTopXCm=-262.0;
+            R.WingTopZCm=95.5;                   // 145.5 cm gnd swan-neck wing top
             return R;
         }
 
         static FVehicleRig McLaren720SGt3()
         {
-            // Wave 0 temporary fallback aligned to Huracan GT3 visual shell bounds;
-            // Wave 1A/2 recalibrates to exact imported SM_McLaren720SGt3_Shell bounds.
-            FVehicleRig R=HuracanGt3();
+            // Calibrated to exact SM_McLaren720SGT3_Shell UE bounds:
+            // X=[-202.14, +269.17] cm, Z=[-42.77, +67.63] cm (117.63 cm gnd top).
+            // Matches Huracan/992 framing parity: horizon ~22.0%, car height ~43.1%, over-top 9.13 deg.
+            FVehicleRig R;
             R.VehicleId=ETourVehicleId::McLaren720SGt3;
+            R.CloseArmCm=540.0;                  // 3.38 m bumper gap @ 0 km/h
+            R.CloseHeightCm=152.0;               // Z_gnd = 2.02 m (+0.84 m over 1.18 m wing -> 9.13 deg over-top)
+            R.CloseSpeedPullInCm=10.0;
+            R.CloseSpeedLiftCm=4.0;
+            R.FarArmCm=640.0;
+            R.FarHeightCm=188.0;                 // Z_gnd = 2.38 m (+36 cm over Close)
+            R.FarSpeedPullInCm=14.0;
+            R.FarSpeedLiftCm=5.0;
+            R.HoodXCm=90.0;
+            R.HoodZCm=60.0;                      // Z_gnd = 1.10 m (GT3 cowl parity)
+            R.HoodRearSightlineLiftCm=22.0;
+            R.RearBumperXCm=-202.1;              // SM_McLaren720SGT3_Shell Min.X
+            R.RearBumperZCm=-42.8;               // SM_McLaren720SGT3_Shell Min.Z (7.23 cm gnd)
+            R.RoofTopXCm=20.0;
+            R.RoofTopZCm=62.0;                   // 112.0 cm gnd teardrop roof
+            R.WingTopXCm=-200.0;
+            R.WingTopZCm=67.6;                   // 117.6 cm gnd rear wing top
             return R;
         }
 

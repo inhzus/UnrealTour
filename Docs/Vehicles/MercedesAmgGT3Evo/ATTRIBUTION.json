@@ -1,0 +1,156 @@
+{
+  "schema": "unrealtour.sketchfab.attribution/1",
+  "tool": "UnrealTour Tools/Sketchfab",
+  "tool_version": "1.0.0",
+  "uid": "83c34fe5c0d64d838bc3c5e0f2d7f56a",
+  "title": "Mercedes Benz AMG GT3 Red Bull",
+  "author": {
+    "username": "toddeppe",
+    "display_name": "toddeppe",
+    "profile_url": "https://sketchfab.com/toddeppe"
+  },
+  "model_url": "https://sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a",
+  "license": {
+    "slug": "by",
+    "label": "CC Attribution",
+    "url": "http://creativecommons.org/licenses/by/4.0/",
+    "requirements": "Author must be credited. Commercial use is allowed.",
+    "policy": {
+      "level": "PREFERRED",
+      "usable": true,
+      "note": "Attribution required. Commercial use and modification allowed. Keep ATTRIBUTION files and add the credit to CREDITS.md."
+    }
+  },
+  "downloaded_at": "2026-12-27T06:10:52Z",
+  "source": "Sketchfab",
+  "source_api": "https://api.sketchfab.com/v3/models/83c34fe5c0d64d838bc3c5e0f2d7f56a",
+  "download_format": "gltf",
+  "archive_bytes": 54932343,
+  "archive_kept_as": null,
+  "model_file": "scene.gltf",
+  "gltf": {
+    "format": "gltf",
+    "stats": {
+      "generator": "Sketchfab-17.14.0",
+      "gltf_version": "2.0",
+      "meshes": 80,
+      "nodes": 172,
+      "materials": 6,
+      "textures": 20,
+      "images": 20,
+      "animations": 0,
+      "skins": 0,
+      "buffers": 1,
+      "triangles": 420455,
+      "vertices": 346984,
+      "extensions_used": [
+        "KHR_materials_specular"
+      ],
+      "extensions_required": []
+    },
+    "warnings": []
+  },
+  "package": {
+    "files": [
+      {
+        "path": "license.txt",
+        "bytes": 740
+      },
+      {
+        "path": "scene.bin",
+        "bytes": 30028308
+      },
+      {
+        "path": "scene.gltf",
+        "bytes": 264759
+      },
+      {
+        "path": "textures/Body_baseColor.png",
+        "bytes": 3099253
+      },
+      {
+        "path": "textures/Body_metallicRoughness.png",
+        "bytes": 1190325
+      },
+      {
+        "path": "textures/Body_normal.png",
+        "bytes": 1164027
+      },
+      {
+        "path": "textures/Body_specularf0.png",
+        "bytes": 627232
+      },
+      {
+        "path": "textures/Chassis_baseColor.png",
+        "bytes": 1686008
+      },
+      {
+        "path": "textures/Chassis_metallicRoughness.png",
+        "bytes": 1148287
+      },
+      {
+        "path": "textures/Chassis_normal.png",
+        "bytes": 1112513
+      },
+      {
+        "path": "textures/Glass_baseColor.png",
+        "bytes": 382784
+      },
+      {
+        "path": "textures/Glass_metallicRoughness.png",
+        "bytes": 190019
+      },
+      {
+        "path": "textures/Glass_normal.png",
+        "bytes": 1479180
+      },
+      {
+        "path": "textures/Interior_baseColor.png",
+        "bytes": 6528053
+      },
+      {
+        "path": "textures/Interior_metallicRoughness.png",
+        "bytes": 3433059
+      },
+      {
+        "path": "textures/Interior_normal.png",
+        "bytes": 4786279
+      },
+      {
+        "path": "textures/Interior_specularf0.png",
+        "bytes": 4141216
+      },
+      {
+        "path": "textures/Tire_baseColor.png",
+        "bytes": 1872406
+      },
+      {
+        "path": "textures/Tire_metallicRoughness.png",
+        "bytes": 1139028
+      },
+      {
+        "path": "textures/Tire_normal.png",
+        "bytes": 974956
+      },
+      {
+        "path": "textures/Wheel_baseColor.png",
+        "bytes": 1653052
+      },
+      {
+        "path": "textures/Wheel_metallicRoughness.png",
+        "bytes": 1292242
+      },
+      {
+        "path": "textures/Wheel_normal.png",
+        "bytes": 1509584
+      }
+    ],
+    "total_bytes": 69703310,
+    "attribution_files": [
+      "ATTRIBUTION.txt",
+      "ATTRIBUTION.json"
+    ]
+  },
+  "attribution_text": "\"Mercedes Benz AMG GT3 Red Bull\" by toddeppe (https://sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a) is licensed under CC Attribution (http://creativecommons.org/licenses/by/4.0/). Source: Sketchfab.",
+  "credits_markdown": "[Mercedes Benz AMG GT3 Red Bull](https://sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a) by [toddeppe](https://sketchfab.com/toddeppe) is licensed under [CC Attribution](http://creativecommons.org/licenses/by/4.0/)."
+}

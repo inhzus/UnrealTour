@@ -1,0 +1,509 @@
+"""Import PBR textures and build UE 5.9 materials for all 3 Wave 1A GT3 cars:
+  * MercedesAmgGT3Evo (/Game/Vehicle/MercedesAmgGT3Evo)
+  * BmwM4GT3          (/Game/Vehicle/BmwM4GT3)
+  * McLaren720SGT3    (/Game/Vehicle/McLaren720SGT3)
+
+Run headless with UE 5.9 Python commandlet (NO foreground window popup):
+  UnrealEditor-Cmd.exe UnrealTour.uproject -run=pythonscript \
+      -script=Tools/Vehicle/CreateWave1AGt3Materials.py \
+      -NullRHI -nosound -unattended -nosplash -nop4
+
+Implements all mandatory Item 164 / 204 / 236 guardrails:
+  * output_translucent_velocity = True (HARD ASSERTION) on M_<Car>_Glass
+  * ACES-safe deep crimson float3(1.0, 0.002, 0.016) 3-channel DRL(R)/Brake(G)/Rain(B) shader
+  * MetallicScale = 0.0 & BaseColorScale = 0.22 on MI_<Car>_BrakeLight
+  * SpinSpeed scalar parameter on M_<Car>_Coachwork (MI_*_Wheel & MI_*_Tire)
+"""
+from pathlib import Path
+import os
+import unreal as u
+
+ROOT = Path(__file__).resolve().parents[2]
+asset_tools = u.AssetToolsHelpers.get_asset_tools()
+assets = u.EditorAssetLibrary
+lib = u.MaterialEditingLibrary
+
+COMMON_TEXTURES = [
+    ("BODY", "BaseColor", "color"),
+    ("BODY", "MetallicRoughness", "masks"),
+    ("BODY", "Normal", "normal"),
+    ("CHASSIS", "BaseColor", "color"),
+    ("CHASSIS", "MetallicRoughness", "masks"),
+    ("CHASSIS", "Normal", "normal"),
+    ("GLASS", "BaseColor", "color"),
+    ("GLASS", "Emissive", "emissive"),
+    ("BRAKELIGHT", "Emissive", "emissive"),
+    ("GLASS", "MetallicRoughness", "masks"),
+    ("GLASS", "Normal", "normal"),
+    ("INTERIOR", "BaseColor", "color"),
+    ("INTERIOR", "MetallicRoughness", "masks"),
+    ("INTERIOR", "Normal", "normal"),
+    ("TIRE", "BaseColor", "color"),
+    ("TIRE", "MetallicRoughness", "masks"),
+    ("TIRE", "Normal", "normal"),
+    ("WHEEL", "BaseColor", "color"),
+    ("WHEEL", "MetallicRoughness", "masks"),
+    ("WHEEL", "Normal", "normal"),
+]
+
+BMW_EXTRA_TEXTURES = [
+    ("INSIDE", "BaseColor", "color"),
+    ("INSIDE", "MetallicRoughness", "masks"),
+    ("INSIDE", "Normal", "normal"),
+]
+
+CAR_CONFIGS = [
+    {
+        "prefix": "MercedesAmgGT3Evo",
+        "repaint_mode": "navy_blue",
+        "textures": COMMON_TEXTURES,
+        "has_inside": False,
+        "brake_idle": 0.56,
+        "brake_peak": 3.80,
+        "brake_opacity_scale": 1.35,
+        "brake_base_scale": 0.22,
+        "glass_emissive": 2.20,
+    },
+    {
+        "prefix": "BmwM4GT3",
+        "repaint_mode": "matte_black",
+        "textures": COMMON_TEXTURES + BMW_EXTRA_TEXTURES,
+        "has_inside": True,
+        "brake_idle": 0.56,
+        "brake_peak": 3.80,
+        "brake_opacity_scale": 0.92,
+        "brake_base_scale": 0.22,
+        "glass_emissive": 2.40,
+    },
+    {
+        "prefix": "McLaren720SGT3",
+        "repaint_mode": "papaya_orange",
+        "textures": COMMON_TEXTURES,
+        "has_inside": False,
+        "brake_idle": 0.56,
+        "brake_peak": 3.80,
+        "brake_opacity_scale": 1.05,
+        "brake_base_scale": 0.22,
+        "glass_emissive": 2.20,
+    },
+]
+
+
+def expression(mat, kind, x, y, **kwargs):
+    node = lib.create_material_expression(mat, getattr(u, "MaterialExpression" + kind), x, y)
+    for name, value in kwargs.items():
+        node.set_editor_property(name, value)
+    return node
+
+
+def wire(a, b, pin, out=""):
+    assert lib.connect_material_expressions(a, out, b, pin), f"wire {a.get_name()}->{b.get_name()}:{pin}"
+    return b
+
+
+def output(node, slot, pin=""):
+    assert lib.connect_material_property(node, pin, getattr(u.MaterialProperty, "MP_" + slot)), slot
+
+
+def get_material(dest, name):
+    path = f"{dest}/{name}"
+    if assets.does_asset_exist(path):
+        mat = assets.load_asset(path)
+    else:
+        mat = asset_tools.create_asset(name, dest, u.Material, u.MaterialFactoryNew())
+    lib.delete_all_material_expressions(mat)
+    return mat
+
+
+def tex_param(mat, name, texture, sampler, x, y):
+    uv = expression(mat, "TextureCoordinate", x - 320, y, coordinate_index=0)
+    node = expression(
+        mat, "TextureSampleParameter2D", x, y,
+        parameter_name=name, sampler_type=sampler, texture=texture,
+    )
+    wire(uv, node, "UVs")
+    return node
+
+
+def scalar(mat, name, default, x, y):
+    return expression(mat, "ScalarParameter", x, y, parameter_name=name, default_value=default)
+
+
+def mul(mat, a, b, x, y, a_pin="", b_pin=""):
+    node = expression(mat, "Multiply", x, y)
+    wire(a, node, "A", a_pin)
+    wire(b, node, "B", b_pin)
+    return node
+
+
+def finish_material(mat, dest, name):
+    assert assets.save_loaded_asset(mat, False), f"Failed saving material {dest}/{name}"
+    u.log(f"[CreateWave1AGt3Materials] material {dest}/{name} saved")
+
+
+def import_textures(prefix, dest, tex_list):
+    tex_dir = ROOT / "Saved" / prefix / "textures_ue"
+    out = {}
+    for material, map_name, kind in tex_list:
+        dest_name = f"T_{prefix}_{material}_{map_name}"
+        path = f"{dest}/{dest_name}"
+        if os.getenv("WAVE1A_MATERIALS_ONLY") == "1":
+            tex = assets.load_asset(path)
+            assert tex is not None, f"Missing texture {path}"
+            out[(material, map_name)] = tex
+            continue
+        src = tex_dir / f"{dest_name}.png"
+        assert src.is_file(), f"Missing prepared texture {src}"
+        task = u.AssetImportTask()
+        task.set_editor_property("filename", str(src))
+        task.set_editor_property("destination_path", dest)
+        task.set_editor_property("destination_name", dest_name)
+        task.set_editor_property("replace_existing", True)
+        task.set_editor_property("automated", True)
+        task.set_editor_property("save", False)
+        asset_tools.import_asset_tasks([task])
+        tex = assets.load_asset(path)
+        assert tex is not None, f"Failed to import {src}"
+        if kind == "normal":
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
+            tex.set_editor_property("srgb", False)
+            tex.set_editor_property("flip_green_channel", True)
+        elif kind == "masks":
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_MASKS)
+            tex.set_editor_property("srgb", False)
+            tex.set_editor_property("flip_green_channel", False)
+        else:
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("srgb", True)
+            tex.set_editor_property("flip_green_channel", False)
+        assert assets.save_loaded_asset(tex, False), f"Failed saving {path}"
+        out[(material, map_name)] = tex
+        u.log(f"[CreateWave1AGt3Materials] texture {path} {tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()}")
+    return out
+
+
+def build_coachwork_opaque(prefix, dest, tex):
+    """Opaque single-UV PBR with MinRoughness floor & SpinSpeed motion sheen: TIRE, WHEEL."""
+    name = f"M_{prefix}_Coachwork"
+    mat = get_material(dest, name)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", 0.16, -540, 520)
+    spin = scalar(mat, "SpinSpeed", 0.0, -540, 660)
+    # Subtle radial sheen lift at high wheel spin (Item 204 per-corner wheel MID contract).
+    r_inputs = []
+    for pname in ("Rough", "Floor", "Spin"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        r_inputs.append(pin)
+    rough = expression(
+        mat, "Custom", -220, 60,
+        description="Roughness floor with subtle high-RPM wheel spin sheen",
+        inputs=r_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="float baseR = max(Rough, Floor); return clamp(lerp(baseR, max(baseR, 0.34), saturate(Spin) * 0.25), 0.04, 0.98);",
+    )
+    wire(mr, rough, "Rough", "G")
+    wire(floor, rough, "Floor")
+    wire(spin, rough, "Spin")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    finish_material(mat, dest, name)
+
+
+def build_chassis_masked(prefix, dest, tex):
+    """Masked single-UV PBR for alpha-cutout grilles & window net: CHASSIS, INTERIOR, INSIDE."""
+    name = f"M_{prefix}_Chassis"
+    mat = get_material(dest, name)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("CHASSIS", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("CHASSIS", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("CHASSIS", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", 0.22, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    op_scale = scalar(mat, "OpacityScale", 1.0, -540, -560)
+    mask = mul(mat, base, op_scale, -240, -560, a_pin="A", b_pin="")
+    output(mask, "OPACITY_MASK")
+    finish_material(mat, dest, name)
+
+
+def build_body_clearcoat(prefix, dest, tex, repaint_mode):
+    """Masked clear-coat PBR with livery-specific primary-paint Repaint mask (Coat==0 -> unmodified livery)."""
+    name = f"M_{prefix}_Body"
+    mat = get_material(dest, name)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_MASKED)
+    mat.set_editor_property("opacity_mask_clip_value", 0.333)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
+
+    base = tex_param(mat, "BaseColorTex", tex[("BODY", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
+    mr = tex_param(mat, "MRTex", tex[("BODY", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
+    nrm = tex_param(mat, "NormalTex", tex[("BODY", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
+
+    if repaint_mode == "navy_blue":
+        # AMG Red Bull #3 primary matte navy blue (B > R and B > G)
+        cov_code = "return saturate(min((C.b - C.r) * 6.0, (C.b - C.g) * 8.0));"
+    elif repaint_mode == "papaya_orange":
+        # McLaren 720S #70 primary papaya/crimson-orange (R >> B and R > G*0.65)
+        cov_code = "return saturate(min((C.r - C.b) * 3.5, (C.r - C.g * 0.65) * 3.0));"
+    else:
+        # BMW M4 GT3 #46 primary matte black panels (very low max channel, excluding white & saturated M-stripes)
+        cov_code = "float mx = max(C.r, max(C.g, C.b)); float mn = min(C.r, min(C.g, C.b)); return saturate((0.025 - mx) * 60.0) * saturate(1.0 - (mx - mn) * 20.0);"
+
+    c_in = u.CustomInput()
+    c_in.set_editor_property("input_name", "C")
+    coverage = expression(
+        mat, "Custom", -1250, -940,
+        description="Livery primary-paint repaint coverage mask",
+        inputs=[c_in],
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code=cov_code,
+    )
+    wire(base, coverage, "C", "RGB")
+    mask = mul(mat, coverage, scalar(mat, "Repaint", 0.0, -1180, -730), -940, -940)
+
+    def blend(slot, original, pin, replacement, y):
+        mix = expression(mat, "LinearInterpolate", -230, y)
+        wire(original, mix, "A", pin)
+        wire(replacement, mix, "B")
+        wire(mask, mix, "Alpha")
+        output(mix, slot)
+
+    color = expression(
+        mat, "VectorParameter", -650, -920,
+        parameter_name="Color", default_value=u.LinearColor(1.0, 1.0, 1.0, 1.0),
+    )
+    blend("BASE_COLOR", base, "RGB", color, -630)
+    blend("ROUGHNESS", mr, "G", scalar(mat, "Roughness", 0.24, -920, 740), -310)
+    blend("METALLIC", mr, "B", scalar(mat, "Metallic", 0.35, -920, 920), -100)
+    blend("CUSTOM_DATA0", scalar(mat, "ClearCoat", 0.85, -610, 740), "",
+          scalar(mat, "PaintCoat", 0.85, -610, 920), 720)
+    blend("CUSTOM_DATA1", scalar(mat, "CoatRoughness", 0.035, -610, 1100), "",
+          scalar(mat, "PaintCoatRoughness", 0.04, -610, 1280), 1100)
+
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    op_mask = mul(mat, base, op_scale, -300, -560, a_pin="A", b_pin="")
+    output(op_mask, "OPACITY_MASK")
+    finish_material(mat, dest, name)
+
+
+def build_glass(prefix, dest, tex):
+    """Translucent Fresnel PBR with output_translucent_velocity=True, MetallicScale, and
+    ACES-safe 3-channel DRL(R)/Brake(G)/RainLight(B) crimson emissive shader."""
+    name = f"M_{prefix}_Glass"
+    mat = get_material(dest, name)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    mat.set_editor_property("translucency_lighting_mode", u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+    mat.set_editor_property("allow_front_layer_translucency", True)
+    mat.set_editor_property("screen_space_reflections", True)
+    mat.set_editor_property("output_translucent_velocity", True)
+
+    base = tex_param(mat, "BaseColorTex", tex[("GLASS", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -420)
+    mr = tex_param(mat, "MRTex", tex[("GLASS", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -140)
+    nrm = tex_param(mat, "NormalTex", tex[("GLASS", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 140)
+    emis = tex_param(mat, "EmissiveTex", tex[("GLASS", "Emissive")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, 420)
+
+    op_scale = scalar(mat, "OpacityScale", 1.0, -980, -560)
+    base_scale = scalar(mat, "BaseColorScale", 1.0, -980, -440)
+    metal_scale = scalar(mat, "MetallicScale", 1.0, -980, -80)
+    em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
+    use_dual = scalar(mat, "UseDualChannelBrake", 0.0, -980, 620)
+    idle_ref = scalar(mat, "IdleEmissiveRef", 0.56, -980, 720)
+    peak_ref = scalar(mat, "PeakEmissiveRef", 3.80, -980, 820)
+    rain_idle = scalar(mat, "RainLightIdle", 0.68, -980, 920)
+    rain_peak = scalar(mat, "RainLightPeak", 2.80, -980, 1020)
+    cam_vec = expression(mat, "CameraVectorWS", -980, -320)
+    norm_ws = expression(mat, "VertexNormalWS", -980, -220)
+
+    op_inputs = []
+    for pname in ("BaseA", "OpScale", "N", "V"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        op_inputs.append(pin)
+    opacity = expression(
+        mat, "Custom", -260, -560,
+        description="Fresnel automotive glass opacity",
+        inputs=op_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="""
+float ndv = saturate(abs(dot(normalize(N), normalize(V))));
+float fresnel = pow(1.0 - ndv, 2.8);
+float baseOp = saturate(BaseA * OpScale);
+return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
+""",
+    )
+    wire(base, opacity, "BaseA", "A")
+    wire(op_scale, opacity, "OpScale")
+    wire(norm_ws, opacity, "N")
+    wire(cam_vec, opacity, "V")
+
+    r_in = u.CustomInput()
+    r_in.set_editor_property("input_name", "R")
+    rough = expression(
+        mat, "Custom", -260, -140,
+        description="Crisp optical glass roughness",
+        inputs=[r_in],
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="return clamp(min(R, 0.055), 0.012, 0.08);",
+    )
+    wire(mr, rough, "R", "G")
+
+    base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
+    metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
+
+    em_inputs = []
+    for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        em_inputs.append(pin)
+    emissive = expression(
+        mat, "Custom", -260, 480,
+        description="Front DRL or 3-channel rear DRL/Brake/RainLight ACES-safe crimson emissive",
+        inputs=em_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="""
+if (UseDual < 0.5)
+{
+    return EmisTex * EmStrength;
+}
+float brakeFrac = saturate((EmStrength - IdleRef) / max(PeakRef - IdleRef, 0.01));
+// R = rear DRL blade/bar, G = brake clusters, B = center FIA rain light
+float drlInt = lerp(IdleRef, PeakRef * 0.82, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef, brakeFrac);
+float rainInt = lerp(RainIdle, RainPeak, brakeFrac);
+float totalInt = max(EmisTex.r * drlInt, max(EmisTex.g * brakeInt, EmisTex.b * rainInt));
+// ACES-safe deep crimson (linear): neutralizes AP1 red-to-orange skew under Sun=11.4 / +0.32 EV
+float3 crimson = float3(1.0, 0.002, 0.016);
+return crimson * totalInt;
+""",
+    )
+    wire(emis, emissive, "EmisTex", "RGB")
+    wire(em_scale, emissive, "EmStrength")
+    wire(use_dual, emissive, "UseDual")
+    wire(idle_ref, emissive, "IdleRef")
+    wire(peak_ref, emissive, "PeakRef")
+    wire(rain_idle, emissive, "RainIdle")
+    wire(rain_peak, emissive, "RainPeak")
+
+    output(base_tinted, "BASE_COLOR")
+    output(rough, "ROUGHNESS")
+    output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
+    output(metallic_scaled, "METALLIC")
+    output(nrm, "NORMAL", "RGB")
+    output(emissive, "EMISSIVE_COLOR")
+    output(opacity, "OPACITY")
+    assert mat.get_editor_property("output_translucent_velocity") is True, f"{name}: output_translucent_velocity must be True!"
+    finish_material(mat, dest, name)
+
+
+def build_instance(dest, name, parent, tex, pairs, scalars=None):
+    path = f"{dest}/{name}"
+    if assets.does_asset_exist(path):
+        mi = assets.load_asset(path)
+        lib.set_material_instance_parent(mi, parent)
+    else:
+        mi = asset_tools.create_asset(name, dest, u.MaterialInstanceConstant, u.MaterialInstanceConstantFactoryNew())
+        lib.set_material_instance_parent(mi, parent)
+    for param, key in pairs.items():
+        lib.set_material_instance_texture_parameter_value(mi, param, tex[key])
+    for param, value in (scalars or {}).items():
+        lib.set_material_instance_scalar_parameter_value(mi, param, value)
+    lib.update_material_instance(mi)
+    assert assets.save_loaded_asset(mi, False), f"Failed saving material instance {path}"
+    u.log(f"[CreateWave1AGt3Materials] material instance {path} saved")
+    return mi
+
+
+def build_car(cfg):
+    prefix = cfg["prefix"]
+    dest = f"/Game/Vehicle/{prefix}"
+    tex = import_textures(prefix, dest, cfg["textures"])
+
+    build_coachwork_opaque(prefix, dest, tex)
+    build_chassis_masked(prefix, dest, tex)
+    build_body_clearcoat(prefix, dest, tex, cfg["repaint_mode"])
+    build_glass(prefix, dest, tex)
+
+    coachwork = assets.load_asset(f"{dest}/M_{prefix}_Coachwork")
+    chassis_m = assets.load_asset(f"{dest}/M_{prefix}_Chassis")
+    body_m = assets.load_asset(f"{dest}/M_{prefix}_Body")
+    glass_m = assets.load_asset(f"{dest}/M_{prefix}_Glass")
+
+    common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+    build_instance(dest, f"MI_{prefix}_Body", body_m, tex,
+                   {k: ("BODY", v) for k, v in common.items()},
+                   {"OpacityScale": 1.0, "Repaint": 0.0})
+    build_instance(dest, f"MI_{prefix}_Chassis", chassis_m, tex,
+                   {k: ("CHASSIS", v) for k, v in common.items()},
+                   {"MinRoughness": 0.24, "OpacityScale": 1.0})
+    build_instance(dest, f"MI_{prefix}_Interior", chassis_m, tex,
+                   {k: ("INTERIOR", v) for k, v in common.items()},
+                   {"MinRoughness": 0.42, "OpacityScale": 1.0})
+    if cfg["has_inside"]:
+        build_instance(dest, f"MI_{prefix}_Inside", chassis_m, tex,
+                       {k: ("INSIDE", v) for k, v in common.items()},
+                       {"MinRoughness": 0.44, "OpacityScale": 1.0})
+    build_instance(dest, f"MI_{prefix}_Tire", coachwork, tex,
+                   {k: ("TIRE", v) for k, v in common.items()},
+                   {"MinRoughness": 0.56, "SpinSpeed": 0.0})
+    build_instance(dest, f"MI_{prefix}_Wheel", coachwork, tex,
+                   {k: ("WHEEL", v) for k, v in common.items()},
+                   {"MinRoughness": 0.16, "SpinSpeed": 0.0})
+
+    glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
+    glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
+    build_instance(dest, f"MI_{prefix}_Glass", glass_m, tex, glass_pairs, {
+        "OpacityScale": 0.91,
+        "BaseColorScale": 1.0,
+        "MetallicScale": 1.0,
+        "UseDualChannelBrake": 0.0,
+        "EmissiveStrength": cfg["glass_emissive"],
+    })
+
+    brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
+    brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")
+    build_instance(dest, f"MI_{prefix}_BrakeLight", glass_m, tex, brake_pairs, {
+        "OpacityScale": cfg["brake_opacity_scale"],
+        "BaseColorScale": cfg["brake_base_scale"],
+        "MetallicScale": 0.0,
+        "UseDualChannelBrake": 1.0,
+        "EmissiveStrength": cfg["brake_idle"],
+        "IdleEmissiveRef": cfg["brake_idle"],
+        "PeakEmissiveRef": cfg["brake_peak"],
+        "RainLightIdle": 0.68,
+        "RainLightPeak": 2.80,
+    })
+    u.log(f"[CreateWave1AGt3Materials] Finished all textures & materials for {prefix}.")
+
+
+def main():
+    only = os.getenv("WAVE1A_CAR", "").strip()
+    for cfg in CAR_CONFIGS:
+        if only and cfg["prefix"].lower() != only.lower():
+            continue
+        build_car(cfg)
+    u.log("[CreateWave1AGt3Materials] Wave 1A GT3 material build complete.")
+
+
+main()

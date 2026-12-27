@@ -30,6 +30,21 @@ namespace TourVehicleRegistry
     // body X=[-205.14, +261.79] cm, width 204.91 cm, sill-to-belt 64 cm.
     inline const FVector Porsche992GT3RCollisionExtentCm(233.46, 102.45, 32.0);
     inline const FVector Porsche992GT3RCollisionCenterOffsetCm(28.33, 0.0, 0.0);
+    // [Source/Rationale] Mercedes-AMG GT3 Evo (#3 Red Bull) Chaos box half-extents (cm),
+    // calibrated to SM_MercedesAmgGT3Evo_Shell UE bounds (Docs/Vehicles/MercedesAmgGT3Evo/Model-Spec.md):
+    // shell X=[-237.37, +225.71] cm, width 204.77 cm, sill-to-belt 64 cm.
+    inline const FVector MercedesAmgGT3EvoCollisionExtentCm(231.54, 102.39, 32.0);
+    inline const FVector MercedesAmgGT3EvoCollisionCenterOffsetCm(-5.83, 0.0, 0.0);
+    // [Source/Rationale] BMW M4 GT3 (#46 Team WRT Rossi) Chaos box half-extents (cm),
+    // calibrated to SM_BmwM4GT3_Shell UE bounds (Docs/Vehicles/BmwM4GT3/Model-Spec.md):
+    // body X=[-254.12, +237.03] cm (excl. rear wing overhang), body width 203.11 cm, sill-to-belt 64 cm.
+    inline const FVector BmwM4GT3CollisionExtentCm(245.58, 101.56, 32.0);
+    inline const FVector BmwM4GT3CollisionCenterOffsetCm(-8.55, 0.0, 0.0);
+    // [Source/Rationale] McLaren 720S GT3 (#70 Inception) Chaos box half-extents (cm),
+    // calibrated to SM_McLaren720SGT3_Shell UE bounds (Docs/Vehicles/McLaren720SGT3/Model-Spec.md):
+    // body X=[-189.86, +269.17] cm (excl. rear wing overhang), body width 209.55 cm, sill-to-belt 64 cm.
+    inline const FVector McLaren720SGT3CollisionExtentCm(229.52, 104.78, 32.0);
+    inline const FVector McLaren720SGT3CollisionCenterOffsetCm(39.66, 0.0, 0.0);
 
     // [ACES/Lighting Rationale] ACES Filmic (AP1) +0.32 EV / SunIntensity=11.4 brake-light
     // emissive calibration constants (linear emissive multipliers; BloomThreshold = 1.45).
@@ -39,6 +54,12 @@ namespace TourVehicleRegistry
     inline constexpr float HuracanBrakeLightPeakEmissive = 3.80f;     // linear multiplier, Huracan GT3 full braking vivid crimson flare
     inline constexpr float Porsche992BrakeLightIdleEmissive = 0.50f;  // linear multiplier, Porsche 992 horizontal DRL lightbar
     inline constexpr float Porsche992BrakeLightPeakEmissive = 3.80f;  // linear multiplier, Porsche 992 outer brake clusters + bar
+    inline constexpr float MercedesAmgBrakeLightIdleEmissive = 0.56f; // linear multiplier, AMG GT3 Evo horizontal red DRL blades
+    inline constexpr float MercedesAmgBrakeLightPeakEmissive = 3.80f; // linear multiplier, AMG GT3 Evo outer brake clusters + DRL
+    inline constexpr float BmwM4BrakeLightIdleEmissive = 0.56f;       // linear multiplier, BMW M4 GT3 outer G82 OLED DRL blades
+    inline constexpr float BmwM4BrakeLightPeakEmissive = 3.80f;       // linear multiplier, BMW M4 GT3 inner trunk brake clusters + OLED
+    inline constexpr float McLaren720SBrakeLightIdleEmissive = 0.56f; // linear multiplier, McLaren 720S curved LED tail blade DRL
+    inline constexpr float McLaren720SBrakeLightPeakEmissive = 3.80f; // linear multiplier, McLaren 720S outer brake clusters + blade
     // SU7 Ultra rear emitters sit behind 82.6%-opaque M_Glazing (17.4% transmission):
     // 2.0f -> ~0.35 transmitted idle ruby halo; 9.5f -> ~1.65 transmitted vivid crimson 3rd brake & inner blades.
     inline constexpr float Su7TailLightIdleGlow = 2.00f;              // M_Coachwork Glow scalar, SU7 main halo idle DRL

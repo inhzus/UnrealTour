@@ -11,6 +11,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "TourCarBody.h"
 #include "TourVehicleRegistry.h"
+#include "../Camera/TourChaseCamera.h"
 #include "../Menu/TourMenuStage.h"
 #include "Physics/UltraDrive.h"
 #include "Physics/TourAero.h"
@@ -653,18 +654,57 @@ bool FTourMultiGT3RegistryTest::RunTest(const FString&)
     for (ETourVehicleId NewId : NewGt3Ids)
     {
         const FVehicleEntry& Entry = GetVehicleSpec(NewId);
-        // Verify day-0 fallback split-package meshes & brake material load cleanly with zero missing assets.
-        TestNotNull(FString::Printf(TEXT("%s Shell asset loads cleanly"), Entry.Id),
-            LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Shell"))));
+        // Verify Wave 1A dedicated split-package assets (no Huracan fallback!), >= 4 Shell LODs,
+        // exact hub-centered 34.0 cm wheels, and symmetric brake calipers.
+        TestFalse(FString::Printf(TEXT("%s uses dedicated Wave 1A assets (no fallback)"), Entry.Id),
+            Entry.bUsesTemporaryFallbackAssets);
+        TestTrue(FString::Printf(TEXT("%s AssetRoot points to dedicated package"), Entry.Id),
+            FString(Entry.AssetRoot) == FString::Printf(TEXT("/Game/Vehicle/%s"), Entry.Id));
+        UStaticMesh* NewShell = LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Shell")));
+        TestNotNull(FString::Printf(TEXT("%s Shell asset loads cleanly"), Entry.Id), NewShell);
+        if (NewShell)
+        {
+            TestTrue(FString::Printf(TEXT("%s Shell has >= 4 precision LODs"), Entry.Id), NewShell->GetNumLODs() >= 4);
+            const FBox SBox = NewShell->GetBoundingBox();
+            TestTrue(FString::Printf(TEXT("%s Shell Max.X matches FrontNoseAheadCm within 3.5 cm"), Entry.Id),
+                FMath::Abs(SBox.Max.X - Entry.FrontNoseAheadCm) <= 3.5);
+            TArray<FString> SSlots;
+            for (const FStaticMaterial& Slot : NewShell->GetStaticMaterials())
+                SSlots.Add(Slot.MaterialSlotName.ToString());
+            for (const TCHAR* ReqSlot : {TEXT("BODY"), TEXT("CHASSIS"), TEXT("GLASS"), TEXT("BRAKELIGHT"), TEXT("INTERIOR")})
+                TestTrue(FString::Printf(TEXT("%s Shell slot %s present"), Entry.Id, ReqSlot), SSlots.Contains(ReqSlot));
+        }
         TestNotNull(FString::Printf(TEXT("%s BrakeLight material loads cleanly"), Entry.Id),
             LoadObject<UMaterialInterface>(nullptr, *Entry.AssetPath(TEXT("MI"), Entry.BrakeLightMaterialPart)));
         for (int32 Corner = 0; Corner < 4; ++Corner)
         {
-            TestNotNull(FString::Printf(TEXT("%s Wheel %d loads cleanly"), Entry.Id, Corner),
-                LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Wheel"), Corner)));
-            TestNotNull(FString::Printf(TEXT("%s Brake %d loads cleanly"), Entry.Id, Corner),
-                LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Brake"), Corner)));
+            UStaticMesh* NewWheel = LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Wheel"), Corner));
+            UStaticMesh* NewBrake = LoadObject<UStaticMesh>(nullptr, *Entry.AssetPath(TEXT("SM"), TEXT("Brake"), Corner));
+            TestNotNull(FString::Printf(TEXT("%s Wheel %d loads cleanly"), Entry.Id, Corner), NewWheel);
+            TestNotNull(FString::Printf(TEXT("%s Brake %d loads cleanly"), Entry.Id, Corner), NewBrake);
+            if (NewWheel)
+            {
+                const FBox WBox = NewWheel->GetBoundingBox();
+                TestTrue(FString::Printf(TEXT("%s Wheel %d hub pivot centered <= 0.25 cm"), Entry.Id, Corner),
+                    WBox.GetCenter().Size() <= 0.25);
+                TestTrue(FString::Printf(TEXT("%s Wheel %d rolling radius 34.0 +/- 0.50 cm"), Entry.Id, Corner),
+                    FMath::IsNearlyEqual(WBox.GetExtent().Z, 34.0, 0.5));
+                TestTrue(FString::Printf(TEXT("%s Wheel %d has >= 3 LODs"), Entry.Id, Corner), NewWheel->GetNumLODs() >= 3);
+            }
         }
+        // Verify chase camera framing parity (horizon ~22%, car height ~44%, over-top >= 8.2 deg, clean HUD clearance).
+        FTourChaseCamera Cam;
+        Cam.SetVehicle(NewId);
+        Cam.Reset();
+        const double HorizonY = Cam.ComputeHorizonScreenY();
+        const double BumperY = Cam.ComputeBumperScreenY();
+        const double CarHeight = BumperY - Cam.ComputeTopSilhouetteScreenY();
+        const double OverTopDeg = Cam.ComputeOverTopElevationDeg();
+        TestTrue(FString::Printf(TEXT("%s Close Chase framing parity (horizon=%.3f carH=%.3f bumper=%.3f overTop=%.2fdeg)"),
+            Entry.Id, HorizonY, CarHeight, BumperY, OverTopDeg),
+            HorizonY >= 0.19 && HorizonY <= 0.26 &&
+            CarHeight >= 0.40 && CarHeight <= 0.48 &&
+            BumperY <= 0.845 && OverTopDeg >= 8.2);
 
         // Verify Wave 1B physics & Wave 1C audio seams dispatch cleanly with zero NaN.
         const TourVehicle::FSuspensionSpec Susp = TourVehicle::FSuspensionSpec::ForVehicle(NewId);
@@ -856,6 +896,53 @@ bool FTourTaillightCalibrationTest::RunTest(const FString&)
         TestTrue(TEXT("MI_Porsche992GT3R_BrakeLight default EmissiveStrength matches registry idle"),
             P992BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveStrength")), P992IdleEmis) &&
             FMath::IsNearlyEqual(P992IdleEmis, Porsche.BrakeLightIdleEmissive, 0.05f));
+    }
+
+    // 4b. Wave 1A cooked ACES-safe 3-channel taillight/brake/FIA rainlight checks for AMG, BMW M4 & McLaren 720S.
+    for (ETourVehicleId Wave1AId : {ETourVehicleId::MercedesAmgGt3Evo, ETourVehicleId::BmwM4Gt3, ETourVehicleId::McLaren720SGt3})
+    {
+        const FVehicleEntry& Spec = GetVehicleSpec(Wave1AId);
+        TestTrue(FString::Printf(TEXT("%s ACES-safe idle [0.45, 0.75] & peak [3.0, 5.5]"), Spec.Id),
+            Spec.BrakeLightIdleEmissive >= 0.45f && Spec.BrakeLightIdleEmissive <= 0.75f &&
+            Spec.BrakeLightPeakEmissive >= 3.0f && Spec.BrakeLightPeakEmissive <= 5.5f &&
+            Spec.BrakeLightPeakEmissive / Spec.BrakeLightIdleEmissive >= 5.0f);
+
+        UMaterialInstanceConstant* BrakeMI = LoadObject<UMaterialInstanceConstant>(
+            nullptr, *Spec.AssetPath(TEXT("MI"), TEXT("BrakeLight")));
+        UMaterialInstanceConstant* GlassMI = LoadObject<UMaterialInstanceConstant>(
+            nullptr, *Spec.AssetPath(TEXT("MI"), TEXT("Glass")));
+        UTexture* BrakeEmisTex = LoadObject<UTexture>(
+            nullptr, *FString::Printf(TEXT("%s/T_%s_BRAKELIGHT_Emissive.T_%s_BRAKELIGHT_Emissive"),
+                Spec.AssetRoot, Spec.AssetPrefix, Spec.AssetPrefix));
+        if (TestNotNull(FString::Printf(TEXT("%s MI_BrakeLight loads"), Spec.Id), BrakeMI) &&
+            TestNotNull(FString::Printf(TEXT("%s MI_Glass loads"), Spec.Id), GlassMI) &&
+            TestNotNull(FString::Printf(TEXT("%s T_BRAKELIGHT_Emissive loads"), Spec.Id), BrakeEmisTex))
+        {
+            UTexture* BoundBrakeTex = nullptr;
+            UTexture* BoundGlassTex = nullptr;
+            BrakeMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveTex")), BoundBrakeTex);
+            GlassMI->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveTex")), BoundGlassTex);
+            TestTrue(FString::Printf(TEXT("%s MI_BrakeLight binds dedicated BRAKELIGHT emissive mask"), Spec.Id),
+                BoundBrakeTex == BrakeEmisTex && BoundBrakeTex != BoundGlassTex);
+
+            float UseDual = 0.f, BaseScale = 1.f, MetallicScale = 1.f, RainIdle = 0.f, RainPeak = 0.f, IdleEmis = -1.f;
+            TestTrue(FString::Printf(TEXT("%s enables 3-channel DRL/Brake/RainLight split"), Spec.Id),
+                BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("UseDualChannelBrake")), UseDual) &&
+                UseDual >= 0.5f);
+            TestTrue(FString::Printf(TEXT("%s zeroes MetallicScale on MI_BrakeLight"), Spec.Id),
+                BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("MetallicScale")), MetallicScale) &&
+                FMath::IsNearlyZero(MetallicScale, 1.e-4f));
+            TestTrue(FString::Printf(TEXT("%s darkens red lens BaseColorScale < 0.35"), Spec.Id),
+                BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("BaseColorScale")), BaseScale) &&
+                BaseScale > 0.10f && BaseScale < 0.35f);
+            TestTrue(FString::Printf(TEXT("%s drives visible FIA center rain light"), Spec.Id),
+                BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainLightIdle")), RainIdle) &&
+                BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("RainLightPeak")), RainPeak) &&
+                RainIdle >= 0.4f && RainPeak > RainIdle * 2.0f);
+            TestTrue(FString::Printf(TEXT("%s default EmissiveStrength matches registry idle"), Spec.Id),
+                BrakeMI->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("EmissiveStrength")), IdleEmis) &&
+                FMath::IsNearlyEqual(IdleEmis, Spec.BrakeLightIdleEmissive, 0.05f));
+        }
     }
 
     // 5. Runtime SU7 ATourCarBody check in a transient world: TailLens stays 0.0 on idle & brake,

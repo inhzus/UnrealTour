@@ -152,6 +152,99 @@ namespace TourUltra
     inline constexpr double Porsche992DefaultTc2Level = 0.45;         // dimensionless, smoother 6-cylinder TC2 cut severity [Real/Tuned]
     inline constexpr double Porsche992TcIgnitionCutPeriodS = 0.018;   // s, 18 ms discrete flat-6 ignition-cut period [Real/Estimated]
 
+    // [Real/Tuned] Mercedes-AMG GT3 Evo 6.2L NA Cross-Plane V8 (M159) FIA GT3 BoP powertrain,
+    // 6-speed transaxle sequential shift & Bosch MS6.4 TC1/TC2 constants:
+    inline constexpr double MercedesAmgBoPPeakTorqueNm = 635.0;        // N*m, massive 6.2L NA V8 peak torque @ 4,800 RPM [Real/Tuned]
+    inline constexpr double MercedesAmgBoPPeakTorqueRpm = 4800.0;      // RPM, 6.2L NA V8 peak torque speed [Real]
+    inline constexpr double MercedesAmgBoPPeakPowerTorqueNm = 610.0;   // N*m, torque @ 6,750 RPM -> 431.18 kW FIA BoP restrictor [Real/Tuned]
+    inline constexpr double MercedesAmgBoPPeakPowerRpm = 6750.0;       // RPM, 6.2L NA V8 peak power speed [Real]
+    inline constexpr double MercedesAmgRedlineRpm = 7200.0;            // RPM, 6.2L NA V8 hard rev-limiter ceiling [Real]
+    inline constexpr double MercedesAmgShiftCutDurationS = 0.038;      // s, Hewland/AMG transaxle upshift ignition cut [Real/Estimated]
+    inline constexpr double MercedesAmgShiftEngageDurationS = 0.064;   // s, dog-ring torque restoration [Estimated]
+    inline constexpr double MercedesAmgShiftBlipDurationS = 0.088;     // s, downshift auto-blip matching heavy 0.28 kg*m^2 V8 crank [Real/Estimated]
+    inline constexpr double MercedesAmgAutoUpMinRpm = 4800.0;          // RPM, light-throttle cruise upshift for 7,200 RPM V8 [Tuned]
+    inline constexpr double MercedesAmgAutoDownBaseRpm = 3900.0;       // RPM, coasting auto-downshift threshold [Real/Tuned]
+    inline constexpr double MercedesAmgAutoDownLugRpm = 3200.0;        // RPM, mid-corner lugging downshift floor [Real/Tuned]
+    inline constexpr double MercedesAmgAutoDownBrakeRpm = 4800.0;      // RPM, full-braking downshift threshold into 4,800-6,750 RPM V8 sweet spot [Real/Tuned]
+    inline constexpr double MercedesAmgAutoDownPowerLugRpm = 2650.0;   // RPM, power-on severe lugging recovery downshift floor [Real/Tuned]
+    inline constexpr double MercedesAmgLaunchPreloadRpm = 3800.0;      // RPM, standstill launch hold for 6.2L V8 [Estimated]
+    inline constexpr double MercedesAmgLaunchClutchEngageRpm = 2900.0; // RPM, crisp launch clutch bite harnessing Bosch MS6.4 1st-gear torque map [Real/Tuned]
+    inline constexpr double MercedesAmgLaunchClutchFullSpeedMps = 7.0; // m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
+    inline constexpr double MercedesAmgFirstGearTorqueLimitNm = 565.0; // N*m, Bosch MS6.4 1st-gear torque-by-gear ceiling (475 Nm net clutch + 82 Nm crank inertia -> 13.2 kN peak slick grip) [Real/Tuned]
+    inline constexpr double MercedesAmgLsdLockCapNm = 700.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double MercedesAmgTcTargetSlipRatio = 0.121;      // dimensionless, crisp rear slip target for 635 Nm V8 exit drive [Real/Tuned]
+    inline constexpr double MercedesAmgDefaultTc2Level = 0.45;         // dimensionless, low-tier TC2 severity [Real/Tuned]
+    inline constexpr double MercedesAmgMedTc2Level = 0.62;             // dimensionless, medium-tier TC2 severity [Real/Tuned]
+    inline constexpr double MercedesAmgHighTc2Level = 0.80;            // dimensionless, high-tier TC2 severity [Real/Tuned]
+    inline constexpr double MercedesAmgTcIgnitionCutPeriodS = 0.022;   // s, 22 ms deep cross-plane V8 ignition-cut period [Real/Estimated]
+
+    // [Real/Tuned] BMW M4 GT3 3.0L Twin-Turbo Inline-6 (P58) FIA GT3 BoP powertrain,
+    // first-order twin-turbo boost dynamics, 6-speed Xtrac sequential & TC1/TC2 constants:
+    inline constexpr double BmwM4BoPPeakTorqueNm = 650.0;              // N*m, twin-turbo P58 I6 peak torque @ 4,500 RPM [Real/Tuned]
+    inline constexpr double BmwM4BoPPeakTorqueRpm = 4500.0;            // RPM, P58 twin-turbo peak torque speed [Real]
+    inline constexpr double BmwM4BoPPeakPowerTorqueNm = 615.0;         // N*m, torque @ 6,600 RPM -> 425.06 kW FIA BoP [Real/Tuned]
+    inline constexpr double BmwM4BoPPeakPowerRpm = 6600.0;             // RPM, P58 twin-turbo peak power speed [Real]
+    inline constexpr double BmwM4RedlineRpm = 7300.0;                  // RPM, P58 I6 hard rev-limiter ceiling [Real]
+    inline constexpr double BmwM4TurboMaxBoostBar = 1.55;              // bar (gauge), FIA BoP twin-turbo boost limit [Real/Tuned]
+    inline constexpr double BmwM4TurboSpoolStartRpm = 1600.0;          // RPM, exhaust energy onset for low-inertia twin-scroll spool [Real/Estimated]
+    inline constexpr double BmwM4TurboSpoolFullRpm = 2700.0;           // RPM, engine speed reaching 100% target boost availability [Real/Estimated]
+    inline constexpr double BmwM4TurboSpoolTauS = 0.14;                // s, twin-turbo boost build time constant [Real/Estimated]
+    inline constexpr double BmwM4TurboDumpTauS = 0.04;                 // s, fast blow-off/wastegate dump on throttle lift [Real/Estimated]
+    inline constexpr double BmwM4TurboOffBoostTorqueFrac = 0.80;       // dimensionless, off-boost torque fraction vs full boost [Real/Estimated]
+    inline constexpr double BmwM4ShiftCutDurationS = 0.034;            // s, Xtrac sequential upshift cut [Real/Estimated]
+    inline constexpr double BmwM4ShiftEngageDurationS = 0.058;         // s, dog-ring torque restoration [Estimated]
+    inline constexpr double BmwM4ShiftBlipDurationS = 0.076;           // s, downshift auto-blip for 0.21 kg*m^2 inline-6 [Real/Estimated]
+    inline constexpr double BmwM4AutoUpMinRpm = 4900.0;                // RPM, light-throttle cruise upshift [Tuned]
+    inline constexpr double BmwM4AutoDownBaseRpm = 3850.0;             // RPM, coasting auto-downshift threshold [Real/Tuned]
+    inline constexpr double BmwM4AutoDownLugRpm = 3150.0;              // RPM, mid-corner lugging downshift floor [Real/Tuned]
+    inline constexpr double BmwM4AutoDownBrakeRpm = 4700.0;            // RPM, full-braking downshift threshold [Real/Tuned]
+    inline constexpr double BmwM4AutoDownPowerLugRpm = 2600.0;         // RPM, power-on severe lugging recovery downshift floor [Real/Tuned]
+    inline constexpr double BmwM4LaunchPreloadRpm = 4200.0;            // RPM, standstill launch hold keeping twin-turbos pre-spooled [Estimated]
+    inline constexpr double BmwM4LaunchClutchEngageRpm = 3200.0;       // RPM, crisp launch clutch bite keeping twin-turbos spooled [Real/Tuned]
+    inline constexpr double BmwM4LaunchClutchFullSpeedMps = 7.5;       // m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
+    inline constexpr double BmwM4FirstGearTorqueLimitNm = 535.0;       // N*m, P58 Bosch MS6.4 1st-gear boost-by-gear torque ceiling (466 Nm net clutch + 63 Nm crank inertia -> 13.4 kN peak slick grip) [Real/Tuned]
+    inline constexpr double BmwM4LsdLockCapNm = 690.0;                 // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double BmwM4TcTargetSlipRatio = 0.118;            // dimensionless, progressive long-WB exit slip target [Real/Tuned]
+    inline constexpr double BmwM4DefaultTc2Level = 0.48;               // dimensionless, low-tier TC2 severity [Real/Tuned]
+    inline constexpr double BmwM4MedTc2Level = 0.62;                   // dimensionless, medium-tier TC2 severity [Real/Tuned]
+    inline constexpr double BmwM4HighTc2Level = 0.78;                  // dimensionless, high-tier TC2 severity [Real/Tuned]
+    inline constexpr double BmwM4TcIgnitionCutPeriodS = 0.019;         // s, 19 ms smooth 6-cylinder twin-turbo cut period [Real/Estimated]
+
+    // [Real/Tuned] McLaren 720S GT3 4.0L Flat-Plane Twin-Turbo V8 (M840T) FIA GT3 BoP powertrain,
+    // twin-scroll turbo boost dynamics, 6-speed Xtrac sequential & TC1/TC2 constants:
+    inline constexpr double McLaren720SBoPPeakTorqueNm = 584.0;        // N*m, FIA BoP boost-capped M840T peak torque @ 5,000 RPM [Real/Tuned]
+    inline constexpr double McLaren720SBoPPeakTorqueRpm = 5000.0;      // RPM, M840T peak torque speed [Real]
+    inline constexpr double McLaren720SBoPPeakPowerTorqueNm = 523.5;   // N*m, torque @ 7,200 RPM -> 394.71 kW FIA BoP boost limit [Real/Tuned]
+    inline constexpr double McLaren720SBoPPeakPowerRpm = 7200.0;       // RPM, M840T peak power speed [Real]
+    inline constexpr double McLaren720SRedlineRpm = 8000.0;            // RPM, flat-plane TT V8 hard rev-limiter ceiling [Real]
+    inline constexpr double McLaren720STurboMaxBoostBar = 1.34;        // bar (gauge), FIA BoP twin-scroll boost limit [Real/Tuned]
+    inline constexpr double McLaren720STurboSpoolStartRpm = 2000.0;    // RPM, twin-scroll exhaust energy spool onset [Real/Estimated]
+    inline constexpr double McLaren720STurboSpoolFullRpm = 3600.0;     // RPM, full target boost availability speed [Real/Estimated]
+    inline constexpr double McLaren720STurboSpoolTauS = 0.12;          // s, rapid low-inertia twin-scroll spool tau [Real/Estimated]
+    inline constexpr double McLaren720STurboDumpTauS = 0.038;          // s, crisp wastegate pressure dump on lift [Real/Estimated]
+    inline constexpr double McLaren720STurboOffBoostTorqueFrac = 0.80; // dimensionless, high-compression flat-plane off-boost frac [Real/Estimated]
+    inline constexpr double McLaren720SShiftCutDurationS = 0.033;      // s, rapid Xtrac pneumatic upshift cut [Real/Estimated]
+    inline constexpr double McLaren720SShiftEngageDurationS = 0.056;   // s, dog-ring torque restoration [Estimated]
+    inline constexpr double McLaren720SShiftBlipDurationS = 0.072;     // s, crisp auto-blip for light 0.19 kg*m^2 flat-plane crank [Real/Estimated]
+    inline constexpr double McLaren720SAutoUpMinRpm = 5400.0;          // RPM, light-throttle cruise upshift for 8,000 RPM V8 [Tuned]
+    inline constexpr double McLaren720SAutoDownBaseRpm = 4200.0;       // RPM, coasting auto-downshift threshold [Real/Tuned]
+    inline constexpr double McLaren720SAutoDownLugRpm = 3400.0;        // RPM, mid-corner lugging downshift floor [Real/Tuned]
+    inline constexpr double McLaren720SAutoDownBrakeRpm = 5100.0;      // RPM, full-braking downshift threshold [Real/Tuned]
+    inline constexpr double McLaren720SAutoDownPowerLugRpm = 2800.0;   // RPM, power-on severe lugging recovery downshift floor [Real/Tuned]
+    inline constexpr double McLaren720SLaunchPreloadRpm = 4800.0;      // RPM, standstill launch hold for flat-plane TT V8 [Estimated]
+    inline constexpr double McLaren720SLaunchClutchEngageRpm = 5200.0; // RPM, launch clutch engagement ceiling keeping twin-scrolls spooled [Real/Tuned]
+    inline constexpr double McLaren720SLaunchClutchFullSpeedMps = 12.0;// m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
+    inline constexpr double McLaren720SLsdLockCapNm = 660.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double McLaren720STcTargetSlipRatio = 0.122;      // dimensionless, agile 58% rear-weight exit slip target [Real/Tuned]
+    inline constexpr double McLaren720SDefaultTc2Level = 0.46;         // dimensionless, low-tier TC2 severity [Real/Tuned]
+    inline constexpr double McLaren720SMedTc2Level = 0.61;             // dimensionless, medium-tier TC2 severity [Real/Tuned]
+    inline constexpr double McLaren720SHighTc2Level = 0.76;            // dimensionless, high-tier TC2 severity [Real/Tuned]
+    inline constexpr double McLaren720STcIgnitionCutPeriodS = 0.018;    // s, 18 ms crisp flat-plane V8 ignition-cut period [Real/Estimated]
+
+    // [Real/Estimated] Shared deterministic twin-turbo boost ODE guards (active strictly when bTurbocharged == true):
+    inline constexpr double TurboMinSpoolFlowScale = 0.45;             // dimensionless, lower bound on low-RPM exhaust spool rate scaling
+    inline constexpr double TurboShiftCutDumpTauScale = 4.0;           // dimensionless, flat-shift anti-lag holds turbine speed across 33-38 ms upshift cuts
+
     // [Real/Estimated] Option B FIA Grade 1 pea-gravel external plowing / bulldozing drag constants
     // (FIA Appendix O 200-300 mm washed river pea-gravel deceleration beds):
     // Applied OUTSIDE tire adhesion circle (remains additive under full braking!), speed-ramped
@@ -231,16 +324,63 @@ namespace TourUltra
             return C;
         }
 
+        static FEngineTorqueCurve MercedesAmgV8()
+        {
+            FEngineTorqueCurve C;
+            static constexpr FRpmTorquePoint AmgV8[12] = {
+                {1000., 455.}, {2000., 530.}, {3000., 590.}, {4000., 625.},
+                {MercedesAmgBoPPeakTorqueRpm, MercedesAmgBoPPeakTorqueNm},
+                {5500., 632.0}, {6000., 626.0}, {6500., 616.0},
+                {MercedesAmgBoPPeakPowerRpm, MercedesAmgBoPPeakPowerTorqueNm},
+                {7000., 586.}, {MercedesAmgRedlineRpm, 552.}, {7400., 504.}
+            };
+            C.Count = 12;
+            for (int32 I = 0; I < C.Count; ++I) C.Points[I] = AmgV8[I];
+            return C;
+        }
+
+        static FEngineTorqueCurve BmwM4TurboI6()
+        {
+            FEngineTorqueCurve C;
+            static constexpr FRpmTorquePoint M4I6[13] = {
+                {1000., 390.}, {2000., 495.}, {3000., 590.}, {3800., 640.},
+                {BmwM4BoPPeakTorqueRpm, BmwM4BoPPeakTorqueNm},
+                {5200., 646.}, {5800., 638.}, {6300., 626.},
+                {BmwM4BoPPeakPowerRpm, BmwM4BoPPeakPowerTorqueNm},
+                {6900., 586.}, {7050., 565.}, {BmwM4RedlineRpm, 524.}, {7500., 478.}
+            };
+            C.Count = 13;
+            for (int32 I = 0; I < C.Count; ++I) C.Points[I] = M4I6[I];
+            return C;
+        }
+
+        static FEngineTorqueCurve McLaren720STurboV8()
+        {
+            FEngineTorqueCurve C;
+            static constexpr FRpmTorquePoint MacV8[13] = {
+                {1000., 298.}, {2000., 388.}, {3000., 484.}, {4000., 559.},
+                {McLaren720SBoPPeakTorqueRpm, McLaren720SBoPPeakTorqueNm},
+                {5600., 579.}, {6200., 564.}, {6700., 544.},
+                {McLaren720SBoPPeakPowerRpm, McLaren720SBoPPeakPowerTorqueNm},
+                {7500., 502.}, {7750., 482.}, {McLaren720SRedlineRpm, 456.}, {8200., 416.}
+            };
+            C.Count = 13;
+            for (int32 I = 0; I < C.Count; ++I) C.Points[I] = MacV8[I];
+            return C;
+        }
+
         static FEngineTorqueCurve ForVehicle(ETourVehicleId Id)
         {
             switch (Id)
             {
             case ETourVehicleId::Porsche992Gt3R:
                 return Porsche992Flat6();
-            // Wave 1B physics seams (temporary Huracan GT3 V10 fallback until dedicated curves land).
             case ETourVehicleId::MercedesAmgGt3Evo:
+                return MercedesAmgV8();
             case ETourVehicleId::BmwM4Gt3:
+                return BmwM4TurboI6();
             case ETourVehicleId::McLaren720SGt3:
+                return McLaren720STurboV8();
             case ETourVehicleId::HuracanGt3:
             default:
                 return HuracanGt3V10();
@@ -262,6 +402,7 @@ namespace TourUltra
         double LaunchPreloadRpm = 4800.;
         double LaunchClutchEngageRpm = 3400.;
         double LaunchClutchFullSpeedMps = 7.5;
+        double FirstGearTorqueLimitNm = 0.; // <= 0 disables ECU 1st-gear torque-by-gear cap (Huracan/992/720S untouched)
         double LsdLockCapNm = 650.;
 
         static FShiftTuning HuracanGt3() { return FShiftTuning{}; }
@@ -284,16 +425,74 @@ namespace TourUltra
             return T;
         }
 
+        static FShiftTuning MercedesAmgGt3Evo()
+        {
+            FShiftTuning T;
+            T.ShiftCutDurationS = MercedesAmgShiftCutDurationS;
+            T.ShiftEngageDurationS = MercedesAmgShiftEngageDurationS;
+            T.ShiftBlipDurationS = MercedesAmgShiftBlipDurationS;
+            T.AutoUpMinRpm = MercedesAmgAutoUpMinRpm;
+            T.AutoDownBaseRpm = MercedesAmgAutoDownBaseRpm;
+            T.AutoDownLugRpm = MercedesAmgAutoDownLugRpm;
+            T.AutoDownBrakeRpm = MercedesAmgAutoDownBrakeRpm;
+            T.AutoDownPowerLugRpm = MercedesAmgAutoDownPowerLugRpm;
+            T.LaunchPreloadRpm = MercedesAmgLaunchPreloadRpm;
+            T.LaunchClutchEngageRpm = MercedesAmgLaunchClutchEngageRpm;
+            T.LaunchClutchFullSpeedMps = MercedesAmgLaunchClutchFullSpeedMps;
+            T.FirstGearTorqueLimitNm = MercedesAmgFirstGearTorqueLimitNm;
+            T.LsdLockCapNm = MercedesAmgLsdLockCapNm;
+            return T;
+        }
+
+        static FShiftTuning BmwM4Gt3()
+        {
+            FShiftTuning T;
+            T.ShiftCutDurationS = BmwM4ShiftCutDurationS;
+            T.ShiftEngageDurationS = BmwM4ShiftEngageDurationS;
+            T.ShiftBlipDurationS = BmwM4ShiftBlipDurationS;
+            T.AutoUpMinRpm = BmwM4AutoUpMinRpm;
+            T.AutoDownBaseRpm = BmwM4AutoDownBaseRpm;
+            T.AutoDownLugRpm = BmwM4AutoDownLugRpm;
+            T.AutoDownBrakeRpm = BmwM4AutoDownBrakeRpm;
+            T.AutoDownPowerLugRpm = BmwM4AutoDownPowerLugRpm;
+            T.LaunchPreloadRpm = BmwM4LaunchPreloadRpm;
+            T.LaunchClutchEngageRpm = BmwM4LaunchClutchEngageRpm;
+            T.LaunchClutchFullSpeedMps = BmwM4LaunchClutchFullSpeedMps;
+            T.FirstGearTorqueLimitNm = BmwM4FirstGearTorqueLimitNm;
+            T.LsdLockCapNm = BmwM4LsdLockCapNm;
+            return T;
+        }
+
+        static FShiftTuning McLaren720SGt3()
+        {
+            FShiftTuning T;
+            T.ShiftCutDurationS = McLaren720SShiftCutDurationS;
+            T.ShiftEngageDurationS = McLaren720SShiftEngageDurationS;
+            T.ShiftBlipDurationS = McLaren720SShiftBlipDurationS;
+            T.AutoUpMinRpm = McLaren720SAutoUpMinRpm;
+            T.AutoDownBaseRpm = McLaren720SAutoDownBaseRpm;
+            T.AutoDownLugRpm = McLaren720SAutoDownLugRpm;
+            T.AutoDownBrakeRpm = McLaren720SAutoDownBrakeRpm;
+            T.AutoDownPowerLugRpm = McLaren720SAutoDownPowerLugRpm;
+            T.LaunchPreloadRpm = McLaren720SLaunchPreloadRpm;
+            T.LaunchClutchEngageRpm = McLaren720SLaunchClutchEngageRpm;
+            T.LaunchClutchFullSpeedMps = McLaren720SLaunchClutchFullSpeedMps;
+            T.LsdLockCapNm = McLaren720SLsdLockCapNm;
+            return T;
+        }
+
         static FShiftTuning ForVehicle(ETourVehicleId Id)
         {
             switch (Id)
             {
             case ETourVehicleId::Porsche992Gt3R:
                 return Porsche992Gt3R();
-            // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated shift/launch tuning lands).
             case ETourVehicleId::MercedesAmgGt3Evo:
+                return MercedesAmgGt3Evo();
             case ETourVehicleId::BmwM4Gt3:
+                return BmwM4Gt3();
             case ETourVehicleId::McLaren720SGt3:
+                return McLaren720SGt3();
             case ETourVehicleId::HuracanGt3:
             default:
                 return HuracanGt3();
@@ -343,6 +542,15 @@ namespace TourUltra
         double LsdPreloadNm = 90.;
         double LsdPowerLock = 0.45;
         double LsdCoastLock = 0.60;
+        // Wave 1B deterministic first-order twin-turbocharger boost parameters
+        // (bTurbocharged == false on all NA/EV cars -> strictly skipped with zero overhead).
+        bool bTurbocharged = false;
+        double TurboMaxBoostBar = 0.;
+        double TurboSpoolStartRpm = 2200.;
+        double TurboSpoolFullRpm = 3800.;
+        double TurboSpoolTauS = 0.14;
+        double TurboDumpTauS = 0.04;
+        double TurboOffBoostTorqueFrac = 1.0;
         FEngineTorqueCurve EngineTorqueCurve;
         FShiftTuning ShiftTuning;
 
@@ -360,10 +568,12 @@ namespace TourUltra
             {
             case ETourVehicleId::Porsche992Gt3R:
                 return Porsche992GT3RLayout.TireWidthForCorner(Corner);
-            // Wave 1B physics seams (temporary Huracan GT3 fallback matching Wave 0 visual/tire fallback).
             case ETourVehicleId::MercedesAmgGt3Evo:
+                return MercedesAmgGt3EvoLayout.TireWidthForCorner(Corner);
             case ETourVehicleId::BmwM4Gt3:
+                return BmwM4Gt3Layout.TireWidthForCorner(Corner);
             case ETourVehicleId::McLaren720SGt3:
+                return McLaren720SGt3Layout.TireWidthForCorner(Corner);
             case ETourVehicleId::HuracanGt3:
                 return GT3Layout.TireWidthForCorner(Corner);
             case ETourVehicleId::Su7Ultra:
@@ -490,6 +700,8 @@ namespace TourUltra
         // Step 4 GT3 realistic engine/clutch/gearbox/LSD observability.
         double EngineRpm=0., ClutchEngagement=1., ShiftBlip=0., LsdLockTorqueNm=0.;
         bool bLimiterActive=false, bOverRevProtected=false;
+        // Wave 1B twin-turbo boost observability (0.0 on all NA/EV cars).
+        double TurboBoostNorm=0., TurboBoostBar=0.;
         // P1/P2/P4 read-only HUD & audio telemetry contract fields.
         double AssistTc1Level=0., AssistTc2Level=0., AssistEtcsLevel=0.;
         bool bAssistTcIgnitionCutPulse=false;
@@ -559,6 +771,7 @@ namespace TourUltra
         double BlipThrottle=0.;
         double LimiterPhase=0.;
         double EngineTorqueNm=0.;
+        double TurboBoostNorm=0.;
         double LsdLockTorqueNm=0.;
         double LastAxleTorqueNm=0.;
         int32 ShiftEvents=0;
@@ -746,6 +959,7 @@ namespace TourUltra
             BlipThrottle=0.;
             LimiterPhase=0.;
             EngineTorqueNm=0.;
+            TurboBoostNorm=0.;
             LsdLockTorqueNm=0.;
             LastAxleTorqueNm=0.;
             ShiftEvents=0;
@@ -881,10 +1095,21 @@ namespace TourUltra
                     AssistConfig.Tc2Level=Porsche992DefaultTc2Level;
                     AssistConfig.TcIgnitionCutPeriodS=Porsche992TcIgnitionCutPeriodS;
                     break;
-                // Wave 1B physics seams (temporary Huracan GT3 TC defaults until dedicated tuning lands).
                 case ETourVehicleId::MercedesAmgGt3Evo:
+                    AssistConfig.TcTargetSlipRatio=MercedesAmgTcTargetSlipRatio;
+                    AssistConfig.Tc2Level=MercedesAmgDefaultTc2Level;
+                    AssistConfig.TcIgnitionCutPeriodS=MercedesAmgTcIgnitionCutPeriodS;
+                    break;
                 case ETourVehicleId::BmwM4Gt3:
+                    AssistConfig.TcTargetSlipRatio=BmwM4TcTargetSlipRatio;
+                    AssistConfig.Tc2Level=BmwM4DefaultTc2Level;
+                    AssistConfig.TcIgnitionCutPeriodS=BmwM4TcIgnitionCutPeriodS;
+                    break;
                 case ETourVehicleId::McLaren720SGt3:
+                    AssistConfig.TcTargetSlipRatio=McLaren720STcTargetSlipRatio;
+                    AssistConfig.Tc2Level=McLaren720SDefaultTc2Level;
+                    AssistConfig.TcIgnitionCutPeriodS=McLaren720STcIgnitionCutPeriodS;
+                    break;
                 case ETourVehicleId::HuracanGt3:
                 default:
                     break;

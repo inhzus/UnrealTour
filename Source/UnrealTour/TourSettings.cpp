@@ -226,8 +226,20 @@ double Tc2LevelForVehicle(ETcLevel Level, ETourVehicleId VehicleId)
         HighTc2 = 0.75;
         break;
     case ETourVehicleId::MercedesAmgGt3Evo:
+        LowTc2 = TourUltra::MercedesAmgDefaultTc2Level;
+        MedTc2 = TourUltra::MercedesAmgMedTc2Level;
+        HighTc2 = TourUltra::MercedesAmgHighTc2Level;
+        break;
     case ETourVehicleId::BmwM4Gt3:
+        LowTc2 = TourUltra::BmwM4DefaultTc2Level;
+        MedTc2 = TourUltra::BmwM4MedTc2Level;
+        HighTc2 = TourUltra::BmwM4HighTc2Level;
+        break;
     case ETourVehicleId::McLaren720SGt3:
+        LowTc2 = TourUltra::McLaren720SDefaultTc2Level;
+        MedTc2 = TourUltra::McLaren720SMedTc2Level;
+        HighTc2 = TourUltra::McLaren720SHighTc2Level;
+        break;
     case ETourVehicleId::HuracanGt3:
     default:
         break;

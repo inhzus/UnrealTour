@@ -414,6 +414,153 @@ FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()
     return G;
 }
 
+FVehicleGeometry FVehicleGeometry::MakeMercedesAmgGT3Evo()
+{
+    FVehicleGeometry G;
+    G.WheelbaseM=MercedesAmgGeom::WheelbaseM;
+    G.TrackFrontM=MercedesAmgGeom::TrackFrontM;
+    G.TrackRearM=MercedesAmgGeom::TrackRearM;
+    G.CgHeightM=MercedesAmgGeom::CgHeightM;
+    G.StaticRideHeightM=MercedesAmgGeom::StaticRideHeightM;
+    auto MakeCorner=[](bool bFront)
+    {
+        using namespace MercedesAmgGeom;
+        FCornerGeometry C;
+        FHardpoints& H=C.Hardpoints;
+        H=TourSuspension::FHardpoints{};
+        H.bFront=bFront;
+        H.WheelbaseM=MercedesAmgGeom::WheelbaseM;
+        H.CgHeightM=MercedesAmgGeom::CgHeightM;
+        H.TireRadiusM=MercedesAmgGeom::TireRadiusM;
+        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
+        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
+        if (bFront)
+        {
+            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
+            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
+            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
+            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
+        }
+        else
+        {
+            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
+            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
+            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
+            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
+        }
+        return C;
+    };
+    G.FrontLeft=G.FrontRight=MakeCorner(true);
+    G.RearLeft=G.RearRight=MakeCorner(false);
+    return G;
+}
+
+FVehicleGeometry FVehicleGeometry::MakeBmwM4GT3()
+{
+    FVehicleGeometry G;
+    G.WheelbaseM=BmwM4Geom::WheelbaseM;
+    G.TrackFrontM=BmwM4Geom::TrackFrontM;
+    G.TrackRearM=BmwM4Geom::TrackRearM;
+    G.CgHeightM=BmwM4Geom::CgHeightM;
+    G.StaticRideHeightM=BmwM4Geom::StaticRideHeightM;
+    auto MakeCorner=[](bool bFront)
+    {
+        using namespace BmwM4Geom;
+        FCornerGeometry C;
+        FHardpoints& H=C.Hardpoints;
+        H=TourSuspension::FHardpoints{};
+        H.bFront=bFront;
+        H.WheelbaseM=BmwM4Geom::WheelbaseM;
+        H.CgHeightM=BmwM4Geom::CgHeightM;
+        H.TireRadiusM=BmwM4Geom::TireRadiusM;
+        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
+        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
+        if (bFront)
+        {
+            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
+            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
+            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
+            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
+        }
+        else
+        {
+            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
+            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
+            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
+            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
+        }
+        return C;
+    };
+    G.FrontLeft=G.FrontRight=MakeCorner(true);
+    G.RearLeft=G.RearRight=MakeCorner(false);
+    return G;
+}
+
+FVehicleGeometry FVehicleGeometry::MakeMcLaren720SGT3()
+{
+    FVehicleGeometry G;
+    G.WheelbaseM=McLaren720SGeom::WheelbaseM;
+    G.TrackFrontM=McLaren720SGeom::TrackFrontM;
+    G.TrackRearM=McLaren720SGeom::TrackRearM;
+    G.CgHeightM=McLaren720SGeom::CgHeightM;
+    G.StaticRideHeightM=McLaren720SGeom::StaticRideHeightM;
+    auto MakeCorner=[](bool bFront)
+    {
+        using namespace McLaren720SGeom;
+        FCornerGeometry C;
+        FHardpoints& H=C.Hardpoints;
+        H=TourSuspension::FHardpoints{};
+        H.bFront=bFront;
+        H.WheelbaseM=McLaren720SGeom::WheelbaseM;
+        H.CgHeightM=McLaren720SGeom::CgHeightM;
+        H.TireRadiusM=McLaren720SGeom::TireRadiusM;
+        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
+        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
+        if (bFront)
+        {
+            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
+            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
+            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
+            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
+            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
+            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
+        }
+        else
+        {
+            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
+            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
+            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
+            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
+            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
+            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
+        }
+        return C;
+    };
+    G.FrontLeft=G.FrontRight=MakeCorner(true);
+    G.RearLeft=G.RearRight=MakeCorner(false);
+    return G;
+}
+
 FVehicleGeometry FVehicleGeometry::MakeForVehicle(ETourVehicleId Id)
 {
     switch (Id)
@@ -422,10 +569,12 @@ FVehicleGeometry FVehicleGeometry::MakeForVehicle(ETourVehicleId Id)
         return MakeSU7();
     case ETourVehicleId::Porsche992Gt3R:
         return MakePorsche992GT3R();
-    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated hardpoints land).
     case ETourVehicleId::MercedesAmgGt3Evo:
+        return MakeMercedesAmgGT3Evo();
     case ETourVehicleId::BmwM4Gt3:
+        return MakeBmwM4GT3();
     case ETourVehicleId::McLaren720SGt3:
+        return MakeMcLaren720SGT3();
     case ETourVehicleId::HuracanGt3:
     default:
         return MakeGT3();

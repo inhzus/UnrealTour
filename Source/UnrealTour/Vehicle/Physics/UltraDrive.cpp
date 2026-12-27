@@ -1098,16 +1098,24 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // Data-driven per-vehicle ICE full-load torque curve (zero-alloc per-vehicle fallback).
         static const FEngineTorqueCurve FallbackV10Curve = FEngineTorqueCurve::HuracanGt3V10();
         static const FEngineTorqueCurve FallbackFlat6Curve = FEngineTorqueCurve::Porsche992Flat6();
+        static const FEngineTorqueCurve FallbackAmgCurve = FEngineTorqueCurve::MercedesAmgV8();
+        static const FEngineTorqueCurve FallbackBmwCurve = FEngineTorqueCurve::BmwM4TurboI6();
+        static const FEngineTorqueCurve FallbackMcLarenCurve = FEngineTorqueCurve::McLaren720STurboV8();
         const FEngineTorqueCurve* DefaultCurvePtr = &FallbackV10Curve;
         switch (Prof.VehicleId)
         {
         case ETourVehicleId::Porsche992Gt3R:
             DefaultCurvePtr = &FallbackFlat6Curve;
             break;
-        // Wave 1B physics seams (temporary Huracan GT3 V10 fallback until dedicated curves land).
         case ETourVehicleId::MercedesAmgGt3Evo:
+            DefaultCurvePtr = &FallbackAmgCurve;
+            break;
         case ETourVehicleId::BmwM4Gt3:
+            DefaultCurvePtr = &FallbackBmwCurve;
+            break;
         case ETourVehicleId::McLaren720SGt3:
+            DefaultCurvePtr = &FallbackMcLarenCurve;
+            break;
         case ETourVehicleId::HuracanGt3:
         default:
             DefaultCurvePtr = &FallbackV10Curve;
@@ -1351,7 +1359,29 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double FrictionTorqueNm=(EngineBaseFrictionNm+Prof.EngineBrakeNm*FMath::Pow(RpmNorm,1.15))*
             (1.-.85*VS.EngineThrottle);
 
-        const double CombTorqueNm=IceCombustionTorque(VS.EngineRpm)*VS.EngineThrottle*LimiterScale*ShiftTorqueScale;
+        // Wave 1B deterministic first-order twin-turbocharger boost ODE (active strictly when
+        // Prof.bTurbocharged == true; NA engines keep BoostTorqueScale == 1.0 with zero overhead).
+        double BoostTorqueScale=1.;
+        if (Prof.bTurbocharged)
+        {
+            const double ExhaustFlow=FMath::SmoothStep(Prof.TurboSpoolStartRpm,Prof.TurboSpoolFullRpm,VS.EngineRpm);
+            const double TargetBoost=FMath::Clamp(VS.EngineThrottle,0.,1.)*ExhaustFlow*LimiterScale;
+            const double BaseTau=(TargetBoost>VS.TurboBoostNorm)
+                ? (Prof.TurboSpoolTauS/FMath::Max(TurboMinSpoolFlowScale,ExhaustFlow))
+                : ((VS.ShiftCutTimer>0.) ? (Prof.TurboDumpTauS*TurboShiftCutDumpTauScale) : Prof.TurboDumpTauS);
+            const double BoostAlpha=1.-FMath::Exp(-Dt/FMath::Max(1.e-4,BaseTau));
+            VS.TurboBoostNorm=FMath::Clamp(VS.TurboBoostNorm+(TargetBoost-VS.TurboBoostNorm)*BoostAlpha,0.,1.);
+            BoostTorqueScale=FMath::Lerp(FMath::Clamp(Prof.TurboOffBoostTorqueFrac,0.5,1.),1.,VS.TurboBoostNorm);
+        }
+        else
+        {
+            VS.TurboBoostNorm=0.;
+        }
+
+        double RawCombTorqueNm=IceCombustionTorque(VS.EngineRpm)*BoostTorqueScale;
+        if (ShiftCfg.FirstGearTorqueLimitNm>0. && VS.Gear==1)
+            RawCombTorqueNm=FMath::Min(RawCombTorqueNm,ShiftCfg.FirstGearTorqueLimitNm);
+        const double CombTorqueNm=RawCombTorqueNm*VS.EngineThrottle*LimiterScale*ShiftTorqueScale;
         double NetEngineTorqueNm=CombTorqueNm+IdleTorque-FrictionTorqueNm;
         // Active ECU upshift crank synchronization: decelerate crank smoothly
         // toward target gear speed during the 42 ms cut so dog engagement has
@@ -1841,6 +1871,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.LsdLockTorqueNm=VS.LsdLockTorqueNm;
         Out.bLimiterActive=VS.bLimiterActive;
         Out.bOverRevProtected=VS.bOverRevProtected;
+        Out.TurboBoostNorm=Prof.bTurbocharged ? VS.TurboBoostNorm : 0.;
+        Out.TurboBoostBar=Prof.bTurbocharged ? (VS.TurboBoostNorm*Prof.TurboMaxBoostBar) : 0.;
         Out.RegenN=0.;
         Out.RegenW=0.;
         Out.BrakeRegenEnergyJ=0.;

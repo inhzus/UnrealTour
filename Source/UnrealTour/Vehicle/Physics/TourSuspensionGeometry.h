@@ -110,6 +110,181 @@ namespace TourSuspension
         inline constexpr double RearTieRodOuterZ=0.006;         // m, [Estimated/Tuned]
     }
 
+    // Named SI Mercedes-AMG GT3 Evo front-mid double-wishbone F/R kinematics constants
+    // (2,625 mm WB, 1,670 mm track, 0.440 m CG, 64.5/35.5 brake bias, stronger front anti-dive
+    // for 51/49 heavy-nose braking stability).
+    namespace MercedesAmgGeom
+    {
+        inline constexpr double WheelbaseM=2.625;        // m, [Real] AMG GT3 Evo wheelbase
+        inline constexpr double TrackFrontM=1.670;       // m, [Real] AMG GT3 Evo front track
+        inline constexpr double TrackRearM=1.670;        // m, [Real] AMG GT3 Evo rear track
+        inline constexpr double CgHeightM=0.440;         // m, [Real/Estimated] front-mid 6.2L V8 CG height
+        inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
+        inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized tire rolling radius
+        inline constexpr double FrontBrakeShare=0.645;   // dimensionless, [Real] 64.5% front brake bias for 51/49 front-mid split
+        inline constexpr double RearBrakeShare=0.355;    // dimensionless, [Real] 35.5% rear brake bias
+        inline constexpr double FrontDriveShare=0.0;     // dimensionless, [Real] RWD front drive share
+        inline constexpr double RearDriveShare=1.0;      // dimensionless, [Real] RWD rear drive share
+
+        inline constexpr double FrontUpperInnerFrontX=-0.275;   // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerRearX=-0.075;    // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerY=-0.265;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerZ=0.129;         // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterX=-0.031;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterY=-0.020;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterZ=0.153;         // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerFrontX=-0.295;   // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerRearX=-0.095;    // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerY=-0.450;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerZ=-0.128;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=0.175;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerY=-0.470;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerZ=0.016;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=0.155;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterY=-0.110;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterZ=0.014;        // m, [Estimated/Tuned]
+
+        inline constexpr double RearUpperInnerFrontX=-0.245;    // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerRearX=-0.045;     // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerY=-0.345;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerZ=0.135;          // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterX=-0.014;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterY=-0.020;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterZ=0.156;          // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerFrontX=-0.265;    // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerRearX=-0.065;     // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerY=-0.455;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerZ=-0.128;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=0.195;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerY=-0.485;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerZ=0.024;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=0.175;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterY=-0.110;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterZ=0.019;         // m, [Estimated/Tuned]
+    }
+
+    // Named SI BMW M4 GT3 long-wheelbase (2,917 mm) front-engine 50/50 kinematics constants
+    // (1,685 mm track, 0.450 m CG, 63.5/36.5 brake bias, high-stability caster & progressive anti-dive).
+    namespace BmwM4Geom
+    {
+        inline constexpr double WheelbaseM=2.917;        // m, [Real] BMW M4 GT3 long wheelbase
+        inline constexpr double TrackFrontM=1.685;       // m, [Real] BMW M4 GT3 front track
+        inline constexpr double TrackRearM=1.685;        // m, [Real] BMW M4 GT3 rear track
+        inline constexpr double CgHeightM=0.450;         // m, [Real/Estimated] front-engine 3.0L I6 CG height
+        inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
+        inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized tire rolling radius
+        inline constexpr double FrontBrakeShare=0.635;   // dimensionless, [Real] 63.5% front brake bias for 50/50 long-WB split
+        inline constexpr double RearBrakeShare=0.365;    // dimensionless, [Real] 36.5% rear brake bias
+        inline constexpr double FrontDriveShare=0.0;     // dimensionless, [Real] RWD front drive share
+        inline constexpr double RearDriveShare=1.0;      // dimensionless, [Real] RWD rear drive share
+
+        inline constexpr double FrontUpperInnerFrontX=-0.270;   // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerRearX=-0.070;    // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerY=-0.272;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerZ=0.130;         // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterX=-0.032;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterY=-0.020;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterZ=0.153;         // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerFrontX=-0.290;   // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerRearX=-0.090;    // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerY=-0.455;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerZ=-0.128;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=0.180;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerY=-0.475;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerZ=0.017;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=0.160;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterY=-0.110;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterZ=0.015;        // m, [Estimated/Tuned]
+
+        inline constexpr double RearUpperInnerFrontX=-0.240;    // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerRearX=-0.040;     // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerY=-0.350;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerZ=0.135;          // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterX=-0.014;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterY=-0.020;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterZ=0.156;          // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerFrontX=-0.260;    // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerRearX=-0.060;     // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerY=-0.460;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerZ=-0.128;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=0.200;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerY=-0.490;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerZ=0.024;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=0.180;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterY=-0.110;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterZ=0.019;         // m, [Estimated/Tuned]
+    }
+
+    // Named SI McLaren 720S GT3 carbon MonoCage II mid-engine double-wishbone kinematics constants
+    // (2,670 mm WB, 1,665 mm track, 0.400 m low CG, 60.5/39.5 brake bias, crisp high-camber-gain front).
+    namespace McLaren720SGeom
+    {
+        inline constexpr double WheelbaseM=2.670;        // m, [Real] McLaren 720S GT3 wheelbase
+        inline constexpr double TrackFrontM=1.665;       // m, [Real] McLaren 720S GT3 front track
+        inline constexpr double TrackRearM=1.665;        // m, [Real] McLaren 720S GT3 rear track
+        inline constexpr double CgHeightM=0.400;         // m, [Real/Estimated] carbon MonoCage II low CG height
+        inline constexpr double StaticRideHeightM=0.50;  // m, [Real] chassis origin above ground plane
+        inline constexpr double TireRadiusM=0.340;       // m, [Real] normalized tire rolling radius
+        inline constexpr double FrontBrakeShare=0.605;   // dimensionless, [Real] 60.5% front brake bias for 42/58 mid-engine split
+        inline constexpr double RearBrakeShare=0.395;    // dimensionless, [Real] 39.5% rear brake bias
+        inline constexpr double FrontDriveShare=0.0;     // dimensionless, [Real] RWD front drive share
+        inline constexpr double RearDriveShare=1.0;      // dimensionless, [Real] RWD rear drive share
+
+        inline constexpr double FrontUpperInnerFrontX=-0.262;   // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerRearX=-0.062;    // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerY=-0.252;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperInnerZ=0.127;         // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterX=-0.0315;       // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterY=-0.020;        // m, [Estimated/Tuned]
+        inline constexpr double FrontUpperOuterZ=0.152;         // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerFrontX=-0.282;   // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerRearX=-0.082;    // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerY=-0.445;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerInnerZ=-0.128;        // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterX=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterY=0.0;           // m, [Estimated/Tuned]
+        inline constexpr double FrontLowerOuterZ=-0.118;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerX=0.175;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerY=-0.460;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodInnerZ=0.017;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterX=0.155;        // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterY=-0.105;       // m, [Estimated/Tuned]
+        inline constexpr double FrontTieRodOuterZ=0.015;        // m, [Estimated/Tuned]
+
+        inline constexpr double RearUpperInnerFrontX=-0.242;    // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerRearX=-0.042;     // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerY=-0.335;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperInnerZ=0.133;          // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterX=-0.015;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterY=-0.020;         // m, [Estimated/Tuned]
+        inline constexpr double RearUpperOuterZ=0.156;          // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerFrontX=-0.262;    // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerRearX=-0.062;     // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerY=-0.450;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerInnerZ=-0.128;         // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterX=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterY=0.0;            // m, [Estimated/Tuned]
+        inline constexpr double RearLowerOuterZ=-0.118;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerX=0.195;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerY=-0.480;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodInnerZ=0.025;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterX=0.175;         // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterY=-0.108;        // m, [Estimated/Tuned]
+        inline constexpr double RearTieRodOuterZ=0.020;         // m, [Estimated/Tuned]
+    }
+
     struct FVehicleGeometry
     {
         FCornerGeometry FrontLeft,FrontRight,RearLeft,RearRight;
@@ -121,6 +296,9 @@ namespace TourSuspension
         static FVehicleGeometry MakeSU7();
         static FVehicleGeometry MakeGT3();
         static FVehicleGeometry MakePorsche992GT3R();
+        static FVehicleGeometry MakeMercedesAmgGT3Evo();
+        static FVehicleGeometry MakeBmwM4GT3();
+        static FVehicleGeometry MakeMcLaren720SGT3();
         static FVehicleGeometry MakeForVehicle(ETourVehicleId Id);
     };
 

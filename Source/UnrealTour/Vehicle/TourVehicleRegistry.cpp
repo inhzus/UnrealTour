@@ -331,49 +331,6 @@ namespace TourVehicleRegistry
         return P992;
     }
 
-    // Shared Wave 0 temporary visual/collision/physics fallback helper:
-    // delegates visual asset paths, wheel layout, collision hull, and baseline GT3 dynamics
-    // to Huracan GT3 EVO2 so selecting/spawning new GT3s works cleanly on day 0 with zero
-    // missing assets, zero fender clipping, and zero warnings until Wave 1A/1B replace them.
-    static void ApplyWave0HuracanFallbackGeometryAndPhysics(FVehicleEntry& Car, ETourVehicleId Id)
-    {
-        Car.bUsesSplitStaticPackage = true;
-        Car.bUsesTemporaryFallbackAssets = true;
-        Car.AssetRoot = TEXT("/Game/Vehicle/GT3");
-        Car.AssetPrefix = TEXT("GT3");
-        Car.BrakeLightIdleEmissive = HuracanBrakeLightIdleEmissive;
-        Car.BrakeLightPeakEmissive = HuracanBrakeLightPeakEmissive;
-        Car.StaticShellLiftM = TourVehicle::Gt3Susp::StaticShellLiftM;
-        Car.CameraScale = .90;
-        Car.BodyCentreCm = 34.5;
-        Car.RearSightlineLiftCm = 15.0;
-        Car.FrontNoseAheadCm = 267.5;
-        Car.CollisionExtentCm = Gt3CollisionExtentCm;
-        Car.CollisionCenterOffsetCm = Gt3CollisionCenterOffsetCm;
-        Car.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::HuracanHullFrontNoseXCm;
-        Car.ChamferedHullSpec.FrontShoulderXCm = GT3Layout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
-        Car.ChamferedHullSpec.RearShoulderXCm = -(GT3Layout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
-        Car.ChamferedHullSpec.RearTailXCm = TourCollisionModel::HuracanHullRearTailXCm;
-        Car.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::HuracanHullMidHalfWidthCm;
-        Car.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::HuracanHullFrontNoseTaperCm;
-        Car.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::HuracanHullRearTailTaperCm;
-        Car.StaticFrontCamberDeg = TourVehicle::Gt3Susp::StaticFrontCamberDeg;
-        Car.StaticRearCamberDeg = TourVehicle::Gt3Susp::StaticRearCamberDeg;
-        Car.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;
-        Car.VisualArchBumpMaxRearM = TourVehicle::Gt3Susp::VisualArchBumpMaxRearM;
-        Car.bRenderDynamicCamber = true;
-        Car.SteerMaxLockDeg = 26.0;
-        Car.SteeringRatio = 13.5;
-        Car.EstMaxLatG = 2.05;
-
-        SetLayout(Car, GT3Layout);
-        Car.MassKg = 1300.;
-        Car.CgHeightM = 0.42;
-        Car.LengthM = 4.66; Car.WidthM = 2.05; Car.HeightM = 1.17;
-        Car.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(Id);
-        Car.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(Id);
-    }
-
     static FVehicleEntry MakeMercedesAmgGt3EvoEntry()
     {
         FVehicleEntry Amg;
@@ -406,7 +363,36 @@ namespace TourVehicleRegistry
         Amg.SourceUrl = TEXT("sketchfab.com/3d-models/mercedes-benz-amg-gt3-red-bull-83c34fe5c0d64d838bc3c5e0f2d7f56a");
         Amg.Adaptation = TEXT("Red Bull #3 DTM livery, 2.625 m 51/49 normalization, subdivided 2,304-tri slicks, 3-ch ACES taillights & multi-LODs");
 
-        // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
+        // Authentic real-world FIA GT3 BoP SI specs (Mercedes-AMG GT3 Evo, 6.2L NA M159 V8, 51/49 front-mid).
+        static constexpr double AmgBoPMassKg = 1330.0;                  // kg, FIA GT3 BoP mass [Real/Tuned]
+        static constexpr double AmgCgHeightM = TourVehicle::MercedesAmgSusp::CgHeightM; // m, 0.44 m front-mid V8 CG [Real/Estimated]
+        static constexpr double AmgIdleRpm = 1250.0;                    // RPM, 6.2L cross-plane V8 idle speed [Real]
+        static constexpr double AmgUpshiftRpm = 7100.0;                 // RPM, optimal 6.2L V8 upshift point [Real/Tuned]
+        static constexpr double AmgDownshiftRpm = 3900.0;               // RPM, nominal downshift point [Tuned]
+        static constexpr double AmgPeakPowerW = 431180.0;               // W, FIA GT3 BoP peak power (431.18 kW @ 6,750 RPM) [Real/Tuned]
+        static constexpr double AmgGearRatios[6] = {2.80, 1.94, 1.48, 1.20, 1.00, 0.86}; // dimensionless, close-ratio 6-spd sequential (1.44x 1->2 drop matching Huracan/992) [Real/Tuned]
+        static constexpr double AmgFinalDrive = 3.68;                   // dimensionless, Hewland/AMG transaxle final drive [Real/Tuned]
+        static constexpr double AmgReverseRatio = 2.85;                 // dimensionless, reverse gear ratio [Estimated]
+        static constexpr double AmgDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
+        static constexpr double AmgShiftTimeS = 0.048;                  // s, pneumatic sequential shift time [Real/Estimated]
+        static constexpr double AmgEngineInertiaKgM2 = 0.28;            // kg*m^2, heavy 6.2L cross-plane V8 reciprocating inertia [Real/Estimated]
+        static constexpr double AmgEngineBrakeNm = 74.0;                // N*m, large-displacement 6.2L V8 pumping/friction drag [Real/Estimated]
+        static constexpr double AmgClutchMaxTorqueNm = 1050.0;          // N*m, heavy-duty carbon race clutch for 635 Nm V8 [Real/Estimated]
+        static constexpr double AmgLsdPreloadNm = 85.0;                 // N*m, front-mid mechanical LSD static preload [Real/Tuned]
+        static constexpr double AmgLsdPowerLock = 0.42;                 // dimensionless, progressive power ramp lock [Real/Tuned]
+        static constexpr double AmgLsdCoastLock = 0.52;                 // dimensionless, lower coast lock aiding front-mid turn-in [Real/Tuned]
+        static constexpr double AmgLengthM = 4.631;                     // m, Wave 1A UE-verified SM_MercedesAmgGT3Evo_Shell length [Real/Source]
+        static constexpr double AmgWidthM = 2.048;                      // m, Wave 1A UE-verified SM_MercedesAmgGT3Evo_Shell width [Real/Source]
+        static constexpr double AmgHeightM = 1.264;                     // m, Wave 1A UE-verified SM_MercedesAmgGT3Evo_Shell height [Real/Source]
+        static constexpr double AmgBodyCentreCm = -5.83;                // cm, Wave 1A UE-verified shell CG-to-midpoint offset [Real/Source]
+        static constexpr double AmgCameraScale = 0.90;                  // dimensionless, GT3 chase camera framing scale [Real/Source]
+        static constexpr double AmgRearSightlineLiftCm = 15.0;          // cm, GT3 chase camera rear sightline lift [Real/Source]
+        static constexpr double AmgVisualArchBumpMaxFrontM = 0.038;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
+        static constexpr double AmgVisualArchBumpMaxRearM = 0.045;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
+        static constexpr double AmgSteerMaxLockDeg = 26.0;              // deg, FIA GT3 front rack lock [Real]
+        static constexpr double AmgSteeringRatio = 13.5;                // dimensionless, GT3 steering ratio [Real]
+        static constexpr double AmgEstMaxLatG = 2.05;                   // g, estimated peak aero-assisted lateral acceleration [Estimated]
+
         Amg.DisplayPeakPowerKw = 423.0;
         Amg.DisplayTorqueNm = 635.0;
         Amg.DisplayMassKg = 1330.0;
@@ -433,32 +419,67 @@ namespace TourVehicleRegistry
             TEXT("emerald-green"), TEXT("polar-white"), TEXT("obsidian-black")
         };
 
-        ApplyWave0HuracanFallbackGeometryAndPhysics(Amg, ETourVehicleId::MercedesAmgGt3Evo);
-        // Wave 1A dedicated /Game/Vehicle/MercedesAmgGT3Evo/ visual & UE-verified geometry contract.
+        // Wave 1A dedicated /Game/Vehicle/MercedesAmgGT3Evo/ visual & UE-verified geometry contract
+        // unified with Wave 1B differentiated 51/49 front-mid V8 physics & 16-vert chamfered hull.
+        Amg.bUsesSplitStaticPackage = true;
         Amg.bUsesTemporaryFallbackAssets = false;
         Amg.AssetRoot = TEXT("/Game/Vehicle/MercedesAmgGT3Evo");
         Amg.AssetPrefix = TEXT("MercedesAmgGT3Evo");
         Amg.BrakeLightIdleEmissive = MercedesAmgBrakeLightIdleEmissive;
         Amg.BrakeLightPeakEmissive = MercedesAmgBrakeLightPeakEmissive;
         Amg.StaticShellLiftM = 0.0;
-        Amg.BodyCentreCm = -5.83;
-        Amg.FrontNoseAheadCm = 225.71;
-        Amg.LengthM = 4.631; Amg.WidthM = 2.048; Amg.HeightM = 1.264;
+        Amg.CameraScale = AmgCameraScale;
+        Amg.BodyCentreCm = AmgBodyCentreCm;
+        Amg.RearSightlineLiftCm = AmgRearSightlineLiftCm;
+        Amg.FrontNoseAheadCm = TourCollisionModel::MercedesAmgHullFrontNoseXCm;
         Amg.CollisionExtentCm = MercedesAmgGT3EvoCollisionExtentCm;
         Amg.CollisionCenterOffsetCm = MercedesAmgGT3EvoCollisionCenterOffsetCm;
         const FTourWheelLayout AmgVisualLayout{128.625, 133.875, 82.00, 34.0, 0., 0., 0.315, 0.335};
         SetLayout(Amg, AmgVisualLayout);
-        Amg.ChamferedHullSpec.FrontNoseXCm = 225.71;
+        Amg.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::MercedesAmgHullFrontNoseXCm;
         Amg.ChamferedHullSpec.FrontShoulderXCm = AmgVisualLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
         Amg.ChamferedHullSpec.RearShoulderXCm = -(AmgVisualLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
-        Amg.ChamferedHullSpec.RearTailXCm = -237.37;
-        Amg.ChamferedHullSpec.MidHalfWidthCm = 102.39;
-        Amg.ChamferedHullSpec.FrontNoseTaperCm = 28.0;
-        Amg.ChamferedHullSpec.RearTailTaperCm = 18.0;
-        Amg.StaticFrontCamberDeg = -2.6;
-        Amg.StaticRearCamberDeg = -2.2;
-        Amg.VisualArchBumpMaxFrontM = 0.038;
-        Amg.VisualArchBumpMaxRearM = 0.045;
+        Amg.ChamferedHullSpec.RearTailXCm = TourCollisionModel::MercedesAmgHullRearTailXCm;
+        Amg.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::MercedesAmgHullMidHalfWidthCm;
+        Amg.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::MercedesAmgHullFrontNoseTaperCm;
+        Amg.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::MercedesAmgHullRearTailTaperCm;
+        Amg.StaticFrontCamberDeg = TourVehicle::MercedesAmgSusp::StaticFrontCamberDeg;
+        Amg.StaticRearCamberDeg = TourVehicle::MercedesAmgSusp::StaticRearCamberDeg;
+        Amg.VisualArchBumpMaxFrontM = AmgVisualArchBumpMaxFrontM;
+        Amg.VisualArchBumpMaxRearM = AmgVisualArchBumpMaxRearM;
+        Amg.bRenderDynamicCamber = true;
+        Amg.SteerMaxLockDeg = AmgSteerMaxLockDeg;
+        Amg.SteeringRatio = AmgSteeringRatio;
+        Amg.EstMaxLatG = AmgEstMaxLatG;
+
+        Amg.MassKg = AmgBoPMassKg;
+        Amg.CgHeightM = AmgCgHeightM;
+        Amg.IdleRpm = AmgIdleRpm;
+        Amg.RedlineRpm = TourUltra::MercedesAmgRedlineRpm;
+        Amg.UpshiftRpm = AmgUpshiftRpm;
+        Amg.DownshiftRpm = AmgDownshiftRpm;
+        Amg.PeakTorqueNm = TourUltra::MercedesAmgBoPPeakTorqueNm;
+        Amg.TorquePeakRpm = TourUltra::MercedesAmgBoPPeakTorqueRpm;
+        Amg.PeakPowerW = AmgPeakPowerW;
+        Amg.PowerPeakRpm = TourUltra::MercedesAmgBoPPeakPowerRpm;
+        for (int32 G = 0; G < 6; ++G) Amg.GearRatios[G] = AmgGearRatios[G];
+        Amg.FinalDrive = AmgFinalDrive;
+        Amg.ReverseRatio = AmgReverseRatio;
+        Amg.DrivetrainEfficiency = AmgDrivetrainEff;
+        Amg.ShiftTimeS = AmgShiftTimeS;
+        Amg.EngineInertiaKgM2 = AmgEngineInertiaKgM2;
+        Amg.EngineBrakeNm = AmgEngineBrakeNm;
+        Amg.ClutchMaxTorqueNm = AmgClutchMaxTorqueNm;
+        Amg.LsdPreloadNm = AmgLsdPreloadNm;
+        Amg.LsdPowerLock = AmgLsdPowerLock;
+        Amg.LsdCoastLock = AmgLsdCoastLock;
+        Amg.bTurbocharged = false;
+        Amg.BaseCdA = TourAero::MercedesAmgAero::CdA;
+        Amg.BaseClA = TourAero::MercedesAmgAero::DownArea;
+        Amg.FrontAeroBalance = TourAero::MercedesAmgAero::FrontBalance;
+        Amg.LengthM = AmgLengthM; Amg.WidthM = AmgWidthM; Amg.HeightM = AmgHeightM;
+        Amg.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::MercedesAmgGt3Evo);
+        Amg.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::MercedesAmgGt3Evo);
         return Amg;
     }
 
@@ -494,7 +515,36 @@ namespace TourVehicleRegistry
         Bmw.SourceUrl = TEXT("sketchfab.com/3d-models/bmw-m4-gt3-cbf6fd3ea47f41b3aad3f385ee0ee853");
         Bmw.Adaptation = TEXT("Team WRT #46 Rossi livery, un-subdivided 494k hero mesh, 2.917 m 50/50 normalization, 3-ch ACES taillights & multi-LODs");
 
-        // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
+        // Authentic real-world FIA GT3 BoP SI specs (BMW M4 GT3, 3.0L TT P58 I6, 50/50, 2,917 mm long WB).
+        static constexpr double BmwBoPMassKg = 1325.0;                  // kg, FIA GT3 BoP mass [Real/Tuned]
+        static constexpr double BmwCgHeightM = TourVehicle::BmwM4Susp::CgHeightM; // m, 0.45 m front I6 CG [Real/Estimated]
+        static constexpr double BmwIdleRpm = 1350.0;                    // RPM, P58 3.0L TT I6 idle speed [Real]
+        static constexpr double BmwUpshiftRpm = 7050.0;                 // RPM, optimal P58 TT I6 upshift point [Real/Tuned]
+        static constexpr double BmwDownshiftRpm = 4000.0;               // RPM, nominal downshift point [Tuned]
+        static constexpr double BmwPeakPowerW = 425060.0;               // W, FIA GT3 BoP peak power (425.06 kW @ 6,600 RPM) [Real/Tuned]
+        static constexpr double BmwGearRatios[6] = {2.86, 1.97, 1.49, 1.21, 1.01, 0.85}; // dimensionless, close-ratio 6-spd Xtrac sequential (1.45x 1->2 drop matching Huracan/992) [Real/Tuned]
+        static constexpr double BmwFinalDrive = 3.72;                   // dimensionless, rear axle final drive [Real/Tuned]
+        static constexpr double BmwReverseRatio = 2.90;                 // dimensionless, reverse gear ratio [Estimated]
+        static constexpr double BmwDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
+        static constexpr double BmwShiftTimeS = 0.045;                  // s, Xtrac pneumatic sequential shift time [Real/Estimated]
+        static constexpr double BmwEngineInertiaKgM2 = 0.21;            // kg*m^2, 3.0L inline-6 reciprocating inertia [Real/Estimated]
+        static constexpr double BmwEngineBrakeNm = 54.0;                // N*m, 3.0L turbocharged pumping/friction braking torque [Real/Estimated]
+        static constexpr double BmwClutchMaxTorqueNm = 1000.0;          // N*m, multi-plate race clutch for 650 Nm TT I6 [Real/Estimated]
+        static constexpr double BmwLsdPreloadNm = 88.0;                 // N*m, long-WB mechanical LSD static preload [Real/Tuned]
+        static constexpr double BmwLsdPowerLock = 0.44;                 // dimensionless, progressive power ramp lock [Real/Tuned]
+        static constexpr double BmwLsdCoastLock = 0.54;                 // dimensionless, coast ramp lock aiding hairpin turn-in [Real/Tuned]
+        static constexpr double BmwLengthM = 5.040;                     // m, Wave 1A UE-verified SM_BmwM4GT3_Shell length [Real/Source]
+        static constexpr double BmwWidthM = 2.080;                      // m, Wave 1A UE-verified SM_BmwM4GT3_Shell width [Real/Source]
+        static constexpr double BmwHeightM = 1.455;                     // m, Wave 1A UE-verified SM_BmwM4GT3_Shell height [Real/Source]
+        static constexpr double BmwBodyCentreCm = -14.95;               // cm, Wave 1A UE-verified shell CG-to-midpoint offset [Real/Source]
+        static constexpr double BmwCameraScale = 0.90;                  // dimensionless, GT3 chase camera framing scale [Real/Source]
+        static constexpr double BmwRearSightlineLiftCm = 15.0;          // cm, GT3 chase camera rear sightline lift [Real/Source]
+        static constexpr double BmwVisualArchBumpMaxFrontM = 0.036;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
+        static constexpr double BmwVisualArchBumpMaxRearM = 0.045;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
+        static constexpr double BmwSteerMaxLockDeg = 27.0;              // deg, slightly greater steering lock for 2,917 mm long WB hairpins [Real/Tuned]
+        static constexpr double BmwSteeringRatio = 13.5;                // dimensionless, GT3 steering ratio [Real]
+        static constexpr double BmwEstMaxLatG = 2.05;                   // g, estimated peak aero-assisted lateral acceleration [Estimated]
+
         Bmw.DisplayPeakPowerKw = 425.0;
         Bmw.DisplayTorqueNm = 650.0;
         Bmw.DisplayMassKg = 1325.0;
@@ -520,32 +570,73 @@ namespace TourVehicleRegistry
             TEXT("isle-of-man-green"), TEXT("toronto-red"), TEXT("brooklyn-grey")
         };
 
-        ApplyWave0HuracanFallbackGeometryAndPhysics(Bmw, ETourVehicleId::BmwM4Gt3);
-        // Wave 1A dedicated /Game/Vehicle/BmwM4GT3/ visual & UE-verified geometry contract.
+        // Wave 1A dedicated /Game/Vehicle/BmwM4GT3/ visual & UE-verified geometry contract
+        // unified with Wave 1B differentiated 50/50 long-WB twin-turbo I6 physics & 16-vert chamfered hull.
+        Bmw.bUsesSplitStaticPackage = true;
         Bmw.bUsesTemporaryFallbackAssets = false;
         Bmw.AssetRoot = TEXT("/Game/Vehicle/BmwM4GT3");
         Bmw.AssetPrefix = TEXT("BmwM4GT3");
         Bmw.BrakeLightIdleEmissive = BmwM4BrakeLightIdleEmissive;
         Bmw.BrakeLightPeakEmissive = BmwM4BrakeLightPeakEmissive;
         Bmw.StaticShellLiftM = 0.0;
-        Bmw.BodyCentreCm = -14.95;
-        Bmw.FrontNoseAheadCm = 237.03;
-        Bmw.LengthM = 5.040; Bmw.WidthM = 2.080; Bmw.HeightM = 1.455;
+        Bmw.CameraScale = BmwCameraScale;
+        Bmw.BodyCentreCm = BmwBodyCentreCm;
+        Bmw.RearSightlineLiftCm = BmwRearSightlineLiftCm;
+        Bmw.FrontNoseAheadCm = TourCollisionModel::BmwM4HullFrontNoseXCm;
         Bmw.CollisionExtentCm = BmwM4GT3CollisionExtentCm;
         Bmw.CollisionCenterOffsetCm = BmwM4GT3CollisionCenterOffsetCm;
         const FTourWheelLayout BmwVisualLayout{145.85, 145.85, 81.50, 34.0, 0., 0., 0.315, 0.335};
         SetLayout(Bmw, BmwVisualLayout);
-        Bmw.ChamferedHullSpec.FrontNoseXCm = 237.03;
+        Bmw.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::BmwM4HullFrontNoseXCm;
         Bmw.ChamferedHullSpec.FrontShoulderXCm = BmwVisualLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
         Bmw.ChamferedHullSpec.RearShoulderXCm = -(BmwVisualLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
-        Bmw.ChamferedHullSpec.RearTailXCm = -254.12;
-        Bmw.ChamferedHullSpec.MidHalfWidthCm = 101.56;
-        Bmw.ChamferedHullSpec.FrontNoseTaperCm = 26.0;
-        Bmw.ChamferedHullSpec.RearTailTaperCm = 18.0;
-        Bmw.StaticFrontCamberDeg = -2.4;
-        Bmw.StaticRearCamberDeg = -2.2;
-        Bmw.VisualArchBumpMaxFrontM = 0.036;
-        Bmw.VisualArchBumpMaxRearM = 0.045;
+        Bmw.ChamferedHullSpec.RearTailXCm = TourCollisionModel::BmwM4HullRearTailXCm;
+        Bmw.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::BmwM4HullMidHalfWidthCm;
+        Bmw.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::BmwM4HullFrontNoseTaperCm;
+        Bmw.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::BmwM4HullRearTailTaperCm;
+        Bmw.StaticFrontCamberDeg = TourVehicle::BmwM4Susp::StaticFrontCamberDeg;
+        Bmw.StaticRearCamberDeg = TourVehicle::BmwM4Susp::StaticRearCamberDeg;
+        Bmw.VisualArchBumpMaxFrontM = BmwVisualArchBumpMaxFrontM;
+        Bmw.VisualArchBumpMaxRearM = BmwVisualArchBumpMaxRearM;
+        Bmw.bRenderDynamicCamber = true;
+        Bmw.SteerMaxLockDeg = BmwSteerMaxLockDeg;
+        Bmw.SteeringRatio = BmwSteeringRatio;
+        Bmw.EstMaxLatG = BmwEstMaxLatG;
+
+        Bmw.MassKg = BmwBoPMassKg;
+        Bmw.CgHeightM = BmwCgHeightM;
+        Bmw.IdleRpm = BmwIdleRpm;
+        Bmw.RedlineRpm = TourUltra::BmwM4RedlineRpm;
+        Bmw.UpshiftRpm = BmwUpshiftRpm;
+        Bmw.DownshiftRpm = BmwDownshiftRpm;
+        Bmw.PeakTorqueNm = TourUltra::BmwM4BoPPeakTorqueNm;
+        Bmw.TorquePeakRpm = TourUltra::BmwM4BoPPeakTorqueRpm;
+        Bmw.PeakPowerW = BmwPeakPowerW;
+        Bmw.PowerPeakRpm = TourUltra::BmwM4BoPPeakPowerRpm;
+        for (int32 G = 0; G < 6; ++G) Bmw.GearRatios[G] = BmwGearRatios[G];
+        Bmw.FinalDrive = BmwFinalDrive;
+        Bmw.ReverseRatio = BmwReverseRatio;
+        Bmw.DrivetrainEfficiency = BmwDrivetrainEff;
+        Bmw.ShiftTimeS = BmwShiftTimeS;
+        Bmw.EngineInertiaKgM2 = BmwEngineInertiaKgM2;
+        Bmw.EngineBrakeNm = BmwEngineBrakeNm;
+        Bmw.ClutchMaxTorqueNm = BmwClutchMaxTorqueNm;
+        Bmw.LsdPreloadNm = BmwLsdPreloadNm;
+        Bmw.LsdPowerLock = BmwLsdPowerLock;
+        Bmw.LsdCoastLock = BmwLsdCoastLock;
+        Bmw.bTurbocharged = true;
+        Bmw.TurboMaxBoostBar = TourUltra::BmwM4TurboMaxBoostBar;
+        Bmw.TurboSpoolStartRpm = TourUltra::BmwM4TurboSpoolStartRpm;
+        Bmw.TurboSpoolFullRpm = TourUltra::BmwM4TurboSpoolFullRpm;
+        Bmw.TurboSpoolTauS = TourUltra::BmwM4TurboSpoolTauS;
+        Bmw.TurboDumpTauS = TourUltra::BmwM4TurboDumpTauS;
+        Bmw.TurboOffBoostTorqueFrac = TourUltra::BmwM4TurboOffBoostTorqueFrac;
+        Bmw.BaseCdA = TourAero::BmwM4Aero::CdA;
+        Bmw.BaseClA = TourAero::BmwM4Aero::DownArea;
+        Bmw.FrontAeroBalance = TourAero::BmwM4Aero::FrontBalance;
+        Bmw.LengthM = BmwLengthM; Bmw.WidthM = BmwWidthM; Bmw.HeightM = BmwHeightM;
+        Bmw.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::BmwM4Gt3);
+        Bmw.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::BmwM4Gt3);
         return Bmw;
     }
 
@@ -581,7 +672,37 @@ namespace TourVehicleRegistry
         Mac.SourceUrl = TEXT("sketchfab.com/3d-models/mclaren-720s-gt3-inception-3291b17466264d06bbb7f21881254116");
         Mac.Adaptation = TEXT("Inception Racing #70 Papaya livery, 2.670 m 42/58 normalization, 3-ch ACES taillights & multi-LODs");
 
-        // Authentic real-world FIA GT3 BoP showcase specs (Wave 1B replaces fallback physics with these SI params).
+        // Authentic real-world FIA GT3 BoP SI specs (McLaren 720S GT3, 4.0L flat-plane TT M840T V8, 42/58 mid-engine).
+        static constexpr double MacBoPMassKg = 1290.0;                  // kg, FIA GT3 BoP lightest carbon MonoCage II mass [Real/Tuned]
+        static constexpr double MacCgHeightM = TourVehicle::McLaren720SSusp::CgHeightM; // m, 0.40 m lowest carbon-tub CG [Real/Estimated]
+        static constexpr double MacIdleRpm = 1400.0;                    // RPM, M840T flat-plane TT V8 idle speed [Real]
+        static constexpr double MacUpshiftRpm = 7750.0;                 // RPM, optimal flat-plane TT V8 upshift point [Real/Tuned]
+        static constexpr double MacDownshiftRpm = 4300.0;               // RPM, nominal downshift point [Tuned]
+        static constexpr double MacPeakPowerW = 394710.0;               // W, FIA GT3 BoP boost-capped peak power (394.71 kW @ 7,200 RPM) [Real/Tuned]
+        static constexpr double MacGearRatios[6] = {3.08, 2.00, 1.52, 1.23, 1.02, 0.86}; // dimensionless, 6-spd Xtrac sequential with crisp 1st launch [Real/Tuned]
+        static constexpr double MacFinalDrive = 4.08;                   // dimensionless, rear axle final drive [Real/Tuned]
+        static constexpr double MacReverseRatio = 2.95;                 // dimensionless, reverse gear ratio [Estimated]
+        static constexpr double MacDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
+        static constexpr double MacShiftTimeS = 0.044;                  // s, rapid Xtrac pneumatic sequential shift time [Real/Estimated]
+        static constexpr double MacEngineInertiaKgM2 = 0.19;            // kg*m^2, light flat-plane crank reciprocating inertia [Real/Estimated]
+        static constexpr double MacEngineBrakeNm = 58.0;                // N*m, 4.0L flat-plane V8 pumping/friction drag [Real/Estimated]
+        static constexpr double MacClutchMaxTorqueNm = 980.0;           // N*m, multi-plate carbon race clutch [Real/Estimated]
+        static constexpr double MacLsdPreloadNm = 92.0;                 // N*m, mid-engine mechanical LSD static preload [Real/Tuned]
+        static constexpr double MacLsdPowerLock = 0.46;                 // dimensionless, power ramp lock for agile exit traction [Real/Tuned]
+        static constexpr double MacLsdCoastLock = 0.58;                 // dimensionless, coast ramp lock stabilizing low-inertia mid-engine entry [Real/Tuned]
+        static constexpr double MacLengthM = 4.713;                     // m, Wave 1A UE-verified SM_McLaren720SGT3_Shell length [Real/Source]
+        static constexpr double MacWidthM = 2.095;                      // m, Wave 1A UE-verified SM_McLaren720SGT3_Shell width [Real/Source]
+        static constexpr double MacHeightM = 1.176;                     // m, Wave 1A UE-verified SM_McLaren720SGT3_Shell height [Real/Source]
+        static constexpr double MacBodyCentreCm = 33.52;                // cm, Wave 1A UE-verified shell CG-to-midpoint offset [Real/Source]
+        static constexpr double MacCameraScale = 0.90;                  // dimensionless, GT3 chase camera framing scale [Real/Source]
+        static constexpr double MacRearSightlineLiftCm = 15.0;          // cm, GT3 chase camera rear sightline lift [Real/Source]
+        static constexpr double MacVisualFrontCamberDeg = -1.8;         // deg, Wave 1A verified front wheel-arch visual camber [Real/Source]
+        static constexpr double MacVisualArchBumpMaxFrontM = 0.020;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
+        static constexpr double MacVisualArchBumpMaxRearM = 0.042;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
+        static constexpr double MacSteerMaxLockDeg = 26.0;              // deg, FIA GT3 front rack lock [Real]
+        static constexpr double MacSteeringRatio = 13.5;                // dimensionless, GT3 steering ratio [Real]
+        static constexpr double MacEstMaxLatG = 2.08;                   // g, highest-L/D aero lateral acceleration estimate [Estimated]
+
         Mac.DisplayPeakPowerKw = 419.0;
         Mac.DisplayTorqueNm = 640.0;
         Mac.DisplayMassKg = 1290.0;
@@ -607,32 +728,73 @@ namespace TourVehicleRegistry
             TEXT("burton-blue"), TEXT("volcano-red"), TEXT("onyx-black")
         };
 
-        ApplyWave0HuracanFallbackGeometryAndPhysics(Mac, ETourVehicleId::McLaren720SGt3);
-        // Wave 1A dedicated /Game/Vehicle/McLaren720SGT3/ visual & UE-verified geometry contract.
+        // Wave 1A dedicated /Game/Vehicle/McLaren720SGT3/ visual & UE-verified geometry contract
+        // unified with Wave 1B differentiated 42/58 mid-engine flat-plane TT V8 physics & 16-vert chamfered hull.
+        Mac.bUsesSplitStaticPackage = true;
         Mac.bUsesTemporaryFallbackAssets = false;
         Mac.AssetRoot = TEXT("/Game/Vehicle/McLaren720SGT3");
         Mac.AssetPrefix = TEXT("McLaren720SGT3");
         Mac.BrakeLightIdleEmissive = McLaren720SBrakeLightIdleEmissive;
         Mac.BrakeLightPeakEmissive = McLaren720SBrakeLightPeakEmissive;
         Mac.StaticShellLiftM = 0.0;
-        Mac.BodyCentreCm = 33.52;
-        Mac.FrontNoseAheadCm = 269.17;
-        Mac.LengthM = 4.713; Mac.WidthM = 2.095; Mac.HeightM = 1.176;
+        Mac.CameraScale = MacCameraScale;
+        Mac.BodyCentreCm = MacBodyCentreCm;
+        Mac.RearSightlineLiftCm = MacRearSightlineLiftCm;
+        Mac.FrontNoseAheadCm = TourCollisionModel::McLaren720SHullFrontNoseXCm;
         Mac.CollisionExtentCm = McLaren720SGT3CollisionExtentCm;
         Mac.CollisionCenterOffsetCm = McLaren720SGT3CollisionCenterOffsetCm;
         const FTourWheelLayout MacVisualLayout{154.86, 112.14, 82.50, 34.0, 0., 0., 0.305, 0.335};
         SetLayout(Mac, MacVisualLayout);
-        Mac.ChamferedHullSpec.FrontNoseXCm = 269.17;
+        Mac.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::McLaren720SHullFrontNoseXCm;
         Mac.ChamferedHullSpec.FrontShoulderXCm = MacVisualLayout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
         Mac.ChamferedHullSpec.RearShoulderXCm = -(MacVisualLayout.Rear + TourCollisionModel::HullWheelbaseShoulderMarginCm);
-        Mac.ChamferedHullSpec.RearTailXCm = -189.86;
-        Mac.ChamferedHullSpec.MidHalfWidthCm = 104.78;
-        Mac.ChamferedHullSpec.FrontNoseTaperCm = 28.0;
-        Mac.ChamferedHullSpec.RearTailTaperCm = 20.0;
-        Mac.StaticFrontCamberDeg = -1.8;
-        Mac.StaticRearCamberDeg = -2.6;
-        Mac.VisualArchBumpMaxFrontM = 0.020;
-        Mac.VisualArchBumpMaxRearM = 0.042;
+        Mac.ChamferedHullSpec.RearTailXCm = TourCollisionModel::McLaren720SHullRearTailXCm;
+        Mac.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::McLaren720SHullMidHalfWidthCm;
+        Mac.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::McLaren720SHullFrontNoseTaperCm;
+        Mac.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::McLaren720SHullRearTailTaperCm;
+        Mac.StaticFrontCamberDeg = MacVisualFrontCamberDeg;
+        Mac.StaticRearCamberDeg = TourVehicle::McLaren720SSusp::StaticRearCamberDeg;
+        Mac.VisualArchBumpMaxFrontM = MacVisualArchBumpMaxFrontM;
+        Mac.VisualArchBumpMaxRearM = MacVisualArchBumpMaxRearM;
+        Mac.bRenderDynamicCamber = true;
+        Mac.SteerMaxLockDeg = MacSteerMaxLockDeg;
+        Mac.SteeringRatio = MacSteeringRatio;
+        Mac.EstMaxLatG = MacEstMaxLatG;
+
+        Mac.MassKg = MacBoPMassKg;
+        Mac.CgHeightM = MacCgHeightM;
+        Mac.IdleRpm = MacIdleRpm;
+        Mac.RedlineRpm = TourUltra::McLaren720SRedlineRpm;
+        Mac.UpshiftRpm = MacUpshiftRpm;
+        Mac.DownshiftRpm = MacDownshiftRpm;
+        Mac.PeakTorqueNm = TourUltra::McLaren720SBoPPeakTorqueNm;
+        Mac.TorquePeakRpm = TourUltra::McLaren720SBoPPeakTorqueRpm;
+        Mac.PeakPowerW = MacPeakPowerW;
+        Mac.PowerPeakRpm = TourUltra::McLaren720SBoPPeakPowerRpm;
+        for (int32 G = 0; G < 6; ++G) Mac.GearRatios[G] = MacGearRatios[G];
+        Mac.FinalDrive = MacFinalDrive;
+        Mac.ReverseRatio = MacReverseRatio;
+        Mac.DrivetrainEfficiency = MacDrivetrainEff;
+        Mac.ShiftTimeS = MacShiftTimeS;
+        Mac.EngineInertiaKgM2 = MacEngineInertiaKgM2;
+        Mac.EngineBrakeNm = MacEngineBrakeNm;
+        Mac.ClutchMaxTorqueNm = MacClutchMaxTorqueNm;
+        Mac.LsdPreloadNm = MacLsdPreloadNm;
+        Mac.LsdPowerLock = MacLsdPowerLock;
+        Mac.LsdCoastLock = MacLsdCoastLock;
+        Mac.bTurbocharged = true;
+        Mac.TurboMaxBoostBar = TourUltra::McLaren720STurboMaxBoostBar;
+        Mac.TurboSpoolStartRpm = TourUltra::McLaren720STurboSpoolStartRpm;
+        Mac.TurboSpoolFullRpm = TourUltra::McLaren720STurboSpoolFullRpm;
+        Mac.TurboSpoolTauS = TourUltra::McLaren720STurboSpoolTauS;
+        Mac.TurboDumpTauS = TourUltra::McLaren720STurboDumpTauS;
+        Mac.TurboOffBoostTorqueFrac = TourUltra::McLaren720STurboOffBoostTorqueFrac;
+        Mac.BaseCdA = TourAero::McLaren720SAero::CdA;
+        Mac.BaseClA = TourAero::McLaren720SAero::DownArea;
+        Mac.FrontAeroBalance = TourAero::McLaren720SAero::FrontBalance;
+        Mac.LengthM = MacLengthM; Mac.WidthM = MacWidthM; Mac.HeightM = MacHeightM;
+        Mac.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::McLaren720SGt3);
+        Mac.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::McLaren720SGt3);
         return Mac;
     }
 

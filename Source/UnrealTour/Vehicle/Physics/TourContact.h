@@ -80,6 +80,27 @@ inline constexpr double Porsche992FloorFrontOverhangM=2.20;     // m, [Real] CG-
 inline constexpr double Porsche992FloorRearOverhangM=0.9824;    // m, [Real] CG-to-rear-axle flat floor trailing edge before diffuser upsweep
 inline constexpr double Porsche992FloorWidthM=1.24;             // m, [Real] 992 flat central splitter / FIA skid beam lateral span
 
+// [Source] Mercedes-AMG GT3 Evo underbody & 58.00 mm front splitter floor geometry (51/49 front-mid CG).
+inline constexpr double MercedesAmgFloorStaticHeightM=0.0580;   // m (58.00 mm), [Real] FIA GT3 static splitter height
+inline constexpr double MercedesAmgFloorPlankClearanceM=0.006;  // m (6.0 mm), [Real] progressive titanium skid-block clearance
+inline constexpr double MercedesAmgFloorFrontOverhangM=2.12;    // m, [Real/Estimated] CG-to-front-splitter edge lever arm (51/49 CG)
+inline constexpr double MercedesAmgFloorRearOverhangM=1.3388;   // m, [Real] CG-to-rear-axle flat floor trailing edge
+inline constexpr double MercedesAmgFloorWidthM=1.26;            // m, [Real/Estimated] wide AMG flat splitter / skid beam span
+
+// [Source] BMW M4 GT3 underbody & 58.00 mm front splitter floor geometry (50/50 long-WB 2,917 mm CG).
+inline constexpr double BmwM4FloorStaticHeightM=0.0580;         // m (58.00 mm), [Real] FIA GT3 static splitter height
+inline constexpr double BmwM4FloorPlankClearanceM=0.006;        // m (6.0 mm), [Real] progressive titanium skid-block clearance
+inline constexpr double BmwM4FloorFrontOverhangM=2.24;          // m, [Real/Estimated] CG-to-front-splitter edge lever arm (50/50 long WB)
+inline constexpr double BmwM4FloorRearOverhangM=1.4585;         // m, [Real] CG-to-rear-axle flat floor trailing edge
+inline constexpr double BmwM4FloorWidthM=1.25;                  // m, [Real/Estimated] M4 flat splitter / skid beam span
+
+// [Source] McLaren 720S GT3 underbody & 58.00 mm front splitter floor geometry (42/58 mid-engine CG).
+inline constexpr double McLaren720SFloorStaticHeightM=0.0580;   // m (58.00 mm), [Real] FIA GT3 static splitter height
+inline constexpr double McLaren720SFloorPlankClearanceM=0.006;  // m (6.0 mm), [Real] progressive titanium skid-block clearance
+inline constexpr double McLaren720SFloorFrontOverhangM=2.26;    // m, [Real/Estimated] CG-to-front-splitter edge lever arm (42/58 CG)
+inline constexpr double McLaren720SFloorRearOverhangM=1.1214;   // m, [Real] CG-to-rear-axle flat floor trailing edge
+inline constexpr double McLaren720SFloorWidthM=1.22;            // m, [Real/Estimated] 720S flat splitter / skid beam span
+
 // [Real/Estimated] Option B FIA Grade 1 pea-gravel soft-bed wheel sinkage & unsprung compliance
 // (FIA Appendix O 200-300 mm washed river pea-gravel beds: 15-45 mm vertical carcass sinkage,
 // softer granular bed compliance, higher rebound energy absorption, and lateral berm steering tug).
@@ -164,10 +185,24 @@ inline TourSurface::FFloorConfig MakeFloorConfigForVehicle(ETourVehicleId Id, bo
         Cfg.WheelbaseM = Porsche992FloorFrontOverhangM + Porsche992FloorRearOverhangM;
         Cfg.TrackM = Porsche992FloorWidthM;
         break;
-    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated floor specs land).
     case ETourVehicleId::MercedesAmgGt3Evo:
+        Cfg.ClearanceM = MercedesAmgFloorPlankClearanceM;
+        Cfg.CgFromFrontM = MercedesAmgFloorFrontOverhangM;
+        Cfg.WheelbaseM = MercedesAmgFloorFrontOverhangM + MercedesAmgFloorRearOverhangM;
+        Cfg.TrackM = MercedesAmgFloorWidthM;
+        break;
     case ETourVehicleId::BmwM4Gt3:
+        Cfg.ClearanceM = BmwM4FloorPlankClearanceM;
+        Cfg.CgFromFrontM = BmwM4FloorFrontOverhangM;
+        Cfg.WheelbaseM = BmwM4FloorFrontOverhangM + BmwM4FloorRearOverhangM;
+        Cfg.TrackM = BmwM4FloorWidthM;
+        break;
     case ETourVehicleId::McLaren720SGt3:
+        Cfg.ClearanceM = McLaren720SFloorPlankClearanceM;
+        Cfg.CgFromFrontM = McLaren720SFloorFrontOverhangM;
+        Cfg.WheelbaseM = McLaren720SFloorFrontOverhangM + McLaren720SFloorRearOverhangM;
+        Cfg.TrackM = McLaren720SFloorWidthM;
+        break;
     case ETourVehicleId::HuracanGt3:
     default:
         break;
@@ -184,10 +219,21 @@ inline void GetFloorGeometryForVehicle(ETourVehicleId Id, double& OutStaticHeigh
         OutFrontOverhangM = Porsche992FloorFrontOverhangM;
         OutRearOverhangM = Porsche992FloorRearOverhangM;
         break;
-    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated floor geometry lands).
     case ETourVehicleId::MercedesAmgGt3Evo:
+        OutStaticHeightM = MercedesAmgFloorStaticHeightM;
+        OutFrontOverhangM = MercedesAmgFloorFrontOverhangM;
+        OutRearOverhangM = MercedesAmgFloorRearOverhangM;
+        break;
     case ETourVehicleId::BmwM4Gt3:
+        OutStaticHeightM = BmwM4FloorStaticHeightM;
+        OutFrontOverhangM = BmwM4FloorFrontOverhangM;
+        OutRearOverhangM = BmwM4FloorRearOverhangM;
+        break;
     case ETourVehicleId::McLaren720SGt3:
+        OutStaticHeightM = McLaren720SFloorStaticHeightM;
+        OutFrontOverhangM = McLaren720SFloorFrontOverhangM;
+        OutRearOverhangM = McLaren720SFloorRearOverhangM;
+        break;
     case ETourVehicleId::HuracanGt3:
     default:
         OutStaticHeightM = Gt3FloorStaticHeightM;

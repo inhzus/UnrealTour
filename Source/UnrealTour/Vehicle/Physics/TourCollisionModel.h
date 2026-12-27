@@ -415,6 +415,30 @@ namespace TourCollisionModel
     inline constexpr double Porsche992HullFrontNoseTaperCm = 28.0;   // cm [Tuned] eliminates GT3 front air corners
     inline constexpr double Porsche992HullRearTailTaperCm  = 18.0;   // cm [Tuned] per-side rear diffuser taper
 
+    // [Real/Source] Mercedes-AMG GT3 Evo (SM_MercedesAmgGT3Evo_Shell UE-verified bounds, 2,625 mm WB, 51/49 front-mid CG):
+    // flush to real Wave 1A shell Max.X = +225.71 cm, Min.X = -237.37 cm (463.08 cm length), mid half-width = 102.39 cm.
+    inline constexpr double MercedesAmgHullFrontNoseXCm    = +225.71; // cm [Real/Source] SM_MercedesAmgGT3Evo_Shell Max.X
+    inline constexpr double MercedesAmgHullRearTailXCm     = -237.37; // cm [Real/Source] SM_MercedesAmgGT3Evo_Shell Min.X
+    inline constexpr double MercedesAmgHullMidHalfWidthCm  = 102.39;  // cm [Real/Source] SM_MercedesAmgGT3Evo_Shell mid half-width
+    inline constexpr double MercedesAmgHullFrontNoseTaperCm = 28.0;   // cm [Tuned] chamfered Panamericana nose taper
+    inline constexpr double MercedesAmgHullRearTailTaperCm  = 18.0;   // cm [Tuned] chamfered rear diffuser taper
+
+    // [Real/Source] BMW M4 GT3 (SM_BmwM4GT3_Shell UE-verified bounds, 2,917 mm long WB, 50/50 front-engine CG):
+    // flush to real Wave 1A shell Max.X = +237.03 cm, Min.X = -254.12 cm (491.15 cm length), mid half-width = 101.56 cm.
+    inline constexpr double BmwM4HullFrontNoseXCm          = +237.03; // cm [Real/Source] SM_BmwM4GT3_Shell Max.X
+    inline constexpr double BmwM4HullRearTailXCm           = -254.12; // cm [Real/Source] SM_BmwM4GT3_Shell Min.X
+    inline constexpr double BmwM4HullMidHalfWidthCm        = 101.56;  // cm [Real/Source] SM_BmwM4GT3_Shell mid half-width
+    inline constexpr double BmwM4HullFrontNoseTaperCm      = 26.0;    // cm [Tuned] chamfered M4 nose corner taper
+    inline constexpr double BmwM4HullRearTailTaperCm       = 18.0;    // cm [Tuned] chamfered M4 rear diffuser taper
+
+    // [Real/Source] McLaren 720S GT3 (SM_McLaren720SGT3_Shell UE-verified bounds, 2,670 mm WB, 42/58 mid-engine CG):
+    // flush to real Wave 1A shell Max.X = +269.17 cm, Min.X = -189.86 cm (459.03 cm length), mid half-width = 104.78 cm.
+    inline constexpr double McLaren720SHullFrontNoseXCm    = +269.17; // cm [Real/Source] SM_McLaren720SGT3_Shell Max.X
+    inline constexpr double McLaren720SHullRearTailXCm     = -189.86; // cm [Real/Source] SM_McLaren720SGT3_Shell Min.X
+    inline constexpr double McLaren720SHullMidHalfWidthCm  = 104.78;  // cm [Real/Source] SM_McLaren720SGT3_Shell mid half-width
+    inline constexpr double McLaren720SHullFrontNoseTaperCm = 28.0;   // cm [Tuned] sculpted teardrop McLaren nose taper
+    inline constexpr double McLaren720SHullRearTailTaperCm  = 20.0;   // cm [Tuned] chamfered rear diffuser taper
+
     struct FChamferedHullSpec
     {
         double FrontNoseXCm       = Su7HullFrontNoseXCm;

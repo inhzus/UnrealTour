@@ -69,6 +69,46 @@ namespace TourTireMF62
         // [Estimated] Wide 358 mm rear load dependence of lateral curvature E_y for progressive post-peak breakaway.
         inline constexpr double Porsche992RearPEy2 = 0.42; // dimensionless
 
+        // --- Mercedes-AMG GT3 Evo Pirelli P Zero DHE (315/680-18 F / 335/705-18 R, 51/49 Front-Mid) ---
+        // Same FIA-spec Pirelli DHE compound (PDy1 = 1.58, PDx1 = 1.56); differentiated by 51/49 front-heavy load split.
+        inline constexpr double MercedesAmgFrontNominalLoadN = 3520.0; // N [Real] 51% static front load (3,327 N at 1330 kg) + front aero ref
+        inline constexpr double MercedesAmgRearNominalLoadN  = 3550.0; // N [Real] 49% static rear load + high-downforce rear aero ref on 335 mm slick
+        inline constexpr double MercedesAmgFrontRadiusM      = 0.340;  // m [Real] 315/680-18 front slick radius
+        inline constexpr double MercedesAmgRearRadiusM       = 0.352;  // m [Real] 335/705-18 rear slick carcass radius
+        inline constexpr double MercedesAmgFrontPKy1         = 107.0;  // rad^-1 [Real/Estimated] wide 315 mm front slick cornering bite
+        inline constexpr double MercedesAmgFrontPKy2         = 6.75;   // dimensionless [Estimated] front saturation load ratio under heavy-nose braking
+        inline constexpr double MercedesAmgRearPKx1          = 36.0;   // dimensionless [Real/Estimated] rear longitudinal stiffness for 635 Nm V8 torque
+        inline constexpr double MercedesAmgRearPDx2          = -0.145; // dimensionless [Real/Estimated] rear longitudinal load sensitivity on 335 mm slick
+        inline constexpr double MercedesAmgRearPKy1          = 74.0;   // rad^-1 [Real/Estimated] rear lateral cornering stiffness
+        inline constexpr double MercedesAmgRearPKy2          = 4.35;   // dimensionless [Estimated] rear lateral saturation load ratio
+        inline constexpr double MercedesAmgRearPEy2          = 0.43;   // dimensionless [Estimated] rear lateral curvature load dependence
+
+        // --- BMW M4 GT3 Pirelli P Zero DHE (315/680-18 F / 335/705-18 R, 50/50 Front Long-WB) ---
+        inline constexpr double BmwM4FrontNominalLoadN       = 3450.0; // N [Real] 50% static front load (3,250 N at 1325 kg) + front aero ref
+        inline constexpr double BmwM4RearNominalLoadN        = 3480.0; // N [Real] 50% static rear load (3,250 N at 1325 kg) + rear aero ref
+        inline constexpr double BmwM4FrontRadiusM            = 0.340;  // m [Real] 315/680-18 front slick radius
+        inline constexpr double BmwM4RearRadiusM             = 0.352;  // m [Real] 335/705-18 rear slick carcass radius
+        inline constexpr double BmwM4FrontPKy1               = 106.0;  // rad^-1 [Real/Estimated] balanced 50/50 front cornering stiffness
+        inline constexpr double BmwM4FrontPKy2               = 6.70;   // dimensionless [Estimated] front saturation load ratio
+        inline constexpr double BmwM4RearPKx1                = 36.5;   // dimensionless [Real/Estimated] rear longitudinal stiffness for 650 Nm TT I6 punch
+        inline constexpr double BmwM4RearPDx2                = -0.145; // dimensionless [Real/Estimated] rear longitudinal load sensitivity on 335 mm slick
+        inline constexpr double BmwM4RearPKy1                = 74.5;   // rad^-1 [Real/Estimated] progressive long-WB rear cornering stiffness
+        inline constexpr double BmwM4RearPKy2                = 4.35;   // dimensionless [Estimated] rear lateral saturation load ratio
+        inline constexpr double BmwM4RearPEy2                = 0.42;   // dimensionless [Estimated] progressive post-peak breakaway curvature
+
+        // --- McLaren 720S GT3 Pirelli P Zero DHE (305/680-18 F / 335/705-18 R, 42/58 Mid-Engine) ---
+        inline constexpr double McLaren720SFrontNominalLoadN = 2880.0; // N [Real] 42% static front load (2,657 N at 1290 kg) + front aero ref
+        inline constexpr double McLaren720SRearNominalLoadN  = 3760.0; // N [Real] 58% static rear load (3,670 N at 1290 kg) + high rear aero ref
+        inline constexpr double McLaren720SFrontRadiusM      = 0.340;  // m [Real] 305/680-18 front slick radius
+        inline constexpr double McLaren720SRearRadiusM       = 0.352;  // m [Real] 335/705-18 rear slick carcass radius
+        inline constexpr double McLaren720SFrontPKy1         = 106.0;  // rad^-1 [Real/Estimated] crisp agile mid-engine front turn-in stiffness
+        inline constexpr double McLaren720SFrontPKy2         = 6.70;   // dimensionless [Estimated] front saturation load ratio under high ClA
+        inline constexpr double McLaren720SRearPKx1          = 36.0;   // dimensionless [Real/Estimated] rear longitudinal stiffness for 640 Nm TT V8
+        inline constexpr double McLaren720SRearPDx2          = -0.142; // dimensionless [Real/Estimated] rear longitudinal load sensitivity on 335 mm slick
+        inline constexpr double McLaren720SRearPKy1          = 74.5;   // rad^-1 [Real/Estimated] high-aero mid-engine rear lateral stiffness
+        inline constexpr double McLaren720SRearPKy2          = 4.35;   // dimensionless [Estimated] rear lateral saturation load ratio
+        inline constexpr double McLaren720SRearPEy2          = 0.43;   // dimensionless [Estimated] rear lateral curvature load dependence
+
         // --- MF6.2 Pure Longitudinal Coefficients (Pirelli DHE GT3 Slick) ---
         // [Real] Nominal longitudinal peak mu_x at F_z0 (aligned with Step 10 Pirelli DHE 1.58 lateral envelope).
         inline constexpr double PDx1 = 1.56; // dimensionless
@@ -393,6 +433,12 @@ namespace TourTireMF62
         static FMF62Params PirelliDheGT3Rear();
         static FMF62Params PirelliDhePorsche992Front();
         static FMF62Params PirelliDhePorsche992Rear();
+        static FMF62Params PirelliDheMercedesAmgFront();
+        static FMF62Params PirelliDheMercedesAmgRear();
+        static FMF62Params PirelliDheBmwM4Front();
+        static FMF62Params PirelliDheBmwM4Rear();
+        static FMF62Params PirelliDheMcLaren720SFront();
+        static FMF62Params PirelliDheMcLaren720SRear();
         // Per-vehicle GT3 MF6.2 axle factory.
         static FMF62Params ForGt3Axle(ETourVehicleId VehicleId, bool bFront);
     };

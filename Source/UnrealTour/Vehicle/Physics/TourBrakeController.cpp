@@ -249,10 +249,147 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
         C.Ebd.ReferenceShare = EbdReferenceShare;
         break;
     }
-    // Wave 1B physics seams (temporary Huracan GT3 brake package fallback until dedicated rotor/bias specs land).
     case ETourVehicleId::MercedesAmgGt3Evo:
+    {
+        using namespace Constants::MercedesAmg;
+        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
+        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
+        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
+        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
+        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
+        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
+        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
+        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
+        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
+        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
+        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
+        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
+        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
+        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
+        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
+        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
+        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
+        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
+        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
+        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
+        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
+        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
+        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
+        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
+        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
+        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
+        C.Abs.TargetSlip = AbsTargetSlip;
+        C.Abs.LowSlip = AbsLowSlip;
+        C.Abs.HighSlip = AbsHighSlip;
+        C.Abs.FeedForwardGain = AbsFeedForwardGain;
+        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
+        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
+        C.Abs.BaseLowSlip = C.Abs.LowSlip;
+        C.Abs.BaseHighSlip = C.Abs.HighSlip;
+        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
+        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
+        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
+        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
+        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
+        C.Ebd.MinFrontShare = EbdMinFrontShare;
+        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
+        C.Ebd.ReferenceShare = EbdReferenceShare;
+        break;
+    }
     case ETourVehicleId::BmwM4Gt3:
+    {
+        using namespace Constants::BmwM4;
+        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
+        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
+        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
+        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
+        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
+        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
+        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
+        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
+        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
+        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
+        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
+        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
+        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
+        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
+        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
+        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
+        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
+        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
+        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
+        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
+        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
+        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
+        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
+        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
+        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
+        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
+        C.Abs.TargetSlip = AbsTargetSlip;
+        C.Abs.LowSlip = AbsLowSlip;
+        C.Abs.HighSlip = AbsHighSlip;
+        C.Abs.FeedForwardGain = AbsFeedForwardGain;
+        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
+        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
+        C.Abs.BaseLowSlip = C.Abs.LowSlip;
+        C.Abs.BaseHighSlip = C.Abs.HighSlip;
+        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
+        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
+        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
+        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
+        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
+        C.Ebd.MinFrontShare = EbdMinFrontShare;
+        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
+        C.Ebd.ReferenceShare = EbdReferenceShare;
+        break;
+    }
     case ETourVehicleId::McLaren720SGt3:
+    {
+        using namespace Constants::McLaren720S;
+        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
+        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
+        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
+        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
+        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
+        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
+        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
+        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
+        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
+        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
+        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
+        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
+        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
+        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
+        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
+        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
+        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
+        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
+        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
+        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
+        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
+        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
+        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
+        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
+        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
+        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
+        C.Abs.TargetSlip = AbsTargetSlip;
+        C.Abs.LowSlip = AbsLowSlip;
+        C.Abs.HighSlip = AbsHighSlip;
+        C.Abs.FeedForwardGain = AbsFeedForwardGain;
+        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
+        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
+        C.Abs.BaseLowSlip = C.Abs.LowSlip;
+        C.Abs.BaseHighSlip = C.Abs.HighSlip;
+        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
+        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
+        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
+        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
+        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
+        C.Ebd.MinFrontShare = EbdMinFrontShare;
+        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
+        C.Ebd.ReferenceShare = EbdReferenceShare;
+        break;
+    }
     case ETourVehicleId::HuracanGt3:
     default:
     {

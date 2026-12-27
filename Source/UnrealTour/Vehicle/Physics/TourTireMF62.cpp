@@ -125,16 +125,96 @@ FMF62Params FMF62Params::PirelliDhePorsche992Rear()
     return P;
 }
 
+FMF62Params FMF62Params::PirelliDheMercedesAmgFront()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::MercedesAmgFrontNominalLoadN;
+    P.UnloadedRadiusM = Constants::MercedesAmgFrontRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKy1 = Constants::MercedesAmgFrontPKy1;
+    P.PKy2 = Constants::MercedesAmgFrontPKy2;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliDheMercedesAmgRear()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::MercedesAmgRearNominalLoadN;
+    P.UnloadedRadiusM = Constants::MercedesAmgRearRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKx1 = Constants::MercedesAmgRearPKx1;
+    P.PDx2 = Constants::MercedesAmgRearPDx2;
+    P.PKy1 = Constants::MercedesAmgRearPKy1;
+    P.PKy2 = Constants::MercedesAmgRearPKy2;
+    P.PEy2 = Constants::MercedesAmgRearPEy2;
+    P.QDz1 = Constants::QDz1;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliDheBmwM4Front()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::BmwM4FrontNominalLoadN;
+    P.UnloadedRadiusM = Constants::BmwM4FrontRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKy1 = Constants::BmwM4FrontPKy1;
+    P.PKy2 = Constants::BmwM4FrontPKy2;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliDheBmwM4Rear()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::BmwM4RearNominalLoadN;
+    P.UnloadedRadiusM = Constants::BmwM4RearRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKx1 = Constants::BmwM4RearPKx1;
+    P.PDx2 = Constants::BmwM4RearPDx2;
+    P.PKy1 = Constants::BmwM4RearPKy1;
+    P.PKy2 = Constants::BmwM4RearPKy2;
+    P.PEy2 = Constants::BmwM4RearPEy2;
+    P.QDz1 = Constants::QDz1;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliDheMcLaren720SFront()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::McLaren720SFrontNominalLoadN;
+    P.UnloadedRadiusM = Constants::McLaren720SFrontRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKy1 = Constants::McLaren720SFrontPKy1;
+    P.PKy2 = Constants::McLaren720SFrontPKy2;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliDheMcLaren720SRear()
+{
+    FMF62Params P;
+    P.NominalLoadN = Constants::McLaren720SRearNominalLoadN;
+    P.UnloadedRadiusM = Constants::McLaren720SRearRadiusM;
+    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
+    P.PKx1 = Constants::McLaren720SRearPKx1;
+    P.PDx2 = Constants::McLaren720SRearPDx2;
+    P.PKy1 = Constants::McLaren720SRearPKy1;
+    P.PKy2 = Constants::McLaren720SRearPKy2;
+    P.PEy2 = Constants::McLaren720SRearPEy2;
+    P.QDz1 = Constants::QDz1;
+    return P;
+}
+
 FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
 {
     switch (VehicleId)
     {
     case ETourVehicleId::Porsche992Gt3R:
         return bFront ? PirelliDhePorsche992Front() : PirelliDhePorsche992Rear();
-    // Wave 1B physics seams (temporary Huracan GT3 Pirelli P Zero DHE fallback until axle load refs land).
     case ETourVehicleId::MercedesAmgGt3Evo:
+        return bFront ? PirelliDheMercedesAmgFront() : PirelliDheMercedesAmgRear();
     case ETourVehicleId::BmwM4Gt3:
+        return bFront ? PirelliDheBmwM4Front() : PirelliDheBmwM4Rear();
     case ETourVehicleId::McLaren720SGt3:
+        return bFront ? PirelliDheMcLaren720SFront() : PirelliDheMcLaren720SRear();
     case ETourVehicleId::HuracanGt3:
     default:
         return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();

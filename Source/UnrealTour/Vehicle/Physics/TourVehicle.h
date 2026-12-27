@@ -129,6 +129,105 @@ namespace Porsche992Susp
     inline constexpr double YawInertiaScale=1.10;               // dimensionless, [Real/Estimated] rear-engine polar yaw inertia (+10%, I_zz ~ 3122 kg*m^2 on 2.519 m WB)
 }
 
+// [Source] Mercedes-AMG GT3 Evo race coilover, Bilstein/Ohlins 4-way digressive
+// damper, front-mid 51/49 blade ARB, heave packer, alignment & polar inertia package
+// (1,330 kg FIA BoP mass, 51/49 front-mid V8 split, 2,625 mm WB, 58.00 mm splitter).
+namespace MercedesAmgSusp
+{
+    inline constexpr double FrontWheelRateNPerM=106000.0;       // N/m, [Real/Estimated] stiffer front coilover supporting 51% front-mid 6.2L V8 + 46.5% front downforce
+    inline constexpr double RearWheelRateNPerM=88000.0;         // N/m, [Real/Estimated] compliant rear spring maximizing mechanical traction on 49% rear axle
+    inline constexpr double LowSpeedBumpNsPerM=7600.0;          // N*s/m, [Real/Estimated] firm low-speed bump controlling 51% front-heavy dive & aero platform
+    inline constexpr double LowSpeedReboundNsPerM=10000.0;      // N*s/m, [Real/Estimated] controlled rebound damping for planted high-speed stability
+    inline constexpr double DamperKneeMps=0.19;                 // m/s, [Real/Estimated] kerb-eating digressive blow-off knee
+    inline constexpr double HighSpeedBumpFraction=0.33;         // dimensionless, [Estimated] compliant high-speed kerb absorption over 49.5 mm FIA kerbs
+    inline constexpr double HighSpeedReboundFraction=0.30;      // dimensionless, [Estimated] keeps tires planted on kerb drop-off
+    inline constexpr double AntiRollFrontNPerM=20500.0;         // N/m, [Real/Tuned] softer front blade ARB (40.0 kN/m total) improving turn-in bite on 51% front nose
+    inline constexpr double AntiRollRearNPerM=19500.0;          // N/m, [Real/Tuned] firmer rear blade ARB aiding mid-corner rotation on front-mid layout
+    inline constexpr double FrontHeavePackerStartM=0.024;       // m, [Real/Estimated] symmetric front heave packer protecting 58.0 mm splitter without engaging in high-speed sweepers
+    inline constexpr double FrontHeavePackerRateNPerM2=2.6e7;   // N/m^2, [Estimated] progressive front heave packer stiffness per wheel
+    inline constexpr double RearHeavePackerStartM=0.028;        // m, [Real/Estimated] symmetric rear heave packer for Spa Eau Rouge valley compression
+    inline constexpr double RearHeavePackerRateNPerM2=5.0e7;    // N/m^2, [Estimated] progressive rear heave packer stiffness per wheel
+    inline constexpr double BumpStopStartM=0.042;               // m, [Estimated] per-corner race polyurethane packer onset
+    inline constexpr double BumpStopRateNPerM2=8.0e6;           // N/m^2, [Estimated] progressive per-corner packer stiffness
+    inline constexpr double MaxLoadN=20800.0;                   // N, [Estimated] diagnostic safety ceiling (1,330 kg + aero + FIA kerb strike)
+    inline constexpr double StaticFrontCamberDeg=-2.6;          // deg per front wheel, [Real] aggressive front negative camber for 51% front-mid cornering load
+    inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel
+    inline constexpr double StaticRearCamberDeg=-2.2;           // deg per rear wheel, [Real] flatter rear camber aiding 635 Nm V8 exit traction
+    inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel
+    inline constexpr double StaticRearToeInDeg=0.22;            // deg per rear wheel, [Real] +0.44 deg total rear toe-in (naturally stable front-mid layout)
+    inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel
+    inline constexpr double CgHeightM=0.44;                     // m, [Real/Estimated] front-mid 6.2L dry-sump V8 CG height
+    inline constexpr double RollInertiaScale=1.04;              // dimensionless, [Real/Estimated] wide front-mid V8 + transaxle roll inertia (+4%)
+    inline constexpr double PitchInertiaScale=1.06;             // dimensionless, [Real/Estimated] front-mid V8 + rear transaxle pitch inertia (+6%)
+    inline constexpr double YawInertiaScale=1.08;               // dimensionless, [Real/Estimated] front-mid dumbbell yaw inertia (+8%, planted stability)
+}
+
+// [Source] BMW M4 GT3 (G82) race coilover, KW 5-way Motorsport damper,
+// 50/50 long-wheelbase (2,917 mm) blade ARB, alignment & high polar inertia package
+// (1,325 kg FIA BoP mass, 50/50 front-engine split, 2,917 mm WB, 58.00 mm splitter).
+namespace BmwM4Susp
+{
+    inline constexpr double FrontWheelRateNPerM=102000.0;       // N/m, [Real/Estimated] balanced front rate supporting 50% front I6 mass + 46% front aero
+    inline constexpr double RearWheelRateNPerM=92000.0;         // N/m, [Real/Estimated] balanced rear rate for progressive breakaway & exit grip
+    inline constexpr double LowSpeedBumpNsPerM=7500.0;          // N*s/m, [Real/Estimated] KW 5-way low-speed compression controlling long-WB pitch
+    inline constexpr double LowSpeedReboundNsPerM=9800.0;       // N*s/m, [Real/Estimated] progressive low-speed rebound keeping high-speed sweepers composed
+    inline constexpr double DamperKneeMps=0.18;                 // m/s, [Real/Estimated] digressive blow-off knee
+    inline constexpr double HighSpeedBumpFraction=0.34;         // dimensionless, [Estimated] high-speed kerb absorption
+    inline constexpr double HighSpeedReboundFraction=0.31;      // dimensionless, [Estimated] high-speed kerb drop-off control
+    inline constexpr double AntiRollFrontNPerM=21500.0;         // N/m, [Real/Tuned] front blade ARB (40.0 kN/m total) helping 2,917 mm long WB rotate into hairpins
+    inline constexpr double AntiRollRearNPerM=18500.0;          // N/m, [Real/Tuned] firmer rear blade ARB counteracting long-WB understeer in slow corners
+    inline constexpr double FrontHeavePackerStartM=0.021;       // m, [Real/Estimated] symmetric front heave packer protecting 58.0 mm splitter
+    inline constexpr double FrontHeavePackerRateNPerM2=2.5e7;   // N/m^2, [Estimated] progressive front heave packer stiffness
+    inline constexpr double RearHeavePackerStartM=0.028;        // m, [Real/Estimated] symmetric rear heave packer for Spa Eau Rouge compression
+    inline constexpr double RearHeavePackerRateNPerM2=5.2e7;    // N/m^2, [Estimated] progressive rear heave packer stiffness
+    inline constexpr double BumpStopStartM=0.042;               // m, [Estimated] per-corner polyurethane packer onset
+    inline constexpr double BumpStopRateNPerM2=8.0e6;           // N/m^2, [Estimated] per-corner packer stiffness
+    inline constexpr double MaxLoadN=20800.0;                   // N, [Estimated] diagnostic safety ceiling (1,325 kg + aero + kerb strike)
+    inline constexpr double StaticFrontCamberDeg=-2.4;          // deg per front wheel, [Real] front-engine 50/50 front negative camber
+    inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel
+    inline constexpr double StaticRearCamberDeg=-2.2;           // deg per rear wheel, [Real] rear negative camber for 650 Nm TT I6 traction
+    inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel
+    inline constexpr double StaticRearToeInDeg=0.20;            // deg per rear wheel, [Real] +0.40 deg total rear toe-in (2.917 m WB provides natural yaw stability)
+    inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel
+    inline constexpr double CgHeightM=0.45;                     // m, [Real/Estimated] front-mounted tall 3.0L inline-6 coupe CG height
+    inline constexpr double RollInertiaScale=1.06;              // dimensionless, [Real/Estimated] coupe roofline + inline-6 roll inertia (+6%)
+    inline constexpr double PitchInertiaScale=1.14;             // dimensionless, [Real/Estimated] 5.02 m long-WB body pitch inertia (+14%)
+    inline constexpr double YawInertiaScale=1.16;               // dimensionless, [Real/Estimated] 2,917 mm long-WB polar yaw inertia (+16%, ultra-progressive breakaway)
+}
+
+// [Source] McLaren 720S GT3 carbon MonoCage II race coilover, 4-way adjustable
+// Ohlins damper, 42/58 agile mid-engine blade ARB & compact polar inertia package
+// (1,290 kg FIA BoP mass, 42/58 mid-engine split, 2,670 mm WB, 0.40 m low CG).
+namespace McLaren720SSusp
+{
+    inline constexpr double FrontWheelRateNPerM=90000.0;        // N/m, [Real/Estimated] supple front coilover maximizing mechanical turn-in on 1,290 kg MonoCage II
+    inline constexpr double RearWheelRateNPerM=98000.0;         // N/m, [Real/Estimated] rear coilover supporting 58% mid-engine mass + highest L/D rear aero
+    inline constexpr double LowSpeedBumpNsPerM=7100.0;          // N*s/m, [Real/Estimated] light-chassis low-speed bump keeping aero platform flat
+    inline constexpr double LowSpeedReboundNsPerM=9500.0;       // N*s/m, [Real/Estimated] crisp rebound settling for fast chicane direction changes
+    inline constexpr double DamperKneeMps=0.18;                 // m/s, [Real/Estimated] digressive damper blow-off knee
+    inline constexpr double HighSpeedBumpFraction=0.35;         // dimensionless, [Estimated] compliant kerb blow-off
+    inline constexpr double HighSpeedReboundFraction=0.32;      // dimensionless, [Estimated] rebound kerb drop-off control
+    inline constexpr double AntiRollFrontNPerM=25000.0;         // N/m, [Real/Tuned] mid-engine front blade ARB (40.0 kN/m total) balancing rapid yaw response
+    inline constexpr double AntiRollRearNPerM=15000.0;          // N/m, [Real/Tuned] mid-engine rear blade ARB keeping rear tires planted under 640 Nm TT V8 exit
+    inline constexpr double FrontHeavePackerStartM=0.020;       // m, [Real/Estimated] tight front heave packer protecting ground-effect splitter under high downforce
+    inline constexpr double FrontHeavePackerRateNPerM2=2.5e7;   // N/m^2, [Estimated] progressive front heave packer stiffness
+    inline constexpr double RearHeavePackerStartM=0.027;        // m, [Real/Estimated] symmetric rear heave packer for high-downforce Spa compression
+    inline constexpr double RearHeavePackerRateNPerM2=5.6e7;    // N/m^2, [Estimated] progressive rear heave packer stiffness
+    inline constexpr double BumpStopStartM=0.041;               // m, [Estimated] per-corner polyurethane packer onset
+    inline constexpr double BumpStopRateNPerM2=8.2e6;           // N/m^2, [Estimated] per-corner packer stiffness
+    inline constexpr double MaxLoadN=20200.0;                   // N, [Estimated] diagnostic safety ceiling (1,290 kg + high ClA + kerb strike)
+    inline constexpr double StaticFrontCamberDeg=-1.6;          // deg per front wheel, [Real] mid-engine front negative camber for razor-sharp apex bite
+    inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel
+    inline constexpr double StaticRearCamberDeg=-2.6;           // deg per rear wheel, [Real] rear negative camber supporting high-speed aero cornering
+    inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel
+    inline constexpr double StaticRearToeInDeg=0.24;            // deg per rear wheel, [Real] +0.48 deg total rear toe-in stabilizing compact low-inertia yaw
+    inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel
+    inline constexpr double CgHeightM=0.40;                     // m, [Real/Estimated] lowest carbon MonoCage II tub + flat-plane dry-sump V8 CG height
+    inline constexpr double RollInertiaScale=0.95;              // dimensionless, [Real/Estimated] ultra-low carbon tub roll inertia (-5%)
+    inline constexpr double PitchInertiaScale=0.94;             // dimensionless, [Real/Estimated] centralized mid-engine mass pitch inertia (-6%)
+    inline constexpr double YawInertiaScale=0.92;               // dimensionless, [Real/Estimated] compact carbon tub + light flat-plane V8 yaw inertia (-8%, fastest rotation)
+}
+
 // Per-vehicle race suspension POD descriptor (Wave 1 physics-1 override slot).
 // Replaces hardcoded Gt3Susp::* globals in TourContact while keeping legacy *GT3() wrappers bit-identical.
 struct FSuspensionSpec
@@ -194,6 +293,99 @@ struct FSuspensionSpec
         return S;
     }
 
+    static FSuspensionSpec MercedesAmgGt3Evo()
+    {
+        FSuspensionSpec S;
+        S.bUseSpec = true;
+        S.FrontWheelRateNPerM = MercedesAmgSusp::FrontWheelRateNPerM;
+        S.RearWheelRateNPerM = MercedesAmgSusp::RearWheelRateNPerM;
+        S.LowSpeedBumpNsPerM = MercedesAmgSusp::LowSpeedBumpNsPerM;
+        S.LowSpeedReboundNsPerM = MercedesAmgSusp::LowSpeedReboundNsPerM;
+        S.DamperKneeMps = MercedesAmgSusp::DamperKneeMps;
+        S.HighSpeedBumpFraction = MercedesAmgSusp::HighSpeedBumpFraction;
+        S.HighSpeedReboundFraction = MercedesAmgSusp::HighSpeedReboundFraction;
+        S.AntiRollFrontNPerM = MercedesAmgSusp::AntiRollFrontNPerM;
+        S.AntiRollRearNPerM = MercedesAmgSusp::AntiRollRearNPerM;
+        S.FrontHeavePackerStartM = MercedesAmgSusp::FrontHeavePackerStartM;
+        S.FrontHeavePackerRateNPerM2 = MercedesAmgSusp::FrontHeavePackerRateNPerM2;
+        S.RearHeavePackerStartM = MercedesAmgSusp::RearHeavePackerStartM;
+        S.RearHeavePackerRateNPerM2 = MercedesAmgSusp::RearHeavePackerRateNPerM2;
+        S.BumpStopStartM = MercedesAmgSusp::BumpStopStartM;
+        S.BumpStopRateNPerM2 = MercedesAmgSusp::BumpStopRateNPerM2;
+        S.MaxLoadN = MercedesAmgSusp::MaxLoadN;
+        S.StaticFrontCamberRad = MercedesAmgSusp::StaticFrontCamberRad;
+        S.StaticRearCamberRad = MercedesAmgSusp::StaticRearCamberRad;
+        S.StaticRearToeInRad = MercedesAmgSusp::StaticRearToeInRad;
+        S.CgHeightM = MercedesAmgSusp::CgHeightM;
+        S.InertiaTensorScale = FVector(
+            MercedesAmgSusp::RollInertiaScale,
+            MercedesAmgSusp::PitchInertiaScale,
+            MercedesAmgSusp::YawInertiaScale);
+        return S;
+    }
+
+    static FSuspensionSpec BmwM4Gt3()
+    {
+        FSuspensionSpec S;
+        S.bUseSpec = true;
+        S.FrontWheelRateNPerM = BmwM4Susp::FrontWheelRateNPerM;
+        S.RearWheelRateNPerM = BmwM4Susp::RearWheelRateNPerM;
+        S.LowSpeedBumpNsPerM = BmwM4Susp::LowSpeedBumpNsPerM;
+        S.LowSpeedReboundNsPerM = BmwM4Susp::LowSpeedReboundNsPerM;
+        S.DamperKneeMps = BmwM4Susp::DamperKneeMps;
+        S.HighSpeedBumpFraction = BmwM4Susp::HighSpeedBumpFraction;
+        S.HighSpeedReboundFraction = BmwM4Susp::HighSpeedReboundFraction;
+        S.AntiRollFrontNPerM = BmwM4Susp::AntiRollFrontNPerM;
+        S.AntiRollRearNPerM = BmwM4Susp::AntiRollRearNPerM;
+        S.FrontHeavePackerStartM = BmwM4Susp::FrontHeavePackerStartM;
+        S.FrontHeavePackerRateNPerM2 = BmwM4Susp::FrontHeavePackerRateNPerM2;
+        S.RearHeavePackerStartM = BmwM4Susp::RearHeavePackerStartM;
+        S.RearHeavePackerRateNPerM2 = BmwM4Susp::RearHeavePackerRateNPerM2;
+        S.BumpStopStartM = BmwM4Susp::BumpStopStartM;
+        S.BumpStopRateNPerM2 = BmwM4Susp::BumpStopRateNPerM2;
+        S.MaxLoadN = BmwM4Susp::MaxLoadN;
+        S.StaticFrontCamberRad = BmwM4Susp::StaticFrontCamberRad;
+        S.StaticRearCamberRad = BmwM4Susp::StaticRearCamberRad;
+        S.StaticRearToeInRad = BmwM4Susp::StaticRearToeInRad;
+        S.CgHeightM = BmwM4Susp::CgHeightM;
+        S.InertiaTensorScale = FVector(
+            BmwM4Susp::RollInertiaScale,
+            BmwM4Susp::PitchInertiaScale,
+            BmwM4Susp::YawInertiaScale);
+        return S;
+    }
+
+    static FSuspensionSpec McLaren720SGt3()
+    {
+        FSuspensionSpec S;
+        S.bUseSpec = true;
+        S.FrontWheelRateNPerM = McLaren720SSusp::FrontWheelRateNPerM;
+        S.RearWheelRateNPerM = McLaren720SSusp::RearWheelRateNPerM;
+        S.LowSpeedBumpNsPerM = McLaren720SSusp::LowSpeedBumpNsPerM;
+        S.LowSpeedReboundNsPerM = McLaren720SSusp::LowSpeedReboundNsPerM;
+        S.DamperKneeMps = McLaren720SSusp::DamperKneeMps;
+        S.HighSpeedBumpFraction = McLaren720SSusp::HighSpeedBumpFraction;
+        S.HighSpeedReboundFraction = McLaren720SSusp::HighSpeedReboundFraction;
+        S.AntiRollFrontNPerM = McLaren720SSusp::AntiRollFrontNPerM;
+        S.AntiRollRearNPerM = McLaren720SSusp::AntiRollRearNPerM;
+        S.FrontHeavePackerStartM = McLaren720SSusp::FrontHeavePackerStartM;
+        S.FrontHeavePackerRateNPerM2 = McLaren720SSusp::FrontHeavePackerRateNPerM2;
+        S.RearHeavePackerStartM = McLaren720SSusp::RearHeavePackerStartM;
+        S.RearHeavePackerRateNPerM2 = McLaren720SSusp::RearHeavePackerRateNPerM2;
+        S.BumpStopStartM = McLaren720SSusp::BumpStopStartM;
+        S.BumpStopRateNPerM2 = McLaren720SSusp::BumpStopRateNPerM2;
+        S.MaxLoadN = McLaren720SSusp::MaxLoadN;
+        S.StaticFrontCamberRad = McLaren720SSusp::StaticFrontCamberRad;
+        S.StaticRearCamberRad = McLaren720SSusp::StaticRearCamberRad;
+        S.StaticRearToeInRad = McLaren720SSusp::StaticRearToeInRad;
+        S.CgHeightM = McLaren720SSusp::CgHeightM;
+        S.InertiaTensorScale = FVector(
+            McLaren720SSusp::RollInertiaScale,
+            McLaren720SSusp::PitchInertiaScale,
+            McLaren720SSusp::YawInertiaScale);
+        return S;
+    }
+
     static FSuspensionSpec ForVehicle(ETourVehicleId Id)
     {
         switch (Id)
@@ -202,10 +394,12 @@ struct FSuspensionSpec
             return FSuspensionSpec{}; // bUseSpec == false -> legacy SU7 path
         case ETourVehicleId::Porsche992Gt3R:
             return Porsche992Gt3R();
-        // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated suspension specs land).
         case ETourVehicleId::MercedesAmgGt3Evo:
+            return MercedesAmgGt3Evo();
         case ETourVehicleId::BmwM4Gt3:
+            return BmwM4Gt3();
         case ETourVehicleId::McLaren720SGt3:
+            return McLaren720SGt3();
         case ETourVehicleId::HuracanGt3:
         default:
             return HuracanGt3();

@@ -132,6 +132,114 @@ namespace TourBrakeController
             inline constexpr double EbdMaxFrontShare = 0.74;             // dimensionless, maximum EBD front share clamp [Real/Tuned]
             inline constexpr double EbdReferenceShare = 0.39;            // dimensionless, 39/61 rear-engine static weight reference [Real]
         }
+
+        // [Real] FIA GT3 Mercedes-AMG GT3 Evo Brembo cast-iron brake hardware,
+        // front-mid 64.5% front bias & Bosch M5 ABS: 390 mm F (6-piston) / 355 mm R (4-piston).
+        namespace MercedesAmg
+        {
+            inline constexpr double CastIronDensityKgM3 = 7200.0;        // kg/m^3, grey cast iron rotor density [Real]
+            inline constexpr double CastIronCpJPerKgK = 475.0;           // J/(kg*K), Brembo high-carbon cast iron cp [Real]
+            inline constexpr double FrontDiscRadiusM = 0.195;            // m, 390 mm front rotor outer radius [Real]
+            inline constexpr double RearDiscRadiusM = 0.1775;            // m, 355 mm rear rotor outer radius [Real]
+            inline constexpr double FrontPadMeanRadiusM = 0.150;         // m, front 6-piston caliper pad mean swept radius [Real]
+            inline constexpr double RearPadMeanRadiusM = 0.133;          // m, rear 4-piston caliper pad mean swept radius [Real]
+            inline constexpr double FrontPadMuOptimal = 0.50;            // dimensionless, sintered race pad on cast iron [Real]
+            inline constexpr double RearPadMuOptimal = 0.48;             // dimensionless, rear endurance/sprint pad [Real]
+            inline constexpr double PadColdFraction = 0.90;              // dimensionless, race pad cold bite [Real]
+            inline constexpr double PadOptimalLowC = 150.0;              // C, race pad operating window lower bound [Real]
+            inline constexpr double FrontPistonDiameterM = 0.0242;       // m, 6-piston Brembo GT3 front caliper for 51% front load [Real]
+            inline constexpr double RearPistonDiameterM = 0.0222;        // m, 4-piston Brembo GT3 rear caliper [Real]
+            inline constexpr double WheelRadiusM = 0.340;                // m, normalized rolling radius [Real]
+            inline constexpr double MasterMaxPressureBar = 114.0;        // bar, dual-master peak line pressure [Real]
+            inline constexpr double BrakeAttackTauS = 0.029;             // s, braided steel race-line build tau [Real/Estimated]
+            inline constexpr double BrakeReleaseTauS = 0.029;            // s, braided steel race-line release tau [Real/Estimated]
+            inline constexpr double KeyboardBrakeAttackPerS = 22.0;      // s^-1, crisp keyboard brake stamp [Tuned]
+            inline constexpr double KeyboardBrakeReleasePerS = 20.0;     // s^-1, crisp trail-brake release [Tuned]
+            inline constexpr double AnalogBrakeAttackPerS = 32.0;        // s^-1, direct pedal response [Tuned]
+            inline constexpr double AbsApplyRatePerS = 12.8;             // s^-1, Bosch M5 AMG ABS re-apply rate [Real/Estimated]
+            inline constexpr double AbsReleaseRatePerS = 32.5;           // s^-1, Bosch M5 AMG ABS solenoid dump rate [Real/Estimated]
+            inline constexpr double AbsTargetSlip = 0.072;               // dimensionless, Bosch M5 AMG regulated slip target [Real/Estimated]
+            inline constexpr double AbsLowSlip = 0.060;                  // dimensionless, Bosch M5 AMG release floor [Real/Estimated]
+            inline constexpr double AbsHighSlip = 0.110;                 // dimensionless, Bosch M5 AMG high-slip dump onset [Real/Estimated]
+            inline constexpr double AbsFeedForwardGain = 0.90;           // dimensionless, motorsport ABS solenoid headroom [Real/Estimated]
+            inline constexpr double AbsLateralSlipPenalty = 0.24;        // dimensionless, lateral utilization slip tightening [Real/Estimated]
+            inline constexpr double EbdBaseFrontShare = 0.645;           // dimensionless, 64.5% static front brake bias [Real]
+            inline constexpr double EbdMinFrontShare = 0.48;             // dimensionless, minimum EBD front share clamp [Real/Tuned]
+            inline constexpr double EbdMaxFrontShare = 0.80;             // dimensionless, maximum EBD front share clamp [Real/Tuned]
+            inline constexpr double EbdReferenceShare = 0.51;            // dimensionless, 51/49 front-mid static weight reference [Real]
+        }
+
+        // [Real] FIA GT3 BMW M4 GT3 Alcon cast-iron brake hardware,
+        // front-engine 50/50 63.5% front bias & Bosch M5 ABS: 390 mm F (6-piston) / 355 mm R (4-piston).
+        namespace BmwM4
+        {
+            inline constexpr double CastIronDensityKgM3 = 7200.0;        // kg/m^3, grey cast iron rotor density [Real]
+            inline constexpr double CastIronCpJPerKgK = 475.0;           // J/(kg*K), Alcon high-carbon cast iron cp [Real]
+            inline constexpr double FrontDiscRadiusM = 0.195;            // m, 390 mm Alcon front rotor outer radius [Real]
+            inline constexpr double RearDiscRadiusM = 0.1775;            // m, 355 mm Alcon rear rotor outer radius [Real]
+            inline constexpr double FrontPadMeanRadiusM = 0.150;         // m, front 6-piston caliper pad mean swept radius [Real]
+            inline constexpr double RearPadMeanRadiusM = 0.134;          // m, rear 4-piston caliper pad mean swept radius [Real]
+            inline constexpr double FrontPadMuOptimal = 0.50;            // dimensionless, sintered race pad on cast iron [Real]
+            inline constexpr double RearPadMuOptimal = 0.48;             // dimensionless, rear race pad [Real]
+            inline constexpr double PadColdFraction = 0.90;              // dimensionless, race pad cold bite [Real]
+            inline constexpr double PadOptimalLowC = 150.0;              // C, race pad operating window lower bound [Real]
+            inline constexpr double FrontPistonDiameterM = 0.0240;       // m, 6-piston Alcon front caliper [Real]
+            inline constexpr double RearPistonDiameterM = 0.0224;        // m, 4-piston Alcon rear caliper [Real]
+            inline constexpr double WheelRadiusM = 0.340;                // m, normalized rolling radius [Real]
+            inline constexpr double MasterMaxPressureBar = 113.0;        // bar, dual-master peak line pressure [Real]
+            inline constexpr double BrakeAttackTauS = 0.029;             // s, hydraulic build tau [Real/Estimated]
+            inline constexpr double BrakeReleaseTauS = 0.029;            // s, hydraulic release tau [Real/Estimated]
+            inline constexpr double KeyboardBrakeAttackPerS = 22.0;      // s^-1, crisp keyboard brake stamp [Tuned]
+            inline constexpr double KeyboardBrakeReleasePerS = 20.0;     // s^-1, crisp trail-brake release [Tuned]
+            inline constexpr double AnalogBrakeAttackPerS = 32.0;        // s^-1, direct pedal response [Tuned]
+            inline constexpr double AbsApplyRatePerS = 13.0;             // s^-1, Bosch M5 M4 ABS re-apply rate [Real/Estimated]
+            inline constexpr double AbsReleaseRatePerS = 33.0;           // s^-1, Bosch M5 M4 ABS solenoid dump rate [Real/Estimated]
+            inline constexpr double AbsTargetSlip = 0.071;               // dimensionless, Bosch M5 M4 regulated slip target [Real/Estimated]
+            inline constexpr double AbsLowSlip = 0.059;                  // dimensionless, Bosch M5 M4 release floor [Real/Estimated]
+            inline constexpr double AbsHighSlip = 0.108;                 // dimensionless, Bosch M5 M4 high-slip dump onset [Real/Estimated]
+            inline constexpr double AbsFeedForwardGain = 0.90;           // dimensionless, motorsport ABS solenoid headroom [Real/Estimated]
+            inline constexpr double AbsLateralSlipPenalty = 0.23;        // dimensionless, lateral utilization slip tightening [Real/Estimated]
+            inline constexpr double EbdBaseFrontShare = 0.635;           // dimensionless, 63.5% static front brake bias [Real]
+            inline constexpr double EbdMinFrontShare = 0.46;             // dimensionless, minimum EBD front share clamp [Real/Tuned]
+            inline constexpr double EbdMaxFrontShare = 0.79;             // dimensionless, maximum EBD front share clamp [Real/Tuned]
+            inline constexpr double EbdReferenceShare = 0.50;            // dimensionless, 50/50 front-engine static weight reference [Real]
+        }
+
+        // [Real] FIA GT3 McLaren 720S GT3 AP Racing cast-iron brake hardware,
+        // mid-engine 42/58 60.5% front bias & Bosch M5 ABS: 390 mm F (6-piston) / 350 mm R (4-piston).
+        namespace McLaren720S
+        {
+            inline constexpr double CastIronDensityKgM3 = 7200.0;        // kg/m^3, grey cast iron rotor density [Real]
+            inline constexpr double CastIronCpJPerKgK = 470.0;           // J/(kg*K), AP Racing high-carbon cast iron cp [Real]
+            inline constexpr double FrontDiscRadiusM = 0.195;            // m, 390 mm AP Racing front rotor outer radius [Real]
+            inline constexpr double RearDiscRadiusM = 0.175;             // m, 350 mm AP Racing rear rotor outer radius [Real]
+            inline constexpr double FrontPadMeanRadiusM = 0.148;         // m, front 6-piston caliper pad mean swept radius [Real]
+            inline constexpr double RearPadMeanRadiusM = 0.132;          // m, rear 4-piston caliper pad mean swept radius [Real]
+            inline constexpr double FrontPadMuOptimal = 0.50;            // dimensionless, sintered race pad on cast iron [Real]
+            inline constexpr double RearPadMuOptimal = 0.48;             // dimensionless, rear race pad [Real]
+            inline constexpr double PadColdFraction = 0.90;              // dimensionless, race pad cold bite [Real]
+            inline constexpr double PadOptimalLowC = 150.0;              // C, race pad operating window lower bound [Real]
+            inline constexpr double FrontPistonDiameterM = 0.0236;       // m, 6-piston AP Racing front caliper [Real]
+            inline constexpr double RearPistonDiameterM = 0.0226;        // m, 4-piston AP Racing rear caliper [Real]
+            inline constexpr double WheelRadiusM = 0.340;                // m, normalized rolling radius [Real]
+            inline constexpr double MasterMaxPressureBar = 112.0;        // bar, dual-master peak line pressure [Real]
+            inline constexpr double BrakeAttackTauS = 0.028;             // s, crisp hydraulic build tau [Real/Estimated]
+            inline constexpr double BrakeReleaseTauS = 0.028;            // s, crisp hydraulic release tau [Real/Estimated]
+            inline constexpr double KeyboardBrakeAttackPerS = 22.0;      // s^-1, crisp keyboard brake stamp [Tuned]
+            inline constexpr double KeyboardBrakeReleasePerS = 20.0;     // s^-1, crisp trail-brake release [Tuned]
+            inline constexpr double AnalogBrakeAttackPerS = 32.0;        // s^-1, direct pedal response [Tuned]
+            inline constexpr double AbsApplyRatePerS = 13.2;             // s^-1, Bosch M5 720S ABS re-apply rate [Real/Estimated]
+            inline constexpr double AbsReleaseRatePerS = 33.5;           // s^-1, Bosch M5 720S ABS solenoid dump rate [Real/Estimated]
+            inline constexpr double AbsTargetSlip = 0.070;               // dimensionless, Bosch M5 720S regulated slip target [Real/Estimated]
+            inline constexpr double AbsLowSlip = 0.058;                  // dimensionless, Bosch M5 720S release floor [Real/Estimated]
+            inline constexpr double AbsHighSlip = 0.106;                 // dimensionless, Bosch M5 720S high-slip dump onset [Real/Estimated]
+            inline constexpr double AbsFeedForwardGain = 0.90;           // dimensionless, motorsport ABS solenoid headroom [Real/Estimated]
+            inline constexpr double AbsLateralSlipPenalty = 0.24;        // dimensionless, lateral utilization slip tightening [Real/Estimated]
+            inline constexpr double EbdBaseFrontShare = 0.605;           // dimensionless, 60.5% static front brake bias [Real]
+            inline constexpr double EbdMinFrontShare = 0.42;             // dimensionless, minimum EBD front share clamp [Real/Tuned]
+            inline constexpr double EbdMaxFrontShare = 0.77;             // dimensionless, maximum EBD front share clamp [Real/Tuned]
+            inline constexpr double EbdReferenceShare = 0.42;            // dimensionless, 42/58 mid-engine static weight reference [Real]
+        }
     }
 
     // Monotonic driver-selectable ABS maps (P2):

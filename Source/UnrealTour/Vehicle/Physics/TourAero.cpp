@@ -139,10 +139,36 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         Map.AeroCpBehindCgM = Porsche992Aero::AeroCpBehindCgM;
         if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
         break;
-    // Wave 1B physics seams (temporary Huracan GT3 fallback until dedicated aero maps land).
     case ETourVehicleId::MercedesAmgGt3Evo:
+        Map.RideHeightRefFrontM = MercedesAmgAero::RideHeightRefFrontM;
+        Map.RideHeightRefRearM = MercedesAmgAero::RideHeightRefRearM;
+        Map.RideHeightSensitivity = MercedesAmgAero::RideHeightSensitivity;
+        Map.PitchSensitivity = MercedesAmgAero::PitchSensitivity;
+        Map.StallRideHeightM = MercedesAmgAero::StallRideHeightM;
+        Map.SideArea = MercedesAmgAero::SideArea;
+        Map.AeroCpBehindCgM = MercedesAmgAero::AeroCpBehindCgM;
+        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
+        break;
     case ETourVehicleId::BmwM4Gt3:
+        Map.RideHeightRefFrontM = BmwM4Aero::RideHeightRefFrontM;
+        Map.RideHeightRefRearM = BmwM4Aero::RideHeightRefRearM;
+        Map.RideHeightSensitivity = BmwM4Aero::RideHeightSensitivity;
+        Map.PitchSensitivity = BmwM4Aero::PitchSensitivity;
+        Map.StallRideHeightM = BmwM4Aero::StallRideHeightM;
+        Map.SideArea = BmwM4Aero::SideArea;
+        Map.AeroCpBehindCgM = BmwM4Aero::AeroCpBehindCgM;
+        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
+        break;
     case ETourVehicleId::McLaren720SGt3:
+        Map.RideHeightRefFrontM = McLaren720SAero::RideHeightRefFrontM;
+        Map.RideHeightRefRearM = McLaren720SAero::RideHeightRefRearM;
+        Map.RideHeightSensitivity = McLaren720SAero::RideHeightSensitivity;
+        Map.PitchSensitivity = McLaren720SAero::PitchSensitivity;
+        Map.StallRideHeightM = McLaren720SAero::StallRideHeightM;
+        Map.SideArea = McLaren720SAero::SideArea;
+        Map.AeroCpBehindCgM = McLaren720SAero::AeroCpBehindCgM;
+        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
+        break;
     case ETourVehicleId::HuracanGt3:
     default:
         break;

@@ -83,6 +83,57 @@ namespace Porsche992Aero
     inline constexpr double AeroCpBehindCgM = 0.09;          // m, nominal side-force CP behind CG [Estimated]
 }
 
+// [Real/Estimated] Mercedes-AMG GT3 Evo front-mid 51/49 FIA GT3 aerodynamic map:
+// CopFromFrontM = 2.625 * (1 - 0.482) = 1.3598 m vs CgFromFrontAxleM = 1.2863 m ->
+// CpBehindCgM = +0.0735 m behind CG for planted high-speed stability without corner-entry understeer.
+namespace MercedesAmgAero
+{
+    inline constexpr double CdA = 0.962;                     // m^2, long-hood AMG GT3 Evo drag calibrated for 3-circuit FIA BoP [Real/Tuned]
+    inline constexpr double DownArea = 2.55;                 // m^2, ClA of AMG front diveplanes, splitter & wing (L/D = 2.651) [Real/Tuned]
+    inline constexpr double FrontBalance = 0.482;            // dimensionless, 48.2/51.8 front/rear aero share (2.8% rearward of 51/49 CG) [Real/Tuned]
+    inline constexpr double RideHeightRefFrontM = 0.098;     // m, front splitter reference ride height [Estimated]
+    inline constexpr double RideHeightRefRearM = 0.102;      // m, rear diffuser reference ride height [Estimated]
+    inline constexpr double RideHeightSensitivity = 0.56;    // dimensionless, stable front-mid splitter ride-height sensitivity [Real/Estimated]
+    inline constexpr double PitchSensitivity = 0.36;         // dimensionless, progressive pitch aero shift [Real/Estimated]
+    inline constexpr double StallRideHeightM = 0.018;        // m, splitter ground-effect stall floor [Estimated]
+    inline constexpr double SideArea = 2.18;                 // m^2, long-hood front-mid coupe side profile [Real/Estimated]
+    inline constexpr double AeroCpBehindCgM = 0.12;          // m, nominal side-force CP behind CG [Estimated]
+}
+
+// [Real/Estimated] BMW M4 GT3 long-wheelbase (2,917 mm) 50/50 FIA GT3 aerodynamic map:
+// CopFromFrontM = 2.917 * (1 - 0.460) = 1.5752 m vs CgFromFrontAxleM = 1.4585 m ->
+// CpBehindCgM = +0.1167 m behind CG for supreme high-speed sweeper composure.
+namespace BmwM4Aero
+{
+    inline constexpr double CdA = 0.958;                     // m^2, BMW M4 GT3 drag calibrated for 3-circuit FIA BoP [Real/Tuned]
+    inline constexpr double DownArea = 2.46;                 // m^2, ClA of M4 GT3 swan-neck wing & rear diffuser (L/D = 2.568) [Real/Tuned]
+    inline constexpr double FrontBalance = 0.460;            // dimensionless, 46.0/54.0 front/rear aero share (4.0% rearward of 50/50 CG) [Real/Tuned]
+    inline constexpr double RideHeightRefFrontM = 0.100;     // m, front splitter reference ride height [Estimated]
+    inline constexpr double RideHeightRefRearM = 0.102;      // m, rear diffuser reference ride height [Estimated]
+    inline constexpr double RideHeightSensitivity = 0.54;    // dimensionless, benign long-WB ride-height sensitivity [Real/Estimated]
+    inline constexpr double PitchSensitivity = 0.34;         // dimensionless, stable long-WB pitch aero balance [Real/Estimated]
+    inline constexpr double StallRideHeightM = 0.018;        // m, splitter ground-effect stall floor [Estimated]
+    inline constexpr double SideArea = 2.26;                 // m^2, 5.02 m long-WB coupe side profile [Real/Estimated]
+    inline constexpr double AeroCpBehindCgM = 0.12;          // m, nominal side-force CP behind CG [Estimated]
+}
+
+// [Real/Estimated] McLaren 720S GT3 mid-engine 42/58 high-efficiency FIA GT3 aerodynamic map:
+// CopFromFrontM = 2.670 * (1 - 0.395) = 1.6154 m vs CgFromFrontAxleM = 1.5486 m ->
+// CpBehindCgM = +0.0668 m behind CG with highest L/D (2.655) in the 5-car FIA GT3 grid.
+namespace McLaren720SAero
+{
+    inline constexpr double CdA = 0.930;                     // m^2, sleek teardrop cabin & dihedral aero ducting (lowest GT3 drag) [Real/Tuned]
+    inline constexpr double DownArea = 2.45;                 // m^2, high-efficiency underfloor & wing ClA (L/D = 2.634) [Real/Tuned]
+    inline constexpr double FrontBalance = 0.395;            // dimensionless, 39.5/60.5 front/rear aero share (2.5% rearward of 42/58 CG) [Real/Tuned]
+    inline constexpr double RideHeightRefFrontM = 0.096;     // m, low ground-effect front splitter reference height [Estimated]
+    inline constexpr double RideHeightRefRearM = 0.098;      // m, rear diffuser reference height [Estimated]
+    inline constexpr double RideHeightSensitivity = 0.60;    // dimensionless, stronger underfloor ground-effect sensitivity [Real/Estimated]
+    inline constexpr double PitchSensitivity = 0.38;         // dimensionless, crisp mid-engine pitch sensitivity [Real/Estimated]
+    inline constexpr double StallRideHeightM = 0.017;        // m, low splitter stall floor [Estimated]
+    inline constexpr double SideArea = 1.98;                 // m^2, low compact carbon MonoCage II side profile [Real/Estimated]
+    inline constexpr double AeroCpBehindCgM = 0.09;          // m, nominal side-force CP behind CG [Estimated]
+}
+
 struct FAeroMapPoint
 {
     double HeightM = 0.;

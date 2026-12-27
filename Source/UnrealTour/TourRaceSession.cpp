@@ -1,4 +1,5 @@
 #include "TourRaceSession.h"
+#include "TourSettings.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "AI/TourAISpatialField.h"
@@ -100,6 +101,7 @@ namespace RaceSessionDetail
 
     struct FAiDriverPreset
     {
+        int32 RacingNumber;
         const TCHAR* DisplayName;
         const TCHAR* ShortCode;
         TourDrive::EAIPersonality Personality;
@@ -109,16 +111,32 @@ namespace RaceSessionDetail
     const FAiDriverPreset& AiPreset(int32 AiOrdinal)
     {
         static constexpr FAiDriverPreset Presets[] = {
-            {TEXT("#27 Precision Pace"),   TEXT("PRC"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
-            {TEXT("#83 Apex Hunter"),      TEXT("APX"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
-            {TEXT("#44 Iron Wall"),        TEXT("WAL"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
-            {TEXT("#99 Charger"),          TEXT("CHG"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
-            {TEXT("#16 Tire Whisperer"),   TEXT("WSP"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
-            {TEXT("#11 Switchback"),       TEXT("SWB"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
-            {TEXT("#07 Strategist"),       TEXT("STR"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
-            {TEXT("#55 Opportunist"),      TEXT("OPP"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Opportunist},
+            {27, TEXT("#27 Precision Pace"),   TEXT("PRC"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
+            {83, TEXT("#83 Apex Hunter"),      TEXT("APX"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
+            {44, TEXT("#44 Iron Wall"),        TEXT("WAL"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
+            {99, TEXT("#99 Charger"),          TEXT("CHG"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
+            {16, TEXT("#16 Tire Whisperer"),   TEXT("WSP"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
+            {11, TEXT("#11 Switchback"),       TEXT("SWB"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
+            { 7, TEXT("#07 Strategist"),       TEXT("STR"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
+            {55, TEXT("#55 Opportunist"),      TEXT("OPP"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Opportunist},
         };
         return Presets[TourMenu::WrapIndex(AiOrdinal, UE_ARRAY_COUNT(Presets))];
+    }
+
+    const TCHAR* ArchetypeShortDisplayTitle(TourAI::EDriverArchetype Arch)
+    {
+        switch (Arch)
+        {
+        case TourAI::EDriverArchetype::PrecisionPace:     return TEXT("Precision Pace");
+        case TourAI::EDriverArchetype::ApexHunter:        return TEXT("Apex Hunter");
+        case TourAI::EDriverArchetype::DefensiveWall:     return TEXT("Iron Wall");
+        case TourAI::EDriverArchetype::QualifyingCharger: return TEXT("Charger");
+        case TourAI::EDriverArchetype::TireWhisperer:     return TEXT("Tire Whisperer");
+        case TourAI::EDriverArchetype::SwitchbackArtist:  return TEXT("Switchback");
+        case TourAI::EDriverArchetype::Opportunist:       return TEXT("Opportunist");
+        case TourAI::EDriverArchetype::Balanced:
+        default:                                          return TEXT("Strategist");
+        }
     }
 
     void UpdateAndGetRivalMotion(TourRace::FRacecraftMemory& Mem, int32 CarIndex, double LateralM,
@@ -247,9 +265,26 @@ const TCHAR* AiSlotShortCode(int32 AiOrdinal)
     return RaceSessionDetail::AiPreset(AiOrdinal).ShortCode;
 }
 
+int32 AiSlotRacingNumber(int32 AiOrdinal)
+{
+    return RaceSessionDetail::AiPreset(AiOrdinal).RacingNumber;
+}
+
+FString FormatAiSlotDisplayName(int32 AiOrdinal, TourAI::EDriverArchetype EffectiveArchetype, bool bIsDefault)
+{
+    const RaceSessionDetail::FAiDriverPreset& Preset = RaceSessionDetail::AiPreset(AiOrdinal);
+    if (bIsDefault || EffectiveArchetype == Preset.Archetype)
+    {
+        return FString(Preset.DisplayName);
+    }
+    return FString::Printf(TEXT("#%02d %s"), Preset.RacingNumber,
+        RaceSessionDetail::ArchetypeShortDisplayTitle(EffectiveArchetype));
+}
+
 TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
     const FString& CliGridSpec,
-    const TourCircuit::FTourCircuitSurvey* Survey)
+    const TourCircuit::FTourCircuitSurvey* Survey,
+    const TourSettings::FTourSettings* Settings)
 {
     TArray<FGridSlotSpec> Slots;
     const TourMenu::FVehicleEntry& SelectedVehicle = TourMenu::GetVehicle(MenuState);
@@ -299,6 +334,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             {
                 Id.Archetype = ParsedArch;
                 Id.DriverDNA = TourAI::FDriverDNA::ForArchetype(ParsedArch);
+                Id.bCustomDriverDNA = false;
                 Id.Personality = TourDrive::EAIPersonality(TourAI::FDriverDNA::ToLegacyPersonality(ParsedArch));
             }
             else
@@ -309,8 +345,27 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
                     Id.Personality = Parsed;
                     Id.Archetype = TourAI::FDriverDNA::FromLegacyPersonality(uint8(Parsed));
                     Id.DriverDNA = TourAI::FDriverDNA::ForArchetype(Id.Archetype);
+                    Id.bCustomDriverDNA = false;
                 }
             }
+        }
+    };
+
+    auto ApplySettingsPersonality = [&](FDriverIdentity& Id, int32 AiSlotIdx)
+    {
+        if (!Settings || Settings->IsAiSlotDefaultPersonality(AiSlotIdx)) return;
+        const TourAI::EDriverArchetype EffectiveArch = Settings->GetEffectiveAiArchetype(AiSlotIdx);
+        const bool bCustomDna = Settings->IsAiSlotCustomPersonality(AiSlotIdx);
+        const RaceSessionDetail::FAiDriverPreset& BasePreset = RaceSessionDetail::AiPreset(AiSlotIdx);
+        Id.Archetype = EffectiveArch;
+        Id.DriverDNA = Settings->GetEffectiveAiDriverDNA(AiSlotIdx);
+        Id.bCustomDriverDNA = bCustomDna;
+        Id.Personality = TourDrive::EAIPersonality(TourAI::FDriverDNA::ToLegacyPersonality(EffectiveArch));
+        Id.DisplayName = FormatAiSlotDisplayName(AiSlotIdx, EffectiveArch, false);
+        // Preserve unique 3-char standing code when player reassigns archetype (prevents duplicate codes on standings).
+        if (EffectiveArch != BasePreset.Archetype)
+        {
+            Id.ShortCode = FString::Printf(TEXT("#%02d"), BasePreset.RacingNumber);
         }
     };
 
@@ -388,6 +443,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         AiSlot.Identity.VehicleId = AiVeh.Id;
         AiSlot.Identity.PaintId = Paint.Id;
         AiSlot.Identity.AccentColor = Paint.Color;
+        ApplySettingsPersonality(AiSlot.Identity, 0);
         ApplyCustomToken(AiSlot.Identity, 0);
         PlaceInPaintedGridBox(AiSlot);
         Slots.Add(MoveTemp(AiSlot));
@@ -429,6 +485,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             Slot.Identity.VehicleId = AiVeh.Id;
             Slot.Identity.PaintId = Paint.Id;
             Slot.Identity.AccentColor = Paint.Color;
+            ApplySettingsPersonality(Slot.Identity, I);
             ApplyCustomToken(Slot.Identity, I);
             PlaceInPaintedGridBox(Slot);
             Slots.Add(MoveTemp(Slot));
@@ -456,6 +513,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         Slot.Identity.VehicleId = AiVeh.Id;
         Slot.Identity.PaintId = Paint.Id;
         Slot.Identity.AccentColor = Paint.Color;
+        ApplySettingsPersonality(Slot.Identity, I);
         ApplyCustomToken(Slot.Identity, I);
         PlaceInPaintedGridBox(Slot);
         Slots.Add(MoveTemp(Slot));

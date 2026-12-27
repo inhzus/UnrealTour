@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/HUD.h"
+#include "AI/TourAIDriverProfile.h"
 #include "TourRoute.h"
 #include "TourSettings.h"
 #include "TourStartSequence.h"
@@ -481,6 +482,22 @@ namespace TourHudLayout
     UNREALTOUR_API const TCHAR* ExitSpectateLabel();
     UNREALTOUR_API const TCHAR* ExitAutoDriveLabel();
     UNREALTOUR_API const TCHAR* StartLightsGoLabel();
+
+    // Spectate-only focus driver + AI personality archetype readout (Bot Item 315; zero manual Race HUD clutter).
+    inline constexpr float SpectateFocusDesignW = 424.f;
+    inline constexpr float SpectateFocusDesignH = 34.f;
+    inline constexpr float SpectateFocusDesignX = (DesignRefW - SpectateFocusDesignW) * 0.5f; // 748.f
+    inline constexpr float SpectateFocusDesignY = StripDesignY - SpectateFocusDesignH - 8.f; // 862.f
+
+    UNREALTOUR_API FTourHudRect ComputeSpectateFocusBadgeRect(
+        bool bHudVisible, bool bSpectateMode, bool bIsAiView,
+        bool bInMenu, bool bSettingsOpen, bool bInspect, bool bResultsOpen = false);
+    UNREALTOUR_API FString FormatSpectateFocusDriverName(
+        const FString& DisplayName, TourAI::EDriverArchetype Archetype);
+    UNREALTOUR_API FString FormatSpectateFocusArchetypeTag(
+        TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA);
+    UNREALTOUR_API FString FormatSpectateFocusLine(
+        const FString& DisplayName, TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA);
 }
 
 UCLASS()

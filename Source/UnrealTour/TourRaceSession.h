@@ -10,6 +10,8 @@
 #include "TourRoute.h"
 #include "Track/TourTrackRegistry.h"
 
+namespace TourSettings { struct FTourSettings; }
+
 // Pure-C++ multi-car race session model, staggered Silverstone grid builder,
 // live standings/gap solver, personality telemetry accumulator, and multi-car
 // racecraft perception & passing/defending engine.
@@ -44,6 +46,7 @@ namespace TourRace
         TourDrive::EAIPersonality Personality = TourDrive::EAIPersonality::Balanced;
         TourAI::EDriverArchetype Archetype = TourAI::EDriverArchetype::Balanced;
         TourAI::FDriverDNA DriverDNA = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
+        bool bCustomDriverDNA = false;
         FString VehicleId = TEXT("su7-ultra");
         FString PaintId = TEXT("lightning-yellow");
         FLinearColor AccentColor = FLinearColor(0.91f, 0.21f, 0.11f, 1.f);
@@ -72,11 +75,14 @@ namespace TourRace
     // starting grid boxes (defaults to the circuit selected in MenuState).
     TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         const FString& CliGridSpec = FString(),
-        const TourCircuit::FTourCircuitSurvey* Survey = nullptr);
+        const TourCircuit::FTourCircuitSurvey* Survey = nullptr,
+        const TourSettings::FTourSettings* Settings = nullptr);
 
     // Authentic AI driver display name for slot ordinal [0..MaxGridCars-1] (shared with AI Lineup UI).
     const TCHAR* AiSlotDisplayName(int32 AiOrdinal);
     const TCHAR* AiSlotShortCode(int32 AiOrdinal);
+    int32 AiSlotRacingNumber(int32 AiOrdinal);
+    FString FormatAiSlotDisplayName(int32 AiOrdinal, TourAI::EDriverArchetype EffectiveArchetype, bool bIsDefault);
 
     // Compute world-space spawn transform on the circuit centerline + lateral offset.
     FTransform ComputeGridTransform(const TourDrive::FRoute& Route, const FGridSlotSpec& Slot, double BaseZCm = 51.0);

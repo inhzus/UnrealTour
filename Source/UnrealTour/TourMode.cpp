@@ -453,7 +453,7 @@ void ATourDriver::InitDrive()
 
     FString CliGridSpec;
     FParse::Value(CmdLine, TEXT("TourGridCars="), CliGridSpec, false);
-    const TArray<TourRace::FGridSlotSpec> GridSpec = TourRace::BuildGrid(SessionMenu, CliGridSpec, &ActiveSurvey.Get());
+    const TArray<TourRace::FGridSlotSpec> GridSpec = TourRace::BuildGrid(SessionMenu, CliGridSpec, &ActiveSurvey.Get(), &Settings);
     ActiveGridSlot = GridSpec[0];
     DriverIdentity = ActiveGridSlot.Identity;
 
@@ -551,7 +551,7 @@ void ATourDriver::InitDrive()
                 else Car.Mass = TourModeInternal::LegacyCarMassKg;
                 Car.HalfWidth = FMath::Max(Car.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
                 const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
-                Racer.Emplace().Plan(Route, Car, SpeedCap, Diff, DriverIdentity.Personality);
+                Racer.Emplace().Plan(Route, Car, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
             }
             else
             {

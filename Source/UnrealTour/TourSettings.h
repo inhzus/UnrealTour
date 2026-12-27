@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "AI/TourAIDriverProfile.h"
 #include "Menu/TourLocalization.h"
 #include "Vehicle/TourVehicleTypes.h"
 #include "Vehicle/Physics/TourSteering.h"
@@ -82,6 +83,26 @@ namespace TourSettings
     enum class EEspLevel : uint8 { Off = 0, Weak = 1, Strong = 2 };
     enum class EBrakingAid : uint8 { Off = 0, HudCue = 1, AutoBrake = 2 };
     using ECountersteerAssist = TourSteering::ECountersteerAssist;
+
+    // Per-slot pre-race AI personality override state (Bot Item 315).
+    // Default resolves bit-for-bit to TourAI::FDriverDNA::DefaultGridArchetype(SlotIndex).
+    enum class EAiPersonalityOverrideMode : uint8
+    {
+        Default = 0,
+        Preset = 1,
+        Custom = 2
+    };
+
+    struct FAiSlotPersonalityOverride
+    {
+        EAiPersonalityOverrideMode Mode = EAiPersonalityOverrideMode::Default;
+        TourAI::EDriverArchetype Archetype = TourAI::EDriverArchetype::Balanced;
+        TourAI::FDriverDNA CustomDNA = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::Balanced);
+
+        bool Equals(const FAiSlotPersonalityOverride& Other) const;
+    };
+
+    TourAI::FDriverDNA ClampDriverDNA(const TourAI::FDriverDNA& InDNA);
 
     struct FSettingsContext
     {
@@ -215,6 +236,19 @@ namespace TourSettings
         // Session preferences (persisted in Saved/UserSettings.ini [Session], overridden by -TourTrack= / -TourLaps=)
         FString SelectedTrack = TEXT("silverstone-2024-gp");
         int32 SessionLapCount = 3; // [Design] Default 3-lap sprint race (0 = unlimited via CLI -TourLaps=0)
+        // Per-slot AI personality overrides (persisted in Saved/UserSettings.ini [AiLineup]; absent keys = DefaultGridArchetype bit-for-bit)
+        static constexpr int32 AiPersonalitySlotCount = 8;
+        TStaticArray<FAiSlotPersonalityOverride, AiPersonalitySlotCount> AiSlotPersonalities;
+
+        TourAI::EDriverArchetype GetEffectiveAiArchetype(int32 SlotIndex) const;
+        TourAI::FDriverDNA GetEffectiveAiDriverDNA(int32 SlotIndex) const;
+        bool IsAiSlotCustomPersonality(int32 SlotIndex) const;
+        bool IsAiSlotDefaultPersonality(int32 SlotIndex) const;
+        void SetAiSlotArchetype(int32 SlotIndex, TourAI::EDriverArchetype Archetype);
+        void SetAiSlotCustomDNA(int32 SlotIndex, const TourAI::FDriverDNA& DNA);
+        void ResetAiSlotPersonality(int32 SlotIndex);
+        void ResetAllAiPersonalities();
+        bool HasCustomAiPersonalities() const;
         // Audio
         double MasterVolume = 1.0;
         double EngineVolume = 1.0;

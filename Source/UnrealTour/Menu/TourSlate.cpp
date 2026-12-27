@@ -47,6 +47,8 @@ namespace TourSlateInternal
         int32 AILineupPoolIdx = -1;
         int32 AILineupActionIdx = -1;
         int32 AILineupSlotIdx = -1;
+        int32 AILineupAxisIdx = -1;
+        TStaticArray<TourSettings::FAiSlotPersonalityOverride, TourSettings::FTourSettings::AiPersonalitySlotCount> AiSlotPersonalities;
         bool bMenuDetails = false;
         bool bMenuQuitConfirm = false;
         bool bMenuQuitConfirmSelectQuit = false;
@@ -127,6 +129,8 @@ namespace TourSlateInternal
                 S.AILineupPoolIdx = Driver.AILineupOverlay.PoolIndex;
                 S.AILineupActionIdx = Driver.AILineupOverlay.ActionIndex;
                 S.AILineupSlotIdx = Driver.AILineupOverlay.SlotIndex;
+                S.AILineupAxisIdx = Driver.AILineupOverlay.AxisIndex;
+                S.AiSlotPersonalities = Driver.Settings.AiSlotPersonalities;
                 S.bMenuDetails = Driver.bMenuDetails;
                 S.bMenuQuitConfirm = Driver.bMenuQuitConfirm;
                 S.bMenuQuitConfirmSelectQuit = Driver.bMenuQuitConfirmSelectQuit;
@@ -183,6 +187,15 @@ namespace TourSlateInternal
                     AILineupPoolIdx == O.AILineupPoolIdx &&
                     AILineupActionIdx == O.AILineupActionIdx &&
                     AILineupSlotIdx == O.AILineupSlotIdx &&
+                    AILineupAxisIdx == O.AILineupAxisIdx &&
+                    [&]()
+                    {
+                        for (int32 I = 0; I < TourSettings::FTourSettings::AiPersonalitySlotCount; ++I)
+                        {
+                            if (!AiSlotPersonalities[I].Equals(O.AiSlotPersonalities[I])) return false;
+                        }
+                        return true;
+                    }() &&
                     bMenuDetails == O.bMenuDetails &&
                     bMenuQuitConfirm == O.bMenuQuitConfirm &&
                     bMenuQuitConfirmSelectQuit == O.bMenuQuitConfirmSelectQuit &&
@@ -678,6 +691,26 @@ void ATourDisplay::DrawHUD()
             if (PrevR.bVisible) AddHitBox(Offset+V(PrevR.X,PrevR.Y)*S,V(PrevR.W,PrevR.H)*S,TourAIGrid::SlotPrevHitBoxName(I),true);
             if (CentR.bVisible) AddHitBox(Offset+V(CentR.X,CentR.Y)*S,V(CentR.W,CentR.H)*S,TourAIGrid::SlotCenterHitBoxName(I),true);
             if (NextR.bVisible) AddHitBox(Offset+V(NextR.X,NextR.Y)*S,V(NextR.W,NextR.H)*S,TourAIGrid::SlotNextHitBoxName(I),true);
+
+            const FTourHudRect PPrevR = TourAIGrid::ComputeSlotPersPrevRectSlate(I);
+            const FTourHudRect PCentR = TourAIGrid::ComputeSlotPersCenterRectSlate(I);
+            const FTourHudRect PNextR = TourAIGrid::ComputeSlotPersNextRectSlate(I);
+            if (PPrevR.bVisible) AddHitBox(Offset+V(PPrevR.X,PPrevR.Y)*S,V(PPrevR.W,PPrevR.H)*S,TourAIGrid::SlotPersPrevHitBoxName(I),true);
+            if (PCentR.bVisible) AddHitBox(Offset+V(PCentR.X,PCentR.Y)*S,V(PCentR.W,PCentR.H)*S,TourAIGrid::SlotPersCenterHitBoxName(I),true);
+            if (PNextR.bVisible) AddHitBox(Offset+V(PNextR.X,PNextR.Y)*S,V(PNextR.W,PNextR.H)*S,TourAIGrid::SlotPersNextHitBoxName(I),true);
+        }
+        const FTourHudRect InspPrevR = TourAIGrid::ComputeInspectorPresetPrevRectSlate();
+        const FTourHudRect InspNextR = TourAIGrid::ComputeInspectorPresetNextRectSlate();
+        const FTourHudRect InspResetR = TourAIGrid::ComputeInspectorResetRectSlate();
+        if (InspPrevR.bVisible) AddHitBox(Offset+V(InspPrevR.X,InspPrevR.Y)*S,V(InspPrevR.W,InspPrevR.H)*S,TourAIGrid::InspectorPresetPrevHitBoxName(),true);
+        if (InspNextR.bVisible) AddHitBox(Offset+V(InspNextR.X,InspNextR.Y)*S,V(InspNextR.W,InspNextR.H)*S,TourAIGrid::InspectorPresetNextHitBoxName(),true);
+        if (InspResetR.bVisible) AddHitBox(Offset+V(InspResetR.X,InspResetR.Y)*S,V(InspResetR.W,InspResetR.H)*S,TourAIGrid::InspectorResetHitBoxName(),true);
+        for (int32 A = 0; A < TourAiRadar::AxisCount; ++A)
+        {
+            const FTourHudRect MinR = TourAIGrid::ComputeInspectorAxisMinusRectSlate(A);
+            const FTourHudRect PlsR = TourAIGrid::ComputeInspectorAxisPlusRectSlate(A);
+            if (MinR.bVisible) AddHitBox(Offset+V(MinR.X,MinR.Y)*S,V(MinR.W,MinR.H)*S,TourAIGrid::InspectorAxisMinusHitBoxName(A),true);
+            if (PlsR.bVisible) AddHitBox(Offset+V(PlsR.X,PlsR.Y)*S,V(PlsR.W,PlsR.H)*S,TourAIGrid::InspectorAxisPlusHitBoxName(A),true);
         }
         return;
     }

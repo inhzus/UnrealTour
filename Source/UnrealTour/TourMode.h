@@ -236,6 +236,7 @@ public:
     void MenuSetLapCount(int32 Laps);
     void CycleMenuDifficulty(int32 Delta = 1);
     TourSettings::EAIDifficulty DifficultyBeforeEdit = TourSettings::EAIDifficulty::Medium;
+    TStaticArray<TourSettings::FAiSlotPersonalityOverride, TourSettings::FTourSettings::AiPersonalitySlotCount> AiPersonalitiesBeforeEdit;
     void MenuSetAICount(int32 Count);
     void MenuMoveAICount(int32 Delta);
     TourMenu::ERaceMode GetActiveRaceMode() const { return ActiveRaceMode; }
@@ -316,7 +317,7 @@ public:
     bool IsAILineupOpen() const { return AILineupOverlay.bOpen; }
     void OpenAILineupOverlay();
     void CloseAILineupOverlay();
-    void NotifyAILineupChanged();
+    void NotifyAILineupChanged(bool bSettingsChanged = false);
     void HandleAILineupInput(APlayerController* PC, const TourMenu::FGamepadNavEdge& PadNav);
     void EnsureValidHomeFocus();
     void EnsureValidPageFocus();

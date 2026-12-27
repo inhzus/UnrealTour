@@ -295,6 +295,7 @@ void ATourDriver::OpenMenuPage(TourMenu::EPage Page)
     MenuRepeatKey = FKey();
     MenuBeforeEdit = Menu;
     DifficultyBeforeEdit = Settings.AiDifficulty;
+    AiPersonalitiesBeforeEdit = Settings.AiSlotPersonalities;
     MenuPage = Page;
     bMenuDetails = false;
     MenuPreviewAt = Menu.Clock;
@@ -309,7 +310,12 @@ void ATourDriver::FinishMenuPage(bool bConfirm)
     ResetMenuQuitConfirm();
     CloseAILineupOverlay();
     const double Clock = Menu.Clock;
-    if (!bConfirm) { Menu = MenuBeforeEdit; Settings.AiDifficulty = DifficultyBeforeEdit; }
+    if (!bConfirm)
+    {
+        Menu = MenuBeforeEdit;
+        Settings.AiDifficulty = DifficultyBeforeEdit;
+        Settings.AiSlotPersonalities = AiPersonalitiesBeforeEdit;
+    }
     Menu.Clock = Clock;
     Menu.Focus = MenuBeforeEdit.Focus;
     bMenuDetails = false;
@@ -379,11 +385,12 @@ void ATourDriver::CloseAILineupOverlay()
     }
 }
 
-void ATourDriver::NotifyAILineupChanged()
+void ATourDriver::NotifyAILineupChanged(bool bSettingsChanged)
 {
     if (MenuPage == TourMenu::EPage::Home && !bMenuNoSave)
     {
         bMenuSaveDirty = true;
+        if (bSettingsChanged) bMenuSettingsSaveDirty = true;
         MenuSaveDueAt = Menu.Clock + MenuSaveDebounceS;
     }
 }
@@ -406,6 +413,32 @@ void ATourDriver::HandleAILineupInput(APlayerController* PC, const TourMenu::FGa
         return;
     }
 
+    if (Press(EKeys::Tab) || Press(EKeys::Gamepad_FaceButton_Left))
+    {
+        AILineupOverlay.TogglePane(VehCount, ActiveAi);
+        return;
+    }
+
+    if (Press(EKeys::Q) || Press(EKeys::Gamepad_LeftShoulder))
+    {
+        if (AILineupOverlay.StepFocusedSlotArchetype(Settings, -1))
+            NotifyAILineupChanged(true);
+        return;
+    }
+    if (Press(EKeys::E) || Press(EKeys::Gamepad_RightShoulder))
+    {
+        if (AILineupOverlay.StepFocusedSlotArchetype(Settings, 1))
+            NotifyAILineupChanged(true);
+        return;
+    }
+
+    if (Press(EKeys::BackSpace))
+    {
+        if (AILineupOverlay.ResetFocusedSlotPersonality(Settings))
+            NotifyAILineupChanged(true);
+        return;
+    }
+
     if (Press(EKeys::R) || Press(EKeys::Gamepad_FaceButton_Top))
     {
         TourMenu::AutoFillAIVehiclesFromPool(Menu, true);
@@ -425,21 +458,25 @@ void ATourDriver::HandleAILineupInput(APlayerController* PC, const TourMenu::FGa
     }
     if (Press(EKeys::Left) || Press(EKeys::A) || Press(EKeys::Gamepad_DPad_Left) || PadNav.StickX < 0)
     {
-        if (AILineupOverlay.MoveHorizontal(-1, Menu, VehCount, ActiveAi))
-            NotifyAILineupChanged();
+        bool bSettingsChanged = false;
+        const bool bMenuChanged = AILineupOverlay.MoveHorizontalWithSettings(-1, Menu, Settings, VehCount, ActiveAi, bSettingsChanged);
+        if (bMenuChanged || bSettingsChanged)
+            NotifyAILineupChanged(bSettingsChanged);
         return;
     }
     if (Press(EKeys::Right) || Press(EKeys::D) || Press(EKeys::Gamepad_DPad_Right) || PadNav.StickX > 0)
     {
-        if (AILineupOverlay.MoveHorizontal(1, Menu, VehCount, ActiveAi))
-            NotifyAILineupChanged();
+        bool bSettingsChanged = false;
+        const bool bMenuChanged = AILineupOverlay.MoveHorizontalWithSettings(1, Menu, Settings, VehCount, ActiveAi, bSettingsChanged);
+        if (bMenuChanged || bSettingsChanged)
+            NotifyAILineupChanged(bSettingsChanged);
         return;
     }
     if (Press(EKeys::Enter) || Press(EKeys::SpaceBar) || Press(EKeys::Gamepad_FaceButton_Bottom))
     {
-        bool bChanged = false, bClose = false;
-        AILineupOverlay.Activate(Menu, VehCount, ActiveAi, bChanged, bClose);
-        if (bChanged) NotifyAILineupChanged();
+        bool bMenuChanged = false, bSettingsChanged = false, bClose = false;
+        AILineupOverlay.ActivateWithSettings(Menu, Settings, VehCount, ActiveAi, bMenuChanged, bSettingsChanged, bClose);
+        if (bMenuChanged || bSettingsChanged) NotifyAILineupChanged(bSettingsChanged);
         if (bClose) CloseAILineupOverlay();
         return;
     }
@@ -889,7 +926,7 @@ void ATourDriver::TickMenu(float Dt)
             {
                 OpenAILineupOverlay();
                 int32 FocusZoneArg = -1;
-                if (FParse::Value(FCommandLine::Get(), TEXT("TourMenuAILineupZone="), FocusZoneArg) && FocusZoneArg >= 0 && FocusZoneArg <= 2)
+                if (FParse::Value(FCommandLine::Get(), TEXT("TourMenuAILineupZone="), FocusZoneArg) && FocusZoneArg >= 0 && FocusZoneArg <= 4)
                 {
                     AILineupOverlay.Zone = TourAIGrid::EZone(FocusZoneArg);
                 }
@@ -899,6 +936,21 @@ void ATourDriver::TickMenu(float Dt)
                     AILineupOverlay.Zone = TourAIGrid::EZone::Slots;
                     AILineupOverlay.SlotIndex = FocusSlotArg;
                     AILineupOverlay.Clamp(TourVehicleRegistry::All().Num(), TourMenu::EffectiveAICount(Menu));
+                }
+                if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuAILineupCustomPreview")))
+                {
+                    Settings.SetAiSlotArchetype(0, TourAI::EDriverArchetype::DefensiveWall);
+                    TourAI::FDriverDNA CustomDna = TourAI::FDriverDNA::ForArchetype(TourAI::EDriverArchetype::ApexHunter);
+                    CustomDna.LineStyleVU = 0.90;
+                    CustomDna.BrakeAggression = 0.98;
+                    CustomDna.RacecraftBoldness = 0.95;
+                    CustomDna.DefenseCommitment = 0.85;
+                    CustomDna.PressureComposure = 0.80;
+                    CustomDna.TireManagement = 0.55;
+                    Settings.SetAiSlotCustomDNA(1, CustomDna);
+                    AILineupOverlay.SlotIndex = 1;
+                    AILineupOverlay.Zone = TourAIGrid::EZone::InspectorAxes;
+                    AILineupOverlay.AxisIndex = 1;
                 }
             }
             if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuToastPreview")))

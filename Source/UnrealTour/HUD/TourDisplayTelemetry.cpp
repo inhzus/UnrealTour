@@ -877,6 +877,56 @@ const TCHAR* StartLightsGoLabel()
 {
     return TourLoc::Pick(TEXT("GO"), TEXT("\u8D77\u6B65!"));
 }
+
+FTourHudRect ComputeSpectateFocusBadgeRect(
+    bool bHudVisible, bool bSpectateMode, bool bIsAiView,
+    bool bInMenu, bool bSettingsOpen, bool bInspect, bool bResultsOpen)
+{
+    if (!bHudVisible || !bSpectateMode || !bIsAiView || bInMenu || bSettingsOpen || bInspect || bResultsOpen)
+    {
+        return {};
+    }
+    return FTourHudRect{
+        SpectateFocusDesignX * DesignToSlate,
+        SpectateFocusDesignY * DesignToSlate,
+        SpectateFocusDesignW * DesignToSlate,
+        SpectateFocusDesignH * DesignToSlate,
+        true
+    };
+}
+
+FString FormatSpectateFocusDriverName(const FString& DisplayName, TourAI::EDriverArchetype Archetype)
+{
+    if (!TourLoc::IsChinese())
+    {
+        return DisplayName.TrimStartAndEnd().ToUpper();
+    }
+    // Preserve authentic racing number prefix ("#83") with localized Simplified Chinese archetype name.
+    const FString Trimmed = DisplayName.TrimStartAndEnd();
+    if (Trimmed.StartsWith(TEXT("#")))
+    {
+        int32 SpaceIdx = INDEX_NONE;
+        if (Trimmed.FindChar(TEXT(' '), SpaceIdx) && SpaceIdx > 1)
+        {
+            return FString::Printf(TEXT("%s %s"), *Trimmed.Left(SpaceIdx), TourLoc::AiArchetypeName(Archetype));
+        }
+    }
+    return FString(TourLoc::AiArchetypeName(Archetype));
+}
+
+FString FormatSpectateFocusArchetypeTag(TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA)
+{
+    return bCustomDriverDNA
+        ? FString(TourLoc::AiCustomTag())
+        : FString(TourLoc::AiArchetypeShortTag(Archetype));
+}
+
+FString FormatSpectateFocusLine(const FString& DisplayName, TourAI::EDriverArchetype Archetype, bool bCustomDriverDNA)
+{
+    const FString DriverStr = FormatSpectateFocusDriverName(DisplayName, Archetype);
+    const FString TagStr = FormatSpectateFocusArchetypeTag(Archetype, bCustomDriverDNA);
+    return FString::Printf(TEXT("%s  \u00B7  %s"), *DriverStr, *TagStr);
+}
 }
 
 void FTourTelemetry::ConfigureSectorFractions(double Sector1Fraction, double Sector2Fraction)

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Fonts/SlateFontInfo.h"
+#include "../AI/TourAIDriverProfile.h"
 
 class UFont;
 struct FCompositeFont;
@@ -61,4 +62,12 @@ namespace TourLoc
     // via FCanvas::DrawText or FCanvasTextItem with zero duplication.
     UFont* GetCanvasFont();
     FSlateFontInfo MakeCanvasFontInfo(float Size, bool bBold = false);
+
+    // Localized AI driver personality & 6-axis DNA labels (EN + zh-CN, Bot Item 315).
+    UNREALTOUR_API const TCHAR* AiArchetypeName(TourAI::EDriverArchetype Archetype);
+    UNREALTOUR_API const TCHAR* AiArchetypeShortTag(TourAI::EDriverArchetype Archetype);
+    UNREALTOUR_API const TCHAR* AiArchetypeSummary(TourAI::EDriverArchetype Archetype);
+    UNREALTOUR_API const TCHAR* AiCustomTag();
+    UNREALTOUR_API const TCHAR* AiCustomSummary();
+    UNREALTOUR_API const TCHAR* AiDnaAxisLabel(int32 AxisIndex);
 }

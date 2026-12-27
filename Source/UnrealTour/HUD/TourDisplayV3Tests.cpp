@@ -1,13 +1,22 @@
 #include "../TourDisplay.h"
 #include "../TourManual.h"
 #include "../TourRaceRules.h"
+#include "../TourRaceSession.h"
+#include "../TourSettings.h"
+#include "../Menu/TourLocalization.h"
+#include "../Menu/TourMenuModel.h"
 #include "TourDisplayInternal.h"
+#include "TourSlateAIGrid.h"
+#include "TourSlateAiRadarChart.h"
 #include "TourSlatePauseMenu.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Font.h"
 #include "Fonts/CompositeFont.h"
+#include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include <limits>
 
 namespace
@@ -2066,6 +2075,281 @@ bool FTourDisplayV4BottomHudTest::RunTest(const FString&)
         VerifyImmediateNormal(TEXT("Pedal-only without bBrake"), EvaluateBottomHudV4View(T, ETourVehicleId::HuracanGt3, true, true, false, true, true, PedalOnlyCue, 189.0, 1.0f, 0.34, 4.37, Gt3Ratios, 8600.0, A));
     }
 
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAiPersonalityRadarTest, "UnrealTour.UI.AiPersonalityRadar",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAiPersonalityRadarTest::RunTest(const FString&)
+{
+    using namespace TourAI;
+    using namespace TourSettings;
+    using namespace TourAiRadar;
+
+    const ETourLanguage SavedLang = TourLoc::GetLanguage();
+
+    // 1. Default 8 slots resolve bit-for-bit identically to DefaultGridArchetype / ForArchetype.
+    FTourSettings Defaults;
+    ResetToDefaults(Defaults);
+    TestFalse(TEXT("Default settings have no custom AI personalities"), Defaults.HasCustomAiPersonalities());
+    for (int32 Slot = 0; Slot < FTourSettings::AiPersonalitySlotCount; ++Slot)
+    {
+        const EDriverArchetype ExpectedArch = FDriverDNA::DefaultGridArchetype(Slot);
+        const FDriverDNA ExpectedDNA = FDriverDNA::ForArchetype(ExpectedArch);
+        const FDriverDNA ActualDNA = Defaults.GetEffectiveAiDriverDNA(Slot);
+        TestTrue(*FString::Printf(TEXT("Slot %d default flag"), Slot), Defaults.IsAiSlotDefaultPersonality(Slot));
+        TestFalse(*FString::Printf(TEXT("Slot %d not custom"), Slot), Defaults.IsAiSlotCustomPersonality(Slot));
+        TestEqual(*FString::Printf(TEXT("Slot %d archetype matches DefaultGridArchetype"), Slot),
+            Defaults.GetEffectiveAiArchetype(Slot), ExpectedArch);
+        TestTrue(*FString::Printf(TEXT("Slot %d DNA bit-for-bit identical to ForArchetype"), Slot),
+            ActualDNA.Archetype == ExpectedDNA.Archetype &&
+            ActualDNA.LineStyleVU == ExpectedDNA.LineStyleVU &&
+            ActualDNA.BrakeAggression == ExpectedDNA.BrakeAggression &&
+            ActualDNA.RacecraftBoldness == ExpectedDNA.RacecraftBoldness &&
+            ActualDNA.DefenseCommitment == ExpectedDNA.DefenseCommitment &&
+            ActualDNA.PressureComposure == ExpectedDNA.PressureComposure &&
+            ActualDNA.TireManagement == ExpectedDNA.TireManagement);
+    }
+
+    // 2. Preset override & Custom 6-axis DNA override with out-of-range / NaN clamping.
+    FTourSettings Edited = Defaults;
+    Edited.SetAiSlotArchetype(0, EDriverArchetype::DefensiveWall);
+    TestTrue(TEXT("HasCustomAiPersonalities true after preset override"), Edited.HasCustomAiPersonalities());
+    TestEqual(TEXT("Slot 0 effective archetype is DefensiveWall"), Edited.GetEffectiveAiArchetype(0), EDriverArchetype::DefensiveWall);
+    TestFalse(TEXT("Slot 0 is preset (not custom DNA)"), Edited.IsAiSlotCustomPersonality(0));
+    TestTrue(TEXT("Slot 0 preset DNA matches DefensiveWall"),
+        FMath::IsNearlyEqual(Edited.GetEffectiveAiDriverDNA(0).DefenseCommitment, 0.95, 1e-6));
+
+    FDriverDNA WildDNA;
+    WildDNA.Archetype = EDriverArchetype::ApexHunter;
+    WildDNA.LineStyleVU = 2.75;          // clamps to +1.0
+    WildDNA.BrakeAggression = 1.50;      // clamps to 1.0
+    WildDNA.RacecraftBoldness = -0.30;   // clamps to 0.0
+    WildDNA.DefenseCommitment = 0.85;
+    WildDNA.PressureComposure = std::numeric_limits<double>::quiet_NaN(); // falls back to ApexHunter default (0.75)
+    WildDNA.TireManagement = -5.0;       // clamps to 0.0
+    Edited.SetAiSlotCustomDNA(1, WildDNA);
+
+    TestTrue(TEXT("Slot 1 is custom DNA"), Edited.IsAiSlotCustomPersonality(1));
+    const FDriverDNA Clamped1 = Edited.GetEffectiveAiDriverDNA(1);
+    TestTrue(TEXT("LineStyleVU clamped to +1.0"), FMath::IsNearlyEqual(Clamped1.LineStyleVU, 1.0, 1e-6));
+    TestTrue(TEXT("BrakeAggression clamped to 1.0"), FMath::IsNearlyEqual(Clamped1.BrakeAggression, 1.0, 1e-6));
+    TestTrue(TEXT("RacecraftBoldness clamped to 0.0"), FMath::IsNearlyEqual(Clamped1.RacecraftBoldness, 0.0, 1e-6));
+    TestTrue(TEXT("DefenseCommitment preserved at 0.85"), FMath::IsNearlyEqual(Clamped1.DefenseCommitment, 0.85, 1e-6));
+    TestTrue(TEXT("NaN PressureComposure falls back to finite ApexHunter default 0.75"),
+        FMath::IsFinite(Clamped1.PressureComposure) && FMath::IsNearlyEqual(Clamped1.PressureComposure, 0.75, 1e-6));
+    TestTrue(TEXT("TireManagement clamped to 0.0"), FMath::IsNearlyEqual(Clamped1.TireManagement, 0.0, 1e-6));
+
+    FDriverDNA NegWild = FDriverDNA::ForArchetype(EDriverArchetype::PrecisionPace);
+    NegWild.LineStyleVU = -9.9; // clamps to -1.0
+    Edited.SetAiSlotCustomDNA(2, NegWild);
+    TestTrue(TEXT("Negative LineStyleVU clamped to -1.0"),
+        FMath::IsNearlyEqual(Edited.GetEffectiveAiDriverDNA(2).LineStyleVU, -1.0, 1e-6));
+
+    // 3. INI Save/Load round-trip & backward compatibility when [AiLineup] keys are absent.
+    const FString TestDir = FPaths::ProjectSavedDir() / TEXT("AutomationTemp") / TEXT("AiPersonalityRadar");
+    const FString IniPath = TestDir / TEXT("UserSettings_AiRadar.ini");
+    const FString LegacyPath = TestDir / TEXT("UserSettings_LegacyNoAi.ini");
+    IFileManager::Get().MakeDirectory(*TestDir, true);
+
+    FString SaveErr;
+    TestTrue(TEXT("SaveToFile succeeds"), SaveToFile(Edited, IniPath, &SaveErr));
+
+    FTourSettings Loaded;
+    FString LoadErr;
+    TestTrue(TEXT("LoadFromFile succeeds"), LoadFromFile(Loaded, IniPath, &LoadErr));
+    TestTrue(TEXT("LoadFromFile produces zero warnings"), LoadErr.IsEmpty());
+    TestTrue(TEXT("Loaded settings equal saved settings"), Loaded.Equals(Edited));
+    TestEqual(TEXT("Loaded slot 0 preset archetype preserved"), Loaded.GetEffectiveAiArchetype(0), EDriverArchetype::DefensiveWall);
+    TestTrue(TEXT("Loaded slot 1 custom DNA preserved"),
+        Loaded.IsAiSlotCustomPersonality(1) &&
+        FMath::IsNearlyEqual(Loaded.GetEffectiveAiDriverDNA(1).LineStyleVU, 1.0, 1e-4) &&
+        FMath::IsNearlyEqual(Loaded.GetEffectiveAiDriverDNA(1).DefenseCommitment, 0.85, 1e-4));
+    TestTrue(TEXT("Loaded slot 2 custom -1.0 LineStyleVU preserved"),
+        Loaded.IsAiSlotCustomPersonality(2) &&
+        FMath::IsNearlyEqual(Loaded.GetEffectiveAiDriverDNA(2).LineStyleVU, -1.0, 1e-4));
+
+    // Legacy INI without [AiLineup] resolves identically to DefaultGridArchetype.
+    TestTrue(TEXT("Save default settings without [AiLineup]"), SaveToFile(Defaults, LegacyPath, &SaveErr));
+    FString LegacyContent;
+    TestTrue(TEXT("Read legacy INI"), FFileHelper::LoadFileToString(LegacyContent, *LegacyPath));
+    TestFalse(TEXT("Default INI omits [AiLineup] section"), LegacyContent.Contains(TEXT("[AiLineup]")));
+    FTourSettings LoadedLegacy;
+    TestTrue(TEXT("Load legacy INI succeeds"), LoadFromFile(LoadedLegacy, LegacyPath, &LoadErr));
+    TestFalse(TEXT("Loaded legacy INI has no custom AI personalities"), LoadedLegacy.HasCustomAiPersonalities());
+
+    // 4. Propagation into TourRace::BuildGrid across Race, Qualifying, and Spectate.
+    {
+        TourMenu::FMenuState Menu;
+        TourMenu::SetRaceMode(Menu, TourMenu::ERaceMode::Race);
+        TourMenu::SetAICount(Menu, 7);
+        const TArray<TourRace::FGridSlotSpec> RaceGrid = TourRace::BuildGrid(Menu, FString(), nullptr, &Loaded);
+        TestEqual(TEXT("Race grid has 8 cars (Player + 7 AI)"), RaceGrid.Num(), 8);
+        TestEqual(TEXT("Race AI slot 0 archetype propagated"), RaceGrid[1].Identity.Archetype, EDriverArchetype::DefensiveWall);
+        TestTrue(TEXT("Race AI slot 0 keeps unique #27 number"), RaceGrid[1].Identity.DisplayName.StartsWith(TEXT("#27 ")));
+        TestEqual(TEXT("Race AI slot 0 uses unique #27 ShortCode"), RaceGrid[1].Identity.ShortCode, FString(TEXT("#27")));
+        TestTrue(TEXT("Race AI slot 1 custom DNA propagated"),
+            RaceGrid[2].Identity.bCustomDriverDNA &&
+            FMath::IsNearlyEqual(RaceGrid[2].Identity.DriverDNA.LineStyleVU, 1.0, 1e-4) &&
+            FMath::IsNearlyEqual(RaceGrid[2].Identity.DriverDNA.DefenseCommitment, 0.85, 1e-4));
+
+        TourMenu::SetRaceMode(Menu, TourMenu::ERaceMode::Spectate);
+        TourMenu::SetAICount(Menu, 8);
+        const TArray<TourRace::FGridSlotSpec> SpecGrid = TourRace::BuildGrid(Menu, FString(), nullptr, &Loaded);
+        TestEqual(TEXT("Spectate grid has 8 AI cars"), SpecGrid.Num(), 8);
+        TestEqual(TEXT("Spectate Car 0 receives slot 0 DefensiveWall"), SpecGrid[0].Identity.Archetype, EDriverArchetype::DefensiveWall);
+        TestTrue(TEXT("Spectate Car 1 receives slot 1 custom DNA"), SpecGrid[1].Identity.bCustomDriverDNA);
+
+        TourMenu::SetRaceMode(Menu, TourMenu::ERaceMode::Qualifying);
+        TourMenu::SetAICount(Menu, 1);
+        const TArray<TourRace::FGridSlotSpec> QualiGrid = TourRace::BuildGrid(Menu, FString(), nullptr, &Loaded);
+        TestEqual(TEXT("Qualifying 1-AI grid has 2 cars"), QualiGrid.Num(), 2);
+        TestEqual(TEXT("Qualifying AI slot 0 receives DefensiveWall"), QualiGrid[1].Identity.Archetype, EDriverArchetype::DefensiveWall);
+    }
+
+    // 5. Reset single slot and reset all slots.
+    Loaded.ResetAiSlotPersonality(1);
+    TestTrue(TEXT("ResetAiSlotPersonality restores slot 1 default"), Loaded.IsAiSlotDefaultPersonality(1));
+    TestTrue(TEXT("Slot 0 remains overridden after slot 1 reset"), !Loaded.IsAiSlotDefaultPersonality(0));
+    Loaded.ResetAllAiPersonalities();
+    TestFalse(TEXT("ResetAllAiPersonalities clears all overrides"), Loaded.HasCustomAiPersonalities());
+    TestTrue(TEXT("Fully reset settings equal defaults"), Loaded.Equals(Defaults));
+
+    // 6. STourAiRadarChart geometry & vertex mapping across min/mid/max LineStyleVU (-1, 0, +1) and [0..1] axes.
+    {
+        const FVector2D Center(300.0, 200.0);
+        const float OuterR = 100.0f;
+
+        FDriverDNA MinDna;
+        MinDna.LineStyleVU = -1.0;
+        MinDna.BrakeAggression = 0.0;
+        MinDna.RacecraftBoldness = 0.0;
+        MinDna.DefenseCommitment = 0.0;
+        MinDna.PressureComposure = 0.0;
+        MinDna.TireManagement = 0.0;
+
+        FDriverDNA MidDna;
+        MidDna.LineStyleVU = 0.0;
+        MidDna.BrakeAggression = 0.5;
+        MidDna.RacecraftBoldness = 0.5;
+        MidDna.DefenseCommitment = 0.5;
+        MidDna.PressureComposure = 0.5;
+        MidDna.TireManagement = 0.5;
+
+        FDriverDNA MaxDna;
+        MaxDna.LineStyleVU = 1.0;
+        MaxDna.BrakeAggression = 1.0;
+        MaxDna.RacecraftBoldness = 1.0;
+        MaxDna.DefenseCommitment = 1.0;
+        MaxDna.PressureComposure = 1.0;
+        MaxDna.TireManagement = 1.0;
+
+        TestTrue(TEXT("LineStyleVU -1 maps to 0.0"), FMath::IsNearlyEqual(NormalizeAxisValue(MinDna, 0), 0.0f, 1e-5f));
+        TestTrue(TEXT("LineStyleVU  0 maps to 0.5"), FMath::IsNearlyEqual(NormalizeAxisValue(MidDna, 0), 0.5f, 1e-5f));
+        TestTrue(TEXT("LineStyleVU +1 maps to 1.0"), FMath::IsNearlyEqual(NormalizeAxisValue(MaxDna, 0), 1.0f, 1e-5f));
+
+        TArray<FVector2D> MinPts, MidPts, MaxPts, RingPts;
+        ComputeDataPolygon(MinDna, Center, OuterR, MinPts);
+        ComputeDataPolygon(MidDna, Center, OuterR, MidPts);
+        ComputeDataPolygon(MaxDna, Center, OuterR, MaxPts);
+        ComputeRingVertices(Center, OuterR, 1.0f, RingPts);
+
+        TestEqual(TEXT("Data polygon has 6 vertices"), MaxPts.Num(), AxisCount);
+        TestEqual(TEXT("Closed ring has 7 points"), RingPts.Num(), AxisCount + 1);
+        TestTrue(TEXT("Ring loop closes cleanly"), RingPts[0].Equals(RingPts[AxisCount], 1e-4));
+
+        TestTrue(TEXT("Max top vertex at (300, 100)"), MaxPts[0].Equals(FVector2D(300.0, 100.0), 1e-3));
+        TestTrue(TEXT("Mid top vertex at (300, 150)"), MidPts[0].Equals(FVector2D(300.0, 150.0), 1e-3));
+        TestTrue(TEXT("Min top vertex at (300, 200)"), MinPts[0].Equals(FVector2D(300.0, 200.0), 1e-3));
+
+        for (int32 I = 0; I < AxisCount; ++I)
+        {
+            TestTrue(*FString::Printf(TEXT("Max vertex %d finite & at OuterR"), I),
+                FMath::IsFinite(MaxPts[I].X) && FMath::IsFinite(MaxPts[I].Y) &&
+                FMath::IsNearlyEqual(FVector2D::Distance(Center, MaxPts[I]), double(OuterR), 1e-3));
+            TestTrue(*FString::Printf(TEXT("Mid vertex %d finite & at 0.5*OuterR"), I),
+                FMath::IsFinite(MidPts[I].X) && FMath::IsFinite(MidPts[I].Y) &&
+                FMath::IsNearlyEqual(FVector2D::Distance(Center, MidPts[I]), double(OuterR) * 0.5, 1e-3));
+        }
+
+        TSharedRef<STourAiRadarChart> Widget = SNew(STourAiRadarChart)
+            .DriverDNA(FDriverDNA::ForArchetype(EDriverArchetype::ApexHunter))
+            .DesiredSize(FVector2D(460.0, 260.0));
+        const FVector2D Des = Widget->ComputeDesiredSize(1.0f);
+        TestTrue(TEXT("STourAiRadarChart desired size valid"), Des.Equals(FVector2D(460.0, 260.0), 1e-3));
+    }
+
+    // 7. Two-pane TourAIGrid non-overlap, hit-testing, and keyboard/gamepad pane navigation.
+    {
+        using namespace TourAIGrid;
+        const FTourHudRect RadarR = ComputeInspectorRadarRectDesign();
+        TestTrue(TEXT("Right pane radar strictly right of vertical divider"), RadarR.X > DividerDesignX);
+        TestTrue(TEXT("Right pane radar fits inside modal card"), RadarR.X + RadarR.W < CardDesignX + CardDesignW);
+
+        for (int32 A = 0; A < AxisCount; ++A)
+        {
+            const FTourHudRect Row = ComputeInspectorAxisRowRectDesign(A);
+            const FTourHudRect MinR = ComputeInspectorAxisMinusRectDesign(A);
+            const FTourHudRect BarR = ComputeInspectorAxisBarRectDesign(A);
+            const FTourHudRect PlsR = ComputeInspectorAxisPlusRectDesign(A);
+            TestTrue(*FString::Printf(TEXT("Axis %d row strictly above footer"), A), Row.bVisible && Row.Y + Row.H < FooterDesignY);
+            TestTrue(*FString::Printf(TEXT("Axis %d controls ordered left-to-right"), A),
+                MinR.X + MinR.W < BarR.X && BarR.X + BarR.W < PlsR.X && PlsR.X + PlsR.W < CardDesignX + CardDesignW);
+        }
+
+        const FTourHudRect PersNext0S = ComputeSlotPersNextRectSlate(0);
+        const FAIGridHit HitPers = HitTestSlate(PersNext0S.X + PersNext0S.W * 0.5f, PersNext0S.Y + PersNext0S.H * 0.5f, 6, 7);
+        TestTrue(TEXT("HitTestSlate detects SlotPersNext 0"), HitPers.Kind == EHitKind::SlotPersNext && HitPers.Index == 0);
+
+        const FTourHudRect Bar2S = ComputeInspectorAxisBarRectSlate(2);
+        const FAIGridHit HitBar = HitTestSlate(Bar2S.X + Bar2S.W * 0.75f, Bar2S.Y + Bar2S.H * 0.5f, 6, 7);
+        TestTrue(TEXT("HitTestSlate detects InspectorAxisBar 2 at ~0.75"),
+            HitBar.Kind == EHitKind::InspectorAxisBar && HitBar.Index == 2 && FMath::IsNearlyEqual(HitBar.BarFraction, 0.75f, 0.02f));
+
+        FOverlayState Nav;
+        TourMenu::FMenuState NavMenu;
+        FTourSettings NavSet;
+        Nav.Open(6, 7);
+        Nav.TogglePane(6, 7);
+        TestEqual(TEXT("TogglePane enters InspectorPreset"), Nav.Zone, EZone::InspectorPreset);
+        bool bSetChanged = false;
+        Nav.MoveHorizontalWithSettings(1, NavMenu, NavSet, 6, 7, bSetChanged);
+        TestTrue(TEXT("Right on InspectorPreset cycles slot 0 archetype"), bSetChanged && NavSet.HasCustomAiPersonalities());
+        Nav.MoveVertical(1, 6, 7);
+        TestTrue(TEXT("Down from InspectorPreset enters InspectorAxes[0]"), Nav.Zone == EZone::InspectorAxes && Nav.AxisIndex == 0);
+        Nav.MoveHorizontalWithSettings(1, NavMenu, NavSet, 6, 7, bSetChanged);
+        TestTrue(TEXT("Right on InspectorAxes[0] tunes custom DNA"), bSetChanged && NavSet.IsAiSlotCustomPersonality(0));
+    }
+
+    // 8. Spectate-only focus badge visibility & bilingual EN + zh-CN formatting.
+    {
+        TestFalse(TEXT("Spectate focus badge hidden in manual Race"),
+            TourHudLayout::ComputeSpectateFocusBadgeRect(true, false, true, false, false, false, false).bVisible);
+        const FTourHudRect SpecR = TourHudLayout::ComputeSpectateFocusBadgeRect(true, true, true, false, false, false, false);
+        TestTrue(TEXT("Spectate focus badge visible in Spectate mode"), SpecR.bVisible);
+        TestTrue(TEXT("Spectate focus badge sits cleanly above bottom strip"),
+            SpecR.Y + SpecR.H < TourHudLayout::StripY);
+
+        TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("EN Spectate preset line"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, false),
+            FString(TEXT("#83 APEX HUNTER  \u00B7  V-BRAKER")));
+        TestEqual(TEXT("EN Spectate custom line"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, true),
+            FString(TEXT("#83 APEX HUNTER  \u00B7  CUSTOM")));
+
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("ZH Spectate preset line"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, false),
+            FString(TEXT("#83 \u5F2F\u5FC3\u730E\u624B  \u00B7  V\u7EBF\u665A\u5239")));
+        TestEqual(TEXT("ZH Spectate custom line"),
+            TourHudLayout::FormatSpectateFocusLine(TEXT("#83 Apex Hunter"), EDriverArchetype::ApexHunter, true),
+            FString(TEXT("#83 \u5F2F\u5FC3\u730E\u624B  \u00B7  \u81EA\u5B9A\u4E49")));
+    }
+
+    IFileManager::Get().DeleteDirectory(*TestDir, false, true);
+    TourLoc::SetLanguage(SavedLang);
     return true;
 }
 #endif

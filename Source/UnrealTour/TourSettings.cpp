@@ -338,6 +338,81 @@ namespace
     }
     inline FString LowerTrim(const FString& In) { return In.TrimStartAndEnd().ToLower(); }
 
+    TourAI::EDriverArchetype SanitizeArchetype(TourAI::EDriverArchetype Arch)
+    {
+        const int32 Idx = int32(Arch);
+        return (Idx >= 0 && Idx < TourAI::DriverArchetypeCount) ? Arch : TourAI::EDriverArchetype::Balanced;
+    }
+
+    const TCHAR* ArchetypeIniKey(TourAI::EDriverArchetype Arch)
+    {
+        switch (SanitizeArchetype(Arch))
+        {
+        case TourAI::EDriverArchetype::ApexHunter:        return TEXT("ApexHunter");
+        case TourAI::EDriverArchetype::PrecisionPace:     return TEXT("PrecisionPace");
+        case TourAI::EDriverArchetype::DefensiveWall:     return TEXT("DefensiveWall");
+        case TourAI::EDriverArchetype::TireWhisperer:     return TEXT("TireWhisperer");
+        case TourAI::EDriverArchetype::SwitchbackArtist:  return TEXT("SwitchbackArtist");
+        case TourAI::EDriverArchetype::QualifyingCharger: return TEXT("QualifyingCharger");
+        case TourAI::EDriverArchetype::Opportunist:       return TEXT("Opportunist");
+        case TourAI::EDriverArchetype::Balanced:
+        default:                                          return TEXT("Balanced");
+        }
+    }
+
+    bool ParseAiSlotKey(const FString& Key, int32& OutSlotIdx, bool& bOutIsDna)
+    {
+        if (!Key.StartsWith(TEXT("Slot"), ESearchCase::IgnoreCase)) return false;
+        const FString Rest = Key.Mid(4);
+        if (Rest.Len() < 4 || !FChar::IsDigit(Rest[0])) return false;
+        const int32 SlotIdx = int32(Rest[0] - TEXT('0'));
+        if (SlotIdx < 0 || SlotIdx >= FTourSettings::AiPersonalitySlotCount) return false;
+        const FString Suffix = Rest.Mid(1);
+        if (Suffix.Equals(TEXT("Archetype"), ESearchCase::IgnoreCase))
+        {
+            OutSlotIdx = SlotIdx;
+            bOutIsDna = false;
+            return true;
+        }
+        if (Suffix.Equals(TEXT("DNA"), ESearchCase::IgnoreCase))
+        {
+            OutSlotIdx = SlotIdx;
+            bOutIsDna = true;
+            return true;
+        }
+        return false;
+    }
+
+    bool ParseDriverDnaCsv(const FString& Value, TourAI::EDriverArchetype BaseArch, TourAI::FDriverDNA& OutDna)
+    {
+        TArray<FString> Parts;
+        Value.ParseIntoArray(Parts, TEXT(","), true);
+        if (Parts.Num() != 6) return false;
+        double Vals[6] = {};
+        for (int32 I = 0; I < 6; ++I)
+        {
+            const FString Tok = Parts[I].TrimStartAndEnd();
+            if (Tok.IsEmpty()) return false;
+            for (int32 C = 0; C < Tok.Len(); ++C)
+            {
+                const TCHAR Ch = Tok[C];
+                if (!FChar::IsDigit(Ch) && Ch != TEXT('+') && Ch != TEXT('-') && Ch != TEXT('.') && Ch != TEXT('e') && Ch != TEXT('E'))
+                    return false;
+            }
+            Vals[I] = FCString::Atod(*Tok);
+            if (!FMath::IsFinite(Vals[I])) return false;
+        }
+        OutDna = TourAI::FDriverDNA::ForArchetype(SanitizeArchetype(BaseArch));
+        OutDna.LineStyleVU = Vals[0];
+        OutDna.BrakeAggression = Vals[1];
+        OutDna.RacecraftBoldness = Vals[2];
+        OutDna.DefenseCommitment = Vals[3];
+        OutDna.PressureComposure = Vals[4];
+        OutDna.TireManagement = Vals[5];
+        OutDna = ClampDriverDNA(OutDna);
+        return true;
+    }
+
     bool IsNumericText(const FString& Text)
     {
         if (Text.IsEmpty()) return false;
@@ -1524,6 +1599,144 @@ void Validate(FTourSettings& S)
         S.SelectedTrack = TourTrackRegistry::ById(TourTrackRegistry::ETourCircuitId::SilverstoneGP).TrackId.ToString();
     if (S.SessionLapCount < 0) S.SessionLapCount = 3;
     else if (S.SessionLapCount > 99) S.SessionLapCount = 99;
+    for (int32 SlotIdx = 0; SlotIdx < FTourSettings::AiPersonalitySlotCount; ++SlotIdx)
+    {
+        FAiSlotPersonalityOverride& Slot = S.AiSlotPersonalities[SlotIdx];
+        if (static_cast<uint8>(Slot.Mode) > static_cast<uint8>(EAiPersonalityOverrideMode::Custom))
+        {
+            Slot.Mode = EAiPersonalityOverrideMode::Default;
+        }
+        if (Slot.Mode == EAiPersonalityOverrideMode::Default)
+        {
+            const TourAI::EDriverArchetype DefArch = TourAI::FDriverDNA::DefaultGridArchetype(SlotIdx);
+            Slot.Archetype = DefArch;
+            Slot.CustomDNA = TourAI::FDriverDNA::ForArchetype(DefArch);
+        }
+        else if (Slot.Mode == EAiPersonalityOverrideMode::Preset)
+        {
+            Slot.Archetype = SanitizeArchetype(Slot.Archetype);
+            Slot.CustomDNA = TourAI::FDriverDNA::ForArchetype(Slot.Archetype);
+        }
+        else
+        {
+            Slot.Archetype = SanitizeArchetype(Slot.Archetype);
+            Slot.CustomDNA.Archetype = Slot.Archetype;
+            Slot.CustomDNA = ClampDriverDNA(Slot.CustomDNA);
+        }
+    }
+}
+
+bool FAiSlotPersonalityOverride::Equals(const FAiSlotPersonalityOverride& Other) const
+{
+    if (Mode != Other.Mode) return false;
+    if (Mode == EAiPersonalityOverrideMode::Default) return true;
+    if (Archetype != Other.Archetype) return false;
+    if (Mode == EAiPersonalityOverrideMode::Preset) return true;
+    return Nearly(CustomDNA.LineStyleVU, Other.CustomDNA.LineStyleVU) &&
+        Nearly(CustomDNA.BrakeAggression, Other.CustomDNA.BrakeAggression) &&
+        Nearly(CustomDNA.RacecraftBoldness, Other.CustomDNA.RacecraftBoldness) &&
+        Nearly(CustomDNA.DefenseCommitment, Other.CustomDNA.DefenseCommitment) &&
+        Nearly(CustomDNA.PressureComposure, Other.CustomDNA.PressureComposure) &&
+        Nearly(CustomDNA.TireManagement, Other.CustomDNA.TireManagement);
+}
+
+TourAI::FDriverDNA ClampDriverDNA(const TourAI::FDriverDNA& InDNA)
+{
+    const TourAI::EDriverArchetype SafeArch = SanitizeArchetype(InDNA.Archetype);
+    const TourAI::FDriverDNA Def = TourAI::FDriverDNA::ForArchetype(SafeArch);
+    TourAI::FDriverDNA Out;
+    Out.Archetype = SafeArch;
+    Out.LineStyleVU = ClampFinite(InDNA.LineStyleVU, -1.0, 1.0, Def.LineStyleVU);
+    Out.BrakeAggression = ClampFinite(InDNA.BrakeAggression, 0.0, 1.0, Def.BrakeAggression);
+    Out.RacecraftBoldness = ClampFinite(InDNA.RacecraftBoldness, 0.0, 1.0, Def.RacecraftBoldness);
+    Out.DefenseCommitment = ClampFinite(InDNA.DefenseCommitment, 0.0, 1.0, Def.DefenseCommitment);
+    Out.PressureComposure = ClampFinite(InDNA.PressureComposure, 0.0, 1.0, Def.PressureComposure);
+    Out.TireManagement = ClampFinite(InDNA.TireManagement, 0.0, 1.0, Def.TireManagement);
+    return Out;
+}
+
+TourAI::EDriverArchetype FTourSettings::GetEffectiveAiArchetype(int32 SlotIndex) const
+{
+    const TourAI::EDriverArchetype DefArch = TourAI::FDriverDNA::DefaultGridArchetype(SlotIndex);
+    if (SlotIndex < 0 || SlotIndex >= AiPersonalitySlotCount) return DefArch;
+    const FAiSlotPersonalityOverride& Slot = AiSlotPersonalities[SlotIndex];
+    if (Slot.Mode == EAiPersonalityOverrideMode::Default) return DefArch;
+    return SanitizeArchetype(Slot.Archetype);
+}
+
+TourAI::FDriverDNA FTourSettings::GetEffectiveAiDriverDNA(int32 SlotIndex) const
+{
+    const TourAI::EDriverArchetype DefArch = TourAI::FDriverDNA::DefaultGridArchetype(SlotIndex);
+    if (SlotIndex < 0 || SlotIndex >= AiPersonalitySlotCount)
+        return TourAI::FDriverDNA::ForArchetype(DefArch);
+    const FAiSlotPersonalityOverride& Slot = AiSlotPersonalities[SlotIndex];
+    if (Slot.Mode == EAiPersonalityOverrideMode::Default)
+        return TourAI::FDriverDNA::ForArchetype(DefArch);
+    if (Slot.Mode == EAiPersonalityOverrideMode::Preset)
+        return TourAI::FDriverDNA::ForArchetype(SanitizeArchetype(Slot.Archetype));
+    TourAI::FDriverDNA Out = ClampDriverDNA(Slot.CustomDNA);
+    Out.Archetype = SanitizeArchetype(Slot.Archetype);
+    return Out;
+}
+
+bool FTourSettings::IsAiSlotCustomPersonality(int32 SlotIndex) const
+{
+    return SlotIndex >= 0 && SlotIndex < AiPersonalitySlotCount &&
+        AiSlotPersonalities[SlotIndex].Mode == EAiPersonalityOverrideMode::Custom;
+}
+
+bool FTourSettings::IsAiSlotDefaultPersonality(int32 SlotIndex) const
+{
+    return SlotIndex < 0 || SlotIndex >= AiPersonalitySlotCount ||
+        AiSlotPersonalities[SlotIndex].Mode == EAiPersonalityOverrideMode::Default;
+}
+
+void FTourSettings::SetAiSlotArchetype(int32 SlotIndex, TourAI::EDriverArchetype Archetype)
+{
+    if (SlotIndex < 0 || SlotIndex >= AiPersonalitySlotCount) return;
+    const TourAI::EDriverArchetype SafeArch = SanitizeArchetype(Archetype);
+    const TourAI::EDriverArchetype DefArch = TourAI::FDriverDNA::DefaultGridArchetype(SlotIndex);
+    FAiSlotPersonalityOverride& Slot = AiSlotPersonalities[SlotIndex];
+    Slot.Archetype = SafeArch;
+    Slot.CustomDNA = TourAI::FDriverDNA::ForArchetype(SafeArch);
+    Slot.Mode = (SafeArch == DefArch) ? EAiPersonalityOverrideMode::Default : EAiPersonalityOverrideMode::Preset;
+}
+
+void FTourSettings::SetAiSlotCustomDNA(int32 SlotIndex, const TourAI::FDriverDNA& DNA)
+{
+    if (SlotIndex < 0 || SlotIndex >= AiPersonalitySlotCount) return;
+    FAiSlotPersonalityOverride& Slot = AiSlotPersonalities[SlotIndex];
+    TourAI::FDriverDNA Clamped = ClampDriverDNA(DNA);
+    Slot.Mode = EAiPersonalityOverrideMode::Custom;
+    Slot.Archetype = Clamped.Archetype;
+    Slot.CustomDNA = Clamped;
+}
+
+void FTourSettings::ResetAiSlotPersonality(int32 SlotIndex)
+{
+    if (SlotIndex < 0 || SlotIndex >= AiPersonalitySlotCount) return;
+    const TourAI::EDriverArchetype DefArch = TourAI::FDriverDNA::DefaultGridArchetype(SlotIndex);
+    FAiSlotPersonalityOverride& Slot = AiSlotPersonalities[SlotIndex];
+    Slot.Mode = EAiPersonalityOverrideMode::Default;
+    Slot.Archetype = DefArch;
+    Slot.CustomDNA = TourAI::FDriverDNA::ForArchetype(DefArch);
+}
+
+void FTourSettings::ResetAllAiPersonalities()
+{
+    for (int32 I = 0; I < AiPersonalitySlotCount; ++I)
+    {
+        ResetAiSlotPersonality(I);
+    }
+}
+
+bool FTourSettings::HasCustomAiPersonalities() const
+{
+    for (int32 I = 0; I < AiPersonalitySlotCount; ++I)
+    {
+        if (AiSlotPersonalities[I].Mode != EAiPersonalityOverrideMode::Default) return true;
+    }
+    return false;
 }
 
 bool FTourSettings::Equals(const FTourSettings& O) const
@@ -1549,7 +1762,15 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(FfbDamping, O.FfbDamping) && bFfbInvert == O.bFfbInvert &&
         WheelRotationDeg == O.WheelRotationDeg &&
         SelectedTrack.Equals(O.SelectedTrack, ESearchCase::IgnoreCase) &&
-        SessionLapCount == O.SessionLapCount;
+        SessionLapCount == O.SessionLapCount &&
+        [&]()
+        {
+            for (int32 I = 0; I < AiPersonalitySlotCount; ++I)
+            {
+                if (!AiSlotPersonalities[I].Equals(O.AiSlotPersonalities[I])) return false;
+            }
+            return true;
+        }();
 }
 
 bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
@@ -1657,6 +1878,48 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
                 Warnings.Add(FString::Printf(TEXT("line %d: invalid lap count [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
             }
             continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("AiLineup")) == 0)
+        {
+            int32 SlotIdx = INDEX_NONE;
+            bool bIsDna = false;
+            if (ParseAiSlotKey(Key, SlotIdx, bIsDna))
+            {
+                if (!bIsDna)
+                {
+                    TourAI::EDriverArchetype ParsedArch = TourAI::FDriverDNA::DefaultGridArchetype(SlotIdx);
+                    if (TourAI::FDriverDNA::ParseArchetype(Value, ParsedArch))
+                    {
+                        if (InOut.IsAiSlotCustomPersonality(SlotIdx))
+                        {
+                            InOut.AiSlotPersonalities[SlotIdx].Archetype = ParsedArch;
+                            InOut.AiSlotPersonalities[SlotIdx].CustomDNA.Archetype = ParsedArch;
+                        }
+                        else
+                        {
+                            InOut.SetAiSlotArchetype(SlotIdx, ParsedArch);
+                        }
+                    }
+                    else
+                    {
+                        Warnings.Add(FString::Printf(TEXT("line %d: invalid AI archetype [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+                    }
+                }
+                else
+                {
+                    const TourAI::EDriverArchetype BaseArch = InOut.GetEffectiveAiArchetype(SlotIdx);
+                    TourAI::FDriverDNA ParsedDna;
+                    if (ParseDriverDnaCsv(Value, BaseArch, ParsedDna))
+                    {
+                        InOut.SetAiSlotCustomDNA(SlotIdx, ParsedDna);
+                    }
+                    else
+                    {
+                        Warnings.Add(FString::Printf(TEXT("line %d: invalid AI DNA [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+                    }
+                }
+                continue;
+            }
         }
         // Legacy INI key migration & clean retirement of removed engineering/duplicate UI knobs:
         if (FCString::Stricmp(*Section, TEXT("Brakes")) == 0 && FCString::Stricmp(*Key, TEXT("ABS")) == 0)
@@ -1772,6 +2035,24 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
     Content += TEXT("[Session]\n");
     Content += FString::Printf(TEXT("Track=%s\n"), *Settings.SelectedTrack);
     Content += FString::Printf(TEXT("LapCount=%d\n\n"), Settings.SessionLapCount);
+    if (Settings.HasCustomAiPersonalities())
+    {
+        Content += TEXT("[AiLineup]\n");
+        for (int32 I = 0; I < FTourSettings::AiPersonalitySlotCount; ++I)
+        {
+            const FAiSlotPersonalityOverride& Slot = Settings.AiSlotPersonalities[I];
+            if (Slot.Mode == EAiPersonalityOverrideMode::Default) continue;
+            Content += FString::Printf(TEXT("Slot%dArchetype=%s\n"), I, ArchetypeIniKey(Slot.Archetype));
+            if (Slot.Mode == EAiPersonalityOverrideMode::Custom)
+            {
+                const TourAI::FDriverDNA D = ClampDriverDNA(Slot.CustomDNA);
+                Content += FString::Printf(TEXT("Slot%dDNA=%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n"),
+                    I, D.LineStyleVU, D.BrakeAggression, D.RacecraftBoldness,
+                    D.DefenseCommitment, D.PressureComposure, D.TireManagement);
+            }
+        }
+        Content += TEXT("\n");
+    }
     const bool bOk = FFileHelper::SaveStringToFile(Content, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     if (!bOk && OutError) *OutError = FString::Printf(TEXT("Cannot write settings file %s"), *Path);
     if (bOk && OutError) OutError->Reset();

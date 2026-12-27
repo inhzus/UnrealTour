@@ -449,6 +449,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     // 1. Unified 920 x 152 Opaque State Fill (500, 904) & Vertical Wing Rules
     //    (Square edges, zero glow/gradients/blur, instant same-frame state switch.)
     // =========================================================================
+    {
     FScopedClip Clip(*this, OX, OY, SW, SH);
     HudBox(OX, OY, SW, SH, HudV4.BackgroundColor, 0);
 
@@ -866,5 +867,46 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     }
     const FString SteerStr = bStale ? FString(TEXT("\u2014\u00B0")) : TourHudLayout::FormatSignedSteerDeg(Data.SteerDeg);
     HudText(OX + 860.f, OY + 136.f, SteerStr, 16.f, Pal.Primary, 0, "Bold", true, 3, 86.f, 12.f);
+    }
+
+    // =========================================================================
+    // 7. Spectate-Only Focus Driver & AI Personality Archetype Tag (Bot Item 315)
+    //    Strictly hidden in normal manual Race / Qualifying (zero Race HUD clutter).
+    // =========================================================================
+    const TourRace::FDriverIdentity& FocusId = View->GetDriverIdentity();
+    const FTourHudRect SpecRect = TourHudLayout::ComputeSpectateFocusBadgeRect(
+        Car.Settings.bHud, Car.IsSpectatorSession(), FocusId.Role == TourRace::ECarRole::AI,
+        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect, Car.IsRaceResultsOpen());
+    if (SpecRect.bVisible && !Car.IsPauseMenuOpen())
+    {
+        const FString DriverStr = TourHudLayout::FormatSpectateFocusDriverName(FocusId.DisplayName, FocusId.Archetype);
+        const FString TagStr = TourHudLayout::FormatSpectateFocusArchetypeTag(FocusId.Archetype, FocusId.bCustomDriverDNA);
+        const FString SepStr = TEXT("  \u00B7  ");
+
+        constexpr float EmPx = 15.f;
+        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, EmPx * 0.625f), FName("Bold"));
+        const float DriverW = float(Measure->Measure(DriverStr, Font).X) / K;
+        const float SepW = float(Measure->Measure(SepStr, Font).X) / K;
+        const float TagW = float(Measure->Measure(TagStr, Font).X) / K;
+        const float ContentW = DriverW + SepW + TagW;
+        const float PillW = FMath::Clamp(ContentW + 46.f, 340.f, 540.f);
+        const float PillH = TourHudLayout::SpectateFocusDesignH;
+        const float PillX = 960.f - PillW * 0.5f;
+        const float PillY = TourHudLayout::SpectateFocusDesignY;
+
+        FScopedClip BadgeClip(*this, PillX, PillY, PillW, PillH);
+        HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
+        HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
+        HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
+        HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
+        HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
+        HudBox(PillX, PillY, 4.f, PillH, RaceHud::FocusAmber, 2);
+
+        const float StartX = PillX + (PillW - ContentW) * 0.5f + 2.f;
+        const float BaseY = PillY + 23.f;
+        HudText(StartX, BaseY, DriverStr, EmPx, RaceHud::Primary, -1, "Bold", false, 3, DriverW + 8.f, 11.f);
+        HudText(StartX + DriverW, BaseY, SepStr, EmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+        HudText(StartX + DriverW + SepW, BaseY, TagStr, EmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, TagW + 8.f, 11.f);
+    }
 }
 }

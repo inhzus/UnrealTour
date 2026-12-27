@@ -1,5 +1,6 @@
 #include "CoreMinimal.h"
 #include "Misc/AutomationTest.h"
+#include "TourAero.h"
 #include "TourCollisionModel.h"
 #include "TourContact.h"
 #include "TourContactGeometry.h"

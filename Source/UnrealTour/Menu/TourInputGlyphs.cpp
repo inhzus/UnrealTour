@@ -1185,15 +1185,17 @@ TArray<FPromptItem> BuildAILineupFooterItems(ETourInputDevice Device)
     TArray<FPromptItem> Out;
     if (Device == ETourInputDevice::Gamepad)
     {
-        Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u5207\u8F66"))});
-        Out.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Toggle / Select"), TEXT("\u52FE\u9009 / \u786E\u8BA4"))});
+        Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u6574"))});
+        Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Personality"), TEXT("\u5207\u6362\u6027\u683C"))});
+        Out.Add({ETourGlyph::PadX, ETourGlyph::Count, TourLoc::Pick(TEXT("Tune Radar"), TEXT("\u5FAE\u8C03\u96F7\u8FBE"))});
         Out.Add({ETourGlyph::PadY, ETourGlyph::Count, TourLoc::Pick(TEXT("Random Fill"), TEXT("\u968F\u673A\u91CD\u586B"))});
         Out.Add({ETourGlyph::PadB, ETourGlyph::Count, TourLoc::Pick(TEXT("Done"), TEXT("\u5B8C\u6210"))});
     }
     else
     {
-        Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u5207\u8F66"))});
-        Out.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Toggle / Select"), TEXT("\u52FE\u9009 / \u786E\u8BA4"))});
+        Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate & Step"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u6574"))});
+        Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Personality"), TEXT("\u5207\u6362\u6027\u683C"))});
+        Out.Add({ETourGlyph::KeyTab, ETourGlyph::Count, TourLoc::Pick(TEXT("Tune Radar"), TEXT("\u5FAE\u8C03\u96F7\u8FBE"))});
         Out.Add({ETourGlyph::KeyR, ETourGlyph::Count, TourLoc::Pick(TEXT("Random Fill"), TEXT("\u968F\u673A\u91CD\u586B"))});
         Out.Add({ETourGlyph::KeyEsc, ETourGlyph::Count, TourLoc::Pick(TEXT("Done"), TEXT("\u5B8C\u6210"))});
     }
@@ -1295,11 +1297,11 @@ FString AILineupFooterText(ETourInputDevice Device)
     if (Device == ETourInputDevice::Gamepad)
     {
         return TourLoc::Pick(
-            TEXT("D-PAD / LS  Navigate   \u00B7   A  Toggle   \u00B7   Y  Random Fill   \u00B7   B  Done"),
-            TEXT("\u65B9\u5411\u952E / LS \u5BFC\u822A   \u00B7   A \u52FE\u9009   \u00B7   Y \u968F\u673A\u91CD\u586B   \u00B7   B \u5B8C\u6210"));
+            TEXT("D-PAD / LS  Navigate   \u00B7   LB / RB  Personality   \u00B7   X  Tune Radar   \u00B7   Y  Random Fill   \u00B7   B  Done"),
+            TEXT("\u65B9\u5411\u952E / LS \u5BFC\u822A   \u00B7   LB / RB \u5207\u6362\u6027\u683C   \u00B7   X \u5FAE\u8C03\u96F7\u8FBE   \u00B7   Y \u968F\u673A\u91CD\u586B   \u00B7   B \u5B8C\u6210"));
     }
     return TourLoc::Pick(
-        TEXT("ARROWS  Navigate   \u00B7   ENTER  Toggle   \u00B7   R  Random Fill   \u00B7   ESC  Done"),
-        TEXT("\u65B9\u5411\u952E \u5BFC\u822A   \u00B7   ENTER \u52FE\u9009   \u00B7   R \u968F\u673A\u91CD\u586B   \u00B7   ESC \u5B8C\u6210"));
+        TEXT("ARROWS  Navigate   \u00B7   Q / E  Personality   \u00B7   TAB Tune Radar   \u00B7   R  Random Fill   \u00B7   ESC  Done"),
+        TEXT("\u65B9\u5411\u952E \u5BFC\u822A   \u00B7   Q / E \u5207\u6362\u6027\u683C   \u00B7   TAB \u5FAE\u8C03\u96F7\u8FBE   \u00B7   R \u968F\u673A\u91CD\u586B   \u00B7   ESC \u5B8C\u6210"));
 }
 }

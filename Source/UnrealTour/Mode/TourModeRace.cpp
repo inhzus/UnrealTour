@@ -235,6 +235,7 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     {
         DriverIdentity.Archetype = GridSpec[0].Identity.Archetype;
         DriverIdentity.DriverDNA = GridSpec[0].Identity.DriverDNA;
+        DriverIdentity.bCustomDriverDNA = GridSpec[0].Identity.bCustomDriverDNA;
         if (CarIdentities.IsValidIndex(0))
             CarIdentities[0] = DriverIdentity;
 

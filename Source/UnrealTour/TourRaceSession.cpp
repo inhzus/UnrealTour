@@ -917,6 +917,8 @@ FRacecraftDecision EvaluateRacecraft(
     EgoKin.LateralVelMps = InOutMemory.EgoLateralVelMps;
     EgoKin.HalfWidthM = Ego.HalfWidthM;
     EgoKin.HalfLengthM = Ego.HalfLengthM;
+    EgoKin.FrontOverhangM = Ego.FrontOverhangM;
+    EgoKin.RearOverhangM = Ego.RearOverhangM;
 
     for (const FCarTrackState& Car : AllCars)
     {
@@ -943,6 +945,8 @@ FRacecraftDecision EvaluateRacecraft(
         }
         K.HalfWidthM = Car.HalfWidthM;
         K.HalfLengthM = Car.HalfLengthM;
+        K.FrontOverhangM = Car.FrontOverhangM;
+        K.RearOverhangM = Car.RearOverhangM;
     }
 
     // 1. Build 360-degree Spatial Field, 3.5 s kinodynamic trajectories, 65-70 m GT3 wake & corridor slices.

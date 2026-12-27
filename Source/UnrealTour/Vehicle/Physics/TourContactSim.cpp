@@ -64,6 +64,9 @@ inline void ClipAsphaltPoly(const FAsphaltLocalVertex* In, int32 InCount,
 
 namespace TourContactSim
 {
+// [Real] m, approach/exit padding for elevated overpass bridge-deck shoulders (matches SuzukaCircuitBuilder bBridgeDeck).
+inline constexpr double BridgeDeckShoulderPadM = 12.0; // m
+
 int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
     const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
     double WorldXCm, double WorldYCm,
@@ -76,6 +79,18 @@ int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
         const double MidProbe = (AcrossCm >= 0. ? 1. : -1.) * (HalfWidthCm + 0.5 * KerbW);
         if (Survey.KerbRumbleAt(AlongCm, MidProbe, HalfWidthCm) > KerbEnvelopeThreshold)
             return int32(TourTire::ESurface::Kerb);
+    }
+    // Multi-deck elevated overpass bridge deck: concrete/asphalt shoulders span cleanly from the
+    // white edge line to the Jersey parapet walls with zero grass; guard directly on 3D station
+    // so upper bridge-deck wheels NEVER inherit lower-deck grass flags from the 2D SurfaceGrid.
+    if (Survey.Crossover.bActive && Survey.Crossover.OverpassEndM > Survey.Crossover.OverpassStartM)
+    {
+        const double AlongM = Survey.WrapStationCm(AlongCm) * 0.01;
+        if (AlongM >= (Survey.Crossover.OverpassStartM - BridgeDeckShoulderPadM) &&
+            AlongM <= (Survey.Crossover.OverpassEndM + BridgeDeckShoulderPadM))
+        {
+            return int32(TourTire::ESurface::PavedRunoff);
+        }
     }
     if (SurfaceGrid && SurfaceGrid->IsValid())
     {
@@ -2013,6 +2028,10 @@ class FTourContactBatchCallback final
                     if (Crush.bActive)
                     {
                         Crush.TimeSinceContactS = 0.0;
+                        // Smoothly slerp Crush.WallOutNormal toward current front-facing WallOutN
+                        // along curved tyre-barrier arcs (dot > 0.35), while still rejecting opposite
+                        // back-faces (< -0.30).
+                        TourCollisionModel::UpdateTyreCrushWallOutNormal(Crush.WallOutNormal, WallOutN, StepDt);
                         const double PenM = DeepestPenCm * 0.01;
                         Crush.MaxPenM = FMath::Max(Crush.MaxPenM, PenM);
                         const double LockedInwardVnMps = -((CarVelCmS * 0.01) | Crush.WallOutNormal);
@@ -2029,7 +2048,11 @@ class FTourContactBatchCallback final
                         {
                             if (!Pair.IsContactPointDisabled(PtIdx))
                             {
-                                Pair.ModifyTargetSeparation(TargetSepCm, PtIdx);
+                                const FVector PtRawN(Pair.GetWorldNormal(PtIdx));
+                                if (TourCollisionModel::ShouldApplyTyreCrushTargetSeparation(PtRawN))
+                                {
+                                    Pair.ModifyTargetSeparation(TargetSepCm, PtIdx);
+                                }
                             }
                         }
 

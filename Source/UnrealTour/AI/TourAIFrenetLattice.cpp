@@ -205,7 +205,9 @@ FCbfPlanFilterOutput FTourAISafetyCBF::FilterPlan(
         for (int32 I = 0; I < Field.NumNeighbors; ++I)
         {
             const FNeighborPrediction& Nb = Field.Neighbors[I];
-            const double CombHalfLen = Ego.HalfLengthM + Nb.HalfLengthM;
+            const double CombHalfLen = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Nb.EffectiveFrontOverhangM(), Nb.EffectiveRearOverhangM(), Nb.InitialDsM);
             const double CombHalfW = Ego.HalfWidthM + Nb.HalfWidthM;
             const double RivalLatM = Ego.LateralM + Nb.InitialDnM;
 
@@ -643,7 +645,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
         {
             const FNeighborPrediction& Nb = Field.Neighbors[NIdx];
-            const double CombHalfLen = Ego.HalfLengthM + Nb.HalfLengthM;
+            const double CombHalfLen = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Nb.EffectiveFrontOverhangM(), Nb.EffectiveRearOverhangM(), Nb.InitialDsM);
             if (FMath::Abs(Nb.InitialDsM) > CombHalfLen + 2.2) continue;
             const double OtherLat = Ego.LateralM + Nb.InitialDnM;
             const double SafeLaunchSpacingM = Ego.HalfWidthM + Nb.HalfWidthM + 1.08;
@@ -1300,7 +1304,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             && BestBehindGapM >= 4.0 && BestBehindGapM <= 32.0 && Ego.AccelMps2 > -1.0
             && Input.NearCurvAbs < 0.0055)
         {
-            const double BehindDs = BestBehindGapM + Ego.HalfLengthM + ClosestBehind->HalfLengthM;
+            const double BehindDs = BestBehindGapM + Ego.EffectiveRearOverhangM() + ClosestBehind->EffectiveFrontOverhangM();
             const double BehindPhaseS = FMath::Clamp(BehindDs / FMath::Max(ClosestBehind->SpeedMps, 12.0), 0.0, 0.45);
             const double EgoAccelClamped = FMath::Clamp(Ego.AccelMps2, -16.0, 10.0);
             const double RawClosingMps = ClosestBehind->SpeedMps - Ego.SpeedMps;
@@ -1489,7 +1493,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 if (FMath::Abs(Nb.InitialDsM) > 65.0) continue;
                 const FPredictedTrajectoryPoint& Pt = Nb.Steps[RN.PredStepIdx];
                 const double DsAtK = FTourAISpatialField::WrapStationDeltaM(RN.StationM, Pt.StationM, TrackLenM);
-                const double CombLen = Ego.HalfLengthM + Nb.HalfLengthM;
+                const double CombLen = CombinedLongitudinalExtentM(
+                    Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                    Nb.EffectiveFrontOverhangM(), Nb.EffectiveRearOverhangM(), DsAtK);
                 const double CombW = Ego.HalfWidthM + Nb.HalfWidthM;
                 const double AbsDnK = FMath::Abs(Pt.LateralM - LatK);
 

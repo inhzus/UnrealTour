@@ -248,6 +248,20 @@ namespace TourAI
         bool HasTopology() const { return Topology != nullptr; }
     };
 
+    // Exact directional bumper-to-bumper CG separation sum (m) for asymmetric front/rear overhangs:
+    // SignedDsM = Other.StationM - Ego.StationM (wrapped).
+    // When Other is ahead (SignedDsM >= 0): Ego front nose + Other rear tail.
+    // When Other is behind (SignedDsM < 0): Ego rear tail + Other front nose.
+    inline double CombinedLongitudinalExtentM(
+        double EgoFrontOverhangM, double EgoRearOverhangM,
+        double OtherFrontOverhangM, double OtherRearOverhangM,
+        double SignedDsM)
+    {
+        return (SignedDsM >= 0.0)
+            ? (EgoFrontOverhangM + OtherRearOverhangM)
+            : (EgoRearOverhangM + OtherFrontOverhangM);
+    }
+
     // Lightweight Frenet snapshot of a single car (mirrors TourRace::FCarTrackState without circular headers).
     struct FCarKinematicInput
     {
@@ -260,7 +274,13 @@ namespace TourAI
         double LateralVelMps = 0.0;
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
+        // [Real] m, explicit asymmetric CG-to-nose (+X) and CG-to-tail (-X magnitude) extents (0 -> fallback HalfLengthM).
+        double FrontOverhangM = 0.0;
+        double RearOverhangM = 0.0;
         bool bHasFilteredAccel = false;
+
+        double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
+        double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }
     };
 
     // Single predicted point along a 2-4 s kinodynamic trajectory rollout.
@@ -289,6 +309,8 @@ namespace TourAI
         double LateralVelMps = 0.0;
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
+        double FrontOverhangM = 0.0;
+        double RearOverhangM = 0.0;
         double MinTtcS = 99.0;
         double MinLatClearanceM = 99.0;
         double MaxOverlapProb = 0.0;
@@ -296,6 +318,9 @@ namespace TourAI
         bool bPredictedOverlap = false;
         bool bSameLaneNow = false;
         TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> Steps;
+
+        double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
+        double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }
     };
 
     // Single contiguous collision-free lateral interval [LeftM, RightM] for Ego's center.

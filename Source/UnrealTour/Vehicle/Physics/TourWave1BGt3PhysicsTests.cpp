@@ -311,16 +311,29 @@ bool FTourWave1BGt3PhysicsTest::RunTest(const FString&)
     }
 
     // =========================================================================
-    // 5. 16-Vertex Boat-Tapered Chamfered Collision Hulls
+    // 5. 16-Vertex Boat-Tapered Chamfered Collision Hulls (All 5 GT3 Shell Tolerance)
     // =========================================================================
     {
-        struct FHullCheck { ETourVehicleId Id; double ExpectedLenCm; double ExpectedHalfWidthCm; };
-        const FHullCheck HullChecks[3] = {
-            { ETourVehicleId::MercedesAmgGt3Evo, 463.08, 102.39 },
-            { ETourVehicleId::BmwM4Gt3,          491.15, 101.56 },
-            { ETourVehicleId::McLaren720SGt3,    459.03, 104.78 },
+        struct FHullShellCheck
+        {
+            ETourVehicleId Id;
+            const TCHAR* Name;
+            double ExpectedFrontNoseXCm;
+            double ExpectedRearTailXCm;
+            double ExpectedHalfWidthCm;
+            double ShellMinXCm;
+            double ShellMaxXCm;
+            double ShellHalfWidthCm;
+            double MaxRearDeltaCm;
         };
-        for (const FHullCheck& HC : HullChecks)
+        const FHullShellCheck HullChecks[5] = {
+            { ETourVehicleId::HuracanGt3,        TEXT("Huracan"),  +268.00, -199.00, 102.50, -198.82, +269.16, 102.50, 2.0 },
+            { ETourVehicleId::Porsche992Gt3R,    TEXT("992"),      +261.79, -205.13, 102.45, -214.99, +261.79, 102.46, 10.5 }, // 9.86 cm high swan-neck wing above +32 cm shoulder
+            { ETourVehicleId::MercedesAmgGt3Evo, TEXT("AMG"),      +225.71, -237.37, 102.39, -237.37, +225.71, 102.42, 0.5 },
+            { ETourVehicleId::BmwM4Gt3,          TEXT("BMW M4"),   +237.03, -266.93, 103.91, -266.93, +237.03, 104.12, 0.5 },
+            { ETourVehicleId::McLaren720SGt3,    TEXT("720S"),     +269.17, -202.14, 104.78, -202.14, +269.17, 104.77, 0.5 },
+        };
+        for (const FHullShellCheck& HC : HullChecks)
         {
             const FVehicleEntry& Entry = GetVehicleSpec(HC.Id);
             const TArray<FVector> Verts = TourCollisionModel::BuildChamferedHullVertices(Entry.ChamferedHullSpec);
@@ -334,11 +347,16 @@ bool FTourWave1BGt3PhysicsTest::RunTest(const FString&)
                 MinZ = FMath::Min(MinZ, V.Z);
                 MaxZ = FMath::Max(MaxZ, V.Z);
             }
-            TestTrue(TEXT("Chamfered hull length, mid half-width, belly Z (-32 cm) & shoulder Z (+32 cm) exact"),
-                FMath::IsNearlyEqual(MaxX - MinX, HC.ExpectedLenCm, 0.2) &&
+            const double ExpectedLenCm = HC.ExpectedFrontNoseXCm - HC.ExpectedRearTailXCm;
+            TestTrue(FString::Printf(TEXT("%s chamfered hull length, mid half-width, belly Z (-32 cm) & shoulder Z (+32 cm) exact"), HC.Name),
+                FMath::IsNearlyEqual(MaxX - MinX, ExpectedLenCm, 0.2) &&
                 FMath::IsNearlyEqual(MaxAbsY, HC.ExpectedHalfWidthCm, 0.1) &&
                 FMath::IsNearlyEqual(MinZ, TourCollisionModel::HullBellyCenterZCm, 0.1) &&
                 FMath::IsNearlyEqual(MaxZ, TourCollisionModel::HullUpperShoulderZCm, 0.1));
+            TestTrue(FString::Printf(TEXT("%s hull matches UE Wave 1A shell bounds within tolerance"), HC.Name),
+                FMath::Abs(MaxX - HC.ShellMaxXCm) <= 1.5 &&
+                FMath::Abs(MinX - HC.ShellMinXCm) <= HC.MaxRearDeltaCm &&
+                FMath::Abs(MaxAbsY - HC.ShellHalfWidthCm) <= 0.5);
             TestTrue(TEXT("Chamfered hull nose & tail strictly tapered narrower than mid-body"),
                 Entry.ChamferedHullSpec.FrontNoseHalfWidthCm() < Entry.ChamferedHullSpec.MidHalfWidthCm - 20.0 &&
                 Entry.ChamferedHullSpec.RearTailHalfWidthCm() < Entry.ChamferedHullSpec.MidHalfWidthCm - 15.0);

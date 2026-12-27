@@ -18,6 +18,9 @@
 
 namespace TourModeRaceDetail
 {
+    // [Real] m, minimum plausible CG-to-bumper overhang guard for AI multi-car spacing.
+    inline constexpr double MinCarOverhangM = 1.20; // m
+
     // Read-only Step 13 MF6.2 3-zone tire thermal & wear extractor (zero physics mutations).
     TourAI::FAITireThermalSnapshot BuildTireThermalSnapshot(const ATourDriver* Car)
     {
@@ -449,7 +452,12 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.GridLateralOffsetM = Car->ActiveGridSlot.LateralOffsetM;
         St.RaceElapsedS = RaceElapsedS;
         const FVector Ext = Car->Chassis->GetScaledBoxExtent() * .01;
-        St.HalfLengthM = FMath::Max(1.8, Ext.X);
+        const TourCollisionModel::FChamferedHullSpec& HullSpec = Car->Vehicle().ChamferedHullSpec;
+        const double FrontOhM = FMath::Max(TourModeRaceDetail::MinCarOverhangM, HullSpec.FrontNoseXCm * 0.01);
+        const double RearOhM  = FMath::Max(TourModeRaceDetail::MinCarOverhangM, -HullSpec.RearTailXCm * 0.01);
+        St.FrontOverhangM = FrontOhM;
+        St.RearOverhangM = RearOhM;
+        St.HalfLengthM = FMath::Max(1.8, 0.5 * (FrontOhM + RearOhM));
         St.HalfWidthM = FMath::Max(.85, Ext.Y);
         St.LapCount = Car->Lap.Count;
         St.LapGoal = Car->GetActiveLapGoal();
@@ -527,7 +535,10 @@ void ATourDriver::UpdateRaceSession(float Dt)
         {
             if (J == I) continue;
             const double Ds = TourRace::WrapStationDeltaM(CarTrackStates[I].StationM, CarTrackStates[J].StationM, TrackLengthM);
-            const double GapM = FMath::Abs(Ds) - (CarTrackStates[I].HalfLengthM + CarTrackStates[J].HalfLengthM);
+            const double CombLenM = TourAI::CombinedLongitudinalExtentM(
+                CarTrackStates[I].EffectiveFrontOverhangM(), CarTrackStates[I].EffectiveRearOverhangM(),
+                CarTrackStates[J].EffectiveFrontOverhangM(), CarTrackStates[J].EffectiveRearOverhangM(), Ds);
+            const double GapM = FMath::Abs(Ds) - CombLenM;
             if (GapM <= 25.0)
             {
                 bHasCloseRival25m = true;

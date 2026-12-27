@@ -93,6 +93,12 @@ namespace TourRace
         double RaceElapsedS = 0.0;
         double HalfWidthM = 1.0;
         double HalfLengthM = 2.3;
+        // [Real] m, explicit asymmetric CG-to-nose (+X) and CG-to-tail (-X magnitude) hull extents.
+        // Default 0.0 falls back to HalfLengthM for backwards compatibility with legacy callers/tests.
+        double FrontOverhangM = 0.0;
+        double RearOverhangM = 0.0;
+        double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
+        double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }
         int32 LapCount = 0;
         int32 LapGoal = 0;
         double LapProgressM = 0.0;

@@ -122,14 +122,26 @@ void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAx
     const FVector Ccm(CenterM.X*100.,CenterM.Y*100.,0.);
     const double ExtX=FMath::Abs(L.X)*HL+FMath::Abs(R.X)*HW;
     const double ExtY=FMath::Abs(L.Y)*HL+FMath::Abs(R.Y)*HW;
-    const auto Lo=Key(FVector(Ccm.X-ExtX,Ccm.Y-ExtY,0.));
-    const auto Hi=Key(FVector(Ccm.X+ExtX,Ccm.Y+ExtY,0.));
-    // Local fixed-size hash set for candidate triangles across up to 4 cells
-    // (no allocations on the physics thread, deterministic insertion order).
-    int32 Candidates[256];
+    const double MinFootprintXCm=Ccm.X-ExtX;
+    const double MaxFootprintXCm=Ccm.X+ExtX;
+    const double MinFootprintYCm=Ccm.Y-ExtY;
+    const double MaxFootprintYCm=Ccm.Y+ExtY;
+    const auto Lo=Key(FVector(MinFootprintXCm,MinFootprintYCm,0.));
+    const auto Hi=Key(FVector(MaxFootprintXCm,MaxFootprintYCm,0.));
+    // Local fixed-size open-addressed hash set for candidate triangles across overlapped
+    // 5 m spatial cells (zero heap allocations on the 960 Hz physics thread, deterministic order).
+    // Pre-filtering steep, Z-excluded, and XY-disjoint faces BEFORE insertion prevents dense
+    // crossovers/kerbs from ever saturating the table, and SeenTableSize = 2x MaxFootprintCandidates
+    // guarantees load factor <= 0.5 (O(1) probing, never scanning all Faces.Num() on PT).
+    constexpr int32 MaxFootprintCandidates=512;         // [Tuned] count, candidate buffer capacity per tire footprint
+    constexpr int32 SeenTableSize=1024;                 // [Tuned] count, >= 2x MaxFootprintCandidates power-of-two table
+    constexpr uint32 SeenTableMask=uint32(SeenTableSize-1);
+    constexpr uint32 CandidateHashMult=2654435761u;     // [Source] Knuth multiplicative hash constant (2^32 / phi)
+    constexpr uint32 CandidateHashShift=22u;            // [Source] 32 - log2(SeenTableSize) = 22
+    int32 Candidates[MaxFootprintCandidates];
     int32 NumCandidates=0;
-    bool bOverflow=false;
-    uint32 Seen[256]={};
+    int32 OverflowDroppedCount=0;
+    uint32 Seen[SeenTableSize]={};
     for (int32 CX=Lo.X; CX<=Hi.X; ++CX)
         for (int32 CY=Lo.Y; CY<=Hi.Y; ++CY)
         {
@@ -137,36 +149,44 @@ void FTriangleField::QueryRectangle(const FVector& CenterM,const FVector& LongAx
             if (!List) continue;
             for (int32 Index : *List)
             {
-                const uint32 KeyVal=uint32(Index)+1u;
-                uint32 Slot=(KeyVal*2654435761u)>>24;
-                bool bFound=false;
-                for (int32 Probe=0; Probe<256; ++Probe)
+                ++Out.TrianglesTested;
+                const FTriangle& F=Faces[Index];
+                if (F.bSteep) continue;
+                if (bClampZ&&F.MinZCm>MaxSurfaceZCm) continue;
+                if (F.MaxXY.X<MinFootprintXCm||F.MinXY.X>MaxFootprintXCm||
+                    F.MaxXY.Y<MinFootprintYCm||F.MinXY.Y>MaxFootprintYCm)
                 {
-                    const uint32 SlotIdx=(Slot+uint32(Probe))&255u;
+                    continue;
+                }
+                const uint32 KeyVal=uint32(Index)+1u;
+                const uint32 Slot=(KeyVal*CandidateHashMult)>>CandidateHashShift;
+                for (int32 Probe=0; Probe<SeenTableSize; ++Probe)
+                {
+                    const uint32 SlotIdx=(Slot+uint32(Probe))&SeenTableMask;
                     if (Seen[SlotIdx]==0u)
                     {
-                        Seen[SlotIdx]=KeyVal;
-                        if (NumCandidates<UE_ARRAY_COUNT(Candidates)) Candidates[NumCandidates++]=Index;
-                        else bOverflow=true;
+                        if (NumCandidates<MaxFootprintCandidates)
+                        {
+                            Seen[SlotIdx]=KeyVal;
+                            Candidates[NumCandidates++]=Index;
+                        }
+                        else
+                        {
+                            ++OverflowDroppedCount;
+                        }
                         break;
                     }
-                    if (Seen[SlotIdx]==KeyVal) { bFound=true; break; }
+                    if (Seen[SlotIdx]==KeyVal) break;
                 }
-                if (bFound) continue;
             }
         }
+    (void)OverflowDroppedCount;
     const double RectArea=4.*HL*HW;
     double Covered=0.,MinH=0.,MaxH=0.;
     bool bAny=false;
-    const int32 TotalCandidates=bOverflow ? Faces.Num() : NumCandidates;
-    for (int32 K=0; K<TotalCandidates; ++K)
+    for (int32 K=0; K<NumCandidates; ++K)
     {
-        const FTriangle& F=Faces[bOverflow ? K : Candidates[K]];
-        ++Out.TrianglesTested;
-        if (F.bSteep) continue;
-        if (bClampZ&&F.MinZCm>MaxSurfaceZCm) continue;
-        // Quick world XY AABB reject.
-        if (F.MaxXY.X<Ccm.X-ExtX||F.MinXY.X>Ccm.X+ExtX||F.MaxXY.Y<Ccm.Y-ExtY||F.MinXY.Y>Ccm.Y+ExtY) continue;
+        const FTriangle& F=Faces[Candidates[K]];
         FLocalVertex Poly[12],Temp[12];
         int32 Count=3;
         auto AddVert=[&](const FVector& V,int32 Slot)

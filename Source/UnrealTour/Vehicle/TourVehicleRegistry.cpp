@@ -72,8 +72,9 @@ namespace TourVehicleRegistry
         Su7.CameraScale = 1.0;
         Su7.BodyCentreCm = 0.0;
         Su7.RearSightlineLiftCm = 95.0;
+        static constexpr double Su7SteeringRatio = 13.5; // rad/rad [Real], SU7 Ultra production road-car steering rack ratio
         Su7.SteerMaxLockDeg = 31.0;
-        Su7.SteeringRatio = 13.5;
+        Su7.SteeringRatio = Su7SteeringRatio;
         Su7.EstMaxLatG = 1.55;
 
         Su7.Aliases = {TEXT("ULTRA"), TEXT("SU7_ULTRA"), TEXT("XIAOMI")};
@@ -164,8 +165,9 @@ namespace TourVehicleRegistry
         Gt3.VisualArchBumpMaxFrontM = TourVehicle::Gt3Susp::VisualArchBumpMaxFrontM;
         Gt3.VisualArchBumpMaxRearM = TourVehicle::Gt3Susp::VisualArchBumpMaxRearM;
         Gt3.bRenderDynamicCamber = true;
+        static constexpr double HuracanSteeringRatio = 11.5; // rad/rad [Real], Huracan GT3 EVO2 quick FIA GT3 steering rack ratio
         Gt3.SteerMaxLockDeg = 26.0;
-        Gt3.SteeringRatio = 13.5;
+        Gt3.SteeringRatio = HuracanSteeringRatio;
         Gt3.EstMaxLatG = 2.05;
 
         Gt3.Aliases = {TEXT("HURACAN"), TEXT("HURACAN_GT3"), TEXT("LAMBORGHINI"),
@@ -275,8 +277,9 @@ namespace TourVehicleRegistry
         P992.VisualArchBumpMaxFrontM = 0.038;
         P992.VisualArchBumpMaxRearM = 0.045;
         P992.bRenderDynamicCamber = true;
+        static constexpr double P992SteeringRatio = 11.5; // rad/rad [Real], Porsche 911 GT3 R (992) quick FIA GT3 steering rack ratio
         P992.SteerMaxLockDeg = 25.0;
-        P992.SteeringRatio = 13.5;
+        P992.SteeringRatio = P992SteeringRatio;
         P992.EstMaxLatG = P992EstMaxLatG;
 
         P992.Aliases = {
@@ -390,7 +393,7 @@ namespace TourVehicleRegistry
         static constexpr double AmgVisualArchBumpMaxFrontM = 0.038;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
         static constexpr double AmgVisualArchBumpMaxRearM = 0.045;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
         static constexpr double AmgSteerMaxLockDeg = 26.0;              // deg, FIA GT3 front rack lock [Real]
-        static constexpr double AmgSteeringRatio = 13.5;                // dimensionless, GT3 steering ratio [Real]
+        static constexpr double AmgSteeringRatio = 11.8;                // rad/rad [Real], Mercedes-AMG GT3 Evo front-mid FIA GT3 rack ratio
         static constexpr double AmgEstMaxLatG = 2.05;                   // g, estimated peak aero-assisted lateral acceleration [Estimated]
 
         Amg.DisplayPeakPowerKw = 423.0;
@@ -542,7 +545,7 @@ namespace TourVehicleRegistry
         static constexpr double BmwVisualArchBumpMaxFrontM = 0.036;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
         static constexpr double BmwVisualArchBumpMaxRearM = 0.045;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
         static constexpr double BmwSteerMaxLockDeg = 27.0;              // deg, slightly greater steering lock for 2,917 mm long WB hairpins [Real/Tuned]
-        static constexpr double BmwSteeringRatio = 13.5;                // dimensionless, GT3 steering ratio [Real]
+        static constexpr double BmwSteeringRatio = 12.0;                // rad/rad [Real], BMW M4 GT3 long-wheelbase FIA GT3 rack ratio
         static constexpr double BmwEstMaxLatG = 2.05;                   // g, estimated peak aero-assisted lateral acceleration [Estimated]
 
         Bmw.DisplayPeakPowerKw = 425.0;
@@ -700,7 +703,7 @@ namespace TourVehicleRegistry
         static constexpr double MacVisualArchBumpMaxFrontM = 0.020;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
         static constexpr double MacVisualArchBumpMaxRearM = 0.042;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
         static constexpr double MacSteerMaxLockDeg = 26.0;              // deg, FIA GT3 front rack lock [Real]
-        static constexpr double MacSteeringRatio = 13.5;                // dimensionless, GT3 steering ratio [Real]
+        static constexpr double MacSteeringRatio = 11.2;                // rad/rad [Real], McLaren 720S GT3 mid-engine quickest FIA GT3 rack ratio
         static constexpr double MacEstMaxLatG = 2.08;                   // g, highest-L/D aero lateral acceleration estimate [Estimated]
 
         Mac.DisplayPeakPowerKw = 419.0;

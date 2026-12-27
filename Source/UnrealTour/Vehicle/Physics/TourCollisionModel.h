@@ -424,17 +424,19 @@ namespace TourCollisionModel
     inline constexpr double MercedesAmgHullRearTailTaperCm  = 18.0;   // cm [Tuned] chamfered rear diffuser taper
 
     // [Real/Source] BMW M4 GT3 (SM_BmwM4GT3_Shell UE-verified bounds, 2,917 mm long WB, 50/50 front-engine CG):
-    // flush to real Wave 1A shell Max.X = +237.03 cm, Min.X = -254.12 cm (491.15 cm length), mid half-width = 101.56 cm.
+    // flush to real Wave 1A shell Max.X = +237.03 cm, Min.X = -266.93 cm (503.96 cm overall length),
+    // mid half-width = 103.91 cm (Docs/Vehicles/BmwM4GT3/Model-Spec.md).
     inline constexpr double BmwM4HullFrontNoseXCm          = +237.03; // cm [Real/Source] SM_BmwM4GT3_Shell Max.X
-    inline constexpr double BmwM4HullRearTailXCm           = -254.12; // cm [Real/Source] SM_BmwM4GT3_Shell Min.X
-    inline constexpr double BmwM4HullMidHalfWidthCm        = 101.56;  // cm [Real/Source] SM_BmwM4GT3_Shell mid half-width
+    inline constexpr double BmwM4HullRearTailXCm           = -266.93; // cm [Real/Source] SM_BmwM4GT3_Shell Min.X
+    inline constexpr double BmwM4HullMidHalfWidthCm        = 103.91;  // cm [Real/Source] SM_BmwM4GT3_Shell Max.Y mid half-width
     inline constexpr double BmwM4HullFrontNoseTaperCm      = 26.0;    // cm [Tuned] chamfered M4 nose corner taper
     inline constexpr double BmwM4HullRearTailTaperCm       = 18.0;    // cm [Tuned] chamfered M4 rear diffuser taper
 
     // [Real/Source] McLaren 720S GT3 (SM_McLaren720SGT3_Shell UE-verified bounds, 2,670 mm WB, 42/58 mid-engine CG):
-    // flush to real Wave 1A shell Max.X = +269.17 cm, Min.X = -189.86 cm (459.03 cm length), mid half-width = 104.78 cm.
+    // flush to real Wave 1A shell Max.X = +269.17 cm, Min.X = -202.14 cm (471.31 cm overall length),
+    // mid half-width = 104.78 cm (Docs/Vehicles/McLaren720SGT3/Model-Spec.md).
     inline constexpr double McLaren720SHullFrontNoseXCm    = +269.17; // cm [Real/Source] SM_McLaren720SGT3_Shell Max.X
-    inline constexpr double McLaren720SHullRearTailXCm     = -189.86; // cm [Real/Source] SM_McLaren720SGT3_Shell Min.X
+    inline constexpr double McLaren720SHullRearTailXCm     = -202.14; // cm [Real/Source] SM_McLaren720SGT3_Shell Min.X
     inline constexpr double McLaren720SHullMidHalfWidthCm  = 104.78;  // cm [Real/Source] SM_McLaren720SGT3_Shell mid half-width
     inline constexpr double McLaren720SHullFrontNoseTaperCm = 28.0;   // cm [Tuned] sculpted teardrop McLaren nose taper
     inline constexpr double McLaren720SHullRearTailTaperCm  = 20.0;   // cm [Tuned] chamfered rear diffuser taper
@@ -529,6 +531,8 @@ namespace TourCollisionModel
     inline constexpr double TyreCrushDeepRowK2NPerM2       = 1100000.0;// N/m^2, deep tyre-row quadratic backing
     inline constexpr double TyreCrushYieldDecelG           = 64.0;     // g, FIA crash-box + tyre buckling plateau (keeps peak <= 70 G)
     inline constexpr double TyreCrushBackFaceDotReject     = -0.30;    // dimensionless, disable opposite back-face contacts while crushed
+    inline constexpr double TyreCrushNormalTrackMinDot     = 0.35;     // dimensionless [Tuned], min dot (cos 69.5 deg) to slerp WallOutNormal along curved tyre walls
+    inline constexpr double TyreCrushNormalSlerpTauS       = 0.040;    // s [Tuned], first-order slerp tracking time constant for curved tyre-barrier arcs
     inline constexpr double TyreCrushReleaseTimeoutS       = 0.12;     // s, inactivity window before resetting crush pocket state
 
     struct FTyreCrushState
@@ -548,6 +552,58 @@ namespace TourCollisionModel
             TimeSinceContactS = 0.0;
         }
     };
+
+    // Pure horizontal-plane slerp tracker for FTyreCrushState::WallOutNormal along curved tyre barriers.
+    // Smoothly rotates InOutWallOutNormal toward CurrentWallOutN when dot > TyreCrushNormalTrackMinDot (0.35)
+    // so curved tyre walls track cleanly without locking to the initial entry angle, while still rejecting
+    // opposite ribbon back-faces (< TyreCrushBackFaceDotReject = -0.30). Returns true iff updated.
+    inline bool UpdateTyreCrushWallOutNormal(
+        FVector& InOutWallOutNormal,
+        const FVector& CurrentWallOutN,
+        double DtS)
+    {
+        if (DtS <= 0.0 || !FMath::IsFinite(DtS))
+        {
+            return false;
+        }
+        const FVector Locked = FVector(InOutWallOutNormal.X, InOutWallOutNormal.Y, 0.0).GetSafeNormal();
+        const FVector Target = FVector(CurrentWallOutN.X, CurrentWallOutN.Y, 0.0).GetSafeNormal();
+        if (Locked.IsNearlyZero() || Target.IsNearlyZero())
+        {
+            return false;
+        }
+        const double CosTheta = FMath::Clamp(Locked | Target, -1.0, 1.0);
+        if (CosTheta <= TyreCrushNormalTrackMinDot)
+        {
+            return false;
+        }
+        const double Alpha = FMath::Clamp(1.0 - FMath::Exp(-DtS / TyreCrushNormalSlerpTauS), 0.0, 1.0);
+        const double Theta = FMath::Acos(CosTheta);
+        if (Theta < 1.e-6)
+        {
+            InOutWallOutNormal = Target;
+            return true;
+        }
+        const double SinTheta = FMath::Sin(Theta);
+        const double W0 = FMath::Sin((1.0 - Alpha) * Theta) / SinTheta;
+        const double W1 = FMath::Sin(Alpha * Theta) / SinTheta;
+        const FVector Slerped = (Locked * W0 + Target * W1).GetSafeNormal();
+        if (Slerped.IsNearlyZero())
+        {
+            return false;
+        }
+        InOutWallOutNormal = Slerped;
+        return true;
+    }
+
+    // Pure vertical-contact guard for tyre-barrier target separation overrides:
+    // permits only horizontal wall contacts (|RawN.Z| < HorizontalContactMaxAbsNz = 0.55) so top-cap
+    // vertical contacts never receive negative separation and sink into tyre stacks.
+    inline bool ShouldApplyTyreCrushTargetSeparation(const FVector& RawContactNormal)
+    {
+        return FMath::IsFinite(RawContactNormal.Z)
+            && FMath::Abs(RawContactNormal.Z) < HorizontalContactMaxAbsNz;
+    }
 
     // Pure unilateral progressive Kelvin-Voigt viscoelastic crush force:
     // F_n(x, x_dot) = max(0, k1*x + k2*x^2 + c_crush*x_dot) (N).

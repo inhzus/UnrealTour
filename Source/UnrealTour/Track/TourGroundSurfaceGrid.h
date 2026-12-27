@@ -33,7 +33,8 @@ struct FGroundSurfaceGrid
         double InMinXCm, double InMinYCm, double InCellCm,
         int32 InNX, int32 InNY,
         const TArray<uint8>& RawFlags,
-        uint8 FlagPaved, uint8 FlagGravel)
+        uint8 FlagPaved, uint8 FlagGravel,
+        uint8 FlagPavedShoulder = 0u)
     {
         TSharedRef<FGroundSurfaceGrid> Grid = MakeShared<FGroundSurfaceGrid>();
         if (InNX <= 0 || InNY <= 0 || !(InCellCm > 0.0) || RawFlags.Num() < InNX * InNY)
@@ -48,6 +49,7 @@ struct FGroundSurfaceGrid
         Grid->InvCellCm = 1.0 / InCellCm;
         const int64 TotalCells = int64(InNX) * int64(InNY);
         Grid->Packed2Bit.SetNumZeroed(int32((TotalCells + 3) / 4));
+        const uint8 PavedMask = uint8(FlagPaved | FlagPavedShoulder);
         for (int64 Idx = 0; Idx < TotalCells; ++Idx)
         {
             const uint8 F = RawFlags[int32(Idx)];
@@ -56,7 +58,7 @@ struct FGroundSurfaceGrid
             {
                 Code = CodeGravel;
             }
-            else if ((F & FlagPaved) != 0u)
+            else if ((F & PavedMask) != 0u)
             {
                 Code = CodePavedRunoff;
             }

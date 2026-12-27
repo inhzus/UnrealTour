@@ -9,6 +9,7 @@
 #include "TourRoadRoughness.h"
 #include "TourWheelSlipTelemetry.h"
 #include "../TourCarBody.h"
+#include "../TourVehicleRegistry.h"
 
 // SI. The solver owns the rigid body. Only this short-lived predictor advances
 // inside a physics step. Re-seed from the actual particle after every solve.
@@ -1270,7 +1271,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Vehicle->AeroYawRad=FMath::Atan2(State.V|Right,
                     FMath::Max(1.,FMath::Abs(State.V|Fwd2)));
             }
-            Vehicle->AssistYawRateRad=State.W.Z;
+            const double RoadYawRateRadS=State.W | RoadUp;
+            Vehicle->AssistYawRateRad=RoadYawRateRadS;
             Vehicle->AssistSteerRad=FMath::DegreesToRadians(Input.Steer);
             Vehicle->AssistSideslipRad=FMath::Atan2(State.V|Right,
                 FMath::Max(1.,FMath::Abs(State.V|Fwd2)));
@@ -1278,7 +1280,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             if (Vehicle->bAssistInputsInitialized)
             {
                 Vehicle->AssistYawAccelRadS2=FMath::Clamp(
-                    (State.W.Z-Vehicle->AssistLastYawRateRad)*InvH,-100.,100.);
+                    (RoadYawRateRadS-Vehicle->AssistLastYawRateRad)*InvH,-100.,100.);
                 Vehicle->AssistSteerRateRadS=FMath::Clamp(
                     (Vehicle->AssistSteerRad-Vehicle->AssistLastSteerRad)*InvH,-20.,20.);
             }
@@ -1287,9 +1289,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 Vehicle->AssistYawAccelRadS2=0.;
                 Vehicle->AssistSteerRateRadS=0.;
             }
-            Vehicle->AssistLastYawRateRad=State.W.Z;
+            Vehicle->AssistLastYawRateRad=RoadYawRateRadS;
             Vehicle->AssistLastSteerRad=Vehicle->AssistSteerRad;
-            Vehicle->AssistRollRad=FMath::Atan2(-Right.Z,FMath::Max(.1,Up.Z));
+            Vehicle->AssistRollRad=BodyRollRad;
             // Body-frame centripetal lateral acceleration (positive to the
             // right under a positive right-turn yaw rate).
             Vehicle->AssistLateralAccelMps2=(State.W^State.V)|Right;
@@ -1299,7 +1301,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         }
         const bool bStartHoldActive=Vehicle && Input.bStartHold;
         auto& Power=Result.Power;
-        Power=TourUltra::Step(Result.Tires,State.V.Size2D(),Input.Pedal,Input.Brake,Battery,Vehicle,H);
+        // True 3D airspeed |V| preserves full dynamic pressure q = 0.5*rho*|V|^2 on steep 3D
+        // slopes (e.g. Spa 18% Eau Rouge-Raidillon), while each wheel's ground speed remains
+        // projected onto the road-plane wheel rolling axis LongWheel[I].
+        const double AirSpeedMps=State.V.Size();
+        Power=TourUltra::Step(Result.Tires,AirSpeedMps,Input.Pedal,Input.Brake,Battery,Vehicle,H);
         if (Vehicle)
         {
             Vehicle->AssistDownforceN=Power.DownN;
@@ -1365,11 +1371,12 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         FForceLedger Step;
         if (Vehicle&&Vehicle->bAeroGT)
         {
-            // Per-wheel GT downforce shares, side force and yaw moment.
+            // Per-wheel GT downforce shares, side force, 3D aerodynamic drag along -V/|V|,
+            // and road-normal yaw moment along RoadUp (eliminates spurious roll torque on 3D grades).
             Step.AeroSide=Right*Power.AeroSideN;
-            Step.AeroDrag=-State.V.GetSafeNormal2D()*Power.DragN;
+            Step.AeroDrag=-State.V.GetSafeNormal()*Power.DragN;
             Force=Step.AeroSide+Step.AeroDrag;
-            Step.TorqueAero=FVector(0.,0.,Power.AeroYawMomentNm);
+            Step.TorqueAero=RoadUp*Power.AeroYawMomentNm;
             Torque=Step.TorqueAero;
             for (int32 I=0; I<4; ++I)
             {
@@ -1386,7 +1393,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         {
             const FVector Aero=-Up*Power.DownN;
             Step.AeroDownforce=Aero;
-            Step.AeroDrag=-State.V.GetSafeNormal2D()*Power.DragN;
+            Step.AeroDrag=-State.V.GetSafeNormal()*Power.DragN;
             Step.TorqueAero=(Forward*(bGT3Profile ? .01*(.4*WheelbaseM-Prof.RearAxleM) :
                 .01*(.4*SU7Layout.Base()-SU7Layout.Rear)))^Aero;
             Force=Aero+Step.AeroDrag;
@@ -1548,9 +1555,14 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         // gyroscopic precession torque under steering rate.
         if (Vehicle && Vehicle->bSteeringActive && !Vehicle->bPhysicsCompat)
         {
+            const ETourVehicleId ActiveVehicleId = bGT3Profile ? Prof.VehicleId : ETourVehicleId::Su7Ultra;
+            const double SpecSteeringRatio = TourVehicleRegistry::GetVehicleSpec(ActiveVehicleId).SteeringRatio;
             TourSteering::FSteerGeometry SteerGeo;
             SteerGeo.WheelbaseM=WheelbaseM;
             SteerGeo.TrackM=bGT3Profile ? Prof.TrackM : 1.70;
+            SteerGeo.SteeringRatio=(FMath::IsFinite(SpecSteeringRatio) && SpecSteeringRatio > 1.0)
+                ? SpecSteeringRatio
+                : TourSteering::DefaultSteeringRatio;
             SteerGeo.MechanicalTrailM=.5*(SuspLut.TrailM[0]+SuspLut.TrailM[1]);
             SteerGeo.ScrubRadiusM=.5*(SuspLut.ScrubRadiusM[0]+SuspLut.ScrubRadiusM[1]);
             TourSteering::FAxleSteerForces Axle;
@@ -1574,7 +1586,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 const double FrontLoadN=Result.Tires[0].LoadN+Result.Tires[1].LoadN;
                 const double SteerSin=FMath::Sin(FMath::Clamp(Vehicle->AssistSteerRad,-0.75,0.75));
                 const double BermMomentNm=FrontGravel*SpeedGate*FrontLoadN*GravelSteerPlowArmM*SteerSin;
-                const double BermRimNm=FMath::Clamp(BermMomentNm/TourSteering::DefaultSteeringRatio,
+                const double BermRimNm=FMath::Clamp(BermMomentNm/SteerGeo.SteeringRatio,
                     -GravelSteerPlowMaxRimNm,GravelSteerPlowMaxRimNm);
                 RimTorqueNm=FMath::Clamp(RimTorqueNm+BermRimNm,
                     -EpsParams.ServoTorqueLimitNm,EpsParams.ServoTorqueLimitNm);

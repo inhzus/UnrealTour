@@ -345,6 +345,53 @@ void BuildSuzukaGroundMask(const FTourCircuitSurvey& Survey, const FSuzukaBuildG
     OutMask.MarkBatch(Geo.RunoffAsphalt, FSuzukaGroundMask::FlagPaved);
     OutMask.MarkBatch(Geo.RunoffGravel, FSuzukaGroundMask::FlagGravel);
 
+    // Stamp non-overpass paved non-kerb asphalt shoulders ([Width, Width + ShoulderLimit]) with
+    // FlagPaved so FGroundSurfaceGrid classifies solid paved shoulders as PavedRunoff instead of
+    // Grass, while strictly excluding elevated overpass bridge stations so upper-deck triangles
+    // never bleed FlagPaved onto the lower-deck underpass or surrounding grass below.
+    constexpr double BridgeDeckPadM = 12.0;          // [Real] m, matches BuildSuzukaGeometry bBridgeDeck pad
+    constexpr double MinShoulderWallMarginCm = 105.0; // [Real] cm, minimum shoulder clearance inside parapet/Armco
+    constexpr double KerbShoulderExcludeThreshold = 0.05; // [Real] dimensionless, matches bCorner kerb envelope
+    const int32 N = Survey.NumSamples();
+    if (N >= 3)
+    {
+        for (int32 I = 0; I < N; ++I)
+        {
+            const int32 J = (I + 1) % N;
+            const double StIM = Survey.StationsCm[I] * 0.01;
+            const double StJM = Survey.StationsCm[J] * 0.01;
+            if (IsOverpassStationM(StIM, BridgeDeckPadM, BridgeDeckPadM) ||
+                IsOverpassStationM(StJM, BridgeDeckPadM, BridgeDeckPadM))
+            {
+                continue;
+            }
+            const double D = Survey.StationsCm[I];
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const double SignY = (SideIdx == 1) ? 1.0 : -1.0;
+                const double ProbeLatI = SignY * (Survey.Width(I) + 0.5 * SuzukaKerbWidthCm);
+                const double ProbeLatJ = SignY * (Survey.Width(J) + 0.5 * SuzukaKerbWidthCm);
+                const double KerbEnv = FMath::Max(
+                    Survey.KerbEnvelopeAt(D, ProbeLatI, Survey.Width(I)),
+                    Survey.KerbEnvelopeAt(Survey.StationsCm[J], ProbeLatJ, Survey.Width(J)));
+                if (KerbEnv > KerbShoulderExcludeThreshold)
+                {
+                    continue;
+                }
+                const double LimitI = FMath::Min(SuzukaMaxShoulderOuterCm,
+                    FMath::Max(MinShoulderWallMarginCm, Survey.Wall(I, SideIdx) - Survey.Width(I)));
+                const double LimitJ = FMath::Min(SuzukaMaxShoulderOuterCm,
+                    FMath::Max(MinShoulderWallMarginCm, Survey.Wall(J, SideIdx) - Survey.Width(J)));
+                const FVector InI = SuzukaRoadOffsetSurface(Survey, I, SignY * Survey.Width(I));
+                const FVector OutI = SuzukaRoadOffsetSurface(Survey, I, SignY * (Survey.Width(I) + LimitI));
+                const FVector InJ = SuzukaRoadOffsetSurface(Survey, J, SignY * Survey.Width(J));
+                const FVector OutJ = SuzukaRoadOffsetSurface(Survey, J, SignY * (Survey.Width(J) + LimitJ));
+                OutMask.MarkTriangle(InI, InJ, OutJ, FSuzukaGroundMask::FlagPaved);
+                OutMask.MarkTriangle(InI, OutJ, OutI, FSuzukaGroundMask::FlagPaved);
+            }
+        }
+    }
+
     // Strictly omit elevated overpass parapet walls & overhead bridge/gantry structures from
     // stamping FlagStructure onto the 2D ground mask so the underpass & S/F roadways stay 100% clean!
     const FBox2D OverpassSkipAabb = Survey.Crossover.AabbCm.ExpandBy(1500.0);

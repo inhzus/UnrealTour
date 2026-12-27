@@ -402,7 +402,9 @@ void FTourAISpatialField::BuildSpatialField(
         if (Other.CarIndex == Ego.CarIndex) continue;
 
         const double Ds = WrapStationDeltaM(Ego.StationM, Other.StationM, TrackLenM);
-        const double CombinedHalfLen = Ego.HalfLengthM + Other.HalfLengthM;
+        const double CombinedHalfLen = CombinedLongitudinalExtentM(
+            Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+            Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
         const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
         OutField.NearestGapM = FMath::Min(OutField.NearestGapM, FMath::Max(0.0, BumperGapM));
 
@@ -495,8 +497,12 @@ void FTourAISpatialField::BuildSpatialField(
         Pred.LateralVelMps = Other.LateralVelMps;
         Pred.HalfWidthM = Other.HalfWidthM;
         Pred.HalfLengthM = Other.HalfLengthM;
+        Pred.FrontOverhangM = Other.FrontOverhangM;
+        Pred.RearOverhangM = Other.RearOverhangM;
 
-        const double CombinedHalfLen = Ego.HalfLengthM + Other.HalfLengthM;
+        const double CombinedHalfLen = CombinedLongitudinalExtentM(
+            Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+            Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Pred.InitialDsM);
         // Pillar 1: Curved-corridor arc-length headway ds_arc = ds_center * clamp(1 - n_avg * kappa, 0.72, 1.28)
         // eliminating inside/outside path-length distortion and curved-corner chord jitter within 65 m.
         double DsArc = Pred.InitialDsM;
@@ -530,8 +536,11 @@ void FTourAISpatialField::BuildSpatialField(
             {
                 if (M == NIdx) continue;
                 const FCarKinematicInput& Peer = AllCars[Selected[M].ArrayIdx];
-                const double PeerDs = FMath::Abs(WrapStationDeltaM(Other.StationM, Peer.StationM, TrackLenM));
-                if (PeerDs <= Other.HalfLengthM + Peer.HalfLengthM + 1.0)
+                const double SignedPeerDs = WrapStationDeltaM(Other.StationM, Peer.StationM, TrackLenM);
+                const double PeerCombLen = CombinedLongitudinalExtentM(
+                    Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(),
+                    Peer.EffectiveFrontOverhangM(), Peer.EffectiveRearOverhangM(), SignedPeerDs);
+                if (FMath::Abs(SignedPeerDs) <= PeerCombLen + 1.0)
                 {
                     bNeighborHoldingLane = true;
                     break;
@@ -551,17 +560,21 @@ void FTourAISpatialField::BuildSpatialField(
         {
             const FPredictedTrajectoryPoint& Ep = EgoBaselineSteps[K];
             const FPredictedTrajectoryPoint& Op = Pred.Steps[K];
-            const double DsK = FMath::Abs(WrapStationDeltaM(Ep.StationM, Op.StationM, TrackLenM));
+            const double SignedDsK = WrapStationDeltaM(Ep.StationM, Op.StationM, TrackLenM);
+            const double DsK = FMath::Abs(SignedDsK);
+            const double CombLenK = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), SignedDsK);
             const double DnK = FMath::Abs(Op.LateralM - Ep.LateralM);
             const double LatClearK = DnK - CombinedHalfW;
-            if (DsK <= CombinedHalfLen + 1.6)
+            if (DsK <= CombLenK + 1.6)
             {
                 Pred.bPredictedOverlap = true;
                 Pred.MinLatClearanceM = FMath::Min(Pred.MinLatClearanceM, LatClearK);
                 const double Prob = SpatialFieldDetail::ComputeOverlapProb(LatClearK, Op.LateralSigmaM);
                 Pred.MaxOverlapProb = FMath::Max(Pred.MaxOverlapProb, Prob);
             }
-            if (DsK <= CombinedHalfLen + 0.65 && LatClearK < 0.35 + 0.35 * Op.LateralSigmaM)
+            if (DsK <= CombLenK + 0.65 && LatClearK < 0.35 + 0.35 * Op.LateralSigmaM)
             {
                 Pred.MinTtcS = FMath::Min(Pred.MinTtcS, Ep.TimeS);
             }
@@ -672,8 +685,12 @@ void FTourAISpatialField::BuildSpatialField(
             double OthSt = 0.0, OthLat = 0.0, OthSpd = 0.0, OthSig = 0.0;
             SpatialFieldDetail::SampleTrajectoryAtTime(Other, Pred.Steps, T, TrackLenM, OthSt, OthLat, OthSpd, OthSig);
 
-            const double DsT = FMath::Abs(WrapStationDeltaM(EgoSt, OthSt, TrackLenM));
-            const double LongWindow = Ego.HalfLengthM + Other.HalfLengthM + 1.8 + 0.35 * T;
+            const double SignedDsT = WrapStationDeltaM(EgoSt, OthSt, TrackLenM);
+            const double DsT = FMath::Abs(SignedDsT);
+            const double CombLenT = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), SignedDsT);
+            const double LongWindow = CombLenT + 1.8 + 0.35 * T;
             if (DsT <= LongWindow)
             {
                 const double LatMargin = Ego.HalfWidthM + Other.HalfWidthM + 0.55 + 0.25 * OthSig;
@@ -723,14 +740,17 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
         const FNeighborPrediction& Nb = SpatialField.Neighbors[NIdx];
         if (Nb.CarIndex == IgnoreCarIndex) continue;
 
-        const double CombinedHalfLen = Ego.HalfLengthM + Nb.HalfLengthM;
         const double CombinedHalfW = Ego.HalfWidthM + Nb.HalfWidthM;
 
         for (int32 K = 0; K < PredHorizonSteps; ++K)
         {
             const FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
             const FPredictedTrajectoryPoint& Op = Nb.Steps[K];
-            const double DsK = FMath::Abs(WrapStationDeltaM(Ep.StationM, Op.StationM, TrackLenM));
+            const double SignedDsK = WrapStationDeltaM(Ep.StationM, Op.StationM, TrackLenM);
+            const double DsK = FMath::Abs(SignedDsK);
+            const double CombinedHalfLen = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Nb.EffectiveFrontOverhangM(), Nb.EffectiveRearOverhangM(), SignedDsK);
             const double DnK = FMath::Abs(Op.LateralM - Ep.LateralM);
             const double DoorClearK = DnK - CombinedHalfW;
 

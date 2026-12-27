@@ -1200,57 +1200,14 @@ bool ATourDriver::RecoverPlayerToTrack()
     Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
     Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
 
-    // Reset transient physics spin/skid/gravel/unsprung state cleanly while preserving
-    // lap count, lap timer, best lap, battery SoC, race clock, standings, and ALL AI cars.
+    // P1-2: Atomically reset transient physics kinematics, boost, airbrake,
+    // brake pedal/ABS/EBD valve state, and loose-surface debris while preserving
+    // long-horizon race state (tire temps/wear, brake rotor temps, lap, SoC, and AI cars).
     Powertrain = {};
-    TireState.Gear = 1;
-    TireState.PendingGear = 1;
-    TireState.PendingShiftRequest = 0;
-    TireState.AdvisoryShiftRequest = 0;
-    const double SafeIdleRpm = bGT3 ? FMath::Max(1100., TireState.Profile.IdleRpm) : 950.;
-    TireState.EngineRpm = SafeIdleRpm;
-    TireState.EngineThrottle = 0.;
-    TireState.ClutchEngagement = 0.;
-    TireState.ShiftTimer = 0.;
-    TireState.ShiftCutTimer = 0.;
-    TireState.ShiftBlipTimer = 0.;
-    TireState.ShiftEngageTimer = 0.;
-    TireState.DownshiftSyncTimer = 0.;
-    TireState.DownshiftTorqueRampTimer = 0.;
-    TireState.ShiftCooldown = 0.;
-    TireState.ManualShiftHoldTimer = 0.;
-    TireState.BlipThrottle = 0.;
-    TireState.EngineTorqueNm = 0.;
-    TireState.LsdLockTorqueNm = 0.;
-    TireState.LastAxleTorqueNm = 0.;
-    TireState.bLimiterActive = false;
-    TireState.bOverRevProtected = false;
-    TireState.AssistState = {};
-    TireState.AssistYawRateRad = 0.;
-    TireState.AssistSteerRad = 0.;
-    TireState.AssistSideslipRad = 0.;
-    TireState.bAssistInputsInitialized = false;
-    TireState.LastAxleFxFrontN = 0.;
-    TireState.LastAxleFxRearN = 0.;
+    TireState.ResetForTrackRecovery();
+    const double SafeIdleRpm = TireState.EngineRpm;
     for (int32 I = 0; I < 4; ++I)
     {
-        TireState.Tire[I].RelaxKappa = 0.;
-        TireState.Tire[I].RelaxAlpha = 0.;
-        TireState.WheelOmega[I] = 0.;
-        TireState.WheelSlipMeasured[I] = 0.;
-        TireState.WheelSlideScale[I] = 1.;
-        TireState.WheelDynInitialized[I] = false;
-        TireState.WheelDriveTorqueRequestNm[I] = 0.;
-        TireState.WheelLockTime[I] = 0.;
-        TireState.WheelSpinTime[I] = 0.;
-        TireState.WheelLocked[I] = false;
-        TireState.WheelSpinning[I] = false;
-        TireState.UnsprungZ[I] = 0.;
-        TireState.UnsprungVz[I] = 0.;
-        TireState.UnsprungTireLoadN[I] = 0.;
-        TireState.GravelSinkageM[I] = 0.;
-        TireState.UnsprungInitialized[I] = false;
-        TireState.AssistBrakeDeltaNm[I] = 0.;
         Spin[I] = 0.f;
     }
     if (ContactSim) ContactSim->Invalidate();

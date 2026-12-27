@@ -2280,22 +2280,17 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     return Out;
 }
 
-void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State)
+namespace
 {
-    if (Settings.PhysicsMode == EPhysicsMode::Compat)
-    {
-        State.ResetCompat();
-        return;
-    }
-    State.Reset();
-    // Reset() already configures the GT3-class track setup; only "wet" overlays
-    // wet-track weather conditions on the GT3 package.
-    if (Settings.BrakeMode == TEXT("wet"))
+void ApplyWetOverlayConfig(const FTourSettings& Settings, TourUltra::FVehicleState& State, bool bResetDynamicState)
+{
+    const bool bWantWet = (Settings.BrakeMode == TEXT("wet"));
+    if (bWantWet)
     {
         if (State.Profile.bGT3())
         {
-            // BUG-4: preserve GT3 cast-iron Brembo hardware (380/355 mm), thermal,
-            // aero, disabled launch envelope, and disabled EV regen under wet mode;
+            // BUG-4: preserve GT3 cast-iron Brembo hardware, thermal, aero,
+            // disabled launch envelope, and disabled EV regen under wet mode;
             // overlay only wet-weather grooved compound friction and Bosch M5 wet ABS targets.
             TourBrakeGrip::FCompoundSpec Gt3WetCompound = TourBrakeGrip::FCompoundSpec::WetIntermediate();
             Gt3WetCompound.LoadRefN = State.Compound.LoadRefN;
@@ -2313,8 +2308,11 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
             State.BrakeControllerConfig.Abs.BaseTargetSlip = Gt3WetAbsTargetSlip;
             State.BrakeControllerConfig.Abs.BaseLowSlip = Gt3WetAbsLowSlip;
             State.BrakeControllerConfig.Abs.BaseHighSlip = Gt3WetAbsHighSlip;
-            TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
-                Gt3WetInitialBrakeTempC);
+            if (bResetDynamicState)
+            {
+                TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
+                    Gt3WetInitialBrakeTempC);
+            }
         }
         else
         {
@@ -2327,15 +2325,58 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
             State.BrakeControllerConfig = Profile.Controller;
             State.BrakeControllerConfig.Hardware = Profile.Hardware;
             State.BrakeControllerConfig.Thermal = Profile.Thermal;
-            TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
-                Profile.InitialTempC);
             State.AeroBrakeSpec = Profile.Aero;
-            TourBrakeAero::ResetState(State.AeroBrakeState);
             State.LaunchEnvelope = Profile.Launch;
             State.RegenSpec = Profile.Regen;
-            TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
+            if (bResetDynamicState)
+            {
+                TourBrakeController::ResetState(State.BrakeControllerState, State.BrakeControllerConfig,
+                    Profile.InitialTempC);
+                TourBrakeAero::ResetState(State.AeroBrakeState);
+                TourBrakeDrivetrain::ResetState(State.RegenState, State.RegenSpec);
+            }
         }
     }
+    else if (!bResetDynamicState && State.BrakeControllerConfig.bWetMode)
+    {
+        // Live dry restoration from wet mode without resetting dynamic temperatures/kinematics.
+        if (State.Profile.bGT3())
+        {
+            TourBrakeGrip::FCompoundSpec DryCompound = TourBrakeGrip::FCompoundSpec::PirelliDheGT3();
+            DryCompound.LoadRefN = State.Compound.LoadRefN;
+            DryCompound.LoadSlope = State.Compound.LoadSlope;
+            DryCompound.LoadClampMin = State.Compound.LoadClampMin;
+            DryCompound.LoadClampMax = State.Compound.LoadClampMax;
+            State.Compound = DryCompound;
+            TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+            State.Params.RelaxLatM = State.Compound.RelaxLatM;
+            State.Params.RelaxLongM = State.Compound.RelaxLongM;
+            const TourBrakeController::FControllerConfig DryCfg =
+                TourBrakeController::FControllerConfig::ForGt3Vehicle(State.Profile.VehicleId);
+            State.BrakeControllerConfig.bWetMode = false;
+            State.BrakeControllerConfig.Abs.TargetSlip = DryCfg.Abs.TargetSlip;
+            State.BrakeControllerConfig.Abs.LowSlip = DryCfg.Abs.LowSlip;
+            State.BrakeControllerConfig.Abs.HighSlip = DryCfg.Abs.HighSlip;
+            State.BrakeControllerConfig.Abs.BaseTargetSlip = DryCfg.Abs.BaseTargetSlip;
+            State.BrakeControllerConfig.Abs.BaseLowSlip = DryCfg.Abs.BaseLowSlip;
+            State.BrakeControllerConfig.Abs.BaseHighSlip = DryCfg.Abs.BaseHighSlip;
+        }
+        else
+        {
+            State.Compound = TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
+            TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+            State.Params.RelaxLatM = State.Compound.RelaxLatM;
+            State.Params.RelaxLongM = State.Compound.RelaxLongM;
+            State.BrakeControllerConfig = TourBrakeController::FControllerConfig::GT3Race();
+            State.AeroBrakeSpec = TourBrakeAero::FActiveAeroSpec::GT3Race();
+            State.LaunchEnvelope = TourBrakeGrip::FLaunchEnvelopeSpec::Default();
+            State.RegenSpec = TourBrakeDrivetrain::FRegenSpec::Production();
+        }
+    }
+}
+
+void ApplyLiveAssistAndBrakeConfig(const FTourSettings& Settings, TourUltra::FVehicleState& State)
+{
     const TourBrakeController::EAbsMode TargetAbsMode = Settings.bAbs
         ? TourBrakeController::ParseAbsMode(Settings.AbsMode)
         : TourBrakeController::EAbsMode::Off;
@@ -2364,6 +2405,106 @@ void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State
     State.AssistConfig.LaunchLevel = Settings.bLaunchControl ? 1.0 : 0.0;
     State.bManualShiftMode = Settings.bManualShiftMode;
 }
+}
+
+void InitializePhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State)
+{
+    if (Settings.PhysicsMode == EPhysicsMode::Compat)
+    {
+        State.ResetCompat();
+        return;
+    }
+    State.Reset();
+    // Reset() already configures the GT3-class track setup; only "wet" overlays
+    // wet-track weather conditions on the GT3 package.
+    ApplyWetOverlayConfig(Settings, State, /*bResetDynamicState=*/true);
+    ApplyLiveAssistAndBrakeConfig(Settings, State);
+}
+
+void UpdateLivePhysicsSettings(const FTourSettings& Settings, TourUltra::FVehicleState& State)
+{
+    // P0-2: Mid-session settings edits NEVER call State.Reset() or wipe live
+    // Gear, EngineRpm, TurboBoostNorm, WheelOmega, UnsprungZ/Vz, Thermal3Zone,
+    // BrakeControllerState.Thermal, or BrakeSurfaceState.
+    if (Settings.PhysicsMode == EPhysicsMode::Compat && !State.Profile.bGT3())
+    {
+        State.Combined = TourTire::ECombinedMode::LateralPriority;
+        State.bLongitudinalTransient = false;
+        State.bBrakeV2 = false;
+        State.bAeroGT = false;
+        State.bAssists = false;
+        State.bSurfaceActive = false;
+        State.bSteeringActive = false;
+        State.bPhysicsCompat = true;
+        State.bContactFootprint = false;
+        State.bWheelDynamics = false;
+        State.bUnsprungDynamics = false;
+        State.bRoadRoughnessActive = false;
+        State.bUseTireMF62 = false;
+        State.CombinedLateralYield = 0.;
+        State.ActiveLateralGripScale = 1.;
+        State.BrakeSpec = TourBrakes::FBrakeSpec::ProductionCompat();
+        State.Compound = TourBrakeGrip::FCompoundSpec::RoadPS4S();
+        TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+        State.Params.RelaxLatM = .26;
+        State.Params.RelaxLongM = .03;
+        State.LaunchEnvelope = TourBrakeGrip::FLaunchEnvelopeSpec::Default();
+        State.LaunchEnvelope.bEnabled = false;
+        State.bBrakePackage = false;
+        State.AeroBrakeSpec = TourBrakeAero::FActiveAeroSpec::Baseline();
+        State.BrakeControllerConfig = TourBrakeController::FControllerConfig::Compat();
+        State.AssistConfig = TourAssists::FConfig();
+        State.bBrakeSurfaceActive = false;
+        State.bManualShiftMode = Settings.bManualShiftMode;
+        return;
+    }
+
+    if (State.bPhysicsCompat)
+    {
+        // Live transition from Compat back to Overhaul: rebuild config structs from a
+        // fresh reference state without touching live dynamic state fields.
+        TourUltra::FVehicleState RefState;
+        RefState.ApplyProfile(State.Profile);
+        State.Params = RefState.Params;
+        State.Combined = RefState.Combined;
+        State.bTransient = RefState.bTransient;
+        State.bThermal = RefState.bThermal;
+        State.bLongitudinalTransient = RefState.bLongitudinalTransient;
+        State.bBrakeV2 = RefState.bBrakeV2;
+        State.bAeroGT = RefState.bAeroGT;
+        State.bAssists = RefState.bAssists;
+        State.bSurfaceActive = RefState.bSurfaceActive;
+        State.bSteeringActive = RefState.bSteeringActive;
+        State.bPhysicsCompat = false;
+        State.bContactFootprint = RefState.bContactFootprint;
+        State.bWheelDynamics = RefState.bWheelDynamics;
+        State.bUnsprungDynamics = RefState.bUnsprungDynamics;
+        State.bUseTireMF62 = RefState.bUseTireMF62;
+        State.CombinedLateralYield = RefState.CombinedLateralYield;
+        State.ActiveLateralGripScale = RefState.ActiveLateralGripScale;
+        State.FrontLoadRefN = RefState.FrontLoadRefN;
+        State.RearLoadRefN = RefState.RearLoadRefN;
+        State.BrakeSpec = RefState.BrakeSpec;
+        State.Compound = RefState.Compound;
+        State.LaunchEnvelope = RefState.LaunchEnvelope;
+        State.bBrakePackage = RefState.bBrakePackage;
+        State.AeroBrakeSpec = RefState.AeroBrakeSpec;
+        State.BrakeControllerConfig = RefState.BrakeControllerConfig;
+        State.RegenSpec = RefState.RegenSpec;
+        State.bBrakeSurfaceActive = RefState.bBrakeSurfaceActive;
+        State.AssistConfig = RefState.AssistConfig;
+    }
+
+    State.bThermal = true;
+    State.bSurfaceActive = true;
+    ApplyWetOverlayConfig(Settings, State, /*bResetDynamicState=*/false);
+    ApplyLiveAssistAndBrakeConfig(Settings, State);
+}
+
+void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State)
+{
+    InitializePhysics(Settings, State);
+}
 
 void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Settings,
     TourUltra::FVehicleState& State)
@@ -2372,16 +2513,33 @@ void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Sett
     if (Cli.AssistPreset.IsSet())
     {
         const TourAssists::EPreset Preset = TourAssists::ParsePreset(Cli.AssistPreset.GetValue());
+        // P1-6: Snapshot vehicle-specific geometry and hardware fields before
+        // applying the preset so GT3 wheelbase/track/TC ignition-cut period/wheel
+        // slip sensor are never clobbered by SU7 defaults.
         const bool bWasIce = State.AssistConfig.bIceIgnitionCut;
+        const double SavedWheelbaseM = State.AssistConfig.WheelbaseM;
+        const double SavedTrackM = State.AssistConfig.TrackM;
+        const double SavedTcIgnitionCutPeriodS = State.AssistConfig.TcIgnitionCutPeriodS;
+        const bool bSavedUseWheelSlipSensor = State.AssistConfig.bUseWheelSlipSensor;
+        const double SavedTcMaxCut = State.AssistConfig.TcMaxCut;
+        const bool bPresetChanged = (State.AssistConfig.Preset != int32(Preset));
+
         State.AssistConfig = TourAssists::FConfig::ForPreset(Preset);
+        State.AssistConfig.WheelbaseM = SavedWheelbaseM;
+        State.AssistConfig.TrackM = SavedTrackM;
+        State.AssistConfig.bUseWheelSlipSensor = bSavedUseWheelSlipSensor;
         if (bWasIce)
         {
             State.AssistConfig.bIceIgnitionCut = true;
+            State.AssistConfig.TcMaxCut = SavedTcMaxCut;
             State.AssistConfig.TcSlewUpPerS = TourAssists::Constants::IceTcSlewUpPerS;
             State.AssistConfig.TcSlewDownPerS = TourAssists::Constants::IceTcSlewDownPerS;
-            State.AssistConfig.TcIgnitionCutPeriodS = TourAssists::Constants::IceIgnitionCutPeriodS;
+            State.AssistConfig.TcIgnitionCutPeriodS = SavedTcIgnitionCutPeriodS;
         }
-        State.AssistState.Reset();
+        if (bPresetChanged)
+        {
+            State.AssistState.Reset();
+        }
         if (Preset == TourAssists::EPreset::Wet) State.BrakeControllerConfig.bWetMode = true;
         // Re-apply resolved Settings assist levels so live Settings UI edits win over startup preset.
         State.AssistConfig.TcLevel = Settings.TcLevel;

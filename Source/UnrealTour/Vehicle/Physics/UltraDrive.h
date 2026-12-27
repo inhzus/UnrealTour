@@ -79,9 +79,19 @@ namespace TourUltra
     //   unless genuinely lugging below AutoDownPowerLugRpm (2800 rpm, below the V10 3000 rpm knee).
     inline constexpr double AutoDownLatGBrakeBypass=.16;   // dimensionless active corner-braking bypass threshold
     inline constexpr double AutoDownHysteresisRpm=250.;    // rpm, high-lat-G downshift threshold hysteresis
-    inline constexpr double AutoDownFirstGearRpm=3500.;    // rpm, 2->1 downshift ceiling reserving 1st for launch/hairpins
+    inline constexpr double AutoDownFirstGearRpm=3500.;    // rpm, Huracan GT3 default 2->1 downshift ceiling reserving 1st for launch/hairpins
     inline constexpr double AutoDownThrottleInhibit=.35;   // dimensionless throttle fraction inhibiting exit kickdown
     inline constexpr double AutoDownPowerLugRpm=2800.;     // rpm, power-on severe lugging recovery downshift floor
+    // [Real/Tuned] P0-3 GT3 Reverse gear engagement & overrun engine-braking taper constants:
+    inline constexpr double ReverseEngageMaxSpeedMps=2.5;         // m/s (9.0 km/h), max vehicle speed allowing shift into Reverse (-1)
+    inline constexpr double ForwardFromReverseMaxSpeedMps=2.5;    // m/s (9.0 km/h), max reverse speed allowing shift back into 1st (+1)
+    inline constexpr double EngineBrakeStandstillFadeStartMps=.6; // m/s, speed below which overrun engine braking fades to zero
+    inline constexpr double EngineBrakeStandstillFadeEndMps=2.5;  // m/s, speed above which full overrun engine braking applies
+    inline constexpr double AutoFirstFromNeutralGasThreshold=.05; // dimensionless throttle engaging 1st from Neutral (never Reverse)
+    // [Real/Estimated] P1-7 Xiaomi SU7 Ultra physical CG height & reference aero balance + P1-2 recovery idle floor:
+    inline constexpr double Su7CgHeightM=0.45;                    // m, SU7 Ultra floor-battery static chassis CG height
+    inline constexpr double Su7FrontAeroBalance=0.40;             // dimensionless, SU7 Ultra 40/60 reference downforce split (CopFromFrontM=1.8m)
+    inline constexpr double RecoveryMinGt3IdleRpm=1100.;          // rpm, minimum safe GT3 idle RPM on track recovery
     // [Tuned] Standstill speed below which coasting resets RelaxKappa directly to steady KappaTarget.
     inline constexpr double CoastRelaxResetSpeedMps=1.0;   // m/s, standstill coast relaxation reset ceiling
     // [Tuned] Progressive throttle pedal curve coefficients: Demand(p) = p * (Linear + Quadratic * p).
@@ -139,6 +149,7 @@ namespace TourUltra
     inline constexpr double Porsche992AutoDownBaseRpm = 5250.0;       // RPM, coasting auto-downshift threshold keeping 9,250 RPM flat-6 in 6,000+ RPM corner-exit band [Real/Tuned]
     inline constexpr double Porsche992AutoDownLugRpm = 4350.0;        // RPM, mid-corner lugging floor preventing 3rd-gear trapping in 70-85 km/h hairpins (La Source/Bus Stop) [Real/Tuned]
     inline constexpr double Porsche992AutoDownBrakeRpm = 6250.0;      // RPM, full-braking downshift threshold into 7,000-8,000 RPM flat-6 sweet spot [Real/Tuned]
+    inline constexpr double Porsche992AutoDownFirstGearRpm = 4100.0;  // RPM, 2->1 hairpin downshift ceiling (~54.4 km/h in 2nd, above 3600 power-lug floor) [Real/Tuned]
     inline constexpr double Porsche992AutoDownPowerLugRpm = 3600.0;   // RPM, power-on severe lugging recovery downshift floor for 4.2L flat-6 [Real/Tuned]
     inline constexpr double Porsche992LaunchPreloadRpm = 5300.0;      // RPM, standstill launch hold for 4.2L flat-6 [Estimated]
     inline constexpr double Porsche992LaunchClutchEngageRpm = 4800.0; // RPM, multi-plate carbon launch clutch engagement ceiling matching 6,750 RPM flat-6 torque band [Real/Tuned]
@@ -166,6 +177,7 @@ namespace TourUltra
     inline constexpr double MercedesAmgAutoDownBaseRpm = 3900.0;       // RPM, coasting auto-downshift threshold [Real/Tuned]
     inline constexpr double MercedesAmgAutoDownLugRpm = 3200.0;        // RPM, mid-corner lugging downshift floor [Real/Tuned]
     inline constexpr double MercedesAmgAutoDownBrakeRpm = 4800.0;      // RPM, full-braking downshift threshold into 4,800-6,750 RPM V8 sweet spot [Real/Tuned]
+    inline constexpr double MercedesAmgAutoDownFirstGearRpm = 3050.0;// RPM, 2->1 hairpin downshift ceiling (~54.8 km/h in 2nd, prevents premature 62.8 km/h kickdown) [Real/Tuned]
     inline constexpr double MercedesAmgAutoDownPowerLugRpm = 2650.0;   // RPM, power-on severe lugging recovery downshift floor [Real/Tuned]
     inline constexpr double MercedesAmgLaunchPreloadRpm = 3800.0;      // RPM, standstill launch hold for 6.2L V8 [Estimated]
     inline constexpr double MercedesAmgLaunchClutchEngageRpm = 2900.0; // RPM, crisp launch clutch bite harnessing Bosch MS6.4 1st-gear torque map [Real/Tuned]
@@ -198,6 +210,7 @@ namespace TourUltra
     inline constexpr double BmwM4AutoDownBaseRpm = 3850.0;             // RPM, coasting auto-downshift threshold [Real/Tuned]
     inline constexpr double BmwM4AutoDownLugRpm = 3150.0;              // RPM, mid-corner lugging downshift floor [Real/Tuned]
     inline constexpr double BmwM4AutoDownBrakeRpm = 4700.0;            // RPM, full-braking downshift threshold [Real/Tuned]
+    inline constexpr double BmwM4AutoDownFirstGearRpm = 3050.0;        // RPM, 2->1 hairpin downshift ceiling (~53.3 km/h in 2nd) [Real/Tuned]
     inline constexpr double BmwM4AutoDownPowerLugRpm = 2600.0;         // RPM, power-on severe lugging recovery downshift floor [Real/Tuned]
     inline constexpr double BmwM4LaunchPreloadRpm = 4200.0;            // RPM, standstill launch hold keeping twin-turbos pre-spooled [Estimated]
     inline constexpr double BmwM4LaunchClutchEngageRpm = 3200.0;       // RPM, crisp launch clutch bite keeping twin-turbos spooled [Real/Tuned]
@@ -230,6 +243,7 @@ namespace TourUltra
     inline constexpr double McLaren720SAutoDownBaseRpm = 4200.0;       // RPM, coasting auto-downshift threshold [Real/Tuned]
     inline constexpr double McLaren720SAutoDownLugRpm = 3400.0;        // RPM, mid-corner lugging downshift floor [Real/Tuned]
     inline constexpr double McLaren720SAutoDownBrakeRpm = 5100.0;      // RPM, full-braking downshift threshold [Real/Tuned]
+    inline constexpr double McLaren720SAutoDownFirstGearRpm = 3300.0;// RPM, 2->1 hairpin downshift ceiling (~51.8 km/h in 2nd) [Real/Tuned]
     inline constexpr double McLaren720SAutoDownPowerLugRpm = 2800.0;   // RPM, power-on severe lugging recovery downshift floor [Real/Tuned]
     inline constexpr double McLaren720SLaunchPreloadRpm = 4800.0;      // RPM, standstill launch hold for flat-plane TT V8 [Estimated]
     inline constexpr double McLaren720SLaunchClutchEngageRpm = 5200.0; // RPM, launch clutch engagement ceiling keeping twin-scrolls spooled [Real/Tuned]
@@ -398,6 +412,7 @@ namespace TourUltra
         double AutoDownBaseRpm = 4300.;
         double AutoDownLugRpm = 3500.;
         double AutoDownBrakeRpm = 5250.;
+        double AutoDownFirstGearRpm = TourUltra::AutoDownFirstGearRpm;
         double AutoDownPowerLugRpm = TourUltra::AutoDownPowerLugRpm;
         double LaunchPreloadRpm = 4800.;
         double LaunchClutchEngageRpm = 3400.;
@@ -417,6 +432,7 @@ namespace TourUltra
             T.AutoDownBaseRpm = Porsche992AutoDownBaseRpm;
             T.AutoDownLugRpm = Porsche992AutoDownLugRpm;
             T.AutoDownBrakeRpm = Porsche992AutoDownBrakeRpm;
+            T.AutoDownFirstGearRpm = Porsche992AutoDownFirstGearRpm;
             T.AutoDownPowerLugRpm = Porsche992AutoDownPowerLugRpm;
             T.LaunchPreloadRpm = Porsche992LaunchPreloadRpm;
             T.LaunchClutchEngageRpm = Porsche992LaunchClutchEngageRpm;
@@ -435,6 +451,7 @@ namespace TourUltra
             T.AutoDownBaseRpm = MercedesAmgAutoDownBaseRpm;
             T.AutoDownLugRpm = MercedesAmgAutoDownLugRpm;
             T.AutoDownBrakeRpm = MercedesAmgAutoDownBrakeRpm;
+            T.AutoDownFirstGearRpm = MercedesAmgAutoDownFirstGearRpm;
             T.AutoDownPowerLugRpm = MercedesAmgAutoDownPowerLugRpm;
             T.LaunchPreloadRpm = MercedesAmgLaunchPreloadRpm;
             T.LaunchClutchEngageRpm = MercedesAmgLaunchClutchEngageRpm;
@@ -454,6 +471,7 @@ namespace TourUltra
             T.AutoDownBaseRpm = BmwM4AutoDownBaseRpm;
             T.AutoDownLugRpm = BmwM4AutoDownLugRpm;
             T.AutoDownBrakeRpm = BmwM4AutoDownBrakeRpm;
+            T.AutoDownFirstGearRpm = BmwM4AutoDownFirstGearRpm;
             T.AutoDownPowerLugRpm = BmwM4AutoDownPowerLugRpm;
             T.LaunchPreloadRpm = BmwM4LaunchPreloadRpm;
             T.LaunchClutchEngageRpm = BmwM4LaunchClutchEngageRpm;
@@ -473,6 +491,7 @@ namespace TourUltra
             T.AutoDownBaseRpm = McLaren720SAutoDownBaseRpm;
             T.AutoDownLugRpm = McLaren720SAutoDownLugRpm;
             T.AutoDownBrakeRpm = McLaren720SAutoDownBrakeRpm;
+            T.AutoDownFirstGearRpm = McLaren720SAutoDownFirstGearRpm;
             T.AutoDownPowerLugRpm = McLaren720SAutoDownPowerLugRpm;
             T.LaunchPreloadRpm = McLaren720SLaunchPreloadRpm;
             T.LaunchClutchEngageRpm = McLaren720SLaunchClutchEngageRpm;
@@ -514,7 +533,7 @@ namespace TourUltra
         double RearWheelRadiusM = 0.; // <= 0 uses WheelRadiusM (supports staggered F/R tire radii)
         double WheelbaseM = 3.0;
         double CgFromFrontAxleM = 1.55;
-        double CgHeightM = 0.42; // m, static chassis CG height above road
+        double CgHeightM = Su7CgHeightM; // m, static chassis CG height above road (overridden per GT3 in registry)
         double TrackM = 1.70;
         double FrontAxleM = 1.55, RearAxleM = 1.45; // CG-relative axle offsets
         double HalfTrackM = 0.85;
@@ -970,6 +989,13 @@ namespace TourUltra
             StartHoldVirtualRpm=0.;
             bStartHoldAnchorValid=false;
             StartHoldAnchorM=FVector::ZeroVector;
+            if (!Profile.bGT3())
+            {
+                // P1-7: Ensure SU7 Ultra carries its true floor-battery CG height
+                // (0.45 m -> -5 cm collision offset) and 40/60 reference aero balance.
+                Profile.CgHeightM = Su7CgHeightM;
+                Profile.FrontAeroBalance = Su7FrontAeroBalance;
+            }
             if (Profile.bGT3())
             {
                 // Named Huracan GT3 EVO2 physical tire & brake hardware parameters:
@@ -1115,6 +1141,120 @@ namespace TourUltra
                     break;
                 }
                 AssistState.Reset();
+            }
+        }
+        // P1-2: Atomic track-recovery reset. Clears all transient kinematics,
+        // twin-turbo boost, rev-limiter phase, standing-start hold, active airbrake,
+        // brake pedal/ABS/EBD valve state, and loose-surface gravel debris/lockup timers
+        // while preserving long-horizon race state (tire bulk/carcass temps, wear,
+        // graining, hot pressures, brake rotor/pad/caliper/fluid temperatures, and config).
+        void ResetForTrackRecovery()
+        {
+            Gear=1;
+            PendingGear=1;
+            PendingShiftRequest=0;
+            AdvisoryShiftRequest=0;
+            EngineRpm=Profile.bGT3()
+                ? FMath::Max(RecoveryMinGt3IdleRpm,Profile.IdleRpm)
+                : EvStartHoldDisplayIdleRpm;
+            EngineThrottle=0.;
+            ClutchEngagement=0.;
+            ShiftTimer=0.;
+            ShiftCutTimer=0.;
+            ShiftBlipTimer=0.;
+            ShiftEngageTimer=0.;
+            DownshiftSyncTimer=0.;
+            DownshiftTorqueRampTimer=0.;
+            ShiftCooldown=0.;
+            ManualShiftHoldTimer=0.;
+            BlipThrottle=0.;
+            LimiterPhase=0.;
+            EngineTorqueNm=0.;
+            TurboBoostNorm=0.;
+            LsdLockTorqueNm=0.;
+            LastAxleTorqueNm=0.;
+            bLimiterActive=false;
+            bOverRevProtected=false;
+            bStartHold=false;
+            StartHoldVirtualRpm=0.;
+            bStartHoldAnchorValid=false;
+            StartHoldAnchorM=FVector::ZeroVector;
+
+            AeroPitchRad=0.;
+            AeroRollRad=0.;
+            AeroYawRad=0.;
+            AeroDraft=0.;
+            LastAxleFxFrontN=0.;
+            LastAxleFxRearN=0.;
+            AssistState.Reset();
+            AssistYawRateRad=0.;
+            AssistSteerRad=0.;
+            AssistSideslipRad=0.;
+            AssistLateralAccelMps2=0.;
+            AssistYawAccelRadS2=0.;
+            AssistRollRad=0.;
+            AssistSteerRateRadS=0.;
+            AssistDownforceN=0.;
+            AssistLastYawRateRad=0.;
+            AssistLastSteerRad=0.;
+            bAssistInputsInitialized=false;
+            AssistRegenScale=1.;
+
+            TourBrakeAero::ResetState(AeroBrakeState);
+
+            // Reset brake pedal, ABS valves/slip filters, EBD trims & regen blend
+            // while preserving BrakeControllerState.Thermal[0..3] rotor/pad/fluid temps.
+            BrakeControllerState.Pedal=TourBrakeController::FPedalState{};
+            BrakeControllerState.Pedal.AssistScale=1.;
+            BrakeControllerState.Pedal.bInitialized=true;
+            for (int32 I=0; I<4; ++I)
+            {
+                BrakeControllerState.Abs[I]=TourBrakeController::FAbsWheelState{};
+                BrakeControllerState.Abs[I].Scale=1.;
+                BrakeControllerState.Abs[I].TargetSlip=BrakeControllerConfig.Abs.TargetSlip;
+                BrakeControllerState.Abs[I].FeedForward=1.;
+                BrakeControllerState.Abs[I].bInitialized=true;
+            }
+            BrakeControllerState.Ebd.FrontShare=BrakeControllerConfig.Ebd.BaseFrontShare;
+            BrakeControllerState.Ebd.FrontLeftTrim=0.;
+            BrakeControllerState.Ebd.RearLeftTrim=0.;
+            BrakeControllerState.Ebd.bInitialized=true;
+            BrakeControllerState.RegenBlend.Handoff=BrakeControllerConfig.Regen.bEnabled ? 0. : 1.;
+            BrakeControllerState.RegenBlend.BlendScale=BrakeControllerConfig.Regen.bEnabled ? 0. : 1.;
+            BrakeControllerState.RegenBlend.bInitialized=true;
+            BrakeState.PressureFront=0.;
+            BrakeState.PressureRear=0.;
+            for (int32 I=0; I<4; ++I) BrakeState.AbsScale[I]=1.;
+
+            // Clear gravel/grass debris and transient lock timers (preserve Flatspot wear).
+            BrakeSurfaceState.Debris=0.;
+            BrakeSurfaceState.Spread=0.;
+            for (int32 I=0; I<4; ++I)
+            {
+                BrakeSurfaceState.WheelDebris[I]=0.;
+                BrakeSurfaceState.LockTime[I]=0.;
+            }
+
+            // Clear transient wheel, unsprung, and relaxation slips (preserve tire thermal/wear).
+            for (int32 I=0; I<4; ++I)
+            {
+                Tire[I].RelaxKappa=0.;
+                Tire[I].RelaxAlpha=0.;
+                WheelOmega[I]=0.;
+                WheelSlipMeasured[I]=0.;
+                WheelSlideScale[I]=1.;
+                WheelDynInitialized[I]=false;
+                WheelDriveTorqueRequestNm[I]=0.;
+                WheelLockTime[I]=0.;
+                WheelSpinTime[I]=0.;
+                WheelLocked[I]=false;
+                WheelSpinning[I]=false;
+                UnsprungZ[I]=0.;
+                UnsprungVz[I]=0.;
+                UnsprungTireLoadN[I]=0.;
+                GravelSinkageM[I]=0.;
+                UnsprungInitialized[I]=false;
+                AssistBrakeDeltaNm[I]=0.;
             }
         }
         // Switch to a vehicle profile and rebuild all profile-dependent state.

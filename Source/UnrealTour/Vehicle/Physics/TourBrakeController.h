@@ -59,6 +59,14 @@ namespace TourBrakeController
         inline constexpr double AbsYawSideslipFullRad = 0.180;     // rad (~10.3 deg), full rear stability tightening sideslip
         inline constexpr double AbsYawOversteerRearTightenFrac = 0.18;  // dimensionless, up to -18% rear slip tightening under oversteer
 
+        // [Real] P1-9 Vented FIA GT3 cast-iron brake rotor dimensions (Brembo / AP Racing / Alcon):
+        // 36 mm front / 32 mm rear vented rotors with 0.62 effective solid-volume fraction
+        // (internal curved cooling vanes), preventing carbon-ceramic 44 mm / 1.0 solid-disc
+        // volume from inflating cast-iron rotor mass to ~30.7 kg.
+        inline constexpr double Gt3CastIronFrontThicknessM = 0.036;   // m, 36 mm FIA GT3 vented front cast-iron rotor thickness [Real]
+        inline constexpr double Gt3CastIronRearThicknessM = 0.032;    // m, 32 mm FIA GT3 vented rear cast-iron rotor thickness [Real]
+        inline constexpr double Gt3CastIronVentilationFactor = 0.62;  // dimensionless, vented vane-core solid volume fraction [Real/Estimated]
+
         // [Real] FIA GT3 Huracan GT3 EVO2 Brembo cast-iron brake hardware, 61% front bias & Bosch M5 ABS:
         // 380 mm F / 355 mm R grey cast-iron rotors (carbon-ceramic banned by FIA GT3 regs),
         // Pagid RSL29 / Brembo sintered race pads, 6-piston F / 4-piston R calipers, 112 bar dual-master.

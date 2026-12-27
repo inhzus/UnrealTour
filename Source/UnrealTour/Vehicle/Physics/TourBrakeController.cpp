@@ -195,6 +195,12 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
     FControllerConfig C = GT3Race();
     C.Hardware.Front.Disc.Material = TourBrakeHardware::EDiscMaterial::CastIron;
     C.Hardware.Rear.Disc.Material = TourBrakeHardware::EDiscMaterial::CastIron;
+    // P1-9: Authentic vented FIA GT3 cast-iron rotor dimensions (36 mm F / 32 mm R,
+    // 0.62 vane-core ventilation factor) instead of inherited 44/40 mm solid CCB volume.
+    C.Hardware.Front.Disc.ThicknessM = Constants::Gt3CastIronFrontThicknessM;
+    C.Hardware.Rear.Disc.ThicknessM = Constants::Gt3CastIronRearThicknessM;
+    C.Hardware.Front.Disc.VentilationFactor = Constants::Gt3CastIronVentilationFactor;
+    C.Hardware.Rear.Disc.VentilationFactor = Constants::Gt3CastIronVentilationFactor;
     C.Hardware.Master.bBrakeByWire = false;
     C.Pedal.bBrakeAssist = false;
     C.Abs.bUseWheelSlipSensor = true;
@@ -439,6 +445,12 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
         break;
     }
     }
+    // P1-9: Synchronize master cylinder front share and EBD bounds with each GT3's
+    // per-vehicle Ebd configuration so non-EBD / direct EvaluateCorner paths use
+    // authentic vehicle bias (57.5%..64.5%) instead of stale 66.8%.
+    C.Hardware.Master.FrontShare = C.Ebd.BaseFrontShare;
+    C.Hardware.Master.EbdMinShare = C.Ebd.MinFrontShare;
+    C.Hardware.Master.EbdMaxShare = C.Ebd.MaxFrontShare;
     return C;
 }
 

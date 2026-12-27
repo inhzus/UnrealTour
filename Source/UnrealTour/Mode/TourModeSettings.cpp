@@ -59,12 +59,12 @@ void ATourDriver::ApplyPhysicsSettings(bool bLog)
     if (bGT3)
     {
         EffectiveSettings.PhysicsMode = TourSettings::EPhysicsMode::Overhaul;
-        TireState.Profile = TourVehicleRegistry::MakeProfile(Vehicle());
     }
-    // Single source of truth for both SU7 Ultra and Huracan GT3 (syncs live GT3
-    // wet WetIntermediate compound + Gt3WetAbsTargetSlip, monotonic ABS scaling,
-    // TC1/TC2, authentic GT3 ESC default, and manual/auto gearbox mode).
-    TourSettings::ApplyPhysics(EffectiveSettings, TireState);
+    // P1-7: Always populate TireState.Profile unconditionally for ALL 6 vehicles
+    // (Xiaomi SU7 Ultra + all 5 GT3s) before InitializePhysics().
+    TireState.Profile = TourVehicleRegistry::MakeProfile(Vehicle());
+    // Single source of truth for SU7 Ultra and all 5 GT3s (session init / ReturnToGrid).
+    TourSettings::InitializePhysics(EffectiveSettings, TireState);
     if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) TireState.bContactFootprint = false;
     TireState.bRoadRoughnessActive = !bStraight && !bStraightTest &&
         TourRoadRoughness::ShouldEnableRoadRoughness(false, bPhysicsCompat);
@@ -135,7 +135,39 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     const bool bPhysicsChanged = bStartup || !Previous || !Previous->PhysicsEquals(Settings);
     if (bPhysicsChanged)
     {
-        ApplyPhysicsSettings(!bSettingsRuntimeApplied);
+        auto ApplyLivePhysics = [](ATourDriver& Driver)
+        {
+            // P0-2: Mid-session settings changes update ONLY config fields, preserving
+            // live Gear, EngineRpm, TurboBoostNorm, WheelOmega, UnsprungZ/Vz, Thermal3Zone,
+            // BrakeControllerState.Thermal, and BrakeSurfaceState.
+            Driver.bPhysicsCompat = (Driver.Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat) && !Driver.bGT3;
+            TourSettings::FTourSettings EffectiveSettings = Driver.Settings;
+            if (Driver.bGT3)
+            {
+                EffectiveSettings.PhysicsMode = TourSettings::EPhysicsMode::Overhaul;
+            }
+            TourSettings::UpdateLivePhysicsSettings(EffectiveSettings, Driver.TireState);
+            if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) Driver.TireState.bContactFootprint = false;
+            Driver.TireState.bRoadRoughnessActive = !Driver.bStraight && !Driver.bStraightTest &&
+                TourRoadRoughness::ShouldEnableRoadRoughness(false, Driver.bPhysicsCompat);
+            TourSettings::ApplyCliAssistOverrides(Driver.SettingsCli, Driver.Settings, Driver.TireState);
+            Driver.bBrakeAssistAid = Driver.Settings.bBrakeAssist;
+            Driver.GripScale = Driver.Settings.GripScale;
+            const bool bAbsEnabledLive = !Driver.bPhysicsCompat && Driver.TireState.BrakeControllerConfig.Abs.bEnabled &&
+                Driver.TireState.BrakeControllerConfig.Abs.Mode != TourBrakeController::EAbsMode::Off;
+            Driver.Powertrain.AbsMode = bAbsEnabledLive ? 1 : 0;
+            Driver.Powertrain.AbsLevel = bAbsEnabledLive ? int32(Driver.TireState.BrakeControllerConfig.Abs.Mode) : 0;
+            Driver.Powertrain.bEbdEnabled = !Driver.bPhysicsCompat && Driver.TireState.BrakeControllerConfig.Ebd.bEnabled;
+        };
+
+        if (bStartup)
+        {
+            ApplyPhysicsSettings(!bSettingsRuntimeApplied);
+        }
+        else
+        {
+            ApplyLivePhysics(*this);
+        }
         if (!bStartup && !bMenu)
         {
             RebuildSharedBrakePlan();
@@ -145,7 +177,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             {
                 if (!IsValid(Car) || Car == this) continue;
                 Car->Settings = Settings;
-                Car->ApplyPhysicsSettings(false);
+                ApplyLivePhysics(*Car);
                 if (Car->Racer && AutoLapGoal == 0)
                 {
                     TourDrive::FVehicleEnvelope Env;

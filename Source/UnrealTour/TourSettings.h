@@ -370,12 +370,21 @@ namespace TourSettings
     inline constexpr double Gt3WetAbsHighSlip = 0.135;      // dimensionless, GT3 wet ABS high-slip dump onset
     inline constexpr double Gt3WetInitialBrakeTempC = 60.0; // C, wet formation-lap cast-iron rotor temperature
 
-    // Apply physics/brake/assist settings to the persistent vehicle state.
+    // Session-init physics setup: resets dynamic vehicle state and applies all
+    // profile-dependent physics/brake/assist settings (session init / ReturnToGrid).
     // Active defaults leave FVehicleState identical to FVehicleState::Reset().
+    void InitializePhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State);
+    // Mid-session live settings update: updates ONLY configuration fields
+    // (AssistConfig, BrakeControllerConfig ABS/EBD/wet config, bManualShiftMode,
+    // bThermal, bSurfaceActive, etc.) WITHOUT calling State.Reset(), preserving
+    // live Gear, EngineRpm, TurboBoostNorm, WheelOmega, UnsprungZ/Vz, Thermal3Zone,
+    // BrakeControllerState.Thermal, and BrakeSurfaceState.
+    void UpdateLivePhysicsSettings(const FTourSettings& Settings, TourUltra::FVehicleState& State);
+    // Compatibility wrapper delegating to InitializePhysics() for existing callers/tests.
     void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State);
     // Apply Step 3 CLI assist extras (preset internals, ABS mode, EBD per-wheel,
     // launch mode, wetness, wheel dynamics/sensor) while respecting resolved
-    // Settings and leaving Compat untouched.
+    // Settings, preserving per-vehicle geometry/hardware, and leaving Compat untouched.
     void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Settings,
         TourUltra::FVehicleState& State);
 

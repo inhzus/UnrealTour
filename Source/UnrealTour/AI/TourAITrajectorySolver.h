@@ -57,6 +57,7 @@ namespace TourAI
             double TargetOffsetM = 0.0;
             double TargetTrackLateralM = 0.0;
             bool bUseTrackCenterlineLat = false;
+            bool bSideBySide = false;
             double BlendRateMps = 2.5;
             double DirtyAirDownforceScale = 1.0;
             FAITireThermalSnapshot Thermal;

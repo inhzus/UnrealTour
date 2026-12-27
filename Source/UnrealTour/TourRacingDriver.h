@@ -221,6 +221,8 @@ struct FRacecraftInput
     bool bUseTrackCenterlineLat = false;
     // True when actively running a passing/defending/side-by-side offset.
     bool bActive = false;
+    // True when longitudinally overlapped 2-wide / 3-wide with a rival (Item 329 Wave 4C).
+    bool bSideBySide = false;
     // True when actively executing a committed passing play (O1/O2/O3/O4) or leading a side-by-side duel,
     // authorizing short-term physics-legal tire/brake utilization push (gated strictly on cool tires & CBF).
     bool bCommittedAttack = false;

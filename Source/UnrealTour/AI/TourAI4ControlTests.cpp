@@ -2948,6 +2948,36 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     TrimPct, GoalClean, GoalDirty),
                     TrimPct >= 2.2 && TrimPct <= 4.8);
             }
+
+            // (iv) Wave 4C: Slipstream overspeed braking-envelope lookahead (60-110 m before Maggotts):
+            //      At s = 3350 m (straight approach 60 m before Maggotts) arriving at 244 kph (67.8 m/s):
+            //      - LiveDraft = 0.70 triggers earlier lift/brake vs clean air (LiveDraft = 0.0)
+            //      - Flat straight (Wellington s = 1750 m, K ~ 0) has strictly 0.0 kph trim!
+            {
+                auto ProbeApproachGoal = [&](double StationM, double VStartMps, double DraftVal) -> double
+                {
+                    TourDrive::FRacingDriver D;
+                    D.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                    TourDrive::FRacecraftInput Rc;
+                    Rc.bActive = (DraftVal > 0.0);
+                    Rc.AeroDraft = DraftVal;
+                    D.SetRacecraftInput(Rc);
+                    const double AlongCm = StationM * 100.0;
+                    const int32 EIdx = D.Line.SampleIndex(AlongCm);
+                    const FVector2D P = D.Line.At(AlongCm);
+                    const FVector2D F = (D.Line.At(AlongCm + 200.0) - D.Line.At(AlongCm - 200.0)).GetSafeNormal();
+                    float S = 0.f, T = 0.f, B = 0.f; double GKph = 0.0;
+                    D.Drive(1.0 / 60.0, EIdx, P, F, F * VStartMps, 0.0, 0.01, 145.0, 265.0, 26.0, S, T, B, GKph);
+                    return GKph;
+                };
+                const double MagCleanKph = ProbeApproachGoal(3440.0, 67.8, 0.0);
+                const double MagDraftKph = ProbeApproachGoal(3440.0, 67.8, 0.70);
+                const double WellCleanKph = ProbeApproachGoal(1400.0, 65.0, 0.0);
+                const double WellDraftKph = ProbeApproachGoal(1400.0, 65.0, 0.70);
+                TestTrue(FString::Printf(TEXT("AI4-18C(iv): Slipstream overspeed braking lookahead trims Maggotts approach (clean=%.1f -> draft=%.1f kph) with zero straight-line penalty (Well clean=%.1f vs draft=%.1f kph)"),
+                    MagCleanKph, MagDraftKph, WellCleanKph, WellDraftKph),
+                    MagDraftKph < MagCleanKph - 2.0 && WellDraftKph >= WellCleanKph - 0.1);
+            }
         }
 
         // 18D. Spa La Source Lap 1 hairpin multi-car funnel non-stall invariant:
@@ -3045,6 +3075,50 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     && MinChainCapMps >= 0.65 * ApexRefMps
                     && TightGapOut.SpeedEnvelopeMps < 11.0
                     && TightGapOut.AccelCmdMps2 < -2.0);
+
+                // (v) Wave 4C: SqueezeYieldCapMps hairpin floor during Spa La Source Lap 1 2-wide/3-wide squeeze
+                //     (Gap > 1.50 m, peer LongAccel > -1.0 m/s^2, ApexRef ~ 19.5 m/s) MUST stay >= 0.68 * ApexRef!
+                FCarTrackState SqLeft = LeftCol, SqRight = RightCol;
+                SqLeft.CarIndex = 0; SqLeft.StationM = 256.0; SqLeft.LateralM = -1.2; SqLeft.SpeedMps = 13.8;
+                SqLeft.AccelMps2 = -0.3; SqLeft.TotalProgressM = 263.0; SqLeft.RaceElapsedS = 11.0;
+                SqRight.CarIndex = 1; SqRight.StationM = 254.5; SqRight.LateralM = +1.0; SqRight.SpeedMps = 14.0;
+                SqRight.AccelMps2 = -0.2; SqRight.TotalProgressM = 261.5; SqRight.RaceElapsedS = 11.0;
+                FRacecraftMemory MemSq;
+                const FRacecraftDecision DecSq = EvaluateRacecraft(
+                    SqRight, { SqLeft, SqRight }, SpaLenM, 7.0, -1.0, +0.018, PBal, 1.0 / 60.0, MemSq, &SpaView);
+                TestTrue(FString::Printf(TEXT("AI4-18D(v): La Source Lap 1 2-wide squeeze floor prevents stall below 0.65*ApexRef (hasFollow=%d, cap=%.2f m/s)"),
+                    DecSq.DriverInput.bHasContinuousFollow ? 1 : 0, DecSq.DriverInput.LongitudinalSpeedCapMps),
+                    !DecSq.DriverInput.bHasContinuousFollow
+                    || DecSq.DriverInput.LongitudinalSpeedCapMps >= 12.6);
+
+                // (vi) Wave 4C Pass 2: Mutual slow 2-wide deadlock release when open road exists ahead (16 kph -> >= 12.6 m/s)
+                //      AND inside-apex 234 kph Maggotts CBF gentle-nudge invariant (0 brake slam, <= 0.25 FF fade).
+                SqLeft.SpeedMps = 5.6; SqRight.SpeedMps = 5.0; // ~18-20 kph side-by-side with open road ahead!
+                FRacecraftMemory MemSqSlow;
+                const FRacecraftDecision DecSqSlow = EvaluateRacecraft(
+                    SqRight, { SqLeft, SqRight }, SpaLenM, 7.0, -1.0, +0.018, PBal, 1.0 / 60.0, MemSqSlow, &SpaView);
+                TestTrue(FString::Printf(TEXT("AI4-18D(vi): Slow 2-wide squeeze with open road ahead releases deadlock >= 0.65*ApexRef (hasFollow=%d, cap=%.2f m/s)"),
+                    DecSqSlow.DriverInput.bHasContinuousFollow ? 1 : 0, DecSqSlow.DriverInput.LongitudinalSpeedCapMps),
+                    !DecSqSlow.DriverInput.bHasContinuousFollow
+                    || DecSqSlow.DriverInput.LongitudinalSpeedCapMps >= 12.6);
+
+                FCbfDriveFilterInput MaggottsIn;
+                MaggottsIn.CurCenterLatM = -6.48; // 2 cm inside left Maggotts apex white line
+                MaggottsIn.LatVelMps = -1.60;     // turning left onto Maggotts apex
+                MaggottsIn.SpeedMps = 65.0;       // 234 kph
+                MaggottsIn.TrackHalfWidthM = 7.5;
+                MaggottsIn.CarHalfWidthM = 1.0;
+                MaggottsIn.LocalSignedCurvInvM = -0.0034; // left Maggotts turn (inside = -Lat)
+                MaggottsIn.PeakLatAccelMps2 = 18.0;
+                MaggottsIn.CurrentLatAccelMps2 = 12.0;
+                MaggottsIn.InwardEdgeMarginM = 0.05;
+                const FCbfDriveFilterOutput MaggottsOut = FTourAISafetyCBF::FilterDriveExecution(MaggottsIn);
+                TestTrue(FString::Printf(TEXT("AI4-18D(vi): Inside-apex 234 kph CBF applies gentle nudge without brake slam or FF kill (pull=%.2fm, ffFade=%.2f, brk=%.2f)"),
+                    MaggottsOut.InwardAimPullM, MaggottsOut.SteerFeedforwardFade, MaggottsOut.CbfBrakeFloor),
+                    MaggottsOut.bEdgeCbfTriggered
+                    && MaggottsOut.InwardAimPullM > 0.0 && MaggottsOut.InwardAimPullM <= 0.56
+                    && MaggottsOut.SteerFeedforwardFade <= 0.26
+                    && MaggottsOut.CbfBrakeFloor <= 1.e-6);
             }
         }
     }

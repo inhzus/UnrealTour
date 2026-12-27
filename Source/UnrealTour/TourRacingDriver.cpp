@@ -101,8 +101,11 @@ namespace RearFlashStabilityCal
     inline constexpr double SteerRateMinScale = 0.40;
     // [Physical] 1/deg C: mild cornering goal-speed trim strictly above 132 C preventing hot-rear outer-edge washouts.
     inline constexpr double HotRearCornerGoalSlopePerC = 0.0014;
-    // [Dimensionless] lower floor on hot-rear cornering goal-speed scale.
-    inline constexpr double HotRearCornerGoalMinScale = 0.93;
+    // [Physical] deg C: severe rear-flash threshold (142 C) adding progressive linked-corner thermal margin (Wave 4C).
+    inline constexpr double SevereFlashOnsetC = 142.0;
+    inline constexpr double SevereFlashCornerSlopePerC = 0.0032;
+    // [Dimensionless] lower floor on hot-rear cornering goal-speed scale (matches ~-15% MF6.2 rear grip loss at 170+ C).
+    inline constexpr double HotRearCornerGoalMinScale = 0.84;
 }
 
 // Named SI calibration constants for universal high-speed rear-slip yaw-damping margin (Item 327 Wave 2).
@@ -148,8 +151,17 @@ namespace SlipstreamBrakeCal
     inline constexpr double OverspeedOnsetMps = 1.0;
     // [Dimensionless] usable fraction of physical Car.BrakeCapacityN(V)/Car.Mass for straight approach envelope.
     inline constexpr double BrakeMarginScale = 0.78;
-    // [Physical] m: forward preview distances along Line capturing straight-line slipstream braking zones.
-    inline constexpr double LookaheadDistancesM[] = { 14.0, 24.0, 36.0, 50.0, 68.0, 88.0 };
+    // [Dimensionless] minimum live aerodynamic draft engaging high-aero corner braking-envelope lookahead (Wave 4C).
+    inline constexpr double DirtyAirLookaheadMinDraft = 0.10;
+    // [Physical] m/s: approach pace proximity margin so dirty-air corner lookahead engages only when
+    // actually at/above corner-approach speed (never prematurely braking standing-start launch packs).
+    inline constexpr double DirtyAirLookaheadPaceMarginMps = 0.50;
+    // [Dimensionless] coupled entry decel fraction for high-aero sweepers (Maggotts, Pouhon, 130R) where
+    // trailing cars arriving +15 kph hot in slipstream start decelerating ~12-18 m earlier before turn-in
+    // purely from physical dirty-air target scaling without hurting straight-line top speed or launch T1.
+    inline constexpr double HighAeroEntryDecelFrac = 0.78;
+    // [Physical] m: forward preview distances along Line capturing 60-110 m slipstream high-aero braking zones.
+    inline constexpr double LookaheadDistancesM[] = { 16.0, 28.0, 44.0, 62.0, 82.0, 108.0 };
 }
 
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
@@ -2663,10 +2675,21 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             ? CenterHalfWidthsM[LookIdx] : (Line.HalfWidth * .01);
         const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * .01);
         const double CenterLatVelMps = Velocity | Right(Here.Tangent);
-        const bool bRacecraftGuard = bCommandingOffLineCorridor || FMath::Abs(CurrentLateralOffsetM) > 0.15;
-        const double GuardInwardMarginM = bRacecraftGuard
+        // Only apply the extra RacecraftSteerGuardInwardMarginM when actively pushing FURTHER outward than
+        // the legal TUMFTM racing line itself, and never tighten the CBF margin past the racing line's own
+        // white-line clearance (prevents false +2 m outward yanks on Maggotts/Becketts/Degner inside apexes!).
+        const bool bOnPlanSide = (CurCenterLatM * HerePlanOffM > 0.0);
+        const double PlanEdgeClearanceM = FMath::Max(
+            LateralControlCalibration::FreeAirSteerGuardInwardMarginM,
+            (HereCenterHalfW - Car.HalfWidth) - FMath::Abs(HerePlanOffM));
+        const bool bRacecraftGuard = bCommandingOffLineCorridor
+            && (!bOnPlanSide || (FMath::Abs(CurCenterLatM) > FMath::Abs(HerePlanOffM) + 0.15));
+        const double RawGuardMarginM = bRacecraftGuard
             ? LateralControlCalibration::RacecraftSteerGuardInwardMarginM
             : LateralControlCalibration::FreeAirSteerGuardInwardMarginM;
+        const double GuardInwardMarginM = bOnPlanSide
+            ? FMath::Min(RawGuardMarginM, PlanEdgeClearanceM)
+            : RawGuardMarginM;
         const double LookGuardLimitM = FMath::Max(1.0, LookCenterHalfW - Car.HalfWidth - GuardInwardMarginM);
 
         TourAI::FCbfDriveFilterInput CbfDriveIn;
@@ -3014,16 +3037,21 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double LiveDraft = ActiveRacecraft.bActive ? FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.) : 0.;
     const double DirtyAirDownforceScale = 1.0 - TourAI::Gt3DraftNetDownforceLoss * LiveDraft;
 
-    // Straight-line kinetic-energy slipstream overspeed braking anticipation (Wave 2 + Wave 3 fix):
-    // Strictly restricted to straight-line approach (LocalCurvNow < 0.0035 m^-1) with genuine
-    // slipstream/dirty-air overspeed ((LiveDraft > 0.05 || DirtyAirLoss > 0.02) && V > VPlan + 1.0).
-    // NEVER fires mid-corner or on clean-air/lead cars! Uses smooth speed-budget scaling
-    // V_corner * sqrt(1 - DirtyAirLatLoss) instead of injecting abrupt mid-apex step decels.
+    // Straight-line kinetic-energy slipstream overspeed braking anticipation (Wave 2 + Wave 3 + Wave 4C):
+    // Strictly restricted to straight-line approach (LocalCurvNow < 0.0035 m^-1) with genuine slipstream/dirty-air.
+    // Inside BrakingWindowM (16..108 m ahead), when LiveDraft > 0.10, scales Speed[LookIdx] by
+    // ComputeDirtyAirCornerSpeedScale(LiveDraft, Speed[LookIdx], K[LookIdx], VertK[LookIdx]) so cars arriving
+    // +15 kph hot in tow lift/brake ~15-25 m earlier before Maggotts, Pouhon, and 130R while keeping strictly
+    // 0 impact on clean air, solo laps, valley-compressed Eau Rouge, and straight-line top speed!
     const double DirtyAirLoss = 1.0 - DirtyAirDownforceScale;
+    const bool bSlipstreamOverspeedNow = (LiveDraft > SlipstreamBrakeCal::DraftOnset || DirtyAirLoss > SlipstreamBrakeCal::DirtyAirLossOnset)
+        && (V > VPlan + SlipstreamBrakeCal::OverspeedOnsetMps);
+    const bool bDirtyAirCornerLookaheadNow = (LiveDraft > SlipstreamBrakeCal::DirtyAirLookaheadMinDraft)
+        && (V > DirtyAirCornerBudgetCal::SpeedOnsetMps)
+        && (V >= VPlan - SlipstreamBrakeCal::DirtyAirLookaheadPaceMarginMps);
     if (Car.bGT3 && ActiveRacecraft.bActive
         && LocalCurvNow < SlipstreamBrakeCal::MaxStraightApproachCurvInvM
-        && (LiveDraft > SlipstreamBrakeCal::DraftOnset || DirtyAirLoss > SlipstreamBrakeCal::DirtyAirLossOnset)
-        && V > VPlan + SlipstreamBrakeCal::OverspeedOnsetMps)
+        && (bSlipstreamOverspeedNow || bDirtyAirCornerLookaheadNow))
     {
         const double SafeBrkDecelMps2 = FMath::Max(6.0,
             (Car.BrakeCapacityN(FMath::Max(15.0, V)) / FMath::Max(100.0, Car.Mass))
@@ -3040,11 +3068,22 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             const double VertKFut = bHasPlanSamples
                 ? FMath::Lerp(SharedPlan.Samples[FutEdge].VerticalCurvInvM, SharedPlan.Samples[FutNext].VerticalCurvInvM, FutFrac)
                 : 0.0;
-            const double DirtyFutScale = (LiveDraft > SlipstreamBrakeCal::DraftOnset)
+            const double DirtyFutScale = (LiveDraft > SlipstreamBrakeCal::DirtyAirLookaheadMinDraft)
                 ? ComputeDirtyAirCornerSpeedScale(LiveDraft, VFut, KFut, VertKFut)
                 : 1.0;
+            // On pure straights (DirtyFutScale >= 0.998), skip unless actually overspeeding VPlan.
+            if (!bSlipstreamOverspeedNow && DirtyFutScale >= 0.998)
+            {
+                continue;
+            }
             const double VTgtFut = VFut * DirtyFutScale;
-            const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * SafeBrkDecelMps2 * LookD);
+            const double HighAeroFutW = TourAI::SmoothStepRange(
+                DirtyAirCornerBudgetCal::CurvOnsetInvM, DirtyAirCornerBudgetCal::CurvFullInvM, KFut)
+                * TourAI::SmoothStepRange(
+                    DirtyAirCornerBudgetCal::SpeedOnsetMps, DirtyAirCornerBudgetCal::SpeedFullMps, VFut);
+            const double EffApproachDecelMps2 = SafeBrkDecelMps2
+                * FMath::Lerp(1.0, SlipstreamBrakeCal::HighAeroEntryDecelFrac, HighAeroFutW);
+            const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * EffApproachDecelMps2 * LookD);
             if (VSafeHere < OverspeedSafeCapMps)
             {
                 OverspeedSafeCapMps = VSafeHere;
@@ -3096,6 +3135,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.TargetOffsetM = TargetLateralOffsetM;
         SolveIn.TargetTrackLateralM = bCommandingOffLineCorridor ? CurrentTrackLateralM : 0.0;
         SolveIn.bUseTrackCenterlineLat = bCommandingOffLineCorridor;
+        SolveIn.bSideBySide = ActiveRacecraft.bSideBySide;
         SolveIn.BlendRateMps = LateralOffsetBlendRateMps;
         SolveIn.DirtyAirDownforceScale = DirtyAirDownforceScale;
         SolveIn.Thermal = EffectiveThermal;
@@ -3170,12 +3210,21 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     // straights keep 100% V10 pull & authentic slipstream tow while corners smoothly conserve rubber.
     const double CornerThermalBlend = TourAI::SmoothStepRange(0.0020, 0.0060, LocalCurv);
     const double EffectiveThermalPaceScale = FMath::Lerp(1.0, ThermalPaceScale, CornerThermalBlend);
-    // Strictly inactive below 132 C (0.000 s/lap solo impact): gently trims corner target speed
-    // when rear flash skin exceeds 132 C so hot rear slicks never wash off outer grass lips.
+    // Strictly inactive below 132 C (0.000 s/lap solo impact): trims corner target speed physically
+    // via MF6.2 sqrt(RearGripScale) and progressive flash margin above 142 C so overheated rear slicks
+    // cool smoothly instead of snapping into 189 C spin-outs in linked S-bends (Dunlop, Becketts, Rivage).
+    const double SevereFlashExcessC = bRearFlashHot
+        ? FMath::Max(0.0, EffectiveThermal.RearMaxFlashC - RearFlashStabilityCal::SevereFlashOnsetC) : 0.0;
+    const double ThermalPhysRearSpeedScale = bRearFlashHot
+        ? FMath::Sqrt(FMath::Clamp(EffectiveThermal.RearGripScale, 0.70, 1.0)) : 1.0;
     const double HotRearCornerGoalScale = (bRearFlashHot && CornerThermalBlend > 1.e-4)
         ? FMath::Lerp(1.0,
-            FMath::Clamp(1.0 - RearFlashStabilityCal::HotRearCornerGoalSlopePerC
-                * (EffectiveThermal.RearMaxFlashC - RearFlashStabilityCal::FlashOnsetC),
+            FMath::Clamp(
+                FMath::Min(ThermalPhysRearSpeedScale,
+                    1.0
+                    - RearFlashStabilityCal::HotRearCornerGoalSlopePerC
+                        * (EffectiveThermal.RearMaxFlashC - RearFlashStabilityCal::FlashOnsetC)
+                    - RearFlashStabilityCal::SevereFlashCornerSlopePerC * SevereFlashExcessC),
                 RearFlashStabilityCal::HotRearCornerGoalMinScale, 1.0),
             CornerThermalBlend)
         : 1.0;

@@ -1138,10 +1138,59 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
             if (SqueezeYieldCapMps > 0.0)
             {
+                // Wave 4C: Apply the same 0.68 * ApexRef hairpin crawl floor to SqueezeYieldCapMps
+                // when longitudinal gap to any inline car ahead > 1.50 m and peer LongAccel > -1.0 m/s^2
+                // so Spa La Source Lap 1 2-wide/3-wide squeezes never stall to 16.8 kph!
+                using namespace ManeuverDetail::FollowControlCal;
+                const double SqueezeApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > MinCircuitApexFloorMps)
+                    ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
+                const bool bSqueezeHairpinZone = bLap1HairpinSurvival
+                    || (AbsUpcomingKSide >= InlineHairpinCrawlMinCurvInvM)
+                    || (SqueezeApexRefMps <= InlineHairpinCrawlMaxApexMps);
+                double MinInlineAheadGapM = 999.0;
+                double MinInlineAheadSpeedMps = 999.0;
+                double MinInlineAheadAccMps2 = 0.0;
+                for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
+                {
+                    const FNeighborPrediction& Nb = Field.Neighbors[NIdx];
+                    if (Nb.InitialDsM <= 0.0 || Nb.CarIndex == ClosestSide->CarIndex) continue;
+                    const double AheadCombW = Ego.HalfWidthM + Nb.HalfWidthM;
+                    if (FMath::Abs(Nb.InitialDnM) < AheadCombW + 0.60)
+                    {
+                        if (Nb.InitialBumperGapArcM < MinInlineAheadGapM)
+                        {
+                            MinInlineAheadGapM = Nb.InitialBumperGapArcM;
+                            MinInlineAheadSpeedMps = Nb.SpeedMps;
+                            MinInlineAheadAccMps2 = Nb.FilteredAccelMps2;
+                        }
+                    }
+                }
                 const double SideAccLpf = SidePred.FilteredAccelMps2;
+                const bool bDoorContactRiskNow = (AbsDnSide < SideCombW + FrenetLatticeCal::SqueezeDoorContactPadM);
+                // Gate the 0.68 * ApexRef squeeze crawl floor on ACTUAL inline-ahead clearance + peer not hard-braking
+                // (never on ClosestSide's own speed, which caused 2-wide mutual deadlocks at 16-20 kph with 15 m open
+                // road ahead, while preserving 100% braking/door-rub separation when actively braking into a hairpin!).
+                const bool bInlineRoadClearOrRolling = (MinInlineAheadGapM > 8.0)
+                    || ((MinInlineAheadGapM > InlineHairpinCrawlMinGapM)
+                        && (MinInlineAheadAccMps2 > InlineHairpinCrawlLeadAccMps2 || (bLap1ZipperCompact && MinInlineAheadGapM > InlineHairpinCrawlCompactGapM))
+                        && (MinInlineAheadSpeedMps >= InlineHairpinCrawlMinLeadFrac * SqueezeApexRefMps));
+                const bool bSqueezeFloorActive = bSqueezeHairpinZone
+                    && !bDoorContactRiskNow
+                    && (SqueezeApexRefMps <= InlineHairpinCrawlMaxApexMps)
+                    && bInlineRoadClearOrRolling
+                    && (SideAccLpf > InlineHairpinCrawlLeadAccMps2);
+                if (bSqueezeFloorActive)
+                {
+                    SqueezeYieldCapMps = FMath::Max(SqueezeYieldCapMps, InlineHairpinCrawlApexFrac * SqueezeApexRefMps);
+                }
+
                 const double SideYieldRefAcc = FMath::Clamp(SideAccLpf * 0.55, -7.0, 0.0);
                 SpeedCapMps = SqueezeYieldCapMps;
                 FollowAccelCmd = SideYieldRefAcc + 1.45 * (SqueezeYieldCapMps - Ego.SpeedMps);
+                if (bSqueezeFloorActive && Ego.SpeedMps <= SqueezeYieldCapMps + 0.5)
+                {
+                    FollowAccelCmd = FMath::Max(FollowAccelCmd, InlineHairpinCrawlHoldGainPerS * (SqueezeYieldCapMps - Ego.SpeedMps));
+                }
                 FollowLaneW = 1.0;
                 LeadAccel = SideAccLpf;
                 GapErr = -1.0;

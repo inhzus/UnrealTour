@@ -345,30 +345,50 @@ FCbfDriveFilterOutput FTourAISafetyCBF::FilterDriveExecution(const FCbfDriveFilt
     }
 
     // Apply minimal inward aim correction from whichever barrier is violated.
+    // On the INSIDE apex of a corner (CurCenterLatM * LocalSignedCurvInvM > 0, |K| > 0.0020),
+    // never yank +2.85 m outward, kill 100% corner curvature feedforward, or slam heavy CBF brakes
+    // (which launches high-speed 230 kph cars off the outside of Maggotts/Becketts!); apply only a
+    // gentle kerb-clearance nudge while preserving full hard white-line CBF on outside edges & straights.
     const double OutwardVelMps = FMath::Max(0.0, EdgeSign * Input.LatVelMps);
+    const bool bOnInsideOfCorner = (AbsK > InsideCornerCbfMinCurvInvM)
+        && ((Input.CurCenterLatM * Input.LocalSignedCurvInvM) > 0.0);
     if (HTrack < 0.0)
     {
         const double ViolationM = -HTrack;
-        // Exact CBF inward pullback combining barrier violation and outward velocity-arrest gain
-        // (enforces h_dot + gamma*h >= 0 to stop extreme outward spins strictly inside the white line!).
-        Out.InwardAimPullM = -EdgeSign * FMath::Clamp(ViolationM * 2.60 + OutwardVelMps * 0.45, 0.0, 2.85);
-        Out.SteerFeedforwardFade = FMath::Clamp((ViolationM + OutwardVelMps * 0.12) / 0.45, 0.0, 1.0);
         Out.bEdgeCbfTriggered = true;
-
-        // Smooth proportional throttle trim + friction-circle-safe CBF braking ONLY when genuinely
-        // drifting outward past the white-line barrier (eliminates Suzuka T6 192 C rear-spin exit washout;
-        // strictly neutral 1.0 / 0.0 on clean solo laps and parallel straight overtakes inside asphalt!).
-        const double SafeEdgeDistM = FMath::Max(0.5, Input.TrackHalfWidthM - Input.CarHalfWidthM);
-        const double PastAsphaltM = FMath::Abs(Input.CurCenterLatM) - SafeEdgeDistM;
-        if (PastAsphaltM > 0.0 || (ViolationM > 0.12 && OutwardVelMps > 0.65))
+        if (bOnInsideOfCorner)
         {
-            const double Threat = FMath::Max(PastAsphaltM, (ViolationM - 0.12) * 0.65);
-            Out.ThrottleScale = FMath::Clamp(1.0 - 1.25 * Threat, 0.08, 1.0);
+            Out.InwardAimPullM = -EdgeSign * FMath::Clamp(ViolationM * 1.85 + OutwardVelMps * 0.30, 0.0, InsideCornerCbfMaxPullM);
+            Out.SteerFeedforwardFade = FMath::Clamp(ViolationM / 0.55, 0.0, InsideCornerCbfMaxFfFade);
+            const double SafeEdgeDistM = FMath::Max(0.5, Input.TrackHalfWidthM - Input.CarHalfWidthM);
+            const double PastAsphaltM = FMath::Abs(Input.CurCenterLatM) - SafeEdgeDistM;
+            if (PastAsphaltM > InsideCornerCbfPastAsphaltTrimStartM)
+            {
+                Out.ThrottleScale = FMath::Clamp(1.0 - 0.85 * (PastAsphaltM - InsideCornerCbfPastAsphaltTrimStartM), 0.45, 1.0);
+            }
         }
-        if (PastAsphaltM > 0.05 || (ViolationM > 0.18 && OutwardVelMps > 0.55))
+        else
         {
-            const double BrakeSeverity = FMath::Max(PastAsphaltM - 0.02, (ViolationM - 0.16) * 0.85);
-            Out.CbfBrakeFloor = FMath::Clamp(BrakeSeverity * 0.82, 0.0, 0.65) * FMath::Max(0.35, Out.FrictionCircleBrakeCap);
+            // Exact CBF inward pullback combining barrier violation and outward velocity-arrest gain
+            // (enforces h_dot + gamma*h >= 0 to stop extreme outward spins strictly inside the white line!).
+            Out.InwardAimPullM = -EdgeSign * FMath::Clamp(ViolationM * 2.60 + OutwardVelMps * 0.45, 0.0, 2.85);
+            Out.SteerFeedforwardFade = FMath::Clamp((ViolationM + OutwardVelMps * 0.12) / 0.45, 0.0, 1.0);
+
+            // Smooth proportional throttle trim + friction-circle-safe CBF braking ONLY when genuinely
+            // drifting outward past the white-line barrier (eliminates Suzuka T6 192 C rear-spin exit washout;
+            // strictly neutral 1.0 / 0.0 on clean solo laps and parallel straight overtakes inside asphalt!).
+            const double SafeEdgeDistM = FMath::Max(0.5, Input.TrackHalfWidthM - Input.CarHalfWidthM);
+            const double PastAsphaltM = FMath::Abs(Input.CurCenterLatM) - SafeEdgeDistM;
+            if (PastAsphaltM > 0.0 || (ViolationM > 0.12 && OutwardVelMps > 0.65))
+            {
+                const double Threat = FMath::Max(PastAsphaltM, (ViolationM - 0.12) * 0.65);
+                Out.ThrottleScale = FMath::Clamp(1.0 - 1.25 * Threat, 0.08, 1.0);
+            }
+            if (PastAsphaltM > 0.05 || (ViolationM > 0.18 && OutwardVelMps > 0.55))
+            {
+                const double BrakeSeverity = FMath::Max(PastAsphaltM - 0.02, (ViolationM - 0.16) * 0.85);
+                Out.CbfBrakeFloor = FMath::Clamp(BrakeSeverity * 0.82, 0.0, 0.65) * FMath::Max(0.35, Out.FrictionCircleBrakeCap);
+            }
         }
     }
     else if (HKerb < 0.0)
@@ -784,10 +804,43 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         {
             const bool bOtherOnLeft = (ClosestSide->LateralM < Ego.LateralM)
                 || (FMath::IsNearlyEqual(ClosestSide->LateralM, Ego.LateralM, 0.05) && Ego.CarIndex > ClosestSide->CarIndex);
+            // Physical lateral closing-velocity stopping-distance door buffer (Item 329 Wave 4C):
+            // Active during post-launch cornering (TotalProgressM >= 450 m && |K| >= 0.0045) where
+            // rapid racing-line swings (Rivage, Suzuka Esses, Luffield) converge 2-wide cars; strictly
+            // 0.000 m on standing-start grids and clean parallel straights!
+            const double MaxCornerKNow = FMath::Max(AbsUpcomingKSide, Input.NearCurvAbs);
+            const bool bCornerSideSwipeRisk = (Input.TotalProgressM >= CornerSideSwipeMinProgressM)
+                && (Ego.SpeedMps >= CornerSideSwipeMinSpeedMps)
+                && (MaxCornerKNow >= CornerSideSwipeMinCurvInvM)
+                && (MaxCornerKNow < CornerSideSwipeMaxCurvInvM);
+            const double SideLatVelMps = (bCornerSideSwipeRisk && Field.ClosestSideIdx != INDEX_NONE)
+                ? Field.Neighbors[Field.ClosestSideIdx].LateralVelMps : 0.0;
+            const double SideClosingLatMps = bCornerSideSwipeRisk
+                ? FMath::Max(0.0, bOtherOnLeft ? (SideLatVelMps - Ego.LateralVelMps) : (Ego.LateralVelMps - SideLatVelMps))
+                : 0.0;
+            const double LatStopPadM = FMath::Clamp(
+                (SideClosingLatMps * SideClosingLatMps) / (2.0 * SideBySideLatDecelMps2)
+                + SideBySideClosingTimeS * SideClosingLatMps,
+                0.0, SideBySideMaxClosingPadM);
+            const double DynMinLatSpacingM = MinLatSpacingM + LatStopPadM;
             ParallelLat = bOtherOnLeft
-                ? FMath::Max(Input.PlannedLineLatM, ClosestSide->LateralM + MinLatSpacingM)
-                : FMath::Min(Input.PlannedLineLatM, ClosestSide->LateralM - MinLatSpacingM);
-            ParallelLat = FMath::Clamp(ParallelLat, -SafeHalfW, SafeHalfW);
+                ? FMath::Max(Input.PlannedLineLatM, ClosestSide->LateralM + DynMinLatSpacingM)
+                : FMath::Min(Input.PlannedLineLatM, ClosestSide->LateralM - DynMinLatSpacingM);
+            // Wave 4C: Lap 1 tight-hairpin 2-wide/3-wide asphalt inset >= 0.90 m (Spa La Source <= 90 kph apex;
+            // gated past launch grid > 180 m and strictly on true tight hairpins K >= 0.014 or MinApex <= 25 m/s
+            // so fast sweeping Lap 1 T1s like Silverstone Abbey & Suzuka T1 keep full grid width!).
+            const bool bTightHairpinZone = (C0 && C0->MinApexSpeedMps <= Lap1TightHairpinMaxApexMps)
+                || (Input.TotalProgressM >= Lap1HairpinExitMinProgressM
+                    && Input.TotalProgressM < Lap1HairpinExitMaxProgressM
+                    && Ego.SpeedMps <= Lap1HairpinExitMaxSpeedMps
+                    && (Horizon.bTightHairpinAhead || Input.NearCurvAbs >= Lap1HairpinExitMinCurvInvM));
+            const bool bLap1HairpinInset = bLap1HairpinSurvival && bTightHairpinZone
+                && (Input.TotalProgressM >= Lap1HairpinExitMinProgressM
+                    || AssignedSlot == ELaneSlot::Outside
+                    || (InsideSign != 0 && ParallelLat * InsideSign < 0.0));
+            const double ParBoundM = bLap1HairpinInset
+                ? FMath::Max(1.5, SafeHalfW - Lap1HairpinOuterInsetM) : SafeHalfW;
+            ParallelLat = FMath::Clamp(ParallelLat, -ParBoundM, ParBoundM);
 
             // Check 3-wide outer/rear axle threat approaching a corner.
             for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
@@ -1287,6 +1340,18 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const double DistToApexDef = C0 ? C0->DistToApexM : 190.0;
         const double DistToExitDef = C0 ? C0->DistToExitM : 220.0;
         const double DefBound = FMath::Max(1.5, SafeHalfW - 0.15);
+        // Wave 4C: High-aero S-bend C5 defense guard (Maggotts/Becketts, Pouhon, 130R, Suzuka Esses):
+        // Prevents leaders from pulling +4.5 m off-line defending inside 180-235 kph high-aero corners
+        // (MinApexSpeedMps >= 36 m/s = 130 kph), while preserving 100% of heavy braking-zone defenses!
+        constexpr double DefenseHighAeroMinSpeedMps = 50.0; // m/s (180 kph)
+        constexpr double DefenseHighAeroLatG        = 1.30; // g
+        constexpr double DefenseHighAeroDistM       = 85.0; // m before corner entry
+        constexpr double DefenseHighAeroMinApexMps  = 36.0; // m/s (130 kph; excludes braking zones <= 115 kph)
+        const bool bHighAeroSBendDefenseGuard = Input.bHasTrackSamples
+            && (Ego.SpeedMps >= DefenseHighAeroMinSpeedMps)
+            && C0 && (C0->DistToEntryM <= DefenseHighAeroDistM)
+            && (C0->PeakAeroLatG >= DefenseHighAeroLatG)
+            && (C0->MinApexSpeedMps >= DefenseHighAeroMinApexMps);
 
         // D3: ExitProtectionDefense & Smooth Inside-Apex Defense Blending (Item 328 Wave 3):
         // Instead of dropping C5 at DistToApex <= 28 m and snapping back across the track toward outside
@@ -1305,11 +1370,13 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
         // Smooth inside-apex turn-in & cornering arc for ANY committed inside defender (DistToApex <= 32 m -> DistToExit > 8 m).
         const bool bSmoothInsideApexBlend = !bRearQuarterThreat && !bBlockedAheadForDefend && !bLap1ZipperFunnel
+            && !bHighAeroSBendDefenseGuard
             && C0 && bHasCommittedDefense && bAlreadyOnInside
             && (BestBehindGapM >= 3.5 && BestBehindGapM <= 28.0)
             && (DistToApexDef <= DefenseApexBlendStartDistM)
             && (DistToExitDef > DefenseApexReleaseExitDistM);
         const bool bCanD3 = !bRearQuarterThreat && !bBlockedAheadForDefend && !bLap1ZipperFunnel
+            && !bHighAeroSBendDefenseGuard
             && BestBehindGapM >= 4.0 && BestBehindGapM < 20.0
             && C0 && (C0ExitScoreDef >= 0.42 || (C0BrakeEnergyDef >= 550.0 && Input.DefendMovesUsedThisStraight >= 1))
             && DistToEntryDef <= 75.0 && DistToExitDef > DefenseApexReleaseExitDistM
@@ -1319,7 +1386,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         // hold straight on the committed inside corridor (DeltaLat == 0.0 -> 100% FIA legal!),
         // handing off seamlessly into bSmoothInsideApexBlend at DistToApexDef <= 32 m with ZERO snap-back!
         const bool bHoldCommittedDefenseInBrake = bBrakingHardLock
-            && !bRearQuarterThreat && !bLap1ZipperFunnel
+            && !bRearQuarterThreat && !bLap1ZipperFunnel && !bHighAeroSBendDefenseGuard
             && (Input.DefendMovesUsedThisStraight >= 1)
             && ((Ego.LateralM - Input.PlannedLineLatM) * InsideSign >= 1.00)
             && (BestBehindGapM >= 3.5 && BestBehindGapM <= 28.0)
@@ -1375,6 +1442,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         }
         else if (!bBrakingHardLock && !bRearQuarterThreat && !bBlockedAheadForDefend
             && !bLap1ZipperFunnel && !bLap1HairpinSurvival && !Horizon.bHighSpeedSweeperAhead
+            && !bHighAeroSBendDefenseGuard
             && BestBehindGapM >= 4.0 && BestBehindGapM <= 32.0 && Ego.AccelMps2 > -1.0
             && Input.NearCurvAbs < 0.0055)
         {

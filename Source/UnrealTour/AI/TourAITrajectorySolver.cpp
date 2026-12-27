@@ -121,6 +121,17 @@ namespace TrajectorySolverDetail
         inline constexpr double CleanAirMaxCurvRatio = 1.03;
         // [Physical] dimensionless: minimum speed floor (98.5% of V_opt) for gentle C6 wake-escape lines.
         inline constexpr double CleanAirMinSpeedFrac = 0.985;
+        // [Physical] Linked S-bend 2-wide lateral-speed conservation & rear flash thermal margin (Item 329 Wave 4C):
+        // Prevents 190 C+ rear-flash snap-oversteer in Suzuka Esses/Dunlop, Becketts, and Spa Rivage while
+        // remaining strictly 0 in solo/cool-tire laps (RearMaxFlashC <= 145 C) and on straights.
+        inline constexpr double SideBySideLinkedCurvOnsetInvM  = 0.0055; // 1/m: linked S-bend onset (R <= 182 m)
+        inline constexpr double SideBySideLinkedCurvFullInvM   = 0.0110; // 1/m: full 2-wide conservation (R <= 91 m)
+        inline constexpr double SideBySideLinkedWarmFlashOnC   = 112.0;  // deg C: warm-tire onset (0 on cold launch T1)
+        inline constexpr double SideBySideLinkedWarmFlashFullC = 128.0;  // deg C: full 2-wide S-bend conservation
+        inline constexpr double SideBySideLinkedLatUseTrim     = 0.045;  // dimensionless: -4.5% lateral grip (~-2.3% speed)
+        inline constexpr double RearFlashConservationOnsetC    = 145.0;  // deg C: hot rear-flash conservation onset
+        inline constexpr double RearFlashConservationSlopePerC = 0.0018; // 1/deg C: proportional grip margin above 145 C
+        inline constexpr double RearFlashConservationMaxTrim   = 0.10;   // dimensionless: max thermal grip conservation
     }
 
     static FCriticalSection GLineBasisCacheMutex;
@@ -342,6 +353,39 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                     OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::CleanAirMinSpeedFrac);
             }
             MinApexV = FMath::Min(MinApexV, LocalLimit);
+        }
+
+        // Wave 4C: Linked S-bend 2-wide lateral-speed conservation & >145 C rear flash thermal margin.
+        if (bRoadCurves)
+        {
+            using namespace TrajectorySolverDetail::TrajectorySolverCal;
+            const double WarmTireW = Input.Thermal.bValid
+                ? SmoothStepRange(SideBySideLinkedWarmFlashOnC, SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC)
+                : 0.0;
+            const double SbsLinkedW = Input.bSideBySide
+                ? (SmoothStepRange(SideBySideLinkedCurvOnsetInvM, SideBySideLinkedCurvFullInvM, AbsOptK) * WarmTireW)
+                : 0.0;
+            const double RearFlashExcessC = Input.Thermal.bValid
+                ? FMath::Max(0.0, Input.Thermal.RearMaxFlashC - RearFlashConservationOnsetC)
+                : 0.0;
+            const double FlashTrim = FMath::Min(
+                RearFlashConservationMaxTrim, RearFlashExcessC * RearFlashConservationSlopePerC);
+            const double ConserveTrim = SideBySideLinkedLatUseTrim * SbsLinkedW + FlashTrim;
+            if (ConserveTrim > 1.e-4)
+            {
+                const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, 0.85, 1.0));
+                const double ConserveV = OptSpeed[I] * ConserveScale * ThermalSpeedScale;
+                if (LocalLimit < 119.0)
+                {
+                    LocalLimit = FMath::Min(LocalLimit * ConserveScale, ConserveV);
+                }
+                else
+                {
+                    bHasTighterArcAhead = true;
+                    LocalLimit = ConserveV;
+                }
+                MinApexV = FMath::Min(MinApexV, LocalLimit);
+            }
         }
         VLim[I] = LocalLimit;
 

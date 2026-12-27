@@ -97,6 +97,30 @@ namespace TourAI
         inline constexpr double SafeRejoinRearGapM            = 6.50; // m: rear-gap window holding lane after pass completion
         inline constexpr double SideBySideHairpinExtraClearM  = 0.62; // m: swept-body clearance for 2-wide hairpins (|K| > 0.012)
         inline constexpr double SideBySideCornerExtraClearM   = 0.28; // m: swept-body clearance for 2-wide corners (|K| > 0.0055)
+        // [Physical] 2-wide lateral closing-velocity stopping-distance door buffer (Item 329 Wave 4C):
+        // Prevents corner-exit side-swipes (Rivage, Suzuka Esses, Luffield) when racing line swings rapidly across
+        // an overlapped rival, while adding strictly 0.000 m when cars run cleanly parallel (SideClosingLatMps == 0).
+        inline constexpr double SideBySideLatDecelMps2        = 7.0;  // m/s^2: lateral arrest authority for door stopping buffer
+        inline constexpr double SideBySideClosingTimeS        = 0.22; // s: preview horizon for lateral closing velocity
+        inline constexpr double SideBySideMaxClosingPadM      = 1.60; // m: cap on dynamic lateral closing door buffer
+        inline constexpr double CornerSideSwipeMinCurvInvM    = 0.0045;// 1/m: corner curvature onset for closing-velocity door buffer
+        inline constexpr double CornerSideSwipeMaxCurvInvM    = 0.0190;// 1/m: exclude tight hairpins (Village/La Source > 0.020, already covered by SideBySideHairpinExtraClearM)
+        inline constexpr double CornerSideSwipeMinSpeedMps    = 22.0;  // m/s (~79 kph): speed floor for momentum-driven corner-exit side-swipes
+        inline constexpr double CornerSideSwipeMinProgressM   = 450.0; // m: post-T1 launch progress engaging closing-velocity door buffer
+        // [Physical] Lap 1 tight-hairpin 2-wide/3-wide exit asphalt margin (Spa La Source <= 90 kph apex; Item 329 Wave 4C).
+        inline constexpr double Lap1HairpinOuterInsetM        = 0.90; // m: exit asphalt inset inside white line
+        inline constexpr double Lap1TightHairpinMaxApexMps    = 25.0; // m/s (~90 kph): excludes fast sweeping Lap 1 T1s (Suzuka T1)
+        inline constexpr double Lap1HairpinExitMinProgressM   = 180.0;// m: past standing-start launch grid before applying exit inset
+        inline constexpr double Lap1HairpinExitMaxProgressM   = 450.0;// m: Lap 1 post-apex exit coverage through La Source exit
+        inline constexpr double Lap1HairpinExitMaxSpeedMps    = 32.0; // m/s (~115 kph): tight hairpin exit speed cap
+        inline constexpr double Lap1HairpinExitMinCurvInvM    = 0.014;// 1/m: true tight-hairpin curvature (excludes Abbey 0.004 / Suzuka T1 0.006)
+        // [Physical] Inside-apex white-line CBF gentle nudge bounds (Item 329 Wave 4C):
+        // On the inside apex of a corner (CurCenterLatM * LocalSignedCurvInvM > 0), never yank +2.85 m outward,
+        // kill 100% corner curvature feedforward, or slam -16 m/s^2 brakes (which launches cars off the outside of Maggotts!).
+        inline constexpr double InsideCornerCbfMinCurvInvM         = 0.0020; // 1/m: corner curvature threshold
+        inline constexpr double InsideCornerCbfMaxPullM            = 0.55;   // m: gentle outward kerb-clearance nudge
+        inline constexpr double InsideCornerCbfMaxFfFade           = 0.25;   // dimensionless: preserve >= 75% corner curvature FF
+        inline constexpr double InsideCornerCbfPastAsphaltTrimStartM = 0.45; // m: only trim throttle if deeply past inside edge
 
         // [Physical] m/s^3 reference lateral jerk normalization for dimensionless C^2 smoothness cost
         // (calibrated to crisp 3.0 m / 1.55 s GT3 quintic lane change RMS jerk ~20 m/s^3).

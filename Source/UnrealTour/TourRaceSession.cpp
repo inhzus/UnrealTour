@@ -1334,6 +1334,7 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.bHasContinuousFollow = ManPlan.bHasContinuousFollow;
     Out.DriverInput.State = uint8(LegacyState);
     Out.DriverInput.bActive = ManPlan.bActive;
+    Out.DriverInput.bSideBySide = ManPlan.bSideBySide;
     Out.DriverInput.bCommittedAttack = ManPlan.bCommittedAttack;
     Out.DriverInput.ThermalPaceScale = Horizon.ThermalPaceScale;
     Out.DriverInput.ThermalGripConservatism = Horizon.ThermalGripConservatism;

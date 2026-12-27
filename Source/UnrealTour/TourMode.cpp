@@ -4,14 +4,17 @@
 #include "Menu/TourMenuStage.h"
 #include "Menu/TourMenuUI.h"
 #include "Rendering/TourLookDev.h"
+#include "Track/CircuitCollisions.h"
 #include "Track/TourTrack.h"
 #include "Vehicle/TourCarBody.h"
 #include "Vehicle/TourVehicleRegistry.h"
+#include "Vehicle/Physics/TourCollisionModel.h"
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -151,6 +154,7 @@ ATourDriver::ATourDriver()
     Chassis->SetAngularDamping(float(TourContact::DefaultAngularDampingPerS));
     Chassis->SetLinearDamping(.008f);
     Chassis->SetUseCCD(true);
+    Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
     // Optional welded offset collision hull (disabled/unwelded for centered SU7,
     // welded at +34.5 cm forward with bContributeToMass=false for Huracan GT3).
     ChassisCollider = CreateDefaultSubobject<UBoxComponent>(TEXT("ChassisCollider"));
@@ -158,6 +162,7 @@ ATourDriver::ATourDriver()
     ChassisCollider->InitBoxExtent(FVector(1., 1., 1.));
     ChassisCollider->SetSimulatePhysics(false);
     ChassisCollider->BodyInstance.bAutoWeld = true;
+    ChassisCollider->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
     ChassisCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Follow"));
     Camera->SetupAttachment(Chassis);
@@ -618,9 +623,15 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
         ? CarSpec.CollisionExtentCm
         : TourVehicleRegistry::DefaultSU7CollisionExtentCm;
     const FVector OffsetCm = CarSpec.CollisionCenterOffsetCm;
+    if (!ChassisPhysMat)
+    {
+        ChassisPhysMat = TourTrackCollision::CreateCarChassisPhysMat(this);
+    }
     // Keep Chassis centered at actor CG origin with exact vehicle extents so Chaos
     // mass/inertia and GetScaledBoxExtent() stay exact for every subsystem.
     Chassis->SetBoxExtent(ExtentCm, false);
+    Chassis->SetPhysMaterialOverride(ChassisPhysMat);
+    Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
     Chassis->BodyInstance.InertiaTensorScale =
         TourVehicle::FSuspensionSpec::ForVehicle(CarSpec.Model).InertiaTensorScale;
     if (ChassisCollider && !OffsetCm.IsNearlyZero(1.e-3))
@@ -634,6 +645,7 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
         Chassis->BodyInstance.UnWeld(&ChassisCollider->BodyInstance);
         ChassisCollider->SetRelativeLocation(OffsetCm);
         ChassisCollider->SetBoxExtent(ExtentCm, false);
+        ChassisCollider->SetPhysMaterialOverride(ChassisPhysMat);
         if (UBodySetup* ColliderSetup = ChassisCollider->GetBodySetup())
         {
             for (FKBoxElem& Elem : ColliderSetup->AggGeom.BoxElems)
@@ -642,7 +654,10 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
         ChassisCollider->SetCollisionProfileName(TEXT("PhysicsActor"));
         ChassisCollider->SetUseCCD(true);
         ChassisCollider->SetNotifyRigidBodyCollision(true);
+        ChassisCollider->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
         ChassisCollider->RecreatePhysicsState();
+        ChassisCollider->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
+        Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
         Chassis->BodyInstance.UpdateMassProperties();
     }
     else
@@ -652,9 +667,12 @@ void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEn
         {
             Chassis->BodyInstance.UnWeld(&ChassisCollider->BodyInstance);
             ChassisCollider->SetRelativeLocation(FVector::ZeroVector);
+            ChassisCollider->SetPhysMaterialOverride(ChassisPhysMat);
+            ChassisCollider->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
             ChassisCollider->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         }
         Chassis->SetCollisionProfileName(TEXT("PhysicsActor"));
+        Chassis->BodyInstance.SetMaxDepenetrationVelocity(TourCollisionModel::CarMaxDepenetrationVelCmS);
         Chassis->BodyInstance.UpdateMassProperties();
     }
 }

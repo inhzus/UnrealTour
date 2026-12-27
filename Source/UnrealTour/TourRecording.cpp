@@ -6,6 +6,7 @@
 #include "Vehicle/Physics/TourPhysicsCore.h"
 #include "Vehicle/Physics/TourSuspensionGeometry.h"
 #include "Vehicle/Physics/TourAero.h"
+#include "Vehicle/Physics/TourCollisionModel.h"
 #include "Vehicle/Physics/TourSurface.h"
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Components/BoxComponent.h"
@@ -21,7 +22,6 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
         !FMath::IsFinite(Impulse.X) || !FMath::IsFinite(Impulse.Y) || !FMath::IsFinite(Impulse.Z))
         return;
     const bool bSolidBarrier = TourTrackCollision::IsSolidBarrier(OtherComp);
-    const bool bTyreBarrier = TourTrackCollision::IsTyreBarrier(OtherComp);
     const bool bKnockableProp = TourTrackCollision::IsKnockableProp(OtherComp);
     const bool bIsChassisComp = (MyComp == Chassis || (ChassisCollider && MyComp == ChassisCollider));
     const double WorldNowSec = GetWorld() ? GetWorld()->GetTimeSeconds() : Time;
@@ -227,34 +227,20 @@ void ATourDriver::NotifyHit(UPrimitiveComponent* MyComp, AActor* Other, UPrimiti
             }
         }
     }
-    // Active TourSurface barrier coupling: regulate tyre-barrier energy
-    // absorption and Armco/structure sliding friction when pre-impact velocity
-    // is recoverable from the reported impulse. Knockable props are excluded.
-    if (MyComp==Chassis && bSolidBarrier && bUltra && TireState.bSurfaceActive)
+    // Wave 1A: Physics-Thread OnContactModification_Internal + OnPostSolve_Internal in
+    // FTourContactBatchCallback now owns all ContactSim barrier restitution, friction,
+    // horizontal normal flattening, CG-height contact pull, rotational compliance, and
+    // vertical/roll stability bounds (retiring the legacy post-hoc Game-Thread ReflectBarrier
+    // velocity overwrite). Keep a bounded stability fallback strictly for non-ContactSim cars,
+    // properly gated on bIsChassisComp (fixing the welded GT3 ChassisCollider bypass).
+    if (bIsChassisComp && bSolidBarrier && !ContactSim.IsValid() && Chassis && Chassis->IsSimulatingPhysics())
     {
-        const double CarMass = FMath::Max(1., double(Chassis->GetMass()) > 100. ? double(Chassis->GetMass()) : TourUltra::FSpec::Mass);
-        const FVector VPost=Chassis->GetPhysicsLinearVelocity()*.01;
-        const FVector DeltaV=Impulse/CarMass*.01;
-        const FVector VPre=VPost-DeltaV;
-        const FVector N=Normal.GetSafeNormal();
-        const double Vn=VPre|N;
-        if (Vn<-.5 && N.SizeSquared()>1.e-8 &&
-            FMath::IsFinite(VPre.X)&&FMath::IsFinite(VPre.Y)&&FMath::IsFinite(VPre.Z))
+        FVector VelCmS = Chassis->GetPhysicsLinearVelocity();
+        FVector AngVelRadS = Chassis->GetPhysicsAngularVelocityInRadians();
+        if (TourCollisionModel::ApplyPostSolveStabilityEnvelope(VelCmS, AngVelRadS, GetActorQuat(), /*bHasBarrierContact=*/true))
         {
-            const TourTrackCollision::FBarrierImpactSpec& Spec =
-                bTyreBarrier ? TourTrackCollision::TyreImpactSpec : TourTrackCollision::HardWallImpactSpec;
-            const auto Reflected=TourSurface::ReflectBarrier(VPre,N,CarMass,Spec.Restitution,Spec.Friction);
-            if (FMath::IsFinite(Reflected.Velocity.X)&&FMath::IsFinite(Reflected.Velocity.Y)&&
-                FMath::IsFinite(Reflected.Velocity.Z))
-            {
-                Chassis->SetPhysicsLinearVelocity(Reflected.Velocity*100.);
-                if (Vn < -1.5)
-                {
-                    const FVector AngVel = Chassis->GetPhysicsAngularVelocityInRadians();
-                    if (FMath::IsFinite(AngVel.X) && FMath::IsFinite(AngVel.Y) && FMath::IsFinite(AngVel.Z))
-                        Chassis->SetPhysicsAngularVelocityInRadians(AngVel * Spec.AngularDampScale);
-                }
-            }
+            Chassis->SetPhysicsLinearVelocity(VelCmS);
+            Chassis->SetPhysicsAngularVelocityInRadians(AngVelRadS);
         }
     }
 }

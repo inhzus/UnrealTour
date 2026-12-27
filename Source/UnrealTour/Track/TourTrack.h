@@ -87,6 +87,7 @@ public:
     const TArray<TObjectPtr<UPrimitiveComponent>>& GetKnockableProps() const { return KnockableProps; }
     UPhysicalMaterial* GetTyreBarrierPhysMat() const { return TyreBarrierPhysMat; }
     UPhysicalMaterial* GetArmcoPhysMat() const { return ArmcoPhysMat; }
+    UPhysicalMaterial* GetConcreteWallPhysMat() const { return ConcreteWallPhysMat; }
 
 protected:
     virtual void PostInitializeComponents() override;
@@ -145,6 +146,9 @@ private:
 
     UPROPERTY()
     TObjectPtr<UPhysicalMaterial> ArmcoPhysMat;
+
+    UPROPERTY()
+    TObjectPtr<UPhysicalMaterial> ConcreteWallPhysMat;
 
     UPROPERTY()
     TObjectPtr<UPhysicalMaterial> KnockablePropPhysMat;

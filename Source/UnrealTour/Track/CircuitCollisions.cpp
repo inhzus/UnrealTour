@@ -1,5 +1,6 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
+#include "../Vehicle/Physics/TourCollisionModel.h"
 #include "Components/BoxComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -81,17 +82,35 @@ bool IsTyreBarrier(const UPrimitiveComponent* Component)
     return Component && Component->ComponentHasTag(TagTyreBarrier);
 }
 
+bool IsConcreteBarrier(const UPrimitiveComponent* Component)
+{
+    return Component && Component->ComponentHasTag(TagConcreteBarrier);
+}
+
 bool IsKnockableProp(const UPrimitiveComponent* Component)
 {
     return Component && Component->ComponentHasTag(TagKnockableProp);
 }
 
+UPhysicalMaterial* CreateCarChassisPhysMat(UObject* Outer)
+{
+    UPhysicalMaterial* Mat = NewObject<UPhysicalMaterial>(Outer, TEXT("PM_CarChassis"));
+    Mat->Friction = TourCollisionModel::CarChassisFriction;
+    Mat->StaticFriction = TourCollisionModel::CarChassisStaticFriction;
+    Mat->Restitution = TourCollisionModel::CarChassisRestitution;
+    Mat->FrictionCombineMode = EFrictionCombineMode::Average;
+    Mat->RestitutionCombineMode = EFrictionCombineMode::Min;
+    Mat->bOverrideFrictionCombineMode = true;
+    Mat->bOverrideRestitutionCombineMode = true;
+    return Mat;
+}
+
 UPhysicalMaterial* CreateTyreBarrierPhysMat(UObject* Outer)
 {
     UPhysicalMaterial* Mat = NewObject<UPhysicalMaterial>(Outer, TEXT("PM_TyreBarrier"));
-    Mat->Friction = 0.85f;
-    Mat->StaticFriction = 0.90f;
-    Mat->Restitution = 0.03f;
+    Mat->Friction = TourCollisionModel::TyreBarrierPhysMatFriction;
+    Mat->StaticFriction = TourCollisionModel::TyreBarrierPhysMatStaticFriction;
+    Mat->Restitution = TourCollisionModel::TyreBarrierPhysMatRestitution;
     Mat->FrictionCombineMode = EFrictionCombineMode::Max;
     Mat->RestitutionCombineMode = EFrictionCombineMode::Min;
     Mat->bOverrideFrictionCombineMode = true;
@@ -102,10 +121,23 @@ UPhysicalMaterial* CreateTyreBarrierPhysMat(UObject* Outer)
 UPhysicalMaterial* CreateArmcoPhysMat(UObject* Outer)
 {
     UPhysicalMaterial* Mat = NewObject<UPhysicalMaterial>(Outer, TEXT("PM_ArmcoBarrier"));
-    Mat->Friction = 0.35f;
-    Mat->StaticFriction = 0.38f;
-    Mat->Restitution = 0.08f;
+    Mat->Friction = TourCollisionModel::ArmcoPhysMatFriction;
+    Mat->StaticFriction = TourCollisionModel::ArmcoPhysMatStaticFriction;
+    Mat->Restitution = TourCollisionModel::ArmcoPhysMatRestitution;
     Mat->FrictionCombineMode = EFrictionCombineMode::Average;
+    Mat->RestitutionCombineMode = EFrictionCombineMode::Min;
+    Mat->bOverrideFrictionCombineMode = true;
+    Mat->bOverrideRestitutionCombineMode = true;
+    return Mat;
+}
+
+UPhysicalMaterial* CreateConcreteWallPhysMat(UObject* Outer)
+{
+    UPhysicalMaterial* Mat = NewObject<UPhysicalMaterial>(Outer, TEXT("PM_ConcreteWall"));
+    Mat->Friction = TourCollisionModel::ConcreteWallFriction;
+    Mat->StaticFriction = TourCollisionModel::ConcreteWallStaticFriction;
+    Mat->Restitution = TourCollisionModel::ConcreteWallRestitution;
+    Mat->FrictionCombineMode = EFrictionCombineMode::Max;
     Mat->RestitutionCombineMode = EFrictionCombineMode::Min;
     Mat->bOverrideFrictionCombineMode = true;
     Mat->bOverrideRestitutionCombineMode = true;

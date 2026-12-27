@@ -17,6 +17,7 @@ namespace TourTrackCollision
 // ATourDriver::NotifyHit and automated tests apply material-specific responses.
 inline const FName TagBarrier(TEXT("TourBarrier"));
 inline const FName TagTyreBarrier(TEXT("TourTyreBarrier"));
+inline const FName TagConcreteBarrier(TEXT("TourConcreteBarrier"));
 inline const FName TagKnockableProp(TEXT("TourKnockableProp"));
 
 // Venue.bin collision role per source layer ID (Silverstone 2024 GLB, 57 layers).
@@ -46,11 +47,14 @@ inline constexpr FBarrierImpactSpec HardWallImpactSpec{0.12, 0.35, 0.88};
 EVenueLayerRole ClassifyVenueLayer(int32 LayerId);
 bool IsSolidBarrier(const UPrimitiveComponent* Component);
 bool IsTyreBarrier(const UPrimitiveComponent* Component);
+bool IsConcreteBarrier(const UPrimitiveComponent* Component);
 bool IsKnockableProp(const UPrimitiveComponent* Component);
 
-// Create GC-tracked physical materials owned by ATourTrack.
+// Create GC-tracked physical materials owned by ATourTrack / ATourDriver.
+UPhysicalMaterial* CreateCarChassisPhysMat(UObject* Outer);
 UPhysicalMaterial* CreateTyreBarrierPhysMat(UObject* Outer);
 UPhysicalMaterial* CreateArmcoPhysMat(UObject* Outer);
+UPhysicalMaterial* CreateConcreteWallPhysMat(UObject* Outer);
 UPhysicalMaterial* CreateKnockablePropPhysMat(UObject* Outer);
 
 // Append tightly-fitted closed polygonal cylinder prisms matching SM_TyreStack

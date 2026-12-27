@@ -1,5 +1,6 @@
 #pragma once
 #include "TourContact.h"
+#include "TourCollisionModel.h"
 #include "../../Input/TourFfbChannel.h"
 #include "../../Track/TourGroundSurfaceGrid.h"
 
@@ -9,6 +10,7 @@ struct FTourTiles;
 class ATourTrack;
 class ATourDriver;
 class FTourContactSimManager;
+class UPrimitiveComponent;
 
 namespace TourContactSim
 {
@@ -129,6 +131,10 @@ struct FTourContactSim
 #if WITH_DEV_AUTOMATION_TESTS
     static ATourDriver* SpawnTestDriverForTest(UWorld* World, ATourTrack* Track, const TourDrive::FRoute& Route,
         const FTransform& SlotTx, const FVector& InitialVelCm);
+    static ATourDriver* SpawnCollisionTestDriverForTest(UWorld* World, ATourTrack* Track, const TourDrive::FRoute& Route,
+        ETourVehicleId VehicleId, const FTransform& SlotTx, const FVector& InitialVelCm);
+    static void RegisterTestBarrierComponentForTest(UWorld* World, UPrimitiveComponent* Component);
+    static void UnregisterTestBarrierComponentForTest(UWorld* World, UPrimitiveComponent* Component);
     static void TeleportTestDriverForTest(ATourDriver* Driver, const FTransform& SlotTx, const FVector& VelCm);
     static void GetTestDriverMotionForTest(const ATourDriver* Driver, FVector& OutPosCm, FVector& OutVelCm,
         FVector& OutAngVelRad, FQuat& OutRot);
@@ -164,6 +170,7 @@ struct FTourContactSim
     TourContact::FForceLedger Ledger;
     TourContact::FContactPatchInfo PatchInfo[4];
     TourUltra::FContact Patches[4]{};
+    FTourCollisionEvent LastCollisionEvent;
 private:
     ATourDriver& Car;
     TSharedPtr<FTourContactSimManager> Manager;

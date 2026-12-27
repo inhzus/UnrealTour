@@ -5,12 +5,15 @@
 #include "../TourVehicleRegistry.h"
 #include "../../TourMode.h"
 #include "../../TourGroundCheck.h"
+#include "../../Track/CircuitCollisions.h"
 #include "../../Track/CircuitScenery.h"
 #include "../../Track/TourTrackCache.h"
 #include "../../Track/TourTrackRegistry.h"
 #include "Async/Async.h"
 #include "Async/ParallelFor.h"
+#include "Chaos/ContactModification.h"
 #include "Components/BoxComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "HAL/CriticalSection.h"
 #include "Misc/CommandLine.h"
@@ -1250,10 +1253,18 @@ struct FTourTiles
 
 namespace TourContact
 {
+struct FRegisteredBarrierProxy
+{
+    Chaos::FSingleParticlePhysicsProxy* Proxy = nullptr;
+    TourCollisionModel::ECollisionSurface Surface = TourCollisionModel::ECollisionSurface::Unknown;
+    bool bKnockable = false;
+};
+
 struct FCarInput
 {
     uint64 CarId = 0;
     Chaos::FSingleParticlePhysicsProxy* Proxy = nullptr;
+    Chaos::FSingleParticlePhysicsProxy* ColliderProxy = nullptr;
     TSharedPtr<const FTourTiles> Tiles;
     uint64 Serial = 0;
     int32 Edge = 0;
@@ -1263,21 +1274,35 @@ struct FCarInput
     TourPhysics::FStepPolicy Policy;
     uint64 Epoch = 0;
     double Gravity = 0.;
+    double CgOffsetCm = TourCollisionModel::DefaultPhysicalCgOffsetCm;
     TSharedPtr<FTourFfbChannel> FfbChannel;
     float FfbGain = TourFfbConstants::DefaultFfbGain;
     float FfbDamping = TourFfbConstants::DefaultFfbDamping;
     bool bFfbActive = false;
     bool bFfbInvert = false;
-    void Reset() { CarId = 0; Proxy = nullptr; Tiles.Reset(); FfbChannel.Reset(); bFfbActive = false; }
+    void Reset()
+    {
+        CarId = 0;
+        Proxy = nullptr;
+        ColliderProxy = nullptr;
+        Tiles.Reset();
+        FfbChannel.Reset();
+        bFfbActive = false;
+        CgOffsetCm = TourCollisionModel::DefaultPhysicalCgOffsetCm;
+    }
 };
 
 struct FBatchInput : Chaos::FSimCallbackInput
 {
     TArray<FCarInput> Cars; // Sorted deterministically by ascending CarId
+    TArray<FRegisteredBarrierProxy> Barriers;
+    bool bBarriersSynced = false;
     void Reset()
     {
         for (FCarInput& C : Cars) C.Reset();
-        Cars.Reset(); // Keeps heap capacity across frames (zero steady-state allocs)
+        Cars.Reset();     // Keeps heap capacity across frames (zero steady-state allocs)
+        Barriers.Reset(); // Keeps heap capacity across frames
+        bBarriersSynced = false;
     }
 };
 
@@ -1287,6 +1312,7 @@ struct FCarFeedback
     FResult Result;
     TourUltra::FBattery Battery;
     TourUltra::FVehicleState Vehicle;
+    FTourCollisionEvent CollisionEvent;
     FPoint Samples[MaxSubsteps][4];
     double Loads[4] = {};
     double Seconds = 0.;
@@ -1305,6 +1331,7 @@ struct FCarFeedback
     {
         CarId = 0;
         Result = {};
+        CollisionEvent.Reset();
         for (double& Load : Loads) Load = 0.;
         Seconds = 0.;
         SubstepH = 0.;
@@ -1335,9 +1362,15 @@ struct FBatchFeedback : Chaos::FSimCallbackOutput
 } // namespace TourContact
 
 // Single world/solver-scoped Chaos TSimCallbackObject batching all active cars
-// on the physics thread via ParallelFor (1-car solo fast path skips ParallelFor).
+// on the physics thread via ParallelFor (1-car solo fast path skips ParallelFor),
+// plus zero-overhead Physics-Thread contact modification & post-solve stability envelope.
 class FTourContactBatchCallback final
-    : public Chaos::TSimCallbackObject<TourContact::FBatchInput, TourContact::FBatchFeedback>
+    : public Chaos::TSimCallbackObject<
+        TourContact::FBatchInput,
+        TourContact::FBatchFeedback,
+        Chaos::ESimCallbackOptions::Presimulate
+            | Chaos::ESimCallbackOptions::ContactModification
+            | Chaos::ESimCallbackOptions::PostSolve>
 {
     struct FCarSimState
     {
@@ -1357,22 +1390,105 @@ class FTourContactBatchCallback final
         int32 StateIdx = INDEX_NONE;
     };
 
-    TArray<FCarSimState> CarStates; // PT-owned persistent per-car state (keyed by monotonic CarId)
-    TArray<FCarJob> WorkJobs;       // Reused per-step scratch buffer (zero steady-state allocs)
+    struct FStepCarHandle
+    {
+        const Chaos::FGeometryParticleHandle* Handle = nullptr;
+        int32 JobIdx = INDEX_NONE;
+        double MassKg = TourUltra::FSpec::Mass;
+        double CgOffsetCm = TourCollisionModel::DefaultPhysicalCgOffsetCm;
+    };
+
+    struct FStepBarrierHandle
+    {
+        const Chaos::FGeometryParticleHandle* Handle = nullptr;
+        TourCollisionModel::ECollisionSurface Surface = TourCollisionModel::ECollisionSurface::Unknown;
+    };
+
+    struct FStepCarContact
+    {
+        bool bHasContact = false;
+        bool bHasBarrierContact = false;
+        FVector PreSolveVelCmS = FVector::ZeroVector;
+        FQuat PreSolveRot = FQuat::Identity;
+        FVector LocalPointM = FVector::ZeroVector;
+        double ClosingVnMps = 0.0;
+        double TangentialVtMps = 0.0;
+        double OtherMassKg = 0.0;
+        double BestSeverity = -1.0;
+        TourCollisionModel::ECollisionSurface Material = TourCollisionModel::ECollisionSurface::Unknown;
+
+        void Reset()
+        {
+            bHasContact = false;
+            bHasBarrierContact = false;
+            PreSolveVelCmS = FVector::ZeroVector;
+            PreSolveRot = FQuat::Identity;
+            LocalPointM = FVector::ZeroVector;
+            ClosingVnMps = 0.0;
+            TangentialVtMps = 0.0;
+            OtherMassKg = 0.0;
+            BestSeverity = -1.0;
+            Material = TourCollisionModel::ECollisionSurface::Unknown;
+        }
+    };
+
+    TArray<FCarSimState> CarStates;         // PT-owned persistent per-car state (keyed by monotonic CarId)
+    TArray<FCarJob> WorkJobs;               // Reused per-step scratch buffer (zero steady-state allocs)
+    TArray<FStepCarHandle> StepCars;        // PT particle lookup for active cars this step
+    TArray<FStepBarrierHandle> StepBarriers;// PT particle lookup for track barriers this step
+    TArray<const Chaos::FGeometryParticleHandle*> StepKnockables; // PT skip set for knockable props
+    TArray<FStepCarContact> StepContacts;   // Per-JobIdx pre-solve contact capture for OnPostSolve_Internal
+    bool bAnyStepContact = false;
     uint64 StepCounter = 0;
+
+    const FStepCarHandle* FindStepCar(const Chaos::FGeometryParticleHandle* Handle) const
+    {
+        if (!Handle) return nullptr;
+        for (const FStepCarHandle& Entry : StepCars)
+        {
+            if (Entry.Handle == Handle) return &Entry;
+        }
+        return nullptr;
+    }
+
+    bool IsStepKnockable(const Chaos::FGeometryParticleHandle* Handle) const
+    {
+        if (!Handle) return false;
+        for (const Chaos::FGeometryParticleHandle* Knock : StepKnockables)
+        {
+            if (Knock == Handle) return true;
+        }
+        return false;
+    }
+
+    TourCollisionModel::ECollisionSurface FindStepBarrierSurface(const Chaos::FGeometryParticleHandle* Handle) const
+    {
+        if (!Handle) return TourCollisionModel::ECollisionSurface::Unknown;
+        for (const FStepBarrierHandle& Entry : StepBarriers)
+        {
+            if (Entry.Handle == Handle) return Entry.Surface;
+        }
+        return TourCollisionModel::ECollisionSurface::Unknown;
+    }
 
     virtual FName GetFNameForStatId() const override { return TEXT("TourContact"); }
 
     virtual void OnPreSimulate_Internal() override
     {
         using namespace TourContact;
+        WorkJobs.Reset();
+        StepCars.Reset();
+        StepBarriers.Reset();
+        StepKnockables.Reset();
+        StepContacts.Reset();
+        bAnyStepContact = false;
+
         const FBatchInput* Cmd = GetConsumerInput_Internal();
         const double Dt = GetDeltaTime_Internal();
         if (!Cmd || Cmd->Cars.IsEmpty() || Dt <= 0.) return;
 
         const double BatchStart = FPlatformTime::Seconds();
         ++StepCounter;
-        WorkJobs.Reset();
 
         // Phase 1 (Sequential PT Snapshot): read Chaos rigid-body handles & immutable FTourTiles
         // pointers and sync per-car state in deterministic CarId order.
@@ -1407,16 +1523,61 @@ class FTourContactBatchCallback final
             }
             State.LastSeenStep = StepCounter;
 
+            const int32 JobIdx = WorkJobs.Num();
             FCarJob& Job = WorkJobs.AddDefaulted_GetRef();
             Job.Input = &In;
             Job.Body = Body;
             Job.BodySnap = Read(*Body, In.Gravity, In.Vehicle.Profile.MassKg);
             Job.Plan = Plan;
             Job.StateIdx = StateIdx;
+
+            if (const Chaos::FGeometryParticleHandle* PrimaryHandle = In.Proxy->GetHandle_LowLevel())
+            {
+                FStepCarHandle& CH = StepCars.AddDefaulted_GetRef();
+                CH.Handle = PrimaryHandle;
+                CH.JobIdx = JobIdx;
+                CH.MassKg = FMath::Max(100.0, In.Vehicle.Profile.MassKg);
+                CH.CgOffsetCm = In.CgOffsetCm;
+            }
+            if (In.ColliderProxy && In.ColliderProxy != In.Proxy)
+            {
+                if (const Chaos::FGeometryParticleHandle* ExtraHandle = In.ColliderProxy->GetHandle_LowLevel())
+                {
+                    if (!FindStepCar(ExtraHandle))
+                    {
+                        FStepCarHandle& CH = StepCars.AddDefaulted_GetRef();
+                        CH.Handle = ExtraHandle;
+                        CH.JobIdx = JobIdx;
+                        CH.MassKg = FMath::Max(100.0, In.Vehicle.Profile.MassKg);
+                        CH.CgOffsetCm = In.CgOffsetCm;
+                    }
+                }
+            }
         }
 
         const int32 NumJobs = WorkJobs.Num();
         if (NumJobs <= 0) return;
+
+        // Populate PT barrier & knockable particle lookup tables (zero steady-state allocs).
+        for (const FRegisteredBarrierProxy& B : Cmd->Barriers)
+        {
+            if (!B.Proxy) continue;
+            const Chaos::FGeometryParticleHandle* Handle = B.Proxy->GetHandle_LowLevel();
+            if (!Handle) continue;
+            if (B.bKnockable)
+            {
+                StepKnockables.Add(Handle);
+            }
+            else if (B.Surface != TourCollisionModel::ECollisionSurface::Unknown)
+            {
+                FStepBarrierHandle& BH = StepBarriers.AddDefaulted_GetRef();
+                BH.Handle = Handle;
+                BH.Surface = B.Surface;
+            }
+        }
+
+        StepContacts.SetNum(NumJobs, EAllowShrinking::No);
+        for (FStepCarContact& SC : StepContacts) SC.Reset();
 
         FBatchFeedback& BatchOut = GetProducerOutputData_Internal();
         BatchOut.Cars.SetNum(NumJobs, EAllowShrinking::No);
@@ -1550,6 +1711,213 @@ class FTourContactBatchCallback final
                 }
             }
         }
+    }
+
+    virtual void OnContactModification_Internal(Chaos::FCollisionContactModifier& Modifier) override
+    {
+        // Zero non-collision overhead: exit immediately if no active cars are simulated.
+        if (WorkJobs.IsEmpty() || StepCars.IsEmpty()) return;
+
+        using TourCollisionModel::ECollisionSurface;
+        for (Chaos::FContactPairModifier& Pair : Modifier)
+        {
+            const Chaos::TVec2<Chaos::FGeometryParticleHandle*> Handles = Pair.GetParticlePair();
+            const FStepCarHandle* Car0 = FindStepCar(Handles[0]);
+            const FStepCarHandle* Car1 = FindStepCar(Handles[1]);
+            if (!Car0 && !Car1) continue;
+
+            ECollisionSurface Surface = ECollisionSurface::Unknown;
+            if (Car0 && Car1)
+            {
+                if (Car0->JobIdx == Car1->JobIdx) continue;
+                Surface = ECollisionSurface::CarChassis;
+            }
+            else
+            {
+                const Chaos::FGeometryParticleHandle* OtherHandle = Car0 ? Handles[1] : Handles[0];
+                if (IsStepKnockable(OtherHandle)) continue;
+                Surface = FindStepBarrierSurface(OtherHandle);
+                if (Surface == ECollisionSurface::Unknown) continue;
+            }
+
+            const int32 NumPts = Pair.GetNumContacts();
+            if (NumPts <= 0) continue;
+
+            // Static barrier particles are pure FGeometryParticleHandle (not kinematic);
+            // querying Pair.GetParticleVelocity on a static handle trips Chaos's ensure(KinematicHandle).
+            const FVector V0 = (Handles[0] && Handles[0]->CastToKinematicParticle())
+                ? FVector(Pair.GetParticleVelocity(0))
+                : FVector::ZeroVector;
+            const FVector V1 = (Handles[1] && Handles[1]->CastToKinematicParticle())
+                ? FVector(Pair.GetParticleVelocity(1))
+                : FVector::ZeroVector;
+            const FVector P0(Pair.GetParticlePosition(0));
+            const FVector P1(Pair.GetParticlePosition(1));
+            const FQuat R0(Pair.GetParticleRotation(0));
+            const FQuat R1(Pair.GetParticleRotation(1));
+
+            if (!FMath::IsFinite(V0.X) || !FMath::IsFinite(V0.Y) || !FMath::IsFinite(V0.Z) ||
+                !FMath::IsFinite(V1.X) || !FMath::IsFinite(V1.Y) || !FMath::IsFinite(V1.Z))
+            {
+                continue;
+            }
+
+            const double TargetCgZCm = (Car0 && Car1)
+                ? 0.5 * ((P0.Z + Car0->CgOffsetCm) + (P1.Z + Car1->CgOffsetCm))
+                : (Car0 ? (P0.Z + Car0->CgOffsetCm) : (P1.Z + Car1->CgOffsetCm));
+
+            const FVector VrelMps = (V0 - V1) * 0.01;
+            double BestClosingVnMps = 0.0;
+            double BestTangentialVtMps = 0.0;
+            double BestPointScore = -1.0;
+            FVector BestWorldPointCm = Car0 ? P0 : P1;
+            bool bHasActivePoint = false;
+
+            for (int32 PtIdx = 0; PtIdx < NumPts; ++PtIdx)
+            {
+                if (Pair.IsContactPointDisabled(PtIdx)) continue;
+                bHasActivePoint = true;
+
+                const FVector RawN(Pair.GetWorldNormal(PtIdx));
+                const bool bHorizontal = FMath::Abs(RawN.Z) < TourCollisionModel::HorizontalContactMaxAbsNz;
+
+                // 1. Horizontal normal flattening: prevents box-lip vertical wedging & parapet vaulting.
+                bool bNormalClamped = false;
+                const FVector ClampedN = TourCollisionModel::ClampHorizontalNormal(RawN, bNormalClamped);
+                if (bNormalClamped)
+                {
+                    Pair.ModifyWorldNormal(Chaos::FVec3(ClampedN), PtIdx);
+                }
+                const FVector EffN = bNormalClamped ? ClampedN : RawN.GetSafeNormal();
+
+                // 2. Effective contact height alignment: pulls horizontal contact Z toward physical CG
+                // equally on both bodies so penetration (Loc0 - Loc1).N is strictly preserved.
+                Chaos::FVec3 Loc0, Loc1;
+                Pair.GetWorldContactLocations(PtIdx, Loc0, Loc1);
+                if (bHorizontal)
+                {
+                    const double MidZ = 0.5 * (double(Loc0.Z) + double(Loc1.Z));
+                    const double DeltaZ = TourCollisionModel::ComputeContactHeightPullDeltaZCm(MidZ, TargetCgZCm);
+                    if (FMath::Abs(DeltaZ) > 1.e-3)
+                    {
+                        Loc0.Z += DeltaZ;
+                        Loc1.Z += DeltaZ;
+                        Pair.ModifyWorldContactLocations(Loc0, Loc1, PtIdx);
+                    }
+                }
+
+                // WorldNormal points away from Particle 1 toward Particle 0 -> closing speed = -(V0-V1).N.
+                const double Vn = FMath::Max(0.0, -(VrelMps | EffN));
+                const double Vt = (VrelMps - EffN * (VrelMps | EffN)).Size();
+                const double Score = Vn + 0.25 * Vt;
+                if (Score > BestPointScore)
+                {
+                    BestPointScore = Score;
+                    BestClosingVnMps = Vn;
+                    BestTangentialVtMps = Vt;
+                    BestWorldPointCm = 0.5 * (FVector(Loc0) + FVector(Loc1));
+                }
+            }
+
+            if (!bHasActivePoint) continue;
+
+            // 3. Velocity-shaped inelastic restitution & surface friction.
+            const TourCollisionModel::FContactMaterialParams MatParams =
+                TourCollisionModel::SelectContactMaterialParams(Surface, BestClosingVnMps);
+            Pair.ModifyRestitution(MatParams.Restitution);
+            Pair.ModifyRestitutionThreshold(MatParams.RestitutionThresholdCmS);
+            Pair.ModifyDynamicFriction(MatParams.DynamicFriction);
+            Pair.ModifyStaticFriction(MatParams.StaticFriction);
+
+            // 4. Contact-only rotational compliance (InvMassScale stays strictly 1.0 for Newtonian momentum).
+            const double InvInertiaScale =
+                TourCollisionModel::SelectContactInvInertiaScale(Surface, BestClosingVnMps);
+            if (Car0) Pair.ModifyInvInertiaScale(InvInertiaScale, 0);
+            if (Car1) Pair.ModifyInvInertiaScale(InvInertiaScale, 1);
+
+            // 5. Record pre-solve kinematics & peak contact metadata for OnPostSolve_Internal.
+            auto RecordCarContact = [&](const FStepCarHandle* Car, const FVector& CarPosCm,
+                const FVector& CarVelCmS, const FQuat& CarRot, double OtherMassKg)
+            {
+                if (!Car || !StepContacts.IsValidIndex(Car->JobIdx)) return;
+                FStepCarContact& SC = StepContacts[Car->JobIdx];
+                if (!SC.bHasContact)
+                {
+                    SC.bHasContact = true;
+                    SC.PreSolveVelCmS = CarVelCmS;
+                    SC.PreSolveRot = CarRot;
+                }
+                if (Surface != ECollisionSurface::CarChassis)
+                {
+                    SC.bHasBarrierContact = true;
+                }
+                const double Severity = BestClosingVnMps + 0.25 * BestTangentialVtMps;
+                if (Severity > SC.BestSeverity)
+                {
+                    SC.BestSeverity = Severity;
+                    SC.LocalPointM = CarRot.UnrotateVector((BestWorldPointCm - CarPosCm) * 0.01);
+                    SC.ClosingVnMps = BestClosingVnMps;
+                    SC.TangentialVtMps = BestTangentialVtMps;
+                    SC.OtherMassKg = OtherMassKg;
+                    SC.Material = Surface;
+                }
+                bAnyStepContact = true;
+            };
+
+            if (Car0) RecordCarContact(Car0, P0, V0, R0, Car1 ? Car1->MassKg : 0.0);
+            if (Car1) RecordCarContact(Car1, P1, V1, R1, Car0 ? Car0->MassKg : 0.0);
+        }
+    }
+
+    virtual void OnPostSolve_Internal() override
+    {
+        // Zero non-collision work: untouched when no registered car collided this step.
+        if (!bAnyStepContact || WorkJobs.IsEmpty()) return;
+
+        TourContact::FBatchFeedback& BatchOut = GetProducerOutputData_Internal();
+        const int32 NumJobs = FMath::Min(WorkJobs.Num(), StepContacts.Num());
+        for (int32 JobIdx = 0; JobIdx < NumJobs; ++JobIdx)
+        {
+            FStepCarContact& SC = StepContacts[JobIdx];
+            if (!SC.bHasContact) continue;
+
+            Chaos::FRigidBodyHandle_Internal* Body = WorkJobs[JobIdx].Body;
+            if (!Body)
+            {
+                SC.Reset();
+                continue;
+            }
+
+            FVector VelCmS(Body->GetV());
+            FVector AngVelRadS(Body->GetW());
+            const FQuat BodyRot(Body->GetR());
+
+            // 5. PT vertical/roll safety envelope on active contact ticks (barrier & car-car).
+            if (TourCollisionModel::ApplyPostSolveStabilityEnvelope(
+                VelCmS, AngVelRadS, BodyRot, SC.bHasBarrierContact))
+            {
+                Body->SetV(Chaos::FVec3(VelCmS), false);
+                Body->SetW(Chaos::FVec3(AngVelRadS), false);
+            }
+
+            // Populate lock-free POD FTourCollisionEvent PT->GT telemetry.
+            FTourCollisionEvent Ev;
+            const FVector WorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * 0.01;
+            Ev.LocalDeltaVMps = SC.PreSolveRot.UnrotateVector(WorldDeltaVMps);
+            Ev.LocalPointM = SC.LocalPointM;
+            Ev.ClosingVnMps = SC.ClosingVnMps;
+            Ev.TangentialVtMps = SC.TangentialVtMps;
+            Ev.OtherMassKg = SC.OtherMassKg;
+            Ev.Material = static_cast<uint8>(SC.Material);
+            Ev.bValid = true;
+
+            if (BatchOut.Cars.IsValidIndex(JobIdx))
+            {
+                BatchOut.Cars[JobIdx].CollisionEvent.MergeSubstep(Ev);
+            }
+            SC.Reset();
+        }
+        bAnyStepContact = false;
     }
 };
 
@@ -1687,12 +2055,60 @@ public:
         }
     }
 
-    bool SubmitCarInput(const TourContact::FCarInput& InCar)
+    static TSharedPtr<FTourContactSimManager> FindExisting(UWorld* InWorld)
+    {
+        if (!InWorld) return nullptr;
+        FPhysScene* Scene = InWorld->GetPhysicsScene();
+        Chaos::FPhysicsSolver* InSolver = Scene ? Scene->GetSolver() : nullptr;
+        if (!InSolver) return nullptr;
+        FScopeLock Lock(&RegistryMutex);
+        if (const TWeakPtr<FTourContactSimManager>* Existing = ManagersBySolver.Find(InSolver))
+        {
+            if (TSharedPtr<FTourContactSimManager> Pinned = Existing->Pin())
+            {
+                if (Pinned->BatchCallback != nullptr && Pinned->World.Get() == InWorld)
+                {
+                    return Pinned;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    void RegisterExtraBarrierComponent(UPrimitiveComponent* Component)
+    {
+        if (!Component) return;
+        for (const TWeakObjectPtr<UPrimitiveComponent>& Existing : ExtraBarrierComponents)
+        {
+            if (Existing.Get() == Component) return;
+        }
+        ExtraBarrierComponents.Add(Component);
+    }
+
+    void UnregisterExtraBarrierComponent(UPrimitiveComponent* Component)
+    {
+        if (!Component) return;
+        for (int32 I = ExtraBarrierComponents.Num() - 1; I >= 0; --I)
+        {
+            if (!ExtraBarrierComponents[I].IsValid() || ExtraBarrierComponents[I].Get() == Component)
+            {
+                ExtraBarrierComponents.RemoveAtSwap(I);
+            }
+        }
+    }
+
+    bool SubmitCarInput(const TourContact::FCarInput& InCar, ATourTrack* Track)
     {
         if (!BatchCallback || !Slots.Contains(InCar.CarId)) return false;
         TourContact::FBatchInput* Batch = BatchCallback->GetProducerInputData_External();
         if (!Batch) return false;
         LastSubmittedInput = Batch;
+
+        if (!Batch->bBarriersSynced)
+        {
+            Batch->bBarriersSynced = true;
+            PopulateBarrierProxies(Batch->Barriers, Track);
+        }
 
         for (TourContact::FCarInput& Existing : Batch->Cars)
         {
@@ -1749,6 +2165,63 @@ public:
     }
 
 private:
+    void PopulateBarrierProxies(TArray<TourContact::FRegisteredBarrierProxy>& OutBarriers, ATourTrack* Track)
+    {
+        OutBarriers.Reset();
+        auto AddComp = [&](UPrimitiveComponent* Comp, TourCollisionModel::ECollisionSurface Surface, bool bKnockable)
+        {
+            if (!IsValid(Comp)) return;
+            Chaos::FSingleParticlePhysicsProxy* Proxy = Comp->BodyInstance.GetPhysicsActor();
+            if (!Proxy) return;
+            for (const TourContact::FRegisteredBarrierProxy& Existing : OutBarriers)
+            {
+                if (Existing.Proxy == Proxy) return;
+            }
+            TourContact::FRegisteredBarrierProxy& Entry = OutBarriers.AddDefaulted_GetRef();
+            Entry.Proxy = Proxy;
+            Entry.Surface = Surface;
+            Entry.bKnockable = bKnockable;
+        };
+
+        if (IsValid(Track))
+        {
+            AddComp(Track->GetGuardrails(), TourCollisionModel::ECollisionSurface::ArmcoBarrier, false);
+            AddComp(Track->GetTrackStructures(), TourCollisionModel::ECollisionSurface::ConcreteWall, false);
+            AddComp(Track->GetTyreBarriers(), TourCollisionModel::ECollisionSurface::TyreBarrier, false);
+            AddComp(Track->GetTyreStackCollision(), TourCollisionModel::ECollisionSurface::TyreBarrier, false);
+            for (UPrimitiveComponent* Prop : Track->GetKnockableProps())
+            {
+                AddComp(Prop, TourCollisionModel::ECollisionSurface::Unknown, true);
+            }
+        }
+
+        for (int32 I = ExtraBarrierComponents.Num() - 1; I >= 0; --I)
+        {
+            UPrimitiveComponent* Comp = ExtraBarrierComponents[I].Get();
+            if (!IsValid(Comp))
+            {
+                ExtraBarrierComponents.RemoveAtSwap(I);
+                continue;
+            }
+            if (TourTrackCollision::IsKnockableProp(Comp))
+            {
+                AddComp(Comp, TourCollisionModel::ECollisionSurface::Unknown, true);
+            }
+            else if (TourTrackCollision::IsTyreBarrier(Comp))
+            {
+                AddComp(Comp, TourCollisionModel::ECollisionSurface::TyreBarrier, false);
+            }
+            else if (TourTrackCollision::IsConcreteBarrier(Comp))
+            {
+                AddComp(Comp, TourCollisionModel::ECollisionSurface::ConcreteWall, false);
+            }
+            else if (TourTrackCollision::IsSolidBarrier(Comp))
+            {
+                AddComp(Comp, TourCollisionModel::ECollisionSurface::ArmcoBarrier, false);
+            }
+        }
+    }
+
     void DrainOutputs_External()
     {
         if (!BatchCallback) return;
@@ -1798,6 +2271,7 @@ private:
     Chaos::FPhysicsSolver* Solver = nullptr;
     FTourContactBatchCallback* BatchCallback = nullptr;
     TourContact::FBatchInput* LastSubmittedInput = nullptr;
+    TArray<TWeakObjectPtr<UPrimitiveComponent>> ExtraBarrierComponents;
     FDelegateHandle WorldTearDownHandle;
     TMap<uint64, FCarSlot> Slots;
     uint64 NextCarId = 0;
@@ -2020,6 +2494,80 @@ ATourDriver* FTourContactSim::SpawnTestDriverForTest(UWorld* World, ATourTrack* 
     return Driver;
 }
 
+ATourDriver* FTourContactSim::SpawnCollisionTestDriverForTest(UWorld* World, ATourTrack* Track,
+    const TourDrive::FRoute& Route, ETourVehicleId VehicleId, const FTransform& SlotTx, const FVector& InitialVelCm)
+{
+    if (!World) return nullptr;
+    const TourVehicleRegistry::FVehicleEntry& Entry = TourVehicleRegistry::ByKind(VehicleId);
+    const TourUltra::FVehicleProfile Prof = TourVehicleRegistry::MakeProfile(Entry);
+
+    ATourDriver* Driver = World->SpawnActorDeferred<ATourDriver>(ATourDriver::StaticClass(), SlotTx, nullptr, nullptr,
+        ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+    if (!Driver) return nullptr;
+    Driver->bParticipantCar = true;
+    Driver->FinishSpawning(SlotTx);
+    Driver->SetActorTickEnabled(false);
+
+    Driver->Circuit = Track;
+    Driver->Route = Route;
+    Driver->ActiveCar = &Entry;
+    Driver->bUltra = true;
+    Driver->bGT3 = Entry.bGT3();
+    Driver->TireState = TourUltra::FVehicleState();
+    Driver->TireState.ApplyProfile(Prof);
+    Driver->TireState.bContactFootprint = true;
+    Driver->TireState.bRoadRoughnessActive = true;
+    Driver->TireState.bUnsprungDynamics = true;
+    Driver->TireState.bUseTireMF62 = true;
+    Driver->TireState.bSteeringActive = true;
+    Driver->TireState.bSurfaceActive = true;
+    Driver->TireState.bAeroGT = Entry.bGT3();
+    Driver->Battery = TourUltra::FBattery();
+    Driver->Powertrain = TourUltra::FOutput();
+
+    ATourCarBody* Body = World->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), SlotTx, Driver);
+    if (Body)
+    {
+        Body->SetRequestedVehicle(&Entry);
+        Body->FinishSpawning(SlotTx);
+        Body->AttachToActor(Driver, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+        Driver->Body = Body;
+    }
+
+    Driver->ConfigureChassisCollider(Entry);
+    Driver->Chassis->SetMassOverrideInKg(NAME_None, Prof.MassKg);
+    Driver->Chassis->SetLinearDamping(0.f);
+    Driver->Chassis->SetAngularDamping(0.f);
+    Driver->Chassis->SetNotifyRigidBodyCollision(true);
+    Driver->Chassis->BodyInstance.UpdateMassProperties();
+
+    Driver->SetActorLocationAndRotation(SlotTx.GetLocation(), SlotTx.GetRotation().Rotator(),
+        false, nullptr, ETeleportType::TeleportPhysics);
+    Driver->Chassis->SetPhysicsLinearVelocity(InitialVelCm);
+    Driver->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+    return Driver;
+}
+
+void FTourContactSim::RegisterTestBarrierComponentForTest(UWorld* World, UPrimitiveComponent* Component)
+{
+    if (!World || !Component) return;
+    FPhysScene* PhysScene = World->GetPhysicsScene();
+    Chaos::FPhysicsSolver* Solver = PhysScene ? PhysScene->GetSolver() : nullptr;
+    if (TSharedPtr<FTourContactSimManager> Mgr = FTourContactSimManager::FindOrCreate(World, Solver))
+    {
+        Mgr->RegisterExtraBarrierComponent(Component);
+    }
+}
+
+void FTourContactSim::UnregisterTestBarrierComponentForTest(UWorld* World, UPrimitiveComponent* Component)
+{
+    if (!World || !Component) return;
+    if (TSharedPtr<FTourContactSimManager> Mgr = FTourContactSimManager::FindExisting(World))
+    {
+        Mgr->UnregisterExtraBarrierComponent(Component);
+    }
+}
+
 void FTourContactSim::TeleportTestDriverForTest(ATourDriver* Driver, const FTransform& SlotTx, const FVector& VelCm)
 {
     if (!Driver || !Driver->Chassis) return;
@@ -2108,6 +2656,14 @@ bool FTourContactSim::Begin(bool Active, int32 Edge, const TourContact::FControl
     TourContact::FCarInput Input;
     Input.CarId = CarId;
     Input.Proxy = Car.Chassis->GetBodyInstance()->GetPhysicsActor();
+    if (Car.ChassisCollider && Car.ChassisCollider->GetCollisionEnabled() != ECollisionEnabled::NoCollision)
+    {
+        Chaos::FSingleParticlePhysicsProxy* ColProxy = Car.ChassisCollider->GetBodyInstance()->GetPhysicsActor();
+        if (ColProxy && ColProxy != Input.Proxy)
+        {
+            Input.ColliderProxy = ColProxy;
+        }
+    }
     Input.Tiles = Tiles;
     Input.Edge = Edge;
     Input.Controls = Controls;
@@ -2116,13 +2672,14 @@ bool FTourContactSim::Begin(bool Active, int32 Edge, const TourContact::FControl
     Input.Policy = Policy;
     Input.Epoch = Epoch;
     Input.Gravity = Car.GetWorld()->GetGravityZ() * .01;
+    Input.CgOffsetCm = TourCollisionModel::ComputePhysicalCgOffsetCm(Car.TireState.Profile.CgHeightM);
     Input.FfbChannel = FfbChannel;
     Input.FfbGain = FfbGain;
     Input.FfbDamping = FfbDamping;
     Input.bFfbActive = bFfbActive;
     Input.bFfbInvert = bFfbInvert;
     Input.Serial = ++Serial;
-    return Manager->SubmitCarInput(Input);
+    return Manager->SubmitCarInput(Input, Car.Circuit.Get());
 }
 
 void FTourContactSim::Finish(double Dt)
@@ -2140,6 +2697,8 @@ void FTourContactSim::Finish(double Dt)
     Kerb = Slip = 0.;
     bool Lost[4] = {};
     Ledger.Reset();
+    LastCollisionEvent.Reset();
+    Car.LastCollisionEvent.Reset();
     for (int32 I = 0; I < 4; ++I) PatchInfo[I].Reset();
     SubstepsFrame = 0;
     CallbacksLast = 0;
@@ -2170,6 +2729,10 @@ void FTourContactSim::Finish(double Dt)
         Car.Battery = Frame.Battery;
         Car.TireState = Frame.Vehicle;
         Car.SolverSubsteps = Steps;
+        if (Frame.CollisionEvent.bValid)
+        {
+            LastCollisionEvent.MergeSubstep(Frame.CollisionEvent);
+        }
         if (Frame.Result.SlipTelemetry.bValid)
         {
             for (int32 I = 0; I < 4; ++I)
@@ -2226,6 +2789,7 @@ void FTourContactSim::Finish(double Dt)
         }
     }
     Manager->ClearCarPendingOutputs(CarId);
+    Car.LastCollisionEvent = LastCollisionEvent;
     if (LedgerWeight > 0.)
     {
         Ledger.Scale(1. / LedgerWeight);
@@ -2286,5 +2850,7 @@ void FTourContactSim::Invalidate()
     BatchCarsLast = 0;
     bSolverClamped = false;
     Ledger.Reset();
+    LastCollisionEvent.Reset();
+    Car.LastCollisionEvent.Reset();
     for (int32 I = 0; I < 4; ++I) PatchInfo[I].Reset();
 }

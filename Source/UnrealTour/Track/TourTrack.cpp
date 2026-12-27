@@ -139,6 +139,7 @@ ATourTrack::ATourTrack()
     TrackStructures->bUseComplexAsSimpleCollision = true;
     TrackStructures->bUseAsyncCooking = false;
     TrackStructures->ComponentTags.Add(TourTrackCollision::TagBarrier);
+    TrackStructures->ComponentTags.Add(TourTrackCollision::TagConcreteBarrier);
 
     StartGantryLights = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("StartGantryLights"));
     StartGantryLights->SetupAttachment(RootComponent);
@@ -366,10 +367,11 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     TyreBarriers->SetMaterial(0,Surface);
 
     ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    ConcreteWallPhysMat = TourTrackCollision::CreateConcreteWallPhysMat(this);
     TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
     KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
     Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
-    TrackStructures->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ConcreteWallPhysMat);
     TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
     TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
 
@@ -657,10 +659,11 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     TyreBarriers->SetMaterial(0, SpaTyreMat ? SpaTyreMat : (SpaCoreMat ? SpaCoreMat : Surface));
 
     ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    ConcreteWallPhysMat = TourTrackCollision::CreateConcreteWallPhysMat(this);
     TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
     KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
     Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
-    TrackStructures->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ConcreteWallPhysMat);
     TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
     TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
 
@@ -985,10 +988,11 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     TyreBarriers->SetMaterial(0, TyreMat ? TyreMat : Surface);
 
     ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    ConcreteWallPhysMat = TourTrackCollision::CreateConcreteWallPhysMat(this);
     TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
     KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
     Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
-    TrackStructures->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ConcreteWallPhysMat);
     TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
     TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
 

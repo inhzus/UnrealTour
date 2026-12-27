@@ -11,6 +11,7 @@
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourHaptics.h"
+#include "Vehicle/Physics/TourCollisionModel.h"
 #include "Vehicle/Physics/TourWheelSlipTelemetry.h"
 #include "Input/TourWheelDevice.h"
 #include "TourRacingDriver.h"
@@ -34,6 +35,7 @@ class ATourMenuStage;
 class ATourTrack;
 class UBoxComponent;
 class UCameraComponent;
+class UPhysicalMaterial;
 class UTourAudioComponent;
 
 // Pure track-recovery eligibility gate & AI-avoiding recovery target selector (Item 209).
@@ -325,6 +327,10 @@ public:
     {
         return WheelSlipState[FMath::Clamp(Corner, 0, 3)];
     }
+    // Lock-free PT->GT collision telemetry populated by FTourContactSim (Wave 1A -> Wave 1B/Wave 2 contract).
+    FTourCollisionEvent LastCollisionEvent;
+    const FTourCollisionEvent& GetLastCollisionEvent() const { return LastCollisionEvent; }
+    UPhysicalMaterial* GetChassisPhysMat() const { return ChassisPhysMat; }
 
 private:
     friend struct FTourContactSim;
@@ -341,6 +347,7 @@ private:
     // shifted from the physical CG (e.g. Huracan GT3 +34.5 cm forward of 42/58 CG).
     // Marked bContributeToMass=false so Chaos COM & inertia stay anchored on Chassis.
     UPROPERTY() TObjectPtr<UBoxComponent> ChassisCollider;
+    UPROPERTY(Transient) TObjectPtr<UPhysicalMaterial> ChassisPhysMat;
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Transient) TObjectPtr<UTourAudioComponent> DriveSound;
     UPROPERTY() TObjectPtr<ATourCarBody> Body;

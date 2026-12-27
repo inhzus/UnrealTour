@@ -29,6 +29,7 @@
 #include "SpaCircuitBuilder.h"
 #include "SpaScenery.h"
 #include "SpaWeathering.h"
+#include "SuzukaCircuitBuilder.h"
 #include "TourStartGantryLights.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -949,6 +950,283 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
            NaniteRes.NearTerrainTileCount, NaniteRes.NearTerrainTriCount,
            GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
            GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0);
+}
+
+void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
+{
+    using namespace TourCircuit;
+    // Apply Crisp Japanese Autumn Afternoon LookDev (-32 deg pitch, FogStart = 260 m, StartDepth = 140 m)
+    FTourLookDev::ConfigureSuzukaAutumnAtmosphere(GetWorld(), {
+        SunLight,
+        FindComponentByClass<USkyAtmosphereComponent>(),
+        FindComponentByClass<USkyLightComponent>(),
+        FindComponentByClass<UExponentialHeightFogComponent>(),
+        FindComponentByClass<UVolumetricCloudComponent>()
+    });
+
+    UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
+    if (!Surface)
+        Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
+    UMaterialInterface* AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"));
+    if (!AsphaltMat)
+        AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Circuit.M_Circuit"));
+    UMaterialInterface* KerbMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"));
+    if (!KerbMat)
+        KerbMat = AsphaltMat;
+    UMaterialInterface* RunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"));
+    UMaterialInterface* GravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"));
+    UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
+    UMaterialInterface* ArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"));
+    UMaterialInterface* TyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"));
+    UMaterialInterface* StructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"));
+
+    LandscapeMesh->SetMaterial(0, Surface);
+    Guardrails->SetMaterial(0, ArmcoMat ? ArmcoMat : Surface);
+    TyreBarriers->SetMaterial(0, TyreMat ? TyreMat : Surface);
+
+    ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
+    KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
+    Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ArmcoPhysMat);
+    TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
+    TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
+
+    FSuzukaBuildGeometry Geo;
+    FSuzukaGroundMask SuzukaMask;
+    FSuzukaTerrainEvaluator TerrainEval;
+    const FString FallbackRel(TEXT("Suzuka/TerrainFallback.bin"));
+    const uint64 MaskHash = TourTrackCache::ComputeCircuitGroundMaskHash(
+        TourTrackRegistry::ETourCircuitId::SuzukaGP, Survey, FallbackRel);
+    const uint64 GeoHash = TourTrackCache::ComputeCircuitGeometryBuilderHash(
+        TourTrackRegistry::ETourCircuitId::SuzukaGP, Survey, FallbackRel);
+    bool bLoadedFromCache = false;
+    TSharedPtr<const TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> CachedMask;
+
+    if (!TourTrackCache::IsCacheDisabled())
+    {
+        CachedMask = TourTrackCache::FindInMemoryGroundMaskBundle(
+            TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash);
+        if (!CachedMask.IsValid())
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> DiskMask =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            if (TourTrackCache::LoadGroundMaskBundle(TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash, *DiskMask))
+            {
+                TourTrackCache::StoreInMemoryGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash, DiskMask);
+                CachedMask = DiskMask;
+            }
+        }
+        TourTrackCache::FCachedCircuitGeometryBundle CachedGeo;
+        if (CachedMask.IsValid()
+            && CachedMask->TexSize == 2048
+            && TourTrackCache::LoadCircuitGeometryBundle(TourTrackRegistry::ETourCircuitId::SuzukaGP, GeoHash, CachedGeo)
+            && !CachedGeo.Road.Indices.IsEmpty()
+            && !CachedGeo.Structures.Indices.IsEmpty())
+        {
+            Geo.Road = MoveTemp(CachedGeo.Road);
+            Geo.Kerbs = MoveTemp(CachedGeo.Kerbs);
+            Geo.Trim = MoveTemp(CachedGeo.Trim);
+            Geo.RunoffAsphalt = MoveTemp(CachedGeo.RunoffAsphalt);
+            Geo.RunoffGravel = MoveTemp(CachedGeo.RunoffGravel);
+            Geo.Guardrails = MoveTemp(CachedGeo.Guardrails);
+            Geo.TyreBarriers = MoveTemp(CachedGeo.TyreBarriers);
+            Geo.TerrainCollision = MoveTemp(CachedGeo.TerrainCollision);
+            Geo.Structures = MoveTemp(CachedGeo.Structures);
+            Geo.Terrain = MoveTemp(CachedGeo.Terrain);
+            Geo.NearTerrain = MoveTemp(CachedGeo.NearTerrain);
+
+            SuzukaMask.MinX = CachedMask->MinX;
+            SuzukaMask.MinY = CachedMask->MinY;
+            SuzukaMask.MaxX = CachedMask->MaxX;
+            SuzukaMask.MaxY = CachedMask->MaxY;
+            SuzukaMask.NX = CachedMask->NX;
+            SuzukaMask.NY = CachedMask->NY;
+            SuzukaMask.Flags = CachedMask->Flags;
+            SuzukaMask.DistBorder = CachedMask->DistBorder;
+            SuzukaMask.DistBarrier = CachedMask->DistBarrier;
+            SuzukaMask.DistGravel = CachedMask->DistGravel;
+            SuzukaMask.DistGrass = CachedMask->DistGrass;
+            SuzukaMask.bBuilt = true;
+            GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+                this, TEXT("T_SuzukaGroundMask"), CachedMask->TexSize, CachedMask->TexPixels);
+            GroundSurfaceGrid = MakeShared<FGroundSurfaceGrid>(CachedMask->SurfaceGrid);
+            bLoadedFromCache = true;
+            UE_LOG(LogTemp, Display, TEXT("TOUR Suzuka geometry + GroundMask (cache hit) %dx%d BGRA8"),
+                CachedMask->TexSize, CachedMask->TexSize);
+        }
+    }
+
+    if (!bLoadedFromCache)
+    {
+        BuildSuzukaGeometry(Survey, Geo, &SuzukaMask, &TerrainEval, /*bBuildVisualTerrain=*/true);
+        TArray<FColor> MaskPixels;
+        SuzukaMask.BuildDistanceTexturePixels(MaskPixels);
+        GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+            this, TEXT("T_SuzukaGroundMask"), 2048, MaskPixels);
+        GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
+            SuzukaMask.MinX, SuzukaMask.MinY, FSuzukaGroundMask::CellCm,
+            SuzukaMask.NX, SuzukaMask.NY, SuzukaMask.Flags,
+            FSuzukaGroundMask::FlagPaved, FSuzukaGroundMask::FlagGravel);
+
+        if (!TourTrackCache::IsCacheDisabled() && SuzukaMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            SaveMask->MinX = SuzukaMask.MinX;
+            SaveMask->MinY = SuzukaMask.MinY;
+            SaveMask->MaxX = SuzukaMask.MaxX;
+            SaveMask->MaxY = SuzukaMask.MaxY;
+            SaveMask->NX = SuzukaMask.NX;
+            SaveMask->NY = SuzukaMask.NY;
+            SaveMask->Flags = SuzukaMask.Flags;
+            SaveMask->DistBorder = SuzukaMask.DistBorder;
+            SaveMask->DistBarrier = SuzukaMask.DistBarrier;
+            SaveMask->DistGravel = SuzukaMask.DistGravel;
+            SaveMask->DistGrass = SuzukaMask.DistGrass;
+            if (GroundSurfaceGrid.IsValid()) SaveMask->SurfaceGrid = *GroundSurfaceGrid;
+            SaveMask->TexSize = 2048;
+            SaveMask->TexPixels = MoveTemp(MaskPixels);
+            TourTrackCache::StoreInMemoryGroundMaskBundle(
+                TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash, SaveMask);
+
+            TSharedRef<TourTrackCache::FCachedCircuitGeometryBundle, ESPMode::ThreadSafe> SaveGeo =
+                MakeShared<TourTrackCache::FCachedCircuitGeometryBundle, ESPMode::ThreadSafe>();
+            SaveGeo->Road = Geo.Road;
+            SaveGeo->Kerbs = Geo.Kerbs;
+            SaveGeo->Trim = Geo.Trim;
+            SaveGeo->RunoffAsphalt = Geo.RunoffAsphalt;
+            SaveGeo->RunoffGravel = Geo.RunoffGravel;
+            SaveGeo->Guardrails = Geo.Guardrails;
+            SaveGeo->TyreBarriers = Geo.TyreBarriers;
+            SaveGeo->TerrainCollision = Geo.TerrainCollision;
+            SaveGeo->Structures = Geo.Structures;
+            SaveGeo->Terrain = Geo.Terrain;
+            SaveGeo->NearTerrain = Geo.NearTerrain;
+
+            Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
+            {
+                TourTrackCache::SaveGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::SuzukaGP, MaskHash, *SaveMask);
+                TourTrackCache::SaveCircuitGeometryBundle(
+                    TourTrackRegistry::ETourCircuitId::SuzukaGP, GeoHash, *SaveGeo);
+            });
+        }
+    }
+
+    const FLinearColor MaskBounds = SuzukaMask.DistanceTextureBounds();
+    GroundMaskBounds = MaskBounds;
+    auto BindSuzukaGroundMask = [&](UMaterialInterface* BaseMat) -> UMaterialInterface*
+    {
+        if (!BaseMat || !GroundMaskTexture) return BaseMat;
+        auto* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
+        MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
+        MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        return MID;
+    };
+    UMaterialInterface* TerrainBoundMat = TerrainMat ? BindSuzukaGroundMask(TerrainMat) : Surface;
+    UMaterialInterface* RunoffBoundMat = RunoffMat ? BindSuzukaGroundMask(RunoffMat) : Surface;
+    UMaterialInterface* GravelBoundMat = GravelMat ? BindSuzukaGroundMask(GravelMat) : Surface;
+
+    // Publish watertight Chaos barrier collision meshes (perimeter Armco + 1.35 m overpass Jersey parapets)
+    if (!Geo.Guardrails.Indices.IsEmpty())
+    {
+        Geo.Guardrails.Publish(Guardrails, true, 0);
+        Guardrails->SetMaterial(0, ArmcoMat ? ArmcoMat : Surface);
+    }
+    if (!Geo.TyreBarriers.Indices.IsEmpty())
+    {
+        Geo.TyreBarriers.Publish(TyreBarriers, true, 0);
+        TyreBarriers->SetMaterial(0, TyreMat ? TyreMat : Surface);
+    }
+    // Publish shadow-casting 3D Crossover Bridge box-girder, abutments, retaining walls & S/F Gantry
+    if (!Geo.Structures.Indices.IsEmpty())
+    {
+        Geo.Structures.Publish(VenueStructures, false, 0);
+        VenueStructures->SetMaterial(0, StructMat ? StructMat : Surface);
+    }
+
+    // Visual-only downhill S/F chequered line & 20 FIA starting grid boxes (Section 1)
+    if (!Geo.Trim.Indices.IsEmpty())
+    {
+        Geo.Trim.Publish(LandscapeMesh, false, 1);
+        LandscapeMesh->SetMaterial(1, Surface);
+    }
+
+    // Off-track overpass-excluded sculpted terrain (Section 5 hidden collision; Sections 6 & 7 visual)
+    TArray<int32> GroundSections;
+    const FBatch& CollisionTerrain = !Geo.TerrainCollision.Indices.IsEmpty() ? Geo.TerrainCollision : Geo.Terrain;
+    if (!CollisionTerrain.Indices.IsEmpty())
+    {
+        CollisionTerrain.Publish(LandscapeMesh, false, 5);
+        LandscapeMesh->SetMeshSectionVisible(5, false);
+        GroundSections.Add(5);
+        if (!Geo.Terrain.Indices.IsEmpty())
+        {
+            Geo.Terrain.Publish(LandscapeMesh, false, 6);
+            LandscapeMesh->SetMaterial(6, TerrainBoundMat);
+        }
+        if (!Geo.NearTerrain.Indices.IsEmpty())
+        {
+            Geo.NearTerrain.Publish(LandscapeMesh, false, 7);
+            LandscapeMesh->SetMaterial(7, TerrainBoundMat);
+        }
+    }
+
+    // Continuous 3D paved FIA runoff aprons (Sec 8) & 14 gravel traps (Sec 9)
+    if (!Geo.RunoffAsphalt.Indices.IsEmpty())
+    {
+        Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
+        LandscapeMesh->SetMaterial(8, RunoffBoundMat);
+        GroundSections.Add(8);
+    }
+    if (!Geo.RunoffGravel.Indices.IsEmpty())
+    {
+        Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
+        LandscapeMesh->SetMaterial(9, GravelBoundMat);
+        GroundSections.Add(9);
+    }
+    // Suzuka crimson-red & off-white 3D corrugated FIA kerbs (Sec 10, PeakHeight <= 4.95 cm)
+    if (!Geo.Kerbs.Indices.IsEmpty())
+    {
+        Geo.Kerbs.Publish(LandscapeMesh, false, 10);
+        LandscapeMesh->SetMaterial(10, KerbMat ? KerbMat : Surface);
+        GroundSections.Add(10);
+    }
+
+    // Enable collision on all off-road, runoff, gravel & kerb sections before final Road publish (1 Chaos cook!)
+    for (int32 Sec : GroundSections)
+    {
+        if (FProcMeshSection* Part = LandscapeMesh->GetProcMeshSection(Sec))
+            Part->bEnableCollision = true;
+    }
+
+    Geo.Road.Publish(LandscapeMesh, true, 4);
+    LandscapeMesh->SetMaterial(4, AsphaltMat ? AsphaltMat : Surface);
+
+    // Build dynamic 3D FIA 5-pod red/green start gantry lights mounted beneath the Main Straight S/F gantry
+    if (Survey.NumSamples() > 0)
+    {
+        const int32 Row0 = 0;
+        const FVector Forward2D = Survey.Along2D(Row0);
+        const double Yaw0 = Forward2D.Rotation().Yaw;
+        const FVector PodPos =
+            SuzukaRoadOffsetSurface(Survey, Row0, 0.0, TourStartGantry::FConfig::SuzukaAnchorHeightCm)
+            + Forward2D * TourStartGantry::FConfig::SuzukaAnchorForwardOffsetCm;
+        BuildStartGantryLights(FTransform(FRotator(0.0, Yaw0, 0.0), PodPos, FVector::OneVector));
+    }
+
+    UE_LOG(LogTemp, Display,
+           TEXT("TOUR Suzuka Wave1B world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d runoffAsph=%d runoffGrav=%d armcoTris=%d tyreTris=%d structTris=%d groundMask=%dx%d cacheHit=%d"),
+           Survey.LengthCm * 0.01, (Survey.MaxZCm - Survey.MinZCm) * 0.01,
+           Geo.Road.Points.Num(), Geo.Kerbs.Points.Num(),
+           Geo.RunoffAsphalt.Indices.Num() / 3, Geo.RunoffGravel.Indices.Num() / 3,
+           Geo.Guardrails.Indices.Num() / 3, Geo.TyreBarriers.Indices.Num() / 3,
+           Geo.Structures.Indices.Num() / 3,
+           GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
+           GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0,
+           bLoadedFromCache ? 1 : 0);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

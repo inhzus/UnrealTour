@@ -260,6 +260,62 @@ void FTourLookDev::ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FA
 	}
 }
 
+void FTourLookDev::ConfigureSuzukaAutumnAtmosphere(UWorld* World, const TourLookDev::FAtmosphereComponents& Components)
+{
+	UDirectionalLightComponent* Sun = Components.Sun;
+	USkyAtmosphereComponent* Atmosphere = Components.Atmosphere;
+	USkyLightComponent* SkyLight = Components.SkyLight;
+	UExponentialHeightFogComponent* Fog = Components.Fog;
+
+	if (World && (!Sun || !Atmosphere || !SkyLight || !Fog))
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!Actor) continue;
+			if (!Sun) Sun = Actor->FindComponentByClass<UDirectionalLightComponent>();
+			if (!Atmosphere) Atmosphere = Actor->FindComponentByClass<USkyAtmosphereComponent>();
+			if (!SkyLight) SkyLight = Actor->FindComponentByClass<USkyLightComponent>();
+			if (!Fog) Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>();
+		}
+	}
+
+	if (Sun)
+	{
+		// Crisp Japanese Autumn Afternoon sunlight (-32 deg pitch, warm clear air)
+		Sun->SetRelativeRotation(FRotator(-32.0f, -52.0f, 0.0f));
+		Sun->SetLightColor(FLinearColor(1.0f, 0.955f, 0.895f));
+		Sun->SetIntensity(11.4f);
+		Sun->SetDynamicShadowDistanceMovableLight(24000.0f);
+	}
+	if (Atmosphere)
+	{
+		// Zero near-field haze on rival cars: SkyAtmosphere StartDepth = 140 m (0.14 km)
+		Atmosphere->SetAerialPerspectiveStartDepth(0.14f);
+		Atmosphere->SetAerialPespectiveViewDistanceScale(0.90f);
+		Atmosphere->SetMieScatteringScale(0.0014f);
+		Atmosphere->SetSkyLuminanceFactor(FLinearColor(0.96f, 0.99f, 1.04f));
+	}
+	if (Fog)
+	{
+		// Crisp Mie Prefecture autumn horizon: FogStart = 260 m (26000 cm), zero near haze
+		Fog->SetFogDensity(0.0015f);
+		Fog->SetFogHeightFalloff(0.24f);
+		Fog->SetStartDistance(26000.0f);
+		Fog->SetFogMaxOpacity(0.20f);
+		Fog->SetVolumetricFog(false);
+	}
+	if (SkyLight)
+	{
+		SkyLight->SetIntensity(1.52f);
+		SkyLight->SetLightColor(FLinearColor(1.03f, 1.00f, 0.96f));
+		if (World && World->HasBegunPlay() && SkyLight->IsRegistered() && !SkyLight->IsRealTimeCaptureEnabled())
+		{
+			SkyLight->RecaptureSky();
+		}
+	}
+}
+
 void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
 {
 	// Tightly constrained Histogram Auto-Exposure (-0.50..+0.55 EV around crisp daylight)

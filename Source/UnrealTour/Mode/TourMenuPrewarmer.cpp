@@ -4,6 +4,7 @@
 #include "../TourRacingDriver.h"
 #include "../TourRoute.h"
 #include "../Track/SpaCircuitBuilder.h"
+#include "../Track/SuzukaCircuitBuilder.h"
 #include "../Track/TourTrackCache.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -217,6 +218,67 @@ void FTourMenuPrewarmer::StartForSelection(const FSelectionKey& Key, const TourS
                         GeoBundle.TyreBarriers = MoveTemp(Geo.TyreBarriers);
                         GeoBundle.TerrainCollision = MoveTemp(Geo.TerrainCollision);
                         TourTrackCache::SaveSpaGeometryBundle(GeoHash, GeoBundle);
+                    }
+                }
+            }
+            else if (TargetCircuit == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+            {
+                const FString FallbackRel(TEXT("Suzuka/TerrainFallback.bin"));
+                const uint64 MaskHash = TourTrackCache::ComputeCircuitGroundMaskHash(TargetCircuit, *Survey, FallbackRel);
+                const uint64 GeoHash = TourTrackCache::ComputeCircuitGeometryBuilderHash(TargetCircuit, *Survey, FallbackRel);
+                if (!TourTrackCache::FindInMemoryGroundMaskBundle(TargetCircuit, MaskHash).IsValid())
+                {
+                    TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> Bundle =
+                        MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+                    if (TourTrackCache::LoadGroundMaskBundle(TargetCircuit, MaskHash, *Bundle))
+                    {
+                        TourTrackCache::StoreInMemoryGroundMaskBundle(TargetCircuit, MaskHash, Bundle);
+                    }
+                    else
+                    {
+                        TourCircuit::FSuzukaBuildGeometry Geo;
+                        TourCircuit::FSuzukaGroundMask SuzukaMask;
+                        TourCircuit::BuildSuzukaGeometry(*Survey, Geo, &SuzukaMask, nullptr, /*bBuildVisualTerrain=*/true);
+                        if (Generation.Load() != MyGen) return;
+
+                        TArray<FColor> Pixels;
+                        SuzukaMask.BuildDistanceTexturePixels(Pixels);
+                        TSharedRef<TourCircuit::FGroundSurfaceGrid> SurfGrid =
+                            TourCircuit::FGroundSurfaceGrid::BuildFromRawFlags(
+                                SuzukaMask.MinX, SuzukaMask.MinY, TourCircuit::FSuzukaGroundMask::CellCm,
+                                SuzukaMask.NX, SuzukaMask.NY, SuzukaMask.Flags,
+                                TourCircuit::FSuzukaGroundMask::FlagPaved, TourCircuit::FSuzukaGroundMask::FlagGravel);
+
+                        Bundle->MinX = SuzukaMask.MinX;
+                        Bundle->MinY = SuzukaMask.MinY;
+                        Bundle->MaxX = SuzukaMask.MaxX;
+                        Bundle->MaxY = SuzukaMask.MaxY;
+                        Bundle->NX = SuzukaMask.NX;
+                        Bundle->NY = SuzukaMask.NY;
+                        Bundle->Flags = MoveTemp(SuzukaMask.Flags);
+                        Bundle->DistBorder = MoveTemp(SuzukaMask.DistBorder);
+                        Bundle->DistBarrier = MoveTemp(SuzukaMask.DistBarrier);
+                        Bundle->DistGravel = MoveTemp(SuzukaMask.DistGravel);
+                        Bundle->DistGrass = MoveTemp(SuzukaMask.DistGrass);
+                        Bundle->SurfaceGrid = *SurfGrid;
+                        Bundle->TexSize = 2048;
+                        Bundle->TexPixels = MoveTemp(Pixels);
+                        TourTrackCache::StoreInMemoryGroundMaskBundle(TargetCircuit, MaskHash, Bundle);
+                        TourTrackCache::SaveGroundMaskBundle(TargetCircuit, MaskHash, *Bundle);
+
+                        TourTrackCache::FCachedCircuitGeometryBundle GeoBundle;
+                        GeoBundle.Road = MoveTemp(Geo.Road);
+                        GeoBundle.Kerbs = MoveTemp(Geo.Kerbs);
+                        GeoBundle.Trim = MoveTemp(Geo.Trim);
+                        GeoBundle.RunoffAsphalt = MoveTemp(Geo.RunoffAsphalt);
+                        GeoBundle.RunoffGravel = MoveTemp(Geo.RunoffGravel);
+                        GeoBundle.Guardrails = MoveTemp(Geo.Guardrails);
+                        GeoBundle.TyreBarriers = MoveTemp(Geo.TyreBarriers);
+                        GeoBundle.TerrainCollision = MoveTemp(Geo.TerrainCollision);
+                        GeoBundle.Structures = MoveTemp(Geo.Structures);
+                        GeoBundle.Terrain = MoveTemp(Geo.Terrain);
+                        GeoBundle.NearTerrain = MoveTemp(Geo.NearTerrain);
+                        TourTrackCache::SaveCircuitGeometryBundle(TargetCircuit, GeoHash, GeoBundle);
                     }
                 }
             }

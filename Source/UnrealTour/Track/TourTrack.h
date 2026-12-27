@@ -44,6 +44,7 @@ public:
     FTransform GetStartGridTransform(double NormalUpCm = 51.0) const;
     void BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Survey);
     void BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey);
+    void BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey);
 
     bool TraceGround(FHitResult& Hit,const FVector& Start,double Length) const;
     // Toggle off-screen track mesh & cloud-shadow rendering while in the Main Menu.

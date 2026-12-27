@@ -100,7 +100,8 @@ bool FTourTilesFastBuildParityTest::RunTest(const FString&)
 
     for (TourTrackRegistry::ETourCircuitId CircuitId : {
         TourTrackRegistry::ETourCircuitId::SilverstoneGP,
-        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps})
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        TourTrackRegistry::ETourCircuitId::SuzukaGP})
     {
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
         TourDrive::FRoute Route;
@@ -109,53 +110,67 @@ bool FTourTilesFastBuildParityTest::RunTest(const FString&)
         TourContactGeometry::FTriangleField Field;
         TourFastStartTestDetail::BuildCorridorTestField(*Survey, Field);
 
-        // 1. Compare Reference linear scan vs Road-Corridor Spatial Index + ParallelFor build.
-        TSharedPtr<const FTourTiles> RefTiles = TourContactSim::CreateTilesFromFieldForTest(
-            Field, Route, Survey, nullptr, /*bUseReferenceLinearScan=*/true);
+        // 1. Build fast FTourTiles (and compare vs legacy single-layer linear scan on non-crossing tracks).
         TSharedPtr<const FTourTiles> FastTiles = TourContactSim::CreateTilesFromFieldForTest(
             Field, Route, Survey, nullptr, /*bUseReferenceLinearScan=*/false);
-
-        if (!TestTrue(TEXT("Reference and fast FTourTiles built"), RefTiles.IsValid() && FastTiles.IsValid()))
+        if (!TestTrue(TEXT("Fast FTourTiles built"), FastTiles.IsValid()))
             return false;
 
-        int32 RefTotalCells = 0, RefFastSafe = 0, RefFaces = 0, RefRefs = 0;
-        TourContactSim::GetTilesAsphaltStatsForTest(*RefTiles, RefTotalCells, RefFastSafe, RefFaces, RefRefs);
-        TestTrue(TEXT("Corridor field produces non-trivial fast-safe asphalt cells"), RefFastSafe > 50);
+        int32 FastTotalCells = 0, FastSafe = 0, FastFaces = 0, FastRefs = 0;
+        TourContactSim::GetTilesAsphaltStatsForTest(*FastTiles, FastTotalCells, FastSafe, FastFaces, FastRefs);
+        TestTrue(TEXT("Corridor field produces non-trivial fast-safe asphalt cells"), FastSafe > 50);
 
-        FString Diff;
-        TestTrue(FString::Printf(TEXT("Bit-identical FTourTiles build parity (%s): %s"),
-            *TourTrackRegistry::ById(CircuitId).TrackId.ToString(), *Diff),
-            TourContactSim::CompareTilesBitIdenticalForTest(*RefTiles, *FastTiles, Diff));
-
-        // 2. Verify 0.000000 drift across 160 oriented footprint queries (center, edges, kerbs, verges).
-        const int32 N = Survey->NumSamples();
-        const double LatOffsetsCm[] = {0.0, 220.0, -280.0, 620.0, -760.0};
-        for (int32 SampleIdx = 0; SampleIdx < N; SampleIdx += FMath::Max(1, N / 32))
+        const int32 MultiDeckCount = TourContactSim::GetTilesMultiDeckCellCountForTest(*FastTiles);
+        if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
         {
-            const FVector Fwd = Survey->Along(SampleIdx).GetSafeNormal2D();
-            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
-            for (double LatCm : LatOffsetsCm)
-            {
-                const FVector PosM = Survey->Offset(SampleIdx, LatCm, 0.0) * 0.01;
-                TourContactGeometry::FFootprint FpRef, FpFast;
-                bool bRefFast = false, bFastFast = false;
-                TourContactSim::QueryTilesFootprintForTest(*RefTiles, PosM, Fwd, Right, 0.135, 0.14, SampleIdx, true, FpRef, &bRefFast);
-                TourContactSim::QueryTilesFootprintForTest(*FastTiles, PosM, Fwd, Right, 0.135, 0.14, SampleIdx, true, FpFast, &bFastFast);
+            TestTrue(FString::Printf(TEXT("SuzukaGP detects MultiDeckCells > 0 (got %d)"), MultiDeckCount), MultiDeckCount > 0);
+        }
+        else
+        {
+            TestEqual(FString::Printf(TEXT("%s keeps MultiDeckCells == 0"),
+                *TourTrackRegistry::ById(CircuitId).TrackId.ToString()), MultiDeckCount, 0);
 
-                if (bRefFast != bFastFast || FpRef.Count != FpFast.Count ||
-                    FpRef.CenterSurfaceKind != FpFast.CenterSurfaceKind ||
-                    !FMath::IsNearlyEqual(FpRef.CenterHeightM, FpFast.CenterHeightM, 1.e-12) ||
-                    !FMath::IsNearlyEqual(FpRef.MinHeightM, FpFast.MinHeightM, 1.e-12) ||
-                    !FMath::IsNearlyEqual(FpRef.MaxHeightM, FpFast.MaxHeightM, 1.e-12))
+            TSharedPtr<const FTourTiles> RefTiles = TourContactSim::CreateTilesFromFieldForTest(
+                Field, Route, Survey, nullptr, /*bUseReferenceLinearScan=*/true);
+            if (!TestTrue(TEXT("Reference FTourTiles built"), RefTiles.IsValid()))
+                return false;
+
+            FString Diff;
+            TestTrue(FString::Printf(TEXT("Bit-identical FTourTiles build parity (%s): %s"),
+                *TourTrackRegistry::ById(CircuitId).TrackId.ToString(), *Diff),
+                TourContactSim::CompareTilesBitIdenticalForTest(*RefTiles, *FastTiles, Diff));
+
+            // 2. Verify 0.000000 drift across 160 oriented footprint queries (center, edges, kerbs, verges).
+            const int32 N = Survey->NumSamples();
+            const double LatOffsetsCm[] = {0.0, 220.0, -280.0, 620.0, -760.0};
+            for (int32 SampleIdx = 0; SampleIdx < N; SampleIdx += FMath::Max(1, N / 32))
+            {
+                const FVector Fwd = Survey->Along(SampleIdx).GetSafeNormal2D();
+                const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+                for (double LatCm : LatOffsetsCm)
                 {
-                    AddError(FString::Printf(TEXT("Footprint parity drift at circuit=%d sample=%d lat=%.1f"),
-                        int32(CircuitId), SampleIdx, LatCm));
-                    return false;
+                    const FVector PosM = Survey->Offset(SampleIdx, LatCm, 0.0) * 0.01;
+                    TourContactGeometry::FFootprint FpRef, FpFast;
+                    bool bRefFast = false, bFastFast = false;
+                    TourContactSim::QueryTilesFootprintForTest(*RefTiles, PosM, Fwd, Right, 0.135, 0.14, SampleIdx, true, FpRef, &bRefFast);
+                    TourContactSim::QueryTilesFootprintForTest(*FastTiles, PosM, Fwd, Right, 0.135, 0.14, SampleIdx, true, FpFast, &bFastFast);
+
+                    if (bRefFast != bFastFast || FpRef.Count != FpFast.Count ||
+                        FpRef.CenterSurfaceKind != FpFast.CenterSurfaceKind ||
+                        !FMath::IsNearlyEqual(FpRef.CenterHeightM, FpFast.CenterHeightM, 1.e-12) ||
+                        !FMath::IsNearlyEqual(FpRef.MinHeightM, FpFast.MinHeightM, 1.e-12) ||
+                        !FMath::IsNearlyEqual(FpRef.MaxHeightM, FpFast.MaxHeightM, 1.e-12))
+                    {
+                        AddError(FString::Printf(TEXT("Footprint parity drift at circuit=%d sample=%d lat=%.1f"),
+                            int32(CircuitId), SampleIdx, LatCm));
+                        return false;
+                    }
                 }
             }
         }
 
-        // 3. Verify P3 binary disk cache write/load round-trip produces 100% bit-identical FTourTiles.
+        // 3. Verify P3 binary disk cache write/load round-trip produces 100% bit-identical FTourTiles
+        //    (including exact MultiDeckCells preservation on Suzuka Figure-8!).
         const FString CacheFile = FString::Printf(TEXT("ParityTiles_%u.tcache"), uint32(CircuitId));
         const uint64 Hash = 0x123456789ABCDEF0ull ^ uint64(CircuitId);
         TestTrue(TEXT("Save FTourTiles to P3 cache"), TourContactSim::SaveTilesToCacheForTest(*FastTiles, CacheFile, Hash));
@@ -165,6 +180,8 @@ bool FTourTilesFastBuildParityTest::RunTest(const FString&)
         FString DiskDiff;
         TestTrue(FString::Printf(TEXT("Disk-cached FTourTiles 100%% bit-identical: %s"), *DiskDiff),
             TourContactSim::CompareTilesBitIdenticalForTest(*FastTiles, *DiskTiles, DiskDiff));
+        TestEqual(TEXT("Disk-cached FTourTiles preserves exact MultiDeckCells count"),
+            TourContactSim::GetTilesMultiDeckCellCountForTest(*DiskTiles), MultiDeckCount);
     }
 
     return !HasAnyErrors();

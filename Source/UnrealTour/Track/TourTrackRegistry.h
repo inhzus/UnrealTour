@@ -11,6 +11,7 @@ namespace TourTrackRegistry
     {
         SilverstoneGP = 0,
         SpaFrancorchamps = 1,
+        SuzukaGP = 2,
         Count
     };
 

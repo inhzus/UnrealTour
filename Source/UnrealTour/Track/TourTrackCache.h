@@ -121,9 +121,9 @@ namespace TourTrackCache
         TourTrackRegistry::ETourCircuitId CircuitId, uint64 BuilderHash);
     UNREALTOUR_API void ClearInMemoryCaches();
 
-    // Cached procedural circuit geometry bundle (when Nanite visual terrain is loaded, caches all
-    // runtime procedural batches: Road, Kerbs, Trim, RunoffAsphalt, RunoffGravel, Guardrails,
-    // TyreBarriers, TerrainCollision). Shared by Spa and future 3D circuits (e.g. Suzuka Wave 1B).
+    // Cached procedural circuit geometry bundle (caches runtime procedural batches: Road, Kerbs,
+    // Trim, RunoffAsphalt, RunoffGravel, Guardrails, TyreBarriers, TerrainCollision, plus optional
+    // Structures, Terrain, NearTerrain for Wave 1B procedural 3D circuits like Suzuka).
     struct FCachedCircuitGeometryBundle
     {
         TourCircuit::FBatch Road;
@@ -134,6 +134,9 @@ namespace TourTrackCache
         TourCircuit::FBatch Guardrails;
         TourCircuit::FBatch TyreBarriers;
         TourCircuit::FBatch TerrainCollision;
+        TourCircuit::FBatch Structures;
+        TourCircuit::FBatch Terrain;
+        TourCircuit::FBatch NearTerrain;
     };
     using FCachedSpaGeometryBundle = FCachedCircuitGeometryBundle;
 

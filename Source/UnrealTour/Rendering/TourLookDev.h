@@ -55,6 +55,13 @@ public:
 	static void ConfigureWorldAtmosphere(UWorld* World, const TourLookDev::FAtmosphereComponents& Components = {});
 
 	/**
+	 * Applies crisp Japanese Autumn Afternoon look-dev for Suzuka Circuit:
+	 * -32 deg sun pitch, FogStart = 260 m, SkyAtmosphere StartDepth = 140 m,
+	 * and zero near-field haze on rival cars.
+	 */
+	static void ConfigureSuzukaAutumnAtmosphere(UWorld* World, const TourLookDev::FAtmosphereComponents& Components = {});
+
+	/**
 	 * Configures GT7-inspired filmic ACES tone mapping, subtle photographic color
 	 * grading, optical HDR bloom, Lumen reflection stability, and speed motion blur.
 	 */

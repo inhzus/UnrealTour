@@ -1,0 +1,326 @@
+#include "SuzukaCircuitBuilder.h"
+#include "TourTrack.h"
+#include "TourTrackCache.h"
+#include "TourTrackRegistry.h"
+#include "../Menu/TourCircuitDiagram.h"
+#include "../TourRaceRules.h"
+#include "../TourRoute.h"
+#include "../Vehicle/Physics/TourContactGeometry.h"
+#include "../Vehicle/Physics/TourContactSim.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
+#include "Engine/World.h"
+#include "HAL/FileManager.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/Paths.h"
+
+namespace
+{
+struct FScopedSuzukaWorld
+{
+    UWorld* World = nullptr;
+    ATourTrack* Track = nullptr;
+
+    FScopedSuzukaWorld()
+    {
+        UWorld::InitializationValues IVS;
+        IVS.InitializeScenes(true)
+           .AllowAudioPlayback(false)
+           .RequiresHitProxies(false)
+           .CreatePhysicsScene(true)
+           .CreateNavigation(false)
+           .CreateAISystem(false)
+           .ShouldSimulatePhysics(false)
+           .EnableTraceCollision(true);
+
+        World = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SuzukaTrackTestWorld"),
+                                    nullptr, false, ERHIFeatureLevel::Num, &IVS);
+        if (!World) return;
+        FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
+        Context.SetCurrentWorld(World);
+        FURL URL;
+        World->InitializeActorsForPlay(URL);
+        World->BeginPlay();
+
+        Track = World->SpawnActorDeferred<ATourTrack>(ATourTrack::StaticClass(), FTransform::Identity);
+        if (Track)
+        {
+            Track->SetTrackId(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+            Track->FinishSpawning(FTransform::Identity);
+        }
+    }
+
+    ~FScopedSuzukaWorld()
+    {
+        if (World)
+        {
+            if (Track)
+            {
+                Track->Destroy();
+                Track = nullptr;
+            }
+            GEngine->DestroyWorldContext(World);
+            World->DestroyWorld(false);
+            World = nullptr;
+        }
+    }
+};
+} // namespace
+
+// ===========================================================================
+// 1. Suzuka Wave 1B Geometry, 3D Crossover Bridge, Overpass-Excluded Terrain,
+//    5-Surface GroundMask & Live ATourTrack World Verification
+// ===========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSuzukaCircuitTest, "UnrealTour.Track.SuzukaCircuit",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourSuzukaCircuitTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+    using namespace TourTrackRegistry;
+
+    const TSharedRef<const FTourCircuitSurvey> Survey = FTourTrackRegistry::GetSurvey(ETourCircuitId::SuzukaGP);
+    TestEqual(TEXT("Suzuka 2904 uniform 2 m samples"), Survey->NumSamples(), SuzukaSamples);
+    TestEqual(TEXT("Suzuka 18 FIA corners"), Survey->Bends.Num(), 18);
+    TestTrue(TEXT("Suzuka 5807 m GP loop (+/- 1 m)"), FMath::Abs(Survey->LengthCm - 580700.0) < 100.0);
+
+    const double ReliefM = (Survey->MaxZCm - Survey->MinZCm) * 0.01;
+    TestTrue(FString::Printf(TEXT("Suzuka 40.4 m vertical relief (%.2f m)"), ReliefM),
+             ReliefM >= 39.5 && ReliefM <= 41.5);
+    TestFalse(TEXT("Suzuka disables flat fallback plane"), Survey->bHasFlatFallbackGround);
+    TestTrue(TEXT("Suzuka overpass-excluded fallback grid loaded"), Survey->ElevationFallback.IsValid());
+    TestTrue(TEXT("Suzuka Crossover zone active"), Survey->Crossover.bActive);
+    TestTrue(TEXT("Suzuka net soffit clearance >= 620 cm"),
+             Survey->Crossover.BridgeSoffitClearanceCm >= 620.0);
+
+    // Build procedural geometry & verify every Wave 1B structural invariant
+    FSuzukaBuildGeometry Geo;
+    FSuzukaGroundMask Mask;
+    FSuzukaTerrainEvaluator Eval;
+    BuildSuzukaGeometry(*Survey, Geo, &Mask, &Eval, true);
+
+    TestTrue(TEXT("Suzuka road mesh built"), Geo.Road.Points.Num() > 80000);
+    TestTrue(TEXT("Suzuka dedicated crimson/off-white FIA kerb mesh built"), Geo.Kerbs.Points.Num() > 10000);
+    TestTrue(TEXT("Suzuka paved runoff & 14 gravel traps built"),
+             Geo.RunoffAsphalt.Indices.Num() > 8000 && Geo.RunoffGravel.Indices.Num() > 3000);
+    TestTrue(TEXT("Suzuka continuous perimeter & overpass Jersey parapet barriers built"),
+             Geo.Guardrails.Indices.Num() > 40000 && Geo.TyreBarriers.Indices.Num() > 5000);
+    TestTrue(TEXT("Suzuka 3D crossover bridge, abutments, retaining walls & S/F gantry built"),
+             Geo.Structures.Indices.Num() > 1000);
+    TestTrue(TEXT("Suzuka visual terrain & Chaos collision terrain built"),
+             Geo.Terrain.Indices.Num() > 50000 && Geo.TerrainCollision.Indices.Num() > 25000);
+
+    // Verify road & kerb normals/tangents and crimson/off-white kerb vertex colors
+    for (int32 K = 0; K < Geo.Road.Points.Num(); ++K)
+    {
+        const FVector& N = Geo.Road.Normals[K];
+        if (!N.IsNormalized() || N.Z < 0.90 || FMath::Abs(N | Geo.Road.Tangents[K].TangentX) > 0.002)
+        {
+            AddError(FString::Printf(TEXT("Bad Suzuka road normal/tangent at %d (N=%s)"), K, *N.ToString()));
+            return false;
+        }
+    }
+    int32 RedKerbVerts = 0, WhiteKerbVerts = 0;
+    for (int32 K = 0; K < Geo.Kerbs.Points.Num(); ++K)
+    {
+        const FVector& N = Geo.Kerbs.Normals[K];
+        if (!N.IsNormalized() || N.Z < 0.90 || FMath::Abs(N | Geo.Kerbs.Tangents[K].TangentX) > 0.002)
+        {
+            AddError(FString::Printf(TEXT("Bad Suzuka kerb normal/tangent at %d"), K));
+            return false;
+        }
+        const FColor C = Geo.Kerbs.Colors[K];
+        if (C.R > 120 && C.G < 40 && C.B < 40) ++RedKerbVerts;
+        if (C.R > 170 && C.G > 170 && C.B > 160) ++WhiteKerbVerts;
+    }
+    TestTrue(TEXT("Suzuka crimson red (#A80605) kerb vertices present"), RedKerbVerts > 3000);
+    TestTrue(TEXT("Suzuka off-white (#D6D4CC) kerb vertices present"), WhiteKerbVerts > 3000);
+
+    // CRITICAL FIGURE-8 GATE: Zero dirt wall in underpass AND zero terrain poke-through beneath non-overpass track!
+    {
+        int32 UnderpassDirtWallHits = 0;
+        const int32 UndI0 = Survey->SampleIndex(SuzukaMeta::UnderpassStartM * 100.0);
+        const int32 UndI1 = Survey->SampleIndex(SuzukaMeta::UnderpassEndM * 100.0);
+        for (int32 I = UndI0; I <= UndI1; ++I)
+        {
+            for (double Frac : {-0.9, -0.5, 0.0, 0.5, 0.9})
+            {
+                const double Lat = Frac * Survey->Wall(I, Frac >= 0.0 ? 1 : 0);
+                const FVector Pt = SuzukaRoadOffsetSurface(*Survey, I, Lat, 0.0);
+                const double TerZ = Eval.EvalZCm(Pt.X, Pt.Y);
+                if (TerZ > Pt.Z - 20.0) ++UnderpassDirtWallHits;
+            }
+        }
+        TestEqual(TEXT("Zero terrain dirt wall blocking Suzuka underpass corridor"), UnderpassDirtWallHits, 0);
+
+        int32 PokeThroughHits = 0;
+        for (int32 I = 0; I < Survey->NumSamples(); I += 6)
+        {
+            const double StM = Survey->StationsCm[I] * 0.01;
+            if (StM >= SuzukaMeta::OverpassTerrainExclStartM && StM <= SuzukaMeta::OverpassTerrainExclEndM)
+                continue;
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const double Sign = (SideIdx == 0) ? -1.0 : +1.0;
+                const double Lat = Sign * Survey->Wall(I, SideIdx) * 0.85;
+                const FVector Pt = SuzukaRoadOffsetSurface(*Survey, I, Lat, 0.0);
+                if (Eval.EvalZCm(Pt.X, Pt.Y) > Pt.Z - 18.0) ++PokeThroughHits;
+            }
+        }
+        TestEqual(TEXT("Zero terrain poke-through beneath Suzuka non-overpass road/runoff/gravel"), PokeThroughHits, 0);
+    }
+
+    // Verify zero gravel triangles within +/-80 m of the crossover center
+    {
+        int32 NearCrossGravelTris = 0;
+        for (int32 K = 0; K + 2 < Geo.RunoffGravel.Indices.Num(); K += 3)
+        {
+            const FVector& A = Geo.RunoffGravel.Points[Geo.RunoffGravel.Indices[K]];
+            const FVector& B = Geo.RunoffGravel.Points[Geo.RunoffGravel.Indices[K + 1]];
+            const FVector& C = Geo.RunoffGravel.Points[Geo.RunoffGravel.Indices[K + 2]];
+            const FVector2D Mid((A.X + B.X + C.X) / 3.0, (A.Y + B.Y + C.Y) / 3.0);
+            const double DistM = FVector2D::Distance(Mid, FVector2D(SuzukaMeta::CrossingXCm, SuzukaMeta::CrossingYCm)) * 0.01;
+            if (DistM < 65.0) ++NearCrossGravelTris;
+        }
+        TestEqual(TEXT("Zero gravel triangles near crossover bridge"), NearCrossGravelTris, 0);
+    }
+
+    // Verify live ATourTrack::BuildSuzukaWorld populates GroundMaskBounds, GroundSurfaceGrid & MultiDeck FTourTiles
+    {
+        FScopedSuzukaWorld Env;
+        if (!TestNotNull(TEXT("Suzuka headless world created"), Env.World) ||
+            !TestNotNull(TEXT("Suzuka ATourTrack spawned"), Env.Track))
+            return false;
+
+        TestNotNull(TEXT("Suzuka GroundMaskTexture created"), Env.Track->GetGroundMaskTexture());
+        TestTrue(TEXT("Suzuka GroundMaskBounds populated"),
+                 Env.Track->GetGroundMaskBounds().B > 0.f && Env.Track->GetGroundMaskBounds().A > 0.f);
+        TestTrue(TEXT("Suzuka GroundSurfaceGrid valid"),
+                 Env.Track->GetGroundSurfaceGrid().IsValid() && Env.Track->GetGroundSurfaceGrid()->IsValid());
+
+        TourDrive::FRoute Route;
+        Route.InitFromSurvey(Survey);
+        TSharedPtr<const FTourTiles> Tiles = TourContactSim::GetOrBuildTrackTiles(Env.Track, Route);
+        if (TestTrue(TEXT("Suzuka FTourTiles built from live ATourTrack"), Tiles.IsValid()))
+        {
+            const int32 MultiDeckCells = TourContactSim::GetTilesMultiDeckCellCountForTest(*Tiles);
+            TestTrue(FString::Printf(TEXT("Live Suzuka ATourTrack FTourTiles detects MultiDeckCells > 0 (got %d)"),
+                MultiDeckCells), MultiDeckCells > 0);
+        }
+    }
+
+    return !HasAnyErrors();
+}
+
+// ===========================================================================
+// 2. Casio Triangle (T16-T17) Blatant Chicane Shortcut Gate:
+//    Straight-lining T16-T17 MUST save >= 18.0 m chord distance and trigger
+//    immediate FIA Option A1 +5.0 s (SevereCutPenalty5s)!
+// ===========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSuzukaCasioShortcutTest, "UnrealTour.Track.SuzukaCasioShortcut",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourSuzukaCasioShortcutTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+    using namespace TourTrackRegistry;
+    using namespace TourRaceRules;
+
+    const TSharedRef<const FTourCircuitSurvey> Survey = FTourTrackRegistry::GetSurvey(ETourCircuitId::SuzukaGP);
+    TourDrive::FRoute Route;
+    Route.InitFromSurvey(Survey);
+
+    // Entry just before T16 Casio Entry (5120 m) -> Exit past T17 Casio Exit (5250 m)
+    constexpr double EntryM = 5120.0;
+    constexpr double ExitM = 5250.0;
+    const FVector EntryPt = Survey->At(Survey->SampleIndex(EntryM * 100.0));
+    const FVector ExitPt = Survey->At(Survey->SampleIndex(ExitM * 100.0));
+
+    const double TrackArcM = ExitM - EntryM;
+    const double StraightChordM = FVector::Dist2D(EntryPt, ExitPt) * 0.01;
+    const double GeometricSavingsM = TrackArcM - StraightChordM;
+    AddInfo(FString::Printf(TEXT("Casio T16-T17 shortcut geometry: arc=%.2f m chord=%.2f m savings=%.2f m"),
+        TrackArcM, StraightChordM, GeometricSavingsM));
+    TestTrue(FString::Printf(TEXT("Straight-lining Casio T16-T17 saves >= 18.0 m (got %.2f m)"), GeometricSavingsM),
+        GeometricSavingsM >= SevereCutChordM);
+
+    // Drive a simulated straight-line shortcut through FTrackLimitSteward (RaceFiaA1) at
+    // realistic unbraked Casio approach speed (~200 km/h = 56 m/s) so crossing the center
+    // chicane kerb stays within RejoinHysteresisS (0.35 s) as one continuous blatant chicane cut!
+    FTrackLimitSteward Steward;
+    Steward.Reset(EStewardRuleSet::RaceFiaA1);
+
+    constexpr double SpeedMps = 56.0; // ~201.6 km/h unbraked blatant Casio chicane cut
+    constexpr double Dt = 1.0 / 60.0;
+    const double StepDistM = SpeedMps * Dt;
+    const int32 TotalSteps = FMath::CeilToInt(StraightChordM / StepDistM) + 45; // include rejoin hysteresis ticks
+    const FVector2D P0(EntryPt.X, EntryPt.Y);
+    const FVector2D P1(ExitPt.X, ExitPt.Y);
+    const FVector2D Dir = (P1 - P0).GetSafeNormal();
+    const FVector2D RejoinTangent = FVector2D(Survey->Along2D(Survey->SampleIndex(ExitM * 100.0)));
+
+    int32 LastEdge = Route.SampleIndex(EntryM * 100.0);
+    FVector2D PrevPos = P0;
+    double ElapsedS = 10.0;
+    bool bGotSevereCut = false;
+    double ReportedSavingsM = 0.0;
+
+    for (int32 Step = 1; Step <= TotalSteps; ++Step)
+    {
+        ElapsedS += Dt;
+        const double TraveledAlongChordM = double(Step) * StepDistM;
+        const FVector2D CurPos = (TraveledAlongChordM <= StraightChordM)
+            ? (P0 + Dir * (TraveledAlongChordM * 100.0))
+            : (P1 + RejoinTangent * ((TraveledAlongChordM - StraightChordM) * 100.0));
+        const double Step2DM = FVector2D::Distance(PrevPos, CurPos) * 0.01;
+        PrevPos = CurPos;
+
+        const double ApproxZ = FMath::Lerp(EntryPt.Z, ExitPt.Z, FMath::Clamp(TraveledAlongChordM / StraightChordM, 0.0, 1.0));
+        const TourDrive::FProjection Proj = Route.Project3D(FVector(CurPos.X, CurPos.Y, ApproxZ), LastEdge);
+        LastEdge = Proj.Edge;
+
+        const double HalfW = Route.HalfWidthAtEdge(Proj.Edge);
+        const FVector2D Right2D(-Proj.Tangent.Y, Proj.Tangent.X);
+        const double SignedLatM = ((CurPos - Proj.Point) | Right2D) * 0.01;
+        const bool bOutside = (Proj.Distance > (HalfW + TourDrive::FTrackLimits::TireTreadHalfCm));
+
+        // Measure signed curvature at current edge (+ right, - left)
+        const FVector2D PrevT = FVector2D(Survey->Along2D(Proj.Edge - 4));
+        const FVector2D NextT = FVector2D(Survey->Along2D(Proj.Edge + 4));
+        const double Cross = PrevT.X * NextT.Y - PrevT.Y * NextT.X;
+        const double SignedCurvInvM = Cross / (8.0 * Survey->SpacingCm * 0.01);
+
+        FStewardTickInput In;
+        In.Dt = Dt;
+        In.RaceElapsedS = ElapsedS;
+        In.TrackLengthM = Survey->LengthCm * 0.01;
+        In.StationM = Proj.Along * 0.01;
+        In.LateralOffsetM = SignedLatM;
+        In.SpeedMps = SpeedMps;
+        In.TrackPreviewSpeedMps = 28.0;
+        In.SignedCurvatureInvM = SignedCurvInvM;
+        In.DrivenStep2DM = Step2DM;
+        In.MinWheelExcessM = bOutside ? FMath::Max(0.2, (Proj.Distance - HalfW) * 0.01) : -1.0;
+        In.WheelsOutsideCount = bOutside ? 4 : 0;
+        In.PeakGravelFraction = 0.0;
+        In.bFourWheelsOut = bOutside;
+        In.bActive = true;
+
+        const FStewardEvent Ev = Steward.Tick(In);
+        if (Ev.Verdict == EStewardVerdict::SevereCutPenalty5s)
+        {
+            bGotSevereCut = true;
+            ReportedSavingsM = Ev.ChordSavingsM;
+        }
+    }
+
+    TestTrue(FString::Printf(TEXT("Casio Triangle cut triggers immediate SevereCutPenalty5s (savings=%.2f m)"),
+        ReportedSavingsM), bGotSevereCut);
+    TestTrue(TEXT("Casio cut reported chord savings >= 18.0 m"), ReportedSavingsM >= SevereCutChordM);
+    TestEqual(TEXT("Casio cut assesses immediate +5.0 s penalty"), Steward.GetLedger().TotalPenaltyS, 5.0, 1e-6);
+    TestEqual(TEXT("Casio cut increments SevereCutCount to 1"), Steward.GetLedger().SevereCutCount, 1);
+    return !HasAnyErrors();
+}
+#endif

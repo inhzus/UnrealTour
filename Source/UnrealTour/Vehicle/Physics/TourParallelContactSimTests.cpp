@@ -346,6 +346,16 @@ bool FTourParallelContactSimTest::RunTest(const FString&)
         TourContactSim::GetTilesAsphaltStatsForTest(*Tiles, TotalCells, FastSafeCells, TotalFaces, AsphaltCellFaceRefs);
         TestTrue(FString::Printf(TEXT("%s asphalt fast-safe cells built"), Label), FastSafeCells > 400);
 
+        const int32 MultiDeckCount = TourContactSim::GetTilesMultiDeckCellCountForTest(*Tiles);
+        if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+        {
+            TestTrue(FString::Printf(TEXT("%s MultiDeckCells > 0 (got %d)"), Label, MultiDeckCount), MultiDeckCount > 0);
+        }
+        else
+        {
+            TestEqual(FString::Printf(TEXT("%s MultiDeckCells == 0"), Label), MultiDeckCount, 0);
+        }
+
         constexpr double PatchHL = 0.135;
         constexpr double PatchHW = 0.14;
 
@@ -509,6 +519,7 @@ bool FTourParallelContactSimTest::RunTest(const FString&)
 
     if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::SilverstoneGP, TEXT("Silverstone"))) return false;
     if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa"))) return false;
+    if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::SuzukaGP, TEXT("Suzuka"))) return false;
 
     // ------------------------------------------------------------------
     // 2. Lifecycle, R/Y Grid Reset (Invalidate), Partial Unregister & 1-Car Solo Fast Path

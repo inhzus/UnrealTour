@@ -1,4 +1,6 @@
 #include "TourTrackRegistry.h"
+#include "SuzukaSurveyMeta.h"
+#include "TourStartGantryLights.h"
 #include "TourTrack.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -7,6 +9,7 @@ namespace TourCircuit
 {
     TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey();
     TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey();
+    TSharedRef<const FTourCircuitSurvey> BuildSuzukaSurvey();
 }
 
 namespace TourTrackRegistry
@@ -369,11 +372,201 @@ namespace
         return D;
     }
 
+    FTourTrackDescriptor MakeSuzukaDescriptor()
+    {
+        FTourTrackDescriptor D;
+        D.CircuitId = ETourCircuitId::SuzukaGP;
+        D.TrackId = FName(TEXT("suzuka-gp"));
+        D.DisplayName = TEXT("Suzuka Circuit");
+        D.DisplayNameZh = TEXT("\u94C3\u9E7F\u8D5B\u9053");
+        D.ShortName = TEXT("Suzuka Circuit");
+        D.ShortNameZh = TEXT("\u94C3\u9E7F\u8D5B\u9053");
+        D.CountryTag = TEXT("JAPAN");
+        D.CountryZh = TEXT("\u65E5\u672C");
+        D.Region = TEXT("Suzuka, Mie Prefecture, Japan");
+        D.LayoutId = TEXT("gp-figure8");
+        D.LayoutName = TEXT("FIA International GP Figure-8");
+        D.LayoutNameZh = TEXT("FIA \u56FD\u9645\u5927\u5956\u8D5B 8 \u5B57\u5F62\u5E03\u5C40");
+        D.LayoutTag = TEXT("FIA GP FIGURE-8");
+        D.LayoutTagZh = TEXT("FIA GP 8\u5B57\u5F62");
+        D.LayoutDescription = TEXT("5.807 km FIA Grade 1 Figure-8 Grand Prix layout with 18 corners, 40.4 m vertical relief, and the 3D Crossover Bridge");
+        D.Direction = TEXT("Figure-8");
+        D.DirectionZh = TEXT("8\u5B57\u5F62");
+        D.Description = TEXT("Iconic 5.807 km Japanese Grand Prix Figure-8 circuit featuring 40.4 m of elevation relief, 18 demanding corners including the S-Curves, Degner, Hairpin, Spoon, 130R, Casio Triangle, and the 60.07 deg 3D Crossover Bridge.");
+        D.CharacterSummary = TEXT("Iconic Japanese Figure-8 \u00B7 rhythmic S-Curves \u00B7 130R & 3D Crossover");
+        D.CharacterSummaryZh = TEXT("\u65E5\u672C\u7ECF\u5178 8 \u5B57\u5F62\u8D5B\u9053 \u00B7 \u8282\u594F S \u5F2F \u00B7 130R \u4E0E\u7ACB\u4EA4\u6865");
+        D.LayoutSource = TEXT("Tools/Track/Suzuka/BuildSuzukaSurvey.py  /  Source/UnrealTour/Track/SuzukaSurvey.inl");
+        D.Aliases = {
+            TEXT("suzuka"), TEXT("suzuka-gp"), TEXT("suzuka-international"),
+            TEXT("suzukacircuit"), TEXT("jp")
+        };
+
+        D.LengthM = 5807.0;
+        D.ElevationGainM = 40.4;
+        D.CornerCount = 18;
+        D.SectorCount = 3;
+        D.SectorFractions[0] = TourCircuit::SuzukaMeta::Sector1Fraction;
+        D.SectorFractions[1] = TourCircuit::SuzukaMeta::Sector2Fraction;
+        D.bExposedInMenu = true;
+        D.bUseRealElevationInDiorama = true;
+
+        D.ContentBinDir = TEXT("Suzuka");
+        D.ContentTrackRoot = TEXT("/Game/Track/Suzuka");
+        D.AsphaltMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt");
+        D.VergeMaterial = TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain");
+        D.WeatheringMaterial = TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering");
+        D.PrewarmMaterials = {
+            TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"),
+            TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"),
+        };
+        D.NaniteManifestRelPath = TEXT("");
+        D.NaniteAssetRoot = TEXT("");
+        D.GantryAnchorForwardOffsetCm = TourStartGantry::FConfig::SuzukaAnchorForwardOffsetCm;
+        D.GantryAnchorHeightCm = TourStartGantry::FConfig::SuzukaAnchorHeightCm;
+        D.MinimapAspectBias = 1.65;
+        D.AiBrakeUseScale = 0.94;
+
+        // Official Suzuka Crimson Red (#A80605) & Off-White (#D6D4CC) FIA Kerbs
+        D.KerbStyle.WidthCm = 103.0;
+        D.KerbStyle.PeakHeightCm = 4.95;
+        D.KerbStyle.RibPitchCm = 66.7;
+        D.KerbStyle.InnerLipCm = 14.0;
+        D.KerbStyle.PrimaryColor = FLinearColor(168.f / 255.f, 6.f / 255.f, 5.f / 255.f);
+        D.KerbStyle.SecondaryColor = FLinearColor(214.f / 255.f, 212.f / 255.f, 204.f / 255.f);
+        D.KerbStyle.AntiCutColor = FLinearColor(0.022f, 0.142f, 0.070f);
+        D.KerbStyle.bUseAntiCutAstro = true;
+
+        // Crisp Japanese Autumn Afternoon atmosphere (-32 deg pitch, FogStart=260 m, StartDepth=140 m)
+        D.Atmosphere.SunPitchDeg = -32.f;
+        D.Atmosphere.SunYawDeg = -52.f;
+        D.Atmosphere.SunIntensityLux = 11.4f;
+        D.Atmosphere.SunTint = FLinearColor(1.0f, 0.955f, 0.895f);
+        D.Atmosphere.FogDensity = 0.0015f;
+        D.Atmosphere.FogHeightFalloff = 0.24f;
+        D.Atmosphere.CloudCoverage = 0.35f;
+        D.Atmosphere.SkyIntensity = 1.05f;
+
+        // [0] Orbit: Hero 3D Crossover Bridge & 130R showcase
+        D.ShowcaseCameras[0].TargetCm = FVector(-18955.0, -3269.0, 3000.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = -42.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 18.0;
+        D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
+        D.ShowcaseCameras[0].DistanceCm = 24000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 9600.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 550.0;
+        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.22;
+        D.ShowcaseCameras[0].RightFrameBiasCm = 3000.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = 300.0;
+        D.ShowcaseCameras[0].FovDeg = 46.f;
+        D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  3D CROSSOVER BRIDGE & 130R");
+        D.ShowcaseCameras[0].CaptionZh = TEXT("3D \u7ACB\u4EA4\u6865 \u00B7 130R");
+        D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial sweep over Suzuka's iconic 3D Figure-8 Crossover Bridge");
+
+        // [1] TopDown: Full 5.807 km Figure-8 helicopter overview
+        D.ShowcaseCameras[1].TargetCm = FVector(0.0, -4000.0, 2200.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = -90.0;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 10.0;
+        D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
+        D.ShowcaseCameras[1].DistanceCm = 112000.0;
+        D.ShowcaseCameras[1].AltitudeCm = 88000.0;
+        D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
+        D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
+        D.ShowcaseCameras[1].RightFrameBiasCm = 8000.0;
+        D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
+        D.ShowcaseCameras[1].FovDeg = 46.f;
+        D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  SUZUKA CIRCUIT FIGURE-8");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u94C3\u9E7F\u8D5B\u9053 8 \u5B57\u5F62\u5168\u666F");
+        D.ShowcaseCameras[1].ShortDescription = TEXT("Helicopter overview of the 5.807 km Suzuka Figure-8 loop");
+
+        // [2] Cinematic: Rhythmic S-Curves & Dunlop uphill sweep
+        D.ShowcaseCameras[2].TargetCm = FVector(58000.0, 18000.0, 1500.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = -132.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 18.0;
+        D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
+        D.ShowcaseCameras[2].DistanceCm = 24000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 9200.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 500.0;
+        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.24;
+        D.ShowcaseCameras[2].RightFrameBiasCm = 2800.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = 250.0;
+        D.ShowcaseCameras[2].FovDeg = 45.f;
+        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  S-CURVES & DUNLOP CLIMB");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("S \u5F2F \u00B7 \u9093\u7984\u666E\u722C\u5761");
+        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over the rhythmic S-Curves & Dunlop climb");
+
+        D.CornerNames = {
+            TEXT("First Curve"), TEXT("S-Curves"), TEXT("Dunlop Curve"), TEXT("Degner 1"),
+            TEXT("Degner 2"), TEXT("Underpass"), TEXT("Hairpin"), TEXT("200R"),
+            TEXT("Spoon Curve"), TEXT("Crossover Bridge"), TEXT("130R"), TEXT("Casio Triangle"),
+            TEXT("Last Curve")
+        };
+        D.BendLabels = {
+            TEXT("First Curve 1"), TEXT("First Curve 2"), TEXT("S-Curves 1"), TEXT("S-Curves 2"),
+            TEXT("S-Curves 3"), TEXT("S-Curves 4"), TEXT("Dunlop"), TEXT("Degner 1"),
+            TEXT("Degner 2"), TEXT("Underpass Kink"), TEXT("Hairpin"), TEXT("200R"),
+            TEXT("Spoon 1"), TEXT("Spoon 2"), TEXT("130R"), TEXT("Casio 1"),
+            TEXT("Casio 2"), TEXT("Last Curve")
+        };
+        D.Highlights = {
+            {TEXT("T1\u2013T2"),   TEXT("First Curve"),          TEXT("Downhill high-speed double right; trail-brake into T2"),
+             TEXT("\u4E0B\u5761\u9AD8\u901F\u53CC\u53F3\u5F2F\uFF0C\u5E26\u5239\u5207\u5165 2 \u53F7\u5F2F\u5F2F\u5FC3")},
+            {TEXT("T3\u2013T7"),   TEXT("S-Curves & Dunlop"),    TEXT("Rhythmic uphill L\u2013R\u2013L\u2013R Esses climbing to Dunlop"),
+             TEXT("\u4E0A\u5761\u8282\u594F\u5DE6\u53F3\u8FDE\u7EED S \u5F2F\uFF0C\u4E00\u6C14\u5475\u6210\u63A5\u9093\u7984\u666E\u5F2F")},
+            {TEXT("T8\u2013T9"),   TEXT("Degner 1 & 2"),         TEXT("Fast blind right into tight second-gear right before underpass"),
+             TEXT("\u9AD8\u901F\u76F2\u53F3\u5F2F\u63A5\u4E8C\u6321\u6025\u53F3\u5F2F\uFF0C\u7D27\u8854\u7ACB\u4EA4\u6865\u4E0B\u7A7F")},
+            {TEXT("T11"),          TEXT("Hairpin"),              TEXT("Tight 180\u00B0 uphill left hairpin; prioritize traction onto 200R"),
+             TEXT("\u4E0A\u5761 180\u00B0 \u5DE6\u53D1\u5361\u5F2F\uFF0C\u91CD\u5728\u51FA\u5F2F\u6293\u5730\u529B\u63A5 200R")},
+            {TEXT("T13\u2013T14"), TEXT("Spoon Curve"),          TEXT("40.4 m summit double-apex left launching onto back straight"),
+             TEXT("40.4 m \u6700\u9AD8\u70B9\u53CC\u5F2F\u5FC3\u5DE6\u5F2F\uFF0C\u51B3\u5B9A\u540E\u5927\u76F4\u9053\u5C3E\u901F")},
+            {TEXT("T15\u2013T17"), TEXT("130R & Casio Triangle"),TEXT("Overpass bridge into flat-out 130R and heavy-braking final chicane"),
+             TEXT("\u98DE\u8DC3\u7ACB\u4EA4\u6865\u5168\u6CB9 130R\uFF0C\u63A5\u5361\u897F\u6B27\u4E09\u89D2\u5F2F\u91CD\u5239\u51B2\u7EBF")},
+        };
+        D.DiagramLandmarks = {
+            {TEXT("S/F"),      0.0,    FVector2D( 20., -14.), true},
+            {TEXT("T1/T2"),    520.0,  FVector2D( 18.,  10.), false},
+            {TEXT("S-CURVES"), 1100.0, FVector2D(-26.,  16.), false},
+            {TEXT("DUNLOP"),   1600.0, FVector2D( 18.,  -6.), false},
+            {TEXT("DEGNER"),   2070.0, FVector2D(  4.,  18.), false},
+            {TEXT("HAIRPIN"),  2688.0, FVector2D( 18., -12.), false},
+            {TEXT("SPOON"),    3660.0, FVector2D(-26., -14.), false},
+            {TEXT("130R"),     4780.0, FVector2D( -8.,  16.), false},
+            {TEXT("CASIO"),    5188.0, FVector2D(  4., -20.), false},
+        };
+
+        D.TelemetryZones[0] = {TEXT("FirstCurve"), 260.0, 455.0, 445.0, 680.0, 680.0, 770.0};
+        D.TelemetryZones[1] = {TEXT("Hairpin"),    2520.0, 2655.0, 2645.0, 2745.0, 2745.0, 2835.0};
+        D.TelemetryZones[2] = {TEXT("Casio"),      4940.0, 5140.0, 5130.0, 5250.0, 5250.0, 5340.0};
+
+        D.PhotoAuditViews = {
+            {TEXT("01-start-grid-gantry"),   -28.0,  -8.0, 11.0,  2200.0, 66.f, false},
+            {TEXT("02-crossover-overpass"), 4660.0,  -6.0, 14.0,  3400.0, 68.f, false},
+            {TEXT("03-crossover-underpass"),2278.0,   2.0,  6.0,  2200.0, 70.f, false},
+            {TEXT("04-scurves"),            1120.0, -14.0, 22.0,  5200.0, 70.f, false},
+            {TEXT("05-hairpin"),            2688.0, -18.0, 20.0,  4600.0, 70.f, false},
+            {TEXT("06-casio"),              5180.0, -14.0, 18.0,  4400.0, 70.f, false},
+            {TEXT("07-overview"),              0.0,   0.0, 74.0, 195000.0, 76.f, true},
+        };
+
+        D.BuildSurvey = []() { return TourCircuit::BuildSuzukaSurvey(); };
+        D.BuildWorldTrack = [](ATourTrack& Track, const TourCircuit::FTourCircuitSurvey& Survey)
+        {
+            Track.BuildSuzukaWorld(Survey);
+        };
+        return D;
+    }
+
     const TArray<FTourTrackDescriptor>& BuildRegistry()
     {
         static const TArray<FTourTrackDescriptor> Entries = {
             MakeSilverstoneDescriptor(),
             MakeSpaDescriptor(),
+            MakeSuzukaDescriptor(),
         };
         return Entries;
     }

@@ -11,6 +11,7 @@
 #include "TourCircuitSurvey.h"
 #include "CircuitMesh.h"
 #include "SpaCircuitBuilder.h"
+#include "SuzukaCircuitBuilder.h"
 #include "../TourMode.h"
 #include "../TourRaceSession.h"
 #include "../TourRoute.h"
@@ -91,6 +92,7 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
     const FCircuitCase Circuits[] = {
         {ETourCircuitId::SilverstoneGP,    TEXT("silverstone-2024-gp"),   TEXT("Silverstone GP"),    347.0,   -50.0,  150.0},
         {ETourCircuitId::SpaFrancorchamps, TEXT("spa-francorchamps-gp"),  TEXT("Spa-Francorchamps"), 330.0,  3400.0, 3800.0},
+        {ETourCircuitId::SuzukaGP,         TEXT("suzuka-gp"),             TEXT("Suzuka Circuit"),    340.0,  1200.0, 1700.0},
     };
 
     const TCHAR* Vehicles[] = {TEXT("GT3"), TEXT("Porsche992GT3R"), TEXT("SU7")};
@@ -249,6 +251,25 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
             const double RoadZ = SpaRoadSurfaceZCm(*SpaSurvey, Row, Box.LateralOffsetCm);
             const double BoxZ = FrontFrame.GetLocation().Z;
             TestTrue(FString::Printf(TEXT("Spa P%d painted grid box Z=%.2f cm sits above crowned road Z=%.2f cm"),
+                Slot + 1, BoxZ, RoadZ), BoxZ > RoadZ + 0.10);
+        }
+
+        const TSharedRef<const FTourCircuitSurvey> SuzukaSurvey = GetSurvey(ETourCircuitId::SuzukaGP);
+        for (int32 Slot = 0; Slot < 8; ++Slot)
+        {
+            const FStartingGridBox Box = SuzukaSurvey->GetStartingGridBox(Slot);
+            const FTransform FrontFrame = SuzukaSurvey->ComputeGridBoxFrontFrame(Slot, 0.45);
+            const double WrappedStCm = SuzukaSurvey->WrapStationCm(Box.FrontLineStationCm);
+            const int32 Row = SuzukaSurvey->SampleIndex(WrappedStCm);
+            const int32 NextRow = SuzukaSurvey->WrapIndex(Row + 1);
+            const double SpanCm = FMath::Max(1e-6, SuzukaSurvey->StationsCm[Row + 1] - SuzukaSurvey->StationsCm[Row]);
+            const double Alpha = FMath::Clamp((WrappedStCm - SuzukaSurvey->StationsCm[Row]) / SpanCm, 0.0, 1.0);
+            const double RoadZ = FMath::Lerp(
+                SuzukaRoadSurfaceZCm(*SuzukaSurvey, Row, Box.LateralOffsetCm),
+                SuzukaRoadSurfaceZCm(*SuzukaSurvey, NextRow, Box.LateralOffsetCm),
+                Alpha);
+            const double BoxZ = FrontFrame.GetLocation().Z;
+            TestTrue(FString::Printf(TEXT("Suzuka P%d painted grid box Z=%.2f cm sits above downhill crowned road Z=%.2f cm"),
                 Slot + 1, BoxZ, RoadZ), BoxZ > RoadZ + 0.10);
         }
     }

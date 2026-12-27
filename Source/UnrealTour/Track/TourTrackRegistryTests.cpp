@@ -89,6 +89,40 @@ bool FTourTrackRegistryTest::RunTest(const FString&)
     const TArray<FVector2D>& ExplicitDiag = TourMenu::DiagramPoints(ETourCircuitId::SilverstoneGP);
     TestEqual(TEXT("Diagram point count parity"), ExplicitDiag.Num(), DefaultDiag.Num());
     TestTrue(TEXT("Diagram points non-empty"), ExplicitDiag.Num() > 100);
+
+    // 3. SuzukaGP registration, aliases, Figure-8 metadata, sectors & minimap bridge-break.
+    TestTrue(TEXT("All 3 circuits registered (Silverstone, Spa, Suzuka)"), AllTracks.Num() >= 3);
+    TestTrue(TEXT("All 3 circuits exposed in Menu"), MenuList.Num() >= 3);
+    const FTourTrackDescriptor* SuzukaExact = FTourTrackRegistry::Find(TEXT("suzuka-gp"));
+    const FTourTrackDescriptor* SuzukaShort = FTourTrackRegistry::Find(TEXT("Suzuka"));
+    const FTourTrackDescriptor* SuzukaIntl = FTourTrackRegistry::Find(TEXT("suzuka-international"));
+    const FTourTrackDescriptor* SuzukaJp = FTourTrackRegistry::Find(TEXT("jp"));
+    TestNotNull(TEXT("Suzuka found by exact TrackId"), SuzukaExact);
+    TestEqual(TEXT("Suzuka alias matches exact"), SuzukaShort, SuzukaExact);
+    TestEqual(TEXT("Suzuka international alias matches exact"), SuzukaIntl, SuzukaExact);
+    TestEqual(TEXT("Suzuka jp alias matches exact"), SuzukaJp, SuzukaExact);
+    TestEqual(TEXT("ById(SuzukaGP)"), &FTourTrackRegistry::ById(ETourCircuitId::SuzukaGP), SuzukaExact);
+    if (SuzukaExact)
+    {
+        TestEqual(TEXT("Suzuka country JAPAN"), FString(SuzukaExact->CountryTag), FString(TEXT("JAPAN")));
+        TestEqual(TEXT("Suzuka direction Figure-8"), FString(SuzukaExact->Direction), FString(TEXT("Figure-8")));
+        TestEqual(TEXT("Suzuka corner count 18"), SuzukaExact->CornerCount, 18);
+        TestTrue(TEXT("Suzuka length 5807 m"), FMath::IsNearlyEqual(SuzukaExact->LengthM, 5807.0, 0.5));
+        TestTrue(TEXT("Suzuka AiBrakeUseScale 0.94"), FMath::IsNearlyEqual(SuzukaExact->AiBrakeUseScale, 0.94, 1e-6));
+        TestEqual(TEXT("Suzuka 6 corner highlights"), SuzukaExact->Highlights.Num(), 6);
+    }
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =
+        FTourTrackRegistry::GetSurvey(ETourCircuitId::SuzukaGP);
+    TestEqual(TEXT("Suzuka 2904 uniform samples"), SuzukaSurvey->NumSamples(), 2904);
+    TestEqual(TEXT("Suzuka 18 FIA corners"), SuzukaSurvey->Bends.Num(), 18);
+    TestTrue(TEXT("Suzuka 5807 m surveyed length"), FMath::Abs(SuzukaSurvey->LengthCm - 580700.0) < 100.0);
+    TestTrue(TEXT("Suzuka Crossover active with >= 620 cm soffit clearance"),
+        SuzukaSurvey->Crossover.bActive && SuzukaSurvey->Crossover.BridgeSoffitClearanceCm >= 620.0);
+    const TArray<FVector2D>& SuzukaDiag = TourMenu::DiagramPoints(ETourCircuitId::SuzukaGP);
+    TestTrue(TEXT("Suzuka Figure-8 diagram high-res (>1000 pts)"), SuzukaDiag.Num() > 1000);
+    int32 BrgFirst = 0, BrgLast = 0;
+    TestTrue(TEXT("Suzuka minimap reports Figure-8 overpass bridge break"),
+        TourMenu::DiagramOverpassRange(ETourCircuitId::SuzukaGP, BrgFirst, BrgLast) && BrgLast > BrgFirst);
     return true;
 }
 

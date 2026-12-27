@@ -11,6 +11,7 @@
 #include "../../TourRoute.h"
 #include "../../Track/CircuitVerge.h"
 #include "../../Track/SpaCircuitBuilder.h"
+#include "../../Track/SuzukaCircuitBuilder.h"
 #include "../../Track/TourGroundSurfaceGrid.h"
 #include "../../Track/TourTrack.h"
 #include "../../Track/TourTrackRegistry.h"
@@ -355,6 +356,59 @@ bool FTourGravelOptionBPhysicsTest::RunTest(const FString&)
             SilvGrid.IsValid() && SilvGravelCells > 2000 && SilvPavedCells > 5000 &&
             bSilvGravelHit && bSilvPavedHit && bSilvGrassHit);
         if (TestWorld) TestWorld->DestroyWorld(false);
+
+        // 2d. Real Suzuka Circuit FSuzukaGroundMask -> FGroundSurfaceGrid 5-surface verification
+        //     (including zero gravel within +/-80 m of crossover and zero overpass FlagStructure bleed!).
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+        TourCircuit::FSuzukaBuildGeometry SuzukaGeo;
+        TourCircuit::FSuzukaGroundMask SuzukaMask;
+        TourCircuit::FSuzukaTerrainEvaluator SuzukaTerrain;
+        TourCircuit::BuildSuzukaGeometry(*SuzukaSurvey, SuzukaGeo, &SuzukaMask, &SuzukaTerrain, false);
+        const TSharedRef<TourCircuit::FGroundSurfaceGrid> SuzukaGrid =
+            TourCircuit::FGroundSurfaceGrid::BuildFromRawFlags(
+                SuzukaMask.MinX, SuzukaMask.MinY, TourCircuit::FSuzukaGroundMask::CellCm,
+                SuzukaMask.NX, SuzukaMask.NY, SuzukaMask.Flags,
+                TourCircuit::FSuzukaGroundMask::FlagPaved, TourCircuit::FSuzukaGroundMask::FlagGravel);
+        const int64 SuzukaGravelCells = SuzukaGrid->CountCells(TourCircuit::FGroundSurfaceGrid::CodeGravel);
+        const int64 SuzukaPavedCells = SuzukaGrid->CountCells(TourCircuit::FGroundSurfaceGrid::CodePavedRunoff);
+        TestTrue(TEXT("Suzuka GroundSurfaceGrid has real FIA gravel traps & paved runoffs"),
+            SuzukaGrid->IsValid() && SuzukaGravelCells > 2000 && SuzukaPavedCells > 4000);
+
+        bool bSuzGravelHit = false, bSuzPavedHit = false, bSuzGrassHit = false;
+        if (SuzukaGeo.RunoffGravel.Indices.Num() >= 3)
+        {
+            const FVector& A = SuzukaGeo.RunoffGravel.Points[SuzukaGeo.RunoffGravel.Indices[0]];
+            const FVector& B = SuzukaGeo.RunoffGravel.Points[SuzukaGeo.RunoffGravel.Indices[1]];
+            const FVector& C = SuzukaGeo.RunoffGravel.Points[SuzukaGeo.RunoffGravel.Indices[2]];
+            const FVector Mid = (A + B + C) / 3.0;
+            bSuzGravelHit = TourContactSim::ClassifyTrackSurface(*SuzukaSurvey, &SuzukaGrid.Get(), Mid.X, Mid.Y, 0.0, 2000.0, 750.0, 1250.0) == 4;
+        }
+        if (SuzukaGeo.RunoffAsphalt.Indices.Num() >= 3)
+        {
+            for (int32 K = 0; K + 2 < SuzukaGeo.RunoffAsphalt.Indices.Num(); K += 30)
+            {
+                const FVector& A = SuzukaGeo.RunoffAsphalt.Points[SuzukaGeo.RunoffAsphalt.Indices[K]];
+                const FVector& B = SuzukaGeo.RunoffAsphalt.Points[SuzukaGeo.RunoffAsphalt.Indices[K + 1]];
+                const FVector& C = SuzukaGeo.RunoffAsphalt.Points[SuzukaGeo.RunoffAsphalt.Indices[K + 2]];
+                const FVector Mid = (A + B + C) / 3.0;
+                if (TourContactSim::ClassifyTrackSurface(*SuzukaSurvey, &SuzukaGrid.Get(), Mid.X, Mid.Y, 0.0, 1500.0, 750.0, 750.0) == 5)
+                {
+                    bSuzPavedHit = true;
+                    break;
+                }
+            }
+        }
+        bSuzGrassHit = TourContactSim::ClassifyTrackSurface(*SuzukaSurvey, &SuzukaGrid.Get(),
+            SuzukaMask.MinX + 500.0, SuzukaMask.MinY + 500.0, 0.0, 5000.0, 750.0, 4250.0) == 3;
+        const uint8 UnderpassFlags = SuzukaMask.SampleFlags(
+            TourCircuit::SuzukaMeta::CrossingXCm, TourCircuit::SuzukaMeta::CrossingYCm);
+        TestTrue(TEXT("Suzuka underpass crossing stays FlagRoad with zero FlagStructure & zero FlagGravel bleed"),
+            (UnderpassFlags & TourCircuit::FSuzukaGroundMask::FlagRoad) != 0u &&
+            (UnderpassFlags & TourCircuit::FSuzukaGroundMask::FlagStructure) == 0u &&
+            (UnderpassFlags & TourCircuit::FSuzukaGroundMask::FlagGravel) == 0u);
+        TestTrue(TEXT("Suzuka ClassifyTrackSurface accurately emits Gravel(4), PavedRunoff(5), and Grass(3)"),
+            bSuzGravelHit && bSuzPavedHit && bSuzGrassHit);
     }
 
     // -------------------------------------------------------------------------

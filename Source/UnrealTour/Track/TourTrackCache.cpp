@@ -24,8 +24,8 @@ namespace
     constexpr uint32 SilverstoneGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGeometryBuilderVer = 1u;
-    constexpr uint32 CircuitGroundMaskBuilderVer = 1u;
-    constexpr uint32 CircuitGeometryBuilderVer = 1u;
+    constexpr uint32 CircuitGroundMaskBuilderVer = 2u;
+    constexpr uint32 CircuitGeometryBuilderVer = 4u;
 
     struct FCacheFileHeader
     {
@@ -627,6 +627,9 @@ bool SaveCircuitGeometryBundle(
     WriteBatchInternal(Ar, Bundle.Guardrails);
     WriteBatchInternal(Ar, Bundle.TyreBarriers);
     WriteBatchInternal(Ar, Bundle.TerrainCollision);
+    WriteBatchInternal(Ar, Bundle.Structures);
+    WriteBatchInternal(Ar, Bundle.Terrain);
+    WriteBatchInternal(Ar, Bundle.NearTerrain);
 
     const FString FileName = FString::Printf(TEXT("CircuitGeometry_%u_%016llx.tcache"), uint32(CircuitId), BuilderHash);
     return SaveCacheBlob(FileName, ECacheKind::CircuitGeometry, BuilderHash, Bytes);
@@ -654,6 +657,9 @@ bool LoadCircuitGeometryBundle(
         && ReadBatchInternal(Ar, OutBundle.Guardrails)
         && ReadBatchInternal(Ar, OutBundle.TyreBarriers)
         && ReadBatchInternal(Ar, OutBundle.TerrainCollision)
+        && ReadBatchInternal(Ar, OutBundle.Structures)
+        && ReadBatchInternal(Ar, OutBundle.Terrain)
+        && ReadBatchInternal(Ar, OutBundle.NearTerrain)
         && !Ar.IsError();
 }
 
@@ -710,6 +716,9 @@ bool LoadSpaGeometryBundle(uint64 BuilderHash, FCachedSpaGeometryBundle& OutBund
         && ReadBatchInternal(Ar, OutBundle.Guardrails)
         && ReadBatchInternal(Ar, OutBundle.TyreBarriers)
         && ReadBatchInternal(Ar, OutBundle.TerrainCollision)
+        && ReadBatchInternal(Ar, OutBundle.Structures)
+        && ReadBatchInternal(Ar, OutBundle.Terrain)
+        && ReadBatchInternal(Ar, OutBundle.NearTerrain)
         && !Ar.IsError();
 }
 }

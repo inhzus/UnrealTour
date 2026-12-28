@@ -69,9 +69,11 @@ FAeroMap FAeroMap::GTRoadCar()
     Map.CoolingDragCdA = .045;
     Map.CoolingOpenTempC = 70.;
     Map.CoolingFullTempC = 120.;
-    Map.DraftingStrength = .36;
+    Map.DraftingStrength = Su7DraftingStrength;
     Map.DraftingDownforceLoss = .14;
-    Map.DraftingDecayM = 25.;
+    Map.DraftingDecayM = Su7DraftingDecayM;
+    Map.DraftingTaperStartM = Su7DraftingTaperStartM;
+    Map.DraftingMaxRangeM = Su7DraftingMaxRangeM;
     return Map;
 }
 

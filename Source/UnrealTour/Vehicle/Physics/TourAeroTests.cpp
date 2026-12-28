@@ -327,8 +327,12 @@ bool FTourAeroGt3WakeTest::RunTest(const FString&)
         && GT3.DraftingFrontDownforceLoss == Gt3DraftingFrontDownforceLoss
         && GT3.DraftingRearDownforceLoss == Gt3DraftingRearDownforceLoss);
 
-    TestTrue(TEXT("Non-GT3 maps preserve <= 0 sentinels for range cutoff and per-axle downforce loss"),
-        SU7.DraftingMaxRangeM <= 0. && SU7.DraftingFrontDownforceLoss <= 0. && SU7.DraftingRearDownforceLoss <= 0.
+    TestTrue(TEXT("SU7 GTRoadCar carries aligned 95 m wake parameters with isotropic per-axle sentinels; Production keeps all <= 0 sentinels"),
+        FMath::IsNearlyEqual(SU7.DraftingStrength, Su7DraftingStrength, 1e-12)
+        && FMath::IsNearlyEqual(SU7.DraftingDecayM, Su7DraftingDecayM, 1e-12)
+        && FMath::IsNearlyEqual(SU7.DraftingTaperStartM, Su7DraftingTaperStartM, 1e-12)
+        && FMath::IsNearlyEqual(SU7.DraftingMaxRangeM, Su7DraftingMaxRangeM, 1e-12)
+        && SU7.DraftingFrontDownforceLoss <= 0. && SU7.DraftingRearDownforceLoss <= 0.
         && Prod.DraftingMaxRangeM <= 0. && Prod.DraftingFrontDownforceLoss <= 0. && Prod.DraftingRearDownforceLoss <= 0.);
 
     // ---- 2. GT3 95 m wake envelope: monotonicity, C^1 taper & bands --------
@@ -551,10 +555,21 @@ bool FTourAeroGt3WakeTest::RunTest(const FString&)
             TestTrue(TEXT("SU7 aero balance is unchanged by isotropic drafting"),
                 Evaluate(Su7Level, SU7).FrontBalanceEff == SU7.FrontBalance);
         }
+        // SU7 (GTRoadCar) aligned 95 m wake envelope (Item 351 Wave 2): C^1 taper over [74, 95 m] -> 0.0 at >= 95 m,
+        // while an explicit legacy unbounded sentinel map (DraftingMaxRangeM <= 0) keeps exact exponential fallback.
         const double Su7Decay = SU7.DraftingDecayM * FMath::Clamp(0.4 + 60.0 / 50.0, 0.5, 2.5);
-        const double Su7Legacy75 = FMath::Exp(-75.0 / Su7Decay);
-        TestTrue(TEXT("SU7 DraftStrengthAtGap remains bit-identical with no 70 m cutoff"),
-            DraftStrengthAtGap(75.0, 60.0, SU7) == Su7Legacy75 && Su7Legacy75 > 0.1);
+        const double Su7At60 = FMath::Exp(-60.0 / Su7Decay);
+        TestTrue(TEXT("SU7 DraftStrengthAtGap follows aligned 36 m decay, 74-95 m C^1 taper, and hard 0.0 at >= 95 m"),
+            FMath::IsNearlyEqual(DraftStrengthAtGap(60.0, 60.0, SU7), Su7At60, 1e-12)
+            && DraftStrengthAtGap(75.0, 60.0, SU7) > 0.1
+            && DraftStrengthAtGap(75.0, 60.0, SU7) < FMath::Exp(-75.0 / Su7Decay)
+            && DraftStrengthAtGap(95.0, 60.0, SU7) == 0.0);
+        FAeroMap LegacyUnbounded = SU7;
+        LegacyUnbounded.DraftingMaxRangeM = 0.0;
+        LegacyUnbounded.DraftingTaperStartM = 0.0;
+        const double Legacy75 = FMath::Exp(-75.0 / Su7Decay);
+        TestTrue(TEXT("Legacy DraftingMaxRangeM <= 0 sentinel fallback remains bit-identical with no cutoff"),
+            DraftStrengthAtGap(75.0, 60.0, LegacyUnbounded) == Legacy75 && Legacy75 > 0.1);
     }
 
     // ---- 6. Aero equilibrium & FForceLedger integrity under dirty air ------

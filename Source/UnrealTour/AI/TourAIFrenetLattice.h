@@ -40,7 +40,7 @@ namespace TourAI
         inline constexpr double WeightEdgeMargin   = 0.36;
         inline constexpr double WeightCarClearance = 1.65;
         inline constexpr double WeightIntentDNA    = 0.85;
-        inline constexpr double WeightHysteresis   = 0.18;
+        inline constexpr double WeightHysteresis   = 0.10;
 
         // [Physical] Wave 3 hard feasibility constraints & unified cost-functional SI constants (Item 328):
         // 1.50 s curved-road transition feasibility window (replaces legacy 3.50 s / ~220 m rollout).
@@ -54,8 +54,23 @@ namespace TourAI
         inline constexpr double TrafficBlockLookaheadM        = 32.0; // m: straight-line inline blockage distance
         inline constexpr double TrafficBlockCornerLookM       = 18.0; // m: corner inline blockage distance (avoids false Becketts/Esses trigger)
         inline constexpr double TrafficBlockLatPadM           = 0.65; // m: inline blockage width CombW + 0.65 m
+        inline constexpr double TrafficBlockSpeedThreshMps    = 0.15; // m/s: single-spec V_free_tow blocking detection threshold (Item 351 Wave 2)
         inline constexpr double SlipstreamFreeSpeedMaxGainMps = 3.20; // m/s: unobstructed slipstream tow gain DeltaV_tow
-        inline constexpr double OutBrakeTimeGainMaxS          = 0.16; // s: braking-zone out-braking gain DeltaT_brake
+        inline constexpr double OutBrakeTimeGainBaseS         = 0.16; // s: nominal braking-zone out-braking gain DeltaT_brake
+        inline constexpr double OutBrakeTimeGainMaxS          = 0.26; // s: pull-out-window out-braking gain when gap <= 14 m (Item 351 Wave 2)
+        inline constexpr double OutBrakePullOutMaxGapM        = 14.0; // m: close gap engaging elevated pull-out out-braking gain
+        inline constexpr double OutBrakePullOutBaseAdv        = 0.35; // dimensionless: base late-braking advantage inside pull-out window
+        inline constexpr double OutBrakeRealZoneMaxApexMps    = 40.0; // m/s (~144 kph): genuine braking-zone apex ceiling (excludes flat sweepers)
+        inline constexpr double OutBrakeRealZoneMinEnergyJ    = 350.0;// J/kg: minimum corner braking energy qualifying for elevated out-brake gain
+        inline constexpr double HighGCornerEntryMinSpeedMps   = 36.0; // m/s (~130 kph): speed floor for high-G aero corner entry guard
+        inline constexpr double HighGCornerEntryCurvInvM      = 0.0038;// 1/m (R < 263 m): immediate near-curvature entry guard
+        inline constexpr double HighGCornerEntryDistM         = 30.0; // m: generic high-G entry proximity guard
+        inline constexpr double HighGAeroSweeperDistM         = 95.0; // m (~1.5 s at 225 kph): prevents suicidal 225 kph pull-outs into Degner 1 / Eau Rouge
+        inline constexpr double HighGAeroSweeperMinApexMps    = 36.0; // m/s (~130 kph): excludes true heavy braking zones (< 130 kph)
+        inline constexpr double HighGCornerEntryLatG          = 1.25; // g: high-aero lateral load threshold
+        inline constexpr double HairpinSoftPenLap1            = 0.95; // dimensionless: Lap 1 hairpin survival caution cost
+        inline constexpr double HairpinSoftPenPostLap1        = 0.12; // dimensionless: L2+ hairpin overtake soft penalty (Item 351 Wave 2)
+        inline constexpr double TwoWideExitReleaseMaxCurvInvM = 0.0120;// 1/m (R > 83 m): unwind past tight hairpin apex before 32 m/s^2 cap release
         inline constexpr double AttackEvalMaxGapM             = 24.0; // m: tactical proximity range evaluating C1/C2/C7
         inline constexpr double MidCornerInitCurvOnsetInvM    = 0.0038; // m^-1: onset of continuous mid-corner off-line initiation cost
         inline constexpr double MidCornerInitCurvFullInvM     = 0.0080; // m^-1: full mid-corner off-line initiation cost
@@ -65,19 +80,33 @@ namespace TourAI
         inline constexpr double CornerPassEdgeExtraInsetM     = 1.15; // m: smooth extra corner edge inset keeping off-line passes inside white line
         inline constexpr double AttackCommitMaxInitCurvInvM   = 0.0050; // m^-1: max curvature to latch a fresh 2.2 s attack commitment
         inline constexpr double SweeperTwoWideYieldDropMps    = 3.50; // m/s: clean single-file slot-in drop before high-speed aero sweepers (Eau Rouge)
-        // Smooth straight-line tow-stay tactical term J_tactical(T).
-        inline constexpr double TowStayWindowLeadM            = 45.0; // m: DistToBrakeM > D_pullout + 45 m tow-stay onset
-        inline constexpr double TowStayMinGapM                = 14.0; // m: gap > 14 m tow-stay fade floor
-        inline constexpr double TowStayBonusWeight            = 0.35; // dimensionless: -0.35 * DraftFactor on C0
-        // Stateful attack commitment hysteresis (Item 328 Wave 3).
+        // Smooth straight-line slingshot tow-stay tactical term J_tactical(T) (Item 351 AI 4.2 Wave 2):
+        // Holds wake core down to 5.2 m on long straights, then smoothly ramps C0TowStayBonus to 0.0 over
+        // 15 m once entering DistToBrakeM <= PullOutDistBeforeBrakeM + 35 m OR (gap <= 5.5 m && Closing >= 1.2 m/s).
+        inline constexpr double TowStayWindowLeadM            = 35.0; // m: DistToBrakeM <= D_pullout + 35 m starts 15 m pull-out ramp
+        inline constexpr double TowStayWindowRampM            = 15.0; // m: smooth 15 m ramp distance fading tow-stay to 0
+        inline constexpr double TowStayMinGapM                = 5.2;  // m: hold tow core down to 5.2 m before slingshot
+        inline constexpr double TowStayGapRampM               = 2.0;  // m: smooth gap fade band around TowStayMinGapM
+        inline constexpr double TowStayFastCloseGapM          = 5.5;  // m: close-range slingshot release gap trigger
+        inline constexpr double TowStayFastCloseMps           = 1.2;  // m/s: closing speed releasing tow-stay at <= 5.5 m
+        inline constexpr double TowStayFastCloseFadeMps       = 0.6;  // m/s: smooth ramp width on close slingshot release
+        inline constexpr double TowStayHugeClosingStartMps    = 1.35; // m/s: strong closing speed starting smooth wake pull-out before inline follower drags
+        inline constexpr double TowStayHugeClosingEndMps      = 2.05; // m/s: strong closing speed (+7.4 kph) fully releasing tow-stay for pass completion
+        inline constexpr double TowStayBonusWeight            = 0.62; // dimensionless: -0.62 * DraftFactor on C0 while holding tow
+        inline constexpr double TowStayAttackSuppressScale    = 0.85; // dimensionless: suppresses premature C1/C2 pull-out utility while holding tow
+        inline constexpr double TowStayPullOutWakeLossFrac    = 0.75; // dimensionless: wake-speed loss when stepping out of tow 400 m early
+        // Stateful attack commitment hysteresis (Item 328 Wave 3 + Item 351 AI 4.2 Wave 2 later commitment).
         inline constexpr double AttackCommitDurationS         = 2.20; // s: explicit commitment latch duration
         inline constexpr double AttackCommitMinLatOffsetM     = 1.50; // m: |n_ego - n_lead| >= 1.5 m to latch
         inline constexpr double AttackCommitMaxGapM           = 22.0; // m: gap <= 22 m to latch
         inline constexpr double AttackCommitCostBonus         = -0.65;// dimensionless: strong J_commit on committed side
         inline constexpr double AttackHoldOverlapGapM         = 1.20; // m: overlap threshold at DistToApexM <= 25 m
         inline constexpr double AttackHoldTurnInDistM         = 25.0; // m: apex turn-in distance for SBS hold
-        inline constexpr double AttackGracefulAbortDistM      = 28.0; // m: turn-in distance for graceful same-side yield
-        inline constexpr double AttackGracefulAbortGapM       = 2.50; // m: clearly-behind gap triggering same-side C7 yield
+        inline constexpr double AttackGracefulAbortDistM      = 18.0; // m: later turn-in commitment distance before graceful yield
+        inline constexpr double AttackGracefulAbortGapM       = 3.40; // m: gap ceiling allowing clean late dive alongside before yield
+        // Faster 2-wide exit acceleration release (Item 351 AI 4.2 Wave 2).
+        inline constexpr double TwoWideExitReleaseDistM       = 25.0; // m: DistToExitM threshold releasing 2-wide off-line cap at 32 m/s^2
+        inline constexpr double TwoWideExitStraightCurvInvM   = 0.0035; // 1/m: post-exit straight curvature sustaining fast 32 m/s^2 release
         // FIA Rule 3 true turn-in anti-dive-bomb parameters (Item 328 Wave 3).
         inline constexpr double FiaRule3TurnInApexDistM       = 22.0; // m: true turn-in distance to apex
         inline constexpr double FiaRule3TurnInCurvInvM        = 0.0085;// m^-1: fallback curvature turn-in threshold

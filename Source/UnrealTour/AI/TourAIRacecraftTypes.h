@@ -591,6 +591,9 @@ namespace TourAI
         bool bFiaMovingUnderBrakingViolation = false;
         bool bFiaDoubleMoveViolation = false;
         bool bCommittedAttack = false;
+        // True when side-by-side without imminent door-contact risk exiting a corner (DistToExitM <= 25 m),
+        // authorizing faster 32 m/s^2 SmoothedOffLineCapMps acceleration release (Item 351 AI 4.2 Wave 2).
+        bool bTwoWideExitRelease = false;
         // Direct C^2 quintic Frenet trajectory wired into FRacingDriver execution (Item 329 Wave 4).
         FQuinticLateralPoly QuinticPoly;
         double QuinticNextLatM = 0.0;

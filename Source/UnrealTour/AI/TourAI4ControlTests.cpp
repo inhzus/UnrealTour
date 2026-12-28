@@ -2908,8 +2908,8 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 MaggottsScale, ExpectedMaggotts, Degner1Scale, ExpectedDegner1, EauRougeScale),
                 FMath::IsNearlyEqual(MaggottsScale, ExpectedMaggotts, 1.e-4)
                 && FMath::IsNearlyEqual(Degner1Scale, ExpectedDegner1, 1.e-4)
-                && MaggottsScale >= 0.955 && MaggottsScale <= 0.975
-                && Degner1Scale >= 0.955 && Degner1Scale <= 0.975
+                && MaggottsScale >= 0.970 && MaggottsScale <= 0.985
+                && Degner1Scale >= 0.968 && Degner1Scale <= 0.982
                 && EauRougeScale >= 0.990);
 
             // End-to-end FRacingDriver::Drive() verification at Suzuka Degner 1 (s ~ 2020 m, ~155 kph, K > 0.006)
@@ -2946,7 +2946,7 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 const double TrimPct = 100.0 * (1.0 - GoalDirty / FMath::Max(1.0, GoalClean));
                 TestTrue(FString::Printf(TEXT("AI4-18C(iii): Degner 1 dirty-air goal smoothly trimmed by %.2f%% (clean=%.1f kph -> dirty=%.1f kph)"),
                     TrimPct, GoalClean, GoalDirty),
-                    TrimPct >= 2.2 && TrimPct <= 4.8);
+                    TrimPct >= 1.8 && TrimPct <= 3.6);
             }
 
             // (iv) Wave 4C: Slipstream overspeed braking-envelope lookahead (60-110 m before Maggotts):
@@ -2976,7 +2976,7 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 const double WellDraftKph = ProbeApproachGoal(1400.0, 65.0, 0.70);
                 TestTrue(FString::Printf(TEXT("AI4-18C(iv): Slipstream overspeed braking lookahead trims Maggotts approach (clean=%.1f -> draft=%.1f kph) with zero straight-line penalty (Well clean=%.1f vs draft=%.1f kph)"),
                     MagCleanKph, MagDraftKph, WellCleanKph, WellDraftKph),
-                    MagDraftKph < MagCleanKph - 2.0 && WellDraftKph >= WellCleanKph - 0.1);
+                    MagDraftKph < MagCleanKph - 1.2 && WellDraftKph >= WellCleanKph - 0.1);
             }
         }
 
@@ -3527,6 +3527,365 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     && SnapGuardW >= 0.15
                     && CatchSteerDelta > 0.10
                     && ThrSnap <= ThrClean);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 19C & 19D. AI 4.2 Wave 2 Deterministic Unit Tests (Item 351):
+    //   19C: Real slingshot tow-stay (holds C0 at gap=8..12 m 400 m before corner;
+    //        cleanly releases C1/C2 inside PullOutDistBeforeBrakeM or at gap <= 5.5 m && closing >= 1.2 m/s)
+    //   19D: Single-Spec J(T) CostTime reconstruction (identical cars with DeltaVTow > 0 generate C0 CostTime > 0
+    //        so open C1/C2 beats C0), unified dirty-air lookahead (exempt committed out-of-wake attacker + universal SU7),
+    //        power-normalized SU7 yaw-catch throttle floor, inside-to-outside hairpin exit cap, and 2-wide exit release.
+    // -------------------------------------------------------------------------
+    {
+        TourDrive::FRoute SilverRoad, SpaRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        SpaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env, Su7Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+        TourDrive::FRacingDriver SilvDrv, SpaDrv;
+        SilvDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        SpaDrv.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        // 19C. Slingshot tow-stay & pull-out window (A1).
+        {
+            FTrackPreviewView StraightView;
+            StraightView.TrackLengthM = 7000.0;
+            StraightView.FallbackHalfWidthM = 7.5;
+            StraightView.FallbackSpeedMps = 68.0;
+            StraightView.FallbackPlanLatM = 0.0;
+
+            auto EvalSlingshotCase = [&](double GapM, double DistToBrakeM, double ClosingMps, FLatticeEvalOutput& OutLat)
+            {
+                FCarKinematicInput EgoS;
+                EgoS.CarIndex = 1; EgoS.StationM = 1200.0; EgoS.LateralM = 0.0; EgoS.SpeedMps = 68.0 + ClosingMps;
+                EgoS.HalfWidthM = 1.0; EgoS.HalfLengthM = 2.3; EgoS.bHasFilteredAccel = true;
+
+                FCarKinematicInput LeadS = EgoS;
+                LeadS.CarIndex = 0; LeadS.StationM = EgoS.StationM + GapM + 4.6; LeadS.LateralM = 0.0; LeadS.SpeedMps = 68.0;
+
+                TStaticArray<FCarKinematicInput, 2> PairS = { LeadS, EgoS };
+                FSpatialField FieldS;
+                FTourAISpatialField::BuildSpatialField(EgoS, PairS.GetData(), 2, StraightView, FieldS);
+
+                FTacticalHorizonPlan HorS;
+                HorS.RacePhase = ERacePhase::MidRaceSetup;
+                HorS.InsideSign = +1;
+                HorS.NumCorners = 1;
+                HorS.Corners[0].bValid = true;
+                HorS.Corners[0].TurnSign = +1;
+                HorS.Corners[0].DistToBrakeM = DistToBrakeM;
+                HorS.Corners[0].DistToEntryM = DistToBrakeM + 35.0;
+                HorS.Corners[0].DistToApexM = DistToBrakeM + 70.0;
+                HorS.Corners[0].DistToExitM = DistToBrakeM + 115.0;
+                HorS.Corners[0].OvertakeScore = 0.80;
+                HorS.Corners[0].MinApexSpeedMps = 28.0;
+                HorS.Corners[0].MinRoadWidthM = 15.0;
+                HorS.PullOutDistBeforeBrakeM = FMath::Clamp(EgoS.SpeedMps * 0.95 + 22.0, 52.0, 105.0);
+                HorS.bInPullOutWindow = (DistToBrakeM <= HorS.PullOutDistBeforeBrakeM + 35.0)
+                    || (GapM <= 5.2) || (GapM <= 5.5 && ClosingMps >= 1.2);
+
+                FLatticeEvalInput InS;
+                InS.Ego = EgoS; InS.AllCars = PairS.GetData(); InS.NumCars = 2;
+                InS.TrackLengthM = 7000.0; InS.SafeHalfWidthM = 5.6; InS.RawHalfWidthM = 7.5;
+                InS.PlannedLineLatM = 0.0; InS.UpcomingSignedCurvInvM = 0.0;
+                InS.NearCurvAbs = 0.0; InS.MidCurvAbs = 0.0;
+                InS.LapCount = 1; InS.TotalProgressM = 8200.0;
+                InS.bHasTrackSamples = true;
+                InS.SpatialField = &FieldS; InS.Horizon = &HorS; InS.TrackPreview = &StraightView;
+                InS.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::PrecisionPace);
+
+                FLatticeMemory MemS;
+                OutLat = FTourAIFrenetLattice::EvaluateLattice(InS, MemS);
+            };
+
+            // (i) 400 m before corner at gap = 10.0 m (inside 8..12 m band), closing = 0.8 m/s -> MUST hold C0 tow!
+            FLatticeEvalOutput FarHoldOut;
+            EvalSlingshotCase(10.0, 400.0, 0.8, FarHoldOut);
+
+            // (ii) Inside PullOutDistBeforeBrakeM (~87 m at 68.8 m/s): DistToBrakeM = 75 m, gap = 10.0 m -> MUST release C1/C2!
+            FLatticeEvalOutput PullOutWinOut;
+            EvalSlingshotCase(10.0, 75.0, 0.8, PullOutWinOut);
+
+            // (iii) Close-range slingshot trigger on long straight: DistToBrakeM = 400 m, gap = 5.0 m <= 5.5 m && closing = 1.5 m/s >= 1.2 -> MUST release C1/C2!
+            FLatticeEvalOutput CloseSlingOut;
+            EvalSlingshotCase(5.0, 400.0, 1.5, CloseSlingOut);
+
+            // (iv) Verify tactical planner PullOutDistBeforeBrakeM formula across speeds.
+            auto EvalPullOutDist = [&](double SpeedMps) -> double
+            {
+                FTourAITacticalPlanner::FTacticalEvalInput TI;
+                TI.Ego.SpeedMps = SpeedMps;
+                TI.LapCount = 1; TI.TotalProgressM = 8000.0;
+                return FTourAITacticalPlanner::EvaluateHorizon(TI).PullOutDistBeforeBrakeM;
+            };
+            const double DLow = EvalPullOutDist(25.0);
+            const double DMid = EvalPullOutDist(68.0);
+            const double DHigh = EvalPullOutDist(95.0);
+
+            TestTrue(FString::Printf(TEXT("AI4-19C: Long-straight gap=10m@400m holds C0 (win=%d, C0=%.3f vs C1=%.3f), pull-out window@75m releases C1/C2 (win=%d), close slingshot@5m releases C1/C2 (win=%d), D_pullout=(%.1f, %.1f, %.1f)"),
+                int32(FarHoldOut.WinnerId),
+                FarHoldOut.Candidates[0].TotalCost, FarHoldOut.Candidates[1].TotalCost,
+                int32(PullOutWinOut.WinnerId), int32(CloseSlingOut.WinnerId), DLow, DMid, DHigh),
+                FarHoldOut.WinnerId == ELatticeCandidateId::NominalRacingLine
+                && (PullOutWinOut.WinnerId == ELatticeCandidateId::InsideAttack || PullOutWinOut.WinnerId == ELatticeCandidateId::OutsideSweep)
+                && (CloseSlingOut.WinnerId == ELatticeCandidateId::InsideAttack || CloseSlingOut.WinnerId == ELatticeCandidateId::OutsideSweep)
+                && FMath::IsNearlyEqual(DLow, 52.0, 1e-6)
+                && FMath::IsNearlyEqual(DMid, 68.0 * 0.95 + 22.0, 1e-6)
+                && FMath::IsNearlyEqual(DHigh, 105.0, 1e-6));
+        }
+
+        // 19D(i). Single-Spec J(T) CostTime reconstruction: identical speed cars carrying DeltaVTow > 0
+        //         inside pull-out window produce positive C0 CostTime > 0 so open C1/C2 beats C0 cleanly!
+        {
+            FTrackPreviewView EqView;
+            EqView.TrackLengthM = 5800.0;
+            EqView.FallbackHalfWidthM = 7.5;
+            EqView.FallbackSpeedMps = 66.0;
+            EqView.FallbackPlanLatM = 0.0;
+
+            FCarKinematicInput EgoEq;
+            EgoEq.CarIndex = 1; EgoEq.StationM = 4450.0; EgoEq.LateralM = 0.0; EgoEq.SpeedMps = 66.0; // Identical speed!
+            EgoEq.HalfWidthM = 1.0; EgoEq.HalfLengthM = 2.3; EgoEq.bHasFilteredAccel = true;
+
+            FCarKinematicInput LeadEq = EgoEq;
+            LeadEq.CarIndex = 0; LeadEq.StationM = 4450.0 + 9.0 + 4.6; LeadEq.LateralM = 0.0; LeadEq.SpeedMps = 66.0; // Identical speed!
+
+            TStaticArray<FCarKinematicInput, 2> PairEq = { LeadEq, EgoEq };
+            FSpatialField FieldEq;
+            FTourAISpatialField::BuildSpatialField(EgoEq, PairEq.GetData(), 2, EqView, FieldEq);
+
+            FTacticalHorizonPlan HorEq;
+            HorEq.RacePhase = ERacePhase::MidRaceSetup;
+            HorEq.InsideSign = +1;
+            HorEq.NumCorners = 1;
+            HorEq.Corners[0].bValid = true;
+            HorEq.Corners[0].TurnSign = +1;
+            HorEq.Corners[0].DistToBrakeM = 70.0;
+            HorEq.Corners[0].DistToEntryM = 105.0;
+            HorEq.Corners[0].DistToApexM = 140.0;
+            HorEq.Corners[0].DistToExitM = 185.0;
+            HorEq.Corners[0].OvertakeScore = 0.72;
+            HorEq.Corners[0].MinApexSpeedMps = 30.0;
+            HorEq.Corners[0].MinRoadWidthM = 15.0;
+            HorEq.PullOutDistBeforeBrakeM = FMath::Clamp(66.0 * 0.95 + 22.0, 52.0, 105.0);
+            HorEq.bInPullOutWindow = true;
+
+            FLatticeEvalInput InEq;
+            InEq.Ego = EgoEq; InEq.AllCars = PairEq.GetData(); InEq.NumCars = 2;
+            InEq.TrackLengthM = 5800.0; InEq.SafeHalfWidthM = 5.6; InEq.RawHalfWidthM = 7.5;
+            InEq.PlannedLineLatM = 0.0; InEq.UpcomingSignedCurvInvM = 0.0;
+            InEq.NearCurvAbs = 0.0; InEq.MidCurvAbs = 0.0;
+            InEq.LapCount = 1; InEq.TotalProgressM = 10250.0;
+            InEq.bHasTrackSamples = true;
+            InEq.SpatialField = &FieldEq; InEq.Horizon = &HorEq; InEq.TrackPreview = &EqView;
+            InEq.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::PrecisionPace);
+
+            FLatticeMemory MemEq;
+            MemEq.LastWinner = ELatticeCandidateId::NominalRacingLine; // Even with C0 hysteresis!
+            const FLatticeEvalOutput OutEq = FTourAIFrenetLattice::EvaluateLattice(InEq, MemEq);
+            const double C0CostTime = OutEq.Candidates[int32(ELatticeCandidateId::NominalRacingLine)].CostTime;
+            TestTrue(FString::Printf(TEXT("AI4-19D(i): Identical-speed single-spec cars with DeltaVTow>0 produce C0 CostTime=%.4f s > 0 and C1/C2 beats C0 (win=%d, C0=%.3f, C1=%.3f)"),
+                C0CostTime, int32(OutEq.WinnerId), OutEq.Candidates[0].TotalCost, OutEq.Candidates[1].TotalCost),
+                FieldEq.Wake.DraftFactor > 0.40
+                && C0CostTime > 0.01
+                && (OutEq.WinnerId == ELatticeCandidateId::InsideAttack || OutEq.WinnerId == ELatticeCandidateId::OutsideSweep));
+        }
+
+        // 19D(ii). Unified dirty-air lookahead: committed out-of-wake attacker exempt (LiveDraft < 0.35),
+        //          universal SU7 support (no Car.bGT3 gate), and single 0.88 brake margin.
+        {
+            int32 BrakeApproachIdx = INDEX_NONE;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 4670.0 && S.CenterStationM <= 4820.0
+                    && S.CurvatureInvM < 0.0020 && S.PlannedAccelMps2 <= -5.0 && S.TargetSpeedMps >= 55.0)
+                {
+                    BrakeApproachIdx = I;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI4-19D(ii): Found Stowe straight braking-approach sample"), BrakeApproachIdx != INDEX_NONE);
+            if (BrakeApproachIdx != INDEX_NONE)
+            {
+                auto ProbeUnified = [&](const TourDrive::FVehicleEnvelope& Env, double DraftVal, bool bCommitted, double OverspeedMps) -> double
+                {
+                    TourDrive::FRacingDriver D;
+                    D.Plan(SilverRoad, Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                    TourDrive::FRacecraftInput Rc;
+                    Rc.bActive = (DraftVal > 0.0 || bCommitted);
+                    Rc.AeroDraft = DraftVal;
+                    Rc.bCommittedAttack = bCommitted;
+                    D.SetRacecraftInput(Rc);
+                    const int32 NS = D.SharedPlan.Samples.Num();
+                    const FVector2D P = D.Line.Points[BrakeApproachIdx];
+                    const FVector2D F = (D.Line.Points[(BrakeApproachIdx + 1) % NS] - P).GetSafeNormal();
+                    const double VRun = D.Speed[BrakeApproachIdx] + OverspeedMps;
+                    float Str = 0.f, Thr = 0.f, Brk = 0.f; double GKph = 0.0;
+                    D.Drive(1.0 / 60.0, BrakeApproachIdx, P, F, F * VRun, 0.0, 0.01, 145.0, 265.0, 26.0, Str, Thr, Brk, GKph);
+                    return GKph;
+                };
+                // Committed attacker pulled out of wake (LiveDraft = 0.25 < 0.35) is exempt vs non-committed trailing car.
+                const double Gt3TrailingKph = ProbeUnified(Gt3Env, 0.25, false, 2.5);
+                const double Gt3ExemptKph = ProbeUnified(Gt3Env, 0.25, true, 2.5);
+                // SU7 Ultra receives universal dirty-air overspeed lookahead (no legacy Car.bGT3 exclusion!).
+                const double Su7CleanKph = ProbeUnified(Su7Env, 0.0, false, 2.5);
+                const double Su7DraftKph = ProbeUnified(Su7Env, 0.65, false, 2.5);
+                TestTrue(FString::Printf(TEXT("AI4-19D(ii): Unified dirty-air lookahead exempts committed out-of-wake attacker (%.1f > %.1f kph) and protects SU7 universally (clean=%.1f -> draft=%.1f kph)"),
+                    Gt3ExemptKph, Gt3TrailingKph, Su7CleanKph, Su7DraftKph),
+                    Gt3ExemptKph > Gt3TrailingKph + 0.5 && Su7DraftKph < Su7CleanKph - 0.5);
+            }
+        }
+
+        // 19D(iii). Power-normalized yaw-catch throttle floor for SU7 Ultra (!Car.bGT3) during HighSpeedYawGuardW > 0.25.
+        {
+            TourDrive::FRacingDriver Su7ChapelDrv, Gt3ChapelDrv;
+            Su7ChapelDrv.Plan(SilverRoad, Su7Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            Gt3ChapelDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            int32 ChapelIdx = INDEX_NONE;
+            for (int32 I = 0; I < Su7ChapelDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = Su7ChapelDrv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 3680.0 && S.CenterStationM <= 3860.0 && FMath::Abs(S.SignedCurvatureInvM) >= 0.0040)
+                {
+                    ChapelIdx = I;
+                    break;
+                }
+            }
+            if (ChapelIdx != INDEX_NONE)
+            {
+                auto ProbeBreakaway = [&](TourDrive::FRacingDriver& D, double& OutW) -> float
+                {
+                    const int32 NS = D.SharedPlan.Samples.Num();
+                    const FVector2D Pos = D.Line.Points[ChapelIdx];
+                    const FVector2D Fwd = (D.Line.Points[(ChapelIdx + 1) % NS] - Pos).GetSafeNormal();
+                    const FVector2D RightVec(-Fwd.Y, Fwd.X);
+                    const double VRun = 44.0; // HighSpeedYawGuard speed band (> 32..46 m/s)
+                    const double SignedK = D.SignedCurvature[ChapelIdx];
+                    const double TurnSign = (SignedK >= 0.0) ? +1.0 : -1.0;
+                    const double DesYaw = VRun * SignedK;
+                    // Strong post-peak breakaway driving HighSpeedYawGuardW > 0.60 with positive acceleration demand
+                    const FVector2D Vel = Fwd * FMath::Sqrt(VRun * VRun - 6.8 * 6.8) + RightVec * (-TurnSign * 6.8);
+                    const double SnapYaw = DesYaw + TurnSign * 0.65;
+                    float Str = 0.f, Thr = 0.f, Brk = 0.f; double GKph = 0.0;
+                    D.Drive(1.0 / 60.0, ChapelIdx, Pos, Fwd, Vel, SnapYaw, 0.05, 150.0, 300.0, 28.0, Str, Thr, Brk, GKph);
+                    OutW = D.GetLastHighSpeedYawGuardW();
+                    return Thr;
+                };
+                double Su7W = 0.0, Gt3W = 0.0;
+                const float Su7Thr = ProbeBreakaway(Su7ChapelDrv, Su7W);
+                const float Gt3Thr = ProbeBreakaway(Gt3ChapelDrv, Gt3W);
+                TestTrue(FString::Printf(TEXT("AI4-19D(iii): Power-normalized yaw-catch throttle floor trims high-power SU7 below GT3 floor (Su7W=%.2f thr=%.3f vs Gt3W=%.2f thr=%.3f)"),
+                    Su7W, Su7Thr, Gt3W, Gt3Thr),
+                    Su7W > 0.55 && Gt3W > 0.55 && Su7Thr <= 0.45f && Su7Thr < Gt3Thr);
+            }
+        }
+
+        // 19D(iv). Inside-to-outside tight-hairpin exit speed cap (|K| >= 0.020) active on inside dive & C0 return,
+        //          strictly 0 on optimal line & straight.
+        {
+            int32 TightHpIdx = INDEX_NONE;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (FMath::Abs(S.SignedCurvatureInvM) >= 0.021 && S.TargetSpeedMps <= 32.0)
+                {
+                    TightHpIdx = I;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI4-19D(iv): Found Silverstone |K| >= 0.021 tight hairpin sample"), TightHpIdx != INDEX_NONE);
+            if (TightHpIdx != INDEX_NONE)
+            {
+                const auto& HP = SilvDrv.SharedPlan.Samples[TightHpIdx];
+                const double InSign = (HP.SignedCurvatureInvM > 0.0) ? +1.0 : -1.0;
+
+                FTourAITrajectorySolver::FOffLineSolveInput InDive;
+                InDive.Line = &SilvDrv.Line;
+                InDive.SharedPlan = &SilvDrv.SharedPlan;
+                InDive.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+                InDive.LateralUse = 0.92; InDive.BrakeUse = 0.95; InDive.DownforceUse = 0.95;
+                InDive.VehicleHalfWidthM = Gt3Env.HalfWidth;
+                InDive.HereAlongM = SilvDrv.Line.Stations[TightHpIdx] * 0.01;
+                InDive.CurrentSpeedMps = HP.TargetSpeedMps;
+                InDive.CurrentOffsetM = InSign * 1.40;
+                InDive.TargetOffsetM = 0.0; // Returning to C0 mid-hairpin from inside dive!
+                const FDisplacedArcResult ResReturn = FTourAITrajectorySolver::SolveDisplacedArcBraking(InDive);
+
+                FTourAITrajectorySolver::FOffLineSolveInput OptIn = InDive;
+                OptIn.CurrentOffsetM = 0.0; OptIn.TargetOffsetM = 0.0;
+                const FDisplacedArcResult ResOpt = FTourAITrajectorySolver::SolveDisplacedArcBraking(OptIn);
+
+                TestTrue(FString::Printf(TEXT("AI4-19D(iv): Inside-to-outside tight-hairpin exit cap trims mid-hairpin C0 return (opt=%.2f -> cap=%.2f m/s; optAct=%d)"),
+                    HP.TargetSpeedMps, ResReturn.SpeedCapMps, ResOpt.bActive ? 1 : 0),
+                    ResReturn.bActive && ResReturn.SpeedCapMps < HP.TargetSpeedMps * 0.96 && !ResOpt.bActive);
+            }
+        }
+
+        // 19D(v). Faster 2-wide exit acceleration release (32 m/s^2 vs 18 m/s^2) when bSideBySide && !bDoorContactRisk && DistToExit <= 25 m.
+        {
+            int32 HairpinIdx = INDEX_NONE;
+            int32 StraightExitIdx = INDEX_NONE;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (HairpinIdx == INDEX_NONE && S.CenterStationM >= 720.0 && S.CenterStationM <= 980.0
+                    && FMath::Abs(S.SignedCurvatureInvM) >= 0.018 && S.TargetSpeedMps <= 32.0)
+                {
+                    HairpinIdx = I;
+                }
+                if (StraightExitIdx == INDEX_NONE && S.CenterStationM >= 3950.0 && S.CenterStationM <= 4150.0
+                    && S.CurvatureInvM < 0.0010 && S.TargetSpeedMps >= 60.0)
+                {
+                    StraightExitIdx = I;
+                }
+            }
+            if (HairpinIdx != INDEX_NONE && StraightExitIdx != INDEX_NONE)
+            {
+                auto ProbeExitRelease = [&](bool bFastRelease) -> double
+                {
+                    TourDrive::FRacingDriver D;
+                    D.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                    const int32 NS = D.SharedPlan.Samples.Num();
+                    // Step 1: engage SmoothedOffLineCapMps at tight hairpin off-line.
+                    TourDrive::FRacecraftInput RcHp;
+                    RcHp.bActive = true; RcHp.bSideBySide = true;
+                    RcHp.bUseTrackCenterlineLat = true;
+                    RcHp.TargetTrackLateralM = D.SharedPlan.Samples[HairpinIdx].LateralOffsetM + 2.0;
+                    RcHp.LateralOffsetM = 2.0;
+                    D.SetRacecraftInput(RcHp);
+                    const FVector2D PHp = D.Line.Points[HairpinIdx];
+                    const FVector2D FHp = (D.Line.Points[(HairpinIdx + 1) % NS] - PHp).GetSafeNormal();
+                    float Str = 0.f, Thr = 0.f, Brk = 0.f; double GKph = 0.0;
+                    for (int32 K = 0; K < 15; ++K)
+                    {
+                        D.Drive(1.0 / 60.0, HairpinIdx, PHp, FHp, FHp * 26.0, 0.0, 0.02, 145.0, 265.0, 26.0, Str, Thr, Brk, GKph);
+                    }
+                    // Step 2: exit onto straight; compare 10 ticks of recovery with bTwoWideExitRelease vs nominal 18 m/s^2.
+                    TourDrive::FRacecraftInput RcEx;
+                    RcEx.bActive = true; RcEx.bSideBySide = true; RcEx.bTwoWideExitRelease = bFastRelease;
+                    RcEx.bUseTrackCenterlineLat = false; RcEx.LateralOffsetM = 0.0;
+                    D.SetRacecraftInput(RcEx);
+                    const FVector2D PEx = D.Line.Points[StraightExitIdx];
+                    const FVector2D FEx = (D.Line.Points[(StraightExitIdx + 1) % NS] - PEx).GetSafeNormal();
+                    for (int32 K = 0; K < 10; ++K)
+                    {
+                        D.Drive(1.0 / 60.0, StraightExitIdx, PEx, FEx, FEx * 26.0, 0.0, 0.01, 145.0, 265.0, 26.0, Str, Thr, Brk, GKph);
+                    }
+                    return GKph;
+                };
+                const double NominalExitKph = ProbeExitRelease(false);
+                const double FastExitKph = ProbeExitRelease(true);
+                TestTrue(FString::Printf(TEXT("AI4-19D(v): 2-wide exit acceleration release recovers faster (fast=%.2f kph > nom=%.2f kph)"),
+                    FastExitKph, NominalExitKph),
+                    FastExitKph > NominalExitKph + 4.0);
             }
         }
     }

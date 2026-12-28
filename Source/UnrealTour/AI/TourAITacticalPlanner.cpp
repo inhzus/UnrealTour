@@ -53,6 +53,20 @@ namespace TacticalDetail
         // [Physical] m: forward preview span checking K_eff <= 1.03 * K_opt for C6.
         inline constexpr double CleanAirCurvCheckSpanM = 80.0;
         inline constexpr double CleanAirCurvCheckStepM = 20.0;
+
+        // [Physical] Real slingshot tow-stay & pull-out timing before braking boards (Item 351 AI 4.2 Wave 2):
+        // D_pullout = clamp(V * 0.95 + 22.0, 52.0, 105.0) m (~1.1 s before braking zone) so trailing cars
+        // hold wake core on long straights down to 5.2 m before slingshotting cleanly out for braking!
+        inline constexpr double PullOutTimeBeforeBrakeS = 0.95;  // s: lateral transition lead time before braking board
+        inline constexpr double PullOutBaseBufferM      = 22.0;  // m: base spatial margin before turn-in
+        inline constexpr double PullOutDistMinM         = 52.0;  // m: minimum pull-out distance before braking
+        inline constexpr double PullOutDistMaxM         = 105.0; // m: maximum pull-out distance before braking
+        inline constexpr double PullOutWindowMarginM    = 35.0;  // m: DistToBrakeM <= D_pullout + 35 m pull-out window onset
+        inline constexpr double TowStayMinGapM          = 5.2;   // m: hold tow core down to 5.2 m on long straights
+        inline constexpr double TowStayMaxGapM          = 42.0;  // m: upper wake-holding range on long straights
+        inline constexpr double TowStayFastCloseGapM    = 5.5;   // m: close-range slingshot gap trigger
+        inline constexpr double TowStayFastCloseMps     = 1.2;   // m/s: closing speed releasing tow-stay at <= 5.5 m
+        inline constexpr double TowStayMaxClosingMps    = 2.05;  // m/s: strong closing speed (+7.4 kph) releasing tow-stay early before inline follower drags
     }
 
     inline ERacePhase ClassifyRacePhase(
@@ -299,13 +313,15 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
     }
     Plan.bHighSpeedSweeperAhead = bInHighSpeedAeroCommitment || bRapidHighGEsses || bTopoFallbackSweeper;
 
-    // 3. Pull-out timing D_pullout(V, dV, |dn_target|) right before braking boards (RFC Section 1.3).
-    //    Typically 38-75 m before the braking board (~0.85 s lateral transition at 3.3 m/s) so attackers
-    //    maximize full slipstream tow right up to the braking zone before pulling out to out-brake!
-    constexpr double NominalLaneShiftM = 2.85;
-    constexpr double NominalPullOutRateMps = 3.30;
-    const double LaneChangeTimeS = NominalLaneShiftM / NominalPullOutRateMps;
-    Plan.PullOutDistBeforeBrakeM = FMath::Clamp(Input.Ego.SpeedMps * LaneChangeTimeS + 14.0, 38.0, 78.0);
+    // 3. Pull-out timing D_pullout(V) right before braking boards (Item 351 AI 4.2 Wave 2):
+    //    clamp(V * 0.95 + 22.0, 52.0, 105.0) m (~1.1 s before braking zone) so attackers maximize
+    //    straight-line slipstream tow before executing a crisp lane change and establishing overlap!
+    {
+        using namespace TacticalDetail::TacticalCal;
+        Plan.PullOutDistBeforeBrakeM = FMath::Clamp(
+            Input.Ego.SpeedMps * PullOutTimeBeforeBrakeS + PullOutBaseBufferM,
+            PullOutDistMinM, PullOutDistMaxM);
+    }
 
     // 4. Read lead car's defensive posture, inside corridor openness, pull-out timing, and exit leverage.
     const FNeighborPrediction* Ahead = (Input.SpatialField && Input.SpatialField->ClosestAheadIdx != INDEX_NONE)
@@ -338,21 +354,32 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
             Plan.bLeadInsideOpen = (DistToInsideEdgeM >= MinInsideRoomNeededM) && !bLeadMovingInside;
         }
 
-        // Stay tucked in slipstream on long straights while catching up (> 13.5 m away) well before
-        // the pull-out zone so attackers arrive at PullOutDist + 55 m with peak +6-8 km/h tow!
+        // Stay tucked in slipstream on long straights down to 5.2 m well before the pull-out window
+        // (DistToBrakeM > PullOutDistBeforeBrakeM + 35 m) so attackers arrive with full slingshot tow!
+        // Evaluate potential longitudinal wake at dn=0 so cars exiting a bend slightly off-line tuck
+        // back INTO the wake core instead of staying stranded 3 m off-line with 0 live draft!
         const double Draft = Input.SpatialField->Wake.DraftFactor;
-        const double ClosingMps = Input.Ego.SpeedMps - Ahead->SpeedMps;
-        const bool bOnStraightBeforeBrake = (C0->DistToBrakeM > Plan.PullOutDistBeforeBrakeM + 55.0)
-            && (Input.NearCurvAbs < 0.0028);
-        if (bOnStraightBeforeBrake && Draft >= 0.12
-            && Ahead->InitialBumperGapM > 13.5 && Ahead->InitialBumperGapM < 42.0
-            && ClosingMps < 1.8)
+        const double PotentialTowDraft = FTourAISpatialField::ComputeWakeFactor(
+            Ahead->InitialBumperGapM, 0.0, Input.Ego.SpeedMps, Ahead->HalfWidthM);
         {
-            Plan.bStayInTowBeforePullOut = true;
+            using namespace TacticalDetail::TacticalCal;
+            const double ClosingMps = Input.Ego.SpeedMps - Ahead->SpeedMps;
+            const bool bCloseSlingshotRelease = (Ahead->InitialBumperGapM <= TowStayFastCloseGapM)
+                && (ClosingMps >= TowStayFastCloseMps);
+            const bool bOnStraightBeforeBrake = (C0->DistToBrakeM > Plan.PullOutDistBeforeBrakeM + PullOutWindowMarginM)
+                && (Input.NearCurvAbs < 0.0028);
+            if (bOnStraightBeforeBrake && PotentialTowDraft >= 0.12
+                && Ahead->InitialBumperGapM > TowStayMinGapM && Ahead->InitialBumperGapM < TowStayMaxGapM
+                && !bCloseSlingshotRelease
+                && ClosingMps < TowStayMaxClosingMps)
+            {
+                Plan.bStayInTowBeforePullOut = true;
+            }
+            Plan.bInPullOutWindow = (C0->DistToBrakeM <= Plan.PullOutDistBeforeBrakeM + PullOutWindowMarginM && C0->DistToBrakeM > -30.0)
+                || (Ahead->InitialBumperGapM <= TowStayMinGapM)
+                || bCloseSlingshotRelease
+                || (ClosingMps >= TowStayMaxClosingMps && Ahead->InitialBumperGapM <= 22.0);
         }
-        Plan.bInPullOutWindow = (C0->DistToBrakeM <= Plan.PullOutDistBeforeBrakeM + 55.0 && C0->DistToBrakeM > -30.0)
-            || (Ahead->InitialBumperGapM <= 13.5)
-            || (ClosingMps >= 1.8 && Ahead->InitialBumperGapM <= 22.0);
 
         // Multi-corner exit-leverage evaluation: when squaring off c0 (La Source, Aintree, Luffield, Chapel)
         // onto a long straight beats a low-percentage dive into a covered or tight entry!

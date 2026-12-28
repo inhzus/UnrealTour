@@ -42,6 +42,15 @@ inline constexpr double Gt3DraftingDecayM = 38.0;            // m, characteristi
 inline constexpr double Gt3DraftingTaperStartM = 78.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
 inline constexpr double Gt3DraftingMaxRangeM = 95.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
 
+// [Source/Rationale] High-speed GT road car (SU7 Ultra) longitudinal slipstream
+// wake envelope (Item 351 AI 4.2 Wave 2): aligns physical SU7 slipstream decay,
+// C^1 raised-cosine taper, and 95 m zero-wake cutoff with AI spatial-field wake
+// predictions while keeping free-air (DraftFactor=0) forces 100% bit-identical.
+inline constexpr double Su7DraftingStrength = 0.38;          // dimensionless peak CdA reduction at DraftFactor=1
+inline constexpr double Su7DraftingDecayM = 36.0;            // m, characteristic longitudinal wake decay length
+inline constexpr double Su7DraftingTaperStartM = 74.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
+inline constexpr double Su7DraftingMaxRangeM = 95.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
+
 // [Source/Rationale] FIA GT3 asymmetric dirty-air downforce washout: low-mounted
 // front splitter & diveplanes lose >2x more downforce in turbulent wake (-14% front)
 // than the elevated rear wing (-6% rear) at DraftFactor=1.0 (~-9.12% net at 39/61

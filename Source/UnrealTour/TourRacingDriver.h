@@ -226,6 +226,9 @@ struct FRacecraftInput
     // True when actively executing a committed passing play (O1/O2/O3/O4) or leading a side-by-side duel,
     // authorizing short-term physics-legal tire/brake utilization push (gated strictly on cool tires & CBF).
     bool bCommittedAttack = false;
+    // True when 2-wide without imminent door-contact risk within 25 m of corner exit (Item 351 AI 4.2 Wave 2),
+    // raising SmoothedOffLineCapMps recovery slew from 18.0 -> 32.0 m/s^2 for crisp 2-wide exit acceleration.
+    bool bTwoWideExitRelease = false;
     // Step 13 3-zone tire thermal & wear coupling (1.0 when optimal / !Thermal.bValid).
     double ThermalPaceScale = 1.0;
     double ThermalGripConservatism = 1.0;
@@ -573,8 +576,9 @@ namespace DirtyAirCornerBudgetCal
     inline constexpr double SpeedOnsetMps = 30.0;
     inline constexpr double SpeedFullMps  = 44.0;
     // [Physical] dimensionless k_aero in sqrt(1 - k_aero * Gt3DraftFrontDownforceLoss * LiveDraft * AeroCornerW):
-    // At Draft = 0.70..1.00, AeroCornerW = 1.0 -> sqrt(1 - 0.65*0.14*(0.70..1.00)) = 0.968..0.953 (-3.2..-4.7%).
-    inline constexpr double FrontAeroCornerGain = 0.65;
+    // Item 351 AI 4.2 Wave 2: tuned 0.65 -> 0.42 (~-1.8%..-2.8% feedforward trim matching physical TourAero
+    // -14%/-6% downforce loss without double-penalizing Abbey/Farm into a 14.7 m gap blow-up).
+    inline constexpr double FrontAeroCornerGain = 0.42;
     // [Physical] dimensionless lower safety floor on dirty-air cornering speed budget scale.
     inline constexpr double MinBudgetScale = 0.90;
     // [Physical] dimensionless valley-compression normal-load credit (VertK > 0, e.g. Spa Eau Rouge adds +0.8 g

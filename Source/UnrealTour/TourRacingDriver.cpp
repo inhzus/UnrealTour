@@ -87,8 +87,8 @@ namespace RearFlashStabilityCal
     inline constexpr double FlashOnsetC = 132.0;
     // [Physical] deg C: flash temperature where steering-rate damping reaches full authority.
     inline constexpr double SteerDampFullC = 155.0;
-    // [Physical] 1/deg C: throttle demand reduction slope above 132 C (reaches 0.35 floor near 178.4 C).
-    inline constexpr double ThrottleSlopePerC = 0.014;
+    // [Physical] 1/deg C: throttle demand reduction slope above 132 C (reaches 0.35 floor near 168.1 C).
+    inline constexpr double ThrottleSlopePerC = 0.018;
     // [Dimensionless] lower floor on rear-flash throttle scale (prevents abrupt lift-off oversteer).
     inline constexpr double ThrottleMinScale = 0.35;
     // [Physical] rad (~4.3 deg): rear slip angle threshold engaging closed-loop flash thermal clamp.
@@ -134,37 +134,61 @@ namespace HighSpeedYawGuardCal
     // [Dimensionless] gentle power-oversteer throttle trim floor (62% stabilizing maintenance throttle — never 0%
     // abrupt lift-off which would transfer weight forward and aggravate rear-engine lift-off oversteer).
     inline constexpr double ThrottleFloorScale = 0.62;
+    // [Physical] W/kg: road-tire reference power-to-weight (~320 PS/tonne) used to scale ThrottleFloorScale
+    // inversely for high-power non-GT3 AWD road cars (e.g. 1,548 PS / 482 W/kg SU7 Ultra) during active
+    // HighSpeedYawGuardW > 0.25 so Chapel pack exits catch smoothly without 960 PS rear wheelspin (Item 351 Wave 2).
+    inline constexpr double RefRoadPowerToWeightWPerKg = 240.0; // W/kg
+    inline constexpr double PowerNormEngageGuardW      = 0.25;  // dimensionless: onset HighSpeedYawGuardW
+    inline constexpr double PowerNormFullGuardW        = 0.55;  // dimensionless: full power-normalized floor
+    inline constexpr double PowerNormMinRatio          = 0.35;  // dimensionless: lower clamp on Ref/Car ratio
+    inline constexpr double PowerNormMinThrottleFloor  = 0.28;  // dimensionless: stabilizing AWD maintenance floor
 }
 
-// Named SI calibration constants for straight-line kinetic-energy slipstream overspeed braking
-// anticipation (Item 327 Wave 2 + Item 328 Wave 3 mid-corner/clean-air gate fix).
-// Strictly inactive in clean air (LiveDraft <= 0.05 && DirtyAirLoss <= 0.02) and strictly inactive
-// mid-corner (LocalCurvNow >= 0.0035 m^-1) — NEVER fires on clean-air/lead cars or mid-apex!
-// Uses smooth speed-budget scaling V_corner * sqrt(1 - DirtyAirLatLoss) ahead of aero corners.
+// Named SI calibration constants for unified physical overspeed & high-aero dirty-air braking lookahead
+// (Item 327 Wave 2 + Item 351 AI 4.2 Wave 2: merges legacy Block 1 & Block 3 into ONE single physical lookahead,
+// removes Car.bGT3 gate for SU7 parity, eliminates double 0.78*0.78 decel penalty, and exempts committed
+// attackers who have already pulled out of the core wake!).
 namespace SlipstreamBrakeCal
 {
     // [Physical] m^-1: maximum road curvature for straight-line approach gate (R > 286 m; strictly off mid-corner).
     inline constexpr double MaxStraightApproachCurvInvM = 0.0035;
+    // [Physical] m^-1 & m/s: curved high-aero approach ceiling (R >= 133 m at >= 166 kph in >= 0.15 wake)
+    // so trailing cars in dirty air anticipate braking into Becketts (from Maggotts), Spoon (from 200R),
+    // and Casio (from 130R) while remaining strictly inactive in clean air and low-speed corners (Item 351 Wave 2).
+    inline constexpr double MaxHighSpeedApproachCurvInvM    = 0.0075; // 1/m (R >= 133 m)
+    inline constexpr double HighSpeedCurvedApproachSpeedMps = 46.0;   // m/s (~166 kph)
+    inline constexpr double HighSpeedCurvedApproachMinDraft = 0.15;   // dimensionless
+    inline constexpr double HighSpeedCurvedBrkDropMinMps    = 2.0;    // m/s: min upcoming speed drop qualifying curved braking lookahead
     // [Dimensionless] minimum live aerodynamic draft engaging straight-line overspeed braking lookahead.
     inline constexpr double DraftOnset = 0.05;
     // [Dimensionless] minimum net dirty-air downforce loss engaging straight-line overspeed lookahead.
     inline constexpr double DirtyAirLossOnset = 0.02;
     // [Physical] m/s: minimum genuine speed excess above free-air VPlan engaging overspeed lookahead.
-    inline constexpr double OverspeedOnsetMps = 1.0;
-    // [Dimensionless] usable fraction of physical Car.BrakeCapacityN(V)/Car.Mass for straight approach envelope.
-    inline constexpr double BrakeMarginScale = 0.78;
-    // [Dimensionless] minimum live aerodynamic draft engaging high-aero corner braking-envelope lookahead (Wave 4C).
+    inline constexpr double OverspeedOnsetMps = 0.8;
+    // [Dimensionless] single physical usable fraction of physical braking envelope (eliminates double 0.78*0.78).
+    inline constexpr double BrakeMarginScale = 0.88;
+    // [Dimensionless] minimum live aerodynamic draft engaging high-aero corner braking-envelope lookahead.
     inline constexpr double DirtyAirLookaheadMinDraft = 0.10;
+    // [Dimensionless] live-draft ceiling below which a committed attacker (bAttackPushActive) who has pulled
+    // out of the wake core is exempt from extra dirty-air braking conservatism.
+    inline constexpr double CommittedAttackWakeExemptDraft = 0.35;
     // [Physical] m/s: approach pace proximity margin so dirty-air corner lookahead engages only when
     // actually at/above corner-approach speed (never prematurely braking standing-start launch packs).
     inline constexpr double DirtyAirLookaheadPaceMarginMps = 0.50;
-    // [Dimensionless] coupled entry decel fraction for high-aero sweepers (Maggotts, Pouhon, 130R) where
-    // trailing cars arriving +15 kph hot in slipstream start decelerating ~12-18 m earlier before turn-in
-    // purely from physical dirty-air target scaling without hurting straight-line top speed or launch T1.
-    inline constexpr double HighAeroEntryDecelFrac = 0.78;
+    // [Physical] 1/m & m/s: high-aero corner qualification thresholds for non-overspeed lookahead.
+    inline constexpr double HighAeroCornerLookCurvInvM = 0.0040; // 1/m (R <= 250 m)
+    inline constexpr double HighAeroCornerLookSpeedMps = 42.0;   // m/s (~151 kph)
     // [Physical] m: forward preview distances along Line capturing 16-172 m slipstream high-aero braking zones
     // (covers 272+ kph trailing approaches into Suzuka T1, Spa Les Combes, and Bus Stop; zero clean-air effect).
     inline constexpr double LookaheadDistancesM[] = { 16.0, 28.0, 44.0, 62.0, 82.0, 108.0, 138.0, 172.0 };
+}
+
+// Named SI calibration constants for off-line displaced-arc speed cap slew rates (Item 351 AI 4.2 Wave 2).
+namespace OffLineCapSlewCal
+{
+    inline constexpr double MaxDropMps2            = 38.0; // m/s^2: rapid braking-entry engagement
+    inline constexpr double NominalRiseMps2        = 18.0; // m/s^2: standard off-line recovery slew rate
+    inline constexpr double TwoWideExitReleaseMps2 = 32.0; // m/s^2: faster 2-wide exit acceleration release
 }
 
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
@@ -3019,6 +3043,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double AccelAhead = (VAhead * VAhead - VPlan * VPlan) / (2. * AnticipationM);
     double AccelPlan = (VAhead < VPlan) ? FMath::Min(AccelLocal, AccelAhead) : AccelLocal;
 
+    const double VPlanRaw = VPlan;
     if ((LiveDraftPre > 0.05 || bAttackPushActive) && AccelPlan >= -0.25 && LocalCurvNow < 0.0025 && VAhead >= VPlan - 0.35)
     {
         // Check 55 m AND 115 m ahead so straight-line tow headroom ALWAYS ends cleanly before braking boards!
@@ -3044,25 +3069,27 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double LiveDraft = ActiveRacecraft.bActive ? FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.) : 0.;
     const double DirtyAirDownforceScale = 1.0 - TourAI::Gt3DraftNetDownforceLoss * LiveDraft;
 
-    // Straight-line kinetic-energy slipstream overspeed braking anticipation (Wave 2 + Wave 3 + Wave 4C):
-    // Strictly restricted to straight-line approach (LocalCurvNow < 0.0035 m^-1) with genuine slipstream/dirty-air.
-    // Inside BrakingWindowM (16..108 m ahead), when LiveDraft > 0.10, scales Speed[LookIdx] by
-    // ComputeDirtyAirCornerSpeedScale(LiveDraft, Speed[LookIdx], K[LookIdx], VertK[LookIdx]) so cars arriving
-    // +15 kph hot in tow lift/brake ~15-25 m earlier before Maggotts, Pouhon, and 130R while keeping strictly
-    // 0 impact on clean air, solo laps, valley-compressed Eau Rouge, and straight-line top speed!
+    // Unified physical overspeed & high-aero dirty-air braking lookahead (Item 351 AI 4.2 Wave 2):
+    // Consolidates legacy Block 1 & Block 3 into ONE single physical lookahead across ALL vehicles (GT3 & SU7),
+    // triggering ONLY on genuine overspeed (V > VPlan + 0.8 m/s) or high-aero corners (KFut >= 0.0040 && VFut >= 42 m/s),
+    // using single physical BrakeMarginScale = 0.88 (no double 0.78*0.78 penalty!), and exempting committed
+    // attackers who have already pulled out of the wake core (bAttackPushActive && LiveDraft < 0.35)!
     const double DirtyAirLoss = 1.0 - DirtyAirDownforceScale;
+    const bool bCommittedOutOfWake = bAttackPushActive && (LiveDraft < SlipstreamBrakeCal::CommittedAttackWakeExemptDraft);
     const bool bSlipstreamOverspeedNow = (LiveDraft > SlipstreamBrakeCal::DraftOnset || DirtyAirLoss > SlipstreamBrakeCal::DirtyAirLossOnset)
-        && (V > VPlan + SlipstreamBrakeCal::OverspeedOnsetMps);
+        && (V > VPlanRaw + SlipstreamBrakeCal::OverspeedOnsetMps);
     const bool bDirtyAirCornerLookaheadNow = (LiveDraft > SlipstreamBrakeCal::DirtyAirLookaheadMinDraft)
         && (V > DirtyAirCornerBudgetCal::SpeedOnsetMps)
-        && (V >= VPlan - SlipstreamBrakeCal::DirtyAirLookaheadPaceMarginMps);
-    if (Car.bGT3 && ActiveRacecraft.bActive
-        && LocalCurvNow < SlipstreamBrakeCal::MaxStraightApproachCurvInvM
+        && (V >= VPlanRaw - SlipstreamBrakeCal::DirtyAirLookaheadPaceMarginMps);
+    const bool bCurvedHighAeroApproach = (V >= SlipstreamBrakeCal::HighSpeedCurvedApproachSpeedMps)
+        && (LiveDraft >= SlipstreamBrakeCal::HighSpeedCurvedApproachMinDraft)
+        && (LocalCurvNow < SlipstreamBrakeCal::MaxHighSpeedApproachCurvInvM);
+    const bool bApproachCurvOk = (LocalCurvNow < SlipstreamBrakeCal::MaxStraightApproachCurvInvM)
+        || bCurvedHighAeroApproach;
+    if (ActiveRacecraft.bActive && !bCommittedOutOfWake
+        && bApproachCurvOk
         && (bSlipstreamOverspeedNow || bDirtyAirCornerLookaheadNow))
     {
-        const double SafeBrkDecelMps2 = FMath::Max(6.0,
-            (Car.BrakeCapacityN(FMath::Max(15.0, V)) / FMath::Max(100.0, Car.Mass))
-            * SlipstreamBrakeCal::BrakeMarginScale * DirtyAirDownforceScale);
         double OverspeedSafeCapMps = VPlan;
         for (double LookD : SlipstreamBrakeCal::LookaheadDistancesM)
         {
@@ -3075,22 +3102,33 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             const double VertKFut = bHasPlanSamples
                 ? FMath::Lerp(SharedPlan.Samples[FutEdge].VerticalCurvInvM, SharedPlan.Samples[FutNext].VerticalCurvInvM, FutFrac)
                 : 0.0;
+            const bool bHighAeroCornerFut = (KFut >= SlipstreamBrakeCal::HighAeroCornerLookCurvInvM)
+                && (VFut >= SlipstreamBrakeCal::HighAeroCornerLookSpeedMps);
+            const bool bCurvedBrakeZoneFut = bCurvedHighAeroApproach
+                && (VFut < V - SlipstreamBrakeCal::HighSpeedCurvedBrkDropMinMps);
+            if (!bSlipstreamOverspeedNow && !bHighAeroCornerFut && !bCurvedBrakeZoneFut)
+            {
+                continue;
+            }
             const double DirtyFutScale = (LiveDraft > SlipstreamBrakeCal::DirtyAirLookaheadMinDraft)
                 ? ComputeDirtyAirCornerSpeedScale(LiveDraft, VFut, KFut, VertKFut)
                 : 1.0;
-            // On pure straights (DirtyFutScale >= 0.998), skip unless actually overspeeding VPlan.
-            if (!bSlipstreamOverspeedNow && DirtyFutScale >= 0.998)
+            if (!bSlipstreamOverspeedNow && !bCurvedBrakeZoneFut && DirtyFutScale >= 0.998)
             {
                 continue;
             }
             const double VTgtFut = VFut * DirtyFutScale;
-            const double HighAeroFutW = TourAI::SmoothStepRange(
-                DirtyAirCornerBudgetCal::CurvOnsetInvM, DirtyAirCornerBudgetCal::CurvFullInvM, KFut)
-                * TourAI::SmoothStepRange(
-                    DirtyAirCornerBudgetCal::SpeedOnsetMps, DirtyAirCornerBudgetCal::SpeedFullMps, VFut);
-            const double EffApproachDecelMps2 = SafeBrkDecelMps2
-                * FMath::Lerp(1.0, SlipstreamBrakeCal::HighAeroEntryDecelFrac, HighAeroFutW);
-            const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * EffApproachDecelMps2 * LookD);
+            if (VTgtFut >= VPlan && VTgtFut >= V)
+            {
+                continue;
+            }
+            // Exact spatial-average dynamic-pressure midpoint speed V_mid = sqrt(0.5 * (V^2 + V_tgt^2))
+            // across the braking zone using the driver's physical BrakeUse envelope & single 0.88 margin.
+            const double VMidMps = FMath::Max(15.0, FMath::Sqrt(0.5 * (V * V + VTgtFut * VTgtFut)));
+            const double SafeBrkDecelMps2 = FMath::Max(6.0,
+                (Car.BrakeCapacityN(VMidMps) / FMath::Max(100.0, Car.Mass))
+                * Profile.BrakeUse * SlipstreamBrakeCal::BrakeMarginScale * DirtyAirDownforceScale);
+            const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * SafeBrkDecelMps2 * LookD);
             if (VSafeHere < OverspeedSafeCapMps)
             {
                 OverspeedSafeCapMps = VSafeHere;
@@ -3155,22 +3193,26 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             RawOffLineSpeedCap = ArcRes.SpeedCapMps;
         }
     }
-    // Pillar 4: Smooth slew-rate filter on OffLineSpeedCap engagement/release (eliminating instant step cliffs
-    // while dropping rapidly enough at 38 m/s^2 so off-line corner entry braking is NEVER delayed!).
+    // Pillar 4 + Item 351 Wave 2: Smooth slew-rate filter on OffLineSpeedCap engagement/release.
+    // Drops rapidly at 38 m/s^2 for off-line braking entry, recovers at 18 m/s^2 normally, and
+    // accelerates release to 32 m/s^2 when 2-wide without imminent door contact within 25 m of exit!
+    const double OffLineRiseRateMps2 = (ActiveRacecraft.bActive && ActiveRacecraft.bSideBySide && ActiveRacecraft.bTwoWideExitRelease)
+        ? OffLineCapSlewCal::TwoWideExitReleaseMps2
+        : OffLineCapSlewCal::NominalRiseMps2;
     if (RawOffLineSpeedCap > 0.0 && RawOffLineSpeedCap < VPlan)
     {
         if (SmoothedOffLineCapMps <= 0.0)
         {
             SmoothedOffLineCapMps = FMath::Max(V, VPlan);
         }
-        const double MaxDrop = 38.0 * SafeDt;
-        const double MaxRise = 18.0 * SafeDt;
+        const double MaxDrop = OffLineCapSlewCal::MaxDropMps2 * SafeDt;
+        const double MaxRise = OffLineRiseRateMps2 * SafeDt;
         SmoothedOffLineCapMps += FMath::Clamp(RawOffLineSpeedCap - SmoothedOffLineCapMps, -MaxDrop, MaxRise);
         OffLineSpeedCap = SmoothedOffLineCapMps;
     }
     else if (SmoothedOffLineCapMps > 0.0)
     {
-        SmoothedOffLineCapMps += 18.0 * SafeDt;
+        SmoothedOffLineCapMps += OffLineRiseRateMps2 * SafeDt;
         if (SmoothedOffLineCapMps >= VPlan - 0.05)
         {
             SmoothedOffLineCapMps = 0.0;
@@ -3264,42 +3306,6 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     if (ActiveMaxTireDebris > AiSurfaceActiveThreshold && LocalCurv > 0.0020)
     {
         Goal *= (1.0 - AiDirtyTireCornerSpeedMargin * ActiveMaxTireDebris);
-    }
-
-    // Dirty-air + slipstream kinematic braking-point shift (AI 2.0 R2 + AI 3.0-C):
-    // Include real aero drag (reduced ~28% in wake) & rolling resistance alongside dirty-air
-    // tire braking so slipstream attackers brake physically (~4-8 m earlier in heavy tow).
-    // Once a committed attacker has pulled out of the core wake cone (bAttackPushActive && LiveDraft < 0.35),
-    // do not apply extra conservative dirty-air early braking that aborts legitimate late-brake passes!
-    if (LiveDraft > (bAttackPushActive ? 0.32 : 0.08) && V > 34.0)
-    {
-        double DraftBrakeDecelMps2 = FMath::Max(6.5, (Car.BrakeCapacityN(V) / FMath::Max(100., Car.Mass)) * Profile.BrakeUse);
-        const double HighSpeedAlpha = FMath::Clamp((V - 50.0) / 15.0, 0.0, 1.0);
-        if (Car.bUltra || Car.BrakeTorqueFrontNm > 0.)
-        {
-            TourBrakePlanner::FBrakeEnvelope DraftEnv = Car.BuildBrakeEnvelope();
-            DraftEnv.BrakeUse = Profile.BrakeUse;
-            DraftEnv.DownforceUse = Profile.DownforceUse * DirtyAirDownforceScale;
-            const auto DraftD = TourBrakePlanner::DecelAtSpeed(DraftEnv, V, 1.0);
-            const double WakeTotalN = FMath::Max(1000., DraftD.TotalN - 0.28 * LiveDraft * DraftD.DragN);
-            const double DraftBrakeMargin = FMath::Lerp(0.988, 0.962, HighSpeedAlpha);
-            DraftBrakeDecelMps2 = FMath::Max(6.5, (WakeTotalN / FMath::Max(100., Car.Mass)) * DraftBrakeMargin);
-        }
-        static constexpr double DraftLookDistsM[] = {18., 36., 56., 78., 104., 132., 162., 192.};
-        for (double DistM : DraftLookDistsM)
-        {
-            const double SampleCm = FMath::Fmod(Here.Along + DistM * 100., Line.Length);
-            const int32 SIdx = FMath::Clamp(Algo::UpperBound(Line.Stations, SampleCm) - 1, 0, N - 1);
-            const double SVertK = bHasPlanSamples ? SharedPlan.Samples[SIdx].VerticalCurvInvM : 0.0;
-            const double CornerDirtyScale = ComputeDirtyAirCornerSpeedScale(
-                LiveDraft, Speed[SIdx], Curvature[SIdx], SVertK);
-            const double VLim = Speed[SIdx] * CornerDirtyScale;
-            if (VLim < V)
-            {
-                const double VCap = FMath::Sqrt(VLim * VLim + 2.0 * DraftBrakeDecelMps2 * DistM);
-                if (VCap < Goal) Goal = VCap;
-            }
-        }
     }
 
     // Track-agnostic edge-relative speed/throttle guardrail unified with Wave 2 Hard Track-Boundary CBF:
@@ -3736,10 +3742,28 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             AbsRearSlipRad);
         RearFlashStabilityThrottleScale = FMath::Lerp(1.0, FormulaScale, SlipEngageW);
     }
-    const double HighSpeedOversteerThrottleScale = FMath::Lerp(1.0, HighSpeedYawGuardCal::ThrottleFloorScale, HighSpeedYawGuardW);
+    double EffectiveYawThrottleFloor = HighSpeedYawGuardCal::ThrottleFloorScale;
+    if (!Car.bGT3 && HighSpeedYawGuardW > HighSpeedYawGuardCal::PowerNormEngageGuardW)
+    {
+        const double CarPowerW = FMath::Max(Car.Power, Car.AvailableDCWatts);
+        const double PowerToWeightWPerKg = CarPowerW / FMath::Max(100.0, Car.Mass);
+        const double PowerNormRatio = FMath::Clamp(
+            HighSpeedYawGuardCal::RefRoadPowerToWeightWPerKg / FMath::Max(1.0, PowerToWeightWPerKg),
+            HighSpeedYawGuardCal::PowerNormMinRatio, 1.0);
+        const double PowerNormFloor = FMath::Max(
+            HighSpeedYawGuardCal::PowerNormMinThrottleFloor,
+            HighSpeedYawGuardCal::ThrottleFloorScale * PowerNormRatio);
+        const double PowerNormBlend = TourAI::SmoothStepRange(
+            HighSpeedYawGuardCal::PowerNormEngageGuardW,
+            HighSpeedYawGuardCal::PowerNormFullGuardW,
+            HighSpeedYawGuardW);
+        EffectiveYawThrottleFloor = FMath::Lerp(
+            HighSpeedYawGuardCal::ThrottleFloorScale, PowerNormFloor, PowerNormBlend);
+    }
+    const double HighSpeedOversteerThrottleScale = FMath::Lerp(1.0, EffectiveYawThrottleFloor, HighSpeedYawGuardW);
     const double SlipThrottleScale = FMath::Clamp(1. - FMath::Max(0., ThrottleSlip - SlipStartRad) * SlipGain, 0., 1.)
         * RearFlashTorqueCap * RearFlashStabilityThrottleScale * HighSpeedOversteerThrottleScale;
-    const double FrontPushLift = (Car.bGT3 && OutwardErrM > 0.95 && (FrontUndersteerExcessRad > 0.012 || FMath::Abs(FrontSlip) > Profile.PeakFrontSlipRad))
+    const double FrontPushLift = (OutwardErrM > 0.95 && (FrontUndersteerExcessRad > 0.012 || FMath::Abs(FrontSlip) > Profile.PeakFrontSlipRad))
         ? FMath::Clamp(1. - (OutwardErrM - 0.95) * 0.50, 0.25, 1.0) : 1.0;
     // Strict mutual-exclusion interlock: never overlap slewed brake & throttle across binary brake-priority deadzones.
     const bool bBrakeInterlock = (TargetBrake > 0.005) || (bHasDriven && PrevBrake > 0.002);

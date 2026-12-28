@@ -626,6 +626,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     }
 
     // --- C0: NominalRacingLine (DNA V/Base/U optimal line, tow-tuck, or safe rejoin) ---
+    double ActiveTowStayW = 0.0;
     {
         FLatticeCandidate& C0Cand = Out.Candidates[int32(ELatticeCandidateId::NominalRacingLine)];
         double TargetLat = Input.PlannedLineLatM;
@@ -654,32 +655,41 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         }
         else if (ClosestAhead && AheadPred && !bInLaunchCorridor)
         {
-            // Smooth straight-line tow-stay tactical term J_tactical(C0) (Item 328 Wave 3):
-            // On long straights (DistToBrakeM > D_pullout + 45 m && gap > 14 m), C0 receives a smooth
-            // -0.35 * DraftFactor tow-stay bonus; inside DistToBrakeM <= D_pullout + 45 m or gap <= 15 m
-            // (or when already committed / closing rapidly), the bonus smoothly fades to 0 so C1/C2/C7 win!
+            // Real slingshot straight-line tow-stay tactical term J_tactical(C0) (Item 351 AI 4.2 Wave 2):
+            // Hold wake core tightly down to 5.2 m on long straights, then smoothly ramp C0TowStayBonus to 0.0
+            // over 15 m once entering DistToBrakeM <= PullOutDistBeforeBrakeM + 35 m OR (gap <= 5.5 m && Closing >= 1.2 m/s)
+            // so C1/C2 slingshots cleanly out of the wake right into the braking zone!
             const double DistToBrakeC0 = C0 ? C0->DistToBrakeM : 140.0;
             const double PullOutDistM = Horizon.PullOutDistBeforeBrakeM;
             const double ClosingC0Mps = Ego.SpeedMps - ClosestAhead->SpeedMps;
             const bool bCommittedToAhead = (Input.PrevAttackCommitTimerS > 0.0)
                 && (Input.PrevCommittedTargetId == ClosestAhead->CarIndex)
                 && (Input.PrevCommittedPassSign != 0);
-            const double StraightBeforePullOutW = SmoothStepRange(
-                PullOutDistM + 10.0, PullOutDistM + TowStayWindowLeadM, DistToBrakeC0)
-                * (1.0 - SmoothStepRange(0.0020, 0.0040, Input.NearCurvAbs));
-            const double GapTowStayW = SmoothStepRange(TowStayMinGapM - 1.5, TowStayMinGapM + 6.0, BestAheadGapM);
-            const double NotClosingFastW = 1.0 - SmoothStepRange(1.4, 2.4, ClosingC0Mps);
+            const double PullOutRampEndM = PullOutDistM + TowStayWindowLeadM;
+            const double PullOutRampStartM = PullOutRampEndM - TowStayWindowRampM;
+            const double StraightBeforePullOutW = Input.bHasTrackSamples
+                ? (SmoothStepRange(PullOutRampStartM, PullOutRampEndM, DistToBrakeC0)
+                    * (1.0 - SmoothStepRange(0.0020, 0.0040, Input.NearCurvAbs)))
+                : 0.0;
+            const double GapTowStayW = SmoothStepRange(TowStayMinGapM - 1.0, TowStayMinGapM + TowStayGapRampM, BestAheadGapM);
+            const double CloseRangeW = 1.0 - SmoothStepRange(TowStayFastCloseGapM, TowStayFastCloseGapM + TowStayGapRampM, BestAheadGapM);
+            const double FastCloseW = SmoothStepRange(TowStayFastCloseMps - TowStayFastCloseFadeMps, TowStayFastCloseMps, ClosingC0Mps);
+            const double NotSlingshotReleaseW = 1.0 - CloseRangeW * FastCloseW;
+            const double NotHugeClosingW = 1.0 - SmoothStepRange(TowStayHugeClosingStartMps, TowStayHugeClosingEndMps, ClosingC0Mps);
+            const double PotentialTowDraft = FTourAISpatialField::ComputeWakeFactor(
+                BestAheadGapM, 0.0, Ego.SpeedMps, ClosestAhead->HalfWidthM);
             const double TowStayW = bCommittedToAhead
                 ? 0.0
-                : (StraightBeforePullOutW * GapTowStayW * NotClosingFastW);
-            C0TowStayBonus = -TowStayBonusWeight * ComputedAeroDraft * TowStayW;
+                : (StraightBeforePullOutW * GapTowStayW * NotSlingshotReleaseW * NotHugeClosingW);
+            ActiveTowStayW = TowStayW;
+            C0TowStayBonus = -TowStayBonusWeight * PotentialTowDraft * TowStayW;
 
-            if (TowStayW > 0.35 && ComputedAeroDraft >= 0.10
+            if (TowStayW > 0.35 && PotentialTowDraft >= 0.10
                 && AheadPred->FilteredAccelMps2 > -1.2 && Input.NearCurvAbs < 0.0025)
             {
                 Man = EManeuverType::Drafting;
                 TargetLat = FMath::Clamp(ClosestAhead->LateralM, -SafeHalfW, SafeHalfW);
-                Blend = 1.8;
+                Blend = 2.4;
                 OppIdx = ClosestAhead->CarIndex;
             }
             else if (BestAheadGapM < 45.0)
@@ -1023,16 +1033,17 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
         // Hard Constraint #3: Sweeper / Crest commitment, high-G corner turn-in safety & narrow-corner 3-wide prevention.
         // Prevents initiating a FRESH (!bAttackCommitted) off-line pull-out right into the turn-in of a
-        // 130-235 kph high-G corner (Maggotts, Degner 1, Pouhon, Rivage) while keeping 100% of straight-line
-        // & braking-zone attacks wide open (Item 329 Wave 4).
-        constexpr double HighGCornerEntryMinSpeedMps = 36.0;  // m/s (~130 kph)
-        constexpr double HighGCornerEntryCurvInvM    = 0.0038;// 1/m (R < 263 m)
-        constexpr double HighGCornerEntryDistM       = 30.0;  // m before corner entry
-        constexpr double HighGCornerEntryLatG        = 1.25;  // g: high-aero lateral load threshold
+        // 130-235 kph high-G aero corner (Maggotts, Degner 1, Eau Rouge, Pouhon, 130R) across the full 95 m
+        // pull-out transition while keeping 100% of genuine braking zones (< 130 kph apex) wide open!
+        const bool bHighGAeroSweeperEntry = C0
+            && (C0->DistToEntryM <= HighGAeroSweeperDistM)
+            && (C0->PeakAeroLatG >= HighGCornerEntryLatG)
+            && (C0->MinApexSpeedMps >= HighGAeroSweeperMinApexMps);
         const bool bHighGCornerEntryGuard = Input.bHasTrackSamples
             && (Ego.SpeedMps > HighGCornerEntryMinSpeedMps)
             && ((Input.NearCurvAbs >= HighGCornerEntryCurvInvM)
-                || (C0 && C0->DistToEntryM <= HighGCornerEntryDistM && C0->PeakAeroLatG >= HighGCornerEntryLatG));
+                || (C0 && C0->DistToEntryM <= HighGCornerEntryDistM && C0->PeakAeroLatG >= HighGCornerEntryLatG)
+                || bHighGAeroSweeperEntry);
         const bool bHardSweeperBlock = Horizon.bHighSpeedSweeperAhead;
         const bool bHardNarrow3Wide = Field.bHas3WideThreat
             && (MinRoadW < 3.0 * (2.0 * Ego.HalfWidthM) + ThreeWideNarrowCornerPadM);
@@ -1122,7 +1133,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const double HairpinCurvW = SmoothStepRange(0.0145, 0.0220, Input.MidCurvAbs);
         const double Lap1BrkLungePen = (bLap1HairpinSurvival && bAheadBraking && Ego.AccelMps2 < -2.5 && BestAheadGapM > 1.0)
             ? 1.65 : 0.0;
-        const double HairpinSoftPen = HairpinCurvW * (bLap1HairpinSurvival ? 0.95 : 0.28)
+        const double HairpinSoftPen = HairpinCurvW * (bLap1HairpinSurvival ? HairpinSoftPenLap1 : HairpinSoftPenPostLap1)
             + Lap1BrkLungePen + MidCornerInitPen + LowPassZonePen;
         const double LateNoOverlapPen = (!bAttackCommitted && Input.bHasTrackSamples
             && DistToApexM <= AttackGracefulAbortDistM && BestAheadGapM > AttackGracefulAbortGapM)
@@ -1194,7 +1205,8 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             const double MaxPassK = FMath::Max(Input.MidCurvAbs, Input.NearCurvAbs);
             const double CornerEdgeInsetM = SmoothStepRange(0.0035, 0.0120, MaxPassK) * CornerPassEdgeExtraInsetM;
             const double PassBound = FMath::Max(1.5, SafeHalfW - CornerEdgeInsetM);
-            const double ActiveGainGate = ProxW * FMath::Max(0.20, SpeedUrgency);
+            const double TowStayPullOutGate = 1.0 - ActiveTowStayW * TowStayAttackSuppressScale;
+            const double ActiveGainGate = ProxW * FMath::Max(0.20, SpeedUrgency) * TowStayPullOutGate;
 
             // --- C1: InsideAttack (O5 DummyFeint / O1 SlipstreamInside / O2 LateBrakeDive) ---
             if (bInsideOpen)
@@ -1688,7 +1700,12 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             if (BaseK < 0.0035)
             {
                 const double TowDecay = 1.0 - SmoothStepRange(1.2, 3.0, RN.TimeS);
-                const double DeltaVTowMps = ComputedAeroDraft * SlipstreamFreeSpeedMaxGainMps * TowDecay
+                const bool bEarlyPullOutWakeLoss = !bIsNominalLine
+                    && (Cand.Id == ELatticeCandidateId::InsideAttack || Cand.Id == ELatticeCandidateId::OutsideSweep)
+                    && (ActiveTowStayW > 1.e-4);
+                const double WakeRetainScale = bEarlyPullOutWakeLoss
+                    ? (1.0 - ActiveTowStayW * TowStayPullOutWakeLossFrac) : 1.0;
+                const double DeltaVTowMps = ComputedAeroDraft * SlipstreamFreeSpeedMaxGainMps * TowDecay * WakeRetainScale
                     + FMath::Clamp(Ego.SpeedMps - RN.RefSpeedMps, 0.0, 3.0) * (1.0 - SmoothStepRange(0.5, 2.5, RN.TimeS));
                 NodeSpeedMps += DeltaVTowMps;
             }
@@ -1706,11 +1723,15 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 const double CombW = Ego.HalfWidthM + Nb.HalfWidthM;
                 const double AbsDnK = FMath::Abs(Pt.LateralM - LatK);
 
-                // Inline blockage ahead slows blocked lane's traversal speed to V_blocked = min(V_free, V_lead),
-                // physically motivating open C1/C2 lanes to beat passive C0 via WeightTimeProgress = 2.40!
+                // Inline blockage ahead slows blocked lane's traversal speed to V_blocked = min(V_free_tow, V_lead),
+                // comparing against ego's potential tow-assisted free speed with 0.15 m/s threshold (Item 351 Wave 2)
+                // so identical single-spec cars carrying slipstream generate genuine C0 blocking CostTime > 0!
                 const double BlockRangeM = (BaseK < 0.0035) ? TrafficBlockLookaheadM : TrafficBlockCornerLookM;
-                if (DsAtK > CombLen * 0.4 && DsAtK < BlockRangeM && AbsDnK < CombW + TrafficBlockLatPadM
-                    && Pt.SpeedMps < NodeSpeedMps - 0.4)
+                const bool bAheadInBlockBand = (DsAtK > CombLen * 0.4 && DsAtK < BlockRangeM)
+                    || (Nb.InitialDsM > 0.0 && Nb.InitialBumperGapM < BlockRangeM
+                        && DsAtK > -CombLen && DsAtK <= CombLen * 0.4);
+                if (bAheadInBlockBand && AbsDnK < CombW + TrafficBlockLatPadM
+                    && Pt.SpeedMps < NodeSpeedMps - TrafficBlockSpeedThreshMps)
                 {
                     const double BlockW = 1.0 - SmoothStepRange(CombW + 0.15, CombW + TrafficBlockLatPadM, AbsDnK);
                     const double CappedV = FMath::Lerp(NodeSpeedMps, FMath::Min(NodeSpeedMps, Pt.SpeedMps), BlockW);
@@ -1749,14 +1770,22 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         }
 
         // Braking-zone out-braking time gain DeltaT_brake for late-brakers in open passing lanes (C1/C2).
+        // Inside the pull-out window with close gap <= 14 m ahead of a real braking zone (< 144 kph apex
+        // or >= 350 J/kg braking energy), elevate out-braking gain up to 0.26 s (Item 351 Wave 2).
+        const bool bRealBrakingZone = C0
+            && (C0->MinApexSpeedMps < OutBrakeRealZoneMaxApexMps || C0->BrakingEnergyJPerKg >= OutBrakeRealZoneMinEnergyJ);
         if ((Cand.Id == ELatticeCandidateId::InsideAttack || Cand.Id == ELatticeCandidateId::OutsideSweep)
-            && ClosestAhead && AheadPred && C0 && C0->DistToBrakeM <= 145.0 && C0->DistToBrakeM > -35.0)
+            && ClosestAhead && AheadPred && C0 && bRealBrakingZone && C0->DistToBrakeM <= 145.0 && C0->DistToBrakeM > -35.0)
         {
             const bool bLeadBrkNow = (AheadPred->FilteredAccelMps2 < -1.2);
+            const bool bClosePullOutBrakeWindow = (BestAheadGapM <= OutBrakePullOutMaxGapM) && Horizon.bInPullOutWindow;
+            const double EffMaxOutBrakeS = bClosePullOutBrakeWindow ? OutBrakeTimeGainMaxS : OutBrakeTimeGainBaseS;
             const double BrakeAdv = FMath::Clamp(
-                (Input.DriverDNA.BrakeAggression - 0.55) * 1.4 + (bLeadBrkNow ? 0.35 : 0.0), 0.0, 1.0);
+                (Input.DriverDNA.BrakeAggression - 0.55) * 1.4
+                + (bLeadBrkNow ? 0.35 : 0.0)
+                + (bClosePullOutBrakeWindow ? OutBrakePullOutBaseAdv : 0.0), 0.0, 1.0);
             const double GapGainW = 1.0 - SmoothStepRange(15.0, 30.0, BestAheadGapM);
-            const double DeltaTBrakeS = OutBrakeTimeGainMaxS * BrakeAdv * GapGainW;
+            const double DeltaTBrakeS = EffMaxOutBrakeS * BrakeAdv * GapGainW;
             TravelTimeS = FMath::Max(0.1, TravelTimeS - DeltaTBrakeS);
         }
 

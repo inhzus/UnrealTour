@@ -1338,6 +1338,7 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.bActive = ManPlan.bActive;
     Out.DriverInput.bSideBySide = ManPlan.bSideBySide;
     Out.DriverInput.bCommittedAttack = ManPlan.bCommittedAttack;
+    Out.DriverInput.bTwoWideExitRelease = ManPlan.bTwoWideExitRelease;
     Out.DriverInput.ThermalPaceScale = Horizon.ThermalPaceScale;
     Out.DriverInput.ThermalGripConservatism = Horizon.ThermalGripConservatism;
     Out.DriverInput.Thermal = Ego.Thermal;

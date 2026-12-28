@@ -925,6 +925,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         // gap <= 22 m), latch AttackCommitTimerS = 2.2 s, CommittedPassSign, CommittedTargetId!
         if ((LatOut.WinnerId == ELatticeCandidateId::InsideAttack
             || LatOut.WinnerId == ELatticeCandidateId::OutsideSweep)
+            && !Horizon.bStayInTowBeforePullOut
             && Input.NearCurvAbs < FrenetLatticeCal::AttackCommitMaxInitCurvInvM
             && Field.ClosestAheadIdx != INDEX_NONE)
         {
@@ -1213,6 +1214,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 bHasLead = (SideDs > 0.0);
                 bHasContFollow = true;
             }
+
+            const bool bDoorContactRiskAll = (AbsDnSide < SideCombW + FrenetLatticeCal::SqueezeDoorContactPadM);
+            Plan.bTwoWideExitRelease = !bDoorContactRiskAll
+                && !LatOut.bTriggered3WideLift
+                && !LatOut.bDeadlockResolved
+                && ((C0 && C0->bValid && C0->DistToExitM <= FrenetLatticeCal::TwoWideExitReleaseDistM
+                        && Input.NearCurvAbs < FrenetLatticeCal::TwoWideExitReleaseMaxCurvInvM)
+                    || (AbsUpcomingKSide < FrenetLatticeCal::TwoWideExitStraightCurvInvM));
 
             // Anti-rear-end guard against every car ACTUALLY ahead of Ego's front bumper in Ego's lane.
             for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)

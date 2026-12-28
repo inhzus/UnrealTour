@@ -46,6 +46,8 @@ private:
         FString BrakeMode;
         double GripScale = 1.0;
         int32 AiSpeedCapKph = 0;
+        ETourTireCompound ResolvedTireCompound = ETourTireCompound::Slick;
+        bool bWetWeatherPreset = false;
 
         bool operator==(const FSelectionKey& O) const
         {
@@ -54,7 +56,9 @@ private:
                 && PhysicsMode == O.PhysicsMode
                 && BrakeMode == O.BrakeMode
                 && FMath::IsNearlyEqual(GripScale, O.GripScale, 1.e-6)
-                && AiSpeedCapKph == O.AiSpeedCapKph;
+                && AiSpeedCapKph == O.AiSpeedCapKph
+                && ResolvedTireCompound == O.ResolvedTireCompound
+                && bWetWeatherPreset == O.bWetWeatherPreset;
         }
         bool operator!=(const FSelectionKey& O) const { return !(*this == O); }
     };

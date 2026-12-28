@@ -236,6 +236,9 @@ namespace
                      TEXT("LessAI"), TEXT("MoreAI"),
                      TEXT("OpenAILineup"), TEXT("HomeAILineupRow"),
                      TEXT("DiffPrev"), TEXT("DiffNext"),
+                     TEXT("MenuTimeOfDayPrev"), TEXT("MenuTimeOfDayNext"),
+                     TEXT("MenuWeatherPrev"), TEXT("MenuWeatherNext"),
+                     TEXT("MenuTireCompoundPrev"), TEXT("MenuTireCompoundNext"),
                      TEXT("MenuPaint0"), TEXT("MenuPaint1"), TEXT("MenuPaint2"), TEXT("MenuPaint3"), TEXT("MenuPaint4")})
                 {
                     if (!H.Hud->GetHitBoxWithName(FName(Name))) return Fail(TEXT("Expected menu hitbox missing"));
@@ -323,7 +326,22 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Difficulty)) return Fail(TEXT("Up from Start in Race did not focus Difficulty"));
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TireCompound)) return Fail(TEXT("Up from Start in Race did not focus TireCompound"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Weather)) return Fail(TEXT("Up from TireCompound did not focus Weather"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TimeOfDay)) return Fail(TEXT("Up from Weather did not focus TimeOfDay"));
+                DispatchKeyDown(H, EKeys::Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Difficulty)) return Fail(TEXT("Up from TimeOfDay in Race did not focus Difficulty"));
                 DispatchKeyDown(H, EKeys::Up);
             });
             Check([this](const FMenuHarness& H)
@@ -365,18 +383,48 @@ namespace
             {
                 if (H.Car->Menu.Paint != 0) return Fail(TEXT("Left did not return to the first paint"));
             });
-            // Lap count selector + 3-segment session mode + Qualifying auto-upgrade toast on Home.
-            Click({1508,426},TEXT("MoreLaps"));
+            // Lap count selector + 3-segment session mode + Weather/TireCompound + Qualifying auto-upgrade toast on Home.
+            const auto HomeStepPt = [](const TourMenuSafeFrame::FRect& Row, bool bNext) -> FVector2D
+            {
+                return FVector2D(
+                    TourMenuSafeFrame::HomeStepperX + TourMenuSafeFrame::HomeStepperW * (bNext ? 0.75f : 0.25f),
+                    Row.Y + Row.H * 0.5f);
+            };
+            const auto ModeSegPt = [](int32 SegIdx) -> FVector2D
+            {
+                const float SegW = (TourMenuSafeFrame::HomeRaceModeBar.W - 12.f) / 3.f;
+                return FVector2D(
+                    TourMenuSafeFrame::HomeRaceModeBar.X + 4.f + float(SegIdx) * (SegW + 2.f) + SegW * 0.5f,
+                    TourMenuSafeFrame::HomeRaceModeBar.Y + TourMenuSafeFrame::HomeRaceModeBar.H * 0.5f);
+            };
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowWeather, true), TEXT("MenuWeatherNext"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowTireCompound, true), TEXT("MenuTireCompoundNext"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Weather != ETourWeather::Cloudy)
+                    return Fail(TEXT("MenuWeatherNext on Home did not advance Clear -> Cloudy"));
+                if (H.Car->Menu.TireCompound != ETourTireCompoundSetting::Slick ||
+                    H.Car->GetSessionTireCompoundSetting() != ETourTireCompoundSetting::Slick)
+                    return Fail(TEXT("MenuTireCompoundNext on Home did not advance Auto -> Slick"));
+            });
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowWeather, false), TEXT("MenuWeatherPrev"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowTireCompound, false), TEXT("MenuTireCompoundPrev"));
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Weather != ETourWeather::Clear || H.Car->Menu.TireCompound != ETourTireCompoundSetting::Auto)
+                    return Fail(TEXT("MenuWeatherPrev/MenuTireCompoundPrev on Home did not restore Clear/Auto"));
+            });
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowLaps, true), TEXT("MoreLaps"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.LapCount != 5) return Fail(TEXT("MoreLaps on Home did not step 3 -> 5"));
             });
-            Click({1415,426},TEXT("LessLaps"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowLaps, false), TEXT("LessLaps"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.LapCount != 3) return Fail(TEXT("LessLaps on Home did not step 5 -> 3"));
             });
-            Click({1356,357},TEXT("RaceMode1"));
+            Click(ModeSegPt(1), TEXT("RaceMode1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying || H.Car->Menu.AICount != 0)
@@ -387,7 +435,7 @@ namespace
                 if (!H.Hud->GetHitBoxWithName(TEXT("LessAI")) || !H.Hud->GetHitBoxWithName(TEXT("MoreAI")))
                     return Fail(TEXT("Opponents hitboxes must stay active in Qualifying to select 1 AI or auto-upgrade"));
             });
-            Click({1508,482},TEXT("MoreAI"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowAICount, true), TEXT("MoreAI"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying || H.Car->Menu.AICount != 1)
@@ -395,7 +443,7 @@ namespace
                 if (!H.Hud->GetHitBoxWithName(TEXT("DiffPrev")) || !H.Hud->GetHitBoxWithName(TEXT("DiffNext")))
                     return Fail(TEXT("Difficulty hitboxes did not activate for 1 AI Qualifying"));
             });
-            Click({1508,482},TEXT("MoreAI"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowAICount, true), TEXT("MoreAI"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Race || H.Car->Menu.AICount != 2)
@@ -406,16 +454,16 @@ namespace
                     return Fail(TEXT("Laps hitboxes did not re-enable after auto-upgrading to Race"));
             });
             // Verify Race / Laps / AI / Difficulty / Spectate on Home right session column.
-            Click({1508,426},TEXT("MoreLaps"));
-            Click({1508,482},TEXT("MoreAI"));
-            Click({1508,538},TEXT("DiffNext"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowLaps, true), TEXT("MoreLaps"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowAICount, true), TEXT("MoreAI"));
+            Click(HomeStepPt(TourMenuSafeFrame::HomeRowDifficulty, true), TEXT("DiffNext"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Race || H.Car->Menu.LapCount!=5 ||
                     H.Car->Menu.AICount!=3)
                     return Fail(TEXT("Home session controls did not change laps and grid"));
             });
-            Click({1486,357},TEXT("RaceMode2"));
+            Click(ModeSegPt(2), TEXT("RaceMode2"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode!=TourMenu::ERaceMode::Spectate || TourMenu::TotalGridCars(H.Car->Menu)!=3)
@@ -424,7 +472,7 @@ namespace
                 H.Car->CycleMenuDifficulty(-1);
                 H.Car->MenuSetLapCount(3);
             });
-            Click({1356,357},TEXT("RaceMode1"));
+            Click(ModeSegPt(1), TEXT("RaceMode1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.RaceMode != TourMenu::ERaceMode::Qualifying)
@@ -947,13 +995,31 @@ namespace
                     H.Car->bMenuQuitConfirm ||
                     H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
                     return Fail(TEXT("B cancel in Quit Confirm failed"));
-                // 1b) Pure-Gamepad HOME Session Mode / Laps / Opponents / Difficulty navigation & adjustment!
+                // 1b) Pure-Gamepad HOME Session Mode / Laps / Opponents / Difficulty / Atmosphere / Tire navigation!
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TireCompound))
+                    return Fail(TEXT("D-Pad Up from Start in Qualifying did not focus TireCompound"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Weather))
+                    return Fail(TEXT("D-Pad Up from TireCompound did not focus Weather"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TimeOfDay))
+                    return Fail(TEXT("D-Pad Up from Weather did not focus TimeOfDay"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AICount))
-                    return Fail(TEXT("D-Pad Up from Start in Qualifying (0 AI) did not skip disabled Difficulty to AICount"));
+                    return Fail(TEXT("D-Pad Up from TimeOfDay in Qualifying (0 AI) did not skip disabled Difficulty to AICount"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Up);
             });
             Check([this](const FMenuHarness& H)
@@ -1057,9 +1123,27 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TimeOfDay))
+                    return Fail(TEXT("D-Pad Down from AICount in Qualifying (0 AI) did not skip disabled Difficulty to TimeOfDay"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Weather))
+                    return Fail(TEXT("D-Pad Down from TimeOfDay did not focus Weather"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TireCompound))
+                    return Fail(TEXT("D-Pad Down from Weather did not focus TireCompound"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
-                    return Fail(TEXT("D-Pad Down from AICount in Qualifying (0 AI) did not skip disabled Difficulty to Start"));
-                // 2) Global L1/R1 4-tab cycling forward: HOME -> GARAGE -> CIRCUIT -> SETTINGS -> HOME.
+                    return Fail(TEXT("D-Pad Down from TireCompound did not focus Start"));
+                // 2) Global L1/R1 5-tab cycling forward: HOME -> GARAGE -> CIRCUIT -> AI LINEUP -> SETTINGS -> HOME.
                 SavedTrackActor = H.Car->GetActiveTrackActor();
                 DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
             });
@@ -1073,29 +1157,32 @@ namespace
                     return Fail(TEXT("R1 Home -> Garage must not rebuild hidden ATourTrack"));
                 bWaitingForHeavyCooldown = true;
             });
-            // Inside GARAGE: D-Pad Right cycles across all 3 cars (GT3 -> Porsche 911 GT3 R -> SU7 Ultra) cleanly!
-            Check([this](const FMenuHarness& H)
+            // Inside GARAGE: D-Pad Right cycles across all registered vehicles back to SU7 Ultra cleanly!
+            const int32 TotalGarageVehicles = TourMenu::Vehicles().Num();
+            for (int32 VehStep = 1; VehStep < TotalGarageVehicles; ++VehStep)
             {
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                const int32 ExpectedPorsche = (1 + 1) % TourMenu::Vehicles().Num();
-                if (H.Car->Menu.Vehicle != ExpectedPorsche)
-                    return Fail(TEXT("D-Pad Right on Garage Vehicle focus did not switch GT3 -> Porsche 911 GT3 R"));
-                bWaitingForHeavyCooldown = true;
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Vehicle != 0 || TourMenu::GetVehicle(H.Car->Menu).Id != TEXT("su7-ultra"))
-                    return Fail(TEXT("D-Pad Right on Garage Vehicle focus did not cycle Porsche -> SU7 Ultra"));
-                // Move focus Down to Paint swatches and pick SU7 Ferrari Red via pure D-Pad!
-                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
-            });
+                const int32 ExpectedIdx = (1 + VehStep) % TotalGarageVehicles;
+                Check([this](const FMenuHarness& H)
+                {
+                    DispatchKeyDown(H, EKeys::Gamepad_DPad_Right);
+                });
+                Check([this, ExpectedIdx](const FMenuHarness& H)
+                {
+                    if (H.Car->Menu.Vehicle != ExpectedIdx)
+                        return Fail(TEXT("D-Pad Right on Garage Vehicle focus did not advance to next vehicle"));
+                    if (ExpectedIdx != 0)
+                    {
+                        bWaitingForHeavyCooldown = true;
+                    }
+                    else
+                    {
+                        if (TourMenu::GetVehicle(H.Car->Menu).Id != TEXT("su7-ultra"))
+                            return Fail(TEXT("Garage vehicle wrap did not return to SU7 Ultra"));
+                        // Move focus Down to Paint swatches and pick SU7 Space Silver via pure D-Pad!
+                        DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+                    }
+                });
+            }
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Paint))
@@ -1285,13 +1372,25 @@ namespace
             {
                 if (H.Car->Menu.MapView != TourMenu::EMapView::Orbit)
                     return Fail(TEXT("D-Pad Right on Circuit MapView did not wrap to AERIAL"));
-                // Scheme A2 Circuit: D-Pad Down from MapView goes directly to Start (no bulky right race-config panel).
+                // Scheme A2 Circuit: D-Pad Down from MapView goes TimeOfDay -> Weather -> Start.
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TimeOfDay))
+                    return Fail(TEXT("D-Pad Down from MapView on Circuit did not focus TimeOfDay"));
+                DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Weather))
+                    return Fail(TEXT("D-Pad Down from TimeOfDay on Circuit did not focus Weather"));
                 DispatchKeyDown(H, EKeys::Gamepad_DPad_Down);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
-                    return Fail(TEXT("D-Pad Down from MapView on Circuit did not focus Start"));
+                    return Fail(TEXT("D-Pad Down from Weather on Circuit did not focus Start"));
                 // R1: CIRCUIT(2) -> AI LINEUP(3).
                 DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
             });
@@ -1396,22 +1495,13 @@ namespace
                     return Fail(TEXT("L1 from Garage did not return to Home with restored focus"));
                 // 4) Left Stick discrete navigation on HOME + zero Track hold-repeat cascade.
                 SavedTrackActor = H.Car->GetActiveTrackActor();
-                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.70f);
-            });
-            Check([this](const FMenuHarness& H)
-            {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::AICount))
-                    return Fail(TEXT("Left Stick Up on Home did not move focus from Start to AICount"));
-                DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
-            });
-            Check([this](const FMenuHarness& H)
-            {
+                H.Car->MenuSetFocus(TourMenu::EFocus::AICount);
                 DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.70f);
             });
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::RaceMode))
-                    return Fail(TEXT("Second Left Stick Up on Home did not move focus from AICount to RaceMode"));
+                    return Fail(TEXT("Left Stick Up on Home did not move focus from AICount to RaceMode"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
             });
             Check([this](const FMenuHarness& H)
@@ -1421,7 +1511,7 @@ namespace
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Track))
-                    return Fail(TEXT("Third Left Stick Up on Home did not move focus from RaceMode to Track"));
+                    return Fail(TEXT("Second Left Stick Up on Home did not move focus from RaceMode to Track"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
             });
             Check([this](const FMenuHarness& H)
@@ -1479,9 +1569,10 @@ namespace
             });
             Check([this](const FMenuHarness& H)
             {
-                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::Start))
-                    return Fail(TEXT("Third Left Stick Down on Home did not return focus to Start"));
+                if (H.Car->Menu.Focus != int32(TourMenu::EFocus::TimeOfDay))
+                    return Fail(TEXT("Third Left Stick Down on Home did not move focus from AICount to TimeOfDay"));
                 DispatchAnalog(H, EKeys::Gamepad_LeftY, 0.0f);
+                H.Car->MenuSetFocus(TourMenu::EFocus::Start);
                 // Verify Start Drive directly from GARAGE via Gamepad Start button (Item 199)!
                 DispatchKeyDown(H, EKeys::Gamepad_RightShoulder);
             });

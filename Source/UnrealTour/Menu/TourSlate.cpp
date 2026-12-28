@@ -41,6 +41,9 @@ namespace TourSlateInternal
         uint8 TimeOfDaySetting = 0;
         uint8 ResolvedTimeOfDay = 0;
         uint8 Weather = 0;
+        uint8 TireCompound = 0;
+        uint8 WeatherRate = 0;
+        uint32 WeatherSeed = TourAtmosphere::DefaultWeatherSeed;
         bool bUseCustomAILineup = false;
         uint32 AIVehiclePoolMask = 0;
         uint32 AILineupSeed = 0;
@@ -130,6 +133,9 @@ namespace TourSlateInternal
                 S.TimeOfDaySetting = static_cast<uint8>(M.TimeOfDaySetting);
                 S.ResolvedTimeOfDay = static_cast<uint8>(TourMenu::EffectiveResolvedTimeOfDay(M));
                 S.Weather = static_cast<uint8>(M.Weather);
+                S.TireCompound = static_cast<uint8>(M.TireCompound);
+                S.WeatherRate = static_cast<uint8>(M.WeatherRate);
+                S.WeatherSeed = M.WeatherSeed;
                 S.bUseCustomAILineup = M.bUseCustomAILineup;
                 S.AIVehiclePoolMask = M.AIVehiclePoolMask;
                 S.AILineupSeed = M.AILineupSeed;
@@ -193,6 +199,9 @@ namespace TourSlateInternal
                     TimeOfDaySetting == O.TimeOfDaySetting &&
                     ResolvedTimeOfDay == O.ResolvedTimeOfDay &&
                     Weather == O.Weather &&
+                    TireCompound == O.TireCompound &&
+                    WeatherRate == O.WeatherRate &&
+                    WeatherSeed == O.WeatherSeed &&
                     bUseCustomAILineup == O.bUseCustomAILineup &&
                     AIVehiclePoolMask == O.AIVehiclePoolMask &&
                     AILineupSeed == O.AILineupSeed &&
@@ -253,6 +262,18 @@ namespace TourSlateInternal
         bool bLeaderFinishedBanner = false;
         bool bRecoverPrompt = false;
         int32 StandingsCount = 0;
+        // Discrete in-race weather & tire compound display snapshot (Wave 2C exclusive owner of TourSlate.cpp).
+        bool bWeatherValid = false;
+        uint8 WeatherSelectedPreset = 0;
+        uint8 WeatherCurrentState = 0;
+        uint8 WeatherForecastState = 0;
+        uint8 WeatherTrend = 0;
+        uint8 WeatherActiveCompound = 0;
+        uint8 WeatherWetnessTier = 0;
+        int32 WeatherWaterDepthTenthsMm = 0;
+        int32 WeatherTrackTempIntC = 0;
+        bool bWeatherDynamicActive = false;
+        bool bWeatherCompoundMismatch = false;
 
         static FSlateHudSnapshot Capture(const ATourDriver& Driver, const FIntPoint& InCanvasSize)
         {
@@ -297,6 +318,19 @@ namespace TourSlateInternal
             S.bLeaderFinishedBanner = Finish.bLeaderFinishedBannerActive;
             S.bRecoverPrompt = Driver.IsTrackRecoveryPromptVisible();
             S.StandingsCount = Driver.GetStandings().Num();
+            const FTourWeatherRuntimeTelemetry& Wx =
+                Driver.Instruments.Weather.bValid ? Driver.Instruments.Weather : View->Instruments.Weather;
+            S.bWeatherValid = Wx.bValid;
+            S.WeatherSelectedPreset = static_cast<uint8>(Wx.SelectedPreset);
+            S.WeatherCurrentState = static_cast<uint8>(Wx.CurrentState);
+            S.WeatherForecastState = static_cast<uint8>(Wx.ForecastState);
+            S.WeatherTrend = static_cast<uint8>(Wx.Trend);
+            S.WeatherActiveCompound = static_cast<uint8>(Wx.ActiveCompound);
+            S.WeatherWetnessTier = static_cast<uint8>(TourAtmosphere::ClassifyTrackWetness(Wx.TrackWetness, Wx.WaterDepthMm));
+            S.WeatherWaterDepthTenthsMm = FMath::RoundToInt((FMath::IsFinite(Wx.WaterDepthMm) ? Wx.WaterDepthMm : 0.f) * 10.f);
+            S.WeatherTrackTempIntC = FMath::RoundToInt(FMath::IsFinite(Wx.TrackTempC) ? Wx.TrackTempC : 0.f);
+            S.bWeatherDynamicActive = Wx.bDynamicActive;
+            S.bWeatherCompoundMismatch = Wx.bCompoundMismatch;
             return S;
         }
 
@@ -330,7 +364,18 @@ namespace TourSlateInternal
                 bQualiPbActive == O.bQualiPbActive &&
                 bLeaderFinishedBanner == O.bLeaderFinishedBanner &&
                 bRecoverPrompt == O.bRecoverPrompt &&
-                StandingsCount == O.StandingsCount;
+                StandingsCount == O.StandingsCount &&
+                bWeatherValid == O.bWeatherValid &&
+                WeatherSelectedPreset == O.WeatherSelectedPreset &&
+                WeatherCurrentState == O.WeatherCurrentState &&
+                WeatherForecastState == O.WeatherForecastState &&
+                WeatherTrend == O.WeatherTrend &&
+                WeatherActiveCompound == O.WeatherActiveCompound &&
+                WeatherWetnessTier == O.WeatherWetnessTier &&
+                WeatherWaterDepthTenthsMm == O.WeatherWaterDepthTenthsMm &&
+                WeatherTrackTempIntC == O.WeatherTrackTempIntC &&
+                bWeatherDynamicActive == O.bWeatherDynamicActive &&
+                bWeatherCompoundMismatch == O.bWeatherCompoundMismatch;
         }
     };
 }
@@ -822,7 +867,7 @@ void ATourDisplay::DrawHUD()
                 TourMenuSafeFrame::HomeRaceModeBar.X + 4.f + float(I) * (SegW + 2.f),
                 TourMenuSafeFrame::HomeRaceModeBar.Y, SegW, TourMenuSafeFrame::HomeRaceModeBar.H);
         }
-        // 6 compact Session Parameter Rows + Start CTA (shared 1:1 with TourMenuSafeFrame)
+        // 7 compact Session Parameter Rows + Start CTA (shared 1:1 with TourMenuSafeFrame)
         const float StepX = TourMenuSafeFrame::HomeStepperX;
         const float StepHalfW = TourMenuSafeFrame::HomeStepperW * 0.5f;
         const float StepH = TourMenuSafeFrame::HomeStepperH;
@@ -856,6 +901,11 @@ void ATourDisplay::DrawHUD()
             const float Y = TourMenuSafeFrame::HomeRowWeather.Y + StepOffY;
             Hit("MenuWeatherPrev", StepX, Y, StepHalfW, StepH);
             Hit("MenuWeatherNext", StepX + StepHalfW, Y, StepHalfW, StepH);
+        }
+        {
+            const float Y = TourMenuSafeFrame::HomeRowTireCompound.Y + StepOffY;
+            Hit("MenuTireCompoundPrev", StepX, Y, StepHalfW, StepH);
+            Hit("MenuTireCompoundNext", StepX + StepHalfW, Y, StepHalfW, StepH);
         }
         Hit("MenuStart",
             TourMenuSafeFrame::HomeStartCta.X, TourMenuSafeFrame::HomeStartCta.Y,

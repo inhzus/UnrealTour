@@ -36,7 +36,7 @@ namespace TourMenuSafeFrame
     inline constexpr FRect RightDiagramCard   {1280.f, 104.f,  275.f, 220.f }; // 2D circuit map (Orbit/Trackside only; hidden on TopDown)
     inline constexpr FRect RightCameraCard    { 147.f, 732.f,  560.f,  92.f }; // Bottom-left camera caption & 3-view switcher bar
     inline constexpr FRect RightPanelColumn   {1280.f, 104.f,  275.f, 220.f }; // Orbit/Trackside top-right map only (no right wall on Overview!)
-    inline constexpr FRect AiTriggerChip      {1158.f, 508.f,  397.f,  48.f }; // Integrated Home session row 4 (AI Lineup & DNA)
+    inline constexpr FRect AiTriggerChip      {1158.f, 496.f,  397.f,  44.f }; // Integrated Home session row 4 (AI Lineup & DNA)
     inline constexpr FRect BottomSessionDock  { 147.f, 732.f, 1408.f,  92.f }; // Bottom camera bar (left) + compact summary/CTA (right)
     inline constexpr FRect BottomConfirmCta   {1355.f, 774.f,  200.f,  46.f }; // Compact bottom-right Confirm CTA
     inline constexpr FRect BottomFooterStrip  { 147.f, 848.f, 1408.f,  44.f }; // Bottom key-prompt strip
@@ -45,26 +45,28 @@ namespace TourMenuSafeFrame
     // shared across TourSlateMenu.cpp, TourSlate.cpp hitboxes, and TourMenuTests.cpp zero-overlap gates.
     inline constexpr float HomeColX           = 1158.f;
     inline constexpr float HomeColW           =  397.f;
-    inline constexpr float HomeRowH           =   48.f;
+    inline constexpr float HomeRowH           =   44.f;
     inline constexpr float HomeStepperW       =  204.f;
-    inline constexpr float HomeStepperH       =   34.f;
+    inline constexpr float HomeStepperH       =   32.f;
     inline constexpr float HomeStepperX       = HomeColX + HomeColW - HomeStepperW; // 1351.f
-    inline constexpr float HomeStepperOffsetY = (HomeRowH - HomeStepperH) * 0.5f;   // 7.f
+    inline constexpr float HomeStepperOffsetY = (HomeRowH - HomeStepperH) * 0.5f;   // 6.f
     inline constexpr FRect HomeCircuitPreview {1158.f, 102.f,  397.f, 192.f }; // Y = 102..294 (2D map centered Y=234)
     inline constexpr FRect HomeRaceModeBar    {1158.f, 308.f,  397.f,  44.f }; // Y = 308..352
-    inline constexpr FRect HomeRowLaps        {1158.f, 364.f,  397.f,  48.f }; // Row 1: Y = 364..412
-    inline constexpr FRect HomeRowAICount     {1158.f, 412.f,  397.f,  48.f }; // Row 2: Y = 412..460
-    inline constexpr FRect HomeRowDifficulty  {1158.f, 460.f,  397.f,  48.f }; // Row 3: Y = 460..508
-    inline constexpr FRect HomeRowAILineup    {1158.f, 508.f,  397.f,  48.f }; // Row 4: Y = 508..556 (matches AiTriggerChip)
-    inline constexpr FRect HomeRowTimeOfDay   {1158.f, 556.f,  397.f,  48.f }; // Row 5: Y = 556..604
-    inline constexpr FRect HomeRowWeather     {1158.f, 604.f,  397.f,  48.f }; // Row 6: Y = 604..652
-    inline constexpr FRect HomeSummaryLine    {1158.f, 674.f,  397.f,  22.f }; // Y = 674..696
+    inline constexpr FRect HomeRowLaps        {1158.f, 364.f,  397.f,  44.f }; // Row 1: Y = 364..408
+    inline constexpr FRect HomeRowAICount     {1158.f, 408.f,  397.f,  44.f }; // Row 2: Y = 408..452
+    inline constexpr FRect HomeRowDifficulty  {1158.f, 452.f,  397.f,  44.f }; // Row 3: Y = 452..496
+    inline constexpr FRect HomeRowAILineup    {1158.f, 496.f,  397.f,  44.f }; // Row 4: Y = 496..540 (matches AiTriggerChip)
+    inline constexpr FRect HomeRowTimeOfDay   {1158.f, 540.f,  397.f,  44.f }; // Row 5: Y = 540..584
+    inline constexpr FRect HomeRowWeather     {1158.f, 584.f,  397.f,  44.f }; // Row 6: Y = 584..628
+    inline constexpr FRect HomeRowTireCompound{1158.f, 628.f,  397.f,  44.f }; // Row 7: Y = 628..672
+    inline constexpr FRect HomeSummaryLine    {1158.f, 688.f,  397.f,  22.f }; // Y = 688..710 (36 px clear above CTA)
     inline constexpr FRect HomeStartCta       {1158.f, 746.f,  397.f,  74.f }; // Y = 746..820
 
     // Scheme A2 CIRCUIT bottom-right atmosphere steppers (100% inside BottomSessionDock Y = 732..824!)
     // and [TAB] Circuit Guide drawer (10 px clear gap above bottom dock steppers).
-    inline constexpr FRect CircuitTimeOfDayStepper {1091.f, 732.f, 244.f, 34.f }; // X = 1091..1335, Y = 732..766
-    inline constexpr FRect CircuitWeatherStepper   {1345.f, 732.f, 210.f, 34.f }; // X = 1345..1555, Y = 732..766
+    // Weather stepper widened to 244 px (text MaxW = 150 px) so 8-state EN/zh-CN presets never shrink or clip.
+    inline constexpr FRect CircuitTimeOfDayStepper {1065.f, 732.f, 236.f, 34.f }; // X = 1065..1301, Y = 732..766
+    inline constexpr FRect CircuitWeatherStepper   {1311.f, 732.f, 244.f, 34.f }; // X = 1311..1555, Y = 732..766
     inline constexpr FRect CircuitGuideDrawer      {1035.f, 104.f, 520.f, 618.f}; // Y = 104..722 (10 px gap above 732)
 
     // Single-source scalable CIRCUIT top track tab bar strictly bounded inside HeroTitleCard (X = 147..720).

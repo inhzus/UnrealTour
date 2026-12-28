@@ -380,6 +380,11 @@ namespace TourMenu
         return TourLoc::Pick(TEXT("Weather"), TEXT("\u5929\u6C14"));
     }
 
+    FString TireCompoundRowLabel()
+    {
+        return TourLoc::Pick(TEXT("Tire Compound"), TEXT("\u8F6E\u80CE\u914D\u65B9"));
+    }
+
     FString TimeOfDayCompactPrefix()
     {
         return TourLoc::Pick(TEXT("TIME"), TEXT("\u65F6\u6BB5"));
@@ -433,11 +438,81 @@ namespace TourMenu
     {
         switch (Weather)
         {
-            case ETourWeather::Cloudy:   return TourLoc::Pick(TEXT("Cloudy"),   TEXT("\u591A\u4E91"));
-            case ETourWeather::Overcast: return TourLoc::Pick(TEXT("Overcast"), TEXT("\u9634\u5929"));
+            case ETourWeather::Cloudy:    return TourLoc::Pick(TEXT("Cloudy"),        TEXT("\u591A\u4E91"));
+            case ETourWeather::Overcast:  return TourLoc::Pick(TEXT("Overcast"),      TEXT("\u9634\u5929"));
+            case ETourWeather::LightRain: return TourLoc::Pick(TEXT("Light Rain"),    TEXT("\u5C0F\u96E8"));
+            case ETourWeather::HeavyRain: return TourLoc::Pick(TEXT("Heavy Rain"),    TEXT("\u66B4\u96E8"));
+            case ETourWeather::DryToRain: return TourLoc::Pick(TEXT("Dry \u2192 Rain"), TEXT("\u6674\u8F6C\u96E8"));
+            case ETourWeather::RainToDry: return TourLoc::Pick(TEXT("Rain \u2192 Dry"), TEXT("\u96E8\u8F6C\u6674"));
+            case ETourWeather::Dynamic:   return TourLoc::Pick(TEXT("Dynamic"),       TEXT("\u52A8\u6001\u5929\u6C14"));
             case ETourWeather::Clear:
-            default:                     return TourLoc::Pick(TEXT("Clear"),    TEXT("\u6674\u5929"));
+            default:                      return TourLoc::Pick(TEXT("Clear"),         TEXT("\u6674\u5929"));
         }
+    }
+
+    ETourResolvedWeatherState EffectiveResolvedWeatherState(const FMenuState& State)
+    {
+        return TourAtmosphere::ResolveInitialWeatherState(State.Weather, State.WeatherSeed);
+    }
+
+    ETourTireCompound EffectiveStartingTireCompound(const FMenuState& State)
+    {
+        return TourAtmosphere::ResolveStartingTireCompound(
+            State.TireCompound, State.Weather, EffectiveResolvedWeatherState(State));
+    }
+
+    FString TireCompoundDisplayLabel(ETourTireCompoundSetting Setting, ETourWeather Weather, uint32 WeatherSeed)
+    {
+        if (Setting == ETourTireCompoundSetting::Slick)
+        {
+            return TourLoc::Pick(TEXT("Slick"), TEXT("\u70ED\u7194\u5E72\u80CE"));
+        }
+        if (Setting == ETourTireCompoundSetting::Wet)
+        {
+            return TourLoc::Pick(TEXT("Wet"), TEXT("\u96E8\u80CE"));
+        }
+        const ETourResolvedWeatherState Initial = TourAtmosphere::ResolveInitialWeatherState(Weather, WeatherSeed);
+        const ETourTireCompound Resolved = TourAtmosphere::ResolveStartingTireCompound(Setting, Weather, Initial);
+        if (Resolved == ETourTireCompound::Wet)
+        {
+            return TourLoc::Pick(TEXT("Auto \u00B7 Wet"), TEXT("\u81EA\u52A8 \u00B7 \u96E8\u80CE"));
+        }
+        return TourLoc::Pick(TEXT("Auto \u00B7 Slick"), TEXT("\u81EA\u52A8 \u00B7 \u5E72\u80CE"));
+    }
+
+    FString TireCompoundDisplayLabel(const FMenuState& State)
+    {
+        return TireCompoundDisplayLabel(State.TireCompound, State.Weather, State.WeatherSeed);
+    }
+
+    bool IsTireCompoundMismatch(ETourTireCompoundSetting Setting, ETourWeather Weather, uint32 WeatherSeed)
+    {
+        if (Setting == ETourTireCompoundSetting::Auto) return false;
+        const ETourResolvedWeatherState Initial = TourAtmosphere::ResolveInitialWeatherState(Weather, WeatherSeed);
+        const bool bWetStart = TourAtmosphere::IsRainWeatherState(Initial);
+        if (Setting == ETourTireCompoundSetting::Slick && bWetStart) return true;
+        if (Setting == ETourTireCompoundSetting::Wet && !bWetStart && !TourAtmosphere::IsDynamicWeatherPreset(Weather)) return true;
+        return false;
+    }
+
+    bool IsTireCompoundMismatch(const FMenuState& State)
+    {
+        return IsTireCompoundMismatch(State.TireCompound, State.Weather, State.WeatherSeed);
+    }
+
+    FString TireCompoundMismatchHint(ETourTireCompoundSetting Setting, ETourWeather Weather, uint32 WeatherSeed)
+    {
+        if (!IsTireCompoundMismatch(Setting, Weather, WeatherSeed)) return FString();
+        if (Setting == ETourTireCompoundSetting::Slick)
+        {
+            return TourLoc::Pick(TEXT("Slick on Wet"), TEXT("\u5E72\u80CE\u914D\u6E7F\u5730"));
+        }
+        return TourLoc::Pick(TEXT("Wet on Dry"), TEXT("\u96E8\u80CE\u914D\u5E72\u5730"));
+    }
+
+    FString TireCompoundMismatchHint(const FMenuState& State)
+    {
+        return TireCompoundMismatchHint(State.TireCompound, State.Weather, State.WeatherSeed);
     }
 
     ETourResolvedTimeOfDay EffectiveResolvedTimeOfDay(const FMenuState& State)
@@ -475,6 +550,7 @@ namespace TourMenu
             case EFocus::Difficulty: return TourLoc::Pick(TEXT("Difficulty"), TEXT("AI \u96BE\u5EA6"));
             case EFocus::TimeOfDay: return TimeOfDayRowLabel();
             case EFocus::Weather: return WeatherRowLabel();
+            case EFocus::TireCompound: return TireCompoundRowLabel();
             case EFocus::Start: return TourLoc::Pick(TEXT("Start drive"), TEXT("\u5F00\u59CB\u9A7E\u9A76"));
             case EFocus::Settings: return TourLoc::Pick(TEXT("Settings"), TEXT("\u8BBE\u7F6E"));
             case EFocus::Quit: return TourLoc::Pick(TEXT("Quit"), TEXT("\u9000\u51FA"));
@@ -886,6 +962,30 @@ namespace TourMenu
     {
         if (Delta == 0) return;
         SetWeather(State, ETourWeather(WrapIndex(int32(State.Weather) + Delta, int32(ETourWeather::Count))));
+    }
+
+    void SetTireCompound(FMenuState& State, ETourTireCompoundSetting Setting)
+    {
+        State.TireCompound = ETourTireCompoundSetting(
+            WrapIndex(int32(Setting), int32(ETourTireCompoundSetting::Count)));
+    }
+
+    void MoveTireCompound(FMenuState& State, int32 Delta)
+    {
+        if (Delta == 0) return;
+        SetTireCompound(State, ETourTireCompoundSetting(
+            WrapIndex(int32(State.TireCompound) + Delta, int32(ETourTireCompoundSetting::Count))));
+    }
+
+    void SetWeatherRate(FMenuState& State, ETourWeatherRate Rate)
+    {
+        State.WeatherRate = ETourWeatherRate(
+            WrapIndex(int32(Rate), int32(ETourWeatherRate::Count)));
+    }
+
+    void SetWeatherSeed(FMenuState& State, uint32 Seed)
+    {
+        State.WeatherSeed = (Seed == 0u) ? TourAtmosphere::DefaultWeatherSeed : Seed;
     }
 
     namespace
@@ -1497,6 +1597,9 @@ namespace TourMenu
             case EFocus::Weather:
                 MoveWeather(State, Delta);
                 return true;
+            case EFocus::TireCompound:
+                MoveTireCompound(State, Delta);
+                return true;
             default: return false;
         }
     }
@@ -1515,6 +1618,7 @@ namespace TourMenu
             case EFocus::AICount:
             case EFocus::TimeOfDay:
             case EFocus::Weather:
+            case EFocus::TireCompound:
                 return AdjustFocus(State, 1) ? EMenuCommand::Changed : EMenuCommand::None;
             case EFocus::Start: return EMenuCommand::Start;
             case EFocus::Settings: return EMenuCommand::Settings;
@@ -1558,7 +1662,8 @@ namespace TourMenu
             || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty()
             || !RaceMode.IsEmpty() || !AICount.IsEmpty() || !LapCount.IsEmpty()
             || !CustomAILineup.IsEmpty() || !AIVehiclePool.IsEmpty() || !AIVehicleSlots.IsEmpty()
-            || !TimeOfDay.IsEmpty() || !Weather.IsEmpty();
+            || !TimeOfDay.IsEmpty() || !Weather.IsEmpty()
+            || !TireCompound.IsEmpty() || !WeatherRate.IsEmpty() || !WeatherSeed.IsEmpty();
     }
 
     bool MigrateLegacyUserConfig(FConfigValues& InOutUser)
@@ -1609,6 +1714,9 @@ namespace TourMenu
         Values.AIVehicleSlots = ReadValue(File, SectionMenu, TEXT("AIVehicleSlots"));
         Values.TimeOfDay = ReadValue(File, SectionMenu, TEXT("TimeOfDay"));
         Values.Weather = ReadValue(File, SectionMenu, TEXT("Weather"));
+        Values.TireCompound = ReadValue(File, SectionMenu, TEXT("TireCompound"));
+        Values.WeatherRate = ReadValue(File, SectionMenu, TEXT("WeatherRate"));
+        Values.WeatherSeed = ReadValue(File, SectionMenu, TEXT("WeatherSeed"));
         Values.SettingsCommand = ReadValue(File, SectionSettings, TEXT("Command"));
         return Values;
     }
@@ -1635,6 +1743,7 @@ namespace TourMenu
         File.SetString(SectionMenu, TEXT("AIVehicleSlots"), State.bUseCustomAILineup ? *SerializeAIVehicleSlots(State.AIVehicleSlots) : TEXT(""));
         File.SetString(SectionMenu, TEXT("TimeOfDay"), TourAtmosphere::TimeOfDaySettingId(State.TimeOfDaySetting));
         File.SetString(SectionMenu, TEXT("Weather"), TourAtmosphere::WeatherId(State.Weather));
+        File.SetString(SectionMenu, TEXT("TireCompound"), TourAtmosphere::TireCompoundSettingId(State.TireCompound));
         File.SetString(SectionSettings, TEXT("Command"), SettingsCommand.IsEmpty() ? TEXT("") : *SettingsCommand);
         return File.Write(Path, false, TEXT("; UnrealTour main menu selections (generated)\n"));
     }
@@ -1802,6 +1911,27 @@ namespace TourMenu
                 State.Weather = ParsedWeather;
             }
         }
+        if (!Layer.TireCompound.IsEmpty())
+        {
+            ETourTireCompoundSetting ParsedTire = ETourTireCompoundSetting::Auto;
+            if (TourAtmosphere::ParseTireCompoundSetting(Layer.TireCompound, ParsedTire))
+            {
+                State.TireCompound = ParsedTire;
+            }
+        }
+        if (!Layer.WeatherRate.IsEmpty())
+        {
+            ETourWeatherRate ParsedRate = ETourWeatherRate::Auto;
+            if (TourAtmosphere::ParseWeatherRate(Layer.WeatherRate, ParsedRate))
+            {
+                State.WeatherRate = ParsedRate;
+            }
+        }
+        if (!Layer.WeatherSeed.IsEmpty() && Layer.WeatherSeed.IsNumeric())
+        {
+            const uint32 ParsedSeed = static_cast<uint32>(FCString::Strtoui64(*Layer.WeatherSeed, nullptr, 10));
+            SetWeatherSeed(State, ParsedSeed);
+        }
     }
 
     void ResolveConfig(FMenuState& State, const FConfigValues& Defaults, const FConfigValues& User,
@@ -1843,8 +1973,18 @@ namespace TourMenu
         FParse::Value(Cmd, TEXT("TourCustomAILineup="), Values.CustomAILineup);
         FParse::Value(Cmd, TEXT("TourAIVehiclePool="), Values.AIVehiclePool, false);
         FParse::Value(Cmd, TEXT("TourAIVehicleSlots="), Values.AIVehicleSlots, false);
-        FParse::Value(Cmd, TEXT("TourTimeOfDay="), Values.TimeOfDay);
-        FParse::Value(Cmd, TEXT("TourWeather="), Values.Weather);
+        // Single-source atmosphere/weather/tire CLI parser shared with TourMode.cpp.
+        const TourAtmosphere::FTourAtmosphereCliOverrides AtmosCli = TourAtmosphere::ParseAtmosphereCliOverrides(Cmd);
+        if (AtmosCli.bHasTimeOfDay)
+            Values.TimeOfDay = TourAtmosphere::TimeOfDaySettingId(AtmosCli.TimeOfDay);
+        if (AtmosCli.bHasWeather)
+            Values.Weather = TourAtmosphere::WeatherId(AtmosCli.Weather);
+        if (AtmosCli.bHasTireCompound)
+            Values.TireCompound = TourAtmosphere::TireCompoundSettingId(AtmosCli.TireCompound);
+        if (AtmosCli.bHasWeatherRate)
+            Values.WeatherRate = TourAtmosphere::WeatherRateId(AtmosCli.WeatherRate);
+        if (AtmosCli.bHasWeatherSeed)
+            Values.WeatherSeed = FString::Printf(TEXT("%u"), AtmosCli.WeatherSeed);
         return Values;
     }
 

@@ -122,7 +122,8 @@ namespace
             Focus != TourMenu::EFocus::AILineup &&
             Focus != TourMenu::EFocus::Difficulty &&
             Focus != TourMenu::EFocus::TimeOfDay &&
-            Focus != TourMenu::EFocus::Weather;
+            Focus != TourMenu::EFocus::Weather &&
+            Focus != TourMenu::EFocus::TireCompound;
     }
 
     TArray<TourMenu::EFocus> ValidFocusOrderForPage(TourMenu::EPage Page, const TourMenu::FMenuState& MenuState)
@@ -149,6 +150,7 @@ namespace
             }
             Order.Add(EFocus::TimeOfDay);
             Order.Add(EFocus::Weather);
+            Order.Add(EFocus::TireCompound);
             Order.Add(EFocus::Start);
             Order.Add(EFocus::Settings);
             Order.Add(EFocus::Quit);
@@ -249,6 +251,10 @@ void ATourDriver::FlushPendingMenuSave()
 void ATourDriver::SyncMenuStage(bool bSave)
 {
     MenuPreviewAt = Menu.Clock;
+    SessionTireCompoundSetting = Menu.TireCompound;
+    SessionWeatherRate = Menu.WeatherRate;
+    SessionWeatherSeed = Menu.WeatherSeed;
+    UpdateInstrumentsWeatherSnapshot();
     if (TourMenu::GetVehicle(Menu).Paints.IsEmpty() || TourMenu::GetTrack(Menu).Variations.IsEmpty()) return;
     const TourMenu::FTrackEntry& TrackEntry = TourMenu::GetTrack(Menu);
     const TourMenu::FVehicleEntry& VehicleEntry = TourMenu::GetVehicle(Menu);
@@ -635,6 +641,12 @@ void ATourDriver::MenuAdjust(int32 Delta)
         MenuMoveWeather(Delta);
         return;
     }
+    if (Focus == TourMenu::EFocus::TireCompound)
+    {
+        TourMenu::MoveTireCompound(Menu, Delta);
+        SyncMenuStage(MenuPage == TourMenu::EPage::Home);
+        return;
+    }
     const bool bHeavyAction = (Focus == TourMenu::EFocus::Vehicle) ||
         (Focus == TourMenu::EFocus::Track && MenuPage == TourMenu::EPage::Track);
     if (bHeavyAction && IsMenuHeavySwitchCoolingDown()) return;
@@ -660,6 +672,12 @@ void ATourDriver::MenuActivate()
     if (Menu.Focus == int32(TourMenu::EFocus::Weather))
     {
         MenuMoveWeather(1);
+        return;
+    }
+    if (Menu.Focus == int32(TourMenu::EFocus::TireCompound))
+    {
+        TourMenu::MoveTireCompound(Menu, 1);
+        SyncMenuStage(MenuPage == TourMenu::EPage::Home);
         return;
     }
     if (MenuPage != TourMenu::EPage::Home)
@@ -835,6 +853,9 @@ void ATourDriver::EnterMenu()
     MenuBenchWarmFrames = 0;
     // Sample local wall-clock time ONCE on menu entry (never polled in Tick).
     TourMenu::RefreshResolvedAutoTimeOfDay(Menu);
+    SessionTireCompoundSetting = Menu.TireCompound;
+    SessionWeatherRate = Menu.WeatherRate;
+    SessionWeatherSeed = Menu.WeatherSeed;
     SyncMenuStage(false);
     ApplyActiveAtmosphere();
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
@@ -930,9 +951,16 @@ void ATourDriver::ExecuteStartDriveFromMenu()
         PC->bEnableClickEvents = false;
         PC->SetInputMode(FInputModeGameOnly().SetConsumeCaptureMouseDown(false));
     }
-    UE_LOG(LogTemp, Display, TEXT("TOUR MENU start drive vehicle=%s paint=%s track=%s view=%s prewarmed=%d"),
+    SessionTireCompoundSetting = Menu.TireCompound;
+    SessionWeatherRate = Menu.WeatherRate;
+    SessionWeatherSeed = Menu.WeatherSeed;
+    UpdateInstrumentsWeatherSnapshot();
+    UE_LOG(LogTemp, Display, TEXT("TOUR MENU start drive vehicle=%s paint=%s track=%s view=%s weather=%s tire=%s prewarmed=%d"),
         *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id, *TourMenu::GetTrack(Menu).Id,
-        *TourMenu::MapViewId(Menu.MapView), bWasPrewarmed ? 1 : 0);
+        *TourMenu::MapViewId(Menu.MapView),
+        TourAtmosphere::WeatherId(Menu.Weather),
+        TourAtmosphere::TireCompoundSettingId(Menu.TireCompound),
+        bWasPrewarmed ? 1 : 0);
     bStartedFromMenu = true;
     InitDrive();
     if (MenuPrewarmer) MenuPrewarmer->Reset();
@@ -1131,12 +1159,13 @@ void ATourDriver::TickMenu(float Dt)
             const FString Dir = FPaths::GetPath(FullPath);
             if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
             FScreenshotRequest::RequestScreenshot(FullPath, true, false);
-            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s track=%s view=%s page=%d tod=%s resolved=%s weather=%s clock=%.2f"),
+            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s track=%s view=%s page=%d tod=%s resolved=%s weather=%s tire=%s clock=%.2f"),
                 *FullPath, *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id,
                 *TourMenu::GetTrack(Menu).Id, *TourMenu::MapViewId(Menu.MapView), int32(MenuPage),
                 TourAtmosphere::TimeOfDaySettingId(Menu.TimeOfDaySetting),
                 TourAtmosphere::ResolvedTimeOfDayId(TourMenu::EffectiveResolvedTimeOfDay(Menu)),
-                TourAtmosphere::WeatherId(Menu.Weather), Menu.Clock);
+                TourAtmosphere::WeatherId(Menu.Weather),
+                TourAtmosphere::TireCompoundSettingId(Menu.TireCompound), Menu.Clock);
         }
         if (bMenuShotRequested && Menu.Clock >= ShotAt + 0.7)
         {
@@ -1370,6 +1399,14 @@ void ATourDriver::TickMenu(float Dt)
         if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { ResetMenuQuitConfirm(); CycleMenuDifficulty(); return; }
         if (Press(EKeys::T)) { ResetMenuQuitConfirm(); MenuSetFocus(TourMenu::EFocus::TimeOfDay); MenuMoveTimeOfDay(1); return; }
         if (Press(EKeys::Y)) { ResetMenuQuitConfirm(); MenuSetFocus(TourMenu::EFocus::Weather); MenuMoveWeather(1); return; }
+        if (Press(EKeys::K))
+        {
+            ResetMenuQuitConfirm();
+            MenuSetFocus(TourMenu::EFocus::TireCompound);
+            TourMenu::MoveTireCompound(Menu, 1);
+            SyncMenuStage(true);
+            return;
+        }
         if (Press(EKeys::G) || Press(EKeys::Gamepad_FaceButton_Left))
         {
             SwitchMenuHeaderTab(3);

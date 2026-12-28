@@ -2417,31 +2417,62 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
             !ManualDusk.bResolvedFromAuto && !ManualDusk.bDeterministicFallback);
     }
 
-    // 2. MainMenu.ini round-trip persistence across all 4x3 = 12 combinations.
+    // 2. MainMenu.ini round-trip persistence across ALL 8x3 = 24 ETourWeather x ETourTireCompoundSetting
+    //    combinations plus all 4 ETourTimeOfDaySetting values.
     const FConfigValues ShippedDefaults = ReadConfigFile(DefaultMenuConfigPath());
     TestEqual(TEXT("Shipped DefaultMenu.ini TimeOfDay=auto"), ShippedDefaults.TimeOfDay, FString(TEXT("auto")));
     TestEqual(TEXT("Shipped DefaultMenu.ini Weather=clear"), ShippedDefaults.Weather, FString(TEXT("clear")));
+    TestEqual(TEXT("Shipped DefaultMenu.ini TireCompound=auto"), ShippedDefaults.TireCompound, FString(TEXT("auto")));
 
-    for (int32 T = 0; T < int32(ETourTimeOfDaySetting::Count); ++T)
+    // CI Noon + Clear + Slick determinism gate under DefaultMenu.ini + deterministic auto fallback.
     {
-        for (int32 W = 0; W < int32(ETourWeather::Count); ++W)
+        FMenuState DetDefault;
+        ResolveConfig(DetDefault, ShippedDefaults, FConfigValues(), FConfigValues(), nullptr,
+            TEXT("-NullRHI -unattended -nosplash -TourSmoke"));
+        TestEqual(TEXT("CI default TimeOfDaySetting=Auto"), DetDefault.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
+        TestEqual(TEXT("CI default resolved TimeOfDay=Noon"), EffectiveResolvedTimeOfDay(DetDefault), ETourResolvedTimeOfDay::Noon);
+        TestEqual(TEXT("CI default Weather=Clear"), DetDefault.Weather, ETourWeather::Clear);
+        TestEqual(TEXT("CI default TireCompound=Auto"), DetDefault.TireCompound, ETourTireCompoundSetting::Auto);
+        TestEqual(TEXT("CI default starting compound=Slick"), EffectiveStartingTireCompound(DetDefault), ETourTireCompound::Slick);
+        TestEqual(TEXT("CI default WeatherSeed=1"), DetDefault.WeatherSeed, TourAtmosphere::DefaultWeatherSeed);
+        TestFalse(TEXT("CI default Clear + Auto has no tire mismatch"), IsTireCompoundMismatch(DetDefault));
+
+        // Dynamic weather initial state is bit-deterministic for the same seed.
+        FMenuState DynA, DynB;
+        SetWeather(DynA, ETourWeather::Dynamic);
+        SetWeather(DynB, ETourWeather::Dynamic);
+        SetWeatherSeed(DynA, 1u);
+        SetWeatherSeed(DynB, 1u);
+        TestEqual(TEXT("Dynamic seed=1 initial weather deterministic"),
+            EffectiveResolvedWeatherState(DynA), EffectiveResolvedWeatherState(DynB));
+        TestEqual(TEXT("Dynamic seed=1 starting tire deterministic"),
+            EffectiveStartingTireCompound(DynA), EffectiveStartingTireCompound(DynB));
+    }
+
+    for (int32 W = 0; W < int32(ETourWeather::Count); ++W)
+    {
+        for (int32 C = 0; C < int32(ETourTireCompoundSetting::Count); ++C)
         {
+            const ETourTimeOfDaySetting Tod = ETourTimeOfDaySetting((W + C) % int32(ETourTimeOfDaySetting::Count));
             FMenuState Saved;
-            SetTimeOfDay(Saved, ETourTimeOfDaySetting(T), TEXT("-TourMockLocalHour=8"));
+            SetTimeOfDay(Saved, Tod, TEXT("-TourMockLocalHour=8"));
             SetWeather(Saved, ETourWeather(W));
-            TestTrue(TEXT("WriteUserConfig succeeds for atmosphere combo"), WriteUserConfig(UserPath, Saved, TEXT("")));
+            SetTireCompound(Saved, ETourTireCompoundSetting(C));
+            TestTrue(TEXT("WriteUserConfig succeeds for 8x3 weather x tire combo"), WriteUserConfig(UserPath, Saved, TEXT("")));
             const FConfigValues Reloaded = ReadConfigFile(UserPath);
-            TestEqual(TEXT("Reloaded TimeOfDay id matches"), Reloaded.TimeOfDay, FString(TourAtmosphere::TimeOfDaySettingId(ETourTimeOfDaySetting(T))));
+            TestEqual(TEXT("Reloaded TimeOfDay id matches"), Reloaded.TimeOfDay, FString(TourAtmosphere::TimeOfDaySettingId(Tod)));
             TestEqual(TEXT("Reloaded Weather id matches"), Reloaded.Weather, FString(TourAtmosphere::WeatherId(ETourWeather(W))));
+            TestEqual(TEXT("Reloaded TireCompound id matches"), Reloaded.TireCompound, FString(TourAtmosphere::TireCompoundSettingId(ETourTireCompoundSetting(C))));
 
             FMenuState Restored;
             ResolveConfig(Restored, ShippedDefaults, Reloaded, FConfigValues(), nullptr, TEXT("-TourMockLocalHour=8"));
-            TestEqual(TEXT("Restored TimeOfDaySetting matches"), Restored.TimeOfDaySetting, ETourTimeOfDaySetting(T));
+            TestEqual(TEXT("Restored TimeOfDaySetting matches"), Restored.TimeOfDaySetting, Tod);
             TestEqual(TEXT("Restored Weather matches"), Restored.Weather, ETourWeather(W));
+            TestEqual(TEXT("Restored TireCompound matches"), Restored.TireCompound, ETourTireCompoundSetting(C));
         }
     }
 
-    // 3. Legacy INI fallback: v2 & v1 files omitting TimeOfDay/Weather safely default to auto/clear.
+    // 3. Legacy INI fallback: v2 & v1 files omitting TimeOfDay/Weather/TireCompound safely default to auto/clear/auto.
     {
         FConfigValues LegacyV2;
         LegacyV2.ConfigVersion = TEXT("2");
@@ -2451,6 +2482,7 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
         ResolveConfig(ResolvedV2, ShippedDefaults, LegacyV2, FConfigValues(), nullptr, TEXT("-TourMockLocalHour=8"));
         TestEqual(TEXT("Legacy v2 INI without TimeOfDay defaults to Auto"), ResolvedV2.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
         TestEqual(TEXT("Legacy v2 INI without Weather defaults to Clear"), ResolvedV2.Weather, ETourWeather::Clear);
+        TestEqual(TEXT("Legacy v2 INI without TireCompound defaults to Auto"), ResolvedV2.TireCompound, ETourTireCompoundSetting::Auto);
         TestEqual(TEXT("Legacy v2 INI with -TourMockLocalHour=8 resolves Auto to Morning"), ResolvedV2.ResolvedAutoTimeOfDay, ETourResolvedTimeOfDay::Morning);
 
         FConfigValues LegacyV1;
@@ -2460,47 +2492,57 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
         ResolveConfig(ResolvedV1, ShippedDefaults, LegacyV1, FConfigValues(), nullptr, TEXT("-TourMockLocalHour=19"));
         TestEqual(TEXT("Legacy v1 INI without TimeOfDay defaults to Auto"), ResolvedV1.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
         TestEqual(TEXT("Legacy v1 INI without Weather defaults to Clear"), ResolvedV1.Weather, ETourWeather::Clear);
+        TestEqual(TEXT("Legacy v1 INI without TireCompound defaults to Auto"), ResolvedV1.TireCompound, ETourTireCompoundSetting::Auto);
         TestEqual(TEXT("Legacy v1 INI with -TourMockLocalHour=19 resolves Auto to Dusk"), ResolvedV1.ResolvedAutoTimeOfDay, ETourResolvedTimeOfDay::Dusk);
     }
 
-    // 4. Precedence: Default < User < CLI + -TourMockLocalHour=8 -> Auto · Morning.
+    // 4. Precedence: Default < User < CLI (including TireCompound, WeatherRate, WeatherSeed) + -TourMockLocalHour=8.
     {
         FConfigValues UserLayer;
         UserLayer.ConfigVersion = TEXT("2");
         UserLayer.TimeOfDay = TEXT("dusk");
         UserLayer.Weather = TEXT("cloudy");
+        UserLayer.TireCompound = TEXT("wet");
 
         // User beats Default when CLI is empty.
         FMenuState UserWins;
         ResolveConfig(UserWins, ShippedDefaults, UserLayer, FConfigValues());
         TestEqual(TEXT("User TimeOfDay overrides Default"), UserWins.TimeOfDaySetting, ETourTimeOfDaySetting::Dusk);
         TestEqual(TEXT("User Weather overrides Default"), UserWins.Weather, ETourWeather::Cloudy);
+        TestEqual(TEXT("User TireCompound overrides Default"), UserWins.TireCompound, ETourTireCompoundSetting::Wet);
 
-        // CLI beats User.
-        const FConfigValues CliLayer = CliConfigFrom(TEXT("-TourTimeOfDay=morning -TourWeather=overcast"));
+        // CLI beats User across all new rain/tire/rate/seed flags.
+        const FConfigValues CliLayer = CliConfigFrom(
+            TEXT("-TourTimeOfDay=morning -TourWeather=dry-to-rain -TourTireCompound=slick -TourWeatherRate=2x -TourWeatherSeed=42"));
         FMenuState CliWins;
         ResolveConfig(CliWins, ShippedDefaults, UserLayer, CliLayer);
         TestEqual(TEXT("CLI TimeOfDay overrides User"), CliWins.TimeOfDaySetting, ETourTimeOfDaySetting::Morning);
-        TestEqual(TEXT("CLI Weather overrides User"), CliWins.Weather, ETourWeather::Overcast);
+        TestEqual(TEXT("CLI Weather overrides User (dry-to-rain)"), CliWins.Weather, ETourWeather::DryToRain);
+        TestEqual(TEXT("CLI TireCompound overrides User (slick)"), CliWins.TireCompound, ETourTireCompoundSetting::Slick);
+        TestEqual(TEXT("CLI WeatherRate parsed (2x)"), CliWins.WeatherRate, ETourWeatherRate::Rate2x);
+        TestEqual(TEXT("CLI WeatherSeed parsed (42)"), CliWins.WeatherSeed, 42u);
 
         // CLI -TourTimeOfDay=auto -TourMockLocalHour=8 overrides User dusk -> Auto · Morning.
-        const TCHAR* MockAutoCmd = TEXT("-TourTimeOfDay=auto -TourWeather=clear -TourMockLocalHour=8");
+        const TCHAR* MockAutoCmd = TEXT("-TourTimeOfDay=auto -TourWeather=heavy-rain -TourTireCompound=auto -TourMockLocalHour=8");
         const FConfigValues CliMockAuto = CliConfigFrom(MockAutoCmd);
         FMenuState MockAutoState;
         ResolveConfig(MockAutoState, ShippedDefaults, UserLayer, CliMockAuto, nullptr, MockAutoCmd);
         TestEqual(TEXT("CLI auto overrides User dusk"), MockAutoState.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
         TestEqual(TEXT("CLI -TourMockLocalHour=8 resolves Auto to Morning"), MockAutoState.ResolvedAutoTimeOfDay, ETourResolvedTimeOfDay::Morning);
         TestEqual(TEXT("EffectiveResolvedTimeOfDay returns Morning"), EffectiveResolvedTimeOfDay(MockAutoState), ETourResolvedTimeOfDay::Morning);
+        TestEqual(TEXT("CLI HeavyRain + Auto resolves starting tire to Wet"), EffectiveStartingTireCompound(MockAutoState), ETourTireCompound::Wet);
 
         // Invalid CLI values are safely ignored without clobbering valid User config.
-        const FConfigValues BadCli = CliConfigFrom(TEXT("-TourTimeOfDay=midnight -TourWeather=blizzard"));
+        const FConfigValues BadCli = CliConfigFrom(
+            TEXT("-TourTimeOfDay=midnight -TourWeather=blizzard -TourTireCompound=ultrasoft -TourWeatherRate=99x"));
         FMenuState SafeFromBadCli;
         ResolveConfig(SafeFromBadCli, ShippedDefaults, UserLayer, BadCli);
         TestEqual(TEXT("Invalid CLI TimeOfDay preserves User value"), SafeFromBadCli.TimeOfDaySetting, ETourTimeOfDaySetting::Dusk);
         TestEqual(TEXT("Invalid CLI Weather preserves User value"), SafeFromBadCli.Weather, ETourWeather::Cloudy);
+        TestEqual(TEXT("Invalid CLI TireCompound preserves User value"), SafeFromBadCli.TireCompound, ETourTireCompoundSetting::Wet);
     }
 
-    // 5. Bilingual EN & zh-CN labels: all 12 display states + metadata non-empty, exact UTF-16, zero garble.
+    // 5. Bilingual EN & zh-CN labels: all 8 weather states, all tire compounds & mismatch hints.
     auto CheckCleanString = [this](const TCHAR* Name, const FString& S)
     {
         TestFalse(*FString::Printf(TEXT("%s non-empty"), Name), S.IsEmpty());
@@ -2511,6 +2553,7 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
     TourLoc::SetLanguage(ETourLanguage::English);
     TestEqual(TEXT("EN TimeOfDay row label"), TimeOfDayRowLabel(), FString(TEXT("Time of Day")));
     TestEqual(TEXT("EN Weather row label"), WeatherRowLabel(), FString(TEXT("Weather")));
+    TestEqual(TEXT("EN TireCompound row label"), TireCompoundRowLabel(), FString(TEXT("Tire Compound")));
     TestEqual(TEXT("EN TimeOfDay compact prefix"), TimeOfDayCompactPrefix(), FString(TEXT("TIME")));
     TestEqual(TEXT("EN Weather compact prefix"), WeatherCompactPrefix(), FString(TEXT("WX")));
     TestEqual(TEXT("EN Auto static label"), TimeOfDayStaticLabel(ETourTimeOfDaySetting::Auto), FString(TEXT("Auto (Local)")));
@@ -2523,12 +2566,26 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
     TestEqual(TEXT("EN Clear"), WeatherLabel(ETourWeather::Clear), FString(TEXT("Clear")));
     TestEqual(TEXT("EN Cloudy"), WeatherLabel(ETourWeather::Cloudy), FString(TEXT("Cloudy")));
     TestEqual(TEXT("EN Overcast"), WeatherLabel(ETourWeather::Overcast), FString(TEXT("Overcast")));
+    TestEqual(TEXT("EN LightRain"), WeatherLabel(ETourWeather::LightRain), FString(TEXT("Light Rain")));
+    TestEqual(TEXT("EN HeavyRain"), WeatherLabel(ETourWeather::HeavyRain), FString(TEXT("Heavy Rain")));
+    TestEqual(TEXT("EN DryToRain"), WeatherLabel(ETourWeather::DryToRain), FString(TEXT("Dry \u2192 Rain")));
+    TestEqual(TEXT("EN RainToDry"), WeatherLabel(ETourWeather::RainToDry), FString(TEXT("Rain \u2192 Dry")));
+    TestEqual(TEXT("EN Dynamic"), WeatherLabel(ETourWeather::Dynamic), FString(TEXT("Dynamic")));
+    TestEqual(TEXT("EN Auto · Slick"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Auto, ETourWeather::Clear), FString(TEXT("Auto \u00B7 Slick")));
+    TestEqual(TEXT("EN Auto · Wet"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Auto, ETourWeather::HeavyRain), FString(TEXT("Auto \u00B7 Wet")));
+    TestEqual(TEXT("EN Slick"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Slick, ETourWeather::Clear), FString(TEXT("Slick")));
+    TestEqual(TEXT("EN Wet"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Wet, ETourWeather::Clear), FString(TEXT("Wet")));
+    TestEqual(TEXT("EN Slick on Wet hint"), TireCompoundMismatchHint(ETourTireCompoundSetting::Slick, ETourWeather::HeavyRain), FString(TEXT("Slick on Wet")));
+    TestEqual(TEXT("EN Wet on Dry hint"), TireCompoundMismatchHint(ETourTireCompoundSetting::Wet, ETourWeather::Clear), FString(TEXT("Wet on Dry")));
+    TestTrue(TEXT("EN Auto on HeavyRain has no mismatch hint"), TireCompoundMismatchHint(ETourTireCompoundSetting::Auto, ETourWeather::HeavyRain).IsEmpty());
     TestEqual(TEXT("EN FocusLabel(TimeOfDay)"), FocusLabel(EFocus::TimeOfDay), FString(TEXT("Time of Day")));
     TestEqual(TEXT("EN FocusLabel(Weather)"), FocusLabel(EFocus::Weather), FString(TEXT("Weather")));
+    TestEqual(TEXT("EN FocusLabel(TireCompound)"), FocusLabel(EFocus::TireCompound), FString(TEXT("Tire Compound")));
 
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
     TestEqual(TEXT("ZH TimeOfDay row label"), TimeOfDayRowLabel(), FString(TEXT("\u65F6\u6BB5")));
     TestEqual(TEXT("ZH Weather row label"), WeatherRowLabel(), FString(TEXT("\u5929\u6C14")));
+    TestEqual(TEXT("ZH TireCompound row label"), TireCompoundRowLabel(), FString(TEXT("\u8F6E\u80CE\u914D\u65B9")));
     TestEqual(TEXT("ZH TimeOfDay compact prefix"), TimeOfDayCompactPrefix(), FString(TEXT("\u65F6\u6BB5")));
     TestEqual(TEXT("ZH Weather compact prefix"), WeatherCompactPrefix(), FString(TEXT("\u5929\u6C14")));
     TestEqual(TEXT("ZH Auto static label"), TimeOfDayStaticLabel(ETourTimeOfDaySetting::Auto), FString(TEXT("\u81EA\u52A8 (\u672C\u5730\u65F6\u95F4)")));
@@ -2541,23 +2598,119 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
     TestEqual(TEXT("ZH Clear"), WeatherLabel(ETourWeather::Clear), FString(TEXT("\u6674\u5929")));
     TestEqual(TEXT("ZH Cloudy"), WeatherLabel(ETourWeather::Cloudy), FString(TEXT("\u591A\u4E91")));
     TestEqual(TEXT("ZH Overcast"), WeatherLabel(ETourWeather::Overcast), FString(TEXT("\u9634\u5929")));
+    TestEqual(TEXT("ZH LightRain"), WeatherLabel(ETourWeather::LightRain), FString(TEXT("\u5C0F\u96E8")));
+    TestEqual(TEXT("ZH HeavyRain"), WeatherLabel(ETourWeather::HeavyRain), FString(TEXT("\u66B4\u96E8")));
+    TestEqual(TEXT("ZH DryToRain"), WeatherLabel(ETourWeather::DryToRain), FString(TEXT("\u6674\u8F6C\u96E8")));
+    TestEqual(TEXT("ZH RainToDry"), WeatherLabel(ETourWeather::RainToDry), FString(TEXT("\u96E8\u8F6C\u6674")));
+    TestEqual(TEXT("ZH Dynamic"), WeatherLabel(ETourWeather::Dynamic), FString(TEXT("\u52A8\u6001\u5929\u6C14")));
+    TestEqual(TEXT("ZH Auto · Slick"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Auto, ETourWeather::Clear), FString(TEXT("\u81EA\u52A8 \u00B7 \u5E72\u80CE")));
+    TestEqual(TEXT("ZH Auto · Wet"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Auto, ETourWeather::HeavyRain), FString(TEXT("\u81EA\u52A8 \u00B7 \u96E8\u80CE")));
+    TestEqual(TEXT("ZH Slick"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Slick, ETourWeather::Clear), FString(TEXT("\u70ED\u7194\u5E72\u80CE")));
+    TestEqual(TEXT("ZH Wet"), TireCompoundDisplayLabel(ETourTireCompoundSetting::Wet, ETourWeather::Clear), FString(TEXT("\u96E8\u80CE")));
+    TestEqual(TEXT("ZH Slick on Wet hint"), TireCompoundMismatchHint(ETourTireCompoundSetting::Slick, ETourWeather::HeavyRain), FString(TEXT("\u5E72\u80CE\u914D\u6E7F\u5730")));
+    TestEqual(TEXT("ZH Wet on Dry hint"), TireCompoundMismatchHint(ETourTireCompoundSetting::Wet, ETourWeather::Clear), FString(TEXT("\u96E8\u80CE\u914D\u5E72\u5730")));
     TestEqual(TEXT("ZH FocusLabel(TimeOfDay)"), FocusLabel(EFocus::TimeOfDay), FString(TEXT("\u65F6\u6BB5")));
     TestEqual(TEXT("ZH FocusLabel(Weather)"), FocusLabel(EFocus::Weather), FString(TEXT("\u5929\u6C14")));
+    TestEqual(TEXT("ZH FocusLabel(TireCompound)"), FocusLabel(EFocus::TireCompound), FString(TEXT("\u8F6E\u80CE\u914D\u65B9")));
 
-    for (const ETourLanguage Lang : { ETourLanguage::English, ETourLanguage::SimplifiedChinese })
+    // 5b. Font-width overflow gate: 0 shrink & 0 ellipsis across EN and zh-CN on
+    //     CircuitWeatherStepper (MaxW=150 px), CircuitTimeOfDayStepper (MaxW=142 px),
+    //     HomeRowWeather (MaxW=152 px), and HomeRowTireCompound (MaxW=152 px).
     {
-        TourLoc::SetLanguage(Lang);
-        for (int32 T = 0; T < int32(ETourTimeOfDaySetting::Count); ++T)
+        constexpr float CircuitPrefixW = 50.f;
+        constexpr float CircuitPadW = 44.f;
+        constexpr float CircuitWxMaxW = CircuitWeatherStepper.W - CircuitPrefixW - CircuitPadW;     // 150.f
+        constexpr float CircuitTodMaxW = CircuitTimeOfDayStepper.W - CircuitPrefixW - CircuitPadW;  // 142.f
+        constexpr float HomeStepperMaxW = HomeStepperW - 52.f;                                      // 152.f
+        TestTrue(TEXT("CircuitWeatherStepper text MaxW == 150 px"), FMath::IsNearlyEqual(CircuitWxMaxW, 150.f, 0.01f));
+        TestTrue(TEXT("CircuitTimeOfDayStepper text MaxW == 142 px"), FMath::IsNearlyEqual(CircuitTodMaxW, 142.f, 0.01f));
+        TestTrue(TEXT("Home stepper text MaxW == 152 px"), FMath::IsNearlyEqual(HomeStepperMaxW, 152.f, 0.01f));
+
+        auto EstimateProportionalWidthPx = [](const FString& Str, float PtSize) -> float
         {
+            const float PxEm = PtSize * (96.f / 72.f);
+            float Total = 0.f;
+            for (const TCHAR Ch : Str)
+            {
+                const uint32 Cp = static_cast<uint32>(Ch);
+                if ((Cp >= 0x2E80u && Cp <= 0x9FFFu) || (Cp >= 0xF900u && Cp <= 0xFAFFu) || (Cp >= 0xFF00u && Cp <= 0xFFEFu))
+                {
+                    Total += PxEm * 1.05f;
+                }
+                else if (Ch == TEXT(' ') || Ch == TEXT('\u00B7') || Ch == TEXT('i') || Ch == TEXT('l') || Ch == TEXT('t') || Ch == TEXT('r'))
+                {
+                    Total += PxEm * 0.38f;
+                }
+                else
+                {
+                    Total += PxEm * 0.64f;
+                }
+            }
+            return Total;
+        };
+
+        auto VerifyFitsWithoutShrink = [&](const TCHAR* Context, const FString& Text, float PtSize, float MaxW)
+        {
+            const float EstW = EstimateProportionalWidthPx(Text, PtSize);
+            TestTrue(*FString::Printf(TEXT("%s '%s' estWidth %.1f <= MaxW %.1f (0 shrink / 0 ellipsis)"),
+                Context, *Text, EstW, MaxW), EstW <= MaxW);
+            if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
+            {
+                const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+                const FSlateFontInfo Font = TourLoc::MakeSlateFont(PtSize, FName(TEXT("Bold")));
+                const float MeasuredW = float(Measure->Measure(Text, Font).X);
+                TestTrue(*FString::Printf(TEXT("%s '%s' FSlateFontMeasure %.1f <= MaxW %.1f (0 shrink / 0 ellipsis)"),
+                    Context, *Text, MeasuredW, MaxW), MeasuredW <= MaxW);
+            }
+        };
+
+        for (const ETourLanguage Lang : { ETourLanguage::English, ETourLanguage::SimplifiedChinese })
+        {
+            TourLoc::SetLanguage(Lang);
             for (int32 W = 0; W < int32(ETourWeather::Count); ++W)
             {
-                FMenuState S;
-                S.TimeOfDaySetting = ETourTimeOfDaySetting(T);
-                S.ResolvedAutoTimeOfDay = ETourResolvedTimeOfDay::Morning;
-                S.Weather = ETourWeather(W);
-                CheckCleanString(TEXT("TimeOfDayDisplayLabel"), TimeOfDayDisplayLabel(S));
-                CheckCleanString(TEXT("WeatherLabel"), WeatherLabel(S.Weather));
-                CheckCleanString(TEXT("AtmosphereSummaryTag"), AtmosphereSummaryTag(S));
+                const FString WxStr = WeatherLabel(ETourWeather(W));
+                CheckCleanString(TEXT("WeatherLabel"), WxStr);
+                if (Lang == ETourLanguage::English)
+                {
+                    TestTrue(*FString::Printf(TEXT("EN WeatherLabel '%s' <= 10 chars"), *WxStr), WxStr.Len() <= 10);
+                }
+                else
+                {
+                    TestTrue(*FString::Printf(TEXT("ZH WeatherLabel '%s' <= 4 chars"), *WxStr), WxStr.Len() <= 4);
+                }
+                VerifyFitsWithoutShrink(TEXT("CircuitWeatherStepper"), WxStr, 12.f, CircuitWxMaxW);
+                VerifyFitsWithoutShrink(TEXT("HomeRowWeather"), WxStr, 13.f, HomeStepperMaxW);
+            }
+            for (int32 T = 0; T < int32(ETourTimeOfDaySetting::Count); ++T)
+            {
+                for (int32 R = 0; R < int32(ETourResolvedTimeOfDay::Count); ++R)
+                {
+                    const FString TodStr = TimeOfDayDisplayLabel(ETourTimeOfDaySetting(T), ETourResolvedTimeOfDay(R));
+                    CheckCleanString(TEXT("TimeOfDayDisplayLabel"), TodStr);
+                    VerifyFitsWithoutShrink(TEXT("CircuitTimeOfDayStepper"), TodStr, 12.f, CircuitTodMaxW);
+                    VerifyFitsWithoutShrink(TEXT("HomeRowTimeOfDay"), TodStr, 13.f, HomeStepperMaxW);
+                }
+            }
+            for (int32 C = 0; C < int32(ETourTireCompoundSetting::Count); ++C)
+            {
+                for (const ETourWeather SampleWx : { ETourWeather::Clear, ETourWeather::HeavyRain })
+                {
+                    const FString TireStr = TireCompoundDisplayLabel(ETourTireCompoundSetting(C), SampleWx);
+                    CheckCleanString(TEXT("TireCompoundDisplayLabel"), TireStr);
+                    VerifyFitsWithoutShrink(TEXT("HomeRowTireCompound"), TireStr, 13.f, HomeStepperMaxW);
+                }
+            }
+            for (int32 T = 0; T < int32(ETourTimeOfDaySetting::Count); ++T)
+            {
+                for (int32 W = 0; W < int32(ETourWeather::Count); ++W)
+                {
+                    FMenuState S;
+                    S.TimeOfDaySetting = ETourTimeOfDaySetting(T);
+                    S.ResolvedAutoTimeOfDay = ETourResolvedTimeOfDay::Morning;
+                    S.Weather = ETourWeather(W);
+                    CheckCleanString(TEXT("AtmosphereSummaryTag"), AtmosphereSummaryTag(S));
+                }
             }
         }
     }
@@ -2587,9 +2740,17 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
         TestEqual(TEXT("ActivateFocus wraps Dynamic -> Clear"), ActivateFocus(State), EMenuCommand::Changed);
         TestEqual(TEXT("Wrapped back to Clear"), State.Weather, ETourWeather::Clear);
         TestTrue(TEXT("AdjustFocus -1 wraps Clear -> Dynamic"), AdjustFocus(State, -1) && State.Weather == ETourWeather::Dynamic);
+
+        SetFocus(State, EFocus::TireCompound);
+        TestEqual(TEXT("Default TireCompound is Auto"), State.TireCompound, ETourTireCompoundSetting::Auto);
+        TestTrue(TEXT("AdjustFocus +1 cycles Auto -> Slick"), AdjustFocus(State, 1) && State.TireCompound == ETourTireCompoundSetting::Slick);
+        TestTrue(TEXT("AdjustFocus +1 cycles Slick -> Wet"), AdjustFocus(State, 1) && State.TireCompound == ETourTireCompoundSetting::Wet);
+        TestEqual(TEXT("ActivateFocus wraps Wet -> Auto"), ActivateFocus(State), EMenuCommand::Changed);
+        TestEqual(TEXT("Wrapped back to Auto"), State.TireCompound, ETourTireCompoundSetting::Auto);
+        TestTrue(TEXT("AdjustFocus -1 wraps Auto -> Wet"), AdjustFocus(State, -1) && State.TireCompound == ETourTireCompoundSetting::Wet);
     }
 
-    // 7. Scheme A2 HOME 6-row + Summary + CTA zero-overlap geometry & Toast horizontal isolation.
+    // 7. Scheme A2 HOME 7-row + Summary + CTA zero-overlap geometry & Toast horizontal isolation.
     {
         auto RectsOverlap = [](const FRect& A, const FRect& B) -> bool
         {
@@ -2601,6 +2762,15 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
                    Inner.Right() <= Outer.Right() + 0.01f && Inner.Bottom() <= Outer.Bottom() + 0.01f;
         };
 
+        TestTrue(TEXT("HomeRowH == 44 px"), FMath::IsNearlyEqual(HomeRowH, 44.f, 0.01f));
+        TestTrue(TEXT("HomeRowTireCompound spans Y=628..672"),
+            FMath::IsNearlyEqual(HomeRowTireCompound.Y, 628.f, 0.01f) &&
+            FMath::IsNearlyEqual(HomeRowTireCompound.Bottom(), 672.f, 0.01f));
+        TestTrue(TEXT("HomeSummaryLine spans Y=688..710 (36 px clear above CTA)"),
+            FMath::IsNearlyEqual(HomeSummaryLine.Y, 688.f, 0.01f) &&
+            FMath::IsNearlyEqual(HomeSummaryLine.Bottom(), 710.f, 0.01f) &&
+            FMath::IsNearlyEqual(HomeStartCta.Y - HomeSummaryLine.Bottom(), 36.f, 0.01f));
+
         const FRect HomeColumn{ HomeColX, 102.f, HomeColW, 718.f }; // X=1158..1555, Y=102..820
         const FRect HomeBlocks[] = {
             HomeCircuitPreview,
@@ -2611,6 +2781,7 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
             HomeRowAILineup,
             HomeRowTimeOfDay,
             HomeRowWeather,
+            HomeRowTireCompound,
             HomeSummaryLine,
             HomeStartCta
         };
@@ -2626,15 +2797,23 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
                     RectsOverlap(HomeBlocks[I], HomeBlocks[I - 1]));
             }
         }
-        TestTrue(TEXT("AiTriggerChip matches HomeRowAILineup 1:1"),
+        TestTrue(TEXT("AiTriggerChip matches HomeRowAILineup 1:1 (Y=496..540)"),
             AiTriggerChip.X == HomeRowAILineup.X && AiTriggerChip.Y == HomeRowAILineup.Y &&
-            AiTriggerChip.W == HomeRowAILineup.W && AiTriggerChip.H == HomeRowAILineup.H);
+            AiTriggerChip.W == HomeRowAILineup.W && AiTriggerChip.H == HomeRowAILineup.H &&
+            FMath::IsNearlyEqual(AiTriggerChip.Y, 496.f, 0.01f) &&
+            FMath::IsNearlyEqual(AiTriggerChip.Bottom(), 540.f, 0.01f));
         const FRect StatusToast{ 540.f, 690.f, 520.f, 34.f };
         TestTrue(TEXT("Status Toast horizontally isolated from HOME right column (>= 98 px)"),
             HomeColX - StatusToast.Right() >= 98.f);
 
-        // 8. Scheme A2 CIRCUIT BottomSessionDock steppers: 100% inside BottomSessionDock,
-        //    zero overlap with camera bar / confirm CTA / Guide drawer, and Pillar 1 Overview safe region intact.
+        // 8. Scheme A2 CIRCUIT BottomSessionDock steppers: exact 236 + 10 + 244 geometry,
+        //    100% inside BottomSessionDock, zero overlap with camera bar / confirm CTA / Guide drawer.
+        TestTrue(TEXT("CircuitTimeOfDayStepper == {1065, 732, 236, 34}"),
+            CircuitTimeOfDayStepper.X == 1065.f && CircuitTimeOfDayStepper.Y == 732.f &&
+            CircuitTimeOfDayStepper.W == 236.f && CircuitTimeOfDayStepper.H == 34.f);
+        TestTrue(TEXT("CircuitWeatherStepper == {1311, 732, 244, 34}"),
+            CircuitWeatherStepper.X == 1311.f && CircuitWeatherStepper.Y == 732.f &&
+            CircuitWeatherStepper.W == 244.f && CircuitWeatherStepper.H == 34.f);
         TestTrue(TEXT("CircuitTimeOfDayStepper 100% inside BottomSessionDock"),
             RectInside(CircuitTimeOfDayStepper, BottomSessionDock));
         TestTrue(TEXT("CircuitWeatherStepper 100% inside BottomSessionDock"),

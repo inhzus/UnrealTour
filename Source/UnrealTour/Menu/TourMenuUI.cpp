@@ -20,6 +20,8 @@ namespace
     const FName HitTimeOfDayNext(TEXT("MenuTimeOfDayNext"));
     const FName HitWeatherPrev(TEXT("MenuWeatherPrev"));
     const FName HitWeatherNext(TEXT("MenuWeatherNext"));
+    const FName HitTireCompoundPrev(TEXT("MenuTireCompoundPrev"));
+    const FName HitTireCompoundNext(TEXT("MenuTireCompoundNext"));
 
     TFunction<bool(ATourDriver&)>& SettingsHookStorage()
     {
@@ -177,6 +179,8 @@ bool ATourDisplay::HandleMenuHitBox(FName BoxName)
     if (BoxName == HitTimeOfDayNext) { Car->MenuSetFocus(TourMenu::EFocus::TimeOfDay); Car->MenuMoveTimeOfDay(1); return true; }
     if (BoxName == HitWeatherPrev) { Car->MenuSetFocus(TourMenu::EFocus::Weather); Car->MenuMoveWeather(-1); return true; }
     if (BoxName == HitWeatherNext) { Car->MenuSetFocus(TourMenu::EFocus::Weather); Car->MenuMoveWeather(1); return true; }
+    if (BoxName == HitTireCompoundPrev) { Select(TourMenu::EFocus::TireCompound, -1); return true; }
+    if (BoxName == HitTireCompoundNext) { Select(TourMenu::EFocus::TireCompound, 1); return true; }
     const FString Name = BoxName.ToString();
     if (Name.StartsWith(TEXT("MenuPaint")))
     {

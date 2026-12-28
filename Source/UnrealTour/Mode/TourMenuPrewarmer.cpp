@@ -48,6 +48,9 @@ FTourMenuPrewarmer::FSelectionKey FTourMenuPrewarmer::MakeKey(
     K.BrakeMode = Settings.BrakeMode;
     K.GripScale = Settings.GripScale;
     K.AiSpeedCapKph = Settings.AiSpeedCapKph;
+    K.ResolvedTireCompound = TourMenu::EffectiveStartingTireCompound(Menu);
+    K.bWetWeatherPreset = TourAtmosphere::IsDynamicWeatherPreset(Menu.Weather)
+        || TourAtmosphere::IsRainWeatherState(TourMenu::EffectiveResolvedWeatherState(Menu));
     return K;
 }
 
@@ -91,8 +94,13 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/Vehicle/SM_Sable_BrakeR.SM_Sable_BrakeR"));
     Enqueue(TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork"));
 
-    // 2. Core track materials + offline-cooked Nanite tiles driven from FTourTrackDescriptor (N-track).
+    // 2. Core track & shared weather materials + offline-cooked Nanite tiles driven from FTourTrackDescriptor (N-track).
     Enqueue(TEXT("/Game/Surface/M_Track.M_Track"));
+    Enqueue(TEXT("/Game/Rendering/MPC_TourWeather.MPC_TourWeather"));
+    Enqueue(TEXT("/Game/Rendering/T_TrackWetness_Default.T_TrackWetness_Default"));
+    Enqueue(TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume"));
+    Enqueue(TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray"));
+    Enqueue(TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens"));
     const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
     for (const FString& MatPath : Desc.PrewarmMaterials)
     {

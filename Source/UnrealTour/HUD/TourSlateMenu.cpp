@@ -195,7 +195,7 @@ namespace
     }
 
     void DrawMachinedStepper(const FPanel& P, float X, float Y, float W, float H,
-        const FString& ValueText, bool bFocused, bool bEnabled, int32 Depth)
+        const FString& ValueText, bool bFocused, bool bEnabled, int32 Depth, bool bMonospaced = false)
     {
         const C Bg = bFocused ? MenuA2::Surface2 : MenuA2::Surface;
         const C Border = bFocused ? MenuA2::CrimsonHi : (bEnabled ? MenuA2::Hairline2 : MenuA2::Hairline);
@@ -208,7 +208,7 @@ namespace
             Sub.Arrow(X + 16.f, MidY, -1, ArrowCol);
             Sub.Arrow(X + W - 16.f, MidY, 1, ArrowCol);
         }
-        Sub.Text(X + W * 0.5f, MidY, ValueText, 13, bEnabled ? MenuA2::InkPrimary : MenuA2::InkMute, W - 52.f, true, "Bold", true);
+        Sub.Text(X + W * 0.5f, MidY, ValueText, 13, bEnabled ? MenuA2::InkPrimary : MenuA2::InkMute, W - 52.f, true, "Bold", bMonospaced);
     }
 
     void DrawCompactDockStepper(const FPanel& P, const TourMenuSafeFrame::FRect& R,
@@ -231,7 +231,7 @@ namespace
         const C ArrowCol = bFocused ? MenuA2::InkPrimary : MenuA2::InkSub;
         Sub.Arrow(ValX + 14.f, MidY, -1, ArrowCol);
         Sub.Arrow(R.Right() - 14.f, MidY, 1, ArrowCol);
-        Sub.Text(ValX + ValW * 0.5f, MidY, ValueText, 12, MenuA2::InkPrimary, ValW - 44.f, true, "Bold", true);
+        Sub.Text(ValX + ValW * 0.5f, MidY, ValueText, 12, MenuA2::InkPrimary, ValW - 44.f, true, "Bold", false);
     }
 
     void DrawCrimsonCta(const FPanel& P, float X, float Y, float W, float H,
@@ -620,14 +620,14 @@ void FPanel::Menu(const ATourDriver& Car) const
             ColP.Text(SX + SegW * 0.5f, ModeBar.Y + ModeBar.H * 0.5f, ModeLabels[I], 13, bOn ? MenuA2::InkPrimary : MenuA2::InkSub, SegW - 8.f, true, "Bold");
         }
 
-        // 4C. Compact 6-Row Session Parameter Stack (RowH = 48, StepW = 204, StepH = 34)
+        // 4C. Compact 7-Row Session Parameter Stack (RowH = 44, StepW = 204, StepH = 32)
         constexpr float RowH = TourMenuSafeFrame::HomeRowH;
         constexpr float StepW = TourMenuSafeFrame::HomeStepperW;
         constexpr float StepH = TourMenuSafeFrame::HomeStepperH;
         constexpr float StepX = TourMenuSafeFrame::HomeStepperX;
         constexpr float StepOffY = TourMenuSafeFrame::HomeStepperOffsetY;
 
-        // Row 1: Race Laps (Y = 364..412)
+        // Row 1: Race Laps (Y = 364..408)
         {
             const float RY = TourMenuSafeFrame::HomeRowLaps.Y;
             if (Focus == EFocus::LapCount && bFiniteLaps)
@@ -642,7 +642,7 @@ void FPanel::Menu(const ATourDriver& Car) const
                 const FString LapsVal = bZh
                     ? FString::Printf(TEXT("%d \u5708"), EffectiveLapCount(M))
                     : FString::Printf(TEXT("%d Laps"), EffectiveLapCount(M));
-                DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, LapsVal, Focus == EFocus::LapCount, true, 5);
+                DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, LapsVal, Focus == EFocus::LapCount, true, 5, true);
             }
             else
             {
@@ -654,7 +654,7 @@ void FPanel::Menu(const ATourDriver& Car) const
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 2: AI Opponents (Y = 412..460)
+        // Row 2: AI Opponents (Y = 408..452)
         {
             const float RY = TourMenuSafeFrame::HomeRowAICount.Y;
             if (Focus == EFocus::AICount)
@@ -670,11 +670,11 @@ void FPanel::Menu(const ATourDriver& Car) const
             const FString AiVal = bZh
                 ? FString::Printf(TEXT("%d \u540D"), EffectiveAICount(M))
                 : FString::Printf(TEXT("%d AI"), EffectiveAICount(M));
-            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, AiVal, Focus == EFocus::AICount, true, 5);
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, AiVal, Focus == EFocus::AICount, true, 5, true);
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 3: AI Difficulty (Y = 460..508)
+        // Row 3: AI Difficulty (Y = 452..496)
         {
             const float RY = TourMenuSafeFrame::HomeRowDifficulty.Y;
             if (Focus == EFocus::Difficulty && !bNoAi)
@@ -686,11 +686,11 @@ void FPanel::Menu(const ATourDriver& Car) const
                 13, bNoAi ? MenuA2::InkMute : MenuA2::InkSub, 180.f, false, "Regular");
             const FString DiffVal = bNoAi ? FString(TEXT("\u2014"))
                 : CleanValue(TourSettings::ValueText(Car.Settings, TourSettings::ESettingId::AiDifficulty));
-            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, DiffVal, Focus == EFocus::Difficulty && !bNoAi, !bNoAi, 5);
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, DiffVal, Focus == EFocus::Difficulty && !bNoAi, !bNoAi, 5, false);
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 4: Integrated AI Lineup & Driver DNA Link Row (Y = 508..556 — matches TourMenuSafeFrame::AiTriggerChip)
+        // Row 4: Integrated AI Lineup & Driver DNA Link Row (Y = 496..540 — matches TourMenuSafeFrame::AiTriggerChip)
         {
             const float RY = TourMenuSafeFrame::HomeRowAILineup.Y;
             if (Focus == EFocus::AILineup)
@@ -711,7 +711,7 @@ void FPanel::Menu(const ATourDriver& Car) const
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 5: Time of Day (Y = 556..604)
+        // Row 5: Time of Day (Y = 540..584)
         {
             const float RY = TourMenuSafeFrame::HomeRowTimeOfDay.Y;
             if (Focus == EFocus::TimeOfDay)
@@ -720,11 +720,11 @@ void FPanel::Menu(const ATourDriver& Car) const
                 BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
             }
             ColP.Text(ColX, RY + RowH * 0.5f, TimeOfDayRowLabel(), 13, MenuA2::InkSub, 180.f, false, "Regular");
-            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, TimeOfDayDisplayLabel(M), Focus == EFocus::TimeOfDay, true, 5);
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, TimeOfDayDisplayLabel(M), Focus == EFocus::TimeOfDay, true, 5, false);
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 6: Weather (Y = 604..652)
+        // Row 6: Weather (Y = 584..628)
         {
             const float RY = TourMenuSafeFrame::HomeRowWeather.Y;
             if (Focus == EFocus::Weather)
@@ -733,18 +733,48 @@ void FPanel::Menu(const ATourDriver& Car) const
                 BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
             }
             ColP.Text(ColX, RY + RowH * 0.5f, WeatherRowLabel(), 13, MenuA2::InkSub, 180.f, false, "Regular");
-            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, WeatherLabel(M.Weather), Focus == EFocus::Weather, true, 5);
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, WeatherLabel(M.Weather), Focus == EFocus::Weather, true, 5, false);
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Compact Grid Composition + Atmosphere summary line (Y = 674..696)
+        // Row 7: Tire Compound (Y = 628..672)
+        {
+            const float RY = TourMenuSafeFrame::HomeRowTireCompound.Y;
+            if (Focus == EFocus::TireCompound)
+            {
+                BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
+                BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
+            }
+            ColP.Text(ColX, RY + RowH * 0.5f, TireCompoundRowLabel(), 13, MenuA2::InkSub, 180.f, false, "Regular");
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, TireCompoundDisplayLabel(M), Focus == EFocus::TireCompound, true, 5, false);
+            BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
+        }
+
+        // Compact Grid Composition + Atmosphere summary line (Y = 688..710)
+        // with non-blocking warm amber tire/weather mismatch hint when applicable.
         const FString GridCaption = bZh
             ? FString::Printf(TEXT("\u53D1\u8F66\u683C\uFF1A%s\uFF08\u5171 %d \u8F66\uFF09 \u00B7 %s"),
                 *GridRoleTag(M.RaceMode, EffectiveAICount(M)), TotalGridCars(M), *AtmosphereSummaryTag(M))
             : FString::Printf(TEXT("GRID: %s (%d CARS) \u00B7 %s"),
                 *GridRoleTag(M.RaceMode, EffectiveAICount(M)), TotalGridCars(M), *AtmosphereSummaryTag(M));
-        ColP.Text(ColX, TourMenuSafeFrame::HomeSummaryLine.Y + TourMenuSafeFrame::HomeSummaryLine.H * 0.5f,
-            GridCaption, 11.5f, MenuA2::InkMute, ColW, false, "Regular", true);
+        const float SummaryY = TourMenuSafeFrame::HomeSummaryLine.Y + TourMenuSafeFrame::HomeSummaryLine.H * 0.5f;
+        const FString MismatchHint = TireCompoundMismatchHint(M);
+        if (MismatchHint.IsEmpty())
+        {
+            ColP.Text(ColX, SummaryY, GridCaption, 11, MenuA2::InkMute, ColW, false, "Regular", false);
+        }
+        else
+        {
+            const FString HintSuffix = FString::Printf(TEXT(" \u00B7 %s"), *MismatchHint);
+            const FSlateFontInfo BaseFont = TourLoc::MakeSlateFont(11.f, FName(TEXT("Regular")));
+            const FSlateFontInfo HintFont = TourLoc::MakeSlateFont(11.f, FName(TEXT("Bold")));
+            const float HintW = FMath::Min(136.f, float(Measure->Measure(HintSuffix, HintFont).X) + 4.f);
+            const float BaseMaxW = FMath::Max(160.f, ColW - HintW - 2.f);
+            const float BaseActualW = FMath::Min(BaseMaxW, float(Measure->Measure(GridCaption, BaseFont).X));
+            ColP.Text(ColX, SummaryY, GridCaption, 11, MenuA2::InkMute, BaseMaxW, false, "Regular", false);
+            ColP.Text(ColX + BaseActualW + 2.f, SummaryY, HintSuffix, 11, MenuA2::WarnAmber,
+                FMath::Max(40.f, ColW - BaseActualW - 2.f), false, "Bold", false);
+        }
 
         // 4D. Anodized Motorsport Crimson Launch CTA (Y = 746..820)
         const TCHAR* LaunchLbl = M.RaceMode == ERaceMode::Spectate

@@ -6,6 +6,7 @@
 #include "../Rendering/TourLookDev.h"
 #include "Components/DecalComponent.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/RectLightComponent.h"
 #include "Components/SceneComponent.h"
@@ -18,6 +19,8 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 
 namespace TourMenuStageInternal
 {
@@ -117,6 +120,172 @@ namespace TourMenuStageInternal
         if (FParse::Param(Cmd, TEXT("TourMenuCapture"))) return true;
         FString ShotPath;
         return !GIsEditor && FParse::Value(Cmd, TEXT("TourMenuShot="), ShotPath, false) && !ShotPath.IsEmpty();
+    }
+
+    struct FStageWeatherPreviewState
+    {
+        ETourWeather Preset = ETourWeather::Clear;
+        uint32 Seed = TourAtmosphere::DefaultWeatherSeed;
+    };
+
+    TMap<const ATourMenuStage*, FStageWeatherPreviewState>& StageWeatherStateMap()
+    {
+        static TMap<const ATourMenuStage*, FStageWeatherPreviewState> Map;
+        return Map;
+    }
+
+    UMaterialParameterCollection* LoadWeatherMpc()
+    {
+        static TWeakObjectPtr<UMaterialParameterCollection> CachedMpc;
+        if (!CachedMpc.IsValid())
+        {
+            CachedMpc = LoadObject<UMaterialParameterCollection>(
+                nullptr, TEXT("/Game/Rendering/MPC_TourWeather.MPC_TourWeather"));
+        }
+        return CachedMpc.Get();
+    }
+
+    // Menu 3D Stage weather preview & isolation guard:
+    //  - Showroom (HOME/GARAGE): force ShowroomMask=0, RainIntensity=0, GlobalWetness=0, GlobalPuddleLevel=0
+    //    so indoor glass-atrium floor and preview car remain 100% dry while exterior sky tint shows through.
+    //  - CIRCUIT TopDown: suppress near-camera rain streaks (RainIntensity=0, CameraFovScale=0) and clamp
+    //    ExponentialHeightFog haze so high-altitude overview stays sharp even under HeavyRain.
+    //  - CIRCUIT Orbit/Trackside: drive deterministic representative frame for all 8 presets (t=0 locked under capture).
+    void ApplyMenuStageWeatherGuards(
+        UWorld* World,
+        bool bInShowroom,
+        TourMenu::EMapView MapView,
+        ETourWeather Preset,
+        uint32 WeatherSeed,
+        double StageClockS,
+        float CameraFovDeg,
+        bool bDeterministicCapture)
+    {
+        if (!World) return;
+
+        const ETourResolvedWeatherState InitialState =
+            TourAtmosphere::ResolveInitialWeatherState(Preset, WeatherSeed);
+
+        float PreviewRain = 0.f;
+        float PreviewWetness = 0.f;
+        float PreviewPuddle = 0.f;
+        switch (Preset)
+        {
+            case ETourWeather::LightRain:
+                PreviewRain = 0.35f; PreviewWetness = 0.55f; PreviewPuddle = 0.25f; break;
+            case ETourWeather::HeavyRain:
+                PreviewRain = 1.00f; PreviewWetness = 0.92f; PreviewPuddle = 0.80f; break;
+            case ETourWeather::DryToRain:
+                // Pre-rain gloomy/damp preview cue (starts dry, transitions into rain in-session).
+                PreviewRain = 0.00f; PreviewWetness = 0.12f; PreviewPuddle = 0.00f; break;
+            case ETourWeather::RainToDry:
+                // Wet rainy start preview (transitions into drying dynamic dry-line in-session).
+                PreviewRain = 0.35f; PreviewWetness = 0.65f; PreviewPuddle = 0.35f; break;
+            case ETourWeather::Dynamic:
+                if (InitialState == ETourResolvedWeatherState::HeavyRain)
+                {
+                    PreviewRain = 1.00f; PreviewWetness = 0.92f; PreviewPuddle = 0.80f;
+                }
+                else if (InitialState == ETourResolvedWeatherState::LightRain)
+                {
+                    PreviewRain = 0.35f; PreviewWetness = 0.55f; PreviewPuddle = 0.25f;
+                }
+                else
+                {
+                    PreviewRain = 0.00f; PreviewWetness = 0.10f; PreviewPuddle = 0.00f;
+                }
+                break;
+            case ETourWeather::Clear:
+            case ETourWeather::Cloudy:
+            case ETourWeather::Overcast:
+            default:
+                break;
+        }
+
+        const bool bTopDown = !bInShowroom && (MapView == TourMenu::EMapView::TopDown);
+        if (UMaterialParameterCollection* Mpc = LoadWeatherMpc())
+        {
+            if (UMaterialParameterCollectionInstance* Inst = World->GetParameterCollectionInstance(Mpc))
+            {
+                if (bInShowroom)
+                {
+                    Inst->SetScalarParameterValue(FName(TEXT("ShowroomMask")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("RainIntensity")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("GlobalWetness")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("GlobalPuddleLevel")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("RainLightActive")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("HeadlightBoost")), 1.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("WeatherTime")), 0.0f);
+                }
+                else if (bTopDown)
+                {
+                    Inst->SetScalarParameterValue(FName(TEXT("ShowroomMask")), 1.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("RainIntensity")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("GlobalWetness")), PreviewWetness);
+                    Inst->SetScalarParameterValue(FName(TEXT("GlobalPuddleLevel")), PreviewPuddle);
+                    Inst->SetScalarParameterValue(FName(TEXT("RainLightActive")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("HeadlightBoost")), 1.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("CameraFovScale")), 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("WeatherTime")), bDeterministicCapture ? 0.0f : float(StageClockS));
+                }
+                else
+                {
+                    const bool bRaining = PreviewRain > 0.05f;
+                    Inst->SetScalarParameterValue(FName(TEXT("ShowroomMask")), 1.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("RainIntensity")), PreviewRain);
+                    Inst->SetScalarParameterValue(FName(TEXT("GlobalWetness")), PreviewWetness);
+                    Inst->SetScalarParameterValue(FName(TEXT("GlobalPuddleLevel")), PreviewPuddle);
+                    Inst->SetScalarParameterValue(FName(TEXT("RainLightActive")), bRaining ? 1.0f : 0.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("HeadlightBoost")), bRaining ? 1.35f : 1.0f);
+                    Inst->SetScalarParameterValue(FName(TEXT("CameraFovScale")), FMath::Clamp(CameraFovDeg / 60.0f, 0.25f, 1.0f));
+                    Inst->SetScalarParameterValue(FName(TEXT("WeatherTime")), bDeterministicCapture ? 0.0f : float(StageClockS));
+                }
+            }
+        }
+
+        // TopDown high-altitude haze guard: clamp ExponentialHeightFog density & max opacity
+        // so rain/overcast fog never obscures the full-circuit overview silhouette.
+        if (bTopDown)
+        {
+            constexpr float MaxTopDownFogDensity = 0.00035f;
+            constexpr float MaxTopDownFogOpacity = 0.055f;
+            for (TActorIterator<AActor> It(World); It; ++It)
+            {
+                AActor* Actor = *It;
+                if (!Actor) continue;
+                if (UExponentialHeightFogComponent* Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>())
+                {
+                    bool bClamped = false;
+                    if (Fog->FogDensity > MaxTopDownFogDensity)
+                    {
+                        Fog->SetFogDensity(MaxTopDownFogDensity);
+                        bClamped = true;
+                    }
+                    if (Fog->FogMaxOpacity > MaxTopDownFogOpacity)
+                    {
+                        Fog->SetFogMaxOpacity(MaxTopDownFogOpacity);
+                        bClamped = true;
+                    }
+                    if (bClamped)
+                    {
+                        Fog->MarkRenderStateDirty();
+                    }
+                }
+            }
+        }
+    }
+
+    void RestoreWeatherMpcAfterMenu(UWorld* World)
+    {
+        if (!World) return;
+        if (UMaterialParameterCollection* Mpc = LoadWeatherMpc())
+        {
+            if (UMaterialParameterCollectionInstance* Inst = World->GetParameterCollectionInstance(Mpc))
+            {
+                Inst->SetScalarParameterValue(FName(TEXT("ShowroomMask")), 1.0f);
+                Inst->SetScalarParameterValue(FName(TEXT("CameraFovScale")), 1.0f);
+            }
+        }
     }
 
     TourTrackRegistry::FShowcaseCameraPreset MakeOverviewCandidate(
@@ -1167,6 +1336,13 @@ void ATourMenuStage::ApplyShowroomVisibility()
     // Eliminate leaked VolumetricCloudShadow / SkyLight CloudAO while inside the covered
     // Showroom (track hidden), and cleanly re-enable on CIRCUIT showcase & on-track driving.
     ApplyShowroomWorldCloudShadows(!bShowroomVisible);
+
+    // Enforce Showroom dry isolation & Circuit TopDown haze/rain guard whenever visibility toggles.
+    const TourMenuStageInternal::FStageWeatherPreviewState Wx =
+        TourMenuStageInternal::StageWeatherStateMap().FindRef(this);
+    TourMenuStageInternal::ApplyMenuStageWeatherGuards(
+        GetWorld(), bShowroomVisible, View, Wx.Preset, Wx.Seed, StageClock, CurCircuitFov,
+        TourMenuStageInternal::IsDeterministicMenuCaptureCmd());
 }
 
 void ATourMenuStage::SetShowroomVisible(bool bVisible)
@@ -1182,6 +1358,8 @@ void ATourMenuStage::SetShowroomVisible(bool bVisible)
 
 void ATourMenuStage::EndPlay(const EEndPlayReason::Type Reason)
 {
+    TourMenuStageInternal::StageWeatherStateMap().Remove(this);
+    TourMenuStageInternal::RestoreWeatherMpcAfterMenu(GetWorld());
     if (bCloudShadowsDisabledForShowroom)
     {
         ApplyShowroomWorldCloudShadows(true);
@@ -1396,6 +1574,14 @@ void ATourMenuStage::ApplyState(const TourMenu::FMenuState& State)
         AppliedPaint = State.Paint;
         AppliedPaintId = Paint.Id;
     }
+
+    TourMenuStageInternal::FStageWeatherPreviewState& Wx =
+        TourMenuStageInternal::StageWeatherStateMap().FindOrAdd(this);
+    Wx.Preset = State.Weather;
+    Wx.Seed = State.WeatherSeed;
+    TourMenuStageInternal::ApplyMenuStageWeatherGuards(
+        GetWorld(), bShowroomVisible, View, Wx.Preset, Wx.Seed, StageClock, CurCircuitFov,
+        TourMenuStageInternal::IsDeterministicMenuCaptureCmd());
 }
 
 TourTrackRegistry::FShowcaseCameraPreset ATourMenuStage::ResolveShowcaseCameraPreset(
@@ -1645,6 +1831,13 @@ void ATourMenuStage::Tick(float Dt)
     }
     TickShowroomCamera(Dt, bSnap);
     TickCamera(Dt);
+    if (!bShowroomVisible && View != TourMenu::EMapView::TopDown)
+    {
+        const TourMenuStageInternal::FStageWeatherPreviewState Wx =
+            TourMenuStageInternal::StageWeatherStateMap().FindRef(this);
+        TourMenuStageInternal::ApplyMenuStageWeatherGuards(
+            GetWorld(), false, View, Wx.Preset, Wx.Seed, StageClock, CurCircuitFov, bSnap);
+    }
 }
 
 void ATourMenuStage::GetCircuitCameraView(float AspectRatio, FVector& OutLocation, FRotator& OutRotation,

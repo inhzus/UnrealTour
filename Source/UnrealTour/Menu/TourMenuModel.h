@@ -55,6 +55,7 @@ namespace TourMenu
         Difficulty,
         TimeOfDay,
         Weather,
+        TireCompound,
         Start,
         Settings,
         Quit,
@@ -186,6 +187,9 @@ namespace TourMenu
         ETourTimeOfDaySetting TimeOfDaySetting = ETourTimeOfDaySetting::Auto;
         ETourWeather Weather = ETourWeather::Clear;
         ETourResolvedTimeOfDay ResolvedAutoTimeOfDay = ETourResolvedTimeOfDay::Noon;
+        ETourTireCompoundSetting TireCompound = ETourTireCompoundSetting::Auto;
+        ETourWeatherRate WeatherRate = ETourWeatherRate::Auto;
+        uint32 WeatherSeed = TourAtmosphere::DefaultWeatherSeed;
         int32 Focus = int32(EFocus::Start);
         double Clock = 0.;
         FString Status;
@@ -296,6 +300,7 @@ namespace TourMenu
     bool ParseRaceMode(const FString& Text, ERaceMode& Out);
     FString TimeOfDayRowLabel();
     FString WeatherRowLabel();
+    FString TireCompoundRowLabel();
     FString TimeOfDayCompactPrefix();
     FString WeatherCompactPrefix();
     FString ResolvedTimeOfDayLabel(ETourResolvedTimeOfDay Tod);
@@ -303,6 +308,17 @@ namespace TourMenu
     FString TimeOfDayDisplayLabel(ETourTimeOfDaySetting Setting, ETourResolvedTimeOfDay ResolvedAuto);
     FString TimeOfDayDisplayLabel(const FMenuState& State);
     FString WeatherLabel(ETourWeather Weather);
+    ETourResolvedWeatherState EffectiveResolvedWeatherState(const FMenuState& State);
+    ETourTireCompound EffectiveStartingTireCompound(const FMenuState& State);
+    FString TireCompoundDisplayLabel(ETourTireCompoundSetting Setting, ETourWeather Weather,
+        uint32 WeatherSeed = TourAtmosphere::DefaultWeatherSeed);
+    FString TireCompoundDisplayLabel(const FMenuState& State);
+    bool IsTireCompoundMismatch(ETourTireCompoundSetting Setting, ETourWeather Weather,
+        uint32 WeatherSeed = TourAtmosphere::DefaultWeatherSeed);
+    bool IsTireCompoundMismatch(const FMenuState& State);
+    FString TireCompoundMismatchHint(ETourTireCompoundSetting Setting, ETourWeather Weather,
+        uint32 WeatherSeed = TourAtmosphere::DefaultWeatherSeed);
+    FString TireCompoundMismatchHint(const FMenuState& State);
     ETourResolvedTimeOfDay EffectiveResolvedTimeOfDay(const FMenuState& State);
     FString AtmosphereSummaryTag(const FMenuState& State);
     FString FocusLabel(EFocus Focus);
@@ -353,6 +369,10 @@ namespace TourMenu
     void MoveTimeOfDay(FMenuState& State, int32 Delta, const TCHAR* CmdLine = nullptr);
     void SetWeather(FMenuState& State, ETourWeather Weather);
     void MoveWeather(FMenuState& State, int32 Delta);
+    void SetTireCompound(FMenuState& State, ETourTireCompoundSetting Setting);
+    void MoveTireCompound(FMenuState& State, int32 Delta);
+    void SetWeatherRate(FMenuState& State, ETourWeatherRate Rate);
+    void SetWeatherSeed(FMenuState& State, uint32 Seed);
 
     // Data-driven AI opponent vehicle lineup customization & pool-based auto-fill (Item 241).
     // 100% driven by TourVehicleRegistry::All() (zero hardcoded 3-car assumptions).
@@ -401,6 +421,9 @@ namespace TourMenu
         FString AIVehicleSlots;
         FString TimeOfDay;
         FString Weather;
+        FString TireCompound;
+        FString WeatherRate;
+        FString WeatherSeed;
         FString SettingsCommand;
 
         bool AnySelection() const;

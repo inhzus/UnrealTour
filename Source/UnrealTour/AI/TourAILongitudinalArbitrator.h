@@ -247,6 +247,13 @@ namespace TourAI
         // AI 4.3 Wave 2 (P1-05): Per-car + per-corner-ID human skill variance inputs.
         const FTacticalCircuitGraph* CircuitTopology = nullptr;
         int32 CarIndex = 0;
+        // Wave 2B: Lock-free 2048x64 wetness view & 60 Hz continuous wet grip state (strictly neutral when dry).
+        const TourWetness::FTrackWetnessFieldView* WetnessField = nullptr;
+        double PerceivedWetness = 0.0;
+        double LocalWetMuRatio = 1.0;
+        double LocalHydroScale = 1.0;
+        double LocalWaterDragN = 0.0;
+        double HotRearFlashOnsetC = 132.0;
     };
 
     struct FLongitudinalArbitratorOutput

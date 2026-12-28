@@ -24,6 +24,14 @@ namespace TourAI
             double* OutWakeHalfWidthM = nullptr,
             const FAIVehicleCapabilityView* Capability = nullptr);
 
+        // Wave 2B: Compute physical rooster-tail water spray factor S_spray [0..1] directly from
+        // existing aerodynamic wake DraftFactor, lead-car surface wetness [0..1], and lead speed (m/s).
+        // Strictly 0.0 when dry or outside the wake cone (zero extra O(N^2) cost).
+        static double ComputeSprayFactor(
+            double DraftFactor,
+            double LeadWetness01,
+            double LeadSpeedMps);
+
         // Compute symmetric maximum aerodynamic wake draft [0..1] for Ego across AllCars.
         // Shared verbatim by BuildSpatialField (AI Car 1..7) and Human Car 0 in TourModeDrive.cpp
         // to guarantee bit-identical (<= 1e-6) Human vs AI slipstream/dirty-air parity.

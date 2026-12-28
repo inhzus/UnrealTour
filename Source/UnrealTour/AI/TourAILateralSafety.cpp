@@ -729,9 +729,15 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const double CurCenterLatM = HerePlanOffM + (((In.Position - In.Here.Point) | RightNormal2D(In.Here.Tangent)) * 0.01);
         const double CenterLatVelMps = In.Velocity | RightNormal2D(In.Here.Tangent);
 
-        const double PeakAyMps2 = FMath::Max(LatSafetyCfg.CbfMinPeakLatAccelMps2, Car.Grip * 9.81);
+        const double CombinedWetLatScale = In.bWetActive
+            ? FMath::Clamp(In.LocalWetMuRatio * In.LocalHydroScale, 0.18, 1.15) : 1.0;
+        const double PeakAyMps2 = FMath::Max(
+            In.bWetActive ? 3.5 : LatSafetyCfg.CbfMinPeakLatAccelMps2,
+            Car.Grip * 9.81 * CombinedWetLatScale);
         const double RLatEst = FMath::Clamp(FMath::Abs(In.FilteredLatAccelMps2) / PeakAyMps2, 0.0, 1.0);
-        const double AvailLatRecMps2 = FMath::Max(LatSafetyCfg.CbfMinRecoveryLatAccelMps2, PeakAyMps2 * FMath::Lerp(0.85, 0.55, RLatEst));
+        const double AvailLatRecMps2 = FMath::Max(
+            In.bWetActive ? 2.8 : LatSafetyCfg.CbfMinRecoveryLatAccelMps2,
+            PeakAyMps2 * FMath::Lerp(0.85, 0.55, RLatEst));
 
         // Exact 4-wheel yaw-projected half-width & stop-distance track half-width lookahead W_half(s + ds_stop).
         const double HalfTrackM = In.Capability.bValid ? In.Capability.HalfTrackM : Car.HalfTrackM;
@@ -760,10 +766,14 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
             (HereHalfWM - Car.HalfWidth) - FMath::Abs(HerePlanOffM));
         const bool bRacecraftGuard = bCommandingOffLineCorridor
             && (!bOnPlanSide || (FMath::Abs(CurCenterLatM) > FMath::Abs(HerePlanOffM) + 0.15));
+        const double WetEdgeMarginExtraM = (In.bWetActive && In.LocalEdgeWetness > 0.05)
+            ? FMath::Lerp(0.0, WetGripCal::WetEdgeMarginFullWetM - WetGripCal::WetEdgeMarginDryM,
+                FMath::Clamp(In.LocalEdgeWetness, 0.0, 1.0))
+            : 0.0;
         const double RawGuardMarginM = bRacecraftGuard
-            ? RacecraftSteerGuardInwardMarginM
-            : FreeAirSteerGuardInwardMarginM;
-        const double GuardInwardMarginM = bOnPlanSide
+            ? (RacecraftSteerGuardInwardMarginM + 0.85 * WetEdgeMarginExtraM)
+            : (FreeAirSteerGuardInwardMarginM + (In.bWetActive ? WetEdgeMarginExtraM : 0.0));
+        const double GuardInwardMarginM = (bOnPlanSide && !In.bWetActive)
             ? FMath::Min(RawGuardMarginM, PlanEdgeClearanceM)
             : RawGuardMarginM;
 
@@ -965,15 +975,21 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         -StanleyCrossTrackClampRad, StanleyCrossTrackClampRad)
         + FMath::Clamp(HeadingErrRad * LatC.StanleyHeadingGain, -LatC.StanleyHeadingClampRad, LatC.StanleyHeadingClampRad)) * StanleyGripFade;
 
-    // AI 4.4 Wave 1 (RC-1): Universal post-peak yaw guard active from V >= 10 m/s (eliminating the low-speed
-    // chicane/hairpin exit blind spot while staying strictly 0.000 on clean Solo High laps via dual slip + yaw-overshoot
-    // gating, plus severe-slip protection > 0.175 rad so mid-spin yaw reversals never re-apply full power).
+    // AI 4.4 Wave 1 (RC-1) + Wave 2B: Universal post-peak yaw guard active from V >= 10 m/s,
+    // with wet slip-angle envelope scaling clamp(sqrt(mu_eff / mu_dry), 0.68, 1.0) so wet oversteer
+    // breakaway (peaking at ~4.5-5.5 deg) triggers early countersteer & yaw damping cleanly!
+    const double WetSlipEnvelopeScale = In.bWetActive
+        ? FMath::Clamp(FMath::Sqrt(FMath::Clamp(In.LocalWetMuRatio * In.LocalHydroScale, 0.18, 1.0)),
+            WetGripCal::WetSlipEnvelopeMinScale, 1.0)
+        : 1.0;
     const double AbsRearSlipRad = FMath::Abs(In.RearSlip);
     const double YawOvershootInSpinDir = (YawError * In.RearSlip > 0.0) ? FMath::Abs(YawError) : 0.0;
     const double HighSpeedSlipBlend = SmoothStepRange(LatC.YawGuardHighSpeedBlendLoMps, LatC.YawGuardHighSpeedBlendHiMps, V);
-    const double EffSlipOnsetRad = FMath::Lerp(LatC.YawGuardLowSpeedSlipOnsetRad, LatC.YawGuardSlipOnsetRad, HighSpeedSlipBlend);
-    const double EffSlipFullRad  = FMath::Lerp(LatC.YawGuardLowSpeedSlipFullRad, LatC.YawGuardSlipFullRad, HighSpeedSlipBlend);
-    const double SevereSlipW = SmoothStepRange(LatC.YawGuardSevereSlipOnsetRad, LatC.YawGuardSevereSlipFullRad, AbsRearSlipRad);
+    const double EffSlipOnsetRad = FMath::Lerp(LatC.YawGuardLowSpeedSlipOnsetRad, LatC.YawGuardSlipOnsetRad, HighSpeedSlipBlend) * WetSlipEnvelopeScale;
+    const double EffSlipFullRad  = FMath::Lerp(LatC.YawGuardLowSpeedSlipFullRad, LatC.YawGuardSlipFullRad, HighSpeedSlipBlend) * WetSlipEnvelopeScale;
+    const double EffSevereSlipOnsetRad = LatC.YawGuardSevereSlipOnsetRad * WetSlipEnvelopeScale;
+    const double EffSevereSlipFullRad  = LatC.YawGuardSevereSlipFullRad * WetSlipEnvelopeScale;
+    const double SevereSlipW = SmoothStepRange(EffSevereSlipOnsetRad, EffSevereSlipFullRad, AbsRearSlipRad);
     const double YawOrSevereW = FMath::Max(
         SmoothStepRange(EffSlipOnsetRad, EffSlipFullRad, AbsRearSlipRad)
             * SmoothStepRange(LatC.YawGuardMinOvershootRadS, LatC.YawGuardFullOvershootRadS, YawOvershootInSpinDir),
@@ -985,10 +1001,27 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
 
     const double DiffYawGuardScale = FMath::Clamp(Profile.CountersteerGain, 0.45, 1.0);
     const double EffYawDampGain = Profile.YawDampGain + LatC.YawGuardExtraDampGainS * UniversalYawGuardW * DiffYawGuardScale;
-    const double ExcessRearSlip = In.RearSlip - FMath::Clamp(In.RearSlip, -Profile.RearSlipDeadbandRad, Profile.RearSlipDeadbandRad);
+    const double EffRearDeadbandRad = Profile.RearSlipDeadbandRad * WetSlipEnvelopeScale;
+    const double ExcessRearSlip = In.RearSlip - FMath::Clamp(In.RearSlip, -EffRearDeadbandRad, EffRearDeadbandRad);
     const double CountersteerRad = Profile.CountersteerGain * ExcessRearSlip;
     Out.CountersteerRad = CountersteerRad;
-    double CommandAngleRad = BaseSteerRad + StanleySteerRad + EffYawDampGain * YawError + CountersteerRad;
+
+    // Wave 2B: Gentle braking split-mu countersteer feedforward when |mu_L - mu_R| > 0.08.
+    // SplitMuDelta = MuEffL - MuEffR: when Left grips more than Right (+), braking pulls yaw left (-),
+    // so feedforward applies a bounded gentle steer right (+) proportional to (mu_L - mu_R) * PrevBrake.
+    double SplitMuCountersteerRad = 0.0;
+    if (In.bWetActive && In.PrevBrakePedal > 0.15 && FMath::Abs(In.SplitMuDelta) > WetGripCal::SplitMuOnsetDelta)
+    {
+        const double ExcessSplit = FMath::Abs(In.SplitMuDelta) - WetGripCal::SplitMuOnsetDelta;
+        const double BrakeW = SmoothStepRange(0.15, 0.75, In.PrevBrakePedal);
+        const double SpeedW = SmoothStepRange(12.0, 35.0, V);
+        const double RawSplitSteer = FMath::Sign(In.SplitMuDelta)
+            * WetGripCal::SplitMuCountersteerGainRad * ExcessSplit * BrakeW * SpeedW;
+        SplitMuCountersteerRad = FMath::Clamp(RawSplitSteer, -WetGripCal::SplitMuMaxSteerRad, WetGripCal::SplitMuMaxSteerRad);
+    }
+    Out.SplitMuCountersteerRad = SplitMuCountersteerRad;
+
+    double CommandAngleRad = BaseSteerRad + StanleySteerRad + EffYawDampGain * YawError + CountersteerRad + SplitMuCountersteerRad;
 
     double FrontUndersteerExcessRad = 0.0;
     // AI 4.4 Wave 1 (RC-1/RC-2): Only bypass front-slip peak clamp when CommandAngleRad is genuinely
@@ -1000,11 +1033,12 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
     const bool bBypassFrontWashout = ActiveRacecraft.bActive
         ? (bCountersteeringCmd && (FMath::Abs(ExcessRearSlip) >= 0.03 || UniversalYawGuardW >= LatC.YawGuardFrontClampDisableW))
         : (FMath::Abs(ExcessRearSlip) >= 0.03 || UniversalYawGuardW >= LatC.YawGuardFrontClampDisableW);
+    const double EffPeakFrontSlipRad = Profile.PeakFrontSlipRad * WetSlipEnvelopeScale;
     if (V > 12.0 && Profile.FrontWashoutLimitGain > 0.0 && !bBypassFrontWashout)
     {
         const double ClampedFront = FMath::Clamp(CommandAngleRad,
-            In.FrontVelAngle - Profile.PeakFrontSlipRad,
-            In.FrontVelAngle + Profile.PeakFrontSlipRad);
+            In.FrontVelAngle - EffPeakFrontSlipRad,
+            In.FrontVelAngle + EffPeakFrontSlipRad);
         FrontUndersteerExcessRad = FMath::Abs(CommandAngleRad - ClampedFront);
         CommandAngleRad = FMath::Lerp(CommandAngleRad, ClampedFront, Profile.FrontWashoutLimitGain);
     }

@@ -87,6 +87,9 @@ namespace TourAI
         bool bCompactPackStart = false;
         // AI 4.3 Wave 2 (P1-05): EAIDifficulty tier (0=Low, 1=Med, 2=High) scaling h_DNA & braking headway.
         uint8 DifficultyTier = 2;
+        // Wave 2B: Physical rooster-tail water spray factor S_spray [0..1] from ComputeWakeFactor
+        // widening in-wake headway +0.10..0.14 s * S_spray (strictly 0.0 when dry or out of wake!).
+        double SprayFactor = 0.0;
     };
 
     // C^1-continuous IDM/MPC longitudinal follower output (zero heap, zero binary 0-cap snap).

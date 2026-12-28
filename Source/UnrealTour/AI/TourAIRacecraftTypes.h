@@ -2,7 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "Containers/StaticArray.h"
+#include "../Track/TourTrackWetnessTypes.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
+#include "../Vehicle/Physics/TourWetPhysics.h"
 
 // Pure-C++, zero-heap-allocation-per-tick POD types shared across the AI 3.0
 // modular racecraft stack (Source/UnrealTour/AI/).
@@ -204,33 +206,184 @@ namespace TourAI
         inline constexpr double QualiStaggerGapM        = 120.0;// m: P1-03 Qualifying 1-AI release clearance threshold
     }
 
-    // Named SI physical constants for P1-07 Wet Hydroplaning Attenuation (exact match to UltraDrive.cpp:411).
-    struct FHydroplaningConfig
+    // Wave 2B Single-Source-of-Truth Wet Grip & NASA TN D-2056 Hydroplaning Helpers.
+    // Replaces the legacy duplicate HydroplaningCal curve with direct calls to Wave 0
+    // TourWetPhysics::ComputeHydroplaneGripScale (< 1e-6 parity vs 960 Hz Chaos Physics).
+    struct FWheelTrackWetGripSample
     {
-        double WetThreshold;
-        double StartSpeedMps;
-        double FullSpeedMps;
-        double MaxGripLoss;
+        double MuEffL          = 1.0; // Left wheel track mu ratio relative to plan baseline (incl. rubber + hydro)
+        double MuEffR          = 1.0; // Right wheel track mu ratio relative to plan baseline (incl. rubber + hydro)
+        double MuEffMean       = 1.0; // Mean L/R mu ratio relative to plan baseline
+        double MuEffMin        = 1.0; // Limiting wheel track mu ratio (min(L, R))
+        double HydroScaleL     = 1.0; // Left wheel NASA TN D-2056 hydroplane grip scale [0.18..1.0]
+        double HydroScaleR     = 1.0; // Right wheel NASA TN D-2056 hydroplane grip scale [0.18..1.0]
+        double HydroScaleMean  = 1.0; // Mean L/R hydroplane grip scale
+        double HydroScaleMin   = 1.0; // Limiting hydroplane grip scale
+        double WaterDepthMmL   = 0.0; // mm, left wheel standing/film water depth
+        double WaterDepthMmR   = 0.0; // mm, right wheel standing/film water depth
+        double MaxWaterDepthMm = 0.0; // mm, max(L, R) water depth
+        double WetnessL        = 0.0; // [0..1] left wheel surface wetness
+        double WetnessR        = 0.0; // [0..1] right wheel surface wetness
+        double MeanWetness     = 0.0; // [0..1] mean surface wetness
+        double DryLineMean     = 0.0; // [0..1] mean dynamic dry-line clearance
+        double SplitMuDelta    = 0.0; // Signed MuEffL - MuEffR (+ = left grips more than right)
+        double AbsSplitMu      = 0.0; // |MuEffL - MuEffR|
+        double WaterDragTotalN = 0.0; // N, 4-wheel hydrodynamic bow-wave drag estimate
+        bool   bAnyPuddle      = false;
     };
 
-    namespace HydroplaningCal
+    namespace WetGripCal
     {
-        inline constexpr FHydroplaningConfig Cfg = {
-            .WetThreshold  = 0.35,
-            .StartSpeedMps = 22.0,
-            .FullSpeedMps  = 75.0,
-            .MaxGripLoss   = 0.22
-        };
+        // [Calibrated] Legacy scalar-only standing-water proxy depth (mm) used ONLY when
+        // -TourBrakeMode=wet runs without a 2048x64 FTourWetnessSnapshot (matches TourBrakeSurface).
+        inline constexpr double LegacyStandingWaterProxyMm = 3.2;
+        // [Physical] Asymmetric driver wetness perception filter time constants (s):
+        // fast recognition when track gets wetter (1.2 s), cautious verification when drying (2.8 s).
+        inline constexpr double PerceptionTauWetS          = 1.2;
+        inline constexpr double PerceptionTauDryS          = 2.8;
+        // [Physical] Wet tire (Pirelli WHB) thermal flash onset (C) vs Dry Slick (132 C).
+        inline constexpr double WetCompoundFlashOnsetC     = 92.0;
+        // [Physical] Slip-angle envelope wet sqrt(mu_eff / mu_dry) lower clamp (0.68 = ~4.7 deg on slicks).
+        inline constexpr double WetSlipEnvelopeMinScale    = 0.68;
+        // [Tuned] Split-mu braking countersteer feedforward onset & gain.
+        inline constexpr double SplitMuOnsetDelta          = 0.08;
+        inline constexpr double SplitMuCountersteerGainRad = 0.14;
+        inline constexpr double SplitMuMaxSteerRad         = 0.06;
+        // [Tuned] Lattice split-mu penalty weight & wet painted-line edge margin widening (m).
+        inline constexpr double LatticeSplitMuPenaltyWeight = 0.35;
+        inline constexpr double WetEdgeMarginDryM           = 0.22;
+        inline constexpr double WetEdgeMarginFullWetM       = 0.68;
+        // [Physical] Heavy-spray wake racecraft headway & peek-out-of-spray constants.
+        inline constexpr double SprayWetOnset              = 0.15;
+        inline constexpr double SprayWetFull               = 0.85;
+        inline constexpr double SpraySpeedOnsetMps         = 20.0;
+        inline constexpr double SpraySpeedFullMps          = 65.0;
+        inline constexpr double SprayHeadwayAddMinS        = 0.10;
+        inline constexpr double SprayHeadwayAddMaxS        = 0.14;
+        inline constexpr double SprayTowStayAtten          = 0.85;
+        inline constexpr double SprayPeekCostBonus         = 0.22;
 
-        inline double ComputeGripScale(double SpeedMps, double WetFrac)
+        // Direct SSOT Wave 0 NASA TN D-2056 hydroplaning grip scale (< 1e-6 parity vs Physics).
+        inline double ComputeHydroplaneGripScale(
+            double SpeedMps,
+            double WaterDepthMm,
+            double PressureKPa,
+            double LoadN,
+            double NominalLoadN,
+            const TourWetPhysics::FTireWetDrainSpec& DrainSpec)
         {
-            const double ClampedWet = FMath::Clamp(WetFrac, 0.0, 1.0);
-            const double AbsV = FMath::Abs(SpeedMps);
-            if (ClampedWet <= Cfg.WetThreshold || AbsV <= Cfg.StartSpeedMps)
+            return TourWetPhysics::ComputeHydroplaneGripScale(
+                SpeedMps, WaterDepthMm, PressureKPa, LoadN, NominalLoadN,
+                DrainSpec.VoidFraction, DrainSpec.TreadDepthMm, DrainSpec.DrainThresholdMm);
+        }
+
+        // Exact compound surface mu ratio relative to mounted compound's dry baseline
+        // (mirrors TourTire::SurfaceMu(DryAsphalt, Wetness) / DryMu in UltraDrive.cpp:439).
+        inline double ComputeCompoundSurfaceMuRatio(double SurfaceWetness01, double DryMu, double WetMu)
+        {
+            if (SurfaceWetness01 <= 1.e-6 || DryMu <= 1.e-6)
+            {
                 return 1.0;
-            const double Hydro = FMath::SmoothStep(Cfg.StartSpeedMps, Cfg.FullSpeedMps, AbsV)
-                * FMath::Clamp((ClampedWet - Cfg.WetThreshold) / (1.0 - Cfg.WetThreshold), 0.0, 1.0);
-            return 1.0 - Cfg.MaxGripLoss * Hydro;
+            }
+            const double W = FMath::Clamp(SurfaceWetness01, 0.0, 1.0);
+            return FMath::Clamp(FMath::Lerp(DryMu, WetMu, W) / DryMu, 0.25, 1.15);
+        }
+
+        // Evaluate wheel-track wet grip & NASA TN D-2056 hydroplaning from pre-sampled L/R surface cells
+        // (avoids redundant SampleFast calls during fixed-point speed iteration & backward braking integration).
+        inline FWheelTrackWetGripSample EvaluateWheelTrackSamples(
+            const TourWetness::FSurfaceWetnessSample& SL,
+            const TourWetness::FSurfaceWetnessSample& SR,
+            double SpeedMps,
+            double DryMu,
+            double WetMu,
+            double NominalWheelLoadN,
+            double TireWidthM,
+            const TourWetPhysics::FTireWetDrainSpec& DrainSpec,
+            bool bPlanBakedWet = false,
+            double PressureKPa = -1.0,
+            double PerceivedWetnessOverride = -1.0,
+            bool bComputeWaterDrag = true)
+        {
+            FWheelTrackWetGripSample Out;
+            Out.WetnessL = SL.WetnessFrac;
+            Out.WetnessR = SR.WetnessFrac;
+            Out.MeanWetness = 0.5 * (SL.WetnessFrac + SR.WetnessFrac);
+            Out.WaterDepthMmL = SL.WaterFilmMm;
+            Out.WaterDepthMmR = SR.WaterFilmMm;
+            Out.MaxWaterDepthMm = FMath::Max(SL.WaterFilmMm, SR.WaterFilmMm);
+            Out.DryLineMean = 0.5 * (SL.DryLineFactor + SR.DryLineFactor);
+            Out.bAnyPuddle = SL.bIsPuddle || SR.bIsPuddle;
+
+            const double EffPressKPa = (PressureKPa > 50.0) ? PressureKPa : DrainSpec.NominalPressureKPa;
+            const double NomLoad = FMath::Max(500.0, NominalWheelLoadN);
+            Out.HydroScaleL = ComputeHydroplaneGripScale(SpeedMps, SL.WaterFilmMm, EffPressKPa, NomLoad, NomLoad, DrainSpec);
+            Out.HydroScaleR = ComputeHydroplaneGripScale(SpeedMps, SR.WaterFilmMm, EffPressKPa, NomLoad, NomLoad, DrainSpec);
+            Out.HydroScaleMean = 0.5 * (Out.HydroScaleL + Out.HydroScaleR);
+            Out.HydroScaleMin = FMath::Min(Out.HydroScaleL, Out.HydroScaleR);
+
+            // When PerceivedWetnessOverride >= 0 is supplied (60 Hz continuous weather transition filter),
+            // blend surface-wetness perception smoothly while keeping spatial L/R differences & puddles crisp.
+            const double EffWetL = (PerceivedWetnessOverride >= 0.0)
+                ? FMath::Clamp(PerceivedWetnessOverride + (SL.WetnessFrac - Out.MeanWetness), 0.0, 1.0)
+                : SL.WetnessFrac;
+            const double EffWetR = (PerceivedWetnessOverride >= 0.0)
+                ? FMath::Clamp(PerceivedWetnessOverride + (SR.WetnessFrac - Out.MeanWetness), 0.0, 1.0)
+                : SR.WetnessFrac;
+
+            const double PlanNorm = (bPlanBakedWet && DryMu > 1.e-6 && WetMu > 1.e-6)
+                ? FMath::Clamp(WetMu / DryMu, 0.25, 1.0)
+                : 1.0;
+            const double CompRatioL = ComputeCompoundSurfaceMuRatio(EffWetL, DryMu, WetMu) / PlanNorm;
+            const double CompRatioR = ComputeCompoundSurfaceMuRatio(EffWetR, DryMu, WetMu) / PlanNorm;
+
+            Out.MuEffL = FMath::Clamp(CompRatioL * SL.LocalMuScale * Out.HydroScaleL, 0.14, 1.25);
+            Out.MuEffR = FMath::Clamp(CompRatioR * SR.LocalMuScale * Out.HydroScaleR, 0.14, 1.25);
+            Out.MuEffMean = 0.5 * (Out.MuEffL + Out.MuEffR);
+            Out.MuEffMin = FMath::Min(Out.MuEffL, Out.MuEffR);
+            Out.SplitMuDelta = Out.MuEffL - Out.MuEffR;
+            Out.AbsSplitMu = FMath::Abs(Out.SplitMuDelta);
+
+            if (bComputeWaterDrag)
+            {
+                const double DragL = TourWetPhysics::EvaluateWaterDragN(SpeedMps, SL.WaterFilmMm, TireWidthM);
+                const double DragR = TourWetPhysics::EvaluateWaterDragN(SpeedMps, SR.WaterFilmMm, TireWidthM);
+                Out.WaterDragTotalN = 2.0 * (DragL + DragR); // 2 left wheels + 2 right wheels
+            }
+            return Out;
+        }
+
+        // Sample left and right wheel tracks (CenterLatM +/- HalfTrackM) from the 2048x64 lock-free
+        // FTrackWetnessFieldView and evaluate single-source TourWetPhysics hydroplaning + rubber inversion.
+        inline FWheelTrackWetGripSample SampleWheelTracks(
+            const TourWetness::FTrackWetnessFieldView& WetnessField,
+            double StationM,
+            double CenterLatM,
+            double HalfTrackM,
+            double HalfWidthM,
+            double SpeedMps,
+            double DryMu,
+            double WetMu,
+            double NominalWheelLoadN,
+            double TireWidthM,
+            const TourWetPhysics::FTireWetDrainSpec& DrainSpec,
+            bool bPlanBakedWet = false,
+            double PressureKPa = -1.0,
+            double PerceivedWetnessOverride = -1.0,
+            bool bComputeWaterDrag = true)
+        {
+            if (!WetnessField.IsWetActive())
+            {
+                return FWheelTrackWetGripSample{};
+            }
+            const double TrackOffM = FMath::Max(0.4, HalfTrackM);
+            const TourWetness::FSurfaceWetnessSample SL =
+                WetnessField.QuerySurfaceWetnessAndGrip(StationM, CenterLatM - TrackOffM, HalfWidthM);
+            const TourWetness::FSurfaceWetnessSample SR =
+                WetnessField.QuerySurfaceWetnessAndGrip(StationM, CenterLatM + TrackOffM, HalfWidthM);
+            return EvaluateWheelTrackSamples(
+                SL, SR, SpeedMps, DryMu, WetMu, NominalWheelLoadN, TireWidthM,
+                DrainSpec, bPlanBakedWet, PressureKPa, PerceivedWetnessOverride, bComputeWaterDrag);
         }
     }
 
@@ -457,6 +610,14 @@ namespace TourAI
         double LookaheadTimeS = 0.38;
         double MinLookaheadM = 7.5;
         double MaxLookaheadM = 30.0;
+        // Wave 2B: Mounted tire compound wet/hydroplaning SSOT parameters (zero UObject, pure POD).
+        TourWetPhysics::FTireWetDrainSpec WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick();
+        double DryMuBaseline = 1.58;
+        double WetMuBaseline = 0.78;
+        double NominalWheelLoadN = 3200.0;
+        double HotRearFlashOnsetC = 132.0;
+        bool bFullWetCompound = false;
+        bool bPlanBakedWet = false;
         bool bValid = false;
     };
 
@@ -497,6 +658,9 @@ namespace TourAI
 
         // Unified real-vehicle capability bundle (aero map, effective decel, 4-wheel geometry, lookahead).
         FAIVehicleCapabilityView VehicleCapability;
+
+        // Wave 2B: Read-only non-owning view over 2048x64 track wetness / dynamic dry-line field (0 heap alloc).
+        TourWetness::FTrackWetnessFieldView WetnessField;
 
         bool HasSamples() const { return Samples != nullptr && NumSamples >= 3 && TrackLengthM > 1.0; }
         bool HasTopology() const { return Topology != nullptr; }

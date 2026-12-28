@@ -3,7 +3,9 @@
 #include "../Audio/TourAudioComponent.h"
 #include "../Rendering/TourExhaustBackfire.h"
 #include "../Rendering/TourLookDev.h"
+#include "../Rendering/TourWeatherSubsystem.h"
 #include "../Track/TourTrack.h"
+#include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/TourContactSim.h"
@@ -120,6 +122,11 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
         Route = SessionOwner->Route;
         ActiveRaceMode = SessionOwner->ActiveRaceMode;
         Menu = SessionOwner->Menu;
+        ActiveAtmosphere = SessionOwner->ActiveAtmosphere;
+        SessionTireCompoundSetting = SessionOwner->SessionTireCompoundSetting;
+        ActiveTireCompound = SessionOwner->ActiveTireCompound;
+        SessionWeatherRate = SessionOwner->SessionWeatherRate;
+        SessionWeatherSeed = SessionOwner->SessionWeatherSeed;
     }
 
     FWorldDelegates::OnWorldPostActorTick.AddUObject(this, &ATourDriver::PoseWheels);
@@ -621,11 +628,35 @@ void ATourDriver::UpdateRaceSession(float Dt)
         }
     }
 
+    // Wave 2B: Snapshot read-only 2048x64 track wetness & dynamic dry-line field ONCE per multi-car tick
+    // so every car's FRacingDriver & BuildTrackPreviewView shares one lock-free zero-alloc view!
+    const TSharedPtr<const TourWetness::FTourWetnessSnapshot> RaceWetSnap =
+        IsValid(Circuit) ? Circuit->GetWetnessSnapshot() : nullptr;
+    TourWetness::FTrackWetnessFieldView RaceWetView;
+    if (RaceWetSnap.IsValid() && RaceWetSnap->IsWetActive())
+    {
+        RaceWetView.Snapshot = RaceWetSnap.Get();
+        RaceWetView.DefaultHalfWidthM = Route.HalfWidth * 0.01;
+        RaceWetView.GlobalRainIntensity = FMath::Clamp(double(RaceWetSnap->Env.RainRateMmPerHr) / 14.0, 0.0, 1.0);
+        RaceWetView.MeanTrackWetness = (Circuit->GetWetnessSim() != nullptr)
+            ? FMath::Clamp(double(Circuit->GetWetnessSim()->GetMeanSurfaceWetness()), 0.0, 1.0)
+            : FMath::Clamp(double(Instruments.Weather.TrackWetness), 0.0, 1.0);
+        if (const UWorld* WxWorld = GetWorld())
+        {
+            if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                RaceWetView.GlobalRainIntensity = FMath::Clamp(double(WxSub->GetVisualState().RainIntensity), 0.0, 1.0);
+            }
+        }
+        RaceWetView.bWetActive = true;
+    }
+
     const double AiEvalStartS = FPlatformTime::Seconds();
     for (int32 I = 0; I < RaceCars.Num(); ++I)
     {
         ATourDriver* Car = RaceCars[I].Get();
         if (!IsValid(Car) || !Car->Racer) continue;
+        Car->Racer->SetWetnessField(RaceWetView);
         if (bStartHold)
         {
             Car->Racer->ResetForStandingStart();
@@ -1494,7 +1525,12 @@ void ATourDriver::TickParticipantCar(float Dt)
     TourUltra::FContact Patches[4];
     double BeyondEdge[4] = {}, WheelKerb[4] = {};
     const double BodyKg = bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg;
-    const float Wetness = float((TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1. : 0.);
+    // Wave 2B: Pass read-only 2048x64 FTourWetnessSnapshot into Chaos FControls (zero binary bWetMode override).
+    const TSharedPtr<const TourWetness::FTourWetnessSnapshot> PartWetSnap =
+        IsValid(Circuit) ? Circuit->GetWetnessSnapshot() : nullptr;
+    const bool bPartWetSnapActive = PartWetSnap.IsValid() && PartWetSnap->IsWetActive();
+    const bool bPartLegacyWetFallback = !bPartWetSnapActive && TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode;
+    const float Wetness = bPartLegacyWetFallback ? 1.f : 0.f;
     const bool bInMultiCarRace = (SessionOwner && SessionOwner->GetRaceCarCount() > 1) || RaceCars.Num() > 1;
     const double ActiveDraft = (!bStartHold && Racer && bInMultiCarRace) ? Racer->GetActiveAeroDraft() : 0.;
     TireState.AeroDraft = ActiveDraft;
@@ -1505,6 +1541,8 @@ void ATourDriver::TickParticipantCar(float Dt)
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bShiftActive)
         : 0;
     TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, AiRecoveryShift};
+    ParticipantControls.WetnessSnapshot = bPartWetSnapActive ? PartWetSnap : nullptr;
+    ParticipantControls.bLegacyWetnessOverride = bPartLegacyWetFallback;
     auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })

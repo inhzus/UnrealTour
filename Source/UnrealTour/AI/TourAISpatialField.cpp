@@ -390,6 +390,23 @@ double FTourAISpatialField::ComputeWakeFactor(
     return FMath::Clamp(LongWake * LatOverlap, 0.0, 1.0);
 }
 
+double FTourAISpatialField::ComputeSprayFactor(
+    double DraftFactor,
+    double LeadWetness01,
+    double LeadSpeedMps)
+{
+    const double ClampedDraft = FMath::Clamp(DraftFactor, 0.0, 1.0);
+    if (ClampedDraft <= 1.e-4
+        || LeadWetness01 <= WetGripCal::SprayWetOnset
+        || LeadSpeedMps <= WetGripCal::SpraySpeedOnsetMps)
+    {
+        return 0.0;
+    }
+    const double WetW = SmoothStepRange(WetGripCal::SprayWetOnset, WetGripCal::SprayWetFull, LeadWetness01);
+    const double SpeedW = SmoothStepRange(WetGripCal::SpraySpeedOnsetMps, WetGripCal::SpraySpeedFullMps, LeadSpeedMps);
+    return FMath::Clamp(ClampedDraft * WetW * SpeedW, 0.0, 1.0);
+}
+
 double FTourAISpatialField::ComputeMaxWakeDraft(
     const FCarKinematicInput& Ego,
     const FCarKinematicInput* AllCars,

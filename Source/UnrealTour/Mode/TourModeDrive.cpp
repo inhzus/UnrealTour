@@ -2,10 +2,13 @@
 #include "../TourDisplay.h"
 #include "../Audio/TourAudioComponent.h"
 #include "../Rendering/TourExhaustBackfire.h"
+#include "../Rendering/TourWeatherSubsystem.h"
 #include "TourModeInternal.h"
 #include "../AI/TourAISpatialField.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Track/CircuitLayout.h"
+#include "../Track/TourTrack.h"
+#include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourSuspension.h"
 #include "../Vehicle/Physics/TourBrakeHardware.h"
@@ -13,6 +16,7 @@
 #include "../Vehicle/Physics/TourContactSim.h"
 #include "../Vehicle/Physics/TourSteering.h"
 #include "../Vehicle/Physics/TourVehicle.h"
+#include "../Vehicle/Physics/TourWetPhysics.h"
 #include "Camera/CameraComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
@@ -977,12 +981,36 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         DriverIdentity.CarIndex,
         DriverIdentity.DriverDNA);
     const auto& Layout = Body->Layout();
+    // Wave 2B: Snapshot lock-free 2048x64 track wetness & dynamic dry-line field ONCE per tick (0 heap alloc).
+    const TSharedPtr<const TourWetness::FTourWetnessSnapshot> ActiveWetSnap =
+        IsValid(Circuit) ? Circuit->GetWetnessSnapshot() : nullptr;
+    const bool bLiveWetSnap = ActiveWetSnap.IsValid() && ActiveWetSnap->IsWetActive();
+    TourWetness::FTrackWetnessFieldView LiveWetView;
+    if (bLiveWetSnap)
+    {
+        LiveWetView.Snapshot = ActiveWetSnap.Get();
+        LiveWetView.DefaultHalfWidthM = Route.HalfWidth * 0.01;
+        LiveWetView.GlobalRainIntensity = FMath::Clamp(double(ActiveWetSnap->Env.RainRateMmPerHr) / 14.0, 0.0, 1.0);
+        LiveWetView.MeanTrackWetness = (Circuit->GetWetnessSim() != nullptr)
+            ? FMath::Clamp(double(Circuit->GetWetnessSim()->GetMeanSurfaceWetness()), 0.0, 1.0)
+            : FMath::Clamp(double(Instruments.Weather.TrackWetness), 0.0, 1.0);
+        if (const UWorld* WxWorld = GetWorld())
+        {
+            if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                LiveWetView.GlobalRainIntensity = FMath::Clamp(double(WxSub->GetVisualState().RainIntensity), 0.0, 1.0);
+            }
+        }
+        LiveWetView.bWetActive = true;
+    }
+
     int32 PrimaryAiRecoveryShift = 0;
     TourAI::FAIRecoveryOutput PrimaryAiRecOut;
     // Aim from the rear axle at a point ahead on the road. Both drivers
     // feed normalized controls through the same filter and tires as a gamepad.
     if (Racer && bStartHold)
     {
+        Racer->SetWetnessField(LiveWetView);
         const TourStart::ETourStartPhase RevPhase = StartState.IsHoldActive()
             ? StartState.Phase : TourStart::ETourStartPhase::AllRedHold;
         Input = 0.f;
@@ -995,6 +1023,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
     else if (Racer)
     {
+        Racer->SetWetnessField(LiveWetView);
         if (bUltra && !bGT3)
         {
             Racer->Car.AvailableDCWatts = Battery.AvailableW(Dt);
@@ -1015,6 +1044,44 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
                 RecoverAiCarToTrack();
                 return;
             }
+        }
+        // Wave 2B: Solo Wet AI runs emergent wet-line & Dynamic Dry-Line Lattice selection when bLiveWetSnap;
+        // Solo Dry (!bLiveWetSnap) skips EvaluateRacecraft completely for bit-identical +0.000 s dry baseline!
+        if (bLiveWetSnap && bAutoDrive && !bStraight && RaceCars.Num() <= 1 && Route.Length > 100.0)
+        {
+            const double TrackLengthM = Route.Length * 0.01;
+            const double PlanLatM = Racer->SamplePlannedLateralOffsetM(Road.Edge);
+            const double HalfWM = Racer->SampleHalfWidthM(Road.Edge);
+            double UpcomingK = 0.0;
+            for (double DistM : {0., 25., 55., 85.})
+            {
+                const double K = Racer->SampleSignedCurvatureAhead(Road.Edge, DistM);
+                if (FMath::Abs(K) > FMath::Abs(UpcomingK)) UpcomingK = K;
+            }
+            const FVector2D RoadRight(-Road.Tangent.Y, Road.Tangent.X);
+            TourRace::FCarTrackState SoloState;
+            SoloState.CarIndex = DriverIdentity.CarIndex;
+            SoloState.StationM = Road.Along * 0.01;
+            SoloState.LateralM = ((FVector2D(Position) - Road.Point) | RoadRight) * 0.01;
+            SoloState.SpeedMps = Velocity.Size2D();
+            SoloState.HalfWidthM = Racer->Car.HalfWidth;
+            SoloState.HalfLengthM = 0.5 * (Racer->Car.FrontOverhangM + Racer->Car.RearOverhangM);
+            SoloState.FrontOverhangM = Racer->Car.FrontOverhangM;
+            SoloState.RearOverhangM = Racer->Car.RearOverhangM;
+            SoloState.LapCount = Lap.Count;
+            SoloState.LapProgressM = Lap.Progress * 0.01;
+            SoloState.TotalProgressM = Lap.Count * TrackLengthM + SoloState.LapProgressM;
+            SoloState.RaceElapsedS = Time;
+            SoloState.bHighDifficulty = (Racer->Difficulty == TourDrive::EAIDifficulty::High);
+            SoloState.DifficultyTier = uint8(Racer->Difficulty);
+            TArray<TourRace::FCarTrackState> SoloCars;
+            SoloCars.Add(SoloState);
+            const TourAI::FTrackPreviewView SoloPreview = Racer->BuildTrackPreviewView(
+                TrackLengthM, HalfWM, PlanLatM, UpcomingK, SoloState.SpeedMps);
+            const TourRace::FRacecraftDecision SoloDecision = TourRace::EvaluateRacecraft(
+                SoloState, SoloCars, TrackLengthM, HalfWM, PlanLatM, UpcomingK,
+                Racer->PersonalityProfile, Dt, RacecraftMemory, &SoloPreview, &Racer->DriverDNA);
+            Racer->SetRacecraftInput(SoloDecision.DriverInput);
         }
         Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
@@ -1347,7 +1414,11 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     // battery. Presentation consumes the last completed physics snapshot.
     // Circuit Ultra always runs on the Chaos substep solver so centerline and
     // edge/kerb contact use the same suspension and tire integration.
-    const float Wetness = float((TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1. : 0.);
+    // Wave 2B: Pass read-only 2048x64 FTourWetnessSnapshot into Chaos FControls (eliminating legacy
+    // binary bWetMode ? 1 : 0 scalar override). Preserve legacy fallback ONLY when no snapshot is active
+    // AND explicit legacy -TourBrakeMode=wet is enabled.
+    const bool bLegacyWetFallback = !bLiveWetSnap && TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode;
+    const float Wetness = bLegacyWetFallback ? 1.f : 0.f;
     int32 ManualShift = PrimaryAiRecoveryShift;
     if (bGT3 && Live && !bMenuBlocking && !bAutoDrive)
     {
@@ -1401,6 +1472,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bPrimaryShiftActive)
         : 0;
     TourContact::FControls PrimaryControls{Pedal, Brake, Steer, GripScale, Wetness, ManualShift};
+    PrimaryControls.WetnessSnapshot = bLiveWetSnap ? ActiveWetSnap : nullptr;
+    PrimaryControls.bLegacyWetnessOverride = bLegacyWetFallback;
     auto ApplyPrimaryAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })
@@ -1639,9 +1712,32 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             for (const auto& Tire : Powertrain.Wheel)
                 MeanThermalWearScale += FMath::Clamp((FMath::IsFinite(Tire.MuScale) && Tire.MuScale > 0.) ? Tire.MuScale : 1., 0.35, 1.15);
             MeanThermalWearScale *= 0.25;
-            const bool bCueWet = TireState.BrakeControllerConfig.bWetMode;
-            const double CueBaseMu = bCueWet ? TireState.Compound.WetMu : TireState.Compound.DryMu;
-            const double CueHydroScale = TourAI::HydroplaningCal::ComputeGripScale(Velocity.Size2D(), bCueWet ? 1.0 : 0.0);
+            double CueBaseMu = TireState.Compound.DryMu;
+            double CueHydroScale = 1.0;
+            const double CueNomLoadN = FMath::Max(500.0, TireState.Compound.LoadRefN);
+            if (bLiveWetSnap)
+            {
+                const FVector2D CueRoadRight(-Road.Tangent.Y, Road.Tangent.X);
+                const double CueLatM = ((FVector2D(Position) - Road.Point) | CueRoadRight) * 0.01;
+                const double CueHalfWM = Route.HalfWidthAtEdge(Road.Edge) * 0.01;
+                const TourWetness::FSurfaceWetnessSample CueWet = LiveWetView.QuerySurfaceWetnessAndGrip(
+                    Road.Along * 0.01, CueLatM, CueHalfWM);
+                CueBaseMu = FMath::Lerp(TireState.Compound.DryMu, TireState.Compound.WetMu, CueWet.WetnessFrac)
+                    * CueWet.LocalMuScale;
+                CueHydroScale = TourWetPhysics::ComputeHydroplaneGripScale(
+                    Velocity.Size2D(), CueWet.WaterFilmMm, TireState.Compound.WetDrainSpec.NominalPressureKPa,
+                    CueNomLoadN, CueNomLoadN, TireState.Compound.WetDrainSpec.VoidFraction,
+                    TireState.Compound.WetDrainSpec.TreadDepthMm, TireState.Compound.WetDrainSpec.DrainThresholdMm);
+            }
+            else if (TireState.BrakeControllerConfig.bWetMode)
+            {
+                CueBaseMu = TireState.Compound.WetMu;
+                CueHydroScale = TourWetPhysics::ComputeHydroplaneGripScale(
+                    Velocity.Size2D(), TourAI::WetGripCal::LegacyStandingWaterProxyMm,
+                    TireState.Compound.WetDrainSpec.NominalPressureKPa, CueNomLoadN, CueNomLoadN,
+                    TireState.Compound.WetDrainSpec.VoidFraction, TireState.Compound.WetDrainSpec.TreadDepthMm,
+                    TireState.Compound.WetDrainSpec.DrainThresholdMm);
+            }
             const double SurfaceThermalMu = CueBaseMu * GripScale * CueHydroScale * MeanThermalWearScale;
             const double Grip = SurfaceThermalMu * 9.81;
             // Pillar 3: true net longitudinal acceleration (m/s^2) including aero drag, rolling resistance,

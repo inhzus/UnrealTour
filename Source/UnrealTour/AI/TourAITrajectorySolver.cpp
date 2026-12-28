@@ -209,7 +209,8 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     if (N < 3 || Line.Length <= 1.0 || Line.Stations.Num() < N + 1)
         return Out;
 
-    if (!Input.bUseTrackCenterlineLat
+    const bool bWetFieldActive = (Input.WetnessField != nullptr && Input.WetnessField->IsWetActive());
+    if (!bWetFieldActive && !Input.bUseTrackCenterlineLat
         && FMath::Abs(Input.CurrentOffsetM) < 0.20 && FMath::Abs(Input.TargetOffsetM) < 0.20)
         return Out;
 
@@ -243,11 +244,22 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
     // 1. Sample 31 displaced 2D points across adaptive kinematic lookahead [0, D_look(v)] ahead of HereAlongM
     //    (strictly stack-allocated, 0 heap alloc). D_look(v) = clamp(1.35 * v^2 / (2 * a_brk_eff), 180, 380) m
-    //    automatically adapts stride across the fixed 31-sample array for 290+ kph GT3 tow & 350+ kph braking.
+    //    automatically adapts stride across the fixed 31-sample array for 290+ kph GT3 tow, wet/puddle braking & 350+ kph braking.
     //    When bUseTrackCenterlineLat is true, build the exact parallel corridor along TargetTrackLateralM
     //    so turn-in swings of the optimal racing line never distort the displaced corner arc.
     const TourBrakePlanner::FDecelBreakdown StraightDecel = TourBrakePlanner::DecelAtSpeed(BrakeEnv, SafeSpeed, 1.0);
-    const double AdaptiveLookaheadM = ComputeAdaptiveBrakeLookaheadM(SafeSpeed, StraightDecel.DecelMps2);
+    double EffLookDecelMps2 = StraightDecel.DecelMps2;
+    if (bWetFieldActive)
+    {
+        const double EstInitLatM = Input.bUseTrackCenterlineLat ? Input.TargetTrackLateralM : Input.CurrentOffsetM;
+        const FWheelTrackWetGripSample InitWet = WetGripCal::SampleWheelTracks(
+            *Input.WetnessField, Input.HereAlongM, EstInitLatM, Input.HalfTrackM, Line.HalfWidth * 0.01,
+            SafeSpeed, Input.DryMuBaseline, Input.WetMuBaseline, Input.NominalWheelLoadN, Input.TireWidthM,
+            Input.WetDrainSpec, Input.bPlanBakedWet, -1.0, Input.PerceivedWetness);
+        const double InitWetScale = FMath::Clamp(InitWet.MuEffMean - 0.25 * InitWet.AbsSplitMu, 0.22, 1.0);
+        EffLookDecelMps2 = FMath::Max(3.5, StraightDecel.DecelMps2 * InitWetScale);
+    }
+    const double AdaptiveLookaheadM = ComputeAdaptiveBrakeLookaheadM(SafeSpeed, EffLookDecelMps2);
     const double AdaptiveStepM = AdaptiveLookaheadM / double(MaxDisplacedArcSamples - 1);
 
     TStaticArray<FVector2D, MaxDisplacedArcSamples> DispPts;
@@ -256,6 +268,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> AppliedOff;
     TStaticArray<double, MaxDisplacedArcSamples> GradeRad;
     TStaticArray<double, MaxDisplacedArcSamples> SampleVertK;
+    TStaticArray<double, MaxDisplacedArcSamples> SampleStationM;
+    TStaticArray<double, MaxDisplacedArcSamples> SampleCenterLatM;
+    TStaticArray<double, MaxDisplacedArcSamples> SampleHalfWM;
 
     const double TransitionRatePerM = FMath::Clamp(Input.BlendRateMps / SafeSpeed, 0.02, PhysConst.MildRatio);
     // Compute a single smooth corridor edge margin from peak upcoming curvature so LegalOff[I]
@@ -307,6 +322,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double Grade = FMath::Lerp(Plan.Samples[Edge].Grade, Plan.Samples[NextEdge].Grade, Alpha);
         GradeRad[I] = FMath::Clamp(FMath::Atan(Grade), -0.52, 0.52);
         SampleVertK[I] = FMath::Lerp(Plan.Samples[Edge].VerticalCurvInvM, Plan.Samples[NextEdge].VerticalCurvInvM, Alpha);
+        SampleStationM[I] = SampleAlongM;
+        SampleCenterLatM[I] = PlanLat + LegalOff;
+        SampleHalfWM[I] = HalfW;
     }
 
     // 2. Compute exact discrete displaced-path curvature K_eff[I] and displaced corner speed ceiling V_lim[I].
@@ -314,6 +332,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> AbsKEff;
     TStaticArray<double, MaxDisplacedArcSamples> SegLenM;
     TStaticArray<double, MaxDisplacedArcSamples> VLim;
+    TStaticArray<TourWetness::FSurfaceWetnessSample, MaxDisplacedArcSamples> NodeSL;
+    TStaticArray<TourWetness::FSurfaceWetnessSample, MaxDisplacedArcSamples> NodeSR;
+    TStaticArray<FWheelTrackWetGripSample, MaxDisplacedArcSamples> NodeWetCache;
 
     double PeakAbsK = 0.0;
     double MinApexV = PhysConst.LargeSpeedMps;
@@ -490,6 +511,92 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 MinApexV = FMath::Min(MinApexV, LocalLimit);
             }
         }
+        // Wave 2B: 31-point (s,d) wet & standing-water puddle cornering + aquaplaning speed limits
+        // sampling BOTH left/right wheel tracks (d +/- HalfTrackM) ONCE per node via SSOT TourWetPhysics
+        // and applying exact closed-form coupled aero-downforce wet cornering speed scaling (0 iterations!).
+        if (bWetFieldActive)
+        {
+            const double TrackOffM = FMath::Max(0.4, Input.HalfTrackM);
+            NodeSL[I] = Input.WetnessField->QuerySurfaceWetnessAndGrip(
+                SampleStationM[I], SampleCenterLatM[I] - TrackOffM, SampleHalfWM[I]);
+            NodeSR[I] = Input.WetnessField->QuerySurfaceWetnessAndGrip(
+                SampleStationM[I], SampleCenterLatM[I] + TrackOffM, SampleHalfWM[I]);
+
+            const double RefNodeV = FMath::Min(LocalLimit, OptSpeed[I]);
+            const double AeroDownN = 0.5 * CornerEnv.AirDensity * CornerEnv.BaseClA * EffDownforceUse * RefNodeV * RefNodeV;
+            const double AeroLoadFrac = FMath::Clamp(AeroDownN / FMath::Max(100.0, Mass * Gravity + AeroDownN), 0.0, 0.65);
+
+            double EvalNodeV = FMath::Max(10.0, RefNodeV);
+            const bool bNodeHasPuddleWater = (FMath::Max(NodeSL[I].WaterFilmMm, NodeSR[I].WaterFilmMm) > Input.WetDrainSpec.DrainThresholdMm);
+            const int32 MaxWetIters = (EffAbsK > PhysConst.CurvStraightInvM && bNodeHasPuddleWater) ? 2 : 1;
+            FWheelTrackWetGripSample WetNode;
+            double EffWetMu = 1.0;
+            for (int32 WetIter = 0; WetIter < MaxWetIters; ++WetIter)
+            {
+                WetNode = WetGripCal::EvaluateWheelTrackSamples(
+                    NodeSL[I], NodeSR[I], EvalNodeV, Input.DryMuBaseline, Input.WetMuBaseline,
+                    Input.NominalWheelLoadN, Input.TireWidthM, Input.WetDrainSpec,
+                    Input.bPlanBakedWet, -1.0, -1.0, /*bComputeWaterDrag=*/false);
+                EffWetMu = FMath::Clamp(WetNode.MuEffMean - 0.30 * WetNode.AbsSplitMu, 0.14, 1.15);
+                if (EffAbsK > PhysConst.CurvStraightInvM)
+                {
+                    const double MuClamped = FMath::Min(1.0, EffWetMu);
+                    const double CoupledSq = (MuClamped * (1.0 - AeroLoadFrac)) / FMath::Max(0.20, 1.0 - MuClamped * AeroLoadFrac);
+                    EvalNodeV = FMath::Max(8.0, RefNodeV * FMath::Sqrt(FMath::Clamp(CoupledSq, 0.14, 1.0)));
+                }
+            }
+            NodeWetCache[I] = WetNode;
+            if (EffAbsK > PhysConst.CurvStraightInvM && EffWetMu < 0.995)
+            {
+                // Exact closed-form coupled aero-downforce scaling: preserves 100% of 3D camber/banking
+                // baked into OptSpeed[I] while capturing V^2 aero downforce loss on 220+ kph bends (130R, Pouhon, Stowe)
+                // plus physical wet-tire transient relaxation reserve (3.5% speed / ~7% ay reserve in heavy rain).
+                const double MuClamped = FMath::Min(1.0, EffWetMu);
+                const double CoupledSq = (MuClamped * (1.0 - AeroLoadFrac)) / FMath::Max(0.20, 1.0 - MuClamped * AeroLoadFrac);
+                const double WetCornerReserve = FMath::Lerp(1.0, 0.962, SmoothStepRange(0.20, 0.75, WetNode.MeanWetness));
+                const double WetCornerV = FMath::Max(
+                    PhysConst.MinCornerSpeedMps,
+                    RefNodeV * FMath::Sqrt(FMath::Clamp(CoupledSq, 0.14, 1.0)) * WetCornerReserve);
+                if (WetCornerV < LocalLimit)
+                {
+                    LocalLimit = WetCornerV;
+                    if (WetCornerV < OptSpeed[I] - 0.05)
+                    {
+                        bHasTighterArcAhead = true;
+                        MinApexV = FMath::Min(MinApexV, LocalLimit);
+                    }
+                }
+            }
+            // Standing-water puddle straight/curved hydroplane guard: prevent entering deep puddles above
+            // NASA TN D-2056 critical hydroplaning speed V_p (smoothly activates when depth > DrainThreshold).
+            if (WetNode.MaxWaterDepthMm > Input.WetDrainSpec.DrainThresholdMm + 0.10)
+            {
+                const double VCritMps = TourWetPhysics::ComputeCriticalHydroplaneSpeedMps(
+                    Input.WetDrainSpec.NominalPressureKPa, Input.NominalWheelLoadN, Input.NominalWheelLoadN,
+                    Input.WetDrainSpec.VoidFraction, Input.WetDrainSpec.TreadDepthMm);
+                const double ExcessMm = WetNode.MaxWaterDepthMm - Input.WetDrainSpec.DrainThresholdMm;
+                const double DepthSeverity = SmoothStepRange(0.10, 2.20, ExcessMm);
+                const double CurvedPuddleTrim = (EffAbsK > 0.0038) ? 0.92 : 1.0;
+                const double PuddleMaxRatio = FMath::Lerp(1.18, 0.88, DepthSeverity) * CurvedPuddleTrim;
+                const double PuddleSpeedCapMps = FMath::Max(16.0, VCritMps * PuddleMaxRatio);
+                if (PuddleSpeedCapMps < LocalLimit)
+                {
+                    LocalLimit = PuddleSpeedCapMps;
+                    if (PuddleSpeedCapMps < OptSpeed[I] - 0.05)
+                    {
+                        bHasTighterArcAhead = true;
+                        MinApexV = FMath::Min(MinApexV, LocalLimit);
+                    }
+                }
+            }
+            // Even when local corner speed equals OptSpeed[I], reduced wet braking capacity on an
+            // approaching braking zone requires running the backward integration pass!
+            if (EffWetMu < 0.98 && I > 0 && OptSpeed[I] < OptSpeed[0] - 0.5)
+            {
+                bHasTighterArcAhead = true;
+                LocalLimit = FMath::Min(LocalLimit, OptSpeed[I]);
+            }
+        }
         VLim[I] = LocalLimit;
 
         if (I + 1 < MaxDisplacedArcSamples)
@@ -519,10 +626,36 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double GradDeg = FMath::RadiansToDegrees(Slope);
 
         const TourBrakePlanner::FDecelBreakdown Dec = TourBrakePlanner::DecelAtSpeed(BrakeEnv, VNext, 1.0, 1.0, GradDeg);
-        const double AeroRollN = Dec.DragN + FMath::Max(0.0, BrakeEnv.Crr) * (Dec.FrontLoadN + Dec.RearLoadN);
-        const double TireBrakeN = FMath::Max(0.0, Dec.TotalN - AeroRollN);
+        double AeroRollN = Dec.DragN + FMath::Max(0.0, BrakeEnv.Crr) * (Dec.FrontLoadN + Dec.RearLoadN);
+        double TireBrakeN = FMath::Max(0.0, Dec.TotalN - AeroRollN);
+        double MaxLatMps2 = FMath::Max(0.5, TourBrakePlanner::LateralAccelG(BrakeLatEnv, VNext, 1.0) * Gravity);
 
-        const double MaxLatMps2 = FMath::Max(0.5, TourBrakePlanner::LateralAccelG(BrakeLatEnv, VNext, 1.0) * Gravity);
+        if (bWetFieldActive)
+        {
+            // Reuse cached spatial NodeSL[I]/NodeSR[I] (0 extra SampleFast calls!) and only re-evaluate
+            // hydroplaning when standing water exceeds DrainThresholdMm (below threshold HydroScale == 1.0).
+            const double VBrakeEval = FMath::Max(10.0,
+                FMath::Max(VNext, 0.5 * (VNext + FMath::Min(SafeSpeed, OptSpeed[I]))));
+            const bool bSegHasStandingWater = (NodeWetCache[I].MaxWaterDepthMm > Input.WetDrainSpec.DrainThresholdMm);
+            const FWheelTrackWetGripSample SegWet = bSegHasStandingWater
+                ? WetGripCal::EvaluateWheelTrackSamples(
+                    NodeSL[I], NodeSR[I], VBrakeEval, Input.DryMuBaseline, Input.WetMuBaseline,
+                    Input.NominalWheelLoadN, Input.TireWidthM, Input.WetDrainSpec,
+                    Input.bPlanBakedWet, -1.0, -1.0, /*bComputeWaterDrag=*/true)
+                : NodeWetCache[I];
+            // Penalize split-mu braking asymmetry (|mu_L - mu_R|) & wet ABS modulation margin so braking
+            // points shift cleanly earlier before puddles & rain transitions!
+            const double WetBrakeMargin = FMath::Lerp(1.0, 0.925, SmoothStepRange(0.15, 0.65, SegWet.MeanWetness));
+            const double SegBrakeMuScale = FMath::Clamp((SegWet.MuEffMean - 0.35 * SegWet.AbsSplitMu) * WetBrakeMargin, 0.14, 1.15);
+            const double SegLatMuScale = FMath::Clamp(SegWet.MuEffMean - 0.25 * SegWet.AbsSplitMu, 0.14, 1.15);
+            TireBrakeN *= SegBrakeMuScale;
+            MaxLatMps2 = FMath::Max(0.5, MaxLatMps2 * SegLatMuScale);
+            AeroRollN += bSegHasStandingWater
+                ? SegWet.WaterDragTotalN
+                : (2.0 * (TourWetPhysics::EvaluateWaterDragN(VBrakeEval, NodeSL[I].WaterFilmMm, Input.TireWidthM)
+                    + TourWetPhysics::EvaluateWaterDragN(VBrakeEval, NodeSR[I].WaterFilmMm, Input.TireWidthM)));
+        }
+
         const double RLat = FMath::Clamp((VNext * VNext * KMid) / MaxLatMps2, 0.0, 1.0);
         const double LongShare = FMath::Pow(FMath::Max(0.0, 1.0 - RLat * RLat), TrailExp);
         const double GradeAccel = Gravity * FMath::Sin(Slope);

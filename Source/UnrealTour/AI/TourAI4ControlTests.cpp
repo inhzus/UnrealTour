@@ -12,7 +12,9 @@
 #include "../TourRacingDriver.h"
 #include "../TourSettings.h"
 #include "../Track/TourTrackRegistry.h"
+#include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourVehicleRegistry.h"
+#include "../Vehicle/Physics/TourWetPhysics.h"
 #include "../Vehicle/Physics/UltraDrive.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
@@ -4848,9 +4850,14 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             const double ExpectedWetRatio = ExpectedWetMu / TourBrakeGrip::FCompoundSpec::WetIntermediate().DryMu; // 1.20/1.32
             const double ExpectedBrakeMu = Gt3WetState.TireMF62Front.PDx1 * ExpectedWetRatio;
 
-            const double HydroDry   = HydroplaningCal::ComputeGripScale(75.0, 0.0);
-            const double HydroLowV  = HydroplaningCal::ComputeGripScale(20.0, 1.0);
-            const double HydroHighV = HydroplaningCal::ComputeGripScale(75.0, 1.0);
+            const double NomLoadN = Gt3WetEnv.LoadRefN;
+            const double ProxyDepthMm = WetGripCal::LegacyStandingWaterProxyMm;
+            const double HydroDry   = WetGripCal::ComputeHydroplaneGripScale(75.0, 0.0, Gt3WetEnv.WetDrainSpec.NominalPressureKPa, NomLoadN, NomLoadN, Gt3WetEnv.WetDrainSpec);
+            const double HydroLowV  = WetGripCal::ComputeHydroplaneGripScale(20.0, ProxyDepthMm, Gt3WetEnv.WetDrainSpec.NominalPressureKPa, NomLoadN, NomLoadN, Gt3WetEnv.WetDrainSpec);
+            const double HydroHighV = WetGripCal::ComputeHydroplaneGripScale(75.0, ProxyDepthMm, Gt3WetEnv.WetDrainSpec.NominalPressureKPa, NomLoadN, NomLoadN, Gt3WetEnv.WetDrainSpec);
+            const double HydroPhys  = TourWetPhysics::ComputeHydroplaneGripScale(
+                75.0, ProxyDepthMm, Gt3WetEnv.WetDrainSpec.NominalPressureKPa, NomLoadN, NomLoadN,
+                Gt3WetEnv.WetDrainSpec.VoidFraction, Gt3WetEnv.WetDrainSpec.TreadDepthMm, Gt3WetEnv.WetDrainSpec.DrainThresholdMm);
 
             TourDrive::FRacingDriver Gt3WetDrv;
             Gt3WetDrv.Plan(SilverRoad, Gt3WetEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
@@ -4864,21 +4871,22 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     MinWetHighSpeedKph = FMath::Min(MinWetHighSpeedKph, Gt3WetDrv.Speed[K] * 3.6);
                 }
             }
-            // Verify Wet effective brake decel at 75 m/s includes hydroplaning attenuation vs 20 m/s.
+            // Verify Wet effective & peak brake decel at 75 m/s includes SSOT NASA hydroplaning attenuation vs dry.
             const double WetDecelLowV  = Gt3WetDrv.BuildCapabilityView(20.0).EffectiveBrakeDecelMps2;
             const double WetDecelHighV = Gt3WetDrv.BuildCapabilityView(75.0).EffectiveBrakeDecelMps2;
             const double DryDecelHighV = Gt3HighDrv.BuildCapabilityView(75.0).EffectiveBrakeDecelMps2;
 
-            TestTrue(FString::Printf(TEXT("AI43-W2E: WetMu(GT3=%.3f, SU7=%.3f vs %.3f) BrkMu=%.3f vs %.3f Hydro(dry=%.2f lowV=%.2f hiV=%.2f) corner(wet=%.1f<dry=%.1f) decelHiV(wet=%.1f<dry=%.1f, lowV=%.1f)"),
+            TestTrue(FString::Printf(TEXT("AI43-W2E: WetMu(GT3=%.3f, SU7=%.3f vs %.3f) BrkMu=%.3f vs %.3f Hydro(dry=%.2f lowV=%.2f hiV=%.4f vs phys=%.4f) corner(wet=%.1f<dry=%.1f) decelHiV(wet=%.1f<dry=%.1f, lowV=%.1f)"),
                 Gt3WetEnv.Grip, Su7WetEnv.Grip, ExpectedWetMu, Gt3WetEnv.BrakeMu, ExpectedBrakeMu,
-                HydroDry, HydroLowV, HydroHighV, MinWetHighSpeedKph, MinDryHighSpeedKph,
+                HydroDry, HydroLowV, HydroHighV, HydroPhys, MinWetHighSpeedKph, MinDryHighSpeedKph,
                 WetDecelHighV, DryDecelHighV, WetDecelLowV),
                 FMath::IsNearlyEqual(Gt3WetEnv.Grip, ExpectedWetMu, 1e-4)
                 && FMath::IsNearlyEqual(Su7WetEnv.Grip, ExpectedWetMu, 1e-4)
                 && FMath::IsNearlyEqual(Gt3WetEnv.BrakeMu, ExpectedBrakeMu, 1e-4)
                 && FMath::IsNearlyEqual(HydroDry, 1.0, 1e-6)
                 && FMath::IsNearlyEqual(HydroLowV, 1.0, 1e-6)
-                && FMath::IsNearlyEqual(HydroHighV, 0.78, 1e-4)
+                && FMath::Abs(HydroHighV - HydroPhys) < 1e-6
+                && HydroHighV < 0.85
                 && Gt3WetEnv.bWetMode && Gt3WetEnv.Wetness > 0.99
                 && MinWetHighSpeedKph < MinDryHighSpeedKph - 5.0
                 && WetDecelHighV < DryDecelHighV * 0.85);
@@ -5728,6 +5736,662 @@ bool FTourAI4ControlTests::RunTest(const FString&)
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),
         ElapsedMs < 4000.0);
 
+    return !HasAnyErrors();
+}
+
+// =============================================================================
+// Rain & Wet-Track Wave 2B Pure-Math Deterministic Proofs (WET-U1 .. WET-U6)
+// Zero-world, millisecond-latency verification across all 4 FIA circuits:
+//   WET-U1: Dry (bWetActive=false) 0.000000 bit-identical across all 4 circuits
+//   WET-U2: SSOT NASA TN D-2056 hydroplaning parity (< 1e-6 vs Physics) & P0-1 scaling
+//   WET-U3: Wet rubber inversion avoidance (>= 1.0 m) -> Dynamic Dry-Line convergence (< 3 s, jitter < 0.10 m)
+//   WET-U4: 380 m puddle braking lookahead (free air + traffic) & split-mu yaw guard stability
+//   WET-U5: Dynamic Dry->Light->Heavy->Drying transition (|dSteer|<0.05, |dBrake|<0.08, 0 QP cache misses, Slick WetMu=0.78)
+//   WET-U6: Heavy-spray headway (+0.10 s * S_spray) & half-car-width peek-out-of-spray overtaking
+// =============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAI4RainWave2BTests, "UnrealTour.Drive.AI4RainWave2BTests",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAI4RainWave2BTests::RunTest(const FString&)
+{
+    using namespace TourAI;
+    using namespace TourRace;
+
+    const double StartTimeS = FPlatformTime::Seconds();
+
+    // Helper: construct a 2048x64 FTourWetnessSnapshot + FTrackDrainageStaticField deterministically.
+    auto MakeSnapshot = [](double TrackLenM, float RainRate, uint8 bWetActive,
+        TFunctionRef<void(int32 SIdx, int32 LIdx, double StationM, double LatNorm01,
+            float& OutWet, float& OutDepthMm, float& OutDryLine, float& OutRubber)> FillFn)
+        -> TSharedRef<TourWetness::FTourWetnessSnapshot>
+    {
+        TSharedRef<TourWetness::FTrackDrainageStaticField> StaticField =
+            MakeShared<TourWetness::FTrackDrainageStaticField>();
+        StaticField->TrackLengthM = TrackLenM;
+        StaticField->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+
+        TSharedRef<TourWetness::FTourWetnessSnapshot> Snap =
+            MakeShared<TourWetness::FTourWetnessSnapshot>();
+        Snap->Generation = 1;
+        Snap->TrackLengthM = TrackLenM;
+        Snap->Env.RainRateMmPerHr = RainRate;
+        Snap->Env.bWetActive = bWetActive;
+        Snap->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+        Snap->StaticField = StaticField;
+
+        for (int32 S = 0; S < TourWetness::NumStations; ++S)
+        {
+            const double StationM = (double(S) / double(TourWetness::NumStations)) * TrackLenM;
+            const int32 Row = S * TourWetness::NumLateral;
+            for (int32 L = 0; L < TourWetness::NumLateral; ++L)
+            {
+                const double LatNorm = double(L) / double(TourWetness::NumLateral - 1);
+                float Wet = 0.f, DepthMm = 0.f, DryLine = 0.f, Rubber = 0.f;
+                FillFn(S, L, StationM, LatNorm, Wet, DepthMm, DryLine, Rubber);
+                Snap->PackedRGBA8[Row + L] = FColor(
+                    TourWetness::QuantizeUnitToU8(Wet),
+                    TourWetness::QuantizeDepthMmToU8(DepthMm),
+                    TourWetness::QuantizeUnitToU8(DryLine),
+                    128);
+                StaticField->PackedRGBA8[Row + L] = FColor(
+                    128,
+                    TourWetness::QuantizeDepthMmToU8(DepthMm),
+                    255,
+                    TourWetness::PackCanopyAndRubber(1.f, Rubber));
+            }
+        }
+        return Snap;
+    };
+
+    // Build shared GT3 Dry Slick & Pirelli WHB Full-Wet envelopes.
+    TourSettings::FTourSettings DrySet;
+    TourSettings::ResetToDefaults(DrySet);
+    TourUltra::FVehicleState Gt3SlickState;
+    Gt3SlickState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+    TourSettings::InitializePhysics(DrySet, Gt3SlickState);
+    TourDrive::FVehicleEnvelope Gt3SlickEnv;
+    Gt3SlickEnv.UseGT3(1.0, Gt3SlickState);
+
+    TourUltra::FVehicleState Gt3WhbState = Gt3SlickState;
+    TourSettings::ApplyTireCompound(TourAtmosphere::ETourTireCompound::Wet, Gt3WhbState, true);
+    TourDrive::FVehicleEnvelope Gt3WhbEnv;
+    Gt3WhbEnv.UseGT3(1.0, Gt3WhbState);
+
+    const TourTrackRegistry::ETourCircuitId AllCircuits[4] = {
+        TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        TourTrackRegistry::ETourCircuitId::SuzukaGP,
+        TourTrackRegistry::ETourCircuitId::MonzaGP
+    };
+
+    // -------------------------------------------------------------------------
+    // WET-U1: Dry (bWetActive = false) 0.000000 Bit-Identical Across All 4 Circuits
+    // -------------------------------------------------------------------------
+    {
+        bool bAll4CircuitsBitIdentical = true;
+        double WorstDiff = 0.0;
+        for (const TourTrackRegistry::ETourCircuitId Cid : AllCircuits)
+        {
+            const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
+            TourDrive::FRoute Road;
+            Road.InitFromSurvey(Survey);
+            const double TrackLenM = Road.Length * 0.01;
+
+            TourDrive::FRacingDriver DrvNull, DrvDryView;
+            DrvNull.Plan(Road, Gt3SlickEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            DrvDryView.Plan(Road, Gt3SlickEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+            TourWetness::FTrackWetnessFieldView InactiveView;
+            InactiveView.bWetActive = false;
+            InactiveView.MeanTrackWetness = 0.0;
+            DrvDryView.SetWetnessField(InactiveView);
+
+            const int32 N = DrvNull.Line.Points.Num() - 1;
+            const int32 ProbeEdges[3] = { N / 8, N / 3, (2 * N) / 3 };
+            for (int32 Edge : ProbeEdges)
+            {
+                const FVector2D Pos = DrvNull.Line.Points[Edge];
+                const FVector2D Fwd = (DrvNull.Line.Points[(Edge + 1) % N] - Pos).GetSafeNormal();
+                const double V = FMath::Max(25.0, DrvNull.Speed[Edge]);
+                const FVector2D Vel = Fwd * V;
+                float S0 = 0.f, T0 = 0.f, B0 = 0.f, S1 = 0.f, T1 = 0.f, B1 = 0.f;
+                double Kph0 = 0.0, Kph1 = 0.0;
+                DrvNull.Drive(1.0 / 60.0, Edge, Pos, Fwd, Vel, 0.0, 0.02, 140.0, 265.0, 26.0, S0, T0, B0, Kph0);
+                DrvDryView.Drive(1.0 / 60.0, Edge, Pos, Fwd, Vel, 0.0, 0.02, 140.0, 265.0, 26.0, S1, T1, B1, Kph1);
+
+                const double Diff = FMath::Max3(
+                    FMath::Abs(double(S0) - double(S1)),
+                    FMath::Abs(double(T0) - double(T1)),
+                    FMath::Max(FMath::Abs(double(B0) - double(B1)), FMath::Abs(Kph0 - Kph1)));
+                WorstDiff = FMath::Max(WorstDiff, Diff);
+                if (Diff != 0.0) bAll4CircuitsBitIdentical = false;
+
+                // Also verify EvaluateRacecraft bit-identity with inactive view.
+                const double HwM = DrvNull.SampleHalfWidthM(Edge);
+                const double PlanLatM = DrvNull.SamplePlannedLateralOffsetM(Edge);
+                const double CurvK = DrvNull.SampleSignedCurvatureAhead(Edge, 35.0);
+                FCarTrackState EgoSt;
+                EgoSt.CarIndex = 0; EgoSt.StationM = DrvNull.Line.Stations[Edge] * 0.01;
+                EgoSt.LateralM = PlanLatM; EgoSt.SpeedMps = V;
+                TArray<FCarTrackState> OneCar; OneCar.Add(EgoSt);
+                FRacecraftMemory Mem0, Mem1;
+                const FTrackPreviewView Prev0 = DrvNull.BuildTrackPreviewView(TrackLenM, HwM, PlanLatM, CurvK, V);
+                const FTrackPreviewView Prev1 = DrvDryView.BuildTrackPreviewView(TrackLenM, HwM, PlanLatM, CurvK, V);
+                const FRacecraftDecision D0 = EvaluateRacecraft(EgoSt, OneCar, TrackLenM, HwM, PlanLatM, CurvK,
+                    DrvNull.PersonalityProfile, 1.0 / 60.0, Mem0, &Prev0, &DrvNull.DriverDNA);
+                const FRacecraftDecision D1 = EvaluateRacecraft(EgoSt, OneCar, TrackLenM, HwM, PlanLatM, CurvK,
+                    DrvDryView.PersonalityProfile, 1.0 / 60.0, Mem1, &Prev1, &DrvDryView.DriverDNA);
+                if (D0.LatticeWinnerId != D1.LatticeWinnerId
+                    || D0.DriverInput.TargetTrackLateralM != D1.DriverInput.TargetTrackLateralM
+                    || Prev0.PeakBrakeDecelMps2 != Prev1.PeakBrakeDecelMps2)
+                {
+                    bAll4CircuitsBitIdentical = false;
+                }
+            }
+        }
+        TestTrue(FString::Printf(TEXT("WET-U1: Dry (bWetActive=false) 0.000000 bit-identical across all 4 circuits (worstDiff=%.9g)"), WorstDiff),
+            bAll4CircuitsBitIdentical && WorstDiff == 0.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // WET-U2: Single-Source Hydroplaning Parity (< 1e-6) & P0-1 Wet Capability Scaling
+    // -------------------------------------------------------------------------
+    {
+        const TourWetPhysics::FTireWetDrainSpec Specs[3] = {
+            TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick(),
+            TourWetPhysics::FTireWetDrainSpec::Gt3FullWet(),
+            TourWetPhysics::FTireWetDrainSpec::RoadSport()
+        };
+        double MaxHydroErr = 0.0;
+        for (const auto& Spec : Specs)
+        {
+            for (double SpeedMps : { 20.0, 50.0, 75.0 })
+            {
+                for (double DepthMm : { 0.0, 1.5, 3.5 })
+                {
+                    const double AiH = WetGripCal::ComputeHydroplaneGripScale(
+                        SpeedMps, DepthMm, Spec.NominalPressureKPa, 3200.0, 3200.0, Spec);
+                    const double PhysH = TourWetPhysics::ComputeHydroplaneGripScale(
+                        SpeedMps, DepthMm, Spec.NominalPressureKPa, 3200.0, 3200.0,
+                        Spec.VoidFraction, Spec.TreadDepthMm, Spec.DrainThresholdMm);
+                    MaxHydroErr = FMath::Max(MaxHydroErr, FMath::Abs(AiH - PhysH));
+                }
+            }
+        }
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        TourDrive::FRacingDriver DrvCheck;
+        DrvCheck.Plan(SilvRoad, Gt3WhbEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const FAIVehicleCapabilityView CapDry = DrvCheck.BuildCapabilityView(70.0, 1.0, 1.0, 0.0, 1.0);
+        const FAIVehicleCapabilityView CapWetPuddle = DrvCheck.BuildCapabilityView(70.0, 1.0, 1.0, 3.5, 0.85);
+        const double ExpectedWhbHydro = TourWetPhysics::ComputeHydroplaneGripScale(
+            70.0, 3.5, Gt3WhbEnv.WetDrainSpec.NominalPressureKPa,
+            DrvCheck.BuildCapabilityView(70.0).NominalWheelLoadN, DrvCheck.BuildCapabilityView(70.0).NominalWheelLoadN,
+            Gt3WhbEnv.WetDrainSpec.VoidFraction, Gt3WhbEnv.WetDrainSpec.TreadDepthMm, Gt3WhbEnv.WetDrainSpec.DrainThresholdMm);
+
+        TestTrue(FString::Printf(TEXT("WET-U2: SSOT Hydro parity err=%.2e (<1e-6), PeakBrk(wet=%.2f<dry=%.2f), EffBrk(wet=%.2f<dry=%.2f), PeakLat(wet=%.2f<dry=%.2f), eta=%.3f"),
+            MaxHydroErr, CapWetPuddle.PeakBrakeDecelMps2, CapDry.PeakBrakeDecelMps2,
+            CapWetPuddle.EffectiveBrakeDecelMps2, CapDry.EffectiveBrakeDecelMps2,
+            CapWetPuddle.PeakLatAccelMps2, CapDry.PeakLatAccelMps2, ExpectedWhbHydro),
+            MaxHydroErr < 1e-6
+            && ExpectedWhbHydro < 0.80
+            && CapWetPuddle.PeakBrakeDecelMps2 < CapDry.PeakBrakeDecelMps2 * 0.75
+            && CapWetPuddle.EffectiveBrakeDecelMps2 < CapDry.EffectiveBrakeDecelMps2 * 0.75
+            && CapWetPuddle.PeakLatAccelMps2 < CapDry.PeakLatAccelMps2 * 0.75);
+    }
+
+    // -------------------------------------------------------------------------
+    // WET-U3: Wet Rubber Inversion Avoidance (>= 1.0 m) -> Dynamic Dry-Line Convergence (< 3 s, jitter < 0.10 m)
+    // -------------------------------------------------------------------------
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        const double TrackLenM = SilvRoad.Length * 0.01;
+        TourDrive::FRacingDriver Drv;
+        Drv.Plan(SilvRoad, Gt3WhbEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        // Pick a clear straight/gentle corner entry station (around Hangar Straight ~4200 m).
+        const int32 N = Drv.Line.Points.Num() - 1;
+        int32 TestEdge = 0;
+        for (int32 K = 0; K < N; ++K)
+        {
+            if (Drv.Line.Stations[K] >= 415000.0) { TestEdge = K; break; }
+        }
+        const double TestStationM = Drv.Line.Stations[TestEdge] * 0.01;
+        const double PlanLatM = Drv.SamplePlannedLateralOffsetM(TestEdge);
+        const double HalfWM = Drv.SampleHalfWidthM(TestEdge);
+        const double CorridorHalfM = HalfWM + TourWetness::LateralMarginM;
+
+        // Phase A: Full Heavy Rain with polished wet rubber (0.95) + deeper water (2.8 mm) along PlanLat,
+        //          and clean unrubbered asphalt (0.05 rubber, 0.5 mm film) off-line >= 1.5 m away.
+        const TSharedRef<TourWetness::FTourWetnessSnapshot> HeavyRainSnap = MakeSnapshot(
+            TrackLenM, 14.0f, 1u,
+            [&](int32, int32, double, double LatNorm, float& OutWet, float& OutDepth, float& OutDryLine, float& OutRubber)
+            {
+                const double LatM = (LatNorm - 0.5) * 2.0 * CorridorHalfM;
+                const double DistToPlanM = FMath::Abs(LatM - PlanLatM);
+                if (DistToPlanM < 1.6)
+                {
+                    OutWet = 0.94f; OutDepth = 2.8f; OutDryLine = 0.0f; OutRubber = 0.95f;
+                }
+                else
+                {
+                    OutWet = 0.65f; OutDepth = 0.45f; OutDryLine = 0.0f; OutRubber = 0.05f;
+                }
+            });
+        TourWetness::FTrackWetnessFieldView WetView;
+        WetView.Snapshot = &HeavyRainSnap.Get();
+        WetView.DefaultHalfWidthM = HalfWM;
+        WetView.GlobalRainIntensity = 1.0;
+        WetView.MeanTrackWetness = 0.80;
+        WetView.bWetActive = true;
+        Drv.SetWetnessField(WetView);
+
+        FCarKinematicInput Ego;
+        Ego.CarIndex = 0; Ego.StationM = TestStationM; Ego.LateralM = PlanLatM;
+        Ego.SpeedMps = 55.0; Ego.HalfWidthM = 1.0; Ego.HalfLengthM = 2.3;
+        FTrackPreviewView Preview = Drv.BuildTrackPreviewView(TrackLenM, HalfWM, PlanLatM, 0.0, 55.0);
+        FSpatialField EmptyField;
+        FTourAISpatialField::BuildSpatialField(Ego, &Ego, 1, Preview, EmptyField);
+        FTourAITacticalPlanner::FTacticalEvalInput TacIn;
+        TacIn.Ego = Ego; TacIn.SafeHalfWidthM = HalfWM - 1.5; TacIn.PlannedLineLatM = PlanLatM;
+        TacIn.SpatialField = &EmptyField; TacIn.TrackPreview = &Preview;
+        const FTacticalHorizonPlan Hor = FTourAITacticalPlanner::EvaluateHorizon(TacIn);
+
+        FLatticeEvalInput LatIn;
+        LatIn.Ego = Ego; LatIn.AllCars = &Ego; LatIn.NumCars = 1;
+        LatIn.TrackLengthM = TrackLenM; LatIn.SafeHalfWidthM = HalfWM - 1.5; LatIn.RawHalfWidthM = HalfWM;
+        LatIn.PlannedLineLatM = PlanLatM; LatIn.bHasTrackSamples = true;
+        LatIn.SpatialField = &EmptyField; LatIn.Horizon = &Hor; LatIn.TrackPreview = &Preview;
+        FLatticeMemory LatMem;
+        const FLatticeEvalOutput WetLineOut = FTourAIFrenetLattice::EvaluateLattice(LatIn, LatMem);
+        const double WetAvoidOffsetM = FMath::Abs(WetLineOut.TargetTrackLatM - PlanLatM);
+
+        // Phase B: Dynamic Dry Line emerges along PlanLat (DryLine=0.95, Wet=0.04, Depth=0.02 mm)
+        //          while off-line stays soaked (Wet=0.88, Depth=1.6 mm). Simulate 180 ticks (3.0 s @ 60 Hz).
+        const TSharedRef<TourWetness::FTourWetnessSnapshot> DryingSnap = MakeSnapshot(
+            TrackLenM, 0.0f, 1u,
+            [&](int32, int32, double, double LatNorm, float& OutWet, float& OutDepth, float& OutDryLine, float& OutRubber)
+            {
+                const double LatM = (LatNorm - 0.5) * 2.0 * CorridorHalfM;
+                const double DistToPlanM = FMath::Abs(LatM - PlanLatM);
+                if (DistToPlanM < 1.15)
+                {
+                    OutWet = 0.04f; OutDepth = 0.02f; OutDryLine = 0.95f; OutRubber = 0.85f;
+                }
+                else
+                {
+                    OutWet = 0.88f; OutDepth = 1.6f; OutDryLine = 0.0f; OutRubber = 0.05f;
+                }
+            });
+        WetView.Snapshot = &DryingSnap.Get();
+        WetView.GlobalRainIntensity = 0.0;
+        WetView.MeanTrackWetness = 0.55;
+        Drv.SetWetnessField(WetView);
+        Preview = Drv.BuildTrackPreviewView(TrackLenM, HalfWM, PlanLatM, 0.0, 55.0);
+        LatIn.TrackPreview = &Preview;
+
+        double SimLatM = WetLineOut.TargetTrackLatM;
+        double MinLast30Lat = 99.0, MaxLast30Lat = -99.0;
+        for (int32 Tick = 0; Tick < 180; ++Tick)
+        {
+            LatIn.Ego.LateralM = SimLatM;
+            const FLatticeEvalOutput OutT = FTourAIFrenetLattice::EvaluateLattice(LatIn, LatMem);
+            const double StepLat = FMath::Clamp(OutT.TargetTrackLatM - SimLatM, -OutT.BlendRateMps / 60.0, OutT.BlendRateMps / 60.0);
+            SimLatM += StepLat;
+            if (Tick >= 150)
+            {
+                MinLast30Lat = FMath::Min(MinLast30Lat, SimLatM);
+                MaxLast30Lat = FMath::Max(MaxLast30Lat, SimLatM);
+            }
+        }
+        const double DryLineErrM = FMath::Abs(SimLatM - PlanLatM);
+        const double SteadyJitterM = MaxLast30Lat - MinLast30Lat;
+
+        TestTrue(FString::Printf(TEXT("WET-U3: WetRubberAvoid=%.2fm (>=1.0m, win=%d) -> DryLineErr=%.2fm (<0.35m) jitter=%.3fm (<0.10m)"),
+            WetAvoidOffsetM, int32(WetLineOut.WinnerId), DryLineErrM, SteadyJitterM),
+            WetAvoidOffsetM >= 1.0
+            && DryLineErrM < 0.35
+            && SteadyJitterM < 0.10);
+    }
+
+    // -------------------------------------------------------------------------
+    // WET-U4: 380 m Puddle Braking Lookahead (All 4 Circuits) & Split-Mu Stability
+    // -------------------------------------------------------------------------
+    {
+        bool bAll4CircuitsPuddleBraked = true;
+        double MinSpeedDropMps = 999.0;
+        for (const TourTrackRegistry::ETourCircuitId Cid : AllCircuits)
+        {
+            const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
+            TourDrive::FRoute Road;
+            Road.InitFromSurvey(Survey);
+            const double TrackLenM = Road.Length * 0.01;
+            TourDrive::FRacingDriver Drv;
+            Drv.Plan(Road, Gt3SlickEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+            // Locate the heaviest braking entry (highest speed before big speed drop).
+            const int32 N = Drv.Speed.Num();
+            int32 FastBrakeEdge = 0;
+            double BestSpeed = 0.0;
+            for (int32 K = 0; K < N; ++K)
+            {
+                const int32 AheadIdx = (K + 45) % N;
+                if (Drv.Speed[K] > BestSpeed && Drv.Speed[AheadIdx] < Drv.Speed[K] - 18.0)
+                {
+                    BestSpeed = Drv.Speed[K];
+                    FastBrakeEdge = K;
+                }
+            }
+            const double BrakeApproachM = Drv.Line.Stations[FastBrakeEdge] * 0.01;
+            const double PuddleStartM = WrapStationPositiveM(BrakeApproachM + 60.0, TrackLenM);
+            const double PuddleEndM = WrapStationPositiveM(BrakeApproachM + 200.0, TrackLenM);
+            const TSharedRef<TourWetness::FTourWetnessSnapshot> PuddleSnap = MakeSnapshot(
+                TrackLenM, 14.0f, 1u,
+                [&](int32, int32, double StM, double, float& OutWet, float& OutDepth, float& OutDryLine, float& OutRubber)
+                {
+                    const double DFromStart = WrapStationForwardM(PuddleStartM, StM, TrackLenM);
+                    const bool bInPuddle = (DFromStart <= 140.0);
+                    OutWet = bInPuddle ? 1.0f : 0.70f;
+                    OutDepth = bInPuddle ? 3.5f : 0.4f;
+                    OutDryLine = 0.0f;
+                    OutRubber = 0.3f;
+                });
+            TourWetness::FTrackWetnessFieldView PuddleView;
+            PuddleView.Snapshot = &PuddleSnap.Get();
+            PuddleView.DefaultHalfWidthM = Road.HalfWidth * 0.01;
+            PuddleView.MeanTrackWetness = 0.80;
+            PuddleView.bWetActive = true;
+            Drv.SetWetnessField(PuddleView);
+
+            // Free-air Drive() (ActiveRacecraft.bActive == false!) MUST activate 31-point puddle braking!
+            // Run 20 ticks (0.33 s) so SmoothedOffLineCapMps slews smoothly at 38 m/s^2 down to the puddle cap.
+            const FVector2D Pos = Drv.Line.Points[FastBrakeEdge];
+            const FVector2D Fwd = (Drv.Line.Points[(FastBrakeEdge + 1) % N] - Pos).GetSafeNormal();
+            const double ApproachV = Drv.Speed[FastBrakeEdge];
+            for (int32 Tick = 0; Tick < 20; ++Tick)
+            {
+                float St = 0.f, Th = 0.f, Br = 0.f;
+                double Kph = 0.0;
+                Drv.Drive(1.0 / 60.0, FastBrakeEdge, Pos, Fwd, Fwd * ApproachV, 0.0, 0.01, 140.0, 265.0, 26.0, St, Th, Br, Kph);
+            }
+            const double DropMps = Drv.Speed[FastBrakeEdge] - Drv.GetLastLongitudinalOutput().VBrakeKinematicMps;
+            MinSpeedDropMps = FMath::Min(MinSpeedDropMps, DropMps);
+            if (DropMps < 5.0) bAll4CircuitsPuddleBraked = false;
+        }
+
+        // Split-Mu braking countersteer feedforward & wet YawGuard early onset check:
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        TourDrive::FRacingDriver SplitDrv;
+        SplitDrv.Plan(SilvRoad, Gt3WhbEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        FLateralControlState SplitStateDry, SplitStateWet;
+        FLateralControlInput SplitIn;
+        SplitIn.SafeDt = 1.0 / 60.0;
+        SplitIn.Line = &SplitDrv.Line;
+        SplitIn.SharedPlan = &SplitDrv.SharedPlan;
+        SplitIn.SignedCurvature = &SplitDrv.SignedCurvature;
+        SplitIn.Car = &SplitDrv.Car;
+        SplitIn.Profile = &SplitDrv.Profile;
+        TourDrive::FRacecraftInput EmptyRc;
+        SplitIn.ActiveRacecraft = &EmptyRc;
+        SplitIn.Capability = SplitDrv.BuildCapabilityView(55.0);
+        SplitIn.Here = SplitDrv.Line.Project(SplitDrv.Line.Points[100], 100);
+        SplitIn.Position = SplitDrv.Line.Points[100];
+        SplitIn.Forward = (SplitDrv.Line.Points[101] - SplitDrv.Line.Points[100]).GetSafeNormal();
+        SplitIn.Velocity = SplitIn.Forward * 55.0;
+        SplitIn.SpeedMps = 55.0;
+        SplitIn.ForwardV = 55.0;
+        SplitIn.YawRate = -0.35; // Pulling left while rear slips
+        SplitIn.RearSlip = 0.105; // Between wet onset (~0.08) and dry onset (0.115)
+        SplitIn.PrevBrakePedal = 0.80;
+        SplitIn.bWetActive = false;
+        const FLateralControlOutput OutDrySplit = FTourAILateralSafety::ComputeLateralControl(SplitIn, SplitStateDry);
+
+        SplitIn.bWetActive = true;
+        SplitIn.LocalWetMuRatio = 0.65;
+        SplitIn.LocalHydroScale = 0.80;
+        SplitIn.SplitMuDelta = +0.35; // Left grips +0.35 more than Right -> pulls left -> gentle steer right (+)
+        const FLateralControlOutput OutWetSplit = FTourAILateralSafety::ComputeLateralControl(SplitIn, SplitStateWet);
+
+        TestTrue(FString::Printf(TEXT("WET-U4: 4-circuit puddle brake drop=%.2f m/s (>=2.0), SplitMuFF=%.4f rad (0 dry=%.4f), YawGuard(wet=%.2f > dry=%.2f)"),
+            MinSpeedDropMps, OutWetSplit.SplitMuCountersteerRad, OutDrySplit.SplitMuCountersteerRad,
+            OutWetSplit.HighSpeedYawGuardW, OutDrySplit.HighSpeedYawGuardW),
+            bAll4CircuitsPuddleBraked
+            && OutDrySplit.SplitMuCountersteerRad == 0.0
+            && OutWetSplit.SplitMuCountersteerRad > 0.01
+            && OutWetSplit.SplitMuCountersteerRad <= WetGripCal::SplitMuMaxSteerRad + 1e-6
+            && OutWetSplit.HighSpeedYawGuardW > OutDrySplit.HighSpeedYawGuardW + 0.10);
+    }
+
+    // -------------------------------------------------------------------------
+    // WET-U5: Dynamic Dry->Light->Heavy->Drying Transition Smoothness, 0 QP Cache Misses & Real Slick WetMu=0.78
+    // -------------------------------------------------------------------------
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        const double TrackLenM = SilvRoad.Length * 0.01;
+
+        TourDrive::FRacingDriver SlickDrv, WhbDrv;
+        SlickDrv.Plan(SilvRoad, Gt3SlickEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        WhbDrv.Plan(SilvRoad, Gt3WhbEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        // Verify continuous Wetness(t) is NEVER hashed into HashVehicleEnvelope64 (0 QP builds when Wetness changes!).
+        int32 Mem0 = 0, Disk0 = 0, Builds0 = 0;
+        TourDrive::FRacingDriver::GetPlanCacheStatsForTest(Mem0, Disk0, Builds0);
+        {
+            TourDrive::FVehicleEnvelope EnvW1 = Gt3SlickEnv; EnvW1.Wetness = 0.25;
+            TourDrive::FVehicleEnvelope EnvW2 = Gt3SlickEnv; EnvW2.Wetness = 0.85;
+            TourDrive::FRacingDriver Tmp1, Tmp2;
+            Tmp1.Plan(SilvRoad, EnvW1, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            Tmp2.Plan(SilvRoad, EnvW2, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        }
+        int32 Mem1 = 0, Disk1 = 0, Builds1 = 0;
+        TourDrive::FRacingDriver::GetPlanCacheStatsForTest(Mem1, Disk1, Builds1);
+        const bool bZeroHashChurn = (Builds1 == Builds0) && (Mem1 >= Mem0 + 2);
+
+        // Drive 300 ticks across Dry (0.0) -> Light (0.45) -> Heavy (0.95) -> Drying (0.25) at ~250 kph!
+        const TSharedRef<TourWetness::FTourWetnessSnapshot> DynSnap = MakeSnapshot(
+            TrackLenM, 8.0f, 1u,
+            [](int32, int32, double, double, float& OutWet, float& OutDepth, float& OutDryLine, float& OutRubber)
+            {
+                OutWet = 0.0f; OutDepth = 0.0f; OutDryLine = 0.0f; OutRubber = 0.2f;
+            });
+        TourWetness::FTrackWetnessFieldView DynView;
+        DynView.Snapshot = &DynSnap.Get();
+        DynView.DefaultHalfWidthM = SilvRoad.HalfWidth * 0.01;
+        DynView.bWetActive = true;
+
+        const int32 N = SlickDrv.Line.Points.Num() - 1;
+        int32 StartEdge = 0;
+        for (int32 K = 0; K < N; ++K)
+        {
+            if (SlickDrv.Line.Stations[K] >= 395000.0) { StartEdge = K; break; }
+        }
+        double MaxDeltaSteer = 0.0, MaxDeltaBrake = 0.0;
+        float PrevSt = 0.f, PrevBr = 0.f;
+        bool bHasPrev = false;
+        double AlongCm = SlickDrv.Line.Stations[StartEdge];
+        int32 CurEdge = StartEdge;
+        double SimV = 68.0; // ~245 kph
+
+        for (int32 Tick = 0; Tick < 300; ++Tick)
+        {
+            const double TNorm = double(Tick) / 299.0;
+            float TargetWet = 0.f;
+            float TargetDepth = 0.f;
+            if (TNorm < 0.25)      { TargetWet = float(TNorm / 0.25) * 0.45f; TargetDepth = TargetWet * 0.6f; }
+            else if (TNorm < 0.60) { TargetWet = FMath::Lerp(0.45f, 0.95f, float((TNorm - 0.25) / 0.35)); TargetDepth = TargetWet * 1.4f; }
+            else                   { TargetWet = FMath::Lerp(0.95f, 0.25f, float((TNorm - 0.60) / 0.40)); TargetDepth = TargetWet * 0.5f; }
+            const FColor Pix(TourWetness::QuantizeUnitToU8(TargetWet), TourWetness::QuantizeDepthMmToU8(TargetDepth), 0, 128);
+            // Update local band around current station cleanly (zero heap alloc!).
+            const int32 SBin = int32(FMath::FloorToDouble((AlongCm / SilvRoad.Length) * TourWetness::NumStations)) & TourWetness::StationMask;
+            for (int32 D = -8; D <= 120; ++D)
+            {
+                const int32 Row = ((SBin + D) & TourWetness::StationMask) * TourWetness::NumLateral;
+                for (int32 L = 0; L < TourWetness::NumLateral; ++L) DynSnap->PackedRGBA8[Row + L] = Pix;
+            }
+            DynView.MeanTrackWetness = TargetWet;
+            SlickDrv.SetWetnessField(DynView);
+
+            CurEdge = FMath::Clamp(Algo::UpperBound(SlickDrv.Line.Stations, AlongCm) - 1, 0, N - 1);
+            const FVector2D Pos = SlickDrv.Line.Points[CurEdge];
+            const FVector2D Fwd = (SlickDrv.Line.Points[(CurEdge + 1) % N] - Pos).GetSafeNormal();
+            float St = 0.f, Th = 0.f, Br = 0.f;
+            double Kph = 0.0;
+            SlickDrv.Drive(1.0 / 60.0, CurEdge, Pos, Fwd, Fwd * SimV, 0.0, 0.02, 140.0, 265.0, 26.0, St, Th, Br, Kph);
+            if (bHasPrev && Tick >= 5)
+            {
+                MaxDeltaSteer = FMath::Max(MaxDeltaSteer, FMath::Abs(double(St) - double(PrevSt)));
+                MaxDeltaBrake = FMath::Max(MaxDeltaBrake, FMath::Abs(double(Br) - double(PrevBr)));
+            }
+            PrevSt = St; PrevBr = Br; bHasPrev = true;
+            SimV = FMath::Clamp(SimV + (double(Th) * 4.0 - double(Br) * 11.0) / 60.0, 22.0, 74.0);
+            AlongCm = FMath::Fmod(AlongCm + SimV * 100.0 / 60.0, SilvRoad.Length);
+        }
+
+        int32 Mem2 = 0, Disk2 = 0, Builds2 = 0;
+        TourDrive::FRacingDriver::GetPlanCacheStatsForTest(Mem2, Disk2, Builds2);
+
+        // Verify Slick in heavy rain slows strictly more than WHB Full-Wet in a fast corner (real WetMu=0.78 vs 1.14).
+        const TSharedRef<TourWetness::FTourWetnessSnapshot> HeavyCornerSnap = MakeSnapshot(
+            TrackLenM, 14.0f, 1u,
+            [](int32, int32, double, double, float& OutWet, float& OutDepth, float& OutDryLine, float& OutRubber)
+            {
+                OutWet = 0.95f; OutDepth = 1.2f; OutDryLine = 0.0f; OutRubber = 0.2f;
+            });
+        TourWetness::FTrackWetnessFieldView HeavyView;
+        HeavyView.Snapshot = &HeavyCornerSnap.Get();
+        HeavyView.DefaultHalfWidthM = SilvRoad.HalfWidth * 0.01;
+        HeavyView.MeanTrackWetness = 0.95;
+        HeavyView.bWetActive = true;
+        SlickDrv.SetWetnessField(HeavyView);
+        WhbDrv.SetWetnessField(HeavyView);
+        int32 CornerEdge = 0;
+        for (int32 K = 0; K < N; ++K)
+        {
+            if (SlickDrv.Curvature[K] > 0.006 && SlickDrv.Speed[K] > 38.0) { CornerEdge = K; break; }
+        }
+        const FVector2D CPos = SlickDrv.Line.Points[CornerEdge];
+        const FVector2D CFwd = (SlickDrv.Line.Points[(CornerEdge + 1) % N] - CPos).GetSafeNormal();
+        double SlickGoalKph = 0.0, WhbGoalKph = 0.0;
+        for (int32 Step = 0; Step < 180; ++Step)
+        {
+            float S1 = 0.f, T1 = 0.f, B1 = 0.f, S2 = 0.f, T2 = 0.f, B2 = 0.f;
+            SlickDrv.Drive(1.0 / 60.0, CornerEdge, CPos, CFwd, CFwd * 42.0, 0.0, 0.02, 140.0, 265.0, 26.0, S1, T1, B1, SlickGoalKph);
+            WhbDrv.Drive(1.0 / 60.0, CornerEdge, CPos, CFwd, CFwd * 42.0, 0.0, 0.02, 140.0, 265.0, 26.0, S2, T2, B2, WhbGoalKph);
+        }
+
+        TestTrue(FString::Printf(TEXT("WET-U5: ZeroHashChurn=%d ZeroRunMisses=%d maxDSteer=%.4f (<0.05) maxDBrake=%.4f (<0.08) SlickCorner=%.1f<WhbCorner=%.1f kph"),
+            bZeroHashChurn ? 1 : 0, (Builds2 == Builds1 && Mem2 == Mem1) ? 1 : 0,
+            MaxDeltaSteer, MaxDeltaBrake, SlickGoalKph, WhbGoalKph),
+            bZeroHashChurn
+            && Builds2 == Builds1 && Mem2 == Mem1
+            && MaxDeltaSteer < 0.05
+            && MaxDeltaBrake < 0.08
+            && SlickGoalKph < WhbGoalKph - 5.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // WET-U6: Heavy-Spray Following Headway (+0.10 s * S_spray) & Peek-Out-of-Spray Overtaking
+    // -------------------------------------------------------------------------
+    {
+        const double SprayDry = FTourAISpatialField::ComputeSprayFactor(0.90, 0.0, 65.0);
+        const double SprayWet = FTourAISpatialField::ComputeSprayFactor(0.90, 0.90, 65.0);
+
+        FContinuousFollowInput FollowIn;
+        FollowIn.Ego.CarIndex = 1; FollowIn.Ego.SpeedMps = 60.0;
+        FollowIn.Ahead.CarIndex = 0; FollowIn.Ahead.SpeedMps = 60.0;
+        FollowIn.GapArcM = 14.0; FollowIn.HardBumperBufferM = 2.5;
+        FollowIn.AeroDraft = 0.85; FollowIn.RacecraftBoldness = 0.5;
+        FollowIn.SprayFactor = 0.0;
+        const FContinuousFollowOutput FollowDry = FTourAIManeuverEngine::EvaluateContinuousFollower(FollowIn);
+        FollowIn.SprayFactor = SprayWet;
+        const FContinuousFollowOutput FollowSpray = FTourAIManeuverEngine::EvaluateContinuousFollower(FollowIn);
+        const double HeadwayGainS = (FollowSpray.DesiredGapM - FollowDry.DesiredGapM) / 60.0;
+
+        // Heavy-spray peek-out-of-spray overtaking test on Silverstone Hangar Straight:
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        const double TrackLenM = SilvRoad.Length * 0.01;
+        TourDrive::FRacingDriver Drv;
+        Drv.Plan(SilvRoad, Gt3WhbEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        const TSharedRef<TourWetness::FTourWetnessSnapshot> SpraySnap = MakeSnapshot(
+            TrackLenM, 14.0f, 1u,
+            [](int32, int32, double, double, float& OutWet, float& OutDepth, float& OutDryLine, float& OutRubber)
+            {
+                OutWet = 0.92f; OutDepth = 0.9f; OutDryLine = 0.0f; OutRubber = 0.1f;
+            });
+        TourWetness::FTrackWetnessFieldView SprayView;
+        SprayView.Snapshot = &SpraySnap.Get();
+        SprayView.DefaultHalfWidthM = SilvRoad.HalfWidth * 0.01;
+        SprayView.GlobalRainIntensity = 1.0;
+        SprayView.MeanTrackWetness = 0.92;
+        SprayView.bWetActive = true;
+        Drv.SetWetnessField(SprayView);
+
+        const int32 N = Drv.Line.Points.Num() - 1;
+        int32 StraightEdge = 0;
+        for (int32 K = 0; K < N; ++K)
+        {
+            if (Drv.Line.Stations[K] >= 425000.0) { StraightEdge = K; break; }
+        }
+        const double StM = Drv.Line.Stations[StraightEdge] * 0.01;
+        const double PlanLatM = Drv.SamplePlannedLateralOffsetM(StraightEdge);
+        const double HalfWM = Drv.SampleHalfWidthM(StraightEdge);
+
+        FCarKinematicInput LeadCar, EgoCar;
+        LeadCar.CarIndex = 0; LeadCar.StationM = WrapStationPositiveM(StM + 14.6, TrackLenM);
+        LeadCar.LateralM = PlanLatM; LeadCar.SpeedMps = 58.0; LeadCar.HalfWidthM = 1.0; LeadCar.HalfLengthM = 2.3;
+        LeadCar.TotalProgressM = TrackLenM + StM + 14.6;
+        EgoCar.CarIndex = 1; EgoCar.StationM = StM;
+        EgoCar.LateralM = PlanLatM; EgoCar.SpeedMps = 62.0; EgoCar.HalfWidthM = 1.0; EgoCar.HalfLengthM = 2.3;
+        EgoCar.TotalProgressM = TrackLenM + StM;
+        const FCarKinematicInput TwoCars[2] = { LeadCar, EgoCar };
+
+        const FTrackPreviewView Prev = Drv.BuildTrackPreviewView(TrackLenM, HalfWM, PlanLatM, 0.0, EgoCar.SpeedMps);
+        FSpatialField Field;
+        FTourAISpatialField::BuildSpatialField(EgoCar, TwoCars, 2, Prev, Field);
+        FTourAITacticalPlanner::FTacticalEvalInput TacIn;
+        TacIn.Ego = EgoCar; TacIn.LapCount = 1; TacIn.LapGoal = 3; TacIn.TotalProgressM = EgoCar.TotalProgressM;
+        TacIn.SafeHalfWidthM = HalfWM - 1.5; TacIn.PlannedLineLatM = PlanLatM;
+        TacIn.SpatialField = &Field; TacIn.TrackPreview = &Prev; TacIn.DriverDNA = Drv.DriverDNA;
+        const FTacticalHorizonPlan Hor = FTourAITacticalPlanner::EvaluateHorizon(TacIn);
+
+        FLatticeEvalInput LatIn;
+        LatIn.Ego = EgoCar; LatIn.AllCars = TwoCars; LatIn.NumCars = 2;
+        LatIn.TrackLengthM = TrackLenM; LatIn.SafeHalfWidthM = HalfWM - 1.5; LatIn.RawHalfWidthM = HalfWM;
+        LatIn.PlannedLineLatM = PlanLatM; LatIn.LapCount = 1; LatIn.TotalProgressM = EgoCar.TotalProgressM;
+        LatIn.bHasTrackSamples = true; LatIn.DriverDNA = Drv.DriverDNA;
+        LatIn.SpatialField = &Field; LatIn.Horizon = &Hor; LatIn.TrackPreview = &Prev;
+        FLatticeMemory SprayMem;
+        const FLatticeEvalOutput PeekOut = FTourAIFrenetLattice::EvaluateLattice(LatIn, SprayMem);
+        const double PeekSepM = FMath::Abs(PeekOut.TargetTrackLatM - LeadCar.LateralM);
+
+        TestTrue(FString::Printf(TEXT("WET-U6: Spray(dry=%.2f wet=%.2f) HeadwayGain=+%.3fs (>=+%.3fs) PeekSep=%.2fm (>=1.1m, win=%d)"),
+            SprayDry, SprayWet, HeadwayGainS, 0.10 * SprayWet, PeekSepM, int32(PeekOut.WinnerId)),
+            SprayDry == 0.0
+            && SprayWet > 0.70
+            && HeadwayGainS >= 0.10 * SprayWet - 1e-4
+            && PeekSepM >= 1.1
+            && PeekOut.WinnerId != ELatticeCandidateId::NominalRacingLine);
+    }
+
+    const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
+    UE_LOG(LogTemp, Display, TEXT("TOUR AI4 RAIN_WAVE2B_TESTS elapsed=%.2f ms"), ElapsedMs);
+    TestTrue(FString::Printf(TEXT("AI4RainWave2BTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
+        ElapsedMs < 4000.0);
     return !HasAnyErrors();
 }
 #endif

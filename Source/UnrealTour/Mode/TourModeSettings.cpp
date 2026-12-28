@@ -78,6 +78,19 @@ void ATourDriver::ApplyPhysicsSettings(bool bLog)
     TireState.Profile = TourVehicleRegistry::MakeProfile(Vehicle());
     // Single source of truth for SU7 Ultra and all 5 GT3s (session init / ReturnToGrid).
     TourSettings::InitializePhysics(EffectiveSettings, TireState);
+    // Wave 2B: Mount resolved session tire compound (Pirelli WHB Full-Wet vs Pirelli DHE Dry Slick)
+    // decoupled from legacy -TourBrakeMode=wet. Dry Clear + Auto resolves to Slick (exact 0 dry diff).
+    if (EffectiveSettings.BrakeMode != TEXT("wet"))
+    {
+        const ETourResolvedWeatherState InitWxState =
+            TourAtmosphere::ResolveInitialWeatherState(Menu.Weather, SessionWeatherSeed);
+        ActiveTireCompound = TourAtmosphere::ResolveStartingTireCompound(
+            SessionTireCompoundSetting, Menu.Weather, InitWxState);
+        if (ActiveTireCompound == ETourTireCompound::Wet)
+        {
+            TourSettings::ApplyTireCompound(ETourTireCompound::Wet, TireState, true);
+        }
+    }
     if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) TireState.bContactFootprint = false;
     TireState.bRoadRoughnessActive = !bStraight && !bStraightTest &&
         TourRoadRoughness::ShouldEnableRoadRoughness(false, bPhysicsCompat);
@@ -166,6 +179,10 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
                 EffectiveSettings.PhysicsMode = TourSettings::EPhysicsMode::Overhaul;
             }
             TourSettings::UpdateLivePhysicsSettings(EffectiveSettings, Driver.TireState);
+            if (EffectiveSettings.BrakeMode != TEXT("wet") && Driver.ActiveTireCompound == ETourTireCompound::Wet)
+            {
+                TourSettings::ApplyTireCompound(ETourTireCompound::Wet, Driver.TireState, false);
+            }
             if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) Driver.TireState.bContactFootprint = false;
             Driver.TireState.bRoadRoughnessActive = !Driver.bStraight && !Driver.bStraightTest &&
                 TourRoadRoughness::ShouldEnableRoadRoughness(false, Driver.bPhysicsCompat);

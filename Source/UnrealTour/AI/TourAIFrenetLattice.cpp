@@ -977,8 +977,14 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         && (FMath::Abs(Input.GridLateralOffsetM) > PhysConst.Quarter)
         && ((Ego.StationM < Lap1FunnelEndM) || (Ego.StationM > TrackLenM * FrenetDetail::LExec.StartGridLateTrackFrac));
 
+    const TourWetness::FTrackWetnessFieldView* WetField =
+        (Input.TrackPreview && Input.TrackPreview->WetnessField.IsWetActive())
+        ? &Input.TrackPreview->WetnessField : nullptr;
+    const bool bWetFieldActive = (WetField != nullptr);
+
     // Free-air exact fast path: preserves 0.000 s/lap clean solo pace & deterministic zero-offset invariance!
-    if (!bInLaunchCorridor && Field.NumNeighbors == 0
+    // Wave 2B: Gated strictly to !bWetFieldActive so wet/drying tracks evaluate emergent wet-line & dry-line!
+    if (!bWetFieldActive && !bInLaunchCorridor && Field.NumNeighbors == 0
         && Input.PrevHoldTimerS <= 0.0 && Input.PrevDefendHoldTimerS <= 0.0)
     {
         FLatticeCandidate& C0Cand = Out.Candidates[int32(ELatticeCandidateId::NominalRacingLine)];
@@ -1037,6 +1043,28 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     const double BestAheadDs = AheadPred ? AheadPred->InitialDsM : PhysConst.HugeCost;
     const double BestBehindGapM = BehindPred ? BehindPred->InitialBumperGapM : PhysConst.HugeCost;
     const double ComputedAeroDraft = Field.Wake.DraftFactor;
+
+    // Wave 2B: Physical rooster-tail water spray factor S_spray from existing ComputeWakeFactor (0 when dry).
+    double LeadSprayFactor = 0.0;
+    if (bWetFieldActive && ClosestAhead && ComputedAeroDraft > 1.e-4)
+    {
+        const double LeadWet = WetField->QuerySurfaceWetnessAndGrip(
+            ClosestAhead->StationM, ClosestAhead->LateralM, Input.RawHalfWidthM).WetnessFrac;
+        LeadSprayFactor = FTourAISpatialField::ComputeSprayFactor(
+            ComputedAeroDraft, LeadWet, ClosestAhead->SpeedMps);
+    }
+
+    // Mounted compound wet grip & hydroplaning parameters from FAIVehicleCapabilityView (0 heap alloc).
+    const bool bHasCapWet = (Input.TrackPreview && Input.TrackPreview->VehicleCapability.bValid);
+    const TourWetPhysics::FTireWetDrainSpec WetDrainSpec = bHasCapWet
+        ? Input.TrackPreview->VehicleCapability.WetDrainSpec
+        : TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick();
+    const double WetDryMu = bHasCapWet ? Input.TrackPreview->VehicleCapability.DryMuBaseline : 1.58;
+    const double WetWetMu = bHasCapWet ? Input.TrackPreview->VehicleCapability.WetMuBaseline : 0.78;
+    const double WetHalfTrackM = bHasCapWet ? Input.TrackPreview->VehicleCapability.HalfTrackM : 0.85;
+    const double WetNomLoadN = bHasCapWet ? Input.TrackPreview->VehicleCapability.NominalWheelLoadN : 3200.0;
+    const double WetTireWidthM = bHasCapWet ? (2.0 * FMath::Max(0.10, Input.TrackPreview->VehicleCapability.TireTreadHalfM)) : 0.32;
+    const bool bWetPlanBaked = bHasCapWet ? Input.TrackPreview->VehicleCapability.bPlanBakedWet : false;
 
     // Tick RC-4c proactive V-Line exit-straightening latch; clear cleanly once corner exits or side-by-side starts.
     LatticeMem.ProactiveVLineExitLatchS = FMath::Max(0.0, LatticeMem.ProactiveVLineExitLatchS - SafeDt);
@@ -1199,9 +1227,11 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     || (C0 && C0->DistToEntryM >= Cfg.CleanAirPreEntryMinDistM
                         && C0->DistToEntryM <= Cfg.CleanAirPreEntryMaxDistM
                         && Input.NearCurvAbs < Cfg.CleanAirPreEntryMaxCurvInvM));
+            const double SprayTowAtten = (LeadSprayFactor > 1.e-4)
+                ? (1.0 - WetGripCal::SprayTowStayAtten * LeadSprayFactor) : 1.0;
             const double TowStayW = (bCommittedToAhead || bCleanAirPreEntryTowExempt)
                 ? 0.0
-                : (StraightBeforePullOutW * GapTowStayW * NotSlingshotReleaseW * NotHugeClosingW);
+                : (StraightBeforePullOutW * GapTowStayW * NotSlingshotReleaseW * NotHugeClosingW * SprayTowAtten);
             ActiveTowStayW = TowStayW;
             C0TowStayBonus = -Cfg.TowStayBonusWeight * PotentialTowDraft * TowStayW;
 
@@ -1758,7 +1788,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         {
             const double MaxPassK = FMath::Max(Input.MidCurvAbs, Input.NearCurvAbs);
             const double CornerEdgeInsetM = SmoothStepRange(PhysConst.CurvGentleInvM, 0.0120, MaxPassK) * Cfg.CornerPassEdgeExtraInsetM;
-            const double PassBound = FMath::Max(PhysConst.SafeLatBoundFloorM, SafeHalfW - CornerEdgeInsetM);
+            const double WetPassEdgeInsetM = bWetFieldActive
+                ? FMath::Lerp(0.0, 0.42, FMath::Clamp(WetField->MeanTrackWetness, 0.0, 1.0)) : 0.0;
+            const double PassBound = FMath::Max(PhysConst.SafeLatBoundFloorM, SafeHalfW - CornerEdgeInsetM - WetPassEdgeInsetM);
             const double TowStayPullOutGate = 1.0 - ActiveTowStayW * Cfg.TowStayAttackSuppressScale;
             const double ActiveGainGate = ProxW * FMath::Max(FrenetDetail::LExec.UtilityLowGain, SpeedUrgency) * TowStayPullOutGate;
 
@@ -1813,7 +1845,10 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     const double BaseUtility = AttackTierScale * (ActiveGainGate * (FrenetDetail::LExec.UtilityBaseInside + 0.36 * C0PassScore + 0.32 * ComputedAeroDraft
                         + 0.24 * Input.InsideDiveBias + (bLateBrakePhase ? BrakeDiveBonus : 0.0) + BoldBonus * FrenetDetail::LExec.InsideBoldWeight)
                         + AlreadyOnInsideBonus * ProxW);
-                    C1.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - DefBlockPen - AttackTierPen) + CommitBonus;
+                    const double SprayPeekBonusIn = (LeadSprayFactor > 1.e-4
+                        && FMath::Abs(LatIn - ClosestAhead->LateralM) >= 0.5 * (Ego.HalfWidthM + ClosestAhead->HalfWidthM))
+                        ? (WetGripCal::SprayPeekCostBonus * LeadSprayFactor) : 0.0;
+                    C1.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - DefBlockPen - AttackTierPen + SprayPeekBonusIn) + CommitBonus;
                 }
                 C1.LaneSlot = ELaneSlot::Inside;
                 C1.PrimaryOpponentIndex = ClosestAhead->CarIndex;
@@ -1848,7 +1883,10 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 C2.PrimaryOpponentIndex = ClosestAhead->CarIndex;
                 C2.bUseCenterlineLat = true;
                 C2.bValid = true;
-                C2.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - TightSingleApexPen - AttackTierPen) + CommitBonus;
+                const double SprayPeekBonusOut = (LeadSprayFactor > 1.e-4
+                    && FMath::Abs(FMath::Clamp(RawLatO3, -OutBound, OutBound) - ClosestAhead->LateralM) >= 0.5 * (Ego.HalfWidthM + ClosestAhead->HalfWidthM))
+                    ? (WetGripCal::SprayPeekCostBonus * LeadSprayFactor) : 0.0;
+                C2.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - TightSingleApexPen - AttackTierPen + SprayPeekBonusOut) + CommitBonus;
                 C2.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, C2.TargetTrackLatM, 0.0, PassTransLenM);
             }
 
@@ -2023,6 +2061,120 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 C7Latch.bValid = true;
                 C7Latch.CostIntent = -Cfg.ProactiveVLineExitLatchCostIntent;
                 C7Latch.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, VTargetLat, 0.0, BaseTransLenM);
+            }
+        }
+    }
+
+    // Wave 2B: Emergent Wet-Line, Dynamic Dry-Line & Spray-Peek 5-Lane Lateral Grip Scan (C6 slot).
+    // Scans 5 lateral lanes across [-WetScanBoundM, +WetScanBoundM] with 3-point local refinement:
+    //   - Heavy Rain: naturally avoids slick polished rubbered dry line & puddles -> emergent GT3 wet line!
+    //   - Drying Track: naturally converges onto the emerging Dynamic Dry Line as cars dry the groove!
+    //   - Heavy Spray: rewards half-car-width peek out of rooster-tail wake (no deadlock trains!).
+    // Uses bUseCenterlineLat = false so full TUMFTM out-in-out curvature feedforward stays intact through
+    // high-speed sweepers (Abbey, Eau Rouge, 130R, Ascari) while shifting smoothly off rubber/puddles!
+    if (bWetFieldActive && !Out.Candidates[int32(ELatticeCandidateId::CleanAirWakeEscape)].bValid
+        && !bActiveLaunchZipper && !bLap1ZipperFunnel && !ClosestSide
+        && !Input.bBlueFlagYieldActive && !Input.bDisableAttackDefense)
+    {
+        const double MeanTrackWet = FMath::Clamp(WetField->MeanTrackWetness, 0.0, 1.0);
+        // Keep generous wet edge inset (0.68..0.95 m inside white lines) so wet-line selection NEVER hugs wet painted kerbs!
+        const double WetEdgeInsetM = FMath::Lerp(0.15, WetGripCal::WetEdgeMarginFullWetM + 0.22, MeanTrackWet);
+        const double WetScanBoundM = FMath::Max(PhysConst.SafeLatBoundFloorM, SafeHalfW - WetEdgeInsetM);
+        constexpr int32 WetProbeNodes[2] = { 1, 4 }; // 0.50 s and 1.50 s ahead (2x fewer SampleFast calls)
+        const double CombWLead = ClosestAhead ? (Ego.HalfWidthM + ClosestAhead->HalfWidthM) : 2.0;
+
+        auto ScoreWetLane = [&](double CandLatM) -> double
+        {
+            double ScoreSum = 0.0;
+            for (int32 PIdx = 0; PIdx < 2; ++PIdx)
+            {
+                const FrenetDetail::FHorizonRoadNode& RN = RoadNodes[WetProbeNodes[PIdx]];
+                const double NodeBoundM = FMath::Max(1.0, RN.HalfWidthM - Ego.HalfWidthM - WetEdgeInsetM);
+                const double NodeLat = FMath::Clamp(CandLatM, -NodeBoundM, +NodeBoundM);
+                const FWheelTrackWetGripSample WS = WetGripCal::SampleWheelTracks(
+                    *WetField, RN.StationM, NodeLat, WetHalfTrackM, RN.HalfWidthM,
+                    FMath::Max(12.0, RN.RefSpeedMps), WetDryMu, WetWetMu,
+                    WetNomLoadN, WetTireWidthM, WetDrainSpec, bWetPlanBaked,
+                    -1.0, -1.0, /*bComputeWaterDrag=*/false);
+                const double EffMu = FMath::Clamp(
+                    WS.MuEffMean - WetGripCal::LatticeSplitMuPenaltyWeight * WS.AbsSplitMu, 0.14, 1.25);
+                // Real physical grip vs optimal racing-line arc deviation cost:
+                // Never falsely reward outside-wall offsets; deviate off PlanLat ONLY when real grip gain
+                // (avoiding slick rubbered line/puddles or tracking a drying groove) beats the arc penalty.
+                const double DevFromPlanM = FMath::Abs(NodeLat - RN.PlanLatM);
+                const double CurvArcW = SmoothStepRange(0.004, 0.018, FMath::Abs(RN.SignedCurvInvM));
+                const double ArcPenalty = 0.006 * DevFromPlanM + 0.014 * CurvArcW * DevFromPlanM * DevFromPlanM;
+                ScoreSum += FMath::Sqrt(EffMu) - ArcPenalty;
+            }
+            double AvgScore = ScoreSum * 0.5;
+            // Gentle smoothness regularization preventing unnecessary lateral jitter (< 0.10 m) on uniform grip.
+            AvgScore -= 0.0045 * FMath::Abs(CandLatM - N0);
+            if (LeadSprayFactor > 0.15 && ClosestAhead
+                && FMath::Abs(CandLatM - ClosestAhead->LateralM) >= 0.5 * CombWLead)
+            {
+                AvgScore += 0.045 * LeadSprayFactor;
+            }
+            return AvgScore;
+        };
+
+        const double NominalLatClampedM = FMath::Clamp(Input.PlannedLineLatM, -WetScanBoundM, WetScanBoundM);
+        const double NominalScore = ScoreWetLane(NominalLatClampedM);
+        double BestGripLatM = NominalLatClampedM;
+        double BestGripScore = NominalScore;
+        const double LaneStepM = (WetScanBoundM * 1.90) / 4.0;
+        for (int32 LaneIdx = 0; LaneIdx < 5; ++LaneIdx)
+        {
+            const double CandLatM = FMath::Clamp(-0.95 * WetScanBoundM + double(LaneIdx) * LaneStepM, -WetScanBoundM, WetScanBoundM);
+            const double CandScore = ScoreWetLane(CandLatM);
+            if (CandScore > BestGripScore)
+            {
+                BestGripScore = CandScore;
+                BestGripLatM = CandLatM;
+            }
+        }
+        // 3-point local refinement around winning lane to lock smoothly onto narrow drying grooves.
+        const double RefineHalfStepM = 0.45 * LaneStepM;
+        const double BaseBestLatM = BestGripLatM;
+        for (double DeltaRefM : { -RefineHalfStepM, +RefineHalfStepM })
+        {
+            const double RefLatM = FMath::Clamp(BaseBestLatM + DeltaRefM, -WetScanBoundM, WetScanBoundM);
+            const double RefScore = ScoreWetLane(RefLatM);
+            if (RefScore > BestGripScore)
+            {
+                BestGripScore = RefScore;
+                BestGripLatM = RefLatM;
+            }
+        }
+
+        // Bound wet-line lateral deviation cleanly relative to PlannedLineLatM so curvature feedforward stays natural.
+        const double MaxWetRelOffM = FMath::Lerp(2.8, 1.8, SmoothStepRange(0.003, 0.015, FMath::Max(Input.NearCurvAbs, Input.MidCurvAbs)));
+        const double BoundedWetLatM = FMath::Clamp(
+            Input.PlannedLineLatM + FMath::Clamp(BestGripLatM - Input.PlannedLineLatM, -MaxWetRelOffM, MaxWetRelOffM),
+            -WetScanBoundM, WetScanBoundM);
+        const bool bSprayPeekWarranted = (LeadSprayFactor > 0.25 && ClosestAhead
+            && FMath::Abs(BoundedWetLatM - ClosestAhead->LateralM) >= 0.5 * CombWLead);
+        if (BestGripScore > NominalScore + 0.008 || bSprayPeekWarranted)
+        {
+            bool bCorridorClear = true;
+            if (Field.NumNeighbors > 0 && Input.TrackPreview)
+            {
+                const FCandidateLaneSafety GripSafe = FTourAISpatialField::EvaluateCandidateLane(
+                    Ego, Field, *Input.TrackPreview, BoundedWetLatM, 1.85,
+                    Cfg.CandidateMinDoorClearanceM + 0.15, INDEX_NONE, Cfg.CandidateFeasibilityHorizonS);
+                bCorridorClear = GripSafe.bCorridorOpen && GripSafe.MinTtcS >= 1.25;
+            }
+            if (bCorridorClear)
+            {
+                FLatticeCandidate& C6Grip = Out.Candidates[int32(ELatticeCandidateId::CleanAirWakeEscape)];
+                C6Grip.Maneuver = bSprayPeekWarranted ? EManeuverType::DirtyAirEscape : EManeuverType::Clear;
+                C6Grip.LaneSlot = ELaneSlot::None;
+                C6Grip.TargetTrackLatM = BoundedWetLatM;
+                C6Grip.BlendRateMps = 1.85;
+                C6Grip.PrimaryOpponentIndex = bSprayPeekWarranted ? ClosestAhead->CarIndex : INDEX_NONE;
+                C6Grip.bUseCenterlineLat = false;
+                C6Grip.bValid = true;
+                C6Grip.CostIntent = bSprayPeekWarranted ? (-WetGripCal::SprayPeekCostBonus * LeadSprayFactor) : 0.0;
+                C6Grip.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, BoundedWetLatM, 0.0, BaseTransLenM);
             }
         }
     }
@@ -2334,6 +2486,25 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     // -------------------------------------------------------------------------
     // 5. Evaluate Single Dimensionless Physical Cost Function J(T) Across All Valid Candidates
     // -------------------------------------------------------------------------
+    // Precompute wet track-edge wetness ONCE per 8 horizon nodes (0 heap alloc, saves ~48 SampleFast/tick)
+    // and cache C0 NominalRacingLine wet grip samples for reuse by nearby candidates.
+    TStaticArray<double, LatticeHorizonNodes> NodeEdgeWetL;
+    TStaticArray<double, LatticeHorizonNodes> NodeEdgeWetR;
+    TStaticArray<double, LatticeHorizonNodes> C0WetLatM;
+    TStaticArray<double, LatticeHorizonNodes> C0WetEffMu;
+    bool bHasC0WetCache = false;
+    if (bWetFieldActive)
+    {
+        for (int32 K = 0; K < LatticeHorizonNodes; ++K)
+        {
+            const FrenetDetail::FHorizonRoadNode& RN = RoadNodes[K];
+            NodeEdgeWetL[K] = WetField->QuerySurfaceWetnessAndGrip(RN.StationM, -(RN.HalfWidthM - 0.10), RN.HalfWidthM).WetnessFrac;
+            NodeEdgeWetR[K] = WetField->QuerySurfaceWetnessAndGrip(RN.StationM, +(RN.HalfWidthM - 0.10), RN.HalfWidthM).WetnessFrac;
+            C0WetLatM[K] = 0.0;
+            C0WetEffMu[K] = 1.0;
+        }
+    }
+
     double MinHorizonTimeS = PhysConst.HugeCost;
     for (int32 CIdx = 0; CIdx < MaxLatticeCandidates; ++CIdx)
     {
@@ -2366,11 +2537,21 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             const double NormJerk = JerkLatK / Cfg.RefLateralJerkMps3;
             JerkCostSum += FMath::Min(9.0, NormJerk * NormJerk);
 
-            // (B) Strict FIA Track-Edge Margin term (off-line candidates only; never penalize validated TUMFTM C0!).
-            const double LegalHalf = FMath::Max(1.0, RN.HalfWidthM - Ego.HalfWidthM - FrenetDetail::LExec.EdgeCostLegalMarginM);
+            // (B) Strict FIA Track-Edge Margin term (off-line candidates only when dry; wet widens edge margin
+            //     0.22 m -> 0.55-0.75 m on slippery wet painted lines/kerbs across all candidates!).
+            double EdgeLegalMarginM = FrenetDetail::LExec.EdgeCostLegalMarginM;
+            double EdgeWetK = 0.0;
+            if (bWetFieldActive)
+            {
+                EdgeWetK = (LatK >= 0.0) ? NodeEdgeWetR[K] : NodeEdgeWetL[K];
+                EdgeLegalMarginM = FMath::Lerp(
+                    WetGripCal::WetEdgeMarginDryM, WetGripCal::WetEdgeMarginFullWetM,
+                    FMath::Clamp(EdgeWetK, 0.0, 1.0));
+            }
+            const double LegalHalf = FMath::Max(1.0, RN.HalfWidthM - Ego.HalfWidthM - EdgeLegalMarginM);
             const double EdgeMarginK = LegalHalf - FMath::Abs(LatK);
             WorstEdge = FMath::Min(WorstEdge, EdgeMarginK);
-            if (!bIsNominalLine)
+            if (!bIsNominalLine || (bWetFieldActive && EdgeWetK > 0.15))
             {
                 const double EdgeBandM = FrenetDetail::LExec.EdgeCostBandWidthFrac * (2.0 * Ego.HalfWidthM);
                 if (EdgeMarginK < EdgeBandM)
@@ -2380,10 +2561,8 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 }
             }
 
-            // (C) True Traffic-Blocked Time-Progress Speed V_free vs V_blocked (Item 328 Wave 3):
-            // Compute unobstructed slipstream/pace speed V_free(s_k) = V_ego_plan + DeltaV_tow
-            // (with displaced-arc curvature scaling in corners), then cap to V_blocked = min(V_free, V_lead)
-            // whenever a candidate stays behind a slower/braking car (Ds < 32 m && AbsDn < CombW + 0.65 m)!
+            // (C) True Traffic-Blocked Time-Progress Speed V_free vs V_blocked (Item 328 Wave 3)
+            //     + Wave 2B local mu_eff(s_k, d_k, v) minus split-mu penalty across all 8 lookahead nodes!
             const double Denom = FMath::Max(FrenetDetail::LExec.RoadMetricDenomFloor, 1.0 - RN.SignedCurvInvM * LatK);
             const double EffK = FMath::Abs((RN.SignedCurvInvM + CurvLatK) / Denom);
             const double BaseK = FMath::Abs(RN.SignedCurvInvM);
@@ -2391,6 +2570,30 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             if (BaseK > FrenetDetail::LExec.CurvLowBandInvM && EffK > BaseK * 1.03)
             {
                 NodeSpeedMps *= FMath::Clamp(FMath::Sqrt(BaseK / EffK), 0.78, 1.0);
+            }
+            if (bWetFieldActive)
+            {
+                double EffMuNode = 1.0;
+                if (!bIsNominalLine && bHasC0WetCache && FMath::Abs(LatK - C0WetLatM[K]) <= 0.15)
+                {
+                    EffMuNode = C0WetEffMu[K];
+                }
+                else
+                {
+                    const FWheelTrackWetGripSample WetNode = WetGripCal::SampleWheelTracks(
+                        *WetField, RN.StationM, LatK, WetHalfTrackM, RN.HalfWidthM,
+                        FMath::Max(12.0, NodeSpeedMps), WetDryMu, WetWetMu,
+                        WetNomLoadN, WetTireWidthM, WetDrainSpec, bWetPlanBaked,
+                        -1.0, -1.0, /*bComputeWaterDrag=*/false);
+                    EffMuNode = FMath::Clamp(
+                        WetNode.MuEffMean - WetGripCal::LatticeSplitMuPenaltyWeight * WetNode.AbsSplitMu, 0.14, 1.25);
+                    if (bIsNominalLine)
+                    {
+                        C0WetLatM[K] = LatK;
+                        C0WetEffMu[K] = EffMuNode;
+                    }
+                }
+                NodeSpeedMps *= FMath::Clamp(FMath::Sqrt(EffMuNode), 0.42, 1.12);
             }
             if (BaseK < PhysConst.CurvGentleInvM)
             {
@@ -2483,6 +2686,10 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             NodeSpeedMps = FMath::Max(FrenetDetail::LExec.SpeedFloorMps, NodeSpeedMps);
             TravelTimeS += StepDs / NodeSpeedMps;
             ExitSpeedMps = NodeSpeedMps;
+        }
+        if (bIsNominalLine && bWetFieldActive)
+        {
+            bHasC0WetCache = true;
         }
 
         // Braking-zone out-braking time gain DeltaT_brake for late-brakers in open passing lanes (C1/C2).

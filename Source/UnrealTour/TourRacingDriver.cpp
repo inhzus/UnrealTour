@@ -86,13 +86,12 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-// Version 40u: AI 4.3 Wave 2 wet grip deduplication (Compound.WetMu) + physical standing-water hydroplaning speed profile pass.
-constexpr uint32 AiPlanCacheBuilderVer = 41u;
+// Version 42u: Wave 2B SSOT NASA TN D-2056 hydroplaning + Brent wet iso-pace fix + zero continuous-wetness cache churn.
+constexpr uint32 AiPlanCacheBuilderVer = 42u;
 
-// AI 4.3 Wave 2 (P1-07): Physical high-speed standing-water hydroplaning attenuation pass for SolveSpeedProfile.
-// Matches UltraDrive.cpp:411 eta_hydro(v) exactly (strictly no-op when Wetness <= 0.35 on dry asphalt!).
-// Refines cornering speed ceilings by sqrt(eta_hydro(v)) and runs a backward braking integration pass
-// with eta_hydro(v)-attenuated braking capacity so wet high-speed corners never hydroplane washout.
+// AI 4.3 Wave 2 (P1-07) + Wave 2B: Physical high-speed standing-water hydroplaning attenuation pass for SolveSpeedProfile.
+// Calls Wave 0 SSOT TourWetPhysics::ComputeHydroplaneGripScale directly (< 1e-6 parity vs Physics).
+// Strictly no-op on dry plans (!Vehicle.bWetMode || Vehicle.Wetness <= 1e-4).
 void ApplyWetHydroplaningSpeedProfilePass(
     const TArray<FVector2D>& PointsM,
     const TArray<double>& AbsCurvature,
@@ -102,21 +101,26 @@ void ApplyWetHydroplaningSpeedProfilePass(
     TArray<double>& InOutSpeeds,
     TArray<double>& InOutAccels)
 {
-    if (Vehicle.Wetness <= TourAI::HydroplaningCal::Cfg.WetThreshold) return;
+    if (!Vehicle.bWetMode || Vehicle.Wetness <= 1.e-4) return;
     const int32 N = PointsM.Num();
     if (N < 3 || InOutSpeeds.Num() != N || AbsCurvature.Num() != N) return;
+
+    const double ProxyDepthMm = TourAI::WetGripCal::LegacyStandingWaterProxyMm * FMath::Clamp(Vehicle.Wetness, 0.0, 1.0);
+    const double NomLoadN = FMath::Max(500.0, Vehicle.LoadRefN > 100.0 ? Vehicle.LoadRefN : (0.25 * Vehicle.Mass * 9.81));
+    const double PressKPa = Vehicle.WetDrainSpec.NominalPressureKPa;
 
     // 1. Scale high-speed cornering limits by sqrt(eta_hydro(v)) via 2 fixed-point iterations.
     for (int32 I = 0; I < N; ++I)
     {
         if (AbsCurvature[I] <= 1.e-4) continue;
         const double VDry = InOutSpeeds[I];
-        if (VDry <= TourAI::HydroplaningCal::Cfg.StartSpeedMps) continue;
+        if (VDry <= 10.0) continue;
         double VWet = VDry;
         for (int32 Iter = 0; Iter < 2; ++Iter)
         {
-            const double Eta = TourAI::HydroplaningCal::ComputeGripScale(VWet, Vehicle.Wetness);
-            VWet = VDry * FMath::Sqrt(FMath::Clamp(Eta, 0.50, 1.0));
+            const double Eta = TourAI::WetGripCal::ComputeHydroplaneGripScale(
+                VWet, ProxyDepthMm, PressKPa, NomLoadN, NomLoadN, Vehicle.WetDrainSpec);
+            VWet = VDry * FMath::Sqrt(FMath::Clamp(Eta, 0.18, 1.0));
         }
         InOutSpeeds[I] = FMath::Min(InOutSpeeds[I], VWet);
     }
@@ -137,7 +141,8 @@ void ApplyWetHydroplaningSpeedProfilePass(
             const double VCur = InOutSpeeds[Step];
             if (VCur <= VNext + 1.e-4) continue;
             const double VMid = FMath::Max(10.0, 0.5 * (VCur + VNext));
-            const double EtaBrk = TourAI::HydroplaningCal::ComputeGripScale(VMid, Vehicle.Wetness);
+            const double EtaBrk = TourAI::WetGripCal::ComputeHydroplaneGripScale(
+                VMid, ProxyDepthMm, PressKPa, NomLoadN, NomLoadN, Vehicle.WetDrainSpec);
             const auto D = TourBrakePlanner::DecelAtSpeed(BrkEnv, VMid, SpeedCfg.BrakeDeploy);
             const double LatG = TourBrakePlanner::LateralAccelG(BrkEnv, VMid, 1.0);
             const double MaxAy = FMath::Max(2.0, LatG * 9.81 * EtaBrk);
@@ -169,7 +174,7 @@ void ApplyWetHydroplaningToRoutePlan(
     const FVehicleEnvelope& Vehicle,
     TourBrakePlanner::FRouteBrakePlan& InOutPlan)
 {
-    if (Vehicle.Wetness <= TourAI::HydroplaningCal::Cfg.WetThreshold || !InOutPlan.IsValid()) return;
+    if (!Vehicle.bWetMode || Vehicle.Wetness <= 1.e-4 || !InOutPlan.IsValid()) return;
     const int32 N = InOutPlan.Samples.Num();
     TArray<FVector2D> Pts;
     TArray<double> AbsK, Speeds, Accels;
@@ -245,9 +250,14 @@ uint64 HashVehicleEnvelope64(const FVehicleEnvelope& V, uint64 Seed)
     Add(V.TransientLatTauS); Add(V.AbsEfficiency); Add(V.AbsHighSpeedSlipLoss);
     Add(V.BrakeAttackTauS); Add(V.UndersteerGradientRadPerMps2); Add(V.CalibratedBrakeAnticipationS);
     Add(V.RollStiffnessNmPerRad); Add(V.StaticCamberAvgRad);
-    const uint8 Flags = (V.bUltra ? 1u : 0u) | (V.bGT3 ? 2u : 0u) | (V.bWetMode ? 4u : 0u);
+    const uint8 Flags = (V.bUltra ? 1u : 0u) | (V.bGT3 ? 2u : 0u)
+        | (V.bWetMode ? 4u : 0u) | (V.bFullWetCompound ? 8u : 0u);
     Add(Flags);
-    Add(V.Wetness);
+    // Wave 2B: NEVER hash continuous Wetness(t) into HashVehicleEnvelope64!
+    // Dry geometric FRouteBrakePlan stays permanently cached across Dry -> Rain -> Drying transitions
+    // (0 QP cache misses, 0 disk churn); only discrete mounted compound specs are hashed.
+    Add(V.DryMuBaseline); Add(V.WetMuBaseline);
+    Add(V.WetDrainSpec);
     Add(V.AvailableDCWatts);
     return H;
 }
@@ -639,6 +649,7 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                         [&Vehicle](double V) { return Vehicle.Resistance(V); },
                         MaxSpeedMps, TrialV, TrialA,
                         GradesPtr, VertKPtr, CamberPtr, &BlendedSignedK);
+                    ApplyWetHydroplaningSpeedProfilePass(BlendedPtsM, BlendedAbsK, Vehicle, Env, TrialCfg, TrialV, TrialA);
                     return TourAI::FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(BlendedPtsM, TrialV);
                 },
                 0.935, 1.055, 0.005, 10);
@@ -669,6 +680,7 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                             [&Vehicle](double V) { return Vehicle.Resistance(V); },
                             MaxSpeedMps, TrialV, TrialA,
                             GradesPtr, VertKPtr, CamberPtr, &BetaSignedK);
+                        ApplyWetHydroplaningSpeedProfilePass(BetaPtsM, BetaAbsK, Vehicle, Env, FinalSpeedCfg, TrialV, TrialA);
                         return TourAI::FTourAIPhysicsCalibrator::IntegrateSpeedProfileLapTimeS(BetaPtsM, TrialV);
                     },
                     MinLineStyleBetaAmp, 1.00, 0.005, 8);
@@ -1508,10 +1520,17 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
         : TourBrakeModes::EBrakeMode::Race;
     const TourBrakeModes::FSetupProfile Profile =
         TourBrakeModes::FSetupProfile::ForMode(Mode, GripScale);
-    // AI 4.3 Wave 2 (P1-07): Deleted hardcoded WetFactor=0.78; read real Compound.WetMu directly!
+    // AI 4.3 Wave 2 (P1-07) + Wave 2B: Read mounted compound DryMu/WetMu & NASA TN D-2056 WetDrainSpec directly.
     const bool bWet = (Mode == TourBrakeModes::EBrakeMode::Wet);
     bWetMode = bWet;
     Wetness = bWet ? 1.0 : 0.0;
+    WetDrainSpec = Profile.Compound.WetDrainSpec;
+    DryMuBaseline = Profile.Compound.DryMu;
+    WetMuBaseline = Profile.Compound.WetMu;
+    bFullWetCompound = Profile.Compound.bFullWetCompound;
+    HotRearFlashOnsetC = bFullWetCompound
+        ? TourAI::WetGripCal::WetCompoundFlashOnsetC
+        : TourAI::LongitudinalCal::Cfg.RearFlashOnsetC;
     const double WetMuRatio = (bWet && Profile.Compound.DryMu > 1.e-6)
         ? (Profile.Compound.WetMu / Profile.Compound.DryMu) : 1.0;
     Grip = (bWet ? Profile.Compound.WetMu : Profile.Compound.DryMu) * GripScale;
@@ -1583,11 +1602,18 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     bGT3 = true;
     Mass = E.MassKg;
     const auto& Compound = State.Compound;
-    // AI 4.3 Wave 2 (P1-07): Deleted hardcoded WetFactor=0.78; read real Compound.WetMu directly
+    // AI 4.3 Wave 2 (P1-07) + Wave 2B: Read mounted compound DryMu/WetMu & NASA TN D-2056 WetDrainSpec directly
     // and use exact Compound.WetMu / Compound.DryMu ratio for MF6.2 BrakeMu!
     const bool bWet = State.BrakeControllerConfig.bWetMode;
     bWetMode = bWet;
     Wetness = bWet ? 1.0 : 0.0;
+    WetDrainSpec = Compound.WetDrainSpec;
+    DryMuBaseline = Compound.DryMu;
+    WetMuBaseline = Compound.WetMu;
+    bFullWetCompound = Compound.bFullWetCompound;
+    HotRearFlashOnsetC = bFullWetCompound
+        ? TourAI::WetGripCal::WetCompoundFlashOnsetC
+        : TourAI::LongitudinalCal::Cfg.RearFlashOnsetC;
     const double WetMuRatio = (bWet && Compound.DryMu > 1.e-6)
         ? (Compound.WetMu / Compound.DryMu) : 1.0;
     Grip = (bWet ? Compound.WetMu : Compound.DryMu) * GripScale;
@@ -1995,6 +2021,11 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     LastLongOut = {};
     ActiveRacecraft = {};
     LiveThermal = {};
+    ActiveWetnessField = {};
+    PerceivedWetness = 0.;
+    LastLocalWaterDepthMm = 0.;
+    LastLocalWetMuRatio = 1.;
+    LastSplitMuDelta = 0.;
     LastTelemetry = {};
 
     TArray<FVector2D> CenterPointsM;
@@ -2051,6 +2082,11 @@ void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehi
     const double SavedLatBlendRate = LateralOffsetBlendRateMps;
     const FRacecraftInput SavedRacecraft = ActiveRacecraft;
     const TourAI::FAITireThermalSnapshot SavedThermal = LiveThermal;
+    const TourWetness::FTrackWetnessFieldView SavedWetnessField = ActiveWetnessField;
+    const double SavedPerceivedWetness = PerceivedWetness;
+    const double SavedLocalWaterDepthMm = LastLocalWaterDepthMm;
+    const double SavedLocalWetMuRatio = LastLocalWetMuRatio;
+    const double SavedSplitMuDelta = LastSplitMuDelta;
     const double SavedGravel = ActiveGravelFraction;
     const double SavedDebris = ActiveMaxTireDebris;
     const int32 SavedCarIdx = DriverCarIndex;
@@ -2067,6 +2103,11 @@ void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehi
     LateralOffsetBlendRateMps = SavedLatBlendRate;
     ActiveRacecraft = SavedRacecraft;
     LiveThermal = SavedThermal;
+    ActiveWetnessField = SavedWetnessField;
+    PerceivedWetness = SavedPerceivedWetness;
+    LastLocalWaterDepthMm = SavedLocalWaterDepthMm;
+    LastLocalWetMuRatio = SavedLocalWetMuRatio;
+    LastSplitMuDelta = SavedSplitMuDelta;
     ActiveGravelFraction = SavedGravel;
     ActiveMaxTireDebris = SavedDebris;
     DriverCarIndex = SavedCarIdx;
@@ -2097,6 +2138,17 @@ void FRacingDriver::SetRacecraftInput(const FRacecraftInput& Input)
     SetLateralOffset(Input.LateralOffsetM, Input.BlendRateMps);
 }
 
+void FRacingDriver::SetWetnessField(const TourWetness::FTrackWetnessFieldView& InWetnessField)
+{
+    ActiveWetnessField = InWetnessField;
+    if (!ActiveWetnessField.IsWetActive())
+    {
+        LastLocalWaterDepthMm = 0.;
+        LastLocalWetMuRatio = 1.;
+        LastSplitMuDelta = 0.;
+    }
+}
+
 void FRacingDriver::SetSurfaceFeedback(double GravelFraction, double MaxTireDebris)
 {
     ActiveGravelFraction = FMath::Clamp(FMath::IsFinite(GravelFraction) ? GravelFraction : 0., 0., 1.);
@@ -2112,33 +2164,68 @@ void FRacingDriver::ResetForStandingStart()
     LastLatOut = {};
     LastLongOut = {};
     ActiveRacecraft = {};
+    PerceivedWetness = ActiveWetnessField.IsWetActive() ? FMath::Clamp(ActiveWetnessField.MeanTrackWetness, 0., 1.) : 0.;
+    LastLocalWaterDepthMm = 0.;
+    LastLocalWetMuRatio = 1.;
+    LastSplitMuDelta = 0.;
     ActiveGravelFraction = 0.;
     ActiveMaxTireDebris = 0.;
     Confidence = 1.;
     LastTelemetry = {};
 }
 
-TourAI::FAIVehicleCapabilityView FRacingDriver::BuildCapabilityView(double SpeedMps, double MuScale, double AeroScale) const
+TourAI::FAIVehicleCapabilityView FRacingDriver::BuildCapabilityView(
+    double SpeedMps, double MuScale, double AeroScale,
+    double LocalWaterDepthMm, double LocalWetMuRatio) const
 {
     TourAI::FAIVehicleCapabilityView Cap;
     const double EvalV = FMath::Max(10.0, SpeedMps);
     const double SafeMass = FMath::Max(100.0, Car.Mass);
+    const double NomWheelLoadN = FMath::Max(500.0, Car.LoadRefN > 100.0 ? Car.LoadRefN : (0.25 * SafeMass * 9.81));
+
+    // Wave 2B: Single-source NASA TN D-2056 hydroplaning applied uniformly to PeakBrakeDecelMps2,
+    // EffectiveBrakeDecelMps2, and PeakLatAccelMps2 (strictly 1.0 when dry!).
+    double EvalDepthMm = 0.0;
+    if (LocalWaterDepthMm >= 0.0)
+    {
+        EvalDepthMm = LocalWaterDepthMm;
+    }
+    else if (ActiveWetnessField.IsWetActive())
+    {
+        EvalDepthMm = FMath::Max(0.0, LastLocalWaterDepthMm);
+    }
+    else if (Car.bWetMode && Car.Wetness > 1.e-4)
+    {
+        EvalDepthMm = TourAI::WetGripCal::LegacyStandingWaterProxyMm * FMath::Clamp(Car.Wetness, 0.0, 1.0);
+    }
+
+    const double HydroScale = (EvalDepthMm > 1.e-6)
+        ? TourAI::WetGripCal::ComputeHydroplaneGripScale(
+            EvalV, EvalDepthMm, Car.WetDrainSpec.NominalPressureKPa, NomWheelLoadN, NomWheelLoadN, Car.WetDrainSpec)
+        : 1.0;
+    const double WetMuFactor = FMath::Clamp(LocalWetMuRatio, 0.20, 1.20);
+    const double CombinedWetScale = FMath::Clamp(WetMuFactor * HydroScale, 0.14, 1.20);
+    const bool bWetReduced = (CombinedWetScale < 0.999);
+
     const double RawBrakeDecel = Car.BrakeCapacityN(EvalV) / SafeMass;
-    Cap.PeakBrakeDecelMps2 = FMath::Clamp(
-        RawBrakeDecel * TourAI::FrenetLatticeCal::CbfBrakeCapacitySafetyScale,
-        TourAI::FrenetLatticeCal::CbfBrakeDecelMinMps2,
-        TourAI::FrenetLatticeCal::CbfBrakeDecelMaxMps2);
-    const double HydroScale = TourAI::HydroplaningCal::ComputeGripScale(EvalV, Car.Wetness);
-    Cap.EffectiveBrakeDecelMps2 = FMath::Max(5.0,
+    const double ScaledPeakBrake = RawBrakeDecel * TourAI::FrenetLatticeCal::CbfBrakeCapacitySafetyScale * CombinedWetScale;
+    Cap.PeakBrakeDecelMps2 = bWetReduced
+        ? FMath::Clamp(ScaledPeakBrake, 3.0, TourAI::FrenetLatticeCal::CbfBrakeDecelMaxMps2)
+        : FMath::Clamp(ScaledPeakBrake, TourAI::FrenetLatticeCal::CbfBrakeDecelMinMps2, TourAI::FrenetLatticeCal::CbfBrakeDecelMaxMps2);
+
+    const double MinEffBrakeMps2 = bWetReduced ? 2.8 : 5.0;
+    Cap.EffectiveBrakeDecelMps2 = FMath::Max(MinEffBrakeMps2,
         RawBrakeDecel * Profile.BrakeUse * Profile.MaxBrakePedal
-        * FMath::Clamp(MuScale, 0.4, 1.2) * FMath::Clamp(AeroScale, 0.5, 1.1) * HydroScale);
+        * FMath::Clamp(MuScale, 0.4, 1.2) * FMath::Clamp(AeroScale, 0.5, 1.1) * CombinedWetScale);
+
     TourBrakePlanner::FBrakeEnvelope LatEnv = Car.BuildBrakeEnvelope();
     LatEnv.LateralUse = 1.0;
     LatEnv.DownforceUse = 1.0;
-    Cap.PeakLatAccelMps2 = FMath::Clamp(
-        TourBrakePlanner::LateralAccelG(LatEnv, EvalV, 1.0) * 9.81,
-        TourAI::FrenetLatticeCal::CbfLatAccelMinMps2,
-        TourAI::FrenetLatticeCal::CbfLatAccelMaxMps2);
+    const double ScaledPeakLat = TourBrakePlanner::LateralAccelG(LatEnv, EvalV, 1.0) * 9.81 * CombinedWetScale;
+    Cap.PeakLatAccelMps2 = bWetReduced
+        ? FMath::Clamp(ScaledPeakLat, 3.0, TourAI::FrenetLatticeCal::CbfLatAccelMaxMps2)
+        : FMath::Clamp(ScaledPeakLat, TourAI::FrenetLatticeCal::CbfLatAccelMinMps2, TourAI::FrenetLatticeCal::CbfLatAccelMaxMps2);
+
     Cap.MassKg = SafeMass;
     Cap.PowerToWeightWPerKg = FMath::Max(Car.Power, Car.AvailableDCWatts) / SafeMass;
     Cap.DraftStrength = Car.AeroDraftStrength;
@@ -2160,6 +2247,13 @@ TourAI::FAIVehicleCapabilityView FRacingDriver::BuildCapabilityView(double Speed
     Cap.LookaheadTimeS = Car.CalibratedLookaheadTimeS > 0.05 ? Car.CalibratedLookaheadTimeS : Profile.LookaheadTimeS;
     Cap.MinLookaheadM = Car.CalibratedMinLookaheadM > 1.0 ? Car.CalibratedMinLookaheadM : Profile.MinLookaheadM;
     Cap.MaxLookaheadM = Car.CalibratedMaxLookaheadM > 5.0 ? Car.CalibratedMaxLookaheadM : Profile.MaxLookaheadM;
+    Cap.WetDrainSpec = Car.WetDrainSpec;
+    Cap.DryMuBaseline = Car.DryMuBaseline;
+    Cap.WetMuBaseline = Car.WetMuBaseline;
+    Cap.NominalWheelLoadN = NomWheelLoadN;
+    Cap.HotRearFlashOnsetC = Car.HotRearFlashOnsetC;
+    Cap.bFullWetCompound = Car.bFullWetCompound;
+    Cap.bPlanBakedWet = Car.bWetMode;
     Cap.bValid = true;
     return Cap;
 }
@@ -2234,7 +2328,11 @@ TourAI::FTrackPreviewView FRacingDriver::BuildTrackPreviewView(double TrackLengt
     View.FallbackPlanLatM = FallbackPlanLatM;
     View.FallbackUpcomingK = FallbackUpcomingK;
     View.FallbackSpeedMps = FallbackSpeedMps;
-    const TourAI::FAIVehicleCapabilityView Cap = BuildCapabilityView(FMath::Max(10.0, FallbackSpeedMps));
+    View.WetnessField = ActiveWetnessField;
+    const double CapWaterMm = ActiveWetnessField.IsWetActive() ? LastLocalWaterDepthMm : -1.0;
+    const double CapWetMuRatio = ActiveWetnessField.IsWetActive() ? LastLocalWetMuRatio : 1.0;
+    const TourAI::FAIVehicleCapabilityView Cap = BuildCapabilityView(
+        FMath::Max(10.0, FallbackSpeedMps), 1.0, 1.0, CapWaterMm, CapWetMuRatio);
     View.PeakBrakeDecelMps2 = Cap.PeakBrakeDecelMps2;
     View.PeakLatAccelMps2 = Cap.PeakLatAccelMps2;
     View.VehicleCapability = Cap;
@@ -2382,8 +2480,92 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     const double FrontSlip = LateralState.FilteredSteerRad - FrontVelAngle;
     const double Stress = FMath::Max(FMath::Abs(RearSlip), Slip * .82);
 
+    // Wave 2B: 60 Hz continuous wet perception & wheel-track grip sampling (0 heap alloc, strictly bypassed when dry!).
+    const bool bLiveWetActive = ActiveWetnessField.IsWetActive();
+    double LocalWetMuRatio = 1.0;
+    double LocalHydroScale = 1.0;
+    double LocalWaterDragN = 0.0;
+    double LocalSplitMuDelta = 0.0;
+    double LocalEdgeWetness = 0.0;
+    double LocalWetSlipScale = 1.0;
+    if (bLiveWetActive || PerceivedWetness > 1.e-6)
+    {
+        const double StationM = Here.Along * 0.01;
+        const double HereHalfWM = SampleHalfWidthM(Here.Edge);
+        const double HerePlanOffM = SamplePlannedLateralOffsetM(Here.Edge);
+        const double CurCenterLatM = HerePlanOffM + (((Position - Here.Point) | Right(Here.Tangent)) * 0.01);
+        const double NomLoadN = FMath::Max(500.0, Car.LoadRefN > 100.0 ? Car.LoadRefN : (0.25 * Car.Mass * 9.81));
+        const double TireWidthM = 2.0 * FMath::Max(0.10, Car.TireTreadHalfM);
+
+        double MeasuredWet01 = 0.0;
+        TourWetness::FSurfaceWetnessSample CurSL;
+        TourWetness::FSurfaceWetnessSample CurSR;
+        if (bLiveWetActive)
+        {
+            const double TrackOffM = FMath::Max(0.4, Car.HalfTrackM);
+            CurSL = ActiveWetnessField.QuerySurfaceWetnessAndGrip(StationM, CurCenterLatM - TrackOffM, HereHalfWM);
+            CurSR = ActiveWetnessField.QuerySurfaceWetnessAndGrip(StationM, CurCenterLatM + TrackOffM, HereHalfWM);
+            MeasuredWet01 = 0.5 * (CurSL.WetnessFrac + CurSR.WetnessFrac);
+            const double EdgeProbeLatM = (CurCenterLatM >= 0.0) ? (HereHalfWM - 0.10) : -(HereHalfWM - 0.10);
+            LocalEdgeWetness = ActiveWetnessField.QuerySurfaceWetnessAndGrip(StationM, EdgeProbeLatM, HereHalfWM).WetnessFrac;
+        }
+        // Asymmetric driver wetness perception filter: tau_wet ~ 1.2 s (fast rain recognition),
+        // tau_dry ~ 2.8 s (cautious dry verification), mildly scaled by skill tier.
+        const double TierTauScale = (Difficulty == EAIDifficulty::High) ? 1.0
+            : ((Difficulty == EAIDifficulty::Medium) ? 1.25 : 1.55);
+        const double TauS = ((MeasuredWet01 >= PerceivedWetness)
+            ? TourAI::WetGripCal::PerceptionTauWetS
+            : TourAI::WetGripCal::PerceptionTauDryS) * TierTauScale;
+        const double FilterAlpha = FMath::Clamp(SafeDt / (TauS + SafeDt), 0.0, 1.0);
+        PerceivedWetness = FMath::Lerp(PerceivedWetness, MeasuredWet01, FilterAlpha);
+        if (!bLiveWetActive && PerceivedWetness < 1.e-4)
+        {
+            PerceivedWetness = 0.0;
+        }
+
+        if (bLiveWetActive)
+        {
+            const TourAI::FWheelTrackWetGripSample TrackSample = TourAI::WetGripCal::EvaluateWheelTrackSamples(
+                CurSL, CurSR, V, Car.DryMuBaseline, Car.WetMuBaseline, NomLoadN, TireWidthM,
+                Car.WetDrainSpec, Car.bWetMode, -1.0, PerceivedWetness, /*bComputeWaterDrag=*/true);
+            // Separate pure surface/rubber mu ratio from NASA hydroplaning scale so BuildCapabilityView
+            // & LongitudinalArbitrator never double-count HydroScale.
+            const double SafeMeanHydro = FMath::Max(0.18, TrackSample.HydroScaleMean);
+            LocalWetMuRatio = FMath::Clamp(TrackSample.MuEffMean / SafeMeanHydro, 0.25, 1.20);
+            LocalHydroScale = TrackSample.HydroScaleMin;
+            LocalWaterDragN = TrackSample.WaterDragTotalN;
+            LocalSplitMuDelta = TrackSample.SplitMuDelta;
+            LastLocalWaterDepthMm = TrackSample.MaxWaterDepthMm;
+            LastLocalWetMuRatio = LocalWetMuRatio;
+            LastSplitMuDelta = LocalSplitMuDelta;
+        }
+        else if (PerceivedWetness > 1.e-5)
+        {
+            // Smooth fade back to dry after bWetActive flips false.
+            const double PlanNorm = (Car.bWetMode && Car.DryMuBaseline > 1.e-6 && Car.WetMuBaseline > 1.e-6)
+                ? FMath::Clamp(Car.WetMuBaseline / Car.DryMuBaseline, 0.25, 1.0) : 1.0;
+            LocalWetMuRatio = TourAI::WetGripCal::ComputeCompoundSurfaceMuRatio(
+                PerceivedWetness, Car.DryMuBaseline, Car.WetMuBaseline) / PlanNorm;
+            LastLocalWaterDepthMm = 0.0;
+            LastLocalWetMuRatio = LocalWetMuRatio;
+            LastSplitMuDelta = 0.0;
+        }
+        const double CombinedEffRatio = FMath::Clamp(LocalWetMuRatio * LocalHydroScale, 0.14, 1.0);
+        LocalWetSlipScale = FMath::Clamp(FMath::Sqrt(CombinedEffRatio), TourAI::WetGripCal::WetSlipEnvelopeMinScale, 1.0);
+    }
+    else if (Car.bWetMode && Car.Wetness > 1.e-4)
+    {
+        const double ProxyDepthMm = TourAI::WetGripCal::LegacyStandingWaterProxyMm * FMath::Clamp(Car.Wetness, 0.0, 1.0);
+        const double NomLoadN = FMath::Max(500.0, Car.LoadRefN > 100.0 ? Car.LoadRefN : (0.25 * Car.Mass * 9.81));
+        LocalHydroScale = TourAI::WetGripCal::ComputeHydroplaneGripScale(
+            V, ProxyDepthMm, Car.WetDrainSpec.NominalPressureKPa, NomLoadN, NomLoadN, Car.WetDrainSpec);
+        LocalEdgeWetness = FMath::Clamp(Car.Wetness, 0.0, 1.0);
+        LocalWetSlipScale = FMath::Clamp(FMath::Sqrt(LocalHydroScale), TourAI::WetGripCal::WetSlipEnvelopeMinScale, 1.0);
+    }
+
     constexpr double MaxConfidenceTrim = 0.14;
-    const double Reserve = FMath::Clamp((Stress - Profile.SlipReserveStartRad) * 2.2, 0., MaxConfidenceTrim);
+    const double EffSlipReserveStartRad = Profile.SlipReserveStartRad * LocalWetSlipScale;
+    const double Reserve = FMath::Clamp((Stress - EffSlipReserveStartRad) * 2.2, 0., MaxConfidenceTrim);
     Confidence = FMath::FInterpTo(Confidence, 1. - Reserve, SafeDt, Reserve > 1. - Confidence ? 4.0 : 1.8);
 
     const TourAI::FAITireThermalSnapshot EffectiveThermal =
@@ -2392,7 +2574,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         ? FMath::Clamp(0.5 * (EffectiveThermal.FrontGripScale + EffectiveThermal.RearGripScale), 0.76, 1.04) : 1.0;
     const double LiveDraft = ActiveRacecraft.bActive ? FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.) : 0.;
     const double DirtyDfScale = 1.0 - Car.AeroDraftNetDownforceLoss * LiveDraft;
-    CachedCapability = BuildCapabilityView(V, ThermalGripScale, DirtyDfScale);
+    const double CapWaterMm = bLiveWetActive ? LastLocalWaterDepthMm : -1.0;
+    CachedCapability = BuildCapabilityView(V, ThermalGripScale, DirtyDfScale, CapWaterMm, LocalWetMuRatio);
 
     // Stage 1: Unified 4-Wheel Yaw Geometric Lateral Safety & Tracking (5 paths -> 1).
     TourAI::FLateralControlInput LatIn;
@@ -2428,6 +2611,12 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LatIn.bReleaseGravelSteerClamp = ActiveRacecraft.bReleaseGravelSteerClamp;
     LatIn.CircuitTopology = CircuitTopology.IsValid() ? &CircuitTopology : nullptr;
     LatIn.CarIndex = DriverCarIndex;
+    LatIn.LocalWetMuRatio = LocalWetMuRatio;
+    LatIn.LocalHydroScale = LocalHydroScale;
+    LatIn.SplitMuDelta = LocalSplitMuDelta;
+    LatIn.PrevBrakePedal = LongitudinalState.PrevBrake;
+    LatIn.LocalEdgeWetness = LocalEdgeWetness;
+    LatIn.bWetActive = bLiveWetActive || (PerceivedWetness > 1.e-5) || (Car.bWetMode && Car.Wetness > 1.e-4);
     LastLatOut = TourAI::FTourAILateralSafety::ComputeLateralControl(LatIn, LateralState);
     Steering = LastLatOut.Steering;
 
@@ -2473,6 +2662,12 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LongIn.bShiftActive = bShiftActive;
     LongIn.CircuitTopology = CircuitTopology.IsValid() ? &CircuitTopology : nullptr;
     LongIn.CarIndex = DriverCarIndex;
+    LongIn.WetnessField = bLiveWetActive ? &ActiveWetnessField : nullptr;
+    LongIn.PerceivedWetness = PerceivedWetness;
+    LongIn.LocalWetMuRatio = LocalWetMuRatio;
+    LongIn.LocalHydroScale = LocalHydroScale;
+    LongIn.LocalWaterDragN = LocalWaterDragN;
+    LongIn.HotRearFlashOnsetC = Car.HotRearFlashOnsetC;
     LastLongOut = TourAI::FTourAILongitudinalArbitrator::Evaluate(LongIn, LongitudinalState);
 
     Throttle = LastLongOut.Throttle;

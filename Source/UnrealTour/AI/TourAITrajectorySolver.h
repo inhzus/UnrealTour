@@ -63,6 +63,16 @@ namespace TourAI
             double BlendRateMps = 2.5;
             double DirtyAirDownforceScale = 1.0;
             FAITireThermalSnapshot Thermal;
+            // Wave 2B: Lock-free 2048x64 wetness view & mounted tire compound wet specs for 31-point (s,d) puddle braking.
+            const TourWetness::FTrackWetnessFieldView* WetnessField = nullptr;
+            TourWetPhysics::FTireWetDrainSpec WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick();
+            double DryMuBaseline = 1.58;
+            double WetMuBaseline = 0.78;
+            double HalfTrackM = 0.85;
+            double NominalWheelLoadN = 3200.0;
+            double TireWidthM = 0.32;
+            double PerceivedWetness = -1.0;
+            bool bPlanBakedWet = false;
         };
 
         // Solve exact displaced-arc curvature and coupled friction-ellipse braking speed cap

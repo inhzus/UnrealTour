@@ -715,9 +715,20 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
 
     {
         using namespace TacticalDetail::TacticalCal;
+        double WetPullOutScale = 1.0;
+        if (Input.TrackPreview && Input.TrackPreview->WetnessField.IsWetActive())
+        {
+            const double MeanWet = FMath::Clamp(Input.TrackPreview->WetnessField.MeanTrackWetness, 0.0, 1.0);
+            const FAIVehicleCapabilityView& Cap = Input.TrackPreview->VehicleCapability;
+            const double DryMu = (Cap.bValid && Cap.DryMuBaseline > 0.2) ? Cap.DryMuBaseline : 1.58;
+            const double WetMu = (Cap.bValid && Cap.WetMuBaseline > 0.2) ? Cap.WetMuBaseline : 0.78;
+            const double EffMuRatio = WetGripCal::ComputeCompoundSurfaceMuRatio(MeanWet, DryMu, WetMu);
+            // Extended braking distances in wet require slightly earlier pull-out before wet brake point.
+            WetPullOutScale = 1.0 / FMath::Clamp(FMath::Sqrt(EffMuRatio), 0.72, 1.0);
+        }
         Plan.PullOutDistBeforeBrakeM = FMath::Clamp(
-            Input.Ego.SpeedMps * Cfg.PullOutTimeBeforeBrakeS + Cfg.PullOutBaseBufferM,
-            Cfg.PullOutDistMinM, Cfg.PullOutDistMaxM);
+            (Input.Ego.SpeedMps * Cfg.PullOutTimeBeforeBrakeS + Cfg.PullOutBaseBufferM) * WetPullOutScale,
+            Cfg.PullOutDistMinM, Cfg.PullOutDistMaxM * WetPullOutScale);
     }
 
     const FNeighborPrediction* Ahead = (Input.SpatialField && Input.SpatialField->ClosestAheadIdx != INDEX_NONE)

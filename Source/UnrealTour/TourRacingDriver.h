@@ -331,10 +331,15 @@ struct FVehicleEnvelope
 
     bool bUltra = false;
     bool bGT3 = false;
-    // AI 4.3 Wave 2 (P1-07): True physical wet surface wetness [0..1] for standing-water hydroplaning
-    // (replaces legacy hardcoded WetFactor = 0.78!). Strictly 0.0 on dry asphalt.
+    // AI 4.3 Wave 2 (P1-07) + Wave 2B: Mounted compound wet specs & SSOT NASA TN D-2056 drain spec.
+    // NOTE: Continuous Wetness(t) is NEVER hashed into HashVehicleEnvelope64 (zero QP cache churn!).
     bool bWetMode = false;
     double Wetness = 0.0;
+    TourWetPhysics::FTireWetDrainSpec WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick();
+    double DryMuBaseline = 1.34;
+    double WetMuBaseline = 0.92;
+    double HotRearFlashOnsetC = 132.0;
+    bool bFullWetCompound = false;
     double AvailableDCWatts = 0.;
     void UseUltra(double GripScale);
     void UseGT3(double GripScale, const TourUltra::FVehicleState& State);
@@ -386,6 +391,11 @@ struct FRacingDriver
     double GetPrevThrottleForTest() const { return LongitudinalState.PrevThrottle; }
     double GetPrevBrakeForTest() const { return LongitudinalState.PrevBrake; }
     void SetThermalSnapshot(const TourAI::FAITireThermalSnapshot& InThermal) { LiveThermal = InThermal; }
+    // Wave 2B: Attach lock-free read-only 2048x64 wetness / dynamic dry-line view (zero heap alloc).
+    void SetWetnessField(const TourWetness::FTrackWetnessFieldView& InWetnessField);
+    const TourWetness::FTrackWetnessFieldView& GetWetnessField() const { return ActiveWetnessField; }
+    double GetPerceivedWetness() const { return PerceivedWetness; }
+    double GetLastSplitMuDelta() const { return LastSplitMuDelta; }
     // Build the High-tier physics-coupled out-in-out route plan shared with TourBrakePlanner / FBrakeCue.
     static TourBrakePlanner::FRouteBrakePlan BuildSharedHighPlan(const FRoute& Road,
         const FVehicleEnvelope& Vehicle, double CapKph = 0.);
@@ -425,8 +435,10 @@ struct FRacingDriver
     double GetLastQuinticCurvFfInvM() const { return LateralState.LastQuinticCurvFfInvM; }
     double GetLastHighSpeedYawGuardW() const { return LateralState.LastHighSpeedYawGuardW; }
     double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }
-    // AI 4.3 Wave 1 (L0): Unified real-vehicle physics capability bundle shared across all AI modules.
-    TourAI::FAIVehicleCapabilityView BuildCapabilityView(double SpeedMps, double MuScale = 1.0, double AeroScale = 1.0) const;
+    // AI 4.3 Wave 1 (L0) + Wave 2B: Unified real-vehicle physics capability bundle shared across all AI modules.
+    TourAI::FAIVehicleCapabilityView BuildCapabilityView(
+        double SpeedMps, double MuScale = 1.0, double AeroScale = 1.0,
+        double LocalWaterDepthMm = -1.0, double LocalWetMuRatio = 1.0) const;
     const TourAI::FAIVehicleCapabilityView& GetCapabilityView() const { return CachedCapability; }
     const TourAI::FLongitudinalArbitratorOutput& GetLastLongitudinalOutput() const { return LastLongOut; }
     const TourAI::FLateralControlOutput& GetLastLateralOutput() const { return LastLatOut; }
@@ -469,6 +481,11 @@ private:
     double TargetLateralOffsetM = 0.;
     double LateralOffsetBlendRateMps = 2.5;
     FRacecraftInput ActiveRacecraft;
+    TourWetness::FTrackWetnessFieldView ActiveWetnessField;
+    double PerceivedWetness = 0.;
+    double LastLocalWaterDepthMm = 0.;
+    double LastLocalWetMuRatio = 1.;
+    double LastSplitMuDelta = 0.;
     double ActiveGravelFraction = 0.;
     double ActiveMaxTireDebris = 0.;
     TourAI::FAIVehicleCapabilityView CachedCapability;

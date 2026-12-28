@@ -532,11 +532,25 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         }
     }
 
-    // P1-07: Physical standing-water hydroplaning grip scale eta_hydro(v) matching UltraDrive.cpp:411
-    // (strictly 1.0 when dry / Car.Wetness <= 0.35).
-    const double HydroGripScale = HydroplaningCal::ComputeGripScale(V, Car.Wetness);
-    const double HydroCornerScale = (HydroGripScale < 0.999 && LocalCurv > A.CornerEntryCurvStartInvM)
-        ? FMath::Lerp(1.0, FMath::Sqrt(HydroGripScale), SmoothStepRange(A.CornerEntryCurvStartInvM, 0.0065, LocalCurv))
+    // Wave 2B: Unified SSOT wet & NASA TN D-2056 hydroplaning grip scale (strictly 1.0 when dry!).
+    const bool bWetFieldActive = (In.WetnessField != nullptr && In.WetnessField->IsWetActive());
+    const double NomWheelLoadN = FMath::Max(500.0, Car.LoadRefN > 100.0 ? Car.LoadRefN : (0.25 * Car.Mass * 9.81));
+    const double LegacyWetHydroScale = (!bWetFieldActive && Car.bWetMode && Car.Wetness > 1.e-4)
+        ? WetGripCal::ComputeHydroplaneGripScale(
+            V, WetGripCal::LegacyStandingWaterProxyMm * FMath::Clamp(Car.Wetness, 0.0, 1.0),
+            Car.WetDrainSpec.NominalPressureKPa, NomWheelLoadN, NomWheelLoadN, Car.WetDrainSpec)
+        : 1.0;
+    const double HydroGripScale = (bWetFieldActive || In.LocalHydroScale < 0.999)
+        ? FMath::Clamp(In.LocalHydroScale, 0.18, 1.0)
+        : LegacyWetHydroScale;
+    const double WetMuRatioLocal = FMath::Clamp(In.LocalWetMuRatio, 0.20, 1.20);
+    const double CombinedWetGripScale = FMath::Clamp(WetMuRatioLocal * HydroGripScale, 0.14, 1.20);
+    const bool bWetAttenuated = (CombinedWetGripScale < 0.999);
+    const double WetCornerScale = (bWetAttenuated && LocalCurv > A.CornerEntryCurvStartInvM)
+        ? FMath::Lerp(1.0, FMath::Sqrt(CombinedWetGripScale), SmoothStepRange(A.CornerEntryCurvStartInvM, 0.0065, LocalCurv))
+        : 1.0;
+    const double WetSlipEnvelopeScale = bWetAttenuated
+        ? FMath::Clamp(FMath::Sqrt(CombinedWetGripScale), WetGripCal::WetSlipEnvelopeMinScale, 1.0)
         : 1.0;
 
     // P1-02 / P1-03: Gentle -8% courtesy speed lift when actively yielding under BlueFlagYield.
@@ -571,7 +585,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         ? (1.0 - TourDrive::AiDirtyTireCornerSpeedMargin * In.ActiveMaxTireDebris) : 1.0;
     const double CbfSpeedScale = (In.CbfThrottleScale < 0.99) ? FMath::Lerp(A.CbfSpeedFloor, 1.0, In.CbfThrottleScale) : 1.0;
 
-    const double VGripEllipse = VPlan * (1.0 - CombinedTrim) * SingleDirtyAirCornerScale * DebrisScale * CbfSpeedScale * HydroCornerScale * BlueFlagScale;
+    const double VGripEllipse = VPlan * (1.0 - CombinedTrim) * SingleDirtyAirCornerScale * DebrisScale * CbfSpeedScale * WetCornerScale * BlueFlagScale;
     Out.VGripEllipseMps = VGripEllipse;
 
     // =========================================================================
@@ -588,13 +602,13 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
 
     if (ActiveRacecraft.bActive && !bCommittedOutOfWake && bApproachCurvOk && (bSlipstreamOverspeedNow || bDirtyAirCornerLookNow))
     {
-        const double HydroNowScale = HydroplaningCal::ComputeGripScale(V, Car.Wetness);
-        const double EffBrkDecelNow = FMath::Max(A.MinEffectiveBrakeDecelMps2,
+        const double EffBrkDecelNow = FMath::Max(bWetAttenuated ? 3.0 : A.MinEffectiveBrakeDecelMps2,
             (Car.BrakeCapacityN(FMath::Max(A.BrakeEvalMinSpeedMps, V)) / FMath::Max(100.0, Car.Mass))
-            * Profile.BrakeUse * C.BrakeMarginScale * DirtyAirDownforceScale * HydroNowScale);
+            * Profile.BrakeUse * C.BrakeMarginScale * DirtyAirDownforceScale * CombinedWetGripScale);
         const double AdaptiveLookHorizonM = ComputeAdaptiveBrakeLookaheadM(V, EffBrkDecelNow);
         const int32 AdaptiveLookSteps = MaxDisplacedArcSamples - 1;
         const double AdaptiveLookStepM = AdaptiveLookHorizonM / double(AdaptiveLookSteps);
+        const double TireWidthM = 2.0 * FMath::Max(0.10, Car.TireTreadHalfM);
 
         for (int32 StepIdx = 1; StepIdx <= AdaptiveLookSteps; ++StepIdx)
         {
@@ -619,10 +633,28 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
             if (VTgtFut >= VPlan && VTgtFut >= V) continue;
 
             const double VMidMps = FMath::Max(A.BrakeEvalMinSpeedMps, FMath::Sqrt(0.5 * (V * V + VTgtFut * VTgtFut)));
-            const double HydroBrkScale = HydroplaningCal::ComputeGripScale(VMidMps, Car.Wetness);
-            const double SafeBrkDecel = FMath::Max(A.MinEffectiveBrakeDecelMps2,
+            double WetBrkScale = CombinedWetGripScale;
+            if (bWetFieldActive)
+            {
+                const double FutPlanLat = bHasPlanSamples
+                    ? FMath::Lerp(SharedPlan.Samples[FutEdge].LateralOffsetM, SharedPlan.Samples[FutNext].LateralOffsetM, FutFrac) : 0.0;
+                const double FutHalfW = (In.CenterHalfWidthsM && In.CenterHalfWidthsM->IsValidIndex(FutEdge))
+                    ? FMath::Lerp((*In.CenterHalfWidthsM)[FutEdge], (*In.CenterHalfWidthsM)[FutNext], FutFrac) : (Line.HalfWidth * 0.01);
+                const FWheelTrackWetGripSample FutWet = WetGripCal::SampleWheelTracks(
+                    *In.WetnessField, FutAlongCm * 0.01, FutPlanLat + In.AppliedOffsetM, Car.HalfTrackM, FutHalfW,
+                    VMidMps, Car.DryMuBaseline, Car.WetMuBaseline, NomWheelLoadN, TireWidthM,
+                    Car.WetDrainSpec, Car.bWetMode, -1.0, -1.0, /*bComputeWaterDrag=*/false);
+                WetBrkScale = FMath::Clamp(FutWet.MuEffMean - 0.30 * FutWet.AbsSplitMu, 0.14, 1.15);
+            }
+            else if (Car.bWetMode && Car.Wetness > 1.e-4)
+            {
+                WetBrkScale = WetGripCal::ComputeHydroplaneGripScale(
+                    VMidMps, WetGripCal::LegacyStandingWaterProxyMm * FMath::Clamp(Car.Wetness, 0.0, 1.0),
+                    Car.WetDrainSpec.NominalPressureKPa, NomWheelLoadN, NomWheelLoadN, Car.WetDrainSpec);
+            }
+            const double SafeBrkDecel = FMath::Max(bWetAttenuated ? 3.0 : A.MinEffectiveBrakeDecelMps2,
                 (Car.BrakeCapacityN(VMidMps) / FMath::Max(100.0, Car.Mass))
-                * Profile.BrakeUse * C.BrakeMarginScale * DirtyAirDownforceScale * HydroBrkScale);
+                * Profile.BrakeUse * C.BrakeMarginScale * DirtyAirDownforceScale * WetBrkScale);
             const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * SafeBrkDecel * LookD);
             if (VSafeHere < VBrakeKinematic)
             {
@@ -636,11 +668,12 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         }
     }
 
-    // Displaced-arc off-line braking envelope (pure geometric curvature + coupled friction ellipse).
+    // Displaced-arc off-line & Wave 2B 31-point (s,d) puddle braking envelope (pure geometric curvature +
+    // coupled friction ellipse; runs in BOTH free air and traffic whenever WetnessField->IsWetActive()!).
     double RawOffLineSpeedCap = 0.0;
     double OffLineSpeedCap = 0.0;
     bool bOffLineBrakeComp = false;
-    const bool bAllowOffLineComp = In.bCommandingOffLineCorridor || (FMath::Abs(In.CurrentLateralOffsetM) > PhysConst.Quarter);
+    const bool bAllowOffLineComp = bWetFieldActive || In.bCommandingOffLineCorridor || (FMath::Abs(In.CurrentLateralOffsetM) > PhysConst.Quarter);
     if (bAllowOffLineComp && bHasPlanSamples)
     {
         FTourAITrajectorySolver::FOffLineSolveInput SolveIn;
@@ -671,6 +704,18 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         // SingleDirtyAirCornerScale + forward braking lookahead already budget dirty air once!
         SolveIn.DirtyAirDownforceScale = 1.0;
         SolveIn.Thermal = In.EffectiveThermal;
+        if (bWetFieldActive)
+        {
+            SolveIn.WetnessField = In.WetnessField;
+            SolveIn.WetDrainSpec = Car.WetDrainSpec;
+            SolveIn.DryMuBaseline = Car.DryMuBaseline;
+            SolveIn.WetMuBaseline = Car.WetMuBaseline;
+            SolveIn.HalfTrackM = Car.HalfTrackM;
+            SolveIn.NominalWheelLoadN = NomWheelLoadN;
+            SolveIn.TireWidthM = 2.0 * FMath::Max(0.10, Car.TireTreadHalfM);
+            SolveIn.PerceivedWetness = In.PerceivedWetness;
+            SolveIn.bPlanBakedWet = Car.bWetMode;
+        }
 
         const FDisplacedArcResult ArcRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(SolveIn);
         if (ArcRes.bActive && ArcRes.SpeedCapMps > 0.0)
@@ -719,14 +764,16 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const double CornerThermalBlend = SmoothStepRange(A.CornerEntryCurvStartInvM, 0.0060, LocalCurv);
     const double EffectiveThermalPaceScale = FMath::Lerp(1.0, ThermalPaceScale, CornerThermalBlend);
 
-    const bool bRearFlashHot = In.EffectiveThermal.bValid && (In.EffectiveThermal.RearMaxFlashC > C.RearFlashOnsetC);
+    const double EffRearFlashOnsetC = (In.HotRearFlashOnsetC > 50.0) ? In.HotRearFlashOnsetC : C.RearFlashOnsetC;
+    const double EffSevereFlashOnsetC = EffRearFlashOnsetC + (C.SevereFlashOnsetC - C.RearFlashOnsetC);
+    const bool bRearFlashHot = In.EffectiveThermal.bValid && (In.EffectiveThermal.RearMaxFlashC > EffRearFlashOnsetC);
     double HotRearCornerScale = 1.0;
     if (bRearFlashHot && CornerThermalBlend > 1.e-4)
     {
-        const double SevereExcessC = FMath::Max(0.0, In.EffectiveThermal.RearMaxFlashC - C.SevereFlashOnsetC);
+        const double SevereExcessC = FMath::Max(0.0, In.EffectiveThermal.RearMaxFlashC - EffSevereFlashOnsetC);
         const double PhysRearScale = FMath::Sqrt(FMath::Clamp(In.EffectiveThermal.RearGripScale, 0.70, 1.0));
         const double FlashCurveScale = 1.0
-            - C.HotRearGoalSlopePerC * (In.EffectiveThermal.RearMaxFlashC - C.RearFlashOnsetC)
+            - C.HotRearGoalSlopePerC * (In.EffectiveThermal.RearMaxFlashC - EffRearFlashOnsetC)
             - C.SevereFlashGoalSlopePerC * SevereExcessC;
         HotRearCornerScale = FMath::Lerp(1.0,
             FMath::Clamp(FMath::Min(PhysRearScale, FlashCurveScale), C.HotRearGoalMinScale, 1.0),
@@ -906,7 +953,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     TourBrakePlanner::FBrakeEnvelope PeakLatEnv = Car.BuildBrakeEnvelope();
     PeakLatEnv.LateralUse = FMath::Clamp(FMath::Max(Profile.LateralUse * A.PeakLatUseScale, A.PeakLatUseFloor) * ThermalGripScale * ThermalConservatism, A.PeakLatClampLo, 1.00);
     PeakLatEnv.DownforceUse = Profile.DownforceUse * DirtyAirDownforceScale;
-    double PeakLatMps2 = FMath::Max(1.0, TourBrakePlanner::LateralAccelG(PeakLatEnv, V, 1.0) * 9.81);
+    double PeakLatMps2 = FMath::Max(1.0, TourBrakePlanner::LateralAccelG(PeakLatEnv, V, 1.0) * 9.81 * CombinedWetGripScale);
     if (bHasPlanSamples)
     {
         const double LocalCamberRad = FMath::Lerp(SharedPlan.Samples[I].CamberRad, SharedPlan.Samples[J].CamberRad, Fraction);
@@ -958,7 +1005,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
             * SmoothStepRange(A.IceMaintRLatLo, A.IceMaintRLatHi, RLat)
             * (1.0 - SmoothStepRange(1.4, 2.8, -State.FilteredCmdAccelMps2))) : 0.0;
     const double IceCornerEngineDragN = IceMaintCornerW * FMath::Lerp(A.IceMaintDragLoN, A.IceMaintDragHiN, FMath::Clamp((V - A.IceMaintMinSpeedMps) / A.IceMaintSpeedSpanMps, 0.0, 1.0));
-    const double Force = Car.Mass * State.FilteredCmdAccelMps2 + Car.Resistance(V) + GravityResistN + CornerScrubDragN + IceCornerEngineDragN;
+    const double Force = Car.Mass * State.FilteredCmdAccelMps2 + Car.Resistance(V) + GravityResistN + CornerScrubDragN + IceCornerEngineDragN + In.LocalWaterDragN;
 
     const double ForceDeadband = C.ForceDeadbandN;
     const double EngineCoastN = bIsRwdCombustion
@@ -977,14 +1024,14 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         ? ForceDeadband
         : FMath::Lerp(ForceDeadband, FullCoastThresholdN, FollowZone1W);
 
-    double BrakeCapN = Car.BrakeCapacityN(V) * ThermalGripScale * ThermalConservatism;
+    double BrakeCapN = FMath::Max(A.BrakeCapFloorN, Car.BrakeCapacityN(V) * ThermalGripScale * ThermalConservatism * CombinedWetGripScale);
     if (LiveDraft > 0.01 && (Car.bUltra || Car.BrakeTorqueFrontNm > 0.0))
     {
         TourBrakePlanner::FBrakeEnvelope DraftBrakeEnv = Car.BuildBrakeEnvelope();
         DraftBrakeEnv.BrakeUse = 1.0;
         DraftBrakeEnv.DownforceUse = DirtyAirDownforceScale;
         const auto DraftDecel = TourBrakePlanner::DecelAtSpeed(DraftBrakeEnv, V, 1.0);
-        BrakeCapN = FMath::Max(A.BrakeCapFloorN, (DraftDecel.FrontTireN + DraftDecel.RearTireN) * ThermalGripScale * ThermalConservatism);
+        BrakeCapN = FMath::Max(A.BrakeCapFloorN, (DraftDecel.FrontTireN + DraftDecel.RearTireN) * ThermalGripScale * ThermalConservatism * CombinedWetGripScale);
     }
     const double RawBrake = (Force < -Zone1BrakeThresholdN)
         ? FMath::Clamp((-Force - Zone1BrakeThresholdN) / BrakeCapN, 0.0, Profile.MaxBrakePedal) : 0.0;
@@ -1008,9 +1055,11 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         * FMath::Lerp(1.0, A.EmergTrailFloorMin, FMath::Clamp((RLat - A.EmergTrailRLatStart) / A.EmergTrailRLatSpan, 0.0, 1.0));
     const double BrakeCeiling = Profile.MaxBrakePedal * FMath::Max3(ActiveTrailShare, EmergencyTrailFloor, FMath::Max(WashoutBrakeFloor, In.CbfBrakeFloor));
 
-    const double RearBrakeScale = FMath::Clamp((Profile.SlipReserveStartRad + A.RearBrakePadRad - FMath::Abs(In.RearSlip)) / A.RearBrakeSpanRad, A.RearBrakeMinScale, 1.0);
-    const double FrontBrakeRelief = (bInCornerTurn && V > A.FrontBrakeReliefMinSpeedMps && RLat > A.IceMaintRLatHi && State.FilteredFrontSlipAbs > Profile.PeakFrontSlipRad)
-        ? FMath::Clamp((Profile.PeakFrontSlipRad * A.FrontBrakeSlipScale - State.FilteredFrontSlipAbs) / (Profile.PeakFrontSlipRad * A.FrontBrakeReliefSlipSpanFrac), A.FrontBrakeMinScale, 1.0) : 1.0;
+    const double EffPeakFrontSlipRad = Profile.PeakFrontSlipRad * WetSlipEnvelopeScale;
+    const double EffSlipReserveRad = Profile.SlipReserveStartRad * WetSlipEnvelopeScale;
+    const double RearBrakeScale = FMath::Clamp((EffSlipReserveRad + A.RearBrakePadRad - FMath::Abs(In.RearSlip)) / A.RearBrakeSpanRad, A.RearBrakeMinScale, 1.0);
+    const double FrontBrakeRelief = (bInCornerTurn && V > A.FrontBrakeReliefMinSpeedMps && RLat > A.IceMaintRLatHi && State.FilteredFrontSlipAbs > EffPeakFrontSlipRad)
+        ? FMath::Clamp((EffPeakFrontSlipRad * A.FrontBrakeSlipScale - State.FilteredFrontSlipAbs) / (EffPeakFrontSlipRad * A.FrontBrakeReliefSlipSpanFrac), A.FrontBrakeMinScale, 1.0) : 1.0;
     // Apply In.CbfBrakeFloor as a genuine braking floor for understeering outside-edge washouts
     // in multi-car racecraft (strictly neutral on Solo High laps, inside kerbs, and oversteering slides).
     const double EffRawBrake = ActiveRacecraft.bActive ? FMath::Max(RawBrake, In.CbfBrakeFloor) : RawBrake;
@@ -1026,7 +1075,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const double DrivenLoadN = Car.Mass * 9.81 * Car.DrivenGripFraction + RearDownN;
     const double AttackExitGripUse = (bAttackPushActive && (!In.EffectiveThermal.bValid || In.EffectiveThermal.RearMaxFlashC < A.AttackExitFlashMaxC))
         ? FMath::Min(A.AttackExitGripCap, Profile.ThrottleGripUse * A.AttackExitGripScale) : Profile.ThrottleGripUse;
-    const double DrivenGripN = FMath::Max(A.BrakeCapFloorN, DrivenLoadN * Car.DriveGrip * AttackExitGripUse);
+    const double DrivenGripN = FMath::Max(A.BrakeCapFloorN, DrivenLoadN * Car.DriveGrip * AttackExitGripUse * CombinedWetGripScale);
     const double DriveExcessRatio = Car.Drive(V) / DrivenGripN;
     const double SurplusBlend = FMath::Clamp((DriveExcessRatio - FMath::Max(PhysConst.Quarter, ExitShare)) / A.SurplusSpan, 0.0, 1.0);
     const double TractionMod = FMath::Lerp(1.0, FMath::Max(A.TractionFloor, ExitShare), HighLatBlend * SurplusBlend);
@@ -1034,14 +1083,14 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const double ThrottleSlip = In.Stress;
     const double RearFlashHeatW = In.EffectiveThermal.bValid ? SmoothStepRange(A.RearFlashHeatLoC, A.RearFlashHeatHiC, In.EffectiveThermal.RearMaxFlashC) : 0.0;
     const double SlipGain = FMath::Lerp(C.SlipGainCool, C.SlipGainHot, RearFlashHeatW);
-    const double SlipStartRad = Profile.SlipReserveStartRad - A.SlipStartBasePadRad - A.SlipStartHeatPadRad * RearFlashHeatW;
+    const double SlipStartRad = EffSlipReserveRad - A.SlipStartBasePadRad - A.SlipStartHeatPadRad * RearFlashHeatW;
 
     double RearFlashStabilityThrottleScale = 1.0;
     const double AbsRearSlipRad = FMath::Abs(In.RearSlip);
     if (bRearFlashHot && AbsRearSlipRad > C.HotRearSlipOnsetRad)
     {
         const double FormulaScale = FMath::Clamp(
-            1.0 - C.HotRearThrottleSlopePerC * (In.EffectiveThermal.RearMaxFlashC - C.RearFlashOnsetC),
+            1.0 - C.HotRearThrottleSlopePerC * (In.EffectiveThermal.RearMaxFlashC - EffRearFlashOnsetC),
             C.HotRearThrottleMinScale, 1.0);
         const double SlipEngageW = SmoothStepRange(C.HotRearSlipOnsetRad, C.HotRearSlipFullRad, AbsRearSlipRad);
         RearFlashStabilityThrottleScale = FMath::Lerp(1.0, FormulaScale, SlipEngageW);
@@ -1128,10 +1177,30 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
             ? FMath::Lerp(A.CornerBrakeMinRate, A.CornerBrakeMaxRate, FMath::Clamp(EffectiveTargetBrake / A.CornerBrakeFullTargetRef, 0.0, 1.0))
             : A.CornerBrakeFreeAirRate;
         const double HeavyBrakeBoost = SmoothStepRange(A.HeavyBrakeBoostLoMps2, A.HeavyBrakeBoostHi, -RawCmdAccelMps2);
+        double BaseStraightBrakeAttack = C.BrakeAttackStraightPerS;
+        double EffBrakeReleaseRate = Profile.BrakeReleaseRatePerS;
+        if ((bWetFieldActive || bWetAttenuated) && !bEmergencyFollowCap)
+        {
+            // Wave 2B: Progressive wet brake-pressure squeeze (~4.5 /s) & release (~4.2 /s) keeps front
+            // load transfer smooth on wet/transitioning asphalt, preventing shock lockup, sudden front unload,
+            // and dynamic-rain brake spikes (strictly neutral on dry asphalt and in collision emergencies!).
+            const double TrackMeanWet = bWetFieldActive ? FMath::Clamp(In.WetnessField->MeanTrackWetness, 0.0, 1.0) : 0.0;
+            const double WetActivity = FMath::Max3(1.0 - CombinedWetGripScale, In.PerceivedWetness, TrackMeanWet);
+            const double WetBrakeSqueezeW = SmoothStepRange(0.01, 0.12, WetActivity);
+            // Gentle weather-transition / cruise modulation stays <= 4.5/s (velvety smooth pedal delta),
+            // while genuine heavy braking zones (V > VTarget + 1.2 m/s) ramp crisply to 11.5/s (zero +6 m onset lag).
+            const double BrakeUrgencyW = SmoothStepRange(2.5, 8.0, FMath::Max(0.0, -RawCmdAccelMps2));
+            const double ReleaseUrgencyW = SmoothStepRange(0.25, 0.70, FMath::Max(0.0, State.PrevBrake - EffectiveTargetBrake));
+            const double WetAttackTarget = FMath::Lerp(4.5, 9.0, BrakeUrgencyW);
+            const double WetReleaseTarget = FMath::Lerp(4.4, 7.8, ReleaseUrgencyW);
+            BaseStraightBrakeAttack = FMath::Lerp(C.BrakeAttackStraightPerS, WetAttackTarget, WetBrakeSqueezeW);
+            EffBrakeReleaseRate = FMath::Lerp(Profile.BrakeReleaseRatePerS, WetReleaseTarget, WetBrakeSqueezeW);
+        }
         const double BrakeAttackRate = bEmergencyFollowCap ? C.BrakeAttackEmergencyPerS
             : (bSmallMidCornerRipple ? C.BrakeAttackRipplePerS
-                : (bInCornerTurn ? FMath::Lerp(CornerBrakeAttack, C.BrakeAttackCornerHighPerS, HeavyBrakeBoost) : C.BrakeAttackStraightPerS));
-        const double BrakeRate = EffectiveTargetBrake > State.PrevBrake ? BrakeAttackRate : Profile.BrakeReleaseRatePerS;
+                : (bInCornerTurn ? FMath::Min(BaseStraightBrakeAttack, FMath::Lerp(CornerBrakeAttack, C.BrakeAttackCornerHighPerS, HeavyBrakeBoost))
+                    : BaseStraightBrakeAttack));
+        const double BrakeRate = EffectiveTargetBrake > State.PrevBrake ? BrakeAttackRate : EffBrakeReleaseRate;
         State.PrevBrake = FMath::Clamp(
             State.PrevBrake + FMath::Clamp(EffectiveTargetBrake - State.PrevBrake, -BrakeRate * SafeDt, BrakeRate * SafeDt), 0.0, 1.0);
         if (State.PrevBrake < 0.002 && EffectiveTargetBrake <= 0.002) State.PrevBrake = 0.0;

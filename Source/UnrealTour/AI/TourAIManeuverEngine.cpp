@@ -551,6 +551,12 @@ namespace ManeuverDetail
         In.bTightCornerMode = bTightCornerMode;
         In.bCompactPackStart = bCompactPackStart;
         In.DifficultyTier = DifficultyTier;
+        if (TrackPreview && TrackPreview->WetnessField.IsWetActive() && AeroDraft > 1.e-4)
+        {
+            const double LeadWet = TrackPreview->WetnessField.QuerySurfaceWetnessAndGrip(
+                Ahead.StationM, Ahead.LateralM).WetnessFrac;
+            In.SprayFactor = FTourAISpatialField::ComputeSprayFactor(AeroDraft, LeadWet, Ahead.SpeedMps);
+        }
         return FTourAIManeuverEngine::EvaluateContinuousFollower(In);
     }
 }
@@ -666,6 +672,15 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
             ? Cfg.TimeHeadwayLowBoldS
             : FMath::Lerp(Cfg.TimeHeadwayLowCautiousS, Cfg.TimeHeadwayLowBoldS, ClampedBold);
     }
+    const double SprayFactor = FMath::Clamp(In.SprayFactor, 0.0, 1.0);
+    if (SprayFactor > 1.e-4)
+    {
+        // Wave 2B: Widen in-wake headway +0.10..0.14 s * S_spray strictly inside wet rooster-tail wake;
+        // outside the wake cone SprayFactor == 0.0 immediately restores tight attacking cadence!
+        const double SprayHeadwayAddS = FMath::Lerp(
+            WetGripCal::SprayHeadwayAddMaxS, WetGripCal::SprayHeadwayAddMinS, ClampedBold) * SprayFactor;
+        HeadwayDnaS += SprayHeadwayAddS;
+    }
     const double FlowBufferM = In.bCompactPackStart
         ? Cfg.CompactStartFlowBufferM
         : FMath::Lerp(Cfg.CornerFlowBufferMinM, Cfg.CornerFlowBufferMaxM, FMath::Clamp(In.CornerSeverity, 0.0, 1.0));
@@ -680,7 +695,7 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
 
     const double HighDraftBrakeW = SmoothStepRange(ManeuverDetail::MExec.HighDraftBrakeLo, 11.0, -DeltaLeadAccUnexpected)
         * SmoothStepRange(ManeuverDetail::MExec.HighDraftMinFactor, ManeuverDetail::MExec.HighDraftFullFactor, In.AeroDraft);
-    const double DraftReactGain = FMath::Lerp(ManeuverDetail::MExec.DraftReactLo, 0.32, HighDraftBrakeW);
+    const double DraftReactGain = FMath::Lerp(ManeuverDetail::MExec.DraftReactLo, 0.32, HighDraftBrakeW) + 0.10 * SprayFactor;
     const double ReactDistM = (ManeuverDetail::MExec.ReactUnexpGainS * UnexpBrakeW + 0.08 * EffectiveCornerPadW + DraftReactGain * In.AeroDraft)
         * FMath::Max(0.0, ClosingMps) + 0.030 * UnexpBrakeSmooth;
     const double SafeGapM = FMath::Max(0.0, GapArcM - HardBumperBufferM - ReactDistM);

@@ -258,6 +258,13 @@ namespace TourAI
         // AI 4.3 Wave 2 (P1-05): Per-car + per-corner-ID human skill variance inputs (zero on High & straights).
         const FTacticalCircuitGraph* CircuitTopology = nullptr;
         int32 CarIndex = 0;
+        // Wave 2B: Wet grip, hydroplaning & split-mu yaw feedforward inputs (strictly neutral when dry).
+        double LocalWetMuRatio = 1.0;
+        double LocalHydroScale = 1.0;
+        double SplitMuDelta = 0.0;
+        double PrevBrakePedal = 0.0;
+        double LocalEdgeWetness = 0.0;
+        bool bWetActive = false;
     };
 
     struct FLateralControlOutput
@@ -268,6 +275,7 @@ namespace TourAI
         double OutwardErrM = 0.0;
         double FrontUndersteerExcessRad = 0.0;
         double CountersteerRad = 0.0;
+        double SplitMuCountersteerRad = 0.0;
         double CbfThrottleScale = 1.0;
         double CbfBrakeFloor = 0.0;
         double HighSpeedYawGuardW = 0.0;

@@ -32,7 +32,7 @@ namespace TourMenuSafeFrame
     // - Bottom Footer Key Strip: Y >= 848
     inline constexpr FRect LeftNavRail        {   0.f,   0.f,  109.f, 900.f }; // 6.8u slim vertical nav rail
     inline constexpr FRect HeaderBar          { 147.f,  22.f, 1408.f,  54.f }; // Y <= 76
-    inline constexpr FRect HeroTitleCard      { 147.f, 104.f,  438.f,  80.f }; // Top-left unboxed track tabs & stats (X=147..585, Y=104..184)
+    inline constexpr FRect HeroTitleCard      { 147.f, 104.f,  573.f,  80.f }; // Top-left unboxed track tabs & stats (X=147..720, Y=104..184)
     inline constexpr FRect RightDiagramCard   {1280.f, 104.f,  275.f, 220.f }; // 2D circuit map (Orbit/Trackside only; hidden on TopDown)
     inline constexpr FRect RightCameraCard    { 147.f, 732.f,  560.f,  92.f }; // Bottom-left camera caption & 3-view switcher bar
     inline constexpr FRect RightPanelColumn   {1280.f, 104.f,  275.f, 220.f }; // Orbit/Trackside top-right map only (no right wall on Overview!)
@@ -67,6 +67,104 @@ namespace TourMenuSafeFrame
     inline constexpr FRect CircuitWeatherStepper   {1345.f, 732.f, 210.f, 34.f }; // X = 1345..1555, Y = 732..766
     inline constexpr FRect CircuitGuideDrawer      {1035.f, 104.f, 520.f, 618.f}; // Y = 104..722 (10 px gap above 732)
 
+    // Single-source scalable CIRCUIT top track tab bar strictly bounded inside HeroTitleCard (X = 147..720).
+    // - N <= 5: equal tiles inside 573 px (N <= 3 -> 142 px, N == 4 -> 138 px, N == 5 -> 109 px)
+    // - N >= 6: 4-slot sliding window + < > arrows (30 px each, 4 x 120 px tiles), total 570 px <= 573 px.
+    // Shared 1:1 across TourSlateMenu.cpp, TourSlate.cpp hitboxes, TourMenuTests.cpp, and TourMenuGameTests.cpp.
+    struct FCircuitTabRect
+    {
+        float X = 0.f;
+        float Y = 0.f;
+        float W = 0.f;
+        float H = 0.f;
+        bool bVisible = false;
+
+        constexpr float Right() const { return X + W; }
+        constexpr float Bottom() const { return Y + H; }
+        constexpr float CenterX() const { return X + W * 0.5f; }
+        constexpr float CenterY() const { return Y + H * 0.5f; }
+    };
+
+    inline constexpr float CircuitTabY      = 124.f;
+    inline constexpr float CircuitTabH      =  38.f;
+    inline constexpr float CircuitTabGap    =   6.f;
+    inline constexpr float CircuitTabArrowW =  30.f;
+    inline constexpr int32 CircuitTabWindowSlots = 4;
+
+    inline bool ComputeCircuitTabArrowRects(int32 NumTracks, FRect& OutPrev, FRect& OutNext)
+    {
+        if (NumTracks < 6)
+        {
+            OutPrev = FRect{};
+            OutNext = FRect{};
+            return false;
+        }
+        const float InnerW = HeroTitleCard.W - 2.f * CircuitTabArrowW - float(CircuitTabWindowSlots + 1) * CircuitTabGap;
+        const float SlotW = FMath::FloorToFloat(InnerW / float(CircuitTabWindowSlots)); // 120.f
+        OutPrev = FRect{ HeroTitleCard.X, CircuitTabY, CircuitTabArrowW, CircuitTabH };
+        const float NextX = HeroTitleCard.X + CircuitTabArrowW + CircuitTabGap
+            + float(CircuitTabWindowSlots) * (SlotW + CircuitTabGap);
+        OutNext = FRect{ NextX, CircuitTabY, CircuitTabArrowW, CircuitTabH };
+        return true;
+    }
+
+    inline FCircuitTabRect ComputeCircuitTabRect(int32 NumTracks, int32 SelectedIdx, int32 Index)
+    {
+        FCircuitTabRect Out;
+        if (NumTracks <= 0 || Index < 0 || Index >= NumTracks)
+        {
+            return Out;
+        }
+        Out.Y = CircuitTabY;
+        Out.H = CircuitTabH;
+        if (NumTracks <= 5)
+        {
+            const float EqualW = FMath::FloorToFloat(
+                (HeroTitleCard.W - CircuitTabGap * float(NumTracks - 1)) / float(NumTracks));
+            const float TabW = FMath::Min(142.f, EqualW); // N<=3 -> 142, N==4 -> 138, N==5 -> 109
+            Out.X = HeroTitleCard.X + float(Index) * (TabW + CircuitTabGap);
+            Out.W = TabW;
+            Out.bVisible = true;
+            return Out;
+        }
+
+        const int32 SafeSel = FMath::Clamp(SelectedIdx, 0, NumTracks - 1);
+        const int32 WindowStart = FMath::Clamp(SafeSel - 1, 0, NumTracks - CircuitTabWindowSlots);
+        if (Index < WindowStart || Index >= WindowStart + CircuitTabWindowSlots)
+        {
+            return Out;
+        }
+        const int32 Slot = Index - WindowStart;
+        const float InnerW = HeroTitleCard.W - 2.f * CircuitTabArrowW - float(CircuitTabWindowSlots + 1) * CircuitTabGap;
+        const float SlotW = FMath::FloorToFloat(InnerW / float(CircuitTabWindowSlots)); // 120.f
+        Out.X = HeroTitleCard.X + CircuitTabArrowW + CircuitTabGap + float(Slot) * (SlotW + CircuitTabGap);
+        Out.W = SlotW;
+        Out.bVisible = true;
+        return Out;
+    }
+
+    // Ray-preserving 2D segment clip from an interior anchor InsidePt toward FarPt against [MinX..MaxX] x [MinY..MaxY].
+    // Preserves the exact line direction (InsidePt -> FarPt) without per-axis angle bending.
+    inline FVector2D ClipSegmentToBox2D(const FVector2D& InsidePt, const FVector2D& FarPt,
+        double MinX, double MaxX, double MinY, double MaxY)
+    {
+        const FVector2D ClampedStart(
+            FMath::Clamp(InsidePt.X, MinX, MaxX),
+            FMath::Clamp(InsidePt.Y, MinY, MaxY));
+        const FVector2D D = FarPt - ClampedStart;
+        double TMax = 1.0;
+        auto ClipAxis = [&](double Start, double Delta, double Lo, double Hi)
+        {
+            if (FMath::Abs(Delta) <= 1.e-9) return;
+            const double TExit = (Delta > 0.0) ? ((Hi - Start) / Delta) : ((Lo - Start) / Delta);
+            if (TExit >= 0.0) TMax = FMath::Min(TMax, TExit);
+        };
+        ClipAxis(ClampedStart.X, D.X, MinX, MaxX);
+        ClipAxis(ClampedStart.Y, D.Y, MinY, MaxY);
+        TMax = FMath::Clamp(TMax, 0.0, 1.0);
+        return ClampedStart + D * TMax;
+    }
+
     // Usable horizontal canvas width on Overview (right side is 100% open because 2D minimap
     // auto-hides on TopDown Overview and there is no bulky right config panel!).
     inline constexpr float OverviewCanvasWidthPx = CanvasW - LeftNavRail.Right() - 32.f; // 1459 px
@@ -89,15 +187,16 @@ namespace TourMenuSafeFrame
     }
 
     // Strict Hero Safe Region (used by Hero AERIAL View 0 & TRACKSIDE View 2 focus checks):
-    // Excludes EVERY UI element including the Left Nav Rail, Top-Left Circuit Tabs,
-    // Top-Right 2D Minimap Card, and Bottom Camera Bar.
+    // Excludes EVERY UI element including the Left Nav Rail, Top-Left Circuit Tabs (X<=720, Y<=162)
+    // & Telemetry Metadata Strip (X<=585, Y<=184), Top-Right 2D Minimap Card, and Bottom Camera Bar.
     inline bool IsPointInCircuitHeroSafeRegion(float SlateX, float SlateY, float MarginPx = 16.f)
     {
         if (!IsPointInCircuitOverviewSafeRegion(SlateX, SlateY, MarginPx)) return false;
         const float M = FMath::Max(0.f, MarginPx);
 
-        // Top-Left Circuit Tabs & telemetry caption.
-        if (SlateX <= HeroTitleCard.Right() + M && SlateY <= HeroTitleCard.Bottom() + M) return false;
+        // Top-Left scalable Circuit Tabs (X = 147..720, Y = 104..162) & telemetry metadata line (X = 147..585, Y = 162..184).
+        if (SlateX <= HeroTitleCard.Right() + M && SlateY <= CircuitTabY + CircuitTabH + M) return false;
+        if (SlateX <= (HeroTitleCard.X + 438.f) + M && SlateY <= HeroTitleCard.Bottom() + M) return false;
 
         // Top-Right 2D Circuit Diagram card (visible on Orbit & Trackside).
         if (SlateX >= RightDiagramCard.X - M && SlateY <= RightDiagramCard.Bottom() + M) return false;

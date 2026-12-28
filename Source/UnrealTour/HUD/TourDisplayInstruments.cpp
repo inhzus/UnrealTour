@@ -1046,14 +1046,39 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const FSlateFontInfo TvFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, TvEmPx * 0.625f), FName("Bold"));
         const float PrefixW = float(Measure->Measure(PrefixStr, TvFont).X) / K;
         const float SepW = float(Measure->Measure(SepStr, TvFont).X) / K;
-        const float ZoneW = ZoneStr.IsEmpty() ? 0.f : (float(Measure->Measure(ZoneStr, TvFont).X) / K);
+        const float RawZoneW = ZoneStr.IsEmpty() ? 0.f : (float(Measure->Measure(ZoneStr, TvFont).X) / K);
         const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(Measure->Measure(ModeStr, TvFont).X) / K);
+
+        // Keep strictly inside [32..476] design X (max 444 px) and reserve exact width for
+        // "TV CAM" + " · AUTO"/" · HOLD" so mode suffix can NEVER be clipped by long zone labels.
+        constexpr float TvMaxPillW = 444.f;
+        constexpr float TvPadLR = 36.f;
+        const float FixedW = PrefixW
+            + (ZoneStr.IsEmpty() ? 0.f : SepW)
+            + (ModeStr.IsEmpty() ? 0.f : (SepW + ModeW));
+        const float MaxZoneW = FMath::Max(48.f, (TvMaxPillW - TvPadLR) - FixedW);
+        FString ZoneDisplay = ZoneStr;
+        float ZoneW = RawZoneW;
+        if (!ZoneDisplay.IsEmpty() && ZoneW > MaxZoneW)
+        {
+            const FSlateFontInfo MinZoneFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, 11.5f * 0.625f), FName("Bold"));
+            if (float(Measure->Measure(ZoneDisplay, MinZoneFont).X) / K > MaxZoneW)
+            {
+                while (ZoneDisplay.Len() > 3 &&
+                       float(Measure->Measure(ZoneDisplay + TEXT("..."), MinZoneFont).X) / K > MaxZoneW)
+                {
+                    ZoneDisplay.LeftChopInline(1, EAllowShrinking::No);
+                }
+                ZoneDisplay += TEXT("...");
+            }
+            ZoneW = MaxZoneW;
+        }
+
         float ContentW = PrefixW;
-        if (!ZoneStr.IsEmpty()) ContentW += SepW + ZoneW;
+        if (!ZoneDisplay.IsEmpty()) ContentW += SepW + ZoneW;
         if (!ModeStr.IsEmpty()) ContentW += SepW + ModeW;
 
-        // Keep strictly inside [32..476] design X so it never touches bottom-center strip (X=500).
-        const float PillW = FMath::Clamp(ContentW + 36.f, 148.f, 444.f);
+        const float PillW = FMath::Clamp(ContentW + TvPadLR, 148.f, TvMaxPillW);
         const float PillH = 34.f;
         const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
         const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
@@ -1071,11 +1096,11 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const float TextY = PillY + 23.f;
         HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
         CursorX += PrefixW;
-        if (!ZoneStr.IsEmpty())
+        if (!ZoneDisplay.IsEmpty())
         {
             HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
             CursorX += SepW;
-            HudText(CursorX, TextY, ZoneStr, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW + 8.f, 11.f);
+            HudText(CursorX, TextY, ZoneDisplay, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW, 11.5f);
             CursorX += ZoneW;
         }
         if (!ModeStr.IsEmpty())

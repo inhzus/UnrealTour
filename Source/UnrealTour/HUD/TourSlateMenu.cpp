@@ -3,6 +3,8 @@
 #include "../Menu/TourBrandAssets.h"
 #include "../Menu/TourMenuSafeFrame.h"
 #include "../Menu/TourMenuStage.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
 
 namespace TourUI
 {
@@ -575,8 +577,14 @@ void FPanel::Menu(const ATourDriver& Car) const
                 *TrackCountryText, TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM);
         ColP.Text(ColX, 168.f, CircSpec, 12, MenuA2::InkSub, ColW, false, "Regular", true);
 
-        // 2D Circuit Silhouette (centered Y = 238, sized 150 px to clear Y=168 spec line & Y=294 divider) + S1/S2/S3 Legend
-        ColP.Map(ColX + 132.f, 238.f, 150.f, 0., nullptr, TrackEntry.CircuitId, TrackSec1Frac);
+        // 2D Circuit Silhouette (centered Y = 238, sized 150 px, clipped cleanly inside Y = 176..293) + S1/S2/S3 Legend
+        {
+            constexpr float InvK = 1.f / TourHudLayout::DesignToSlate;
+            const float ClipY = 176.f;
+            const float ClipH = TourMenuSafeFrame::HomeCircuitPreview.Bottom() - 1.f - ClipY;
+            FScopedClip HomeMapClip(ColP, ColX * InvK, ClipY * InvK, (ColW - 64.f) * InvK, ClipH * InvK);
+            ColP.Map(ColX + 132.f, 238.f, 150.f, 0., nullptr, TrackEntry.CircuitId, TrackSec1Frac);
+        }
         struct FLeg { float Y; const TCHAR* T; C Col; };
         const FLeg Legs[3] = {
             {218.f, TEXT("S1"), MenuA2::Sector1},
@@ -883,24 +891,34 @@ void FPanel::Menu(const ATourDriver& Car) const
         TrackP.Text(MenuA2::ContentLeftX + 1.f, 113.f, CircEyebrow, 11, RGB(0x04060a, 0.85f), 480.f, false, "Bold", true);
         TrackP.Text(MenuA2::ContentLeftX, 112.f, CircEyebrow, 11, MenuA2::Brass, 480.f, false, "Bold", true);
 
-        // Horizontal 3-Track Tabs (Y = 124..162, compact width so Hero camera safe frame stays maximally open)
-        float TabX = MenuA2::ContentLeftX;
+        // Scalable N-Track Tab Bar strictly bounded inside HeroTitleCard (X = 147..720, Y = 124..162).
+        // Renders concise LocalizedTrackTabName() (ShortName / ShortNameZh) so zero 7pt shrinking or "..." occurs.
         const int32 NumTracks = Tracks().Num();
+        TourMenuSafeFrame::FRect PrevArrowRect, NextArrowRect;
+        if (TourMenuSafeFrame::ComputeCircuitTabArrowRects(NumTracks, PrevArrowRect, NextArrowRect))
+        {
+            const C ArrowBorder = (Focus == EFocus::Track) ? MenuA2::CrimsonHi : MenuA2::Hairline2;
+            const C ArrowInk = (Focus == EFocus::Track) ? MenuA2::InkPrimary : MenuA2::InkSub;
+            StrokeBoxF(PrevArrowRect.X, PrevArrowRect.Y, PrevArrowRect.W, PrevArrowRect.H, RGB(0x0e121a, 0.90f), 2.f, ArrowBorder, 1.f, 6);
+            StrokeBoxF(NextArrowRect.X, NextArrowRect.Y, NextArrowRect.W, NextArrowRect.H, RGB(0x0e121a, 0.90f), 2.f, ArrowBorder, 1.f, 6);
+            TrackP.Arrow(PrevArrowRect.X + PrevArrowRect.W * 0.5f, PrevArrowRect.Y + PrevArrowRect.H * 0.5f, -1, ArrowInk);
+            TrackP.Arrow(NextArrowRect.X + NextArrowRect.W * 0.5f, NextArrowRect.Y + NextArrowRect.H * 0.5f, +1, ArrowInk);
+        }
         for (int32 I = 0; I < NumTracks; ++I)
         {
+            const TourMenuSafeFrame::FCircuitTabRect TabR = TourMenuSafeFrame::ComputeCircuitTabRect(NumTracks, TrackIdx, I);
+            if (!TabR.bVisible) continue;
             const FTrackEntry& TE = Tracks()[I];
-            const FString TName = LocalizedTrackName(TE);
-            const float TabW = (NumTracks <= 3) ? 142.f : 126.f;
+            const FString TName = LocalizedTrackTabName(TE);
             const bool bActive = (I == TrackIdx);
             const C Fill = bActive ? RGB(0x202837, 0.96f) : RGB(0x0e121a, 0.90f);
             const C Border = bActive ? (Focus == EFocus::Track ? MenuA2::CrimsonHi : RGB(0xffffff, 0.30f)) : MenuA2::Hairline2;
-            StrokeBoxF(TabX, 124.f, TabW, 38.f, Fill, 2.f, Border, bActive ? 1.3f : 1.f, 6);
+            StrokeBoxF(TabR.X, TabR.Y, TabR.W, TabR.H, Fill, 2.f, Border, bActive ? 1.3f : 1.f, 6);
             if (bActive)
             {
-                BoxF(TabX, 159.f, TabW, 3.f, MenuA2::Crimson, 0.f, 7);
+                BoxF(TabR.X, TabR.Bottom() - 3.f, TabR.W, 3.f, MenuA2::Crimson, 0.f, 7);
             }
-            TrackP.Text(TabX + TabW * 0.5f, 143.f, TName, 12, bActive ? MenuA2::InkPrimary : MenuA2::InkSub, TabW - 12.f, true, "Bold");
-            TabX += TabW + 6.f;
+            TrackP.Text(TabR.CenterX(), TabR.CenterY(), TName, 12, bActive ? MenuA2::InkPrimary : MenuA2::InkSub, TabR.W - 12.f, true, "Bold");
         }
 
         // Single-line unboxed circuit telemetry metadata
@@ -909,17 +927,32 @@ void FPanel::Menu(const ATourDriver& Car) const
                 *TrackCountryText, TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM, *TrackDirText)
             : FString::Printf(TEXT("%s  \u00B7  %.3f km  \u00B7  %d Turns  \u00B7  %.1f m Elev  \u00B7  %s"),
                 *TrackCountryText, TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM, *TrackEntry.Direction);
-        TrackP.Text(MenuA2::ContentLeftX + 1.f, 179.f, CircMeta, 12, RGB(0x04060a, 0.85f), 520.f, false, "Bold", true);
-        TrackP.Text(MenuA2::ContentLeftX, 178.f, CircMeta, 12, MenuA2::InkPrimary, 520.f, false, "Bold", true);
+        TrackP.Text(MenuA2::ContentLeftX + 1.f, 179.f, CircMeta, 12, RGB(0x04060a, 0.85f), 573.f, false, "Bold", true);
+        TrackP.Text(MenuA2::ContentLeftX, 178.f, CircMeta, 12, MenuA2::InkPrimary, 573.f, false, "Bold", true);
 
-        // Live camera pose query (used for both altitude caption and 2D frustum wedge!)
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(TrackEntry.CircuitId);
+
+        // Live camera pose query using live viewport aspect ratio (used for both altitude caption and 2D frustum wedge!)
+        float LiveAspect = 16.f / 9.f;
+        if (const UWorld* World = Car.GetWorld())
+        {
+            if (const UGameViewportClient* VP = World->GetGameViewport())
+            {
+                FVector2D VPSize = FVector2D::ZeroVector;
+                VP->GetViewportSize(VPSize);
+                if (VPSize.X > 1.0 && VPSize.Y > 1.0)
+                {
+                    LiveAspect = FMath::Clamp(float(VPSize.X / VPSize.Y), 0.5f, 4.0f);
+                }
+            }
+        }
         FVector CamLoc = FVector::ZeroVector;
         FRotator CamRot = FRotator::ZeroRotator;
         float CamFov = 48.f;
         bool bHasLiveCam = false;
         if (Car.MenuStage)
         {
-            Car.MenuStage->GetCircuitCameraView(16.f / 9.f, CamLoc, CamRot, CamFov);
+            Car.MenuStage->GetCircuitCameraView(LiveAspect, CamLoc, CamRot, CamFov);
             bHasLiveCam = true;
         }
 
@@ -939,14 +972,19 @@ void FPanel::Menu(const ATourDriver& Car) const
             if (bHasLiveCam)
             {
                 const FVector LookDir = CamRot.Vector();
-                const double TGround = (LookDir.Z < -0.05) ? FMath::Clamp(-CamLoc.Z / LookDir.Z, 15000.0, 120000.0) : 45000.0;
+                const double GroundZCm = 0.5 * (Survey->MinZCm + Survey->MaxZCm);
+                const double TGround = (LookDir.Z < -0.05) ? FMath::Clamp((GroundZCm - CamLoc.Z) / LookDir.Z, 15000.0, 120000.0) : 45000.0;
                 const FVector TargetWorld = CamLoc + LookDir * TGround;
                 Frustum.EyeWorldXY = FVector2D(CamLoc.X, CamLoc.Y);
                 Frustum.TargetWorldXY = FVector2D(TargetWorld.X, TargetWorld.Y);
                 Frustum.FovDeg = CamFov;
                 Frustum.bValid = true;
             }
-            MapP.Map(MX + MW * 0.5f, MY + 110.f, 206.f, 0., nullptr, TrackEntry.CircuitId, TrackSec1Frac, Frustum.bValid ? &Frustum : nullptr);
+            {
+                constexpr float InvK = 1.f / TourHudLayout::DesignToSlate;
+                FScopedClip CardClip(MapP, (MX + 2.f) * InvK, (MY + 28.f) * InvK, (MW - 4.f) * InvK, (MH - 60.f) * InvK);
+                MapP.Map(MX + MW * 0.5f, MY + 110.f, 206.f, 0., nullptr, TrackEntry.CircuitId, TrackSec1Frac, Frustum.bValid ? &Frustum : nullptr);
+            }
 
             // Compact bottom legend inside 2D map card
             BoxF(MX + 12.f, MY + MH - 32.f, MW - 24.f, 1.f, MenuA2::Hairline, 0.f, 7);
@@ -960,7 +998,6 @@ void FPanel::Menu(const ATourDriver& Car) const
 
         // Bottom-left Live Camera Landmark + Altitude Caption (Y = 748) & 3-View Switcher Bar (Y = 774..820)
         {
-            const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(TrackEntry.CircuitId);
             const int32 AltM = bHasLiveCam ? FMath::Max(10, FMath::RoundToInt((CamLoc.Z - Survey->MinZCm) * 0.01)) : 80;
             const FString CamCapText = bZh
                 ? FString::Printf(TEXT("%s   \u00B7   %s   \u00B7   \u6D77\u62D4 %d m"),

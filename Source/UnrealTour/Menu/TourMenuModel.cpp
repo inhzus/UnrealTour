@@ -541,12 +541,22 @@ namespace TourMenu
         return Track.Name;
     }
 
+    FString LocalizedTrackTabName(const FTrackEntry& Track)
+    {
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
+        if (TourLoc::IsChinese())
+        {
+            if (Desc.ShortNameZh && *Desc.ShortNameZh) return FString(Desc.ShortNameZh);
+            if (Desc.DisplayNameZh && *Desc.DisplayNameZh) return FString(Desc.DisplayNameZh);
+            return Track.Name;
+        }
+        if (Desc.ShortName && *Desc.ShortName) return FString(Desc.ShortName);
+        return Track.Name;
+    }
+
     FString LocalizedTrackCountry(const FTrackEntry& Track)
     {
         if (!TourLoc::IsChinese()) return Track.CountryTag;
-        if (Track.CountryTag.Equals(TEXT("UK"), ESearchCase::IgnoreCase)) return TEXT("\u82F1\u56FD");
-        if (Track.CountryTag.Equals(TEXT("BELGIUM"), ESearchCase::IgnoreCase)) return TEXT("\u6BD4\u5229\u65F6");
-        if (Track.CountryTag.Equals(TEXT("JAPAN"), ESearchCase::IgnoreCase)) return TEXT("\u65E5\u672C");
         const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Track.CircuitId);
         if (Desc.CountryZh && *Desc.CountryZh) return FString(Desc.CountryZh);
         return Track.CountryTag;

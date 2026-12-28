@@ -129,6 +129,60 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
                     !NoteZh.IsEmpty() && NoteZh != SuzukaTrack->Highlights[HIdx].Note);
             }
         }
+
+        // Verify Monza GP zh-CN + EN localization & data-driven Desc.CountryZh + LocalizedTrackTabName across all circuits.
+        const TourMenu::FTrackEntry* MonzaTrack = nullptr;
+        for (const TourMenu::FTrackEntry& T : TourMenu::Tracks())
+        {
+            if (T.CircuitId == TourTrackRegistry::ETourCircuitId::MonzaGP) { MonzaTrack = &T; break; }
+        }
+        TestNotNull(TEXT("Monza GP registered in TourMenu::Tracks()"), MonzaTrack);
+        if (MonzaTrack)
+        {
+            TestTrue(TEXT("ZH Monza full name is 蒙扎国家赛车场"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackName(*MonzaTrack),
+                    {0x8499, 0x624E, 0x56FD, 0x5BB6, 0x8D5B, 0x8F66, 0x573A}));
+            TestTrue(TEXT("ZH Monza tab short name is 蒙扎赛道"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackTabName(*MonzaTrack),
+                    {0x8499, 0x624E, 0x8D5B, 0x9053}));
+            TestTrue(TEXT("ZH Monza country is 意大利"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackCountry(*MonzaTrack),
+                    {0x610F, 0x5927, 0x5229}));
+            TestTrue(TEXT("ZH Monza direction is 顺时针"),
+                MatchesUtf16Codepoints(TourMenu::LocalizedTrackDirection(*MonzaTrack),
+                    {0x987A, 0x65F6, 0x9488}));
+            TestTrue(TEXT("ZH Monza summary localized and concise (<= 44 chars)"),
+                !TourMenu::LocalizedTrackSummary(*MonzaTrack).IsEmpty() &&
+                TourMenu::LocalizedTrackSummary(*MonzaTrack) != MonzaTrack->CharacterSummary &&
+                TourMenu::LocalizedTrackSummary(*MonzaTrack).Len() <= 44);
+            TestTrue(TEXT("ZH Monza Aerial caption localized"),
+                TourMenu::MapViewLocationCaption(TourMenu::EMapView::Orbit, MonzaTrack).Contains(TEXT("\u4E3B\u76F4\u9053")));
+            TestTrue(TEXT("ZH Monza Overview caption localized"),
+                TourMenu::MapViewLocationCaption(TourMenu::EMapView::TopDown, MonzaTrack).Contains(TEXT("\u8499\u624E")));
+            TestTrue(TEXT("ZH Monza Trackside caption localized"),
+                TourMenu::MapViewLocationCaption(TourMenu::EMapView::Cinematic, MonzaTrack).Contains(TEXT("\u963F\u65AF\u5361\u91CC")));
+            TestEqual(TEXT("Monza has 6 corner highlights"), MonzaTrack->Highlights.Num(), 6);
+            for (int32 HIdx = 0; HIdx < MonzaTrack->Highlights.Num(); ++HIdx)
+            {
+                const FString NoteZh = TourMenu::LocalizedCornerNote(*MonzaTrack, HIdx);
+                TestTrue(*FString::Printf(TEXT("ZH Monza highlight %d note localized & <= 44 chars"), HIdx),
+                    !NoteZh.IsEmpty() && NoteZh != MonzaTrack->Highlights[HIdx].Note && NoteZh.Len() <= 44);
+            }
+        }
+        for (const TourMenu::FTrackEntry& T : TourMenu::Tracks())
+        {
+            TestFalse(*FString::Printf(TEXT("ZH country localized via Desc.CountryZh for %s"), *T.Id),
+                TourMenu::LocalizedTrackCountry(T) == T.CountryTag);
+            TestFalse(*FString::Printf(TEXT("ZH tab short name non-empty for %s"), *T.Id),
+                TourMenu::LocalizedTrackTabName(T).IsEmpty());
+        }
+        TourLoc::SetLanguage(ETourLanguage::English);
+        if (MonzaTrack)
+        {
+            TestEqual(TEXT("EN Monza tab short name is Monza GP"),
+                TourMenu::LocalizedTrackTabName(*MonzaTrack), FString(TEXT("Monza GP")));
+        }
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
     }
 
     // 2. Language parsing & INI round-trip for en and zh-CN + CLI override.

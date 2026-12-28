@@ -330,7 +330,7 @@ namespace
         D.ShowcaseCameras[0].AltitudeCm = 17500.0;
         D.ShowcaseCameras[0].AltitudeSwingCm = 450.0;
         D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
-        D.ShowcaseCameras[0].RightFrameBiasCm = -1800.0;
+        D.ShowcaseCameras[0].RightFrameBiasCm = 1000.0;
         D.ShowcaseCameras[0].TargetUpBiasCm = 0.0;
         D.ShowcaseCameras[0].TargetZBiasCm = -2000.0;
         D.ShowcaseCameras[0].FovDeg = 54.f;
@@ -795,13 +795,13 @@ namespace
         D.ShowcaseCameras[0].AzimuthBaseDeg = 22.0;
         D.ShowcaseCameras[0].AzimuthSwingDeg = 5.0;
         D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
-        D.ShowcaseCameras[0].DistanceCm = 46000.0;
-        D.ShowcaseCameras[0].AltitudeCm = 20000.0;
+        D.ShowcaseCameras[0].DistanceCm = 70000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 30000.0;
         D.ShowcaseCameras[0].AltitudeSwingCm = 400.0;
         D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
         D.ShowcaseCameras[0].RightFrameBiasCm = -3000.0;
         D.ShowcaseCameras[0].TargetUpBiasCm = 0.0;
-        D.ShowcaseCameras[0].TargetZBiasCm = -1600.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = 0.0;
         D.ShowcaseCameras[0].FovDeg = 54.f;
         D.ShowcaseCameras[0].FocusStationsM[0] = 0.0;   // Start/Finish
         D.ShowcaseCameras[0].FocusStationsM[1] = 240.0; // Rettifilo straight

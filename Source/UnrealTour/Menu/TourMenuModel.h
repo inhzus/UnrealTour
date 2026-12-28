@@ -315,6 +315,7 @@ namespace TourMenu
     bool IsMatteOrSatinPaint(const FPaintVariant& Paint);
     FString LocalizedPaintCategoryTag(const FPaintVariant& Paint);
     FString LocalizedTrackName(const FTrackEntry& Track);
+    FString LocalizedTrackTabName(const FTrackEntry& Track);
     FString LocalizedTrackCountry(const FTrackEntry& Track);
     FString LocalizedTrackLayoutTag(const FTrackEntry& Track);
     FString LocalizedTrackVariationName(const FTrackVariant& Var);

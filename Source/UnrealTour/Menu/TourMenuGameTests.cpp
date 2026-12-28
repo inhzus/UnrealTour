@@ -5,6 +5,7 @@
 #include "TourLocalization.h"
 #include "TourInputGlyphs.h"
 #include "TourMenuStage.h"
+#include "TourMenuSafeFrame.h"
 #include "TourMenuModel.h"
 #include "TourCircuitDiagram.h"
 #include "../Vehicle/TourCarBody.h"
@@ -453,9 +454,19 @@ namespace
             Click({54,300},TEXT("OpenTrack"));
             Check([this](const FMenuHarness& H)
             {
-                // Scheme A2: Circuit page exposes all 3 camera view pills + CycleView button + TrackTabs.
-                for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView"), TEXT("TrackTab0"), TEXT("TrackTab1"), TEXT("TrackTab2")})
-                    if (!H.Hud->GetHitBoxWithName(FName(ViewHit))) return Fail(TEXT("Camera view or track tab hitbox missing on Circuit page"));
+                // Scheme A2: Circuit page exposes all 3 camera view pills + CycleView button + all visible TrackTabs (TrackTab0..3).
+                for (const TCHAR* ViewHit : {TEXT("View0"), TEXT("View1"), TEXT("View2"), TEXT("CycleView")})
+                    if (!H.Hud->GetHitBoxWithName(FName(ViewHit))) return Fail(TEXT("Camera view hitbox missing on Circuit page"));
+                const int32 NumTracks = TourMenu::Tracks().Num();
+                const int32 CurTrack = TourMenu::WrapIndex(H.Car->Menu.Track, NumTracks);
+                if (NumTracks < 4) return Fail(TEXT("Expected at least 4 circuits registered on Circuit page"));
+                for (int32 TIdx = 0; TIdx < NumTracks; ++TIdx)
+                {
+                    if (!TourMenuSafeFrame::ComputeCircuitTabRect(NumTracks, CurTrack, TIdx).bVisible) continue;
+                    const FName TabName(*FString::Printf(TEXT("TrackTab%d"), TIdx));
+                    if (!H.Hud->GetHitBoxWithName(TabName))
+                        return Fail(*FString::Printf(TEXT("Circuit track tab hitbox %s missing"), *TabName.ToString()));
+                }
                 SavedOrbitCamLoc = H.PC->PlayerCameraManager->GetCameraCacheView().Location;
             });
             // Mouse clicks on all 3 Silverstone camera pills + CycleView button.
@@ -746,8 +757,15 @@ namespace
                     return Fail(TEXT("Spa MapView did not remain Trackside with Circuit Guide open"));
                 bWaitingForHeavyCooldown = true;
             });
-            // Switch Spa -> Silverstone via TrackTab0 pill on CIRCUIT tab, verify reset to Orbit & cooldown debounce, then TrackTab1 back to Spa.
-            Click({218, 143}, TEXT("TrackTab0"));
+            // Switch Spa -> Silverstone via TrackTab0 pill on CIRCUIT tab (using single-source ComputeCircuitTabRect),
+            // verify reset to Orbit & cooldown debounce, then TrackTab1 back to Spa.
+            const auto TabCenter = [](int32 SelectedIdx, int32 TabIdx) -> FVector2D
+            {
+                const TourMenuSafeFrame::FCircuitTabRect R =
+                    TourMenuSafeFrame::ComputeCircuitTabRect(TourMenu::Tracks().Num(), SelectedIdx, TabIdx);
+                return FVector2D(R.CenterX(), R.CenterY());
+            };
+            Click(TabCenter(1, 0), TEXT("TrackTab0"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP ||
@@ -757,7 +775,7 @@ namespace
                     return Fail(TEXT("Switching circuit Spa -> Silverstone did not reset MapView to Orbit"));
                 bWaitingForHeavyCooldown = true;
             });
-            Click({366, 143}, TEXT("TrackTab1"));
+            Click(TabCenter(0, 1), TEXT("TrackTab1"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SpaFrancorchamps ||
@@ -774,7 +792,7 @@ namespace
                 bWaitingForHeavyCooldown = true;
             });
             // Switch Spa -> Silverstone on CIRCUIT then Cancel (Esc): restores Spa on HOME without rebuilding ATourTrack.
-            Click({218, 143}, TEXT("TrackTab0"));
+            Click(TabCenter(1, 0), TEXT("TrackTab0"));
             Check([this](const FMenuHarness& H)
             {
                 if (H.Car->ActiveTrackId() != TourTrackRegistry::ETourCircuitId::SilverstoneGP)

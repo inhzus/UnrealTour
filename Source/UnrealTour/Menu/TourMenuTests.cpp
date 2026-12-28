@@ -17,6 +17,7 @@
 #include "../TourMode.h"
 #include "../TourRaceSession.h"
 #include "../Track/CircuitLayout.h"
+#include "../Track/MonzaSurveyMeta.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
 
@@ -193,19 +194,22 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
     }
 
     const TArray<FTrackEntry>& Tracks = TourMenu::Tracks();
-    TestTrue(TEXT("All 3 circuits (Silverstone, Spa, Suzuka) are registered in Menu"), Tracks.Num() >= 3);
+    TestTrue(TEXT("All 4 circuits (Silverstone, Spa, Suzuka, Monza) are registered in Menu"), Tracks.Num() >= 4);
     int32 SilverIndex = INDEX_NONE;
     int32 SpaIndex = INDEX_NONE;
     int32 SuzukaIndex = INDEX_NONE;
+    int32 MonzaIndex = INDEX_NONE;
     for (int32 I = 0; I < Tracks.Num(); ++I)
     {
         if (Tracks[I].Id == TEXT("silverstone-2024-gp")) SilverIndex = I;
         if (Tracks[I].Id == TEXT("spa-francorchamps-gp")) SpaIndex = I;
         if (Tracks[I].Id == TEXT("suzuka-gp")) SuzukaIndex = I;
+        if (Tracks[I].Id == TEXT("monza-gp")) MonzaIndex = I;
     }
     TestTrue(TEXT("Silverstone 2024 GP is registered"), SilverIndex != INDEX_NONE);
     TestTrue(TEXT("Spa-Francorchamps GP is registered in Menu"), SpaIndex != INDEX_NONE);
     TestTrue(TEXT("Suzuka Circuit GP is registered in Menu"), SuzukaIndex != INDEX_NONE);
+    TestTrue(TEXT("Monza GP is registered in Menu"), MonzaIndex != INDEX_NONE);
     if (SilverIndex != INDEX_NONE)
     {
         const FTrackEntry& Track = Tracks[SilverIndex];
@@ -284,6 +288,34 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
         TestTrue(TEXT("Suzuka Figure-8 diagram reports overpass bridge break"),
             DiagramOverpassRange(Suzuka.CircuitId, BrgFirst, BrgLast) && BrgLast > BrgFirst);
     }
+    if (MonzaIndex != INDEX_NONE)
+    {
+        const FTrackEntry& Monza = Tracks[MonzaIndex];
+        TestEqual(TEXT("Monza CircuitId"), Monza.CircuitId, TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TestEqual(TEXT("Monza country tag ITALY"), Monza.CountryTag, FString(TEXT("ITALY")));
+        TestEqual(TEXT("Monza direction Clockwise"), Monza.Direction, FString(TEXT("Clockwise")));
+        TestTrue(TEXT("Monza FIA length 5793 m"), FMath::IsNearlyEqual(Monza.FiaLengthM, 5793., 0.5));
+        TestTrue(TEXT("Monza surveyed length ~5793 m"), FMath::IsNearlyEqual(Monza.LengthM, 5793., 5.0));
+        TestEqual(TEXT("Monza 11 FIA corners"), Monza.CornerCount, 11);
+        TestTrue(TEXT("Monza elevation relief 12.8 m"), FMath::IsNearlyEqual(Monza.ElevationGainM, 12.8, 0.5));
+        TestFalse(TEXT("Monza description present"), Monza.Description.IsEmpty());
+        TestFalse(TEXT("Monza character summary present"), Monza.CharacterSummary.IsEmpty());
+        TestEqual(TEXT("Monza 6 corner-by-corner highlights"), Monza.Highlights.Num(), 6);
+        for (int32 HIdx = 0; HIdx < Monza.Highlights.Num(); ++HIdx)
+        {
+            TestTrue(*FString::Printf(TEXT("Monza highlight %d EN note <= 90 chars"), HIdx),
+                !Monza.Highlights[HIdx].Note.IsEmpty() && Monza.Highlights[HIdx].Note.Len() <= 90);
+        }
+
+        FTrackVisualData MonzaVisual;
+        TestTrue(TEXT("Monza visual data builds"), BuildTrackVisualData(Monza, MonzaVisual));
+        TestEqual(TEXT("Monza bends converted"), MonzaVisual.Bends.Num(), 11);
+        TestTrue(TEXT("Monza 2D diagram points populated"), DiagramPoints(Monza.CircuitId).Num() > 1000);
+        TestTrue(TEXT("Monza 2D diagram landmarks populated"), DiagramLandmarks(Monza.CircuitId).Num() >= 8);
+        int32 BrgFirst = 0, BrgLast = 0;
+        TestFalse(TEXT("Monza non-drivable Sopraelevata does NOT set Figure-8 overpass bridge break"),
+            DiagramOverpassRange(Monza.CircuitId, BrgFirst, BrgLast));
+    }
 
     for (int32 I = 0; I < int32(EMapView::Count); ++I)
     {
@@ -321,6 +353,15 @@ bool FTourMenuRegistryTest::RunTest(const FString&)
             MapViewLocationCaption(EMapView::TopDown, &Tracks[SuzukaIndex]), FString(TEXT("SUZUKA FIGURE-8")));
         TestEqual(TEXT("Suzuka Trackside location caption"),
             MapViewLocationCaption(EMapView::Cinematic, &Tracks[SuzukaIndex]), FString(TEXT("3D CROSSOVER BRIDGE & 130R")));
+    }
+    if (MonzaIndex != INDEX_NONE)
+    {
+        TestEqual(TEXT("Monza Aerial location caption"),
+            MapViewLocationCaption(EMapView::Orbit, &Tracks[MonzaIndex]), FString(TEXT("RETTIFILO STRAIGHT & PIT COMPLEX")));
+        TestEqual(TEXT("Monza Overview location caption"),
+            MapViewLocationCaption(EMapView::TopDown, &Tracks[MonzaIndex]), FString(TEXT("PARCO DI MONZA")));
+        TestEqual(TEXT("Monza Trackside location caption"),
+            MapViewLocationCaption(EMapView::Cinematic, &Tracks[MonzaIndex]), FString(TEXT("SOPRAELEVATA & ASCARI")));
     }
     EMapView Ignored = EMapView::Orbit;
     TestFalse(TEXT("Unknown map view rejected"), ParseMapView(TEXT("sideways"), Ignored));
@@ -412,24 +453,24 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestEqual(TEXT("MoveVehicle returns to SU7"), State.Vehicle, 0);
     TestTrue(TEXT("Paint stays valid for SU7"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
 
-    // Track cycling across Silverstone GP, Spa-Francorchamps, Suzuka Circuit, and Monza GP.
-    TestEqual(TEXT("Default track is Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
-    MoveTrack(State, 1);
-    TestEqual(TEXT("MoveTrack advances to Spa"), GetTrack(State).Id, FString(TEXT("spa-francorchamps-gp")));
-    MoveTrack(State, 1);
-    TestEqual(TEXT("MoveTrack advances to Suzuka"), GetTrack(State).Id, FString(TEXT("suzuka-gp")));
-    MoveTrack(State, 1);
-    TestEqual(TEXT("MoveTrack advances to Monza"), GetTrack(State).Id, FString(TEXT("monza-gp")));
-    MoveTrack(State, 1);
-    TestEqual(TEXT("MoveTrack wraps back to Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
-    MoveTrack(State, -1);
-    TestEqual(TEXT("MoveTrack wraps backwards to Monza"), GetTrack(State).Id, FString(TEXT("monza-gp")));
-    MoveTrack(State, -1);
-    TestEqual(TEXT("MoveTrack returns to Suzuka"), GetTrack(State).Id, FString(TEXT("suzuka-gp")));
-    MoveTrack(State, -1);
-    TestEqual(TEXT("MoveTrack returns to Spa"), GetTrack(State).Id, FString(TEXT("spa-francorchamps-gp")));
-    MoveTrack(State, -1);
-    TestEqual(TEXT("MoveTrack returns to Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
+    // Dynamic N-track cycling across all registered circuits (Silverstone, Spa, Suzuka, Monza, ...).
+    const TArray<FTrackEntry>& AllTracks = Tracks();
+    const int32 NumTracks = AllTracks.Num();
+    TestTrue(TEXT("At least 4 menu tracks registered"), NumTracks >= 4);
+    TestEqual(TEXT("Default track is index 0 (Silverstone)"), GetTrack(State).Id, AllTracks[0].Id);
+    for (int32 Step = 1; Step <= NumTracks; ++Step)
+    {
+        MoveTrack(State, 1);
+        TestEqual(*FString::Printf(TEXT("MoveTrack +1 step %d reaches track %d"), Step, Step % NumTracks),
+            GetTrack(State).Id, AllTracks[Step % NumTracks].Id);
+    }
+    for (int32 Step = 1; Step <= NumTracks; ++Step)
+    {
+        MoveTrack(State, -1);
+        const int32 ExpectedIdx = ((NumTracks - Step) % NumTracks + NumTracks) % NumTracks;
+        TestEqual(*FString::Printf(TEXT("MoveTrack -1 step %d reaches track %d"), Step, ExpectedIdx),
+            GetTrack(State).Id, AllTracks[ExpectedIdx].Id);
+    }
 
     MoveMapView(State, 1);
     TestTrue(TEXT("Map view advances"), State.MapView == EMapView::TopDown);
@@ -678,6 +719,22 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     MoveVehicle(Gt3Restored, 1);
     TestEqual(TEXT("GT3 paint retained"), GetPaint(Gt3Restored).Id, FString(TEXT("blu-cepheus")));
     TestEqual(TEXT("GT3 restores from user config"), GetVehicle(Gt3Restored).Id, FString(TEXT("huracan-gt3")));
+
+    // Monza GP CLI alias & INI persistence round-trip.
+    {
+        const FConfigValues CliMonza = CliConfigFrom(TEXT("-TourTrack=monza"));
+        TestEqual(TEXT("CLI -TourTrack=monza parsed"), CliMonza.Track, FString(TEXT("monza")));
+        FMenuState MonzaState;
+        ApplyConfig(MonzaState, CliMonza);
+        TestEqual(TEXT("CLI monza alias selects monza-gp"), GetTrack(MonzaState).Id, FString(TEXT("monza-gp")));
+        TestEqual(TEXT("Monza CircuitId resolved"), GetTrack(MonzaState).CircuitId, TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TestTrue(TEXT("Monza user config writes"), WriteUserConfig(UserPath, MonzaState, TEXT("")));
+        const FConfigValues MonzaReloaded = ReadConfigFile(UserPath);
+        TestEqual(TEXT("Monza saved track id"), MonzaReloaded.Track, FString(TEXT("monza-gp")));
+        FMenuState MonzaRestored;
+        ResolveConfig(MonzaRestored, Defaults, MonzaReloaded, FConfigValues());
+        TestEqual(TEXT("Monza restores from user config"), GetTrack(MonzaRestored).Id, FString(TEXT("monza-gp")));
+    }
 
     // Spa selection persistence round-trip and -Track=Spa alias resolution.
     FMenuState SpaState;
@@ -1706,14 +1763,30 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
             AddRoadsideBox(5708.0, -1, 1540.0, 4800.0, 1300.0, 2400.0);
             AddRoadsideBox(14.0,   -1, 1540.0, 4800.0, 1300.0, 2400.0);
         }
+        else if (CircuitId == ETourCircuitId::MonzaGP)
+        {
+            // Monza major roadside venue structures (Main Grandstand, Pit Building, Ascari, Parabolica).
+            // Exclude SopraelevataBridge itself since it is the focal overhead landmark of Trackside Sweep (matching Suzuka).
+            for (const TourCircuit::MonzaMeta::FMonzaStructureObb& S : TourCircuit::MonzaMeta::MajorStructures)
+            {
+                if (S.Id && FCString::Strstr(S.Id, TEXT("Bridge")) != nullptr)
+                {
+                    continue;
+                }
+                const double YawRad = FMath::DegreesToRadians(S.YawDeg);
+                FRoadsideStructureOBB Obb;
+                Obb.Center = FVector(S.CenterXCm, S.CenterYCm, S.CenterZCm);
+                Obb.Along = FVector(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.0);
+                Obb.Right = FVector(-FMath::Sin(YawRad), FMath::Cos(YawRad), 0.0);
+                Obb.LocalBox = FBox(
+                    FVector(-S.HalfXCm, -S.HalfYCm, -S.HalfZCm),
+                    FVector(+S.HalfXCm, +S.HalfYCm, +S.HalfZCm));
+                Boxes.Add(Obb);
+            }
+        }
         return Boxes;
     };
 
-    static constexpr ETourCircuitId Circuits[] = {
-        ETourCircuitId::SilverstoneGP,
-        ETourCircuitId::SpaFrancorchamps,
-        ETourCircuitId::SuzukaGP
-    };
     static constexpr EMapView Views[] = {
         EMapView::Orbit,
         EMapView::TopDown,
@@ -1722,8 +1795,10 @@ bool FTourMenuShowcaseCamerasTest::RunTest(const FString&)
     static constexpr float Aspects[] = {16.f / 9.f, 16.f / 10.f};
     static constexpr double SwaySamples[] = {-1.0, -0.5, 0.0, 0.5, 1.0};
 
-    for (const ETourCircuitId CircuitId : Circuits)
+    TestTrue(TEXT("Showcase camera test covers >= 4 circuits"), TourTrackRegistry::All().Num() >= 4);
+    for (const FTourTrackDescriptor& RegistryDesc : TourTrackRegistry::All())
     {
+        const ETourCircuitId CircuitId = RegistryDesc.CircuitId;
         const FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
         const FBox2D TerrainBoundsCm = TourTrackRegistry::GetRenderedTerrainBoundsCm(CircuitId);
@@ -2000,22 +2075,130 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         FMath::IsNearlyEqual(ATourMenuStage::GarageBoomMultiplier, 1.15f, 1.e-4f) &&
         ATourMenuStage::GarageBoomMultiplier > ATourMenuStage::HomeBoomMultiplier);
 
-    // 3. Top-Down (Overview) 2D minimap auto-hide contract + live frustum world->norm projection for all 3 circuits.
+    // 3. Top-Down (Overview) 2D minimap auto-hide contract + live frustum world->norm projection for ALL registered circuits.
     TestTrue(TEXT("Circuit 2D diagram visible on Orbit when Guide closed"), MenuA2::ShouldShowCircuitDiagram(EMapView::Orbit, false));
     TestTrue(TEXT("Circuit 2D diagram visible on Trackside when Guide closed"), MenuA2::ShouldShowCircuitDiagram(EMapView::Cinematic, false));
     TestFalse(TEXT("Circuit 2D diagram auto-hidden on TopDown (Overview)"), MenuA2::ShouldShowCircuitDiagram(EMapView::TopDown, false));
     TestFalse(TEXT("Circuit 2D diagram hidden while Guide drawer open"), MenuA2::ShouldShowCircuitDiagram(EMapView::Orbit, true));
 
-    for (const TourTrackRegistry::ETourCircuitId Cid : {
-        TourTrackRegistry::ETourCircuitId::SilverstoneGP,
-        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
-        TourTrackRegistry::ETourCircuitId::SuzukaGP})
+    for (const TourTrackRegistry::FTourTrackDescriptor& Desc : TourTrackRegistry::All())
     {
+        const TourTrackRegistry::ETourCircuitId Cid = Desc.CircuitId;
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
         FVector2D Norm0 = FVector2D::ZeroVector;
-        TestTrue(TEXT("DiagramWorldToNorm maps S/F line inside [-0.6, 0.6]"),
+        TestTrue(*FString::Printf(TEXT("%s DiagramWorldToNorm maps S/F line inside [-0.6, 0.6]"), Desc.ShortName),
             DiagramWorldToNorm(Cid, FVector2D(Survey->Line[0].X, Survey->Line[0].Y), Norm0) &&
             FMath::Abs(Norm0.X) <= 0.65 && FMath::Abs(Norm0.Y) <= 0.65);
+
+        const TArray<FVector2D>& Pts = DiagramPoints(Cid);
+        TestTrue(*FString::Printf(TEXT("%s DiagramWorldToNorm matches DiagramPoints[0]"), Desc.ShortName),
+            !Pts.IsEmpty() && FVector2D::Distance(Norm0, Pts[0]) < 1.e-4);
+    }
+
+    // 3b. Scalable CIRCUIT Track Tab Bar strictly bounded inside HeroTitleCard (X = 147..720) for N = 3, 4, 5, 6, 8.
+    {
+        TestEqual(TEXT("HeroTitleCard X == 147"), TourMenuSafeFrame::HeroTitleCard.X, 147.f);
+        TestEqual(TEXT("HeroTitleCard W == 573"), TourMenuSafeFrame::HeroTitleCard.W, 573.f);
+        TestEqual(TEXT("HeroTitleCard Right == 720"), TourMenuSafeFrame::HeroTitleCard.Right(), 720.f);
+
+        for (const int32 N : {3, 4, 5, 6, 8})
+        {
+            TourMenuSafeFrame::FRect PrevArr, NextArr;
+            const bool bHasArrows = TourMenuSafeFrame::ComputeCircuitTabArrowRects(N, PrevArr, NextArr);
+            TestEqual(*FString::Printf(TEXT("N=%d arrows enabled iff N>=6"), N), bHasArrows, N >= 6);
+            if (bHasArrows)
+            {
+                TestTrue(*FString::Printf(TEXT("N=%d PrevArrow inside HeroTitleCard"), N),
+                    PrevArr.X >= TourMenuSafeFrame::HeroTitleCard.X - 0.01f &&
+                    PrevArr.Right() <= TourMenuSafeFrame::HeroTitleCard.Right() + 0.01f);
+                TestTrue(*FString::Printf(TEXT("N=%d NextArrow inside HeroTitleCard"), N),
+                    NextArr.X >= TourMenuSafeFrame::HeroTitleCard.X - 0.01f &&
+                    NextArr.Right() <= TourMenuSafeFrame::HeroTitleCard.Right() + 0.01f);
+            }
+
+            for (int32 Sel = 0; Sel < N; ++Sel)
+            {
+                int32 VisibleCount = 0;
+                bool bSelectedVisible = false;
+                float PrevRight = bHasArrows ? PrevArr.Right() : (TourMenuSafeFrame::HeroTitleCard.X - 1.f);
+                for (int32 Idx = 0; Idx < N; ++Idx)
+                {
+                    const TourMenuSafeFrame::FCircuitTabRect R = TourMenuSafeFrame::ComputeCircuitTabRect(N, Sel, Idx);
+                    if (!R.bVisible) continue;
+                    ++VisibleCount;
+                    if (Idx == Sel) bSelectedVisible = true;
+                    TestTrue(*FString::Printf(TEXT("N=%d Sel=%d Tab %d inside HeroTitleCard [147..720]"), N, Sel, Idx),
+                        R.X >= TourMenuSafeFrame::HeroTitleCard.X - 0.01f &&
+                        R.Right() <= TourMenuSafeFrame::HeroTitleCard.Right() + 0.01f &&
+                        R.Y >= TourMenuSafeFrame::HeroTitleCard.Y &&
+                        R.Bottom() <= TourMenuSafeFrame::HeroTitleCard.Bottom());
+                    TestTrue(*FString::Printf(TEXT("N=%d Sel=%d Tab %d does not overlap previous element"), N, Sel, Idx),
+                        R.X > PrevRight);
+                    if (bHasArrows)
+                    {
+                        TestTrue(*FString::Printf(TEXT("N=%d Sel=%d Tab %d strictly left of NextArrow"), N, Sel, Idx),
+                            R.Right() < NextArr.X);
+                    }
+                    if (N == 4)
+                    {
+                        TestEqual(TEXT("N=4 equal tab width is 138 px"), R.W, 138.f);
+                    }
+                    PrevRight = R.Right();
+                }
+                TestEqual(*FString::Printf(TEXT("N=%d Sel=%d visible tab count"), N, Sel),
+                    VisibleCount, (N <= 5) ? N : TourMenuSafeFrame::CircuitTabWindowSlots);
+                TestTrue(*FString::Printf(TEXT("N=%d Sel=%d active track tab is always visible"), N, Sel), bSelectedVisible);
+            }
+        }
+    }
+
+    // 3c. Monza -90 deg unified 2D rotation, HOME silhouette vertical fit, 2D/3D L->R polarity & ray-preserving frustum clip.
+    {
+        const auto MonzaId = TourTrackRegistry::ETourCircuitId::MonzaGP;
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey = TourTrackRegistry::GetSurvey(MonzaId);
+        const TArray<FVector2D>& MonzaPts = DiagramPoints(MonzaId);
+        FVector2D MinP(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
+        FVector2D MaxP(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
+        for (const FVector2D& Pt : MonzaPts)
+        {
+            MinP = FVector2D::Min(MinP, Pt);
+            MaxP = FVector2D::Max(MaxP, Pt);
+        }
+        const double SpanX = MaxP.X - MinP.X;
+        const double SpanY = MaxP.Y - MinP.Y;
+        TestTrue(TEXT("Monza -90 deg 2D diagram is horizontal (SpanX > SpanY * 1.5)"), SpanX > SpanY * 1.5);
+
+        // Verify Parabolica (left) < Lesmo 2 (right) matches 3D Helicopter Overview L->R polarity.
+        const FVector ParaWorld = MonzaSurvey->At(MonzaSurvey->SampleIndex(4860.0 * 100.0));
+        const FVector Lesmo2World = MonzaSurvey->At(MonzaSurvey->SampleIndex(2456.0 * 100.0));
+        FVector2D ParaNorm = FVector2D::ZeroVector, Lesmo2Norm = FVector2D::ZeroVector;
+        TestTrue(TEXT("Monza Parabolica & Lesmo 2 DiagramWorldToNorm succeed"),
+            DiagramWorldToNorm(MonzaId, FVector2D(ParaWorld.X, ParaWorld.Y), ParaNorm) &&
+            DiagramWorldToNorm(MonzaId, FVector2D(Lesmo2World.X, Lesmo2World.Y), Lesmo2Norm));
+        TestTrue(TEXT("Monza 2D diagram places Parabolica left of Lesmo 2 (matches 3D Overview polarity)"),
+            ParaNorm.X < Lesmo2Norm.X - 0.5);
+
+        // HOME silhouette (W = 150, center Y = 238) must sit cleanly inside Y = 176..294.
+        const double HomeTopY = 238.0 + MinP.Y * 150.0;
+        const double HomeBotY = 238.0 + MaxP.Y * 150.0;
+        TestTrue(TEXT("Monza HOME 2D silhouette fits strictly inside Y = 176..294"),
+            HomeTopY >= 176.0 && HomeBotY <= 294.0);
+
+        // Ray-preserving frustum clip keeps clipped Eye inside box AND preserves viewing direction vector.
+        const FVector2D Tgt(1417.5, 214.0);
+        const FVector2D FarEye(1610.0, 42.0);
+        const double BoxMinX = 1417.5 - 206.0 * 0.46;
+        const double BoxMaxX = 1417.5 + 206.0 * 0.46;
+        const double BoxMinY = 214.0 - 206.0 * 0.38;
+        const double BoxMaxY = 214.0 + 206.0 * 0.38;
+        const FVector2D ClippedEye = TourMenuSafeFrame::ClipSegmentToBox2D(Tgt, FarEye, BoxMinX, BoxMaxX, BoxMinY, BoxMaxY);
+        TestTrue(TEXT("Ray-clipped Eye stays strictly inside card inner box"),
+            ClippedEye.X >= BoxMinX - 1.e-4 && ClippedEye.X <= BoxMaxX + 1.e-4 &&
+            ClippedEye.Y >= BoxMinY - 1.e-4 && ClippedEye.Y <= BoxMaxY + 1.e-4);
+        const FVector2D OrigDir = (Tgt - FarEye).GetSafeNormal();
+        const FVector2D ClippedDir = (Tgt - ClippedEye).GetSafeNormal();
+        TestTrue(TEXT("Ray-clipped Eye preserves exact Target->Eye viewing ray direction"),
+            FVector2D::DotProduct(OrigDir, ClippedDir) > 0.9999);
     }
 
     // 4. Credits has all 6 TourCredits.inl rows and Settings hides Reset/Apply actions on Credits tab.

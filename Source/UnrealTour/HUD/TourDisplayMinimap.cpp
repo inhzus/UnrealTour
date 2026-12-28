@@ -1,5 +1,6 @@
 #include "TourDisplayInternal.h"
 #include "../Menu/TourCircuitDiagram.h"
+#include "../Menu/TourMenuSafeFrame.h"
 
 namespace TourMinimapCacheInternal
 {
@@ -367,25 +368,39 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
         {
             const V EyeS = Origin + EyeNorm * MapW;
             const V TgtS = Origin + TargetNorm * MapW;
-            // Clamp camera origin gracefully inside the diagram box if camera stands slightly outside track bounds.
-            const float HalfBoxX = W * 0.46f;
-            const float HalfBoxY = W * 0.34f;
-            const V ClampedEye(
-                FMath::Clamp(EyeS.X, double(X - HalfBoxX), double(X + HalfBoxX)),
-                FMath::Clamp(EyeS.Y, double(Y - HalfBoxY), double(Y + HalfBoxY)));
-            V Dir = (TgtS - ClampedEye);
+            // Ray-preserving clip along Target -> Eye against the card inner box (HalfBoxY = W * 0.38)
+            // so out-of-frame cameras stay strictly inside the card without bending their viewing ray.
+            const double HalfBoxX = double(W) * 0.46;
+            const double HalfBoxY = double(W) * 0.38;
+            const double BoxMinX = double(X) - HalfBoxX;
+            const double BoxMaxX = double(X) + HalfBoxX;
+            const double BoxMinY = double(Y) - HalfBoxY;
+            const double BoxMaxY = double(Y) + HalfBoxY;
+
+            V Dir = (TgtS - EyeS);
             if (Dir.SizeSquared() < 4.0) Dir = V(1.0, 0.0);
             else Dir.Normalize();
 
-            const float ConeLen = FMath::Clamp(float(FVector2D::Distance(ClampedEye, TgtS)) * 0.96f, 38.f, W * 0.42f);
+            const V ClampedEye = TourMenuSafeFrame::ClipSegmentToBox2D(TgtS, EyeS, BoxMinX, BoxMaxX, BoxMinY, BoxMaxY);
+
+            // Clamp every frustum cone ray inside the diagram card box (horizontally up to card inner edge,
+            // vertically strictly inside HalfBoxY = W * 0.38) so rays never breach the header or legend.
+            const double ConeMinX = double(X) - double(W) * 0.60;
+            const double ConeMaxX = double(X) + double(W) * 0.60;
+            const float BaseConeLen = FMath::Clamp(float(FVector2D::Distance(ClampedEye, TgtS)) * 0.96f, 38.f, W * 0.42f);
             const float HalfAng = FMath::DegreesToRadians(FMath::Clamp(CameraFrustum->FovDeg * 0.50f, 18.f, 36.f));
             auto RotateVec = [](const V& In, float Rad) -> V
             {
                 const float Ca = FMath::Cos(Rad), Sa = FMath::Sin(Rad);
                 return V(In.X * Ca - In.Y * Sa, In.X * Sa + In.Y * Ca);
             };
-            const V LeftRay = ClampedEye + RotateVec(Dir, -HalfAng) * ConeLen;
-            const V RightRay = ClampedEye + RotateVec(Dir, +HalfAng) * ConeLen;
+            auto ClippedRayEnd = [&](float Ang) -> V
+            {
+                const V FarPt = ClampedEye + RotateVec(Dir, Ang) * BaseConeLen;
+                return TourMenuSafeFrame::ClipSegmentToBox2D(ClampedEye, FarPt, ConeMinX, ConeMaxX, BoxMinY, BoxMaxY);
+            };
+            const V LeftRay = ClippedRayEnd(-HalfAng);
+            const V RightRay = ClippedRayEnd(+HalfAng);
 
             // Translucent Crimson frustum triangle fan via Slate MakeCustomVerts.
             if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer())
@@ -404,7 +419,7 @@ void FPanel::Map(float X,float Y,float W,double Progress,const TArray<double>* O
                 for (int32 SIdx = 0; SIdx <= ArcSegs; ++SIdx)
                 {
                     const float Ang = FMath::Lerp(-HalfAng, +HalfAng, float(SIdx) / float(ArcSegs));
-                    const V Pt = ClampedEye + RotateVec(Dir, Ang) * ConeLen;
+                    const V Pt = ClippedRayEnd(Ang);
                     Verts.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(RenderTx, FVector2f(float(Pt.X), float(Pt.Y)), FVector2f(0.5f, 0.5f), FarCol));
                 }
                 TArray<SlateIndex> Indices;

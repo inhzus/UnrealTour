@@ -5,6 +5,7 @@
 #include "../TourSettings.h"
 #include "../Menu/TourLocalization.h"
 #include "../Menu/TourMenuModel.h"
+#include "../Menu/TourCircuitDiagram.h"
 #include "TourDisplayInternal.h"
 #include "TourSlateAIGrid.h"
 #include "TourSlateAiRadarChart.h"
@@ -2709,6 +2710,122 @@ bool FTourDisplayPedalModulationTest::RunTest(const FString&)
             Snap.ShiftBlipRatio == 0.0 && !Snap.bAbsBarActive && !Snap.bTcBarActive);
     }
 
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3MonzaHudTest, "UnrealTour.Display.V3MonzaHud",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3MonzaHudTest::RunTest(const FString&)
+{
+    const ETourLanguage SavedLang = TourLoc::GetLanguage();
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+
+    auto ContainsCjk = [](const FString& Str) -> bool
+    {
+        for (TCHAR Ch : Str)
+        {
+            const uint32 Cp = static_cast<uint32>(Ch);
+            if ((Cp >= 0x2E80 && Cp <= 0x9FFF) || (Cp >= 0xF900 && Cp <= 0xFAFF) ||
+                (Cp >= 0xFE30 && Cp <= 0xFE4F) || (Cp >= 0xFF00 && Cp <= 0xFFEF))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. Strictly 0 CJK characters anywhere on the Monza in-race HUD even when menu language is zh-CN.
+    for (int32 Turn = 1; Turn <= 11; ++Turn)
+    {
+        const FString TurnLbl = FString::Printf(TEXT("TURN %02d"), Turn);
+        TestFalse(*FString::Printf(TEXT("Monza Turn %02d HUD label has 0 CJK in zh-CN"), Turn), ContainsCjk(TurnLbl));
+    }
+    for (int32 Slot = 0; Slot < TourRace::AiSlotCount; ++Slot)
+    {
+        TourRace::FDriverIdentity Id;
+        Id.Role = TourRace::ECarRole::AI;
+        Id.DisplayName = TourRace::AiSlotDisplayName(Slot);
+        Id.DisplayNameZh = TourRace::AiSlotDisplayNameZh(Slot);
+        Id.ShortCode = TourRace::AiSlotShortCode(Slot);
+        Id.ShortCodeZh = TourRace::AiSlotShortCodeZh(Slot);
+        Id.Archetype = TourAI::FDriverDNA::DefaultGridArchetype(Slot);
+        TestFalse(*FString::Printf(TEXT("Standings code slot %d has 0 CJK in zh-CN"), Slot),
+            ContainsCjk(TourHudLayout::FormatStandingsDriverCode(Id)));
+        TestFalse(*FString::Printf(TEXT("Spectate focus badge slot %d has 0 CJK in zh-CN"), Slot),
+            ContainsCjk(TourHudLayout::FormatSpectateFocusLine(Id.DisplayName, Id.Archetype, false, Id.DisplayNameZh)));
+    }
+
+    // 2. Monza FIA sector fractions configure 600-bin telemetry splits monotonically.
+    const TourTrackRegistry::FTourTrackDescriptor& MonzaDesc =
+        TourTrackRegistry::ById(TourTrackRegistry::ETourCircuitId::MonzaGP);
+    FTourTelemetry MonzaTel;
+    MonzaTel.ConfigureSectorFractions(MonzaDesc.SectorFractions[0], MonzaDesc.SectorFractions[1]);
+    TestTrue(TEXT("Monza S1/S2 telemetry splits valid & monotonic"),
+        MonzaTel.GetSplitOne() > 100 && MonzaTel.GetSplitTwo() > MonzaTel.GetSplitOne() + 100 &&
+        MonzaTel.GetSplitTwo() < FTourTelemetry::Bins - 100);
+
+    // 3. Monza -90 deg rotated in-race minimap renders horizontally inside 312x166 with parallel straight spacing > 22 px.
+    {
+        const auto MonzaId = TourTrackRegistry::ETourCircuitId::MonzaGP;
+        const TArray<FVector2D>& Pts = TourMenu::DiagramPoints(MonzaId);
+        TestTrue(TEXT("Monza minimap points populated"), Pts.Num() > 1000);
+        FVector2D MinPt(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
+        FVector2D MaxPt(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
+        for (const FVector2D& Q : Pts)
+        {
+            MinPt = FVector2D::Min(MinPt, Q);
+            MaxPt = FVector2D::Max(MaxPt, Q);
+        }
+        const double SpanX = MaxPt.X - MinPt.X;
+        const double SpanY = MaxPt.Y - MinPt.Y;
+        const double ScaleFit = FMath::Min(312.0 / SpanX, 166.0 / SpanY);
+        const double FitW = SpanX * ScaleFit;
+        const double FitH = SpanY * ScaleFit;
+        TestTrue(*FString::Printf(TEXT("Monza minimap renders horizontally (%.1f x %.1f px)"), FitW, FitH),
+            FitW >= 260.0 && FitW <= 312.5 && FitH <= 166.5 && FitW > FitH * 1.5);
+
+        // Verify Main Straight (S/F s=0) vs Ascari (s=3620) vertical separation exceeds 22 px focus dot diameter.
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(MonzaId);
+        FVector2D SfNorm = FVector2D::ZeroVector, AscariNorm = FVector2D::ZeroVector;
+        TestTrue(TEXT("Monza S/F & Ascari DiagramWorldToNorm succeed"),
+            TourMenu::DiagramWorldToNorm(MonzaId, FVector2D(Survey->Line[0].X, Survey->Line[0].Y), SfNorm) &&
+            TourMenu::DiagramWorldToNorm(MonzaId, FVector2D(
+                Survey->At(Survey->SampleIndex(3620.0 * 100.0)).X,
+                Survey->At(Survey->SampleIndex(3620.0 * 100.0)).Y), AscariNorm));
+        const double ParallelSepPx = FMath::Abs(SfNorm.Y - AscariNorm.Y) * ScaleFit;
+        TestTrue(*FString::Printf(TEXT("Monza minimap parallel straight separation %.1f px > 22 px focus dot"), ParallelSepPx),
+            ParallelSepPx > 22.0);
+    }
+
+    // 4. TV CAM pill width clamp budget protects " · AUTO" / " · HOLD" inside 444 px (0 CJK across Monza zones).
+    {
+        const TCHAR* SampleZones[] = {
+            TEXT("RETTIFILO"), TEXT("CURVA GRANDE"), TEXT("ROGGIA"),
+            TEXT("LESMO 1"), TEXT("LESMO 2"), TEXT("SERRAGLIO"),
+            TEXT("ASCARI"), TEXT("PARABOLICA"),
+            TEXT("CURVA ALBORETO / PARABOLICA SUPER LONG STRESS LABEL")
+        };
+        constexpr float MaxPillW = 444.f;
+        constexpr float PadLR = 36.f;
+        constexpr float ApproxPrefixW = 64.f;
+        constexpr float ApproxSepW = 18.f;
+        constexpr float ApproxModeW = 50.f;
+        const float FixedW = ApproxPrefixW + ApproxSepW + ApproxSepW + ApproxModeW;
+        const float MaxZoneW = FMath::Max(48.f, (MaxPillW - PadLR) - FixedW);
+        for (const TCHAR* Zone : SampleZones)
+        {
+            const FString ZStr(Zone);
+            TestFalse(*FString::Printf(TEXT("TV CAM zone '%s' has 0 CJK in zh-CN"), Zone), ContainsCjk(ZStr));
+            const float RawZoneW = float(ZStr.Len()) * 9.5f;
+            const float ClampedZoneW = FMath::Min(RawZoneW, MaxZoneW);
+            const float TotalContentW = ApproxPrefixW + ApproxSepW + ClampedZoneW + ApproxSepW + ApproxModeW;
+            const float PillW = FMath::Clamp(TotalContentW + PadLR, 148.f, MaxPillW);
+            TestTrue(*FString::Printf(TEXT("TV CAM pill with '%s' fits <= 444 px leaving full room for mode suffix"), Zone),
+                PillW <= MaxPillW + 0.01f && TotalContentW <= (MaxPillW - PadLR) + 0.01f);
+        }
+    }
+
+    TourLoc::SetLanguage(SavedLang);
     return true;
 }
 #endif

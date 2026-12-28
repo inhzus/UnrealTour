@@ -14,9 +14,19 @@ namespace TourMenu
             bool bHasOverpass = false;
             int32 OverpassFirstIdx = 0;
             int32 OverpassLastIdx = 0;
-            FVector2D WorldCenter = FVector2D::ZeroVector;
+            FVector2D RotCenter = FVector2D::ZeroVector;
             double WorldUniformSpan = 1.0;
+            double RotCos = 1.0;
+            double RotSin = 0.0;
         };
+
+        // Rotates world XY (X=East, Y=South -> Y-down Slate canvas) by AngleDeg in standard
+        // math convention (+CCW / -CW): -90 deg maps North (-Y) -> Right (+X) and South (+Y) -> Left (-X),
+        // preserving clockwise circuit direction and matching 3D Helicopter Overview L->R polarity.
+        FVector2D RotateDiagramXY(const FVector2D& P, double CosA, double SinA)
+        {
+            return FVector2D(P.X * CosA + P.Y * SinA, -P.X * SinA + P.Y * CosA);
+        }
 
         FDiagramEntry BuildDiagramEntry(TourTrackRegistry::ETourCircuitId Id)
         {
@@ -25,6 +35,11 @@ namespace TourMenu
             const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Id);
             const int32 N = Survey->Line.Num();
             if (N < 16) return Out;
+
+            const bool bRotate = !FMath::IsNearlyZero(Desc.DiagramRotationDeg, 1.e-6);
+            const double RotRad = bRotate ? FMath::DegreesToRadians(Desc.DiagramRotationDeg) : 0.0;
+            const double CosA = bRotate ? FMath::Cos(RotRad) : 1.0;
+            const double SinA = bRotate ? FMath::Sin(RotRad) : 0.0;
 
             // High-density sampling (~1,473 vertices -> 4 m spacing on Silverstone) so tight
             // hairpins and chicanes render silky-smooth without polygonal faceting at native 4K.
@@ -35,7 +50,7 @@ namespace TourMenu
             FVector2D Max(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
             for (int32 I = 0; I < N; I += Step)
             {
-                const FVector2D P(Survey->Line[I].X, Survey->Line[I].Y);
+                const FVector2D P = RotateDiagramXY(FVector2D(Survey->Line[I].X, Survey->Line[I].Y), CosA, SinA);
                 Raw.Add(P);
                 Min = FVector2D::Min(Min, P);
                 Max = FVector2D::Max(Max, P);
@@ -46,8 +61,10 @@ namespace TourMenu
             const FVector2D Center = (Min + Max) * 0.5;
             const double AspectBias = FMath::Max(1.32, Desc.MinimapAspectBias);
             const double UniformSpan = FMath::Max(SpanX, SpanY * AspectBias);
-            Out.WorldCenter = Center;
+            Out.RotCenter = Center;
             Out.WorldUniformSpan = UniformSpan;
+            Out.RotCos = CosA;
+            Out.RotSin = SinA;
 
             Out.NormPts.SetNumUninitialized(Raw.Num());
             for (int32 I = 0; I < Raw.Num(); ++I)
@@ -59,7 +76,7 @@ namespace TourMenu
             auto ToNorm = [&](int32 SampleIdx) -> FVector2D
             {
                 const int32 Safe = ((SampleIdx % N) + N) % N;
-                const FVector2D P(Survey->Line[Safe].X, Survey->Line[Safe].Y);
+                const FVector2D P = RotateDiagramXY(FVector2D(Survey->Line[Safe].X, Survey->Line[Safe].Y), CosA, SinA);
                 return (P - Center) / UniformSpan;
             };
 
@@ -145,7 +162,8 @@ namespace TourMenu
             OutNorm = FVector2D::ZeroVector;
             return false;
         }
-        OutNorm = (WorldXY - E.WorldCenter) / E.WorldUniformSpan;
+        const FVector2D RotXY = RotateDiagramXY(WorldXY, E.RotCos, E.RotSin);
+        OutNorm = (RotXY - E.RotCenter) / E.WorldUniformSpan;
         return true;
     }
 }

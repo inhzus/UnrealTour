@@ -879,10 +879,18 @@ void ATourDisplay::DrawHUD()
     else // CIRCUIT
     {
         const int32 NumTracks = Tracks().Num();
-        const float TabW = (NumTracks <= 3) ? 142.f : 126.f;
+        const int32 TrackIdx = WrapIndex(Car->Menu.Track, NumTracks);
+        TourMenuSafeFrame::FRect PrevArrowRect, NextArrowRect;
+        if (TourMenuSafeFrame::ComputeCircuitTabArrowRects(NumTracks, PrevArrowRect, NextArrowRect))
+        {
+            Hit("MenuTrackPrev", PrevArrowRect.X, PrevArrowRect.Y, PrevArrowRect.W, PrevArrowRect.H);
+            Hit("MenuTrackNext", NextArrowRect.X, NextArrowRect.Y, NextArrowRect.W, NextArrowRect.H);
+        }
         for (int32 I = 0; I < NumTracks; ++I)
         {
-            Hit(FName(*FString::Printf(TEXT("TrackTab%d"), I)), MenuA2::ContentLeftX + float(I) * (TabW + 6.f), 124.f, TabW, 38.f);
+            const TourMenuSafeFrame::FCircuitTabRect TabR = TourMenuSafeFrame::ComputeCircuitTabRect(NumTracks, TrackIdx, I);
+            if (!TabR.bVisible) continue;
+            Hit(FName(*FString::Printf(TEXT("TrackTab%d"), I)), TabR.X, TabR.Y, TabR.W, TabR.H);
         }
         Hit("CycleView", MenuA2::ContentLeftX, 774.f, 46.f, 46.f);
         for (int32 I = 0; I < int32(EMapView::Count); ++I)

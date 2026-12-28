@@ -22,7 +22,7 @@ inline double ZoneBulkGripScale(double TempC, const FThermal3ZoneParams& P)
     const double OptHigh = FMath::Max(OptLow + 1.0, P.OptimalHighC);
     const double PeakC = 0.5 * (OptLow + OptHigh);
     const double HalfSpan = FMath::Max(0.5, 0.5 * (OptHigh - OptLow));
-    const double EdgeDrop = FMath::Clamp(P.WindowEdgeGripDrop, 0.0, 0.05);
+    const double EdgeDrop = FMath::Clamp(P.WindowEdgeGripDrop, 0.0, Constants::MaxWindowEdgeGripDrop);
     const double EdgeGrip = 1.0 - EdgeDrop;
 
     if (TempC >= OptLow && TempC <= OptHigh)
@@ -34,13 +34,13 @@ inline double ZoneBulkGripScale(double TempC, const FThermal3ZoneParams& P)
     {
         const double Denom = FMath::Max(1.0, OptLow - P.ColdTempC);
         const double U = FMath::Clamp((TempC - P.ColdTempC) / Denom, 0.0, 1.0);
-        const double K = FMath::Clamp(P.ColdCurveConcavity, 0.0, 0.95);
+        const double K = FMath::Clamp(P.ColdCurveConcavity, 0.0, Constants::MaxThermalCurveShape);
         const double Shape = U + K * U * (1.0 - U);
         return FMath::Lerp(P.ColdGrip, EdgeGrip, Shape);
     }
     const double Denom = FMath::Max(1.0, P.HotTempC - OptHigh);
     const double V = FMath::Clamp((TempC - OptHigh) / Denom, 0.0, 1.0);
-    const double K = FMath::Clamp(P.HotCurveConvexity, 0.0, 0.95);
+    const double K = FMath::Clamp(P.HotCurveConvexity, 0.0, Constants::MaxThermalCurveShape);
     const double Shape = (1.0 - K) * V + K * V * V;
     return FMath::Lerp(EdgeGrip, P.HotGrip, Shape);
 }
@@ -94,6 +94,90 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
 }
 } // namespace
 
+double EvaluateLateralCurvatureEy(double Dfz, const FMF62Params& P)
+{
+    const double SafeDfz = FMath::Clamp(FiniteOr(Dfz, 0.0), Constants::MinDfz, Constants::MaxDfz);
+    const double EyRaw = P.PEy1 + P.PEy2 * SafeDfz;
+    double Ey = EyRaw;
+    if (EyRaw > P.PEy1)
+    {
+        // C1 hyperbolic tangent cap: matches value (PEy1) and derivative (dEy/dEyRaw = 1) at EyRaw = PEy1
+        // while smoothly saturating below MaxHighLoadCurvatureEy (0.25) at high aero/braking vertical loads.
+        const double Span = Constants::MaxHighLoadCurvatureEy - P.PEy1;
+        if (Span > 1.0e-6)
+        {
+            Ey = P.PEy1 + Span * FMath::Tanh((EyRaw - P.PEy1) / Span);
+        }
+        else
+        {
+            Ey = FMath::Min(EyRaw, Constants::MaxHighLoadCurvatureEy);
+        }
+    }
+    return FMath::Clamp(Ey, Constants::MinCurvatureE, Constants::MaxHighLoadCurvatureEy);
+}
+
+double EvaluateRelaxationLengthLatM(double LoadN, double NominalLoadN, double PressureKPa,
+    double NominalPressureKPa, double SidewallHeightM, bool bWetCompound)
+{
+    const double SafeFz0 = (FMath::IsFinite(NominalLoadN) && NominalLoadN > 0.0)
+        ? FMath::Max(Constants::MinNominalLoadN, NominalLoadN)
+        : Constants::Gt3FrontNominalLoadN;
+    const double SafeFz = (FMath::IsFinite(LoadN) && LoadN > 0.0) ? LoadN : 0.0;
+    const double LoadRatio = FMath::Clamp(SafeFz / SafeFz0, Constants::RelaxLoadRatioMin, Constants::RelaxLoadRatioMax);
+
+    const double SafePi0 = (FMath::IsFinite(NominalPressureKPa) && NominalPressureKPa > 0.0)
+        ? FMath::Max(Constants::MinNominalPressureKPa, NominalPressureKPa)
+        : (bWetCompound ? Constants::WhbNominalPressureKPa : Constants::Gt3NominalPressureKPa);
+    const double Dpi = (FMath::IsFinite(PressureKPa) && PressureKPa > 0.0)
+        ? FMath::Clamp((PressureKPa - SafePi0) / SafePi0, -Constants::RelaxMaxAbsDpi, Constants::RelaxMaxAbsDpi)
+        : 0.0;
+
+    const double SafeSidewallM = (FMath::IsFinite(SidewallHeightM) && SidewallHeightM > 0.0)
+        ? FMath::Clamp(SidewallHeightM, Constants::RelaxMinSidewallHeightM, Constants::RelaxMaxSidewallHeightM)
+        : Constants::Gt3FrontSidewallHeightM;
+
+    const double SidewallSpanM = FMath::Max(1.0e-6, Constants::Gt3RearSidewallHeightM - Constants::Gt3FrontSidewallHeightM);
+    const double SidewallSlope = (Constants::RelaxLatRearBaseM - Constants::RelaxLatFrontBaseM) / SidewallSpanM;
+    double BaseSigmaM = Constants::RelaxLatFrontBaseM
+        + SidewallSlope * (SafeSidewallM - Constants::Gt3FrontSidewallHeightM);
+    if (bWetCompound)
+    {
+        BaseSigmaM += Constants::WhbRelaxLatTreadBlockOffsetM;
+    }
+
+    const double LoadScale = FMath::Pow(LoadRatio, Constants::RelaxLatLoadExponent);
+    const double PressureScale = 1.0 + Constants::RelaxLatPressureSlope * Dpi;
+    return FMath::Clamp(BaseSigmaM * LoadScale * PressureScale, Constants::RelaxLatMinM, Constants::RelaxLatMaxM);
+}
+
+double EvaluateRelaxationLengthM(double LoadN, double NominalLoadN, double PressureKPa,
+    double NominalPressureKPa, double SidewallHeightM)
+{
+    return EvaluateRelaxationLengthLatM(LoadN, NominalLoadN, PressureKPa, NominalPressureKPa, SidewallHeightM, false);
+}
+
+double EvaluateRelaxationLengthLongM(double LoadN, double NominalLoadN, double PressureKPa,
+    double NominalPressureKPa, bool bWetCompound)
+{
+    const double SafeFz0 = (FMath::IsFinite(NominalLoadN) && NominalLoadN > 0.0)
+        ? FMath::Max(Constants::MinNominalLoadN, NominalLoadN)
+        : Constants::Gt3FrontNominalLoadN;
+    const double SafeFz = (FMath::IsFinite(LoadN) && LoadN > 0.0) ? LoadN : 0.0;
+    const double LoadRatio = FMath::Clamp(SafeFz / SafeFz0, Constants::RelaxLoadRatioMin, Constants::RelaxLoadRatioMax);
+
+    const double SafePi0 = (FMath::IsFinite(NominalPressureKPa) && NominalPressureKPa > 0.0)
+        ? FMath::Max(Constants::MinNominalPressureKPa, NominalPressureKPa)
+        : (bWetCompound ? Constants::WhbNominalPressureKPa : Constants::Gt3NominalPressureKPa);
+    const double Dpi = (FMath::IsFinite(PressureKPa) && PressureKPa > 0.0)
+        ? FMath::Clamp((PressureKPa - SafePi0) / SafePi0, -Constants::RelaxMaxAbsDpi, Constants::RelaxMaxAbsDpi)
+        : 0.0;
+
+    const double BaseLongM = bWetCompound ? Constants::RelaxLongWhbBaseM : Constants::RelaxLongDheBaseM;
+    const double LoadScale = FMath::Pow(LoadRatio, Constants::RelaxLongLoadExponent);
+    const double PressureScale = 1.0 + Constants::RelaxLongPressureSlope * Dpi;
+    return FMath::Clamp(BaseLongM * LoadScale * PressureScale, Constants::RelaxLongMinM, Constants::RelaxLongMaxM);
+}
+
 double EvaluateThermalModulusScale(double RubberTempC)
 {
     const double T = FiniteOr(RubberTempC, Constants::Gt3PeakTempC);
@@ -120,159 +204,44 @@ double EvaluatePressureGripScaleY(double PressureKPa, const FMF62Params& P)
     {
         return 1.0;
     }
-    const double Pi0 = FMath::Max(50.0, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
+    const double Pi0 = FMath::Max(Constants::MinNominalPressureKPa, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
     const double Dpi = FMath::Clamp((PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
     return FMath::Clamp(
         1.0 + P.PPy4 * Dpi * Dpi, Constants::MinPressureMuScale, Constants::MaxPressureMuScale);
 }
 
-FMF62Params FMF62Params::PirelliDheGT3Front()
+FMF62Params FMF62Params::FromAxleRow(const FGt3MF62AxleRow& Row)
 {
     FMF62Params P;
-    P.NominalLoadN = Constants::Gt3FrontNominalLoadN;
-    P.UnloadedRadiusM = Constants::Gt3FrontRadiusM;
+    P.NominalLoadN = Row.NominalLoadN;
+    P.UnloadedRadiusM = Row.UnloadedRadiusM;
+    P.SidewallHeightM = Row.SidewallHeightM;
     P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheGT3Rear()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::Gt3RearNominalLoadN;
-    P.UnloadedRadiusM = Constants::Gt3RearRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    // Rear 325/705-18 has a 32% taller sidewall than front 305/645-18 (123.9 mm vs 93.9 mm):
-    // crisp low/mid-load traction stiffness with natural high-load sidewall saturation.
-    P.PKy1 = Constants::Gt3RearPKy1;
-    P.PKy2 = Constants::Gt3RearPKy2;
-    P.PEy2 = Constants::Gt3RearPEy2;
-    // Normalized trail constant QDz1 applied to the larger 325/705-18 rear radius
-    // keeps zero-slip trail at nominal load physically grounded (0.13235 * 0.352 = 46.6 mm).
-    P.QDz1 = Constants::QDz1;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDhePorsche992Front()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::Porsche992FrontNominalLoadN;
-    P.UnloadedRadiusM = Constants::Porsche992FrontRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKy1 = Constants::Porsche992FrontPKy1;
-    P.PKy2 = Constants::Porsche992FrontPKy2;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDhePorsche992Rear()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::Porsche992RearNominalLoadN;
-    P.UnloadedRadiusM = Constants::Porsche992RearRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKx1 = Constants::Porsche992RearPKx1;
-    P.PDx2 = Constants::Porsche992RearPDx2;
-    P.PKy1 = Constants::Porsche992RearPKy1;
-    P.PKy2 = Constants::Porsche992RearPKy2;
-    P.PEy2 = Constants::Porsche992RearPEy2;
-    P.QDz1 = Constants::QDz1;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheMercedesAmgFront()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::MercedesAmgFrontNominalLoadN;
-    P.UnloadedRadiusM = Constants::MercedesAmgFrontRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKy1 = Constants::MercedesAmgFrontPKy1;
-    P.PKy2 = Constants::MercedesAmgFrontPKy2;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheMercedesAmgRear()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::MercedesAmgRearNominalLoadN;
-    P.UnloadedRadiusM = Constants::MercedesAmgRearRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKx1 = Constants::MercedesAmgRearPKx1;
-    P.PDx2 = Constants::MercedesAmgRearPDx2;
-    P.PKy1 = Constants::MercedesAmgRearPKy1;
-    P.PKy2 = Constants::MercedesAmgRearPKy2;
-    P.PEy2 = Constants::MercedesAmgRearPEy2;
-    P.QDz1 = Constants::QDz1;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheBmwM4Front()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::BmwM4FrontNominalLoadN;
-    P.UnloadedRadiusM = Constants::BmwM4FrontRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKy1 = Constants::BmwM4FrontPKy1;
-    P.PKy2 = Constants::BmwM4FrontPKy2;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheBmwM4Rear()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::BmwM4RearNominalLoadN;
-    P.UnloadedRadiusM = Constants::BmwM4RearRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKx1 = Constants::BmwM4RearPKx1;
-    P.PDx2 = Constants::BmwM4RearPDx2;
-    P.PKy1 = Constants::BmwM4RearPKy1;
-    P.PKy2 = Constants::BmwM4RearPKy2;
-    P.PEy2 = Constants::BmwM4RearPEy2;
-    P.QDz1 = Constants::QDz1;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheMcLaren720SFront()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::McLaren720SFrontNominalLoadN;
-    P.UnloadedRadiusM = Constants::McLaren720SFrontRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKy1 = Constants::McLaren720SFrontPKy1;
-    P.PKy2 = Constants::McLaren720SFrontPKy2;
-    return P;
-}
-
-FMF62Params FMF62Params::PirelliDheMcLaren720SRear()
-{
-    FMF62Params P;
-    P.NominalLoadN = Constants::McLaren720SRearNominalLoadN;
-    P.UnloadedRadiusM = Constants::McLaren720SRearRadiusM;
-    P.NominalPressureKPa = Constants::Gt3NominalPressureKPa;
-    P.PKx1 = Constants::McLaren720SRearPKx1;
-    P.PDx2 = Constants::McLaren720SRearPDx2;
-    P.PKy1 = Constants::McLaren720SRearPKy1;
-    P.PKy2 = Constants::McLaren720SRearPKy2;
-    P.PEy2 = Constants::McLaren720SRearPEy2;
+    P.PKx1 = Row.PKx1;
+    P.PDx2 = Row.PDx2;
+    P.PKy1 = Row.PKy1;
+    P.PKy2 = Row.PKy2;
+    P.PEy2 = Row.PEy2;
     P.QDz1 = Constants::QDz1;
     return P;
 }
 
 FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
 {
-    switch (VehicleId)
-    {
-    case ETourVehicleId::Porsche992Gt3R:
-        return bFront ? PirelliDhePorsche992Front() : PirelliDhePorsche992Rear();
-    case ETourVehicleId::MercedesAmgGt3Evo:
-        return bFront ? PirelliDheMercedesAmgFront() : PirelliDheMercedesAmgRear();
-    case ETourVehicleId::BmwM4Gt3:
-        return bFront ? PirelliDheBmwM4Front() : PirelliDheBmwM4Rear();
-    case ETourVehicleId::McLaren720SGt3:
-        return bFront ? PirelliDheMcLaren720SFront() : PirelliDheMcLaren720SRear();
-    case ETourVehicleId::HuracanGt3:
-    default:
-        return bFront ? PirelliDheGT3Front() : PirelliDheGT3Rear();
-    }
+    const FGt3MF62CarRow& Row = GetGt3CarRow(VehicleId);
+    return FromAxleRow(bFront ? Row.Front : Row.Rear);
 }
+
+FMF62Params FMF62Params::PirelliDheGT3Front()        { return ForGt3Axle(ETourVehicleId::HuracanGt3, true); }
+FMF62Params FMF62Params::PirelliDheGT3Rear()         { return ForGt3Axle(ETourVehicleId::HuracanGt3, false); }
+FMF62Params FMF62Params::PirelliDhePorsche992Front() { return ForGt3Axle(ETourVehicleId::Porsche992Gt3R, true); }
+FMF62Params FMF62Params::PirelliDhePorsche992Rear()  { return ForGt3Axle(ETourVehicleId::Porsche992Gt3R, false); }
+FMF62Params FMF62Params::PirelliDheMercedesAmgFront(){ return ForGt3Axle(ETourVehicleId::MercedesAmgGt3Evo, true); }
+FMF62Params FMF62Params::PirelliDheMercedesAmgRear() { return ForGt3Axle(ETourVehicleId::MercedesAmgGt3Evo, false); }
+FMF62Params FMF62Params::PirelliDheBmwM4Front()      { return ForGt3Axle(ETourVehicleId::BmwM4Gt3, true); }
+FMF62Params FMF62Params::PirelliDheBmwM4Rear()       { return ForGt3Axle(ETourVehicleId::BmwM4Gt3, false); }
+FMF62Params FMF62Params::PirelliDheMcLaren720SFront(){ return ForGt3Axle(ETourVehicleId::McLaren720SGt3, true); }
+FMF62Params FMF62Params::PirelliDheMcLaren720SRear() { return ForGt3Axle(ETourVehicleId::McLaren720SGt3, false); }
 
 FMF62Params FMF62Params::ForGt3AxleWet(ETourVehicleId VehicleId, bool bFront)
 {
@@ -344,8 +313,8 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
         return 0.0;
     }
 
-    const double Fz0 = FMath::Max(100.0, FiniteOr(P.NominalLoadN, Constants::Gt3FrontNominalLoadN));
-    const double Pi0 = FMath::Max(50.0, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
+    const double Fz0 = FMath::Max(Constants::MinNominalLoadN, FiniteOr(P.NominalLoadN, Constants::Gt3FrontNominalLoadN));
+    const double Pi0 = FMath::Max(Constants::MinNominalPressureKPa, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
     const double Dfz = FMath::Clamp((LoadN - Fz0) / Fz0, Constants::MinDfz, Constants::MaxDfz);
     const double Dpi = FMath::Clamp((PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
     const double SurfLambdaMu = FMath::Clamp(SurfaceMuScale, 0.0, Constants::MaxSurfaceMuScale);
@@ -379,13 +348,13 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
 
     // Invert MagicSine: sin(Cx * atan(u)) = |Y| -> u = tan(asin(|Y|) / Cx).
     const double Angle = FMath::Min(
-        FMath::Asin(FMath::Min(AbsY, 0.999999)) / L.Cx,
-        0.5 * UE_DOUBLE_PI - 1.0e-3);
+        FMath::Asin(FMath::Min(AbsY, Constants::InverseForceMaxAsinArg)) / L.Cx,
+        0.5 * UE_DOUBLE_PI - Constants::InverseForceAngleMarginRad);
     const double TargetU = FMath::Tan(Angle);
 
     // Solve z - Ex * (z - atan(z)) = TargetU for z = Bx * |kappa| (strictly monotone for Ex < 1).
     double Z = TargetU;
-    for (int32 Iter = 0; Iter < 5; ++Iter)
+    for (int32 Iter = 0; Iter < Constants::InverseForceNewtonIters; ++Iter)
     {
         const double AtanZ = FMath::Atan(Z);
         const double Residual = (Z - L.Ex * (Z - AtanZ)) - TargetU;
@@ -410,9 +379,9 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     }
 
     const double Fz = In.LoadN;
-    const double Fz0 = FMath::Max(100.0, FiniteOr(P.NominalLoadN, Constants::Gt3FrontNominalLoadN));
-    const double R0 = FMath::Max(0.15, FiniteOr(P.UnloadedRadiusM, Constants::Gt3FrontRadiusM));
-    const double Pi0 = FMath::Max(50.0, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
+    const double Fz0 = FMath::Max(Constants::MinNominalLoadN, FiniteOr(P.NominalLoadN, Constants::Gt3FrontNominalLoadN));
+    const double R0 = FMath::Max(Constants::MinUnloadedRadiusM, FiniteOr(P.UnloadedRadiusM, Constants::Gt3FrontRadiusM));
+    const double Pi0 = FMath::Max(Constants::MinNominalPressureKPa, FiniteOr(P.NominalPressureKPa, Constants::Gt3NominalPressureKPa));
 
     const double Dfz = FMath::Clamp((Fz - Fz0) / Fz0, Constants::MinDfz, Constants::MaxDfz);
     const double Dpi = FMath::Clamp((In.PressureKPa - Pi0) / Pi0, -Constants::MaxAbsDpi, Constants::MaxAbsDpi);
@@ -487,12 +456,12 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
             * FMath::Clamp(1.0 + P.PPy1 * Dpi, Constants::MinStiffPressScale, Constants::MaxStiffPressScale)
             * LowMuStiffScale
             * ThermalModulusScale);
-    double Ey = FMath::Clamp(P.PEy1 + P.PEy2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
+    double Ey = EvaluateLateralCurvatureEy(Dfz, P);
     if (LooseBlend > 1.0e-12)
     {
         Cy = FMath::Max(Constants::MinShapeFactorC, FMath::Lerp(Cy, Constants::LooseSurfaceCyTarget, LooseBlend));
         Ey = FMath::Clamp(FMath::Lerp(Ey, Constants::LooseSurfaceEyTarget, LooseBlend),
-            Constants::MinCurvatureE, Constants::MaxCurvatureE);
+            Constants::MinCurvatureE, Constants::MaxHighLoadCurvatureEy);
         KyAlpha = FMath::Max(Constants::MinCorneringStiffNPerRad,
             KyAlpha * FMath::Lerp(1.0, Constants::LooseSurfaceLatStiffScale, LooseBlend));
     }
@@ -580,7 +549,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     {
         const double TargetU = FMath::Tan(0.5 * UE_DOUBLE_PI / Cy);
         double Z = TargetU;
-        for (int32 Iter = 0; Iter < 4; ++Iter)
+        for (int32 Iter = 0; Iter < Constants::AlphaPeakNewtonIters; ++Iter)
         {
             const double AtanZ = FMath::Atan(Z);
             const double Residual = (Z - Ey * (Z - AtanZ)) - TargetU;
@@ -629,17 +598,17 @@ double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
         return 0.0;
     }
 
-    // Coarse-to-fine deterministic sweep over [0.5 deg, 25 deg] (turning right: Alpha < 0, Fy > 0).
-    double BestAlphaDeg = 7.0;
+    // Coarse-to-fine deterministic sweep over [0.1 deg, 25.0 deg] (turning right: Alpha < 0, Fy > 0).
+    double BestAlphaDeg = Constants::PeakSweepInitDeg;
     double BestFy = -1.0;
-    for (int32 Step = 1; Step <= 250; ++Step)
+    for (int32 Step = 1; Step <= Constants::PeakSweepCoarseSteps; ++Step)
     {
-        const double AlphaDeg = static_cast<double>(Step) * 0.1;
+        const double AlphaDeg = static_cast<double>(Step) * Constants::PeakSweepCoarseStepDeg;
         FMF62Input In;
         In.LoadN = LoadN;
         In.SlipAngleRad = -FMath::DegreesToRadians(AlphaDeg);
         In.CamberRad = CamberRad;
-        In.ForwardSpeedMps = 40.0;
+        In.ForwardSpeedMps = Constants::PeakSweepRefSpeedMps;
         In.SurfaceMuScale = SurfaceMuScale;
         In.LooseSurfaceBlend = LooseSurfaceBlend;
         const FMF62Output O = Evaluate(In, P);
@@ -651,15 +620,15 @@ double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
     }
 
     // Fine 0.005 deg refinement around coarse peak.
-    const double LoDeg = FMath::Max(0.1, BestAlphaDeg - 0.25);
-    const double HiDeg = FMath::Min(26.0, BestAlphaDeg + 0.25);
-    for (double AlphaDeg = LoDeg; AlphaDeg <= HiDeg + 1e-9; AlphaDeg += 0.005)
+    const double LoDeg = FMath::Max(Constants::PeakSweepMinDeg, BestAlphaDeg - Constants::PeakSweepRefineHalfSpanDeg);
+    const double HiDeg = FMath::Min(Constants::PeakSweepMaxDeg, BestAlphaDeg + Constants::PeakSweepRefineHalfSpanDeg);
+    for (double AlphaDeg = LoDeg; AlphaDeg <= HiDeg + 1e-9; AlphaDeg += Constants::PeakSweepFineStepDeg)
     {
         FMF62Input In;
         In.LoadN = LoadN;
         In.SlipAngleRad = -FMath::DegreesToRadians(AlphaDeg);
         In.CamberRad = CamberRad;
-        In.ForwardSpeedMps = 40.0;
+        In.ForwardSpeedMps = Constants::PeakSweepRefSpeedMps;
         In.SurfaceMuScale = SurfaceMuScale;
         In.LooseSurfaceBlend = LooseSurfaceBlend;
         const FMF62Output O = Evaluate(In, P);
@@ -683,8 +652,8 @@ double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
 
 void FThermal3ZoneState::Init(double InitialTreadC, double InitialGasRimC, const FThermal3ZoneParams& P)
 {
-    const double T = FMath::Clamp(FiniteOr(InitialTreadC, 85.0), P.MinTempC, P.MaxTempC);
-    const double G = FMath::Clamp(FiniteOr(InitialGasRimC, T - 10.0), P.MinTempC, P.MaxTempC);
+    const double T = FMath::Clamp(FiniteOr(InitialTreadC, Constants::DefaultInitTreadC), P.MinTempC, P.MaxTempC);
+    const double G = FMath::Clamp(FiniteOr(InitialGasRimC, T - Constants::DefaultInitGasRimOffsetC), P.MinTempC, P.MaxTempC);
     for (int32 Z = 0; Z < 3; ++Z)
     {
         FlashC[Z] = T;
@@ -719,8 +688,8 @@ double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThe
     double WeightedScaleSum = 0.0;
     for (int32 Z = 0; Z < 3; ++Z)
     {
-        const double BulkScale = ZoneBulkGripScale(FiniteOr(State.TreadC[Z], 85.0), P);
-        const double FlashOver = FMath::Max(0.0, FiniteOr(State.FlashC[Z], 85.0) - P.FlashOverheatOnsetC);
+        const double BulkScale = ZoneBulkGripScale(FiniteOr(State.TreadC[Z], Constants::DefaultInitTreadC), P);
+        const double FlashOver = FMath::Max(0.0, FiniteOr(State.FlashC[Z], Constants::DefaultInitTreadC) - P.FlashOverheatOnsetC);
         const double FlashFrac = FMath::Clamp(FlashOver / FMath::Max(1.0, P.FlashOverheatSpanC), 0.0, 1.0);
         const double FlashSmooth = FlashFrac * FlashFrac * (3.0 - 2.0 * FlashFrac);
         const double FlashPenalty = 1.0 - P.FlashOverheatMaxLoss * FlashSmooth;
@@ -751,7 +720,7 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
         : Wetness;
     const double DryRoadC = FMath::Clamp(FiniteOr(In.RoadTempC, Constants::DefaultRoadTempC), P.MinTempC, P.MaxTempC);
     const double EffWaterTempC = bUseWaterDepth
-        ? ((FMath::IsFinite(In.WaterTempC) && In.WaterTempC > -500.0)
+        ? ((FMath::IsFinite(In.WaterTempC) && In.WaterTempC > Constants::WaterTempSentinelC)
             ? FMath::Clamp(In.WaterTempC, P.MinTempC, P.MaxTempC)
             : FMath::Clamp(P.AmbientC - Constants::DefaultWaterTempOffsetC, P.MinTempC, P.MaxTempC))
         : Constants::DefaultWetRoadTempC;
@@ -782,10 +751,10 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
         State.ZoneLoadShare[Z] = ZoneShare[Z];
     }
 
-    const double CFlash = FMath::Max(50.0, P.FlashHeatCapacityJPerK);
-    const double CTread = FMath::Max(100.0, P.ZoneTreadHeatCapacityJPerK);
-    const double CCarcass = FMath::Max(500.0, P.CarcassHeatCapacityJPerK);
-    const double CGasRim = FMath::Max(100.0, P.GasRimHeatCapacityJPerK);
+    const double CFlash = FMath::Max(Constants::MinFlashHeatCapacityJPerK, P.FlashHeatCapacityJPerK);
+    const double CTread = FMath::Max(Constants::MinTreadHeatCapacityJPerK, P.ZoneTreadHeatCapacityJPerK);
+    const double CCarcass = FMath::Max(Constants::MinCarcassHeatCapacityJPerK, P.CarcassHeatCapacityJPerK);
+    const double CGasRim = FMath::Max(Constants::MinGasRimHeatCapacityJPerK, P.GasRimHeatCapacityJPerK);
 
     const double KCoolZone = FMath::Max(0.0, P.CoolBaseZoneWPerK + P.CoolSpeedZoneWPerKPerMps * SpeedMps);
     const double KRoadZone = FMath::Max(0.0, P.RoadConductionZoneWPerK);
@@ -798,7 +767,7 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     const double RollingCarcFrac = FMath::Max(0.0, P.RollingHysteresisCarcassFraction);
 
     // Substep <= ThermalMaxSubstepS (0.02 s) for unconditional stability of the fast flash layer.
-    const int32 SubSteps = FMath::Clamp(FMath::CeilToInt32(Dt / Constants::ThermalMaxSubstepS), 1, 512);
+    const int32 SubSteps = FMath::Clamp(FMath::CeilToInt32(Dt / Constants::ThermalMaxSubstepS), 1, Constants::MaxThermalSubsteps);
     const double H = Dt / static_cast<double>(SubSteps);
 
     for (int32 StepIdx = 0; StepIdx < SubSteps; ++StepIdx)

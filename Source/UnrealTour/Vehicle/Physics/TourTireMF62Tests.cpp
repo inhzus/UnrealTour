@@ -453,9 +453,9 @@ bool FTourStep13TireMF62Test::RunTest(const FString&)
         TestTrue(TEXT("Thermal3Zone Init() matches StepThermal3Zone() cavity pressure formula (zero step jump)"),
             FMath::Abs(SInit.PressureKPa - P0) < 0.05);
 
-        // Named GT3 static camber, staggered front/rear sidewall stiffness, & cavity pressure constants match FIA GT3 Silverstone setup.
-        TestEqual(TEXT("GT3 static front camber = -1.4 deg"), TourVehicle::Gt3Susp::StaticFrontCamberDeg, -1.4, 1e-9);
-        TestEqual(TEXT("GT3 static rear camber = -2.8 deg"), TourVehicle::Gt3Susp::StaticRearCamberDeg, -2.8, 1e-9);
+        // Named GT3 static camber (Physics 1.1 SSOT), staggered front/rear sidewall stiffness, & cavity pressure constants match FIA GT3 Silverstone setup.
+        TestEqual(TEXT("GT3 static front camber = -2.9 deg"), TourVehicle::Gt3Susp::StaticFrontCamberDeg, -2.9, 1e-9);
+        TestEqual(TEXT("GT3 static rear camber = -2.6 deg"), TourVehicle::Gt3Susp::StaticRearCamberDeg, -2.6, 1e-9);
         TestEqual(TEXT("GT3 rear 325/705-18 PKy1 matches Gt3RearPKy1"), Rear.PKy1, Constants::Gt3RearPKy1, 1e-9);
         TestEqual(TEXT("GT3 rear 325/705-18 PKy2 matches Gt3RearPKy2"), Rear.PKy2, Constants::Gt3RearPKy2, 1e-9);
         TestEqual(TEXT("GT3 rear 325/705-18 PEy2 matches Gt3RearPEy2"), Rear.PEy2, Constants::Gt3RearPEy2, 1e-9);

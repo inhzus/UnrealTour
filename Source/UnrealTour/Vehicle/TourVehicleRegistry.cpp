@@ -284,8 +284,8 @@ namespace TourVehicleRegistry
         P992.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::Porsche992HullMidHalfWidthCm;
         P992.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::Porsche992HullFrontNoseTaperCm;
         P992.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::Porsche992HullRearTailTaperCm;
-        P992.StaticFrontCamberDeg = -3.4;
-        P992.StaticRearCamberDeg = -2.5;
+        P992.StaticFrontCamberDeg = TourVehicle::Porsche992Susp::StaticFrontCamberDeg;
+        P992.StaticRearCamberDeg = TourVehicle::Porsche992Susp::StaticRearCamberDeg;
         P992.VisualArchBumpMaxFrontM = 0.038;
         P992.VisualArchBumpMaxRearM = 0.045;
         P992.bRenderDynamicCamber = true;
@@ -719,7 +719,6 @@ namespace TourVehicleRegistry
         static constexpr double MacBodyCentreCm = 33.52;                // cm, Wave 1A UE-verified shell CG-to-midpoint offset [Real/Source]
         static constexpr double MacCameraScale = 0.90;                  // dimensionless, GT3 chase camera framing scale [Real/Source]
         static constexpr double MacRearSightlineLiftCm = 15.0;          // cm, GT3 chase camera rear sightline lift [Real/Source]
-        static constexpr double MacVisualFrontCamberDeg = -1.8;         // deg, Wave 1A verified front wheel-arch visual camber [Real/Source]
         static constexpr double MacVisualArchBumpMaxFrontM = 0.020;     // m, Wave 1A verified front wheel-arch compression clearance [Real/Source]
         static constexpr double MacVisualArchBumpMaxRearM = 0.042;      // m, Wave 1A verified rear wheel-arch compression clearance [Real/Source]
         static constexpr double MacSteerMaxLockDeg = 26.0;              // deg, FIA GT3 front rack lock [Real]
@@ -783,7 +782,7 @@ namespace TourVehicleRegistry
         Mac.ChamferedHullSpec.MidHalfWidthCm = TourCollisionModel::McLaren720SHullMidHalfWidthCm;
         Mac.ChamferedHullSpec.FrontNoseTaperCm = TourCollisionModel::McLaren720SHullFrontNoseTaperCm;
         Mac.ChamferedHullSpec.RearTailTaperCm = TourCollisionModel::McLaren720SHullRearTailTaperCm;
-        Mac.StaticFrontCamberDeg = MacVisualFrontCamberDeg;
+        Mac.StaticFrontCamberDeg = TourVehicle::McLaren720SSusp::StaticFrontCamberDeg;
         Mac.StaticRearCamberDeg = TourVehicle::McLaren720SSusp::StaticRearCamberDeg;
         Mac.VisualArchBumpMaxFrontM = MacVisualArchBumpMaxFrontM;
         Mac.VisualArchBumpMaxRearM = MacVisualArchBumpMaxRearM;

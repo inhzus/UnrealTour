@@ -51,8 +51,8 @@ namespace Gt3Susp
     inline constexpr double RearHighSpeedReboundFraction=.31;      // dimensionless, [Estimated] rear high-speed rebound blow-off ratio
     inline constexpr double HighSpeedBumpFraction=0.5*(FrontHighSpeedBumpFraction+RearHighSpeedBumpFraction);          // dimensionless, [Estimated] axle-mean HS bump summary
     inline constexpr double HighSpeedReboundFraction=0.5*(FrontHighSpeedReboundFraction+RearHighSpeedReboundFraction); // dimensionless, [Estimated] axle-mean HS rebound summary
-    inline constexpr double AntiRollFrontNPerM=25500.;             // N/m, [Real/Tuned] front GT3 blade ARB (54.0% front roll share)
-    inline constexpr double AntiRollRearNPerM=14500.;              // N/m, [Real/Tuned] rear GT3 blade ARB (40 kN/m total)
+    inline constexpr double AntiRollFrontNPerM=26700.;             // N/m, [Real/Tuned] front GT3 blade ARB (+1 click balancing Physics 1.1 -2.9/-2.6 deg FIA camber while preserving rear roll stiffness)
+    inline constexpr double AntiRollRearNPerM=14500.;              // N/m, [Real/Tuned] rear GT3 blade ARB (preserves <=1.05 deg/g roll gradient and P992 > Hur > Mac order)
     inline constexpr double FrontHeavePackerStartM=.021;           // m, [Real/Estimated] symmetric front-axle heave packer onset
     inline constexpr double FrontHeavePackerRateNPerM2=2.4e7;      // N/m^2, [Estimated] progressive front heave packer stiffness per wheel
     inline constexpr double RearHeavePackerStartM=.027;            // m, [Real/Estimated] symmetric rear-axle heave packer onset (Eau Rouge 3.1 G)
@@ -66,9 +66,9 @@ namespace Gt3Susp
     inline constexpr double MaxLoadN=20000.;                       // N, [Tuned] diagnostic normal-load ceiling (1300 kg + aero + FIA kerb strike)
     inline constexpr double StaticRearToeInDeg=0.25;               // deg per rear wheel, [Real] FIA GT3 Silverstone rear static toe-in (+0.50 deg total)
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel, [Real]
-    inline constexpr double StaticFrontCamberDeg=-1.4;             // deg per front wheel, [Real] FIA GT3 front static negative camber
+    inline constexpr double StaticFrontCamberDeg=-2.9;             // deg per front wheel, [Real] FIA GT3 front static negative camber (Physics 1.1 SSOT)
     inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
-    inline constexpr double StaticRearCamberDeg=-2.8;              // deg per rear wheel, [Real] FIA GT3 rear static negative camber
+    inline constexpr double StaticRearCamberDeg=-2.6;              // deg per rear wheel, [Real] FIA GT3 rear static negative camber (Physics 1.1 SSOT)
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.); // rad per rear wheel, [Real]
     inline constexpr double CgHeightM=0.42;                        // m, [Real/Estimated] mid-engine 90-deg V10 CG height
     inline constexpr double RollInertiaScale=1.0;                  // dimensionless, [Real/Estimated] nominal Huracan roll inertia scale
@@ -108,9 +108,9 @@ namespace Porsche992Susp
     inline constexpr double BumpStopStartM=0.040;                  // m, [Estimated] per-corner race polyurethane packer onset
     inline constexpr double BumpStopRateNPerM2=8.5e6;              // N/m^2, [Estimated] progressive per-corner packer stiffness
     inline constexpr double MaxLoadN=20500.0;                      // N, [Tuned] diagnostic safety ceiling (1305 kg + aero + FIA kerb strike)
-    inline constexpr double StaticFrontCamberDeg=-1.8;             // deg per front wheel, [Real] 992 double-wishbone front negative camber
+    inline constexpr double StaticFrontCamberDeg=-3.4;             // deg per front wheel, [Real] 992 double-wishbone front negative camber (Physics 1.1 visual+physical SSOT)
     inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
-    inline constexpr double StaticRearCamberDeg=-2.4;              // deg per rear wheel, [Real] flatter rear camber for 358 mm rear slicks
+    inline constexpr double StaticRearCamberDeg=-2.4;              // deg per rear wheel, [Real] flatter rear camber for 358 mm rear slicks (Physics 1.1 visual+physical SSOT)
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.30;               // deg per rear wheel, [Real] +0.60 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
@@ -150,9 +150,9 @@ namespace MercedesAmgSusp
     inline constexpr double BumpStopStartM=0.042;                  // m, [Estimated] per-corner race polyurethane packer onset
     inline constexpr double BumpStopRateNPerM2=8.0e6;              // N/m^2, [Estimated] progressive per-corner packer stiffness
     inline constexpr double MaxLoadN=20800.0;                      // N, [Tuned] diagnostic safety ceiling (1,330 kg + aero + FIA kerb strike)
-    inline constexpr double StaticFrontCamberDeg=-2.6;             // deg per front wheel, [Real] front negative camber for 51% front-mid load
+    inline constexpr double StaticFrontCamberDeg=-3.2;             // deg per front wheel, [Real] front negative camber for 51% front-mid load (Physics 1.1 SSOT)
     inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
-    inline constexpr double StaticRearCamberDeg=-2.2;              // deg per rear wheel, [Real] rear camber aiding 635 Nm V8 exit traction
+    inline constexpr double StaticRearCamberDeg=-2.2;              // deg per rear wheel, [Real] rear camber aiding 635 Nm V8 exit traction (Physics 1.1 SSOT)
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.22;               // deg per rear wheel, [Real] +0.44 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
@@ -192,9 +192,9 @@ namespace BmwM4Susp
     inline constexpr double BumpStopStartM=0.042;                  // m, [Estimated] per-corner polyurethane packer onset
     inline constexpr double BumpStopRateNPerM2=8.0e6;              // N/m^2, [Estimated] per-corner packer stiffness
     inline constexpr double MaxLoadN=20800.0;                      // N, [Tuned] diagnostic safety ceiling (1,325 kg + aero + kerb strike)
-    inline constexpr double StaticFrontCamberDeg=-2.4;             // deg per front wheel, [Real] front-engine 50/50 front negative camber
+    inline constexpr double StaticFrontCamberDeg=-3.0;             // deg per front wheel, [Real] front-engine 50/50 front negative camber (Physics 1.1 SSOT)
     inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
-    inline constexpr double StaticRearCamberDeg=-2.2;              // deg per rear wheel, [Real] rear negative camber for 650 Nm TT I6
+    inline constexpr double StaticRearCamberDeg=-2.2;              // deg per rear wheel, [Real] rear negative camber for 650 Nm TT I6 (Physics 1.1 SSOT)
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.20;               // deg per rear wheel, [Real] +0.40 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]
@@ -234,9 +234,9 @@ namespace McLaren720SSusp
     inline constexpr double BumpStopStartM=0.041;                  // m, [Estimated] per-corner polyurethane packer onset
     inline constexpr double BumpStopRateNPerM2=8.2e6;              // N/m^2, [Estimated] per-corner packer stiffness
     inline constexpr double MaxLoadN=20200.0;                      // N, [Tuned] diagnostic safety ceiling (1,290 kg + high ClA + kerb strike)
-    inline constexpr double StaticFrontCamberDeg=-1.6;             // deg per front wheel, [Real] mid-engine front negative camber
+    inline constexpr double StaticFrontCamberDeg=-2.8;             // deg per front wheel, [Real] mid-engine front negative camber (Physics 1.1 visual+physical SSOT)
     inline constexpr double StaticFrontCamberRad=StaticFrontCamberDeg*(UE_DOUBLE_PI/180.); // rad per front wheel, [Real]
-    inline constexpr double StaticRearCamberDeg=-2.6;              // deg per rear wheel, [Real] rear negative camber for high-speed aero
+    inline constexpr double StaticRearCamberDeg=-2.5;              // deg per rear wheel, [Real] rear negative camber for high-speed aero (Physics 1.1 visual+physical SSOT)
     inline constexpr double StaticRearCamberRad=StaticRearCamberDeg*(UE_DOUBLE_PI/180.);   // rad per rear wheel, [Real]
     inline constexpr double StaticRearToeInDeg=0.24;               // deg per rear wheel, [Real] +0.48 deg total rear toe-in
     inline constexpr double StaticRearToeInRad=StaticRearToeInDeg*(UE_DOUBLE_PI/180.);     // rad per rear wheel, [Real]

@@ -59,7 +59,7 @@ struct FScopedPhysicsWorld
 // Item 162 — Huracan GT3 EVO2 Full Physics & Visual-Sync Clipping Fix acceptance tests:
 //   Part 1: Chassis-local Up wheel pose on +16.8% Raidillon slope, Step 12 UnsprungZ
 //           compliance, GT3 visual arch bump clamp (32 mm F / 44 mm R), authentic
-//           negative camber (-1.4 deg F / -2.8 deg R, zero spin wobble, caliper aligned),
+//           negative camber (-2.9 deg F / -2.6 deg R, zero spin wobble, caliper aligned),
 //           and zero cosmetic BodyHeave under active physics.
 //   Part 2: GT3 Chaos collider alignment (+34.5 cm forward, (233.5, 102.5, 32.0) cm)
 //           matching SM_GT3_Shell [-198.54, +267.44] cm (<5 mm front overhang & rear
@@ -95,8 +95,8 @@ bool FTourGT3ClippingFixTest::RunTest(const FString&)
             FMath::IsNearlyEqual(VisualArchBumpMaxFrontM, 0.032, 1e-9) &&
             FMath::IsNearlyEqual(VisualArchBumpMaxRearM, 0.044, 1e-9) &&
             FMath::IsNearlyEqual(VisualSlopeUpZMin, 0.25, 1e-9) &&
-            FMath::IsNearlyEqual(StaticFrontCamberDeg, -1.4, 1e-9) &&
-            FMath::IsNearlyEqual(StaticRearCamberDeg, -2.8, 1e-9));
+            FMath::IsNearlyEqual(StaticFrontCamberDeg, -2.9, 1e-9) &&
+            FMath::IsNearlyEqual(StaticRearCamberDeg, -2.6, 1e-9));
         TestTrue(TEXT("Named GT3 rear heave packer constants match SI spec"),
             FMath::IsNearlyEqual(RearHeavePackerStartM, 0.027, 1e-9) &&
             FMath::IsNearlyEqual(RearHeavePackerRateNPerM2, 5.5e7, 1.0));
@@ -117,8 +117,8 @@ bool FTourGT3ClippingFixTest::RunTest(const FString&)
             TourVehicleRegistry::Gt3CollisionCenterOffsetCm.Equals(FVector(35.0, 0.0, 0.0), 1e-6) &&
             Gt3Entry.CollisionExtentCm.Equals(TourVehicleRegistry::Gt3CollisionExtentCm, 1e-6) &&
             Gt3Entry.CollisionCenterOffsetCm.Equals(TourVehicleRegistry::Gt3CollisionCenterOffsetCm, 1e-6) &&
-            FMath::IsNearlyEqual(Gt3Entry.StaticFrontCamberDeg, -1.4, 1e-9) &&
-            FMath::IsNearlyEqual(Gt3Entry.StaticRearCamberDeg, -2.8, 1e-9) &&
+            FMath::IsNearlyEqual(Gt3Entry.StaticFrontCamberDeg, -2.9, 1e-9) &&
+            FMath::IsNearlyEqual(Gt3Entry.StaticRearCamberDeg, -2.6, 1e-9) &&
             FMath::IsNearlyEqual(Gt3Entry.VisualArchBumpMaxFrontM, 0.032, 1e-9) &&
             FMath::IsNearlyEqual(Gt3Entry.VisualArchBumpMaxRearM, 0.044, 1e-9) &&
             Gt3Entry.bRenderDynamicCamber);
@@ -188,10 +188,10 @@ bool FTourGT3ClippingFixTest::RunTest(const FString&)
         TestTrue(TEXT("SU7 retains full 120 mm visual arch travel"),
             !Su7Extreme.bBumpClamped && FMath::IsNearlyEqual(Su7Extreme.ClampedTravelM, 0.080, 1e-6));
 
-        // 1c. Authentic static negative camber (-1.4 deg F / -2.8 deg R) inboard shoulder tuck,
+        // 1c. Authentic static negative camber (-2.9 deg F / -2.6 deg R) inboard shoulder tuck,
         //     zero spin wobble across 0..360 deg, caliper aligned to tilted upright, SU7 = 0 deg.
-        const double FrontExpectedTuckMm = 340.0 * FMath::Sin(FMath::DegreesToRadians(1.4)); // 8.31 mm
-        const double RearExpectedTuckMm = 340.0 * FMath::Sin(FMath::DegreesToRadians(2.8));  // 16.61 mm
+        const double FrontExpectedTuckMm = 340.0 * FMath::Sin(FMath::DegreesToRadians(FMath::Abs(Gt3Entry.StaticFrontCamberDeg))); // 17.20 mm
+        const double RearExpectedTuckMm = 340.0 * FMath::Sin(FMath::DegreesToRadians(FMath::Abs(Gt3Entry.StaticRearCamberDeg)));   // 15.42 mm
         double MaxAxleWobble = 0.;
         for (int32 I = 0; I < 4; ++I)
         {

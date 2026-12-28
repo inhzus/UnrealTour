@@ -375,8 +375,8 @@ bool FTourPorsche992ChassisTest::RunTest(const FString&)
             FMath::IsFinite(ResRest.Force.X) && FMath::IsFinite(ResRest.Force.Y) && FMath::IsFinite(ResRest.Force.Z) &&
             FMath::IsFinite(ResRest.Torque.X) && FMath::IsFinite(ResRest.Torque.Y) && FMath::IsFinite(ResRest.Torque.Z));
         TestEqual(TEXT("Porsche 992 static front load share matches 39.0%"), FrontShare, 0.39, 0.005);
-        TestEqual(TEXT("Porsche 992 FL static camber wired (-1.8 deg * SideSign)"),
-            FMath::RadiansToDegrees(ResRest.Tires[0].CamberRad), 1.8, 0.01);
+        TestEqual(TEXT("Porsche 992 FL static camber wired (-3.4 deg * SideSign)"),
+            FMath::RadiansToDegrees(ResRest.Tires[0].CamberRad), 3.4, 0.01);
         TestEqual(TEXT("Porsche 992 RL static camber wired (-2.4 deg * SideSign)"),
             FMath::RadiansToDegrees(ResRest.Tires[2].CamberRad), 2.4, 0.01);
         TestEqual(TEXT("Porsche 992 RR static toe-in wired (+0.30 deg)"),

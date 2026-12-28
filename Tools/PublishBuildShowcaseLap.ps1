@@ -521,7 +521,7 @@ function Invoke-DriveFsDbQuery {
         [int64]$ExpectedSizeBytes
     )
     $pyCode = @'
-import glob, json, os, shutil, sqlite3, sys, tempfile
+import glob, json, os, shutil, sqlite3, sys, tempfile, time
 
 file_name = sys.argv[1]
 parent_name = sys.argv[2]
@@ -533,18 +533,30 @@ if not dbs:
     print(json.dumps({'found_db': False, 'error': 'DriveFS metadata_sqlite_db not found'}))
     sys.exit(0)
 
+def open_drivefs_db_ro(db_path, tmp_dir):
+    tmp_db = os.path.join(tmp_dir, 'metadata_sqlite_db')
+    copied = False
+    for attempt in range(5):
+        try:
+            shutil.copy2(db_path, tmp_db)
+            for ext in ('-wal', '-shm'):
+                src_ext = db_path + ext
+                if os.path.exists(src_ext):
+                    shutil.copy2(src_ext, tmp_db + ext)
+            copied = True
+            break
+        except OSError:
+            time.sleep(0.25)
+    target = tmp_db if copied else db_path
+    con = sqlite3.connect('file:' + target + '?mode=ro', uri=True, timeout=5.0)
+    con.text_factory = bytes
+    return con
+
 best = None
 for db in dbs:
     tmp_dir = tempfile.mkdtemp(prefix='drivefs_ro_')
     try:
-        tmp_db = os.path.join(tmp_dir, 'metadata_sqlite_db')
-        shutil.copy2(db, tmp_db)
-        for ext in ('-wal', '-shm'):
-            src_ext = db + ext
-            if os.path.exists(src_ext):
-                shutil.copy2(src_ext, tmp_db + ext)
-        con = sqlite3.connect('file:' + tmp_db + '?mode=ro', uri=True)
-        con.text_factory = bytes
+        con = open_drivefs_db_ro(db, tmp_dir)
         cur = con.cursor()
         ops_rows = cur.execute('SELECT id, proto FROM operations').fetchall()
         ops_count = len(ops_rows)

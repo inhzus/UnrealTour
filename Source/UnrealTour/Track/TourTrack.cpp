@@ -33,6 +33,9 @@
 #include "SuzukaCircuitBuilder.h"
 #include "SuzukaScenery.h"
 #include "SuzukaWeathering.h"
+#include "MonzaCircuitBuilder.h"
+#include "MonzaScenery.h"
+#include "MonzaWeathering.h"
 #include "TourStartGantryLights.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -1381,6 +1384,337 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
            NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount,
            NaniteRes.NearTerrainTileCount, NaniteRes.NearTerrainTriCount,
            SceneryStats.Landmarks, SceneryStats.FerrisWheels, SceneryStats.TotalTrees(),
+           GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
+           GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0,
+           bLoadedFromCache ? 1 : 0);
+}
+
+void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
+{
+    using namespace TourCircuit;
+    UVolumetricCloudComponent* MonzaClouds = FindComponentByClass<UVolumetricCloudComponent>();
+    const bool bMonzaCloudsVis = !MonzaClouds || MonzaClouds->IsVisible();
+    FTourLookDev::ApplyTrackAtmosphere(GetWorld(), TourTrackRegistry::ETourCircuitId::MonzaGP,
+        FTourLookDev::GetActiveAtmosphere(), bMonzaCloudsVis, {
+            SunLight,
+            FindComponentByClass<USkyAtmosphereComponent>(),
+            FindComponentByClass<USkyLightComponent>(),
+            FindComponentByClass<UExponentialHeightFogComponent>(),
+            MonzaClouds
+        });
+
+    UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
+    if (!Surface)
+        Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
+    UMaterialInterface* AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt"));
+    if (!AsphaltMat)
+        AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"));
+    if (!AsphaltMat)
+        AsphaltMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_Circuit.M_Circuit"));
+    UMaterialInterface* KerbMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaKerb.M_MonzaKerb"));
+    if (!KerbMat)
+        KerbMat = AsphaltMat;
+    UMaterialInterface* RunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaRunoff.M_MonzaRunoff"));
+    if (!RunoffMat)
+        RunoffMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaRunoff.M_SpaRunoff"));
+    UMaterialInterface* GravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaGravel.M_MonzaGravel"));
+    if (!GravelMat)
+        GravelMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaGravel.M_SpaGravel"));
+    UMaterialInterface* TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaTerrain.M_MonzaTerrain"));
+    if (!TerrainMat)
+        TerrainMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTerrain.M_SpaTerrain"));
+    UMaterialInterface* ArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaArmco.M_MonzaArmco"));
+    if (!ArmcoMat)
+        ArmcoMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaArmco.M_SpaArmco"));
+    UMaterialInterface* TyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaTyreWall.M_MonzaTyreWall"));
+    if (!TyreMat)
+        TyreMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaTyreWall.M_SpaTyreWall"));
+    UMaterialInterface* StructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaStructure.M_MonzaStructure"));
+    if (!StructMat)
+        StructMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaStructure.M_SpaStructure"));
+
+    LandscapeMesh->SetMaterial(0, Surface);
+    Guardrails->SetMaterial(0, ArmcoMat ? ArmcoMat : Surface);
+    TyreBarriers->SetMaterial(0, TyreMat ? TyreMat : Surface);
+
+    ArmcoPhysMat = TourTrackCollision::CreateArmcoPhysMat(this);
+    ConcreteWallPhysMat = TourTrackCollision::CreateConcreteWallPhysMat(this);
+    TyreBarrierPhysMat = TourTrackCollision::CreateTyreBarrierPhysMat(this);
+    KnockablePropPhysMat = TourTrackCollision::CreateKnockablePropPhysMat(this);
+    Guardrails->SetPhysMaterialOverride(ArmcoPhysMat);
+    TrackStructures->SetPhysMaterialOverride(ConcreteWallPhysMat);
+    TrackStructures->ComponentTags.AddUnique(TourTrackCollision::TagConcreteBarrier);
+    TyreBarriers->SetPhysMaterialOverride(TyreBarrierPhysMat);
+    TyreBarriers->ComponentTags.AddUnique(TourTrackCollision::TagTyreBarrier);
+    TyreStackCollision->SetPhysMaterialOverride(TyreBarrierPhysMat);
+
+    FMonzaNaniteLoadResult NaniteRes;
+    LoadMonzaNaniteAssets(*this, VenueStructures, LandscapeMesh, NaniteRes);
+    bGuardrailsUsingNanite = NaniteRes.bLoadedGuardrails;
+    bTyreBarriersUsingNanite = NaniteRes.bLoadedTyreWalls;
+
+    FMonzaBuildGeometry Geo;
+    FMonzaGroundMask MonzaMask;
+    FMonzaTerrainEvaluator TerrainEval;
+    const bool bNeedVisualFallback = !(NaniteRes.bLoadedTerrain && NaniteRes.bLoadedNearTerrain);
+    const FString FallbackRel(TEXT("Monza/TerrainFallback.bin"));
+    const uint64 MaskHash = TourTrackCache::ComputeCircuitGroundMaskHash(
+        TourTrackRegistry::ETourCircuitId::MonzaGP, Survey, FallbackRel);
+    const uint64 GeoHash = TourTrackCache::ComputeCircuitGeometryBuilderHash(
+        TourTrackRegistry::ETourCircuitId::MonzaGP, Survey, FallbackRel);
+    bool bLoadedFromCache = false;
+    TSharedPtr<const TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> CachedMask;
+
+    if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled())
+    {
+        CachedMask = TourTrackCache::FindInMemoryGroundMaskBundle(
+            TourTrackRegistry::ETourCircuitId::MonzaGP, MaskHash);
+        if (!CachedMask.IsValid())
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> DiskMask =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            if (TourTrackCache::LoadGroundMaskBundle(TourTrackRegistry::ETourCircuitId::MonzaGP, MaskHash, *DiskMask))
+            {
+                TourTrackCache::StoreInMemoryGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::MonzaGP, MaskHash, DiskMask);
+                CachedMask = DiskMask;
+            }
+        }
+        TourTrackCache::FCachedCircuitGeometryBundle CachedGeo;
+        if (CachedMask.IsValid()
+            && CachedMask->TexSize == 2048
+            && TourTrackCache::LoadCircuitGeometryBundle(TourTrackRegistry::ETourCircuitId::MonzaGP, GeoHash, CachedGeo)
+            && !CachedGeo.Road.Indices.IsEmpty())
+        {
+            Geo.Road = MoveTemp(CachedGeo.Road);
+            Geo.Kerbs = MoveTemp(CachedGeo.Kerbs);
+            Geo.Trim = MoveTemp(CachedGeo.Trim);
+            Geo.RunoffAsphalt = MoveTemp(CachedGeo.RunoffAsphalt);
+            Geo.RunoffGravel = MoveTemp(CachedGeo.RunoffGravel);
+            Geo.Guardrails = MoveTemp(CachedGeo.Guardrails);
+            Geo.TyreBarriers = MoveTemp(CachedGeo.TyreBarriers);
+            Geo.TerrainCollision = MoveTemp(CachedGeo.TerrainCollision);
+            Geo.Structures = MoveTemp(CachedGeo.Structures);
+
+            MonzaMask.MinX = CachedMask->MinX;
+            MonzaMask.MinY = CachedMask->MinY;
+            MonzaMask.MaxX = CachedMask->MaxX;
+            MonzaMask.MaxY = CachedMask->MaxY;
+            MonzaMask.NX = CachedMask->NX;
+            MonzaMask.NY = CachedMask->NY;
+            MonzaMask.Flags = CachedMask->Flags;
+            MonzaMask.DistBorder = CachedMask->DistBorder;
+            MonzaMask.DistBarrier = CachedMask->DistBarrier;
+            MonzaMask.DistGravel = CachedMask->DistGravel;
+            MonzaMask.DistGrass = CachedMask->DistGrass;
+            MonzaMask.bBuilt = true;
+            TerrainEval.Initialize(Survey, &MonzaMask);
+            GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+                this, TEXT("T_MonzaGroundMask"), CachedMask->TexSize, CachedMask->TexPixels);
+            GroundSurfaceGrid = MakeShared<FGroundSurfaceGrid>(CachedMask->SurfaceGrid);
+            bLoadedFromCache = true;
+            UE_LOG(LogTemp, Display, TEXT("TOUR Monza geometry + GroundMask (cache hit) %dx%d BGRA8"),
+                CachedMask->TexSize, CachedMask->TexSize);
+        }
+    }
+
+    if (!bLoadedFromCache)
+    {
+        BuildMonzaGeometry(Survey, Geo, &MonzaMask, &TerrainEval, bNeedVisualFallback);
+        TArray<FColor> MaskPixels;
+        MonzaMask.BuildDistanceTexturePixels(MaskPixels);
+        GroundMaskTexture = TourTrackCache::CreateGroundMaskTextureFromPixels(
+            this, TEXT("T_MonzaGroundMask"), 2048, MaskPixels);
+        GroundSurfaceGrid = FGroundSurfaceGrid::BuildFromRawFlags(
+            MonzaMask.MinX, MonzaMask.MinY, FMonzaGroundMask::CellCm,
+            MonzaMask.NX, MonzaMask.NY, MonzaMask.Flags,
+            FMonzaGroundMask::FlagPaved, FMonzaGroundMask::FlagGravel);
+
+        if (!bNeedVisualFallback && !TourTrackCache::IsCacheDisabled() && MonzaMask.bBuilt && MaskPixels.Num() == 2048 * 2048)
+        {
+            TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> SaveMask =
+                MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+            SaveMask->MinX = MonzaMask.MinX;
+            SaveMask->MinY = MonzaMask.MinY;
+            SaveMask->MaxX = MonzaMask.MaxX;
+            SaveMask->MaxY = MonzaMask.MaxY;
+            SaveMask->NX = MonzaMask.NX;
+            SaveMask->NY = MonzaMask.NY;
+            SaveMask->Flags = MonzaMask.Flags;
+            SaveMask->DistBorder = MonzaMask.DistBorder;
+            SaveMask->DistBarrier = MonzaMask.DistBarrier;
+            SaveMask->DistGravel = MonzaMask.DistGravel;
+            SaveMask->DistGrass = MonzaMask.DistGrass;
+            if (GroundSurfaceGrid.IsValid()) SaveMask->SurfaceGrid = *GroundSurfaceGrid;
+            SaveMask->TexSize = 2048;
+            SaveMask->TexPixels = MoveTemp(MaskPixels);
+            TourTrackCache::StoreInMemoryGroundMaskBundle(
+                TourTrackRegistry::ETourCircuitId::MonzaGP, MaskHash, SaveMask);
+
+            TSharedRef<TourTrackCache::FCachedCircuitGeometryBundle, ESPMode::ThreadSafe> SaveGeo =
+                MakeShared<TourTrackCache::FCachedCircuitGeometryBundle, ESPMode::ThreadSafe>();
+            SaveGeo->Road = Geo.Road;
+            SaveGeo->Kerbs = Geo.Kerbs;
+            SaveGeo->Trim = Geo.Trim;
+            SaveGeo->RunoffAsphalt = Geo.RunoffAsphalt;
+            SaveGeo->RunoffGravel = Geo.RunoffGravel;
+            SaveGeo->Guardrails = Geo.Guardrails;
+            SaveGeo->TyreBarriers = Geo.TyreBarriers;
+            SaveGeo->TerrainCollision = Geo.TerrainCollision;
+            SaveGeo->Structures = Geo.Structures;
+
+            Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
+            {
+                TourTrackCache::SaveGroundMaskBundle(
+                    TourTrackRegistry::ETourCircuitId::MonzaGP, MaskHash, *SaveMask);
+                TourTrackCache::SaveCircuitGeometryBundle(
+                    TourTrackRegistry::ETourCircuitId::MonzaGP, GeoHash, *SaveGeo);
+            });
+        }
+    }
+
+    // Strictly <= 3 runtime MIDs (Terrain, Runoff, Gravel)
+    const FLinearColor MaskBounds = MonzaMask.DistanceTextureBounds();
+    GroundMaskBounds = MaskBounds;
+    auto BindMonzaGroundMask = [&](UMaterialInterface* BaseMat) -> UMaterialInterface*
+    {
+        if (!BaseMat || !GroundMaskTexture) return BaseMat;
+        auto* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
+        MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
+        MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        return MID;
+    };
+    UMaterialInterface* TerrainBoundMat = TerrainMat ? BindMonzaGroundMask(TerrainMat) : Surface;
+    UMaterialInterface* RunoffBoundMat  = RunoffMat  ? BindMonzaGroundMask(RunoffMat)  : Surface;
+    UMaterialInterface* GravelBoundMat  = GravelMat  ? BindMonzaGroundMask(GravelMat)  : Surface;
+
+    for (UStaticMeshComponent* Comp : NaniteRes.TerrainComponents)
+        if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
+    for (UStaticMeshComponent* Comp : NaniteRes.NearTerrainComponents)
+        if (Comp && TerrainBoundMat) Comp->SetMaterial(0, TerrainBoundMat);
+    for (UStaticMeshComponent* Comp : NaniteRes.GuardrailComponents)
+        if (Comp && ArmcoMat) Comp->SetMaterial(0, ArmcoMat);
+    for (UStaticMeshComponent* Comp : NaniteRes.TyreWallComponents)
+        if (Comp && TyreMat) Comp->SetMaterial(0, TyreMat);
+    for (UStaticMeshComponent* Comp : NaniteRes.StructureComponents)
+        if (Comp && StructMat) Comp->SetMaterial(0, StructMat);
+
+    // Publish watertight Chaos collision meshes (Armco, TyreBarriers, Concrete pit/viaduct walls)
+    if (!Geo.Guardrails.Indices.IsEmpty())
+    {
+        Geo.Guardrails.Publish(Guardrails, true, 0);
+        Guardrails->SetMaterial(0, ArmcoMat ? ArmcoMat : Surface);
+        if (bGuardrailsUsingNanite)
+        {
+            Guardrails->SetVisibility(false, false);
+            Guardrails->SetCastShadow(false);
+        }
+    }
+    if (!Geo.TyreBarriers.Indices.IsEmpty())
+    {
+        Geo.TyreBarriers.Publish(TyreBarriers, true, 0);
+        TyreBarriers->SetMaterial(0, TyreMat ? TyreMat : Surface);
+        if (bTyreBarriersUsingNanite)
+        {
+            TyreBarriers->SetVisibility(false, false);
+            TyreBarriers->SetCastShadow(false);
+        }
+    }
+    if (!Geo.Structures.Indices.IsEmpty())
+    {
+        Geo.Structures.Publish(TrackStructures, true, 0);
+        TrackStructures->SetMaterial(0, StructMat ? StructMat : Surface);
+        if (NaniteRes.bLoadedStructures)
+        {
+            TrackStructures->SetVisibility(false, false);
+            TrackStructures->SetCastShadow(false);
+        }
+    }
+
+    if (!Geo.Trim.Indices.IsEmpty())
+    {
+        Geo.Trim.Publish(LandscapeMesh, false, 1);
+        LandscapeMesh->SetMaterial(1, Surface);
+    }
+
+    FBatch MonzaWeathering;
+    BuildMonzaWeathering(Survey, MonzaWeathering);
+    if (!MonzaWeathering.Indices.IsEmpty())
+    {
+        MonzaWeathering.Publish(LandscapeMesh, false, 2);
+        UMaterialInterface* WeatherMat = LoadObject<UMaterialInterface>(
+            nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaWeathering.M_MonzaWeathering"));
+        LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
+    }
+
+    FMonzaSceneryStats SceneryStats;
+    BuildMonzaScenery(*this, Survey, MonzaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
+
+    TArray<int32> GroundSections;
+    const FBatch& CollisionTerrain = !Geo.TerrainCollision.Indices.IsEmpty() ? Geo.TerrainCollision : Geo.Terrain;
+    if (!CollisionTerrain.Indices.IsEmpty())
+    {
+        CollisionTerrain.Publish(LandscapeMesh, false, 5);
+        LandscapeMesh->SetMeshSectionVisible(5, false);
+        GroundSections.Add(5);
+        if (!NaniteRes.bLoadedTerrain && !Geo.Terrain.Indices.IsEmpty())
+        {
+            Geo.Terrain.Publish(LandscapeMesh, false, 6);
+            LandscapeMesh->SetMaterial(6, TerrainBoundMat);
+        }
+        if (!NaniteRes.bLoadedNearTerrain && !Geo.NearTerrain.Indices.IsEmpty())
+        {
+            Geo.NearTerrain.Publish(LandscapeMesh, false, 7);
+            LandscapeMesh->SetMaterial(7, TerrainBoundMat);
+        }
+    }
+
+    if (!Geo.RunoffAsphalt.Indices.IsEmpty())
+    {
+        Geo.RunoffAsphalt.Publish(LandscapeMesh, false, 8);
+        LandscapeMesh->SetMaterial(8, RunoffBoundMat);
+        GroundSections.Add(8);
+    }
+    if (!Geo.RunoffGravel.Indices.IsEmpty())
+    {
+        Geo.RunoffGravel.Publish(LandscapeMesh, false, 9);
+        LandscapeMesh->SetMaterial(9, GravelBoundMat);
+        GroundSections.Add(9);
+    }
+    if (!Geo.Kerbs.Indices.IsEmpty())
+    {
+        Geo.Kerbs.Publish(LandscapeMesh, false, 10);
+        LandscapeMesh->SetMaterial(10, KerbMat ? KerbMat : Surface);
+        GroundSections.Add(10);
+    }
+
+    for (int32 Sec : GroundSections)
+    {
+        if (FProcMeshSection* Part = LandscapeMesh->GetProcMeshSection(Sec))
+            Part->bEnableCollision = true;
+    }
+
+    Geo.Road.Publish(LandscapeMesh, true, 4);
+    LandscapeMesh->SetMaterial(4, AsphaltMat ? AsphaltMat : Surface);
+
+    if (Survey.NumSamples() > 0)
+    {
+        const FVector Forward2D = Survey.Along2D(0);
+        const double Yaw0 = Forward2D.Rotation().Yaw;
+        const FVector PodPos =
+            MonzaRoadOffsetSurface(Survey, 0, 0.0, TourStartGantry::FConfig::MonzaAnchorHeightCm)
+            + Forward2D * TourStartGantry::FConfig::MonzaAnchorForwardOffsetCm;
+        BuildStartGantryLights(FTransform(FRotator(0.0, Yaw0, 0.0), PodPos, FVector::OneVector));
+    }
+
+    UE_LOG(LogTemp, Display,
+           TEXT("TOUR Monza Wave 1 world built: length=%.1f m relief=%.1f m roadVerts=%d kerbVerts=%d nanite=(G:%d T:%d S:%d FarTer:%d NearTer:%d) bridge=%d trees=%d groundMask=%dx%d cacheHit=%d"),
+           Survey.LengthCm * 0.01, (Survey.MaxZCm - Survey.MinZCm) * 0.01,
+           Geo.Road.Points.Num(), Geo.Kerbs.Points.Num(),
+           NaniteRes.GuardrailTileCount, NaniteRes.TyreWallTileCount,
+           NaniteRes.StructureTileCount, NaniteRes.TerrainTileCount,
+           NaniteRes.NearTerrainTileCount, SceneryStats.SopraelevataBridges,
+           SceneryStats.TotalTrees(),
            GroundMaskTexture ? GroundMaskTexture->GetSizeX() : 0,
            GroundMaskTexture ? GroundMaskTexture->GetSizeY() : 0,
            bLoadedFromCache ? 1 : 0);

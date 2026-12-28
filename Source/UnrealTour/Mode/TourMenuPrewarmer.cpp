@@ -5,6 +5,7 @@
 #include "../TourRoute.h"
 #include "../Track/SpaCircuitBuilder.h"
 #include "../Track/SuzukaCircuitBuilder.h"
+#include "../Track/MonzaCircuitBuilder.h"
 #include "../Track/TourTrackCache.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -281,6 +282,72 @@ void FTourMenuPrewarmer::StartForSelection(const FSelectionKey& Key, const TourS
                         if (!bHasSuzukaNanite)
                         {
                             GeoBundle.Structures = MoveTemp(Geo.Structures);
+                            GeoBundle.Terrain = MoveTemp(Geo.Terrain);
+                            GeoBundle.NearTerrain = MoveTemp(Geo.NearTerrain);
+                        }
+                        TourTrackCache::SaveCircuitGeometryBundle(TargetCircuit, GeoHash, GeoBundle);
+                    }
+                }
+            }
+            else if (TargetCircuit == TourTrackRegistry::ETourCircuitId::MonzaGP)
+            {
+                const FString FallbackRel(TEXT("Monza/TerrainFallback.bin"));
+                const uint64 MaskHash = TourTrackCache::ComputeCircuitGroundMaskHash(TargetCircuit, *Survey, FallbackRel);
+                const uint64 GeoHash = TourTrackCache::ComputeCircuitGeometryBuilderHash(TargetCircuit, *Survey, FallbackRel);
+                if (!TourTrackCache::FindInMemoryGroundMaskBundle(TargetCircuit, MaskHash).IsValid())
+                {
+                    TSharedRef<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe> Bundle =
+                        MakeShared<TourTrackCache::FCachedGroundMaskBundle, ESPMode::ThreadSafe>();
+                    if (TourTrackCache::LoadGroundMaskBundle(TargetCircuit, MaskHash, *Bundle))
+                    {
+                        TourTrackCache::StoreInMemoryGroundMaskBundle(TargetCircuit, MaskHash, Bundle);
+                    }
+                    else
+                    {
+                        TourCircuit::FMonzaBuildGeometry Geo;
+                        TourCircuit::FMonzaGroundMask MonzaMask;
+                        const bool bHasMonzaNanite = IFileManager::Get().FileExists(
+                            *(FPaths::ProjectContentDir() / TEXT("Monza/VenueNanite.manifest")));
+                        TourCircuit::BuildMonzaGeometry(*Survey, Geo, &MonzaMask, nullptr, /*bBuildVisualTerrain=*/!bHasMonzaNanite);
+                        if (Generation.Load() != MyGen) return;
+
+                        TArray<FColor> Pixels;
+                        MonzaMask.BuildDistanceTexturePixels(Pixels);
+                        TSharedRef<TourCircuit::FGroundSurfaceGrid> SurfGrid =
+                            TourCircuit::FGroundSurfaceGrid::BuildFromRawFlags(
+                                MonzaMask.MinX, MonzaMask.MinY, TourCircuit::FMonzaGroundMask::CellCm,
+                                MonzaMask.NX, MonzaMask.NY, MonzaMask.Flags,
+                                TourCircuit::FMonzaGroundMask::FlagPaved, TourCircuit::FMonzaGroundMask::FlagGravel);
+
+                        Bundle->MinX = MonzaMask.MinX;
+                        Bundle->MinY = MonzaMask.MinY;
+                        Bundle->MaxX = MonzaMask.MaxX;
+                        Bundle->MaxY = MonzaMask.MaxY;
+                        Bundle->NX = MonzaMask.NX;
+                        Bundle->NY = MonzaMask.NY;
+                        Bundle->Flags = MoveTemp(MonzaMask.Flags);
+                        Bundle->DistBorder = MoveTemp(MonzaMask.DistBorder);
+                        Bundle->DistBarrier = MoveTemp(MonzaMask.DistBarrier);
+                        Bundle->DistGravel = MoveTemp(MonzaMask.DistGravel);
+                        Bundle->DistGrass = MoveTemp(MonzaMask.DistGrass);
+                        Bundle->SurfaceGrid = *SurfGrid;
+                        Bundle->TexSize = 2048;
+                        Bundle->TexPixels = MoveTemp(Pixels);
+                        TourTrackCache::StoreInMemoryGroundMaskBundle(TargetCircuit, MaskHash, Bundle);
+                        TourTrackCache::SaveGroundMaskBundle(TargetCircuit, MaskHash, *Bundle);
+
+                        TourTrackCache::FCachedCircuitGeometryBundle GeoBundle;
+                        GeoBundle.Road = MoveTemp(Geo.Road);
+                        GeoBundle.Kerbs = MoveTemp(Geo.Kerbs);
+                        GeoBundle.Trim = MoveTemp(Geo.Trim);
+                        GeoBundle.RunoffAsphalt = MoveTemp(Geo.RunoffAsphalt);
+                        GeoBundle.RunoffGravel = MoveTemp(Geo.RunoffGravel);
+                        GeoBundle.Guardrails = MoveTemp(Geo.Guardrails);
+                        GeoBundle.TyreBarriers = MoveTemp(Geo.TyreBarriers);
+                        GeoBundle.TerrainCollision = MoveTemp(Geo.TerrainCollision);
+                        GeoBundle.Structures = MoveTemp(Geo.Structures);
+                        if (!bHasMonzaNanite)
+                        {
                             GeoBundle.Terrain = MoveTemp(Geo.Terrain);
                             GeoBundle.NearTerrain = MoveTemp(Geo.NearTerrain);
                         }

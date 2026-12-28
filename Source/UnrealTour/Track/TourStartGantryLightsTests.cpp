@@ -244,6 +244,7 @@ bool FTourStartGantryLightsCircuitsTest::RunTest(const FString&)
         {ETourCircuitId::SilverstoneGP,    TEXT("Silverstone GP"),    550.0},
         {ETourCircuitId::SpaFrancorchamps, TEXT("Spa-Francorchamps"), 550.0},
         {ETourCircuitId::SuzukaGP,         TEXT("Suzuka Circuit"),    550.0},
+        {ETourCircuitId::MonzaGP,          TEXT("Monza GP"),          550.0},
     };
 
     for (const FCircuitCase& C : Cases)

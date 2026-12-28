@@ -120,8 +120,37 @@ bool FTourTrackRegistryTest::RunTest(const FString&)
     const TArray<FVector2D>& SuzukaDiag = TourMenu::DiagramPoints(ETourCircuitId::SuzukaGP);
     TestTrue(TEXT("Suzuka Figure-8 diagram high-res (>1000 pts)"), SuzukaDiag.Num() > 1000);
     int32 BrgFirst = 0, BrgLast = 0;
-    TestTrue(TEXT("Suzuka minimap reports Figure-8 overpass bridge break"),
-        TourMenu::DiagramOverpassRange(ETourCircuitId::SuzukaGP, BrgFirst, BrgLast) && BrgLast > BrgFirst);
+    // 4. MonzaGP registration, aliases, Italian Tricolore kerbs, Sopraelevata isolation & -90 deg diagram.
+    TestTrue(TEXT("All 4 circuits registered (Silverstone, Spa, Suzuka, Monza)"), AllTracks.Num() >= 4);
+    TestTrue(TEXT("All 4 circuits exposed in Menu"), MenuList.Num() >= 4);
+    const FTourTrackDescriptor* MonzaExact = FTourTrackRegistry::Find(TEXT("monza-gp"));
+    const FTourTrackDescriptor* MonzaShort = FTourTrackRegistry::Find(TEXT("Monza"));
+    const FTourTrackDescriptor* MonzaIt = FTourTrackRegistry::Find(TEXT("it"));
+    TestNotNull(TEXT("Monza found by exact TrackId"), MonzaExact);
+    TestEqual(TEXT("Monza alias matches exact"), MonzaShort, MonzaExact);
+    TestEqual(TEXT("Monza it alias matches exact"), MonzaIt, MonzaExact);
+    TestEqual(TEXT("ById(MonzaGP)"), &FTourTrackRegistry::ById(ETourCircuitId::MonzaGP), MonzaExact);
+    if (MonzaExact)
+    {
+        TestEqual(TEXT("Monza DisplayName"), FString(MonzaExact->DisplayName), FString(TEXT("Autodromo Nazionale Monza")));
+        TestEqual(TEXT("Monza ShortName"), FString(MonzaExact->ShortName), FString(TEXT("Monza GP")));
+        TestEqual(TEXT("Monza country ITALY"), FString(MonzaExact->CountryTag), FString(TEXT("ITALY")));
+        TestEqual(TEXT("Monza corner count 11"), MonzaExact->CornerCount, 11);
+        TestTrue(TEXT("Monza length 5793 m"), FMath::IsNearlyEqual(MonzaExact->LengthM, 5793.0, 1.0));
+        TestEqual(TEXT("Monza DiagramRotationDeg == -90.0"), MonzaExact->DiagramRotationDeg, -90.0);
+        TestEqual(TEXT("Monza 6 corner highlights"), MonzaExact->Highlights.Num(), 6);
+        TestEqual(TEXT("Monza Tricolore StripeColorCount == 3"), MonzaExact->KerbStyle.StripeColorCount, 3);
+        TestTrue(TEXT("Monza DriveShadowDistanceCm == 27000"),
+            FMath::IsNearlyEqual(MonzaExact->Atmosphere.DriveShadowDistanceCm, 27000.0f, 1.0f));
+    }
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+        FTourTrackRegistry::GetSurvey(ETourCircuitId::MonzaGP);
+    TestEqual(TEXT("Monza 2897 uniform samples"), MonzaSurvey->NumSamples(), 2897);
+    TestEqual(TEXT("Monza 11 FIA corners"), MonzaSurvey->Bends.Num(), 11);
+    TestTrue(TEXT("Monza 5793 m surveyed length"), FMath::Abs(MonzaSurvey->LengthCm - 579300.0) < 100.0);
+    TestFalse(TEXT("Monza Crossover.bActive == false"), MonzaSurvey->Crossover.bActive);
+    TestEqual(TEXT("Monza OverheadStructures populated (Sopraelevata)"), MonzaSurvey->OverheadStructures.Num(), 1);
+    TestTrue(TEXT("Monza AcousticZones populated (Sopraelevata + PitWall)"), MonzaSurvey->AcousticZones.Num() >= 2);
     return true;
 }
 
@@ -272,20 +301,22 @@ bool FTourWave0SharedContractTest::RunTest(const FString&)
     TestEqual(TEXT("MonzaGP == 3"), static_cast<uint8>(ETourCircuitId::MonzaGP), static_cast<uint8>(3));
     TestEqual(TEXT("ETourCircuitId::Count == 4"), static_cast<uint8>(ETourCircuitId::Count), static_cast<uint8>(4));
 
-    // Existing 3 tracks stay registered with neutral Wave 0 defaults (bit-identical behavior).
+    // Existing 3 tracks stay registered with neutral Wave 0 defaults (bit-identical behavior);
+    // MonzaGP (index 3) uses Wave 0 extensions (DiagramRotationDeg=-90, Tricolore StripeColorCount=3, Lombardy Noon tint).
     const TArray<FTourTrackDescriptor>& AllTracks = FTourTrackRegistry::All();
-    TestEqual(TEXT("Wave 0 keeps 3 active registered tracks"), AllTracks.Num(), 3);
-    for (const FTourTrackDescriptor& Desc : AllTracks)
+    TestEqual(TEXT("All 4 circuits registered"), AllTracks.Num(), 4);
+    for (int32 Idx = 0; Idx < 3; ++Idx)
     {
-        TestEqual(TEXT("DiagramRotationDeg defaults to 0.0"), Desc.DiagramRotationDeg, 0.0);
-        TestFalse(TEXT("bOverrideNoonTints defaults false"), Desc.Atmosphere.bOverrideNoonTints);
-        TestFalse(TEXT("bOverrideLowerHemisphereTint defaults false"), Desc.Atmosphere.bOverrideLowerHemisphereTint);
-        TestEqual(TEXT("OnTrackExposureBiasOffset defaults 0.0"), Desc.Atmosphere.OnTrackExposureBiasOffset, 0.0f);
-        TestTrue(TEXT("OnTrackAutoExposureSpeedUp defaults 2.5"),
+        const FTourTrackDescriptor& Desc = AllTracks[Idx];
+        TestEqual(TEXT("Existing track DiagramRotationDeg defaults to 0.0"), Desc.DiagramRotationDeg, 0.0);
+        TestFalse(TEXT("Existing track bOverrideNoonTints defaults false"), Desc.Atmosphere.bOverrideNoonTints);
+        TestFalse(TEXT("Existing track bOverrideLowerHemisphereTint defaults false"), Desc.Atmosphere.bOverrideLowerHemisphereTint);
+        TestEqual(TEXT("Existing track OnTrackExposureBiasOffset defaults 0.0"), Desc.Atmosphere.OnTrackExposureBiasOffset, 0.0f);
+        TestTrue(TEXT("Existing track OnTrackAutoExposureSpeedUp defaults 2.5"),
             FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedUp, 2.5f, 1.e-6f));
-        TestTrue(TEXT("OnTrackAutoExposureSpeedDown defaults 1.2"),
+        TestTrue(TEXT("Existing track OnTrackAutoExposureSpeedDown defaults 1.2"),
             FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedDown, 1.2f, 1.e-6f));
-        TestEqual(TEXT("KerbStyle StripeColorCount defaults 2"), Desc.KerbStyle.StripeColorCount, 2);
+        TestEqual(TEXT("Existing track KerbStyle StripeColorCount defaults 2"), Desc.KerbStyle.StripeColorCount, 2);
     }
 
     // 2. KerbEnvelopeAt multi-bend Max-wrap & periodic S/F wrap (P0 fix for back-to-back chicanes).

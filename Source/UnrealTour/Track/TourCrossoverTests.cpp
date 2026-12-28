@@ -430,7 +430,8 @@ bool FTourCrossover3DTest::RunTest(const FString&)
     // =========================================================================
     for (TourTrackRegistry::ETourCircuitId CircuitId : {
         TourTrackRegistry::ETourCircuitId::SilverstoneGP,
-        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps})
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        TourTrackRegistry::ETourCircuitId::MonzaGP})
     {
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
         TestFalse(FString::Printf(TEXT("%s has Crossover.bActive == false"),

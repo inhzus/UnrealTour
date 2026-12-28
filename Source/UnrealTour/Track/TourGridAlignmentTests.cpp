@@ -93,6 +93,7 @@ bool FTourGridBoxAlignmentTest::RunTest(const FString&)
         {ETourCircuitId::SilverstoneGP,    TEXT("silverstone-2024-gp"),   TEXT("Silverstone GP"),    347.0,   -50.0,  150.0},
         {ETourCircuitId::SpaFrancorchamps, TEXT("spa-francorchamps-gp"),  TEXT("Spa-Francorchamps"), 330.0,  3400.0, 3800.0},
         {ETourCircuitId::SuzukaGP,         TEXT("suzuka-gp"),             TEXT("Suzuka Circuit"),    340.0,  1200.0, 1700.0},
+        {ETourCircuitId::MonzaGP,          TEXT("monza-gp"),              TEXT("Monza GP"),          340.0,   100.0,  400.0},
     };
 
     const TCHAR* Vehicles[] = {TEXT("GT3"), TEXT("Porsche992GT3R"), TEXT("SU7")};

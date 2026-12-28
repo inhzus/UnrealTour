@@ -412,16 +412,20 @@ bool FTourMenuStateTest::RunTest(const FString&)
     TestEqual(TEXT("MoveVehicle returns to SU7"), State.Vehicle, 0);
     TestTrue(TEXT("Paint stays valid for SU7"), State.Paint >= 0 && State.Paint < GetVehicle(State).Paints.Num());
 
-    // Track cycling across Silverstone GP, Spa-Francorchamps, and Suzuka Circuit.
+    // Track cycling across Silverstone GP, Spa-Francorchamps, Suzuka Circuit, and Monza GP.
     TestEqual(TEXT("Default track is Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
     MoveTrack(State, 1);
     TestEqual(TEXT("MoveTrack advances to Spa"), GetTrack(State).Id, FString(TEXT("spa-francorchamps-gp")));
     MoveTrack(State, 1);
     TestEqual(TEXT("MoveTrack advances to Suzuka"), GetTrack(State).Id, FString(TEXT("suzuka-gp")));
     MoveTrack(State, 1);
+    TestEqual(TEXT("MoveTrack advances to Monza"), GetTrack(State).Id, FString(TEXT("monza-gp")));
+    MoveTrack(State, 1);
     TestEqual(TEXT("MoveTrack wraps back to Silverstone"), GetTrack(State).Id, FString(TEXT("silverstone-2024-gp")));
     MoveTrack(State, -1);
-    TestEqual(TEXT("MoveTrack wraps backwards to Suzuka"), GetTrack(State).Id, FString(TEXT("suzuka-gp")));
+    TestEqual(TEXT("MoveTrack wraps backwards to Monza"), GetTrack(State).Id, FString(TEXT("monza-gp")));
+    MoveTrack(State, -1);
+    TestEqual(TEXT("MoveTrack returns to Suzuka"), GetTrack(State).Id, FString(TEXT("suzuka-gp")));
     MoveTrack(State, -1);
     TestEqual(TEXT("MoveTrack returns to Spa"), GetTrack(State).Id, FString(TEXT("spa-francorchamps-gp")));
     MoveTrack(State, -1);

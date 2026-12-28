@@ -1,6 +1,7 @@
 #include "TourTrackRegistry.h"
 #include "CircuitScenery.h"
 #include "SuzukaSurveyMeta.h"
+#include "MonzaSurveyMeta.h"
 #include "TourStartGantryLights.h"
 #include "TourTrack.h"
 #include "Misc/CommandLine.h"
@@ -11,6 +12,7 @@ namespace TourCircuit
     TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey();
     TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey();
     TSharedRef<const FTourCircuitSurvey> BuildSuzukaSurvey();
+    TSharedRef<const FTourCircuitSurvey> BuildMonzaSurvey();
 }
 
 namespace TourTrackRegistry
@@ -675,12 +677,248 @@ namespace
         return D;
     }
 
+    FTourTrackDescriptor MakeMonzaDescriptor()
+    {
+        FTourTrackDescriptor D;
+        D.CircuitId = ETourCircuitId::MonzaGP;
+        D.TrackId = FName(TEXT("monza-gp"));
+        D.DisplayName = TEXT("Autodromo Nazionale Monza");
+        D.DisplayNameZh = TEXT("\u8499\u624E\u56FD\u5BB6\u8D5B\u8F66\u573A");
+        D.ShortName = TEXT("Monza GP");
+        D.ShortNameZh = TEXT("\u8499\u624E\u8D5B\u9053");
+        D.CountryTag = TEXT("ITALY");
+        D.CountryZh = TEXT("\u610F\u5927\u5229");
+        D.Region = TEXT("Monza, Lombardy, Italy");
+        D.LayoutId = TEXT("gp-fia");
+        D.LayoutName = TEXT("FIA Grand Prix Circuit");
+        D.LayoutNameZh = TEXT("FIA \u5927\u5956\u8D5B\u5E03\u5C40");
+        D.LayoutTag = TEXT("FIA GP");
+        D.LayoutTagZh = TEXT("FIA GP");
+        D.LayoutDescription = TEXT("5.793 km FIA Grade 1 Temple of Speed layout with 11 corners, 12.8 m elevation relief, and Parco di Monza parkland");
+        D.Direction = TEXT("Clockwise");
+        D.DirectionZh = TEXT("\u987A\u65F6\u9488");
+        D.Description = TEXT("Iconic 5.793 km Italian Grand Prix circuit through the royal Parco di Monza featuring 340+ km/h slipstream straights, Rettifilo & Roggia chicanes, Curva Grande, Lesmo 1 & 2, the historic Sopraelevata viaduct, Variante Ascari, and Curva Alboreto (Parabolica).");
+        D.CharacterSummary = TEXT("Italian Temple of Speed \u00B7 340+ km/h straights \u00B7 royal parkland & chicanes");
+        D.CharacterSummaryZh = TEXT("\u610F\u5927\u5229\u901F\u5EA6\u6BBF\u5802 \u00B7 340+ km/h \u957F\u76F4\u9053 \u00B7 \u7687\u5BB6\u516C\u56ED\u4E0E\u51CF\u901F\u5F2F");
+        D.LayoutSource = TEXT("Tools/Track/Monza/BuildMonzaSurvey.py  /  Source/UnrealTour/Track/MonzaSurvey.inl");
+        D.Aliases = {
+            TEXT("monza"), TEXT("monza-gp"), TEXT("monzagp"),
+            TEXT("autodromo-nazionale-monza"), TEXT("it"), TEXT("italy")
+        };
+
+        D.LengthM = 5793.0;
+        D.ElevationGainM = 12.8;
+        D.CornerCount = 11;
+        D.SectorCount = 3;
+        D.SectorFractions[0] = TourCircuit::MonzaMeta::Sector1Fraction;
+        D.SectorFractions[1] = TourCircuit::MonzaMeta::Sector2Fraction;
+        D.bExposedInMenu = true;
+        D.bUseRealElevationInDiorama = true;
+
+        D.ContentBinDir = TEXT("Monza");
+        D.ContentTrackRoot = TEXT("/Game/Track/Monza");
+        D.AsphaltMaterial = TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt");
+        D.VergeMaterial = TEXT("/Game/Track/Monza/Materials/M_MonzaTerrain.M_MonzaTerrain");
+        D.WeatheringMaterial = TEXT("/Game/Track/Monza/Materials/M_MonzaWeathering.M_MonzaWeathering");
+        D.PrewarmMaterials = {
+            TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaKerb.M_MonzaKerb"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaRunoff.M_MonzaRunoff"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaGravel.M_MonzaGravel"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaTerrain.M_MonzaTerrain"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaArmco.M_MonzaArmco"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaTyreWall.M_MonzaTyreWall"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaStructure.M_MonzaStructure"),
+            TEXT("/Game/Track/Monza/Materials/M_MonzaWeathering.M_MonzaWeathering"),
+            TEXT("/Game/Track/Monza/Landmarks/SM_MonzaOvalBridge.SM_MonzaOvalBridge"),
+            TEXT("/Game/Track/Monza/Landmarks/SM_MonzaPitBuilding.SM_MonzaPitBuilding"),
+            TEXT("/Game/Track/Monza/Landmarks/SM_MonzaMainGrandstand.SM_MonzaMainGrandstand"),
+        };
+        D.NaniteManifestRelPath = TEXT("Monza/VenueNanite.manifest");
+        D.NaniteAssetRoot = TEXT("/Game/Track/Monza/Nanite");
+        D.GantryAnchorForwardOffsetCm = TourStartGantry::FConfig::MonzaAnchorForwardOffsetCm;
+        D.GantryAnchorHeightCm = TourStartGantry::FConfig::MonzaAnchorHeightCm;
+        D.MinimapAspectBias = 1.72;
+        D.DiagramRotationDeg = -90.0;
+
+        // Official Italian Tricolore FIA Kerbs (Verde / Bianco / Rosso)
+        D.KerbStyle.WidthCm = 103.0;
+        D.KerbStyle.PeakHeightCm = 4.95;
+        D.KerbStyle.RibPitchCm = 66.7;
+        D.KerbStyle.InnerLipCm = 14.0;
+        D.KerbStyle.StripeColorCount = 3;
+        D.KerbStyle.PrimaryColor   = FLinearColor(0.015f, 0.215f, 0.055f); // Verde
+        D.KerbStyle.SecondaryColor = FLinearColor(0.720f, 0.715f, 0.685f); // Bianco
+        D.KerbStyle.TertiaryColor  = FLinearColor(0.580f, 0.018f, 0.016f); // Rosso
+        D.KerbStyle.AntiCutColor   = FLinearColor(0.020f, 0.145f, 0.064f);
+        D.KerbStyle.bUseAntiCutAstro = true;
+
+        // 45.6 deg N Lombardy Late-Summer Atmosphere (frozen Rettifilo theta0 + {+68, -54, -118} deg sun yaw)
+        D.Atmosphere.SunPitchDeg = -33.f;
+        D.Atmosphere.SunYawDeg = TourCircuit::MonzaMeta::NoonSunYawDeg;
+        D.Atmosphere.SunIntensityLux = 11.6f;
+        D.Atmosphere.SunTint = FLinearColor(1.0f, 0.962f, 0.905f);
+        D.Atmosphere.FogDensity = 0.0014f;
+        D.Atmosphere.FogHeightFalloff = 0.24f;
+        D.Atmosphere.CloudCoverage = 0.32f;
+        D.Atmosphere.SkyIntensity = 1.05f;
+        D.Atmosphere.MorningSunPitchDeg = -16.5f;
+        D.Atmosphere.MorningSunYawDeg = TourCircuit::MonzaMeta::MorningSunYawDeg;
+        D.Atmosphere.MorningSunIntensityLux = 9.4f;
+        D.Atmosphere.NoonSunPitchDeg = -50.5f;
+        D.Atmosphere.NoonSunYawDeg = TourCircuit::MonzaMeta::NoonSunYawDeg;
+        D.Atmosphere.NoonSunIntensityLux = 11.6f;
+        D.Atmosphere.DuskSunPitchDeg = -9.5f;
+        D.Atmosphere.DuskSunYawDeg = TourCircuit::MonzaMeta::DuskSunYawDeg;
+        D.Atmosphere.DuskSunIntensityLux = 8.4f;
+        D.Atmosphere.BaseFogStartDistanceCm = 28000.0f;
+        D.Atmosphere.BaseFogMaxOpacity = 0.18f;
+        D.Atmosphere.BaseAerialViewDistanceScale = 0.88f;
+        D.Atmosphere.BaseAerialStartDepthKm = 0.15f;
+        D.Atmosphere.BaseMieScatteringScale = 0.0014f;
+        D.Atmosphere.BaseSkyLightIntensity = 1.56f;
+        D.Atmosphere.DriveShadowDistanceCm = 27000.0f;
+        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.96f, 0.99f, 1.04f);
+        D.Atmosphere.bOverrideNoonTints = true;
+        D.Atmosphere.NoonSunTint = FLinearColor(1.0f, 0.972f, 0.925f);
+        D.Atmosphere.NoonSkyLightTint = FLinearColor(1.02f, 1.01f, 0.97f);
+        D.Atmosphere.bOverrideLowerHemisphereTint = true;
+        D.Atmosphere.LowerHemisphereTint = FLinearColor(0.175f, 0.172f, 0.148f);
+        D.Atmosphere.OnTrackExposureBiasOffset = 0.0f;
+        D.Atmosphere.OnTrackAutoExposureSpeedUp = 1.8f;
+        D.Atmosphere.OnTrackAutoExposureSpeedDown = 1.1f;
+        D.Atmosphere.OnTrackAutoExposureMinBrightness = -0.62f;
+        D.Atmosphere.OnTrackAutoExposureMaxBrightness = 0.55f;
+
+        // [0] Orbit: Hero Aerial over Rettifilo Main Straight, Tribuna Centrale & Variante del Rettifilo
+        D.ShowcaseCameras[0].TargetCm = FVector(-56500.0, 2000.0, 450.0);
+        D.ShowcaseCameras[0].AzimuthBaseDeg = 22.0;
+        D.ShowcaseCameras[0].AzimuthSwingDeg = 5.0;
+        D.ShowcaseCameras[0].AzimuthFreqRadS = 0.16;
+        D.ShowcaseCameras[0].DistanceCm = 46000.0;
+        D.ShowcaseCameras[0].AltitudeCm = 20000.0;
+        D.ShowcaseCameras[0].AltitudeSwingCm = 400.0;
+        D.ShowcaseCameras[0].AltitudeFreqRadS = 0.20;
+        D.ShowcaseCameras[0].RightFrameBiasCm = -3000.0;
+        D.ShowcaseCameras[0].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[0].TargetZBiasCm = -1600.0;
+        D.ShowcaseCameras[0].FovDeg = 54.f;
+        D.ShowcaseCameras[0].FocusStationsM[0] = 0.0;   // Start/Finish
+        D.ShowcaseCameras[0].FocusStationsM[1] = 240.0; // Rettifilo straight
+        D.ShowcaseCameras[0].FocusStationsM[2] = 508.0; // Variante del Rettifilo
+        D.ShowcaseCameras[0].FocusStationCount = 3;
+        D.ShowcaseCameras[0].Caption = TEXT("HERO AERIAL  /  RETTIFILO STRAIGHT & PIT COMPLEX");
+        D.ShowcaseCameras[0].CaptionZh = TEXT("\u4E3B\u76F4\u9053 \u00B7 \u7EF4\u4FEE\u533A\u7EFC\u5408\u697C");
+        D.ShowcaseCameras[0].ShortDescription = TEXT("Aerial sweep over Monza's 1.12 km main straight & FIA pit complex");
+
+        // [1] TopDown: Auto-Framed Full-Circuit Helicopter Overview (Parabolica left, Lesmo 2 right)
+        D.ShowcaseCameras[1].bAutoFrameOverview = true;
+        D.ShowcaseCameras[1].OverviewElevationDeg = 60.0;
+        D.ShowcaseCameras[1].OverviewLeftStationM = 4860.0;  // Parabolica (left on -90 deg 2D diagram)
+        D.ShowcaseCameras[1].OverviewRightStationM = 2456.0; // Lesmo 2 (right on -90 deg 2D diagram)
+        D.ShowcaseCameras[1].TargetCm = FVector(0.0, 0.0, 640.0);
+        D.ShowcaseCameras[1].AzimuthBaseDeg = 0.0;
+        D.ShowcaseCameras[1].AzimuthSwingDeg = 5.0;
+        D.ShowcaseCameras[1].AzimuthFreqRadS = 0.14;
+        D.ShowcaseCameras[1].DistanceCm = 178000.0;
+        D.ShowcaseCameras[1].AltitudeCm = 245000.0;
+        D.ShowcaseCameras[1].AltitudeSwingCm = 0.0;
+        D.ShowcaseCameras[1].AltitudeFreqRadS = 0.0;
+        D.ShowcaseCameras[1].RightFrameBiasCm = -32000.0;
+        D.ShowcaseCameras[1].TargetUpBiasCm = 4000.0;
+        D.ShowcaseCameras[1].TargetZBiasCm = 0.0;
+        D.ShowcaseCameras[1].FovDeg = 60.f;
+        D.ShowcaseCameras[1].Caption = TEXT("HELICOPTER OVERVIEW  /  PARCO DI MONZA");
+        D.ShowcaseCameras[1].CaptionZh = TEXT("\u8499\u624E\u7687\u5BB6\u516C\u56ED\u5168\u56FE");
+        D.ShowcaseCameras[1].ShortDescription = TEXT("Auto-framed helicopter overview of the 5.793 km Monza GP circuit");
+
+        // [2] Cinematic: Trackside Sweep over Historic Sopraelevata Viaduct & Variante Ascari
+        D.ShowcaseCameras[2].TargetCm = FVector(
+            TourCircuit::MonzaMeta::SopraelevataXCm,
+            TourCircuit::MonzaMeta::SopraelevataYCm,
+            TourCircuit::MonzaMeta::SopraelevataRoadZCm + 500.0);
+        D.ShowcaseCameras[2].AzimuthBaseDeg = -42.0;
+        D.ShowcaseCameras[2].AzimuthSwingDeg = 6.0;
+        D.ShowcaseCameras[2].AzimuthFreqRadS = 0.18;
+        D.ShowcaseCameras[2].DistanceCm = 38000.0;
+        D.ShowcaseCameras[2].AltitudeCm = 17500.0;
+        D.ShowcaseCameras[2].AltitudeSwingCm = 400.0;
+        D.ShowcaseCameras[2].AltitudeFreqRadS = 0.22;
+        D.ShowcaseCameras[2].RightFrameBiasCm = -2400.0;
+        D.ShowcaseCameras[2].TargetUpBiasCm = 0.0;
+        D.ShowcaseCameras[2].TargetZBiasCm = -1400.0;
+        D.ShowcaseCameras[2].FovDeg = 54.f;
+        D.ShowcaseCameras[2].FocusStationsM[0] = 3260.0; // Serraglio approach
+        D.ShowcaseCameras[2].FocusStationsM[1] = 3310.0; // Sopraelevata viaduct
+        D.ShowcaseCameras[2].FocusStationsM[2] = 3510.0; // Ascari entry
+        D.ShowcaseCameras[2].FocusStationCount = 3;
+        D.ShowcaseCameras[2].Caption = TEXT("TRACKSIDE SWEEP  /  SOPRAELEVATA & ASCARI");
+        D.ShowcaseCameras[2].CaptionZh = TEXT("\u5386\u53F2\u9AD8\u503E\u89D2\u6865 \u00B7 \u963F\u65AF\u5361\u91CC\u5F2F");
+        D.ShowcaseCameras[2].ShortDescription = TEXT("Trackside sweep over the historic Sopraelevata bridge & Variante Ascari");
+
+        D.CornerNames = {
+            TEXT("Variante del Rettifilo"), TEXT("Curva Grande"), TEXT("Variante della Roggia"),
+            TEXT("Lesmo 1"), TEXT("Lesmo 2"), TEXT("Curva del Serraglio"),
+            TEXT("Variante Ascari"), TEXT("Curva Alboreto (Parabolica)")
+        };
+        D.BendLabels = {
+            TEXT("Rettifilo 1"), TEXT("Rettifilo 2"), TEXT("Curva Grande"),
+            TEXT("Roggia 1"), TEXT("Roggia 2"), TEXT("Lesmo 1"), TEXT("Lesmo 2"),
+            TEXT("Ascari 1"), TEXT("Ascari 2"), TEXT("Ascari 3"), TEXT("Parabolica")
+        };
+        // Exactly 6 Highlights (EN <= 90 chars, ZH <= 44 chars)
+        D.Highlights = {
+            {TEXT("T1\u2013T2"),  TEXT("Variante del Rettifilo"), TEXT("340+ km/h braking to 1st-gear R\u2013L chicane; ride Tricolore kerbs"),
+             TEXT("340+ km/h \u6781\u901F\u91CD\u5239\u5165\u4E00\u6321\u53F3\u5DE6\u51CF\u901F\u5F2F\uFF0C\u6CE8\u610F\u4E09\u8272\u8DEF\u80A9")},
+            {TEXT("T3"),          TEXT("Curva Grande"),           TEXT("Flat-out right-hand parkland sweep carrying speed toward Roggia"),
+             TEXT("\u5168\u6CB9\u95E8\u9AD8\u901F\u53F3\u5F2F\u7A7F\u8FC7\u7687\u5BB6\u516C\u56ED\u6797\u5E26\uFF0C\u76F4\u5954\u7F57\u8D3E\u5F2F")},
+            {TEXT("T4\u2013T5"),  TEXT("Variante della Roggia"),  TEXT("Heavy downhill-entry L\u2013R chicane; smooth traction onto Lesmos"),
+             TEXT("\u91CD\u5239\u5DE6\u53F3\u51CF\u901F\u5F2F\uFF0C\u5E73\u987A\u51FA\u5F2F\u51B3\u5B9A\u83B1\u65AF\u83AB\u52A0\u901F")},
+            {TEXT("T6\u2013T7"),  TEXT("Lesmo 1 & 2"),            TEXT("Twin medium-speed wooded right-handers; nail Lesmo 2 exit speed"),
+             TEXT("\u6797\u95F4\u8FDE\u7EED\u4E2D\u901F\u53CC\u53F3\u5F2F\uFF0C\u83B1\u65AF\u83AB 2 \u51FA\u5F2F\u81F3\u5173\u91CD\u8981")},
+            {TEXT("T8\u2013T10"), TEXT("Variante Ascari"),        TEXT("Fast L\u2013R\u2013L chicane after Sopraelevata bridge; commit flat through T10"),
+             TEXT("\u4E0B\u7A7F\u5386\u53F2\u9AD8\u503E\u89D2\u6865\u540E\u9AD8\u901F\u5DE6\u53F3\u5DE6\u7EC4\u5408\u5F2F\uFF0C\u5168\u6CB9\u51FA\u5F2F")},
+            {TEXT("T11"),         TEXT("Curva Alboreto"),         TEXT("Long opening Parabolica right launching onto 1.12 km main straight"),
+             TEXT("\u5E15\u62C9\u535A\u5229\u5361\u957F\u5F27\u53F3\u5F2F\uFF0C\u51B3\u5B9A 1.12 km \u4E3B\u76F4\u9053\u5C3E\u901F")},
+        };
+        D.DiagramLandmarks = {
+            {TEXT("S/F"),          0.0,    FVector2D(  0.,  16.), true},
+            {TEXT("RETTIFILO"),    508.0,  FVector2D(-26.,  16.), false},
+            {TEXT("CURVA GRANDE"), 992.0,  FVector2D(-18., -18.), false},
+            {TEXT("ROGGIA"),      1745.0,  FVector2D( 12., -18.), false},
+            {TEXT("LESMO 1"),     2182.0,  FVector2D( 26., -12.), false},
+            {TEXT("LESMO 2"),     2456.0,  FVector2D( 26.,  14.), false},
+            {TEXT("ASCARI"),      3620.0,  FVector2D( -6., -16.), false},
+            {TEXT("PARABOLICA"),  4860.0,  FVector2D(-42.,   0.), false},
+        };
+
+        // TelemetryZones[3]: Rettifilo / Roggia / Ascari
+        D.TelemetryZones[0] = {TEXT("Rettifilo"), 280.0, 482.0, 482.0, 584.0, 584.0, 680.0};
+        D.TelemetryZones[1] = {TEXT("Roggia"),   1520.0, 1700.0, 1700.0, 1790.0, 1790.0, 1890.0};
+        D.TelemetryZones[2] = {TEXT("Ascari"),   3340.0, 3492.0, 3492.0, 3766.0, 3766.0, 3880.0};
+
+        D.PhotoAuditViews = {
+            {TEXT("01_monza_rettifilo_tricolore_kerbs"),    450.0,  -4.0, 12.0, 4800.0, 70.f, false},
+            {TEXT("02_monza_lesmo_parkland_corridor"),     2160.0, -14.0, 14.0, 4200.0, 70.f, false},
+            {TEXT("03_monza_serraglio_sopraelevata_bridge"),3245.0,  -4.0,  7.0, 3800.0, 70.f, false},
+            {TEXT("04_monza_parabolica_main_straight"),    5520.0,   4.0, 10.0, 5600.0, 68.f, false},
+        };
+
+        D.BuildSurvey = []() { return TourCircuit::BuildMonzaSurvey(); };
+        D.BuildWorldTrack = [](ATourTrack& Track, const TourCircuit::FTourCircuitSurvey& Survey)
+        {
+            Track.BuildMonzaWorld(Survey);
+        };
+        return D;
+    }
+
     const TArray<FTourTrackDescriptor>& BuildRegistry()
     {
         static const TArray<FTourTrackDescriptor> Entries = {
             MakeSilverstoneDescriptor(),
             MakeSpaDescriptor(),
             MakeSuzukaDescriptor(),
+            MakeMonzaDescriptor(),
         };
         return Entries;
     }

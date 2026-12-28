@@ -64,6 +64,10 @@ namespace TourStartGantry
         static constexpr double SuzukaAnchorForwardOffsetCm = -56.0; // [Real] cm, front underside of Suzuka gantry bridge facing P1..P8 grid
         static constexpr double SuzukaAnchorHeightCm        = 755.0; // [Real] cm, above Station 0 crowned tarmac on -2.4% Main Straight
 
+        // Autodromo Nazionale Monza FIA Rettifilo Main Straight gantry (soffit at 780 cm, bottom of pods at 638 cm >= 550 cm).
+        static constexpr double MonzaAnchorForwardOffsetCm  = -56.0; // [Real] cm, front underside of Monza gantry bridge facing P1..P20 grid
+        static constexpr double MonzaAnchorHeightCm         = 755.0; // [Real] cm, above Station 0 crowned tarmac on Rettifilo straight
+
         // --- ACES-Safe Emissive & Smoked-Glass PBR Parameters (for /Game/Surface/M_Car.M_Car) ---
         // Near-zero G + slight B on crimson red counteracts UE 5.9 ACES Filmic red->orange hue twist;
         // blue-leaning emerald green avoids ACES yellow-lime washout in bright afternoon sunlight.

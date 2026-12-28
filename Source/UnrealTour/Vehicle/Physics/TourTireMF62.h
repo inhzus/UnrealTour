@@ -76,8 +76,8 @@ namespace TourTireMF62
         inline constexpr double PDx1 = 1.56; // dimensionless
         // [Real] Longitudinal load sensitivity d(mu_x)/d(df_z): higher vertical load reduces mu_x.
         inline constexpr double PDx2 = -0.15; // dimensionless
-        // [Real/Estimated] Longitudinal grip reduction from camber inclination squared (rad^-2; steel-belted FIA GT3 radial slick flattens cleanly under heavy braking at -2.8..-3.4 deg static camber).
-        inline constexpr double PDx3 = 0.80; // rad^-2, [Real/Estimated]
+        // [Real/Estimated] Longitudinal grip reduction from camber inclination squared (rad^-2; steel-belted FIA GT3 radial slick at -2.8..-3.4 deg static camber, keeping 200->0 km/h braking cleanly inside FIA 95-108 m band with dynamic longitudinal relaxation).
+        inline constexpr double PDx3 = 1.25; // rad^-2, [Real/Estimated]
         // [Real] Pacejka MF6.2 racing slick longitudinal shape factor C_x (~83-85% slide plateau).
         inline constexpr double PCx1 = 1.62; // dimensionless
         // [Real/Estimated] Normalized longitudinal slip stiffness K_xkappa / F_z at F_z0

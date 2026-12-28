@@ -774,9 +774,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (!TS.bInitialized) TS.RelaxAlpha=RawAlpha;
             else
             {
-                // Physics 1.1 Item 438 integration hook: once Pillar A merges TourTireMF62::EvaluateRelaxationLengthM,
-                // substitute load/pressure-dependent GT3 lateral relaxation length here for (bUseMF62).
-                const double EffectiveRelaxLatM=TP.RelaxLatM;
+                // Physics 1.1 Item 438: load-, pressure-, and sidewall-dependent GT3 lateral relaxation length.
+                double EffectiveRelaxLatM=TP.RelaxLatM;
+                if (bUseMF62)
+                {
+                    const TourTireMF62::FMF62Params& RelaxMFP=(I<2) ? VS.TireMF62Front : VS.TireMF62Rear;
+                    const double RelaxPressKPa=VS.bThermal
+                        ? VS.Thermal3Zone[I].PressureKPa
+                        : RelaxMFP.NominalPressureKPa;
+                    EffectiveRelaxLatM=TourTireMF62::EvaluateRelaxationLengthLatM(
+                        C[I].LoadN,RelaxMFP.NominalLoadN,RelaxPressKPa,RelaxMFP.NominalPressureKPa,
+                        RelaxMFP.SidewallHeightM,VS.Compound.bFullWetCompound);
+                }
                 const double TauLat=EffectiveRelaxLatM*RelaxScale/FMath::Max(Speed,TP.LowSpeedFloorMps);
                 if (TauLat>1.e-9) TS.RelaxAlpha+=(RawAlpha-TS.RelaxAlpha)*(1.-FMath::Exp(-Dt/TauLat));
                 else TS.RelaxAlpha=RawAlpha;
@@ -2035,9 +2044,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 {
                     const int32 SurfIndex=FMath::Clamp(int32(Surface[I]),0,TourTire::SurfaceCount-1);
                     const double Relax=TP.SurfaceRelaxScale[SurfIndex]>0. ? TP.SurfaceRelaxScale[SurfIndex] : 1.;
-                    // Physics 1.1 Item 438 integration hook: once Pillar A merges TourTireMF62::EvaluateRelaxationLengthM,
-                    // substitute load/pressure-dependent GT3 longitudinal relaxation length here for (bUseMF62).
-                    const double EffectiveRelaxLongM=TP.RelaxLongM;
+                    // Physics 1.1 Item 438: load- and pressure-dependent GT3 longitudinal relaxation length.
+                    const double EffectiveRelaxLongM=bUseMF62
+                        ? TourTireMF62::EvaluateRelaxationLengthLongM(
+                            C[I].LoadN,MFP.NominalLoadN,PressureKPa,MFP.NominalPressureKPa,VS.Compound.bFullWetCompound)
+                        : TP.RelaxLongM;
                     const double TauLong=EffectiveRelaxLongM*Relax/FMath::Max(Speed,TP.LowSpeedFloorMps);
                     TS.RelaxKappa+=(KappaTarget-TS.RelaxKappa)*
                         (TauLong>1.e-9 ? 1.-FMath::Exp(-Dt/TauLong) : 1.);

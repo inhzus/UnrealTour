@@ -4,6 +4,7 @@
 #include "../Audio/TourAudioSpatial.h"
 #include "../Menu/TourLocalization.h"
 #include "../TourReplayHook.h"
+#include "../Track/MonzaSurveyMeta.h"
 #include "../Track/TourTrackRegistry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -102,31 +103,41 @@ bool FTourTvDirectorShotAlternationTest::RunTest(const FString& Parameters)
 {
     using namespace TourTvDirectorTestsInternal;
 
-    // Verify exact 50-rig curated FIA database counts & 100% English-only HUD labels.
+    // Verify exact 67-rig curated FIA database counts & 100% English-only HUD labels across all 4 circuits.
     const TArray<FTourTvCameraRig> SilverstoneRigs = TourTvCameraRigs::GetCuratedRigs(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     const TArray<FTourTvCameraRig> SpaRigs = TourTvCameraRigs::GetCuratedRigs(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
     const TArray<FTourTvCameraRig> SuzukaRigs = TourTvCameraRigs::GetCuratedRigs(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+    const TArray<FTourTvCameraRig> MonzaRigs = TourTvCameraRigs::GetCuratedRigs(TourTrackRegistry::ETourCircuitId::MonzaGP);
     TestEqual(TEXT("Silverstone curated rig count"), SilverstoneRigs.Num(), 16);
     TestEqual(TEXT("Spa curated rig count"), SpaRigs.Num(), 18);
     TestEqual(TEXT("Suzuka curated rig count"), SuzukaRigs.Num(), 16);
+    TestEqual(TEXT("Monza curated rig count"), MonzaRigs.Num(), 17);
 
-    auto CheckEnglishLabels = [&](const TArray<FTourTvCameraRig>& List, const TCHAR* CircuitName)
+    auto CheckEnglishLabels = [&](const TArray<FTourTvCameraRig>& List, const TCHAR* CircuitName, bool bCheckMax16)
     {
         for (const FTourTvCameraRig& R : List)
         {
             const FString Label(R.HudZoneLabel);
             TestTrue(FString::Printf(TEXT("%s rig %s has non-empty English label"), CircuitName, *R.RigId.ToString()),
                 !Label.IsEmpty() && IsStrictlyAsciiEnglish(Label));
+            if (bCheckMax16)
+            {
+                TestTrue(FString::Printf(TEXT("%s rig %s label '%s' is uppercase and <= 16 chars"),
+                    CircuitName, *R.RigId.ToString(), *Label),
+                    Label.Len() <= 16 && Label == Label.ToUpper());
+            }
         }
     };
-    CheckEnglishLabels(SilverstoneRigs, TEXT("Silverstone"));
-    CheckEnglishLabels(SpaRigs, TEXT("Spa"));
-    CheckEnglishLabels(SuzukaRigs, TEXT("Suzuka"));
+    CheckEnglishLabels(SilverstoneRigs, TEXT("Silverstone"), false);
+    CheckEnglishLabels(SpaRigs, TEXT("Spa"), false);
+    CheckEnglishLabels(SuzukaRigs, TEXT("Suzuka"), false);
+    CheckEnglishLabels(MonzaRigs, TEXT("Monza"), true);
 
-    const TourTrackRegistry::ETourCircuitId Circuits[3] = {
+    const TourTrackRegistry::ETourCircuitId Circuits[4] = {
         TourTrackRegistry::ETourCircuitId::SilverstoneGP,
         TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
-        TourTrackRegistry::ETourCircuitId::SuzukaGP
+        TourTrackRegistry::ETourCircuitId::SuzukaGP,
+        TourTrackRegistry::ETourCircuitId::MonzaGP
     };
 
     for (const TourTrackRegistry::ETourCircuitId CircuitId : Circuits)
@@ -135,6 +146,15 @@ bool FTourTvDirectorShotAlternationTest::RunTest(const FString& Parameters)
         const double LenM = Survey->LengthCm * 0.01;
         FTourTvDirector Director;
         Director.ConfigureForCircuit(CircuitId, Survey);
+        if (CircuitId == TourTrackRegistry::ETourCircuitId::MonzaGP)
+        {
+            TestEqual(TEXT("Monza disables blind PROC_BACKUP injection (exact 17 curated rigs)"), Director.GetRigCount(), 17);
+            for (const FTourTvCameraRig& R : Director.GetRigs())
+            {
+                TestFalse(FString::Printf(TEXT("Monza rig %s is not PROC_BACKUP"), *R.RigId.ToString()),
+                    R.RigId.ToString().StartsWith(TEXT("PROC_BACKUP_")));
+            }
+        }
 
         constexpr double Dt = 0.05; // 20 Hz deterministic simulation over 3 full laps
         constexpr double SpeedMps = 52.0; // ~187 km/h average GT3 race speed
@@ -1100,11 +1120,12 @@ bool FTourTvDirectorReplaySnapshotAndHudTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("AUTO badge contains 0 CJK chars under zh-CN"), HasAnyCjkCharacter(AutoBadge));
     TestFalse(TEXT("HOLD badge contains 0 CJK chars under zh-CN"), HasAnyCjkCharacter(HoldBadge));
 
-    // Verify every single curated rig across all 3 circuits formats to 0 CJK chars under zh-CN.
-    const TourTrackRegistry::ETourCircuitId Circuits[3] = {
+    // Verify every single curated rig across all 4 circuits formats to 0 CJK chars under zh-CN.
+    const TourTrackRegistry::ETourCircuitId Circuits[4] = {
         TourTrackRegistry::ETourCircuitId::SilverstoneGP,
         TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
-        TourTrackRegistry::ETourCircuitId::SuzukaGP
+        TourTrackRegistry::ETourCircuitId::SuzukaGP,
+        TourTrackRegistry::ETourCircuitId::MonzaGP
     };
     for (const TourTrackRegistry::ETourCircuitId CId : Circuits)
     {
@@ -1120,6 +1141,376 @@ bool FTourTvDirectorReplaySnapshotAndHudTest::RunTest(const FString& Parameters)
     }
 
     TourLoc::SetLanguage(SavedLang);
+    return true;
+}
+
+// =============================================================================
+// MONZA GP WAVE 2B TESTS (Bot Item 382): Sopraelevata Overhead Safety, Canopy
+// Clearance, 315+ kph Pan/FOV Tracking, and 45 m Slipstream Auto-Battle
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Test 12: MonzaSopraelevataAndCanopySafety
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorMonzaSopraelevataCanopyTest,
+    "UnrealTour.Camera.TvDirector.MonzaSopraelevataAndCanopySafety",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorMonzaSopraelevataCanopyTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+    using namespace TourCircuit::MonzaMeta;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Monza =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+    TestFalse(TEXT("Monza Crossover.bActive strictly false (non-drivable viaduct)"), Monza->Crossover.bActive);
+    TestTrue(TEXT("Monza OverheadStructures populated with Sopraelevata"), Monza->OverheadStructures.Num() >= 1);
+
+    FTourTvDirector Director;
+    Director.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::MonzaGP, Monza);
+    TestEqual(TEXT("Monza uses exact 17 curated rigs (0 blind PROC_BACKUP)"), Director.GetRigCount(), 17);
+
+    // 1. Verify all 4 bIsBackupSafe cranes sit strictly inside Wave 1's 4 forest-free crane pockets (R = 45 m).
+    int32 BackupCraneCount = 0;
+    for (int32 I = 0; I < Director.GetRigCount(); ++I)
+    {
+        const FTourTvCameraRig& Spec = Director.GetRigs()[I];
+        if (!Spec.bIsBackupSafe) continue;
+        ++BackupCraneCount;
+        const FVector BasePos = Director.GetRigBaseWorldPosCm(I);
+        bool bInsidePocket = false;
+        for (const FMonzaCranePocket& Pocket : CranePockets)
+        {
+            const double Dist2DCm = FVector2D::Distance(FVector2D(BasePos.X, BasePos.Y), FVector2D(Pocket.XCm, Pocket.YCm));
+            if (Dist2DCm < Pocket.RadiusCm)
+            {
+                bInsidePocket = true;
+                break;
+            }
+        }
+        TestTrue(FString::Printf(TEXT("Backup crane %s sits strictly inside a verified forest-free CranePocket"), *Spec.RigId.ToString()),
+            bInsidePocket);
+    }
+    TestEqual(TEXT("Monza provides 4 verified infield bIsBackupSafe cranes"), BackupCraneCount, 4);
+
+    // 2. Sopraelevata viaduct analytical LOS & ceiling clamp at 317 kph (88 m/s) WITHOUT Crossover.bActive!
+    const TourCircuit::FOverheadStructureZone& Viaduct = Monza->OverheadStructures[0];
+    const double MaxAllowedUnderpassCamZ = Viaduct.SoffitZCm - 45.0;
+    bool bSawPortalRig = false;
+    bool bPortalActiveBeforeBridge = false;
+
+    for (double S = 3080.0; S <= 3460.0; S += 4.4)
+    {
+        FTourTvDirectorInput In;
+        In.Dt = 0.05; // 88 m/s * 0.05 s = 4.4 m/step
+        In.Focus = MakeCarOnSurvey(*Monza, 0, S, 0.0, 88.0);
+        const FTourTvDirectorOutput Out = Director.Update(In);
+        TestTrue(TEXT("Monza Serraglio step valid"), Out.bValid);
+
+        if (S >= Viaduct.StartM - 30.0 && S < Viaduct.StartM && Out.ActiveRigId == FName(TEXT("MNZ_12_SerraglioPortal")))
+        {
+            bPortalActiveBeforeBridge = true;
+        }
+        if (S >= Viaduct.StartM && S <= Viaduct.EndM)
+        {
+            TestTrue(FString::Printf(TEXT("Monza bridge s=%.1fm CamZ=%.1f < Soffit-45 (%.1f)"),
+                S, Out.CamWorldPosCm.Z, MaxAllowedUnderpassCamZ),
+                Out.CamWorldPosCm.Z < MaxAllowedUnderpassCamZ);
+            TestFalse(TEXT("Upstream Serraglio rig excluded under Sopraelevata"),
+                Out.ActiveRigId == FName(TEXT("MNZ_11_SerraglioApproach")));
+            TestFalse(TEXT("Downstream Ascari Entry rig excluded under Sopraelevata"),
+                Out.ActiveRigId == FName(TEXT("MNZ_13_AscariEntry")));
+            TestFalse(TEXT("Downstream Ascari Crane excluded under Sopraelevata"),
+                Out.ActiveRigId == FName(TEXT("MNZ_14_VarianteAscari")));
+            TestFalse(TEXT("Sightline clear of Sopraelevata solid deck slab"),
+                FTourTvDirector::DoesSegmentIntersectOverheadStructure(
+                    Viaduct, Out.CamWorldPosCm, In.Focus.WorldPosCm + FVector(0.0, 0.0, 115.0)));
+            if (Out.ActiveRigId == FName(TEXT("MNZ_12_SerraglioPortal")))
+            {
+                bSawPortalRig = true;
+            }
+        }
+    }
+    TestTrue(TEXT("MNZ_12_SerraglioPortal activated early before Sopraelevata at 317 kph"), bPortalActiveBeforeBridge);
+    TestTrue(TEXT("MNZ_12_SerraglioPortal active through Sopraelevata viaduct"), bSawPortalRig);
+
+    // Direct overhead soffit clamp & deck intersection verification (TV Director + Chase Camera).
+    const FVector UnderCarCm = Monza->TransformAtStationCm(SopraelevataCenterM * 100.0, 0.0, 115.0).GetLocation();
+    const FVector AboveViaductCamCm(UnderCarCm.X, UnderCarCm.Y, Viaduct.SoffitZCm + 400.0);
+    TestTrue(TEXT("Overhead deck guard detects sightline through Sopraelevata deck"),
+        FTourTvDirector::DoesSegmentIntersectOverheadStructure(Viaduct, AboveViaductCamCm, UnderCarCm));
+
+    FVector ClampedTvCam = AboveViaductCamCm;
+    TestTrue(TEXT("TV Director overhead soffit clamp engages inside Sopraelevata AABB"),
+        FTourTvDirector::ClampCameraUnderOverheadSoffit(Viaduct, SopraelevataCenterM, ClampedTvCam, 45.0, Monza->LengthCm * 0.01));
+    TestNearlyEqual(TEXT("TV clamped Z = SoffitZ - 45 cm"), ClampedTvCam.Z, Viaduct.SoffitZCm - 45.0, 1.e-3);
+
+    FVector ClampedChaseCam = AboveViaductCamCm;
+    TestTrue(TEXT("Chase camera overhead soffit clamp engages inside Sopraelevata AABB"),
+        FTourChaseCamera::ClampOverheadStructureCeiling(Viaduct, SopraelevataCenterM, ClampedChaseCam, Monza->LengthCm * 0.01));
+    TestNearlyEqual(TEXT("Chase clamped Z = SoffitZ - 45 cm"), ClampedChaseCam.Z, Viaduct.SoffitZCm - 45.0, 1.e-3);
+
+    // 3. Curva Grande & Lesmo parkland canopy safety: ALL rigs active in forest corridors stay <= 5.5 m!
+    FTourTvDirector CanopyDir;
+    CanopyDir.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::MonzaGP, Monza);
+    for (double S = 0.0; S < Monza->LengthCm * 0.01; S += 4.4)
+    {
+        FTourTvDirectorInput In;
+        In.Dt = 0.05;
+        In.Focus = MakeCarOnSurvey(*Monza, 0, S, 0.0, 88.0);
+        const FTourTvDirectorOutput Out = CanopyDir.Update(In);
+        TestTrue(TEXT("Monza full-lap step valid"), Out.bValid);
+
+        const bool bInCurvaGrandeForest = (S >= 690.0 && S <= 1450.0);
+        const bool bInLesmoForest = (S >= 2050.0 && S <= 2630.0);
+        if (bInCurvaGrandeForest || bInLesmoForest)
+        {
+            const FTourTvCameraRig& ActiveSpec = CanopyDir.GetRigs()[Out.ActiveRigIndex];
+            TestTrue(FString::Printf(TEXT("Parkland s=%.1fm rig %s H=%.1fm <= 5.5m (below canopy)"),
+                S, *ActiveSpec.RigId.ToString(), ActiveSpec.HeightAboveRoadM),
+                ActiveSpec.HeightAboveRoadM <= 5.5);
+        }
+    }
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// Test 13: MonzaHighSpeedPanAndZoom
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorMonzaHighSpeedPanZoomTest,
+    "UnrealTour.Camera.TvDirector.MonzaHighSpeedPanAndZoom",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorMonzaHighSpeedPanZoomTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Monza =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+    constexpr double Dt = 1.0 / 60.0;
+
+    // 1. 90 m/s (324 kph) telephoto pass-by on MNZ_03_RettifiloBraking (Anchor = 495 m):
+    //    verify angular-velocity feedforward + adaptive damping keeps car inside UV.X in [0.15, 0.85]
+    //    and relaxed 1.6 s FrontApproach pass-by cuts within <= 0.35 s after passing abeam!
+    {
+        FTourTvDirector Director;
+        Director.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::MonzaGP, Monza);
+        constexpr double SpeedMps = 90.0;
+
+        FTourTvDirectorInput PrimeIn;
+        PrimeIn.Dt = Dt;
+        PrimeIn.Focus = MakeCarOnSurvey(*Monza, 0, 290.0, 0.0, SpeedMps);
+        FTourTvDirectorOutput Out;
+        TestTrue(TEXT("Prime MNZ_03_RettifiloBraking"),
+            Director.ForceSelectRigById(FName(TEXT("MNZ_03_RettifiloBraking")), PrimeIn, Out));
+
+        double MinUvX = 1.0, MaxUvX = 0.0;
+        double PassedAbeamAtS = -1.0;
+        double CutAfterPassDelayS = -1.0;
+        double SimTimeS = 0.0;
+
+        for (double S = 291.5; S <= 550.0; S += SpeedMps * Dt)
+        {
+            SimTimeS += Dt;
+            FTourTvDirectorInput In;
+            In.Dt = Dt;
+            In.Focus = MakeCarOnSurvey(*Monza, 0, S, 0.0, SpeedMps);
+            Out = Director.Update(In);
+            TestTrue(TEXT("90 m/s pass-by output valid"), Out.bValid);
+
+            if (Out.ActiveRigId == FName(TEXT("MNZ_03_RettifiloBraking")))
+            {
+                const double DistM = FVector::Dist(Out.CamWorldPosCm, In.Focus.WorldPosCm) * 0.01;
+                if (DistM >= 16.0)
+                {
+                    FVector2D UV;
+                    const bool bInFront = FTourTvDirector::ProjectWorldPointToViewportUV(
+                        Out.CamWorldPosCm, Out.CamWorldRot, Out.HorizontalFovDeg,
+                        In.Focus.WorldPosCm + FVector(0.0, 0.0, 62.0), UV);
+                    TestTrue(TEXT("90 m/s car stays in front of telephoto lens"), bInFront);
+                    MinUvX = FMath::Min(MinUvX, UV.X);
+                    MaxUvX = FMath::Max(MaxUvX, UV.X);
+                }
+                if (S >= 495.0 && PassedAbeamAtS < 0.0)
+                {
+                    PassedAbeamAtS = SimTimeS;
+                }
+            }
+            else if (PassedAbeamAtS >= 0.0 && CutAfterPassDelayS < 0.0)
+            {
+                CutAfterPassDelayS = SimTimeS - PassedAbeamAtS;
+                break;
+            }
+        }
+
+        TestTrue(FString::Printf(TEXT("90 m/s telephoto tracking UV.X [%.3f, %.3f] inside [0.15, 0.85]"), MinUvX, MaxUvX),
+            MinUvX >= 0.15 && MaxUvX <= 0.85);
+        TestTrue(FString::Printf(TEXT("High-speed bFrontPassedBy cut within <= 0.35s after abeam (%.3fs)"), CutAfterPassDelayS),
+            CutAfterPassDelayS >= 0.0 && CutAfterPassDelayS <= 0.35);
+    }
+
+    // 2. Rettifilo 324 -> 65 kph heavy braking FOV smoothness (smooth d < 90 m pre-widening + <= 38 deg/s slew clamp).
+    {
+        FTourTvDirector Director;
+        Director.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::MonzaGP, Monza);
+        double S = 320.0;
+        double V = 90.0; // 324 kph
+
+        FTourTvDirectorInput PrimeIn;
+        PrimeIn.Dt = Dt;
+        PrimeIn.Focus = MakeCarOnSurvey(*Monza, 0, S, -1.5, V);
+        FTourTvDirectorOutput Out;
+        TestTrue(TEXT("Prime MNZ_03_RettifiloBraking for braking zoom test"),
+            Director.ForceSelectRigById(FName(TEXT("MNZ_03_RettifiloBraking")), PrimeIn, Out));
+
+        double PrevFov = Out.HorizontalFovDeg;
+        double MaxFovStepDeg = 0.0;
+        double FovAt80m = 0.0;
+        double FovAt45m = 0.0;
+
+        for (int32 Step = 0; Step < 210 && S <= 492.0; ++Step)
+        {
+            // Brake hard at -22 m/s^2 past s = 355 m down to 18 m/s (65 kph).
+            if (S >= 355.0)
+            {
+                V = FMath::Max(18.0, V - 22.0 * Dt);
+            }
+            S += V * Dt;
+
+            FTourTvDirectorInput In;
+            In.Dt = Dt;
+            In.Focus = MakeCarOnSurvey(*Monza, 0, S, -1.5, V);
+            // Trailing rival compresses from 22 m -> 9 m under braking to stress battle FOV transition!
+            const double RivalGapM = FMath::Clamp(9.0 + (V - 18.0) * 0.18, 8.5, 22.0);
+            In.Rivals.Add(MakeCarOnSurvey(*Monza, 1, S - RivalGapM, +1.8, V + 1.5, TourRace::ERacecraftState::Overtaking));
+
+            Out = Director.Update(In);
+            TestTrue(TEXT("Braking zoom step valid"), Out.bValid);
+            TestTrue(TEXT("Braking FOV bounded in [24, 60]"),
+                Out.HorizontalFovDeg >= 24.0f && Out.HorizontalFovDeg <= 60.0f);
+
+            if (!Out.bCameraCutThisFrame)
+            {
+                MaxFovStepDeg = FMath::Max(MaxFovStepDeg, FMath::Abs(double(Out.HorizontalFovDeg) - PrevFov));
+            }
+            const double DistM = FVector::Dist(Out.CamWorldPosCm, In.Focus.WorldPosCm) * 0.01;
+            if (FovAt80m <= 0.0 && DistM <= 80.0) FovAt80m = Out.HorizontalFovDeg;
+            if (FovAt45m <= 0.0 && DistM <= 45.0) FovAt45m = Out.HorizontalFovDeg;
+            PrevFov = Out.HorizontalFovDeg;
+        }
+
+        TestTrue(FString::Printf(TEXT("Smooth FOV pre-widening engaged before 45m (80m=%.2f -> 45m=%.2f)"), FovAt80m, FovAt45m),
+            FovAt45m > FovAt80m + 1.5);
+        TestTrue(FString::Printf(TEXT("Max braking FOV step %.3f deg/frame <= 0.70 deg (<= 38 deg/s slew)"), MaxFovStepDeg),
+            MaxFovStepDeg <= 0.70);
+    }
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// Test 14: MonzaSlipstreamAutoBattle
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorMonzaSlipstreamAutoBattleTest,
+    "UnrealTour.Camera.TvDirector.MonzaSlipstreamAutoBattle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorMonzaSlipstreamAutoBattleTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Monza =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+    const double LenM = Monza->LengthCm * 0.01;
+    const FTourTvDirector::FTuning Tuning;
+
+    // 1. 90 m/s (324 kph) Monza slipstream battle at 45 m (0.50 s) gap must score >= 40 and unlock Drafting/Closing!
+    FTourTvCarSnapshot P1 = MakeCarOnSurvey(*Monza, 1, 4245.0, -1.0, 89.0, TourRace::ERacecraftState::Defending);
+    P1.Rank = 1;
+    FTourTvCarSnapshot P2 = MakeCarOnSurvey(*Monza, 2, 4200.0, -0.8, 92.5, TourRace::ERacecraftState::Drafting);
+    P2.Rank = 2;
+
+    const double LeadSlipHeat = FTourTvDirector::ComputePairBattleHeatScore(P1, P2, LenM, Tuning, &Monza.Get());
+    TestTrue(FString::Printf(TEXT("Monza 45m (0.5s) 90m/s P1/P2 slipstream heat %.1f >= 40.0"), LeadSlipHeat),
+        LeadSlipHeat >= 40.0);
+
+    FTourTvCarSnapshot MidA = P1; MidA.Rank = 6; MidA.RacecraftState = TourRace::ERacecraftState::FreeAir;
+    FTourTvCarSnapshot MidB = P2; MidB.Rank = 7; MidB.SpeedMps = 89.0; MidB.WorldVelMps = MidB.WorldForward * 89.0;
+    MidB.RacecraftState = TourRace::ERacecraftState::FreeAir;
+    const double BaseSlipHeat = FTourTvDirector::ComputePairBattleHeatScore(MidA, MidB, LenM, Tuning, &Monza.Get());
+    TestTrue(FString::Printf(TEXT("Monza 45m (0.5s) baseline slipstream heat %.1f >= 40.0"), BaseSlipHeat),
+        BaseSlipHeat >= 40.0);
+
+    // Verify Auto-Battle autonomously switches from isolated Car 0 onto the 45 m slipstream battle pair!
+    FTourTvDirector AbDir;
+    AbDir.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::MonzaGP, Monza);
+    AbDir.SetAutoBattleEnabled(true);
+    FTourTvCarSnapshot Isolated = MakeCarOnSurvey(*Monza, 0, 1200.0, 0.0, 85.0, TourRace::ERacecraftState::FreeAir);
+    Isolated.Rank = 5;
+    TArray<FTourTvCarSnapshot> SlipGrid = { Isolated, P1, P2 };
+    int32 FocusIdx = 0;
+    bool bSwitchedToSlipstream = false;
+    for (int32 Step = 0; Step < 70; ++Step) // 7.0 s (> 6.0 s MinDwellS)
+    {
+        const FTourTvAutoBattleDecision Dec = AbDir.EvaluateAutoBattle(0.10, FocusIdx, SlipGrid);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            FocusIdx = Dec.RecommendedFocusCarIndex;
+            bSwitchedToSlipstream = (FocusIdx == 1 || FocusIdx == 2);
+            break;
+        }
+    }
+    TestTrue(TEXT("Auto-Battle autonomously switched onto 45 m (0.5 s) Monza slipstream duel"), bSwitchedToSlipstream);
+
+    // 2. Speed-scaled braking lookahead (Clamp(90 * 2.2, 130, 210) = 198 m) rewards Rettifilo 180 m braking lunge!
+    FTourTvCarSnapshot BrakeA = MakeCarOnSurvey(*Monza, 0, 310.0, -1.2, 89.0, TourRace::ERacecraftState::Defending);
+    BrakeA.Rank = 6;
+    FTourTvCarSnapshot BrakeB = MakeCarOnSurvey(*Monza, 1, 294.0, +1.2, 92.0, TourRace::ERacecraftState::Overtaking);
+    BrakeB.Rank = 7;
+    // Compare against identical pair mid-straight (s = 4100 m, ~595 m before Parabolica -> no brake-zone bonus).
+    FTourTvCarSnapshot MidStrA = MakeCarOnSurvey(*Monza, 0, 4100.0, -1.2, 89.0, TourRace::ERacecraftState::Defending);
+    MidStrA.Rank = 6;
+    FTourTvCarSnapshot MidStrB = MakeCarOnSurvey(*Monza, 1, 4084.0, +1.2, 92.0, TourRace::ERacecraftState::Overtaking);
+    MidStrB.Rank = 7;
+    const double BrakingZoneHeat = FTourTvDirector::ComputePairBattleHeatScore(BrakeA, BrakeB, LenM, Tuning, &Monza.Get());
+    const double MidStraightHeat = FTourTvDirector::ComputePairBattleHeatScore(MidStrA, MidStrB, LenM, Tuning, &Monza.Get());
+    TestTrue(FString::Printf(TEXT("180m Rettifilo braking lunge heat (%.1f) > mid-straight heat (%.1f) via speed-scaled lookahead"),
+        BrakingZoneHeat, MidStraightHeat),
+        BrakingZoneHeat > MidStraightHeat + 5.0);
+
+    // 3. Chicane 4-car accordion anti-jitter: 0.6 s secondary-rival lock + -3.0 m hysteresis prevents rapid flips!
+    FTourTvDirector PackDir;
+    PackDir.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::MonzaGP, Monza);
+    constexpr double Dt = 1.0 / 60.0;
+    int32 RivalSwitches = 0;
+    int32 PrevRival = INDEX_NONE;
+    FTourTvDirectorOutput LastPackOut;
+
+    for (int32 Step = 0; Step < 30; ++Step) // 0.50 s (< 0.60 s lock!) with oscillating 8-10 m gaps among 3 rivals
+    {
+        const double Osc = (Step % 4 < 2) ? +1.2 : -1.2;
+        FTourTvDirectorInput In;
+        In.Dt = Dt;
+        In.Focus = MakeCarOnSurvey(*Monza, 0, 515.0 + double(Step) * 0.30, -1.5, 19.0, TourRace::ERacecraftState::SideBySide);
+        In.Rivals.Add(MakeCarOnSurvey(*Monza, 1, 507.0 + double(Step) * 0.30 + Osc, +1.8, 19.0, TourRace::ERacecraftState::Overtaking));
+        In.Rivals.Add(MakeCarOnSurvey(*Monza, 2, 506.6 + double(Step) * 0.30 - Osc, -2.0, 19.0, TourRace::ERacecraftState::Overtaking));
+        In.Rivals.Add(MakeCarOnSurvey(*Monza, 3, 503.0 + double(Step) * 0.30, +0.5, 19.5, TourRace::ERacecraftState::Drafting));
+
+        LastPackOut = PackDir.Update(In);
+        TestTrue(TEXT("Rettifilo pack output valid"), LastPackOut.bValid);
+        if (PrevRival != INDEX_NONE && LastPackOut.BattleRivalCarIndex != PrevRival)
+        {
+            ++RivalSwitches;
+        }
+        PrevRival = LastPackOut.BattleRivalCarIndex;
+    }
+    TestEqual(TEXT("Zero secondary-rival accordion jitter flips during 0.50s chicane oscillation"), RivalSwitches, 0);
+    TestTrue(TEXT("Rettifilo pack battle framing active"), LastPackOut.bTwoCarBattleActive);
+
     return true;
 }
 

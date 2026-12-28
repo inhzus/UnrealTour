@@ -462,6 +462,51 @@ struct FTourChaseCamera
         return false;
     }
 
+    // Pure zero-raycast ceiling clamp protecting chase & free-orbit cameras beneath non-drivable
+    // overhead structures (e.g. Monza historic Sopraelevata viaduct where Crossover.bActive == false).
+    static bool ClampOverheadStructureCeiling(
+        const TourCircuit::FOverheadStructureZone& Zone,
+        double CarStationM,
+        FVector& InOutCamPosCm,
+        double TrackLenM = 0.0)
+    {
+        if (!Zone.AabbCm.IsValid)
+        {
+            return false;
+        }
+        bool bNearCorridor = false;
+        if (TrackLenM > 1.0)
+        {
+            const double MidM = 0.5 * (Zone.StartM + Zone.EndM);
+            const double HalfSpanM = 0.5 * FMath::Abs(Zone.EndM - Zone.StartM) + UnderpassApproachMarginM;
+            double Delta = FMath::Fmod(CarStationM - MidM, TrackLenM);
+            if (Delta > 0.5 * TrackLenM) Delta -= TrackLenM;
+            if (Delta < -0.5 * TrackLenM) Delta += TrackLenM;
+            bNearCorridor = (FMath::Abs(Delta) <= HalfSpanM);
+        }
+        else
+        {
+            bNearCorridor = (CarStationM >= Zone.StartM - UnderpassApproachMarginM
+                && CarStationM <= Zone.EndM + UnderpassApproachMarginM);
+        }
+        if (!bNearCorridor)
+        {
+            return false;
+        }
+        if (InOutCamPosCm.X < Zone.AabbCm.Min.X || InOutCamPosCm.X > Zone.AabbCm.Max.X ||
+            InOutCamPosCm.Y < Zone.AabbCm.Min.Y || InOutCamPosCm.Y > Zone.AabbCm.Max.Y)
+        {
+            return false;
+        }
+        const double MaxCamZCm = Zone.SoffitZCm - UnderpassSoffitMarginCm;
+        if (InOutCamPosCm.Z > MaxCamZCm)
+        {
+            InOutCamPosCm.Z = MaxCamZCm;
+            return true;
+        }
+        return false;
+    }
+
 private:
     struct FSpring
     {

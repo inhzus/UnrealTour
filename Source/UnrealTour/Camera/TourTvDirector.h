@@ -170,6 +170,7 @@ public:
         float GlobalSoloMaxFovDeg = 58.0f;        // Solo wide ceiling (deg HFOV)
         float GlobalBattleMaxFovDeg = 60.0f;      // 2-car battle expansion ceiling (deg HFOV)
         double ZoomSpringOmegaRadS = 4.5;         // Critically damped zoom servo frequency (rad/s)
+        double MaxZoomSlewDegPerS = 38.0;         // Max zoom slew rate clamp (deg/s) eliminating braking FOV whiplash
         double TargetCarScreenFrac = 0.23;        // Target vertical car fill fraction [0.18..0.30]
         double ReferenceAspectRatio = 16.0 / 9.0; // 16:9 MaintainYFOV projection reference
 
@@ -179,11 +180,14 @@ public:
         double BattleFallTauS = 0.55;             // Smooth battle framing release time constant (s)
         double BattleFocusWeight = 0.60;          // 60% focus car / 40% rival weighted aim
         double BattleRivalWeight = 0.40;
+        double BattleRivalMinLockS = 0.60;        // Minimum secondary-rival lock preventing chicane accordion jitter (s)
+        double BattleRivalStickinessM = 3.0;      // Hysteresis bonus favoring current secondary battle rival (m)
         double BattleMarginFrac = 0.14;           // Guaranteed 14% side margins ([14%, 86%] safe band)
         double BattleCarRadiusM = 2.60;           // Bounding sphere radius per car for framing math (m)
 
-        double MaxLeadDistM = 8.0;                // Maximum velocity lead-space ahead of car (m)
+        double MaxLeadDistM = 8.0;                // Baseline velocity lead-space cap (m; scales up to 14 m at 315+ kph)
         double BridgeEarlyCutLeadS = 0.30;        // Analytical early-cut lookahead before underpass (s)
+        double BridgeEarlyCutMinDistM = 60.0;     // High-speed bridge early-cut distance floor (m)
         double OverpassSoffitMarginCm = 45.0;     // Ceiling clearance below bridge soffit (cm)
 
         // Telephoto broadcast mic distance compression constants (RFC Section 4.2).
@@ -284,11 +288,21 @@ public:
         const TourCircuit::FCrossoverZone& Crossover,
         const FVector& SegmentACm,
         const FVector& SegmentBCm);
+    static bool DoesSegmentIntersectOverheadStructure(
+        const TourCircuit::FOverheadStructureZone& Zone,
+        const FVector& SegmentACm,
+        const FVector& SegmentBCm);
     static bool ClampCameraUnderBridgeSoffit(
         const TourCircuit::FCrossoverZone& Crossover,
         double FocusStationM,
         FVector& InOutCamPosCm,
         double MarginCm = 45.0);
+    static bool ClampCameraUnderOverheadSoffit(
+        const TourCircuit::FOverheadStructureZone& Zone,
+        double FocusStationM,
+        FVector& InOutCamPosCm,
+        double MarginCm = 45.0,
+        double TrackLenM = 0.0);
     static double CompressBroadcastAudioDistanceM(double RawDistM);
 
     // Geometry projection helpers for verification & framing tests (16:9 MaintainYFOV).
@@ -361,6 +375,7 @@ private:
     FCritSpring ZoomFovSpring;
     double BattleBlend = 0.0;
     int32 ActiveBattleRivalIndex = INDEX_NONE;
+    double BattleRivalLockRemainingS = 0.0;
     bool bBattleLatched = false;
 
     // Wave 2 Auto-Battle Director & zero-allocation Replay snapshot state.
@@ -388,7 +403,8 @@ private:
         bool bBattleNearby,
         bool bStandingStartHold,
         bool bIsCurrentRig,
-        double TrackLenM) const;
+        double TrackLenM,
+        bool bEmergencyOcclusion = false) const;
     int32 SelectBestRig(
         const FTourTvDirectorInput& In,
         bool bBattleNearby,

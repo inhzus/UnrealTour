@@ -114,6 +114,7 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     if (!bPhoto && !bInspect && IsTvBroadcastCameraActive())
     {
         FTourTvDirectorOutput TvOut = TvDirector.GetLastOutput();
+        bool bFreshFallbackUpdate = false;
         if (!TvOut.bValid)
         {
             const ATourDriver* Focus = GetFocusedCar();
@@ -132,11 +133,16 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             TvIn.Focus.RacecraftState = Focus->CurrentRacecraftState;
             TvIn.bStandingStartHold = IsStartHoldActive();
             TvOut = TvDirector.Update(TvIn);
+            bFreshFallbackUpdate = true;
         }
         if (TvOut.bValid)
         {
             if (TvOut.bCameraCutThisFrame)
             {
+                if (bFreshFallbackUpdate)
+                {
+                    ++TvCameraCutId;
+                }
                 if (APlayerController* PC = Cast<APlayerController>(GetController()))
                 {
                     if (PC->PlayerCameraManager)
@@ -169,10 +175,18 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             Chase.ReapplySettingsOffsets(Settings.HeightOffsetCm, Settings.FovOffsetDeg);
         }
         FVector CamWorldPos = Focus->GetActorLocation() + Heading.RotateVector(Chase.Offset);
-        if (Route.Survey.IsValid() && Route.Survey->Crossover.bActive)
+        if (Route.Survey.IsValid())
         {
             const double FocusStationM = Focus->Lap.Previous * 0.01;
-            FTourChaseCamera::ClampBridgeSoffitCeiling(Route.Survey->Crossover, FocusStationM, CamWorldPos);
+            const double TrackLenM = Route.Survey->LengthCm * 0.01;
+            if (Route.Survey->Crossover.bActive)
+            {
+                FTourChaseCamera::ClampBridgeSoffitCeiling(Route.Survey->Crossover, FocusStationM, CamWorldPos);
+            }
+            for (const TourCircuit::FOverheadStructureZone& Zone : Route.Survey->OverheadStructures)
+            {
+                FTourChaseCamera::ClampOverheadStructureCeiling(Zone, FocusStationM, CamWorldPos, TrackLenM);
+            }
         }
         Camera->SetWorldLocationAndRotation(CamWorldPos, Heading + Chase.Aim);
         Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov), 35.f, 110.f));
@@ -215,6 +229,7 @@ void ATourDriver::SetTvBroadcastCameraActive(bool bActive)
     {
         TvDirector.OnFocusCarChanged();
         TvAudioCutEnvelopeTimerS = 0.025;
+        ++TvCameraCutId;
     }
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
     {
@@ -448,6 +463,7 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
             TvLosCheckAccumS = 0.0;
             bTvLastLosOccluded = false;
             TvAudioCutEnvelopeTimerS = 0.025;
+            ++TvCameraCutId;
             if (PC && PC->PlayerCameraManager)
             {
                 PC->PlayerCameraManager->SetGameCameraCutThisFrame();

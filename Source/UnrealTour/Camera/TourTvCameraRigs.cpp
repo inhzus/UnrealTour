@@ -1,4 +1,5 @@
 #include "TourTvCameraRigs.h"
+#include "../Track/MonzaSurveyMeta.h"
 
 namespace TourTvCameraRigs
 {
@@ -259,6 +260,78 @@ namespace
 
         return Rigs;
     }
+
+    // 17 curated FIA broadcast rigs for Autodromo Nazionale Monza (5793 m, 11 turns, clockwise).
+    // Aligned to frozen Wave 1 MonzaSurveyMeta.h stations:
+    //   - 1.12 km Main Straight split into 3 relays (MNZ_01_StartFinish, MNZ_02_PitExitSweep, MNZ_03_RettifiloBraking)
+    //   - 4 verified bIsBackupSafe cranes placed strictly inside Wave 1's 4 forest-free infield pockets (R = 45 m)
+    //   - ALL Curva Grande / Lesmo / Serraglio parkland rigs kept strictly below canopy (H <= 5.5 m)
+    //   - Dedicated low Sopraelevata viaduct portal rig MNZ_12_SerraglioPortal (H = 2.8 m, Priority = 1.30)
+    //     with upstream/downstream bridge exclusion covering SopraelevataStartM..EndM (3288..3332 m)
+    //   - ALL 17 HudZoneLabel strings strictly 100% ASCII uppercase English, <= 16 chars, 0 CJK
+    TArray<FTourTvCameraRig> BuildMonzaRigs()
+    {
+        using namespace TourCircuit::MonzaMeta;
+        const double BridgeExclStartM = SopraelevataStartM - 13.0; // 3275.0 m
+        const double BridgeExclEndM   = SopraelevataEndM + 23.0;   // 3355.0 m
+
+        TArray<FTourTvCameraRig> Rigs;
+        Rigs.Reserve(17);
+
+        // 1. Main Straight S/F Relay (below 7.55 m start gantry, clear of -42 m MainGrandstand & +32 m PitBuilding)
+        Rigs.Add(MakeRig(TEXT("MNZ_01_StartFinish"), TEXT("MAIN STRAIGHT"),
+            ETourTvShotType::FrontApproach, 5260.0, 120.0, 5750.0, 95.0, -14.5, 5.0, 24.f, 44.f, 680.0, 1.20f));
+        // 2. Main Straight Pit Exit Sweep (mid-straight relay preventing single-rig dot distance)
+        Rigs.Add(MakeRig(TEXT("MNZ_02_PitExitSweep"), TEXT("PIT EXIT"),
+            ETourTvShotType::RearReceding, 60.0, 340.0, 200.0, 140.0, +13.5, 2.8, 26.f, 52.f, 280.0, 1.05f));
+        // 3. Rettifilo 340 -> 65 kph Heavy Braking Entry (clear of -46 m corner stand)
+        Rigs.Add(MakeRig(TEXT("MNZ_03_RettifiloBraking"), TEXT("RETTIFILO ENTRY"),
+            ETourTvShotType::FrontApproach, 270.0, 515.0, 430.0, 495.0, -15.5, 5.2, 24.f, 44.f, 300.0, 1.20f));
+        // 4. Prima Variante / Rettifilo Infield Backup Crane (strictly inside CranePockets[0], DistToCenter = 35 m < 45 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_04_PrimaVariante"), TEXT("RETTIFILO"),
+            ETourTvShotType::ElevatedSweep, 465.0, 670.0, 540.0, CranePockets[0].AnchorStationM, +95.0, 36.0, 24.f, 46.f, 360.0, 1.15f, -1.0, -1.0, true));
+        // 5. Curva Grande Entry (under-canopy low kerb impact shot, H = 1.8 m <= 5.5 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_05_CurvaGrandeEntry"), TEXT("CURVA GRANDE"),
+            ETourTvShotType::LowKerb, 615.0, 1080.0, 880.0, 860.0, -13.5, 1.8, 42.f, 56.f, 320.0, 1.05f));
+        // 6. Curva Grande Exit (under-canopy receding sweep, H = 3.2 m <= 5.5 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_06_CurvaGrandeExit"), TEXT("CURVA GRANDE"),
+            ETourTvShotType::RearReceding, 1010.0, 1460.0, 1230.0, 1130.0, +13.5, 3.2, 26.f, 52.f, 390.0, 1.05f));
+        // 7. Variante della Roggia Braking Approach (under-canopy telephoto, H = 4.8 m <= 5.5 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_07_RoggiaEntry"), TEXT("ROGGIA ENTRY"),
+            ETourTvShotType::FrontApproach, 1380.0, 1725.0, 1600.0, 1705.0, -14.5, 4.8, 24.f, 46.f, 400.0, 1.15f));
+        // 8. Variante della Roggia Infield Backup Crane (strictly inside CranePockets[1], DistToCenter = 35 m < 45 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_08_VarianteRoggia"), TEXT("ROGGIA"),
+            ETourTvShotType::ElevatedSweep, 1660.0, 2040.0, 1765.0, CranePockets[1].AnchorStationM, +90.0, 36.0, 24.f, 46.f, 360.0, 1.15f, -1.0, -1.0, true));
+        // 9. Curva di Lesmo 1 (wooded corner strictly below canopy, H = 4.2 m <= 5.5 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_09_Lesmo1"), TEXT("LESMO 1"),
+            ETourTvShotType::ApexPan, 1970.0, 2310.0, 2175.0, 2165.0, -15.0, 4.2, 30.f, 48.f, 280.0, 1.15f));
+        // 10. Curva di Lesmo 2 (classic low kerb exit shot, strictly below canopy, H = 1.9 m <= 5.5 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_10_Lesmo2"), TEXT("LESMO 2"),
+            ETourTvShotType::LowKerb, 2250.0, 2640.0, 2456.0, 2450.0, +13.5, 1.9, 42.f, 56.f, 280.0, 1.10f));
+        // 11. Curva del Serraglio Approach (under-canopy receding sweep; excludes Sopraelevata bridge)
+        Rigs.Add(MakeRig(TEXT("MNZ_11_SerraglioApproach"), TEXT("SERRAGLIO"),
+            ETourTvShotType::RearReceding, 2580.0, 3260.0, 2920.0, 2740.0, -14.0, 3.4, 26.f, 52.f, 600.0, 1.05f, BridgeExclStartM, BridgeExclEndM));
+        // 12. Sopraelevata Historic Oval Bridge Portal (dedicated low portal rig H = 2.8 m << 6.8 m soffit, Priority = 1.30)
+        Rigs.Add(MakeRig(TEXT("MNZ_12_SerraglioPortal"), TEXT("OVAL BRIDGE"),
+            ETourTvShotType::FrontApproach, 3190.0, 3475.0, SopraelevataCenterM, 3368.0, +11.0, 2.8, 26.f, 50.f, 260.0, 1.30f));
+        // 13. Variante Ascari Entry (apex pan downstream of bridge; excludes Sopraelevata bridge)
+        Rigs.Add(MakeRig(TEXT("MNZ_13_AscariEntry"), TEXT("ASCARI ENTRY"),
+            ETourTvShotType::ApexPan, 3420.0, 3640.0, 3520.0, 3520.0, -15.0, 4.5, 30.f, 48.f, 260.0, 1.10f, BridgeExclStartM, BridgeExclEndM));
+        // 14. Variante Ascari Infield Backup Crane (strictly inside CranePockets[2], DistToCenter = 35 m < 45 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_14_VarianteAscari"), TEXT("ASCARI"),
+            ETourTvShotType::ElevatedSweep, 3580.0, 3980.0, 3690.0, CranePockets[2].AnchorStationM, -90.0, 36.0, 24.f, 46.f, 420.0, 1.20f, BridgeExclStartM, BridgeExclEndM, true));
+        // 15. Back Straight Slipstream Telephoto (330+ kph approach to Parabolica)
+        Rigs.Add(MakeRig(TEXT("MNZ_15_BackStraight"), TEXT("BACK STRAIGHT"),
+            ETourTvShotType::FrontApproach, 3910.0, 4560.0, 4340.0, 4480.0, +15.5, 5.4, 24.f, 44.f, 640.0, 1.15f));
+        // 16. Curva Alboreto / Parabolica Apex Pan (clear of -58 m outer grandstands)
+        Rigs.Add(MakeRig(TEXT("MNZ_16_ParabolicaApex"), TEXT("PARABOLICA"),
+            ETourTvShotType::ApexPan, 4490.0, 4920.0, 4740.0, 4740.0, -16.5, 5.0, 30.f, 48.f, 340.0, 1.15f));
+        // 17. Curva Alboreto Exit Infield Backup Crane (strictly inside CranePockets[3], DistToCenter = 38.1 m < 45 m)
+        Rigs.Add(MakeRig(TEXT("MNZ_17_AlboretoExit"), TEXT("ALBORETO EXIT"),
+            ETourTvShotType::ElevatedSweep, 4850.0, 5330.0, 5060.0, 4862.0, +106.0, 36.0, 24.f, 46.f, 460.0, 1.20f, -1.0, -1.0, true));
+
+        return Rigs;
+    }
 }
 
 TArray<FTourTvCameraRig> GetCuratedRigs(TourTrackRegistry::ETourCircuitId CircuitId)
@@ -271,6 +344,8 @@ TArray<FTourTvCameraRig> GetCuratedRigs(TourTrackRegistry::ETourCircuitId Circui
         return BuildSpaRigs();
     case TourTrackRegistry::ETourCircuitId::SuzukaGP:
         return BuildSuzukaRigs();
+    case TourTrackRegistry::ETourCircuitId::MonzaGP:
+        return BuildMonzaRigs();
     default:
         return {};
     }

@@ -120,7 +120,8 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         else
         {
             const FString Prefix = (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-                ? FString(TEXT("spa")) : TrackSlug;
+                ? FString(TEXT("spa"))
+                : ((CurTrackId == TourTrackRegistry::ETourCircuitId::MonzaGP) ? FString(TEXT("monza")) : TrackSlug);
             if (GantryStage == 0 && SeqT >= 9.4)
             {
                 CaptureGantryShot(FString::Printf(TEXT("05-%s-red5.png"), *Prefix));
@@ -872,24 +873,31 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         }
 
         const TourTrackRegistry::ETourCircuitId CurTrackId = ActiveTrackId();
-        FTvShotSpec Shots[2];
+        TArray<FTvShotSpec, TInlineAllocator<4>> Shots;
         if (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
         {
-            Shots[0] = { TEXT("03_spa_eau_rouge_approach.png"), 755.0, 195.0, 0.85 };
-            Shots[1] = { TEXT("04_spa_raidillon_elevated.png"), 925.0, 185.0, 0.90 };
+            Shots.Add({ TEXT("03_spa_eau_rouge_approach.png"), 755.0, 195.0, 0.85 });
+            Shots.Add({ TEXT("04_spa_raidillon_elevated.png"), 925.0, 185.0, 0.90 });
         }
         else if (CurTrackId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
         {
-            Shots[0] = { TEXT("05_suzuka_underpass_portal.png"), 2265.0, 155.0, 0.95 };
-            Shots[1] = { TEXT("06_suzuka_crossover_130r.png"),   4645.0, 210.0, 0.90 };
+            Shots.Add({ TEXT("05_suzuka_underpass_portal.png"), 2265.0, 155.0, 0.95 });
+            Shots.Add({ TEXT("06_suzuka_crossover_130r.png"),   4645.0, 210.0, 0.90 });
+        }
+        else if (CurTrackId == TourTrackRegistry::ETourCircuitId::MonzaGP)
+        {
+            Shots.Add({ TEXT("monza_tv_rettifilo_pack.png"),       415.0, 250.0, 0.85 });
+            Shots.Add({ TEXT("monza_tv_serraglio_portal.png"),    3235.0, 265.0, 0.90 });
+            Shots.Add({ TEXT("monza_tv_curva_grande_canopy.png"),  795.0, 245.0, 0.95 });
         }
         else
         {
-            Shots[0] = { TEXT("01_silverstone_front_approach.png"), 40.0,   205.0, 1.00 };
-            Shots[1] = { TEXT("02_silverstone_becketts_sweep.png"), 3665.0, 175.0, 0.95 };
+            Shots.Add({ TEXT("01_silverstone_front_approach.png"), 40.0,   205.0, 1.00 });
+            Shots.Add({ TEXT("02_silverstone_becketts_sweep.png"), 3665.0, 175.0, 0.95 });
         }
 
-        if (TvShotStage < 2 && !bTvStagePlaced && Route.Survey.IsValid())
+        const int32 NumShots = Shots.Num();
+        if (TvShotStage < NumShots && !bTvStagePlaced && Route.Survey.IsValid())
         {
             bTvStagePlaced = true;
             bTvShotRequested = false;
@@ -936,7 +944,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             }
         }
 
-        if (TvShotStage < 2)
+        if (TvShotStage < NumShots)
         {
             const FTvShotSpec& Spec = Shots[TvShotStage];
             const double Elapsed = Time - TvStageStartTime;
@@ -967,7 +975,7 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
                 ++TvShotStage;
                 bTvStagePlaced = false;
                 bTvShotRequested = false;
-                if (TvShotStage >= 2)
+                if (TvShotStage >= NumShots)
                 {
                     FPlatformMisc::RequestExit(false);
                     return true;
@@ -1029,12 +1037,29 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
                 Target->Speed = SpeedKph;
             };
 
-            // Silverstone: clean high-speed Hangar Straight -> Stowe entry battle;
-            // Spa: clean high-speed Eau Rouge -> Raidillon climbing pack battle (zero tangle).
-            const bool bIsSpa = (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
-            const double BattleBaseM = bIsSpa ? 795.0 : 4660.0;
-            const double BattleSpeedKph = bIsSpa ? 165.0 : 155.0;
-            const double IsolatedLeadM = BattleBaseM + 520.0; // > 45 m break-apart so Car 0 is in stagnant free air
+            // Circuit-specific clean high-speed battle zones (zero tangle, never falling back to Silverstone on Monza!):
+            //   Silverstone : Hangar Straight -> Stowe entry
+            //   Spa         : Eau Rouge -> Raidillon climbing pack battle
+            //   Suzuka      : Back Straight -> 130R approach
+            //   Monza       : Back Straight -> Parabolica high-speed slipstream battle
+            double BattleBaseM = 4660.0;
+            double BattleSpeedKph = 155.0;
+            if (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+            {
+                BattleBaseM = 795.0;
+                BattleSpeedKph = 165.0;
+            }
+            else if (CurTrackId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+            {
+                BattleBaseM = 4280.0;
+                BattleSpeedKph = 195.0;
+            }
+            else if (CurTrackId == TourTrackRegistry::ETourCircuitId::MonzaGP)
+            {
+                BattleBaseM = 4080.0;
+                BattleSpeedKph = 260.0;
+            }
+            const double IsolatedLeadM = BattleBaseM + 580.0; // > 45 m break-apart so Car 0 is in stagnant free air
 
             // Start focused on isolated Car 0 so Auto-Battle MUST autonomously switch to the battle pack!
             SetFocusCar(0, /*bManualOverride=*/false);

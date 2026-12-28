@@ -97,9 +97,21 @@ void FTourTvDirector::ConfigureForCircuit(
         }
         else
         {
-            // Append 4-6 procedural high-visibility bIsBackupSafe sweep rigs for guaranteed occlusion escape.
-            TArray<FTourTvCameraRig> Backups = GenerateBackupSafeRigs(*Survey);
-            Combined.Append(MoveTemp(Backups));
+            // Only append procedural H = 17.5 m PROC_BACKUP rigs when curated rigs do not already supply
+            // >= 4 verified bIsBackupSafe cranes (prevents blind canopy injection on Monza's Parco di Monza!).
+            int32 CuratedBackupCount = 0;
+            for (const FTourTvCameraRig& R : Combined)
+            {
+                if (R.bIsBackupSafe)
+                {
+                    ++CuratedBackupCount;
+                }
+            }
+            if (CuratedBackupCount < 4)
+            {
+                TArray<FTourTvCameraRig> Backups = GenerateBackupSafeRigs(*Survey);
+                Combined.Append(MoveTemp(Backups));
+            }
         }
     }
     BuildResolvedRigs(Combined);
@@ -130,6 +142,7 @@ void FTourTvDirector::Reset()
     ZoomFovSpring.Snap(42.0);
     BattleBlend = 0.0;
     ActiveBattleRivalIndex = INDEX_NONE;
+    BattleRivalLockRemainingS = 0.0;
     bBattleLatched = false;
     bAutoBattleEnabled = false;
     FocusCarDwellS = 0.0;
@@ -260,9 +273,15 @@ double FTourTvDirector::ComputePairBattleHeatScore(
     const double Dist3DM = FVector::Dist(CarA.WorldPosCm, CarB.WorldPosCm) * 0.01;
     if (!FMath::IsFinite(Dist3DM)) return 0.0;
 
-    const double EffGapM = FMath::Min(LongGapM, Dist3DM);
+    double EffGapM = FMath::Min(LongGapM, Dist3DM);
     const double MeanSpeedMps = 0.5 * (FMath::Max(0.0, CarA.SpeedMps) + FMath::Max(0.0, CarB.SpeedMps));
     const double TimeGapS = LongGapM / FMath::Max(MeanSpeedMps, 15.0);
+
+    // High-speed slipstream battle equivalence (Monza 315+ kph: 0.5 s tow = 45 m -> 19 m effective gap).
+    if (MeanSpeedMps >= 60.0 && TimeGapS <= 0.75)
+    {
+        EffGapM = FMath::Min(EffGapM, TimeGapS * 38.0);
+    }
 
     if (EffGapM >= InTuning.BattleZeroGapM && TimeGapS >= 1.35)
     {
@@ -339,9 +358,10 @@ double FTourTvDirector::ComputePairBattleHeatScore(
         ActionBonus += StateBonus;
     }
 
-    // Brake-zone lunge bonus when approaching a tight overtaking corner (< 95 m radius) within 130 m ahead.
+    // Brake-zone lunge bonus when approaching a tight overtaking corner (< 95 m radius) within speed-scaled braking distance ahead.
     if (InSurvey != nullptr && EffGapM <= 20.0 && ClosingMps >= 1.2)
     {
+        const double BrakeLookaheadM = FMath::Clamp(MeanSpeedMps * 2.2, 130.0, 210.0);
         const double PairStationM = TourTvDirectorInternal::WrapStationM(
             CarA.StationM + 0.5 * SignedDeltaM, TrackLenM);
         for (const TourCircuit::FBendSpec& Bend : InSurvey->Bends)
@@ -349,7 +369,7 @@ double FTourTvDirector::ComputePairBattleHeatScore(
             if (Bend.MinRadiusM <= 1.0 || Bend.MinRadiusM > 95.0) continue;
             const double EntryM = Bend.EntryCm * 0.01;
             const double AheadM = TourTvDirectorInternal::CircularDeltaMStatic(PairStationM, EntryM, TrackLenM);
-            if (AheadM >= -15.0 && AheadM <= 130.0)
+            if (AheadM >= -15.0 && AheadM <= BrakeLookaheadM)
             {
                 ActionBonus += 8.0;
                 break;
@@ -705,13 +725,13 @@ void FTourTvDirector::BuildResolvedRigs(const TArray<FTourTvCameraRig>& InSpecs)
             FVector AnchorPos = RoadCenter + Right2D * LatCm;
             AnchorPos.Z = RoadEdgeZCm + Spec.HeightAboveRoadM * 100.0;
 
-            // Detect Suzuka underpass portal rigs vs above-ground hillside rigs.
+            // Detect Suzuka Figure-8 underpass portal rigs and non-drivable overhead bridge portal rigs (e.g. Monza Sopraelevata).
             bool bInUnderpassCorridor = false;
+            const double WrappedAnchorM = TourTvDirectorInternal::WrapStationM(Spec.AnchorStationM, TrackLenM);
             if (Survey->Crossover.bActive)
             {
                 const double UStart = Survey->Crossover.UnderpassStartM - 45.0;
                 const double UEnd = Survey->Crossover.UnderpassEndM + 45.0;
-                const double WrappedAnchorM = TourTvDirectorInternal::WrapStationM(Spec.AnchorStationM, TrackLenM);
                 bInUnderpassCorridor = (WrappedAnchorM >= UStart && WrappedAnchorM <= UEnd)
                     && (Spec.HeightAboveRoadM <= 4.0);
                 Resolved.bIsUnderpassRig = bInUnderpassCorridor;
@@ -724,17 +744,48 @@ void FTourTvDirector::BuildResolvedRigs(const TArray<FTourTvCameraRig>& InSpecs)
                     AnchorPos.Z = FMath::Min(AnchorPos.Z, MaxZ);
                 }
             }
+            for (const TourCircuit::FOverheadStructureZone& Zone : Survey->OverheadStructures)
+            {
+                const double ZoneMidM = 0.5 * (Zone.StartM + Zone.EndM);
+                const double HalfSpanM = 0.5 * FMath::Abs(Zone.EndM - Zone.StartM) + 45.0;
+                const bool bNearZone = FMath::Abs(TourTvDirectorInternal::CircularDeltaMStatic(WrappedAnchorM, ZoneMidM, TrackLenM)) <= HalfSpanM;
+                if (bNearZone && Spec.HeightAboveRoadM <= 4.0)
+                {
+                    bInUnderpassCorridor = true;
+                    Resolved.bIsUnderpassRig = true;
+                    if (Zone.AabbCm.IsValid
+                        && AnchorPos.X >= Zone.AabbCm.Min.X && AnchorPos.X <= Zone.AabbCm.Max.X
+                        && AnchorPos.Y >= Zone.AabbCm.Min.Y && AnchorPos.Y <= Zone.AabbCm.Max.Y)
+                    {
+                        const double MaxZ = Zone.SoffitZCm - Tuning.OverpassSoffitMarginCm;
+                        AnchorPos.Z = FMath::Min(AnchorPos.Z, MaxZ);
+                    }
+                }
+            }
 
-            // Ensure non-underpass rigs never spawn inside a sloped hillside on 3D circuits (Spa/Suzuka).
+            // Ensure non-underpass rigs never spawn inside a sloped hillside on 3D circuits (Spa/Suzuka/Monza).
             if (!bInUnderpassCorridor && Survey->ElevationFallback.IsValid())
             {
                 double TerrainM = 0.0;
                 if (Survey->ElevationFallback.SampleHeightM(AnchorPos.X, AnchorPos.Y, TerrainM))
                 {
-                    const bool bInsideCrossoverAabb = Survey->Crossover.bActive
+                    bool bInsideOverheadAabb = Survey->Crossover.bActive
                         && Survey->Crossover.AabbCm.bIsValid
                         && Survey->Crossover.AabbCm.IsInsideOrOn(FVector2D(AnchorPos.X, AnchorPos.Y));
-                    if (!bInsideCrossoverAabb)
+                    if (!bInsideOverheadAabb)
+                    {
+                        for (const TourCircuit::FOverheadStructureZone& Zone : Survey->OverheadStructures)
+                        {
+                            if (Zone.AabbCm.IsValid
+                                && AnchorPos.X >= Zone.AabbCm.Min.X && AnchorPos.X <= Zone.AabbCm.Max.X
+                                && AnchorPos.Y >= Zone.AabbCm.Min.Y && AnchorPos.Y <= Zone.AabbCm.Max.Y)
+                            {
+                                bInsideOverheadAabb = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!bInsideOverheadAabb)
                     {
                         const double MinGroundClearCm = (Spec.ShotType == ETourTvShotType::LowKerb) ? 140.0 : 250.0;
                         AnchorPos.Z = FMath::Max(AnchorPos.Z, TerrainM * 100.0 + MinGroundClearCm);
@@ -783,9 +834,17 @@ FVector FTourTvDirector::EvaluateRigPositionCm(int32 RigIdx, double ElapsedDrift
         }
     }
 
-    if (Survey.IsValid() && Survey->Crossover.bActive)
+    if (Survey.IsValid())
     {
-        ClampCameraUnderBridgeSoffit(Survey->Crossover, FocusStationM, PosCm, Tuning.OverpassSoffitMarginCm);
+        if (Survey->Crossover.bActive)
+        {
+            ClampCameraUnderBridgeSoffit(Survey->Crossover, FocusStationM, PosCm, Tuning.OverpassSoffitMarginCm);
+        }
+        const double TrackLenM = Survey->LengthCm * 0.01;
+        for (const TourCircuit::FOverheadStructureZone& Zone : Survey->OverheadStructures)
+        {
+            ClampCameraUnderOverheadSoffit(Zone, FocusStationM, PosCm, Tuning.OverpassSoffitMarginCm, TrackLenM);
+        }
     }
     return PosCm;
 }
@@ -864,6 +923,48 @@ bool FTourTvDirector::DoesSegmentIntersectCrossoverBridge(
     return TMax >= 0.0 && TMin <= 1.0;
 }
 
+bool FTourTvDirector::DoesSegmentIntersectOverheadStructure(
+    const TourCircuit::FOverheadStructureZone& Zone,
+    const FVector& SegmentACm,
+    const FVector& SegmentBCm)
+{
+    if (!Zone.AabbCm.IsValid)
+    {
+        return false;
+    }
+    // Solid overhead deck slab starts at SoffitZCm - 25 cm (leaving underpass airspace below soffit clear)
+    // and extends through deck thickness + bridge parapet walls.
+    const double SlabMinZ = Zone.SoffitZCm - 25.0;
+    const double SlabMaxZ = FMath::Max(
+        Zone.AabbCm.Max.Z,
+        Zone.SoffitZCm + FMath::Max(Zone.DeckThicknessCm, 90.0) + 150.0);
+    const FVector BoxMin(Zone.AabbCm.Min.X, Zone.AabbCm.Min.Y, SlabMinZ);
+    const FVector BoxMax(Zone.AabbCm.Max.X, Zone.AabbCm.Max.Y, SlabMaxZ);
+
+    const FVector D = SegmentBCm - SegmentACm;
+    double TMin = 0.0;
+    double TMax = 1.0;
+
+    auto ClipAxis = [&](double Origin, double Dir, double MinB, double MaxB) -> bool
+    {
+        if (FMath::Abs(Dir) < 1.e-6)
+        {
+            return (Origin >= MinB && Origin <= MaxB);
+        }
+        double T1 = (MinB - Origin) / Dir;
+        double T2 = (MaxB - Origin) / Dir;
+        if (T1 > T2) Swap(T1, T2);
+        TMin = FMath::Max(TMin, T1);
+        TMax = FMath::Min(TMax, T2);
+        return TMin <= TMax;
+    };
+
+    if (!ClipAxis(SegmentACm.X, D.X, BoxMin.X, BoxMax.X)) return false;
+    if (!ClipAxis(SegmentACm.Y, D.Y, BoxMin.Y, BoxMax.Y)) return false;
+    if (!ClipAxis(SegmentACm.Z, D.Z, BoxMin.Z, BoxMax.Z)) return false;
+    return TMax >= 0.0 && TMin <= 1.0;
+}
+
 bool FTourTvDirector::ClampCameraUnderBridgeSoffit(
     const TourCircuit::FCrossoverZone& Crossover,
     double FocusStationM,
@@ -885,6 +986,49 @@ bool FTourTvDirector::ClampCameraUnderBridgeSoffit(
         return false;
     }
     const double MaxCamZCm = Crossover.OverpassSoffitZCm - MarginCm;
+    if (InOutCamPosCm.Z > MaxCamZCm)
+    {
+        InOutCamPosCm.Z = MaxCamZCm;
+        return true;
+    }
+    return false;
+}
+
+bool FTourTvDirector::ClampCameraUnderOverheadSoffit(
+    const TourCircuit::FOverheadStructureZone& Zone,
+    double FocusStationM,
+    FVector& InOutCamPosCm,
+    double MarginCm,
+    double TrackLenM)
+{
+    if (!Zone.AabbCm.IsValid)
+    {
+        return false;
+    }
+    bool bNearCorridor = false;
+    if (TrackLenM > 1.0)
+    {
+        const double MidM = 0.5 * (Zone.StartM + Zone.EndM);
+        const double HalfSpanM = 0.5 * FMath::Abs(Zone.EndM - Zone.StartM) + FTourChaseCamera::UnderpassApproachMarginM;
+        const double DeltaM = TourTvDirectorInternal::CircularDeltaMStatic(FocusStationM, MidM, TrackLenM);
+        bNearCorridor = (FMath::Abs(DeltaM) <= HalfSpanM);
+    }
+    else
+    {
+        const double StartM = Zone.StartM - FTourChaseCamera::UnderpassApproachMarginM;
+        const double EndM = Zone.EndM + FTourChaseCamera::UnderpassApproachMarginM;
+        bNearCorridor = (FocusStationM >= StartM && FocusStationM <= EndM);
+    }
+    if (!bNearCorridor)
+    {
+        return false;
+    }
+    if (InOutCamPosCm.X < Zone.AabbCm.Min.X || InOutCamPosCm.X > Zone.AabbCm.Max.X ||
+        InOutCamPosCm.Y < Zone.AabbCm.Min.Y || InOutCamPosCm.Y > Zone.AabbCm.Max.Y)
+    {
+        return false;
+    }
+    const double MaxCamZCm = Zone.SoffitZCm - MarginCm;
     if (InOutCamPosCm.Z > MaxCamZCm)
     {
         InOutCamPosCm.Z = MaxCamZCm;
@@ -953,11 +1097,20 @@ bool FTourTvDirector::IsAnalyticalLosBlocked(
     const FResolvedRig& Rig = Rigs[RigIdx];
     const double TrackLenM = Survey->LengthCm * 0.01;
 
-    // Predict car position LookaheadS ahead so bridge / crest cuts fire 0.30 s BEFORE occlusion.
-    const FVector TargetRoofCm = Focus.WorldPosCm + Focus.WorldVelMps * (LookaheadS * 100.0) + FVector(0.0, 0.0, 115.0);
-    const double PredictedStationM = TourTvDirectorInternal::WrapStationM(Focus.StationM + Focus.SpeedMps * LookaheadS, TrackLenM);
+    // Predict car position LookaheadS ahead so bridge / crest cuts fire BEFORE occlusion.
+    // For high-speed 315+ kph approaches (e.g. Monza Serraglio -> Sopraelevata), scale bridge lead to Max(0.30 s, 60 m / SpeedMps).
+    const double BridgeLookaheadS = (LookaheadS > 0.0 && Focus.SpeedMps > 1.0)
+        ? FMath::Max(LookaheadS, Tuning.BridgeEarlyCutMinDistM / FMath::Max(Focus.SpeedMps, 20.0))
+        : LookaheadS;
+    const double ExcludeLookaheadS = (Focus.SpeedMps > 65.0) ? BridgeLookaheadS : LookaheadS;
 
-    // 1. Explicit rig exclusion range (e.g., Suzuka Degner 2 & Crossover/130R excluding underpass).
+    const FVector CurrentRoofCm = Focus.WorldPosCm + FVector(0.0, 0.0, 115.0);
+    const FVector TargetRoofCm = Focus.WorldPosCm + Focus.WorldVelMps * (LookaheadS * 100.0) + FVector(0.0, 0.0, 115.0);
+    const FVector BridgeTargetRoofCm = Focus.WorldPosCm + Focus.WorldVelMps * (BridgeLookaheadS * 100.0) + FVector(0.0, 0.0, 115.0);
+    const double PredictedStationM = TourTvDirectorInternal::WrapStationM(Focus.StationM + Focus.SpeedMps * ExcludeLookaheadS, TrackLenM);
+    const double BridgePredictedStationM = TourTvDirectorInternal::WrapStationM(Focus.StationM + Focus.SpeedMps * BridgeLookaheadS, TrackLenM);
+
+    // 1. Explicit rig exclusion range (e.g., Suzuka Degner 2 & Crossover/130R, Monza Serraglio upstream/downstream).
     if (Rig.Spec.ExcludeStartM >= 0.0 && Rig.Spec.ExcludeEndM >= 0.0)
     {
         if (IsStationInInterval(Focus.StationM, Rig.Spec.ExcludeStartM, Rig.Spec.ExcludeEndM, TrackLenM)
@@ -980,8 +1133,29 @@ bool FTourTvDirector::IsAnalyticalLosBlocked(
             {
                 return true;
             }
-            if (DoesSegmentIntersectCrossoverBridge(C, CamPosCm, Focus.WorldPosCm + FVector(0.0, 0.0, 115.0))
+            if (DoesSegmentIntersectCrossoverBridge(C, CamPosCm, CurrentRoofCm)
                 || DoesSegmentIntersectCrossoverBridge(C, CamPosCm, TargetRoofCm))
+            {
+                return true;
+            }
+        }
+    }
+
+    // 2b. Non-drivable overhead structure guard (e.g. Monza Sopraelevata viaduct, WITHOUT requiring Crossover.bActive == true!).
+    for (const TourCircuit::FOverheadStructureZone& Zone : Survey->OverheadStructures)
+    {
+        if (DoesSegmentIntersectOverheadStructure(Zone, CamPosCm, CurrentRoofCm)
+            || DoesSegmentIntersectOverheadStructure(Zone, CamPosCm, BridgeTargetRoofCm))
+        {
+            return true;
+        }
+        const double ZoneMidM = 0.5 * (Zone.StartM + Zone.EndM);
+        const double ZoneHalfSpanM = 0.5 * FMath::Abs(Zone.EndM - Zone.StartM) + 15.0;
+        const bool bCarInZoneNow = FMath::Abs(CircularDeltaM(Focus.StationM, ZoneMidM, TrackLenM)) <= ZoneHalfSpanM;
+        const bool bCarInZoneSoon = FMath::Abs(CircularDeltaM(BridgePredictedStationM, ZoneMidM, TrackLenM)) <= ZoneHalfSpanM;
+        if (bCarInZoneNow || bCarInZoneSoon)
+        {
+            if (CamPosCm.Z > Zone.SoffitZCm - Tuning.OverpassSoffitMarginCm)
             {
                 return true;
             }
@@ -991,8 +1165,21 @@ bool FTourTvDirector::IsAnalyticalLosBlocked(
     // 3. Undulating 3D terrain crest guard (e.g., Spa Eau Rouge -> Raidillon +16.8% blind crest).
     if (Survey->HasElevationVariation() && Survey->ElevationFallback.IsValid())
     {
-        const bool bInUnderpass = Survey->Crossover.bActive
+        bool bInUnderpass = Survey->Crossover.bActive
             && (Focus.StationM >= Survey->Crossover.UnderpassStartM - 25.0 && Focus.StationM <= Survey->Crossover.UnderpassEndM + 25.0);
+        if (!bInUnderpass)
+        {
+            for (const TourCircuit::FOverheadStructureZone& Zone : Survey->OverheadStructures)
+            {
+                const double ZoneMidM = 0.5 * (Zone.StartM + Zone.EndM);
+                const double ZoneHalfSpanM = 0.5 * FMath::Abs(Zone.EndM - Zone.StartM) + 25.0;
+                if (FMath::Abs(CircularDeltaM(Focus.StationM, ZoneMidM, TrackLenM)) <= ZoneHalfSpanM)
+                {
+                    bInUnderpass = true;
+                    break;
+                }
+            }
+        }
         if (!bInUnderpass)
         {
             static constexpr double SampleTs[3] = { 0.30, 0.55, 0.78 };
@@ -1026,7 +1213,8 @@ double FTourTvDirector::ComputeRigScore(
     bool bBattleNearby,
     bool bStandingStartHold,
     bool bIsCurrentRig,
-    double TrackLenM) const
+    double TrackLenM,
+    bool bEmergencyOcclusion) const
 {
     const FResolvedRig& Rig = Rigs[RigIdx];
     const FTourTvCameraRig& Spec = Rig.Spec;
@@ -1034,7 +1222,10 @@ double FTourTvDirector::ComputeRigScore(
     FVector DummyVel;
     const FVector CamPosCm = EvaluateRigPositionCm(RigIdx, bIsCurrentRig ? DriftElapsedS : 0.0, In.Focus.StationM, DummyVel);
     const double DistM = FVector::Dist(CamPosCm, In.Focus.WorldPosCm) * 0.01;
-    if (!FMath::IsFinite(DistM) || DistM > Spec.MaxRangeM)
+    const double EffectiveMaxRangeM = (bEmergencyOcclusion && Spec.bIsBackupSafe)
+        ? FMath::Max(Spec.MaxRangeM, 850.0)
+        : Spec.MaxRangeM;
+    if (!FMath::IsFinite(DistM) || DistM > EffectiveMaxRangeM)
     {
         return -1000.0;
     }
@@ -1180,7 +1371,7 @@ double FTourTvDirector::ComputeRigScore(
         else
         {
             // Decay aggressively past MaxDwellS so static rigs always yield to a fresh angle.
-            WHyst = -15.0 - 10.0 * (DwellS - Tuning.MaxDwellS);
+            WHyst = -20.0 - 18.0 * (DwellS - Tuning.MaxDwellS);
         }
     }
 
@@ -1212,7 +1403,7 @@ int32 FTourTvDirector::SelectBestRig(
     for (int32 I = 0; I < Rigs.Num(); ++I)
     {
         if (I == ExcludeRigIdx) continue;
-        double Score = ComputeRigScore(I, In, bBattleNearby, In.bStandingStartHold, I == ActiveRigIndex, TrackLenM);
+        double Score = ComputeRigScore(I, In, bBattleNearby, In.bStandingStartHold, I == ActiveRigIndex, TrackLenM, bEmergencyOcclusion);
         if (bEmergencyOcclusion && Rigs[I].Spec.bIsBackupSafe)
         {
             // Strongly prefer pre-verified bIsBackupSafe high-visibility sweep rigs on occlusion escape.
@@ -1275,9 +1466,15 @@ void FTourTvDirector::UpdateBattleTracking(
     const FTourTvCarSnapshot*& OutRival)
 {
     OutRival = nullptr;
+    if (BattleRivalLockRemainingS > 0.0 && Dt > 0.0)
+    {
+        BattleRivalLockRemainingS = FMath::Max(0.0, BattleRivalLockRemainingS - Dt);
+    }
+
     const double SearchDistM = bBattleLatched ? Tuning.BattleExitDistM : Tuning.BattleEnterDistM;
 
     const FTourTvCarSnapshot* BestRival = nullptr;
+    const FTourTvCarSnapshot* CurrentLockedRival = nullptr;
     double BestScore = 1.e9;
 
     for (const FTourTvCarSnapshot& R : In.Rivals)
@@ -1285,6 +1482,11 @@ void FTourTvDirector::UpdateBattleTracking(
         if (R.CarIndex == In.Focus.CarIndex) continue;
         const double DistM = FVector::Dist(R.WorldPosCm, In.Focus.WorldPosCm) * 0.01;
         if (!FMath::IsFinite(DistM) || DistM > SearchDistM) continue;
+
+        if (R.CarIndex == ActiveBattleRivalIndex)
+        {
+            CurrentLockedRival = &R;
+        }
 
         double WeightedDist = DistM;
         if (TourTvDirectorInternal::IsRacecraftBattleState(R.RacecraftState)
@@ -1294,7 +1496,7 @@ void FTourTvDirector::UpdateBattleTracking(
         }
         if (R.CarIndex == ActiveBattleRivalIndex)
         {
-            WeightedDist -= 1.5; // Mild target stickiness when 3-wide
+            WeightedDist -= Tuning.BattleRivalStickinessM; // -3.0 m hysteresis preventing 3-5 car chicane accordion jitter
         }
         if (WeightedDist < BestScore)
         {
@@ -1303,8 +1505,18 @@ void FTourTvDirector::UpdateBattleTracking(
         }
     }
 
+    // Enforce 0.6 s minimum secondary-rival lock while the locked rival remains inside the battle envelope.
+    if (CurrentLockedRival && BattleRivalLockRemainingS > 0.0 && BestRival != CurrentLockedRival)
+    {
+        BestRival = CurrentLockedRival;
+    }
+
     if (BestRival)
     {
+        if (BestRival->CarIndex != ActiveBattleRivalIndex)
+        {
+            BattleRivalLockRemainingS = Tuning.BattleRivalMinLockS;
+        }
         bBattleLatched = true;
         ActiveBattleRivalIndex = BestRival->CarIndex;
         OutRival = BestRival;
@@ -1313,6 +1525,7 @@ void FTourTvDirector::UpdateBattleTracking(
     {
         bBattleLatched = false;
         ActiveBattleRivalIndex = INDEX_NONE;
+        BattleRivalLockRemainingS = 0.0;
     }
 
     const double TargetBlend = bBattleLatched ? 1.0 : 0.0;
@@ -1342,6 +1555,20 @@ double FTourTvDirector::ComputeTargetFovDeg(
     const double RigMin = FMath::Max(double(Tuning.GlobalMinFovDeg), double(Rig.Spec.MinFovDeg));
     const double RigMax = FMath::Min(double(Tuning.GlobalSoloMaxFovDeg), double(Rig.Spec.MaxFovDeg));
     double TargetFovDeg = FMath::Clamp(SoloHFovDeg, RigMin, FMath::Max(RigMin, RigMax));
+
+    // Smooth FOV pre-widening for d < 90 m at high speed so 315+ kph cars smoothly open out of 24 deg
+    // telephoto before hitting the 53.5 m cliff (eliminates Rettifilo braking FOV whiplash).
+    if (DistM < 90.0 && Focus.SpeedMps > 45.0)
+    {
+        const FVector ToCamDir = (CamPosCm - Focus.WorldPosCm).GetSafeNormal();
+        const double ClosingSpeedMps = FMath::Max(0.0, FVector::DotProduct(Focus.WorldVelMps, ToCamDir));
+        const double EffectiveSpeedMps = FMath::Max(Focus.SpeedMps, ClosingSpeedMps);
+        const double SpeedBlend = FMath::Clamp((EffectiveSpeedMps - 45.0) / 35.0, 0.0, 1.0);
+        const double ProxAlpha = 1.0 - FMath::SmoothStep(26.0, 90.0, DistM);
+        const double PreWideCeiling = FMath::Min(RigMax, RigMin + 14.0);
+        const double PreWideFovDeg = FMath::Lerp(RigMin, PreWideCeiling, ProxAlpha * SpeedBlend);
+        TargetFovDeg = FMath::Max(TargetFovDeg, PreWideFovDeg);
+    }
 
     if (Rival && CurBattleBlend > 1.e-3)
     {
@@ -1380,6 +1607,7 @@ void FTourTvDirector::CommitRigCut(int32 NewRigIdx, const FTourTvDirectorInput& 
     TimeSinceLastCutS = 0.0;
     OccludedAccumS = 0.0;
     DriftElapsedS = 0.0;
+    BattleRivalLockRemainingS = 0.0;
     bPendingFocusCut = false;
     bHasAim = false; // Snap gimbal immediately on cut frame (zero 1-frame interpolation smear!)
 }
@@ -1445,8 +1673,9 @@ FTourTvDirectorOutput FTourTvDirector::Update(const FTourTvDirectorInput& In)
             const FVector ToCarDir = (In.Focus.WorldPosCm - CurCamPosCm).GetSafeNormal2D();
             const FVector VelDir = In.Focus.WorldVelMps.GetSafeNormal2D();
             const double PassDot = FVector::DotProduct(ToCarDir, VelDir);
-            // PassDot > 0.707 means car is moving directly away from a FrontApproach rig (past >135 deg).
-            bFrontPassedBy = (PassDot > 0.78) && (DwellS >= Tuning.LowKerbMinDwellS);
+            // Relax pass-by min dwell to 1.6 s at 250+ kph (> 70 m/s) so high-speed FrontApproach cuts cleanly.
+            const double PassMinDwellS = (In.Focus.SpeedMps > 70.0) ? 1.6 : Tuning.LowKerbMinDwellS;
+            bFrontPassedBy = (PassDot > 0.78) && (DwellS >= PassMinDwellS);
         }
 
         const double ActiveMinDwell = (CurRig.Spec.ShotType == ETourTvShotType::LowKerb)
@@ -1515,21 +1744,33 @@ FTourTvDirectorOutput FTourTvDirector::Update(const FTourTvDirectorInput& In)
     FVector CamVelMps = FVector::ZeroVector;
     const FVector CamPosCm = EvaluateRigPositionCm(ActiveRigIndex, DriftElapsedS, In.Focus.StationM, CamVelMps);
 
-    // Lead-space framing (0.18-0.35 s velocity lookahead capped at 8.0 m so car nose has breathing room;
-    // smoothly pulls back during 2-car battle framing so both cars stay symmetrically centered in frame).
+    // Lead-space framing: speed-adaptive MaxLeadDistM = Clamp(SpeedMps * 0.14, 8.0, 14.0) with FOV-aware
+    // angular safety clamp (DistM * 0.48 * tan(HFOV/2)) so 315+ kph cars always have clean nose room
+    // while remaining strictly inside the [0.15, 0.85] horizontal viewport safe band.
     const double LeadBattleScale = FMath::Lerp(1.0, 0.30, BattleBlend);
-    const double FocusLeadM = FMath::Min(Tuning.MaxLeadDistM, In.Focus.SpeedMps * ActiveRig.Spec.LeadTimeSec) * LeadBattleScale;
+    const double FocusDistM = FMath::Max(6.0, FVector::Dist(CamPosCm, In.Focus.WorldPosCm) * 0.01);
+    const double AdaptiveMaxLeadM = FMath::Clamp(In.Focus.SpeedMps * 0.14, Tuning.MaxLeadDistM, 14.0);
+    const double RefFovDeg = bCutThisFrame
+        ? FMath::Clamp(double(ActiveRig.Spec.MinFovDeg), double(Tuning.GlobalMinFovDeg), double(Tuning.GlobalSoloMaxFovDeg))
+        : FMath::Clamp(ZoomFovSpring.Value, double(Tuning.GlobalMinFovDeg), double(Tuning.GlobalBattleMaxFovDeg));
+    const double TanHalfRefH = FMath::Tan(FMath::DegreesToRadians(RefFovDeg * 0.5));
+    const double CloseRangeLeadCapM = FMath::Max(2.0, FocusDistM * 0.48 * TanHalfRefH);
+    const double FocusLeadM = FMath::Min(FMath::Min(AdaptiveMaxLeadM, CloseRangeLeadCapM), In.Focus.SpeedMps * ActiveRig.Spec.LeadTimeSec) * LeadBattleScale;
     const FVector FocusVelDir = (In.Focus.SpeedMps > 2.0) ? In.Focus.WorldVelMps.GetSafeNormal() : In.Focus.WorldForward.GetSafeNormal();
     const FVector FocusAimCm = In.Focus.WorldPosCm + FocusVelDir * (FocusLeadM * 100.0) + FVector(0.0, 0.0, 62.0);
 
     FVector TargetAimCm = FocusAimCm;
+    FVector TargetVelMps = In.Focus.WorldVelMps;
     if (BattleRival && BattleBlend > 1.e-3)
     {
-        const double RivalLeadM = FMath::Min(Tuning.MaxLeadDistM, BattleRival->SpeedMps * ActiveRig.Spec.LeadTimeSec * 0.85) * LeadBattleScale;
+        const double RivalMaxLeadM = FMath::Clamp(BattleRival->SpeedMps * 0.14, Tuning.MaxLeadDistM, 14.0);
+        const double RivalLeadM = FMath::Min(FMath::Min(RivalMaxLeadM, CloseRangeLeadCapM), BattleRival->SpeedMps * ActiveRig.Spec.LeadTimeSec * 0.85) * LeadBattleScale;
         const FVector RivalVelDir = (BattleRival->SpeedMps > 2.0) ? BattleRival->WorldVelMps.GetSafeNormal() : BattleRival->WorldForward.GetSafeNormal();
         const FVector RivalAimCm = BattleRival->WorldPosCm + RivalVelDir * (RivalLeadM * 100.0) + FVector(0.0, 0.0, 62.0);
         const FVector WeightedMidCm = FocusAimCm * Tuning.BattleFocusWeight + RivalAimCm * Tuning.BattleRivalWeight;
         TargetAimCm = FMath::Lerp(FocusAimCm, WeightedMidCm, BattleBlend);
+        const FVector WeightedVelMps = In.Focus.WorldVelMps * Tuning.BattleFocusWeight + BattleRival->WorldVelMps * Tuning.BattleRivalWeight;
+        TargetVelMps = FMath::Lerp(In.Focus.WorldVelMps, WeightedVelMps, BattleBlend);
     }
 
     const FVector RawAimDir = (TargetAimCm - CamPosCm).GetSafeNormal();
@@ -1541,14 +1782,49 @@ FTourTvDirectorOutput FTourTvDirector::Update(const FTourTvDirectorInput& In)
     }
     else
     {
-        // Independent Pan (Yaw) & Tilt (Pitch) smooth servo damping.
+        // Angular-velocity feedforward + adaptive Pan/Tilt servo damping (8 -> 16 rad/s at high angular rate)
+        // so 315+ kph (90 m/s) Monza pass-bys stay locked inside UV.X in [0.15, 0.85] with zero 14-30 deg lag.
+        const FVector RelPosM = (TargetAimCm - CamPosCm) * 0.01;
+        const FVector RelVelMps = TargetVelMps - CamVelMps;
+        const double DistSq2D = RelPosM.SizeSquared2D();
+        const double DistSq3D = RelPosM.SizeSquared();
+
+        double FeedforwardYawDeg = 0.0;
+        double FeedforwardPitchDeg = 0.0;
+        double AngRateRadS = 0.0;
+        if (DistSq2D > 16.0 && DistSq3D > 16.0)
+        {
+            const double YawRateRadS = (RelPosM.X * RelVelMps.Y - RelPosM.Y * RelVelMps.X) / DistSq2D;
+            const double R2 = FMath::Sqrt(DistSq2D);
+            const double DR2Dt = (RelPosM.X * RelVelMps.X + RelPosM.Y * RelVelMps.Y) / R2;
+            const double PitchRateRadS = (R2 * RelVelMps.Z - RelPosM.Z * DR2Dt) / DistSq3D;
+            AngRateRadS = (RelPosM ^ RelVelMps).Size() / DistSq3D;
+
+            constexpr double YawFeedforwardGain = 0.95;
+            constexpr double PitchFeedforwardGain = 0.80;
+            FeedforwardYawDeg = FMath::Clamp(
+                FMath::RadiansToDegrees(YawRateRadS) * Dt * YawFeedforwardGain,
+                -360.0 * Dt, 360.0 * Dt);
+            FeedforwardPitchDeg = FMath::Clamp(
+                FMath::RadiansToDegrees(PitchRateRadS) * Dt * PitchFeedforwardGain,
+                -180.0 * Dt, 180.0 * Dt);
+        }
+
+        const double HighRateBlend = FMath::Clamp((AngRateRadS - 0.35) / 1.15, 0.0, 1.0);
+        const double BasePanHz = double(ActiveRig.Spec.PanDampingHz);
+        const double BaseTiltHz = double(ActiveRig.Spec.TiltDampingHz);
+        const double AdaptivePanHz = FMath::Lerp(BasePanHz, FMath::Max(BasePanHz, 18.0), HighRateBlend);
+        const double AdaptiveTiltHz = FMath::Lerp(BaseTiltHz, FMath::Max(BaseTiltHz, 14.0), HighRateBlend);
+
         const FRotator CurRot = SmoothedAimDir.Rotation();
         const FRotator TgtRot = RawAimDir.Rotation();
-        const double PanAlpha = 1.0 - FMath::Exp(-double(ActiveRig.Spec.PanDampingHz) * Dt);
-        const double TiltAlpha = 1.0 - FMath::Exp(-double(ActiveRig.Spec.TiltDampingHz) * Dt);
-        const double NewYaw = CurRot.Yaw + FRotator::NormalizeAxis(TgtRot.Yaw - CurRot.Yaw) * PanAlpha;
+        const double PredYaw = CurRot.Yaw + FeedforwardYawDeg;
+        const double PredPitch = FMath::Clamp(CurRot.Pitch + FeedforwardPitchDeg, -75.0, 45.0);
+        const double PanAlpha = 1.0 - FMath::Exp(-AdaptivePanHz * Dt);
+        const double TiltAlpha = 1.0 - FMath::Exp(-AdaptiveTiltHz * Dt);
+        const double NewYaw = PredYaw + FRotator::NormalizeAxis(TgtRot.Yaw - PredYaw) * PanAlpha;
         const double NewPitch = FMath::Clamp(
-            CurRot.Pitch + FRotator::NormalizeAxis(TgtRot.Pitch - CurRot.Pitch) * TiltAlpha,
+            PredPitch + FRotator::NormalizeAxis(TgtRot.Pitch - PredPitch) * TiltAlpha,
             -75.0, 45.0);
         SmoothedAimDir = FRotator(NewPitch, NewYaw, 0.0).Vector().GetSafeNormal();
     }
@@ -1569,7 +1845,15 @@ FTourTvDirectorOutput FTourTvDirector::Update(const FTourTvDirectorInput& In)
     }
     else
     {
+        const double PrevFovDeg = ZoomFovSpring.Value;
         ZoomFovSpring.Advance(TargetFovDeg, Tuning.ZoomSpringOmegaRadS, Dt);
+        const double MaxDeltaDeg = Tuning.MaxZoomSlewDegPerS * Dt;
+        const double ClampedFovDeg = FMath::Clamp(ZoomFovSpring.Value, PrevFovDeg - MaxDeltaDeg, PrevFovDeg + MaxDeltaDeg);
+        if (ClampedFovDeg != ZoomFovSpring.Value)
+        {
+            ZoomFovSpring.Value = ClampedFovDeg;
+            ZoomFovSpring.Velocity = FMath::Clamp(ZoomFovSpring.Velocity, -Tuning.MaxZoomSlewDegPerS, Tuning.MaxZoomSlewDegPerS);
+        }
     }
 
     const float FinalFov = float(FMath::Clamp(
@@ -1630,7 +1914,10 @@ bool FTourTvDirector::ForceSelectRigById(FName RigId, const FTourTvDirectorInput
             const FTourTvCarSnapshot* BattleRival = nullptr;
             UpdateBattleTracking(HoldIn, 0.5, TrackLenM, BattleRival);
 
-            const double FocusLeadM = FMath::Min(Tuning.MaxLeadDistM, HoldIn.Focus.SpeedMps * ActiveRig.Spec.LeadTimeSec);
+            const double FocusDistM = FMath::Max(6.0, FVector::Dist(CamPosCm, HoldIn.Focus.WorldPosCm) * 0.01);
+            const double AdaptiveMaxLeadM = FMath::Clamp(HoldIn.Focus.SpeedMps * 0.14, Tuning.MaxLeadDistM, 14.0);
+            const double CloseRangeLeadCapM = FMath::Max(3.5, FocusDistM * 0.22);
+            const double FocusLeadM = FMath::Min(FMath::Min(AdaptiveMaxLeadM, CloseRangeLeadCapM), HoldIn.Focus.SpeedMps * ActiveRig.Spec.LeadTimeSec);
             const FVector FocusVelDir = (HoldIn.Focus.SpeedMps > 2.0) ? HoldIn.Focus.WorldVelMps.GetSafeNormal() : HoldIn.Focus.WorldForward.GetSafeNormal();
             const FVector FocusAimCm = HoldIn.Focus.WorldPosCm + FocusVelDir * (FocusLeadM * 100.0) + FVector(0.0, 0.0, 62.0);
             FVector TargetAimCm = FocusAimCm;

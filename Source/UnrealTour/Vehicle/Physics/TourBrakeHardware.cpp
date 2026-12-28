@@ -366,6 +366,60 @@ double DuctAirflowFactor(double SpeedMps, double DuctOpening)
     return FMath::Clamp(.55 + .45 * Open + .35 * FMath::Sqrt(V / 40.) * Open, .5, 1.6);
 }
 
+double StepDiscWetFilm(FDiscWetFilmState& State, EDiscMaterial Material,
+    double WaterSprayFactor, double DiscSurfaceC, double LinePressureBar,
+    double WheelSpeedMps, double Dt)
+{
+    const double Spray = Clamp(WaterSprayFactor, 0., 1.);
+    if (Spray <= 1.e-9 && State.FilmFraction <= 1.e-9)
+    {
+        State.FilmFraction = 0.0;
+        State.BiteScale = 1.0;
+        return 1.0;
+    }
+
+    double MaxLoss = WetFilmConstants::CcbMaxBiteLoss;
+    double WipeCoeff = WetFilmConstants::CcbWipeRatePerBarMps;
+    switch (Material)
+    {
+    case EDiscMaterial::CastIron:
+        MaxLoss = WetFilmConstants::CastIronMaxBiteLoss;
+        WipeCoeff = WetFilmConstants::CastIronWipeRatePerBarMps;
+        break;
+    case EDiscMaterial::CarbonCarbon:
+        MaxLoss = WetFilmConstants::CarbonCarbonMaxBiteLoss;
+        WipeCoeff = WetFilmConstants::CarbonCarbonWipeRatePerBarMps;
+        break;
+    case EDiscMaterial::CarbonCeramic:
+    default:
+        break;
+    }
+
+    if (FMath::IsFinite(Dt) && Dt > 0.0)
+    {
+        const double TempC = FiniteOr(DiscSurfaceC, 40.0);
+        const double Bar = FMath::Max(0.0, FiniteOr(LinePressureBar, 0.0));
+        const double AbsV = FMath::Abs(FiniteOr(WheelSpeedMps, 0.0));
+        const double SplashIn = (TempC < WetFilmConstants::SplashCutoffTempC)
+            ? (WetFilmConstants::SplashBuildRatePerS * Spray)
+            : 0.0;
+        const double WipeOut = WipeCoeff * Bar * AbsV;
+        const double BoilOut = WetFilmConstants::BoilRatePerSPerC
+            * FMath::Max(0.0, TempC - WetFilmConstants::BoilOnsetTempC);
+        const double TotalRate = SplashIn + WipeOut + BoilOut;
+        double Theta = Clamp(State.FilmFraction, 0.0, 1.0);
+        if (TotalRate > 1.e-9)
+        {
+            const double Eq = SplashIn / TotalRate;
+            Theta = Eq + (Theta - Eq) * FMath::Exp(-TotalRate * Dt);
+        }
+        State.FilmFraction = (Theta < 1.e-7 && SplashIn <= 0.0) ? 0.0 : FMath::Clamp(Theta, 0.0, 1.0);
+    }
+
+    State.BiteScale = FMath::Clamp(1.0 - MaxLoss * State.FilmFraction, 1.0 - MaxLoss, 1.0);
+    return State.BiteScale;
+}
+
 FCornerHydraulics EvaluateCorner(const FPackageSpec& Package, bool bFront, double Pedal,
     double EffectiveFrontShare, double FluidPressureFactor, const FThermalContext& Thermal)
 {

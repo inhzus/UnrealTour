@@ -513,6 +513,7 @@ void ResetState(FControllerState& State, const FControllerConfig& Config, double
         State.Thermal[I].PeakBulkC = Init;
         State.Thermal[I].PeakPadC = Init;
         State.Thermal[I].PeakFluidC = Init;
+        State.WetFilm[I].Reset();
     }
     State.Ebd.FrontShare = Config.Ebd.BaseFrontShare;
     State.Ebd.FrontLeftTrim = 0.;
@@ -780,6 +781,9 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         const double WheelSpeed = FMath::IsFinite(In.WheelSpeedMps[I]) && In.WheelSpeedMps[I] >= 0.
             ? In.WheelSpeedMps[I] : Speed;
         const double AbsWheelSpeed = FMath::Abs(WheelSpeed);
+        const double WetBiteScale = TourBrakeHardware::StepDiscWetFilm(
+            State.WetFilm[I], Corner.Disc.Material, In.WaterSprayFactor[I],
+            Ther.DiscSurfaceC, Hyd.LinePressureBar * EbdTrim[I], AbsWheelSpeed, Dt);
         const double CapN = FMath::Max(0., FiniteOr(In.TireCapacityN[I], 0.));
         const double CapTorque = CapN > 0. ? CapN * Radius : 1.e9;
         // Step 4 thermal-hydraulic ESC arbitration: scale ESC brake demand by
@@ -787,7 +791,10 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         const double ThermalArb = CornerFade[I];
         const double Esc = FMath::Clamp(FiniteOr(In.EscTorqueDeltaNm[I], 0.) * ThermalArb,
             -FMath::Max(0., Config.MaxEscDeltaNm), FMath::Max(0., Config.MaxEscDeltaNm));
-        const double RequestTotal = FMath::Max(0., Hyd.TorqueAtPressureNm * EbdTrim[I] + Esc);
+        const double HydTorqueWithWet = (WetBiteScale < 1.0 - 1.e-9)
+            ? (Hyd.TorqueAtPressureNm * WetBiteScale)
+            : Hyd.TorqueAtPressureNm;
+        const double RequestTotal = FMath::Max(0., HydTorqueWithWet * EbdTrim[I] + Esc);
 
         // Step 4 / P2 active Hall-effect 48-tooth period-capture sensor model
         // (dv = v^2 * dt_clock / ToothArcM clamped to [0.02, 0.25] m/s, plus 200 Hz ECU cadence).
@@ -1035,9 +1042,14 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
 
         // Thermal update from actual friction + handbrake power.
         const double FrictionPower = (FrictionService + HandbrakeTorque) * AbsWheelSpeed / Radius;
-        const TourBrakeThermal::FInput TIn{FrictionPower, AbsWheelSpeed,
-            TourBrakeHardware::DuctAirflowFactor(Speed, 1.) *
-            FMath::Clamp(FiniteOr(In.CoolingScale[I], 1.), .2, 1.5), Dt};
+        TourBrakeThermal::FInput TIn;
+        TIn.FrictionPowerW = FrictionPower;
+        TIn.SpeedMps = AbsWheelSpeed;
+        TIn.AirflowFactor = TourBrakeHardware::DuctAirflowFactor(Speed, 1.) *
+            FMath::Clamp(FiniteOr(In.CoolingScale[I], 1.), .2, 1.5);
+        TIn.Dt = Dt;
+        TIn.WaterSprayFactor = In.WaterSprayFactor[I];
+        TIn.AmbientTempC = In.AmbientTempC;
         if (Config.bEnableThermal)
             TourBrakeThermal::StepCorner(Ther, Corner, Config.Hardware.Fluid, Tuning, TIn);
         const TourBrakeThermal::FOutput TOut = TourBrakeThermal::Describe(Ther, Corner,
@@ -1079,6 +1091,7 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         W.bPadFadeWarning = TOut.bPadFadeWarning;
         W.bFluidWarning = TOut.bFluidWarning;
         W.bDiscGlow = TOut.bDiscGlow;
+        W.WetFilmBiteScale = WetBiteScale;
 
         Out.TotalFrictionTorqueNm += FrictionService;
         Out.TotalRegenTorqueNm += Regen;

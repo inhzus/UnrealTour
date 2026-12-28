@@ -451,6 +451,9 @@ namespace TourBrakeController
         double SideslipRad = 0.;
         double WheelRadiusM = .350;
         double Dt = 0.;
+        // Wave 1B per-wheel water-arch spray factor [0..1] for rotor wet film & +38% convective cooling.
+        double WaterSprayFactor[4] = {0., 0., 0., 0.};
+        double AmbientTempC = -1000.; // C, < -500 uses Tuning.AmbientC
     };
 
     struct FWheelBrakeOutput
@@ -490,6 +493,7 @@ namespace TourBrakeController
         bool bPadFadeWarning = false;
         bool bFluidWarning = false;
         bool bDiscGlow = false;
+        double WetFilmBiteScale = 1.;
     };
 
     struct FControllerOutput
@@ -526,6 +530,7 @@ namespace TourBrakeController
         FEbdState Ebd;
         FRegenBlendState RegenBlend;
         TourBrakeThermal::FState Thermal[4];
+        TourBrakeHardware::FDiscWetFilmState WetFilm[4];
         double Time = 0.;
         bool bInitialized = false;
     };

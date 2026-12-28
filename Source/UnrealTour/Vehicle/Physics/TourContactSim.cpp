@@ -67,18 +67,128 @@ namespace TourContactSim
 // [Real] m, approach/exit padding for elevated overpass bridge-deck shoulders (matches SuzukaCircuitBuilder bBridgeDeck).
 inline constexpr double BridgeDeckShoulderPadM = 12.0; // m
 
-int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
+// [Real] cm, Monza chicane anti-cut sausage kerb longitudinal half-plateau & taper (matches MonzaCircuitBuilder.cpp:564).
+inline constexpr double MonzaSausageHalfPlateauCm = 600.0; // cm
+inline constexpr double MonzaSausageTaperCm       = 450.0; // cm
+
+bool IsMonzaSausageKerb(const TourCircuit::FTourCircuitSurvey& Survey, double AlongCm, double AcrossCm, double BeyondCm)
+{
+    if (BeyondCm < MonzaSausageKerbStartCm || BeyondCm > MonzaSausageKerbEndCm)
+    {
+        return false;
+    }
+    // Monza GP signature: 3-color Italian Tricolore kerbs and 11 surveyed bends (chicanes: T1/T2, T4/T5, T8-T10).
+    if (Survey.KerbStyle.StripeColorCount != 3 || Survey.Bends.Num() != 11 || Survey.LengthCm <= 1.0)
+    {
+        return false;
+    }
+    const double WrappedAlong = Survey.WrapStationCm(AlongCm);
+    const int32 SideSign = (AcrossCm >= 0.0) ? 1 : -1;
+    for (int32 BIdx = 0; BIdx < 11; ++BIdx)
+    {
+        const bool bIsChicane = (BIdx == 0 || BIdx == 1 || BIdx == 3 || BIdx == 4 || BIdx == 7 || BIdx == 8 || BIdx == 9);
+        if (!bIsChicane) continue;
+        const TourCircuit::FBendSpec& B = Survey.Bends[BIdx];
+        if (!B.bHasInnerKerb) continue;
+        const int32 InnerSign = (B.SignedAngleRad > 0.0) ? 1 : -1;
+        if (SideSign != InnerSign) continue;
+        const double Apex = 0.5 * (B.EntryCm + B.ExitCm);
+        const double StartS = Apex - MonzaSausageHalfPlateauCm - MonzaSausageTaperCm;
+        const double EndS = Apex + MonzaSausageHalfPlateauCm + MonzaSausageTaperCm;
+        if (WrappedAlong >= StartS && WrappedAlong <= EndS)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+double ComputePaintedLineFraction(const TourCircuit::FTourCircuitSurvey& Survey,
+    double AlongCm, double AcrossCm, double /*HalfWidthCm*/, double BeyondCm)
+{
+    // 1. FIA track-edge white boundary line: BeyondCm in [-16, 0] cm (strictly outside -25 cm fast-path boundary!).
+    if (BeyondCm >= PaintedEdgeLineInnerCm && BeyondCm <= PaintedEdgeLineOuterCm)
+    {
+        return 1.0;
+    }
+    if (BeyondCm > PaintedEdgeLineOuterCm)
+    {
+        return 0.0;
+    }
+
+    // 2. Starting-grid painted white boxes (O(1) station band reject when away from S/F straight).
+    const TourCircuit::FStartingGridConfig& Grid = Survey.StartingGrid;
+    if (Grid.MaxBoxes <= 0 || Survey.LengthCm <= 1.0)
+    {
+        return 0.0;
+    }
+    const double Wrapped = Survey.WrapStationCm(AlongCm);
+    // Express station relative to S/F line in [-Length/2, +Length/2] so negative grid stations compare directly.
+    const double SignedS = (Wrapped > 0.5 * Survey.LengthCm) ? (Wrapped - Survey.LengthCm) : Wrapped;
+    const double GridMinS = Grid.FirstBoxStationCm - double(Grid.MaxBoxes - 1) * Grid.LongitudinalStepCm
+        - Grid.SideArmLengthCm - Grid.LineThicknessCm;
+    const double GridMaxS = Grid.FirstBoxStationCm + Grid.LineThicknessCm;
+    if (SignedS < GridMinS || SignedS > GridMaxS)
+    {
+        return 0.0;
+    }
+
+    const double HalfThick = 0.5 * FMath::Max(4.0, Grid.LineThicknessCm);
+    const double HalfBoxW = 0.5 * FMath::Max(100.0, Grid.BoxWidthCm);
+    for (int32 Slot = 0; Slot < Grid.MaxBoxes; ++Slot)
+    {
+        const double FrontS = Grid.FirstBoxStationCm - double(Slot) * Grid.LongitudinalStepCm;
+        const double RearS = FrontS - Grid.SideArmLengthCm;
+        if (SignedS < RearS - HalfThick || SignedS > FrontS + HalfThick)
+        {
+            continue;
+        }
+        const double BoxCenterLat = double((Slot % 2 == 0) ? Grid.PoleSide : -Grid.PoleSide) * Grid.LateralOffsetCm;
+        const double RelLat = FMath::Abs(AcrossCm - BoxCenterLat);
+        if (RelLat > HalfBoxW + HalfThick)
+        {
+            continue;
+        }
+        // Front white stop bar
+        if (FMath::Abs(SignedS - FrontS) <= HalfThick && RelLat <= HalfBoxW)
+        {
+            return 1.0;
+        }
+        // Left/right side guide arms
+        if (SignedS <= FrontS + HalfThick && SignedS >= RearS - HalfThick
+            && FMath::Abs(RelLat - HalfBoxW) <= HalfThick)
+        {
+            return 1.0;
+        }
+    }
+    return 0.0;
+}
+
+int32 ClassifyTrackSurfaceWithPaint(const TourCircuit::FTourCircuitSurvey& Survey,
     const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
     double WorldXCm, double WorldYCm,
-    double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
+    double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm,
+    bool bIncludePaintedLine)
 {
-    if (BeyondCm <= 1.e-6) return int32(TourTire::ESurface::DryAsphalt);
+    if (BeyondCm <= 1.e-6)
+    {
+        if (bIncludePaintedLine && ComputePaintedLineFraction(Survey, AlongCm, AcrossCm, HalfWidthCm, BeyondCm) > 0.5)
+        {
+            return int32(TourTire::ESurface::PaintedLine);
+        }
+        return int32(TourTire::ESurface::DryAsphalt);
+    }
     const double KerbW = Survey.KerbStyle.WidthCm > 0. ? Survey.KerbStyle.WidthCm : KerbPhysicalWidthCm;
     if (BeyondCm < KerbW)
     {
         const double MidProbe = (AcrossCm >= 0. ? 1. : -1.) * (HalfWidthCm + 0.5 * KerbW);
         if (Survey.KerbRumbleAt(AlongCm, MidProbe, HalfWidthCm) > KerbEnvelopeThreshold)
             return int32(TourTire::ESurface::Kerb);
+    }
+    // Wave 1B: Monza chicane yellow anti-cut sausage kerbs [146..194] cm are Kerb, never Grass.
+    if (IsMonzaSausageKerb(Survey, AlongCm, AcrossCm, BeyondCm))
+    {
+        return int32(TourTire::ESurface::Kerb);
     }
     // Multi-deck elevated overpass bridge deck: concrete/asphalt shoulders span cleanly from the
     // white edge line to the Jersey parapet walls with zero grass; guard directly on 3D station
@@ -105,6 +215,15 @@ int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
         }
     }
     return int32(TourTire::ESurface::Grass);
+}
+
+int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
+    const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
+    double WorldXCm, double WorldYCm,
+    double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm)
+{
+    return ClassifyTrackSurfaceWithPaint(Survey, SurfaceGrid, WorldXCm, WorldYCm,
+        AlongCm, AcrossCm, HalfWidthCm, BeyondCm, /*bIncludePaintedLine=*/false);
 }
 
 int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
@@ -151,6 +270,24 @@ double ComputeFfbFrontLockupChatterNm(double LeftFrontLockup, double RightFrontL
     const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
     return FMath::Clamp(FfbFrontLockupMaxNm * Norm * FMath::Sin(T * UE_DOUBLE_TWO_PI * Hz),
         -FfbFrontLockupMaxNm, FfbFrontLockupMaxNm);
+}
+
+double ComputeFfbWetChatterNm(double LeftWaterDepthMm, double RightWaterDepthMm, double SpeedMps, double TimeS)
+{
+    const double L = (FMath::IsFinite(LeftWaterDepthMm) && LeftWaterDepthMm > 0.0) ? LeftWaterDepthMm : 0.0;
+    const double R = (FMath::IsFinite(RightWaterDepthMm) && RightWaterDepthMm > 0.0) ? RightWaterDepthMm : 0.0;
+    const double MaxDepth = FMath::Max(L, R);
+    if (MaxDepth <= FfbWetDepthOnsetMm) return 0.0;
+    const double V = FMath::Abs(FMath::IsFinite(SpeedMps) ? SpeedMps : 0.0);
+    const double SpeedGate = FMath::SmoothStep(FfbWetSpeedOnsetMps, FfbWetSpeedFullMps, V);
+    if (SpeedGate <= 1.e-6) return 0.0;
+    const double DepthGate = FMath::SmoothStep(FfbWetDepthOnsetMm, FfbWetDepthFullMm, MaxDepth);
+    const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
+    const double Wave = (FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbWetPrimaryHz)
+        + FfbWetSecondaryWeight * FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbWetSecondaryHz + 0.79))
+        / (1.0 + FfbWetSecondaryWeight);
+    return FMath::Clamp(FfbWetChatterMaxNm * DepthGate * SpeedGate * Wave,
+        -FfbWetChatterMaxNm, FfbWetChatterMaxNm);
 }
 
 void SetForceSequentialForTest(bool bSequential)
@@ -918,7 +1055,8 @@ struct FTourTiles
 
     // Fast local classification using a cached route projection at the wheel
     // center (avoids one Route::Project per footprint sample).
-    int32 ClassifyLocal(const FVector& PointM, const TourDrive::FProjection& Patch, int32 /*Edge*/, double& OutBeyond) const
+    int32 ClassifyLocal(const FVector& PointM, const TourDrive::FProjection& Patch, int32 /*Edge*/, double& OutBeyond,
+        bool bIncludePaintedLine = false) const
     {
         const double Cx = PointM.X * 100., Cy = PointM.Y * 100.;
         const double Dx = Cx - Patch.Point.X, Dy = Cy - Patch.Point.Y;
@@ -926,7 +1064,8 @@ struct FTourTiles
         const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Dx, Dy));
         const double Width = Survey->Width(Patch.Edge);
         OutBeyond = FMath::Abs(Across) - Width;
-        return TourContactSim::ClassifyTrackSurface(*Survey, SurfaceGrid.Get(), Cx, Cy, Along, Across, Width, OutBeyond);
+        return TourContactSim::ClassifyTrackSurfaceWithPaint(*Survey, SurfaceGrid.Get(),
+            Cx, Cy, Along, Across, Width, OutBeyond, bIncludePaintedLine);
     }
 
     double LocalBeyondCm(const FVector& PointM, const TourDrive::FProjection& Patch, double EdgeHalfWidthCm) const
@@ -1204,7 +1343,9 @@ struct FTourTiles
 
     void QueryFootprintEx(const FVector& CenterM, const FVector& LongAxis, const FVector& LatAxis,
         double HalfLengthM, double HalfWidthM, int32 Edge, bool bAllowFastPath,
-        TourContactGeometry::FFootprint& Out, bool* bOutUsedFastPath = nullptr) const
+        TourContactGeometry::FFootprint& Out, bool* bOutUsedFastPath = nullptr,
+        const TourWetness::FTourWetnessSnapshot* WetnessSnapshot = nullptr,
+        TourBrakeSurface::FSubstepWetContact* OutWet = nullptr) const
     {
         if (bOutUsedFastPath) *bOutUsedFastPath = false;
         Out = TourContactGeometry::FFootprint();
@@ -1217,6 +1358,27 @@ struct FTourTiles
         const bool bMultiDeck = !MultiDeckCells.IsEmpty()
             && MultiDeckCells.Contains(TourContactGeometry::FTriangleField::Key(Ccm));
 
+        // Wave 1B: Lock-free O(1) per-wheel SampleFast (~8 ns, zero extra Project3D) in BOTH fast and slow paths.
+        const bool bWetSnapActive = (WetnessSnapshot != nullptr && WetnessSnapshot->IsWetActive());
+        double CenterAcrossCm = 0.0;
+        if (bWetSnapActive && OutWet != nullptr)
+        {
+            CenterAcrossCm = FVector2D::CrossProduct(
+                CenterPatch.Tangent, FVector2D(Ccm.X, Ccm.Y) - CenterPatch.Point);
+            const TourWetness::FTourWetnessSnapshot::FSample WS =
+                WetnessSnapshot->SampleFast(CenterPatch.Along, CenterAcrossCm, EdgeHalfWidthCm);
+            OutWet->SurfaceWetness   = static_cast<double>(WS.SurfaceWetness);
+            OutWet->WaterDepthMm     = static_cast<double>(WS.WaterDepthMm);
+            OutWet->DryLineClearance = static_cast<double>(WS.DryLineClearance);
+            OutWet->RubberDensity    = static_cast<double>(WS.RubberDensity);
+            OutWet->PaintFraction    = 0.0;
+            OutWet->bValid           = true;
+        }
+        else if (OutWet != nullptr)
+        {
+            *OutWet = TourBrakeSurface::FSubstepWetContact{};
+        }
+
         if (bAllowFastPath && !bMultiDeck && Out.CenterBeyond < TourContactSim::FlatAsphaltFastPathMarginCm)
         {
             const double PatchRadiusCm = FMath::Sqrt(HalfLengthM * HalfLengthM + HalfWidthM * HalfWidthM) * 100.0;
@@ -1225,6 +1387,21 @@ struct FTourTiles
                 if (TryQueryFootprintFastAsphalt(CenterM, Ccm, LongAxis, LatAxis,
                         HalfLengthM, HalfWidthM, CenterPatch, EdgeHalfWidthCm, Out))
                 {
+                    if (bWetSnapActive && OutWet != nullptr)
+                    {
+                        // Strictly clear of [-16, 0] cm edge lines; check only StartingGrid stripes in O(1).
+                        const double GridPaint = TourContactSim::ComputePaintedLineFraction(
+                            *Survey, CenterPatch.Along, CenterAcrossCm, EdgeHalfWidthCm, Out.CenterBeyond);
+                        OutWet->PaintFraction = GridPaint;
+                        if (GridPaint > 0.5)
+                        {
+                            Out.CenterSurfaceKind = int32(TourTire::ESurface::PaintedLine);
+                            for (int32 K = 0; K < Out.Count; ++K)
+                            {
+                                Out.Samples[K].SurfaceKind = int32(TourTire::ESurface::PaintedLine);
+                            }
+                        }
+                    }
                     if (bOutUsedFastPath) *bOutUsedFastPath = true;
                     return;
                 }
@@ -1237,22 +1414,38 @@ struct FTourTiles
         bool bHit = false;
         Out.CenterHeightM = Field.SamplePointM(CenterM, DefaultM, bHit, true, MaxSurfaceZCm);
         double CenterBeyondSample = 0.;
-        Out.CenterSurfaceKind = ClassifyLocal(CenterM, CenterPatch, CenterPatch.Edge, CenterBeyondSample);
+        Out.CenterSurfaceKind = ClassifyLocal(CenterM, CenterPatch, CenterPatch.Edge, CenterBeyondSample, bWetSnapActive);
         TourContactGeometry::FTriangleField::FRectResult RR;
         Field.QueryRectangle(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, DefaultM, bField, RR, MaxSurfaceZCm);
         Out.bOverlapHit = RR.bSweptHit;
         Out.bFieldCoverage = bField;
         Out.TrianglesTested = RR.TrianglesTested;
         double MinH = 1.e9, MaxH = -1.e9;
+        double PaintW = 0.0, TotalSampleW = 0.0;
         for (int32 K = 0; K < RR.Count && Out.Count < TourContactGeometry::MaxFootprintSamples; ++K)
         {
             TourContactGeometry::FFootprintSample S = RR.Samples[K];
             double Beyond = 0.;
-            S.SurfaceKind = ClassifyLocal(S.Ground, CenterPatch, CenterPatch.Edge, Beyond);
+            S.SurfaceKind = ClassifyLocal(S.Ground, CenterPatch, CenterPatch.Edge, Beyond, bWetSnapActive);
             S.Beyond = Beyond;
+            if (bWetSnapActive && S.Weight > 0.0)
+            {
+                TotalSampleW += S.Weight;
+                if (S.SurfaceKind == int32(TourTire::ESurface::PaintedLine))
+                {
+                    PaintW += S.Weight;
+                }
+            }
             Out.Samples[Out.Count++] = S;
             MinH = FMath::Min(MinH, S.HeightM);
             MaxH = FMath::Max(MaxH, S.HeightM);
+        }
+        if (bWetSnapActive && OutWet != nullptr)
+        {
+            OutWet->PaintFraction = (TotalSampleW > 1.e-9)
+                ? FMath::Clamp(PaintW / TotalSampleW, 0.0, 1.0)
+                : TourContactSim::ComputePaintedLineFraction(
+                    *Survey, CenterPatch.Along, CenterAcrossCm, EdgeHalfWidthCm, Out.CenterBeyond);
         }
         Out.MinHeightM = Out.Count > 0 ? MinH : RR.MinHeightM;
         Out.MaxHeightM = Out.Count > 0 ? MaxH : RR.MaxHeightM;
@@ -1627,11 +1820,53 @@ class FTourContactBatchCallback final
             const double CarStart = FPlatformTime::Seconds();
             const FTourTiles& TilesRef = *In.Tiles;
             const int32 CarEdge = In.Edge;
+            const TourWetness::FTourWetnessSnapshot* WetSnap = In.Controls.WetnessSnapshot.Get();
+            const bool bWetSnapActive = (WetSnap != nullptr && WetSnap->IsWetActive());
+            int32 WheelQueryIdx = 0;
+            for (int32 WIdx = 0; WIdx < 4; ++WIdx)
+            {
+                State.Vehicle.BrakeSurfaceState.LiveSubstepWet[WIdx].bValid = false;
+                State.Vehicle.BrakeSurfaceState.LastUsedWet[WIdx].bValid = false;
+            }
+            State.Vehicle.BrakeSurfaceState.bLiveEnvValid = false;
 
             SolveClassifiedFootprint(Job.BodySnap, In.Controls, State.Battery, Dt, Job.Plan.Substeps,
                 [&](FVector Point, double& Beyond) { return TilesRef.Sample(Point, CarEdge, Beyond); },
                 [&](int32 J, double, const FBody& BodyStep, const FPoint* Points, const FResult& Step)
                 {
+                    if (bWetSnapActive)
+                    {
+                        const double InvN = 1.0 / double(FMath::Max(1, Job.Plan.Substeps));
+                        for (int32 I = 0; I < 4; ++I)
+                        {
+                            const TourBrakeSurface::FSubstepWetContact& W = State.Vehicle.BrakeSurfaceState.LastUsedWet[I];
+                            if (!W.bValid) continue;
+                            Out.Result.Tires[I].Wetness       = W.SurfaceWetness;
+                            Out.Result.Tires[I].WaterDepthMm  = W.WaterDepthMm;
+                            Out.Result.Tires[I].PaintFraction = W.PaintFraction;
+                            Out.Result.Tires[I].RubberDensity = W.RubberDensity;
+                            Out.Result.Patch[I].WaterDepthMm  += W.WaterDepthMm * InvN;
+                            Out.Result.Patch[I].PaintFraction += W.PaintFraction * InvN;
+                            Out.Result.Patch[I].RubberDensity += W.RubberDensity * InvN;
+                            if (W.SurfaceWetness >= TourContact::SlipWetAsphaltThreshold
+                                && Out.Result.SlipTelemetry.Wheel[I].SurfaceKind == TourSlip::ESurfaceKind::DryAsphalt)
+                            {
+                                TourSlip::FWheelSlipVfxAudioState& WS = Out.Result.SlipTelemetry.Wheel[I];
+                                const float PrevBurn = WS.BurnoutIntensity;
+                                const float PrevDrift = WS.DriftIntensity;
+                                const float PrevLock = WS.LockupIntensity;
+                                const float PrevGravel = WS.GravelDustIntensity;
+                                const float PrevSpray = WS.WetSprayIntensity;
+                                WS.SurfaceKind = TourSlip::ESurfaceKind::WetAsphalt;
+                                TourSlip::ComputeNormalizedIntensities(WS);
+                                WS.BurnoutIntensity    = FMath::Max(PrevBurn, WS.BurnoutIntensity);
+                                WS.DriftIntensity      = FMath::Max(PrevDrift, WS.DriftIntensity);
+                                WS.LockupIntensity     = FMath::Max(PrevLock, WS.LockupIntensity);
+                                WS.GravelDustIntensity = FMath::Max(PrevGravel, WS.GravelDustIntensity);
+                                WS.WetSprayIntensity   = FMath::Max(PrevSpray, WS.WetSprayIntensity);
+                            }
+                        }
+                    }
                     for (int32 I = 0; I < 4; ++I)
                     {
                         Out.Samples[J][I] = Points[I];
@@ -1669,8 +1904,10 @@ class FTourContactBatchCallback final
                                 -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
                             const double GravelNm = TourContactSim::ComputeFfbGravelChatterNm(
                                 Step.Patch[0].GravelFraction, Step.Patch[1].GravelFraction, Snap.SpeedMps, NowS);
-                            Snap.KerbImpulseNm = (GravelNm != 0.0)
-                                ? FMath::Clamp(KerbNm + GravelNm,
+                            const double WetNm = TourContactSim::ComputeFfbWetChatterNm(
+                                Step.Power.Wheel[0].WaterDepthMm, Step.Power.Wheel[1].WaterDepthMm, Snap.SpeedMps, NowS);
+                            Snap.KerbImpulseNm = (GravelNm != 0.0 || WetNm != 0.0)
+                                ? FMath::Clamp(KerbNm + GravelNm + WetNm,
                                     -TourContactSim::FfbSurfaceImpulseMaxNm, TourContactSim::FfbSurfaceImpulseMaxNm)
                                 : KerbNm;
                             if (Step.Power.bBrakeAbsActive)
@@ -1698,7 +1935,23 @@ class FTourContactBatchCallback final
                 [&](const FVector& Center, const FVector& LongAxis, const FVector& LatAxis,
                     double HalfLengthM, double HalfWidthM, TourContactGeometry::FFootprint& PatchOut)
                 {
-                    TilesRef.QueryFootprint(Center, LongAxis, LatAxis, HalfLengthM, HalfWidthM, CarEdge, PatchOut);
+                    if (bWetSnapActive)
+                    {
+                        const int32 Slot = WheelQueryIdx & 3;
+                        ++WheelQueryIdx;
+                        TourBrakeSurface::FSubstepWetContact WetSample;
+                        TilesRef.QueryFootprintEx(Center, LongAxis, LatAxis, HalfLengthM, HalfWidthM, CarEdge,
+                            TourContactSimInternal::GFlatAsphaltFastPathEnabled.Load(), PatchOut, nullptr, WetSnap, &WetSample);
+                        State.Vehicle.BrakeSurfaceState.LiveSubstepWet[Slot] = WetSample;
+                        State.Vehicle.BrakeSurfaceState.LiveWaterTempC   = static_cast<double>(WetSnap->Env.WaterTempC);
+                        State.Vehicle.BrakeSurfaceState.LiveDryRoadTempC = static_cast<double>(WetSnap->Env.DryTrackTempC);
+                        State.Vehicle.BrakeSurfaceState.LiveAmbientTempC = static_cast<double>(WetSnap->Env.AmbientTempC);
+                        State.Vehicle.BrakeSurfaceState.bLiveEnvValid    = true;
+                    }
+                    else
+                    {
+                        TilesRef.QueryFootprint(Center, LongAxis, LatAxis, HalfLengthM, HalfWidthM, CarEdge, PatchOut);
+                    }
                 });
 
             Out.Battery = State.Battery;
@@ -2612,6 +2865,24 @@ void QueryTilesFootprintForTest(
 {
     Tiles.QueryFootprintEx(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, Edge,
         bAllowFastPath, Out, bOutUsedFastPath);
+}
+
+void QueryTilesFootprintWithWetnessForTest(
+    const ::FTourTiles& Tiles,
+    const FVector& CenterM,
+    const FVector& LongAxis,
+    const FVector& LatAxis,
+    double HalfLengthM,
+    double HalfWidthM,
+    int32 Edge,
+    bool bAllowFastPath,
+    const TourWetness::FTourWetnessSnapshot* WetnessSnapshot,
+    TourContactGeometry::FFootprint& Out,
+    TourBrakeSurface::FSubstepWetContact& OutWet,
+    bool* bOutUsedFastPath)
+{
+    Tiles.QueryFootprintEx(CenterM, LongAxis, LatAxis, HalfLengthM, HalfWidthM, Edge,
+        bAllowFastPath, Out, bOutUsedFastPath, WetnessSnapshot, &OutWet);
 }
 
 void GetTilesAsphaltStatsForTest(

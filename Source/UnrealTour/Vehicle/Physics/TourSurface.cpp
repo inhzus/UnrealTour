@@ -1,5 +1,6 @@
 #include "TourSurface.h"
 #include "TourCollisionModel.h"
+#include "TourWetPhysics.h"
 
 namespace TourSurface
 {
@@ -22,7 +23,7 @@ FSurfaceMaterial Lookup(ESurface S,double Wetness,const FEnvironment* Env)
     {
     case ESurface::Kerb:
         M.Mu=1.08; M.RollingResistance=.015; M.RelaxScale=.85;
-        M.KerbRumbleM=.022; M.KerbFreqHz=18.; M.WetSensitivity=.08; M.Restitution=.15; M.WallFriction=.4;
+        M.KerbRumbleM=.022; M.KerbFreqHz=18.; M.WetSensitivity=Constants::KerbWetSensitivity; M.Restitution=.15; M.WallFriction=.4;
         break;
     case ESurface::Grass:
         M.Mu=.50; M.RollingResistance=.045; M.RelaxScale=1.35;
@@ -38,7 +39,7 @@ FSurfaceMaterial Lookup(ESurface S,double Wetness,const FEnvironment* Env)
         break;
     case ESurface::Painted:
         M.Mu=1.02; M.RollingResistance=.013; M.RelaxScale=1.0;
-        M.WetSensitivity=.45; M.Restitution=.15; M.WallFriction=.4;
+        M.WetSensitivity=Constants::PaintedWetSensitivity; M.Restitution=.15; M.WallFriction=.4;
         break;
     case ESurface::Wall:
         M.Mu=.80; M.RollingResistance=0.; M.RelaxScale=1.0;
@@ -52,12 +53,16 @@ FSurfaceMaterial Lookup(ESurface S,double Wetness,const FEnvironment* Env)
     }
     if (Env)
     {
-        // Rubbered racing line raises dry grip slightly; ambient/track temp
+        // Rubbered racing line raises dry grip (+6%) and smoothly inverts to a polished-rubber
+        // penalty (-13%) when wet via SSOT TourWetPhysics::RubberLineWetFactor; track temp
         // shifts grip mildly within a bounded range.
         if (S==ESurface::Asphalt||S==ESurface::WetAsphalt||S==ESurface::Kerb)
         {
             const double Rubber=Clamp(Env->RubberLevel,0.,1.);
-            M.Mu*=1.+Rubber*.06;
+            const double EffDepthMm=(FMath::IsFinite(Env->WaterDepthMm) && Env->WaterDepthMm>=0.)
+                ? Env->WaterDepthMm
+                : ((S==ESurface::WetAsphalt ? FMath::Max(Wet, .5) : Wet) * Constants::LegacyWetFilmDepthProxyMm);
+            M.Mu*=TourWetPhysics::RubberLineWetFactor(Rubber, EffDepthMm);
             const double TempDelta=Clamp((Env->TrackTempC-35.)/60.,-1.,1.);
             M.Mu*=1.+TempDelta*.025;
         }

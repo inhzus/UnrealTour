@@ -125,7 +125,10 @@ void StepCorner(FState& State, const TourBrakeHardware::FBrakeCornerSpec& Corner
     const double Power = FMath::Max(0., FiniteOr(In.FrictionPowerW, 0.));
     const double Speed = FMath::Max(0., FiniteOr(In.SpeedMps, 0.));
     const double Airflow = FMath::Clamp(FiniteOr(In.AirflowFactor, 1.), .2, 2.5);
-    const double Ambient = Tuning.AmbientC;
+    const double Spray = FMath::Clamp(FiniteOr(In.WaterSprayFactor, 0.), 0., 1.);
+    const double Ambient = (FMath::IsFinite(In.AmbientTempC) && In.AmbientTempC > -500.)
+        ? FMath::Clamp(In.AmbientTempC, Tuning.MinC, Tuning.MaxC)
+        : Tuning.AmbientC;
     const double DiscCapacity = FMath::Max(1000., Corner.Disc.HeatCapacityJPerK());
     const double Share = FMath::Clamp(FiniteOr(Tuning.SurfaceMassShare, .22), .05, .6);
     const double CS = DiscCapacity * Share;
@@ -140,7 +143,10 @@ void StepCorner(FState& State, const TourBrakeHardware::FBrakeCornerSpec& Corner
     const double Kcf = FMath::Max(10., Tuning.CaliperToFluidWPerK);
     const double Kfa = FMath::Max(.5, Tuning.FluidToAirWPerK);
     const double HpadAir = FMath::Max(1., Tuning.PadToAirWPerK);
-    const double Hconv = CoolingConductanceWPerK(Corner, Tuning, Speed, Airflow);
+    const double SprayCoolScale = (Spray > 1.e-9)
+        ? (1. + TourBrakeHardware::WetFilmConstants::SprayCoolingMaxBoost * Spray)
+        : 1.;
+    const double Hconv = CoolingConductanceWPerK(Corner, Tuning, Speed, Airflow) * SprayCoolScale;
     const double Hbulk = Hconv * FMath::Max(0., Tuning.BulkToAirScale);
 
     double Ts = Clamp(State.DiscSurfaceC, Tuning.MinC, Tuning.MaxC);

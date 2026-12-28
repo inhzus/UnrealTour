@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourWetPhysics.h"
 
 // Braking surface, gradient, wetness, kerb, off-track debris and lockup
 // flat-spot model. Pure SI helper layer used by the controller/planner and
@@ -36,6 +37,17 @@ namespace TourBrakeSurface
         inline constexpr double DebrisSlipScrubGain = 2.00;       // dimensionless, [Estimated] scrub acceleration from longitudinal + lateral slip
         inline constexpr double DebrisMaxSlipScrubMag = 0.50;     // dimensionless, [Tuned] upper clamp on slip scrub magnitude (up to 2x faster)
         inline constexpr double DebrisWarningThreshold = 0.25;    // dimensionless, [Tuned] dirty-tire warning flag threshold
+        // [Real/Calibrated] Wave 1B proxy water depths (mm) for legacy scalar-wetness callers omitting explicit WaterDepthMm:
+        // WetAsphalt film (0.80 mm) sits below RoadSport drain threshold (1.50 mm) and above dry-slick threshold (0.40 mm);
+        // LegacyFullWetDepthMm (2.40 mm, mapped quadratically Wetness^2) represents soaked asphalt at Wetness == 1.0 when
+        // no spatial WaterDepthMm channel is supplied (damp 0.5 -> 0.60 mm below grooved drain; soaked 1.0 -> 2.40 mm triggers
+        // NASA TN D-2056 hydroplaning at >= 55-60 m/s for road-sport tires);
+        // StandingWater puddle (4.00 mm) triggers strong NASA TN D-2056 hydroplaning at highway/race speeds.
+        inline constexpr double LegacyWetFilmDepthMm = 0.80;      // mm, typical wet-asphalt water film at Wetness == 1.0
+        inline constexpr double LegacyFullWetDepthMm = 2.40;      // mm, soaked-asphalt scalar-wetness fallback (Wetness^2)
+        inline constexpr double LegacyStandingWaterDepthMm = 4.0; // mm, standing-water puddle depth at Wetness == 1.0
+        inline constexpr double HydroplaneWarnFactor = 0.08;      // dimensionless, H_p onset flagging bHydroplaning
+        inline constexpr double DefaultNominalLoadN = 3500.0;     // N, fallback nominal corner load for stateless SurfaceMuFor
     }
 
     struct FSurfaceBrakeSpec
@@ -67,6 +79,17 @@ namespace TourBrakeSurface
         int32 Surface[4] = {0, 0, 0, 0};
         double Kerb[4] = {0., 0., 0., 0.};
         double Flatspot[4] = {0., 0., 0., 0.};
+        // Wave 1B per-wheel wetness, water depth, rubber, paint & NASA hydroplaning tire parameters
+        // (defaults preserve exact legacy scalar Wetness path when unset).
+        double WheelWetness[4] = {-1., -1., -1., -1.};       // < 0 falls back to scalar Wetness
+        double WheelWaterDepthMm[4] = {-1., -1., -1., -1.};  // < 0 derives proxy depth from wetness
+        double WheelSpeedMps[4] = {-1., -1., -1., -1.};      // < 0 falls back to scalar SpeedMps
+        double WheelPressureKPa[4] = {0., 0., 0., 0.};       // <= 0 uses DrainSpec.NominalPressureKPa
+        double NominalLoadN[4] = {Constants::DefaultNominalLoadN, Constants::DefaultNominalLoadN,
+            Constants::DefaultNominalLoadN, Constants::DefaultNominalLoadN};
+        double WheelRubberDensity[4] = {0., 0., 0., 0.};
+        double WheelPaintFraction[4] = {0., 0., 0., 0.};
+        TourWetPhysics::FTireWetDrainSpec DrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
     };
 
     struct FEnvironmentOutput
@@ -85,10 +108,27 @@ namespace TourBrakeSurface
         double WheelDebrisCoolingScale[4] = {1., 1., 1., 1.};
         double FlatspotGripScale[4] = {1., 1., 1., 1.};
         double KerbRumbleForceN[4] = {};
+        // Wave 1B per-wheel NASA TN D-2056 hydroplaning & depth outputs (shared by UltraDrive & FFB).
+        double HydroplaneFactor[4] = {0., 0., 0., 0.};
+        double HydroplaneGripScale[4] = {1., 1., 1., 1.};
+        double HydroplaneTrailScale[4] = {1., 1., 1., 1.};
+        double WheelWaterDepthMm[4] = {0., 0., 0., 0.};
         bool bHydroplaning = false;
         bool bDebrisWarning = false;
         bool bFlatspotWarning = false;
         bool bKerb[4] = {false, false, false, false};
+    };
+
+    // Per-wheel lock-free substep wetness sample bridged from TourContactSim::QueryFootprintEx
+    // into TourUltra::Step inside the car's own disjoint FVehicleState (zero globals, zero ABI change).
+    struct FSubstepWetContact
+    {
+        double SurfaceWetness   = 0.0;
+        double WaterDepthMm     = 0.0;
+        double DryLineClearance = 0.0;
+        double RubberDensity    = 0.0;
+        double PaintFraction    = 0.0;
+        bool   bValid           = false;
     };
 
     struct FState
@@ -99,6 +139,13 @@ namespace TourBrakeSurface
         double LockTime[4] = {0., 0., 0., 0.};
         double Spread = 0.; // left/right mu difference from split-mu/kerb
         bool bInitialized = false;
+        // Wave 1B per-wheel substep wetness bridge (consumed by UltraDrive::Step; persisted in LastUsedWet for Record).
+        FSubstepWetContact LiveSubstepWet[4];
+        FSubstepWetContact LastUsedWet[4];
+        double LiveWaterTempC   = 19.0;
+        double LiveDryRoadTempC = 35.0;
+        double LiveAmbientTempC = 22.0;
+        bool   bLiveEnvValid    = false;
     };
 
     struct FStepInput
@@ -115,6 +162,15 @@ namespace TourBrakeSurface
         double GradientDeg = 0.;
         double CrossSlopeDeg = 0.;
         double SurfaceTempC = 25.;
+        // Wave 1B per-wheel wetness, water depth, rubber, paint & compound drain spec.
+        double WheelWetness[4] = {-1., -1., -1., -1.};
+        double WheelWaterDepthMm[4] = {-1., -1., -1., -1.};
+        double WheelPressureKPa[4] = {0., 0., 0., 0.};
+        double NominalLoadN[4] = {Constants::DefaultNominalLoadN, Constants::DefaultNominalLoadN,
+            Constants::DefaultNominalLoadN, Constants::DefaultNominalLoadN};
+        double WheelRubberDensity[4] = {0., 0., 0., 0.};
+        double WheelPaintFraction[4] = {0., 0., 0., 0.};
+        TourWetPhysics::FTireWetDrainSpec DrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
     };
 
     void ResetState(FState& State);

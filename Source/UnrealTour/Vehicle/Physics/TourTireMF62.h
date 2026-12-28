@@ -235,6 +235,70 @@ namespace TourTireMF62
         // (exact 1.0 on dry optimal asphalt; scales slip & camber stiffness with min(1, surface_mu)^exp on grass/wet/kerb
         // so loose surfaces do not exhibit dry-slick belt stiffness or phantom unscaled camber thrust).
         inline constexpr double LowMuSurfaceStiffExponent = 1.0; // dimensionless
+        // [Real/Calibrated] Water-film lubrication stiffness exponent (Wave 1B):
+        // when water film lubricates the contact patch (WetFilmBlend -> 1), D_y drops faster than K_yalpha
+        // (min(1, surface_mu)^0.68), narrowing dry-slick peak slip angle from 6.9 deg -> 4.5-5.5 deg
+        // for crisp wet breakaway feel. Strictly inactive (0 ops) when WetFilmBlend == 0 (dry bit-identical).
+        inline constexpr double WetFilmStiffExponent = 0.68; // dimensionless
+        // [Real] Water/rain temperature depression below ambient air temperature (C): T_water = T_air - 3 C.
+        inline constexpr double DefaultWaterTempOffsetC = 3.0; // C
+
+        // --- Pirelli P Zero WHB FIA GT3 Full-Wet MF6.2 & 3-Zone Thermal Constants (Wave 1B) ---
+        // [Real] Pirelli GTWC WHB dry peak lateral friction (~20% below DHE 1.58 due to 32% void tread blocks).
+        inline constexpr double WhbPDy1 = 1.26; // dimensionless
+        // [Real] Pirelli GTWC WHB dry peak longitudinal friction (aligned with WhbPDy1).
+        inline constexpr double WhbPDx1 = 1.24; // dimensionless
+        // [Real] Pirelli GTWC WHB wet-film friction on 0.5 mm wet asphalt (1.12-1.18 real band).
+        inline constexpr double WhbWetFilmMu = 1.14; // dimensionless
+        // [Real] Pacejka Ch.4: 6.5 mm full-wet tread block shear compliance lowers K_yalpha to 0.72x dry slick (alpha_peak ~9.2 deg).
+        inline constexpr double WhbCorneringStiffScale = 0.72; // dimensionless
+        // [Real/Estimated] Full-wet tread block shear compliance lowers K_xkappa to 0.78x dry slick.
+        inline constexpr double WhbLongStiffScale = 0.78; // dimensionless
+        // [Real/Estimated] Full-wet lateral/longitudinal shape factors for progressive wet-block breakaway.
+        inline constexpr double WhbPCy1 = 1.48; // dimensionless
+        inline constexpr double WhbPCx1 = 1.50; // dimensionless
+        // [Real] Pirelli GTWC bulletin: WHB runs +0.10 bar hotter/higher target pressure (196 kPa / 28.4 psi) to hold grooves open.
+        inline constexpr double WhbNominalPressureKPa = 196.0; // kPa
+        // [Real] Pirelli WHB cold fill pressure at 25 C ambient (166 kPa -> ~196 kPa at 60 C window).
+        inline constexpr double WhbColdPressureKPa = 166.0; // kPa
+        // [Real] Pirelli WHB official working tread window [45, 75] C (peak 60 C; >85 C overheat, >100 C blistering).
+        inline constexpr double WhbOptimalLowC = 45.0; // C
+        inline constexpr double WhbOptimalHighC = 75.0; // C
+        inline constexpr double WhbPeakTempC = 60.0; // C
+        inline constexpr double WhbColdTempC = 10.0; // C
+        inline constexpr double WhbHotTempC = 115.0; // C
+        // [Real/Estimated] High-silica soft WHB cold retention (0.86) and severe dry-line overheat loss (0.68 at 115 C).
+        inline constexpr double WhbColdGrip = 0.86; // dimensionless
+        inline constexpr double WhbHotGrip = 0.68; // dimensionless
+        // [Real/Estimated] WHB flash skin blistering onset on dry line (92 -> 122 C).
+        inline constexpr double WhbFlashOverheatOnsetC = 92.0; // C
+        inline constexpr double WhbFlashOverheatSpanC = 30.0; // C
+        inline constexpr double WhbFlashOverheatMaxLoss = 0.28; // dimensionless
+        // [Real/Estimated] WHB wet formation-lap grid start temperatures (C).
+        inline constexpr double WhbWarmGridTempC = 55.0; // C
+        inline constexpr double WhbWarmGridGasRimTempC = 52.0; // C
+        // [Real] WHB dry-line overheating wear acceleration (>85 C -> WearRatePerMJ x 2.5).
+        inline constexpr double WhbOverheatWearTempC = 85.0; // C
+        inline constexpr double WhbOverheatWearMult = 2.5; // dimensionless
+        // [Real] WHB rolling resistance coefficient (+31% hysteresis vs 0.013 slick).
+        inline constexpr double WhbRollingCrr = 0.017; // dimensionless
+        // [Real/Estimated] WHB taller 6.5 mm block hysteresis heating, 32% void-ratio reduced tread mass,
+        // & water-channel evaporative cooling: stabilizes WHB at 50-75 C in 1.0 mm wet, climbs >92 C within
+        // 120 s on a <0.08 mm dry line, and delivers >2.5x faster cooling when moving off-line onto 0.8 mm water.
+        // Energy conservation strictly respected: FlashSlip + CarcassSlip <= 1.0, RollTread + RollCarcass <= 1.0.
+        inline constexpr double WhbZoneTreadHeatCapacityJPerK = 800.0; // J/K per zone (~27% less tread mass from 32% void grooves)
+        inline constexpr double WhbCarcassHeatCapacityJPerK = 3200.0; // J/K (wet carcass thermal mass)
+        inline constexpr double WhbFlashSlipHeatFraction = 0.72; // dimensionless, soft 6.5 mm block shear heating
+        inline constexpr double WhbCarcassSlipHeatFraction = 0.18; // dimensionless, deep-tread carcass shear share
+        inline constexpr double WhbRollingHysteresisTreadFraction = 0.60; // dimensionless, high-hysteresis wet tread
+        inline constexpr double WhbRollingHysteresisCarcassFraction = 0.35; // dimensionless, wet carcass hysteresis
+        inline constexpr double WhbCoolBaseZoneWPerK = 1.8; // W/K per zone (deep grooves trap boundary air on dry line)
+        inline constexpr double WhbCoolSpeedZoneWPerKPerMps = 0.08; // W/(K*m/s) per zone
+        inline constexpr double WhbRoadConductionZoneWPerK = 4.0; // W/K per zone (32% void ratio reduces dry contact area)
+        inline constexpr double WhbCarcassCoolBaseWPerK = 5.0; // W/K (thick 6.5 mm tread insulates carcass)
+        inline constexpr double WhbCarcassCoolSpeedWPerKPerMps = 0.16; // W/(K*m/s)
+        inline constexpr double WhbWetEvapCoolBaseZoneWPerK = 7.0; // W/K per zone (groove water-channel cooling)
+        inline constexpr double WhbWetEvapCoolSpeedZoneWPerKPerMps = 1.40; // W/(K*m/s) per zone
         // [Real/Estimated] Physically signed viscoelastic rubber thermal modulus curve on K_yalpha & K_xkappa
         // (decoupled from surface compliance): cold slick rubber is stiffer (+9.5% at 40 C -> narrower, snappier
         // breakaway alpha_peak), neutral 1.0 inside the 82-100 C working window, and softer/mushier when overheated
@@ -483,8 +547,12 @@ namespace TourTireMF62
         static FMF62Params PirelliDheBmwM4Rear();
         static FMF62Params PirelliDheMcLaren720SFront();
         static FMF62Params PirelliDheMcLaren720SRear();
-        // Per-vehicle GT3 MF6.2 axle factory.
+        // Wave 1B: Explicit Pirelli P Zero WHB Full-Wet MF6.2 factories (eliminates 1.436 wet-mu bug).
+        static FMF62Params PirelliWhbGT3Front();
+        static FMF62Params PirelliWhbGT3Rear();
+        // Per-vehicle GT3 MF6.2 axle factory (dry DHE slick vs full-wet WHB).
         static FMF62Params ForGt3Axle(ETourVehicleId VehicleId, bool bFront);
+        static FMF62Params ForGt3AxleWet(ETourVehicleId VehicleId, bool bFront);
     };
 
     struct FMF62Input
@@ -499,6 +567,9 @@ namespace TourTireMF62
         double LooseSurfaceBlend = 0.0;                           // dimensionless [0..1]: 0=asphalt/kerb, 1=100% gravel
         double ThermalMuScale = 1.0;                              // dimensionless rubber thermal + wear grip multiplier (decoupled from surface compliance)
         double RubberTempC = Constants::Gt3PeakTempC;             // C, effective rubber temperature driving physically signed viscoelastic modulus curve
+        // Wave 1B trailing wet-track fields (default 0.0 -> 100% dry bit-identical).
+        double HydroplaneFactor = 0.0;                            // dimensionless [0..1], NASA TN D-2056 lift collapsing pneumatic trail up to 85%
+        double WetFilmBlend = 0.0;                                // dimensionless [0..1], blends surface stiffness exponent 1.0 -> 0.68 on wet film
     };
 
     struct FMF62Output
@@ -566,6 +637,12 @@ namespace TourTireMF62
         double FlashOverheatMaxLoss = Constants::FlashOverheatMaxLoss;         // dimensionless
         double MinTempC = Constants::MinTempC;                                 // C
         double MaxTempC = Constants::MaxTempC;                                 // C
+        // Wave 1B: Overheat wear acceleration thresholds (disabled on dry slick via Mult=1.0; WHB=2.5x above 85 C).
+        double OverheatWearTempC = Constants::HotTempC;                        // C
+        double OverheatWearMult = 1.0;                                         // dimensionless
+
+        // Wave 1B: Pirelli P Zero WHB Full-Wet 3-zone thermal factory (45-75 C window, 166 kPa cold, dry-line overheat).
+        static FThermal3ZoneParams PirelliWhbGT3();
     };
 
     struct FThermal3ZoneState
@@ -610,7 +687,10 @@ namespace TourTireMF62
         double LateralLoadShift = 0.0;// dimensionless [-1, +1]: + shifts cornering energy toward Outer zone
         double RollingPowerW = 0.0;   // W, Crr * LoadN * |ForwardSpeedMps| cyclic rolling-deflection power
         double RoadTempC = Constants::DefaultRoadTempC; // C, asphalt surface temperature for contact-patch conduction
-        double Wetness = 0.0;         // dimensionless [0..1], wet-track evaporative water-film cooling
+        double Wetness = 0.0;         // dimensionless [0..1], legacy wet-track evaporative water-film cooling
+        // Wave 1B per-wheel local water depth & temperature (WaterDepthMm < 0 falls back to legacy scalar Wetness).
+        double WaterDepthMm = -1.0;   // mm, >= 0 uses TourWetPhysics::EvaluateWetCoolingFactor(WaterDepthMm)
+        double WaterTempC = -1000.0;  // C, < -500 derives AmbientC - DefaultWaterTempOffsetC (3 C)
     };
 
     // Evaluates full MF6.2 pure + combined tire forces, signed pneumatic trail, and aligning torque.
@@ -627,7 +707,8 @@ namespace TourTireMF62
     double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
         double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
         double* OutPeakForceXN = nullptr, double LooseSurfaceBlend = 0.0,
-        double ThermalMuScale = 1.0, double RubberTempC = Constants::Gt3PeakTempC);
+        double ThermalMuScale = 1.0, double RubberTempC = Constants::Gt3PeakTempC,
+        double WetFilmBlend = 0.0);
 
     // Numerically locates exact pure-lateral peak slip angle (rad) and peak lateral mu at (LoadN, CamberRad).
     double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,

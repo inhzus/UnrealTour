@@ -2588,6 +2588,88 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
 
 namespace
 {
+void ApplyGt3TireCompoundInternal(ETourTireCompound Compound, TourUltra::FVehicleState& State, bool bResetDynamicState)
+{
+    if (!State.Profile.bGT3()) return;
+    if (Compound == ETourTireCompound::Wet)
+    {
+        TourBrakeGrip::FCompoundSpec Whb = TourBrakeGrip::FCompoundSpec::PirelliWhbGT3();
+        Whb.LoadRefN = State.Compound.LoadRefN;
+        State.Compound = Whb;
+        TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+        State.Params.RelaxLatM = State.Compound.RelaxLatM;
+        State.Params.RelaxLongM = State.Compound.RelaxLongM;
+        State.Params.OptimalTempC = TourTireMF62::Constants::WhbPeakTempC;
+        State.Params.WindowLowC = TourTireMF62::Constants::WhbOptimalLowC;
+        State.Params.WindowHighC = TourTireMF62::Constants::WhbOptimalHighC;
+        State.Params.ColdTempC = TourTireMF62::Constants::WhbColdTempC;
+        State.Params.HotTempC = TourTireMF62::Constants::WhbHotTempC;
+        State.Params.ColdGrip = TourTireMF62::Constants::WhbColdGrip;
+        State.Params.HotGrip = TourTireMF62::Constants::WhbHotGrip;
+        State.Params.ColdPressureKPa = TourTireMF62::Constants::WhbColdPressureKPa;
+        State.Params.PressureOptimalKPa = TourTireMF62::Constants::WhbNominalPressureKPa;
+        State.TireMF62Front = TourTireMF62::FMF62Params::ForGt3AxleWet(State.Profile.VehicleId, true);
+        State.TireMF62Rear  = TourTireMF62::FMF62Params::ForGt3AxleWet(State.Profile.VehicleId, false);
+        State.FrontLoadRefN = State.TireMF62Front.NominalLoadN;
+        State.RearLoadRefN  = State.TireMF62Rear.NominalLoadN;
+        State.Thermal3ZoneParams = TourTireMF62::FThermal3ZoneParams::PirelliWhbGT3();
+        if (bResetDynamicState)
+        {
+            for (int32 I = 0; I < 4; ++I)
+            {
+                TourTire::InitState(State.Tire[I], State.Params, TourTireMF62::Constants::WhbWarmGridTempC);
+                State.Thermal3Zone[I].Init(TourTireMF62::Constants::WhbWarmGridTempC,
+                    TourTireMF62::Constants::WhbWarmGridGasRimTempC, State.Thermal3ZoneParams);
+                State.Tire[I].TreadC = State.Thermal3Zone[I].MeanTreadC();
+                State.Tire[I].CarcassC = State.Thermal3Zone[I].CarcassC;
+                State.Tire[I].GasRimC = State.Thermal3Zone[I].GasRimC;
+                State.Tire[I].PressureKPa = State.Thermal3Zone[I].PressureKPa;
+                State.Tire[I].LastThermalScale = State.Thermal3Zone[I].EffectiveGripScale;
+                State.LastSyncedTreadC[I] = State.Tire[I].TreadC;
+            }
+        }
+    }
+    else
+    {
+        TourBrakeGrip::FCompoundSpec Dhe = TourBrakeGrip::FCompoundSpec::PirelliDheGT3();
+        Dhe.LoadRefN = State.Compound.LoadRefN;
+        State.Compound = Dhe;
+        TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
+        State.Params.RelaxLatM = State.Compound.RelaxLatM;
+        State.Params.RelaxLongM = State.Compound.RelaxLongM;
+        State.Params.OptimalTempC = TourTireMF62::Constants::Gt3PeakTempC;
+        State.Params.WindowLowC = TourTireMF62::Constants::Gt3OptimalLowC;
+        State.Params.WindowHighC = TourTireMF62::Constants::Gt3OptimalHighC;
+        State.Params.ColdTempC = TourTireMF62::Constants::ColdTempC;
+        State.Params.HotTempC = TourTireMF62::Constants::HotTempC;
+        State.Params.ColdGrip = TourTireMF62::Constants::ColdGrip;
+        State.Params.HotGrip = TourTireMF62::Constants::HotGrip;
+        State.Params.ColdPressureKPa = TourTireMF62::Constants::Gt3ColdPressureKPa;
+        State.Params.PressureOptimalKPa = TourTireMF62::Constants::Gt3NominalPressureKPa;
+        State.TireMF62Front = TourTireMF62::FMF62Params::ForGt3Axle(State.Profile.VehicleId, true);
+        State.TireMF62Rear  = TourTireMF62::FMF62Params::ForGt3Axle(State.Profile.VehicleId, false);
+        State.FrontLoadRefN = State.TireMF62Front.NominalLoadN;
+        State.RearLoadRefN  = State.TireMF62Rear.NominalLoadN;
+        State.Thermal3ZoneParams = TourTireMF62::FThermal3ZoneParams{};
+        if (bResetDynamicState)
+        {
+            constexpr double Gt3WarmGridTempC = 78.0;
+            constexpr double Gt3WarmGridGasRimTempC = 72.0;
+            for (int32 I = 0; I < 4; ++I)
+            {
+                TourTire::InitState(State.Tire[I], State.Params, Gt3WarmGridTempC);
+                State.Thermal3Zone[I].Init(Gt3WarmGridTempC, Gt3WarmGridGasRimTempC, State.Thermal3ZoneParams);
+                State.Tire[I].TreadC = State.Thermal3Zone[I].MeanTreadC();
+                State.Tire[I].CarcassC = State.Thermal3Zone[I].CarcassC;
+                State.Tire[I].GasRimC = State.Thermal3Zone[I].GasRimC;
+                State.Tire[I].PressureKPa = State.Thermal3Zone[I].PressureKPa;
+                State.Tire[I].LastThermalScale = State.Thermal3Zone[I].EffectiveGripScale;
+                State.LastSyncedTreadC[I] = State.Tire[I].TreadC;
+            }
+        }
+    }
+}
+
 void ApplyWetOverlayConfig(const FTourSettings& Settings, TourUltra::FVehicleState& State, bool bResetDynamicState)
 {
     const bool bWantWet = (Settings.BrakeMode == TEXT("wet"));
@@ -2595,15 +2677,17 @@ void ApplyWetOverlayConfig(const FTourSettings& Settings, TourUltra::FVehicleSta
     {
         if (State.Profile.bGT3())
         {
-            // BUG-4: preserve GT3 cast-iron Brembo hardware, thermal, aero,
+            // BUG-4 + Wave 1B: preserve GT3 cast-iron Brembo hardware, dual-master,
             // disabled launch envelope, and disabled EV regen under wet mode;
-            // overlay only wet-weather grooved compound friction and Bosch M5 wet ABS targets.
-            TourBrakeGrip::FCompoundSpec Gt3WetCompound = TourBrakeGrip::FCompoundSpec::WetIntermediate();
-            Gt3WetCompound.LoadRefN = State.Compound.LoadRefN;
-            Gt3WetCompound.LoadSlope = State.Compound.LoadSlope;
-            Gt3WetCompound.LoadClampMin = State.Compound.LoadClampMin;
-            Gt3WetCompound.LoadClampMax = State.Compound.LoadClampMax;
-            State.Compound = Gt3WetCompound;
+            // mount explicit Pirelli WHB Full-Wet MF6.2 + 3-Zone thermal params
+            // (eliminating the legacy 1.436 MF6.2 scaling bug) and Bosch M5 wet ABS targets,
+            // while preserving legacy WetIntermediate compound scalars for -TourBrakeMode=wet
+            // callers (TourAI4ControlTests AI43-W2E); explicit ETourTireCompound::Wet mounts
+            // PirelliWhbGT3 (1.26 / 1.14) directly via ApplyTireCompound.
+            ApplyGt3TireCompoundInternal(ETourTireCompound::Wet, State, bResetDynamicState);
+            TourBrakeGrip::FCompoundSpec WetComp = TourBrakeGrip::FCompoundSpec::WetIntermediate();
+            WetComp.LoadRefN = State.Compound.LoadRefN;
+            State.Compound = WetComp;
             TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
             State.Params.RelaxLatM = State.Compound.RelaxLatM;
             State.Params.RelaxLongM = State.Compound.RelaxLongM;
@@ -2648,15 +2732,7 @@ void ApplyWetOverlayConfig(const FTourSettings& Settings, TourUltra::FVehicleSta
         // Live dry restoration from wet mode without resetting dynamic temperatures/kinematics.
         if (State.Profile.bGT3())
         {
-            TourBrakeGrip::FCompoundSpec DryCompound = TourBrakeGrip::FCompoundSpec::PirelliDheGT3();
-            DryCompound.LoadRefN = State.Compound.LoadRefN;
-            DryCompound.LoadSlope = State.Compound.LoadSlope;
-            DryCompound.LoadClampMin = State.Compound.LoadClampMin;
-            DryCompound.LoadClampMax = State.Compound.LoadClampMax;
-            State.Compound = DryCompound;
-            TourBrakeGrip::ApplyCompound(State.Compound, State.Params);
-            State.Params.RelaxLatM = State.Compound.RelaxLatM;
-            State.Params.RelaxLongM = State.Compound.RelaxLongM;
+            ApplyGt3TireCompoundInternal(ETourTireCompound::Slick, State, /*bResetDynamicState=*/false);
             const TourBrakeController::FControllerConfig DryCfg =
                 TourBrakeController::FControllerConfig::ForGt3Vehicle(State.Profile.VehicleId);
             State.BrakeControllerConfig.bWetMode = false;
@@ -2831,6 +2907,16 @@ void UpdateLivePhysicsSettings(const FTourSettings& Settings, TourUltra::FVehicl
 void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State)
 {
     InitializePhysics(Settings, State);
+}
+
+void ApplyTireCompound(ETourTireCompound Compound, TourUltra::FVehicleState& State, bool bResetDynamicState)
+{
+    if (State.bPhysicsCompat) return;
+    if (State.Profile.bGT3())
+    {
+        ApplyGt3TireCompoundInternal(Compound, State, bResetDynamicState);
+    }
+    // SU7 Ultra runs its RoadSport (PS4S / Trofeo RS) grooved tire across dry & wet sessions.
 }
 
 void ApplyCliAssistOverrides(const FCliOverrides& Cli, const FTourSettings& Settings,

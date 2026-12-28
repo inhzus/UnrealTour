@@ -7,6 +7,16 @@
 // deterministic SI calculations with no UObject/world access.
 namespace TourSurface
 {
+    namespace Constants
+    {
+        // [Real/Calibrated] Painted FIA concrete kerb wet sensitivity (1.08 * (1 - 0.42) = 0.626 in [0.62, 0.68]).
+        inline constexpr double KerbWetSensitivity = 0.42;           // dimensionless
+        // [Real/Calibrated] Acrylic track-edge white line wet sensitivity (1.02 * (1 - 0.43) = 0.581 in [0.56, 0.62]).
+        inline constexpr double PaintedWetSensitivity = 0.43;        // dimensionless
+        // [Real/Calibrated] Fallback water-film depth proxy (mm) when FEnvironment omits explicit WaterDepthMm.
+        inline constexpr double LegacyWetFilmDepthProxyMm = 0.50;    // mm
+    }
+
     enum class ESurface : uint8
     {
         Asphalt=0, Kerb=1, Grass=2, Gravel=3, WetAsphalt=4, Painted=5, Wall=6, Count=7
@@ -28,6 +38,7 @@ namespace TourSurface
         double AmbientC=25.;
         double TrackTempC=35.;
         double RubberLevel=0.;   // 0 clean .. 1 rubbered
+        double WaterDepthMm=-1.; // mm, < 0 derives proxy depth from Wetness for wet rubber-line inversion
     };
     int32 SurfaceIndex(ESurface S);
     FSurfaceMaterial Lookup(ESurface S,double Wetness=0.,const FEnvironment* Env=nullptr);

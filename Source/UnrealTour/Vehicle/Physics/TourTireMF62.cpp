@@ -1,4 +1,5 @@
 #include "TourTireMF62.h"
+#include "TourWetPhysics.h"
 
 namespace TourTireMF62
 {
@@ -55,7 +56,7 @@ struct FPureLongParams
 
 inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
     double Gamma, double SurfaceLambdaMu, double ThermalLambdaMu, double RubberTempC,
-    double LooseBlend, const FMF62Params& P)
+    double LooseBlend, double WetFilmBlend, const FMF62Params& P)
 {
     FPureLongParams L;
     const double TotalLambdaMu = FMath::Clamp(
@@ -68,8 +69,11 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
     L.MuX = BaseMuX * PressMuX * CamberMuX * TotalLambdaMu;
     L.Dx = Fz * L.MuX;
     L.Cx = FMath::Max(Constants::MinShapeFactorC, P.PCx1);
+    const double StiffExp = (WetFilmBlend > 1.0e-12)
+        ? FMath::Lerp(Constants::LowMuSurfaceStiffExponent, Constants::WetFilmStiffExponent, FMath::Clamp(WetFilmBlend, 0.0, 1.0))
+        : Constants::LowMuSurfaceStiffExponent;
     const double LowMuStiffScale = FMath::Pow(
-        FMath::Clamp(SurfaceLambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
+        FMath::Clamp(SurfaceLambdaMu, 0.0, 1.0), StiffExp);
     const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC);
     L.KxKappa = Fz * FMath::Max(Constants::MinLongStiffnessNorm, P.PKx1 + P.PKx2 * Dfz)
         * FMath::Exp(P.PKx3 * Dfz)
@@ -270,10 +274,64 @@ FMF62Params FMF62Params::ForGt3Axle(ETourVehicleId VehicleId, bool bFront)
     }
 }
 
+FMF62Params FMF62Params::ForGt3AxleWet(ETourVehicleId VehicleId, bool bFront)
+{
+    FMF62Params P = ForGt3Axle(VehicleId, bFront);
+    P.NominalPressureKPa = Constants::WhbNominalPressureKPa;
+    P.PDx1 = Constants::WhbPDx1;
+    P.PDy1 = Constants::WhbPDy1;
+    P.PCx1 = Constants::WhbPCx1;
+    P.PCy1 = Constants::WhbPCy1;
+    P.PKx1 *= Constants::WhbLongStiffScale;
+    P.PKy1 *= Constants::WhbCorneringStiffScale;
+    return P;
+}
+
+FMF62Params FMF62Params::PirelliWhbGT3Front()
+{
+    return ForGt3AxleWet(ETourVehicleId::HuracanGt3, true);
+}
+
+FMF62Params FMF62Params::PirelliWhbGT3Rear()
+{
+    return ForGt3AxleWet(ETourVehicleId::HuracanGt3, false);
+}
+
+FThermal3ZoneParams FThermal3ZoneParams::PirelliWhbGT3()
+{
+    FThermal3ZoneParams P;
+    P.ColdPressureKPa = Constants::WhbColdPressureKPa;
+    P.ZoneTreadHeatCapacityJPerK = Constants::WhbZoneTreadHeatCapacityJPerK;
+    P.CarcassHeatCapacityJPerK = Constants::WhbCarcassHeatCapacityJPerK;
+    P.CoolBaseZoneWPerK = Constants::WhbCoolBaseZoneWPerK;
+    P.CoolSpeedZoneWPerKPerMps = Constants::WhbCoolSpeedZoneWPerKPerMps;
+    P.RoadConductionZoneWPerK = Constants::WhbRoadConductionZoneWPerK;
+    P.CarcassCoolBaseWPerK = Constants::WhbCarcassCoolBaseWPerK;
+    P.CarcassCoolSpeedWPerKPerMps = Constants::WhbCarcassCoolSpeedWPerKPerMps;
+    P.WetEvapCoolBaseZoneWPerK = Constants::WhbWetEvapCoolBaseZoneWPerK;
+    P.WetEvapCoolSpeedZoneWPerKPerMps = Constants::WhbWetEvapCoolSpeedZoneWPerKPerMps;
+    P.FlashSlipHeatFraction = Constants::WhbFlashSlipHeatFraction;
+    P.CarcassSlipHeatFraction = Constants::WhbCarcassSlipHeatFraction;
+    P.RollingHysteresisTreadFraction = Constants::WhbRollingHysteresisTreadFraction;
+    P.RollingHysteresisCarcassFraction = Constants::WhbRollingHysteresisCarcassFraction;
+    P.OptimalLowC = Constants::WhbOptimalLowC;
+    P.OptimalHighC = Constants::WhbOptimalHighC;
+    P.ColdTempC = Constants::WhbColdTempC;
+    P.HotTempC = Constants::WhbHotTempC;
+    P.ColdGrip = Constants::WhbColdGrip;
+    P.HotGrip = Constants::WhbHotGrip;
+    P.FlashOverheatOnsetC = Constants::WhbFlashOverheatOnsetC;
+    P.FlashOverheatSpanC = Constants::WhbFlashOverheatSpanC;
+    P.FlashOverheatMaxLoss = Constants::WhbFlashOverheatMaxLoss;
+    P.OverheatWearTempC = Constants::WhbOverheatWearTempC;
+    P.OverheatWearMult = Constants::WhbOverheatWearMult;
+    return P;
+}
+
 double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     double PressureKPa, double SurfaceMuScale, const FMF62Params& P,
     double* OutPeakForceXN, double LooseSurfaceBlend,
-    double ThermalMuScale, double RubberTempC)
+    double ThermalMuScale, double RubberTempC, double WetFilmBlend)
 {
     if (OutPeakForceXN != nullptr)
     {
@@ -294,6 +352,7 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     const double ThermLambdaMu = FMath::Clamp(ThermalMuScale, 0.0, Constants::MaxSurfaceMuScale);
     const double Gamma = FMath::Clamp(CamberRad, -Constants::MaxCamberRad, Constants::MaxCamberRad);
     const double LooseBlend = FMath::Clamp(FiniteOr(LooseSurfaceBlend, 0.0), 0.0, 1.0);
+    const double SafeWetBlend = FMath::Clamp(FiniteOr(WetFilmBlend, 0.0), 0.0, 1.0);
 
     if (SurfLambdaMu <= 0.0 || ThermLambdaMu <= 0.0)
     {
@@ -301,7 +360,7 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     }
 
     const FPureLongParams L = ComputePureLongParams(
-        LoadN, Dfz, Dpi, Gamma, SurfLambdaMu, ThermLambdaMu, RubberTempC, LooseBlend, P);
+        LoadN, Dfz, Dpi, Gamma, SurfLambdaMu, ThermLambdaMu, RubberTempC, LooseBlend, SafeWetBlend, P);
     if (OutPeakForceXN != nullptr)
     {
         *OutPeakForceXN = L.Dx;
@@ -380,12 +439,14 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     const double TanAlphaSafe = SinAlphaY / FMath::Max(Constants::MinCosAlphaTanFloor, FMath::Abs(CosAlpha));
 
     const double LooseBlend = FMath::Clamp(FiniteOr(In.LooseSurfaceBlend, 0.0), 0.0, 1.0);
+    const double WetFilmBlend = FMath::Clamp(FiniteOr(In.WetFilmBlend, 0.0), 0.0, 1.0);
+    const double HydroFactor = FMath::Clamp(FiniteOr(In.HydroplaneFactor, 0.0), 0.0, 1.0);
 
     // =========================================================================
     // 1. Pure Longitudinal Force F_x0(kappa, F_z, gamma)
     // =========================================================================
     const FPureLongParams LongP = ComputePureLongParams(
-        Fz, Dfz, Dpi, Gamma, SurfLambdaMu, ThermLambdaMu, RubberTempC, LooseBlend, P);
+        Fz, Dfz, Dpi, Gamma, SurfLambdaMu, ThermLambdaMu, RubberTempC, LooseBlend, WetFilmBlend, P);
     const double MuX = LongP.MuX;
     const double Dx = LongP.Dx;
     const double KxKappa = LongP.KxKappa;
@@ -409,10 +470,14 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     double Cy = FMath::Max(Constants::MinShapeFactorC, P.PCy1);
 
     // Decoupled stiffness scaling: LowMuStiffScale reflects surface shear compliance
-    // (grass/wet/gravel) while ThermalModulusScale applies the physically signed rubber
-    // viscoelastic modulus curve (stiffer cold, neutral optimal, softer when overheated).
+    // (grass/wet/gravel; wet film uses WetFilmStiffExponent = 0.68 so dry-slick peak alpha
+    // narrows from 6.9 deg -> 4.5-5.5 deg) while ThermalModulusScale applies the physically
+    // signed rubber viscoelastic modulus curve.
+    const double LatStiffExp = (WetFilmBlend > 1.0e-12)
+        ? FMath::Lerp(Constants::LowMuSurfaceStiffExponent, Constants::WetFilmStiffExponent, WetFilmBlend)
+        : Constants::LowMuSurfaceStiffExponent;
     const double LowMuStiffScale = FMath::Pow(
-        FMath::Clamp(SurfLambdaMu, 0.0, 1.0), Constants::LowMuSurfaceStiffExponent);
+        FMath::Clamp(SurfLambdaMu, 0.0, 1.0), LatStiffExp);
     const double ThermalModulusScale = EvaluateThermalModulusScale(RubberTempC);
     const double LoadNormSat = Fz / FMath::Max(1.0, (P.PKy2 + P.PKy5 * Gamma * Gamma) * Fz0);
     double KyAlpha = FMath::Max(
@@ -480,7 +545,13 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     const double DtBase = R0 * (Fz / Fz0) * FMath::Max(Constants::MinNormTrailQDz, P.QDz1 + P.QDz2 * Dfz)
         * FMath::Clamp(1.0 - P.QDz3 * FMath::Abs(Gamma), Constants::MinTrailCamberScale, 1.0)
         * FMath::Clamp(1.0 + P.QPz1 * Dpi, Constants::MinTrailPressScale, Constants::MaxTrailPressScale);
-    const double Dt = FMath::Clamp(DtBase, Constants::MinPneumaticTrailM, Constants::MaxPneumaticTrailM);
+    double Dt = FMath::Clamp(DtBase, Constants::MinPneumaticTrailM, Constants::MaxPneumaticTrailM);
+    if (HydroFactor > 1.0e-9)
+    {
+        // Wave 1B: Hydrodynamic water wedge lifts contact patch leading edge, collapsing pneumatic trail
+        // up to 85% (MaxHydroplaneTrailLoss) for authentic light/floating steering feel in puddles.
+        Dt *= (1.0 - TourWetPhysics::Constants::MaxHydroplaneTrailLoss * HydroFactor);
+    }
 
     const double Bt = FMath::Clamp(
         P.QBz1 + P.QBz2 * Dfz + P.QBz3 * Dfz * Dfz,
@@ -674,9 +745,19 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     const double LatShift = FMath::Clamp(FiniteOr(In.LateralLoadShift, 0.0), -1.0, 1.0);
     const double RotorC = FMath::Clamp(FiniteOr(In.BrakeRotorTempC, P.AmbientC), P.MinTempC, Constants::MaxBrakeRotorTempC);
     const double Wetness = FMath::Clamp(FiniteOr(In.Wetness, 0.0), 0.0, 1.0);
+    const bool bUseWaterDepth = FMath::IsFinite(In.WaterDepthMm) && (In.WaterDepthMm >= 0.0);
+    const double WetCoolFactor = bUseWaterDepth
+        ? TourWetPhysics::EvaluateWetCoolingFactor(In.WaterDepthMm)
+        : Wetness;
     const double DryRoadC = FMath::Clamp(FiniteOr(In.RoadTempC, Constants::DefaultRoadTempC), P.MinTempC, P.MaxTempC);
-    const double RoadC = Wetness > 1.0e-6
-        ? FMath::Lerp(DryRoadC, Constants::DefaultWetRoadTempC, Wetness)
+    const double EffWaterTempC = bUseWaterDepth
+        ? ((FMath::IsFinite(In.WaterTempC) && In.WaterTempC > -500.0)
+            ? FMath::Clamp(In.WaterTempC, P.MinTempC, P.MaxTempC)
+            : FMath::Clamp(P.AmbientC - Constants::DefaultWaterTempOffsetC, P.MinTempC, P.MaxTempC))
+        : Constants::DefaultWetRoadTempC;
+    const double RoadWetBlend = FMath::Clamp(WetCoolFactor, 0.0, 1.0);
+    const double RoadC = RoadWetBlend > 1.0e-6
+        ? FMath::Lerp(DryRoadC, EffWaterTempC, RoadWetBlend)
         : DryRoadC;
 
     // Distribute contact-patch load & energy across [0]=Inner, [1]=Middle, [2]=Outer based on
@@ -708,8 +789,8 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
 
     const double KCoolZone = FMath::Max(0.0, P.CoolBaseZoneWPerK + P.CoolSpeedZoneWPerKPerMps * SpeedMps);
     const double KRoadZone = FMath::Max(0.0, P.RoadConductionZoneWPerK);
-    const double KWetZone = (Wetness > 1.0e-6)
-        ? (Wetness * FMath::Max(0.0, P.WetEvapCoolBaseZoneWPerK + P.WetEvapCoolSpeedZoneWPerKPerMps * SpeedMps))
+    const double KWetZone = (WetCoolFactor > 1.0e-6)
+        ? (WetCoolFactor * FMath::Max(0.0, P.WetEvapCoolBaseZoneWPerK + P.WetEvapCoolSpeedZoneWPerKPerMps * SpeedMps))
         : 0.0;
     const double KCoolCarcass = FMath::Max(0.0, P.CarcassCoolBaseWPerK + P.CarcassCoolSpeedWPerKPerMps * SpeedMps);
     const double KCoolRim = FMath::Max(0.0, P.RimCoolBaseWPerK + P.RimCoolSpeedWPerKPerMps * SpeedMps);

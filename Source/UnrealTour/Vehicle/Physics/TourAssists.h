@@ -171,6 +171,9 @@ namespace TourAssists
         double BatterySoc=.85;
         double MotorThermalScale=1.;
         bool bLaunchHold=false;
+        // Wave 1B per-wheel wetness & standing water depth (defaults preserve scalar Wetness fallback).
+        double WheelWetness[4]={-1.,-1.,-1.,-1.};      // < 0 falls back to scalar Wetness
+        double WheelWaterDepthMm[4]={0.,0.,0.,0.};     // mm, local standing water depth
     };
     struct FOutput
     {

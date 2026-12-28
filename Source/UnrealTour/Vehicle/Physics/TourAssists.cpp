@@ -219,15 +219,26 @@ FOutput Step(FState& S,const FConfig& C,const FInput& In)
     };
     const auto WheelTarget=[&](int32 I,double BaseTarget)
     {
-        // P1: combine wet/surface/low-mu grip reductions via Min (never compounding
-        // double-multiplication when both Wetness=1 and SurfaceKind=WetAsphalt, or
-        // Grass + low SurfaceMuScale are active simultaneously).
+        // P1 / Wave 1B: per-wheel wetness & water depth (falls back to scalar In.Wetness
+        // only when WheelWetness[I] < 0); combine reductions via Min (zero double-multiplication).
+        const double WheelW=(FMath::IsFinite(In.WheelWetness[I]) && In.WheelWetness[I]>=0.)
+            ? Clamp(In.WheelWetness[I],0.,1.)
+            : Clamp(In.Wetness,0.,1.);
+        const double DepthMm=(FMath::IsFinite(In.WheelWaterDepthMm[I]) && In.WheelWaterDepthMm[I]>0.)
+            ? In.WheelWaterDepthMm[I]
+            : 0.;
         double SurfaceScale=1.0;
-        if (In.Wetness>0. && C.TcWetTargetSlipScale!=1.)
-            SurfaceScale=FMath::Min(SurfaceScale,FMath::Lerp(1.,C.TcWetTargetSlipScale,Clamp(In.Wetness,0.,1.)));
+        if (WheelW>0. && C.TcWetTargetSlipScale!=1.)
+            SurfaceScale=FMath::Min(SurfaceScale,FMath::Lerp(1.,C.TcWetTargetSlipScale,WheelW));
+        if (DepthMm>1.5 && C.TcWetTargetSlipScale!=1.)
+        {
+            // Standing-water puddle (>1.5 mm): gently tighten TC slip target further.
+            const double PuddleFrac=Clamp((DepthMm-1.5)/3.5,0.,1.);
+            SurfaceScale=FMath::Min(SurfaceScale,FMath::Lerp(C.TcWetTargetSlipScale,C.TcGrassTargetSlipScale,PuddleFrac*0.5));
+        }
         if (In.SurfaceKind[I]==1)
             SurfaceScale=FMath::Min(SurfaceScale,C.TcWetTargetSlipScale);
-        else if (In.SurfaceKind[I]==2)
+        else if (In.SurfaceKind[I]==2 || In.SurfaceKind[I]==6)
             SurfaceScale=FMath::Min(SurfaceScale,C.TcKerbTargetSlipScale);
         else if (In.SurfaceKind[I]==3 || In.SurfaceKind[I]==4)
             SurfaceScale=FMath::Min(SurfaceScale,C.TcGrassTargetSlipScale);

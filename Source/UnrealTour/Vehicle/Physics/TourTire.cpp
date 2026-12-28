@@ -319,21 +319,47 @@ FParams ProductionCompatParams()
 
 double SurfaceMu(ESurface Surface, double Wetness, const FParams& P)
 {
+    // [Real/Calibrated] Wave 1B wet surface friction parameters (British Pendulum Number BPN data):
+    // Enforces strict wet mu hierarchy on every compound:
+    //   WetOfflineAsphalt > WetRubberedAsphalt (0.87x) > WetPavedRunoff (0.86x) > WetKerb > WetPaintedLine > WetGravel > WetGrass.
+    static constexpr double PavedRunoffWetRelScale    = 0.86; // dimensionless, clean runoff slightly below wet rubbered line (< 0.87)
+    static constexpr double KerbWetSensitivity        = 0.42; // dimensionless, painted/ribbed FIA kerb wet drop (1.08*0.58 = 0.626 in [0.62, 0.68])
+    static constexpr double KerbWetAsphaltCapRatio    = 0.72; // dimensionless, upper cap vs compound WetAsphalt (keeps DHE wet kerb < runoff)
+    static constexpr double PaintedLineWetSensitivity = 0.43; // dimensionless, acrylic white line wet drop (1.025*0.57 = 0.584 in [0.56, 0.62])
+    static constexpr double PaintedWetAsphaltCapRatio = 0.65; // dimensionless, upper cap vs compound WetAsphalt (keeps DHE wet paint < kerb)
+    static constexpr double GrassWetRetain            = 0.82; // dimensionless, wet grass friction retention
+    static constexpr double GravelWetRetain           = 0.86; // dimensionless, wet gravel friction retention
+
     const int32 I = SurfaceIndex(Surface);
     const double Base = P.SurfaceMu[I] > 0. ? P.SurfaceMu[I] : 1.;
     const double W = FMath::Clamp(FiniteOr(Wetness, 0.), 0., 1.);
     if (W <= 0.) return Base;
+    const double WetAsph = P.SurfaceMu[SurfaceIndex(ESurface::WetAsphalt)] > 0.
+        ? P.SurfaceMu[SurfaceIndex(ESurface::WetAsphalt)]
+        : Base;
     if (Surface == ESurface::DryAsphalt)
     {
-        const double Wet = P.SurfaceMu[SurfaceIndex(ESurface::WetAsphalt)];
-        return FMath::Lerp(Base, Wet, W);
+        return FMath::Lerp(Base, WetAsph, W);
+    }
+    if (Surface == ESurface::PavedRunoff)
+    {
+        const double WetTarget = FMath::Min(Base, WetAsph * PavedRunoffWetRelScale);
+        return FMath::Lerp(Base, WetTarget, W);
     }
     if (Surface == ESurface::Kerb)
-        return Base * FMath::Lerp(1., .94, W);
+    {
+        const double WetTarget = FMath::Min(Base * (1. - KerbWetSensitivity), WetAsph * KerbWetAsphaltCapRatio);
+        return FMath::Lerp(Base, WetTarget, W);
+    }
+    if (Surface == ESurface::PaintedLine)
+    {
+        const double WetTarget = FMath::Min(Base * (1. - PaintedLineWetSensitivity), WetAsph * PaintedWetAsphaltCapRatio);
+        return FMath::Lerp(Base, WetTarget, W);
+    }
     if (Surface == ESurface::Grass)
-        return Base * FMath::Lerp(1., .82, W);
+        return Base * FMath::Lerp(1., GrassWetRetain, W);
     if (Surface == ESurface::Gravel)
-        return Base * FMath::Lerp(1., .86, W);
+        return Base * FMath::Lerp(1., GravelWetRetain, W);
     return Base;
 }
 
@@ -343,7 +369,8 @@ double SurfaceRollingResistance(ESurface Surface, double Wetness, const FParams&
     const double Base = FMath::Max(0., P.SurfaceRolling[I]);
     const double W = FMath::Clamp(FiniteOr(Wetness, 0.), 0., 1.);
     if (W <= 0.) return Base;
-    if (Surface == ESurface::DryAsphalt) return Base * FMath::Lerp(1., 1.18, W);
+    if (Surface == ESurface::DryAsphalt || Surface == ESurface::PavedRunoff) return Base * FMath::Lerp(1., 1.18, W);
+    if (Surface == ESurface::PaintedLine) return Base * FMath::Lerp(1., 1.12, W);
     if (Surface == ESurface::Kerb) return Base * FMath::Lerp(1., 1.08, W);
     if (Surface == ESurface::Grass) return Base * FMath::Lerp(1., 1.12, W);
     if (Surface == ESurface::Gravel) return Base * FMath::Lerp(1., 1.10, W);

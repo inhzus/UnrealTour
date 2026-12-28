@@ -39,6 +39,23 @@ namespace TourContactSim
     inline constexpr double FfbFrontLockupMaxNm = 0.55;      // N*m, peak front-lockup scrub chatter rim torque
     inline constexpr double FfbFrontLockupMinHz = 22.0;      // Hz, lower front-lockup chatter frequency at onset
     inline constexpr double FfbFrontLockupMaxHz = 32.0;      // Hz, upper front-lockup chatter frequency at full lockup
+    // [Real/Tuned] Wave 1B wet standing-water puddle FFB chatter (32/58 Hz broadband, <= 1.2 N*m)
+    // routed through existing FTourFfbSnapshot::KerbImpulseNm (preserves sizeof(FTourFfbSnapshot) == 64).
+    inline constexpr double FfbWetChatterMaxNm = 1.20;       // N*m, peak wet puddle splash chatter rim torque
+    inline constexpr double FfbWetPrimaryHz = 32.0;          // Hz, primary puddle bow-wave impact frequency
+    inline constexpr double FfbWetSecondaryHz = 58.0;        // Hz, secondary incommensurate spray chatter harmonic
+    inline constexpr double FfbWetSecondaryWeight = 0.45;    // dimensionless, secondary harmonic blend weight
+    inline constexpr double FfbWetDepthOnsetMm = 0.50;       // mm, water depth onset for puddle chatter
+    inline constexpr double FfbWetDepthFullMm = 4.00;        // mm, water depth reaching full puddle chatter
+    inline constexpr double FfbWetSpeedOnsetMps = 8.0;       // m/s (28.8 km/h), wet chatter speed gate onset
+    inline constexpr double FfbWetSpeedFullMps = 55.0;       // m/s (198 km/h), wet chatter full amplitude speed
+
+    // [Real] FIA painted track-edge white line band [-16, 0] cm (strictly outside FlatAsphaltMaxCornerBeyondCm = -25 cm)
+    // and Monza anti-cut yellow sausage kerb band [146, 194] cm (matches MonzaCircuitBuilder.cpp).
+    inline constexpr double PaintedEdgeLineInnerCm = -16.0;  // cm, inner edge of 16 cm FIA white boundary stripe
+    inline constexpr double PaintedEdgeLineOuterCm = 0.0;    // cm, outer edge of white boundary stripe
+    inline constexpr double MonzaSausageKerbStartCm = 146.0; // cm, Monza chicane anti-cut sausage kerb inner offset
+    inline constexpr double MonzaSausageKerbEndCm = 194.0;   // cm, Monza chicane anti-cut sausage kerb outer offset
 
     // [Source/Rationale] Wave B-2 Flat-Asphalt Fast Path thresholds (cm, matching CenterBeyond units):
     // Wheel footprints strictly > 0.50 m inside the painted track edge (CenterBeyond < -50 cm)
@@ -54,13 +71,22 @@ namespace TourContactSim
     inline constexpr double MultiDeckCeilingMarginCm = 220.0; // [Tuned] cm (+2.20 m above wheel center; rejects +7.2 m overpass while keeping underpass)
 
     // Physical track surface classification decoupled from camera sin(pi*Across/103) rumble taper:
-    // 0 = dry asphalt, 2 = kerb, 3 = grass, 4 = gravel, 5 = paved runoff (TourTire::ESurface indices).
+    // 0 = dry asphalt, 2 = kerb (including Monza [146..194] cm sausage kerbs), 3 = grass,
+    // 4 = gravel, 5 = paved runoff, 6 = painted line (when bIncludePaintedLine == true).
+    bool IsMonzaSausageKerb(const TourCircuit::FTourCircuitSurvey& Survey, double AlongCm, double AcrossCm, double BeyondCm);
+    double ComputePaintedLineFraction(const TourCircuit::FTourCircuitSurvey& Survey,
+        double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
     int32 ClassifyTrackSurface(double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
     int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey, double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
     int32 ClassifyTrackSurface(const TourCircuit::FTourCircuitSurvey& Survey,
         const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
         double WorldXCm, double WorldYCm,
         double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm);
+    int32 ClassifyTrackSurfaceWithPaint(const TourCircuit::FTourCircuitSurvey& Survey,
+        const TourCircuit::FGroundSurfaceGrid* SurfaceGrid,
+        double WorldXCm, double WorldYCm,
+        double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm,
+        bool bIncludePaintedLine);
 
     // Deterministic 960 Hz FFB gravel stone chatter + L/R asymmetric plowing tug (N*m).
     // Returns exact 0.0 when both front gravel fractions are 0 (zero dry-asphalt/kerb change).
@@ -69,6 +95,10 @@ namespace TourContactSim
     // Deterministic 960 Hz DirectInput8 FFB front-lockup scrub chatter (22-32 Hz, <= 0.55 N*m).
     // Returns exact 0.0 when ABS is active or max front LockupIntensity <= FfbFrontLockupOnset (0.25).
     double ComputeFfbFrontLockupChatterNm(double LeftFrontLockup, double RightFrontLockup, bool bAbsActive, double TimeS);
+
+    // Deterministic 960 Hz FFB wet standing-water puddle splash chatter (32/58 Hz, <= 1.20 N*m).
+    // Returns exact 0.0 when both front water depths <= FfbWetDepthOnsetMm (0.50 mm).
+    double ComputeFfbWetChatterNm(double LeftWaterDepthMm, double RightWaterDepthMm, double SpeedMps, double TimeS);
 
     // Runtime diagnostics for the single world-scoped batched Chaos FTourContactSimManager.
     struct FBatchStats
@@ -111,6 +141,19 @@ namespace TourContactSim
         int32 Edge,
         bool bAllowFastPath,
         TourContactGeometry::FFootprint& Out,
+        bool* bOutUsedFastPath = nullptr);
+    void QueryTilesFootprintWithWetnessForTest(
+        const ::FTourTiles& Tiles,
+        const FVector& CenterM,
+        const FVector& LongAxis,
+        const FVector& LatAxis,
+        double HalfLengthM,
+        double HalfWidthM,
+        int32 Edge,
+        bool bAllowFastPath,
+        const TourWetness::FTourWetnessSnapshot* WetnessSnapshot,
+        TourContactGeometry::FFootprint& Out,
+        TourBrakeSurface::FSubstepWetContact& OutWet,
         bool* bOutUsedFastPath = nullptr);
     void GetTilesAsphaltStatsForTest(
         const ::FTourTiles& Tiles,

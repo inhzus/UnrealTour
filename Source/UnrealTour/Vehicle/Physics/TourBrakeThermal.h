@@ -77,6 +77,9 @@ namespace TourBrakeThermal
         double SpeedMps = 0.;
         double AirflowFactor = 1.;
         double Dt = 0.;
+        // Wave 1B wheel-arch water spray convective cooling boost (+38% at 1.0) & ambient override.
+        double WaterSprayFactor = 0.; // [0..1], 0 = dry bit-identical
+        double AmbientTempC = -1000.; // C, < -500 uses Tuning.AmbientC
     };
 
     struct FOutput

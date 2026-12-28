@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "TourTire.h"
+#include "TourWetPhysics.h"
 
 // Tire compound and traction-envelope coordination for the braking overhaul.
 //
@@ -27,10 +28,14 @@ namespace TourBrakeGrip
         double RollingCrr = .013;
         double BrakeMuScale = 1.;
         double CornerMuScale = 1.;
+        // Wave 1B: Physical tread drainage geometry & full-wet compound tag (pure SI, shared with TourWetPhysics).
+        TourWetPhysics::FTireWetDrainSpec WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
+        bool bFullWetCompound = false;
 
         static FCompoundSpec RoadPS4S();
         static FCompoundSpec RaceSlickGT3();
         static FCompoundSpec PirelliDheGT3();
+        static FCompoundSpec PirelliWhbGT3();
         static FCompoundSpec WetIntermediate();
         static FCompoundSpec EnduranceSlick();
     };

@@ -19,6 +19,33 @@ namespace TourBrakeHardware
     inline constexpr double SigmaWPerM2K4 = 5.670374419e-8;
     inline constexpr double KelvinOffset = 273.15;
 
+    // [Real/Calibrated] Wave 1B disc wet-film bite & wheel-arch spray cooling SI constants:
+    // - Carbon-Ceramic (SU7 Ultra CCB): -16% initial wet bite loss, ~0.25 s wipe under heavy braking.
+    // - Slotted Cast-Iron (FIA GT3): -5% initial wet bite loss, ~0.08 s wipe under heavy braking.
+    // - Wheel-arch water spray boosts convective disc cooling by +38%.
+    namespace WetFilmConstants
+    {
+        inline constexpr double CcbMaxBiteLoss              = 0.16;   // dimensionless, -16% initial CCB wet bite loss
+        inline constexpr double CcbWipeRatePerBarMps        = 0.0040; // (bar*m/s*s)^-1, ~90% wiped in 0.24 s @ 60 bar, 40 m/s
+        inline constexpr double CastIronMaxBiteLoss         = 0.05;   // dimensionless, -5% initial slotted cast-iron wet bite loss
+        inline constexpr double CastIronWipeRatePerBarMps   = 0.0125; // (bar*m/s*s)^-1, ~90% wiped in 0.08 s @ 60 bar, 40 m/s
+        inline constexpr double CarbonCarbonMaxBiteLoss     = 0.14;   // dimensionless, carbon-carbon wet film loss
+        inline constexpr double CarbonCarbonWipeRatePerBarMps = 0.0050; // (bar*m/s*s)^-1
+        inline constexpr double SplashBuildRatePerS         = 2.20;   // s^-1, spray film buildup rate on cool wet rotor
+        inline constexpr double SplashCutoffTempC           = 110.0;  // C, rotors >= 110 C flash-boil incoming water spray
+        inline constexpr double BoilOnsetTempC              = 95.0;   // C, thermal water film evaporation onset
+        inline constexpr double BoilRatePerSPerC            = 0.12;   // (s*C)^-1, evaporative boil-off rate above 95 C
+        inline constexpr double SprayCoolingMaxBoost        = 0.38;   // dimensionless, +38% convective brake cooling at full spray
+    }
+
+    // Per-corner brake rotor surface water-film ODE state (pure POD, zero allocs).
+    struct FDiscWetFilmState
+    {
+        double FilmFraction = 0.0; // [0..1], fraction of rotor swept face covered by water film
+        double BiteScale    = 1.0; // [0.84..1.0], instantaneous wet-film brake friction multiplier
+        void Reset() { FilmFraction = 0.0; BiteScale = 1.0; }
+    };
+
     enum class EDiscMaterial : uint8
     {
         CastIron = 0,
@@ -190,4 +217,10 @@ namespace TourBrakeHardware
     double TorqueToForceN(double TorqueNm, double WheelRadiusM);
     // Brake duct airflow factor in [0.5, 1.6] from speed and steering/duct state.
     double DuctAirflowFactor(double SpeedMps, double DuctOpening);
+
+    // Advances per-corner rotor water-film ODE (exact analytical step, unconditionally stable 30..960 Hz).
+    // Returns instantaneous BiteScale in [0.84, 1.0] (strictly 1.0 with 0 ops when dry).
+    double StepDiscWetFilm(FDiscWetFilmState& State, EDiscMaterial Material,
+        double WaterSprayFactor, double DiscSurfaceC, double LinePressureBar,
+        double WheelSpeedMps, double Dt);
 }

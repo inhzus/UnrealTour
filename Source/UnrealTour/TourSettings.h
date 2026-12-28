@@ -3,6 +3,7 @@
 #include "AI/TourAIDriverProfile.h"
 #include "Menu/TourInputBindingsData.h"
 #include "Menu/TourLocalization.h"
+#include "TourAtmosphereTypes.h"
 #include "Vehicle/TourVehicleTypes.h"
 #include "Vehicle/Physics/TourSteering.h"
 
@@ -434,6 +435,10 @@ namespace TourSettings
     void UpdateLivePhysicsSettings(const FTourSettings& Settings, TourUltra::FVehicleState& State);
     // Compatibility wrapper delegating to InitializePhysics() for existing callers/tests.
     void ApplyPhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State);
+    // Wave 1B: Mount session tire compound (Slick = PirelliDheGT3 vs Wet = PirelliWhbGT3 on GT3;
+    // RoadSport on SU7) independently of binary BrakeControllerConfig.bWetMode.
+    void ApplyTireCompound(ETourTireCompound Compound, TourUltra::FVehicleState& State,
+        bool bResetDynamicState = true);
     // Apply Step 3 CLI assist extras (preset internals, ABS mode, EBD per-wheel,
     // launch mode, wetness, wheel dynamics/sensor) while respecting resolved
     // Settings, preserving per-vehicle geometry/hardware, and leaving Compat untouched.

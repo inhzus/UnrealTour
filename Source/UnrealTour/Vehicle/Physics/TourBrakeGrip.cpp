@@ -28,6 +28,8 @@ FCompoundSpec FCompoundSpec::RoadPS4S()
     C.LoadSlope = .08;
     C.LoadClampMin = .72;
     C.LoadClampMax = 1.10;
+    C.WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
+    C.bFullWetCompound = false;
     return C;
 }
 
@@ -52,6 +54,9 @@ FCompoundSpec FCompoundSpec::RaceSlickGT3()
     C.RollingCrr = .013;
     C.BrakeMuScale = 1.;
     C.CornerMuScale = 1.;
+    // SU7 Ultra active-mode compound uses road-sport grooved drainage (PS4S / Trofeo RS).
+    C.WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
+    C.bFullWetCompound = false;
     return C;
 }
 
@@ -103,6 +108,50 @@ FCompoundSpec FCompoundSpec::PirelliDheGT3()
     C.RollingCrr = PirelliDheRollingCrr;
     C.BrakeMuScale = 1.;
     C.CornerMuScale = 1.;
+    C.WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick();
+    C.bFullWetCompound = false;
+    return C;
+}
+
+FCompoundSpec FCompoundSpec::PirelliWhbGT3()
+{
+    // [Real] Pirelli P Zero WHB FIA GT3 Full-Wet tire (32% tread void ratio, 6.5 mm grooves,
+    // 2.40 mm macro+groove drain threshold, +0.10 bar hot pressure 196 kPa, 45-75 C window):
+    // - DryMu (1.26): ~20% lower dry peak than DHE slick (1.58) due to 32% void-ratio blocks.
+    // - WetMu (1.14): soft high-silica wet rubber maintains 1.12-1.18 mu on 0.5 mm wet asphalt.
+    // - RollingCrr (0.017): +31% tread-block compression hysteresis -> rapid overheating on dry line.
+    static constexpr double PirelliWhbDryMu = 1.26;          // dimensionless [Real] Pirelli GTWC WHB dry peak mu
+    static constexpr double PirelliWhbWetMu = 1.14;          // dimensionless [Real] Pirelli GTWC WHB 0.5 mm wet-film mu
+    static constexpr double PirelliWhbKerbMu = 1.06;         // dimensionless [Real/Estimated] dry painted kerb mu
+    static constexpr double PirelliWhbGrassMu = 0.54;        // dimensionless [Real/Estimated] 6.5 mm tread blocks on grass
+    static constexpr double PirelliWhbGravelMu = 0.64;       // dimensionless [Real/Estimated] 6.5 mm tread blocks on gravel
+    static constexpr double PirelliWhbLoadRefN = 3200.;      // N [Real] avg static GT3 corner load
+    static constexpr double PirelliWhbLoadSlope = 0.095;     // dimensionless [Real/Estimated] wet-block load sensitivity
+    static constexpr double PirelliWhbLoadClampMin = 0.74;   // dimensionless
+    static constexpr double PirelliWhbLoadClampMax = 1.04;   // dimensionless
+    static constexpr double PirelliWhbPeakSlipRatio = 0.115; // dimensionless [Real/Estimated] softer block longitudinal peak
+    static constexpr double PirelliWhbRelaxLongM = 0.045;    // m [Real/Estimated] taller tread block longitudinal compliance
+    static constexpr double PirelliWhbRelaxLatM = 0.34;      // m [Real/Estimated] taller tread block lateral compliance
+    static constexpr double PirelliWhbRollingCrr = 0.017;    // dimensionless [Real] +31% hysteresis rolling resistance
+
+    FCompoundSpec C;
+    C.DryMu = PirelliWhbDryMu;
+    C.WetMu = PirelliWhbWetMu;
+    C.KerbMu = PirelliWhbKerbMu;
+    C.GrassMu = PirelliWhbGrassMu;
+    C.GravelMu = PirelliWhbGravelMu;
+    C.LoadRefN = PirelliWhbLoadRefN;
+    C.LoadSlope = PirelliWhbLoadSlope;
+    C.LoadClampMin = PirelliWhbLoadClampMin;
+    C.LoadClampMax = PirelliWhbLoadClampMax;
+    C.PeakSlipRatio = PirelliWhbPeakSlipRatio;
+    C.RelaxLongM = PirelliWhbRelaxLongM;
+    C.RelaxLatM = PirelliWhbRelaxLatM;
+    C.RollingCrr = PirelliWhbRollingCrr;
+    C.BrakeMuScale = 1.;
+    C.CornerMuScale = 1.;
+    C.WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3FullWet();
+    C.bFullWetCompound = true;
     return C;
 }
 
@@ -116,6 +165,8 @@ FCompoundSpec FCompoundSpec::WetIntermediate()
     C.GravelMu = .62;
     C.LoadRefN = 6400.;
     C.LoadSlope = .07;
+    C.WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3FullWet();
+    C.bFullWetCompound = true;
     return C;
 }
 
@@ -125,6 +176,8 @@ FCompoundSpec FCompoundSpec::EnduranceSlick()
     C.DryMu = 1.38;
     C.LoadRefN = 6500.;
     C.LoadSlope = .065;
+    C.WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick();
+    C.bFullWetCompound = false;
     return C;
 }
 
@@ -150,6 +203,8 @@ void ApplyCompound(const FCompoundSpec& Compound, TourTire::FParams& Params)
     Params.SurfaceMu[3] = FMath::Max(.05, FiniteOr(Compound.GrassMu, .50));
     Params.SurfaceMu[4] = FMath::Max(.05, FiniteOr(Compound.GravelMu, .60));
     Params.SurfaceMu[5] = Params.SurfaceMu[0] * TourTire::PavedRunoffMuFraction;
+    Params.SurfaceMu[6] = Params.SurfaceMu[0] * TourTire::PaintedLineMuFraction;
+    Params.SurfaceRolling[0] = FMath::Max(.005, FiniteOr(Compound.RollingCrr, .013));
     Params.LoadRefN = FMath::Max(500., FiniteOr(Compound.LoadRefN, 6000.));
     Params.LoadSlope = FMath::Max(0., FiniteOr(Compound.LoadSlope, .08));
     Params.LoadClampMin = FMath::Clamp(FiniteOr(Compound.LoadClampMin, .72), .2, 1.);

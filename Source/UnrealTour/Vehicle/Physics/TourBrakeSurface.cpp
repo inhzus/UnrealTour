@@ -24,10 +24,10 @@ const FSurfaceBrakeSpec& SpecAt(int32 Index)
         {.92 / 1.22, .016, .85, 65., 0.0, .60, 0.0, 1.00, 0.00, 0.00, 0.00},
         // StandingWater
         {.58, .020, .72, 55., 0.0, .60, 0.0, 1.04, 0.00, 0.00, 0.00},
-        // Kerb
-        {1.08 / 1.22, .015, .92, 80., 380.0, .60, 0.0, .95, 0.00, 0.00, 0.00},
-        // Painted
-        {.84, .013, .84, 75., 0.0, .60, 0.0, 1.00, 0.00, 0.00, 0.00},
+        // Kerb (Wave 1B: WetnessDerate = 0.58 = 1 - 0.42 KerbWetSensitivity)
+        {1.08 / 1.22, .015, .58, 80., 380.0, .60, 0.0, .95, 0.00, 0.00, 0.00},
+        // Painted (Wave 1B: WetnessDerate = 0.57 = 1 - 0.43 PaintedWetSensitivity)
+        {.84, .013, .57, 75., 0.0, .60, 0.0, 1.00, 0.00, 0.00, 0.00},
         // Gravel
         {.60 / 1.22, .060, .70, 80., 0.0, .55, .55, .55, .08, .10, .015},
         // Grass
@@ -75,16 +75,19 @@ double SurfaceMuFor(EBrakeSurface Surface, double Wetness, double SpeedMps, bool
         Mu *= FMath::Lerp(1., Spec.WetnessDerate, W);
     else
         Mu *= FMath::Lerp(1., Spec.WetnessDerate, W);
-    if ((Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::StandingWater) && W > .25)
+
+    // Wave 1B: Route hydroplaning strictly through Wave 0 SSOT TourWetPhysics (NASA TN D-2056).
+    if ((Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::StandingWater) && W > 1.e-6)
     {
-        const double Onset = FMath::Max(10., Spec.HydroplaneSpeedMps) * (Surface == EBrakeSurface::StandingWater ? .65 : .95);
-        if (V > Onset)
-        {
-            const double F = Smooth01((V - Onset) / FMath::Max(8., Onset * .5));
-            const double Loss = (Surface == EBrakeSurface::StandingWater ? .55 : .30) * W * F;
-            Mu *= 1. - Loss;
-            bOutHydroplane = Loss > .06;
-        }
+        const double ProxyDepthMm = (Surface == EBrakeSurface::StandingWater)
+            ? (Constants::LegacyStandingWaterDepthMm * W)
+            : (Constants::LegacyWetFilmDepthMm * W);
+        const TourWetPhysics::FTireWetDrainSpec DefaultSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
+        const TourWetPhysics::FHydroplaningResult Hydro = TourWetPhysics::EvaluateHydroplaning(
+            V, ProxyDepthMm, DefaultSpec.NominalPressureKPa,
+            Constants::DefaultNominalLoadN, Constants::DefaultNominalLoadN, DefaultSpec);
+        Mu *= Hydro.GripScale;
+        bOutHydroplane = Hydro.HydroplaneFactor > Constants::HydroplaneWarnFactor;
     }
     return FMath::Clamp(Mu, .05, 1.5);
 }
@@ -116,6 +119,7 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
     Out.GradeAccelMps2 = 9.81 * FMath::Sin(Grad);
     Out.LateralGradeAccelMps2 = 9.81 * FMath::Sin(Cross);
     Out.WaterFilm = Wet;
+    double MaxWheelWet = Wet;
     double WorstDebris = 0.;
     double MinDebrisGrip = 1.;
     double MinDebrisCooling = 1.;
@@ -125,11 +129,72 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
     {
         const EBrakeSurface Surface = static_cast<EBrakeSurface>(FMath::Clamp(Env.Surface[I], 0, SurfaceCount - 1));
         const FSurfaceBrakeSpec& Spec = Lookup(Surface);
-        bool bHydro = false;
-        const double SurfMu = SurfaceMuFor(Surface, Wet, V, bHydro);
-        bAnyHydro = bAnyHydro || bHydro;
+        const double WheelWet = (FMath::IsFinite(Env.WheelWetness[I]) && Env.WheelWetness[I] >= 0.)
+            ? FMath::Clamp(Env.WheelWetness[I], 0., 1.)
+            : Wet;
+        MaxWheelWet = FMath::Max(MaxWheelWet, WheelWet);
+        const double WheelV = (FMath::IsFinite(Env.WheelSpeedMps[I]) && Env.WheelSpeedMps[I] >= 0.)
+            ? FMath::Abs(Env.WheelSpeedMps[I])
+            : V;
+        const bool bHasExplicitDepth = FMath::IsFinite(Env.WheelWaterDepthMm[I]) && Env.WheelWaterDepthMm[I] >= 0.;
+        const double DepthMm = bHasExplicitDepth
+            ? Env.WheelWaterDepthMm[I]
+            : ((Surface == EBrakeSurface::StandingWater)
+                ? (Constants::LegacyStandingWaterDepthMm * WheelWet)
+                : ((Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::DryAsphalt) && WheelWet > 1.e-6
+                    ? (Constants::LegacyWetFilmDepthMm * WheelWet)
+                    : 0.0));
+        Out.WheelWaterDepthMm[I] = DepthMm;
+
+        // Base surface mu (without duplicate hydroplaning; NASA TN D-2056 applied once below).
+        double SurfMu = Spec.MuScale;
+        if (WheelWet > 0.)
+        {
+            if (Surface == EBrakeSurface::DryAsphalt)
+                SurfMu *= FMath::Lerp(1., Lookup(EBrakeSurface::WetAsphalt).MuScale, WheelWet * Spec.WetnessDerate);
+            else if (Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::StandingWater)
+                SurfMu *= 1. - .15 * WheelWet;
+            else
+                SurfMu *= FMath::Lerp(1., Spec.WetnessDerate, WheelWet);
+        }
+
+        // Single-source NASA TN D-2056 hydroplaning evaluation (zero overhead when DepthMm == 0).
+        const double Load = LoadN ? FMath::Max(0., FiniteOr(LoadN[I], 0.)) : 0.;
+        if (DepthMm > 1.e-6 && WheelV > 1.e-3)
+        {
+            const double PressKPa = (FMath::IsFinite(Env.WheelPressureKPa[I]) && Env.WheelPressureKPa[I] > 1.0)
+                ? Env.WheelPressureKPa[I]
+                : Env.DrainSpec.NominalPressureKPa;
+            const double NomLoad = (FMath::IsFinite(Env.NominalLoadN[I]) && Env.NominalLoadN[I] > 100.0)
+                ? Env.NominalLoadN[I]
+                : Constants::DefaultNominalLoadN;
+            const double EffLoad = (Load > 1.0) ? Load : NomLoad;
+            const TourWetPhysics::FHydroplaningResult Hydro = TourWetPhysics::EvaluateHydroplaning(
+                WheelV, DepthMm, PressKPa, EffLoad, NomLoad, Env.DrainSpec);
+            Out.HydroplaneFactor[I]     = Hydro.HydroplaneFactor;
+            Out.HydroplaneGripScale[I]  = Hydro.GripScale;
+            Out.HydroplaneTrailScale[I] = Hydro.AlignTrailScale;
+            SurfMu *= Hydro.GripScale;
+            if (Hydro.HydroplaneFactor > Constants::HydroplaneWarnFactor)
+            {
+                bAnyHydro = true;
+            }
+        }
+        else
+        {
+            Out.HydroplaneFactor[I]     = 0.0;
+            Out.HydroplaneGripScale[I]  = 1.0;
+            Out.HydroplaneTrailScale[I] = 1.0;
+        }
+
+        if (Env.WheelRubberDensity[I] > 1.e-6
+            && (Surface == EBrakeSurface::DryAsphalt || Surface == EBrakeSurface::WetAsphalt || Surface == EBrakeSurface::StandingWater))
+        {
+            SurfMu *= TourWetPhysics::RubberLineWetFactor(Env.WheelRubberDensity[I], DepthMm);
+        }
+        SurfMu = FMath::Clamp(SurfMu, .05, 1.5);
         Out.SurfaceMu[I] = SurfMu;
-        Out.Rolling[I] = Spec.Rolling * (1. + .15 * Wet);
+        Out.Rolling[I] = Spec.Rolling * (1. + .15 * WheelWet);
         const double D = (FMath::IsFinite(Env.WheelDebris[I]) && Env.WheelDebris[I] >= 0.)
             ? FMath::Clamp(Env.WheelDebris[I], 0., 1.)
             : ScalarDebris;
@@ -144,8 +209,7 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
         const double Flat = FMath::Clamp(FiniteOr(Env.Flatspot[I], 0.), 0., 1.);
         Out.FlatspotGripScale[I] = FMath::Clamp(1. - .30 * Flat, .60, 1.);
         bAnyFlat = bAnyFlat || Flat > .3;
-        // Per-wheel mu: surface * wetness * per-wheel debris * flatspot * cross-slope load.
-        const double Load = LoadN ? FMath::Max(0., FiniteOr(LoadN[I], 0.)) : 0.;
+        // Per-wheel mu: surface * wetness * hydroplaning * per-wheel debris * flatspot * cross-slope load.
         const double CrossScale = FMath::Clamp(1. + (I % 2 == 0 ? -1. : 1.) * FMath::Sin(Cross) * .12, .7, 1.3);
         Out.MuScale[I] = FMath::Clamp(SurfMu * Out.WheelDebrisGripScale[I] * Out.FlatspotGripScale[I] * CrossScale, .05, 1.6);
         Out.bKerb[I] = Surface == EBrakeSurface::Kerb || FMath::Clamp(FiniteOr(Env.Kerb[I], 0.), 0., 1.) > .25;
@@ -157,6 +221,7 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
             Out.KerbRumbleForceN[I] = Amp * FMath::Sin(UE_DOUBLE_PI * 2. * (.6 * V) * 0.013) * .25;
         }
     }
+    Out.WaterFilm = MaxWheelWet;
     Out.DebrisCoolingScale = MinDebrisCooling;
     Out.DebrisGripScale = MinDebrisGrip;
     Out.bDebrisWarning = WorstDebris > Constants::DebrisWarningThreshold;
@@ -223,12 +288,20 @@ FEnvironmentOutput Step(FState& State, const FStepInput& In)
     Env.GradientDeg = In.GradientDeg;
     Env.CrossSlopeDeg = In.CrossSlopeDeg;
     Env.Debris = State.Debris;
+    Env.DrainSpec = In.DrainSpec;
     for (int32 I = 0; I < 4; ++I)
     {
         Env.WheelDebris[I] = State.WheelDebris[I];
         Env.Surface[I] = In.Surface[I];
         Env.Kerb[I] = In.Kerb[I];
         Env.Flatspot[I] = State.Flatspot[I];
+        Env.WheelWetness[I] = In.WheelWetness[I];
+        Env.WheelWaterDepthMm[I] = In.WheelWaterDepthMm[I];
+        Env.WheelSpeedMps[I] = In.WheelSpeedMps[I];
+        Env.WheelPressureKPa[I] = In.WheelPressureKPa[I];
+        Env.NominalLoadN[I] = In.NominalLoadN[I];
+        Env.WheelRubberDensity[I] = In.WheelRubberDensity[I];
+        Env.WheelPaintFraction[I] = In.WheelPaintFraction[I];
     }
     return Evaluate(Env, V, In.LoadN);
 }

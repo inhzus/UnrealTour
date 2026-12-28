@@ -2,6 +2,7 @@
 
 #include "Misc/AutomationTest.h"
 #include "TourExhaustBackfire.h"
+#include "TourLookDev.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "Components/PointLightComponent.h"
@@ -420,6 +421,212 @@ bool FTourExhaustBackfireMultiCarActorTest::RunTest(const FString& Parameters)
 	}
 
 	TestWorld->DestroyWorld(false);
+	return true;
+}
+
+// ============================================================================
+// 4. Monza 6->1 Downshift Cascade Dark-Gap Discipline, Audio Limiter Parity,
+//    40 m AI BounceLight Culling & Dusk+Overcast 0.85x Bounce Light Damping
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourExhaustBackfireMonzaCascadeTest,
+	"UnrealTour.Rendering.ExhaustBackfire.MonzaDownshiftCascadeAndCulling",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourExhaustBackfireMonzaCascadeTest::RunTest(const FString& Parameters)
+{
+	using namespace TourExhaustBackfire;
+	using namespace TourAtmosphere;
+
+	// 1. GT3 limiter cooldown alignment with audio (Porsche 992 = 48 ms, AMG = 56 ms).
+	TestTrue(TEXT("Porsche 992 GT3 R LimiterPopCooldownS aligned to 48 ms"),
+		FMath::IsNearlyEqual(GetVehicleSpec(ETourVehicleId::Porsche992Gt3R).LimiterPopCooldownS, 0.048f, 1.e-4f));
+	TestTrue(TEXT("Mercedes-AMG GT3 Evo LimiterPopCooldownS aligned to 56 ms"),
+		FMath::IsNearlyEqual(GetVehicleSpec(ETourVehicleId::MercedesAmgGt3Evo).LimiterPopCooldownS, 0.056f, 1.e-4f));
+
+	// 2. Tightened AI BounceLight cull distance (40 m) vs preserved FlameMesh visibility (130 m).
+	TestTrue(TEXT("BounceLightCullDistCm tightened to 40 m (4000 cm)"),
+		FMath::IsNearlyEqual(Constants::BounceLightCullDistCm, 4000.0f, 1.e-2f));
+	TestTrue(TEXT("FlameMeshCullDistCm preserved at 130 m (13000 cm)"),
+		FMath::IsNearlyEqual(Constants::FlameMeshCullDistCm, 13000.0f, 1.e-2f));
+
+	// 3. Dusk + Overcast 0.85x bounce light damping scale (1.0x for all other 8 ToD x Weather cells).
+	for (const ETourResolvedTimeOfDay Tod : {
+		ETourResolvedTimeOfDay::Morning,
+		ETourResolvedTimeOfDay::Noon,
+		ETourResolvedTimeOfDay::Dusk })
+	{
+		for (const ETourWeather Wx : {
+			ETourWeather::Clear,
+			ETourWeather::Cloudy,
+			ETourWeather::Overcast })
+		{
+			const float Expected = (Tod == ETourResolvedTimeOfDay::Dusk && Wx == ETourWeather::Overcast) ? 0.85f : 1.0f;
+			const float Actual = ResolveBounceLightAtmosphereScale({ Tod, Wx, false, false, -1 });
+			TestTrue(FString::Printf(TEXT("BounceLight atmosphere scale for %s/%s == %.2f"),
+				ResolvedTimeOfDayId(Tod), WeatherId(Wx), Expected),
+				FMath::IsNearlyEqual(Actual, Expected, 1.e-4f));
+		}
+	}
+
+	// 4. Monza Rettifilo 6->1 rapid heavy-braking cascade (5 downshifts spaced 0.14 s apart < 0.16 s):
+	//    Verify 5/5 exact audio-sync trigger parity, zero stale secondary overrun chaining,
+	//    and genuine dark-gap separation between every consecutive flash at both 60 & 120 fps.
+	for (const ETourVehicleId VehId : { ETourVehicleId::MercedesAmgGt3Evo, ETourVehicleId::HuracanGt3 })
+	{
+		for (const float Dt : { 1.0f / 60.0f, 1.0f / 120.0f })
+		{
+			FTourExhaustBackfireController Ctrl;
+			// Deterministic seed that triggers secondary scheduling on downshift #1 on AMG/Huracan.
+			Ctrl.Configure(VehId, 7u);
+
+			FTourExhaustBackfireTelemetry Tel;
+			Tel.RedlineRpm = (VehId == ETourVehicleId::MercedesAmgGt3Evo) ? 7500.0f : 8600.0f;
+			Tel.Rpm = Tel.RedlineRpm * 0.86f;
+			Tel.Throttle = 0.0f;
+			Tel.Gear = 6;
+			Tel.bPhysicsGearbox = true;
+			Tel.bAllowOverrunPops = true;
+
+			// 5 downshifts (6->5->4->3->2->1) every 0.14 s (140 ms < 160 ms cascade window).
+			static constexpr float ShiftTimesS[5] = { 0.05f, 0.19f, 0.33f, 0.47f, 0.61f };
+			int32 NextShiftIdx = 0;
+			float BlipHoldLeftS = 0.0f;
+			int32 LitTransitions = 0;
+			int32 DarkGapTransitions = 0;
+			bool bPrevLit = false;
+			float LongestContinuousLitS = 0.0f;
+			float CurrentLitRunS = 0.0f;
+			bool bSawSpuriousOverrunDuringCascade = false;
+
+			const int32 TotalSteps = FMath::CeilToInt(1.05f / Dt);
+			for (int32 StepIdx = 0; StepIdx < TotalSteps; ++StepIdx)
+			{
+				const float T = float(StepIdx) * Dt;
+				if (NextShiftIdx < 5 && T >= ShiftTimesS[NextShiftIdx])
+				{
+					Tel.Gear = FMath::Max(1, 6 - (NextShiftIdx + 1));
+					BlipHoldLeftS = 0.045f; // realistic ~45 ms pneumatic auto-blip pulse
+					++NextShiftIdx;
+				}
+				if (BlipHoldLeftS > 0.0f)
+				{
+					Tel.PhysicsBlip = 0.78f;
+					BlipHoldLeftS -= Dt;
+				}
+				else
+				{
+					Tel.PhysicsBlip = 0.0f;
+				}
+
+				const uint32 PrevCount = Ctrl.GetTriggerCount();
+				const FTourExhaustBackfireEval Ev = Ctrl.Step(Tel, Dt);
+				if (Ctrl.GetTriggerCount() > PrevCount && T <= 0.70f && Ctrl.GetLastTriggerKind() == ETriggerKind::LiftOffOverrunPop)
+				{
+					bSawSpuriousOverrunDuringCascade = true;
+				}
+
+				if (Ev.bActive)
+				{
+					if (!bPrevLit) ++LitTransitions;
+					CurrentLitRunS += Dt;
+					LongestContinuousLitS = FMath::Max(LongestContinuousLitS, CurrentLitRunS);
+				}
+				else
+				{
+					if (bPrevLit) ++DarkGapTransitions;
+					CurrentLitRunS = 0.0f;
+				}
+				bPrevLit = Ev.bActive;
+			}
+
+			const FString Tag = FString::Printf(TEXT("%s @%.0ffps"),
+				TourVehicleRegistry::GetVehicleSpec(VehId).Id, 1.0f / Dt);
+			TestTrue(FString::Printf(TEXT("%s 6->1 cascade fires >= 5 triggers (5/5 downshift parity)"), *Tag),
+				Ctrl.GetTriggerCount() >= 5u);
+			TestFalse(FString::Printf(TEXT("%s pending secondary overrun cancelled during rapid 6->1 cascade"), *Tag),
+				bSawSpuriousOverrunDuringCascade);
+			TestTrue(FString::Printf(TEXT("%s produces 5 distinct lit bursts separated by dark gaps (lit=%d dark=%d)"),
+				*Tag, LitTransitions, DarkGapTransitions),
+				LitTransitions >= 5 && DarkGapTransitions >= 5);
+			TestTrue(FString::Printf(TEXT("%s zero flamethrower chaining (longest continuous lit %.3fs <= 0.16s)"),
+				*Tag, LongestContinuousLitS),
+				LongestContinuousLitS <= Constants::GuaranteedExtinctAfterS + Dt);
+		}
+	}
+
+	// 5. Live component culling (40 m BounceLight vs 130 m FlameMesh) & Dusk+Overcast 0.85x intensity damping.
+	UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false, TEXT("ExhaustBackfireMonzaCullWorld"));
+	if (TestNotNull(TEXT("Transient Monza cull test UWorld created"), TestWorld))
+	{
+		TestWorld->InitializeActorsForPlay(FURL());
+		TestWorld->BeginPlay();
+
+		const FTourResolvedAtmosphere PrevAtmos = FTourLookDev::GetActiveAtmosphere();
+		const TourVehicleRegistry::FVehicleEntry& Entry = TourVehicleRegistry::GetVehicleSpec(ETourVehicleId::HuracanGt3);
+		const FTransform Tx(FRotator::ZeroRotator, FVector(0.0, 0.0, 100.0));
+		ATourCarBody* Car = TestWorld->SpawnActorDeferred<ATourCarBody>(ATourCarBody::StaticClass(), Tx);
+		if (Car)
+		{
+			Car->SetRequestedVehicle(&Entry);
+			Car->FinishSpawning(Tx);
+			Car->DispatchBeginPlay();
+		}
+
+		if (TestNotNull(TEXT("Huracan GT3 spawned for culling/damping test"), Car) &&
+			TestNotNull(TEXT("Huracan GT3 owns ExhaustBackfire component"), Car->GetExhaustBackfireComponent()))
+		{
+			UTourExhaustBackfireComponent* Bf = Car->GetExhaustBackfireComponent();
+			UPointLightComponent* Light = Bf->GetBounceLightComponent();
+
+			// Noon + Clear baseline at 38 m (inside 40 m bounce light radius).
+			FTourLookDev::ApplyTrackAtmosphere(nullptr, TourTrackRegistry::ETourCircuitId::MonzaGP,
+				{ ETourResolvedTimeOfDay::Noon, ETourWeather::Clear, false, false, -1 }, true);
+			FTourExhaustBackfireTelemetry BlipTel;
+			BlipTel.Rpm = 7600.0f;
+			BlipTel.RedlineRpm = 8600.0f;
+			BlipTel.Throttle = 0.0f;
+			BlipTel.Gear = 3;
+			BlipTel.PhysicsBlip = 0.75f;
+			BlipTel.bPhysicsGearbox = true;
+			BlipTel.bAllowOverrunPops = false;
+
+			Car->UpdateExhaustBackfire(BlipTel, 0.016f, 3800.0f, nullptr);
+			Car->UpdateExhaustBackfire(BlipTel, 0.016f, 3800.0f, nullptr);
+			TestTrue(TEXT("At 38 m: flame mesh visible"), Bf->IsFlashVisible());
+			TestTrue(TEXT("At 38 m: bounce light active"), Light && Light->IsVisible() && Light->Intensity > 0.20f);
+
+			// At 42 m (beyond 40 m BounceLightCullDistCm, inside 130 m FlameMeshCullDistCm):
+			Car->UpdateExhaustBackfire(BlipTel, 0.008f, 4200.0f, nullptr);
+			TestTrue(TEXT("At 42 m: flame mesh remains visible"), Bf->IsFlashVisible());
+			TestTrue(TEXT("At 42 m: rival bounce light culled & zeroed"), Light && !Light->IsVisible() && FMath::IsNearlyZero(Light->Intensity));
+
+			// At 125 m (inside 130 m FlameMeshCullDistCm):
+			Car->UpdateExhaustBackfire(BlipTel, 0.008f, 12500.0f, nullptr);
+			TestTrue(TEXT("At 125 m: flame mesh still visible"), Bf->IsFlashVisible());
+
+			// At 135 m (beyond 130 m FlameMeshCullDistCm):
+			Car->UpdateExhaustBackfire(BlipTel, 0.008f, 13500.0f, nullptr);
+			TestFalse(TEXT("At 135 m: flame mesh culled"), Bf->IsFlashVisible());
+
+			// Compare frozen peak bounce light intensity under Noon+Clear vs Dusk+Overcast (exact 0.85x ratio).
+			Bf->AdvanceFrozenEvaluation(0.020f, ETriggerKind::DownshiftAutoBlip, 1.0f, nullptr);
+			const float NoonBounceCd = Light ? Light->Intensity : 0.0f;
+
+			FTourLookDev::ApplyTrackAtmosphere(nullptr, TourTrackRegistry::ETourCircuitId::MonzaGP,
+				{ ETourResolvedTimeOfDay::Dusk, ETourWeather::Overcast, false, false, -1 }, true);
+			Bf->AdvanceFrozenEvaluation(0.020f, ETriggerKind::DownshiftAutoBlip, 1.0f, nullptr);
+			const float DuskOvercastBounceCd = Light ? Light->Intensity : 0.0f;
+
+			TestTrue(TEXT("Dusk + Overcast applies 0.85x BounceLightPeakCandelas damping"),
+				NoonBounceCd > 0.20f && FMath::IsNearlyEqual(DuskOvercastBounceCd, NoonBounceCd * 0.85f, 1.e-3f));
+		}
+
+		// Restore cached active atmosphere cleanly.
+		FTourLookDev::ApplyTrackAtmosphere(nullptr, TourTrackRegistry::ETourCircuitId::SilverstoneGP, PrevAtmos, true);
+		TestWorld->DestroyWorld(false);
+	}
+
 	return true;
 }
 

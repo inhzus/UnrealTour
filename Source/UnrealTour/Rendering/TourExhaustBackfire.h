@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/SceneComponent.h"
+#include "../TourAtmosphereTypes.h"
 #include "../Vehicle/TourVehicleTypes.h"
 #include "TourExhaustBackfire.generated.h"
 
@@ -52,8 +53,15 @@ namespace TourExhaustBackfire
 		// Physically consistent linear radiance: restrained under bright Noon+Clear, vivid under Dusk+Overcast.
 		inline constexpr float BounceLightAttenuationCm   = 290.0f; // cm (2.9 m), short-range diffuser & asphalt bounce
 		inline constexpr float BounceLightSourceRadiusCm  = 11.0f;  // cm, soft flame-plume specular reflection radius
-		inline constexpr float BounceLightCullDistCm      = 6500.0f;// cm (65 m), skip rival bounce light beyond 65 m
-		inline constexpr float FlameMeshCullDistCm        = 13000.0f;// cm (130 m), skip distant rival flame draw
+		inline constexpr float BounceLightCullDistCm      = 4000.0f;// cm (40 m), tighten rival bounce light to prevent 8-car T1 clearcoat strobe
+		inline constexpr float FlameMeshCullDistCm        = 13000.0f;// cm (130 m), preserve distant rival flame draw
+
+		// Monza 6->1 heavy-braking cascade & Dusk+Overcast bounce damping discipline:
+		inline constexpr float RapidCascadeWindowS        = 0.160f; // s, consecutive triggers < 0.16 s apply dark-gap damping
+		inline constexpr float RapidCascadeDarkGapS       = 0.020f; // s, minimum dark-gap blanking between overlapping rapid pops
+		inline constexpr float RapidCascadeDurationScale  = 0.68f;  // duration damping factor during rapid < 0.16 s downshift cascades
+		inline constexpr float RapidCascadeIntensityScale = 0.85f;  // amplitude damping factor during rapid < 0.16 s cascades
+		inline constexpr float DuskOvercastBounceScale    = 0.85f;  // BounceLightPeakCandelas damping under high-exposure Dusk + Overcast
 
 		// Blackbody-inspired linear RGB anchors (ACES AP1 safe, zero cartoon neon clipping):
 		// Core: ~6000 K CH/C2 plasma blue-cyan (pushes incandescent blue-white at peak, crisp blue rim);
@@ -168,6 +176,8 @@ namespace TourExhaustBackfire
 	// Authoritative lookup for all 6 UnrealTour vehicles (5 GT3 + Xiaomi SU7 Ultra EV).
 	UNREALTOUR_API const FTourExhaustBackfireSpec& GetVehicleSpec(ETourVehicleId VehicleId);
 	UNREALTOUR_API bool HasCombustionExhaust(ETourVehicleId VehicleId);
+	// Atmosphere-aware bounce light damping (0.85x under Dusk + Overcast to prevent asphalt blowout / flash ducking).
+	UNREALTOUR_API float ResolveBounceLightAtmosphereScale(const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos);
 
 	// Pure, zero-allocation deterministic state machine & thermodynamic decay evaluator.
 	// Shared identically by live gameplay (Player + AI) and automated unit tests.
@@ -196,11 +206,12 @@ namespace TourExhaustBackfire
 			uint32 TriggerCount);
 
 		const FTourExhaustBackfireSpec& GetSpec() const { return Spec; }
-		bool IsActive() const { return bFlashActive; }
+		bool IsActive() const { return bFlashActive && FlashAgeS >= 0.0f; }
 		uint32 GetTriggerCount() const { return TriggerCounter; }
 		ETriggerKind GetLastTriggerKind() const { return LastTriggerKind; }
 
 	private:
+		bool TriggerInternal(ETriggerKind Kind, float IntensityScale, bool bApplyRapidCascadeDamping);
 		float NextRand01();
 		float ResolveDurationForKind(ETriggerKind Kind, float IntensityScale) const;
 
@@ -226,6 +237,8 @@ namespace TourExhaustBackfire
 		float PopCooldownS           = 0.0f;
 		float LimiterCooldownS       = 0.0f;
 		float RetriggerCooldownS     = 0.0f;
+		float TimeSinceLastTriggerS  = 10.0f;
+		float TimeSinceLastExtinguishS = 10.0f;
 		float PendingSecondaryDelayS = -1.0f;
 		float PendingSecondaryScale  = 0.0f;
 		uint32 RngState              = 0x9E3779B9u;

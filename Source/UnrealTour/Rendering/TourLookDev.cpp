@@ -386,6 +386,20 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 
 	const TourTrackRegistry::FAtmospherePreset& P = TourTrackRegistry::ById(CircuitId).Atmosphere;
 	const float MieCircuitRatio = P.BaseMieScatteringScale / 0.0018f;
+	const auto ScaleLowerHemisphere = [&P](const FLinearColor& NeutralTint) -> FLinearColor
+	{
+		if (!P.bOverrideLowerHemisphereTint)
+		{
+			return NeutralTint;
+		}
+		// Scale relative to neutral Noon lower-hemisphere baseline (0.16, 0.15, 0.135)
+		// so circuits with woodland/parkland bounce overrides (e.g. Monza GP) retain
+		// their warm-green fill while preserving ToD/Weather physical ratios.
+		return FLinearColor(
+			NeutralTint.R * (P.LowerHemisphereTint.R / 0.16f),
+			NeutralTint.G * (P.LowerHemisphereTint.G / 0.15f),
+			NeutralTint.B * (P.LowerHemisphereTint.B / 0.135f));
+	};
 
 	TourLookDev::FTourAtmosphereRecipe R;
 	R.AerialStartDepthKm = P.BaseAerialStartDepthKm;
@@ -412,7 +426,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 		// so grandstand/tree-shadowed asphalt remains richly detailed and clearly readable.
 		BaseSkyLight = P.BaseSkyLightIntensity * (1.85f / 1.50f);
 		R.SkyLightColor = FLinearColor(0.97f, 1.00f, 1.05f);
-		R.LowerHemisphereColor = FLinearColor(0.165f, 0.162f, 0.155f);
+		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.165f, 0.162f, 0.155f));
 		R.FogDensity = P.FogDensity * 1.25f;
 		R.FogStartDistanceCm = FMath::Min(P.BaseFogStartDistanceCm, 18000.0f);
 		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.02f, 0.26f);
@@ -440,7 +454,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 		// (~0.30x of Noon) so kerbs, tarmac, and 200 m brake boards stay 100% readable without headlights.
 		BaseSkyLight = P.BaseSkyLightIntensity * (2.45f / 1.50f);
 		R.SkyLightColor = FLinearColor(0.93f, 0.96f, 1.08f);
-		R.LowerHemisphereColor = FLinearColor(0.185f, 0.178f, 0.190f);
+		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.185f, 0.178f, 0.190f));
 		R.FogDensity = P.FogDensity * 1.15f;
 		R.FogHeightFalloff = P.FogHeightFalloff * 0.92f;
 		R.FogStartDistanceCm = P.BaseFogStartDistanceCm * 0.92f;
@@ -459,20 +473,16 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 		R.SunPitchDeg = P.NoonSunPitchDeg;
 		R.SunYawDeg = P.NoonSunYawDeg;
 		BaseSunLux = P.NoonSunIntensityLux;
-		if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+		if (P.bOverrideNoonTints)
 		{
-			R.SunColor = FLinearColor(1.0f, 0.975f, 0.94f);
-			R.SkyLightColor = FLinearColor(1.03f, 1.00f, 0.96f);
-		}
-		else if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-		{
-			R.SunColor = FLinearColor(0.995f, 0.985f, 0.965f);
-			R.SkyLightColor = FLinearColor(1.035f, 1.005f, 0.955f);
+			R.SunColor = P.NoonSunTint;
+			R.SkyLightColor = P.NoonSkyLightTint;
 		}
 		else
 		{
-			R.SunColor = FLinearColor(1.0f, 0.985f, 0.955f);
-			R.SkyLightColor = FLinearColor(1.035f, 1.005f, 0.955f);
+			// Data-driven midday tint derived from per-circuit FAtmospherePreset (zero hardcoded track branches).
+			R.SunColor = FMath::Lerp(FLinearColor::White, P.SunTint, 0.50f);
+			R.SkyLightColor = P.NoonSkyLightTint;
 		}
 		R.RayleighScale = 0.0345f;
 		R.MieScatteringScale = P.BaseMieScatteringScale;
@@ -481,7 +491,9 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 		R.MultiScatteringFactor = 1.0f;
 		R.SkyLuminanceFactor = P.BaseSkyLuminance;
 		BaseSkyLight = P.BaseSkyLightIntensity;
-		R.LowerHemisphereColor = FLinearColor(0.16f, 0.15f, 0.135f);
+		R.LowerHemisphereColor = P.bOverrideLowerHemisphereTint
+			? P.LowerHemisphereTint
+			: FLinearColor(0.16f, 0.15f, 0.135f);
 		R.FogDensity = P.FogDensity;
 		R.FogStartDistanceCm = P.BaseFogStartDistanceCm;
 		R.FogMaxOpacity = P.BaseFogMaxOpacity;
@@ -562,9 +574,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 			(ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 1.72f
 			: ((ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 1.56f : 1.44f));
 		// Lowered LowerHemisphereColor prevents washed-out gray plastic sheen on dark racing asphalt.
-		R.LowerHemisphereColor = (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+		R.LowerHemisphereColor = ScaleLowerHemisphere(
+			(ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 			? FLinearColor(0.145f, 0.148f, 0.162f)
-			: FLinearColor(0.12f, 0.125f, 0.13f);
+			: FLinearColor(0.12f, 0.125f, 0.13f));
 		R.FogDensity = FMath::Min(R.FogDensity * 1.55f, 0.0048f);
 		R.FogStartDistanceCm *= 0.85f;
 		R.FogMaxOpacity = 0.30f;
@@ -863,7 +876,20 @@ void FTourLookDev::ApplyAtmospherePostProcess(
 		break;
 	}
 
-	// Preserve 100% bit-identical Noon + Clear baseline when volumetric clouds are active.
+	// Apply data-driven per-circuit OnTrack exposure tuning (e.g. Monza GP Lesmo/Serraglio
+	// forest tunnel anti-pumping speeds & deeper shadow floor) strictly via FAtmospherePreset;
+	// Silverstone/Spa/Suzuka defaults match ConfigureCameraPostProcess bit-for-bit.
+	const TourTrackRegistry::FAtmospherePreset& CircuitPreset = TourTrackRegistry::ById(CircuitId).Atmosphere;
+	if (Context == TourLookDev::EPostProcessContext::OnTrack)
+	{
+		PP.AutoExposureBias += CircuitPreset.OnTrackExposureBiasOffset;
+		PP.AutoExposureSpeedUp = CircuitPreset.OnTrackAutoExposureSpeedUp;
+		PP.AutoExposureSpeedDown = CircuitPreset.OnTrackAutoExposureSpeedDown;
+		PP.AutoExposureMinBrightness = CircuitPreset.OnTrackAutoExposureMinBrightness;
+		PP.AutoExposureMaxBrightness = CircuitPreset.OnTrackAutoExposureMaxBrightness;
+	}
+
+	// Preserve 100% bit-identical Noon + Clear grading baseline when volumetric clouds are active.
 	if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Noon
 		&& ResolvedAtmos.Weather == ETourWeather::Clear
 		&& bCloudsVisible)
@@ -907,11 +933,11 @@ void FTourLookDev::ApplyAtmospherePostProcess(
 	PP.AutoExposureBias += Recipe.OnTrackExposureBiasDelta;
 	if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 	{
-		PP.AutoExposureMinBrightness = -1.10f;
+		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -1.10f);
 	}
 	else if (ResolvedAtmos.Weather == ETourWeather::Overcast)
 	{
-		PP.AutoExposureMinBrightness = -0.80f;
+		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -0.80f);
 	}
 	PP.ColorSaturation = FVector4(Recipe.SaturationScale, Recipe.SaturationScale, Recipe.SaturationScale, 1.0f);
 	PP.ColorContrast = FVector4(Recipe.ContrastScale, Recipe.ContrastScale, Recipe.ContrastScale, 1.0f);
@@ -929,49 +955,10 @@ void FTourLookDev::ApplyAtmospherePostProcess(
 void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
 	const TourLookDev::FAtmosphereComponents& Components)
 {
-	// Always reset baseline sky/sun/fog/Mie/Rayleigh parameters cleanly to Silverstone
-	// defaults first so previous circuits (e.g. Suzuka autumn tint/Mie) never leak across swaps.
-	ConfigureWorldAtmosphere(World, Components);
-
-	if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
-	{
-		ConfigureSuzukaAutumnAtmosphere(World, Components);
-		return;
-	}
-
-	if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
-	{
-		const TourTrackRegistry::FAtmospherePreset& Atmos = TourTrackRegistry::ById(CircuitId).Atmosphere;
-		UDirectionalLightComponent* Sun = Components.Sun;
-		UExponentialHeightFogComponent* Fog = Components.Fog;
-		if (World && (!Sun || !Fog))
-		{
-			for (TActorIterator<AActor> It(World); It; ++It)
-			{
-				AActor* Actor = *It;
-				if (!Actor) continue;
-				if (!Sun) Sun = Actor->FindComponentByClass<UDirectionalLightComponent>();
-				if (!Fog) Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>();
-			}
-		}
-		if (Sun)
-		{
-			Sun->SetRelativeRotation(FRotator(Atmos.SunPitchDeg, Atmos.SunYawDeg, 0.0f));
-			Sun->SetLightColor(Atmos.SunTint);
-			Sun->SetIntensity(11.2f);
-		}
-		if (Fog)
-		{
-			Fog->SetFogDensity(Atmos.FogDensity);
-			Fog->SetFogHeightFalloff(Atmos.FogHeightFalloff);
-			Fog->SetStartDistance(26000.0f);
-			Fog->SetFogMaxOpacity(0.24f);
-		}
-		if (World && World->HasBegunPlay())
-		{
-			RecaptureSkyLight(World);
-		}
-	}
+	// Forward legacy 2-arg calls directly to the data-driven 5-arg overload so every
+	// registered circuit (including Monza GP) resolves its exact FAtmospherePreset
+	// without ever silently falling back to Silverstone defaults.
+	ApplyTrackAtmosphere(World, CircuitId, GActiveAtmosphere, GActiveCloudsVisible, Components);
 }
 
 void FTourLookDev::ConfigureCameraPostProcess(FPostProcessSettings& PP)
@@ -1267,6 +1254,34 @@ void FTourLookDev::ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP)
 	PP.LumenFinalGatherLightingUpdateSpeed = 1.0f;
 }
 
+float FTourLookDev::ResolveShowcaseShadowDistanceCm(
+	TourTrackRegistry::ETourCircuitId CircuitId,
+	bool bAerialShowcase,
+	bool bHighAltitudeOverview)
+{
+	const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
+	if (!bAerialShowcase)
+	{
+		return Desc.Atmosphere.DriveShadowDistanceCm;
+	}
+	if (!bHighAltitudeOverview)
+	{
+		return 70000.0f;
+	}
+
+	// Menu Helicopter Overview tier: extend directional shadow reach strictly in high-altitude
+	// overview so full multi-kilometre circuits (e.g. Monza's 2.4 km Parabolica-to-Lesmo span)
+	// receive complete shadows without ever increasing the in-race shadow budget.
+	const TourTrackRegistry::FShowcaseCameraPreset& OverviewCam = Desc.ShowcaseCameras[1];
+	const float OverviewSlantCm = static_cast<float>(FMath::Sqrt(
+		OverviewCam.DistanceCm * OverviewCam.DistanceCm + OverviewCam.AltitudeCm * OverviewCam.AltitudeCm));
+	const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
+	const FVector BoundsExtentCm = Survey->BoundsCm.GetExtent();
+	const float TrackHalfSpanCm = static_cast<float>(FMath::Sqrt(
+		BoundsExtentCm.X * BoundsExtentCm.X + BoundsExtentCm.Y * BoundsExtentCm.Y));
+	return FMath::Clamp(OverviewSlantCm + TrackHalfSpanCm + 30000.0f, 260000.0f, 550000.0f);
+}
+
 void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase, bool bHighAltitudeOverview)
 {
 	if (World)
@@ -1280,13 +1295,11 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 				break;
 			}
 		}
-		const TourTrackRegistry::FAtmospherePreset& CircuitPreset = TourTrackRegistry::ById(ActiveCircuit).Atmosphere;
 		const TourLookDev::FTourAtmosphereRecipe Recipe =
 			BuildAtmosphereRecipe(ActiveCircuit, GActiveAtmosphere, GActiveCloudsVisible);
 		const bool bOverviewTier = bAerialShowcase && bHighAltitudeOverview;
 
 		bool bAtmosphereChanged = false;
-		const float DriveShadowDist = CircuitPreset.DriveShadowDistanceCm;
 		const float DriveStartDepth = Recipe.AerialStartDepthKm;
 		const float DriveViewDistScale = Recipe.AerialViewDistanceScale;
 		const float DriveFogDensity = Recipe.FogDensity;
@@ -1295,7 +1308,7 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 
 		// Scale aerial & high-altitude overview fog proportionally from the active ToD/Weather recipe
 		// rather than resetting to hardcoded sunny midday values.
-		const float TargetShadowDist = bAerialShowcase ? 70000.0f : DriveShadowDist;
+		const float TargetShadowDist = ResolveShowcaseShadowDistanceCm(ActiveCircuit, bAerialShowcase, bHighAltitudeOverview);
 		const float TargetStartDepth = bOverviewTier ? 2.60f : (bAerialShowcase ? 0.90f : DriveStartDepth);
 		const float TargetViewDistScale = bOverviewTier
 			? FMath::Clamp(DriveViewDistScale * 0.26f, 0.20f, 0.32f)

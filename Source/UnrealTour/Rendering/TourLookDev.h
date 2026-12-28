@@ -145,9 +145,9 @@ public:
 		bool bCloudsVisible = true);
 
 	/**
-	 * Restores the exact per-circuit world atmosphere preset (Silverstone GP,
-	 * Spa-Francorchamps, or Suzuka GP) cleanly when swapping circuits in-menu
-	 * or entering a driving session, preventing cross-circuit atmosphere bleed.
+	 * Restores the exact per-circuit world atmosphere preset for any registered
+	 * circuit by forwarding to the data-driven 5-argument overload using the
+	 * currently active time-of-day, weather, and cloud visibility state.
 	 */
 	static void ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
 		const TourLookDev::FAtmosphereComponents& Components = {});
@@ -201,6 +201,17 @@ public:
 	 * post-tonemapper sharpening for the live 3D Circuit Showcase menu views at 4K.
 	 */
 	static void ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP);
+
+	/**
+	 * Resolves the directional light dynamic shadow distance (cm) for on-track
+	 * driving, close aerial circuit showcase, or high-altitude helicopter overview
+	 * (covering full multi-kilometre circuit spans strictly in menu showcase without
+	 * affecting in-race shadow budgets).
+	 */
+	static float ResolveShowcaseShadowDistanceCm(
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		bool bAerialShowcase,
+		bool bHighAltitudeOverview = false);
 
 	/**
 	 * Adjusts aerial haze, height fog start distance, and directional shadow reach

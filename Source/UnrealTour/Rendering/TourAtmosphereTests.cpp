@@ -1,5 +1,6 @@
 #include "TourLookDev.h"
 #include "../TourAtmosphereTypes.h"
+#include "../Track/MonzaSurveyMeta.h"
 #include "../Track/TourTrackRegistry.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -166,12 +167,9 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		TestEqual(TEXT("Interactive Auto records LocalHourUsed=7"), ResInteractive.LocalHourUsed, 7);
 	}
 
-	// 4. Exhaustive 27-recipe physical bounds & monotonicity (3 tracks x 3 ToD x 3 Weather).
-	const ETourCircuitId Tracks[] = {
-		ETourCircuitId::SilverstoneGP,
-		ETourCircuitId::SpaFrancorchamps,
-		ETourCircuitId::SuzukaGP
-	};
+	// 4. Exhaustive dynamic N-track physical bounds & monotonicity (all registered tracks x 3 ToD x 3 Weather = 36/36+).
+	const TArray<TourTrackRegistry::FTourTrackDescriptor>& AllTracks = TourTrackRegistry::All();
+	TestTrue(TEXT("TourTrackRegistry::All() exposes >= 4 circuits (36+ atmosphere recipes)"), AllTracks.Num() >= 4);
 	const ETourResolvedTimeOfDay Tods[] = {
 		ETourResolvedTimeOfDay::Morning,
 		ETourResolvedTimeOfDay::Noon,
@@ -183,9 +181,10 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		ETourWeather::Overcast
 	};
 
-	for (const ETourCircuitId CircuitId : Tracks)
+	for (const TourTrackRegistry::FTourTrackDescriptor& TrackDesc : AllTracks)
 	{
-		const FString TrackLabel = TourTrackRegistry::ById(CircuitId).TrackId.ToString();
+		const ETourCircuitId CircuitId = TrackDesc.CircuitId;
+		const FString TrackLabel = TrackDesc.TrackId.ToString();
 
 		// Sun elevation bounds & monotonicity across TimeOfDay (using Clear as reference).
 		const FTourAtmosphereRecipe MorningClear = FTourLookDev::BuildAtmosphereRecipe(
@@ -205,10 +204,10 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 			FMath::Abs(DuskClear.SunPitchDeg) < FMath::Abs(MorningClear.SunPitchDeg) &&
 			FMath::Abs(MorningClear.SunPitchDeg) < FMath::Abs(NoonClear.SunPitchDeg));
 
-		// Distinct east -> south -> west sun azimuths across the three periods.
-		TestTrue(FString::Printf(TEXT("%s Morning/Noon/Dusk sun azimuths are distinct"), *TrackLabel),
-			FMath::Abs(MorningClear.SunYawDeg - NoonClear.SunYawDeg) > 45.0f &&
-			FMath::Abs(NoonClear.SunYawDeg - DuskClear.SunYawDeg) > 45.0f);
+		// Distinct east -> south -> west sun azimuths across the three periods (shortest wrapped angular separation).
+		TestTrue(FString::Printf(TEXT("%s Morning/Noon/Dusk sun azimuths are distinct (> 45 deg)"), *TrackLabel),
+			FMath::Abs(FMath::FindDeltaAngleDegrees(MorningClear.SunYawDeg, NoonClear.SunYawDeg)) > 45.0f &&
+			FMath::Abs(FMath::FindDeltaAngleDegrees(NoonClear.SunYawDeg, DuskClear.SunYawDeg)) > 45.0f);
 
 		for (const ETourResolvedTimeOfDay Tod : Tods)
 		{
@@ -329,6 +328,19 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 
 		// Restore cached active atmosphere to previous state (Noon + Clear).
 		FTourLookDev::ApplyTrackAtmosphere(nullptr, ETourCircuitId::SilverstoneGP, PrevActive, /*bCloudsVisible=*/true, Comps);
+
+		// Legacy 2-arg ApplyTrackAtmosphere must forward to the 5-arg data-driven overload
+		// so Monza GP applies its exact Lombardy recipe (never silently falling back to Silverstone).
+		FTourLookDev::ApplyTrackAtmosphere(nullptr, ETourCircuitId::MonzaGP, Comps);
+		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies Monza Noon pitch (-50.5 deg)"),
+			FMath::IsNearlyEqual(static_cast<float>(Sun->GetRelativeRotation().Pitch), -50.5f, 1.e-2f));
+		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies Monza SkyLight intensity (1.56)"),
+			FMath::IsNearlyEqual(SkyLight->Intensity, 1.56f, 1.e-3f));
+		TestTrue(TEXT("Legacy 2-arg ApplyTrackAtmosphere(MonzaGP) applies warm-green LowerHemisphereTint (0.175, 0.172, 0.148)"),
+			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.R, 0.175f, 1.e-3f) &&
+			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.G, 0.172f, 1.e-3f) &&
+			FMath::IsNearlyEqual(SkyLight->LowerHemisphereColor.B, 0.148f, 1.e-3f));
+		FTourLookDev::ApplyTrackAtmosphere(nullptr, ETourCircuitId::SilverstoneGP, PrevActive, /*bCloudsVisible=*/true, Comps);
 	}
 
 	// 7. Post-process baseline identity on Noon+Clear & Overcast/Dusk modulation invariants.
@@ -336,14 +348,25 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		const FTourResolvedAtmosphere NoonClear{ ETourResolvedTimeOfDay::Noon, ETourWeather::Clear, false, false, -1 };
 		const FTourResolvedAtmosphere NoonOvercast{ ETourResolvedTimeOfDay::Noon, ETourWeather::Overcast, false, false, -1 };
 		const FTourResolvedAtmosphere DuskClear{ ETourResolvedTimeOfDay::Dusk, ETourWeather::Clear, false, false, -1 };
+		const FTourResolvedAtmosphere DuskOvercast{ ETourResolvedTimeOfDay::Dusk, ETourWeather::Overcast, false, false, -1 };
 
 		FPostProcessSettings BaseTrack, AtmosTrack;
 		FTourLookDev::ConfigureCameraPostProcess(BaseTrack);
-		FTourLookDev::ApplyAtmospherePostProcess(AtmosTrack, EPostProcessContext::OnTrack, NoonClear, ETourCircuitId::SilverstoneGP, true);
-		TestTrue(TEXT("Noon+Clear OnTrack AutoExposureBias bit-identical to baseline (0.24)"),
-			FMath::IsNearlyEqual(AtmosTrack.AutoExposureBias, BaseTrack.AutoExposureBias, 1.e-6f));
-		TestTrue(TEXT("Noon+Clear OnTrack FilmToe bit-identical to baseline (0.46)"),
-			FMath::IsNearlyEqual(AtmosTrack.FilmToe, BaseTrack.FilmToe, 1.e-6f));
+		for (const ETourCircuitId LegacyTrack : {
+			ETourCircuitId::SilverstoneGP,
+			ETourCircuitId::SpaFrancorchamps,
+			ETourCircuitId::SuzukaGP })
+		{
+			FTourLookDev::ApplyAtmospherePostProcess(AtmosTrack, EPostProcessContext::OnTrack, NoonClear, LegacyTrack, true);
+			TestTrue(TEXT("Noon+Clear OnTrack AutoExposureBias bit-identical to baseline (0.24)"),
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureBias, BaseTrack.AutoExposureBias, 1.e-6f));
+			TestTrue(TEXT("Noon+Clear OnTrack FilmToe bit-identical to baseline (0.46)"),
+				FMath::IsNearlyEqual(AtmosTrack.FilmToe, BaseTrack.FilmToe, 1.e-6f));
+			TestTrue(TEXT("Noon+Clear OnTrack SpeedUp/SpeedDown/MinBrightness bit-identical on legacy circuits"),
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedUp, BaseTrack.AutoExposureSpeedUp, 1.e-6f) &&
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureSpeedDown, BaseTrack.AutoExposureSpeedDown, 1.e-6f) &&
+				FMath::IsNearlyEqual(AtmosTrack.AutoExposureMinBrightness, BaseTrack.AutoExposureMinBrightness, 1.e-6f));
+		}
 
 		FPostProcessSettings BaseShowroom, AtmosShowroom;
 		FTourLookDev::ConfigureShowroomPostProcess(BaseShowroom);
@@ -364,6 +387,74 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		FTourLookDev::ApplyAtmospherePostProcess(DuskTrack, EPostProcessContext::OnTrack, DuskClear, ETourCircuitId::SilverstoneGP, true);
 		TestTrue(TEXT("Dusk lifts OnTrack exposure bias for unlit track readability"),
 			DuskTrack.AutoExposureBias > BaseTrack.AutoExposureBias + 0.30f);
+
+		// 8. Monza GP Lombardy 45.6 deg N atmosphere, Lesmo forest anti-pumping PP & Helicopter Overview shadow reach.
+		const FTourAtmosphereRecipe MonzaMorning = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::MonzaGP, { ETourResolvedTimeOfDay::Morning, ETourWeather::Clear, false, false, -1 }, true);
+		const FTourAtmosphereRecipe MonzaNoon = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::MonzaGP, NoonClear, true);
+		const FTourAtmosphereRecipe MonzaDusk = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::MonzaGP, DuskClear, true);
+
+		TestTrue(TEXT("Monza Noon uses data-driven Lombardy SunColor (1.0, 0.972, 0.925)"),
+			FMath::IsNearlyEqual(MonzaNoon.SunColor.R, 1.0f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.SunColor.G, 0.972f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.SunColor.B, 0.925f, 1.e-3f));
+		TestTrue(TEXT("Monza Noon uses data-driven Lombardy SkyLightColor (1.02, 1.01, 0.97)"),
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.R, 1.02f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.G, 1.01f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.B, 0.97f, 1.e-3f));
+		TestTrue(TEXT("Monza Noon BaseSkyLightIntensity == 1.56 & warm-green LowerHemisphereTint"),
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightIntensity, 1.56f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.R, 0.175f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.G, 0.172f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.B, 0.148f, 1.e-3f));
+
+		// Anti-glare verification: Morning/Noon/Dusk sun azimuths stay >= 53 deg off the N-S Rettifilo/Ascari-Parabolica axis.
+		auto AxisOffDeg = [](float SunYawDeg, double AxisDeg) -> float
+		{
+			const float Delta = FMath::Abs(FMath::FindDeltaAngleDegrees(SunYawDeg, static_cast<float>(AxisDeg)));
+			return FMath::Min(Delta, 180.0f - Delta);
+		};
+		const double RettifiloAxisDeg = TourCircuit::MonzaMeta::RettifiloHeadingDeg;
+		TestTrue(TEXT("Monza Morning sun azimuth stays >= 60 deg off Rettifilo axis (zero head-on glare)"),
+			AxisOffDeg(MonzaMorning.SunYawDeg, RettifiloAxisDeg) >= 60.0f);
+		TestTrue(TEXT("Monza Noon sun azimuth stays >= 53 deg off Rettifilo axis (zero head-on glare)"),
+			AxisOffDeg(MonzaNoon.SunYawDeg, RettifiloAxisDeg) >= 53.0f);
+		TestTrue(TEXT("Monza Dusk sun azimuth stays >= 60 deg off Rettifilo axis (zero head-on glare)"),
+			AxisOffDeg(MonzaDusk.SunYawDeg, RettifiloAxisDeg) >= 60.0f);
+
+		// Lesmo / Serraglio forest tunnel anti-pumping OnTrack exposure tuning (scoped strictly to MonzaGP).
+		FPostProcessSettings MonzaNoonPP;
+		FTourLookDev::ApplyAtmospherePostProcess(MonzaNoonPP, EPostProcessContext::OnTrack, NoonClear, ETourCircuitId::MonzaGP, true);
+		TestTrue(TEXT("Monza Noon+Clear OnTrack AutoExposureSpeedUp damped to 1.8"),
+			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureSpeedUp, 1.8f, 1.e-4f));
+		TestTrue(TEXT("Monza Noon+Clear OnTrack AutoExposureSpeedDown damped to 1.1"),
+			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureSpeedDown, 1.1f, 1.e-4f));
+		TestTrue(TEXT("Monza Noon+Clear OnTrack AutoExposureMinBrightness widened to -0.62"),
+			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureMinBrightness, -0.62f, 1.e-4f));
+		TestTrue(TEXT("Monza Noon+Clear OnTrack preserves FilmToe == 0.46 & Bias == 0.24"),
+			FMath::IsNearlyEqual(MonzaNoonPP.FilmToe, 0.46f, 1.e-4f) &&
+			FMath::IsNearlyEqual(MonzaNoonPP.AutoExposureBias, 0.24f, 1.e-4f));
+
+		FPostProcessSettings MonzaDuskOvercastPP;
+		FTourLookDev::ApplyAtmospherePostProcess(MonzaDuskOvercastPP, EPostProcessContext::OnTrack, DuskOvercast, ETourCircuitId::MonzaGP, false);
+		TestTrue(TEXT("Monza Dusk+Overcast keeps damped 1.8/1.1 speeds, -1.10 min brightness & 0.45 FilmToe"),
+			FMath::IsNearlyEqual(MonzaDuskOvercastPP.AutoExposureSpeedUp, 1.8f, 1.e-4f) &&
+			FMath::IsNearlyEqual(MonzaDuskOvercastPP.AutoExposureSpeedDown, 1.1f, 1.e-4f) &&
+			FMath::IsNearlyEqual(MonzaDuskOvercastPP.AutoExposureMinBrightness, -1.10f, 1.e-4f) &&
+			FMath::IsNearlyEqual(MonzaDuskOvercastPP.FilmToe, 0.45f, 1.e-4f));
+
+		// Helicopter Overview shadow distance covers full 2.4 km Monza span without affecting in-race shadow budget.
+		const float MonzaDriveShadowCm = FTourLookDev::ResolveShowcaseShadowDistanceCm(ETourCircuitId::MonzaGP, false, false);
+		const float MonzaAerialShadowCm = FTourLookDev::ResolveShowcaseShadowDistanceCm(ETourCircuitId::MonzaGP, true, false);
+		const float MonzaOverviewShadowCm = FTourLookDev::ResolveShowcaseShadowDistanceCm(ETourCircuitId::MonzaGP, true, true);
+		TestTrue(TEXT("Monza in-race shadow distance preserves 270 m (27000 cm) budget"),
+			FMath::IsNearlyEqual(MonzaDriveShadowCm, 27000.0f, 1.0f));
+		TestTrue(TEXT("Monza Orbit/Cinematic aerial showcase shadow distance == 700 m"),
+			FMath::IsNearlyEqual(MonzaAerialShadowCm, 70000.0f, 1.0f));
+		TestTrue(TEXT("Monza Helicopter Overview shadow distance covers full 2.4 km span + slant (>= 4200 m)"),
+			MonzaOverviewShadowCm >= 420000.0f && MonzaOverviewShadowCm <= 550000.0f);
 	}
 
 	return !HasAnyErrors();

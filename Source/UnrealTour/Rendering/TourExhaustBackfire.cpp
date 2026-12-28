@@ -1,4 +1,5 @@
 #include "TourExhaustBackfire.h"
+#include "TourLookDev.h"
 
 #include "Components/PointLightComponent.h"
 #include "HAL/IConsoleManager.h"
@@ -286,6 +287,14 @@ namespace TourExhaustBackfire
 		return GetVehicleSpec(VehicleId).bHasCombustionExhaust;
 	}
 
+	float ResolveBounceLightAtmosphereScale(const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos)
+	{
+		return (ResolvedAtmos.TimeOfDay == TourAtmosphere::ETourResolvedTimeOfDay::Dusk
+			&& ResolvedAtmos.Weather == TourAtmosphere::ETourWeather::Overcast)
+			? Constants::DuskOvercastBounceScale
+			: 1.0f;
+	}
+
 	// ============================================================================
 	// FTourExhaustBackfireController (Pure Zero-Alloc State Machine & Thermal Curve)
 	// ============================================================================
@@ -315,6 +324,8 @@ namespace TourExhaustBackfire
 		PopCooldownS = 0.0f;
 		LimiterCooldownS = 0.0f;
 		RetriggerCooldownS = 0.0f;
+		TimeSinceLastTriggerS = 10.0f;
+		TimeSinceLastExtinguishS = 10.0f;
 		PendingSecondaryDelayS = -1.0f;
 		PendingSecondaryScale = 0.0f;
 	}
@@ -345,23 +356,61 @@ namespace TourExhaustBackfire
 		return FMath::Clamp(BaseS * Mod, Constants::MinFlashDurationS, Constants::MaxFlashDurationS);
 	}
 
-	bool FTourExhaustBackfireController::Trigger(ETriggerKind Kind, float IntensityScale)
+	bool FTourExhaustBackfireController::TriggerInternal(ETriggerKind Kind, float IntensityScale, bool bApplyRapidCascadeDamping)
 	{
 		if (!bConfigured || !Spec.bHasCombustionExhaust || Spec.TipCount <= 0 || Kind == ETriggerKind::None)
 		{
 			return false;
 		}
-		const float SafeScale = FMath::IsFinite(IntensityScale) ? FMath::Clamp(IntensityScale, 0.25f, 1.35f) : 1.0f;
+		if (Kind == ETriggerKind::DownshiftAutoBlip || Kind == ETriggerKind::UpshiftIgnitionCut)
+		{
+			// Cancel any queued secondary crackle from an earlier gear so 6->1 cascades never chain.
+			PendingSecondaryDelayS = -1.0f;
+			PendingSecondaryScale = 0.0f;
+		}
+
+		const bool bWasLuminous = bFlashActive && (FlashAgeS >= 0.0f);
+		const bool bRapidCascade = bApplyRapidCascadeDamping && (TimeSinceLastTriggerS < Constants::RapidCascadeWindowS);
+
+		float SafeScale = FMath::IsFinite(IntensityScale) ? FMath::Clamp(IntensityScale, 0.25f, 1.35f) : 1.0f;
+		float ResolvedDurS = ResolveDurationForKind(Kind, SafeScale);
+		float InitialAgeS = 0.0f;
+
+		if (bRapidCascade)
+		{
+			// Enforce brief dark-gap separation & damp duration/intensity when consecutive triggers
+			// arrive < 0.16 s apart (e.g. Monza Rettifilo / Roggia 6->1 heavy-braking downshifts).
+			SafeScale = FMath::Clamp(SafeScale * Constants::RapidCascadeIntensityScale, 0.25f, 1.35f);
+			ResolvedDurS = FMath::Clamp(
+				ResolvedDurS * Constants::RapidCascadeDurationScale,
+				Constants::MinFlashDurationS,
+				Constants::MaxFlashDurationS);
+			if (bWasLuminous)
+			{
+				InitialAgeS = -Constants::RapidCascadeDarkGapS;
+			}
+			else if (!bFlashActive && TimeSinceLastExtinguishS < Constants::RapidCascadeDarkGapS)
+			{
+				InitialAgeS = -(Constants::RapidCascadeDarkGapS - TimeSinceLastExtinguishS);
+			}
+		}
+
 		bFlashActive = true;
 		ActiveKind = Kind;
 		LastTriggerKind = Kind;
-		FlashAgeS = 0.0f;
-		FlashDurationS = ResolveDurationForKind(Kind, SafeScale);
+		FlashAgeS = InitialAgeS;
+		FlashDurationS = ResolvedDurS;
 		FlashIntensity = SafeScale;
 		ActiveSeedPhase = NextRand01();
 		++TriggerCounter;
 		RetriggerCooldownS = Spec.MinRetriggerCooldownS;
+		TimeSinceLastTriggerS = 0.0f;
 		return true;
+	}
+
+	bool FTourExhaustBackfireController::Trigger(ETriggerKind Kind, float IntensityScale)
+	{
+		return TriggerInternal(Kind, IntensityScale, /*bApplyRapidCascadeDamping=*/false);
 	}
 
 	FTourExhaustBackfireEval FTourExhaustBackfireController::EvaluateAtAge(
@@ -504,15 +553,24 @@ namespace TourExhaustBackfire
 			: 0.0f;
 
 		// Advance active flash age and extinguish cleanly at DurationS (strictly <= 150 ms).
-		if (bFlashActive && Dt > 0.0f)
+		if (Dt > 0.0f)
 		{
-			FlashAgeS += Dt;
-			if (FlashAgeS >= FlashDurationS || FlashAgeS >= Constants::MaxFlashDurationS)
+			TimeSinceLastTriggerS = FMath::Min(TimeSinceLastTriggerS + Dt, 10.0f);
+			if (bFlashActive)
 			{
-				bFlashActive = false;
-				ActiveKind = ETriggerKind::None;
-				FlashAgeS = 0.0f;
-				FlashDurationS = 0.0f;
+				FlashAgeS += Dt;
+				if (FlashAgeS >= FlashDurationS || FlashAgeS >= Constants::MaxFlashDurationS)
+				{
+					bFlashActive = false;
+					ActiveKind = ETriggerKind::None;
+					FlashAgeS = 0.0f;
+					FlashDurationS = 0.0f;
+					TimeSinceLastExtinguishS = 0.0f;
+				}
+			}
+			else
+			{
+				TimeSinceLastExtinguishS = FMath::Min(TimeSinceLastExtinguishS + Dt, 10.0f);
 			}
 		}
 
@@ -540,22 +598,9 @@ namespace TourExhaustBackfire
 		OverrunSmooth += SlowAlpha * (OverrunWant - OverrunSmooth);
 		LiftDecay = FMath::Max(0.0f, LiftDecay * (1.0f - 2.8f * Dt));
 
-		// Optional crisp secondary overrun crackle scheduled shortly after a heavy high-RPM downshift blip.
-		if (PendingSecondaryDelayS >= 0.0f)
-		{
-			PendingSecondaryDelayS -= Dt;
-			if (PendingSecondaryDelayS <= 0.0f)
-			{
-				PendingSecondaryDelayS = -1.0f;
-				if (Telemetry.bAllowOverrunPops && Thr < Constants::AudioSyncOverrunThrMax && RpmRatio >= Constants::OverrunMinRpmRatio)
-				{
-					Trigger(ETriggerKind::LiftOffOverrunPop, PendingSecondaryScale);
-				}
-			}
-		}
-
 		// 1. 1:1 Same-Frame Upshift Ignition-Cut Re-Light Bang (matches TourAudioPowertrain & TourAudioRivals exactly):
 		//    Latches when Cut > 0.48, detonates on re-light edge Cut < 0.22 at high RPM/load.
+		bool bFiredShiftTriggerThisFrame = false;
 		if (Telemetry.bPhysicsGearbox)
 		{
 			if (Cut > Constants::AudioSyncCutEngageThresh)
@@ -568,7 +613,7 @@ namespace TourExhaustBackfire
 				if (RpmRatio >= Constants::UpshiftMinRpmRatio || Thr >= Constants::UpshiftMinThrottle)
 				{
 					const float Scale = 0.84f + 0.24f * FMath::Clamp((RpmRatio - 0.60f) / 0.40f, 0.0f, 1.0f) + BoostBonus;
-					Trigger(ETriggerKind::UpshiftIgnitionCut, Scale);
+					bFiredShiftTriggerThisFrame = TriggerInternal(ETriggerKind::UpshiftIgnitionCut, Scale, true);
 				}
 			}
 
@@ -577,10 +622,15 @@ namespace TourExhaustBackfire
 			if (Blip > Constants::AudioSyncBlipEngageThresh && !bBlipEngaged)
 			{
 				bBlipEngaged = true;
+				const bool bRapidCascade = (TimeSinceLastTriggerS < Constants::RapidCascadeWindowS);
+				// Immediately cancel any pending secondary overrun pop from a prior gear.
+				PendingSecondaryDelayS = -1.0f;
+				PendingSecondaryScale = 0.0f;
 				const float Scale = 0.88f + 0.24f * FMath::Clamp(RpmRatio, 0.0f, 1.0f) + BoostBonus;
-				Trigger(ETriggerKind::DownshiftAutoBlip, Scale);
-				// Occasional quick secondary overrun crackle (authentic AMG/Huracan/TT GT3 deceleration cadence).
-				if (Telemetry.bAllowOverrunPops && NextRand01() < Spec.SecondaryOverrunChance)
+				bFiredShiftTriggerThisFrame = TriggerInternal(ETriggerKind::DownshiftAutoBlip, Scale, true);
+				// Only schedule a secondary overrun crackle outside rapid < 0.16 s downshift cascades
+				// so Monza 6->1 heavy-braking sequences stay crisp with distinct dark gaps.
+				if (!bRapidCascade && Telemetry.bAllowOverrunPops && NextRand01() < Spec.SecondaryOverrunChance)
 				{
 					PendingSecondaryDelayS = 0.105f + 0.055f * NextRand01();
 					PendingSecondaryScale = 0.62f + 0.22f * NextRand01();
@@ -592,10 +642,25 @@ namespace TourExhaustBackfire
 			}
 		}
 
+		// Optional crisp secondary overrun crackle scheduled shortly after a standalone high-RPM downshift blip.
+		if (!bFiredShiftTriggerThisFrame && PendingSecondaryDelayS >= 0.0f)
+		{
+			PendingSecondaryDelayS -= Dt;
+			if (PendingSecondaryDelayS <= 0.0f)
+			{
+				PendingSecondaryDelayS = -1.0f;
+				if (!bFlashActive && TimeSinceLastExtinguishS >= Constants::RapidCascadeDarkGapS
+					&& Telemetry.bAllowOverrunPops && Thr < Constants::AudioSyncOverrunThrMax && RpmRatio >= Constants::OverrunMinRpmRatio)
+				{
+					TriggerInternal(ETriggerKind::LiftOffOverrunPop, PendingSecondaryScale, true);
+				}
+			}
+		}
+
 		// 3. Hard ECU Rev-Limiter Ignition-Cut Pop:
 		if (Telemetry.bPhysicsGearbox && Telemetry.bPhysicsLimiter && LimiterCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f)
 		{
-			Trigger(ETriggerKind::LimiterCutPop, 0.82f + BoostBonus);
+			TriggerInternal(ETriggerKind::LimiterCutPop, 0.82f + BoostBonus, true);
 			LimiterCooldownS = FMath::Max(Spec.LimiterPopCooldownS, 0.045f);
 		}
 
@@ -608,11 +673,12 @@ namespace TourExhaustBackfire
 				if (RpmRatio >= Constants::LiftOffMinRpmRatio && PopCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f)
 				{
 					const float Scale = 0.72f + 0.28f * FMath::Clamp((RpmRatio - 0.50f) / 0.50f, 0.0f, 1.0f) + BoostBonus;
-					Trigger(ETriggerKind::LiftOffOverrunPop, Scale);
+					TriggerInternal(ETriggerKind::LiftOffOverrunPop, Scale, true);
 					PopCooldownS = 0.14f;
 				}
 			}
-			else if (OverrunSmooth > 0.26f && Thr < Constants::AudioSyncOverrunThrMax
+			else if (!bFlashActive && TimeSinceLastTriggerS >= Constants::RapidCascadeWindowS
+				&& OverrunSmooth > 0.26f && Thr < Constants::AudioSyncOverrunThrMax
 				&& Cut < Constants::AudioSyncOverrunCutMax && RpmRatio >= Constants::OverrunMinRpmRatio
 				&& PopCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f && Dt > 0.0f)
 			{
@@ -620,7 +686,7 @@ namespace TourExhaustBackfire
 				if (NextRand01() < Prob)
 				{
 					const float Scale = 0.60f + 0.30f * OverrunSmooth + BoostBonus;
-					Trigger(ETriggerKind::LiftOffOverrunPop, Scale);
+					TriggerInternal(ETriggerKind::LiftOffOverrunPop, Scale, true);
 					PopCooldownS = 0.13f + 0.15f * NextRand01();
 				}
 			}
@@ -873,7 +939,10 @@ void UTourExhaustBackfireComponent::ApplyEvalToComponents(
 
 	if (BounceLight)
 	{
-		const bool bWantLight = (Eval.BounceLightCandelas > 0.01f)
+		const float AtmosBounceScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
+			FTourLookDev::GetActiveAtmosphere());
+		const float AppliedBounceCd = Eval.BounceLightCandelas * AtmosBounceScale;
+		const bool bWantLight = (AppliedBounceCd > 0.01f)
 			&& (DistanceToCameraCm <= TourExhaustBackfire::Constants::BounceLightCullDistCm);
 		if (bWantLight)
 		{
@@ -894,7 +963,7 @@ void UTourExhaustBackfireComponent::ApplyEvalToComponents(
 				BounceLight->SetVisibility(true, false);
 				bLightCurrentlyVisible = true;
 			}
-			BounceLight->SetIntensity(Eval.BounceLightCandelas);
+			BounceLight->SetIntensity(AppliedBounceCd);
 			BounceLight->SetLightColor(Eval.BounceColor, true);
 		}
 		else if (bLightCurrentlyVisible)

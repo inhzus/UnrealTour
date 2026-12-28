@@ -8,10 +8,13 @@ set "REPO_DIR=%~dp0"
 set "CANONICAL_REPO=C:\Users\suun\code\UnrealTour"
 if defined TOUR_CANONICAL_REPO set "CANONICAL_REPO=%TOUR_CANONICAL_REPO%"
 set "BUILD_LOCK_SCRIPT=!REPO_DIR!Tools\WithBuildLock.ps1"
+set "UBA_BUILD_SCRIPT=!REPO_DIR!Tools\BuildWithUbaCache.ps1"
 set "UE_BUILD_BAT=%UE_ROOT%\Engine\Build\BatchFiles\Build.bat"
 
 rem --- Parse optional Build.cmd wrapper flags while passing unknown args to UBT ---
 set "CLI_DLSS="
+set "CLI_NO_UBA_CACHE=0"
+set "CLI_UBA_JUNCTION="
 set "CLI_MAX_ACTIONS=0"
 set "DRY_RUN=0"
 set "EXTRA_UBT_ARGS="
@@ -25,6 +28,21 @@ if /i "!ARG_RAW!"=="-WithDLSS" (
 )
 if /i "!ARG_RAW!"=="-NoDLSS" (
   set "CLI_DLSS=0"
+  shift /1
+  goto parse_build_args
+)
+if /i "!ARG_RAW!"=="-NoUbaCache" (
+  set "CLI_NO_UBA_CACHE=1"
+  shift /1
+  goto parse_build_args
+)
+if /i "!ARG_RAW!"=="-WithUbaJunction" (
+  set "CLI_UBA_JUNCTION=1"
+  shift /1
+  goto parse_build_args
+)
+if /i "!ARG_RAW!"=="-NoUbaJunction" (
+  set "CLI_UBA_JUNCTION=0"
   shift /1
   goto parse_build_args
 )
@@ -114,6 +132,28 @@ if "!DLSS_ENABLED!"=="0" (
   set "TOUR_NO_DLSS=0"
 )
 
+rem --- Resolve UBA Cache & Fixed Junction policy (Item 434) ---
+rem One-click fallback: TOUR_NO_UBA_CACHE=1 or -NoUbaCache bypasses UBA Cache + junction.
+set "UBA_CACHE_ENABLED=1"
+if /i "%TOUR_NO_UBA_CACHE%"=="1" set "UBA_CACHE_ENABLED=0"
+if "!CLI_NO_UBA_CACHE!"=="1" set "UBA_CACHE_ENABLED=0"
+
+rem Fixed junction defaults ON for non-canonical feature worktrees and OFF for canonical
+rem (preserving native VS PDB paths & canonical DLSS graph while still using UBA Cache).
+set "UBA_JUNCTION_ENABLED=0"
+if "!IS_CANONICAL!"=="0" set "UBA_JUNCTION_ENABLED=1"
+if /i "%TOUR_UBA_JUNCTION%"=="1" set "UBA_JUNCTION_ENABLED=1"
+if /i "%TOUR_UBA_JUNCTION%"=="0" set "UBA_JUNCTION_ENABLED=0"
+if "!CLI_UBA_JUNCTION!"=="1" set "UBA_JUNCTION_ENABLED=1"
+if "!CLI_UBA_JUNCTION!"=="0" set "UBA_JUNCTION_ENABLED=0"
+if "!UBA_CACHE_ENABLED!"=="0" set "UBA_JUNCTION_ENABLED=0"
+if "!BUILD_LOCK_ENABLED!"=="0" set "UBA_JUNCTION_ENABLED=0"
+
+set "UBA_WRAPPER_FLAGS="
+if "!UBA_CACHE_ENABLED!"=="0" set "UBA_WRAPPER_FLAGS=!UBA_WRAPPER_FLAGS! -NoUbaCache"
+if "!CLI_UBA_JUNCTION!"=="1" set "UBA_WRAPPER_FLAGS=!UBA_WRAPPER_FLAGS! -JunctionOverride 1"
+if "!CLI_UBA_JUNCTION!"=="0" set "UBA_WRAPPER_FLAGS=!UBA_WRAPPER_FLAGS! -JunctionOverride 0"
+
 if "!DRY_RUN!"=="1" (
   echo [Build][DryRun] RepoDir        : !REPO_DIR!
   echo [Build][DryRun] IsCanonical    : !IS_CANONICAL!
@@ -121,11 +161,13 @@ if "!DRY_RUN!"=="1" (
   echo [Build][DryRun] BuildLock      : !BUILD_LOCK_ENABLED! ^(TOUR_NO_BUILD_LOCK=%TOUR_NO_BUILD_LOCK%^)
   echo [Build][DryRun] BuildPriority  : !BUILD_PRIORITY!
   echo [Build][DryRun] MaxActions     : !BUILD_MAX_ACTIONS! ^(UBT flag:!UBT_ACTION_ARG!^)
+  echo [Build][DryRun] UbaCache       : !UBA_CACHE_ENABLED! ^(TOUR_NO_UBA_CACHE=%TOUR_NO_UBA_CACHE%^)
+  echo [Build][DryRun] UbaJunction    : !UBA_JUNCTION_ENABLED! ^(TOUR_UBA_JUNCTION=%TOUR_UBA_JUNCTION%^)
   echo [Build][DryRun] SharedDDC      : !UE-SharedDataCachePath!
   if "!DLSS_ENABLED!"=="1" (
     echo [Build][DryRun] Ensure DLSS    : powershell -NoProfile -ExecutionPolicy Bypass -File "!REPO_DIR!Tools\InstallDLSS.ps1" -Ensure
   )
-  echo [Build][DryRun] UBT Command    : powershell -NoProfile -ExecutionPolicy Bypass -File "!BUILD_LOCK_SCRIPT!" !LOCK_WRAPPER_FLAGS! -- "!UE_BUILD_BAT!" UnrealTourEditor Win64 Development "-Project=!REPO_DIR!UnrealTour.uproject" -WaitMutex -NoHotReloadFromIDE!UBT_ACTION_ARG!!EXTRA_UBT_ARGS!
+  echo [Build][DryRun] UBT Command    : powershell -NoProfile -ExecutionPolicy Bypass -File "!BUILD_LOCK_SCRIPT!" !LOCK_WRAPPER_FLAGS! -- "!UBA_BUILD_SCRIPT!" -RepoDir "!REPO_DIR_NO_SLASH!" -UeRoot "!UE_ROOT!" -DlssEnabled "!DLSS_ENABLED!" -IsCanonical "!IS_CANONICAL!" -LockHeld "!BUILD_LOCK_ENABLED!"!UBA_WRAPPER_FLAGS! --ubt -WaitMutex -NoHotReloadFromIDE!UBT_ACTION_ARG!!EXTRA_UBT_ARGS!
   if "!DLSS_ENABLED!"=="1" (
     echo [Build][DryRun] Cache DLSS     : powershell -NoProfile -ExecutionPolicy Bypass -File "!REPO_DIR!Tools\InstallDLSS.ps1" -SavePrecompiledCache
   )
@@ -145,7 +187,7 @@ if "!NEED_DLSS_ENSURE!"=="1" (
 )
 
 :build
-powershell -NoProfile -ExecutionPolicy Bypass -File "!BUILD_LOCK_SCRIPT!" !LOCK_WRAPPER_FLAGS! -- "!UE_BUILD_BAT!" UnrealTourEditor Win64 Development "-Project=!REPO_DIR!UnrealTour.uproject" -WaitMutex -NoHotReloadFromIDE!UBT_ACTION_ARG!!EXTRA_UBT_ARGS!
+powershell -NoProfile -ExecutionPolicy Bypass -File "!BUILD_LOCK_SCRIPT!" !LOCK_WRAPPER_FLAGS! -- "!UBA_BUILD_SCRIPT!" -RepoDir "!REPO_DIR_NO_SLASH!" -UeRoot "!UE_ROOT!" -DlssEnabled "!DLSS_ENABLED!" -IsCanonical "!IS_CANONICAL!" -LockHeld "!BUILD_LOCK_ENABLED!"!UBA_WRAPPER_FLAGS! --ubt -WaitMutex -NoHotReloadFromIDE!UBT_ACTION_ARG!!EXTRA_UBT_ARGS!
 set "BUILD_RC=!errorlevel!"
 if not "!BUILD_RC!"=="0" exit /b !BUILD_RC!
 

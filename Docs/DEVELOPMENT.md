@@ -27,7 +27,7 @@ Asset-generation scripts under `Tools/Vehicle/` and `Tools/Track/` that import `
 
 ## 2. Building (`Build.cmd`)
 
-`Build.cmd` compiles the `UnrealTourEditor Win64 Development` target through Unreal Build Tool (UBT) with cross-worktree build locking (`Tools/WithBuildLock.ps1`), CPU throttling, shared DDC setup, and automatic DLSS plugin management.
+`Build.cmd` compiles the `UnrealTourEditor Win64 Development` target through Unreal Build Tool (UBT) with cross-worktree build locking (`Tools/WithBuildLock.ps1`), CPU throttling, UE 5.9 UBA Cache acceleration (`Tools/BuildWithUbaCache.ps1` + `Tools/EnsureUbaCacheService.ps1`), shared DDC setup, and automatic DLSS plugin management.
 
 ### Common Commands
 
@@ -43,12 +43,31 @@ $env:TOUR_NO_DLSS = "1"; .\Build.cmd
 # Explicit DLSS 4.5 build (ensures Plugins/DLSS & Streamline* via Tools/InstallDLSS.ps1)
 .\Build.cmd -WithDLSS
 
-# Preview resolved UBT command, lock settings, and DLSS policy without compiling
+# One-click fallback: bypass UBA Cache + junction and use plain UBA Local Executor
+.\Build.cmd -NoUbaCache
+# or via environment variable:
+$env:TOUR_NO_UBA_CACHE = "1"; .\Build.cmd
+
+# Inspect or stop the local persistent UBA Cache Service
+.\Tools\EnsureUbaCacheService.ps1 -Status
+.\Tools\EnsureUbaCacheService.ps1 -Stop
+
+# Preview resolved UBT command, lock settings, UBA Cache, and DLSS policy without compiling
 .\Build.cmd -DryRun
 
 # Override parallel compile actions
 .\Build.cmd -MaxParallelActions=6
 ```
+
+### Cross-Worktree UBA Cache & SharedPCH Acceleration
+
+To eliminate redundant ~100–130 s full module rebuilds and ~70 s / 2.6 GB cold Engine SharedPCH builds across Orca worktrees, `Build.cmd` runs UE 5.9's native **Unreal Build Accelerator (UBA) Cache** inside `Global\UnrealTourBuildLock`:
+
+1. **Unlicensed XGE Disabled**: Both `-NoXGE` and `%APPDATA%\Unreal Engine\UnrealBuildTool\BuildConfiguration.xml` (`<bAllowXGE>false</bAllowXGE>`) ensure UBT uses `UBAExecutor` and strictly honors `-MaxParallelActions=4` + `BelowNormal` CPU priority.
+2. **Persistent Local `UbaCacheService.exe`**: Auto-started silently in the background on demand by `Tools/EnsureUbaCacheService.ps1` (listening on `127.0.0.1:1349`, HTTP status on `1350`, bounded to `20 GB` / 7-day expiration under `%LOCALAPPDATA%\UnrealTour\UbaCache`). `<CacheLinkActions>false</CacheLinkActions>` skips uploading ~148 MB DLL+PDB pairs on small edits so single-file incremental builds stay fast (~5–7 s).
+3. **Lock-Scoped Fixed Junction + Engine SharedPCH Hardlink**: For non-canonical feature worktrees, `Tools/BuildWithUbaCache.ps1` binds a temporary fixed NTFS junction (`%LOCALAPPDATA%\UnrealTour\BuildRoot\UnrealTour`) while holding `Global\UnrealTourBuildLock`, hardlinks the version-keyed Engine SharedPCH template (`%LOCALAPPDATA%\UnrealTour\SharedPCH\<UE-CL-MSVC-DLSS>\`, falling back gracefully if cross-volume), and **always removes the temporary junction in a guaranteed `try/finally` block**.
+4. **Canonical Safe Guard**: The canonical repository (`C:\Users\suun\code\UnrealTour`) defaults to native-path mode (UBA Cache on `127.0.0.1:1349` + XGE disabled, without the temporary junction) to preserve native Visual Studio PDB source paths and canonical DLSS intermediates. Override explicitly with `-WithUbaJunction` / `TOUR_UBA_JUNCTION=1` or `-NoUbaJunction` / `TOUR_UBA_JUNCTION=0`.
+5. **One-Click Fallback Switch**: Set `TOUR_NO_UBA_CACHE=1` or pass `-NoUbaCache` to immediately bypass UBA Cache, the fixed junction, and SharedPCH hardlinking and revert to plain UBA Local Executor (`-NoXGE -nocache`) with zero code edits. If `UbaCacheService.exe` is unavailable, `Build.cmd` also degrades automatically to plain UBA Local Executor without blocking the build.
 
 ### Build Environment Variables
 
@@ -60,7 +79,12 @@ $env:TOUR_NO_DLSS = "1"; .\Build.cmd
 | `TOUR_WITH_DLSS` | `0` | Set `1` to force DLSS plugin compilation in a non-canonical worktree. |
 | `TOUR_BUILD_MAX_ACTIONS` | `4` | Default UBT `-MaxParallelActions` cap (`0` disables the cap). |
 | `TOUR_BUILD_PRIORITY` | `BelowNormal` | Process priority passed to `Tools/WithBuildLock.ps1` (e.g. `Normal`, `BelowNormal`). |
-| `TOUR_NO_BUILD_LOCK` | `0` | Set `1` to bypass the global cross-worktree build mutex. |
+| `TOUR_NO_BUILD_LOCK` | `0` | Set `1` to bypass the global cross-worktree build mutex (also disables shared fixed junction). |
+| `TOUR_NO_UBA_CACHE` | `0` | One-click fallback switch: set `1` (or pass `-NoUbaCache`) to bypass UBA Cache, fixed junction, and SharedPCH hardlink. |
+| `TOUR_UBA_JUNCTION` | `1` (worktree) / `0` (canonical) | Override lock-scoped fixed junction mode (`1` = force on, `0` = native path). |
+| `TOUR_NO_SHARED_PCH` | `0` | Set `1` to skip Engine SharedPCH hardlinking while keeping UBA Cache enabled. |
+| `TOUR_UBA_CACHE_DIR` | `%LOCALAPPDATA%\UnrealTour\UbaCache` | Local cache storage directory for `UbaCacheService.exe`. |
+| `TOUR_UBA_CACHE_CAPACITY_GB` | `20` | Disk capacity cap (GB) for `UbaCacheService.exe`. |
 
 ---
 

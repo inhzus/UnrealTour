@@ -28,32 +28,53 @@
 namespace
 {
 	TWeakObjectPtr<UVolumetricCloudComponent> ConfiguredClouds;
+	TWeakObjectPtr<UMaterialInstanceDynamic> ConfiguredCloudMID;
 	TourAtmosphere::FTourResolvedAtmosphere GActiveAtmosphere;
+	bool GActiveCloudsVisible = true;
+	TourTrackRegistry::ETourCircuitId GActiveCircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
 
-	// The stock volumetric cloud instance has very sparse cover (-0.2), so the sky
-	// reads as a flat pale gradient. Re-drive its parameters at runtime on a dynamic
-	// instance for a crisp, partly-cloudy Silverstone afternoon with visible cumulus
-	// near the horizon and richer sky-to-ground contrast in reflections.
-	void ConfigureCloudMaterial(UWorld* World)
+	UVolumetricCloudComponent* FindWorldCloudComponent(UWorld* World)
 	{
 		if (!World)
 		{
-			return;
+			return nullptr;
 		}
 		if (UVolumetricCloudComponent* Existing = ConfiguredClouds.Get())
 		{
 			if (Existing->GetWorld() == World && IsValid(Existing) && !Existing->IsBeingDestroyed())
 			{
-				return;
+				return Existing;
 			}
 		}
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
-			UVolumetricCloudComponent* Clouds = It->FindComponentByClass<UVolumetricCloudComponent>();
-			if (!Clouds)
+			if (UVolumetricCloudComponent* Clouds = It->FindComponentByClass<UVolumetricCloudComponent>())
 			{
-				continue;
+				return Clouds;
 			}
+		}
+		return nullptr;
+	}
+
+	// Creates or reuses a cached UMaterialInstanceDynamic on m_SimpleVolumetricCloud_Inst
+	// and updates all cloud coverage/density/scale/albedo and layer altitude parameters live
+	// on every time-of-day or weather switch (never early-returns stale parameters).
+	bool ApplyCloudRecipe(UWorld* World, UVolumetricCloudComponent* ExplicitClouds,
+		const TourLookDev::FTourAtmosphereRecipe& Recipe, bool bCloudsVisible, bool bRecaptureSky)
+	{
+		UVolumetricCloudComponent* Clouds = ExplicitClouds ? ExplicitClouds : FindWorldCloudComponent(World);
+		if (!Clouds)
+		{
+			return false;
+		}
+
+		UMaterialInstanceDynamic* MID = nullptr;
+		if (ConfiguredClouds.Get() == Clouds && IsValid(ConfiguredCloudMID.Get()) && Clouds->GetMaterial() == ConfiguredCloudMID.Get())
+		{
+			MID = ConfiguredCloudMID.Get();
+		}
+		else
+		{
 			UMaterialInterface* Base = Clouds->GetMaterial();
 			if (!Base)
 			{
@@ -62,29 +83,65 @@ namespace
 			}
 			if (Base)
 			{
-				UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Base);
+				MID = Cast<UMaterialInstanceDynamic>(Base);
 				if (!MID)
 				{
 					MID = UMaterialInstanceDynamic::Create(Base, Clouds);
 				}
 				if (MID)
 				{
-					MID->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), -0.04f);
-					MID->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), 0.015f);
-					MID->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"), 190.0f);
-					MID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), FLinearColor(0.99f, 0.992f, 1.0f, 0.84f));
 					Clouds->SetMaterial(MID);
-					UE_LOG(LogTemp, Display, TEXT("TOUR clouds configured material=%s coverage=-0.04 density=0.015"),
-						*GetNameSafe(Base));
+					UE_LOG(LogTemp, Display, TEXT("TOUR clouds configured material=%s coverage=%.2f density=%.3f"),
+						*GetNameSafe(Base), Recipe.CloudGlobalCoverageBias, Recipe.CloudGlobalDensity);
 				}
 			}
-			Clouds->SetLayerBottomAltitude(1.8f);
-			Clouds->SetLayerHeight(3.6f);
-			Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
 			ConfiguredClouds = Clouds;
-			FTourLookDev::RecaptureSkyLight(World);
-			break;
+			ConfiguredCloudMID = MID;
 		}
+
+		if (MID)
+		{
+			MID->SetScalarParameterValue(TEXT("Cloud_GlobalCoverage"), Recipe.CloudGlobalCoverageBias);
+			MID->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"), Recipe.CloudGlobalDensity);
+			MID->SetScalarParameterValue(TEXT("Layout_CloudGlobalScale"), Recipe.CloudGlobalScale);
+			MID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), Recipe.CloudAlbedoColor);
+		}
+
+		Clouds->SetLayerBottomAltitude(Recipe.CloudLayerBottomKm);
+		Clouds->SetLayerHeight(Recipe.CloudLayerHeightKm);
+		Clouds->SetbUsePerSampleAtmosphericLightTransmittance(false);
+		if (Clouds->IsVisible() != bCloudsVisible)
+		{
+			Clouds->SetVisibility(bCloudsVisible, true);
+		}
+
+		if (bRecaptureSky && World && World->HasBegunPlay())
+		{
+			FTourLookDev::RecaptureSkyLight(World);
+		}
+		return true;
+	}
+
+	// Legacy helper used by ConfigureWorldAtmosphere / AttachCarGroundingShadow:
+	// initializes the cloud MID once from the active atmosphere recipe without overwriting
+	// an already-configured live ToD/weather cloud state.
+	void ConfigureCloudMaterial(UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		if (UVolumetricCloudComponent* Existing = ConfiguredClouds.Get())
+		{
+			if (Existing->GetWorld() == World && IsValid(Existing) && !Existing->IsBeingDestroyed()
+				&& IsValid(ConfiguredCloudMID.Get()) && Existing->GetMaterial() == ConfiguredCloudMID.Get())
+			{
+				return;
+			}
+		}
+		const TourLookDev::FTourAtmosphereRecipe Recipe =
+			FTourLookDev::BuildAtmosphereRecipe(GActiveCircuitId, GActiveAtmosphere, GActiveCloudsVisible);
+		ApplyCloudRecipe(World, nullptr, Recipe, GActiveCloudsVisible, /*bRecaptureSky=*/true);
 	}
 
 	void DisableDecalsRecursive(AActor* RootActor)
@@ -324,12 +381,305 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
 	const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
 	bool bCloudsVisible)
 {
-	// Step 1 contract stub: returns Noon + Clear baseline recipe.
-	// Step 2 (visuals) replaces this with the full 3x3 per-circuit physical recipes.
-	(void)CircuitId;
-	(void)ResolvedAtmos;
-	(void)bCloudsVisible;
-	return TourLookDev::FTourAtmosphereRecipe();
+	using TourAtmosphere::ETourResolvedTimeOfDay;
+	using TourAtmosphere::ETourWeather;
+
+	const TourTrackRegistry::FAtmospherePreset& P = TourTrackRegistry::ById(CircuitId).Atmosphere;
+	const float MieCircuitRatio = P.BaseMieScatteringScale / 0.0018f;
+
+	TourLookDev::FTourAtmosphereRecipe R;
+	R.AerialStartDepthKm = P.BaseAerialStartDepthKm;
+	R.AerialViewDistanceScale = P.BaseAerialViewDistanceScale;
+	R.FogHeightFalloff = P.FogHeightFalloff;
+
+	// --- 1. Authentic per-circuit & time-of-day solar/scattering base ---
+	float BaseSunLux = P.NoonSunIntensityLux;
+	float BaseSkyLight = P.BaseSkyLightIntensity;
+	switch (ResolvedAtmos.TimeOfDay)
+	{
+	case ETourResolvedTimeOfDay::Morning:
+		R.SunPitchDeg = P.MorningSunPitchDeg;
+		R.SunYawDeg = P.MorningSunYawDeg;
+		BaseSunLux = P.MorningSunIntensityLux;
+		R.SunColor = FLinearColor(1.0f, 0.92f, 0.81f);
+		R.RayleighScale = 0.0365f;
+		R.MieScatteringScale = 0.0026f * MieCircuitRatio;
+		R.MieAbsorptionScale = 0.00032f;
+		R.MieAnisotropy = 0.76f;
+		R.MultiScatteringFactor = 1.0f;
+		R.SkyLuminanceFactor = FLinearColor(0.95f, 1.00f, 1.07f);
+		// Physically compensate SLS_CapturedScene SkyLight for lower 16-deg sky-dome radiance
+		// so grandstand/tree-shadowed asphalt remains richly detailed and clearly readable.
+		BaseSkyLight = P.BaseSkyLightIntensity * (1.85f / 1.50f);
+		R.SkyLightColor = FLinearColor(0.97f, 1.00f, 1.05f);
+		R.LowerHemisphereColor = FLinearColor(0.165f, 0.162f, 0.155f);
+		R.FogDensity = P.FogDensity * 1.25f;
+		R.FogStartDistanceCm = FMath::Min(P.BaseFogStartDistanceCm, 18000.0f);
+		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.02f, 0.26f);
+		R.OnTrackExposureBiasDelta = 0.14f;
+		R.ShowroomExposureBiasDelta = 0.08f;
+		R.ShowcaseExposureBiasDelta = 0.08f;
+		R.HighlightGainTint = FLinearColor(1.02f, 0.995f, 0.96f, 1.0f);
+		R.ShadowGammaTint = FLinearColor(0.985f, 0.995f, 1.015f, 1.0f);
+		R.AmbientTempC = 14.0f;
+		R.TrackTempC = 19.0f;
+		break;
+
+	case ETourResolvedTimeOfDay::Dusk:
+		R.SunPitchDeg = P.DuskSunPitchDeg;
+		R.SunYawDeg = P.DuskSunYawDeg;
+		BaseSunLux = P.DuskSunIntensityLux;
+		R.SunColor = FLinearColor(1.0f, 0.74f, 0.48f);
+		R.RayleighScale = 0.0380f;
+		R.MieScatteringScale = 0.0036f * MieCircuitRatio;
+		R.MieAbsorptionScale = 0.00045f;
+		R.MieAnisotropy = 0.80f;
+		R.MultiScatteringFactor = 1.08f;
+		R.SkyLuminanceFactor = FLinearColor(0.90f, 0.94f, 1.12f);
+		// Physically compensate SLS_CapturedScene SkyLight for 9-10.5 deg sunset zenith radiance
+		// (~0.30x of Noon) so kerbs, tarmac, and 200 m brake boards stay 100% readable without headlights.
+		BaseSkyLight = P.BaseSkyLightIntensity * (2.45f / 1.50f);
+		R.SkyLightColor = FLinearColor(0.93f, 0.96f, 1.08f);
+		R.LowerHemisphereColor = FLinearColor(0.185f, 0.178f, 0.190f);
+		R.FogDensity = P.FogDensity * 1.15f;
+		R.FogHeightFalloff = P.FogHeightFalloff * 0.92f;
+		R.FogStartDistanceCm = P.BaseFogStartDistanceCm * 0.92f;
+		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.04f, 0.28f);
+		R.OnTrackExposureBiasDelta = 0.42f;
+		R.ShowroomExposureBiasDelta = 0.14f;
+		R.ShowcaseExposureBiasDelta = 0.28f;
+		R.HighlightGainTint = FLinearColor(1.045f, 0.985f, 0.925f, 1.0f);
+		R.ShadowGammaTint = FLinearColor(0.98f, 0.992f, 1.022f, 1.0f);
+		R.AmbientTempC = 18.0f;
+		R.TrackTempC = 24.0f;
+		break;
+
+	case ETourResolvedTimeOfDay::Noon:
+	default:
+		R.SunPitchDeg = P.NoonSunPitchDeg;
+		R.SunYawDeg = P.NoonSunYawDeg;
+		BaseSunLux = P.NoonSunIntensityLux;
+		if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+		{
+			R.SunColor = FLinearColor(1.0f, 0.975f, 0.94f);
+			R.SkyLightColor = FLinearColor(1.03f, 1.00f, 0.96f);
+		}
+		else if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+		{
+			R.SunColor = FLinearColor(0.995f, 0.985f, 0.965f);
+			R.SkyLightColor = FLinearColor(1.035f, 1.005f, 0.955f);
+		}
+		else
+		{
+			R.SunColor = FLinearColor(1.0f, 0.985f, 0.955f);
+			R.SkyLightColor = FLinearColor(1.035f, 1.005f, 0.955f);
+		}
+		R.RayleighScale = 0.0345f;
+		R.MieScatteringScale = P.BaseMieScatteringScale;
+		R.MieAbsorptionScale = 0.00028f;
+		R.MieAnisotropy = 0.74f;
+		R.MultiScatteringFactor = 1.0f;
+		R.SkyLuminanceFactor = P.BaseSkyLuminance;
+		BaseSkyLight = P.BaseSkyLightIntensity;
+		R.LowerHemisphereColor = FLinearColor(0.16f, 0.15f, 0.135f);
+		R.FogDensity = P.FogDensity;
+		R.FogStartDistanceCm = P.BaseFogStartDistanceCm;
+		R.FogMaxOpacity = P.BaseFogMaxOpacity;
+		R.OnTrackExposureBiasDelta = 0.0f;
+		R.ShowroomExposureBiasDelta = 0.0f;
+		R.ShowcaseExposureBiasDelta = 0.0f;
+		R.HighlightGainTint = FLinearColor(1.01f, 1.002f, 0.992f, 1.0f);
+		R.ShadowGammaTint = FLinearColor(1.00f, 1.00f, 1.00f, 1.0f);
+		R.AmbientTempC = 25.0f;
+		R.TrackTempC = 35.0f;
+		break;
+	}
+
+	// --- 2. Weather modulation layer (Clear / Cloudy / Overcast) ---
+	switch (ResolvedAtmos.Weather)
+	{
+	case ETourWeather::Cloudy:
+		R.TargetSkyCoverageFrac = 0.55f;
+		R.CloudGlobalCoverageBias = 0.16f;
+		R.CloudGlobalDensity = 0.022f;
+		R.CloudGlobalScale = 175.0f;
+		R.CloudLayerBottomKm = 1.7f;
+		R.CloudLayerHeightKm = 3.8f;
+		R.SunIntensityLux = BaseSunLux * 0.78f;
+		R.SunSourceAngleDeg = (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 5.0f : 4.5f;
+		R.CloudShadowStrength = 0.36f;
+		R.CloudAOStrength = 0.34f;
+		R.SkyLightIntensity = BaseSkyLight * ((ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 1.22f : 1.15f);
+		R.LowerHemisphereColor = FLinearColor(
+			R.LowerHemisphereColor.R * 0.90f,
+			R.LowerHemisphereColor.G * 0.92f,
+			R.LowerHemisphereColor.B * 0.94f);
+		R.FogDensity = FMath::Min(R.FogDensity * 1.15f, 0.0042f);
+		R.MieScatteringScale *= 1.25f;
+		R.SaturationScale = 1.00f;
+		R.ContrastScale = 1.03f;
+		if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Morning)
+		{
+			R.CloudAlbedoColor = FLinearColor(0.98f, 0.95f, 0.92f, 0.88f);
+			R.OnTrackExposureBiasDelta += 0.08f;
+			R.ShowroomExposureBiasDelta += 0.04f;
+			R.AmbientTempC = 13.0f;
+			R.TrackTempC = 17.0f;
+		}
+		else if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+		{
+			R.CloudAlbedoColor = FLinearColor(1.02f, 0.82f, 0.72f, 0.88f);
+			R.OnTrackExposureBiasDelta += 0.10f;
+			R.ShowroomExposureBiasDelta += 0.04f;
+			R.AmbientTempC = 17.0f;
+			R.TrackTempC = 21.0f;
+		}
+		else
+		{
+			R.CloudAlbedoColor = FLinearColor(0.96f, 0.97f, 0.99f, 0.88f);
+			R.OnTrackExposureBiasDelta += 0.10f;
+			R.ShowroomExposureBiasDelta += 0.06f;
+			R.AmbientTempC = 22.0f;
+			R.TrackTempC = 30.0f;
+		}
+		R.ShowcaseExposureBiasDelta += 0.06f;
+		break;
+
+	case ETourWeather::Overcast:
+		R.TargetSkyCoverageFrac = 0.88f;
+		R.CloudGlobalCoverageBias = 0.48f;
+		R.CloudGlobalDensity = 0.036f;
+		R.CloudGlobalScale = 150.0f;
+		R.CloudLayerBottomKm = 1.4f;
+		R.CloudLayerHeightKm = 4.2f;
+		R.SunIntensityLux = BaseSunLux * 0.345f;
+		R.SunSourceAngleDeg = 14.0f;
+		R.CloudShadowStrength = 0.14f;
+		R.CloudAOStrength = 0.48f;
+		// Thick stratus clouds darken the captured SLS_CapturedScene sky dome; scale SkyLight
+		// accordingly at low solar elevations so Overcast tracks stay crisp and playable without headlights.
+		R.SkyLightIntensity = BaseSkyLight * (
+			(ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 1.72f
+			: ((ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 1.56f : 1.44f));
+		// Lowered LowerHemisphereColor prevents washed-out gray plastic sheen on dark racing asphalt.
+		R.LowerHemisphereColor = (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+			? FLinearColor(0.145f, 0.148f, 0.162f)
+			: FLinearColor(0.12f, 0.125f, 0.13f);
+		R.FogDensity = FMath::Min(R.FogDensity * 1.55f, 0.0048f);
+		R.FogStartDistanceCm *= 0.85f;
+		R.FogMaxOpacity = 0.30f;
+		R.MieScatteringScale *= 1.45f;
+		// Anti-mud contrast guard: preserve crisp charcoal tarmac and red/white kerb separation.
+		R.SaturationScale = 0.96f;
+		R.ContrastScale = 1.035f;
+		if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Morning)
+		{
+			R.SunColor = FLinearColor(0.97f, 0.95f, 0.92f);
+			R.SkyLightColor = FLinearColor(0.95f, 0.98f, 1.03f);
+			R.CloudAlbedoColor = FLinearColor(0.90f, 0.92f, 0.96f, 0.94f);
+			R.OnTrackExposureBiasDelta += 0.22f;
+			R.ShowroomExposureBiasDelta += 0.08f;
+			R.AmbientTempC = 11.0f;
+			R.TrackTempC = 14.0f;
+		}
+		else if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+		{
+			R.SunColor = FLinearColor(0.98f, 0.81f, 0.67f);
+			R.SkyLightColor = FLinearColor(0.92f, 0.945f, 1.04f);
+			R.CloudAlbedoColor = FLinearColor(0.86f, 0.85f, 0.92f, 0.94f);
+			R.OnTrackExposureBiasDelta += 0.22f;
+			R.ShowroomExposureBiasDelta += 0.10f;
+			R.AmbientTempC = 15.0f;
+			R.TrackTempC = 18.0f;
+		}
+		else
+		{
+			R.SunColor = FLinearColor(0.96f, 0.975f, 1.00f);
+			R.SkyLightColor = FLinearColor(0.96f, 0.985f, 1.02f);
+			R.CloudAlbedoColor = FLinearColor(0.86f, 0.89f, 0.93f, 0.94f);
+			R.OnTrackExposureBiasDelta += 0.24f;
+			R.ShowroomExposureBiasDelta += 0.12f;
+			R.AmbientTempC = 19.0f;
+			R.TrackTempC = 24.0f;
+		}
+		R.ShowcaseExposureBiasDelta += 0.16f;
+		break;
+
+	case ETourWeather::Clear:
+	default:
+		R.TargetSkyCoverageFrac = 0.15f;
+		R.CloudGlobalCoverageBias = -0.14f;
+		R.CloudGlobalDensity = 0.012f;
+		R.CloudGlobalScale = 210.0f;
+		R.CloudLayerBottomKm = 2.2f;
+		R.CloudLayerHeightKm = 3.0f;
+		R.SunIntensityLux = BaseSunLux;
+		R.SunSourceAngleDeg = (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 2.2f : 2.0f;
+		R.CloudShadowStrength = 0.18f;
+		R.CloudAOStrength = 0.16f;
+		R.SkyLightIntensity = BaseSkyLight;
+		// Keep Noon + Clear pinned to per-circuit baseline fog/Mie; crisp up Morning & Dusk Clear slightly.
+		if (ResolvedAtmos.TimeOfDay != ETourResolvedTimeOfDay::Noon)
+		{
+			R.FogDensity *= 0.90f;
+			R.MieScatteringScale *= 0.90f;
+		}
+		R.SaturationScale = 1.03f;
+		R.ContrastScale = 1.025f;
+		if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Morning)
+		{
+			R.CloudAlbedoColor = FLinearColor(1.02f, 0.96f, 0.90f, 0.84f);
+		}
+		else if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+		{
+			R.CloudAlbedoColor = FLinearColor(1.06f, 0.82f, 0.66f, 0.84f);
+		}
+		else
+		{
+			R.CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.00f, 0.84f);
+		}
+		break;
+	}
+
+	// --- 3. Graceful procedural sky dome fallback when Volumetric Clouds are disabled ---
+	if (!bCloudsVisible)
+	{
+		R.CloudShadowStrength = 0.0f;
+		R.CloudAOStrength = 0.0f;
+		if (ResolvedAtmos.Weather == ETourWeather::Cloudy)
+		{
+			R.RayleighScale *= 0.80f;
+			R.MieScatteringScale *= 1.80f;
+			R.MultiScatteringFactor = 1.15f;
+			R.SunIntensityLux *= 0.82f;
+			R.SkyLuminanceFactor = FMath::Lerp(R.SkyLuminanceFactor, FLinearColor(0.86f, 0.89f, 0.93f), 0.50f);
+		}
+		else if (ResolvedAtmos.Weather == ETourWeather::Overcast)
+		{
+			R.RayleighScale *= 0.48f;
+			R.MieScatteringScale *= 3.40f;
+			R.MultiScatteringFactor = 1.40f;
+			R.MieAnisotropy = 0.35f;
+			// Match the optical transmittance attenuation normally provided by the hidden stratus layer
+			// so bClouds=false Overcast reads as soft diffuse overcast instead of harsh direct sunlight.
+			R.SunIntensityLux *= 0.44f;
+			R.SunSourceAngleDeg = 18.0f;
+			if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+			{
+				R.SkyLuminanceFactor = FLinearColor(0.64f, 0.67f, 0.76f);
+			}
+			else if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Morning)
+			{
+				R.SkyLuminanceFactor = FLinearColor(0.73f, 0.77f, 0.83f);
+			}
+			else
+			{
+				R.SkyLuminanceFactor = FLinearColor(0.72f, 0.76f, 0.82f);
+			}
+		}
+	}
+
+	return R;
 }
 
 void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
@@ -337,13 +687,153 @@ void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourC
 	bool bCloudsVisible,
 	const TourLookDev::FAtmosphereComponents& Components)
 {
-	// Step 1 contract stub: caches active atmosphere and forwards to Noon + Clear baseline.
-	// Step 2 (visuals) replaces this with full 3x3 atmosphere & cloud MID application.
 	GActiveAtmosphere = ResolvedAtmos;
-	ApplyTrackAtmosphere(World, CircuitId, Components);
-	if (World)
+	GActiveCloudsVisible = bCloudsVisible;
+	GActiveCircuitId = CircuitId;
+
+	const TourTrackRegistry::FAtmospherePreset& CircuitPreset = TourTrackRegistry::ById(CircuitId).Atmosphere;
+	const TourLookDev::FTourAtmosphereRecipe Recipe = BuildAtmosphereRecipe(CircuitId, ResolvedAtmos, bCloudsVisible);
+
+	UDirectionalLightComponent* Sun = Components.Sun;
+	USkyAtmosphereComponent* Atmosphere = Components.Atmosphere;
+	USkyLightComponent* SkyLight = Components.SkyLight;
+	UExponentialHeightFogComponent* Fog = Components.Fog;
+	UVolumetricCloudComponent* Clouds = Components.Clouds;
+
+	if (World && (!Sun || !Atmosphere || !SkyLight || !Fog || !Clouds))
 	{
-		SetCloudsVisible(World, bCloudsVisible);
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!Actor) continue;
+			if (!Sun) Sun = Actor->FindComponentByClass<UDirectionalLightComponent>();
+			if (!Atmosphere) Atmosphere = Actor->FindComponentByClass<USkyAtmosphereComponent>();
+			if (!SkyLight) SkyLight = Actor->FindComponentByClass<USkyLightComponent>();
+			if (!Fog) Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>();
+			if (!Clouds) Clouds = Actor->FindComponentByClass<UVolumetricCloudComponent>();
+		}
+	}
+
+	if (Sun)
+	{
+		Sun->SetMobility(EComponentMobility::Movable);
+		Sun->SetRelativeRotation(FRotator(Recipe.SunPitchDeg, Recipe.SunYawDeg, 0.0f));
+		Sun->SetAtmosphereSunLight(true);
+		Sun->SetAtmosphereSunLightIndex(0);
+		Sun->SetLightColor(Recipe.SunColor);
+		Sun->SetIntensity(Recipe.SunIntensityLux);
+		Sun->SetLightSourceAngle(Recipe.SunSourceAngleDeg);
+		Sun->SetDynamicShadowDistanceMovableLight(CircuitPreset.DriveShadowDistanceCm);
+		Sun->SetDynamicShadowCascades(4);
+		Sun->CascadeDistributionExponent = 3.0f;
+		Sun->ShadowBias = 0.35f;
+		Sun->ShadowSlopeBias = 0.45f;
+		Sun->ContactShadowLengthInWS = true;
+		Sun->ContactShadowLength = 16.0f;
+		Sun->ContactShadowCastingIntensity = 1.0f;
+		Sun->ContactShadowNonCastingIntensity = 0.30f;
+		Sun->bEnableLightShaftBloom = false;
+		Sun->BloomScale = 0.012f;
+		Sun->BloomThreshold = 5.0f;
+		Sun->BloomTint = FColor(255, 246, 230, 255);
+		Sun->bEnableLightShaftOcclusion = false;
+		Sun->OcclusionMaskDarkness = 0.08f;
+		Sun->bCastCloudShadows = bCloudsVisible;
+		Sun->CloudShadowStrength = bCloudsVisible ? Recipe.CloudShadowStrength : 0.0f;
+		Sun->MarkRenderStateDirty();
+	}
+
+	if (Atmosphere)
+	{
+		const USkyAtmosphereComponent* DefaultAtmos = GetDefault<USkyAtmosphereComponent>();
+		FLinearColor RayleighColor = DefaultAtmos ? DefaultAtmos->RayleighScattering : FLinearColor(0.175287f, 0.409607f, 1.0f);
+		FLinearColor MieColor = DefaultAtmos ? DefaultAtmos->MieScattering : FLinearColor(1.0f, 1.0f, 1.0f);
+		float MieExpDist = DefaultAtmos ? DefaultAtmos->MieExponentialDistribution : 1.2f;
+
+		// When Volumetric Clouds are disabled, desaturate Rayleigh chromaticity & raise Mie scale height
+		// on Overcast/Cloudy so the entire zenith-to-horizon sky dome reads as a realistic cool-gray
+		// overcast ceiling rather than a bright blue clear sky with a dim sun.
+		if (!bCloudsVisible)
+		{
+			if (ResolvedAtmos.Weather == TourAtmosphere::ETourWeather::Overcast)
+			{
+				RayleighColor = FLinearColor(0.68f, 0.73f, 0.80f);
+				MieColor = FLinearColor(0.84f, 0.87f, 0.91f);
+				MieExpDist = 7.5f;
+			}
+			else if (ResolvedAtmos.Weather == TourAtmosphere::ETourWeather::Cloudy)
+			{
+				RayleighColor = FLinearColor(0.36f, 0.54f, 0.88f);
+				MieColor = FLinearColor(0.94f, 0.96f, 0.99f);
+				MieExpDist = 3.2f;
+			}
+		}
+
+		Atmosphere->SetRayleighScatteringScale(Recipe.RayleighScale);
+		Atmosphere->SetRayleighScattering(RayleighColor);
+		Atmosphere->SetRayleighExponentialDistribution(8.0f);
+		Atmosphere->SetMieScatteringScale(Recipe.MieScatteringScale);
+		Atmosphere->SetMieScattering(MieColor);
+		Atmosphere->SetMieAbsorptionScale(Recipe.MieAbsorptionScale);
+		Atmosphere->SetMieAnisotropy(Recipe.MieAnisotropy);
+		Atmosphere->SetMieExponentialDistribution(MieExpDist);
+		Atmosphere->SetMultiScatteringFactor(Recipe.MultiScatteringFactor);
+		Atmosphere->SetAerialPespectiveViewDistanceScale(Recipe.AerialViewDistanceScale);
+		Atmosphere->SetAerialPerspectiveStartDepth(Recipe.AerialStartDepthKm);
+		Atmosphere->SetGroundAlbedo(FColor(118, 112, 100, 255));
+		Atmosphere->SetSkyLuminanceFactor(Recipe.SkyLuminanceFactor);
+		Atmosphere->MarkRenderStateDirty();
+	}
+
+	if (SkyLight)
+	{
+		SkyLight->SetMobility(EComponentMobility::Movable);
+		// Static sun & sky: NEVER enable continuous RealTimeCapture (prevents 1.2-2.2 ms GPU spikes).
+		SkyLight->SetRealTimeCapture(false);
+		SkyLight->SourceType = SLS_CapturedScene;
+		if (FIntProperty* ResolutionProp = FindFProperty<FIntProperty>(USkyLightComponent::StaticClass(), TEXT("CubemapResolution")))
+		{
+			ResolutionProp->SetPropertyValue_InContainer(SkyLight, 512);
+		}
+		SkyLight->SetIntensity(Recipe.SkyLightIntensity);
+		SkyLight->SetLightColor(Recipe.SkyLightColor);
+		SkyLight->bLowerHemisphereIsBlack = true;
+		SkyLight->SetLowerHemisphereColor(Recipe.LowerHemisphereColor);
+		SkyLight->bCloudAmbientOcclusion = bCloudsVisible;
+		SkyLight->CloudAmbientOcclusionStrength = bCloudsVisible ? Recipe.CloudAOStrength : 0.0f;
+		SkyLight->MarkRenderStateDirty();
+	}
+
+	if (Fog)
+	{
+		Fog->SetFogDensity(Recipe.FogDensity);
+		Fog->SetFogHeightFalloff(Recipe.FogHeightFalloff);
+		Fog->SetStartDistance(Recipe.FogStartDistanceCm);
+		Fog->SetFogMaxOpacity(Recipe.FogMaxOpacity);
+		Fog->SetFogInscatteringColor(FLinearColor::Black);
+		Fog->SetDirectionalInscatteringExponent(6.0f);
+		Fog->SetDirectionalInscatteringStartDistance(24000.0f);
+		Fog->SetDirectionalInscatteringColor(FLinearColor::Black);
+		Fog->SetVolumetricFog(false);
+		Fog->MarkRenderStateDirty();
+	}
+
+	if (Clouds || World)
+	{
+		ApplyCloudRecipe(World, Clouds, Recipe, bCloudsVisible, /*bRecaptureSky=*/false);
+	}
+
+	// Single static one-shot SkyLight recapture after all sky/sun/cloud/fog parameters settle.
+	if (World && World->HasBegunPlay())
+	{
+		if (SkyLight && SkyLight->IsRegistered() && !SkyLight->IsRealTimeCaptureEnabled())
+		{
+			SkyLight->RecaptureSky();
+		}
+		else
+		{
+			RecaptureSkyLight(World);
+		}
 	}
 }
 
@@ -359,11 +849,6 @@ void FTourLookDev::ApplyAtmospherePostProcess(
 	TourTrackRegistry::ETourCircuitId CircuitId,
 	bool bCloudsVisible)
 {
-	// Step 1 contract stub: forwards to baseline Noon + Clear post-process per context.
-	// Step 2 (visuals) replaces this with recipe-modulated post-process tuning.
-	(void)ResolvedAtmos;
-	(void)CircuitId;
-	(void)bCloudsVisible;
 	switch (Context)
 	{
 	case TourLookDev::EPostProcessContext::Showroom:
@@ -376,6 +861,68 @@ void FTourLookDev::ApplyAtmospherePostProcess(
 	default:
 		ConfigureCameraPostProcess(PP);
 		break;
+	}
+
+	// Preserve 100% bit-identical Noon + Clear baseline when volumetric clouds are active.
+	if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Noon
+		&& ResolvedAtmos.Weather == ETourWeather::Clear
+		&& bCloudsVisible)
+	{
+		return;
+	}
+
+	const TourLookDev::FTourAtmosphereRecipe Recipe = BuildAtmosphereRecipe(CircuitId, ResolvedAtmos, bCloudsVisible);
+
+	if (Context == TourLookDev::EPostProcessContext::Showroom)
+	{
+		PP.AutoExposureBias += Recipe.ShowroomExposureBiasDelta;
+		PP.ColorSaturation = FVector4(Recipe.SaturationScale, Recipe.SaturationScale, Recipe.SaturationScale, 1.0f);
+		PP.ColorContrast = FVector4(Recipe.ContrastScale, Recipe.ContrastScale, Recipe.ContrastScale, 1.0f);
+		PP.ColorGainHighlights = FVector4(
+			Recipe.HighlightGainTint.R, Recipe.HighlightGainTint.G, Recipe.HighlightGainTint.B, 1.0f);
+		PP.ColorGammaShadows = FVector4(
+			Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
+		return;
+	}
+
+	if (Context == TourLookDev::EPostProcessContext::CircuitShowcase)
+	{
+		PP.AutoExposureBias += Recipe.ShowcaseExposureBiasDelta;
+		const float ShowcaseSat = FMath::Clamp(Recipe.SaturationScale * (1.05f / 1.03f), 0.94f, 1.08f);
+		const float ShowcaseCon = FMath::Clamp(Recipe.ContrastScale * (1.06f / 1.025f), 1.04f, 1.09f);
+		PP.ColorSaturation = FVector4(ShowcaseSat, ShowcaseSat, ShowcaseSat, 1.0f);
+		PP.ColorContrast = FVector4(ShowcaseCon, ShowcaseCon, ShowcaseCon, 1.0f);
+		PP.ColorGainHighlights = FVector4(
+			Recipe.HighlightGainTint.R, Recipe.HighlightGainTint.G, Recipe.HighlightGainTint.B, 1.0f);
+		PP.ColorGammaShadows = FVector4(
+			Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
+		if (ResolvedAtmos.Weather == ETourWeather::Overcast)
+		{
+			PP.FilmToe = 0.45f;
+		}
+		return;
+	}
+
+	// OnTrack context
+	PP.AutoExposureBias += Recipe.OnTrackExposureBiasDelta;
+	if (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+	{
+		PP.AutoExposureMinBrightness = -1.10f;
+	}
+	else if (ResolvedAtmos.Weather == ETourWeather::Overcast)
+	{
+		PP.AutoExposureMinBrightness = -0.80f;
+	}
+	PP.ColorSaturation = FVector4(Recipe.SaturationScale, Recipe.SaturationScale, Recipe.SaturationScale, 1.0f);
+	PP.ColorContrast = FVector4(Recipe.ContrastScale, Recipe.ContrastScale, Recipe.ContrastScale, 1.0f);
+	PP.ColorGainHighlights = FVector4(
+		Recipe.HighlightGainTint.R, Recipe.HighlightGainTint.G, Recipe.HighlightGainTint.B, 1.0f);
+	PP.ColorGammaShadows = FVector4(
+		Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
+	if (ResolvedAtmos.Weather == ETourWeather::Overcast)
+	{
+		// Anti-mud contrast guard: keep wet-cool overcast tarmac & kerbs crisp without gray washout.
+		PP.FilmToe = 0.45f;
 	}
 }
 
@@ -724,7 +1271,7 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 {
 	if (World)
 	{
-		TourTrackRegistry::ETourCircuitId ActiveCircuit = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+		TourTrackRegistry::ETourCircuitId ActiveCircuit = GActiveCircuitId;
 		for (TActorIterator<ATourTrack> TrackIt(World); TrackIt; ++TrackIt)
 		{
 			if (IsValid(*TrackIt))
@@ -733,23 +1280,35 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 				break;
 			}
 		}
-		const bool bIsSuzukaTrack = (ActiveCircuit == TourTrackRegistry::ETourCircuitId::SuzukaGP);
-		const bool bIsSpaTrack = (ActiveCircuit == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+		const TourTrackRegistry::FAtmospherePreset& CircuitPreset = TourTrackRegistry::ById(ActiveCircuit).Atmosphere;
+		const TourLookDev::FTourAtmosphereRecipe Recipe =
+			BuildAtmosphereRecipe(ActiveCircuit, GActiveAtmosphere, GActiveCloudsVisible);
 		const bool bOverviewTier = bAerialShowcase && bHighAltitudeOverview;
 
 		bool bAtmosphereChanged = false;
-		const float DriveShadowDist = bIsSuzukaTrack ? 24000.0f : 22000.0f;
-		const float DriveViewDistScale = bIsSuzukaTrack ? 0.90f : 0.95f;
-		const float DriveFogDensity = bIsSuzukaTrack ? 0.0015f : (bIsSpaTrack ? 0.0019f : 0.0026f);
-		const float DriveFogStart = (bIsSuzukaTrack || bIsSpaTrack) ? 26000.0f : 22000.0f;
-		const float DriveFogMaxOpacity = bIsSuzukaTrack ? 0.20f : (bIsSpaTrack ? 0.24f : 0.22f);
+		const float DriveShadowDist = CircuitPreset.DriveShadowDistanceCm;
+		const float DriveStartDepth = Recipe.AerialStartDepthKm;
+		const float DriveViewDistScale = Recipe.AerialViewDistanceScale;
+		const float DriveFogDensity = Recipe.FogDensity;
+		const float DriveFogStart = Recipe.FogStartDistanceCm;
+		const float DriveFogMaxOpacity = Recipe.FogMaxOpacity;
 
+		// Scale aerial & high-altitude overview fog proportionally from the active ToD/Weather recipe
+		// rather than resetting to hardcoded sunny midday values.
 		const float TargetShadowDist = bAerialShowcase ? 70000.0f : DriveShadowDist;
-		const float TargetStartDepth = bOverviewTier ? 2.60f : (bAerialShowcase ? 0.90f : 0.14f);
-		const float TargetViewDistScale = bOverviewTier ? 0.25f : (bAerialShowcase ? 0.45f : DriveViewDistScale);
-		const float TargetFogDensity = bOverviewTier ? 0.00018f : (bAerialShowcase ? 0.00045f : DriveFogDensity);
-		const float TargetFogStart = bOverviewTier ? 360000.0f : (bAerialShowcase ? 140000.0f : DriveFogStart);
-		const float TargetFogMaxOpacity = bOverviewTier ? 0.03f : (bAerialShowcase ? 0.08f : DriveFogMaxOpacity);
+		const float TargetStartDepth = bOverviewTier ? 2.60f : (bAerialShowcase ? 0.90f : DriveStartDepth);
+		const float TargetViewDistScale = bOverviewTier
+			? FMath::Clamp(DriveViewDistScale * 0.26f, 0.20f, 0.32f)
+			: (bAerialShowcase ? FMath::Clamp(DriveViewDistScale * 0.48f, 0.35f, 0.55f) : DriveViewDistScale);
+		const float TargetFogDensity = bOverviewTier
+			? FMath::Clamp(DriveFogDensity * 0.07f, 0.00010f, 0.00035f)
+			: (bAerialShowcase ? FMath::Clamp(DriveFogDensity * 0.18f, 0.00025f, 0.00090f) : DriveFogDensity);
+		const float TargetFogStart = bOverviewTier
+			? 360000.0f
+			: (bAerialShowcase ? FMath::Max(140000.0f, DriveFogStart * 5.0f) : DriveFogStart);
+		const float TargetFogMaxOpacity = bOverviewTier
+			? FMath::Clamp(DriveFogMaxOpacity * 0.14f, 0.025f, 0.055f)
+			: (bAerialShowcase ? FMath::Clamp(DriveFogMaxOpacity * 0.36f, 0.06f, 0.14f) : DriveFogMaxOpacity);
 
 		for (TActorIterator<AActor> It(World); It; ++It)
 		{
@@ -860,6 +1419,7 @@ UDecalComponent* FTourLookDev::AttachCarGroundingShadow(AActor* CarActor)
 
 void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
 {
+	GActiveCloudsVisible = bVisible;
 	if (!World)
 	{
 		return;
@@ -877,6 +1437,25 @@ void FTourLookDev::SetCloudsVisible(UWorld* World, bool bVisible)
 			{
 				Clouds->SetVisibility(bVisible, true);
 				bVisibilityChanged = true;
+			}
+		}
+		if (!bVisible)
+		{
+			if (UDirectionalLightComponent* Sun = It->FindComponentByClass<UDirectionalLightComponent>())
+			{
+				if (Sun->bCastCloudShadows)
+				{
+					Sun->bCastCloudShadows = false;
+					Sun->MarkRenderStateDirty();
+				}
+			}
+			if (USkyLightComponent* SkyLight = It->FindComponentByClass<USkyLightComponent>())
+			{
+				if (SkyLight->bCloudAmbientOcclusion)
+				{
+					SkyLight->bCloudAmbientOcclusion = false;
+					SkyLight->MarkRenderStateDirty();
+				}
 			}
 		}
 	}

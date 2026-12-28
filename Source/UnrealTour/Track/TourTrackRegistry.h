@@ -66,6 +66,7 @@ namespace TourTrackRegistry
     // Per-circuit world atmosphere preset (consumed by FTourLookDev).
     struct FAtmospherePreset
     {
+        // Legacy midday fields (retained for backward compatibility)
         float SunPitchDeg = -31.f;
         float SunYawDeg = 134.f;
         float SunIntensityLux = 10.5f;
@@ -74,6 +75,29 @@ namespace TourTrackRegistry
         float FogHeightFalloff = 0.22f;
         float CloudCoverage = 0.42f;
         float SkyIntensity = 1.0f;
+
+        // Per-time-of-day physical sun arcs (authentic latitude & east->south->west azimuths)
+        float MorningSunPitchDeg = -16.0f;
+        float MorningSunYawDeg = 64.0f;
+        float MorningSunIntensityLux = 9.2f;
+
+        float NoonSunPitchDeg = -48.0f;
+        float NoonSunYawDeg = -46.0f;
+        float NoonSunIntensityLux = 11.4f;
+
+        float DuskSunPitchDeg = -9.5f;
+        float DuskSunYawDeg = -126.0f;
+        float DuskSunIntensityLux = 8.2f;
+
+        // Per-circuit Noon + Clear aerial, fog, skylight & shadow reach baseline
+        float BaseFogStartDistanceCm = 22000.0f;
+        float BaseFogMaxOpacity = 0.22f;
+        float BaseAerialViewDistanceScale = 0.95f;
+        float BaseAerialStartDepthKm = 0.14f;
+        float BaseMieScatteringScale = 0.0018f;
+        float BaseSkyLightIntensity = 1.50f;
+        float DriveShadowDistanceCm = 22000.0f;
+        FLinearColor BaseSkyLuminance = FLinearColor(0.95f, 0.985f, 1.03f);
     };
 
     // Heavy-corner AI telemetry benchmark zone (replaces Silverstone-only zone bounds).

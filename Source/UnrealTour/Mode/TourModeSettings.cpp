@@ -44,6 +44,15 @@ void ATourDriver::LoadResolvedSettings()
     if (!SettingsCli.bIgnoreUserSettings)
         bSettingsLoadedFile = TourSettings::LoadFromFile(Saved, SettingsPath);
     Settings = TourSettings::Resolve(Defaults, Saved, SettingsCli);
+    int32 CliClouds = -1;
+    if (FParse::Param(Args, TEXT("TourNoClouds")))
+    {
+        Settings.bClouds = false;
+    }
+    else if (FParse::Value(Args, TEXT("TourClouds="), CliClouds))
+    {
+        Settings.bClouds = (CliClouds != 0);
+    }
     TourLoc::SetLanguage(Settings.Language);
     SettingsMenu.Close();
     if (const IConsoleVariable* Quality = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.ViewDistanceQuality")))
@@ -270,8 +279,19 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             ExecuteSettingsCommands(Display);
             ApplyWindowResCommand();
         }
+        const bool bCloudsToggled = !EffectivePrev || EffectivePrev->bClouds != Settings.bClouds;
         if (!(bStartup && SettingsCli.bQualityCliOverride))
-            FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
+        {
+            if (bCloudsToggled && !bStartup)
+            {
+                // Immediately recompute SkyAtmosphere fallback + cloud visibility + SkyLight recapture.
+                ApplyActiveAtmosphere();
+            }
+            else
+            {
+                FTourLookDev::SetCloudsVisible(GetWorld(), Settings.bClouds);
+            }
+        }
     }
     const bool bUpscalingChanged = !EffectivePrev || !EffectivePrev->UpscalingEquals(Settings);
     if (bUpscalingChanged)

@@ -11,6 +11,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
@@ -930,13 +931,23 @@ void ATourMenuStage::ApplyShowroomWorldCloudShadows(bool bEnableCloudShadows)
 {
     UWorld* World = GetWorld();
     if (!World) return;
+    bool bWorldCloudsVisible = true;
+    for (TActorIterator<AActor> It(World); It; ++It)
+    {
+        if (UVolumetricCloudComponent* Clouds = It->FindComponentByClass<UVolumetricCloudComponent>())
+        {
+            bWorldCloudsVisible = Clouds->IsVisible();
+            break;
+        }
+    }
+    const bool bEffectiveEnable = bEnableCloudShadows && bWorldCloudsVisible;
     for (TActorIterator<AActor> It(World); It; ++It)
     {
         AActor* Actor = *It;
         if (!Actor) continue;
         if (USkyLightComponent* SkyLight = Actor->FindComponentByClass<USkyLightComponent>())
         {
-            const uint32 Target = bEnableCloudShadows ? 1u : 0u;
+            const uint32 Target = bEffectiveEnable ? 1u : 0u;
             if (SkyLight->bCloudAmbientOcclusion != Target)
             {
                 SkyLight->bCloudAmbientOcclusion = Target;
@@ -945,7 +956,7 @@ void ATourMenuStage::ApplyShowroomWorldCloudShadows(bool bEnableCloudShadows)
         }
         if (UDirectionalLightComponent* Sun = Actor->FindComponentByClass<UDirectionalLightComponent>())
         {
-            const uint32 Target = bEnableCloudShadows ? 1u : 0u;
+            const uint32 Target = bEffectiveEnable ? 1u : 0u;
             if (Sun->bCastCloudShadows != Target)
             {
                 Sun->bCastCloudShadows = Target;

@@ -14,6 +14,8 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
 #include "Components/DecalComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Engine/World.h"
@@ -252,11 +254,27 @@ void ATourDriver::BeginPlay()
         Menu.Status.Reset();
         Menu.StatusUntil = -1.;
     }
+    // Apply explicit atmosphere CLI overrides directly so direct boots and offscreen captures
+    // work identically regardless of whether Step 3 menu config parsing has resolved them yet.
+    {
+        FString CliTod, CliWeather;
+        ETourTimeOfDaySetting ParsedTod = Menu.TimeOfDaySetting;
+        ETourWeather ParsedWeather = Menu.Weather;
+        if (FParse::Value(CmdLine, TEXT("TourTimeOfDay="), CliTod) && TourAtmosphere::ParseTimeOfDaySetting(CliTod, ParsedTod))
+        {
+            Menu.TimeOfDaySetting = ParsedTod;
+        }
+        if (FParse::Value(CmdLine, TEXT("TourWeather="), CliWeather) && TourAtmosphere::ParseWeather(CliWeather, ParsedWeather))
+        {
+            Menu.Weather = ParsedWeather;
+        }
+    }
     Settings.SelectedTrack = TourMenu::GetTrack(Menu).Id;
     Settings.SessionLapCount = Menu.LapCount;
     if (bWantMenu)
     {
         ApplyRuntimeSettings(true, nullptr);
+        ApplyActiveAtmosphere();
         EnterMenu();
         return;
     }
@@ -270,8 +288,73 @@ TourTrackRegistry::ETourCircuitId ATourDriver::ActiveTrackId() const
 
 void ATourDriver::ApplyActiveAtmosphere()
 {
-    // Step 1 contract stub: Step 2 (visuals) implements full world, showroom, showcase, and cloud sync.
     ActiveAtmosphere = TourAtmosphere::ResolveAtmosphereNow({ Menu.TimeOfDaySetting, Menu.Weather });
+    if (ActiveAtmosphere.bResolvedFromAuto)
+    {
+        Menu.ResolvedAutoTimeOfDay = ActiveAtmosphere.TimeOfDay;
+    }
+
+    const TourTrackRegistry::ETourCircuitId CircuitId = ActiveTrackId();
+    UWorld* World = GetWorld();
+    const bool bCloudsVisible = Settings.bClouds;
+    const bool bInShowroom = bMenu && (MenuPage != TourMenu::EPage::Track);
+    const bool bInCircuitShowcase = bMenu && (MenuPage == TourMenu::EPage::Track);
+    const bool bHighAltitudeOverview = bInCircuitShowcase && (Menu.MapView == TourMenu::EMapView::TopDown);
+
+    if (World)
+    {
+        FTourLookDev::ApplyTrackAtmosphere(World, CircuitId, ActiveAtmosphere, bCloudsVisible);
+
+        if (bInCircuitShowcase)
+        {
+            FTourLookDev::SetCircuitShowcaseAtmosphere(World, true, bHighAltitudeOverview);
+        }
+        else if (bInShowroom)
+        {
+            // Showroom cloud-shadow guard: keep Sun->bCastCloudShadows = false and
+            // SkyLight->bCloudAmbientOcclusion = false while inside the covered Showroom.
+            for (TActorIterator<AActor> It(World); It; ++It)
+            {
+                AActor* Actor = *It;
+                if (!Actor) continue;
+                if (UDirectionalLightComponent* Sun = Actor->FindComponentByClass<UDirectionalLightComponent>())
+                {
+                    if (Sun->bCastCloudShadows)
+                    {
+                        Sun->bCastCloudShadows = false;
+                        Sun->MarkRenderStateDirty();
+                    }
+                }
+                if (USkyLightComponent* SkyLight = Actor->FindComponentByClass<USkyLightComponent>())
+                {
+                    if (SkyLight->bCloudAmbientOcclusion)
+                    {
+                        SkyLight->bCloudAmbientOcclusion = false;
+                        SkyLight->MarkRenderStateDirty();
+                    }
+                }
+            }
+        }
+    }
+
+    if (Camera)
+    {
+        const TourLookDev::EPostProcessContext Context = bInShowroom
+            ? TourLookDev::EPostProcessContext::Showroom
+            : (bInCircuitShowcase ? TourLookDev::EPostProcessContext::CircuitShowcase : TourLookDev::EPostProcessContext::OnTrack);
+        FTourLookDev::ApplyAtmospherePostProcess(
+            Camera->PostProcessSettings, Context, ActiveAtmosphere, CircuitId, bCloudsVisible);
+    }
+
+    UE_LOG(LogTemp, Display,
+        TEXT("TOUR atmosphere track=%s setting=%s resolved=%s weather=%s autoDet=%d hour=%d clouds=%d"),
+        *TourTrackRegistry::ById(CircuitId).TrackId.ToString(),
+        TourAtmosphere::TimeOfDaySettingId(Menu.TimeOfDaySetting),
+        TourAtmosphere::ResolvedTimeOfDayId(ActiveAtmosphere.TimeOfDay),
+        TourAtmosphere::WeatherId(ActiveAtmosphere.Weather),
+        ActiveAtmosphere.bDeterministicFallback ? 1 : 0,
+        ActiveAtmosphere.LocalHourUsed,
+        bCloudsVisible ? 1 : 0);
 }
 
 bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
@@ -294,8 +377,7 @@ bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
     NewTrack->SetTrackId(TargetId);
     NewTrack->FinishSpawning(FTransform::Identity);
     Circuit = NewTrack;
-    FTourLookDev::ApplyTrackAtmosphere(World, TargetId);
-    FTourLookDev::SetCloudsVisible(World, Settings.bClouds);
+    ApplyActiveAtmosphere();
     if (bMenu)
     {
         Circuit->ResetStartLights();
@@ -529,6 +611,7 @@ void ATourDriver::InitDrive()
     ConfigureChassisCollider(CarSpec);
     Powertrain = {};
     ApplyRuntimeSettings(true, nullptr);
+    ApplyActiveAtmosphere();
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
     if (bUltra)
     {

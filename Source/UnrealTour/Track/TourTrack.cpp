@@ -189,7 +189,9 @@ void ATourTrack::SetTrackRenderingVisible(bool bVisible)
     }
     if (SunLight)
     {
-        SunLight->bCastCloudShadows = bVisible;
+        UVolumetricCloudComponent* Clouds = FindComponentByClass<UVolumetricCloudComponent>();
+        const bool bWantCloudShadows = bVisible && (!Clouds || Clouds->IsVisible());
+        SunLight->bCastCloudShadows = bWantCloudShadows;
         SunLight->MarkRenderStateDirty();
     }
 }
@@ -700,21 +702,17 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
 void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 {
     using namespace TourCircuit;
-    // Apply Spa-Francorchamps Ardennes crisp afternoon atmosphere preset (Silverstone remains untouched).
-    const TourTrackRegistry::FAtmospherePreset& Atmos = GetDescriptor().Atmosphere;
-    if (SunLight)
-    {
-        SunLight->SetRelativeRotation(FRotator(Atmos.SunPitchDeg, Atmos.SunYawDeg, 0.0f));
-        SunLight->SetLightColor(Atmos.SunTint);
-        SunLight->SetIntensity(11.2f);
-    }
-    if (UExponentialHeightFogComponent* Fog = FindComponentByClass<UExponentialHeightFogComponent>())
-    {
-        Fog->SetFogDensity(Atmos.FogDensity);
-        Fog->SetFogHeightFalloff(Atmos.FogHeightFalloff);
-        Fog->SetStartDistance(26000.0f);
-        Fog->SetFogMaxOpacity(0.24f);
-    }
+    // Unify Spa-Francorchamps onto the active 3x3 atmosphere recipe (respects Morning/Noon/Dusk & weather).
+    UVolumetricCloudComponent* SpaClouds = FindComponentByClass<UVolumetricCloudComponent>();
+    const bool bSpaCloudsVis = !SpaClouds || SpaClouds->IsVisible();
+    FTourLookDev::ApplyTrackAtmosphere(GetWorld(), TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        FTourLookDev::GetActiveAtmosphere(), bSpaCloudsVis, {
+            SunLight,
+            FindComponentByClass<USkyAtmosphereComponent>(),
+            FindComponentByClass<USkyLightComponent>(),
+            FindComponentByClass<UExponentialHeightFogComponent>(),
+            SpaClouds
+        });
 
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)
@@ -1037,14 +1035,17 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 {
     using namespace TourCircuit;
-    // Apply Crisp Japanese Autumn Afternoon LookDev (-32 deg pitch, FogStart = 260 m, StartDepth = 140 m)
-    FTourLookDev::ConfigureSuzukaAutumnAtmosphere(GetWorld(), {
-        SunLight,
-        FindComponentByClass<USkyAtmosphereComponent>(),
-        FindComponentByClass<USkyLightComponent>(),
-        FindComponentByClass<UExponentialHeightFogComponent>(),
-        FindComponentByClass<UVolumetricCloudComponent>()
-    });
+    // Unify Suzuka onto the active 3x3 atmosphere recipe (respects Morning/Noon/Dusk & weather).
+    UVolumetricCloudComponent* SuzukaClouds = FindComponentByClass<UVolumetricCloudComponent>();
+    const bool bSuzukaCloudsVis = !SuzukaClouds || SuzukaClouds->IsVisible();
+    FTourLookDev::ApplyTrackAtmosphere(GetWorld(), TourTrackRegistry::ETourCircuitId::SuzukaGP,
+        FTourLookDev::GetActiveAtmosphere(), bSuzukaCloudsVis, {
+            SunLight,
+            FindComponentByClass<USkyAtmosphereComponent>(),
+            FindComponentByClass<USkyLightComponent>(),
+            FindComponentByClass<UExponentialHeightFogComponent>(),
+            SuzukaClouds
+        });
 
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_Track.M_Track"));
     if (!Surface)

@@ -85,6 +85,23 @@ namespace
         D.Atmosphere.FogHeightFalloff = 0.26f;
         D.Atmosphere.CloudCoverage = 0.42f;
         D.Atmosphere.SkyIntensity = 1.50f;
+        D.Atmosphere.MorningSunPitchDeg = -16.0f;
+        D.Atmosphere.MorningSunYawDeg = 64.0f;
+        D.Atmosphere.MorningSunIntensityLux = 9.2f;
+        D.Atmosphere.NoonSunPitchDeg = -48.0f;
+        D.Atmosphere.NoonSunYawDeg = -46.0f;
+        D.Atmosphere.NoonSunIntensityLux = 11.4f;
+        D.Atmosphere.DuskSunPitchDeg = -9.5f;
+        D.Atmosphere.DuskSunYawDeg = -126.0f;
+        D.Atmosphere.DuskSunIntensityLux = 8.2f;
+        D.Atmosphere.BaseFogStartDistanceCm = 22000.0f;
+        D.Atmosphere.BaseFogMaxOpacity = 0.22f;
+        D.Atmosphere.BaseAerialViewDistanceScale = 0.95f;
+        D.Atmosphere.BaseAerialStartDepthKm = 0.14f;
+        D.Atmosphere.BaseMieScatteringScale = 0.0018f;
+        D.Atmosphere.BaseSkyLightIntensity = 1.50f;
+        D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
+        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.95f, 0.985f, 1.03f);
 
         // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of Main Grandstand & UI)
         D.ShowcaseCameras[0].TargetCm = FVector(14500.0, -9400.0, 200.0);
@@ -284,6 +301,23 @@ namespace
         D.Atmosphere.FogHeightFalloff = 0.22f;
         D.Atmosphere.CloudCoverage = 0.46f;
         D.Atmosphere.SkyIntensity = 1.0f;
+        D.Atmosphere.MorningSunPitchDeg = -15.5f;
+        D.Atmosphere.MorningSunYawDeg = 52.0f;
+        D.Atmosphere.MorningSunIntensityLux = 9.0f;
+        D.Atmosphere.NoonSunPitchDeg = -49.0f;
+        D.Atmosphere.NoonSunYawDeg = -58.0f;
+        D.Atmosphere.NoonSunIntensityLux = 11.2f;
+        D.Atmosphere.DuskSunPitchDeg = -9.0f;
+        D.Atmosphere.DuskSunYawDeg = -134.0f;
+        D.Atmosphere.DuskSunIntensityLux = 7.9f;
+        D.Atmosphere.BaseFogStartDistanceCm = 26000.0f;
+        D.Atmosphere.BaseFogMaxOpacity = 0.24f;
+        D.Atmosphere.BaseAerialViewDistanceScale = 0.95f;
+        D.Atmosphere.BaseAerialStartDepthKm = 0.14f;
+        D.Atmosphere.BaseMieScatteringScale = 0.0018f;
+        D.Atmosphere.BaseSkyLightIntensity = 1.50f;
+        D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
+        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.95f, 0.985f, 1.03f);
 
         // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase (s = 896 m)
         D.ShowcaseCameras[0].TargetCm = FVector(-43000.0, -77800.0, 1200.0);
@@ -495,6 +529,23 @@ namespace
         D.Atmosphere.FogHeightFalloff = 0.24f;
         D.Atmosphere.CloudCoverage = 0.35f;
         D.Atmosphere.SkyIntensity = 1.05f;
+        D.Atmosphere.MorningSunPitchDeg = -18.0f;
+        D.Atmosphere.MorningSunYawDeg = 58.0f;
+        D.Atmosphere.MorningSunIntensityLux = 9.2f;
+        D.Atmosphere.NoonSunPitchDeg = -54.0f;
+        D.Atmosphere.NoonSunYawDeg = -52.0f;
+        D.Atmosphere.NoonSunIntensityLux = 11.4f;
+        D.Atmosphere.DuskSunPitchDeg = -10.5f;
+        D.Atmosphere.DuskSunYawDeg = -130.0f;
+        D.Atmosphere.DuskSunIntensityLux = 8.2f;
+        D.Atmosphere.BaseFogStartDistanceCm = 26000.0f;
+        D.Atmosphere.BaseFogMaxOpacity = 0.20f;
+        D.Atmosphere.BaseAerialViewDistanceScale = 0.90f;
+        D.Atmosphere.BaseAerialStartDepthKm = 0.14f;
+        D.Atmosphere.BaseMieScatteringScale = 0.0014f;
+        D.Atmosphere.BaseSkyLightIntensity = 1.52f;
+        D.Atmosphere.DriveShadowDistanceCm = 24000.0f;
+        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.96f, 0.99f, 1.04f);
 
         // [0] Orbit: Inward-looking Main Straight, FIA Pit Complex & Suzuka Ferris Wheel
         // (faces inward across autumn Suzuka hillsides so zero outer terrain edge is ever visible).

@@ -58,6 +58,46 @@ namespace
         }
     }
 
+    inline void UpdateChannelBias(
+        float& InOutNorm,
+        bool& InOutHasThreat,
+        bool bActiveNow,
+        float TargetNorm,
+        const FDirectionalArc& Arc,
+        float Dt)
+    {
+        if (bActiveNow)
+        {
+            const float ClampedTarget = FMath::Clamp(TargetNorm, -1.f, 1.f);
+            if (!InOutHasThreat || Arc.SmoothedIntensity < 0.02f || Dt <= 0.f)
+            {
+                InOutNorm = ClampedTarget;
+            }
+            else
+            {
+                const float Blend = 1.f - FMath::Exp(-Dt / BeaconPosTauS);
+                InOutNorm = FMath::Lerp(InOutNorm, ClampedTarget, Blend);
+            }
+            InOutHasThreat = true;
+        }
+        else
+        {
+            InOutHasThreat = false;
+            if (Arc.DisplayTier == EThreatTier::None && Arc.SmoothedIntensity <= 0.001f)
+            {
+                InOutNorm = 0.f;
+            }
+        }
+    }
+
+    inline float ComputeApproachingIntensity(double DistM)
+    {
+        const float ProxT = FMath::Clamp(
+            float((OuterRangeM - DistM) / FMath::Max(1.0, double(OuterRangeM) - NearRangeM)),
+            0.f, 1.f);
+        return FMath::Lerp(0.35f, 0.55f, ProxT);
+    }
+
     // Cached rounded-box brush for crisp tapered GT3 car silhouettes & cockpit canopies.
     const FSlateRoundedBoxBrush* GetTaperedBrush(float TopRadius, float BottomRadius)
     {
@@ -105,35 +145,7 @@ namespace
             Panel.ModColor(Tint));
     }
 
-    // Draw a smooth circular arc polyline via native antialiased Slate MakeLines.
-    void DrawArcPolyline(
-        const TourUI::FPanel& Panel,
-        float CxSlate,
-        float CySlate,
-        float RadiusSlate,
-        float StartAngleDeg,
-        float EndAngleDeg,
-        const FLinearColor& Color,
-        float ThicknessSlate,
-        int32 Segments,
-        int32 Depth)
-    {
-        if (Color.A <= 0.002f || ThicknessSlate <= 0.1f || Segments < 2) return;
-        TArray<FVector2D> Pts;
-        Pts.Reserve(Segments + 1);
-        for (int32 I = 0; I <= Segments; ++I)
-        {
-            const float U = float(I) / float(Segments);
-            const float Rad = FMath::DegreesToRadians(FMath::Lerp(StartAngleDeg, EndAngleDeg, U));
-            Pts.Add(FVector2D(
-                double(CxSlate + RadiusSlate * FMath::Cos(Rad)),
-                double(CySlate + RadiusSlate * FMath::Sin(Rad))));
-        }
-        Panel.Path(MoveTemp(Pts), Color, ThicknessSlate, Depth);
-    }
-
-    // Draw a crisp top-down solid GT3 racecar silhouette using native rotated rounded boxes:
-    // dark halo outline -> tapered solid GT body -> recessed dark windshield/canopy -> rear wing accent.
+    // Draw a crisp top-down solid GT3 racecar silhouette using native rotated rounded boxes.
     void DrawGtCarSilhouette(
         const TourUI::FPanel& Panel,
         float CxSlate,
@@ -151,7 +163,6 @@ namespace
         const float CosY = FMath::Cos(RelativeYawRad);
         const float SinY = FMath::Sin(RelativeYawRad);
 
-        // Local offset helper: (LocalRight, LocalForward) rotated by RelativeYawRad clockwise.
         auto OffsetCenter = [&](float LocalRight, float LocalForward, float& OutX, float& OutY)
         {
             const float RotRight = LocalRight * CosY + LocalForward * SinY;
@@ -162,21 +173,18 @@ namespace
 
         const float NoseR = WidthSlate * 0.42f;
         const float TailR = WidthSlate * 0.16f;
-        const float HaloPad = (bEgoCar ? 2.4f : 1.8f) * K;
+        const float HaloPad = (bEgoCar ? 2.0f : 1.6f) * K;
 
-        // 1. Subtle dark separation halo so closely battling cars stay crisply distinct.
         DrawRotatedRoundedBox(Panel, CxSlate, CySlate,
             WidthSlate + HaloPad, LengthSlate + HaloPad,
             RelativeYawRad, NoseR + HaloPad * 0.4f, TailR + HaloPad * 0.3f,
             HaloColor, BaseDepth);
 
-        // 2. Solid filled GT3 body (tapered rounded nose, crisp rear tail).
         DrawRotatedRoundedBox(Panel, CxSlate, CySlate,
             WidthSlate, LengthSlate,
             RelativeYawRad, NoseR, TailR,
             BodyColor, BaseDepth + 1);
 
-        // 3. Recessed dark windshield / cockpit canopy notch slightly ahead of center (instant nose-up cue).
         float CanopyX = 0.f, CanopyY = 0.f;
         OffsetCenter(0.f, LengthSlate * 0.05f, CanopyX, CanopyY);
         const float CanopyW = WidthSlate * 0.62f;
@@ -186,110 +194,498 @@ namespace
             RelativeYawRad, CanopyW * 0.38f, CanopyW * 0.18f,
             CanopyColor, BaseDepth + 2);
 
-        // 4. Subtle rear wing bar at tail for unmistakable GT3 silhouette.
         float WingX = 0.f, WingY = 0.f;
         OffsetCenter(0.f, -LengthSlate * 0.42f, WingX, WingY);
         DrawRotatedRoundedBox(Panel, WingX, WingY,
-            WidthSlate * 0.92f, FMath::Max(1.4f * K, LengthSlate * 0.08f),
-            RelativeYawRad, 0.5f * K, 0.5f * K,
+            WidthSlate * 0.92f, FMath::Max(1.2f * K, LengthSlate * 0.08f),
+            RelativeYawRad, 0.4f * K, 0.4f * K,
             CanopyColor, BaseDepth + 2);
     }
 
-    // Authentic GT7 directional perimeter warning arc:
-    // layered concentric inner glow wash + bold tapered core arc + soft outer bloom halo.
-    void DrawDirectionalThreatArc(
+    // Pure Slate solid vector chevron pointing Left (DirX = -1) or Right (DirX = +1)
+    // in 1920x1080 design coordinates. Uses stepped 1 px slices so DX12 & NullRHI
+    // render razor-sharp triangles with zero external textures.
+    void DrawSideChevron(
         const TourUI::FPanel& Panel,
-        float CxSlate,
-        float CySlate,
-        float DialRSlate,
-        float K,
-        float StartAngleDeg,
-        float EndAngleDeg,
-        const FDirectionalArc& Arc,
-        float RadarAlpha)
+        float BaseDesignX,
+        float CenterDesignY,
+        float WidthDesign,
+        float HeightDesign,
+        float DirX,
+        const FLinearColor& Color,
+        int32 Depth)
     {
-        const float Effective = FMath::Clamp(Arc.SmoothedIntensity * RadarAlpha, 0.f, 1.f);
-        if (Arc.DisplayTier == EThreatTier::None || Effective <= 0.01f) return;
-
-        const bool bRed = (Arc.DisplayTier == EThreatTier::Danger);
-        const FLinearColor CoreCol = bRed ? TourUI::RGB(0xff242a, 1.f) : TourUI::RGB(0xffa726, 1.f);
-        const FLinearColor GlowCol = bRed ? TourUI::RGB(0xff1a22, 1.f) : TourUI::RGB(0xff9414, 1.f);
-        const float MidAngle = 0.5f * (StartAngleDeg + EndAngleDeg);
-        const float HalfSpan = 0.5f * (EndAngleDeg - StartAngleDeg);
-
-        // 1. Soft inner radial glow wash (4 concentric bands stepping inward from perimeter).
-        struct FWashBand { float InsetPx; float ThickPx; float SpanScale; float AlphaMult; };
-        const FWashBand WashBands[4] = {
-            {16.0f, 5.5f, 0.72f, bRed ? 0.10f : 0.06f},
-            {11.5f, 5.5f, 0.80f, bRed ? 0.18f : 0.11f},
-            { 7.2f, 5.2f, 0.88f, bRed ? 0.28f : 0.17f},
-            { 3.5f, 4.4f, 0.94f, bRed ? 0.42f : 0.26f},
-        };
-        for (const FWashBand& Band : WashBands)
+        if (Color.A <= 0.002f || WidthDesign <= 0.5f || HeightDesign <= 1.f) return;
+        const int32 Steps = FMath::Clamp(FMath::RoundToInt(WidthDesign), 3, 12);
+        const float StepW = WidthDesign / float(Steps);
+        for (int32 I = 0; I < Steps; ++I)
         {
-            FLinearColor C = GlowCol;
-            C.A = Band.AlphaMult * Effective;
-            const float Span = HalfSpan * Band.SpanScale;
-            DrawArcPolyline(Panel, CxSlate, CySlate,
-                DialRSlate - Band.InsetPx * K,
-                MidAngle - Span, MidAngle + Span,
-                C, Band.ThickPx * K, 24, 3);
+            const float Frac = 1.f - (float(I) + 0.5f) / float(Steps);
+            const float SliceH = FMath::Max(1.5f, HeightDesign * Frac);
+            const float SliceX = (DirX < 0.f)
+                ? (BaseDesignX - float(I + 1) * StepW)
+                : (BaseDesignX + float(I) * StepW);
+            Panel.HudBox(SliceX, CenterDesignY - SliceH * 0.5f, StepW + 0.35f, SliceH, Color, Depth);
+        }
+    }
+
+    // Pure Slate solid vector downward chevron pointing South (toward rear traffic).
+    void DrawDownChevron(
+        const TourUI::FPanel& Panel,
+        float CenterDesignX,
+        float TopDesignY,
+        float WidthDesign,
+        float HeightDesign,
+        const FLinearColor& Color,
+        int32 Depth)
+    {
+        if (Color.A <= 0.002f || WidthDesign <= 1.f || HeightDesign <= 0.5f) return;
+        const int32 Steps = FMath::Clamp(FMath::RoundToInt(HeightDesign), 3, 10);
+        const float StepH = HeightDesign / float(Steps);
+        for (int32 I = 0; I < Steps; ++I)
+        {
+            const float Frac = 1.f - (float(I) + 0.5f) / float(Steps);
+            const float SliceW = FMath::Max(2.f, WidthDesign * Frac);
+            const float SliceY = TopDesignY + float(I) * StepH;
+            Panel.HudBox(CenterDesignX - SliceW * 0.5f, SliceY, SliceW, StepH + 0.35f, Color, Depth);
+        }
+    }
+
+    // Render one vertical perimeter alert rail (Left: bLeft=true, Right: bLeft=false).
+    void DrawVerticalAlertRail(
+        const TourUI::FPanel& Panel,
+        bool bLeft,
+        const FDirectionalArc& Arc,
+        float ForwardNorm,
+        float MasterAlpha)
+    {
+        constexpr float K = TourHudLayout::DesignToSlate;
+        const float RailX = bLeft ? LeftRailCoreDesignX : RightRailCoreDesignX;
+        const float RailY = bLeft ? LeftRailDesignY : RightRailDesignY;
+        const float RailW = bLeft ? LeftRailCoreDesignW : RightRailCoreDesignW;
+        const float RailH = bLeft ? LeftRailDesignH : RightRailDesignH;
+        const float TroughX = bLeft ? (LeftRailCoreDesignX + LeftRailCoreDesignW) : RightTroughDesignX;
+
+        // 1. Crisp 4 px pure-black isolation trough separating the alert rail from the instrument bar.
+        Panel.HudBox(TroughX, RailY, TroughDesignW, RailH,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Socket, MasterAlpha), 0);
+
+        // 2. Dark opaque LED housing + subtle baseline track when radar is active.
+        Panel.HudBox(RailX, RailY, RailW, RailH,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Socket, 0.96f * MasterAlpha), 0);
+        Panel.HudBox(RailX + 1.5f, RailY + 2.f, RailW - 3.f, RailH - 4.f,
+            TourUI::RGB(0xffffff, 0.10f * MasterAlpha), 1);
+        const float OuterRuleX = bLeft ? RailX : (RailX + RailW - 1.f);
+        Panel.HudRuleV(OuterRuleX, RailY, RailH,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Rule, 0.72f * MasterAlpha), 2);
+
+        const float Effective = FMath::Clamp(Arc.SmoothedIntensity * MasterAlpha, 0.f, 1.f);
+        if (Arc.DisplayTier == EThreatTier::None || Effective <= 0.01f)
+        {
+            return;
         }
 
-        // 2. Bold crisp GT7 perimeter warning arc with sleek 3-tier tapered tips.
-        const float CoreR = DialRSlate - 1.0f * K;
-        FLinearColor TipCol = CoreCol;
-        TipCol.A = (bRed ? 0.50f : 0.42f) * Effective;
-        DrawArcPolyline(Panel, CxSlate, CySlate, CoreR,
-            StartAngleDeg, EndAngleDeg,
-            TipCol, (bRed ? 3.2f : 2.5f) * K, 28, 4);
+        const bool bDanger = (Arc.DisplayTier == EThreatTier::Danger);
+        const bool bClosing = (Arc.DisplayTier == EThreatTier::Closing);
+        const FLinearColor TierCol = ResolveFlankRailColor(Arc.DisplayTier);
 
-        FLinearColor MidCol = CoreCol;
-        MidCol.A = (bRed ? 0.82f : 0.72f) * Effective;
-        DrawArcPolyline(Panel, CxSlate, CySlate, CoreR,
-            MidAngle - HalfSpan * 0.88f, MidAngle + HalfSpan * 0.88f,
-            MidCol, (bRed ? 4.6f : 3.6f) * K, 26, 5);
+        // Bias vertical hotspot toward the rival's longitudinal position (-1 = rear/bottom, +1 = front/top).
+        const float RailCenterY = RailY + RailH * 0.5f;
+        const float MaxShiftY = bDanger ? 18.f : (bClosing ? 32.f : 40.f);
+        const float HotspotCy = FMath::Clamp(
+            RailCenterY - FMath::Clamp(ForwardNorm, -1.f, 1.f) * MaxShiftY,
+            RailY + 18.f,
+            RailY + RailH - 18.f);
 
-        FLinearColor PeakCol = CoreCol;
-        PeakCol.A = (bRed ? 0.98f : 0.90f) * Effective;
-        DrawArcPolyline(Panel, CxSlate, CySlate, CoreR,
-            MidAngle - HalfSpan * 0.70f, MidAngle + HalfSpan * 0.70f,
-            PeakCol, (bRed ? 5.8f : 4.4f) * K, 24, 5);
+        // 3. Soft outward bloom strictly contained within the 10 px chevron channel (zero TV CAM / Dock overlap).
+        const float BloomW = bDanger ? 10.f : (bClosing ? 8.f : 6.f);
+        const float BloomX = bLeft ? (RailX - BloomW) : (RailX + RailW);
+        const float BloomAlpha = (bDanger ? 0.44f : (bClosing ? 0.30f : 0.16f)) * Effective;
+        FLinearColor BloomNear = TierCol;
+        BloomNear.A = BloomAlpha;
+        FLinearColor BloomFar = TierCol;
+        BloomFar.A = 0.f;
+        TArray<FSlateGradientStop> BloomStops;
+        if (bLeft)
+        {
+            BloomStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), BloomFar));
+            BloomStops.Add(FSlateGradientStop(FVector2D(1.0, 0.0), BloomNear));
+        }
+        else
+        {
+            BloomStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), BloomNear));
+            BloomStops.Add(FSlateGradientStop(FVector2D(1.0, 0.0), BloomFar));
+        }
+        Panel.GradientBox(BloomX * K, RailY * K, BloomW * K, RailH * K,
+            MoveTemp(BloomStops), Orient_Horizontal, 0.f, 2);
 
-        // 3. Soft outer perimeter halo bloom (contained cleanly within OuterHaloRadiusDesign = 108 px).
-        FLinearColor OuterHalo1 = GlowCol;
-        OuterHalo1.A = (bRed ? 0.36f : 0.22f) * Effective;
-        DrawArcPolyline(Panel, CxSlate, CySlate, DialRSlate + 2.6f * K,
-            MidAngle - HalfSpan * 0.86f, MidAngle + HalfSpan * 0.86f,
-            OuterHalo1, (bRed ? 4.2f : 3.2f) * K, 24, 4);
+        // 4. Active LED rail bar with vertical gradient focused on HotspotCy.
+        const float ActiveH = bDanger ? RailH : (bClosing ? 114.f : 78.f);
+        const float ActiveY = FMath::Clamp(HotspotCy - ActiveH * 0.5f, RailY, RailY + RailH - ActiveH);
+        const float PeakAlpha = bDanger
+            ? FMath::Clamp(0.98f * Effective, 0.f, 1.f)
+            : (bClosing
+                ? FMath::Clamp(0.95f * Effective, 0.f, 1.f)
+                : FMath::Clamp(TierCol.A * (0.65f + 0.70f * Effective), 0.f, 0.62f));
 
-        FLinearColor OuterHalo2 = GlowCol;
-        OuterHalo2.A = (bRed ? 0.16f : 0.09f) * Effective;
-        DrawArcPolyline(Panel, CxSlate, CySlate, DialRSlate + 5.2f * K,
-            MidAngle - HalfSpan * 0.74f, MidAngle + HalfSpan * 0.74f,
-            OuterHalo2, (bRed ? 3.0f : 2.2f) * K, 22, 4);
+        FLinearColor EdgeCol = TierCol;
+        EdgeCol.A = bDanger ? (0.78f * PeakAlpha) : (0.14f * PeakAlpha);
+        FLinearColor PeakCol = TierCol;
+        PeakCol.A = PeakAlpha;
+
+        const float PeakFrac = FMath::Clamp((HotspotCy - ActiveY) / FMath::Max(1.f, ActiveH), 0.18f, 0.82f);
+        TArray<FSlateGradientStop> BarStops;
+        BarStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), EdgeCol));
+        BarStops.Add(FSlateGradientStop(FVector2D(0.0, double(PeakFrac)), PeakCol));
+        BarStops.Add(FSlateGradientStop(FVector2D(0.0, 1.0), EdgeCol));
+        Panel.GradientBox(RailX * K, ActiveY * K, RailW * K, ActiveH * K,
+            MoveTemp(BarStops), Orient_Vertical, 0.f, 3);
+
+        // 5. Crisp bright LED core filament on Closing & Danger so alerts read instantly even during hard braking.
+        if (bDanger || bClosing)
+        {
+            const float CoreH = bDanger ? 108.f : 72.f;
+            const float CoreY = FMath::Clamp(HotspotCy - CoreH * 0.5f, RailY + 8.f, RailY + RailH - 8.f - CoreH);
+            const FLinearColor CoreCol = bDanger
+                ? TourUI::RGB(0xffd6d9, 0.96f * Effective)
+                : TourUI::RGB(0xfff0cc, 0.86f * Effective);
+            Panel.HudBox(RailX + 2.5f, CoreY, 3.f, CoreH, CoreCol, 4);
+        }
+
+        // 6. Outward directional chevron (◄ left / ► right), strictly inside [478..486] or [1434..1442].
+        const float ChevW = bDanger ? 8.f : (bClosing ? 7.f : 6.f);
+        const float ChevH = bDanger ? 20.f : (bClosing ? 16.f : 12.f);
+        const float ChevBaseX = bLeft ? (RailX - 2.f) : (RailX + RailW + 2.f);
+        const float ChevDir = bLeft ? -1.f : 1.f;
+        FLinearColor ChevCol = TierCol;
+        ChevCol.A = bDanger ? (0.98f * Effective) : (bClosing ? (0.92f * Effective) : FMath::Min(0.65f, PeakAlpha * 1.15f));
+        DrawSideChevron(Panel, ChevBaseX, HotspotCy, ChevW, ChevH, ChevDir, ChevCol, 5);
+
+        if (bDanger)
+        {
+            // Crisp bright inner core on Danger chevron for unmistakable door-to-door peripheral contrast.
+            DrawSideChevron(Panel, ChevBaseX, HotspotCy, 4.f, 10.f, ChevDir,
+                TourUI::RGB(0xffecee, 0.90f * Effective), 6);
+        }
     }
+
+    // Render bottom rear sliding-beacon rail (640..1280, y=1060..1068) + downward chevron (y=1070..1076).
+    void DrawRearAlertRail(
+        const TourUI::FPanel& Panel,
+        const FDirectionalArc& Arc,
+        float ClosestRearRightNorm,
+        float MasterAlpha)
+    {
+        constexpr float K = TourHudLayout::DesignToSlate;
+
+        // 1. Crisp 4 px pure-black isolation trough below the 920x152 bottom strip (y=1056..1060).
+        Panel.HudBox(RearRailDesignX, RearTroughDesignY, RearRailDesignW, TroughDesignW,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Socket, MasterAlpha), 0);
+
+        // 2. Dark opaque rear LED housing + dim baseline track + subtle centerline tick.
+        Panel.HudBox(RearRailDesignX, RearRailDesignY, RearRailDesignW, RearRailDesignH,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Socket, 0.96f * MasterAlpha), 0);
+        Panel.HudBox(RearRailDesignX + 2.f, RearRailDesignY + 2.f, RearRailDesignW - 4.f, RearRailDesignH - 4.f,
+            TourUI::RGB(0xffffff, 0.10f * MasterAlpha), 1);
+        Panel.HudRuleH(RearRailDesignX, RearRailDesignY + RearRailDesignH - 1.f, RearRailDesignW,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Rule, 0.65f * MasterAlpha), 2);
+        Panel.HudBox(TourHudLayout::StripSpeedCenterDesignX - 0.5f, RearRailDesignY + 1.f, 1.f, RearRailDesignH - 2.f,
+            TourUI::RGB(0xffffff, 0.22f * MasterAlpha), 2);
+
+        const float Effective = FMath::Clamp(Arc.SmoothedIntensity * MasterAlpha, 0.f, 1.f);
+        if (Arc.DisplayTier == EThreatTier::None || Effective <= 0.01f)
+        {
+            return;
+        }
+
+        const bool bDanger = (Arc.DisplayTier == EThreatTier::Danger);
+        const bool bClosing = (Arc.DisplayTier == EThreatTier::Closing);
+        const FLinearColor TierCol = ResolveRearRailColor(Arc.DisplayTier);
+
+        const float WashW = bDanger ? RearRailDesignW : (bClosing ? 420.f : 320.f);
+        const float BeaconW = bDanger ? 220.f : (bClosing ? 140.f : 104.f);
+        const float CoreW = bDanger ? 68.f : (bClosing ? 48.f : 38.f);
+
+        const float BeaconCx = ComputeRearBeaconCenterDesignX(ClosestRearRightNorm, BeaconW * 0.5f);
+        const float WashX = FMath::Clamp(BeaconCx - WashW * 0.5f, RearRailDesignX, RearRailDesignX + RearRailDesignW - WashW);
+        const float WashPeakFrac = FMath::Clamp((BeaconCx - WashX) / FMath::Max(1.f, WashW), 0.12f, 0.88f);
+
+        const float PeakAlpha = bDanger
+            ? FMath::Clamp(0.98f * Effective, 0.f, 1.f)
+            : (bClosing
+                ? FMath::Clamp(0.94f * Effective, 0.f, 1.f)
+                : FMath::Clamp(0.84f * (0.45f + 0.55f * Effective), 0.f, 0.88f));
+
+        {
+            TourUI::FPanel::FScopedClip RailClip(Panel, RearRailDesignX, RearRailDesignY, RearRailDesignW, RearRailDesignH);
+
+            // Soft horizontal wash centered on BeaconCx.
+            FLinearColor WashEdge = TierCol;
+            WashEdge.A = bDanger ? (0.36f * PeakAlpha) : (0.06f * PeakAlpha);
+            FLinearColor WashPeak = TierCol;
+            WashPeak.A = 0.82f * PeakAlpha;
+            TArray<FSlateGradientStop> WashStops;
+            WashStops.Add(FSlateGradientStop(FVector2D(0.0, 0.0), WashEdge));
+            WashStops.Add(FSlateGradientStop(FVector2D(double(WashPeakFrac), 0.0), WashPeak));
+            WashStops.Add(FSlateGradientStop(FVector2D(1.0, 0.0), WashEdge));
+            Panel.GradientBox(WashX * K, RearRailDesignY * K, WashW * K, RearRailDesignH * K,
+                MoveTemp(WashStops), Orient_Horizontal, 0.f, 3);
+
+            // Solid sliding beacon hotspot tracking ClosestRearRightNorm.
+            FLinearColor BeaconCol = TierCol;
+            BeaconCol.A = PeakAlpha;
+            Panel.HudBox(BeaconCx - BeaconW * 0.5f, RearRailDesignY, BeaconW, RearRailDesignH, BeaconCol, 4);
+
+            // Crisp bright LED core filament inside the beacon.
+            const FLinearColor CoreCol = bDanger
+                ? TourUI::RGB(0xffd6d9, 0.96f * PeakAlpha)
+                : (bClosing
+                    ? TourUI::RGB(0xfff5d6, 0.92f * PeakAlpha)
+                    : TourUI::RGB(0xe0f2fe, 0.90f * PeakAlpha));
+            Panel.HudBox(BeaconCx - CoreW * 0.5f, RearRailDesignY + 1.5f, CoreW, RearRailDesignH - 3.f, CoreCol, 5);
+        }
+
+        // Downward directional chevron ▼ tracking BeaconCx, cleanly inside y=1070..1076 (4 px inside 1080p).
+        const float ChevW = bDanger ? 18.f : (bClosing ? 16.f : 14.f);
+        const float ChevH = 6.f;
+        const float ChevCx = FMath::Clamp(BeaconCx, RearRailDesignX + 12.f, RearRailDesignX + RearRailDesignW - 12.f);
+        FLinearColor ChevCol = TierCol;
+        ChevCol.A = PeakAlpha;
+        DrawDownChevron(Panel, ChevCx, RearRailDesignY + RearRailDesignH + 2.f, ChevW, ChevH, ChevCol, 5);
+    }
+
+    // Render the flush auto-show right micro-radar dock (112x152 @ 1448, 904).
+    void DrawMicroRadarDock(
+        const TourUI::FPanel& Panel,
+        const FRuntimeState& Radar,
+        float Alpha)
+    {
+        constexpr float K = TourHudLayout::DesignToSlate;
+
+        // 1. Flat opaque charcoal surface + dark header + crisp 1 px #414144 square border (Item 281).
+        Panel.HudBox(DockDesignX, DockDesignY, DockDesignW, DockDesignH,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Surface, Alpha), 0);
+        Panel.HudBox(DockDesignX, DockDesignY, DockDesignW, DockHeaderDesignH,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Header, Alpha), 1);
+        Panel.HudRuleH(DockDesignX, DockDesignY + DockHeaderDesignH, DockDesignW,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Rule, Alpha), 2);
+
+        // Minimal strictly English-only header ("PROX" / "26M", zero CJK under any UI locale).
+        Panel.HudText(DockDesignX + 8.f, DockDesignY + 14.f, FString(DockHeaderLabel), 10.5f,
+            TourUI::ScaleAlpha(TourUI::RaceHud::Secondary, Alpha), -1, "Bold", false, 3, 52.f, 9.f);
+        Panel.HudText(DockDesignX + DockDesignW - 8.f, DockDesignY + 14.f, FString(DockRangeLabel), 10.f,
+            TourUI::ScaleAlpha(TourUI::RaceHud::NeutralBar, Alpha), +1, "Bold", true, 3, 44.f, 9.f);
+
+        // 2. Clipped tactical 2D radar body (1449..1559, 925..1055).
+        {
+            TourUI::FPanel::FScopedClip BodyClip(
+                Panel,
+                DockDesignX + 1.f,
+                DockDesignY + DockHeaderDesignH + 1.f,
+                DockDesignW - 2.f,
+                DockDesignH - DockHeaderDesignH - 2.f);
+
+            const float Cx = DockCenterDesignX * K;
+            const float Cy = DockCenterDesignY * K;
+            const float PxPerM = DockPxPerMDesign * K;
+
+            // Range rings (8 m inner, 16 m outer) + subtle hairline crosshairs.
+            const float R8 = InnerRingM * PxPerM;
+            const float R16 = MidRingM * PxPerM;
+            const bool bDangerTint = Radar.HasDangerThreat();
+            const FLinearColor InnerRingCol = bDangerTint
+                ? TourUI::RGB(0xff2430, 0.64f * Alpha)
+                : TourUI::RGB(0xffffff, 0.22f * Alpha);
+            Panel.CircleStroke(Cx, Cy, R8, InnerRingCol, (bDangerTint ? 1.3f : 1.0f) * K, 36, 2);
+            Panel.CircleStroke(Cx, Cy, R16, TourUI::RGB(0xffffff, 0.14f * Alpha), 1.0f * K, 44, 2);
+
+            const FLinearColor CrossCol = TourUI::RGB(0xffffff, 0.10f * Alpha);
+            Panel.Path({
+                TourUI::V(Cx, (DockDesignY + DockHeaderDesignH + 4.f) * K),
+                TourUI::V(Cx, (DockDesignY + DockDesignH - 4.f) * K)}, CrossCol, 1.0f * K, 2);
+            Panel.Path({
+                TourUI::V((DockDesignX + 4.f) * K, Cy),
+                TourUI::V((DockDesignX + DockDesignW - 4.f) * K, Cy)}, CrossCol, 1.0f * K, 2);
+
+            // Crisp nose-up heading tick at top center of dock body.
+            const float TickTopY = (DockDesignY + DockHeaderDesignH + 4.f) * K;
+            Panel.Path({
+                TourUI::V(Cx - 4.f * K, TickTopY + 4.f * K),
+                TourUI::V(Cx, TickTopY),
+                TourUI::V(Cx + 4.f * K, TickTopY + 4.f * K)},
+                TourUI::RGB(0xfaf9f5, 0.65f * Alpha), 1.3f * K, 3);
+
+            // Synchronized inner edge accent strips mirroring Left / Right / Rear LED rails.
+            const float LeftEff = FMath::Clamp(Radar.LeftArc.SmoothedIntensity * Alpha, 0.f, 1.f);
+            if (Radar.LeftArc.DisplayTier != EThreatTier::None && LeftEff > 0.01f)
+            {
+                FLinearColor C = ResolveFlankRailColor(Radar.LeftArc.DisplayTier);
+                C.A = (Radar.LeftArc.DisplayTier == EThreatTier::Approaching) ? (0.58f * LeftEff) : (0.95f * LeftEff);
+                const float StripH = (Radar.LeftArc.DisplayTier == EThreatTier::Danger) ? 100.f : 68.f;
+                const float StripCy = FMath::Clamp(
+                    DockCenterDesignY - Radar.ClosestLeftForwardNorm * 26.f,
+                    DockDesignY + DockHeaderDesignH + 4.f + StripH * 0.5f,
+                    DockDesignY + DockDesignH - 4.f - StripH * 0.5f);
+                Panel.HudBox(DockDesignX + 1.f, StripCy - StripH * 0.5f, 3.5f, StripH, C, 3);
+            }
+
+            const float RightEff = FMath::Clamp(Radar.RightArc.SmoothedIntensity * Alpha, 0.f, 1.f);
+            if (Radar.RightArc.DisplayTier != EThreatTier::None && RightEff > 0.01f)
+            {
+                FLinearColor C = ResolveFlankRailColor(Radar.RightArc.DisplayTier);
+                C.A = (Radar.RightArc.DisplayTier == EThreatTier::Approaching) ? (0.58f * RightEff) : (0.95f * RightEff);
+                const float StripH = (Radar.RightArc.DisplayTier == EThreatTier::Danger) ? 100.f : 68.f;
+                const float StripCy = FMath::Clamp(
+                    DockCenterDesignY - Radar.ClosestRightForwardNorm * 26.f,
+                    DockDesignY + DockHeaderDesignH + 4.f + StripH * 0.5f,
+                    DockDesignY + DockDesignH - 4.f - StripH * 0.5f);
+                Panel.HudBox(DockDesignX + DockDesignW - 4.5f, StripCy - StripH * 0.5f, 3.5f, StripH, C, 3);
+            }
+
+            const float RearEff = FMath::Clamp(Radar.RearArc.SmoothedIntensity * Alpha, 0.f, 1.f);
+            if (Radar.RearArc.DisplayTier != EThreatTier::None && RearEff > 0.01f)
+            {
+                FLinearColor C = ResolveRearRailColor(Radar.RearArc.DisplayTier);
+                C.A = (Radar.RearArc.DisplayTier == EThreatTier::Approaching) ? (0.78f * RearEff) : (0.95f * RearEff);
+                const float StripW = (Radar.RearArc.DisplayTier == EThreatTier::Danger) ? 92.f : 64.f;
+                const float StripCx = FMath::Clamp(
+                    DockCenterDesignX + Radar.ClosestRearRightNorm * 24.f,
+                    DockDesignX + 5.f + StripW * 0.5f,
+                    DockDesignX + DockDesignW - 5.f - StripW * 0.5f);
+                Panel.HudBox(StripCx - StripW * 0.5f, DockDesignY + DockDesignH - 4.5f, StripW, 3.5f, C, 3);
+            }
+
+            // Rival 2D car silhouettes with exact relative position & yaw angle.
+            constexpr float IconScale = 1.48f;
+            for (const FRivalBlip& Blip : Radar.Blips)
+            {
+                const float BlipAlpha = Alpha * Blip.RimAlpha;
+                if (BlipAlpha <= 0.01f) continue;
+
+                const float Bx = Cx + float(Blip.RightM) * PxPerM;
+                const float By = Cy - float(Blip.ForwardM) * PxPerM;
+                const float Bw = FMath::Max(7.0f * K, float(Blip.WidthM) * PxPerM * IconScale);
+                const float Bl = FMath::Max(15.0f * K, float(Blip.LengthM) * PxPerM * IconScale);
+
+                FLinearColor BodyCol;
+                FLinearColor HaloCol;
+                if (Blip.Tier == EThreatTier::Danger)
+                {
+                    BodyCol = TourUI::RGB(0xff2430, 0.98f * BlipAlpha);
+                    HaloCol = TourUI::RGB(0x280406, 0.92f * BlipAlpha);
+                }
+                else if (Blip.Tier == EThreatTier::Closing)
+                {
+                    BodyCol = TourUI::RGB(0xff9f1c, 0.97f * BlipAlpha);
+                    HaloCol = TourUI::RGB(0x241404, 0.90f * BlipAlpha);
+                }
+                else
+                {
+                    const bool bMostlyRear = (Blip.ForwardM < -0.5 * Radar.EgoLengthM)
+                        && (FMath::Abs(Blip.RightM) <= FMath::Abs(Blip.ForwardM) * 0.72);
+                    BodyCol = bMostlyRear
+                        ? TourUI::RGB(0x38bdf8, 0.94f * BlipAlpha)
+                        : TourUI::RGB(0x7dd3fc, 0.92f * BlipAlpha);
+                    HaloCol = TourUI::RGB(0x090909, 0.90f * BlipAlpha);
+                }
+                const FLinearColor CanopyCol = TourUI::RGB(0x151517, 0.88f * BlipAlpha);
+
+                DrawGtCarSilhouette(Panel, Bx, By, Bw, Bl,
+                    float(Blip.RelativeYawRad), BodyCol, HaloCol, CanopyCol, /*bEgoCar=*/false, 5);
+            }
+
+            // Ego car silhouette at dock center (bright white fill + crisp #090909 halo).
+            const float EgoW = FMath::Max(7.5f * K, float(Radar.EgoWidthM) * PxPerM * 1.55f);
+            const float EgoL = FMath::Max(16.0f * K, float(Radar.EgoLengthM) * PxPerM * 1.55f);
+            DrawGtCarSilhouette(Panel, Cx, Cy, EgoW, EgoL, 0.f,
+                TourUI::ScaleAlpha(TourUI::RaceHud::Primary, 0.99f * Alpha),
+                TourUI::ScaleAlpha(TourUI::RaceHud::Socket, 0.95f * Alpha),
+                TourUI::ScaleAlpha(TourUI::RaceHud::Surface, 0.90f * Alpha),
+                /*bEgoCar=*/true, 7);
+        }
+
+        // 3. Outer 1 px square structural border (#414144) matching Item 281 aesthetic.
+        const FLinearColor BorderCol = TourUI::ScaleAlpha(TourUI::RaceHud::Rule, Alpha);
+        Panel.HudRuleH(DockDesignX, DockDesignY, DockDesignW, BorderCol, 9);
+        Panel.HudRuleH(DockDesignX, DockDesignY + DockDesignH - 1.f, DockDesignW, BorderCol, 9);
+        Panel.HudRuleV(DockDesignX, DockDesignY, DockDesignH, BorderCol, 9);
+        Panel.HudRuleV(DockDesignX + DockDesignW - 1.f, DockDesignY, DockDesignH, BorderCol, 9);
+    }
+}
+
+FLinearColor ResolveRearRailColor(EThreatTier Tier)
+{
+    switch (Tier)
+    {
+    case EThreatTier::Approaching: return TourUI::RGB(0x38bdf8, 1.f); // Electric Cyan
+    case EThreatTier::Closing:     return TourUI::RGB(0xffad2e, 1.f); // Warm Amber
+    case EThreatTier::Danger:      return TourUI::RGB(0xff2430, 1.f); // Signal Red
+    default:                       return FLinearColor(0.f, 0.f, 0.f, 0.f);
+    }
+}
+
+FLinearColor ResolveFlankRailColor(EThreatTier Tier)
+{
+    switch (Tier)
+    {
+    case EThreatTier::Approaching: return TourUI::RGB(0x7dd3fc, 0.45f); // Ice Blue @ 45%
+    case EThreatTier::Closing:     return TourUI::RGB(0xff9f1c, 1.f);   // Blind-Spot Amber
+    case EThreatTier::Danger:      return TourUI::RGB(0xff2430, 1.f);   // Signal Red
+    default:                       return FLinearColor(0.f, 0.f, 0.f, 0.f);
+    }
+}
+
+float ComputeRearBeaconCenterDesignX(float ClosestRearRightNorm, float HalfBeaconWidthDesign)
+{
+    const float SafeHalf = FMath::Clamp(HalfBeaconWidthDesign, 0.f, RearRailDesignW * 0.5f);
+    const float MinCx = RearRailDesignX + SafeHalf;
+    const float MaxCx = RearRailDesignX + RearRailDesignW - SafeHalf;
+    const float RailCenter = RearRailDesignX + RearRailDesignW * 0.5f;
+    const float Travel = FMath::Max(0.f, (RearRailDesignW * 0.5f) - SafeHalf);
+    const float ClampedNorm = FMath::IsFinite(ClosestRearRightNorm)
+        ? FMath::Clamp(ClosestRearRightNorm, -1.f, 1.f)
+        : 0.f;
+    return FMath::Clamp(RailCenter + ClampedNorm * Travel, MinCx, MaxCx);
+}
+
+FOptionALayoutRects ComputeOptionALayoutRects(
+    bool bHudVisible, bool bRadarEnabled,
+    bool bInMenu, bool bSettingsOpen, bool bPauseOpen, bool bResultsOpen, bool bInspect)
+{
+    FOptionALayoutRects Out;
+    if (!bHudVisible || !bRadarEnabled || bInMenu || bSettingsOpen || bPauseOpen || bResultsOpen || bInspect)
+    {
+        return Out;
+    }
+
+    constexpr float K = TourHudLayout::DesignToSlate;
+    auto MakeRect = [](float X, float Y, float W, float H) -> FTourHudRect
+    {
+        FTourHudRect R;
+        R.X = X * K;
+        R.Y = Y * K;
+        R.W = W * K;
+        R.H = H * K;
+        R.bVisible = true;
+        return R;
+    };
+
+    Out.LeftRail      = MakeRect(LeftRailFootprintDesignX, LeftRailDesignY, LeftRailFootprintDesignW, LeftRailDesignH);
+    Out.LeftRailCore  = MakeRect(LeftRailCoreDesignX, LeftRailDesignY, LeftRailCoreDesignW, LeftRailDesignH);
+    Out.RightRail     = MakeRect(RightRailFootprintDesignX, RightRailDesignY, RightRailFootprintDesignW, RightRailDesignH);
+    Out.RightRailCore = MakeRect(RightRailCoreDesignX, RightRailDesignY, RightRailCoreDesignW, RightRailDesignH);
+    Out.RearRail      = MakeRect(RearRailDesignX, RearRailFootprintDesignY, RearRailDesignW, RearRailFootprintDesignH);
+    Out.RearRailCore  = MakeRect(RearRailDesignX, RearRailDesignY, RearRailDesignW, RearRailDesignH);
+    Out.MicroDock     = MakeRect(DockDesignX, DockDesignY, DockDesignW, DockDesignH);
+    return Out;
 }
 
 FTourHudRect ComputeRadarRect(
     bool bHudVisible, bool bRadarEnabled,
     bool bInMenu, bool bSettingsOpen, bool bPauseOpen, bool bResultsOpen, bool bInspect)
 {
-    FTourHudRect Out;
-    if (!bHudVisible || !bRadarEnabled || bInMenu || bSettingsOpen || bPauseOpen || bResultsOpen || bInspect)
-    {
-        return Out;
-    }
-    constexpr float K = TourHudLayout::DesignToSlate;
-    const float BoxX = (CenterDesignX - OuterHaloRadiusDesign) * K;
-    const float BoxY = (CenterDesignY - OuterHaloRadiusDesign) * K;
-    const float BoxSize = (OuterHaloRadiusDesign * 2.f) * K;
-    Out.X = BoxX;
-    Out.Y = BoxY;
-    Out.W = BoxSize;
-    Out.H = BoxSize;
-    Out.bVisible = true;
-    return Out;
+    return ComputeOptionALayoutRects(
+        bHudVisible, bRadarEnabled, bInMenu, bSettingsOpen, bPauseOpen, bResultsOpen, bInspect).MicroDock;
 }
 
 void ProjectRivalToEgoLocal(
@@ -370,6 +766,40 @@ void UpdateState(
     bool bAnyInEntryEnvelope = false;
     bool bAnyInHoldEnvelope = false;
 
+    // Track highest-priority (highest tier, tie-break closest distance) contributor per channel.
+    EThreatTier BestRearTier = EThreatTier::None;
+    double BestRearDistM = double(OuterRangeM) + 1.0;
+    float TargetRearRightNorm = 0.f;
+
+    EThreatTier BestLeftTier = EThreatTier::None;
+    double BestLeftDistM = double(OuterRangeM) + 1.0;
+    float TargetLeftForwardNorm = 0.f;
+
+    EThreatTier BestRightTier = EThreatTier::None;
+    double BestRightDistM = double(OuterRangeM) + 1.0;
+    float TargetRightForwardNorm = 0.f;
+
+    auto RecordChannel = [](
+        FDirectionalArc& Arc,
+        EThreatTier Tier,
+        float Intensity,
+        double DistM,
+        float BiasNorm,
+        EThreatTier& BestTier,
+        double& BestDistM,
+        float& OutBiasNorm)
+    {
+        EscalateArc(Arc, Tier, Intensity);
+        const bool bHigherTier = static_cast<uint8>(Tier) > static_cast<uint8>(BestTier);
+        const bool bSameTierCloser = (Tier == BestTier) && (DistM < BestDistM);
+        if (bHigherTier || bSameTierCloser)
+        {
+            BestTier = Tier;
+            BestDistM = DistM;
+            OutBiasNorm = FMath::Clamp(BiasNorm, -1.f, 1.f);
+        }
+    };
+
     for (const FCarPoseInput& Rival : Rivals)
     {
         double ForwardM = 0.0, RightM = 0.0, RelYawRad = 0.0, ClosingMps = 0.0;
@@ -388,7 +818,7 @@ void UpdateState(
             bAnyInHoldEnvelope = true;
         }
 
-        // Only populate blips inside the circular radar display radius.
+        // Only populate blips inside the radar display radius.
         if (DistM > OuterRangeM)
         {
             continue;
@@ -418,7 +848,7 @@ void UpdateState(
             Tier = EThreatTier::Closing;
         }
 
-        // Smooth edge fade from 23.5 m to 26.0 m so blips glide softly onto the dial rim.
+        // Smooth edge fade from 23.5 m to 26.0 m so blips glide softly onto the dock edge.
         const float RimAlpha = (DistM <= OuterRangeM - 2.5)
             ? 1.f
             : FMath::Clamp(float((OuterRangeM - DistM) / 2.5), 0.f, 1.f);
@@ -436,7 +866,10 @@ void UpdateState(
         Blip.bSideBySide = bSideBySide;
         State.Blips.Add(Blip);
 
-        // Escalate independent GT7 directional arcs (Left, Right, Rear).
+        const float RearBiasNorm = FMath::Clamp(float(RightM / RearBeaconLateralSpanM), -1.f, 1.f);
+        const float FlankBiasNorm = FMath::Clamp(float(ForwardM / FlankLongitudinalSpanM), -1.f, 1.f);
+
+        // Escalate independent 3-way directional rails (Left, Right, Rear) across ALL 3 tiers.
         if (bSideBySide)
         {
             const float LatProx = FMath::Clamp(
@@ -444,34 +877,91 @@ void UpdateState(
                 0.68f, 1.f);
             if (RightM < 0.0)
             {
-                EscalateArc(State.LeftArc, EThreatTier::Danger, LatProx);
+                RecordChannel(State.LeftArc, EThreatTier::Danger, LatProx, DistM, FlankBiasNorm,
+                    BestLeftTier, BestLeftDistM, TargetLeftForwardNorm);
             }
             else
             {
-                EscalateArc(State.RightArc, EThreatTier::Danger, LatProx);
+                RecordChannel(State.RightArc, EThreatTier::Danger, LatProx, DistM, FlankBiasNorm,
+                    BestRightTier, BestRightDistM, TargetRightForwardNorm);
             }
-            // If rival is also tucked right into rear quarter while overlapping, subtly light Rear too.
+            // If rival is also tucked right into rear quarter while overlapping, light Rear too.
             if (ForwardM < -HalfLenSum * 0.55 && AbsLatM <= 3.0)
             {
-                EscalateArc(State.RearArc, EThreatTier::Danger, 0.78f);
+                RecordChannel(State.RearArc, EThreatTier::Danger, 0.78f, DistM, RearBiasNorm,
+                    BestRearTier, BestRearDistM, TargetRearRightNorm);
             }
         }
-        else if (bBehind && (Tier == EThreatTier::Danger || Tier == EThreatTier::Closing))
+        else if (bBehind)
         {
             const double LatRatio = AbsLatM / FMath::Max(1.0, AbsLongM);
-            const float RearProx = (Tier == EThreatTier::Danger)
-                ? 1.0f
-                : FMath::Clamp(1.f - float((DistM - 6.0) / 10.0), 0.52f, 0.92f);
+            if (Tier == EThreatTier::Danger || Tier == EThreatTier::Closing)
+            {
+                const float RearProx = (Tier == EThreatTier::Danger)
+                    ? 1.0f
+                    : FMath::Clamp(1.f - float((DistM - 6.0) / 10.0), 0.52f, 0.92f);
 
-            if (LatRatio <= 0.68)
-            {
-                EscalateArc(State.RearArc, Tier, RearProx);
+                if (LatRatio <= 0.68)
+                {
+                    RecordChannel(State.RearArc, Tier, RearProx, DistM, RearBiasNorm,
+                        BestRearTier, BestRearDistM, TargetRearRightNorm);
+                }
+                // Rear-quarter blind spot diving on either side lights the flank rail independently.
+                if (AbsLatM >= 1.8 && AbsLongM <= HalfLenSum + 4.5)
+                {
+                    if (RightM < 0.0)
+                    {
+                        RecordChannel(State.LeftArc, Tier, RearProx * 0.85f, DistM, FlankBiasNorm,
+                            BestLeftTier, BestLeftDistM, TargetLeftForwardNorm);
+                    }
+                    else
+                    {
+                        RecordChannel(State.RightArc, Tier, RearProx * 0.85f, DistM, FlankBiasNorm,
+                            BestRightTier, BestRightDistM, TargetRightForwardNorm);
+                    }
+                }
             }
-            // Rear-quarter blind spot diving on either side lights the flank arc independently.
-            if (AbsLatM >= 1.8 && AbsLongM <= HalfLenSum + 4.5)
+            else
             {
-                FDirectionalArc& Flank = (RightM < 0.0) ? State.LeftArc : State.RightArc;
-                EscalateArc(Flank, Tier, RearProx * 0.85f);
+                // Option A: subtle Approaching (10..26 m) output so players feel slipstream & flank traffic early.
+                const float ApproachInt = ComputeApproachingIntensity(DistM);
+                if (LatRatio <= 0.68)
+                {
+                    RecordChannel(State.RearArc, EThreatTier::Approaching, ApproachInt, DistM, RearBiasNorm,
+                        BestRearTier, BestRearDistM, TargetRearRightNorm);
+                }
+                if ((AbsLatM >= 2.2 && LatRatio >= 0.16 && AbsLatM <= DetectLateralMaxM) || (LatRatio > 0.68 && AbsLatM <= DetectLateralMaxM))
+                {
+                    if (RightM < 0.0)
+                    {
+                        RecordChannel(State.LeftArc, EThreatTier::Approaching, ApproachInt, DistM, FlankBiasNorm,
+                            BestLeftTier, BestLeftDistM, TargetLeftForwardNorm);
+                    }
+                    else
+                    {
+                        RecordChannel(State.RightArc, EThreatTier::Approaching, ApproachInt, DistM, FlankBiasNorm,
+                            BestRightTier, BestRightDistM, TargetRightForwardNorm);
+                    }
+                }
+            }
+        }
+        else if (ForwardM <= DetectFrontMaxM && AbsLatM >= 2.0 && AbsLatM <= DetectLateralMaxM)
+        {
+            // Front-left / front-right flank traffic (not dead-ahead in windshield) drives Left/Right rails.
+            const float FlankInt = (Tier == EThreatTier::Danger)
+                ? 0.88f
+                : ((Tier == EThreatTier::Closing)
+                    ? FMath::Clamp(1.f - float((DistM - 5.0) / 8.0), 0.55f, 0.88f)
+                    : ComputeApproachingIntensity(DistM));
+            if (RightM < 0.0)
+            {
+                RecordChannel(State.LeftArc, Tier, FlankInt, DistM, FlankBiasNorm,
+                    BestLeftTier, BestLeftDistM, TargetLeftForwardNorm);
+            }
+            else
+            {
+                RecordChannel(State.RightArc, Tier, FlankInt, DistM, FlankBiasNorm,
+                    BestRightTier, BestRightDistM, TargetRightForwardNorm);
             }
         }
     }
@@ -514,6 +1004,14 @@ void UpdateState(
     SmoothArc(State.RightArc, SafeDt);
     SmoothArc(State.RearArc, SafeDt);
 
+    UpdateChannelBias(State.ClosestRearRightNorm, State.bHasRearThreat,
+        BestRearTier != EThreatTier::None, TargetRearRightNorm, State.RearArc, SafeDt);
+    UpdateChannelBias(State.ClosestLeftForwardNorm, State.bHasLeftThreat,
+        BestLeftTier != EThreatTier::None, TargetLeftForwardNorm, State.LeftArc, SafeDt);
+    UpdateChannelBias(State.ClosestRightForwardNorm, State.bHasRightThreat,
+        BestRightTier != EThreatTier::None, TargetRightForwardNorm, State.RightArc, SafeDt);
+    State.ClosestRearDistM = (BestRearTier != EThreatTier::None) ? float(BestRearDistM) : OuterRangeM;
+
     // Sort blips back-to-front by threat tier so Red danger markers always paint crisply on top.
     State.Blips.Sort([](const FRivalBlip& A, const FRivalBlip& B)
     {
@@ -529,7 +1027,7 @@ void FPanel::DrawProximityRadar(const ATourDriver& Car, const ATourDriver* View)
 {
     if (!View) return;
 
-    const FTourHudRect Rect = TourRadar::ComputeRadarRect(
+    const FTourHudRect DockRect = TourRadar::ComputeRadarRect(
         Car.Settings.bHud,
         Car.Settings.bShowProximityRadar,
         Car.IsInMenu(),
@@ -537,101 +1035,20 @@ void FPanel::DrawProximityRadar(const ATourDriver& Car, const ATourDriver* View)
         Car.IsPauseMenuOpen(),
         Car.IsRaceResultsOpen(),
         Car.bInspect);
-    if (!Rect.bVisible) return;
+    if (!DockRect.bVisible) return;
 
     const TourRadar::FRuntimeState& Radar = Car.GetProximityRadar();
     if (!Radar.IsVisible()) return;
 
     const float Alpha = FMath::Clamp(Radar.Alpha, 0.f, 1.f);
-    constexpr float K = TourHudLayout::DesignToSlate;
-    const float Cx = TourRadar::CenterDesignX * K;
-    const float Cy = TourRadar::CenterDesignY * K;
-    const float DialR = TourRadar::DialRadiusDesign * K;
-    const float PxPerM = DialR / TourRadar::OuterRangeM;
 
-    // 1. Translucent dark GT7 circular glass dial backdrop + crisp outer bevel.
-    CircleFill(Cx, Cy, DialR + 1.8f * K, RGB(0x04060a, 0.50f * Alpha), 0);
-    CircleFill(Cx, Cy, DialR, RGB(0x0a0d14, 0.74f * Alpha), 1);
+    // 1. 3-Way Perimeter LED Alert Rails (Left, Right, Bottom Rear Sliding Beacon)
+    //    with 4 px pure-black #090909 isolation troughs preventing BrakeCue bleed.
+    TourRadar::DrawVerticalAlertRail(*this, /*bLeft=*/true,  Radar.LeftArc,  Radar.ClosestLeftForwardNorm,  Alpha);
+    TourRadar::DrawVerticalAlertRail(*this, /*bLeft=*/false, Radar.RightArc, Radar.ClosestRightForwardNorm, Alpha);
+    TourRadar::DrawRearAlertRail(*this, Radar.RearArc, Radar.ClosestRearRightNorm, Alpha);
 
-    // 2. Concentric range rings (8 m danger ring, 16 m mid ring, 26 m outer perimeter).
-    const float R8 = TourRadar::InnerRingM * PxPerM;
-    const float R16 = TourRadar::MidRingM * PxPerM;
-    const bool bDangerRingTint = Radar.HasDangerThreat();
-    const C InnerRingCol = bDangerRingTint
-        ? RGB(0xff3838, 0.56f * Alpha)
-        : RGB(0xffffff, 0.28f * Alpha);
-    CircleStroke(Cx, Cy, R8, InnerRingCol, (bDangerRingTint ? 1.35f : 1.0f) * K, 48, 2);
-    CircleStroke(Cx, Cy, R16, RGB(0xffffff, 0.18f * Alpha), 1.0f * K, 56, 2);
-    CircleStroke(Cx, Cy, DialR, RGB(0xffffff, 0.36f * Alpha), 1.5f * K, 64, 2);
-
-    // 3. Subtle hairline crosshairs (gapped around ego car) + crisp cardinal perimeter ticks.
-    const C CrossCol = RGB(0xffffff, 0.12f * Alpha);
-    const float EgoGapY = float(Radar.EgoLengthM) * PxPerM * 0.72f;
-    const float EgoGapX = float(Radar.EgoWidthM) * PxPerM * 0.90f;
-    Path({V(Cx, Cy - DialR + 4.f * K), V(Cx, Cy - EgoGapY)}, CrossCol, 1.0f * K, 2);
-    Path({V(Cx, Cy + EgoGapY), V(Cx, Cy + DialR - 4.f * K)}, CrossCol, 1.0f * K, 2);
-    Path({V(Cx - DialR + 4.f * K, Cy), V(Cx - EgoGapX, Cy)}, CrossCol, 1.0f * K, 2);
-    Path({V(Cx + EgoGapX, Cy), V(Cx + DialR - 4.f * K, Cy)}, CrossCol, 1.0f * K, 2);
-
-    // Cardinal tick marks at 3, 6, 9 o'clock + crisp North heading-up chevron at 12 o'clock.
-    const C TickCol = RGB(0xffffff, 0.42f * Alpha);
-    const float TickLen = 6.5f * K;
-    Path({V(Cx, Cy + DialR - TickLen), V(Cx, Cy + DialR)}, TickCol, 1.35f * K, 3);
-    Path({V(Cx - DialR, Cy), V(Cx - DialR + TickLen, Cy)}, TickCol, 1.35f * K, 3);
-    Path({V(Cx + DialR - TickLen, Cy), V(Cx + DialR, Cy)}, TickCol, 1.35f * K, 3);
-    const float NorthY = Cy - DialR;
-    Path({V(Cx - 5.0f * K, NorthY + 7.5f * K), V(Cx, NorthY + 2.0f * K), V(Cx + 5.0f * K, NorthY + 7.5f * K)},
-        RGB(0xf7f9fc, 0.72f * Alpha), 1.6f * K, 3);
-
-    // 4. Independent GT7 Directional Perimeter Threat Arcs (Left, Right, Rear).
-    //    Screen angle convention: 0 = East(+X), +90 = South(+Y/Rear), 180 = West(-X/Left), -90 = North(-Y/Front).
-    TourRadar::DrawDirectionalThreatArc(*this, Cx, Cy, DialR, K, 136.f, 224.f, Radar.LeftArc, Alpha);
-    TourRadar::DrawDirectionalThreatArc(*this, Cx, Cy, DialR, K, -44.f,  44.f, Radar.RightArc, Alpha);
-    TourRadar::DrawDirectionalThreatArc(*this, Cx, Cy, DialR, K,  50.f, 130.f, Radar.RearArc, Alpha);
-
-    // 5. Rival Car Silhouettes (true 2D car-local projection & relative yaw, GT7 color escalation).
-    //    1.16x crisp readability boost while preserving true aspect ratio & exact center-to-center coordinates.
-    constexpr float IconScale = 1.16f;
-    for (const TourRadar::FRivalBlip& Blip : Radar.Blips)
-    {
-        const float BlipAlpha = Alpha * Blip.RimAlpha;
-        if (BlipAlpha <= 0.01f) continue;
-
-        const float Bx = Cx + float(Blip.RightM) * PxPerM;
-        const float By = Cy - float(Blip.ForwardM) * PxPerM;
-        const float Bw = FMath::Max(7.5f * K, float(Blip.WidthM) * PxPerM * IconScale);
-        const float Bl = FMath::Max(16.5f * K, float(Blip.LengthM) * PxPerM * IconScale);
-
-        C BodyCol;
-        C HaloCol;
-        if (Blip.Tier == TourRadar::EThreatTier::Danger)
-        {
-            BodyCol = RGB(0xff2930, 0.98f * BlipAlpha);
-            HaloCol = RGB(0x280406, 0.92f * BlipAlpha);
-        }
-        else if (Blip.Tier == TourRadar::EThreatTier::Closing)
-        {
-            BodyCol = RGB(0xffa928, 0.97f * BlipAlpha);
-            HaloCol = RGB(0x241404, 0.90f * BlipAlpha);
-        }
-        else
-        {
-            BodyCol = RGB(0xe2e8f2, 0.94f * BlipAlpha);
-            HaloCol = RGB(0x0c1018, 0.88f * BlipAlpha);
-        }
-        const C CanopyCol = RGB(0x0d1018, 0.86f * BlipAlpha);
-
-        TourRadar::DrawGtCarSilhouette(*this, Bx, By, Bw, Bl,
-            float(Blip.RelativeYawRad), BodyCol, HaloCol, CanopyCol, /*bEgoCar=*/false, 6);
-    }
-
-    // 6. Ego Car Silhouette at exact center (nose-up, bright ice-white fill with crisp dark canopy).
-    const float EgoW = FMath::Max(8.0f * K, float(Radar.EgoWidthM) * PxPerM * IconScale);
-    const float EgoL = FMath::Max(17.5f * K, float(Radar.EgoLengthM) * PxPerM * IconScale);
-    const C EgoFill = RGB(0xf8faff, 0.99f * Alpha);
-    const C EgoHalo = RGB(0x070a10, 0.94f * Alpha);
-    const C EgoCanopy = RGB(0x101520, 0.88f * Alpha);
-    TourRadar::DrawGtCarSilhouette(*this, Cx, Cy, EgoW, EgoL,
-        0.f, EgoFill, EgoHalo, EgoCanopy, /*bEgoCar=*/true, 9);
+    // 2. Flush Auto-Show Right Micro-Radar Dock (112x152 @ 1448, 904), Alpha=0 when clear.
+    TourRadar::DrawMicroRadarDock(*this, Radar, Alpha);
 }
 } // namespace TourUI

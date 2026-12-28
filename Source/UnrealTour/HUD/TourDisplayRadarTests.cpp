@@ -52,6 +52,32 @@ namespace
                 && Y < Other.Y + Other.H && Y + H > Other.Y;
         }
     };
+
+    bool HasCjkChar(const FString& Text)
+    {
+        for (TCHAR Ch : Text)
+        {
+            const uint32 Code = static_cast<uint32>(Ch);
+            if ((Code >= 0x4E00 && Code <= 0x9FFF) || (Code >= 0x3400 && Code <= 0x4DBF)
+                || (Code >= 0x3000 && Code <= 0x303F) || (Code >= 0xFF00 && Code <= 0xFFEF))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool ColorMatchesHex(const FLinearColor& Actual, uint32 ExpectedHex, float ExpectedAlpha, float AlphaTol = 0.02f)
+    {
+        const FColor C = Actual.ToFColor(true);
+        const uint8 ExpR = uint8((ExpectedHex >> 16) & 0xFF);
+        const uint8 ExpG = uint8((ExpectedHex >> 8) & 0xFF);
+        const uint8 ExpB = uint8(ExpectedHex & 0xFF);
+        return FMath::Abs(int32(C.R) - int32(ExpR)) <= 1
+            && FMath::Abs(int32(C.G) - int32(ExpG)) <= 1
+            && FMath::Abs(int32(C.B) - int32(ExpB)) <= 1
+            && FMath::IsNearlyEqual(Actual.A, ExpectedAlpha, AlphaTol);
+    }
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayProximityRadarTest, "UnrealTour.HUD.ProximityRadar",
@@ -61,13 +87,12 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
     using namespace TourRadar;
 
     // -------------------------------------------------------------------------
-    // 1. Arbitrary Heading Car-Local Projection & Relative Yaw (0, 90, -135 deg)
+    // 1. Arbitrary Heading Car-Local Projection & Relative Yaw (0, 90, -135, 178 deg)
     // -------------------------------------------------------------------------
     const double TestHeadingsDeg[] = {0.0, 90.0, -135.0, 178.0};
     for (double HeadingDeg : TestHeadingsDeg)
     {
         const FCarPoseInput Focus = MakePoseDeg(120.0, -45.0, HeadingDeg, 50.0, 0.0);
-        // Rival 12.5 m behind, 3.2 m to the left, yawed +25 deg clockwise relative to Focus.
         const FCarPoseInput RivalL = MakeRelativeRival(Focus, -12.5, -3.2, 25.0);
         double FwdM = 0.0, RightM = 0.0, RelYawRad = 0.0, CloseMps = 0.0;
         ProjectRivalToEgoLocal(Focus, RivalL, FwdM, RightM, RelYawRad, CloseMps);
@@ -79,7 +104,6 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestTrue(*FString::Printf(TEXT("Heading %.0f deg: RelYaw == +25 deg"), HeadingDeg),
             FMath::IsNearlyEqual(FMath::RadiansToDegrees(RelYawRad), 25.0, 1.e-2));
 
-        // Rival 4.0 m ahead, 2.8 m to the right, yawed -30 deg counter-clockwise relative to Focus.
         const FCarPoseInput RivalR = MakeRelativeRival(Focus, 4.0, 2.8, -30.0);
         ProjectRivalToEgoLocal(Focus, RivalR, FwdM, RightM, RelYawRad, CloseMps);
         TestTrue(*FString::Printf(TEXT("Heading %.0f deg: ForwardM == +4.0"), HeadingDeg),
@@ -91,7 +115,7 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
     }
 
     // -------------------------------------------------------------------------
-    // 2. Out-of-Range Clean Air -> Completely Hidden (alpha == 0)
+    // 2. Out-of-Range Clean Air -> Completely Hidden (Alpha == 0, Micro-Dock Hidden)
     // -------------------------------------------------------------------------
     {
         FRuntimeState State;
@@ -109,10 +133,11 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestEqual(TEXT("Out-of-range LeftArc None"), State.LeftArc.DisplayTier, EThreatTier::None);
         TestEqual(TEXT("Out-of-range RightArc None"), State.RightArc.DisplayTier, EThreatTier::None);
         TestEqual(TEXT("Out-of-range RearArc None"), State.RearArc.DisplayTier, EThreatTier::None);
+        TestTrue(TEXT("Out-of-range resets ClosestRearRightNorm == 0"), FMath::IsNearlyZero(State.ClosestRearRightNorm, 1.e-5f));
     }
 
     // -------------------------------------------------------------------------
-    // 3. Rear Approach (18 m behind -> White / Approaching, visible, no warning arcs)
+    // 3. Option A Early Approaching Output (10..26 m) on Rear, Left, Right + Bias Norms
     // -------------------------------------------------------------------------
     {
         FRuntimeState State;
@@ -126,23 +151,75 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestTrue(TEXT("18 m behind engages radar"), State.bEngaged);
         TestTrue(TEXT("18 m behind fades to full alpha == 1 after 0.33 s"), FMath::IsNearlyEqual(State.Alpha, 1.f, 1.e-3f));
         TestEqual(TEXT("18 m behind produces 1 blip"), State.Blips.Num(), 1);
-        TestEqual(TEXT("18 m behind tier is Approaching (White)"), State.Blips[0].Tier, EThreatTier::Approaching);
-        TestEqual(TEXT("18 m behind keeps RearArc inactive"), State.RearArc.Tier, EThreatTier::None);
-        TestEqual(TEXT("18 m behind keeps LeftArc inactive"), State.LeftArc.Tier, EThreatTier::None);
-        TestEqual(TEXT("18 m behind keeps RightArc inactive"), State.RightArc.Tier, EThreatTier::None);
+        TestEqual(TEXT("18 m behind tier is Approaching"), State.Blips[0].Tier, EThreatTier::Approaching);
+        TestEqual(TEXT("18 m behind activates subtle RearArc Approaching (Electric Cyan)"), State.RearArc.DisplayTier, EThreatTier::Approaching);
+        TestTrue(TEXT("18 m behind RearArc TargetIntensity in [0.35, 0.55]"),
+            State.RearArc.TargetIntensity >= 0.35f && State.RearArc.TargetIntensity <= 0.55f);
+        TestTrue(TEXT("18 m behind RearArc SmoothedIntensity rises into subtle range"),
+            State.RearArc.SmoothedIntensity >= 0.30f && State.RearArc.SmoothedIntensity <= 0.56f);
+        TestEqual(TEXT("18 m centered behind keeps LeftArc inactive"), State.LeftArc.Tier, EThreatTier::None);
+        TestEqual(TEXT("18 m centered behind keeps RightArc inactive"), State.RightArc.Tier, EThreatTier::None);
+
+        // Front-left & rear-right Approaching flank traffic drive LeftArc/RightArc Approaching + vertical bias norms!
+        State.Reset();
+        const FCarPoseInput FrontLeft14 = MakeRelativeRival(Focus, +11.0, -7.0, 0.0);  // Dist ~13.04 m -> Approaching
+        const FCarPoseInput RearRight15 = MakeRelativeRival(Focus, -11.0, +9.0, 0.0);  // Dist ~14.21 m -> Approaching (LatRatio > 0.68 -> Right flank)
+        const TArray<FCarPoseInput> FlankRivals = {FrontLeft14, RearRight15};
+        for (int32 I = 0; I < 20; ++I)
+        {
+            UpdateState(State, 1.f / 60.f, true, Focus, FlankRivals);
+        }
+        TestEqual(TEXT("Front-left 13 m activates LeftArc Approaching"), State.LeftArc.DisplayTier, EThreatTier::Approaching);
+        TestTrue(TEXT("LeftArc Approaching intensity in [0.35, 0.55]"),
+            State.LeftArc.TargetIntensity >= 0.35f && State.LeftArc.TargetIntensity <= 0.55f);
+        TestTrue(TEXT("Front-left biases ClosestLeftForwardNorm > +0.5"), State.ClosestLeftForwardNorm > 0.5f);
+
+        TestEqual(TEXT("Rear-right 14 m activates RightArc Approaching"), State.RightArc.DisplayTier, EThreatTier::Approaching);
+        TestTrue(TEXT("RightArc Approaching intensity in [0.35, 0.55]"),
+            State.RightArc.TargetIntensity >= 0.35f && State.RightArc.TargetIntensity <= 0.55f);
+        TestTrue(TEXT("Rear-right biases ClosestRightForwardNorm < -0.5"), State.ClosestRightForwardNorm < -0.5f);
     }
 
     // -------------------------------------------------------------------------
-    // 4. Closing Rear (7 m behind -> Amber + Rear Amber Arc; and 5.5 m -> Red + Rear Red Arc)
+    // 4. Rear Sliding Beacon Mapping & Closing -> Danger Escalation
     // -------------------------------------------------------------------------
     {
         FRuntimeState State;
         const FCarPoseInput Focus = MakePoseDeg(0.0, 0.0, -135.0, -35.0, -35.0);
+
+        // Rear-right rival at (-12 m, +4 m) -> ClosestRearRightNorm == +0.5.
+        const FCarPoseInput RearRight = MakeRelativeRival(Focus, -12.0, +4.0, 0.0, 1.0);
+        UpdateState(State, 1.f / 60.f, true, Focus, TArray<FCarPoseInput>{RearRight});
+        TestTrue(TEXT("Rear-right (-12, +4) maps ClosestRearRightNorm to +0.5"),
+            FMath::IsNearlyEqual(State.ClosestRearRightNorm, 0.5f, 0.02f));
+        const float BeaconRightX = ComputeRearBeaconCenterDesignX(State.ClosestRearRightNorm, 52.f);
+        TestTrue(TEXT("Rear-right beacon X shifts right of 960 inside [640..1280]"),
+            BeaconRightX > 960.f + 100.f && BeaconRightX <= RearRailDesignX + RearRailDesignW - 52.f);
+
+        // Rear-left rival at (-12 m, -4 m) on fresh state -> ClosestRearRightNorm == -0.5.
+        State.Reset();
+        const FCarPoseInput RearLeft = MakeRelativeRival(Focus, -12.0, -4.0, 0.0, 1.0);
+        UpdateState(State, 1.f / 60.f, true, Focus, TArray<FCarPoseInput>{RearLeft});
+        TestTrue(TEXT("Rear-left (-12, -4) maps ClosestRearRightNorm to -0.5"),
+            FMath::IsNearlyEqual(State.ClosestRearRightNorm, -0.5f, 0.02f));
+        const float BeaconLeftX = ComputeRearBeaconCenterDesignX(State.ClosestRearRightNorm, 52.f);
+        TestTrue(TEXT("Rear-left beacon X shifts left of 960 inside [640..1280]"),
+            BeaconLeftX < 960.f - 100.f && BeaconLeftX >= RearRailDesignX + 52.f);
+
+        // Center & clamping bounds checks.
+        TestTrue(TEXT("Beacon center maps norm 0.0 -> 960.0"),
+            FMath::IsNearlyEqual(ComputeRearBeaconCenterDesignX(0.f, 52.f), 960.f, 1.e-3f));
+        TestTrue(TEXT("Beacon clamps norm -2.0 cleanly inside left edge"),
+            FMath::IsNearlyEqual(ComputeRearBeaconCenterDesignX(-2.f, 52.f), RearRailDesignX + 52.f, 1.e-3f));
+        TestTrue(TEXT("Beacon clamps norm +2.0 cleanly inside right edge"),
+            FMath::IsNearlyEqual(ComputeRearBeaconCenterDesignX(+2.f, 52.f), RearRailDesignX + RearRailDesignW - 52.f, 1.e-3f));
+
+        // Closing rear (7 m behind -> Amber + Rear Amber Rail) -> Danger (5.5 m -> Signal Red).
+        State.Reset();
         const FCarPoseInput Rear7 = MakeRelativeRival(Focus, -7.0, 0.2, 0.0, 2.0);
-        const TArray<FCarPoseInput> Rivals7 = {Rear7};
         for (int32 I = 0; I < 20; ++I)
         {
-            UpdateState(State, 1.f / 60.f, true, Focus, Rivals7);
+            UpdateState(State, 1.f / 60.f, true, Focus, TArray<FCarPoseInput>{Rear7});
         }
         TestTrue(TEXT("7 m behind radar visible"), State.IsVisible() && State.Alpha > 0.99f);
         TestEqual(TEXT("7 m behind tier is Closing (Amber)"), State.Blips[0].Tier, EThreatTier::Closing);
@@ -151,25 +228,22 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestEqual(TEXT("7 m behind LeftArc stays None"), State.LeftArc.DisplayTier, EThreatTier::None);
         TestEqual(TEXT("7 m behind RightArc stays None"), State.RightArc.DisplayTier, EThreatTier::None);
 
-        // Escalate to imminent bumper distance (5.5 m center-to-center = ~0.82 m bumper gap -> Red + Rear Red Arc).
         const FCarPoseInput Rear55 = MakeRelativeRival(Focus, -5.5, 0.0, 0.0, 3.0);
-        const TArray<FCarPoseInput> Rivals55 = {Rear55};
         for (int32 I = 0; I < 15; ++I)
         {
-            UpdateState(State, 1.f / 60.f, true, Focus, Rivals55);
+            UpdateState(State, 1.f / 60.f, true, Focus, TArray<FCarPoseInput>{Rear55});
         }
         TestEqual(TEXT("5.5 m behind escalates to Danger (Red)"), State.Blips[0].Tier, EThreatTier::Danger);
         TestEqual(TEXT("5.5 m behind escalates RearArc to Danger (Red)"), State.RearArc.DisplayTier, EThreatTier::Danger);
     }
 
     // -------------------------------------------------------------------------
-    // 5. Left, Right & 3-Wide Simultaneous Side-by-Side Overlap (Red + Independent Arcs)
+    // 5. Left, Right & 3-Wide Simultaneous Side-by-Side Overlap (Red + Independent Rails)
     // -------------------------------------------------------------------------
     {
         FRuntimeState State;
         const FCarPoseInput Focus = MakePoseDeg(10.0, 20.0, 0.0, 60.0, 0.0);
 
-        // Left side-by-side only.
         const FCarPoseInput LeftCar = MakeRelativeRival(Focus, -0.5, -3.1, 0.0);
         for (int32 I = 0; I < 20; ++I)
         {
@@ -180,7 +254,6 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestEqual(TEXT("Left side-by-side activates LeftArc Danger"), State.LeftArc.DisplayTier, EThreatTier::Danger);
         TestEqual(TEXT("Left side-by-side leaves RightArc None"), State.RightArc.DisplayTier, EThreatTier::None);
 
-        // Right side-by-side only (fresh state).
         State.Reset();
         const FCarPoseInput RightCar = MakeRelativeRival(Focus, 0.8, 3.4, 2.0);
         for (int32 I = 0; I < 20; ++I)
@@ -191,7 +264,6 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestEqual(TEXT("Right side-by-side activates RightArc Danger"), State.RightArc.DisplayTier, EThreatTier::Danger);
         TestEqual(TEXT("Right side-by-side leaves LeftArc None"), State.LeftArc.DisplayTier, EThreatTier::None);
 
-        // 3-wide: simultaneous Left AND Right side-by-side cars -> BOTH arcs independently Red!
         State.Reset();
         const TArray<FCarPoseInput> ThreeWide = {LeftCar, RightCar};
         for (int32 I = 0; I < 20; ++I)
@@ -217,16 +289,13 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         const FCarPoseInput InHysteresisBand = MakeRelativeRival(Focus, -27.2, 0.0, 0.0);
         const FCarPoseInput ClearOutside = MakeRelativeRival(Focus, -35.0, 0.0, 0.0);
 
-        // Step 0.09 s (halfway through 0.18 s fade-in): alpha should be mid-ramp (~0.5).
         UpdateState(State, 0.09f, true, Focus, TArray<FCarPoseInput>{JustInside});
         TestTrue(TEXT("Fade-in ramps smoothly (~0.5 at 0.09 s)"),
             State.bEngaged && State.Alpha > 0.35f && State.Alpha < 0.65f);
 
-        // Finish fade-in.
         UpdateState(State, 0.12f, true, Focus, TArray<FCarPoseInput>{JustInside});
         TestTrue(TEXT("Fade-in reaches 1.0 cleanly"), FMath::IsNearlyEqual(State.Alpha, 1.f, 1.e-4f));
 
-        // Hover at 27.2 m (outside 26 m entry, inside 28.5 m hysteresis hold): MUST stay engaged with alpha == 1.0!
         for (int32 I = 0; I < 60; ++I)
         {
             UpdateState(State, 1.f / 60.f, true, Focus, TArray<FCarPoseInput>{InHysteresisBand});
@@ -234,12 +303,10 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestTrue(TEXT("Spatial hysteresis holds radar steady at 27.2 m without flicker"),
             State.bEngaged && FMath::IsNearlyEqual(State.Alpha, 1.f, 1.e-4f));
 
-        // Move cleanly outside (35 m): holds during ReleaseHoldS (0.15 s), then fades smoothly over 0.55 s.
         UpdateState(State, 0.10f, true, Focus, TArray<FCarPoseInput>{ClearOutside});
         TestTrue(TEXT("Brief release hold preserves alpha == 1.0 at 0.10 s"),
             State.bEngaged && FMath::IsNearlyEqual(State.Alpha, 1.f, 1.e-4f));
 
-        // After hold expires + half fade-out (~0.35 s later), alpha is smoothly mid-fade.
         for (int32 I = 0; I < 20; ++I)
         {
             UpdateState(State, 0.018f, true, Focus, TArray<FCarPoseInput>{ClearOutside});
@@ -248,7 +315,6 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestTrue(TEXT("Fade-out is smoothly mid-transition (not instant pop)"),
             State.Alpha > 0.15f && State.Alpha < 0.85f);
 
-        // Complete fade-out to exact 0.0.
         for (int32 I = 0; I < 40; ++I)
         {
             UpdateState(State, 0.02f, true, Focus, TArray<FCarPoseInput>{ClearOutside});
@@ -258,12 +324,32 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
     }
 
     // -------------------------------------------------------------------------
-    // 7. Visibility Gating, Settings Bilingual Labels & Zero-Overlap Layout Proof
+    // 7. Option A Color Escalation Contract (Rear vs Left/Right Rails)
+    // -------------------------------------------------------------------------
+    {
+        TestTrue(TEXT("Rear Approaching == Electric Cyan #38BDF8"),
+            ColorMatchesHex(ResolveRearRailColor(EThreatTier::Approaching), 0x38BDF8, 1.0f));
+        TestTrue(TEXT("Rear Closing == Warm Amber #FFAD2E"),
+            ColorMatchesHex(ResolveRearRailColor(EThreatTier::Closing), 0xFFAD2E, 1.0f));
+        TestTrue(TEXT("Rear Danger == Signal Red #FF2430"),
+            ColorMatchesHex(ResolveRearRailColor(EThreatTier::Danger), 0xFF2430, 1.0f));
+
+        TestTrue(TEXT("Flank Approaching == Ice Blue #7DD3FC @ 45%"),
+            ColorMatchesHex(ResolveFlankRailColor(EThreatTier::Approaching), 0x7DD3FC, 0.45f));
+        TestTrue(TEXT("Flank Closing == Blind-Spot Amber #FF9F1C"),
+            ColorMatchesHex(ResolveFlankRailColor(EThreatTier::Closing), 0xFF9F1C, 1.0f));
+        TestTrue(TEXT("Flank Danger == Signal Red #FF2430"),
+            ColorMatchesHex(ResolveFlankRailColor(EThreatTier::Danger), 0xFF2430, 1.0f));
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Option A Visibility Gating, Exact Geometry, Zero-Overlap Proof & English-Only HUD
     // -------------------------------------------------------------------------
     {
         using namespace TourHudLayout;
+        const FOptionALayoutRects OptA = ComputeOptionALayoutRects(true, true, false, false, false, false, false);
         const FTourHudRect Radar = ComputeRadarRect(true, true, false, false, false, false, false);
-        TestTrue(TEXT("Radar visible in active race when enabled"), Radar.bVisible);
+        TestTrue(TEXT("Radar visible in active race when enabled"), Radar.bVisible && OptA.MicroDock.bVisible);
         TestFalse(TEXT("Radar hidden when HUD off"), ComputeRadarRect(false, true, false, false, false, false, false).bVisible);
         TestFalse(TEXT("Radar hidden when ProximityRadar setting off"), ComputeRadarRect(true, false, false, false, false, false, false).bVisible);
         TestFalse(TEXT("Radar hidden in Main Menu"), ComputeRadarRect(true, true, true, false, false, false, false).bVisible);
@@ -272,45 +358,119 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestFalse(TEXT("Radar hidden in Post-Race Results"), ComputeRadarRect(true, true, false, false, false, true, false).bVisible);
         TestFalse(TEXT("Radar hidden in Inspect mode"), ComputeRadarRect(true, true, false, false, false, false, true).bVisible);
 
-        // Pairwise zero-overlap verification against ALL simultaneously visible HUD panels.
+        // Exact 1920x1080 design-coordinate contract checks.
+        const FTourHudStripRect Strip = ComputeInstrumentStripRect(SafeFrameW, SafeFrameH, true, false, false, false);
+        TestTrue(TEXT("Left rail core exact design rect 488..496, 904..1056 (8x152)"),
+            FMath::IsNearlyEqual(OptA.LeftRailCore.X / DesignToSlate, 488.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.LeftRailCore.Y / DesignToSlate, 904.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.LeftRailCore.W / DesignToSlate, 8.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.LeftRailCore.H / DesignToSlate, 152.f, 1.e-3f));
+        TestTrue(TEXT("Left rail has exact 4 px trough before InstrumentCluster (x=500)"),
+            FMath::IsNearlyEqual((Strip.X - (OptA.LeftRailCore.X + OptA.LeftRailCore.W)) / DesignToSlate, 4.f, 1.e-3f));
+
+        TestTrue(TEXT("Right rail core exact design rect 1424..1432, 904..1056 (8x152)"),
+            FMath::IsNearlyEqual(OptA.RightRailCore.X / DesignToSlate, 1424.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.RightRailCore.Y / DesignToSlate, 904.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.RightRailCore.W / DesignToSlate, 8.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.RightRailCore.H / DesignToSlate, 152.f, 1.e-3f));
+        TestTrue(TEXT("Right rail has exact 4 px trough after InstrumentCluster (x=1420)"),
+            FMath::IsNearlyEqual((OptA.RightRailCore.X - (Strip.X + Strip.W)) / DesignToSlate, 4.f, 1.e-3f));
+
+        TestTrue(TEXT("Rear rail core exact design rect 640..1280, 1060..1068 (640x8)"),
+            FMath::IsNearlyEqual(OptA.RearRailCore.X / DesignToSlate, 640.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.RearRailCore.Y / DesignToSlate, 1060.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.RearRailCore.W / DesignToSlate, 640.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.RearRailCore.H / DesignToSlate, 8.f, 1.e-3f));
+        TestTrue(TEXT("Rear rail leaves exact 12 px bottom safety margin (1068..1080)"),
+            FMath::IsNearlyEqual(DesignRefH - ((OptA.RearRailCore.Y + OptA.RearRailCore.H) / DesignToSlate), 12.f, 1.e-3f));
+
+        TestTrue(TEXT("Micro-Radar dock exact design rect 1448..1560, 904..1056 (112x152 flush with strip)"),
+            FMath::IsNearlyEqual(OptA.MicroDock.X / DesignToSlate, 1448.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.MicroDock.Y / DesignToSlate, 904.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.MicroDock.W / DesignToSlate, 112.f, 1.e-3f)
+            && FMath::IsNearlyEqual(OptA.MicroDock.H / DesignToSlate, 152.f, 1.e-3f));
+
+        // Zero obstruction above y=904 across ALL Option A sub-rects.
+        const FRadarRect2F OptionARects[] = {
+            {TEXT("OptA.LeftRail"),  OptA.LeftRail.X,  OptA.LeftRail.Y,  OptA.LeftRail.W,  OptA.LeftRail.H},
+            {TEXT("OptA.RightRail"), OptA.RightRail.X, OptA.RightRail.Y, OptA.RightRail.W, OptA.RightRail.H},
+            {TEXT("OptA.RearRail"),  OptA.RearRail.X,  OptA.RearRail.Y,  OptA.RearRail.W,  OptA.RearRail.H},
+            {TEXT("OptA.MicroDock"), OptA.MicroDock.X, OptA.MicroDock.Y, OptA.MicroDock.W, OptA.MicroDock.H},
+        };
+        for (const FRadarRect2F& Sub : OptionARects)
+        {
+            TestTrue(*FString::Printf(TEXT("%s strictly inside 1600x900 safe frame"), Sub.Name),
+                Sub.X >= 0.f && Sub.Y >= 0.f && Sub.X + Sub.W <= SafeFrameW && Sub.Y + Sub.H <= SafeFrameH);
+            TestTrue(*FString::Printf(TEXT("%s has ZERO obstruction above y=904"), Sub.Name),
+                Sub.Y / DesignToSlate >= StripDesignY - 1.e-3f);
+        }
+
+        // Pairwise zero overlap among Option A's own sub-rects.
+        for (int32 I = 0; I < UE_ARRAY_COUNT(OptionARects); ++I)
+        {
+            for (int32 J = I + 1; J < UE_ARRAY_COUNT(OptionARects); ++J)
+            {
+                TestFalse(*FString::Printf(TEXT("Zero self-overlap: %s vs %s"), OptionARects[I].Name, OptionARects[J].Name),
+                    OptionARects[I].Intersects(OptionARects[J]));
+            }
+        }
+
+        // Pairwise zero-overlap verification against ALL simultaneously visible HUD panels
+        // including SpectateFocusBadge (nominal & max 540 px) and max-width TV CAM pill (x<=476).
         const FTourHudRect Order8 = ComputeOrderRect(true, true, 8, false, false, false);
         const FTourHudRect Footer8 = ComputeLeftFooterRect(true, true, 8, true, false, false, false);
         const FTourPerfOverlayRect PerfDet = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
             TourSettings::EPerfOverlayMode::Detailed, true, true, false, false, false, 8, true);
         const FTourStartLightsRect Lights = ComputeStartLightsRect(SafeFrameW, SafeFrameH,
             TourStart::ETourStartPhase::AllRedHold, false, false, false);
-        const FTourHudStripRect Strip = ComputeInstrumentStripRect(SafeFrameW, SafeFrameH, true, false, false, false);
-
-        const FRadarRect2F RadarBox{TEXT("ProximityRadar"), Radar.X, Radar.Y, Radar.W, Radar.H};
-        TestTrue(TEXT("Radar centered horizontally on 1600x900 safe frame"),
-            FMath::IsNearlyEqual(Radar.X + Radar.W * 0.5f, SafeFrameW * 0.5f, 1.e-3f));
-        TestTrue(TEXT("Radar stays strictly inside 1600x900 safe frame"),
-            Radar.X >= 0.f && Radar.Y >= 0.f && Radar.X + Radar.W <= SafeFrameW && Radar.Y + Radar.H <= SafeFrameH);
-        TestTrue(TEXT("Radar has >= 20 design px clearance above bottom instrument strip"),
-            (Strip.Y - (Radar.Y + Radar.H)) / DesignToSlate >= 19.9f);
+        const FTourHudRect SpecBadge = ComputeSpectateFocusBadgeRect(true, true, true, false, false, false, false);
+        // Max-width SpectateFocusBadge (540 px centered at x=960 -> 690..1230, y=862..896).
+        const FRadarRect2F SpecBadgeMax{
+            TEXT("SpectateFocusBadgeMax"),
+            (960.f - 270.f) * DesignToSlate, SpectateFocusDesignY * DesignToSlate,
+            540.f * DesignToSlate, SpectateFocusDesignH * DesignToSlate};
+        // Max-width TV CAM pill (x=32..476, y=1022..1056).
+        const FRadarRect2F TvCamPillMax{
+            TEXT("TvCamPillMax"),
+            LeftRailDesignX * DesignToSlate, (StripDesignY + StripDesignH - 34.f) * DesignToSlate,
+            444.f * DesignToSlate, 34.f * DesignToSlate};
 
         const FRadarRect2F OtherPanels[] = {
-            {TEXT("Order8"),      Order8.X, Order8.Y, Order8.W, Order8.H},
-            {TEXT("LeftFooter"),  Footer8.X, Footer8.Y, Footer8.W, Footer8.H},
-            {TEXT("PerfDet"),     PerfDet.X, PerfDet.Y, PerfDet.W, PerfDet.H},
-            {TEXT("StartLights"), Lights.X, Lights.Y, Lights.W, Lights.H},
-            {TEXT("AlertSlot"),   AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH},
-            {TEXT("Timing"),      TimingX, TimingY, TimingW, TimingH},
-            {TEXT("Minimap"),     MinimapX, MinimapY, MinimapW, MinimapH},
-            {TEXT("BottomStrip"), Strip.X, Strip.Y, Strip.W, Strip.H},
+            {TEXT("StandingsTower"),    Order8.X, Order8.Y, Order8.W, Order8.H},
+            {TEXT("LeftFooter"),        Footer8.X, Footer8.Y, Footer8.W, Footer8.H},
+            {TEXT("PerfDet"),           PerfDet.X, PerfDet.Y, PerfDet.W, PerfDet.H},
+            {TEXT("StartLights"),       Lights.X, Lights.Y, Lights.W, Lights.H},
+            {TEXT("AlertSlot"),         AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH},
+            {TEXT("Timing"),            TimingX, TimingY, TimingW, TimingH},
+            {TEXT("Minimap"),           MinimapX, MinimapY, MinimapW, MinimapH},
+            {TEXT("InstrumentCluster"), Strip.X, Strip.Y, Strip.W, Strip.H},
+            {TEXT("SpectateFocusBadge"),SpecBadge.X, SpecBadge.Y, SpecBadge.W, SpecBadge.H},
+            SpecBadgeMax,
+            TvCamPillMax,
         };
-        for (const FRadarRect2F& Panel : OtherPanels)
+        for (const FRadarRect2F& Sub : OptionARects)
         {
-            TestFalse(*FString::Printf(TEXT("Zero overlap: ProximityRadar vs %s"), Panel.Name),
-                RadarBox.Intersects(Panel));
+            for (const FRadarRect2F& Panel : OtherPanels)
+            {
+                TestFalse(*FString::Printf(TEXT("Zero overlap: %s vs %s"), Sub.Name, Panel.Name),
+                    Sub.Intersects(Panel));
+            }
         }
 
-        // Bilingual EN / zh-CN Settings label verification.
+        // Strictly English-only in-race Micro-Dock label check (ZERO CJK even under zh-CN)
+        // + Bilingual Settings label verification.
         const ETourLanguage SavedLang = TourLoc::GetLanguage();
         TourLoc::SetLanguage(ETourLanguage::English);
+        TestEqual(TEXT("In-race Micro-Dock header is PROX (EN)"), FString(DockHeaderLabel), FString(TEXT("PROX")));
+        TestFalse(TEXT("In-race Micro-Dock header has zero CJK (EN)"), HasCjkChar(DockHeaderLabel));
+        TestFalse(TEXT("In-race Micro-Dock range has zero CJK (EN)"), HasCjkChar(DockRangeLabel));
         TestEqual(TEXT("English Settings label"), FString(TourSettings::OptionLabel(TourSettings::ESettingId::ProximityRadar)),
             FString(TEXT("Proximity Radar")));
+
         TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+        TestEqual(TEXT("In-race Micro-Dock header stays PROX under zh-CN"), FString(DockHeaderLabel), FString(TEXT("PROX")));
+        TestFalse(TEXT("In-race Micro-Dock header has zero CJK under zh-CN"), HasCjkChar(DockHeaderLabel));
+        TestFalse(TEXT("In-race Micro-Dock range has zero CJK under zh-CN"), HasCjkChar(DockRangeLabel));
         TestEqual(TEXT("Simplified Chinese Settings label"), FString(TourSettings::OptionLabel(TourSettings::ESettingId::ProximityRadar)),
             FString(TEXT("\u8FD1\u8F66\u96F7\u8FBE")));
         TourLoc::SetLanguage(SavedLang);

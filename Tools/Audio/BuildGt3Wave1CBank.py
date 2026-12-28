@@ -184,14 +184,15 @@ def build_amg_v8_bank(report: list[str]) -> None:
     #   e63   [30.40..31.80] f4=319 Hz (4785 RPM, exact 239/279/319/359/638 Hz!)
     #   e63   [26.20..27.10] f4=361 Hz (5415 RPM)
     #   e63   [24.00..25.00] f4=493 Hz (7395 RPM, exact 457/493/531/567/986 Hz!)
+    # Six distinct native-RPM real Cross-Plane V8 windows (ZERO single-clip reuse!)
     on_specs = [
         # (rpm, wav, t0, t1, src_f4, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz, shelf_db)
         (1250.0, blks,  61.80, 63.00, 141.0, 2.08, -15.4, 1.80, 0.20, 0.13, 0.34,  680.0, 0.0),
-        (2400.0, e63,   27.60, 29.40, 288.0, 2.00, -14.6, 2.15, 0.28, 0.15, 0.38, 1250.0, 0.0),
+        (2400.0, amggt, 72.00, 74.00, 178.0, 2.00, -14.6, 2.15, 0.28, 0.15, 0.38, 1250.0, 0.0),
         (3600.0, e63,   27.60, 29.40, 288.0, 1.96, -14.1, 2.45, 0.34, 0.16, 0.42, 1950.0, 0.5),
         (4900.0, e63,   30.40, 31.80, 319.0, 1.92, -13.7, 2.75, 0.38, 0.16, 0.44, 2850.0, 1.0),
         (6100.0, e63,   26.20, 27.10, 361.0, 1.88, -13.5, 2.95, 0.42, 0.17, 0.46, 3700.0, 1.5),
-        (7300.0, amggt, 51.80, 52.80, 304.0, 1.86, -13.3, 3.25, 0.48, 0.17, 0.50, 4800.0, 2.2),
+        (7300.0, e63,   24.00, 25.00, 493.0, 1.86, -13.3, 3.25, 0.48, 0.17, 0.50, 4800.0, 2.2),
     ]
     for rpm, wav, t0, t1, src_f4, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz, shelf_db in on_specs:
         rev = min(max((rpm - 1250.0) / 6050.0, 0.0), 1.0)
@@ -278,48 +279,55 @@ def build_amg_v8_bank(report: list[str]) -> None:
     build_gearbox_sample("gt3_v8amg_gearbox_whine.wav", 780.0, 42.0, 510.0, 1950.0, 1.2, rng, report)
 
     # 3-variant real-recording-driven AMG UpshiftBark, DownshiftBlip, ExhaustPop
+    # Deep V8 cannon bark character (pitchless broadband chest punch + crisp mid-high exhaust bark!)
     up_clips = [
-        (amggt, 32.75, 33.20, 1.00, 0.29),
-        (amggt, 33.92, 34.38, 0.95, 0.31),
-        (blks,  47.90, 48.35, 1.04, 0.32),
+        (amggt, 32.75, 33.20, 1.00, 0.145),
+        (amggt, 33.92, 34.38, 0.95, 0.155),
+        (blks,  47.90, 48.35, 1.04, 0.162),
     ]
     dn_clips = [
-        (amggt, 11.78, 12.24, 1.00, 0.33),
-        (amggt, 43.95, 44.42, 0.95, 0.35),
-        (blks,  15.48, 15.96, 1.05, 0.36),
+        (amggt, 11.78, 12.24, 1.00, 0.155),
+        (amggt, 43.95, 44.42, 0.95, 0.165),
+        (blks,  47.85, 48.30, 1.05, 0.172),
     ]
     pop_clips = [
-        (amggt, 37.92, 38.30, 1.00, 0.27, 0.068, 0.56),
-        (amggt, 65.86, 66.24, 0.94, 0.29, 0.082, 0.64),
-        (amggt, 87.02, 87.42, 1.05, 0.31, 0.095, 0.72),
+        (blks,  47.90, 48.28, 1.00, 0.155, 0.046, 0.44),
+        (amggt, 65.86, 66.24, 0.94, 0.170, 0.056, 0.48),
+        (amggt, 87.02, 87.42, 1.05, 0.185, 0.064, 0.52),
     ]
     for v_idx, suf in enumerate(["", "_02", "_03"]):
         vrng = np.random.default_rng(62080 + v_idx * 173)
         w, a, b, pr, dur = up_clips[v_idx]
         up = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=65.0, body_bp_hi=2800.0,
-            env_attack_s=0.0018, env_decay_s=0.064, sub_punch_hz=120.0 + 10.0 * v_idx,
-            sub_punch_decay_s=0.026, sub_punch_mix=0.62, crack_lo=320.0, crack_hi=2600.0,
-            crack_decay_s=0.020, crack_mix=0.45, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=75.0, body_bp_hi=3800.0,
+            env_attack_s=0.0012, env_decay_s=0.028, sub_punch_hz=95.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.0090, sub_punch_mix=0.62, crack_lo=1100.0, crack_hi=5200.0,
+            crack_decay_s=0.016, crack_mix=0.68, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            mech_clack_mix=0.26, mech_clack_lo=1500.0, mech_clack_hi=4800.0,
+            mech_clack_decay_s=0.0050, body_mix=0.66, body_tilt_hz=1400.0, body_tilt_db=2.0,
         )
         write_sample(f"gt3_v8amg_upshift_bark{suf}.wav", up, False, report)
 
         w, a, b, pr, dur = dn_clips[v_idx]
         dn = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=55.0, body_bp_hi=2600.0,
-            env_attack_s=0.015, env_decay_s=0.125, sub_punch_hz=104.0 + 8.0 * v_idx,
-            sub_punch_decay_s=0.026, sub_punch_mix=0.40, crack_lo=220.0, crack_hi=2100.0,
-            crack_decay_s=0.052, crack_mix=0.22, rng=vrng, rms_db=-13.4, peak_db=-1.6,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=70.0, body_bp_hi=3600.0,
+            env_attack_s=0.0040, env_decay_s=0.028, sub_punch_hz=90.0 + 9.0 * v_idx,
+            sub_punch_decay_s=0.0085, sub_punch_mix=0.42, crack_lo=1100.0, crack_hi=5000.0,
+            crack_decay_s=0.022, crack_mix=0.62, rng=vrng, rms_db=-13.4, peak_db=-1.6,
+            mech_clack_mix=0.26, mech_clack_lo=1400.0, mech_clack_hi=4600.0,
+            mech_clack_decay_s=0.0052, body_mix=0.62, body_tilt_hz=1500.0, body_tilt_db=2.5,
         )
         write_sample(f"gt3_v8amg_downshift_blip{suf}.wav", dn, False, report)
 
         w, a, b, pr, dur, dd, dm = pop_clips[v_idx]
         pop = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=58.0, body_bp_hi=3200.0,
-            env_attack_s=0.0014, env_decay_s=0.042, sub_punch_hz=88.0 + 9.0 * v_idx,
-            sub_punch_decay_s=0.036, sub_punch_mix=0.68, crack_lo=750.0, crack_hi=3400.0,
-            crack_decay_s=0.012, crack_mix=0.48, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=65.0, body_bp_hi=3600.0,
+            env_attack_s=0.0010, env_decay_s=0.024, sub_punch_hz=85.0 + 8.0 * v_idx,
+            sub_punch_decay_s=0.0095, sub_punch_mix=0.68, crack_lo=1000.0, crack_hi=4600.0,
+            crack_decay_s=0.011, crack_mix=0.64, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
             rms_db=-13.6, peak_db=-1.6,
+            mech_clack_mix=0.20, mech_clack_lo=1400.0, mech_clack_hi=4400.0,
+            mech_clack_decay_s=0.0045, body_mix=0.58, body_tilt_hz=1200.0, body_tilt_db=1.5,
         )
         write_sample(f"gt3_v8amg_exhaust_pop{suf}.wav", pop, False, report)
 
@@ -342,14 +350,15 @@ def build_bmw_turbo_i6_bank(report: list[str]) -> None:
     #   m4 [47.80..49.20] f3=224 Hz (4480 RPM, 224/456/666 Hz!)
     #   m3 [75.50..76.50] f3=302 Hz (6040 RPM, 153/298/454/607 Hz!)
     #   m4 [ 7.00.. 7.80] f3=366 Hz (7320 RPM, 366/551/738 Hz!)
+    # Six distinct native-RPM real Twin-Turbo Inline-6 windows (max pitch shift 1.07x — ZERO 2.54x reuse!)
     on_specs = [
         # (rpm, wav, t0, t1, src_f3, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz, shelf_db)
         (1300.0, m3, 70.80, 72.00,  63.0, 2.04, -15.4, 1.80, 0.20, 0.14, 0.34,  760.0, 0.0),
         (2400.0, m3, 73.20, 74.20, 140.0, 1.98, -14.6, 2.10, 0.26, 0.15, 0.38, 1300.0, 0.0),
-        (3600.0, m3, 48.00, 48.90, 187.0, 1.94, -14.1, 2.40, 0.32, 0.16, 0.40, 1950.0, 0.3),
-        (4800.0, m3, 73.20, 74.20, 140.0, 1.90, -13.7, 2.65, 0.38, 0.17, 0.42, 3000.0, 1.0),
-        (6000.0, m3, 73.20, 74.20, 140.0, 1.88, -13.5, 2.95, 0.44, 0.18, 0.44, 4200.0, 1.8),
-        (7100.0, m3, 73.20, 74.20, 140.0, 1.86, -13.3, 3.20, 0.48, 0.18, 0.46, 5600.0, 2.6),
+        (3600.0, m3, 48.00, 48.90, 187.0, 1.94, -14.1, 2.40, 0.32, 0.16, 0.40, 1650.0, 0.0),
+        (4800.0, m4, 47.80, 49.20, 224.0, 1.90, -13.7, 2.65, 0.38, 0.17, 0.42, 2800.0, 0.8),
+        (6000.0, m3, 75.50, 76.50, 302.0, 1.88, -13.5, 2.95, 0.44, 0.18, 0.44, 4800.0, 2.8),
+        (7100.0, m4,  7.00,  7.80, 366.0, 1.86, -13.3, 3.20, 0.48, 0.18, 0.46, 5600.0, 2.6),
     ]
     for rpm, wav, t0, t1, src_f3, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz, shelf_db in on_specs:
         rev = min(max((rpm - 1300.0) / 5800.0, 0.0), 1.0)
@@ -372,6 +381,7 @@ def build_bmw_turbo_i6_bank(report: list[str]) -> None:
             turb_tilt=-0.30, hp_hz=max(46.0, f3 * 0.72), lp_hz=lp_hz,
             rng=rng, is_off=False, stereo_delay_samples=6, breath_depth=0.25,
             shelf_hz=1500.0, shelf_db=shelf_db,
+            suppress_orders=[(4.0, 2.2, -5.5), (5.0, 2.2, -5.5)],
         )
         write_sample(
             f"gt3_turboi6_on_{int(rpm)}.wav", normalize_and_master(out, rms_db, -2.1),
@@ -431,22 +441,23 @@ def build_bmw_turbo_i6_bank(report: list[str]) -> None:
     build_turbo_spool_sample("gt3_turboi6_turbo_spool.wav", 3050.0, 48.0, 1700.0, 5600.0, rng, report)
 
     # 3-variant real-recording-driven BMW M4 WastegateFlutter, UpshiftBark, DownshiftBlip, ExhaustPop
+    # Turbine-damped crisp cut character (pitchless broadband punch + damped mid-high turbo snap!)
     m4_flutter_rates = [14.6, 15.3, 16.0]
     flutter_clips = [(m4, 40.12, 40.62), (m3, 63.05, 63.55), (m4, 19.05, 19.55)]
     up_clips = [
-        (m4, 9.72, 10.16, 1.00, 0.27),
-        (m3, 36.56, 37.00, 0.96, 0.29),
-        (m3, 51.88, 52.32, 1.05, 0.30),
+        (m4, 48.50, 48.95, 1.00, 0.132),
+        (m3, 36.56, 37.00, 0.96, 0.140),
+        (m3, 51.88, 52.32, 1.05, 0.146),
     ]
     dn_clips = [
-        (m4, 18.38, 18.84, 1.00, 0.30),
-        (m4, 19.98, 20.44, 0.95, 0.32),
-        (m3, 21.24, 21.70, 1.06, 0.33),
+        (m4, 18.38, 18.84, 1.00, 0.148),
+        (m4, 19.98, 20.44, 0.95, 0.158),
+        (m3, 51.70, 52.16, 1.06, 0.165),
     ]
     pop_clips = [
-        (m3, 63.08, 63.44, 1.00, 0.23, 0.0, 0.0),
-        (m3, 63.74, 64.12, 0.95, 0.25, 0.048, 0.45),
-        (m3, 47.26, 47.66, 1.06, 0.27, 0.062, 0.52),
+        (m3, 63.08, 63.44, 1.00, 0.130, 0.0, 0.0),
+        (m3, 63.74, 64.12, 0.95, 0.145, 0.036, 0.38),
+        (m3, 47.26, 47.66, 1.06, 0.158, 0.046, 0.42),
     ]
     for v_idx, suf in enumerate(["", "_02", "_03"]):
         vrng = np.random.default_rng(30060 + v_idx * 191)
@@ -460,29 +471,35 @@ def build_bmw_turbo_i6_bank(report: list[str]) -> None:
 
         w, a, b, pr, dur = up_clips[v_idx]
         up = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=110.0, body_bp_hi=4800.0,
-            env_attack_s=0.0016, env_decay_s=0.058, sub_punch_hz=154.0 + 12.0 * v_idx,
-            sub_punch_decay_s=0.020, sub_punch_mix=0.52, crack_lo=1100.0, crack_hi=5200.0,
-            crack_decay_s=0.018, crack_mix=0.48, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=120.0, body_bp_hi=4800.0,
+            env_attack_s=0.0011, env_decay_s=0.024, sub_punch_hz=115.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.0080, sub_punch_mix=0.44, crack_lo=1500.0, crack_hi=5800.0,
+            crack_decay_s=0.015, crack_mix=0.78, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            mech_clack_mix=0.34, mech_clack_lo=1700.0, mech_clack_hi=5400.0,
+            mech_clack_decay_s=0.0048, body_mix=0.58, body_tilt_hz=2200.0, body_tilt_db=3.2,
         )
         write_sample(f"gt3_turboi6_upshift_bark{suf}.wav", up, False, report)
 
         w, a, b, pr, dur = dn_clips[v_idx]
         dn = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=85.0, body_bp_hi=4500.0,
-            env_attack_s=0.014, env_decay_s=0.112, sub_punch_hz=134.0 + 10.0 * v_idx,
-            sub_punch_decay_s=0.020, sub_punch_mix=0.34, crack_lo=850.0, crack_hi=4200.0,
-            crack_decay_s=0.048, crack_mix=0.24, rng=vrng, rms_db=-13.4, peak_db=-1.6,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=110.0, body_bp_hi=4800.0,
+            env_attack_s=0.0032, env_decay_s=0.022, sub_punch_hz=110.0 + 8.0 * v_idx,
+            sub_punch_decay_s=0.0080, sub_punch_mix=0.30, crack_lo=1500.0, crack_hi=5600.0,
+            crack_decay_s=0.019, crack_mix=0.68, rng=vrng, rms_db=-13.4, peak_db=-1.6,
+            mech_clack_mix=0.30, mech_clack_lo=1600.0, mech_clack_hi=5200.0,
+            mech_clack_decay_s=0.0050, body_mix=0.64, body_tilt_hz=2200.0, body_tilt_db=3.0,
         )
         write_sample(f"gt3_turboi6_downshift_blip{suf}.wav", dn, False, report)
 
         w, a, b, pr, dur, dd, dm = pop_clips[v_idx]
         pop = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=100.0, body_bp_hi=4800.0,
-            env_attack_s=0.0012, env_decay_s=0.028, sub_punch_hz=118.0 + 10.0 * v_idx,
-            sub_punch_decay_s=0.022, sub_punch_mix=0.54, crack_lo=1100.0, crack_hi=4800.0,
-            crack_decay_s=0.010, crack_mix=0.62, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=105.0, body_bp_hi=4800.0,
+            env_attack_s=0.0009, env_decay_s=0.018, sub_punch_hz=105.0 + 8.0 * v_idx,
+            sub_punch_decay_s=0.0085, sub_punch_mix=0.46, crack_lo=1400.0, crack_hi=5600.0,
+            crack_decay_s=0.010, crack_mix=0.74, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
             rms_db=-13.6, peak_db=-1.6,
+            mech_clack_mix=0.24, mech_clack_lo=1500.0, mech_clack_hi=5000.0,
+            mech_clack_decay_s=0.0044, body_mix=0.52, body_tilt_hz=2000.0, body_tilt_db=2.5,
         )
         write_sample(f"gt3_turboi6_exhaust_pop{suf}.wav", pop, False, report)
 
@@ -504,14 +521,15 @@ def build_mclaren_flatplane_v8_bank(report: list[str]) -> None:
     #   nov [103.50..107.50] f4=339 Hz (5085 RPM, exact 339/676 Hz!)
     #   nov [49.20..50.20] f4=410 Hz (6150 RPM, exact 410/813/1211 Hz!)
     #   nov [70.90..73.80] f4=436 Hz (6540 RPM, exact 436/873 Hz!)
+    # Six distinct native-RPM real Flat-Plane V8 windows (ZERO single-clip reuse!)
     on_specs = [
         # (rpm, wav, t0, t1, src_f4, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz, shelf_db)
-        (1400.0, fi,   49.50,  52.00, 132.0, 2.04, -15.4, 1.85, 0.20, 0.14, 0.34,  780.0, 0.0),
-        (2700.0, nov, 116.00, 118.20, 141.0, 1.98, -14.5, 2.10, 0.24, 0.15, 0.36, 1280.0, 0.0),
-        (4100.0, nov,  39.20,  42.50, 288.0, 1.94, -14.0, 2.45, 0.34, 0.16, 0.42, 2400.0, 0.8),
-        (5500.0, nov,  39.20,  42.50, 288.0, 1.90, -13.6, 2.75, 0.40, 0.16, 0.45, 3600.0, 1.4),
-        (6900.0, nov,  70.90,  73.80, 436.0, 1.88, -13.4, 3.05, 0.46, 0.17, 0.48, 5000.0, 2.2),
-        (8100.0, nov,  49.20,  50.20, 410.0, 1.86, -13.2, 3.30, 0.50, 0.18, 0.50, 6600.0, 3.0),
+        (1400.0, fi,    49.50,  52.00, 132.0, 2.04, -13.6, 1.85, 0.20, 0.14, 0.34,  780.0, 0.0),
+        (2700.0, nov,  116.00, 118.20, 141.0, 1.98, -14.5, 2.10, 0.24, 0.15, 0.36, 1280.0, 0.0),
+        (4100.0, nov,   39.20,  42.50, 288.0, 1.94, -14.0, 2.45, 0.34, 0.16, 0.42, 2400.0, 0.8),
+        (5500.0, nov,  103.50, 107.50, 339.0, 1.90, -13.6, 2.75, 0.40, 0.16, 0.45, 3600.0, 1.4),
+        (6900.0, nov,   70.90,  73.80, 436.0, 1.88, -13.4, 3.05, 0.46, 0.17, 0.48, 5000.0, 2.2),
+        (8100.0, nov,   49.20,  50.20, 410.0, 1.86, -13.2, 3.30, 0.50, 0.18, 0.50, 6600.0, 3.0),
     ]
     for rpm, wav, t0, t1, src_f4, dur, rms_db, sat_drive, sat_mix, harm_mix, turb_mix, lp_hz, shelf_db in on_specs:
         rev = min(max((rpm - 1400.0) / 6700.0, 0.0), 1.0)
@@ -534,6 +552,7 @@ def build_mclaren_flatplane_v8_bank(report: list[str]) -> None:
             turb_tilt=-0.30, hp_hz=max(78.0, f4 * 0.80), lp_hz=lp_hz,
             rng=rng, is_off=False, stereo_delay_samples=8, breath_depth=0.25,
             shelf_hz=1800.0, shelf_db=shelf_db,
+            suppress_orders=[(3.0, 2.2, -5.5), (5.0, 2.2, -5.5)],
         )
         write_sample(
             f"gt3_turbov8_on_{int(rpm)}.wav", normalize_and_master(out, rms_db, -2.0),
@@ -593,22 +612,23 @@ def build_mclaren_flatplane_v8_bank(report: list[str]) -> None:
     build_turbo_spool_sample("gt3_turbov8_turbo_spool.wav", 3850.0, 64.0, 2300.0, 6800.0, rng, report)
 
     # 3-variant real-recording-driven McLaren 720S WastegateFlutter, UpshiftBark, DownshiftBlip, ExhaustPop
+    # Tight high-pitched flat-plane cut character (fast top-exit snap + crisp metallic clack!)
     mac_flutter_rates = [21.2, 22.4, 23.6]
     flutter_clips = [(fi, 47.62, 48.06), (nov, 26.10, 26.54), (nov, 78.88, 79.34)]
     up_clips = [
-        (fi,  37.36, 37.78, 1.00, 0.25),
-        (nov, 19.20, 19.62, 0.96, 0.27),
-        (nov, 24.16, 24.60, 1.05, 0.28),
+        (fi,  37.36, 37.78, 1.00, 0.120),
+        (nov, 19.20, 19.62, 0.96, 0.128),
+        (nov, 24.16, 24.60, 1.05, 0.134),
     ]
     dn_clips = [
-        (fi,  15.50, 15.96, 1.00, 0.29),
-        (fi,  30.50, 30.96, 0.95, 0.31),
-        (nov, 65.64, 66.10, 1.06, 0.32),
+        (fi,  15.50, 15.96, 1.00, 0.140),
+        (fi,  30.50, 30.96, 0.95, 0.150),
+        (nov, 65.64, 66.10, 1.06, 0.156),
     ]
     pop_clips = [
-        (fi,  16.80, 17.16, 1.00, 0.21, 0.0, 0.0),
-        (fi,  42.94, 43.30, 0.96, 0.23, 0.042, 0.50),
-        (nov, 16.66, 17.04, 1.06, 0.25, 0.054, 0.48),
+        (fi,  16.80, 17.16, 1.00, 0.120, 0.0, 0.0),
+        (fi,  42.94, 43.30, 0.96, 0.138, 0.034, 0.42),
+        (nov, 16.66, 17.04, 1.06, 0.150, 0.044, 0.40),
     ]
     for v_idx, suf in enumerate(["", "_02", "_03"]):
         vrng = np.random.default_rng(72080 + v_idx * 197)
@@ -622,29 +642,35 @@ def build_mclaren_flatplane_v8_bank(report: list[str]) -> None:
 
         w, a, b, pr, dur = up_clips[v_idx]
         up = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=160.0, body_bp_hi=6500.0,
-            env_attack_s=0.0014, env_decay_s=0.054, sub_punch_hz=188.0 + 14.0 * v_idx,
-            sub_punch_decay_s=0.016, sub_punch_mix=0.44, crack_lo=1650.0, crack_hi=6800.0,
-            crack_decay_s=0.014, crack_mix=0.58, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=240.0, body_bp_hi=6400.0,
+            env_attack_s=0.0009, env_decay_s=0.019, sub_punch_hz=145.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.0065, sub_punch_mix=0.30, crack_lo=2350.0, crack_hi=5800.0,
+            crack_decay_s=0.014, crack_mix=0.94, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            mech_clack_mix=0.46, mech_clack_lo=2450.0, mech_clack_hi=5800.0,
+            mech_clack_decay_s=0.0044, body_mix=0.64, body_tilt_hz=3200.0, body_tilt_db=4.4,
         )
         write_sample(f"gt3_turbov8_upshift_bark{suf}.wav", up, False, report)
 
         w, a, b, pr, dur = dn_clips[v_idx]
         dn = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=120.0, body_bp_hi=6200.0,
-            env_attack_s=0.013, env_decay_s=0.105, sub_punch_hz=158.0 + 12.0 * v_idx,
-            sub_punch_decay_s=0.018, sub_punch_mix=0.30, crack_lo=1300.0, crack_hi=6000.0,
-            crack_decay_s=0.042, crack_mix=0.26, rng=vrng, rms_db=-13.3, peak_db=-1.6,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=190.0, body_bp_hi=7200.0,
+            env_attack_s=0.0032, env_decay_s=0.025, sub_punch_hz=132.0 + 9.0 * v_idx,
+            sub_punch_decay_s=0.0070, sub_punch_mix=0.26, crack_lo=2100.0, crack_hi=7800.0,
+            crack_decay_s=0.018, crack_mix=0.56, rng=vrng, rms_db=-13.3, peak_db=-1.6,
+            mech_clack_mix=0.32, mech_clack_lo=2200.0, mech_clack_hi=7200.0,
+            mech_clack_decay_s=0.0046, body_mix=0.82, body_tilt_hz=2800.0, body_tilt_db=3.2,
         )
         write_sample(f"gt3_turbov8_downshift_blip{suf}.wav", dn, False, report)
 
         w, a, b, pr, dur, dd, dm = pop_clips[v_idx]
         pop = build_real_transient_oneshot(
-            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=140.0, body_bp_hi=6600.0,
-            env_attack_s=0.0010, env_decay_s=0.024, sub_punch_hz=145.0 + 14.0 * v_idx,
-            sub_punch_decay_s=0.018, sub_punch_mix=0.46, crack_lo=1600.0, crack_hi=6600.0,
-            crack_decay_s=0.008, crack_mix=0.72, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
+            slice_wav(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=180.0, body_bp_hi=7200.0,
+            env_attack_s=0.0008, env_decay_s=0.016, sub_punch_hz=128.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.0070, sub_punch_mix=0.40, crack_lo=2000.0, crack_hi=8000.0,
+            crack_decay_s=0.0085, crack_mix=0.70, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
             rms_db=-13.5, peak_db=-1.6,
+            mech_clack_mix=0.26, mech_clack_lo=2100.0, mech_clack_hi=7200.0,
+            mech_clack_decay_s=0.0040, body_mix=0.74, body_tilt_hz=2800.0, body_tilt_db=3.0,
         )
         write_sample(f"gt3_turbov8_exhaust_pop{suf}.wav", pop, False, report)
 

@@ -13,6 +13,7 @@ Provides:
 
 from __future__ import annotations
 
+from fractions import Fraction
 import math
 import subprocess
 import urllib.request
@@ -20,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy.io import wavfile
-from scipy.signal import butter, filtfilt, sosfiltfilt
+from scipy.signal import butter, filtfilt, resample_poly, sosfiltfilt
 
 SR = 48000
 ROOT = Path(__file__).resolve().parents[2]
@@ -161,16 +162,21 @@ def high_shelf_circular(x: np.ndarray, hz: float, gain_db: float) -> np.ndarray:
 
 
 def resample_pitch(x: np.ndarray, ratio: float) -> np.ndarray:
-    """Resample so pitch changes by `ratio` (>1 = higher pitch, shorter)."""
+    """Anti-aliased polyphase pitch resampling so pitch changes by `ratio` (>1 = higher pitch, shorter)."""
     if abs(ratio - 1.0) < 1e-4:
         return x.copy()
     n_in = len(x)
     n_out = max(32, int(round(n_in / ratio)))
-    pos = np.linspace(0.0, n_in - 1.0, n_out)
+    # Polyphase rational resampling avoids linear-interpolation HF imaging / pitch-stretch grit.
+    frac = Fraction(1.0 / ratio).limit_denominator(192)
+    y = resample_poly(x, frac.numerator, frac.denominator, axis=0)
+    if len(y) == n_out:
+        return y
+    pos = np.linspace(0.0, len(y) - 1.0, n_out)
     idx = np.floor(pos).astype(np.int64)
-    frac = pos - idx
-    idx1 = np.minimum(idx + 1, n_in - 1)
-    return x[idx] * (1.0 - frac[:, None]) + x[idx1] * frac[:, None]
+    f = pos - idx
+    idx1 = np.minimum(idx + 1, len(y) - 1)
+    return y[idx] * (1.0 - f[:, None]) + y[idx1] * f[:, None]
 
 
 def periodic_noise(n: int, rng: np.random.Generator, lo_hz: float, hi_hz: float, tilt: float = 0.0) -> np.ndarray:
@@ -345,6 +351,7 @@ def enhance_real_engine_loop(
     breath_depth: float = 0.24,
     shelf_hz: float = 2200.0,
     shelf_db: float = 0.0,
+    suppress_orders: list[tuple[float, float, float]] | None = None,
 ) -> np.ndarray:
     """Organic Wave 2 real-recording close-mic enhancement with STRICT harm_mix <= 0.18 cap.
 
@@ -385,6 +392,14 @@ def enhance_real_engine_loop(
     env_lp = circular_lowpass(env_raw[:, None], 22.0, order=2)[:, 0]
     env_norm = env_lp / (float(np.mean(env_lp)) + 1e-9)
     env_mod = np.clip(0.55 + 0.45 * env_norm, 0.35, 1.75)
+
+    # Optional gentle suppression (capped <= +/-6.5 dB) of non-engine-order room/mic resonances
+    # so native-RPM real recordings stay faithful to true cylinder firing orders without pitch-stretch reuse.
+    if suppress_orders:
+        for s_order, s_q, s_db in suppress_orders:
+            f_sup = s_order * 2.0 * f_half_q
+            if 45.0 <= f_sup <= min(lp_hz * 0.95, 7500.0):
+                base = peaking_eq(base, f_sup, max(s_q, 1.2), max(-6.5, min(6.5, s_db)), circular=True)
 
     # 2) Recording-driven asymmetric header saturation (purely derived from the real car waveform!)
     core_bp = circular_bandpass(base, max(45.0, f_prim * 0.45), min(lp_hz * 0.92, 6800.0), order=2)
@@ -446,7 +461,8 @@ def enhance_real_engine_loop(
     breath_env = np.clip(1.0 + (breath_depth * 0.72) * breath_n, 0.68, 1.38)
     out = out * breath_env[:, None]
 
-    # Subtle macro shelf if requested (no narrow sliding cavity peaks!)
+    # Subtle macro shelf if requested (strictly capped <= +/-6.5 dB for gentle cavity balance!)
+    shelf_db = max(-6.5, min(6.5, shelf_db))
     if abs(shelf_db) > 0.1:
         out = high_shelf_circular(out, shelf_hz, shelf_db)
 
@@ -569,70 +585,118 @@ def build_real_transient_oneshot(
     doublet_mix: float = 0.0,
     rms_db: float = -13.2,
     peak_db: float = -1.6,
+    mech_clack_mix: float = 0.34,
+    mech_clack_lo: float = 1900.0,
+    mech_clack_hi: float = 6800.0,
+    mech_clack_decay_s: float = 0.0048,
+    body_mix: float = 0.68,
+    body_tilt_hz: float = 1600.0,
+    body_tilt_db: float = 2.5,
 ) -> np.ndarray:
-    """Build an authentic real-recording-driven transient one-shot (shift bark / blip / pop).
+    """Build a crisp, pitchless mechanical + exhaust-crack transient one-shot (shift bark / blip / pop).
 
-    Uses a pitched/windowed real CC-BY car recording transient as the dominant acoustic skeleton,
-    layered with tight physical dog-ring/combustion sub-punch and real-envelope-coupled crackle,
-    eliminating sterile synthetic click/pop artifacts!
+    Wave 2 Redesign (Item 423 / Gate G3):
+      - ZERO downward pitch-sweeping sine oscillators (eliminates rubber-band 'boing / twang').
+      - Pitchless broadband mechanical dog-ring impact (wideband damped low-impact burst, tau <= 9 ms)
+        paired with an ultra-short metallic pneumatic/dog-ring clack (4-6 ms).
+      - Tightly windowed real CC-BY recording transient skeleton (no 150-250 ms fixed-pitch drone tail)
+        fused with an explosive wideband exhaust re-light / gas-detonation crack.
     """
     n = int(round(dur_s * SR))
     t = np.arange(n) / SR
     pitched = resample_pitch(real_clip, pitch_ratio)
-    # Find loudest transient onset inside the real clip and center/align cleanly
+    # Find loudest transient onset inside the real clip and align cleanly to t=0
     mono = pitched.mean(axis=1)
-    hop = 128
+    hop = 96
     if len(mono) > n + hop * 4:
-        rms_win = np.array([float(np.sqrt(np.mean(mono[i : i + 512] ** 2))) for i in range(0, len(mono) - n, hop)])
+        win_len = min(384, n // 2)
+        rms_win = np.array([
+            float(np.sqrt(np.mean(mono[i : i + win_len] ** 2)))
+            for i in range(0, len(mono) - n, hop)
+        ])
         best_i = int(np.argmax(rms_win)) * hop
-        best_i = max(0, best_i - int(0.003 * SR))
+        best_i = max(0, best_i - int(0.0015 * SR))
         skel = pitched[best_i : best_i + n].copy()
     else:
         skel = np.zeros((n, 2), dtype=np.float64)
         m = min(n, len(pitched))
         skel[:m] = pitched[:m]
         if m < n and m > 64:
-            # Smoothly pad tail from reversed damped slice if clip was slightly shorter
             rem = n - m
             tail_src = pitched[max(0, m - rem) : m][::-1]
-            skel[m : m + len(tail_src)] = tail_src * np.linspace(0.6, 0.0, len(tail_src))[:, None]
+            skel[m : m + len(tail_src)] = tail_src * np.linspace(0.5, 0.0, len(tail_src))[:, None]
 
     skel = bandpass(skel, body_bp_lo, body_bp_hi, order=2)
+    # Gentle de-mud / presence lift (capped <= +/-6.5 dB) so the real exhaust skeleton stays lively & open
+    tilt_db = max(-6.5, min(6.5, body_tilt_db))
+    if abs(tilt_db) > 0.1 and body_tilt_hz < body_bp_hi * 0.85:
+        skel = peaking_eq(skel, body_tilt_hz, 0.85, tilt_db, circular=False)
     skel /= float(np.sqrt(np.mean(skel**2))) + 1e-9
-    env_body = (1.0 - np.exp(-t / max(env_attack_s, 0.0008))) * np.exp(-t / max(env_decay_s, 0.012))
-    real_layer = skel * env_body[:, None]
+    env_body = (1.0 - np.exp(-t / max(env_attack_s, 0.0005))) * np.exp(-t / max(env_decay_s, 0.008))
+    real_layer = skel * (env_body * body_mix)[:, None]
 
-    # Tight physical dog-ring / pressure-wave sub-punch
-    punch = np.zeros((n, 2), dtype=np.float64)
+    # 1) Pitchless broadband mechanical dog-ring / pressure-wave impact (ZERO sine sweep!)
+    # Wideband (>1.6 octave) damped noise impulse -> crisp mechanical thud with zero tonal boing.
+    mech_thud = np.zeros((n, 2), dtype=np.float64)
     if sub_punch_mix > 0.01 and sub_punch_hz > 25.0:
-        f_sub = sub_punch_hz * (1.0 + 0.45 * np.exp(-t / max(sub_punch_decay_s * 0.65, 0.006)))
-        ph = 2.0 * math.pi * np.cumsum(f_sub) / SR
-        p_sig = np.sin(ph) + 0.25 * np.sin(2.0 * ph + 0.3)
-        p_env = (1.0 - np.exp(-t / 0.0014)) * np.exp(-t / max(sub_punch_decay_s, 0.008))
-        punch = np.stack([p_sig, p_sig], axis=1) * (p_env * sub_punch_mix)[:, None]
+        thud_lo = max(52.0, sub_punch_hz * 0.52)
+        thud_hi = min(460.0, max(sub_punch_hz * 1.95, thud_lo * 2.8))
+        tn = rng.standard_normal((n, 2))
+        tm = 0.5 * (tn[:, 0] + tn[:, 1])
+        ts = 0.5 * (tn[:, 0] - tn[:, 1])
+        tn_coh = np.stack([tm + 0.25 * ts, tm - 0.25 * ts], axis=1)
+        t_bp = bandpass(tn_coh, thud_lo, thud_hi, order=2)
+        t_bp = np.tanh(t_bp * 1.35)
+        t_bp /= float(np.sqrt(np.mean(t_bp**2))) + 1e-9
+        thud_tau = min(max(sub_punch_decay_s, 0.004), 0.0095)
+        t_env = (1.0 - np.exp(-t / 0.0006)) * np.exp(-t / thud_tau)
+        mech_thud = t_bp * (t_env * sub_punch_mix)[:, None]
 
-    # Natural acoustic crack / gas-snap burst
+    # 2) Ultra-short metallic pneumatic actuator / dog-ring clack (4-6 ms pitchless transient bite)
+    mech_clack = np.zeros((n, 2), dtype=np.float64)
+    if mech_clack_mix > 0.01:
+        kn = rng.standard_normal((n, 2))
+        km = 0.5 * (kn[:, 0] + kn[:, 1])
+        ks = 0.5 * (kn[:, 0] - kn[:, 1])
+        kn_coh = np.stack([km + 0.42 * ks, km - 0.42 * ks], axis=1)
+        k_bp = bandpass(kn_coh, mech_clack_lo, min(mech_clack_hi, SR * 0.44), order=2)
+        k_bp = np.tanh(k_bp * 1.50)
+        k_bp /= float(np.sqrt(np.mean(k_bp**2))) + 1e-9
+        k_env = (1.0 - np.exp(-t / 0.00035)) * np.exp(-t / max(mech_clack_decay_s, 0.0025))
+        mech_clack = k_bp * (k_env * mech_clack_mix)[:, None]
+
+    # 3) Crisp wideband exhaust re-light / gas-snap crack (high-frequency explosive texture)
     crack = np.zeros((n, 2), dtype=np.float64)
     if crack_mix > 0.01:
         cn = rng.standard_normal((n, 2))
-        c_bp = bandpass(cn, crack_lo, crack_hi, order=2)
+        cm = 0.5 * (cn[:, 0] + cn[:, 1])
+        cs = 0.5 * (cn[:, 0] - cn[:, 1])
+        cn_coh = np.stack([cm + 0.52 * cs, cm - 0.52 * cs], axis=1)
+        c_bp = bandpass(cn_coh, crack_lo, min(crack_hi, SR * 0.44), order=2)
+        # Soft transient waveshaping gives authentic combustion snap rather than flat hiss
+        c_bp = np.tanh(c_bp * 1.65)
         c_bp /= float(np.sqrt(np.mean(c_bp**2))) + 1e-9
-        c_env = (1.0 - np.exp(-t / 0.0009)) * np.exp(-t / max(crack_decay_s, 0.005))
+        c_env = (1.0 - np.exp(-t / 0.0005)) * np.exp(-t / max(crack_decay_s, 0.004))
         crack = c_bp * (c_env * crack_mix)[:, None]
 
-    out = real_layer * 0.92 + punch + crack
+    out = real_layer + mech_thud + mech_clack + crack
 
-    # Optional natural secondary overrun crackle/doublet echo from the real recording
-    if doublet_delay_s > 0.015 and doublet_mix > 0.01:
+    # Optional crisp secondary exhaust crackle/doublet echo
+    if doublet_delay_s > 0.012 and doublet_mix > 0.01:
         d_samp = int(round(doublet_delay_s * SR))
         if d_samp < n - 128:
+            echo_src = (real_layer * 0.72 + crack * 0.65)
             echo = np.zeros((n, 2), dtype=np.float64)
-            echo[d_samp:] = real_layer[: n - d_samp] * doublet_mix
+            echo[d_samp:] = echo_src[: n - d_samp] * doublet_mix
             out = out + echo
 
-    out = highpass(out, max(38.0, body_bp_lo * 0.75), order=2)
-    out = apply_oneshot_fades(out, head_ms=1.1, tail_ms=26.0)
-    return normalize_and_master(out, rms_db, peak_db)
+    out = highpass(out, max(42.0, body_bp_lo * 0.72), order=2)
+    # Clean anti-ultrasonic lowpass removes >5.8 kHz waveshaping fuzz & prevents excessive sample-to-sample slew
+    # while preserving full 2.5-5.5 kHz mechanical/exhaust crack clarity.
+    out = lowpass(out, min(max(body_bp_hi, crack_hi), 5800.0), order=2)
+    tail_fade_ms = min(18.0, max(8.0, dur_s * 1000.0 * 0.14))
+    out = apply_oneshot_fades(out, head_ms=1.0, tail_ms=tail_fade_ms)
+    return normalize_and_master(out, rms_db, min(peak_db, -1.5))
 
 
 def build_real_wastegate_flutter(

@@ -447,50 +447,57 @@ def build_gt3_v10_bank(auto_wav: np.ndarray, fi_wav: np.ndarray, report: list[st
     gb = peaking_eq(gb, 2800.0, 1.4, 2.0, circular=True)
     write_sample("gt3_gearbox_whine.wav", normalize_and_master(gb, -15.0, -2.5), True, report)
 
-    # --- REAL-RECORDING-DRIVEN 3-VARIANT TRANSIENTS (UpshiftBark, DownshiftBlip, ExhaustPop) ---
+    # --- REAL-RECORDING-DRIVEN 3-VARIANT TRANSIENTS (Wave 2 Redesign: Pitchless Mechanical Snap + Crisp V10 Crack) ---
+    # High-RPM metallic V10 bursts (59.0-62.8s in huracan_auto have 13-17% >2.5 kHz real exhaust crackle!)
     up_clips = [
-        (auto_wav, 5.02, 5.42, 1.00, 0.27),
-        (auto_wav, 7.35, 7.75, 0.96, 0.29),
-        (fi_wav, 242.45, 242.85, 1.05, 0.30),
+        (auto_wav, 59.00, 59.45, 1.00, 0.130),
+        (auto_wav, 60.40, 60.85, 0.96, 0.138),
+        (auto_wav, 62.30, 62.75, 1.05, 0.144),
     ]
     dn_clips = [
-        (auto_wav, 6.14, 6.56, 1.00, 0.31),
-        (auto_wav, 8.78, 9.20, 0.95, 0.33),
-        (fi_wav, 248.45, 248.88, 1.06, 0.34),
+        (auto_wav, 59.05, 59.50, 1.02, 0.145),
+        (auto_wav, 60.45, 60.90, 0.95, 0.155),
+        (auto_wav, 62.35, 62.80, 1.06, 0.162),
     ]
     pop_clips = [
-        (auto_wav, 5.10, 5.32, 1.00, 0.15, 0.0, 0.0),
-        (fi_wav, 263.80, 264.04, 1.08, 0.16, 0.014, 0.22),
-        (fi_wav, 399.10, 399.34, 0.94, 0.17, 0.016, 0.25),
+        (auto_wav, 59.10, 59.40, 1.00, 0.115, 0.0, 0.0),
+        (auto_wav, 60.50, 60.80, 1.08, 0.125, 0.018, 0.24),
+        (auto_wav, 62.40, 62.70, 0.94, 0.132, 0.022, 0.26),
     ]
     suffixes = ["", "_02", "_03"]
     for v_idx, suf in enumerate(suffixes):
         vrng = np.random.default_rng(10200 + v_idx * 151)
         w, a, b, pr, dur = up_clips[v_idx]
         up = build_real_transient_oneshot(
-            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=130.0, body_bp_hi=6200.0,
-            env_attack_s=0.0018, env_decay_s=0.068, sub_punch_hz=172.0 + 14.0 * v_idx,
-            sub_punch_decay_s=0.020, sub_punch_mix=0.45, crack_lo=1200.0, crack_hi=5800.0,
-            crack_decay_s=0.015, crack_mix=0.52, rng=vrng, rms_db=-13.0, peak_db=-1.6,
+            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=260.0, body_bp_hi=3900.0,
+            env_attack_s=0.0018, env_decay_s=0.018, sub_punch_hz=135.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.0070, sub_punch_mix=0.34, crack_lo=2400.0, crack_hi=3850.0,
+            crack_decay_s=0.015, crack_mix=0.62, rng=vrng, rms_db=-14.2, peak_db=-4.0,
+            mech_clack_mix=0.28, mech_clack_lo=2300.0, mech_clack_hi=3800.0,
+            mech_clack_decay_s=0.0052, body_mix=0.80, body_tilt_hz=2850.0, body_tilt_db=3.6,
         )
         write_wave2_sample(f"gt3_upshift_bark{suf}.wav", up, False, report)
 
         w, a, b, pr, dur = dn_clips[v_idx]
         dn = build_real_transient_oneshot(
-            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=95.0, body_bp_hi=6400.0,
-            env_attack_s=0.014, env_decay_s=0.115, sub_punch_hz=132.0 + 10.0 * v_idx,
-            sub_punch_decay_s=0.022, sub_punch_mix=0.30, crack_lo=1500.0, crack_hi=5600.0,
-            crack_decay_s=0.055, crack_mix=0.22, rng=vrng, rms_db=-13.4, peak_db=-1.6,
+            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=220.0, body_bp_hi=5800.0,
+            env_attack_s=0.0032, env_decay_s=0.022, sub_punch_hz=120.0 + 9.0 * v_idx,
+            sub_punch_decay_s=0.0075, sub_punch_mix=0.26, crack_lo=2100.0, crack_hi=5800.0,
+            crack_decay_s=0.019, crack_mix=0.56, rng=vrng, rms_db=-13.2, peak_db=-1.6,
+            mech_clack_mix=0.32, mech_clack_lo=2000.0, mech_clack_hi=5600.0,
+            mech_clack_decay_s=0.0048, body_mix=0.84, body_tilt_hz=2800.0, body_tilt_db=3.4,
         )
         write_wave2_sample(f"gt3_downshift_blip{suf}.wav", dn, False, report)
 
         w, a, b, pr, dur, dd, dm = pop_clips[v_idx]
         pop = build_real_transient_oneshot(
-            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=110.0, body_bp_hi=5800.0,
-            env_attack_s=0.0010, env_decay_s=0.015, sub_punch_hz=118.0 + 12.0 * v_idx,
-            sub_punch_decay_s=0.014, sub_punch_mix=0.48, crack_lo=1300.0, crack_hi=6200.0,
-            crack_decay_s=0.007, crack_mix=0.72, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
-            rms_db=-14.4, peak_db=-1.8,
+            sl(w, a, b), dur_s=dur, pitch_ratio=pr, body_bp_lo=180.0, body_bp_hi=4600.0,
+            env_attack_s=0.0009, env_decay_s=0.015, sub_punch_hz=110.0 + 10.0 * v_idx,
+            sub_punch_decay_s=0.0070, sub_punch_mix=0.46, crack_lo=1900.0, crack_hi=4600.0,
+            crack_decay_s=0.009, crack_mix=0.68, rng=vrng, doublet_delay_s=dd, doublet_mix=dm,
+            rms_db=-14.2, peak_db=-2.2,
+            mech_clack_mix=0.24, mech_clack_lo=2000.0, mech_clack_hi=4400.0,
+            mech_clack_decay_s=0.0042, body_mix=0.76, body_tilt_hz=2700.0, body_tilt_db=3.0,
         )
         write_wave2_sample(f"gt3_exhaust_pop{suf}.wav", pop, False, report)
 

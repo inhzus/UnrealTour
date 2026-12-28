@@ -23,7 +23,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-// Bot Item 310 (Wave B — physics team): Unified 6 Cars x 3 Circuits Matrix Audit
+// Bot Item 310 (Wave B — physics team): Unified 6 Cars x 4 Circuits Matrix Audit (+MonzaGP, Item 404)
 // & Wave B P2 Hardening Regression Suite (P2-1 through P2-11 + all Wave A/B invariants).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourPhysics6x3MatrixAuditTest, "UnrealTour.Physics.Matrix6x3Audit",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -54,10 +54,11 @@ bool FTourPhysics6x3MatrixAuditTest::RunTest(const FString&)
         ETourVehicleId::McLaren720SGt3,
     };
 
-    const TourTrackRegistry::ETourCircuitId AllCircuits[3] = {
+    const TourTrackRegistry::ETourCircuitId AllCircuits[4] = {
         TourTrackRegistry::ETourCircuitId::SilverstoneGP,
         TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
         TourTrackRegistry::ETourCircuitId::SuzukaGP,
+        TourTrackRegistry::ETourCircuitId::MonzaGP,
     };
 
     auto MakeStaticBody = [](const FVehicleEntry& Entry, const TourUltra::FVehicleProfile& Prof,
@@ -589,7 +590,7 @@ bool FTourPhysics6x3MatrixAuditTest::RunTest(const FString&)
     }
 
     // =========================================================================
-    // 12. Unified 6 Cars x 3 Circuits Matrix Audit (All Wave A + Wave B Invariants)
+    // 12. Unified 6 Cars x 4 Circuits Matrix Audit (All Wave A + Wave B Invariants)
     // =========================================================================
     {
         // 12a. Cross-car invariants across all 6 vehicles.
@@ -663,7 +664,7 @@ bool FTourPhysics6x3MatrixAuditTest::RunTest(const FString&)
             }
         }
 
-        // 12b. Full 6 Cars x 3 Circuits (18-cell) 3D route + 960 Hz solver matrix!
+        // 12b. Full 6 Cars x 4 Circuits (24-cell) 3D route + 960 Hz solver matrix!
         int32 CellsPassed = 0;
         for (const TourTrackRegistry::ETourCircuitId CircuitId : AllCircuits)
         {
@@ -726,8 +727,8 @@ bool FTourPhysics6x3MatrixAuditTest::RunTest(const FString&)
                 if (bCellOk) ++CellsPassed;
             }
         }
-        Print(FString::Printf(TEXT("6x3 matrix verified: %d/18 (Car x Circuit) cells PASS"), CellsPassed));
-        TestEqual(TEXT("All 18/18 (6 Cars x 3 Circuits) matrix cells passed"), CellsPassed, 18);
+        Print(FString::Printf(TEXT("6x4 matrix verified: %d/24 (Car x Circuit) cells PASS"), CellsPassed));
+        TestEqual(TEXT("All 24/24 (6 Cars x 4 Circuits) matrix cells passed"), CellsPassed, 24);
 
         // 12c. Suzuka crossover candidate headroom (>300 tris) & bridge shoulder != Grass.
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzSurvey =

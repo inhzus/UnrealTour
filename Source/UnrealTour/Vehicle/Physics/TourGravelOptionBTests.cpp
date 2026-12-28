@@ -10,6 +10,7 @@
 #include "../../TourRacingDriver.h"
 #include "../../TourRoute.h"
 #include "../../Track/CircuitVerge.h"
+#include "../../Track/MonzaCircuitBuilder.h"
 #include "../../Track/SpaCircuitBuilder.h"
 #include "../../Track/SuzukaCircuitBuilder.h"
 #include "../../Track/TourGroundSurfaceGrid.h"
@@ -248,7 +249,7 @@ bool FTourGravelOptionBPhysicsTest::RunTest(const FString&)
     }
 
     // -------------------------------------------------------------------------
-    // 2. Real GroundSurfaceGrid & FTourTiles Classification (Silverstone & Spa)
+    // 2. Real GroundSurfaceGrid & FTourTiles Classification (Silverstone, Spa, Suzuka & Monza)
     // -------------------------------------------------------------------------
     {
         // 2a. Synthetic grid + FTourTiles footprint test across all 5 surfaces.
@@ -409,6 +410,62 @@ bool FTourGravelOptionBPhysicsTest::RunTest(const FString&)
             (UnderpassFlags & TourCircuit::FSuzukaGroundMask::FlagGravel) == 0u);
         TestTrue(TEXT("Suzuka ClassifyTrackSurface accurately emits Gravel(4), PavedRunoff(5), and Grass(3)"),
             bSuzGravelHit && bSuzPavedHit && bSuzGrassHit);
+
+        // 2e. Real Monza GP FMonzaGroundMask -> FGroundSurfaceGrid 5-surface verification
+        //     (including Sopraelevata overhead viaduct isolation: Serraglio road stays FlagRoad
+        //      with zero FlagStructure & zero FlagGravel bleed!).
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TourCircuit::FMonzaBuildGeometry MonzaGeo;
+        TourCircuit::FMonzaGroundMask MonzaMask;
+        TourCircuit::FMonzaTerrainEvaluator MonzaTerrain;
+        TourCircuit::BuildMonzaGeometry(*MonzaSurvey, MonzaGeo, &MonzaMask, &MonzaTerrain, false);
+        const TSharedRef<TourCircuit::FGroundSurfaceGrid> MonzaGrid =
+            TourCircuit::FGroundSurfaceGrid::BuildFromRawFlags(
+                MonzaMask.MinX, MonzaMask.MinY, TourCircuit::FMonzaGroundMask::CellCm,
+                MonzaMask.NX, MonzaMask.NY, MonzaMask.Flags,
+                TourCircuit::FMonzaGroundMask::FlagPaved, TourCircuit::FMonzaGroundMask::FlagGravel);
+        const int64 MonzaGravelCells = MonzaGrid->CountCells(TourCircuit::FGroundSurfaceGrid::CodeGravel);
+        const int64 MonzaPavedCells = MonzaGrid->CountCells(TourCircuit::FGroundSurfaceGrid::CodePavedRunoff);
+        Print(FString::Printf(TEXT("grids: Suzuka gravel=%lld paved=%lld | Monza gravel=%lld paved=%lld"),
+            SuzukaGravelCells, SuzukaPavedCells, MonzaGravelCells, MonzaPavedCells));
+        TestTrue(TEXT("Monza GroundSurfaceGrid has real FIA gravel traps & paved runoffs"),
+            MonzaGrid->IsValid() && MonzaGravelCells > 2000 && MonzaPavedCells > 4000);
+
+        bool bMonzaGravelHit = false, bMonzaPavedHit = false, bMonzaGrassHit = false;
+        if (MonzaGeo.RunoffGravel.Indices.Num() >= 3)
+        {
+            const FVector& A = MonzaGeo.RunoffGravel.Points[MonzaGeo.RunoffGravel.Indices[0]];
+            const FVector& B = MonzaGeo.RunoffGravel.Points[MonzaGeo.RunoffGravel.Indices[1]];
+            const FVector& C = MonzaGeo.RunoffGravel.Points[MonzaGeo.RunoffGravel.Indices[2]];
+            const FVector Mid = (A + B + C) / 3.0;
+            bMonzaGravelHit = TourContactSim::ClassifyTrackSurface(*MonzaSurvey, &MonzaGrid.Get(), Mid.X, Mid.Y, 0.0, 2000.0, 640.0, 1360.0) == 4;
+        }
+        if (MonzaGeo.RunoffAsphalt.Indices.Num() >= 3)
+        {
+            for (int32 K = 0; K + 2 < MonzaGeo.RunoffAsphalt.Indices.Num(); K += 30)
+            {
+                const FVector& A = MonzaGeo.RunoffAsphalt.Points[MonzaGeo.RunoffAsphalt.Indices[K]];
+                const FVector& B = MonzaGeo.RunoffAsphalt.Points[MonzaGeo.RunoffAsphalt.Indices[K + 1]];
+                const FVector& C = MonzaGeo.RunoffAsphalt.Points[MonzaGeo.RunoffAsphalt.Indices[K + 2]];
+                const FVector Mid = (A + B + C) / 3.0;
+                if (TourContactSim::ClassifyTrackSurface(*MonzaSurvey, &MonzaGrid.Get(), Mid.X, Mid.Y, 0.0, 1500.0, 640.0, 860.0) == 5)
+                {
+                    bMonzaPavedHit = true;
+                    break;
+                }
+            }
+        }
+        bMonzaGrassHit = TourContactSim::ClassifyTrackSurface(*MonzaSurvey, &MonzaGrid.Get(),
+            MonzaMask.MinX + 500.0, MonzaMask.MinY + 500.0, 0.0, 5000.0, 640.0, 4360.0) == 3;
+        const uint8 SopraelevataRoadFlags = MonzaMask.SampleFlags(
+            TourCircuit::MonzaMeta::SopraelevataXCm, TourCircuit::MonzaMeta::SopraelevataYCm);
+        TestTrue(TEXT("Monza Serraglio under Sopraelevata stays FlagRoad with zero FlagStructure & zero FlagGravel bleed"),
+            (SopraelevataRoadFlags & TourCircuit::FMonzaGroundMask::FlagRoad) != 0u &&
+            (SopraelevataRoadFlags & TourCircuit::FMonzaGroundMask::FlagStructure) == 0u &&
+            (SopraelevataRoadFlags & TourCircuit::FMonzaGroundMask::FlagGravel) == 0u);
+        TestTrue(TEXT("Monza ClassifyTrackSurface accurately emits Gravel(4), PavedRunoff(5), and Grass(3)"),
+            bMonzaGravelHit && bMonzaPavedHit && bMonzaGrassHit);
     }
 
     // -------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 #include "../TourRacingDriver.h"
 #include "../TourRoute.h"
+#include "../TourSettings.h"
 #include "../Track/TourTrack.h"
 #include "../Track/TourTrackCache.h"
 #include "../Track/TourTrackRegistry.h"
@@ -35,7 +36,7 @@ namespace TourFastStartTestDetail
     };
 
     // Build a realistic closed-loop multi-surface circuit field (road asphalt + kerbs +
-    // verges + buried under-road terrain + distant terrain) along the real Silverstone or Spa survey.
+    // verges + buried under-road terrain + distant terrain) along the real circuit survey.
     void BuildCorridorTestField(const TourCircuit::FTourCircuitSurvey& Survey,
         TourContactGeometry::FTriangleField& OutField)
     {
@@ -101,7 +102,8 @@ bool FTourTilesFastBuildParityTest::RunTest(const FString&)
     for (TourTrackRegistry::ETourCircuitId CircuitId : {
         TourTrackRegistry::ETourCircuitId::SilverstoneGP,
         TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
-        TourTrackRegistry::ETourCircuitId::SuzukaGP})
+        TourTrackRegistry::ETourCircuitId::SuzukaGP,
+        TourTrackRegistry::ETourCircuitId::MonzaGP})
     {
         const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(CircuitId);
         TourDrive::FRoute Route;

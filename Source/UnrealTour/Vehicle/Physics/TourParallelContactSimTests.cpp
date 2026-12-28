@@ -320,7 +320,7 @@ bool FTourParallelContactSimTest::RunTest(const FString&)
     FScopedContactSimToggles GuardToggles;
 
     // ------------------------------------------------------------------
-    // 1. Flat-Asphalt Fast Path Bit-Exact Parity & Speedup on Silverstone & Spa
+    // 1. Flat-Asphalt Fast Path Bit-Exact Parity & Speedup on Silverstone, Spa, Suzuka & Monza
     // ------------------------------------------------------------------
     auto VerifyTrackFastPath = [&](TourTrackRegistry::ETourCircuitId CircuitId, const TCHAR* Label) -> bool
     {
@@ -520,6 +520,7 @@ bool FTourParallelContactSimTest::RunTest(const FString&)
     if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::SilverstoneGP, TEXT("Silverstone"))) return false;
     if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa"))) return false;
     if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::SuzukaGP, TEXT("Suzuka"))) return false;
+    if (!VerifyTrackFastPath(TourTrackRegistry::ETourCircuitId::MonzaGP, TEXT("Monza"))) return false;
 
     // ------------------------------------------------------------------
     // 2. Lifecycle, R/Y Grid Reset (Invalidate), Partial Unregister & 1-Car Solo Fast Path

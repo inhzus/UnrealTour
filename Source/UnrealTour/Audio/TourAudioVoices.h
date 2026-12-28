@@ -29,6 +29,8 @@ public:
     void Reset();
 
     // Trigger a stereo or mono WAV one-shot routed to TargetBus with priority-stealing.
+    // Wave 1 Channel E: when bPreFilterEgoExhaust is true, the voice renders into RenderEgoExhaustPreFilterSubBlock
+    // BEFORE Formants -> ExhaustLp -> CabinLp/RearExhaustHoodAtten -> FirConvolver -> WallSlapback!
     bool TriggerWav(
         const TourSound::FSample& Sample,
         TourSound::EAudioBus TargetBus,
@@ -38,7 +40,8 @@ public:
         bool bStereo = true,
         float PanL = 0.70710678f,
         float PanR = 0.70710678f,
-        float ReverbSend = 0.f);
+        float ReverbSend = 0.f,
+        bool bPreFilterEgoExhaust = false);
 
     // Trigger a material-aware collision impact (pure procedural or hybrid WAV + procedural sub-thump).
     bool TriggerImpact(
@@ -56,6 +59,10 @@ public:
         float FarTrim,
         FRng& Rng,
         const TourSound::FSample* OptionalWavLayer = nullptr);
+
+    // Wave 1 Channel E: Render active pre-filter Ego exhaust one-shots into OutL/OutR (zero heap alloc).
+    bool HasActivePreFilterEgo() const;
+    void RenderEgoExhaustPreFilterSubBlock(float* RESTRICT OutL, float* RESTRICT OutR, int32 Count);
 
     void RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, float EgoHoodTrim, float ImpactBusGain, FRng& Rng);
 
@@ -77,6 +84,7 @@ private:
         float PanR = 0.70710678f;
         float ReverbSend = 0.f;
         bool bStereoWav = true;
+        bool bPreFilterEgoExhaust = false;
 
         // Optional WAV layer (WavOnly or HybridWavAndSub).
         const TourSound::FSample* Sample = nullptr;
@@ -112,6 +120,7 @@ private:
         bool bActive = false;
         bool bUseWav = false;
         bool bStereoWav = true;
+        bool bPreFilterEgoExhaust = false;
         TourSound::EAudioBus TargetBus = TourSound::EAudioBus::EgoPowertrain;
         const TourSound::FSample* Sample = nullptr;
         double Cursor = 0.0;

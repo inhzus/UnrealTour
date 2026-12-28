@@ -58,6 +58,7 @@ void FHybridOneShotPool::EnqueueStealFade(const FVoiceSlot& Victim)
     SF.bActive = true;
     SF.bUseWav = bCanContinueWav;
     SF.bStereoWav = Victim.bStereoWav;
+    SF.bPreFilterEgoExhaust = Victim.bPreFilterEgoExhaust;
     SF.TargetBus = Victim.TargetBus;
     SF.Sample = Victim.Sample;
     SF.Cursor = Victim.Cursor;
@@ -109,7 +110,8 @@ bool FHybridOneShotPool::TriggerWav(
     bool bStereo,
     float PanL,
     float PanR,
-    float ReverbSend)
+    float ReverbSend,
+    bool bPreFilterEgoExhaust)
 {
     if (!Sample.bLoaded || Sample.NumFrames < 16 || !FMath::IsFinite(Gain) || Gain <= 0.001f)
         return false;
@@ -131,6 +133,7 @@ bool FHybridOneShotPool::TriggerWav(
     S.PanR = PanR;
     S.ReverbSend = FMath::Max(ReverbSend, 0.f);
     S.bStereoWav = bStereo;
+    S.bPreFilterEgoExhaust = bPreFilterEgoExhaust && (TargetBus == TourSound::EAudioBus::EgoPowertrain);
     S.Sample = &Sample;
     S.Cursor = 0.0;
     S.Pitch = FMath::Clamp(FMath::IsFinite(Pitch) ? Pitch : 1.f, 0.5f, 2.0f);
@@ -385,6 +388,103 @@ bool FHybridOneShotPool::TriggerPropImpact(
     return true;
 }
 
+bool FHybridOneShotPool::HasActivePreFilterEgo() const
+{
+    for (int32 V = 0; V < MaxVoices; ++V)
+    {
+        if (Slots[V].bActive && Slots[V].bPreFilterEgoExhaust) return true;
+    }
+    for (int32 K = 0; K < MaxStealFades; ++K)
+    {
+        if (StealFades[K].bActive && StealFades[K].bPreFilterEgoExhaust) return true;
+    }
+    return false;
+}
+
+void FHybridOneShotPool::RenderEgoExhaustPreFilterSubBlock(float* RESTRICT OutL, float* RESTRICT OutR, int32 Count)
+{
+    const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
+    if (N <= 0 || !OutL || !OutR) return;
+
+    constexpr float AttackDurS = 0.0015f;
+    for (int32 V = 0; V < MaxVoices; ++V)
+    {
+        FVoiceSlot& S = Slots[V];
+        if (!S.bActive || !S.bPreFilterEgoExhaust) continue;
+        if (!S.Sample || !S.Sample->bLoaded)
+        {
+            S.bActive = false;
+            continue;
+        }
+        const TourSound::FSample& W = *S.Sample;
+        const double Step = double(S.Pitch) * (double(W.SampleRate) / double(Rate));
+        const float G = S.Gain;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const int32 Idx = int32(S.Cursor);
+            if (Idx >= W.NumFrames - 1)
+            {
+                S.bActive = false;
+                break;
+            }
+            const float U = FMath::Clamp(S.Time / AttackDurS, 0.f, 1.f);
+            const float Attack = (U < 1.f) ? (0.5f * (1.f - FMath::Cos(UE_PI * U))) : 1.f;
+            const float GainNow = G * Attack;
+            const float Frac = float(S.Cursor - double(Idx));
+            const float L = W.Left[Idx] + Frac * (W.Left[Idx + 1] - W.Left[Idx]);
+            const float R = W.Right[Idx] + Frac * (W.Right[Idx + 1] - W.Right[Idx]);
+            const float SigL = L * GainNow;
+            const float SigR = R * GainNow;
+            OutL[I] += SigL;
+            OutR[I] += SigR;
+            S.LastOutL = SigL;
+            S.LastOutR = SigR;
+            S.Cursor += Step;
+            S.Time += Dt;
+        }
+    }
+
+    for (int32 K = 0; K < MaxStealFades; ++K)
+    {
+        FStealFade& SF = StealFades[K];
+        if (!SF.bActive || !SF.bPreFilterEgoExhaust) continue;
+        const double WavStep = (SF.bUseWav && SF.Sample && SF.Sample->bLoaded)
+            ? (double(SF.Pitch) * (double(SF.Sample->SampleRate) / double(Rate))) : 0.0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            if (SF.Time >= FStealFade::FadeDurS)
+            {
+                SF.bActive = false;
+                break;
+            }
+            const float U = FMath::Clamp(SF.Time / FStealFade::FadeDurS, 0.f, 1.f);
+            const float Fade = 0.5f * (1.f + FMath::Cos(UE_PI * U));
+            SF.Time += Dt;
+            if (SF.bUseWav && SF.Sample && SF.Sample->bLoaded)
+            {
+                const int32 Idx = int32(SF.Cursor);
+                if (Idx >= SF.Sample->NumFrames - 1)
+                {
+                    SF.bActive = false;
+                    break;
+                }
+                const float Frac = float(SF.Cursor - double(Idx));
+                const float L = SF.Sample->Left[Idx] + Frac * (SF.Sample->Left[Idx + 1] - SF.Sample->Left[Idx]);
+                const float R = SF.Sample->Right[Idx] + Frac * (SF.Sample->Right[Idx + 1] - SF.Sample->Right[Idx]);
+                const float GainNow = SF.Gain * Fade;
+                OutL[I] += L * GainNow;
+                OutR[I] += R * GainNow;
+                SF.Cursor += WavStep;
+            }
+            else
+            {
+                OutL[I] += SF.FallbackL * Fade;
+                OutR[I] += SF.FallbackR * Fade;
+            }
+        }
+    }
+}
+
 void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, float EgoHoodTrim, float ImpactBusGain, FRng& Rng)
 {
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
@@ -396,7 +496,7 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
     for (int32 V = 0; V < MaxVoices; ++V)
     {
         FVoiceSlot& S = Slots[V];
-        if (!S.bActive) continue;
+        if (!S.bActive || S.bPreFilterEgoExhaust) continue;
 
         FAudioBusStrip& DestBus = Mixer.Bus(S.TargetBus);
         const bool bIsEgo = (S.TargetBus == TourSound::EAudioBus::EgoPowertrain);
@@ -548,7 +648,7 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
     for (int32 K = 0; K < MaxStealFades; ++K)
     {
         FStealFade& SF = StealFades[K];
-        if (!SF.bActive) continue;
+        if (!SF.bActive || SF.bPreFilterEgoExhaust) continue;
 
         FAudioBusStrip& DestBus = Mixer.Bus(SF.TargetBus);
         const bool bIsEgo = (SF.TargetBus == TourSound::EAudioBus::EgoPowertrain);

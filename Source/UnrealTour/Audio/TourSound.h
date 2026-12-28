@@ -33,6 +33,16 @@ public:
     float GetRivalDoppler(int32 CarIndex) const;
     uint64 GetEgoDownshiftBlipTriggerCount() const { return EgoDownshiftBlipTriggers; }
     uint64 GetRivalDownshiftBlipTriggerCount() const { return RivalDownshiftBlipTriggers; }
+    uint64 GetEgoUpshiftRelightTriggerCount() const { return EgoUpshiftRelightTriggers; }
+    uint64 GetEgoBackfireDetonationTriggerCount() const { return EgoBackfireDetonationTriggers; }
+    uint64 GetDrivelineLashTriggerCount() const { return DrivelineLashTriggers; }
+    uint64 GetMechTransientTriggerCount() const { return MechTransientTriggers; }
+    float GetGearboxFinalDrivePitch() const { return PowertrainDsp.LastGbFinalPitch; }
+    float GetGearboxInputShaftPitch() const { return PowertrainDsp.LastGbInputPitch; }
+    float GetTcCutActiveEnv() const { return PowertrainDsp.TcCutEnv; }
+    float GetReboundEnv() const { return PowertrainDsp.ReboundEnv; }
+    float GetTorqueBiteEnv() const { return PowertrainDsp.TorqueBiteEnv; }
+    float GetSignedDrivelineTorqueSmooth() const { return SignedDrvSmooth; }
     float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
@@ -140,7 +150,9 @@ private:
 
     void ResetVoiceState(const FFrame& Target);
     void SelectGear(const FFrame& Target);
-    void TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, float Priority);
+    void TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, float Priority, bool bPreFilterEgoExhaust = false);
+    void TriggerMechTransient(uint8 Kind, float Gain);
+    void IngestBackfireEvent(const FFrame& Target);
     void IngestImpactEvents(const FFrame& Target);
     void IngestPropImpactEvents(const FFrame& Target);
     void IngestStartToneEvent(const FFrame& Target);
@@ -278,6 +290,7 @@ private:
     double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
     double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
     double Gt3GearboxPos = 0.0;
+    double Gt3GearboxInputPos = 1973.0;
     double Gt3TurboSpoolPos = 0.0;
 
     double EvLowPos = 0.0;
@@ -298,11 +311,19 @@ private:
     // Drive envelopes and event detectors.
     float ShiftTime = 0.f, Cut = 0.f, Blip = 0.f, Lift = 0.f;
     float Overrun = 0.f, LoadSmooth = 0.f, FastThrottle = 0.f;
-    float TurboBoost = 0.f, PrevTurboBoost = 0.f, TurboFlutterCooldown = 0.f;
+    float SignedDrvSmooth = 0.f, ClutchSmooth = 1.f, RpmRateSmooth = 0.f;
+    float SubFrameElapsedS = 0.f;
+    float TurboBoost = 0.f, PrevTurboBoost = 0.f, BoostDumpIntegral = 0.f, TurboFlutterCooldown = 0.f;
     float RawTach = 950.f, RawThrottle = 0.f;
     float RawCut = 0.f, RawBlip = 0.f;
     float LimiterPhase = 0.f, LimiterCut = 0.f, LimiterHoldSec = 0.f;
     float PopCooldown = 0.f;
+    float LashDebounceS = 0.f;
+    int8 DrivelineTorqueSign = 0;
+    uint8 PrevShiftPhase = 0u;
+    uint32 LastShiftEventCounter = 0u;
+    uint32 LastConsumedBackfireEventId = 0u;
+    bool bHasWave0Telemetry = false;
     float GustLp1 = 0.f, GustLp2 = 0.f;
     float WindAirLpL = 0.f, WindAirLpR = 0.f;
     bool bLimiterCutting = false;
@@ -323,6 +344,10 @@ private:
     float TvCutGain = 1.f;
     uint64 EgoDownshiftBlipTriggers = 0;
     uint64 RivalDownshiftBlipTriggers = 0;
+    uint64 EgoUpshiftRelightTriggers = 0;
+    uint64 EgoBackfireDetonationTriggers = 0;
+    uint64 DrivelineLashTriggers = 0;
+    uint64 MechTransientTriggers = 0;
 
     // Wave 1 powertrain DSP state: 4-band stationary physical formant bank, engine-placement
     // perspective matrix, combustion micro-roughness, part-throttle throat filter, turbo air rush, and EV housing formants.
@@ -351,6 +376,44 @@ private:
         float RoughLp1 = 0.f;
         float RoughLp2 = 0.f;
         float ImepLp = 0.f;
+
+        // Wave 1 GT3 Redesign: Single-source 64-bit crank-angle integrator (1.0 == 720-deg 4-stroke cycle),
+        // 3-zone overrun hollow cavity & burble, dual-shaft gearbox coast-flank state, post-shift bite/rebound,
+        // Bosch MS6.4 discrete TC stutter, and pitchless Channel M mechanical transient slots (0 heap alloc).
+        double CrankPhase720 = 0.0;
+        TourAudio::FStereoBiquad OverrunHollowBp;
+        float OverrunBurbleLp = 0.f;
+        float OverrunBurbleEnv = 0.f;
+        float GbCoastPrevL = 0.f;
+        float GbCoastPrevR = 0.f;
+        float LastGbFinalPitch = 0.f;
+        float LastGbInputPitch = 0.f;
+        float TorqueBiteEnv = 0.f;
+        float ReboundEnv = 0.f;
+        float ReboundPhase = 0.f;
+        float TcStutterPhase = 0.f;
+        float TcCutEnv = 0.f;
+        float TcPulseHoldS = 0.f;
+        float TcPopEnv = 0.f;
+        bool bTcCutting = false;
+
+        struct FMechSlot
+        {
+            bool bActive = false;
+            uint8 Kind = 0u; // 0=PneumaticActuator (4-8ms), 1=DogRingLock (8-14ms), 2=DrivelineLash (10-16ms)
+            float Time = 0.f;
+            float Duration = 0.010f;
+            float Gain = 0.f;
+            float LowDecay = 180.f;
+            float HighDecay = 320.f;
+            float LowWeight = 0.5f;
+            float HighWeight = 0.5f;
+            FBand LowBp;
+            FBand HighBp;
+        };
+        static constexpr int32 MaxMechSlots = 3;
+        FMechSlot MechSlots[MaxMechSlots] = {};
+        int32 NextMechSlot = 0;
 
         // SU7 Ultra EV load-coupled stator growl & torque-stepped 800V SiC carrier phase + spread-spectrum diffusion.
         float EvStatorPhase = 0.f;

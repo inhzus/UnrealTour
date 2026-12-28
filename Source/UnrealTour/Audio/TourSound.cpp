@@ -117,12 +117,29 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.RainWindSpeedMps = FMath::Clamp(FMath::IsFinite(Target.RainWindSpeedMps) ? Target.RainWindSpeedMps : 0.f, 0.f, 30.f);
     State.bTvBroadcast = Target.bTvBroadcast;
     State.bPerWheelWetnessAuthoritative = Target.bPerWheelWetnessAuthoritative;
+    State.EngineTorqueNorm = FMath::IsFinite(Target.EngineTorqueNorm) ? Target.EngineTorqueNorm : -1.f;
+    State.SignedDrivelineTorqueNorm = FMath::IsFinite(Target.SignedDrivelineTorqueNorm)
+        ? FMath::Clamp(Target.SignedDrivelineTorqueNorm, -1.f, 1.f) : 0.f;
+    State.EngineThrottleActual = FMath::IsFinite(Target.EngineThrottleActual) ? Target.EngineThrottleActual : -1.f;
+    State.ClutchEngagement = Unit(FMath::IsFinite(Target.ClutchEngagement) ? Target.ClutchEngagement : 1.f);
+    State.ShaftRpm = FMath::IsFinite(Target.ShaftRpm) ? FMath::Max(Target.ShaftRpm, 0.f) : 0.f;
+    State.RpmRatePerSec = FMath::IsFinite(Target.RpmRatePerSec)
+        ? FMath::Clamp(Target.RpmRatePerSec, -18000.f, 18000.f) : 0.f;
+    State.ShiftPhase = Target.ShiftPhase;
+    State.ShiftPhaseProgress = Unit(FMath::IsFinite(Target.ShiftPhaseProgress) ? Target.ShiftPhaseProgress : 0.f);
+    State.ShiftEventCounter = Target.ShiftEventCounter;
+    State.bTcIgnitionCutPulse = Target.bTcIgnitionCutPulse;
+    State.TcDriveCut = Unit(FMath::IsFinite(Target.TcDriveCut) ? Target.TcDriveCut : 0.f);
+    State.BackfireEventId = Target.BackfireEventId;
+    State.BackfireTriggerKind = Target.BackfireTriggerKind;
+    State.BackfireIntensity = FMath::IsFinite(Target.BackfireIntensity) ? FMath::Max(Target.BackfireIntensity, 0.f) : 0.f;
     State.Road = Target.Road;
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(I * 2111);
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(I * 2503 + 719);
     Gt3GearboxPos = Gt3TurboSpoolPos = EvLowPos = EvHighPos = EvRegenPos = EvTorquePos = 0.0;
+    Gt3GearboxInputPos = 1973.0;
     TireRollPos = TireScrubPos = TireSquealPos = KerbPos = GrassPos = GravelPos = WindPos = BrakePos = 0.0;
     TiresBrakes.Reset();
 
@@ -134,11 +151,20 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     const float Rev = IsGt3IceProfile(State.Profile)
         ? Unit((State.Rpm - ResetProf.RevBaseRpm) / FMath::Max(ResetProf.RevSpanRpm, 1.f))
         : Unit((State.Rpm - 1200.f) / 7400.f);
-    LoadSmooth = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.MotorLoad : Unit(State.Throttle * 0.90f + 0.78f * Blip);
-    FastThrottle = State.Throttle;
-    Overrun = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.RegenLoad : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * State.Throttle);
+    const float InitThr = (IsGt3IceProfile(State.Profile) && State.EngineThrottleActual >= 0.f)
+        ? Unit(State.EngineThrottleActual) : State.Throttle;
+    LoadSmooth = (State.Profile == EVehicleProfile::EV_SU7Ultra)
+        ? State.MotorLoad
+        : ((State.EngineTorqueNorm >= 0.f) ? Unit(State.EngineTorqueNorm) : Unit(InitThr * 0.90f + 0.78f * Blip));
+    FastThrottle = InitThr;
+    Overrun = (State.Profile == EVehicleProfile::EV_SU7Ultra) ? State.RegenLoad : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * InitThr);
+    SignedDrvSmooth = State.SignedDrivelineTorqueNorm;
+    ClutchSmooth = State.ClutchEngagement;
+    RpmRateSmooth = State.RpmRatePerSec;
+    SubFrameElapsedS = 0.f;
     TurboBoost = 0.f;
     PrevTurboBoost = 0.f;
+    BoostDumpIntegral = 0.f;
     TurboFlutterCooldown = 0.f;
     RawTach = State.Rpm;
     RawThrottle = State.Throttle;
@@ -148,13 +174,25 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     LimiterCut = 0.f;
     LimiterHoldSec = 0.f;
     PopCooldown = 0.f;
+    LashDebounceS = 0.f;
+    DrivelineTorqueSign = (SignedDrvSmooth >= 0.12f) ? int8(1) : ((SignedDrvSmooth <= -0.08f) ? int8(-1) : int8(0));
+    PrevShiftPhase = State.ShiftPhase;
+    LastShiftEventCounter = State.ShiftEventCounter;
+    LastConsumedBackfireEventId = State.BackfireEventId;
+    bHasWave0Telemetry = IsGt3IceProfile(State.Profile) &&
+        (State.EngineTorqueNorm >= 0.f || State.EngineThrottleActual >= 0.f ||
+         State.ShiftPhase != 0u || State.ShiftEventCounter != 0u || State.BackfireEventId != 0u);
     GustLp1 = GustLp2 = 0.f;
     WindAirLpL = WindAirLpR = 0.f;
     bLimiterCutting = false;
-    bCutEngaged = Cut > 0.48f;
-    bBlipEngaged = Blip > 0.35f;
+    bCutEngaged = Cut > 0.48f || (State.ShiftPhase == uint8(EShiftPhase::UpshiftCut));
+    bBlipEngaged = Blip > 0.35f || (State.ShiftPhase == uint8(EShiftPhase::DownshiftBlip));
     EgoDownshiftBlipTriggers = 0;
     RivalDownshiftBlipTriggers = 0;
+    EgoUpshiftRelightTriggers = 0;
+    EgoBackfireDetonationTriggers = 0;
+    DrivelineLashTriggers = 0;
+    MechTransientTriggers = 0;
     PowertrainDsp.Reset();
     RainDsp.Reset(State.ListenerRainOcclusion, State.EgoRainOcclusion);
 
@@ -208,12 +246,78 @@ float FVoice::GetReflectWet() const
     return FMath::Clamp(Base + Boost, 0.f, 1.f);
 }
 
-void FVoice::TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, float Priority)
+void FVoice::TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, float Priority, bool bPreFilterEgoExhaust)
 {
     const int32 GIdx = FMath::Clamp(static_cast<int32>(Group), 0, NumSampleGroups - 1);
     const FSample* Sample = Bank->PickGroupSample(Group, GroupCursors[GIdx]);
     if (!Sample) return;
-    OneShotPool.TriggerWav(*Sample, EAudioBus::EgoPowertrain, Pitch, Gain, Priority, true);
+    OneShotPool.TriggerWav(*Sample, EAudioBus::EgoPowertrain, Pitch, Gain, Priority, true,
+        0.70710678f, 0.70710678f, 0.f, bPreFilterEgoExhaust);
+}
+
+void FVoice::TriggerMechTransient(uint8 Kind, float Gain)
+{
+    if (!IsGt3IceProfile(State.Profile) || !FMath::IsFinite(Gain) || Gain <= 0.005f) return;
+    FPowertrainDsp::FMechSlot& Slot = PowertrainDsp.MechSlots[PowertrainDsp.NextMechSlot];
+    PowertrainDsp.NextMechSlot = (PowertrainDsp.NextMechSlot + 1) % FPowertrainDsp::MaxMechSlots;
+    Slot = {};
+    Slot.bActive = true;
+    Slot.Kind = Kind;
+    Slot.Time = 0.f;
+    Slot.Gain = FMath::Clamp(Gain, 0.f, 1.5f);
+    if (Kind == 0u)
+    {
+        // Pneumatic actuator / dog-ring disengage click (4-8 ms pitchless broadband transient, zero sine sweep).
+        Slot.Duration = 0.007f;
+        Slot.LowDecay = 340.f;
+        Slot.HighDecay = 400.f;
+        Slot.LowWeight = 0.25f;
+        Slot.HighWeight = 0.88f;
+        Slot.LowBp.Tune(Rate, 180.f, 1.1f);
+        Slot.HighBp.Tune(Rate, 3100.f, 1.4f);
+    }
+    else if (Kind == 1u)
+    {
+        // Dog-ring lock engagement impact (8-14 ms pitchless damped chassis knock + steel clack, zero sine sweep).
+        Slot.Duration = 0.013f;
+        Slot.LowDecay = 185.f;
+        Slot.HighDecay = 265.f;
+        Slot.LowWeight = 0.92f;
+        Slot.HighWeight = 0.68f;
+        Slot.LowBp.Tune(Rate, 130.f, 1.2f);
+        Slot.HighBp.Tune(Rate, 2400.f, 1.5f);
+    }
+    else
+    {
+        // Driveline lash clunk on signed-torque zero-crossing (10-16 ms, 110-260 Hz knock + 920 Hz tooth tap).
+        Slot.Duration = 0.015f;
+        Slot.LowDecay = 160.f;
+        Slot.HighDecay = 240.f;
+        Slot.LowWeight = 0.84f;
+        Slot.HighWeight = 0.45f;
+        Slot.LowBp.Tune(Rate, 175.f, 1.3f);
+        Slot.HighBp.Tune(Rate, 920.f, 1.6f);
+    }
+    ++MechTransientTriggers;
+}
+
+void FVoice::IngestBackfireEvent(const FFrame& Target)
+{
+    if (!IsGt3IceProfile(State.Profile)) return;
+    if (Target.BackfireEventId > LastConsumedBackfireEventId && Target.BackfireEventId != 0u)
+    {
+        LastConsumedBackfireEventId = Target.BackfireEventId;
+        const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
+        const float Rev = Unit((State.Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
+        const float BfInt = FMath::Clamp(
+            (FMath::IsFinite(Target.BackfireIntensity) && Target.BackfireIntensity > 0.f) ? Target.BackfireIntensity : 0.85f,
+            0.25f, 1.35f);
+        // Item 419 Option A 1:1 subset detonation overlay routed through Channel E (pre-Formants/ExhaustLp/CabinLp/FIR/Slapback).
+        TriggerEgoOneShot(EngProf.ExhaustPopGroup,
+            0.94f + 0.20f * Rev + 0.06f * Rng.NextSigned(),
+            0.56f * BfInt, 0.78f, true);
+        ++EgoBackfireDetonationTriggers;
+    }
 }
 
 void FVoice::SelectGear(const FFrame& Target)
@@ -232,13 +336,17 @@ void FVoice::SelectGear(const FFrame& Target)
         if (!Target.bPhysicsGearbox)
         {
             Blip = bDown ? 1.f : 0.f;
+            TriggerMechTransient(1u, 0.38f);
             if (bDown)
             {
-                TriggerEgoOneShot(EngProf.DownshiftBlipGroup, 0.94f + 0.10f * Unit(State.Rpm / FMath::Max(State.RedlineRpm, 1000.f)), 0.72f, 0.78f);
+                TriggerEgoOneShot(EngProf.DownshiftBlipGroup, 0.94f + 0.10f * Unit(State.Rpm / FMath::Max(State.RedlineRpm, 1000.f)), 0.48f, 0.78f, true);
                 ++EgoDownshiftBlipTriggers;
             }
             else
-                TriggerEgoOneShot(EngProf.UpshiftBarkGroup, 0.95f + 0.12f * Unit(State.Throttle), 0.78f, 0.80f);
+            {
+                TriggerEgoOneShot(EngProf.UpshiftBarkGroup, 0.95f + 0.12f * Unit(State.Throttle), 0.70f, 0.80f, true);
+                ++EgoUpshiftRelightTriggers;
+            }
         }
     }
     State.Gear = Next;
@@ -306,14 +414,31 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
     else
     {
         ShiftTime = FMath::Max(0.f, ShiftTime - SubDt);
-        if (Target.bPhysicsGearbox)
+        const bool bGt3Ice = IsGt3IceProfile(State.Profile);
+        if (bGt3Ice)
+        {
+            const EShiftPhase TargetShiftPhase = static_cast<EShiftPhase>(Target.ShiftPhase);
+            if (Target.bPhysicsGearbox)
+            {
+                const float TargetCutVal = (TargetShiftPhase == EShiftPhase::UpshiftCut)
+                    ? 1.f : Unit(Target.PhysicsShiftCut);
+                const float CutTau = (TargetCutVal >= Cut) ? 0.0020f : 0.0050f;
+                Cut += (1.f - FMath::Exp(-SubDt / CutTau)) * (TargetCutVal - Cut);
+
+                const float TargetBlipVal = (TargetShiftPhase == EShiftPhase::DownshiftBlip)
+                    ? FMath::Max(Unit(Target.PhysicsBlip), 0.85f) : Unit(Target.PhysicsBlip);
+                const float BlipTau = (TargetBlipVal >= Blip) ? 0.0035f : 0.0070f;
+                Blip += (1.f - FMath::Exp(-SubDt / BlipTau)) * (TargetBlipVal - Blip);
+            }
+            else
+            {
+                Cut += SubFast * ((ShiftTime > 0.058f ? 1.f : 0.f) - Cut);
+            }
+        }
+        else if (Target.bPhysicsGearbox)
         {
             Cut += SubFast * (Unit(Target.PhysicsShiftCut) - Cut);
             Blip += SubFast * (Unit(Target.PhysicsBlip) - Blip);
-        }
-        else if (IsGt3IceProfile(State.Profile))
-        {
-            Cut += SubFast * ((ShiftTime > 0.058f ? 1.f : 0.f) - Cut);
         }
         else
         {
@@ -323,13 +448,50 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 
         const float Tach = FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f;
         const float Speed = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 380.f);
-        const float MaxRpmCap = IsGt3IceProfile(State.Profile)
+        const float MaxRpmCap = bGt3Ice
             ? FMath::Max(9000.f, GetEngineAudioProfile(State.Profile).MaxRpm)
             : 9000.f;
         const float RpmTarget = FMath::Clamp(Target.bPhysicsGearbox ? Tach : (Tach + Blip * 480.f), 950.f, MaxRpmCap);
         RawTach = RpmTarget;
 
-        State.Rpm += SubSlow * (RpmTarget - State.Rpm);
+        if (bGt3Ice)
+        {
+            // Wave 1: Adaptive dual-rate RPM tracking (tau=8.5 ms normal climb + bounded RpmRatePerSec sub-frame
+            // slope extrapolation; tau=3.8 ms inside UpshiftCut/DownshiftBlip windows for >90% drop in 36 ms!).
+            const EShiftPhase CurPhase = static_cast<EShiftPhase>(Target.ShiftPhase);
+            const bool bFastShiftWin = (CurPhase == EShiftPhase::UpshiftCut || CurPhase == EShiftPhase::DownshiftBlip)
+                || (Target.bPhysicsGearbox && (Target.PhysicsShiftCut > 0.35f || Target.PhysicsBlip > 0.25f));
+            const float RpmTau = bFastShiftWin ? 0.0038f : 0.0085f;
+            const float RpmCoef = 1.f - FMath::Exp(-SubDt / RpmTau);
+            const float SafeRpmRate = FMath::IsFinite(Target.RpmRatePerSec)
+                ? FMath::Clamp(Target.RpmRatePerSec, -18000.f, 18000.f) : 0.f;
+            const float ExtrapDt = FMath::Min(SubFrameElapsedS, 0.025f);
+            const float RpmPred = FMath::Clamp(RpmTarget + SafeRpmRate * ExtrapDt, 850.f, MaxRpmCap);
+            State.Rpm += RpmCoef * (RpmPred - State.Rpm);
+            SubFrameElapsedS += SubDt;
+
+            // Mirror Wave 0 960 Hz telemetry contract fields into audio State (strictly GT3 ICE).
+            State.EngineTorqueNorm = FMath::IsFinite(Target.EngineTorqueNorm) ? Target.EngineTorqueNorm : -1.f;
+            State.SignedDrivelineTorqueNorm = FMath::IsFinite(Target.SignedDrivelineTorqueNorm)
+                ? FMath::Clamp(Target.SignedDrivelineTorqueNorm, -1.f, 1.f) : 0.f;
+            State.EngineThrottleActual = FMath::IsFinite(Target.EngineThrottleActual) ? Target.EngineThrottleActual : -1.f;
+            State.ClutchEngagement = Unit(FMath::IsFinite(Target.ClutchEngagement) ? Target.ClutchEngagement : 1.f);
+            State.ShaftRpm = FMath::IsFinite(Target.ShaftRpm) ? FMath::Max(Target.ShaftRpm, 0.f) : 0.f;
+            State.RpmRatePerSec = SafeRpmRate;
+            State.ShiftPhase = Target.ShiftPhase;
+            State.ShiftPhaseProgress = Unit(FMath::IsFinite(Target.ShiftPhaseProgress) ? Target.ShiftPhaseProgress : 0.f);
+            State.ShiftEventCounter = Target.ShiftEventCounter;
+            State.bTcIgnitionCutPulse = Target.bTcIgnitionCutPulse;
+            State.TcDriveCut = Unit(FMath::IsFinite(Target.TcDriveCut) ? Target.TcDriveCut : 0.f);
+            State.BackfireEventId = Target.BackfireEventId;
+            State.BackfireTriggerKind = Target.BackfireTriggerKind;
+            State.BackfireIntensity = FMath::IsFinite(Target.BackfireIntensity) ? FMath::Max(Target.BackfireIntensity, 0.f) : 0.f;
+        }
+        else
+        {
+            // STRICT SU7 EV ISOLATION: untouched SubSlow tracking.
+            State.Rpm += SubSlow * (RpmTarget - State.Rpm);
+        }
         State.Throttle += SubSlow * (RawThrottle - State.Throttle);
         State.ForwardG += SubSlow * ((FMath::IsFinite(Target.ForwardG) ? Target.ForwardG : 0.f) - State.ForwardG);
         State.SpeedKph += SubSlow * (Speed - State.SpeedKph);
@@ -611,17 +773,24 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     State.bPhysicsGearbox = Target.bPhysicsGearbox;
     State.bPhysicsLimiter = Target.bPhysicsLimiter;
     State.TurboBoost = Target.TurboBoost;
+    SubFrameElapsedS = 0.f;
+    if (IsGt3IceProfile(State.Profile))
+    {
+        if (Target.EngineTorqueNorm >= 0.f || Target.EngineThrottleActual >= 0.f ||
+            Target.ShiftPhase != 0u || Target.ShiftEventCounter != 0u || Target.BackfireEventId != 0u)
+        {
+            bHasWave0Telemetry = true;
+        }
+    }
     SelectGear(Target);
     if (IsGt3IceProfile(State.Profile) && State.Throttle > 0.5f && Target.Throttle < 0.12f)
     {
+        // Wave 1 / Item 419 Option A: remove unconditional 100% lift-off ExhaustPop;
+        // retain Lift accent for internal manifold overrun burble, while external detonations
+        // are driven 1:1 by Target.BackfireEventId via IngestBackfireEvent.
         Lift = 1.f;
-        if (PopCooldown <= 0.f && State.Rpm > 3400.f)
-        {
-            const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
-            TriggerEgoOneShot(EngProf.ExhaustPopGroup, 0.94f + 0.16f * Unit(State.Rpm / FMath::Max(State.RedlineRpm, 1000.f)), 0.52f, 0.52f);
-            PopCooldown = 0.12f;
-        }
     }
+    IngestBackfireEvent(Target);
     if (Target.TvCameraCutId != LastTvCameraCutId)
     {
         LastTvCameraCutId = Target.TvCameraCutId;

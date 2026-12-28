@@ -13,6 +13,85 @@ inline constexpr float Gt3OffRpms[TourSound::FSampleBank::Gt3OffCount] = {2600.f
 // Data-driven per-vehicle ICE acoustic profile (zero heap allocation, lock-free audio-thread read).
 // Wave 1 Timbre Upgrade: stationary physical formant bank, engine-placement perspective matrix,
 // combustion micro-roughness, custom rev-limiters, gear-ratio-coupled straight-cut gearboxes & turbo split.
+// Zero-allocation 2048-point compile-time sine lookup table (quarter-wave symmetric 7th-order Taylor/minimax,
+// < 1e-7 max error, 0 runtime init, 0 heap allocation, exact phase wrapping via bitmask).
+struct FSineLut2048
+{
+    static constexpr int32 Size = 2048;
+    static constexpr int32 Mask = Size - 1;
+    float Table[Size] = {};
+
+    static constexpr double SinQuarter(double X)
+    {
+        // High-accuracy Taylor expansion on [0, pi/4] and cos on [pi/4, pi/2] -> < 1e-9 error.
+        constexpr double HalfPi = 1.57079632679489661923;
+        constexpr double QuarterPi = 0.78539816339744830962;
+        if (X <= QuarterPi)
+        {
+            const double X2 = X * X;
+            return X * (1.0 - X2 * (1.0 / 6.0 - X2 * (1.0 / 120.0 - X2 * (1.0 / 5040.0 - X2 / 362880.0))));
+        }
+        const double Y = HalfPi - X;
+        const double Y2 = Y * Y;
+        return 1.0 - Y2 * (0.5 - Y2 * (1.0 / 24.0 - Y2 * (1.0 / 720.0 - Y2 / 40320.0)));
+    }
+
+    constexpr FSineLut2048()
+    {
+        constexpr double TwoPi = 6.28318530717958647692;
+        for (int32 I = 0; I < Size; ++I)
+        {
+            const int32 Q = I >> 9; // 0..3 quadrant (512 samples per quadrant)
+            const int32 InQ = I & 511;
+            double Angle = 0.0;
+            double Sign = 1.0;
+            if (Q == 0) { Angle = (double(InQ) / double(Size)) * TwoPi; Sign = 1.0; }
+            else if (Q == 1) { Angle = (double(512 - InQ) / double(Size)) * TwoPi; Sign = 1.0; }
+            else if (Q == 2) { Angle = (double(InQ) / double(Size)) * TwoPi; Sign = -1.0; }
+            else { Angle = (double(512 - InQ) / double(Size)) * TwoPi; Sign = -1.0; }
+            Table[I] = float(Sign * SinQuarter(Angle));
+        }
+    }
+
+    FORCEINLINE float LookupPhase32(uint32 Phase32) const
+    {
+        const uint32 Idx = Phase32 >> 21; // Top 11 bits -> [0..2047]
+        const float Frac = float((Phase32 >> 5) & 0xFFFFu) * (1.f / 65536.f);
+        const float A = Table[Idx];
+        const float B = Table[(Idx + 1u) & uint32(Mask)];
+        return A + Frac * (B - A);
+    }
+
+    // Ultra-fast 2048-pt nearest-index lookup (~68 dB SNR, zero branches, zero float conversion) for hot inner loops.
+    FORCEINLINE float LookupPhase32Fast(uint32 Phase32) const
+    {
+        return Table[(Phase32 + 0x00100000u) >> 21];
+    }
+};
+
+inline constexpr FSineLut2048 GSineLut2048{};
+
+// Crank-phase-locked 8-order combustion core recipe (720-deg 4-stroke cycle -> Order2x = int(Order * 2)).
+struct FCombustionOrderSpec
+{
+    static constexpr int32 NumOrders = 8;
+    // Huracan 5.2L NA V10 (54/90 odd-fire equal-length 5-into-1 collector): strong 2.5/5.0x low-mid chest
+    // transitioning smoothly into screaming 7.5/10/12.5/15/25/30x F1 upper-harmonic howl near redline!
+    uint8 Order2x[NumOrders] = { 5, 10, 15, 20, 25, 30, 50, 60 };
+    float BaseWeight[NumOrders] = { 0.48f, 0.22f, 0.34f, 0.24f, 0.28f, 0.28f, 0.36f, 0.30f };
+    float LowLoadScale[NumOrders] = { 0.78f, 0.66f, 0.16f, 0.12f, 0.09f, 0.07f, 0.05f, 0.04f };
+    float RevBoost[NumOrders] = { 0.00f, -0.78f, 0.20f, 0.16f, 0.32f, 0.38f, 0.76f, 0.72f };
+    // Staggered phase offsets prevent artificial impulse peaking; small L/R stereo phase deltas give organic tailpipe width.
+    uint32 PhaseOffset[NumOrders] = {
+        0x00000000u, 0x1a3c0000u, 0x4e710000u, 0x82b40000u,
+        0xb1290000u, 0xd84f0000u, 0x35920000u, 0x6f180000u
+    };
+    uint32 StereoPhaseDelta[NumOrders] = {
+        0x04800000u, 0x09000000u, 0x0e000000u, 0x12000000u,
+        0x16000000u, 0x19000000u, 0x1c000000u, 0x1e000000u
+    };
+};
+
 struct FFormantBand
 {
     float Hz = 1000.f;
@@ -77,11 +156,11 @@ struct FEngineAudioProfile
     float LoadBoostBase = 0.56f;
     float LoadBoostScale = 0.72f;
     float MasterEngineGain = 0.71f;       // Shared pre-formant base gain (keeps Rival SNR 100% calibrated!)
-    float EgoFormantMakeupGain = 0.81f;   // Compensates Ego 4-band stationary formant gain back to target WOT LUFS
-    float HoodMakeupGain = 0.72f;         // Keeps Hood/Chase loudness balanced so Hood 5m/35m/80m Rival SNR stays dead-center at -6.5 dB
+    float EgoFormantMakeupGain = 0.93f;   // Compensates Ego 4-band stationary formant gain back to target WOT LUFS & Rival SNR
+    float HoodMakeupGain = 0.52f;         // Keeps Hood/Chase loudness balanced so Hood 5m/35m/80m Rival SNR stays dead-center at -6.5 dB
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
-    float SatAsym = 0.14f;
+    float SatAsym = 0.04f;
     float IntakePresence = 1.25f;
 
     // Distinct per-car ECU rev-limiter cadence, cut depth & backfire pop rate.
@@ -93,17 +172,35 @@ struct FEngineAudioProfile
     float LimiterPopCooldownSec = 0.050f;
     float ExhaustPopProbScale = 1.0f;
 
-    // 4-band stationary physical formant filter bank (3 fixed peaking formants + 1 exhaust/turbo HF rolloff LP).
+    // 4-band stationary physical formant filter bank (3 fixed peaking formants <= +/-7 dB + 1 exhaust/turbo HF rolloff LP).
     // Frequencies stay physically anchored (NOT sliding with RPM!) so engine orders sweep through real cavities.
-    // Defaults: Huracan GT3 EVO2 5.2L NA V10 equal-length collector (340 Hz warm body / 3500 Hz F1 scream / smooth >7.8 kHz roll).
+    // Defaults: Huracan GT3 EVO2 5.2L NA V10 equal-length collector (340 Hz warm body / 3400 Hz F1 scream / smooth >7.8 kHz roll).
     FFormantBand Formants[NumFormants] = {
-        {340.f,  1.05f,  3.4f},
-        {3500.f, 1.05f,  5.4f},
-        {7800.f, 0.85f, -5.5f}
+        {240.f,  0.95f,  5.5f},
+        {3800.f, 1.05f,  2.2f},
+        {7800.f, 0.85f, -3.5f}
     };
-    float ExhaustLpBaseHz = 9200.f;
+    float ExhaustLpBaseHz = 9800.f;
     float ExhaustLpBoostDropHz = 0.f;
     float ExhaustLpQ = 0.7071f;
+
+    // Wave 1 GT3 Powertrain Redesign: Crank-phase-locked 8-order combustion core, 3-zone overrun,
+    // 4-stage sequential shift cut/rebound, Bosch MS6.4 TC discrete ignition-cut stutter, and dual-shaft gearbox.
+    FCombustionOrderSpec Orders{};
+    float CoreMixWeight = 0.50f;
+    float TextureMixWeight = 0.46f;
+    float IntakeHelmholtzGain = 0.12f;
+    float ShiftCutDepth = 0.900f;        // Huracan NA V10: -20.0 dB ignition cut (0.100 residual)
+    float TcCutPeriodSec = 0.020f;       // Bosch MS6.4 TC1/TC2 discrete cylinder-cut period (18-22 ms)
+    float ReboundHz = 16.0f;             // Post-shift rigid driveshaft torsional rebound (14-18 Hz)
+    float OverrunEvacTauSec = 0.026f;    // Exhaust manifold vacuum evacuation time constant (22-32 ms)
+    float OverrunBurbleGain = 0.22f;     // Internal manifold overrun burble murmur intensity
+    float OverrunHollowHz = 340.f;       // Negative-torque hollow exhaust-backpressure cavity frequency
+    float GearboxFinalBasePitch = 0.36f; // Dual-shaft Final-Drive pitch base (tracks SpeedKph continuously)
+    float GearboxFinalSpeedSlope = 1.48f;// Dual-shaft Final-Drive pitch slope vs SpeedKph/320
+    float GearboxInputBasePitch = 0.40f; // Dual-shaft Input/Layshaft pitch base (tracks EngineRpm * GearRatio)
+    float GearboxInputRpmSlope = 0.96f;  // Dual-shaft Input/Layshaft pitch slope vs (Rpm/8000) * RatioFactor
+    float GearboxCoastBrightness = 0.12f;// Coast-flank whine inversion (+12% brightness on negative torque)
 
     // Engine-placement perspective matrix (retires shared 1650 Hz Hood copy).
     // Defaults: Huracan Mid-Rear V10 (carbon plenum right behind cockpit bulkhead -> crisp bright Hood presence!).
@@ -121,9 +218,9 @@ struct FEngineAudioProfile
     float PrimaryFiringOrder = 5.0f;
     float RoughnessAmpDepth = 0.085f;
     float RoughnessPitchDepth = 0.0042f;
-    float ThroatClosedHz = 540.f;
+    float ThroatClosedHz = 215.f;
     float ThroatOpenHz = 11000.f;
-    float OffLoadGainScale = 0.65f;
+    float OffLoadGainScale = 0.26f;
 
     // Speed + gear-ratio-coupled straight-cut sequential gearbox whine voicing.
     float GearRatios[6] = {2.85f, 1.95f, 1.48f, 1.20f, 1.00f, 0.86f};
@@ -207,8 +304,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.RevSpanRpm = 7900.f; // Rev == 1.0 at 9,250 RPM redline
         P.IdleFloorBase = 0.14f;
         P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 0.45f;
-        P.HoodMakeupGain = 0.56f;
+        P.EgoFormantMakeupGain = 0.66f;
+        P.HoodMakeupGain = 0.62f;
         P.SatDriveBase = 0.36f;
         P.SatDriveRev = 0.78f;
         P.SatAsym = 0.19f;
@@ -223,23 +320,46 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.048f; // Aligned 1:1 with TourExhaustBackfire Porsche 992 spec
         P.ExhaustPopProbScale = 1.05f;
 
-        // Stationary short rear-pipe metallic chainsaw formants (ultra-lean 300/820 Hz cut + explosive 5600 Hz shriek!).
-        P.Formants[0] = {300.f,  0.85f, -12.0f};
-        P.Formants[1] = {820.f,  1.00f,  -9.4f};
-        P.Formants[2] = {5600.f, 0.80f,  12.6f};
-        P.ExhaustLpBaseHz = 15000.f;
+        // Gentle physical short rear-pipe cavity formants (<= +/-7 dB) + crank-locked Flat-6 chainsaw orders!
+        P.Formants[0] = {280.f,  0.85f, -6.5f};
+        P.Formants[1] = {820.f,  1.00f, -5.8f};
+        P.Formants[2] = {5400.f, 0.80f,  6.8f};
+        P.ExhaustLpBaseHz = 14500.f;
         P.ExhaustLpBoostDropHz = 0.f;
+
+        // Porsche 992 4.2L NA Flat-6 (120 deg equal): pure 3/6/9/12/15/18/21/24x chainsaw shriek!
+        P.Orders.Order2x[0] = 6;  P.Orders.Order2x[1] = 12; P.Orders.Order2x[2] = 18; P.Orders.Order2x[3] = 24;
+        P.Orders.Order2x[4] = 30; P.Orders.Order2x[5] = 36; P.Orders.Order2x[6] = 42; P.Orders.Order2x[7] = 48;
+        P.Orders.BaseWeight[0] = 0.32f; P.Orders.BaseWeight[1] = 0.56f; P.Orders.BaseWeight[2] = 0.86f; P.Orders.BaseWeight[3] = 0.76f;
+        P.Orders.BaseWeight[4] = 0.72f; P.Orders.BaseWeight[5] = 0.64f; P.Orders.BaseWeight[6] = 0.54f; P.Orders.BaseWeight[7] = 0.44f;
+        P.Orders.LowLoadScale[0] = 0.68f; P.Orders.LowLoadScale[1] = 0.46f; P.Orders.LowLoadScale[2] = 0.24f; P.Orders.LowLoadScale[3] = 0.20f;
+        P.Orders.LowLoadScale[4] = 0.16f; P.Orders.LowLoadScale[5] = 0.14f; P.Orders.LowLoadScale[6] = 0.12f; P.Orders.LowLoadScale[7] = 0.10f;
+        P.Orders.RevBoost[0] = 0.00f; P.Orders.RevBoost[1] = 0.20f; P.Orders.RevBoost[2] = 0.48f; P.Orders.RevBoost[3] = 0.64f;
+        P.Orders.RevBoost[4] = 0.76f; P.Orders.RevBoost[5] = 0.86f; P.Orders.RevBoost[6] = 0.86f; P.Orders.RevBoost[7] = 0.80f;
+        P.CoreMixWeight = 0.78f;
+        P.TextureMixWeight = 0.24f;
+        P.IntakeHelmholtzGain = 0.22f;
+        P.ShiftCutDepth = 0.911f;       // -21.0 dB razor-sharp Flat-6 cut
+        P.TcCutPeriodSec = 0.018f;      // 18 ms high-density Flat-6 TC chatter
+        P.ReboundHz = 17.5f;
+        P.OverrunEvacTauSec = 0.022f;
+        P.OverrunBurbleGain = 0.18f;
+        P.OverrunHollowHz = 420.f;
+        P.GearboxFinalBasePitch = 0.42f;
+        P.GearboxFinalSpeedSlope = 1.62f;
+        P.GearboxInputBasePitch = 0.46f;
+        P.GearboxInputRpmSlope = 1.04f;
 
         // Rear-mounted engine & sequential bolted right behind cockpit firewall -> bright mechanical Hood view!
         P.CabinLpHz = 9800.f;
         P.CabinLpWet = 0.18f;
-        P.CabinResHz = 6200.f;
+        P.CabinResHz = 6000.f;
         P.CabinResQ = 1.05f;
-        P.CabinResDb = 8.4f;
+        P.CabinResDb = 6.5f;
         P.IntakeBandLoHz = 1950.f;
         P.IntakeBandHiHz = 8800.f;
         P.IntakeLoadBoost = 0.90f;
-        P.RearExhaustHoodAtten = 0.88f;
+        P.RearExhaustHoodAtten = 0.86f;
 
         P.PrimaryFiringOrder = 3.0f;
         P.RoughnessAmpDepth = 0.080f;
@@ -295,7 +415,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.IntakeRpms[1] = 4400.f;
         P.IntakeRpms[2] = 6800.f;
         P.IntakeChaseGain = 0.05f;
-        P.IntakeHoodGain = 1.65f;
+        P.IntakeHoodGain = 0.58f;
         P.IntakeThrottleExp = 0.95f;
 
         P.GearboxSample = TourSound::ESampleId::Gt3V8AmgGearbox;
@@ -310,12 +430,12 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.IdleFloorBase = 0.24f;
         P.IdleFloorRise = 0.14f;
         P.MasterEngineGain = 0.72f;
-        P.EgoFormantMakeupGain = 0.82f;
-        P.HoodMakeupGain = 0.90f;
+        P.EgoFormantMakeupGain = 0.37f;
+        P.HoodMakeupGain = 0.86f;
         P.SatDriveBase = 0.40f;
         P.SatDriveRev = 0.76f;
         P.SatAsym = 0.24f;
-        P.IntakePresence = 0.85f;
+        P.IntakePresence = 0.55f;
 
         // AMG iconic 12 Hz heavy cannon limiter!
         P.LimiterBaseHz = 10.5f;
@@ -326,30 +446,53 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.056f; // Aligned 1:1 with TourExhaustBackfire Mercedes-AMG spec
         P.ExhaustPopProbScale = 1.36f; // Iconic deep AMG deceleration burble & overrun pops
 
-        // Stationary long dual side-pipe thunder formants (92 / 245 Hz thunder + warm dark top -> deepest GT3 centroid!).
-        P.Formants[0] = {92.f,   1.00f,  7.5f};
-        P.Formants[1] = {245.f,  1.10f,  5.8f};
-        P.Formants[2] = {2200.f, 0.80f, -7.2f};
-        P.ExhaustLpBaseHz = 2700.f;
+        // Gentle physical long dual side-pipe thunder cavities (<= +/-7 dB).
+        P.Formants[0] = {95.f,   1.00f,  6.2f};
+        P.Formants[1] = {250.f,  1.10f,  4.8f};
+        P.Formants[2] = {2200.f, 0.80f, -6.5f};
+        P.ExhaustLpBaseHz = 2800.f;
         P.ExhaustLpBoostDropHz = 0.f;
 
+        // Mercedes-AMG 6.2L NA 90-deg Cross-Plane V8 (M159): heavy asymmetric 1.5/2.0/2.5/3.5/4.0x rolling thunder!
+        P.Orders.Order2x[0] = 3;  P.Orders.Order2x[1] = 4;  P.Orders.Order2x[2] = 5;  P.Orders.Order2x[3] = 7;
+        P.Orders.Order2x[4] = 8;  P.Orders.Order2x[5] = 12; P.Orders.Order2x[6] = 16; P.Orders.Order2x[7] = 20;
+        P.Orders.BaseWeight[0] = 0.68f; P.Orders.BaseWeight[1] = 0.72f; P.Orders.BaseWeight[2] = 0.66f; P.Orders.BaseWeight[3] = 0.54f;
+        P.Orders.BaseWeight[4] = 0.96f; P.Orders.BaseWeight[5] = 0.40f; P.Orders.BaseWeight[6] = 0.24f; P.Orders.BaseWeight[7] = 0.12f;
+        P.Orders.LowLoadScale[0] = 0.76f; P.Orders.LowLoadScale[1] = 0.72f; P.Orders.LowLoadScale[2] = 0.62f; P.Orders.LowLoadScale[3] = 0.44f;
+        P.Orders.LowLoadScale[4] = 0.56f; P.Orders.LowLoadScale[5] = 0.22f; P.Orders.LowLoadScale[6] = 0.16f; P.Orders.LowLoadScale[7] = 0.12f;
+        P.Orders.RevBoost[0] = 0.08f; P.Orders.RevBoost[1] = 0.10f; P.Orders.RevBoost[2] = 0.14f; P.Orders.RevBoost[3] = 0.20f;
+        P.Orders.RevBoost[4] = 0.26f; P.Orders.RevBoost[5] = 0.32f; P.Orders.RevBoost[6] = 0.26f; P.Orders.RevBoost[7] = 0.18f;
+        P.CoreMixWeight = 0.76f;
+        P.TextureMixWeight = 0.26f;
+        P.IntakeHelmholtzGain = 0.08f;
+        P.ShiftCutDepth = 0.888f;       // -19.0 dB heavy NA V8 cut
+        P.TcCutPeriodSec = 0.022f;      // 22 ms deep AMG TC thump
+        P.ReboundHz = 14.5f;
+        P.OverrunEvacTauSec = 0.030f;
+        P.OverrunBurbleGain = 0.30f;
+        P.OverrunHollowHz = 210.f;
+        P.GearboxFinalBasePitch = 0.32f;
+        P.GearboxFinalSpeedSlope = 1.32f;
+        P.GearboxInputBasePitch = 0.35f;
+        P.GearboxInputRpmSlope = 0.84f;
+
         // Front-Mid 6.2L V8 under long hood: rear exhaust darkens strongly in Hood while deep 115 Hz front airbox roar surges!
-        P.CabinLpHz = 320.f;
+        P.CabinLpHz = 180.f;
         P.CabinLpWet = 0.99f;
         P.CabinResHz = 115.f;
         P.CabinResQ = 1.35f;
-        P.CabinResDb = 11.5f;
-        P.IntakeBandLoHz = 140.f;
-        P.IntakeBandHiHz = 680.f;
+        P.CabinResDb = 6.8f;
+        P.IntakeBandLoHz = 120.f;
+        P.IntakeBandHiHz = 360.f;
         P.IntakeLoadBoost = 0.90f;
         P.RearExhaustHoodAtten = 0.85f;
 
         P.PrimaryFiringOrder = 4.0f;
         P.RoughnessAmpDepth = 0.135f; // Raw heavy cross-plane V8 lope & combustion breathing
         P.RoughnessPitchDepth = 0.0055f;
-        P.ThroatClosedHz = 250.f;
+        P.ThroatClosedHz = 195.f;
         P.ThroatOpenHz = 6500.f;
-        P.OffLoadGainScale = 0.48f;
+        P.OffLoadGainScale = 0.40f;
 
         // Front-mid rear-mounted transaxle sequential whine (deepest 780 Hz, most restrained).
         P.GearRatios[0] = 2.80f; P.GearRatios[1] = 1.94f; P.GearRatios[2] = 1.48f;
@@ -358,8 +501,8 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxPitchSpeed = 1.48f;
         P.GearboxGearBase = 0.58f;
         P.GearboxGearStep = 0.080f;
-        P.GearboxGainScale = 0.78f;
-        P.GearboxHoodBoost = 0.42f;
+        P.GearboxGainScale = 0.36f;
+        P.GearboxHoodBoost = 0.20f;
         P.bTurbocharged = false; // Strictly Naturally Aspirated!
         return P;
     }();
@@ -411,9 +554,10 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.MaxRpm = 7600.f;
         P.RevBaseRpm = 1200.f;
         P.RevSpanRpm = 6100.f; // Rev == 1.0 at 7,300 RPM redline
+        P.IdleFloorBase = 0.34f;
         P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 0.96f;
-        P.HoodMakeupGain = 0.90f;
+        P.EgoFormantMakeupGain = 0.38f;
+        P.HoodMakeupGain = 0.86f;
         P.SatDriveBase = 0.34f;
         P.SatDriveRev = 0.70f;
         P.SatAsym = 0.16f;
@@ -428,23 +572,46 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.055f; // Aligned 1:1 with TourExhaustBackfire BMW M4 spec
         P.ExhaustPopProbScale = 1.15f;
 
-        // Stationary post-turbo industrial I6 formants (135 / 420 Hz chest + deep 2.8 kHz turbine valley + boost LP!).
-        P.Formants[0] = {135.f,  1.15f,  8.5f};
-        P.Formants[1] = {420.f,  1.35f,  8.4f};
-        P.Formants[2] = {2800.f, 0.80f, -13.0f};
-        P.ExhaustLpBaseHz = 1650.f;
-        P.ExhaustLpBoostDropHz = 350.f; // Drops to ~1300 Hz under full boost!
+        // Gentle physical post-turbo industrial I6 cavities (<= +/-7 dB) + boost-coupled LP!
+        P.Formants[0] = {140.f,  1.15f,  5.8f};
+        P.Formants[1] = {430.f,  1.30f,  5.6f};
+        P.Formants[2] = {2800.f, 0.80f, -6.8f};
+        P.ExhaustLpBaseHz = 1850.f;
+        P.ExhaustLpBoostDropHz = 450.f; // Drops to ~1400 Hz under full boost!
+
+        // BMW M4 3.0L TT I6 (P58): 1.5(weak) / 3.0 / 6.0 / 9.0 / 12.0x industrial turbine-damped thrust!
+        P.Orders.Order2x[0] = 3;  P.Orders.Order2x[1] = 6;  P.Orders.Order2x[2] = 12; P.Orders.Order2x[3] = 18;
+        P.Orders.Order2x[4] = 24; P.Orders.Order2x[5] = 30; P.Orders.Order2x[6] = 36; P.Orders.Order2x[7] = 42;
+        P.Orders.BaseWeight[0] = 0.14f; P.Orders.BaseWeight[1] = 0.98f; P.Orders.BaseWeight[2] = 0.82f; P.Orders.BaseWeight[3] = 0.34f;
+        P.Orders.BaseWeight[4] = 0.16f; P.Orders.BaseWeight[5] = 0.08f; P.Orders.BaseWeight[6] = 0.04f; P.Orders.BaseWeight[7] = 0.02f;
+        P.Orders.LowLoadScale[0] = 0.58f; P.Orders.LowLoadScale[1] = 0.70f; P.Orders.LowLoadScale[2] = 0.42f; P.Orders.LowLoadScale[3] = 0.22f;
+        P.Orders.LowLoadScale[4] = 0.14f; P.Orders.LowLoadScale[5] = 0.12f; P.Orders.LowLoadScale[6] = 0.10f; P.Orders.LowLoadScale[7] = 0.10f;
+        P.Orders.RevBoost[0] = 0.04f; P.Orders.RevBoost[1] = 0.16f; P.Orders.RevBoost[2] = 0.28f; P.Orders.RevBoost[3] = 0.30f;
+        P.Orders.RevBoost[4] = 0.20f; P.Orders.RevBoost[5] = 0.12f; P.Orders.RevBoost[6] = 0.08f; P.Orders.RevBoost[7] = 0.06f;
+        P.CoreMixWeight = 0.78f;
+        P.TextureMixWeight = 0.24f;
+        P.IntakeHelmholtzGain = 0.16f;
+        P.ShiftCutDepth = 0.850f;       // -16.5 dB turbo-damped ignition cut
+        P.TcCutPeriodSec = 0.019f;      // 19 ms M4 TC stutter
+        P.ReboundHz = 15.0f;
+        P.OverrunEvacTauSec = 0.028f;
+        P.OverrunBurbleGain = 0.15f;
+        P.OverrunHollowHz = 270.f;
+        P.GearboxFinalBasePitch = 0.35f;
+        P.GearboxFinalSpeedSlope = 1.42f;
+        P.GearboxInputBasePitch = 0.38f;
+        P.GearboxInputRpmSlope = 0.92f;
 
         // Front-mounted TT-I6: exhaust recedes & darkens in Hood while front intake + twin-turbo whistle surge!
-        P.CabinLpHz = 320.f;
-        P.CabinLpWet = 0.99f;
+        P.CabinLpHz = 360.f;
+        P.CabinLpWet = 0.96f;
         P.CabinResHz = 165.f;
         P.CabinResQ = 1.25f;
-        P.CabinResDb = 11.5f;
+        P.CabinResDb = 6.8f;
         P.IntakeBandLoHz = 175.f;
         P.IntakeBandHiHz = 680.f;
         P.IntakeLoadBoost = 0.96f;
-        P.RearExhaustHoodAtten = 0.90f;
+        P.RearExhaustHoodAtten = 0.88f;
 
         P.PrimaryFiringOrder = 3.0f;
         P.RoughnessAmpDepth = 0.058f; // Smooth twin-turbo inline-6 turbine-damped delivery
@@ -529,10 +696,11 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.MaxRpm = 8500.f;
         P.RevBaseRpm = 1300.f;
         P.RevSpanRpm = 6900.f; // Rev == 1.0 at 8,200 RPM redline
-        P.IdleFloorBase = 0.34f;
+        P.IdleFloorBase = 0.85f;
+        P.RpmBuildScale = 0.72f;
         P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 1.42f;
-        P.HoodMakeupGain = 0.70f;
+        P.EgoFormantMakeupGain = 0.32f;
+        P.HoodMakeupGain = 0.72f;
         P.SatDriveBase = 0.35f;
         P.SatDriveRev = 0.74f;
         P.SatAsym = 0.15f;
@@ -547,19 +715,42 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterPopCooldownSec = 0.052f;
         P.ExhaustPopProbScale = 1.24f;
 
-        // Stationary lean sub (-18.0 dB @ 260 Hz) + top-exit collector bark (1080 Hz, locks onto 8x!) + deep turbine valley (3800 Hz) + boost LP!
-        P.Formants[0] = {260.f,  0.70f, -18.0f};
-        P.Formants[1] = {1080.f, 1.45f,  16.2f};
-        P.Formants[2] = {3800.f, 0.62f, -22.5f};
-        P.ExhaustLpBaseHz = 1440.f;
-        P.ExhaustLpBoostDropHz = 290.f; // Drops to ~1150 Hz under full boost while crisp jet turbo spool shines!
+        // Gentle physical flat-plane top-exit collector cavities (<= +/-7 dB) + boost-coupled LP!
+        P.Formants[0] = {260.f,  0.75f, -6.8f};
+        P.Formants[1] = {1080.f, 1.35f,  6.8f};
+        P.Formants[2] = {3800.f, 0.68f, -7.0f};
+        P.ExhaustLpBaseHz = 2150.f;
+        P.ExhaustLpBoostDropHz = 450.f; // Drops to ~1700 Hz under full boost while crisp jet turbo spool shines!
 
-        // Mid-engine Carbon MonoCage II tub: strong hollow 290 Hz cavity + ear-side dual turbo rush in Hood!
+        // McLaren 720S 4.0L TT 180-deg Flat-Plane V8 (M840T): pure even 4/8/12/16x orders (ZERO cross-plane 1.5/2.5/3.5x)!
+        P.Orders.Order2x[0] = 8;  P.Orders.Order2x[1] = 16; P.Orders.Order2x[2] = 24; P.Orders.Order2x[3] = 32;
+        P.Orders.Order2x[4] = 40; P.Orders.Order2x[5] = 48; P.Orders.Order2x[6] = 56; P.Orders.Order2x[7] = 64;
+        P.Orders.BaseWeight[0] = 0.56f; P.Orders.BaseWeight[1] = 1.00f; P.Orders.BaseWeight[2] = 0.44f; P.Orders.BaseWeight[3] = 0.24f;
+        P.Orders.BaseWeight[4] = 0.10f; P.Orders.BaseWeight[5] = 0.06f; P.Orders.BaseWeight[6] = 0.03f; P.Orders.BaseWeight[7] = 0.02f;
+        P.Orders.LowLoadScale[0] = 1.00f; P.Orders.LowLoadScale[1] = 0.95f; P.Orders.LowLoadScale[2] = 0.24f; P.Orders.LowLoadScale[3] = 0.16f;
+        P.Orders.LowLoadScale[4] = 0.12f; P.Orders.LowLoadScale[5] = 0.10f; P.Orders.LowLoadScale[6] = 0.10f; P.Orders.LowLoadScale[7] = 0.10f;
+        P.Orders.RevBoost[0] = 0.10f; P.Orders.RevBoost[1] = 0.34f; P.Orders.RevBoost[2] = 0.38f; P.Orders.RevBoost[3] = 0.28f;
+        P.Orders.RevBoost[4] = 0.16f; P.Orders.RevBoost[5] = 0.10f; P.Orders.RevBoost[6] = 0.06f; P.Orders.RevBoost[7] = 0.04f;
+        P.CoreMixWeight = 0.80f;
+        P.TextureMixWeight = 0.22f;
+        P.IntakeHelmholtzGain = 0.16f;
+        P.ShiftCutDepth = 0.859f;       // -17.0 dB tight flat-plane TT cut
+        P.TcCutPeriodSec = 0.018f;      // 18 ms crisp 720S TC cut
+        P.ReboundHz = 16.5f;
+        P.OverrunEvacTauSec = 0.024f;
+        P.OverrunBurbleGain = 0.19f;
+        P.OverrunHollowHz = 380.f;
+        P.GearboxFinalBasePitch = 0.38f;
+        P.GearboxFinalSpeedSlope = 1.54f;
+        P.GearboxInputBasePitch = 0.42f;
+        P.GearboxInputRpmSlope = 0.98f;
+
+        // Mid-engine Carbon MonoCage II tub: hollow 290 Hz cavity + ear-side dual turbo rush in Hood!
         P.CabinLpHz = 1150.f;
         P.CabinLpWet = 0.90f;
         P.CabinResHz = 290.f;
         P.CabinResQ = 1.45f;
-        P.CabinResDb = 8.0f;
+        P.CabinResDb = 6.8f;
         P.IntakeBandLoHz = 950.f;
         P.IntakeBandHiHz = 4500.f;
         P.IntakeLoadBoost = 0.88f;
@@ -568,7 +759,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.PrimaryFiringOrder = 4.0f;
         P.RoughnessAmpDepth = 0.062f;
         P.RoughnessPitchDepth = 0.0036f;
-        P.ThroatClosedHz = 420.f;
+        P.ThroatClosedHz = 1200.f;
         P.ThroatOpenHz = 6800.f;
         P.OffLoadGainScale = 0.56f;
 
@@ -1208,36 +1399,35 @@ struct FWallSlapbackDelay
 };
 
 // Wave 3: Select the 2 most acoustically identifying stationary exhaust formants per GT3 vehicle for Hero rivals
-// (plus RMS-preserving makeup gain when RearFactor == 1.0 so calibrated 5/15/35/80 m rival SNR stays locked).
+// (decoupled from Ego Wave 1 gentle cavity formants so untouched TourAudioRivals.cpp preserves exact Wave 3 pass-by SNR).
 inline void GetRivalSignatureFormants(TourSound::EVehicleProfile Profile, FFormantBand& Out0, FFormantBand& Out1, float& OutRearMakeup)
 {
-    const FEngineAudioProfile& P = GetEngineAudioProfile(Profile);
     switch (Profile)
     {
     case TourSound::EVehicleProfile::GT3_Flat6:
-        Out0 = P.Formants[0]; // 300 Hz lean cut
-        Out1 = P.Formants[2]; // 5600 Hz metallic chainsaw shriek
+        Out0 = {300.f,  0.85f, -12.0f}; // 300 Hz lean cut
+        Out1 = {5600.f, 0.80f,  12.6f}; // 5600 Hz metallic chainsaw shriek
         OutRearMakeup = 0.72f;
         break;
     case TourSound::EVehicleProfile::GT3_V8_AMG:
-        Out0 = P.Formants[0]; // 92 Hz long-pipe thunder
-        Out1 = P.Formants[2]; // 2200 Hz dark rolloff
+        Out0 = {92.f,   1.00f,  7.5f};  // 92 Hz long-pipe thunder
+        Out1 = {2200.f, 0.80f, -7.2f};  // 2200 Hz dark rolloff
         OutRearMakeup = 0.90f;
         break;
     case TourSound::EVehicleProfile::GT3_TurboI6_BmwM4:
-        Out0 = P.Formants[1]; // 420 Hz post-turbo industrial chest
-        Out1 = P.Formants[2]; // 2800 Hz turbine HF valley
+        Out0 = {420.f,  1.35f,  8.4f};  // 420 Hz post-turbo industrial chest
+        Out1 = {2800.f, 0.80f, -13.0f}; // 2800 Hz turbine HF valley
         OutRearMakeup = 0.92f;
         break;
     case TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S:
-        Out0 = P.Formants[1]; // 1080 Hz top-exit flat-plane bark
-        Out1 = P.Formants[2]; // 3800 Hz turbine HF valley
+        Out0 = {1080.f, 1.45f,  16.2f}; // 1080 Hz top-exit flat-plane bark
+        Out1 = {3800.f, 0.62f, -22.5f}; // 3800 Hz turbine HF valley
         OutRearMakeup = 0.86f;
         break;
     case TourSound::EVehicleProfile::GT3_V10:
     default:
-        Out0 = P.Formants[0];           // 340 Hz warm equal-length collector
-        Out1 = {2400.f, 1.05f, 3.6f};   // Smooth 2.4 kHz V10 upper-mid harmonic howl (zero harshness in 8-car pack)
+        Out0 = {340.f,  1.05f,  3.4f};  // 340 Hz warm equal-length collector
+        Out1 = {2400.f, 1.05f,  3.6f};  // Smooth 2.4 kHz V10 upper-mid harmonic howl (zero harshness in 8-car pack)
         OutRearMakeup = 0.90f;
         break;
     }

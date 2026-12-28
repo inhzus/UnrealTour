@@ -1,11 +1,12 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourSurfaceTable.h"
 #include "TourWetPhysics.h"
 
 // Braking surface, gradient, wetness, kerb, off-track debris and lockup
-// flat-spot model. Pure SI helper layer used by the controller/planner and
-// validated independently; the production tire surface table remains in
-// TourTire and is scaled through these factors when conditions are active.
+// flat-spot model. Pure SI helper layer delegating surface friction & rolling
+// resistance to the unified TourSurfaceTable SSOT so TourTire, TourSurface,
+// TourBrakeSurface, UltraDrive, and AI share identical surface physics.
 namespace TourBrakeSurface
 {
     enum class EBrakeSurface : uint8
@@ -17,9 +18,10 @@ namespace TourBrakeSurface
         Painted = 4,
         Gravel = 5,
         Grass = 6,
-        Debris = 7
+        Debris = 7,
+        PavedRunoff = 8
     };
-    inline constexpr int32 SurfaceCount = 8;
+    inline constexpr int32 SurfaceCount = 9;
 
     // [Real/Estimated] Option B per-wheel distance/slip-scrubbed dirty-tire contamination constants:
     // Hot racing slicks lose ~22% peak grip on gravel/grass exit and scrub cleanly back to 0% over
@@ -38,16 +40,43 @@ namespace TourBrakeSurface
         inline constexpr double DebrisMaxSlipScrubMag = 0.50;     // dimensionless, [Tuned] upper clamp on slip scrub magnitude (up to 2x faster)
         inline constexpr double DebrisWarningThreshold = 0.25;    // dimensionless, [Tuned] dirty-tire warning flag threshold
         // [Real/Calibrated] Wave 1B proxy water depths (mm) for legacy scalar-wetness callers omitting explicit WaterDepthMm:
-        // WetAsphalt film (0.80 mm) sits below RoadSport drain threshold (1.50 mm) and above dry-slick threshold (0.40 mm);
-        // LegacyFullWetDepthMm (2.40 mm, mapped quadratically Wetness^2) represents soaked asphalt at Wetness == 1.0 when
-        // no spatial WaterDepthMm channel is supplied (damp 0.5 -> 0.60 mm below grooved drain; soaked 1.0 -> 2.40 mm triggers
-        // NASA TN D-2056 hydroplaning at >= 55-60 m/s for road-sport tires);
-        // StandingWater puddle (4.00 mm) triggers strong NASA TN D-2056 hydroplaning at highway/race speeds.
         inline constexpr double LegacyWetFilmDepthMm = 0.80;      // mm, typical wet-asphalt water film at Wetness == 1.0
         inline constexpr double LegacyFullWetDepthMm = 2.40;      // mm, soaked-asphalt scalar-wetness fallback (Wetness^2)
         inline constexpr double LegacyStandingWaterDepthMm = 4.0; // mm, standing-water puddle depth at Wetness == 1.0
         inline constexpr double HydroplaneWarnFactor = 0.08;      // dimensionless, H_p onset flagging bHydroplaning
         inline constexpr double DefaultNominalLoadN = 3500.0;     // N, fallback nominal corner load for stateless SurfaceMuFor
+        // [Real] Standard gravitational acceleration & dry air density (SI).
+        inline constexpr double StandardGravityMps2 = 9.81;       // m/s^2
+        inline constexpr double AirDensityKgPerM3 = 1.225;        // kg/m^3
+        // [Tuned] Road gradient / cross-slope safety clamp (deg) & normal load / split-mu bounds.
+        inline constexpr double MaxGradientDeg = 45.0;            // deg
+        inline constexpr double MinNormalLoadScale = 0.30;        // dimensionless
+        inline constexpr double MaxNormalLoadScale = 1.20;        // dimensionless
+        inline constexpr double CrossSlopeMuGain = 0.12;          // dimensionless
+        inline constexpr double MinCrossSlopeScale = 0.70;        // dimensionless
+        inline constexpr double MaxCrossSlopeScale = 1.30;        // dimensionless
+        // [Real/Estimated] Locked-wheel flat-spot buildup, recovery & grip-loss constants (SI).
+        inline constexpr double FlatspotLockSlipThresh = 0.35;    // dimensionless, |kappa| above which tire flat-spots
+        inline constexpr double FlatspotLockSpeedFloorMps = 3.0;  // m/s, minimum speed for lockup flat-spot abrasion
+        inline constexpr double FlatspotDefaultRatePerS = 0.08;   // s^-1, asphalt lockup flat-spot accumulation rate
+        inline constexpr double FlatspotDefaultRecoveryPerS = 0.004; // s^-1, clean-rolling flat-spot wear-down rate
+        inline constexpr double FlatspotMaxGripLoss = 0.30;       // dimensionless, peak grip loss at Flatspot == 1
+        inline constexpr double FlatspotMinGripScale = 0.60;      // dimensionless, lower clamp on flat-spot grip multiplier
+        inline constexpr double FlatspotWarningThreshold = 0.30;  // dimensionless, warning flag threshold
+        // [Estimated] Kerb contact threshold & brake-surface rumble buzz scaling (SI).
+        inline constexpr double KerbActiveThreshold = 0.25;       // dimensionless
+        inline constexpr double KerbRumbleSpeedRefMps = 60.0;     // m/s
+        inline constexpr double KerbRumbleSpeedScaleMax = 1.60;   // dimensionless
+        inline constexpr double KerbRumblePhaseTimeS = 0.013;     // s, fixed representative phase sample
+        inline constexpr double KerbRumbleForceScale = 0.25;      // dimensionless
+        // [Tuned] Stateless SurfaceMu & braking-distance integration bounds (SI).
+        inline constexpr double MinSurfaceMuScale = 0.05;         // dimensionless
+        inline constexpr double MaxSurfaceMuScale = 1.50;         // dimensionless
+        inline constexpr double MinBrakeMassKg = 100.0;           // kg
+        inline constexpr double DefaultBrakeMassKg = 2435.0;      // kg, SU7 Ultra reference curb mass
+        inline constexpr double BrakeIntegrateDtS = 1.0 / 120.0;  // s, 120 Hz stop-distance integrator
+        inline constexpr int32 BrakeIntegrateMaxSteps = 120 * 40; // 40 s upper integration cap
+        inline constexpr double MinBrakeDecelMps2 = 0.10;         // m/s^2
     }
 
     struct FSurfaceBrakeSpec
@@ -65,6 +94,8 @@ namespace TourBrakeSurface
         double RecoveryPerS = 0.;
     };
 
+    TourSurfaceTable::ETourSurfaceId ToSurfaceId(EBrakeSurface Surface);
+    EBrakeSurface FromSurfaceId(TourSurfaceTable::ETourSurfaceId Id);
     const FSurfaceBrakeSpec& Lookup(EBrakeSurface Surface);
     const TCHAR* SurfaceName(EBrakeSurface Surface);
 

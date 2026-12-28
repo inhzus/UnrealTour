@@ -1293,8 +1293,6 @@ namespace TourUltra
             // traction envelope. Compat rollback restores RoadPS4S below.
             Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
             TourBrakeGrip::ApplyCompound(Compound,Params);
-            Params.RelaxLatM=Compound.RelaxLatM;
-            Params.RelaxLongM=Compound.RelaxLongM;
             LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
             bBrakePackage=true;
             AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::GT3Race();
@@ -1343,25 +1341,17 @@ namespace TourUltra
             }
             if (Profile.bGT3())
             {
-                // Named Huracan GT3 EVO2 physical tire & brake hardware parameters:
-                // [Real] Static wheel load = 1300 kg * 9.81 / 4 = 3188 N average; staggered
-                // Pirelli P Zero DHE GT3 slicks (305/645-18 Front on 42% static 2678 N/wheel,
-                // 325/705-18 Rear on 58% static 3698 N/wheel) keep front/rear load sensitivity
-                // balanced at high speed instead of penalising the heavier rear axle.
-                static constexpr double Gt3StaticWheelLoadRefN=3200.;    // N, average per-wheel reference load (planner)
-                static constexpr double Gt3FrontLoadRefN=2915.;          // N, 305/645-18 front slick design load ref
-                static constexpr double Gt3RearLoadRefN=3725.;           // N, 325/705-18 wider rear slick design load ref
-                // [Real/Estimated] Pirelli P Zero DHE GT3 slick wear, graining & standalone
-                // 2-node fallback constants unified with TourTireMF62::Constants (P2-2):
-                // MF6.2 Thermal3Zone owns live GT3 temperatures, hot pressure & thermal grip;
-                // TourTire::Params carries aligned operating window, stint wear/graining, and
-                // standalone 2-node calibration for TourTire-only stint unit tests.
-                static constexpr double Gt3SlickLoadSlope=.104;          // dimensionless race-slick mu loss per LoadRefN overload (matches PirelliDheGT3)
-                static constexpr double Gt3TreadHeatCapacityJPerK=3800.; // J/K, standalone 2-node race-slick outer tread thermal mass
-                static constexpr double Gt3CarcassHeatCapacityJPerK=14500.; // J/K, standalone 2-node race-slick carcass thermal mass
-                static constexpr double Gt3HeatFraction=.060;            // dimensionless, standalone 2-node race-slick tread slip-heat share
-                static constexpr double Gt3CoolSpeedWPerKPerMps=.16;     // W/(K*(m/s)), standalone 2-node race-slick convective airflow cooling
-                static constexpr double Gt3PressureGripSensitivity=1.6;  // dimensionless, standalone 2-node quadratic pressure sensitivity (MF6.2 uses PPx4/PPy4)
+                // [Real/Estimated] Pirelli P Zero DHE GT3 slick wear, graining & breakaway constants:
+                // Physics 1.1 Pillar B: MF6.2 Thermal3Zone is the sole live GT3 thermal & hot-pressure
+                // SSOT (960 Hz path calls TourTire::StepConditionOnly, eliminating 3,840/s redundant
+                // 2-node thermal ODE steps). The 5 Gt3Standalone* fields below are NEVER read on the
+                // live 960 Hz GT3 path; they populate TourTire::FParams solely for standalone
+                // TourTire::EvaluateStateful stint unit tests (TourGT3ChassisSlickTests).
+                static constexpr double Gt3StandaloneTreadHeatCapJPerK=3800.;    // J/K, standalone TourTire stint compat
+                static constexpr double Gt3StandaloneCarcassHeatCapJPerK=14500.; // J/K, standalone TourTire stint compat
+                static constexpr double Gt3StandaloneHeatFraction=.060;          // dimensionless, standalone TourTire stint compat
+                static constexpr double Gt3StandaloneCoolSpeedWPerKPerMps=.16;   // W/(K*(m/s)), standalone TourTire stint compat
+                static constexpr double Gt3StandalonePressGripSens=1.6;          // dimensionless, standalone TourTire stint compat
                 static constexpr double Gt3WearRatePerMJ=.0045;          // wear fraction per MJ slip energy (~30-45 min sprint stint)
                 static constexpr double Gt3GrainColdRatePerMJ=4.e-4;     // wear/grain fraction per MJ below Gt3OptimalLowC
                 static constexpr double Gt3GrainColdPowerW=100.;         // W, minimum slip power for GT3 cold graining
@@ -1377,19 +1367,13 @@ namespace TourUltra
                 static constexpr double Gt3CombinedLateralYield=.55;     // dimensionless FrictionEllipse lateral yield
 
                 Compound=TourBrakeGrip::FCompoundSpec::PirelliDheGT3();
-                Compound.LoadRefN=Gt3StaticWheelLoadRefN;
-                Compound.LoadSlope=Gt3SlickLoadSlope;
-                FrontLoadRefN=Gt3FrontLoadRefN;
-                RearLoadRefN=Gt3RearLoadRefN;
                 TourBrakeGrip::ApplyCompound(Compound,Params);
-                Params.RelaxLatM=Compound.RelaxLatM;
-                Params.RelaxLongM=Compound.RelaxLongM;
                 Params.SlideGrip=Gt3SlickSlideGrip;
                 Params.SlideWidth=Gt3SlickSlideWidth;
-                Params.TreadHeatCapacityJPerK=Gt3TreadHeatCapacityJPerK;
-                Params.CarcassHeatCapacityJPerK=Gt3CarcassHeatCapacityJPerK;
-                Params.HeatFraction=Gt3HeatFraction;
-                Params.CoolSpeedWPerKPerMps=Gt3CoolSpeedWPerKPerMps;
+                Params.TreadHeatCapacityJPerK=Gt3StandaloneTreadHeatCapJPerK;
+                Params.CarcassHeatCapacityJPerK=Gt3StandaloneCarcassHeatCapJPerK;
+                Params.HeatFraction=Gt3StandaloneHeatFraction;
+                Params.CoolSpeedWPerKPerMps=Gt3StandaloneCoolSpeedWPerKPerMps;
                 // P2-2: Unify GT3 TourTire graining/window/pressure fields directly with MF6.2 Thermal3Zone constants.
                 Params.OptimalTempC=TourTireMF62::Constants::Gt3PeakTempC;
                 Params.WindowLowC=TourTireMF62::Constants::Gt3OptimalLowC;
@@ -1400,7 +1384,7 @@ namespace TourUltra
                 Params.HotGrip=TourTireMF62::Constants::HotGrip;
                 Params.ColdPressureKPa=TourTireMF62::Constants::Gt3ColdPressureKPa;
                 Params.PressureOptimalKPa=TourTireMF62::Constants::Gt3NominalPressureKPa;
-                Params.PressureGripSensitivity=Gt3PressureGripSensitivity; // live MF6.2 uses PPx4/PPy4 directly
+                Params.PressureGripSensitivity=Gt3StandalonePressGripSens;
                 Params.BrakeToRimWPerK=0.;         // MF6.2 Thermal3Zone owns GT3 brake-to-rim heat
                 Params.RollingHysteresisTreadFraction=0.;
                 Params.RollingHysteresisCarcassFraction=0.;

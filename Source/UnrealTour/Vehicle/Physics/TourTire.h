@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourSurfaceTable.h"
 
 // Tire Model v2 for the UnrealTour physics overhaul (parallel track B).
 //
@@ -31,22 +32,15 @@ enum class ESurface : uint8
     PavedRunoff = 5,
     PaintedLine = 6
 };
-inline constexpr int32 SurfaceCount = 7;
+inline constexpr int32 SurfaceCount = TourSurfaceTable::PrimarySurfaceCount;
 
-// [Real/Estimated] Clean non-rubbered FIA paved asphalt runoff apron friction fraction
-// relative to rubbered-in racing tarmac (0.95 -> ~95% dry grip, zero grass/debris penalty).
-inline constexpr double PavedRunoffMuFraction = 0.95;    // dimensionless
-// [Real] Paved runoff apron rolling resistance coefficient (slightly rougher ISO Class B).
-inline constexpr double PavedRunoffRolling = 0.014;      // dimensionless
-// [Estimated] Paved runoff lateral relaxation scale (matches asphalt carcass compliance).
-inline constexpr double PavedRunoffRelaxScale = 1.02;    // dimensionless
-// [Real/Estimated] Painted track-edge white lines & starting grid markings friction fraction
-// relative to dry asphalt (~84% dry grip; wet acrylic drop handled in Wave 1B physics).
-inline constexpr double PaintedLineMuFraction = 0.84;    // dimensionless
-// [Real] Painted line rolling resistance coefficient (matches smooth asphalt).
-inline constexpr double PaintedLineRolling = 0.013;      // dimensionless
-// [Estimated] Painted line lateral relaxation scale.
-inline constexpr double PaintedLineRelaxScale = 1.00;    // dimensionless
+// Delegated to TourSurfaceTable::Constants SSOT (preserves exact existing TourTire symbol contract).
+inline constexpr double PavedRunoffMuFraction = TourSurfaceTable::Constants::PavedRunoffMuFraction; // dimensionless
+inline constexpr double PavedRunoffRolling = TourSurfaceTable::Constants::PavedRunoffRolling;       // dimensionless
+inline constexpr double PavedRunoffRelaxScale = TourSurfaceTable::Constants::PavedRunoffRelaxScale; // dimensionless
+inline constexpr double PaintedLineMuFraction = TourSurfaceTable::Constants::PaintedLineMuFraction; // dimensionless
+inline constexpr double PaintedLineRolling = TourSurfaceTable::Constants::PaintedLineRolling;       // dimensionless
+inline constexpr double PaintedLineRelaxScale = TourSurfaceTable::Constants::PaintedLineRelaxScale; // dimensionless
 // [Real] Dry asphalt surface temperature for tire contact-patch conduction (C).
 inline constexpr double DefaultDryRoadTempC = 35.0;      // C
 // [Real] Wet rain-cooled asphalt surface temperature for evaporative cooling (C).
@@ -59,6 +53,38 @@ inline constexpr double CavityGasRimWeight = 0.55;       // dimensionless
 inline constexpr double CavityGasCarcassWeight = 0.70;   // dimensionless
 // [Real] Maximum physical brake rotor temperature clamp for radiant rim heating (C).
 inline constexpr double MaxBrakeRotorTempC = 1100.0;     // C
+
+namespace Constants
+{
+    // [Tuned] Safety & numerical guard constants for TourTire pure-SI evaluation.
+    inline constexpr double CamberRatioMax = 1.50;              // dimensionless, max |gamma|/CamberRefRad
+    inline constexpr double CamberGripMinScale = 0.55;          // dimensionless, floor on camber grip factor
+    inline constexpr double CamberEvalClampRad = 0.35;          // rad (~20 deg), physical camber clamp
+    inline constexpr double MaxStateGripMultiplier = 2.0;       // dimensionless, upper clamp on thermal/wear/pressure scale
+    inline constexpr double RollingSignRampMps = 0.60;          // m/s, smooth standstill rolling-resistance ramp
+    inline constexpr double FrictionCircleEps = 1.0e-12;        // dimensionless, friction-circle guard epsilon
+    inline constexpr double CubicLinearSlopeCoeff = 3.0;        // dimensionless, d/dr(1-(1-r)^3) at r=0
+    inline constexpr double PneumaticTrailRhoGain = 4.0;        // dimensionless, trail decay gain 1/(1 + 4*rho^2)
+    inline constexpr double SlipPowerTanClampRad = 1.45;        // rad (~83 deg), tan(alpha) safety guard
+    inline constexpr double MinHeatCapacityJPerK = 100.0;       // J/K, thermal ODE denominator floor
+    inline constexpr double ThermalSubstepMaxDtS = 0.05;        // s, max 2-node thermal Euler substep (20 Hz)
+    inline constexpr int32 ThermalMaxSubsteps = 256;            // dimensionless, substep ceiling
+    inline constexpr double SentinelUnsetTempC = -500.0;        // C, threshold below which optional temp is unset
+    inline constexpr double JoulesPerMegajoule = 1.0e6;         // J/MJ, [Real] SI unit conversion
+    inline constexpr double MinHotPressureRatio = 0.50;         // dimensionless, lower ideal-gas pressure clamp
+    inline constexpr double MaxHotPressureRatio = 2.00;         // dimensionless, upper ideal-gas pressure clamp
+    inline constexpr double MinPressureGripScale = 0.80;        // dimensionless, floor on quadratic pressure grip
+    inline constexpr double DefaultInitBelowOptC = 5.0;         // C, default InitState offset below OptimalTempC
+    inline constexpr double MinWearGripFloor = 0.05;            // dimensionless, minimum configurable wear floor
+    inline constexpr double WheelMinRadiusM = 0.05;             // m, minimum physical wheel radius clamp
+    inline constexpr double WheelMaxRadiusM = 2.00;             // m, maximum physical wheel radius clamp
+    inline constexpr double WheelDefaultInertiaKgM2 = 1.20;     // kg*m^2, fallback wheel spin inertia
+    inline constexpr double WheelMinInertiaKgM2 = 1.0e-3;       // kg*m^2, inertia denominator floor
+    inline constexpr double WheelMaxSubstepDtS = 1.0 / 960.0;   // s, 960 Hz wheel spin internal substep
+    inline constexpr int32 WheelMaxSubsteps = 128;              // dimensionless, wheel spin substep ceiling
+    inline constexpr double WheelSlopeBandMult = 1.05;          // dimensionless, rising-slope damping slip band
+    inline constexpr double WheelMinDampingFactor = 0.25;       // dimensionless, backward-Euler damping floor
+}
 
 // LateralPriority reproduces the production ABS/TCS stability contract: the
 // lateral force follows the slip-angle curve and longitudinal demand is capped
@@ -86,11 +112,25 @@ struct FParams
     double SlideWidth = .8;       // width of the smooth fall-off
 
     // --- Surface table: Dry, Wet, Kerb, Grass, Gravel, PavedRunoff, PaintedLine ---
-    // Ordering: dry > paved_runoff > kerb > painted_line > wet > gravel > grass. Grass keeps the
-    // production 0.50 mu and DryAsphalt keeps 1.22.
-    double SurfaceMu[SurfaceCount] = {1.22, .92, 1.08, .50, .60, 1.22 * PavedRunoffMuFraction, 1.22 * PaintedLineMuFraction};
-    double SurfaceRolling[SurfaceCount] = {.013, .016, .015, .045, .060, PavedRunoffRolling, PaintedLineRolling};
-    double SurfaceRelaxScale[SurfaceCount] = {1.0, 1.15, .85, 1.35, 1.5, PavedRunoffRelaxScale, PaintedLineRelaxScale};
+    // Initialized directly from unified TourSurfaceTable::Table SSOT.
+    double SurfaceMu[SurfaceCount] = {
+        TourSurfaceTable::Table[0].DryMu, TourSurfaceTable::Table[1].DryMu,
+        TourSurfaceTable::Table[2].DryMu, TourSurfaceTable::Table[3].DryMu,
+        TourSurfaceTable::Table[4].DryMu, TourSurfaceTable::Table[5].DryMu,
+        TourSurfaceTable::Table[6].DryMu
+    };
+    double SurfaceRolling[SurfaceCount] = {
+        TourSurfaceTable::Table[0].RollingCrr, TourSurfaceTable::Table[1].RollingCrr,
+        TourSurfaceTable::Table[2].RollingCrr, TourSurfaceTable::Table[3].RollingCrr,
+        TourSurfaceTable::Table[4].RollingCrr, TourSurfaceTable::Table[5].RollingCrr,
+        TourSurfaceTable::Table[6].RollingCrr
+    };
+    double SurfaceRelaxScale[SurfaceCount] = {
+        TourSurfaceTable::Table[0].RelaxScale, TourSurfaceTable::Table[1].RelaxScale,
+        TourSurfaceTable::Table[2].RelaxScale, TourSurfaceTable::Table[3].RelaxScale,
+        TourSurfaceTable::Table[4].RelaxScale, TourSurfaceTable::Table[5].RelaxScale,
+        TourSurfaceTable::Table[6].RelaxScale
+    };
 
     // --- Low-speed and numerical guards ---
     double RelaxLongM = .08;      // m, longitudinal relaxation length
@@ -272,6 +312,15 @@ FOutputs EvaluateStateful(FTireState& State, const FInputs& In, const FParams& P
 // does the same work in the correct order without double-updating.
 void StepState(FTireState& State, const FInputs& In, const FOutputs& Out,
     const FParams& Params, double Dt);
+
+// Physics 1.1 Pillar B: Pure SI condition-only update (Wear, Grain, HeatCycles,
+// AccumulatedSlipEnergyJ, AgeSeconds, LastWearScale) driven by an externally
+// owned effective tread temperature (e.g., GT3 3-Zone MF6.2 thermal SSOT).
+// Skips the redundant 2-node thermal ODE and ideal-gas pressure integration
+// while preserving identical wear, cold graining, heat-cycle counting, and
+// optional overheat wear acceleration (e.g., WHB >85 C 2.5x dry-line wear).
+void StepConditionOnly(FTireState& State, double SlipPowerW, double EffectiveTreadC,
+    const FParams& Params, double Dt, double WearRateMultiplier = 1.0);
 
 // Force-request combined-slip helper for compatibility with TourUltra::Step's
 // ideal ABS/TCS path. Lateral force is independent of the longitudinal request;

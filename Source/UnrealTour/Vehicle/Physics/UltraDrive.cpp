@@ -1,7 +1,7 @@
 #include "UltraDrive.h"
 #include "TourAero.h"
 #include "TourDrivetrain.h"
-#include "TourSurface.h"
+#include "TourSurfaceTable.h"
 #include "TourWetPhysics.h"
 #include <new>
 
@@ -381,8 +381,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         SIn.GradientDeg=0.;
         SIn.CrossSlopeDeg=0.;
         SIn.DrainSpec=VS.Compound.WetDrainSpec;
-        int32 MappedSurf[4]={0,0,0,0};
-        int32 TireSurfIdx[4]={0,0,0,0};
+        TourSurfaceTable::ETourSurfaceId SurfId[4]={
+            TourSurfaceTable::ETourSurfaceId::DryAsphalt,
+            TourSurfaceTable::ETourSurfaceId::DryAsphalt,
+            TourSurfaceTable::ETourSurfaceId::DryAsphalt,
+            TourSurfaceTable::ETourSurfaceId::DryAsphalt};
         for (int32 I=0; I<4; ++I)
         {
             SIn.LoadN[I]=C[I].LoadN;
@@ -405,68 +408,26 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 ? ((I<2) ? VS.FrontLoadRefN : VS.RearLoadRefN)
                 : TP.LoadRefN;
             SIn.Wetness=FMath::Max(SIn.Wetness,WheelWetness[I]);
-            int32 Mapped=0;
-            int32 TIdx=int32(TourTire::ESurface::DryAsphalt);
-            if (C[I].SurfaceKind<0)
-            {
-                Mapped=C[I].Asphalt?0:6;
-                TIdx=C[I].Asphalt ? int32(TourTire::ESurface::DryAsphalt) : int32(TourTire::ESurface::Grass);
-            }
-            else
-            {
-                switch (C[I].SurfaceKind)
-                {
-                case 1: Mapped=1; TIdx=int32(TourTire::ESurface::WetAsphalt); break;   // wet asphalt
-                case 2: Mapped=3; TIdx=int32(TourTire::ESurface::Kerb); break;         // kerb
-                case 3: Mapped=6; TIdx=int32(TourTire::ESurface::Grass); break;        // grass
-                case 4: Mapped=5; TIdx=int32(TourTire::ESurface::Gravel); break;       // gravel
-                case 5: Mapped=0; TIdx=int32(TourTire::ESurface::PavedRunoff); break;  // paved runoff (0% debris!)
-                case 6: Mapped=4; TIdx=int32(TourTire::ESurface::PaintedLine); break;  // FIA white edge / grid paint
-                default: Mapped=0; TIdx=int32(TourTire::ESurface::DryAsphalt); break;  // dry asphalt
-                }
-            }
-            SIn.Surface[I]=Mapped;
-            MappedSurf[I]=Mapped;
-            TireSurfIdx[I]=TIdx;
+            SurfId[I]=TourSurfaceTable::FromSurfaceKind(C[I].SurfaceKind,C[I].Asphalt);
+            SIn.Surface[I]=int32(TourBrakeSurface::FromSurfaceId(SurfId[I]));
         }
         SurfOut=TourBrakeSurface::Step(VS.BrakeSurfaceState,SIn);
-        // P1-1 + Wave 1B: Preserve exact dry bit-identity when !bWheelWetActive[I];
-        // when wet/rubber/paint is active, compute exact compound-relative wet surface mu
-        // (honoring PirelliWhbGT3 / PirelliDheGT3 / RoadPS4S), rubber inversion, paint blend,
-        // and single-source NASA TN D-2056 hydroplaning (zero duplicate attenuation).
+        // Physics 1.1 Pillar B: Unified single-source compound surface mu evaluation via
+        // TourSurfaceTable (eliminates legacy dry/wet split and cancel-out Spec.MuScale division
+        // while keeping dry asphalt exact 1.0 for 0 ULP SU7 EV parity and honoring Rain Wave 1B).
+        const double DryMu0=FMath::Max(TourSurfaceTable::Constants::SmallPositiveEps,TP.SurfaceMu[0]);
         for (int32 I=0; I<4; ++I)
         {
             WheelHydroFactor[I]=SurfOut.HydroplaneFactor[I];
             WheelHydroGripScale[I]=SurfOut.HydroplaneGripScale[I];
             WheelHydroTrailScale[I]=SurfOut.HydroplaneTrailScale[I];
-            if (!bWheelWetActive[I])
-            {
-                const TourBrakeSurface::FSurfaceBrakeSpec& Spec=
-                    TourBrakeSurface::Lookup(static_cast<TourBrakeSurface::EBrakeSurface>(MappedSurf[I]));
-                const double CompoundRatio=(TP.SurfaceMu[0]>1.e-6 && Spec.MuScale>1.e-6)
-                    ? ((TP.SurfaceMu[TireSurfIdx[I]]/TP.SurfaceMu[0])/Spec.MuScale)
-                    : 1.;
-                BrakeSurfMuScale[I]=SurfOut.MuScale[I]*CompoundRatio;
-            }
-            else
-            {
-                const TourTire::ESurface TireSur=static_cast<TourTire::ESurface>(TireSurfIdx[I]);
-                const double DryMu0=FMath::Max(1.e-6,TP.SurfaceMu[0]);
-                double SurfRatio=TourTire::SurfaceMu(TireSur,WheelWetness[I],TP)/DryMu0;
-                if (WheelPaintFrac[I]>1.e-6 && TireSur!=TourTire::ESurface::PaintedLine)
-                {
-                    const double PaintRatio=TourTire::SurfaceMu(TourTire::ESurface::PaintedLine,WheelWetness[I],TP)/DryMu0;
-                    SurfRatio=FMath::Lerp(SurfRatio,PaintRatio,WheelPaintFrac[I]);
-                }
-                if (WheelRubberDensity[I]>1.e-6
-                    && (TireSur==TourTire::ESurface::DryAsphalt || TireSur==TourTire::ESurface::WetAsphalt))
-                {
-                    SurfRatio*=TourWetPhysics::RubberLineWetFactor(WheelRubberDensity[I],WheelWaterDepthMm[I]);
-                }
-                BrakeSurfMuScale[I]=FMath::Clamp(
-                    SurfRatio*WheelHydroGripScale[I]*SurfOut.WheelDebrisGripScale[I]*SurfOut.FlatspotGripScale[I],
-                    0.05,1.6);
-            }
+            const double SurfRatio=TourSurfaceTable::EvaluateCompoundSurfaceMu(
+                SurfId[I],WheelWetness[I],WheelWaterDepthMm[I],
+                WheelRubberDensity[I],WheelPaintFrac[I],TP.SurfaceMu)/DryMu0;
+            BrakeSurfMuScale[I]=FMath::Clamp(
+                SurfRatio*WheelHydroGripScale[I]*SurfOut.WheelDebrisGripScale[I]*SurfOut.FlatspotGripScale[I],
+                TourSurfaceTable::Constants::MinBrakeSurfaceMuScale,
+                TourSurfaceTable::Constants::MaxBrakeSurfaceMuScale);
         }
     }
     else
@@ -504,26 +465,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         double Scale=1.;
         if (FK+FG+FGravExplicit+FOff>1.e-4)
         {
-            // P1-1 + Wave 1B: honor active compound TP.SurfaceMu[] (wet-aware when WetFrac > 0).
-            const bool bUseCompoundMu=TP.SurfaceMu[0]>1.e-6;
-            const double DryMu=bUseCompoundMu
-                ? TourTire::SurfaceMu(TourTire::ESurface::DryAsphalt,WetFrac,TP)
-                : TourSurface::Lookup(TourSurface::ESurface::Asphalt,WetFrac).Mu;
-            const double KerbMu=bUseCompoundMu
-                ? TourTire::SurfaceMu(TourTire::ESurface::Kerb,WetFrac,TP)
-                : TourSurface::Lookup(TourSurface::ESurface::Kerb,WetFrac).Mu;
-            const double GrassMu=bUseCompoundMu
-                ? TourTire::SurfaceMu(TourTire::ESurface::Grass,WetFrac,TP)
-                : TourSurface::Lookup(TourSurface::ESurface::Grass,WetFrac).Mu;
-            const double GravelMu=bUseCompoundMu
-                ? TourTire::SurfaceMu(TourTire::ESurface::Gravel,WetFrac,TP)
-                : TourSurface::Lookup(TourSurface::ESurface::Gravel,WetFrac).Mu;
-            const double PavedMu=bUseCompoundMu
-                ? TourTire::SurfaceMu(TourTire::ESurface::PavedRunoff,WetFrac,TP)
-                : (DryMu*TourTire::PavedRunoffMuFraction);
-            const double PaintMu=bUseCompoundMu
-                ? TourTire::SurfaceMu(TourTire::ESurface::PaintedLine,WetFrac,TP)
-                : TourSurface::Lookup(TourSurface::ESurface::Painted,WetFrac).Mu;
+            // Physics 1.1 Pillar B: Single-source TourSurfaceTable evaluation (zero dual-table fallback).
+            const double* CompoundMuPtr=(TP.SurfaceMu[0]>TourSurfaceTable::Constants::SmallPositiveEps)
+                ? TP.SurfaceMu
+                : nullptr;
+            const double DryMu=TourSurfaceTable::EvaluateSurfaceMu(TourSurfaceTable::ETourSurfaceId::DryAsphalt,WetFrac,CompoundMuPtr);
+            const double KerbMu=TourSurfaceTable::EvaluateSurfaceMu(TourSurfaceTable::ETourSurfaceId::Kerb,WetFrac,CompoundMuPtr);
+            const double GrassMu=TourSurfaceTable::EvaluateSurfaceMu(TourSurfaceTable::ETourSurfaceId::Grass,WetFrac,CompoundMuPtr);
+            const double GravelMu=TourSurfaceTable::EvaluateSurfaceMu(TourSurfaceTable::ETourSurfaceId::Gravel,WetFrac,CompoundMuPtr);
+            const double PavedMu=TourSurfaceTable::EvaluateSurfaceMu(TourSurfaceTable::ETourSurfaceId::PavedRunoff,WetFrac,CompoundMuPtr);
             // Option B: use explicit GravelFraction (so clean PavedRunoff with Beyond > 0
             // never falsely evaluates FOff - FK - FG as Gravel!), keeping legacy fallback
             // only when SurfaceKind == 4 without explicit GravelFraction.
@@ -535,12 +485,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 : 0.;
             const double FDry=FMath::Clamp(1.-FK-FG-FGravel-FPaved,0.,1.);
             const double BlendMu=FDry*DryMu+FPaved*PavedMu+FK*KerbMu+FG*GrassMu+FGravel*GravelMu;
-            const double DomMu=C[I].SurfaceKind==2 ? KerbMu :
-                (C[I].SurfaceKind==3 ? GrassMu :
-                (C[I].SurfaceKind==4 ? GravelMu :
-                (C[I].SurfaceKind==5 ? PavedMu :
-                (C[I].SurfaceKind==6 ? PaintMu : DryMu))));
-            Scale=DomMu>1.e-6
+            const TourSurfaceTable::ETourSurfaceId DomId=
+                TourSurfaceTable::FromSurfaceKind(C[I].SurfaceKind,C[I].Asphalt);
+            const double DomMu=TourSurfaceTable::EvaluateSurfaceMu(DomId,WetFrac,CompoundMuPtr);
+            Scale=DomMu>TourSurfaceTable::Constants::SmallPositiveEps
                 ? FMath::Clamp(BlendMu/DomMu,MixedSurfaceBlendMinScale,MixedSurfaceBlendMaxScale)
                 : 1.;
         }
@@ -826,7 +774,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             if (!TS.bInitialized) TS.RelaxAlpha=RawAlpha;
             else
             {
-                const double TauLat=TP.RelaxLatM*RelaxScale/FMath::Max(Speed,TP.LowSpeedFloorMps);
+                // Physics 1.1 Item 438 integration hook: once Pillar A merges TourTireMF62::EvaluateRelaxationLengthM,
+                // substitute load/pressure-dependent GT3 lateral relaxation length here for (bUseMF62).
+                const double EffectiveRelaxLatM=TP.RelaxLatM;
+                const double TauLat=EffectiveRelaxLatM*RelaxScale/FMath::Max(Speed,TP.LowSpeedFloorMps);
                 if (TauLat>1.e-9) TS.RelaxAlpha+=(RawAlpha-TS.RelaxAlpha)*(1.-FMath::Exp(-Dt/TauLat));
                 else TS.RelaxAlpha=RawAlpha;
             }
@@ -2084,7 +2035,10 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 {
                     const int32 SurfIndex=FMath::Clamp(int32(Surface[I]),0,TourTire::SurfaceCount-1);
                     const double Relax=TP.SurfaceRelaxScale[SurfIndex]>0. ? TP.SurfaceRelaxScale[SurfIndex] : 1.;
-                    const double TauLong=TP.RelaxLongM*Relax/FMath::Max(Speed,TP.LowSpeedFloorMps);
+                    // Physics 1.1 Item 438 integration hook: once Pillar A merges TourTireMF62::EvaluateRelaxationLengthM,
+                    // substitute load/pressure-dependent GT3 longitudinal relaxation length here for (bUseMF62).
+                    const double EffectiveRelaxLongM=TP.RelaxLongM;
+                    const double TauLong=EffectiveRelaxLongM*Relax/FMath::Max(Speed,TP.LowSpeedFloorMps);
                     TS.RelaxKappa+=(KappaTarget-TS.RelaxKappa)*
                         (TauLong>1.e-9 ? 1.-FMath::Exp(-Dt/TauLong) : 1.);
                 }
@@ -2519,27 +2473,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         TourTire::FTireState& TS=VS.Tire[I];
         if (VS.bThermal)
         {
-            const double WheelWetCool=(WheelWaterDepthMm[I]>1.e-6)
-                ? FMath::Clamp(TourWetPhysics::EvaluateWetCoolingFactor(WheelWaterDepthMm[I]),0.,1.35)
-                : WheelWetness[I];
             const double RollingPowerW=FMath::Max(0.,CrrAll[I]*FMath::Max(0.,C[I].LoadN)*FMath::Abs(C[I].SpeedMps));
-            TourTire::FInputs In;
-            In.LoadN=C[I].LoadN;
-            In.ForwardSpeed=C[I].SpeedMps;
-            In.Wetness=FMath::Clamp(WheelWetCool,0.,1.);
-            In.Surface=Surface[I];
-            In.SlipRatio=TS.RelaxKappa;
-            In.SlipAngle=TS.RelaxAlpha;
-            In.BrakeRotorTempC=Out.Wheel[I].DiscTempC;
-            In.RoadTempC=bHasLiveEnv ? EnvDryRoadTempC : TourTire::DefaultDryRoadTempC;
-            In.RollingPowerW=RollingPowerW;
-            TourTire::FOutputs TO;
-            TO.Fx=Out.Wheel[I].Fx;
-            TO.Fy=Out.Wheel[I].LateralN;
-            TO.GripN=Out.Wheel[I].GripN;
-            TO.SlipRatioEff=TS.RelaxKappa;
-            TO.SlipAngleEff=TS.RelaxAlpha;
-            const double Veff=FMath::Max(FMath::Abs(In.ForwardSpeed),FMath::Max(TP.SlipSpeedFloorMps,.1));
+            const double Veff=FMath::Max(FMath::Abs(C[I].SpeedMps),FMath::Max(TP.SlipSpeedFloorMps,.1));
             // Couple measured wheelspin/lockup slip & true physical standstill slip velocity
             // (VSlipLon = WheelOmega * R - RoadSpeed, bounded by MaxThermalSlipVelMps) into
             // tread slip power so standing burnouts genuinely heat T_flash while keeping
@@ -2555,27 +2490,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 && (FMath::Abs(VS.WheelSlipMeasured[I])>RevFlareSlipOnset || FMath::Abs(C[I].SpeedMps)<TP.SlipSpeedFloorMps))
                 ? FMath::Max(LegacyLonSlipVelMps,PhysLonSlipVelMps)
                 : LegacyLonSlipVelMps;
-            TO.SlipPowerW=FMath::Abs(TO.Fx*ThermalLonSlipVelMps)+
-                FMath::Abs(TO.Fy*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-1.45,1.45))*Veff));
-            // Slips passed in equal the current relaxed state, so StepState's
-            // relaxation stage is a no-op and only thermal/wear advances.
-            // Wave 1B: Accelerate wear by OverheatWearMult (2.5x) when WHB full-wet overheats on dry line (>85 C).
-            const bool bWhbOverheatWear=(VS.Thermal3ZoneParams.OverheatWearMult>1.001
-                && TS.TreadC>VS.Thermal3ZoneParams.OverheatWearTempC);
-            if (bWhbOverheatWear)
-            {
-                TourTire::FParams OverheatTP=TP;
-                OverheatTP.WearRatePerMJ*=VS.Thermal3ZoneParams.OverheatWearMult;
-                TourTire::StepState(TS,In,TO,OverheatTP,Dt);
-            }
-            else
-            {
-                TourTire::StepState(TS,In,TO,TP,Dt);
-            }
+
             if (bUseMF62)
             {
-                // Step 13 + Wave 1B: 3-zone (Inner/Middle/Outer) + fast flash-surface +
-                // brake-radiant rim-heat + rolling hysteresis + per-wheel water-film cooling.
+                // Physics 1.1 Pillar B: GT3 960 Hz thermal SSOT runs ONLY StepThermal3Zone +
+                // StepConditionOnly (eliminating all 3,840/s redundant TourTire 2-node thermal steps).
                 const double SideSign=(I%2) ? 1. : -1.;
                 const double BaseLonSlipVelMps=FMath::Abs(TS.RelaxKappa)*Veff;
                 const double ExtraLonSlipVelMps=VS.bWheelDynamics
@@ -2605,6 +2524,44 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 TS.PressureKPa=VS.Thermal3Zone[I].PressureKPa;
                 TS.LastThermalScale=VS.Thermal3Zone[I].EffectiveGripScale;
                 VS.LastSyncedTreadC[I]=TS.TreadC;
+
+                // Advance Wear, Grain, HeatCycles & SlipEnergy using 3-Zone MeanTreadC directly
+                // (preserving WHB >85 C 2.5x dry-line overheat wear acceleration with zero FParams copy).
+                const double ConditionSlipPowerW=(C[I].LoadN>0. && Out.Wheel[I].GripN>0.)
+                    ? (FMath::Abs(Out.Wheel[I].Fx*ThermalLonSlipVelMps)+
+                        FMath::Abs(Out.Wheel[I].LateralN*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-TourTire::Constants::SlipPowerTanClampRad,TourTire::Constants::SlipPowerTanClampRad))*Veff)))
+                    : 0.;
+                const double WearMult=(VS.Thermal3ZoneParams.OverheatWearMult>1.001
+                    && TS.TreadC>VS.Thermal3ZoneParams.OverheatWearTempC)
+                    ? VS.Thermal3ZoneParams.OverheatWearMult
+                    : 1.0;
+                TourTire::StepConditionOnly(TS,ConditionSlipPowerW,TS.TreadC,TP,Dt,WearMult);
+            }
+            else
+            {
+                // SU7 Ultra EV & Compat path: preserved bit-identically (0 ULP drift on 0xABADB4E0010E52CC).
+                const double WheelWetCool=(WheelWaterDepthMm[I]>1.e-6)
+                    ? FMath::Clamp(TourWetPhysics::EvaluateWetCoolingFactor(WheelWaterDepthMm[I]),0.,1.35)
+                    : WheelWetness[I];
+                TourTire::FInputs In;
+                In.LoadN=C[I].LoadN;
+                In.ForwardSpeed=C[I].SpeedMps;
+                In.Wetness=FMath::Clamp(WheelWetCool,0.,1.);
+                In.Surface=Surface[I];
+                In.SlipRatio=TS.RelaxKappa;
+                In.SlipAngle=TS.RelaxAlpha;
+                In.BrakeRotorTempC=Out.Wheel[I].DiscTempC;
+                In.RoadTempC=bHasLiveEnv ? EnvDryRoadTempC : TourTire::DefaultDryRoadTempC;
+                In.RollingPowerW=RollingPowerW;
+                TourTire::FOutputs TO;
+                TO.Fx=Out.Wheel[I].Fx;
+                TO.Fy=Out.Wheel[I].LateralN;
+                TO.GripN=Out.Wheel[I].GripN;
+                TO.SlipRatioEff=TS.RelaxKappa;
+                TO.SlipAngleEff=TS.RelaxAlpha;
+                TO.SlipPowerW=FMath::Abs(TO.Fx*ThermalLonSlipVelMps)+
+                    FMath::Abs(TO.Fy*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-TourTire::Constants::SlipPowerTanClampRad,TourTire::Constants::SlipPowerTanClampRad))*Veff));
+                TourTire::StepState(TS,In,TO,TP,Dt);
             }
         }
         FWheel& W=Out.Wheel[I];

@@ -181,9 +181,12 @@ namespace TourCapture
 
         if (InEncoder == EVideoEncoderKind::H264Nvenc)
         {
+            const bool bIsUhd = (SafeW > H264Level42MaxWidthPx || SafeH > H264Level42MaxHeightPx);
+            const int32 MaxRateMbps = bIsUhd ? NvencMaxBitrateUhdMbps : NvencMaxBitrateHdMbps;
+            const int32 BufSizeMbps = bIsUhd ? NvencBufSizeUhdMbps : NvencBufSizeHdMbps;
             return FString::Printf(
-                TEXT("-y -hide_banner -loglevel warning -f rawvideo -pix_fmt bgra -s %dx%d -r %d -i pipe:0 -an -c:v h264_nvenc -preset %s -rc vbr -cq %d -b:v 0 -pix_fmt yuv420p -profile:v high -level:v %s -movflags +faststart %s"),
-                SafeW, SafeH, SafeFps, *Preset, Quality, *Level, *QuoteCliPath(InOutputPath));
+                TEXT("-y -hide_banner -loglevel warning -f rawvideo -pix_fmt bgra -s %dx%d -r %d -i pipe:0 -an -c:v h264_nvenc -preset %s -rc vbr -cq %d -b:v 0 -pix_fmt yuv420p -profile:v high -level:v %s -maxrate %dM -bufsize %dM -movflags +faststart %s"),
+                SafeW, SafeH, SafeFps, *Preset, Quality, *Level, MaxRateMbps, BufSizeMbps, *QuoteCliPath(InOutputPath));
         }
 
         return FString::Printf(

@@ -57,9 +57,15 @@ namespace TourCapture
     // Poll sleep (seconds) while waiting for ffmpeg to flush and exit.
     inline constexpr float FfmpegPollSleepSec = 0.01f;
 
-    // Default encoder quality & H.264 level thresholds.
+    // Default encoder quality, VBV bitrate cap, & H.264 level thresholds.
+    // VBV cap keeps heavy-rain 4K NVENC showcases crisp (~250-450 MB) instead of spiking
+    // to 65+ Mbps / 1.4+ GB on high-frequency rain streaks, ensuring fast Google Drive uploads.
     inline constexpr int32 DefaultNvencCq = 19;
     inline constexpr int32 DefaultX264Crf = 20;
+    inline constexpr int32 NvencMaxBitrateUhdMbps = 24;
+    inline constexpr int32 NvencBufSizeUhdMbps = 48;
+    inline constexpr int32 NvencMaxBitrateHdMbps = 14;
+    inline constexpr int32 NvencBufSizeHdMbps = 28;
     inline constexpr int32 MinQualityValue = 1;
     inline constexpr int32 MaxQualityValue = 51;
     inline constexpr int32 H264Level42MaxWidthPx = 1920;

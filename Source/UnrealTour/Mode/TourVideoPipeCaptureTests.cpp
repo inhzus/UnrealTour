@@ -106,6 +106,8 @@ bool FTourVideoPipeConfigAndCliTest::RunTest(const FString& Parameters)
             NvencArgs.Contains(TEXT("-f rawvideo -pix_fmt bgra -s 3840x2160 -r 30 -i pipe:0")));
         TestTrue(TEXT("NVENC exact encoder flags"),
             NvencArgs.Contains(TEXT("-c:v h264_nvenc -preset p4 -rc vbr -cq 19 -b:v 0 -pix_fmt yuv420p -profile:v high -level:v 5.1")));
+        TestTrue(TEXT("NVENC UHD VBV bitrate cap"),
+            NvencArgs.Contains(TEXT("-maxrate 24M -bufsize 48M")));
         TestTrue(TEXT("NVENC faststart flag"), NvencArgs.Contains(TEXT("-movflags +faststart")));
     }
 

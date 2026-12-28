@@ -16,6 +16,10 @@ struct FSpaExclusionBox
     double RadiusCm;
 };
 
+// P1.0-C1: 1 cm disable distance locks static Nanite meshes onto the 100% fixed-function raster path
+// (zero programmable WPO evaluation or WPO velocity writes), matching Silverstone & Monza parity.
+constexpr int32 FixedFunctionNaniteWpoDisableDistanceCm = 1;
+
 void PublishSpaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TCHAR* AssetPath,
                          const TArray<FTransform>& Transforms, bool bCastShadow,
                          int32 StartCullCm = 0, int32 EndCullCm = 0,
@@ -38,6 +42,11 @@ void PublishSpaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TCHAR
     ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
     ISM->bVisibleInRayTracing = bRayTracing;
     ISM->bAffectDistanceFieldLighting = bAffectDF;
+    ISM->bEvaluateWorldPositionOffset = false;
+    ISM->bWorldPositionOffsetWritesVelocity = false;
+    ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
+    ISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+    ISM->UpdateInitialEvaluateWorldPositionOffset();
     if (EndCullCm > 0) ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Asset);
     ISM->AddInstances(Transforms, false, false, false);
@@ -80,7 +89,7 @@ int32 SpaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticMesh
     ISM->bEvaluateWorldPositionOffset = false;
     ISM->bWorldPositionOffsetWritesVelocity = false;
     ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-    ISM->WorldPositionOffsetDisableDistance = 1;
+    ISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
     ISM->UpdateInitialEvaluateWorldPositionOffset();
     ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Mesh);

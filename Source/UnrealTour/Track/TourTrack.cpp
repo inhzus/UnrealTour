@@ -38,9 +38,62 @@
 #include "MonzaScenery.h"
 #include "MonzaWeathering.h"
 #include "TourStartGantryLights.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/Texture2D.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+
+namespace TourTrackPerf10
+{
+    // P1.0-C1: 1 cm disable distance locks static Nanite tiles & ISMs onto UE's 100% fixed-function
+    // Nanite raster path (zero programmable WPO evaluation or WPO velocity writes) across all 4 circuits.
+    constexpr int32 FixedFunctionNaniteWpoDisableDistanceCm = 1;
+
+    // P1.0-C4: Suzuka Hero Ferris Wheel rotation & distance/frustum update-throttling constants.
+    // At 0.06 rad/s (104.7 s/rev) and 25 m rim radius, rim tangential speed is 1.5 m/s; at >400 m
+    // distance, 15 Hz updates move < 0.15 px/frame while flattening SceneCulling/NumUpdatedInstances.
+    constexpr double FerrisOmegaRadPerSec = 0.06;                    // rad/s (~104.7 s/rev)
+    constexpr float FerrisMaxTickDeltaSec = 0.10f;                   // s, clamp hitch delta
+    constexpr double FerrisRimRadiusCm = 2500.0;                     // cm (25.0 m wheel rim radius)
+    constexpr int32 FerrisGondolaCount = 28;                         // 28 upright suspended cabins
+    constexpr int32 FerrisAppearanceBucketCount = 5;                 // 5 ISM buckets (White/Silver/Crimson/Slate/Champagne)
+    constexpr int32 FerrisColorPatternLength = 10;
+    constexpr int32 FerrisColorPattern[FerrisColorPatternLength] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
+    constexpr double FerrisFullRateMaxDistCm = 40000.0;              // <= 400 m: update every frame
+    constexpr double FerrisThrottledMaxDistCm = 90000.0;             // 400..900 m: 15 Hz throttled update; >900 m paused
+    constexpr double FerrisThrottledUpdateIntervalSec = 1.0 / 15.0;  // s (15 Hz beyond 400 m)
+    constexpr double FerrisFrustumCullMinDistCm = 10000.0;           // 100 m minimum distance before behind-camera pause
+    constexpr double FerrisBehindCameraDotThreshold = -0.25;         // cos(104.5 deg): generous margin for wide FOV + 25 m wheel radius
+
+    struct FFerrisThrottleState
+    {
+        double AccumTimeSinceUpdateSec = 0.0;
+        bool bWasPaused = false;
+    };
+
+    TMap<const ATourTrack*, FFerrisThrottleState>& FerrisThrottleStates()
+    {
+        static TMap<const ATourTrack*, FFerrisThrottleState> Map;
+        return Map;
+    }
+
+    void ApplyFixedFunctionNaniteWpoToTrackComponents(ATourTrack* Track)
+    {
+        if (!Track) return;
+        TInlineComponentArray<UStaticMeshComponent*> StaticMeshComps;
+        Track->GetComponents<UStaticMeshComponent>(StaticMeshComps);
+        for (UStaticMeshComponent* Comp : StaticMeshComps)
+        {
+            if (!Comp) continue;
+            Comp->bEvaluateWorldPositionOffset = false;
+            Comp->bWorldPositionOffsetWritesVelocity = false;
+            Comp->bEvaluateWorldPositionOffsetInRayTracing = false;
+            Comp->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+            Comp->UpdateInitialEvaluateWorldPositionOffset();
+            Comp->MarkRenderStateDirty();
+        }
+    }
+} // namespace TourTrackPerf10
 
 void UTourBarrierMesh::GetMeshId(FString& OutMeshId)
 {
@@ -176,7 +229,10 @@ ATourTrack::ATourTrack()
     FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {SunLight, Air, Sky, Fog, Clouds});
 }
 
-ATourTrack::~ATourTrack() = default;
+ATourTrack::~ATourTrack()
+{
+    TourTrackPerf10::FerrisThrottleStates().Remove(this);
+}
 
 TSharedPtr<const TourWetness::FTourWetnessSnapshot> ATourTrack::GetWetnessSnapshot() const
 {
@@ -244,6 +300,7 @@ void ATourTrack::RegisterSuzukaFerrisWheel(
         SuzukaFerrisGondolas.Add(Gondola);
     }
     SuzukaFerrisAngleRad = 0.0;
+    TourTrackPerf10::FerrisThrottleStates().Remove(this);
     if (SuzukaFerrisRotor)
     {
         PrimaryActorTick.bCanEverTick = true;
@@ -257,25 +314,122 @@ void ATourTrack::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (!SuzukaFerrisRotor || !bTrackRenderingVisible || DeltaSeconds <= 0.0f) return;
 
-    constexpr double OmegaRadS = 0.06; // ~104.7 s per revolution
-    constexpr double RimRadiusCm = 2500.0;
-    const int32 NumGondolas = SuzukaFerrisGondolas.Num();
-    SuzukaFerrisAngleRad = FMath::Fmod(SuzukaFerrisAngleRad + OmegaRadS * double(FMath::Min(DeltaSeconds, 0.1f)), UE_DOUBLE_TWO_PI);
+    const double ClampedDt = double(FMath::Min(DeltaSeconds, TourTrackPerf10::FerrisMaxTickDeltaSec));
+    SuzukaFerrisAngleRad = FMath::Fmod(
+        SuzukaFerrisAngleRad + TourTrackPerf10::FerrisOmegaRadPerSec * ClampedDt, UE_DOUBLE_TWO_PI);
 
     const FQuat HubRot = SuzukaFerrisHubTransform.GetRotation();
     const FVector HubLoc = SuzukaFerrisHubTransform.GetLocation();
-    const FQuat SpinLocal(FRotator(FMath::RadiansToDegrees(SuzukaFerrisAngleRad), 0.0, 0.0));
-    SuzukaFerrisRotor->SetWorldLocationAndRotation(HubLoc, HubRot * SpinLocal, false, nullptr, ETeleportType::None);
 
-    // Keep all 28 suspended capsule gondolas strictly upright (pendulum-vertical) via transform-only updates (zero ISM rebuild)
+    // P1.0-C4: Distance & camera-frustum throttling keeps Suzuka SceneCulling parity with Silverstone/Spa/Monza.
+    TourTrackPerf10::FFerrisThrottleState& Throttle = TourTrackPerf10::FerrisThrottleStates().FindOrAdd(this);
+    Throttle.AccumTimeSinceUpdateSec += ClampedDt;
+
+    bool bShouldPause = false;
+    bool bShouldThrottle = false;
+    if (const UWorld* World = GetWorld())
+    {
+        if (const APlayerController* PC = World->GetFirstPlayerController())
+        {
+            if (const APlayerCameraManager* CamMgr = PC->PlayerCameraManager)
+            {
+                const FVector CamLoc = CamMgr->GetCameraLocation();
+                const FVector CamFwd = CamMgr->GetCameraRotation().Vector();
+                const FVector ToHub = HubLoc - CamLoc;
+                const double DistCm = ToHub.Size();
+                if (DistCm > TourTrackPerf10::FerrisThrottledMaxDistCm)
+                {
+                    bShouldPause = true;
+                }
+                else if (DistCm > TourTrackPerf10::FerrisFrustumCullMinDistCm)
+                {
+                    const double ForwardDot = FVector::DotProduct(CamFwd, ToHub / DistCm);
+                    if (ForwardDot < TourTrackPerf10::FerrisBehindCameraDotThreshold)
+                    {
+                        bShouldPause = true;
+                    }
+                    else if (DistCm > TourTrackPerf10::FerrisFullRateMaxDistCm)
+                    {
+                        bShouldThrottle = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (bShouldPause)
+    {
+        Throttle.bWasPaused = true;
+        return;
+    }
+    if (bShouldThrottle && Throttle.AccumTimeSinceUpdateSec < TourTrackPerf10::FerrisThrottledUpdateIntervalSec)
+    {
+        return;
+    }
+
+    const bool bTeleportAfterResume = Throttle.bWasPaused;
+    Throttle.AccumTimeSinceUpdateSec = 0.0;
+    Throttle.bWasPaused = false;
+
+    const ETeleportType TeleportMode = bTeleportAfterResume ? ETeleportType::TeleportPhysics : ETeleportType::None;
+    const FQuat SpinLocal(FRotator(FMath::RadiansToDegrees(SuzukaFerrisAngleRad), 0.0, 0.0));
+    SuzukaFerrisRotor->SetWorldLocationAndRotation(HubLoc, HubRot * SpinLocal, false, nullptr, TeleportMode);
+
+    // Check if gondolas are batched into 5 appearance UInstancedStaticMeshComponents (P1.0-C4) or legacy individual components.
+    bool bAnyBucketISM = false;
+    for (UStaticMeshComponent* Comp : SuzukaFerrisGondolas)
+    {
+        if (Cast<UInstancedStaticMeshComponent>(Comp) != nullptr)
+        {
+            bAnyBucketISM = true;
+            break;
+        }
+    }
+
+    if (bAnyBucketISM && SuzukaFerrisGondolas.Num() == TourTrackPerf10::FerrisAppearanceBucketCount)
+    {
+        TArray<FTransform> BucketTransforms[TourTrackPerf10::FerrisAppearanceBucketCount];
+        for (int32 SlotIdx = 0; SlotIdx < TourTrackPerf10::FerrisGondolaCount; ++SlotIdx)
+        {
+            const int32 BucketIdx = TourTrackPerf10::FerrisColorPattern[SlotIdx % TourTrackPerf10::FerrisColorPatternLength];
+            const double AngleRad =
+                UE_DOUBLE_TWO_PI * double(SlotIdx) / double(TourTrackPerf10::FerrisGondolaCount) + SuzukaFerrisAngleRad;
+            const FVector LocalPin(
+                FMath::Cos(AngleRad) * TourTrackPerf10::FerrisRimRadiusCm,
+                0.0,
+                FMath::Sin(AngleRad) * TourTrackPerf10::FerrisRimRadiusCm);
+            const FVector WorldPin = HubLoc + HubRot.RotateVector(LocalPin);
+            BucketTransforms[BucketIdx].Emplace(HubRot, WorldPin, FVector::OneVector);
+        }
+        for (int32 BucketIdx = 0; BucketIdx < TourTrackPerf10::FerrisAppearanceBucketCount; ++BucketIdx)
+        {
+            if (UInstancedStaticMeshComponent* BucketISM = Cast<UInstancedStaticMeshComponent>(SuzukaFerrisGondolas[BucketIdx]))
+            {
+                if (!BucketTransforms[BucketIdx].IsEmpty()
+                    && BucketISM->GetInstanceCount() == BucketTransforms[BucketIdx].Num())
+                {
+                    BucketISM->BatchUpdateInstancesTransforms(
+                        0, BucketTransforms[BucketIdx], /*bWorldSpace=*/true, /*bMarkRenderStateDirty=*/true,
+                        /*bTeleport=*/bTeleportAfterResume);
+                }
+            }
+        }
+        return;
+    }
+
+    // Legacy fallback: individual gondola components
+    const int32 NumGondolas = SuzukaFerrisGondolas.Num();
     for (int32 SlotIdx = 0; SlotIdx < NumGondolas; ++SlotIdx)
     {
         UStaticMeshComponent* Gondola = SuzukaFerrisGondolas[SlotIdx];
         if (!Gondola) continue;
-        const double A = UE_DOUBLE_TWO_PI * double(SlotIdx) / double(NumGondolas) + SuzukaFerrisAngleRad;
-        const FVector LocalPin(FMath::Cos(A) * RimRadiusCm, 0.0, FMath::Sin(A) * RimRadiusCm);
+        const double AngleRad = UE_DOUBLE_TWO_PI * double(SlotIdx) / double(NumGondolas) + SuzukaFerrisAngleRad;
+        const FVector LocalPin(
+            FMath::Cos(AngleRad) * TourTrackPerf10::FerrisRimRadiusCm,
+            0.0,
+            FMath::Sin(AngleRad) * TourTrackPerf10::FerrisRimRadiusCm);
         const FVector WorldPin = HubLoc + HubRot.RotateVector(LocalPin);
-        Gondola->SetWorldLocation(WorldPin, false, nullptr, ETeleportType::None);
+        Gondola->SetWorldLocation(WorldPin, false, nullptr, TeleportMode);
     }
 }
 
@@ -632,6 +786,8 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
     {
         if (NearComp) NearComp->SetMaterial(0, GrassMat);
     }
+    // P1.0-C1: Enforce fixed-function Nanite WPO disable across all static Silverstone Nanite tiles & ISMs.
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
     FBatch VergeSkirt;
     BuildVergeApronSkirt(Course,GroundMask,VergeSkirt);
     if (!VergeSkirt.Indices.IsEmpty())
@@ -953,6 +1109,8 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     {
         if (Comp && SpaStructMat) Comp->SetMaterial(0, SpaStructMat);
     }
+    // P1.0-C1: Enforce fixed-function Nanite WPO disable across all baked Spa Nanite tiles & scenery ISMs.
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
 
     // Publish watertight Chaos barrier collision meshes; hide procedural visuals when Nanite tiles replace them.
     if (!Geo.Guardrails.Indices.IsEmpty())
@@ -1004,6 +1162,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     // iconic Belgian Spa landmarks & lush Ardennes 3D conifer forest belts seated onto sculpted P2 terrain.
     FSpaSceneryStats SceneryStats;
     BuildSpaScenery(*this, Survey, SpaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
 
     // Off-track sculpted Ardennes 3D terrain collision (Section 5, hidden) + visual fallback if no Nanite.
     TArray<int32> GroundSections;
@@ -1309,6 +1468,8 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     {
         if (Comp && StructMat) Comp->SetMaterial(0, StructMat);
     }
+    // P1.0-C1: Enforce fixed-function Nanite WPO disable across all baked Suzuka Nanite tiles & scenery ISMs.
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
 
     // Publish watertight Chaos barrier collision meshes; hide procedural visuals when Nanite tiles replace them.
     if (!Geo.Guardrails.Indices.IsEmpty())
@@ -1362,6 +1523,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     // knockable brake boards & <= 7,500 Japanese Autumn Afternoon Cedars/Pines/Maples!
     FSuzukaSceneryStats SceneryStats;
     BuildSuzukaScenery(*this, Survey, SuzukaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
 
     // Off-track overpass-excluded sculpted terrain (Section 5 hidden collision; Sections 6 & 7 visual fallback if no Nanite)
     TArray<int32> GroundSections;
@@ -1655,6 +1817,8 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         if (Comp && TyreMat) Comp->SetMaterial(0, TyreMat);
     for (UStaticMeshComponent* Comp : NaniteRes.StructureComponents)
         if (Comp && StructMat) Comp->SetMaterial(0, StructMat);
+    // P1.0-C1: Enforce fixed-function Nanite WPO disable across all baked Monza Nanite tiles & scenery ISMs.
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
 
     // Publish watertight Chaos collision meshes (Armco, TyreBarriers, Concrete pit/viaduct walls)
     if (!Geo.Guardrails.Indices.IsEmpty())
@@ -1707,6 +1871,7 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 
     FMonzaSceneryStats SceneryStats;
     BuildMonzaScenery(*this, Survey, MonzaMask, TerrainEval, VenueStructures, KnockablePropPhysMat, KnockableProps, SceneryStats);
+    TourTrackPerf10::ApplyFixedFunctionNaniteWpoToTrackComponents(this);
 
     TArray<int32> GroundSections;
     const FBatch& CollisionTerrain = !Geo.TerrainCollision.Indices.IsEmpty() ? Geo.TerrainCollision : Geo.Terrain;

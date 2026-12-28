@@ -74,10 +74,14 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 				OvercastR.SunIntensityLux > LightRainR.SunIntensityLux &&
 				LightRainR.SunIntensityLux > HeavyRainR.SunIntensityLux &&
 				HeavyRainR.SunIntensityLux >= 0.8f);
-			TestTrue(TEXT("Sun SourceAngle widens monotonically Overcast(14) -> LightRain(20) -> HeavyRain(26)"),
-				FMath::IsNearlyEqual(OvercastR.SunSourceAngleDeg, 14.0f, 0.05f) &&
-				FMath::IsNearlyEqual(LightRainR.SunSourceAngleDeg, 20.0f, 0.05f) &&
-				FMath::IsNearlyEqual(HeavyRainR.SunSourceAngleDeg, 26.0f, 0.05f));
+			constexpr float ExpectedOvercastSunSourceAngleDeg  =  7.5f; // P1.0-C2 calibrated stratus penumbra (deg)
+			constexpr float ExpectedLightRainSunSourceAngleDeg =  9.0f; // P1.0-C2 calibrated light-rain penumbra (deg)
+			constexpr float ExpectedHeavyRainSunSourceAngleDeg = 10.5f; // P1.0-C2 calibrated heavy-rain penumbra (deg)
+			constexpr float SunAngleToleranceDeg = 0.05f;
+			TestTrue(TEXT("Sun SourceAngle widens monotonically Overcast(7.5) -> LightRain(9.0) -> HeavyRain(10.5) (P1.0-C2)"),
+				FMath::IsNearlyEqual(OvercastR.SunSourceAngleDeg, ExpectedOvercastSunSourceAngleDeg, SunAngleToleranceDeg) &&
+				FMath::IsNearlyEqual(LightRainR.SunSourceAngleDeg, ExpectedLightRainSunSourceAngleDeg, SunAngleToleranceDeg) &&
+				FMath::IsNearlyEqual(HeavyRainR.SunSourceAngleDeg, ExpectedHeavyRainSunSourceAngleDeg, SunAngleToleranceDeg));
 			TestTrue(TEXT("Rain fog density <= 0.0085, opacity <= 0.55, start >= 4500 cm"),
 				LightRainR.FogDensity <= FTourLookDev::MaxRainFogDensity + 1e-5f &&
 				HeavyRainR.FogDensity <= FTourLookDev::MaxRainFogDensity + 1e-5f &&
@@ -121,8 +125,10 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 			ETourResolvedWeatherState::HeavyRain, Comps);
 		TestFalse(TEXT("ApplyAtmosphereRecipeLive NEVER enables SkyLight bRealTimeCapture"), SkyLight->bRealTimeCapture);
 		TestFalse(TEXT("ApplyAtmosphereRecipeLive NEVER enables Fog bEnableVolumetricFog"), Fog->bEnableVolumetricFog != 0);
-		TestTrue(TEXT("ApplyAtmosphereRecipeLive applies HeavyRain SourceAngle 26 deg"),
-			FMath::IsNearlyEqual(Sun->LightSourceAngle, 26.0f, 0.05f));
+		constexpr float ExpectedHeavyRainSunSourceAngleDeg = 10.5f; // P1.0-C2 calibrated heavy-rain penumbra (deg)
+		constexpr float SunAngleToleranceDeg = 0.05f;
+		TestTrue(TEXT("ApplyAtmosphereRecipeLive applies HeavyRain SourceAngle 10.5 deg (P1.0-C2)"),
+			FMath::IsNearlyEqual(Sun->LightSourceAngle, ExpectedHeavyRainSunSourceAngleDeg, SunAngleToleranceDeg));
 
 		FPostProcessSettings BaseShowroom, RainShowroom, RainTrack;
 		FTourLookDev::ConfigureShowroomPostProcess(BaseShowroom);

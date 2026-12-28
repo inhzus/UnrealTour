@@ -39,6 +39,51 @@ public:
 	static void ComputeWheelAndCaliperRotation(int32 Index, float SteerDegrees, float SpinDegrees,
 		float CamberDegrees, FQuat& OutWheelRot, FQuat& OutCaliperRot);
 
+	// Performance 1.0 (P1.0-A): Named LOD, shadow-proxy, and distance-tier constants (zero magic numbers).
+	static constexpr float CarBodyTickIntervalSec = 0.10f;            // 10 Hz distance-tier & hygiene polling
+	static constexpr int32 ShowroomHeroForcedLodModel = 1;            // 1-based UE ForcedLodModel -> lossless LOD0
+	static constexpr int32 TrackShellHeroCloseMinLodIndex = 1;        // 0-based LOD1 -> locks raster & HWRT BLAS
+	static constexpr int32 TrackShellHeroCloseForcedLodModel = 2;     // 1-based -> LOD1
+	static constexpr int32 TrackShellDistantMidForcedLodModel = 3;    // 1-based -> LOD2
+	static constexpr int32 TrackShellDistantFarForcedLodModel = 4;    // 1-based -> LOD3
+	static constexpr int32 TrackShellShadowProxyMinLodIndex = 3;      // 0-based LOD3 (~12-14k tris, <4 mm silhouette delta)
+	static constexpr int32 TrackWheelAutoLodModel = 0;                // 0 -> screen-size automatic LOD for close wheels
+	static constexpr int32 TrackWheelDistantMidForcedLodModel = 2;    // 1-based -> LOD1
+	static constexpr int32 TrackWheelDistantFarForcedLodModel = 3;    // 1-based -> LOD2
+	static constexpr int32 TrackWheelShadowProxyMinLodIndex = 2;      // 0-based LOD2 (~5.6k tris, symmetric tire shadow)
+	static constexpr double RivalDetailEnterMidDistCm = 3500.0;       // 35.0 m -> enter DistantMid (hysteresis upper)
+	static constexpr double RivalDetailExitMidDistCm = 3000.0;        // 30.0 m -> return HeroClose (hysteresis lower)
+	static constexpr double RivalDetailEnterFarDistCm = 6500.0;       // 65.0 m -> enter DistantFar
+	static constexpr double RivalDetailExitFarDistCm = 5800.0;        // 58.0 m -> return DistantMid
+	static constexpr double RivalWheelHWRTDisableDistCm = 1800.0;     // 18.0 m -> disable rotating wheel/caliper HWRT
+	static constexpr double RivalWheelHWRTEnableDistCm = 1500.0;      // 15.0 m -> re-enable wheel/caliper HWRT
+	static constexpr double RivalCaliperHideDistCm = 3000.0;          // 30.0 m -> hide sub-pixel brake calipers
+	static constexpr double RivalCaliperShowDistCm = 2600.0;          // 26.0 m -> restore brake calipers
+	static constexpr double ContactAOFadeStartDistCm = 1500.0;        // 15.0 m -> start fading moving rival ContactAO
+	static constexpr double ContactAOFadeSpanDistCm = 2000.0;         // 20.0 m fade span (15..35 m)
+	static constexpr double ContactAOFadeMinSpeedMps = 4.0;           // 4.0 m/s -> stationary/launch cars stay 1.0
+	static constexpr double ContactAOFadeSpanSpeedMps = 21.0;         // 21.0 m/s fade span (4..25 m/s)
+	static constexpr double MetersToCentimeters = 100.0;              // SI meters -> Unreal cm
+	static constexpr float MaxWheelCamberClampDeg = 15.0f;            // Physical camber clamp in degrees
+	static constexpr float StaticCamberOverrideThresholdDeg = 90.0f;  // Threshold selecting static vehicle camber
+	static constexpr const TCHAR* OpaqueShadowOnlyMaterialPath =
+		TEXT("/Game/Surface/M_GalleryMetal.M_GalleryMetal");          // Opaque single-sided 0-tex depth-only shadow mat
+
+	// Shared opaque single-sided non-WPO material for Depth-Only shadow proxies (falls back to UE default surface).
+	static UMaterialInterface* ResolveOpaqueShadowOnlyMaterial();
+	// Assigns ResolveOpaqueShadowOnlyMaterial() to every non-translucent slot on Proxy, preserving translucent glass cutouts.
+	static void ApplyOpaqueShadowOnlyMaterials(UStaticMeshComponent* Proxy, const UStaticMeshComponent* Source);
+
+	UStaticMeshComponent* GetStaticShellComponent() const { return StaticShell.Get(); }
+	UStaticMeshComponent* GetStaticShellShadowProxyComponent() const { return StaticShellShadowProxy.Get(); }
+	UStaticMeshComponent* GetStaticWheelComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticWheels[Index].Get() : nullptr; }
+	UStaticMeshComponent* GetStaticWheelShadowProxyComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticWheelShadowProxies[Index].Get() : nullptr; }
+	UStaticMeshComponent* GetStaticCaliperComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticCalipers[Index].Get() : nullptr; }
+	bool IsUsingTrackShadowProxies() const { return bUsingTrackShadowProxies; }
+	bool AreCalipersVisible() const { return bCalipersVisible; }
+	uint64 GetSkippedHiddenCaliperPoseWrites() const { return SkippedHiddenCaliperPoseWrites; }
+	void SetCaliperVisibilityForTest(bool bShowCalipers) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bShowCalipers); }
+
 	// Sentinel requesting the vehicle's configured static camber in SetWheelPose().
 	static constexpr float UseStaticCamber = 1.e9f;
 
@@ -138,7 +183,9 @@ private:
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Wheels[4];
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Calipers[4];
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShell;
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShellShadowProxy;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheels[4];
+	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheelShadowProxies[4];
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticCalipers[4];
 	UPROPERTY() TObjectPtr<UMaterialInterface> WindowMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLights;
@@ -176,8 +223,13 @@ private:
 	const TourVehicleRegistry::FVehicleEntry* RequestedEntry = nullptr;
 	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;
 	bool bUsingStaticMeshes = false;
+	bool bUsingTrackShadowProxies = false;
 	bool bShowroomHeroLOD = false;
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;
 	float WheelSpinSpeedRad[4] = {-1.f, -1.f, -1.f, -1.f};
+	FVector CachedWheelHubPos[4] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
+	FQuat CachedCaliperRot[4] = { FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity };
+	bool bHasCachedWheelPose[4] = { false, false, false, false };
+	uint64 SkippedHiddenCaliperPoseWrites = 0;
 };

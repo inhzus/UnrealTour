@@ -13,6 +13,15 @@ namespace TourCircuit
 namespace
 {
 constexpr int32 SuzukaMaxAutumnTrees = 7200; // Strictly <= 7,500 budget for 4K >= 60 FPS!
+// P1.0-C1: 1 cm disable distance locks static Nanite meshes onto the 100% fixed-function raster path
+// (zero programmable WPO evaluation or WPO velocity writes), matching Silverstone & Monza parity.
+constexpr int32 FixedFunctionNaniteWpoDisableDistanceCm = 1;
+// P1.0-C4: Suzuka Hero Ferris Wheel physical dimensions & ISM appearance-bucket parameters.
+constexpr double FerrisWheelHubHeightCm = 4100.0; // 41.0 m above wheel base
+constexpr double FerrisWheelRimRadiusCm = 2500.0; // 25.0 m rim radius
+constexpr int32 FerrisWheelGondolaCount = 28;     // 28 suspended upright capsule cabins
+constexpr int32 FerrisWheelAppearanceBucketCount = 5;
+constexpr int32 FerrisWheelColorPatternLength = 10;
 
 struct FSuzukaExclusionCircle
 {
@@ -42,6 +51,11 @@ void PublishSuzukaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TC
     ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
     ISM->bVisibleInRayTracing = bRayTracing;
     ISM->bAffectDistanceFieldLighting = bAffectDF;
+    ISM->bEvaluateWorldPositionOffset = false;
+    ISM->bWorldPositionOffsetWritesVelocity = false;
+    ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
+    ISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+    ISM->UpdateInitialEvaluateWorldPositionOffset();
     if (EndCullCm > 0) ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Asset);
     ISM->AddInstances(Transforms, false, false, false);
@@ -84,7 +98,7 @@ int32 SuzukaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticM
     ISM->bEvaluateWorldPositionOffset = false;
     ISM->bWorldPositionOffsetWritesVelocity = false;
     ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-    ISM->WorldPositionOffsetDisableDistance = 1;
+    ISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
     ISM->UpdateInitialEvaluateWorldPositionOffset();
     ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Mesh);
@@ -916,7 +930,8 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaDrainageGrate.SM_SuzukaDrainageGrate"),             DrainageGrates, false, 24000,  40000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaBigScreen.SM_SuzukaBigScreen"),                     BigScreens,     true,      0,      0, false, false);
 
-    // Wave 2C Hero Suzuka Ferris Wheel: Static Nanite Base + Slowly Rotating Nanite Rotor + 28 Upright Capsule Gondolas!
+    // Wave 2C + P1.0-C4 Hero Suzuka Ferris Wheel: Static Nanite Base + Slowly Rotating Nanite Rotor
+    // + 28 Upright Capsule Gondolas batched into 5 appearance ISM buckets (down from 28 individual components).
     // (Zero WPO shimmer, zero VSM shadow invalidation on moving rotor/gondolas -> RenderStability <= 1.40 preserved!)
     if (!FerrisWheels.IsEmpty())
     {
@@ -927,10 +942,7 @@ void BuildSuzukaScenery(
             PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Base.SM_SuzukaFerrisWheel_Base"), FerrisWheels, true, 0, 0, false, true);
 
             const FTransform& WheelXf = FerrisWheels[0];
-            constexpr double HubZCm = 4100.0;
-            constexpr double RimRadiusCm = 2500.0;
-            constexpr int32 NumGondolas = 28;
-            const FTransform HubWorldXf(WheelXf.GetRotation(), WheelXf.GetLocation() + FVector(0.0, 0.0, HubZCm), FVector::OneVector);
+            const FTransform HubWorldXf(WheelXf.GetRotation(), WheelXf.GetLocation() + FVector(0.0, 0.0, FerrisWheelHubHeightCm), FVector::OneVector);
 
             auto* RotorComp = NewObject<UStaticMeshComponent>(&Track, TEXT("SuzukaFerrisRotor"));
             RotorComp->SetMobility(EComponentMobility::Movable);
@@ -941,55 +953,69 @@ void BuildSuzukaScenery(
             RotorComp->SetCastShadow(false); // Static Base casts VSM shadow; rotor stays zero-VSM-invalidation!
             RotorComp->bVisibleInRayTracing = false;
             RotorComp->bAffectDistanceFieldLighting = false;
+            RotorComp->bEvaluateWorldPositionOffset = false;
+            RotorComp->bWorldPositionOffsetWritesVelocity = false;
+            RotorComp->bEvaluateWorldPositionOffsetInRayTracing = false;
+            RotorComp->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+            RotorComp->UpdateInitialEvaluateWorldPositionOffset();
             RotorComp->SetStaticMesh(RotorMesh);
             RotorComp->SetWorldTransform(HubWorldXf);
             RotorComp->RegisterComponent();
 
             // Predominantly weathered white/silver cabins with subtle muted crimson/slate/champagne accent bands
-            static const TCHAR* GondolaAssets[5] = {
+            static const TCHAR* GondolaAssets[FerrisWheelAppearanceBucketCount] = {
                 TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_White.SM_SuzukaFerrisWheel_Gondola_White"),
                 TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Silver.SM_SuzukaFerrisWheel_Gondola_Silver"),
                 TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Crimson.SM_SuzukaFerrisWheel_Gondola_Crimson"),
                 TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Slate.SM_SuzukaFerrisWheel_Gondola_Slate"),
                 TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaFerrisWheel_Gondola_Champagne.SM_SuzukaFerrisWheel_Gondola_Champagne"),
             };
-            static constexpr int32 Pattern[10] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
+            static constexpr int32 Pattern[FerrisWheelColorPatternLength] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
 
-            UStaticMesh* GondolaMeshes[5] = {};
-            for (int32 G = 0; G < 5; ++G)
-            {
-                GondolaMeshes[G] = LoadObject<UStaticMesh>(nullptr, GondolaAssets[G]);
-            }
-
-            TArray<UStaticMeshComponent*> GondolaComps;
-            GondolaComps.Reserve(NumGondolas);
+            TArray<FTransform> BucketTransforms[FerrisWheelAppearanceBucketCount];
             const FQuat HubRot = HubWorldXf.GetRotation();
             const FVector HubLoc = HubWorldXf.GetLocation();
-            for (int32 SlotIdx = 0; SlotIdx < NumGondolas; ++SlotIdx)
+            for (int32 SlotIdx = 0; SlotIdx < FerrisWheelGondolaCount; ++SlotIdx)
             {
-                UStaticMesh* GMesh = GondolaMeshes[Pattern[SlotIdx % 10]];
-                if (!GMesh)
+                const int32 BucketIdx = Pattern[SlotIdx % FerrisWheelColorPatternLength];
+                const double AngleRad = UE_DOUBLE_TWO_PI * double(SlotIdx) / double(FerrisWheelGondolaCount);
+                const FVector WorldPin = HubLoc + HubRot.RotateVector(
+                    FVector(FMath::Cos(AngleRad) * FerrisWheelRimRadiusCm, 0.0, FMath::Sin(AngleRad) * FerrisWheelRimRadiusCm));
+                BucketTransforms[BucketIdx].Emplace(HubRot, WorldPin, FVector::OneVector);
+            }
+
+            // P1.0-C4: Batch all 28 gondolas into 5 appearance UInstancedStaticMeshComponents (subclasses of UStaticMeshComponent).
+            TArray<UStaticMeshComponent*> GondolaBucketComps;
+            GondolaBucketComps.Reserve(FerrisWheelAppearanceBucketCount);
+            for (int32 BucketIdx = 0; BucketIdx < FerrisWheelAppearanceBucketCount; ++BucketIdx)
+            {
+                UStaticMesh* GMesh = LoadObject<UStaticMesh>(nullptr, GondolaAssets[BucketIdx]);
+                if (!GMesh || BucketTransforms[BucketIdx].IsEmpty())
                 {
-                    GondolaComps.Add(nullptr);
+                    GondolaBucketComps.Add(nullptr);
                     continue;
                 }
-                auto* GComp = NewObject<UStaticMeshComponent>(&Track);
-                GComp->SetMobility(EComponentMobility::Movable);
-                GComp->SetupAttachment(VisualRoot);
-                GComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                GComp->SetGenerateOverlapEvents(false);
-                GComp->SetCanEverAffectNavigation(false);
-                GComp->SetCastShadow(false);
-                GComp->bVisibleInRayTracing = false;
-                GComp->bAffectDistanceFieldLighting = false;
-                GComp->SetStaticMesh(GMesh);
-                const double A = UE_DOUBLE_TWO_PI * double(SlotIdx) / double(NumGondolas);
-                const FVector WorldPin = HubLoc + HubRot.RotateVector(FVector(FMath::Cos(A) * RimRadiusCm, 0.0, FMath::Sin(A) * RimRadiusCm));
-                GComp->SetWorldTransform(FTransform(HubRot, WorldPin, FVector::OneVector));
-                GComp->RegisterComponent();
-                GondolaComps.Add(GComp);
+                auto* BucketISM = NewObject<UInstancedStaticMeshComponent>(
+                    &Track, *FString::Printf(TEXT("SuzukaFerrisGondolaBucket_%d"), BucketIdx));
+                BucketISM->SetMobility(EComponentMobility::Movable);
+                BucketISM->SetupAttachment(VisualRoot);
+                BucketISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                BucketISM->SetGenerateOverlapEvents(false);
+                BucketISM->SetCanEverAffectNavigation(false);
+                BucketISM->SetCastShadow(false);
+                BucketISM->bVisibleInRayTracing = false;
+                BucketISM->bAffectDistanceFieldLighting = false;
+                BucketISM->bEvaluateWorldPositionOffset = false;
+                BucketISM->bWorldPositionOffsetWritesVelocity = false;
+                BucketISM->bEvaluateWorldPositionOffsetInRayTracing = false;
+                BucketISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+                BucketISM->UpdateInitialEvaluateWorldPositionOffset();
+                BucketISM->SetStaticMesh(GMesh);
+                BucketISM->AddInstances(BucketTransforms[BucketIdx], false, /*bWorldSpace=*/true, false);
+                BucketISM->RegisterComponent();
+                GondolaBucketComps.Add(BucketISM);
             }
-            Track.RegisterSuzukaFerrisWheel(RotorComp, HubWorldXf, MoveTemp(GondolaComps));
+            Track.RegisterSuzukaFerrisWheel(RotorComp, HubWorldXf, MoveTemp(GondolaBucketComps));
         }
         else
         {

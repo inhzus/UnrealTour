@@ -307,8 +307,10 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		TestFalse(TEXT("Fog never enables VolumetricFog"), Fog->bEnableVolumetricFog != 0);
 		TestTrue(TEXT("Sun pitch updated to Suzuka Dusk (-10.5 deg)"),
 			FMath::IsNearlyEqual(static_cast<float>(Sun->GetRelativeRotation().Pitch), -10.5f, 1.e-2f));
-		TestTrue(TEXT("Sun SourceAngle widened to 14.0 deg for Overcast"),
-			FMath::IsNearlyEqual(Sun->LightSourceAngle, 14.0f, 1.e-2f));
+		constexpr float ExpectedOvercastSunSourceAngleDeg = 7.5f; // P1.0-C2 calibrated stratus penumbra (deg)
+		constexpr float SunAngleToleranceDeg = 1.e-2f;
+		TestTrue(TEXT("Sun SourceAngle calibrated to 7.5 deg for Overcast (P1.0-C2)"),
+			FMath::IsNearlyEqual(Sun->LightSourceAngle, ExpectedOvercastSunSourceAngleDeg, SunAngleToleranceDeg));
 		TestTrue(TEXT("Sun casts cloud shadows when bCloudsVisible=true"), Sun->bCastCloudShadows != 0);
 		TestTrue(TEXT("SkyLight enables CloudAO when bCloudsVisible=true"), SkyLight->bCloudAmbientOcclusion != 0);
 

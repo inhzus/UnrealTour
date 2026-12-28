@@ -1148,6 +1148,16 @@ void ATourMenuStage::DestroyPreviewCarLodProxies()
     PreviewCarProxies.Reset();
 }
 
+namespace
+{
+constexpr int32 ShowroomSourceHeroForcedLodModel = 1;  // 1-based -> lossless LOD0 for 70mm telephoto Showroom
+constexpr int32 ShowroomHWRTProxyMinLodIndex = 1;      // 0-based -> LOD1 painted MID for Lumen HWRT reflections
+constexpr int32 ShowroomHWRTProxyForcedLodModel = 2;   // 1-based -> LOD1
+constexpr int32 ShowroomShadowProxyMinLodIndex = 2;    // 0-based -> LOD2 opaque Depth-Only shadow proxy
+const FName ShowroomHWRTProxyTag(TEXT("TourShowroomHWRTProxy"));
+const FName ShowroomShadowProxyTag(TEXT("TourShowroomOpaqueShadowProxy"));
+} // namespace
+
 void ATourMenuStage::BuildPreviewCarLodProxies()
 {
     DestroyPreviewCarLodProxies();
@@ -1161,10 +1171,11 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
         UStaticMesh* Mesh = Src->GetStaticMesh();
         if (!Mesh || Mesh->GetNumLODs() <= 1) continue;
 
-        // Keep 100% lossless LOD0 visual mesh in the main raster pass while delegating
-        // shadow depths and HWRT/Lumen scene representation to a locked LOD1 sibling proxy.
+        // Keep 100% lossless LOD0 visual mesh in the main raster pass while delegating:
+        //  1) HWRT / Lumen scene representation to a locked LOD1 painted-MID proxy (0 shadow cost)
+        //  2) VSM ShadowDepths to a dedicated LOD2 opaque Depth-Only proxy (0 Masked PS / 0 RT cost)
         Src->bOverrideMinLOD = false;
-        Src->SetForcedLodModel(1); // 1-based -> LOD0
+        Src->SetForcedLodModel(ShowroomSourceHeroForcedLodModel);
         Src->SetCastShadow(false);
         Src->bCastDynamicShadow = false;
         Src->bCastHiddenShadow = false;
@@ -1175,42 +1186,77 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
         Src->bCastContactShadow = true;
         Src->MarkRenderStateDirty();
 
-        const FName ProxyName = MakeUniqueObjectName(PreviewCar, UStaticMeshComponent::StaticClass(), TEXT("ShowroomLod1Proxy"));
-        UStaticMeshComponent* Proxy = NewObject<UStaticMeshComponent>(PreviewCar, ProxyName);
-        if (!Proxy) continue;
+        // 1) Locked LOD1 HWRT / Lumen proxy with original painted MIDs & M_Gt3Mirror 100% preserved.
+        const FName HWRTProxyName = MakeUniqueObjectName(PreviewCar, UStaticMeshComponent::StaticClass(), TEXT("ShowroomLod1Proxy"));
+        UStaticMeshComponent* HWRTProxy = NewObject<UStaticMeshComponent>(PreviewCar, HWRTProxyName);
+        if (!HWRTProxy) continue;
 
-        Proxy->SetStaticMesh(Mesh);
+        HWRTProxy->SetStaticMesh(Mesh);
         const int32 NumMats = Src->GetNumMaterials();
         for (int32 M = 0; M < NumMats; ++M)
         {
             if (UMaterialInterface* Mat = Src->GetMaterial(M))
             {
-                Proxy->SetMaterial(M, Mat);
+                HWRTProxy->SetMaterial(M, Mat);
             }
         }
-        Proxy->SetMobility(EComponentMobility::Movable);
-        Proxy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Proxy->SetGenerateOverlapEvents(false);
-        Proxy->SetCanEverAffectNavigation(false);
-        Proxy->bOverrideMinLOD = true;
-        Proxy->MinLOD = 1;
-        Proxy->SetForcedLodModel(2); // 1-based -> LOD1
-        Proxy->bRenderInMainPass = true;
-        Proxy->SetHiddenInGame(true, false);
-        Proxy->SetVisibility(bShowroomVisible, false);
-        Proxy->SetCastShadow(bShowroomVisible);
-        Proxy->bCastDynamicShadow = true;
-        Proxy->bCastHiddenShadow = bShowroomVisible;
-        Proxy->bCastContactShadow = false;
-        Proxy->bVisibleInRayTracing = bShowroomVisible;
-        Proxy->bAffectDistanceFieldLighting = bShowroomVisible;
-        Proxy->bAffectDynamicIndirectLighting = bShowroomVisible;
-        Proxy->bAffectIndirectLightingWhileHidden = bShowroomVisible;
-        TourMenuStageInternal::EnableShowroomLightingChannels(Proxy);
-        Proxy->SetupAttachment(Src);
-        Proxy->SetRelativeTransform(FTransform::Identity);
-        Proxy->RegisterComponent();
-        PreviewCarProxies.Add(Proxy);
+        HWRTProxy->SetMobility(EComponentMobility::Movable);
+        HWRTProxy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        HWRTProxy->SetGenerateOverlapEvents(false);
+        HWRTProxy->SetCanEverAffectNavigation(false);
+        HWRTProxy->bOverrideMinLOD = true;
+        HWRTProxy->MinLOD = ShowroomHWRTProxyMinLodIndex;
+        HWRTProxy->SetForcedLodModel(ShowroomHWRTProxyForcedLodModel);
+        HWRTProxy->bRenderInMainPass = true;
+        HWRTProxy->SetHiddenInGame(true, false);
+        HWRTProxy->SetVisibility(bShowroomVisible, false);
+        HWRTProxy->SetCastShadow(false);
+        HWRTProxy->bCastDynamicShadow = false;
+        HWRTProxy->bCastHiddenShadow = false;
+        HWRTProxy->bCastContactShadow = false;
+        HWRTProxy->bVisibleInRayTracing = bShowroomVisible;
+        HWRTProxy->bAffectDistanceFieldLighting = bShowroomVisible;
+        HWRTProxy->bAffectDynamicIndirectLighting = bShowroomVisible;
+        HWRTProxy->bAffectIndirectLightingWhileHidden = bShowroomVisible;
+        HWRTProxy->ComponentTags.AddUnique(ShowroomHWRTProxyTag);
+        TourMenuStageInternal::EnableShowroomLightingChannels(HWRTProxy);
+        HWRTProxy->SetupAttachment(Src);
+        HWRTProxy->SetRelativeTransform(FTransform::Identity);
+        HWRTProxy->RegisterComponent();
+        PreviewCarProxies.Add(HWRTProxy);
+
+        // 2) P1.0-A: Dedicated LOD2 opaque Depth-Only shadow proxy (zero Masked/Two-Sided shadow PS).
+        const FName ShadowProxyName = MakeUniqueObjectName(PreviewCar, UStaticMeshComponent::StaticClass(), TEXT("ShowroomOpaqueShadowProxy"));
+        if (UStaticMeshComponent* ShadowProxy = NewObject<UStaticMeshComponent>(PreviewCar, ShadowProxyName))
+        {
+            const int32 ShadowLodIdx = FMath::Min(ShowroomShadowProxyMinLodIndex, Mesh->GetNumLODs() - 1);
+            ShadowProxy->SetStaticMesh(Mesh);
+            ATourCarBody::ApplyOpaqueShadowOnlyMaterials(ShadowProxy, Src);
+            ShadowProxy->SetMobility(EComponentMobility::Movable);
+            ShadowProxy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            ShadowProxy->SetGenerateOverlapEvents(false);
+            ShadowProxy->SetCanEverAffectNavigation(false);
+            ShadowProxy->bOverrideMinLOD = true;
+            ShadowProxy->MinLOD = ShadowLodIdx;
+            ShadowProxy->SetForcedLodModel(ShadowLodIdx + 1);
+            ShadowProxy->SetRenderInMainPass(false);
+            ShadowProxy->SetHiddenInGame(true, false);
+            ShadowProxy->SetVisibility(bShowroomVisible, false);
+            ShadowProxy->SetCastShadow(bShowroomVisible);
+            ShadowProxy->bCastDynamicShadow = true;
+            ShadowProxy->bCastHiddenShadow = bShowroomVisible;
+            ShadowProxy->bCastContactShadow = false;
+            ShadowProxy->bVisibleInRayTracing = false;
+            ShadowProxy->bAffectDistanceFieldLighting = false;
+            ShadowProxy->bAffectDynamicIndirectLighting = false;
+            ShadowProxy->bAffectIndirectLightingWhileHidden = false;
+            ShadowProxy->ComponentTags.AddUnique(ShowroomShadowProxyTag);
+            TourMenuStageInternal::EnableShowroomLightingChannels(ShadowProxy);
+            ShadowProxy->SetupAttachment(Src);
+            ShadowProxy->SetRelativeTransform(FTransform::Identity);
+            ShadowProxy->RegisterComponent();
+            PreviewCarProxies.Add(ShadowProxy);
+        }
     }
 }
 
@@ -1251,14 +1297,28 @@ void ATourMenuStage::ApplyShowroomVisibility()
                 {
                     if (PreviewCarProxies.Contains(SM))
                     {
+                        const bool bIsShadowOnlyProxy = SM->ComponentTags.Contains(ShowroomShadowProxyTag);
                         SM->SetVisibility(bShowroomVisible, false);
                         SM->SetHiddenInGame(true, false);
-                        SM->SetCastShadow(bShowroomVisible);
-                        SM->bCastHiddenShadow = bShowroomVisible;
-                        SM->bVisibleInRayTracing = bShowroomVisible;
-                        SM->bAffectDistanceFieldLighting = bShowroomVisible;
-                        SM->bAffectDynamicIndirectLighting = bShowroomVisible;
-                        SM->bAffectIndirectLightingWhileHidden = bShowroomVisible;
+                        if (bIsShadowOnlyProxy)
+                        {
+                            SM->SetRenderInMainPass(false);
+                            SM->SetCastShadow(bShowroomVisible);
+                            SM->bCastHiddenShadow = bShowroomVisible;
+                            SM->bVisibleInRayTracing = false;
+                            SM->bAffectDistanceFieldLighting = false;
+                            SM->bAffectDynamicIndirectLighting = false;
+                            SM->bAffectIndirectLightingWhileHidden = false;
+                        }
+                        else
+                        {
+                            SM->SetCastShadow(false);
+                            SM->bCastHiddenShadow = false;
+                            SM->bVisibleInRayTracing = bShowroomVisible;
+                            SM->bAffectDistanceFieldLighting = bShowroomVisible;
+                            SM->bAffectDynamicIndirectLighting = bShowroomVisible;
+                            SM->bAffectIndirectLightingWhileHidden = bShowroomVisible;
+                        }
                         SM->MarkRenderStateDirty();
                         continue;
                     }
@@ -1285,6 +1345,12 @@ void ATourMenuStage::ApplyShowroomVisibility()
                         SM->MarkRenderStateDirty();
                         continue;
                     }
+                    // Empty placeholder StaticMeshComponents (e.g. inactive track shadow proxies in Showroom) stay hidden.
+                    SM->SetVisibility(false, false);
+                    SM->SetHiddenInGame(true, false);
+                    SM->SetCastShadow(false);
+                    SM->MarkRenderStateDirty();
+                    continue;
                 }
                 Prim->SetVisibility(bShowroomVisible, false);
                 Prim->SetHiddenInGame(!bShowroomVisible, false);

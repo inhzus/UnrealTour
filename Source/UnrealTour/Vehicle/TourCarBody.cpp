@@ -17,6 +17,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -1291,7 +1292,7 @@ void BuildCaliper(FPanel* Part,double S)
 ATourCarBody::ATourCarBody()
 {
 	PrimaryActorTick.bCanEverTick = true;
-	PrimaryActorTick.TickInterval = 0.10f; // 10 Hz lightweight distance-tier check for distant rival HWRT/glazing LOD
+	PrimaryActorTick.TickInterval = CarBodyTickIntervalSec; // 10 Hz lightweight distance-tier check for distant rival HWRT/glazing LOD
 	// Keep a hard reference for cooking. The stock white pass-through
 	// surface gives the Glass section a single layer of translucent tint.
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Pane(
@@ -1315,10 +1316,27 @@ ATourCarBody::ATourCarBody()
 		Mesh->SetCanEverAffectNavigation(false);
 		return Mesh;
 	};
+	auto ConfigureInactiveShadowProxy = [](UStaticMeshComponent* Proxy)
+	{
+		Proxy->SetRenderInMainPass(false);
+		Proxy->SetHiddenInGame(true, false);
+		Proxy->SetVisibility(false, false);
+		Proxy->SetCastShadow(false);
+		Proxy->bCastDynamicShadow = false;
+		Proxy->bCastHiddenShadow = false;
+		Proxy->bCastContactShadow = false;
+		Proxy->bVisibleInRayTracing = false;
+		Proxy->bAffectDistanceFieldLighting = false;
+		Proxy->bAffectDynamicIndirectLighting = false;
+		Proxy->bAffectIndirectLightingWhileHidden = false;
+	};
 	Shell = MakePart(TEXT("Coachwork"));
 	SetRootComponent(Shell);
 	StaticShell = MakeStaticPart(TEXT("StaticCoachwork"));
 	StaticShell->SetupAttachment(Shell);
+	StaticShellShadowProxy = MakeStaticPart(TEXT("StaticShellShadowProxy"));
+	StaticShellShadowProxy->SetupAttachment(StaticShell);
+	ConfigureInactiveShadowProxy(StaticShellShadowProxy);
 	for (int32 I=0; I<4; ++I)
 	{
 		Wheels[I] = MakePart(*FString::Printf(TEXT("Wheel%d"),I));
@@ -1330,10 +1348,47 @@ ATourCarBody::ATourCarBody()
 		StaticWheels[I] = MakeStaticPart(*FString::Printf(TEXT("StaticWheel%d"),I));
 		StaticWheels[I]->SetupAttachment(Shell);
 		StaticWheels[I]->SetRelativeLocation(Layout().Hub(I));
+		StaticWheelShadowProxies[I] = MakeStaticPart(*FString::Printf(TEXT("StaticWheelShadowProxy%d"),I));
+		StaticWheelShadowProxies[I]->SetupAttachment(Shell);
+		StaticWheelShadowProxies[I]->SetRelativeLocation(Layout().Hub(I));
+		ConfigureInactiveShadowProxy(StaticWheelShadowProxies[I]);
 		StaticCalipers[I] = MakeStaticPart(*FString::Printf(TEXT("StaticCaliper%d"),I));
 		StaticCalipers[I]->SetupAttachment(Shell);
 		StaticCalipers[I]->SetRelativeLocation(Layout().Hub(I));
 		StaticCalipers[I]->SetCastShadow(false);
+	}
+}
+
+UMaterialInterface* ATourCarBody::ResolveOpaqueShadowOnlyMaterial()
+{
+	if (UMaterialInterface* OpaqueMat = LoadObject<UMaterialInterface>(nullptr, OpaqueShadowOnlyMaterialPath))
+	{
+		return OpaqueMat;
+	}
+	return UMaterial::GetDefaultMaterial(MD_Surface);
+}
+
+void ATourCarBody::ApplyOpaqueShadowOnlyMaterials(UStaticMeshComponent* Proxy, const UStaticMeshComponent* Source)
+{
+	if (!Proxy)
+	{
+		return;
+	}
+	UMaterialInterface* OpaqueMat = ResolveOpaqueShadowOnlyMaterial();
+	const int32 NumSlots = Proxy->GetNumMaterials();
+	for (int32 SlotIdx = 0; SlotIdx < NumSlots; ++SlotIdx)
+	{
+		UMaterialInterface* SrcMat = Source ? Source->GetMaterial(SlotIdx) : Proxy->GetMaterial(SlotIdx);
+		// Preserve translucent glass/brakelight slots so UE skips them in ShadowDepths (0 shadow DCs)
+		// and overhead/sun light continues entering the cockpit identically to the main mesh.
+		if (SrcMat && IsTranslucentBlendMode(SrcMat->GetBlendMode()))
+		{
+			Proxy->SetMaterial(SlotIdx, SrcMat);
+		}
+		else if (OpaqueMat)
+		{
+			Proxy->SetMaterial(SlotIdx, OpaqueMat);
+		}
 	}
 }
 
@@ -1434,7 +1489,7 @@ void ATourCarBody::BeginPlay()
 				// Showroom 70mm telephoto hero: pin lossless LOD0.
 				StaticShell->bOverrideMinLOD = false;
 				StaticShell->MinLOD = 0;
-				StaticShell->SetForcedLodModel(1);
+				StaticShell->SetForcedLodModel(ShowroomHeroForcedLodModel);
 				StaticShell->MarkRenderStateDirty();
 			}
 			else if (GT3Shell->GetNumLODs() > 1)
@@ -1443,8 +1498,8 @@ void ATourCarBody::BeginPlay()
 				// LOD1 geometry (eliminating 2.17-11.34 mm LOD1-vs-LOD0 grazing self-intersection);
 				// ApplyDetailTier steps distant rivals down cleanly to LOD2/LOD3.
 				StaticShell->bOverrideMinLOD = true;
-				StaticShell->MinLOD = 1;
-				StaticShell->SetForcedLodModel(2); // 1-based -> LOD1
+				StaticShell->MinLOD = TrackShellHeroCloseMinLodIndex;
+				StaticShell->SetForcedLodModel(TrackShellHeroCloseForcedLodModel);
 				StaticShell->MarkRenderStateDirty();
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
@@ -1473,12 +1528,44 @@ void ATourCarBody::BeginPlay()
 			StripeMaterial = nullptr;
 			CaliperMaterial = nullptr;
 			// Apply per-vehicle static shell vertical lift (e.g. +11.1 mm on Huracan GT3, 0.0 mm on baked Porsche 992 GT3 R).
-			StaticShell->SetRelativeLocation(FVector(0., 0., CarEntry.StaticShellLiftM * 100.));
+			StaticShell->SetRelativeLocation(FVector(0., 0., CarEntry.StaticShellLiftM * MetersToCentimeters));
 			if (auto* BrakeBase = LoadObject<UMaterialInterface>(nullptr, *CarEntry.AssetPath(TEXT("MI"), CarEntry.BrakeLightMaterialPart)))
 			{
 				auto* BrakeMID = UMaterialInstanceDynamic::Create(BrakeBase, this);
 				StaticShell->SetMaterialByName(FName(TEXT("BRAKELIGHT")), BrakeMID);
 				TailBrakeLights = BrakeMID;
+			}
+			// P1.0-A: Decoupled opaque Depth-Only LOD3 shadow proxy on track GT3 shells.
+			// Preserves StaticShell LOD1 main pass, painted MID, HWRT BLAS, ContactShadow, and M_Gt3Mirror 100% untouched.
+			const bool bActivateTrackShadowProxies = !bShowroomHeroLOD && (GT3Shell->GetNumLODs() > 1);
+			bUsingTrackShadowProxies = bActivateTrackShadowProxies;
+			if (bActivateTrackShadowProxies && StaticShellShadowProxy)
+			{
+				StaticShell->SetCastShadow(false);
+				StaticShell->bCastDynamicShadow = false;
+				StaticShell->bCastHiddenShadow = false;
+				StaticShell->bCastContactShadow = true;
+				StaticShell->MarkRenderStateDirty();
+
+				const int32 ShellProxyLodIdx = FMath::Min(TrackShellShadowProxyMinLodIndex, GT3Shell->GetNumLODs() - 1);
+				StaticShellShadowProxy->SetStaticMesh(GT3Shell);
+				StaticShellShadowProxy->SetRelativeTransform(FTransform::Identity);
+				StaticShellShadowProxy->bOverrideMinLOD = true;
+				StaticShellShadowProxy->MinLOD = ShellProxyLodIdx;
+				StaticShellShadowProxy->SetForcedLodModel(ShellProxyLodIdx + 1);
+				ApplyOpaqueShadowOnlyMaterials(StaticShellShadowProxy, StaticShell);
+				StaticShellShadowProxy->SetRenderInMainPass(false);
+				StaticShellShadowProxy->SetHiddenInGame(true, false);
+				StaticShellShadowProxy->SetVisibility(true, false);
+				StaticShellShadowProxy->SetCastShadow(true);
+				StaticShellShadowProxy->bCastDynamicShadow = true;
+				StaticShellShadowProxy->bCastHiddenShadow = true;
+				StaticShellShadowProxy->bCastContactShadow = false;
+				StaticShellShadowProxy->bVisibleInRayTracing = false;
+				StaticShellShadowProxy->bAffectDistanceFieldLighting = false;
+				StaticShellShadowProxy->bAffectDynamicIndirectLighting = false;
+				StaticShellShadowProxy->bAffectIndirectLightingWhileHidden = false;
+				StaticShellShadowProxy->MarkRenderStateDirty();
 			}
 			// Split-package GT3 materials are self-contained MI_<Prefix>_* assets assigned at import;
 			// clear the SU7 finish pointers so braking only boosts BRAKELIGHT, and register any
@@ -1491,7 +1578,7 @@ void ATourCarBody::BeginPlay()
 			{
 				StaticWheels[I]->SetStaticMesh(WheelMeshes[I]);
 				StaticWheels[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
-				StaticWheels[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
+				StaticWheels[I]->SetForcedLodModel(bShowroomHeroLOD ? ShowroomHeroForcedLodModel : TrackWheelAutoLodModel);
 				const int32 NumWheelSlots = StaticWheels[I]->GetNumMaterials();
 				for (int32 SlotIdx = 0; SlotIdx < NumWheelSlots; ++SlotIdx)
 				{
@@ -1506,9 +1593,39 @@ void ATourCarBody::BeginPlay()
 						}
 					}
 				}
+				if (bActivateTrackShadowProxies && StaticWheelShadowProxies[I] && WheelMeshes[I])
+				{
+					// P1.0-A: Non-spinning LOD2 opaque Depth-Only wheel shadow proxy eliminates 32 high-RPM
+					// spoke shadow draws & VSM fine-page churn while preserving identical tire ground shadows.
+					StaticWheels[I]->SetCastShadow(false);
+					StaticWheels[I]->bCastDynamicShadow = false;
+					StaticWheels[I]->bCastHiddenShadow = false;
+					StaticWheels[I]->bCastContactShadow = true;
+					StaticWheels[I]->MarkRenderStateDirty();
+
+					const int32 WheelProxyLodIdx = FMath::Min(TrackWheelShadowProxyMinLodIndex, FMath::Max(0, WheelMeshes[I]->GetNumLODs() - 1));
+					StaticWheelShadowProxies[I]->SetStaticMesh(WheelMeshes[I]);
+					StaticWheelShadowProxies[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
+					StaticWheelShadowProxies[I]->bOverrideMinLOD = true;
+					StaticWheelShadowProxies[I]->MinLOD = WheelProxyLodIdx;
+					StaticWheelShadowProxies[I]->SetForcedLodModel(WheelProxyLodIdx + 1);
+					ApplyOpaqueShadowOnlyMaterials(StaticWheelShadowProxies[I], StaticWheels[I]);
+					StaticWheelShadowProxies[I]->SetRenderInMainPass(false);
+					StaticWheelShadowProxies[I]->SetHiddenInGame(true, false);
+					StaticWheelShadowProxies[I]->SetVisibility(true, false);
+					StaticWheelShadowProxies[I]->SetCastShadow(true);
+					StaticWheelShadowProxies[I]->bCastDynamicShadow = true;
+					StaticWheelShadowProxies[I]->bCastHiddenShadow = true;
+					StaticWheelShadowProxies[I]->bCastContactShadow = false;
+					StaticWheelShadowProxies[I]->bVisibleInRayTracing = false;
+					StaticWheelShadowProxies[I]->bAffectDistanceFieldLighting = false;
+					StaticWheelShadowProxies[I]->bAffectDynamicIndirectLighting = false;
+					StaticWheelShadowProxies[I]->bAffectIndirectLightingWhileHidden = false;
+					StaticWheelShadowProxies[I]->MarkRenderStateDirty();
+				}
 				StaticCalipers[I]->SetStaticMesh(BrakeMeshes[I]);
 				StaticCalipers[I]->SetRelativeLocation(CarEntry.WheelLayout.Hub(I));
-				StaticCalipers[I]->SetForcedLodModel(bShowroomHeroLOD ? 1 : 0);
+				StaticCalipers[I]->SetForcedLodModel(bShowroomHeroLOD ? ShowroomHeroForcedLodModel : TrackWheelAutoLodModel);
 				Wheels[I]->SetVisibility(false, false);
 				Calipers[I]->SetVisibility(false, false);
 			}
@@ -1712,24 +1829,19 @@ ATourCarBody::ERivalDetailTier ATourCarBody::ComputeDetailTier(
 	// close-chasing/drafting rivals (15-34 m) in HeroClose with zero proxy rebuilds mid-draft:
 	//   HeroClose  <-> DistantMid: enter > 35.0 m, exit < 30.0 m
 	//   DistantMid <-> DistantFar: enter > 65.0 m, exit < 58.0 m
-	constexpr double EnterMidCm = 3500.0;
-	constexpr double ExitMidCm  = 3000.0;
-	constexpr double EnterFarCm = 6500.0;
-	constexpr double ExitFarCm  = 5800.0;
-
 	switch (CurrentTier)
 	{
 	case ERivalDetailTier::HeroClose:
-		if (CameraDistanceCm > EnterFarCm) return ERivalDetailTier::DistantFar;
-		if (CameraDistanceCm > EnterMidCm) return ERivalDetailTier::DistantMid;
+		if (CameraDistanceCm > RivalDetailEnterFarDistCm) return ERivalDetailTier::DistantFar;
+		if (CameraDistanceCm > RivalDetailEnterMidDistCm) return ERivalDetailTier::DistantMid;
 		return ERivalDetailTier::HeroClose;
 	case ERivalDetailTier::DistantMid:
-		if (CameraDistanceCm < ExitMidCm)  return ERivalDetailTier::HeroClose;
-		if (CameraDistanceCm > EnterFarCm) return ERivalDetailTier::DistantFar;
+		if (CameraDistanceCm < RivalDetailExitMidDistCm)  return ERivalDetailTier::HeroClose;
+		if (CameraDistanceCm > RivalDetailEnterFarDistCm) return ERivalDetailTier::DistantFar;
 		return ERivalDetailTier::DistantMid;
 	case ERivalDetailTier::DistantFar:
-		if (CameraDistanceCm < ExitMidCm)  return ERivalDetailTier::HeroClose;
-		if (CameraDistanceCm < ExitFarCm)  return ERivalDetailTier::DistantMid;
+		if (CameraDistanceCm < RivalDetailExitMidDistCm)  return ERivalDetailTier::HeroClose;
+		if (CameraDistanceCm < RivalDetailExitFarDistCm)  return ERivalDetailTier::DistantMid;
 		return ERivalDetailTier::DistantFar;
 	}
 	return ERivalDetailTier::HeroClose;
@@ -1742,9 +1854,7 @@ bool ATourCarBody::ComputeWheelRayTracingEnabled(double CameraDistanceCm, bool b
 		return true;
 	}
 	// Disable rotating wheel/caliper HWRT proxies beyond 18 m; re-enable below 15 m.
-	constexpr double DisableCm = 1800.0;
-	constexpr double EnableCm  = 1500.0;
-	return bCurrentEnabled ? (CameraDistanceCm <= DisableCm) : (CameraDistanceCm < EnableCm);
+	return bCurrentEnabled ? (CameraDistanceCm <= RivalWheelHWRTDisableDistCm) : (CameraDistanceCm < RivalWheelHWRTEnableDistCm);
 }
 
 bool ATourCarBody::ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentVisible, bool bForceHero)
@@ -1754,23 +1864,21 @@ bool ATourCarBody::ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentV
 		return true;
 	}
 	// Hide sub-pixel brake calipers beyond 30 m; restore below 26 m.
-	constexpr double HideCm = 3000.0;
-	constexpr double ShowCm = 2600.0;
-	return bCurrentVisible ? (CameraDistanceCm <= HideCm) : (CameraDistanceCm < ShowCm);
+	return bCurrentVisible ? (CameraDistanceCm <= RivalCaliperHideDistCm) : (CameraDistanceCm < RivalCaliperShowDistCm);
 }
 
 float ATourCarBody::ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero)
 {
-	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm <= 1500.0
-		|| !FMath::IsFinite(SpeedMps) || SpeedMps <= 4.0)
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm <= ContactAOFadeStartDistCm
+		|| !FMath::IsFinite(SpeedMps) || SpeedMps <= ContactAOFadeMinSpeedMps)
 	{
 		return 1.0f;
 	}
 	// Item 274: Fade moving M_ContactAO decal smoothly from 1.0 -> 0.0 across 15..35 m and
 	// 4..25 m/s so fast distant rivals emit zero un-vectored dark asphalt decal pixels for
 	// DLSS-G optical flow while Showroom, grid launch, and the player car stay at 1.0.
-	const float DistT = FMath::Clamp(float((CameraDistanceCm - 1500.0) / 2000.0), 0.f, 1.f);
-	const float SpeedT = FMath::Clamp(float((SpeedMps - 4.0) / 21.0), 0.f, 1.f);
+	const float DistT = FMath::Clamp(float((CameraDistanceCm - ContactAOFadeStartDistCm) / ContactAOFadeSpanDistCm), 0.f, 1.f);
+	const float SpeedT = FMath::Clamp(float((SpeedMps - ContactAOFadeMinSpeedMps) / ContactAOFadeSpanSpeedMps), 0.f, 1.f);
 	return FMath::Lerp(1.0f, 0.0f, DistT * SpeedT);
 }
 
@@ -2097,8 +2205,10 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 		{
 			// ForcedLodModel is 1-based (2 = LOD1, 3 = LOD2, 4 = LOD3), keeping raster & HWRT BLAS aligned.
 			const int32 TargetForcedLod = (NewTier == ERivalDetailTier::HeroClose)
-				? FMath::Min(2, NumShellLODs)
-				: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(3, NumShellLODs) : FMath::Min(4, NumShellLODs));
+				? FMath::Min(TrackShellHeroCloseForcedLodModel, NumShellLODs)
+				: (NewTier == ERivalDetailTier::DistantMid
+					? FMath::Min(TrackShellDistantMidForcedLodModel, NumShellLODs)
+					: FMath::Min(TrackShellDistantFarForcedLodModel, NumShellLODs));
 			if (StaticShell->ForcedLodModel != TargetForcedLod)
 			{
 				StaticShell->SetForcedLodModel(TargetForcedLod);
@@ -2138,8 +2248,10 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			if (NumWheelLODs > 1)
 			{
 				const int32 WheelForcedLod = (NewTier == ERivalDetailTier::HeroClose)
-					? 0
-					: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(2, NumWheelLODs) : FMath::Min(3, NumWheelLODs));
+					? TrackWheelAutoLodModel
+					: (NewTier == ERivalDetailTier::DistantMid
+						? FMath::Min(TrackWheelDistantMidForcedLodModel, NumWheelLODs)
+						: FMath::Min(TrackWheelDistantFarForcedLodModel, NumWheelLODs));
 				if (StaticWheels[I]->ForcedLodModel != WheelForcedLod)
 				{
 					StaticWheels[I]->SetForcedLodModel(WheelForcedLod);
@@ -2187,6 +2299,7 @@ void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCa
 	{
 		return;
 	}
+	const bool bRestoringCalipers = (!bCalipersVisible && bShowCalipers);
 	bWheelRayTracingEnabled = bEnableWheelRT;
 	bCalipersVisible = bShowCalipers;
 
@@ -2202,6 +2315,11 @@ void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCa
 		}
 		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
 		{
+			if (bRestoringCalipers && bHasCachedWheelPose[I])
+			{
+				// Sync restored caliper immediately to the latest hub/upright pose (zero stale-frame pop).
+				StaticCalipers[I]->SetRelativeLocationAndRotation(CachedWheelHubPos[I], CachedCaliperRot[I]);
+			}
 			const bool bRayFlagChanged = (bool(StaticCalipers[I]->bVisibleInRayTracing) != bEnableWheelRT);
 			if (bRayFlagChanged)
 			{
@@ -2404,7 +2522,9 @@ void ATourCarBody::ComputeWheelAndCaliperRotation(int32 Index, float SteerDegree
 	//   Left wheels  (Index 0,2 at -Y): inboard is +Y -> RollDeg = -CamberDeg (>0)
 	//   Right wheels (Index 1,3 at +Y): inboard is -Y -> RollDeg = +CamberDeg (<0)
 	const float SideSign = (Index % 2) ? 1.f : -1.f;
-	const float SafeCamberDeg = FMath::IsFinite(CamberDegrees) ? FMath::Clamp(CamberDegrees, -15.f, 15.f) : 0.f;
+	const float SafeCamberDeg = FMath::IsFinite(CamberDegrees)
+		? FMath::Clamp(CamberDegrees, -MaxWheelCamberClampDeg, MaxWheelCamberClampDeg)
+		: 0.f;
 	const float RollDeg = SideSign * SafeCamberDeg;
 	const FQuat SteerQ = FRotator(0.f, SteerDegrees, 0.f).Quaternion();
 	const FQuat CamberQ = FRotator(0.f, 0.f, RollDeg).Quaternion();
@@ -2417,17 +2537,33 @@ void ATourCarBody::SetWheelPose(int32 Index, float SteerDegrees, float SpinDegre
 {
 	if (Index<0 || Index>=4) return;
 	float ResolvedCamberDeg = CamberDegrees;
-	if (!FMath::IsFinite(ResolvedCamberDeg) || FMath::Abs(ResolvedCamberDeg) > 90.f)
+	if (!FMath::IsFinite(ResolvedCamberDeg) || FMath::Abs(ResolvedCamberDeg) > StaticCamberOverrideThresholdDeg)
 	{
 		const auto& Spec = Vehicle();
 		ResolvedCamberDeg = float(Index < 2 ? Spec.StaticFrontCamberDeg : Spec.StaticRearCamberDeg);
 	}
 	FQuat WheelRot, CaliperRot;
 	ComputeWheelAndCaliperRotation(Index, SteerDegrees, SpinDegrees, ResolvedCamberDeg, WheelRot, CaliperRot);
+	CachedWheelHubPos[Index] = Pos;
+	CachedCaliperRot[Index] = CaliperRot;
+	bHasCachedWheelPose[Index] = true;
 	if (bUsingStaticMeshes)
 	{
 		StaticWheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
-		StaticCalipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+		if (bUsingTrackShadowProxies && StaticWheelShadowProxies[Index])
+		{
+			// Non-spinning hub-aligned tire shadow proxy follows steering & camber with zero spoke VSM churn.
+			StaticWheelShadowProxies[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+		}
+		if (bCalipersVisible)
+		{
+			StaticCalipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
+		}
+		else
+		{
+			// P1.0-A: Skip redundant component transform writes on hidden (>30 m) brake calipers.
+			++SkippedHiddenCaliperPoseWrites;
+		}
 	}
 	else
 	{

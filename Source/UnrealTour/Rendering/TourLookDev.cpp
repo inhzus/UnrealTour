@@ -575,6 +575,20 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		break;
 	}
 
+	// P1.0-C2: Calibrated directional sun angular diameters (degrees) for 4K VSM SMRT stability.
+	// Strictly monotonic Clear < Cloudy < Overcast < LightRain < HeavyRain while eliminating
+	// >12 deg VSM physical-page cache thrashing (+0.20 ms ShadowProjection regression in HeavyRain).
+	constexpr float ClearSunSourceAngleDeg       =  2.0f; // deg, crisp afternoon sun disk
+	constexpr float ClearDuskSunSourceAngleDeg   =  2.2f; // deg, subtle horizon atmospheric scatter
+	constexpr float CloudySunSourceAngleDeg      =  4.5f; // deg, partially diffused cumulus penumbra
+	constexpr float CloudyDuskSunSourceAngleDeg  =  5.0f; // deg, low-elevation cloudy penumbra
+	constexpr float OvercastSunSourceAngleDeg    =  7.5f; // deg, calibrated stratus penumbra (was 14.0 deg)
+	constexpr float LightRainSunSourceAngleDeg   =  9.0f; // deg, calibrated light-rain penumbra (was 20.0 deg)
+	constexpr float HeavyRainSunSourceAngleDeg   = 10.5f; // deg, calibrated heavy-rain penumbra (was 26.0 deg)
+	constexpr float NoCloudsOvercastSunAngleDeg  =  8.5f; // deg, bCloudsVisible=false diffuse overcast fallback
+	constexpr float NoCloudsLightRainSunAngleDeg = 10.0f; // deg, bCloudsVisible=false light-rain fallback
+	constexpr float NoCloudsHeavyRainSunAngleDeg = 11.5f; // deg, bCloudsVisible=false heavy-rain fallback
+
 	// --- 2. Weather modulation layer (Clear / Cloudy / Overcast / LightRain / HeavyRain) ---
 	// Clear, Cloudy, and Overcast preserve the exact 4x3x3 baseline recipes verbatim.
 	switch (WeatherState)
@@ -587,7 +601,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerBottomKm = 1.7f;
 		R.CloudLayerHeightKm = 3.8f;
 		R.SunIntensityLux = BaseSunLux * 0.78f;
-		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 5.0f : 4.5f;
+		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? CloudyDuskSunSourceAngleDeg : CloudySunSourceAngleDeg;
 		R.CloudShadowStrength = 0.36f;
 		R.CloudAOStrength = 0.34f;
 		R.SkyLightIntensity = BaseSkyLight * ((TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 1.22f : 1.15f);
@@ -634,7 +648,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerBottomKm = 1.4f;
 		R.CloudLayerHeightKm = 4.2f;
 		R.SunIntensityLux = BaseSunLux * 0.345f;
-		R.SunSourceAngleDeg = 14.0f;
+		R.SunSourceAngleDeg = OvercastSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.14f;
 		R.CloudAOStrength = 0.48f;
 		// Thick stratus clouds darken the captured SLS_CapturedScene sky dome; scale SkyLight
@@ -695,7 +709,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerBottomKm = 1.15f;
 		R.CloudLayerHeightKm = 4.5f;
 		R.SunIntensityLux = BaseSunLux * 0.22f;
-		R.SunSourceAngleDeg = 20.0f;
+		R.SunSourceAngleDeg = LightRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.08f;
 		R.CloudAOStrength = 0.56f;
 		R.SkyLightIntensity = BaseSkyLight * (
@@ -752,7 +766,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerBottomKm = 0.95f;
 		R.CloudLayerHeightKm = 4.8f;
 		R.SunIntensityLux = BaseSunLux * 0.12f;
-		R.SunSourceAngleDeg = 26.0f;
+		R.SunSourceAngleDeg = HeavyRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.04f;
 		R.CloudAOStrength = 0.62f;
 		R.SkyLightIntensity = BaseSkyLight * (
@@ -810,7 +824,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudLayerBottomKm = 2.2f;
 		R.CloudLayerHeightKm = 3.0f;
 		R.SunIntensityLux = BaseSunLux;
-		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 2.2f : 2.0f;
+		R.SunSourceAngleDeg = (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? ClearDuskSunSourceAngleDeg : ClearSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.18f;
 		R.CloudAOStrength = 0.16f;
 		R.SkyLightIntensity = BaseSkyLight;
@@ -859,7 +873,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			// Match the optical transmittance attenuation normally provided by the hidden stratus layer
 			// so bClouds=false Overcast reads as soft diffuse overcast instead of harsh direct sunlight.
 			R.SunIntensityLux *= 0.44f;
-			R.SunSourceAngleDeg = 18.0f;
+			R.SunSourceAngleDeg = NoCloudsOvercastSunAngleDeg;
 			if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 			{
 				R.SkyLuminanceFactor = FLinearColor(0.64f, 0.67f, 0.76f);
@@ -882,7 +896,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.MultiScatteringFactor = bHeavy ? 1.50f : 1.45f;
 			R.MieAnisotropy = 0.28f;
 			R.SunIntensityLux *= bHeavy ? 0.32f : 0.38f;
-			R.SunSourceAngleDeg = bHeavy ? 28.0f : 22.0f;
+			R.SunSourceAngleDeg = bHeavy ? NoCloudsHeavyRainSunAngleDeg : NoCloudsLightRainSunAngleDeg;
 			R.SkyLuminanceFactor = bHeavy
 				? FLinearColor(0.48f, 0.53f, 0.60f)
 				: FLinearColor(0.58f, 0.63f, 0.70f);

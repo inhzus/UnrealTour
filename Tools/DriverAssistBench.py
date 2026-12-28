@@ -216,6 +216,26 @@ GT3_TARGET_OVERRIDES = {
     "is_ice_vehicle": True,
 }
 
+# Per-circuit autodrive lap ceiling overrides (--track monza / suzuka / spa / silverstone).
+TRACK_LAP_OVERRIDES = {
+    "silverstone": {
+        "su7": {"autodrive_lap1_max_s": 138.936, "autodrive_lap2_max_s": 138.417, "autodrive_other_lap_max_s": 140.0},
+        "gt3": {"autodrive_lap1_max_s": 146.0, "autodrive_lap2_max_s": 143.0, "autodrive_other_lap_max_s": 145.0},
+    },
+    "spa": {
+        "su7": {"autodrive_lap1_max_s": 158.0, "autodrive_lap2_max_s": 155.0, "autodrive_other_lap_max_s": 157.0},
+        "gt3": {"autodrive_lap1_max_s": 162.0, "autodrive_lap2_max_s": 158.0, "autodrive_other_lap_max_s": 160.0},
+    },
+    "suzuka": {
+        "su7": {"autodrive_lap1_max_s": 136.0, "autodrive_lap2_max_s": 133.0, "autodrive_other_lap_max_s": 135.0},
+        "gt3": {"autodrive_lap1_max_s": 138.0, "autodrive_lap2_max_s": 135.0, "autodrive_other_lap_max_s": 137.0},
+    },
+    "monza": {
+        "su7": {"autodrive_lap1_max_s": 114.0, "autodrive_lap2_max_s": 111.0, "autodrive_other_lap_max_s": 112.0},
+        "gt3": {"autodrive_lap1_max_s": 115.0, "autodrive_lap2_max_s": 112.0, "autodrive_other_lap_max_s": 113.0},
+    },
+}
+
 # Check.cmd named gate tests on merged main (2dd6429, 27 names) + settings branch
 # additions (Settings.Model / Settings.Apply are required when settings tests
 # are present in the log).
@@ -4847,6 +4867,8 @@ def main(argv=None):
                         help="JSON file with active baseline metrics/tolerance (default embedded)")
     parser.add_argument("--vehicle", choices=("auto", "su7", "gt3"), default="auto",
                         help="vehicle profile targets (auto detects GT3 from log/gravity)")
+    parser.add_argument("--track", choices=("auto", "silverstone", "spa", "suzuka", "monza"), default="auto",
+                        help="circuit lap ceiling mapping (auto detects from log text or defaults to silverstone)")
     parser.add_argument("--target", action="append", default=[], metavar="KEY=VALUE",
                         help="override a target (repeatable or comma separated)")
     args = parser.parse_args(argv)
@@ -4863,23 +4885,32 @@ def main(argv=None):
     try:
         overrides = _parse_target_overrides(args.target)
         is_gt3 = (args.vehicle == "gt3")
-        if args.vehicle == "auto":
+        track_key = args.track
+        if args.vehicle == "auto" or track_key == "auto":
             for p in args.paths:
                 logs = [p] if (p.is_file() and p.suffix.lower() == ".log") else (list(p.glob("*.log")) if p.is_dir() else [])
                 for lp in logs:
                     try:
                         txt = lp.read_text(encoding="utf-8", errors="ignore")
-                        if "GT3V10RWD" in txt or "mass=1300." in txt:
+                        if args.vehicle == "auto" and ("GT3V10RWD" in txt or "mass=1300." in txt):
                             is_gt3 = True
-                            break
+                        if track_key == "auto":
+                            low = txt.lower()
+                            if "monza-gp" in low or "monzagp" in low:
+                                track_key = "monza"
+                            elif "suzuka-gp" in low or "suzukagp" in low:
+                                track_key = "suzuka"
+                            elif "spa-francorchamps" in low or "spafrancorchamps" in low:
+                                track_key = "spa"
                     except OSError:
                         pass
-                if is_gt3:
-                    break
+        merged = {}
         if is_gt3:
-            merged = dict(GT3_TARGET_OVERRIDES)
-            merged.update(overrides)
-            overrides = merged
+            merged.update(GT3_TARGET_OVERRIDES)
+        if track_key in TRACK_LAP_OVERRIDES:
+            merged.update(TRACK_LAP_OVERRIDES[track_key]["gt3" if is_gt3 else "su7"])
+        merged.update(overrides)
+        overrides = merged
         baseline_override = None
         if args.baseline is not None:
             baseline_override = load_json_baseline(args.baseline)

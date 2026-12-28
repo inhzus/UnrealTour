@@ -870,10 +870,16 @@ bool FTourWhiteLineRacingLineTest::RunTest(const FString&)
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
 
-    FRoute SilvRoad, SpaRoad;
+    FRoute SilvRoad, SpaRoad, SuzukaRoad, MonzaRoad;
     SilvRoad.InitFromSurvey(SilverSurvey);
     SpaRoad.InitFromSurvey(SpaSurvey);
+    SuzukaRoad.InitFromSurvey(SuzukaSurvey);
+    MonzaRoad.InitFromSurvey(MonzaSurvey);
 
     TourUltra::FVehicleState HuracanState;
     HuracanState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
@@ -949,6 +955,8 @@ bool FTourWhiteLineRacingLineTest::RunTest(const FString&)
     };
     VerifyPdasConvergence(*SilverSurvey, TEXT("Silverstone"), true);
     VerifyPdasConvergence(*SpaSurvey, TEXT("Spa"), false);
+    VerifyPdasConvergence(*SuzukaSurvey, TEXT("Suzuka"), false);
+    VerifyPdasConvergence(*MonzaSurvey, TEXT("Monza"), false);
 
     // 2. Pillar A (Default White-Line Hugging, ZERO Kerb Riding): High/Medium/Low across Silverstone & Spa.
     auto VerifyDefaultWhiteLineBounds = [&](const FRoute& Road, const TourCircuit::FTourCircuitSurvey& Survey,
@@ -981,8 +989,12 @@ bool FTourWhiteLineRacingLineTest::RunTest(const FString&)
     };
     VerifyDefaultWhiteLineBounds(SilvRoad, *SilverSurvey, HuracanEnv, HuracanOuterTireM, TEXT("Silverstone_Huracan"));
     VerifyDefaultWhiteLineBounds(SpaRoad, *SpaSurvey, HuracanEnv, HuracanOuterTireM, TEXT("Spa_Huracan"));
+    VerifyDefaultWhiteLineBounds(SuzukaRoad, *SuzukaSurvey, HuracanEnv, HuracanOuterTireM, TEXT("Suzuka_Huracan"));
+    VerifyDefaultWhiteLineBounds(MonzaRoad, *MonzaSurvey, HuracanEnv, HuracanOuterTireM, TEXT("Monza_Huracan"));
     VerifyDefaultWhiteLineBounds(SilvRoad, *SilverSurvey, PorscheEnv, PorscheOuterTireM, TEXT("Silverstone_992"));
     VerifyDefaultWhiteLineBounds(SpaRoad, *SpaSurvey, PorscheEnv, PorscheOuterTireM, TEXT("Spa_992"));
+    VerifyDefaultWhiteLineBounds(SuzukaRoad, *SuzukaSurvey, PorscheEnv, PorscheOuterTireM, TEXT("Suzuka_992"));
+    VerifyDefaultWhiteLineBounds(MonzaRoad, *MonzaSurvey, PorscheEnv, PorscheOuterTireM, TEXT("Monza_992"));
 
     // 3. Pillar A (Future Aggressive AI Opt-In Kerb Hook + PeakHeightCm <= 6.5 cm Safety Gate).
     {

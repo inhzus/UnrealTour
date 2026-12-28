@@ -262,7 +262,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         Node.PeakAeroLatG = PeakLatG;
         Node.MaxAbsCurvInvM = MaxAbsK;
 
-        // Walk backward up to 240 m from ApexU to find exact BrakePointM, EntrySpeedMps, and MeanBrakeGrade.
+        // Walk backward up to 420 m from ApexU to find exact BrakePointM, EntrySpeedMps, and MeanBrakeGrade.
         int32 BrakeU = Span.StartIdx;
         double WalkDistM = 0.0;
         double MaxEntryV = EntryVAtStart;
@@ -271,7 +271,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         bool bFoundBrake = false;
         int32 LastBrakeU = Span.StartIdx;
 
-        for (int32 Back = 0; Back < N && WalkDistM <= 240.0; ++Back)
+        for (int32 Back = 0; Back < N && WalkDistM <= 420.0; ++Back)
         {
             const int32 U = ApexU - Back;
             const int32 W = TopologyDetail::WrapIdx(U, N);
@@ -605,5 +605,43 @@ const FTacticalCornerNode* FTacticalCircuitGraph::FindCornerNearStation(double Q
         }
     }
     return Best;
+}
+
+double ComputeLap1FirstCornerFunnelEndM(
+    const FTacticalCircuitGraph* Topo,
+    double ExitMarginM,
+    double FallbackM)
+{
+    if (!Topo || !Topo->IsValid() || Topo->Corners.IsEmpty())
+    {
+        return FallbackM;
+    }
+
+    int32 FirstIdx = 0;
+    for (int32 I = 0; I < Topo->Corners.Num(); ++I)
+    {
+        if (Topo->Corners[I].EntryStationM > 20.0)
+        {
+            FirstIdx = I;
+            break;
+        }
+    }
+
+    const FTacticalCornerNode& FirstCorner = Topo->Corners[FirstIdx];
+    double ExitM = FirstCorner.ExitStationM;
+    // When T1 is the first half of an immediate opposite-sign tight chicane (gap < 50 m),
+    // extend the Lap 1 funnel cleanly through the chicane complex exit.
+    if (FirstCorner.bIsHairpinOrChicane && FirstCorner.GapToNextCornerM < 50.0
+        && (FirstIdx + 1) < Topo->Corners.Num())
+    {
+        const FTacticalCornerNode& SecondHalf = Topo->Corners[FirstIdx + 1];
+        if (SecondHalf.TurnSign == -FirstCorner.TurnSign && SecondHalf.bIsHairpinOrChicane)
+        {
+            ExitM = SecondHalf.ExitStationM;
+        }
+    }
+
+    const double MaxAllowedM = FMath::Min(950.0, Topo->TrackLengthM * 0.45);
+    return FMath::Clamp(ExitM + ExitMarginM, 260.0, MaxAllowedM);
 }
 }

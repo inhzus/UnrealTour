@@ -264,7 +264,19 @@ namespace ManeuverDetail
             In.EgoPeakBrakeDecelMps2 = (TrackPreview && TrackPreview->PeakBrakeDecelMps2 > 1.0)
                 ? TrackPreview->PeakBrakeDecelMps2 : 0.0;
         }
-        In.TotalProgressM = TotalProgressM;
+        // Topology-anchored post-launch progress normalization (auto-adapts Spa ~420 m, Monza ~665 m).
+        if (TrackPreview && TrackPreview->HasTopology())
+        {
+            const double FirstCornerPostLaunchM = ComputeLap1FirstCornerFunnelEndM(
+                TrackPreview->Topology, 85.0, FollowControlCal::InlineHairpinCrawlPostLaunchProgressM);
+            In.TotalProgressM = (TotalProgressM >= FirstCornerPostLaunchM)
+                ? FMath::Max(TotalProgressM, FollowControlCal::InlineHairpinCrawlPostLaunchProgressM)
+                : FMath::Min(TotalProgressM, FollowControlCal::InlineHairpinCrawlPostLaunchProgressM - 1.0);
+        }
+        else
+        {
+            In.TotalProgressM = TotalProgressM;
+        }
         In.bHasTrackPlan = Ctx.bHasPlan;
         In.bTightCornerMode = bTightCornerMode;
         In.bCompactPackStart = bCompactPackStart;
@@ -1312,7 +1324,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         && (Input.RaceElapsedS < 4.6 || LaunchMetricM < 130.0)
         && (FMath::Abs(Input.GridLateralOffsetM) > 0.25)
         && LatOut.bInLaunchZipper && !LatOut.bSideBySide;
-    const bool bLap1ZipperCompact = (Input.LapCount == 0) && (Input.TotalProgressM < 560.0)
+    const FTacticalCircuitGraph* ActiveTopo = (Input.TrackPreview && Input.TrackPreview->HasTopology())
+        ? Input.TrackPreview->Topology : nullptr;
+    const double Lap1FunnelEndM = ComputeLap1FirstCornerFunnelEndM(ActiveTopo, 85.0, 560.0);
+    const bool bLap1ZipperCompact = (Input.LapCount == 0) && (Input.TotalProgressM < Lap1FunnelEndM)
         && (FMath::Abs(Input.GridLateralOffsetM) > 0.25);
     const bool bLap1HairpinSurvival = (Horizon.RacePhase == ERacePhase::Lap1Survival)
         && (Horizon.bTightHairpinAhead || bLap1ZipperCompact);
@@ -1553,7 +1568,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const bool bParallelPassEstablished = !LatOut.bGracefulTurnInAbort
                 && (bModerateBrakeClearing
                     || (bEgoOnPassSide && ((AbsDn >= CombW + 0.35 && RelLatClosingMps < 0.70)
-                        || (AbsDn >= CombW + 0.15 && RelLatClosingMps < -0.25))));
+                        || (AheadAccLpf > -5.0 && AbsDn >= CombW + 0.15 && RelLatClosingMps < -0.25))));
 
             const double ClearInnerM = bActivePassPlay ? (CombW - 0.10) : (CombW + 0.35);
             const double ClearOuterM = bActivePassPlay ? (CombW + 0.55) : (CombW + 1.45);
@@ -1587,8 +1602,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double BaseLaneW = FMath::Clamp(FMath::Max(FMath::Max(DirectLaneW, TtcConvW), FMath::Max(BrakeOverlapW, InlineFunnelW)), 0.0, 1.0);
             const double RawLaneW = bParallelPassEstablished
                 ? 0.0 : (BaseLaneW * (1.0 - ClearBeforeBumperW));
-            const double FollowHorizonM = FMath::Clamp(0.68 * Ego.SpeedMps, 34.0, 64.0)
-                + 8.0 * SmoothStepRange(0.20, 0.60, ComputedAeroDraft);
+            const double FollowHorizonM = FMath::Clamp(1.05 * Ego.SpeedMps, 40.0, 105.0);
             const double RangeFadeW = 1.0 - SmoothStepRange(FollowHorizonM - 12.0, FollowHorizonM, AheadGapArcM);
             const double LaneW = RawLaneW * RangeFadeW;
 
@@ -1743,7 +1757,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 bSideRivalAhead = true;
             }
         }
-        const bool bPostLaunch = (Input.TotalProgressM >= InlineHairpinCrawlPostLaunchProgressM);
+        const double FirstCornerPostLaunchM = ComputeLap1FirstCornerFunnelEndM(
+            ActiveTopo, 85.0, InlineHairpinCrawlPostLaunchProgressM);
+        const bool bPostLaunch = (Input.TotalProgressM >= FirstCornerPostLaunchM);
         const bool bOpenInlineAhead = (MinInlineFrontGapM >= SlowDeadlockOpenAheadGapM);
         const bool bSlowMultiCarStall = bPostLaunch
             && (Ego.SpeedMps < SlowDeadlockSpeedThreshMps)

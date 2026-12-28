@@ -17,11 +17,34 @@ namespace TourAI
     inline constexpr double PredStepDtS = 0.25;
     inline constexpr int32 NumCorridorSlices = 8;         // {0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0} s
     inline constexpr int32 MaxCorridorIntervals = 4;
-    inline constexpr int32 MaxDisplacedArcSamples = 31;   // 0..180 m at 6.0 m spacing
-    inline constexpr double DisplacedArcStepM = 6.0;
+    inline constexpr int32 MaxDisplacedArcSamples = 31;   // 31-sample fixed stack array (0 heap alloc, adaptive lookahead stride)
+    inline constexpr double DisplacedArcStepM = 6.0;      // Nominal 6.0 m step at 180 m floor horizon
+    inline constexpr double AdaptiveBrakeLookaheadScale = 1.35;
+    inline constexpr double AdaptiveBrakeLookaheadMinM = 180.0;
+    inline constexpr double AdaptiveBrakeLookaheadMaxM = 380.0;
     inline constexpr int32 TacticalHorizonCorners = 3;    // 2-3 consecutive corners (350-650 m horizon)
     inline constexpr int32 MaxYellowFlagObstacles = 4;    // Up to 4 closest stationary/slow obstacles in 240 m scan window
     inline constexpr double YellowFlagScanWindowM = 240.0;// m: P0-05 long-range stationary/slow obstacle scan window
+
+    // Generic kinematic braking lookahead horizon D_look(v) = clamp(1.35 * v^2 / (2 * a_brk_eff), 180, 380) m.
+    // Auto-scales across 290+ kph GT3 tow braking and 350+ kph hypercars without any track special cases.
+    inline double ComputeAdaptiveBrakeLookaheadM(double SpeedMps, double EffectiveBrakeDecelMps2)
+    {
+        const double V = FMath::Max(0.0, SpeedMps);
+        const double SafeDecel = FMath::Max(5.0, EffectiveBrakeDecelMps2);
+        return FMath::Clamp(
+            AdaptiveBrakeLookaheadScale * (V * V) / (2.0 * SafeDecel),
+            AdaptiveBrakeLookaheadMinM,
+            AdaptiveBrakeLookaheadMaxM);
+    }
+
+    // Topology-anchored Lap 1 first-corner funnel exit distance (Corners[0].ExitStationM + ExitMarginM,
+    // advancing through an immediate opposite-sign tight T1->T2 chicane complex when present).
+    // Implemented in TourAICircuitTopology.cpp; returns FallbackM when topology is unavailable.
+    double ComputeLap1FirstCornerFunnelEndM(
+        const FTacticalCircuitGraph* Topo,
+        double ExitMarginM = 85.0,
+        double FallbackM = 560.0);
 
     // Realistic FIA GT3 aerodynamic wake envelope (Item 327 / AI 4.1 Wave 2 calibration).
     // Strictly 0.0 draft beyond 95.0 m; C^1 cosine taper across [78.0, 95.0] m;

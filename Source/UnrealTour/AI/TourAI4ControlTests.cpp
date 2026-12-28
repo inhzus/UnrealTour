@@ -810,20 +810,21 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             FMath::Abs(PureRes.ResidualS) <= 0.001 &&
             FMath::Abs(PureRes.UtilizationTrim - ExactAlpha) <= 1.e-4);
 
-        // 7B. 3-circuit (Silverstone, Spa, Suzuka) V/Base/U self-calibration parity & determinism.
+        // 7B. 4-circuit (Silverstone, Spa, Suzuka, Monza) V/Base/U self-calibration parity & determinism.
         TourUltra::FVehicleState Gt3State;
         Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
         TourDrive::FVehicleEnvelope Gt3Env;
         Gt3Env.UseGT3(1.0, Gt3State);
 
-        const TourTrackRegistry::ETourCircuitId Circuits[3] = {
+        const TourTrackRegistry::ETourCircuitId Circuits[4] = {
             TourTrackRegistry::ETourCircuitId::SilverstoneGP,
             TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
-            TourTrackRegistry::ETourCircuitId::SuzukaGP
+            TourTrackRegistry::ETourCircuitId::SuzukaGP,
+            TourTrackRegistry::ETourCircuitId::MonzaGP
         };
-        const TCHAR* CircuitNames[3] = { TEXT("Silverstone"), TEXT("Spa"), TEXT("Suzuka") };
+        const TCHAR* CircuitNames[4] = { TEXT("Silverstone"), TEXT("Spa"), TEXT("Suzuka"), TEXT("Monza") };
 
-        for (int32 Ci = 0; Ci < 3; ++Ci)
+        for (int32 Ci = 0; Ci < 4; ++Ci)
         {
             TourDrive::FRoute Road;
             Road.InitFromSurvey(TourTrackRegistry::GetSurvey(Circuits[Ci]));

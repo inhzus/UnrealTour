@@ -209,9 +209,15 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     BrakeEnv.BrakeUse = EffBrakeUse;
     BrakeEnv.DownforceUse = EffDownforceUse;
 
-    // 1. Sample 31 displaced 2D points across [0, 180 m] ahead of HereAlongM (strictly stack-allocated).
+    // 1. Sample 31 displaced 2D points across adaptive kinematic lookahead [0, D_look(v)] ahead of HereAlongM
+    //    (strictly stack-allocated, 0 heap alloc). D_look(v) = clamp(1.35 * v^2 / (2 * a_brk_eff), 180, 380) m
+    //    automatically adapts stride across the fixed 31-sample array for 290+ kph GT3 tow & 350+ kph braking.
     //    When bUseTrackCenterlineLat is true, build the exact parallel corridor along TargetTrackLateralM
     //    so turn-in swings of the optimal racing line never distort the displaced corner arc.
+    const TourBrakePlanner::FDecelBreakdown StraightDecel = TourBrakePlanner::DecelAtSpeed(BrakeEnv, SafeSpeed, 1.0);
+    const double AdaptiveLookaheadM = ComputeAdaptiveBrakeLookaheadM(SafeSpeed, StraightDecel.DecelMps2);
+    const double AdaptiveStepM = AdaptiveLookaheadM / double(MaxDisplacedArcSamples - 1);
+
     TStaticArray<FVector2D, MaxDisplacedArcSamples> DispPts;
     TStaticArray<double, MaxDisplacedArcSamples> OptSpeed;
     TStaticArray<double, MaxDisplacedArcSamples> OptSignedK;
@@ -225,7 +231,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     double PeakHorizonK = 0.0;
     for (int32 KIdx = 0; KIdx < MaxDisplacedArcSamples; KIdx += 3)
     {
-        const double QAlongCm = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + double(KIdx) * DisplacedArcStepM, LineLenM) * 100.0;
+        const double QAlongCm = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + double(KIdx) * AdaptiveStepM, LineLenM) * 100.0;
         const int32 QEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, QAlongCm) - 1, 0, N - 1);
         PeakHorizonK = FMath::Max(PeakHorizonK, FMath::Abs(Plan.Samples[QEdge].SignedCurvatureInvM));
     }
@@ -234,7 +240,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
     {
-        const double DistAheadM = double(I) * DisplacedArcStepM;
+        const double DistAheadM = double(I) * AdaptiveStepM;
         const double SampleAlongM = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + DistAheadM, LineLenM);
         const double SampleAlongCm = SampleAlongM * 100.0;
         const int32 Edge = FMath::Clamp(Algo::UpperBound(Line.Stations, SampleAlongCm) - 1, 0, N - 1);
@@ -286,7 +292,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double OptK = OptSignedK[I];
         const double AbsOptK = FMath::Abs(OptK);
         double SignedKDisp = OptK;
-        if (AbsOptK > 0.0085 && I >= 1 && I <= MaxDisplacedArcSamples - 2)
+        if ((AbsOptK > 0.0085 || AdaptiveStepM > 8.0) && I >= 1 && I <= MaxDisplacedArcSamples - 2)
         {
             SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
         }
@@ -309,16 +315,17 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             using namespace TrajectorySolverDetail::TrajectorySolverCal;
             const double InsideM = FMath::Abs(AppliedOff[I]);
             const double ROpt = 1.0 / AbsOptK;
-            const double SampleDistM = double(I) * DisplacedArcStepM;
+            const double SampleDistM = double(I) * AdaptiveStepM;
             // For track-centerline parallel corridors (Item 329 Wave 4), SignedKDisp already captures
             // the exact 2D parallel path curvature; cap nominal analytic inside-radius reduction at 0.65
             // so standing-start/passing columns do not stall. When actively defending the inside line
-            // (C5, Item 352 Wave 3) within 60 m of apex on braking corners (|K| > 0.008), restore
-            // physical 0.88 tightening so inside defense carries a genuine 4-7 kph apex/exit penalty!
+            // (C5, Item 352 Wave 3 + Wave 2E), restore physical 0.88 tightening across the full
+            // adaptive braking lookahead so high-speed 270+ kph braking-zone defenses (e.g., Roggia/Rettifilo)
+            // compute the true earlier inside braking point BEFORE turn-in instead of waiting until 60 m!
             const bool bActiveDefendTighten = Input.bActiveInsideDefense
                 && Input.bUseTrackCenterlineLat
                 && (AbsOptK > DefenseInsideMinCurvInvM)
-                && (SampleDistM <= DefenseInsideMaxApexDistM);
+                && (SampleDistM <= FMath::Max(DefenseInsideMaxApexDistM, AdaptiveLookaheadM));
             const double AnalyticScale = bActiveDefendTighten
                 ? DefenseInsideAnalyticScale : CenterlineInsideAnalyticScale;
             const double AnalyticOffsetCapM = bActiveDefendTighten
@@ -340,7 +347,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             {
                 const double RDisp = 1.0 / FMath::Max(AbsOptK, FMath::Max(1.e-4, EffAbsK));
                 const double OutwardVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
-                const double NearVelDecay = FMath::Exp(-double(I) * DisplacedArcStepM / 36.0);
+                const double NearVelDecay = FMath::Exp(-double(I) * AdaptiveStepM / 36.0);
                 // Constrained outer half-track cannot use out-in-out apex cut when 2-wide or explicit outside offset.
                 const double DriftRadiusLossM = OutwardVelMps * TrajectorySolverDetail::TrajectorySolverCal::OffLineDriftHorizonS * NearVelDecay;
                 const double ConstrainedRadiusLossM = (Input.bSideBySide || (!Input.bUseTrackCenterlineLat && AbsOptK >= 0.012))
@@ -439,11 +446,10 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             SegLenM[I] = FMath::Max(0.5, (DispPts[I + 1] - DispPts[I]).Size());
         }
     }
-    SegLenM[MaxDisplacedArcSamples - 1] = DisplacedArcStepM;
+    SegLenM[MaxDisplacedArcSamples - 1] = AdaptiveStepM;
 
     // 3. Exact coupled friction-ellipse ggv backward speed integration from I = 29 down to 0.
     //    Straight approach (|K_eff| == 0) gets 100% straight-line braking capacity (NEVER 0.68x!).
-    const TourBrakePlanner::FDecelBreakdown StraightDecel = TourBrakePlanner::DecelAtSpeed(BrakeEnv, SafeSpeed, 1.0);
     Out.StraightBrakeDecelMps2 = StraightDecel.DecelMps2;
     Out.PeakEffectiveCurvInvM = PeakAbsK;
     Out.MinApexSpeedMps = (MinApexV < 900.0) ? MinApexV : 0.0;

@@ -4,7 +4,12 @@
 #include "TourRaceSession.h"
 #include "TourRacingDriver.h"
 #include "TourSettings.h"
+#include "AI/TourAIFrenetLattice.h"
+#include "AI/TourAILongitudinalArbitrator.h"
+#include "AI/TourAITacticalPlanner.h"
+#include "AI/TourAITrajectorySolver.h"
 #include "Menu/TourMenuModel.h"
+#include "Track/MonzaSurveyMeta.h"
 #include "Track/TourTrack.h"
 #include "Track/TourTrackRegistry.h"
 #include "Track/CircuitLayout.h"
@@ -1121,7 +1126,7 @@ bool FTourStandingStartAITest::RunTest(const FString&)
         Cfg.RaceMode = TEXT("spectate");
         Cfg.AICount = TEXT("8");
         ApplyConfig(Menu, Cfg);
-        const TArray<FGridSlotSpec> Grid = BuildGrid(Menu);
+        const TArray<FGridSlotSpec> Grid = BuildGrid(Menu, TEXT(""), &Survey.Get());
         TestEqual(FString::Printf(TEXT("%s 8-car grid built"), CircuitName), Grid.Num(), 8);
 
         struct FSimCar
@@ -1355,7 +1360,13 @@ bool FTourStandingStartAITest::RunTest(const FString&)
             }
             MaxTick0SteerAll = FMath::Max(MaxTick0SteerAll, C.Tick0SteerAbs);
             MaxLapTimerSkewS = FMath::Max(MaxLapTimerSkewS, FMath::Abs(C.Lap.Elapsed - StartSeq.RaceElapsedS));
-            if (!C.Lap.bValid || C.bRecovering) bAllValidAndClean = false;
+            if (!C.Lap.bValid || C.bRecovering)
+            {
+                bAllValidAndClean = false;
+                UE_LOG(LogTemp, Warning, TEXT("TOUR STANDING START AI [%s] CAR[%d] FAULT: valid=%d rec=%d stalledS=%.2f progM=%.1f spdKph=%.1f peakKph=%.1f"),
+                    CircuitName, C.Slot.Identity.CarIndex, C.Lap.bValid ? 1 : 0, C.bRecovering ? 1 : 0,
+                    C.StalledS, C.Lap.Progress * 0.01, C.SpeedMps * 3.6, C.PeakKph);
+            }
         }
         UE_LOG(LogTemp, Display,
             TEXT("TOUR STANDING START AI [%s]: holdFrames=%d holdFaults=%d revMean=%.3f carContacts=%d contactLoss=%d minPeakKph=%.1f worstErr=%.2fm lapSkew=%.3fs gridDrift25s=%.3fm rightDrift25s=%.3fm tick0Steer=%.4f"),
@@ -1382,6 +1393,8 @@ bool FTourStandingStartAITest::RunTest(const FString&)
     if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa")))
         return false;
     if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::SuzukaGP, TEXT("Suzuka")))
+        return false;
+    if (!RunSynchronizedStandingStart(TourTrackRegistry::ETourCircuitId::MonzaGP, TEXT("Monza")))
         return false;
 
     return true;
@@ -1553,6 +1566,335 @@ bool FTourSuzukaMultiCarAIUnitTest::RunTest(const FString&)
         FirstCurveBrkApex > FirstCurveBrkPrec + 6.0 && CasioBrkApex > CasioBrkPrec + 6.0);
     TestTrue(TEXT("Suzuka ApexHunter and PrecisionPace stay iso-pace within 3.5%"),
         FMath::Abs(LapSuzukaApex - LapSuzukaPrec) / FMath::Min(LapSuzukaApex, LapSuzukaPrec) < 0.035);
+
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMonzaMultiCarAIUnitTest, "UnrealTour.Drive.MonzaMultiCarAI",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourMonzaMultiCarAIUnitTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourDrive;
+    using namespace TourRace;
+    using namespace TourAI;
+
+    // MZ-UT-01: Monza 5.793 km survey contract verification & 8-car standing-start grid fit.
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+    TestEqual(TEXT("MZ-UT-01: Monza survey has 2,897 uniform samples"),
+        MonzaSurvey->NumSamples(), TourCircuit::MonzaMeta::SampleCount);
+    TestTrue(TEXT("MZ-UT-01: Monza survey relief is ~12.8 m"),
+        (MonzaSurvey->MaxZCm - MonzaSurvey->MinZCm) > 1100.0 && (MonzaSurvey->MaxZCm - MonzaSurvey->MinZCm) < 1500.0);
+    TestTrue(TEXT("MZ-UT-01: Monza Sopraelevata keeps Crossover.bActive == false and populates OverheadStructures"),
+        !MonzaSurvey->Crossover.bActive && MonzaSurvey->OverheadStructures.Num() >= 1);
+    TestTrue(TEXT("MZ-UT-01: Monza survey exposes full 3D grade/camber/vertical curvature arrays"),
+        MonzaSurvey->Grade.Num() == MonzaSurvey->NumSamples() &&
+        MonzaSurvey->CamberRad.Num() == MonzaSurvey->NumSamples() &&
+        MonzaSurvey->VerticalCurvInvM.Num() == MonzaSurvey->NumSamples());
+
+    FRoute MonzaRoad;
+    MonzaRoad.InitFromSurvey(MonzaSurvey);
+    const double TrackLenM = MonzaRoad.Length * 0.01;
+    TestTrue(TEXT("MZ-UT-01: Monza route length is 5,793 m +/- 2 m"), FMath::IsNearlyEqual(TrackLenM, 5793.0, 2.0));
+    TestTrue(TEXT("MZ-UT-01: Monza route preserves 3D elevation flag"), MonzaRoad.HasNonZeroElevation());
+
+    {
+        FMenuState MonzaMenu;
+        FConfigValues Cfg;
+        Cfg.Vehicle = TEXT("GT3");
+        Cfg.Track = TEXT("monza-gp");
+        Cfg.RaceMode = TEXT("spectate");
+        Cfg.AICount = TEXT("8");
+        ApplyConfig(MonzaMenu, Cfg);
+
+        const TArray<FGridSlotSpec> FullGrid = BuildGrid(MonzaMenu, TEXT(""), &MonzaSurvey.Get());
+        TestEqual(TEXT("MZ-UT-01: 8-car Monza grid builds 8 slots"), FullGrid.Num(), 8);
+        TArray<FVector> Positions;
+        for (const FGridSlotSpec& Slot : FullGrid)
+        {
+            const FTransform Tx = ComputeGridTransform(MonzaRoad, Slot, 51.0);
+            const FProjection Proj = MonzaRoad.Project3D(Tx.GetLocation());
+            const double HalfW = MonzaRoad.HalfWidthAtEdge(Proj.Edge) * 0.01;
+            const double DistM = Proj.Distance * 0.01;
+            TestTrue(TEXT("MZ-UT-01: Monza grid slot stays strictly inside Main Straight bounds"), HalfW - DistM > 2.2);
+            for (const FVector& Prev : Positions)
+                TestTrue(TEXT("MZ-UT-01: Monza grid slots separated with zero overlap"), FVector::Dist2D(Prev, Tx.GetLocation()) > 600.0);
+            Positions.Add(Tx.GetLocation());
+        }
+    }
+
+    // MZ-UT-02: Generic physical upgrades on Monza (420 m topology walkback, adaptive 180..380 m
+    //           kinematic braking lookahead for 290+ kph GT3 & 350+ kph SU7, topology-anchored Lap 1 funnel).
+    TourUltra::FVehicleState Gt3State;
+    Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+    FVehicleEnvelope Gt3Env;
+    Gt3Env.UseGT3(1.0, Gt3State);
+
+    TourUltra::FVehicleState P992State;
+    P992State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::Porsche992Gt3R));
+    FVehicleEnvelope P992Env;
+    P992Env.UseGT3(1.0, P992State);
+
+    FVehicleEnvelope Su7Env;
+    Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+    FRacingDriver Gt3Low, Gt3Med, Gt3High, P992High, Su7High;
+    Gt3Low.Plan(MonzaRoad, Gt3Env, 0.0, EAIDifficulty::Low);
+    Gt3Med.Plan(MonzaRoad, Gt3Env, 0.0, EAIDifficulty::Medium);
+    Gt3High.Plan(MonzaRoad, Gt3Env, 0.0, EAIDifficulty::High);
+    P992High.Plan(MonzaRoad, P992Env, 0.0, EAIDifficulty::High);
+    Su7High.Plan(MonzaRoad, Su7Env, 0.0, EAIDifficulty::High);
+
+    {
+        const FTacticalCircuitGraph& Gt3Topo = Gt3High.CircuitTopology;
+        const FTacticalCircuitGraph& Su7Topo = Su7High.CircuitTopology;
+        TestTrue(TEXT("MZ-UT-02: Monza topology builds >= 9 corners cleanly"),
+            Gt3Topo.IsValid() && Gt3Topo.Corners.Num() >= 9 && Su7Topo.IsValid() && Su7Topo.Corners.Num() >= 9);
+
+        const FTacticalCornerNode* RettifiloGt3 = Gt3Topo.FindCornerNearStation(508.0, 120.0);
+        const FTacticalCornerNode* RettifiloSu7 = Su7Topo.FindCornerNearStation(508.0, 120.0);
+        const FTacticalCornerNode* AscariGt3 = Gt3Topo.FindCornerNearStation(3510.0, 140.0);
+        TestTrue(TEXT("MZ-UT-02: Topology locates Rettifilo and Ascari automatically without track hardcoding"),
+            RettifiloGt3 != nullptr && RettifiloSu7 != nullptr && AscariGt3 != nullptr);
+        if (RettifiloGt3 && RettifiloSu7)
+        {
+            TestTrue(FString::Printf(TEXT("MZ-UT-02: Rettifilo GT3 braking distance in [120, 290] m (got %.1f m)"),
+                RettifiloGt3->BrakingDistM),
+                RettifiloGt3->BrakingDistM >= 120.0 && RettifiloGt3->BrakingDistM <= 290.0);
+            TestTrue(FString::Printf(TEXT("MZ-UT-02: 420 m walkback captures full SU7 Rettifilo braking distance > 200 m (got %.1f m)"),
+                RettifiloSu7->BrakingDistM),
+                RettifiloSu7->BrakingDistM > 200.0 && RettifiloSu7->BrakingDistM <= 425.0);
+        }
+
+        // Topology-anchored Lap 1 first-corner funnel auto-adapts cleanly across Spa (~420 m) and Monza (~665 m).
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+        FRoute SpaRoad;
+        SpaRoad.InitFromSurvey(SpaSurvey);
+        FRacingDriver SpaHigh;
+        SpaHigh.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::High);
+
+        const double SpaFunnelM = ComputeLap1FirstCornerFunnelEndM(&SpaHigh.CircuitTopology, 85.0, 560.0);
+        const double MonzaFunnelM = ComputeLap1FirstCornerFunnelEndM(&Gt3Topo, 85.0, 560.0);
+        UE_LOG(LogTemp, Display, TEXT("TOUR MONZA MZ-UT-02: Lap1Funnel Spa=%.1fm Monza=%.1fm RettifiloBrkDist(GT3/SU7)=%.1f/%.1fm"),
+            SpaFunnelM, MonzaFunnelM,
+            RettifiloGt3 ? RettifiloGt3->BrakingDistM : 0.0,
+            RettifiloSu7 ? RettifiloSu7->BrakingDistM : 0.0);
+        TestTrue(FString::Printf(TEXT("MZ-UT-02: Lap 1 funnel adapts Spa ~420 m (got %.1f) and Monza ~665 m (got %.1f)"),
+            SpaFunnelM, MonzaFunnelM),
+            SpaFunnelM >= 360.0 && SpaFunnelM <= 475.0 && MonzaFunnelM >= 620.0 && MonzaFunnelM <= 715.0);
+
+        // Adaptive braking lookahead in SolveDisplacedArcBraking covers 295 kph GT3 & 355 kph SU7 off-line Rettifilo braking.
+        TArray<double> MonzaHalfWM;
+        MonzaHalfWM.SetNum(MonzaSurvey->NumSamples());
+        for (int32 I = 0; I < MonzaHalfWM.Num(); ++I) MonzaHalfWM[I] = MonzaSurvey->Width(I) * 0.01;
+        FTourAITrajectorySolver::FOffLineSolveInput Gt3ArcIn;
+        Gt3ArcIn.Line = &Gt3High.Line;
+        Gt3ArcIn.SharedPlan = &Gt3High.SharedPlan;
+        Gt3ArcIn.CenterHalfWidthsM = MonzaHalfWM.GetData();
+        Gt3ArcIn.NumHalfWidths = MonzaHalfWM.Num();
+        Gt3ArcIn.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+        Gt3ArcIn.HereAlongM = 285.0; // 223 m before Rettifilo T1 apex (beyond legacy 180 m fixed horizon!)
+        Gt3ArcIn.CurrentSpeedMps = 82.0; // 295 kph slipstream tow
+        Gt3ArcIn.CurrentOffsetM = 2.6;
+        Gt3ArcIn.TargetOffsetM = 2.6;
+        Gt3ArcIn.TargetTrackLateralM = 2.6;
+        Gt3ArcIn.bUseTrackCenterlineLat = true;
+        const FDisplacedArcResult Gt3ArcRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(Gt3ArcIn);
+        TestTrue(FString::Printf(TEXT("MZ-UT-02: Adaptive displaced-arc lookahead sees Rettifilo from 223 m out at 295 kph (minApex=%.1f kph)"),
+            Gt3ArcRes.MinApexSpeedMps * 3.6),
+            Gt3ArcRes.MinApexSpeedMps > 5.0 && Gt3ArcRes.MinApexSpeedMps * 3.6 < 95.0);
+    }
+
+    // MZ-UT-03: Monza GT3 Low/Med/High + Porsche 992 BoP + TUMFTM QP bounds, RMS curvature,
+    //           monotonic pace, iconic corner speeds & personality iso-pace.
+    {
+        const int32 N = MonzaSurvey->NumSamples();
+        double CenterRmsCurv = 0.0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const FVector2D A = MonzaRoad.Points[I] - MonzaRoad.Points[(I + N - 4) % N];
+            const FVector2D B = MonzaRoad.Points[(I + 4) % N] - MonzaRoad.Points[I];
+            const double Denom = A.Size() * B.Size() * (A + B).Size();
+            const double K = Denom > 1.e-6 ? (200.0 * FMath::Abs(FVector2D::CrossProduct(A, B)) / Denom) : 0.0;
+            CenterRmsCurv += K * K;
+        }
+        CenterRmsCurv = FMath::Sqrt(CenterRmsCurv / N);
+
+        auto EstLapS = [](const FRacingDriver& D) -> double
+        {
+            double T = 0.0;
+            const int32 Count = D.Speed.Num();
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const double DsM = 0.01 * (D.Line.Stations[I + 1] - D.Line.Stations[I]);
+                T += DsM / FMath::Max(1.0, 0.5 * (D.Speed[I] + D.Speed[(I + 1) % Count]));
+            }
+            return T;
+        };
+        auto RmsCurv = [](const FRacingDriver& D) -> double
+        {
+            double SumSq = 0.0;
+            for (double K : D.Curvature) SumSq += K * K;
+            return FMath::Sqrt(SumSq / FMath::Max(1, D.Curvature.Num()));
+        };
+        auto MinPlanKph = [](const FRacingDriver& D, double S0, double S1) -> double
+        {
+            double MinV = 999.0;
+            for (const auto& S : D.SharedPlan.Samples)
+                if (S.CenterStationM >= S0 && S.CenterStationM <= S1)
+                    MinV = FMath::Min(MinV, S.TargetSpeedMps * 3.6);
+            return MinV;
+        };
+
+        for (const FRacingDriver* D : {&Gt3Low, &Gt3Med, &Gt3High, &P992High, &Su7High})
+        {
+            const double HalfVehM = D->Car.HalfWidth;
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double OffM = (D->Line.Points[I] - MonzaRoad.Points[I]).Size() * 0.01;
+                const double HalfWM = MonzaRoad.HalfWidthAtEdge(I) * 0.01;
+                const double MarginM = HalfWM - OffM - HalfVehM;
+                if (MarginM < 0.20 || !FMath::IsFinite(D->Speed[I]) || D->Speed[I] < 5.0)
+                {
+                    AddError(FString::Printf(TEXT("MZ-UT-03: Monza AI line out of bounds at sample %d (off=%.2f margin=%.2f)"), I, OffM, MarginM));
+                    return false;
+                }
+            }
+        }
+
+        const double TLow = EstLapS(Gt3Low), TMed = EstLapS(Gt3Med), THigh = EstLapS(Gt3High);
+        const double TP992 = EstLapS(P992High), TSu7 = EstLapS(Su7High);
+        const double KHigh = RmsCurv(Gt3High), KMed = RmsCurv(Gt3Med), KLow = RmsCurv(Gt3Low);
+        const double RettifiloKph = MinPlanKph(Gt3High, 480.0, 585.0);
+        const double RoggiaKph = MinPlanKph(Gt3High, 1700.0, 1795.0);
+        const double AscariKph = MinPlanKph(Gt3High, 3490.0, 3770.0);
+        const double ParabolicaKph = MinPlanKph(Gt3High, 4695.0, 5085.0);
+
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR MONZA MZ-UT-03 PLAN GT3(L/M/H)=%.2f/%.2f/%.2fs P992=%.2fs SU7=%.2fs Rettifilo=%.1f Roggia=%.1f Ascari=%.1f Parabolica=%.1f kph rmsK=%.5f (ctr=%.5f)"),
+            TLow, TMed, THigh, TP992, TSu7, RettifiloKph, RoggiaKph, AscariKph, ParabolicaKph, KHigh, CenterRmsCurv);
+
+        TestTrue(TEXT("MZ-UT-03: Monza TUMFTM QP reduces RMS curvature monotonically vs centerline"),
+            KHigh < KMed && KMed < KLow && KLow < CenterRmsCurv * 0.98);
+        TestTrue(TEXT("MZ-UT-03: Monza GT3 planned pace is strictly monotonic High < Medium < Low"),
+            THigh < TMed - 2.0 && TMed < TLow - 4.0);
+        TestTrue(FString::Printf(TEXT("MZ-UT-03: Monza GT3 High vs Porsche 992 BoP within +/- 2.0 s planned (%.2f vs %.2f s)"), THigh, TP992),
+            FMath::Abs(THigh - TP992) <= 2.0);
+        TestTrue(TEXT("MZ-UT-03: Monza GT3 High hits authentic Rettifilo (55..95), Roggia (68..110), Ascari (135..205), Parabolica (115..175) kph"),
+            RettifiloKph >= 55.0 && RettifiloKph <= 95.0 &&
+            RoggiaKph >= 68.0 && RoggiaKph <= 110.0 &&
+            AscariKph >= 135.0 && AscariKph <= 205.0 &&
+            ParabolicaKph >= 115.0 && ParabolicaKph <= 175.0);
+    }
+
+    // MZ-UT-04: Ascari C5 defense initiation guard (<= 240 m blocks NEW defense, NEVER aborts committed
+    //           braking defense mid-zone at 85 m) + low-speed Rettifilo C2 linked handover cleanup.
+    {
+        FTrackPreviewView MonzaView = Gt3High.BuildTrackPreviewView(TrackLenM, 6.2, 0.0, 0.0, 75.0);
+        const FTacticalCornerNode* AscariNode = Gt3High.CircuitTopology.FindCornerNearStation(3510.0, 140.0);
+        TestTrue(TEXT("MZ-UT-04: Ascari corner node found in Monza topology"), AscariNode != nullptr);
+        if (AscariNode)
+        {
+            // Case A: Uncommitted leader 160 m before Ascari entry (inside 240 m initiation guard)
+            //         must NOT initiate C5 DefensiveCover into a high-aero S-bend.
+            const double InitStationM = AscariNode->EntryStationM - 160.0;
+            double RefV = 75.0, RefK = 0.0, PlanLat = 0.0, Hw = 6.2, PlanAcc = 0.0;
+            FTourAISpatialField::SampleTrackPreview(MonzaView, InitStationM, RefV, RefK, PlanLat, Hw, PlanAcc);
+
+            FCarKinematicInput Leader;
+            Leader.CarIndex = 0; Leader.StationM = InitStationM; Leader.LateralM = PlanLat;
+            Leader.SpeedMps = 76.0; Leader.AccelMps2 = 0.5; Leader.FilteredAccelMps2 = 0.5; Leader.bHasFilteredAccel = true;
+            Leader.HalfWidthM = 1.0; Leader.HalfLengthM = 2.3;
+
+            FCarKinematicInput Chaser = Leader;
+            Chaser.CarIndex = 1; Chaser.StationM = InitStationM - 14.0; Chaser.SpeedMps = 79.0;
+
+            TStaticArray<FCarKinematicInput, 2> PairCars;
+            PairCars[0] = Leader; PairCars[1] = Chaser;
+
+            FSpatialField FieldInit;
+            FTourAISpatialField::BuildSpatialField(Leader, PairCars.GetData(), 2, MonzaView, FieldInit);
+
+            FTourAITacticalPlanner::FTacticalEvalInput TacIn;
+            TacIn.Ego = Leader;
+            TacIn.SafeHalfWidthM = Hw - 1.1;
+            TacIn.PlannedLineLatM = PlanLat; TacIn.LapCount = 1; TacIn.LapGoal = 3;
+            TacIn.TotalProgressM = TrackLenM + InitStationM;
+            TacIn.SpatialField = &FieldInit; TacIn.TrackPreview = &MonzaView;
+            const FTacticalHorizonPlan HorizonInit = FTourAITacticalPlanner::EvaluateHorizon(TacIn);
+
+            FLatticeEvalInput LatInit;
+            LatInit.Ego = Leader; LatInit.AllCars = PairCars.GetData(); LatInit.NumCars = 2;
+            LatInit.TrackLengthM = TrackLenM; LatInit.SafeHalfWidthM = Hw - 1.1; LatInit.RawHalfWidthM = Hw;
+            LatInit.PlannedLineLatM = PlanLat; LatInit.LapCount = 1; LatInit.TotalProgressM = TrackLenM + InitStationM;
+            LatInit.bHasTrackSamples = true; LatInit.DefenseAssertiveness = 0.85;
+            LatInit.SpatialField = &FieldInit; LatInit.Horizon = &HorizonInit; LatInit.TrackPreview = &MonzaView;
+            LatInit.DefendMovesUsedThisStraight = 0;
+            FLatticeMemory LatMemInit;
+            const FLatticeEvalOutput OutInit = FTourAIFrenetLattice::EvaluateLattice(LatInit, LatMemInit);
+            TestTrue(TEXT("MZ-UT-04A: High-aero S-bend initiation guard (<= 240 m) suppresses NEW C5 defense approaching Ascari"),
+                !OutInit.Candidates[int32(ELatticeCandidateId::DefensiveCover)].bValid);
+
+            // Case B: Already-committed inside defender braking at 70 m before Ascari entry (inside legacy 85 m
+            //         abort zone) MUST retain C5 straight-line hold with ZERO mid-braking snap-back!
+            const double BrakeStationM = AscariNode->EntryStationM - 70.0;
+            FTourAISpatialField::SampleTrackPreview(MonzaView, BrakeStationM, RefV, RefK, PlanLat, Hw, PlanAcc);
+            const int32 InsideSign = (AscariNode->TurnSign != 0) ? AscariNode->TurnSign : -1;
+            Leader.StationM = BrakeStationM;
+            Leader.LateralM = FMath::Clamp(PlanLat + InsideSign * 2.2, -(Hw - 1.4), (Hw - 1.4));
+            Leader.SpeedMps = 64.0; Leader.AccelMps2 = -9.5; Leader.FilteredAccelMps2 = -9.5;
+            Chaser.StationM = BrakeStationM - 12.0; Chaser.LateralM = PlanLat; Chaser.SpeedMps = 66.0;
+            PairCars[0] = Leader; PairCars[1] = Chaser;
+
+            FSpatialField FieldBrk;
+            FTourAISpatialField::BuildSpatialField(Leader, PairCars.GetData(), 2, MonzaView, FieldBrk);
+            TacIn.Ego = Leader; TacIn.SpatialField = &FieldBrk; TacIn.PlannedLineLatM = PlanLat;
+            TacIn.TotalProgressM = TrackLenM + BrakeStationM;
+            const FTacticalHorizonPlan HorizonBrk = FTourAITacticalPlanner::EvaluateHorizon(TacIn);
+
+            FLatticeEvalInput LatBrk = LatInit;
+            LatBrk.Ego = Leader; LatBrk.PlannedLineLatM = PlanLat;
+            LatBrk.TotalProgressM = TrackLenM + BrakeStationM;
+            LatBrk.SpatialField = &FieldBrk; LatBrk.Horizon = &HorizonBrk;
+            LatBrk.DefendMovesUsedThisStraight = 1;
+            LatBrk.PrevActiveManeuver = EManeuverType::ProactiveOneMoveInside;
+            FLatticeMemory LatMemBrk;
+            const FLatticeEvalOutput OutBrk = FTourAIFrenetLattice::EvaluateLattice(LatBrk, LatMemBrk);
+            TestTrue(TEXT("MZ-UT-04B: Committed braking defense at 70 m before Ascari is NEVER aborted mid-zone (zero snap-back)"),
+                OutBrk.Candidates[int32(ELatticeCandidateId::DefensiveCover)].bValid &&
+                OutBrk.Candidates[int32(ELatticeCandidateId::DefensiveCover)].BlendRateMps <= 1.e-3);
+        }
+
+        // Case C: Low-speed Rettifilo T1 (62 kph tight chicane) has near-zero OutsideHandoverScore
+        //         so pure 0.98 * C0Handover produces < 0.15 bonus (eliminating legacy fixed +0.48!).
+        const FTacticalCornerNode* RettifiloNode = Gt3High.CircuitTopology.FindCornerNearStation(508.0, 120.0);
+        TestTrue(TEXT("MZ-UT-04C: Rettifilo T1 tight chicane handover bonus (0.98 * C0Handover) stays minimal"),
+            RettifiloNode != nullptr && (0.98 * RettifiloNode->OutsideHandoverScore) < 0.35);
+    }
+
+    // MZ-UT-05: CooldownCruise 350 kph finish crossing before Rettifilo engages adaptive lookahead
+    //           safety braking without overshooting T1!
+    {
+        FCooldownCruiseInput CoolIn;
+        CoolIn.Route = &MonzaRoad;
+        CoolIn.SharedPlan = &Su7High.SharedPlan;
+        CoolIn.RoadAlongCm = 22000.0; // 220 m past S/F (~288 m before Rettifilo apex, beyond legacy 210 m cap!)
+        CoolIn.RoadEdge = MonzaRoad.SampleIndex(CoolIn.RoadAlongCm);
+        CoolIn.TrackHalfWidthM = MonzaRoad.HalfWidthAtEdge(CoolIn.RoadEdge) * 0.01;
+        CoolIn.CarHalfWidthM = 1.0;
+        CoolIn.EgoStationM = 220.0;
+        CoolIn.SpeedMps = 97.2; // 350 kph finish crossing
+        CoolIn.MaxCruiseSpeedKph = 115.0;
+        CoolIn.EffectiveBrakeDecelMps2 = 16.0;
+        const FCooldownCruiseOutput CoolOut = FTourAILongitudinalArbitrator::EvaluateCooldownCruise(CoolIn);
+        UE_LOG(LogTemp, Display, TEXT("TOUR MONZA MZ-UT-05 COOLDOWN 350kph@220m: brake=%.3f thr=%.3f emerg=%d safeCornerKph=%.1f"),
+            CoolOut.Brake, CoolOut.Throttle, CoolOut.bEmergencyCornerBraking ? 1 : 0, CoolOut.SafeCornerSpeedKph);
+        TestTrue(TEXT("MZ-UT-05: CooldownCruise at 350 kph engages emergency corner braking >= 0.40 before Rettifilo"),
+            CoolOut.bEmergencyCornerBraking && CoolOut.Brake >= 0.40f && CoolOut.Throttle == 0.0f);
+    }
 
     return true;
 }

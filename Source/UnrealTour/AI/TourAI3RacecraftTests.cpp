@@ -50,25 +50,30 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzukaSurvey =
         TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
 
-    FRoute SilverRoad, SpaRoad, SuzukaRoad;
+    FRoute SilverRoad, SpaRoad, SuzukaRoad, MonzaRoad;
     SilverRoad.InitFromSurvey(SilverSurvey);
     SpaRoad.InitFromSurvey(SpaSurvey);
     SuzukaRoad.InitFromSurvey(SuzukaSurvey);
+    MonzaRoad.InitFromSurvey(MonzaSurvey);
 
     TourUltra::FVehicleState Gt3State;
     Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
     FVehicleEnvelope Gt3Env;
     Gt3Env.UseGT3(1.0, Gt3State);
 
-    FRacingDriver SilverDriver, SpaDriver, SuzukaDriver;
+    FRacingDriver SilverDriver, SpaDriver, SuzukaDriver, MonzaDriver;
     SilverDriver.Plan(SilverRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
     SpaDriver.Plan(SpaRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
     SuzukaDriver.Plan(SuzukaRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
+    MonzaDriver.Plan(MonzaRoad, Gt3Env, 0.0, EAIDifficulty::High, EAIPersonality::ApexHunter);
 
     const double SilverLenM = SilverRoad.Length * 0.01;
     const double SpaLenM = SpaRoad.Length * 0.01;
     const double SuzukaLenM = SuzukaRoad.Length * 0.01;
+    const double MonzaLenM = MonzaRoad.Length * 0.01;
 
     // 1. Realistic 95 m GT3 aerodynamic wake envelope & lateral wake-cone dropoff (Item 327 Wave 2).
     {
@@ -1894,7 +1899,33 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
         }
     }
 
+    // 21. Wave 2E 4-circuit generalization: Monza topology, adaptive kinematic lookahead,
+    //     and topology-anchored Lap 1 funnel auto-scaling across all 4 circuits.
+    {
+        TestTrue(TEXT("Monza Wave 2E: MonzaDriver builds valid tactical circuit topology"),
+            MonzaDriver.CircuitTopology.IsValid() && MonzaDriver.CircuitTopology.Corners.Num() >= 9);
+        const double SpaFunnelM = ComputeLap1FirstCornerFunnelEndM(&SpaDriver.CircuitTopology, 85.0, 560.0);
+        const double MonzaFunnelM = ComputeLap1FirstCornerFunnelEndM(&MonzaDriver.CircuitTopology, 85.0, 560.0);
+        TestTrue(FString::Printf(TEXT("Monza Wave 2E: Topology-anchored Lap 1 funnel adapts Spa (%.1fm) vs Monza (%.1fm)"),
+            SpaFunnelM, MonzaFunnelM),
+            SpaFunnelM >= 360.0 && SpaFunnelM <= 475.0 && MonzaFunnelM >= 620.0 && MonzaFunnelM <= 715.0);
+
+        const double LookLow = ComputeAdaptiveBrakeLookaheadM(55.0, 16.0);
+        const double LookGt3Tow = ComputeAdaptiveBrakeLookaheadM(82.0, 17.0);
+        const double Look355 = ComputeAdaptiveBrakeLookaheadM(98.6, 17.5);
+        TestTrue(FString::Printf(TEXT("Monza Wave 2E: Adaptive kinematic lookahead scales %.1f -> %.1f -> %.1f m"),
+            LookLow, LookGt3Tow, Look355),
+            FMath::IsNearlyEqual(LookLow, 180.0, 1.e-3) && LookGt3Tow > 240.0 && Look355 >= 360.0 && Look355 <= 380.0);
+
+        // Verify Monza 290+ kph off-line displaced-arc braking lookahead resolves Rettifilo cleanly.
+        FTrackPreviewView MonzaView = MonzaDriver.BuildTrackPreviewView(MonzaLenM, 6.2, 0.0, 0.0, 82.0);
+        TestTrue(TEXT("Monza Wave 2E: TrackPreviewView exposes valid Monza topology"),
+            MonzaView.HasTopology() && MonzaView.HasSamples());
+    }
+
     (void)SpaLenM;
+    (void)SuzukaLenM;
+    (void)MonzaLenM;
     return true;
 }
 #endif

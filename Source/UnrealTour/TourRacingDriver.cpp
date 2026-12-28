@@ -87,7 +87,7 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
 // Version 40u: AI 4.3 Wave 2 wet grip deduplication (Compound.WetMu) + physical standing-water hydroplaning speed profile pass.
-constexpr uint32 AiPlanCacheBuilderVer = 40u;
+constexpr uint32 AiPlanCacheBuilderVer = 41u;
 
 // AI 4.3 Wave 2 (P1-07): Physical high-speed standing-water hydroplaning attenuation pass for SolveSpeedProfile.
 // Matches UltraDrive.cpp:411 eta_hydro(v) exactly (strictly no-op when Wetness <= 0.35 on dry asphalt!).

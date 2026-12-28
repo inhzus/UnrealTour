@@ -176,10 +176,10 @@ namespace TourAI
         // [Physical] Progressive return-to-asphalt escalation when cutting deeply past inside kerb (Item 350 AI 4.2 Wave 1):
         // Strictly 0.0 across the full 0..0.85 m legal inside apex kerb (zero false outward yanks on Maggotts,
         // Degner 2, The Loop, Stavelot), escalating smoothly across [0.85 m, 1.45 m] past the inside white line!
-        inline constexpr double InsideCornerCbfEscalateStartM      = 0.72;   // m past inside white line (past kerb) starting escalation (Item 352 Pass 3)
-        inline constexpr double InsideCornerCbfEscalateFullM       = 1.18;   // m past inside white line reaching full return pull
-        inline constexpr double InsideCornerCbfEscalateMaxPullM    = 1.65;   // m: max return-to-asphalt pull on deep inside cuts
-        inline constexpr double InsideCornerCbfEscalateMaxFfFade   = 0.55;   // dimensionless: max FF fade on deep inside cuts
+        inline constexpr double InsideCornerCbfEscalateStartM      = 0.62;   // m past inside white line starting escalation
+        inline constexpr double InsideCornerCbfEscalateFullM       = 1.05;   // m past inside white line reaching full return pull
+        inline constexpr double InsideCornerCbfEscalateMaxPullM    = 2.35;   // m: max return-to-asphalt pull on deep inside cuts
+        inline constexpr double InsideCornerCbfEscalateMaxFfFade   = 0.72;   // dimensionless: max FF fade on deep inside cuts
 
         // [Physical] m/s^3 reference lateral jerk normalization for dimensionless C^2 smoothness cost
         // (calibrated to crisp 3.0 m / 1.55 s GT3 quintic lane change RMS jerk ~20 m/s^3).

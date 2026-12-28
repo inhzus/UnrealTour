@@ -476,10 +476,14 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         && (Input.RaceElapsedS >= 0.0) && (Input.TotalProgressM < 260.0)
         && (Input.RaceElapsedS < LaunchMaxTimeS || LaunchMetricM < LaunchBlendEndM)
         && (FMath::Abs(Input.GridLateralOffsetM) > 0.25);
+    const FTacticalCircuitGraph* ActiveTopo = (Input.TrackPreview && Input.TrackPreview->HasTopology())
+        ? Input.TrackPreview->Topology : nullptr;
+    const double Lap1FunnelEndM = ComputeLap1FirstCornerFunnelEndM(ActiveTopo, 85.0, 560.0);
+    const double Lap1HairpinExitEndM = ComputeLap1FirstCornerFunnelEndM(ActiveTopo, 85.0, Lap1HairpinExitMaxProgressM);
     const bool bLap1ZipperFunnel = (Input.LapCount == 0)
-        && (Input.TotalProgressM < 560.0)
+        && (Input.TotalProgressM < Lap1FunnelEndM)
         && (FMath::Abs(Input.GridLateralOffsetM) > 0.25)
-        && ((Ego.StationM < 560.0) || (Ego.StationM > TrackLenM * 0.85));
+        && ((Ego.StationM < Lap1FunnelEndM) || (Ego.StationM > TrackLenM * 0.85));
 
     // Free-air exact fast path: preserves 0.000 s/lap clean solo pace & deterministic zero-offset invariance!
     if (!bInLaunchCorridor && Field.NumNeighbors == 0
@@ -564,7 +568,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     {
         FrenetDetail::FHorizonRoadNode& RN = RoadNodes[K];
         RN.TimeS = HorizonTimesS[K];
-        const double VPred = FMath::Clamp(Ego.SpeedMps + EstAccel * FMath::Min(RN.TimeS, 1.0) * 0.45, 8.0, 90.0);
+        const double VPred = FMath::Clamp(Ego.SpeedMps + EstAccel * FMath::Min(RN.TimeS, 1.0) * 0.45, 8.0, 115.0);
         RN.DsM = FMath::Max(1.0, 0.5 * (Ego.SpeedMps + VPred) * RN.TimeS);
         RN.StationM = WrapStationPositiveM(Ego.StationM + RN.DsM, TrackLenM);
         RN.PredStepIdx = FMath::Clamp(FMath::RoundToInt(RN.TimeS / PredStepDtS) - 1, 0, PredHorizonSteps - 1);
@@ -867,7 +871,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             //   Suzuka Hairpin, and Lap 2+ Rivage while keeping standing-start grid (< 180 m) & fast sweepers untouched!
             const bool bTightHairpinZone = (C0 && C0->MinApexSpeedMps <= Lap1TightHairpinMaxApexMps)
                 || (Input.TotalProgressM >= Lap1HairpinExitMinProgressM
-                    && Input.TotalProgressM < Lap1HairpinExitMaxProgressM
+                    && Input.TotalProgressM < Lap1HairpinExitEndM
                     && Ego.SpeedMps <= Lap1HairpinExitMaxSpeedMps
                     && (Horizon.bTightHairpinAhead || Input.NearCurvAbs >= Lap1HairpinExitMinCurvInvM));
             const bool bOnHairpinOutside = (AssignedSlot == ELaneSlot::Outside)
@@ -1286,7 +1290,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 const int32 SignO3 = (InsideSign != 0) ? OutsideSign : (bLeftOpen ? -1 : +1);
                 const double RawLatO3 = (SignO3 > 0) ? RightLaneLat : LeftLaneLat;
                 const double OutBound = FMath::Max(1.5, PassBound - 0.15);
-                const double HandoverBonus = Horizon.bOppositeSignLinkedHandover ? (0.48 + 0.50 * C0Handover) : 0.0;
+                const double HandoverBonus = Horizon.bOppositeSignLinkedHandover ? (0.98 * C0Handover) : 0.0;
                 const double DefCoverBonus = Horizon.bLeadDefendingInside ? 0.62 : 0.0;
                 const double BiasBonus = 0.42 * (-Input.InsideDiveBias) + 0.24 * FMath::Max(0.0, -LineStyleVU);
                 const double AlreadyOutBonus = ((Ego.LateralM - ClosestAhead->LateralM) * SignO3 > 0.50) ? 0.22 : 0.0;
@@ -1418,16 +1422,16 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const double DistToApexDef = C0 ? C0->DistToApexM : 190.0;
         const double DistToExitDef = C0 ? C0->DistToExitM : 220.0;
         const double DefBound = FMath::Max(1.5, SafeHalfW - 0.15);
-        // Wave 4C: High-aero S-bend C5 defense guard (Maggotts/Becketts, Pouhon, 130R, Suzuka Esses):
-        // Prevents leaders from pulling +4.5 m off-line defending inside 180-235 kph high-aero corners
-        // (MinApexSpeedMps >= 36 m/s = 130 kph), while preserving 100% of heavy braking-zone defenses!
+        // Wave 4C + Wave 2E: High-aero S-bend C5 defense initiation guard (Maggotts/Becketts, Pouhon, 130R, Ascari, Suzuka Esses):
+        // Prevents leaders from INITIATING inside defense (<= 240 m before entry) into 180-285+ kph high-aero corners
+        // (MinApexSpeedMps >= 36 m/s = 130 kph), while NEVER aborting an already-committed braking defense mid-zone!
         constexpr double DefenseHighAeroMinSpeedMps = 50.0; // m/s (180 kph)
         constexpr double DefenseHighAeroLatG        = 1.30; // g
-        constexpr double DefenseHighAeroDistM       = 85.0; // m before corner entry
+        constexpr double DefenseHighAeroInitDistM   = 240.0;// m before corner entry (initiation guard)
         constexpr double DefenseHighAeroMinApexMps  = 36.0; // m/s (130 kph; excludes braking zones <= 115 kph)
         const bool bHighAeroSBendDefenseGuard = Input.bHasTrackSamples
             && (Ego.SpeedMps >= DefenseHighAeroMinSpeedMps)
-            && C0 && (C0->DistToEntryM <= DefenseHighAeroDistM)
+            && C0 && (C0->DistToEntryM <= DefenseHighAeroInitDistM)
             && (C0->PeakAeroLatG >= DefenseHighAeroLatG)
             && (C0->MinApexSpeedMps >= DefenseHighAeroMinApexMps);
 
@@ -1435,26 +1439,36 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         // Instead of dropping C5 at DistToApex <= 28 m and snapping back across the track toward outside
         // PlannedLineLatM, blend C5 smoothly into an inside-apex cornering arc (BlendRate = 1.6 m/s)
         // from turn-in (DistToApex <= 32 m) through apex exit (DistToExit > 8 m), then unwind cleanly!
+        // On tight hairpins/chicanes (bIsHairpinOrChicane), reserve geometric pure-pursuit chord clearance
+        // inside CornerProtectBound so inside defense never chords across the inner kerb, and release
+        // cleanly at apex on opposite-sign linked chicanes so the car threads the second half cleanly!
+        const bool bTightChicaneDefense = C0 && C0->bIsHairpinOrChicane;
         const double CornerProtectBound = FMath::Max(1.5, SafeHalfW - 0.25);
+        const double TightInsideApexCapM = bTightChicaneDefense
+            ? FMath::Max(1.2, CornerProtectBound - 1.35)
+            : (CornerProtectBound - 0.25);
         const double RawInsideApexLat = InsideSign * FMath::Min(
-            CornerProtectBound - 0.25,
-            FMath::Max(DefenseInsideApexOffsetM, FMath::Abs(Ego.LateralM)));
+            TightInsideApexCapM,
+            FMath::Max(bTightChicaneDefense ? FMath::Min(DefenseInsideApexOffsetM, TightInsideApexCapM) : DefenseInsideApexOffsetM,
+                FMath::Abs(Ego.LateralM)));
         const double InsideApexLat = FMath::Clamp(RawInsideApexLat, -CornerProtectBound, CornerProtectBound);
         const bool bAlreadyOnInside = ((Ego.LateralM - Input.PlannedLineLatM) * InsideSign >= 0.85)
             || ((Ego.LateralM * InsideSign) >= 0.80)
             || (FMath::Abs(Ego.LateralM - InsideApexLat) < 1.35);
         const bool bHasCommittedDefense = (Input.DefendMovesUsedThisStraight >= 1)
             || (Input.PrevExitProtectTimerS > 0.0);
+        const bool bLinkedChicaneRelease = bTightChicaneDefense && Horizon.bOppositeSignLinkedHandover
+            && (DistToApexDef <= 22.0);
 
         // Smooth inside-apex turn-in & cornering arc for ANY committed inside defender (DistToApex <= 32 m -> DistToExit > 8 m).
         const bool bSmoothInsideApexBlend = !bRearQuarterThreat && !bBlockedAheadForDefend && !bLap1ZipperFunnel
-            && !bHighAeroSBendDefenseGuard
+            && !bLinkedChicaneRelease
             && C0 && bHasCommittedDefense && bAlreadyOnInside
             && (BestBehindGapM >= 3.5 && BestBehindGapM <= 28.0)
             && (DistToApexDef <= DefenseApexBlendStartDistM)
             && (DistToExitDef > DefenseApexReleaseExitDistM);
         const bool bCanD3 = !bRearQuarterThreat && !bBlockedAheadForDefend && !bLap1ZipperFunnel
-            && !bHighAeroSBendDefenseGuard
+            && !bLinkedChicaneRelease
             && BestBehindGapM >= 4.0 && BestBehindGapM < 20.0
             && C0 && (C0ExitScoreDef >= 0.42 || (C0BrakeEnergyDef >= 550.0 && Input.DefendMovesUsedThisStraight >= 1))
             && DistToEntryDef <= 75.0 && DistToExitDef > DefenseApexReleaseExitDistM
@@ -1464,7 +1478,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         // hold straight on the committed inside corridor (DeltaLat == 0.0 -> 100% FIA legal!),
         // handing off seamlessly into bSmoothInsideApexBlend at DistToApexDef <= 32 m with ZERO snap-back!
         const bool bHoldCommittedDefenseInBrake = bBrakingHardLock
-            && !bRearQuarterThreat && !bLap1ZipperFunnel && !bHighAeroSBendDefenseGuard
+            && !bRearQuarterThreat && !bLap1ZipperFunnel
             && (Input.DefendMovesUsedThisStraight >= 1)
             && ((Ego.LateralM - Input.PlannedLineLatM) * InsideSign >= 1.00)
             && (BestBehindGapM >= 3.5 && BestBehindGapM <= 28.0)
@@ -1561,7 +1575,11 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     {
                         // Full unmistakably visible inside defensive shift (2.5-4.0 m) crossing cleanly
                         // onto the inside half of the track while strictly leaving >= 1 car width outside!
-                        const double InsideAnchorLat = InsideSign * FMath::Max(0.8, DefBound - 0.30);
+                        // On tight hairpins/chicanes (bTightChicaneDefense), respect chord-safe InsideApexCapM
+                        // so straight-line inside defense never puts inner wheels across the chicane kerb.
+                        const double InsideAnchorCapM = bTightChicaneDefense
+                            ? TightInsideApexCapM : FMath::Max(0.8, DefBound - 0.30);
+                        const double InsideAnchorLat = InsideSign * InsideAnchorCapM;
                         const double AvailShiftM = FMath::Max(1.60, (InsideAnchorLat - Input.PlannedLineLatM) * InsideSign);
                         if (NumRearThreats >= 2 && BestBehindGapM <= 26.0)
                         {

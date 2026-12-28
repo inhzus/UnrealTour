@@ -71,11 +71,14 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         && (In.CbfThrottleScale >= 0.99)
         && (!In.EffectiveThermal.bValid || FMath::Max(In.EffectiveThermal.FrontMaxFlashC, In.EffectiveThermal.RearMaxFlashC) < 130.0);
 
-    // Committed late-braking onset shift (strictly on straight approach, fades to 0 by turn-in).
+    const double VPlanNominal = VPlan;
+    // Committed late-braking onset shift (strictly on straight approach, fades to 0 by turn-in
+    // AND fades smoothly when already carrying slipstream overspeed V > VPlan so kinetic energy is respected!).
     if (bAttackPushActive && AccelLocal < -1.2 && LocalCurv < 0.0045)
     {
+        const double OverspeedFade = 1.0 - SmoothStepRange(0.5, 2.5, V - VPlanNominal);
         const double LateBrakeW = (1.0 - SmoothStepRange(0.0020, 0.0045, LocalCurv))
-            * SmoothStepRange(1.2, 4.5, -AccelLocal);
+            * SmoothStepRange(1.2, 4.5, -AccelLocal) * OverspeedFade;
         const double LateShiftM = 5.5 * LateBrakeW;
         if (LateShiftM > 0.25)
         {
@@ -99,8 +102,10 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const int32 AheadNext = (AheadEdge + 1) % N;
     const double AheadFrac = (AheadAlongCm - Line.Stations[AheadEdge]) / FMath::Max(1.0, Line.Stations[AheadEdge + 1] - Line.Stations[AheadEdge]);
     const double VAhead = FMath::Lerp(Speed[AheadEdge], Speed[AheadNext], AheadFrac);
-    const double AccelAhead = (VAhead * VAhead - VPlan * VPlan) / (2.0 * AnticipationM);
-    double AccelPlan = (VAhead < VPlan) ? FMath::Min(AccelLocal, AccelAhead) : AccelLocal;
+    // Use unshifted VPlanNominal for finite-difference AccelAhead so the +4.8% late-brake VPlan boost
+    // never injects a phantom -90 m/s^2 acceleration spike when AnticipationM shrinks to 1.2 m at low speed!
+    const double AccelAhead = (VAhead * VAhead - VPlanNominal * VPlanNominal) / (2.0 * AnticipationM);
+    double AccelPlan = FMath::Clamp((VAhead < VPlanNominal) ? FMath::Min(AccelLocal, AccelAhead) : AccelLocal, -25.0, 20.0);
 
     const double VPlanRaw = VPlan;
     if ((LiveDraft > 0.05 || bAttackPushActive) && AccelPlan >= -0.25 && LocalCurv < 0.0025 && VAhead >= VPlan - 0.35)
@@ -204,9 +209,17 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
 
     if (ActiveRacecraft.bActive && !bCommittedOutOfWake && bApproachCurvOk && (bSlipstreamOverspeedNow || bDirtyAirCornerLookNow))
     {
-        for (int32 StepIdx = 1; StepIdx <= BrakeLookaheadSteps; ++StepIdx)
+        const double HydroNowScale = HydroplaningCal::ComputeGripScale(V, Car.Wetness);
+        const double EffBrkDecelNow = FMath::Max(5.0,
+            (Car.BrakeCapacityN(FMath::Max(15.0, V)) / FMath::Max(100.0, Car.Mass))
+            * Profile.BrakeUse * BrakeMarginScale * DirtyAirDownforceScale * HydroNowScale);
+        const double AdaptiveLookHorizonM = ComputeAdaptiveBrakeLookaheadM(V, EffBrkDecelNow);
+        constexpr int32 AdaptiveLookSteps = MaxDisplacedArcSamples - 1;
+        const double AdaptiveLookStepM = AdaptiveLookHorizonM / double(AdaptiveLookSteps);
+
+        for (int32 StepIdx = 1; StepIdx <= AdaptiveLookSteps; ++StepIdx)
         {
-            const double LookD = double(StepIdx) * BrakeLookaheadStepM;
+            const double LookD = double(StepIdx) * AdaptiveLookStepM;
             const double FutAlongCm = FMath::Fmod(In.Here.Along + LookD * 100.0, Line.Length);
             const int32 FutEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, FutAlongCm) - 1, 0, N - 1);
             const int32 FutNext = (FutEdge + 1) % N;
@@ -799,7 +812,11 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
         const double LocalPlanV = SamplePlanSpeedAtM(BaseStationM) * CooldownCornerSafetyScale;
         SafeCornerSpeedMps = FMath::Min(SafeCornerSpeedMps, LocalPlanV);
 
-        for (double LookM = CooldownLookaheadStepM; LookM <= CooldownLookaheadHorizonM; LookM += CooldownLookaheadStepM)
+        const double CooldownAdaptiveHorizonM = FMath::Clamp(
+            ComputeAdaptiveBrakeLookaheadM(V, FMath::Max(5.0, In.EffectiveBrakeDecelMps2 * CooldownEmergencyBrakeCap)),
+            CooldownLookaheadHorizonM,
+            AdaptiveBrakeLookaheadMaxM);
+        for (double LookM = CooldownLookaheadStepM; LookM <= CooldownAdaptiveHorizonM; LookM += CooldownLookaheadStepM)
         {
             const double RawFutCornerV = SamplePlanSpeedAtM(BaseStationM + LookM) * CooldownCornerSafetyScale;
             const double FutCruiseV = FMath::Min(MaxCruiseMps, RawFutCornerV);

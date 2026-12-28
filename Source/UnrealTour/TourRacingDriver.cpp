@@ -87,8 +87,8 @@ namespace RearFlashStabilityCal
     inline constexpr double FlashOnsetC = 132.0;
     // [Physical] deg C: flash temperature where steering-rate damping reaches full authority.
     inline constexpr double SteerDampFullC = 155.0;
-    // [Physical] 1/deg C: throttle demand reduction slope above 132 C (reaches 0.35 floor near 168.1 C).
-    inline constexpr double ThrottleSlopePerC = 0.018;
+    // [Physical] 1/deg C: throttle demand reduction slope above 132 C (reaches 0.35 floor near 161.5 C; Item 352 polish).
+    inline constexpr double ThrottleSlopePerC = 0.022;
     // [Dimensionless] lower floor on rear-flash throttle scale (prevents abrupt lift-off oversteer).
     inline constexpr double ThrottleMinScale = 0.35;
     // [Physical] rad (~4.3 deg): rear slip angle threshold engaging closed-loop flash thermal clamp.
@@ -100,12 +100,12 @@ namespace RearFlashStabilityCal
     // [Dimensionless] lower floor on steering-rate damping scale so countersteer catches smoothly without sawing.
     inline constexpr double SteerRateMinScale = 0.40;
     // [Physical] 1/deg C: mild cornering goal-speed trim strictly above 132 C preventing hot-rear outer-edge washouts.
-    inline constexpr double HotRearCornerGoalSlopePerC = 0.0014;
-    // [Physical] deg C: severe rear-flash threshold (142 C) adding progressive linked-corner thermal margin (Wave 4C).
+    inline constexpr double HotRearCornerGoalSlopePerC = 0.0018;
+    // [Physical] deg C: severe rear-flash threshold (142 C) adding progressive linked-corner thermal margin (Wave 4C + Item 352 polish).
     inline constexpr double SevereFlashOnsetC = 142.0;
-    inline constexpr double SevereFlashCornerSlopePerC = 0.0032;
-    // [Dimensionless] lower floor on hot-rear cornering goal-speed scale (matches ~-15% MF6.2 rear grip loss at 170+ C).
-    inline constexpr double HotRearCornerGoalMinScale = 0.84;
+    inline constexpr double SevereFlashCornerSlopePerC = 0.0042;
+    // [Dimensionless] lower floor on hot-rear cornering goal-speed scale (matches ~-20% MF6.2 rear grip loss at 180+ C).
+    inline constexpr double HotRearCornerGoalMinScale = 0.80;
 }
 
 // Named SI calibration constants for universal post-peak high-speed rear-slip yaw-damping margin
@@ -138,8 +138,8 @@ namespace HighSpeedYawGuardCal
     // inversely for high-power non-GT3 AWD road cars (e.g. 1,548 PS / 482 W/kg SU7 Ultra) during active
     // HighSpeedYawGuardW > 0.25 so Chapel pack exits catch smoothly without 960 PS rear wheelspin (Item 351 Wave 2).
     inline constexpr double RefRoadPowerToWeightWPerKg = 240.0; // W/kg
-    inline constexpr double PowerNormEngageGuardW      = 0.25;  // dimensionless: onset HighSpeedYawGuardW
-    inline constexpr double PowerNormFullGuardW        = 0.55;  // dimensionless: full power-normalized floor
+    inline constexpr double PowerNormEngageGuardW      = 0.18;  // dimensionless: earlier onset catching SU7 L2 Chapel +1 mm (Item 352 polish)
+    inline constexpr double PowerNormFullGuardW        = 0.45;  // dimensionless: full power-normalized floor
     inline constexpr double PowerNormMinRatio          = 0.35;  // dimensionless: lower clamp on Ref/Car ratio
     inline constexpr double PowerNormMinThrottleFloor  = 0.28;  // dimensionless: stabilizing AWD maintenance floor
 }
@@ -194,8 +194,8 @@ namespace OffLineCapSlewCal
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-// Version 36u: AI 4.1 Wave 3 grip-safe Pro GT3 DNA pace spread ([-0.16%, +0.56%], Lat<=0.948, Brk<=0.954, BetaAmp>=0.85).
-constexpr uint32 AiPlanCacheBuilderVer = 36u;
+// Version 38u: AI 4.2 Wave 3 wider V/U line family (+-0.88 m, 7.2/6.0 m shift, 38 m C^2 smooth) & [-0.22%, +0.58%] Pro pace spread.
+constexpr uint32 AiPlanCacheBuilderVer = 38u;
 
 struct FCachedDriverPlanData
 {
@@ -2821,7 +2821,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         ActiveRacecraft.Thermal.bValid ? ActiveRacecraft.Thermal : LiveThermal;
     const double ThermalGripScale = EffectiveThermal.bValid
         ? FMath::Clamp(0.5 * (EffectiveThermal.FrontGripScale + EffectiveThermal.RearGripScale), 0.76, 1.04) : 1.0;
-    const double ThermalPaceScale = FMath::Clamp(ActiveRacecraft.ThermalPaceScale, 0.94, 1.0);
+    const double ThermalPaceScale = FMath::Clamp(ActiveRacecraft.ThermalPaceScale, 0.94, 1.005);
     const double ThermalConservatism = FMath::Clamp(ActiveRacecraft.ThermalGripConservatism, 0.91, 1.0);
     const double FrontRearBalanceShift = EffectiveThermal.bValid
         ? FMath::Clamp(EffectiveThermal.RearGripScale - EffectiveThermal.FrontGripScale, -0.10, 0.10) : 0.0;
@@ -3182,6 +3182,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.TargetTrackLateralM = bCommandingOffLineCorridor ? CurrentTrackLateralM : 0.0;
         SolveIn.bUseTrackCenterlineLat = bCommandingOffLineCorridor;
         SolveIn.bSideBySide = ActiveRacecraft.bSideBySide;
+        SolveIn.bActiveInsideDefense = ActiveRacecraft.bActive && ActiveRacecraft.bActiveInsideDefense;
         SolveIn.BlendRateMps = LateralOffsetBlendRateMps;
         SolveIn.DirtyAirDownforceScale = DirtyAirDownforceScale;
         SolveIn.Thermal = EffectiveThermal;

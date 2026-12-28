@@ -130,8 +130,29 @@ namespace TrajectorySolverDetail
         inline constexpr double SideBySideLinkedWarmFlashFullC = 128.0;  // deg C: full 2-wide S-bend conservation
         inline constexpr double SideBySideLinkedLatUseTrim     = 0.045;  // dimensionless: -4.5% lateral grip (~-2.3% speed)
         inline constexpr double RearFlashConservationOnsetC    = 145.0;  // deg C: hot rear-flash conservation onset
-        inline constexpr double RearFlashConservationSlopePerC = 0.0018; // 1/deg C: proportional grip margin above 145 C
-        inline constexpr double RearFlashConservationMaxTrim   = 0.10;   // dimensionless: max thermal grip conservation
+        inline constexpr double RearFlashConservationSlopePerC = 0.0024; // 1/deg C: proportional grip margin above 145 C (Item 352 Wave 3 polish)
+        inline constexpr double RearFlashConservationMaxTrim   = 0.13;   // dimensionless: max thermal grip conservation
+        // [Physical] Centerline inside-corridor & active C5 inside-defense geometric tightening (Item 352 AI 4.2 Wave 3):
+        // Normal centerline corridors retain 0.65 scale so wide entry swings never stall 2-wide columns;
+        // active C5 inside defense within 60 m of apex on braking corners (|K| > 0.008, post-launch)
+        // restores physical 0.88 geometric tightening, imposing an authentic 4-7 kph apex/exit penalty!
+        inline constexpr double CenterlineInsideMaxAnalyticOffsetM = 2.50; // m: nominal inside-corridor analytic offset cap
+        inline constexpr double CenterlineInsideAnalyticScale      = 0.65; // dimensionless: nominal non-defending scale
+        inline constexpr double DefenseInsideMaxAnalyticOffsetM    = 3.80; // m: active C5 inside-defense analytic offset cap
+        inline constexpr double DefenseInsideAnalyticScale         = 0.88; // dimensionless: physical C5 inside-defense tightening
+        inline constexpr double DefenseInsideMinCurvInvM           = 0.0080;// 1/m (R <= 125 m): braking-corner curvature onset
+        inline constexpr double DefenseInsideMaxApexDistM          = 60.0; // m: within 60 m of apex
+        inline constexpr double MinCenterlineHairpinRadiusM        = 12.5; // m: lower clamp preventing inside-column stall
+        // [Physical] V-vs-U cornering line-family phase & lateral shaping bounds (Item 352 AI 4.2 Wave 3):
+        // Widened within strict legal FineLeftBound/FineRightBound white-line asphalt limits to create
+        // authentic 4-9 kph entry/apex/exit phase speed differentials between V-line and U-line drivers.
+        inline constexpr double LineFamilyLateApexShiftVM          = 7.2;    // m: V-line late turn-in & apex shift
+        inline constexpr double LineFamilyEarlyTurnShiftUM         = 6.0;    // m: U-line early turn-in rolling arc shift
+        inline constexpr double LineFamilyDeltaVMaxM               = 0.88;   // m: V-line lateral delta cap inside legal bounds
+        inline constexpr double LineFamilyDeltaUMaxM               = 0.88;   // m: U-line lateral delta cap inside legal bounds
+        inline constexpr double LineFamilyCurvOnsetInvM            = 0.0052; // 1/m: genuine corner onset avoiding high-speed Esses curvature kinks
+        inline constexpr double LineFamilyCurvFullInvM             = 0.0145; // 1/m: full V/U geometric shaping in medium & braking corners
+        inline constexpr double LineFamilySmoothKernelM            = 38.0;   // m: zero-phase cyclic binomial C^2 curvature smoothing kernel
         // [Physical] Tight-hairpin outside-line centrifugal margin & outward lateral-velocity damping (Item 350 AI 4.2 Wave 1):
         // Prevents outer-lane 2-wide/off-line washouts in tight hairpins (Village, The Loop, Suzuka Hairpin,
         // Spa Rivage) where zero outward runoff corridor exists; strictly 0.000 on straights and optimal racing line.
@@ -158,7 +179,7 @@ namespace TrajectorySolverDetail
         inline constexpr double TightHairpinInsideExitCurvFullInvM  = 0.0200; // 1/m (R <= 50 m): full inside-to-outside tight-hairpin margin
         inline constexpr double TightHairpinInsideMinOffsetM        = 0.35;   // m: off-line deadband (0 on optimal line)
         inline constexpr double TightHairpinInsideFullOffsetM       = 1.60;   // m: full inside off-line offset ramp
-        inline constexpr double TightHairpinInsideExitTrim          = 0.175;  // dimensionless: ~-9.2% exit-arc speed margin
+        inline constexpr double TightHairpinInsideExitTrim          = 0.160;  // dimensionless: calibrated ~-8.3% exit-arc speed margin (Item 352 Pass 2)
         inline constexpr double TightHairpinInsideReturnBonusTrim   = 0.045;  // dimensionless: extra margin when returning to C0 mid-hairpin
         inline constexpr double TightHairpinInsideVelCurvOnsetInvM  = 0.0100; // 1/m: exit-unwinding outward-drift damping onset
         inline constexpr double TightHairpinInsideMaxTotalTrim      = 0.25;   // dimensionless: ceiling on combined inside-hairpin exit trim
@@ -307,17 +328,25 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         double EffAbsK = AbsOptK;
         if (bInsideOfBend)
         {
+            using namespace TrajectorySolverDetail::TrajectorySolverCal;
             const double InsideM = FMath::Abs(AppliedOff[I]);
             const double ROpt = 1.0 / AbsOptK;
+            const double SampleDistM = double(I) * DisplacedArcStepM;
             // For track-centerline parallel corridors (Item 329 Wave 4), SignedKDisp already captures
-            // the exact 2D parallel path curvature; cap the analytic inside-radius reduction so wide
-            // racing-line entry swings (e.g. Spa La Source PlanLat -5.9 -> +4.0 m) do not shrink
-            // ROpt = 15 m down to 8 m and stall inside-column cars to 36 kph!
-            constexpr double CenterlineInsideMaxAnalyticOffsetM = 2.50; // m
-            constexpr double CenterlineInsideAnalyticScale = 0.65;      // dimensionless
-            constexpr double MinCenterlineHairpinRadiusM = 12.5;        // m
+            // the exact 2D parallel path curvature; cap nominal analytic inside-radius reduction at 0.65
+            // so standing-start/passing columns do not stall. When actively defending the inside line
+            // (C5, Item 352 Wave 3) within 60 m of apex on braking corners (|K| > 0.008), restore
+            // physical 0.88 tightening so inside defense carries a genuine 4-7 kph apex/exit penalty!
+            const bool bActiveDefendTighten = Input.bActiveInsideDefense
+                && Input.bUseTrackCenterlineLat
+                && (AbsOptK > DefenseInsideMinCurvInvM)
+                && (SampleDistM <= DefenseInsideMaxApexDistM);
+            const double AnalyticScale = bActiveDefendTighten
+                ? DefenseInsideAnalyticScale : CenterlineInsideAnalyticScale;
+            const double AnalyticOffsetCapM = bActiveDefendTighten
+                ? DefenseInsideMaxAnalyticOffsetM : CenterlineInsideMaxAnalyticOffsetM;
             const double REff = Input.bUseTrackCenterlineLat
-                ? FMath::Max(MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, CenterlineInsideMaxAnalyticOffsetM) * CenterlineInsideAnalyticScale)
+                ? FMath::Max(MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, AnalyticOffsetCapM) * AnalyticScale)
                 : FMath::Max(8.0, ROpt - InsideM * 1.05);
             const double AnalyticAbsK = 1.0 / REff;
             EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), AnalyticAbsK);
@@ -674,6 +703,9 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         const FVector2D Pp = CenterPointsM[(I + CurvSpan) % N];
         CenterAbsK[I] = FMath::Abs(TrajectorySolverDetail::SignedCircumCurvatureM(Pm, P0, Pp));
     }
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyCurvOnsetInvM;
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyCurvFullInvM;
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilySmoothKernelM;
     for (int32 I = 0; I < N; ++I)
     {
         double LocalMaxK = 0.0;
@@ -681,15 +713,17 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         {
             LocalMaxK = FMath::Max(LocalMaxK, CenterAbsK[(I + O + N) % N]);
         }
-        CornerWeight[I] = SmoothStepRange(0.0038, 0.0110, LocalMaxK);
+        CornerWeight[I] = SmoothStepRange(LineFamilyCurvOnsetInvM, LineFamilyCurvFullInvM, LocalMaxK);
     }
 
     TArray<double> DeltaU, DeltaV;
     DeltaU.SetNum(N);
     DeltaV.SetNum(N);
     const bool bHasStations = (CenterStationsM.Num() >= N + 1);
-    constexpr double LateApexShiftVM = 5.4;
-    constexpr double EarlyTurnShiftUM = 4.5;
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyLateApexShiftVM;
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyEarlyTurnShiftUM;
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyDeltaVMaxM;
+    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyDeltaUMaxM;
     for (int32 I = 0; I < N; ++I)
     {
         const double S = bHasStations ? CenterStationsM[I] : (double(I) * AvgStepM);
@@ -698,21 +732,22 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         const double VQpOff = VQpOffsets.IsValidIndex(I) ? VQpOffsets[I] : BaseOff;
 
         const double ShiftedLateV = bHasStations
-            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S - LateApexShiftVM)
-            : Basis->BaseOffsetsM[(I + N - FMath::RoundToInt(LateApexShiftVM / AvgStepM)) % N];
+            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S - LineFamilyLateApexShiftVM)
+            : Basis->BaseOffsetsM[(I + N - FMath::RoundToInt(LineFamilyLateApexShiftVM / AvgStepM)) % N];
         const double ShiftedEarlyU = bHasStations
-            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S + EarlyTurnShiftUM)
-            : Basis->BaseOffsetsM[(I + FMath::RoundToInt(EarlyTurnShiftUM / AvgStepM)) % N];
+            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S + LineFamilyEarlyTurnShiftUM)
+            : Basis->BaseOffsetsM[(I + FMath::RoundToInt(LineFamilyEarlyTurnShiftUM / AvgStepM)) % N];
 
         const double Wc = CornerWeight[I];
-        const double RawV = FMath::Lerp(VQpOff, ShiftedLateV, 0.50 * Wc);
-        const double RawU = FMath::Lerp(UQpOff, ShiftedEarlyU, 0.48 * Wc);
-        DeltaV[I] = FMath::Clamp((RawV - BaseOff) * Wc, -0.66, 0.66);
-        DeltaU[I] = FMath::Clamp((RawU - BaseOff) * Wc, -0.64, 0.64);
+        const double RawV = FMath::Lerp(VQpOff, ShiftedLateV, 0.42 * Wc);
+        const double RawU = FMath::Lerp(UQpOff, ShiftedEarlyU, 0.46 * Wc);
+        DeltaV[I] = FMath::Clamp((RawV - BaseOff) * Wc, -LineFamilyDeltaVMaxM, LineFamilyDeltaVMaxM);
+        DeltaU[I] = FMath::Clamp((RawU - BaseOff) * Wc, -LineFamilyDeltaUMaxM, LineFamilyDeltaUMaxM);
     }
 
-    // Zero-phase cyclic binomial smoothing (~28 m effective kernel) guarantees silky C^2 curvature continuity.
-    const int32 SmoothPasses = FMath::Clamp(FMath::RoundToInt(28.0 / AvgStepM), 10, 48);
+    // Zero-phase cyclic binomial smoothing (~38 m effective kernel) guarantees silky C^2 curvature continuity
+    // without parasitic curvature loss in high-speed linked S-bends (Suzuka Esses / Maggotts-Becketts).
+    const int32 SmoothPasses = FMath::Clamp(FMath::RoundToInt(LineFamilySmoothKernelM / AvgStepM), 14, 60);
     TrajectorySolverDetail::SmoothCyclicDelta(DeltaV, SmoothPasses);
     TrajectorySolverDetail::SmoothCyclicDelta(DeltaU, SmoothPasses);
 

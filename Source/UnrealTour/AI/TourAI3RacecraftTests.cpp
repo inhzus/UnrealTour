@@ -1102,13 +1102,13 @@ bool FTourAI3RacecraftUnitTest::RunTest(const FString&)
         TestTrue(TEXT("Optimal 86 C tires keep neutral thermal pace & grip scales == 1.0"),
             FMath::IsNearlyEqual(PlanCool.ThermalPaceScale, 1.0, 1.e-6) &&
             FMath::IsNearlyEqual(PlanCool.ThermalGripConservatism, 1.0, 1.e-6));
-        TestTrue(TEXT("Overheated 126 C Step 13 tires engage ThermalRecovery and measurably conserve pace & grip"),
+        TestTrue(TEXT("Overheated 140 C Step 13 tires engage ThermalRecovery and measurably conserve pace & grip"),
             PlanHotWhisper.RacePhase == ERacePhase::ThermalRecovery &&
             PlanHotWhisper.ThermalPaceScale < 0.985 &&
             PlanHotWhisper.ThermalGripConservatism < 0.980 &&
             PlanHotWhisper.ThermalRearExitRisk > 0.50);
-        TestTrue(TEXT("High TireManagement (TireWhisperer) conserves more aggressively under heat than QualifyingCharger"),
-            PlanHotWhisper.ThermalPaceScale < PlanHotCharger.ThermalPaceScale - 0.003);
+        TestTrue(TEXT("Non-inverted thermal management: low TireManagement sprinter (QualifyingCharger) fades more under heat than TireWhisperer"),
+            PlanHotCharger.ThermalPaceScale < PlanHotWhisper.ThermalPaceScale - 0.003);
         TestTrue(TEXT("Heating front tires boost Dirty-Air Escape lateral offset urgency"),
             PlanHotWhisper.bDirtyAirEscapeActive &&
             FMath::Abs(PlanHotWhisper.DirtyAirEscapeOffsetM) >= FMath::Abs(PlanCool.DirtyAirEscapeOffsetM));

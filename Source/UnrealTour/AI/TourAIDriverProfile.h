@@ -50,26 +50,27 @@ namespace TourAI
         static const TCHAR* ArchetypeShortTag(EDriverArchetype InArchetype);
         static bool ParseArchetype(const FString& Text, EDriverArchetype& OutArchetype);
 
-        // Compute causal thermal management onset flash temperature (C) from TireManagement axis.
-        // Anchored to real Step 13 Pirelli DHE MF6.2 FlashOverheatOnsetC = 125 C so normal braking
-        // pulses do not falsely throttle healthy slicks while genuinely hot rubber triggers conservation.
+        // Compute causal thermal overheat onset flash temperature (C) from TireManagement axis
+        // (Item 352 AI 4.2 Wave 3: non-inverted stint thermal physics).
+        // Skilled tire managers (high TireManagement) manage slip smoothly and sustain full grip up
+        // to 132 C flash; aggressive sprinters (low TireManagement) experience earlier fade onset (118 C).
         double ThermalFlashOnsetC() const
         {
-            return FMath::Lerp(136.0, 122.0, FMath::Clamp(TireManagement, 0.0, 1.0));
+            return FMath::Lerp(118.0, 132.0, FMath::Clamp(TireManagement, 0.0, 1.0));
         }
 
-        // Compute causal thermal management onset bulk tread temperature (C) from TireManagement axis.
+        // Compute causal thermal overheat onset bulk tread temperature (C) from TireManagement axis.
         double ThermalTreadOnsetC() const
         {
-            return FMath::Lerp(107.0, 99.0, FMath::Clamp(TireManagement, 0.0, 1.0));
+            return FMath::Lerp(98.0, 106.0, FMath::Clamp(TireManagement, 0.0, 1.0));
         }
 
-        // Compute causal pressure vulnerability multiplier from PressureComposure axis.
-        // Preserves strong ~2.7x differentiation (Charger vs PrecisionPace) while keeping
-        // pack micro-mistakes realistic (4-10 per 3-lap 8-car race, strictly 0 in clean air).
+        // Compute causal pressure vulnerability multiplier from PressureComposure axis
+        // (Item 352 AI 4.2 Wave 3: unlocks realistic high-pressure micro-mistakes across the pack
+        // while keeping clean-air mistakes strictly 0).
         double PressureVulnerability() const
         {
-            return FMath::Lerp(1.48, 0.54, FMath::Clamp(PressureComposure, 0.0, 1.0));
+            return FMath::Lerp(1.55, 0.78, FMath::Clamp(PressureComposure, 0.0, 1.0));
         }
     };
 }

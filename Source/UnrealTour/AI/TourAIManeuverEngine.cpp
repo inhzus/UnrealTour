@@ -1382,17 +1382,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 }
             }
 
-            // Cutback setup speed modulation when pivoting underneath a tight inside defender.
-            if (LatOut.bCutbackSetupCap && AheadGapArcM < 7.0)
-            {
-                const double SetupCap = FMath::Max(8.0, ClosestAhead->SpeedMps + 1.4);
-                const double SetupAcc = AheadAccLpf + 1.4 * (SetupCap - Ego.SpeedMps);
-                if (!bHasContFollow || SetupCap < SpeedCapMps) SpeedCapMps = SetupCap;
-                if (!bHasContFollow || SetupAcc < FollowAccelCmd) FollowAccelCmd = SetupAcc;
-                FollowLaneW = FMath::Max(FollowLaneW, 0.85);
-                bHasLead = true;
-                bHasContFollow = true;
-            }
+            // Item 352 AI 4.2 Wave 3: Removed artificial bCutbackSetupCap acceleration ceiling
+            // so genuine C7 Over-Under switchback attackers square off the corner and accelerate
+            // unobstructed past tight inside defenders (protected by continuous follower & Hard CBF).
 
             // Multi-car guard against any other car directly in our chosen trajectory lane (e.g. ClosestInlineAhead
             // or a 3rd car blocking the passing lane).

@@ -176,17 +176,17 @@ namespace RaceSessionDetail
 
     const FAiDriverPreset& AiPreset(int32 AiOrdinal)
     {
-        // 8 distinct international GT3 driver identities (decoupled from personality archetypes;
-        // 8 unique racing numbers, 8 unique first initials, 8 unique 3-letter broadcast codes with
-        // 8 distinct starting letters S/C/W/V/M/L/Z/B, and 8 crisp 2-character zh-CN names).
+        // 8 distinct international GT3 driver identities paired cleanly with the interleaved
+        // Wave 3 DefaultGridArchetype order (8 unique racing numbers, 8 unique first initials,
+        // 8 unique 3-letter broadcast codes S/C/W/V/M/L/Z/B, and 8 crisp 2-char zh-CN names).
         static constexpr FAiDriverPreset Presets[TourRace::AiSlotCount] = {
-            {27, TEXT("#27 H. Sato"),   TEXT("#27 \u4F50\u85E4"), TEXT("SAT"), TEXT("\u4F50\u85E4"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
-            {83, TEXT("#83 L. Conti"),  TEXT("#83 \u5B54\u8482"), TEXT("CON"), TEXT("\u5B54\u8482"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
-            {44, TEXT("#44 K. Weber"),  TEXT("#44 \u97E6\u4F2F"), TEXT("WEB"), TEXT("\u97E6\u4F2F"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
-            {99, TEXT("#99 D. Vance"),  TEXT("#99 \u4E07\u65AF"), TEXT("VAN"), TEXT("\u4E07\u65AF"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
-            {16, TEXT("#16 C. Moreau"), TEXT("#16 \u83AB\u7F57"), TEXT("MOR"), TEXT("\u83AB\u7F57"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
-            {11, TEXT("#11 T. Lund"),   TEXT("#11 \u9686\u5FB7"), TEXT("LUN"), TEXT("\u9686\u5FB7"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
-            { 7, TEXT("#07 X. Zhao"),   TEXT("#07 \u8D75\u8F69"), TEXT("ZHA"), TEXT("\u8D75\u8F69"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
+            {27, TEXT("#27 H. Sato"),   TEXT("#27 \u4F50\u85E4"), TEXT("SAT"), TEXT("\u4F50\u85E4"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::TireWhisperer},
+            {83, TEXT("#83 L. Conti"),  TEXT("#83 \u5B54\u8482"), TEXT("CON"), TEXT("\u5B54\u8482"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::SwitchbackArtist},
+            {44, TEXT("#44 K. Weber"),  TEXT("#44 \u97E6\u4F2F"), TEXT("WEB"), TEXT("\u97E6\u4F2F"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::PrecisionPace},
+            {99, TEXT("#99 D. Vance"),  TEXT("#99 \u4E07\u65AF"), TEXT("VAN"), TEXT("\u4E07\u65AF"), TourDrive::EAIPersonality::PrecisionPace, TourAI::EDriverArchetype::DefensiveWall},
+            {16, TEXT("#16 C. Moreau"), TEXT("#16 \u83AB\u7F57"), TEXT("MOR"), TEXT("\u83AB\u7F57"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Balanced},
+            {11, TEXT("#11 T. Lund"),   TEXT("#11 \u9686\u5FB7"), TEXT("LUN"), TEXT("\u9686\u5FB7"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::ApexHunter},
+            { 7, TEXT("#07 X. Zhao"),   TEXT("#07 \u8D75\u8F69"), TEXT("ZHA"), TEXT("\u8D75\u8F69"), TourDrive::EAIPersonality::ApexHunter,    TourAI::EDriverArchetype::QualifyingCharger},
             {55, TEXT("#55 R. Bento"),  TEXT("#55 \u672C\u6258"), TEXT("BEN"), TEXT("\u672C\u6258"), TourDrive::EAIPersonality::Balanced,      TourAI::EDriverArchetype::Opportunist},
         };
         return Presets[TourMenu::WrapIndex(AiOrdinal, UE_ARRAY_COUNT(Presets))];
@@ -1339,6 +1339,8 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.bSideBySide = ManPlan.bSideBySide;
     Out.DriverInput.bCommittedAttack = ManPlan.bCommittedAttack;
     Out.DriverInput.bTwoWideExitRelease = ManPlan.bTwoWideExitRelease;
+    Out.DriverInput.bActiveInsideDefense = TourAI::IsDefensivePlay(ManPlan.Maneuver)
+        && (Ego.TotalProgressM >= TourAI::FrenetLatticeCal::DefenseInsideCostMinProgressM);
     Out.DriverInput.ThermalPaceScale = Horizon.ThermalPaceScale;
     Out.DriverInput.ThermalGripConservatism = Horizon.ThermalGripConservatism;
     Out.DriverInput.Thermal = Ego.Thermal;

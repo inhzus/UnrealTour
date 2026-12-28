@@ -3888,6 +3888,299 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     FastExitKph > NominalExitKph + 4.0);
             }
         }
+
+        // 19E. AI 4.2 Wave 3 (Item 352): Inside-defense geometric exit cost, genuine C7 Over-Under switchback,
+        //      non-inverted 3-lap thermal crossover, unlocked high-pressure micro-mistakes, and V/U + grid spread.
+        {
+            // 19E(i): Inside-defense C5 physical geometric tightening (DefenseInsideAnalyticScale = 0.88 vs 0.65)
+            //         within 60 m of apex on braking corners (|K| > 0.008) imposes a real apex/exit speed cost!
+            int32 BrkCornerIdx = INDEX_NONE;
+            int32 StraightIdx = INDEX_NONE;
+            for (int32 I = 0; I < SilvDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (BrkCornerIdx == INDEX_NONE && FMath::Abs(S.SignedCurvatureInvM) >= 0.015
+                    && FMath::Abs(S.SignedCurvatureInvM) <= 0.032 && S.TargetSpeedMps >= 20.0 && S.TargetSpeedMps <= 38.0)
+                {
+                    BrkCornerIdx = I;
+                }
+                if (StraightIdx == INDEX_NONE && S.CenterStationM >= 4250.0 && S.CenterStationM <= 4450.0
+                    && S.CurvatureInvM < 0.0010)
+                {
+                    StraightIdx = I;
+                }
+            }
+            TestTrue(TEXT("AI4-19E(i): Found Silverstone braking corner (|K| > 0.008) & straight sample"),
+                BrkCornerIdx != INDEX_NONE && StraightIdx != INDEX_NONE);
+            if (BrkCornerIdx != INDEX_NONE && StraightIdx != INDEX_NONE)
+            {
+                const auto& CS = SilvDrv.SharedPlan.Samples[BrkCornerIdx];
+                const double InSign = (CS.SignedCurvatureInvM > 0.0) ? +1.0 : -1.0;
+                const double DefTrackLatM = CS.LateralOffsetM + InSign * 3.4;
+
+                TArray<double> SilvHalfWidthsM;
+                const int32 NumSilvSamples = SilvDrv.SharedPlan.Samples.Num();
+                SilvHalfWidthsM.SetNum(NumSilvSamples);
+                for (int32 I = 0; I < NumSilvSamples; ++I)
+                {
+                    SilvHalfWidthsM[I] = SilvDrv.SampleHalfWidthM(I);
+                }
+
+                FTourAITrajectorySolver::FOffLineSolveInput NomIn;
+                NomIn.Line = &SilvDrv.Line;
+                NomIn.SharedPlan = &SilvDrv.SharedPlan;
+                NomIn.CenterHalfWidthsM = SilvHalfWidthsM.GetData();
+                NomIn.NumHalfWidths = SilvHalfWidthsM.Num();
+                NomIn.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+                NomIn.LateralUse = 0.92; NomIn.BrakeUse = 0.95; NomIn.DownforceUse = 0.95;
+                NomIn.VehicleHalfWidthM = Gt3Env.HalfWidth;
+                NomIn.HereAlongM = SilvDrv.Line.Stations[BrkCornerIdx] * 0.01;
+                NomIn.CurrentSpeedMps = CS.TargetSpeedMps;
+                NomIn.TargetTrackLateralM = DefTrackLatM;
+                NomIn.bUseTrackCenterlineLat = true;
+                NomIn.bActiveInsideDefense = false;
+
+                FTourAITrajectorySolver::FOffLineSolveInput DefIn = NomIn;
+                DefIn.bActiveInsideDefense = true;
+
+                FTourAITrajectorySolver::FOffLineSolveInput StrDefIn = DefIn;
+                StrDefIn.HereAlongM = SilvDrv.Line.Stations[StraightIdx] * 0.01;
+                StrDefIn.CurrentSpeedMps = SilvDrv.Speed[StraightIdx];
+                StrDefIn.TargetTrackLateralM = SilvDrv.SharedPlan.Samples[StraightIdx].LateralOffsetM + 2.5;
+
+                const FDisplacedArcResult NomRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(NomIn);
+                const FDisplacedArcResult DefRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(DefIn);
+                const FDisplacedArcResult StrRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(StrDefIn);
+                const double ExitPenaltyKph = (CS.TargetSpeedMps - DefRes.SpeedCapMps) * 3.6;
+
+                TestTrue(FString::Printf(TEXT("AI4-19E(i): Inside C5 defense (0.88) imposes real geometric exit cost vs nominal (0.65) (opt=%.1f, nom=%.1f, def=%.1f kph, penalty=%.1f kph; strAct=%d)"),
+                    CS.TargetSpeedMps * 3.6, NomRes.SpeedCapMps * 3.6, DefRes.SpeedCapMps * 3.6, ExitPenaltyKph, StrRes.bActive ? 1 : 0),
+                    NomRes.bActive && DefRes.bActive
+                    && DefRes.SpeedCapMps < NomRes.SpeedCapMps - 0.15
+                    && ExitPenaltyKph >= 3.0
+                    && !StrRes.bActive);
+            }
+
+            // 19E(ii): Genuine C7 Over-Under switchback beats passive C0 when lead defends inside
+            //          (gap <= 15 m, DistToEntryM <= 115 m), with bCutbackSetupCap == false & unobstructed exit gain!
+            {
+                FTrackPreviewView SwView;
+                SwView.TrackLengthM = 5800.0;
+                SwView.FallbackHalfWidthM = 7.5;
+                SwView.FallbackSpeedMps = 44.0;
+                SwView.FallbackPlanLatM = -3.0;
+                SwView.FallbackUpcomingK = +0.012;
+
+                FCarKinematicInput EgoSw;
+                EgoSw.CarIndex = 3; EgoSw.StationM = 4780.0; EgoSw.LateralM = -2.8; EgoSw.SpeedMps = 45.0;
+                EgoSw.HalfWidthM = 1.0; EgoSw.HalfLengthM = 2.3; EgoSw.bHasFilteredAccel = true;
+
+                // Lead car actively defending the inside (+right) line ahead!
+                FCarKinematicInput LeadDef = EgoSw;
+                LeadDef.CarIndex = 1; LeadDef.StationM = 4780.0 + 9.0 + 4.6; LeadDef.LateralM = +2.6; LeadDef.SpeedMps = 42.5;
+
+                TStaticArray<FCarKinematicInput, 2> PairSw = { LeadDef, EgoSw };
+                FSpatialField FieldSw;
+                FTourAISpatialField::BuildSpatialField(EgoSw, PairSw.GetData(), 2, SwView, FieldSw);
+
+                FTacticalHorizonPlan HorSw;
+                HorSw.RacePhase = ERacePhase::MidRaceSetup;
+                HorSw.InsideSign = +1;
+                HorSw.bLeadDefendingInside = true;
+                HorSw.bLeadInsideOpen = false;
+                HorSw.bPreferExitSetupOverDive = true;
+                HorSw.bInPullOutWindow = true;
+                HorSw.NumCorners = 1;
+                HorSw.Corners[0].bValid = true;
+                HorSw.Corners[0].TurnSign = +1;
+                HorSw.Corners[0].DistToBrakeM = 45.0;
+                HorSw.Corners[0].DistToEntryM = 75.0;
+                HorSw.Corners[0].DistToApexM = 105.0;
+                HorSw.Corners[0].DistToExitM = 145.0;
+                HorSw.Corners[0].OvertakeScore = 0.70;
+                HorSw.Corners[0].ExitLeverageScore = 0.80;
+                HorSw.Corners[0].MinApexSpeedMps = 28.0;
+                HorSw.Corners[0].MinRoadWidthM = 15.0;
+
+                FLatticeEvalInput InSw;
+                InSw.Ego = EgoSw; InSw.AllCars = PairSw.GetData(); InSw.NumCars = 2;
+                InSw.TrackLengthM = 5800.0; InSw.SafeHalfWidthM = 5.6; InSw.RawHalfWidthM = 7.5;
+                InSw.PlannedLineLatM = -3.0; InSw.UpcomingSignedCurvInvM = +0.012;
+                InSw.NearCurvAbs = 0.002; InSw.MidCurvAbs = 0.006;
+                InSw.LapCount = 1; InSw.TotalProgressM = 10580.0;
+                InSw.bHasTrackSamples = true;
+                InSw.SpatialField = &FieldSw; InSw.Horizon = &HorSw; InSw.TrackPreview = &SwView;
+                InSw.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::SwitchbackArtist);
+
+                FLatticeMemory MemSw;
+                const FLatticeEvalOutput OutSw = FTourAIFrenetLattice::EvaluateLattice(InSw, MemSw);
+                const FLatticeCandidate& C0Sw = OutSw.Candidates[int32(ELatticeCandidateId::NominalRacingLine)];
+                const FLatticeCandidate& C7Sw = OutSw.Candidates[int32(ELatticeCandidateId::SwitchbackCutback)];
+
+                TestTrue(FString::Printf(TEXT("AI4-19E(ii): C7 Over-Under switchback wins vs inside defender with unobstructed exit (win=%d, C7=%.3f < C0=%.3f, cap=%d, exitV=%.2f > C0=%.2f)"),
+                    int32(OutSw.WinnerId), C7Sw.TotalCost, C0Sw.TotalCost, C7Sw.bCutbackSetupCap ? 1 : 0,
+                    C7Sw.PredictedExitSpeedMps, C0Sw.PredictedExitSpeedMps),
+                    C7Sw.bValid && !C7Sw.bCutbackSetupCap
+                    && OutSw.WinnerId == ELatticeCandidateId::SwitchbackCutback
+                    && C7Sw.TotalCost < C0Sw.TotalCost
+                    && C7Sw.PredictedExitSpeedMps > C0Sw.PredictedExitSpeedMps + 0.5);
+            }
+
+            // 19E(iii): Non-inverted 3-lap thermal management (TireWhisperer does NOT self-throttle harder than
+            //           QualifyingCharger at moderate temps; L1 sprinter push -> L2/L3 fade; Balanced == 1.0).
+            {
+                const FDriverDNA WhisperDNA = FDriverDNA::ForArchetype(EDriverArchetype::TireWhisperer);
+                const FDriverDNA ChargerDNA = FDriverDNA::ForArchetype(EDriverArchetype::QualifyingCharger);
+                const FDriverDNA BalDNA = FDriverDNA::ForArchetype(EDriverArchetype::Balanced);
+
+                FTourAITacticalPlanner::FTacticalEvalInput BaseT;
+                BaseT.Ego.SpeedMps = 55.0;
+                BaseT.LapGoal = 3;
+                BaseT.Thermal.bValid = true;
+                BaseT.Thermal.FrontGripScale = 1.0; BaseT.Thermal.RearGripScale = 1.0;
+
+                // Moderate temps (124 C flash, 96 C tread) on L2: TireWhisperer stays full 1.000, Charger fades!
+                FTourAITacticalPlanner::FTacticalEvalInput ModW = BaseT;
+                ModW.LapCount = 1; ModW.TotalProgressM = 8000.0;
+                ModW.Thermal.FrontMeanTreadC = 96.0; ModW.Thermal.RearMeanTreadC = 95.0;
+                ModW.Thermal.FrontMaxFlashC = 124.0; ModW.Thermal.RearMaxFlashC = 122.0;
+                ModW.DriverDNA = WhisperDNA;
+                FTourAITacticalPlanner::FTacticalEvalInput ModC = ModW; ModC.DriverDNA = ChargerDNA;
+                FTourAITacticalPlanner::FTacticalEvalInput ModB = ModW; ModB.DriverDNA = BalDNA;
+
+                const FTacticalHorizonPlan PModW = FTourAITacticalPlanner::EvaluateHorizon(ModW);
+                const FTacticalHorizonPlan PModC = FTourAITacticalPlanner::EvaluateHorizon(ModC);
+                const FTacticalHorizonPlan PModB = FTourAITacticalPlanner::EvaluateHorizon(ModB);
+
+                // L1 push vs L3 fade crossover at normal race tread (89 C tread, 108 C flash):
+                FTourAITacticalPlanner::FTacticalEvalInput L1C = BaseT;
+                L1C.LapCount = 0; L1C.TotalProgressM = 1800.0;
+                L1C.Thermal.FrontMeanTreadC = 86.0; L1C.Thermal.RearMeanTreadC = 86.0;
+                L1C.Thermal.FrontMaxFlashC = 104.0; L1C.Thermal.RearMaxFlashC = 104.0;
+                L1C.DriverDNA = ChargerDNA;
+                FTourAITacticalPlanner::FTacticalEvalInput L1W = L1C; L1W.DriverDNA = WhisperDNA;
+
+                FTourAITacticalPlanner::FTacticalEvalInput L3C = L1C;
+                L3C.LapCount = 2; L3C.TotalProgressM = 13500.0;
+                L3C.Thermal.FrontMeanTreadC = 91.0; L3C.Thermal.RearMeanTreadC = 91.0;
+                FTourAITacticalPlanner::FTacticalEvalInput L3W = L3C; L3W.DriverDNA = WhisperDNA;
+
+                const FTacticalHorizonPlan PL1C = FTourAITacticalPlanner::EvaluateHorizon(L1C);
+                const FTacticalHorizonPlan PL1W = FTourAITacticalPlanner::EvaluateHorizon(L1W);
+                const FTacticalHorizonPlan PL3C = FTourAITacticalPlanner::EvaluateHorizon(L3C);
+                const FTacticalHorizonPlan PL3W = FTourAITacticalPlanner::EvaluateHorizon(L3W);
+
+                TestTrue(FString::Printf(TEXT("AI4-19E(iii): Non-inverted thermal curve (124C: WSP=%.4f > CHG=%.4f, BAL=%.4f; L1 CHG=%.4f > WSP=%.4f -> L3 WSP=%.4f > CHG=%.4f)"),
+                    PModW.ThermalPaceScale, PModC.ThermalPaceScale, PModB.ThermalPaceScale,
+                    PL1C.ThermalPaceScale, PL1W.ThermalPaceScale, PL3W.ThermalPaceScale, PL3C.ThermalPaceScale),
+                    WhisperDNA.ThermalFlashOnsetC() > ChargerDNA.ThermalFlashOnsetC() + 8.0
+                    && FMath::IsNearlyEqual(PModW.ThermalPaceScale, 1.0, 1e-6)
+                    && FMath::IsNearlyEqual(PModB.ThermalPaceScale, 1.0, 1e-6)
+                    && PModC.ThermalPaceScale < PModW.ThermalPaceScale - 0.005
+                    && PL1C.ThermalPaceScale > PL1W.ThermalPaceScale + 0.003
+                    && PL3W.ThermalPaceScale > PL3C.ThermalPaceScale + 0.004);
+            }
+
+            // 19E(iv): Unlocked high-pressure micro-mistakes (< 0.5 s sustained pressure at 7.5 m gap breaks old
+            //          10-11 m deadlock; < 4.5 m dead-astern forbids brake-delay & throttle lift; clean air == 0).
+            {
+                FTrackPreviewView PrView = SilvDrv.BuildTrackPreviewView(SilvDrv.Line.Length * 0.01, 7.5, -2.0, +0.006, 54.0);
+                const FDriverDNA OppDNA = FDriverDNA::ForArchetype(EDriverArchetype::Opportunist);
+
+                // (a) Clean air -> strictly 0 mistakes!
+                FPressureMistakeState CleanSt;
+                FTacticalHorizonPlan CleanHor;
+                CleanHor.NumCorners = 1; CleanHor.Corners[0].bValid = true;
+                CleanHor.Corners[0].CornerId = 4; CleanHor.Corners[0].TurnSign = +1;
+                CleanHor.Corners[0].DistToBrakeM = 40.0; CleanHor.Corners[0].DistToApexM = 75.0;
+                CleanHor.Corners[0].DistToExitM = 110.0; CleanHor.Corners[0].MinApexSpeedMps = 30.0;
+
+                FSpatialField EmptyField; EmptyField.Reset();
+                FTourAITacticalPlanner::FPressureEvalInput CleanIn;
+                CleanIn.Ego.CarIndex = 4; CleanIn.Ego.StationM = 4720.0; CleanIn.Ego.LateralM = -2.0; CleanIn.Ego.SpeedMps = 54.0;
+                CleanIn.LapCount = 1; CleanIn.Dt = 1.0 / 60.0; CleanIn.SafeHalfWidthM = 5.6; CleanIn.PlannedLineLatM = -2.0;
+                CleanIn.bHighDifficulty = true; CleanIn.SpatialField = &EmptyField; CleanIn.Horizon = &CleanHor;
+                CleanIn.DriverDNA = OppDNA; CleanIn.Thermal.bValid = true; CleanIn.Thermal.RearMaxFlashC = 116.0;
+                for (int32 T = 0; T < 240; ++T)
+                {
+                    FTourAITacticalPlanner::UpdatePressureAndMistakes(CleanIn, CleanSt);
+                }
+
+                // (b) Close rear pursuer at 7.5 m bumper gap (0.14 s < 0.5 s — previously deadlocked at < 10-11 m!):
+                FPressureMistakeState CloseSt;
+                FCarKinematicInput EgoPr = CleanIn.Ego;
+                FCarKinematicInput RearPr = EgoPr;
+                RearPr.CarIndex = 6; RearPr.StationM = EgoPr.StationM - (7.5 + 4.6); RearPr.SpeedMps = 55.0;
+                TStaticArray<FCarKinematicInput, 2> PairClose = { EgoPr, RearPr };
+                FSpatialField FieldClose;
+                FTourAISpatialField::BuildSpatialField(EgoPr, PairClose.GetData(), 2, PrView, FieldClose);
+
+                FTourAITacticalPlanner::FPressureEvalInput CloseIn = CleanIn;
+                CloseIn.SpatialField = &FieldClose;
+                bool bSawActiveMistake = false;
+                double MaxWideSeen = 0.0, MinThrSeen = 1.0, MaxBrkDelaySeen = 0.0;
+                for (int32 T = 0; T < 180; ++T) // 3.0 s sustained pressure (> 1.4 s)
+                {
+                    const FPressureMistakeOutput OutP = FTourAITacticalPlanner::UpdatePressureAndMistakes(CloseIn, CloseSt);
+                    if (OutP.bMistakeActive)
+                    {
+                        bSawActiveMistake = true;
+                        MaxWideSeen = FMath::Max(MaxWideSeen, FMath::Abs(OutP.ApexWideOffsetM));
+                        MinThrSeen = FMath::Min(MinThrSeen, OutP.ExitThrottleScale);
+                        MaxBrkDelaySeen = FMath::Max(MaxBrkDelaySeen, OutP.BrakeDelayBiasM);
+                    }
+                }
+
+                // (c) Dead-astern < 4.5 m (3.0 m gap): strictly forbids brake-delay AND abrupt throttle lift!
+                FPressureMistakeState DeadAsternSt;
+                FCarKinematicInput RearDead = EgoPr;
+                RearDead.CarIndex = 6; RearDead.StationM = EgoPr.StationM - (3.0 + 4.6); RearDead.SpeedMps = 55.0;
+                TStaticArray<FCarKinematicInput, 2> PairDead = { EgoPr, RearDead };
+                FSpatialField FieldDead;
+                FTourAISpatialField::BuildSpatialField(EgoPr, PairDead.GetData(), 2, PrView, FieldDead);
+                FTourAITacticalPlanner::FPressureEvalInput DeadIn = CleanIn;
+                DeadIn.SpatialField = &FieldDead;
+                double DeadMinThr = 1.0, DeadMaxBrk = 0.0;
+                for (int32 T = 0; T < 180; ++T)
+                {
+                    const FPressureMistakeOutput OutD = FTourAITacticalPlanner::UpdatePressureAndMistakes(DeadIn, DeadAsternSt);
+                    DeadMinThr = FMath::Min(DeadMinThr, OutD.ExitThrottleScale);
+                    DeadMaxBrk = FMath::Max(DeadMaxBrk, OutD.BrakeDelayBiasM);
+                }
+
+                TestTrue(FString::Printf(TEXT("AI4-19E(iv): Pressure mistakes clean=%d (==0), close7.5m=%d (wide=%.2fm thr=%.2f brk=%.2fm), deadAstern3m(thr=%.2f brk=%.2fm)"),
+                    CleanSt.MistakesTriggered, CloseSt.MistakesTriggered, MaxWideSeen, MinThrSeen, MaxBrkDelaySeen, DeadMinThr, DeadMaxBrk),
+                    CleanSt.MistakesTriggered == 0
+                    && bSawActiveMistake && CloseSt.MistakesTriggered >= 1
+                    && MaxWideSeen <= 0.55 + 1e-6
+                    && MinThrSeen >= 0.82 - 1e-6 && MinThrSeen <= 0.88 + 1e-6
+                    && MaxBrkDelaySeen <= 1e-6
+                    && DeadMinThr >= 1.0 - 1e-6 && DeadMaxBrk <= 1e-6);
+            }
+
+            // 19E(v): Single-Spec Pro pace spread [-0.22%, +0.58%] (Balanced == 0.0000) & interleaved grid.
+            {
+                const double BalFrac = FTourAIPhysicsCalibrator::ComputeDnaTargetPaceOffsetFrac(
+                    FDriverDNA::ForArchetype(EDriverArchetype::Balanced));
+                const double ChgFrac = FTourAIPhysicsCalibrator::ComputeDnaTargetPaceOffsetFrac(
+                    FDriverDNA::ForArchetype(EDriverArchetype::QualifyingCharger));
+                const double PrcFrac = FTourAIPhysicsCalibrator::ComputeDnaTargetPaceOffsetFrac(
+                    FDriverDNA::ForArchetype(EDriverArchetype::PrecisionPace));
+                uint8 Mask8 = 0;
+                for (int32 S = 0; S < DriverArchetypeCount; ++S)
+                {
+                    Mask8 |= uint8(1u << uint8(FDriverDNA::DefaultGridArchetype(S)));
+                }
+                TestTrue(FString::Printf(TEXT("AI4-19E(v): Pro pace spread Bal=%.5f CHG=%.5f PRC=%.5f, interleaved grid mask=0x%02X"),
+                    BalFrac, ChgFrac, PrcFrac, Mask8),
+                    FMath::IsNearlyEqual(BalFrac, 0.0, 1e-9)
+                    && FMath::IsNearlyEqual(ChgFrac, -0.0022, 1e-4)
+                    && FMath::IsNearlyEqual(PrcFrac, +0.0058, 1e-4)
+                    && Mask8 == 0xFF
+                    && FDriverDNA::DefaultGridArchetype(0) == EDriverArchetype::TireWhisperer
+                    && FDriverDNA::DefaultGridArchetype(6) == EDriverArchetype::QualifyingCharger);
+            }
+        }
     }
 
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;

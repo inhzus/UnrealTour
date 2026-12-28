@@ -118,6 +118,16 @@ namespace TourAI
         inline constexpr double DefenseApexReleaseExitDistM   = 8.0;  // m: DistToExit where C5 unwinds to exit kerb
         inline constexpr double DefenseApexBlendRateMps       = 1.60; // m/s: smooth inside-apex arc blend rate
         inline constexpr double DefenseInsideApexOffsetM      = 2.15; // m: nominal inside-apex offset from plan
+        // [Physical] Inside-defense geometric exit cost & genuine C7 Over-Under switchback (Item 352 AI 4.2 Wave 3):
+        // Gates physical inside-defense radius tightening past standing start (>= 260 m) and gives C7 a
+        // decisive late-apex Over-Under utility bonus + post-apex exit traction speed advantage when lead defends inside!
+        inline constexpr double DefenseInsideCostMinProgressM = 260.0; // m: post-standing-start progress floor
+        inline constexpr double SwitchbackDefendMaxGapM       = 15.0;  // m: close gap unlocking Over-Under utility bonus
+        inline constexpr double SwitchbackDefendMaxEntryDistM = 115.0; // m: corner-entry distance unlocking Over-Under bonus
+        inline constexpr double SwitchbackDefendBonus         = 0.95;  // dimensionless: Over-Under utility bonus vs inside defender
+        inline constexpr double SwitchbackExitPhaseDistM      = 20.0;  // m: apex distance starting inside cutback phase
+        inline constexpr double SwitchbackExitSpeedGainMps    = 1.60;  // m/s (~5.8 kph): squared-off late-apex exit traction gain in J_time(T)
+        inline constexpr double SwitchbackExitGainStartTimeS  = 1.00;  // s: horizon node time onset for post-apex switchback exit traction gain
         inline constexpr double TwoWideCleanDoorPadM          = 0.45; // m: AbsDnSide >= SideCombW + 0.45 m clean 2-wide
         inline constexpr double SqueezeYieldMinSpeedFrac      = 0.82; // dimensionless: min 2-wide squeeze speed floor
         inline constexpr double SqueezeYieldMaxDropMps        = 1.50; // m/s: max 2-wide squeeze speed drop
@@ -166,9 +176,9 @@ namespace TourAI
         // [Physical] Progressive return-to-asphalt escalation when cutting deeply past inside kerb (Item 350 AI 4.2 Wave 1):
         // Strictly 0.0 across the full 0..0.85 m legal inside apex kerb (zero false outward yanks on Maggotts,
         // Degner 2, The Loop, Stavelot), escalating smoothly across [0.85 m, 1.45 m] past the inside white line!
-        inline constexpr double InsideCornerCbfEscalateStartM      = 0.85;   // m past inside white line (past kerb) starting escalation
-        inline constexpr double InsideCornerCbfEscalateFullM       = 1.45;   // m past inside white line reaching full return pull
-        inline constexpr double InsideCornerCbfEscalateMaxPullM    = 1.45;   // m: max return-to-asphalt pull on deep inside cuts
+        inline constexpr double InsideCornerCbfEscalateStartM      = 0.72;   // m past inside white line (past kerb) starting escalation (Item 352 Pass 3)
+        inline constexpr double InsideCornerCbfEscalateFullM       = 1.18;   // m past inside white line reaching full return pull
+        inline constexpr double InsideCornerCbfEscalateMaxPullM    = 1.65;   // m: max return-to-asphalt pull on deep inside cuts
         inline constexpr double InsideCornerCbfEscalateMaxFfFade   = 0.55;   // dimensionless: max FF fade on deep inside cuts
 
         // [Physical] m/s^3 reference lateral jerk normalization for dimensionless C^2 smoothness cost

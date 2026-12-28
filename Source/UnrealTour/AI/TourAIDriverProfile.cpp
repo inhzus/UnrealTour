@@ -95,15 +95,19 @@ FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
 
 EDriverArchetype FDriverDNA::DefaultGridArchetype(int32 AiOrdinal)
 {
+    // Item 352 AI 4.2 Wave 3: Interleaved FIA GT3 starting grid placing smooth/defensive archetypes
+    // (TireWhisperer / DefensiveWall / PrecisionPace) in front/mid-pack and aggressive attackers
+    // (SwitchbackArtist / ApexHunter / QualifyingCharger / Opportunist) in mid/rear-pack so
+    // Single-Spec grids generate authentic Lap 1 AND Lap 2-3 pursuit & thermal-crossover battles!
     static constexpr EDriverArchetype GridOrder[DriverArchetypeCount] = {
-        EDriverArchetype::PrecisionPace,     // Slot 0 (P1): #27 Precision Pace (U-Line)
-        EDriverArchetype::ApexHunter,        // Slot 1 (P2): #83 Apex Hunter (V-Line)
-        EDriverArchetype::DefensiveWall,     // Slot 2 (P3): #44 Iron Wall (V-Line Defender)
-        EDriverArchetype::QualifyingCharger, // Slot 3 (P4): #99 Qualifying Charger (U-Line)
-        EDriverArchetype::TireWhisperer,     // Slot 4 (P5): #16 Tire Whisperer (U-Line)
-        EDriverArchetype::SwitchbackArtist,  // Slot 5 (P6): #11 Switchback Artist (V-Line)
-        EDriverArchetype::Balanced,          // Slot 6 (P7): #07 Tactical Strategist (Base)
-        EDriverArchetype::Opportunist        // Slot 7 (P8): #55 The Opportunist (Neutral-U)
+        EDriverArchetype::TireWhisperer,     // Slot 0 (P1): Smooth U-Line tire master (PrecisionPace legacy)
+        EDriverArchetype::SwitchbackArtist,  // Slot 1 (P2): V-Line cutback specialist (ApexHunter legacy)
+        EDriverArchetype::PrecisionPace,     // Slot 2 (P3): Smooth U-Line momentum master (PrecisionPace legacy)
+        EDriverArchetype::DefensiveWall,     // Slot 3 (P4): V-Line iron defender anchoring mid-pack C5/C7 duels
+        EDriverArchetype::Balanced,          // Slot 4 (P5): Neutral tactical strategist
+        EDriverArchetype::ApexHunter,        // Slot 5 (P6): Aggressive V-Line late braker charging forward
+        EDriverArchetype::QualifyingCharger, // Slot 6 (P7): Early-stint sprinter charging from mid-rear
+        EDriverArchetype::Opportunist        // Slot 7 (P8): Aggressive late-braking attacker from rear
     };
     const int32 Mod = ((AiOrdinal % DriverArchetypeCount) + DriverArchetypeCount) % DriverArchetypeCount;
     return GridOrder[Mod];

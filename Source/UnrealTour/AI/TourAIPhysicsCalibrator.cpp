@@ -49,20 +49,19 @@ namespace PhysicsCalibratorConstants
 
     // [Dimensionless] Orthogonal DNA push-vs-conservation weighting for clean-air GT3 Pro spread.
     // Centered on Balanced (Brake=0.68, Bold=0.70, Tire=0.75 -> exact 0.0000; zero solo Balanced impact).
-    // Item 328 Wave 3: asymmetric physical-grip-safe Pro GT3 span ([-0.16%, +0.56%] -> ~0.72% total =
-    // 0.85-0.96 s/lap across Silverstone/Spa/Suzuka, zero artificial rubber-banding): aggressive late-brakers
-    // stay strictly inside physical tire friction ceilings (LateralUse <= 0.948, BrakeUse <= 0.954) while
-    // smooth/tire-care archetypes (PRC, WSP) run authentic clean-air conservation, fueling real L1/L2/L3 duels!
+    // Item 352 AI 4.2 Wave 3: pure style natural pace spread [-0.22%, +0.58%] (~0.80% = ~1.0 s/lap across
+    // Silverstone/Spa/Suzuka, strictly zero rubber-banding): aggressive late-brakers stay strictly inside
+    // physical tire friction ceilings while smooth/tire-care archetypes (PRC, WSP) preserve early-stint rubber.
     inline constexpr double DnaBalancedBrakeRef = 0.68;
     inline constexpr double DnaBalancedBoldRef = 0.70;
     inline constexpr double DnaBalancedTireRef = 0.75;
     inline constexpr double DnaPaceBrakeWeight = 0.50;
     inline constexpr double DnaPaceBoldWeight = 0.30;
     inline constexpr double DnaPaceTireWeight = -0.35;
-    inline constexpr double DnaPaceFastSpanScale = 0.0046;
-    inline constexpr double DnaPaceConserveSpanScale = 0.0275;
-    inline constexpr double DnaPaceMaxFastFrac = 0.0016;
-    inline constexpr double DnaPaceMaxConserveFrac = 0.0056;
+    inline constexpr double DnaPaceFastSpanScale = 0.0062;
+    inline constexpr double DnaPaceConserveSpanScale = 0.0285;
+    inline constexpr double DnaPaceMaxFastFrac = 0.0022;
+    inline constexpr double DnaPaceMaxConserveFrac = 0.0058;
 }
 
 double FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(

@@ -229,6 +229,9 @@ struct FRacecraftInput
     // True when 2-wide without imminent door-contact risk within 25 m of corner exit (Item 351 AI 4.2 Wave 2),
     // raising SmoothedOffLineCapMps recovery slew from 18.0 -> 32.0 m/s^2 for crisp 2-wide exit acceleration.
     bool bTwoWideExitRelease = false;
+    // True when actively defending the inside line (C5, post-launch; Item 352 AI 4.2 Wave 3),
+    // restoring physical 0.88 inside geometric tightening in SolveDisplacedArcBraking.
+    bool bActiveInsideDefense = false;
     // Step 13 3-zone tire thermal & wear coupling (1.0 when optimal / !Thermal.bValid).
     double ThermalPaceScale = 1.0;
     double ThermalGripConservatism = 1.0;

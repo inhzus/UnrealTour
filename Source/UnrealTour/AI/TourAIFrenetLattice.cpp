@@ -1295,13 +1295,18 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
             // --- C7: SwitchbackCutback (O4 OverUnderCutback) ---
             // Triggers strictly on genuine inside-defender counters or armed switchbacks (never randomly
-            // swinging wide at normal un-defended corners!).
+            // swinging wide at normal un-defended corners!). When Horizon.bLeadDefendingInside is true
+            // within gap <= 15 m & DistToEntryM <= 115 m, grant a decisive late-apex Over-Under utility
+            // bonus and remove artificial setup capping so the attacker squares off and blasts past on exit!
             if ((InsideSign != 0) && !bLap1ZipperFunnel
                 && (BestAheadGapM <= 18.0)
-                && (DistToEntryM <= 115.0)
+                && (DistToEntryM <= SwitchbackDefendMaxEntryDistM)
                 && (Horizon.bLeadDefendingInside || Input.PrevSwitchbackArmedTimerS > 0.0))
             {
-                const bool bSwitchbackExitPhase = (DistToApexM <= 16.0);
+                const bool bSwitchbackExitPhase = (DistToApexM <= SwitchbackExitPhaseDistM);
+                const bool bLeadDefendCounterWindow = Horizon.bLeadDefendingInside
+                    && (BestAheadGapM <= SwitchbackDefendMaxGapM)
+                    && (DistToEntryM <= SwitchbackDefendMaxEntryDistM);
                 const double CutbackBound = FMath::Max(1.5, PassBound - 0.35);
                 const int32 SignO4 = (bSwitchbackExitPhase && bInsideOpen) ? InsideSign : OutsideSign;
                 const double WideSetupLat = bOutsideOpen
@@ -1312,10 +1317,12 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     : FMath::Clamp(WideSetupLat, -CutbackBound, CutbackBound);
                 const double VLineCutbackBonus = 0.28 * FMath::Max(0.0, LineStyleVU);
                 const double HandoverYieldPen = Horizon.bOppositeSignLinkedHandover ? 0.55 : 0.0;
-                const double UO4 = 0.28 * ProxW
+                const double DefendCounterBonus = bLeadDefendCounterWindow
+                    ? SwitchbackDefendBonus : (Horizon.bLeadDefendingInside ? 0.62 : 0.0);
+                const double UO4 = 0.32 * ProxW
                     + 0.72 * C0ExitScore
-                    + (Horizon.bLeadDefendingInside ? 0.62 : 0.0)
-                    + (Horizon.bPreferExitSetupOverDive ? 0.26 : 0.0)
+                    + DefendCounterBonus
+                    + (Horizon.bPreferExitSetupOverDive ? 0.28 : 0.0)
                     + (Input.PrevSwitchbackArmedTimerS > 0.0 ? 0.30 : 0.0)
                     + VLineCutbackBonus
                     - HandoverYieldPen
@@ -1325,11 +1332,11 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 C7.Maneuver = EManeuverType::OverUnderCutback;
                 C7.LaneSlot = (SignO4 == InsideSign) ? ELaneSlot::Inside : ELaneSlot::Outside;
                 C7.TargetTrackLatM = LatO4;
-                C7.BlendRateMps = 2.6;
+                C7.BlendRateMps = 2.8;
                 C7.PassSign = SignO4;
                 C7.PrimaryOpponentIndex = ClosestAhead->CarIndex;
                 C7.bUseCenterlineLat = true;
-                C7.bCutbackSetupCap = !bSwitchbackExitPhase && !bOutsideOpen;
+                C7.bCutbackSetupCap = false;
                 C7.bValid = true;
                 C7.CostIntent = -UO4;
                 C7.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, LatO4, 0.0, PassTransLenM);
@@ -1730,7 +1737,12 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 const bool bAheadInBlockBand = (DsAtK > CombLen * 0.4 && DsAtK < BlockRangeM)
                     || (Nb.InitialDsM > 0.0 && Nb.InitialBumperGapM < BlockRangeM
                         && DsAtK > -CombLen && DsAtK <= CombLen * 0.4);
-                if (bAheadInBlockBand && AbsDnK < CombW + TrafficBlockLatPadM
+                const bool bSwitchbackTargetCutUnder = (Cand.Id == ELatticeCandidateId::SwitchbackCutback)
+                    && !Out.bGracefulTurnInAbort
+                    && Horizon.bLeadDefendingInside
+                    && (Nb.CarIndex == Cand.PrimaryOpponentIndex)
+                    && (RN.TimeS >= SwitchbackExitGainStartTimeS);
+                if (bAheadInBlockBand && !bSwitchbackTargetCutUnder && AbsDnK < CombW + TrafficBlockLatPadM
                     && Pt.SpeedMps < NodeSpeedMps - TrafficBlockSpeedThreshMps)
                 {
                     const double BlockW = 1.0 - SmoothStepRange(CombW + 0.15, CombW + TrafficBlockLatPadM, AbsDnK);
@@ -1762,6 +1774,18 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     const double GapK = FMath::Max(0.1, DsAtK - CombLen);
                     MinCandTtc = FMath::Min(MinCandTtc, GapK / (Ego.SpeedMps - Pt.SpeedMps));
                 }
+            }
+
+            // Genuine C7 Over-Under switchback post-apex exit traction advantage over an inside defender
+            // (Item 352 AI 4.2 Wave 3: reflects physical squared-off exit speed vs tighter inside arc).
+            if (Cand.Id == ELatticeCandidateId::SwitchbackCutback
+                && !Out.bGracefulTurnInAbort
+                && Horizon.bLeadDefendingInside
+                && (BestAheadGapM <= SwitchbackDefendMaxGapM)
+                && (RN.TimeS >= SwitchbackExitGainStartTimeS))
+            {
+                const double ExitGainW = SmoothStepRange(SwitchbackExitGainStartTimeS, 2.0, RN.TimeS);
+                NodeSpeedMps += SwitchbackExitSpeedGainMps * ExitGainW;
             }
 
             NodeSpeedMps = FMath::Max(6.0, NodeSpeedMps);

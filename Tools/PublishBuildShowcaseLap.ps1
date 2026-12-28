@@ -1,12 +1,13 @@
 ﻿<#
 .SYNOPSIS
-    Post-Build Epic 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v3: Pure-GT3 Grid + First-Person View + P3/P4 Focus + Live HUD + Synced Game Audio + Google Drive Default).
+    Post-Build Epic 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v4: Pure-GT3 Grid + Default Rear Chase Camera + P3/P4 Focus + Live HUD + Synced Game Audio + Google Drive Default).
 
 .DESCRIPTION
     Selects a uniform-random combustion GT3 race car (5 GT3 models -- ZERO EVs by default),
-    first-person driving camera (Hood -- no TV Director or Chase views by default; explicit
-    -Camera override remains supported), focus grid slot (P3 or P4 -- 0-based car index 2 or 3 --
-    placing the chosen GT3 into that exact slot surrounded by all 5 GT3 manufacturers on an
+    the game default rear chase camera (Close Chase -- FTourChaseCamera::EView::Close /
+    TourSettings::ECameraView::Close, index 0, INI View=close; no Hood or TV Director by
+    default; explicit -Camera override remains supported), focus grid slot (P3 or P4 --
+    0-based car index 2 or 3 -- placing the chosen GT3 into that exact slot surrounded by all 5 GT3 manufacturers on an
     8-car pure-GT3 grid), and circuit (all registered circuits, auto-extensible when new tracks
     such as Monza land). Runs a real 8-car High-difficulty Spectate Race for 1 full lap at Epic
     quality strictly offscreen under Tools/WithGpuLock.ps1 with:
@@ -32,7 +33,7 @@
     .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot C:\Users\suun\code\UnrealTour
 
 .EXAMPLE
-    .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera Hood -GridPos 3 -DryRun
+    .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera Close -GridPos 3 -DryRun
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -Destination Oss -Track Silverstone -DryRun
@@ -43,7 +44,7 @@ param(
     [string]$ProjectRoot = 'C:\Users\suun\code\UnrealTour',
     [string]$Car = '',
     [string]$Track = '',
-    [string]$Camera = '',
+    [string]$Camera = 'Close',
     [ValidateRange(0, 8)]
     [int]$GridPos = 0,
     [ValidateSet('Low', 'Medium', 'High', 'Epic', 'Ultra')]
@@ -124,7 +125,7 @@ function Get-CryptoRandomIndex {
 }
 
 function Resolve-VehicleCatalog {
-    # v3 Showcase Policy: Default random selection pool contains ONLY the 5 combustion GT3 race cars
+    # v3/v4 Showcase Policy: Default random selection pool contains ONLY the 5 combustion GT3 race cars
     # (DefaultPool = $true). SU7 Ultra remains resolvable strictly via explicit -Car SU7 override
     # and is NEVER picked by default or placed into the 8-car AI grid.
     return @(
@@ -234,28 +235,19 @@ function Resolve-TrackCatalog {
 }
 
 function Resolve-CameraCatalog {
-    # v3 Showcase Policy: Default selection uses UnrealTour's first-person driving view (Hood —
-    # authentic cowl-mounted first-person camera in FTourChaseCamera::EView::Hood; no separate
-    # Cockpit enum exists). Chase and TV Director views remain available strictly via explicit
-    # -Camera override and are excluded from default selection (DefaultPool = $false).
+    # v4 Showcase Policy: Default selection uses UnrealTour's default rear chase view
+    # (Close Chase -- FTourChaseCamera::EView::Close / TourSettings::ECameraView::Close, index 0,
+    # INI [Camera] View=close). Far Chase, Hood (first-person), and TV Director remain available
+    # strictly via explicit -Camera override and are excluded from default selection (DefaultPool = $false).
     return @(
-        [pscustomobject]@{
-            Id           = 'Hood'
-            Slug         = 'hood'
-            DisplayName  = 'Hood (First-Person)'
-            IniView      = 'hood'
-            IsTvDirector = $false
-            DefaultPool  = $true
-            Aliases      = @('hood', 'cowl', 'bonnet', 'fpv', 'first-person', 'firstperson', 'cockpit')
-        },
         [pscustomobject]@{
             Id           = 'Close'
             Slug         = 'close-chase'
             DisplayName  = 'Close Chase'
             IniView      = 'close'
             IsTvDirector = $false
-            DefaultPool  = $false
-            Aliases      = @('close', 'close-chase', 'close chase', 'chase')
+            DefaultPool  = $true
+            Aliases      = @('close', 'close-chase', 'close chase', 'chase', 'default', 'rear-chase', 'rear chase', 'default-chase', 'default chase')
         },
         [pscustomobject]@{
             Id           = 'Far'
@@ -265,6 +257,15 @@ function Resolve-CameraCatalog {
             IsTvDirector = $false
             DefaultPool  = $false
             Aliases      = @('far', 'far-chase', 'far chase')
+        },
+        [pscustomobject]@{
+            Id           = 'Hood'
+            Slug         = 'hood'
+            DisplayName  = 'Hood (First-Person)'
+            IniView      = 'hood'
+            IsTvDirector = $false
+            DefaultPool  = $false
+            Aliases      = @('hood', 'cowl', 'bonnet', 'fpv', 'first-person', 'firstperson', 'cockpit')
         },
         [pscustomobject]@{
             Id           = 'TvDirector'
@@ -737,9 +738,10 @@ $driveRelFolder = if ($resolvedGoogleDriveDir.StartsWith($myDrivePrefix, [System
 }
 $driveRelPath = '{0}/{1}' -f $driveRelFolder, $mp4FileName
 
-Write-ShowcaseLog ("Selected Showcase Run (v3): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} quality={10} {11}x{12}@{13}fps tod={14} weather={15} dest={16}" -f `
+Write-ShowcaseLog ("Selected Showcase Run (v4): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} (id={10}, iniView={11}) quality={12} {13}x{14}@{15}fps tod={16} weather={17} dest={18}" -f `
     $commitSha, $chosenTrack.DisplayName, $chosenTrack.CliId, $chosenCar.DisplayName, $chosenCar.CliId, `
     $gridPosLabel, $focusCarIndex, $SpectateAiCount, $AiDifficulty, $chosenCamera.DisplayName, `
+    $chosenCamera.Id, $chosenCamera.IniView, `
     $Quality, $Width, $Height, $Fps, $TimeOfDay, $Weather, $Destination)
 Write-ShowcaseLog ("Grid Lineup (P1..P{0}): {1}" -f $SpectateAiCount, $gridSlotsCsv)
 if ($Destination -eq 'GoogleDrive') {
@@ -814,6 +816,7 @@ if ($DryRun) {
         GridLineup      = $gridSlots
         Camera          = $chosenCamera.DisplayName
         CameraId        = $chosenCamera.Id
+        CameraIniView   = $chosenCamera.IniView
         Quality         = $Quality
         Resolution      = ('{0}x{1}' -f $Width, $Height)
         Fps             = $Fps
@@ -1154,6 +1157,7 @@ try {
         GridLineup       = $gridSlots
         Camera           = $chosenCamera.DisplayName
         CameraId         = $chosenCamera.Id
+        CameraIniView    = $chosenCamera.IniView
         HudComposited    = $true
         Quality          = $Quality
         TimeOfDay        = $TimeOfDay

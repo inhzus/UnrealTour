@@ -46,11 +46,10 @@ public:
 	static constexpr int32 TrackShellHeroCloseForcedLodModel = 2;     // 1-based -> LOD1
 	static constexpr int32 TrackShellDistantMidForcedLodModel = 3;    // 1-based -> LOD2
 	static constexpr int32 TrackShellDistantFarForcedLodModel = 4;    // 1-based -> LOD3
-	static constexpr int32 TrackShellShadowProxyMinLodIndex = 3;      // 0-based LOD3 (~12-14k tris, <4 mm silhouette delta)
+	static constexpr int32 TrackShellShadowProxyMinLodIndex = 1;      // 0-based LOD1 -> matches rendered shell LOD (0 mm self-shadow acne)
 	static constexpr int32 TrackWheelAutoLodModel = 0;                // 0 -> screen-size automatic LOD for close wheels
 	static constexpr int32 TrackWheelDistantMidForcedLodModel = 2;    // 1-based -> LOD1
 	static constexpr int32 TrackWheelDistantFarForcedLodModel = 3;    // 1-based -> LOD2
-	static constexpr int32 TrackWheelShadowProxyMinLodIndex = 2;      // 0-based LOD2 (~5.6k tris, symmetric tire shadow)
 	static constexpr double RivalDetailEnterMidDistCm = 3500.0;       // 35.0 m -> enter DistantMid (hysteresis upper)
 	static constexpr double RivalDetailExitMidDistCm = 3000.0;        // 30.0 m -> return HeroClose (hysteresis lower)
 	static constexpr double RivalDetailEnterFarDistCm = 6500.0;       // 65.0 m -> enter DistantFar
@@ -73,11 +72,12 @@ public:
 	static UMaterialInterface* ResolveOpaqueShadowOnlyMaterial();
 	// Assigns ResolveOpaqueShadowOnlyMaterial() to every non-translucent slot on Proxy, preserving translucent glass cutouts.
 	static void ApplyOpaqueShadowOnlyMaterials(UStaticMeshComponent* Proxy, const UStaticMeshComponent* Source);
+	// Returns true when any material slot on Source uses BLEND_Masked (worth decoupling onto an opaque Depth-Only shadow proxy).
+	static bool HasAnyMaskedMaterialSlot(const UStaticMeshComponent* Source);
 
 	UStaticMeshComponent* GetStaticShellComponent() const { return StaticShell.Get(); }
 	UStaticMeshComponent* GetStaticShellShadowProxyComponent() const { return StaticShellShadowProxy.Get(); }
 	UStaticMeshComponent* GetStaticWheelComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticWheels[Index].Get() : nullptr; }
-	UStaticMeshComponent* GetStaticWheelShadowProxyComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticWheelShadowProxies[Index].Get() : nullptr; }
 	UStaticMeshComponent* GetStaticCaliperComponent(int32 Index) const { return (Index >= 0 && Index < 4) ? StaticCalipers[Index].Get() : nullptr; }
 	bool IsUsingTrackShadowProxies() const { return bUsingTrackShadowProxies; }
 	bool AreCalipersVisible() const { return bCalipersVisible; }
@@ -185,7 +185,6 @@ private:
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShell;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticShellShadowProxy;
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheels[4];
-	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticWheelShadowProxies[4];
 	UPROPERTY() TObjectPtr<UStaticMeshComponent> StaticCalipers[4];
 	UPROPERTY() TObjectPtr<UMaterialInterface> WindowMaterial;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLights;

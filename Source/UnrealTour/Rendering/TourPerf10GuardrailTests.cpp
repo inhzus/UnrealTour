@@ -60,10 +60,8 @@ bool FTourPerf10GuardrailTest::RunTest(const FString&)
 
 	// 1. P1.0-A: Named constant sanity (zero magic-number regression & hysteresis invariants).
 	{
-		TestEqual(TEXT("P1.0-A: Track shell shadow proxy targets LOD3"),
-			ATourCarBody::TrackShellShadowProxyMinLodIndex, 3);
-		TestEqual(TEXT("P1.0-A: Track wheel shadow proxy targets LOD2"),
-			ATourCarBody::TrackWheelShadowProxyMinLodIndex, 2);
+		TestEqual(TEXT("P1.0-A: Track shell shadow proxy starts at LOD1 to match HeroClose shell (0 mm self-shadow error)"),
+			ATourCarBody::TrackShellShadowProxyMinLodIndex, 1);
 		TestTrue(TEXT("P1.0-A: Detail-tier hysteresis bands strictly ordered"),
 			ATourCarBody::RivalDetailExitMidDistCm < ATourCarBody::RivalDetailEnterMidDistCm &&
 			ATourCarBody::RivalDetailEnterMidDistCm < ATourCarBody::RivalDetailExitFarDistCm &&
@@ -128,19 +126,19 @@ bool FTourPerf10GuardrailTest::RunTest(const FString&)
 					TestEqual(TEXT("P1.0-A: Track GT3 StaticShell stays locked to LOD1 (ForcedLodModel=2)"),
 						ShellComp->ForcedLodModel, ATourCarBody::TrackShellHeroCloseForcedLodModel);
 
-					// Shadow proxy: LOD3, opaque depth-only materials on non-translucent slots, hidden from main/HWRT.
+					// Shadow proxy: LOD-matched (LOD1 HeroClose), opaque depth-only materials on non-translucent slots, hidden from main/depth/HWRT.
 					TestTrue(TEXT("P1.0-A: ShellShadowProxy casts hidden shadow"),
 						ShellShadowProxy->CastShadow != 0 && ShellShadowProxy->bCastHiddenShadow != 0);
-					TestFalse(TEXT("P1.0-A: ShellShadowProxy excluded from main pass"),
-						ShellShadowProxy->bRenderInMainPass != 0);
+					TestFalse(TEXT("P1.0-A: ShellShadowProxy excluded from main & depth prepass"),
+						ShellShadowProxy->bRenderInMainPass != 0 || ShellShadowProxy->bRenderInDepthPass != 0);
 					TestFalse(TEXT("P1.0-A: ShellShadowProxy excluded from HWRT TLAS"),
 						ShellShadowProxy->bVisibleInRayTracing != 0);
 					TestFalse(TEXT("P1.0-A: ShellShadowProxy excluded from DistanceFieldLighting"),
 						ShellShadowProxy->bAffectDistanceFieldLighting != 0);
-					TestEqual(TEXT("P1.0-A: ShellShadowProxy locked to LOD3"),
+					TestEqual(TEXT("P1.0-A: ShellShadowProxy MinLOD matches HeroClose LOD1"),
 						ShellShadowProxy->MinLOD, ATourCarBody::TrackShellShadowProxyMinLodIndex);
-					TestEqual(TEXT("P1.0-A: ShellShadowProxy ForcedLodModel == LOD3+1"),
-						ShellShadowProxy->ForcedLodModel, ATourCarBody::TrackShellShadowProxyMinLodIndex + 1);
+					TestEqual(TEXT("P1.0-A: ShellShadowProxy ForcedLodModel matches StaticShell ForcedLodModel"),
+						ShellShadowProxy->ForcedLodModel, ShellComp->ForcedLodModel);
 
 					bool bAllNonTranslucentSlotsOpaqueSingleSided = true;
 					const int32 NumShellSlots = ShellShadowProxy->GetNumMaterials();
@@ -163,18 +161,10 @@ bool FTourPerf10GuardrailTest::RunTest(const FString&)
 				for (int32 Corner = 0; Corner < 4; ++Corner)
 				{
 					UStaticMeshComponent* WheelComp = TrackGt3->GetStaticWheelComponent(Corner);
-					UStaticMeshComponent* WheelProxy = TrackGt3->GetStaticWheelShadowProxyComponent(Corner);
-					if (TestNotNull(TEXT("P1.0-A: StaticWheel present"), WheelComp) &&
-						TestNotNull(TEXT("P1.0-A: StaticWheelShadowProxy present"), WheelProxy))
+					if (TestNotNull(TEXT("P1.0-A: StaticWheel present"), WheelComp))
 					{
-						TestFalse(TEXT("P1.0-A: StaticWheel delegates shadow casting to non-spinning proxy"),
+						TestTrue(TEXT("P1.0-A: Opaque StaticWheel casts shadow directly (zero extra wheel-proxy occlusion bloat)"),
 							WheelComp->CastShadow != 0);
-						TestTrue(TEXT("P1.0-A: WheelShadowProxy casts hidden shadow at LOD2 without main/HWRT"),
-							WheelProxy->CastShadow != 0 &&
-							WheelProxy->bCastHiddenShadow != 0 &&
-							!WheelProxy->bRenderInMainPass &&
-							!WheelProxy->bVisibleInRayTracing &&
-							WheelProxy->MinLOD <= ATourCarBody::TrackWheelShadowProxyMinLodIndex);
 					}
 				}
 

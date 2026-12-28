@@ -1153,8 +1153,9 @@ namespace
 constexpr int32 ShowroomSourceHeroForcedLodModel = 1;  // 1-based -> lossless LOD0 for 70mm telephoto Showroom
 constexpr int32 ShowroomHWRTProxyMinLodIndex = 1;      // 0-based -> LOD1 painted MID for Lumen HWRT reflections
 constexpr int32 ShowroomHWRTProxyForcedLodModel = 2;   // 1-based -> LOD1
-constexpr int32 ShowroomShadowProxyMinLodIndex = 2;    // 0-based -> LOD2 opaque Depth-Only shadow proxy
+constexpr int32 ShowroomShadowProxyMinLodIndex = 1;    // 0-based -> LOD1 opaque Depth-Only shadow proxy (0 self-shadow acne on LOD0)
 const FName ShowroomHWRTProxyTag(TEXT("TourShowroomHWRTProxy"));
+const FName ShowroomHWRTNoShadowProxyTag(TEXT("TourShowroomHWRTNoShadowProxy"));
 const FName ShowroomShadowProxyTag(TEXT("TourShowroomOpaqueShadowProxy"));
 } // namespace
 
@@ -1171,9 +1172,13 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
         UStaticMesh* Mesh = Src->GetStaticMesh();
         if (!Mesh || Mesh->GetNumLODs() <= 1) continue;
 
+        const bool bSrcCastsShadow = (Src->CastShadow != 0);
+        const bool bDecoupleOpaqueShadowProxy = bSrcCastsShadow && ATourCarBody::HasAnyMaskedMaterialSlot(Src);
+
         // Keep 100% lossless LOD0 visual mesh in the main raster pass while delegating:
-        //  1) HWRT / Lumen scene representation to a locked LOD1 painted-MID proxy (0 shadow cost)
-        //  2) VSM ShadowDepths to a dedicated LOD2 opaque Depth-Only proxy (0 Masked PS / 0 RT cost)
+        //  1) HWRT / Lumen scene representation to a locked LOD1 painted-MID proxy
+        //  2) For shadow-casting masked shells (GT3 BODY/CHASSIS), VSM ShadowDepths to a single dedicated
+        //     LOD1 opaque Depth-Only proxy (0 Masked/Two-Sided PS, 0 caliper shadow bloat, +1 instance only).
         Src->bOverrideMinLOD = false;
         Src->SetForcedLodModel(ShowroomSourceHeroForcedLodModel);
         Src->SetCastShadow(false);
@@ -1191,6 +1196,7 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
         UStaticMeshComponent* HWRTProxy = NewObject<UStaticMeshComponent>(PreviewCar, HWRTProxyName);
         if (!HWRTProxy) continue;
 
+        const bool bHWRTProxyCastsShadow = bSrcCastsShadow && !bDecoupleOpaqueShadowProxy;
         HWRTProxy->SetStaticMesh(Mesh);
         const int32 NumMats = Src->GetNumMaterials();
         for (int32 M = 0; M < NumMats; ++M)
@@ -1210,52 +1216,60 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
         HWRTProxy->bRenderInMainPass = true;
         HWRTProxy->SetHiddenInGame(true, false);
         HWRTProxy->SetVisibility(bShowroomVisible, false);
-        HWRTProxy->SetCastShadow(false);
-        HWRTProxy->bCastDynamicShadow = false;
-        HWRTProxy->bCastHiddenShadow = false;
+        HWRTProxy->SetCastShadow(bHWRTProxyCastsShadow && bShowroomVisible);
+        HWRTProxy->bCastDynamicShadow = bHWRTProxyCastsShadow;
+        HWRTProxy->bCastHiddenShadow = bHWRTProxyCastsShadow && bShowroomVisible;
         HWRTProxy->bCastContactShadow = false;
         HWRTProxy->bVisibleInRayTracing = bShowroomVisible;
         HWRTProxy->bAffectDistanceFieldLighting = bShowroomVisible;
         HWRTProxy->bAffectDynamicIndirectLighting = bShowroomVisible;
         HWRTProxy->bAffectIndirectLightingWhileHidden = bShowroomVisible;
-        HWRTProxy->ComponentTags.AddUnique(ShowroomHWRTProxyTag);
+        HWRTProxy->ComponentTags.AddUnique(bHWRTProxyCastsShadow ? ShowroomHWRTProxyTag : ShowroomHWRTNoShadowProxyTag);
         TourMenuStageInternal::EnableShowroomLightingChannels(HWRTProxy);
         HWRTProxy->SetupAttachment(Src);
         HWRTProxy->SetRelativeTransform(FTransform::Identity);
         HWRTProxy->RegisterComponent();
         PreviewCarProxies.Add(HWRTProxy);
 
-        // 2) P1.0-A: Dedicated LOD2 opaque Depth-Only shadow proxy (zero Masked/Two-Sided shadow PS).
-        const FName ShadowProxyName = MakeUniqueObjectName(PreviewCar, UStaticMeshComponent::StaticClass(), TEXT("ShowroomOpaqueShadowProxy"));
-        if (UStaticMeshComponent* ShadowProxy = NewObject<UStaticMeshComponent>(PreviewCar, ShadowProxyName))
+        // 2) P1.0-A: Dedicated LOD1 opaque Depth-Only shadow proxy ONLY for masked shadow-casting shells.
+        if (bDecoupleOpaqueShadowProxy)
         {
-            const int32 ShadowLodIdx = FMath::Min(ShowroomShadowProxyMinLodIndex, Mesh->GetNumLODs() - 1);
-            ShadowProxy->SetStaticMesh(Mesh);
-            ATourCarBody::ApplyOpaqueShadowOnlyMaterials(ShadowProxy, Src);
-            ShadowProxy->SetMobility(EComponentMobility::Movable);
-            ShadowProxy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            ShadowProxy->SetGenerateOverlapEvents(false);
-            ShadowProxy->SetCanEverAffectNavigation(false);
-            ShadowProxy->bOverrideMinLOD = true;
-            ShadowProxy->MinLOD = ShadowLodIdx;
-            ShadowProxy->SetForcedLodModel(ShadowLodIdx + 1);
-            ShadowProxy->SetRenderInMainPass(false);
-            ShadowProxy->SetHiddenInGame(true, false);
-            ShadowProxy->SetVisibility(bShowroomVisible, false);
-            ShadowProxy->SetCastShadow(bShowroomVisible);
-            ShadowProxy->bCastDynamicShadow = true;
-            ShadowProxy->bCastHiddenShadow = bShowroomVisible;
-            ShadowProxy->bCastContactShadow = false;
-            ShadowProxy->bVisibleInRayTracing = false;
-            ShadowProxy->bAffectDistanceFieldLighting = false;
-            ShadowProxy->bAffectDynamicIndirectLighting = false;
-            ShadowProxy->bAffectIndirectLightingWhileHidden = false;
-            ShadowProxy->ComponentTags.AddUnique(ShowroomShadowProxyTag);
-            TourMenuStageInternal::EnableShowroomLightingChannels(ShadowProxy);
-            ShadowProxy->SetupAttachment(Src);
-            ShadowProxy->SetRelativeTransform(FTransform::Identity);
-            ShadowProxy->RegisterComponent();
-            PreviewCarProxies.Add(ShadowProxy);
+            const FName ShadowProxyName = MakeUniqueObjectName(PreviewCar, UStaticMeshComponent::StaticClass(), TEXT("ShowroomOpaqueShadowProxy"));
+            if (UStaticMeshComponent* ShadowProxy = NewObject<UStaticMeshComponent>(PreviewCar, ShadowProxyName))
+            {
+                const int32 ShadowLodIdx = FMath::Min(ShowroomShadowProxyMinLodIndex, Mesh->GetNumLODs() - 1);
+                ShadowProxy->SetStaticMesh(Mesh);
+                ATourCarBody::ApplyOpaqueShadowOnlyMaterials(ShadowProxy, Src);
+                ShadowProxy->SetMobility(EComponentMobility::Movable);
+                ShadowProxy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                ShadowProxy->SetGenerateOverlapEvents(false);
+                ShadowProxy->SetCanEverAffectNavigation(false);
+                ShadowProxy->bOverrideMinLOD = true;
+                ShadowProxy->MinLOD = ShadowLodIdx;
+                ShadowProxy->SetForcedLodModel(ShadowLodIdx + 1);
+                ShadowProxy->SetRenderInMainPass(false);
+                ShadowProxy->SetRenderInDepthPass(false);
+                ShadowProxy->bUseAsOccluder = false;
+                ShadowProxy->SetReceivesDecals(false);
+                ShadowProxy->bEvaluateWorldPositionOffset = false;
+                ShadowProxy->bWorldPositionOffsetWritesVelocity = false;
+                ShadowProxy->SetHiddenInGame(true, false);
+                ShadowProxy->SetVisibility(bShowroomVisible, false);
+                ShadowProxy->SetCastShadow(bShowroomVisible);
+                ShadowProxy->bCastDynamicShadow = true;
+                ShadowProxy->bCastHiddenShadow = bShowroomVisible;
+                ShadowProxy->bCastContactShadow = false;
+                ShadowProxy->bVisibleInRayTracing = false;
+                ShadowProxy->bAffectDistanceFieldLighting = false;
+                ShadowProxy->bAffectDynamicIndirectLighting = false;
+                ShadowProxy->bAffectIndirectLightingWhileHidden = false;
+                ShadowProxy->ComponentTags.AddUnique(ShowroomShadowProxyTag);
+                TourMenuStageInternal::EnableShowroomLightingChannels(ShadowProxy);
+                ShadowProxy->SetupAttachment(Src);
+                ShadowProxy->SetRelativeTransform(FTransform::Identity);
+                ShadowProxy->RegisterComponent();
+                PreviewCarProxies.Add(ShadowProxy);
+            }
         }
     }
 }
@@ -1298,11 +1312,13 @@ void ATourMenuStage::ApplyShowroomVisibility()
                     if (PreviewCarProxies.Contains(SM))
                     {
                         const bool bIsShadowOnlyProxy = SM->ComponentTags.Contains(ShowroomShadowProxyTag);
+                        const bool bIsNoShadowHWRTProxy = SM->ComponentTags.Contains(ShowroomHWRTNoShadowProxyTag);
                         SM->SetVisibility(bShowroomVisible, false);
                         SM->SetHiddenInGame(true, false);
                         if (bIsShadowOnlyProxy)
                         {
                             SM->SetRenderInMainPass(false);
+                            SM->SetRenderInDepthPass(false);
                             SM->SetCastShadow(bShowroomVisible);
                             SM->bCastHiddenShadow = bShowroomVisible;
                             SM->bVisibleInRayTracing = false;
@@ -1312,8 +1328,9 @@ void ATourMenuStage::ApplyShowroomVisibility()
                         }
                         else
                         {
-                            SM->SetCastShadow(false);
-                            SM->bCastHiddenShadow = false;
+                            const bool bCast = !bIsNoShadowHWRTProxy && bShowroomVisible;
+                            SM->SetCastShadow(bCast);
+                            SM->bCastHiddenShadow = bCast;
                             SM->bVisibleInRayTracing = bShowroomVisible;
                             SM->bAffectDistanceFieldLighting = bShowroomVisible;
                             SM->bAffectDynamicIndirectLighting = bShowroomVisible;

@@ -4,93 +4,27 @@ namespace TourAI
 {
 FDriverDNA FDriverDNA::ForArchetype(EDriverArchetype InArchetype)
 {
-    FDriverDNA D;
-    D.Archetype = InArchetype;
-    switch (InArchetype)
-    {
-    case EDriverArchetype::ApexHunter:
-        // The Late-Braker: V-Line (+0.75), deep trail braking, bold inside dives.
-        D.LineStyleVU = +0.75;
-        D.BrakeAggression = 0.92;
-        D.RacecraftBoldness = 0.88;
-        D.DefenseCommitment = 0.72;
-        D.PressureComposure = 0.75;
-        D.TireManagement = 0.40;
-        break;
-
-    case EDriverArchetype::PrecisionPace:
-        // The Momentum Master: U-Line (-0.80), smooth early brake, high composure & tire care.
-        D.LineStyleVU = -0.80;
-        D.BrakeAggression = 0.45;
-        D.RacecraftBoldness = 0.58;
-        D.DefenseCommitment = 0.50;
-        D.PressureComposure = 0.92;
-        D.TireManagement = 0.90;
-        break;
-
-    case EDriverArchetype::DefensiveWall:
-        // The Defensive Wall: V-Line (+0.45), rock-solid FIA one-move inside defense.
-        D.LineStyleVU = +0.45;
-        D.BrakeAggression = 0.65;
-        D.RacecraftBoldness = 0.62;
-        D.DefenseCommitment = 0.95;
-        D.PressureComposure = 0.82;
-        D.TireManagement = 0.65;
-        break;
-
-    case EDriverArchetype::TireWhisperer:
-        // The Tire Whisperer: U-Line (-0.55), proactive clean-air thermal conservation.
-        D.LineStyleVU = -0.55;
-        D.BrakeAggression = 0.50;
-        D.RacecraftBoldness = 0.65;
-        D.DefenseCommitment = 0.55;
-        D.PressureComposure = 0.88;
-        D.TireManagement = 0.96;
-        break;
-
-    case EDriverArchetype::SwitchbackArtist:
-        // The Switchback Artist: strong V-Line (+0.80), late-apex square-off & cutbacks.
-        D.LineStyleVU = +0.80;
-        D.BrakeAggression = 0.84;
-        D.RacecraftBoldness = 0.88;
-        D.DefenseCommitment = 0.60;
-        D.PressureComposure = 0.78;
-        D.TireManagement = 0.70;
-        break;
-
-    case EDriverArchetype::QualifyingCharger:
-        // The Qualifying Charger: fast early-stint attack, lower composure & tire mgmt under pressure.
-        D.LineStyleVU = -0.30;
-        D.BrakeAggression = 0.95;
-        D.RacecraftBoldness = 0.92;
-        D.DefenseCommitment = 0.68;
-        D.PressureComposure = 0.50;
-        D.TireManagement = 0.28;
-        break;
-
-    case EDriverArchetype::Opportunist:
-        // The Opportunist: neutral-U (-0.15), aggressive passer, softer defense, mid composure.
-        D.LineStyleVU = -0.15;
-        D.BrakeAggression = 0.88;
-        D.RacecraftBoldness = 0.90;
-        D.DefenseCommitment = 0.48;
-        D.PressureComposure = 0.64;
-        D.TireManagement = 0.62;
-        break;
-
-    case EDriverArchetype::Balanced:
-    default:
-        // Tactical Strategist / Neutral baseline: LineStyleVU=0.0 preserves solo 3.0-B bit-for-bit!
-        D.Archetype = EDriverArchetype::Balanced;
-        D.LineStyleVU = 0.0;
-        D.BrakeAggression = 0.68;
-        D.RacecraftBoldness = 0.70;
-        D.DefenseCommitment = 0.65;
-        D.PressureComposure = 0.85;
-        D.TireManagement = 0.75;
-        break;
-    }
-    return D;
+    // Consolidated 8-archetype FIA GT3 Driver DNA preset table (Item 355 RFC cleanup).
+    static constexpr FDriverDNA ArchetypePresets[DriverArchetypeCount] = {
+        // 0: Balanced (Tactical Strategist / Neutral baseline: LineStyleVU=0.0 preserves solo bit-for-bit)
+        { EDriverArchetype::Balanced,          0.00, 0.68, 0.70, 0.65, 0.85, 0.75 },
+        // 1: ApexHunter (V-Line late-braker)
+        { EDriverArchetype::ApexHunter,       +0.75, 0.92, 0.88, 0.72, 0.75, 0.40 },
+        // 2: PrecisionPace (U-Line momentum master)
+        { EDriverArchetype::PrecisionPace,    -0.80, 0.45, 0.58, 0.50, 0.92, 0.90 },
+        // 3: DefensiveWall (V-Line iron defender)
+        { EDriverArchetype::DefensiveWall,    +0.45, 0.65, 0.62, 0.95, 0.82, 0.65 },
+        // 4: TireWhisperer (U-Line proactive thermal master)
+        { EDriverArchetype::TireWhisperer,    -0.55, 0.50, 0.65, 0.55, 0.88, 0.96 },
+        // 5: SwitchbackArtist (V-Line late-apex cutback specialist)
+        { EDriverArchetype::SwitchbackArtist, +0.80, 0.84, 0.88, 0.60, 0.78, 0.70 },
+        // 6: QualifyingCharger (Early-stint sprinter)
+        { EDriverArchetype::QualifyingCharger,-0.30, 0.95, 0.92, 0.68, 0.50, 0.28 },
+        // 7: Opportunist (Aggressive late-braking passer)
+        { EDriverArchetype::Opportunist,      -0.15, 0.88, 0.90, 0.48, 0.64, 0.62 }
+    };
+    const int32 Idx = int32(InArchetype);
+    return (Idx >= 0 && Idx < DriverArchetypeCount) ? ArchetypePresets[Idx] : ArchetypePresets[0];
 }
 
 EDriverArchetype FDriverDNA::DefaultGridArchetype(int32 AiOrdinal)

@@ -57,7 +57,7 @@ namespace TrajectorySolverDetail
             {
                 const int32 Im = (I + N - 1) % N;
                 const int32 Ip = (I + 1) % N;
-                Scratch[I] = 0.25 * Values[Im] + 0.50 * Values[I] + 0.25 * Values[Ip];
+                Scratch[I] = PhysConst.Quarter * Values[Im] + 0.50 * Values[I] + PhysConst.Quarter * Values[Ip];
             }
             Swap(Values, Scratch);
         }
@@ -115,37 +115,57 @@ namespace TrajectorySolverDetail
     // blending and lateral-drift radius geometry!
     namespace TrajectorySolverCal
     {
-        // [Physical] m: maximum relative offset classified as a gentle C6 CleanAirWakeEscape line.
-        inline constexpr double CleanAirMaxOffsetGuardM = 0.95;
-        // [Physical] dimensionless: curvature-ratio ceiling K_eff / K_opt below which gentle C6
-        // offsets never override flat-out sweeper speed.
-        inline constexpr double CleanAirMaxCurvRatio = 1.03;
-        // [Physical] dimensionless: minimum speed floor (98.5% of V_opt) for gentle C6 wake-escape lines.
-        inline constexpr double CleanAirMinSpeedFrac = 0.985;
-        // [Physical] Linked S-bend 2-wide lateral-speed conservation (Item 329 Wave 4C).
-        inline constexpr double SideBySideLinkedCurvOnsetInvM  = 0.0055; // 1/m: linked S-bend onset (R <= 182 m)
-        inline constexpr double SideBySideLinkedCurvFullInvM   = 0.0110; // 1/m: full 2-wide conservation (R <= 91 m)
-        inline constexpr double SideBySideLinkedWarmFlashOnC   = 112.0;  // deg C: warm-tire onset (0 on cold launch T1)
-        inline constexpr double SideBySideLinkedWarmFlashFullC = 128.0;  // deg C: full 2-wide S-bend conservation
-        inline constexpr double SideBySideLinkedLatUseTrim     = 0.045;  // dimensionless: -4.5% lateral grip (~-2.3% speed)
-        // [Physical] Centerline inside-corridor & active C5 inside-defense geometric tightening (Item 352 AI 4.2 Wave 3).
-        inline constexpr double CenterlineInsideMaxAnalyticOffsetM = 2.50; // m: nominal inside-corridor analytic offset cap
-        inline constexpr double CenterlineInsideAnalyticScale      = 0.65; // dimensionless: nominal non-defending scale
-        inline constexpr double DefenseInsideMaxAnalyticOffsetM    = 3.80; // m: active C5 inside-defense analytic offset cap
-        inline constexpr double DefenseInsideAnalyticScale         = 0.88; // dimensionless: physical C5 inside-defense tightening
-        inline constexpr double DefenseInsideMinCurvInvM           = 0.0080;// 1/m (R <= 125 m): braking-corner curvature onset
-        inline constexpr double DefenseInsideMaxApexDistM          = 60.0; // m: within 60 m of apex
-        inline constexpr double MinCenterlineHairpinRadiusM        = 12.5; // m: lower clamp preventing inside-column stall
-        // [Physical] V-vs-U cornering line-family phase & lateral shaping bounds (Item 352 AI 4.2 Wave 3).
-        inline constexpr double LineFamilyLateApexShiftVM          = 7.2;    // m: V-line late turn-in & apex shift
-        inline constexpr double LineFamilyEarlyTurnShiftUM         = 6.0;    // m: U-line early turn-in rolling arc shift
-        inline constexpr double LineFamilyDeltaVMaxM               = 0.88;   // m: V-line lateral delta cap inside legal bounds
-        inline constexpr double LineFamilyDeltaUMaxM               = 0.88;   // m: U-line lateral delta cap inside legal bounds
-        inline constexpr double LineFamilyCurvOnsetInvM            = 0.0052; // 1/m: genuine corner onset
-        inline constexpr double LineFamilyCurvFullInvM             = 0.0145; // 1/m: full V/U geometric shaping
-        inline constexpr double LineFamilySmoothKernelM            = 38.0;   // m: zero-phase cyclic binomial C^2 smoothing kernel
-        // [Physical] Constrained off-line outward-drift radius horizon (s): lateral velocity shrinks effective corner radius.
-        inline constexpr double OffLineDriftHorizonS               = 0.75;   // s: kinematic outward-drift radius contraction horizon
+        struct FTrajectorySolverConfig
+        {
+            double CleanAirMaxOffsetGuardM;
+            double CleanAirMaxCurvRatio;
+            double CleanAirMinSpeedFrac;
+            double SideBySideLinkedCurvOnsetInvM;
+            double SideBySideLinkedCurvFullInvM;
+            double SideBySideLinkedWarmFlashOnC;
+            double SideBySideLinkedWarmFlashFullC;
+            double SideBySideLinkedLatUseTrim;
+            double CenterlineInsideMaxAnalyticOffsetM;
+            double CenterlineInsideAnalyticScale;
+            double DefenseInsideMaxAnalyticOffsetM;
+            double DefenseInsideAnalyticScale;
+            double DefenseInsideMinCurvInvM;
+            double DefenseInsideMaxApexDistM;
+            double MinCenterlineHairpinRadiusM;
+            double LineFamilyLateApexShiftVM;
+            double LineFamilyEarlyTurnShiftUM;
+            double LineFamilyDeltaVMaxM;
+            double LineFamilyDeltaUMaxM;
+            double LineFamilyCurvOnsetInvM;
+            double LineFamilyCurvFullInvM;
+            double LineFamilySmoothKernelM;
+            double OffLineDriftHorizonS;
+        };
+        inline constexpr FTrajectorySolverConfig Cfg = {
+            .CleanAirMaxOffsetGuardM = 0.95,
+            .CleanAirMaxCurvRatio = 1.03,
+            .CleanAirMinSpeedFrac = 0.985,
+            .SideBySideLinkedCurvOnsetInvM = 0.0055,
+            .SideBySideLinkedCurvFullInvM = 0.0110,
+            .SideBySideLinkedWarmFlashOnC = 112.0,
+            .SideBySideLinkedWarmFlashFullC = 128.0,
+            .SideBySideLinkedLatUseTrim = 0.045,
+            .CenterlineInsideMaxAnalyticOffsetM = 2.50,
+            .CenterlineInsideAnalyticScale = 0.65,
+            .DefenseInsideMaxAnalyticOffsetM = 3.80,
+            .DefenseInsideAnalyticScale = 0.88,
+            .DefenseInsideMinCurvInvM = 0.0080,
+            .DefenseInsideMaxApexDistM = 60.0,
+            .MinCenterlineHairpinRadiusM = 12.5,
+            .LineFamilyLateApexShiftVM = 7.2,
+            .LineFamilyEarlyTurnShiftUM = 6.0,
+            .LineFamilyDeltaVMaxM = 0.88,
+            .LineFamilyDeltaUMaxM = 0.88,
+            .LineFamilyCurvOnsetInvM = 0.0052,
+            .LineFamilyCurvFullInvM = 0.0145,
+            .LineFamilySmoothKernelM = 38.0,
+            .OffLineDriftHorizonS = 0.75
+        };
     }
 
     static FCriticalSection GLineBasisCacheMutex;
@@ -182,7 +202,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         return Out;
 
     const double LineLenM = Line.Length * 0.01;
-    const double SafeSpeed = FMath::Max(8.0, Input.CurrentSpeedMps);
+    const double SafeSpeed = FMath::Max(PhysConst.MinCornerSpeedMps, Input.CurrentSpeedMps);
 
     // Optional live Step 13 thermal grip scaling (1.0 when !bValid).
     // Single dirty-air ownership: caller passes DirtyAirDownforceScale directly without duplicate 0.35 stacking.
@@ -191,8 +211,8 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         : 1.0;
     const double DirtyDfScale = FMath::Clamp(Input.DirtyAirDownforceScale, 0.65, 1.0);
     const double EffDownforceUse = FMath::Clamp(Input.DownforceUse * DirtyDfScale, 0.1, 1.2);
-    const double EffLatUse = FMath::Clamp(Input.LateralUse * ThermalGripScale, 0.35, 1.0);
-    const double EffBrakeUse = FMath::Clamp(Input.BrakeUse * ThermalGripScale, 0.35, 1.0);
+    const double EffLatUse = FMath::Clamp(Input.LateralUse * ThermalGripScale, PhysConst.MildRatio, 1.0);
+    const double EffBrakeUse = FMath::Clamp(Input.BrakeUse * ThermalGripScale, PhysConst.MildRatio, 1.0);
     const double TrailExp = FMath::Clamp(Input.TrailBrakeExponent, 0.40, 2.0);
     const double Mass = FMath::Max(100.0, Input.BrakeEnv.MassKg);
     const double Gravity = FMath::Max(1.0, Input.BrakeEnv.Gravity);
@@ -225,7 +245,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> GradeRad;
     TStaticArray<double, MaxDisplacedArcSamples> SampleVertK;
 
-    const double TransitionRatePerM = FMath::Clamp(Input.BlendRateMps / SafeSpeed, 0.02, 0.35);
+    const double TransitionRatePerM = FMath::Clamp(Input.BlendRateMps / SafeSpeed, 0.02, PhysConst.MildRatio);
     // Compute a single smooth corridor edge margin from peak upcoming curvature so LegalOff[I]
     // stays C^2-smooth across the 31-sample window without per-sample margin kinks.
     double PeakHorizonK = 0.0;
@@ -284,7 +304,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> VLim;
 
     double PeakAbsK = 0.0;
-    double MinApexV = 999.0;
+    double MinApexV = PhysConst.LargeDistM;
     bool bHasTighterArcAhead = false;
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
@@ -292,7 +312,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double OptK = OptSignedK[I];
         const double AbsOptK = FMath::Abs(OptK);
         double SignedKDisp = OptK;
-        if ((AbsOptK > 0.0085 || AdaptiveStepM > 8.0) && I >= 1 && I <= MaxDisplacedArcSamples - 2)
+        if ((AbsOptK > 0.0085 || AdaptiveStepM > PhysConst.MinCornerSpeedMps) && I >= 1 && I <= MaxDisplacedArcSamples - 2)
         {
             SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
         }
@@ -305,7 +325,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
         }
 
-        const bool bRoadCurves = AbsOptK > 0.0022;
+        const bool bRoadCurves = AbsOptK > PhysConst.CurvStraightInvM;
         const bool bInsideOfBend = bRoadCurves && ((OptK * AppliedOff[I]) > 0.0);
         const bool bOutsideOfBend = bRoadCurves && ((OptK * AppliedOff[I]) < 0.0) && (FMath::Abs(AppliedOff[I]) > 0.40);
 
@@ -324,15 +344,15 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             // compute the true earlier inside braking point BEFORE turn-in instead of waiting until 60 m!
             const bool bActiveDefendTighten = Input.bActiveInsideDefense
                 && Input.bUseTrackCenterlineLat
-                && (AbsOptK > DefenseInsideMinCurvInvM)
-                && (SampleDistM <= FMath::Max(DefenseInsideMaxApexDistM, AdaptiveLookaheadM));
+                && (AbsOptK > Cfg.DefenseInsideMinCurvInvM)
+                && (SampleDistM <= FMath::Max(Cfg.DefenseInsideMaxApexDistM, AdaptiveLookaheadM));
             const double AnalyticScale = bActiveDefendTighten
-                ? DefenseInsideAnalyticScale : CenterlineInsideAnalyticScale;
+                ? Cfg.DefenseInsideAnalyticScale : Cfg.CenterlineInsideAnalyticScale;
             const double AnalyticOffsetCapM = bActiveDefendTighten
-                ? DefenseInsideMaxAnalyticOffsetM : CenterlineInsideMaxAnalyticOffsetM;
+                ? Cfg.DefenseInsideMaxAnalyticOffsetM : Cfg.CenterlineInsideMaxAnalyticOffsetM;
             const double REff = Input.bUseTrackCenterlineLat
-                ? FMath::Max(MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, AnalyticOffsetCapM) * AnalyticScale)
-                : FMath::Max(8.0, ROpt - InsideM * 1.05);
+                ? FMath::Max(Cfg.MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, AnalyticOffsetCapM) * AnalyticScale)
+                : FMath::Max(PhysConst.MinCornerSpeedMps, ROpt - InsideM * 1.05);
             const double AnalyticAbsK = 1.0 / REff;
             EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), AnalyticAbsK);
         }
@@ -343,17 +363,17 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             // the turning radius shrinks geometrically by the constrained corridor reduction + drift distance
             // (replaces all 13 empirical TightHairpinOuter* constants with pure circle geometry!).
             EffAbsK = FMath::Abs(SignedKDisp);
-            if (bOutsideOfBend && (Input.bSideBySide || AbsOptK >= 0.012))
+            if (bOutsideOfBend && (Input.bSideBySide || AbsOptK >= PhysConst.CurvTightInvM))
             {
                 const double RDisp = 1.0 / FMath::Max(AbsOptK, FMath::Max(1.e-4, EffAbsK));
                 const double OutwardVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
                 const double NearVelDecay = FMath::Exp(-double(I) * AdaptiveStepM / 36.0);
                 // Constrained outer half-track cannot use out-in-out apex cut when 2-wide or explicit outside offset.
-                const double DriftRadiusLossM = OutwardVelMps * TrajectorySolverDetail::TrajectorySolverCal::OffLineDriftHorizonS * NearVelDecay;
-                const double ConstrainedRadiusLossM = (Input.bSideBySide || (!Input.bUseTrackCenterlineLat && AbsOptK >= 0.012))
+                const double DriftRadiusLossM = OutwardVelMps * TrajectorySolverDetail::TrajectorySolverCal::Cfg.OffLineDriftHorizonS * NearVelDecay;
+                const double ConstrainedRadiusLossM = (Input.bSideBySide || (!Input.bUseTrackCenterlineLat && AbsOptK >= PhysConst.CurvTightInvM))
                     ? (FMath::Min(FMath::Abs(AppliedOff[I]), 2.5) * 1.15 + DriftRadiusLossM)
                     : DriftRadiusLossM;
-                const double REffOut = FMath::Max(TrajectorySolverDetail::TrajectorySolverCal::MinCenterlineHairpinRadiusM,
+                const double REffOut = FMath::Max(TrajectorySolverDetail::TrajectorySolverCal::Cfg.MinCenterlineHairpinRadiusM,
                     RDisp - ConstrainedRadiusLossM);
                 EffAbsK = FMath::Max(EffAbsK, 1.0 / REffOut);
             }
@@ -373,7 +393,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
         const double ThermalSpeedScale = FMath::Sqrt(ThermalGripScale);
         const bool bGentleRelativeEscape = !Input.bUseTrackCenterlineLat
-            && (FMath::Abs(AppliedOff[I]) <= TrajectorySolverDetail::TrajectorySolverCal::CleanAirMaxOffsetGuardM);
+            && (FMath::Abs(AppliedOff[I]) <= TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMaxOffsetGuardM);
         // Exact 3D valley-compression normal-load boost sqrt(1 + V^2 * max(0, VertK) / g):
         // Strictly 1.000 on flat corners (VertK <= 0: La Source, Spoon, Copse, Club, Pouhon) so off-line
         // braking stays 100% conservative; preserves true +0.89 g valley compression at Spa Eau Rouge!
@@ -381,9 +401,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             ? FMath::Clamp(1.0 + (OptSpeed[I] * OptSpeed[I] * SampleVertK[I]) / Gravity, 1.0, 1.85)
             : 1.0;
         const double ValleySpeedBoost = FMath::Sqrt(ValleyCompG);
-        double LocalLimit = 120.0;
+        double LocalLimit = PhysConst.MaxRoadSpeedMps;
         const double InsideCurvTriggerRatio = bGentleRelativeEscape
-            ? TrajectorySolverDetail::TrajectorySolverCal::CleanAirMaxCurvRatio : 1.02;
+            ? TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMaxCurvRatio : 1.02;
         if (bInsideOfBend && EffAbsK > AbsOptK * InsideCurvTriggerRatio)
         {
             bHasTighterArcAhead = true;
@@ -393,7 +413,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             if (bGentleRelativeEscape)
             {
                 LocalLimit = FMath::Max(LocalLimit,
-                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::CleanAirMinSpeedFrac);
+                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMinSpeedFrac);
             }
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
@@ -403,14 +423,14 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK) * ValleySpeedBoost;
             // EffAbsK already captures the true displaced cornering radius; keep only a clean
             // 0.8% stability margin so committed outside sweep passes retain real momentum.
-            const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > 1.5)
+            const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > PhysConst.SafeLatBoundFloorM)
                 ? ((OptSpeed[I] > 52.0) ? 0.990 : 0.992) : 0.994;
             const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin * ThermalSpeedScale;
             LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
             if (bGentleRelativeEscape)
             {
                 LocalLimit = FMath::Max(LocalLimit,
-                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::CleanAirMinSpeedFrac);
+                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMinSpeedFrac);
             }
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
@@ -421,10 +441,10 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         {
             using namespace TrajectorySolverDetail::TrajectorySolverCal;
             const double WarmTireW = Input.Thermal.bValid
-                ? SmoothStepRange(SideBySideLinkedWarmFlashOnC, SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC) : 0.0;
+                ? SmoothStepRange(Cfg.SideBySideLinkedWarmFlashOnC, Cfg.SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC) : 0.0;
             const double SbsLinkedW = Input.bSideBySide
-                ? (SmoothStepRange(SideBySideLinkedCurvOnsetInvM, SideBySideLinkedCurvFullInvM, AbsOptK) * WarmTireW) : 0.0;
-            const double ConserveTrim = SideBySideLinkedLatUseTrim * SbsLinkedW;
+                ? (SmoothStepRange(Cfg.SideBySideLinkedCurvOnsetInvM, Cfg.SideBySideLinkedCurvFullInvM, AbsOptK) * WarmTireW) : 0.0;
+            const double ConserveTrim = Cfg.SideBySideLinkedLatUseTrim * SbsLinkedW;
             if (ConserveTrim > 1.e-4)
             {
                 const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, 0.85, 1.0));
@@ -567,9 +587,9 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     constexpr double TightApexExtraInnerMarginM = 0.28;
     const double TrackLenForBoundsM = (CenterStationsM.Num() > N && CenterStationsM[N] > 1.0)
         ? CenterStationsM[N] : (double(N) * 2.0);
-    const double BoundAvgStepM = FMath::Max(0.25, TrackLenForBoundsM / double(N));
+    const double BoundAvgStepM = FMath::Max(PhysConst.Quarter, TrackLenForBoundsM / double(N));
     const int32 TightCurvSpan = FMath::Clamp(FMath::RoundToInt(6.0 / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(8, N / 12)));
-    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(8.0 / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
+    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(PhysConst.MinCornerSpeedMps / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
     TArray<double> BoundCenterSignedK;
     BoundCenterSignedK.SetNum(N);
     for (int32 I = 0; I < N; ++I)
@@ -625,7 +645,7 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
     //    clean-air lap-time delta <= 0.25 s/lap and 100% track-limit safety!
     const double TrackLenM = (CenterStationsM.Num() > N && CenterStationsM[N] > 1.0)
         ? CenterStationsM[N] : (double(N) * 2.0);
-    const double AvgStepM = FMath::Max(0.25, TrackLenM / double(N));
+    const double AvgStepM = FMath::Max(PhysConst.Quarter, TrackLenM / double(N));
     const int32 CurvSpan = FMath::Clamp(FMath::RoundToInt(14.0 / AvgStepM), 1, FMath::Max(1, N / 20));
     const int32 CornerWin = FMath::Clamp(FMath::RoundToInt(32.0 / AvgStepM), 2, FMath::Max(2, N / 12));
 
@@ -639,9 +659,7 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         const FVector2D Pp = CenterPointsM[(I + CurvSpan) % N];
         CenterAbsK[I] = FMath::Abs(TrajectorySolverDetail::SignedCircumCurvatureM(Pm, P0, Pp));
     }
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyCurvOnsetInvM;
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyCurvFullInvM;
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilySmoothKernelM;
+    using TrajectorySolverDetail::TrajectorySolverCal::Cfg;
     for (int32 I = 0; I < N; ++I)
     {
         double LocalMaxK = 0.0;
@@ -649,17 +667,13 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         {
             LocalMaxK = FMath::Max(LocalMaxK, CenterAbsK[(I + O + N) % N]);
         }
-        CornerWeight[I] = SmoothStepRange(LineFamilyCurvOnsetInvM, LineFamilyCurvFullInvM, LocalMaxK);
+        CornerWeight[I] = SmoothStepRange(Cfg.LineFamilyCurvOnsetInvM, Cfg.LineFamilyCurvFullInvM, LocalMaxK);
     }
 
     TArray<double> DeltaU, DeltaV;
     DeltaU.SetNum(N);
     DeltaV.SetNum(N);
     const bool bHasStations = (CenterStationsM.Num() >= N + 1);
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyLateApexShiftVM;
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyEarlyTurnShiftUM;
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyDeltaVMaxM;
-    using TrajectorySolverDetail::TrajectorySolverCal::LineFamilyDeltaUMaxM;
     for (int32 I = 0; I < N; ++I)
     {
         const double S = bHasStations ? CenterStationsM[I] : (double(I) * AvgStepM);
@@ -668,22 +682,22 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         const double VQpOff = VQpOffsets.IsValidIndex(I) ? VQpOffsets[I] : BaseOff;
 
         const double ShiftedLateV = bHasStations
-            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S - LineFamilyLateApexShiftVM)
-            : Basis->BaseOffsetsM[(I + N - FMath::RoundToInt(LineFamilyLateApexShiftVM / AvgStepM)) % N];
+            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S - Cfg.LineFamilyLateApexShiftVM)
+            : Basis->BaseOffsetsM[(I + N - FMath::RoundToInt(Cfg.LineFamilyLateApexShiftVM / AvgStepM)) % N];
         const double ShiftedEarlyU = bHasStations
-            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S + LineFamilyEarlyTurnShiftUM)
-            : Basis->BaseOffsetsM[(I + FMath::RoundToInt(LineFamilyEarlyTurnShiftUM / AvgStepM)) % N];
+            ? TrajectorySolverDetail::SampleOffsetByStation(CenterStationsM, Basis->BaseOffsetsM, TrackLenM, S + Cfg.LineFamilyEarlyTurnShiftUM)
+            : Basis->BaseOffsetsM[(I + FMath::RoundToInt(Cfg.LineFamilyEarlyTurnShiftUM / AvgStepM)) % N];
 
         const double Wc = CornerWeight[I];
         const double RawV = FMath::Lerp(VQpOff, ShiftedLateV, 0.42 * Wc);
         const double RawU = FMath::Lerp(UQpOff, ShiftedEarlyU, 0.46 * Wc);
-        DeltaV[I] = FMath::Clamp((RawV - BaseOff) * Wc, -LineFamilyDeltaVMaxM, LineFamilyDeltaVMaxM);
-        DeltaU[I] = FMath::Clamp((RawU - BaseOff) * Wc, -LineFamilyDeltaUMaxM, LineFamilyDeltaUMaxM);
+        DeltaV[I] = FMath::Clamp((RawV - BaseOff) * Wc, -Cfg.LineFamilyDeltaVMaxM, Cfg.LineFamilyDeltaVMaxM);
+        DeltaU[I] = FMath::Clamp((RawU - BaseOff) * Wc, -Cfg.LineFamilyDeltaUMaxM, Cfg.LineFamilyDeltaUMaxM);
     }
 
     // Zero-phase cyclic binomial smoothing (~38 m effective kernel) guarantees silky C^2 curvature continuity
     // without parasitic curvature loss in high-speed linked S-bends (Suzuka Esses / Maggotts-Becketts).
-    const int32 SmoothPasses = FMath::Clamp(FMath::RoundToInt(LineFamilySmoothKernelM / AvgStepM), 14, 60);
+    const int32 SmoothPasses = FMath::Clamp(FMath::RoundToInt(Cfg.LineFamilySmoothKernelM / AvgStepM), 14, 60);
     TrajectorySolverDetail::SmoothCyclicDelta(DeltaV, SmoothPasses);
     TrajectorySolverDetail::SmoothCyclicDelta(DeltaU, SmoothPasses);
 
@@ -773,8 +787,8 @@ void FTourAITrajectorySolver::BlendLineFamily(
     double LineLenM = 0.0;
     for (int32 I = 0; I < N; ++I)
         LineLenM += (OutLinePointsM[(I + 1) % N] - OutLinePointsM[I]).Size();
-    const double AvgStepM = FMath::Max(0.25, LineLenM / double(N));
-    const int32 Span = FMath::Clamp(FMath::RoundToInt(8.0 / AvgStepM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
+    const double AvgStepM = FMath::Max(PhysConst.Quarter, LineLenM / double(N));
+    const int32 Span = FMath::Clamp(FMath::RoundToInt(PhysConst.MinCornerSpeedMps / AvgStepM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
 
     for (int32 I = 0; I < N; ++I)
     {

@@ -489,87 +489,78 @@ void BuildSurveyKerbMasks(const TourCircuit::FTourCircuitSurvey& Survey,
 // Named SI calibration constants for edge-relative lateral guardrails and Stanley apex tracking (Item 228).
 namespace LateralControlCalibration
 {
-    // [Tuned] Free-air steering guardrail inward margin inside (HalfWidth - Car.HalfWidth) (m).
     inline constexpr double FreeAirSteerGuardInwardMarginM = 0.05;      // m
-    // [Tuned] Racecraft steering guardrail inward margin inside (HalfWidth - Car.HalfWidth) (m);
-    // active only during off-line/2-wide maneuvers (not clean inline drafting on the white line).
     inline constexpr double RacecraftSteerGuardInwardMarginM = 0.40;    // m
-    // [Tuned] Free-air throttle-cut overshoot allowance past (HalfWidth - Car.HalfWidth) (m);
-    // triggers only if pushing outside asphalt onto grass/runoff past the white line.
     inline constexpr double FreeAirThrottleGuardOvershootM = 0.08;      // m
-    // [Tuned] Racecraft throttle-cut inward margin inside (HalfWidth - Car.HalfWidth) (m);
-    // active only during off-line/2-wide maneuvers so inline drafters keep 100% corner-exit throttle.
     inline constexpr double RacecraftThrottleGuardInwardMarginM = 0.28; // m
-    // [Tuned] Corner outward lateral-velocity deadband (m/s) before predictive steering edge guarding activates.
     inline constexpr double OutwardEdgeVelDeadbandMps = 1.20;           // m/s
-    // [Tuned] Predictive outward-velocity lookahead horizon (s) for corner racecraft steering edge guarding.
     inline constexpr double RacecraftOutwardEdgeLookaheadS = 0.22;      // s
-    // [Tuned] Pressure-mistake apex-wide lateral drift ceiling (m) bounded for white-line corridors.
     inline constexpr double PressureMistakeMaxWideOffsetM = 0.30;       // m
-    // [Tuned] Pressure-mistake brake-delay anticipation scale (dimensionless) bounded for white-line corridors.
     inline constexpr double PressureMistakeBrakeDelayScale = 0.35;      // dimensionless
-    // [Tuned] Standing-start launch calm ramp distance window (m) preventing 1st-gear diagonal overshoot toward far-edge racing lines.
     inline constexpr double LaunchCalmStartDistanceM = 12.0;            // m
     inline constexpr double LaunchCalmEndDistanceM = 95.0;              // m
-    // [Tuned] Initial standing-start pure-pursuit lookahead floor (m) for smooth launch merge.
     inline constexpr double LaunchMinLookaheadM = 32.0;                 // m
-    // [Tuned] Edge-relative racecraft straight-line asphalt clearance (m).
     inline constexpr double StraightRacecraftEdgeMarginM = 0.35;        // m
-    // [Tuned] Edge-relative racecraft cornering asphalt clearance (m; smoothly blended over K in [0.0035, 0.0095]).
     inline constexpr double CornerRacecraftEdgeMarginM = 0.55;          // m
-    // [Tuned] Edge-relative racecraft tight-hairpin asphalt clearance (m; smoothly blended above HairpinCurvatureThresholdInvM).
     inline constexpr double HairpinRacecraftEdgeMarginM = 0.72;         // m
-    // [Tuned] Curvature ramp start (1/m) for smooth tight-hairpin racecraft clearance blending (La Source, Bus Stop, Village, Vale).
     inline constexpr double HairpinCurvatureThresholdInvM = 0.016;      // 1/m
-    // [Tuned] Edge-relative relative-offset racecraft clearance on straights/low-speed corners (m).
-    inline constexpr double RelativeRacecraftEdgeMarginM = 0.45;        // m
-    // [Tuned] Edge-relative relative-offset clearance in high-speed sweepers (>55 m/s, e.g. Blanchimont) (m).
     inline constexpr double HighSpeedSweeperRelativeEdgeMarginM = 0.90; // m
-    // [Tuned] Clean-corner preview curvature feedforward blend (dimensionless; raised 0.50 -> 0.58).
     inline constexpr double CleanCornerFeedforwardWeight = 0.58;        // dimensionless
-    // [Tuned] Active lane-change preview curvature feedforward blend (dimensionless).
-    inline constexpr double LaneChangeFeedforwardWeight = 0.15;         // dimensionless
-    // [Tuned] Stanley cross-track steering correction clamp (rad; raised 0.075 -> 0.095 rad).
     inline constexpr double StanleyCrossTrackClampRad = 0.095;          // rad
-    // [Tuned] Centerline-to-racing-line return bridge handoff threshold (m; Item 250 Pillar 1):
-    // when exiting centerline tracking mode (Launch Corridor / O6_SideBySide) back to the planned
-    // racing line, remain in centerline projection until within this distance of HerePlanOffM (or
-    // after crossing onto it) so rapid LookIdx PlanOff swings never induce overshoot wobble.
     inline constexpr double CenterlineReturnBridgeThreshM = 0.25;       // m
-    // [Tuned] Symmetric finite-difference half-span (m; Item 250 Pillar 1) used on near-straight
-    // centerline sections to recover true track-centerline slope and curvature across sweeping
-    // racing lines (e.g. Spa S/F straight -0.77 -> -5.98 m, Silverstone straights).
-    inline constexpr double CenterlinePlanFiniteDiffStepM = 6.0;        // m
-    // [Tuned] Clamp ceiling on racing-line lateral-offset second derivative d^2(PlanOff)/ds^2
-    // (1/m; Item 250 Pillar 1) during near-straight centerline curvature recovery.
-    inline constexpr double CenterlinePlanCurvClampInvM = 0.012;        // 1/m
-    // [Tuned] Curvature fade window (1/m; Item 250 Pillar 1) restricting centerline PlanOff
-    // slope/curvature compensation strictly to near-straight sections (1.0 <= 0.0020, 0.0 >= 0.0045).
-    inline constexpr double CenterlineStraightCompFadeStartInvM = 0.0020; // 1/m
-    inline constexpr double CenterlineStraightCompFadeEndInvM = 0.0045;   // 1/m
-    // [Physical] Unified 35 m track-centerline state hysteresis & C^2 quintic execution constants (Item 329 Wave 4).
-    inline constexpr double UnifiedCenterlineEnterRangeM = 35.0;          // m: rival proximity entering unified frame
-    inline constexpr double UnifiedCenterlineExitRangeM = 45.0;           // m: hysteresis distance exiting unified frame
-    inline constexpr double UnifiedCenterlineSettleHoldS = 1.20;          // s: post-maneuver settle timer avoiding mode chatter
-    inline constexpr double UnifiedCenterlineReleaseErrM = 0.08;          // m: max offset from racing line to release to solo frame
-    inline constexpr double QuinticLaneChangeFeedforwardWeight = 0.52;    // dimensionless: smooth C^2 curvature FF during lane changes
-    inline constexpr double SideBySideUrgentFeedforwardWeight = 0.28;   // dimensionless: responsive pursuit FF during urgent 2-wide door clearance
-    inline constexpr double QuinticPeakSlopeFactor = 1.875;             // dimensionless: exact 15/8 peak derivative factor of C^2 quintic (10x^3-15x^4+6x^5)
-    inline constexpr double QuinticResolveTargetTolM = 0.35;            // m: persistent quintic target-change deadband preventing fixed-L re-solve instability
-    inline constexpr double QuinticResolveCurvDamp = 0.50;              // dimensionless: damping on NDoublePrime0 on target change for unconditional stability
-    inline constexpr double QuinticMaxInitSlope = 0.15;                 // rad/m: initial slope bound when solving a fresh C^2 quintic
-    inline constexpr double QuinticMaxInitCurvInvM = 0.008;             // 1/m: initial curvature bound when solving a fresh C^2 quintic
-    inline constexpr double QuinticAimPreviewFrac = 0.25;               // dimensionless: gentle C^2 lookahead fraction avoiding 32 m launch-horizon overshoot
-    inline constexpr double QuinticAimPreviewCapM = 5.0;                // m: cap on quintic aim preview distance beyond CurrentTrackLateralM
-    inline constexpr double QuinticMaxSlopeFeedforward = 0.25;            // rad/m (dn/ds clamp ~14 deg)
-    inline constexpr double QuinticMaxCurvFeedforwardInvM = 0.020;        // 1/m: C^2 quintic curvature feedforward clamp
-    // [Control-Theory] Critically-damped (zeta = 1.0) C^2 deviation-frame return-to-C0 gains (Item 329 Wave 4B):
-    // Tracks deviation e(t) = n(t) - n_plan(s(t)) with e_ddot = -w^2*e - 2*w*e_dot so pure C0 cars have
-    // strictly 0.000 m phase lag through rapid S-bends (Eau Rouge, Maggotts/Becketts, Spoon) while maneuver
-    // exit decays smoothly inside legal track edges with zero overshoot and zero stale shove-off.
-    inline constexpr double CenterlineReturnOmegaPerS = 3.20;             // rad/s: critically-damped natural frequency
-    inline constexpr double CenterlineReturnMaxAccelMps2 = 10.0;          // m/s^2: C^2 lateral acceleration cap during return
-    inline constexpr double CenterlineReturnLookMaxS = 0.45;              // s: max lookahead decay horizon for closed-form e_look(t)
+    struct FLateralTrackConfig
+    {
+        double RelativeRacecraftEdgeMarginM;
+        double LaneChangeFeedforwardWeight;
+        double CenterlinePlanFiniteDiffStepM;
+        double CenterlinePlanCurvClampInvM;
+        double CenterlineStraightCompFadeStartInvM;
+        double CenterlineStraightCompFadeEndInvM;
+        double UnifiedCenterlineEnterRangeM;
+        double UnifiedCenterlineExitRangeM;
+        double UnifiedCenterlineSettleHoldS;
+        double UnifiedCenterlineReleaseErrM;
+        double QuinticLaneChangeFeedforwardWeight;
+        double SideBySideUrgentFeedforwardWeight;
+        double QuinticPeakSlopeFactor;
+        double QuinticResolveTargetTolM;
+        double QuinticResolveCurvDamp;
+        double QuinticMaxInitSlope;
+        double QuinticMaxInitCurvInvM;
+        double QuinticAimPreviewFrac;
+        double QuinticAimPreviewCapM;
+        double QuinticMaxSlopeFeedforward;
+        double QuinticMaxCurvFeedforwardInvM;
+        double CenterlineReturnOmegaPerS;
+        double CenterlineReturnMaxAccelMps2;
+        double CenterlineReturnLookMaxS;
+    };
+    inline constexpr FLateralTrackConfig Cfg = {
+        .RelativeRacecraftEdgeMarginM = 0.45,
+        .LaneChangeFeedforwardWeight = 0.15,
+        .CenterlinePlanFiniteDiffStepM = 6.0,
+        .CenterlinePlanCurvClampInvM = 0.012,
+        .CenterlineStraightCompFadeStartInvM = 0.0020,
+        .CenterlineStraightCompFadeEndInvM = 0.0045,
+        .UnifiedCenterlineEnterRangeM = 35.0,
+        .UnifiedCenterlineExitRangeM = 45.0,
+        .UnifiedCenterlineSettleHoldS = 1.20,
+        .UnifiedCenterlineReleaseErrM = 0.08,
+        .QuinticLaneChangeFeedforwardWeight = 0.52,
+        .SideBySideUrgentFeedforwardWeight = 0.28,
+        .QuinticPeakSlopeFactor = 1.875,
+        .QuinticResolveTargetTolM = 0.35,
+        .QuinticResolveCurvDamp = 0.50,
+        .QuinticMaxInitSlope = 0.15,
+        .QuinticMaxInitCurvInvM = 0.008,
+        .QuinticAimPreviewFrac = 0.25,
+        .QuinticAimPreviewCapM = 5.0,
+        .QuinticMaxSlopeFeedforward = 0.25,
+        .QuinticMaxCurvFeedforwardInvM = 0.020,
+        .CenterlineReturnOmegaPerS = 3.20,
+        .CenterlineReturnMaxAccelMps2 = 10.0,
+        .CenterlineReturnLookMaxS = 0.45
+    };
 }
 
 // Named SI calibration constants for physical mid-corner dirty-air cornering speed budget (Item 329 Wave 4).
@@ -578,23 +569,25 @@ namespace LateralControlCalibration
 // strictly 1.000 (0.0% trim) in clean air, on straights, and in low-speed mechanical-grip hairpins.
 namespace DirtyAirCornerBudgetCal
 {
-    // [Physical] 1/m: road curvature onset (R = 357 m; strictly 0 on straights) and full aero cornering load (R = 139 m).
-    inline constexpr double CurvOnsetInvM = 0.0028;
-    inline constexpr double CurvFullInvM  = 0.0072;
-    // [Physical] m/s: speed onset (~108 kph) and full high-aero sensitivity (~158 kph; covers Degner 1 & Maggotts).
     inline constexpr double SpeedOnsetMps = 30.0;
-    inline constexpr double SpeedFullMps  = 44.0;
-    // [Physical] dimensionless k_aero in sqrt(1 - k_aero * Gt3DraftFrontDownforceLoss * LiveDraft * AeroCornerW):
-    // Item 351 AI 4.2 Wave 2: tuned 0.65 -> 0.42 (~-1.8%..-2.8% feedforward trim matching physical TourAero
-    // -14%/-6% downforce loss without double-penalizing Abbey/Farm into a 14.7 m gap blow-up).
     inline constexpr double FrontAeroCornerGain = 0.42;
-    // [Physical] dimensionless lower safety floor on dirty-air cornering speed budget scale.
-    inline constexpr double MinBudgetScale = 0.90;
-    // [Physical] dimensionless valley-compression normal-load credit (VertK > 0, e.g. Spa Eau Rouge adds +0.8 g
-    // mechanical vertical load, offsetting fractional aero normal-load loss while remaining 0 on flat corners).
-    inline constexpr double ValleyCompressionCreditScale = 0.85;
-    // [Physical] m/s^2: standard gravitational acceleration for valley-compression G normalization.
-    inline constexpr double GravityMps2 = 9.81;
+    struct FDirtyAirCornerConfig
+    {
+        double CurvOnsetInvM;
+        double CurvFullInvM;
+        double SpeedFullMps;
+        double MinBudgetScale;
+        double ValleyCompressionCreditScale;
+        double GravityMps2;
+    };
+    inline constexpr FDirtyAirCornerConfig Cfg = {
+        .CurvOnsetInvM = 0.0028,
+        .CurvFullInvM = 0.0072,
+        .SpeedFullMps = 44.0,
+        .MinBudgetScale = 0.90,
+        .ValleyCompressionCreditScale = 0.85,
+        .GravityMps2 = 9.81
+    };
 }
 
 // [Estimated/Tuned] Option B minimal AI gravel-escape & dirty-tire cornering awareness constants.

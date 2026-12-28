@@ -17,46 +17,117 @@ namespace TourAI
         SafeTeleportFallback = 3  // Phase 3: flipped / wedged / > 6.5 s / below floor -> traffic-clear [-35, +20] m reset
     };
 
-    namespace RecoveryCal
+    // Consolidated physical configuration for 3-stage AI track recovery (Item 355 RFC cleanup).
+    struct FRecoveryConfig
     {
-        // [Physical] Trigger thresholds.
-        inline constexpr double OffTrackSlowSpeedMps      = 8.0;    // m/s (~29 kph): off-track gravel/runoff slow trigger
-        inline constexpr double OffTrackSlowDwellS        = 1.2;    // s: sustained dwell before entering recovery
-        inline constexpr double OffTrackEdgePadM          = 0.50;   // m: clearance past white line qualifying off-track
-        inline constexpr double GravelTriggerFrac         = 0.25;   // dimensionless: gravel patch fraction qualifying off-track
-        inline constexpr double WrongHeadingAngleRad      = 85.0 * (UE_DOUBLE_PI / 180.0); // rad (85 deg)
-        inline constexpr double WrongHeadingSpeedMps      = 10.0;   // m/s (~36 kph)
-        inline constexpr double WrongHeadingDwellS        = 0.35;   // s: reject 1-tick spin transients
-        inline constexpr double StallTriggerS             = 2.5;    // s: stalled trigger
-        inline constexpr double OverturnedUpZ             = 0.55;   // cos(~56.6 deg): flipped chassis
+        // Trigger thresholds
+        double OffTrackSlowSpeedMps;
+        double OffTrackSlowDwellS;
+        double OffTrackEdgePadM;
+        double GravelTriggerFrac;
+        double WrongHeadingAngleRad;
+        double WrongHeadingSpeedMps;
+        double WrongHeadingDwellS;
+        double StallTriggerS;
+        double OverturnedUpZ;
+        // Phase 1: UnstickReverse
+        double ReverseMinDistM;
+        double ReverseMaxDistM;
+        double ReverseAlignedHeadingRad;
+        double ReverseMaxSpeedMps;
+        double ReverseShiftSpeedCeilingMps;
+        double ReversePhaseTimeoutS;
+        double ReverseThrottleGt3;
+        double ReverseThrottleEv;
+        double ReverseStopSpeedMps;
+        double ReverseSteerGain;
+        double ReverseMinSteerAbs;
+        double ReverseFallbackSteer;
+        double ReverseTaperSpanMps;
+        float ReverseStopBrake;
+        float ReverseShiftBrake;
+        float ReversePreShiftBrake;
+        float ReverseHoldBrake;
+        // Phase 2: SafeRejoin
+        double RearTrafficScanWindowM;
+        double RearTrafficMinTtcS;
+        double RearTrafficOverlapRearM;
+        double RearTrafficOverlapFrontM;
+        double RearTrafficSameHalfPadM;
+        double RearTrafficCarLenM;
+        double RejoinMaxAngleRad;
+        double RejoinEdgeInsetM;
+        double RejoinMaxSpeedMps;
+        double RejoinMinSpeedMps;
+        double RejoinRefSpeedFrac;
+        double RejoinGentleYieldS;
+        double RejoinDoneHeadingRad;
+        double RejoinLatToHeadingGain;
+        double RejoinHeadingSteerGain;
+        double RejoinThrottleBase;
+        double RejoinThrottleErrGain;
+        double RejoinThrottleMax;
+        float RejoinWaitBrake;
+        float RejoinOverspeedBrake;
+        // Phase 3: SafeTeleportFallback
+        double TeleportFallbackTimeoutS;
+        double TeleportClearRearM;
+        double TeleportClearFrontM;
+        float TeleportHoldBrake;
+    };
 
-        // [Physical] Phase 1: UnstickReverse parameters.
-        inline constexpr double ReverseMinDistM           = 3.5;    // m: minimum reverse backing clearance from barrier
-        inline constexpr double ReverseMaxDistM           = 5.0;    // m: maximum reverse backing distance
-        inline constexpr double ReverseAlignedHeadingRad  = 35.0 * (UE_DOUBLE_PI / 180.0); // rad (35 deg)
-        inline constexpr double ReverseMaxSpeedMps        = 4.5;    // m/s (~16 kph) controlled reverse speed
-        inline constexpr double ReverseShiftSpeedCeilingMps = 2.4;  // m/s (< 2.5 m/s UltraDrive reverse engage limit)
-        inline constexpr double ReversePhaseTimeoutS      = 3.2;    // s: max Phase 1 duration before advancing
-        inline constexpr double ReverseThrottleGt3        = 0.42;   // dimensionless: GT3 steady reverse throttle
-        inline constexpr double ReverseThrottleEv         = 0.28;   // dimensionless: SU7 EV smooth negative-torque throttle
-
-        // [Physical] Phase 2: SafeRejoin parameters.
-        inline constexpr double RearTrafficScanWindowM    = 160.0;  // m: rear traffic scan range
-        inline constexpr double RearTrafficMinTtcS        = 3.5;    // s: minimum safe TTC before merging onto asphalt
-        inline constexpr double RearTrafficOverlapFrontM  = 14.0;   // m: immediate front overlap exclusion
-        inline constexpr double RearTrafficSameHalfPadM   = 1.0;    // m: opposite-half-width clearance tolerance
-        inline constexpr double RejoinMaxAngleRad         = 18.0 * (UE_DOUBLE_PI / 180.0); // rad (18 deg shallow merge)
-        inline constexpr double RejoinEdgeInsetM          = 0.85;   // m: target same-side edge inset inside white line
-        inline constexpr double RejoinMaxSpeedMps         = 22.0;   // m/s (~79 kph) rejoin merge speed ceiling
-        inline constexpr double RejoinRefSpeedFrac        = 0.75;   // dimensionless: gentle yield until 75% ref speed
-        inline constexpr double RejoinGentleYieldS        = 2.0;    // s: post-merge gentle yield duration
-        inline constexpr double RejoinDoneHeadingRad      = 22.0 * (UE_DOUBLE_PI / 180.0); // rad
-
-        // [Physical] Phase 3: SafeTeleportFallback parameters.
-        inline constexpr double TeleportFallbackTimeoutS  = 6.5;    // s: total recovery duration triggering fallback
-        inline constexpr double TeleportClearRearM        = 35.0;   // m: rear traffic-clear safety window
-        inline constexpr double TeleportClearFrontM       = 20.0;   // m: front traffic-clear safety window
-    }
+    inline constexpr FRecoveryConfig RecoveryCfg = {
+        .OffTrackSlowSpeedMps        = 8.0,
+        .OffTrackSlowDwellS          = 1.2,
+        .OffTrackEdgePadM            = 0.50,
+        .GravelTriggerFrac           = 0.25,
+        .WrongHeadingAngleRad        = 85.0 * (UE_DOUBLE_PI / 180.0),
+        .WrongHeadingSpeedMps        = 10.0,
+        .WrongHeadingDwellS          = 0.35,
+        .StallTriggerS               = 2.5,
+        .OverturnedUpZ               = 0.55,
+        .ReverseMinDistM             = 3.5,
+        .ReverseMaxDistM             = 5.0,
+        .ReverseAlignedHeadingRad    = 35.0 * (UE_DOUBLE_PI / 180.0),
+        .ReverseMaxSpeedMps          = 4.5,
+        .ReverseShiftSpeedCeilingMps = 2.4,
+        .ReversePhaseTimeoutS        = 3.2,
+        .ReverseThrottleGt3          = 0.42,
+        .ReverseThrottleEv           = 0.28,
+        .ReverseStopSpeedMps         = 1.2,
+        .ReverseSteerGain            = 1.45,
+        .ReverseMinSteerAbs          = 0.35,
+        .ReverseFallbackSteer        = 0.85,
+        .ReverseTaperSpanMps         = 1.5,
+        .ReverseStopBrake            = 0.70f,
+        .ReverseShiftBrake           = 0.35f,
+        .ReversePreShiftBrake        = 0.75f,
+        .ReverseHoldBrake            = 0.25f,
+        .RearTrafficScanWindowM      = 160.0,
+        .RearTrafficMinTtcS          = 3.5,
+        .RearTrafficOverlapRearM     = 12.0,
+        .RearTrafficOverlapFrontM    = 14.0,
+        .RearTrafficSameHalfPadM     = 1.0,
+        .RearTrafficCarLenM          = 4.6,
+        .RejoinMaxAngleRad           = 18.0 * (UE_DOUBLE_PI / 180.0),
+        .RejoinEdgeInsetM            = 0.85,
+        .RejoinMaxSpeedMps           = 22.0,
+        .RejoinMinSpeedMps           = 12.0,
+        .RejoinRefSpeedFrac          = 0.75,
+        .RejoinGentleYieldS          = 2.0,
+        .RejoinDoneHeadingRad        = 22.0 * (UE_DOUBLE_PI / 180.0),
+        .RejoinLatToHeadingGain      = 0.14,
+        .RejoinHeadingSteerGain      = 1.85,
+        .RejoinThrottleBase          = 0.32,
+        .RejoinThrottleErrGain       = 0.04,
+        .RejoinThrottleMax           = 0.62,
+        .RejoinWaitBrake             = 0.65f,
+        .RejoinOverspeedBrake        = 0.15f,
+        .TeleportFallbackTimeoutS    = 6.5,
+        .TeleportClearRearM          = 35.0,
+        .TeleportClearFrontM         = 20.0,
+        .TeleportHoldBrake           = 0.85f
+    };
 
     struct FAIRecoveryInput
     {
@@ -65,8 +136,8 @@ namespace TourAI
         double SignedForwardSpeedMps = 0.0; // Velocity dot CarForward (negative when reversing)
         double HeadingErrorRad = 0.0;       // Signed angle from TrackTangent to CarForward (+ = pointing right)
         double LateralM = 0.0;              // Signed track centerline lateral offset (+ = right)
-        double TrackHalfWidthM = 7.2;
-        double CarHalfWidthM = 1.0;
+        double TrackHalfWidthM = PhysConst.DefaultTrackHalfWidthM;
+        double CarHalfWidthM = PhysConst.DefaultCarHalfWidthM;
         double GravelFraction = 0.0;
         double PositionZCm = 50.0;
         double FallOutFloorZCm = -1500.0;

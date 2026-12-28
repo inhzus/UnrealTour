@@ -4,6 +4,131 @@ namespace TourAI
 {
 namespace TopologyDetail
 {
+    struct FTopologyConfig
+    {
+        double MinHalfWidthM;
+        double SmoothW2;
+        double SmoothW1;
+        double SmoothW0;
+        double CornerEnterK;
+        double CornerExitK;
+        double SameSignMergeGapM;
+        double MinValidArcLenM;
+        double MinValidAngleRad;
+        double MinValidPeakK;
+        double BrakeWalkMaxM;
+        double BrakeAccelThreshMps2;
+        double BrakeWalkLeadM;
+        double BrakePreEntryWindowM;
+        double WidthBackPadM;
+        double WidthForwardPadM;
+        double DefaultRoadWidthM;
+        double LinkedComplexGapM;
+        double MinStraightLenM;
+        double FlatOutMinApexMps;
+        double FlatOutMaxBrakeEnergyJ;
+        double StraightTrackCapFrac;
+        double PassBrakeLoJ;
+        double PassBrakeHiJ;
+        double PassStrLoM;
+        double PassStrHiM;
+        double PassWidLoM;
+        double PassWidHiM;
+        double PassGradeGain;
+        double AeroPenWeight;
+        double AeroPenLatGLo;
+        double AeroPenLatGHi;
+        double AeroPenApexLoMps;
+        double AeroPenApexHiMps;
+        double HandoverMaxGapM;
+        double HandoverMinGapM;
+        double HandoverApexLoMps;
+        double HandoverApexHiMps;
+        double LinkPenFast;
+        double LinkPenSlow;
+        double PassWBrk;
+        double PassWStr;
+        double PassWWid;
+        double PassWGrade;
+        double ExitStrLoM;
+        double ExitStrHiM;
+        double ExitDeltaLoMps;
+        double ExitDeltaHiMps;
+        double SweeperPAeroThresh;
+        double SweeperLatGThresh;
+        double HairpinMaxApexMps;
+        double HairpinMinCurvInvM;
+        double HorizonMinM;
+        double HorizonInsidePadM;
+        double DefaultQueryHorizonM;
+        double FunnelStartMinM;
+        double FunnelChicaneGapM;
+        double FunnelMaxM;
+        double FunnelMinM;
+    };
+
+    inline constexpr FTopologyConfig TopoCfg = {
+        .MinHalfWidthM          = 2.5,
+        .SmoothW2               = 0.10,
+        .SmoothW1               = 0.22,
+        .SmoothW0               = 0.36,
+        .CornerEnterK           = 0.0022,
+        .CornerExitK            = 0.0017,
+        .SameSignMergeGapM      = 38.0,
+        .MinValidArcLenM        = 18.0,
+        .MinValidAngleRad       = 0.14,
+        .MinValidPeakK          = 0.0040,
+        .BrakeWalkMaxM          = 420.0,
+        .BrakeAccelThreshMps2   = -1.8,
+        .BrakeWalkLeadM         = 25.0,
+        .BrakePreEntryWindowM   = 40.0,
+        .WidthBackPadM          = 40.0,
+        .WidthForwardPadM       = 30.0,
+        .DefaultRoadWidthM      = 14.0,
+        .LinkedComplexGapM      = 110.0,
+        .MinStraightLenM        = 45.0,
+        .FlatOutMinApexMps      = 52.0,
+        .FlatOutMaxBrakeEnergyJ = 650.0,
+        .StraightTrackCapFrac   = 0.45,
+        .PassBrakeLoJ           = 600.0,
+        .PassBrakeHiJ           = 2600.0,
+        .PassStrLoM             = 180.0,
+        .PassStrHiM             = 750.0,
+        .PassWidLoM             = 9.5,
+        .PassWidHiM             = 14.5,
+        .PassGradeGain          = 3.50,
+        .AeroPenWeight          = 0.75,
+        .AeroPenLatGLo          = 1.20,
+        .AeroPenLatGHi          = 1.65,
+        .AeroPenApexLoMps       = 45.0,
+        .AeroPenApexHiMps       = 58.0,
+        .HandoverMaxGapM        = 120.0,
+        .HandoverMinGapM        = 20.0,
+        .HandoverApexLoMps      = 16.0,
+        .HandoverApexHiMps      = 42.0,
+        .LinkPenFast            = 0.25,
+        .LinkPenSlow            = 0.06,
+        .PassWBrk               = 0.35,
+        .PassWStr               = 0.30,
+        .PassWWid               = 0.20,
+        .PassWGrade             = 0.15,
+        .ExitStrLoM             = 220.0,
+        .ExitStrHiM             = 900.0,
+        .ExitDeltaLoMps         = 25.0,
+        .ExitDeltaHiMps         = 55.0,
+        .SweeperPAeroThresh     = 0.28,
+        .SweeperLatGThresh      = 1.35,
+        .HairpinMaxApexMps      = 30.5,
+        .HairpinMinCurvInvM     = 0.014,
+        .HorizonMinM            = 150.0,
+        .HorizonInsidePadM      = 20.0,
+        .DefaultQueryHorizonM   = 650.0,
+        .FunnelStartMinM        = 20.0,
+        .FunnelChicaneGapM      = 50.0,
+        .FunnelMaxM             = 950.0,
+        .FunnelMinM             = 260.0
+    };
+
     inline int32 WrapIdx(int32 Idx, int32 N)
     {
         const int32 M = Idx % N;
@@ -15,13 +140,13 @@ namespace TopologyDetail
     {
         if (HalfWidthsM && NumHalfWidths > 0)
         {
-            return FMath::Max(2.5, HalfWidthsM[WrapIdx(Idx, NumHalfWidths)]);
+            return FMath::Max(TopoCfg.MinHalfWidthM, HalfWidthsM[WrapIdx(Idx, NumHalfWidths)]);
         }
         if (Survey && Survey->NumSamples() > 0)
         {
-            return FMath::Max(2.5, Survey->HalfWidthAtStationCm(StationM * 100.0) * 0.01);
+            return FMath::Max(TopoCfg.MinHalfWidthM, Survey->HalfWidthAtStationCm(StationM * 100.0) * 0.01);
         }
-        return 7.2;
+        return PhysConst.DefaultTrackHalfWidthM;
     }
 
     struct FRawCornerSpan
@@ -50,15 +175,15 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
     const TourCircuit::FTourCircuitSurvey* Survey,
     double RefCarWidthM)
 {
+    const auto& TC = TopologyDetail::TopoCfg;
     FTacticalCircuitGraph Graph;
     const int32 N = Plan.Samples.Num();
-    if (N < 6 || InTrackLengthM <= 10.0)
+    if (N < 6 || InTrackLengthM <= PhysConst.MaxAccelClampMps2)
         return Graph;
 
     Graph.TrackLengthM = InTrackLengthM;
-    const double SafeCarW = FMath::Clamp(RefCarWidthM, 1.5, 2.5);
+    const double SafeCarW = FMath::Clamp(RefCarWidthM, PhysConst.SafeLatBoundFloorM, TC.MinHalfWidthM);
 
-    // 1. Compute circular 5-point smoothed signed curvature and segment lengths.
     TArray<double> SmoothK;
     TArray<double> SegDsM;
     SmoothK.SetNum(N);
@@ -71,11 +196,11 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         const double K_0  = Plan.Samples[I].SignedCurvatureInvM;
         const double K_p1 = Plan.Samples[TopologyDetail::WrapIdx(I + 1, N)].SignedCurvatureInvM;
         const double K_p2 = Plan.Samples[TopologyDetail::WrapIdx(I + 2, N)].SignedCurvatureInvM;
-        SmoothK[I] = 0.10 * K_m2 + 0.22 * K_m1 + 0.36 * K_0 + 0.22 * K_p1 + 0.10 * K_p2;
+        SmoothK[I] = TC.SmoothW2 * K_m2 + TC.SmoothW1 * K_m1 + TC.SmoothW0 * K_0 + TC.SmoothW1 * K_p1 + TC.SmoothW2 * K_p2;
 
         const double S0 = Plan.Samples[I].CenterStationM;
         const double S1 = Plan.Samples[(I + 1) % N].CenterStationM;
-        SegDsM[I] = FMath::Max(0.25, WrapStationForwardM(S0, S1, InTrackLengthM));
+        SegDsM[I] = FMath::Max(PhysConst.Quarter, WrapStationForwardM(S0, S1, InTrackLengthM));
     }
 
     // Start scanning from the straightest point on the circuit so no corner is ever split at station 0.
@@ -94,8 +219,8 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
     // 2. Extract raw single-sign corner spans (|K| >= 0.0022 m^-1, splitting cleanly on sign flips
     //    so linked S-bends such as Brooklands->Luffield, Maggotts->Becketts->Chapel,
     //    Eau Rouge->Raidillon, Les Combes T5->T6->Malmedy, and Bus Stop T18->T19 resolve individually!).
-    constexpr double CornerEnterK = 0.0022;
-    constexpr double CornerExitK = 0.0017;
+    const double CornerEnterK = TC.CornerEnterK;
+    const double CornerExitK = TC.CornerExitK;
 
     TArray<TopologyDetail::FRawCornerSpan> RawSpans;
     bool bInCorner = false;
@@ -169,7 +294,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
                 const double PrevEndM = Plan.Samples[TopologyDetail::WrapIdx(Prev.EndIdx, N)].CenterStationM;
                 const double NextStartM = Plan.Samples[TopologyDetail::WrapIdx(Span.StartIdx, N)].CenterStationM;
                 const double GapM = WrapStationForwardM(PrevEndM, NextStartM, InTrackLengthM);
-                if (GapM < 38.0)
+                if (GapM < TC.SameSignMergeGapM)
                 {
                     Prev.EndIdx = Span.EndIdx;
                     Prev.IntegratedAngleRad += Span.IntegratedAngleRad;
@@ -182,12 +307,11 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         MergedSpans.Add(Span);
     }
 
-    // Filter trivial ripples (< 18 m AND < 0.14 rad turn angle AND < 0.0040 peak K).
     TArray<TopologyDetail::FRawCornerSpan> ValidSpans;
     for (const auto& Span : MergedSpans)
     {
         const double AbsAngle = FMath::Abs(Span.IntegratedAngleRad);
-        if (Span.ArcLenM >= 18.0 && (AbsAngle >= 0.14 || Span.PeakAbsK >= 0.0040))
+        if (Span.ArcLenM >= TC.MinValidArcLenM && (AbsAngle >= TC.MinValidAngleRad || Span.PeakAbsK >= TC.MinValidPeakK))
         {
             ValidSpans.Add(Span);
         }
@@ -222,7 +346,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
 
         // Scan samples inside corner span to locate apex (min TargetSpeedMps or peak |K|),
         // peak aero lateral G, and max curvature.
-        double MinV = 1.e9;
+        double MinV = PhysConst.HugeCost;
         int32 ApexU = Span.StartIdx;
         double PeakLatG = 0.0;
         double MaxAbsK = 0.0;
@@ -249,7 +373,6 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
                 PeakKU = U;
             }
         }
-        // On flat-out sweepers where speed barely dips, pin apex to peak curvature station.
         const double EntryVAtStart = Plan.Samples[StartW].TargetSpeedMps;
         if (EntryVAtStart - MinV < 2.0)
         {
@@ -258,11 +381,10 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
 
         const int32 ApexW = TopologyDetail::WrapIdx(ApexU, N);
         Node.ApexStationM = Plan.Samples[ApexW].CenterStationM;
-        Node.MinApexSpeedMps = FMath::Clamp(MinV, 5.0, 120.0);
+        Node.MinApexSpeedMps = FMath::Clamp(MinV, PhysConst.MinSafeSpeedMps, PhysConst.MaxRoadSpeedMps);
         Node.PeakAeroLatG = PeakLatG;
         Node.MaxAbsCurvInvM = MaxAbsK;
 
-        // Walk backward up to 420 m from ApexU to find exact BrakePointM, EntrySpeedMps, and MeanBrakeGrade.
         int32 BrakeU = Span.StartIdx;
         double WalkDistM = 0.0;
         double MaxEntryV = EntryVAtStart;
@@ -271,7 +393,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         bool bFoundBrake = false;
         int32 LastBrakeU = Span.StartIdx;
 
-        for (int32 Back = 0; Back < N && WalkDistM <= 420.0; ++Back)
+        for (int32 Back = 0; Back < N && WalkDistM <= TC.BrakeWalkMaxM; ++Back)
         {
             const int32 U = ApexU - Back;
             const int32 W = TopologyDetail::WrapIdx(U, N);
@@ -281,7 +403,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
                 const int32 PrevW = TopologyDetail::WrapIdx(U, N);
                 WalkDistM += SegDsM[PrevW];
             }
-            const bool bBrakingHere = Samp.bBrakingZone || (Samp.PlannedAccelMps2 < -1.8);
+            const bool bBrakingHere = Samp.bBrakingZone || (Samp.PlannedAccelMps2 < TC.BrakeAccelThreshMps2);
             if (bBrakingHere)
             {
                 bFoundBrake = true;
@@ -290,13 +412,12 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
                 ++GradeCount;
                 MaxEntryV = FMath::Max(MaxEntryV, Samp.TargetSpeedMps);
             }
-            else if (bFoundBrake && WalkDistM > 25.0)
+            else if (bFoundBrake && WalkDistM > TC.BrakeWalkLeadM)
             {
-                // One sample before braking starts gives true pre-brake entry velocity.
                 MaxEntryV = FMath::Max(MaxEntryV, Samp.TargetSpeedMps);
                 break;
             }
-            else if (!bFoundBrake && WalkDistM <= 40.0)
+            else if (!bFoundBrake && WalkDistM <= TC.BrakePreEntryWindowM)
             {
                 MaxEntryV = FMath::Max(MaxEntryV, Samp.TargetSpeedMps);
             }
@@ -310,10 +431,9 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
             ? WrapStationForwardM(Node.BrakePointM, Node.ApexStationM, InTrackLengthM) : 0.0;
         Node.MeanBrakeGrade = (GradeCount > 0) ? (GradeSum / double(GradeCount)) : Plan.Samples[StartW].Grade;
 
-        // Compute minimum road asphalt width across [BrakePointM - 40 m, ExitStationM + 30 m].
-        double MinRoadW = 1.e9;
-        const double WidthWinStartM = WrapStationPositiveM(Node.BrakePointM - 40.0, InTrackLengthM);
-        const double WidthWinEndM = WrapStationPositiveM(Node.ExitStationM + 30.0, InTrackLengthM);
+        double MinRoadW = PhysConst.HugeCost;
+        const double WidthWinStartM = WrapStationPositiveM(Node.BrakePointM - TC.WidthBackPadM, InTrackLengthM);
+        const double WidthWinEndM = WrapStationPositiveM(Node.ExitStationM + TC.WidthForwardPadM, InTrackLengthM);
         for (int32 I = 0; I < N; ++I)
         {
             const double SM = Plan.Samples[I].CenterStationM;
@@ -323,12 +443,10 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
                 MinRoadW = FMath::Min(MinRoadW, 2.0 * Hw);
             }
         }
-        Node.MinRoadWidthM = (MinRoadW < 100.0) ? MinRoadW : 14.0;
+        Node.MinRoadWidthM = (MinRoadW < 100.0) ? MinRoadW : TC.DefaultRoadWidthM;
         Node.MinUsableWidthM = FMath::Max(0.0, Node.MinRoadWidthM - 2.0 * SafeCarW);
     }
 
-    // 5. Compute inter-corner gaps, Straights[], linked complexes (< 110 m), and effective
-    //    full-throttle straight lengths (PrecedingStraightM / FollowingStraightM) for U_pass & U_exit.
     int32 NextComplexId = 0;
     for (int32 C = 0; C < NumCorners; ++C)
     {
@@ -343,9 +461,8 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         Node.GapToNextCornerM = GapToNextM;
         Node.NextCornerSign = NextNode.TurnSign;
 
-        // Group consecutive bends separated by < 110 m into Linked Complexes.
-        const bool bLinkedPrev = (GapFromPrevM < 110.0);
-        const bool bLinkedNext = (GapToNextM < 110.0);
+        const bool bLinkedPrev = (GapFromPrevM < TC.LinkedComplexGapM);
+        const bool bLinkedNext = (GapToNextM < TC.LinkedComplexGapM);
         Node.bIsLinkedComplex = bLinkedPrev || bLinkedNext;
         if (C == 0 || !bLinkedPrev)
         {
@@ -356,8 +473,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
             Node.ComplexId = Graph.Corners[C - 1].ComplexId;
         }
 
-        // Extract explicit Straight segments when inter-corner gap >= 45 m.
-        if (GapToNextM >= 45.0)
+        if (GapToNextM >= TC.MinStraightLenM)
         {
             FTacticalStraightNode Str;
             Str.StraightId = Graph.Straights.Num();
@@ -379,8 +495,7 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         }
     }
 
-    // Wrap-around complex ID unification if last corner links to corner 0.
-    if (NumCorners >= 2 && Graph.Corners[NumCorners - 1].GapToNextCornerM < 110.0)
+    if (NumCorners >= 2 && Graph.Corners[NumCorners - 1].GapToNextCornerM < TC.LinkedComplexGapM)
     {
         const int32 LastComplex = Graph.Corners[NumCorners - 1].ComplexId;
         const int32 FirstComplex = Graph.Corners[0].ComplexId;
@@ -390,13 +505,10 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
         }
     }
 
-    // Compute full-throttle approach & exit runs (extending cleanly through flat-out sweepers
-    // where BrakingEnergyJPerKg < 250 J/kg & MinApexSpeedMps > 52 m/s, e.g. La Source -> Eau Rouge -> Kemmel!).
     for (int32 C = 0; C < NumCorners; ++C)
     {
         FTacticalCornerNode& Node = Graph.Corners[C];
 
-        // Preceding full-throttle straight run back to previous corner requiring real braking/lift.
         double PreLenM = 0.0;
         int32 WalkC = C;
         for (int32 Step = 0; Step < NumCorners; ++Step)
@@ -406,15 +518,14 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
                 Graph.Corners[PrevC].ExitStationM, Graph.Corners[WalkC].EntryStationM, InTrackLengthM);
             PreLenM += SegGap;
             const auto& PrevNode = Graph.Corners[PrevC];
-            const bool bPrevFlatOut = (PrevNode.MinApexSpeedMps > 52.0 && PrevNode.BrakingEnergyJPerKg < 650.0);
+            const bool bPrevFlatOut = (PrevNode.MinApexSpeedMps > TC.FlatOutMinApexMps && PrevNode.BrakingEnergyJPerKg < TC.FlatOutMaxBrakeEnergyJ);
             if (!bPrevFlatOut)
                 break;
             PreLenM += WrapStationForwardM(PrevNode.EntryStationM, PrevNode.ExitStationM, InTrackLengthM);
             WalkC = PrevC;
         }
-        Node.PrecedingStraightM = FMath::Min(PreLenM, InTrackLengthM * 0.45);
+        Node.PrecedingStraightM = FMath::Min(PreLenM, InTrackLengthM * TC.StraightTrackCapFrac);
 
-        // Following full-throttle exit run forward to next corner requiring braking/lift.
         double PostLenM = 0.0;
         double PeakPostV = Node.MinApexSpeedMps;
         WalkC = C;
@@ -426,50 +537,47 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
             PostLenM += SegGap;
             PeakPostV = FMath::Max(PeakPostV, Graph.Corners[NextC].EntrySpeedMps);
             const auto& NextNode = Graph.Corners[NextC];
-            const bool bNextFlatOut = (NextNode.MinApexSpeedMps > 52.0 && NextNode.BrakingEnergyJPerKg < 650.0);
+            const bool bNextFlatOut = (NextNode.MinApexSpeedMps > TC.FlatOutMinApexMps && NextNode.BrakingEnergyJPerKg < TC.FlatOutMaxBrakeEnergyJ);
             if (!bNextFlatOut)
                 break;
             PostLenM += WrapStationForwardM(NextNode.EntryStationM, NextNode.ExitStationM, InTrackLengthM);
             WalkC = NextC;
         }
-        Node.FollowingStraightM = FMath::Min(PostLenM, InTrackLengthM * 0.45);
+        Node.FollowingStraightM = FMath::Min(PostLenM, InTrackLengthM * TC.StraightTrackCapFrac);
         Node.FollowingStraightPeakSpeedMps = PeakPostV;
 
-        // 6. Compute RFC Section 1.2 continuous Overtake Opportunity Score U_pass(c0) and Exit-Leverage U_exit(c0).
-        const double PhiBrk = SmoothStepRange(600.0, 2600.0, Node.BrakingEnergyJPerKg);
-        const double PhiStr = SmoothStepRange(180.0, 750.0, Node.PrecedingStraightM);
-        const double PhiWid = SmoothStepRange(9.5, 14.5, Node.MinRoadWidthM);
-        const double PhiGrade = FMath::Clamp(0.50 + 3.50 * Node.MeanBrakeGrade, 0.0, 1.0);
+        const double PhiBrk = SmoothStepRange(TC.PassBrakeLoJ, TC.PassBrakeHiJ, Node.BrakingEnergyJPerKg);
+        const double PhiStr = SmoothStepRange(TC.PassStrLoM, TC.PassStrHiM, Node.PrecedingStraightM);
+        const double PhiWid = SmoothStepRange(TC.PassWidLoM, TC.PassWidHiM, Node.MinRoadWidthM);
+        const double PhiGrade = FMath::Clamp(0.50 + TC.PassGradeGain * Node.MeanBrakeGrade, 0.0, 1.0);
 
-        // Automatic aero-committed sweeper suppression P_aero (suppresses Eau Rouge, Maggotts, Blanchimont
-        // with ZERO hardcoded turn names or station indices!).
-        const double PAero = 0.75
-            * SmoothStepRange(1.20, 1.65, Node.PeakAeroLatG)
-            * SmoothStepRange(45.0, 58.0, Node.MinApexSpeedMps);
+        const double PAero = TC.AeroPenWeight
+            * SmoothStepRange(TC.AeroPenLatGLo, TC.AeroPenLatGHi, Node.PeakAeroLatG)
+            * SmoothStepRange(TC.AeroPenApexLoMps, TC.AeroPenApexHiMps, Node.MinApexSpeedMps);
 
-        // 2-corner linked handover score (Brooklands->Luffield, Les Combes T5->T6, Maggotts->Becketts).
-        const bool bOppositeLinked = (Node.GapToNextCornerM < 120.0) && (Node.NextCornerSign == -Node.TurnSign);
+        const bool bOppositeLinked = (Node.GapToNextCornerM < TC.HandoverMaxGapM) && (Node.NextCornerSign == -Node.TurnSign);
         const double HandoverScore = bOppositeLinked
-            ? (SmoothStepRange(120.0, 20.0, Node.GapToNextCornerM) * SmoothStepRange(16.0, 42.0, Node.MinApexSpeedMps))
+            ? (SmoothStepRange(TC.HandoverMaxGapM, TC.HandoverMinGapM, Node.GapToNextCornerM)
+                * SmoothStepRange(TC.HandoverApexLoMps, TC.HandoverApexHiMps, Node.MinApexSpeedMps))
             : 0.0;
         const double PLink = bOppositeLinked
-            ? ((Node.MinApexSpeedMps > 46.0) ? 0.25 : 0.06)
+            ? ((Node.MinApexSpeedMps > TC.AeroPenApexLoMps + 1.0) ? TC.LinkPenFast : TC.LinkPenSlow)
             : 0.0;
 
         Node.AeroSuppressionPenalty = PAero;
         Node.LinkPenalty = PLink;
         Node.OutsideHandoverScore = HandoverScore;
 
-        const double RawPass = 0.35 * PhiBrk + 0.30 * PhiStr + 0.20 * PhiWid + 0.15 * PhiGrade - PAero - PLink;
+        const double RawPass = TC.PassWBrk * PhiBrk + TC.PassWStr * PhiStr + TC.PassWWid * PhiWid + TC.PassWGrade * PhiGrade - PAero - PLink;
         Node.OvertakeScore = FMath::Clamp(RawPass, 0.0, 1.0);
 
-        // Exit-Leverage Score U_exit(c0) (recognizes La Source, Aintree, Luffield, Chapel, Vale/Club).
         const double ExitSpeedDeltaMps = FMath::Max(0.0, Node.FollowingStraightPeakSpeedMps - Node.MinApexSpeedMps);
-        Node.ExitLeverageScore = SmoothStepRange(220.0, 900.0, Node.FollowingStraightM)
-            * SmoothStepRange(25.0, 55.0, ExitSpeedDeltaMps);
+        Node.ExitLeverageScore = SmoothStepRange(TC.ExitStrLoM, TC.ExitStrHiM, Node.FollowingStraightM)
+            * SmoothStepRange(TC.ExitDeltaLoMps, TC.ExitDeltaHiMps, ExitSpeedDeltaMps);
 
-        Node.bIsHighSpeedAeroSweeper = (PAero >= 0.28) || (Node.PeakAeroLatG >= 1.35 && Node.MinApexSpeedMps >= 50.0);
-        Node.bIsHairpinOrChicane = (Node.MinApexSpeedMps < 30.5 && Node.MaxAbsCurvInvM > 0.014);
+        Node.bIsHighSpeedAeroSweeper = (PAero >= TC.SweeperPAeroThresh)
+            || (Node.PeakAeroLatG >= TC.SweeperLatGThresh && Node.MinApexSpeedMps >= PhysConst.DefaultRefSpeedMps);
+        Node.bIsHairpinOrChicane = (Node.MinApexSpeedMps < TC.HairpinMaxApexMps && Node.MaxAbsCurvInvM > TC.HairpinMinCurvInvM);
     }
 
     return Graph;
@@ -480,6 +588,7 @@ int32 FTacticalCircuitGraph::QueryHorizon(
     double MaxHorizonM,
     TStaticArray<FHorizonCornerRef, TacticalHorizonCorners>& OutHorizon) const
 {
+    const auto& TC = TopologyDetail::TopoCfg;
     for (int32 K = 0; K < TacticalHorizonCorners; ++K)
     {
         OutHorizon[K] = {};
@@ -489,18 +598,16 @@ int32 FTacticalCircuitGraph::QueryHorizon(
 
     const int32 NumC = Corners.Num();
     const double S = WrapStationPositiveM(StationM, TrackLengthM);
-    const double HorizonM = FMath::Max(150.0, MaxHorizonM);
+    const double HorizonM = FMath::Max(TC.HorizonMinM, MaxHorizonM);
 
-    // Find first corner whose ExitStationM is ahead of S (or we are currently inside [BrakePointM-20, ExitStationM]).
     int32 FirstIdx = 0;
-    double BestDist = 1.e9;
+    double BestDist = PhysConst.HugeCost;
     for (int32 I = 0; I < NumC; ++I)
     {
         const FTacticalCornerNode& C = Corners[I];
         const double DistExit = WrapStationForwardM(S, C.ExitStationM, TrackLengthM);
         const double CornerSpan = WrapStationForwardM(C.BrakePointM, C.ExitStationM, TrackLengthM);
-        // Currently inside this corner's braking-to-exit envelope?
-        if (DistExit <= CornerSpan + 20.0)
+        if (DistExit <= CornerSpan + TC.HorizonInsidePadM)
         {
             FirstIdx = I;
             BestDist = 0.0;
@@ -522,7 +629,7 @@ int32 FTacticalCircuitGraph::QueryHorizon(
 
         const double DistExit = WrapStationForwardM(S, C.ExitStationM, TrackLengthM);
         const double CornerSpan = WrapStationForwardM(C.BrakePointM, C.ExitStationM, TrackLengthM);
-        const bool bInsideCorner = (DistExit <= CornerSpan + 20.0);
+        const bool bInsideCorner = (DistExit <= CornerSpan + TC.HorizonInsidePadM);
 
         double DistBrake = WrapStationForwardM(S, C.BrakePointM, TrackLengthM);
         double DistEntry = WrapStationForwardM(S, C.EntryStationM, TrackLengthM);
@@ -571,7 +678,7 @@ int32 FTacticalCircuitGraph::FindActiveOrNextCornerIndex(double StationM) const
     if (!IsValid())
         return INDEX_NONE;
     TStaticArray<FHorizonCornerRef, TacticalHorizonCorners> Horizon;
-    const int32 Count = QueryHorizon(StationM, 650.0, Horizon);
+    const int32 Count = QueryHorizon(StationM, TopologyDetail::TopoCfg.DefaultQueryHorizonM, Horizon);
     return (Count > 0 && Horizon[0].bValid) ? Horizon[0].CornerId : INDEX_NONE;
 }
 
@@ -617,10 +724,11 @@ double ComputeLap1FirstCornerFunnelEndM(
         return FallbackM;
     }
 
+    const auto& TC = TopologyDetail::TopoCfg;
     int32 FirstIdx = 0;
     for (int32 I = 0; I < Topo->Corners.Num(); ++I)
     {
-        if (Topo->Corners[I].EntryStationM > 20.0)
+        if (Topo->Corners[I].EntryStationM > TC.FunnelStartMinM)
         {
             FirstIdx = I;
             break;
@@ -629,9 +737,7 @@ double ComputeLap1FirstCornerFunnelEndM(
 
     const FTacticalCornerNode& FirstCorner = Topo->Corners[FirstIdx];
     double ExitM = FirstCorner.ExitStationM;
-    // When T1 is the first half of an immediate opposite-sign tight chicane (gap < 50 m),
-    // extend the Lap 1 funnel cleanly through the chicane complex exit.
-    if (FirstCorner.bIsHairpinOrChicane && FirstCorner.GapToNextCornerM < 50.0
+    if (FirstCorner.bIsHairpinOrChicane && FirstCorner.GapToNextCornerM < TC.FunnelChicaneGapM
         && (FirstIdx + 1) < Topo->Corners.Num())
     {
         const FTacticalCornerNode& SecondHalf = Topo->Corners[FirstIdx + 1];
@@ -641,7 +747,7 @@ double ComputeLap1FirstCornerFunnelEndM(
         }
     }
 
-    const double MaxAllowedM = FMath::Min(950.0, Topo->TrackLengthM * 0.45);
-    return FMath::Clamp(ExitM + ExitMarginM, 260.0, MaxAllowedM);
+    const double MaxAllowedM = FMath::Min(TC.FunnelMaxM, Topo->TrackLengthM * TC.StraightTrackCapFrac);
+    return FMath::Clamp(ExitM + ExitMarginM, TC.FunnelMinM, MaxAllowedM);
 }
 }

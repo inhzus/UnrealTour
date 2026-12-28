@@ -4952,6 +4952,268 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 && LiveDrv.Difficulty == TourDrive::EAIDifficulty::Medium
                 && LiveDrv.Car.bWetMode);
         }
+
+        // =========================================================================
+        // AI 4.3 Wave 3 Unit Tests (AI43-W3A, AI43-W3B, AI43-W3C)
+        // Pure-Physics L2-L3 Single-Spec GT3 Racecraft & Cross-Track Stability
+        // =========================================================================
+
+        // AI43-W3A: Braking-kinematics adaptive attack/defense window [22.0, 38.0] m
+        // (monotone in closing speed, aero draft, braking differential, brake aggression & tire grip;
+        // unlocks real late-braking C1/C2 pull-out evaluation beyond legacy static 24.0 m without rubber-banding).
+        {
+            const double RLowV   = FTourAIFrenetLattice::ComputeAdaptiveAttackEvalRangeM(32.0, 26.0, 14.5, 14.5, 0.0, 0.0, 0.50, 0.0);
+            const double RBase   = FTourAIFrenetLattice::ComputeAdaptiveAttackEvalRangeM(68.0, 28.0, 15.0, 15.0, 0.0, 0.0, 0.50, 0.0);
+            const double RClose  = FTourAIFrenetLattice::ComputeAdaptiveAttackEvalRangeM(68.0, 28.0, 15.0, 15.0, 3.0, 0.0, 0.50, 0.0);
+            const double RDraft  = FTourAIFrenetLattice::ComputeAdaptiveAttackEvalRangeM(68.0, 28.0, 15.0, 15.0, 1.5, 0.65, 0.50, 0.0);
+            const double RBrkAdv = FTourAIFrenetLattice::ComputeAdaptiveAttackEvalRangeM(68.0, 28.0, 16.2, 14.8, 0.5, 0.0, 0.85, 0.05);
+            const double RExtreme = FTourAIFrenetLattice::ComputeAdaptiveAttackEvalRangeM(95.0, 22.0, 18.0, 12.0, 12.0, 1.0, 1.0, 0.10);
+
+            const bool bBoundsOk = (RLowV >= 22.0 - 1e-6 && RLowV <= 38.0 + 1e-6)
+                && (RExtreme >= 22.0 - 1e-6 && RExtreme <= 38.0 + 1e-6)
+                && FMath::IsNearlyEqual(RLowV, 22.0, 1e-6)
+                && FMath::IsNearlyEqual(RExtreme, 38.0, 1e-6);
+            const bool bMonotoneOk = (RClose > RBase + 4.0)
+                && (RDraft > RBase + 2.5)
+                && (RBrkAdv > RBase + 3.0);
+
+            // Verify EvaluateLattice activates C1/C2 attack candidate feasibility at 28.5 m (> legacy 24 m static cap)
+            // when closing with aero tow into a heavy braking zone, while staying inactive at 39.5 m.
+            const FTrackPreviewView PrevA = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 70.0);
+            FTacticalHorizonPlan HorA;
+            HorA.NumCorners = 1; HorA.InsideSign = +1; HorA.bInPullOutWindow = true;
+            HorA.Corners[0].bValid = true; HorA.Corners[0].TurnSign = +1;
+            HorA.Corners[0].DistToBrakeM = 40.0; HorA.Corners[0].DistToEntryM = 95.0;
+            HorA.Corners[0].DistToApexM = 125.0; HorA.Corners[0].DistToExitM = 185.0;
+            HorA.Corners[0].OvertakeScore = 0.82; HorA.Corners[0].MinApexSpeedMps = 26.0;
+            HorA.Corners[0].MinRoadWidthM = 15.0;
+
+            FCarKinematicInput EgoA;
+            EgoA.CarIndex = 2; EgoA.StationM = 4350.0; EgoA.LateralM = -3.0; EgoA.SpeedMps = 72.0; EgoA.TotalProgressM = 7500.0;
+            FCarKinematicInput LeadMid;
+            LeadMid.CarIndex = 1; LeadMid.StationM = 4350.0 + 28.5 + 4.6; LeadMid.LateralM = -3.0; LeadMid.SpeedMps = 68.5; LeadMid.TotalProgressM = 7533.1;
+            FCarKinematicInput LeadFar = LeadMid;
+            LeadFar.StationM = 4350.0 + 39.5 + 4.6; LeadFar.SpeedMps = 72.5; LeadFar.TotalProgressM = 7544.1;
+
+            TStaticArray<FCarKinematicInput, 2> PairMid = { EgoA, LeadMid };
+            TStaticArray<FCarKinematicInput, 2> PairFar = { EgoA, LeadFar };
+            FSpatialField FieldMid, FieldFar;
+            FTourAISpatialField::BuildSpatialField(EgoA, PairMid.GetData(), 2, PrevA, FieldMid);
+            FTourAISpatialField::BuildSpatialField(EgoA, PairFar.GetData(), 2, PrevA, FieldFar);
+
+            FLatticeEvalInput LatIn;
+            LatIn.Ego = EgoA; LatIn.TrackLengthM = TrackLenM; LatIn.SafeHalfWidthM = 5.8; LatIn.RawHalfWidthM = 7.5;
+            LatIn.PlannedLineLatM = -3.0; LatIn.TotalProgressM = EgoA.TotalProgressM; LatIn.LapCount = 1; LatIn.bHasTrackSamples = true;
+            LatIn.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::ApexHunter);
+            LatIn.Horizon = &HorA; LatIn.TrackPreview = &PrevA;
+
+            FLatticeMemory MemMid, MemFar;
+            LatIn.AllCars = PairMid.GetData(); LatIn.NumCars = 2; LatIn.SpatialField = &FieldMid;
+            const FLatticeEvalOutput OutMid = FTourAIFrenetLattice::EvaluateLattice(LatIn, MemMid);
+            LatIn.AllCars = PairFar.GetData(); LatIn.NumCars = 2; LatIn.SpatialField = &FieldFar;
+            const FLatticeEvalOutput OutFar = FTourAIFrenetLattice::EvaluateLattice(LatIn, MemFar);
+
+            const FLatticeCandidate& C1Mid = OutMid.Candidates[int32(ELatticeCandidateId::InsideAttack)];
+            const FLatticeCandidate& C1Far = OutFar.Candidates[int32(ELatticeCandidateId::InsideAttack)];
+            const FLatticeCandidate& C2Far = OutFar.Candidates[int32(ELatticeCandidateId::OutsideSweep)];
+            const bool bAttackUnlockedAt28m = C1Mid.bValid && !C1Mid.bMasked;
+            const bool bAttackOffAt39m = !(C1Far.bValid && !C1Far.bMasked) && !(C2Far.bValid && !C2Far.bMasked);
+
+            TestTrue(FString::Printf(TEXT("AI43-W3A: boundsOk=%d monoOk=%d R(low=%.1f base=%.1f cls=%.1f dft=%.1f brk=%.1f ext=%.1f) atk28m=%d off39m=%d"),
+                bBoundsOk ? 1 : 0, bMonotoneOk ? 1 : 0, RLowV, RBase, RClose, RDraft, RBrkAdv, RExtreme,
+                bAttackUnlockedAt28m ? 1 : 0, bAttackOffAt39m ? 1 : 0),
+                bBoundsOk && bMonotoneOk && bAttackUnlockedAt28m && bAttackOffAt39m);
+        }
+
+        // AI43-W3B: High-exit-leverage corner proactive V-line setup discovered purely via FTacticalCircuitGraph
+        // (zero track hardcoding): active on Silverstone & Suzuka high-exit-leverage corners, strictly inside
+        // white lines, OFF during Lap 1 survival / high-speed aero sweepers / side-by-side, and wired into C7
+        // with bUseCenterlineLat == false so zero artificial off-line speed trim is imposed.
+        {
+            TourDrive::FRoute SuzRoad;
+            SuzRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP));
+            TourDrive::FRacingDriver SuzHighDrv;
+            SuzHighDrv.Plan(SuzRoad, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+            auto TestCircuitProactiveVLine = [&](const TourDrive::FRacingDriver& Drv, double& OutVOffM, double& OutExitStrM,
+                bool& OutOffInLap1, bool& OutOffWhenSbs, bool& OutC7RelativeClean) -> bool
+            {
+                const FTacticalCircuitGraph& G = Drv.CircuitTopology;
+                if (!G.IsValid()) return false;
+                const FTacticalCornerNode* BestCorner = nullptr;
+                for (const FTacticalCornerNode& C : G.Corners)
+                {
+                    if (C.ExitLeverageScore >= 0.38 && C.MinApexSpeedMps <= 50.0 && !C.bIsHighSpeedAeroSweeper && C.TurnSign != 0)
+                    {
+                        if (!BestCorner || C.ExitLeverageScore > BestCorner->ExitLeverageScore)
+                            BestCorner = &C;
+                    }
+                }
+                if (!BestCorner) return false;
+
+                const double LenM = G.TrackLengthM;
+                const double LeadInM = FMath::Clamp(BestCorner->PrecedingStraightM * 0.45, 6.0, 45.0);
+                const double EgoS = WrapStationPositiveM(BestCorner->EntryStationM - LeadInM, LenM);
+                const FTrackPreviewView Prev = Drv.BuildTrackPreviewView(LenM, 7.5, 0.0, 0.0, 48.0);
+
+                FCarKinematicInput EgoV;
+                EgoV.CarIndex = 2; EgoV.StationM = EgoS; EgoV.LateralM = 0.0; EgoV.SpeedMps = 48.0; EgoV.TotalProgressM = LenM + 800.0;
+                FCarKinematicInput LeadV;
+                LeadV.CarIndex = 1; LeadV.StationM = WrapStationPositiveM(EgoS + 26.0 + 4.6, LenM); LeadV.LateralM = 0.0; LeadV.SpeedMps = 48.0; LeadV.TotalProgressM = LenM + 830.6;
+                TStaticArray<FCarKinematicInput, 2> PairV = { EgoV, LeadV };
+                FSpatialField FieldV;
+                FTourAISpatialField::BuildSpatialField(EgoV, PairV.GetData(), 2, Prev, FieldV);
+
+                FTourAITacticalPlanner::FTacticalEvalInput HIn;
+                HIn.Ego = EgoV; HIn.TotalProgressM = EgoV.TotalProgressM; HIn.LapCount = 1; HIn.LapGoal = 3;
+                HIn.SafeHalfWidthM = 5.8; HIn.PlannedLineLatM = 0.0;
+                HIn.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::ApexHunter);
+                HIn.SpatialField = &FieldV; HIn.TrackPreview = &Prev;
+
+                const FTacticalHorizonPlan PlanPostL1 = FTourAITacticalPlanner::EvaluateHorizon(HIn);
+                OutVOffM = PlanPostL1.ProactiveVLineOffsetM;
+                OutExitStrM = PlanPostL1.ProactiveVLineExitStraightM;
+
+                // Must be OFF during Lap 1 survival.
+                FTourAITacticalPlanner::FTacticalEvalInput HInL1 = HIn;
+                HInL1.TotalProgressM = 300.0; HInL1.LapCount = 0;
+                const FTacticalHorizonPlan PlanL1 = FTourAITacticalPlanner::EvaluateHorizon(HInL1);
+                OutOffInLap1 = !PlanL1.bProactiveVLineSetupActive;
+
+                // Must be OFF when side-by-side.
+                FCarKinematicInput SideCar = EgoV;
+                SideCar.CarIndex = 3; SideCar.StationM = WrapStationPositiveM(EgoS + 1.0, LenM); SideCar.LateralM = 2.6;
+                TStaticArray<FCarKinematicInput, 3> TrioSbs = { EgoV, LeadV, SideCar };
+                FSpatialField FieldSbs;
+                FTourAISpatialField::BuildSpatialField(EgoV, TrioSbs.GetData(), 3, Prev, FieldSbs);
+                FTourAITacticalPlanner::FTacticalEvalInput HInSbs = HIn;
+                HInSbs.SpatialField = &FieldSbs;
+                const FTacticalHorizonPlan PlanSbs = FTourAITacticalPlanner::EvaluateHorizon(HInSbs);
+                OutOffWhenSbs = !PlanSbs.bProactiveVLineSetupActive;
+
+                // Wire into EvaluateLattice -> C7 candidate must activate with bUseCenterlineLat == false.
+                FLatticeEvalInput LatV;
+                LatV.Ego = EgoV; LatV.TrackLengthM = LenM; LatV.SafeHalfWidthM = 5.8; LatV.RawHalfWidthM = 7.5;
+                LatV.PlannedLineLatM = 0.0; LatV.TotalProgressM = EgoV.TotalProgressM; LatV.bHasTrackSamples = true;
+                LatV.AllCars = PairV.GetData(); LatV.NumCars = 2; LatV.SpatialField = &FieldV;
+                LatV.Horizon = &PlanPostL1; LatV.TrackPreview = &Prev; LatV.DriverDNA = HIn.DriverDNA;
+                FLatticeMemory MemV;
+                const FLatticeEvalOutput OutV = FTourAIFrenetLattice::EvaluateLattice(LatV, MemV);
+                const FLatticeCandidate& C7 = OutV.Candidates[int32(ELatticeCandidateId::SwitchbackCutback)];
+                OutC7RelativeClean = C7.bValid && !C7.bMasked && !C7.bUseCenterlineLat
+                    && (FMath::Abs(C7.TargetTrackLatM - LatV.PlannedLineLatM) <= 0.95);
+
+                const bool bOutsideSignOk = (PlanPostL1.InsideSign != 0) && (OutVOffM * double(-PlanPostL1.InsideSign) > 0.0);
+                const bool bInsideWhiteLines = (FMath::Abs(HIn.PlannedLineLatM + OutVOffM) <= HIn.SafeHalfWidthM - 0.94);
+                return PlanPostL1.bProactiveVLineSetupActive
+                    && FMath::Abs(OutVOffM) >= 0.49 && FMath::Abs(OutVOffM) <= 0.91
+                    && bOutsideSignOk && bInsideWhiteLines && OutExitStrM > 200.0;
+            };
+
+            double SilvOff = 0.0, SilvStr = 0.0, SuzOff = 0.0, SuzStr = 0.0;
+            bool bSilvL1 = false, bSilvSbs = false, bSilvC7 = false;
+            bool bSuzL1 = false, bSuzSbs = false, bSuzC7 = false;
+            const bool bSilvOk = TestCircuitProactiveVLine(Gt3HighDrv, SilvOff, SilvStr, bSilvL1, bSilvSbs, bSilvC7);
+            const bool bSuzOk  = TestCircuitProactiveVLine(SuzHighDrv, SuzOff, SuzStr, bSuzL1, bSuzSbs, bSuzC7);
+
+            TestTrue(FString::Printf(TEXT("AI43-W3B: Silv(ok=%d off=%.2fm str=%.0fm l1=%d sbs=%d c7=%d) Suz(ok=%d off=%.2fm str=%.0fm l1=%d sbs=%d c7=%d)"),
+                bSilvOk ? 1 : 0, SilvOff, SilvStr, bSilvL1 ? 1 : 0, bSilvSbs ? 1 : 0, bSilvC7 ? 1 : 0,
+                bSuzOk ? 1 : 0, SuzOff, SuzStr, bSuzL1 ? 1 : 0, bSuzSbs ? 1 : 0, bSuzC7 ? 1 : 0),
+                bSilvOk && bSilvL1 && bSilvSbs && bSilvC7 && bSuzOk && bSuzL1 && bSuzSbs && bSuzC7);
+        }
+
+        // AI43-W3C: Cross-track single-spec maneuver stability (Silverstone/Spa/Suzuka/Monza),
+        // generic deep inside-cut CBF escalation (strictly 0 on solo interior), and FIA moving-under-braking lock.
+        {
+            const TourTrackRegistry::ETourCircuitId TrackIds[4] = {
+                TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+                TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+                TourTrackRegistry::ETourCircuitId::SuzukaGP,
+                TourTrackRegistry::ETourCircuitId::MonzaGP
+            };
+            bool bAllTracksHaveExitCorners = true;
+            for (int32 Ti = 0; Ti < 4; ++Ti)
+            {
+                TourDrive::FRoute TrkRoad;
+                TrkRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TrackIds[Ti]));
+                TourDrive::FRacingDriver TrkDrv;
+                TrkDrv.Plan(TrkRoad, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                int32 HighLevCount = 0;
+                double BestLev = 0.0, BestV = 0.0, BestStr = 0.0;
+                for (const FTacticalCornerNode& C : TrkDrv.CircuitTopology.Corners)
+                {
+                    if (C.ExitLeverageScore > BestLev)
+                    {
+                        BestLev = C.ExitLeverageScore; BestV = C.MinApexSpeedMps; BestStr = C.FollowingStraightM;
+                    }
+                    if (C.ExitLeverageScore >= 0.38 && C.MinApexSpeedMps <= 50.0 && !C.bIsHighSpeedAeroSweeper) ++HighLevCount;
+                }
+                UE_LOG(LogTemp, Display, TEXT("TOUR AI43-W3C Track[%d]: corners=%d highLev=%d best(U_exit=%.2f Vapex=%.1f postStr=%.0fm)"),
+                    Ti, TrkDrv.CircuitTopology.Corners.Num(), HighLevCount, BestLev, BestV, BestStr);
+                if (!TrkDrv.CircuitTopology.IsValid() || HighLevCount < 1)
+                {
+                    bAllTracksHaveExitCorners = false;
+                }
+            }
+
+            // Generic deep inside-cut CBF escalation: clean interior = strictly 0, legal kerb (+0.40 m past asphalt) = mild,
+            // deep inside kerb cut (+1.25 m past asphalt edge) = strong inward pull + low throttle + FF fade.
+            FCbfDriveFilterInput CbfClean;
+            CbfClean.CurCenterLatM = 0.0; CbfClean.LatVelMps = 0.0; CbfClean.SpeedMps = 36.0;
+            CbfClean.TrackHalfWidthM = 6.5; CbfClean.CarHalfWidthM = 1.0;
+            CbfClean.LocalSignedCurvInvM = +0.020; CbfClean.PeakLatAccelMps2 = 16.0; CbfClean.PeakBrakeAccelMps2 = 16.0;
+            CbfClean.bRacecraftOffLine = true;
+            const FCbfDriveFilterOutput OutClean = FTourAISafetyCBF::FilterDriveExecution(CbfClean);
+
+            FCbfDriveFilterInput CbfLegalKerb = CbfClean;
+            CbfLegalKerb.CurCenterLatM = (6.5 - 1.0) + 0.40; // outer wheel +0.40 m past asphalt on inside (+curv)
+            CbfLegalKerb.LatVelMps = +0.5;
+            const FCbfDriveFilterOutput OutLegalKerb = FTourAISafetyCBF::FilterDriveExecution(CbfLegalKerb);
+
+            FCbfDriveFilterInput CbfDeepCut = CbfClean;
+            CbfDeepCut.CurCenterLatM = (6.5 - 1.0) + 1.25; // outer wheel +1.25 m deep inside kerb cut
+            CbfDeepCut.LatVelMps = +1.0;
+            const FCbfDriveFilterOutput OutDeepCut = FTourAISafetyCBF::FilterDriveExecution(CbfDeepCut);
+
+            const bool bCbfMonotoneOk = (!OutClean.bEdgeCbfTriggered && OutClean.InwardAimPullM == 0.0 && OutClean.ThrottleScale == 1.0)
+                && (OutDeepCut.bEdgeCbfTriggered)
+                && (OutDeepCut.InwardAimPullM < -2.00) // strong negative pull back toward interior from +side
+                && (FMath::Abs(OutDeepCut.InwardAimPullM) > FMath::Abs(OutLegalKerb.InwardAimPullM))
+                && (OutDeepCut.SteerFeedforwardFade >= 0.68)
+                && (OutDeepCut.ThrottleScale <= 0.50 && OutDeepCut.ThrottleScale < OutLegalKerb.ThrottleScale);
+
+            // FIA moving-under-braking hard lock: defending car under hard braking cannot execute a defensive move.
+            const FTrackPreviewView PrevC = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 62.0);
+            FTacticalHorizonPlan HorC;
+            HorC.NumCorners = 1; HorC.InsideSign = +1;
+            HorC.Corners[0].bValid = true; HorC.Corners[0].TurnSign = +1;
+            HorC.Corners[0].DistToBrakeM = 0.0; HorC.Corners[0].DistToEntryM = 45.0; HorC.Corners[0].DistToApexM = 70.0;
+            HorC.Corners[0].DistToExitM = 125.0; HorC.Corners[0].OvertakeScore = 0.80; HorC.Corners[0].MinApexSpeedMps = 26.0;
+            FCarKinematicInput EgoDef;
+            EgoDef.CarIndex = 1; EgoDef.StationM = 4420.0; EgoDef.LateralM = -2.5; EgoDef.SpeedMps = 62.0;
+            EgoDef.AccelMps2 = -9.5; EgoDef.FilteredAccelMps2 = -9.5; EgoDef.bHasFilteredAccel = true; EgoDef.TotalProgressM = 8000.0;
+            FCarKinematicInput Chaser;
+            Chaser.CarIndex = 2; Chaser.StationM = 4420.0 - 16.0 - 4.6; Chaser.LateralM = -0.5; Chaser.SpeedMps = 66.0; Chaser.TotalProgressM = 7979.4;
+            TStaticArray<FCarKinematicInput, 2> PairDef = { EgoDef, Chaser };
+            FSpatialField FieldDef;
+            FTourAISpatialField::BuildSpatialField(EgoDef, PairDef.GetData(), 2, PrevC, FieldDef);
+            FLatticeEvalInput LatDef;
+            LatDef.Ego = EgoDef; LatDef.TrackLengthM = TrackLenM; LatDef.SafeHalfWidthM = 5.8; LatDef.RawHalfWidthM = 7.5;
+            LatDef.PlannedLineLatM = -2.5; LatDef.TotalProgressM = EgoDef.TotalProgressM; LatDef.bHasTrackSamples = true;
+            LatDef.AllCars = PairDef.GetData(); LatDef.NumCars = 2; LatDef.SpatialField = &FieldDef;
+            LatDef.Horizon = &HorC; LatDef.TrackPreview = &PrevC;
+            FLatticeMemory MemDef;
+            const FLatticeEvalOutput OutDef = FTourAIFrenetLattice::EvaluateLattice(LatDef, MemDef);
+            const FLatticeCandidate& C5Def = OutDef.Candidates[int32(ELatticeCandidateId::DefensiveCover)];
+            const bool bFiaBrakingLockOk = !(C5Def.bValid && !C5Def.bMasked)
+                && (OutDef.WinnerId != ELatticeCandidateId::DefensiveCover);
+
+            TestTrue(FString::Printf(TEXT("AI43-W3C: all4Trks=%d cbfOk=%d(clean=%.2f kerb=%.2f deepPull=%.2f deepThr=%.2f ff=%.2f) fiaBrkLock=%d"),
+                bAllTracksHaveExitCorners ? 1 : 0, bCbfMonotoneOk ? 1 : 0,
+                OutClean.InwardAimPullM, OutLegalKerb.InwardAimPullM, OutDeepCut.InwardAimPullM,
+                OutDeepCut.ThrottleScale, OutDeepCut.SteerFeedforwardFade, bFiaBrakingLockOk ? 1 : 0),
+                bAllTracksHaveExitCorners && bCbfMonotoneOk && bFiaBrakingLockOk);
+        }
     }
 
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;

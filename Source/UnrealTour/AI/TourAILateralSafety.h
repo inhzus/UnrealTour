@@ -20,35 +20,117 @@ namespace TourAI
     // pure function ComputeCornerSafeCorridorM(...), upgrades white-line CBF to exact
     // 4-wheel yaw projection W_eff(psi) with stop-distance width lookahead W_half(s + ds_stop),
     // and houses lateral tracking + steering control extracted cleanly from FRacingDriver::Drive().
-    namespace LateralSafetyCal
+    // Consolidated physical configuration for 4-wheel yaw lateral safety & tracking (Item 355 RFC cleanup).
+    struct FLateralSafetyConfig
     {
-        // [Physical] Curvature/speed blend windows for unified ComputeCornerEdgeMarginM (reuses
-        // TourDrive::LateralControlCalibration edge margin constants directly — zero duplication).
-        inline constexpr double CornerCurvStartInvM         = 0.0035;// 1/m
-        inline constexpr double CornerCurvFullInvM          = 0.0095;// 1/m
-        inline constexpr double HairpinCurvSpanInvM         = 0.0100;// 1/m
-        inline constexpr double SweeperSpeedStartMps        = 52.0;  // m/s
-        inline constexpr double SweeperSpeedFullMps         = 62.0;  // m/s
-        inline constexpr double SweeperCurvStartInvM        = 0.0025;// 1/m
-        inline constexpr double SweeperCurvFullInvM         = 0.0055;// 1/m
-        // [Physical] Stop-distance width lookahead cap (m) for W_half(s + delta_s_stop).
-        inline constexpr double MaxStopWidthLookaheadM      = 45.0;  // m
-        // [Physical] Universal post-peak high-speed yaw-guard constants (zero Car.bGT3 branches).
-        inline constexpr double YawGuardSpeedOnsetMps       = 32.0;  // m/s (~115 kph)
-        inline constexpr double YawGuardSpeedFullMps        = 46.0;  // m/s (~166 kph)
-        inline constexpr double YawGuardSlipOnsetRad        = 0.115; // rad (~6.6 deg)
-        inline constexpr double YawGuardSlipFullRad         = 0.175; // rad (~10.0 deg)
-        inline constexpr double YawGuardMinOvershootRadS    = 0.12;  // rad/s
-        inline constexpr double YawGuardFullOvershootRadS   = 0.30;  // rad/s
-        inline constexpr double YawGuardExtraDampGainS      = 0.26;  // s
-        inline constexpr double YawGuardCountersteerBoost   = 1.95;  // dimensionless
-        // [Physical] Universal hot-rear steering-rate damping constants (zero Car.bGT3 branches).
-        inline constexpr double HotRearFlashOnsetC          = 132.0; // deg C
-        inline constexpr double HotRearSteerDampFullC       = 155.0; // deg C
-        inline constexpr double HotRearSlipOnsetRad         = 0.075; // rad
-        inline constexpr double HotRearSteerDampPerRad      = 4.5;   // 1/rad
-        inline constexpr double HotRearSteerMinScale        = 0.40;  // dimensionless
-    }
+        double CornerCurvStartInvM;
+        double CornerCurvFullInvM;
+        double HairpinCurvSpanInvM;
+        double SweeperSpeedStartMps;
+        double SweeperSpeedFullMps;
+        double SweeperCurvStartInvM;
+        double SweeperCurvFullInvM;
+        double RelativeSweeperSpeedMps;
+        double MaxStopWidthLookaheadM;
+        double MaxYawProjClampRad;
+        double YawGuardSpeedOnsetMps;
+        double YawGuardSpeedFullMps;
+        double YawGuardSlipOnsetRad;
+        double YawGuardSlipFullRad;
+        double YawGuardMinOvershootRadS;
+        double YawGuardFullOvershootRadS;
+        double YawGuardExtraDampGainS;
+        double YawGuardCountersteerBoost;
+        double HotRearFlashOnsetC;
+        double HotRearSteerDampFullC;
+        double HotRearSlipOnsetRad;
+        double HotRearSteerDampPerRad;
+        double HotRearSteerMinScale;
+        // P1-05 human corner skill variance bands
+        double LowEarlyBrakeMinM;
+        double LowEarlyBrakeMaxM;
+        double MedEarlyBrakeMinM;
+        double MedEarlyBrakeMaxM;
+        double LowApexOffsetMinM;
+        double LowApexOffsetMaxM;
+        double MedApexOffsetMinM;
+        double MedApexOffsetMaxM;
+        double LowExitThrottleMin;
+        double LowExitThrottleMax;
+        double MedExitThrottleMin;
+        double MedExitThrottleMax;
+        double HumanWhiteLinePadM;
+        double HumanBrakeLeadWinM;
+        double HumanExitTrailWinM;
+        double HumanOutwardBiasProb;
+        // Tracking & steering clamps
+        double FfPreviewTimeS;
+        double FfPreviewMinM;
+        double FfPreviewMaxM;
+        double UndersteerFfClampRad;
+        double StanleyHeadingGain;
+        double StanleyHeadingClampRad;
+        double StanleyStressCeil;
+        double StanleyStressSpan;
+        double StanleyMinGripFade;
+        double SteerRateBwScale;
+        double SteerRateMinRadS;
+        double SteerRateMaxRadS;
+    };
+
+    inline constexpr FLateralSafetyConfig LatSafetyCfg = {
+        .CornerCurvStartInvM       = 0.0035,
+        .CornerCurvFullInvM        = 0.0095,
+        .HairpinCurvSpanInvM       = 0.0100,
+        .SweeperSpeedStartMps      = 52.0,
+        .SweeperSpeedFullMps       = 62.0,
+        .SweeperCurvStartInvM      = 0.0025,
+        .SweeperCurvFullInvM       = 0.0055,
+        .RelativeSweeperSpeedMps   = 55.0,
+        .MaxStopWidthLookaheadM    = 45.0,
+        .MaxYawProjClampRad        = 0.55,
+        .YawGuardSpeedOnsetMps     = 32.0,
+        .YawGuardSpeedFullMps      = 46.0,
+        .YawGuardSlipOnsetRad      = 0.115,
+        .YawGuardSlipFullRad       = 0.175,
+        .YawGuardMinOvershootRadS  = 0.12,
+        .YawGuardFullOvershootRadS = 0.30,
+        .YawGuardExtraDampGainS    = 0.26,
+        .YawGuardCountersteerBoost = 1.95,
+        .HotRearFlashOnsetC        = 132.0,
+        .HotRearSteerDampFullC     = 155.0,
+        .HotRearSlipOnsetRad       = 0.075,
+        .HotRearSteerDampPerRad    = 4.5,
+        .HotRearSteerMinScale      = 0.40,
+        .LowEarlyBrakeMinM         = 7.0,
+        .LowEarlyBrakeMaxM         = 12.0,
+        .MedEarlyBrakeMinM         = 4.0,
+        .MedEarlyBrakeMaxM         = 7.5,
+        .LowApexOffsetMinM         = 0.38,
+        .LowApexOffsetMaxM         = 0.60,
+        .MedApexOffsetMinM         = 0.25,
+        .MedApexOffsetMaxM         = 0.38,
+        .LowExitThrottleMin        = 0.88,
+        .LowExitThrottleMax        = 0.94,
+        .MedExitThrottleMin        = 0.94,
+        .MedExitThrottleMax        = 0.98,
+        .HumanWhiteLinePadM        = 0.35,
+        .HumanBrakeLeadWinM        = 28.0,
+        .HumanExitTrailWinM        = 35.0,
+        .HumanOutwardBiasProb      = 0.72,
+        .FfPreviewTimeS            = 0.14,
+        .FfPreviewMinM             = 3.0,
+        .FfPreviewMaxM             = 10.0,
+        .UndersteerFfClampRad      = 0.062,
+        .StanleyHeadingGain        = 0.40,
+        .StanleyHeadingClampRad    = 0.055,
+        .StanleyStressCeil         = 0.155,
+        .StanleyStressSpan         = 0.060,
+        .StanleyMinGripFade        = 0.35,
+        .SteerRateBwScale          = 0.055,
+        .SteerRateMinRadS          = 0.45,
+        .SteerRateMaxRadS          = 1.35
+    };
 
     // Persistent lateral controller state owned by FRacingDriver (pure POD, zero heap).
     struct FLateralControlState

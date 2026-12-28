@@ -9,106 +9,426 @@ namespace TacticalDetail
     // Vertical-Crest Unloading Guard, and Safe C6 Clean-Air Wake Escape (Item 326).
     namespace TacticalCal
     {
-        // [Physical] m/s^2: standard gravitational acceleration.
-        inline constexpr double GravityMps2 = 9.81;
-        // [Physical] m: rear & forward span of continuous high-speed aero commitment preview window
-        // covering corner entry, apex, AND exit (replaces entry-only DistToEntryM <= 155 m).
-        inline constexpr double SweeperPreviewBackM = -25.0;
-        inline constexpr double SweeperPreviewAheadM = 145.0;
-        // [Physical] m: local forward window checking for an immediate heavy braking zone (e.g. Stowe)
-        // without looking past a fast sweeper (e.g. Maggotts) into the following slow complex (Becketts).
-        inline constexpr double SweeperLocalBrakeCheckM = 60.0;
-        inline constexpr double SweeperPreviewStepM = 10.0;
-        // [Physical] m/s: minimum ego speed (162 km/h) and forward reference speed (151 km/h) for aero commitment.
-        inline constexpr double SweeperMinEgoSpeedMps = 45.0;
-        inline constexpr double SweeperMinRefSpeedMps = 42.0;
-        // [Physical] m/s^2: minimum forward planned accel distinguishing flat-out/lift sweepers from heavy braking zones (e.g. Stowe -18 m/s^2).
-        inline constexpr double SweeperMinRefAccelMps2 = -5.5;
-        // [Physical] g: peak lateral acceleration V_ref^2 * |K| / g threshold defining high-speed aero commitment.
-        inline constexpr double SweeperPeakAeroLatG = 1.20;
-        // [Physical] m: symmetric finite-difference half-span reconstructing road centerline curvature K_road = K_line - d^2(n_plan)/ds^2
-        // so straightened racing lines over high-speed bends (e.g. RaidillonExit) never mask off-line road lateral-G load.
-        inline constexpr double RoadCurvFiniteDiffStepM = 20.0;
-
-        // [Physical] m: rear span past a vertical crest deferring aggressive pull-outs until +35 m onto the straight.
-        inline constexpr double CrestPreviewBackM = -35.0;
-        inline constexpr double CrestPreviewAheadM = 145.0;
-        // [Physical] m/s: ego speed threshold (180 km/h) for high-speed vertical-crest tire unloading guard.
-        inline constexpr double CrestMinEgoSpeedMps = 50.0;
-        // [Physical] g: vertical crest unloading threshold a_z_unload = V^2 * (-VertCurv) / g > 0.20 g (Raidillon crest).
-        inline constexpr double CrestUnloadThresholdG = 0.20;
-        // [Physical] m^-1: explicit steep convex crest curvature floor (fallback for synthetic steep crest profiles).
-        inline constexpr double CrestUnloadVertCurvFloorInvM = -0.008;
-
-        // [Physical] m: gentle C6 CleanAirWakeEscape lateral offset envelope [0.55 .. 0.90 m].
-        inline constexpr double CleanAirMinOffsetM = 0.55;
-        inline constexpr double CleanAirMaxOffsetM = 0.90;
-        inline constexpr double CleanAirCoolMaxOffsetM = 0.84;
-        inline constexpr double CleanAirDraftOffsetGainM = 0.35;
-        // [Physical] dimensionless: maximum effective curvature ratio K_eff / K_opt allowed for C6
-        // so C6 never tightens inside the apex radius of Eau Rouge / Copse.
-        inline constexpr double CleanAirMaxCurvRatio = 1.03;
-        // [Physical] m^-1: minimum curvature below which a segment is straight for C6 curvature-ratio checks.
-        inline constexpr double CleanAirStraightCurvInvM = 0.0022;
-        // [Physical] m: forward preview span checking K_eff <= 1.03 * K_opt for C6.
-        inline constexpr double CleanAirCurvCheckSpanM = 80.0;
-        inline constexpr double CleanAirCurvCheckStepM = 20.0;
-
-        // [Physical] Real slingshot tow-stay & pull-out timing before braking boards (Item 351 AI 4.2 Wave 2):
-        // D_pullout = clamp(V * 0.95 + 22.0, 52.0, 105.0) m (~1.1 s before braking zone) so trailing cars
-        // hold wake core on long straights down to 5.2 m before slingshotting cleanly out for braking!
-        inline constexpr double PullOutTimeBeforeBrakeS = 0.95;  // s: lateral transition lead time before braking board
-        inline constexpr double PullOutBaseBufferM      = 22.0;  // m: base spatial margin before turn-in
-        inline constexpr double PullOutDistMinM         = 52.0;  // m: minimum pull-out distance before braking
-        inline constexpr double PullOutDistMaxM         = 105.0; // m: maximum pull-out distance before braking
-        inline constexpr double PullOutWindowMarginM    = 35.0;  // m: DistToBrakeM <= D_pullout + 35 m pull-out window onset
-        inline constexpr double TowStayMinGapM          = 5.2;   // m: hold tow core down to 5.2 m on long straights
-        inline constexpr double TowStayMaxGapM          = 42.0;  // m: upper wake-holding range on long straights
-        inline constexpr double TowStayFastCloseGapM    = 5.5;   // m: close-range slingshot gap trigger
-        inline constexpr double TowStayFastCloseMps     = 1.2;   // m/s: closing speed releasing tow-stay at <= 5.5 m
-        inline constexpr double TowStayMaxClosingMps    = 2.05;  // m/s: strong closing speed (+7.4 kph) releasing tow-stay early before inline follower drags
-
-        // [Physical] Authentic non-inverted 3-lap stint thermal management (Item 352 AI 4.2 Wave 3):
-        // L1 sprinters (TireManagement < 0.45: CHG/APX) push slightly harder on L1 (+0.35% corner pace),
-        // building thermal surface load faster -> mild physical -0.4%..-0.8% late-stint fade on L2/L3;
-        // Tire-masters (TireManagement >= 0.85: WSP/PRC) conserve slip gently on L1 -> hold optimal
-        // 85-102 C full grip window on L2/L3 for genuine late-stint counter-attacks!
-        inline constexpr double SprinterTireMgmtCeiling     = 0.45;   // dimensionless: TireManagement ceiling for L1 sprinters
-        inline constexpr double SprinterTireMgmtFull        = 0.25;   // dimensionless: full L1 sprinter weight
-        inline constexpr double TireMasterMinMgmt           = 0.85;   // dimensionless: TireManagement floor for tire-masters
-        inline constexpr double TireMasterFullMgmt          = 0.96;   // dimensionless: full tire-master weight
-        inline constexpr double SprinterL1CornerPaceBoost   = 0.0035; // dimensionless: +0.35% L1 corner push
-        inline constexpr double TireMasterL1ConserveTrim    = 0.0025; // dimensionless: -0.25% gentle L1 slip management
-        inline constexpr double SprinterLateFadeTreadOnC    = 80.0;   // deg C: warmed bulk tread onset for late-stint thermal load
-        inline constexpr double SprinterLateFadeTreadFullC  = 88.0;   // deg C: full warmed bulk tread for L2/L3 stint fade
-        inline constexpr double SprinterLateFadeL2Trim      = 0.0045; // dimensionless: -0.45% L2 accumulated thermal fade
-        inline constexpr double SprinterLateFadeL3Trim      = 0.0075; // dimensionless: -0.75% L3 accumulated thermal fade
-        inline constexpr double ThermalFadeSensSprinter     = 1.15;   // dimensionless: higher overheat fade sensitivity at TireMgmt=0
-        inline constexpr double ThermalFadeSensMaster       = 0.55;   // dimensionless: smoother thermal stability at TireMgmt=1
-        inline constexpr double ThermalPaceScaleMax         = 1.0040; // dimensionless: upper clamp for L1 sprinter corner push
-        inline constexpr double ThermalPaceScaleMin         = 0.9400; // dimensionless: lower clamp under severe overheat
-
-        // [Physical] Unlocked high-pressure micro-mistake calibration (Item 352 AI 4.2 Wave 3):
-        // Breaks the 10-11 m bCloseInlineBehind deadlock by forbidding brake-delay / abrupt lift only
-        // when a rival is < 4.5 m dead-astern (zero rear-ends!), while allowing controlled slight
-        // apex-wide runs (0.35-0.55 m, strictly clamped >= 1.4 m inside white line) and gentle exit
-        // throttle hesitation (0.82-0.88) under sustained pressure. Clean air remains strictly 0!
-        inline constexpr double PressureTriggerThresholdHigh    = 0.40; // dimensionless (High difficulty)
-        inline constexpr double PressureTriggerThresholdNonHigh = 0.36; // dimensionless (Low/Medium difficulty)
-        inline constexpr double PressureMinSustainedHighS       = 1.40; // s: sustained pressure duration on High
-        inline constexpr double PressureMinSustainedNonHighS    = 1.20; // s: sustained pressure duration on Low/Medium
-        inline constexpr double PressureMistakeCooldownS        = 18.0; // s: cooldown between pressure micro-mistakes
-        inline constexpr double PressureDeadAsternGapM          = 4.50; // m: dead-astern gap forbidding brake-delay / abrupt lift
-        inline constexpr double PressureDeadAsternLatPadM       = 0.35; // m: lateral overlap margin defining dead-astern car
-        inline constexpr double PressureSafeApexWideMinM        = 0.35; // m: controlled slight apex-wide lower bound
-        inline constexpr double PressureSafeApexWideMaxM        = 0.55; // m: controlled slight apex-wide upper bound
-        inline constexpr double PressureSafeApexWhiteLinePadM   = 1.40; // m: strict inward white-line safety margin
-        inline constexpr double PressureSafeExitThrottleMin     = 0.82; // dimensionless: gentle exit throttle hesitation floor
-        inline constexpr double PressureSafeExitThrottleMax     = 0.88; // dimensionless: gentle exit throttle hesitation ceiling
-        inline constexpr double PressureApexLateralNeighborM    = 8.50; // m: longitudinal exclusion forbidding drift into alongside rival
-        inline constexpr double PressureApexLatThreatPadM       = 3.20; // m: lateral exclusion forbidding drift toward pursuer
-        inline constexpr double PressureApexWideMaxApexSpeedMps = 38.0; // m/s (~137 kph): max corner apex speed permitting outward apex-wide drift
+        struct FTacticalPlannerConfig
+        {
+            double GravityMps2;
+            double SweeperPreviewBackM;
+            double SweeperPreviewAheadM;
+            double SweeperLocalBrakeCheckM;
+            double SweeperPreviewStepM;
+            double SweeperMinEgoSpeedMps;
+            double SweeperMinRefSpeedMps;
+            double SweeperMinRefAccelMps2;
+            double SweeperPeakAeroLatG;
+            double RoadCurvFiniteDiffStepM;
+            double CrestPreviewBackM;
+            double CrestPreviewAheadM;
+            double CrestMinEgoSpeedMps;
+            double CrestUnloadThresholdG;
+            double CrestUnloadVertCurvFloorInvM;
+            double CleanAirMinOffsetM;
+            double CleanAirMaxOffsetM;
+            double CleanAirCoolMaxOffsetM;
+            double CleanAirDraftOffsetGainM;
+            double CleanAirMaxCurvRatio;
+            double CleanAirStraightCurvInvM;
+            double CleanAirCurvCheckSpanM;
+            double CleanAirCurvCheckStepM;
+            double PullOutTimeBeforeBrakeS;
+            double PullOutBaseBufferM;
+            double PullOutDistMinM;
+            double PullOutDistMaxM;
+            double PullOutWindowMarginM;
+            double TowStayMinGapM;
+            double TowStayMaxGapM;
+            double TowStayFastCloseGapM;
+            double TowStayFastCloseMps;
+            double TowStayMaxClosingMps;
+            double SprinterTireMgmtCeiling;
+            double SprinterTireMgmtFull;
+            double TireMasterMinMgmt;
+            double TireMasterFullMgmt;
+            double SprinterL1CornerPaceBoost;
+            double TireMasterL1ConserveTrim;
+            double SprinterLateFadeTreadOnC;
+            double SprinterLateFadeTreadFullC;
+            double SprinterLateFadeL2Trim;
+            double SprinterLateFadeL3Trim;
+            double ThermalFadeSensSprinter;
+            double ThermalFadeSensMaster;
+            double ThermalPaceScaleMax;
+            double ThermalPaceScaleMin;
+            double PressureTriggerThresholdHigh;
+            double PressureTriggerThresholdNonHigh;
+            double PressureMinSustainedHighS;
+            double PressureMinSustainedNonHighS;
+            double PressureMistakeCooldownS;
+            double PressureDeadAsternGapM;
+            double PressureDeadAsternLatPadM;
+            double PressureSafeApexWideMinM;
+            double PressureSafeApexWideMaxM;
+            double PressureSafeApexWhiteLinePadM;
+            double PressureSafeExitThrottleMin;
+            double PressureSafeExitThrottleMax;
+            double PressureApexLateralNeighborM;
+            double PressureApexLatThreatPadM;
+            double PressureApexWideMaxApexSpeedMps;
+        };
+        inline constexpr FTacticalPlannerConfig Cfg = {
+            .GravityMps2 = 9.81,
+            .SweeperPreviewBackM = -25.0,
+            .SweeperPreviewAheadM = 145.0,
+            .SweeperLocalBrakeCheckM = 60.0,
+            .SweeperPreviewStepM = 10.0,
+            .SweeperMinEgoSpeedMps = 45.0,
+            .SweeperMinRefSpeedMps = 42.0,
+            .SweeperMinRefAccelMps2 = -5.5,
+            .SweeperPeakAeroLatG = 1.20,
+            .RoadCurvFiniteDiffStepM = 20.0,
+            .CrestPreviewBackM = -35.0,
+            .CrestPreviewAheadM = 145.0,
+            .CrestMinEgoSpeedMps = 50.0,
+            .CrestUnloadThresholdG = 0.20,
+            .CrestUnloadVertCurvFloorInvM = -0.008,
+            .CleanAirMinOffsetM = 0.55,
+            .CleanAirMaxOffsetM = 0.90,
+            .CleanAirCoolMaxOffsetM = 0.84,
+            .CleanAirDraftOffsetGainM = 0.35,
+            .CleanAirMaxCurvRatio = 1.03,
+            .CleanAirStraightCurvInvM = 0.0022,
+            .CleanAirCurvCheckSpanM = 80.0,
+            .CleanAirCurvCheckStepM = 20.0,
+            .PullOutTimeBeforeBrakeS = 0.95,
+            .PullOutBaseBufferM = 22.0,
+            .PullOutDistMinM = 52.0,
+            .PullOutDistMaxM = 105.0,
+            .PullOutWindowMarginM = 35.0,
+            .TowStayMinGapM = 5.2,
+            .TowStayMaxGapM = 42.0,
+            .TowStayFastCloseGapM = 5.5,
+            .TowStayFastCloseMps = 1.2,
+            .TowStayMaxClosingMps = 2.05,
+            .SprinterTireMgmtCeiling = 0.45,
+            .SprinterTireMgmtFull = 0.25,
+            .TireMasterMinMgmt = 0.85,
+            .TireMasterFullMgmt = 0.96,
+            .SprinterL1CornerPaceBoost = 0.0035,
+            .TireMasterL1ConserveTrim = 0.0025,
+            .SprinterLateFadeTreadOnC = 80.0,
+            .SprinterLateFadeTreadFullC = 88.0,
+            .SprinterLateFadeL2Trim = 0.0045,
+            .SprinterLateFadeL3Trim = 0.0075,
+            .ThermalFadeSensSprinter = 1.15,
+            .ThermalFadeSensMaster = 0.55,
+            .ThermalPaceScaleMax = 1.0040,
+            .ThermalPaceScaleMin = 0.9400,
+            .PressureTriggerThresholdHigh = 0.40,
+            .PressureTriggerThresholdNonHigh = 0.36,
+            .PressureMinSustainedHighS = 1.40,
+            .PressureMinSustainedNonHighS = 1.20,
+            .PressureMistakeCooldownS = 18.0,
+            .PressureDeadAsternGapM = 4.50,
+            .PressureDeadAsternLatPadM = 0.35,
+            .PressureSafeApexWideMinM = 0.35,
+            .PressureSafeApexWideMaxM = 0.55,
+            .PressureSafeApexWhiteLinePadM = 1.40,
+            .PressureSafeExitThrottleMin = 0.82,
+            .PressureSafeExitThrottleMax = 0.88,
+            .PressureApexLateralNeighborM = 8.50,
+            .PressureApexLatThreatPadM = 3.20,
+            .PressureApexWideMaxApexSpeedMps = 38.0
+        };
     }
+
+    // Consolidated horizon evaluation & cognitive pressure parameters (Item 355 RFC cleanup).
+    struct FTacticalHorizonConfig
+    {
+        double ThermalFlashTriggerPadC;
+        double ThermalRearTriggerPadC;
+        double ThermalTreadTriggerPadC;
+        double Lap1SurvivalEndM;
+        double OverheatFlashSpanC;
+        double OverheatTreadSpanC;
+        double ColdTreadOnsetC;
+        double ColdTreadSpanC;
+        double GripDeficitCap;
+        double UrgencyRelaxScale;
+        double SprinterWeightFloor;
+        double TireMasterWeightFloor;
+        double TireMasterL1GripTrim;
+        double GripTrimFlash;
+        double GripTrimTread;
+        double GripTrimCold;
+        double GripTrimWear;
+        double GripTrimDeficit;
+        double GripConservMin;
+        double PaceTrimFlash;
+        double PaceTrimTread;
+        double PaceTrimCold;
+        double PaceTrimWear;
+        double PaceTrimDeficit;
+        double RearExitFlashOnsetC;
+        double RearExitFlashSpanC;
+        // Race-phase strategic bounds
+        double PhaseLap1PassThresh;
+        double PhaseLap1SbsExtraM;
+        double PhaseLap1DefScale;
+        double PhaseClosePassThresh;
+        double PhaseCloseDefScale;
+        double PhaseThermPassThresh;
+        double PhaseThermSbsExtraM;
+        double PhaseThermDefScale;
+        double PhaseMidPassThresh;
+        // Horizon query & synthetic fallback
+        double HorizonMinM;
+        double HorizonMaxM;
+        double HorizonBaseSpeedMps;
+        double HorizonSpeedGainS;
+        double LinkedHandoverGapM;
+        double TightHairpinEntryM;
+        double TightHairpinMidCurv;
+        double SweeperC0EntryM;
+        double SweeperC1EntryM;
+        double SweeperFastApexMps;
+        double EssesMaxPassScore;
+        double EssesMinLatG;
+        double EssesMinSpeedMps;
+        double EssesMaxEntryM;
+        double SweeperFallbackSpeedMps;
+        // Lead read, tow-stay, exit-leverage, proactive V-line & dirty-air escape
+        double LeadMoveInsideVelMps;
+        double LeadMinInsideRoomPadM;
+        double LeadBeforeTurnEntryM;
+        double LeadBeforeTurnApexM;
+        double LeadDefOffPlanLoM;
+        double LeadDefInsideRoomPadM;
+        double LeadDefOffPlanHiM;
+        double LeadDefEdgePadM;
+        double LeadDefEdgeLatFloorM;
+        double LeadDefTightEdgeM;
+        double LeadDefTightPlanM;
+        double StraightNearCurvMax;
+        double PotentialTowDraftMin;
+        double PullOutBehindPastM;
+        double PullOutCloseGapM;
+        double NextCornerGoodPass;
+        double LowEntryPassThresh;
+        double ExitSetupMinLev;
+        double ExitSetupEntryM;
+        double ExitSetupExitM;
+        double ExitSetupHighLev;
+        double ExitSetupHighEntryM;
+        double VLineMinLeverage;
+        double VLineMaxApexMps;
+        double VLineMaxEntryM;
+        double VLineMinExitM;
+        double VLineMinGapM;
+        double VLineMinTimeGapS;
+        double VLineMaxTimeGapS;
+        double VLineMinSpeedRefMps;
+        double VLineLevHi;
+        double VLineOffBaseM;
+        double VLineOffLevGainM;
+        double VLineOffStyleGainM;
+        double VLineOffMinM;
+        double VLineOffMaxM;
+        double VLineSafeEdgePadM;
+        double VLineMinActualOffM;
+        double DirtyEscapeHotDraftMin;
+        double DirtyEscapeCoolDraftMin;
+        double DirtyEscapeMinGapM;
+        double DirtyEscapeHotGapMaxM;
+        double DirtyEscapeCoolGapMaxM;
+        double DirtyEscapeHotSpeedMps;
+        double DirtyEscapeCoolSpeedMps;
+        double DirtyEscapeMidCurvMax;
+        double DirtyEscapeHotApexMps;
+        double DirtyEscapeCoolApexMps;
+        double DirtyEscapeHotLatG;
+        double DirtyEscapeCoolLatG;
+        double DirtyEscapeEntryM;
+        double DirtyEscapeBoundPadM;
+        double DirtyEscapeBoundCapM;
+        // Pressure & micro-mistake dynamics
+        double PressureRefSpeedFloorMps;
+        double RearPursuerMaxGapM;
+        double RearPursuerMaxTimeS;
+        double RearQuarterMaxGapM;
+        double InlineAheadBlockGapM;
+        double DirtyBrakeDraftMin;
+        double DirtyBrakeAccelMax;
+        double DirtyBrakeFlashMinC;
+        double GapIntensityCeilS;
+        double GapIntensitySpanS;
+        double GapIntensityLo;
+        double GapIntensityHi;
+        double ActiveDefIntensity;
+        double SbsIntensity;
+        double DirtyBrakeIntensity;
+        double ThermalAmpOnsetC;
+        double ThermalAmpSlope;
+        double ThermalAmpMax;
+        double TargetStressGain;
+        double StressRiseGain;
+        double CleanAirDwellDecay;
+        double CleanAirStressDecay;
+        double MistakeMinSpeedMps;
+        double BrakeWinDistM;
+        double BrakeWinApexLoM;
+        double BrakeWinApexHiM;
+        double ExitWinApexM;
+        double ExitWinExitM;
+        double MistakeMaxApexMps;
+        double RearHeatAssistGain;
+        double StressRollSpan;
+        double StressThreshCap;
+        double MinValidWideOffM;
+        double MistakeDurLoS;
+        double MistakeDurHiS;
+        double MistakePostPressureKeep;
+    };
+
+    inline constexpr FTacticalHorizonConfig HorCfg = {
+        .ThermalFlashTriggerPadC  = 4.0,
+        .ThermalRearTriggerPadC   = 6.0,
+        .ThermalTreadTriggerPadC  = 3.0,
+        .Lap1SurvivalEndM         = 900.0,
+        .OverheatFlashSpanC       = 22.0,
+        .OverheatTreadSpanC       = 14.0,
+        .ColdTreadOnsetC          = 73.0,
+        .ColdTreadSpanC           = 18.0,
+        .GripDeficitCap           = 0.20,
+        .UrgencyRelaxScale        = 0.75,
+        .SprinterWeightFloor      = 0.25,
+        .TireMasterWeightFloor    = 0.35,
+        .TireMasterL1GripTrim     = 0.0020,
+        .GripTrimFlash            = 0.028,
+        .GripTrimTread            = 0.018,
+        .GripTrimCold             = 0.022,
+        .GripTrimWear             = 0.035,
+        .GripTrimDeficit          = 0.32,
+        .GripConservMin           = 0.91,
+        .PaceTrimFlash            = 0.022,
+        .PaceTrimTread            = 0.014,
+        .PaceTrimCold             = 0.015,
+        .PaceTrimWear             = 0.028,
+        .PaceTrimDeficit          = 0.24,
+        .RearExitFlashOnsetC      = 108.0,
+        .RearExitFlashSpanC       = 22.0,
+        .PhaseLap1PassThresh      = 0.55,
+        .PhaseLap1SbsExtraM       = 0.25,
+        .PhaseLap1DefScale        = 0.85,
+        .PhaseClosePassThresh     = 0.28,
+        .PhaseCloseDefScale       = 1.20,
+        .PhaseThermPassThresh     = 0.44,
+        .PhaseThermSbsExtraM      = 0.10,
+        .PhaseThermDefScale       = 0.90,
+        .PhaseMidPassThresh       = 0.36,
+        .HorizonMinM              = 350.0,
+        .HorizonMaxM              = 650.0,
+        .HorizonBaseSpeedMps      = 30.0,
+        .HorizonSpeedGainS        = 6.0,
+        .LinkedHandoverGapM       = 120.0,
+        .TightHairpinEntryM       = 145.0,
+        .TightHairpinMidCurv      = 0.0155,
+        .SweeperC0EntryM          = 155.0,
+        .SweeperC1EntryM          = 135.0,
+        .SweeperFastApexMps       = 46.0,
+        .EssesMaxPassScore        = 0.28,
+        .EssesMinLatG             = 1.32,
+        .EssesMinSpeedMps         = 33.0,
+        .EssesMaxEntryM           = 120.0,
+        .SweeperFallbackSpeedMps  = 42.0,
+        .LeadMoveInsideVelMps     = 0.45,
+        .LeadMinInsideRoomPadM    = 0.85,
+        .LeadBeforeTurnEntryM     = 8.0,
+        .LeadBeforeTurnApexM      = 24.0,
+        .LeadDefOffPlanLoM        = 0.90,
+        .LeadDefInsideRoomPadM    = 1.35,
+        .LeadDefOffPlanHiM        = 1.60,
+        .LeadDefEdgePadM          = 0.55,
+        .LeadDefEdgeLatFloorM     = 1.00,
+        .LeadDefTightEdgeM        = 3.4,
+        .LeadDefTightPlanM        = 0.45,
+        .StraightNearCurvMax      = 0.0028,
+        .PotentialTowDraftMin     = 0.12,
+        .PullOutBehindPastM       = -30.0,
+        .PullOutCloseGapM         = 22.0,
+        .NextCornerGoodPass       = 0.55,
+        .LowEntryPassThresh       = 0.44,
+        .ExitSetupMinLev          = 0.42,
+        .ExitSetupEntryM          = 155.0,
+        .ExitSetupExitM           = 15.0,
+        .ExitSetupHighLev         = 0.65,
+        .ExitSetupHighEntryM      = 170.0,
+        .VLineMinLeverage         = 0.38,
+        .VLineMaxApexMps          = 50.0,
+        .VLineMaxEntryM           = 125.0,
+        .VLineMinExitM            = 8.0,
+        .VLineMinGapM             = 6.0,
+        .VLineMinTimeGapS         = 0.30,
+        .VLineMaxTimeGapS         = 0.95,
+        .VLineMinSpeedRefMps      = 15.0,
+        .VLineLevHi               = 0.85,
+        .VLineOffBaseM            = 0.52,
+        .VLineOffLevGainM         = 0.24,
+        .VLineOffStyleGainM       = 0.14,
+        .VLineOffMinM             = 0.50,
+        .VLineOffMaxM             = 0.90,
+        .VLineSafeEdgePadM        = 0.95,
+        .VLineMinActualOffM       = 0.35,
+        .DirtyEscapeHotDraftMin   = 0.11,
+        .DirtyEscapeCoolDraftMin  = 0.16,
+        .DirtyEscapeMinGapM       = 7.5,
+        .DirtyEscapeHotGapMaxM    = 39.0,
+        .DirtyEscapeCoolGapMaxM   = 35.0,
+        .DirtyEscapeHotSpeedMps   = 43.0,
+        .DirtyEscapeCoolSpeedMps  = 46.0,
+        .DirtyEscapeMidCurvMax    = 0.0088,
+        .DirtyEscapeHotApexMps    = 42.0,
+        .DirtyEscapeCoolApexMps   = 45.0,
+        .DirtyEscapeHotLatG       = 1.18,
+        .DirtyEscapeCoolLatG      = 1.25,
+        .DirtyEscapeEntryM        = 105.0,
+        .DirtyEscapeBoundPadM     = 0.65,
+        .DirtyEscapeBoundCapM     = 3.25,
+        .PressureRefSpeedFloorMps = 18.0,
+        .RearPursuerMaxGapM       = 34.0,
+        .RearPursuerMaxTimeS      = 0.60,
+        .RearQuarterMaxGapM       = 18.0,
+        .InlineAheadBlockGapM     = 18.0,
+        .DirtyBrakeDraftMin       = 0.25,
+        .DirtyBrakeAccelMax       = -3.0,
+        .DirtyBrakeFlashMinC      = 110.0,
+        .GapIntensityCeilS        = 0.62,
+        .GapIntensitySpanS        = 0.48,
+        .GapIntensityLo           = 0.35,
+        .GapIntensityHi           = 1.35,
+        .ActiveDefIntensity       = 0.95,
+        .SbsIntensity             = 0.85,
+        .DirtyBrakeIntensity      = 0.65,
+        .ThermalAmpOnsetC         = 106.0,
+        .ThermalAmpSlope          = 0.035,
+        .ThermalAmpMax            = 1.75,
+        .TargetStressGain         = 0.68,
+        .StressRiseGain           = 0.36,
+        .CleanAirDwellDecay       = 2.5,
+        .CleanAirStressDecay      = 0.35,
+        .MistakeMinSpeedMps       = 20.0,
+        .BrakeWinDistM            = 85.0,
+        .BrakeWinApexLoM          = 12.0,
+        .BrakeWinApexHiM          = 165.0,
+        .ExitWinApexM             = 24.0,
+        .ExitWinExitM             = 55.0,
+        .MistakeMaxApexMps        = 48.0,
+        .RearHeatAssistGain       = 0.08,
+        .StressRollSpan           = 0.14,
+        .StressThreshCap          = 0.68,
+        .MinValidWideOffM         = 0.20,
+        .MistakeDurLoS            = 0.85,
+        .MistakeDurHiS            = 1.15,
+        .MistakePostPressureKeep  = 0.45
+    };
 
     inline ERacePhase ClassifyRacePhase(
         int32 LapCount,
@@ -119,13 +439,13 @@ namespace TacticalDetail
     {
         const double FlashOnsetC = DNA.ThermalFlashOnsetC();
         const double TreadOnsetC = DNA.ThermalTreadOnsetC();
-        if (Thermal.bValid && (Thermal.FrontMaxFlashC > FlashOnsetC + 4.0
-            || Thermal.RearMaxFlashC > FlashOnsetC + 6.0
-            || Thermal.FrontMeanTreadC > TreadOnsetC + 3.0))
+        if (Thermal.bValid && (Thermal.FrontMaxFlashC > FlashOnsetC + HorCfg.ThermalFlashTriggerPadC
+            || Thermal.RearMaxFlashC > FlashOnsetC + HorCfg.ThermalRearTriggerPadC
+            || Thermal.FrontMeanTreadC > TreadOnsetC + HorCfg.ThermalTreadTriggerPadC))
         {
             return ERacePhase::ThermalRecovery;
         }
-        if (LapCount == 0 && TotalProgressM < 900.0)
+        if (LapCount == 0 && TotalProgressM < HorCfg.Lap1SurvivalEndM)
         {
             return ERacePhase::Lap1Survival;
         }
@@ -165,6 +485,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
     //    - Tire-masters (TireManagement >= 0.85, e.g. WSP/PRC) conserve slip smoothly on L1 -> hold optimal
     //      85-102 C full grip window (1.000) on L2/L3 without self-throttling at moderate temps!
     //    - Balanced (TireManagement = 0.75) stays strictly neutral 1.000 in optimal grip window (zero solo impact).
+    const auto& H = TacticalDetail::HorCfg;
     if (Input.Thermal.bValid)
     {
         using namespace TacticalDetail::TacticalCal;
@@ -177,96 +498,88 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
         const double MinGripScale = FMath::Min(Input.Thermal.FrontGripScale, Input.Thermal.RearGripScale);
         const double MaxWear = FMath::Max(Input.Thermal.FrontWear, Input.Thermal.RearWear);
 
-        const double OverheatFlashFrac = FMath::Clamp((PeakFlashC - FlashOnsetC) / 22.0, 0.0, 1.0);
-        const double OverheatTreadFrac = FMath::Clamp((PeakTreadC - TreadOnsetC) / 14.0, 0.0, 1.0);
-        const double ColdTireFrac = FMath::Clamp((73.0 - MinTreadC) / 18.0, 0.0, 1.0);
-        const double GripDeficit = FMath::Clamp(1.0 - MinGripScale, 0.0, 0.20);
+        const double OverheatFlashFrac = FMath::Clamp((PeakFlashC - FlashOnsetC) / H.OverheatFlashSpanC, 0.0, 1.0);
+        const double OverheatTreadFrac = FMath::Clamp((PeakTreadC - TreadOnsetC) / H.OverheatTreadSpanC, 0.0, 1.0);
+        const double ColdTireFrac = FMath::Clamp((H.ColdTreadOnsetC - MinTreadC) / H.ColdTreadSpanC, 0.0, 1.0);
+        const double GripDeficit = FMath::Clamp(1.0 - MinGripScale, 0.0, H.GripDeficitCap);
         const double WearFrac = FMath::Clamp(MaxWear, 0.0, 1.0);
 
-        // Non-inverted fade sensitivity: low TireManagement sprinters degrade MORE under high heat
-        // than skilled TireMasters who manage slip angles cleanly!
-        const double UrgencyRelax = (Plan.RacePhase == ERacePhase::ClosingLapUrgency) ? 0.75 : 1.0;
-        const double FadeSensitivity = FMath::Lerp(ThermalFadeSensSprinter, ThermalFadeSensMaster, TireMgmt) * UrgencyRelax;
+        const double UrgencyRelax = (Plan.RacePhase == ERacePhase::ClosingLapUrgency) ? H.UrgencyRelaxScale : 1.0;
+        const double FadeSensitivity = FMath::Lerp(Cfg.ThermalFadeSensSprinter, Cfg.ThermalFadeSensMaster, TireMgmt) * UrgencyRelax;
 
-        // Authentic L1-vs-L2/L3 stint thermal crossover (strictly 0.0 for Balanced TireMgmt = 0.75).
-        const double SprinterW = (TireMgmt < SprinterTireMgmtCeiling)
-            ? FMath::Clamp((SprinterTireMgmtCeiling - TireMgmt) / (SprinterTireMgmtCeiling - SprinterTireMgmtFull), 0.25, 1.0)
+        const double SprinterW = (TireMgmt < Cfg.SprinterTireMgmtCeiling)
+            ? FMath::Clamp((Cfg.SprinterTireMgmtCeiling - TireMgmt) / (Cfg.SprinterTireMgmtCeiling - Cfg.SprinterTireMgmtFull), H.SprinterWeightFloor, 1.0)
             : 0.0;
-        const double TireMasterW = (TireMgmt >= TireMasterMinMgmt)
-            ? FMath::Clamp((TireMgmt - TireMasterMinMgmt) / FMath::Max(0.01, TireMasterFullMgmt - TireMasterMinMgmt), 0.35, 1.0)
+        const double TireMasterW = (TireMgmt >= Cfg.TireMasterMinMgmt)
+            ? FMath::Clamp((TireMgmt - Cfg.TireMasterMinMgmt) / FMath::Max(0.01, Cfg.TireMasterFullMgmt - Cfg.TireMasterMinMgmt), H.TireMasterWeightFloor, 1.0)
             : 0.0;
-        const double WarmLoadW = SmoothStepRange(SprinterLateFadeTreadOnC, SprinterLateFadeTreadFullC, PeakTreadC);
+        const double WarmLoadW = SmoothStepRange(Cfg.SprinterLateFadeTreadOnC, Cfg.SprinterLateFadeTreadFullC, PeakTreadC);
         double StintThermalPaceDelta = 0.0;
         double StintThermalGripTrim = 0.0;
         if (Input.LapCount == 0)
         {
-            // L1: Sprinters push slightly harder (+0.35%) while tires are fresh; tire-masters conserve gently (-0.25%).
-            if (SprinterW > 0.0 && OverheatFlashFrac <= 0.05 && ColdTireFrac <= 0.25)
+            if (SprinterW > 0.0 && OverheatFlashFrac <= 0.05 && ColdTireFrac <= PhysConst.Quarter)
             {
-                StintThermalPaceDelta = +SprinterL1CornerPaceBoost * SprinterW;
+                StintThermalPaceDelta = +Cfg.SprinterL1CornerPaceBoost * SprinterW;
             }
             else if (TireMasterW > 0.0)
             {
-                StintThermalPaceDelta = -TireMasterL1ConserveTrim * TireMasterW;
-                StintThermalGripTrim = 0.0020 * TireMasterW;
+                StintThermalPaceDelta = -Cfg.TireMasterL1ConserveTrim * TireMasterW;
+                StintThermalGripTrim = H.TireMasterL1GripTrim * TireMasterW;
             }
         }
         else if (SprinterW > 0.0 && WarmLoadW > 0.0)
         {
-            // L2/L3: Sprinters who pushed L1 carry accumulated thermal surface load (-0.45% L2, -0.75% L3).
-            const double LateFadeBase = (Input.LapCount >= 2) ? SprinterLateFadeL3Trim : SprinterLateFadeL2Trim;
+            const double LateFadeBase = (Input.LapCount >= 2) ? Cfg.SprinterLateFadeL3Trim : Cfg.SprinterLateFadeL2Trim;
             StintThermalPaceDelta = -LateFadeBase * SprinterW * WarmLoadW;
             StintThermalGripTrim = LateFadeBase * SprinterW * WarmLoadW;
         }
 
         Plan.ThermalGripConservatism = FMath::Clamp(
-            1.0 - (0.028 * OverheatFlashFrac * FadeSensitivity
-                + 0.018 * OverheatTreadFrac * FadeSensitivity
-                + 0.022 * ColdTireFrac
-                + 0.035 * WearFrac
-                + 0.32 * GripDeficit
+            1.0 - (H.GripTrimFlash * OverheatFlashFrac * FadeSensitivity
+                + H.GripTrimTread * OverheatTreadFrac * FadeSensitivity
+                + H.GripTrimCold * ColdTireFrac
+                + H.GripTrimWear * WearFrac
+                + H.GripTrimDeficit * GripDeficit
                 + StintThermalGripTrim),
-            0.91, 1.0);
+            H.GripConservMin, 1.0);
         Plan.ThermalPaceScale = FMath::Clamp(
             1.0 + StintThermalPaceDelta
-                - (0.022 * OverheatFlashFrac * FadeSensitivity
-                + 0.014 * OverheatTreadFrac * FadeSensitivity
-                + 0.015 * ColdTireFrac
-                + 0.028 * WearFrac
-                + 0.24 * GripDeficit),
-            ThermalPaceScaleMin, ThermalPaceScaleMax);
-        // Elevated rear flash skin temperature feeds directly into pressure-gated exit slip risk.
-        Plan.ThermalRearExitRisk = FMath::Clamp((Input.Thermal.RearMaxFlashC - 108.0) / 22.0, 0.0, 1.0);
+                - (H.PaceTrimFlash * OverheatFlashFrac * FadeSensitivity
+                + H.PaceTrimTread * OverheatTreadFrac * FadeSensitivity
+                + H.PaceTrimCold * ColdTireFrac
+                + H.PaceTrimWear * WearFrac
+                + H.PaceTrimDeficit * GripDeficit),
+            Cfg.ThermalPaceScaleMin, Cfg.ThermalPaceScaleMax);
+        Plan.ThermalRearExitRisk = FMath::Clamp((Input.Thermal.RearMaxFlashC - H.RearExitFlashOnsetC) / H.RearExitFlashSpanC, 0.0, 1.0);
     }
 
-    // 1. Race-phase strategic modulation (RFC Section 1.4).
     switch (Plan.RacePhase)
     {
     case ERacePhase::Lap1Survival:
-        Plan.MinPassUtilityThreshold = 0.55;
-        Plan.SideBySideExtraClearanceM = 0.25;
-        Plan.DefenseAssertivenessScale = 0.85;
+        Plan.MinPassUtilityThreshold = H.PhaseLap1PassThresh;
+        Plan.SideBySideExtraClearanceM = H.PhaseLap1SbsExtraM;
+        Plan.DefenseAssertivenessScale = H.PhaseLap1DefScale;
         break;
     case ERacePhase::ClosingLapUrgency:
-        Plan.MinPassUtilityThreshold = 0.28;
+        Plan.MinPassUtilityThreshold = H.PhaseClosePassThresh;
         Plan.SideBySideExtraClearanceM = 0.0;
-        Plan.DefenseAssertivenessScale = 1.20;
+        Plan.DefenseAssertivenessScale = H.PhaseCloseDefScale;
         break;
     case ERacePhase::ThermalRecovery:
-        Plan.MinPassUtilityThreshold = 0.44;
-        Plan.SideBySideExtraClearanceM = 0.10;
-        Plan.DefenseAssertivenessScale = 0.90;
+        Plan.MinPassUtilityThreshold = H.PhaseThermPassThresh;
+        Plan.SideBySideExtraClearanceM = H.PhaseThermSbsExtraM;
+        Plan.DefenseAssertivenessScale = H.PhaseThermDefScale;
         break;
     case ERacePhase::MidRaceSetup:
     default:
-        Plan.MinPassUtilityThreshold = 0.36;
+        Plan.MinPassUtilityThreshold = H.PhaseMidPassThresh;
         Plan.SideBySideExtraClearanceM = 0.0;
         Plan.DefenseAssertivenessScale = 1.0;
         break;
     }
 
-    // 2. Query 2-3 consecutive corners ahead across a speed-scaled 350-650 m horizon.
-    const double HorizonM = FMath::Clamp(350.0 + (Input.Ego.SpeedMps - 30.0) * 6.0, 350.0, 650.0);
+    const double HorizonM = FMath::Clamp(H.HorizonMinM + (Input.Ego.SpeedMps - H.HorizonBaseSpeedMps) * H.HorizonSpeedGainS, H.HorizonMinM, H.HorizonMaxM);
     const bool bHasTopo = Input.TrackPreview && Input.TrackPreview->HasTopology()
         && Input.TrackPreview->Topology->IsValid();
 
@@ -307,73 +620,67 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
     {
         Plan.ActiveCornerId = C0->CornerId;
         Plan.InsideSign = C0->TurnSign;
-        Plan.bOppositeSignLinkedHandover = (C0->GapToNextCornerM < 120.0 && C0->NextCornerSign == -C0->TurnSign)
-            || (C1 && C1->TurnSign == -C0->TurnSign && C0->GapToNextCornerM < 120.0);
+        Plan.bOppositeSignLinkedHandover = (C0->GapToNextCornerM < H.LinkedHandoverGapM && C0->NextCornerSign == -C0->TurnSign)
+            || (C1 && C1->TurnSign == -C0->TurnSign && C0->GapToNextCornerM < H.LinkedHandoverGapM);
 
-        Plan.bTightHairpinAhead = (C0->bIsHairpinOrChicane && C0->DistToEntryM <= 145.0)
-            || (Input.MidCurvAbs > 0.0155);
+        Plan.bTightHairpinAhead = (C0->bIsHairpinOrChicane && C0->DistToEntryM <= H.TightHairpinEntryM)
+            || (Input.MidCurvAbs > H.TightHairpinMidCurv);
     }
 
-    // Continuous full-span high-speed aero commitment & vertical-crest unloading guard (Wave 1 Item 326):
-    // Evaluates track preview over [-25 m, +145 m] (aero lat-G) and [-35 m, +145 m] (crest unloading)
-    // around Ego.StationM so Raidillon crest / Eau Rouge / Maggotts stay protected across entry, apex,
-    // AND exit until +35 m past the crest onto Kemmel Straight.
     bool bVerticalCrestUnload = false;
     bool bInHighSpeedAeroCommitment = false;
     if (Input.TrackPreview && Input.TrackPreview->HasSamples())
     {
         using namespace TacticalDetail::TacticalCal;
-        double MinRefVForward = 999.0;
-        double MinRefAccForward = 99.0;
+        double MinRefVForward = PhysConst.LargeDistM;
+        double MinRefAccForward = PhysConst.LargeTimeS;
         double PeakAeroLatG = 0.0;
         double PeakCrestUnloadG = 0.0;
         double MinVertCurvInvM = 0.0;
 
-        for (double DistM = CrestPreviewBackM; DistM <= CrestPreviewAheadM + 0.5; DistM += SweeperPreviewStepM)
+        for (double DistM = Cfg.CrestPreviewBackM; DistM <= Cfg.CrestPreviewAheadM + 0.5; DistM += Cfg.SweeperPreviewStepM)
         {
             const double SampleS = Input.Ego.StationM + DistM;
-            double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = 7.2, RAcc = 0.0, RVertK = 0.0;
+            double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = PhysConst.DefaultTrackHalfWidthM, RAcc = 0.0, RVertK = 0.0;
             FTourAISpatialField::SampleTrackPreview(
                 *Input.TrackPreview, SampleS, RV, RK, RLat, RHw, RAcc, &RVertK);
 
-            if (DistM >= 0.0 && DistM <= SweeperLocalBrakeCheckM + 0.5)
+            if (DistM >= 0.0 && DistM <= Cfg.SweeperLocalBrakeCheckM + 0.5)
             {
                 MinRefVForward = FMath::Min(MinRefVForward, RV);
                 MinRefAccForward = FMath::Min(MinRefAccForward, RAcc);
             }
-            if (DistM >= SweeperPreviewBackM && DistM <= SweeperPreviewAheadM)
+            if (DistM >= Cfg.SweeperPreviewBackM && DistM <= Cfg.SweeperPreviewAheadM)
             {
-                // Reconstruct physical road-centerline curvature K_road = K_line - d^2(n_plan)/ds^2
-                // so a straightened optimal racing line cannot mask the true off-line road lateral G!
-                double DummyV = 0.0, DummyK = 0.0, LatMinus = 0.0, LatPlus = 0.0, DummyHw = 7.2, DummyAcc = 0.0;
+                double DummyV = 0.0, DummyK = 0.0, LatMinus = 0.0, LatPlus = 0.0, DummyHw = PhysConst.DefaultTrackHalfWidthM, DummyAcc = 0.0;
                 FTourAISpatialField::SampleTrackPreview(
-                    *Input.TrackPreview, SampleS - RoadCurvFiniteDiffStepM, DummyV, DummyK, LatMinus, DummyHw, DummyAcc);
+                    *Input.TrackPreview, SampleS - Cfg.RoadCurvFiniteDiffStepM, DummyV, DummyK, LatMinus, DummyHw, DummyAcc);
                 FTourAISpatialField::SampleTrackPreview(
-                    *Input.TrackPreview, SampleS + RoadCurvFiniteDiffStepM, DummyV, DummyK, LatPlus, DummyHw, DummyAcc);
+                    *Input.TrackPreview, SampleS + Cfg.RoadCurvFiniteDiffStepM, DummyV, DummyK, LatPlus, DummyHw, DummyAcc);
                 const double PlanSecondDerivInvM = (LatPlus - 2.0 * RLat + LatMinus)
-                    / (RoadCurvFiniteDiffStepM * RoadCurvFiniteDiffStepM);
+                    / (Cfg.RoadCurvFiniteDiffStepM * Cfg.RoadCurvFiniteDiffStepM);
                 const double RoadCurvInvM = RK - PlanSecondDerivInvM;
                 const double EffAbsK = FMath::Max(FMath::Abs(RK), FMath::Abs(RoadCurvInvM));
-                const double AeroLatG = (RV * RV * EffAbsK) / GravityMps2;
+                const double AeroLatG = (RV * RV * EffAbsK) / Cfg.GravityMps2;
                 PeakAeroLatG = FMath::Max(PeakAeroLatG, AeroLatG);
             }
             if (RVertK < 0.0)
             {
                 MinVertCurvInvM = FMath::Min(MinVertCurvInvM, RVertK);
                 const double UnloadSpeedMps = FMath::Max(RV, Input.Ego.SpeedMps);
-                const double UnloadG = (UnloadSpeedMps * UnloadSpeedMps * (-RVertK)) / GravityMps2;
+                const double UnloadG = (UnloadSpeedMps * UnloadSpeedMps * (-RVertK)) / Cfg.GravityMps2;
                 PeakCrestUnloadG = FMath::Max(PeakCrestUnloadG, UnloadG);
             }
         }
 
-        const bool bAeroSweeperSpan = (Input.Ego.SpeedMps > SweeperMinEgoSpeedMps)
-            && (PeakAeroLatG > SweeperPeakAeroLatG)
-            && (MinRefVForward > SweeperMinRefSpeedMps)
-            && (MinRefAccForward > SweeperMinRefAccelMps2);
-        bVerticalCrestUnload = (Input.Ego.SpeedMps > CrestMinEgoSpeedMps)
-            && (MinRefVForward > SweeperMinRefSpeedMps)
-            && (MinRefAccForward > SweeperMinRefAccelMps2)
-            && ((PeakCrestUnloadG > CrestUnloadThresholdG) || (MinVertCurvInvM < CrestUnloadVertCurvFloorInvM));
+        const bool bAeroSweeperSpan = (Input.Ego.SpeedMps > Cfg.SweeperMinEgoSpeedMps)
+            && (PeakAeroLatG > Cfg.SweeperPeakAeroLatG)
+            && (MinRefVForward > Cfg.SweeperMinRefSpeedMps)
+            && (MinRefAccForward > Cfg.SweeperMinRefAccelMps2);
+        bVerticalCrestUnload = (Input.Ego.SpeedMps > Cfg.CrestMinEgoSpeedMps)
+            && (MinRefVForward > Cfg.SweeperMinRefSpeedMps)
+            && (MinRefAccForward > Cfg.SweeperMinRefAccelMps2)
+            && ((PeakCrestUnloadG > Cfg.CrestUnloadThresholdG) || (MinVertCurvInvM < Cfg.CrestUnloadVertCurvFloorInvM));
         bInHighSpeedAeroCommitment = bAeroSweeperSpan || bVerticalCrestUnload;
     }
 
@@ -381,30 +688,26 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
     bool bTopoFallbackSweeper = false;
     if (C0)
     {
-        const bool bC0AeroSweep = C0->bIsHighSpeedAeroSweeper && C0->DistToEntryM <= 155.0;
-        const bool bC1AeroSweep = C1 && C1->bIsHighSpeedAeroSweeper && C1->DistToEntryM <= 135.0
-            && C0->MinApexSpeedMps > 46.0;
+        const bool bC0AeroSweep = C0->bIsHighSpeedAeroSweeper && C0->DistToEntryM <= H.SweeperC0EntryM;
+        const bool bC1AeroSweep = C1 && C1->bIsHighSpeedAeroSweeper && C1->DistToEntryM <= H.SweeperC1EntryM
+            && C0->MinApexSpeedMps > H.SweeperFastApexMps;
         bRapidHighGEsses = C0->bIsLinkedComplex
-            && (C0->OvertakeScore < 0.28)
-            && (C0->PeakAeroLatG >= 1.32)
-            && (C0->MinApexSpeedMps >= 33.0)
-            && (C0->DistToEntryM <= 120.0)
-            && (Input.Ego.SpeedMps > 33.0);
-        bTopoFallbackSweeper = (bC0AeroSweep || bC1AeroSweep) && (Input.Ego.SpeedMps > 42.0);
+            && (C0->OvertakeScore < H.EssesMaxPassScore)
+            && (C0->PeakAeroLatG >= H.EssesMinLatG)
+            && (C0->MinApexSpeedMps >= H.EssesMinSpeedMps)
+            && (C0->DistToEntryM <= H.EssesMaxEntryM)
+            && (Input.Ego.SpeedMps > H.EssesMinSpeedMps);
+        bTopoFallbackSweeper = (bC0AeroSweep || bC1AeroSweep) && (Input.Ego.SpeedMps > H.SweeperFallbackSpeedMps);
     }
     Plan.bHighSpeedSweeperAhead = bInHighSpeedAeroCommitment || bRapidHighGEsses || bTopoFallbackSweeper;
 
-    // 3. Pull-out timing D_pullout(V) right before braking boards (Item 351 AI 4.2 Wave 2):
-    //    clamp(V * 0.95 + 22.0, 52.0, 105.0) m (~1.1 s before braking zone) so attackers maximize
-    //    straight-line slipstream tow before executing a crisp lane change and establishing overlap!
     {
         using namespace TacticalDetail::TacticalCal;
         Plan.PullOutDistBeforeBrakeM = FMath::Clamp(
-            Input.Ego.SpeedMps * PullOutTimeBeforeBrakeS + PullOutBaseBufferM,
-            PullOutDistMinM, PullOutDistMaxM);
+            Input.Ego.SpeedMps * Cfg.PullOutTimeBeforeBrakeS + Cfg.PullOutBaseBufferM,
+            Cfg.PullOutDistMinM, Cfg.PullOutDistMaxM);
     }
 
-    // 4. Read lead car's defensive posture, inside corridor openness, pull-out timing, and exit leverage.
     const FNeighborPrediction* Ahead = (Input.SpatialField && Input.SpatialField->ClosestAheadIdx != INDEX_NONE)
         ? &Input.SpatialField->Neighbors[Input.SpatialField->ClosestAheadIdx] : nullptr;
 
@@ -419,145 +722,164 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
             const double DistToInsideEdgeM = (InsideSign > 0)
                 ? (Input.SafeHalfWidthM - LeadLatM)
                 : (LeadLatM - (-Input.SafeHalfWidthM));
-            const bool bLeadMovingInside = (Ahead->LateralVelMps * InsideSign) > 0.45;
-            const double MinInsideRoomNeededM = CombinedHalfW + 0.85;
+            const bool bLeadMovingInside = (Ahead->LateralVelMps * InsideSign) > H.LeadMoveInsideVelMps;
+            const double MinInsideRoomNeededM = CombinedHalfW + H.LeadMinInsideRoomPadM;
             const double LeadInsideOffsetFromPlanM = (LeadLatM - Input.PlannedLineLatM) * InsideSign;
 
-            // Lead is genuinely defending inside ONLY when positioned off the optimal line toward the inside
-            // (or parked tightly on the inside edge leaving < 1 car width before turn-in), not merely on the
-            // normal racing line near apex.
-            const bool bBeforeTurnIn = (C0->DistToEntryM > 8.0) || (C0->DistToApexM > 24.0);
+            const bool bBeforeTurnIn = (C0->DistToEntryM > H.LeadBeforeTurnEntryM) || (C0->DistToApexM > H.LeadBeforeTurnApexM);
             Plan.bLeadDefendingInside = bBeforeTurnIn
-                && ((LeadInsideOffsetFromPlanM >= 0.90 && DistToInsideEdgeM < MinInsideRoomNeededM + 1.35)
-                    || (LeadInsideOffsetFromPlanM >= 1.60)
-                    || (DistToInsideEdgeM < CombinedHalfW + 0.55 && (LeadLatM * InsideSign) > 1.00)
-                    || (DistToInsideEdgeM < 3.4 && LeadInsideOffsetFromPlanM >= 0.45 && bLeadMovingInside));
+                && ((LeadInsideOffsetFromPlanM >= H.LeadDefOffPlanLoM && DistToInsideEdgeM < MinInsideRoomNeededM + H.LeadDefInsideRoomPadM)
+                    || (LeadInsideOffsetFromPlanM >= H.LeadDefOffPlanHiM)
+                    || (DistToInsideEdgeM < CombinedHalfW + H.LeadDefEdgePadM && (LeadLatM * InsideSign) > H.LeadDefEdgeLatFloorM)
+                    || (DistToInsideEdgeM < H.LeadDefTightEdgeM && LeadInsideOffsetFromPlanM >= H.LeadDefTightPlanM && bLeadMovingInside));
             Plan.bLeadInsideOpen = (DistToInsideEdgeM >= MinInsideRoomNeededM) && !bLeadMovingInside;
         }
 
-        // Stay tucked in slipstream on long straights down to 5.2 m well before the pull-out window
-        // (DistToBrakeM > PullOutDistBeforeBrakeM + 35 m) so attackers arrive with full slingshot tow!
-        // Evaluate potential longitudinal wake at dn=0 so cars exiting a bend slightly off-line tuck
-        // back INTO the wake core instead of staying stranded 3 m off-line with 0 live draft!
         const double Draft = Input.SpatialField->Wake.DraftFactor;
         const double PotentialTowDraft = FTourAISpatialField::ComputeWakeFactor(
             Ahead->InitialBumperGapM, 0.0, Input.Ego.SpeedMps, Ahead->HalfWidthM);
         {
             using namespace TacticalDetail::TacticalCal;
             const double ClosingMps = Input.Ego.SpeedMps - Ahead->SpeedMps;
-            const bool bCloseSlingshotRelease = (Ahead->InitialBumperGapM <= TowStayFastCloseGapM)
-                && (ClosingMps >= TowStayFastCloseMps);
-            const bool bOnStraightBeforeBrake = (C0->DistToBrakeM > Plan.PullOutDistBeforeBrakeM + PullOutWindowMarginM)
-                && (Input.NearCurvAbs < 0.0028);
-            if (bOnStraightBeforeBrake && PotentialTowDraft >= 0.12
-                && Ahead->InitialBumperGapM > TowStayMinGapM && Ahead->InitialBumperGapM < TowStayMaxGapM
+            const bool bCloseSlingshotRelease = (Ahead->InitialBumperGapM <= Cfg.TowStayFastCloseGapM)
+                && (ClosingMps >= Cfg.TowStayFastCloseMps);
+            const bool bOnStraightBeforeBrake = (C0->DistToBrakeM > Plan.PullOutDistBeforeBrakeM + Cfg.PullOutWindowMarginM)
+                && (Input.NearCurvAbs < H.StraightNearCurvMax);
+            if (bOnStraightBeforeBrake && PotentialTowDraft >= H.PotentialTowDraftMin
+                && Ahead->InitialBumperGapM > Cfg.TowStayMinGapM && Ahead->InitialBumperGapM < Cfg.TowStayMaxGapM
                 && !bCloseSlingshotRelease
-                && ClosingMps < TowStayMaxClosingMps)
+                && ClosingMps < Cfg.TowStayMaxClosingMps)
             {
                 Plan.bStayInTowBeforePullOut = true;
             }
-            Plan.bInPullOutWindow = (C0->DistToBrakeM <= Plan.PullOutDistBeforeBrakeM + PullOutWindowMarginM && C0->DistToBrakeM > -30.0)
-                || (Ahead->InitialBumperGapM <= TowStayMinGapM)
+            Plan.bInPullOutWindow = (C0->DistToBrakeM <= Plan.PullOutDistBeforeBrakeM + Cfg.PullOutWindowMarginM && C0->DistToBrakeM > H.PullOutBehindPastM)
+                || (Ahead->InitialBumperGapM <= Cfg.TowStayMinGapM)
                 || bCloseSlingshotRelease
-                || (ClosingMps >= TowStayMaxClosingMps && Ahead->InitialBumperGapM <= 22.0);
+                || (ClosingMps >= Cfg.TowStayMaxClosingMps && Ahead->InitialBumperGapM <= H.PullOutCloseGapM);
         }
 
-        // Multi-corner exit-leverage evaluation: when squaring off c0 (La Source, Aintree, Luffield, Chapel)
-        // onto a long straight beats a low-percentage dive into a covered or tight entry!
-        const bool bNextCornerGoodPass = (C1 && C1->OvertakeScore >= 0.55);
+        const bool bNextCornerGoodPass = (C1 && C1->OvertakeScore >= H.NextCornerGoodPass);
         const bool bLowOrCoveredEntry = Plan.bLeadDefendingInside
-            || (C0->OvertakeScore < 0.44)
+            || (C0->OvertakeScore < H.LowEntryPassThresh)
             || (Plan.RacePhase == ERacePhase::Lap1Survival && C0->bIsHairpinOrChicane);
-        if (C0->ExitLeverageScore >= 0.42 && bLowOrCoveredEntry
-            && C0->DistToEntryM <= 155.0 && C0->DistToExitM > 15.0)
+        if (C0->ExitLeverageScore >= H.ExitSetupMinLev && bLowOrCoveredEntry
+            && C0->DistToEntryM <= H.ExitSetupEntryM && C0->DistToExitM > H.ExitSetupExitM)
         {
             Plan.bPreferExitSetupOverDive = true;
         }
-        else if (C0->ExitLeverageScore >= 0.65 && bNextCornerGoodPass && Plan.bLeadDefendingInside
-            && C0->DistToEntryM <= 170.0)
+        else if (C0->ExitLeverageScore >= H.ExitSetupHighLev && bNextCornerGoodPass && Plan.bLeadDefendingInside
+            && C0->DistToEntryM <= H.ExitSetupHighEntryM)
         {
             Plan.bPreferExitSetupOverDive = true;
         }
 
-        // 5. Safe C6 Clean-Air Wake Escape Line (Wave 1 Item 326):
-        //    Gentle 0.55-0.90 m lateral offset strictly when K_eff <= 1.03 * K_opt (never tightening
-        //    inside apex radius of Eau Rouge / Copse!) and never over an unloaded vertical crest!
+        const double TrailTimeGapS = Ahead->InitialBumperGapM / FMath::Max(H.VLineMinSpeedRefMps, Input.Ego.SpeedMps);
+        const bool bNoSideCarNow = (Input.SpatialField->ClosestSideIdx == INDEX_NONE);
+        const bool bTightChicaneEntry = C0->bIsHairpinOrChicane && (C0->GapToNextCornerM < 55.0)
+            && (C0->NextCornerSign == -C0->TurnSign);
+        const bool bProactiveVLineWindow = (Input.LapCount >= 1)
+            && (Plan.RacePhase != ERacePhase::Lap1Survival)
+            && bNoSideCarNow
+            && !Plan.bHighSpeedSweeperAhead
+            && !bVerticalCrestUnload
+            && !bTightChicaneEntry
+            && (Plan.InsideSign != 0)
+            && (C0->ExitLeverageScore >= H.VLineMinLeverage)
+            && (C0->MinApexSpeedMps <= H.VLineMaxApexMps)
+            && (C0->DistToEntryM <= H.VLineMaxEntryM)
+            && (C0->DistToExitM > H.VLineMinExitM)
+            && (Ahead->InitialBumperGapM >= H.VLineMinGapM)
+            && (TrailTimeGapS >= H.VLineMinTimeGapS && TrailTimeGapS <= H.VLineMaxTimeGapS);
+        if (bProactiveVLineWindow)
+        {
+            const int32 VOutsideSign = -Plan.InsideSign;
+            const double LeverageFrac = SmoothStepRange(H.VLineMinLeverage, H.VLineLevHi, C0->ExitLeverageScore);
+            const double StyleBias = FMath::Clamp(0.5 * (Input.DriverDNA.LineStyleVU + 1.0), 0.0, 1.0);
+            const double DesiredVOffsetM = FMath::Clamp(H.VLineOffBaseM + H.VLineOffLevGainM * LeverageFrac + H.VLineOffStyleGainM * StyleBias, H.VLineOffMinM, H.VLineOffMaxM);
+            const double SafeVBoundM = FMath::Max(1.0, Input.SafeHalfWidthM - H.VLineSafeEdgePadM);
+            const double TargetVLatM = FMath::Clamp(
+                Input.PlannedLineLatM + double(VOutsideSign) * DesiredVOffsetM, -SafeVBoundM, SafeVBoundM);
+            const double ActualVOffM = TargetVLatM - Input.PlannedLineLatM;
+            if (FMath::Abs(ActualVOffM) >= H.VLineMinActualOffM)
+            {
+                Plan.ProactiveVLineOffsetM = ActualVOffM;
+                Plan.ProactiveVLineExitStraightM = C0->FollowingStraightM;
+                Plan.bProactiveVLineSetupActive = true;
+            }
+        }
+
         const double TireMgmt = FMath::Clamp(Input.DriverDNA.TireManagement, 0.0, 1.0);
         const bool bFrontHeating = Input.Thermal.bValid
-            && (Input.Thermal.FrontMaxFlashC > Input.DriverDNA.ThermalFlashOnsetC() - 5.0
+            && (Input.Thermal.FrontMaxFlashC > Input.DriverDNA.ThermalFlashOnsetC() - PhysConst.MinSafeSpeedMps
                 || Input.Thermal.FrontMeanTreadC > Input.DriverDNA.ThermalTreadOnsetC() - 2.0);
-        const double MinDraftForEscape = (bFrontHeating || TireMgmt >= 0.75) ? 0.11 : 0.16;
+        const double MinDraftForEscape = (bFrontHeating || TireMgmt >= PhysConst.ThreeQuarter) ? H.DirtyEscapeHotDraftMin : H.DirtyEscapeCoolDraftMin;
         const bool bInDirtyAirWindow = (Plan.RacePhase != ERacePhase::Lap1Survival)
             && !bVerticalCrestUnload
-            && (Ahead->InitialBumperGapM >= 7.5 && Ahead->InitialBumperGapM <= (bFrontHeating ? 39.0 : 35.0))
+            && (Ahead->InitialBumperGapM >= H.DirtyEscapeMinGapM && Ahead->InitialBumperGapM <= (bFrontHeating ? H.DirtyEscapeHotGapMaxM : H.DirtyEscapeCoolGapMaxM))
             && (Draft >= MinDraftForEscape)
-            && (Input.Ego.SpeedMps >= (bFrontHeating ? 43.0 : 46.0))
-            && (Input.MidCurvAbs < 0.0088)
-            && (C0->MinApexSpeedMps >= (bFrontHeating ? 42.0 : 45.0))
-            && (Plan.bHighSpeedSweeperAhead || (C0->PeakAeroLatG >= (bFrontHeating ? 1.18 : 1.25) && C0->DistToEntryM <= 105.0));
+            && (Input.Ego.SpeedMps >= (bFrontHeating ? H.DirtyEscapeHotSpeedMps : H.DirtyEscapeCoolSpeedMps))
+            && (Input.MidCurvAbs < H.DirtyEscapeMidCurvMax)
+            && (C0->MinApexSpeedMps >= (bFrontHeating ? H.DirtyEscapeHotApexMps : H.DirtyEscapeCoolApexMps))
+            && (Plan.bHighSpeedSweeperAhead || (C0->PeakAeroLatG >= (bFrontHeating ? H.DirtyEscapeHotLatG : H.DirtyEscapeCoolLatG) && C0->DistToEntryM <= H.DirtyEscapeEntryM));
         if (bInDirtyAirWindow)
         {
             using namespace TacticalDetail::TacticalCal;
             const double ThermalBoostM = (Plan.RacePhase == ERacePhase::ThermalRecovery)
-                ? 0.14 : (bFrontHeating ? (0.06 + 0.08 * TireMgmt) : (0.04 * TireMgmt));
+                ? H.VLineOffStyleGainM : (bFrontHeating ? (0.06 + H.RearHeatAssistGain * TireMgmt) : (0.04 * TireMgmt));
             const double UpperBoundMagM = (bFrontHeating || Plan.RacePhase == ERacePhase::ThermalRecovery)
-                ? CleanAirMaxOffsetM : CleanAirCoolMaxOffsetM;
+                ? Cfg.CleanAirMaxOffsetM : Cfg.CleanAirCoolMaxOffsetM;
             const double DesiredMagM = FMath::Clamp(
-                CleanAirMinOffsetM + CleanAirDraftOffsetGainM * Draft + ThermalBoostM,
-                CleanAirMinOffsetM, UpperBoundMagM);
-            const double EscapeBoundM = FMath::Min(Input.SafeHalfWidthM - 0.65, 3.25);
+                Cfg.CleanAirMinOffsetM + Cfg.CleanAirDraftOffsetGainM * Draft + ThermalBoostM,
+                Cfg.CleanAirMinOffsetM, UpperBoundMagM);
+            const double EscapeBoundM = FMath::Min(Input.SafeHalfWidthM - H.DirtyEscapeBoundPadM, H.DirtyEscapeBoundCapM);
 
-            // Evaluate exact displaced curvature ratio K_eff / K_opt across [0, 80 m] so C6 NEVER
-            // tightens inside an aero sweeper apex beyond 1.03 * K_opt!
             auto EvaluateCleanAirSign = [&](int32 Sign, double& OutActualOffsetM, double& OutMaxCurvRatio) -> bool
             {
                 const double CandLatM = FMath::Clamp(
                     Input.PlannedLineLatM + double(Sign) * DesiredMagM, -EscapeBoundM, EscapeBoundM);
                 OutActualOffsetM = CandLatM - Input.PlannedLineLatM;
-                if (FMath::Abs(OutActualOffsetM) < CleanAirMinOffsetM)
+                if (FMath::Abs(OutActualOffsetM) < Cfg.CleanAirMinOffsetM)
                 {
-                    OutMaxCurvRatio = 99.0;
+                    OutMaxCurvRatio = PhysConst.LargeTimeS;
                     return false;
                 }
                 double WorstRatio = 1.0;
                 if (Input.TrackPreview && Input.TrackPreview->HasSamples())
                 {
-                    for (double DistM = 0.0; DistM <= CleanAirCurvCheckSpanM + 0.5; DistM += CleanAirCurvCheckStepM)
+                    for (double DistM = 0.0; DistM <= Cfg.CleanAirCurvCheckSpanM + 0.5; DistM += Cfg.CleanAirCurvCheckStepM)
                     {
-                        double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = 7.2, RAcc = 0.0;
+                        double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = PhysConst.DefaultTrackHalfWidthM, RAcc = 0.0;
                         FTourAISpatialField::SampleTrackPreview(
                             *Input.TrackPreview, Input.Ego.StationM + DistM, RV, RK, RLat, RHw, RAcc);
                         const double AbsK = FMath::Abs(RK);
-                        if (AbsK > CleanAirStraightCurvInvM)
+                        if (AbsK > Cfg.CleanAirStraightCurvInvM)
                         {
                             const bool bInside = (RK * OutActualOffsetM) > 0.0;
                             const double Ratio = bInside
-                                ? (1.0 / FMath::Max(0.20, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
+                                ? (1.0 / FMath::Max(H.GripDeficitCap, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
                                 : (1.0 / (1.0 + AbsK * FMath::Abs(OutActualOffsetM)));
                             WorstRatio = FMath::Max(WorstRatio, Ratio);
                         }
                     }
                 }
-                else if (C0 && C0->TurnSign != 0 && FMath::Abs(Input.UpcomingSignedCurvInvM) > CleanAirStraightCurvInvM)
+                else if (C0 && C0->TurnSign != 0 && FMath::Abs(Input.UpcomingSignedCurvInvM) > Cfg.CleanAirStraightCurvInvM)
                 {
                     const bool bInside = (C0->TurnSign * Sign) > 0;
                     const double AbsK = FMath::Abs(Input.UpcomingSignedCurvInvM);
                     WorstRatio = bInside
-                        ? (1.0 / FMath::Max(0.20, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
+                        ? (1.0 / FMath::Max(H.GripDeficitCap, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
                         : (1.0 / (1.0 + AbsK * FMath::Abs(OutActualOffsetM)));
                 }
                 OutMaxCurvRatio = WorstRatio;
-                return WorstRatio <= CleanAirMaxCurvRatio;
+                return WorstRatio <= Cfg.CleanAirMaxCurvRatio;
             };
 
-            // Prefer outside of the immediate bend (widening radius, K_eff < K_opt) rather than tightening
-            // the inside apex; fall back to opposite side only if it also satisfies K_eff <= 1.03 * K_opt.
             const double LeadLatM = Input.Ego.LateralM + Ahead->InitialDnM;
             int32 PreferredSign = (Plan.InsideSign != 0)
                 ? -Plan.InsideSign
                 : ((LeadLatM >= Input.PlannedLineLatM) ? -1 : +1);
-            double PrefOffM = 0.0, PrefRatio = 99.0;
-            double AltOffM = 0.0, AltRatio = 99.0;
+            double PrefOffM = 0.0, PrefRatio = PhysConst.LargeTimeS;
+            double AltOffM = 0.0, AltRatio = PhysConst.LargeTimeS;
             const bool bPrefSafe = EvaluateCleanAirSign(PreferredSign, PrefOffM, PrefRatio);
             const bool bAltSafe = EvaluateCleanAirSign(-PreferredSign, AltOffM, AltRatio);
 
@@ -571,7 +893,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
                 ChosenOffM = AltOffM;
             }
 
-            if (FMath::Abs(ChosenOffM) >= CleanAirMinOffsetM)
+            if (FMath::Abs(ChosenOffM) >= Cfg.CleanAirMinOffsetM)
             {
                 Plan.DirtyAirEscapeOffsetM = ChosenOffM;
                 Plan.bDirtyAirEscapeActive = true;
@@ -586,45 +908,40 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
     const FPressureEvalInput& Input,
     FPressureMistakeState& State)
 {
+    const auto& H = TacticalDetail::HorCfg;
     FPressureMistakeOutput Out;
     const double SafeDt = FMath::Max(1.e-4, Input.Dt);
     State.MistakeCooldownS = FMath::Max(0.0, State.MistakeCooldownS - SafeDt);
 
-    // 1. Detect genuine racing pressure (HARD GATE: strictly FALSE in clean air!).
-    //    Pressure sources:
-    //      (a) Pursuing rival behind within < 0.60 s (and < 32 m bumper gap),
-    //      (b) Active wheel-to-wheel side-by-side or active defense under threat,
-    //      (c) Heavy braking into dirty air (AeroDraft > 0.25) with elevated tire flash temp (> 110 C).
-    double CloseRearGapS = 99.0;
+    double CloseRearGapS = PhysConst.LargeTimeS;
     double RearThreatLatM = Input.Ego.LateralM;
     bool bHasClosePursuer = false;
     bool bCloseCarInlineAhead = false;
     if (Input.SpatialField)
     {
         const FSpatialField& Field = *Input.SpatialField;
-        const double RefSpeedMps = FMath::Max(18.0, Input.Ego.SpeedMps);
+        const double RefSpeedMps = FMath::Max(H.PressureRefSpeedFloorMps, Input.Ego.SpeedMps);
         if (Field.ClosestBehindIdx != INDEX_NONE)
         {
             const FNeighborPrediction& Behind = Field.Neighbors[Field.ClosestBehindIdx];
-            if (Behind.InitialBumperGapM >= 0.0 && Behind.InitialBumperGapM <= 34.0)
+            if (Behind.InitialBumperGapM >= 0.0 && Behind.InitialBumperGapM <= H.RearPursuerMaxGapM)
             {
                 CloseRearGapS = Behind.InitialBumperGapM / RefSpeedMps;
-                if (CloseRearGapS < 0.60)
+                if (CloseRearGapS < H.RearPursuerMaxTimeS)
                 {
                     bHasClosePursuer = true;
                     RearThreatLatM = Input.Ego.LateralM + Behind.InitialDnM;
                 }
             }
         }
-        // Check rear-quarter blind-spot threats as well.
         for (int32 RearIdx : { Field.ClosestRearLeftIdx, Field.ClosestRearRightIdx })
         {
             if (RearIdx == INDEX_NONE) continue;
             const FNeighborPrediction& Rq = Field.Neighbors[RearIdx];
-            if (Rq.InitialBumperGapM >= 0.0 && Rq.InitialBumperGapM <= 18.0)
+            if (Rq.InitialBumperGapM >= 0.0 && Rq.InitialBumperGapM <= H.RearQuarterMaxGapM)
             {
                 const double GapS = Rq.InitialBumperGapM / RefSpeedMps;
-                if (GapS < 0.60)
+                if (GapS < H.RearPursuerMaxTimeS)
                 {
                     bHasClosePursuer = true;
                     CloseRearGapS = FMath::Min(CloseRearGapS, GapS);
@@ -635,7 +952,7 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
         if (Field.ClosestInlineAheadIdx != INDEX_NONE)
         {
             const FNeighborPrediction& Ahead = Field.Neighbors[Field.ClosestInlineAheadIdx];
-            if (Ahead.InitialBumperGapM < 18.0)
+            if (Ahead.InitialBumperGapM < H.InlineAheadBlockGapM)
             {
                 bCloseCarInlineAhead = true;
             }
@@ -644,40 +961,33 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
 
     const double LiveDraft = Input.SpatialField ? Input.SpatialField->Wake.DraftFactor : 0.0;
     const double PeakFlashC = Input.Thermal.bValid
-        ? FMath::Max(Input.Thermal.FrontMaxFlashC, Input.Thermal.RearMaxFlashC) : 85.0;
-    const double RearFlashC = Input.Thermal.bValid ? Input.Thermal.RearMaxFlashC : 85.0;
-    const bool bDirtyAirThermalBraking = (LiveDraft >= 0.25) && (Input.Ego.AccelMps2 < -3.0) && (PeakFlashC > 110.0);
+        ? FMath::Max(Input.Thermal.FrontMaxFlashC, Input.Thermal.RearMaxFlashC) : PhysConst.AmbientTreadTempC;
+    const double RearFlashC = Input.Thermal.bValid ? Input.Thermal.RearMaxFlashC : PhysConst.AmbientTreadTempC;
+    const bool bDirtyAirThermalBraking = (LiveDraft >= H.DirtyBrakeDraftMin) && (Input.Ego.AccelMps2 < H.DirtyBrakeAccelMax) && (PeakFlashC > H.DirtyBrakeFlashMinC);
 
     const bool bUnderGenuinePressure = bHasClosePursuer || Input.bSideBySide || Input.bActiveDefense || bDirtyAirThermalBraking;
     Out.bUnderGenuinePressure = bUnderGenuinePressure;
 
-    // 2. Integrate cognitive stress with DNA.PressureComposure & Step 13 thermal amplification.
     if (bUnderGenuinePressure)
     {
         State.SustainedPressureS += SafeDt;
         const double Vulnerability = Input.DriverDNA.PressureVulnerability();
         const double GapIntensity = bHasClosePursuer
-            ? FMath::Clamp((0.62 - CloseRearGapS) / 0.48, 0.35, 1.35)
-            : (Input.bActiveDefense ? 0.95 : (Input.bSideBySide ? 0.85 : 0.65));
-        const double ThermalAmp = (PeakFlashC > 106.0)
-            ? FMath::Clamp(1.0 + 0.035 * (PeakFlashC - 106.0), 1.0, 1.75) : 1.0;
-        const double TargetStress = FMath::Clamp(0.68 * Vulnerability * GapIntensity * ThermalAmp, 0.0, 1.0);
-        const double RiseRate = 0.36 * Vulnerability * ThermalAmp;
+            ? FMath::Clamp((H.GapIntensityCeilS - CloseRearGapS) / H.GapIntensitySpanS, H.GapIntensityLo, H.GapIntensityHi)
+            : (Input.bActiveDefense ? H.ActiveDefIntensity : (Input.bSideBySide ? H.SbsIntensity : H.DirtyBrakeIntensity));
+        const double ThermalAmp = (PeakFlashC > H.ThermalAmpOnsetC)
+            ? FMath::Clamp(1.0 + H.ThermalAmpSlope * (PeakFlashC - H.ThermalAmpOnsetC), 1.0, H.ThermalAmpMax) : 1.0;
+        const double TargetStress = FMath::Clamp(H.TargetStressGain * Vulnerability * GapIntensity * ThermalAmp, 0.0, 1.0);
+        const double RiseRate = H.StressRiseGain * Vulnerability * ThermalAmp;
         State.PressureLevel = FMath::FInterpTo(State.PressureLevel, FMath::Max(State.PressureLevel, TargetStress), SafeDt, RiseRate);
     }
     else
     {
-        // Clean air: decay pressure rapidly and clear sustained pressure timer.
-        State.SustainedPressureS = FMath::Max(0.0, State.SustainedPressureS - SafeDt * 2.5);
-        State.PressureLevel = FMath::FInterpTo(State.PressureLevel, 0.0, SafeDt, 0.35);
+        State.SustainedPressureS = FMath::Max(0.0, State.SustainedPressureS - SafeDt * H.CleanAirDwellDecay);
+        State.PressureLevel = FMath::FInterpTo(State.PressureLevel, 0.0, SafeDt, H.CleanAirStressDecay);
     }
     State.PeakPressureLevel = FMath::Max(State.PeakPressureLevel, State.PressureLevel);
 
-    // 3. Dead-astern rear-end safety guard (Item 352 AI 4.2 Wave 3):
-    //    Breaks the legacy 10-11 m bCloseInlineBehind deadlock! Only forbids sudden brake-delay /
-    //    abrupt throttle lift when a rival is < 4.5 m directly dead-astern (zero rear-ends!), while
-    //    allowing controlled slight apex-wide runs (0.35-0.55 m, >= 1.4 m inside white line) and
-    //    gentle exit throttle hesitation (0.82-0.88) under sustained pressure!
     using namespace TacticalDetail::TacticalCal;
     bool bDeadAsternBehind = false;
     if (Input.SpatialField)
@@ -687,8 +997,8 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
         {
             if (RearIdx == INDEX_NONE) continue;
             const FNeighborPrediction& Behind = Field.Neighbors[RearIdx];
-            if (Behind.InitialBumperGapM < PressureDeadAsternGapM
-                && FMath::Abs(Behind.InitialDnM) < (Input.Ego.HalfWidthM + Behind.HalfWidthM + PressureDeadAsternLatPadM))
+            if (Behind.InitialBumperGapM < Cfg.PressureDeadAsternGapM
+                && FMath::Abs(Behind.InitialDnM) < (Input.Ego.HalfWidthM + Behind.HalfWidthM + Cfg.PressureDeadAsternLatPadM))
             {
                 bDeadAsternBehind = true;
                 break;
@@ -700,7 +1010,6 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
         State.MistakeTimerS = FMath::Max(0.0, State.MistakeTimerS - SafeDt);
         if (bDeadAsternBehind)
         {
-            // Never allow brake-delay or throttle lift when a rival is < 4.5 m dead-astern!
             State.BrakeDelayBiasM = 0.0;
             State.ExitThrottleScale = 1.0;
             if (FMath::Abs(State.ApexWideOffsetM) < 1.e-4)
@@ -718,15 +1027,12 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
         }
     }
 
-    // 4. Trigger a bounded, recoverable micro-mistake ONLY when under genuine sustained pressure
-    //    past the standing-start T1 launch funnel (never during ERacePhase::Lap1Survival < 900 m!).
-    //    HARD INVARIANT: bUnderGenuinePressure MUST be true -> ZERO clean-air mistakes on High or any tier!
     const FHorizonCornerRef* C0 = (Input.Horizon && Input.Horizon->NumCorners > 0 && Input.Horizon->Corners[0].bValid)
         ? &Input.Horizon->Corners[0] : nullptr;
     const bool bInStandingStartFunnel = (Input.Horizon != nullptr)
         && (Input.Horizon->RacePhase == ERacePhase::Lap1Survival);
-    const double TriggerThreshold = Input.bHighDifficulty ? PressureTriggerThresholdHigh : PressureTriggerThresholdNonHigh;
-    const double MinSustainedS = Input.bHighDifficulty ? PressureMinSustainedHighS : PressureMinSustainedNonHighS;
+    const double TriggerThreshold = Input.bHighDifficulty ? Cfg.PressureTriggerThresholdHigh : Cfg.PressureTriggerThresholdNonHigh;
+    const double MinSustainedS = Input.bHighDifficulty ? Cfg.PressureMinSustainedHighS : Cfg.PressureMinSustainedNonHighS;
 
     if (bUnderGenuinePressure
         && !bInStandingStartFunnel
@@ -736,35 +1042,32 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
         && State.MistakeCooldownS <= 0.0
         && State.PressureLevel >= TriggerThreshold
         && State.SustainedPressureS >= MinSustainedS
-        && Input.Ego.SpeedMps > 20.0
+        && Input.Ego.SpeedMps > H.MistakeMinSpeedMps
         && C0 != nullptr
         && !C0->bIsHighSpeedAeroSweeper)
     {
-        const bool bInBrakeEntryWindow = ((C0->DistToBrakeM <= 85.0) || (C0->DistToApexM > 12.0 && C0->DistToApexM <= 165.0))
-            && (C0->MinApexSpeedMps < 48.0);
-        const bool bInCornerExitWindow = (C0->DistToApexM <= 24.0 || C0->DistToExitM <= 55.0)
-            && (C0->MinApexSpeedMps < 48.0);
+        const bool bInBrakeEntryWindow = ((C0->DistToBrakeM <= H.BrakeWinDistM) || (C0->DistToApexM > H.BrakeWinApexLoM && C0->DistToApexM <= H.BrakeWinApexHiM))
+            && (C0->MinApexSpeedMps < H.MistakeMaxApexMps);
+        const bool bInCornerExitWindow = (C0->DistToApexM <= H.ExitWinApexM || C0->DistToExitM <= H.ExitWinExitM)
+            && (C0->MinApexSpeedMps < H.MistakeMaxApexMps);
         if ((bInBrakeEntryWindow || bInCornerExitWindow) && C0->CornerId != State.ActiveMistakeCornerId)
         {
-            // Deterministic per-corner stress breaking-point threshold modulated by rear tire heat (zero FMath::Rand!).
             const double Roll = TacticalDetail::DeterministicUnitHash(
                 Input.Ego.CarIndex, Input.LapCount, C0->CornerId, uint32(Input.DriverDNA.Archetype) + 7u);
-            const double RearHeatAssist = 0.08 * (Input.Horizon ? Input.Horizon->ThermalRearExitRisk : 0.0);
-            const double CornerStressThreshold = FMath::Clamp(TriggerThreshold + 0.14 * Roll - RearHeatAssist, TriggerThreshold, 0.68);
+            const double RearHeatAssist = H.RearHeatAssistGain * (Input.Horizon ? Input.Horizon->ThermalRearExitRisk : 0.0);
+            const double CornerStressThreshold = FMath::Clamp(TriggerThreshold + H.StressRollSpan * Roll - RearHeatAssist, TriggerThreshold, H.StressThreshCap);
 
             if (State.PressureLevel >= CornerStressThreshold)
             {
                 const double MagRoll = TacticalDetail::DeterministicUnitHash(
                     Input.Ego.CarIndex, Input.LapCount, C0->CornerId, 99u);
 
-                // Compute safe outward apex-wide offset strictly clamped >= 1.4 m inside white line
-                // and strictly away from any nearby neighbor (zero lateral contact risk!).
                 bool bAnyCloseLateralNeighbor = false;
                 if (Input.SpatialField)
                 {
                     for (int32 NIdx = 0; NIdx < Input.SpatialField->NumNeighbors; ++NIdx)
                     {
-                        if (FMath::Abs(Input.SpatialField->Neighbors[NIdx].InitialDsM) < PressureApexLateralNeighborM)
+                        if (FMath::Abs(Input.SpatialField->Neighbors[NIdx].InitialDsM) < Cfg.PressureApexLateralNeighborM)
                         {
                             bAnyCloseLateralNeighbor = true;
                             break;
@@ -772,66 +1075,59 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
                     }
                 }
                 const int32 OutwardSign = (C0->TurnSign != 0) ? -C0->TurnSign : ((Input.PlannedLineLatM >= 0.0) ? -1 : +1);
-                const double DesiredWideM = OutwardSign * FMath::Lerp(PressureSafeApexWideMinM, PressureSafeApexWideMaxM, MagRoll);
-                const double SafeBoundM = FMath::Max(1.0, Input.SafeHalfWidthM - PressureSafeApexWhiteLinePadM);
+                const double DesiredWideM = OutwardSign * FMath::Lerp(Cfg.PressureSafeApexWideMinM, Cfg.PressureSafeApexWideMaxM, MagRoll);
+                const double SafeBoundM = FMath::Max(1.0, Input.SafeHalfWidthM - Cfg.PressureSafeApexWhiteLinePadM);
                 const double CandidateLat = FMath::Clamp(Input.PlannedLineLatM + DesiredWideM, -SafeBoundM, SafeBoundM);
-                const bool bSpeedSafeForApexWide = (C0->MinApexSpeedMps <= PressureApexWideMaxApexSpeedMps);
+                const bool bSpeedSafeForApexWide = (C0->MinApexSpeedMps <= Cfg.PressureApexWideMaxApexSpeedMps);
                 double SafeWideOffset = (bAnyCloseLateralNeighbor || !bSpeedSafeForApexWide)
                     ? 0.0 : (CandidateLat - Input.PlannedLineLatM);
                 if (bHasClosePursuer && ((SafeWideOffset * (RearThreatLatM - Input.Ego.LateralM)) > 0.0)
-                    && FMath::Abs(RearThreatLatM - Input.Ego.LateralM) < PressureApexLatThreatPadM)
+                    && FMath::Abs(RearThreatLatM - Input.Ego.LateralM) < Cfg.PressureApexLatThreatPadM)
                 {
                     SafeWideOffset = 0.0;
                 }
 
-                // If < 4.5 m dead-astern behind, forbid brake-delay & throttle lift completely;
-                // only emit pure controlled outward apex-wide drift if laterally clear!
                 if (bDeadAsternBehind)
                 {
-                    if (FMath::Abs(SafeWideOffset) >= 0.20)
+                    if (FMath::Abs(SafeWideOffset) >= H.MinValidWideOffM)
                     {
                         State.ActiveMistakeCornerId = C0->CornerId;
-                        State.MistakeCooldownS = PressureMistakeCooldownS;
+                        State.MistakeCooldownS = Cfg.PressureMistakeCooldownS;
                         ++State.MistakesTriggered;
                         State.ActiveMistakeFlavor = 1;
-                        State.MistakeTimerS = FMath::Lerp(0.80, 1.05, MagRoll);
+                        State.MistakeTimerS = FMath::Lerp(H.MistakeDurLoS - 0.05, H.MistakeDurHiS - 0.10, MagRoll);
                         State.BrakeDelayBiasM = 0.0;
                         State.ApexWideOffsetM = SafeWideOffset;
                         State.ExitThrottleScale = 1.0;
-                        State.PressureLevel *= 0.45;
+                        State.PressureLevel *= H.MistakePostPressureKeep;
                     }
                 }
                 else
                 {
                     const bool bPreferExitHesitation = bInCornerExitWindow
-                        || (RearFlashC > 106.0) || (MagRoll > 0.45) || (FMath::Abs(SafeWideOffset) < 0.20);
+                        || (RearFlashC > H.ThermalAmpOnsetC) || (MagRoll > H.MistakePostPressureKeep) || (FMath::Abs(SafeWideOffset) < H.MinValidWideOffM);
 
                     State.ActiveMistakeCornerId = C0->CornerId;
-                    State.MistakeCooldownS = PressureMistakeCooldownS;
+                    State.MistakeCooldownS = Cfg.PressureMistakeCooldownS;
                     ++State.MistakesTriggered;
 
                     if (bPreferExitHesitation)
                     {
-                        // Flavor 2: Gentle corner-exit throttle hesitation (0.82-0.88, no brake slam!),
-                        // costing ~0.20-0.30 s exit traction with zero rear-end risk (gap >= 4.5 m).
                         State.ActiveMistakeFlavor = 2;
-                        State.MistakeTimerS = FMath::Lerp(0.85, 1.15, MagRoll);
+                        State.MistakeTimerS = FMath::Lerp(H.MistakeDurLoS, H.MistakeDurHiS, MagRoll);
                         State.BrakeDelayBiasM = 0.0;
                         State.ApexWideOffsetM = 0.0;
-                        State.ExitThrottleScale = FMath::Lerp(PressureSafeExitThrottleMax, PressureSafeExitThrottleMin, MagRoll);
+                        State.ExitThrottleScale = FMath::Lerp(Cfg.PressureSafeExitThrottleMax, Cfg.PressureSafeExitThrottleMin, MagRoll);
                     }
                     else
                     {
-                        // Flavor 1: Controlled slight apex-wide run (0.35-0.55 m, strictly >= 1.4 m inside white line)
-                        // paired with gentle exit throttle hesitation (0.82-0.88) opening clean switchback windows!
                         State.ActiveMistakeFlavor = 1;
-                        State.MistakeTimerS = FMath::Lerp(0.85, 1.10, MagRoll);
-                        State.BrakeDelayBiasM = 0.0; // No sudden brake-delay spike in traffic
+                        State.MistakeTimerS = FMath::Lerp(H.MistakeDurLoS, H.MistakeDurHiS - 0.05, MagRoll);
+                        State.BrakeDelayBiasM = 0.0;
                         State.ApexWideOffsetM = SafeWideOffset;
-                        State.ExitThrottleScale = FMath::Lerp(PressureSafeExitThrottleMax, PressureSafeExitThrottleMin, MagRoll);
+                        State.ExitThrottleScale = FMath::Lerp(Cfg.PressureSafeExitThrottleMax, Cfg.PressureSafeExitThrottleMin, MagRoll);
                     }
-                    // Release half of accumulated pressure after the human bobble.
-                    State.PressureLevel *= 0.45;
+                    State.PressureLevel *= H.MistakePostPressureKeep;
                 }
             }
         }

@@ -12,10 +12,10 @@ double FTourAIRecoveryController::ComputeMinRearTrafficTtcS(
     int32 NumCars,
     int32 EgoCarIndex)
 {
-    using namespace RecoveryCal;
-    if (!AllCars || NumCars <= 1) return 99.0;
+    const FRecoveryConfig& C = RecoveryCfg;
+    if (!AllCars || NumCars <= 1) return PhysConst.LargeTimeS;
 
-    double MinTtcS = 99.0;
+    double MinTtcS = PhysConst.LargeTimeS;
     const double SideSignD = (RejoinSideSign >= 0) ? 1.0 : -1.0;
 
     for (int32 I = 0; I < NumCars; ++I)
@@ -23,25 +23,21 @@ double FTourAIRecoveryController::ComputeMinRearTrafficTtcS(
         const FCarKinematicInput& Other = AllCars[I];
         if (Other.CarIndex == EgoCarIndex) continue;
 
-        // Ignore cars on the opposite half-width safely clear of our rejoin edge.
-        const bool bOnOppositeHalf = (Other.LateralM * SideSignD) < -RearTrafficSameHalfPadM;
+        const bool bOnOppositeHalf = (Other.LateralM * SideSignD) < -C.RearTrafficSameHalfPadM;
         if (bOnOppositeHalf) continue;
 
         const double Ds = FTourAISpatialField::WrapStationDeltaM(StationM, Other.StationM, TrackLengthM);
-        // Immediate side/front overlap on the same half-width blocks rejoin immediately (TTC = 0).
-        if (Ds >= -12.0 && Ds <= RearTrafficOverlapFrontM)
+        if (Ds >= -C.RearTrafficOverlapRearM && Ds <= C.RearTrafficOverlapFrontM)
         {
             return 0.0;
         }
-        // Rear approaching cars within RearTrafficScanWindowM (160 m).
-        if (Ds < 0.0 && Ds >= -RearTrafficScanWindowM)
+        if (Ds < 0.0 && Ds >= -C.RearTrafficScanWindowM)
         {
             const double ClosingMps = Other.SpeedMps - FMath::Max(0.0, EgoSpeedMps);
             if (ClosingMps > 0.5)
             {
-                const double GapM = FMath::Max(0.0, -Ds - 4.6);
-                const double TtcS = GapM / ClosingMps;
-                MinTtcS = FMath::Min(MinTtcS, TtcS);
+                const double GapM = FMath::Max(0.0, -Ds - C.RearTrafficCarLenM);
+                MinTtcS = FMath::Min(MinTtcS, GapM / ClosingMps);
             }
         }
     }
@@ -55,7 +51,7 @@ bool FTourAIRecoveryController::IsTeleportWindowClear(
     int32 NumCars,
     int32 EgoCarIndex)
 {
-    using namespace RecoveryCal;
+    const FRecoveryConfig& C = RecoveryCfg;
     if (!AllCars || NumCars <= 1) return true;
 
     for (int32 I = 0; I < NumCars; ++I)
@@ -64,7 +60,7 @@ bool FTourAIRecoveryController::IsTeleportWindowClear(
         if (Other.CarIndex == EgoCarIndex) continue;
 
         const double Ds = FTourAISpatialField::WrapStationDeltaM(StationM, Other.StationM, TrackLengthM);
-        if (Ds >= -TeleportClearRearM && Ds <= TeleportClearFrontM)
+        if (Ds >= -C.TeleportClearRearM && Ds <= C.TeleportClearFrontM)
         {
             return false;
         }
@@ -74,7 +70,7 @@ bool FTourAIRecoveryController::IsTeleportWindowClear(
 
 FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FAIRecoveryState& State)
 {
-    using namespace RecoveryCal;
+    const FRecoveryConfig& C = RecoveryCfg;
 
     FAIRecoveryOutput Out;
     if (In.bStartHold)
@@ -83,41 +79,39 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         return Out;
     }
 
-    const double SafeDt = FMath::Clamp(In.Dt, 1.e-4, 0.25);
+    const double SafeDt = FMath::Clamp(In.Dt, 1.e-4, PhysConst.Quarter);
     const double AbsHeadingRad = FMath::Abs(In.HeadingErrorRad);
     const double WhiteEdgeM = FMath::Max(1.0, In.TrackHalfWidthM - In.CarHalfWidthM);
-    const bool bOffTrack = (FMath::Abs(In.LateralM) > WhiteEdgeM + OffTrackEdgePadM)
-        || (In.GravelFraction > GravelTriggerFrac);
-    const bool bFlippedOrFallen = (In.ActorUpZ < OverturnedUpZ) || (In.PositionZCm < In.FallOutFloorZCm);
+    const bool bOffTrack = (FMath::Abs(In.LateralM) > WhiteEdgeM + C.OffTrackEdgePadM)
+        || (In.GravelFraction > C.GravelTriggerFrac);
+    const bool bFlippedOrFallen = (In.ActorUpZ < C.OverturnedUpZ) || (In.PositionZCm < In.FallOutFloorZCm);
 
-    // Tick post-rejoin gentle yield timer when back in normal racing.
     if (State.Phase == EAIRecoveryPhase::None)
     {
         if (State.RejoinGentleTimerS > 0.0)
         {
             State.RejoinGentleTimerS = FMath::Max(0.0, State.RejoinGentleTimerS - SafeDt);
-            const double RefFloorMps = FMath::Max(10.0, In.RefSpeedMps * RejoinRefSpeedFrac);
+            const double RefFloorMps = FMath::Max(C.WrongHeadingSpeedMps, In.RefSpeedMps * C.RejoinRefSpeedFrac);
             if (State.RejoinGentleTimerS > 0.0 || In.SpeedMps < RefFloorMps)
             {
                 Out.bGentleRejoinYield = (State.RejoinGentleTimerS > 0.0);
-                Out.RejoinTargetLatM = double(State.RejoinSideSign) * FMath::Max(0.5, WhiteEdgeM - RejoinEdgeInsetM);
+                Out.RejoinTargetLatM = double(State.RejoinSideSign) * FMath::Max(0.5, WhiteEdgeM - C.RejoinEdgeInsetM);
             }
         }
 
-        // Accumulate trigger dwell timers.
-        if (bOffTrack && In.SpeedMps < OffTrackSlowSpeedMps)
+        if (bOffTrack && In.SpeedMps < C.OffTrackSlowSpeedMps)
             State.OffTrackLowSpeedDwellS += SafeDt;
         else
             State.OffTrackLowSpeedDwellS = 0.0;
 
-        if (AbsHeadingRad > WrongHeadingAngleRad && In.SpeedMps < WrongHeadingSpeedMps)
+        if (AbsHeadingRad > C.WrongHeadingAngleRad && In.SpeedMps < C.WrongHeadingSpeedMps)
             State.WrongHeadingDwellS += SafeDt;
         else
             State.WrongHeadingDwellS = 0.0;
 
-        const bool bTriggerOffTrack = (State.OffTrackLowSpeedDwellS >= OffTrackSlowDwellS);
-        const bool bTriggerHeading  = (State.WrongHeadingDwellS >= WrongHeadingDwellS);
-        const bool bTriggerStall    = (In.StalledSeconds >= StallTriggerS) && (In.SpeedMps < 2.0);
+        const bool bTriggerOffTrack = (State.OffTrackLowSpeedDwellS >= C.OffTrackSlowDwellS);
+        const bool bTriggerHeading  = (State.WrongHeadingDwellS >= C.WrongHeadingDwellS);
+        const bool bTriggerStall    = (In.StalledSeconds >= C.StallTriggerS) && (In.SpeedMps < 2.0);
 
         if (bFlippedOrFallen)
         {
@@ -133,8 +127,7 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
             State.ReverseDistM = 0.0;
             State.bHasReversedEnough = false;
             State.RejoinSideSign = (In.LateralM >= 0.0) ? +1 : -1;
-            // Enter Phase 1 (UnstickReverse) whenever heading is bad (> 35 deg) OR stalled against barrier.
-            const bool bNeedReverse = (AbsHeadingRad >= ReverseAlignedHeadingRad) || bTriggerStall;
+            const bool bNeedReverse = (AbsHeadingRad >= C.ReverseAlignedHeadingRad) || bTriggerStall;
             State.Phase = bNeedReverse ? EAIRecoveryPhase::UnstickReverse : EAIRecoveryPhase::SafeRejoin;
         }
         else
@@ -143,19 +136,17 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         }
     }
 
-    // Active recovery state (Phase 1..3).
     State.PhaseTimerS += SafeDt;
     State.TotalRecoveryS += SafeDt;
     Out.bRecovering = true;
     Out.bReleaseGravelSteerClamp = true;
 
-    // Immediate Phase 3 escalation on flip, fall-out, or > 6.5 s total recovery timeout.
-    if (bFlippedOrFallen || State.TotalRecoveryS > TeleportFallbackTimeoutS)
+    if (bFlippedOrFallen || State.TotalRecoveryS > C.TeleportFallbackTimeoutS)
     {
         State.Phase = EAIRecoveryPhase::SafeTeleportFallback;
     }
 
-    const double TargetEdgeLatM = double(State.RejoinSideSign) * FMath::Max(0.5, WhiteEdgeM - RejoinEdgeInsetM);
+    const double TargetEdgeLatM = double(State.RejoinSideSign) * FMath::Max(0.5, WhiteEdgeM - C.RejoinEdgeInsetM);
     Out.RejoinTargetLatM = TargetEdgeLatM;
 
     if (State.Phase == EAIRecoveryPhase::UnstickReverse)
@@ -163,36 +154,34 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         Out.Phase = EAIRecoveryPhase::UnstickReverse;
         Out.bOverrideControls = true;
 
-        // Track actual reverse travel distance.
         if (In.SignedForwardSpeedMps < -0.1)
         {
             State.ReverseDistM += (-In.SignedForwardSpeedMps) * SafeDt;
         }
 
-        const bool bReachedMinReverse = (State.ReverseDistM >= ReverseMinDistM);
-        const bool bReachedMaxReverse = (State.ReverseDistM >= ReverseMaxDistM);
-        const bool bHeadingAligned = (AbsHeadingRad < ReverseAlignedHeadingRad);
+        const bool bReachedMinReverse = (State.ReverseDistM >= C.ReverseMinDistM);
+        const bool bReachedMaxReverse = (State.ReverseDistM >= C.ReverseMaxDistM);
+        const bool bHeadingAligned = (AbsHeadingRad < C.ReverseAlignedHeadingRad);
         const bool bReverseDone = (bReachedMinReverse && bHeadingAligned)
             || bReachedMaxReverse
-            || (State.PhaseTimerS >= ReversePhaseTimeoutS);
+            || (State.PhaseTimerS >= C.ReversePhaseTimeoutS);
 
         if (bReverseDone)
         {
             State.bHasReversedEnough = true;
-            // Bring reverse motion to a clean stop and shift back to forward gear before Phase 2.
             if (In.CurrentGear < 0)
             {
-                if (FMath::Abs(In.SignedForwardSpeedMps) > 1.2)
+                if (FMath::Abs(In.SignedForwardSpeedMps) > C.ReverseStopSpeedMps)
                 {
                     Out.Throttle = 0.0f;
-                    Out.Brake = 0.70f;
+                    Out.Brake = C.ReverseStopBrake;
                     Out.SteerNorm = 0.0f;
                 }
                 else
                 {
                     Out.Throttle = 0.0f;
-                    Out.Brake = 0.35f;
-                    Out.ShiftRequest = +1; // Return from Reverse (-1) to 1st/Drive (+1)
+                    Out.Brake = C.ReverseShiftBrake;
+                    Out.ShiftRequest = +1;
                 }
                 return Out;
             }
@@ -201,45 +190,41 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         }
         else
         {
-            // Engage Reverse (-1) for both GT3 sequential gearbox and SU7 EV negative-torque drive.
             if (In.CurrentGear >= 0)
             {
-                if (FMath::Abs(In.SignedForwardSpeedMps) >= ReverseShiftSpeedCeilingMps)
+                if (FMath::Abs(In.SignedForwardSpeedMps) >= C.ReverseShiftSpeedCeilingMps)
                 {
                     Out.Throttle = 0.0f;
-                    Out.Brake = 0.75f;
+                    Out.Brake = C.ReversePreShiftBrake;
                     Out.SteerNorm = 0.0f;
                 }
                 else
                 {
                     Out.Throttle = 0.0f;
-                    Out.Brake = 0.25f;
+                    Out.Brake = C.ReverseHoldBrake;
                     Out.ShiftRequest = -1;
                 }
                 return Out;
             }
 
-            // Counter-steer in reverse to swing the nose toward the track tangent (and away from the barrier).
-            // In reverse, positive steer (+right) swings the nose left (-HeadingErrorRad).
-            double DesiredRevSteer = FMath::Clamp(In.HeadingErrorRad * 1.45, -1.0, 1.0);
-            if (FMath::Abs(DesiredRevSteer) < 0.35)
+            double DesiredRevSteer = FMath::Clamp(In.HeadingErrorRad * C.ReverseSteerGain, -1.0, 1.0);
+            if (FMath::Abs(DesiredRevSteer) < C.ReverseMinSteerAbs)
             {
-                // Ensure decisive full-lock swing away from the outer wall side.
-                DesiredRevSteer = (In.LateralM >= 0.0) ? +0.85 : -0.85;
+                DesiredRevSteer = (In.LateralM >= 0.0) ? +C.ReverseFallbackSteer : -C.ReverseFallbackSteer;
             }
             Out.SteerNorm = float(FMath::Clamp(DesiredRevSteer, -1.0, 1.0));
             const double RevSpeed = FMath::Max(0.0, -In.SignedForwardSpeedMps);
-            if (RevSpeed < ReverseMaxSpeedMps)
+            if (RevSpeed < C.ReverseMaxSpeedMps)
             {
-                const double BaseThr = In.bIsGT3 ? ReverseThrottleGt3 : ReverseThrottleEv;
-                const double Taper = FMath::Clamp((ReverseMaxSpeedMps - RevSpeed) / 1.5, 0.25, 1.0);
+                const double BaseThr = In.bIsGT3 ? C.ReverseThrottleGt3 : C.ReverseThrottleEv;
+                const double Taper = FMath::Clamp((C.ReverseMaxSpeedMps - RevSpeed) / C.ReverseTaperSpanMps, PhysConst.Quarter, 1.0);
                 Out.Throttle = float(BaseThr * Taper);
                 Out.Brake = 0.0f;
             }
             else
             {
                 Out.Throttle = 0.0f;
-                Out.Brake = 0.25f;
+                Out.Brake = C.ReverseHoldBrake;
             }
             return Out;
         }
@@ -250,74 +235,68 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         Out.Phase = EAIRecoveryPhase::SafeRejoin;
         Out.bOverrideControls = true;
 
-        // Guarantee forward gear is engaged.
         if (In.CurrentGear < 0)
         {
             Out.Throttle = 0.0f;
             Out.Brake = 0.50f;
-            if (FMath::Abs(In.SignedForwardSpeedMps) < ReverseShiftSpeedCeilingMps)
+            if (FMath::Abs(In.SignedForwardSpeedMps) < C.ReverseShiftSpeedCeilingMps)
             {
                 Out.ShiftRequest = +1;
             }
             return Out;
         }
 
-        // Check rear 160 m traffic TTC before crossing onto asphalt edge.
         const double MinRearTtcS = ComputeMinRearTrafficTtcS(
             In.StationM, In.SpeedMps, State.RejoinSideSign,
             In.TrackLengthM, In.AllCars, In.NumCars, In.EgoCarIndex);
         Out.MinRearTrafficTtcS = MinRearTtcS;
 
         const bool bStillOutsideEdge = (FMath::Abs(In.LateralM) > WhiteEdgeM);
-        const bool bTrafficBlocking = bStillOutsideEdge && (MinRearTtcS <= RearTrafficMinTtcS);
+        const bool bTrafficBlocking = bStillOutsideEdge && (MinRearTtcS <= C.RearTrafficMinTtcS);
         State.bWaitingForTraffic = bTrafficBlocking;
         Out.bWaitingForTraffic = bTrafficBlocking;
 
-        // Compute shallow (< 18 deg) merge heading toward same-side edge inset.
         const double LatErrM = TargetEdgeLatM - In.LateralM;
-        const double DesiredHeadingRad = FMath::Clamp(LatErrM * 0.14, -RejoinMaxAngleRad, RejoinMaxAngleRad);
+        const double DesiredHeadingRad = FMath::Clamp(LatErrM * C.RejoinLatToHeadingGain, -C.RejoinMaxAngleRad, C.RejoinMaxAngleRad);
         const double HeadingDeltaRad = DesiredHeadingRad - In.HeadingErrorRad;
-        Out.SteerNorm = float(FMath::Clamp(HeadingDeltaRad * 1.85, -1.0, 1.0));
+        Out.SteerNorm = float(FMath::Clamp(HeadingDeltaRad * C.RejoinHeadingSteerGain, -1.0, 1.0));
 
         if (bTrafficBlocking)
         {
-            // Hold safely at the edge without pulling into oncoming traffic; pause timeout escalation gently.
             Out.Throttle = 0.0f;
-            Out.Brake = 0.65f;
+            Out.Brake = C.RejoinWaitBrake;
             Out.RejoinSpeedCapMps = 0.0;
-            // Do not prematurely teleport while patiently yielding to dense race traffic unless stuck > 10 s.
-            if (State.TotalRecoveryS > TeleportFallbackTimeoutS - 0.5)
+            if (State.TotalRecoveryS > C.TeleportFallbackTimeoutS - 0.5)
             {
-                State.TotalRecoveryS = TeleportFallbackTimeoutS - 0.5;
+                State.TotalRecoveryS = C.TeleportFallbackTimeoutS - 0.5;
             }
             return Out;
         }
 
-        const double RejoinSpeedTargetMps = FMath::Min(RejoinMaxSpeedMps,
-            FMath::Max(12.0, In.RefSpeedMps * RejoinRefSpeedFrac));
+        const double RejoinSpeedTargetMps = FMath::Min(C.RejoinMaxSpeedMps,
+            FMath::Max(C.RejoinMinSpeedMps, In.RefSpeedMps * C.RejoinRefSpeedFrac));
         Out.RejoinSpeedCapMps = RejoinSpeedTargetMps;
 
         if (In.SpeedMps < RejoinSpeedTargetMps)
         {
             const double SpeedErr = RejoinSpeedTargetMps - In.SpeedMps;
-            Out.Throttle = float(FMath::Clamp(0.32 + 0.04 * SpeedErr, 0.25, 0.62));
+            Out.Throttle = float(FMath::Clamp(C.RejoinThrottleBase + C.RejoinThrottleErrGain * SpeedErr, PhysConst.Quarter, C.RejoinThrottleMax));
             Out.Brake = 0.0f;
         }
         else
         {
             Out.Throttle = 0.0f;
-            Out.Brake = 0.15f;
+            Out.Brake = C.RejoinOverspeedBrake;
         }
 
-        // Complete SafeRejoin once back inside white line with aligned heading (< 22 deg).
-        if (!bStillOutsideEdge && AbsHeadingRad < RejoinDoneHeadingRad && In.SpeedMps >= 5.0)
+        if (!bStillOutsideEdge && AbsHeadingRad < C.RejoinDoneHeadingRad && In.SpeedMps >= PhysConst.MinSafeSpeedMps)
         {
             State.Phase = EAIRecoveryPhase::None;
             State.PhaseTimerS = 0.0;
             State.TotalRecoveryS = 0.0;
             State.OffTrackLowSpeedDwellS = 0.0;
             State.WrongHeadingDwellS = 0.0;
-            State.RejoinGentleTimerS = RejoinGentleYieldS;
+            State.RejoinGentleTimerS = C.RejoinGentleYieldS;
             State.bWaitingForTraffic = false;
             ++State.RecoveriesCompleted;
             Out.Phase = EAIRecoveryPhase::None;
@@ -328,11 +307,10 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         return Out;
     }
 
-    // Phase 3: SafeTeleportFallback — request SelectSafeRecoverySpot ONLY when [-35 m, +20 m] is traffic-clear.
     Out.Phase = EAIRecoveryPhase::SafeTeleportFallback;
     Out.bOverrideControls = true;
     Out.Throttle = 0.0f;
-    Out.Brake = 0.85f;
+    Out.Brake = C.TeleportHoldBrake;
     Out.SteerNorm = 0.0f;
     Out.bRequestSafeTeleport = IsTeleportWindowClear(
         In.StationM, In.TrackLengthM, In.AllCars, In.NumCars, In.EgoCarIndex);

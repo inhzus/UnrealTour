@@ -102,7 +102,7 @@ void ApplyWetHydroplaningSpeedProfilePass(
     TArray<double>& InOutSpeeds,
     TArray<double>& InOutAccels)
 {
-    if (Vehicle.Wetness <= TourAI::HydroplaningCal::WetThreshold) return;
+    if (Vehicle.Wetness <= TourAI::HydroplaningCal::Cfg.WetThreshold) return;
     const int32 N = PointsM.Num();
     if (N < 3 || InOutSpeeds.Num() != N || AbsCurvature.Num() != N) return;
 
@@ -111,7 +111,7 @@ void ApplyWetHydroplaningSpeedProfilePass(
     {
         if (AbsCurvature[I] <= 1.e-4) continue;
         const double VDry = InOutSpeeds[I];
-        if (VDry <= TourAI::HydroplaningCal::StartSpeedMps) continue;
+        if (VDry <= TourAI::HydroplaningCal::Cfg.StartSpeedMps) continue;
         double VWet = VDry;
         for (int32 Iter = 0; Iter < 2; ++Iter)
         {
@@ -169,7 +169,7 @@ void ApplyWetHydroplaningToRoutePlan(
     const FVehicleEnvelope& Vehicle,
     TourBrakePlanner::FRouteBrakePlan& InOutPlan)
 {
-    if (Vehicle.Wetness <= TourAI::HydroplaningCal::WetThreshold || !InOutPlan.IsValid()) return;
+    if (Vehicle.Wetness <= TourAI::HydroplaningCal::Cfg.WetThreshold || !InOutPlan.IsValid()) return;
     const int32 N = InOutPlan.Samples.Num();
     TArray<FVector2D> Pts;
     TArray<double> AbsK, Speeds, Accels;
@@ -887,94 +887,424 @@ bool ParsePersonality(const FString& Text, EAIPersonality& Out)
     return false;
 }
 
+namespace ProfileTableDetail
+{
+    struct FPersonalityClampBounds
+    {
+        double EdgeMaxM;
+        double ApexKerbMaxM;
+        double ExitKerbMaxM;
+        double ExitCurvMin;
+        double ExitCurvMax;
+        double BrakeUseMin;
+        double LatUseMin;
+        double ThrottleGripMin;
+        double ThrottleGripMax;
+        double TrailExpMin;
+        double TrailExpMax;
+        double TrailBlendMin;
+        double TrailYawMin;
+        double TrailYawMax;
+        double MaxBrakeMin;
+        double BrakeAnticMinS;
+        double BrakeAnticMaxS;
+        double ThrRampMin;
+        double ThrRampMax;
+        double BrkRelMin;
+        double BrkRelMax;
+        double SteerBwMinHz;
+        double SteerBwMaxHz;
+        double LookaheadMinS;
+        double LookaheadMaxS;
+        double SlipResMinRad;
+        double SlipResMaxRad;
+        double CountersteerMin;
+        double CountersteerMax;
+        double HighPersonalityLatMax;
+        double NonHighPersonalityLatMax;
+        double HighDnaBrakeMax;
+        double HighDnaLatMax;
+        double NonHighDnaLatMax;
+        double NonHighBrakeMax;
+    };
+
+    inline constexpr FPersonalityClampBounds ClampBounds = {
+        .EdgeMaxM                 = 3.00,
+        .ApexKerbMaxM             = 0.75,
+        .ExitKerbMaxM             = 0.55,
+        .ExitCurvMin              = 0.10,
+        .ExitCurvMax              = 0.85,
+        .BrakeUseMin              = 0.62,
+        .LatUseMin                = 0.68,
+        .ThrottleGripMin          = 0.70,
+        .ThrottleGripMax          = 0.990,
+        .TrailExpMin              = 0.45,
+        .TrailExpMax              = 1.50,
+        .TrailBlendMin            = 0.10,
+        .TrailYawMin              = 0.04,
+        .TrailYawMax              = 0.55,
+        .MaxBrakeMin              = 0.72,
+        .BrakeAnticMinS           = 0.065,
+        .BrakeAnticMaxS           = 0.22,
+        .ThrRampMin               = 1.40,
+        .ThrRampMax               = 11.5,
+        .BrkRelMin                = 3.00,
+        .BrkRelMax                = 13.5,
+        .SteerBwMinHz             = 6.0,
+        .SteerBwMaxHz             = 26.0,
+        .LookaheadMinS            = 0.30,
+        .LookaheadMaxS            = 0.65,
+        .SlipResMinRad            = 0.065,
+        .SlipResMaxRad            = 0.145,
+        .CountersteerMin          = 0.40,
+        .CountersteerMax          = 1.25,
+        .HighPersonalityLatMax    = 0.944,
+        .NonHighPersonalityLatMax = 0.960,
+        .HighDnaBrakeMax          = 0.950,
+        .HighDnaLatMax            = 0.950,
+        .NonHighDnaLatMax         = 0.955,
+        .NonHighBrakeMax          = 0.980
+    };
+
+    struct FDnaMappingConfig
+    {
+        double ExitCurvStyleGain;
+        double BrakeRefNeutral;
+        double BrakeUseSlope;
+        double BrakeUseStyleGain;
+        double BrakeUseMin;
+        double BrakeUseMax;
+        double LatUseSlope;
+        double LatUseMin;
+        double LatUseMax;
+        double ThrGripSlope;
+        double ThrGripMin;
+        double ThrGripMax;
+        double TrailExpSlope;
+        double TrailExpMin;
+        double TrailExpMax;
+        double TrailBlendSlope;
+        double TrailBlendMin;
+        double TrailBlendMax;
+        double TrailYawLo;
+        double TrailYawHi;
+        double MaxBrakeLo;
+        double MaxBrakeHi;
+        double BrakeAnticLo;
+        double BrakeAnticHi;
+        double ThrRampLo;
+        double ThrRampHi;
+        double ThrRampBoldW;
+        double ThrRampMgmtW;
+        double BrkRelLo;
+        double BrkRelHi;
+        double SteerBwLo;
+        double SteerBwHi;
+        double LookLo;
+        double LookHi;
+        double SlipResHi;
+        double CounterLo;
+        double CounterHi;
+        double FollowTimeLo;
+        double FollowTimeHi;
+        double FollowGapLo;
+        double FollowGapHi;
+        double CommitThreshLo;
+        double CommitThreshHi;
+        double InsideDiveStyleW;
+        double InsideDiveBrakeW;
+        double InsideDiveMin;
+        double InsideDiveMax;
+        double DefendMin;
+        double DefendMax;
+        double SbsClearLo;
+        double SbsClearHi;
+    };
+
+    inline constexpr FDnaMappingConfig DnaMapCfg = {
+        .ExitCurvStyleGain = 0.12,
+        .BrakeRefNeutral   = 0.68,
+        .BrakeUseSlope     = 0.18,
+        .BrakeUseStyleGain = 0.015,
+        .BrakeUseMin       = 0.915,
+        .BrakeUseMax       = 1.060,
+        .LatUseSlope       = 0.015,
+        .LatUseMin         = 0.980,
+        .LatUseMax         = 1.020,
+        .ThrGripSlope      = 0.025,
+        .ThrGripMin        = 0.960,
+        .ThrGripMax        = 1.030,
+        .TrailExpSlope     = 0.62,
+        .TrailExpMin       = -0.18,
+        .TrailExpMax       = 0.20,
+        .TrailBlendSlope   = 0.85,
+        .TrailBlendMin     = -0.20,
+        .TrailBlendMax     = 0.24,
+        .TrailYawLo        = 0.70,
+        .TrailYawHi        = 1.28,
+        .MaxBrakeLo        = 0.955,
+        .MaxBrakeHi        = 1.035,
+        .BrakeAnticLo      = 1.13,
+        .BrakeAnticHi      = 0.89,
+        .ThrRampLo         = 0.90,
+        .ThrRampHi         = 1.14,
+        .ThrRampBoldW      = 0.6,
+        .ThrRampMgmtW      = 0.4,
+        .BrkRelLo          = 0.86,
+        .BrkRelHi          = 1.14,
+        .SteerBwLo         = 0.98,
+        .SteerBwHi         = 1.05,
+        .LookLo            = 1.01,
+        .LookHi            = 0.97,
+        .SlipResHi         = 0.006,
+        .CounterLo         = 0.95,
+        .CounterHi         = 1.08,
+        .FollowTimeLo      = 0.132,
+        .FollowTimeHi      = 0.106,
+        .FollowGapLo       = 2.50,
+        .FollowGapHi       = 2.08,
+        .CommitThreshLo    = 1.15,
+        .CommitThreshHi    = 0.65,
+        .InsideDiveStyleW  = 0.55,
+        .InsideDiveBrakeW  = 0.45,
+        .InsideDiveMin     = -0.90,
+        .InsideDiveMax     = 0.95,
+        .DefendMin         = 0.35,
+        .DefendMax         = 0.98,
+        .SbsClearLo        = 1.26,
+        .SbsClearHi        = 0.96
+    };
+
+    inline constexpr FAIPersonalityProfile PersonalityPresets[3] = {
+        // Balanced (0)
+        {
+            .Kind = EAIPersonality::Balanced,
+            .FollowingGapTimeS = 0.120,
+            .MinFollowGapM = 2.30,
+            .OvertakeCommitThresholdMps = 0.90
+        },
+        // ApexHunter (1)
+        {
+            .Kind = EAIPersonality::ApexHunter,
+            .EdgeMarginDeltaM = 0.00,
+            .ApexKerbDeltaM = 0.00,
+            .ExitKerbDeltaM = 0.00,
+            .ExitCurvatureWeightDelta = -0.10,
+            .BrakeUseScale = 1.050,
+            .LateralUseScale = 0.990,
+            .ThrottleGripUseScale = 0.965,
+            .TrailBrakeExponentDelta = -0.14,
+            .TrailBrakeBlendDelta = 0.22,
+            .TrailBrakeYawTrimScale = 1.25,
+            .MaxBrakePedalScale = 1.03,
+            .BrakeAnticipationScale = 0.90,
+            .ThrottleRampScale = 1.12,
+            .BrakeReleaseRateScale = 1.12,
+            .SteerBandwidthScale = 1.08,
+            .LookaheadScale = 0.95,
+            .SlipReserveDeltaRad = 0.005,
+            .CountersteerScale = 1.06,
+            .FollowingGapTimeS = 0.115,
+            .MinFollowGapM = 2.20,
+            .OvertakeCommitThresholdMps = 0.75,
+            .InsideDiveBias = 0.80,
+            .DefenseAssertiveness = 0.65,
+            .SideBySideClearanceM = 1.00
+        },
+        // PrecisionPace (2)
+        {
+            .Kind = EAIPersonality::PrecisionPace,
+            .EdgeMarginDeltaM = 0.00,
+            .ApexKerbDeltaM = 0.00,
+            .ExitKerbDeltaM = 0.00,
+            .ExitCurvatureWeightDelta = 0.10,
+            .BrakeUseScale = 0.930,
+            .LateralUseScale = 1.024,
+            .ThrottleGripUseScale = 1.060,
+            .TrailBrakeExponentDelta = 0.18,
+            .TrailBrakeBlendDelta = -0.18,
+            .TrailBrakeYawTrimScale = 0.72,
+            .MaxBrakePedalScale = 0.96,
+            .BrakeAnticipationScale = 1.12,
+            .ThrottleRampScale = 0.92,
+            .BrakeReleaseRateScale = 0.88,
+            .SteerBandwidthScale = 0.98,
+            .LookaheadScale = 1.01,
+            .SlipReserveDeltaRad = 0.0,
+            .CountersteerScale = 0.96,
+            .FollowingGapTimeS = 0.125,
+            .MinFollowGapM = 2.40,
+            .OvertakeCommitThresholdMps = 1.10,
+            .InsideDiveBias = -0.60,
+            .DefenseAssertiveness = 0.42,
+            .SideBySideClearanceM = 1.25
+        }
+    };
+
+    inline constexpr FAIDifficultyProfile DifficultyPresets[3] = {
+        // Low (0)
+        {
+            .Tier = EAIDifficulty::Low,
+            .EdgeMarginM = TourBrakePlanner::RacingLineCalibration::LowEdgeMarginM,
+            .MaxOffsetM = TourBrakePlanner::RacingLineCalibration::LowMaxOffsetM,
+            .ApexKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::LowApexKerbAllowanceM,
+            .ExitKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::LowExitKerbAllowanceM,
+            .ExitCurvatureWeight = TourBrakePlanner::RacingLineCalibration::LowExitCurvatureWeight,
+            .CorridorBlend = TourBrakePlanner::RacingLineCalibration::LowCorridorBlend,
+            .CurvatureRateWeight = TourBrakePlanner::RacingLineCalibration::LowCurvatureRateWeight,
+            .LateralUse = 0.72,
+            .BrakeUse = 0.74,
+            .DownforceUse = 0.60,
+            .ThrottleGripUse = 0.76,
+            .TrailBrakeExponent = 1.35,
+            .TrailBrakeBlend = 0.15,
+            .TrailBrakeYawTrimGain = 0.05,
+            .MaxBrakePedal = 0.78,
+            .BrakeAnticipationS = 0.16,
+            .ThrottleRampPerS = 2.20,
+            .BrakeReleaseRatePerS = 4.50,
+            .SteerBandwidthHz = 8.50,
+            .LookaheadTimeS = 0.52,
+            .MinLookaheadM = 10.0,
+            .MaxLookaheadM = 40.0,
+            .YawDampGain = 0.18,
+            .StanleyGainPerS = 0.30,
+            .CountersteerGain = 0.45,
+            .RearSlipDeadbandRad = 0.060,
+            .FrontWashoutLimitGain = 0.30,
+            .PeakFrontSlipRad = 0.145,
+            .SlipReserveStartRad = 0.080,
+            .RecoveryStartM = 0.75,
+            .PaceJitterAmplitude = 0.025,
+            .LineJitterAmplitudeM = 0.28
+        },
+        // Medium (1)
+        {
+            .Tier = EAIDifficulty::Medium,
+            .EdgeMarginM = TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM,
+            .MaxOffsetM = TourBrakePlanner::RacingLineCalibration::MediumMaxOffsetM,
+            .ApexKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::MediumApexKerbAllowanceM,
+            .ExitKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::MediumExitKerbAllowanceM,
+            .ExitCurvatureWeight = TourBrakePlanner::RacingLineCalibration::MediumExitCurvatureWeight,
+            .CorridorBlend = TourBrakePlanner::RacingLineCalibration::MediumCorridorBlend,
+            .CurvatureRateWeight = TourBrakePlanner::RacingLineCalibration::MediumCurvatureRateWeight,
+            .LateralUse = 0.865,
+            .BrakeUse = 0.92,
+            .DownforceUse = 0.90,
+            .ThrottleGripUse = 0.91,
+            .TrailBrakeExponent = 0.72,
+            .TrailBrakeBlend = 0.80,
+            .TrailBrakeYawTrimGain = 0.22,
+            .MaxBrakePedal = 0.92,
+            .BrakeAnticipationS = 0.125,
+            .ThrottleRampPerS = 5.00,
+            .BrakeReleaseRatePerS = 7.50,
+            .SteerBandwidthHz = 15.00,
+            .LookaheadTimeS = 0.42,
+            .MinLookaheadM = 8.5,
+            .MaxLookaheadM = 34.0,
+            .YawDampGain = 0.22,
+            .StanleyGainPerS = 0.75,
+            .CountersteerGain = 0.72,
+            .RearSlipDeadbandRad = 0.050,
+            .FrontWashoutLimitGain = 0.75,
+            .PeakFrontSlipRad = 0.128,
+            .SlipReserveStartRad = 0.102,
+            .RecoveryStartM = 0.90,
+            .PaceJitterAmplitude = 0.004,
+            .LineJitterAmplitudeM = 0.03
+        },
+        // High (2)
+        {
+            .Tier = EAIDifficulty::High,
+            .EdgeMarginM = TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM,
+            .MaxOffsetM = TourBrakePlanner::RacingLineCalibration::HighMaxOffsetM,
+            .ApexKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::HighApexKerbAllowanceM,
+            .ExitKerbAllowanceM = TourBrakePlanner::RacingLineCalibration::HighExitKerbAllowanceM,
+            .ExitCurvatureWeight = TourBrakePlanner::RacingLineCalibration::HighExitCurvatureWeight,
+            .CorridorBlend = TourBrakePlanner::RacingLineCalibration::HighCorridorBlend,
+            .CurvatureRateWeight = TourBrakePlanner::RacingLineCalibration::HighCurvatureRateWeight,
+            .LateralUse = 0.920,
+            .BrakeUse = 0.935,
+            .DownforceUse = 0.96,
+            .ThrottleGripUse = 0.96,
+            .TrailBrakeExponent = 0.50,
+            .TrailBrakeBlend = 1.00,
+            .TrailBrakeYawTrimGain = 0.42,
+            .MaxBrakePedal = 1.00,
+            .BrakeAnticipationS = 0.11,
+            .ThrottleRampPerS = 9.50,
+            .BrakeReleaseRatePerS = 11.50,
+            .SteerBandwidthHz = 22.00,
+            .LookaheadTimeS = 0.36,
+            .MinLookaheadM = 8.0,
+            .MaxLookaheadM = 30.0,
+            .YawDampGain = 0.24,
+            .StanleyGainPerS = 1.15,
+            .CountersteerGain = 1.05,
+            .RearSlipDeadbandRad = 0.042,
+            .FrontWashoutLimitGain = 1.00,
+            .PeakFrontSlipRad = 0.128,
+            .SlipReserveStartRad = 0.136,
+            .RecoveryStartM = 1.50,
+            .PaceJitterAmplitude = 0.0,
+            .LineJitterAmplitudeM = 0.0
+        }
+    };
+
+    inline FAIDifficultyProfile ApplyProfileModifier(
+        const FAIDifficultyProfile& Base,
+        const FAIPersonalityProfile& Mod,
+        double MaxTierBrakeUse,
+        double MaxTierLatUse)
+    {
+        const FPersonalityClampBounds& B = ClampBounds;
+        FAIDifficultyProfile Out = Base;
+        const double MinEdgeM = (Base.Tier == EAIDifficulty::High)
+            ? TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM
+            : TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM;
+        Out.EdgeMarginM = FMath::Clamp(Base.EdgeMarginM + Mod.EdgeMarginDeltaM, MinEdgeM, B.EdgeMaxM);
+        Out.ApexKerbAllowanceM = FMath::Clamp(Base.ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, B.ApexKerbMaxM);
+        Out.ExitKerbAllowanceM = FMath::Clamp(Base.ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, B.ExitKerbMaxM);
+        Out.ExitCurvatureWeight = FMath::Clamp(Base.ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, B.ExitCurvMin, B.ExitCurvMax);
+        Out.BrakeUse = FMath::Clamp(Base.BrakeUse * Mod.BrakeUseScale, B.BrakeUseMin, MaxTierBrakeUse);
+        Out.LateralUse = FMath::Clamp(Base.LateralUse * Mod.LateralUseScale, B.LatUseMin, MaxTierLatUse);
+        Out.ThrottleGripUse = FMath::Clamp(Base.ThrottleGripUse * Mod.ThrottleGripUseScale, B.ThrottleGripMin, B.ThrottleGripMax);
+        Out.TrailBrakeExponent = FMath::Clamp(Base.TrailBrakeExponent + Mod.TrailBrakeExponentDelta, B.TrailExpMin, B.TrailExpMax);
+        Out.TrailBrakeBlend = FMath::Clamp(Base.TrailBrakeBlend + Mod.TrailBrakeBlendDelta, B.TrailBlendMin, 1.0);
+        Out.TrailBrakeYawTrimGain = FMath::Clamp(Base.TrailBrakeYawTrimGain * Mod.TrailBrakeYawTrimScale, B.TrailYawMin, B.TrailYawMax);
+        Out.MaxBrakePedal = FMath::Clamp(Base.MaxBrakePedal * Mod.MaxBrakePedalScale, B.MaxBrakeMin, 1.0);
+        Out.BrakeAnticipationS = FMath::Clamp(Base.BrakeAnticipationS * Mod.BrakeAnticipationScale, B.BrakeAnticMinS, B.BrakeAnticMaxS);
+        Out.ThrottleRampPerS = FMath::Clamp(Base.ThrottleRampPerS * Mod.ThrottleRampScale, B.ThrRampMin, B.ThrRampMax);
+        Out.BrakeReleaseRatePerS = FMath::Clamp(Base.BrakeReleaseRatePerS * Mod.BrakeReleaseRateScale, B.BrkRelMin, B.BrkRelMax);
+        Out.SteerBandwidthHz = FMath::Clamp(Base.SteerBandwidthHz * Mod.SteerBandwidthScale, B.SteerBwMinHz, B.SteerBwMaxHz);
+        Out.LookaheadTimeS = FMath::Clamp(Base.LookaheadTimeS * Mod.LookaheadScale, B.LookaheadMinS, B.LookaheadMaxS);
+        Out.SlipReserveStartRad = FMath::Clamp(Base.SlipReserveStartRad + Mod.SlipReserveDeltaRad, B.SlipResMinRad, B.SlipResMaxRad);
+        Out.CountersteerGain = FMath::Clamp(Base.CountersteerGain * Mod.CountersteerScale, B.CountersteerMin, B.CountersteerMax);
+        return Out;
+    }
+}
+
 FAIPersonalityProfile FAIPersonalityProfile::ForPersonality(EAIPersonality Personality)
 {
-    FAIPersonalityProfile P;
-    P.Kind = Personality;
     switch (Personality)
     {
-    case EAIPersonality::ApexHunter:
-        // Aggressive / Late-Braker (Iso-Pace calibrated): attacks braking zones
-        // later and trails brake deeper into turn-in, hugging the painted white line
-        // on dry asphalt (0.00 m default kerb riding; opt-in kerb deltas reserved for
-        // future aggressive AI archetypes).
-        P.EdgeMarginDeltaM = 0.00;
-        P.ApexKerbDeltaM = 0.00;
-        P.ExitKerbDeltaM = 0.00;
-        P.ExitCurvatureWeightDelta = -0.10;
-        P.BrakeUseScale = 1.050;
-        P.LateralUseScale = 0.990;
-        P.ThrottleGripUseScale = 0.965;
-        P.TrailBrakeExponentDelta = -0.14;
-        P.TrailBrakeBlendDelta = 0.22;
-        P.TrailBrakeYawTrimScale = 1.25;
-        P.MaxBrakePedalScale = 1.03;
-        P.BrakeAnticipationScale = 0.90;
-        P.ThrottleRampScale = 1.12;
-        P.BrakeReleaseRateScale = 1.12;
-        P.SteerBandwidthScale = 1.08;
-        P.LookaheadScale = 0.95;
-        P.SlipReserveDeltaRad = 0.005;
-        P.CountersteerScale = 1.06;
-        P.FollowingGapTimeS = 0.115;
-        P.MinFollowGapM = 2.20;
-        P.OvertakeCommitThresholdMps = 0.75;
-        P.InsideDiveBias = 0.80;
-        P.DefenseAssertiveness = 0.65;
-        P.SideBySideClearanceM = 1.00;
-        break;
-
-    case EAIPersonality::PrecisionPace:
-        // Smooth / Exit-Focused (Iso-Pace calibrated): brakes measurably earlier
-        // in a straight line to settle the chassis, carries slightly higher rolling
-        // mid-corner momentum with a clean late apex and superior exit traction,
-        // keeping clean-air lap time within <=0.35 s/lap of ApexHunter.
-        P.EdgeMarginDeltaM = 0.00;
-        P.ApexKerbDeltaM = 0.00;
-        P.ExitKerbDeltaM = 0.00;
-        P.ExitCurvatureWeightDelta = 0.10;
-        P.BrakeUseScale = 0.930;
-        P.LateralUseScale = 1.024;
-        P.ThrottleGripUseScale = 1.060;
-        P.TrailBrakeExponentDelta = 0.18;
-        P.TrailBrakeBlendDelta = -0.18;
-        P.TrailBrakeYawTrimScale = 0.72;
-        P.MaxBrakePedalScale = 0.96;
-        P.BrakeAnticipationScale = 1.12;
-        P.ThrottleRampScale = 0.92;
-        P.BrakeReleaseRateScale = 0.88;
-        P.SteerBandwidthScale = 0.98;
-        P.LookaheadScale = 1.01;
-        P.SlipReserveDeltaRad = 0.0;
-        P.CountersteerScale = 0.96;
-        P.FollowingGapTimeS = 0.125;
-        P.MinFollowGapM = 2.40;
-        P.OvertakeCommitThresholdMps = 1.10;
-        P.InsideDiveBias = -0.60;
-        P.DefenseAssertiveness = 0.42;
-        P.SideBySideClearanceM = 1.25;
-        break;
-
+    case EAIPersonality::ApexHunter:    return ProfileTableDetail::PersonalityPresets[1];
+    case EAIPersonality::PrecisionPace: return ProfileTableDetail::PersonalityPresets[2];
     case EAIPersonality::Balanced:
-    default:
-        P.FollowingGapTimeS = 0.120;
-        P.MinFollowGapM = 2.30;
-        P.OvertakeCommitThresholdMps = 0.90;
-        break;
+    default:                            return ProfileTableDetail::PersonalityPresets[0];
     }
-    return P;
 }
 
 FAIPersonalityProfile FAIPersonalityProfile::ForDriverDNA(const TourAI::FDriverDNA& DNA)
 {
-    // Preserve exact Balanced / ApexHunter / PrecisionPace legacy contracts while smoothly
-    // mapping all 6 orthogonal DNA axes across all 8 FIA GT3 archetypes.
     if (DNA.Archetype == TourAI::EDriverArchetype::Balanced
         && FMath::Abs(DNA.LineStyleVU) < 1.e-4)
     {
         return ForPersonality(EAIPersonality::Balanced);
     }
 
+    const ProfileTableDetail::FDnaMappingConfig& M = ProfileTableDetail::DnaMapCfg;
     FAIPersonalityProfile P;
     P.Kind = EAIPersonality(TourAI::FDriverDNA::ToLegacyPersonality(DNA.Archetype));
 
@@ -984,41 +1314,32 @@ FAIPersonalityProfile FAIPersonalityProfile::ForDriverDNA(const TourAI::FDriverD
     const double Defend = FMath::Clamp(DNA.DefenseCommitment, 0.0, 1.0);
     const double TireMgmt = FMath::Clamp(DNA.TireManagement, 0.0, 1.0);
 
-    // Geometry modifiers (coupled with V/Base/U basis line solver).
-    P.EdgeMarginDeltaM = 0.00;
-    P.ApexKerbDeltaM = 0.00;
-    P.ExitKerbDeltaM = 0.00;
-    P.ExitCurvatureWeightDelta = Style * 0.12;
+    P.EdgeMarginDeltaM = 0.0;
+    P.ApexKerbDeltaM = 0.0;
+    P.ExitKerbDeltaM = 0.0;
+    P.ExitCurvatureWeightDelta = Style * M.ExitCurvStyleGain;
 
-    // Pure driving-style friction-circle trade-offs (zero manual iso-pace fudge tables!):
-    // Late-brakers (high BrakeAggression) brake deeper & trail harder; smooth momentum drivers
-    // brake slightly earlier and carry smooth rolling corner speed & exit traction.
-    // Clean-air lap-time parity across ANY circuit is solved analytically by Layer 1's 1D Brent solver.
-    const double BrakeDelta = Brake - 0.68; // [-0.68 .. +0.32]
-    P.BrakeUseScale = FMath::Clamp(1.0 + BrakeDelta * 0.18 + 0.015 * FMath::Max(0.0, Style), 0.915, 1.060);
-    P.LateralUseScale = FMath::Clamp(1.0 - BrakeDelta * 0.015, 0.980, 1.020);
-    P.ThrottleGripUseScale = FMath::Clamp(1.0 - BrakeDelta * 0.025, 0.960, 1.030);
-    P.TrailBrakeExponentDelta = FMath::Clamp(-BrakeDelta * 0.62, -0.18, 0.20);
-
-    // Closed-loop pedal & steering shaping.
-    P.TrailBrakeBlendDelta = FMath::Clamp(BrakeDelta * 0.85, -0.20, 0.24);
-    P.TrailBrakeYawTrimScale = FMath::Lerp(0.70, 1.28, Brake);
-    P.MaxBrakePedalScale = FMath::Lerp(0.955, 1.035, Brake);
-    P.BrakeAnticipationScale = FMath::Lerp(1.13, 0.89, Brake);
-    P.ThrottleRampScale = FMath::Lerp(0.90, 1.14, 0.6 * Bold + 0.4 * (1.0 - TireMgmt));
-    P.BrakeReleaseRateScale = FMath::Lerp(0.86, 1.14, Brake);
-    P.SteerBandwidthScale = FMath::Lerp(0.98, 1.05, 0.5 * Brake + 0.5 * Bold);
-    P.LookaheadScale = FMath::Lerp(1.01, 0.97, Brake);
-    P.SlipReserveDeltaRad = FMath::Lerp(0.0, 0.006, 1.0 - TireMgmt);
-    P.CountersteerScale = FMath::Lerp(0.95, 1.08, Bold);
-
-    // Multi-car racecraft tendencies directly driven by DNA axes.
-    P.FollowingGapTimeS = FMath::Lerp(0.132, 0.106, Bold);
-    P.MinFollowGapM = FMath::Lerp(2.50, 2.08, Bold);
-    P.OvertakeCommitThresholdMps = FMath::Lerp(1.15, 0.65, Bold);
-    P.InsideDiveBias = FMath::Clamp(0.55 * Style + 0.45 * (2.0 * Brake - 1.0), -0.90, 0.95);
-    P.DefenseAssertiveness = FMath::Clamp(Defend, 0.35, 0.98);
-    P.SideBySideClearanceM = FMath::Lerp(1.26, 0.96, Bold);
+    const double BrakeDelta = Brake - M.BrakeRefNeutral;
+    P.BrakeUseScale = FMath::Clamp(1.0 + BrakeDelta * M.BrakeUseSlope + M.BrakeUseStyleGain * FMath::Max(0.0, Style), M.BrakeUseMin, M.BrakeUseMax);
+    P.LateralUseScale = FMath::Clamp(1.0 - BrakeDelta * M.LatUseSlope, M.LatUseMin, M.LatUseMax);
+    P.ThrottleGripUseScale = FMath::Clamp(1.0 - BrakeDelta * M.ThrGripSlope, M.ThrGripMin, M.ThrGripMax);
+    P.TrailBrakeExponentDelta = FMath::Clamp(-BrakeDelta * M.TrailExpSlope, M.TrailExpMin, M.TrailExpMax);
+    P.TrailBrakeBlendDelta = FMath::Clamp(BrakeDelta * M.TrailBlendSlope, M.TrailBlendMin, M.TrailBlendMax);
+    P.TrailBrakeYawTrimScale = FMath::Lerp(M.TrailYawLo, M.TrailYawHi, Brake);
+    P.MaxBrakePedalScale = FMath::Lerp(M.MaxBrakeLo, M.MaxBrakeHi, Brake);
+    P.BrakeAnticipationScale = FMath::Lerp(M.BrakeAnticLo, M.BrakeAnticHi, Brake);
+    P.ThrottleRampScale = FMath::Lerp(M.ThrRampLo, M.ThrRampHi, M.ThrRampBoldW * Bold + M.ThrRampMgmtW * (1.0 - TireMgmt));
+    P.BrakeReleaseRateScale = FMath::Lerp(M.BrkRelLo, M.BrkRelHi, Brake);
+    P.SteerBandwidthScale = FMath::Lerp(M.SteerBwLo, M.SteerBwHi, 0.5 * Brake + 0.5 * Bold);
+    P.LookaheadScale = FMath::Lerp(M.LookLo, M.LookHi, Brake);
+    P.SlipReserveDeltaRad = FMath::Lerp(0.0, M.SlipResHi, 1.0 - TireMgmt);
+    P.CountersteerScale = FMath::Lerp(M.CounterLo, M.CounterHi, Bold);
+    P.FollowingGapTimeS = FMath::Lerp(M.FollowTimeLo, M.FollowTimeHi, Bold);
+    P.MinFollowGapM = FMath::Lerp(M.FollowGapLo, M.FollowGapHi, Bold);
+    P.OvertakeCommitThresholdMps = FMath::Lerp(M.CommitThreshLo, M.CommitThreshHi, Bold);
+    P.InsideDiveBias = FMath::Clamp(M.InsideDiveStyleW * Style + M.InsideDiveBrakeW * (2.0 * Brake - 1.0), M.InsideDiveMin, M.InsideDiveMax);
+    P.DefenseAssertiveness = FMath::Clamp(Defend, M.DefendMin, M.DefendMax);
+    P.SideBySideClearanceM = FMath::Lerp(M.SbsClearLo, M.SbsClearHi, Bold);
     return P;
 }
 
@@ -1051,194 +1372,39 @@ TourBrakePlanner::FSpeedProfileConfig FAIDifficultyProfile::ToSpeedConfig(double
 
 FAIDifficultyProfile FAIDifficultyProfile::ForDifficulty(EAIDifficulty Difficulty)
 {
-    using namespace TourBrakePlanner::RacingLineCalibration;
-    FAIDifficultyProfile P;
-    P.Tier = Difficulty;
     switch (Difficulty)
     {
-    case EAIDifficulty::Low:
-        // Conservative amateur/novice driver: stays closer to centerline, leaves ~26%
-        // friction-circle margin, minimal trail-braking, gentler pedals, slight human wander.
-        P.EdgeMarginM = LowEdgeMarginM;
-        P.MaxOffsetM = LowMaxOffsetM;
-        P.ApexKerbAllowanceM = LowApexKerbAllowanceM;
-        P.ExitKerbAllowanceM = LowExitKerbAllowanceM;
-        P.ExitCurvatureWeight = LowExitCurvatureWeight;
-        P.CorridorBlend = LowCorridorBlend;
-        P.CurvatureRateWeight = LowCurvatureRateWeight;
-        P.LateralUse = 0.72;
-        P.BrakeUse = 0.74;
-        P.DownforceUse = 0.60;
-        P.ThrottleGripUse = 0.76;
-        P.TrailBrakeExponent = 1.35;
-        P.TrailBrakeBlend = 0.15;
-        P.TrailBrakeYawTrimGain = 0.05;
-        P.MaxBrakePedal = 0.78;
-        P.BrakeAnticipationS = 0.16;
-        P.ThrottleRampPerS = 2.20;
-        P.BrakeReleaseRatePerS = 4.50;
-        P.SteerBandwidthHz = 8.50;
-        P.LookaheadTimeS = 0.52;
-        P.MinLookaheadM = 10.0;
-        P.MaxLookaheadM = 40.0;
-        P.YawDampGain = 0.18;
-        P.StanleyGainPerS = 0.30;
-        P.CountersteerGain = 0.45;
-        P.RearSlipDeadbandRad = 0.060;
-        P.FrontWashoutLimitGain = 0.30;
-        P.PeakFrontSlipRad = 0.145;
-        P.SlipReserveStartRad = 0.080;
-        P.RecoveryStartM = 0.75;
-        P.PaceJitterAmplitude = 0.025;
-        P.LineJitterAmplitudeM = 0.28;
-        break;
-
-    case EAIDifficulty::High:
-        // Pro GT3/track driver: track-adaptive TUMFTM minimum-curvature QP racing line
-        // hugging the painted white line cleanly on dry asphalt (EdgeMarginM=0.22 m,
-        // outer tire ~0.28 m inside white line, ZERO default kerb riding), coupled
-        // two-axle ggv grip utilization, full friction-ellipse trail-braking, and crisp control.
-        P.EdgeMarginM = HighEdgeMarginM;
-        P.MaxOffsetM = HighMaxOffsetM;
-        P.ApexKerbAllowanceM = HighApexKerbAllowanceM;
-        P.ExitKerbAllowanceM = HighExitKerbAllowanceM;
-        P.ExitCurvatureWeight = HighExitCurvatureWeight;
-        P.CorridorBlend = HighCorridorBlend;
-        P.CurvatureRateWeight = HighCurvatureRateWeight;
-        P.LateralUse = 0.920;
-        P.BrakeUse = 0.935;
-        P.DownforceUse = 0.96;
-        P.ThrottleGripUse = 0.96;
-        P.TrailBrakeExponent = 0.50;
-        P.TrailBrakeBlend = 1.00;
-        P.TrailBrakeYawTrimGain = 0.42;
-        P.MaxBrakePedal = 1.00;
-        P.BrakeAnticipationS = 0.11;
-        P.ThrottleRampPerS = 9.50;
-        P.BrakeReleaseRatePerS = 11.50;
-        P.SteerBandwidthHz = 22.00;
-        P.LookaheadTimeS = 0.36;
-        P.MinLookaheadM = 8.0;
-        P.MaxLookaheadM = 30.0;
-        P.YawDampGain = 0.24;
-        P.StanleyGainPerS = 1.15;
-        P.CountersteerGain = 1.05;
-        P.RearSlipDeadbandRad = 0.042;
-        P.FrontWashoutLimitGain = 1.00;
-        P.PeakFrontSlipRad = 0.128;
-        P.SlipReserveStartRad = 0.136;
-        P.RecoveryStartM = 1.50;
-        P.PaceJitterAmplitude = 0.0;
-        P.LineJitterAmplitudeM = 0.0;
-        break;
-
+    case EAIDifficulty::Low:  return ProfileTableDetail::DifficultyPresets[0];
+    case EAIDifficulty::High: return ProfileTableDetail::DifficultyPresets[2];
     case EAIDifficulty::Medium:
-    default:
-        // Experienced club/sim racer: track-adaptive TUMFTM out-in-out line hugging dry asphalt
-        // (EdgeMarginM=0.70 m, ZERO default kerb riding), crisp 86.5% lateral / 90% brake utilization.
-        P.EdgeMarginM = MediumEdgeMarginM;
-        P.MaxOffsetM = MediumMaxOffsetM;
-        P.ApexKerbAllowanceM = MediumApexKerbAllowanceM;
-        P.ExitKerbAllowanceM = MediumExitKerbAllowanceM;
-        P.ExitCurvatureWeight = MediumExitCurvatureWeight;
-        P.CorridorBlend = MediumCorridorBlend;
-        P.CurvatureRateWeight = MediumCurvatureRateWeight;
-        P.LateralUse = 0.865;
-        P.BrakeUse = 0.92;
-        P.DownforceUse = 0.90;
-        P.ThrottleGripUse = 0.91;
-        P.TrailBrakeExponent = 0.72;
-        P.TrailBrakeBlend = 0.80;
-        P.TrailBrakeYawTrimGain = 0.22;
-        P.MaxBrakePedal = 0.92;
-        P.BrakeAnticipationS = 0.125;
-        P.ThrottleRampPerS = 5.00;
-        P.BrakeReleaseRatePerS = 7.50;
-        P.SteerBandwidthHz = 15.00;
-        P.LookaheadTimeS = 0.42;
-        P.MinLookaheadM = 8.5;
-        P.MaxLookaheadM = 34.0;
-        P.YawDampGain = 0.22;
-        P.StanleyGainPerS = 0.75;
-        P.CountersteerGain = 0.72;
-        P.RearSlipDeadbandRad = 0.050;
-        P.FrontWashoutLimitGain = 0.75;
-        P.PeakFrontSlipRad = 0.128;
-        P.SlipReserveStartRad = 0.102;
-        P.RecoveryStartM = 0.90;
-        P.PaceJitterAmplitude = 0.004;
-        P.LineJitterAmplitudeM = 0.03;
-        break;
+    default:                  return ProfileTableDetail::DifficultyPresets[1];
     }
-    return P;
 }
 
 FAIDifficultyProfile FAIDifficultyProfile::ApplyPersonality(EAIPersonality Personality) const
 {
     if (Personality == EAIPersonality::Balanced) return *this;
-    const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForPersonality(Personality);
-    FAIDifficultyProfile Out = *this;
-    const double MinEdgeM = (Tier == EAIDifficulty::High)
-        ? TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM
-        : TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM;
-    Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, MinEdgeM, 3.00);
-    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.75);
-    Out.ExitKerbAllowanceM = FMath::Clamp(ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, 0.55);
-    Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.10, 0.85);
-    constexpr double MaxTierBrakeUse = 0.980;
-    Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, MaxTierBrakeUse);
-    const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.944 : 0.960;
-    Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, MaxTierLatUse);
-    Out.ThrottleGripUse = FMath::Clamp(ThrottleGripUse * Mod.ThrottleGripUseScale, 0.70, 0.990);
-    Out.TrailBrakeExponent = FMath::Clamp(TrailBrakeExponent + Mod.TrailBrakeExponentDelta, 0.45, 1.50);
-    Out.TrailBrakeBlend = FMath::Clamp(TrailBrakeBlend + Mod.TrailBrakeBlendDelta, 0.10, 1.00);
-    Out.TrailBrakeYawTrimGain = FMath::Clamp(TrailBrakeYawTrimGain * Mod.TrailBrakeYawTrimScale, 0.04, 0.55);
-    Out.MaxBrakePedal = FMath::Clamp(MaxBrakePedal * Mod.MaxBrakePedalScale, 0.72, 1.00);
-    Out.BrakeAnticipationS = FMath::Clamp(BrakeAnticipationS * Mod.BrakeAnticipationScale, 0.065, 0.22);
-    Out.ThrottleRampPerS = FMath::Clamp(ThrottleRampPerS * Mod.ThrottleRampScale, 1.40, 11.5);
-    Out.BrakeReleaseRatePerS = FMath::Clamp(BrakeReleaseRatePerS * Mod.BrakeReleaseRateScale, 3.00, 13.5);
-    Out.SteerBandwidthHz = FMath::Clamp(SteerBandwidthHz * Mod.SteerBandwidthScale, 6.0, 26.0);
-    Out.LookaheadTimeS = FMath::Clamp(LookaheadTimeS * Mod.LookaheadScale, 0.30, 0.65);
-    Out.SlipReserveStartRad = FMath::Clamp(SlipReserveStartRad + Mod.SlipReserveDeltaRad, 0.065, 0.145);
-    Out.CountersteerGain = FMath::Clamp(CountersteerGain * Mod.CountersteerScale, 0.40, 1.25);
-    return Out;
+    const auto& B = ProfileTableDetail::ClampBounds;
+    return ProfileTableDetail::ApplyProfileModifier(
+        *this,
+        FAIPersonalityProfile::ForPersonality(Personality),
+        B.NonHighBrakeMax,
+        (Tier == EAIDifficulty::High) ? B.HighPersonalityLatMax : B.NonHighPersonalityLatMax);
 }
 
 FAIDifficultyProfile FAIDifficultyProfile::ApplyDriverDNA(const TourAI::FDriverDNA& DNA) const
 {
-    // Pure neutral Balanced DNA preserves solo High/Medium/Low bit-for-bit!
     if (DNA.Archetype == TourAI::EDriverArchetype::Balanced
         && FMath::Abs(DNA.LineStyleVU) < 1.e-4)
     {
         return *this;
     }
-
-    const FAIPersonalityProfile Mod = FAIPersonalityProfile::ForDriverDNA(DNA);
-    FAIDifficultyProfile Out = *this;
-    const double MinEdgeM = (Tier == EAIDifficulty::High)
-        ? TourBrakePlanner::RacingLineCalibration::HighEdgeMarginM
-        : TourBrakePlanner::RacingLineCalibration::MediumEdgeMarginM;
-    Out.EdgeMarginM = FMath::Clamp(EdgeMarginM + Mod.EdgeMarginDeltaM, MinEdgeM, 3.00);
-    Out.ApexKerbAllowanceM = FMath::Clamp(ApexKerbAllowanceM + Mod.ApexKerbDeltaM, 0.0, 0.75);
-    Out.ExitKerbAllowanceM = FMath::Clamp(ExitKerbAllowanceM + Mod.ExitKerbDeltaM, 0.0, 0.55);
-    Out.ExitCurvatureWeight = FMath::Clamp(ExitCurvatureWeight + Mod.ExitCurvatureWeightDelta, 0.10, 0.85);
-    const double MaxTierBrakeUse = (Tier == EAIDifficulty::High) ? 0.950 : 0.980;
-    Out.BrakeUse = FMath::Clamp(BrakeUse * Mod.BrakeUseScale, 0.62, MaxTierBrakeUse);
-    const double MaxTierLatUse = (Tier == EAIDifficulty::High) ? 0.950 : 0.955;
-    Out.LateralUse = FMath::Clamp(LateralUse * Mod.LateralUseScale, 0.68, MaxTierLatUse);
-    Out.ThrottleGripUse = FMath::Clamp(ThrottleGripUse * Mod.ThrottleGripUseScale, 0.70, 0.990);
-    Out.TrailBrakeExponent = FMath::Clamp(TrailBrakeExponent + Mod.TrailBrakeExponentDelta, 0.45, 1.50);
-    Out.TrailBrakeBlend = FMath::Clamp(TrailBrakeBlend + Mod.TrailBrakeBlendDelta, 0.10, 1.00);
-    Out.TrailBrakeYawTrimGain = FMath::Clamp(TrailBrakeYawTrimGain * Mod.TrailBrakeYawTrimScale, 0.04, 0.55);
-    Out.MaxBrakePedal = FMath::Clamp(MaxBrakePedal * Mod.MaxBrakePedalScale, 0.72, 1.00);
-    Out.BrakeAnticipationS = FMath::Clamp(BrakeAnticipationS * Mod.BrakeAnticipationScale, 0.065, 0.22);
-    Out.ThrottleRampPerS = FMath::Clamp(ThrottleRampPerS * Mod.ThrottleRampScale, 1.40, 11.5);
-    Out.BrakeReleaseRatePerS = FMath::Clamp(BrakeReleaseRatePerS * Mod.BrakeReleaseRateScale, 3.00, 13.5);
-    Out.SteerBandwidthHz = FMath::Clamp(SteerBandwidthHz * Mod.SteerBandwidthScale, 6.0, 26.0);
-    Out.LookaheadTimeS = FMath::Clamp(LookaheadTimeS * Mod.LookaheadScale, 0.30, 0.65);
-    Out.SlipReserveStartRad = FMath::Clamp(SlipReserveStartRad + Mod.SlipReserveDeltaRad, 0.065, 0.145);
-    Out.CountersteerGain = FMath::Clamp(CountersteerGain * Mod.CountersteerScale, 0.40, 1.25);
-    return Out;
+    const auto& B = ProfileTableDetail::ClampBounds;
+    return ProfileTableDetail::ApplyProfileModifier(
+        *this,
+        FAIPersonalityProfile::ForDriverDNA(DNA),
+        (Tier == EAIDifficulty::High) ? B.HighDnaBrakeMax : B.NonHighBrakeMax,
+        (Tier == EAIDifficulty::High) ? B.HighDnaLatMax : B.NonHighDnaLatMax);
 }
 
 void FVehicleEnvelope::UseUltra(double GripScale)
@@ -2003,19 +2169,19 @@ double FRacingDriver::ComputeDirtyAirCornerSpeedScale(
 {
     using namespace DirtyAirCornerBudgetCal;
     const double ClampedDraft = FMath::Clamp(LiveDraft, 0.0, 1.0);
-    if (ClampedDraft <= 1.e-4 || SpeedMps <= SpeedOnsetMps || AbsCurvInvM <= CurvOnsetInvM)
+    if (ClampedDraft <= 1.e-4 || SpeedMps <= SpeedOnsetMps || AbsCurvInvM <= Cfg.CurvOnsetInvM)
     {
         return 1.0;
     }
-    const double CurvW = TourAI::SmoothStepRange(CurvOnsetInvM, CurvFullInvM, AbsCurvInvM);
-    const double SpeedW = TourAI::SmoothStepRange(SpeedOnsetMps, SpeedFullMps, SpeedMps);
+    const double CurvW = TourAI::SmoothStepRange(Cfg.CurvOnsetInvM, Cfg.CurvFullInvM, AbsCurvInvM);
+    const double SpeedW = TourAI::SmoothStepRange(SpeedOnsetMps, Cfg.SpeedFullMps, SpeedMps);
     const double ValleyCompG = (VerticalCurvInvM > 0.0)
-        ? FMath::Clamp((SpeedMps * SpeedMps * VerticalCurvInvM) / GravityMps2, 0.0, 1.0)
+        ? FMath::Clamp((SpeedMps * SpeedMps * VerticalCurvInvM) / Cfg.GravityMps2, 0.0, 1.0)
         : 0.0;
-    const double ValleyScale = 1.0 / (1.0 + ValleyCompressionCreditScale * ValleyCompG);
+    const double ValleyScale = 1.0 / (1.0 + Cfg.ValleyCompressionCreditScale * ValleyCompG);
     const double AeroCornerW = CurvW * SpeedW * ValleyScale;
     const double LatLoss = FrontAeroCornerGain * TourAI::Gt3DraftFrontDownforceLoss * ClampedDraft * AeroCornerW;
-    return FMath::Sqrt(FMath::Max(MinBudgetScale * MinBudgetScale, 1.0 - LatLoss));
+    return FMath::Sqrt(FMath::Max(Cfg.MinBudgetScale * Cfg.MinBudgetScale, 1.0 - LatLoss));
 }
 
 double FRacingDriver::SampleSignedCurvatureAhead(int32 NearEdge, double AheadMeters) const

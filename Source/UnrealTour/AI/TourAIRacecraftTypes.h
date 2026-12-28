@@ -11,6 +11,80 @@ namespace TourAI
 {
     struct FTacticalCircuitGraph;
 
+    // Shared physical & sentinel constants consolidated once across the AI stack (Item 355 RFC cleanup).
+    struct FSharedPhysConst
+    {
+        double DefaultTrackHalfWidthM;
+        double LargeDistM;
+        double LargeTimeS;
+        double HugeCost;
+        double MinSafeSpeedMps;
+        double MinCornerSpeedMps;
+        double MaxRoadSpeedMps;
+        double DefaultRefSpeedMps;
+        double DefaultCarHalfWidthM;
+        double DefaultCarHalfLenM;
+        double DefaultRearOverhangM;
+        double SafeLatBoundFloorM;
+        double DefaultSafeHalfWidthM;
+        double DefaultBlendRateMps;
+        double CurvStraightInvM;
+        double CurvGentleInvM;
+        double CurvCornerInvM;
+        double CurvMidCornerInvM;
+        double CurvTightInvM;
+        double CurvHairpinInvM;
+        double HardBrakeAccelMps2;
+        double PeakBrakeClampMps2;
+        double MaxAccelClampMps2;
+        double Quarter;
+        double ThreeQuarter;
+        double AmbientTreadTempC;
+        double DefaultLatAccelMps2;
+        double DegToRad;
+        double SmallEpsilon;
+        double MildRatio;
+        double ModerateRatio;
+        double CurvMildInvM;
+        double QuinticMaxCurvInvM;
+    };
+
+    inline constexpr FSharedPhysConst PhysConst = {
+        .DefaultTrackHalfWidthM = 7.2,
+        .LargeDistM             = 999.0,
+        .LargeTimeS             = 99.0,
+        .HugeCost               = 1.e9,
+        .MinSafeSpeedMps        = 5.0,
+        .MinCornerSpeedMps      = 8.0,
+        .MaxRoadSpeedMps        = 120.0,
+        .DefaultRefSpeedMps     = 50.0,
+        .DefaultCarHalfWidthM   = 1.0,
+        .DefaultCarHalfLenM     = 2.3,
+        .DefaultRearOverhangM   = 2.1,
+        .SafeLatBoundFloorM     = 1.5,
+        .DefaultSafeHalfWidthM  = 4.5,
+        .DefaultBlendRateMps    = 1.8,
+        .CurvStraightInvM       = 0.0022,
+        .CurvGentleInvM         = 0.0035,
+        .CurvCornerInvM         = 0.0045,
+        .CurvMidCornerInvM      = 0.0055,
+        .CurvTightInvM          = 0.0120,
+        .CurvHairpinInvM        = 0.0150,
+        .HardBrakeAccelMps2     = -1.2,
+        .PeakBrakeClampMps2     = -16.0,
+        .MaxAccelClampMps2      = 10.0,
+        .Quarter                = 0.25,
+        .ThreeQuarter           = 0.75,
+        .AmbientTreadTempC      = 85.0,
+        .DefaultLatAccelMps2    = 16.0,
+        .DegToRad               = UE_DOUBLE_PI / 180.0,
+        .SmallEpsilon           = 0.05,
+        .MildRatio              = 0.35,
+        .ModerateRatio          = 0.40,
+        .CurvMildInvM           = 0.0028,
+        .QuinticMaxCurvInvM     = 0.020
+    };
+
     // Fixed capacities guaranteeing 0 heap allocations per tick for 8-16 car grids.
     inline constexpr int32 MaxTrackedNeighbors = 12;
     inline constexpr int32 PredHorizonSteps = 14;         // 14 * 0.25 s = 3.50 s horizon
@@ -18,7 +92,6 @@ namespace TourAI
     inline constexpr int32 NumCorridorSlices = 8;         // {0.0, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0} s
     inline constexpr int32 MaxCorridorIntervals = 4;
     inline constexpr int32 MaxDisplacedArcSamples = 31;   // 31-sample fixed stack array (0 heap alloc, adaptive lookahead stride)
-    inline constexpr double DisplacedArcStepM = 6.0;      // Nominal 6.0 m step at 180 m floor horizon
     inline constexpr double AdaptiveBrakeLookaheadScale = 1.35;
     inline constexpr double AdaptiveBrakeLookaheadMinM = 180.0;
     inline constexpr double AdaptiveBrakeLookaheadMaxM = 380.0;
@@ -95,39 +168,63 @@ namespace TourAI
     };
 
     // Named SI physical constants for P1-02 Blue Flag Lapping & P1-03 Qualifying Etiquette.
+    struct FBlueFlagConfig
+    {
+        double LappedProgressRatio;
+        double ApproachTriggerDistM;
+        double QualiApproachTriggerM;
+        double ClearAheadDistM;
+        double YieldOffLineMinM;
+        double YieldOffLineNominalM;
+        double YieldSpeedScale;
+        double YieldBlendRateMps;
+        double NonApexCurvLimitInvM;
+    };
+
     namespace BlueFlagCal
     {
-        inline constexpr double LappedProgressRatio     = 0.85; // dimensionless: DeltaTotalProgressM >= 0.85 * TrackLenM
-        inline constexpr double ApproachTriggerDistM    = 45.0; // m (~1.2 s behind lapped car)
-        inline constexpr double QualiApproachTriggerM   = 60.0; // m: flying-lap rival approaching out-lap/slow-lap AI
-        inline constexpr double ClearAheadDistM         = 8.0;  // m: smoothly resume once leader clears +8 m
-        inline constexpr double YieldOffLineMinM        = 2.5;  // m: minimum off-line courtesy shift on straights
-        inline constexpr double YieldOffLineMaxM        = 3.5;  // m: maximum off-line courtesy shift on straights
-        inline constexpr double YieldOffLineNominalM    = 3.0;  // m: target off-line courtesy shift
-        inline constexpr double YieldSpeedScale         = 0.92; // dimensionless: gentle -8% courtesy speed lift
-        inline constexpr double YieldBlendRateMps       = 2.20; // m/s: smooth lateral courtesy yield rate
-        inline constexpr double NonApexCurvLimitInvM    = 0.012;// 1/m: non-apex curvature threshold for full shift
+        inline constexpr FBlueFlagConfig Cfg = {
+            .LappedProgressRatio   = 0.85,
+            .ApproachTriggerDistM  = 45.0,
+            .QualiApproachTriggerM = 60.0,
+            .ClearAheadDistM       = 8.0,
+            .YieldOffLineMinM      = 2.5,
+            .YieldOffLineNominalM  = 3.0,
+            .YieldSpeedScale       = 0.92,
+            .YieldBlendRateMps     = 2.20,
+            .NonApexCurvLimitInvM  = 0.012
+        };
         inline constexpr double QualiStaggerReleaseS    = 4.0;  // s: P1-03 Qualifying 1-AI staggered release delay
         inline constexpr double QualiStaggerGapM        = 120.0;// m: P1-03 Qualifying 1-AI release clearance threshold
     }
 
     // Named SI physical constants for P1-07 Wet Hydroplaning Attenuation (exact match to UltraDrive.cpp:411).
+    struct FHydroplaningConfig
+    {
+        double WetThreshold;
+        double StartSpeedMps;
+        double FullSpeedMps;
+        double MaxGripLoss;
+    };
+
     namespace HydroplaningCal
     {
-        inline constexpr double WetThreshold    = 0.35; // dimensionless standing-water onset
-        inline constexpr double StartSpeedMps   = 22.0; // m/s (~79 km/h) hydroplaning onset
-        inline constexpr double FullSpeedMps    = 75.0; // m/s (~270 km/h) full standing-water loss
-        inline constexpr double MaxGripLoss     = 0.22; // dimensionless: max 22% additional grip loss
+        inline constexpr FHydroplaningConfig Cfg = {
+            .WetThreshold  = 0.35,
+            .StartSpeedMps = 22.0,
+            .FullSpeedMps  = 75.0,
+            .MaxGripLoss   = 0.22
+        };
 
         inline double ComputeGripScale(double SpeedMps, double WetFrac)
         {
             const double ClampedWet = FMath::Clamp(WetFrac, 0.0, 1.0);
             const double AbsV = FMath::Abs(SpeedMps);
-            if (ClampedWet <= WetThreshold || AbsV <= StartSpeedMps)
+            if (ClampedWet <= Cfg.WetThreshold || AbsV <= Cfg.StartSpeedMps)
                 return 1.0;
-            const double Hydro = FMath::SmoothStep(StartSpeedMps, FullSpeedMps, AbsV)
-                * FMath::Clamp((ClampedWet - WetThreshold) / (1.0 - WetThreshold), 0.0, 1.0);
-            return 1.0 - MaxGripLoss * Hydro;
+            const double Hydro = FMath::SmoothStep(Cfg.StartSpeedMps, Cfg.FullSpeedMps, AbsV)
+                * FMath::Clamp((ClampedWet - Cfg.WetThreshold) / (1.0 - Cfg.WetThreshold), 0.0, 1.0);
+            return 1.0 - Cfg.MaxGripLoss * Hydro;
         }
     }
 
@@ -264,16 +361,16 @@ namespace TourAI
     // Read-only Step 13 TourTireMF62 3-zone thermal & wear snapshot (zero physics mutations).
     struct FAITireThermalSnapshot
     {
-        double FrontMeanTreadC = 85.0;
-        double RearMeanTreadC = 85.0;
-        double FrontMaxFlashC = 85.0;   // Peak of FL/FR Inner/Mid/Outer flash skin (C)
-        double RearMaxFlashC = 85.0;    // Peak of RL/RR Inner/Mid/Outer flash skin (C)
-        double FrontGripScale = 1.0;    // Min(FL, FR) EffectiveGripScale * WearGripScale
-        double RearGripScale = 1.0;     // Min(RL, RR) EffectiveGripScale * WearGripScale
+        double FrontMeanTreadC = PhysConst.AmbientTreadTempC;
+        double RearMeanTreadC = PhysConst.AmbientTreadTempC;
+        double FrontMaxFlashC = PhysConst.AmbientTreadTempC;
+        double RearMaxFlashC = PhysConst.AmbientTreadTempC;
+        double FrontGripScale = 1.0;
+        double RearGripScale = 1.0;
         double FrontPressureKPa = 186.0;
         double RearPressureKPa = 186.0;
-        double FrontWear = 0.0;         // Mean FL/FR tire wear [0 fresh .. 1 worn]
-        double RearWear = 0.0;          // Mean RL/RR tire wear [0 fresh .. 1 worn]
+        double FrontWear = 0.0;
+        double RearWear = 0.0;
         bool bValid = false;
     };
 
@@ -311,12 +408,12 @@ namespace TourAI
     // Evaluated FIA GT3 slipstream & dirty-air wake sample for Ego.
     struct FAerodynamicWakeSample
     {
-        double DraftFactor = 0.0;           // Normalized [0..1], strictly 0.0 beyond 70.0 m
-        double FrontDownforceScale = 1.0;   // 1.0 - 0.19 * DraftFactor
-        double RearDownforceScale = 1.0;    // 1.0 - 0.09 * DraftFactor
-        double TotalDownforceScale = 1.0;   // Net total downforce scale (~1.0 - 0.129 * DraftFactor)
+        double DraftFactor = 0.0;
+        double FrontDownforceScale = 1.0;
+        double RearDownforceScale = 1.0;
+        double TotalDownforceScale = 1.0;
         int32 LeadCarIndex = INDEX_NONE;
-        double LeadGapM = 999.0;
+        double LeadGapM = PhysConst.LargeDistM;
         double WakeHalfWidthM = 0.0;
     };
 
@@ -361,12 +458,12 @@ namespace TourAI
     struct FYellowFlagObstacle
     {
         int32 CarIndex = INDEX_NONE;
-        double DsM = 0.0;              // Longitudinal center distance ahead (0 < DsM <= 240 m)
-        double BumperGapM = 999.0;     // Bumper-to-bumper distance ahead (m)
-        double LateralM = 0.0;         // Track-centerline lateral position (m)
+        double DsM = 0.0;
+        double BumperGapM = PhysConst.LargeDistM;
+        double LateralM = 0.0;
         double HalfWidthM = 1.0;
         double SpeedMps = 0.0;
-        double RefSpeedMps = 50.0;
+        double RefSpeedMps = PhysConst.DefaultRefSpeedMps;
         bool bRecovering = false;
     };
 
@@ -457,20 +554,20 @@ namespace TourAI
         int32 CarIndex = INDEX_NONE;
         ESpatialSector Sector = ESpatialSector::FrontCenter;
         double InitialDsM = 0.0;
-        double InitialBumperGapM = 999.0;
+        double InitialBumperGapM = PhysConst.LargeDistM;
         double InitialDsArcM = 0.0;
-        double InitialBumperGapArcM = 999.0;
-        double InitialDnM = 0.0;            // Other.LateralM - Ego.LateralM
+        double InitialBumperGapArcM = PhysConst.LargeDistM;
+        double InitialDnM = 0.0;
         double SpeedMps = 0.0;
         double AccelMps2 = 0.0;
         double FilteredAccelMps2 = 0.0;
         double LateralVelMps = 0.0;
         double HalfWidthM = 1.0;
-        double HalfLengthM = 2.3;
+        double HalfLengthM = PhysConst.DefaultCarHalfLenM;
         double FrontOverhangM = 0.0;
         double RearOverhangM = 0.0;
-        double MinTtcS = 99.0;
-        double MinLatClearanceM = 99.0;
+        double MinTtcS = PhysConst.LargeTimeS;
+        double MinLatClearanceM = PhysConst.LargeTimeS;
         double MaxOverlapProb = 0.0;
         bool bLongitudinalOverlapNow = false;
         bool bPredictedOverlap = false;
@@ -497,8 +594,8 @@ namespace TourAI
     {
         double TimeS = 0.0;
         double StationM = 0.0;
-        double TrackLeftBoundM = -4.5;
-        double TrackRightBoundM = 4.5;
+        double TrackLeftBoundM = -PhysConst.DefaultSafeHalfWidthM;
+        double TrackRightBoundM = PhysConst.DefaultSafeHalfWidthM;
         int32 NumIntervals = 0;
         TStaticArray<FCorridorInterval, MaxCorridorIntervals> Intervals;
     };
@@ -521,13 +618,12 @@ namespace TourAI
         int32 ClosestRearLeftIdx = INDEX_NONE;
         int32 ClosestRearRightIdx = INDEX_NONE;
 
-        double NearestGapM = 999.0;
-        double MinOverallTtcS = 99.0;
-        double EgoSafeLeftBoundM = -4.5;
-        double EgoSafeRightBoundM = 4.5;
+        double NearestGapM = PhysConst.LargeDistM;
+        double MinOverallTtcS = PhysConst.LargeTimeS;
+        double EgoSafeLeftBoundM = -PhysConst.DefaultSafeHalfWidthM;
+        double EgoSafeRightBoundM = PhysConst.DefaultSafeHalfWidthM;
         bool bHas3WideThreat = false;
 
-        // P0-05: 240 m Yellow-Flag Stationary/Slow Obstacle Scan Channel (zero heap).
         int32 NumYellowFlagObstacles = 0;
         TStaticArray<FYellowFlagObstacle, MaxYellowFlagObstacles> YellowFlagObstacles;
         bool bYellowFlagAhead = false;
@@ -544,10 +640,10 @@ namespace TourAI
             ClosestBehindIdx = INDEX_NONE;
             ClosestRearLeftIdx = INDEX_NONE;
             ClosestRearRightIdx = INDEX_NONE;
-            NearestGapM = 999.0;
-            MinOverallTtcS = 99.0;
-            EgoSafeLeftBoundM = -4.5;
-            EgoSafeRightBoundM = 4.5;
+            NearestGapM = PhysConst.LargeDistM;
+            MinOverallTtcS = PhysConst.LargeTimeS;
+            EgoSafeLeftBoundM = -PhysConst.DefaultSafeHalfWidthM;
+            EgoSafeRightBoundM = PhysConst.DefaultSafeHalfWidthM;
             bHas3WideThreat = false;
             NumYellowFlagObstacles = 0;
             bYellowFlagAhead = false;
@@ -561,10 +657,10 @@ namespace TourAI
     // Candidate lane safety evaluation output over the 3.5 s predictive horizon.
     struct FCandidateLaneSafety
     {
-        double MinTtcS = 99.0;
-        double MinLatClearanceM = 99.0;
+        double MinTtcS = PhysConst.LargeTimeS;
+        double MinLatClearanceM = PhysConst.LargeTimeS;
         double MaxOverlapProb = 0.0;
-        double WorstCorridorMarginM = 99.0;
+        double WorstCorridorMarginM = PhysConst.LargeTimeS;
         int32 BlockingCarIndex = INDEX_NONE;
         bool bCorridorOpen = true;
         bool bBrakingZoneOverlapSafe = true;
@@ -642,23 +738,23 @@ namespace TourAI
     struct FHorizonCornerRef
     {
         int32 CornerId = INDEX_NONE;
-        double DistToBrakeM = 999.0;
-        double DistToEntryM = 999.0;
-        double DistToApexM = 999.0;
-        double DistToExitM = 999.0;
+        double DistToBrakeM = PhysConst.LargeDistM;
+        double DistToEntryM = PhysConst.LargeDistM;
+        double DistToApexM = PhysConst.LargeDistM;
+        double DistToExitM = PhysConst.LargeDistM;
         int32 TurnSign = 0;
         double OvertakeScore = 0.0;
         double ExitLeverageScore = 0.0;
         double OutsideHandoverScore = 0.0;
         double BrakingEnergyJPerKg = 0.0;
         double PeakAeroLatG = 0.0;
-        double MinApexSpeedMps = 50.0;
+        double MinApexSpeedMps = PhysConst.DefaultRefSpeedMps;
         double MinRoadWidthM = 14.0;
         double MinUsableWidthM = 10.0;
         double PrecedingStraightM = 0.0;
         double FollowingStraightM = 0.0;
         int32 NextCornerSign = 0;
-        double GapToNextCornerM = 999.0;
+        double GapToNextCornerM = PhysConst.LargeDistM;
         bool bIsLinkedComplex = false;
         bool bIsHighSpeedAeroSweeper = false;
         bool bIsHairpinOrChicane = false;
@@ -679,6 +775,10 @@ namespace TourAI
         double SideBySideExtraClearanceM = 0.0;
         double DefenseAssertivenessScale = 1.0;
         double DirtyAirEscapeOffsetM = 0.0; // Non-zero [0.7..1.4 m] lateral clean-air offset in fast aero corners
+        // AI 4.3 Wave 3: High-exit-leverage proactive V-line setup (one corner ahead of long straights,
+        // derived strictly from FTacticalCircuitGraph ExitLeverageScore — zero track hardcoding!).
+        double ProactiveVLineOffsetM = 0.0;       // Signed [0.50..0.90 m] wide-entry offset escaping wake before late apex
+        double ProactiveVLineExitStraightM = 0.0; // Following straight length (m) motivating exit setup
 
         // Tactical reads on lead car & upcoming geometry.
         int32 InsideSign = 0;               // +1 right, -1 left for primary upcoming corner c0
@@ -687,6 +787,7 @@ namespace TourAI
         bool bLeadDefendingInside = false;
         bool bLeadInsideOpen = false;
         bool bPreferExitSetupOverDive = false;
+        bool bProactiveVLineSetupActive = false;
         bool bOppositeSignLinkedHandover = false; // c0 -> c1 opposite sign (< 120 m) favoring OutsideSweep
         bool bHighSpeedSweeperAhead = false;
         bool bTightHairpinAhead = false;
@@ -736,8 +837,8 @@ namespace TourAI
         double GapErrorM = 0.0;
         double FollowAccelCmdMps2 = 0.0;
         double FollowLaneWeight = 0.0;
-        double InlineTtcS = 99.0;
-        double InlineBumperGapM = 999.0;
+        double InlineTtcS = PhysConst.LargeTimeS;
+        double InlineBumperGapM = PhysConst.LargeDistM;
         int32 PrimaryOpponentIndex = INDEX_NONE;
         double UtilityScore = 0.0;
         double DefendShiftAppliedM = 0.0;
@@ -765,7 +866,7 @@ namespace TourAI
         uint16 LatticeValidMask = 0;
         double NominalLineLatM = 0.0;
         // AI 4.3 Wave 1 (P0-05): 240 m yellow-flag stationary/slow obstacle bypass & kinematic stop state.
-        double YellowFlagStopGapM = 999.0;
+        double YellowFlagStopGapM = PhysConst.LargeDistM;
         double YellowFlagObstacleSpeedMps = 0.0;
         bool bYellowFlagBlocked = false;
         bool bYellowFlagBypassing = false;

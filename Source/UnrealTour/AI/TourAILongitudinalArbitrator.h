@@ -21,43 +21,124 @@ namespace TourAI
     // - P0-05 240 m yellow-flag kinematic stop constraint d_stop = v^2/(2*a_brk_eff) + 0.25*v + 6 m
     // - Single universal thermal/power-to-weight stability envelope (ZERO Car.bGT3 branches!)
     // Pure C++, zero heap allocations, deterministic.
+    // Consolidated physical configuration for unified 4-constraint longitudinal arbitrator & cooldown cruise
+    // (Item 355 RFC cleanup: deletes dead BrakeLookaheadStepM/Steps & consolidates empirical scalars).
+    struct FLongitudinalConfig
+    {
+        // Universal thermal-grip & power-to-weight yaw-guard stability
+        double RearFlashOnsetC;
+        double SevereFlashOnsetC;
+        double HotRearGoalSlopePerC;
+        double SevereFlashGoalSlopePerC;
+        double HotRearGoalMinScale;
+        double HotRearThrottleSlopePerC;
+        double HotRearThrottleMinScale;
+        double HotRearSlipOnsetRad;
+        double HotRearSlipFullRad;
+        double YawGuardThrottleFloorBase;
+        double YawGuardRefPowerToWeight;
+        double YawGuardThrottleFloorMin;
+        // Braking lookahead & off-line slew
+        double BrakeMarginScale;
+        double CommittedWakeExemptDraft;
+        double OffLineDropSlewMps2;
+        double OffLineRiseNominalMps2;
+        double OffLineRiseTwoWideExitMps2;
+        // P0-05 yellow-flag kinematic stop
+        double YellowFlagReactionTimeS;
+        double YellowFlagStopPadM;
+        double YellowFlagEmergencyPadM;
+        // P1-04 CooldownCruise
+        double CooldownComfortDecelMps2;
+        double CooldownEmergencyBrakeCap;
+        double CooldownNormalBrakeCap;
+        double CooldownMaxThrottle;
+        double CooldownLookaheadHorizonM;
+        double CooldownLookaheadStepM;
+        double CooldownCornerSafetyScale;
+        // Pedal, jerk & friction-circle shaping
+        double SpeedFeedbackGainPerS;
+        double ForceDeadbandN;
+        double LateBrakeMaxShiftM;
+        double LateBrakeMaxScale;
+        double TowBoostDraftGainMps;
+        double TowBoostAttackFloorMps;
+        double FollowSlewMinMps2;
+        double FollowSlewMaxMps2;
+        double FollowReleaseSlewMps2;
+        double HardBufSpeedSlopeS;
+        double HardBufMinM;
+        double HardBufMaxNormM;
+        double HardBufMaxHighSpeedM;
+        double SlipGainCool;
+        double SlipGainHot;
+        double PedalUnderGoalGain;
+        double PedalUnderGoalMaxBoost;
+        double BrakeAttackEmergencyPerS;
+        double BrakeAttackStraightPerS;
+        double BrakeAttackCornerHighPerS;
+        double BrakeAttackRipplePerS;
+        double ThrottleOffDecayPerS;
+        double ThrottleReleaseRatePerS;
+    };
+
     namespace LongitudinalCal
     {
-        // [Physical] Universal thermal-grip & high-speed power-to-weight stability constants (no Car.bGT3).
-        inline constexpr double RearFlashOnsetC            = 132.0; // deg C: above clean solo peaks (108-120 C)
-        inline constexpr double SevereFlashOnsetC          = 142.0; // deg C: progressive linked-corner flash margin
-        inline constexpr double HotRearGoalSlopePerC       = 0.0018;// 1/deg C
-        inline constexpr double SevereFlashGoalSlopePerC   = 0.0042;// 1/deg C
-        inline constexpr double HotRearGoalMinScale        = 0.80;  // dimensionless
-        inline constexpr double HotRearThrottleSlopePerC   = 0.022; // 1/deg C
-        inline constexpr double HotRearThrottleMinScale    = 0.35;  // dimensionless
-        inline constexpr double HotRearSlipOnsetRad        = 0.075; // rad
-        inline constexpr double HotRearSlipFullRad         = 0.095; // rad
-        // [Physical] Universal power-to-weight yaw-guard throttle floor (replaces !Car.bGT3 PowerNorm*).
-        inline constexpr double YawGuardThrottleFloorBase  = 0.62;  // dimensionless: stabilizing floor at RefPowerToWeight
-        inline constexpr double YawGuardRefPowerToWeight   = 310.0; // W/kg: reference race GT power-to-weight
-        inline constexpr double YawGuardThrottleFloorMin   = 0.28;  // dimensionless: high-power AWD/hypercar floor
-        // [Physical] Unified braking lookahead parameters (replaces SlipstreamBrakeCal 8-point LUT).
-        inline constexpr double BrakeLookaheadStepM        = 18.0;  // m: continuous forward horizon step (18..180 m)
-        inline constexpr int32  BrakeLookaheadSteps        = 10;    // 10 * 18 m = 180 m horizon
-        inline constexpr double BrakeMarginScale           = 0.88;  // dimensionless: single usable brake margin
-        inline constexpr double CommittedWakeExemptDraft   = 0.35;  // dimensionless: out-of-wake attacker exemption
-        // [Physical] Off-line cap slew rates (m/s^2).
-        inline constexpr double OffLineDropSlewMps2        = 38.0;  // m/s^2
-        inline constexpr double OffLineRiseNominalMps2     = 18.0;  // m/s^2
-        inline constexpr double OffLineRiseTwoWideExitMps2 = 32.0;  // m/s^2
-        // [Physical] P0-05 yellow-flag kinematic stop margin.
-        inline constexpr double YellowFlagReactionTimeS    = 0.25;  // s
-        inline constexpr double YellowFlagStopPadM         = 6.0;   // m
-        inline constexpr double YellowFlagEmergencyPadM    = 14.0;  // m
-        // [Physical] P1-04 Unified Post-Finish CooldownCruise parameters (replaces BenchmarkTargetKph!).
-        inline constexpr double CooldownComfortDecelMps2   = 2.45;  // m/s^2 (<= 0.25 g smooth straight cruise decel)
-        inline constexpr double CooldownEmergencyBrakeCap  = 0.55;  // dimensionless: lifted 0.18 -> 0.55 for 270+ kph T1 safety
-        inline constexpr double CooldownNormalBrakeCap     = 0.24;  // dimensionless: smooth <= 0.25 g normal cruise brake
-        inline constexpr double CooldownMaxThrottle        = 0.28;  // dimensionless: gentle cruise throttle
-        inline constexpr double CooldownLookaheadHorizonM  = 210.0; // m: T1 braking lookahead from 270+ kph finish crossing
-        inline constexpr double CooldownLookaheadStepM     = 15.0;  // m: forward sample spacing along SharedHighBrakePlan
-        inline constexpr double CooldownCornerSafetyScale  = 0.88;  // dimensionless: conservative cornering margin on cooldown lap
+        // Publicly audited usable brake margin (referenced by TourAI4ControlTests).
+        inline constexpr double BrakeMarginScale = 0.88;
+
+        inline constexpr FLongitudinalConfig Cfg = {
+            .RearFlashOnsetC            = 132.0,
+            .SevereFlashOnsetC          = 142.0,
+            .HotRearGoalSlopePerC       = 0.0018,
+            .SevereFlashGoalSlopePerC   = 0.0042,
+            .HotRearGoalMinScale        = 0.80,
+            .HotRearThrottleSlopePerC   = 0.022,
+            .HotRearThrottleMinScale    = 0.35,
+            .HotRearSlipOnsetRad        = 0.075,
+            .HotRearSlipFullRad         = 0.095,
+            .YawGuardThrottleFloorBase  = 0.62,
+            .YawGuardRefPowerToWeight   = 310.0,
+            .YawGuardThrottleFloorMin   = 0.28,
+            .BrakeMarginScale           = BrakeMarginScale,
+            .CommittedWakeExemptDraft   = 0.35,
+            .OffLineDropSlewMps2        = 38.0,
+            .OffLineRiseNominalMps2     = 18.0,
+            .OffLineRiseTwoWideExitMps2 = 32.0,
+            .YellowFlagReactionTimeS    = 0.25,
+            .YellowFlagStopPadM         = 6.0,
+            .YellowFlagEmergencyPadM    = 14.0,
+            .CooldownComfortDecelMps2   = 2.45,
+            .CooldownEmergencyBrakeCap  = 0.55,
+            .CooldownNormalBrakeCap     = 0.24,
+            .CooldownMaxThrottle        = 0.28,
+            .CooldownLookaheadHorizonM  = 210.0,
+            .CooldownLookaheadStepM     = 15.0,
+            .CooldownCornerSafetyScale  = 0.88,
+            .SpeedFeedbackGainPerS      = 2.2,
+            .ForceDeadbandN             = 35.0,
+            .LateBrakeMaxShiftM         = 5.5,
+            .LateBrakeMaxScale          = 1.048,
+            .TowBoostDraftGainMps       = 3.6,
+            .TowBoostAttackFloorMps     = 2.4,
+            .FollowSlewMinMps2          = 14.0,
+            .FollowSlewMaxMps2          = 42.0,
+            .FollowReleaseSlewMps2      = 18.0,
+            .HardBufSpeedSlopeS         = 0.052,
+            .HardBufMinM                = 1.85,
+            .HardBufMaxNormM            = 2.95,
+            .HardBufMaxHighSpeedM       = 3.85,
+            .SlipGainCool               = 6.5,
+            .SlipGainHot                = 10.5,
+            .PedalUnderGoalGain         = 0.18,
+            .PedalUnderGoalMaxBoost     = 0.35,
+            .BrakeAttackEmergencyPerS   = 26.0,
+            .BrakeAttackStraightPerS    = 20.0,
+            .BrakeAttackCornerHighPerS  = 15.0,
+            .BrakeAttackRipplePerS      = 1.8,
+            .ThrottleOffDecayPerS       = 28.0,
+            .ThrottleReleaseRatePerS    = 22.0
+        };
     }
 
     // P1-04: Unified Post-Finish CooldownCruise input/output (shared by Spectate Car 0, Player auto-cruise, & AI 1..7).

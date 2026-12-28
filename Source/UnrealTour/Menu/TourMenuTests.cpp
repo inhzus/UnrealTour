@@ -567,6 +567,8 @@ bool FTourMenuConfigTest::RunTest(const FString&)
     TestEqual(TEXT("Default track"), Shipped.Track, FString(TEXT("silverstone-2024-gp")));
     TestEqual(TEXT("Default variation"), Shipped.Variation, FString(TEXT("gp-2024")));
     TestEqual(TEXT("Default map view"), Shipped.MapView, FString(TEXT("orbit")));
+    TestEqual(TEXT("Default time of day"), Shipped.TimeOfDay, FString(TEXT("auto")));
+    TestEqual(TEXT("Default weather"), Shipped.Weather, FString(TEXT("clear")));
 
     const FConfigValues Missing = ReadConfigFile(Dir / TEXT("does-not-exist.ini"));
     TestFalse(TEXT("Missing file yields empty config"), Missing.AnySelection());
@@ -2176,6 +2178,296 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         }
     }
 
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuAtmosphereTest, "UnrealTour.Menu.Atmosphere",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuAtmosphereTest::RunTest(const FString&)
+{
+    using namespace TourMenu;
+    using namespace TourAtmosphere;
+    using namespace TourMenuSafeFrame;
+
+    const FString Dir = MenuTestDir() / TEXT("Atmosphere");
+    const FString UserPath = Dir / TEXT("MainMenu.ini");
+    IFileManager::Get().DeleteDirectory(*Dir, false, true);
+
+    const ETourLanguage SavedLang = TourLoc::GetLanguage();
+
+    // 1. Exhaustive 24-hour local clock mapping + out-of-range fallback + CI determinism guard.
+    for (int32 Hour = 0; Hour <= 23; ++Hour)
+    {
+        const ETourResolvedTimeOfDay Expected = (Hour >= 5 && Hour <= 10)
+            ? ETourResolvedTimeOfDay::Morning
+            : (Hour >= 11 && Hour <= 15)
+                ? ETourResolvedTimeOfDay::Noon
+                : ETourResolvedTimeOfDay::Dusk;
+        TestEqual(*FString::Printf(TEXT("Local hour %d maps deterministically"), Hour),
+            ResolveLocalHourToTimeOfDay(Hour), Expected);
+    }
+    TestEqual(TEXT("Out-of-range hour -1 falls back to Noon"), ResolveLocalHourToTimeOfDay(-1), ETourResolvedTimeOfDay::Noon);
+    TestEqual(TEXT("Out-of-range hour 24 falls back to Noon"), ResolveLocalHourToTimeOfDay(24), ETourResolvedTimeOfDay::Noon);
+
+    {
+        const FTourResolvedAtmosphere DetAuto = ResolveAtmosphere(
+            { ETourTimeOfDaySetting::Auto, ETourWeather::Clear }, /*LocalHour24=*/3, /*bDeterministicAuto=*/true);
+        TestTrue(TEXT("Deterministic Auto guard forces Noon even at 03:00"),
+            DetAuto.TimeOfDay == ETourResolvedTimeOfDay::Noon && DetAuto.bDeterministicFallback && DetAuto.bResolvedFromAuto);
+
+        const FTourResolvedAtmosphere MockAuto = ResolveAtmosphereNow(
+            { ETourTimeOfDaySetting::Auto, ETourWeather::Cloudy },
+            TEXT("-RenderOffscreen -unattended -TourMenuShot=shot.png -TourMockLocalHour=8"));
+        TestTrue(TEXT("-TourMockLocalHour=8 overrides deterministic Auto fallback to Morning"),
+            MockAuto.TimeOfDay == ETourResolvedTimeOfDay::Morning && MockAuto.Weather == ETourWeather::Cloudy &&
+            MockAuto.bResolvedFromAuto && !MockAuto.bDeterministicFallback && MockAuto.LocalHourUsed == 8);
+
+        const FTourResolvedAtmosphere ManualDusk = ResolveAtmosphereNow(
+            { ETourTimeOfDaySetting::Dusk, ETourWeather::Overcast },
+            TEXT("-RenderOffscreen -unattended -TourSmoke"));
+        TestTrue(TEXT("Explicit Manual Dusk + Overcast bypasses Auto fallback"),
+            ManualDusk.TimeOfDay == ETourResolvedTimeOfDay::Dusk && ManualDusk.Weather == ETourWeather::Overcast &&
+            !ManualDusk.bResolvedFromAuto && !ManualDusk.bDeterministicFallback);
+    }
+
+    // 2. MainMenu.ini round-trip persistence across all 4x3 = 12 combinations.
+    const FConfigValues ShippedDefaults = ReadConfigFile(DefaultMenuConfigPath());
+    TestEqual(TEXT("Shipped DefaultMenu.ini TimeOfDay=auto"), ShippedDefaults.TimeOfDay, FString(TEXT("auto")));
+    TestEqual(TEXT("Shipped DefaultMenu.ini Weather=clear"), ShippedDefaults.Weather, FString(TEXT("clear")));
+
+    for (int32 T = 0; T < int32(ETourTimeOfDaySetting::Count); ++T)
+    {
+        for (int32 W = 0; W < int32(ETourWeather::Count); ++W)
+        {
+            FMenuState Saved;
+            SetTimeOfDay(Saved, ETourTimeOfDaySetting(T), TEXT("-TourMockLocalHour=8"));
+            SetWeather(Saved, ETourWeather(W));
+            TestTrue(TEXT("WriteUserConfig succeeds for atmosphere combo"), WriteUserConfig(UserPath, Saved, TEXT("")));
+            const FConfigValues Reloaded = ReadConfigFile(UserPath);
+            TestEqual(TEXT("Reloaded TimeOfDay id matches"), Reloaded.TimeOfDay, FString(TourAtmosphere::TimeOfDaySettingId(ETourTimeOfDaySetting(T))));
+            TestEqual(TEXT("Reloaded Weather id matches"), Reloaded.Weather, FString(TourAtmosphere::WeatherId(ETourWeather(W))));
+
+            FMenuState Restored;
+            ResolveConfig(Restored, ShippedDefaults, Reloaded, FConfigValues(), nullptr, TEXT("-TourMockLocalHour=8"));
+            TestEqual(TEXT("Restored TimeOfDaySetting matches"), Restored.TimeOfDaySetting, ETourTimeOfDaySetting(T));
+            TestEqual(TEXT("Restored Weather matches"), Restored.Weather, ETourWeather(W));
+        }
+    }
+
+    // 3. Legacy INI fallback: v2 & v1 files omitting TimeOfDay/Weather safely default to auto/clear.
+    {
+        FConfigValues LegacyV2;
+        LegacyV2.ConfigVersion = TEXT("2");
+        LegacyV2.Vehicle = TEXT("huracan-gt3");
+        LegacyV2.Track = TEXT("spa-francorchamps-gp");
+        FMenuState ResolvedV2;
+        ResolveConfig(ResolvedV2, ShippedDefaults, LegacyV2, FConfigValues(), nullptr, TEXT("-TourMockLocalHour=8"));
+        TestEqual(TEXT("Legacy v2 INI without TimeOfDay defaults to Auto"), ResolvedV2.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
+        TestEqual(TEXT("Legacy v2 INI without Weather defaults to Clear"), ResolvedV2.Weather, ETourWeather::Clear);
+        TestEqual(TEXT("Legacy v2 INI with -TourMockLocalHour=8 resolves Auto to Morning"), ResolvedV2.ResolvedAutoTimeOfDay, ETourResolvedTimeOfDay::Morning);
+
+        FConfigValues LegacyV1;
+        LegacyV1.ConfigVersion = TEXT("1");
+        LegacyV1.RaceMode = TEXT("solo");
+        FMenuState ResolvedV1;
+        ResolveConfig(ResolvedV1, ShippedDefaults, LegacyV1, FConfigValues(), nullptr, TEXT("-TourMockLocalHour=19"));
+        TestEqual(TEXT("Legacy v1 INI without TimeOfDay defaults to Auto"), ResolvedV1.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
+        TestEqual(TEXT("Legacy v1 INI without Weather defaults to Clear"), ResolvedV1.Weather, ETourWeather::Clear);
+        TestEqual(TEXT("Legacy v1 INI with -TourMockLocalHour=19 resolves Auto to Dusk"), ResolvedV1.ResolvedAutoTimeOfDay, ETourResolvedTimeOfDay::Dusk);
+    }
+
+    // 4. Precedence: Default < User < CLI + -TourMockLocalHour=8 -> Auto · Morning.
+    {
+        FConfigValues UserLayer;
+        UserLayer.ConfigVersion = TEXT("2");
+        UserLayer.TimeOfDay = TEXT("dusk");
+        UserLayer.Weather = TEXT("cloudy");
+
+        // User beats Default when CLI is empty.
+        FMenuState UserWins;
+        ResolveConfig(UserWins, ShippedDefaults, UserLayer, FConfigValues());
+        TestEqual(TEXT("User TimeOfDay overrides Default"), UserWins.TimeOfDaySetting, ETourTimeOfDaySetting::Dusk);
+        TestEqual(TEXT("User Weather overrides Default"), UserWins.Weather, ETourWeather::Cloudy);
+
+        // CLI beats User.
+        const FConfigValues CliLayer = CliConfigFrom(TEXT("-TourTimeOfDay=morning -TourWeather=overcast"));
+        FMenuState CliWins;
+        ResolveConfig(CliWins, ShippedDefaults, UserLayer, CliLayer);
+        TestEqual(TEXT("CLI TimeOfDay overrides User"), CliWins.TimeOfDaySetting, ETourTimeOfDaySetting::Morning);
+        TestEqual(TEXT("CLI Weather overrides User"), CliWins.Weather, ETourWeather::Overcast);
+
+        // CLI -TourTimeOfDay=auto -TourMockLocalHour=8 overrides User dusk -> Auto · Morning.
+        const TCHAR* MockAutoCmd = TEXT("-TourTimeOfDay=auto -TourWeather=clear -TourMockLocalHour=8");
+        const FConfigValues CliMockAuto = CliConfigFrom(MockAutoCmd);
+        FMenuState MockAutoState;
+        ResolveConfig(MockAutoState, ShippedDefaults, UserLayer, CliMockAuto, nullptr, MockAutoCmd);
+        TestEqual(TEXT("CLI auto overrides User dusk"), MockAutoState.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
+        TestEqual(TEXT("CLI -TourMockLocalHour=8 resolves Auto to Morning"), MockAutoState.ResolvedAutoTimeOfDay, ETourResolvedTimeOfDay::Morning);
+        TestEqual(TEXT("EffectiveResolvedTimeOfDay returns Morning"), EffectiveResolvedTimeOfDay(MockAutoState), ETourResolvedTimeOfDay::Morning);
+
+        // Invalid CLI values are safely ignored without clobbering valid User config.
+        const FConfigValues BadCli = CliConfigFrom(TEXT("-TourTimeOfDay=midnight -TourWeather=blizzard"));
+        FMenuState SafeFromBadCli;
+        ResolveConfig(SafeFromBadCli, ShippedDefaults, UserLayer, BadCli);
+        TestEqual(TEXT("Invalid CLI TimeOfDay preserves User value"), SafeFromBadCli.TimeOfDaySetting, ETourTimeOfDaySetting::Dusk);
+        TestEqual(TEXT("Invalid CLI Weather preserves User value"), SafeFromBadCli.Weather, ETourWeather::Cloudy);
+    }
+
+    // 5. Bilingual EN & zh-CN labels: all 12 display states + metadata non-empty, exact UTF-16, zero garble.
+    auto CheckCleanString = [this](const TCHAR* Name, const FString& S)
+    {
+        TestFalse(*FString::Printf(TEXT("%s non-empty"), Name), S.IsEmpty());
+        TestFalse(*FString::Printf(TEXT("%s contains no replacement '?' garble"), Name), S.Contains(TEXT("?")));
+        TestFalse(*FString::Printf(TEXT("%s contains no U+FFFD replacement char"), Name), S.Contains(TEXT("\uFFFD")));
+    };
+
+    TourLoc::SetLanguage(ETourLanguage::English);
+    TestEqual(TEXT("EN TimeOfDay row label"), TimeOfDayRowLabel(), FString(TEXT("Time of Day")));
+    TestEqual(TEXT("EN Weather row label"), WeatherRowLabel(), FString(TEXT("Weather")));
+    TestEqual(TEXT("EN TimeOfDay compact prefix"), TimeOfDayCompactPrefix(), FString(TEXT("TIME")));
+    TestEqual(TEXT("EN Weather compact prefix"), WeatherCompactPrefix(), FString(TEXT("WX")));
+    TestEqual(TEXT("EN Auto static label"), TimeOfDayStaticLabel(ETourTimeOfDaySetting::Auto), FString(TEXT("Auto (Local)")));
+    TestEqual(TEXT("EN Auto · Morning"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Auto, ETourResolvedTimeOfDay::Morning), FString(TEXT("Auto \u00B7 Morning")));
+    TestEqual(TEXT("EN Auto · Noon"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Auto, ETourResolvedTimeOfDay::Noon), FString(TEXT("Auto \u00B7 Noon")));
+    TestEqual(TEXT("EN Auto · Dusk"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Auto, ETourResolvedTimeOfDay::Dusk), FString(TEXT("Auto \u00B7 Dusk")));
+    TestEqual(TEXT("EN Morning"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Morning, ETourResolvedTimeOfDay::Noon), FString(TEXT("Morning")));
+    TestEqual(TEXT("EN Noon"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Noon, ETourResolvedTimeOfDay::Morning), FString(TEXT("Noon")));
+    TestEqual(TEXT("EN Dusk"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Dusk, ETourResolvedTimeOfDay::Morning), FString(TEXT("Dusk")));
+    TestEqual(TEXT("EN Clear"), WeatherLabel(ETourWeather::Clear), FString(TEXT("Clear")));
+    TestEqual(TEXT("EN Cloudy"), WeatherLabel(ETourWeather::Cloudy), FString(TEXT("Cloudy")));
+    TestEqual(TEXT("EN Overcast"), WeatherLabel(ETourWeather::Overcast), FString(TEXT("Overcast")));
+    TestEqual(TEXT("EN FocusLabel(TimeOfDay)"), FocusLabel(EFocus::TimeOfDay), FString(TEXT("Time of Day")));
+    TestEqual(TEXT("EN FocusLabel(Weather)"), FocusLabel(EFocus::Weather), FString(TEXT("Weather")));
+
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+    TestEqual(TEXT("ZH TimeOfDay row label"), TimeOfDayRowLabel(), FString(TEXT("\u65F6\u6BB5")));
+    TestEqual(TEXT("ZH Weather row label"), WeatherRowLabel(), FString(TEXT("\u5929\u6C14")));
+    TestEqual(TEXT("ZH TimeOfDay compact prefix"), TimeOfDayCompactPrefix(), FString(TEXT("\u65F6\u6BB5")));
+    TestEqual(TEXT("ZH Weather compact prefix"), WeatherCompactPrefix(), FString(TEXT("\u5929\u6C14")));
+    TestEqual(TEXT("ZH Auto static label"), TimeOfDayStaticLabel(ETourTimeOfDaySetting::Auto), FString(TEXT("\u81EA\u52A8 (\u672C\u5730\u65F6\u95F4)")));
+    TestEqual(TEXT("ZH Auto · Morning"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Auto, ETourResolvedTimeOfDay::Morning), FString(TEXT("\u81EA\u52A8 \u00B7 \u65E9\u6668")));
+    TestEqual(TEXT("ZH Auto · Noon"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Auto, ETourResolvedTimeOfDay::Noon), FString(TEXT("\u81EA\u52A8 \u00B7 \u4E2D\u5348")));
+    TestEqual(TEXT("ZH Auto · Dusk"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Auto, ETourResolvedTimeOfDay::Dusk), FString(TEXT("\u81EA\u52A8 \u00B7 \u9EC4\u660F")));
+    TestEqual(TEXT("ZH Morning"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Morning, ETourResolvedTimeOfDay::Noon), FString(TEXT("\u65E9\u6668")));
+    TestEqual(TEXT("ZH Noon"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Noon, ETourResolvedTimeOfDay::Morning), FString(TEXT("\u4E2D\u5348")));
+    TestEqual(TEXT("ZH Dusk"), TimeOfDayDisplayLabel(ETourTimeOfDaySetting::Dusk, ETourResolvedTimeOfDay::Morning), FString(TEXT("\u9EC4\u660F")));
+    TestEqual(TEXT("ZH Clear"), WeatherLabel(ETourWeather::Clear), FString(TEXT("\u6674\u5929")));
+    TestEqual(TEXT("ZH Cloudy"), WeatherLabel(ETourWeather::Cloudy), FString(TEXT("\u591A\u4E91")));
+    TestEqual(TEXT("ZH Overcast"), WeatherLabel(ETourWeather::Overcast), FString(TEXT("\u9634\u5929")));
+    TestEqual(TEXT("ZH FocusLabel(TimeOfDay)"), FocusLabel(EFocus::TimeOfDay), FString(TEXT("\u65F6\u6BB5")));
+    TestEqual(TEXT("ZH FocusLabel(Weather)"), FocusLabel(EFocus::Weather), FString(TEXT("\u5929\u6C14")));
+
+    for (const ETourLanguage Lang : { ETourLanguage::English, ETourLanguage::SimplifiedChinese })
+    {
+        TourLoc::SetLanguage(Lang);
+        for (int32 T = 0; T < int32(ETourTimeOfDaySetting::Count); ++T)
+        {
+            for (int32 W = 0; W < int32(ETourWeather::Count); ++W)
+            {
+                FMenuState S;
+                S.TimeOfDaySetting = ETourTimeOfDaySetting(T);
+                S.ResolvedAutoTimeOfDay = ETourResolvedTimeOfDay::Morning;
+                S.Weather = ETourWeather(W);
+                CheckCleanString(TEXT("TimeOfDayDisplayLabel"), TimeOfDayDisplayLabel(S));
+                CheckCleanString(TEXT("WeatherLabel"), WeatherLabel(S.Weather));
+                CheckCleanString(TEXT("AtmosphereSummaryTag"), AtmosphereSummaryTag(S));
+            }
+        }
+    }
+    TourLoc::SetLanguage(SavedLang);
+
+    // 6. State focus cycling via AdjustFocus / ActivateFocus (wrap-around forward & backward).
+    {
+        FMenuState State;
+        SetFocus(State, EFocus::TimeOfDay);
+        TestEqual(TEXT("Default TimeOfDaySetting is Auto"), State.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
+        TestTrue(TEXT("AdjustFocus +1 cycles Auto -> Morning"), AdjustFocus(State, 1) && State.TimeOfDaySetting == ETourTimeOfDaySetting::Morning);
+        TestTrue(TEXT("AdjustFocus +1 cycles Morning -> Noon"), AdjustFocus(State, 1) && State.TimeOfDaySetting == ETourTimeOfDaySetting::Noon);
+        TestTrue(TEXT("AdjustFocus +1 cycles Noon -> Dusk"), AdjustFocus(State, 1) && State.TimeOfDaySetting == ETourTimeOfDaySetting::Dusk);
+        TestEqual(TEXT("ActivateFocus cycles Dusk -> Auto"), ActivateFocus(State), EMenuCommand::Changed);
+        TestEqual(TEXT("Wrapped back to Auto"), State.TimeOfDaySetting, ETourTimeOfDaySetting::Auto);
+        TestTrue(TEXT("AdjustFocus -1 wraps Auto -> Dusk"), AdjustFocus(State, -1) && State.TimeOfDaySetting == ETourTimeOfDaySetting::Dusk);
+
+        SetFocus(State, EFocus::Weather);
+        TestEqual(TEXT("Default Weather is Clear"), State.Weather, ETourWeather::Clear);
+        TestTrue(TEXT("AdjustFocus +1 cycles Clear -> Cloudy"), AdjustFocus(State, 1) && State.Weather == ETourWeather::Cloudy);
+        TestTrue(TEXT("AdjustFocus +1 cycles Cloudy -> Overcast"), AdjustFocus(State, 1) && State.Weather == ETourWeather::Overcast);
+        TestEqual(TEXT("ActivateFocus wraps Overcast -> Clear"), ActivateFocus(State), EMenuCommand::Changed);
+        TestEqual(TEXT("Wrapped back to Clear"), State.Weather, ETourWeather::Clear);
+        TestTrue(TEXT("AdjustFocus -1 wraps Clear -> Overcast"), AdjustFocus(State, -1) && State.Weather == ETourWeather::Overcast);
+    }
+
+    // 7. Scheme A2 HOME 6-row + Summary + CTA zero-overlap geometry & Toast horizontal isolation.
+    {
+        auto RectsOverlap = [](const FRect& A, const FRect& B) -> bool
+        {
+            return A.X < B.Right() && A.Right() > B.X && A.Y < B.Bottom() && A.Bottom() > B.Y;
+        };
+        auto RectInside = [](const FRect& Inner, const FRect& Outer) -> bool
+        {
+            return Inner.X >= Outer.X - 0.01f && Inner.Y >= Outer.Y - 0.01f &&
+                   Inner.Right() <= Outer.Right() + 0.01f && Inner.Bottom() <= Outer.Bottom() + 0.01f;
+        };
+
+        const FRect HomeColumn{ HomeColX, 102.f, HomeColW, 718.f }; // X=1158..1555, Y=102..820
+        const FRect HomeBlocks[] = {
+            HomeCircuitPreview,
+            HomeRaceModeBar,
+            HomeRowLaps,
+            HomeRowAICount,
+            HomeRowDifficulty,
+            HomeRowAILineup,
+            HomeRowTimeOfDay,
+            HomeRowWeather,
+            HomeSummaryLine,
+            HomeStartCta
+        };
+        for (int32 I = 0; I < UE_ARRAY_COUNT(HomeBlocks); ++I)
+        {
+            TestTrue(*FString::Printf(TEXT("HOME block[%d] inside [1158..1555, 102..820]"), I),
+                RectInside(HomeBlocks[I], HomeColumn));
+            if (I > 0)
+            {
+                TestTrue(*FString::Printf(TEXT("HOME block[%d] strictly at or below block[%d]"), I, I - 1),
+                    HomeBlocks[I].Y >= HomeBlocks[I - 1].Bottom());
+                TestFalse(*FString::Printf(TEXT("HOME block[%d] does not overlap block[%d]"), I, I - 1),
+                    RectsOverlap(HomeBlocks[I], HomeBlocks[I - 1]));
+            }
+        }
+        TestTrue(TEXT("AiTriggerChip matches HomeRowAILineup 1:1"),
+            AiTriggerChip.X == HomeRowAILineup.X && AiTriggerChip.Y == HomeRowAILineup.Y &&
+            AiTriggerChip.W == HomeRowAILineup.W && AiTriggerChip.H == HomeRowAILineup.H);
+        const FRect StatusToast{ 540.f, 690.f, 520.f, 34.f };
+        TestTrue(TEXT("Status Toast horizontally isolated from HOME right column (>= 98 px)"),
+            HomeColX - StatusToast.Right() >= 98.f);
+
+        // 8. Scheme A2 CIRCUIT BottomSessionDock steppers: 100% inside BottomSessionDock,
+        //    zero overlap with camera bar / confirm CTA / Guide drawer, and Pillar 1 Overview safe region intact.
+        TestTrue(TEXT("CircuitTimeOfDayStepper 100% inside BottomSessionDock"),
+            RectInside(CircuitTimeOfDayStepper, BottomSessionDock));
+        TestTrue(TEXT("CircuitWeatherStepper 100% inside BottomSessionDock"),
+            RectInside(CircuitWeatherStepper, BottomSessionDock));
+        TestFalse(TEXT("Circuit TimeOfDay & Weather steppers do not overlap"),
+            RectsOverlap(CircuitTimeOfDayStepper, CircuitWeatherStepper));
+        TestTrue(TEXT("Circuit TimeOfDay & Weather steppers have 10 px gap"),
+            FMath::IsNearlyEqual(CircuitWeatherStepper.X - CircuitTimeOfDayStepper.Right(), 10.f, 0.1f));
+        TestFalse(TEXT("Circuit steppers do not overlap BottomConfirmCta"),
+            RectsOverlap(CircuitTimeOfDayStepper, BottomConfirmCta) || RectsOverlap(CircuitWeatherStepper, BottomConfirmCta));
+        TestFalse(TEXT("Circuit steppers do not overlap RightCameraCard"),
+            RectsOverlap(CircuitTimeOfDayStepper, RightCameraCard) || RectsOverlap(CircuitWeatherStepper, RightCameraCard));
+        TestFalse(TEXT("Circuit Guide drawer does not overlap bottom atmosphere steppers"),
+            RectsOverlap(CircuitGuideDrawer, CircuitTimeOfDayStepper) || RectsOverlap(CircuitGuideDrawer, CircuitWeatherStepper));
+        TestTrue(TEXT("Circuit Guide drawer leaves crisp 10 px gap above bottom dock steppers"),
+            FMath::IsNearlyEqual(CircuitTimeOfDayStepper.Y - CircuitGuideDrawer.Bottom(), 10.f, 0.1f));
+
+        // Pillar 1 Top-Down safe region strictly intact (Y < 732 - 16 = 716 remains 100% open across right side).
+        TestTrue(TEXT("Pillar 1 Overview safe region open above bottom dock (X=1350, Y=700)"),
+            IsPointInCircuitOverviewSafeRegion(1350.f, 700.f, 16.f));
+        TestFalse(TEXT("BottomSessionDock atmosphere row stays excluded from Overview safe region (X=1350, Y=748)"),
+            IsPointInCircuitOverviewSafeRegion(1350.f, 748.f, 16.f));
+    }
+
+    IFileManager::Get().DeleteDirectory(*Dir, false, true);
     return !HasAnyErrors();
 }
 

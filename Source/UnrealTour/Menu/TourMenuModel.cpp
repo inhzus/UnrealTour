@@ -370,6 +370,95 @@ namespace TourMenu
         return false;
     }
 
+    FString TimeOfDayRowLabel()
+    {
+        return TourLoc::Pick(TEXT("Time of Day"), TEXT("\u65F6\u6BB5"));
+    }
+
+    FString WeatherRowLabel()
+    {
+        return TourLoc::Pick(TEXT("Weather"), TEXT("\u5929\u6C14"));
+    }
+
+    FString TimeOfDayCompactPrefix()
+    {
+        return TourLoc::Pick(TEXT("TIME"), TEXT("\u65F6\u6BB5"));
+    }
+
+    FString WeatherCompactPrefix()
+    {
+        return TourLoc::Pick(TEXT("WX"), TEXT("\u5929\u6C14"));
+    }
+
+    FString ResolvedTimeOfDayLabel(ETourResolvedTimeOfDay Tod)
+    {
+        switch (Tod)
+        {
+            case ETourResolvedTimeOfDay::Morning: return TourLoc::Pick(TEXT("Morning"), TEXT("\u65E9\u6668"));
+            case ETourResolvedTimeOfDay::Dusk:    return TourLoc::Pick(TEXT("Dusk"),    TEXT("\u9EC4\u660F"));
+            case ETourResolvedTimeOfDay::Noon:
+            default:                              return TourLoc::Pick(TEXT("Noon"),    TEXT("\u4E2D\u5348"));
+        }
+    }
+
+    FString TimeOfDayStaticLabel(ETourTimeOfDaySetting Setting)
+    {
+        switch (Setting)
+        {
+            case ETourTimeOfDaySetting::Morning: return ResolvedTimeOfDayLabel(ETourResolvedTimeOfDay::Morning);
+            case ETourTimeOfDaySetting::Noon:    return ResolvedTimeOfDayLabel(ETourResolvedTimeOfDay::Noon);
+            case ETourTimeOfDaySetting::Dusk:    return ResolvedTimeOfDayLabel(ETourResolvedTimeOfDay::Dusk);
+            case ETourTimeOfDaySetting::Auto:
+            default:                             return TourLoc::Pick(TEXT("Auto (Local)"), TEXT("\u81EA\u52A8 (\u672C\u5730\u65F6\u95F4)"));
+        }
+    }
+
+    FString TimeOfDayDisplayLabel(ETourTimeOfDaySetting Setting, ETourResolvedTimeOfDay ResolvedAuto)
+    {
+        if (Setting == ETourTimeOfDaySetting::Auto)
+        {
+            return TourLoc::IsChinese()
+                ? FString::Printf(TEXT("\u81EA\u52A8 \u00B7 %s"), *ResolvedTimeOfDayLabel(ResolvedAuto))
+                : FString::Printf(TEXT("Auto \u00B7 %s"), *ResolvedTimeOfDayLabel(ResolvedAuto));
+        }
+        return TimeOfDayStaticLabel(Setting);
+    }
+
+    FString TimeOfDayDisplayLabel(const FMenuState& State)
+    {
+        return TimeOfDayDisplayLabel(State.TimeOfDaySetting, State.ResolvedAutoTimeOfDay);
+    }
+
+    FString WeatherLabel(ETourWeather Weather)
+    {
+        switch (Weather)
+        {
+            case ETourWeather::Cloudy:   return TourLoc::Pick(TEXT("Cloudy"),   TEXT("\u591A\u4E91"));
+            case ETourWeather::Overcast: return TourLoc::Pick(TEXT("Overcast"), TEXT("\u9634\u5929"));
+            case ETourWeather::Clear:
+            default:                     return TourLoc::Pick(TEXT("Clear"),    TEXT("\u6674\u5929"));
+        }
+    }
+
+    ETourResolvedTimeOfDay EffectiveResolvedTimeOfDay(const FMenuState& State)
+    {
+        switch (State.TimeOfDaySetting)
+        {
+            case ETourTimeOfDaySetting::Morning: return ETourResolvedTimeOfDay::Morning;
+            case ETourTimeOfDaySetting::Noon:    return ETourResolvedTimeOfDay::Noon;
+            case ETourTimeOfDaySetting::Dusk:    return ETourResolvedTimeOfDay::Dusk;
+            case ETourTimeOfDaySetting::Auto:
+            default:                             return State.ResolvedAutoTimeOfDay;
+        }
+    }
+
+    FString AtmosphereSummaryTag(const FMenuState& State)
+    {
+        return FString::Printf(TEXT("%s \u00B7 %s"),
+            *ResolvedTimeOfDayLabel(EffectiveResolvedTimeOfDay(State)),
+            *WeatherLabel(State.Weather));
+    }
+
     FString FocusLabel(EFocus Focus)
     {
         switch (Focus)
@@ -384,6 +473,8 @@ namespace TourMenu
             case EFocus::AICount: return TourLoc::Pick(TEXT("Opponents"), TEXT("AI \u8F66\u624B"));
             case EFocus::AILineup: return TourLoc::Pick(TEXT("AI Cars"), TEXT("AI \u9635\u5BB9"));
             case EFocus::Difficulty: return TourLoc::Pick(TEXT("Difficulty"), TEXT("AI \u96BE\u5EA6"));
+            case EFocus::TimeOfDay: return TimeOfDayRowLabel();
+            case EFocus::Weather: return WeatherRowLabel();
             case EFocus::Start: return TourLoc::Pick(TEXT("Start drive"), TEXT("\u5F00\u59CB\u9A7E\u9A76"));
             case EFocus::Settings: return TourLoc::Pick(TEXT("Settings"), TEXT("\u8BBE\u7F6E"));
             case EFocus::Quit: return TourLoc::Pick(TEXT("Quit"), TEXT("\u9000\u51FA"));
@@ -749,6 +840,42 @@ namespace TourMenu
     {
         const int32 HumanCount = (State.RaceMode == ERaceMode::Spectate) ? 0 : 1;
         return HumanCount + EffectiveAICount(State);
+    }
+
+    void RefreshResolvedAutoTimeOfDay(FMenuState& State, const TCHAR* CmdLine)
+    {
+        const TourAtmosphere::FTourResolvedAtmosphere Resolved =
+            TourAtmosphere::ResolveAtmosphereNow({ ETourTimeOfDaySetting::Auto, State.Weather }, CmdLine);
+        State.ResolvedAutoTimeOfDay = Resolved.TimeOfDay;
+    }
+
+    void SetTimeOfDay(FMenuState& State, ETourTimeOfDaySetting Setting, const TCHAR* CmdLine)
+    {
+        const ETourTimeOfDaySetting Next = ETourTimeOfDaySetting(
+            WrapIndex(int32(Setting), int32(ETourTimeOfDaySetting::Count)));
+        State.TimeOfDaySetting = Next;
+        if (Next == ETourTimeOfDaySetting::Auto)
+        {
+            RefreshResolvedAutoTimeOfDay(State, CmdLine);
+        }
+    }
+
+    void MoveTimeOfDay(FMenuState& State, int32 Delta, const TCHAR* CmdLine)
+    {
+        if (Delta == 0) return;
+        SetTimeOfDay(State, ETourTimeOfDaySetting(
+            WrapIndex(int32(State.TimeOfDaySetting) + Delta, int32(ETourTimeOfDaySetting::Count))), CmdLine);
+    }
+
+    void SetWeather(FMenuState& State, ETourWeather Weather)
+    {
+        State.Weather = ETourWeather(WrapIndex(int32(Weather), int32(ETourWeather::Count)));
+    }
+
+    void MoveWeather(FMenuState& State, int32 Delta)
+    {
+        if (Delta == 0) return;
+        SetWeather(State, ETourWeather(WrapIndex(int32(State.Weather) + Delta, int32(ETourWeather::Count))));
     }
 
     namespace
@@ -1354,6 +1481,12 @@ namespace TourMenu
             case EFocus::AICount:
                 MoveAICount(State, Delta);
                 return true;
+            case EFocus::TimeOfDay:
+                MoveTimeOfDay(State, Delta);
+                return true;
+            case EFocus::Weather:
+                MoveWeather(State, Delta);
+                return true;
             default: return false;
         }
     }
@@ -1370,6 +1503,8 @@ namespace TourMenu
             case EFocus::RaceMode:
             case EFocus::LapCount:
             case EFocus::AICount:
+            case EFocus::TimeOfDay:
+            case EFocus::Weather:
                 return AdjustFocus(State, 1) ? EMenuCommand::Changed : EMenuCommand::None;
             case EFocus::Start: return EMenuCommand::Start;
             case EFocus::Settings: return EMenuCommand::Settings;
@@ -1412,7 +1547,8 @@ namespace TourMenu
         return !ConfigVersion.IsEmpty() || !Vehicle.IsEmpty() || !PaintByVehicle.IsEmpty() || !Paint.IsEmpty()
             || !Track.IsEmpty() || !Variation.IsEmpty() || !MapView.IsEmpty()
             || !RaceMode.IsEmpty() || !AICount.IsEmpty() || !LapCount.IsEmpty()
-            || !CustomAILineup.IsEmpty() || !AIVehiclePool.IsEmpty() || !AIVehicleSlots.IsEmpty();
+            || !CustomAILineup.IsEmpty() || !AIVehiclePool.IsEmpty() || !AIVehicleSlots.IsEmpty()
+            || !TimeOfDay.IsEmpty() || !Weather.IsEmpty();
     }
 
     bool MigrateLegacyUserConfig(FConfigValues& InOutUser)
@@ -1461,6 +1597,8 @@ namespace TourMenu
         Values.CustomAILineup = ReadValue(File, SectionMenu, TEXT("CustomAILineup"));
         Values.AIVehiclePool = ReadValue(File, SectionMenu, TEXT("AIVehiclePool"));
         Values.AIVehicleSlots = ReadValue(File, SectionMenu, TEXT("AIVehicleSlots"));
+        Values.TimeOfDay = ReadValue(File, SectionMenu, TEXT("TimeOfDay"));
+        Values.Weather = ReadValue(File, SectionMenu, TEXT("Weather"));
         Values.SettingsCommand = ReadValue(File, SectionSettings, TEXT("Command"));
         return Values;
     }
@@ -1485,6 +1623,8 @@ namespace TourMenu
         File.SetString(SectionMenu, TEXT("CustomAILineup"), State.bUseCustomAILineup ? TEXT("true") : TEXT("false"));
         File.SetString(SectionMenu, TEXT("AIVehiclePool"), *SerializeAIVehiclePool(State.bUseCustomAILineup ? State.AIVehiclePoolMask : 0u));
         File.SetString(SectionMenu, TEXT("AIVehicleSlots"), State.bUseCustomAILineup ? *SerializeAIVehicleSlots(State.AIVehicleSlots) : TEXT(""));
+        File.SetString(SectionMenu, TEXT("TimeOfDay"), TourAtmosphere::TimeOfDaySettingId(State.TimeOfDaySetting));
+        File.SetString(SectionMenu, TEXT("Weather"), TourAtmosphere::WeatherId(State.Weather));
         File.SetString(SectionSettings, TEXT("Command"), SettingsCommand.IsEmpty() ? TEXT("") : *SettingsCommand);
         return File.Write(Path, false, TEXT("; UnrealTour main menu selections (generated)\n"));
     }
@@ -1636,10 +1776,26 @@ namespace TourMenu
             State.bUseCustomAILineup = true;
             AutoFillAIVehiclesFromPool(State, false);
         }
+        if (!Layer.TimeOfDay.IsEmpty())
+        {
+            ETourTimeOfDaySetting ParsedTod = ETourTimeOfDaySetting::Auto;
+            if (TourAtmosphere::ParseTimeOfDaySetting(Layer.TimeOfDay, ParsedTod))
+            {
+                State.TimeOfDaySetting = ParsedTod;
+            }
+        }
+        if (!Layer.Weather.IsEmpty())
+        {
+            ETourWeather ParsedWeather = ETourWeather::Clear;
+            if (TourAtmosphere::ParseWeather(Layer.Weather, ParsedWeather))
+            {
+                State.Weather = ParsedWeather;
+            }
+        }
     }
 
     void ResolveConfig(FMenuState& State, const FConfigValues& Defaults, const FConfigValues& User,
-                       const FConfigValues& Cli, FString* OutSettingsCommand)
+                       const FConfigValues& Cli, FString* OutSettingsCommand, const TCHAR* CmdLineOverride)
     {
         State = FMenuState();
         ApplyConfig(State, Defaults);
@@ -1647,16 +1803,17 @@ namespace TourMenu
         MigrateLegacyUserConfig(MigratedUser);
         ApplyConfig(State, MigratedUser);
         ApplyConfig(State, Cli);
+        RefreshResolvedAutoTimeOfDay(State, CmdLineOverride);
         if (OutSettingsCommand)
         {
             *OutSettingsCommand = !User.SettingsCommand.IsEmpty() ? User.SettingsCommand : Defaults.SettingsCommand;
         }
     }
 
-    FConfigValues CliConfig()
+    FConfigValues CliConfigFrom(const TCHAR* Cmd)
     {
         FConfigValues Values;
-        const TCHAR* Cmd = FCommandLine::Get();
+        if (!Cmd || !*Cmd) return Values;
         if (!FParse::Value(Cmd, TEXT("TourCar="), Values.Vehicle) || Values.Vehicle.IsEmpty())
             FParse::Value(Cmd, TEXT("TourVehicle="), Values.Vehicle);
         FParse::Value(Cmd, TEXT("TourPaint="), Values.Paint);
@@ -1676,7 +1833,14 @@ namespace TourMenu
         FParse::Value(Cmd, TEXT("TourCustomAILineup="), Values.CustomAILineup);
         FParse::Value(Cmd, TEXT("TourAIVehiclePool="), Values.AIVehiclePool, false);
         FParse::Value(Cmd, TEXT("TourAIVehicleSlots="), Values.AIVehicleSlots, false);
+        FParse::Value(Cmd, TEXT("TourTimeOfDay="), Values.TimeOfDay);
+        FParse::Value(Cmd, TEXT("TourWeather="), Values.Weather);
         return Values;
+    }
+
+    FConfigValues CliConfig()
+    {
+        return CliConfigFrom(FCommandLine::Get());
     }
 
     FString DefaultMenuConfigPath()

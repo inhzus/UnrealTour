@@ -206,7 +206,30 @@ namespace
             Sub.Arrow(X + 16.f, MidY, -1, ArrowCol);
             Sub.Arrow(X + W - 16.f, MidY, 1, ArrowCol);
         }
-        Sub.Text(X + W * 0.5f, MidY, ValueText, 13, bEnabled ? MenuA2::InkPrimary : MenuA2::InkMute, W - 56.f, true, "Bold", true);
+        Sub.Text(X + W * 0.5f, MidY, ValueText, 13, bEnabled ? MenuA2::InkPrimary : MenuA2::InkMute, W - 52.f, true, "Bold", true);
+    }
+
+    void DrawCompactDockStepper(const FPanel& P, const TourMenuSafeFrame::FRect& R,
+        const FString& PrefixText, const FString& ValueText, bool bFocused, int32 Depth)
+    {
+        const C Bg = bFocused ? MenuA2::Surface2 : RGB(0x0d1118, 0.92f);
+        const C Border = bFocused ? MenuA2::CrimsonHi : MenuA2::Hairline2;
+        P.StrokeBoxF(R.X, R.Y, R.W, R.H, Bg, 2.f, Border, bFocused ? 1.4f : 1.f, Depth);
+        if (bFocused)
+        {
+            P.BoxF(R.X, R.Y, 3.f, R.H, MenuA2::Crimson, 0.f, Depth + 1);
+        }
+        constexpr float PrefixW = 50.f;
+        const float MidY = R.Y + R.H * 0.5f;
+        P.BoxF(R.X + PrefixW, R.Y + 6.f, 1.f, R.H - 12.f, MenuA2::Hairline, 0.f, Depth + 1);
+        const FPanel Sub{P.Geo, P.List, P.Z + Depth + 1};
+        Sub.Text(R.X + PrefixW * 0.5f, MidY, PrefixText, 10, MenuA2::Brass, PrefixW - 8.f, true, "Bold");
+        const float ValX = R.X + PrefixW;
+        const float ValW = R.W - PrefixW;
+        const C ArrowCol = bFocused ? MenuA2::InkPrimary : MenuA2::InkSub;
+        Sub.Arrow(ValX + 14.f, MidY, -1, ArrowCol);
+        Sub.Arrow(R.Right() - 14.f, MidY, 1, ArrowCol);
+        Sub.Text(ValX + ValW * 0.5f, MidY, ValueText, 12, MenuA2::InkPrimary, ValW - 44.f, true, "Bold", true);
     }
 
     void DrawCrimsonCta(const FPanel& P, float X, float Y, float W, float H,
@@ -522,27 +545,27 @@ void FPanel::Menu(const ATourDriver& Car) const
     // =========================================================================
     if (Home)
     {
-        constexpr float ColX = 1158.f;
-        constexpr float ColW = 397.f;
+        constexpr float ColX = TourMenuSafeFrame::HomeColX;
+        constexpr float ColW = TourMenuSafeFrame::HomeColW;
         const FPanel ColP{Geo, List, Z + 6};
 
-        // 4A. Compact Active Circuit Preview Block (Y = 104..316)
+        // 4A. Compact Active Circuit Preview Block (Y = 102..294)
         const bool bTrackFocus = (Focus == EFocus::Track || Focus == EFocus::Variation);
         if (bTrackFocus)
         {
-            StrokeBoxF(ColX - 8.f, 98.f, ColW + 16.f, 222.f, RGB(0xffffff, 0.035f), 2.f, ScaleAlpha(MenuA2::Crimson, 0.72f), 1.2f, 4);
+            StrokeBoxF(ColX - 8.f, 98.f, ColW + 16.f, 200.f, RGB(0xffffff, 0.035f), 2.f, ScaleAlpha(MenuA2::Crimson, 0.72f), 1.2f, 4);
         }
-        ColP.Text(ColX, 112.f, TourLoc::Pick(TEXT("ACTIVE CIRCUIT"), TEXT("\u5F53\u524D\u8D5B\u9053")), 11, MenuA2::Brass, 220.f, false, "Bold");
-        ColP.Text(ColX + ColW - 110.f, 112.f, TourLoc::Pick(TEXT("Change  \u203A"), TEXT("\u66F4\u6362\u8D5B\u9053  \u203A")), 11, MenuA2::InkSub, 110.f, false, "Bold");
+        ColP.Text(ColX, 110.f, TourLoc::Pick(TEXT("ACTIVE CIRCUIT"), TEXT("\u5F53\u524D\u8D5B\u9053")), 11, MenuA2::Brass, 220.f, false, "Bold");
+        ColP.Text(ColX + ColW - 110.f, 110.f, TourLoc::Pick(TEXT("Change  \u203A"), TEXT("\u66F4\u6362\u8D5B\u9053  \u203A")), 11, MenuA2::InkSub, 110.f, false, "Bold");
 
-        ColP.Text(ColX, 144.f, TrackNameText, 22, MenuA2::InkPrimary, Tracks().Num() > 1 ? 305.f : 390.f, false, "Bold");
+        ColP.Text(ColX, 140.f, TrackNameText, 22, MenuA2::InkPrimary, Tracks().Num() > 1 ? 305.f : 390.f, false, "Bold");
         if (Tracks().Num() > 1)
         {
             const C TrArrCol = (Focus == EFocus::Track) ? MenuA2::InkPrimary : MenuA2::InkSub;
-            StrokeBoxF(ColX + ColW - 74.f, 128.f, 34.f, 32.f, MenuA2::Surface, 2.f, Focus == EFocus::Track ? MenuA2::CrimsonHi : MenuA2::Hairline2, 1.f, 5);
-            StrokeBoxF(ColX + ColW - 34.f, 128.f, 34.f, 32.f, MenuA2::Surface, 2.f, Focus == EFocus::Track ? MenuA2::CrimsonHi : MenuA2::Hairline2, 1.f, 5);
-            ColP.Arrow(ColX + ColW - 57.f, 144.f, -1, TrArrCol);
-            ColP.Arrow(ColX + ColW - 17.f, 144.f, 1, TrArrCol);
+            StrokeBoxF(ColX + ColW - 74.f, 124.f, 34.f, 32.f, MenuA2::Surface, 2.f, Focus == EFocus::Track ? MenuA2::CrimsonHi : MenuA2::Hairline2, 1.f, 5);
+            StrokeBoxF(ColX + ColW - 34.f, 124.f, 34.f, 32.f, MenuA2::Surface, 2.f, Focus == EFocus::Track ? MenuA2::CrimsonHi : MenuA2::Hairline2, 1.f, 5);
+            ColP.Arrow(ColX + ColW - 57.f, 140.f, -1, TrArrCol);
+            ColP.Arrow(ColX + ColW - 17.f, 140.f, 1, TrArrCol);
         }
 
         const FString CircSpec = bZh
@@ -550,70 +573,72 @@ void FPanel::Menu(const ATourDriver& Car) const
                 *TrackCountryText, TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM)
             : FString::Printf(TEXT("%s  \u00B7  %.3f km  \u00B7  %d Turns  \u00B7  %.1f m Elev"),
                 *TrackCountryText, TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM);
-        ColP.Text(ColX, 174.f, CircSpec, 12, MenuA2::InkSub, ColW, false, "Regular", true);
+        ColP.Text(ColX, 168.f, CircSpec, 12, MenuA2::InkSub, ColW, false, "Regular", true);
 
-        // 2D Circuit Silhouette + S1/S2/S3 Legend
-        ColP.Map(ColX + 132.f, 248.f, 185.f, 0., nullptr, TrackEntry.CircuitId, TrackSec1Frac);
+        // 2D Circuit Silhouette (centered Y = 238, sized 150 px to clear Y=168 spec line & Y=294 divider) + S1/S2/S3 Legend
+        ColP.Map(ColX + 132.f, 238.f, 150.f, 0., nullptr, TrackEntry.CircuitId, TrackSec1Frac);
         struct FLeg { float Y; const TCHAR* T; C Col; };
         const FLeg Legs[3] = {
-            {220.f, TEXT("S1"), MenuA2::Sector1},
-            {242.f, TEXT("S2"), MenuA2::Sector2},
-            {264.f, TEXT("S3"), MenuA2::Sector3}
+            {218.f, TEXT("S1"), MenuA2::Sector1},
+            {238.f, TEXT("S2"), MenuA2::Sector2},
+            {258.f, TEXT("S3"), MenuA2::Sector3}
         };
         for (const FLeg& L : Legs)
         {
             BoxF(ColX + ColW - 58.f, L.Y - 2.f, 16.f, 4.f, L.Col, 1.f, 6);
             ColP.Text(ColX + ColW - 34.f, L.Y, L.T, 10, MenuA2::InkSub, 34.f, false, "Bold");
         }
-        BoxF(ColX, 316.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
+        BoxF(ColX, TourMenuSafeFrame::HomeCircuitPreview.Bottom(), ColW, 1.f, MenuA2::Hairline, 0.f, 5);
 
-        // 4B. Session Mode 3-Segment Switch (Y = 334..382)
-        StrokeBoxF(ColX, 334.f, ColW, 46.f, MenuA2::Surface, 2.f,
+        // 4B. Session Mode 3-Segment Switch (Y = 308..352)
+        const auto& ModeBar = TourMenuSafeFrame::HomeRaceModeBar;
+        StrokeBoxF(ModeBar.X, ModeBar.Y, ModeBar.W, ModeBar.H, MenuA2::Surface, 2.f,
             Focus == EFocus::RaceMode ? MenuA2::CrimsonHi : MenuA2::Hairline, Focus == EFocus::RaceMode ? 1.4f : 1.f, 5);
         const TCHAR* ModeLabels[3] = {
             TourLoc::Pick(TEXT("Race"),       TEXT("\u6B63\u8D5B")),
             TourLoc::Pick(TEXT("Qualifying"), TEXT("\u6392\u4F4D\u8D5B")),
             TourLoc::Pick(TEXT("Spectate"),   TEXT("\u89C2\u6218"))
         };
-        const float SegW = (ColW - 12.f) / 3.f;
+        const float SegW = (ModeBar.W - 12.f) / 3.f;
         for (int32 I = 0; I < 3; ++I)
         {
-            const float SX = ColX + 4.f + float(I) * (SegW + 2.f);
+            const float SX = ModeBar.X + 4.f + float(I) * (SegW + 2.f);
             const bool bOn = (I == int32(M.RaceMode));
             if (bOn)
             {
-                BoxF(SX, 338.f, SegW, 38.f, MenuA2::SurfaceActive, 1.f, 6);
-                BoxF(SX, 373.f, SegW, 3.f, MenuA2::Crimson, 0.f, 7);
+                BoxF(SX, ModeBar.Y + 4.f, SegW, ModeBar.H - 8.f, MenuA2::SurfaceActive, 1.f, 6);
+                BoxF(SX, ModeBar.Bottom() - 7.f, SegW, 3.f, MenuA2::Crimson, 0.f, 7);
             }
-            ColP.Text(SX + SegW * 0.5f, 357.f, ModeLabels[I], 13, bOn ? MenuA2::InkPrimary : MenuA2::InkSub, SegW - 8.f, true, "Bold");
+            ColP.Text(SX + SegW * 0.5f, ModeBar.Y + ModeBar.H * 0.5f, ModeLabels[I], 13, bOn ? MenuA2::InkPrimary : MenuA2::InkSub, SegW - 8.f, true, "Bold");
         }
 
-        // 4C. Session Parameter Rows (Laps, AI Count, AI Difficulty, AI Lineup Link)
-        constexpr float RowH = 56.f;
-        constexpr float StepW = 186.f;
-        constexpr float StepH = 38.f;
-        const float StepX = ColX + ColW - StepW;
+        // 4C. Compact 6-Row Session Parameter Stack (RowH = 48, StepW = 204, StepH = 34)
+        constexpr float RowH = TourMenuSafeFrame::HomeRowH;
+        constexpr float StepW = TourMenuSafeFrame::HomeStepperW;
+        constexpr float StepH = TourMenuSafeFrame::HomeStepperH;
+        constexpr float StepX = TourMenuSafeFrame::HomeStepperX;
+        constexpr float StepOffY = TourMenuSafeFrame::HomeStepperOffsetY;
 
-        // Row 1: Laps (Y = 398..454)
+        // Row 1: Race Laps (Y = 364..412)
         {
-            const float RY = 398.f;
+            const float RY = TourMenuSafeFrame::HomeRowLaps.Y;
             if (Focus == EFocus::LapCount && bFiniteLaps)
             {
                 BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
                 BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
             }
             ColP.Text(ColX, RY + RowH * 0.5f, TourLoc::Pick(TEXT("Race Laps"), TEXT("\u6BD4\u8D5B\u5708\u6570")),
-                14, bFiniteLaps ? MenuA2::InkSub : MenuA2::InkMute, 180.f, false, "Regular");
+                13, bFiniteLaps ? MenuA2::InkSub : MenuA2::InkMute, 180.f, false, "Regular");
             if (bFiniteLaps)
             {
                 const FString LapsVal = bZh
                     ? FString::Printf(TEXT("%d \u5708"), EffectiveLapCount(M))
                     : FString::Printf(TEXT("%d Laps"), EffectiveLapCount(M));
-                DrawMachinedStepper(*this, StepX, RY + 9.f, StepW, StepH, LapsVal, Focus == EFocus::LapCount, true, 5);
+                DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, LapsVal, Focus == EFocus::LapCount, true, 5);
             }
             else
             {
-                StrokeBoxF(StepX, RY + 9.f, StepW, StepH, RGB(0xffffff, 0.04f), 2.f, MenuA2::Hairline, 1.f, 5);
+                StrokeBoxF(StepX, RY + StepOffY, StepW, StepH, RGB(0xffffff, 0.04f), 2.f, MenuA2::Hairline, 1.f, 5);
                 ColP.Text(StepX + StepW * 0.5f, RY + RowH * 0.5f,
                     TourLoc::Pick(TEXT("Unlimited \u00B7 Hotlap"), TEXT("\u65E0\u9650\u5708 \u00B7 \u81EA\u7531\u5237\u5708")),
                     12, MenuA2::InkMute, StepW - 12.f, true, "Regular");
@@ -621,9 +646,9 @@ void FPanel::Menu(const ATourDriver& Car) const
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 2: AI Drivers (Y = 454..510)
+        // Row 2: AI Opponents (Y = 412..460)
         {
-            const float RY = 454.f;
+            const float RY = TourMenuSafeFrame::HomeRowAICount.Y;
             if (Focus == EFocus::AICount)
             {
                 BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
@@ -633,33 +658,33 @@ void FPanel::Menu(const ATourDriver& Car) const
                 M.RaceMode == ERaceMode::Spectate
                     ? TourLoc::Pick(TEXT("AI Cars"), TEXT("AI \u8F66\u8F86\u6570"))
                     : TourLoc::Pick(TEXT("AI Opponents"), TEXT("AI \u8F66\u624B\u6570")),
-                14, MenuA2::InkSub, 180.f, false, "Regular");
+                13, MenuA2::InkSub, 180.f, false, "Regular");
             const FString AiVal = bZh
                 ? FString::Printf(TEXT("%d \u540D"), EffectiveAICount(M))
                 : FString::Printf(TEXT("%d AI"), EffectiveAICount(M));
-            DrawMachinedStepper(*this, StepX, RY + 9.f, StepW, StepH, AiVal, Focus == EFocus::AICount, true, 5);
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, AiVal, Focus == EFocus::AICount, true, 5);
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 3: AI Difficulty (Y = 510..566)
+        // Row 3: AI Difficulty (Y = 460..508)
         {
-            const float RY = 510.f;
+            const float RY = TourMenuSafeFrame::HomeRowDifficulty.Y;
             if (Focus == EFocus::Difficulty && !bNoAi)
             {
                 BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
                 BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
             }
             ColP.Text(ColX, RY + RowH * 0.5f, TourLoc::Pick(TEXT("AI Difficulty"), TEXT("AI \u7ADE\u6280\u5F3A\u5EA6")),
-                14, bNoAi ? MenuA2::InkMute : MenuA2::InkSub, 180.f, false, "Regular");
+                13, bNoAi ? MenuA2::InkMute : MenuA2::InkSub, 180.f, false, "Regular");
             const FString DiffVal = bNoAi ? FString(TEXT("\u2014"))
                 : CleanValue(TourSettings::ValueText(Car.Settings, TourSettings::ESettingId::AiDifficulty));
-            DrawMachinedStepper(*this, StepX, RY + 9.f, StepW, StepH, DiffVal, Focus == EFocus::Difficulty && !bNoAi, !bNoAi, 5);
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, DiffVal, Focus == EFocus::Difficulty && !bNoAi, !bNoAi, 5);
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Row 4: Integrated AI Lineup & Driver DNA Link Row (Y = 566..622 — NO protruding ear tab!)
+        // Row 4: Integrated AI Lineup & Driver DNA Link Row (Y = 508..556 — matches TourMenuSafeFrame::AiTriggerChip)
         {
-            const float RY = 566.f;
+            const float RY = TourMenuSafeFrame::HomeRowAILineup.Y;
             if (Focus == EFocus::AILineup)
             {
                 BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
@@ -667,7 +692,7 @@ void FPanel::Menu(const ATourDriver& Car) const
             }
             ColP.Text(ColX, RY + RowH * 0.5f,
                 TourLoc::Pick(TEXT("AI Lineup & DNA"), TEXT("AI \u9635\u5BB9\u4E0E\u9A7E\u9A76\u6027\u683C")),
-                14, bNoAi ? MenuA2::InkMute : MenuA2::InkSub, 210.f, false, "Regular");
+                13, bNoAi ? MenuA2::InkMute : MenuA2::InkSub, 224.f, false, "Regular");
             const FString LineupSum = Car.Menu.bUseCustomAILineup
                 ? FormatAILineupSummary(M)
                 : (Car.Settings.HasCustomAiPersonalities()
@@ -678,11 +703,40 @@ void FPanel::Menu(const ATourDriver& Car) const
             BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
         }
 
-        // Compact Grid Composition summary line (Y = 656)
+        // Row 5: Time of Day (Y = 556..604)
+        {
+            const float RY = TourMenuSafeFrame::HomeRowTimeOfDay.Y;
+            if (Focus == EFocus::TimeOfDay)
+            {
+                BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
+                BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
+            }
+            ColP.Text(ColX, RY + RowH * 0.5f, TimeOfDayRowLabel(), 13, MenuA2::InkSub, 180.f, false, "Regular");
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, TimeOfDayDisplayLabel(M), Focus == EFocus::TimeOfDay, true, 5);
+            BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
+        }
+
+        // Row 6: Weather (Y = 604..652)
+        {
+            const float RY = TourMenuSafeFrame::HomeRowWeather.Y;
+            if (Focus == EFocus::Weather)
+            {
+                BoxF(ColX - 6.f, RY, ColW + 12.f, RowH, RGB(0xffffff, 0.045f), 2.f, 4);
+                BoxF(ColX - 6.f, RY, 3.f, RowH, MenuA2::Crimson, 0.f, 5);
+            }
+            ColP.Text(ColX, RY + RowH * 0.5f, WeatherRowLabel(), 13, MenuA2::InkSub, 180.f, false, "Regular");
+            DrawMachinedStepper(*this, StepX, RY + StepOffY, StepW, StepH, WeatherLabel(M.Weather), Focus == EFocus::Weather, true, 5);
+            BoxF(ColX, RY + RowH - 1.f, ColW, 1.f, MenuA2::Hairline, 0.f, 5);
+        }
+
+        // Compact Grid Composition + Atmosphere summary line (Y = 674..696)
         const FString GridCaption = bZh
-            ? FString::Printf(TEXT("\u53D1\u8F66\u683C\uFF1A%s\uFF08\u5171 %d \u8F66\uFF09"), *GridRoleTag(M.RaceMode, EffectiveAICount(M)), TotalGridCars(M))
-            : FString::Printf(TEXT("GRID: %s (%d CARS)"), *GridRoleTag(M.RaceMode, EffectiveAICount(M)), TotalGridCars(M));
-        ColP.Text(ColX, 656.f, GridCaption, 12, MenuA2::InkMute, ColW, false, "Regular", true);
+            ? FString::Printf(TEXT("\u53D1\u8F66\u683C\uFF1A%s\uFF08\u5171 %d \u8F66\uFF09 \u00B7 %s"),
+                *GridRoleTag(M.RaceMode, EffectiveAICount(M)), TotalGridCars(M), *AtmosphereSummaryTag(M))
+            : FString::Printf(TEXT("GRID: %s (%d CARS) \u00B7 %s"),
+                *GridRoleTag(M.RaceMode, EffectiveAICount(M)), TotalGridCars(M), *AtmosphereSummaryTag(M));
+        ColP.Text(ColX, TourMenuSafeFrame::HomeSummaryLine.Y + TourMenuSafeFrame::HomeSummaryLine.H * 0.5f,
+            GridCaption, 11.5f, MenuA2::InkMute, ColW, false, "Regular", true);
 
         // 4D. Anodized Motorsport Crimson Launch CTA (Y = 746..820)
         const TCHAR* LaunchLbl = M.RaceMode == ERaceMode::Spectate
@@ -690,7 +744,9 @@ void FPanel::Menu(const ATourDriver& Car) const
             : M.RaceMode == ERaceMode::Race
                 ? TourLoc::Pick(TEXT("START RACE"), TEXT("\u5F00\u59CB\u6BD4\u8D5B"))
                 : TourLoc::Pick(TEXT("START QUALIFYING"), TEXT("\u5F00\u59CB\u6392\u4F4D\u8D5B"));
-        DrawCrimsonCta(*this, ColX, 746.f, ColW, 74.f, bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter, LaunchLbl, Focus == EFocus::Start, 6);
+        DrawCrimsonCta(*this, TourMenuSafeFrame::HomeStartCta.X, TourMenuSafeFrame::HomeStartCta.Y,
+            TourMenuSafeFrame::HomeStartCta.W, TourMenuSafeFrame::HomeStartCta.H,
+            bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter, LaunchLbl, Focus == EFocus::Start, 6);
     }
 
     // =========================================================================
@@ -940,6 +996,12 @@ void FPanel::Menu(const ATourDriver& Car) const
             }
         }
 
+        // Bottom-right Compact Atmosphere Steppers (Y = 732..766, 100% inside BottomSessionDock!)
+        DrawCompactDockStepper(*this, TourMenuSafeFrame::CircuitTimeOfDayStepper,
+            TimeOfDayCompactPrefix(), TimeOfDayDisplayLabel(M), Focus == EFocus::TimeOfDay, 6);
+        DrawCompactDockStepper(*this, TourMenuSafeFrame::CircuitWeatherStepper,
+            WeatherCompactPrefix(), WeatherLabel(M.Weather), Focus == EFocus::Weather, 6);
+
         // Bottom-right Compact Session Summary + [TAB] Circuit Guide Toggle + Confirm CTA (Y = 774..820)
         {
             const float CtaW = 200.f;
@@ -977,48 +1039,51 @@ void FPanel::Menu(const ATourDriver& Car) const
                 Focus == EFocus::Start, 6);
         }
 
-        // Non-blocking right-hand [TAB] 6-Corner Circuit Guide Drawer (multi-line wrapped, zero ellipsis!)
+        // Non-blocking right-hand [TAB] 6-Corner Circuit Guide Drawer (Y = 104..722, 10 px gap above dock steppers!)
         if (Car.bMenuDetails)
         {
-            constexpr float GX = 1035.f, GY = 104.f, GW = 520.f, GH = 656.f;
+            constexpr float GX = TourMenuSafeFrame::CircuitGuideDrawer.X;
+            constexpr float GY = TourMenuSafeFrame::CircuitGuideDrawer.Y;
+            constexpr float GW = TourMenuSafeFrame::CircuitGuideDrawer.W;
+            constexpr float GH = TourMenuSafeFrame::CircuitGuideDrawer.H;
             StrokeBoxF(GX, GY, GW, GH, MenuA2::DrawerBg, 2.f, MenuA2::Hairline2, 1.f, 15);
             BoxF(GX, GY, 3.f, GH, MenuA2::Crimson, 0.f, 16);
             const FPanel GP{Geo, List, Z + 16};
-            GP.Text(GX + 24.f, GY + 26.f, TourLoc::Pick(TEXT("CIRCUIT GUIDE  \u00B7  KEY CORNERS"), TEXT("\u8D5B\u9053\u6307\u5357  \u00B7  \u5173\u952E\u5F2F\u89D2\u653B\u7565")), 11, MenuA2::Brass, GW - 48.f, false, "Bold");
-            GP.Text(GX + 24.f, GY + 56.f, TrackNameText, 22, MenuA2::InkPrimary, GW - 48.f, false, "Bold");
+            GP.Text(GX + 24.f, GY + 24.f, TourLoc::Pick(TEXT("CIRCUIT GUIDE  \u00B7  KEY CORNERS"), TEXT("\u8D5B\u9053\u6307\u5357  \u00B7  \u5173\u952E\u5F2F\u89D2\u653B\u7565")), 11, MenuA2::Brass, GW - 48.f, false, "Bold");
+            GP.Text(GX + 24.f, GY + 52.f, TrackNameText, 22, MenuA2::InkPrimary, GW - 48.f, false, "Bold");
             const FString GuideStats = bZh
                 ? FString::Printf(TEXT("%.3f km  \u00B7  %d \u5F2F  \u00B7  %.1f m \u843D\u5DEE  \u00B7  %.1f\u2013%.1f m \u5BBD  \u00B7  %s"),
                     TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM, TrackEntry.MinWidthM, TrackEntry.MaxWidthM, *TrackDirText)
                 : FString::Printf(TEXT("%.3f km  \u00B7  %d turns  \u00B7  %.1f m elev  \u00B7  %.1f\u2013%.1f m wide  \u00B7  %s"),
                     TrackEntry.FiaLengthM * 0.001, TrackEntry.CornerCount, TrackEntry.ElevationGainM, TrackEntry.MinWidthM, TrackEntry.MaxWidthM, *TrackEntry.Direction);
-            GP.Text(GX + 24.f, GY + 84.f, GuideStats, 11, MenuA2::Brass, GW - 48.f, false, "Bold", true);
+            GP.Text(GX + 24.f, GY + 78.f, GuideStats, 11, MenuA2::Brass, GW - 48.f, false, "Bold", true);
 
             // Multi-line wrapped track character summary
             const FSlateFontInfo SumFont = TourLoc::MakeSlateFont(11.5f, FName(TEXT("Regular")));
             const TArray<FString> SumLines = WrapMenuLines(TrackSummaryText, Measure, SumFont, GW - 48.f, 2);
-            float CurY = GY + 106.f;
+            float CurY = GY + 98.f;
             for (const FString& Line : SumLines)
             {
                 GP.Text(GX + 24.f, CurY, Line, 11, MenuA2::InkSub, GW - 48.f, false, "Regular");
-                CurY += 18.f;
+                CurY += 17.f;
             }
             BoxF(GX + 24.f, CurY + 4.f, GW - 48.f, 1.f, MenuA2::Hairline, 0.f, 16);
-            CurY += 16.f;
+            CurY += 14.f;
 
             // All 6 corner highlights with multi-line wrapped notes (zero ellipsis clipping!)
             const FSlateFontInfo CornerNoteFont = TourLoc::MakeSlateFont(11.f, FName(TEXT("Regular")));
             const int32 MaxRows = FMath::Min(TrackEntry.Highlights.Num(), 6);
-            const float RowAvail = (GY + GH - 48.f - CurY) / float(FMath::Max(1, MaxRows));
+            const float RowAvail = (GY + GH - 46.f - CurY) / float(FMath::Max(1, MaxRows));
             for (int32 I = 0; I < MaxRows; ++I)
             {
                 const float RY = CurY + float(I) * RowAvail;
                 const FCornerHighlight& Hl = TrackEntry.Highlights[I];
-                GP.Text(GX + 24.f, RY + 12.f, Hl.Code, 11, MenuA2::Brass, 68.f, false, "Bold", true);
-                GP.Text(GX + 98.f, RY + 12.f, Hl.Name, 12, MenuA2::InkPrimary, GW - 122.f, false, "Bold");
+                GP.Text(GX + 24.f, RY + 11.f, Hl.Code, 11, MenuA2::Brass, 68.f, false, "Bold", true);
+                GP.Text(GX + 98.f, RY + 11.f, Hl.Name, 12, MenuA2::InkPrimary, GW - 122.f, false, "Bold");
                 const TArray<FString> NoteLines = WrapMenuLines(LocalizedCornerNote(TrackEntry, I), Measure, CornerNoteFont, GW - 122.f, 2);
                 for (int32 L = 0; L < NoteLines.Num(); ++L)
                 {
-                    GP.Text(GX + 98.f, RY + 32.f + float(L) * 16.f, NoteLines[L], 11, MenuA2::InkSub, GW - 122.f, false, "Regular");
+                    GP.Text(GX + 98.f, RY + 29.f + float(L) * 15.f, NoteLines[L], 11, MenuA2::InkSub, GW - 122.f, false, "Regular");
                 }
                 if (I + 1 < MaxRows)
                 {

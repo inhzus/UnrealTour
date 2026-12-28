@@ -120,7 +120,9 @@ namespace
             Focus != TourMenu::EFocus::RaceMode &&
             Focus != TourMenu::EFocus::LapCount &&
             Focus != TourMenu::EFocus::AILineup &&
-            Focus != TourMenu::EFocus::Difficulty;
+            Focus != TourMenu::EFocus::Difficulty &&
+            Focus != TourMenu::EFocus::TimeOfDay &&
+            Focus != TourMenu::EFocus::Weather;
     }
 
     TArray<TourMenu::EFocus> ValidFocusOrderForPage(TourMenu::EPage Page, const TourMenu::FMenuState& MenuState)
@@ -145,6 +147,8 @@ namespace
                 Order.Add(EFocus::AILineup);
                 Order.Add(EFocus::Difficulty);
             }
+            Order.Add(EFocus::TimeOfDay);
+            Order.Add(EFocus::Weather);
             Order.Add(EFocus::Start);
             Order.Add(EFocus::Settings);
             Order.Add(EFocus::Quit);
@@ -157,9 +161,11 @@ namespace
         }
         else
         {
-            // Scheme A2 Circuit Showcase: unobstructed live 3-view showcase (no bulky right race-config panel)
+            // Scheme A2 Circuit Showcase: unobstructed live 3-view showcase + compact bottom dock atmosphere steppers
             Order.Add(EFocus::Track);
             Order.Add(EFocus::MapView);
+            Order.Add(EFocus::TimeOfDay);
+            Order.Add(EFocus::Weather);
             Order.Add(EFocus::Start);
         }
         return Order;
@@ -293,7 +299,10 @@ void ATourDriver::OpenMenuPage(TourMenu::EPage Page)
     MenuPreviewAt = Menu.Clock;
     MenuSetFocus(Page == TourMenu::EPage::Vehicle ? TourMenu::EFocus::Vehicle : TourMenu::EFocus::Track);
     if (Page == TourMenu::EPage::Track)
+    {
         SyncMenuStage(false);
+        ApplyActiveAtmosphere();
+    }
 }
 
 void ATourDriver::FinishMenuPage(bool bConfirm)
@@ -315,6 +324,7 @@ void ATourDriver::FinishMenuPage(bool bConfirm)
     MenuPage = TourMenu::EPage::Home;
     EnsureValidHomeFocus();
     SyncMenuStage(bConfirm);
+    ApplyActiveAtmosphere();
 }
 
 void ATourDriver::OpenMenuQuitConfirm(bool bDefaultSelectQuit)
@@ -615,6 +625,16 @@ void ATourDriver::MenuAdjust(int32 Delta)
         CycleMenuDifficulty(Delta);
         return;
     }
+    if (Focus == TourMenu::EFocus::TimeOfDay)
+    {
+        MenuMoveTimeOfDay(Delta);
+        return;
+    }
+    if (Focus == TourMenu::EFocus::Weather)
+    {
+        MenuMoveWeather(Delta);
+        return;
+    }
     const bool bHeavyAction = (Focus == TourMenu::EFocus::Vehicle) ||
         (Focus == TourMenu::EFocus::Track && MenuPage == TourMenu::EPage::Track);
     if (bHeavyAction && IsMenuHeavySwitchCoolingDown()) return;
@@ -630,6 +650,16 @@ void ATourDriver::MenuActivate()
     if (Menu.Focus == int32(TourMenu::EFocus::AILineup))
     {
         OpenAILineupOverlay();
+        return;
+    }
+    if (Menu.Focus == int32(TourMenu::EFocus::TimeOfDay))
+    {
+        MenuMoveTimeOfDay(1);
+        return;
+    }
+    if (Menu.Focus == int32(TourMenu::EFocus::Weather))
+    {
+        MenuMoveWeather(1);
         return;
     }
     if (MenuPage != TourMenu::EPage::Home)
@@ -660,25 +690,33 @@ void ATourDriver::MenuSelectPaint(int32 Index) { ResetMenuQuitConfirm(); TourMen
 void ATourDriver::MenuSetMapView(TourMenu::EMapView View) { ResetMenuQuitConfirm(); TourMenu::SetMapView(Menu, View); SyncMenuStage(true); }
 void ATourDriver::MenuMoveTimeOfDay(int32 Delta)
 {
-    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
-    (void)Delta;
+    if (Delta == 0) return;
+    ResetMenuQuitConfirm();
+    TourMenu::MoveTimeOfDay(Menu, Delta);
+    ApplyActiveAtmosphere();
+    SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 void ATourDriver::MenuSetTimeOfDay(TourAtmosphere::ETourTimeOfDaySetting Setting)
 {
-    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
-    Menu.TimeOfDaySetting = Setting;
+    ResetMenuQuitConfirm();
+    TourMenu::SetTimeOfDay(Menu, Setting);
     ApplyActiveAtmosphere();
+    SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 void ATourDriver::MenuMoveWeather(int32 Delta)
 {
-    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
-    (void)Delta;
+    if (Delta == 0) return;
+    ResetMenuQuitConfirm();
+    TourMenu::MoveWeather(Menu, Delta);
+    ApplyActiveAtmosphere();
+    SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 void ATourDriver::MenuSetWeather(TourAtmosphere::ETourWeather Weather)
 {
-    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
-    Menu.Weather = Weather;
+    ResetMenuQuitConfirm();
+    TourMenu::SetWeather(Menu, Weather);
     ApplyActiveAtmosphere();
+    SyncMenuStage(MenuPage == TourMenu::EPage::Home);
 }
 void ATourDriver::MenuSetFocus(TourMenu::EFocus Focus)
 {
@@ -795,7 +833,10 @@ void ATourDriver::EnterMenu()
     MenuCaptureStep = 0;
     MenuBenchStart = 0.; MenuBenchFirst = 0.; MenuBenchFrames = 0; MenuBenchTimes.Reset();
     MenuBenchWarmFrames = 0;
+    // Sample local wall-clock time ONCE on menu entry (never polled in Tick).
+    TourMenu::RefreshResolvedAutoTimeOfDay(Menu);
     SyncMenuStage(false);
+    ApplyActiveAtmosphere();
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
     {
         if (PC->PlayerCameraManager)
@@ -1076,6 +1117,7 @@ void ATourDriver::TickMenu(float Dt)
                     SettingsMenu.bDirty = true;
             }
             SyncMenuStage(false);
+            ApplyActiveAtmosphere();
             if (FParse::Param(FCommandLine::Get(), TEXT("TourMenuRear")) && MenuStage)
             {
                 // Orbit Showroom preview car to rear-3/4 view for taillight verification.
@@ -1089,9 +1131,12 @@ void ATourDriver::TickMenu(float Dt)
             const FString Dir = FPaths::GetPath(FullPath);
             if (!Dir.IsEmpty()) IFileManager::Get().MakeDirectory(*Dir, true);
             FScreenshotRequest::RequestScreenshot(FullPath, true, false);
-            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s track=%s view=%s page=%d clock=%.2f"),
+            UE_LOG(LogTemp, Display, TEXT("TOUR MENU SHOT %s vehicle=%s paint=%s track=%s view=%s page=%d tod=%s resolved=%s weather=%s clock=%.2f"),
                 *FullPath, *TourMenu::GetVehicle(Menu).Id, *TourMenu::GetPaint(Menu).Id,
-                *TourMenu::GetTrack(Menu).Id, *TourMenu::MapViewId(Menu.MapView), int32(MenuPage), Menu.Clock);
+                *TourMenu::GetTrack(Menu).Id, *TourMenu::MapViewId(Menu.MapView), int32(MenuPage),
+                TourAtmosphere::TimeOfDaySettingId(Menu.TimeOfDaySetting),
+                TourAtmosphere::ResolvedTimeOfDayId(TourMenu::EffectiveResolvedTimeOfDay(Menu)),
+                TourAtmosphere::WeatherId(Menu.Weather), Menu.Clock);
         }
         if (bMenuShotRequested && Menu.Clock >= ShotAt + 0.7)
         {
@@ -1323,6 +1368,8 @@ void ATourDriver::TickMenu(float Dt)
         if (Press(EKeys::N) || PadNav.bRightTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(1); return; }
         if (PadNav.bLeftTrigger) { ResetMenuQuitConfirm(); MenuMoveAICount(-1); return; }
         if (Press(EKeys::H) || Press(EKeys::Gamepad_RightThumbstick)) { ResetMenuQuitConfirm(); CycleMenuDifficulty(); return; }
+        if (Press(EKeys::T)) { ResetMenuQuitConfirm(); MenuSetFocus(TourMenu::EFocus::TimeOfDay); MenuMoveTimeOfDay(1); return; }
+        if (Press(EKeys::Y)) { ResetMenuQuitConfirm(); MenuSetFocus(TourMenu::EFocus::Weather); MenuMoveWeather(1); return; }
         if (Press(EKeys::G) || Press(EKeys::Gamepad_FaceButton_Left))
         {
             SwitchMenuHeaderTab(3);
@@ -1343,6 +1390,8 @@ void ATourDriver::TickMenu(float Dt)
         if (Press(EKeys::L)) { MenuStepLapCount(1); return; }
         if (Press(EKeys::N)) { MenuMoveAICount(1); return; }
         if (Press(EKeys::H)) { CycleMenuDifficulty(); return; }
+        if (Press(EKeys::T)) { MenuSetFocus(TourMenu::EFocus::TimeOfDay); MenuMoveTimeOfDay(1); return; }
+        if (Press(EKeys::Y)) { MenuSetFocus(TourMenu::EFocus::Weather); MenuMoveWeather(1); return; }
         if (Press(EKeys::G))
         {
             SwitchMenuHeaderTab(3);

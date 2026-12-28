@@ -3,6 +3,7 @@
 #include "../HUD/TourSlateRaceResults.h"
 #include "../HUD/TourSlateAIGrid.h"
 #include "TourLocalization.h"
+#include "TourMenuSafeFrame.h"
 #include "TourMenuStage.h"
 #include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
@@ -37,6 +38,9 @@ namespace TourSlateInternal
         int32 LapCount = -1;
         int32 AICount = -1;
         int32 AiDifficulty = -1;
+        uint8 TimeOfDaySetting = 0;
+        uint8 ResolvedTimeOfDay = 0;
+        uint8 Weather = 0;
         bool bUseCustomAILineup = false;
         uint32 AIVehiclePoolMask = 0;
         uint32 AILineupSeed = 0;
@@ -123,6 +127,9 @@ namespace TourSlateInternal
                 S.LapCount = M.LapCount;
                 S.AICount = M.AICount;
                 S.AiDifficulty = int32(Driver.Settings.AiDifficulty);
+                S.TimeOfDaySetting = static_cast<uint8>(M.TimeOfDaySetting);
+                S.ResolvedTimeOfDay = static_cast<uint8>(TourMenu::EffectiveResolvedTimeOfDay(M));
+                S.Weather = static_cast<uint8>(M.Weather);
                 S.bUseCustomAILineup = M.bUseCustomAILineup;
                 S.AIVehiclePoolMask = M.AIVehiclePoolMask;
                 S.AILineupSeed = M.AILineupSeed;
@@ -183,6 +190,9 @@ namespace TourSlateInternal
                     LapCount == O.LapCount &&
                     AICount == O.AICount &&
                     AiDifficulty == O.AiDifficulty &&
+                    TimeOfDaySetting == O.TimeOfDaySetting &&
+                    ResolvedTimeOfDay == O.ResolvedTimeOfDay &&
+                    Weather == O.Weather &&
                     bUseCustomAILineup == O.bUseCustomAILineup &&
                     AIVehiclePoolMask == O.AIVehiclePoolMask &&
                     AILineupSeed == O.AILineupSeed &&
@@ -798,25 +808,58 @@ void ATourDisplay::DrawHUD()
     {
         Hit("GarageCard", MenuA2::ContentLeftX, 108.f, 320.f, 108.f);
         // Right session column: Circuit preview block + < > track steppers
-        Hit("TrackCard", 1158.f, 104.f, 315.f, 212.f);
+        Hit("TrackCard", TourMenuSafeFrame::HomeCircuitPreview.X, TourMenuSafeFrame::HomeCircuitPreview.Y, 315.f, TourMenuSafeFrame::HomeCircuitPreview.H);
         if (Tracks().Num() > 1)
         {
-            Hit("MenuTrackPrev", 1481.f, 128.f, 34.f, 32.f);
-            Hit("MenuTrackNext", 1521.f, 128.f, 34.f, 32.f);
+            Hit("MenuTrackPrev", 1481.f, 124.f, 34.f, 32.f);
+            Hit("MenuTrackNext", 1521.f, 124.f, 34.f, 32.f);
         }
         // 3-segment Session Mode bar
-        const float SegW = (397.f - 12.f) / 3.f;
+        const float SegW = (TourMenuSafeFrame::HomeRaceModeBar.W - 12.f) / 3.f;
         for (int32 I = 0; I < 3; ++I)
         {
-            Hit(FName(*FString::Printf(TEXT("RaceMode%d"), I)), 1162.f + float(I) * (SegW + 2.f), 334.f, SegW, 46.f);
+            Hit(FName(*FString::Printf(TEXT("RaceMode%d"), I)),
+                TourMenuSafeFrame::HomeRaceModeBar.X + 4.f + float(I) * (SegW + 2.f),
+                TourMenuSafeFrame::HomeRaceModeBar.Y, SegW, TourMenuSafeFrame::HomeRaceModeBar.H);
         }
-        // Laps, AI Count, Difficulty, AI Lineup link, Start CTA
-        if (bFiniteLaps) { Hit("LessLaps", 1369.f, 407.f, 93.f, 38.f); Hit("MoreLaps", 1462.f, 407.f, 93.f, 38.f); }
-        Hit("LessAI", 1369.f, 463.f, 93.f, 38.f);
-        Hit("MoreAI", 1462.f, 463.f, 93.f, 38.f);
-        if (!bNoAi) { Hit("DiffPrev", 1369.f, 519.f, 93.f, 38.f); Hit("DiffNext", 1462.f, 519.f, 93.f, 38.f); }
-        Hit("HomeAILineupRow", 1158.f, 566.f, 397.f, 56.f);
-        Hit("MenuStart", 1158.f, 746.f, 397.f, 74.f);
+        // 6 compact Session Parameter Rows + Start CTA (shared 1:1 with TourMenuSafeFrame)
+        const float StepX = TourMenuSafeFrame::HomeStepperX;
+        const float StepHalfW = TourMenuSafeFrame::HomeStepperW * 0.5f;
+        const float StepH = TourMenuSafeFrame::HomeStepperH;
+        const float StepOffY = TourMenuSafeFrame::HomeStepperOffsetY;
+        if (bFiniteLaps)
+        {
+            const float Y = TourMenuSafeFrame::HomeRowLaps.Y + StepOffY;
+            Hit("LessLaps", StepX, Y, StepHalfW, StepH);
+            Hit("MoreLaps", StepX + StepHalfW, Y, StepHalfW, StepH);
+        }
+        {
+            const float Y = TourMenuSafeFrame::HomeRowAICount.Y + StepOffY;
+            Hit("LessAI", StepX, Y, StepHalfW, StepH);
+            Hit("MoreAI", StepX + StepHalfW, Y, StepHalfW, StepH);
+        }
+        if (!bNoAi)
+        {
+            const float Y = TourMenuSafeFrame::HomeRowDifficulty.Y + StepOffY;
+            Hit("DiffPrev", StepX, Y, StepHalfW, StepH);
+            Hit("DiffNext", StepX + StepHalfW, Y, StepHalfW, StepH);
+        }
+        Hit("HomeAILineupRow",
+            TourMenuSafeFrame::HomeRowAILineup.X, TourMenuSafeFrame::HomeRowAILineup.Y,
+            TourMenuSafeFrame::HomeRowAILineup.W, TourMenuSafeFrame::HomeRowAILineup.H);
+        {
+            const float Y = TourMenuSafeFrame::HomeRowTimeOfDay.Y + StepOffY;
+            Hit("MenuTimeOfDayPrev", StepX, Y, StepHalfW, StepH);
+            Hit("MenuTimeOfDayNext", StepX + StepHalfW, Y, StepHalfW, StepH);
+        }
+        {
+            const float Y = TourMenuSafeFrame::HomeRowWeather.Y + StepOffY;
+            Hit("MenuWeatherPrev", StepX, Y, StepHalfW, StepH);
+            Hit("MenuWeatherNext", StepX + StepHalfW, Y, StepHalfW, StepH);
+        }
+        Hit("MenuStart",
+            TourMenuSafeFrame::HomeStartCta.X, TourMenuSafeFrame::HomeStartCta.Y,
+            TourMenuSafeFrame::HomeStartCta.W, TourMenuSafeFrame::HomeStartCta.H);
     }
     else if (Garage)
     {
@@ -846,10 +889,20 @@ void ATourDisplay::DrawHUD()
         {
             Hit(FName(*FString::Printf(TEXT("View%d"), I)), MenuA2::ContentLeftX + 54.f + float(I) * 164.f, 774.f, 158.f, 46.f);
         }
+        // Compact bottom-right atmosphere steppers (100% inside BottomSessionDock Y = 732..766)
+        {
+            const auto& TodR = TourMenuSafeFrame::CircuitTimeOfDayStepper;
+            const auto& WxR = TourMenuSafeFrame::CircuitWeatherStepper;
+            Hit("MenuTimeOfDayPrev", TodR.X, TodR.Y, TodR.W * 0.5f, TodR.H);
+            Hit("MenuTimeOfDayNext", TodR.X + TodR.W * 0.5f, TodR.Y, TodR.W * 0.5f, TodR.H);
+            Hit("MenuWeatherPrev", WxR.X, WxR.Y, WxR.W * 0.5f, WxR.H);
+            Hit("MenuWeatherNext", WxR.X + WxR.W * 0.5f, WxR.Y, WxR.W * 0.5f, WxR.H);
+        }
         Hit("Details", 1179.f, 774.f, 166.f, 46.f);
         if (Car->bMenuDetails)
         {
-            Hit("DetailsClose", 1401.f, 718.f, 130.f, 30.f);
+            const auto& GD = TourMenuSafeFrame::CircuitGuideDrawer;
+            Hit("DetailsClose", GD.X + GD.W - 154.f, GD.Y + GD.H - 42.f, 130.f, 30.f);
         }
         Hit("Confirm", 1355.f, 774.f, 200.f, 46.f);
     }

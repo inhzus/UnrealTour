@@ -294,6 +294,17 @@ namespace TourMenu
     FString RaceModeDescription(ERaceMode Mode);
     FString QualifyingAutoUpgradeToast();
     bool ParseRaceMode(const FString& Text, ERaceMode& Out);
+    FString TimeOfDayRowLabel();
+    FString WeatherRowLabel();
+    FString TimeOfDayCompactPrefix();
+    FString WeatherCompactPrefix();
+    FString ResolvedTimeOfDayLabel(ETourResolvedTimeOfDay Tod);
+    FString TimeOfDayStaticLabel(ETourTimeOfDaySetting Setting);
+    FString TimeOfDayDisplayLabel(ETourTimeOfDaySetting Setting, ETourResolvedTimeOfDay ResolvedAuto);
+    FString TimeOfDayDisplayLabel(const FMenuState& State);
+    FString WeatherLabel(ETourWeather Weather);
+    ETourResolvedTimeOfDay EffectiveResolvedTimeOfDay(const FMenuState& State);
+    FString AtmosphereSummaryTag(const FMenuState& State);
     FString FocusLabel(EFocus Focus);
 
     // Localized display helpers (keep English IDs/terms intact when English is active
@@ -336,6 +347,11 @@ namespace TourMenu
     int32 EffectiveAICount(const FMenuState& State);
     int32 EffectiveLapCount(const FMenuState& State);
     int32 TotalGridCars(const FMenuState& State);
+    void RefreshResolvedAutoTimeOfDay(FMenuState& State, const TCHAR* CmdLine = nullptr);
+    void SetTimeOfDay(FMenuState& State, ETourTimeOfDaySetting Setting, const TCHAR* CmdLine = nullptr);
+    void MoveTimeOfDay(FMenuState& State, int32 Delta, const TCHAR* CmdLine = nullptr);
+    void SetWeather(FMenuState& State, ETourWeather Weather);
+    void MoveWeather(FMenuState& State, int32 Delta);
 
     // Data-driven AI opponent vehicle lineup customization & pool-based auto-fill (Item 241).
     // 100% driven by TourVehicleRegistry::All() (zero hardcoded 3-car assumptions).
@@ -382,6 +398,8 @@ namespace TourMenu
         FString CustomAILineup;
         FString AIVehiclePool;
         FString AIVehicleSlots;
+        FString TimeOfDay;
+        FString Weather;
         FString SettingsCommand;
 
         bool AnySelection() const;
@@ -398,7 +416,9 @@ namespace TourMenu
     // valid selection untouched.
     void ApplyConfig(FMenuState& State, const FConfigValues& Layer);
     void ResolveConfig(FMenuState& State, const FConfigValues& Defaults, const FConfigValues& User,
-                       const FConfigValues& Cli, FString* OutSettingsCommand = nullptr);
+                       const FConfigValues& Cli, FString* OutSettingsCommand = nullptr,
+                       const TCHAR* CmdLineOverride = nullptr);
+    FConfigValues CliConfigFrom(const TCHAR* CmdLine);
     FConfigValues CliConfig();
     FString DefaultMenuConfigPath();
     FString UserMenuConfigPath();

@@ -50,10 +50,15 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
     built = sub.set_lods(sm, opts)
     assert built == len(lod_specs), f"{path}: expected {len(lod_specs)} LODs, got {built}"
 
-    # Translucent GLASS glazing on shells never casts opaque shadows and must stay excluded
-    # from the HWRT TLAS so LOD1 rasterized curved windows (e.g. BMW M4 GT3 rear quarter
-    # windows) never self-intersect against the LOD0 HWRT BLAS as dark triangular patches.
+    # Keep HWRT bound to rendering LODs (RayTracingProxy disabled) so Track LOD1 rasterization
+    # (bOverrideMinLOD=true, MinLOD=1, ForcedLodModel=2) matches the exact LOD1 HWRT BLAS
+    # while Showroom hero (bShowroomHeroLOD=true) retains lossless LOD0.
     if path.endswith("_Shell"):
+        sm.set_editor_property("support_ray_tracing", True)
+        rt_proxy = sm.get_editor_property("ray_tracing_proxy_settings")
+        if rt_proxy.get_editor_property("enabled"):
+            rt_proxy.set_editor_property("enabled", False)
+            sm.set_editor_property("ray_tracing_proxy_settings", rt_proxy)
         slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
         if "GLASS" in slots:
             glass_slot = slots.index("GLASS")
@@ -62,7 +67,7 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
                     if sub.get_lod_material_slot(sm, lod_idx, sec_idx) == glass_slot:
                         sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
                         sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
-            u.log(f"[OptimizeWave1AGt3LODs] {path}: excluded GLASS slot {glass_slot} from HWRT & shadow casting across {built} LODs")
+            u.log(f"[OptimizeWave1AGt3LODs] {path}: aligned rendering-LOD HWRT & excluded GLASS slot {glass_slot} across {built} LODs")
 
     assert assets.save_loaded_asset(sm, False), f"Failed saving {path}"
     sizes = sub.get_lod_screen_sizes(sm)
@@ -92,7 +97,9 @@ def optimize_car(sub, assets, prefix):
             bname = f"SM_{prefix}_Brake{corner}"
             report[bname] = configure_mesh_lods(sub, assets, f"{dest}/{bname}", BRAKE_LODS)
 
-    (ROOT / "Saved" / prefix / "ue_lods_report.json").write_text(
+    out_dir = ROOT / "Saved" / prefix
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "ue_lods_report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
     u.log(f"[OptimizeWave1AGt3LODs] Precision multi-LODs built & saved for {prefix}.")

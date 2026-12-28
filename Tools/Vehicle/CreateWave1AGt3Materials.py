@@ -408,19 +408,38 @@ return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
     wire(norm_ws, opacity, "N")
     wire(cam_vec, opacity, "V")
 
-    r_in = u.CustomInput()
-    r_in.set_editor_property("input_name", "R")
+    metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
+
+    r_inputs = []
+    for pname in ("R", "M", "N"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        r_inputs.append(pin)
     rough = expression(
         mat, "Custom", -260, -140,
-        description="Crisp optical glass roughness",
-        inputs=[r_in],
+        description="Optical glass roughness + metallic mirror Specular AA clamp",
+        inputs=r_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="return clamp(min(R, 0.055), 0.012, 0.08);",
+        code="""
+float clearGlassR = clamp(min(R, 0.055), 0.012, 0.08);
+if (M < 0.5)
+{
+    return clearGlassR;
+}
+float3 nNorm = normalize(N);
+float3 dndu = ddx(nNorm);
+float3 dndv = ddy(nNorm);
+float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+float aaR2 = min(nVar * 0.45, 0.16);
+float aaRough = sqrt(saturate(clearGlassR * clearGlassR + aaR2));
+return max(0.09, aaRough);
+""",
     )
     wire(mr, rough, "R", "G")
+    wire(metallic_scaled, rough, "M")
+    wire(norm_ws, rough, "N")
 
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
-    metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
 
     em_inputs = []
     for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak"):
@@ -489,6 +508,11 @@ def build_car(cfg):
     prefix = cfg["prefix"]
     dest = f"/Game/Vehicle/{prefix}"
     tex = import_textures(prefix, dest, cfg["textures"])
+
+    if os.getenv("WAVE1A_GLASS_ONLY") == "1":
+        build_glass(prefix, dest, tex, two_sided=cfg.get("glass_two_sided", True))
+        u.log(f"[CreateWave1AGt3Materials] Rebuilt glass material only for {prefix}.")
+        return
 
     build_coachwork_opaque(prefix, dest, tex)
     build_chassis_masked(prefix, dest, tex)

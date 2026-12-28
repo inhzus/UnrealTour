@@ -147,6 +147,9 @@ if (Carbon > 0.01)
     float2 uv = (an.z > an.x && an.z > an.y) ? uvXY : ((an.y > an.x) ? uvXZ : uvYZ);
     // Rotate 30 deg for authentic motorsport diagonal twill weave
     float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * scale;
+    // Distance anti-aliasing fade: preserves 100% crisp weave in Showroom & close-ups while
+    // eliminating high-frequency normal/roughness shimmer on carbon mirrors & endplates at Far Chase.
+    float weaveFade = 1.0 - smoothstep(0.18, 0.55, max(fwidth(ruv.x), fwidth(ruv.y)));
     float2 f = frac(ruv);
     float2 id = floor(ruv);
     float diag = frac((id.x + id.y) * 0.25);
@@ -160,13 +163,15 @@ if (Carbon > 0.01)
     // Alternating anisotropic glint between warp & weft tows (calibrated to avoid frosted backlit wing blowout)
     float ndv = saturate(dot(normalize(N), normalize(V)));
     float glint = lerp(0.62, 1.48, isWarp) * (0.75 + 0.40 * ndv);
-    float cMul = lerp(0.30, 1.52, weaveVal) * lerp(0.86, 1.12, saturate(glint * 0.65)) * 1.10;
+    float cMulRaw = lerp(0.30, 1.52, weaveVal) * lerp(0.86, 1.12, saturate(glint * 0.65)) * 1.10;
+    float cMulAvg = 1.12 * lerp(0.86, 1.12, saturate(0.65 * (0.75 + 0.40 * ndv))) * 1.10;
+    float cMul = lerp(cMulAvg, cMulRaw, weaveFade);
     colorMul = lerp(colorMul, cMul, Carbon);
-    // Crisp subtle twill bump normal so sunlight plays across alternating fiber bands
-    float slope = (uAcross - 0.5) * 0.32;
+    // Crisp subtle twill bump normal so sunlight plays across alternating fiber bands (faded at distance)
+    float slope = (uAcross - 0.5) * 0.32 * weaveFade;
     nx += Carbon * (isWarp > 0.5 ? slope : -slope * 0.35);
     ny += Carbon * (isWarp > 0.5 ? -slope * 0.35 : slope);
-    roughDelta += Carbon * lerp(0.10, -0.06, towCrown);
+    roughDelta += Carbon * lerp(0.10, -0.06, towCrown) * weaveFade;
 }
 
 // 3. Brushed CNC / brake-rotor / exhaust metallic sheen (modulated by wheel SpinSpeed)
@@ -237,14 +242,27 @@ specular = custom(
 )
 output(specular, "SPECULAR")
 
-# Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation
+# Kaplanyan-Hill screen-space geometric Specular AA variance (0 on flat body panels & Showroom hero paint)
+spec_aa_var = custom(
+    -760, -200, "Kaplanyan-Hill geometric Specular AA variance", """
+float3 nNorm = normalize(N);
+float3 dndu = ddx(nNorm);
+float3 dndv = ddy(nNorm);
+float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+return min(nVar * 0.45, 0.16);
+""",
+    1, N=normal_ws,
+)
+
+# Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation + Specular AA
 base_rough = custom(
-    -380, -200, "Dual-lobe base roughness", """
+    -380, -200, "Dual-lobe base roughness + Specular AA", """
 float paintBase = clamp(Rough * (1.0 - 0.62 * PaintMask), 0.055, 0.34);
 float r = lerp(Rough, paintBase, Coat * 0.85 * saturate(1.0 - max(0.0, Metal - 0.72) * 3.5));
-return clamp(r + Detail.y, 0.04, 0.96);
+r = clamp(r + Detail.y, 0.04, 0.96);
+return sqrt(saturate(r * r + SpecAA));
 """,
-    1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail,
+    1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail, SpecAA=spec_aa_var,
 )
 output(base_rough, "ROUGHNESS")
 
@@ -259,11 +277,16 @@ output(micro_normal, "NORMAL")
 
 output(coat, "CUSTOM_DATA0")
 
-# Crisp glossy clear-coat roughness on paint/piano-black/carbon; softer on satin trims
+# Crisp glossy clear-coat roughness on paint/piano-black (100% mirror-glossy Lightning Yellow);
+# calm satin clearcoat (~0.19) on woven carbon aero + Kaplanyan-Hill Specular AA on sharp bevels.
 coat_rough = custom(
-    -380, -20, "Adaptive clear coat roughness",
-    "return clamp(lerp(0.16, CoatRough, smoothstep(0.1,0.95,Coat)) - Carbon * CoatRough * 0.35 + Carbon * 0.012, 0.010, 0.35);",
-    1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave,
+    -380, -20, "Adaptive clear coat roughness + Specular AA", """
+float baseCoatR = lerp(0.16, CoatRough, smoothstep(0.1, 0.95, Coat));
+float cr = lerp(baseCoatR, clamp(max(baseCoatR, 0.19), 0.18, 0.22), saturate(Carbon));
+cr = clamp(cr, 0.010, 0.40);
+return sqrt(saturate(cr * cr + SpecAA * 0.85));
+""",
+    1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave, SpecAA=spec_aa_var,
 )
 output(coat_rough, "CUSTOM_DATA1")
 

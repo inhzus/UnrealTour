@@ -246,6 +246,9 @@ if (Flake > 0.01)
 float3 an = abs(normalize(LN));
 float2 uv = (an.z > an.x && an.z > an.y) ? LP.xy : ((an.y > an.x) ? LP.xz : LP.yz);
 float2 ruv = float2(uv.x * 0.866 - uv.y * 0.5, uv.x * 0.5 + uv.y * 0.866) * 1.90;
+// Distance anti-aliasing fade: preserves crisp 2x2 weave in Showroom & close-ups while
+// eliminating high-frequency moire shimmer on thin carbon endplates/mirrors at Far Chase.
+float weaveFade = 1.0 - smoothstep(0.18, 0.55, max(fwidth(ruv.x), fwidth(ruv.y)));
 float2 f = frac(ruv);
 float2 id = floor(ruv);
 float diag = frac((id.x + id.y) * 0.25);
@@ -256,8 +259,10 @@ float towCrown = sin(uAcross * 3.14159265);
 float towArch = sin(uAlong * 3.14159265);
 float weaveVal = (0.30 + 0.70 * towCrown) * (0.75 + 0.25 * towArch);
 float glint = lerp(0.65, 1.42, isWarp) * (0.75 + 0.40 * ndv);
-float carbonMul = lerp(0.35, 1.48, weaveVal) * lerp(0.86, 1.12, saturate(glint * 0.65));
-float carbonRough = lerp(0.08, -0.05, towCrown);
+float carbonMulRaw = lerp(0.35, 1.48, weaveVal) * lerp(0.86, 1.12, saturate(glint * 0.65));
+float carbonMulAvg = 1.11 * lerp(0.86, 1.12, saturate(0.65 * (0.75 + 0.40 * ndv)));
+float carbonMul = lerp(carbonMulAvg, carbonMulRaw, weaveFade);
+float carbonRough = lerp(0.08, -0.05, towCrown) * weaveFade;
 return float4(flakeMul, flakeRough, carbonMul, carbonRough);
 """,
         4, LP=local_pos, LN=local_normal, N=normal_ws, V=cam_vec, Flake=flake_strength,
@@ -325,21 +330,38 @@ return lerp(heroRgb, cleanRgb, rp);
 
     # Dual-Path PBR scalars packed in one clean custom node:
     # float4(Metallic, Roughness, ClearCoat, ClearCoatRoughness)
+    # Includes Kaplanyan-Hill screen-space geometric Specular AA, satin carbon floor on
+    # PaintMask.g (Repaint == 0 & 1), and mirror-chrome roughness clamp / ClearCoat removal.
     pbr_pack = custom(
-        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack", """
+        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack + Specular AA", """
 float rp = saturate(Repaint);
 float rPaint = saturate(PMask.r);
 float gCarbon = saturate(PMask.g);
 float bAccent = saturate(PMask.b * saturate(AccentStr));
 float aEmblem = saturate(PMaskA);
 
-// Hero RaceLivery PBR
-float hMetal = HeroMR.b;
-float hRough = HeroMR.g;
-float hCoat = HCoat;
-float hCoatR = HCoatRough;
+// Kaplanyan-Hill screen-space geometric Specular AA:
+// On flat/broad body panels & Showroom hero paint, nVar ~= 0 (zero dulling);
+// on thin 2-8px vertical endplate bevels & mirror edges, widens GGX lobe cleanly.
+float3 nNorm = normalize(N);
+float3 dndu = ddx(nNorm);
+float3 dndv = ddy(nNorm);
+float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+float aaR2 = min(nVar * 0.45, 0.16);
 
-// Clean FactoryPaint / MinimalistStripe PBR
+// Hero RaceLivery PBR (Repaint == 0):
+// 1) Bare-carbon aero (PaintMask.g) gets physically authentic autoclave satin floor (>= 0.27)
+//    & clearcoat roughness (>= 0.24), cleanly exiting noisy half-res Epic HWRT (<= 0.25).
+// 2) Mirror chrome pixels (e.g. BMW M4 GT3 BODY-slot mirror glass) drop redundant outer
+//    ClearCoat and clamp Roughness >= 0.11 to prevent single-ray Dirac fireflies.
+float isMirrorChrome = step(0.85, HeroMR.b) * step(HeroMR.g, 0.06);
+float heroBaseFloor = lerp(0.06, 0.27, gCarbon);
+float hMetal = HeroMR.b;
+float hRough = max(HeroMR.g, lerp(heroBaseFloor, 0.11, isMirrorChrome));
+float hCoat = lerp(HCoat, min(HCoat, 0.28), gCarbon) * (1.0 - isMirrorChrome);
+float hCoatR = max(HCoatRough, lerp(0.035, 0.24, gCarbon));
+
+// Clean FactoryPaint / MinimalistStripe PBR (Repaint == 1)
 float coatW = smoothstep(0.05, 0.56, PCoat);
 float pMetal = clamp(Metal + saturate(Flake * 1.6) * coatW * 0.16, 0.0, 0.94);
 float pRough = clamp(Rough + Micro.y, 0.04, 0.94);
@@ -362,11 +384,11 @@ float cRough = lerp(0.32, pRough, rPaint);
 float cCoat = lerp(0.25, pCoat, rPaint);
 float cCoatR = lerp(0.16, pCoatR, rPaint);
 
-// Satin-clearcoated 2x2 twill carbon aero (NEVER high-gloss plastic, NEVER chalky)
+// Satin-clearcoated 2x2 twill carbon aero (physical autoclave satin >= 0.26, coatR 0.24)
 cMetal = lerp(cMetal, 0.14, gCarbon);
-cRough = lerp(cRough, clamp(0.29 + Micro.w, 0.16, 0.52), gCarbon);
-cCoat = lerp(cCoat, 0.45, gCarbon);
-cCoatR = lerp(cCoatR, 0.12, gCarbon);
+cRough = lerp(cRough, clamp(0.29 + Micro.w, 0.26, 0.52), gCarbon);
+cCoat = lerp(cCoat, 0.28, gCarbon);
+cCoatR = lerp(cCoatR, 0.24, gCarbon);
 
 // OEM manufacturer emblem crest
 cMetal = lerp(cMetal, 0.38, aEmblem);
@@ -374,12 +396,16 @@ cRough = lerp(cRough, 0.18, aEmblem);
 cCoat = lerp(cCoat, 0.85, aEmblem);
 cCoatR = lerp(cCoatR, 0.04, aEmblem);
 
-return float4(
-    lerp(hMetal, cMetal, rp),
-    lerp(hRough, cRough, rp),
-    lerp(hCoat, cCoat, rp),
-    lerp(hCoatR, cCoatR, rp)
-);
+float outMetal = lerp(hMetal, cMetal, rp);
+float outRough = lerp(hRough, cRough, rp);
+float outCoat = lerp(hCoat, cCoat, rp);
+float outCoatR = lerp(hCoatR, cCoatR, rp);
+
+// Apply Kaplanyan-Hill geometric Specular AA variance to final roughness & clearcoat roughness
+outRough = sqrt(saturate(outRough * outRough + aaR2));
+outCoatR = sqrt(saturate(outCoatR * outCoatR + aaR2 * 0.85));
+
+return float4(outMetal, outRough, outCoat, outCoatR);
 """,
         4,
         Repaint=repaint,
@@ -396,6 +422,7 @@ return float4(
         PCoat=paint_coat,
         PCoatRough=paint_coat_rough,
         Micro=micro_detail,
+        N=normal_ws,
     )
 
     def mask_ch(src, r=False, g=False, b=False, a=False, x=-80, y=0):
@@ -465,25 +492,37 @@ def update_body_instance(spec, body_mat, paint_mask_tex, clean_base_tex):
     u.log(f"[WaveBMat] Updated material instance {mi_path}")
 
 
+def load_or_import_tex(src_path: Path, dest_folder: str, dest_name: str, kind: str, materials_only: bool):
+    asset_path = f"{dest_folder}/{dest_name}"
+    if materials_only or not src_path.is_file():
+        tex = assets.load_asset(asset_path)
+        assert tex is not None, f"Missing existing texture {asset_path} (and source PNG {src_path} absent)"
+        u.log(f"[WaveBMat] Reusing existing texture {asset_path}")
+        return tex
+    return import_tex(src_path, dest_folder, dest_name, kind)
+
+
 def main():
+    import os
+    materials_only = os.getenv("WAVEB_MATERIALS_ONLY") == "1"
     for spec in CAR_SPECS:
         folder = spec["folder"]
         dest = spec["dest"]
         prefix = spec["prefix"]
         src_dir = OUT_ROOT / folder
 
-        pm_tex = import_tex(
+        pm_tex = load_or_import_tex(
             src_dir / f"T_{prefix}_BODY_PaintMask.png",
-            dest, f"T_{prefix}_BODY_PaintMask", "paintmask_bc7",
+            dest, f"T_{prefix}_BODY_PaintMask", "paintmask_bc7", materials_only,
         )
-        cb_tex = import_tex(
+        cb_tex = load_or_import_tex(
             src_dir / f"T_{prefix}_BODY_CleanBase.png",
-            dest, f"T_{prefix}_BODY_CleanBase", "color",
+            dest, f"T_{prefix}_BODY_CleanBase", "color", materials_only,
         )
         if spec.get("clean_glass"):
-            import_tex(
+            load_or_import_tex(
                 src_dir / f"T_{prefix}_GLASS_CleanBaseColor.png",
-                dest, f"T_{prefix}_GLASS_CleanBaseColor", "color",
+                dest, f"T_{prefix}_GLASS_CleanBaseColor", "color", materials_only,
             )
 
         body_mat = build_wave_b_body_material(spec, pm_tex, cb_tex)

@@ -1427,15 +1427,19 @@ void ATourCarBody::BeginPlay()
 			{
 				// Showroom 70mm telephoto hero: pin lossless LOD0.
 				StaticShell->bOverrideMinLOD = false;
+				StaticShell->MinLOD = 0;
 				StaticShell->SetForcedLodModel(1);
+				StaticShell->MarkRenderStateDirty();
 			}
 			else if (GT3Shell->GetNumLODs() > 1)
 			{
-				// Track racing (1-8 cars): start at silhouette-preserving LOD1 and step down
-				// automatically to LOD2/LOD3 for mid/far AI cars.
+				// Track racing (1-8 cars): lock HeroClose rasterization and HWRT BLAS to identical
+				// LOD1 geometry (eliminating 2.17-11.34 mm LOD1-vs-LOD0 grazing self-intersection);
+				// ApplyDetailTier steps distant rivals down cleanly to LOD2/LOD3.
 				StaticShell->bOverrideMinLOD = true;
 				StaticShell->MinLOD = 1;
-				StaticShell->SetForcedLodModel(0);
+				StaticShell->SetForcedLodModel(2); // 1-based -> LOD1
+				StaticShell->MarkRenderStateDirty();
 			}
 			const int32 BodySlot = StaticShell->GetMaterialIndex(TEXT("BODY"));
 			PaintMaterial = BodySlot == INDEX_NONE ? nullptr : StaticShell->CreateDynamicMaterialInstance(BodySlot);
@@ -1839,9 +1843,9 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 		const int32 NumShellLODs = StaticShell->GetStaticMesh()->GetNumLODs();
 		if (NumShellLODs > 1)
 		{
-			// ForcedLodModel is 1-based (0 = auto, 3 = LOD2, 4 = LOD3).
+			// ForcedLodModel is 1-based (2 = LOD1, 3 = LOD2, 4 = LOD3), keeping raster & HWRT BLAS aligned.
 			const int32 TargetForcedLod = (NewTier == ERivalDetailTier::HeroClose)
-				? 0
+				? FMath::Min(2, NumShellLODs)
 				: (NewTier == ERivalDetailTier::DistantMid ? FMath::Min(3, NumShellLODs) : FMath::Min(4, NumShellLODs));
 			if (StaticShell->ForcedLodModel != TargetForcedLod)
 			{

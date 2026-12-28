@@ -56,6 +56,25 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
     ]
     built = sub.set_lods(sm, opts)
     assert built == len(lod_specs), f"{path}: expected {len(lod_specs)} LODs, got {built}"
+
+    # Keep HWRT bound to rendering LODs (aligned with Track LOD1 rasterization) and exclude
+    # translucent GLASS glazing from HWRT & shadow casting across all 4 LODs.
+    if path.endswith("_Shell"):
+        sm.set_editor_property("support_ray_tracing", True)
+        rt_proxy = sm.get_editor_property("ray_tracing_proxy_settings")
+        if rt_proxy.get_editor_property("enabled"):
+            rt_proxy.set_editor_property("enabled", False)
+            sm.set_editor_property("ray_tracing_proxy_settings", rt_proxy)
+        slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
+        if "GLASS" in slots:
+            glass_slot = slots.index("GLASS")
+            for lod_idx in range(built):
+                for sec_idx in range(sm.get_num_sections(lod_idx)):
+                    if sub.get_lod_material_slot(sm, lod_idx, sec_idx) == glass_slot:
+                        sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
+                        sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
+            u.log(f"[OptimizeGT3LODs] {path}: aligned rendering-LOD HWRT & excluded GLASS slot {glass_slot} across {built} LODs")
+
     assert assets.save_loaded_asset(sm, False), f"Failed saving {path}"
     sizes = sub.get_lod_screen_sizes(sm)
     summary = ", ".join(
@@ -72,6 +91,9 @@ def main():
 
     if os.getenv("GT3_WHEELS_ONLY") != "1":
         configure_mesh_lods(sub, assets, f"{DEST}/SM_GT3_Shell", SHELL_LODS)
+    if os.getenv("GT3_SHELL_ONLY") == "1":
+        u.log("[OptimizeGT3LODs] Shell-only multi-LOD & HWRT alignment complete.")
+        return
     for corner in ("FL", "FR", "RL", "RR"):
         path = f"{DEST}/SM_GT3_Wheel{corner}"
         configure_mesh_lods(sub, assets, path, WHEEL_LODS)

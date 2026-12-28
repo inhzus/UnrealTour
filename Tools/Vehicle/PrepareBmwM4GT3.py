@@ -814,21 +814,42 @@ def main():
             corner_normals = src_mesh.corner_normals
             uv_layer = src_mesh.uv_layers[0]
             is_shell_glass = (asset_name == "SM_BmwM4GT3_Shell" and d["slot"] == "GLASS")
+            is_shell_body = (asset_name == "SM_BmwM4GT3_Shell" and d["slot"] == "BODY")
+            flipped_mirror_tris = 0
             for tri in src_mesh.loop_triangles:
                 a, b, c = tri.vertices
+                ctr_tri = (src_mesh.vertices[a].co + src_mesh.vertices[b].co + src_mesh.vertices[c].co) / 3.0 - pivot
                 if is_shell_glass:
                     # Strip inward-facing back-wall faces on side & rear-quarter windows so
                     # single-sided translucent M_BmwM4GT3_Glass never overdraws across the cabin.
-                    ctr_tri = (src_mesh.vertices[a].co + src_mesh.vertices[b].co + src_mesh.vertices[c].co) / 3.0 - pivot
                     if -1.45 <= ctr_tri.x <= 0.70 and abs(ctr_tri.y) > 0.58 and ctr_tri.z > 0.36:
                         if tri.normal.y * ctr_tri.y < -0.25 * abs(ctr_tri.y):
                             continue
-                faces.append((v_base + a, v_base + b, v_base + c))
-                face_mats.append(mat_idx)
-                for li in tri.loops:
-                    loop_normals.append(tuple(corner_normals[li].vector))
-                    uv = uv_layer.data[li].uv
-                    uv_data.extend((uv.x, uv.y))
+                flip_mirror = False
+                if is_shell_body and 0.30 <= ctr_tri.x <= 0.44 and abs(ctr_tri.y) >= 0.88 and 0.41 <= ctr_tri.z <= 0.56 and tri.normal.x > 0.5:
+                    avg_u = sum(uv_layer.data[li].uv.x for li in tri.loops) / 3.0
+                    avg_v = sum(uv_layer.data[li].uv.y for li in tri.loops) / 3.0
+                    if avg_u >= 0.85 and avg_v <= 0.10:
+                        flip_mirror = True
+                        flipped_mirror_tris += 1
+                if flip_mirror:
+                    # Flip inverted +X side-mirror glass faces so normals genuinely face -X (rearward).
+                    faces.append((v_base + a, v_base + c, v_base + b))
+                    face_mats.append(mat_idx)
+                    for li in (tri.loops[0], tri.loops[2], tri.loops[1]):
+                        n = corner_normals[li].vector
+                        loop_normals.append((-n.x, -n.y, -n.z))
+                        uv = uv_layer.data[li].uv
+                        uv_data.extend((uv.x, uv.y))
+                else:
+                    faces.append((v_base + a, v_base + b, v_base + c))
+                    face_mats.append(mat_idx)
+                    for li in tri.loops:
+                        loop_normals.append(tuple(corner_normals[li].vector))
+                        uv = uv_layer.data[li].uv
+                        uv_data.extend((uv.x, uv.y))
+            if flipped_mirror_tris:
+                print(f"Flipped {flipped_mirror_tris} inverted +X BMW mirror-glass tris to face -X in {obj.name}")
 
         me = bpy.data.meshes.new(asset_name)
         me.from_pydata(verts, [], faces)

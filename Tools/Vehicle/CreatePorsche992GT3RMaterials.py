@@ -300,18 +300,33 @@ return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
     wire(cam_vec, opacity, "V")
 
     rough_inputs = []
-    for pname in ("R",):
+    for pname in ("R", "M", "N"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         rough_inputs.append(pin)
     rough = expression(
         mat, "Custom", -260, -140,
-        description="Crisp optical glass roughness",
+        description="Optical glass roughness + metallic mirror Specular AA clamp",
         inputs=rough_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="return clamp(min(R, 0.055), 0.012, 0.08);",
+        code="""
+float clearGlassR = clamp(min(R, 0.055), 0.012, 0.08);
+if (M < 0.5)
+{
+    return clearGlassR;
+}
+float3 nNorm = normalize(N);
+float3 dndu = ddx(nNorm);
+float3 dndv = ddy(nNorm);
+float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+float aaR2 = min(nVar * 0.45, 0.16);
+float aaRough = sqrt(saturate(clearGlassR * clearGlassR + aaR2));
+return max(0.09, aaRough);
+""",
     )
     wire(mr, rough, "R", "G")
+    wire(mr, rough, "M", "B")
+    wire(norm_ws, rough, "N")
 
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
 
@@ -384,6 +399,11 @@ def main():
         assert all(tex.values()), "Missing Porsche992GT3R textures. Run full import first."
     else:
         tex = import_textures()
+
+    if os.getenv("P992_GLASS_ONLY") == "1":
+        build_glass(tex)
+        u.log("[CreatePorsche992GT3RMaterials] Rebuilt M_Porsche992GT3R_Glass only.")
+        return
 
     build_coachwork_opaque(tex)
     build_chassis_masked(tex)

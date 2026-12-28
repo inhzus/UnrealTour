@@ -14,6 +14,7 @@ Follows Item 178/179 & Visuals Item 95 lessons:
     gameplay, ~34k mid-range AI, and ~12k far AI with zero shader warnings.
 """
 import json
+import os
 from pathlib import Path
 import unreal as u
 
@@ -56,6 +57,25 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
     ]
     built = sub.set_lods(sm, opts)
     assert built == len(lod_specs), f"{path}: expected {len(lod_specs)} LODs, got {built}"
+
+    # Keep HWRT bound to rendering LODs (aligned with Track LOD1 rasterization) and exclude
+    # translucent GLASS glazing from HWRT & shadow casting across all 4 LODs.
+    if path.endswith("_Shell"):
+        sm.set_editor_property("support_ray_tracing", True)
+        rt_proxy = sm.get_editor_property("ray_tracing_proxy_settings")
+        if rt_proxy.get_editor_property("enabled"):
+            rt_proxy.set_editor_property("enabled", False)
+            sm.set_editor_property("ray_tracing_proxy_settings", rt_proxy)
+        slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
+        if "GLASS" in slots:
+            glass_slot = slots.index("GLASS")
+            for lod_idx in range(built):
+                for sec_idx in range(sm.get_num_sections(lod_idx)):
+                    if sub.get_lod_material_slot(sm, lod_idx, sec_idx) == glass_slot:
+                        sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
+                        sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
+            u.log(f"[OptimizePorsche992GT3RLODs] {path}: aligned rendering-LOD HWRT & excluded GLASS slot {glass_slot} across {built} LODs")
+
     assert assets.save_loaded_asset(sm, False), f"Failed saving {path}"
     sizes = sub.get_lod_screen_sizes(sm)
     lods_info = []
@@ -77,19 +97,22 @@ def main():
 
     report = {}
     report["SM_Porsche992GT3R_Shell"] = configure_mesh_lods(sub, assets, f"{DEST}/SM_Porsche992GT3R_Shell", SHELL_LODS)
-    for corner in ("FL", "FR", "RL", "RR"):
-        wname = f"SM_Porsche992GT3R_Wheel{corner}"
-        wpath = f"{DEST}/{wname}"
-        report[wname] = configure_mesh_lods(sub, assets, wpath, WHEEL_LODS)
-        bb = assets.load_asset(wpath).get_bounding_box()
-        assert abs(bb.max.z - 34.0) < 0.5 and abs(bb.min.z + 34.0) < 0.5, (
-            f"{wpath} rolling radius drifted: z={bb.min.z:.3f}..{bb.max.z:.3f}"
-        )
-    for corner in ("FL", "FR", "RL", "RR"):
-        bname = f"SM_Porsche992GT3R_Brake{corner}"
-        report[bname] = configure_mesh_lods(sub, assets, f"{DEST}/{bname}", BRAKE_LODS)
+    if os.getenv("P992_SHELL_ONLY") != "1":
+        for corner in ("FL", "FR", "RL", "RR"):
+            wname = f"SM_Porsche992GT3R_Wheel{corner}"
+            wpath = f"{DEST}/{wname}"
+            report[wname] = configure_mesh_lods(sub, assets, wpath, WHEEL_LODS)
+            bb = assets.load_asset(wpath).get_bounding_box()
+            assert abs(bb.max.z - 34.0) < 0.5 and abs(bb.min.z + 34.0) < 0.5, (
+                f"{wpath} rolling radius drifted: z={bb.min.z:.3f}..{bb.max.z:.3f}"
+            )
+        for corner in ("FL", "FR", "RL", "RR"):
+            bname = f"SM_Porsche992GT3R_Brake{corner}"
+            report[bname] = configure_mesh_lods(sub, assets, f"{DEST}/{bname}", BRAKE_LODS)
 
-    (ROOT / "Saved" / "Porsche992GT3R" / "ue_lods_report.json").write_text(
+    out_dir = ROOT / "Saved" / "Porsche992GT3R"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "ue_lods_report.json").write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8"
     )
     u.log("[OptimizePorsche992GT3RLODs] All Porsche 911 GT3 R (992) precision multi-LOD chains built and saved.")

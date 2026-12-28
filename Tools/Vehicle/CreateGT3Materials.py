@@ -265,21 +265,36 @@ return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
     wire(op_scale, opacity, "OpScale")
     wire(norm_ws, opacity, "N")
     wire(cam_vec, opacity, "V")
+    metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
     rough_inputs = []
-    for pname in ("R",):
+    for pname in ("R", "M", "N"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         rough_inputs.append(pin)
     rough = expression(
         mat, "Custom", -260, -140,
-        description="Crisp optical glass roughness",
+        description="Optical glass roughness + metallic mirror Specular AA clamp",
         inputs=rough_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
-        code="return clamp(min(R, 0.055), 0.012, 0.08);",
+        code="""
+float clearGlassR = clamp(min(R, 0.055), 0.012, 0.08);
+if (M < 0.5)
+{
+    return clearGlassR;
+}
+float3 nNorm = normalize(N);
+float3 dndu = ddx(nNorm);
+float3 dndv = ddy(nNorm);
+float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+float aaR2 = min(nVar * 0.45, 0.16);
+float aaRough = sqrt(saturate(clearGlassR * clearGlassR + aaR2));
+return max(0.09, aaRough);
+""",
     )
     wire(mr, rough, "R", "G")
+    wire(metallic_scaled, rough, "M")
+    wire(norm_ws, rough, "N")
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
-    metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
     emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
     output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")

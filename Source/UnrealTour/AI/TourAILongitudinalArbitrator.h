@@ -36,6 +36,11 @@ namespace TourAI
         double HotRearSlipOnsetRad;
         double HotRearSlipFullRad;
         double YawGuardThrottleFloorBase;
+        double YawGuardLowSpeedThrottleFloor;
+        double YawGuardLowSpeedFloorBlendLoMps;
+        double YawGuardLowSpeedFloorBlendHiMps;
+        double YawGuardDeepSpinCutLoRad;
+        double YawGuardDeepSpinCutHiRad;
         double YawGuardRefPowerToWeight;
         double YawGuardThrottleFloorMin;
         // Braking lookahead & off-line slew
@@ -97,9 +102,14 @@ namespace TourAI
             .HotRearThrottleMinScale    = 0.35,
             .HotRearSlipOnsetRad        = 0.075,
             .HotRearSlipFullRad         = 0.095,
-            .YawGuardThrottleFloorBase  = 0.62,
+            .YawGuardThrottleFloorBase  = 0.33,
+            .YawGuardLowSpeedThrottleFloor = 0.15,
+            .YawGuardLowSpeedFloorBlendLoMps = 22.0,
+            .YawGuardLowSpeedFloorBlendHiMps = 34.0,
+            .YawGuardDeepSpinCutLoRad   = 0.24,
+            .YawGuardDeepSpinCutHiRad   = 0.38,
             .YawGuardRefPowerToWeight   = 310.0,
-            .YawGuardThrottleFloorMin   = 0.28,
+            .YawGuardThrottleFloorMin   = 0.12,
             .BrakeMarginScale           = BrakeMarginScale,
             .CommittedWakeExemptDraft   = 0.35,
             .OffLineDropSlewMps2        = 38.0,

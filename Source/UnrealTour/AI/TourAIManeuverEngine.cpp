@@ -64,6 +64,59 @@ namespace ManeuverDetail
         double FollowHorizonSpeedScaleS;
         double FollowHorizonMinM;
         double FollowHorizonMaxM;
+        // Semantically typed maneuver execution constants (RC-5 de-aliasing)
+        double LeadBrakeLookDenomMps2;
+        double UnexpDraftGapScale;
+        double HighDraftMinFactor;
+        double HighDraftFullFactor;
+        double SurplusGapFadeLoM;
+        double OpenStraightGapHiM;
+        double SurplusCreditMarginMps;
+        double BarrierEngageLeadMps;
+        double WakeMinDownforceScale;
+        double YieldCornerSeverity;
+        double DefenseExpireMinGapM;
+        double SwitchbackHoldS;
+        double AttackSbsCommitFloorS;
+        double ExitProtectHoldS;
+        double BlueFlagRoomDiffM;
+        double BlueFlagMinSpeedMps;
+        double BlueFlagMinStepDsM;
+        double YellowBypassMinCorridorM;
+        double YellowBypassMinSpeedMps;
+        double YellowBypassSlopeClamp;
+        double YellowBypassMinBlendRateMps;
+        double EntryApproachLoM;
+        double EntrySpeedDropLoMps;
+        double StartGridLateTrackFrac;
+        double LaunchCloseCoastAccelMps2;
+        double LaunchCloseCoastClosingMps;
+        double LaunchGuardExtraBufM;
+        double SbsTrailingLeadDsM;
+        double SbsTieDsTolM;
+        double SbsDoorSqueezeDsM;
+        double ThreeWideSingleSideDropMps;
+        double SbsPinchBehindDsM;
+        double SideYieldAccScale;
+        double AntiRearDirectOuterPadM;
+        double PullOutMinBlendRateMps;
+        double PullOutLatSepSpeedMps;
+        double LeadNotHardBrkLoMps2;
+        double ClearBeforeBumperPadM;
+        double PassSideLeadAccFloorMps2;
+        double PassClearInnerShrinkM;
+        double BrakeOverlapAccLoMps2;
+        double BrakeOverlapLatClearHiM;
+        double FunnelAccFullMps2;
+        double FunnelGapLoM;
+        double CompactFollowExtraBufM;
+        double FunnelApexValidMinMps;
+        double FunnelMaxAccelMps2;
+        double CalmFollowAccelFloorMps2;
+        double CalmFollowExtraBufM;
+        double CbfMinLaneWeight;
+        double QuinticResyncMinSpeedMps;
+        double QuinticResyncSlopeClamp;
     };
 
     inline constexpr FManeuverExecConfig MExec = {
@@ -123,7 +176,59 @@ namespace ManeuverDetail
         .TimerFollowHysS          = 0.40,
         .FollowHorizonSpeedScaleS = 1.05,
         .FollowHorizonMinM        = 40.0,
-        .FollowHorizonMaxM        = 105.0
+        .FollowHorizonMaxM        = 105.0,
+        .LeadBrakeLookDenomMps2   = 22.0,
+        .UnexpDraftGapScale       = 0.35,
+        .HighDraftMinFactor       = 0.20,
+        .HighDraftFullFactor      = 0.55,
+        .SurplusGapFadeLoM        = 1.5,
+        .OpenStraightGapHiM       = 10.0,
+        .SurplusCreditMarginMps   = 3.0,
+        .BarrierEngageLeadMps     = 1.5,
+        .WakeMinDownforceScale    = 0.65,
+        .YieldCornerSeverity      = 0.65,
+        .DefenseExpireMinGapM     = 4.0,
+        .SwitchbackHoldS          = 1.8,
+        .AttackSbsCommitFloorS    = 0.75,
+        .ExitProtectHoldS         = 0.85,
+        .BlueFlagRoomDiffM        = 0.60,
+        .BlueFlagMinSpeedMps      = 10.0,
+        .BlueFlagMinStepDsM       = 0.20,
+        .YellowBypassMinCorridorM = 0.10,
+        .YellowBypassMinSpeedMps  = 12.0,
+        .YellowBypassSlopeClamp   = 0.20,
+        .YellowBypassMinBlendRateMps = 2.2,
+        .EntryApproachLoM         = 10.0,
+        .EntrySpeedDropLoMps      = 6.0,
+        .StartGridLateTrackFrac   = 0.85,
+        .LaunchCloseCoastAccelMps2 = 0.15,
+        .LaunchCloseCoastClosingMps = 0.65,
+        .LaunchGuardExtraBufM     = 1.5,
+        .SbsTrailingLeadDsM       = 0.35,
+        .SbsTieDsTolM             = 0.15,
+        .SbsDoorSqueezeDsM        = 0.40,
+        .ThreeWideSingleSideDropMps = 1.8,
+        .SbsPinchBehindDsM        = 0.60,
+        .SideYieldAccScale        = 0.55,
+        .AntiRearDirectOuterPadM  = 0.40,
+        .PullOutMinBlendRateMps   = 2.2,
+        .PullOutLatSepSpeedMps    = 0.35,
+        .LeadNotHardBrkLoMps2     = 3.0,
+        .ClearBeforeBumperPadM    = 0.60,
+        .PassSideLeadAccFloorMps2 = 5.0,
+        .PassClearInnerShrinkM    = 0.10,
+        .BrakeOverlapAccLoMps2    = 5.0,
+        .BrakeOverlapLatClearHiM  = 2.2,
+        .FunnelAccFullMps2        = 1.5,
+        .FunnelGapLoM             = 5.0,
+        .CompactFollowExtraBufM   = 0.20,
+        .FunnelApexValidMinMps    = 10.0,
+        .FunnelMaxAccelMps2       = 4.0,
+        .CalmFollowAccelFloorMps2 = 1.8,
+        .CalmFollowExtraBufM      = 2.2,
+        .CbfMinLaneWeight         = 0.90,
+        .QuinticResyncMinSpeedMps = 10.0,
+        .QuinticResyncSlopeClamp  = 0.22
     };
 
     inline const FCarKinematicInput* FindKinCar(const FCarKinematicInput* AllCars, int32 NumCars, int32 CarIndex)
@@ -354,7 +459,7 @@ namespace ManeuverDetail
             Ctx.EgoPlanSpeedMps = EgoV0;
 
             double ApexFloorMps = LeadV0;
-            const double BrakeLookM = FMath::Clamp((Ahead.SpeedMps * Ahead.SpeedMps) / ManeuverDetail::MExec.DistMedM, 20.0, 140.0);
+            const double BrakeLookM = FMath::Clamp((Ahead.SpeedMps * Ahead.SpeedMps) / ManeuverDetail::MExec.LeadBrakeLookDenomMps2, 20.0, 140.0);
             for (double Frac : { PhysConst.Quarter, 0.50, PhysConst.ThreeQuarter, 1.0 })
             {
                 double SV = 0.0, SK = 0.0, SLat = 0.0, SHw = PhysConst.DefaultTrackHalfWidthM, SAcc = 0.0;
@@ -524,10 +629,10 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     const double CurvW = SmoothStepRange(ManeuverDetail::MExec.CurvLoInvM, 0.0110, In.AbsUpcomingK);
     const double CornerW = FMath::Clamp(FMath::Max(CurvW, In.CornerApproachWeight), 0.0, 1.0);
 
-    const double LeadBrakeW = SmoothStepRange(ManeuverDetail::MExec.PadMarginM, 2.80, -LeadAcc);
+    const double LeadBrakeW = SmoothStepRange(ManeuverDetail::MExec.BrakeRampLoMps2, 2.80, -LeadAcc);
     const double UnexpBrakeSmooth = 0.5 * (-DeltaLeadAccUnexpected
         + FMath::Sqrt(DeltaLeadAccUnexpected * DeltaLeadAccUnexpected + 1.0));
-    const double UnexpBrakeW = SmoothStepRange(ManeuverDetail::MExec.PadMarginM, 2.80, -DeltaLeadAccUnexpected);
+    const double UnexpBrakeW = SmoothStepRange(ManeuverDetail::MExec.BrakeRampLoMps2, 2.80, -DeltaLeadAccUnexpected);
 
     // High-speed flat-out sweeper detection (Eau Rouge, 130R, Blanchimont, straights):
     // When both planned and live lead acceleration stay flat-out (> -1.0 m/s^2), suppress corner pad
@@ -569,12 +674,12 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
 
     double DesiredGapM = HardBumperBufferM + GapPadM + HeadwayDnaS * Ego.SpeedMps;
     const double UnexpBrakeGapGain = In.bCompactPackStart ? Cfg.UnexpBrakeGapGainCompact : Cfg.UnexpBrakeGapGainNormal;
-    DesiredGapM += UnexpBrakeGapGain * UnexpBrakeSmooth * (1.0 + ManeuverDetail::MExec.PadDoorM * In.AeroDraft);
+    DesiredGapM += UnexpBrakeGapGain * UnexpBrakeSmooth * (1.0 + ManeuverDetail::MExec.UnexpDraftGapScale * In.AeroDraft);
     Out.DesiredGapM = DesiredGapM;
     Out.GapErrorM = GapArcM - DesiredGapM;
 
     const double HighDraftBrakeW = SmoothStepRange(ManeuverDetail::MExec.HighDraftBrakeLo, 11.0, -DeltaLeadAccUnexpected)
-        * SmoothStepRange(ManeuverDetail::MExec.BlendMedM, ManeuverDetail::MExec.PadMidM, In.AeroDraft);
+        * SmoothStepRange(ManeuverDetail::MExec.HighDraftMinFactor, ManeuverDetail::MExec.HighDraftFullFactor, In.AeroDraft);
     const double DraftReactGain = FMath::Lerp(ManeuverDetail::MExec.DraftReactLo, 0.32, HighDraftBrakeW);
     const double ReactDistM = (ManeuverDetail::MExec.ReactUnexpGainS * UnexpBrakeW + 0.08 * EffectiveCornerPadW + DraftReactGain * In.AeroDraft)
         * FMath::Max(0.0, ClosingMps) + 0.030 * UnexpBrakeSmooth;
@@ -658,7 +763,7 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     if (GapArcM < HardBumperBufferM)
     {
         const double Pen = FMath::Clamp(HardBumperBufferM - FMath::Max(0.0, GapArcM), 0.0, HardBumperBufferM);
-        const double RawCloseCap = Ahead.SpeedMps - PhysConst.DefaultBlendRateMps * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen);
+        const double RawCloseCap = Ahead.SpeedMps - ManeuverDetail::MExec.CloseCapPenSlope * Pen - 0.5 * SmoothStepRange(0.0, 0.6, Pen);
         double CloseCap = (In.bCompactPackStart && Ahead.SpeedMps >= Cfg.CompactCloseCapMovingLeadMps)
             ? FMath::Max(Cfg.CompactCloseCapMinLeadFrac * Ahead.SpeedMps, Ahead.SpeedMps - Cfg.CompactCloseCapPenSlopePerS * Pen)
             : FMath::Max(ManeuverDetail::MExec.CloseCapFloorMps, RawCloseCap);
@@ -681,13 +786,13 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         : (LeadAcc * Cfg.FfProxPosGain);
 
     const double OpenStraightRelax = (1.0 - EffectiveCornerPadW) * (1.0 - UnexpBrakeW);
-    const double SurplusGapFade = FMath::Lerp(1.0, PhysConst.Quarter, SmoothStepRange(PhysConst.SafeLatBoundFloorM, 7.5, Out.GapErrorM));
+    const double SurplusGapFade = FMath::Lerp(1.0, PhysConst.Quarter, SmoothStepRange(ManeuverDetail::MExec.SurplusGapFadeLoM, 7.5, Out.GapErrorM));
     const double NotHardUnexpBrake = 1.0 - SmoothStepRange(2.5, ManeuverDetail::MExec.HighDraftBrakeLo, -DeltaLeadAccUnexpected);
     const double CloseDampW = FMath::Lerp(
         FMath::Lerp(1.0, SurplusGapFade, NotHardUnexpBrake),
-        1.0 - SmoothStepRange(2.0, PhysConst.MaxAccelClampMps2, Out.GapErrorM),
+        1.0 - SmoothStepRange(2.0, ManeuverDetail::MExec.OpenStraightGapHiM, Out.GapErrorM),
         OpenStraightRelax);
-    const double KsEff = (Out.GapErrorM >= 0.0) ? FMath::Lerp(ManeuverDetail::MExec.PadMidM, ManeuverDetail::MExec.PadOuterM, OpenStraightRelax) : 0.48;
+    const double KsEff = (Out.GapErrorM >= 0.0) ? FMath::Lerp(ManeuverDetail::MExec.FollowKsLo, ManeuverDetail::MExec.FollowKsHi, OpenStraightRelax) : 0.48;
     const double EffGapErrM = (Out.GapErrorM >= 0.0)
         ? Out.GapErrorM
         : (-ManeuverDetail::MExec.FollowGapTanhScaleM * FMath::Tanh(-Out.GapErrorM / ManeuverDetail::MExec.FollowGapTanhScaleM));
@@ -697,7 +802,7 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     {
         const double PlanSpatialDvMps = In.EgoPlanSpeedMps - In.LeadPlanSpeedMps;
         const double SurplusCreditW = SmoothStepRange(0.5, 3.5, Out.GapErrorM)
-            * (1.0 - SmoothStepRange(VKin - ManeuverDetail::MExec.FollowGapTanhScaleM, VKin - 0.5, Ego.SpeedMps))
+            * (1.0 - SmoothStepRange(VKin - ManeuverDetail::MExec.SurplusCreditMarginMps, VKin - 0.5, Ego.SpeedMps))
             * (1.0 - UnexpStopW);
         SpatialPhaseDvCreditMps = PlanSpatialDvMps * SurplusCreditW;
     }
@@ -708,7 +813,7 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         + (1.40 * CloseDampW) * RelVelForTrackMps
         + KsEff * EffGapErrM;
 
-    const double BarrierEngageW = SmoothStepRange(-PhysConst.SafeLatBoundFloorM, 1.0, Ego.SpeedMps - VKin);
+    const double BarrierEngageW = SmoothStepRange(-ManeuverDetail::MExec.BarrierEngageLeadMps, 1.0, Ego.SpeedMps - VKin);
     const double UnexpBarrierFf = DeltaLeadAccUnexpected * FfProxNeg;
     const double BarrierLeadFf = FMath::Lerp(UnexpBarrierFf, FMath::Min(0.0, LeadAcc), BarrierEngageW);
     const double AEnv = BarrierLeadFf + 1.75 * (VKin - Ego.SpeedMps);
@@ -867,10 +972,10 @@ void FTourAIManeuverEngine::EnforceFIAContract(
             {
                 const double HardBuf = FMath::Clamp(ManeuverDetail::MExec.HardBufSlopeS * Ego.SpeedMps, ManeuverDetail::MExec.HardBufMinM, ManeuverDetail::MExec.HardBufMaxNormM);
                 const double YieldDirtyDf = 1.0 - ManeuverDetail::FollowControlCal::Cfg.DirtyAirFeedforwardWeight
-                    * (1.0 - FMath::Clamp(Field.Wake.TotalDownforceScale, ManeuverDetail::MExec.PadWideM, 1.0));
+                    * (1.0 - FMath::Clamp(Field.Wake.TotalDownforceScale, ManeuverDetail::MExec.WakeMinDownforceScale, 1.0));
                 const FContinuousFollowOutput YieldOut = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *AheadCar, Ahead.InitialBumperGapArcM, HardBuf,
-                    FMath::Abs(Input.UpcomingSignedCurvInvM), PhysConst.ThreeQuarter, ManeuverDetail::MExec.PadWideM,
+                    FMath::Abs(Input.UpcomingSignedCurvInvM), PhysConst.ThreeQuarter, ManeuverDetail::MExec.YieldCornerSeverity,
                     YieldDirtyDf, Field.Wake.DraftFactor,
                     Input.DriverDNA.RacecraftBoldness, true, Input.TrackPreview, C0, false);
                 if (YieldOut.SpeedEnvelopeMps > 0.0
@@ -954,7 +1059,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     // full physical dirty-air downforce loss inside the vehicle solver, avoiding double-counting!
     const double DirtyAirDownforceScale = 1.0
         - ManeuverDetail::FollowControlCal::Cfg.DirtyAirFeedforwardWeight
-            * (1.0 - FMath::Clamp(Field.Wake.TotalDownforceScale, ManeuverDetail::MExec.PadWideM, 1.0));
+            * (1.0 - FMath::Clamp(Field.Wake.TotalDownforceScale, ManeuverDetail::MExec.WakeMinDownforceScale, 1.0));
     const FHorizonCornerRef* C0 = (Horizon.NumCorners > 0 && Horizon.Corners[0].bValid)
         ? &Horizon.Corners[0] : nullptr;
 
@@ -996,7 +1101,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     const bool bEstablishedInsideHold = (Mem.DefendMovesUsedThisStraight >= 1)
         && (FMath::Abs(Ego.LateralM - Input.PlannedLineLatM) >= 1.00);
     if ((Ego.AccelMps2 < PhysConst.HardBrakeAccelMps2 && !bEstablishedInsideHold)
-        || !BehindPred || BestBehindGapM < ManeuverDetail::MExec.CloseCapFloorMps || Input.NearCurvAbs > 0.0065)
+        || !BehindPred || BestBehindGapM < ManeuverDetail::MExec.DefenseExpireMinGapM || Input.NearCurvAbs > 0.0065)
     {
         Mem.DefendHoldTimerS = 0.0;
     }
@@ -1165,7 +1270,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     {
         if (Mem.DummyFeintTimerS <= 0.0)
         {
-            Mem.DummyFeintTimerS = ManeuverDetail::MExec.PadMidM;
+            Mem.DummyFeintTimerS = ManeuverDetail::MExec.TimerFeintS;
             Mem.DummyFeintSign = LatOut.PassSign;
             Mem.DummyFeintTargetCar = LatOut.PrimaryOpponentIndex;
             Mem.DummyFeintsUsedThisStraight = 1;
@@ -1175,11 +1280,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     else if (LatOut.Maneuver == EManeuverType::OverUnderCutback)
     {
         Mem.DummyFeintTimerS = 0.0;
-        Mem.SwitchbackArmedTimerS = FMath::Max(Mem.SwitchbackArmedTimerS, PhysConst.DefaultBlendRateMps);
+        Mem.SwitchbackArmedTimerS = FMath::Max(Mem.SwitchbackArmedTimerS, ManeuverDetail::MExec.SwitchbackHoldS);
         Mem.SwitchbackTargetCar = LatOut.PrimaryOpponentIndex;
         Mem.ChosenPassSign = LatOut.PassSign;
         Mem.TargetCarIndex = LatOut.PrimaryOpponentIndex;
-        Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, PhysConst.DefaultBlendRateMps);
+        Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, ManeuverDetail::MExec.SwitchbackHoldS);
         if (LatOut.bGracefulTurnInAbort)
         {
             Mem.AttackCommitTimerS = 0.0;
@@ -1194,11 +1299,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         {
             Mem.ChosenPassSign = LatOut.PassSign;
             Mem.TargetCarIndex = LatOut.PrimaryOpponentIndex;
-            Mem.HoldTimerS = LatOut.bSideBySide ? PhysConst.SafeLatBoundFloorM : 2.4;
+            Mem.HoldTimerS = LatOut.bSideBySide ? ManeuverDetail::MExec.TimerHoldShortS : ManeuverDetail::MExec.TimerHoldLongS;
         }
         else
         {
-            Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, PhysConst.SafeLatBoundFloorM);
+            Mem.HoldTimerS = FMath::Max(Mem.HoldTimerS, ManeuverDetail::MExec.TimerHoldShortS);
         }
 
         // Stateful Attack Commitment Latch (Item 328 Wave 3):
@@ -1226,12 +1331,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             && Field.Neighbors[Field.ClosestSideIdx].CarIndex == Mem.CommittedTargetId)
         {
             // Keep commitment alive cleanly while side-by-side through apex.
-            Mem.AttackCommitTimerS = FMath::Max(Mem.AttackCommitTimerS, PhysConst.ThreeQuarter);
+            Mem.AttackCommitTimerS = FMath::Max(Mem.AttackCommitTimerS, ManeuverDetail::MExec.AttackSbsCommitFloorS);
         }
     }
     else if (LatOut.Maneuver == EManeuverType::ExitProtectionDefense)
     {
-        Mem.ExitProtectTimerS = FMath::Max(Mem.ExitProtectTimerS, ManeuverDetail::MExec.BlendLongM);
+        Mem.ExitProtectTimerS = FMath::Max(Mem.ExitProtectTimerS, ManeuverDetail::MExec.ExitProtectHoldS);
     }
     else if (IsDefensivePlay(LatOut.Maneuver))
     {
@@ -1283,7 +1388,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             {
                 YieldSign = (LeaderOffPlanM > 0.0) ? -1 : +1;
             }
-            else if (FMath::Abs(RoomRightM - RoomLeftM) >= ManeuverDetail::MExec.BlendShortM)
+            else if (FMath::Abs(RoomRightM - RoomLeftM) >= ManeuverDetail::MExec.BlueFlagRoomDiffM)
             {
                 YieldSign = (RoomRightM >= RoomLeftM) ? +1 : -1;
             }
@@ -1318,11 +1423,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             }
         }
 
-        const double SafeSpdB = FMath::Max(PhysConst.MaxAccelClampMps2, Ego.SpeedMps);
+        const double SafeSpdB = FMath::Max(ManeuverDetail::MExec.BlueFlagMinSpeedMps, Ego.SpeedMps);
         const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / SafeSpdB, -0.18, 0.18);
         const double NDoublePrime0 = FMath::Clamp(Mem.LatticeMem.LastLatCurvInvM, -PhysConst.CurvTightInvM, PhysConst.CurvTightInvM);
         const double YieldPolyLenM = FMath::Clamp(SafeSpdB * 1.15, ManeuverDetail::MExec.DistMedM, 75.0);
-        const double StepDsM = FMath::Max(ManeuverDetail::MExec.BlendMedM, SafeSpdB * SafeDt);
+        const double StepDsM = FMath::Max(ManeuverDetail::MExec.BlueFlagMinStepDsM, SafeSpdB * SafeDt);
 
         Plan.DriverMode = EAIDriverMode::BlueFlagYield;
         Plan.Maneuver = EManeuverType::StrategicYield;
@@ -1385,8 +1490,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             }
 
             // Evaluate candidate left bypass [-ObsSafeBoundM, ClusterMinLeftBlockM] and right bypass [ClusterMaxRightBlockM, +ObsSafeBoundM].
-            const bool bHasLeftCorridor = (ClusterMinLeftBlockM >= -ObsSafeBoundM + ManeuverDetail::MExec.DraftReactLo);
-            const bool bHasRightCorridor = (ClusterMaxRightBlockM <= ObsSafeBoundM - ManeuverDetail::MExec.DraftReactLo);
+            const bool bHasLeftCorridor = (ClusterMinLeftBlockM >= -ObsSafeBoundM + ManeuverDetail::MExec.YellowBypassMinCorridorM);
+            const bool bHasRightCorridor = (ClusterMaxRightBlockM <= ObsSafeBoundM - ManeuverDetail::MExec.YellowBypassMinCorridorM);
             const double LeftCorridorWidthM = bHasLeftCorridor ? (ClusterMinLeftBlockM - (-ObsSafeBoundM)) : 0.0;
             const double RightCorridorWidthM = bHasRightCorridor ? (ObsSafeBoundM - ClusterMaxRightBlockM) : 0.0;
 
@@ -1417,14 +1522,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 }
 
                 // Command smooth early C^2 quintic bypass corridor (120-160 m smooth transition).
-                const double SafeSpdY = FMath::Max(ManeuverDetail::MExec.DistShortM, Ego.SpeedMps);
-                const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / SafeSpdY, -ManeuverDetail::MExec.BlendMedM, ManeuverDetail::MExec.BlendMedM);
+                const double SafeSpdY = FMath::Max(ManeuverDetail::MExec.YellowBypassMinSpeedMps, Ego.SpeedMps);
+                const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / SafeSpdY, -ManeuverDetail::MExec.YellowBypassSlopeClamp, ManeuverDetail::MExec.YellowBypassSlopeClamp);
                 const double NDoublePrime0 = FMath::Clamp(Mem.LatticeMem.LastLatCurvInvM, -PhysConst.CurvHairpinInvM, PhysConst.CurvHairpinInvM);
                 const double BypassPolyLenM = FMath::Clamp(PrimaryObs.DsM * 0.62, 30.0, 120.0);
                 const double StepDsM = FMath::Max(PhysConst.Quarter, SafeSpdY * SafeDt);
                 Plan.TargetTrackLatM = FMath::Clamp(ChosenBypassLatM, -SafeHalfW, SafeHalfW);
                 Plan.bUseTrackCenterlineLat = true;
-                Plan.BlendRateMps = FMath::Clamp(FMath::Abs(Plan.TargetTrackLatM - Ego.LateralM) / FMath::Max(0.8, PrimaryObs.DsM / SafeSpdY), BlueFlagCal::Cfg.YieldBlendRateMps, 4.8);
+                Plan.BlendRateMps = FMath::Clamp(FMath::Abs(Plan.TargetTrackLatM - Ego.LateralM) / FMath::Max(0.8, PrimaryObs.DsM / SafeSpdY), ManeuverDetail::MExec.YellowBypassMinBlendRateMps, 4.8);
                 Plan.QuinticPoly = FQuinticLateralPoly::Solve(
                     Ego.LateralM, NPrime0, NDoublePrime0, Plan.TargetTrackLatM, 0.0, BypassPolyLenM);
                 Plan.QuinticNextLatM = Plan.QuinticPoly.EvalPos(StepDsM);
@@ -1470,9 +1575,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     //    inline braking drag during open parallel pull-outs so passes complete!).
     // -------------------------------------------------------------------------
     const double EntryApproachWindowW = (C0 && C0->DistToExitM > ManeuverDetail::MExec.DistShortM)
-        ? (1.0 - SmoothStepRange(PhysConst.MaxAccelClampMps2, 55.0, C0->DistToEntryM)) : 0.0;
+        ? (1.0 - SmoothStepRange(ManeuverDetail::MExec.EntryApproachLoM, 55.0, C0->DistToEntryM)) : 0.0;
     const double EntrySpeedDropW = C0
-        ? SmoothStepRange(ManeuverDetail::MExec.HighDraftBrakeLo, 24.0, Ego.SpeedMps - C0->MinApexSpeedMps) : 0.0;
+        ? SmoothStepRange(ManeuverDetail::MExec.EntrySpeedDropLoMps, 24.0, Ego.SpeedMps - C0->MinApexSpeedMps) : 0.0;
     const double CornerApproachWeight = EntryApproachWindowW * EntrySpeedDropW;
     const double CornerSeverity = FMath::Clamp(
         FMath::Max(
@@ -1482,7 +1587,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     const double HardBumperBufferM = FMath::Clamp(ManeuverDetail::MExec.HardBufSlopeS * Ego.SpeedMps, ManeuverDetail::MExec.HardBufMinM, (Ego.SpeedMps > 76.0) ? ManeuverDetail::MExec.HardBufMaxHighM : ManeuverDetail::MExec.HardBufMaxNormM);
 
     const bool bNearStartGrid = (Input.TotalProgressM < 260.0)
-        && ((Ego.StationM > TrackLenM * ManeuverDetail::MExec.BlendLongM) || (Ego.StationM < 155.0));
+        && ((Ego.StationM > TrackLenM * ManeuverDetail::MExec.StartGridLateTrackFrac) || (Ego.StationM < 155.0));
     const double LaunchMetricM = bNearStartGrid
         ? ((Ego.StationM > TrackLenM * 0.5) ? (Ego.StationM - TrackLenM) : Ego.StationM)
         : Input.TotalProgressM;
@@ -1550,14 +1655,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
             const double ClosingMps = Ego.SpeedMps - AheadCar->SpeedMps;
             const bool bLeadBrk = (Nb.FilteredAccelMps2 < -0.6);
-            const bool bCloseCoast = (Nb.FilteredAccelMps2 < -ManeuverDetail::MExec.PadSmallM || ClosingMps > ManeuverDetail::MExec.PadWideM)
+            const bool bCloseCoast = (Nb.FilteredAccelMps2 < -ManeuverDetail::MExec.LaunchCloseCoastAccelMps2 || ClosingMps > ManeuverDetail::MExec.LaunchCloseCoastClosingMps)
                 && (AbsDn < FadeOuterM)
                 && (Nb.InitialBumperGapM < ManeuverDetail::FollowControlCal::Cfg.LaunchCloseCoastDistM);
             const double LaunchGuardM = bLeadBrk
                 ? ManeuverDetail::FollowControlCal::Cfg.LaunchBrakeGuardDistM
                 : ManeuverDetail::FollowControlCal::Cfg.LaunchCoastGuardDistM;
             if ((AbsDn < InlineThresh || bCloseCoast)
-                && (Nb.InitialBumperGapM < HardBumperBufferM + PhysConst.SafeLatBoundFloorM || bLeadBrk || bCloseCoast || (ClosingMps > 0.4 && Nb.InitialBumperGapM < LaunchGuardM))
+                && (Nb.InitialBumperGapM < HardBumperBufferM + ManeuverDetail::MExec.LaunchGuardExtraBufM || bLeadBrk || bCloseCoast || (ClosingMps > 0.4 && Nb.InitialBumperGapM < LaunchGuardM))
                 && Nb.InitialBumperGapM < LaunchGuardM)
             {
                 const double LW = 1.0 - SmoothStepRange(FadeInnerM, FadeOuterM, AbsDn);
@@ -1586,8 +1691,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double AbsDnSide = FMath::Abs(ClosestSide->LateralM - Ego.LateralM);
             const double SideCombW = Ego.HalfWidthM + ClosestSide->HalfWidthM;
             const double AbsUpcomingKSide = Input.MidCurvAbs;
-            const bool bEgoTrailingOrTie = (SideDs > ManeuverDetail::MExec.PadDoorM)
-                || (FMath::Abs(SideDs) <= ManeuverDetail::MExec.PadSmallM && Ego.CarIndex > ClosestSide->CarIndex);
+            const bool bEgoTrailingOrTie = (SideDs > ManeuverDetail::MExec.SbsTrailingLeadDsM)
+                || (FMath::Abs(SideDs) <= ManeuverDetail::MExec.SbsTieDsTolM && Ego.CarIndex > ClosestSide->CarIndex);
 
             // Side-by-Side Speed Preservation (Item 328 Wave 3):
             // NEVER apply SqueezeYieldCapMps drops when AbsDnSide >= SideCombW + 0.45 m (clean 2-wide!).
@@ -1600,7 +1705,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const bool bTightDoorSqueeze = !bCleanTwoWide
                 && (AbsUpcomingKSide > 0.0095)
                 && (AbsDnSide < SideCombW + FrenetLatticeCal::Cfg.TwoWideCleanDoorPadM)
-                && (SideDs > ManeuverDetail::MExec.TimerFollowHysS);
+                && (SideDs > ManeuverDetail::MExec.SbsDoorSqueezeDsM);
             const bool bVeryTightHairpinYield = !bCleanTwoWide
                 && Horizon.bTightHairpinAhead && C0 && (C0->MinApexSpeedMps < 25.0)
                 && (C0->DistToApexM <= 80.0) && bEgoTrailingOrTie
@@ -1616,7 +1721,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     ? ManeuverDetail::FindKinCar(Input.AllCars, Input.NumCars, Field.Neighbors[Field.ClosestRightSideIdx].CarIndex) : nullptr;
                 const double PeerMinV = (LeftSide && RightSide)
                     ? FMath::Min(LeftSide->SpeedMps, RightSide->SpeedMps) : ClosestSide->SpeedMps;
-                const double DropMps = (LeftSide && RightSide) ? 2.4 : PhysConst.DefaultBlendRateMps;
+                const double DropMps = (LeftSide && RightSide) ? 2.4 : ManeuverDetail::MExec.ThreeWideSingleSideDropMps;
                 SqueezeYieldCapMps = FMath::Max(
                     bLap1ZipperCompact ? 15.0 : 9.0,
                     FMath::Max(FrenetLatticeCal::Cfg.SqueezeYieldMinSpeedFrac * PeerMinV, PeerMinV - DropMps));
@@ -1630,7 +1735,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     ClosestSide->SpeedMps - FrenetLatticeCal::Cfg.SweeperTwoWideYieldDropMps);
                 SqueezeYieldCapMps = FMath::Max(bLap1ZipperCompact ? 13.5 : PhysConst.MinCornerSpeedMps, SweeperYieldFloorMps);
             }
-            else if ((bTrackEdgePinch && SideDs > -ManeuverDetail::MExec.BlendShortM) || bTightDoorSqueeze || bVeryTightHairpinYield
+            else if ((bTrackEdgePinch && SideDs > -ManeuverDetail::MExec.SbsPinchBehindDsM) || bTightDoorSqueeze || bVeryTightHairpinYield
                 || LatOut.bDeadlockResolved)
             {
                 const bool bDoorContactRisk = (AbsDnSide < SideCombW + FrenetLatticeCal::Cfg.SqueezeDoorContactPadM);
@@ -1647,7 +1752,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 // AI 4.3 Wave 1: Deleted duplicate SqueezeYield InlineHairpinCrawlFloor clone;
                 // single unified traffic-exit hairpin floor lives exclusively in EvaluateContinuousFollower!
                 const double SideAccLpf = SidePred.FilteredAccelMps2;
-                const double SideYieldRefAcc = FMath::Clamp(SideAccLpf * ManeuverDetail::MExec.PadMidM, -7.0, 0.0);
+                const double SideYieldRefAcc = FMath::Clamp(SideAccLpf * ManeuverDetail::MExec.SideYieldAccScale, -7.0, 0.0);
                 SpeedCapMps = SqueezeYieldCapMps;
                 FollowAccelCmd = SideYieldRefAcc + 1.45 * (SqueezeYieldCapMps - Ego.SpeedMps);
                 FollowLaneW = 1.0;
@@ -1676,7 +1781,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 const double AheadCombW = Ego.HalfWidthM + AheadCar->HalfWidthM;
                 const double LatPad = (AheadCar->CarIndex == ClosestSide->CarIndex)
                     ? ManeuverDetail::MExec.PadMarginM : (bLap1HairpinSurvival ? ManeuverDetail::FollowControlCal::Cfg.Lap1HairpinSideAntiRearPadM : ManeuverDetail::MExec.BlendShortM);
-                const double DirectW = 1.0 - SmoothStepRange(AheadCombW + ManeuverDetail::MExec.PadSmallM, AheadCombW + LatPad + ManeuverDetail::MExec.TimerFollowHysS, DnAhead);
+                const double DirectW = 1.0 - SmoothStepRange(AheadCombW + ManeuverDetail::MExec.PadSmallM, AheadCombW + LatPad + ManeuverDetail::MExec.AntiRearDirectOuterPadM, DnAhead);
                 const double TtcW = (AheadCar->CarIndex == ClosestSide->CarIndex) ? 0.0 : (1.0 - SmoothStepRange(1.20, 2.20, Nb.MinTtcS));
                 const double PackW = FMath::Max(DirectW, TtcW);
                 if (PackW > PhysConst.SmallEpsilon)
@@ -1717,32 +1822,32 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             const double ClosingOnAheadMps = FMath::Max(0.0, Ego.SpeedMps - ClosestAhead->SpeedMps);
             const double TargetClearOfLeadM = FMath::Abs(Plan.TargetTrackLatM - ClosestAhead->LateralM);
             const double LatRemToClearM = FMath::Max(0.0, (CombW + PhysConst.Quarter) - AbsDn);
-            const double PullOutTimeToClearS = LatRemToClearM / FMath::Max(BlueFlagCal::Cfg.YieldBlendRateMps, Plan.BlendRateMps);
+            const double PullOutTimeToClearS = LatRemToClearM / FMath::Max(ManeuverDetail::MExec.PullOutMinBlendRateMps, Plan.BlendRateMps);
             const bool bModerateBrakeClearing = bActivePassPlay && (AheadAccLpf > -6.5) && !LatOut.bGracefulTurnInAbort
                 && (TargetClearOfLeadM >= CombW + ManeuverDetail::MExec.PadWideM)
-                && (AbsDn >= CombW - ManeuverDetail::MExec.PadSmallM) && (RelLatClosingMps < -ManeuverDetail::MExec.PadDoorM)
+                && (AbsDn >= CombW - ManeuverDetail::MExec.PadSmallM) && (RelLatClosingMps < -ManeuverDetail::MExec.PullOutLatSepSpeedMps)
                 && (AheadGapArcM > HardBumperBufferM + ManeuverDetail::MExec.PadOuterM);
             // Smooth straight-line clear-before-bumper release (zero binary -1.2 m/s^2 step cliff!):
             // Only releases inline follower while still inline (AbsDn ~ 0) on straights/gentle entries
             // (|K| < 0.0055) with smooth lead-accel blend; mid-corner inline following stays 100% C^1 continuous!
             const double StraightClearCurvW = 1.0 - SmoothStepRange(PhysConst.CurvGentleInvM, 0.0070, AbsUpcomingKGlobal);
-            const double LeadNotHardBrkW = SmoothStepRange(-ManeuverDetail::MExec.FollowGapTanhScaleM, -0.4, AheadAccLpf);
+            const double LeadNotHardBrkW = SmoothStepRange(-ManeuverDetail::MExec.LeadNotHardBrkLoMps2, -0.4, AheadAccLpf);
             const double ClearBeforeBumperW = (bActivePassPlay && !LatOut.bGracefulTurnInAbort
                 && (TargetClearOfLeadM >= CombW + ManeuverDetail::MExec.PadWideM)
-                && (AheadGapArcM > HardBumperBufferM + ClosingOnAheadMps * PullOutTimeToClearS + ManeuverDetail::MExec.BlendShortM))
+                && (AheadGapArcM > HardBumperBufferM + ClosingOnAheadMps * PullOutTimeToClearS + ManeuverDetail::MExec.ClearBeforeBumperPadM))
                 ? (StraightClearCurvW * LeadNotHardBrkW)
                 : 0.0;
             const bool bParallelPassEstablished = !LatOut.bGracefulTurnInAbort
                 && (bModerateBrakeClearing
                     || (bEgoOnPassSide && ((AbsDn >= CombW + ManeuverDetail::MExec.PadDoorM && RelLatClosingMps < 0.70)
-                        || (AheadAccLpf > -PhysConst.MinSafeSpeedMps && AbsDn >= CombW + ManeuverDetail::MExec.PadSmallM && RelLatClosingMps < -PhysConst.Quarter))));
+                        || (AheadAccLpf > -ManeuverDetail::MExec.PassSideLeadAccFloorMps2 && AbsDn >= CombW + ManeuverDetail::MExec.PadSmallM && RelLatClosingMps < -PhysConst.Quarter))));
 
-            const double ClearInnerM = bActivePassPlay ? (CombW - ManeuverDetail::MExec.DraftReactLo) : (CombW + ManeuverDetail::MExec.PadDoorM);
+            const double ClearInnerM = bActivePassPlay ? (CombW - ManeuverDetail::MExec.PassClearInnerShrinkM) : (CombW + ManeuverDetail::MExec.PadDoorM);
             const double ClearOuterM = bActivePassPlay ? (CombW + ManeuverDetail::MExec.PadMidM) : (CombW + 1.45);
             const double DirectLaneW = 1.0 - SmoothStepRange(ClearInnerM, ClearOuterM, AbsDn);
             const double TtcConvW = bParallelPassEstablished ? 0.0 : (1.0 - SmoothStepRange(1.25, 2.40, AheadPred.MinTtcS));
             const double BrakeOverlapW = (!bParallelPassEstablished && AheadPred.bPredictedOverlap)
-                ? (SmoothStepRange(PhysConst.MinSafeSpeedMps, 10.5, -AheadAccLpf) * (1.0 - SmoothStepRange(0.5, BlueFlagCal::Cfg.YieldBlendRateMps, AheadPred.MinLatClearanceM)))
+                ? (SmoothStepRange(ManeuverDetail::MExec.BrakeOverlapAccLoMps2, 10.5, -AheadAccLpf) * (1.0 - SmoothStepRange(0.5, ManeuverDetail::MExec.BrakeOverlapLatClearHiM, AheadPred.MinLatClearanceM)))
                 : 0.0;
             // Two-tier Lap 1 hairpin funnel guard (Item 329 Wave 4):
             // Tier 1 (inline AbsDn < CombW + 1.15 m): full collision-avoidance continuous follower.
@@ -1755,8 +1860,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             {
                 using namespace ManeuverDetail::FollowControlCal;
                 const double FunnelTriggerW = FMath::Max(
-                    SmoothStepRange(PhysConst.Quarter, PhysConst.SafeLatBoundFloorM, -AheadAccLpf),
-                    1.0 - SmoothStepRange(PhysConst.MinSafeSpeedMps, 11.0, AheadGapArcM));
+                    SmoothStepRange(PhysConst.Quarter, ManeuverDetail::MExec.FunnelAccFullMps2, -AheadAccLpf),
+                    1.0 - SmoothStepRange(ManeuverDetail::MExec.FunnelGapLoM, 11.0, AheadGapArcM));
                 InlineFunnelW = (1.0 - SmoothStepRange(
                     CombW + Cfg.HairpinFunnelInlineInnerPadM, CombW + Cfg.HairpinFunnelInlineOuterPadM, AbsDn))
                     * FunnelTriggerW;
@@ -1775,7 +1880,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
             if (LaneW > 0.01)
             {
-                const double EffBufferM = HardBumperBufferM + (bLap1ZipperCompact ? ManeuverDetail::MExec.BlendMedM : 0.0);
+                const double EffBufferM = HardBumperBufferM + (bLap1ZipperCompact ? ManeuverDetail::MExec.CompactFollowExtraBufM : 0.0);
                 FContinuousFollowOutput MOut = ManeuverDetail::ComputeContinuousFollower(
                     Ego, *ClosestAhead, AheadGapArcM, EffBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
@@ -1788,14 +1893,14 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 if (bLap1HairpinSurvival && AbsDn >= CombW + ManeuverDetail::MExec.PadMidM && AheadGapArcM > HardBumperBufferM)
                 {
                     using namespace ManeuverDetail::FollowControlCal;
-                    const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > PhysConst.MaxAccelClampMps2)
+                    const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > ManeuverDetail::MExec.FunnelApexValidMinMps)
                         ? C0->MinApexSpeedMps : Cfg.HairpinFunnelMinApexFloorMps;
                     const double NonStallFloorMps = FMath::Max(
                         Cfg.HairpinFunnelMinApexFrac * ApexRefMps,
                         Cfg.HairpinFunnelLeadSpeedFrac * ClosestAhead->SpeedMps);
                     MOut.SpeedEnvelopeMps = FMath::Max(MOut.SpeedEnvelopeMps, NonStallFloorMps);
                     MOut.AccelCmdMps2 = FMath::Max(MOut.AccelCmdMps2,
-                        FMath::Clamp(AheadAccLpf * PhysConst.ThreeQuarter + 1.15 * (NonStallFloorMps - Ego.SpeedMps), Cfg.HairpinFunnelMaxBrakeMps2, ManeuverDetail::MExec.CloseCapFloorMps));
+                        FMath::Clamp(AheadAccLpf * PhysConst.ThreeQuarter + 1.15 * (NonStallFloorMps - Ego.SpeedMps), Cfg.HairpinFunnelMaxBrakeMps2, ManeuverDetail::MExec.FunnelMaxAccelMps2));
                 }
                 AccumulateFollow(MOut, LaneW, AheadPred.MinTtcS, AheadGapArcM, ClosestAhead->CarIndex);
             }
@@ -1805,7 +1910,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                 const double AdjEffW = AdjFunnelW * RangeFadeW;
                 if (AdjEffW > PhysConst.SmallEpsilon)
                 {
-                    const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > PhysConst.MaxAccelClampMps2)
+                    const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > ManeuverDetail::MExec.FunnelApexValidMinMps)
                         ? C0->MinApexSpeedMps : Cfg.HairpinFunnelMinApexFloorMps;
                     const double FunnelPaceCapMps = FMath::Max(
                         Cfg.HairpinFunnelMinApexFrac * ApexRefMps,
@@ -1815,7 +1920,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     AdjOut.SpeedEnvelopeMps = FunnelPaceCapMps + 25.0 * (1.0 - AdjEffW) * (1.0 - AdjEffW);
                     AdjOut.AccelCmdMps2 = FMath::Clamp(
                         AheadAccLpf * PhysConst.ThreeQuarter + 1.15 * (FunnelPaceCapMps - Ego.SpeedMps),
-                        Cfg.HairpinFunnelMaxBrakeMps2, ManeuverDetail::MExec.CloseCapFloorMps);
+                        Cfg.HairpinFunnelMaxBrakeMps2, ManeuverDetail::MExec.FunnelMaxAccelMps2);
                     AdjOut.LeadAccelLpfMps2 = AheadAccLpf;
                     AdjOut.GapErrorM = FMath::Max(0.0, AheadGapArcM - HardBumperBufferM);
                     AdjOut.DirectTtcS = AheadPred.MinTtcS;
@@ -1853,7 +1958,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     if (bLap1HairpinSurvival && DnToEgo >= OtherCombW + ManeuverDetail::MExec.PadMidM && Nb.InitialBumperGapArcM > HardBumperBufferM)
                     {
                         using namespace ManeuverDetail::FollowControlCal;
-                        const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > PhysConst.MaxAccelClampMps2)
+                        const double ApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > ManeuverDetail::MExec.FunnelApexValidMinMps)
                             ? C0->MinApexSpeedMps : Cfg.HairpinFunnelMinApexFloorMps;
                         const double NonStallFloorMps = FMath::Max(
                             Cfg.HairpinFunnelMinApexFrac * ApexRefMps,
@@ -1871,7 +1976,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     && ((FollowAccelCmd < -3.6 && Ego.SpeedMps > SpeedCapMps - 0.5)
                         || (AheadGapArcM < HardBumperBufferM + ManeuverDetail::MExec.PadOuterM));
                 const bool bCalmFollow = !bHasContFollow
-                    || (FollowAccelCmd > -PhysConst.DefaultBlendRateMps && AheadGapArcM > HardBumperBufferM + BlueFlagCal::Cfg.YieldBlendRateMps);
+                    || (FollowAccelCmd > -ManeuverDetail::MExec.CalmFollowAccelFloorMps2 && AheadGapArcM > HardBumperBufferM + ManeuverDetail::MExec.CalmFollowExtraBufM);
                 if (bHardYield && !Mem.bWasYielding)
                 {
                     Mem.bWasYielding = true;
@@ -2009,7 +2114,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             if (!Plan.bHasContinuousFollow || EffCbfMaxAcc < Plan.FollowAccelCmdMps2)
             {
                 Plan.FollowAccelCmdMps2 = EffCbfMaxAcc;
-                Plan.FollowLaneWeight = FMath::Max(Plan.FollowLaneWeight, ManeuverDetail::MExec.PadOuterM);
+                Plan.FollowLaneWeight = FMath::Max(Plan.FollowLaneWeight, ManeuverDetail::MExec.CbfMinLaneWeight);
                 Plan.bHasContinuousFollow = true;
                 Plan.bHasLongitudinalLead = true;
                 Plan.bActive = true;
@@ -2040,7 +2145,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         if (Plan.bHasQuinticPoly && FMath::Abs(Plan.TargetTrackLatM - PreSafetyLatM) > 1.e-4)
         {
             const double SafeSpd = FMath::Max(PhysConst.MinSafeSpeedMps, Ego.SpeedMps);
-            const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / FMath::Max(PhysConst.MaxAccelClampMps2, Ego.SpeedMps), -ManeuverDetail::MExec.ReactUnexpGainS, ManeuverDetail::MExec.ReactUnexpGainS);
+            const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / FMath::Max(ManeuverDetail::MExec.QuinticResyncMinSpeedMps, Ego.SpeedMps), -ManeuverDetail::MExec.QuinticResyncSlopeClamp, ManeuverDetail::MExec.QuinticResyncSlopeClamp);
             const double NDoublePrime0 = FMath::Clamp(Mem.LatticeMem.LastLatCurvInvM, -PhysConst.QuinticMaxCurvInvM, PhysConst.QuinticMaxCurvInvM);
             const double PolyLen = FMath::Max(15.0, Plan.QuinticPoly.LengthM);
             Plan.QuinticPoly = FQuinticLateralPoly::Solve(

@@ -35,12 +35,25 @@ namespace TourAI
         double MaxYawProjClampRad;
         double YawGuardSpeedOnsetMps;
         double YawGuardSpeedFullMps;
+        double YawGuardHighSpeedBlendLoMps;
+        double YawGuardHighSpeedBlendHiMps;
+        double YawGuardLowSpeedSlipOnsetRad;
+        double YawGuardLowSpeedSlipFullRad;
         double YawGuardSlipOnsetRad;
         double YawGuardSlipFullRad;
+        double YawGuardSevereSlipOnsetRad;
+        double YawGuardSevereSlipFullRad;
         double YawGuardMinOvershootRadS;
         double YawGuardFullOvershootRadS;
         double YawGuardExtraDampGainS;
         double YawGuardCountersteerBoost;
+        double HotRearCatchUnbindSlipLoRad;
+        double HotRearCatchUnbindSlipHiRad;
+        double SagittaCurvOnsetInvM;
+        double SagittaCurvFullInvM;
+        double SagittaInsideLatFullM;
+        double SagittaEdgeMarginM;
+        double SagittaMaxCompM;
         double HotRearFlashOnsetC;
         double HotRearSteerDampFullC;
         double HotRearSlipOnsetRad;
@@ -76,6 +89,23 @@ namespace TourAI
         double SteerRateBwScale;
         double SteerRateMinRadS;
         double SteerRateMaxRadS;
+        // Semantically typed lateral safety & execution constants (RC-5 de-aliasing)
+        double MinStopLookaheadLatAccelMps2;
+        double HumanExitRampSpanM;
+        double HumanPseudoCornerSpanM;
+        double ExecQuinticMinValidLenM;
+        double ExecQuinticUrgentMinLenM;
+        double ExecQuinticMaxLenM;
+        double OffsetZeroTolM;
+        double LookaheadCurvExtraAheadM;
+        double CenterlineReturnLookMinS;
+        double CbfMinPeakLatAccelMps2;
+        double CbfMinRecoveryLatAccelMps2;
+        double CbfMinPeakBrakeAccelMps2;
+        double CbfBrakeEvalMinSpeedMps;
+        double ThermalBalanceUndersteerGain;
+        double StanleyMinSpeedDenomMps;
+        double YawGuardFrontClampDisableW;
     };
 
     inline constexpr FLateralSafetyConfig LatSafetyCfg = {
@@ -89,14 +119,27 @@ namespace TourAI
         .RelativeSweeperSpeedMps   = 55.0,
         .MaxStopWidthLookaheadM    = 45.0,
         .MaxYawProjClampRad        = 0.55,
-        .YawGuardSpeedOnsetMps     = 32.0,
-        .YawGuardSpeedFullMps      = 46.0,
+        .YawGuardSpeedOnsetMps     = 10.0,
+        .YawGuardSpeedFullMps      = 16.0,
+        .YawGuardHighSpeedBlendLoMps = 24.0,
+        .YawGuardHighSpeedBlendHiMps = 34.0,
+        .YawGuardLowSpeedSlipOnsetRad = 0.130,
+        .YawGuardLowSpeedSlipFullRad  = 0.185,
         .YawGuardSlipOnsetRad      = 0.115,
-        .YawGuardSlipFullRad       = 0.175,
-        .YawGuardMinOvershootRadS  = 0.12,
-        .YawGuardFullOvershootRadS = 0.30,
-        .YawGuardExtraDampGainS    = 0.26,
-        .YawGuardCountersteerBoost = 1.95,
+        .YawGuardSlipFullRad       = 0.165,
+        .YawGuardSevereSlipOnsetRad = 0.175,
+        .YawGuardSevereSlipFullRad  = 0.245,
+        .YawGuardMinOvershootRadS  = 0.08,
+        .YawGuardFullOvershootRadS = 0.28,
+        .YawGuardExtraDampGainS    = 0.34,
+        .YawGuardCountersteerBoost = 2.05,
+        .HotRearCatchUnbindSlipLoRad = 0.125,
+        .HotRearCatchUnbindSlipHiRad = 0.165,
+        .SagittaCurvOnsetInvM      = 0.0080,
+        .SagittaCurvFullInvM       = 0.0150,
+        .SagittaInsideLatFullM     = 0.80,
+        .SagittaEdgeMarginM        = 0.45,
+        .SagittaMaxCompM           = 0.70,
         .HotRearFlashOnsetC        = 132.0,
         .HotRearSteerDampFullC     = 155.0,
         .HotRearSlipOnsetRad       = 0.075,
@@ -129,7 +172,23 @@ namespace TourAI
         .StanleyMinGripFade        = 0.35,
         .SteerRateBwScale          = 0.055,
         .SteerRateMinRadS          = 0.45,
-        .SteerRateMaxRadS          = 1.35
+        .SteerRateMaxRadS          = 1.35,
+        .MinStopLookaheadLatAccelMps2 = 5.0,
+        .HumanExitRampSpanM        = 10.0,
+        .HumanPseudoCornerSpanM    = 180.0,
+        .ExecQuinticMinValidLenM   = 5.0,
+        .ExecQuinticUrgentMinLenM  = 8.0,
+        .ExecQuinticMaxLenM        = 120.0,
+        .OffsetZeroTolM            = 0.05,
+        .LookaheadCurvExtraAheadM  = 10.0,
+        .CenterlineReturnLookMinS  = 0.05,
+        .CbfMinPeakLatAccelMps2    = 8.0,
+        .CbfMinRecoveryLatAccelMps2 = 5.0,
+        .CbfMinPeakBrakeAccelMps2  = 8.0,
+        .CbfBrakeEvalMinSpeedMps   = 10.0,
+        .ThermalBalanceUndersteerGain = 1.5,
+        .StanleyMinSpeedDenomMps   = 10.0,
+        .YawGuardFrontClampDisableW = 0.05
     };
 
     // Persistent lateral controller state owned by FRacingDriver (pure POD, zero heap).
@@ -282,6 +341,18 @@ namespace TourAI
             double TrackHalfWidthM,
             double CarHalfWidthM,
             bool bSideBySide);
+
+        // AI 4.4 Wave 1 (RC-2): Analytical circular-arc pure-pursuit chord sagitta compensation (m).
+        // Compensates inner-apex chord cutting delta = (1 - w_ff) * (1/8) * L^2 * |K| clamped [0, 0.70] m
+        // strictly on off-line multi-car inside bends (strictly 0.0 on Solo and outside bends).
+        static double ComputePurePursuitSagittaCompM(
+            double LookaheadDistM,
+            double SignedCurvInvM,
+            double FfWeight,
+            double InsideLateralM,
+            bool bCommandingOffLineCorridor,
+            double TrackHalfWidthM = 0.0,
+            double CarHalfWidthM = 0.0);
 
         // Full lateral control step extracted cleanly from FRacingDriver::Drive().
         static FLateralControlOutput ComputeLateralControl(

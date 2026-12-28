@@ -286,6 +286,12 @@ namespace TacticalDetail
         double MistakeDurLoS;
         double MistakeDurHiS;
         double MistakePostPressureKeep;
+        double DirtyEscapeFrontFlashPadC;
+        double DirtyEscapeThermalRecoveryBoostM;
+        double DirtyEscapeHotTireMgmtGainM;
+        double CleanAirMetricDenomFloor;
+        double MistakeExitHesitationRollThresh;
+        double MistakeExitHesitationRearFlashC;
     };
 
     inline constexpr FTacticalHorizonConfig HorCfg = {
@@ -427,7 +433,13 @@ namespace TacticalDetail
         .MinValidWideOffM         = 0.20,
         .MistakeDurLoS            = 0.85,
         .MistakeDurHiS            = 1.15,
-        .MistakePostPressureKeep  = 0.45
+        .MistakePostPressureKeep  = 0.45,
+        .DirtyEscapeFrontFlashPadC = 5.0,
+        .DirtyEscapeThermalRecoveryBoostM = 0.14,
+        .DirtyEscapeHotTireMgmtGainM = 0.08,
+        .CleanAirMetricDenomFloor = 0.20,
+        .MistakeExitHesitationRollThresh = 0.45,
+        .MistakeExitHesitationRearFlashC = 106.0
     };
 
     inline ERacePhase ClassifyRacePhase(
@@ -632,8 +644,8 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
     if (Input.TrackPreview && Input.TrackPreview->HasSamples())
     {
         using namespace TacticalDetail::TacticalCal;
-        double MinRefVForward = PhysConst.LargeDistM;
-        double MinRefAccForward = PhysConst.LargeTimeS;
+        double MinRefVForward = PhysConst.LargeSpeedMps;
+        double MinRefAccForward = PhysConst.LargeScalar;
         double PeakAeroLatG = 0.0;
         double PeakCrestUnloadG = 0.0;
         double MinVertCurvInvM = 0.0;
@@ -810,7 +822,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
 
         const double TireMgmt = FMath::Clamp(Input.DriverDNA.TireManagement, 0.0, 1.0);
         const bool bFrontHeating = Input.Thermal.bValid
-            && (Input.Thermal.FrontMaxFlashC > Input.DriverDNA.ThermalFlashOnsetC() - PhysConst.MinSafeSpeedMps
+            && (Input.Thermal.FrontMaxFlashC > Input.DriverDNA.ThermalFlashOnsetC() - H.DirtyEscapeFrontFlashPadC
                 || Input.Thermal.FrontMeanTreadC > Input.DriverDNA.ThermalTreadOnsetC() - 2.0);
         const double MinDraftForEscape = (bFrontHeating || TireMgmt >= PhysConst.ThreeQuarter) ? H.DirtyEscapeHotDraftMin : H.DirtyEscapeCoolDraftMin;
         const bool bInDirtyAirWindow = (Plan.RacePhase != ERacePhase::Lap1Survival)
@@ -825,7 +837,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
         {
             using namespace TacticalDetail::TacticalCal;
             const double ThermalBoostM = (Plan.RacePhase == ERacePhase::ThermalRecovery)
-                ? H.VLineOffStyleGainM : (bFrontHeating ? (0.06 + H.RearHeatAssistGain * TireMgmt) : (0.04 * TireMgmt));
+                ? H.DirtyEscapeThermalRecoveryBoostM : (bFrontHeating ? (0.06 + H.DirtyEscapeHotTireMgmtGainM * TireMgmt) : (0.04 * TireMgmt));
             const double UpperBoundMagM = (bFrontHeating || Plan.RacePhase == ERacePhase::ThermalRecovery)
                 ? Cfg.CleanAirMaxOffsetM : Cfg.CleanAirCoolMaxOffsetM;
             const double DesiredMagM = FMath::Clamp(
@@ -840,7 +852,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
                 OutActualOffsetM = CandLatM - Input.PlannedLineLatM;
                 if (FMath::Abs(OutActualOffsetM) < Cfg.CleanAirMinOffsetM)
                 {
-                    OutMaxCurvRatio = PhysConst.LargeTimeS;
+                    OutMaxCurvRatio = PhysConst.LargeScalar;
                     return false;
                 }
                 double WorstRatio = 1.0;
@@ -856,7 +868,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
                         {
                             const bool bInside = (RK * OutActualOffsetM) > 0.0;
                             const double Ratio = bInside
-                                ? (1.0 / FMath::Max(H.GripDeficitCap, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
+                                ? (1.0 / FMath::Max(H.CleanAirMetricDenomFloor, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
                                 : (1.0 / (1.0 + AbsK * FMath::Abs(OutActualOffsetM)));
                             WorstRatio = FMath::Max(WorstRatio, Ratio);
                         }
@@ -867,7 +879,7 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
                     const bool bInside = (C0->TurnSign * Sign) > 0;
                     const double AbsK = FMath::Abs(Input.UpcomingSignedCurvInvM);
                     WorstRatio = bInside
-                        ? (1.0 / FMath::Max(H.GripDeficitCap, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
+                        ? (1.0 / FMath::Max(H.CleanAirMetricDenomFloor, 1.0 - AbsK * FMath::Abs(OutActualOffsetM)))
                         : (1.0 / (1.0 + AbsK * FMath::Abs(OutActualOffsetM)));
                 }
                 OutMaxCurvRatio = WorstRatio;
@@ -878,8 +890,8 @@ FTacticalHorizonPlan FTourAITacticalPlanner::EvaluateHorizon(const FTacticalEval
             int32 PreferredSign = (Plan.InsideSign != 0)
                 ? -Plan.InsideSign
                 : ((LeadLatM >= Input.PlannedLineLatM) ? -1 : +1);
-            double PrefOffM = 0.0, PrefRatio = PhysConst.LargeTimeS;
-            double AltOffM = 0.0, AltRatio = PhysConst.LargeTimeS;
+            double PrefOffM = 0.0, PrefRatio = PhysConst.LargeScalar;
+            double AltOffM = 0.0, AltRatio = PhysConst.LargeScalar;
             const bool bPrefSafe = EvaluateCleanAirSign(PreferredSign, PrefOffM, PrefRatio);
             const bool bAltSafe = EvaluateCleanAirSign(-PreferredSign, AltOffM, AltRatio);
 
@@ -1105,7 +1117,7 @@ FPressureMistakeOutput FTourAITacticalPlanner::UpdatePressureAndMistakes(
                 else
                 {
                     const bool bPreferExitHesitation = bInCornerExitWindow
-                        || (RearFlashC > H.ThermalAmpOnsetC) || (MagRoll > H.MistakePostPressureKeep) || (FMath::Abs(SafeWideOffset) < H.MinValidWideOffM);
+                        || (RearFlashC > H.MistakeExitHesitationRearFlashC) || (MagRoll > H.MistakeExitHesitationRollThresh) || (FMath::Abs(SafeWideOffset) < H.MinValidWideOffM);
 
                     State.ActiveMistakeCornerId = C0->CornerId;
                     State.MistakeCooldownS = Cfg.PressureMistakeCooldownS;

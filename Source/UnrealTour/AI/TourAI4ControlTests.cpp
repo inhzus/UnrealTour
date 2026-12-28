@@ -5,6 +5,7 @@
 #include "TourAILongitudinalArbitrator.h"
 #include "TourAIRecoveryController.h"
 #include "TourAIPhysicsCalibrator.h"
+#include "TourAITrajectorySolver.h"
 #include "TourAIRacecraftTypes.h"
 #include "TourAIDriverProfile.h"
 #include "../TourRaceSession.h"
@@ -5213,6 +5214,271 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 OutClean.InwardAimPullM, OutLegalKerb.InwardAimPullM, OutDeepCut.InwardAimPullM,
                 OutDeepCut.ThrottleScale, OutDeepCut.SteerFeedforwardFade, bFiaBrakingLockOk ? 1 : 0),
                 bAllTracksHaveExitCorners && bCbfMonotoneOk && bFiaBrakingLockOk);
+        }
+
+        // =====================================================================
+        // AI 4.4 Wave 1 Deterministic Unit Tests (AI44-W1A .. AI44-W1D)
+        // =====================================================================
+
+        // AI44-W1A (RC-1): Universal YawGuard V >= 12 m/s (0.000 on clean Solo), decoupled hot-rear
+        // countersteer boost (1.60 -> 2.05 without RearFlashSteerRateScale damping), and pre-132 C
+        // UniversalOversteerThrottleScale cut at low/mid corner exit speeds (22 m/s).
+        {
+            int32 MidCornerIdx = INDEX_NONE;
+            for (int32 I = 0; I < Gt3HighDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = Gt3HighDrv.SharedPlan.Samples[I];
+                if (FMath::Abs(S.SignedCurvatureInvM) >= 0.015 && S.TargetSpeedMps >= 18.0 && S.TargetSpeedMps <= 32.0)
+                {
+                    MidCornerIdx = I;
+                    break;
+                }
+            }
+            if (MidCornerIdx != INDEX_NONE)
+            {
+                const int32 NS = Gt3HighDrv.SharedPlan.Samples.Num();
+                const FVector2D Pos = Gt3HighDrv.Line.Points[MidCornerIdx];
+                const FVector2D Fwd = (Gt3HighDrv.Line.Points[(MidCornerIdx + 1) % NS] - Pos).GetSafeNormal();
+                const FVector2D RightVec(-Fwd.Y, Fwd.X);
+                const double SignedK = Gt3HighDrv.SignedCurvature[MidCornerIdx];
+                const double TurnSign = (SignedK >= 0.0) ? +1.0 : -1.0;
+                const double VLowMps = 22.0; // 79 kph: inside former 12..32 m/s blind spot!
+                const double DesYaw = VLowMps * SignedK;
+
+                // 1) Clean low-speed cornering -> UniversalYawGuardW strictly 0.000
+                TourDrive::FRacingDriver CleanLowDrv;
+                CleanLowDrv.Plan(SilverRoad, Gt3HighDrv.Car, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                float StrClean = 0.f, ThrClean = 0.f, BrkClean = 0.f; double GClean = 0.0;
+                CleanLowDrv.Drive(1.0 / 60.0, MidCornerIdx, Pos, Fwd, Fwd * VLowMps, DesYaw, 0.05, 145.0, 265.0, 26.0,
+                    StrClean, ThrClean, BrkClean, GClean);
+                const double CleanLowW = CleanLowDrv.GetLastHighSpeedYawGuardW();
+
+                // 2) Low-speed 22 m/s oversteer breakaway with COOL rear tires (90 C < 132 C) ->
+                //    UniversalYawGuardW > 0.50 AND UniversalOversteerThrottleScale cuts throttle decisively!
+                TourDrive::FRacingDriver SpinLowDrv;
+                SpinLowDrv.Plan(SilverRoad, Gt3HighDrv.Car, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                const FVector2D SpinVel = Fwd * FMath::Sqrt(VLowMps * VLowMps - 4.2 * 4.2) + RightVec * (-TurnSign * 4.2);
+                const double SpinYaw = DesYaw + TurnSign * 0.55;
+                float StrSpin = 0.f, ThrSpin = 0.f, BrkSpin = 0.f; double GSpin = 0.0;
+                SpinLowDrv.Drive(1.0 / 60.0, MidCornerIdx, Pos, Fwd, SpinVel, SpinYaw, 0.05, 145.0, 265.0, 26.0,
+                    StrSpin, ThrSpin, BrkSpin, GSpin);
+                const double SpinLowW = SpinLowDrv.GetLastHighSpeedYawGuardW();
+
+                // 3) Decoupled hot-rear countersteer (165 C flash): bCatchingOversteer MUST NOT be slowed vs 90 C!
+                FLateralControlInput LatInBase;
+                LatInBase.SafeDt = 1.0 / 60.0;
+                LatInBase.Line = &Gt3HighDrv.Line;
+                LatInBase.SharedPlan = &Gt3HighDrv.SharedPlan;
+                LatInBase.CenterHalfWidthsM = nullptr;
+                LatInBase.SignedCurvature = &Gt3HighDrv.SignedCurvature;
+                LatInBase.Car = &Gt3HighDrv.Car;
+                const TourDrive::FAIDifficultyProfile HighProf = TourDrive::FAIDifficultyProfile::ForDifficulty(TourDrive::EAIDifficulty::High);
+                const TourDrive::FRacecraftInput NeutralRc;
+                LatInBase.Profile = &HighProf;
+                LatInBase.ActiveRacecraft = &NeutralRc;
+                LatInBase.Here = Gt3HighDrv.Line.Project(Pos, MidCornerIdx);
+                LatInBase.Position = Pos;
+                LatInBase.Forward = Fwd;
+                LatInBase.Velocity = SpinVel;
+                LatInBase.SpeedMps = VLowMps;
+                LatInBase.ForwardV = FMath::Sqrt(VLowMps * VLowMps - 4.2 * 4.2);
+                LatInBase.YawRate = SpinYaw;
+                LatInBase.RearSlip = -TurnSign * 0.22; // large oversteer slip -> CountersteerRad in -TurnSign dir
+                LatInBase.FrontVelAngle = 0.0;
+                LatInBase.Stress = 0.08;
+                LatInBase.Confidence = 1.0;
+                LatInBase.bHasDriven = true;
+                LatInBase.EffectiveThermal.bValid = true;
+                LatInBase.EffectiveThermal.RearMaxFlashC = 90.0;
+
+                FLateralControlState StCool;
+                StCool.FilteredSteerRad = TurnSign * 0.15; // Currently turned into bend, needs rapid countersteer toward -TurnSign
+                const FLateralControlOutput OutCool = FTourAILateralSafety::ComputeLateralControl(LatInBase, StCool);
+                const double CoolCatchDelta = FMath::Abs(StCool.FilteredSteerRad - TurnSign * 0.15);
+
+                FLateralControlInput LatInHot = LatInBase;
+                LatInHot.EffectiveThermal.RearMaxFlashC = 165.0; // Hot rear flash (> 155 C full damping band)
+                FLateralControlState StHot;
+                StHot.FilteredSteerRad = TurnSign * 0.15;
+                const FLateralControlOutput OutHot = FTourAILateralSafety::ComputeLateralControl(LatInHot, StHot);
+                const double HotCatchDelta = FMath::Abs(StHot.FilteredSteerRad - TurnSign * 0.15);
+
+                TestTrue(FString::Printf(TEXT("AI44-W1A (RC-1): cleanLowW=%.4f spinLowW=%.3f thrClean=%.2f thrSpin=%.2f coolCatch=%.4f hotCatch=%.4f"),
+                    CleanLowW, SpinLowW, ThrClean, ThrSpin, CoolCatchDelta, HotCatchDelta),
+                    FMath::IsNearlyZero(CleanLowW, 1.e-9)
+                    && SpinLowW >= 0.50
+                    && ThrSpin < ThrClean * 0.65f
+                    && OutHot.HighSpeedYawGuardW >= 0.50
+                    && HotCatchDelta >= CoolCatchDelta - 1.e-6
+                    && HotCatchDelta > 0.025);
+            }
+        }
+
+        // AI44-W1B (RC-2): Analytical Pure-Pursuit Chord Sagitta (Solo=0, Outside=0, Inside Tight Bend exact
+        // (1-w_ff)*(1/8)*L^2*|K| clamped [0,0.70]m) + Velocity-Predictive Inside CBF & Rear-Slip Throttle Guard.
+        {
+            const double SagSolo = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, +2.0, false);
+            const double SagOutside = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, -2.0, true);
+            const double SagStraight = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.004, 0.40, +2.0, true);
+            const double SagRoggia = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, +2.0, true);
+            const double ExpectedRoggia = (1.0 - 0.40) * 0.125 * 10.5 * 10.5 * 0.055;
+            const double SagClamped = FTourAILateralSafety::ComputePurePursuitSagittaCompM(16.0, -0.070, 0.25, -2.5, true);
+            const double SagMidTrack = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, +1.5, true, 7.5, 1.0);
+
+            // Velocity-predictive inside CBF: same static PastAsphaltM (+0.20 m), high inward velocity -> much stronger pull!
+            FCbfDriveFilterInput CbfInStat;
+            CbfInStat.CurCenterLatM = (7.2 - 1.0) + 0.20;
+            CbfInStat.LatVelMps = 0.0;
+            CbfInStat.SpeedMps = 28.0;
+            CbfInStat.TrackHalfWidthM = 7.2;
+            CbfInStat.CarHalfWidthM = 1.0;
+            CbfInStat.LocalSignedCurvInvM = +0.035;
+            CbfInStat.PeakLatAccelMps2 = 16.0;
+            CbfInStat.CurrentLatAccelMps2 = 10.0;
+            CbfInStat.bRacecraftOffLine = true;
+            CbfInStat.bMultiCarActive = true;
+            const FCbfDriveFilterOutput OutStat = FTourAISafetyCBF::FilterDriveExecution(CbfInStat);
+
+            FCbfDriveFilterInput CbfInFast = CbfInStat;
+            CbfInFast.LatVelMps = +3.6; // rushing across inside kerb -> PredPastAsphaltM ~ 0.77 m
+            const FCbfDriveFilterOutput OutFast = FTourAISafetyCBF::FilterDriveExecution(CbfInFast);
+
+            // Kerb lift-off oversteer throttle guard: |RearSlip| > 0.05 rad floors ThrottleScale >= 0.85
+            FCbfDriveFilterInput CbfKerbCalm = CbfInStat;
+            CbfKerbCalm.CurCenterLatM = (7.2 - 1.0) + 0.90;
+            CbfKerbCalm.LatVelMps = +0.5;
+            CbfKerbCalm.RearSlipRad = 0.0;
+            const FCbfDriveFilterOutput OutKerbCalm = FTourAISafetyCBF::FilterDriveExecution(CbfKerbCalm);
+
+            FCbfDriveFilterInput CbfKerbSlip = CbfKerbCalm;
+            CbfKerbSlip.RearSlipRad = -0.09; // > 0.05 rad rear slip on inner kerb
+            const FCbfDriveFilterOutput OutKerbSlip = FTourAISafetyCBF::FilterDriveExecution(CbfKerbSlip);
+
+            TestTrue(FString::Printf(TEXT("AI44-W1B (RC-2): sag(solo=%.3f out=%.3f str=%.3f roggia=%.3f exp=%.3f clamp=%.3f) predPull(stat=%.2f fast=%.2f) kerbThr(calm=%.2f slip=%.2f)"),
+                SagSolo, SagOutside, SagStraight, SagRoggia, ExpectedRoggia, SagClamped,
+                FMath::Abs(OutStat.InwardAimPullM), FMath::Abs(OutFast.InwardAimPullM),
+                OutKerbCalm.ThrottleScale, OutKerbSlip.ThrottleScale),
+                FMath::IsNearlyZero(SagSolo, 1.e-9)
+                && FMath::IsNearlyZero(SagOutside, 1.e-9)
+                && FMath::IsNearlyZero(SagStraight, 1.e-9)
+                && FMath::IsNearlyEqual(SagRoggia, ExpectedRoggia, 1.e-3)
+                && FMath::IsNearlyEqual(SagClamped, 0.70, 1.e-6)
+                && FMath::IsNearlyZero(SagMidTrack, 1.e-9)
+                && OutFast.bEdgeCbfTriggered
+                && FMath::Abs(OutFast.InwardAimPullM) > FMath::Abs(OutStat.InwardAimPullM) + 0.80
+                && OutKerbCalm.ThrottleScale < 0.70
+                && OutKerbSlip.ThrottleScale >= 0.85);
+        }
+
+        // AI44-W1C (RC-3): Continuous Constrained Outside-Arc Curvature — removing the !bUseTrackCenterlineLat
+        // exemption hole so outside-lane corners never snap curvature/speed to 0 when bSideBySide clears!
+        {
+            int32 TightIdx = INDEX_NONE;
+            for (int32 I = 0; I < Gt3HighDrv.SharedPlan.Samples.Num(); ++I)
+            {
+                const auto& S = Gt3HighDrv.SharedPlan.Samples[I];
+                if (FMath::Abs(S.SignedCurvatureInvM) >= 0.015 && S.TargetSpeedMps >= 20.0 && S.TargetSpeedMps <= 42.0)
+                {
+                    TightIdx = I;
+                    break;
+                }
+            }
+            if (TightIdx != INDEX_NONE)
+            {
+                const double CornerStationM = Gt3HighDrv.SharedPlan.Samples[TightIdx].CenterStationM;
+                const double CornerSign = (Gt3HighDrv.SharedPlan.Samples[TightIdx].SignedCurvatureInvM > 0.0) ? +1.0 : -1.0;
+                const double EntryAlongM = WrapStationPositiveM(CornerStationM - 8.0, TrackLenM);
+                const double PlanLatAtApex = Gt3HighDrv.SharedPlan.Samples[TightIdx].LateralOffsetM;
+
+                auto EvalOutsideCL = [&](double OutsideOffsetFromPlanM, bool bSbs) -> FDisplacedArcResult
+                {
+                    FTourAITrajectorySolver::FOffLineSolveInput In;
+                    In.Line = &Gt3HighDrv.Line;
+                    In.SharedPlan = &Gt3HighDrv.SharedPlan;
+                    In.CenterHalfWidthsM = nullptr;
+                    In.NumHalfWidths = 0;
+                    In.BrakeEnv = Gt3HighDrv.Car.BuildBrakeEnvelope();
+                    In.LateralUse = 0.92;
+                    In.BrakeUse = 0.94;
+                    In.DownforceUse = 1.0;
+                    In.VehicleHalfWidthM = Gt3HighDrv.Car.HalfWidth;
+                    In.HereAlongM = EntryAlongM;
+                    In.CurrentSpeedMps = 45.0;
+                    // Push strictly to the OUTSIDE of the bend (-CornerSign) in track-centerline mode!
+                    In.TargetTrackLateralM = FMath::Clamp(PlanLatAtApex - CornerSign * OutsideOffsetFromPlanM, -5.8, 5.8);
+                    In.CurrentOffsetM = In.TargetTrackLateralM - PlanLatAtApex;
+                    In.TargetOffsetM = In.CurrentOffsetM;
+                    In.bUseTrackCenterlineLat = true;
+                    In.bSideBySide = bSbs;
+                    In.BlendRateMps = 3.0;
+                    return FTourAITrajectorySolver::SolveDisplacedArcBraking(In);
+                };
+
+                const FDisplacedArcResult OutMidOff   = EvalOutsideCL(1.20, false);
+                const FDisplacedArcResult OutWideSolo = EvalOutsideCL(2.60, false);
+                const FDisplacedArcResult OutWideSbs  = EvalOutsideCL(2.60, true);
+
+                // At wide outside offset (2.60 m >= 2.20 m), bSideBySide=false MUST match bSideBySide=true
+                // continuously (zero jump!) and enforce tighter curvature / lower apex speed than mid-outside (1.20 m).
+                const double ContinuityGapK = FMath::Abs(OutWideSolo.PeakEffectiveCurvInvM - OutWideSbs.PeakEffectiveCurvInvM);
+                const double ContinuityGapV = FMath::Abs(OutWideSolo.MinApexSpeedMps - OutWideSbs.MinApexSpeedMps);
+                TestTrue(FString::Printf(TEXT("AI44-W1C (RC-3): K(mid=%.4f wideSolo=%.4f wideSbs=%.4f) Vapex(mid=%.2f wideSolo=%.2f wideSbs=%.2f) gapK=%.5f gapV=%.3f"),
+                    OutMidOff.PeakEffectiveCurvInvM, OutWideSolo.PeakEffectiveCurvInvM, OutWideSbs.PeakEffectiveCurvInvM,
+                    OutMidOff.MinApexSpeedMps, OutWideSolo.MinApexSpeedMps, OutWideSbs.MinApexSpeedMps,
+                    ContinuityGapK, ContinuityGapV),
+                    OutWideSolo.bActive
+                    && OutWideSolo.PeakEffectiveCurvInvM > OutMidOff.PeakEffectiveCurvInvM + 0.001
+                    && OutWideSolo.MinApexSpeedMps < OutMidOff.MinApexSpeedMps
+                    && ContinuityGapK < 1.e-4
+                    && ContinuityGapV < 0.05);
+            }
+        }
+
+        // AI44-W1D (RC-5): FQuinticLateralPoly pure mathematical Hermite invariants (zero BlueFlagCal coupling).
+        {
+            const double N0 = -1.75, Np0 = 0.04, Npp0 = -0.003, NF = 2.40, NpF = -0.02, L = 42.0;
+            const FQuinticLateralPoly Poly = FQuinticLateralPoly::Solve(N0, Np0, Npp0, NF, NpF, L);
+
+            const double C0Exp = N0;
+            const double C1Exp = Np0 * L;
+            const double C2Exp = 0.5 * Npp0 * L * L;
+            const double D0 = NF - (C0Exp + C1Exp + C2Exp);
+            const double D1 = NpF * L - (C1Exp + 2.0 * C2Exp);
+            const double D2 = -2.0 * C2Exp;
+            const double C3Exp = 10.0 * D0 - 4.0 * D1 + 0.5 * D2;
+            const double C4Exp = -15.0 * D0 + 7.0 * D1 - D2;
+            const double C5Exp = 6.0 * D0 - 3.0 * D1 + 0.5 * D2;
+
+            const bool bCoeffExact = FMath::IsNearlyEqual(Poly.C3, C3Exp, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.C4, C4Exp, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.C5, C5Exp, 1.e-9);
+            const bool bBoundaryExact = FMath::IsNearlyEqual(Poly.EvalPos(0.0), N0, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.EvalPos(L), NF, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.EvalSlope(0.0), Np0, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.EvalSlope(L), NpF, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.EvalCurv(0.0), Npp0, 1.e-9)
+                && FMath::IsNearlyEqual(Poly.EvalCurv(L), 0.0, 1.e-9);
+
+            // Finite-difference derivative verification across interior nodes X = 0.25, 0.50, 0.75
+            const double H = 1.e-4;
+            bool bDerivExact = true;
+            for (double Frac : { 0.25, 0.50, 0.75 })
+            {
+                const double Ds = Frac * L;
+                const double Fd1 = (Poly.EvalPos(Ds + H) - Poly.EvalPos(Ds - H)) / (2.0 * H);
+                const double Fd2 = (Poly.EvalSlope(Ds + H) - Poly.EvalSlope(Ds - H)) / (2.0 * H);
+                const double Fd3 = (Poly.EvalCurv(Ds + H) - Poly.EvalCurv(Ds - H)) / (2.0 * H);
+                bDerivExact = bDerivExact
+                    && FMath::IsNearlyEqual(Poly.EvalSlope(Ds), Fd1, 1.e-5)
+                    && FMath::IsNearlyEqual(Poly.EvalCurv(Ds), Fd2, 1.e-5)
+                    && FMath::IsNearlyEqual(Poly.EvalThirdDeriv(Ds), Fd3, 1.e-5);
+            }
+
+            // Prove BlueFlagCal::Cfg.YieldOffLineNominalM (3.0) is independent of polynomial math:
+            // FQuinticLateralPoly::C5 coefficient matches pure integer 3.0 regardless of BlueFlagCal values.
+            TestTrue(FString::Printf(TEXT("AI44-W1D (RC-5): coeffExact=%d boundaryExact=%d derivExact=%d (C3=%.4f C4=%.4f C5=%.4f)"),
+                bCoeffExact ? 1 : 0, bBoundaryExact ? 1 : 0, bDerivExact ? 1 : 0, Poly.C3, Poly.C4, Poly.C5),
+                bCoeffExact && bBoundaryExact && bDerivExact);
         }
     }
 

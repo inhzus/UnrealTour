@@ -140,6 +140,12 @@ namespace TrajectorySolverDetail
             double LineFamilyCurvFullInvM;
             double LineFamilySmoothKernelM;
             double OffLineDriftHorizonS;
+            double DisplacedFineCurvStepM;
+            double MinRelativeInsideRadiusM;
+            double TightApexWindowHalfM;
+            double LineFamilyCurvSpanM;
+            double OutsideConstrainedOffStartM;
+            double OutsideConstrainedOffFullM;
         };
         inline constexpr FTrajectorySolverConfig Cfg = {
             .CleanAirMaxOffsetGuardM = 0.95,
@@ -164,7 +170,13 @@ namespace TrajectorySolverDetail
             .LineFamilyCurvOnsetInvM = 0.0052,
             .LineFamilyCurvFullInvM = 0.0145,
             .LineFamilySmoothKernelM = 38.0,
-            .OffLineDriftHorizonS = 0.75
+            .OffLineDriftHorizonS = 0.75,
+            .DisplacedFineCurvStepM = 8.0,
+            .MinRelativeInsideRadiusM = 8.0,
+            .TightApexWindowHalfM = 8.0,
+            .LineFamilyCurvSpanM = 8.0,
+            .OutsideConstrainedOffStartM = 0.85,
+            .OutsideConstrainedOffFullM = 2.20
         };
     }
 
@@ -304,15 +316,16 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> VLim;
 
     double PeakAbsK = 0.0;
-    double MinApexV = PhysConst.LargeDistM;
+    double MinApexV = PhysConst.LargeSpeedMps;
     bool bHasTighterArcAhead = false;
+    double FirstInsideCornerSign = 0.0;
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
     {
         const double OptK = OptSignedK[I];
         const double AbsOptK = FMath::Abs(OptK);
         double SignedKDisp = OptK;
-        if ((AbsOptK > 0.0085 || AdaptiveStepM > PhysConst.MinCornerSpeedMps) && I >= 1 && I <= MaxDisplacedArcSamples - 2)
+        if ((AbsOptK > 0.0085 || AdaptiveStepM > TrajectorySolverDetail::TrajectorySolverCal::Cfg.DisplacedFineCurvStepM) && I >= 1 && I <= MaxDisplacedArcSamples - 2)
         {
             SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
         }
@@ -332,6 +345,10 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         double EffAbsK = AbsOptK;
         if (bInsideOfBend)
         {
+            if (FirstInsideCornerSign == 0.0 && AbsOptK >= PhysConst.CurvTightInvM)
+            {
+                FirstInsideCornerSign = (OptK > 0.0) ? +1.0 : -1.0;
+            }
             using namespace TrajectorySolverDetail::TrajectorySolverCal;
             const double InsideM = FMath::Abs(AppliedOff[I]);
             const double ROpt = 1.0 / AbsOptK;
@@ -352,7 +369,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 ? Cfg.DefenseInsideMaxAnalyticOffsetM : Cfg.CenterlineInsideMaxAnalyticOffsetM;
             const double REff = Input.bUseTrackCenterlineLat
                 ? FMath::Max(Cfg.MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, AnalyticOffsetCapM) * AnalyticScale)
-                : FMath::Max(PhysConst.MinCornerSpeedMps, ROpt - InsideM * 1.05);
+                : FMath::Max(Cfg.MinRelativeInsideRadiusM, ROpt - InsideM * 1.05);
             const double AnalyticAbsK = 1.0 / REff;
             EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), AnalyticAbsK);
         }
@@ -368,10 +385,24 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 const double RDisp = 1.0 / FMath::Max(AbsOptK, FMath::Max(1.e-4, EffAbsK));
                 const double OutwardVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
                 const double NearVelDecay = FMath::Exp(-double(I) * AdaptiveStepM / 36.0);
-                // Constrained outer half-track cannot use out-in-out apex cut when 2-wide or explicit outside offset.
+                // AI 4.4 Wave 1 (RC-3): Remove !Input.bUseTrackCenterlineLat exemption hole!
+                // Constrained outer-lane radius loss transitions C^1-smoothly over |AppliedOff[I]| in [0.85, 2.20] m
+                // whenever outside a tight bend, eliminating sudden curvature snap to 0 when bSideBySide clears.
+                // If the horizon already entered a tight corner on the INSIDE (!bSideBySide, e.g. C5 inside defense),
+                // do not falsely overwrite its inside-defense braking envelope with a later outside-arc cap.
+                const bool bEnteredCornerOnInside = !Input.bSideBySide && (FirstInsideCornerSign != 0.0);
+                const double AbsOutsideOffM = FMath::Abs(AppliedOff[I]);
+                const double OutsideOffW = Input.bSideBySide
+                    ? 1.0
+                    : (bEnteredCornerOnInside
+                        ? 0.0
+                        : SmoothStepRange(
+                            TrajectorySolverDetail::TrajectorySolverCal::Cfg.OutsideConstrainedOffStartM,
+                            TrajectorySolverDetail::TrajectorySolverCal::Cfg.OutsideConstrainedOffFullM,
+                            AbsOutsideOffM));
                 const double DriftRadiusLossM = OutwardVelMps * TrajectorySolverDetail::TrajectorySolverCal::Cfg.OffLineDriftHorizonS * NearVelDecay;
-                const double ConstrainedRadiusLossM = (Input.bSideBySide || (!Input.bUseTrackCenterlineLat && AbsOptK >= PhysConst.CurvTightInvM))
-                    ? (FMath::Min(FMath::Abs(AppliedOff[I]), 2.5) * 1.15 + DriftRadiusLossM)
+                const double ConstrainedRadiusLossM = (Input.bSideBySide || AbsOptK >= PhysConst.CurvTightInvM)
+                    ? (FMath::Min(AbsOutsideOffM, 2.5) * 0.95 * OutsideOffW + DriftRadiusLossM)
                     : DriftRadiusLossM;
                 const double REffOut = FMath::Max(TrajectorySolverDetail::TrajectorySolverCal::Cfg.MinCenterlineHairpinRadiusM,
                     RDisp - ConstrainedRadiusLossM);
@@ -589,7 +620,7 @@ TSharedRef<const FCircuitLineFamilyBasis> FTourAITrajectorySolver::GetOrBuildLin
         ? CenterStationsM[N] : (double(N) * 2.0);
     const double BoundAvgStepM = FMath::Max(PhysConst.Quarter, TrackLenForBoundsM / double(N));
     const int32 TightCurvSpan = FMath::Clamp(FMath::RoundToInt(6.0 / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(8, N / 12)));
-    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(PhysConst.MinCornerSpeedMps / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
+    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(TrajectorySolverDetail::TrajectorySolverCal::Cfg.TightApexWindowHalfM / BoundAvgStepM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
     TArray<double> BoundCenterSignedK;
     BoundCenterSignedK.SetNum(N);
     for (int32 I = 0; I < N; ++I)
@@ -788,7 +819,7 @@ void FTourAITrajectorySolver::BlendLineFamily(
     for (int32 I = 0; I < N; ++I)
         LineLenM += (OutLinePointsM[(I + 1) % N] - OutLinePointsM[I]).Size();
     const double AvgStepM = FMath::Max(PhysConst.Quarter, LineLenM / double(N));
-    const int32 Span = FMath::Clamp(FMath::RoundToInt(PhysConst.MinCornerSpeedMps / AvgStepM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
+    const int32 Span = FMath::Clamp(FMath::RoundToInt(TrajectorySolverDetail::TrajectorySolverCal::Cfg.LineFamilyCurvSpanM / AvgStepM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
 
     for (int32 I = 0; I < N; ++I)
     {

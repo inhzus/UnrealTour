@@ -159,6 +159,16 @@ namespace TourAI
             double InsideCornerCbfPastAsphaltTrimStartM;
             double InsideCornerCbfEscalateStartM;
             double InsideCornerCbfEscalateFullM;
+            double InsideCornerCbfPredStartM;
+            double InsideCornerCbfPredFullM;
+            double InsideCornerCbfRearSlipGuardRad;
+            double InsideCornerCbfRearSlipThrottleFloor;
+            double OutsideCbfBrakeSlipFadeLoRad;
+            double OutsideCbfBrakeSlipFadeHiRad;
+            double OutsideCbfHighSpeedLiftMinMps;
+            double OutsideCbfHighSpeedLiftSlipLoRad;
+            double OutsideCbfHighSpeedLiftSlipHiRad;
+            double OutsideCbfHighSpeedLiftThrottleFloor;
             double InsideCornerCbfEscalateMaxPullM;
             double InsideCornerCbfEscalateMaxFfFade;
             double RefLateralJerkMps3;
@@ -302,6 +312,16 @@ namespace TourAI
             .InsideCornerCbfPastAsphaltTrimStartM = 0.45,
             .InsideCornerCbfEscalateStartM = 0.62,
             .InsideCornerCbfEscalateFullM = 1.05,
+            .InsideCornerCbfPredStartM = 0.10,
+            .InsideCornerCbfPredFullM = 0.55,
+            .InsideCornerCbfRearSlipGuardRad = 0.05,
+            .InsideCornerCbfRearSlipThrottleFloor = 0.85,
+            .OutsideCbfBrakeSlipFadeLoRad = 0.085,
+            .OutsideCbfBrakeSlipFadeHiRad = 0.145,
+            .OutsideCbfHighSpeedLiftMinMps = 50.0,
+            .OutsideCbfHighSpeedLiftSlipLoRad = 0.075,
+            .OutsideCbfHighSpeedLiftSlipHiRad = 0.165,
+            .OutsideCbfHighSpeedLiftThrottleFloor = 0.38,
             .InsideCornerCbfEscalateMaxPullM = 2.35,
             .InsideCornerCbfEscalateMaxFfFade = 0.72,
             .RefLateralJerkMps3 = 28.0,
@@ -519,7 +539,9 @@ namespace TourAI
         double PeakBrakeAccelMps2 = 16.0;     // Live peak longitudinal braking deceleration (m/s^2)
         double CurrentLatAccelMps2 = 0.0;     // Measured/filtered lateral acceleration magnitude (m/s^2)
         double InwardEdgeMarginM = 0.05;      // FIA corridor inward margin (m)
+        double RearSlipRad = 0.0;             // Live rear axle slip angle (rad) for kerb lift-off oversteer guard
         bool bRacecraftOffLine = false;       // True when running an off-line / 2-wide racecraft trajectory
+        bool bMultiCarActive = false;         // True whenever multi-car racecraft context is active (strictly false on Solo)
         bool bMistakeWideActive = false;      // True when pressure-gated wide apex drift is active
     };
 

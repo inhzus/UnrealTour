@@ -31,6 +31,19 @@ namespace SpatialFieldDetail
         double QuinticC3;
         double QuinticC4;
         double QuinticC5;
+        double RearQuarterMinLatFrac;
+        double RolloutMaxLatVelMps;
+        double RolloutMaxObsAccelMps2;
+        double RolloutObsDecayTauS;
+        double RolloutBrakeZoneDropMps;
+        double RolloutSpeedTrackTauS;
+        double RolloutAiLatVelTauS;
+        double RolloutAiMaxLatSigmaM;
+        double SameLaneLatPadM;
+        double TtcLatClearBaseM;
+        double TtcSigmaScale;
+        double CandidateMinBlendRateMps;
+        double CandidateOverlapLongPadM;
     };
 
     inline constexpr FSpatialFieldConfig SpatialCfg = {
@@ -57,7 +70,20 @@ namespace SpatialFieldDetail
         .CorridorLatMarginM           = 0.55,
         .QuinticC3                    = 10.0,
         .QuinticC4                    = -15.0,
-        .QuinticC5                    = 6.0
+        .QuinticC5                    = 6.0,
+        .RearQuarterMinLatFrac        = 0.55,
+        .RolloutMaxLatVelMps          = 4.5,
+        .RolloutMaxObsAccelMps2       = 8.0,
+        .RolloutObsDecayTauS          = 0.45,
+        .RolloutBrakeZoneDropMps      = 1.5,
+        .RolloutSpeedTrackTauS        = 0.55,
+        .RolloutAiLatVelTauS          = 0.55,
+        .RolloutAiMaxLatSigmaM        = 0.55,
+        .SameLaneLatPadM              = 0.55,
+        .TtcLatClearBaseM             = 0.35,
+        .TtcSigmaScale                = 0.35,
+        .CandidateMinBlendRateMps     = 1.5,
+        .CandidateOverlapLongPadM     = 1.50
     };
 
     struct FSelectedCandidate
@@ -96,7 +122,7 @@ namespace SpatialFieldDetail
         }
         // Behind Ego (DsM < 0)
         const double RearBumperGapM = AbsDs - CombinedHalfLenM;
-        if (RearBumperGapM <= 14.0 && FMath::Abs(DnM) > CombinedHalfWidthM * SpatialFieldDetail::SpatialCfg.CorridorSliceEdgeMarginM)
+        if (RearBumperGapM <= 14.0 && FMath::Abs(DnM) > CombinedHalfWidthM * SpatialFieldDetail::SpatialCfg.RearQuarterMinLatFrac)
         {
             return (DnM < 0.0) ? ESpatialSector::RearQuarterLeft : ESpatialSector::RearQuarterRight;
         }
@@ -171,9 +197,9 @@ namespace SpatialFieldDetail
         double S = Car.StationM;
         double V = FMath::Max(0.0, Car.SpeedMps);
         double Lat = Car.LateralM;
-        double LatVel = FMath::Clamp(Car.LateralVelMps, -PhysConst.DefaultSafeHalfWidthM, PhysConst.DefaultSafeHalfWidthM);
+        double LatVel = FMath::Clamp(Car.LateralVelMps, -SpatialCfg.RolloutMaxLatVelMps, SpatialCfg.RolloutMaxLatVelMps);
         const double EffectiveAcc0 = Car.bHasFilteredAccel ? Car.FilteredAccelMps2 : Car.AccelMps2;
-        const double ObsAcc0 = FMath::Clamp(EffectiveAcc0, -16.5, PhysConst.MinCornerSpeedMps);
+        const double ObsAcc0 = FMath::Clamp(EffectiveAcc0, -16.5, SpatialCfg.RolloutMaxObsAccelMps2);
         const double TrackLenM = Preview.TrackLengthM;
 
         for (int32 K = 0; K < PredHorizonSteps; ++K)
@@ -187,17 +213,17 @@ namespace SpatialFieldDetail
             // On flat-out straights (RefAcc >= -0.5), do not artificially brake a car carrying higher
             // slipstream/closing speed than solo RefV; enforce the circuit braking curve whenever
             // approaching a braking zone (RefAcc < -0.5 or RefV dropping below current speed).
-            const double ObsWeight = FMath::Exp(-T / SpatialFieldDetail::SpatialCfg.CandidateLaneEdgeMarginM);
+            const double ObsWeight = FMath::Exp(-T / SpatialCfg.RolloutObsDecayTauS);
             double PlanAcc = ObsAcc0;
             if (Preview.HasSamples())
             {
-                const bool bApproachingBrakeZone = (RefAcc < -0.5) || (RefV < RefV0 - PhysConst.SafeLatBoundFloorM);
+                const bool bApproachingBrakeZone = (RefAcc < -0.5) || (RefV < RefV0 - SpatialCfg.RolloutBrakeZoneDropMps);
                 const double GoalV = bApproachingBrakeZone
                     ? FMath::Max(PhysConst.MinSafeSpeedMps, RefV * PaceRatio)
                     : FMath::Max(V, RefV * PaceRatio);
-                const double TrackAcc = FMath::Clamp(RefAcc + (GoalV - V) / SpatialFieldDetail::SpatialCfg.CorridorSliceEdgeMarginM, -16.0, 5.5);
+                const double TrackAcc = FMath::Clamp(RefAcc + (GoalV - V) / SpatialCfg.RolloutSpeedTrackTauS, -16.0, 5.5);
                 PlanAcc = FMath::Lerp(TrackAcc, ObsAcc0, ObsWeight);
-                if (bApproachingBrakeZone && GoalV < V - PhysConst.SafeLatBoundFloorM && TrackAcc < PlanAcc)
+                if (bApproachingBrakeZone && GoalV < V - SpatialCfg.RolloutBrakeZoneDropMps && TrackAcc < PlanAcc)
                 {
                     PlanAcc = FMath::Lerp(PlanAcc, TrackAcc, 0.65);
                 }
@@ -235,7 +261,7 @@ namespace SpatialFieldDetail
                 {
                     // Relax smoothly from current lateral velocity toward the racing line (or hold if already far off).
                     const double DesireVel = FMath::Clamp((RelaxTarget - Lat) / 1.45, -2.2, 2.2);
-                    const double VelBlend = FMath::Exp(-PredStepDtS / SpatialFieldDetail::SpatialCfg.CorridorSliceEdgeMarginM);
+                    const double VelBlend = FMath::Exp(-PredStepDtS / SpatialCfg.RolloutAiLatVelTauS);
                     LatVel = LatVel * VelBlend + DesireVel * (1.0 - VelBlend);
                     Lat = FMath::Clamp(Lat + LatVel * PredStepDtS, -SafeHw, SafeHw);
                 }
@@ -248,7 +274,7 @@ namespace SpatialFieldDetail
             Pt.SpeedMps = V;
             Pt.LateralSigmaM = Car.bIsHuman
                 ? FMath::Min(0.95, 0.12 + 0.24 * T)
-                : FMath::Min(SpatialFieldDetail::SpatialCfg.CorridorSliceEdgeMarginM, 0.08 + 0.14 * T);
+                : FMath::Min(SpatialCfg.RolloutAiMaxLatSigmaM, 0.08 + 0.14 * T);
             OutSteps[K] = Pt;
         }
     }
@@ -675,7 +701,7 @@ void FTourAISpatialField::BuildSpatialField(
         const double AbsDn = FMath::Abs(Pred.InitialDnM);
         Pred.Sector = SpatialFieldDetail::ClassifySector(Pred.InitialDsM, Pred.InitialDnM, CombinedHalfLen, CombinedHalfW);
         Pred.bLongitudinalOverlapNow = (AbsDs <= CombinedHalfLen + 0.80);
-        Pred.bSameLaneNow = (AbsDn < CombinedHalfW + SpatialFieldDetail::SpatialCfg.CorridorSliceEdgeMarginM);
+        Pred.bSameLaneNow = (AbsDn < CombinedHalfW + SpatialFieldDetail::SpatialCfg.SameLaneLatPadM);
 
         // Determine whether neighbor is currently overlapped with any car (if so, it will hold its lane
         // instead of cutting blindly back to the racing line in our prediction).
@@ -702,7 +728,7 @@ void FTourAISpatialField::BuildSpatialField(
 
         // Compute continuous TTC, lateral clearance & overlap probability against Ego's baseline rollout.
         Pred.MinTtcS = PhysConst.LargeTimeS;
-        Pred.MinLatClearanceM = PhysConst.LargeTimeS;
+        Pred.MinLatClearanceM = PhysConst.LargeClearanceM;
         Pred.MaxOverlapProb = 0.0;
         Pred.bPredictedOverlap = false;
 
@@ -724,7 +750,7 @@ void FTourAISpatialField::BuildSpatialField(
                 const double Prob = SpatialFieldDetail::ComputeOverlapProb(LatClearK, Op.LateralSigmaM);
                 Pred.MaxOverlapProb = FMath::Max(Pred.MaxOverlapProb, Prob);
             }
-            if (DsK <= CombLenK + 0.65 && LatClearK < SpatialFieldDetail::SpatialCfg.MinLegalEdgeMarginM + SpatialFieldDetail::SpatialCfg.MinLegalEdgeMarginM * Op.LateralSigmaM)
+            if (DsK <= CombLenK + 0.65 && LatClearK < SpatialFieldDetail::SpatialCfg.TtcLatClearBaseM + SpatialFieldDetail::SpatialCfg.TtcSigmaScale * Op.LateralSigmaM)
             {
                 Pred.MinTtcS = FMath::Min(Pred.MinTtcS, Ep.TimeS);
             }
@@ -870,7 +896,7 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
 
     const double DeltaLatM = TargetTrackLatM - Ego.LateralM;
     const double TransTimeS = FMath::Clamp(
-        FMath::Abs(DeltaLatM) / FMath::Max(PhysConst.SafeLatBoundFloorM, BlendRateMps),
+        FMath::Abs(DeltaLatM) / FMath::Max(C.CandidateMinBlendRateMps, BlendRateMps),
         C.CandidateQuinticMinTimeS, C.CandidateQuinticMaxTimeS);
     const double SafeDoorClear = FMath::Max(C.MinLegalEdgeMarginM, MinDoorClearanceM);
 
@@ -911,7 +937,7 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
             const double DnK = FMath::Abs(Op.LateralM - Ep.LateralM);
             const double DoorClearK = DnK - CombinedHalfW;
 
-            if (DsK <= CombinedHalfLen + PhysConst.SafeLatBoundFloorM)
+            if (DsK <= CombinedHalfLen + C.CandidateOverlapLongPadM)
             {
                 Out.MinLatClearanceM = FMath::Min(Out.MinLatClearanceM, DoorClearK);
                 const double Prob = SpatialFieldDetail::ComputeOverlapProb(DoorClearK, Op.LateralSigmaM);

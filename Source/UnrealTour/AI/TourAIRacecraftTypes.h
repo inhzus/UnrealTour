@@ -17,6 +17,9 @@ namespace TourAI
         double DefaultTrackHalfWidthM;
         double LargeDistM;
         double LargeTimeS;
+        double LargeClearanceM;
+        double LargeSpeedMps;
+        double LargeScalar;
         double HugeCost;
         double MinSafeSpeedMps;
         double MinCornerSpeedMps;
@@ -53,6 +56,9 @@ namespace TourAI
         .DefaultTrackHalfWidthM = 7.2,
         .LargeDistM             = 999.0,
         .LargeTimeS             = 99.0,
+        .LargeClearanceM        = 99.0,
+        .LargeSpeedMps          = 999.0,
+        .LargeScalar            = 99.0,
         .HugeCost               = 1.e9,
         .MinSafeSpeedMps        = 5.0,
         .MinCornerSpeedMps      = 8.0,
@@ -567,7 +573,7 @@ namespace TourAI
         double FrontOverhangM = 0.0;
         double RearOverhangM = 0.0;
         double MinTtcS = PhysConst.LargeTimeS;
-        double MinLatClearanceM = PhysConst.LargeTimeS;
+        double MinLatClearanceM = PhysConst.LargeClearanceM;
         double MaxOverlapProb = 0.0;
         bool bLongitudinalOverlapNow = false;
         bool bPredictedOverlap = false;
@@ -658,9 +664,9 @@ namespace TourAI
     struct FCandidateLaneSafety
     {
         double MinTtcS = PhysConst.LargeTimeS;
-        double MinLatClearanceM = PhysConst.LargeTimeS;
+        double MinLatClearanceM = PhysConst.LargeClearanceM;
         double MaxOverlapProb = 0.0;
-        double WorstCorridorMarginM = PhysConst.LargeTimeS;
+        double WorstCorridorMarginM = PhysConst.LargeClearanceM;
         int32 BlockingCarIndex = INDEX_NONE;
         bool bCorridorOpen = true;
         bool bBrakingZoneOverlapSafe = true;

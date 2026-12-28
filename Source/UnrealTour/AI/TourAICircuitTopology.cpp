@@ -7,6 +7,8 @@ namespace TopologyDetail
     struct FTopologyConfig
     {
         double MinHalfWidthM;
+        double MinTrackLengthM;
+        double MinRefCarWidthM;
         double SmoothW2;
         double SmoothW1;
         double SmoothW0;
@@ -69,6 +71,8 @@ namespace TopologyDetail
 
     inline constexpr FTopologyConfig TopoCfg = {
         .MinHalfWidthM          = 2.5,
+        .MinTrackLengthM        = 10.0,
+        .MinRefCarWidthM        = 1.5,
         .SmoothW2               = 0.10,
         .SmoothW1               = 0.22,
         .SmoothW0               = 0.36,
@@ -178,11 +182,11 @@ FTacticalCircuitGraph FTacticalCircuitGraph::Build(
     const auto& TC = TopologyDetail::TopoCfg;
     FTacticalCircuitGraph Graph;
     const int32 N = Plan.Samples.Num();
-    if (N < 6 || InTrackLengthM <= PhysConst.MaxAccelClampMps2)
+    if (N < 6 || InTrackLengthM <= TC.MinTrackLengthM)
         return Graph;
 
     Graph.TrackLengthM = InTrackLengthM;
-    const double SafeCarW = FMath::Clamp(RefCarWidthM, PhysConst.SafeLatBoundFloorM, TC.MinHalfWidthM);
+    const double SafeCarW = FMath::Clamp(RefCarWidthM, TC.MinRefCarWidthM, TC.MinHalfWidthM);
 
     TArray<double> SmoothK;
     TArray<double> SegDsM;

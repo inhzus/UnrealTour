@@ -2,6 +2,8 @@
 #include "TourTvCameraRigs.h"
 #include "TourChaseCamera.h"
 #include "../Audio/TourAudioSpatial.h"
+#include "../Menu/TourLocalization.h"
+#include "../TourReplayHook.h"
 #include "../Track/TourTrackRegistry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -669,6 +671,455 @@ bool FTourTvDirectorAudioPassByTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("OnFocusCarChanged triggered immediate zero-delay cut"), OutB.bCameraCutThisFrame);
     TestNotEqual(TEXT("Focus car switch immediately jumped to optimal rig"), OutB.ActiveRigIndex, OutA.ActiveRigIndex);
 
+    return true;
+}
+
+// =============================================================================
+// WAVE 2 TESTS (Bot Item 366): Auto-Battle Director, Manual Override Cooldown,
+// Zero-Alloc Replay Snapshot POD, and zh-CN English-Only HUD Badge Enforcement
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Test 8: BattleHeatScorePhysicsAndRacecraft
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorBattleHeatScoreTest,
+    "UnrealTour.Camera.TvDirector.BattleHeatScorePhysicsAndRacecraft",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorBattleHeatScoreTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Silverstone =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    const double LenM = Silverstone->LengthCm * 0.01;
+    const FTourTvDirector::FTuning Tuning;
+
+    // 1. Tight wheel-to-wheel closing battle (< 15 m) vs stagnant gap (> 35 m & 2.0 s gap).
+    FTourTvCarSnapshot Lead1 = MakeCarOnSurvey(*Silverstone, 0, 4880.0, -2.0, 52.0, TourRace::ERacecraftState::Defending);
+    Lead1.Rank = 1;
+    FTourTvCarSnapshot Lead2Close = MakeCarOnSurvey(*Silverstone, 1, 4875.0, +2.0, 57.0, TourRace::ERacecraftState::Overtaking);
+    Lead2Close.Rank = 2;
+    FTourTvCarSnapshot Lead2Stagnant2s = MakeCarOnSurvey(*Silverstone, 1, 4768.0, -1.0, 52.0, TourRace::ERacecraftState::FreeAir);
+    Lead2Stagnant2s.Rank = 2;
+    FTourTvCarSnapshot Lead2Medium40m = MakeCarOnSurvey(*Silverstone, 1, 4840.0, -1.0, 52.0, TourRace::ERacecraftState::FreeAir);
+    Lead2Medium40m.Rank = 2;
+
+    const double CloseHeat = FTourTvDirector::ComputePairBattleHeatScore(Lead1, Lead2Close, LenM, Tuning, &Silverstone.Get());
+    const double Med40Heat = FTourTvDirector::ComputePairBattleHeatScore(Lead1, Lead2Medium40m, LenM, Tuning, &Silverstone.Get());
+    const double Stagnant2sHeat = FTourTvDirector::ComputePairBattleHeatScore(Lead1, Lead2Stagnant2s, LenM, Tuning, &Silverstone.Get());
+
+    TestTrue(FString::Printf(TEXT("Wheel-to-wheel closing battle heat (%.1f) >> 40m decay heat (%.1f)"), CloseHeat, Med40Heat),
+        CloseHeat > Med40Heat * 3.0 && CloseHeat > 75.0);
+    TestTrue(FString::Printf(TEXT("Stagnant 2s lead gap (~112m) scores ~0 (%.2f)"), Stagnant2sHeat),
+        Stagnant2sHeat < 1.0);
+
+    // 2. Position stakes multiplier: P1/P2 > P2/P3 podium > P6/P7 midfield for identical fight geometry.
+    FTourTvCarSnapshot PodA = Lead1; PodA.Rank = 2;
+    FTourTvCarSnapshot PodB = Lead2Close; PodB.Rank = 3;
+    FTourTvCarSnapshot MidA = Lead1; MidA.Rank = 6;
+    FTourTvCarSnapshot MidB = Lead2Close; MidB.Rank = 7;
+
+    const double LeadBattleHeat = CloseHeat;
+    const double PodiumBattleHeat = FTourTvDirector::ComputePairBattleHeatScore(PodA, PodB, LenM, Tuning, &Silverstone.Get());
+    const double MidfieldBattleHeat = FTourTvDirector::ComputePairBattleHeatScore(MidA, MidB, LenM, Tuning, &Silverstone.Get());
+
+    TestTrue(FString::Printf(TEXT("Lead P1/P2 (%.1f) > Podium P2/P3 (%.1f) > Midfield P6/P7 (%.1f)"),
+        LeadBattleHeat, PodiumBattleHeat, MidfieldBattleHeat),
+        LeadBattleHeat > PodiumBattleHeat && PodiumBattleHeat > MidfieldBattleHeat);
+
+    // 3. Intense midfield overtake STILL dominates a stagnant 2-second lead gap.
+    TestTrue(FString::Printf(TEXT("Intense midfield overtake (%.1f) beats stagnant 2s lead gap (%.1f)"),
+        MidfieldBattleHeat, Stagnant2sHeat),
+        MidfieldBattleHeat > Stagnant2sHeat + 60.0);
+
+    // 4. Stalled / retired / off-track penalty prevents fake closing-speed spikes on broken cars.
+    FTourTvCarSnapshot StalledCar = MakeCarOnSurvey(*Silverstone, 2, 4885.0, +3.0, 0.5, TourRace::ERacecraftState::FreeAir);
+    StalledCar.Rank = 2;
+    FTourTvCarSnapshot PassingCar = MakeCarOnSurvey(*Silverstone, 3, 4878.0, -1.5, 62.0, TourRace::ERacecraftState::Overtaking);
+    PassingCar.Rank = 1;
+    const double StalledPassHeat = FTourTvDirector::ComputePairBattleHeatScore(StalledCar, PassingCar, LenM, Tuning, &Silverstone.Get());
+    TestTrue(FString::Printf(TEXT("Passing stalled car heavily penalized (%.2f << healthy battle %.1f)"),
+        StalledPassHeat, MidfieldBattleHeat),
+        StalledPassHeat < 12.0 && StalledPassHeat < MidfieldBattleHeat * 0.20);
+
+    FTourTvCarSnapshot RetiredCar = Lead2Close;
+    RetiredCar.bRetiredOrFinished = true;
+    const double RetiredHeat = FTourTvDirector::ComputePairBattleHeatScore(Lead1, RetiredCar, LenM, Tuning, &Silverstone.Get());
+    TestTrue(FString::Printf(TEXT("Retired/finished car pair heavily penalized (%.2f < 10.0)"), RetiredHeat), RetiredHeat < 10.0);
+
+    FTourTvCarSnapshot OffTrackCar = Lead2Close;
+    OffTrackCar.bOffTrack = true;
+    const double OffTrackHeat = FTourTvDirector::ComputePairBattleHeatScore(Lead1, OffTrackCar, LenM, Tuning, &Silverstone.Get());
+    TestTrue(FString::Printf(TEXT("Off-track car battle significantly penalized (%.1f < 0.5 * healthy %.1f)"),
+        OffTrackHeat, LeadBattleHeat),
+        OffTrackHeat < LeadBattleHeat * 0.50);
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// Test 9: AutoBattleHysteresisAndDwellLock
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorAutoBattleHysteresisTest,
+    "UnrealTour.Camera.TvDirector.AutoBattleHysteresisAndDwellLock",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorAutoBattleHysteresisTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Silverstone =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    FTourTvDirector Director;
+    Director.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Silverstone);
+    Director.SetAutoBattleEnabled(true);
+
+    // Pair 1 (Cars 0 & 1, P5/P6): solid active midfield battle (~11 m gap).
+    // Pair 2 (Cars 2 & 3, P1/P2): hotter lead wheel-to-wheel battle (> +25% heat!).
+    auto BuildGrid = [&](double MidGapM, bool bMakeLeadHotter) -> TArray<FTourTvCarSnapshot>
+    {
+        TArray<FTourTvCarSnapshot> Cars;
+        FTourTvCarSnapshot C0 = MakeCarOnSurvey(*Silverstone, 0, 1500.0, -1.0, 54.0, TourRace::ERacecraftState::Defending);
+        C0.Rank = 5;
+        FTourTvCarSnapshot C1 = MakeCarOnSurvey(*Silverstone, 1, 1500.0 - MidGapM, +1.0, 55.0,
+            MidGapM < 20.0 ? TourRace::ERacecraftState::Drafting : TourRace::ERacecraftState::FreeAir);
+        C1.Rank = 6;
+
+        FTourTvCarSnapshot C2 = MakeCarOnSurvey(*Silverstone, 2, 4880.0, -2.0, 52.0,
+            bMakeLeadHotter ? TourRace::ERacecraftState::SideBySide : TourRace::ERacecraftState::Defending);
+        C2.Rank = 1;
+        FTourTvCarSnapshot C3 = MakeCarOnSurvey(*Silverstone, 3, bMakeLeadHotter ? 4875.5 : 4862.0, +2.0,
+            bMakeLeadHotter ? 58.0 : 53.0,
+            bMakeLeadHotter ? TourRace::ERacecraftState::Overtaking : TourRace::ERacecraftState::Drafting);
+        C3.Rank = 2;
+
+        Cars.Add(C0);
+        Cars.Add(C1);
+        Cars.Add(C2);
+        Cars.Add(C3);
+        return Cars;
+    };
+
+    // 1. Minimum 6.0 s dwell lock: while current focus (Car 0) is still in an active battle (< 45 m),
+    //    Auto-Battle MUST NOT switch before 6.0 s even though Pair 2 is much hotter!
+    int32 FocusIdx = 0;
+    TArray<FTourTvCarSnapshot> Cars = BuildGrid(/*MidGapM=*/11.0, /*bMakeLeadHotter=*/true);
+    bool bSwitchedBeforeMinDwell = false;
+    for (int32 Step = 0; Step < 55; ++Step) // 5.5 s (< 6.0 s MinDwellS)
+    {
+        const FTourTvAutoBattleDecision Dec = Director.EvaluateAutoBattle(0.10, FocusIdx, Cars);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            bSwitchedBeforeMinDwell = true;
+            FocusIdx = Dec.RecommendedFocusCarIndex;
+        }
+    }
+    TestFalse(TEXT("Focus-car 6.0s dwell lock blocked early switch while current battle active"), bSwitchedBeforeMinDwell);
+    TestEqual(TEXT("Still on Car 0 at t=5.5s"), FocusIdx, 0);
+
+    // Once dwell passes 6.0 s, the >+25% hotter P1/P2 battle triggers a single clean switch!
+    bool bSwitchedAfterMinDwell = false;
+    for (int32 Step = 0; Step < 10; ++Step) // +1.0 s -> total 6.5 s
+    {
+        const FTourTvAutoBattleDecision Dec = Director.EvaluateAutoBattle(0.10, FocusIdx, Cars);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            bSwitchedAfterMinDwell = true;
+            FocusIdx = Dec.RecommendedFocusCarIndex;
+            break;
+        }
+    }
+    TestTrue(TEXT("Cleanly switched to >+25% hotter lead battle after 6.0s dwell lock"), bSwitchedAfterMinDwell);
+    TestTrue(TEXT("Focus moved into lead battle pair (Car 2 or 3)"), FocusIdx == 2 || FocusIdx == 3);
+
+    // 2. Anti-ping-pong +25% challenger margin: two nearly-equal battles (only ~10% apart) NEVER oscillate.
+    FTourTvDirector MarginDir;
+    MarginDir.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Silverstone);
+    MarginDir.SetAutoBattleEnabled(true);
+    TArray<FTourTvCarSnapshot> CloseMarginCars;
+    FTourTvCarSnapshot A0 = MakeCarOnSurvey(*Silverstone, 0, 1500.0, -1.8, 54.0, TourRace::ERacecraftState::SideBySide);
+    A0.Rank = 2; // Podium (1.18x)
+    FTourTvCarSnapshot A1 = MakeCarOnSurvey(*Silverstone, 1, 1495.5, +1.8, 55.5, TourRace::ERacecraftState::Overtaking);
+    A1.Rank = 3;
+    FTourTvCarSnapshot B0 = MakeCarOnSurvey(*Silverstone, 2, 3600.0, -1.8, 54.0, TourRace::ERacecraftState::SideBySide);
+    B0.Rank = 1; // Lead (1.35x -> only ~14% higher than 1.18x, strictly < +25% margin!)
+    FTourTvCarSnapshot B1 = MakeCarOnSurvey(*Silverstone, 3, 3595.5, +1.8, 55.5, TourRace::ERacecraftState::Overtaking);
+    B1.Rank = 2;
+    CloseMarginCars = { A0, A1, B0, B1 };
+
+    int32 MarginFocus = 0;
+    int32 MarginSwitches = 0;
+    for (int32 Step = 0; Step < 120; ++Step) // 12.0 s well past MinDwellS
+    {
+        const FTourTvAutoBattleDecision Dec = MarginDir.EvaluateAutoBattle(0.10, MarginFocus, CloseMarginCars);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            ++MarginSwitches;
+            MarginFocus = Dec.RecommendedFocusCarIndex;
+        }
+    }
+    TestEqual(TEXT("Zero ping-pong switches when challenger margin is < +25% (~14%)"), MarginSwitches, 0);
+
+    // 3. Break-apart exception: current battle breaks apart > 45 m while challenger is wheel-to-wheel -> switches early (< 6.0 s).
+    FTourTvDirector BreakDir;
+    BreakDir.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Silverstone);
+    BreakDir.SetAutoBattleEnabled(true);
+    TArray<FTourTvCarSnapshot> BreakCars = BuildGrid(/*MidGapM=*/62.0, /*bMakeLeadHotter=*/true);
+    int32 BreakFocus = 0;
+    double SwitchTimeS = -1.0;
+    for (int32 Step = 1; Step <= 45; ++Step) // up to 4.5 s (< 6.0 s)
+    {
+        const FTourTvAutoBattleDecision Dec = BreakDir.EvaluateAutoBattle(0.10, BreakFocus, BreakCars);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            SwitchTimeS = double(Step) * 0.10;
+            BreakFocus = Dec.RecommendedFocusCarIndex;
+            break;
+        }
+    }
+    TestTrue(FString::Printf(TEXT("Break-apart (>45m) + wheel-to-wheel challenger switched early at t=%.2fs (< 6.0s)"), SwitchTimeS),
+        SwitchTimeS >= 1.95 && SwitchTimeS < 4.5);
+    TestTrue(TEXT("Break-apart switch landed on wheel-to-wheel pair (Car 2 or 3)"), BreakFocus == 2 || BreakFocus == 3);
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// Test 10: ManualOverrideCooldownAndToggleCompatibility
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorManualOverrideTest,
+    "UnrealTour.Camera.TvDirector.ManualOverrideCooldownAndToggle",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorManualOverrideTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Silverstone =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    FTourTvDirector Director;
+    Director.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Silverstone);
+
+    // 1. Wave 1 backward compatibility: Auto-Battle defaults OFF and NEVER steals focus.
+    TestFalse(TEXT("Auto-Battle defaults OFF for Wave 1 deterministic compatibility"), Director.IsAutoBattleEnabled());
+
+    TArray<FTourTvCarSnapshot> Cars;
+    FTourTvCarSnapshot Isolated = MakeCarOnSurvey(*Silverstone, 0, 1200.0, 0.0, 55.0, TourRace::ERacecraftState::FreeAir);
+    Isolated.Rank = 6;
+    FTourTvCarSnapshot BattleA = MakeCarOnSurvey(*Silverstone, 1, 4880.0, -2.0, 52.0, TourRace::ERacecraftState::SideBySide);
+    BattleA.Rank = 1;
+    FTourTvCarSnapshot BattleB = MakeCarOnSurvey(*Silverstone, 2, 4876.0, +2.0, 58.0, TourRace::ERacecraftState::Overtaking);
+    BattleB.Rank = 2;
+    Cars = { Isolated, BattleA, BattleB };
+
+    for (int32 Step = 0; Step < 100; ++Step) // 10.0 s with Auto-Battle OFF
+    {
+        const FTourTvAutoBattleDecision Dec = Director.EvaluateAutoBattle(0.10, 0, Cars);
+        TestFalse(TEXT("Auto-Battle OFF never switches focus car"), Dec.bShouldSwitchFocusCar);
+    }
+
+    // 2. Input toggle helper checks (B / Gamepad X only active in Spectate TV mode, never in menu/inspect).
+    TestTrue(TEXT("Key B toggles Auto-Battle in Spectate TV mode"),
+        FTourTvDirector::ShouldToggleAutoBattleOnInput(false, false, true, true, false));
+    TestTrue(TEXT("Gamepad FaceButton_Left toggles Auto-Battle in Spectate TV mode"),
+        FTourTvDirector::ShouldToggleAutoBattleOnInput(false, false, true, false, true));
+    TestFalse(TEXT("Toggle blocked when menu open"),
+        FTourTvDirector::ShouldToggleAutoBattleOnInput(true, false, true, true, true));
+    TestFalse(TEXT("Toggle blocked when inspect active"),
+        FTourTvDirector::ShouldToggleAutoBattleOnInput(false, true, true, true, true));
+    TestFalse(TEXT("Toggle blocked outside TV Broadcast camera"),
+        FTourTvDirector::ShouldToggleAutoBattleOnInput(false, false, false, true, true));
+
+    // 3. Toggle ON -> user manually overrides to isolated Car 0 -> MUST hold full 12.0 s cooldown!
+    Director.ToggleAutoBattle();
+    TestTrue(TEXT("ToggleAutoBattle enabled Auto-Battle"), Director.IsAutoBattleEnabled());
+    Director.NotifyManualFocusOverride();
+    TestTrue(TEXT("Manual override immediately activates HOLD state"), Director.IsManualOverrideHoldActive());
+    TestNearlyEqual(TEXT("Manual override cooldown initialized to 12.0 s"), Director.GetManualOverrideRemainingS(), 12.0, 1.e-3);
+
+    // Confirm immediate rig cut fires on next Update() for the user's chosen car.
+    FTourTvDirectorInput OverrideIn;
+    OverrideIn.Dt = 0.05;
+    OverrideIn.Focus = Isolated;
+    OverrideIn.Rivals.Add(BattleA);
+    OverrideIn.Rivals.Add(BattleB);
+    const FTourTvDirectorOutput CutOut = Director.Update(OverrideIn);
+    TestTrue(TEXT("Manual override triggers immediate zero-delay camera cut"), CutOut.bCameraCutThisFrame);
+
+    // Simulate 11.8 s (< 12.0 s cooldown): Auto-Battle MUST NEVER steal focus from Car 0!
+    int32 FocusIdx = 0;
+    bool bStoleDuringCooldown = false;
+    for (int32 Step = 0; Step < 118; ++Step) // 11.8 s
+    {
+        const FTourTvAutoBattleDecision Dec = Director.EvaluateAutoBattle(0.10, FocusIdx, Cars);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            bStoleDuringCooldown = true;
+            FocusIdx = Dec.RecommendedFocusCarIndex;
+        }
+        TestTrue(TEXT("HOLD flag remains active throughout cooldown"), Dec.bManualOverrideHold);
+    }
+    TestFalse(TEXT("Auto-Battle NEVER steals focus during 12.0s manual override cooldown"), bStoleDuringCooldown);
+    TestEqual(TEXT("Focus stayed locked on user-chosen Car 0"), FocusIdx, 0);
+
+    // Advance past 12.0 s cooldown (+0.5 s -> 12.3 s): HOLD expires and Auto-Battle resumes switching!
+    bool bResumedAfterCooldown = false;
+    for (int32 Step = 0; Step < 6; ++Step)
+    {
+        const FTourTvAutoBattleDecision Dec = Director.EvaluateAutoBattle(0.10, FocusIdx, Cars);
+        if (Dec.bShouldSwitchFocusCar)
+        {
+            bResumedAfterCooldown = true;
+            FocusIdx = Dec.RecommendedFocusCarIndex;
+            TestFalse(TEXT("HOLD flag cleared once cooldown expired"), Dec.bManualOverrideHold);
+            break;
+        }
+    }
+    TestTrue(TEXT("Auto-Battle cleanly resumed and switched to live battle after 12.0s cooldown"), bResumedAfterCooldown);
+    TestTrue(TEXT("Switched to live battle car (Car 1 or 2)"), FocusIdx == 1 || FocusIdx == 2);
+
+    // Toggle OFF cleanly disables Auto-Battle and clears any hold state.
+    Director.ToggleAutoBattle();
+    TestFalse(TEXT("ToggleAutoBattle cleanly disabled Auto-Battle"), Director.IsAutoBattleEnabled());
+    TestFalse(TEXT("Disabling Auto-Battle clears manual override hold"), Director.IsManualOverrideHoldActive());
+
+    return true;
+}
+
+// -----------------------------------------------------------------------------
+// Test 11: ReplaySnapshotPodAndZhCnEnglishHud
+// -----------------------------------------------------------------------------
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FTourTvDirectorReplaySnapshotAndHudTest,
+    "UnrealTour.Camera.TvDirector.ReplaySnapshotPodAndZhCnEnglishHud",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTvDirectorReplaySnapshotAndHudTest::RunTest(const FString& Parameters)
+{
+    using namespace TourTvDirectorTestsInternal;
+
+    // Compile-time proof that FTourTvDirectorSnapshot is trivially-copyable zero-alloc POD.
+    static_assert(std::is_trivially_copyable_v<FTourTvDirectorSnapshot>,
+        "FTourTvDirectorSnapshot must be trivially copyable POD");
+
+    const TSharedRef<const TourCircuit::FTourCircuitSurvey> Silverstone =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    FTourTvDirector Director;
+    Director.ConfigureForCircuit(TourTrackRegistry::ETourCircuitId::SilverstoneGP, Silverstone);
+    Director.SetAutoBattleEnabled(true);
+
+    // 1. Verify FTourTvDirectorSnapshot stays 100% synced with live output, hard-cut flag, and battle heat.
+    FTourTvCarSnapshot Focus = MakeCarOnSurvey(*Silverstone, 1, 4885.0, -2.0, 54.0, TourRace::ERacecraftState::SideBySide);
+    Focus.Rank = 1;
+    FTourTvCarSnapshot Rival = MakeCarOnSurvey(*Silverstone, 2, 4880.0, +2.0, 57.0, TourRace::ERacecraftState::Overtaking);
+    Rival.Rank = 2;
+
+    FTourTvDirectorInput In;
+    In.Dt = 0.05;
+    In.Focus = Focus;
+    In.Rivals.Add(Rival);
+    const FTourTvDirectorOutput CutOut = Director.Update(In);
+    const FTourTvDirectorSnapshot CutSnap = Director.GetTvDirectorSnapshot();
+
+    TestEqual(TEXT("Snapshot ActiveRigId matches output"), CutSnap.ActiveRigId, CutOut.ActiveRigId);
+    TestEqual(TEXT("Snapshot ZoneCode matches output"), FString(CutSnap.ZoneCode), CutOut.HudZoneLabel);
+    TestNearlyEqual(TEXT("Snapshot CameraLocationCm.X matches"), CutSnap.CameraLocationCm.X, CutOut.CamWorldPosCm.X, 1.e-3);
+    TestNearlyEqual(TEXT("Snapshot CameraRotationDeg.Yaw matches"), CutSnap.CameraRotationDeg.Yaw, CutOut.CamWorldRot.Yaw, 1.e-3);
+    TestNearlyEqual(TEXT("Snapshot FovDeg matches"), CutSnap.FovDeg, CutOut.HorizontalFovDeg, 1.e-3f);
+    TestEqual(TEXT("Snapshot FocusCarIndex matches"), CutSnap.FocusCarIndex, 1);
+    TestEqual(TEXT("Snapshot SecondaryCarIndex matches battle rival"), CutSnap.SecondaryCarIndex, 2);
+    TestTrue(FString::Printf(TEXT("Snapshot BattleHeatScore populated (%.1f > 70)"), CutSnap.BattleHeatScore), CutSnap.BattleHeatScore > 70.0f);
+    TestTrue(TEXT("Snapshot bHardCutThisFrame true on initial cut"), CutSnap.bHardCutThisFrame);
+    TestTrue(TEXT("Snapshot bAutoBattleEnabled true"), CutSnap.bAutoBattleEnabled);
+    TestFalse(TEXT("Snapshot bManualOverrideHold false"), CutSnap.bManualOverrideHold);
+    TestTrue(TEXT("Snapshot TimestampSec advanced (> 0)"), CutSnap.TimestampSec > 0.0);
+
+    // Next steady frame: bHardCutThisFrame must clear to false and TimestampSec must advance!
+    const FTourTvDirectorOutput SteadyOut = Director.Update(In);
+    const FTourTvDirectorSnapshot SteadySnap = Director.GetTvDirectorSnapshot();
+    TestFalse(TEXT("Snapshot bHardCutThisFrame false on steady frame"), SteadySnap.bHardCutThisFrame);
+    TestFalse(TEXT("Output bCameraCutThisFrame matches snapshot"), SteadyOut.bCameraCutThisFrame);
+    TestTrue(TEXT("Snapshot TimestampSec monotonically increased"), SteadySnap.TimestampSec > CutSnap.TimestampSec);
+
+    // Manual override updates bManualOverrideHold immediately in snapshot.
+    Director.NotifyManualFocusOverride();
+    Director.Update(In);
+    const FTourTvDirectorSnapshot HoldSnap = Director.GetTvDirectorSnapshot();
+    TestTrue(TEXT("Snapshot bManualOverrideHold true during manual override cooldown"), HoldSnap.bManualOverrideHold);
+    TestTrue(TEXT("Snapshot bHardCutThisFrame true on manual focus cut"), HoldSnap.bHardCutThisFrame);
+
+    // Verify TourReplay::ITourReplayTvDirectorHook consumer contract receives exact POD copy.
+    struct FTestReplaySubscriber final : public TourReplay::ITourReplayTvDirectorHook
+    {
+        int32 Count = 0;
+        FTourTvDirectorSnapshot Last{};
+        virtual void OnTvDirectorSnapshot(const FTourTvDirectorSnapshot& Snapshot) override
+        {
+            ++Count;
+            Last = Snapshot;
+        }
+    };
+    FTestReplaySubscriber Subscriber;
+    Subscriber.OnTvDirectorSnapshot(HoldSnap);
+    TestEqual(TEXT("Replay subscriber received snapshot"), Subscriber.Count, 1);
+    TestEqual(TEXT("Replay subscriber copy matches RigId"), Subscriber.Last.ActiveRigId, HoldSnap.ActiveRigId);
+    TestEqual(TEXT("Replay subscriber copy matches FocusCarIndex"), Subscriber.Last.FocusCarIndex, HoldSnap.FocusCarIndex);
+
+    // 2. STRICT OWNER RULE: Zero Chinese / CJK characters on TV HUD badge even when UI language is zh-CN!
+    const ETourLanguage SavedLang = TourLoc::GetLanguage();
+    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+
+    auto HasAnyCjkCharacter = [](const FString& Text) -> bool
+    {
+        for (const TCHAR Ch : Text)
+        {
+            const uint32 Code = uint32(Ch);
+            if ((Code >= 0x2E80U && Code <= 0x9FFFU)
+                || (Code >= 0x3400U && Code <= 0x4DBFU)
+                || (Code >= 0xF900U && Code <= 0xFAFFU)
+                || (Code >= 0xFF00U && Code <= 0xFFEFU))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const FString OffBadge = FTourTvDirector::FormatHudBadgeLabel(TEXT("STOWE"), false, false);
+    const FString AutoBadge = FTourTvDirector::FormatHudBadgeLabel(TEXT("STOWE"), true, false);
+    const FString HoldBadge = FTourTvDirector::FormatHudBadgeLabel(TEXT("STOWE"), true, true);
+
+    TestEqual(TEXT("Wave 1 OFF badge format under zh-CN"), OffBadge, FString(TEXT("TV CAM \u00B7 STOWE")));
+    TestEqual(TEXT("Wave 2 AUTO badge format under zh-CN"), AutoBadge, FString(TEXT("TV CAM \u00B7 STOWE \u00B7 AUTO")));
+    TestEqual(TEXT("Wave 2 HOLD badge format under zh-CN"), HoldBadge, FString(TEXT("TV CAM \u00B7 STOWE \u00B7 HOLD")));
+    TestFalse(TEXT("OFF badge contains 0 CJK chars under zh-CN"), HasAnyCjkCharacter(OffBadge));
+    TestFalse(TEXT("AUTO badge contains 0 CJK chars under zh-CN"), HasAnyCjkCharacter(AutoBadge));
+    TestFalse(TEXT("HOLD badge contains 0 CJK chars under zh-CN"), HasAnyCjkCharacter(HoldBadge));
+
+    // Verify every single curated rig across all 3 circuits formats to 0 CJK chars under zh-CN.
+    const TourTrackRegistry::ETourCircuitId Circuits[3] = {
+        TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        TourTrackRegistry::ETourCircuitId::SuzukaGP
+    };
+    for (const TourTrackRegistry::ETourCircuitId CId : Circuits)
+    {
+        for (const FTourTvCameraRig& Rig : TourTvCameraRigs::GetCuratedRigs(CId))
+        {
+            const FString LabelAuto = FTourTvDirector::FormatHudBadgeLabel(FString(Rig.HudZoneLabel), true, false);
+            const FString LabelHold = FTourTvDirector::FormatHudBadgeLabel(FString(Rig.HudZoneLabel), true, true);
+            TestFalse(FString::Printf(TEXT("Rig %s AUTO badge has 0 CJK chars under zh-CN"), *Rig.RigId.ToString()),
+                HasAnyCjkCharacter(LabelAuto));
+            TestFalse(FString::Printf(TEXT("Rig %s HOLD badge has 0 CJK chars under zh-CN"), *Rig.RigId.ToString()),
+                HasAnyCjkCharacter(LabelHold));
+        }
+    }
+
+    TourLoc::SetLanguage(SavedLang);
     return true;
 }
 

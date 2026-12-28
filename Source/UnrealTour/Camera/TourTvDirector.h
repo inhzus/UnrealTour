@@ -1,5 +1,6 @@
 #pragma once
 
+#include <type_traits>
 #include "CoreMinimal.h"
 #include "../Track/TourCircuitSurvey.h"
 #include "../Track/TourTrackRegistry.h"
@@ -65,6 +66,45 @@ struct FTourTvCarSnapshot
     double SpeedMps = 0.0;
     double RoofHeightM = 1.30;
     TourRace::ERacecraftState RacecraftState = TourRace::ERacecraftState::FreeAir;
+
+    // Wave 2 Auto-Battle racecraft & health metadata (defaults preserve Wave 1 callers).
+    int32 Rank = 0;                     // 1-based race standing (0 = unknown/midfield fallback)
+    bool bOffTrack = false;             // True if car is off asphalt/kerb / out of bounds
+    bool bRecovering = false;           // True if car is actively recovering
+    bool bRetiredOrFinished = false;    // True if retired or parked post-finish
+};
+
+// Zero-allocation, trivially-copyable read-only Replay / telemetry snapshot (Item 366 Wave 2).
+struct FTourTvDirectorSnapshot
+{
+    FName ActiveRigId = NAME_None;
+    TCHAR ZoneCode[32] = {};
+    FVector CameraLocationCm = FVector::ZeroVector;
+    FRotator CameraRotationDeg = FRotator::ZeroRotator;
+    float FovDeg = 42.0f;
+    int32 FocusCarIndex = INDEX_NONE;
+    int32 SecondaryCarIndex = INDEX_NONE;
+    float BattleHeatScore = 0.0f;
+    bool bHardCutThisFrame = false;
+    bool bAutoBattleEnabled = false;
+    bool bManualOverrideHold = false;
+    double TimestampSec = 0.0;
+};
+static_assert(std::is_trivially_copyable_v<FTourTvDirectorSnapshot>,
+    "FTourTvDirectorSnapshot must be a trivially-copyable zero-allocation POD struct.");
+
+// Pure deterministic Auto-Battle Director evaluation result (Item 366 Wave 2).
+struct FTourTvAutoBattleDecision
+{
+    bool bAutoBattleEnabled = false;
+    bool bManualOverrideHold = false;
+    bool bShouldSwitchFocusCar = false;
+    int32 RecommendedFocusCarIndex = INDEX_NONE;
+    int32 SecondaryCarIndex = INDEX_NONE;
+    double CurrentBattleHeatScore = 0.0;
+    double BestBattleHeatScore = 0.0;
+    double FocusDwellSeconds = 0.0;
+    double ManualOverrideRemainingS = 0.0;
 };
 
 // Optional pre-check callback used on emergency occlusion cuts to confirm a candidate backup rig is clear.
@@ -150,6 +190,22 @@ public:
         double TelephotoMicPivotM = 16.0;
         double TelephotoMicSpanM = 36.0;
         double TelephotoMicScaleM = 75.0;
+
+        // Wave 2 Auto-Battle Director tuning (BattleHeatScore, dwell lock, hysteresis, manual override).
+        double AutoBattleMinDwellS = 6.0;              // Minimum focus-car dwell lock before auto-switch (s)
+        double AutoBattleEarlyBreakMinDwellS = 2.0;    // Minimum dwell even on break-apart early switch (s)
+        double AutoBattleChallengerMargin = 0.25;      // Challenger must exceed current battle heat by +25%
+        double AutoBattleMinAbsoluteMargin = 6.0;      // Minimum absolute heat lead over stagnant noise
+        double AutoBattleMinSwitchHeat = 18.0;         // Minimum heat required to switch away from healthy focus car
+        double AutoBattleBreakApartGapM = 45.0;        // Current battle considered broken apart beyond 45 m
+        double AutoBattleWheelToWheelMinHeat = 55.0;   // Wheel-to-wheel challenger threshold for early break-apart
+        double ManualOverrideCooldownS = 12.0;         // Manual Prev/Next car switch holds focus for 12.0 s
+        double BattlePeakGapM = 15.0;                  // Gap <= 15 m peaks longitudinal battle score
+        double BattleDecayStartM = 35.0;               // Gap > 35 m decays smoothly toward zero
+        double BattleZeroGapM = 65.0;                  // Gap >= 65 m yields zero longitudinal battle score
+        double BattleTimeGapPeakS = 0.80;              // Time gap < 0.8 s receives high-speed slipstream bonus
+        double StalledSpeedMps = 3.0;                  // Cars slower than 3.0 m/s penalized as stalled
+        double HealthySpeedMps = 12.0;                 // Cars >= 12.0 m/s receive full health weight
     };
 
     FTuning Tuning;
@@ -165,6 +221,53 @@ public:
 
     void Reset();
     void OnFocusCarChanged();
+
+    // Wave 2 Auto-Battle Director controls & manual override protection.
+    void SetAutoBattleEnabled(bool bEnabled);
+    bool IsAutoBattleEnabled() const { return bAutoBattleEnabled; }
+    void ToggleAutoBattle() { SetAutoBattleEnabled(!bAutoBattleEnabled); }
+    void NotifyManualFocusOverride();
+    bool IsManualOverrideHoldActive() const { return bAutoBattleEnabled && ManualOverrideCooldownRemainingS > 0.0; }
+    double GetManualOverrideRemainingS() const { return ManualOverrideCooldownRemainingS; }
+    double GetFocusCarDwellS() const { return FocusCarDwellS; }
+    double GetCurrentBattleHeatScore() const { return CurrentBattleHeatScore; }
+
+    // Evaluates all active car pairs on track and recommends a focus-car switch when hysteresis & dwell allow.
+    FTourTvAutoBattleDecision EvaluateAutoBattle(
+        double Dt,
+        int32 CurrentFocusCarIndex,
+        TArrayView<const FTourTvCarSnapshot> AllCars,
+        bool bStandingStartHold = false);
+
+    // Pure physics & racecraft BattleHeatScore helpers (directly unit-testable).
+    static double ComputeCarHealthFactor(
+        const FTourTvCarSnapshot& Car,
+        const FTuning& InTuning,
+        bool bStandingStartHold = false);
+    static double ComputePositionStakesMultiplier(int32 RankA, int32 RankB);
+    static double ComputePairBattleHeatScore(
+        const FTourTvCarSnapshot& CarA,
+        const FTourTvCarSnapshot& CarB,
+        double TrackLenM,
+        const FTuning& InTuning,
+        const TourCircuit::FTourCircuitSurvey* InSurvey = nullptr,
+        bool bStandingStartHold = false);
+    static bool IsPairWheelToWheel(
+        const FTourTvCarSnapshot& CarA,
+        const FTourTvCarSnapshot& CarB,
+        double TrackLenM);
+
+    // Pure input & English-only HUD formatting helpers (directly unit-testable).
+    static bool ShouldToggleAutoBattleOnInput(
+        bool bMenuBlocking,
+        bool bInspect,
+        bool bTvBroadcastActive,
+        bool bKeyBPressed,
+        bool bGamepadTogglePressed);
+    static FString FormatHudBadgeLabel(
+        const FString& ZoneLabel,
+        bool bAutoBattleEnabled,
+        bool bManualOverrideHold);
 
     // Steps the TV Director FSM, gimbal tracking, optical zoom, and 2-car battle framing.
     FTourTvDirectorOutput Update(const FTourTvDirectorInput& In);
@@ -207,6 +310,7 @@ public:
     }
     int32 GetActiveRigIndex() const { return ActiveRigIndex; }
     const FTourTvDirectorOutput& GetLastOutput() const { return LastOutput; }
+    const FTourTvDirectorSnapshot& GetTvDirectorSnapshot() const { return LastSnapshot; }
     const FString& GetActiveHudZoneLabel() const { return LastOutput.HudZoneLabel; }
     bool IsRigBlacklisted(int32 RigIndex) const;
     double GetRigBlacklistRemainingS(int32 RigIndex) const;
@@ -259,7 +363,18 @@ private:
     int32 ActiveBattleRivalIndex = INDEX_NONE;
     bool bBattleLatched = false;
 
+    // Wave 2 Auto-Battle Director & zero-allocation Replay snapshot state.
+    bool bAutoBattleEnabled = false;
+    double FocusCarDwellS = 0.0;
+    double ManualOverrideCooldownRemainingS = 0.0;
+    int32 TrackedFocusCarIndex = INDEX_NONE;
+    double CurrentBattleHeatScore = 0.0;
+    int32 AutoBattleSecondaryCarIndex = INDEX_NONE;
+
     FTourTvDirectorOutput LastOutput;
+    FTourTvDirectorSnapshot LastSnapshot;
+
+    void SyncSnapshot(const FTourTvDirectorInput& In, const FTourTvDirectorOutput& Out, const TCHAR* ZoneLiteral);
 
     void BuildResolvedRigs(const TArray<FTourTvCameraRig>& InSpecs);
     FVector EvaluateRigPositionCm(int32 RigIdx, double ElapsedDriftS, double FocusStationM, FVector& OutVelMps) const;

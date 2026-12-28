@@ -184,9 +184,23 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 FString ATourDriver::GetTvCameraHudLabel() const
 {
     if (!IsTvBroadcastCameraActive()) return FString();
-    const FString& Zone = TvDirector.GetActiveHudZoneLabel();
-    if (Zone.IsEmpty()) return FString(TEXT("TV CAM"));
-    return FString::Printf(TEXT("TV CAM \u00B7 %s"), *Zone);
+    return FTourTvDirector::FormatHudBadgeLabel(
+        TvDirector.GetActiveHudZoneLabel(),
+        TvDirector.IsAutoBattleEnabled(),
+        TvDirector.IsManualOverrideHoldActive());
+}
+
+void ATourDriver::SetTvAutoBattleEnabled(bool bEnabled)
+{
+    if (!IsSpectatorSession() || !TvDirector.IsConfigured()) return;
+    TvDirector.SetAutoBattleEnabled(bEnabled);
+    UE_LOG(LogTemp, Display, TEXT("TOUR TV DIRECTOR autoBattle=%d focus=%d"),
+        TvDirector.IsAutoBattleEnabled() ? 1 : 0, FocusCarIndex);
+}
+
+void ATourDriver::ToggleTvAutoBattle()
+{
+    SetTvAutoBattleEnabled(!TvDirector.IsAutoBattleEnabled());
 }
 
 void ATourDriver::SetTvBroadcastCameraActive(bool bActive)
@@ -299,52 +313,108 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
     if (IsTvBroadcastCameraActive())
     {
         LastKerb = Kerb;
+
+        // Gather zero-allocation inline snapshots for all active cars so Auto-Battle Director
+        // can evaluate BattleHeatScore across every pair before composing the camera frame.
+        TArray<FTourTvCarSnapshot, TInlineAllocator<16>> AllCarSnaps;
+        const bool bHasSurvey = Route.Survey.IsValid() && Route.Survey->LengthCm > 100.0;
+        const int32 NumCars = RaceCars.Num();
+        AllCarSnaps.Reserve(FMath::Max(1, NumCars));
+
+        auto BuildCarSnap = [&](int32 CarIdx, const ATourDriver* Car) -> FTourTvCarSnapshot
+        {
+            FTourTvCarSnapshot Snap;
+            Snap.CarIndex = CarIdx;
+            if (!IsValid(Car)) return Snap;
+            const FVector Pos = Car->GetActorLocation();
+            const FVector Vel = Car->Chassis ? (Car->Chassis->GetPhysicsLinearVelocity() * .01) : FVector::ZeroVector;
+            Snap.WorldPosCm = Pos;
+            Snap.WorldVelMps = Vel;
+            Snap.WorldForward = Car->GetActorForwardVector();
+            if (CarTrackStates.IsValidIndex(CarIdx))
+            {
+                Snap.StationM = CarTrackStates[CarIdx].StationM;
+                Snap.LateralM = CarTrackStates[CarIdx].LateralM;
+            }
+            else
+            {
+                const TourDrive::FProjection Proj = (Car == this) ? Road : Route.Project3D(Pos, Car->LastRoadEdge);
+                const FVector2D Right2D(-Proj.Tangent.Y, Proj.Tangent.X);
+                Snap.StationM = Proj.Along * 0.01;
+                Snap.LateralM = FVector2D::DotProduct(FVector2D(Pos.X, Pos.Y) - Proj.Point, Right2D) * 0.01;
+            }
+            Snap.SpeedMps = Vel.Size2D();
+            Snap.RoofHeightM = FTourChaseCamera::FVehicleRig::ForVehicle(Car->Vehicle().Model).MaxTopGroundZCm() * 0.01;
+            Snap.RacecraftState = Car->CurrentRacecraftState;
+            Snap.Rank = GetCarRank(CarIdx);
+            Snap.bRecovering = Car->bRecovering;
+            Snap.bRetiredOrFinished = Car->HasCarFinishedRace();
+            if (bHasSurvey)
+            {
+                const int32 SIdx = Route.Survey->SampleIndex(Snap.StationM * 100.0);
+                const double HalfW = Route.Survey->Width(SIdx) * 0.01;
+                Snap.bOffTrack = Car->bWrongWay || (FMath::Abs(Snap.LateralM) > HalfW + 1.5);
+            }
+            else
+            {
+                Snap.bOffTrack = Car->bWrongWay;
+            }
+            return Snap;
+        };
+
+        if (NumCars > 0)
+        {
+            for (int32 I = 0; I < NumCars; ++I)
+            {
+                const ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car) || !Car->Chassis) continue;
+                AllCarSnaps.Add(BuildCarSnap(I, Car));
+            }
+        }
+        else
+        {
+            AllCarSnaps.Add(BuildCarSnap(0, this));
+        }
+
+        // Wave 2 Auto-Battle Director: evaluate all active pairs; switch focus car on clean cut
+        // (respecting dwell lock, +25% challenger hysteresis, and 12s manual override cooldown).
+        if (AllCarSnaps.Num() > 1)
+        {
+            const FTourTvAutoBattleDecision BattleDec = TvDirector.EvaluateAutoBattle(
+                double(Dt), FocusCarIndex, AllCarSnaps, IsStartHoldActive());
+            if (BattleDec.bShouldSwitchFocusCar
+                && RaceCars.IsValidIndex(BattleDec.RecommendedFocusCarIndex)
+                && BattleDec.RecommendedFocusCarIndex != FocusCarIndex)
+            {
+                SetFocusCar(BattleDec.RecommendedFocusCarIndex, /*bManualOverride=*/false);
+            }
+        }
+
         const ATourDriver* FocusCar = GetFocusedCar();
-        const bool bWatchingSelf = (FocusCar == this);
         const FVector FocusPos = FocusCar->GetActorLocation();
-        const FVector FocusVel = FocusCar->Chassis ? (FocusCar->Chassis->GetPhysicsLinearVelocity() * .01) : FVector::ZeroVector;
-        const TourDrive::FProjection FocusRoad = bWatchingSelf ? Road : Route.Project3D(FocusPos, FocusCar->LastRoadEdge);
-        const FVector2D FocusRight2D(-FocusRoad.Tangent.Y, FocusRoad.Tangent.X);
-        const double FocusLatM = FVector2D::DotProduct(FVector2D(FocusPos.X, FocusPos.Y) - FocusRoad.Point, FocusRight2D) * 0.01;
 
         FTourTvDirectorInput TvIn;
         TvIn.Dt = double(Dt);
-        TvIn.Focus.CarIndex = FocusCarIndex;
-        TvIn.Focus.WorldPosCm = FocusPos;
-        TvIn.Focus.WorldVelMps = FocusVel;
-        TvIn.Focus.WorldForward = FocusCar->GetActorForwardVector();
-        TvIn.Focus.StationM = FocusRoad.Along * 0.01;
-        TvIn.Focus.LateralM = FocusLatM;
-        TvIn.Focus.SpeedMps = FocusVel.Size2D();
-        TvIn.Focus.RoofHeightM = FTourChaseCamera::FVehicleRig::ForVehicle(FocusCar->Vehicle().Model).MaxTopGroundZCm() * 0.01;
-        TvIn.Focus.RacecraftState = FocusCar->CurrentRacecraftState;
         TvIn.bStandingStartHold = IsStartHoldActive();
         TvIn.bForceCutNextRig = bPendingTvForceCutNextRig;
         bPendingTvForceCutNextRig = false;
 
-        for (int32 I = 0; I < RaceCars.Num(); ++I)
+        bool bFoundFocusSnap = false;
+        for (const FTourTvCarSnapshot& Snap : AllCarSnaps)
         {
-            const ATourDriver* Car = RaceCars[I].Get();
-            if (!IsValid(Car) || Car == FocusCar || !Car->Chassis) continue;
-            FTourTvCarSnapshot Snap;
-            Snap.CarIndex = I;
-            Snap.WorldPosCm = Car->GetActorLocation();
-            Snap.WorldVelMps = Car->Chassis->GetPhysicsLinearVelocity() * .01;
-            Snap.WorldForward = Car->GetActorForwardVector();
-            if (CarTrackStates.IsValidIndex(I))
+            if (Snap.CarIndex == FocusCarIndex)
             {
-                Snap.StationM = CarTrackStates[I].StationM;
-                Snap.LateralM = CarTrackStates[I].LateralM;
+                TvIn.Focus = Snap;
+                bFoundFocusSnap = true;
             }
             else
             {
-                const TourDrive::FProjection RProj = Route.Project3D(Snap.WorldPosCm, Car->LastRoadEdge);
-                Snap.StationM = RProj.Along * 0.01;
+                TvIn.Rivals.Add(Snap);
             }
-            Snap.SpeedMps = Snap.WorldVelMps.Size2D();
-            Snap.RoofHeightM = FTourChaseCamera::FVehicleRig::ForVehicle(Car->Vehicle().Model).MaxTopGroundZCm() * 0.01;
-            Snap.RacecraftState = Car->CurrentRacecraftState;
-            TvIn.Rivals.Add(Snap);
+        }
+        if (!bFoundFocusSnap)
+        {
+            TvIn.Focus = BuildCarSnap(FocusCarIndex, FocusCar);
         }
 
         // Layer-2 12-15 Hz ECC_Visibility 18 cm sphere sweep (every 70 ms) ignoring race cars & knockable props.
@@ -382,6 +452,10 @@ void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, 
             {
                 PC->PlayerCameraManager->SetGameCameraCutThisFrame();
             }
+        }
+        if (ReplayTvDirectorHook && TvOut.bValid)
+        {
+            ReplayTvDirectorHook->OnTvDirectorSnapshot(TvDirector.GetTvDirectorSnapshot());
         }
         return;
     }

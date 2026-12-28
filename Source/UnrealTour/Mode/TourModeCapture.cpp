@@ -864,6 +864,127 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         }
     }
 
+    FString TvAutoBattleShotPath;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourTvAutoBattleShot="), TvAutoBattleShotPath, false) && !TvAutoBattleShotPath.IsEmpty())
+    {
+        // Deterministic Wave 2 Auto-Battle visual proof (Item 366):
+        // Places initial focus Car 0 isolated far ahead in stagnant free air while Cars 1 & 2 (plus pack)
+        // wage a genuine close wheel-to-wheel battle. Real FTourTvDirector Auto-Battle autonomously detects
+        // BattleHeatScore, switches focus onto the battle pair, frames both cars, and renders English-only
+        // "TV CAM · <ZONE> · AUTO" even when UI language is zh-CN.
+        static bool bAbInit = false;
+        static bool bAbPlaced = false;
+        static bool bAbShotRequested = false;
+        static double AbStartTime = 0.0;
+        static double AbSwitchedAt = -1.0;
+
+        if (!bAbInit)
+        {
+            bAbInit = true;
+            StartSequence.Reset(false);
+            Settings.bHud = true;
+            Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Off;
+            if (PerfOverlay) PerfOverlay->SetEnabled(false);
+            bTvBroadcastCamera = true;
+            TvDirector.SetAutoBattleEnabled(true);
+            TvDirector.OnFocusCarChanged();
+            AbStartTime = Time;
+        }
+
+        const TourTrackRegistry::ETourCircuitId CurTrackId = ActiveTrackId();
+        if (!bAbPlaced && Route.Survey.IsValid() && RaceCars.Num() >= 3)
+        {
+            bAbPlaced = true;
+            AbStartTime = Time;
+
+            auto PlaceCar = [&](ATourDriver* Target, double StationM, double LatM, double SpeedKph, TourRace::ERacecraftState Rc)
+            {
+                if (!IsValid(Target) || !Route.Survey.IsValid()) return;
+                const double D = FMath::Fmod(StationM * 100.0 + Route.Length, Route.Length);
+                const FTransform Tx = Route.Survey->TransformAtStationCm(D, LatM * 100.0, 51.0);
+                const FVector Fwd = Tx.GetRotation().GetForwardVector();
+                Target->SetActorLocationAndRotation(Tx.GetLocation(), Tx.GetRotation().Rotator(),
+                    false, nullptr, ETeleportType::TeleportPhysics);
+                Target->LastRoadEdge = INDEX_NONE;
+                Target->Lap.Previous = D;
+                Target->CurrentRacecraftState = Rc;
+                if (Target->Chassis)
+                {
+                    Target->Chassis->SetPhysicsLinearVelocity(Fwd * (SpeedKph / 0.036));
+                    Target->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+                }
+                if (Target->ContactSim) Target->ContactSim->Invalidate();
+                Target->Speed = SpeedKph;
+            };
+
+            // Silverstone: clean high-speed Hangar Straight -> Stowe entry battle;
+            // Spa: clean high-speed Eau Rouge -> Raidillon climbing pack battle (zero tangle).
+            const bool bIsSpa = (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+            const double BattleBaseM = bIsSpa ? 795.0 : 4660.0;
+            const double BattleSpeedKph = bIsSpa ? 165.0 : 155.0;
+            const double IsolatedLeadM = BattleBaseM + 520.0; // > 45 m break-apart so Car 0 is in stagnant free air
+
+            // Start focused on isolated Car 0 so Auto-Battle MUST autonomously switch to the battle pack!
+            SetFocusCar(0, /*bManualOverride=*/false);
+            PlaceCar(RaceCars[0].Get(), IsolatedLeadM, 0.0, BattleSpeedKph, TourRace::ERacecraftState::FreeAir);
+            // Intense wheel-to-wheel 2-car battle (Cars 1 & 2) + clean chasing pack (Cars 3+)
+            PlaceCar(RaceCars[1].Get(), BattleBaseM,        -1.9, BattleSpeedKph,       TourRace::ERacecraftState::SideBySide);
+            PlaceCar(RaceCars[2].Get(), BattleBaseM - 9.0,  +2.0, BattleSpeedKph + 6.0, TourRace::ERacecraftState::Overtaking);
+            for (int32 I = 3; I < RaceCars.Num(); ++I)
+            {
+                const double BackM = 24.0 + 14.0 * double(I - 3);
+                const double LatM = (I % 2 == 0) ? +2.0 : -2.0;
+                PlaceCar(RaceCars[I].Get(), BattleBaseM - BackM, LatM, BattleSpeedKph, TourRace::ERacecraftState::Drafting);
+            }
+            TvDirector.SetAutoBattleEnabled(true);
+            TvDirector.OnFocusCarChanged();
+            TvLosCheckAccumS = 0.0;
+            bTvLastLosOccluded = false;
+            if (PC && PC->PlayerCameraManager)
+            {
+                PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+            }
+        }
+
+        const double Elapsed = Time - AbStartTime;
+        if (FocusCarIndex != 0 && AbSwitchedAt < 0.0)
+        {
+            AbSwitchedAt = Time;
+            UE_LOG(LogTemp, Display, TEXT("TOUR TV AUTOBATTLE SWITCHED at t=%.2fs focusCar=%d heat=%.1f"),
+                Elapsed, FocusCarIndex, TvDirector.GetCurrentBattleHeatScore());
+        }
+
+        const bool bReadyForShot = (AbSwitchedAt > 0.0 && (Time - AbSwitchedAt) >= 0.45) || (Elapsed >= 6.8);
+        if (!bAbShotRequested && bReadyForShot)
+        {
+            bAbShotRequested = true;
+            const FString FullPath = FPaths::IsRelative(TvAutoBattleShotPath)
+                ? (FPaths::ProjectDir() / TvAutoBattleShotPath) : TvAutoBattleShotPath;
+            IFileManager::Get().MakeDirectory(*FPaths::GetPath(FullPath), true);
+            FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+            const FTourTvDirectorSnapshot Snap = GetTvDirectorSnapshot();
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR TV AUTOBATTLE SHOT %s track=%s lang=%s rig=%s zone=%s focus=%d sec=%d heat=%.1f fov=%.1f auto=%d hold=%d hud=\"%s\""),
+                *FullPath,
+                *TourTrackRegistry::ById(CurTrackId).TrackId.ToString(),
+                TourLoc::LanguageKey(Settings.Language),
+                *Snap.ActiveRigId.ToString(),
+                Snap.ZoneCode,
+                Snap.FocusCarIndex,
+                Snap.SecondaryCarIndex,
+                Snap.BattleHeatScore,
+                Snap.FovDeg,
+                Snap.bAutoBattleEnabled ? 1 : 0,
+                Snap.bManualOverrideHold ? 1 : 0,
+                *GetTvCameraHudLabel());
+        }
+        else if (bAbShotRequested && ((AbSwitchedAt > 0.0 && (Time - AbSwitchedAt) >= 1.05) || Elapsed >= 7.5))
+        {
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
+    }
+
     FString HudShotPath;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourHudShot="), HudShotPath, false) && !HudShotPath.IsEmpty())
     {

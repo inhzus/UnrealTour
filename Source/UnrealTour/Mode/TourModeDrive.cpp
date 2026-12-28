@@ -739,6 +739,13 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
     {
         ForceNextTvCameraRig();
     }
+    if (FTourTvDirector::ShouldToggleAutoBattleOnInput(
+            bMenuBlocking, bInspect, IsTvBroadcastCameraActive(),
+            PC->WasInputKeyJustPressed(EKeys::B),
+            PC->WasInputKeyJustPressed(EKeys::Gamepad_FaceButton_Left)))
+    {
+        ToggleTvAutoBattle();
+    }
     if (!bMenuBlocking && IsSpectatorSession() && RaceCars.Num() > 1)
     {
         if (PC->WasInputKeyJustPressed(EKeys::Tab) || PC->WasInputKeyJustPressed(EKeys::RightBracket)
@@ -755,7 +762,7 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
                 if (PC->WasInputKeyJustPressed(NumKeys[K])) { SetFocusCar(K); break; }
         }
     }
-    if (!bMenuBlocking && Press(EKeys::B))
+    if (!bMenuBlocking && !IsSpectatorSession() && Press(EKeys::B))
     {
         bShowCue = !bShowCue;
         if (!bShowCue && !bBrakeAssistAid) Cue = {};

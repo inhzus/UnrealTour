@@ -258,20 +258,26 @@ public:
     ATourDriver* GetFocusedCarMutable();
     ATourDriver* GetRaceCar(int32 Index) const;
     void CycleFocusCar(int32 Delta);
-    void SetFocusCar(int32 Index);
+    void SetFocusCar(int32 Index, bool bManualOverride = true);
     const TArray<TourRace::FCarStanding>& GetStandings() const { return Standings; }
     const TourRace::FDriverIdentity& GetDriverIdentity() const { return DriverIdentity; }
     int32 GetCarRank(int32 CarIndex) const;
-    // --- Spectate Broadcast TV Director Camera (Item 365 Wave 1) ---
+    // --- Spectate Broadcast TV Director Camera (Item 365 Wave 1 + Item 366 Wave 2) ---
     bool IsTvBroadcastCameraActive() const
     {
         return bTvBroadcastCamera && IsSpectatorSession() && !bMenu && !bInspect && !bPhoto && TvDirector.IsConfigured();
     }
+    bool IsTvAutoBattleEnabled() const { return TvDirector.IsAutoBattleEnabled(); }
+    bool IsTvManualOverrideHoldActive() const { return TvDirector.IsManualOverrideHoldActive(); }
     FString GetTvCameraHudLabel() const;
     const FTourTvDirector& GetTvDirector() const { return TvDirector; }
+    FTourTvDirectorSnapshot GetTvDirectorSnapshot() const { return TvDirector.GetTvDirectorSnapshot(); }
     void SetTvBroadcastCameraActive(bool bActive);
+    void SetTvAutoBattleEnabled(bool bEnabled);
+    void ToggleTvAutoBattle();
     void CycleSpectateCameraView();
     void ForceNextTvCameraRig();
+    void RegisterReplayTvDirectorHook(TourReplay::ITourReplayTvDirectorHook* Hook) { ReplayTvDirectorHook = Hook; }
     int32 GetLastAudioFocusCarIndex() const { return LastAudioFocusCarIndex; }
     double GetLastAudioRpm() const { return LastAudioRpm; }
     int32 GetCarContactCount() const { return CarContacts; }
@@ -601,6 +607,7 @@ private:
     TourRace::FQualifyingPbBannerState QualifyingPbBanner;
     TourReplay::FTourFinishReplaySnapshot FinishReplaySnapshot;
     TourReplay::ITourReplayFinishHook* ReplayFinishHook = nullptr;
+    TourReplay::ITourReplayTvDirectorHook* ReplayTvDirectorHook = nullptr;
     FTourChaseCamera::EView SavedPreFinishCameraView = FTourChaseCamera::EView::Close;
     bool bHasSavedPreFinishCameraView = false;
     bool bPendingFinishSkip = false;

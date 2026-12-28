@@ -739,8 +739,9 @@ void ATourDriver::InitDrive()
     if (IsValid(Circuit))
         Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
 
-    // Configure Spectate Broadcast TV Director (Wave 1): Spectate defaults to TV Broadcast;
-    // manual Race & Qualifying strictly remain on Close chase camera.
+    // Configure Spectate Broadcast TV Director (Wave 1 + Wave 2):
+    // Spectate defaults to TV Broadcast with Auto-Battle Director OFF (opt-in via B / Gamepad X or -TourTvAutoBattle)
+    // so Wave 1 deterministic manual-focus behavior stays intact unless enabled.
     TvDirector.ConfigureForCircuit(TargetTrackId, ActiveSurvey);
     if (IsSpectatorSession() && !bStraight && !bPhoto && !bTest && !bProbe && !bLapTest)
     {
@@ -748,6 +749,10 @@ void ATourDriver::InitDrive()
         if (FParse::Param(CmdLine, TEXT("TourTvCam")))
         {
             bTvBroadcastCamera = true;
+        }
+        if (bTvBroadcastCamera && FParse::Param(CmdLine, TEXT("TourTvAutoBattle")))
+        {
+            TvDirector.SetAutoBattleEnabled(true);
         }
         TvDirector.OnFocusCarChanged();
     }

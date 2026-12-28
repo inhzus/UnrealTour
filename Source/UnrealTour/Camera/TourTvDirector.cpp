@@ -48,6 +48,15 @@ namespace TourTvDirectorInternal
             || State == TourRace::ERacecraftState::SideBySide
             || State == TourRace::ERacecraftState::Drafting;
     }
+
+    inline double CircularDeltaMStatic(double FromM, double ToM, double TrackLenM)
+    {
+        if (TrackLenM <= 1.0) return ToM - FromM;
+        double D = WrapStationM(ToM, TrackLenM) - WrapStationM(FromM, TrackLenM);
+        if (D > 0.5 * TrackLenM) D -= TrackLenM;
+        if (D < -0.5 * TrackLenM) D += TrackLenM;
+        return D;
+    }
 }
 
 double FTourTvDirector::FCritSpring::Advance(double Target, double OmegaRadS, double Dt)
@@ -122,7 +131,14 @@ void FTourTvDirector::Reset()
     BattleBlend = 0.0;
     ActiveBattleRivalIndex = INDEX_NONE;
     bBattleLatched = false;
+    bAutoBattleEnabled = false;
+    FocusCarDwellS = 0.0;
+    ManualOverrideCooldownRemainingS = 0.0;
+    TrackedFocusCarIndex = INDEX_NONE;
+    CurrentBattleHeatScore = 0.0;
+    AutoBattleSecondaryCarIndex = INDEX_NONE;
     LastOutput = {};
+    LastSnapshot = {};
     BlacklistUntilS.Init(-1.0, Rigs.Num());
 }
 
@@ -130,6 +146,514 @@ void FTourTvDirector::OnFocusCarChanged()
 {
     bPendingFocusCut = true;
     OccludedAccumS = 0.0;
+}
+
+void FTourTvDirector::SetAutoBattleEnabled(bool bEnabled)
+{
+    bAutoBattleEnabled = bEnabled;
+    ManualOverrideCooldownRemainingS = 0.0;
+    if (bAutoBattleEnabled)
+    {
+        FocusCarDwellS = 0.0;
+    }
+    LastSnapshot.bAutoBattleEnabled = bAutoBattleEnabled;
+    LastSnapshot.bManualOverrideHold = false;
+}
+
+void FTourTvDirector::NotifyManualFocusOverride()
+{
+    OnFocusCarChanged();
+    FocusCarDwellS = 0.0;
+    if (bAutoBattleEnabled)
+    {
+        ManualOverrideCooldownRemainingS = FMath::Max(0.0, Tuning.ManualOverrideCooldownS);
+    }
+    LastSnapshot.bManualOverrideHold = IsManualOverrideHoldActive();
+}
+
+double FTourTvDirector::ComputeCarHealthFactor(
+    const FTourTvCarSnapshot& Car,
+    const FTuning& InTuning,
+    bool bStandingStartHold)
+{
+    if (Car.bRetiredOrFinished)
+    {
+        return 0.05;
+    }
+    double Health = 1.0;
+    if (Car.bRecovering)
+    {
+        Health *= 0.10;
+    }
+    if (!bStandingStartHold)
+    {
+        if (!FMath::IsFinite(Car.SpeedMps) || Car.SpeedMps <= InTuning.StalledSpeedMps)
+        {
+            Health *= 0.08;
+        }
+        else if (Car.SpeedMps < InTuning.HealthySpeedMps)
+        {
+            const double Denom = FMath::Max(1.0, InTuning.HealthySpeedMps - InTuning.StalledSpeedMps);
+            const double Alpha = FMath::Clamp((Car.SpeedMps - InTuning.StalledSpeedMps) / Denom, 0.0, 1.0);
+            Health *= FMath::Lerp(0.08, 1.0, Alpha);
+        }
+    }
+    if (Car.bOffTrack)
+    {
+        Health *= 0.35;
+    }
+    return FMath::Clamp(Health, 0.0, 1.0);
+}
+
+double FTourTvDirector::ComputePositionStakesMultiplier(int32 RankA, int32 RankB)
+{
+    if (RankA <= 0 && RankB <= 0)
+    {
+        return 1.0;
+    }
+    const int32 MinRank = (RankA > 0 && RankB > 0) ? FMath::Min(RankA, RankB) : FMath::Max(RankA, RankB);
+    const int32 MaxRank = (RankA > 0 && RankB > 0) ? FMath::Max(RankA, RankB) : MinRank;
+    if (MinRank == 1 && MaxRank == 2) return 1.35; // P1 vs P2 lead battle
+    if (MinRank == 1) return 1.25;                 // Leader defending P1 against P3+
+    if (MinRank <= 3) return 1.18;                 // Podium battle
+    if (MinRank <= 5) return 1.06;                 // Top-5 battle
+    return 1.00;                                   // Midfield battle
+}
+
+bool FTourTvDirector::IsPairWheelToWheel(
+    const FTourTvCarSnapshot& CarA,
+    const FTourTvCarSnapshot& CarB,
+    double TrackLenM)
+{
+    if (CarA.CarIndex == CarB.CarIndex) return false;
+    const double LongGapM = FMath::Abs(TourTvDirectorInternal::CircularDeltaMStatic(CarA.StationM, CarB.StationM, TrackLenM));
+    const double Dist3DM = FVector::Dist(CarA.WorldPosCm, CarB.WorldPosCm) * 0.01;
+    if (!FMath::IsFinite(Dist3DM)) return false;
+    const double LatGapM = FMath::Abs(CarA.LateralM - CarB.LateralM);
+    const bool bGeoSideBySide = (LongGapM <= 7.0 && Dist3DM <= 11.0 && LatGapM >= 1.0 && LatGapM <= 7.0);
+    const bool bRcWheelToWheel = (Dist3DM <= 13.0)
+        && (CarA.RacecraftState == TourRace::ERacecraftState::SideBySide
+            || CarB.RacecraftState == TourRace::ERacecraftState::SideBySide
+            || CarA.RacecraftState == TourRace::ERacecraftState::Overtaking
+            || CarB.RacecraftState == TourRace::ERacecraftState::Overtaking);
+    return bGeoSideBySide || bRcWheelToWheel;
+}
+
+double FTourTvDirector::ComputePairBattleHeatScore(
+    const FTourTvCarSnapshot& CarA,
+    const FTourTvCarSnapshot& CarB,
+    double TrackLenM,
+    const FTuning& InTuning,
+    const TourCircuit::FTourCircuitSurvey* InSurvey,
+    bool bStandingStartHold)
+{
+    if (CarA.CarIndex == CarB.CarIndex) return 0.0;
+
+    const double HealthA = ComputeCarHealthFactor(CarA, InTuning, bStandingStartHold);
+    const double HealthB = ComputeCarHealthFactor(CarB, InTuning, bStandingStartHold);
+    const double PairHealth = HealthA * HealthB;
+    if (PairHealth <= 1.e-4) return 0.0;
+
+    // SignedDeltaM > 0 means CarB is ahead of CarA along track direction.
+    const double SignedDeltaM = TourTvDirectorInternal::CircularDeltaMStatic(CarA.StationM, CarB.StationM, TrackLenM);
+    const double LongGapM = FMath::Abs(SignedDeltaM);
+    const double Dist3DM = FVector::Dist(CarA.WorldPosCm, CarB.WorldPosCm) * 0.01;
+    if (!FMath::IsFinite(Dist3DM)) return 0.0;
+
+    const double EffGapM = FMath::Min(LongGapM, Dist3DM);
+    const double MeanSpeedMps = 0.5 * (FMath::Max(0.0, CarA.SpeedMps) + FMath::Max(0.0, CarB.SpeedMps));
+    const double TimeGapS = LongGapM / FMath::Max(MeanSpeedMps, 15.0);
+
+    if (EffGapM >= InTuning.BattleZeroGapM && TimeGapS >= 1.35)
+    {
+        return 0.0;
+    }
+
+    // 1. Longitudinal gap score (peaks <= 15 m / < 0.8 s, smoothly decays past 35 m to 0 at 65 m).
+    double GapScore = 0.0;
+    if (EffGapM <= InTuning.BattlePeakGapM)
+    {
+        GapScore = 40.0 + 10.0 * (1.0 - EffGapM / FMath::Max(1.0, InTuning.BattlePeakGapM));
+    }
+    else if (EffGapM <= InTuning.BattleDecayStartM)
+    {
+        const double T = (EffGapM - InTuning.BattlePeakGapM)
+            / FMath::Max(1.0, InTuning.BattleDecayStartM - InTuning.BattlePeakGapM);
+        const double Smooth = 0.5 * (1.0 + FMath::Cos(UE_DOUBLE_PI * T));
+        GapScore = 14.0 + 26.0 * Smooth;
+    }
+    else if (EffGapM < InTuning.BattleZeroGapM)
+    {
+        const double T = (EffGapM - InTuning.BattleDecayStartM)
+            / FMath::Max(1.0, InTuning.BattleZeroGapM - InTuning.BattleDecayStartM);
+        GapScore = 14.0 * FMath::Square(1.0 - T);
+    }
+
+    if (TimeGapS < InTuning.BattleTimeGapPeakS && MeanSpeedMps >= 12.0 && EffGapM < InTuning.BattleZeroGapM)
+    {
+        const double TimeFactor = FMath::Clamp(1.0 - TimeGapS / FMath::Max(0.1, InTuning.BattleTimeGapPeakS), 0.0, 1.0);
+        GapScore += 8.0 * TimeFactor;
+    }
+
+    // 2. Closing velocity bonus (active overtake / slipstream / brake-zone lunge).
+    const double LongClosingMps = (SignedDeltaM >= 0.0)
+        ? (CarA.SpeedMps - CarB.SpeedMps)
+        : (CarB.SpeedMps - CarA.SpeedMps);
+    const FVector DirAB = (CarB.WorldPosCm - CarA.WorldPosCm).GetSafeNormal();
+    const double Closing3DMps = FVector::DotProduct(CarA.WorldVelMps - CarB.WorldVelMps, DirAB);
+    const double ClosingMps = FMath::Max(0.0, FMath::Max(LongClosingMps, Closing3DMps));
+    const double ProxFactor = FMath::Clamp(1.0 - EffGapM / FMath::Max(1.0, InTuning.BattleDecayStartM), 0.0, 1.0);
+    const double ClosingBonus = FMath::Clamp(ClosingMps / 8.0, 0.0, 1.0) * 18.0 * ProxFactor;
+
+    // 3. Wheel-to-wheel / side-by-side & racecraft maneuver bonus.
+    double ActionBonus = 0.0;
+    const double LatGapM = FMath::Abs(CarA.LateralM - CarB.LateralM);
+    const bool bGeoSideBySide = (LongGapM <= 7.0 && Dist3DM <= 11.0 && LatGapM >= 1.0 && LatGapM <= 7.0);
+    if (bGeoSideBySide)
+    {
+        ActionBonus += 22.0;
+    }
+    if (EffGapM <= 30.0)
+    {
+        double StateBonus = 0.0;
+        if (CarA.RacecraftState == TourRace::ERacecraftState::SideBySide
+            || CarB.RacecraftState == TourRace::ERacecraftState::SideBySide)
+        {
+            StateBonus = FMath::Max(StateBonus, bGeoSideBySide ? 8.0 : 22.0);
+        }
+        if (CarA.RacecraftState == TourRace::ERacecraftState::Overtaking
+            || CarB.RacecraftState == TourRace::ERacecraftState::Overtaking)
+        {
+            StateBonus = FMath::Max(StateBonus, 18.0);
+        }
+        if (CarA.RacecraftState == TourRace::ERacecraftState::Defending
+            || CarB.RacecraftState == TourRace::ERacecraftState::Defending)
+        {
+            StateBonus = FMath::Max(StateBonus, 12.0);
+        }
+        if (CarA.RacecraftState == TourRace::ERacecraftState::Drafting
+            || CarB.RacecraftState == TourRace::ERacecraftState::Drafting)
+        {
+            StateBonus = FMath::Max(StateBonus, 8.0);
+        }
+        ActionBonus += StateBonus;
+    }
+
+    // Brake-zone lunge bonus when approaching a tight overtaking corner (< 95 m radius) within 130 m ahead.
+    if (InSurvey != nullptr && EffGapM <= 20.0 && ClosingMps >= 1.2)
+    {
+        const double PairStationM = TourTvDirectorInternal::WrapStationM(
+            CarA.StationM + 0.5 * SignedDeltaM, TrackLenM);
+        for (const TourCircuit::FBendSpec& Bend : InSurvey->Bends)
+        {
+            if (Bend.MinRadiusM <= 1.0 || Bend.MinRadiusM > 95.0) continue;
+            const double EntryM = Bend.EntryCm * 0.01;
+            const double AheadM = TourTvDirectorInternal::CircularDeltaMStatic(PairStationM, EntryM, TrackLenM);
+            if (AheadM >= -15.0 && AheadM <= 130.0)
+            {
+                ActionBonus += 8.0;
+                break;
+            }
+        }
+    }
+
+    // 4. Position stakes multiplier & stalled/off-track health penalty.
+    const double StakesMult = ComputePositionStakesMultiplier(CarA.Rank, CarB.Rank);
+    return (GapScore + ClosingBonus + ActionBonus) * StakesMult * PairHealth;
+}
+
+bool FTourTvDirector::ShouldToggleAutoBattleOnInput(
+    bool bMenuBlocking,
+    bool bInspect,
+    bool bTvBroadcastActive,
+    bool bKeyBPressed,
+    bool bGamepadTogglePressed)
+{
+    if (bMenuBlocking || bInspect || !bTvBroadcastActive)
+    {
+        return false;
+    }
+    return bKeyBPressed || bGamepadTogglePressed;
+}
+
+FString FTourTvDirector::FormatHudBadgeLabel(
+    const FString& ZoneLabel,
+    bool bAutoBattleEnabled,
+    bool bManualOverrideHold)
+{
+    FString Result(TEXT("TV CAM"));
+    if (!ZoneLabel.IsEmpty())
+    {
+        Result += TEXT(" \u00B7 ");
+        Result += ZoneLabel;
+    }
+    if (bAutoBattleEnabled)
+    {
+        Result += bManualOverrideHold ? TEXT(" \u00B7 HOLD") : TEXT(" \u00B7 AUTO");
+    }
+    return Result;
+}
+
+FTourTvAutoBattleDecision FTourTvDirector::EvaluateAutoBattle(
+    double Dt,
+    int32 CurrentFocusCarIndex,
+    TArrayView<const FTourTvCarSnapshot> AllCars,
+    bool bStandingStartHold)
+{
+    const double SafeDt = (FMath::IsFinite(Dt) && Dt > 0.0) ? FMath::Min(Dt, 0.1) : 0.0;
+    const double TrackLenM = (Survey.IsValid() && Survey->LengthCm > 100.0) ? (Survey->LengthCm * 0.01) : 5000.0;
+
+    if (ManualOverrideCooldownRemainingS > 0.0)
+    {
+        ManualOverrideCooldownRemainingS = FMath::Max(0.0, ManualOverrideCooldownRemainingS - SafeDt);
+    }
+
+    if (TrackedFocusCarIndex != CurrentFocusCarIndex)
+    {
+        TrackedFocusCarIndex = CurrentFocusCarIndex;
+        FocusCarDwellS = 0.0;
+    }
+    else
+    {
+        FocusCarDwellS += SafeDt;
+    }
+
+    const FTourTvCarSnapshot* FocusSnap = nullptr;
+    for (const FTourTvCarSnapshot& Car : AllCars)
+    {
+        if (Car.CarIndex == CurrentFocusCarIndex)
+        {
+            FocusSnap = &Car;
+            break;
+        }
+    }
+
+    const double FocusHealth = FocusSnap
+        ? ComputeCarHealthFactor(*FocusSnap, Tuning, bStandingStartHold)
+        : 0.0;
+
+    // Score current focus car's hottest active battle & nearest healthy rival gap.
+    double CurrentFocusBestHeat = 0.0;
+    int32 CurrentFocusBestRivalIdx = INDEX_NONE;
+    double CurrentFocusNearestHealthyGapM = 1.e9;
+
+    if (FocusSnap)
+    {
+        for (const FTourTvCarSnapshot& Other : AllCars)
+        {
+            if (Other.CarIndex == FocusSnap->CarIndex) continue;
+            const double OtherHealth = ComputeCarHealthFactor(Other, Tuning, bStandingStartHold);
+            if (OtherHealth > 0.5)
+            {
+                const double LongGapM = FMath::Abs(
+                    TourTvDirectorInternal::CircularDeltaMStatic(FocusSnap->StationM, Other.StationM, TrackLenM));
+                const double Dist3DM = FVector::Dist(FocusSnap->WorldPosCm, Other.WorldPosCm) * 0.01;
+                if (FMath::IsFinite(Dist3DM))
+                {
+                    CurrentFocusNearestHealthyGapM = FMath::Min(CurrentFocusNearestHealthyGapM, FMath::Min(LongGapM, Dist3DM));
+                }
+            }
+            const double PairHeat = ComputePairBattleHeatScore(
+                *FocusSnap, Other, TrackLenM, Tuning, Survey.Get(), bStandingStartHold);
+            if (PairHeat > CurrentFocusBestHeat)
+            {
+                CurrentFocusBestHeat = PairHeat;
+                CurrentFocusBestRivalIdx = Other.CarIndex;
+            }
+        }
+    }
+
+    // Score every active car pair on track to find the hottest global battle.
+    double BestPairHeat = 0.0;
+    const FTourTvCarSnapshot* BestPairA = nullptr;
+    const FTourTvCarSnapshot* BestPairB = nullptr;
+    bool bBestPairWheelToWheel = false;
+
+    for (int32 I = 0; I < AllCars.Num(); ++I)
+    {
+        for (int32 J = I + 1; J < AllCars.Num(); ++J)
+        {
+            const double Heat = ComputePairBattleHeatScore(
+                AllCars[I], AllCars[J], TrackLenM, Tuning, Survey.Get(), bStandingStartHold);
+            if (Heat > BestPairHeat)
+            {
+                BestPairHeat = Heat;
+                BestPairA = &AllCars[I];
+                BestPairB = &AllCars[J];
+                bBestPairWheelToWheel = IsPairWheelToWheel(AllCars[I], AllCars[J], TrackLenM);
+            }
+        }
+    }
+
+    // Track healthiest leader fallback in case the current focus car stalls/retires with no battles on track.
+    int32 BestSoloCarIdx = CurrentFocusCarIndex;
+    double BestSoloScore = -1.0;
+    for (const FTourTvCarSnapshot& Car : AllCars)
+    {
+        const double H = ComputeCarHealthFactor(Car, Tuning, bStandingStartHold);
+        if (H <= 0.5) continue;
+        const double RankScore = (Car.Rank > 0) ? FMath::Max(1.0, 12.0 - double(Car.Rank)) : 2.0;
+        const double SoloScore = H * RankScore;
+        if (SoloScore > BestSoloScore)
+        {
+            BestSoloScore = SoloScore;
+            BestSoloCarIdx = Car.CarIndex;
+        }
+    }
+
+    CurrentBattleHeatScore = CurrentFocusBestHeat;
+    AutoBattleSecondaryCarIndex = CurrentFocusBestRivalIdx;
+
+    FTourTvAutoBattleDecision Dec;
+    Dec.bAutoBattleEnabled = bAutoBattleEnabled;
+    Dec.bManualOverrideHold = IsManualOverrideHoldActive();
+    Dec.bShouldSwitchFocusCar = false;
+    Dec.RecommendedFocusCarIndex = CurrentFocusCarIndex;
+    Dec.SecondaryCarIndex = CurrentFocusBestRivalIdx;
+    Dec.CurrentBattleHeatScore = CurrentFocusBestHeat;
+    Dec.BestBattleHeatScore = BestPairHeat;
+    Dec.FocusDwellSeconds = FocusCarDwellS;
+    Dec.ManualOverrideRemainingS = ManualOverrideCooldownRemainingS;
+
+    if (!bAutoBattleEnabled || Dec.bManualOverrideHold || bStandingStartHold || AllCars.Num() < 2)
+    {
+        LastSnapshot.bAutoBattleEnabled = bAutoBattleEnabled;
+        LastSnapshot.bManualOverrideHold = Dec.bManualOverrideHold;
+        LastSnapshot.BattleHeatScore = float(CurrentBattleHeatScore);
+        return Dec;
+    }
+
+    // Pick which car in the winning pair to focus (never ping-pong inside the pair if focus is already one of them!).
+    auto PickPrimaryCarInPair = [&](const FTourTvCarSnapshot& A, const FTourTvCarSnapshot& B, int32& OutSecondary) -> int32
+    {
+        if (A.CarIndex == CurrentFocusCarIndex) { OutSecondary = B.CarIndex; return A.CarIndex; }
+        if (B.CarIndex == CurrentFocusCarIndex) { OutSecondary = A.CarIndex; return B.CarIndex; }
+
+        // Prefer actively overtaking/trailing attacker; tie-break by better race standing (lower Rank).
+        const double SignedDeltaM = TourTvDirectorInternal::CircularDeltaMStatic(A.StationM, B.StationM, TrackLenM);
+        const bool bAIsTrailing = (SignedDeltaM > 0.5);
+        const bool bBIsTrailing = (SignedDeltaM < -0.5);
+        const bool bAClosing = bAIsTrailing && (A.SpeedMps > B.SpeedMps + 0.5 || A.RacecraftState == TourRace::ERacecraftState::Overtaking);
+        const bool bBClosing = bBIsTrailing && (B.SpeedMps > A.SpeedMps + 0.5 || B.RacecraftState == TourRace::ERacecraftState::Overtaking);
+
+        if (bAClosing && !bBClosing) { OutSecondary = B.CarIndex; return A.CarIndex; }
+        if (bBClosing && !bAClosing) { OutSecondary = A.CarIndex; return B.CarIndex; }
+        if (A.Rank > 0 && B.Rank > 0 && A.Rank != B.Rank)
+        {
+            if (A.Rank < B.Rank) { OutSecondary = B.CarIndex; return A.CarIndex; }
+            OutSecondary = A.CarIndex;
+            return B.CarIndex;
+        }
+        OutSecondary = B.CarIndex;
+        return A.CarIndex;
+    };
+
+    const bool bFocusInBestPair = BestPairA && BestPairB
+        && (BestPairA->CarIndex == CurrentFocusCarIndex || BestPairB->CarIndex == CurrentFocusCarIndex);
+
+    if (BestPairA && BestPairB && !bFocusInBestPair)
+    {
+        const double RequiredHeat = FMath::Max(
+            Tuning.AutoBattleMinSwitchHeat,
+            FMath::Max(
+                CurrentFocusBestHeat * (1.0 + Tuning.AutoBattleChallengerMargin),
+                CurrentFocusBestHeat + Tuning.AutoBattleMinAbsoluteMargin));
+
+        const bool bNormalSwitch = (FocusCarDwellS >= Tuning.AutoBattleMinDwellS)
+            && (BestPairHeat >= RequiredHeat);
+        const bool bBreakApartEarlySwitch = (FocusCarDwellS >= Tuning.AutoBattleEarlyBreakMinDwellS)
+            && (CurrentFocusNearestHealthyGapM > Tuning.AutoBattleBreakApartGapM)
+            && bBestPairWheelToWheel
+            && (BestPairHeat >= Tuning.AutoBattleWheelToWheelMinHeat)
+            && (BestPairHeat >= RequiredHeat);
+        const bool bStalledCarSwitch = (FocusHealth <= 0.15)
+            && (FocusCarDwellS >= Tuning.AutoBattleEarlyBreakMinDwellS)
+            && (BestPairHeat >= Tuning.AutoBattleMinSwitchHeat);
+
+        if (bNormalSwitch || bBreakApartEarlySwitch || bStalledCarSwitch)
+        {
+            int32 ChosenSecondary = INDEX_NONE;
+            const int32 ChosenPrimary = PickPrimaryCarInPair(*BestPairA, *BestPairB, ChosenSecondary);
+            if (ChosenPrimary != CurrentFocusCarIndex)
+            {
+                Dec.bShouldSwitchFocusCar = true;
+                Dec.RecommendedFocusCarIndex = ChosenPrimary;
+                Dec.SecondaryCarIndex = ChosenSecondary;
+                Dec.CurrentBattleHeatScore = BestPairHeat;
+                TrackedFocusCarIndex = ChosenPrimary;
+                FocusCarDwellS = 0.0;
+                CurrentBattleHeatScore = BestPairHeat;
+                AutoBattleSecondaryCarIndex = ChosenSecondary;
+                return Dec;
+            }
+        }
+    }
+
+    // If current focus car is stalled/retired/broken and no battle is hot enough, fall back cleanly to healthy leader.
+    if (FocusHealth <= 0.15
+        && FocusCarDwellS >= Tuning.AutoBattleEarlyBreakMinDwellS
+        && BestSoloCarIdx != CurrentFocusCarIndex
+        && BestSoloScore > 0.0)
+    {
+        Dec.bShouldSwitchFocusCar = true;
+        Dec.RecommendedFocusCarIndex = BestSoloCarIdx;
+        Dec.SecondaryCarIndex = INDEX_NONE;
+        Dec.CurrentBattleHeatScore = 0.0;
+        TrackedFocusCarIndex = BestSoloCarIdx;
+        FocusCarDwellS = 0.0;
+        CurrentBattleHeatScore = 0.0;
+        AutoBattleSecondaryCarIndex = INDEX_NONE;
+        return Dec;
+    }
+
+    LastSnapshot.bAutoBattleEnabled = bAutoBattleEnabled;
+    LastSnapshot.bManualOverrideHold = Dec.bManualOverrideHold;
+    LastSnapshot.BattleHeatScore = float(CurrentBattleHeatScore);
+    return Dec;
+}
+
+void FTourTvDirector::SyncSnapshot(
+    const FTourTvDirectorInput& In,
+    const FTourTvDirectorOutput& Out,
+    const TCHAR* ZoneLiteral)
+{
+    const double TrackLenM = (Survey.IsValid() && Survey->LengthCm > 100.0) ? (Survey->LengthCm * 0.01) : 5000.0;
+
+    // Keep BattleHeatScore & SecondaryCarIndex freshly synced even when Update() is called standalone.
+    double LiveHeat = 0.0;
+    int32 BestHeatRivalIdx = INDEX_NONE;
+    for (const FTourTvCarSnapshot& R : In.Rivals)
+    {
+        if (R.CarIndex == In.Focus.CarIndex) continue;
+        const double H = ComputePairBattleHeatScore(
+            In.Focus, R, TrackLenM, Tuning, Survey.Get(), In.bStandingStartHold);
+        if (H > LiveHeat)
+        {
+            LiveHeat = H;
+            BestHeatRivalIdx = R.CarIndex;
+        }
+    }
+    CurrentBattleHeatScore = LiveHeat;
+    AutoBattleSecondaryCarIndex = BestHeatRivalIdx;
+
+    LastSnapshot.ActiveRigId = Out.ActiveRigId;
+    FMemory::Memzero(LastSnapshot.ZoneCode, sizeof(LastSnapshot.ZoneCode));
+    if (ZoneLiteral && *ZoneLiteral)
+    {
+        FCString::Strncpy(LastSnapshot.ZoneCode, ZoneLiteral, UE_ARRAY_COUNT(LastSnapshot.ZoneCode));
+    }
+    LastSnapshot.CameraLocationCm = Out.CamWorldPosCm;
+    LastSnapshot.CameraRotationDeg = Out.CamWorldRot;
+    LastSnapshot.FovDeg = Out.HorizontalFovDeg;
+    LastSnapshot.FocusCarIndex = In.Focus.CarIndex;
+    LastSnapshot.SecondaryCarIndex = (Out.BattleRivalCarIndex != INDEX_NONE)
+        ? Out.BattleRivalCarIndex
+        : BestHeatRivalIdx;
+    LastSnapshot.BattleHeatScore = float(LiveHeat);
+    LastSnapshot.bHardCutThisFrame = Out.bCameraCutThisFrame;
+    LastSnapshot.bAutoBattleEnabled = bAutoBattleEnabled;
+    LastSnapshot.bManualOverrideHold = IsManualOverrideHoldActive();
+    LastSnapshot.TimestampSec = ClockS;
 }
 
 bool FTourTvDirector::IsRigBlacklisted(int32 RigIndex) const
@@ -1080,6 +1604,7 @@ FTourTvDirectorOutput FTourTvDirector::Update(const FTourTvDirectorInput& In)
     Out.AimWorldPosCm = TargetAimCm;
 
     LastOutput = Out;
+    SyncSnapshot(In, Out, ActiveRig.Spec.HudZoneLabel);
     return Out;
 }
 
@@ -1143,6 +1668,7 @@ bool FTourTvDirector::ForceSelectRigById(FName RigId, const FTourTvDirectorInput
             Out.BattleRivalCarIndex = BattleRival ? BattleRival->CarIndex : INDEX_NONE;
             Out.AimWorldPosCm = TargetAimCm;
             LastOutput = Out;
+            SyncSnapshot(HoldIn, Out, ActiveRig.Spec.HudZoneLabel);
             return true;
         }
     }

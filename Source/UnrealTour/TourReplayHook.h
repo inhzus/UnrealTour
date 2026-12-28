@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "TourFinishSequence.h"
 
+struct FTourTvDirectorSnapshot;
+
 // Future Replay Recording Hook (Owner-Approved Option C):
 // Zero-allocation, zero-overhead read-only event & pose ring buffer contract wired into
 // post-finish crossing transitions so a future Replay system can subscribe with zero refactoring.
@@ -137,5 +139,14 @@ namespace TourReplay
         virtual ~ITourReplayFinishHook() = default;
         virtual void OnFinishReplayEvent(const FFinishReplayEvent& Event, const FTourFinishReplaySnapshot& Snapshot) = 0;
         virtual void OnFinishReplayPose(const FFinishReplayPoseSample& Sample) = 0;
+    };
+
+    // Optional read-only subscriber interface for TV Broadcast Director snapshots (Item 366 Wave 2).
+    // Zero heap allocation per tick; zero runtime cost when no subscriber is registered.
+    class ITourReplayTvDirectorHook
+    {
+    public:
+        virtual ~ITourReplayTvDirectorHook() = default;
+        virtual void OnTvDirectorSnapshot(const FTourTvDirectorSnapshot& Snapshot) = 0;
     };
 }

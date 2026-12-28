@@ -332,7 +332,7 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     if (FParse::Value(FCommandLine::Get(), TEXT("TourFocusCar="), RequestedFocusCar)
         && RaceCars.IsValidIndex(RequestedFocusCar) && IsValid(RaceCars[RequestedFocusCar]))
     {
-        SetFocusCar(RequestedFocusCar);
+        SetFocusCar(RequestedFocusCar, /*bManualOverride=*/false);
     }
     UE_LOG(LogTemp, Display, TEXT("TOUR RACE GRID ready mode=%s cars=%d lineSpreadMax=%.2fm lineSpreadMed=%.2fm"),
         *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num(), GridSpreadMaxM, GridSpreadMedM);
@@ -383,7 +383,7 @@ int32 ATourDriver::GetCarRank(int32 CarIndex) const
     return 1;
 }
 
-void ATourDriver::SetFocusCar(int32 Index)
+void ATourDriver::SetFocusCar(int32 Index, bool bManualOverride)
 {
     if (RaceCars.Num() <= 0) return;
     const int32 Clamped = TourMenu::WrapIndex(Index, RaceCars.Num());
@@ -395,7 +395,14 @@ void ATourDriver::SetFocusCar(int32 Index)
     Chase.View = PreservedView;
     if (bTvBroadcastCamera)
     {
-        TvDirector.OnFocusCarChanged();
+        if (bManualOverride)
+        {
+            TvDirector.NotifyManualFocusOverride();
+        }
+        else
+        {
+            TvDirector.OnFocusCarChanged();
+        }
         TvLosCheckAccumS = 0.0;
         bTvLastLosOccluded = false;
         TvAudioCutEnvelopeTimerS = 0.025;

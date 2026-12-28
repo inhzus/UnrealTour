@@ -1024,9 +1024,10 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     }
 
     // =========================================================================
-    // 8. Spectate TV Broadcast Zone Badge (Item 365 Wave 1; 100% English-Only)
-    //    Minimal bottom-left broadcast badge ("TV CAM · <ZONE>"), strictly hidden
-    //    when Settings.bHud == false or outside Spectate TV Broadcast mode.
+    // 8. Spectate TV Broadcast Zone Badge (Item 365 Wave 1 + Item 366 Wave 2)
+    //    STRICT OWNER RULE: 100% English-Only on in-race HUD (even under zh-CN).
+    //    Minimal bottom-left badge: "TV CAM · <ZONE>" (or "· AUTO" / "· HOLD" when
+    //    Auto-Battle Director is active), zero overlap with strip (X=500) or standings.
     // =========================================================================
     if (Car.Settings.bHud && Car.IsTvBroadcastCameraActive()
         && !Car.IsInMenu() && !Car.IsSettingsOpen() && !Car.IsPauseMenuOpen()
@@ -1034,15 +1035,25 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     {
         const FString PrefixStr = TEXT("TV CAM");
         const FString ZoneStr = Car.GetTvDirector().GetActiveHudZoneLabel();
-        const FString SepStr = ZoneStr.IsEmpty() ? FString() : FString(TEXT("  \u00B7  "));
+        const bool bAutoBattle = Car.IsTvAutoBattleEnabled();
+        const bool bManualHold = Car.IsTvManualOverrideHoldActive();
+        const FString ModeStr = bAutoBattle
+            ? (bManualHold ? FString(TEXT("HOLD")) : FString(TEXT("AUTO")))
+            : FString();
+        const FString SepStr = TEXT("  \u00B7  ");
 
         constexpr float TvEmPx = 14.5f;
         const FSlateFontInfo TvFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, TvEmPx * 0.625f), FName("Bold"));
         const float PrefixW = float(Measure->Measure(PrefixStr, TvFont).X) / K;
-        const float SepW = SepStr.IsEmpty() ? 0.f : (float(Measure->Measure(SepStr, TvFont).X) / K);
+        const float SepW = float(Measure->Measure(SepStr, TvFont).X) / K;
         const float ZoneW = ZoneStr.IsEmpty() ? 0.f : (float(Measure->Measure(ZoneStr, TvFont).X) / K);
-        const float ContentW = PrefixW + SepW + ZoneW;
-        const float PillW = FMath::Clamp(ContentW + 36.f, 148.f, 380.f);
+        const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(Measure->Measure(ModeStr, TvFont).X) / K);
+        float ContentW = PrefixW;
+        if (!ZoneStr.IsEmpty()) ContentW += SepW + ZoneW;
+        if (!ModeStr.IsEmpty()) ContentW += SepW + ModeW;
+
+        // Keep strictly inside [32..476] design X so it never touches bottom-center strip (X=500).
+        const float PillW = FMath::Clamp(ContentW + 36.f, 148.f, 444.f);
         const float PillH = 34.f;
         const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
         const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
@@ -1053,15 +1064,26 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
         HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
         HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
-        HudBox(PillX, PillY, 4.f, PillH, RaceHud::FocusAmber, 2);
+        const FLinearColor AccentBar = (bAutoBattle && !bManualHold) ? RaceHud::Positive : RaceHud::FocusAmber;
+        HudBox(PillX, PillY, 4.f, PillH, AccentBar, 2);
 
-        const float TextX = PillX + 18.f;
+        float CursorX = PillX + 18.f;
         const float TextY = PillY + 23.f;
-        HudText(TextX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
+        HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
+        CursorX += PrefixW;
         if (!ZoneStr.IsEmpty())
         {
-            HudText(TextX + PrefixW, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
-            HudText(TextX + PrefixW + SepW, TextY, ZoneStr, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW + 8.f, 11.f);
+            HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+            CursorX += SepW;
+            HudText(CursorX, TextY, ZoneStr, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW + 8.f, 11.f);
+            CursorX += ZoneW;
+        }
+        if (!ModeStr.IsEmpty())
+        {
+            HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+            CursorX += SepW;
+            const FLinearColor ModeColor = bManualHold ? RaceHud::Caution : RaceHud::Positive;
+            HudText(CursorX, TextY, ModeStr, TvEmPx, ModeColor, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
         }
     }
 }

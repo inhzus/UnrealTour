@@ -427,6 +427,7 @@ void ATourDriver::InitDrive()
     Speed = 0.;
     bAutoDrive = bRunning = false;
     bRecovering = bWrongWay = bInspect = false;
+    AiRecoveryState.Reset();
     ResetTrackRecoveryPrompt();
     bTest = bLapTest = bPhoto = bProbe = bStraightTest = false;
     Time = 0.;
@@ -933,6 +934,7 @@ void ATourDriver::ReturnToGrid()
     }
     bRecovering = false;
     bWrongWay = false;
+    AiRecoveryState.Reset();
     ResetTrackRecoveryPrompt();
     if (!bParticipantCar)
     {
@@ -1371,6 +1373,7 @@ bool ATourDriver::RecoverPlayerToTrack()
     Speed = 0.;
     bRecovering = false;
     bWrongWay = false;
+    AiRecoveryState.Reset();
     ResetTrackRecoveryPrompt();
     TrackLimitSteward.NotifyTrackRecovery();
     TrackLimits.Reset();
@@ -1404,6 +1407,118 @@ bool ATourDriver::RecoverPlayerToTrack()
 
     UE_LOG(LogTemp, Display, TEXT("TOUR player recover to track reason=%d station=%.1f m lat=%.2f m"),
         int32(Elig.Reason), TargetSpot.StationCm * 0.01, TargetSpot.LateralCm * 0.01);
+    return true;
+}
+
+TourAI::FAIRecoveryOutput ATourDriver::StepAiTrackRecovery(float Dt, const FVector& Position,
+    const FVector& Forward, const FVector& Velocity, const TourDrive::FProjection& Road, double GravelFrac)
+{
+    TourAI::FAIRecoveryInput In;
+    In.Dt = double(Dt);
+    In.SpeedMps = Velocity.Size2D();
+    const FVector2D Fwd2D = FVector2D(Forward).GetSafeNormal();
+    In.SignedForwardSpeedMps = FVector2D(Velocity) | Fwd2D;
+    In.HeadingErrorRad = FMath::Atan2(
+        FVector2D::CrossProduct(Road.Tangent, Fwd2D),
+        FMath::Clamp(Road.Tangent | Fwd2D, -1.0, 1.0));
+    In.LateralM = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * 0.01;
+    In.TrackHalfWidthM = Route.HalfWidthAtEdge(Road.Edge) * 0.01;
+    In.CarHalfWidthM = Chassis ? FMath::Max(0.85, Chassis->GetScaledBoxExtent().Y * 0.01) : 1.0;
+    In.GravelFraction = GravelFrac;
+    In.PositionZCm = Position.Z;
+    In.FallOutFloorZCm = Route.FallOutFloorZCm();
+    In.ActorUpZ = GetActorUpVector().Z;
+    In.StalledSeconds = StalledSeconds;
+    In.RefSpeedMps = (Racer && Racer->Speed.IsValidIndex(Road.Edge)) ? Racer->Speed[Road.Edge] : 40.0;
+    In.StationM = Road.Along * 0.01;
+    In.TrackLengthM = Route.Length * 0.01;
+    In.CurrentGear = TireState.Gear;
+    In.EgoCarIndex = DriverIdentity.CarIndex;
+    In.bIsGT3 = bGT3;
+    In.bStartHold = IsStartHoldActive();
+
+    TStaticArray<TourAI::FCarKinematicInput, 16> KinCars;
+    int32 NumKin = 0;
+    const ATourDriver* SessionHost = SessionOwner ? SessionOwner.Get() : this;
+    if (SessionHost && SessionHost->CarTrackStates.Num() > 1)
+    {
+        for (const TourRace::FCarTrackState& St : SessionHost->CarTrackStates)
+        {
+            if (NumKin >= 16) break;
+            TourAI::FCarKinematicInput& K = KinCars[NumKin++];
+            K.CarIndex = St.CarIndex;
+            K.StationM = St.StationM;
+            K.LateralM = St.LateralM;
+            K.SpeedMps = St.SpeedMps;
+            K.HalfWidthM = St.HalfWidthM;
+            K.HalfLengthM = St.HalfLengthM;
+            K.FrontOverhangM = St.FrontOverhangM;
+            K.RearOverhangM = St.RearOverhangM;
+            K.bRecovering = St.bRecovering;
+        }
+    }
+    In.AllCars = (NumKin > 0) ? KinCars.GetData() : nullptr;
+    In.NumCars = NumKin;
+    return TourAI::FTourAIRecoveryController::Step(In, AiRecoveryState);
+}
+
+bool ATourDriver::RecoverAiCarToTrack()
+{
+    if (!Chassis || Route.Length <= 1.0) return false;
+    const FVector CurrentPos = GetActorLocation();
+    const TourDrive::FProjection Road = Route.Project3D(CurrentPos, LastRoadEdge);
+    const double HalfW = Route.HalfWidthAtEdge(Road.Edge);
+
+    TArray<TourTrackRecovery::FCarTrackSpot> Occupied;
+    const ATourDriver* SessionHost = SessionOwner ? SessionOwner.Get() : this;
+    if (SessionHost && SessionHost->RaceCars.Num() > 1)
+    {
+        Occupied.Reserve(SessionHost->RaceCars.Num());
+        for (const ATourDriver* Other : SessionHost->RaceCars)
+        {
+            if (!IsValid(Other) || Other == this) continue;
+            const FVector OtherPos = Other->GetActorLocation();
+            const TourDrive::FProjection OtherProj = Route.Project3D(OtherPos, Other->LastRoadEdge);
+            const double OtherLat = FVector2D::CrossProduct(OtherProj.Tangent, FVector2D(OtherPos) - OtherProj.Point);
+            Occupied.Add(TourTrackRecovery::FCarTrackSpot{OtherProj.Along, OtherLat});
+        }
+    }
+
+    const TourTrackRecovery::FCarTrackSpot TargetSpot = TourTrackRecovery::SelectSafeRecoverySpot(
+        Road.Along, Route.Length, HalfW, Occupied);
+    TourRace::FGridSlotSpec RecoverySlot;
+    RecoverySlot.StationOffsetM = TargetSpot.StationCm * 0.01;
+    RecoverySlot.LateralOffsetM = TargetSpot.LateralCm * 0.01;
+    const FTransform RecoveryTx = TourRace::ComputeGridTransform(Route, RecoverySlot, TourModeInternal::GridOrigin.Z);
+
+    Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+    SetActorLocationAndRotation(
+        RecoveryTx.GetLocation(), RecoveryTx.GetRotation().Rotator(),
+        false, nullptr, ETeleportType::TeleportPhysics);
+    LastRoadEdge = INDEX_NONE;
+    Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+    Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+
+    Powertrain = {};
+    TireState.ResetForTrackRecovery();
+    for (int32 I = 0; I < 4; ++I) Spin[I] = 0.f;
+    if (ContactSim) ContactSim->Invalidate();
+    if (Racer) Racer->ResetForStandingStart();
+    Steer = 0.f;
+    ThrottleInput = BrakeInput = SteeringInput = 0.f;
+    Speed = 0.;
+    StalledSeconds = 0.;
+    bRecovering = false;
+    bWrongWay = false;
+    AiRecoveryState.Reset();
+    TrackLimits.Reset();
+    PrevStewardPos2D = FVector2D::ZeroVector;
+    bHasPrevStewardPos2D = false;
+    Lap.Previous = TargetSpot.StationCm;
+    Instruments.ResetHudVisualHistory();
+    UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] safe teleport recovery station=%.1f m lat=%.2f m"),
+        *DriverIdentity.ShortCode, TargetSpot.StationCm * 0.01, TargetSpot.LateralCm * 0.01);
     return true;
 }
 

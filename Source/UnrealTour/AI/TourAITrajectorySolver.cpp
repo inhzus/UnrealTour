@@ -1,4 +1,5 @@
 #include "TourAITrajectorySolver.h"
+#include "TourAILateralSafety.h"
 #include "TourAISpatialField.h"
 #include "HAL/CriticalSection.h"
 #include "Misc/ScopeLock.h"
@@ -108,12 +109,12 @@ namespace TrajectorySolverDetail
         TSharedPtr<const FCircuitLineFamilyBasis> Basis;
     };
 
-    // Named SI calibration constants for Wave 1 Displaced-Arc & Clean-Air Safety (Item 326).
+    // Named SI calibration constants for pure geometric Displaced-Arc & V/U Line-Family solver.
+    // AI 4.3 Wave 1: Deleted 23 empirical patch constants (13 TightHairpinOuter*, 7 TightHairpinInside*,
+    // 3 RearFlashConservation*) and duplicate DirtyAirFeedforwardWeight — replaced by pure 2D offset
+    // blending and lateral-drift radius geometry!
     namespace TrajectorySolverCal
     {
-        // [Physics] dimensionless: feedforward dirty-air downforce weight (TourAero::Evaluate()
-        // already applies full physical downforce washout in the vehicle physics solver).
-        inline constexpr double DirtyAirFeedforwardWeight = 0.35;
         // [Physical] m: maximum relative offset classified as a gentle C6 CleanAirWakeEscape line.
         inline constexpr double CleanAirMaxOffsetGuardM = 0.95;
         // [Physical] dimensionless: curvature-ratio ceiling K_eff / K_opt below which gentle C6
@@ -121,21 +122,13 @@ namespace TrajectorySolverDetail
         inline constexpr double CleanAirMaxCurvRatio = 1.03;
         // [Physical] dimensionless: minimum speed floor (98.5% of V_opt) for gentle C6 wake-escape lines.
         inline constexpr double CleanAirMinSpeedFrac = 0.985;
-        // [Physical] Linked S-bend 2-wide lateral-speed conservation & rear flash thermal margin (Item 329 Wave 4C):
-        // Prevents 190 C+ rear-flash snap-oversteer in Suzuka Esses/Dunlop, Becketts, and Spa Rivage while
-        // remaining strictly 0 in solo/cool-tire laps (RearMaxFlashC <= 145 C) and on straights.
+        // [Physical] Linked S-bend 2-wide lateral-speed conservation (Item 329 Wave 4C).
         inline constexpr double SideBySideLinkedCurvOnsetInvM  = 0.0055; // 1/m: linked S-bend onset (R <= 182 m)
         inline constexpr double SideBySideLinkedCurvFullInvM   = 0.0110; // 1/m: full 2-wide conservation (R <= 91 m)
         inline constexpr double SideBySideLinkedWarmFlashOnC   = 112.0;  // deg C: warm-tire onset (0 on cold launch T1)
         inline constexpr double SideBySideLinkedWarmFlashFullC = 128.0;  // deg C: full 2-wide S-bend conservation
         inline constexpr double SideBySideLinkedLatUseTrim     = 0.045;  // dimensionless: -4.5% lateral grip (~-2.3% speed)
-        inline constexpr double RearFlashConservationOnsetC    = 145.0;  // deg C: hot rear-flash conservation onset
-        inline constexpr double RearFlashConservationSlopePerC = 0.0024; // 1/deg C: proportional grip margin above 145 C (Item 352 Wave 3 polish)
-        inline constexpr double RearFlashConservationMaxTrim   = 0.13;   // dimensionless: max thermal grip conservation
-        // [Physical] Centerline inside-corridor & active C5 inside-defense geometric tightening (Item 352 AI 4.2 Wave 3):
-        // Normal centerline corridors retain 0.65 scale so wide entry swings never stall 2-wide columns;
-        // active C5 inside defense within 60 m of apex on braking corners (|K| > 0.008, post-launch)
-        // restores physical 0.88 geometric tightening, imposing an authentic 4-7 kph apex/exit penalty!
+        // [Physical] Centerline inside-corridor & active C5 inside-defense geometric tightening (Item 352 AI 4.2 Wave 3).
         inline constexpr double CenterlineInsideMaxAnalyticOffsetM = 2.50; // m: nominal inside-corridor analytic offset cap
         inline constexpr double CenterlineInsideAnalyticScale      = 0.65; // dimensionless: nominal non-defending scale
         inline constexpr double DefenseInsideMaxAnalyticOffsetM    = 3.80; // m: active C5 inside-defense analytic offset cap
@@ -143,46 +136,16 @@ namespace TrajectorySolverDetail
         inline constexpr double DefenseInsideMinCurvInvM           = 0.0080;// 1/m (R <= 125 m): braking-corner curvature onset
         inline constexpr double DefenseInsideMaxApexDistM          = 60.0; // m: within 60 m of apex
         inline constexpr double MinCenterlineHairpinRadiusM        = 12.5; // m: lower clamp preventing inside-column stall
-        // [Physical] V-vs-U cornering line-family phase & lateral shaping bounds (Item 352 AI 4.2 Wave 3):
-        // Widened within strict legal FineLeftBound/FineRightBound white-line asphalt limits to create
-        // authentic 4-9 kph entry/apex/exit phase speed differentials between V-line and U-line drivers.
+        // [Physical] V-vs-U cornering line-family phase & lateral shaping bounds (Item 352 AI 4.2 Wave 3).
         inline constexpr double LineFamilyLateApexShiftVM          = 7.2;    // m: V-line late turn-in & apex shift
         inline constexpr double LineFamilyEarlyTurnShiftUM         = 6.0;    // m: U-line early turn-in rolling arc shift
         inline constexpr double LineFamilyDeltaVMaxM               = 0.88;   // m: V-line lateral delta cap inside legal bounds
         inline constexpr double LineFamilyDeltaUMaxM               = 0.88;   // m: U-line lateral delta cap inside legal bounds
-        inline constexpr double LineFamilyCurvOnsetInvM            = 0.0052; // 1/m: genuine corner onset avoiding high-speed Esses curvature kinks
-        inline constexpr double LineFamilyCurvFullInvM             = 0.0145; // 1/m: full V/U geometric shaping in medium & braking corners
-        inline constexpr double LineFamilySmoothKernelM            = 38.0;   // m: zero-phase cyclic binomial C^2 curvature smoothing kernel
-        // [Physical] Tight-hairpin outside-line centrifugal margin & outward lateral-velocity damping (Item 350 AI 4.2 Wave 1):
-        // Prevents outer-lane 2-wide/off-line washouts in tight hairpins (Village, The Loop, Suzuka Hairpin,
-        // Spa Rivage) where zero outward runoff corridor exists; strictly 0.000 on straights and optimal racing line.
-        inline constexpr double TightHairpinOuterCurvOnsetInvM   = 0.0125; // 1/m (R <= 80 m): tight-hairpin curvature onset
-        inline constexpr double TightHairpinOuterCurvFullInvM    = 0.0200; // 1/m (R <= 50 m): full tight-hairpin margin
-        inline constexpr double TightHairpinOuterOffLineTrim     = 0.185;  // dimensionless: ~-9.7% speed margin matching constrained outer-half radius sqrt(R_off/R_opt)
-        inline constexpr double TightHairpinOuterVelDampS        = 0.18;   // s: outward lateral-velocity damping horizon
-        inline constexpr double TightHairpinOuterMinOffsetM      = 0.40;   // m: off-line threshold matching bOutsideOfBend
-        inline constexpr double TightHairpinOuterFullOffsetM     = 1.60;   // m: full outside off-line offset ramp
-        inline constexpr double TightHairpinOuterVelThreshMps    = 0.40;   // m/s: outward lateral velocity deadband before damping
-        inline constexpr double TightHairpinOuterVelCurvOnsetInvM = 0.0060; // 1/m (R <= 167 m): medium-corner outward-drift damping onset
-        inline constexpr double TightHairpinOuterVelRefCorridorM = 1.50;   // m: reference tight-hairpin outer runoff corridor width
-        inline constexpr double TightHairpinOuterVelMaxTrim      = 0.11;   // dimensionless: max velocity-damping lateral grip trim
-        inline constexpr double TightHairpinOuterMaxTotalTrim    = 0.25;   // dimensionless: ceiling on combined outside-hairpin trim
-        inline constexpr double TightHairpinOuterVelFadeStartM   = 24.0;   // m: near-corner horizon holding full outward velocity damping
-        inline constexpr double TightHairpinOuterVelFadeEndM     = 60.0;   // m: lookahead fade-out for instantaneous lateral velocity
-        inline constexpr double TightHairpinOuterMinScaleSq      = 0.72;   // dimensionless: lower clamp on (1 - TotalTrim)
-        // [Physical] Inside-to-outside tight-hairpin exit speed margin (Item 351 AI 4.2 Wave 2 carryover):
-        // When exiting a tight hairpin (|K| >= 0.020, R <= 50 m) off-line from an inside dive or returning
-        // to C0 mid-hairpin (Loop, Bus Stop, La Source, Suzuka Hairpin), the compromised apex arc cannot
-        // sustain full out-in-out exit throttle without drifting past +1.35 m on the outer white line.
-        // Strictly 0.000 on optimal line (|offset| < 0.20 m) and on straights / non-hairpin corners!
-        inline constexpr double TightHairpinInsideExitCurvOnsetInvM = 0.0125; // 1/m (R <= 80 m): onset into tight hairpin exits (Loop, La Source, Vale, Bus Stop)
-        inline constexpr double TightHairpinInsideExitCurvFullInvM  = 0.0200; // 1/m (R <= 50 m): full inside-to-outside tight-hairpin margin
-        inline constexpr double TightHairpinInsideMinOffsetM        = 0.35;   // m: off-line deadband (0 on optimal line)
-        inline constexpr double TightHairpinInsideFullOffsetM       = 1.60;   // m: full inside off-line offset ramp
-        inline constexpr double TightHairpinInsideExitTrim          = 0.160;  // dimensionless: calibrated ~-8.3% exit-arc speed margin (Item 352 Pass 2)
-        inline constexpr double TightHairpinInsideReturnBonusTrim   = 0.045;  // dimensionless: extra margin when returning to C0 mid-hairpin
-        inline constexpr double TightHairpinInsideVelCurvOnsetInvM  = 0.0100; // 1/m: exit-unwinding outward-drift damping onset
-        inline constexpr double TightHairpinInsideMaxTotalTrim      = 0.25;   // dimensionless: ceiling on combined inside-hairpin exit trim
+        inline constexpr double LineFamilyCurvOnsetInvM            = 0.0052; // 1/m: genuine corner onset
+        inline constexpr double LineFamilyCurvFullInvM             = 0.0145; // 1/m: full V/U geometric shaping
+        inline constexpr double LineFamilySmoothKernelM            = 38.0;   // m: zero-phase cyclic binomial C^2 smoothing kernel
+        // [Physical] Constrained off-line outward-drift radius horizon (s): lateral velocity shrinks effective corner radius.
+        inline constexpr double OffLineDriftHorizonS               = 0.75;   // s: kinematic outward-drift radius contraction horizon
     }
 
     static FCriticalSection GLineBasisCacheMutex;
@@ -222,15 +185,12 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     const double SafeSpeed = FMath::Max(8.0, Input.CurrentSpeedMps);
 
     // Optional live Step 13 thermal grip scaling (1.0 when !bValid).
-    // Apply only a mild 35% feedforward dirty-air trim (TourAero::Evaluate() already applies
-    // full physical downforce washout inside the vehicle solver, avoiding double-counting!).
+    // Single dirty-air ownership: caller passes DirtyAirDownforceScale directly without duplicate 0.35 stacking.
     const double ThermalGripScale = Input.Thermal.bValid
         ? FMath::Clamp(0.5 * (Input.Thermal.FrontGripScale + Input.Thermal.RearGripScale), 0.72, 1.05)
         : 1.0;
     const double DirtyDfScale = FMath::Clamp(Input.DirtyAirDownforceScale, 0.65, 1.0);
-    const double FeedforwardDfScale = 1.0
-        - TrajectorySolverDetail::TrajectorySolverCal::DirtyAirFeedforwardWeight * (1.0 - DirtyDfScale);
-    const double EffDownforceUse = FMath::Clamp(Input.DownforceUse * FeedforwardDfScale, 0.1, 1.2);
+    const double EffDownforceUse = FMath::Clamp(Input.DownforceUse * DirtyDfScale, 0.1, 1.2);
     const double EffLatUse = FMath::Clamp(Input.LateralUse * ThermalGripScale, 0.35, 1.0);
     const double EffBrakeUse = FMath::Clamp(Input.BrakeUse * ThermalGripScale, 0.35, 1.0);
     const double TrailExp = FMath::Clamp(Input.TrailBrakeExponent, 0.40, 2.0);
@@ -259,12 +219,23 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> GradeRad;
     TStaticArray<double, MaxDisplacedArcSamples> SampleVertK;
 
-    const double EvalOffsetM = (FMath::Abs(Input.TargetOffsetM) > 0.25)
-        ? Input.TargetOffsetM : Input.CurrentOffsetM;
+    const double TransitionRatePerM = FMath::Clamp(Input.BlendRateMps / SafeSpeed, 0.02, 0.35);
+    // Compute a single smooth corridor edge margin from peak upcoming curvature so LegalOff[I]
+    // stays C^2-smooth across the 31-sample window without per-sample margin kinks.
+    double PeakHorizonK = 0.0;
+    for (int32 KIdx = 0; KIdx < MaxDisplacedArcSamples; KIdx += 3)
+    {
+        const double QAlongCm = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + double(KIdx) * DisplacedArcStepM, LineLenM) * 100.0;
+        const int32 QEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, QAlongCm) - 1, 0, N - 1);
+        PeakHorizonK = FMath::Max(PeakHorizonK, FMath::Abs(Plan.Samples[QEdge].SignedCurvatureInvM));
+    }
+    const double CorridorEdgeMarginM = FTourAILateralSafety::ComputeCornerEdgeMarginM(
+        SafeSpeed, PeakHorizonK, !Input.bUseTrackCenterlineLat);
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
     {
-        const double SampleAlongM = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + I * DisplacedArcStepM, LineLenM);
+        const double DistAheadM = double(I) * DisplacedArcStepM;
+        const double SampleAlongM = TrajectorySolverDetail::WrapPositiveM(Input.HereAlongM + DistAheadM, LineLenM);
         const double SampleAlongCm = SampleAlongM * 100.0;
         const int32 Edge = FMath::Clamp(Algo::UpperBound(Line.Stations, SampleAlongCm) - 1, 0, N - 1);
         const int32 NextEdge = (Edge + 1) % N;
@@ -279,15 +250,22 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double HalfW = (Input.CenterHalfWidthsM && Input.NumHalfWidths == N)
             ? FMath::Lerp(Input.CenterHalfWidthsM[Edge], Input.CenterHalfWidthsM[NextEdge], Alpha)
             : (Line.HalfWidth * 0.01);
+        const double SampleSpeedMps = FMath::Lerp(Plan.Samples[Edge].TargetSpeedMps, Plan.Samples[NextEdge].TargetSpeedMps, Alpha);
+        const double SampleK = FMath::Lerp(Plan.Samples[Edge].SignedCurvatureInvM, Plan.Samples[NextEdge].SignedCurvatureInvM, Alpha);
 
+        // Smooth kinematic offset blend from CurrentOffsetM toward TargetOffsetM along the actual
+        // blend rate (pure 2D geometry — replaces hardcoded EvalOffsetM jump & TightHairpinInsideExit*).
+        const double MaxDeltaOff = TransitionRatePerM * DistAheadM;
+        const double KinOffsetM = Input.CurrentOffsetM
+            + FMath::Clamp(Input.TargetOffsetM - Input.CurrentOffsetM, -MaxDeltaOff, MaxDeltaOff);
         const double RawLineOff = Input.bUseTrackCenterlineLat
-            ? (Input.TargetTrackLateralM - PlanLat) : EvalOffsetM;
+            ? (Input.TargetTrackLateralM - PlanLat) : KinOffsetM;
         const double LegalOff = ClampRacecraftOffsetToLegalAsphalt(
-            PlanLat, RawLineOff, HalfW, Input.VehicleHalfWidthM, 0.85);
+            PlanLat, RawLineOff, HalfW, Input.VehicleHalfWidthM, CorridorEdgeMarginM);
         AppliedOff[I] = LegalOff;
         DispPts[I] = BasePtM + Nrm * LegalOff;
-        OptSpeed[I] = FMath::Lerp(Plan.Samples[Edge].TargetSpeedMps, Plan.Samples[NextEdge].TargetSpeedMps, Alpha);
-        OptSignedK[I] = FMath::Lerp(Plan.Samples[Edge].SignedCurvatureInvM, Plan.Samples[NextEdge].SignedCurvatureInvM, Alpha);
+        OptSpeed[I] = SampleSpeedMps;
+        OptSignedK[I] = SampleK;
         const double Grade = FMath::Lerp(Plan.Samples[Edge].Grade, Plan.Samples[NextEdge].Grade, Alpha);
         GradeRad[I] = FMath::Clamp(FMath::Atan(Grade), -0.52, 0.52);
         SampleVertK[I] = FMath::Lerp(Plan.Samples[Edge].VerticalCurvInvM, Plan.Samples[NextEdge].VerticalCurvInvM, Alpha);
@@ -353,9 +331,25 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         }
         else if (bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves))
         {
-            // A parallel centerline lane uses its true 2D displaced-path curvature SignedKDisp
-            // without stacking an artificial 1.06x extra curvature penalty that neutralized outside sweeps.
+            // Pure 2D geometric effective curvature for constrained outside/parallel lanes:
+            // When unable to cut the inside apex (bOutsideOfBend) or carrying outward lateral drift velocity,
+            // the turning radius shrinks geometrically by the constrained corridor reduction + drift distance
+            // (replaces all 13 empirical TightHairpinOuter* constants with pure circle geometry!).
             EffAbsK = FMath::Abs(SignedKDisp);
+            if (bOutsideOfBend && (Input.bSideBySide || AbsOptK >= 0.012))
+            {
+                const double RDisp = 1.0 / FMath::Max(AbsOptK, FMath::Max(1.e-4, EffAbsK));
+                const double OutwardVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
+                const double NearVelDecay = FMath::Exp(-double(I) * DisplacedArcStepM / 36.0);
+                // Constrained outer half-track cannot use out-in-out apex cut when 2-wide or explicit outside offset.
+                const double DriftRadiusLossM = OutwardVelMps * TrajectorySolverDetail::TrajectorySolverCal::OffLineDriftHorizonS * NearVelDecay;
+                const double ConstrainedRadiusLossM = (Input.bSideBySide || (!Input.bUseTrackCenterlineLat && AbsOptK >= 0.012))
+                    ? (FMath::Min(FMath::Abs(AppliedOff[I]), 2.5) * 1.15 + DriftRadiusLossM)
+                    : DriftRadiusLossM;
+                const double REffOut = FMath::Max(TrajectorySolverDetail::TrajectorySolverCal::MinCenterlineHairpinRadiusM,
+                    RDisp - ConstrainedRadiusLossM);
+                EffAbsK = FMath::Max(EffAbsK, 1.0 / REffOut);
+            }
         }
         else if (bRoadCurves)
         {
@@ -414,86 +408,22 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
 
-        // Wave 4C + AI 4.2 Wave 1 + Wave 2 Carryover: Tight-hairpin outside-line centrifugal margin,
-        // inside-to-outside tight-hairpin exit speed cap, linked S-bend 2-wide conservation, and >145 C flash margin.
-        if (bRoadCurves)
+        // Wave 4C: Linked S-bend 2-wide warm-tire conservation only (all 23 TightHairpin* & RearFlashConservation*
+        // patches deleted — thermal conservation lives in unified v_thermal_envelope, hairpin radii come from geometry!).
+        if (bRoadCurves && Input.bSideBySide && Input.Thermal.bValid)
         {
             using namespace TrajectorySolverDetail::TrajectorySolverCal;
-            const double OutwardLatVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
-            const double ExcessOutVelMps = FMath::Max(0.0, OutwardLatVelMps - TightHairpinOuterVelThreshMps);
-            const double SampleDistM = double(I) * DisplacedArcStepM;
-            const double VelNearW = 1.0 - SmoothStepRange(
-                TightHairpinOuterVelFadeStartM, TightHairpinOuterVelFadeEndM, SampleDistM);
-
-            double HairpinOuterTrim = 0.0;
-            if (bOutsideOfBend)
-            {
-                const double HairpinCurvW = SmoothStepRange(
-                    TightHairpinOuterCurvOnsetInvM, TightHairpinOuterCurvFullInvM, AbsOptK);
-                const double VelCurvW = SmoothStepRange(
-                    TightHairpinOuterVelCurvOnsetInvM, TightHairpinOuterCurvOnsetInvM, AbsOptK);
-                if (HairpinCurvW > 1.e-4 || VelCurvW > 1.e-4)
-                {
-                    const double OffLineW = Input.bSideBySide
-                        ? 1.0
-                        : SmoothStepRange(TightHairpinOuterMinOffsetM, TightHairpinOuterFullOffsetM, FMath::Abs(AppliedOff[I]));
-                    const double VelTrim = FMath::Min(
-                        TightHairpinOuterVelMaxTrim,
-                        (ExcessOutVelMps * TightHairpinOuterVelDampS) / TightHairpinOuterVelRefCorridorM)
-                        * VelNearW * VelCurvW;
-                    HairpinOuterTrim = FMath::Min(
-                        TightHairpinOuterMaxTotalTrim,
-                        HairpinCurvW * TightHairpinOuterOffLineTrim * OffLineW + VelTrim);
-                }
-            }
-
-            double HairpinInsideExitTrim = 0.0;
-            const bool bReturningToC0MidCorner = !Input.bUseTrackCenterlineLat
-                && (FMath::Abs(Input.TargetOffsetM) < 0.25)
-                && (FMath::Abs(Input.CurrentOffsetM) >= TightHairpinInsideMinOffsetM);
-            if (bInsideOfBend || bReturningToC0MidCorner)
-            {
-                const double InsideCurvW = SmoothStepRange(
-                    TightHairpinInsideExitCurvOnsetInvM, TightHairpinInsideExitCurvFullInvM, AbsOptK);
-                const double InsideVelCurvW = SmoothStepRange(
-                    TightHairpinInsideVelCurvOnsetInvM, TightHairpinInsideExitCurvOnsetInvM, AbsOptK);
-                if (InsideCurvW > 1.e-4 || InsideVelCurvW > 1.e-4)
-                {
-                    const double EffectiveInsideOffM = FMath::Max(FMath::Abs(AppliedOff[I]), FMath::Abs(Input.CurrentOffsetM));
-                    const double InsideOffW = SmoothStepRange(
-                        TightHairpinInsideMinOffsetM, TightHairpinInsideFullOffsetM, EffectiveInsideOffM);
-                    const double ReturnBonus = bReturningToC0MidCorner ? TightHairpinInsideReturnBonusTrim : 0.0;
-                    const double InsideVelTrim = FMath::Min(
-                        TightHairpinOuterVelMaxTrim,
-                        (ExcessOutVelMps * TightHairpinOuterVelDampS) / TightHairpinOuterVelRefCorridorM)
-                        * VelNearW * InsideVelCurvW;
-                    HairpinInsideExitTrim = FMath::Min(
-                        TightHairpinInsideMaxTotalTrim,
-                        InsideCurvW * (TightHairpinInsideExitTrim + ReturnBonus) * InsideOffW + InsideVelTrim * InsideOffW);
-                }
-            }
-
             const double WarmTireW = Input.Thermal.bValid
-                ? SmoothStepRange(SideBySideLinkedWarmFlashOnC, SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC)
-                : 0.0;
+                ? SmoothStepRange(SideBySideLinkedWarmFlashOnC, SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC) : 0.0;
             const double SbsLinkedW = Input.bSideBySide
-                ? (SmoothStepRange(SideBySideLinkedCurvOnsetInvM, SideBySideLinkedCurvFullInvM, AbsOptK) * WarmTireW)
-                : 0.0;
-            const double RearFlashExcessC = Input.Thermal.bValid
-                ? FMath::Max(0.0, Input.Thermal.RearMaxFlashC - RearFlashConservationOnsetC)
-                : 0.0;
-            const double FlashTrim = FMath::Min(
-                RearFlashConservationMaxTrim, RearFlashExcessC * RearFlashConservationSlopePerC);
-            const double ConserveTrim = FMath::Max(HairpinOuterTrim, HairpinInsideExitTrim)
-                + SideBySideLinkedLatUseTrim * SbsLinkedW + FlashTrim;
+                ? (SmoothStepRange(SideBySideLinkedCurvOnsetInvM, SideBySideLinkedCurvFullInvM, AbsOptK) * WarmTireW) : 0.0;
+            const double ConserveTrim = SideBySideLinkedLatUseTrim * SbsLinkedW;
             if (ConserveTrim > 1.e-4)
             {
-                const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, TightHairpinOuterMinScaleSq, 1.0));
+                const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, 0.85, 1.0));
                 const double ConserveV = OptSpeed[I] * ConserveScale * ThermalSpeedScale;
                 if (LocalLimit < 119.0)
-                {
                     LocalLimit = FMath::Min(LocalLimit * ConserveScale, ConserveV);
-                }
                 else
                 {
                     bHasTighterArcAhead = true;

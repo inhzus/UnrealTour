@@ -2713,6 +2713,27 @@ void ApplyLiveAssistAndBrakeConfig(const FTourSettings& Settings, TourUltra::FVe
 }
 }
 
+FTourSettings MakeAiParticipantSettings(const FTourSettings& SessionSettings)
+{
+    FTourSettings Ai = SessionSettings;
+    // Strictly isolate AI vehicles from player personal driving preferences while keeping
+    // shared track/session rules (GripScale, BrakeMode, AiDifficulty, AiSpeedCapKph, PhysicsMode).
+    Ai.bManualShiftMode = false;
+    Ai.bAbs = true;
+    Ai.AbsMode = TEXT("default");
+    Ai.bEbd = true;
+    Ai.TcLevel = 0.25;
+    Ai.Tc2Level = TourAssists::Constants::Gt3DefaultTc2Level;
+    Ai.bTc2Overridden = false;
+    Ai.EscLevel = 0.35;
+    Ai.bEscOverridden = false;
+    Ai.VectorLevel = 0.30;
+    Ai.bLaunchControl = true;
+    Ai.bBrakeAssist = false;
+    Ai.CountersteerAssist = ECountersteerAssist::Off;
+    return Ai;
+}
+
 void InitializePhysics(const FTourSettings& Settings, TourUltra::FVehicleState& State)
 {
     if (Settings.PhysicsMode == EPhysicsMode::Compat)

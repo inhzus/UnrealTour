@@ -17,6 +17,7 @@
 #include "Vehicle/Physics/TourWheelSlipTelemetry.h"
 #include "Input/TourWheelDevice.h"
 #include "TourRacingDriver.h"
+#include "AI/TourAIRecoveryController.h"
 #include "TourRaceRules.h"
 #include "TourRaceSession.h"
 #include "TourFinishSequence.h"
@@ -198,6 +199,10 @@ public:
     bool IsTrackRecoveryPromptVisible() const { return bTrackRecoveryEligible; }
     void ResetTrackRecoveryPrompt();
     bool RecoverPlayerToTrack();
+    bool RecoverAiCarToTrack();
+    TourAI::FAIRecoveryOutput StepAiTrackRecovery(float Dt, const FVector& Position,
+        const FVector& Forward, const FVector& Velocity, const TourDrive::FProjection& Road,
+        double GravelFrac);
     void ExitAutoDrive(const TCHAR* Source);
 
     // --- Settings & Physics Sync (Mode/TourModeSettings.cpp) ---
@@ -632,6 +637,7 @@ private:
     TArray<TourRace::FCarStanding> Standings;
     TourRace::FLeaderTimingBuffer LeaderTimingHistory;
     TourRace::FRacecraftMemory RacecraftMemory;
+    TourAI::FAIRecoveryState AiRecoveryState;
     TourRace::ERacecraftState CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     TourRace::FCarTelemetryStats RaceStats;
     double SmoothedRaceAccelMps2 = 0.;

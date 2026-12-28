@@ -974,6 +974,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     }
     const bool bStartHold = IsStartHoldActive();
     const auto& Layout = Body->Layout();
+    int32 PrimaryAiRecoveryShift = 0;
+    TourAI::FAIRecoveryOutput PrimaryAiRecOut;
     // Aim from the rear axle at a point ahead on the road. Both drivers
     // feed normalized controls through the same filter and tires as a gamepad.
     if (Racer && bStartHold)
@@ -985,6 +987,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             StartState.Phase, StartState.ElapsedS, StartState.LitRedLights,
             DriverIdentity.CarIndex, DriverIdentity.Personality);
         TargetSpeed = 0.;
+        AiRecoveryState.Reset();
     }
     else if (Racer)
     {
@@ -1000,10 +1003,27 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             for (int32 I = 0; I < 4; ++I)
                 CarGravelFrac = FMath::Max(CarGravelFrac, ContactSim->PatchInfo[I].GravelFraction);
         }
+        if (bAutoDrive && !bStraight && IsRaceCountingMode())
+        {
+            PrimaryAiRecOut = StepAiTrackRecovery(Dt, Position, Forward, Velocity, Road, CarGravelFrac);
+            if (PrimaryAiRecOut.bRequestSafeTeleport)
+            {
+                RecoverAiCarToTrack();
+                return;
+            }
+        }
         Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
             Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
+        if (PrimaryAiRecOut.bOverrideControls)
+        {
+            Input = PrimaryAiRecOut.SteerNorm;
+            Pedal = PrimaryAiRecOut.Throttle;
+            Brake = PrimaryAiRecOut.Brake;
+            PrimaryAiRecoveryShift = PrimaryAiRecOut.ShiftRequest;
+            TargetSpeed = PrimaryAiRecOut.RejoinSpeedCapMps * 3.6;
+        }
     }
     else if (bLapTest || bAutoDrive)
     {
@@ -1238,22 +1258,22 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Leftmost = FMath::Min(Leftmost, SteeringInput);
         Rightmost = FMath::Max(Rightmost, SteeringInput);
         // Use signed lap progress so rocking back and forth cannot mask a stall.
-        if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+        if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200. || ((FVector2D(Velocity) | Road.Tangent) > 2.5))
         {
-            LastProgress = Lap.Progress;
+            if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+                LastProgress = Lap.Progress;
             StalledSeconds = 0;
         }
         else StalledSeconds += Dt;
-        // Decouple AI recovery from track-limit warnings in Race/Spectate mode so minor
-        // excursions never force AI recovery; single-car Qualifying CI gates keep !Lap.bValid.
-        const bool bNeedsAiRecovery = (IsRaceCountingMode() ? (Road.Distance > 1500.0) : !Lap.bValid)
+        const bool bNeedsAiRecovery = PrimaryAiRecOut.bRecovering
+            || (IsRaceCountingMode() ? (Road.Distance > 1500.0) : !Lap.bValid)
             || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.;
         if (bNeedsAiRecovery)
         {
             if (!bRecovering)
             {
-                UE_LOG(LogTemp, Warning, TEXT("TOUR AI recovery station=%.1f m error=%.2f m stalled=%.2f s"),
-                    Road.Along * .01, Road.Distance * .01, StalledSeconds);
+                UE_LOG(LogTemp, Warning, TEXT("TOUR AI recovery phase=%d station=%.1f m error=%.2f m stalled=%.2f s"),
+                    int32(PrimaryAiRecOut.Phase), Road.Along * .01, Road.Distance * .01, StalledSeconds);
                 Instruments.ResetHudVisualHistory();
             }
             bRecovering = true;
@@ -1282,7 +1302,7 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     // Circuit Ultra always runs on the Chaos substep solver so centerline and
     // edge/kerb contact use the same suspension and tire integration.
     const float Wetness = float((TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode) ? 1. : 0.);
-    int32 ManualShift = 0;
+    int32 ManualShift = PrimaryAiRecoveryShift;
     if (bGT3 && Live && !bMenuBlocking && !bAutoDrive)
     {
         if (Press(EKeys::LeftShift) || Press(EKeys::Gamepad_RightShoulder)) ManualShift = 1;

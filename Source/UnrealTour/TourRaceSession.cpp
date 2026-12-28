@@ -4,6 +4,7 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "AI/TourAISpatialField.h"
+#include "AI/TourAILateralSafety.h"
 #include "AI/TourAITacticalPlanner.h"
 #include "AI/TourAIManeuverEngine.h"
 #include "Vehicle/TourVehicleRegistry.h"
@@ -1077,6 +1078,7 @@ FRacecraftDecision EvaluateRacecraft(
     EgoKin.FrontOverhangM = Ego.FrontOverhangM;
     EgoKin.RearOverhangM = Ego.RearOverhangM;
     EgoKin.bIsHuman = Ego.bIsHuman;
+    EgoKin.bRecovering = Ego.bRecovering;
 
     for (const FCarTrackState& Car : AllCars)
     {
@@ -1106,6 +1108,7 @@ FRacecraftDecision EvaluateRacecraft(
         K.FrontOverhangM = Car.FrontOverhangM;
         K.RearOverhangM = Car.RearOverhangM;
         K.bIsHuman = Car.bIsHuman;
+        K.bRecovering = Car.bRecovering;
     }
 
     // 1. Build 360-degree Spatial Field, 3.5 s kinodynamic trajectories, 65-70 m GT3 wake & corridor slices.
@@ -1130,23 +1133,9 @@ FRacecraftDecision EvaluateRacecraft(
         }
     }
 
-    // Edge-relative legal asphalt width for racecraft (smoothly C^1-blended 0.35 m straight -> 0.55 m corner -> 0.72 m tight hairpin,
-    // plus 0.90 m high-speed aero-sweeper margin >55 m/s at Raidillon/Blanchimont/Maggotts; zero hardcoded centerline caps).
-    const double CornerBlend = TourAI::SmoothStepRange(0.0035, 0.0095, AbsUpcomingKGlobal);
-    const double HairpinBlend = TourAI::SmoothStepRange(
-        TourDrive::LateralControlCalibration::HairpinCurvatureThresholdInvM,
-        TourDrive::LateralControlCalibration::HairpinCurvatureThresholdInvM + 0.010, AbsUpcomingKGlobal);
-    const double SweeperBlend = TourAI::SmoothStepRange(52.0, 62.0, Ego.SpeedMps)
-        * TourAI::SmoothStepRange(0.0025, 0.0055, AbsUpcomingKGlobal);
-    const double BaseRacecraftEdgeMarginM = FMath::Lerp(
-        TourDrive::LateralControlCalibration::StraightRacecraftEdgeMarginM,
-        TourDrive::LateralControlCalibration::CornerRacecraftEdgeMarginM, CornerBlend);
-    const double HairpinMarginM = FMath::Lerp(
-        BaseRacecraftEdgeMarginM, TourDrive::LateralControlCalibration::HairpinRacecraftEdgeMarginM, HairpinBlend);
-    const double ActiveRacecraftEdgeMarginM = FMath::Max(HairpinMarginM,
-        FMath::Lerp(BaseRacecraftEdgeMarginM, TourDrive::LateralControlCalibration::HighSpeedSweeperRelativeEdgeMarginM, SweeperBlend));
-    const double SafeHalfW = TourAI::FTourAISpatialField::ComputeLegalSafeHalfWidthM(
-        TrackHalfWidthM, Ego.HalfWidthM, ActiveRacecraftEdgeMarginM);
+    // AI 4.3 Wave 1: Unified single-source-of-truth legal asphalt corridor (replaces 5 legacy duplicates).
+    const double SafeHalfW = TourAI::FTourAILateralSafety::ComputeCornerSafeCorridorM(
+        TrackHalfWidthM, Ego.HalfWidthM, Ego.SpeedMps, AbsUpcomingKGlobal, false);
 
     const TourAI::FDriverDNA ResolvedDNA = DriverDNA
         ? *DriverDNA
@@ -1348,6 +1337,9 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.MistakeApexWideOffsetM = (MistakeOut.bMistakeActive && !ManPlan.bSideBySide)
         ? MistakeOut.ApexWideOffsetM : 0.0;
     Out.DriverInput.MistakeExitThrottleScale = MistakeOut.bMistakeActive ? MistakeOut.ExitThrottleScale : 1.0;
+    Out.DriverInput.YellowFlagStopGapM = ManPlan.YellowFlagStopGapM;
+    Out.DriverInput.YellowFlagObstacleSpeedMps = ManPlan.YellowFlagObstacleSpeedMps;
+    Out.DriverInput.bYellowFlagBlocked = ManPlan.bYellowFlagBlocked;
 
     return Out;
 }

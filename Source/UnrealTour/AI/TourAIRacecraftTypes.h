@@ -20,6 +20,8 @@ namespace TourAI
     inline constexpr int32 MaxDisplacedArcSamples = 31;   // 0..180 m at 6.0 m spacing
     inline constexpr double DisplacedArcStepM = 6.0;
     inline constexpr int32 TacticalHorizonCorners = 3;    // 2-3 consecutive corners (350-650 m horizon)
+    inline constexpr int32 MaxYellowFlagObstacles = 4;    // Up to 4 closest stationary/slow obstacles in 240 m scan window
+    inline constexpr double YellowFlagScanWindowM = 240.0;// m: P0-05 long-range stationary/slow obstacle scan window
 
     // Realistic FIA GT3 aerodynamic wake envelope (Item 327 / AI 4.1 Wave 2 calibration).
     // Strictly 0.0 draft beyond 95.0 m; C^1 cosine taper across [78.0, 95.0] m;
@@ -227,6 +229,56 @@ namespace TourAI
         double WakeHalfWidthM = 0.0;
     };
 
+    // AI 4.3 Wave 1 (L0): Unified Read-Only Real-Vehicle Physics Capability View (zero per-car branches).
+    // Populated once per planning/tick in FRacingDriver and shared cleanly across SpatialField,
+    // LateralSafety, LongitudinalArbitrator, TrajectorySolver, and RecoveryController.
+    struct FAIVehicleCapabilityView
+    {
+        // Real effective braking deceleration: (F_brake_cap / m) * BrakeUse * MaxBrakePedal * mu * aero (m/s^2).
+        double EffectiveBrakeDecelMps2 = 15.0;
+        double PeakBrakeDecelMps2 = 16.0;
+        double PeakLatAccelMps2 = 16.0;
+        // Unified power-to-weight (W/kg) eliminating !Car.bGT3 stability branches.
+        double PowerToWeightWPerKg = 320.0;
+        double MassKg = 1300.0;
+        // Real vehicle aerodynamic wake parameters from TourAero::FAeroMap (eliminating GT3Race() hardcoding).
+        double DraftStrength = 0.40;
+        double DraftMaxRangeM = Gt3DraftMaxRangeM;
+        double DraftTaperStartM = Gt3DraftTaperStartM;
+        double DraftDecayM = Gt3DraftDecayM;
+        double DraftFrontDownforceLoss = Gt3DraftFrontDownforceLoss;
+        double DraftRearDownforceLoss = Gt3DraftRearDownforceLoss;
+        double DraftNetDownforceLoss = Gt3DraftNetDownforceLoss;
+        double FrontAeroBalance = 0.40;
+        // Exact 4-wheel & hull geometry for yaw-projected lateral safety CBF (m).
+        double HalfTrackM = 0.85;
+        double TireTreadHalfM = 0.16;
+        double HalfWidthM = 1.00;
+        double FrontAxleM = 1.54;
+        double RearAxleM = 1.11;
+        double FrontOverhangM = 2.30;
+        double RearOverhangM = 2.10;
+        double WheelbaseM = 2.65;
+        // Wheelbase-adaptive preview lookahead from TourAIPhysicsCalibrator (s, m).
+        double LookaheadTimeS = 0.38;
+        double MinLookaheadM = 7.5;
+        double MaxLookaheadM = 30.0;
+        bool bValid = false;
+    };
+
+    // P0-05: Detected stationary/slow/recovering obstacle ahead inside 240 m yellow-flag scan channel.
+    struct FYellowFlagObstacle
+    {
+        int32 CarIndex = INDEX_NONE;
+        double DsM = 0.0;              // Longitudinal center distance ahead (0 < DsM <= 240 m)
+        double BumperGapM = 999.0;     // Bumper-to-bumper distance ahead (m)
+        double LateralM = 0.0;         // Track-centerline lateral position (m)
+        double HalfWidthM = 1.0;
+        double SpeedMps = 0.0;
+        double RefSpeedMps = 50.0;
+        bool bRecovering = false;
+    };
+
     // Non-owning read-only view of a circuit's solved racing line, speed profile, road half-widths,
     // and precomputed track-agnostic tactical topology graph. Zero copies and zero heap allocations.
     struct FTrackPreviewView
@@ -248,6 +300,9 @@ namespace TourAI
         // (derived from Car.BrakeCapacityN(V)/Car.Mass * 0.94 & LateralAccelG; <= 0 falls back).
         double PeakBrakeDecelMps2 = 0.0;
         double PeakLatAccelMps2 = 0.0;
+
+        // Unified real-vehicle capability bundle (aero map, effective decel, 4-wheel geometry, lookahead).
+        FAIVehicleCapabilityView VehicleCapability;
 
         bool HasSamples() const { return Samples != nullptr && NumSamples >= 3 && TrackLengthM > 1.0; }
         bool HasTopology() const { return Topology != nullptr; }
@@ -284,6 +339,7 @@ namespace TourAI
         double RearOverhangM = 0.0;
         bool bHasFilteredAccel = false;
         bool bIsHuman = false;
+        bool bRecovering = false;
 
         double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
         double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }
@@ -374,6 +430,11 @@ namespace TourAI
         double EgoSafeRightBoundM = 4.5;
         bool bHas3WideThreat = false;
 
+        // P0-05: 240 m Yellow-Flag Stationary/Slow Obstacle Scan Channel (zero heap).
+        int32 NumYellowFlagObstacles = 0;
+        TStaticArray<FYellowFlagObstacle, MaxYellowFlagObstacles> YellowFlagObstacles;
+        bool bYellowFlagAhead = false;
+
         void Reset()
         {
             NumNeighbors = 0;
@@ -391,6 +452,8 @@ namespace TourAI
             EgoSafeLeftBoundM = -4.5;
             EgoSafeRightBoundM = 4.5;
             bHas3WideThreat = false;
+            NumYellowFlagObstacles = 0;
+            bYellowFlagAhead = false;
             for (int32 K = 0; K < NumCorridorSlices; ++K)
             {
                 CorridorSlices[K] = {};
@@ -604,5 +667,10 @@ namespace TourAI
         uint8 LatticeWinnerId = 0;
         uint16 LatticeValidMask = 0;
         double NominalLineLatM = 0.0;
+        // AI 4.3 Wave 1 (P0-05): 240 m yellow-flag stationary/slow obstacle bypass & kinematic stop state.
+        double YellowFlagStopGapM = 999.0;
+        double YellowFlagObstacleSpeedMps = 0.0;
+        bool bYellowFlagBlocked = false;
+        bool bYellowFlagBypassing = false;
     };
 }

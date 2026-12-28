@@ -103,6 +103,7 @@ namespace TourVehicleRegistry
         Su7.PeakTorqueNm = TourUltra::FrontMotor.StallNm + 2. * TourUltra::RearMotor.StallNm;
         Su7.BaseCdA = TourUltra::FSpec::CdA;
         Su7.BaseClA = TourUltra::FSpec::DownArea;
+        Su7.FrontAeroBalance = TourUltra::Su7FrontAeroBalance;
         Su7.FrontNoseAheadCm = 260.0; // Matches SM_Sable_Shell front splitter Max.X (+257..260 cm)
         Su7.LengthM = 5.112; Su7.WidthM = 1.970; Su7.HeightM = 1.467;
         Su7.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::Su7HullFrontNoseXCm;

@@ -63,8 +63,12 @@ void ATourDriver::LoadResolvedSettings()
 
 void ATourDriver::ApplyPhysicsSettings(bool bLog)
 {
-    bPhysicsCompat = (Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat) && !bGT3;
-    TourSettings::FTourSettings EffectiveSettings = Settings;
+    const bool bUseAiSettings = bParticipantCar || IsSpectatorSession();
+    const TourSettings::FTourSettings BaseSettings = bUseAiSettings
+        ? TourSettings::MakeAiParticipantSettings(Settings)
+        : Settings;
+    bPhysicsCompat = (BaseSettings.PhysicsMode == TourSettings::EPhysicsMode::Compat) && !bGT3;
+    TourSettings::FTourSettings EffectiveSettings = BaseSettings;
     if (bGT3)
     {
         EffectiveSettings.PhysicsMode = TourSettings::EPhysicsMode::Overhaul;
@@ -77,9 +81,12 @@ void ATourDriver::ApplyPhysicsSettings(bool bLog)
     if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) TireState.bContactFootprint = false;
     TireState.bRoadRoughnessActive = !bStraight && !bStraightTest &&
         TourRoadRoughness::ShouldEnableRoadRoughness(false, bPhysicsCompat);
-    TourSettings::ApplyCliAssistOverrides(SettingsCli, Settings, TireState);
-    bBrakeAssistAid = Settings.bBrakeAssist;
-    GripScale = Settings.GripScale;
+    if (!bUseAiSettings)
+    {
+        TourSettings::ApplyCliAssistOverrides(SettingsCli, EffectiveSettings, TireState);
+    }
+    bBrakeAssistAid = EffectiveSettings.bBrakeAssist;
+    GripScale = EffectiveSettings.GripScale;
     const bool bAbsEnabledInit = !bPhysicsCompat && TireState.BrakeControllerConfig.Abs.bEnabled &&
         TireState.BrakeControllerConfig.Abs.Mode != TourBrakeController::EAbsMode::Off;
     Powertrain.AbsMode = bAbsEnabledInit ? 1 : 0;
@@ -150,7 +157,10 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             // live Gear, EngineRpm, TurboBoostNorm, WheelOmega, UnsprungZ/Vz, Thermal3Zone,
             // BrakeControllerState.Thermal, and BrakeSurfaceState.
             Driver.bPhysicsCompat = (Driver.Settings.PhysicsMode == TourSettings::EPhysicsMode::Compat) && !Driver.bGT3;
-            TourSettings::FTourSettings EffectiveSettings = Driver.Settings;
+            const bool bUseAiLive = Driver.bParticipantCar || Driver.IsSpectatorSession();
+            TourSettings::FTourSettings EffectiveSettings = bUseAiLive
+                ? TourSettings::MakeAiParticipantSettings(Driver.Settings)
+                : Driver.Settings;
             if (Driver.bGT3)
             {
                 EffectiveSettings.PhysicsMode = TourSettings::EPhysicsMode::Overhaul;
@@ -159,9 +169,12 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             if (FParse::Param(FCommandLine::Get(), TEXT("TourContactLegacy"))) Driver.TireState.bContactFootprint = false;
             Driver.TireState.bRoadRoughnessActive = !Driver.bStraight && !Driver.bStraightTest &&
                 TourRoadRoughness::ShouldEnableRoadRoughness(false, Driver.bPhysicsCompat);
-            TourSettings::ApplyCliAssistOverrides(Driver.SettingsCli, Driver.Settings, Driver.TireState);
-            Driver.bBrakeAssistAid = Driver.Settings.bBrakeAssist;
-            Driver.GripScale = Driver.Settings.GripScale;
+            if (!bUseAiLive)
+            {
+                TourSettings::ApplyCliAssistOverrides(Driver.SettingsCli, EffectiveSettings, Driver.TireState);
+            }
+            Driver.bBrakeAssistAid = EffectiveSettings.bBrakeAssist;
+            Driver.GripScale = EffectiveSettings.GripScale;
             const bool bAbsEnabledLive = !Driver.bPhysicsCompat && Driver.TireState.BrakeControllerConfig.Abs.bEnabled &&
                 Driver.TireState.BrakeControllerConfig.Abs.Mode != TourBrakeController::EAbsMode::Off;
             Driver.Powertrain.AbsMode = bAbsEnabledLive ? 1 : 0;
@@ -185,7 +198,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             for (ATourDriver* Car : RaceCars)
             {
                 if (!IsValid(Car) || Car == this) continue;
-                Car->Settings = Settings;
+                Car->Settings = TourSettings::MakeAiParticipantSettings(Settings);
                 ApplyLivePhysics(*Car);
                 if (Car->Racer && AutoLapGoal == 0)
                 {
@@ -223,7 +236,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
         {
             if (IsValid(Car) && Car != this && Car->Racer)
             {
-                Car->Settings = Settings;
+                Car->Settings = TourSettings::MakeAiParticipantSettings(Settings);
                 Car->SpeedCap = SpeedCap;
                 Car->Racer->Plan(Route, Car->Racer->Car, SpeedCap, Diff, Car->DriverIdentity.Personality, &Car->DriverIdentity.DriverDNA);
             }

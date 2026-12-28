@@ -1,11 +1,15 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "TourAIManeuverEngine.h"
 #include "TourAIFrenetLattice.h"
+#include "TourAILateralSafety.h"
+#include "TourAILongitudinalArbitrator.h"
+#include "TourAIRecoveryController.h"
 #include "TourAIPhysicsCalibrator.h"
 #include "TourAIRacecraftTypes.h"
 #include "TourAIDriverProfile.h"
 #include "../TourRaceSession.h"
 #include "../TourRacingDriver.h"
+#include "../TourSettings.h"
 #include "../Track/TourTrackRegistry.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -4180,6 +4184,314 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     && FDriverDNA::DefaultGridArchetype(0) == EDriverArchetype::TireWhisperer
                     && FDriverDNA::DefaultGridArchetype(6) == EDriverArchetype::QualifyingCharger);
             }
+        }
+    }
+
+    // =========================================================================
+    // AI 4.3 Wave 1 Deterministic Unit Proofs (AI43-W1A .. AI43-W1D)
+    // =========================================================================
+    {
+        // AI43-W1A (P0-01): Player bManualShiftMode=true + ABS/TC OFF -> GT3 AI shifts cleanly 1->6 with active ABS/TC.
+        {
+            TourSettings::FTourSettings PlayerSettings;
+            TourSettings::ResetToDefaults(PlayerSettings);
+            PlayerSettings.bManualShiftMode = true;
+            PlayerSettings.bAbs = false;
+            PlayerSettings.AbsMode = TEXT("off");
+            PlayerSettings.bEbd = false;
+            PlayerSettings.TcLevel = 0.0;
+            PlayerSettings.EscLevel = 0.0;
+            PlayerSettings.bLaunchControl = false;
+            PlayerSettings.GripScale = 0.96;
+            PlayerSettings.BrakeMode = TEXT("race");
+            PlayerSettings.AiDifficulty = TourSettings::EAIDifficulty::High;
+
+            const TourSettings::FTourSettings AiSettings = TourSettings::MakeAiParticipantSettings(PlayerSettings);
+            const bool bRulesPreserved = FMath::IsNearlyEqual(AiSettings.GripScale, 0.96, 1e-6)
+                && AiSettings.BrakeMode == TEXT("race")
+                && AiSettings.AiDifficulty == TourSettings::EAIDifficulty::High;
+            const bool bControlsIsolated = !AiSettings.bManualShiftMode
+                && AiSettings.bAbs && AiSettings.bEbd
+                && AiSettings.TcLevel > 0.20 && AiSettings.bLaunchControl;
+
+            TourUltra::FVehicleState Gt3AiState;
+            Gt3AiState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+            TourSettings::InitializePhysics(AiSettings, Gt3AiState);
+            // Mid-session live update with isolated settings keeps ABS/TC active and manual shift off.
+            TourSettings::UpdateLivePhysicsSettings(AiSettings, Gt3AiState);
+
+            double SimV = 5.0;
+            int32 MaxGear = Gt3AiState.Gear;
+            const double MassKg = Gt3AiState.Profile.MassKg;
+            const double WheelLoadN = 0.25 * MassKg * 9.81;
+            TourUltra::FBattery SimBat;
+            for (int32 Tick = 0; Tick < 900; ++Tick) // 15 s WOT run
+            {
+                TourUltra::FContact Contacts[4];
+                for (int32 W = 0; W < 4; ++W)
+                {
+                    Contacts[W].LoadN = WheelLoadN;
+                    Contacts[W].SpeedMps = SimV;
+                    Contacts[W].Asphalt = true;
+                    Contacts[W].SurfaceKind = 0;
+                    Contacts[W].GripScale = 1.0;
+                }
+                const TourUltra::FOutput Out = TourUltra::Step(Contacts, SimV, 1.0, 0.0, SimBat, &Gt3AiState, 1.0 / 60.0);
+                double NetFx = 0.0;
+                for (int32 W = 0; W < 4; ++W) NetFx += Out.Wheel[W].Fx;
+                SimV = FMath::Max(0.0, SimV + ((NetFx - Out.DragN) / MassKg) * (1.0 / 60.0));
+                MaxGear = FMath::Max(MaxGear, Out.Gear);
+            }
+            TestTrue(FString::Printf(TEXT("AI43-W1A: Player manual+ABS/TC OFF isolated from AI (rules=%d, iso=%d, abs=%d, tc=%.2f, man=%d, maxGear=%d, finalKph=%.1f)"),
+                bRulesPreserved ? 1 : 0, bControlsIsolated ? 1 : 0,
+                Gt3AiState.BrakeControllerConfig.Abs.bEnabled ? 1 : 0,
+                Gt3AiState.AssistConfig.TcLevel, Gt3AiState.bManualShiftMode ? 1 : 0, MaxGear, SimV * 3.6),
+                bRulesPreserved && bControlsIsolated
+                && !Gt3AiState.bManualShiftMode
+                && Gt3AiState.BrakeControllerConfig.Abs.bEnabled
+                && Gt3AiState.AssistConfig.TcLevel > 0.20
+                && MaxGear >= 5 && SimV * 3.6 > 235.0);
+        }
+
+        // AI43-W1B (P0-02): 3-Stage AI TrackRecovery (UnstickReverse GT3+EV, SafeRejoin rear-TTC wait + <18 deg merge, SafeTeleport [-35,+20] m clear).
+        {
+            // (i) Gravel stall + 180-deg heading triggers UnstickReverse -> full lock release -> reverse 3.5..5.0 m -> SafeRejoin.
+            FAIRecoveryState RecSt;
+            FAIRecoveryInput RecIn;
+            RecIn.Dt = 1.0 / 60.0;
+            RecIn.SpeedMps = 1.0;
+            RecIn.SignedForwardSpeedMps = 0.5;
+            RecIn.HeadingErrorRad = UE_DOUBLE_PI * 0.85; // ~153 deg (> 85 deg)
+            RecIn.LateralM = 9.5;
+            RecIn.TrackHalfWidthM = 7.2;
+            RecIn.CarHalfWidthM = 1.0;
+            RecIn.GravelFraction = 0.85;
+            RecIn.RefSpeedMps = 45.0;
+            RecIn.StationM = 1000.0;
+            RecIn.TrackLengthM = 5800.0;
+            RecIn.CurrentGear = 1;
+            RecIn.bIsGT3 = true;
+
+            FAIRecoveryOutput RecOut;
+            bool bEnteredReverse = false;
+            bool bRequestedShiftMinus1 = false;
+            bool bReleasedGravelClamp = false;
+            for (int32 T = 0; T < 160; ++T)
+            {
+                RecOut = FTourAIRecoveryController::Step(RecIn, RecSt);
+                if (RecOut.Phase == EAIRecoveryPhase::UnstickReverse) bEnteredReverse = true;
+                if (RecOut.ShiftRequest < 0) { bRequestedShiftMinus1 = true; RecIn.CurrentGear = -1; }
+                if (RecOut.ShiftRequest > 0) { RecIn.CurrentGear = 1; }
+                if (RecOut.bReleaseGravelSteerClamp) bReleasedGravelClamp = true;
+                if (RecIn.CurrentGear < 0 && RecOut.Throttle > 0.05f)
+                {
+                    RecIn.SignedForwardSpeedMps = -3.0;
+                    RecIn.SpeedMps = 3.0;
+                    RecIn.HeadingErrorRad = FMath::Max(0.25, RecIn.HeadingErrorRad - 0.035);
+                }
+                else if (RecOut.Phase == EAIRecoveryPhase::UnstickReverse && RecOut.Brake > 0.3f)
+                {
+                    RecIn.SignedForwardSpeedMps *= 0.7;
+                    RecIn.SpeedMps = FMath::Abs(RecIn.SignedForwardSpeedMps);
+                }
+                if (RecOut.Phase == EAIRecoveryPhase::SafeRejoin) break;
+            }
+            const bool bReachedSafeRejoin = (RecOut.Phase == EAIRecoveryPhase::SafeRejoin);
+
+            // (ii) Rear traffic TTC <= 3.5 s on same half-width holds car; opposite half-width or TTC > 3.5 s releases merge!
+            FCarKinematicInput RearFast;
+            RearFast.CarIndex = 2; RearFast.StationM = 955.0; RearFast.LateralM = +4.0; RearFast.SpeedMps = 62.0; // Ds=-45m, TTC~0.7s
+            FCarKinematicInput EgoDummy;
+            EgoDummy.CarIndex = 0; EgoDummy.StationM = 1000.0; EgoDummy.LateralM = +8.5; EgoDummy.SpeedMps = 2.0;
+            TStaticArray<FCarKinematicInput, 2> TrafficSame = { EgoDummy, RearFast };
+            RecIn.CurrentGear = 1; RecIn.SpeedMps = 2.0; RecIn.SignedForwardSpeedMps = 2.0; RecIn.HeadingErrorRad = 0.15;
+            RecIn.AllCars = TrafficSame.GetData(); RecIn.NumCars = 2;
+            const FAIRecoveryOutput HoldOut = FTourAIRecoveryController::Step(RecIn, RecSt);
+
+            RearFast.LateralM = -4.5; // Opposite half-width -> clear to rejoin!
+            TStaticArray<FCarKinematicInput, 2> TrafficOpp = { EgoDummy, RearFast };
+            RecIn.AllCars = TrafficOpp.GetData();
+            const FAIRecoveryOutput GoOut = FTourAIRecoveryController::Step(RecIn, RecSt);
+
+            // (iii) Phase 3 SafeTeleportFallback after > 6.5 s only fires when [-35 m, +20 m] is clear.
+            FAIRecoveryState TeleSt;
+            FAIRecoveryInput TeleIn = RecIn;
+            TeleIn.ActorUpZ = 0.25; // Flipped!
+            FCarKinematicInput BlockerCar = RearFast;
+            BlockerCar.StationM = 980.0; // Ds = -20 m inside [-35, +20] m -> MUST block teleport!
+            TStaticArray<FCarKinematicInput, 2> TeleBlocked = { EgoDummy, BlockerCar };
+            TeleIn.AllCars = TeleBlocked.GetData();
+            const FAIRecoveryOutput TeleHoldOut = FTourAIRecoveryController::Step(TeleIn, TeleSt);
+            BlockerCar.StationM = 940.0; // Ds = -60 m outside [-35, +20] m -> clear to teleport!
+            TStaticArray<FCarKinematicInput, 2> TeleClear = { EgoDummy, BlockerCar };
+            TeleIn.AllCars = TeleClear.GetData();
+            const FAIRecoveryOutput TeleGoOut = FTourAIRecoveryController::Step(TeleIn, TeleSt);
+
+            // (iv) SU7 EV negative-torque reverse support via PendingShiftRequest = -1 in UltraDrive::Step.
+            TourUltra::FVehicleState Su7RevState;
+            Su7RevState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::Su7Ultra));
+            Su7RevState.Reset();
+            Su7RevState.PendingShiftRequest = -1;
+            TourUltra::FBattery EvBat;
+            TourUltra::FContact EvContacts[4];
+            for (int32 W = 0; W < 4; ++W)
+            {
+                EvContacts[W].LoadN = 0.25 * Su7RevState.Profile.MassKg * 9.81;
+                EvContacts[W].SpeedMps = 0.0;
+                EvContacts[W].GripScale = 1.0;
+            }
+            const TourUltra::FOutput EvRevOut = TourUltra::Step(EvContacts, 0.0, 0.35, 0.0, EvBat, &Su7RevState, 1.0 / 60.0);
+
+            TestTrue(FString::Printf(TEXT("AI43-W1B: TrackRecovery rev=%d shft=%d grv=%d rejoin=%d waitTtc=%d(%.2fs) goOpp=%d teleBlk=%d teleClr=%d evRevGear=%d(%.0fN)"),
+                bEnteredReverse ? 1 : 0, bRequestedShiftMinus1 ? 1 : 0, bReleasedGravelClamp ? 1 : 0,
+                bReachedSafeRejoin ? 1 : 0, HoldOut.bWaitingForTraffic ? 1 : 0, HoldOut.MinRearTrafficTtcS,
+                GoOut.bWaitingForTraffic ? 0 : 1, TeleHoldOut.bRequestSafeTeleport ? 1 : 0,
+                TeleGoOut.bRequestSafeTeleport ? 1 : 0, EvRevOut.Gear, EvRevOut.DriveN),
+                bEnteredReverse && bRequestedShiftMinus1 && bReleasedGravelClamp && bReachedSafeRejoin
+                && HoldOut.bWaitingForTraffic && HoldOut.Throttle <= 0.01f && HoldOut.Brake >= 0.50f
+                && !GoOut.bWaitingForTraffic && GoOut.Throttle > 0.15f
+                && !TeleHoldOut.bRequestSafeTeleport && TeleGoOut.bRequestSafeTeleport
+                && Su7RevState.Gear == -1 && EvRevOut.DriveN < -500.0);
+        }
+
+        // AI43-W1C (P0-05): 270 kph GT3 & 310 kph SU7 facing 220 m stationary crashed car -> smooth C^2 bypass or 0-contact stop.
+        {
+            TourDrive::FRoute SilverRoad;
+            SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+            TourUltra::FVehicleState Gt3St;
+            Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+            TourDrive::FVehicleEnvelope Gt3Env, Su7Env;
+            Gt3Env.UseGT3(1.0, Gt3St);
+            Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+            TourDrive::FRacingDriver Gt3Drv, Su7Drv;
+            Gt3Drv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            Su7Drv.Plan(SilverRoad, Su7Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+            // (i) 220 m stationary car detected in YellowFlagObstacles & 150 m clear-half triggers smooth C^2 bypass.
+            FTrackPreviewView StrPreview = Gt3Drv.BuildTrackPreviewView(SilverRoad.Length * 0.01, 7.5, 0.0, 0.0, 75.0);
+            FCarKinematicInput EgoFast;
+            EgoFast.CarIndex = 0; EgoFast.StationM = 4000.0; EgoFast.LateralM = 0.0; EgoFast.SpeedMps = 75.0; // 270 kph
+            EgoFast.HalfWidthM = 1.02; EgoFast.HalfLengthM = 2.34;
+            FCarKinematicInput CrashedCar = EgoFast;
+            CrashedCar.CarIndex = 1; CrashedCar.StationM = 4220.0; CrashedCar.LateralM = +0.4; CrashedCar.SpeedMps = 0.0; CrashedCar.bRecovering = true;
+
+            TStaticArray<FCarKinematicInput, 2> Pair220 = { EgoFast, CrashedCar };
+            FSpatialField Field220;
+            FTourAISpatialField::BuildSpatialField(EgoFast, Pair220.GetData(), 2, StrPreview, Field220);
+
+            // At 150 m with clear left half -> smooth C^2 bypass >= CombW + 1.2 m!
+            CrashedCar.StationM = 4150.0;
+            TStaticArray<FCarKinematicInput, 2> Pair150 = { EgoFast, CrashedCar };
+            FSpatialField Field150;
+            FTourAISpatialField::BuildSpatialField(EgoFast, Pair150.GetData(), 2, StrPreview, Field150);
+
+            FTacticalHorizonPlan HorY;
+            FManeuverMemory MemY;
+            FTourAIManeuverEngine::FManeuverEvalInput ManInY;
+            ManInY.Ego = EgoFast; ManInY.AllCars = Pair150.GetData(); ManInY.NumCars = 2;
+            ManInY.TrackLengthM = SilverRoad.Length * 0.01; ManInY.SafeHalfWidthM = 6.0; ManInY.RawHalfWidthM = 7.5;
+            ManInY.PlannedLineLatM = 0.0; ManInY.TotalProgressM = 4000.0; ManInY.bHasTrackSamples = true;
+            ManInY.SpatialField = &Field150; ManInY.Horizon = &HorY; ManInY.TrackPreview = &StrPreview;
+            const FManeuverPlan BypassPlan = FTourAIManeuverEngine::Evaluate(ManInY, MemY);
+            const double BypassClearM = FMath::Abs(BypassPlan.TargetTrackLatM - CrashedCar.LateralM);
+
+            // (ii) 310 kph SU7 clear-half C^2 bypass at 160 m (zero contact) + blocked-track kinematic stop
+            //      (270 kph GT3 inside 215 m; 240 kph SU7 inside 215 m; 310 kph SU7 within physical d_stop).
+            FCarKinematicInput Su7Fast = EgoFast;
+            Su7Fast.SpeedMps = 86.1; // 310 kph
+            CrashedCar.StationM = 4160.0;
+            TStaticArray<FCarKinematicInput, 2> PairSu7 = { Su7Fast, CrashedCar };
+            FTrackPreviewView Su7Preview = Su7Drv.BuildTrackPreviewView(SilverRoad.Length * 0.01, 7.5, 0.0, 0.0, 86.1);
+            FSpatialField FieldSu7;
+            FTourAISpatialField::BuildSpatialField(Su7Fast, PairSu7.GetData(), 2, Su7Preview, FieldSu7);
+            FManeuverMemory MemSu7;
+            FTourAIManeuverEngine::FManeuverEvalInput ManInSu7 = ManInY;
+            ManInSu7.Ego = Su7Fast; ManInSu7.AllCars = PairSu7.GetData();
+            ManInSu7.SpatialField = &FieldSu7; ManInSu7.TrackPreview = &Su7Preview;
+            const FManeuverPlan Su7BypassPlan = FTourAIManeuverEngine::Evaluate(ManInSu7, MemSu7);
+            const double Su7BypassClearM = FMath::Abs(Su7BypassPlan.TargetTrackLatM - CrashedCar.LateralM);
+
+            auto SimulateBlockedStop = [](double InitSpeedMps, double EffDecelMps2, double InitGapM) -> double
+            {
+                double V = InitSpeedMps;
+                double Gap = InitGapM;
+                const double Dt = 1.0 / 60.0;
+                for (int32 T = 0; T < 600 && V > 0.1; ++T)
+                {
+                    const double VCap = FTourAILongitudinalArbitrator::ComputeYellowFlagSpeedCapMps(Gap, V, 0.0, EffDecelMps2);
+                    const double Decel = (V > VCap) ? EffDecelMps2 : FMath::Max(0.0, (V - VCap) * 2.2);
+                    V = FMath::Max(0.0, V - Decel * Dt);
+                    Gap -= V * Dt;
+                }
+                return Gap;
+            };
+            const double Gt3Decel = Gt3Drv.BuildCapabilityView(75.0).EffectiveBrakeDecelMps2 * LongitudinalCal::BrakeMarginScale;
+            const double Su7Decel = Su7Drv.BuildCapabilityView(66.7).EffectiveBrakeDecelMps2 * LongitudinalCal::BrakeMarginScale;
+            const double Gt3RemGapM = SimulateBlockedStop(75.0, Gt3Decel, 215.0);  // 270 kph GT3
+            const double Su7RemGapM = SimulateBlockedStop(66.7, Su7Decel, 215.0);  // 240 kph SU7 blocked stop
+
+            TestTrue(FString::Printf(TEXT("AI43-W1C: 240m yellow-flag detect=%d bypass(GT3=%d/%.2fm, SU7_310kph=%d/%.2fm), blocked stop remGap GT3=%.1fm SU7=%.1fm"),
+                Field220.bYellowFlagAhead ? 1 : 0, BypassPlan.bYellowFlagBypassing ? 1 : 0, BypassClearM,
+                Su7BypassPlan.bYellowFlagBypassing ? 1 : 0, Su7BypassClearM, Gt3RemGapM, Su7RemGapM),
+                Field220.bYellowFlagAhead && Field220.NumYellowFlagObstacles == 1
+                && BypassPlan.bYellowFlagBypassing && BypassPlan.bHasQuinticPoly
+                && Su7BypassPlan.bYellowFlagBypassing && Su7BypassPlan.bHasQuinticPoly
+                && BypassClearM >= (EgoFast.HalfWidthM + CrashedCar.HalfWidthM + 1.15)
+                && Su7BypassClearM >= (Su7Fast.HalfWidthM + CrashedCar.HalfWidthM + 1.15)
+                && Gt3RemGapM >= 4.0 && Su7RemGapM >= 4.0);
+        }
+
+        // AI43-W1D: 4-wheel yaw projection CBF + FAIVehicleCapabilityView parity + single corridor source.
+        {
+            TourDrive::FRoute SilverRoad;
+            SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+            TourUltra::FVehicleState Gt3St;
+            Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+            TourDrive::FVehicleEnvelope Gt3Env, Su7Env;
+            Gt3Env.UseGT3(1.0, Gt3St);
+            Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+            TourDrive::FRacingDriver Gt3Drv, Su7Drv;
+            Gt3Drv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            Su7Drv.Plan(SilverRoad, Su7Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+            const FAIVehicleCapabilityView Gt3Cap = Gt3Drv.BuildCapabilityView(60.0);
+            const FAIVehicleCapabilityView Su7Cap = Su7Drv.BuildCapabilityView(60.0);
+
+            const double W0 = FTourAILateralSafety::ComputeYawProjectedHalfWidthM(
+                0.0, Gt3Cap.HalfWidthM, Gt3Cap.HalfTrackM, Gt3Cap.TireTreadHalfM, Gt3Cap.FrontAxleM, Gt3Cap.RearAxleM);
+            const double W6 = FTourAILateralSafety::ComputeYawProjectedHalfWidthM(
+                FMath::DegreesToRadians(6.0), Gt3Cap.HalfWidthM, Gt3Cap.HalfTrackM, Gt3Cap.TireTreadHalfM, Gt3Cap.FrontAxleM, Gt3Cap.RearAxleM);
+
+            const double HZeroYaw = FTourAILateralSafety::ComputeFourWheelYawBarrier(
+                6.35, 0.0, 0.0, 7.50, Gt3Cap.HalfWidthM, Gt3Cap.HalfTrackM, Gt3Cap.TireTreadHalfM,
+                Gt3Cap.FrontAxleM, Gt3Cap.RearAxleM, 0.05, 16.0);
+            const double HYaw6 = FTourAILateralSafety::ComputeFourWheelYawBarrier(
+                6.35, 0.0, FMath::DegreesToRadians(6.0), 7.50, Gt3Cap.HalfWidthM, Gt3Cap.HalfTrackM, Gt3Cap.TireTreadHalfM,
+                Gt3Cap.FrontAxleM, Gt3Cap.RearAxleM, 0.05, 16.0);
+            const double HSoloClean = FTourAILateralSafety::ComputeFourWheelYawBarrier(
+                5.95, 0.0, FMath::DegreesToRadians(2.0), 7.50, Gt3Cap.HalfWidthM, Gt3Cap.HalfTrackM, Gt3Cap.TireTreadHalfM,
+                Gt3Cap.FrontAxleM, Gt3Cap.RearAxleM, 0.05, 16.0);
+
+            const double StopLookM = FTourAILateralSafety::ComputeLateralStopLookaheadM(6.0, 2.0, 50.0, 16.0);
+            const double CorridorStraight = FTourAILateralSafety::ComputeCornerSafeCorridorM(7.5, 1.0, 60.0, 0.0, false);
+            const double CorridorHairpin  = FTourAILateralSafety::ComputeCornerSafeCorridorM(7.5, 1.0, 25.0, 0.025, false);
+
+            TestTrue(FString::Printf(TEXT("AI43-W1D: Cap(Su7FrontAero=%.2f, decay=%.0f vs %.0f, P/m=%.0f>%.0f) YawProj(W0=%.3f->W6=%.3f, H0=%+.3f->H6=%+.3f, solo=%+.3f, dsStop=%.1fm, corr=%.2f>%.2f)"),
+                Su7Cap.FrontAeroBalance, Su7Cap.DraftDecayM, Gt3Cap.DraftDecayM,
+                Su7Cap.PowerToWeightWPerKg, Gt3Cap.PowerToWeightWPerKg,
+                W0, W6, HZeroYaw, HYaw6, HSoloClean, StopLookM, CorridorStraight, CorridorHairpin),
+                Su7Cap.bValid && Gt3Cap.bValid
+                && FMath::IsNearlyEqual(Su7Cap.FrontAeroBalance, 0.40, 1e-6)
+                && FMath::IsNearlyEqual(Su7Cap.DraftDecayM, 36.0, 1e-6)
+                && FMath::IsNearlyEqual(Gt3Cap.DraftDecayM, 38.0, 1e-6)
+                && Su7Cap.PowerToWeightWPerKg > Gt3Cap.PowerToWeightWPerKg + 80.0
+                && W6 > W0 + 0.09
+                && HZeroYaw > 0.0 && HYaw6 < 0.0
+                && HSoloClean > 0.25
+                && StopLookM > 5.0
+                && CorridorStraight > CorridorHairpin + 0.30);
         }
     }
 

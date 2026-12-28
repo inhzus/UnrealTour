@@ -223,13 +223,23 @@ namespace SpatialFieldDetail
         OutSigmaM = FMath::Lerp(Sig0, Steps[Hi].LateralSigmaM, Alpha);
     }
 
-    // Evaluate TourAero's calibrated 65-70 m GT3 longitudinal wake decay (strictly 0.0 beyond 70.0 m).
-    double ComputeLongitudinalWakeStrength(double BumperGapM, double EgoSpeedMps)
+    // Evaluate calibrated longitudinal wake decay directly from FAIVehicleCapabilityView
+    // (eliminating hardcoded TourAero::FAeroMap::GT3Race() so SU7 & all GT3s share real aero maps).
+    double ComputeLongitudinalWakeStrength(double BumperGapM, double EgoSpeedMps, const FAIVehicleCapabilityView* Cap)
     {
-        if (BumperGapM < 0.0 || BumperGapM >= Gt3DraftMaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
+        const double MaxRangeM = (Cap && Cap->bValid && Cap->DraftMaxRangeM > 1.0)
+            ? Cap->DraftMaxRangeM : Gt3DraftMaxRangeM;
+        if (BumperGapM < 0.0 || BumperGapM >= MaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
             return 0.0;
 
-        const TourAero::FAeroMap DraftMap = TourAero::FAeroMap::GT3Race();
+        TourAero::FAeroMap DraftMap;
+        DraftMap.DraftingStrength = (Cap && Cap->bValid && Cap->DraftStrength > 0.0)
+            ? Cap->DraftStrength : TourAero::Gt3DraftingStrength;
+        DraftMap.DraftingDecayM = (Cap && Cap->bValid && Cap->DraftDecayM > 1.0)
+            ? Cap->DraftDecayM : Gt3DraftDecayM;
+        DraftMap.DraftingTaperStartM = (Cap && Cap->bValid && Cap->DraftTaperStartM > 0.0)
+            ? Cap->DraftTaperStartM : Gt3DraftTaperStartM;
+        DraftMap.DraftingMaxRangeM = MaxRangeM;
         const double LongWake = TourAero::DraftStrengthAtGap(BumperGapM, EgoSpeedMps, DraftMap);
         return FMath::Clamp(LongWake, 0.0, 1.0);
     }
@@ -249,14 +259,17 @@ double FTourAISpatialField::ComputeWakeFactor(
     double AbsLateralDeltaM,
     double EgoSpeedMps,
     double LeadHalfWidthM,
-    double* OutWakeHalfWidthM)
+    double* OutWakeHalfWidthM,
+    const FAIVehicleCapabilityView* Capability)
 {
     if (!FMath::IsFinite(BumperGapM) || !FMath::IsFinite(AbsLateralDeltaM) || !FMath::IsFinite(EgoSpeedMps))
     {
         if (OutWakeHalfWidthM) *OutWakeHalfWidthM = 0.0;
         return 0.0;
     }
-    if (BumperGapM < 0.0 || BumperGapM >= Gt3DraftMaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
+    const double MaxRangeM = (Capability && Capability->bValid && Capability->DraftMaxRangeM > 1.0)
+        ? Capability->DraftMaxRangeM : Gt3DraftMaxRangeM;
+    if (BumperGapM < 0.0 || BumperGapM >= MaxRangeM || EgoSpeedMps < Gt3DraftMinSpeedMps)
     {
         if (OutWakeHalfWidthM) *OutWakeHalfWidthM = 0.0;
         return 0.0;
@@ -271,7 +284,7 @@ double FTourAISpatialField::ComputeWakeFactor(
     if (AbsLateralDeltaM >= WakeHalfW * 2.5)
         return 0.0;
 
-    const double LongWake = SpatialFieldDetail::ComputeLongitudinalWakeStrength(BumperGapM, EgoSpeedMps);
+    const double LongWake = SpatialFieldDetail::ComputeLongitudinalWakeStrength(BumperGapM, EgoSpeedMps, Capability);
     if (LongWake <= 1.e-6)
         return 0.0;
 
@@ -287,9 +300,15 @@ double FTourAISpatialField::ComputeMaxWakeDraft(
     const FCarKinematicInput* AllCars,
     int32 NumCars,
     double TrackLengthM,
-    FAerodynamicWakeSample* OutSample)
+    FAerodynamicWakeSample* OutSample,
+    const FAIVehicleCapabilityView* Capability)
 {
     FAerodynamicWakeSample Sample;
+    const double MaxRangeM = (Capability && Capability->bValid && Capability->DraftMaxRangeM > 1.0)
+        ? Capability->DraftMaxRangeM : Gt3DraftMaxRangeM;
+    const double FrontLoss = (Capability && Capability->bValid) ? Capability->DraftFrontDownforceLoss : Gt3DraftFrontDownforceLoss;
+    const double RearLoss  = (Capability && Capability->bValid) ? Capability->DraftRearDownforceLoss  : Gt3DraftRearDownforceLoss;
+    const double NetLoss   = (Capability && Capability->bValid) ? Capability->DraftNetDownforceLoss   : Gt3DraftNetDownforceLoss;
     if (AllCars && NumCars > 1)
     {
         for (int32 I = 0; I < NumCars; ++I)
@@ -303,17 +322,17 @@ double FTourAISpatialField::ComputeMaxWakeDraft(
                 Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
             const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
 
-            if (Ds > 0.0 && BumperGapM >= 0.0 && BumperGapM < Gt3DraftMaxRangeM)
+            if (Ds > 0.0 && BumperGapM >= 0.0 && BumperGapM < MaxRangeM)
             {
                 double WakeHw = 0.0;
                 const double Draft = ComputeWakeFactor(BumperGapM, FMath::Abs(Other.LateralM - Ego.LateralM),
-                    Ego.SpeedMps, Other.HalfWidthM, &WakeHw);
+                    Ego.SpeedMps, Other.HalfWidthM, &WakeHw, Capability);
                 if (Draft > Sample.DraftFactor)
                 {
                     Sample.DraftFactor = Draft;
-                    Sample.FrontDownforceScale = FMath::Clamp(1.0 - Gt3DraftFrontDownforceLoss * Draft, 0.5, 1.0);
-                    Sample.RearDownforceScale = FMath::Clamp(1.0 - Gt3DraftRearDownforceLoss * Draft, 0.5, 1.0);
-                    Sample.TotalDownforceScale = FMath::Clamp(1.0 - Gt3DraftNetDownforceLoss * Draft, 0.5, 1.0);
+                    Sample.FrontDownforceScale = FMath::Clamp(1.0 - FrontLoss * Draft, 0.5, 1.0);
+                    Sample.RearDownforceScale = FMath::Clamp(1.0 - RearLoss * Draft, 0.5, 1.0);
+                    Sample.TotalDownforceScale = FMath::Clamp(1.0 - NetLoss * Draft, 0.5, 1.0);
                     Sample.LeadCarIndex = Other.CarIndex;
                     Sample.LeadGapM = BumperGapM;
                     Sample.WakeHalfWidthM = WakeHw;
@@ -442,7 +461,18 @@ void FTourAISpatialField::BuildSpatialField(
     constexpr double AheadSenseWindowM = 140.0;
     constexpr double RearSenseWindowM = 65.0;
 
-    ComputeMaxWakeDraft(Ego, AllCars, NumCars, TrackLenM, &OutField.Wake);
+    const FAIVehicleCapabilityView* ActiveCap = Preview.VehicleCapability.bValid ? &Preview.VehicleCapability : nullptr;
+    ComputeMaxWakeDraft(Ego, AllCars, NumCars, TrackLenM, &OutField.Wake, ActiveCap);
+
+    // P0-05: Dedicated 240 m Yellow-Flag Stationary/Slow Obstacle Scan Channel.
+    // Detects crashed, stopped, slow (< 0.35 * RefSpeed or < 10 m/s on fast sections), or recovering
+    // cars up to 240 m ahead (gated by relative speed ratio so synchronized standing-start launches never false-flag).
+    constexpr double YellowFlagSlowSpeedRatio = 0.35;
+    constexpr double YellowFlagRelativeSpeedRatio = 0.65;
+    constexpr double YellowFlagFastSectionRefMps = 30.0;
+    constexpr double YellowFlagFastSectionSlowMps = 10.0;
+    constexpr double YellowFlagMinEgoSpeedMps = 18.0;
+    constexpr double YellowFlagMinRefSpeedMps = 18.0;
 
     TStaticArray<SpatialFieldDetail::FSelectedCandidate, MaxTrackedNeighbors> Selected;
     int32 NumSelected = 0;
@@ -458,6 +488,50 @@ void FTourAISpatialField::BuildSpatialField(
             Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
         const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
         OutField.NearestGapM = FMath::Min(OutField.NearestGapM, FMath::Max(0.0, BumperGapM));
+
+        if (Ds > 0.0 && Ds <= YellowFlagScanWindowM && Ego.SpeedMps >= YellowFlagMinEgoSpeedMps)
+        {
+            double OtherRefV = 0.0, OtherRefK = 0.0, OtherRefLat = 0.0, OtherHalfW = EgoHalfW, OtherRefAcc = 0.0;
+            SampleTrackPreview(Preview, Other.StationM, OtherRefV, OtherRefK, OtherRefLat, OtherHalfW, OtherRefAcc);
+            const bool bMuchSlowerThanEgo = (Other.SpeedMps < YellowFlagRelativeSpeedRatio * Ego.SpeedMps);
+            const bool bSlowRelative = Preview.HasSamples() && bMuchSlowerThanEgo
+                && (OtherRefV >= YellowFlagMinRefSpeedMps)
+                && (Other.SpeedMps < YellowFlagSlowSpeedRatio * OtherRefV);
+            const bool bFastSectionObstacle = bMuchSlowerThanEgo
+                && (Preview.HasSamples()
+                    ? (OtherRefV >= YellowFlagFastSectionRefMps && Other.SpeedMps < YellowFlagFastSectionSlowMps)
+                    : (Other.SpeedMps < 5.0));
+            if (Other.bRecovering || bSlowRelative || bFastSectionObstacle)
+            {
+                FYellowFlagObstacle Obs;
+                Obs.CarIndex = Other.CarIndex;
+                Obs.DsM = Ds;
+                Obs.BumperGapM = FMath::Max(0.0, BumperGapM);
+                Obs.LateralM = Other.LateralM;
+                Obs.HalfWidthM = Other.HalfWidthM;
+                Obs.SpeedMps = Other.SpeedMps;
+                Obs.RefSpeedMps = OtherRefV;
+                Obs.bRecovering = Other.bRecovering;
+                // Maintain closest MaxYellowFlagObstacles sorted by DsM ascending.
+                if (OutField.NumYellowFlagObstacles < MaxYellowFlagObstacles)
+                {
+                    OutField.YellowFlagObstacles[OutField.NumYellowFlagObstacles++] = Obs;
+                }
+                else if (Obs.DsM < OutField.YellowFlagObstacles[MaxYellowFlagObstacles - 1].DsM)
+                {
+                    OutField.YellowFlagObstacles[MaxYellowFlagObstacles - 1] = Obs;
+                }
+                for (int32 K = OutField.NumYellowFlagObstacles - 1; K > 0; --K)
+                {
+                    if (OutField.YellowFlagObstacles[K].DsM < OutField.YellowFlagObstacles[K - 1].DsM)
+                    {
+                        Swap(OutField.YellowFlagObstacles[K], OutField.YellowFlagObstacles[K - 1]);
+                    }
+                    else break;
+                }
+                OutField.bYellowFlagAhead = true;
+            }
+        }
 
         if (Ds > AheadSenseWindowM || Ds < -RearSenseWindowM)
             continue;

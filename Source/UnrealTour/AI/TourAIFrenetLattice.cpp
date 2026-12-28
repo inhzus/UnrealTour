@@ -1,4 +1,5 @@
 #include "TourAIFrenetLattice.h"
+#include "TourAILateralSafety.h"
 
 namespace TourAI
 {
@@ -158,7 +159,9 @@ FCbfPlanFilterOutput FTourAISafetyCBF::FilterPlan(
     Out.CbfSpeedCapMps = ProposedSpeedCapMps;
 
     const FCarKinematicInput& Ego = Input.Ego;
-    const double SafeHalfW = Input.SafeHalfWidthM;
+    const double SafeHalfW = (Input.TrackHalfWidthM > 1.0 && Input.SafeHalfWidthM <= 0.0)
+        ? FTourAILateralSafety::ComputeCornerSafeCorridorM(Input.TrackHalfWidthM, Ego.HalfWidthM, Ego.SpeedMps, Input.UpcomingAbsCurvInvM, false)
+        : Input.SafeHalfWidthM;
 
     // 1. Track-Boundary CBF (strictly invariant on exact free-air TUMFTM line unless outward drift threatens white line).
     const double MarginForCbf = Input.bPreserveExactPlannedLine
@@ -426,7 +429,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
     const FCarKinematicInput& Ego = Input.Ego;
     const double SafeDt = FMath::Max(1.e-4, Input.Dt);
-    const double SafeHalfW = Input.SafeHalfWidthM;
+    const double SafeHalfW = (Input.RawHalfWidthM > 1.0 && Input.SafeHalfWidthM <= 0.0)
+        ? FTourAILateralSafety::ComputeCornerSafeCorridorM(Input.RawHalfWidthM, Ego.HalfWidthM, Ego.SpeedMps, FMath::Abs(Input.UpcomingSignedCurvInvM), false)
+        : Input.SafeHalfWidthM;
     const double TrackLenM = Input.TrackLengthM;
     const double SafeSpeedMps = FMath::Max(5.0, Ego.SpeedMps);
     const double AbsUpcomingK = FMath::Abs(Input.UpcomingSignedCurvInvM);

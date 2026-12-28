@@ -416,6 +416,12 @@ namespace TourSettings
     inline constexpr double Gt3WetAbsHighSlip = 0.135;      // dimensionless, GT3 wet ABS high-slip dump onset
     inline constexpr double Gt3WetInitialBrakeTempC = 60.0; // C, wet formation-lap cast-iron rotor temperature
 
+    // AI 4.3 Wave 1 (P0-01): Build isolated AI participant settings from session settings.
+    // Propagates track/session rules (GripScale, BrakeMode, AiDifficulty, AiSpeedCapKph, PhysicsMode)
+    // while strictly isolating player personal driving controls (auto sequential shift, active ABS/EBD,
+    // competition TC/TC2/ESC, active launch control, no player brake/countersteer aids).
+    FTourSettings MakeAiParticipantSettings(const FTourSettings& SessionSettings);
+
     // Session-init physics setup: resets dynamic vehicle state and applies all
     // profile-dependent physics/brake/assist settings (session init / ReturnToGrid).
     // Active defaults leave FVehicleState identical to FVehicleState::Reset().

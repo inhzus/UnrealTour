@@ -969,13 +969,134 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         Mem.CommittedTargetId = INDEX_NONE;
     }
 
-    // Fast path for pure free air (0 neighbors, not in launch zipper).
-    if (!LatOut.bInLaunchZipper && Field.NumNeighbors == 0 && !LatOut.bActive)
+    // Fast path for pure free air (0 neighbors, no 240 m yellow-flag obstacle, not in launch zipper).
+    if (!LatOut.bInLaunchZipper && Field.NumNeighbors == 0 && !Field.bYellowFlagAhead && !LatOut.bActive)
     {
         Mem.ActiveManeuver = Plan.Maneuver;
         Mem.ActiveLaneSlot = Plan.LaneSlot;
         Mem.LastDesiredOffsetM = 0.0;
         return Plan;
+    }
+
+    // AI 4.3 Wave 1 (P0-05): 240 m Yellow-Flag Stationary/Slow Obstacle Bypass & Kinematic Stop.
+    // Evaluates clear-half bypass corridor 120-160 m early (clearance >= CombW + 1.2 m) with smooth
+    // C^2 quintic transition; if track is blocked by multiple obstacles, feeds exact kinematic stop
+    // gap/speed directly into v_gap_ttc (eliminating 200+ kph rear-end collisions).
+    if (Field.bYellowFlagAhead && Field.NumYellowFlagObstacles > 0 && !LatOut.bInLaunchZipper
+        && !(Input.LapCount == 0 && Input.TotalProgressM < 220.0 && !Field.YellowFlagObstacles[0].bRecovering))
+    {
+        constexpr double YellowBypassTriggerDistM = 185.0; // m: start C^2 bypass 120-185 m early
+        constexpr double YellowBypassClearPadM    = 1.20;  // m: required lateral margin CombW + 1.2 m
+        constexpr double YellowClusterSpanM       = 35.0;  // m: obstacles within 35 m form a joint block
+
+        const FYellowFlagObstacle& PrimaryObs = Field.YellowFlagObstacles[0];
+        if (PrimaryObs.DsM > 0.0 && PrimaryObs.DsM <= YellowFlagScanWindowM)
+        {
+            // Sample track half-width at the obstacle station so bypass stays strictly inside white lines.
+            double ObsRefV = 50.0, ObsRefK = 0.0, ObsRefLat = 0.0, ObsHalfW = Input.RawHalfWidthM, ObsRefAcc = 0.0;
+            if (Input.TrackPreview)
+            {
+                FTourAISpatialField::SampleTrackPreview(
+                    *Input.TrackPreview, Ego.StationM + PrimaryObs.DsM, ObsRefV, ObsRefK, ObsRefLat, ObsHalfW, ObsRefAcc);
+            }
+            const double ObsSafeBoundM = FTourAISpatialField::ComputeLegalSafeHalfWidthM(
+                ObsHalfW, Ego.HalfWidthM, 0.55);
+
+            // Compute open lateral intervals around all yellow-flag obstacles in the primary cluster.
+            double LeftClearRightEdgeM = ObsSafeBoundM;
+            double RightClearLeftEdgeM = -ObsSafeBoundM;
+            bool bLeftBlocked = false;
+            bool bRightBlocked = false;
+            double ClusterMinLeftBlockM = +ObsSafeBoundM;
+            double ClusterMaxRightBlockM = -ObsSafeBoundM;
+
+            for (int32 OIdx = 0; OIdx < Field.NumYellowFlagObstacles; ++OIdx)
+            {
+                const FYellowFlagObstacle& Obs = Field.YellowFlagObstacles[OIdx];
+                if (Obs.DsM > PrimaryObs.DsM + YellowClusterSpanM) break;
+                const double ReqClearM = Ego.HalfWidthM + Obs.HalfWidthM + YellowBypassClearPadM;
+                ClusterMinLeftBlockM = FMath::Min(ClusterMinLeftBlockM, Obs.LateralM - ReqClearM);
+                ClusterMaxRightBlockM = FMath::Max(ClusterMaxRightBlockM, Obs.LateralM + ReqClearM);
+            }
+
+            // Evaluate candidate left bypass [-ObsSafeBoundM, ClusterMinLeftBlockM] and right bypass [ClusterMaxRightBlockM, +ObsSafeBoundM].
+            const bool bHasLeftCorridor = (ClusterMinLeftBlockM >= -ObsSafeBoundM + 0.10);
+            const bool bHasRightCorridor = (ClusterMaxRightBlockM <= ObsSafeBoundM - 0.10);
+            const double LeftCorridorWidthM = bHasLeftCorridor ? (ClusterMinLeftBlockM - (-ObsSafeBoundM)) : 0.0;
+            const double RightCorridorWidthM = bHasRightCorridor ? (ObsSafeBoundM - ClusterMaxRightBlockM) : 0.0;
+
+            const double PrimaryReqClearM = Ego.HalfWidthM + PrimaryObs.HalfWidthM + YellowBypassClearPadM;
+            const bool bEgoClearNow = (FMath::Abs(Ego.LateralM - PrimaryObs.LateralM) >= PrimaryReqClearM);
+            const bool bAnyClusterInPath = (Ego.LateralM > ClusterMinLeftBlockM && Ego.LateralM < ClusterMaxRightBlockM);
+
+            if ((bHasLeftCorridor || bHasRightCorridor) && PrimaryObs.DsM <= YellowBypassTriggerDistM)
+            {
+                // Pick the wider / closer open bypass lane centered cleanly away from obstacle & white line.
+                const double LeftTargetLatM = FMath::Clamp(
+                    FMath::Min(ClusterMinLeftBlockM - 0.35, -ObsSafeBoundM + 0.5 * LeftCorridorWidthM),
+                    -ObsSafeBoundM, ClusterMinLeftBlockM);
+                const double RightTargetLatM = FMath::Clamp(
+                    FMath::Max(ClusterMaxRightBlockM + 0.35, ObsSafeBoundM - 0.5 * RightCorridorWidthM),
+                    ClusterMaxRightBlockM, ObsSafeBoundM);
+
+                double ChosenBypassLatM = Input.PlannedLineLatM;
+                if (bHasLeftCorridor && bHasRightCorridor)
+                {
+                    const double ScoreL = LeftCorridorWidthM - 0.25 * FMath::Abs(LeftTargetLatM - Ego.LateralM);
+                    const double ScoreR = RightCorridorWidthM - 0.25 * FMath::Abs(RightTargetLatM - Ego.LateralM);
+                    ChosenBypassLatM = (ScoreL >= ScoreR) ? LeftTargetLatM : RightTargetLatM;
+                }
+                else
+                {
+                    ChosenBypassLatM = bHasLeftCorridor ? LeftTargetLatM : RightTargetLatM;
+                }
+
+                // Command smooth early C^2 quintic bypass corridor (120-160 m smooth transition).
+                const double SafeSpdY = FMath::Max(12.0, Ego.SpeedMps);
+                const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / SafeSpdY, -0.20, 0.20);
+                const double NDoublePrime0 = FMath::Clamp(Mem.LatticeMem.LastLatCurvInvM, -0.015, 0.015);
+                const double BypassPolyLenM = FMath::Clamp(PrimaryObs.DsM * 0.62, 30.0, 120.0);
+                const double StepDsM = FMath::Max(0.25, SafeSpdY * SafeDt);
+                Plan.TargetTrackLatM = FMath::Clamp(ChosenBypassLatM, -SafeHalfW, SafeHalfW);
+                Plan.bUseTrackCenterlineLat = true;
+                Plan.BlendRateMps = FMath::Clamp(FMath::Abs(Plan.TargetTrackLatM - Ego.LateralM) / FMath::Max(0.8, PrimaryObs.DsM / SafeSpdY), 2.2, 4.8);
+                Plan.QuinticPoly = FQuinticLateralPoly::Solve(
+                    Ego.LateralM, NPrime0, NDoublePrime0, Plan.TargetTrackLatM, 0.0, BypassPolyLenM);
+                Plan.QuinticNextLatM = Plan.QuinticPoly.EvalPos(StepDsM);
+                Plan.QuinticSlope = Plan.QuinticPoly.EvalSlope(StepDsM);
+                Plan.QuinticCurvInvM = FMath::Clamp(Plan.QuinticPoly.EvalCurv(StepDsM), -0.018, 0.018);
+                Plan.bHasQuinticPoly = true;
+                Plan.Maneuver = EManeuverType::SafeRejoin;
+                Plan.PrimaryOpponentIndex = PrimaryObs.CarIndex;
+                Plan.bActive = true;
+                Plan.bYellowFlagBypassing = true;
+
+                // While still laterally overlapping the obstacle within stopping distance, also arm safety stop cap!
+                if (!bEgoClearNow && bAnyClusterInPath && PrimaryObs.BumperGapM < 90.0)
+                {
+                    Plan.bYellowFlagBlocked = true;
+                    Plan.YellowFlagStopGapM = PrimaryObs.BumperGapM;
+                    Plan.YellowFlagObstacleSpeedMps = PrimaryObs.SpeedMps;
+                }
+            }
+            else if (!bHasLeftCorridor && !bHasRightCorridor)
+            {
+                // Full track blocked by multiple obstacles: engage exact kinematic stopping distance in v_gap_ttc!
+                Plan.bYellowFlagBlocked = true;
+                Plan.YellowFlagStopGapM = PrimaryObs.BumperGapM;
+                Plan.YellowFlagObstacleSpeedMps = PrimaryObs.SpeedMps;
+                Plan.PrimaryOpponentIndex = PrimaryObs.CarIndex;
+                Plan.bActive = true;
+            }
+            else if (bAnyClusterInPath && PrimaryObs.BumperGapM < 220.0)
+            {
+                // Obstacle > 185 m ahead but directly in path: pre-arm kinematic stop check if closing at 300+ kph.
+                Plan.bYellowFlagBlocked = true;
+                Plan.YellowFlagStopGapM = PrimaryObs.BumperGapM;
+                Plan.YellowFlagObstacleSpeedMps = PrimaryObs.SpeedMps;
+                Plan.bActive = true;
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1155,59 +1276,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
             if (SqueezeYieldCapMps > 0.0)
             {
-                // Wave 4C: Apply the same 0.68 * ApexRef hairpin crawl floor to SqueezeYieldCapMps
-                // when longitudinal gap to any inline car ahead > 1.50 m and peer LongAccel > -1.0 m/s^2
-                // so Spa La Source Lap 1 2-wide/3-wide squeezes never stall to 16.8 kph!
-                using namespace ManeuverDetail::FollowControlCal;
-                const double SqueezeApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > MinCircuitApexFloorMps)
-                    ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
-                const bool bSqueezeHairpinZone = bLap1HairpinSurvival
-                    || (AbsUpcomingKSide >= InlineHairpinCrawlMinCurvInvM)
-                    || (SqueezeApexRefMps <= InlineHairpinCrawlMaxApexMps);
-                double MinInlineAheadGapM = 999.0;
-                double MinInlineAheadSpeedMps = 999.0;
-                double MinInlineAheadAccMps2 = 0.0;
-                for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
-                {
-                    const FNeighborPrediction& Nb = Field.Neighbors[NIdx];
-                    if (Nb.InitialDsM <= 0.0 || Nb.CarIndex == ClosestSide->CarIndex) continue;
-                    const double AheadCombW = Ego.HalfWidthM + Nb.HalfWidthM;
-                    if (FMath::Abs(Nb.InitialDnM) < AheadCombW + 0.60)
-                    {
-                        if (Nb.InitialBumperGapArcM < MinInlineAheadGapM)
-                        {
-                            MinInlineAheadGapM = Nb.InitialBumperGapArcM;
-                            MinInlineAheadSpeedMps = Nb.SpeedMps;
-                            MinInlineAheadAccMps2 = Nb.FilteredAccelMps2;
-                        }
-                    }
-                }
+                // AI 4.3 Wave 1: Deleted duplicate SqueezeYield InlineHairpinCrawlFloor clone;
+                // single unified traffic-exit hairpin floor lives exclusively in EvaluateContinuousFollower!
                 const double SideAccLpf = SidePred.FilteredAccelMps2;
-                const bool bDoorContactRiskNow = (AbsDnSide < SideCombW + FrenetLatticeCal::SqueezeDoorContactPadM);
-                // Gate the 0.68 * ApexRef squeeze crawl floor on ACTUAL inline-ahead clearance + peer not hard-braking
-                // (never on ClosestSide's own speed, which caused 2-wide mutual deadlocks at 16-20 kph with 15 m open
-                // road ahead, while preserving 100% braking/door-rub separation when actively braking into a hairpin!).
-                const bool bInlineRoadClearOrRolling = (MinInlineAheadGapM > 8.0)
-                    || ((MinInlineAheadGapM > InlineHairpinCrawlMinGapM)
-                        && (MinInlineAheadAccMps2 > InlineHairpinCrawlLeadAccMps2 || (bLap1ZipperCompact && MinInlineAheadGapM > InlineHairpinCrawlCompactGapM))
-                        && (MinInlineAheadSpeedMps >= InlineHairpinCrawlMinLeadFrac * SqueezeApexRefMps));
-                const bool bSqueezeFloorActive = bSqueezeHairpinZone
-                    && !bDoorContactRiskNow
-                    && (SqueezeApexRefMps <= InlineHairpinCrawlMaxApexMps)
-                    && bInlineRoadClearOrRolling
-                    && (SideAccLpf > InlineHairpinCrawlLeadAccMps2);
-                if (bSqueezeFloorActive)
-                {
-                    SqueezeYieldCapMps = FMath::Max(SqueezeYieldCapMps, InlineHairpinCrawlApexFrac * SqueezeApexRefMps);
-                }
-
                 const double SideYieldRefAcc = FMath::Clamp(SideAccLpf * 0.55, -7.0, 0.0);
                 SpeedCapMps = SqueezeYieldCapMps;
                 FollowAccelCmd = SideYieldRefAcc + 1.45 * (SqueezeYieldCapMps - Ego.SpeedMps);
-                if (bSqueezeFloorActive && Ego.SpeedMps <= SqueezeYieldCapMps + 0.5)
-                {
-                    FollowAccelCmd = FMath::Max(FollowAccelCmd, InlineHairpinCrawlHoldGainPerS * (SqueezeYieldCapMps - Ego.SpeedMps));
-                }
                 FollowLaneW = 1.0;
                 LeadAccel = SideAccLpf;
                 GapErr = -1.0;
@@ -1558,45 +1632,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         }
         if (CbfOut.bLongitudinalCbfActive)
         {
-            double EffCbfMaxAcc = CbfOut.CbfMaxAccelMps2;
-            double EffCbfSpeedCap = CbfOut.CbfSpeedCapMps;
-            // Apply identical multi-car inline hairpin crawl floor (Item 329 Wave 4B) to CBF longitudinal
-            // speed/accel caps when blocking car is rolling/exiting past hairpin apex with gap > 1.50 m
-            // so CBF cannot re-introduce 8-car accordion stalls below 68% of ApexRef!
-            if ((bLap1HairpinSurvival || AbsUpcomingKGlobal >= ManeuverDetail::FollowControlCal::InlineHairpinCrawlMinCurvInvM)
-                && CbfOut.BlockingCarIndex != INDEX_NONE)
-            {
-                using namespace ManeuverDetail::FollowControlCal;
-                for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
-                {
-                    const FNeighborPrediction& Blk = Field.Neighbors[NIdx];
-                    if (Blk.CarIndex != CbfOut.BlockingCarIndex) continue;
-                    const double CbfApexRefMps = (C0 && C0->bValid && C0->MinApexSpeedMps > MinCircuitApexFloorMps)
-                        ? C0->MinApexSpeedMps : HairpinFunnelMinApexFloorMps;
-                    const bool bCbfRollingSafe = (Blk.InitialBumperGapArcM > InlineHairpinCrawlMinGapM)
-                        && (Blk.FilteredAccelMps2 > InlineHairpinCrawlLeadAccMps2);
-                    const bool bCbfCompactEntrySafe = bLap1ZipperCompact
-                        && (Blk.InitialBumperGapArcM > InlineHairpinCrawlCompactGapM);
-                    const double EffCbfCrawlMinEgoMps = (Input.TotalProgressM >= InlineHairpinCrawlPostLaunchProgressM)
-                        ? InlineHairpinCrawlPostLaunchMinEgoMps : InlineHairpinCrawlMinEgoMps;
-                    if (CbfApexRefMps <= InlineHairpinCrawlMaxApexMps
-                        && Ego.SpeedMps >= EffCbfCrawlMinEgoMps
-                        && (bCbfRollingSafe || bCbfCompactEntrySafe)
-                        && Blk.SpeedMps >= InlineHairpinCrawlMinLeadFrac * CbfApexRefMps)
-                    {
-                        const double CrawlFloorMps = InlineHairpinCrawlApexFrac * CbfApexRefMps;
-                        if (EffCbfSpeedCap > 0.0)
-                        {
-                            EffCbfSpeedCap = FMath::Max(EffCbfSpeedCap, CrawlFloorMps);
-                        }
-                        if (Ego.SpeedMps <= CrawlFloorMps + 0.5)
-                        {
-                            EffCbfMaxAcc = FMath::Max(EffCbfMaxAcc, InlineHairpinCrawlHoldGainPerS * (CrawlFloorMps - Ego.SpeedMps));
-                        }
-                    }
-                    break;
-                }
-            }
+            // AI 4.3 Wave 1: Deleted duplicate CBF InlineHairpinCrawlFloor clone;
+            // single unified exit floor lives exclusively in EvaluateContinuousFollower!
+            const double EffCbfMaxAcc = CbfOut.CbfMaxAccelMps2;
+            const double EffCbfSpeedCap = CbfOut.CbfSpeedCapMps;
 
             if (!Plan.bHasContinuousFollow || EffCbfMaxAcc < Plan.FollowAccelCmdMps2)
             {

@@ -456,7 +456,35 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // P1-1: For GT3 ICE vehicles, compute actual per-gear rear-wheel ICE torque
     // request (0.0 on non-driven fronts [0..1]) instead of leaking SU7 Ultra's
     // 5,851 N*m EV motor torque into GT3 TC feed-forward!
-    const bool bReverseGear = (bGT3 && VS.Gear == -1);
+    const bool bReverseGear = (VS.Gear == -1);
+    if (!bGT3)
+    {
+        if (VS.bStartHold)
+        {
+            // Lock forward Drive during standing-start hold and discard any queued shift requests.
+            VS.PendingShiftRequest = 0;
+            VS.Gear = 1;
+            VS.PendingGear = 1;
+        }
+        else
+        {
+            // AI 4.3 Wave 1 (P0-02): Allow SU7 EV negative-torque reverse via explicit ShiftRequest (-1/+1)
+            // at low speed (< 2.5 m/s). Forward driving (VS.Gear >= 0) remains 100% bit-identical.
+            const int32 EvShiftReq = VS.PendingShiftRequest;
+            VS.PendingShiftRequest = 0;
+            if (EvShiftReq < 0 && FMath::Abs(SpeedMps) < 2.5)
+            {
+                VS.Gear = -1;
+                VS.PendingGear = -1;
+            }
+            else if (EvShiftReq > 0 && VS.Gear < 0 && FMath::Abs(SpeedMps) < 2.5)
+            {
+                VS.Gear = 1;
+                VS.PendingGear = 1;
+            }
+        }
+    }
+    const bool bActiveReverseGear = (VS.Gear == -1);
     double PreAssistDriveTorqueNm[4]={0.,0.,0.,0.};
     if (!VS.bStartHold)
     {
@@ -817,7 +845,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // never clamp friction brakes when intentionally driving GT3 in Reverse (-1).
             const double ReverseHoldMaxTorqueNm=TourBrakeHardware::FullPedalTorqueNm(
                 VS.BrakeControllerConfig.Hardware, I<2);
-            const double FrictionTorque=(!bReverseGear && C[I].SpeedMps<ReverseRollHoldSpeedThresholdMps) ?
+            const double FrictionTorque=(!bActiveReverseGear && C[I].SpeedMps<ReverseRollHoldSpeedThresholdMps) ?
                 FMath::Max(Stop,Gas)*ReverseHoldMaxTorqueNm-BO.RegenTorqueNm : BO.TotalTorqueNm;
             W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/CornerRadius,Capacity[I]);
             W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
@@ -905,7 +933,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double CornerRadius=Prof.WheelRadiusForCorner(I);
             const double Direction=FMath::Clamp(C[I].SpeedMps/.6,-1.,1.);
             const double ReverseHoldMaxTorqueNm=(I<2) ? VS.BrakeSpec.MaxTorqueFrontNm : VS.BrakeSpec.MaxTorqueRearNm;
-            const double FrictionTorque=(!bReverseGear && C[I].SpeedMps<ReverseRollHoldSpeedThresholdMps) ?
+            const double FrictionTorque=(!bActiveReverseGear && C[I].SpeedMps<ReverseRollHoldSpeedThresholdMps) ?
                 FMath::Max(Stop,Gas)*ReverseHoldMaxTorqueNm-BOut.RegenTorqueNm[I] : BOut.TorqueNm[I];
             W.BrakeN=Direction*FMath::Min(FMath::Max(0.,FrictionTorque)/CornerRadius,Capacity[I]);
             W.RollingN=Direction*FMath::Min(CrrAll[I]*C[I].LoadN,Capacity[I]-FMath::Abs(W.BrakeN));
@@ -994,7 +1022,14 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double DriveCapL=VS.bPhysicsCompat ? Capacity[L] : Out.Wheel[L].GripN;
         const double DriveCapR=VS.bPhysicsCompat ? Capacity[R] : Out.Wheel[R].GripN;
         double Low=0., High=FMath::Min3(DriveCapL,DriveCapR,MotorDemand*Motor.StallNm*Factor);
-        if (FMath::Min(C[L].SpeedMps,C[R].SpeedMps)<-.1 || WheelBudget<=0.) High=0.;
+        if (bActiveReverseGear)
+        {
+            if (FMath::Max(C[L].SpeedMps,C[R].SpeedMps)>.1 || BaseSpeed<=-6.0 || WheelBudget<=0.) High=0.;
+        }
+        else
+        {
+            if (FMath::Min(C[L].SpeedMps,C[R].SpeedMps)<-.1 || WheelBudget<=0.) High=0.;
+        }
         for (int32 J=0; J<18 && High-Low>1.e-4; ++J)
         {
             const double Trial=.5*(Low+High);
@@ -1010,19 +1045,21 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double PowerWheelTorqueNm=WheelBudget*Share*FSpec::Radius/
             (FMath::Max(1,N)*FMath::Max(1.,LoadedSpeed));
         const double ReqWheelTorqueNm=FMath::Max(0.,FMath::Min(MapWheelTorqueNm,PowerWheelTorqueNm));
+        const double SignedDriveN = bActiveReverseGear ? -Low : Low;
+        const double SignedWheelTorqueNm = bActiveReverseGear ? -ReqWheelTorqueNm : ReqWheelTorqueNm;
         for (int32 I=L; I<=R; ++I)
         {
             FWheel& W=Out.Wheel[I];
             TourTire::FTireState& TS=VS.Tire[I];
-            W.DriveN=Low;
+            W.DriveN=SignedDriveN;
             W.TcCutPerWheel=WheelCut;
             W.DriveCutPerWheel=WheelCut;
             W.TvBrakeDeltaNm=0.;
-            W.WheelDriveTorqueRequestNm=ReqWheelTorqueNm;
-            VS.WheelDriveTorqueRequestNm[I]=ReqWheelTorqueNm;
-            W.SlipRatio=TP.PeakSlipRatio*(Low-W.BrakeN)/FMath::Max(1.,W.GripN);
-            W.TreadMps=C[I].SpeedMps+Compliance[I]*(Low-W.BrakeN);
-            const double Request=Low-W.BrakeN-W.RollingN;
+            W.WheelDriveTorqueRequestNm=SignedWheelTorqueNm;
+            VS.WheelDriveTorqueRequestNm[I]=SignedWheelTorqueNm;
+            W.SlipRatio=TP.PeakSlipRatio*(SignedDriveN-W.BrakeN)/FMath::Max(1.,W.GripN);
+            W.TreadMps=C[I].SpeedMps+Compliance[I]*(SignedDriveN-W.BrakeN);
+            const double Request=SignedDriveN-W.BrakeN-W.RollingN;
             const double Speed=FMath::Abs(C[I].SpeedMps);
             const double Y=W.GripN>1.e-9 ? FMath::Clamp(Request/FMath::Max(1.e-9,W.GripN),-1.,1.) : 0.;
             const double KappaTarget=W.GripN>1.e-9 ?
@@ -2066,7 +2103,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // genuine excess drive/brake torque or active GT3 TC-off kinetic burnout
             // evolves directly through I_w without artificial KSlip snapping on rev-limiter ticks.
             const bool bExcessBrake=Stop>.01 && FMath::Abs(BrakeEff)>CapTorqueNm+RollingTorque+1.;
-            const bool bActiveReverse=(bGT3 && VS.Gear==-1);
+            const bool bActiveReverse=(VS.Gear==-1);
             const bool bExcessDrive=Gas>.01 && (bActiveReverse
                 ? (DriveTorque<-(CapTorqueNm+RollingTorque+1.))
                 : (DriveTorque>CapTorqueNm+RollingTorque+1.));

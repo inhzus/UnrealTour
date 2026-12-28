@@ -108,9 +108,10 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     LastKerb = 0.;
     LastSoundFrame = {};
     RacecraftMemory = {};
+    AiRecoveryState.Reset();
     CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     RaceStats.Reset();
-    Settings = SessionSettings;
+    Settings = TourSettings::MakeAiParticipantSettings(SessionSettings);
     ActiveGridSlot = Slot;
     DriverIdentity = Slot.Identity;
     if (SessionOwner)
@@ -1170,6 +1171,8 @@ void ATourDriver::TickParticipantCar(float Dt)
     const bool bStartHold = IsStartHoldActive();
     const auto& Layout = Body->Layout();
     float Input = 0.f, Pedal = 0.f, Brake = 0.f;
+    int32 AiRecoveryShift = 0;
+    TourAI::FAIRecoveryOutput AiRecOut;
     const bool bShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
     if (bStartHold)
     {
@@ -1180,6 +1183,7 @@ void ATourDriver::TickParticipantCar(float Dt)
             StartState.Phase, StartState.ElapsedS, StartState.LitRedLights,
             DriverIdentity.CarIndex, DriverIdentity.Personality);
         TargetSpeed = 0.;
+        AiRecoveryState.Reset();
     }
     else
     {
@@ -1194,10 +1198,24 @@ void ATourDriver::TickParticipantCar(float Dt)
             for (int32 I = 0; I < 4; ++I)
                 CarGravelFrac = FMath::Max(CarGravelFrac, ContactSim->PatchInfo[I].GravelFraction);
         }
+        AiRecOut = StepAiTrackRecovery(Dt, Position, Forward, Velocity, Road, CarGravelFrac);
+        if (AiRecOut.bRequestSafeTeleport)
+        {
+            RecoverAiCarToTrack();
+            return;
+        }
         Racer->SetSurfaceFeedback(CarGravelFrac, Powertrain.MaxTireDebris);
         Racer->Drive(Dt, Road.Edge, FVector2D(Position), FVector2D(Forward), FVector2D(Velocity),
             Chassis->GetPhysicsAngularVelocityInRadians().Z, PreviousSlip, Layout.Rear, Layout.Base(),
             Limit, Input, Pedal, Brake, TargetSpeed, bShiftActive, Position.Z);
+        if (AiRecOut.bOverrideControls)
+        {
+            Input = AiRecOut.SteerNorm;
+            Pedal = AiRecOut.Throttle;
+            Brake = AiRecOut.Brake;
+            AiRecoveryShift = AiRecOut.ShiftRequest;
+            TargetSpeed = AiRecOut.RejoinSpeedCapMps * 3.6;
+        }
         // Post-finish AI cooldown transition (strictly gated on interactive finish sessions so
         // headless CI / -TourAILaps racing AI determinism remains 100% bit-for-bit untouched).
         if (bCarFinishedRace && SessionOwner && (SessionOwner->ShouldRunInteractiveFinishSequence() || SessionOwner->IsFinishSequenceActive()))
@@ -1250,22 +1268,22 @@ void ATourDriver::TickParticipantCar(float Dt)
     {
         Leftmost = FMath::Min(Leftmost, SteeringInput);
         Rightmost = FMath::Max(Rightmost, SteeringInput);
-        if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+        if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200. || ((FVector2D(Velocity) | Road.Tangent) > 2.5))
         {
-            LastProgress = Lap.Progress;
+            if (Lap.Count != PreviousCount || Lap.Progress >= LastProgress + 200.)
+                LastProgress = Lap.Progress;
             StalledSeconds = 0.;
         }
         else StalledSeconds += Dt;
-        // Decouple AI recovery from track-limit warnings in Race/Spectate mode so minor
-        // off-track excursions never trigger AI recovery; keep safety checks for extreme off-track/fall/stall.
-        const bool bNeedsAiRecovery = (IsRaceCountingMode() ? (Road.Distance > 1500.0) : !Lap.bValid)
+        const bool bNeedsAiRecovery = AiRecOut.bRecovering
+            || (IsRaceCountingMode() ? (Road.Distance > 1500.0) : !Lap.bValid)
             || Position.Z < Route.FallOutFloorZCm() || StalledSeconds > 5.;
         if (bNeedsAiRecovery)
         {
             if (!bRecovering)
             {
-                UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] recovery station=%.1f m error=%.2f m stalled=%.2f s"),
-                    *DriverIdentity.ShortCode, Road.Along * .01, Road.Distance * .01, StalledSeconds);
+                UE_LOG(LogTemp, Warning, TEXT("TOUR AI[%s] recovery phase=%d station=%.1f m error=%.2f m stalled=%.2f s"),
+                    *DriverIdentity.ShortCode, int32(AiRecOut.Phase), Road.Along * .01, Road.Distance * .01, StalledSeconds);
                 Instruments.ResetHudVisualHistory();
             }
             bRecovering = true;
@@ -1292,12 +1310,12 @@ void ATourDriver::TickParticipantCar(float Dt)
     const double ActiveDraft = (!bStartHold && Racer && bInMultiCarRace) ? Racer->GetActiveAeroDraft() : 0.;
     TireState.AeroDraft = ActiveDraft;
     const double LatAccelMps2Pre = Chassis->GetPhysicsAngularVelocityInRadians().Z * Velocity.Size2D();
-    const int32 AdvisoryShift = (!bStartHold && bGT3 && Racer)
+    const int32 AdvisoryShift = (!bStartHold && !AiRecOut.bOverrideControls && bGT3 && Racer)
         ? Racer->ComputeAdvisoryShift(Road.Edge, Velocity.Size2D(), Brake, LatAccelMps2Pre,
             TireState.Gear, TireState.Profile.WheelRadiusM, TireState.Profile.FinalDrive,
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bShiftActive)
         : 0;
-    TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, 0};
+    TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, AiRecoveryShift};
     auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })

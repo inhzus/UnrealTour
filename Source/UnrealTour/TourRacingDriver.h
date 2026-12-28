@@ -3,6 +3,8 @@
 #include "AI/TourAIRacecraftTypes.h"
 #include "AI/TourAIDriverProfile.h"
 #include "AI/TourAICircuitTopology.h"
+#include "AI/TourAILateralSafety.h"
+#include "AI/TourAILongitudinalArbitrator.h"
 #include "TourRoute.h"
 #include "TourStartSequence.h"
 #include "Vehicle/Physics/TourBrakePlanner.h"
@@ -247,6 +249,11 @@ struct FRacecraftInput
     double MistakeBrakeDelayM = 0.0;
     double MistakeApexWideOffsetM = 0.0;
     double MistakeExitThrottleScale = 1.0;
+    // AI 4.3 Wave 1 (P0-05 & P0-02): 240 m yellow-flag stop constraint & recovery gravel steer release.
+    double YellowFlagStopGapM = 999.0;
+    double YellowFlagObstacleSpeedMps = 0.0;
+    bool bYellowFlagBlocked = false;
+    bool bReleaseGravelSteerClamp = false;
 };
 
 // Per-tick observability snapshot from the closed-loop AI controller.
@@ -304,6 +311,20 @@ struct FVehicleEnvelope
     double CalibratedBrakeAnticipationS = 0.;
     double RollStiffnessNmPerRad = 0.;
     double StaticCamberAvgRad = 0.;
+    // AI 4.3 Wave 1 (L0): 4-wheel geometry, real TourAero wake envelope & calibrated lookahead.
+    double TireTreadHalfM = 0.16;
+    double FrontOverhangM = 2.30;
+    double RearOverhangM = 2.10;
+    double AeroDraftStrength = 0.40;
+    double AeroDraftMaxRangeM = TourAI::Gt3DraftMaxRangeM;
+    double AeroDraftTaperStartM = TourAI::Gt3DraftTaperStartM;
+    double AeroDraftDecayM = TourAI::Gt3DraftDecayM;
+    double AeroDraftFrontDownforceLoss = TourAI::Gt3DraftFrontDownforceLoss;
+    double AeroDraftRearDownforceLoss = TourAI::Gt3DraftRearDownforceLoss;
+    double AeroDraftNetDownforceLoss = TourAI::Gt3DraftNetDownforceLoss;
+    double CalibratedLookaheadTimeS = 0.0;
+    double CalibratedMinLookaheadM = 0.0;
+    double CalibratedMaxLookaheadM = 0.0;
 
     bool bUltra = false;
     bool bGT3 = false;
@@ -376,14 +397,19 @@ struct FRacingDriver
     // Reset transient controller filters, offsets, launch distance, and confidence
     // before a standing-start launch (e.g. during 10 s grid hold or after ReturnToGrid).
     void ResetForStandingStart();
-    double GetCurrentLateralOffsetM() const { return CurrentLateralOffsetM; }
+    double GetCurrentLateralOffsetM() const { return LateralState.CurrentLateralOffsetM; }
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
-    double GetCurrentTrackLateralM() const { return CurrentTrackLateralM; }
-    bool IsTrackingCenterlineLat() const { return bTrackingCenterlineLat; }
-    double GetLastAppliedFfWeight() const { return LastAppliedFfWeight; }
-    double GetLastQuinticCurvFfInvM() const { return LastQuinticCurvFfInvM; }
-    double GetLastHighSpeedYawGuardW() const { return LastHighSpeedYawGuardW; }
+    double GetCurrentTrackLateralM() const { return LateralState.CurrentTrackLateralM; }
+    bool IsTrackingCenterlineLat() const { return LateralState.bTrackingCenterlineLat; }
+    double GetLastAppliedFfWeight() const { return LateralState.LastAppliedFfWeight; }
+    double GetLastQuinticCurvFfInvM() const { return LateralState.LastQuinticCurvFfInvM; }
+    double GetLastHighSpeedYawGuardW() const { return LateralState.LastHighSpeedYawGuardW; }
     double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }
+    // AI 4.3 Wave 1 (L0): Unified real-vehicle physics capability bundle shared across all AI modules.
+    TourAI::FAIVehicleCapabilityView BuildCapabilityView(double SpeedMps, double MuScale = 1.0, double AeroScale = 1.0) const;
+    const TourAI::FAIVehicleCapabilityView& GetCapabilityView() const { return CachedCapability; }
+    const TourAI::FLongitudinalArbitratorOutput& GetLastLongitudinalOutput() const { return LastLongOut; }
+    const TourAI::FLateralControlOutput& GetLastLateralOutput() const { return LastLatOut; }
     // Physical mid-corner dirty-air cornering speed budget scale (Item 329 Wave 4):
     //   sqrt(max(MinBudgetScale^2, 1 - FrontAeroCornerGain * Gt3DraftFrontDownforceLoss * LiveDraft * AeroCornerW))
     // Strictly 1.0 in clean air (LiveDraft == 0) and on straights (AbsCurvInvM <= CurvOnsetInvM).
@@ -421,44 +447,15 @@ private:
     TArray<FVector2D> LinePointsM;
     TArray<double> CenterHalfWidthsM;
     double TargetLateralOffsetM = 0.;
-    double CurrentLateralOffsetM = 0.;
-    double CurrentTrackLateralM = 0.;
-    bool bTrackingCenterlineLat = false;
-    double UnifiedCenterlineHoldTimerS = 0.;
-    double PrevHerePlanOffM = 0.;
-    bool bHasPrevHerePlanOff = false;
-    double LastActiveQuinticSlope = 0.;
-    double LastActiveQuinticCurvInvM = 0.;
-    TourAI::FQuinticLateralPoly ActiveExecQuinticPoly;
-    double ActiveExecQuinticProgressM = 0.;
-    double ActiveExecQuinticTargetLatM = 0.;
-    bool bHasActiveExecQuintic = false;
-    bool bActiveExecQuinticIsReturn = false;
-    double ReturnDevM = 0.;
-    double ReturnDevRateMps = 0.;
-    bool bReturnDevInitialized = false;
-    double LastAppliedFfWeight = 0.58;
-    double LastQuinticCurvFfInvM = 0.;
-    double LastHighSpeedYawGuardW = 0.;
     double LateralOffsetBlendRateMps = 2.5;
     FRacecraftInput ActiveRacecraft;
-    double FilteredSteerRad = 0.;
-    double FilteredCmdAccelMps2 = 0.;
-    double FilteredLatAccelMps2 = 0.;
-    double FilteredFrontSlipAbs = 0.;
-    double PrevSideMps = 0.;
-    double SteadyBrakeTimeS = 0.;
-    double SmoothedUndersteerTrim = 0.;
-    double SmoothedOffLineCapMps = 0.;
-    double SmoothedFollowCapMps = 0.;
-    double TimeSinceThrottleS = 1.;
-    double TimeSinceBrakeS = 1.;
-    double PrevThrottle = 0.;
-    double PrevBrake = 0.;
-    double TotalDistanceM = 0.;
     double ActiveGravelFraction = 0.;
     double ActiveMaxTireDebris = 0.;
-    bool bHasDriven = false;
+    TourAI::FAIVehicleCapabilityView CachedCapability;
+    TourAI::FLateralControlState LateralState;
+    TourAI::FLongitudinalArbitratorState LongitudinalState;
+    TourAI::FLateralControlOutput LastLatOut;
+    TourAI::FLongitudinalArbitratorOutput LastLongOut;
 };
 
 // Build inner apex & outer exit kerb masks from a circuit survey, gated by MaxRideableKerbPeakHeightCm.
@@ -545,9 +542,6 @@ namespace LateralControlCalibration
     inline constexpr double QuinticAimPreviewCapM = 5.0;                // m: cap on quintic aim preview distance beyond CurrentTrackLateralM
     inline constexpr double QuinticMaxSlopeFeedforward = 0.25;            // rad/m (dn/ds clamp ~14 deg)
     inline constexpr double QuinticMaxCurvFeedforwardInvM = 0.020;        // 1/m: C^2 quintic curvature feedforward clamp
-    inline constexpr double QuinticReturnMinLenM = 22.0;                  // m: minimum smooth C^2 return-to-line horizon
-    inline constexpr double QuinticReturnMaxLenM = 75.0;                  // m: maximum smooth C^2 return-to-line horizon
-    inline constexpr double QuinticReturnTimeS = 1.15;                    // s: time-scaled return-to-line transition length
     // [Control-Theory] Critically-damped (zeta = 1.0) C^2 deviation-frame return-to-C0 gains (Item 329 Wave 4B):
     // Tracks deviation e(t) = n(t) - n_plan(s(t)) with e_ddot = -w^2*e - 2*w*e_dot so pure C0 cars have
     // strictly 0.000 m phase lag through rapid S-bends (Eau Rouge, Maggotts/Becketts, Spoon) while maneuver
@@ -555,15 +549,6 @@ namespace LateralControlCalibration
     inline constexpr double CenterlineReturnOmegaPerS = 3.20;             // rad/s: critically-damped natural frequency
     inline constexpr double CenterlineReturnMaxAccelMps2 = 10.0;          // m/s^2: C^2 lateral acceleration cap during return
     inline constexpr double CenterlineReturnLookMaxS = 0.45;              // s: max lookahead decay horizon for closed-form e_look(t)
-    // [Physical] High-tier past-white-line outer washout arrest brake (Item 350 AI 4.2 Wave 1):
-    // Strictly inactive inside asphalt and on clean solo laps (solo asphaltExc <= +0.27 m < 0.35 m) and
-    // on inside apex kerbs; arrests genuine outer washouts drifting past +0.35 m before +1.35 m off-track abort.
-    inline constexpr double HighTierOuterWashoutStartM = 0.35;            // m past outer white line engaging arrest brake
-    inline constexpr double HighTierOuterWashoutMinVelMps = 0.55;         // m/s outward lateral drift velocity floor
-    inline constexpr double HighTierOuterWashoutBrakeSlope = 0.90;        // 1/m proportional brake floor per m past start
-    inline constexpr double HighTierOuterWashoutMaxBrake = 0.55;          // dimensionless max outer-washout arrest brake floor
-    inline constexpr double HighTierOuterWashoutGoalSlope = 0.22;         // 1/m proportional corner-speed trim on outer washout
-    inline constexpr double HighTierOuterWashoutMinGoalScale = 0.72;      // dimensionless lower floor on outer-washout goal scale
 }
 
 // Named SI calibration constants for physical mid-corner dirty-air cornering speed budget (Item 329 Wave 4).

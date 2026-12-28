@@ -231,6 +231,7 @@ void ATourDriver::FinalizeParticipantAiPlan()
     const TourDrive::FVehicleEnvelope CarEnv = BuildCurrentVehicleEnvelope();
     const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
     Racer.Emplace().Plan(Route, CarEnv, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+    Racer->SetDriverCarIndex(DriverIdentity.CarIndex);
 
     UE_LOG(LogTemp, Display, TEXT("TOUR RACE participant car=%d grid=P%d driver=%s vehicle=%s paint=%s personality=%s archetype=%s vu=%.2f station=%.1f m lat=%.2f m"),
         DriverIdentity.CarIndex, DriverIdentity.GridSlot + 1, *DriverIdentity.DisplayName, *DriverIdentity.VehicleId,
@@ -308,6 +309,7 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     if (bReplanCar0WithDNA && Racer)
     {
         Racer->Plan(Route, Racer->Car, ParsedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+        Racer->SetDriverCarIndex(DriverIdentity.CarIndex);
     }
     for (ATourDriver* Car : SpawnedCars)
     {
@@ -329,6 +331,74 @@ void ATourDriver::SpawnGridParticipants(const TArray<TourRace::FGridSlotSpec>& G
     RaceStats.LineFamilyCornerSpreadMedianM = GridSpreadMedM;
 
     LeaderTimingHistory.Reset();
+#if WITH_DEV_AUTOMATION_TESTS
+    // AI 4.3 Wave 2 visual verification probes (strictly inactive unless explicit CLI flag is passed).
+    if (!GIsEditor && Route.Length > 1000.0 && RaceCars.Num() >= 2)
+    {
+        auto PlaceCarRollingOnTrack = [&](ATourDriver* Car, double StationM, double LatM, double SpeedMps, int32 LapCountInit)
+        {
+            if (!IsValid(Car) || !Car->Chassis) return;
+            const double AlongCm = FMath::Fmod(FMath::Fmod(StationM * 100.0, Route.Length) + Route.Length, Route.Length);
+            const FVector2D Pt = Route.At(AlongCm);
+            const FVector2D Fwd2 = (Route.At(AlongCm + 200.0) - Route.At(AlongCm - 200.0)).GetSafeNormal();
+            const FVector2D Right2(-Fwd2.Y, Fwd2.X);
+            const FVector2D Pos2 = Pt + Right2 * (LatM * 100.0);
+            const double GroundZCm = Route.HasNonZeroElevation() ? Route.ElevationAt(AlongCm) : 0.0;
+            const FVector SpawnPos(Pos2.X, Pos2.Y, GroundZCm + TourModeInternal::GridOrigin.Z);
+            const FRotator SpawnRot(0.0, FMath::RadiansToDegrees(FMath::Atan2(Fwd2.Y, Fwd2.X)), 0.0);
+            Car->SetActorLocationAndRotation(SpawnPos, SpawnRot, false, nullptr, ETeleportType::TeleportPhysics);
+            Car->Chassis->SetPhysicsLinearVelocity(FVector(Fwd2.X * SpeedMps * 100.0, Fwd2.Y * SpeedMps * 100.0, 0.0));
+            Car->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+            Car->LastRoadEdge = INDEX_NONE;
+            Car->Lap.Count = LapCountInit;
+            Car->Lap.Progress = AlongCm;
+            Car->Lap.bValid = true;
+            Car->Speed = SpeedMps * 3.6;
+            if (Car->bGT3)
+            {
+                Car->TireState.Gear = (SpeedMps > 62.0) ? 5 : ((SpeedMps > 45.0) ? 4 : 3);
+                Car->TireState.PendingGear = Car->TireState.Gear;
+                Car->TireState.EngineRpm = 6200.0;
+                const double WheelOmega = SpeedMps / FMath::Max(0.25, Car->TireState.Profile.WheelRadiusForCorner(2));
+                for (int32 W = 0; W < 4; ++W) Car->TireState.WheelOmega[W] = WheelOmega;
+            }
+        };
+
+        if (FParse::Param(FCommandLine::Get(), TEXT("TourBlueFlagProbe")))
+        {
+            // Hangar Straight (4100..4700 m on Silverstone GP) is arrow-straight with 580 m clear runway!
+            const double PlanLat0 = RaceCars[0]->Racer ? RaceCars[0]->Racer->SamplePlannedLateralOffsetM(Route.SampleIndex(412000.0)) : 0.0;
+            const double PlanLat1 = RaceCars[1]->Racer ? RaceCars[1]->Racer->SamplePlannedLateralOffsetM(Route.SampleIndex(417800.0)) : 0.0;
+            if (RaceCars[1]->Racer)
+            {
+                RaceCars[1]->SpeedCap = 165;
+                RaceCars[1]->Racer->Plan(Route, RaceCars[1]->Racer->Car, 165, TourDrive::EAIDifficulty::Low,
+                    RaceCars[1]->DriverIdentity.Personality, &RaceCars[1]->DriverIdentity.DriverDNA);
+                RaceCars[1]->Racer->SetDriverCarIndex(RaceCars[1]->DriverIdentity.CarIndex);
+            }
+            PlaceCarRollingOnTrack(RaceCars[0].Get(), 4120.0, PlanLat0, 232.0 / 3.6, 1); // Lead-lap car (Lap 1)
+            PlaceCarRollingOnTrack(RaceCars[1].Get(), 4178.0, PlanLat1, 160.0 / 3.6, 0); // Lapped car (Lap 0, 1 lap down)
+            UE_LOG(LogTemp, Display, TEXT("TOUR BLUEFLAG PROBE initialized: Car0(Lap1, 232kph @ 4120m) closing on Car1(Lap0, 160kph @ 4178m)"));
+        }
+        else if (FParse::Param(FCommandLine::Get(), TEXT("TourCooldownProbe")))
+        {
+            const double TrackLenM = Route.Length * 0.01;
+            ActiveLapGoal = 1;
+            for (int32 C = 0; C < RaceCars.Num(); ++C)
+            {
+                const double StartM = FMath::Fmod(TrackLenM - 55.0 - double(C) * 26.0 + TrackLenM, TrackLenM);
+                const double LatOff = (C % 2 == 0) ? -1.4 : +1.4;
+                PlaceCarRollingOnTrack(RaceCars[C].Get(), StartM, LatOff, 268.0 / 3.6, 0);
+                RaceCars[C]->bCarFinishedRace = true;
+                RaceCars[C]->PostFinishElapsedS = TourRace::FinishConstants::AiPostFinishDelayS + 0.8;
+            }
+            FinishPresentation.Phase = TourRace::EFinishPresentationPhase::CooldownSweep;
+            FinishPresentation.ControlBlendToAi = 1.0f;
+            FinishPresentation.CrossingRank = 1;
+            UE_LOG(LogTemp, Display, TEXT("TOUR COOLDOWN PROBE initialized: %d cars at 268 kph approaching T1 in unified CooldownCruise"), RaceCars.Num());
+        }
+    }
+#endif
     UpdateRaceSession(1.f / 60.f);
     int32 RequestedFocusCar = -1;
     if (FParse::Value(FCommandLine::Get(), TEXT("TourFocusCar="), RequestedFocusCar)
@@ -507,14 +577,30 @@ void ATourDriver::UpdateRaceSession(float Dt)
         St.TotalProgressM = Car->Lap.Count * TrackLengthM + St.LapProgressM;
         St.TotalPenaltyS = Car->GetTotalPenaltySeconds();
         St.TrackLimitWarnings = Car->GetPenaltyLedger().WarningCount;
-        St.bFinishedRace = Car->HasCarFinishedRace();
+        const bool bInteractiveFinishSession = ShouldRunInteractiveFinishSequence() || IsFinishSequenceActive();
+        St.bFinishedRace = Car->HasCarFinishedRace() && bInteractiveFinishSession;
         St.RawFinishTimeS = Car->GetCarRawFinishTimeS();
         St.BestCleanLapS = Car->Lap.Best;
         St.bLapValid = Car->Lap.bValid;
         St.bRecovering = Car->bRecovering;
         St.bStartHold = bStartHold;
         St.bHighDifficulty = (Car->Racer && Car->Racer->Difficulty == TourDrive::EAIDifficulty::High);
+        St.DifficultyTier = Car->Racer
+            ? uint8(Car->Racer->Difficulty)
+            : uint8(TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty));
         St.bIsHuman = (Car->DriverIdentity.Role == TourRace::ECarRole::Human);
+        // P1-03: Track Qualifying timed flying-lap status (AI out-lap / invalidated lap yields < 60 m to flying lap).
+        if (ActiveRaceMode == TourMenu::ERaceMode::Qualifying)
+        {
+            const bool bCarCleanAndLive = Car->Lap.bValid && !Car->bRecovering && !Car->HasCarFinishedRace();
+            St.bOnTimedFlyingLap = St.bIsHuman
+                ? (bCarCleanAndLive && (Car->Lap.Count >= 1 || Car->Lap.Progress > 0.0))
+                : (bCarCleanAndLive && (Car->Lap.Count >= 1));
+        }
+        else
+        {
+            St.bOnTimedFlyingLap = true;
+        }
         St.VehicleId = Car->Vehicle().Model;
         St.bHasVehicleId = true;
         St.RacecraftState = bStartHold ? TourRace::ERacecraftState::FreeAir : Car->CurrentRacecraftState;
@@ -526,6 +612,14 @@ void ATourDriver::UpdateRaceSession(float Dt)
     }
 
     TourRace::ComputeStandings(CarTrackStates, CarIdentities, Standings, TrackLengthM, &LeaderTimingHistory);
+    // AI 4.3 Wave 2 (P1-02): Propagate exact live LapsBehind from Standings back into FCarTrackState!
+    for (const TourRace::FCarStanding& Row : Standings)
+    {
+        if (CarTrackStates.IsValidIndex(Row.CarIndex))
+        {
+            CarTrackStates[Row.CarIndex].LapsBehind = Row.LapsBehind;
+        }
+    }
 
     const double AiEvalStartS = FPlatformTime::Seconds();
     for (int32 I = 0; I < RaceCars.Num(); ++I)
@@ -608,6 +702,44 @@ void ATourDriver::UpdateRaceSession(float Dt)
     {
         RaceStats.RecordPackTick(CarTrackStates, TrackLengthM, AiEvalElapsedMs, &Standings, &LeaderTimingHistory);
     }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (!GIsEditor && !bStartHold)
+    {
+        static double LastProbeLogS = -1.0;
+        const bool bBlueProbe = FParse::Param(FCommandLine::Get(), TEXT("TourBlueFlagProbe"));
+        const bool bCoolProbe = FParse::Param(FCommandLine::Get(), TEXT("TourCooldownProbe"));
+        if ((bBlueProbe || bCoolProbe) && (RaceElapsedS - LastProbeLogS >= 0.24 || LastProbeLogS < 0.0))
+        {
+            LastProbeLogS = RaceElapsedS;
+            if (bBlueProbe && CarTrackStates.Num() >= 2 && IsValid(RaceCars[0]) && IsValid(RaceCars[1]))
+            {
+                const double Ds = TourRace::WrapStationDeltaM(CarTrackStates[0].StationM, CarTrackStates[1].StationM, TrackLengthM);
+                const int32 Mode1 = (RaceCars[1]->Racer)
+                    ? int32(RaceCars[1]->CurrentRacecraftState) : 0;
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR BLUEFLAG PROBE t=%.2f c0S=%.1f c0Kph=%.1f c0Lat=%.2f c1S=%.1f c1Kph=%.1f c1Lat=%.2f ds=%.1f c1State=%d c1LapsBehind=%d"),
+                    RaceElapsedS, CarTrackStates[0].StationM, CarTrackStates[0].SpeedMps * 3.6, CarTrackStates[0].LateralM,
+                    CarTrackStates[1].StationM, CarTrackStates[1].SpeedMps * 3.6, CarTrackStates[1].LateralM,
+                    Ds, Mode1, CarTrackStates[1].LapsBehind);
+            }
+            if (bCoolProbe && CarTrackStates.Num() >= 2 && IsValid(RaceCars[0]) && IsValid(RaceCars[1]))
+            {
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR COOLDOWN PROBE t=%.2f c0S=%.1f c0Kph=%.1f c0Brk=%.2f c0Thr=%.2f c1S=%.1f c1Kph=%.1f c1Brk=%.2f"),
+                    RaceElapsedS, CarTrackStates[0].StationM, CarTrackStates[0].SpeedMps * 3.6,
+                    RaceCars[0]->BrakeInput, RaceCars[0]->ThrottleInput,
+                    CarTrackStates[1].StationM, CarTrackStates[1].SpeedMps * 3.6, RaceCars[1]->BrakeInput);
+            }
+        }
+        double ProbeMaxSec = 0.0;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourProbeMaxSec="), ProbeMaxSec) && ProbeMaxSec > 0.5
+            && FMath::Max(RaceElapsedS, Time) >= ProbeMaxSec)
+        {
+            UE_LOG(LogTemp, Display, TEXT("TOUR PROBE COMPLETE elapsed=%.2fs time=%.2fs"), RaceElapsedS, Time);
+            FPlatformMisc::RequestExitWithStatus(false, 0);
+        }
+    }
+#endif
 }
 
 bool ATourDriver::ShouldRunInteractiveFinishSequence() const
@@ -1168,7 +1300,26 @@ void ATourDriver::TickParticipantCar(float Dt)
             bGT3 ? TireState.Profile.WheelbaseM : 3.0, MaxLockDeg, PeakAlphaDeg, EstMaxLatMps2))
         : FMath::Clamp(33.0 / (1.f + .00053f * Speed * Speed), bUltra ? .35 : 3., 33.0);
 
-    const bool bStartHold = IsStartHoldActive();
+    const TourStart::FTourStartSequenceState& StartState = GetStartSequence();
+    double PlayerGapAheadM = 0.0;
+    if (ActiveGridSlot.ReleaseDelayS > 0.0 && SessionOwner && Route.Length > 100.0)
+    {
+        const double TrackLenM = Route.Length * 0.01;
+        const double PlayerTotalM = double(SessionOwner->Lap.Count) * TrackLenM + SessionOwner->Lap.Progress * 0.01;
+        const double MyTotalM = double(Lap.Count) * TrackLenM + Lap.Progress * 0.01;
+        PlayerGapAheadM = FMath::Max(0.0, PlayerTotalM - MyTotalM);
+    }
+    const bool bStartHold = TourRace::IsCarStaggeredLaunchHoldActive(
+        StartState.IsHoldActive(),
+        StartState.bEnabled,
+        StartState.RaceElapsedS,
+        ActiveGridSlot.ReleaseDelayS,
+        PlayerGapAheadM,
+        true,
+        true,
+        Racer->Difficulty,
+        DriverIdentity.CarIndex,
+        DriverIdentity.DriverDNA);
     const auto& Layout = Body->Layout();
     float Input = 0.f, Pedal = 0.f, Brake = 0.f;
     int32 AiRecoveryShift = 0;
@@ -1176,11 +1327,12 @@ void ATourDriver::TickParticipantCar(float Dt)
     const bool bShiftActive = bGT3 && (TireState.ShiftBlipTimer > 0. || TireState.ShiftEngageTimer > 0.);
     if (bStartHold)
     {
-        const TourStart::FTourStartSequenceState& StartState = GetStartSequence();
+        const TourStart::ETourStartPhase RevPhase = StartState.IsHoldActive()
+            ? StartState.Phase : TourStart::ETourStartPhase::AllRedHold;
         Input = 0.f;
         Brake = 0.f;
         Pedal = TourDrive::ComputeGridLaunchRevPedal(
-            StartState.Phase, StartState.ElapsedS, StartState.LitRedLights,
+            RevPhase, StartState.ElapsedS, StartState.LitRedLights,
             DriverIdentity.CarIndex, DriverIdentity.Personality);
         TargetSpeed = 0.;
         AiRecoveryState.Reset();
@@ -1216,8 +1368,9 @@ void ATourDriver::TickParticipantCar(float Dt)
             AiRecoveryShift = AiRecOut.ShiftRequest;
             TargetSpeed = AiRecOut.RejoinSpeedCapMps * 3.6;
         }
-        // Post-finish AI cooldown transition (strictly gated on interactive finish sessions so
-        // headless CI / -TourAILaps racing AI determinism remains 100% bit-for-bit untouched).
+        // AI 4.3 Wave 2 (P1-04): Unified SharedHighBrakePlan-grounded post-finish CooldownCruise
+        // (shared identically with Spectate Car 0 & Player auto-cruise; 0.55f emergency T1 brake cap!).
+        // Strictly gated on interactive finish sessions so headless CI / -TourAILaps racing AI remains untouched.
         if (bCarFinishedRace && SessionOwner && (SessionOwner->ShouldRunInteractiveFinishSequence() || SessionOwner->IsFinishSequenceActive()))
         {
             PostFinishElapsedS += double(Dt);
@@ -1227,13 +1380,49 @@ void ATourDriver::TickParticipantCar(float Dt)
                     TourRace::FinishConstants::AiPostFinishDelayS,
                     TourRace::FinishConstants::AiPostFinishDelayS + 1.0,
                     PostFinishElapsedS));
-                const double SafeCruiseKph = FMath::Min(TourRace::FinishConstants::CooldownMaxSpeedKph,
-                    TargetSpeed > 1.0 ? TargetSpeed : TourRace::FinishConstants::CooldownMaxSpeedKph);
-                const double ErrKph = SafeCruiseKph - Speed;
-                const float CoolPedal = FMath::Clamp(float(ErrKph * 0.025), 0.f, 0.28f);
-                const float CoolBrake = FMath::Clamp(float((-ErrKph - 10.0) * 0.015), 0.f, 0.22f);
-                Pedal = FMath::Lerp(Pedal, CoolPedal, CooldownBlend);
-                Brake = FMath::Lerp(Brake, CoolBrake, CooldownBlend);
+                TStaticArray<TourAI::FCarKinematicInput, 16> NearbyKin;
+                int32 NumNearby = 0;
+                for (int32 J = 0; J < SessionOwner->CarTrackStates.Num() && NumNearby < 16; ++J)
+                {
+                    const auto& Other = SessionOwner->CarTrackStates[J];
+                    TourAI::FCarKinematicInput& K = NearbyKin[NumNearby++];
+                    K.CarIndex = Other.CarIndex;
+                    K.StationM = Other.StationM;
+                    K.LateralM = Other.LateralM;
+                    K.SpeedMps = Other.SpeedMps;
+                    K.HalfWidthM = Other.HalfWidthM;
+                    K.HalfLengthM = Other.HalfLengthM;
+                    K.FrontOverhangM = Other.FrontOverhangM;
+                    K.RearOverhangM = Other.RearOverhangM;
+                }
+                TourAI::FCooldownCruiseInput CoolIn;
+                CoolIn.Route = &Route;
+                CoolIn.SharedPlan = SessionOwner->SharedHighBrakePlan.IsValid()
+                    ? &SessionOwner->SharedHighBrakePlan
+                    : (Racer->SharedPlan.IsValid() ? &Racer->SharedPlan : nullptr);
+                CoolIn.RoadAlongCm = Road.Along;
+                CoolIn.RoadEdge = Road.Edge;
+                CoolIn.TrackHalfWidthM = Route.HalfWidthAtEdge(Road.Edge) * 0.01;
+                CoolIn.CarHalfWidthM = Racer->Car.HalfWidth;
+                CoolIn.EgoStationM = Road.Along * 0.01;
+                CoolIn.EgoLateralM = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * 0.01;
+                CoolIn.SpeedMps = Velocity.Size2D();
+                CoolIn.MaxCruiseSpeedKph = TourRace::FinishConstants::CooldownMaxSpeedKph;
+                CoolIn.EffectiveBrakeDecelMps2 = Racer->BuildCapabilityView(FMath::Max(15.0, Velocity.Size2D())).EffectiveBrakeDecelMps2;
+                CoolIn.NearbyCars = NumNearby > 1 ? NearbyKin.GetData() : nullptr;
+                CoolIn.NumNearbyCars = NumNearby;
+                CoolIn.EgoCarIndex = DriverIdentity.CarIndex;
+
+                const TourAI::FCooldownCruiseOutput CoolOut =
+                    TourAI::FTourAILongitudinalArbitrator::EvaluateCooldownCruise(CoolIn);
+                Pedal = FMath::Lerp(Pedal, CoolOut.Throttle, CooldownBlend);
+                Brake = FMath::Lerp(Brake, CoolOut.Brake, CooldownBlend);
+                if (CoolOut.bEmergencyCornerBraking)
+                {
+                    Brake = FMath::Max(Brake, CoolOut.Brake);
+                    Pedal = 0.f;
+                }
+                TargetSpeed = FMath::Lerp(TargetSpeed, CoolOut.TargetSpeedKph, double(CooldownBlend));
             }
         }
         PeakThrottle = FMath::Max(PeakThrottle, Pedal);

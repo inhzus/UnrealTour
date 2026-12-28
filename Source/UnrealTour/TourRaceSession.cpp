@@ -499,7 +499,8 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
             return Slots;
         }
 
-        // Qualifying with 1 AI: Player starts P1 (clean air, GridSlot 0), 1 AI starts P2 (GridSlot 1).
+        // Qualifying with 1 AI (P1-03): Player starts P1 (clean air, GridSlot 0, instant green),
+        // 1 AI starts P2 (GridSlot 1) with staggered 4.0 s / 120 m release instead of side-by-side T1 racing.
         FGridSlotSpec PlayerSlot;
         PlayerSlot.Identity.CarIndex = 0;
         PlayerSlot.Identity.GridSlot = 0;
@@ -512,6 +513,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         PlayerSlot.Identity.VehicleId = SelectedVehicle.Id;
         PlayerSlot.Identity.PaintId = SelectedPaint.Id;
         PlayerSlot.Identity.AccentColor = SelectedPaint.Color;
+        PlayerSlot.ReleaseDelayS = 0.0;
         PlaceInPaintedGridBox(PlayerSlot);
         Slots.Add(MoveTemp(PlayerSlot));
         PaintCurator.RecordUsed(SelectedVehicle, SelectedPaintIdx);
@@ -536,6 +538,7 @@ TArray<FGridSlotSpec> BuildGrid(const TourMenu::FMenuState& MenuState,
         AiSlot.Identity.VehicleId = AiVeh.Id;
         AiSlot.Identity.PaintId = Paint.Id;
         AiSlot.Identity.AccentColor = Paint.Color;
+        AiSlot.ReleaseDelayS = TourAI::BlueFlagCal::QualiStaggerReleaseS;
         ApplySettingsPersonality(AiSlot.Identity, 0);
         ApplyCustomToken(AiSlot.Identity, 0);
         PlaceInPaintedGridBox(AiSlot);
@@ -1079,6 +1082,10 @@ FRacecraftDecision EvaluateRacecraft(
     EgoKin.RearOverhangM = Ego.RearOverhangM;
     EgoKin.bIsHuman = Ego.bIsHuman;
     EgoKin.bRecovering = Ego.bRecovering;
+    EgoKin.TotalProgressM = Ego.TotalProgressM;
+    EgoKin.LapsBehind = Ego.LapsBehind;
+    EgoKin.bOnTimedFlyingLap = Ego.bOnTimedFlyingLap;
+    EgoKin.bFinishedRace = Ego.bFinishedRace;
 
     for (const FCarTrackState& Car : AllCars)
     {
@@ -1109,6 +1116,10 @@ FRacecraftDecision EvaluateRacecraft(
         K.RearOverhangM = Car.RearOverhangM;
         K.bIsHuman = Car.bIsHuman;
         K.bRecovering = Car.bRecovering;
+        K.TotalProgressM = Car.TotalProgressM;
+        K.LapsBehind = Car.LapsBehind;
+        K.bOnTimedFlyingLap = Car.bOnTimedFlyingLap;
+        K.bFinishedRace = Car.bFinishedRace;
     }
 
     // 1. Build 360-degree Spatial Field, 3.5 s kinodynamic trajectories, 65-70 m GT3 wake & corridor slices.
@@ -1192,6 +1203,9 @@ FRacecraftDecision EvaluateRacecraft(
     ManMem.PrevFollowCapMps = InOutMemory.PrevFollowCapMps;
     ManMem.bWasYielding = InOutMemory.bWasYielding;
     ManMem.SlowDeadlockTimerS = InOutMemory.SlowDeadlockTimerS;
+    ManMem.bBlueFlagActive = InOutMemory.bBlueFlagActive;
+    ManMem.BlueFlagLeaderCarIndex = InOutMemory.BlueFlagLeaderCarIndex;
+    ManMem.BlueFlagYieldSign = InOutMemory.BlueFlagYieldSign;
     ManMem.LatticeMem = InOutMemory.LatticeMem;
 
     TourAI::FTourAIManeuverEngine::FManeuverEvalInput ManIn;
@@ -1211,6 +1225,8 @@ FRacecraftDecision EvaluateRacecraft(
     ManIn.LapCount = Ego.LapCount;
     ManIn.Dt = SafeDt;
     ManIn.bHasTrackSamples = LocalPreview.HasSamples();
+    ManIn.DifficultyTier = Ego.DifficultyTier;
+    ManIn.bDisableAttackDefense = Ego.bFinishedRace;
     ManIn.Personality.FollowingGapTimeS = Personality.FollowingGapTimeS;
     ManIn.Personality.MinFollowGapM = Personality.MinFollowGapM;
     ManIn.Personality.OvertakeCommitThresholdMps = Personality.OvertakeCommitThresholdMps;
@@ -1252,6 +1268,9 @@ FRacecraftDecision EvaluateRacecraft(
     InOutMemory.PrevFollowCapMps = ManMem.PrevFollowCapMps;
     InOutMemory.bWasYielding = ManMem.bWasYielding;
     InOutMemory.SlowDeadlockTimerS = ManMem.SlowDeadlockTimerS;
+    InOutMemory.bBlueFlagActive = ManMem.bBlueFlagActive;
+    InOutMemory.BlueFlagLeaderCarIndex = ManMem.BlueFlagLeaderCarIndex;
+    InOutMemory.BlueFlagYieldSign = ManMem.BlueFlagYieldSign;
     InOutMemory.LatticeMem = ManMem.LatticeMem;
 
     // 3b. Advance deterministic cognitive pressure & bounded micro-mistake model (RFC Section 4.3).
@@ -1302,6 +1321,7 @@ FRacecraftDecision EvaluateRacecraft(
     Out.LatticeWinnerId = ManPlan.LatticeWinnerId;
     Out.LatticeValidMask = ManPlan.LatticeValidMask;
     Out.NominalLineLatM = ManPlan.NominalLineLatM;
+    Out.DriverMode = ManPlan.DriverMode;
 
     Out.DriverInput.LateralOffsetM = ClampedTrackLat - PlannedLineLateralM;
     Out.DriverInput.TargetTrackLateralM = ClampedTrackLat;
@@ -1340,6 +1360,8 @@ FRacecraftDecision EvaluateRacecraft(
     Out.DriverInput.YellowFlagStopGapM = ManPlan.YellowFlagStopGapM;
     Out.DriverInput.YellowFlagObstacleSpeedMps = ManPlan.YellowFlagObstacleSpeedMps;
     Out.DriverInput.bYellowFlagBlocked = ManPlan.bYellowFlagBlocked;
+    Out.DriverInput.DriverMode = ManPlan.DriverMode;
+    Out.DriverInput.BlueFlagSpeedScale = ManPlan.BlueFlagSpeedScale;
 
     return Out;
 }

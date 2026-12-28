@@ -674,6 +674,7 @@ void ATourDriver::InitDrive()
                 Car.HalfWidth = FMath::Max(Car.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
                 const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
                 Racer.Emplace().Plan(Route, Car, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+                Racer->SetDriverCarIndex(DriverIdentity.CarIndex);
             }
             else
             {
@@ -730,12 +731,13 @@ void ATourDriver::InitDrive()
     const double GridMs = (FPlatformTime::Seconds() - GridStartS) * 1000.0;
     const double InitDriveTotalMs = (FPlatformTime::Seconds() - InitDriveStartS) * 1000.0;
 
-    // Instant green release for Qualifying (0 AI / Solo) unless -TourForceStartCountdown is explicitly passed.
-    // Keep 5-red-lights standing start for Race, Spectate, and Qualifying (1 AI).
-    const bool bQualifyingSoloInstantGreen =
-        (ActiveRaceMode == TourMenu::ERaceMode::Qualifying && GridSpec.Num() <= 1)
+    // P1-03: Instant green release for Qualifying (both 0 AI and 1 AI — AI 1 uses staggered 4.0 s / 120 m release
+    // instead of 5-red-light side-by-side T1 racing!) unless -TourForceStartCountdown is explicitly passed.
+    // Keep 5-red-lights standing start for Race and Spectate.
+    const bool bQualifyingInstantGreen =
+        (ActiveRaceMode == TourMenu::ERaceMode::Qualifying)
         && !FParse::Param(CmdLine, TEXT("TourForceStartCountdown"));
-    bStartSequenceEnabled = !bQualifyingSoloInstantGreen && TourStart::ShouldEnableFromCommandLine(
+    bStartSequenceEnabled = !bQualifyingInstantGreen && TourStart::ShouldEnableFromCommandLine(
         CmdLine, GIsEditor, bTest, bProbe, bLapTest, bPhoto, bStraight, bStraightTest, AutoLapGoal);
     StartSequence.Reset(bStartSequenceEnabled);
     if (IsValid(Circuit))

@@ -114,6 +114,9 @@ namespace TourAI
         double FilteredLatAccelMps2 = 0.0;
         bool bHasDriven = false;
         bool bReleaseGravelSteerClamp = false;
+        // AI 4.3 Wave 2 (P1-05): Per-car + per-corner-ID human skill variance inputs (zero on High & straights).
+        const FTacticalCircuitGraph* CircuitTopology = nullptr;
+        int32 CarIndex = 0;
     };
 
     struct FLateralControlOutput
@@ -182,6 +185,21 @@ namespace TourAI
             double RearAxleM,
             double MarginM,
             double AvailLatAccelMps2);
+
+        // AI 4.3 Wave 2 (P1-05): Deterministic per-car + per-corner-ID human skill variance
+        // (replaces legacy 470 m / 730 m sine-wave weaving & pace jitter!).
+        // Strictly ZERO on High difficulty and strictly ZERO on straights (straight lateral variance < 0.02 m).
+        static FHumanCornerSkillVariance ComputeHumanCornerSkillVariance(
+            int32 CarIndex,
+            uint8 DifficultyTier,
+            double StationM,
+            double TrackLengthM,
+            const FTacticalCircuitGraph* Topology,
+            double LocalAbsCurvInvM,
+            double PlannedLineLatM,
+            double TrackHalfWidthM,
+            double CarHalfWidthM,
+            bool bSideBySide);
 
         // Full lateral control step extracted cleanly from FRacingDriver::Drive().
         static FLateralControlOutput ComputeLateralControl(

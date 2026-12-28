@@ -792,7 +792,8 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const double CornerExtraClearM = (AbsUpcomingKSide > 0.012) ? SideBySideHairpinExtraClearM
             : ((AbsUpcomingKSide > 0.0055) ? SideBySideCornerExtraClearM : 0.0);
         const double PhaseExtraClearM = FMath::Max(Horizon.SideBySideExtraClearanceM, bLap1ZipperFunnel ? 0.22 : 0.0);
-        const double DoorBufferM = FMath::Max(0.82, Input.SideBySideClearanceM * 0.92) + CornerExtraClearM + PhaseExtraClearM;
+        const double HumanSideCushionM = ClosestSide->bIsHuman ? HumanDoorSafetyCushionM : 0.0;
+        const double DoorBufferM = FMath::Max(0.82, Input.SideBySideClearanceM * 0.92) + CornerExtraClearM + PhaseExtraClearM + HumanSideCushionM;
         const double MinLatSpacingM = Ego.HalfWidthM + ClosestSide->HalfWidthM + DoorBufferM;
         const double SideDs = FTourAISpatialField::WrapStationDeltaM(Ego.StationM, ClosestSide->StationM, TrackLenM);
 
@@ -1015,18 +1016,25 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     //   3. Hard FIA / Sweeper safety (!bHighSpeedSweeper, no 3-wide squeeze into narrow corners RoadWidth < 3*W_car + 2.4 m).
     // All former tactical pre-gates (bHasAttackUrgency, bStayInTowBeforePullOut, bCanO1/O2/O3,
     // bTightHairpin, bLap1HairpinLockout) are replaced by continuous physical terms inside J(T)!
-    if (!bActiveLaunchZipper && !ClosestSide && ClosestAhead && AheadPred)
+    if (!bActiveLaunchZipper && !ClosestSide && ClosestAhead && AheadPred
+        && !Input.bBlueFlagYieldActive && !Input.bDisableAttackDefense)
     {
         const double Dn = ClosestAhead->LateralM - Ego.LateralM;
         const double AbsDn = FMath::Abs(Dn);
         const double CombinedHalfW = Ego.HalfWidthM + ClosestAhead->HalfWidthM;
-        const double PhaseDoorMarginM = (Horizon.RacePhase == ERacePhase::Lap1Survival)
+        const bool bAheadIsHuman = ClosestAhead->bIsHuman || AheadPred->bIsHuman;
+        const double HumanDoorPadM = bAheadIsHuman ? HumanDoorSafetyCushionM : 0.0;
+        const double PhaseDoorMarginM = ((Horizon.RacePhase == ERacePhase::Lap1Survival)
             ? FMath::Max(Lap1DoorClearanceMarginM, Input.SideBySideClearanceM * 0.90)
-            : FMath::Max(0.85, Input.SideBySideClearanceM * 0.90);
+            : FMath::Max(0.85, Input.SideBySideClearanceM * 0.90)) + HumanDoorPadM;
         const double MinLatSpacingM = CombinedHalfW + PhaseDoorMarginM;
         const double ClosingMps = Ego.SpeedMps - ClosestAhead->SpeedMps;
         const double AheadAccelClamped = FMath::Clamp(AheadPred->FilteredAccelMps2, -16.0, 10.0);
         const bool bAheadBraking = (AheadAccelClamped < -1.2);
+        const double AttackTierScale = (Input.DifficultyTier >= 2) ? 1.0
+            : ((Input.DifficultyTier == 1) ? MediumAttackUtilityScale : LowAttackUtilityScale);
+        const double AttackTierPen = (Input.DifficultyTier >= 2) ? 0.0
+            : ((Input.DifficultyTier == 1) ? MediumAttackCostPenalty : LowAttackCostPenalty);
 
         const double C0PassScore = C0 ? C0->OvertakeScore : 0.65;
         const double C0ExitScore = C0 ? C0->ExitLeverageScore : 0.30;
@@ -1064,11 +1072,16 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             && (BestAheadGapM <= AttackCommitMaxGapM + 4.0);
         const int32 CommittedSign = bAttackCommitted ? Input.PrevCommittedPassSign : 0;
 
-        // Graceful Turn-In Abort: ONLY if still clearly behind at true turn-in (DistToApexM <= 28 m && gap > 2.5 m),
+        // Graceful Turn-In Abort: ONLY if still clearly behind at true turn-in (DistToApexM <= 18 m && gap > 3.4 m),
         // smoothly yield longitudinally on Ego's EXISTING side (NO cross-track swerve!) and transition to C7 exit switchback.
+        // P1-06: Trigger 6.0 m earlier when a Human target has clearly begun turning in (LateralVelMps * InsideSign > 0.6 m/s).
+        const bool bHumanTurningIn = bAheadIsHuman && (InsideSign != 0)
+            && ((AheadPred->LateralVelMps * double(InsideSign)) > HumanTurnInLatVelThreshMps);
+        const double EffectiveGracefulAbortDistM = AttackGracefulAbortDistM
+            + (bHumanTurningIn ? HumanTurnInEarlyAbortDistM : 0.0);
         const bool bGracefulAbortNow = bAttackCommitted
             && Input.bHasTrackSamples
-            && (DistToApexM <= AttackGracefulAbortDistM)
+            && (DistToApexM <= EffectiveGracefulAbortDistM)
             && (BestAheadGapM > AttackGracefulAbortGapM);
         const bool bHoldApexParallelNow = bAttackCommitted
             && !bGracefulAbortNow
@@ -1141,7 +1154,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const double HairpinSoftPen = HairpinCurvW * (bLap1HairpinSurvival ? HairpinSoftPenLap1 : HairpinSoftPenPostLap1)
             + Lap1BrkLungePen + MidCornerInitPen + LowPassZonePen;
         const double LateNoOverlapPen = (!bAttackCommitted && Input.bHasTrackSamples
-            && DistToApexM <= AttackGracefulAbortDistM && BestAheadGapM > AttackGracefulAbortGapM)
+            && DistToApexM <= EffectiveGracefulAbortDistM && BestAheadGapM > AttackGracefulAbortGapM)
             ? 1.25 : 0.0;
 
         // Active O5 Dummy Feint continuation or instant snap to unguarded outside!
@@ -1256,10 +1269,10 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     const double AlreadyOnInsideBonus = ((Ego.LateralM - ClosestAhead->LateralM) * SignIn > 0.50) ? 0.30 : 0.0;
                     const double DefBlockPen = Horizon.bLeadDefendingInside ? 0.45 : 0.0;
                     const double CommitBonus = (bHoldApexParallelNow && CommittedSign == SignIn) ? AttackCommitCostBonus : 0.0;
-                    const double BaseUtility = ActiveGainGate * (0.72 + 0.36 * C0PassScore + 0.32 * ComputedAeroDraft
+                    const double BaseUtility = AttackTierScale * (ActiveGainGate * (0.72 + 0.36 * C0PassScore + 0.32 * ComputedAeroDraft
                         + 0.24 * Input.InsideDiveBias + (bLateBrakePhase ? BrakeDiveBonus : 0.0) + BoldBonus * 0.85)
-                        + AlreadyOnInsideBonus * ProxW;
-                    C1.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - DefBlockPen) + CommitBonus;
+                        + AlreadyOnInsideBonus * ProxW);
+                    C1.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - DefBlockPen - AttackTierPen) + CommitBonus;
                 }
                 C1.LaneSlot = ELaneSlot::Inside;
                 C1.PrimaryOpponentIndex = ClosestAhead->CarIndex;
@@ -1281,9 +1294,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                     && C0 && C0->MinApexSpeedMps < 27.0 && DistToApexM < 85.0) ? 0.42 : 0.0;
                 const double CommitBonus = (bHoldApexParallelNow && CommittedSign == SignO3) ? AttackCommitCostBonus : 0.0;
 
-                const double BaseUtility = ActiveGainGate * (0.62 + 0.30 * C0PassScore + 0.26 * ComputedAeroDraft
+                const double BaseUtility = AttackTierScale * (ActiveGainGate * (0.62 + 0.30 * C0PassScore + 0.26 * ComputedAeroDraft
                     + HandoverBonus + DefCoverBonus + BiasBonus + BoldBonus * 0.65)
-                    + AlreadyOutBonus * ProxW;
+                    + AlreadyOutBonus * ProxW);
 
                 FLatticeCandidate& C2 = Out.Candidates[int32(ELatticeCandidateId::OutsideSweep)];
                 C2.Maneuver = EManeuverType::OutsideSweepMomentum;
@@ -1294,7 +1307,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 C2.PrimaryOpponentIndex = ClosestAhead->CarIndex;
                 C2.bUseCenterlineLat = true;
                 C2.bValid = true;
-                C2.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - TightSingleApexPen) + CommitBonus;
+                C2.CostIntent = -(BaseUtility - HairpinSoftPen - LateNoOverlapPen - TightSingleApexPen - AttackTierPen) + CommitBonus;
                 C2.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, C2.TargetTrackLatM, 0.0, PassTransLenM);
             }
 
@@ -1376,7 +1389,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     }
 
     // --- C5: DefensiveCover (D1 ProactiveOneMoveInside / D2 MidTrackSqueeze / D3 ExitProtection / D4 MirrorMgmt) ---
-    if (!bActiveLaunchZipper && !ClosestSide && ClosestBehind && InsideSign != 0)
+    // P1-02 / P1-03 / P1-04: Strictly disabled during BlueFlagYield (lapped car / quali out-lap) and CooldownCruise!
+    if (!bActiveLaunchZipper && !ClosestSide && ClosestBehind && InsideSign != 0
+        && !Input.bBlueFlagYieldActive && !Input.bDisableAttackDefense)
     {
         int32 NumRearThreats = 0;
         for (int32 I = 0; I < Field.NumNeighbors; ++I)
@@ -1536,7 +1551,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 else
                 {
                     const double BaseDefend = FMath::Max(Input.DefenseAssertiveness, Input.DriverDNA.DefenseCommitment);
-                    const double EffDefend = FMath::Clamp(BaseDefend * Horizon.DefenseAssertivenessScale, 0.25, 1.0);
+                    const double DefenseTierScale = (Input.DifficultyTier >= 2) ? 1.0
+                        : ((Input.DifficultyTier == 1) ? MediumDefenseAssertivenessScale : LowDefenseAssertivenessScale);
+                    const double EffDefend = FMath::Clamp(BaseDefend * Horizon.DefenseAssertivenessScale * DefenseTierScale, 0.15, 1.0);
                     EManeuverType DefPlay = Input.PrevActiveManeuver;
                     double ShiftM = Input.PrevDefendShiftM;
 

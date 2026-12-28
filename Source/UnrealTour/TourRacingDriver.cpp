@@ -86,8 +86,112 @@ double SolveTopSpeedMps(const FVehicleEnvelope& Car, double SpeedCapKph)
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
 // Guarantees 100% bit-identical FRouteBrakePlan & FTacticalCircuitGraph while eliminating
 // redundant TUMFTM QP solves across identical/repeated cars and warm/cold starts.
-// Version 39u: AI 4.3 Wave 1 unified FAIVehicleCapabilityView (Su7FrontAeroBalance=0.40 from registry).
-constexpr uint32 AiPlanCacheBuilderVer = 39u;
+// Version 40u: AI 4.3 Wave 2 wet grip deduplication (Compound.WetMu) + physical standing-water hydroplaning speed profile pass.
+constexpr uint32 AiPlanCacheBuilderVer = 40u;
+
+// AI 4.3 Wave 2 (P1-07): Physical high-speed standing-water hydroplaning attenuation pass for SolveSpeedProfile.
+// Matches UltraDrive.cpp:411 eta_hydro(v) exactly (strictly no-op when Wetness <= 0.35 on dry asphalt!).
+// Refines cornering speed ceilings by sqrt(eta_hydro(v)) and runs a backward braking integration pass
+// with eta_hydro(v)-attenuated braking capacity so wet high-speed corners never hydroplane washout.
+void ApplyWetHydroplaningSpeedProfilePass(
+    const TArray<FVector2D>& PointsM,
+    const TArray<double>& AbsCurvature,
+    const FVehicleEnvelope& Vehicle,
+    const TourBrakePlanner::FBrakeEnvelope& Env,
+    const TourBrakePlanner::FSpeedProfileConfig& SpeedCfg,
+    TArray<double>& InOutSpeeds,
+    TArray<double>& InOutAccels)
+{
+    if (Vehicle.Wetness <= TourAI::HydroplaningCal::WetThreshold) return;
+    const int32 N = PointsM.Num();
+    if (N < 3 || InOutSpeeds.Num() != N || AbsCurvature.Num() != N) return;
+
+    // 1. Scale high-speed cornering limits by sqrt(eta_hydro(v)) via 2 fixed-point iterations.
+    for (int32 I = 0; I < N; ++I)
+    {
+        if (AbsCurvature[I] <= 1.e-4) continue;
+        const double VDry = InOutSpeeds[I];
+        if (VDry <= TourAI::HydroplaningCal::StartSpeedMps) continue;
+        double VWet = VDry;
+        for (int32 Iter = 0; Iter < 2; ++Iter)
+        {
+            const double Eta = TourAI::HydroplaningCal::ComputeGripScale(VWet, Vehicle.Wetness);
+            VWet = VDry * FMath::Sqrt(FMath::Clamp(Eta, 0.50, 1.0));
+        }
+        InOutSpeeds[I] = FMath::Min(InOutSpeeds[I], VWet);
+    }
+
+    // 2. Closed-loop backward braking pass with hydroplaning-attenuated braking deceleration.
+    TourBrakePlanner::FBrakeEnvelope BrkEnv = Env;
+    BrkEnv.BrakeUse = SpeedCfg.BrakeUse;
+    BrkEnv.DownforceUse = SpeedCfg.DownforceUse;
+    BrkEnv.LateralUse = SpeedCfg.LateralUse;
+    for (int32 Pass = 0; Pass < 2; ++Pass)
+    {
+        for (int32 Step = N - 1; Step >= 0; --Step)
+        {
+            const int32 Next = (Step + 1) % N;
+            const double Ds = (PointsM[Next] - PointsM[Step]).Size();
+            if (Ds <= 1.e-3) continue;
+            const double VNext = InOutSpeeds[Next];
+            const double VCur = InOutSpeeds[Step];
+            if (VCur <= VNext + 1.e-4) continue;
+            const double VMid = FMath::Max(10.0, 0.5 * (VCur + VNext));
+            const double EtaBrk = TourAI::HydroplaningCal::ComputeGripScale(VMid, Vehicle.Wetness);
+            const auto D = TourBrakePlanner::DecelAtSpeed(BrkEnv, VMid, SpeedCfg.BrakeDeploy);
+            const double LatG = TourBrakePlanner::LateralAccelG(BrkEnv, VMid, 1.0);
+            const double MaxAy = FMath::Max(2.0, LatG * 9.81 * EtaBrk);
+            const double CurAy = VMid * VMid * AbsCurvature[Step];
+            const double RLat = FMath::Clamp(CurAy / MaxAy, 0.0, 0.98);
+            const double Share = FMath::Pow(FMath::Max(0.0, 1.0 - RLat * RLat), SpeedCfg.TrailBrakeExponent);
+            const double AeroDragDecel = (0.5 * 1.225 * VMid * VMid * (BrkEnv.BaseCdA + BrkEnv.BrakeDeltaCdA)) / FMath::Max(100.0, BrkEnv.MassKg);
+            const double TireDecel = FMath::Max(0.0, D.DecelMps2 - AeroDragDecel) * EtaBrk * Share;
+            const double EffDecel = FMath::Max(2.5, TireDecel + AeroDragDecel);
+            const double VAllow = FMath::Sqrt(VNext * VNext + 2.0 * EffDecel * Ds);
+            if (VAllow < InOutSpeeds[Step])
+            {
+                InOutSpeeds[Step] = VAllow;
+            }
+        }
+    }
+
+    // 3. Recompute planned longitudinal accelerations consistent with updated wet hydroplaning speeds.
+    InOutAccels.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        const int32 Next = (I + 1) % N;
+        const double Ds = FMath::Max(1.e-3, (PointsM[Next] - PointsM[I]).Size());
+        InOutAccels[I] = (InOutSpeeds[Next] * InOutSpeeds[Next] - InOutSpeeds[I] * InOutSpeeds[I]) / (2.0 * Ds);
+    }
+}
+
+void ApplyWetHydroplaningToRoutePlan(
+    const FVehicleEnvelope& Vehicle,
+    TourBrakePlanner::FRouteBrakePlan& InOutPlan)
+{
+    if (Vehicle.Wetness <= TourAI::HydroplaningCal::WetThreshold || !InOutPlan.IsValid()) return;
+    const int32 N = InOutPlan.Samples.Num();
+    TArray<FVector2D> Pts;
+    TArray<double> AbsK, Speeds, Accels;
+    Pts.SetNum(N);
+    AbsK.SetNum(N);
+    Speeds.SetNum(N);
+    Accels.SetNum(N);
+    for (int32 I = 0; I < N; ++I)
+    {
+        Pts[I] = InOutPlan.Samples[I].PointM;
+        AbsK[I] = InOutPlan.Samples[I].CurvatureInvM;
+        Speeds[I] = InOutPlan.Samples[I].TargetSpeedMps;
+        Accels[I] = InOutPlan.Samples[I].PlannedAccelMps2;
+    }
+    ApplyWetHydroplaningSpeedProfilePass(Pts, AbsK, Vehicle, InOutPlan.Envelope, InOutPlan.SpeedConfig, Speeds, Accels);
+    for (int32 I = 0; I < N; ++I)
+    {
+        InOutPlan.Samples[I].TargetSpeedMps = Speeds[I];
+        InOutPlan.Samples[I].PlannedAccelMps2 = Accels[I];
+        InOutPlan.Samples[I].bBrakingZone = Accels[I] <= InOutPlan.SpeedConfig.BrakingAccelThresholdMps2;
+    }
+}
 
 struct FCachedDriverPlanData
 {
@@ -141,8 +245,9 @@ uint64 HashVehicleEnvelope64(const FVehicleEnvelope& V, uint64 Seed)
     Add(V.TransientLatTauS); Add(V.AbsEfficiency); Add(V.AbsHighSpeedSlipLoss);
     Add(V.BrakeAttackTauS); Add(V.UndersteerGradientRadPerMps2); Add(V.CalibratedBrakeAnticipationS);
     Add(V.RollStiffnessNmPerRad); Add(V.StaticCamberAvgRad);
-    const uint8 Flags = (V.bUltra ? 1u : 0u) | (V.bGT3 ? 2u : 0u);
+    const uint8 Flags = (V.bUltra ? 1u : 0u) | (V.bGT3 ? 2u : 0u) | (V.bWetMode ? 4u : 0u);
     Add(Flags);
+    Add(V.Wetness);
     Add(V.AvailableDCWatts);
     return H;
 }
@@ -418,6 +523,7 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
             GradesPtr, VertKPtr,
             &LeftExitKerb, &RightExitKerb,
             CamberPtr);
+        ApplyWetHydroplaningToRoutePlan(Vehicle, Built->SharedPlan);
     }
     else
     {
@@ -449,6 +555,7 @@ TSharedRef<const FCachedDriverPlanData, ESPMode::ThreadSafe> ResolveOrBuildDrive
                 [&Vehicle](double V) { return Vehicle.Resistance(V); },
                 MaxSpeedMps, SolvedV, SolvedA,
                 GradesPtr, VertKPtr, CamberPtr, &SignedK);
+            ApplyWetHydroplaningSpeedProfilePass(PtsM, AbsK, Vehicle, Env, SCfg, SolvedV, SolvedA);
 
             TourBrakePlanner::FRouteBrakePlan OutPlan;
             OutPlan.Envelope = Env;
@@ -1235,9 +1342,15 @@ void FVehicleEnvelope::UseUltra(double GripScale, bool bPhysicsCompat, const TCH
         : TourBrakeModes::EBrakeMode::Race;
     const TourBrakeModes::FSetupProfile Profile =
         TourBrakeModes::FSetupProfile::ForMode(Mode, GripScale);
-    const double WetFactor = (Mode == TourBrakeModes::EBrakeMode::Wet) ? .78 : 1.;
-    Grip = Profile.Compound.DryMu * GripScale * WetFactor;
-    DriveGrip = Profile.Launch.bEnabled ? Profile.Launch.RoadMu * GripScale * WetFactor : Grip;
+    // AI 4.3 Wave 2 (P1-07): Deleted hardcoded WetFactor=0.78; read real Compound.WetMu directly!
+    const bool bWet = (Mode == TourBrakeModes::EBrakeMode::Wet);
+    bWetMode = bWet;
+    Wetness = bWet ? 1.0 : 0.0;
+    const double WetMuRatio = (bWet && Profile.Compound.DryMu > 1.e-6)
+        ? (Profile.Compound.WetMu / Profile.Compound.DryMu) : 1.0;
+    Grip = (bWet ? Profile.Compound.WetMu : Profile.Compound.DryMu) * GripScale;
+    DriveGrip = Profile.Launch.bEnabled
+        ? (Profile.Launch.RoadMu * GripScale * WetMuRatio) : Grip;
     LoadRefN = Profile.Compound.LoadRefN;
     LoadSlope = Profile.Compound.LoadSlope;
     LoadClampMin = Profile.Compound.LoadClampMin;
@@ -1304,8 +1417,14 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     bGT3 = true;
     Mass = E.MassKg;
     const auto& Compound = State.Compound;
-    const double WetFactor = State.BrakeControllerConfig.bWetMode ? .78 : 1.;
-    Grip = Compound.DryMu * GripScale * WetFactor;
+    // AI 4.3 Wave 2 (P1-07): Deleted hardcoded WetFactor=0.78; read real Compound.WetMu directly
+    // and use exact Compound.WetMu / Compound.DryMu ratio for MF6.2 BrakeMu!
+    const bool bWet = State.BrakeControllerConfig.bWetMode;
+    bWetMode = bWet;
+    Wetness = bWet ? 1.0 : 0.0;
+    const double WetMuRatio = (bWet && Compound.DryMu > 1.e-6)
+        ? (Compound.WetMu / Compound.DryMu) : 1.0;
+    Grip = (bWet ? Compound.WetMu : Compound.DryMu) * GripScale;
     DriveGrip = Grip;
     DrivenGripFraction = 1. - E.StaticFrontShare;
     AvailableDCWatts = 0.;
@@ -1356,7 +1475,7 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     double ExplicitCr = 0.0;
     if (State.bUseTireMF62)
     {
-        BrakeMu = State.TireMF62Front.PDx1 * GripScale * WetFactor;
+        BrakeMu = State.TireMF62Front.PDx1 * GripScale * WetMuRatio;
         BrakeLoadSlopeFront = FMath::Max(0.0, -State.TireMF62Front.PDx2);
         BrakeLoadSlopeRear = FMath::Max(0.0, -State.TireMF62Rear.PDx2);
         const double StaticFrontWheelN = 0.5 * Mass * 9.81 * StaticFrontShare;
@@ -1582,6 +1701,7 @@ TourBrakePlanner::FRouteBrakePlan FRacingDriver::BuildSharedHighPlan(const FRout
                 GradesPtr, VertKPtr,
                 &LeftExitKerb, &RightExitKerb,
                 CamberPtr));
+    ApplyWetHydroplaningToRoutePlan(Vehicle, *Built);
 
     // Pillar 1 (Circuit-Agnostic Bends): store the active circuit's bend windows inside FRouteBrakePlan
     // once at plan build time (falling back to Silverstone only for legacy null-survey unit tests).
@@ -1752,6 +1872,43 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     CachedCapability = BuildCapabilityView(55.0, 1.0, 1.0);
 }
 
+void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
+    EAIDifficulty InDifficulty, EAIPersonality InPersonality,
+    const TourAI::FDriverDNA* InDriverDNA)
+{
+    // AI 4.3 Wave 2 (P1-08): Hot-swap SharedPlan / Line / Speed / Profile mid-session WITHOUT zeroing
+    // live FilteredSteerRad, FilteredCmdAccelMps2, PrevThrottle/PrevBrake, or TotalDistanceM!
+    const TourAI::FLateralControlState SavedLateralState = LateralState;
+    const TourAI::FLongitudinalArbitratorState SavedLongitudinalState = LongitudinalState;
+    const double SavedConfidence = Confidence;
+    const double SavedTargetLatOff = TargetLateralOffsetM;
+    const double SavedLatBlendRate = LateralOffsetBlendRateMps;
+    const FRacecraftInput SavedRacecraft = ActiveRacecraft;
+    const TourAI::FAITireThermalSnapshot SavedThermal = LiveThermal;
+    const double SavedGravel = ActiveGravelFraction;
+    const double SavedDebris = ActiveMaxTireDebris;
+    const int32 SavedCarIdx = DriverCarIndex;
+    const FDriverTelemetry SavedTelemetry = LastTelemetry;
+    const TourAI::FLateralControlOutput SavedLatOut = LastLatOut;
+    const TourAI::FLongitudinalArbitratorOutput SavedLongOut = LastLongOut;
+
+    Plan(Road, Vehicle, CapKph, InDifficulty, InPersonality, InDriverDNA);
+
+    LateralState = SavedLateralState;
+    LongitudinalState = SavedLongitudinalState;
+    Confidence = SavedConfidence;
+    TargetLateralOffsetM = SavedTargetLatOff;
+    LateralOffsetBlendRateMps = SavedLatBlendRate;
+    ActiveRacecraft = SavedRacecraft;
+    LiveThermal = SavedThermal;
+    ActiveGravelFraction = SavedGravel;
+    ActiveMaxTireDebris = SavedDebris;
+    DriverCarIndex = SavedCarIdx;
+    LastTelemetry = SavedTelemetry;
+    LastLatOut = SavedLatOut;
+    LastLongOut = SavedLongOut;
+}
+
 void FRacingDriver::SetPowerBudget(double Watts)
 {
     // Legacy envelopes do not expose a DC limit. Quantise updates so a
@@ -1805,8 +1962,10 @@ TourAI::FAIVehicleCapabilityView FRacingDriver::BuildCapabilityView(double Speed
         RawBrakeDecel * TourAI::FrenetLatticeCal::CbfBrakeCapacitySafetyScale,
         TourAI::FrenetLatticeCal::CbfBrakeDecelMinMps2,
         TourAI::FrenetLatticeCal::CbfBrakeDecelMaxMps2);
+    const double HydroScale = TourAI::HydroplaningCal::ComputeGripScale(EvalV, Car.Wetness);
     Cap.EffectiveBrakeDecelMps2 = FMath::Max(5.0,
-        RawBrakeDecel * Profile.BrakeUse * Profile.MaxBrakePedal * FMath::Clamp(MuScale, 0.4, 1.2) * FMath::Clamp(AeroScale, 0.5, 1.1));
+        RawBrakeDecel * Profile.BrakeUse * Profile.MaxBrakePedal
+        * FMath::Clamp(MuScale, 0.4, 1.2) * FMath::Clamp(AeroScale, 0.5, 1.1) * HydroScale);
     TourBrakePlanner::FBrakeEnvelope LatEnv = Car.BuildBrakeEnvelope();
     LatEnv.LateralUse = 1.0;
     LatEnv.DownforceUse = 1.0;
@@ -2015,6 +2174,7 @@ void FRacingDriver::UpdateSpeeds()
         bHas3D ? &SavedVertK : nullptr,
         bHas3D ? &SavedCamber : nullptr,
         &SignedCurvature);
+    ApplyWetHydroplaningSpeedProfilePass(LinePointsM, Curvature, Car, Env, SpeedCfg, NewSpeeds, NewAccels);
 
     if (NewSpeeds.Num() == N)
     {
@@ -2100,6 +2260,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LatIn.FilteredLatAccelMps2 = LongitudinalState.FilteredLatAccelMps2;
     LatIn.bHasDriven = LongitudinalState.bHasDriven;
     LatIn.bReleaseGravelSteerClamp = ActiveRacecraft.bReleaseGravelSteerClamp;
+    LatIn.CircuitTopology = CircuitTopology.IsValid() ? &CircuitTopology : nullptr;
+    LatIn.CarIndex = DriverCarIndex;
     LastLatOut = TourAI::FTourAILateralSafety::ComputeLateralControl(LatIn, LateralState);
     Steering = LastLatOut.Steering;
 
@@ -2143,6 +2305,8 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LongIn.ActiveMaxTireDebris = ActiveMaxTireDebris;
     LongIn.bCommandingOffLineCorridor = LastLatOut.bCommandingOffLineCorridor;
     LongIn.bShiftActive = bShiftActive;
+    LongIn.CircuitTopology = CircuitTopology.IsValid() ? &CircuitTopology : nullptr;
+    LongIn.CarIndex = DriverCarIndex;
     LastLongOut = TourAI::FTourAILongitudinalArbitrator::Evaluate(LongIn, LongitudinalState);
 
     Throttle = LastLongOut.Throttle;
@@ -2267,5 +2431,37 @@ float ComputeGridLaunchRevPedal(
 
     // AllRedHold (5/5 red lights, 9.0..10.0 s): hold steady launch-RPM band ready for lights-out release.
     return float(FMath::Clamp(AllRedHoldBase + CarTrim + Feather, 0.0, 1.0));
+}
+
+double ComputeLaunchReactionDelayS(
+    EAIDifficulty Difficulty,
+    int32 CarIndex,
+    const TourAI::FDriverDNA& DNA)
+{
+    // AI 4.3 Wave 2 (P1-05): Deterministic difficulty + DNA staggered standing-start launch reaction delay.
+    // High: 0.08-0.16 s, Medium: 0.16-0.28 s, Low: 0.26-0.42 s.
+    double MinDelayS = 0.16;
+    double MaxDelayS = 0.28;
+    switch (Difficulty)
+    {
+    case EAIDifficulty::High:
+        MinDelayS = 0.08;
+        MaxDelayS = 0.16;
+        break;
+    case EAIDifficulty::Low:
+        MinDelayS = 0.26;
+        MaxDelayS = 0.42;
+        break;
+    case EAIDifficulty::Medium:
+    default:
+        MinDelayS = 0.16;
+        MaxDelayS = 0.28;
+        break;
+    }
+    const double Sharpness = FMath::Clamp(0.55 * DNA.RacecraftBoldness + 0.45 * DNA.BrakeAggression, 0.0, 1.0);
+    const double CarHash = TourAI::HashCarCornerUnit(FMath::Max(0, CarIndex), int32(Difficulty) + 17, 91u);
+    // Sharper DNA reacts toward MinDelayS while per-car hash spreads cars deterministically across the band.
+    const double U = FMath::Clamp(0.45 * (1.0 - Sharpness) + 0.55 * CarHash, 0.0, 1.0);
+    return FMath::Lerp(MinDelayS, MaxDelayS, U);
 }
 }

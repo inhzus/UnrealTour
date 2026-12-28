@@ -27,10 +27,14 @@ namespace ManeuverDetail
         // [Control-Theory] m: right-sized corner-entry flow buffer range [low .. high severity].
         inline constexpr double CornerFlowBufferMinM = 0.80;
         inline constexpr double CornerFlowBufferMaxM = 1.40;
-        // [Control-Theory] s: H_inf string-stable constant-time-headway range h_DNA in [0.11, 0.17] s
-        // (Item 327 Wave 2): keeps 8-car pelotons compressed without rear-car decel amplification or Chapel taps.
+        // [Control-Theory] s: H_inf string-stable constant-time-headway range h_DNA by difficulty (P1-05):
+        // High [0.11, 0.17] s (unchanged) -> Med [0.22, 0.28] s -> Low [0.35, 0.45] s.
         inline constexpr double TimeHeadwayBoldS = 0.11;
         inline constexpr double TimeHeadwayCautiousS = 0.17;
+        inline constexpr double TimeHeadwayMedBoldS = 0.22;
+        inline constexpr double TimeHeadwayMedCautiousS = 0.28;
+        inline constexpr double TimeHeadwayLowBoldS = 0.35;
+        inline constexpr double TimeHeadwayLowCautiousS = 0.45;
         // [Control-Theory] s^2/m: unexpected-braking gap padding gain (zero during normal planned corner braking).
         inline constexpr double UnexpBrakeGapGainCompact = 0.04;
         inline constexpr double UnexpBrakeGapGainNormal = 0.08;
@@ -227,7 +231,8 @@ namespace ManeuverDetail
         const FTrackPreviewView* TrackPreview = nullptr,
         const FHorizonCornerRef* C0 = nullptr,
         bool bCompactPackStart = false,
-        double TotalProgressM = 0.0)
+        double TotalProgressM = 0.0,
+        uint8 DifficultyTier = 2)
     {
         const FTrackFollowContext Ctx = SampleTrackFollowContext(TrackPreview, C0, Ego, Ahead);
         FContinuousFollowInput In;
@@ -246,12 +251,24 @@ namespace ManeuverDetail
         In.EgoPlanSpeedMps = Ctx.EgoPlanSpeedMps;
         In.LeadApexFloorMps = Ctx.LeadApexFloorMps;
         In.CornerApexRefMps = Ctx.CornerApexRefMps;
-        In.EgoPeakBrakeDecelMps2 = (TrackPreview && TrackPreview->PeakBrakeDecelMps2 > 1.0)
-            ? TrackPreview->PeakBrakeDecelMps2 : 0.0;
+        // P1-05: On Low/Med tiers, use FAIVehicleCapabilityView.EffectiveBrakeDecelMps2 (BrakeUse * MaxBrakePedal)
+        // so the follower never overestimates Low/Med braking capacity and never causes rear-end pileups.
+        // High tier preserves exact PeakBrakeDecelMps2 (zero regression).
+        if (DifficultyTier < 2 && TrackPreview && TrackPreview->VehicleCapability.bValid
+            && TrackPreview->VehicleCapability.EffectiveBrakeDecelMps2 > 1.0)
+        {
+            In.EgoPeakBrakeDecelMps2 = TrackPreview->VehicleCapability.EffectiveBrakeDecelMps2;
+        }
+        else
+        {
+            In.EgoPeakBrakeDecelMps2 = (TrackPreview && TrackPreview->PeakBrakeDecelMps2 > 1.0)
+                ? TrackPreview->PeakBrakeDecelMps2 : 0.0;
+        }
         In.TotalProgressM = TotalProgressM;
         In.bHasTrackPlan = Ctx.bHasPlan;
         In.bTightCornerMode = bTightCornerMode;
         In.bCompactPackStart = bCompactPackStart;
+        In.DifficultyTier = DifficultyTier;
         return FTourAIManeuverEngine::EvaluateContinuousFollower(In);
     }
 }
@@ -345,11 +362,28 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
     const double FlatOutSweeperW = FlatOutLeadW * FlatOutPlanW
         * (1.0 - SmoothStepRange(FlatOutMaxCurvInnerInvM, FlatOutMaxCurvOuterInvM, In.AbsUpcomingK));
 
-    // Constant-time-headway H_inf string-stable desired gap: g_des = g_hard + g_pad(K) + h_DNA * V_ego,
-    // with h_DNA in [0.11 s (bold), 0.17 s (cautious)].
-    const double HeadwayDnaS = In.bCompactPackStart
-        ? TimeHeadwayBoldS
-        : FMath::Lerp(TimeHeadwayCautiousS, TimeHeadwayBoldS, FMath::Clamp(In.RacecraftBoldness, 0.0, 1.0));
+    // Constant-time-headway H_inf string-stable desired gap: g_des = g_hard + g_pad(K) + h_DNA * V_ego.
+    // P1-05: High [0.11, 0.17] s -> Medium [0.22, 0.28] s -> Low [0.35, 0.45] s.
+    const double ClampedBold = FMath::Clamp(In.RacecraftBoldness, 0.0, 1.0);
+    double HeadwayDnaS = TimeHeadwayBoldS;
+    if (In.DifficultyTier >= 2)
+    {
+        HeadwayDnaS = In.bCompactPackStart
+            ? TimeHeadwayBoldS
+            : FMath::Lerp(TimeHeadwayCautiousS, TimeHeadwayBoldS, ClampedBold);
+    }
+    else if (In.DifficultyTier == 1)
+    {
+        HeadwayDnaS = In.bCompactPackStart
+            ? TimeHeadwayMedBoldS
+            : FMath::Lerp(TimeHeadwayMedCautiousS, TimeHeadwayMedBoldS, ClampedBold);
+    }
+    else
+    {
+        HeadwayDnaS = In.bCompactPackStart
+            ? TimeHeadwayLowBoldS
+            : FMath::Lerp(TimeHeadwayLowCautiousS, TimeHeadwayLowBoldS, ClampedBold);
+    }
     const double FlowBufferM = In.bCompactPackStart
         ? CompactStartFlowBufferM
         : FMath::Lerp(CornerFlowBufferMinM, CornerFlowBufferMaxM, FMath::Clamp(In.CornerSeverity, 0.0, 1.0));
@@ -791,6 +825,73 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     }
 
     // -------------------------------------------------------------------------
+    // 1b. AI 4.3 Wave 2 (P1-02 / P1-03): Blue Flag Lapping & Qualifying Flying-Lap Courtesy
+    //     Detects approaching lead-lap car (<= 45 m) for a lapped car (LapsBehind > Other.LapsBehind
+    //     or DeltaTotalProgressM >= 0.85 * TrackLenM) OR approaching flying-lap rival (< 60 m)
+    //     for an out-lap/slow-lap Qualifying AI (!Ego.bOnTimedFlyingLap && Other.bOnTimedFlyingLap).
+    //     Disables C5 defense, shifts smoothly 2.5-3.5 m off the racing line, applies -8% courtesy
+    //     speed lift, and smoothly resumes once the leader clears +8.0 m ahead!
+    // -------------------------------------------------------------------------
+    const FCarKinematicInput* BlueFlagLeader = nullptr;
+    double BlueFlagLeaderDsM = -999.0;
+    double BlueFlagLeaderBumperGapM = 999.0;
+    bool bBlueFlagYieldActive = false;
+    if (Input.AllCars && Input.NumCars > 1 && !Ego.bFinishedRace)
+    {
+        double BestTriggerDistM = 1.e9;
+        for (int32 K = 0; K < Input.NumCars; ++K)
+        {
+            const FCarKinematicInput& Other = Input.AllCars[K];
+            if (Other.CarIndex == Ego.CarIndex || Other.bRecovering) continue;
+
+            const double DeltaProgM = Other.TotalProgressM - Ego.TotalProgressM;
+            const bool bRaceBlueFlag = (Ego.LapsBehind > Other.LapsBehind)
+                || (TrackLenM > 1.0 && DeltaProgM >= BlueFlagCal::LappedProgressRatio * TrackLenM);
+            const bool bQualiBlueFlag = (!Ego.bOnTimedFlyingLap && Other.bOnTimedFlyingLap);
+            if (!bRaceBlueFlag && !bQualiBlueFlag) continue;
+
+            const double Ds = FTourAISpatialField::WrapStationDeltaM(Ego.StationM, Other.StationM, TrackLenM);
+            const double CombLen = CombinedLongitudinalExtentM(
+                Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
+                Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
+            const double BumperGapM = FMath::Abs(Ds) - CombLen;
+            const double MaxApproachM = bQualiBlueFlag
+                ? BlueFlagCal::QualiApproachTriggerM : BlueFlagCal::ApproachTriggerDistM;
+
+            const bool bWasYieldingToThis = Mem.bBlueFlagActive && (Mem.BlueFlagLeaderCarIndex == Other.CarIndex);
+            const bool bApproachingBehind = (Ds <= 0.0) && (BumperGapM <= MaxApproachM);
+            const bool bAlongside = (FMath::Abs(Ds) <= CombLen + 0.80);
+            const bool bClearingAhead = bWasYieldingToThis && (Ds > 0.0) && (BumperGapM < BlueFlagCal::ClearAheadDistM);
+            if (bApproachingBehind || bAlongside || bClearingAhead)
+            {
+                const double Metric = FMath::Abs(Ds);
+                if (Metric < BestTriggerDistM)
+                {
+                    BestTriggerDistM = Metric;
+                    BlueFlagLeader = &Other;
+                    BlueFlagLeaderDsM = Ds;
+                    BlueFlagLeaderBumperGapM = BumperGapM;
+                    bBlueFlagYieldActive = true;
+                }
+            }
+        }
+    }
+    if (!bBlueFlagYieldActive)
+    {
+        Mem.bBlueFlagActive = false;
+        Mem.BlueFlagLeaderCarIndex = INDEX_NONE;
+        Mem.BlueFlagYieldSign = 0;
+    }
+    else
+    {
+        // Suppress any lingering defensive latch immediately upon Blue Flag trigger.
+        Mem.DefendHoldTimerS = 0.0;
+        Mem.ExitProtectTimerS = 0.0;
+    }
+
+    const bool bDisableAttackDefense = Input.bDisableAttackDefense || Ego.bFinishedRace;
+
+    // -------------------------------------------------------------------------
     // 2. LAYER 3B: UNIFIED 9-CANDIDATE C^2 QUINTIC FRENET LATERAL LATTICE
     //    Replaces legacy Priority 0..4 lateral waterfall with a single continuous
     //    cost-minimized trajectory over C0..C8 + Lap 1 Two-Lane Zipper.
@@ -840,6 +941,9 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     LatIn.PrevSwitchbackArmedTimerS = Mem.SwitchbackArmedTimerS;
     LatIn.PrevSwitchbackTargetCar = Mem.SwitchbackTargetCar;
     LatIn.PrevExitProtectTimerS = Mem.ExitProtectTimerS;
+    LatIn.DifficultyTier = Input.DifficultyTier;
+    LatIn.bBlueFlagYieldActive = bBlueFlagYieldActive;
+    LatIn.bDisableAttackDefense = bDisableAttackDefense;
 
     const FLatticeEvalOutput LatOut = FTourAIFrenetLattice::EvaluateLattice(LatIn, Mem.LatticeMem);
 
@@ -969,13 +1073,95 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         Mem.CommittedTargetId = INDEX_NONE;
     }
 
-    // Fast path for pure free air (0 neighbors, no 240 m yellow-flag obstacle, not in launch zipper).
-    if (!LatOut.bInLaunchZipper && Field.NumNeighbors == 0 && !Field.bYellowFlagAhead && !LatOut.bActive)
+    // Fast path for pure free air (0 neighbors, no 240 m yellow-flag obstacle, no blue-flag yield, not in launch zipper).
+    if (!LatOut.bInLaunchZipper && Field.NumNeighbors == 0 && !Field.bYellowFlagAhead && !LatOut.bActive && !bBlueFlagYieldActive)
     {
+        if (bDisableAttackDefense)
+        {
+            Plan.DriverMode = EAIDriverMode::CooldownCruise;
+        }
         Mem.ActiveManeuver = Plan.Maneuver;
         Mem.ActiveLaneSlot = Plan.LaneSlot;
         Mem.LastDesiredOffsetM = 0.0;
         return Plan;
+    }
+
+    if (bDisableAttackDefense)
+    {
+        Plan.DriverMode = EAIDriverMode::CooldownCruise;
+    }
+
+    // AI 4.3 Wave 2 (P1-02 / P1-03): Execute smooth off-line BlueFlagYield trajectory + -8% courtesy lift.
+    if (bBlueFlagYieldActive && BlueFlagLeader && !LatOut.bInLaunchZipper)
+    {
+        int32 YieldSign = Mem.BlueFlagYieldSign;
+        if (!Mem.bBlueFlagActive || Mem.BlueFlagLeaderCarIndex != BlueFlagLeader->CarIndex || YieldSign == 0)
+        {
+            const double RoomRightM = SafeHalfW - Input.PlannedLineLatM;
+            const double RoomLeftM  = Input.PlannedLineLatM - (-SafeHalfW);
+            const double LeaderOffPlanM = BlueFlagLeader->LateralM - Input.PlannedLineLatM;
+            if (FMath::Abs(LeaderOffPlanM) >= 1.10)
+            {
+                YieldSign = (LeaderOffPlanM > 0.0) ? -1 : +1;
+            }
+            else if (FMath::Abs(RoomRightM - RoomLeftM) >= 0.60)
+            {
+                YieldSign = (RoomRightM >= RoomLeftM) ? +1 : -1;
+            }
+            else if (Horizon.InsideSign != 0)
+            {
+                // Default to outside of upcoming corner so leader keeps clean apex turn-in.
+                YieldSign = -Horizon.InsideSign;
+            }
+            else
+            {
+                YieldSign = (Ego.LateralM >= BlueFlagLeader->LateralM) ? +1 : -1;
+            }
+            Mem.bBlueFlagActive = true;
+            Mem.BlueFlagLeaderCarIndex = BlueFlagLeader->CarIndex;
+            Mem.BlueFlagYieldSign = YieldSign;
+        }
+
+        // Shift 2.5-3.5 m off the racing line on straights/non-apex sections; keep safe interior margin at tight apexes.
+        const double NonApexW = 1.0 - SmoothStepRange(0.006, BlueFlagCal::NonApexCurvLimitInvM, Input.NearCurvAbs);
+        const double DesiredShiftM = FMath::Lerp(BlueFlagCal::YieldOffLineMinM * 0.70, BlueFlagCal::YieldOffLineNominalM, NonApexW);
+        double YieldLatM = FMath::Clamp(Input.PlannedLineLatM + double(YieldSign) * DesiredShiftM, -SafeHalfW, SafeHalfW);
+
+        // Ensure >= 2.5 m off-line on straights whenever track width permits, and never cut into leader's lane!
+        const double CombW = Ego.HalfWidthM + BlueFlagLeader->HalfWidthM;
+        const double MinSafeSepM = CombW + 0.90;
+        if (FMath::Abs(YieldLatM - BlueFlagLeader->LateralM) < MinSafeSepM)
+        {
+            const double PushLatM = FMath::Clamp(BlueFlagLeader->LateralM + double(YieldSign) * MinSafeSepM, -SafeHalfW, SafeHalfW);
+            if (FMath::Abs(PushLatM - BlueFlagLeader->LateralM) > FMath::Abs(YieldLatM - BlueFlagLeader->LateralM))
+            {
+                YieldLatM = PushLatM;
+            }
+        }
+
+        const double SafeSpdB = FMath::Max(10.0, Ego.SpeedMps);
+        const double NPrime0 = FMath::Clamp(Ego.LateralVelMps / SafeSpdB, -0.18, 0.18);
+        const double NDoublePrime0 = FMath::Clamp(Mem.LatticeMem.LastLatCurvInvM, -0.012, 0.012);
+        const double YieldPolyLenM = FMath::Clamp(SafeSpdB * 1.15, 22.0, 75.0);
+        const double StepDsM = FMath::Max(0.20, SafeSpdB * SafeDt);
+
+        Plan.DriverMode = EAIDriverMode::BlueFlagYield;
+        Plan.Maneuver = EManeuverType::StrategicYield;
+        Plan.LaneSlot = (YieldSign < 0) ? ELaneSlot::Inside : ELaneSlot::Outside;
+        Plan.TargetTrackLatM = YieldLatM;
+        Plan.BlendRateMps = BlueFlagCal::YieldBlendRateMps;
+        Plan.PrimaryOpponentIndex = BlueFlagLeader->CarIndex;
+        Plan.bUseTrackCenterlineLat = true;
+        Plan.bActive = true;
+        Plan.BlueFlagSpeedScale = BlueFlagCal::YieldSpeedScale;
+        Plan.QuinticPoly = FQuinticLateralPoly::Solve(Ego.LateralM, NPrime0, NDoublePrime0, YieldLatM, 0.0, YieldPolyLenM);
+        Plan.QuinticNextLatM = Plan.QuinticPoly.EvalPos(StepDsM);
+        Plan.QuinticSlope = Plan.QuinticPoly.EvalSlope(StepDsM);
+        Plan.QuinticCurvInvM = FMath::Clamp(Plan.QuinticPoly.EvalCurv(StepDsM), -0.015, 0.015);
+        Plan.bHasQuinticPoly = true;
+        // Suppress unused-variable warnings on BlueFlagLeaderDsM/BlueFlagLeaderBumperGapM while documenting clearance.
+        (void)BlueFlagLeaderDsM;
+        (void)BlueFlagLeaderBumperGapM;
     }
 
     // AI 4.3 Wave 1 (P0-05): 240 m Yellow-Flag Stationary/Slow Obstacle Bypass & Kinematic Stop.
@@ -1198,7 +1384,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     Ego, *AheadCar, Nb.InitialBumperGapArcM, HardBumperBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                    bLeadBrk || bCloseCoast, Input.TrackPreview, C0, true, Input.TotalProgressM);
+                    bLeadBrk || bCloseCoast, Input.TrackPreview, C0, true, Input.TotalProgressM, Input.DifficultyTier);
                 AccumulateFollow(LOut, LW, Nb.MinTtcS, Nb.InitialBumperGapArcM, AheadCar->CarIndex);
             }
         }
@@ -1317,7 +1503,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         Ego, *AheadCar, Nb.InitialBumperGapArcM, HardBumperBufferM, AbsUpcomingKSide,
                         CornerApproachWeight, CornerSeverity, DirtyAirDownforceScale, ComputedAeroDraft,
                         Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, Input.TrackPreview, C0,
-                        bLap1ZipperCompact, Input.TotalProgressM);
+                        bLap1ZipperCompact, Input.TotalProgressM, Input.DifficultyTier);
                     AccumulateFollow(POut, PackW, Nb.MinTtcS, Nb.InitialBumperGapArcM, AheadCar->CarIndex);
                 }
             }
@@ -1413,7 +1599,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     Ego, *ClosestAhead, AheadGapArcM, EffBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                    bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact, Input.TotalProgressM);
+                    bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact, Input.TotalProgressM, Input.DifficultyTier);
                 MOut.SpeedEnvelopeMps += 45.0 * (1.0 - LaneW) * (1.0 - LaneW);
                 // When the rival is laterally separated in the adjacent staggered column on Lap 1
                 // hairpin entry (AbsDn >= CombW + 0.55 m), floor the continuous cap at the non-stall
@@ -1482,7 +1668,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         Ego, *OtherAhead, Nb.InitialBumperGapArcM, HardBumperBufferM,
                         AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                         DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                        bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact, Input.TotalProgressM);
+                        bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact, Input.TotalProgressM, Input.DifficultyTier);
                     if (bLap1HairpinSurvival && DnToEgo >= OtherCombW + 0.55 && Nb.InitialBumperGapArcM > HardBumperBufferM)
                     {
                         using namespace ManeuverDetail::FollowControlCal;

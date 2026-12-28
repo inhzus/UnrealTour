@@ -166,12 +166,24 @@ namespace SpatialFieldDetail
             }
             else
             {
-                // Relax smoothly from current lateral velocity toward the racing line (or hold if already far off).
+                // P1-06: For Human Car 0, extrapolate with velocity inertia instead of hard snapping onto the AI
+                // racing line, and widen lateral uncertainty sigma (0.12 + 0.24*T, capped 0.95 m).
                 const double RelaxTarget = Preview.HasSamples() ? FMath::Clamp(RefLat, -SafeHw, SafeHw) : Preview.FallbackPlanLatM;
-                const double DesireVel = FMath::Clamp((RelaxTarget - Lat) / 1.45, -2.2, 2.2);
-                const double VelBlend = FMath::Exp(-PredStepDtS / 0.55);
-                LatVel = LatVel * VelBlend + DesireVel * (1.0 - VelBlend);
-                Lat = FMath::Clamp(Lat + LatVel * PredStepDtS, -SafeHw, SafeHw);
+                if (Car.bIsHuman)
+                {
+                    const double DesireVel = FMath::Clamp((RelaxTarget - Lat) / 4.20, -1.0, 1.0);
+                    const double VelBlend = FMath::Exp(-PredStepDtS / 1.65);
+                    LatVel = LatVel * VelBlend + DesireVel * (1.0 - VelBlend);
+                    Lat = FMath::Clamp(Lat + LatVel * PredStepDtS, -SafeHw, SafeHw);
+                }
+                else
+                {
+                    // Relax smoothly from current lateral velocity toward the racing line (or hold if already far off).
+                    const double DesireVel = FMath::Clamp((RelaxTarget - Lat) / 1.45, -2.2, 2.2);
+                    const double VelBlend = FMath::Exp(-PredStepDtS / 0.55);
+                    LatVel = LatVel * VelBlend + DesireVel * (1.0 - VelBlend);
+                    Lat = FMath::Clamp(Lat + LatVel * PredStepDtS, -SafeHw, SafeHw);
+                }
             }
 
             FPredictedTrajectoryPoint Pt;
@@ -179,7 +191,9 @@ namespace SpatialFieldDetail
             Pt.StationM = S;
             Pt.LateralM = Lat;
             Pt.SpeedMps = V;
-            Pt.LateralSigmaM = FMath::Min(0.55, 0.08 + 0.14 * T);
+            Pt.LateralSigmaM = Car.bIsHuman
+                ? FMath::Min(0.95, 0.12 + 0.24 * T)
+                : FMath::Min(0.55, 0.08 + 0.14 * T);
             OutSteps[K] = Pt;
         }
     }
@@ -200,7 +214,7 @@ namespace SpatialFieldDetail
             OutStationM = Start.StationM;
             OutLateralM = Start.LateralM;
             OutSpeedMps = Start.SpeedMps;
-            OutSigmaM = 0.08;
+            OutSigmaM = Start.bIsHuman ? 0.12 : 0.08;
             return;
         }
         const double MaxT = PredHorizonSteps * PredStepDtS;
@@ -211,7 +225,7 @@ namespace SpatialFieldDetail
         const double S0 = (Lo < 0) ? Start.StationM : Steps[Lo].StationM;
         const double L0 = (Lo < 0) ? Start.LateralM : Steps[Lo].LateralM;
         const double V0 = (Lo < 0) ? Start.SpeedMps : Steps[Lo].SpeedMps;
-        const double Sig0 = (Lo < 0) ? 0.08 : Steps[Lo].LateralSigmaM;
+        const double Sig0 = (Lo < 0) ? (Start.bIsHuman ? 0.12 : 0.08) : Steps[Lo].LateralSigmaM;
         const double T0 = (Lo < 0) ? 0.0 : Steps[Lo].TimeS;
         const double T1 = Steps[Hi].TimeS;
         const double Alpha = (T1 > T0 + 1.e-6) ? FMath::Clamp((ClampedT - T0) / (T1 - T0), 0.0, 1.0) : 1.0;
@@ -606,6 +620,7 @@ void FTourAISpatialField::BuildSpatialField(
         Pred.HalfLengthM = Other.HalfLengthM;
         Pred.FrontOverhangM = Other.FrontOverhangM;
         Pred.RearOverhangM = Other.RearOverhangM;
+        Pred.bIsHuman = Other.bIsHuman;
 
         const double CombinedHalfLen = CombinedLongitudinalExtentM(
             Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),

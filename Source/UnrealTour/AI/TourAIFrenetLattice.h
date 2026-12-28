@@ -239,6 +239,19 @@ namespace TourAI
         // [Physical] m: unified track-centerline frame entry/exit proximity hysteresis (Item 329 Wave 4).
         inline constexpr double UnifiedCenterlineRangeM     = 35.0;
         inline constexpr double UnifiedCenterlineExitRangeM = 45.0;
+
+        // [Physical] P1-06 Human Car 0 wheel-to-wheel door cushion & early turn-in graceful abort.
+        inline constexpr double HumanDoorSafetyCushionM     = 0.25; // m: extra lateral door safety cushion vs human
+        inline constexpr double HumanTurnInLatVelThreshMps  = 0.60; // m/s: LateralVelMps * InsideSign turn-in onset
+        inline constexpr double HumanTurnInEarlyAbortDistM  = 6.00; // m: earlier GracefulAbort trigger vs turning-in human
+
+        // [Tuned] P1-05 EAIDifficulty racecraft scaling (100% neutral 1.0 / 0.0 on High tier).
+        inline constexpr double MediumAttackUtilityScale        = 0.78;
+        inline constexpr double LowAttackUtilityScale           = 0.55;
+        inline constexpr double MediumAttackCostPenalty         = 0.18;
+        inline constexpr double LowAttackCostPenalty            = 0.42;
+        inline constexpr double MediumDefenseAssertivenessScale = 0.72;
+        inline constexpr double LowDefenseAssertivenessScale    = 0.45;
     }
 
     // FQuinticLateralPoly is declared in TourAIRacecraftTypes.h (shared POD) and implemented in TourAIFrenetLattice.cpp.
@@ -339,6 +352,10 @@ namespace TourAI
         double PrevSwitchbackArmedTimerS = 0.0;
         int32 PrevSwitchbackTargetCar = INDEX_NONE;
         double PrevExitProtectTimerS = 0.0;
+        // AI 4.3 Wave 2 (P1-02 / P1-03 / P1-04 / P1-05): Difficulty tier (0=Low,1=Med,2=High) & yield/cooldown guards.
+        uint8 DifficultyTier = 2;
+        bool bBlueFlagYieldActive = false;
+        bool bDisableAttackDefense = false;
     };
 
     // Output of unified 9-candidate C^2 Frenet lattice evaluation (pure POD, zero heap).

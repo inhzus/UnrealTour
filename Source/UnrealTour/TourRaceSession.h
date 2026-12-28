@@ -61,7 +61,38 @@ namespace TourRace
         double StationOffsetM = 0.0;
         // Signed lateral offset from track centerline (m; + = right, - = left).
         double LateralOffsetM = 0.0;
+        // AI 4.3 Wave 2 (P1-03): Per-slot staggered release delay (s; e.g. 4.0 s for Qualifying 1-AI).
+        double ReleaseDelayS = 0.0;
     };
+
+    // AI 4.3 Wave 2 (P1-03 / P1-05): Unified per-car launch hold check combining global 5-red-lights,
+    // Qualifying 1-AI staggered release (4.0 s or >= 120 m gap), and difficulty+DNA standing-start reaction delay.
+    inline bool IsCarStaggeredLaunchHoldActive(
+        bool bGlobalStartHold,
+        bool bStartSequenceEnabled,
+        double RaceElapsedS,
+        double SlotReleaseDelayS,
+        double PlayerGapAheadM,
+        bool bIsAiCar,
+        bool bMultiCarSession,
+        TourDrive::EAIDifficulty Difficulty,
+        int32 CarIndex,
+        const TourAI::FDriverDNA& DNA)
+    {
+        if (bGlobalStartHold) return true;
+        if (SlotReleaseDelayS > 0.0)
+        {
+            if (RaceElapsedS < SlotReleaseDelayS && PlayerGapAheadM < TourAI::BlueFlagCal::QualiStaggerGapM)
+                return true;
+        }
+        if (bStartSequenceEnabled && bIsAiCar && bMultiCarSession)
+        {
+            const double ReactDelayS = TourDrive::ComputeLaunchReactionDelayS(Difficulty, CarIndex, DNA);
+            if (RaceElapsedS < ReactDelayS)
+                return true;
+        }
+        return false;
+    }
 
     // Staggered FIA-style grid spacing constants on Silverstone GP start/finish straight.
     // [Source/Rationale] Silverstone start/finish width is ~14.4 m (half-width ~7.2 m);
@@ -115,6 +146,7 @@ namespace TourRace
         double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }
         int32 LapCount = 0;
         int32 LapGoal = 0;
+        int32 LapsBehind = 0;
         double LapProgressM = 0.0;
         double TotalProgressM = 0.0;
         double TotalPenaltyS = 0.0;
@@ -126,6 +158,9 @@ namespace TourRace
         bool bRecovering = false;
         bool bStartHold = false;
         bool bHighDifficulty = false;
+        // AI 4.3 Wave 2 (P1-03 / P1-05): Qualifying timed flying-lap status & difficulty tier (0=Low,1=Med,2=High).
+        bool bOnTimedFlyingLap = true;
+        uint8 DifficultyTier = 2;
         ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
         bool bHasVehicleId = false;
         bool bHasFilteredAccel = false;
@@ -318,6 +353,9 @@ namespace TourRace
         double PrevFollowCapMps = 0.0;
         bool bWasYielding = false;
         double SlowDeadlockTimerS = 0.0;
+        bool bBlueFlagActive = false;
+        int32 BlueFlagLeaderCarIndex = INDEX_NONE;
+        int32 BlueFlagYieldSign = 0;
         double PrevEgoLateralM = 0.0;
         double EgoLateralVelMps = 0.0;
         bool bHasPrevEgoLat = false;
@@ -347,6 +385,7 @@ namespace TourRace
         uint8 LatticeWinnerId = 0;
         uint16 LatticeValidMask = 0;
         double NominalLineLatM = 0.0;
+        TourAI::EAIDriverMode DriverMode = TourAI::EAIDriverMode::Racing;
     };
 
     // Wrap signed longitudinal separation (Other - Ego) onto [-TrackLengthM/2, +TrackLengthM/2).

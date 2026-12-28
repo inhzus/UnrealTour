@@ -1,4 +1,5 @@
 #include "TourAILateralSafety.h"
+#include "TourAICircuitTopology.h"
 #include "TourAISpatialField.h"
 #include "TourAITrajectorySolver.h"
 #include "../TourRacingDriver.h"
@@ -134,6 +135,118 @@ double FTourAILateralSafety::ComputeFourWheelYawBarrier(
         HeadingYawRad, CarHalfWidthM, HalfTrackM, TireTreadHalfM, FrontAxleM, RearAxleM);
     return FTourAISafetyCBF::ComputeTrackBoundaryBarrier(
         CenterLatM, LatVelMps, LookaheadTrackHalfWidthM, WEff, MarginM, AvailLatAccelMps2);
+}
+
+FHumanCornerSkillVariance FTourAILateralSafety::ComputeHumanCornerSkillVariance(
+    int32 CarIndex,
+    uint8 DifficultyTier,
+    double StationM,
+    double TrackLengthM,
+    const FTacticalCircuitGraph* Topology,
+    double LocalAbsCurvInvM,
+    double PlannedLineLatM,
+    double TrackHalfWidthM,
+    double CarHalfWidthM,
+    bool bSideBySide)
+{
+    FHumanCornerSkillVariance Out;
+    // Strictly ZERO on High difficulty (guarantees +0.000 s Solo High zero regression).
+    if (DifficultyTier >= 2)
+    {
+        return Out;
+    }
+
+    const bool bLow = (DifficultyTier == 0);
+    const double EarlyMinM = bLow ? 7.0 : 4.0;
+    const double EarlyMaxM = bLow ? 12.0 : 7.5;
+    const double ApexMinM  = bLow ? 0.38 : 0.25;
+    const double ApexMaxM  = bLow ? 0.60 : 0.38;
+    const double ExitMinSc = bLow ? 0.88 : 0.94;
+    const double ExitMaxSc = bLow ? 0.94 : 0.98;
+    const double WhiteLineSafeBoundM = FMath::Max(0.50, TrackHalfWidthM - CarHalfWidthM - 0.35);
+
+    if (Topology && Topology->IsValid() && TrackLengthM > 1.0)
+    {
+        const double WrappedS = WrapStationPositiveM(StationM, TrackLengthM);
+        constexpr double BrakeLeadWindowM = 28.0;
+        constexpr double ExitTrailWindowM = 35.0;
+
+        for (const FTacticalCornerNode& Corner : Topology->Corners)
+        {
+            // Compute wrapped distances relative to BrakePoint / Entry / Apex / Exit.
+            const double BrakeStartM = WrapStationPositiveM(Corner.BrakePointM - BrakeLeadWindowM, TrackLengthM);
+            const double SpanBrakeToExitM = WrapStationForwardM(BrakeStartM, Corner.ExitStationM, TrackLengthM) + ExitTrailWindowM;
+            const double RelFromStartM = WrapStationForwardM(BrakeStartM, WrappedS, TrackLengthM);
+            if (RelFromStartM > SpanBrakeToExitM) continue;
+
+            const double UBrake = HashCarCornerUnit(CarIndex, Corner.CornerId, 1u);
+            const double UApex  = HashCarCornerUnit(CarIndex, Corner.CornerId, 2u);
+            const double USign  = HashCarCornerUnit(CarIndex, Corner.CornerId, 3u);
+            const double UExit  = HashCarCornerUnit(CarIndex, Corner.CornerId, 4u);
+
+            Out.ActiveCornerId = Corner.CornerId;
+            Out.bInCornerWindow = true;
+
+            // 1. Slightly earlier corner-level braking (+4..12 m) in approach -> apex window.
+            const double DistStartToApexM = WrapStationForwardM(BrakeStartM, Corner.ApexStationM, TrackLengthM);
+            if (RelFromStartM <= DistStartToApexM)
+            {
+                const double BrakeEnvW = SmoothStepRange(0.0, BrakeLeadWindowM, RelFromStartM)
+                    * (1.0 - SmoothStepRange(FMath::Max(0.0, DistStartToApexM - 15.0), DistStartToApexM, RelFromStartM));
+                Out.EarlyBrakeShiftM = FMath::Lerp(EarlyMinM, EarlyMaxM, UBrake) * BrakeEnvW;
+            }
+
+            // 2. Bounded apex lateral offset (0.25-0.60 m), strictly clamped inside white lines,
+            //    curvature-gated to strictly 0.0 m on straights (LocalAbsCurvInvM <= 0.0022) and disabled when side-by-side!
+            const double DistStartToEntryM = WrapStationForwardM(BrakeStartM, Corner.EntryStationM, TrackLengthM);
+            const double DistStartToExitM  = WrapStationForwardM(BrakeStartM, Corner.ExitStationM, TrackLengthM);
+            const double CornerCurvGate = SmoothStepRange(0.0022, 0.0050, LocalAbsCurvInvM);
+            if (!bSideBySide && CornerCurvGate > 1.e-4 && RelFromStartM >= DistStartToEntryM && RelFromStartM <= DistStartToExitM)
+            {
+                const double BellW = ((RelFromStartM <= DistStartToApexM)
+                    ? SmoothStepRange(DistStartToEntryM, DistStartToApexM, RelFromStartM)
+                    : (1.0 - SmoothStepRange(DistStartToApexM, DistStartToExitM, RelFromStartM))) * CornerCurvGate;
+                // Bias slightly outward from apex (classic human slight apex miss), strictly inside white lines.
+                const double MissSign = (USign < 0.72) ? double(-Corner.TurnSign) : double(Corner.TurnSign);
+                const double RawOffM = MissSign * FMath::Lerp(ApexMinM, ApexMaxM, UApex) * BellW;
+                const double ClampedTargetLatM = FMath::Clamp(PlannedLineLatM + RawOffM, -WhiteLineSafeBoundM, WhiteLineSafeBoundM);
+                Out.ApexOffsetM = ClampedTargetLatM - PlannedLineLatM;
+            }
+
+            // 3. Slightly later exit throttle out of corner apex.
+            if (RelFromStartM >= DistStartToApexM && RelFromStartM <= DistStartToExitM + ExitTrailWindowM)
+            {
+                const double ExitEnvW = SmoothStepRange(DistStartToApexM, DistStartToApexM + 10.0, RelFromStartM)
+                    * (1.0 - SmoothStepRange(DistStartToExitM, DistStartToExitM + ExitTrailWindowM, RelFromStartM));
+                Out.ExitThrottleScale = FMath::Lerp(1.0, FMath::Lerp(ExitMinSc, ExitMaxSc, UExit), ExitEnvW);
+            }
+            return Out;
+        }
+        // Strictly ZERO on straights!
+        return Out;
+    }
+
+    // Fallback when topology graph is absent (synthetic unit-test circuits): strictly 0 on straights (< 0.0022 1/m).
+    if (LocalAbsCurvInvM >= 0.0040)
+    {
+        const int32 PseudoCornerId = int32(FMath::FloorToDouble(FMath::Max(0.0, StationM) / 180.0));
+        const double CurvBellW = SmoothStepRange(0.0040, 0.0095, LocalAbsCurvInvM);
+        const double UBrake = HashCarCornerUnit(CarIndex, PseudoCornerId, 1u);
+        const double UApex  = HashCarCornerUnit(CarIndex, PseudoCornerId, 2u);
+        const double USign  = HashCarCornerUnit(CarIndex, PseudoCornerId, 3u);
+        const double UExit  = HashCarCornerUnit(CarIndex, PseudoCornerId, 4u);
+        Out.ActiveCornerId = PseudoCornerId;
+        Out.bInCornerWindow = true;
+        Out.EarlyBrakeShiftM = FMath::Lerp(EarlyMinM, EarlyMaxM, UBrake) * CurvBellW;
+        if (!bSideBySide)
+        {
+            const double RawOffM = ((USign < 0.5) ? -1.0 : +1.0) * FMath::Lerp(ApexMinM, ApexMaxM, UApex) * CurvBellW;
+            const double ClampedTargetLatM = FMath::Clamp(PlannedLineLatM + RawOffM, -WhiteLineSafeBoundM, WhiteLineSafeBoundM);
+            Out.ApexOffsetM = ClampedTargetLatM - PlannedLineLatM;
+        }
+        Out.ExitThrottleScale = FMath::Lerp(1.0, FMath::Lerp(ExitMinSc, ExitMaxSc, UExit), CurvBellW);
+    }
+    return Out;
 }
 
 FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
@@ -470,9 +583,22 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
 
     const double StationM = In.Here.Along * 0.01;
     State.TotalDistanceM += V * SafeDt;
-    const double WanderM = Profile.LineJitterAmplitudeM > 0.0
-        ? (Profile.LineJitterAmplitudeM * FMath::Sin(2.0 * UE_DOUBLE_PI * StationM / 470.0))
-        : 0.0;
+    // P1-05: Replaced legacy 470 m sine-wave weaving with deterministic per-car + per-corner-ID
+    // human skill variance (strictly 0.0 m on straights and strictly 0.0 m on High difficulty!).
+    const double HereAbsCurvInvM = bHasPlanSamples ? FMath::Abs(SignedCurvature[In.Here.Edge]) : 0.0;
+    const FHumanCornerSkillVariance HumanVar = ComputeHumanCornerSkillVariance(
+        In.CarIndex,
+        uint8(Profile.Tier),
+        StationM,
+        Line.Length * 0.01,
+        In.CircuitTopology,
+        HereAbsCurvInvM,
+        HerePlanOffInterpM,
+        HereHalfWM,
+        Car.HalfWidth,
+        ActiveRacecraft.bSideBySide);
+    const double CornerApexVarianceM = (!bCommandingOffLineCorridor && !ActiveRacecraft.bSideBySide)
+        ? HumanVar.ApexOffsetM : 0.0;
 
     const double LaunchCalm = (State.TotalDistanceM < LaunchCalmEndDistanceM && V < 48.0)
         ? FMath::SmoothStep(LaunchCalmStartDistanceM, LaunchCalmEndDistanceM, State.TotalDistanceM)
@@ -489,7 +615,7 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
     const double MistakeWideM = (!bCommandingOffLineCorridor && FMath::Abs(ActiveRacecraft.MistakeApexWideOffsetM) > 1.e-4)
         ? FMath::Clamp(ActiveRacecraft.MistakeApexWideOffsetM, -PressureMistakeMaxWideOffsetM, PressureMistakeMaxWideOffsetM)
         : 0.0;
-    double AppliedOffsetM = State.CurrentLateralOffsetM + WanderM + MistakeWideM;
+    double AppliedOffsetM = State.CurrentLateralOffsetM + CornerApexVarianceM + MistakeWideM;
 
     if (!bUnifiedAlignedOnC0 && (bCenterlineActive || FMath::Abs(State.CurrentLateralOffsetM + MistakeWideM) > 0.05) && bHasPlanSamples)
     {
@@ -527,17 +653,17 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
                         TargetLookCenterLatM = PlanOff + FMath::Sign(State.ReturnDevM) * FMath::Min(FMath::Abs(ELookM), FMath::Abs(RemainingGapAtLookM));
                 }
                 const double LookClampBound = FMath::Max(LookSafeBound, FMath::Abs(PlanOff));
-                AppliedOffsetM = FMath::Clamp(TargetLookCenterLatM + WanderM, -LookClampBound, LookClampBound) - PlanOff;
+                AppliedOffsetM = FMath::Clamp(TargetLookCenterLatM + CornerApexVarianceM, -LookClampBound, LookClampBound) - PlanOff;
             }
             else if (bCommandingOffLineCorridor && bUseQuinticExec)
             {
                 const double PreviewDsM = FMath::Min(LookM * QuinticAimPreviewFrac, QuinticAimPreviewCapM);
                 const double AimCenterLatM = State.ActiveExecQuinticPoly.EvalPos(ActiveQuinticEvalDsM + PreviewDsM);
-                AppliedOffsetM = FMath::Clamp(AimCenterLatM + WanderM, -LookSafeBound, LookSafeBound) - PlanOff;
+                AppliedOffsetM = FMath::Clamp(AimCenterLatM, -LookSafeBound, LookSafeBound) - PlanOff;
             }
             else
             {
-                AppliedOffsetM = FMath::Clamp(State.CurrentTrackLateralM + WanderM, -LookSafeBound, LookSafeBound) - PlanOff;
+                AppliedOffsetM = FMath::Clamp(State.CurrentTrackLateralM + CornerApexVarianceM, -LookSafeBound, LookSafeBound) - PlanOff;
             }
         }
         else

@@ -50,7 +50,44 @@ namespace TourAI
         inline constexpr double YellowFlagReactionTimeS    = 0.25;  // s
         inline constexpr double YellowFlagStopPadM         = 6.0;   // m
         inline constexpr double YellowFlagEmergencyPadM    = 14.0;  // m
+        // [Physical] P1-04 Unified Post-Finish CooldownCruise parameters (replaces BenchmarkTargetKph!).
+        inline constexpr double CooldownComfortDecelMps2   = 2.45;  // m/s^2 (<= 0.25 g smooth straight cruise decel)
+        inline constexpr double CooldownEmergencyBrakeCap  = 0.55;  // dimensionless: lifted 0.18 -> 0.55 for 270+ kph T1 safety
+        inline constexpr double CooldownNormalBrakeCap     = 0.24;  // dimensionless: smooth <= 0.25 g normal cruise brake
+        inline constexpr double CooldownMaxThrottle        = 0.28;  // dimensionless: gentle cruise throttle
+        inline constexpr double CooldownLookaheadHorizonM  = 210.0; // m: T1 braking lookahead from 270+ kph finish crossing
+        inline constexpr double CooldownLookaheadStepM     = 15.0;  // m: forward sample spacing along SharedHighBrakePlan
+        inline constexpr double CooldownCornerSafetyScale  = 0.88;  // dimensionless: conservative cornering margin on cooldown lap
     }
+
+    // P1-04: Unified Post-Finish CooldownCruise input/output (shared by Spectate Car 0, Player auto-cruise, & AI 1..7).
+    struct FCooldownCruiseInput
+    {
+        const TourDrive::FRoute* Route = nullptr;
+        const TourBrakePlanner::FRouteBrakePlan* SharedPlan = nullptr;
+        double RoadAlongCm = 0.0;
+        int32 RoadEdge = 0;
+        double TrackHalfWidthM = 7.2;
+        double CarHalfWidthM = 1.0;
+        double EgoStationM = 0.0;
+        double EgoLateralM = 0.0;
+        double SpeedMps = 0.0;
+        double MaxCruiseSpeedKph = 115.0;
+        double EffectiveBrakeDecelMps2 = 12.0;
+        const FCarKinematicInput* NearbyCars = nullptr;
+        int32 NumNearbyCars = 0;
+        int32 EgoCarIndex = 0;
+    };
+
+    struct FCooldownCruiseOutput
+    {
+        double TargetSpeedKph = 85.0;
+        double SafeCornerSpeedKph = 85.0;
+        double AvoidLateralM = 0.0;
+        float Throttle = 0.0f;
+        float Brake = 0.0f;
+        bool bEmergencyCornerBraking = false;
+    };
 
     // Persistent longitudinal controller state owned by FRacingDriver (pure POD, zero heap).
     struct FLongitudinalArbitratorState
@@ -116,6 +153,9 @@ namespace TourAI
         double ActiveMaxTireDebris = 0.0;
         bool bCommandingOffLineCorridor = false;
         bool bShiftActive = false;
+        // AI 4.3 Wave 2 (P1-05): Per-car + per-corner-ID human skill variance inputs.
+        const FTacticalCircuitGraph* CircuitTopology = nullptr;
+        int32 CarIndex = 0;
     };
 
     struct FLongitudinalArbitratorOutput
@@ -154,5 +194,9 @@ namespace TourAI
         static FLongitudinalArbitratorOutput Evaluate(
             const FLongitudinalArbitratorInput& In,
             FLongitudinalArbitratorState& State);
+
+        // AI 4.3 Wave 2 (P1-04): Unified SharedHighBrakePlan-grounded CooldownCruise controller
+        // shared across Spectate Car 0, Player auto-cruise, and AI Participants 1..7 (zero BenchmarkTargetKph!).
+        static FCooldownCruiseOutput EvaluateCooldownCruise(const FCooldownCruiseInput& In);
     };
 }

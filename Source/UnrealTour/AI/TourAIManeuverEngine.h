@@ -39,6 +39,10 @@ namespace TourAI
         double PrevFollowCapMps = 0.0;
         bool bWasYielding = false;
         double SlowDeadlockTimerS = 0.0;
+        // AI 4.3 Wave 2 (P1-02 / P1-03): Blue Flag & Qualifying courtesy persistence (zero side-to-side chatter).
+        bool bBlueFlagActive = false;
+        int32 BlueFlagLeaderCarIndex = INDEX_NONE;
+        int32 BlueFlagYieldSign = 0;
         FLatticeMemory LatticeMem;
     };
 
@@ -81,6 +85,8 @@ namespace TourAI
         bool bHasTrackPlan = false;
         bool bTightCornerMode = false;
         bool bCompactPackStart = false;
+        // AI 4.3 Wave 2 (P1-05): EAIDifficulty tier (0=Low, 1=Med, 2=High) scaling h_DNA & braking headway.
+        uint8 DifficultyTier = 2;
     };
 
     // C^1-continuous IDM/MPC longitudinal follower output (zero heap, zero binary 0-cap snap).
@@ -122,6 +128,9 @@ namespace TourAI
             int32 LapCount = 0;
             double Dt = 1.0 / 60.0;
             bool bHasTrackSamples = false;
+            // AI 4.3 Wave 2 (P1-04 / P1-05): Difficulty tier (0=Low,1=Med,2=High) & post-finish cooldown flag.
+            uint8 DifficultyTier = 2;
+            bool bDisableAttackDefense = false;
             FManeuverPersonalityInput Personality;
             FDriverDNA DriverDNA;
             const FSpatialField* SpatialField = nullptr;

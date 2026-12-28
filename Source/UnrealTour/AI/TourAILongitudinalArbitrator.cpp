@@ -1,4 +1,6 @@
 #include "TourAILongitudinalArbitrator.h"
+#include "TourAILateralSafety.h"
+#include "TourAISpatialField.h"
 #include "TourAITrajectorySolver.h"
 #include "../TourRacingDriver.h"
 
@@ -116,9 +118,45 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     }
 
     const double StationM = In.Here.Along * 0.01;
-    const double PaceJitter = Profile.PaceJitterAmplitude > 0.0
-        ? (1.0 - Profile.PaceJitterAmplitude * 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * StationM / 730.0)))
+    // P1-05: Replaced legacy 730 m cosine pace jitter with deterministic per-car + per-corner-ID
+    // human skill variance (strictly neutral on High difficulty and on straights!).
+    const double HereHalfWForVarM = (In.CenterHalfWidthsM && In.CenterHalfWidthsM->IsValidIndex(I))
+        ? (*In.CenterHalfWidthsM)[I] : (Line.HalfWidth * 0.01);
+    const double HerePlanLatForVarM = bHasPlanSamples ? SharedPlan.Samples[I].LateralOffsetM : 0.0;
+    const FHumanCornerSkillVariance HumanVar = FTourAILateralSafety::ComputeHumanCornerSkillVariance(
+        In.CarIndex,
+        uint8(Profile.Tier),
+        StationM,
+        Line.Length * 0.01,
+        In.CircuitTopology,
+        LocalCurv,
+        HerePlanLatForVarM,
+        HereHalfWForVarM,
+        Car.HalfWidth,
+        ActiveRacecraft.bSideBySide);
+    if (HumanVar.EarlyBrakeShiftM > 0.25 && Line.Length > 100.0)
+    {
+        const double EarlyCm = FMath::Fmod(In.Here.Along + HumanVar.EarlyBrakeShiftM * 100.0, Line.Length);
+        const int32 EarlyEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, EarlyCm) - 1, 0, N - 1);
+        const int32 EarlyNext = (EarlyEdge + 1) % N;
+        const double EarlyFrac = (EarlyCm - Line.Stations[EarlyEdge]) / FMath::Max(1.0, Line.Stations[EarlyEdge + 1] - Line.Stations[EarlyEdge]);
+        const double VEarly = FMath::Lerp(Speed[EarlyEdge], Speed[EarlyNext], EarlyFrac);
+        if (VEarly < VPlan)
+        {
+            VPlan = VEarly;
+        }
+    }
+
+    // P1-07: Physical standing-water hydroplaning grip scale eta_hydro(v) matching UltraDrive.cpp:411
+    // (strictly 1.0 when dry / Car.Wetness <= 0.35).
+    const double HydroGripScale = HydroplaningCal::ComputeGripScale(V, Car.Wetness);
+    const double HydroCornerScale = (HydroGripScale < 0.999 && LocalCurv > 0.0020)
+        ? FMath::Lerp(1.0, FMath::Sqrt(HydroGripScale), SmoothStepRange(0.0020, 0.0065, LocalCurv))
         : 1.0;
+
+    // P1-02 / P1-03: Gentle -8% courtesy speed lift when actively yielding under BlueFlagYield.
+    const double BlueFlagScale = (ActiveRacecraft.DriverMode == EAIDriverMode::BlueFlagYield)
+        ? FMath::Clamp(ActiveRacecraft.BlueFlagSpeedScale, 0.80, 1.0) : 1.0;
 
     // =========================================================================
     // CONSTRAINT 1: v_grip_ellipse — Single Friction-Circle Corner Speed Bound
@@ -149,7 +187,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         ? (1.0 - TourDrive::AiDirtyTireCornerSpeedMargin * In.ActiveMaxTireDebris) : 1.0;
     const double CbfSpeedScale = (In.CbfThrottleScale < 0.99) ? FMath::Lerp(0.76, 1.0, In.CbfThrottleScale) : 1.0;
 
-    const double VGripEllipse = VPlan * (1.0 - CombinedTrim) * PaceJitter * SingleDirtyAirCornerScale * DebrisScale * CbfSpeedScale;
+    const double VGripEllipse = VPlan * (1.0 - CombinedTrim) * SingleDirtyAirCornerScale * DebrisScale * CbfSpeedScale * HydroCornerScale * BlueFlagScale;
     Out.VGripEllipseMps = VGripEllipse;
 
     // =========================================================================
@@ -189,9 +227,10 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
             if (VTgtFut >= VPlan && VTgtFut >= V) continue;
 
             const double VMidMps = FMath::Max(15.0, FMath::Sqrt(0.5 * (V * V + VTgtFut * VTgtFut)));
-            const double SafeBrkDecel = FMath::Max(6.0,
+            const double HydroBrkScale = HydroplaningCal::ComputeGripScale(VMidMps, Car.Wetness);
+            const double SafeBrkDecel = FMath::Max(5.0,
                 (Car.BrakeCapacityN(VMidMps) / FMath::Max(100.0, Car.Mass))
-                * Profile.BrakeUse * BrakeMarginScale * DirtyAirDownforceScale);
+                * Profile.BrakeUse * BrakeMarginScale * DirtyAirDownforceScale * HydroBrkScale);
             const double VSafeHere = FMath::Sqrt(VTgtFut * VTgtFut + 2.0 * SafeBrkDecel * LookD);
             if (VSafeHere < VBrakeKinematic)
             {
@@ -649,7 +688,8 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         RawPedal = FMath::Clamp(RawPedal + FMath::Clamp((Goal - V - 0.6) * 0.18, 0.0, 0.35), 0.0, 1.0);
     }
     const double MistakeThrottleScale = FMath::Clamp(ActiveRacecraft.MistakeExitThrottleScale, 0.58, 1.0);
-    double TargetThrottle = RawPedal * TractionMod * SlipThrottleScale * FrontPushLift * In.CbfThrottleScale * MistakeThrottleScale;
+    const double HumanExitThrottleScale = FMath::Clamp(HumanVar.ExitThrottleScale, 0.85, 1.0);
+    double TargetThrottle = RawPedal * TractionMod * SlipThrottleScale * FrontPushLift * In.CbfThrottleScale * MistakeThrottleScale * HumanExitThrottleScale;
 
     if (In.ActiveGravelFraction > TourDrive::AiSurfaceActiveThreshold)
     {
@@ -720,6 +760,152 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     Out.LateralUtilRatio = RLat;
     Out.TrailBrakeShare = ActiveTrailShare;
     Out.bTrailBraking = (Out.Brake > 0.05f) && (RLat > 0.12);
+    return Out;
+}
+
+FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(const FCooldownCruiseInput& In)
+{
+    using namespace LongitudinalCal;
+
+    FCooldownCruiseOutput Out;
+    const double MaxCruiseMps = FMath::Max(10.0, In.MaxCruiseSpeedKph / 3.6);
+    const double V = FMath::Max(0.0, In.SpeedMps);
+    double SafeCornerSpeedMps = MaxCruiseMps;
+    double EmergencyBrakeDemand = 0.0;
+
+    // 1. Sample SharedHighBrakePlan across [0..210 m] ahead so 270+ kph finish crossings into T1
+    //    always brake cleanly before corner entry (ZERO Silverstone/track hardcoding!).
+    const double SafeEmergDecel = FMath::Clamp(In.EffectiveBrakeDecelMps2 * 0.55, 5.5, 10.5);
+    if (In.SharedPlan && In.SharedPlan->IsValid() && In.Route && In.Route->Length > 100.0)
+    {
+        const int32 NS = In.SharedPlan->Samples.Num();
+        const double TrackLenM = (In.SharedPlan->CenterlineLengthM > 1.0)
+            ? In.SharedPlan->CenterlineLengthM : (In.Route->Length * 0.01);
+        const double BaseStationM = WrapStationPositiveM(In.RoadAlongCm * 0.01, TrackLenM);
+
+        auto SamplePlanSpeedAtM = [&](double QueryStationM) -> double
+        {
+            const double WrappedM = WrapStationPositiveM(QueryStationM, TrackLenM);
+            const double QueryCm = WrappedM * 100.0;
+            const int32 Idx0 = FMath::Clamp(In.Route->SampleIndex(QueryCm), 0, NS - 1);
+            const int32 Idx1 = (Idx0 + 1) % NS;
+            const double SegCm = In.Route->Stations[Idx0 + 1] - In.Route->Stations[Idx0];
+            const double Alpha = (SegCm > 1.e-3)
+                ? FMath::Clamp((QueryCm - In.Route->Stations[Idx0]) / SegCm, 0.0, 1.0) : 0.0;
+            return FMath::Lerp(In.SharedPlan->Samples[Idx0].TargetSpeedMps,
+                In.SharedPlan->Samples[Idx1].TargetSpeedMps, Alpha);
+        };
+
+        const double LocalPlanV = SamplePlanSpeedAtM(BaseStationM) * CooldownCornerSafetyScale;
+        SafeCornerSpeedMps = FMath::Min(SafeCornerSpeedMps, LocalPlanV);
+
+        for (double LookM = CooldownLookaheadStepM; LookM <= CooldownLookaheadHorizonM; LookM += CooldownLookaheadStepM)
+        {
+            const double RawFutCornerV = SamplePlanSpeedAtM(BaseStationM + LookM) * CooldownCornerSafetyScale;
+            const double FutCruiseV = FMath::Min(MaxCruiseMps, RawFutCornerV);
+            // Smooth comfortable cruise envelope (<= 0.25 g).
+            const double VComfortHere = FMath::Sqrt(FutCruiseV * FutCruiseV + 2.0 * CooldownComfortDecelMps2 * LookM);
+            SafeCornerSpeedMps = FMath::Min(SafeCornerSpeedMps, VComfortHere);
+
+            // Emergency corner safety envelope compares ONLY against the real physical corner speed RawFutCornerV
+            // (never clamping to 115 kph!), so straight-line 130->115 kph cooldown stays gentle <= 0.25 g
+            // while 270+ kph finish crossings approaching tight T1 smoothly engage up to 0.55f safety braking!
+            if (V > RawFutCornerV + 1.5)
+            {
+                const double ReqDecelMps2 = (V * V - RawFutCornerV * RawFutCornerV) / FMath::Max(8.0, 2.0 * (LookM - 6.0));
+                if (ReqDecelMps2 > CooldownComfortDecelMps2 * 1.15)
+                {
+                    const double RawEmerg = FMath::Clamp(ReqDecelMps2 / FMath::Max(6.0, In.EffectiveBrakeDecelMps2), 0.0, CooldownEmergencyBrakeCap);
+                    EmergencyBrakeDemand = FMath::Max(EmergencyBrakeDemand, RawEmerg);
+                }
+            }
+        }
+    }
+    else if (In.Route && In.Route->Length > 100.0 && In.Route->Points.Num() >= 4)
+    {
+        // Generic geometry-only curvature fallback (zero track-specific constants).
+        const double TrackLenCm = In.Route->Length;
+        for (double LookM = 0.0; LookM <= 160.0; LookM += 20.0)
+        {
+            const FVector2D P0 = In.Route->At(In.RoadAlongCm + LookM * 100.0 - 1200.0);
+            const FVector2D P1 = In.Route->At(In.RoadAlongCm + LookM * 100.0);
+            const FVector2D P2 = In.Route->At(In.RoadAlongCm + LookM * 100.0 + 1200.0);
+            const FVector2D A = P1 - P0;
+            const FVector2D B = P2 - P1;
+            const double Den = A.Size() * B.Size() * (A + B).Size();
+            const double K = (Den > 1.e-3) ? (200.0 * FMath::Abs(FVector2D::CrossProduct(A, B)) / Den) : 0.0;
+            const double CornerV = FMath::Sqrt(7.2 / FMath::Max(1.e-4, K));
+            const double VHere = FMath::Sqrt(CornerV * CornerV + 2.0 * CooldownComfortDecelMps2 * LookM);
+            SafeCornerSpeedMps = FMath::Min(SafeCornerSpeedMps, VHere);
+            if (LookM > 5.0 && V > CornerV + 1.5)
+            {
+                const double ReqDecel = (V * V - CornerV * CornerV) / FMath::Max(8.0, 2.0 * (LookM - 6.0));
+                if (ReqDecel > CooldownComfortDecelMps2 * 1.15)
+                {
+                    EmergencyBrakeDemand = FMath::Max(EmergencyBrakeDemand,
+                        FMath::Clamp(ReqDecel / FMath::Max(6.0, In.EffectiveBrakeDecelMps2), 0.0, CooldownEmergencyBrakeCap));
+                }
+            }
+            (void)TrackLenCm;
+        }
+    }
+
+    // 2. Gentle collision-free cruise spacing against nearby cars (lateral + longitudinal headway).
+    double TargetSpeedMps = SafeCornerSpeedMps;
+    double AvoidLatM = 0.0;
+    if (In.NearbyCars && In.NumNearbyCars > 1 && In.Route && In.Route->Length > 100.0)
+    {
+        const double TrackLenM = In.Route->Length * 0.01;
+        const double MaxSafeLatM = FMath::Max(0.5, In.TrackHalfWidthM - In.CarHalfWidthM - 0.80);
+        for (int32 J = 0; J < In.NumNearbyCars; ++J)
+        {
+            const FCarKinematicInput& Other = In.NearbyCars[J];
+            if (Other.CarIndex == In.EgoCarIndex) continue;
+            const double Ds = FTourAISpatialField::WrapStationDeltaM(In.EgoStationM, Other.StationM, TrackLenM);
+            if (Ds < -10.0 || Ds > 48.0) continue;
+            const double CombW = In.CarHalfWidthM + Other.HalfWidthM;
+            const double Dlat = Other.LateralM - In.EgoLateralM;
+            if (FMath::Abs(Dlat) < CombW + 1.60)
+            {
+                const double PushSign = (Dlat >= 0.0) ? -1.0 : +1.0;
+                const double Prox = FMath::Clamp(1.0 - FMath::Abs(Ds) / 40.0, 0.0, 1.0);
+                AvoidLatM = FMath::Clamp(AvoidLatM + PushSign * 2.2 * Prox, -MaxSafeLatM, MaxSafeLatM);
+                if (Ds > 0.0 && FMath::Abs(Dlat) < CombW + 0.85)
+                {
+                    const double CombLen = CombinedLongitudinalExtentM(2.3, 2.1, Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
+                    const double BumperGapM = FMath::Max(0.0, Ds - CombLen);
+                    const double SafeFollowV = FMath::Sqrt(Other.SpeedMps * Other.SpeedMps
+                        + 2.0 * SafeEmergDecel * FMath::Max(0.0, BumperGapM - 8.0));
+                    TargetSpeedMps = FMath::Min(TargetSpeedMps, FMath::Max(0.0, SafeFollowV));
+                    if (BumperGapM < 28.0 && V > Other.SpeedMps + 1.5)
+                    {
+                        const double ReqCarDecel = (V * V - Other.SpeedMps * Other.SpeedMps) / FMath::Max(4.0, 2.0 * FMath::Max(1.0, BumperGapM - 4.0));
+                        if (ReqCarDecel > CooldownComfortDecelMps2)
+                        {
+                            EmergencyBrakeDemand = FMath::Max(EmergencyBrakeDemand,
+                                FMath::Clamp(ReqCarDecel / FMath::Max(6.0, In.EffectiveBrakeDecelMps2), 0.0, CooldownEmergencyBrakeCap));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Smooth throttle & braking command:
+    //    - Normal cruise deceleration stays gentle (<= 0.25 g, brake <= 0.24f)
+    //    - Emergency corner / traffic safety brake lifts cap up to 0.55f so 270+ kph T1 crossings never overshoot!
+    const double ErrKph = (TargetSpeedMps - V) * 3.6;
+    const float NormalThrottle = FMath::Clamp(float(ErrKph * 0.025), 0.0f, float(CooldownMaxThrottle));
+    const float NormalBrake = FMath::Clamp(float((-ErrKph - 8.0) * 0.012), 0.0f, float(CooldownNormalBrakeCap));
+    const float FinalBrake = FMath::Clamp(FMath::Max(NormalBrake, float(EmergencyBrakeDemand)), 0.0f, float(CooldownEmergencyBrakeCap));
+    const float FinalThrottle = (FinalBrake > 0.01f) ? 0.0f : NormalThrottle;
+
+    Out.TargetSpeedKph = TargetSpeedMps * 3.6;
+    Out.SafeCornerSpeedKph = SafeCornerSpeedMps * 3.6;
+    Out.AvoidLateralM = AvoidLatM;
+    Out.Throttle = FinalThrottle;
+    Out.Brake = FinalBrake;
+    Out.bEmergencyCornerBraking = (EmergencyBrakeDemand > CooldownNormalBrakeCap + 0.02);
     return Out;
 }
 }

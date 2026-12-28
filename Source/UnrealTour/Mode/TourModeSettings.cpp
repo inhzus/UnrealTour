@@ -195,6 +195,19 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
             RebuildSharedBrakePlan();
             const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
             const int32 LiveCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
+            // AI 4.3 Wave 2 (P1-08): Include Spectate Car 0 (this) in live physics replans AND preserve
+            // live runtime filter/controller state (zero steer/throttle/TotalDistanceM jump!).
+            if (bAutoDrive && Racer && AutoLapGoal == 0)
+            {
+                TourDrive::FVehicleEnvelope SelfEnv;
+                if (bGT3) SelfEnv.UseGT3(GripScale, TireState);
+                else if (bUltra) SelfEnv.UseUltra(GripScale, bPhysicsCompat, *Settings.BrakeMode);
+                else SelfEnv.Mass = TourModeInternal::LegacyCarMassKg;
+                if (Chassis)
+                    SelfEnv.HalfWidth = FMath::Max(SelfEnv.HalfWidth, .01 * Chassis->GetScaledBoxExtent().Y);
+                SpeedCap = LiveCap;
+                Racer->ReplanPreservingRuntimeState(Route, SelfEnv, LiveCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+            }
             for (ATourDriver* Car : RaceCars)
             {
                 if (!IsValid(Car) || Car == this) continue;
@@ -209,7 +222,7 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
                     if (Car->Chassis)
                         Env.HalfWidth = FMath::Max(Env.HalfWidth, .01 * Car->Chassis->GetScaledBoxExtent().Y);
                     Car->SpeedCap = LiveCap;
-                    Car->Racer->Plan(Route, Env, LiveCap, Diff, Car->DriverIdentity.Personality, &Car->DriverIdentity.DriverDNA);
+                    Car->Racer->ReplanPreservingRuntimeState(Route, Env, LiveCap, Diff, Car->DriverIdentity.Personality, &Car->DriverIdentity.DriverDNA);
                 }
             }
         }
@@ -231,14 +244,14 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
         SpeedCap = Settings.AiSpeedCapKph > 0 ? FMath::Clamp(Settings.AiSpeedCapKph, 100, 173) : 0;
         const TourDrive::EAIDifficulty Diff = TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
         if (bAutoDrive && Racer)
-            Racer->Plan(Route, Racer->Car, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
+            Racer->ReplanPreservingRuntimeState(Route, Racer->Car, SpeedCap, Diff, DriverIdentity.Personality, &DriverIdentity.DriverDNA);
         for (ATourDriver* Car : RaceCars)
         {
             if (IsValid(Car) && Car != this && Car->Racer)
             {
                 Car->Settings = TourSettings::MakeAiParticipantSettings(Settings);
                 Car->SpeedCap = SpeedCap;
-                Car->Racer->Plan(Route, Car->Racer->Car, SpeedCap, Diff, Car->DriverIdentity.Personality, &Car->DriverIdentity.DriverDNA);
+                Car->Racer->ReplanPreservingRuntimeState(Route, Car->Racer->Car, SpeedCap, Diff, Car->DriverIdentity.Personality, &Car->DriverIdentity.DriverDNA);
             }
         }
         UE_LOG(LogTemp, Display, TEXT("TOUR settings AI difficulty=%s cap=%d"),

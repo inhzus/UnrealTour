@@ -37,33 +37,22 @@ namespace TourModeDriveInternal
     inline constexpr double HudTcPulseHz        = 18.0; // Hz, HUD TC wheelspin pulse frequency
     inline constexpr double HudTcPulseGain      = 0.02; // dimensionless, normalized TC pulse amplitude
 
-    double BenchmarkTargetKph(double Station, double Length, const TourCircuit::FTourCircuitSurvey* Survey,
-        TourTrackRegistry::ETourCircuitId TrackId)
+    // AI 4.3 Wave 2 (P1-04): Deleted legacy Silverstone-hardcoded BenchmarkTargetKph completely!
+    // Unified SharedHighBrakePlan-grounded safe cruise/benchmark speed helper (zero track-ID hardcoding).
+    double SampleUnifiedSafePlanKph(
+        const TourBrakePlanner::FRouteBrakePlan& Plan,
+        const TourDrive::FRoute& Route,
+        double RoadAlongCm,
+        double SpeedMps,
+        double MaxKph)
     {
-        // Work in metres and seconds. Reserve grip for steering corrections
-        // and allow a little extra braking distance for the pedal response.
-        constexpr double LateralAccel = 7.4, Deceleration = 5.4, Margin = 13.;
-        double SpeedSquared = 48. * 48.;
-        if (Survey)
-        {
-            for (const auto& Bend : Survey->Bends)
-            {
-                const double Radius = (Bend.ExitCm - Bend.EntryCm) * .01 / FMath::Max(1.e-4, FMath::Abs(Bend.SignedAngleRad));
-                const double ToEntry = (Bend.EntryCm - Station + (Station > Bend.ExitCm ? Length : 0.)) * .01;
-                const double BrakingDistance = FMath::Max(0., ToEntry - Margin);
-                SpeedSquared = FMath::Min(SpeedSquared, LateralAccel * Radius + 2. * Deceleration * BrakingDistance);
-            }
-        }
-        if (TrackId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
-        {
-            // Brake on the straight before Maggotts. Waiting until the second
-            // apex would load the rear tires during the steering reversal.
-            if (Station < 353500.)
-                SpeedSquared = FMath::Min(SpeedSquared, 21. * 21. + 2. * Deceleration * FMath::Max(0., 3450. - Station * .01));
-            // Leave steering reserve for the curving approach to Vale.
-            if (Station > 505000. && Station < 535500.) SpeedSquared = FMath::Min(SpeedSquared, 30. * 30.);
-        }
-        return FMath::Sqrt(SpeedSquared) * 3.6;
+        TourAI::FCooldownCruiseInput CIn;
+        CIn.Route = &Route;
+        CIn.SharedPlan = Plan.IsValid() ? &Plan : nullptr;
+        CIn.RoadAlongCm = RoadAlongCm;
+        CIn.SpeedMps = SpeedMps;
+        CIn.MaxCruiseSpeedKph = MaxKph;
+        return TourAI::FTourAILongitudinalArbitrator::EvaluateCooldownCruise(CIn).SafeCornerSpeedKph;
     }
 }
 
@@ -964,7 +953,9 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         PeakYaw = FMath::Max(PeakYaw, FMath::Abs(Chassis->GetPhysicsAngularVelocityInDegrees().Z));
     }
     const bool bFinishAutoCooldown = FinishPresentation.IsAutoCooldownActive() && !bAutoDrive && !bStraight && Route.Length > 0.;
-    if (bMenuBlocking && Live && !bFinishAutoCooldown)
+    const bool bSpectateCar0Cooldown = bAutoDrive && !bParticipantCar && !bStraight && Route.Length > 0.
+        && bCarFinishedRace && (ShouldRunInteractiveFinishSequence() || IsFinishSequenceActive());
+    if (bMenuBlocking && Live && !bFinishAutoCooldown && !bSpectateCar0Cooldown)
     {
         // On the single transition frame entering Pause Menu, coast neutrally instead of
         // slamming brakes; while direct F1 Settings is open, hold the car stationary.
@@ -972,7 +963,19 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Brake = bPauseTransitionFrame ? 0.f : 1.f;
         Input = 0.f;
     }
-    const bool bStartHold = IsStartHoldActive();
+    const TourStart::FTourStartSequenceState& StartState = GetStartSequence();
+    const TourDrive::EAIDifficulty ActiveDiff = Racer ? Racer->Difficulty : TourModeInternal::ToDriverDifficulty(Settings.AiDifficulty);
+    const bool bStartHold = TourRace::IsCarStaggeredLaunchHoldActive(
+        StartState.IsHoldActive(),
+        StartState.bEnabled,
+        StartState.RaceElapsedS,
+        ActiveGridSlot.ReleaseDelayS,
+        0.0,
+        bAutoDrive,
+        RaceCars.Num() > 1,
+        ActiveDiff,
+        DriverIdentity.CarIndex,
+        DriverIdentity.DriverDNA);
     const auto& Layout = Body->Layout();
     int32 PrimaryAiRecoveryShift = 0;
     TourAI::FAIRecoveryOutput PrimaryAiRecOut;
@@ -980,11 +983,12 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     // feed normalized controls through the same filter and tires as a gamepad.
     if (Racer && bStartHold)
     {
-        const TourStart::FTourStartSequenceState& StartState = GetStartSequence();
+        const TourStart::ETourStartPhase RevPhase = StartState.IsHoldActive()
+            ? StartState.Phase : TourStart::ETourStartPhase::AllRedHold;
         Input = 0.f;
         Brake = 0.f;
         Pedal = TourDrive::ComputeGridLaunchRevPedal(
-            StartState.Phase, StartState.ElapsedS, StartState.LitRedLights,
+            RevPhase, StartState.ElapsedS, StartState.LitRedLights,
             DriverIdentity.CarIndex, DriverIdentity.Personality);
         TargetSpeed = 0.;
         AiRecoveryState.Reset();
@@ -1035,93 +1039,135 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         Input = FMath::Clamp(Requested / Limit, -1., 1.);
         if (bAutoDrive)
         {
-            TargetSpeed = FMath::Min(double(SpeedCap), TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length, Route.Survey.Get(), ActiveTrackId()));
+            TargetSpeed = TourModeDriveInternal::SampleUnifiedSafePlanKph(
+                SharedHighBrakePlan, Route, Road.Along, Velocity.Size2D(), double(SpeedCap));
             const double Error = TargetSpeed - Speed;
             Pedal = FMath::Clamp(.10 + Error * .08, 0., 1.);
             Brake = FMath::Clamp((-Error - 1.5) * .08, 0., .70);
         }
         else
         {
-            TargetSpeed = FMath::Min(95., TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length, Route.Survey.Get(), ActiveTrackId()));
+            TargetSpeed = TourModeDriveInternal::SampleUnifiedSafePlanKph(
+                SharedHighBrakePlan, Route, Road.Along, Velocity.Size2D(), 95.);
             Pedal = FMath::Clamp(.08 + (TargetSpeed - Speed) * .06, 0., .72);
             Brake = FMath::Clamp((Speed - TargetSpeed - 1.) * .05, 0., .5);
         }
     }
-    const bool bCooldownCruise = bFinishAutoCooldown;
+    const bool bCooldownCruise = bFinishAutoCooldown || bSpectateCar0Cooldown;
     if (bCooldownCruise)
     {
-        // Option C GT7/F1 post-finish choreography:
-        //   - 0.00..0.65 s (ControlBlendToAi == 0): preserve crossing momentum (ZERO 16ms 35% brake slam!)
-        //     with only gentle boundary safety guidance if drifting near the edge.
-        //   - 0.65..1.35 s (SmoothStep 0 -> 1): smooth throttle lift + curvature-aware cooldown cruise
-        //     (capped ~115 km/h with light lateral rival avoidance & gentle <= 0.25 g deceleration).
-        const float Blend = FMath::Clamp(FinishPresentation.ControlBlendToAi, 0.f, 1.f);
+        // AI 4.3 Wave 2 (P1-04): Unified SharedHighBrakePlan-grounded CooldownCruise controller
+        // shared identically by Player auto-cruise, Spectate Car 0, and AI Participants 1..7!
+        // Emergency corner safety brake cap lifted 0.18f -> 0.55f for safe 270+ kph T1 crossings
+        // while keeping normal straight cooldown deceleration gentle (<= 0.25 g).
+        float Blend = 0.0f;
+        if (bSpectateCar0Cooldown)
+        {
+            PostFinishElapsedS += double(Dt);
+            Blend = (PostFinishElapsedS >= TourRace::FinishConstants::AiPostFinishDelayS)
+                ? float(FMath::SmoothStep(
+                    TourRace::FinishConstants::AiPostFinishDelayS,
+                    TourRace::FinishConstants::AiPostFinishDelayS + 1.0,
+                    PostFinishElapsedS))
+                : 0.0f;
+        }
+        else
+        {
+            Blend = FMath::Clamp(FinishPresentation.ControlBlendToAi, 0.f, 1.f);
+        }
+
         const double HalfWCm = Route.HalfWidthAtEdge(Road.Edge);
         const double EgoLatM = FVector2D::CrossProduct(Road.Tangent, FVector2D(Position) - Road.Point) * 0.01;
-        double TargetCruiseKph = FMath::Min(
-            TourRace::FinishConstants::CooldownMaxSpeedKph,
-            TourModeDriveInternal::BenchmarkTargetKph(Road.Along, Route.Length, Route.Survey.Get(), ActiveTrackId()));
-
-        // Light lateral & longitudinal avoidance against nearby cars on the live cooldown track.
-        double AvoidLatM = 0.0;
+        TStaticArray<TourAI::FCarKinematicInput, 16> NearbyKin;
+        int32 NumNearby = 0;
         if (RaceCars.Num() > 1 && CarTrackStates.Num() == RaceCars.Num())
         {
-            const double TrackLenM = Route.Length * 0.01;
-            const double EgoStationM = Road.Along * 0.01;
-            const double MaxSafeLatM = FMath::Max(0.5, HalfWCm * 0.01 - 1.8);
-            for (int32 J = 1; J < CarTrackStates.Num(); ++J)
+            for (int32 J = 0; J < CarTrackStates.Num() && NumNearby < 16; ++J)
             {
                 const auto& Other = CarTrackStates[J];
-                const double Ds = TourRace::WrapStationDeltaM(EgoStationM, Other.StationM, TrackLenM);
-                if (Ds < -10.0 || Ds > 32.0) continue;
-                const double Dlat = Other.LateralM - EgoLatM;
-                if (FMath::Abs(Dlat) < 3.6)
-                {
-                    const double PushSign = (Dlat >= 0.0) ? -1.0 : 1.0;
-                    const double Proximity = FMath::Clamp(1.0 - FMath::Abs(Ds) / 32.0, 0.0, 1.0);
-                    AvoidLatM = FMath::Clamp(AvoidLatM + PushSign * 2.4 * Proximity, -MaxSafeLatM, MaxSafeLatM);
-                    if (Ds > 0.0 && Ds < 18.0 && FMath::Abs(Dlat) < 2.6)
-                    {
-                        TargetCruiseKph = FMath::Min(TargetCruiseKph, FMath::Max(45.0, Other.SpeedMps * 3.6 - 5.0));
-                    }
-                }
+                TourAI::FCarKinematicInput& K = NearbyKin[NumNearby++];
+                K.CarIndex = Other.CarIndex;
+                K.StationM = Other.StationM;
+                K.LateralM = Other.LateralM;
+                K.SpeedMps = Other.SpeedMps;
+                K.HalfWidthM = Other.HalfWidthM;
+                K.HalfLengthM = Other.HalfLengthM;
+                K.FrontOverhangM = Other.FrontOverhangM;
+                K.RearOverhangM = Other.RearOverhangM;
             }
         }
+
+        TourAI::FCooldownCruiseInput CoolIn;
+        CoolIn.Route = &Route;
+        CoolIn.SharedPlan = SharedHighBrakePlan.IsValid()
+            ? &SharedHighBrakePlan
+            : ((Racer && Racer->SharedPlan.IsValid()) ? &Racer->SharedPlan : nullptr);
+        CoolIn.RoadAlongCm = Road.Along;
+        CoolIn.RoadEdge = Road.Edge;
+        CoolIn.TrackHalfWidthM = HalfWCm * 0.01;
+        CoolIn.CarHalfWidthM = Racer ? Racer->Car.HalfWidth : 1.0;
+        CoolIn.EgoStationM = Road.Along * 0.01;
+        CoolIn.EgoLateralM = EgoLatM;
+        CoolIn.SpeedMps = Velocity.Size2D();
+        CoolIn.MaxCruiseSpeedKph = TourRace::FinishConstants::CooldownMaxSpeedKph;
+        CoolIn.EffectiveBrakeDecelMps2 = Racer
+            ? Racer->BuildCapabilityView(FMath::Max(15.0, Velocity.Size2D())).EffectiveBrakeDecelMps2
+            : 13.5;
+        CoolIn.NearbyCars = NumNearby > 1 ? NearbyKin.GetData() : nullptr;
+        CoolIn.NumNearbyCars = NumNearby;
+        CoolIn.EgoCarIndex = DriverIdentity.CarIndex;
+
+        const TourAI::FCooldownCruiseOutput CoolOut =
+            TourAI::FTourAILongitudinalArbitrator::EvaluateCooldownCruise(CoolIn);
 
         const double LookAhead = FMath::Clamp(Speed * 13., 950., 2100.);
         const FVector2D AimCenter = Route.At(Road.Along + LookAhead);
         const FVector2D AimFwd = (Route.At(Road.Along + LookAhead + 200.) - Route.At(Road.Along + LookAhead - 200.)).GetSafeNormal();
         const FVector2D AimRight(-AimFwd.Y, AimFwd.X);
         const FVector2D Rear = FVector2D(Position - Forward * Layout.Rear);
-        const FVector2D Delta = (AimCenter + AimRight * (AvoidLatM * 100.0)) - Rear;
+        const FVector2D Delta = (AimCenter + AimRight * (CoolOut.AvoidLateralM * 100.0)) - Rear;
         const double Lateral = Delta | FVector2D(GetActorRightVector());
         const double Requested = FMath::RadiansToDegrees(FMath::Atan2(2. * Layout.Base() * Lateral, FMath::Max(1.0, Delta.SizeSquared())));
         const float InputAi = FMath::Clamp(float(Requested / FMath::Max(0.5f, Limit)), -1.f, 1.f);
 
-        // Gentle <= 0.25 g deceleration: coast off high speed naturally before applying light brake.
-        const double ErrKph = TargetCruiseKph - Speed;
-        const float PedalAi = FMath::Clamp(float(ErrKph * 0.025), 0.f, 0.26f);
-        const float BrakeAi = FMath::Clamp(float((-ErrKph - 10.0) * 0.012), 0.f, 0.18f);
-
-        if (Blend <= 1.e-4f)
+        if (bSpectateCar0Cooldown)
         {
-            // Phase 1 momentum-preservation window (0.00 - 0.65 s): keep crossing velocity!
-            // Apply subtle edge guard only if drifting outside 72% track half-width.
+            if (Blend > 1.e-4f)
+            {
+                Pedal = FMath::Lerp(Pedal, CoolOut.Throttle, Blend);
+                Brake = FMath::Lerp(Brake, CoolOut.Brake, Blend);
+                if (CoolOut.bEmergencyCornerBraking)
+                {
+                    Brake = FMath::Max(Brake, CoolOut.Brake);
+                    Pedal = 0.f;
+                }
+                TargetSpeed = FMath::Lerp(TargetSpeed, CoolOut.TargetSpeedKph, double(Blend));
+            }
+        }
+        else if (Blend <= 1.e-4f)
+        {
+            // Phase 1 momentum-preservation window (0.00 - 0.65 s): keep crossing velocity,
+            // while respecting emergency T1 safety braking if approaching a corner at 270+ kph!
             const double EdgeFrac = Road.Distance / FMath::Max(100.0, HalfWCm);
             if (EdgeFrac > 0.72)
             {
                 const float EdgeGuard = float(FMath::SmoothStep(0.72, 0.96, EdgeFrac));
                 Input = FMath::Lerp(Input, InputAi, EdgeGuard);
             }
-            Brake = FMath::Min(Brake, 0.15f);
+            Brake = CoolOut.bEmergencyCornerBraking ? FMath::Max(Brake, CoolOut.Brake) : FMath::Min(Brake, 0.15f);
         }
         else
         {
-            // Smooth lift-off & SmoothStep control handoff to curvature-aware AI cooldown cruise.
+            // Smooth lift-off & SmoothStep control handoff to unified SharedHighBrakePlan cooldown cruise.
             const float PlayerThr = Pedal * (1.f - Blend);
             const float PlayerBrk = FMath::Min(Brake, 0.20f) * (1.f - Blend);
-            Pedal = FMath::Lerp(PlayerThr, PedalAi, Blend);
-            Brake = FMath::Lerp(PlayerBrk, BrakeAi, Blend);
+            Pedal = FMath::Lerp(PlayerThr, CoolOut.Throttle, Blend);
+            Brake = FMath::Lerp(PlayerBrk, CoolOut.Brake, Blend);
+            if (CoolOut.bEmergencyCornerBraking)
+            {
+                Brake = FMath::Max(Brake, CoolOut.Brake);
+                Pedal = 0.f;
+            }
             Input = FMath::Lerp(Input, InputAi, Blend);
         }
     }
@@ -1593,8 +1639,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             for (const auto& Tire : Powertrain.Wheel)
                 MeanThermalWearScale += FMath::Clamp((FMath::IsFinite(Tire.MuScale) && Tire.MuScale > 0.) ? Tire.MuScale : 1., 0.35, 1.15);
             MeanThermalWearScale *= 0.25;
-            const double WetFactor = TireState.BrakeControllerConfig.bWetMode ? .78 : 1.;
-            const double SurfaceThermalMu = TireState.Compound.DryMu * GripScale * WetFactor * MeanThermalWearScale;
+            const bool bCueWet = TireState.BrakeControllerConfig.bWetMode;
+            const double CueBaseMu = bCueWet ? TireState.Compound.WetMu : TireState.Compound.DryMu;
+            const double CueHydroScale = TourAI::HydroplaningCal::ComputeGripScale(Velocity.Size2D(), bCueWet ? 1.0 : 0.0);
+            const double SurfaceThermalMu = CueBaseMu * GripScale * CueHydroScale * MeanThermalWearScale;
             const double Grip = SurfaceThermalMu * 9.81;
             // Pillar 3: true net longitudinal acceleration (m/s^2) including aero drag, rolling resistance,
             // and 3D longitudinal grade instead of raw unresisted Powertrain.DriveN / BodyKg.

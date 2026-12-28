@@ -254,6 +254,9 @@ struct FRacecraftInput
     double YellowFlagObstacleSpeedMps = 0.0;
     bool bYellowFlagBlocked = false;
     bool bReleaseGravelSteerClamp = false;
+    // AI 4.3 Wave 2 (P1-02 / P1-03 / P1-04): Mutually exclusive top-level driver mode & Blue Flag speed scale.
+    TourAI::EAIDriverMode DriverMode = TourAI::EAIDriverMode::Racing;
+    double BlueFlagSpeedScale = 1.0;
 };
 
 // Per-tick observability snapshot from the closed-loop AI controller.
@@ -328,6 +331,10 @@ struct FVehicleEnvelope
 
     bool bUltra = false;
     bool bGT3 = false;
+    // AI 4.3 Wave 2 (P1-07): True physical wet surface wetness [0..1] for standing-water hydroplaning
+    // (replaces legacy hardcoded WetFactor = 0.78!). Strictly 0.0 on dry asphalt.
+    bool bWetMode = false;
+    double Wetness = 0.0;
     double AvailableDCWatts = 0.;
     void UseUltra(double GripScale);
     void UseGT3(double GripScale, const TourUltra::FVehicleState& State);
@@ -365,6 +372,19 @@ struct FRacingDriver
         EAIDifficulty InDifficulty = EAIDifficulty::Medium,
         EAIPersonality InPersonality = EAIPersonality::Balanced,
         const TourAI::FDriverDNA* InDriverDNA = nullptr);
+    // AI 4.3 Wave 2 (P1-08): Hot-swap SharedPlan / Line / Speed / Profile mid-session WITHOUT zeroing
+    // live FilteredSteerRad, FilteredCmdAccelMps2, PrevThrottle/PrevBrake, or TotalDistanceM!
+    void ReplanPreservingRuntimeState(const FRoute& Road, const FVehicleEnvelope& Vehicle, double CapKph,
+        EAIDifficulty InDifficulty = EAIDifficulty::Medium,
+        EAIPersonality InPersonality = EAIPersonality::Balanced,
+        const TourAI::FDriverDNA* InDriverDNA = nullptr);
+    void SetDriverCarIndex(int32 InCarIndex) { DriverCarIndex = InCarIndex; }
+    int32 GetDriverCarIndex() const { return DriverCarIndex; }
+    double GetFilteredSteerRadForTest() const { return LateralState.FilteredSteerRad; }
+    double GetFilteredCmdAccelForTest() const { return LongitudinalState.FilteredCmdAccelMps2; }
+    double GetTotalDistanceMForTest() const { return LateralState.TotalDistanceM; }
+    double GetPrevThrottleForTest() const { return LongitudinalState.PrevThrottle; }
+    double GetPrevBrakeForTest() const { return LongitudinalState.PrevBrake; }
     void SetThermalSnapshot(const TourAI::FAITireThermalSnapshot& InThermal) { LiveThermal = InThermal; }
     // Build the High-tier physics-coupled out-in-out route plan shared with TourBrakePlanner / FBrakeCue.
     static TourBrakePlanner::FRouteBrakePlan BuildSharedHighPlan(const FRoute& Road,
@@ -456,6 +476,7 @@ private:
     TourAI::FLongitudinalArbitratorState LongitudinalState;
     TourAI::FLateralControlOutput LastLatOut;
     TourAI::FLongitudinalArbitratorOutput LastLongOut;
+    int32 DriverCarIndex = 0;
 };
 
 // Build inner apex & outer exit kerb masks from a circuit survey, gated by MaxRideableKerbPeakHeightCm.
@@ -593,4 +614,11 @@ float ComputeGridLaunchRevPedal(
     int32 LitRedLights,
     int32 CarIndex,
     EAIPersonality Personality);
+
+// AI 4.3 Wave 2 (P1-05): Deterministic difficulty + DNA staggered standing-start launch reaction delay (s).
+// High: 0.08-0.16 s, Medium: 0.16-0.28 s, Low: 0.26-0.42 s.
+double ComputeLaunchReactionDelayS(
+    EAIDifficulty Difficulty,
+    int32 CarIndex,
+    const TourAI::FDriverDNA& DNA);
 }

@@ -62,6 +62,74 @@ namespace TourAI
         return T * T * (3.0 - 2.0 * T);
     }
 
+    // Top-level mutually exclusive AI driver mode (AI 4.3 Wave 2 RFC §2 / §3.3).
+    enum class EAIDriverMode : uint8
+    {
+        Racing = 0,
+        BlueFlagYield = 1,
+        CooldownCruise = 2,
+        TrackRecovery = 3
+    };
+
+    // Named SI physical constants for P1-02 Blue Flag Lapping & P1-03 Qualifying Etiquette.
+    namespace BlueFlagCal
+    {
+        inline constexpr double LappedProgressRatio     = 0.85; // dimensionless: DeltaTotalProgressM >= 0.85 * TrackLenM
+        inline constexpr double ApproachTriggerDistM    = 45.0; // m (~1.2 s behind lapped car)
+        inline constexpr double QualiApproachTriggerM   = 60.0; // m: flying-lap rival approaching out-lap/slow-lap AI
+        inline constexpr double ClearAheadDistM         = 8.0;  // m: smoothly resume once leader clears +8 m
+        inline constexpr double YieldOffLineMinM        = 2.5;  // m: minimum off-line courtesy shift on straights
+        inline constexpr double YieldOffLineMaxM        = 3.5;  // m: maximum off-line courtesy shift on straights
+        inline constexpr double YieldOffLineNominalM    = 3.0;  // m: target off-line courtesy shift
+        inline constexpr double YieldSpeedScale         = 0.92; // dimensionless: gentle -8% courtesy speed lift
+        inline constexpr double YieldBlendRateMps       = 2.20; // m/s: smooth lateral courtesy yield rate
+        inline constexpr double NonApexCurvLimitInvM    = 0.012;// 1/m: non-apex curvature threshold for full shift
+        inline constexpr double QualiStaggerReleaseS    = 4.0;  // s: P1-03 Qualifying 1-AI staggered release delay
+        inline constexpr double QualiStaggerGapM        = 120.0;// m: P1-03 Qualifying 1-AI release clearance threshold
+    }
+
+    // Named SI physical constants for P1-07 Wet Hydroplaning Attenuation (exact match to UltraDrive.cpp:411).
+    namespace HydroplaningCal
+    {
+        inline constexpr double WetThreshold    = 0.35; // dimensionless standing-water onset
+        inline constexpr double StartSpeedMps   = 22.0; // m/s (~79 km/h) hydroplaning onset
+        inline constexpr double FullSpeedMps    = 75.0; // m/s (~270 km/h) full standing-water loss
+        inline constexpr double MaxGripLoss     = 0.22; // dimensionless: max 22% additional grip loss
+
+        inline double ComputeGripScale(double SpeedMps, double WetFrac)
+        {
+            const double ClampedWet = FMath::Clamp(WetFrac, 0.0, 1.0);
+            const double AbsV = FMath::Abs(SpeedMps);
+            if (ClampedWet <= WetThreshold || AbsV <= StartSpeedMps)
+                return 1.0;
+            const double Hydro = FMath::SmoothStep(StartSpeedMps, FullSpeedMps, AbsV)
+                * FMath::Clamp((ClampedWet - WetThreshold) / (1.0 - WetThreshold), 0.0, 1.0);
+            return 1.0 - MaxGripLoss * Hydro;
+        }
+    }
+
+    // P1-05: Deterministic per-car + per-corner-ID human skill variance (replaces 470m/730m sine-wave!).
+    // Strictly ZERO on High difficulty and strictly ZERO on straights (straight lateral variance < 0.02 m).
+    struct FHumanCornerSkillVariance
+    {
+        double EarlyBrakeShiftM = 0.0;     // m: +4..12 m earlier braking point on Low/Med corners
+        double ApexOffsetM = 0.0;          // m: bounded 0.25..0.60 m apex lateral offset (clamped inside white lines)
+        double ExitThrottleScale = 1.0;    // dimensionless: slightly later exit throttle on Low/Med corners
+        int32 ActiveCornerId = INDEX_NONE;
+        bool bInCornerWindow = false;
+    };
+
+    inline double HashCarCornerUnit(int32 CarIndex, int32 CornerId, uint32 Salt)
+    {
+        uint32 H = uint32(CarIndex * 73856093) ^ uint32(CornerId * 19349663) ^ (Salt * 83492791u);
+        H ^= H >> 16;
+        H *= 0x7feb352du;
+        H ^= H >> 15;
+        H *= 0x846ca68bu;
+        H ^= H >> 16;
+        return double(H & 0x00FFFFFFu) / double(0x01000000u);
+    }
+
     // 360-degree Frenet spatial sector classification around Ego.
     enum class ESpatialSector : uint8
     {
@@ -340,6 +408,11 @@ namespace TourAI
         bool bHasFilteredAccel = false;
         bool bIsHuman = false;
         bool bRecovering = false;
+        // AI 4.3 Wave 2 (P1-02 / P1-03 / P1-04): Lapping progress, qualifying flying-lap & finish state.
+        double TotalProgressM = 0.0;
+        int32 LapsBehind = 0;
+        bool bOnTimedFlyingLap = true;
+        bool bFinishedRace = false;
 
         double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
         double EffectiveRearOverhangM() const  { return RearOverhangM > 0.0 ? RearOverhangM : HalfLengthM; }
@@ -379,6 +452,7 @@ namespace TourAI
         bool bLongitudinalOverlapNow = false;
         bool bPredictedOverlap = false;
         bool bSameLaneNow = false;
+        bool bIsHuman = false;
         TStaticArray<FPredictedTrajectoryPoint, PredHorizonSteps> Steps;
 
         double EffectiveFrontOverhangM() const { return FrontOverhangM > 0.0 ? FrontOverhangM : HalfLengthM; }
@@ -672,5 +746,8 @@ namespace TourAI
         double YellowFlagObstacleSpeedMps = 0.0;
         bool bYellowFlagBlocked = false;
         bool bYellowFlagBypassing = false;
+        // AI 4.3 Wave 2 (P1-02 / P1-03 / P1-04): Top-level driver mode & Blue Flag courtesy speed scale.
+        EAIDriverMode DriverMode = EAIDriverMode::Racing;
+        double BlueFlagSpeedScale = 1.0;
     };
 }

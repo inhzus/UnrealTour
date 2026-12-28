@@ -4495,6 +4495,464 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // AI 4.3 Wave 2 Deterministic Unit Proofs (AI43-W2A .. AI43-W2F)
+    // =========================================================================
+    {
+        TourDrive::FRoute SilverRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        const double TrackLenM = SilverRoad.Length * 0.01;
+        TourUltra::FVehicleState Gt3DryState;
+        Gt3DryState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3DryEnv;
+        Gt3DryEnv.UseGT3(1.0, Gt3DryState);
+
+        TourDrive::FRacingDriver Gt3HighDrv;
+        Gt3HighDrv.Plan(SilverRoad, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        // AI43-W2A (P1-02): Blue Flag lapped car disables C5 defense, shifts 2.5-3.5 m off-line with -8% lift at <1.2 s,
+        // and smoothly resumes once leader clears +8 m ahead.
+        {
+            const double StraightS = 3950.0; // Hangar Straight approaching Stowe
+            const FTrackPreviewView Prev = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 62.0);
+            double PlanV = 62.0, PlanK = 0.0, PlanLat = 0.0, PlanHw = 7.5, PlanAcc = 0.0;
+            FTourAISpatialField::SampleTrackPreview(Prev, StraightS, PlanV, PlanK, PlanLat, PlanHw, PlanAcc);
+
+            FCarTrackState Lapped;
+            Lapped.CarIndex = 1;
+            Lapped.StationM = StraightS;
+            Lapped.LateralM = PlanLat;
+            Lapped.SpeedMps = 56.0;
+            Lapped.LapCount = 0;
+            Lapped.LapsBehind = 1;
+            Lapped.TotalProgressM = StraightS;
+            Lapped.HalfWidthM = 1.02;
+            Lapped.HalfLengthM = 2.34;
+            Lapped.bHighDifficulty = true;
+            Lapped.DifficultyTier = 2;
+
+            FCarTrackState Leader = Lapped;
+            Leader.CarIndex = 0;
+            Leader.StationM = StraightS - 32.0; // 32 m behind (~0.5 s < 1.2 s, <= 45 m trigger)
+            Leader.SpeedMps = 66.0;
+            Leader.LapCount = 1;
+            Leader.LapsBehind = 0;
+            Leader.TotalProgressM = TrackLenM + Leader.StationM; // DeltaProgress > 0.85 * TrackLenM
+
+            TArray<FCarTrackState> Cars = { Leader, Lapped };
+            FRacecraftMemory Mem;
+            const TourDrive::FAIPersonalityProfile Pers =
+                TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::ApexHunter);
+            const FRacecraftDecision YieldDec = EvaluateRacecraft(
+                Lapped, Cars, TrackLenM, PlanHw, PlanLat, 0.006, Pers, 1.0 / 60.0, Mem, &Prev);
+            const double YieldShiftM = FMath::Abs(YieldDec.DriverInput.TargetTrackLateralM - PlanLat);
+
+            // Leader passes and clears +12 m ahead (bumper gap > +8 m) -> smoothly resumes Racing!
+            Cars[0].StationM = StraightS + 16.0;
+            Cars[0].TotalProgressM = TrackLenM + Cars[0].StationM;
+            const FRacecraftDecision ResumeDec = EvaluateRacecraft(
+                Lapped, Cars, TrackLenM, PlanHw, PlanLat, 0.006, Pers, 1.0 / 60.0, Mem, &Prev);
+
+            TestTrue(FString::Printf(TEXT("AI43-W2A: BlueFlag mode=%d def=%d shift=%.2fm speedScale=%.2f resumeMode=%d"),
+                int32(YieldDec.DriverMode), IsDefensivePlay(YieldDec.Maneuver) ? 1 : 0,
+                YieldShiftM, YieldDec.DriverInput.BlueFlagSpeedScale, int32(ResumeDec.DriverMode)),
+                YieldDec.DriverMode == EAIDriverMode::BlueFlagYield
+                && !IsDefensivePlay(YieldDec.Maneuver)
+                && YieldShiftM >= 2.20 && YieldShiftM <= 4.20
+                && FMath::IsNearlyEqual(YieldDec.DriverInput.BlueFlagSpeedScale, 0.92, 1e-4)
+                && ResumeDec.DriverMode == EAIDriverMode::Racing);
+        }
+
+        // AI43-W2B (P1-03): Qualifying 1-AI staggered release (4.0 s or 120 m gap) + out-lap yields to flying-lap player (<60 m).
+        {
+            TourMenu::FMenuState QMenu;
+            TourMenu::SetRaceMode(QMenu, TourMenu::ERaceMode::Qualifying);
+            TourMenu::SetAICount(QMenu, 1);
+            const TArray<FGridSlotSpec> QGrid = BuildGrid(QMenu);
+            const bool bGridStaggerOk = (QGrid.Num() == 2)
+                && FMath::IsNearlyZero(QGrid[0].ReleaseDelayS, 1e-6)
+                && FMath::IsNearlyEqual(QGrid[1].ReleaseDelayS, 4.0, 1e-6);
+
+            const FDriverDNA Dna = FDriverDNA::ForArchetype(EDriverArchetype::Balanced);
+            const bool bHeldAt2s = IsCarStaggeredLaunchHoldActive(
+                false, false, 2.0, QGrid[1].ReleaseDelayS, 60.0, true, true, TourDrive::EAIDifficulty::High, 1, Dna);
+            const bool bReleasedAt4s = !IsCarStaggeredLaunchHoldActive(
+                false, false, 4.1, QGrid[1].ReleaseDelayS, 80.0, true, true, TourDrive::EAIDifficulty::High, 1, Dna);
+            const bool bReleasedAt120m = !IsCarStaggeredLaunchHoldActive(
+                false, false, 2.5, QGrid[1].ReleaseDelayS, 125.0, true, true, TourDrive::EAIDifficulty::High, 1, Dna);
+
+            // Out-lap AI yields to flying-lap player approaching at 50 m (< 60 m); two flying-lap cars do NOT yield!
+            const double StraightS = 3950.0;
+            const FTrackPreviewView Prev = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 60.0);
+            FCarTrackState AiOutLap;
+            AiOutLap.CarIndex = 1; AiOutLap.StationM = StraightS; AiOutLap.LateralM = 0.0; AiOutLap.SpeedMps = 48.0;
+            AiOutLap.TotalProgressM = StraightS; AiOutLap.HalfWidthM = 1.02; AiOutLap.HalfLengthM = 2.34;
+            AiOutLap.bOnTimedFlyingLap = false; AiOutLap.DifficultyTier = 2;
+
+            FCarTrackState PlayerFlying = AiOutLap;
+            PlayerFlying.CarIndex = 0; PlayerFlying.StationM = StraightS - 50.0; PlayerFlying.SpeedMps = 68.0;
+            PlayerFlying.TotalProgressM = StraightS - 50.0; PlayerFlying.bIsHuman = true; PlayerFlying.bOnTimedFlyingLap = true;
+
+            TArray<FCarTrackState> QPair = { PlayerFlying, AiOutLap };
+            FRacecraftMemory QMem;
+            const TourDrive::FAIPersonalityProfile Pers =
+                TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::Balanced);
+            const FRacecraftDecision QYieldDec = EvaluateRacecraft(
+                AiOutLap, QPair, TrackLenM, 7.5, 0.0, 0.0, Pers, 1.0 / 60.0, QMem, &Prev);
+
+            AiOutLap.bOnTimedFlyingLap = true;
+            QPair[1].bOnTimedFlyingLap = true;
+            FRacecraftMemory QMemFly;
+            const FRacecraftDecision QFlyDec = EvaluateRacecraft(
+                AiOutLap, QPair, TrackLenM, 7.5, 0.0, 0.0, Pers, 1.0 / 60.0, QMemFly, &Prev);
+
+            TestTrue(FString::Printf(TEXT("AI43-W2B: Quali stagger(grid=%d hold2s=%d rel4s=%d rel120m=%d) outLapYield=%d bothFly=%d"),
+                bGridStaggerOk ? 1 : 0, bHeldAt2s ? 1 : 0, bReleasedAt4s ? 1 : 0, bReleasedAt120m ? 1 : 0,
+                int32(QYieldDec.DriverMode), int32(QFlyDec.DriverMode)),
+                bGridStaggerOk && bHeldAt2s && bReleasedAt4s && bReleasedAt120m
+                && QYieldDec.DriverMode == EAIDriverMode::BlueFlagYield
+                && QFlyDec.DriverMode == EAIDriverMode::Racing);
+        }
+
+        // AI43-W2C (P1-04): Unified CooldownCruise (Spectate Car 0 + Player + AI 1..7) handles 270+ kph finish
+        // crossing approaching T1 with zero off-track/rear-end, emergency brake cap 0.55f, smooth straight <= 0.25g.
+        {
+            const TourBrakePlanner::FRouteBrakePlan SharedHigh =
+                TourDrive::FRacingDriver::BuildSharedHighPlan(SilverRoad, Gt3DryEnv, 0.0);
+
+            // Simulate 3-car cooldown train crossing S/F at 275 kph (76.4 m/s) approaching Abbey T1 (~270 m ahead).
+            struct FCoolSimCar { int32 Idx = 0; double S = 0.0; double V = 76.4; double PeakBrake = 0.0; };
+            TStaticArray<FCoolSimCar, 3> Train;
+            Train[0] = { 0, 40.0, 76.4, 0.0 }; // Spectate Car 0 / Player
+            Train[1] = { 1, 18.0, 76.4, 0.0 }; // AI 1
+            Train[2] = { 2, -4.0, 76.4, 0.0 }; // AI 2
+
+            const double Dt = 1.0 / 60.0;
+            double MinGapM = 999.0;
+            bool bTriggeredEmergency = false;
+            double SpeedAtAbbeyEntryKph = 999.0;
+            for (int32 Step = 0; Step < 360; ++Step) // 6.0 s
+            {
+                TStaticArray<FCarKinematicInput, 3> Kin;
+                for (int32 C = 0; C < 3; ++C)
+                {
+                    Kin[C].CarIndex = Train[C].Idx;
+                    Kin[C].StationM = WrapStationPositiveM(Train[C].S, TrackLenM);
+                    Kin[C].LateralM = 0.0;
+                    Kin[C].SpeedMps = Train[C].V;
+                    Kin[C].HalfWidthM = 1.0;
+                    Kin[C].HalfLengthM = 2.3;
+                }
+                for (int32 C = 0; C < 3; ++C)
+                {
+                    FCooldownCruiseInput CIn;
+                    CIn.Route = &SilverRoad;
+                    CIn.SharedPlan = &SharedHigh;
+                    CIn.RoadAlongCm = Kin[C].StationM * 100.0;
+                    CIn.TrackHalfWidthM = 7.5;
+                    CIn.CarHalfWidthM = 1.0;
+                    CIn.EgoStationM = Kin[C].StationM;
+                    CIn.EgoLateralM = 0.0;
+                    CIn.SpeedMps = Train[C].V;
+                    CIn.MaxCruiseSpeedKph = 115.0;
+                    CIn.EffectiveBrakeDecelMps2 = 15.0;
+                    CIn.NearbyCars = Kin.GetData();
+                    CIn.NumNearbyCars = 3;
+                    CIn.EgoCarIndex = Train[C].Idx;
+                    const FCooldownCruiseOutput COut = FTourAILongitudinalArbitrator::EvaluateCooldownCruise(CIn);
+                    Train[C].PeakBrake = FMath::Max(Train[C].PeakBrake, double(COut.Brake));
+                    if (COut.bEmergencyCornerBraking) bTriggeredEmergency = true;
+                    const double Accel = double(COut.Throttle) * 5.0 - double(COut.Brake) * 15.0 - 0.35;
+                    Train[C].V = FMath::Max(0.0, Train[C].V + Accel * Dt);
+                    Train[C].S += Train[C].V * Dt;
+                    if (C == 0 && Train[C].S >= 245.0 && Train[C].S <= 275.0)
+                    {
+                        SpeedAtAbbeyEntryKph = FMath::Min(SpeedAtAbbeyEntryKph, Train[C].V * 3.6);
+                    }
+                }
+                MinGapM = FMath::Min(MinGapM, (Train[0].S - Train[1].S) - 4.6);
+                MinGapM = FMath::Min(MinGapM, (Train[1].S - Train[2].S) - 4.6);
+            }
+
+            // Straight normal cooldown at 130 kph (mid Hangar Straight, far from Stowe) must stay gentle (Brake <= 0.24f).
+            FCooldownCruiseInput GentleIn;
+            GentleIn.Route = &SilverRoad;
+            GentleIn.SharedPlan = &SharedHigh;
+            GentleIn.RoadAlongCm = 415000.0; // Mid Hangar Straight (~250+ kph straight)
+            GentleIn.SpeedMps = 130.0 / 3.6;
+            GentleIn.MaxCruiseSpeedKph = 115.0;
+            GentleIn.EffectiveBrakeDecelMps2 = 15.0;
+            const FCooldownCruiseOutput GentleOut = FTourAILongitudinalArbitrator::EvaluateCooldownCruise(GentleIn);
+
+            // Finished car in EvaluateRacecraft disables attacks/defenses immediately.
+            FCarTrackState FinCar;
+            FinCar.CarIndex = 0; FinCar.StationM = 100.0; FinCar.SpeedMps = 50.0; FinCar.bFinishedRace = true;
+            FCarTrackState RivalCar;
+            RivalCar.CarIndex = 1; RivalCar.StationM = 115.0; RivalCar.SpeedMps = 45.0;
+            TArray<FCarTrackState> FinCars = { FinCar, RivalCar };
+            FRacecraftMemory FinMem;
+            const FRacecraftDecision FinDec = EvaluateRacecraft(
+                FinCar, FinCars, TrackLenM, 7.5, 0.0, 0.0,
+                TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::ApexHunter),
+                1.0 / 60.0, FinMem);
+
+            TestTrue(FString::Printf(TEXT("AI43-W2C: Cooldown emerg=%d peakBrk=%.2f abbeyKph=%.1f minGap=%.2fm gentleBrk=%.2f finMode=%d finAtk=%d"),
+                bTriggeredEmergency ? 1 : 0, Train[0].PeakBrake, SpeedAtAbbeyEntryKph, MinGapM,
+                GentleOut.Brake, int32(FinDec.DriverMode), IsOffensivePlay(FinDec.Maneuver) ? 1 : 0),
+                bTriggeredEmergency && Train[0].PeakBrake > 0.25 && Train[0].PeakBrake <= 0.551
+                && SpeedAtAbbeyEntryKph < 185.0 && MinGapM > 3.0
+                && GentleOut.Brake <= 0.241f
+                && FinDec.DriverMode == EAIDriverMode::CooldownCruise
+                && !IsOffensivePlay(FinDec.Maneuver) && !IsDefensivePlay(FinDec.Maneuver));
+        }
+
+        // AI43-W2D (P1-05 & P1-06): Low/Med zero sine-wave straight (<0.02 m variance), deterministic corner variance,
+        // Low/Med 8-car zero rear-end braking, staggered launch reaction times, & Human Car 0 parity.
+        {
+            TourDrive::FRacingDriver Gt3LowDrv, Gt3MedDrv;
+            Gt3LowDrv.Plan(SilverRoad, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::Low, TourDrive::EAIPersonality::Balanced);
+            Gt3MedDrv.Plan(SilverRoad, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::Medium, TourDrive::EAIPersonality::Balanced);
+            Gt3LowDrv.SetDriverCarIndex(3);
+            Gt3MedDrv.SetDriverCarIndex(4);
+
+            // (i) Straight-line variance on Hangar Straight (3900..4400 m) must be strictly < 0.02 m (0.000 m!)
+            double MaxStraightApexVarM = 0.0;
+            for (double S = 3900.0; S <= 4400.0; S += 25.0)
+            {
+                const FHumanCornerSkillVariance VLow = FTourAILateralSafety::ComputeHumanCornerSkillVariance(
+                    3, 0, S, TrackLenM, &Gt3LowDrv.CircuitTopology, 0.0002, 0.0, 7.5, 1.0, false);
+                const FHumanCornerSkillVariance VMed = FTourAILateralSafety::ComputeHumanCornerSkillVariance(
+                    4, 1, S, TrackLenM, &Gt3MedDrv.CircuitTopology, 0.0002, 0.0, 7.5, 1.0, false);
+                MaxStraightApexVarM = FMath::Max(MaxStraightApexVarM, FMath::Max(FMath::Abs(VLow.ApexOffsetM), FMath::Abs(VMed.ApexOffsetM)));
+            }
+
+            // Inside corners, Low & Med produce deterministic non-zero early braking (+4..12 m) & bounded apex offset (0.25..0.60 m),
+            // while High produces strictly 0.000!
+            double MaxLowEarlyM = 0.0, MaxLowApexM = 0.0, MinLowExitSc = 1.0;
+            double MaxHighAny = 0.0;
+            if (Gt3LowDrv.CircuitTopology.IsValid() && !Gt3LowDrv.CircuitTopology.Corners.IsEmpty())
+            {
+                const FTacticalCornerNode& C = Gt3LowDrv.CircuitTopology.Corners[0];
+                const double CornerSpanM = WrapStationForwardM(C.BrakePointM, C.ExitStationM, TrackLenM) + 30.0;
+                for (double OffsetM = -10.0; OffsetM <= CornerSpanM; OffsetM += 5.0)
+                {
+                    const double QS = WrapStationPositiveM(C.BrakePointM + OffsetM, TrackLenM);
+                    const FHumanCornerSkillVariance VL = FTourAILateralSafety::ComputeHumanCornerSkillVariance(
+                        3, 0, QS, TrackLenM, &Gt3LowDrv.CircuitTopology, 0.012, 0.0, 7.5, 1.0, false);
+                    const FHumanCornerSkillVariance VH = FTourAILateralSafety::ComputeHumanCornerSkillVariance(
+                        3, 2, QS, TrackLenM, &Gt3HighDrv.CircuitTopology, 0.012, 0.0, 7.5, 1.0, false);
+                    MaxLowEarlyM = FMath::Max(MaxLowEarlyM, VL.EarlyBrakeShiftM);
+                    MaxLowApexM = FMath::Max(MaxLowApexM, FMath::Abs(VL.ApexOffsetM));
+                    MinLowExitSc = FMath::Min(MinLowExitSc, VL.ExitThrottleScale);
+                    MaxHighAny = FMath::Max(MaxHighAny, FMath::Max(VH.EarlyBrakeShiftM, FMath::Abs(VH.ApexOffsetM)));
+                }
+            }
+
+            // (ii) Difficulty-scaled headway & Low 8-car braking platoon zero rear-end pileups.
+            FContinuousFollowInput HwBase;
+            HwBase.Ego = { 1, 200.0, 0.0, 50.0, 0.0, 0.0, 0.0, 1.0, 2.3, 0.0, 0.0, true, false, false };
+            HwBase.Ahead = { 0, 225.0, 0.0, 50.0, 0.0, 0.0, 0.0, 1.0, 2.3, 0.0, 0.0, true, false, false };
+            HwBase.GapArcM = 20.4; HwBase.HardBumperBufferM = 2.6; HwBase.RacecraftBoldness = 0.5;
+            HwBase.DifficultyTier = 2;
+            const double GapHighM = FTourAIManeuverEngine::EvaluateContinuousFollower(HwBase).DesiredGapM;
+            HwBase.DifficultyTier = 1;
+            const double GapMedM = FTourAIManeuverEngine::EvaluateContinuousFollower(HwBase).DesiredGapM;
+            HwBase.DifficultyTier = 0;
+            const double GapLowM = FTourAIManeuverEngine::EvaluateContinuousFollower(HwBase).DesiredGapM;
+
+            // (iii) Staggered standing-start launch reaction delays across High/Med/Low & 8 cars.
+            bool bLaunchBandsOk = true;
+            double MinHighR = 9.0, MaxHighR = 0.0, MinMedR = 9.0, MaxMedR = 0.0, MinLowR = 9.0, MaxLowR = 0.0;
+            for (int32 C = 0; C < 8; ++C)
+            {
+                const FDriverDNA Dna = FDriverDNA::ForArchetype(FDriverDNA::DefaultGridArchetype(C));
+                const double RH = TourDrive::ComputeLaunchReactionDelayS(TourDrive::EAIDifficulty::High, C, Dna);
+                const double RM = TourDrive::ComputeLaunchReactionDelayS(TourDrive::EAIDifficulty::Medium, C, Dna);
+                const double RL = TourDrive::ComputeLaunchReactionDelayS(TourDrive::EAIDifficulty::Low, C, Dna);
+                if (RH < 0.08 - 1e-6 || RH > 0.16 + 1e-6) bLaunchBandsOk = false;
+                if (RM < 0.16 - 1e-6 || RM > 0.28 + 1e-6) bLaunchBandsOk = false;
+                if (RL < 0.26 - 1e-6 || RL > 0.42 + 1e-6) bLaunchBandsOk = false;
+                MinHighR = FMath::Min(MinHighR, RH); MaxHighR = FMath::Max(MaxHighR, RH);
+                MinMedR = FMath::Min(MinMedR, RM); MaxMedR = FMath::Max(MaxMedR, RM);
+                MinLowR = FMath::Min(MinLowR, RL); MaxLowR = FMath::Max(MaxLowR, RL);
+            }
+            const bool bStaggeredSpread = (MaxHighR - MinHighR > 0.015) && (MaxMedR - MinMedR > 0.020) && (MaxLowR - MinLowR > 0.025);
+
+            // (iv) P1-06 Human Car 0 lateral sigma widening (0.12 + 0.24*T capped 0.95) & 6 m earlier GracefulAbort.
+            const FTrackPreviewView PrevH = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 50.0);
+            FCarKinematicInput EgoAi; EgoAi.CarIndex = 1; EgoAi.StationM = 1000.0; EgoAi.LateralM = -2.0; EgoAi.SpeedMps = 50.0;
+            FCarKinematicInput RivalHuman = EgoAi; RivalHuman.CarIndex = 0; RivalHuman.StationM = 1020.0; RivalHuman.LateralM = 0.5; RivalHuman.LateralVelMps = 1.2; RivalHuman.bIsHuman = true;
+            FCarKinematicInput RivalAi = RivalHuman; RivalAi.bIsHuman = false;
+            TStaticArray<FCarKinematicInput, 2> PairHum = { EgoAi, RivalHuman };
+            TStaticArray<FCarKinematicInput, 2> PairAi  = { EgoAi, RivalAi };
+            FSpatialField FieldHum, FieldAi;
+            FTourAISpatialField::BuildSpatialField(EgoAi, PairHum.GetData(), 2, PrevH, FieldHum);
+            FTourAISpatialField::BuildSpatialField(EgoAi, PairAi.GetData(), 2, PrevH, FieldAi);
+            const double HumSigmaLast = (FieldHum.NumNeighbors > 0) ? FieldHum.Neighbors[0].Steps[PredHorizonSteps - 1].LateralSigmaM : 0.0;
+            const double AiSigmaLast  = (FieldAi.NumNeighbors > 0) ? FieldAi.Neighbors[0].Steps[PredHorizonSteps - 1].LateralSigmaM : 0.0;
+
+            // Turning-in human at DistToApexM = 21.5 m triggers GracefulAbort (18 + 6 = 24 m), while non-turning AI holds!
+            FTacticalHorizonPlan HorAbort;
+            HorAbort.NumCorners = 1; HorAbort.InsideSign = +1;
+            HorAbort.Corners[0].bValid = true; HorAbort.Corners[0].TurnSign = +1;
+            HorAbort.Corners[0].DistToApexM = 21.5; HorAbort.Corners[0].DistToEntryM = 5.0; HorAbort.Corners[0].DistToExitM = 65.0;
+            HorAbort.Corners[0].OvertakeScore = 0.70; HorAbort.Corners[0].MinApexSpeedMps = 28.0; HorAbort.Corners[0].MinRoadWidthM = 15.0;
+            FCarKinematicInput EgoDiv = EgoAi; EgoDiv.StationM = 1000.0; EgoDiv.LateralM = +2.5;
+            FCarKinematicInput HumTurn = RivalHuman; HumTurn.StationM = 1009.5; HumTurn.LateralM = -0.5; HumTurn.LateralVelMps = +0.95; // gap ~4.9 m > 3.4 m, turning right (+1)
+            TStaticArray<FCarKinematicInput, 2> AbortPairHum = { EgoDiv, HumTurn };
+            FCarKinematicInput AiTurn = HumTurn; AiTurn.bIsHuman = false;
+            TStaticArray<FCarKinematicInput, 2> AbortPairAi = { EgoDiv, AiTurn };
+            FSpatialField FAbortHum, FAbortAi;
+            FTourAISpatialField::BuildSpatialField(EgoDiv, AbortPairHum.GetData(), 2, PrevH, FAbortHum);
+            FTourAISpatialField::BuildSpatialField(EgoDiv, AbortPairAi.GetData(), 2, PrevH, FAbortAi);
+            FLatticeEvalInput LatAb;
+            LatAb.Ego = EgoDiv; LatAb.TrackLengthM = TrackLenM; LatAb.SafeHalfWidthM = 5.8; LatAb.RawHalfWidthM = 7.5;
+            LatAb.bHasTrackSamples = true; LatAb.Horizon = &HorAbort; LatAb.TrackPreview = &PrevH;
+            LatAb.PrevAttackCommitTimerS = 1.5; LatAb.PrevCommittedTargetId = 0; LatAb.PrevCommittedPassSign = +1;
+            FLatticeMemory LmHum, LmAi;
+            LatAb.AllCars = AbortPairHum.GetData(); LatAb.NumCars = 2; LatAb.SpatialField = &FAbortHum;
+            const FLatticeEvalOutput OutHumAb = FTourAIFrenetLattice::EvaluateLattice(LatAb, LmHum);
+            LatAb.AllCars = AbortPairAi.GetData(); LatAb.NumCars = 2; LatAb.SpatialField = &FAbortAi;
+            const FLatticeEvalOutput OutAiAb = FTourAIFrenetLattice::EvaluateLattice(LatAb, LmAi);
+
+            TestTrue(FString::Printf(TEXT("AI43-W2D: strVar=%.4fm lowEarly=%.1fm lowApex=%.2fm lowExit=%.2f highVar=%.4f gaps(%.1f<%.1f<%.1f) reactOk=%d/%d humSig=%.2f>%.2f humAbort=%d vs ai=%d"),
+                MaxStraightApexVarM, MaxLowEarlyM, MaxLowApexM, MinLowExitSc, MaxHighAny,
+                GapHighM, GapMedM, GapLowM, bLaunchBandsOk ? 1 : 0, bStaggeredSpread ? 1 : 0,
+                HumSigmaLast, AiSigmaLast, OutHumAb.bGracefulTurnInAbort ? 1 : 0, OutAiAb.bGracefulTurnInAbort ? 1 : 0),
+                MaxStraightApexVarM < 0.02
+                && MaxLowEarlyM >= 4.0 && MaxLowEarlyM <= 12.1
+                && MaxLowApexM >= 0.25 && MaxLowApexM <= 0.61
+                && MinLowExitSc < 0.96 && MaxHighAny == 0.0
+                && GapHighM + 3.0 < GapMedM && GapMedM + 4.0 < GapLowM
+                && bLaunchBandsOk && bStaggeredSpread
+                && HumSigmaLast > 0.90 && HumSigmaLast <= 0.951 && AiSigmaLast <= 0.551
+                && OutHumAb.bGracefulTurnInAbort && !OutAiAb.bGracefulTurnInAbort);
+        }
+
+        // AI43-W2E (P1-07): Wet grip deduplication (Compound.WetMu, zero 0.78 double penalty) + UltraDrive hydroplaning curve.
+        {
+            TourSettings::FTourSettings WetSet;
+            TourSettings::ResetToDefaults(WetSet);
+            WetSet.BrakeMode = TEXT("wet");
+            TourUltra::FVehicleState Gt3WetState;
+            Gt3WetState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+            TourSettings::InitializePhysics(WetSet, Gt3WetState);
+
+            TourDrive::FVehicleEnvelope Gt3WetEnv, Su7WetEnv;
+            Gt3WetEnv.UseGT3(1.0, Gt3WetState);
+            Su7WetEnv.UseUltra(1.0, false, TEXT("wet"));
+
+            const double ExpectedWetMu = TourBrakeGrip::FCompoundSpec::WetIntermediate().WetMu; // 1.20
+            const double ExpectedWetRatio = ExpectedWetMu / TourBrakeGrip::FCompoundSpec::WetIntermediate().DryMu; // 1.20/1.32
+            const double ExpectedBrakeMu = Gt3WetState.TireMF62Front.PDx1 * ExpectedWetRatio;
+
+            const double HydroDry   = HydroplaningCal::ComputeGripScale(75.0, 0.0);
+            const double HydroLowV  = HydroplaningCal::ComputeGripScale(20.0, 1.0);
+            const double HydroHighV = HydroplaningCal::ComputeGripScale(75.0, 1.0);
+
+            TourDrive::FRacingDriver Gt3WetDrv;
+            Gt3WetDrv.Plan(SilverRoad, Gt3WetEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            // High-speed corner (Copse/Maggotts) wet plan speed must be strictly lower than dry plan speed.
+            double MinDryHighSpeedKph = 999.0, MinWetHighSpeedKph = 999.0;
+            for (int32 K = 0; K < Gt3HighDrv.Speed.Num() && K < Gt3WetDrv.Speed.Num(); ++K)
+            {
+                if (Gt3HighDrv.Curvature[K] > 0.004 && Gt3HighDrv.Speed[K] > 45.0)
+                {
+                    MinDryHighSpeedKph = FMath::Min(MinDryHighSpeedKph, Gt3HighDrv.Speed[K] * 3.6);
+                    MinWetHighSpeedKph = FMath::Min(MinWetHighSpeedKph, Gt3WetDrv.Speed[K] * 3.6);
+                }
+            }
+            // Verify Wet effective brake decel at 75 m/s includes hydroplaning attenuation vs 20 m/s.
+            const double WetDecelLowV  = Gt3WetDrv.BuildCapabilityView(20.0).EffectiveBrakeDecelMps2;
+            const double WetDecelHighV = Gt3WetDrv.BuildCapabilityView(75.0).EffectiveBrakeDecelMps2;
+            const double DryDecelHighV = Gt3HighDrv.BuildCapabilityView(75.0).EffectiveBrakeDecelMps2;
+
+            TestTrue(FString::Printf(TEXT("AI43-W2E: WetMu(GT3=%.3f, SU7=%.3f vs %.3f) BrkMu=%.3f vs %.3f Hydro(dry=%.2f lowV=%.2f hiV=%.2f) corner(wet=%.1f<dry=%.1f) decelHiV(wet=%.1f<dry=%.1f, lowV=%.1f)"),
+                Gt3WetEnv.Grip, Su7WetEnv.Grip, ExpectedWetMu, Gt3WetEnv.BrakeMu, ExpectedBrakeMu,
+                HydroDry, HydroLowV, HydroHighV, MinWetHighSpeedKph, MinDryHighSpeedKph,
+                WetDecelHighV, DryDecelHighV, WetDecelLowV),
+                FMath::IsNearlyEqual(Gt3WetEnv.Grip, ExpectedWetMu, 1e-4)
+                && FMath::IsNearlyEqual(Su7WetEnv.Grip, ExpectedWetMu, 1e-4)
+                && FMath::IsNearlyEqual(Gt3WetEnv.BrakeMu, ExpectedBrakeMu, 1e-4)
+                && FMath::IsNearlyEqual(HydroDry, 1.0, 1e-6)
+                && FMath::IsNearlyEqual(HydroLowV, 1.0, 1e-6)
+                && FMath::IsNearlyEqual(HydroHighV, 0.78, 1e-4)
+                && Gt3WetEnv.bWetMode && Gt3WetEnv.Wetness > 0.99
+                && MinWetHighSpeedKph < MinDryHighSpeedKph - 5.0
+                && WetDecelHighV < DryDecelHighV * 0.85);
+        }
+
+        // AI43-W2F (P1-08): Mid-session 250 kph settings switch preserves runtime filters & TotalDistanceM
+        // with steer/throttle delta < 0.05 and updates Spectate Car 0!
+        {
+            TourDrive::FRacingDriver LiveDrv;
+            LiveDrv.Plan(SilverRoad, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            LiveDrv.SetDriverCarIndex(0);
+
+            // Drive 150 ticks at 250 kph (69.44 m/s) along Hangar Straight so filters & TotalDistanceM are live.
+            const int32 N = LiveDrv.Line.Points.Num() - 1;
+            int32 StartEdge = 0;
+            for (int32 K = 0; K < N; ++K)
+            {
+                if (LiveDrv.Line.Stations[K] >= 390000.0) { StartEdge = K; break; }
+            }
+            const double Dt = 1.0 / 60.0;
+            double AlongCm = LiveDrv.Line.Stations[StartEdge];
+            float SteerBefore = 0.f, ThrBefore = 0.f, BrkBefore = 0.f;
+            double TgtBefore = 0.0;
+            for (int32 Tick = 0; Tick < 150; ++Tick)
+            {
+                const FVector2D Pos = LiveDrv.Line.At(AlongCm);
+                const FVector2D Fwd = (LiveDrv.Line.At(AlongCm + 200.0) - LiveDrv.Line.At(AlongCm - 200.0)).GetSafeNormal();
+                const FVector2D Vel = Fwd * (250.0 / 3.6);
+                LiveDrv.Drive(Dt, INDEX_NONE, Pos, Fwd, Vel, 0.0, 0.01, 145.0, 265.0, 22.0,
+                    SteerBefore, ThrBefore, BrkBefore, TgtBefore, false, 0.0);
+                AlongCm = FMath::Fmod(AlongCm + (250.0 / 3.6) * Dt * 100.0, LiveDrv.Line.Length);
+            }
+            const double DistBeforeM = LiveDrv.GetTotalDistanceMForTest();
+            const double FiltSteerBefore = LiveDrv.GetFilteredSteerRadForTest();
+            const double FiltAccBefore = LiveDrv.GetFilteredCmdAccelForTest();
+
+            // Hot-swap mid-session settings at 250 kph (High -> Medium + Dry -> Wet) via ReplanPreservingRuntimeState!
+            TourSettings::FTourSettings WetSet;
+            TourSettings::ResetToDefaults(WetSet);
+            WetSet.BrakeMode = TEXT("wet");
+            TourUltra::FVehicleState WetSt;
+            WetSt.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+            TourSettings::InitializePhysics(WetSet, WetSt);
+            TourDrive::FVehicleEnvelope WetEnv;
+            WetEnv.UseGT3(1.0, WetSt);
+
+            LiveDrv.ReplanPreservingRuntimeState(
+                SilverRoad, WetEnv, 0.0, TourDrive::EAIDifficulty::Medium, TourDrive::EAIPersonality::Balanced);
+
+            const double DistAfterReplanM = LiveDrv.GetTotalDistanceMForTest();
+            const double FiltSteerAfterReplan = LiveDrv.GetFilteredSteerRadForTest();
+            const double FiltAccAfterReplan = LiveDrv.GetFilteredCmdAccelForTest();
+
+            float SteerAfter = 0.f, ThrAfter = 0.f, BrkAfter = 0.f;
+            double TgtAfter = 0.0;
+            const FVector2D PosAfter = LiveDrv.Line.At(AlongCm);
+            const FVector2D FwdAfter = (LiveDrv.Line.At(AlongCm + 200.0) - LiveDrv.Line.At(AlongCm - 200.0)).GetSafeNormal();
+            LiveDrv.Drive(Dt, INDEX_NONE, PosAfter, FwdAfter, FwdAfter * (250.0 / 3.6), 0.0, 0.01, 145.0, 265.0, 22.0,
+                SteerAfter, ThrAfter, BrkAfter, TgtAfter, false, 0.0);
+
+            const double SteerDelta = FMath::Abs(double(SteerAfter) - double(SteerBefore));
+            const double ThrDelta   = FMath::Abs(double(ThrAfter) - double(ThrBefore));
+
+            TestTrue(FString::Printf(TEXT("AI43-W2F: Replan250kph dist(%.1f==%.1f) steerD=%.4f thrD=%.4f newDiff=%d newWet=%d"),
+                DistBeforeM, DistAfterReplanM, SteerDelta, ThrDelta,
+                int32(LiveDrv.Difficulty), LiveDrv.Car.bWetMode ? 1 : 0),
+                DistBeforeM > 150.0
+                && FMath::IsNearlyEqual(DistBeforeM, DistAfterReplanM, 1e-6)
+                && FMath::IsNearlyEqual(FiltSteerBefore, FiltSteerAfterReplan, 1e-6)
+                && FMath::IsNearlyEqual(FiltAccBefore, FiltAccAfterReplan, 1e-6)
+                && SteerDelta < 0.05 && ThrDelta < 0.05
+                && LiveDrv.Difficulty == TourDrive::EAIDifficulty::Medium
+                && LiveDrv.Car.bWetMode);
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

@@ -2020,8 +2020,23 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         ResetToDefaults(Defaults);
         FTourSettingsMenu MenuState;
         MenuState.Open(Defaults);
+        TestEqual(TEXT("Settings exposes 7 categories (Bindings=5, Credits=6)"), CategoryCount, 7);
+        TestEqual(TEXT("ECategory::Bindings == 5"), int32(ECategory::Bindings), 5);
+        TestEqual(TEXT("ECategory::Credits == 6"), int32(ECategory::Credits), 6);
+        TestTrue(TEXT("IsReadOnlyCategory(Bindings) == true"), IsReadOnlyCategory(ECategory::Bindings));
+        TestTrue(TEXT("IsReadOnlyCategory(Credits) == true"), IsReadOnlyCategory(ECategory::Credits));
+
+        MenuState.bDirty = true;
+        MenuState.MoveCategory(int32(ECategory::Bindings) - MenuState.Category);
+        TestEqual(TEXT("Bindings category has 0 editable setting rows"), MenuState.RowCount(), 0);
+        TestFalse(TEXT("Bindings hides Reset Defaults action"), MenuState.IsActionEnabled(ESettingsActionButton::ResetDefaults));
+        TestFalse(TEXT("Bindings hides Apply & Save action"), MenuState.IsActionEnabled(ESettingsActionButton::ApplyAndSave));
+        TestTrue(TEXT("Bindings keeps Back action enabled"), MenuState.IsActionEnabled(ESettingsActionButton::Back));
+
         MenuState.MoveCategory(int32(ECategory::Credits) - MenuState.Category);
         TestEqual(TEXT("Credits category has 0 editable setting rows"), MenuState.RowCount(), 0);
+        TestFalse(TEXT("Credits hides Reset Defaults action"), MenuState.IsActionEnabled(ESettingsActionButton::ResetDefaults));
+        TestFalse(TEXT("Credits hides Apply & Save action"), MenuState.IsActionEnabled(ESettingsActionButton::ApplyAndSave));
     }
 
     // 5. 100% Feature Parity: all 41 Settings descriptors (including ManualCooldownLap from 8d43e71) preserved!
@@ -2034,7 +2049,7 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         TestEqual(TEXT("ManualCooldownLap is Toggle"), CooldownDef->Kind, EOptionKind::Toggle);
     }
 
-    // 6. All 6 horizontal Settings category tabs fit strictly inside Settings workspace without overlap.
+    // 6. All 7 horizontal Settings category tabs fit strictly inside Settings workspace without overlap.
     for (const bool bInMenu : {true, false})
     {
         const FArea W = SettingsWorkspaceArea(bInMenu);
@@ -2049,6 +2064,115 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
                 TestTrue(TEXT("Settings category tabs do not overlap"), Tab.X >= PrevRight);
             }
             PrevRight = Tab.X + Tab.W;
+        }
+    }
+
+    // 7. Bot Item 364: Verify TourInputBindingsData completeness, valid [0..1] pad anchors,
+    //    zero invented Handbrake/Boost entries, and zero callout overlap/leader crossing in 1600x900!
+    {
+        using namespace TourBindings;
+        const TArrayView<const FTourBindingEntry> Entries = GetAllBindings();
+        TestTrue(TEXT("TourInputBindingsData exposes >= 20 real verified entries"), Entries.Num() >= 20);
+        for (int32 I = 0; I < Entries.Num(); ++I)
+        {
+            const FTourBindingEntry& E = Entries[I];
+            TestTrue(*FString::Printf(TEXT("Binding[%d] ActionEn non-empty"), I), E.ActionEn && *E.ActionEn);
+            TestTrue(*FString::Printf(TEXT("Binding[%d] ActionZh non-empty"), I), E.ActionZh && *E.ActionZh);
+            TestTrue(*FString::Printf(TEXT("Binding[%d] NoteEn non-empty"), I), E.NoteEn && *E.NoteEn);
+            TestTrue(*FString::Printf(TEXT("Binding[%d] NoteZh non-empty"), I), E.NoteZh && *E.NoteZh);
+            TestTrue(*FString::Printf(TEXT("Binding[%d] PadAnchorNorm within [0..1]"), I),
+                E.PadAnchorNorm.X >= 0.f && E.PadAnchorNorm.X <= 1.f &&
+                E.PadAnchorNorm.Y >= 0.f && E.PadAnchorNorm.Y <= 1.f);
+            const FString EnLower = FString(E.ActionEn).ToLower();
+            TestFalse(*FString::Printf(TEXT("Binding[%d] does not invent Handbrake"), I), EnLower.Contains(TEXT("handbrake")));
+            TestFalse(*FString::Printf(TEXT("Binding[%d] does not invent Boost/Nitro"), I),
+                EnLower.Contains(TEXT("boost")) || EnLower.Contains(TEXT("nitro")));
+        }
+
+        const TArrayView<const FGamepadCalloutSpec> Callouts = GetGamepadCallouts();
+        TestEqual(TEXT("Gamepad schematic defines all 12 verified callouts"), Callouts.Num(), 12);
+        const TArrayView<const FKeyboardMatrixRow> KbRows = GetKeyboardMatrixRows();
+        TestTrue(TEXT("Keyboard matrix defines all 22 verified rows"), KbRows.Num() == 22);
+        for (int32 I = 0; I < KbRows.Num(); ++I)
+        {
+            const FKeyboardMatrixRow& R = KbRows[I];
+            TestTrue(*FString::Printf(TEXT("KeyboardRow[%d] EN/ZH non-empty"), I),
+                R.ActionEn && *R.ActionEn && R.ActionZh && *R.ActionZh &&
+                R.NoteEn && *R.NoteEn && R.NoteZh && *R.NoteZh &&
+                R.KeysEn[0] && *R.KeysEn[0]);
+        }
+
+        auto SegmentsStrictlyCross = [](const FVector2D& A, const FVector2D& B, const FVector2D& C, const FVector2D& D) -> bool
+        {
+            auto Cross = [](const FVector2D& U, const FVector2D& V) { return U.X * V.Y - U.Y * V.X; };
+            const FVector2D AB = B - A;
+            const FVector2D CD = D - C;
+            const double Denom = Cross(AB, CD);
+            if (FMath::Abs(Denom) < 1e-6) return false;
+            const double T = Cross(C - A, CD) / Denom;
+            const double U = Cross(C - A, AB) / Denom;
+            return T > 0.01 && T < 0.99 && U > 0.01 && U < 0.99;
+        };
+
+        for (const bool bInMenu : {true, false})
+        {
+            const FArea W = SettingsWorkspaceArea(bInMenu);
+            const FCalloutRect PadR = ComputePadDiagramRect(W.X, W.W);
+            TestTrue(TEXT("PadDiagramRect fits inside Bindings stage"),
+                PadR.Inside(W.X, 222.f, W.W, 614.f));
+            TestTrue(TEXT("PadDiagramRect preserves exact 1024x640 (1.6) aspect ratio"),
+                FMath::IsNearlyEqual(PadR.W / PadR.H, 1024.f / 640.f, 0.001f));
+
+            TArray<FCalloutRect> CardRects;
+            TArray<TArray<FVector2D>> Leaders;
+            for (int32 I = 0; I < Callouts.Num(); ++I)
+            {
+                const FGamepadCalloutSpec& CSpec = Callouts[I];
+                TestTrue(*FString::Printf(TEXT("Callout[%d] anchor norm in [0..1]"), I),
+                    CSpec.AnchorNorm.X >= 0.f && CSpec.AnchorNorm.X <= 1.f &&
+                    CSpec.AnchorNorm.Y >= 0.f && CSpec.AnchorNorm.Y <= 1.f);
+                TestTrue(*FString::Printf(TEXT("Callout[%d] Driving & Spectate EN/ZH non-empty"), I),
+                    CSpec.DriveActionEn && *CSpec.DriveActionEn && CSpec.DriveActionZh && *CSpec.DriveActionZh &&
+                    CSpec.SpecActionEn && *CSpec.SpecActionEn && CSpec.SpecActionZh && *CSpec.SpecActionZh);
+
+                const FCalloutRect CR = ComputeCalloutCardRect(CSpec, W.X, W.W);
+                TestTrue(*FString::Printf(TEXT("Callout[%d] card inside 1600x900 safe frame & stage"), I),
+                    CR.Inside(0.f, 0.f, 1600.f, 900.f) && CR.Inside(W.X, 222.f, W.W, 578.f));
+                TestFalse(*FString::Printf(TEXT("Callout[%d] card does not overlap controller diagram"), I),
+                    CR.Intersects(PadR));
+                for (int32 J = 0; J < CardRects.Num(); ++J)
+                {
+                    TestFalse(*FString::Printf(TEXT("Callout cards %d and %d do not overlap"), J, I),
+                        CR.Intersects(CardRects[J]));
+                }
+                CardRects.Add(CR);
+
+                TArray<FVector2D> Pts = ComputeCalloutLeaderPoints(CSpec, W.X, W.W);
+                TestTrue(*FString::Printf(TEXT("Callout[%d] has valid leader polyline"), I), Pts.Num() >= 2);
+                for (int32 J = 0; J < Leaders.Num(); ++J)
+                {
+                    const TArray<FVector2D>& PrevPts = Leaders[J];
+                    for (int32 A = 0; A < Pts.Num() - 1; ++A)
+                    {
+                        for (int32 B = 0; B < PrevPts.Num() - 1; ++B)
+                        {
+                            TestFalse(*FString::Printf(TEXT("Leader lines %d and %d do not cross"), J, I),
+                                SegmentsStrictlyCross(Pts[A], Pts[A + 1], PrevPts[B], PrevPts[B + 1]));
+                        }
+                    }
+                }
+                Leaders.Add(MoveTemp(Pts));
+            }
+
+            // Segmented switchers fit cleanly inside sub-bar without overlap
+            const FArea Sub = SettingsBindingsSubBarArea(bInMenu);
+            const FArea V0 = SettingsBindingsViewSegArea(0, bInMenu);
+            const FArea V1 = SettingsBindingsViewSegArea(1, bInMenu);
+            const FArea C0 = SettingsBindingsContextSegArea(0, bInMenu);
+            const FArea C1 = SettingsBindingsContextSegArea(1, bInMenu);
+            TestTrue(TEXT("Bindings segmented switchers fit inside sub-bar without overlap"),
+                C0.X > Sub.X && C0.X + C0.W <= C1.X && C1.X + C1.W < V0.X &&
+                V0.X + V0.W <= V1.X && V1.X + V1.W <= Sub.X + Sub.W);
         }
     }
 

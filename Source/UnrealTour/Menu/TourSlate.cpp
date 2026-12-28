@@ -59,6 +59,8 @@ namespace TourSlateInternal
         int32 SettingsSelection = -1;
         int32 SettingsFocusZone = -1;
         int32 SettingsActionButton = -1;
+        uint8 SettingsBindingsTab = 0;
+        uint8 SettingsBindingsContext = 0;
         bool bSettingsDirty = false;
         TourSettings::FSettingsContext SettingsContext;
         TourSettings::FTourSettings SettingsDraft;
@@ -90,6 +92,8 @@ namespace TourSlateInternal
                 S.SettingsSelection = M.Selection;
                 S.SettingsFocusZone = int32(M.FocusZone);
                 S.SettingsActionButton = int32(M.ActionButton);
+                S.SettingsBindingsTab = uint8(M.BindingsTab);
+                S.SettingsBindingsContext = uint8(M.BindingsContext);
                 S.bSettingsDirty = M.bDirty;
                 S.SettingsContext = M.Context;
                 S.SettingsDraft = M.Draft;
@@ -149,6 +153,8 @@ namespace TourSlateInternal
                     SettingsSelection == O.SettingsSelection &&
                     SettingsFocusZone == O.SettingsFocusZone &&
                     SettingsActionButton == O.SettingsActionButton &&
+                    SettingsBindingsTab == O.SettingsBindingsTab &&
+                    SettingsBindingsContext == O.SettingsBindingsContext &&
                     bSettingsDirty == O.bSettingsDirty &&
                     SettingsContext == O.SettingsContext &&
                     SettingsStatus == O.SettingsStatus &&
@@ -533,13 +539,14 @@ void ATourDisplay::DrawHUD()
         {
             const V P = (V(MX, MY) - Offset) / S;
             const bool bInMenu = Car->IsInMenu();
-            const bool IsCredits = (Car->SettingsMenu.Category == int(TourSettings::ECategory::Credits));
+            const bool bReadOnly = Car->SettingsMenu.IsReadOnly();
+            const bool bIsBindings = Car->SettingsMenu.IsBindingsCategory();
             const FArea W = SettingsWorkspaceArea(bInMenu);
             const FArea RB = SettingsResetBtnArea(bInMenu);
             const FArea AB = SettingsApplyBtnArea(bInMenu);
             const FArea BackR{W.X + W.W - 146.f, 852.f, 146.f, 32.f};
-            if (!IsCredits && Car->SettingsMenu.bDirty && AB.Contains(P)) NextHover = AB;
-            else if (!IsCredits && RB.Contains(P)) NextHover = RB;
+            if (!bReadOnly && Car->SettingsMenu.bDirty && AB.Contains(P)) NextHover = AB;
+            else if (!bReadOnly && RB.Contains(P)) NextHover = RB;
             else if (BackR.Contains(P)) NextHover = BackR;
             else if (bInMenu && P.X < MenuA2::RailW)
             {
@@ -557,7 +564,23 @@ void ATourDisplay::DrawHUD()
                     if (CatBox.Contains(P)) { NextHover = CatBox; break; }
                 }
             }
-            else if (!IsCredits)
+            else if (bIsBindings)
+            {
+                for (int32 SIdx = 0; SIdx < 2; ++SIdx)
+                {
+                    const FArea ViewSeg = SettingsBindingsViewSegArea(SIdx, bInMenu);
+                    if (ViewSeg.Contains(P)) { NextHover = ViewSeg; break; }
+                }
+                if (NextHover.W <= 0.f && Car->SettingsMenu.BindingsTab == TourBindings::EBindingViewTab::Gamepad)
+                {
+                    for (int32 CIdx = 0; CIdx < 2; ++CIdx)
+                    {
+                        const FArea CtxSeg = SettingsBindingsContextSegArea(CIdx, bInMenu);
+                        if (CtxSeg.Contains(P)) { NextHover = CtxSeg; break; }
+                    }
+                }
+            }
+            else if (!bReadOnly)
             {
                 const float ListW = W.W - 496.f - 28.f;
                 if (P.X >= W.X && P.X <= W.X + ListW && P.Y >= 164.f && P.Y < 164.f + float(SettingsVisibleRows) * 58.f)
@@ -847,15 +870,16 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car, APlayerController* PC)
 
     auto& M = Car.SettingsMenu;
     const bool bInMenu = Car.IsInMenu();
-    const bool IsCredits = (M.Category == int(ECategory::Credits));
+    const bool bReadOnly = M.IsReadOnly();
+    const bool bIsBindings = M.IsBindingsCategory();
     const FArea WS = SettingsWorkspaceArea(bInMenu);
     const FArea RB = SettingsResetBtnArea(bInMenu);
     const FArea AB = SettingsApplyBtnArea(bInMenu);
     const FArea BackR{WS.X + WS.W - 146.f, 852.f, 146.f, 32.f};
 
     if (BackR.Contains(Pt)) { Car.CloseSettings(); return false; }
-    if (!IsCredits && RB.Contains(Pt)) { Car.StageResetSettingsDefaults(); return false; }
-    if (!IsCredits && M.bDirty && AB.Contains(Pt)) { Car.SaveAndApplySettings(); return false; }
+    if (!bReadOnly && RB.Contains(Pt)) { Car.StageResetSettingsDefaults(); return false; }
+    if (!bReadOnly && M.bDirty && AB.Contains(Pt)) { Car.SaveAndApplySettings(); return false; }
 
     // Left Slim Vertical Rail click routing while Settings is open inside Main Menu!
     if (bInMenu && X < MenuA2::RailW)
@@ -877,7 +901,7 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car, APlayerController* PC)
         }
     }
 
-    // Horizontal 6-Category Tab Bar
+    // Horizontal 7-Category Tab Bar
     if (Y >= 100.f && Y < 146.f)
     {
         for (int32 I = 0; I < CategoryCount; ++I)
@@ -885,7 +909,9 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car, APlayerController* PC)
             if (SettingsCategoryTabArea(I, bInMenu).Contains(Pt))
             {
                 M.MoveCategory(I - M.Category);
-                M.FocusZone = (M.RowCount() > 0) ? ESettingsFocusZone::Options : ESettingsFocusZone::CategoryBar;
+                M.FocusZone = (M.RowCount() > 0 || M.IsBindingsCategory())
+                    ? ESettingsFocusZone::Options
+                    : ESettingsFocusZone::CategoryBar;
                 return false;
             }
         }
@@ -894,8 +920,35 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car, APlayerController* PC)
         return false;
     }
 
+    // 06 Bindings internal segmented switchers (Gamepad | Keyboard, Driving | Spectate)
+    if (bIsBindings)
+    {
+        for (int32 SIdx = 0; SIdx < 2; ++SIdx)
+        {
+            if (SettingsBindingsViewSegArea(SIdx, bInMenu).Contains(Pt))
+            {
+                M.SetBindingsTab(SIdx == 0 ? TourBindings::EBindingViewTab::Gamepad : TourBindings::EBindingViewTab::Keyboard);
+                M.FocusZone = ESettingsFocusZone::Options;
+                return false;
+            }
+        }
+        if (M.BindingsTab == TourBindings::EBindingViewTab::Gamepad)
+        {
+            for (int32 CIdx = 0; CIdx < 2; ++CIdx)
+            {
+                if (SettingsBindingsContextSegArea(CIdx, bInMenu).Contains(Pt))
+                {
+                    M.SetBindingsContext(CIdx == 0 ? TourBindings::EBindingPadContext::Driving : TourBindings::EBindingPadContext::Spectate);
+                    M.FocusZone = ESettingsFocusZone::Options;
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
     const float ListW = WS.W - 496.f - 28.f;
-    if (IsCredits || X < WS.X || X > WS.X + ListW || Y < 164.f || Y >= 164.f + float(SettingsVisibleRows) * 58.f) return false;
+    if (bReadOnly || X < WS.X || X > WS.X + ListW || Y < 164.f || Y >= 164.f + float(SettingsVisibleRows) * 58.f) return false;
     const int32 Row = FirstRow(M) + int32((Y - 164.f) / 58.f);
     if (Row >= M.RowCount()) return false;
     M.FocusZone = ESettingsFocusZone::Options;

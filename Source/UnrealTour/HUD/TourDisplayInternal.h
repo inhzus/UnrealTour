@@ -817,7 +817,7 @@ inline constexpr TourSettings::ESettingId UpscaleIds[4]={
     TourSettings::ESettingId::RayReconstruction,
     TourSettings::ESettingId::FrameGeneration
 };
-inline constexpr int CategoryCount=6;
+inline constexpr int CategoryCount=7;
 inline constexpr int SettingsVisibleRows=10;
 
 inline FArea LeftRailTabArea(int32 TabIdx)
@@ -850,6 +850,32 @@ inline FArea SettingsCategoryTabArea(int32 CatIdx, bool bInMenu)
     const float Gap = 5.f;
     const float TabW = (InnerW - Gap * float(CategoryCount - 1)) / float(CategoryCount);
     return FArea{InnerX + float(CatIdx) * (TabW + Gap), 102.f, TabW, 42.f};
+}
+inline FArea SettingsBindingsSubBarArea(bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    return FArea{W.X, 158.f, W.W, 54.f};
+}
+inline FArea SettingsBindingsViewSegArea(int32 SegIdx, bool bInMenu)
+{
+    const FArea Sub = SettingsBindingsSubBarArea(bInMenu);
+    constexpr float TotalW = 284.f;
+    constexpr float SegH = 34.f;
+    const float BoxX = Sub.X + Sub.W - 14.f - TotalW;
+    const float BoxY = Sub.Y + (Sub.H - SegH) * 0.5f;
+    const float HalfW = (TotalW - 6.f) * 0.5f;
+    return FArea{BoxX + 2.f + float(FMath::Clamp(SegIdx, 0, 1)) * (HalfW + 2.f), BoxY + 2.f, HalfW, SegH - 4.f};
+}
+inline FArea SettingsBindingsContextSegArea(int32 CtxIdx, bool bInMenu)
+{
+    const FArea Sub = SettingsBindingsSubBarArea(bInMenu);
+    constexpr float ViewTotalW = 284.f;
+    constexpr float CtxTotalW = 248.f;
+    constexpr float SegH = 34.f;
+    const float BoxX = Sub.X + Sub.W - 14.f - ViewTotalW - 14.f - CtxTotalW;
+    const float BoxY = Sub.Y + (Sub.H - SegH) * 0.5f;
+    const float HalfW = (CtxTotalW - 6.f) * 0.5f;
+    return FArea{BoxX + 2.f + float(FMath::Clamp(CtxIdx, 0, 1)) * (HalfW + 2.f), BoxY + 2.f, HalfW, SegH - 4.f};
 }
 inline int FirstRow(const TourSettings::FTourSettingsMenu& M)
 {

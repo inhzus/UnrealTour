@@ -172,7 +172,8 @@ namespace TourInput
     // Single-source-of-truth contextual prompt builders & device-specific text helpers
     // (shared by Menu/Settings/Pause/HUD renderers and automated zero-mixing tests).
     UNREALTOUR_API TArray<FPromptItem> BuildMenuFooterItems(int32 PageIndex, bool bMultiTrack, ETourInputDevice Device);
-    UNREALTOUR_API TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETourInputDevice Device);
+    UNREALTOUR_API TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETourInputDevice Device,
+        bool bIsBindings = false, bool bBindingsGamepadView = true);
     UNREALTOUR_API TArray<FPromptItem> BuildPauseFooterItems(ETourInputDevice Device);
     UNREALTOUR_API TArray<FPromptItem> BuildQuitConfirmFooterItems(ETourInputDevice Device);
     UNREALTOUR_API TArray<FPromptItem> BuildRaceResultsFooterItems(ETourInputDevice Device);

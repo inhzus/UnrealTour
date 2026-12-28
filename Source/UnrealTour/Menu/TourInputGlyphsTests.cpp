@@ -158,6 +158,8 @@ bool FTourMenuInputGlyphsTest::RunTest(const FString&)
             VerifyStrip(TEXT("CircuitFooter"), TourInput::BuildMenuFooterItems(2, true, Dev));
             VerifyStrip(TEXT("SettingsMenuFooter"), TourInput::BuildSettingsFooterItems(true, false, Dev));
             VerifyStrip(TEXT("SettingsDriveFooter"), TourInput::BuildSettingsFooterItems(false, false, Dev));
+            VerifyStrip(TEXT("BindingsGamepadFooter"), TourInput::BuildSettingsFooterItems(true, false, Dev, true, true));
+            VerifyStrip(TEXT("BindingsKeyboardFooter"), TourInput::BuildSettingsFooterItems(true, false, Dev, true, false));
             VerifyStrip(TEXT("CreditsFooter"), TourInput::BuildSettingsFooterItems(true, true, Dev));
             VerifyStrip(TEXT("PauseFooter"), TourInput::BuildPauseFooterItems(Dev));
             VerifyStrip(TEXT("QuitConfirmFooter"), TourInput::BuildQuitConfirmFooterItems(Dev));

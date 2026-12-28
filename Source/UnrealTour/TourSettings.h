@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "AI/TourAIDriverProfile.h"
+#include "Menu/TourInputBindingsData.h"
 #include "Menu/TourLocalization.h"
 #include "Vehicle/TourVehicleTypes.h"
 #include "Vehicle/Physics/TourSteering.h"
@@ -134,9 +135,15 @@ namespace TourSettings
         CameraDisplay = 2,
         Audio = 3,
         Controls = 4,
-        Credits = 5,
-        Count = 6
+        Bindings = 5,
+        Credits = 6,
+        Count = 7
     };
+
+    inline constexpr bool IsReadOnlyCategory(ECategory Category)
+    {
+        return Category == ECategory::Bindings || Category == ECategory::Credits;
+    }
 
     enum class ESettingId : uint8
     {
@@ -441,8 +448,28 @@ namespace TourSettings
         int32 Selection = 0;
         ESettingsFocusZone FocusZone = ESettingsFocusZone::Options;
         ESettingsActionButton ActionButton = ESettingsActionButton::Back;
+        TourBindings::EBindingViewTab BindingsTab = TourBindings::EBindingViewTab::Gamepad;
+        TourBindings::EBindingPadContext BindingsContext = TourBindings::EBindingPadContext::Driving;
         FSettingsContext Context;
         FTourSettings Draft;
+
+        bool IsReadOnly() const { return IsReadOnlyCategory(static_cast<ECategory>(Category)); }
+        bool IsBindingsCategory() const { return Category == static_cast<int32>(ECategory::Bindings); }
+        bool IsCreditsCategory() const { return Category == static_cast<int32>(ECategory::Credits); }
+        void SetBindingsTab(TourBindings::EBindingViewTab InTab) { BindingsTab = InTab; }
+        void ToggleBindingsTab()
+        {
+            BindingsTab = (BindingsTab == TourBindings::EBindingViewTab::Gamepad)
+                ? TourBindings::EBindingViewTab::Keyboard
+                : TourBindings::EBindingViewTab::Gamepad;
+        }
+        void SetBindingsContext(TourBindings::EBindingPadContext InContext) { BindingsContext = InContext; }
+        void ToggleBindingsContext()
+        {
+            BindingsContext = (BindingsContext == TourBindings::EBindingPadContext::Driving)
+                ? TourBindings::EBindingPadContext::Spectate
+                : TourBindings::EBindingPadContext::Driving;
+        }
 
         void Open(const FTourSettings& Active);
         void Open(const FTourSettings& Active, const FSettingsContext& InContext);

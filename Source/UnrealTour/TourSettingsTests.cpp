@@ -123,7 +123,16 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),6);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),8);
+    TestEqual(TEXT("Bindings category has no editable rows"),CategoryOptions(ECategory::Bindings).Num(),0);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
+    TestEqual(TEXT("Settings category count is 7"),int32(ECategory::Count),7);
+    TestEqual(TEXT("Bindings category index is 5"),int32(ECategory::Bindings),5);
+    TestEqual(TEXT("Credits category index is 6"),int32(ECategory::Credits),6);
+    TestTrue(TEXT("IsReadOnlyCategory true for Bindings & Credits only"),
+        IsReadOnlyCategory(ECategory::Bindings) && IsReadOnlyCategory(ECategory::Credits) &&
+        !IsReadOnlyCategory(ECategory::PhysicsBrakes) && !IsReadOnlyCategory(ECategory::Driving) &&
+        !IsReadOnlyCategory(ECategory::CameraDisplay) && !IsReadOnlyCategory(ECategory::Audio) &&
+        !IsReadOnlyCategory(ECategory::Controls));
     TestEqual(TEXT("AbsMode choice count (Off/Race/Default/Wet)"),ChoiceKeys(ESettingId::AbsMode).Num(),4);
     TestEqual(TEXT("TcLevel choice count (Off/Low/Medium/High)"),ChoiceKeys(ESettingId::TcLevel).Num(),4);
     TestEqual(TEXT("EscLevel choice count (Off/Weak/Strong)"),ChoiceKeys(ESettingId::EscLevel).Num(),3);
@@ -147,6 +156,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Category name"),FString(CategoryName(ECategory::PhysicsBrakes))==TEXT("ASSISTS & PHYSICS"));
     TestTrue(TEXT("Driving & Camera category name"),FString(CategoryName(ECategory::Driving))==TEXT("DRIVING & CAMERA"));
     TestTrue(TEXT("Display & DLSS category name"),FString(CategoryName(ECategory::CameraDisplay))==TEXT("DISPLAY & DLSS"));
+    TestTrue(TEXT("Bindings category name"),FString(CategoryName(ECategory::Bindings))==TEXT("BINDINGS"));
     TestTrue(TEXT("FOV value text"),ValueText(D,ESettingId::FovOffset)==TEXT("+0 DEG"));
     TestTrue(TEXT("Audio value text"),ValueText(D,ESettingId::AudioMaster)==TEXT("100%")&&
         ValueText(D,ESettingId::AudioRivals)==TEXT("100%"));
@@ -273,7 +283,25 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestTrue(TEXT("Display & DLSS category"),Menu.Category==2&&Menu.Selection==0);
     TestEqual(TEXT("Display & DLSS row count"),Menu.RowCount(),12);
     Menu.MoveCategory(3);
-    TestTrue(TEXT("Credits category"),Menu.Category==int32(ECategory::Credits));
+    TestTrue(TEXT("Bindings category"),Menu.Category==int32(ECategory::Bindings) && Menu.IsBindingsCategory() && Menu.IsReadOnly());
+    TestEqual(TEXT("Bindings row count"),Menu.RowCount(),0);
+    TestTrue(TEXT("Bindings defaults to Gamepad + Driving"),
+        Menu.BindingsTab == TourBindings::EBindingViewTab::Gamepad &&
+        Menu.BindingsContext == TourBindings::EBindingPadContext::Driving);
+    Menu.ToggleBindingsTab();
+    TestEqual(TEXT("ToggleBindingsTab switches to Keyboard"), Menu.BindingsTab, TourBindings::EBindingViewTab::Keyboard);
+    Menu.ToggleBindingsTab();
+    TestEqual(TEXT("ToggleBindingsTab switches back to Gamepad"), Menu.BindingsTab, TourBindings::EBindingViewTab::Gamepad);
+    Menu.ToggleBindingsContext();
+    TestEqual(TEXT("ToggleBindingsContext switches to Spectate"), Menu.BindingsContext, TourBindings::EBindingPadContext::Spectate);
+    Menu.ToggleBindingsContext();
+    TestEqual(TEXT("ToggleBindingsContext switches back to Driving"), Menu.BindingsContext, TourBindings::EBindingPadContext::Driving);
+    TestTrue(TEXT("Bindings category only enables Back action"),
+        !Menu.IsActionEnabled(ESettingsActionButton::ResetDefaults) &&
+        !Menu.IsActionEnabled(ESettingsActionButton::ApplyAndSave) &&
+        Menu.IsActionEnabled(ESettingsActionButton::Back));
+    Menu.MoveCategory(1);
+    TestTrue(TEXT("Credits category"),Menu.Category==int32(ECategory::Credits) && Menu.IsCreditsCategory() && Menu.IsReadOnly());
     TestEqual(TEXT("Credits row count"),Menu.RowCount(),0);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Category wraps back to 0"),Menu.Category==0);

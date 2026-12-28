@@ -635,9 +635,10 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
     if (Pressed(EKeys::LeftBracket) || Pressed(EKeys::PageUp) || PadNav.bLeftTrigger ||
         (!bMenu && (Pressed(EKeys::Q) || Pressed(EKeys::Gamepad_LeftShoulder))))
     {
-        const bool bWasCredits = (SettingsMenu.RowCount() <= 0);
+        const bool bWasCreditsOnly = (SettingsMenu.RowCount() <= 0 && !SettingsMenu.IsBindingsCategory());
         SettingsMenu.MoveCategory(-1);
-        if (bWasCredits && SettingsMenu.RowCount() > 0 && SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
+        if (bWasCreditsOnly && (SettingsMenu.RowCount() > 0 || SettingsMenu.IsBindingsCategory()) &&
+            SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
             SettingsMenu.FocusZone = ESettingsFocusZone::Options;
         SettingsVertRepeatDir = 0;
         SettingsSliderRepeatDir = 0;
@@ -645,9 +646,10 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
     if (Pressed(EKeys::RightBracket) || Pressed(EKeys::PageDown) || PadNav.bRightTrigger ||
         (!bMenu && (Pressed(EKeys::E) || Pressed(EKeys::Gamepad_RightShoulder))))
     {
-        const bool bWasCredits = (SettingsMenu.RowCount() <= 0);
+        const bool bWasCreditsOnly = (SettingsMenu.RowCount() <= 0 && !SettingsMenu.IsBindingsCategory());
         SettingsMenu.MoveCategory(1);
-        if (bWasCredits && SettingsMenu.RowCount() > 0 && SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
+        if (bWasCreditsOnly && (SettingsMenu.RowCount() > 0 || SettingsMenu.IsBindingsCategory()) &&
+            SettingsMenu.FocusZone == ESettingsFocusZone::CategoryBar)
             SettingsMenu.FocusZone = ESettingsFocusZone::Options;
         SettingsVertRepeatDir = 0;
         SettingsSliderRepeatDir = 0;
@@ -726,6 +728,14 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
         if (bLeftPressed) SettingsMenu.MoveActionButton(-1);
         else if (bRightPressed) SettingsMenu.MoveActionButton(1);
     }
+    else if (SettingsMenu.IsBindingsCategory())
+    {
+        SettingsSliderRepeatDir = 0;
+        if (bLeftPressed || bRightPressed)
+        {
+            SettingsMenu.ToggleBindingsTab();
+        }
+    }
     else
     {
         const ESettingId SelId = SettingsMenu.SelectedId();
@@ -762,14 +772,24 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
         }
     }
 
-    // Fast action shortcuts (work from any focus zone).
+    // Inside 06 Bindings (Gamepad schematic): X / Tab toggles Driving | Spectate context.
+    if (SettingsMenu.IsBindingsCategory() &&
+        SettingsMenu.BindingsTab == TourBindings::EBindingViewTab::Gamepad &&
+        (Pressed(EKeys::Tab) || Pressed(EKeys::Gamepad_FaceButton_Left)))
+    {
+        SettingsMenu.ToggleBindingsContext();
+        return;
+    }
+
+    // Fast action shortcuts (editable tabs only; disabled on read-only Bindings & Credits).
     if ((Pressed(EKeys::R) || Pressed(EKeys::Gamepad_FaceButton_Left)) &&
-        SettingsMenu.Category != int32(ECategory::Credits))
+        !SettingsMenu.IsReadOnly())
     {
         StageResetSettingsDefaults();
         return;
     }
-    if ((Pressed(EKeys::F) || Pressed(EKeys::Gamepad_FaceButton_Top)) && SettingsMenu.bDirty)
+    if ((Pressed(EKeys::F) || Pressed(EKeys::Gamepad_FaceButton_Top)) &&
+        !SettingsMenu.IsReadOnly() && SettingsMenu.bDirty)
     {
         SaveAndApplySettings();
         return;
@@ -801,11 +821,11 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
             switch (SettingsMenu.ActionButton)
             {
                 case ESettingsActionButton::ResetDefaults:
-                    if (SettingsMenu.Category != int32(ECategory::Credits))
+                    if (!SettingsMenu.IsReadOnly())
                         StageResetSettingsDefaults();
                     break;
                 case ESettingsActionButton::ApplyAndSave:
-                    if (SettingsMenu.bDirty)
+                    if (!SettingsMenu.IsReadOnly() && SettingsMenu.bDirty)
                         SaveAndApplySettings();
                     break;
                 case ESettingsActionButton::Back:
@@ -813,6 +833,10 @@ void ATourDriver::HandleSettingsInput(APlayerController* PC, float Dt)
                     CloseSettings();
                     break;
             }
+        }
+        else if (SettingsMenu.IsBindingsCategory())
+        {
+            SettingsMenu.ToggleBindingsTab();
         }
         else
         {

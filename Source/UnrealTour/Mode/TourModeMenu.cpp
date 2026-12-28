@@ -931,6 +931,76 @@ void ATourDriver::TickMenu(float Dt)
     if (!PC) return;
 
 #if WITH_DEV_AUTOMATION_TESTS
+    FString BindingsShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourBindingsShot="), BindingsShotDir, false) && !BindingsShotDir.IsEmpty())
+    {
+        // Deterministic single-boot 3-shot 1080p visual proof for Bot Item 364 (Settings -> 06 Bindings):
+        //   01_bindings_gamepad_driving_zh.png  (zh-CN, Gamepad schematic, Driving context, Gamepad prompts)
+        //   02_bindings_gamepad_spectate_en.png (EN, Gamepad schematic, Spectate context, Gamepad prompts)
+        //   03_bindings_keyboard_matrix_zh.png  (zh-CN, 3-col Keyboard matrix, KBM prompts)
+        static int32 BindingsStage = 0;
+        static double BindingsStageAt = 0.0;
+        static bool bBindingsApplied = false;
+        const FString OutDir = FPaths::IsRelative(BindingsShotDir)
+            ? (FPaths::ProjectDir() / BindingsShotDir) : BindingsShotDir;
+
+        if (BindingsStage < 3)
+        {
+            if (!bBindingsApplied && Menu.Clock >= (BindingsStage == 0 ? 1.85 : BindingsStageAt + 0.15))
+            {
+                bBindingsApplied = true;
+                if (!IsSettingsOpen()) MenuOpenSettings();
+                SettingsMenu.MoveCategory(int32(TourSettings::ECategory::Bindings) - SettingsMenu.Category);
+                SettingsMenu.FocusZone = TourSettings::ESettingsFocusZone::Options;
+                if (BindingsStage == 0)
+                {
+                    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+                    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
+                    SettingsMenu.SetBindingsTab(TourBindings::EBindingViewTab::Gamepad);
+                    SettingsMenu.SetBindingsContext(TourBindings::EBindingPadContext::Driving);
+                }
+                else if (BindingsStage == 1)
+                {
+                    TourLoc::SetLanguage(ETourLanguage::English);
+                    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
+                    SettingsMenu.SetBindingsTab(TourBindings::EBindingViewTab::Gamepad);
+                    SettingsMenu.SetBindingsContext(TourBindings::EBindingPadContext::Spectate);
+                }
+                else
+                {
+                    TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+                    TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
+                    SettingsMenu.SetBindingsTab(TourBindings::EBindingViewTab::Keyboard);
+                    SettingsMenu.SetBindingsContext(TourBindings::EBindingPadContext::Driving);
+                }
+                BindingsStageAt = Menu.Clock;
+            }
+            else if (bBindingsApplied && Menu.Clock >= BindingsStageAt + 0.75)
+            {
+                static const TCHAR* Names[3] = {
+                    TEXT("01_bindings_gamepad_driving_zh.png"),
+                    TEXT("02_bindings_gamepad_spectate_en.png"),
+                    TEXT("03_bindings_keyboard_matrix_zh.png")
+                };
+                IFileManager::Get().MakeDirectory(*OutDir, true);
+                const FString ShotPath = OutDir / Names[BindingsStage];
+                FScreenshotRequest::RequestScreenshot(ShotPath, true, false);
+                UE_LOG(LogTemp, Display, TEXT("TOUR BINDINGS SHOT %s stage=%d lang=%s tab=%d ctx=%d"),
+                    *ShotPath, BindingsStage, TourLoc::LanguageKey(TourLoc::GetLanguage()),
+                    int32(SettingsMenu.BindingsTab), int32(SettingsMenu.BindingsContext));
+                ++BindingsStage;
+                bBindingsApplied = false;
+                BindingsStageAt = Menu.Clock;
+            }
+        }
+        else if (Menu.Clock >= BindingsStageAt + 0.7)
+        {
+            FPlatformMisc::RequestExit(false);
+            return;
+        }
+        return;
+    }
+
     FString SingleMenuShotPath;
     if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourMenuShot="), SingleMenuShotPath, false) && !SingleMenuShotPath.IsEmpty())
     {
@@ -1060,7 +1130,8 @@ void ATourDriver::TickMenu(float Dt)
             {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  1, TourSettings::ESettingId::Count,    TEXT("settings-driving")},
             {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  2, TourSettings::ESettingId::Upscaler, TEXT("settings-display")},
             {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  4, TourSettings::ESettingId::Count,    TEXT("settings-controls")},
-            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  5, TourSettings::ESettingId::Count,    TEXT("credits")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  int32(TourSettings::ECategory::Bindings), TourSettings::ESettingId::Count, TEXT("settings-bindings")},
+            {EPage::Home,    0, ERaceMode::Qualifying, 0, false,  int32(TourSettings::ECategory::Credits),  TourSettings::ESettingId::Count, TEXT("credits")},
             {EPage::Home,    0, ERaceMode::Qualifying, 0, false, -1, TourSettings::ESettingId::Count,    TEXT("return")},
         };
         constexpr int32 StepCount = UE_ARRAY_COUNT(Steps);

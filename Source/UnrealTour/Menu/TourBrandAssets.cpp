@@ -17,7 +17,9 @@ namespace
         TStrongObjectPtr<UTexture2D> LockupLight;
         TStrongObjectPtr<UTexture2D> Emblem;
         TStrongObjectPtr<UTexture2D> LoadBadge;
+        TStrongObjectPtr<UTexture2D> GamepadDiagram;
         FSlateBrush LockupDarkBrush;
+        FSlateBrush GamepadDiagramBrush;
         bool bPreExitBound = false;
         bool bShuttingDown = false;
 
@@ -25,10 +27,12 @@ namespace
         {
             bShuttingDown = true;
             LockupDarkBrush.SetResourceObject(nullptr);
+            GamepadDiagramBrush.SetResourceObject(nullptr);
             LockupDark.Reset();
             LockupLight.Reset();
             Emblem.Reset();
             LoadBadge.Reset();
+            GamepadDiagram.Reset();
         }
     };
 
@@ -91,6 +95,11 @@ UTexture2D* GetLoadBadgeTexture()
     return LoadAndPin(Cache().LoadBadge, LoadBadgePath);
 }
 
+UTexture2D* GetGamepadDiagramTexture()
+{
+    return LoadAndPin(Cache().GamepadDiagram, GamepadDiagramPath);
+}
+
 const FSlateBrush* GetLockupDarkBrush()
 {
     if (!FApp::CanEverRender())
@@ -116,5 +125,32 @@ const FSlateBrush* GetLockupDarkBrush()
         C.LockupDarkBrush.ImageType = ESlateBrushImageType::FullColor;
     }
     return &C.LockupDarkBrush;
+}
+
+const FSlateBrush* GetGamepadDiagramBrush()
+{
+    if (!FApp::CanEverRender())
+    {
+        return nullptr;
+    }
+    UTexture2D* Tex = GetGamepadDiagramTexture();
+    if (!Tex || !Tex->GetResource())
+    {
+        return nullptr;
+    }
+    FBrandAssetCache& C = Cache();
+    if (C.GamepadDiagramBrush.GetResourceObject() != Tex)
+    {
+        const FIntPoint Dim = (Tex->GetSizeX() > 0 && Tex->GetSizeY() > 0)
+            ? FIntPoint(Tex->GetSizeX(), Tex->GetSizeY())
+            : Tex->GetImportedSize();
+        C.GamepadDiagramBrush = FSlateBrush();
+        C.GamepadDiagramBrush.SetResourceObject(Tex);
+        C.GamepadDiagramBrush.ImageSize = FVector2D(float(Dim.X), float(Dim.Y));
+        C.GamepadDiagramBrush.DrawAs = ESlateBrushDrawType::Image;
+        C.GamepadDiagramBrush.Tiling = ESlateBrushTileType::NoTile;
+        C.GamepadDiagramBrush.ImageType = ESlateBrushImageType::FullColor;
+    }
+    return &C.GamepadDiagramBrush;
 }
 }

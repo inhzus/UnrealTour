@@ -121,10 +121,11 @@ bool FTourBrandAssetsTest::RunTest(const FString&)
 #endif
     };
 
-    VerifyBrandTexture(TEXT("T_UT_Lockup_Dark"),  TourBrand::GetLockupDarkTexture(),  2000, 400);
-    VerifyBrandTexture(TEXT("T_UT_Lockup_Light"), TourBrand::GetLockupLightTexture(), 2000, 400);
-    VerifyBrandTexture(TEXT("T_UT_Emblem"),       TourBrand::GetEmblemTexture(),      512,  512);
-    VerifyBrandTexture(TEXT("T_UT_LoadBadge"),    TourBrand::GetLoadBadgeTexture(),   512,  512);
+    VerifyBrandTexture(TEXT("T_UT_Lockup_Dark"),    TourBrand::GetLockupDarkTexture(),    2000, 400);
+    VerifyBrandTexture(TEXT("T_UT_Lockup_Light"),   TourBrand::GetLockupLightTexture(),   2000, 400);
+    VerifyBrandTexture(TEXT("T_UT_Emblem"),         TourBrand::GetEmblemTexture(),         512, 512);
+    VerifyBrandTexture(TEXT("T_UT_LoadBadge"),      TourBrand::GetLoadBadgeTexture(),      512, 512);
+    VerifyBrandTexture(TEXT("T_UT_GamepadDiagram"), TourBrand::GetGamepadDiagramTexture(), 1024, 640);
 
     // 4. Verify HeaderBar lockup layout geometry fits strictly inside HeaderBar safe frame
     const TourMenuSafeFrame::FRect& Header = TourMenuSafeFrame::HeaderBar;

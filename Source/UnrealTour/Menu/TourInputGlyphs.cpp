@@ -1069,7 +1069,8 @@ TArray<FPromptItem> BuildMenuFooterItems(int32 PageIndex, bool bMultiTrack, ETou
     return Out;
 }
 
-TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETourInputDevice Device)
+TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETourInputDevice Device,
+    bool bIsBindings, bool bBindingsGamepadView)
 {
     TArray<FPromptItem> Out;
     const bool bPad = (Device == ETourInputDevice::Gamepad);
@@ -1080,7 +1081,15 @@ TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETou
             Out.Add({ETourGlyph::PadLB, ETourGlyph::PadRB, TourLoc::Pick(TEXT("Pages"), TEXT("\u5207\u6362\u9875\u9762"))});
         }
         Out.Add({ETourGlyph::PadLT, ETourGlyph::PadRT, TourLoc::Pick(TEXT("Category"), TEXT("\u5207\u5206\u7C7B"))});
-        if (!bIsCredits)
+        if (bIsBindings)
+        {
+            Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Gamepad / Keyboard"), TEXT("\u5207\u6362\u624B\u67C4 / \u952E\u76D8"))});
+            if (bBindingsGamepadView)
+            {
+                Out.Add({ETourGlyph::PadX, ETourGlyph::Count, TourLoc::Pick(TEXT("Driving / Spectate"), TEXT("\u5207\u6362\u9A7E\u9A76 / \u89C2\u6218"))});
+            }
+        }
+        else if (!bIsCredits)
         {
             Out.Add({ETourGlyph::PadDPad, ETourGlyph::PadLS, TourLoc::Pick(TEXT("Navigate & Adjust"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u8282"))});
             Out.Add({ETourGlyph::PadA, ETourGlyph::Count, TourLoc::Pick(TEXT("Select"), TEXT("\u786E\u8BA4"))});
@@ -1098,7 +1107,15 @@ TArray<FPromptItem> BuildSettingsFooterItems(bool bInMenu, bool bIsCredits, ETou
         {
             Out.Add({ETourGlyph::KeyQ, ETourGlyph::KeyE, TourLoc::Pick(TEXT("Category"), TEXT("\u5207\u5206\u7C7B"))});
         }
-        if (!bIsCredits)
+        if (bIsBindings)
+        {
+            Out.Add({ETourGlyph::KeyLeftRight, ETourGlyph::Count, TourLoc::Pick(TEXT("Gamepad / Keyboard"), TEXT("\u5207\u6362\u624B\u67C4 / \u952E\u76D8"))});
+            if (bBindingsGamepadView)
+            {
+                Out.Add({ETourGlyph::KeyTab, ETourGlyph::Count, TourLoc::Pick(TEXT("Driving / Spectate"), TEXT("\u5207\u6362\u9A7E\u9A76 / \u89C2\u6218"))});
+            }
+        }
+        else if (!bIsCredits)
         {
             Out.Add({ETourGlyph::KeyArrows, ETourGlyph::Count, TourLoc::Pick(TEXT("Navigate & Adjust"), TEXT("\u5BFC\u822A\u4E0E\u8C03\u8282"))});
             Out.Add({ETourGlyph::KeyEnter, ETourGlyph::Count, TourLoc::Pick(TEXT("Select"), TEXT("\u786E\u8BA4"))});

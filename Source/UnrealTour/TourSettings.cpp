@@ -1303,6 +1303,7 @@ const TCHAR* CategoryName(ECategory Category)
     case ECategory::CameraDisplay: return TourLoc::Pick(TEXT("DISPLAY & DLSS"), TEXT("\u753B\u9762\u4E0E DLSS"));
     case ECategory::Audio: return TourLoc::Pick(TEXT("AUDIO"), TEXT("\u97F3\u9891"));
     case ECategory::Controls: return TourLoc::Pick(TEXT("CONTROLS"), TEXT("\u64CD\u63A7"));
+    case ECategory::Bindings: return TourLoc::Pick(TEXT("BINDINGS"), TEXT("\u952E\u4F4D"));
     case ECategory::Credits: return TourLoc::Pick(TEXT("CREDITS"), TEXT("\u5173\u4E8E"));
     default: return TEXT("");
     }
@@ -2970,6 +2971,8 @@ void FTourSettingsMenu::Open(const FTourSettings& Active, const FSettingsContext
     Selection = 0;
     FocusZone = ESettingsFocusZone::Options;
     ActionButton = ESettingsActionButton::Back;
+    BindingsTab = TourBindings::EBindingViewTab::Gamepad;
+    BindingsContext = TourBindings::EBindingPadContext::Driving;
     Context = InContext;
     Draft = Active;
     EnsureValidFocusZone();
@@ -3000,6 +3003,8 @@ void FTourSettingsMenu::Close()
     bDirty = false;
     FocusZone = ESettingsFocusZone::Options;
     ActionButton = ESettingsActionButton::Back;
+    BindingsTab = TourBindings::EBindingViewTab::Gamepad;
+    BindingsContext = TourBindings::EBindingPadContext::Driving;
 }
 
 void FTourSettingsMenu::MoveCategory(int32 Delta)
@@ -3021,11 +3026,11 @@ void FTourSettingsMenu::MoveSelection(int32 Delta)
 
 bool FTourSettingsMenu::IsActionEnabled(ESettingsActionButton Button) const
 {
-    const bool bCredits = (Category == static_cast<int32>(ECategory::Credits));
+    const bool bReadOnly = IsReadOnly();
     switch (Button)
     {
-        case ESettingsActionButton::ResetDefaults: return !bCredits;
-        case ESettingsActionButton::ApplyAndSave:  return !bCredits && bDirty;
+        case ESettingsActionButton::ResetDefaults: return !bReadOnly;
+        case ESettingsActionButton::ApplyAndSave:  return !bReadOnly && bDirty;
         case ESettingsActionButton::Back:          return true;
         default:                                   return false;
     }
@@ -3034,7 +3039,7 @@ bool FTourSettingsMenu::IsActionEnabled(ESettingsActionButton Button) const
 void FTourSettingsMenu::EnsureValidFocusZone()
 {
     if (!bOpen) return;
-    if (FocusZone == ESettingsFocusZone::Options && RowCount() <= 0)
+    if (FocusZone == ESettingsFocusZone::Options && RowCount() <= 0 && !IsBindingsCategory())
     {
         FocusZone = ESettingsFocusZone::CategoryBar;
     }
@@ -3051,13 +3056,14 @@ void FTourSettingsMenu::NavigateVertical(int32 Delta)
     if (!bOpen || Delta == 0) return;
     const int32 Step = Delta > 0 ? 1 : -1;
     const int32 Rows = RowCount();
+    const bool bBindings = IsBindingsCategory();
     EnsureValidFocusZone();
 
     if (FocusZone == ESettingsFocusZone::CategoryBar)
     {
         if (Step > 0)
         {
-            if (Rows > 0)
+            if (Rows > 0 || bBindings)
             {
                 FocusZone = ESettingsFocusZone::Options;
                 Selection = 0;
@@ -3081,6 +3087,20 @@ void FTourSettingsMenu::NavigateVertical(int32 Delta)
 
     if (FocusZone == ESettingsFocusZone::Options)
     {
+        if (bBindings)
+        {
+            if (Step > 0)
+            {
+                FocusZone = ESettingsFocusZone::Actions;
+                ActionButton = ESettingsActionButton::Back;
+                EnsureValidFocusZone();
+            }
+            else
+            {
+                FocusZone = ESettingsFocusZone::CategoryBar;
+            }
+            return;
+        }
         if (Step > 0)
         {
             if (Selection < Rows - 1)
@@ -3121,6 +3141,11 @@ void FTourSettingsMenu::NavigateVertical(int32 Delta)
         {
             FocusZone = ESettingsFocusZone::Options;
             Selection = Rows - 1;
+        }
+        else if (bBindings)
+        {
+            FocusZone = ESettingsFocusZone::Options;
+            Selection = 0;
         }
         else
         {

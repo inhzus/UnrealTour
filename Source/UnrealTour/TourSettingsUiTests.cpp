@@ -176,9 +176,9 @@ namespace
                     H.Car->SettingsMenu.Draft.GetBrakingAid()==TourSettings::EBrakingAid::AutoBrake &&
                     H.Car->SettingsMenu.Draft.bBrakeAssist && H.Car->SettingsMenu.Draft.bCornerAdvice &&
                     H.Car->SettingsMenu.bDirty)) return true;
-                // Cycle through all 6 categories with E and verify wrap back to 0.
+                // Cycle through all 7 categories with E and verify wrap back to 0.
                 LoopKey=EKeys::E;
-                LoopCount=6;
+                LoopCount=7;
                 Stage=3;
                 return false;
             case 3:
@@ -191,7 +191,7 @@ namespace
                 Stage=4;
                 return false;
             case 4:
-                if (!CheckText(TEXT("Q/E cycles all 6 categories cleanly and wraps to 0"),
+                if (!CheckText(TEXT("Q/E cycles all 7 categories cleanly and wraps to 0"),
                     H.Car->SettingsMenu.Category==0 && H.Car->SettingsMenu.Selection==0 &&
                     H.Car->SettingsMenu.bDirty)) return true;
                 // Unified Apply & Save hotkey (F) works directly from any editable tab.

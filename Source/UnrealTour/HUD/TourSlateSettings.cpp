@@ -1,4 +1,6 @@
 #include "TourDisplayInternal.h"
+#include "../Menu/TourBrandAssets.h"
+#include "../Menu/TourInputBindingsData.h"
 #include "../Menu/TourMenuStage.h"
 
 namespace TourUI
@@ -112,6 +114,464 @@ namespace
         default:                            return false;
         }
     }
+
+    void DrawDashedPolyline(const FPanel& P, const TArray<V>& Points, C Color, float Width,
+        float DashLen = 5.f, float GapLen = 4.f, int Depth = 6)
+    {
+        if (Points.Num() < 2) return;
+        for (int32 I = 0; I < Points.Num() - 1; ++I)
+        {
+            const V A = Points[I];
+            const V B = Points[I + 1];
+            const V Delta = B - A;
+            const double Dist = Delta.Size();
+            if (Dist < 0.5) continue;
+            const V Dir = Delta / Dist;
+            double Cursor = 0.0;
+            while (Cursor < Dist)
+            {
+                const double SegEnd = FMath::Min(Dist, Cursor + double(DashLen));
+                P.Path({A + Dir * Cursor, A + Dir * SegEnd}, Color, Width, Depth);
+                Cursor = SegEnd + double(GapLen);
+            }
+        }
+    }
+
+    float MeasureMonochromeKeycapW(const FPanel& P, const TCHAR* Token, float FontPt = 9.5f)
+    {
+        if (!Token || !*Token) return 0.f;
+        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FontPt, FName(TEXT("Bold")));
+        const float TextW = float(P.Measure->Measure(Token, Font).X);
+        return FMath::Max(24.f, TextW + 14.f);
+    }
+
+    void DrawMonochromeKeycap(const FPanel& P, float X, float Y, float W, float H, const TCHAR* Token,
+        bool bCrimsonRim = false, bool bMuted = false, bool bCircle = false, bool bTriggerLip = false, int Depth = 6)
+    {
+        const float Radius = bCircle ? (H * 0.5f) : 2.f;
+        const C WallCol = RGB(0x090c12, 0.96f);
+        const C FillCol = bMuted ? RGB(0x141a24, 0.96f) : MenuA2::Surface2;
+        const C RimCol = bCrimsonRim
+            ? ScaleAlpha(MenuA2::CrimsonHi, 0.72f)
+            : (bMuted ? RGB(0xffffff, 0.20f) : RGB(0xffffff, 0.28f));
+        const C InkCol = bMuted ? MenuA2::InkSub : MenuA2::InkPrimary;
+
+        if (!bCircle)
+        {
+            P.BoxF(X, Y + 1.8f, W, H, WallCol, Radius, Depth);
+        }
+        P.StrokeBoxF(X, Y, W, H, FillCol, Radius, RimCol, 1.1f, Depth + 1);
+        if (bTriggerLip && !bCircle)
+        {
+            P.BoxF(X + 4.f, Y + 2.f, FMath::Max(6.f, W - 8.f), 2.f,
+                bMuted ? MenuA2::InkMute : MenuA2::Brass, 0.f, Depth + 2);
+        }
+
+        const FPanel Txt{P.Geo, P.List, P.Z + Depth + 2};
+        const int32 Len = Token ? FCString::Strlen(Token) : 0;
+        const int32 FontSize = (Len >= 6) ? 9 : (Len >= 4 ? 10 : 11);
+        Txt.Text(X + W * 0.5f, Y + H * 0.5f + (bTriggerLip ? 1.f : 0.f),
+            Token ? FString(Token) : FString(), FontSize, InkCol, W - 6.f, true, "Bold");
+    }
+
+    void DrawBindingsTab(const FPanel& P, const ATourDriver& Car, const FArea& W, bool bInMenu, bool bZoneOpt)
+    {
+        using namespace TourBindings;
+        const auto& M = Car.SettingsMenu;
+        const bool bZh = TourLoc::IsChinese();
+        const bool bPadView = (M.BindingsTab == EBindingViewTab::Gamepad);
+        const bool bSpectate = (M.BindingsContext == EBindingPadContext::Spectate);
+        const FPanel SP{P.Geo, P.List, P.Z + 6};
+
+        // 1. Sub-Header Control Bar (Y = 158..212, H = 54)
+        const FArea Sub = SettingsBindingsSubBarArea(bInMenu);
+        P.StrokeBoxF(Sub.X, Sub.Y, Sub.W, Sub.H, MenuA2::CardBg, 2.f,
+            bZoneOpt ? MenuA2::Hairline2 : MenuA2::Hairline, 1.f, 4);
+        P.BoxF(Sub.X, Sub.Y, Sub.W, 2.f, MenuA2::Brass, 0.f, 5);
+
+        SP.Text(Sub.X + 18.f, Sub.Y + 17.f,
+            TourLoc::Pick(TEXT("06 / BINDINGS  \u00B7  READ-ONLY CONTROL ARCHITECTURE"),
+                          TEXT("06 / \u952E\u4F4D  \u00B7  \u53EA\u8BFB\u952E\u4F4D\u67B6\u6784\u56FE")),
+            10, MenuA2::Brass, 520.f, false, "Bold");
+
+        const FString SubTitle = TourLoc::Pick(
+            TEXT("Gamepad Schematic & Keyboard Matrix"),
+            TEXT("\u624B\u67C4\u56FE\u793A\u4E0E\u952E\u76D8\u952E\u4F4D\u4E00\u89C8"));
+        const FSlateFontInfo SubTitleFont = TourLoc::MakeSlateFont(14.f, FName(TEXT("Bold")));
+        const float TitleW = FMath::Min(420.f, float(P.Measure->Measure(SubTitle, SubTitleFont).X));
+        SP.Text(Sub.X + 18.f, Sub.Y + 37.f, SubTitle, 14, MenuA2::InkPrimary, 420.f, false, "Bold");
+
+        // Read-only pill cleanly offset after title
+        const FString RoLabel = TourLoc::Pick(TEXT("READ-ONLY"), TEXT("\u53EA\u8BFB\u5C55\u793A \u00B7 \u6682\u4E0D\u6539\u952E"));
+        const FSlateFontInfo RoFont = TourLoc::MakeSlateFont(10.f, FName(TEXT("Bold")));
+        const float RoW = FMath::Clamp(float(P.Measure->Measure(RoLabel, RoFont).X) + 18.f, 84.f, 176.f);
+        const float RoX = Sub.X + 18.f + TitleW + 14.f;
+        P.StrokeBoxF(RoX, Sub.Y + 26.f, RoW, 22.f, RGB(0xffffff, 0.04f), 2.f, MenuA2::Hairline2, 1.f, 5);
+        SP.Text(RoX + RoW * 0.5f, Sub.Y + 37.f, RoLabel, 10, MenuA2::InkSub, RoW - 10.f, true, "Bold");
+
+        // Context Switcher (Driving | Spectate) — visible on Gamepad view
+        if (bPadView)
+        {
+            const FArea C0 = SettingsBindingsContextSegArea(0, bInMenu);
+            const FArea C1 = SettingsBindingsContextSegArea(1, bInMenu);
+            const float CBoxX = C0.X - 2.f;
+            const float CBoxY = C0.Y - 2.f;
+            const float CBoxW = (C1.X + C1.W + 2.f) - CBoxX;
+            const float CBoxH = C0.H + 4.f;
+            P.StrokeBoxF(CBoxX, CBoxY, CBoxW, CBoxH, MenuA2::Obsidian, 2.f, MenuA2::Hairline2, 1.f, 5);
+
+            const FArea ActiveC = bSpectate ? C1 : C0;
+            P.BoxF(ActiveC.X, ActiveC.Y, ActiveC.W, ActiveC.H, MenuA2::InkPrimary, 1.f, 6);
+            SP.Text(C0.X + C0.W * 0.5f, C0.Y + C0.H * 0.5f,
+                TourLoc::Pick(TEXT("DRIVING"), TEXT("\u9A7E\u9A76\u8BED\u5883")),
+                11, !bSpectate ? MenuA2::Obsidian : MenuA2::InkSub, C0.W - 8.f, true, "Bold");
+            SP.Text(C1.X + C1.W * 0.5f, C1.Y + C1.H * 0.5f,
+                TourLoc::Pick(TEXT("SPECTATE"), TEXT("\u89C2\u6218\u8BED\u5883")),
+                11, bSpectate ? MenuA2::Obsidian : MenuA2::InkSub, C1.W - 8.f, true, "Bold");
+        }
+
+        // Primary View Switcher (Gamepad | Keyboard)
+        {
+            const FArea V0 = SettingsBindingsViewSegArea(0, bInMenu);
+            const FArea V1 = SettingsBindingsViewSegArea(1, bInMenu);
+            const float VBoxX = V0.X - 2.f;
+            const float VBoxY = V0.Y - 2.f;
+            const float VBoxW = (V1.X + V1.W + 2.f) - VBoxX;
+            const float VBoxH = V0.H + 4.f;
+            P.StrokeBoxF(VBoxX, VBoxY, VBoxW, VBoxH, MenuA2::Obsidian, 2.f,
+                bZoneOpt ? MenuA2::CrimsonHi : MenuA2::Hairline2, bZoneOpt ? 1.2f : 1.f, 5);
+
+            const FArea ActiveV = bPadView ? V0 : V1;
+            P.BoxF(ActiveV.X, ActiveV.Y, ActiveV.W, ActiveV.H, MenuA2::SurfaceActive, 1.f, 6);
+            P.BoxF(ActiveV.X, ActiveV.Y + ActiveV.H - 2.5f, ActiveV.W, 2.5f, MenuA2::Crimson, 0.f, 7);
+
+            SP.Text(V0.X + V0.W * 0.5f, V0.Y + V0.H * 0.5f,
+                TourLoc::Pick(TEXT("GAMEPAD"), TEXT("\u624B\u67C4\u56FE\u793A")),
+                12, bPadView ? MenuA2::InkPrimary : MenuA2::InkSub, V0.W - 10.f, true, "Bold");
+            SP.Text(V1.X + V1.W * 0.5f, V1.Y + V1.H * 0.5f,
+                TourLoc::Pick(TEXT("KEYBOARD"), TEXT("\u952E\u76D8\u952E\u4F4D")),
+                12, !bPadView ? MenuA2::InkPrimary : MenuA2::InkSub, V1.W - 10.f, true, "Bold");
+        }
+
+        // =====================================================================
+        // 2A. GAMEPAD TECHNICAL SCHEMATIC VIEW (Y = 222..836, H = 614)
+        // =====================================================================
+        if (bPadView)
+        {
+            const float StageY = 222.f;
+            const float StageH = 614.f;
+            P.StrokeBoxF(W.X, StageY, W.W, StageH, MenuA2::CardBg, 2.f, MenuA2::Hairline, 1.f, 4);
+
+            const FCalloutRect PadR = ComputePadDiagramRect(W.X, W.W);
+            const float CX = W.X + W.W * 0.5f;
+
+            // Subtle architectural blueprint registration grid + brass corner ticks
+            const C GridCol = RGB(0xffffff, 0.038f);
+            P.Path({V(PadR.X - 18.f, PadR.Y + 6.f), V(PadR.X + PadR.W + 18.f, PadR.Y + 6.f)}, GridCol, 1.f, 4);
+            P.Path({V(PadR.X - 18.f, PadR.Y + PadR.H * 0.5f), V(PadR.X + PadR.W + 18.f, PadR.Y + PadR.H * 0.5f)}, GridCol, 1.f, 4);
+            P.Path({V(PadR.X - 18.f, PadR.Y + PadR.H - 6.f), V(PadR.X + PadR.W + 18.f, PadR.Y + PadR.H - 6.f)}, GridCol, 1.f, 4);
+            P.Path({V(CX, PadR.Y - 12.f), V(CX, PadR.Y + PadR.H + 12.f)}, GridCol, 1.f, 4);
+
+            const C TickCol = ScaleAlpha(MenuA2::Brass, 0.32f);
+            const float BX0 = PadR.X - 10.f, BX1 = PadR.X + PadR.W + 10.f;
+            const float BY0 = PadR.Y - 6.f, BY1 = PadR.Y + PadR.H + 6.f;
+            P.Path({V(BX0, BY0 + 12.f), V(BX0, BY0), V(BX0 + 12.f, BY0)}, TickCol, 1.f, 5);
+            P.Path({V(BX1 - 12.f, BY0), V(BX1, BY0), V(BX1, BY0 + 12.f)}, TickCol, 1.f, 5);
+            P.Path({V(BX0, BY1 - 12.f), V(BX0, BY1), V(BX0 + 12.f, BY1)}, TickCol, 1.f, 5);
+            P.Path({V(BX1 - 12.f, BY1), V(BX1, BY1), V(BX1, BY1 - 12.f)}, TickCol, 1.f, 5);
+
+            // Layer 1: High-DPI Textless Monochrome Gamepad Line-Art Texture (1024x640 RGBA)
+            if (const FSlateBrush* PadBrush = TourBrand::GetGamepadDiagramBrush())
+            {
+                FSlateDrawElement::MakeBox(
+                    P.List, P.Z + 5,
+                    P.At(PadR.X, PadR.Y, PadR.W, PadR.H),
+                    PadBrush, ESlateDrawEffect::None, FLinearColor::White);
+            }
+            else
+            {
+                // Clean procedural Slate fallback (NullRHI / missing asset guard)
+                P.StrokeBoxF(PadR.X + 64.f, PadR.Y + 62.f, PadR.W - 128.f, PadR.H - 124.f,
+                    RGB(0x11161f, 1.f), 42.f, RGB(0x4b5870, 1.f), 1.8f, 5);
+                P.CircleStroke(PadR.X + PadAnchors::CenterLS.X * PadR.W, PadR.Y + PadAnchors::CenterLS.Y * PadR.H, 24.f, RGB(0x64748b, 1.f), 1.4f, 32, 5);
+                P.CircleStroke(PadR.X + PadAnchors::CenterRS.X * PadR.W, PadR.Y + PadAnchors::CenterRS.Y * PadR.H, 24.f, RGB(0x64748b, 1.f), 1.4f, 32, 5);
+            }
+
+            // Dynamic Razor-Sharp Vector Button Markings on the Textless Controller Silhouette
+            {
+                struct FPadLabelMark
+                {
+                    FVector2f CenterNorm;
+                    const TCHAR* Text;
+                    int32 FontSize;
+                    bool bMutedAlways;
+                    bool bDimInSpectate;
+                };
+                static const FPadLabelMark Marks[] = {
+                    {PadAnchors::CenterLT, TEXT("LT"), 11, false, true},
+                    {PadAnchors::CenterRT, TEXT("RT"), 11, false, true},
+                    {PadAnchors::CenterLB, TEXT("LB"), 10, false, false},
+                    {PadAnchors::CenterRB, TEXT("RB"), 10, false, false},
+                    {PadAnchors::CenterLS, TEXT("LS"), 11, false, true},
+                    {PadAnchors::CenterRS, TEXT("RS"), 11, false, false},
+                    {PadAnchors::CenterY,  TEXT("Y"),  11, false, true},
+                    {PadAnchors::CenterB,  TEXT("B"),  11, false, false},
+                    {PadAnchors::CenterA,  TEXT("A"),  11, false, false},
+                    {PadAnchors::CenterX,  TEXT("X"),  11, true,  false},
+                };
+                const FPanel MarkTxt{P.Geo, P.List, P.Z + 6};
+                for (const FPadLabelMark& Mk : Marks)
+                {
+                    const bool bDim = Mk.bMutedAlways || (bSpectate && Mk.bDimInSpectate);
+                    const C Col = bDim ? RGB(0x8893a6, 0.72f) : MenuA2::InkPrimary;
+                    MarkTxt.Text(
+                        PadR.X + Mk.CenterNorm.X * PadR.W,
+                        PadR.Y + Mk.CenterNorm.Y * PadR.H,
+                        Mk.Text, Mk.FontSize, Col, 36.f, true, "Bold");
+                }
+            }
+
+            // Layer 2 & 3: Procedural 1px Orthogonal Leader Lines + 3px Anchor Dots + Localized Callout Cards
+            for (const FGamepadCalloutSpec& Spec : GetGamepadCallouts())
+            {
+                const ECalloutAccent Accent = bSpectate ? Spec.SpecAccent : Spec.DriveAccent;
+                const bool bDimmed = (bSpectate && Spec.bDimInSpectate) || (Accent == ECalloutAccent::Muted);
+                const TCHAR* ActionStr = bSpectate
+                    ? (bZh ? Spec.SpecActionZh : Spec.SpecActionEn)
+                    : (bZh ? Spec.DriveActionZh : Spec.DriveActionEn);
+                const TCHAR* NoteStr = bSpectate
+                    ? (bZh ? Spec.SpecNoteZh : Spec.SpecNoteEn)
+                    : (bZh ? Spec.DriveNoteZh : Spec.DriveNoteEn);
+
+                const C AccentBarCol = (Accent == ECalloutAccent::Crimson)
+                    ? MenuA2::CrimsonHi
+                    : (Accent == ECalloutAccent::Brass ? MenuA2::Brass : RGB(0x4b5568, 1.f));
+                const C LineCol = (Accent == ECalloutAccent::Crimson)
+                    ? ScaleAlpha(MenuA2::CrimsonHi, 0.80f)
+                    : (Accent == ECalloutAccent::Brass
+                        ? ScaleAlpha(MenuA2::Brass, 0.72f)
+                        : ScaleAlpha(MenuA2::InkMute, bSpectate && Spec.bDimInSpectate ? 0.34f : 0.56f));
+                const C DotCol = (Accent == ECalloutAccent::Crimson)
+                    ? MenuA2::CrimsonHi
+                    : (Accent == ECalloutAccent::Brass
+                        ? MenuA2::Brass
+                        : ScaleAlpha(MenuA2::InkMute, bSpectate && Spec.bDimInSpectate ? 0.45f : 0.85f));
+
+                // Orthogonal leader line + 3px anchor dot
+                TArray<V> LeaderPts = ComputeCalloutLeaderPoints(Spec, W.X, W.W);
+                if (LeaderPts.Num() >= 2)
+                {
+                    const V AnchorPt = LeaderPts.Last();
+                    if (Spec.bDashedLeader)
+                    {
+                        DrawDashedPolyline(P, LeaderPts, LineCol, 1.1f, 5.f, 4.f, 6);
+                    }
+                    else
+                    {
+                        P.Path(MoveTemp(LeaderPts), LineCol, (Accent == ECalloutAccent::Crimson) ? 1.3f : 1.15f, 6);
+                    }
+                    P.CircleFill(float(AnchorPt.X), float(AnchorPt.Y), (Accent == ECalloutAccent::Crimson) ? 3.3f : 3.0f, DotCol, 8);
+                }
+
+                // Callout Card
+                const FCalloutRect CR = ComputeCalloutCardRect(Spec, W.X, W.W);
+                const C CardFill = bDimmed ? RGB(0x0d121a, 0.90f) : MenuA2::Surface;
+                const C CardRim = (Accent == ECalloutAccent::Crimson && bSpectate)
+                    ? ScaleAlpha(MenuA2::CrimsonHi, 0.46f)
+                    : (bDimmed ? RGB(0xffffff, 0.09f) : RGB(0xffffff, 0.16f));
+                P.StrokeBoxF(CR.X, CR.Y, CR.W, CR.H, CardFill, 2.f, CardRim, 1.f, 6);
+
+                const bool bBarOnRight = (Spec.Zone == ECalloutZone::LeftCol);
+                P.BoxF(bBarOnRight ? (CR.X + CR.W - 3.f) : CR.X, CR.Y, 3.f, CR.H,
+                    (bSpectate && Spec.bDimInSpectate) ? RGB(0x3a4354, 0.72f) : AccentBarCol, 0.f, 7);
+
+                // Monochrome Etched Button Badge(s) inside Card
+                const float BadgeLeftX = CR.X + (bBarOnRight ? 12.f : 15.f);
+                const float BadgeMidY = CR.Y + CR.H * 0.5f;
+                const float TokH = Spec.bCircleToken ? 26.f : 24.f;
+                const float TokW = Spec.bCircleToken ? 26.f : FMath::Max(36.f, MeasureMonochromeKeycapW(P, Spec.Token, 10.f));
+                DrawMonochromeKeycap(P, BadgeLeftX, BadgeMidY - TokH * 0.5f, TokW, TokH, Spec.Token,
+                    Accent == ECalloutAccent::Crimson, bDimmed, Spec.bCircleToken, Spec.bTriggerLip, 7);
+
+                float TextLeftX = BadgeLeftX + TokW + 12.f;
+                if (Spec.SecondaryToken && *Spec.SecondaryToken)
+                {
+                    const float SecW = FMath::Max(30.f, MeasureMonochromeKeycapW(P, Spec.SecondaryToken, 9.5f));
+                    DrawMonochromeKeycap(P, BadgeLeftX + TokW + 7.f, BadgeMidY - 12.f, SecW, 24.f, Spec.SecondaryToken,
+                        false, bDimmed, false, false, 7);
+                    TextLeftX = BadgeLeftX + TokW + 7.f + SecW + 12.f;
+                }
+
+                const float TextMaxW = (CR.X + CR.W - (bBarOnRight ? 12.f : 10.f)) - TextLeftX;
+                const C TitleCol = bDimmed ? ScaleAlpha(MenuA2::InkSub, bSpectate && Spec.bDimInSpectate ? 0.65f : 0.92f) : MenuA2::InkPrimary;
+                const C NoteCol = (bSpectate && Accent == ECalloutAccent::Crimson)
+                    ? MenuA2::Brass
+                    : (bDimmed ? MenuA2::InkMute : MenuA2::InkSub);
+
+                const FPanel CardTxt{P.Geo, P.List, P.Z + 8};
+                CardTxt.Text(TextLeftX, CR.Y + CR.H * 0.36f, ActionStr, 13, TitleCol, TextMaxW, false, "Bold");
+                CardTxt.Text(TextLeftX, CR.Y + CR.H * 0.69f, NoteStr, 10, NoteCol, TextMaxW, false, "Regular");
+            }
+
+            // Bottom Legend Strip inside Stage (Y = 800..836)
+            const float LegY = 800.f;
+            const float LegMidY = 818.f;
+            P.BoxF(W.X + 16.f, LegY, W.W - 32.f, 1.f, MenuA2::Hairline, 0.f, 5);
+
+            float LX = W.X + 18.f;
+            auto DrawLegendChip = [&](C SwatchCol, bool bDashed, const TCHAR* LabelEn, const TCHAR* LabelZh)
+            {
+                if (bDashed)
+                {
+                    P.BoxF(LX, LegMidY - 1.5f, 5.f, 3.f, SwatchCol, 0.f, 6);
+                    P.BoxF(LX + 7.f, LegMidY - 1.5f, 5.f, 3.f, SwatchCol, 0.f, 6);
+                }
+                else
+                {
+                    P.BoxF(LX, LegMidY - 1.5f, 12.f, 3.f, SwatchCol, 0.f, 6);
+                }
+                const FString Lbl = TourLoc::Pick(LabelEn, LabelZh);
+                const FSlateFontInfo LegFont = TourLoc::MakeSlateFont(10.5f, FName(TEXT("Regular")));
+                const float LblW = float(P.Measure->Measure(Lbl, LegFont).X);
+                SP.Text(LX + 18.f, LegMidY, Lbl, 10, MenuA2::InkSub, LblW + 12.f, false, "Regular");
+                LX += 18.f + LblW + 22.f;
+            };
+            DrawLegendChip(MenuA2::CrimsonHi, false,
+                TEXT("Core Driving / Active Context"), TEXT("\u6838\u5FC3\u9A7E\u9A76 / \u5F53\u524D\u8BED\u5883\u9AD8\u4EAE"));
+            DrawLegendChip(MenuA2::Brass, false,
+                TEXT("Camera, Assist & Session"), TEXT("\u89C6\u89D2\u3001\u8F85\u52A9\u4E0E\u8D5B\u7A0B\u63A7\u5236"));
+            DrawLegendChip(MenuA2::InkMute, true,
+                TEXT("Dashed: Menu / Settings Only"), TEXT("\u865A\u7EBF\uFF1A\u4EC5\u83DC\u5355/\u8BBE\u7F6E\u751F\u6548\uFF08\u8D5B\u4E2D\u672A\u7ED1\u5B9A\uFF09"));
+
+            const FString FootRight = TourLoc::Pick(
+                TEXT("1:1 Live Engine Bindings  \u00B7  No Handbrake / Boost"),
+                TEXT("\u6240\u6709\u952E\u4F4D\u4E0E\u5B9E\u88C5\u6E90\u7801 1:1 \u5BF9\u5E94  \u00B7  \u65E0\u72EC\u7ACB\u624B\u5239/\u6C2E\u6C14\u7ED1\u5B9A"));
+            const FSlateFontInfo LegFont = TourLoc::MakeSlateFont(10.5f, FName(TEXT("Regular")));
+            const float RightW = FMath::Min(440.f, float(P.Measure->Measure(FootRight, LegFont).X));
+            SP.Text(W.X + W.W - 18.f - RightW, LegMidY, FootRight, 10, MenuA2::InkMute, RightW + 8.f, false, "Regular");
+        }
+        // =====================================================================
+        // 2B. CATEGORIZED 3-COLUMN MONOCHROME KEYBOARD MATRIX (Y = 222..836)
+        // =====================================================================
+        else
+        {
+            constexpr float ColGap = 16.f;
+            const float GridY = 222.f;
+            const float GridH = 556.f;
+            const float ColW = (W.W - ColGap * 2.f) / 3.f;
+            const TArrayView<const FKeyboardMatrixRow> AllRows = GetKeyboardMatrixRows();
+
+            struct FSecMeta
+            {
+                int32 ColIdx;
+                int32 SecIdx;
+                float TopY;
+                float RowPitch;
+                const TCHAR* TitleEn;
+                const TCHAR* TitleZh;
+                const TCHAR* TagEn;
+            };
+            static constexpr FSecMeta Sections[] = {
+                {0, 0, 238.f, 68.f, TEXT("01 / DRIVING & SHIFTING"), TEXT("01 / \u9A7E\u9A76\u4E0E\u6362\u6321"), TEXT("DRIVING")},
+                {1, 1, 238.f, 60.f, TEXT("02 / CAMERA & INSPECT"),   TEXT("02 / \u89C6\u89D2\u4E0E\u68C0\u89C6"), TEXT("CAMERA")},
+                {1, 2, 520.f, 60.f, TEXT("03 / SPECTATE & FINISH"),   TEXT("03 / \u89C2\u6218\u4E0E\u8D5B\u540E\u7ED3\u7B97"), TEXT("SPECTATE")},
+                {2, 3, 238.f, 54.f, TEXT("04 / SYSTEM & MENU"),       TEXT("04 / \u7CFB\u7EDF\u4E0E\u83DC\u5355"), TEXT("SYSTEM")},
+                {2, 4, 550.f, 54.f, TEXT("05 / TELEMETRY & DEBUG"),   TEXT("05 / \u6027\u80FD\u4E0E\u8C03\u8BD5"), TEXT("TELEMETRY")},
+            };
+
+            // 3 Column Cards
+            for (int32 Col = 0; Col < 3; ++Col)
+            {
+                const float CX = W.X + float(Col) * (ColW + ColGap);
+                P.StrokeBoxF(CX, GridY, ColW, GridH, MenuA2::CardBg, 2.f, MenuA2::Hairline, 1.f, 4);
+            }
+
+            // Render each section & its rows
+            for (const FSecMeta& Sec : Sections)
+            {
+                const float CX = W.X + float(Sec.ColIdx) * (ColW + ColGap);
+                const float InnerX = CX + 16.f;
+                const float InnerW = ColW - 32.f;
+
+                // Section Header + Hairline
+                SP.Text(InnerX, Sec.TopY + 10.f, bZh ? Sec.TitleZh : Sec.TitleEn, 11, MenuA2::Brass, InnerW - 76.f, false, "Bold");
+                const FSlateFontInfo TagFont = TourLoc::MakeSlateFont(9.5f, FName(TEXT("Bold")));
+                const float TagW = float(P.Measure->Measure(Sec.TagEn, TagFont).X);
+                SP.Text(InnerX + InnerW - TagW, Sec.TopY + 10.f, Sec.TagEn, 9, MenuA2::InkMute, TagW + 6.f, false, "Bold");
+                P.BoxF(InnerX, Sec.TopY + 24.f, InnerW, 1.f, MenuA2::Hairline, 0.f, 5);
+
+                // Collect rows belonging to this section
+                TArray<const FKeyboardMatrixRow*> SecRows;
+                for (const FKeyboardMatrixRow& Row : AllRows)
+                {
+                    if (Row.SectionIndex == Sec.SecIdx) SecRows.Add(&Row);
+                }
+
+                for (int32 RIdx = 0; RIdx < SecRows.Num(); ++RIdx)
+                {
+                    const FKeyboardMatrixRow& Row = *SecRows[RIdx];
+                    const float RY = Sec.TopY + 30.f + float(RIdx) * Sec.RowPitch;
+                    const float RowMidY = RY + Sec.RowPitch * 0.46f;
+
+                    // Measure keycap tokens right-to-left so label never collides
+                    float KeysTotalW = 0.f;
+                    const TCHAR* Toks[4] = {};
+                    float TokWidths[4] = {};
+                    bool TokIsSep[4] = {};
+                    int32 TokCount = 0;
+                    for (int32 K = 0; K < 4; ++K)
+                    {
+                        const TCHAR* RawTok = (bZh && Row.KeysZh[K] && *Row.KeysZh[K]) ? Row.KeysZh[K] : Row.KeysEn[K];
+                        if (!RawTok || !*RawTok) continue;
+                        Toks[TokCount] = RawTok;
+                        const bool bSep = (FCString::Strcmp(RawTok, TEXT("/")) == 0 || FCString::Strcmp(RawTok, TEXT("\u2013")) == 0);
+                        TokIsSep[TokCount] = bSep;
+                        TokWidths[TokCount] = bSep ? 10.f : MeasureMonochromeKeycapW(P, RawTok, 9.5f);
+                        if (TokCount > 0) KeysTotalW += 4.f;
+                        KeysTotalW += TokWidths[TokCount];
+                        ++TokCount;
+                    }
+
+                    // Draw right-aligned keycaps
+                    float KeyX = InnerX + InnerW - KeysTotalW;
+                    for (int32 K = 0; K < TokCount; ++K)
+                    {
+                        if (TokIsSep[K])
+                        {
+                            SP.Text(KeyX + TokWidths[K] * 0.5f, RowMidY, Toks[K], 10, MenuA2::InkMute, 12.f, true, "Regular");
+                        }
+                        else
+                        {
+                            DrawMonochromeKeycap(P, KeyX, RowMidY - 11.f, TokWidths[K], 22.f, Toks[K],
+                                Row.bPrimaryAccent, false, false, false, 6);
+                        }
+                        KeyX += TokWidths[K] + 4.f;
+                    }
+
+                    // Action title & sub-note left-aligned
+                    const float LabelMaxW = FMath::Max(120.f, InnerW - KeysTotalW - 14.f);
+                    SP.Text(InnerX, RowMidY - 8.f, bZh ? Row.ActionZh : Row.ActionEn, 12, MenuA2::InkPrimary, LabelMaxW, false, "Bold");
+                    SP.Text(InnerX, RowMidY + 10.f, bZh ? Row.NoteZh : Row.NoteEn, 10, MenuA2::InkMute, LabelMaxW, false, "Regular");
+
+                    if (RIdx + 1 < SecRows.Num())
+                    {
+                        P.BoxF(InnerX, RY + Sec.RowPitch - 2.f, InnerW, 1.f, RGB(0xffffff, 0.055f), 0.f, 5);
+                    }
+                }
+            }
+
+            // Bottom Footnote Bar (Y = 790..836, H = 46)
+            const float FootY = 790.f;
+            const float FootH = 46.f;
+            P.StrokeBoxF(W.X, FootY, W.W, FootH, RGB(0x121720, 0.85f), 2.f, MenuA2::Hairline, 1.f, 4);
+            P.BoxF(W.X, FootY, 3.f, FootH, MenuA2::Brass, 0.f, 5);
+            SP.Text(W.X + 18.f, FootY + FootH * 0.5f,
+                TourLoc::Pick(
+                    TEXT("Note: Read-only binding reference (custom rebinding not yet enabled); Reset / Save bar hidden. DirectInput8 wheel shift paddles activate automatically when connected."),
+                    TEXT("\u6CE8\uFF1A\u672C\u9875\u4E3A\u53EA\u8BFB\u952E\u4F4D\u4E00\u89C8\uFF08\u6682\u4E0D\u652F\u6301\u81EA\u5B9A\u4E49\u6539\u952E\uFF09\uFF0C\u5DF2\u81EA\u52A8\u9690\u85CF\u5E95\u90E8\u300C\u6062\u590D\u9ED8\u8BA4 / \u5E94\u7528\u5E76\u4FDD\u5B58\u300D\u64CD\u4F5C\u680F\uFF1B\u8FDE\u63A5 DirectInput8 \u786C\u4EF6\u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u542F\u7528\u6362\u6321\u62E8\u7247\u3002")),
+                11, MenuA2::InkSub, W.W - 36.f, false, "Regular");
+        }
+    }
 }
 
 FString FormatLiveUpscaling(const TourSettings::FUpscalingApplyResult& R)
@@ -143,7 +603,8 @@ void FPanel::Settings(const ATourDriver& Car) const
     const auto& M = Car.SettingsMenu;
     const auto& Caps = Car.CachedUpscalingCaps;
     const bool bInMenu = Car.IsInMenu();
-    const bool IsCredits = (M.Category == int(ECategory::Credits));
+    const bool IsBindings = M.IsBindingsCategory();
+    const bool IsCredits = M.IsCreditsCategory();
     const bool bZoneCat = (M.FocusZone == ESettingsFocusZone::CategoryBar);
     const bool bZoneOpt = (M.FocusZone == ESettingsFocusZone::Options);
     const bool bZoneAct = (M.FocusZone == ESettingsFocusZone::Actions);
@@ -166,7 +627,7 @@ void FPanel::Settings(const ATourDriver& Car) const
     const FArea W = SettingsWorkspaceArea(bInMenu);
     const FPanel SP{Geo, List, Z + 5};
 
-    // 2. Single-Row Horizontal LT/RT 6-Category Tab Bar (Y = 100..146; zero double-left-sidebar squeeze!)
+    // 2. Single-Row Horizontal LT/RT 7-Category Tab Bar (Y = 100..146; zero double-left-sidebar squeeze!)
     StrokeBoxF(W.X, 100.f, W.W, 46.f, MenuA2::Surface, 2.f, bZoneCat ? MenuA2::CrimsonHi : MenuA2::Hairline, bZoneCat ? 1.3f : 1.f, 4);
     TourInput::DrawGlyphSlate(*this, bPad ? ETourGlyph::PadLT : (bInMenu ? ETourGlyph::KeyLeft : ETourGlyph::KeyQ),
         W.X + 23.f, 123.f, 0.86f, false, bZoneCat, 6);
@@ -188,10 +649,18 @@ void FPanel::Settings(const ATourDriver& Car) const
         W.X + W.W - 23.f, 123.f, 0.86f, false, bZoneCat, 6);
 
     // =========================================================================
-    // 3A. CREDITS TAB (Category 5): All 6 TourCredits.inl rows in 2x3 grid;
+    // 3A. BINDINGS TAB (Category 5): Full-width read-only Gamepad Schematic +
+    //     3-Column Keyboard Matrix; Reset Defaults / Apply & Save HIDDEN!
+    // =========================================================================
+    if (IsBindings)
+    {
+        DrawBindingsTab(*this, Car, W, bInMenu, bZoneOpt);
+    }
+    // =========================================================================
+    // 3B. CREDITS TAB (Category 6): All 6 TourCredits.inl rows in 2x3 grid;
     //     Right inspector & Reset Defaults / Apply & Save buttons COMPLETELY HIDDEN!
     // =========================================================================
-    if (IsCredits)
+    else if (IsCredits)
     {
 #include "../Menu/TourCredits.inl"
         constexpr int32 CreditCount = UE_ARRAY_COUNT(Entries); // All 6 entries!
@@ -555,7 +1024,8 @@ void FPanel::Settings(const ATourDriver& Car) const
     }
 
     // 4. Bottom Single-Device Input Footer
-    const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildSettingsFooterItems(bInMenu, IsCredits, InputDev);
+    const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildSettingsFooterItems(
+        bInMenu, IsCredits, InputDev, IsBindings, M.BindingsTab == TourBindings::EBindingViewTab::Gamepad);
     TourInput::DrawPromptStripSlate(*this, FooterItems, W.X, 868.f, W.W - 160.f, MenuA2::InkSub, 11.5f, 0.84f, 20.f, false, false, 6);
 
     const bool bBackFocused = bZoneAct && M.ActionButton == ESettingsActionButton::Back;

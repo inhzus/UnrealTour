@@ -67,6 +67,8 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
             MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Audio), {0x97F3, 0x9891}));
         TestTrue(TEXT("Settings category Controls is 操控"),
             MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Controls), {0x64CD, 0x63A7}));
+        TestTrue(TEXT("Settings category Bindings is 键位"),
+            MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Bindings), {0x952E, 0x4F4D}));
         TestTrue(TEXT("Settings category Credits is 关于"),
             MatchesUtf16Codepoints(TourSettings::CategoryName(TourSettings::ECategory::Credits), {0x5173, 0x4E8E}));
         TestTrue(TEXT("MapView Orbit short label is 航拍"),
@@ -190,6 +192,7 @@ bool FTourMenuLocalizationTest::RunTest(const FString&)
 
         TourLoc::SetLanguage(ETourLanguage::English);
         TestEqual(TEXT("EN Category 0"), FString(CategoryName(ECategory::PhysicsBrakes)), FString(TEXT("ASSISTS & PHYSICS")));
+        TestEqual(TEXT("EN Category 5 Bindings"), FString(CategoryName(ECategory::Bindings)), FString(TEXT("BINDINGS")));
         TestEqual(TEXT("EN MapView Orbit"), TourMenu::MapViewShortLabel(TourMenu::EMapView::Orbit), FString(TEXT("AERIAL")));
         TestEqual(TEXT("EN ManualShift AUTO"), ValueText(S, ESettingId::ManualShiftMode), FString(TEXT("AUTO")));
         TestEqual(TEXT("EN Language row label includes bilingual hint"),

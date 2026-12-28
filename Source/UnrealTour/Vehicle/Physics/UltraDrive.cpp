@@ -27,6 +27,25 @@ const FEngineTorqueCurve& ResolveEngineTorqueCurve(const FVehicleProfile& Prof)
     default: return FallbackV10Curve;
     }
 }
+
+const FPowertrainCalibration& ResolvePowertrainCalibration(const FVehicleProfile& Prof)
+{
+    if (Prof.Powertrain.bConfigured) return Prof.Powertrain;
+    static const FPowertrainCalibration FallbackHuracan = FPowertrainCalibration::HuracanGt3();
+    static const FPowertrainCalibration FallbackPorsche = FPowertrainCalibration::Porsche992Gt3R();
+    static const FPowertrainCalibration FallbackAmg = FPowertrainCalibration::MercedesAmgGt3Evo();
+    static const FPowertrainCalibration FallbackBmw = FPowertrainCalibration::BmwM4Gt3();
+    static const FPowertrainCalibration FallbackMcLaren = FPowertrainCalibration::McLaren720SGt3();
+    switch (Prof.VehicleId)
+    {
+    case ETourVehicleId::Porsche992Gt3R: return FallbackPorsche;
+    case ETourVehicleId::MercedesAmgGt3Evo: return FallbackAmg;
+    case ETourVehicleId::BmwM4Gt3: return FallbackBmw;
+    case ETourVehicleId::McLaren720SGt3: return FallbackMcLaren;
+    case ETourVehicleId::HuracanGt3:
+    default: return FallbackHuracan;
+    }
+}
 }
 double FMotor::Rpm(double TreadMps) const
 {
@@ -1311,40 +1330,74 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     }
     if (bGT3)
     {
-        // --- FIA GT3 RWD: NA ICE engine, sintered race clutch,
+        // --- FIA GT3 RWD: ICE engine, sintered race clutch,
         // 6-speed dog-ring sequential, mechanical RWD LSD ---
-        // Named SI constants & per-vehicle shift tuning (Wave 1 physics-2 override slot).
+        // Named SI constants & per-vehicle shift / DBW / coast-braking calibrations (Physics 1.0 Pillar A).
         const FShiftTuning& ShiftCfg = Prof.ShiftTuning;
+        const FPowertrainCalibration& PowertrainCfg = ResolvePowertrainCalibration(Prof);
         const double ShiftCutDurationS = ShiftCfg.ShiftCutDurationS;
         const double ShiftEngageDurationS = ShiftCfg.ShiftEngageDurationS;
         const double ShiftBlipDurationS = ShiftCfg.ShiftBlipDurationS;
-        constexpr double ManualShiftCooldownS=.140;     // [Estimated] minimum manual paddle shift interval (s)
-        constexpr double AutoShiftCooldownS=.300;       // [Tuned] anti-hunting minimum auto-shift hold (s)
-        constexpr double ManualShiftHoldS=2.5;          // [Tuned] hold manual gear before auto-shift assists (s)
-        constexpr double OverRevGuardFrac=.96;          // [Real] ECU downshift over-rev protection (96% redline)
-        constexpr double UpSyncGainNmPerRadS=14.0;      // [Estimated] ECU upshift ignition-retard crank sync damping (N*m/(rad/s))
-        constexpr double BlipThrottleTauS=.010;         // [Estimated] fast ECU auto-blip throttle actuator lag (s)
-        constexpr double BlipPropBandRpm=350.;          // [Tuned] tight proportional rev-match band holding full blip authority up to -350 rpm so 3->2 low-RPM shifts arrive inside 80 ms (rpm)
-        constexpr double BlipMatchTolRpm=60.;           // [Estimated] tight dog-ring engagement rev-match tolerance (rpm)
+        constexpr double ManualShiftCooldownS=.140;     // s, [Estimated] minimum manual paddle shift interval
+        constexpr double AutoShiftCooldownS=.300;       // s, [Tuned] anti-hunting minimum auto-shift hold
+        constexpr double ManualShiftHoldS=2.5;          // s, [Tuned] hold manual gear before auto-shift assists
+        constexpr double OverRevGuardFrac=.96;          // dimensionless, [Real] ECU downshift over-rev protection (96% redline)
+        constexpr double UpSyncGainNmPerRadS=14.0;      // N*m/(rad/s), [Estimated] ECU upshift ignition-retard crank sync damping
+        constexpr double BlipThrottleTauS=.010;         // s, [Estimated] fast ECU auto-blip throttle actuator lag
+        constexpr double BlipPropBandRpm=350.;          // RPM, [Tuned] tight proportional rev-match band holding full blip authority up to -350 rpm
+        constexpr double BlipMatchTolRpm=60.;           // RPM, [Estimated] dog-ring engagement rev-match tolerance
         const double AutoUpMinRpm = ShiftCfg.AutoUpMinRpm;
         const double AutoDownBaseRpm = ShiftCfg.AutoDownBaseRpm;
         const double AutoDownLugRpm = ShiftCfg.AutoDownLugRpm;
         const double AutoDownBrakeRpm = ShiftCfg.AutoDownBrakeRpm;
         const double PowerLugRpm = ShiftCfg.AutoDownPowerLugRpm;
-        constexpr double AutoShiftLatGInhibitMps2=8.5;  // [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit (m/s^2)
-        constexpr double AutoShiftRedlineBypassRpm=180.; // [Estimated] allow upshift near redline even at high lat-G (rpm)
+        constexpr double AutoShiftLatGInhibitMps2=8.5;  // m/s^2, [Real/Tuned] ~0.87 g lateral-G mid-corner upshift inhibit
+        constexpr double AutoShiftRedlineBypassRpm=180.; // RPM, [Estimated] allow upshift near redline even at high lat-G
         const double LaunchPreloadRpm = ShiftCfg.LaunchPreloadRpm;
         const double LaunchClutchEngageRpm = ShiftCfg.LaunchClutchEngageRpm;
         const double LaunchClutchFullSpeedMps = ShiftCfg.LaunchClutchFullSpeedMps;
-        constexpr double ThrottleBodyTauS=.022;         // [Estimated] electronic throttle actuator lag (s)
-        constexpr double LimiterHysteresisRpm=130.;     // [Estimated] hard ignition-cut restore band (rpm)
-        constexpr double EngineBaseFrictionNm=18.;      // [Estimated] bearing/oil/accessory drag at idle (N*m)
-        constexpr double IdleGainNmPerRpm=.35;          // [Tuned] proportional anti-stall idle air gain (N*m/rpm)
-        constexpr double IdleTorqueCapNm=140.;          // [Estimated] max idle air torque authority (N*m)
+        const double ThrottleBodyTauS = FMath::Max(Gt3PowertrainConstants::MinThrottleTauS, PowertrainCfg.ThrottleBodyTauS);
+        constexpr double LaunchPreloadMinPedal=.85;     // dimensionless, [Tuned] standstill launch-preload throttle threshold
+        constexpr double LaunchPreloadMinBrake=.20;     // dimensionless, [Tuned] standstill launch-preload brake hold threshold
+        constexpr double LaunchPreloadMaxSpeedMps=1.0;  // m/s, [Tuned] standstill launch-preload speed ceiling
+        constexpr double LaunchPreloadThrottle=.70;     // dimensionless, [Tuned] throttle target during launch-RPM preload hold
+        constexpr double AutoUpMinSpeedMps=2.0;         // m/s, [Tuned] minimum vehicle speed before auto-upshift above 1st
+        constexpr double AutoUpGasMin=.10;              // dimensionless, [Tuned] light-throttle upshift map floor
+        constexpr double AutoUpGasSpan=.65;             // dimensionless, [Tuned] throttle span scaling AutoUpMinRpm -> UpshiftRpm
+        constexpr double AutoUpMinThrottle=.12;         // dimensionless, [Tuned] minimum throttle to trigger auto-upshift
+        constexpr double AutoUpMaxBrake=.05;            // dimensionless, [Tuned] maximum brake pedal permitting auto-upshift
+        constexpr double AutoDownOverRevMarginFrac=.90; // dimensionless, [Real/Tuned] conservative auto-downshift post-shift RPM ceiling
+        constexpr double StandstillFirstGearSpeedMps=.5;// m/s, [Tuned] near-rest speed ceiling forcing automatic return to 1st
+        constexpr double ShiftEngageMinTorqueScale=.25; // dimensionless, [Estimated] initial dog-ring engagement torque floor
+        constexpr double IdleGainNmPerRpm=.35;          // N*m/RPM, [Tuned] proportional anti-stall idle air gain
+        constexpr double IdleTorqueCapNm=140.;          // N*m, [Estimated] max idle air torque authority
+        constexpr double ClutchLaunchWindowMinMps=10.;  // m/s, [Tuned] minimum launch-clutch evaluation speed window
+        constexpr double ClutchLaunchWindowMarginMps=1.;// m/s, [Tuned] margin above LaunchClutchFullSpeedMps
+        constexpr double ClutchLaunchEngageMinGas=.05;  // dimensionless, [Tuned] minimum gas to engage launch clutch
+        constexpr double ClutchLaunchRpmMargin=150.;    // RPM, [Tuned] RPM margin above IdleRpm for launch clutch bite onset
+        constexpr double ClutchLaunchSpeedStartMps=.5;  // m/s, [Tuned] road-speed onset for full launch clutch lockup blend
+        constexpr double BurnoutClutchMinSpanRpm=800.;  // RPM, [Tuned] minimum RPM span from LaunchClutchEngageRpm to full burnout lock
+        constexpr double LaunchClutchBaseRpmCap=.85;    // dimensionless, [Tuned] partial slip cap during normal launch bite
+        constexpr double AntiStallIdleLowFrac=.75;      // dimensionless, [Tuned] standstill anti-stall clutch open RPM fraction
+        constexpr double AntiStallIdleHighFrac=1.25;    // dimensionless, [Tuned] standstill anti-stall clutch closed RPM fraction
+        constexpr double RollingAntiStallEntryFrac=1.10;// dimensionless, [Tuned] rolling coast anti-stall check threshold
+        constexpr double RollingAntiStallLowFrac=.70;   // dimensionless, [Tuned] rolling coast anti-stall open RPM fraction
+        constexpr double RollingAntiStallHighFrac=1.15; // dimensionless, [Tuned] rolling coast anti-stall closed RPM fraction
+        constexpr double ClutchEngageTauS=.045;         // s, [Estimated] sintered multi-plate clutch engagement time constant
+        constexpr double ClutchDisengageTauS=.020;      // s, [Estimated] fast hydraulic clutch disengagement time constant
+        constexpr double MinEngineInertiaKgM2=.10;      // kg*m^2, [Estimated] minimum physical crankshaft inertia guard
+        constexpr double ClutchSpringMinDtS=.008;       // s, [Estimated] semi-implicit clutch spring stiffness dt floor
+        constexpr double ClutchFeedForwardFactor=.85;   // dimensionless, [Estimated] crank-to-clutch torque feedforward fraction
+        constexpr double UpshiftClutchCapFactor=1.08;   // dimensionless, [Estimated] post-upshift dog-ring positive inertia ceiling multiplier
+        constexpr double UpshiftClutchMinNm=40.;        // N*m, [Estimated] post-upshift dog-ring minimum positive torque floor
+        constexpr double EngineMinCrankRpm=900.;        // RPM, [Estimated] crankshaft anti-stall lower speed clamp
+        constexpr double EngineOverSpeedMarginRpm=120.; // RPM, [Estimated] crankshaft numerical overspeed ceiling above redline
+        constexpr double MinTurboOffBoostFrac=.50;      // dimensionless, [Real/Estimated] minimum off-boost NA torque floor
+        constexpr double MinActiveShiftDurationS=1.e-4; // s, [Estimated] division guard for normalized shift phase progress
         const double LsdLockCapNm = ShiftCfg.LsdLockCapNm;
-        constexpr double LsdViscousNmPerRadS=40.;       // [Estimated] LSD viscous speed-diff damping (N*m/(rad/s))
+        constexpr double LsdViscousNmPerRadS=40.;       // N*m/(rad/s), [Estimated] LSD viscous speed-diff damping
 
-        // Data-driven per-vehicle ICE full-load torque curve (zero-alloc per-vehicle fallback).
+        // Data-driven per-vehicle ICE full-load PCHIP torque curve (zero-alloc per-vehicle fallback).
         const FEngineTorqueCurve& TorqueCurve = ResolveEngineTorqueCurve(Prof);
         auto IceCombustionTorque=[&TorqueCurve](double Rpm) -> double
         {
@@ -1356,7 +1409,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double RadSToRpm=60./TwoPi;
         const double Vrear=.5*(C[2].SpeedMps+C[3].SpeedMps);
         const double AbsV=FMath::Abs(Vrear);
-        const bool bLaunchPreload=!VS.bStartHold && (RawPedal>.85 && Stop>.20 && AbsV<1.);
+        const bool bLaunchPreload=!VS.bStartHold
+            && (RawPedal>LaunchPreloadMinPedal && Stop>LaunchPreloadMinBrake && AbsV<LaunchPreloadMaxSpeedMps);
         auto GearRatioAt=[&](int32 G) -> double
         {
             if (G==0) return 0.;
@@ -1455,10 +1509,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
             if (TargetGear>VS.Gear)
             {
-                if (TargetGear>1 && AbsV<2. && VS.Gear>=1 && !bManual) return false;
+                if (TargetGear>1 && AbsV<AutoUpMinSpeedMps && VS.Gear>=1 && !bManual) return false;
                 VS.PendingGear=TargetGear;
-                const double MinShiftCutS=FMath::Min(.035,ShiftCutDurationS);
-                VS.ShiftCutTimer=FMath::Clamp(Prof.ShiftTimeS,MinShiftCutS,ShiftCutDurationS);
+                // Physics 1.0 SSOT: FShiftTuning::ShiftCutDurationS governs upshift ignition-cut duration directly
+                // (eliminates legacy Clamp(Prof.ShiftTimeS, ..., ShiftCutDurationS) silent truncation).
+                VS.ShiftCutTimer=ShiftCutDurationS;
                 VS.ShiftCooldown=Cooldown;
                 if (bManual) VS.ManualShiftHoldTimer=ManualShiftHoldS;
                 return true;
@@ -1539,7 +1594,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
             else if (VS.Gear>=1)
             {
-                const double UpThresh=FMath::Lerp(AutoUpMinRpm,Prof.UpshiftRpm,FMath::Clamp((Gas-.10)/.65,0.,1.));
+                const double UpThresh=FMath::Lerp(AutoUpMinRpm,Prof.UpshiftRpm,
+                    FMath::Clamp((Gas-AutoUpGasMin)/AutoUpGasSpan,0.,1.));
                 const double BaseDownThresh=FMath::Lerp(AutoDownBaseRpm,AutoDownBrakeRpm,FMath::Clamp(Stop,0.,1.));
                 const double CoastBrakeDownThresh=BaseDownThresh-(bHighLatG ? AutoDownHysteresisRpm : 0.);
                 double DownThresh=bPowerOnThrottle ? PowerLugRpm : CoastBrakeDownThresh;
@@ -1551,12 +1607,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 const bool bWheelspinHoldUp=(MaxRearSpinSlip>AutoUpWheelspinHoldKappa && AbsV<AutoUpWheelspinHoldMaxSpeedMps)
                     || (bHighLatG && MaxRearSpinSlip>RevFlareSlipOnset);
                 const bool bNearRedline=(VS.EngineRpm>=Prof.RedlineRpm-AutoShiftRedlineBypassRpm) && !bWheelspinHoldUp;
-                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>.12 && Stop<.05 && (!bHighLatG || bNearRedline) && !bWheelspinHoldUp)
+                if (VS.Gear<6 && VS.EngineRpm>=UpThresh && Gas>AutoUpMinThrottle && Stop<AutoUpMaxBrake && (!bHighLatG || bNearRedline) && !bWheelspinHoldUp)
                     StartShift(VS.Gear+1,false);
-                else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*.90 &&
+                else if (VS.Gear>1 && VS.EngineRpm<DownThresh && WheelRpmForGear(VS.Gear-1)<Prof.RedlineRpm*AutoDownOverRevMarginFrac &&
                     bCornerDownAllowed)
                     StartShift(VS.Gear-1,false);
-                else if (VS.Gear>1 && AbsV<.5 && WheelRpmForGear(VS.Gear)<Prof.IdleRpm)
+                else if (VS.Gear>1 && AbsV<StandstillFirstGearSpeedMps && WheelRpmForGear(VS.Gear)<Prof.IdleRpm)
                 {
                     VS.Gear=1; VS.PendingGear=1;
                 }
@@ -1564,24 +1620,55 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
         }
 
-        // 2. Electronic throttle body + continuous brake priority + rev-match blip.
+        // 2. Per-car progressive DBW throttle map + continuous brake priority + rev-match blip.
+        const double Gt3RawDemand = PowertrainCfg.EvaluateThrottleMap(RawPedal);
+        const double Gt3Demand = PowertrainCfg.EvaluateThrottleMap(Gas);
         double TargetThrottle=0.;
         if (VS.bStartHold)
-            TargetThrottle=RawDemand;
+            TargetThrottle=Gt3RawDemand;
         else if (VS.ShiftBlipTimer>0.)
             TargetThrottle=VS.BlipThrottle;
         else if (bLaunchPreload)
-            TargetThrottle=VS.EngineRpm<LaunchPreloadRpm ? .70 : 0.;
+            TargetThrottle=VS.EngineRpm<LaunchPreloadRpm ? LaunchPreloadThrottle : 0.;
         else
-            TargetThrottle=Demand;
+            TargetThrottle=Gt3Demand;
         const double EffThrTau=VS.ShiftBlipTimer>0. ? BlipThrottleTauS : ThrottleBodyTauS;
         const double ThrAlpha=1.-FMath::Exp(-Dt/EffThrTau);
         VS.EngineThrottle+=(TargetThrottle-VS.EngineThrottle)*ThrAlpha;
 
-        // 3. Hard ignition-cut rev limiter, shift cut, idle control & pumping losses.
-        if (VS.EngineRpm>=Prof.RedlineRpm-30.) VS.bLimiterActive=true;
-        else if (VS.EngineRpm<=Prof.RedlineRpm-LimiterHysteresisRpm) VS.bLimiterActive=false;
-        const double LimiterScale=VS.bLimiterActive ? 0. : 1.;
+        // 3. Bosch MS6.4 soft-retard + rhythmic 32 Hz FIA rev limiter (reviving VS.LimiterPhase),
+        //    shift cut, idle control & physical mechanical-friction + pumping-loss coast braking.
+        const double SoftOnsetRpm = Prof.RedlineRpm - Gt3LimiterSoftBandRpm;
+        const double HardEngageRpm = Prof.RedlineRpm - Gt3LimiterHardEngageMarginRpm;
+        const double HardReleaseRpm = Prof.RedlineRpm - Gt3LimiterHardReleaseBandRpm;
+        if (VS.EngineRpm >= HardEngageRpm)
+            VS.bLimiterActive = true;
+        else if (VS.EngineRpm <= HardReleaseRpm)
+            VS.bLimiterActive = false;
+
+        double LimiterScale = 1.;
+        if (VS.bLimiterActive)
+        {
+            VS.LimiterPhase += Dt * Gt3LimiterFreqHz;
+            if (VS.LimiterPhase >= 1.)
+                VS.LimiterPhase -= FMath::FloorToDouble(VS.LimiterPhase);
+            if (VS.EngineRpm >= Prof.RedlineRpm + Gt3LimiterOverSpeedCutRpm)
+                LimiterScale = 0.;
+            else if (VS.LimiterPhase < Gt3LimiterCutDutyCycle)
+                LimiterScale = 0.;
+            else
+                LimiterScale = Gt3LimiterPulseFireScale;
+        }
+        else
+        {
+            if (VS.EngineRpm < SoftOnsetRpm)
+                VS.LimiterPhase = 0.;
+            if (VS.EngineRpm > SoftOnsetRpm)
+            {
+                const double SoftFrac = FMath::SmoothStep(SoftOnsetRpm, HardEngageRpm, VS.EngineRpm);
+                LimiterScale = FMath::Lerp(1., Gt3LimiterSoftMinScale, SoftFrac);
+            }
+        }
 
         double ShiftTorqueScale=1.;
         if (VS.ShiftCutTimer>0.)
@@ -1591,23 +1678,20 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         else if (VS.ShiftEngageTimer>0.)
         {
             const double Prog=1.-FMath::Clamp(VS.ShiftEngageTimer/ShiftEngageDurationS,0.,1.);
-            ShiftTorqueScale=FMath::Lerp(.25,1.,FMath::SmoothStep(0.,1.,Prog));
+            ShiftTorqueScale=FMath::Lerp(ShiftEngageMinTorqueScale,1.,FMath::SmoothStep(0.,1.,Prog));
         }
 
         const double IdleError=FMath::Max(0.,Prof.IdleRpm-VS.EngineRpm);
         double IdleFeedForwardNm=0.;
         if (VS.bStartHold)
         {
-            const double IdleRpmNorm=FMath::Clamp((Prof.IdleRpm-1000.)/FMath::Max(1.,Prof.RedlineRpm-1000.),0.,1.1);
-            const double IdleBaseFrictionNm=EngineBaseFrictionNm+Prof.EngineBrakeNm*FMath::Pow(IdleRpmNorm,1.15);
+            const double IdleBaseDragNm = PowertrainCfg.EvaluateCoastDragNm(Prof.IdleRpm, VS.EngineThrottle);
             const double Taper=1.-FMath::SmoothStep(Prof.IdleRpm,Prof.IdleRpm+StartHoldIdleFeedForwardBandRpm,VS.EngineRpm);
-            IdleFeedForwardNm=IdleBaseFrictionNm*Taper*(1.-.85*VS.EngineThrottle);
+            IdleFeedForwardNm=IdleBaseDragNm*Taper;
         }
         const double IdleTorque=FMath::Clamp(IdleFeedForwardNm+IdleError*IdleGainNmPerRpm,0.,IdleTorqueCapNm);
 
-        const double RpmNorm=FMath::Clamp((VS.EngineRpm-1000.)/FMath::Max(1.,Prof.RedlineRpm-1000.),0.,1.1);
-        const double FrictionTorqueNm=(EngineBaseFrictionNm+Prof.EngineBrakeNm*FMath::Pow(RpmNorm,1.15))*
-            (1.-.85*VS.EngineThrottle);
+        const double FrictionTorqueNm = PowertrainCfg.EvaluateCoastDragNm(VS.EngineRpm, VS.EngineThrottle);
 
         // Wave 1B deterministic first-order twin-turbocharger boost ODE (active strictly when
         // Prof.bTurbocharged == true; NA engines keep BoostTorqueScale == 1.0 with zero overhead).
@@ -1619,9 +1703,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             const double BaseTau=(TargetBoost>VS.TurboBoostNorm)
                 ? (Prof.TurboSpoolTauS/FMath::Max(TurboMinSpoolFlowScale,ExhaustFlow))
                 : ((VS.ShiftCutTimer>0.) ? (Prof.TurboDumpTauS*TurboShiftCutDumpTauScale) : Prof.TurboDumpTauS);
-            const double BoostAlpha=1.-FMath::Exp(-Dt/FMath::Max(1.e-4,BaseTau));
+            const double BoostAlpha=1.-FMath::Exp(-Dt/FMath::Max(MinActiveShiftDurationS,BaseTau));
             VS.TurboBoostNorm=FMath::Clamp(VS.TurboBoostNorm+(TargetBoost-VS.TurboBoostNorm)*BoostAlpha,0.,1.);
-            BoostTorqueScale=FMath::Lerp(FMath::Clamp(Prof.TurboOffBoostTorqueFrac,0.5,1.),1.,VS.TurboBoostNorm);
+            BoostTorqueScale=FMath::Lerp(FMath::Clamp(Prof.TurboOffBoostTorqueFrac,MinTurboOffBoostFrac,1.),1.,VS.TurboBoostNorm);
         }
         else
         {
@@ -1683,29 +1767,30 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // only neutral, standing-start hold, launch preload, and downshift rev-match blip open the clutch.
         if (VS.bStartHold || VS.Gear==0 || bLaunchPreload || VS.ShiftBlipTimer>0.)
             TargetClutch=0.;
-        else if (AbsV<FMath::Max(10.,LaunchClutchFullSpeedMps+1.) && (VS.Gear==1 || VS.Gear==-1))
+        else if (AbsV<FMath::Max(ClutchLaunchWindowMinMps,LaunchClutchFullSpeedMps+ClutchLaunchWindowMarginMps)
+            && (VS.Gear==1 || VS.Gear==-1))
         {
-            if (Gas>.05)
+            if (Gas>ClutchLaunchEngageMinGas)
             {
                 // Progressive launch clutch engagement with RPM & road speed.
-                const double RpmEngage=FMath::SmoothStep(Prof.IdleRpm+150.,LaunchClutchEngageRpm,VS.EngineRpm);
-                const double SpdEngage=FMath::SmoothStep(.5,LaunchClutchFullSpeedMps,AbsV);
+                const double RpmEngage=FMath::SmoothStep(Prof.IdleRpm+ClutchLaunchRpmMargin,LaunchClutchEngageRpm,VS.EngineRpm);
+                const double SpdEngage=FMath::SmoothStep(ClutchLaunchSpeedStartMps,LaunchClutchFullSpeedMps,AbsV);
                 const bool bTcOffForBurnout=(!VS.bAssists || VS.AssistConfig.TcLevel<=1.e-6);
                 const double BurnoutFullLock=(Gas>BurnoutClutchFullLockGas && bTcOffForBurnout)
-                    ? FMath::SmoothStep(LaunchClutchEngageRpm,FMath::Max(BurnoutClutchFullLockRpm,LaunchClutchEngageRpm+800.),VS.EngineRpm)
+                    ? FMath::SmoothStep(LaunchClutchEngageRpm,FMath::Max(BurnoutClutchFullLockRpm,LaunchClutchEngageRpm+BurnoutClutchMinSpanRpm),VS.EngineRpm)
                     : 0.;
-                const double RpmEngageCap=FMath::Lerp(.85,1.,BurnoutFullLock);
+                const double RpmEngageCap=FMath::Lerp(LaunchClutchBaseRpmCap,1.,BurnoutFullLock);
                 TargetClutch=FMath::Clamp(FMath::Max(RpmEngage*RpmEngageCap,SpdEngage),0.,1.);
             }
             else
             {
                 // Anti-stall disengagement near rest.
-                TargetClutch=FMath::SmoothStep(Prof.IdleRpm*.75,Prof.IdleRpm*1.25,ShaftRpm);
+                TargetClutch=FMath::SmoothStep(Prof.IdleRpm*AntiStallIdleLowFrac,Prof.IdleRpm*AntiStallIdleHighFrac,ShaftRpm);
             }
         }
-        else if (ShaftRpm<Prof.IdleRpm*1.1 && Gas<.05)
+        else if (ShaftRpm<Prof.IdleRpm*RollingAntiStallEntryFrac && Gas<ClutchLaunchEngageMinGas)
         {
-            TargetClutch=FMath::SmoothStep(Prof.IdleRpm*.7,Prof.IdleRpm*1.15,ShaftRpm);
+            TargetClutch=FMath::SmoothStep(Prof.IdleRpm*RollingAntiStallLowFrac,Prof.IdleRpm*RollingAntiStallHighFrac,ShaftRpm);
         }
         if (VS.bStartHold)
         {
@@ -1713,12 +1798,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
         else
         {
-            const double ClutchTau=TargetClutch>VS.ClutchEngagement ? .045 : .020;
+            const double ClutchTau=TargetClutch>VS.ClutchEngagement ? ClutchEngageTauS : ClutchDisengageTauS;
             VS.ClutchEngagement+=(TargetClutch-VS.ClutchEngagement)*(1.-FMath::Exp(-Dt/ClutchTau));
             VS.ClutchEngagement=FMath::Clamp(VS.ClutchEngagement,0.,1.);
         }
 
-        const double EngineInertia=FMath::Max(.10,Prof.EngineInertiaKgM2);
+        const double EngineInertia=FMath::Max(MinEngineInertiaKgM2,Prof.EngineInertiaKgM2);
         const double OmegaEngine=VS.EngineRpm*RpmToRadS;
         const double ClutchCapNm=VS.ClutchEngagement*Prof.ClutchMaxTorqueNm;
         double ClutchTorqueNm=0.;
@@ -1726,8 +1811,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         {
             // Semi-implicit spring-damper clutch coupling: locks smoothly without
             // high-rate chatter at 30..1920 Hz while respecting physical slip cap.
-            const double KClutch=EngineInertia/FMath::Max(Dt,.008);
-            double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*.85;
+            const double KClutch=EngineInertia/FMath::Max(Dt,ClutchSpringMinDtS);
+            double RawClutch=KClutch*(OmegaEngine-ShaftOmega)+NetEngineTorqueNm*ClutchFeedForwardFactor;
             if (SpinCoupleBlend>1.e-6)
             {
                 // Unconditionally A-stable 2-DOF reduced-inertia crank/axle coupling during
@@ -1781,7 +1866,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             // inertial torque to the ramped combustion torque (which already
             // includes ShiftTorqueScale) so flywheel excess never slams the axle.
             if (VS.ShiftEngageTimer>0. && RawClutch>0.)
-                RawClutch=FMath::Min(RawClutch,FMath::Max(CombTorqueNm*1.08,40.));
+                RawClutch=FMath::Min(RawClutch,FMath::Max(CombTorqueNm*UpshiftClutchCapFactor,UpshiftClutchMinNm));
             // Symmetric downshift negative inertia cap: smoothly ramp engine-braking
             // re-engagement via ShiftTorqueScale during dog engagement, then hold the
             // steady back-torque ceiling through DownshiftSyncTimer so ShiftEngageTimer
@@ -1802,7 +1887,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         }
         const double NextOmegaEngine=FMath::Clamp(
             OmegaEngine+(NetEngineTorqueNm-ClutchTorqueNm)*Dt/EngineInertia,
-            900.*RpmToRadS,(Prof.RedlineRpm+120.)*RpmToRadS);
+            EngineMinCrankRpm*RpmToRadS,(Prof.RedlineRpm+EngineOverSpeedMarginRpm)*RpmToRadS);
         VS.EngineRpm=NextOmegaEngine*RadSToRpm;
         VS.EngineTorqueNm=FMath::Max(0.,CombTorqueNm);
 
@@ -2164,24 +2249,24 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.RpmRatePerSec=(Dt>1.e-9) ? ((NextOmegaEngine-OmegaEngine)/Dt*RadSToRpm) : 0.;
         if (VS.ShiftCutTimer>0.)
         {
-            const double ActiveCutDurS=FMath::Max(1.e-4,FMath::Clamp(Prof.ShiftTimeS,FMath::Min(.035,ShiftCutDurationS),ShiftCutDurationS));
+            const double ActiveCutDurS=FMath::Max(MinActiveShiftDurationS,ShiftCutDurationS);
             Out.ShiftPhase=uint8(EShiftAudioPhase::UpshiftCut);
             Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftCutTimer/ActiveCutDurS,0.,1.));
         }
         else if (VS.ShiftBlipTimer>0.)
         {
             Out.ShiftPhase=uint8(EShiftAudioPhase::DownshiftBlip);
-            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftBlipTimer/FMath::Max(1.e-4,ShiftBlipDurationS),0.,1.));
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftBlipTimer/FMath::Max(MinActiveShiftDurationS,ShiftBlipDurationS),0.,1.));
         }
         else if (VS.DownshiftSyncTimer>0.)
         {
             Out.ShiftPhase=uint8(EShiftAudioPhase::DownshiftSync);
-            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.DownshiftSyncTimer/FMath::Max(1.e-4,DownshiftSyncDurationS),0.,1.));
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.DownshiftSyncTimer/FMath::Max(MinActiveShiftDurationS,DownshiftSyncDurationS),0.,1.));
         }
         else if (VS.ShiftEngageTimer>0.)
         {
             Out.ShiftPhase=uint8(EShiftAudioPhase::UpshiftEngage);
-            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftEngageTimer/FMath::Max(1.e-4,ShiftEngageDurationS),0.,1.));
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftEngageTimer/FMath::Max(MinActiveShiftDurationS,ShiftEngageDurationS),0.,1.));
         }
         else
         {

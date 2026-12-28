@@ -320,6 +320,159 @@ namespace TourUltra
     double ComputeGravelPlowDragN(double GravelFrac, double LoadN, double WheelSpeedMps,
         double SlipAngleRad, double WheelSlipRatio);
 
+    // [Real/Tuned] Physics 1.0 Bosch MS6.4 soft-retard + rhythmic 32 Hz FIA GT3 rev limiter constants
+    // (revives FVehicleState::LimiterPhase and replaces legacy 130 RPM binary bang-bang cut):
+    inline constexpr double Gt3LimiterSoftBandRpm = 90.0;          // RPM, pre-redline progressive ignition-retard zone [Redline-90, Redline-24], strictly above every GT3 UpshiftRpm [Real]
+    inline constexpr double Gt3LimiterSoftMinScale = 0.86;         // dimensionless, torque retention at top of soft retard zone before hard cylinder cut [Real/Estimated]
+    inline constexpr double Gt3LimiterHardEngageMarginRpm = 24.0;  // RPM, hard rhythmic cut latch engagement margin below redline (keeps crank <= Redline even at 60 Hz) [Real/Estimated]
+    inline constexpr double Gt3LimiterHardReleaseBandRpm = 72.0;   // RPM, compact motorsport hard-cut release band (48 RPM hysteresis yielding 45-60 RPM ripple across all 5 GT3s) [Real/Tuned]
+    inline constexpr double Gt3LimiterFreqHz = 32.0;               // Hz, Bosch MS6.4 rhythmic cylinder-cut oscillator frequency (31.25 ms period, inside 30-33 Hz) [Real]
+    inline constexpr double Gt3LimiterCutDutyCycle = 0.78;         // dimensionless, full-cut fraction of each 32 Hz limiter cycle [Real/Estimated]
+    inline constexpr double Gt3LimiterPulseFireScale = 0.10;       // dimensionless, partial-cylinder firing burst fraction during 22% rhythmic fire window (avg 2.2% < mechanical drag) [Real/Estimated]
+    inline constexpr double Gt3LimiterOverSpeedCutRpm = 15.0;      // RPM, all-cylinder hard cut ceiling above redline bounding free-rev overspeed [Real/Estimated]
+
+    // [Real/Estimated] Physics 1.0 per-car FIA GT3 progressive DBW throttle maps (retiring uniform
+    // EV pedal curve on GT3) & physically calibrated coast engine braking (mechanical friction +
+    // closed-throttle manifold pumping vacuum loss, differentiating NA V10/Flat-6/6.2 V8 vs TT I6/TT V8).
+    namespace Gt3PowertrainConstants
+    {
+        inline constexpr double PumpingReliefThrottle = 0.85;      // dimensionless, throttle opening where intake manifold vacuum pumping loss vanishes [Real/Estimated]
+        inline constexpr double MinThrottleTauS = 0.005;           // s, numerical stability floor for electronic throttle-body lag [Estimated]
+        inline constexpr double KrpmScale = 0.001;                 // kRPM/RPM, unit conversion factor for linear-RPM engine drag slopes [Real]
+
+        // Lamborghini Huracan GT3 EVO2 (5.2L NA V10, dual plenum):
+        inline constexpr double HuracanDbwLinear = 0.66;           // dimensionless, direct NA V10 linear pedal gain (0.415 @ 50%) [Real/Tuned]
+        inline constexpr double HuracanThrottleTauS = 0.017;       // s, 17 ms dual-plenum NA V10 DBW lag [Real/Estimated]
+        inline constexpr double HuracanMechFrictionBaseNm = 9.5;   // N*m, 10-cylinder bearing/ring/dry-sump base friction [Real/Estimated]
+        inline constexpr double HuracanMechFrictionPerKrpm = 1.10; // N*m/kRPM, 5.2L V10 viscous mechanical friction slope [Real/Estimated]
+        inline constexpr double HuracanPumpingBaseNm = 14.0;       // N*m, 5.2L V10 closed-throttle base pumping drag [Real/Estimated]
+        inline constexpr double HuracanPumpingPerKrpm = 6.20;      // N*m/kRPM, 5.2L V10 high-RPM overrun vacuum drag slope [Real/Estimated]
+
+        // Porsche 911 GT3 R 992 (4.2L NA Flat-6, 6x individual throttle bodies):
+        inline constexpr double Porsche992DbwLinear = 0.72;        // dimensionless, sharpest motorsport ITB linear pedal gain (0.430 @ 50%) [Real/Tuned]
+        inline constexpr double Porsche992ThrottleTauS = 0.016;    // s, 16 ms rapid 4.2L ITB actuation lag [Real/Estimated]
+        inline constexpr double Porsche992MechFrictionBaseNm = 7.5;// N*m, 6-cylinder boxer low-friction base drag [Real/Estimated]
+        inline constexpr double Porsche992MechFrictionPerKrpm = 0.85; // N*m/kRPM, 4.2L flat-6 viscous friction slope [Real/Estimated]
+        inline constexpr double Porsche992PumpingBaseNm = 10.5;    // N*m, 4.2L flat-6 closed-throttle base pumping drag [Real/Estimated]
+        inline constexpr double Porsche992PumpingPerKrpm = 5.20;   // N*m/kRPM, 4.2L ITB high-RPM overrun vacuum drag slope [Real/Estimated]
+
+        // Mercedes-AMG GT3 Evo (6.2L NA Cross-Plane V8 M159):
+        inline constexpr double MercedesAmgDbwLinear = 0.58;       // dimensionless, 635 Nm NA V8 progressive-linear pedal gain (0.395 @ 50%) [Real/Tuned]
+        inline constexpr double MercedesAmgThrottleTauS = 0.019;   // s, 19 ms large-bore 6.2L NA V8 DBW lag [Real/Estimated]
+        inline constexpr double MercedesAmgMechFrictionBaseNm = 11.0; // N*m, heavy 6.2L V8 reciprocating/accessory base friction [Real/Estimated]
+        inline constexpr double MercedesAmgMechFrictionPerKrpm = 1.40;// N*m/kRPM, 6.2L V8 mechanical friction slope [Real/Estimated]
+        inline constexpr double MercedesAmgPumpingBaseNm = 18.0;   // N*m, largest-displacement 6.2L V8 base pumping drag [Real/Estimated]
+        inline constexpr double MercedesAmgPumpingPerKrpm = 8.80;  // N*m/kRPM, 6.2L V8 strong overrun engine braking slope [Real/Estimated]
+
+        // BMW M4 GT3 (3.0L Twin-Turbo Inline-6 P58, 650 Nm):
+        inline constexpr double BmwM4DbwLinear = 0.44;             // dimensionless, progressive TT torque-demand DBW for 650 Nm exit control (0.360 @ 50%) [Real/Tuned]
+        inline constexpr double BmwM4ThrottleTauS = 0.024;         // s, 24 ms P58 TT boost-coordinated DBW lag [Real/Estimated]
+        inline constexpr double BmwM4MechFrictionBaseNm = 7.0;     // N*m, compact 3.0L I6 base mechanical friction [Real/Estimated]
+        inline constexpr double BmwM4MechFrictionPerKrpm = 0.80;   // N*m/kRPM, 3.0L I6 viscous friction slope [Real/Estimated]
+        inline constexpr double BmwM4PumpingBaseNm = 8.5;          // N*m, low-CR 3.0L turbo base overrun pumping drag [Real/Estimated]
+        inline constexpr double BmwM4PumpingPerKrpm = 4.60;        // N*m/kRPM, lightest 3.0L TT I6 overrun drag slope [Real/Estimated]
+
+        // McLaren 720S GT3 (4.0L Flat-Plane Twin-Turbo V8 M840T):
+        inline constexpr double McLaren720SDbwLinear = 0.48;       // dimensionless, progressive TT V8 torque-demand DBW (0.370 @ 50%) [Real/Tuned]
+        inline constexpr double McLaren720SThrottleTauS = 0.022;   // s, 22 ms twin-scroll TT V8 DBW lag [Real/Estimated]
+        inline constexpr double McLaren720SMechFrictionBaseNm = 8.0;  // N*m, 4.0L flat-plane V8 base mechanical friction [Real/Estimated]
+        inline constexpr double McLaren720SMechFrictionPerKrpm = 0.85;// N*m/kRPM, 4.0L flat-plane V8 friction slope [Real/Estimated]
+        inline constexpr double McLaren720SPumpingBaseNm = 9.5;    // N*m, low-CR 4.0L TT V8 base overrun pumping drag [Real/Estimated]
+        inline constexpr double McLaren720SPumpingPerKrpm = 5.00;  // N*m/kRPM, 4.0L TT V8 overrun pumping drag slope [Real/Estimated]
+    }
+
+    // Per-vehicle GT3 DBW throttle map & physical coast engine-braking calibration POD.
+    struct FPowertrainCalibration
+    {
+        double DbwLinear = Gt3PowertrainConstants::HuracanDbwLinear;
+        double ThrottleBodyTauS = Gt3PowertrainConstants::HuracanThrottleTauS;
+        double MechFrictionBaseNm = Gt3PowertrainConstants::HuracanMechFrictionBaseNm;
+        double MechFrictionPerKrpm = Gt3PowertrainConstants::HuracanMechFrictionPerKrpm;
+        double PumpingBaseNm = Gt3PowertrainConstants::HuracanPumpingBaseNm;
+        double PumpingPerKrpm = Gt3PowertrainConstants::HuracanPumpingPerKrpm;
+        double PumpingReliefThrottle = Gt3PowertrainConstants::PumpingReliefThrottle;
+        bool bConfigured = false;
+
+        // Progressive DBW torque-demand map: Demand(0) == 0, Demand(1) == 1, strictly monotone C^inf.
+        double EvaluateThrottleMap(double PedalNorm) const
+        {
+            const double P = FMath::Clamp(FMath::IsFinite(PedalNorm) ? PedalNorm : 0., 0., 1.);
+            const double Lin = FMath::Clamp(DbwLinear, 0., 1.);
+            const double Quad = 1. - Lin;
+            return P * (Lin + Quad * P);
+        }
+
+        // Physical engine drag: mechanical friction (constant + linear RPM) +
+        // intake manifold pumping vacuum loss (smoothly tapering to 0 at WOT).
+        double EvaluateCoastDragNm(double Rpm, double ThrottleActual) const
+        {
+            const double Krpm = FMath::Max(0., FMath::IsFinite(Rpm) ? Rpm : 0.) * Gt3PowertrainConstants::KrpmScale;
+            const double MechNm = MechFrictionBaseNm + MechFrictionPerKrpm * Krpm;
+            const double PumpFullNm = PumpingBaseNm + PumpingPerKrpm * Krpm;
+            const double Thr = FMath::Clamp(FMath::IsFinite(ThrottleActual) ? ThrottleActual : 0., 0., 1.);
+            const double PumpClosedFrac = 1. - FMath::SmoothStep(0., FMath::Max(0.1, PumpingReliefThrottle), Thr);
+            return FMath::Max(0., MechNm + PumpFullNm * PumpClosedFrac);
+        }
+
+        static FPowertrainCalibration HuracanGt3()
+        {
+            using namespace Gt3PowertrainConstants;
+            return { HuracanDbwLinear, HuracanThrottleTauS, HuracanMechFrictionBaseNm,
+                HuracanMechFrictionPerKrpm, HuracanPumpingBaseNm, HuracanPumpingPerKrpm,
+                Gt3PowertrainConstants::PumpingReliefThrottle, true };
+        }
+
+        static FPowertrainCalibration Porsche992Gt3R()
+        {
+            using namespace Gt3PowertrainConstants;
+            return { Porsche992DbwLinear, Porsche992ThrottleTauS, Porsche992MechFrictionBaseNm,
+                Porsche992MechFrictionPerKrpm, Porsche992PumpingBaseNm, Porsche992PumpingPerKrpm,
+                Gt3PowertrainConstants::PumpingReliefThrottle, true };
+        }
+
+        static FPowertrainCalibration MercedesAmgGt3Evo()
+        {
+            using namespace Gt3PowertrainConstants;
+            return { MercedesAmgDbwLinear, MercedesAmgThrottleTauS, MercedesAmgMechFrictionBaseNm,
+                MercedesAmgMechFrictionPerKrpm, MercedesAmgPumpingBaseNm, MercedesAmgPumpingPerKrpm,
+                Gt3PowertrainConstants::PumpingReliefThrottle, true };
+        }
+
+        static FPowertrainCalibration BmwM4Gt3()
+        {
+            using namespace Gt3PowertrainConstants;
+            return { BmwM4DbwLinear, BmwM4ThrottleTauS, BmwM4MechFrictionBaseNm,
+                BmwM4MechFrictionPerKrpm, BmwM4PumpingBaseNm, BmwM4PumpingPerKrpm,
+                Gt3PowertrainConstants::PumpingReliefThrottle, true };
+        }
+
+        static FPowertrainCalibration McLaren720SGt3()
+        {
+            using namespace Gt3PowertrainConstants;
+            return { McLaren720SDbwLinear, McLaren720SThrottleTauS, McLaren720SMechFrictionBaseNm,
+                McLaren720SMechFrictionPerKrpm, McLaren720SPumpingBaseNm, McLaren720SPumpingPerKrpm,
+                Gt3PowertrainConstants::PumpingReliefThrottle, true };
+        }
+
+        static FPowertrainCalibration ForVehicle(ETourVehicleId Id)
+        {
+            switch (Id)
+            {
+            case ETourVehicleId::Porsche992Gt3R:
+                return Porsche992Gt3R();
+            case ETourVehicleId::MercedesAmgGt3Evo:
+                return MercedesAmgGt3Evo();
+            case ETourVehicleId::BmwM4Gt3:
+                return BmwM4Gt3();
+            case ETourVehicleId::McLaren720SGt3:
+                return McLaren720SGt3();
+            case ETourVehicleId::HuracanGt3:
+            default:
+                return HuracanGt3();
+            }
+        }
+    };
+
     // Inline POD engine full-load torque curve (zero heap allocation inside 960 Hz Chaos callback).
     struct FRpmTorquePoint
     {
@@ -327,26 +480,126 @@ namespace TourUltra
         double TorqueNm = 0.;
     };
 
+    // Physics 1.0 zero-allocation C^1 Fritsch-Carlson monotone cubic (PCHIP) torque curve.
     struct FEngineTorqueCurve
     {
         static constexpr int32 MaxPoints = 16;
+        static constexpr double MinKnotSpacingRpm = 1.e-9; // RPM, knot spacing division guard [Estimated]
         FRpmTorquePoint Points[MaxPoints] = {};
+        double Slopes[MaxPoints] = {};
         int32 Count = 0;
+        bool bSlopesValid = false;
+
+        // Precomputes shape-preserving Fritsch-Carlson PCHIP tangent slopes (N <= 16, zero heap alloc).
+        void BuildSlopes()
+        {
+            for (int32 I = 0; I < MaxPoints; ++I) Slopes[I] = 0.;
+            const int32 N = FMath::Clamp(Count, 0, MaxPoints);
+            Count = N;
+            bSlopesValid = false;
+            if (N < 2) return;
+
+            double H[MaxPoints] = {};
+            double D[MaxPoints] = {};
+            for (int32 I = 0; I < N - 1; ++I)
+            {
+                H[I] = Points[I + 1].Rpm - Points[I].Rpm;
+                D[I] = (H[I] > MinKnotSpacingRpm)
+                    ? ((Points[I + 1].TorqueNm - Points[I].TorqueNm) / H[I])
+                    : 0.;
+            }
+
+            if (N == 2)
+            {
+                Slopes[0] = Slopes[1] = D[0];
+                bSlopesValid = true;
+                return;
+            }
+
+            auto EndSlope = [](double H0, double H1, double D0, double D1) -> double
+            {
+                if (!(H0 > MinKnotSpacingRpm) || !(H1 > MinKnotSpacingRpm)) return 0.;
+                double M = ((2. * H0 + H1) * D0 - H0 * D1) / (H0 + H1);
+                if (M * D0 <= 0.) M = 0.;
+                else if (D0 * D1 <= 0. && FMath::Abs(M) > 3. * FMath::Abs(D0))
+                    M = 3. * D0;
+                return M;
+            };
+
+            Slopes[0] = EndSlope(H[0], H[1], D[0], D[1]);
+            Slopes[N - 1] = EndSlope(H[N - 2], H[N - 3], D[N - 2], D[N - 3]);
+            for (int32 I = 1; I < N - 1; ++I)
+            {
+                if (D[I - 1] * D[I] <= 0.)
+                {
+                    Slopes[I] = 0.;
+                }
+                else
+                {
+                    const double W1 = 2. * H[I] + H[I - 1];
+                    const double W2 = H[I] + 2. * H[I - 1];
+                    Slopes[I] = (W1 + W2) / (W1 / D[I - 1] + W2 / D[I]);
+                }
+            }
+            bSlopesValid = true;
+        }
 
         double Evaluate(double Rpm) const
         {
-            if (Count <= 0) return 0.;
-            if (Rpm <= Points[0].Rpm) return Points[0].TorqueNm;
+            if (Count <= 0 || !FMath::IsFinite(Rpm)) return 0.;
+            if (Count == 1 || Rpm <= Points[0].Rpm) return Points[0].TorqueNm;
             if (Rpm >= Points[Count - 1].Rpm) return Points[Count - 1].TorqueNm;
             for (int32 K = 0; K < Count - 1; ++K)
             {
                 if (Rpm <= Points[K + 1].Rpm)
                 {
-                    const double Alpha = (Rpm - Points[K].Rpm) / FMath::Max(1., Points[K + 1].Rpm - Points[K].Rpm);
-                    return FMath::Lerp(Points[K].TorqueNm, Points[K + 1].TorqueNm, Alpha);
+                    const double H = Points[K + 1].Rpm - Points[K].Rpm;
+                    if (!(H > MinKnotSpacingRpm)) return Points[K].TorqueNm;
+                    const double T = (Rpm - Points[K].Rpm) / H;
+                    if (!bSlopesValid)
+                    {
+                        return FMath::Lerp(Points[K].TorqueNm, Points[K + 1].TorqueNm, T);
+                    }
+                    const double T2 = T * T;
+                    const double T3 = T2 * T;
+                    const double H00 = 2. * T3 - 3. * T2 + 1.;
+                    const double H10 = T3 - 2. * T2 + T;
+                    const double H01 = -2. * T3 + 3. * T2;
+                    const double H11 = T3 - T2;
+                    const double Val = H00 * Points[K].TorqueNm + H10 * H * Slopes[K]
+                        + H01 * Points[K + 1].TorqueNm + H11 * H * Slopes[K + 1];
+                    return FMath::Max(0., Val);
                 }
             }
             return Points[Count - 1].TorqueNm;
+        }
+
+        // Exact analytical C^1 derivative d(TorqueNm)/d(Rpm) for PCHIP verification tests.
+        double EvaluateDerivative(double Rpm) const
+        {
+            if (Count < 2 || !FMath::IsFinite(Rpm)) return 0.;
+            if (Rpm <= Points[0].Rpm || Rpm >= Points[Count - 1].Rpm) return 0.;
+            for (int32 K = 0; K < Count - 1; ++K)
+            {
+                if (Rpm <= Points[K + 1].Rpm)
+                {
+                    const double H = Points[K + 1].Rpm - Points[K].Rpm;
+                    if (!(H > MinKnotSpacingRpm)) return 0.;
+                    if (!bSlopesValid)
+                    {
+                        return (Points[K + 1].TorqueNm - Points[K].TorqueNm) / H;
+                    }
+                    const double T = (Rpm - Points[K].Rpm) / H;
+                    const double T2 = T * T;
+                    const double Dh00 = 6. * T2 - 6. * T;
+                    const double Dh10 = 3. * T2 - 4. * T + 1.;
+                    const double Dh01 = -6. * T2 + 6. * T;
+                    const double Dh11 = 3. * T2 - 2. * T;
+                    return (Dh00 * Points[K].TorqueNm + Dh01 * Points[K + 1].TorqueNm) / H
+                        + Dh10 * Slopes[K] + Dh11 * Slopes[K + 1];
+                }
+            }
+            return 0.;
         }
 
         static FEngineTorqueCurve HuracanGt3V10()
@@ -355,11 +608,12 @@ namespace TourUltra
             static constexpr FRpmTorquePoint V10[13] = {
                 {1000., 330.}, {2000., 385.}, {3000., 445.}, {4000., 502.},
                 {5000., 542.}, {5750., 554.}, {6500., 544.}, {7000., 539.},
-                {7500., 536.}, {7800., 520.}, {8000., 504.}, {8250., 480.},
+                {7500., 535.5}, {7800., 520.}, {8000., 504.}, {8250., 480.},
                 {8700., 418.}
             };
             C.Count = 13;
             for (int32 I = 0; I < C.Count; ++I) C.Points[I] = V10[I];
+            C.BuildSlopes();
             return C;
         }
 
@@ -369,11 +623,12 @@ namespace TourUltra
             static constexpr FRpmTorquePoint Flat6[14] = {
                 {1000., 249.}, {2000., 300.}, {3000., 361.}, {4000., 420.},
                 {5000., 462.}, {6000., 487.}, {Porsche992BoPPeakTorqueRpm, Porsche992BoPPeakTorqueNm},
-                {7500., 497.}, {8000., 493.}, {Porsche992BoPPeakPowerRpm, Porsche992BoPPeakPowerTorqueNm},
-                {8750., 464.}, {9000., 442.}, {Porsche992RedlineRpm, 414.}, {9400., 380.}
+                {7500., 498.}, {8000., 497.}, {Porsche992BoPPeakPowerRpm, Porsche992BoPPeakPowerTorqueNm},
+                {8750., 451.}, {9000., 435.}, {Porsche992RedlineRpm, 414.}, {9400., 380.}
             };
             C.Count = 14;
             for (int32 I = 0; I < C.Count; ++I) C.Points[I] = Flat6[I];
+            C.BuildSlopes();
             return C;
         }
 
@@ -383,12 +638,13 @@ namespace TourUltra
             static constexpr FRpmTorquePoint AmgV8[12] = {
                 {1000., 455.}, {2000., 530.}, {3000., 590.}, {4000., 625.},
                 {MercedesAmgBoPPeakTorqueRpm, MercedesAmgBoPPeakTorqueNm},
-                {5500., 632.0}, {6000., 626.0}, {6500., 616.0},
+                {5500., 632.0}, {6000., 628.0}, {6500., 625.0},
                 {MercedesAmgBoPPeakPowerRpm, MercedesAmgBoPPeakPowerTorqueNm},
-                {7000., 586.}, {MercedesAmgRedlineRpm, 552.}, {7400., 504.}
+                {7000., 579.}, {MercedesAmgRedlineRpm, 552.}, {7400., 504.}
             };
             C.Count = 12;
             for (int32 I = 0; I < C.Count; ++I) C.Points[I] = AmgV8[I];
+            C.BuildSlopes();
             return C;
         }
 
@@ -398,12 +654,13 @@ namespace TourUltra
             static constexpr FRpmTorquePoint M4I6[13] = {
                 {1000., 390.}, {2000., 495.}, {3000., 590.}, {3800., 640.},
                 {BmwM4BoPPeakTorqueRpm, BmwM4BoPPeakTorqueNm},
-                {5200., 646.}, {5800., 638.}, {6300., 626.},
+                {5200., 646.}, {5800., 639.}, {6300., 634.},
                 {BmwM4BoPPeakPowerRpm, BmwM4BoPPeakPowerTorqueNm},
-                {6900., 586.}, {7050., 565.}, {BmwM4RedlineRpm, 524.}, {7500., 478.}
+                {6900., 577.}, {7050., 558.}, {BmwM4RedlineRpm, 524.}, {7500., 478.}
             };
             C.Count = 13;
             for (int32 I = 0; I < C.Count; ++I) C.Points[I] = M4I6[I];
+            C.BuildSlopes();
             return C;
         }
 
@@ -413,12 +670,13 @@ namespace TourUltra
             static constexpr FRpmTorquePoint MacV8[13] = {
                 {1000., 298.}, {2000., 388.}, {3000., 484.}, {4000., 559.},
                 {McLaren720SBoPPeakTorqueRpm, McLaren720SBoPPeakTorqueNm},
-                {5600., 579.}, {6200., 564.}, {6700., 544.},
+                {5600., 579.}, {6200., 566.}, {6700., 551.},
                 {McLaren720SBoPPeakPowerRpm, McLaren720SBoPPeakPowerTorqueNm},
-                {7500., 502.}, {7750., 482.}, {McLaren720SRedlineRpm, 456.}, {8200., 416.}
+                {7500., 495.}, {7750., 478.}, {McLaren720SRedlineRpm, 456.}, {8200., 416.}
             };
             C.Count = 13;
             for (int32 I = 0; I < C.Count; ++I) C.Points[I] = MacV8[I];
+            C.BuildSlopes();
             return C;
         }
 
@@ -587,7 +845,7 @@ namespace TourUltra
         double GearRatios[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};
         double FinalDrive = 4.37;
         double DrivetrainEfficiency = 0.92;
-        double ShiftTimeS = 0.050;
+        double ShiftTimeS = 0.036; // s, synced with FShiftTuning::ShiftCutDurationS SSOT [Real/Estimated]
         double EngineBrakeNm = 62.;
         double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.39;
         // Step 4/7 GT3 realistic engine/clutch/Drexler mechanical LSD parameters.
@@ -611,6 +869,7 @@ namespace TourUltra
         double TurboOffBoostTorqueFrac = 1.0;
         FEngineTorqueCurve EngineTorqueCurve;
         FShiftTuning ShiftTuning;
+        FPowertrainCalibration Powertrain;
 
         // Orthogonal class & capability predicates (preferred over hardcoded identity checks).
         bool IsGt3Class() const { return VehicleClass == ETourVehicleClass::Gt3 || Kind == EVehicleKind::GT3RWD; }

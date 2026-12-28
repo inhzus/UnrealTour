@@ -202,6 +202,8 @@ namespace TourVehicleRegistry
         Gt3.LengthM = 4.66; Gt3.WidthM = 2.05; Gt3.HeightM = 1.17;
         Gt3.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::HuracanGt3);
         Gt3.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::HuracanGt3);
+        Gt3.Powertrain = TourUltra::FPowertrainCalibration::ForVehicle(ETourVehicleId::HuracanGt3);
+        Gt3.ShiftTimeS = Gt3.ShiftTuning.ShiftCutDurationS;
         return Gt3;
     }
 
@@ -248,7 +250,6 @@ namespace TourVehicleRegistry
         static constexpr double P992FinalDrive = 4.64;                  // dimensionless, rear axle final drive [Real/Tuned]
         static constexpr double P992ReverseRatio = 3.05;                // dimensionless, reverse gear ratio [Estimated]
         static constexpr double P992DrivetrainEff = 0.92;               // dimensionless, sequential transaxle efficiency [Estimated]
-        static constexpr double P992ShiftTimeS = 0.044;                 // s, pneumatic sequential shift time [Real/Estimated]
         static constexpr double P992EngineInertiaKgM2 = 0.18;           // kg*m^2, lighter 4.2L flat-6 reciprocating inertia [Real/Estimated]
         static constexpr double P992EngineBrakeNm = 56.0;               // N*m, flat-6 pumping/friction braking torque [Estimated]
         static constexpr double P992ClutchMaxTorqueNm = 860.0;          // N*m, multi-plate carbon race clutch capacity [Real/Estimated]
@@ -327,7 +328,6 @@ namespace TourVehicleRegistry
         P992.FinalDrive = P992FinalDrive;
         P992.ReverseRatio = P992ReverseRatio;
         P992.DrivetrainEfficiency = P992DrivetrainEff;
-        P992.ShiftTimeS = P992ShiftTimeS;
         P992.EngineInertiaKgM2 = P992EngineInertiaKgM2;
         P992.EngineBrakeNm = P992EngineBrakeNm;
         P992.ClutchMaxTorqueNm = P992ClutchMaxTorqueNm;
@@ -340,6 +340,8 @@ namespace TourVehicleRegistry
         P992.LengthM = 4.768; P992.WidthM = 2.049; P992.HeightM = 1.246;
         P992.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::Porsche992Gt3R);
         P992.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::Porsche992Gt3R);
+        P992.Powertrain = TourUltra::FPowertrainCalibration::ForVehicle(ETourVehicleId::Porsche992Gt3R);
+        P992.ShiftTimeS = P992.ShiftTuning.ShiftCutDurationS;
         return P992;
     }
 
@@ -386,7 +388,6 @@ namespace TourVehicleRegistry
         static constexpr double AmgFinalDrive = 3.68;                   // dimensionless, Hewland/AMG transaxle final drive [Real/Tuned]
         static constexpr double AmgReverseRatio = 2.85;                 // dimensionless, reverse gear ratio [Estimated]
         static constexpr double AmgDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
-        static constexpr double AmgShiftTimeS = 0.048;                  // s, pneumatic sequential shift time [Real/Estimated]
         static constexpr double AmgEngineInertiaKgM2 = 0.28;            // kg*m^2, heavy 6.2L cross-plane V8 reciprocating inertia [Real/Estimated]
         static constexpr double AmgEngineBrakeNm = 74.0;                // N*m, large-displacement 6.2L V8 pumping/friction drag [Real/Estimated]
         static constexpr double AmgClutchMaxTorqueNm = 1050.0;          // N*m, heavy-duty carbon race clutch for 635 Nm V8 [Real/Estimated]
@@ -405,12 +406,19 @@ namespace TourVehicleRegistry
         static constexpr double AmgSteeringRatio = 11.8;                // rad/rad [Real], Mercedes-AMG GT3 Evo front-mid FIA GT3 rack ratio
         static constexpr double AmgEstMaxLatG = 2.05;                   // g, estimated peak aero-assisted lateral acceleration [Estimated]
 
-        Amg.DisplayPeakPowerKw = 423.0;
-        Amg.DisplayTorqueNm = 635.0;
-        Amg.DisplayMassKg = 1330.0;
-        Amg.DisplayWheelbaseM = 2.625;
-        Amg.DisplayZeroTo100S = 3.18;
-        Amg.DisplayTopSpeedKph = 290.0;
+        // Factory FIA GT3 homologation showcase specs (locked by TourMenuTests;
+        // physical Silverstone BoP restrictor peak power is AmgPeakPowerW = 431.18 kW).
+        static constexpr double AmgHomologationPowerKw = 423.0;         // kW, AMG GT3 Evo factory homologation spec [Real]
+        static constexpr double AmgHomologationTorqueNm = 635.0;        // N*m, AMG GT3 Evo factory homologation torque [Real]
+        static constexpr double AmgDisplayWheelbaseM = 2.625;           // m, AMG GT3 Evo normalized wheelbase [Real]
+        static constexpr double AmgDisplayZeroTo100S = 3.18;            // s, UI spec 0-100 km/h [Estimated]
+        static constexpr double AmgDisplayTopSpeedKph = 290.0;          // km/h, UI spec FIA GT3 top speed [Estimated]
+        Amg.DisplayPeakPowerKw = AmgHomologationPowerKw;
+        Amg.DisplayTorqueNm = AmgHomologationTorqueNm;
+        Amg.DisplayMassKg = AmgBoPMassKg;
+        Amg.DisplayWheelbaseM = AmgDisplayWheelbaseM;
+        Amg.DisplayZeroTo100S = AmgDisplayZeroTo100S;
+        Amg.DisplayTopSpeedKph = AmgDisplayTopSpeedKph;
 
         Amg.Aliases = {
             TEXT("AMG"), TEXT("AMG_GT3"), TEXT("AMG_GT3_EVO"), TEXT("MERCEDES"),
@@ -478,7 +486,6 @@ namespace TourVehicleRegistry
         Amg.FinalDrive = AmgFinalDrive;
         Amg.ReverseRatio = AmgReverseRatio;
         Amg.DrivetrainEfficiency = AmgDrivetrainEff;
-        Amg.ShiftTimeS = AmgShiftTimeS;
         Amg.EngineInertiaKgM2 = AmgEngineInertiaKgM2;
         Amg.EngineBrakeNm = AmgEngineBrakeNm;
         Amg.ClutchMaxTorqueNm = AmgClutchMaxTorqueNm;
@@ -492,6 +499,8 @@ namespace TourVehicleRegistry
         Amg.LengthM = AmgLengthM; Amg.WidthM = AmgWidthM; Amg.HeightM = AmgHeightM;
         Amg.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::MercedesAmgGt3Evo);
         Amg.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::MercedesAmgGt3Evo);
+        Amg.Powertrain = TourUltra::FPowertrainCalibration::ForVehicle(ETourVehicleId::MercedesAmgGt3Evo);
+        Amg.ShiftTimeS = Amg.ShiftTuning.ShiftCutDurationS;
         return Amg;
     }
 
@@ -538,7 +547,6 @@ namespace TourVehicleRegistry
         static constexpr double BmwFinalDrive = 3.72;                   // dimensionless, rear axle final drive [Real/Tuned]
         static constexpr double BmwReverseRatio = 2.90;                 // dimensionless, reverse gear ratio [Estimated]
         static constexpr double BmwDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
-        static constexpr double BmwShiftTimeS = 0.045;                  // s, Xtrac pneumatic sequential shift time [Real/Estimated]
         static constexpr double BmwEngineInertiaKgM2 = 0.21;            // kg*m^2, 3.0L inline-6 reciprocating inertia [Real/Estimated]
         static constexpr double BmwEngineBrakeNm = 54.0;                // N*m, 3.0L turbocharged pumping/friction braking torque [Real/Estimated]
         static constexpr double BmwClutchMaxTorqueNm = 1000.0;          // N*m, multi-plate race clutch for 650 Nm TT I6 [Real/Estimated]
@@ -557,12 +565,16 @@ namespace TourVehicleRegistry
         static constexpr double BmwSteeringRatio = 12.0;                // rad/rad [Real], BMW M4 GT3 long-wheelbase FIA GT3 rack ratio
         static constexpr double BmwEstMaxLatG = 2.05;                   // g, estimated peak aero-assisted lateral acceleration [Estimated]
 
-        Bmw.DisplayPeakPowerKw = 425.0;
-        Bmw.DisplayTorqueNm = 650.0;
-        Bmw.DisplayMassKg = 1325.0;
-        Bmw.DisplayWheelbaseM = 2.917;
-        Bmw.DisplayZeroTo100S = 3.15;
-        Bmw.DisplayTopSpeedKph = 291.0;
+        static constexpr double BmwDisplayPowerKw = BmwPeakPowerW * 0.001; // kW, synced directly to BmwPeakPowerW (425.06 kW) [Real/Tuned]
+        static constexpr double BmwDisplayWheelbaseM = 2.917;           // m, BMW M4 GT3 long wheelbase [Real]
+        static constexpr double BmwDisplayZeroTo100S = 3.15;            // s, UI spec 0-100 km/h [Estimated]
+        static constexpr double BmwDisplayTopSpeedKph = 291.0;          // km/h, UI spec FIA GT3 top speed [Estimated]
+        Bmw.DisplayPeakPowerKw = BmwDisplayPowerKw;
+        Bmw.DisplayTorqueNm = TourUltra::BmwM4BoPPeakTorqueNm;
+        Bmw.DisplayMassKg = BmwBoPMassKg;
+        Bmw.DisplayWheelbaseM = BmwDisplayWheelbaseM;
+        Bmw.DisplayZeroTo100S = BmwDisplayZeroTo100S;
+        Bmw.DisplayTopSpeedKph = BmwDisplayTopSpeedKph;
 
         Bmw.Aliases = {
             TEXT("BMW"), TEXT("M4"), TEXT("M4_GT3"), TEXT("BMW_M4"),
@@ -628,7 +640,6 @@ namespace TourVehicleRegistry
         Bmw.FinalDrive = BmwFinalDrive;
         Bmw.ReverseRatio = BmwReverseRatio;
         Bmw.DrivetrainEfficiency = BmwDrivetrainEff;
-        Bmw.ShiftTimeS = BmwShiftTimeS;
         Bmw.EngineInertiaKgM2 = BmwEngineInertiaKgM2;
         Bmw.EngineBrakeNm = BmwEngineBrakeNm;
         Bmw.ClutchMaxTorqueNm = BmwClutchMaxTorqueNm;
@@ -648,6 +659,8 @@ namespace TourVehicleRegistry
         Bmw.LengthM = BmwLengthM; Bmw.WidthM = BmwWidthM; Bmw.HeightM = BmwHeightM;
         Bmw.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::BmwM4Gt3);
         Bmw.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::BmwM4Gt3);
+        Bmw.Powertrain = TourUltra::FPowertrainCalibration::ForVehicle(ETourVehicleId::BmwM4Gt3);
+        Bmw.ShiftTimeS = Bmw.ShiftTuning.ShiftCutDurationS;
         return Bmw;
     }
 
@@ -694,7 +707,6 @@ namespace TourVehicleRegistry
         static constexpr double MacFinalDrive = 4.08;                   // dimensionless, rear axle final drive [Real/Tuned]
         static constexpr double MacReverseRatio = 2.95;                 // dimensionless, reverse gear ratio [Estimated]
         static constexpr double MacDrivetrainEff = 0.92;                // dimensionless, sequential transaxle efficiency [Estimated]
-        static constexpr double MacShiftTimeS = 0.044;                  // s, rapid Xtrac pneumatic sequential shift time [Real/Estimated]
         static constexpr double MacEngineInertiaKgM2 = 0.19;            // kg*m^2, light flat-plane crank reciprocating inertia [Real/Estimated]
         static constexpr double MacEngineBrakeNm = 58.0;                // N*m, 4.0L flat-plane V8 pumping/friction drag [Real/Estimated]
         static constexpr double MacClutchMaxTorqueNm = 980.0;           // N*m, multi-plate carbon race clutch [Real/Estimated]
@@ -714,12 +726,19 @@ namespace TourVehicleRegistry
         static constexpr double MacSteeringRatio = 11.2;                // rad/rad [Real], McLaren 720S GT3 mid-engine quickest FIA GT3 rack ratio
         static constexpr double MacEstMaxLatG = 2.08;                   // g, highest-L/D aero lateral acceleration estimate [Estimated]
 
-        Mac.DisplayPeakPowerKw = 419.0;
-        Mac.DisplayTorqueNm = 640.0;
-        Mac.DisplayMassKg = 1290.0;
-        Mac.DisplayWheelbaseM = 2.670;
-        Mac.DisplayZeroTo100S = 3.10;
-        Mac.DisplayTopSpeedKph = 293.0;
+        // Factory FIA GT3 homologation showcase specs (locked by TourMenuTests;
+        // physical Silverstone BoP boost-capped output is MacPeakPowerW = 394.71 kW / 584 Nm).
+        static constexpr double MacHomologationPowerKw = 419.0;         // kW, 720S GT3 factory homologation spec [Real]
+        static constexpr double MacHomologationTorqueNm = 640.0;        // N*m, 720S GT3 factory homologation torque [Real]
+        static constexpr double MacDisplayWheelbaseM = 2.670;           // m, 720S GT3 normalized wheelbase [Real]
+        static constexpr double MacDisplayZeroTo100S = 3.10;            // s, UI spec 0-100 km/h [Estimated]
+        static constexpr double MacDisplayTopSpeedKph = 293.0;          // km/h, UI spec FIA GT3 top speed [Estimated]
+        Mac.DisplayPeakPowerKw = MacHomologationPowerKw;
+        Mac.DisplayTorqueNm = MacHomologationTorqueNm;
+        Mac.DisplayMassKg = MacBoPMassKg;
+        Mac.DisplayWheelbaseM = MacDisplayWheelbaseM;
+        Mac.DisplayZeroTo100S = MacDisplayZeroTo100S;
+        Mac.DisplayTopSpeedKph = MacDisplayTopSpeedKph;
 
         Mac.Aliases = {
             TEXT("MCLAREN"), TEXT("720S"), TEXT("720S_GT3"), TEXT("MCLAREN_720S"),
@@ -787,7 +806,6 @@ namespace TourVehicleRegistry
         Mac.FinalDrive = MacFinalDrive;
         Mac.ReverseRatio = MacReverseRatio;
         Mac.DrivetrainEfficiency = MacDrivetrainEff;
-        Mac.ShiftTimeS = MacShiftTimeS;
         Mac.EngineInertiaKgM2 = MacEngineInertiaKgM2;
         Mac.EngineBrakeNm = MacEngineBrakeNm;
         Mac.ClutchMaxTorqueNm = MacClutchMaxTorqueNm;
@@ -807,6 +825,8 @@ namespace TourVehicleRegistry
         Mac.LengthM = MacLengthM; Mac.WidthM = MacWidthM; Mac.HeightM = MacHeightM;
         Mac.EngineTorqueCurve = TourUltra::FEngineTorqueCurve::ForVehicle(ETourVehicleId::McLaren720SGt3);
         Mac.ShiftTuning = TourUltra::FShiftTuning::ForVehicle(ETourVehicleId::McLaren720SGt3);
+        Mac.Powertrain = TourUltra::FPowertrainCalibration::ForVehicle(ETourVehicleId::McLaren720SGt3);
+        Mac.ShiftTimeS = Mac.ShiftTuning.ShiftCutDurationS;
         return Mac;
     }
 

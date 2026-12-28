@@ -52,61 +52,57 @@ EAbsMode ParseAbsMode(const FString& Name)
 void ApplyAbsMode(FAbsConfig& Abs, EAbsMode Mode)
 {
     // Snapshot the vehicle's calibrated base parameters on first ApplyAbsMode so
-    // switching maps scales relative to GT3 (0.071) or SU7 (0.100) without clobbering.
-    if (Abs.BaseTargetSlip <= 1e-6) Abs.BaseTargetSlip = Abs.TargetSlip > 1e-6 ? Abs.TargetSlip : .10;
-    if (Abs.BaseLowSlip <= 1e-6) Abs.BaseLowSlip = Abs.LowSlip > 1e-6 ? Abs.LowSlip : Abs.BaseTargetSlip * .85;
-    if (Abs.BaseHighSlip <= 1e-6) Abs.BaseHighSlip = Abs.HighSlip > 1e-6 ? Abs.HighSlip : Abs.BaseTargetSlip * 1.35;
-    if (Abs.BaseApplyRatePerS <= 1e-6) Abs.BaseApplyRatePerS = Abs.ApplyRatePerS > 1e-6 ? Abs.ApplyRatePerS : 5.;
-    if (Abs.BaseReleaseRatePerS <= 1e-6) Abs.BaseReleaseRatePerS = Abs.ReleaseRatePerS > 1e-6 ? Abs.ReleaseRatePerS : 35.;
-    if (Abs.BaseFeedbackGain <= 1e-6) Abs.BaseFeedbackGain = Abs.FeedbackGain > 1e-6 ? Abs.FeedbackGain : 10.;
-    if (Abs.BaseLateralSlipPenalty <= 1e-6) Abs.BaseLateralSlipPenalty = Abs.LateralSlipPenalty > 1e-6 ? Abs.LateralSlipPenalty : .25;
+    // switching maps scales relative to GT3 (0.068..0.072) or SU7 (0.100) without clobbering.
+    if (Abs.BaseTargetSlip <= 1e-6) Abs.BaseTargetSlip = Abs.TargetSlip > 1e-6 ? Abs.TargetSlip : Constants::AbsFallbackTargetSlip;
+    if (Abs.BaseLowSlip <= 1e-6) Abs.BaseLowSlip = Abs.LowSlip > 1e-6 ? Abs.LowSlip : Abs.BaseTargetSlip * Constants::AbsFallbackLowSlipFrac;
+    if (Abs.BaseHighSlip <= 1e-6) Abs.BaseHighSlip = Abs.HighSlip > 1e-6 ? Abs.HighSlip : Abs.BaseTargetSlip * Constants::AbsFallbackHighSlipFrac;
+    if (Abs.BaseApplyRatePerS <= 1e-6) Abs.BaseApplyRatePerS = Abs.ApplyRatePerS > 1e-6 ? Abs.ApplyRatePerS : Constants::AbsFallbackApplyRatePerS;
+    if (Abs.BaseReleaseRatePerS <= 1e-6) Abs.BaseReleaseRatePerS = Abs.ReleaseRatePerS > 1e-6 ? Abs.ReleaseRatePerS : Constants::AbsFallbackReleaseRatePerS;
+    if (Abs.BaseFeedbackGain <= 1e-6) Abs.BaseFeedbackGain = Abs.FeedbackGain > 1e-6 ? Abs.FeedbackGain : Constants::AbsFallbackFeedbackGain;
+    if (Abs.BaseLateralSlipPenalty <= 1e-6) Abs.BaseLateralSlipPenalty = Abs.LateralSlipPenalty > 1e-6 ? Abs.LateralSlipPenalty : Constants::AbsFallbackLateralPenalty;
+
+    struct FAbsModePreset
+    {
+        bool bEnabled;
+        bool bOverrideMinScale;
+        double SlipScale;
+        double ApplyScale;
+        double ReleaseScale;
+        double FbScale;
+        double LatScale;
+        double MinScale;
+    };
+    static constexpr FAbsModePreset ModeTable[5] = {
+        // Off: ABS disabled, preserve existing MinScale
+        { false, false, Constants::AbsScaleDefault,     1.00, 1.00, 1.00, 1.00, 0.02 },
+        // Competition: permissive dry-track map
+        { true,  true,  Constants::AbsScaleCompetition, 1.25, 0.90, 0.80, 0.70, 0.04 },
+        // Weak: low-intervention sport map
+        { true,  true,  Constants::AbsScaleWeak,        1.10, 0.95, 0.90, 0.85, 0.03 },
+        // Default: calibrated baseline map
+        { true,  true,  Constants::AbsScaleDefault,     1.00, 1.00, 1.00, 1.00, 0.02 },
+        // Strong: conservative wet/high-stability map
+        { true,  true,  Constants::AbsScaleStrong,      0.85, 1.25, 1.30, 1.35, 0.01 },
+    };
 
     Abs.Mode = Mode;
-    double SlipScale = Constants::AbsScaleDefault;
-    double ApplyScale = 1.0;
-    double ReleaseScale = 1.0;
-    double FbScale = 1.0;
-    double LatScale = 1.0;
-    switch (Mode)
-    {
-    case EAbsMode::Off:
-        Abs.bEnabled = false;
-        SlipScale = Constants::AbsScaleDefault;
-        break;
-    case EAbsMode::Competition:
-        Abs.bEnabled = true;
-        SlipScale = Constants::AbsScaleCompetition;
-        ApplyScale = 1.25; ReleaseScale = 0.90; FbScale = 0.80; LatScale = 0.70;
-        Abs.MinScale = .04;
-        break;
-    case EAbsMode::Weak:
-        Abs.bEnabled = true;
-        SlipScale = Constants::AbsScaleWeak;
-        ApplyScale = 1.10; ReleaseScale = 0.95; FbScale = 0.90; LatScale = 0.85;
-        Abs.MinScale = .03;
-        break;
-    case EAbsMode::Default:
-        Abs.bEnabled = true;
-        SlipScale = Constants::AbsScaleDefault;
-        ApplyScale = 1.00; ReleaseScale = 1.00; FbScale = 1.00; LatScale = 1.00;
-        Abs.MinScale = .02;
-        break;
-    case EAbsMode::Strong:
-        Abs.bEnabled = true;
-        SlipScale = Constants::AbsScaleStrong;
-        ApplyScale = 0.85; ReleaseScale = 1.25; FbScale = 1.30; LatScale = 1.35;
-        Abs.MinScale = .01;
-        break;
-    default:
-        break;
-    }
-    Abs.TargetSlip = FMath::Clamp(Abs.BaseTargetSlip * SlipScale, Constants::AbsMinTargetSlipFloor, Constants::AbsMaxTargetSlipCeiling);
-    Abs.LowSlip = FMath::Clamp(Abs.BaseLowSlip * SlipScale, Constants::AbsMinTargetSlipFloor * .8, Abs.TargetSlip * .95);
-    Abs.HighSlip = FMath::Clamp(Abs.BaseHighSlip * SlipScale, Abs.TargetSlip * 1.10, Constants::AbsMaxTargetSlipCeiling * 1.35);
-    Abs.ApplyRatePerS = Abs.BaseApplyRatePerS * ApplyScale;
-    Abs.ReleaseRatePerS = Abs.BaseReleaseRatePerS * ReleaseScale;
-    Abs.FeedbackGain = Abs.BaseFeedbackGain * FbScale;
-    Abs.LateralSlipPenalty = FMath::Clamp(Abs.BaseLateralSlipPenalty * LatScale, .05, .55);
+    const int32 ModeIdx = int32(Mode);
+    const FAbsModePreset& Preset = (ModeIdx >= 0 && ModeIdx < 5) ? ModeTable[ModeIdx] : ModeTable[int32(EAbsMode::Default)];
+    Abs.bEnabled = Preset.bEnabled;
+    if (Preset.bOverrideMinScale) Abs.MinScale = Preset.MinScale;
+    Abs.TargetSlip = FMath::Clamp(Abs.BaseTargetSlip * Preset.SlipScale,
+        Constants::AbsMinTargetSlipFloor, Constants::AbsMaxTargetSlipCeiling);
+    Abs.LowSlip = FMath::Clamp(Abs.BaseLowSlip * Preset.SlipScale,
+        Constants::AbsMinTargetSlipFloor * Constants::AbsLowSlipFloorScale,
+        Abs.TargetSlip * Constants::AbsLowSlipCeilingScale);
+    Abs.HighSlip = FMath::Clamp(Abs.BaseHighSlip * Preset.SlipScale,
+        Abs.TargetSlip * Constants::AbsHighSlipFloorScale,
+        Constants::AbsMaxTargetSlipCeiling * Constants::AbsHighSlipCeilingScale);
+    Abs.ApplyRatePerS = Abs.BaseApplyRatePerS * Preset.ApplyScale;
+    Abs.ReleaseRatePerS = Abs.BaseReleaseRatePerS * Preset.ReleaseScale;
+    Abs.FeedbackGain = Abs.BaseFeedbackGain * Preset.FbScale;
+    Abs.LateralSlipPenalty = FMath::Clamp(Abs.BaseLateralSlipPenalty * Preset.LatScale,
+        Constants::AbsMinLateralPenalty, Constants::AbsMaxLateralPenalty);
 }
 
 namespace
@@ -192,6 +188,9 @@ FControllerConfig FControllerConfig::GT3Race()
 
 FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
 {
+    using namespace Constants::Gt3Common;
+    const FGt3BrakeProfile& Profile = FGt3BrakeTable::Find(VehicleId);
+
     FControllerConfig C = GT3Race();
     C.Hardware.Front.Disc.Material = TourBrakeHardware::EDiscMaterial::CastIron;
     C.Hardware.Rear.Disc.Material = TourBrakeHardware::EDiscMaterial::CastIron;
@@ -201,256 +200,65 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
     C.Hardware.Rear.Disc.ThicknessM = Constants::Gt3CastIronRearThicknessM;
     C.Hardware.Front.Disc.VentilationFactor = Constants::Gt3CastIronVentilationFactor;
     C.Hardware.Rear.Disc.VentilationFactor = Constants::Gt3CastIronVentilationFactor;
-    C.Hardware.Master.bBrakeByWire = false;
-    C.Pedal.bBrakeAssist = false;
-    C.Abs.bUseWheelSlipSensor = true;
-    C.Regen.bEnabled = false;
+    C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
+    C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
+    C.Hardware.Front.Disc.SpecificHeatJPerKgK = Profile.CastIronCpJPerKgK;
+    C.Hardware.Rear.Disc.SpecificHeatJPerKgK = Profile.CastIronCpJPerKgK;
+    C.Hardware.Front.Disc.OuterRadiusM = Profile.FrontDiscRadiusM;
+    C.Hardware.Rear.Disc.OuterRadiusM = Profile.RearDiscRadiusM;
 
-    switch (VehicleId)
-    {
-    case ETourVehicleId::Porsche992Gt3R:
-    {
-        using namespace Constants::Porsche992;
-        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
-        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
-        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
-        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
-        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
-        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
-        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
-        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
-        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
-        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
-        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
-        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
-        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
-        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
-        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
-        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
-        C.Abs.TargetSlip = AbsTargetSlip;
-        C.Abs.LowSlip = AbsLowSlip;
-        C.Abs.HighSlip = AbsHighSlip;
-        C.Abs.FeedForwardGain = AbsFeedForwardGain;
-        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
-        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
-        C.Abs.BaseLowSlip = C.Abs.LowSlip;
-        C.Abs.BaseHighSlip = C.Abs.HighSlip;
-        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
-        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
-        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
-        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
-        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
-        C.Ebd.MinFrontShare = EbdMinFrontShare;
-        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
-        C.Ebd.ReferenceShare = EbdReferenceShare;
-        break;
-    }
-    case ETourVehicleId::MercedesAmgGt3Evo:
-    {
-        using namespace Constants::MercedesAmg;
-        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
-        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
-        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
-        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
-        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
-        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
-        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
-        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
-        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
-        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
-        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
-        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
-        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
-        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
-        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
-        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
-        C.Abs.TargetSlip = AbsTargetSlip;
-        C.Abs.LowSlip = AbsLowSlip;
-        C.Abs.HighSlip = AbsHighSlip;
-        C.Abs.FeedForwardGain = AbsFeedForwardGain;
-        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
-        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
-        C.Abs.BaseLowSlip = C.Abs.LowSlip;
-        C.Abs.BaseHighSlip = C.Abs.HighSlip;
-        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
-        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
-        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
-        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
-        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
-        C.Ebd.MinFrontShare = EbdMinFrontShare;
-        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
-        C.Ebd.ReferenceShare = EbdReferenceShare;
-        break;
-    }
-    case ETourVehicleId::BmwM4Gt3:
-    {
-        using namespace Constants::BmwM4;
-        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
-        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
-        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
-        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
-        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
-        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
-        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
-        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
-        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
-        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
-        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
-        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
-        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
-        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
-        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
-        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
-        C.Abs.TargetSlip = AbsTargetSlip;
-        C.Abs.LowSlip = AbsLowSlip;
-        C.Abs.HighSlip = AbsHighSlip;
-        C.Abs.FeedForwardGain = AbsFeedForwardGain;
-        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
-        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
-        C.Abs.BaseLowSlip = C.Abs.LowSlip;
-        C.Abs.BaseHighSlip = C.Abs.HighSlip;
-        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
-        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
-        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
-        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
-        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
-        C.Ebd.MinFrontShare = EbdMinFrontShare;
-        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
-        C.Ebd.ReferenceShare = EbdReferenceShare;
-        break;
-    }
-    case ETourVehicleId::McLaren720SGt3:
-    {
-        using namespace Constants::McLaren720S;
-        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
-        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
-        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
-        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
-        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
-        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
-        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
-        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
-        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
-        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
-        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
-        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
-        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
-        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
-        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
-        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
-        C.Abs.TargetSlip = AbsTargetSlip;
-        C.Abs.LowSlip = AbsLowSlip;
-        C.Abs.HighSlip = AbsHighSlip;
-        C.Abs.FeedForwardGain = AbsFeedForwardGain;
-        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
-        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
-        C.Abs.BaseLowSlip = C.Abs.LowSlip;
-        C.Abs.BaseHighSlip = C.Abs.HighSlip;
-        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
-        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
-        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
-        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
-        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
-        C.Ebd.MinFrontShare = EbdMinFrontShare;
-        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
-        C.Ebd.ReferenceShare = EbdReferenceShare;
-        break;
-    }
-    case ETourVehicleId::HuracanGt3:
-    default:
-    {
-        using namespace Constants::HuracanGt3;
-        C.Hardware.Front.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Rear.Disc.DensityKgM3 = CastIronDensityKgM3;
-        C.Hardware.Front.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Rear.Disc.SpecificHeatJPerKgK = CastIronCpJPerKgK;
-        C.Hardware.Front.Disc.OuterRadiusM = FrontDiscRadiusM;
-        C.Hardware.Rear.Disc.OuterRadiusM = RearDiscRadiusM;
-        C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
-        C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
-        C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
-        C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
-        C.Hardware.Front.Caliper.PadMeanRadiusM = FrontPadMeanRadiusM;
-        C.Hardware.Rear.Caliper.PadMeanRadiusM = RearPadMeanRadiusM;
-        C.Hardware.Front.Caliper.PistonDiameterM = FrontPistonDiameterM;
-        C.Hardware.Rear.Caliper.PistonDiameterM = RearPistonDiameterM;
-        C.Hardware.Front.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
-        C.Hardware.Master.MaxLinePressureBar = MasterMaxPressureBar;
-        C.Hardware.Master.AttackTauS = BrakeAttackTauS;
-        C.Hardware.Master.ReleaseTauS = BrakeReleaseTauS;
-        C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
-        C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
-        C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
-        C.Abs.ApplyRatePerS = AbsApplyRatePerS;
-        C.Abs.ReleaseRatePerS = AbsReleaseRatePerS;
-        C.Abs.TargetSlip = AbsTargetSlip;
-        C.Abs.LowSlip = AbsLowSlip;
-        C.Abs.HighSlip = AbsHighSlip;
-        C.Abs.FeedForwardGain = AbsFeedForwardGain;
-        C.Abs.LateralSlipPenalty = AbsLateralSlipPenalty;
-        C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
-        C.Abs.BaseLowSlip = C.Abs.LowSlip;
-        C.Abs.BaseHighSlip = C.Abs.HighSlip;
-        C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
-        C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
-        C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
-        C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
-        C.Ebd.BaseFrontShare = EbdBaseFrontShare;
-        C.Ebd.MinFrontShare = EbdMinFrontShare;
-        C.Ebd.MaxFrontShare = EbdMaxFrontShare;
-        C.Ebd.ReferenceShare = EbdReferenceShare;
-        break;
-    }
-    }
+    C.Hardware.Front.Pad.MuOptimal = FrontPadMuOptimal;
+    C.Hardware.Rear.Pad.MuOptimal = RearPadMuOptimal;
+    C.Hardware.Front.Pad.ColdFraction = PadColdFraction;
+    C.Hardware.Rear.Pad.ColdFraction = PadColdFraction;
+    C.Hardware.Front.Pad.OptimalLowC = PadOptimalLowC;
+    C.Hardware.Rear.Pad.OptimalLowC = PadOptimalLowC;
+
+    C.Hardware.Front.Caliper.PadMeanRadiusM = Profile.FrontPadMeanRadiusM;
+    C.Hardware.Rear.Caliper.PadMeanRadiusM = Profile.RearPadMeanRadiusM;
+    C.Hardware.Front.Caliper.PistonDiameterM = Profile.FrontPistonDiameterM;
+    C.Hardware.Rear.Caliper.PistonDiameterM = Profile.RearPistonDiameterM;
+    C.Hardware.Front.WheelRadiusM = WheelRadiusM;
+    C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
+
+    C.Hardware.Master.bBrakeByWire = false;
+    C.Hardware.Master.MaxLinePressureBar = Profile.MasterMaxPressureBar;
+    C.Hardware.Master.AttackTauS = Profile.BrakeAttackTauS;
+    C.Hardware.Master.ReleaseTauS = Profile.BrakeReleaseTauS;
+
+    C.Pedal.bBrakeAssist = false;
+    C.Pedal.KeyboardAttackPerS = KeyboardBrakeAttackPerS;
+    C.Pedal.KeyboardReleasePerS = KeyboardBrakeReleasePerS;
+    C.Pedal.AnalogAttackPerS = AnalogBrakeAttackPerS;
+
+    C.Abs.bUseWheelSlipSensor = true;
+    C.Abs.ApplyRatePerS = Profile.AbsApplyRatePerS;
+    C.Abs.ReleaseRatePerS = Profile.AbsReleaseRatePerS;
+    C.Abs.TargetSlip = Profile.AbsTargetSlip;
+    C.Abs.LowSlip = Profile.AbsLowSlip;
+    C.Abs.HighSlip = Profile.AbsHighSlip;
+    C.Abs.FeedForwardGain = AbsFeedForwardGain;
+    C.Abs.LateralSlipPenalty = Profile.AbsLateralSlipPenalty;
+    C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
+    C.Abs.BaseLowSlip = C.Abs.LowSlip;
+    C.Abs.BaseHighSlip = C.Abs.HighSlip;
+    C.Abs.BaseApplyRatePerS = C.Abs.ApplyRatePerS;
+    C.Abs.BaseReleaseRatePerS = C.Abs.ReleaseRatePerS;
+    C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
+    C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
+
+    C.Ebd.BaseFrontShare = Profile.EbdBaseFrontShare;
+    C.Ebd.MinFrontShare = Profile.EbdMinFrontShare;
+    C.Ebd.MaxFrontShare = Profile.EbdMaxFrontShare;
+    C.Ebd.ReferenceShare = Profile.EbdReferenceShare;
+
     // P1-9: Synchronize master cylinder front share and EBD bounds with each GT3's
     // per-vehicle Ebd configuration so non-EBD / direct EvaluateCorner paths use
     // authentic vehicle bias (57.5%..64.5%) instead of stale 66.8%.
     C.Hardware.Master.FrontShare = C.Ebd.BaseFrontShare;
     C.Hardware.Master.EbdMinShare = C.Ebd.MinFrontShare;
     C.Hardware.Master.EbdMaxShare = C.Ebd.MaxFrontShare;
+    C.Regen.bEnabled = false;
     return C;
 }
 

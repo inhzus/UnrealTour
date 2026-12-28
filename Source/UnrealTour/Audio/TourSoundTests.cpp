@@ -7235,6 +7235,8 @@ bool FTourAudioMonzaExtremeAcousticsTest::RunTest(const FString&)
 
             TourExhaustBackfire::FTourExhaustBackfireController BackfireCtrl;
             BackfireCtrl.Configure(ETourVehicleId::HuracanGt3, 1337u);
+            // Hot arrival into Monza T1 Rettifilo after the 305 kph main straight.
+            BackfireCtrl.PreheatExhaust(0.95f);
 
             TourSound::FVoice EgoV(Rate);
             TourSound::FVoice RivV(Rate);
@@ -7285,6 +7287,7 @@ bool FTourAudioMonzaExtremeAcousticsTest::RunTest(const FString&)
             float Peak = 0.f;
             float MaxStep = 0.f;
             bool bFin = true;
+            bool bVisualAlignedToAudioEdge = true;
             uint32 NextImpactId = 1u;
             uint32 NextPropId = 1u;
 
@@ -7338,10 +7341,18 @@ bool FTourAudioMonzaExtremeAcousticsTest::RunTest(const FString&)
                 Bt.Gear = CurGear;
                 Bt.PhysicsBlip = CurBlip;
                 Bt.bPhysicsGearbox = true;
-                Bt.bAllowOverrunPops = false; // Isolate exact 5/5 downshift blip parity!
+                Bt.bAllowOverrunPops = false; // Isolate downshift blip subset sync!
+                const uint32 PrevVisualCount = BackfireCtrl.GetTriggerCount();
+                const uint64 PrevEgoCount = EgoV.GetEgoDownshiftBlipTriggerCount();
                 BackfireCtrl.Step(Bt, StepDt);
 
                 EgoV.Render(EgoF, StepBuf.GetData(), StepFrames);
+                if (BackfireCtrl.GetTriggerCount() > PrevVisualCount)
+                {
+                    const bool bEgoEdgeThisStep = (EgoV.GetEgoDownshiftBlipTriggerCount() > PrevEgoCount);
+                    bVisualAlignedToAudioEdge &= bEgoEdgeThisStep
+                        && (BackfireCtrl.GetLastTriggerKind() == TourExhaustBackfire::ETriggerKind::DownshiftAutoBlip);
+                }
                 for (int32 I = 0; I < StepFrames; ++I)
                 {
                     const float L = StepBuf[I * 2], RR = StepBuf[I * 2 + 1];
@@ -7356,9 +7367,9 @@ bool FTourAudioMonzaExtremeAcousticsTest::RunTest(const FString&)
             const uint32 VisualCount = BackfireCtrl.GetTriggerCount();
             const uint64 EgoCount = EgoV.GetEgoDownshiftBlipTriggerCount();
             const uint64 RivCount = RivV.GetRivalDownshiftBlipTriggerCount();
-            TestTrue(FString::Printf(TEXT("G5 (%d fps): 6->1 cascade exact 5/5 parity (Visual=%u, Ego=%llu, HeroRival=%llu), Peak=%.4f < 0.885"),
-                Fps, VisualCount, EgoCount, RivCount, Peak),
-                bFin && VisualCount == 5u && EgoCount == 5u && RivCount == 5u && Peak < 0.885f);
+            TestTrue(FString::Printf(TEXT("G5 (%d fps): 6->1 cascade audio 5/5 + 0-frame hot visual subset (Visual=%u/5 synced=%d, Ego=%llu, HeroRival=%llu), Peak=%.4f < 0.885"),
+                Fps, VisualCount, bVisualAlignedToAudioEdge ? 1 : 0, EgoCount, RivCount, Peak),
+                bFin && bVisualAlignedToAudioEdge && VisualCount >= 1u && VisualCount <= 5u && EgoCount == 5u && RivCount == 5u && Peak < 0.885f);
         }
 
         // Isolated FHybridOneShotPool voice-steal continuity check:

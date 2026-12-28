@@ -43,11 +43,27 @@ namespace TourExhaustBackfire
 		inline constexpr float AudioSyncOverrunThrMax     = 0.18f; // dimensionless, overrun pop max throttle gate
 		inline constexpr float AudioSyncOverrunCutMax     = 0.25f; // dimensionless, suppress overrun pop during active cut
 
-		// Physical RPM/load gates preventing low-RPM cruising false triggers:
-		inline constexpr float UpshiftMinRpmRatio         = 0.68f; // fraction of redline for upshift ignition-cut flash
-		inline constexpr float UpshiftMinThrottle         = 0.35f; // throttle fraction required for WOT/hard upshift flash
-		inline constexpr float LiftOffMinRpmRatio         = 0.52f; // fraction of redline for lift-off overrun flash
-		inline constexpr float OverrunMinRpmRatio         = 0.48f; // fraction of redline for coasting overrun pop
+		// Strict physical RPM/load/thermal AND gates preventing cold, low-RPM, or part-throttle flames:
+		inline constexpr float UpshiftMinRpmRatio           = 0.80f; // fraction of redline for WOT upshift ignition-cut flash
+		inline constexpr float UpshiftMinThrottle           = 0.75f; // throttle fraction required for WOT upshift flash
+		inline constexpr float UpshiftMinHeat               = 0.45f; // minimum ExhaustHeat [0..1] for upshift flash
+		inline constexpr float DownshiftMinRpmRatio         = 0.56f; // fraction of redline for downshift auto-blip flash (0% in pit/low-speed)
+		inline constexpr float DownshiftMinHeat             = 0.35f; // minimum ExhaustHeat [0..1] for downshift flash
+		inline constexpr float LiftOffMinRpmRatio           = 0.65f; // fraction of redline for lift-off overrun flash
+		inline constexpr float LiftOffMinHeat               = 0.50f; // minimum ExhaustHeat [0..1] for lift-off flash
+		inline constexpr float OverrunMinRpmRatio           = 0.52f; // fraction of redline for coasting overrun pop
+		inline constexpr float OverrunMinHeat               = 0.45f; // minimum ExhaustHeat [0..1] for coasting overrun pop
+
+		// Exhaust manifold/tailpipe thermal accumulation constants (builds over ~2.5-3.5 s at WOT, cools smoothly on overrun):
+		inline constexpr float ExhaustHeatBuildTauS         = 1.55f; // s, exponential warm-up time constant (~0.80 at 2.5 s, ~0.89 at 3.5 s)
+		inline constexpr float ExhaustHeatCoolTauS          = 6.50f; // s, exponential cool-down time constant (stays hot across 1.2 s braking)
+		inline constexpr float ExhaustHeatFullHot           = 0.85f; // ExhaustHeat at/above which full target probabilities apply
+		inline constexpr float ExhaustHeatMinProbScale      = 0.65f; // smooth probability floor right at MinHeat threshold
+
+		// Sustained rev-limiter cooldown relaxation (matches TourAudioPowertrain.cpp):
+		inline constexpr float LimiterSustainedDelayS       = 0.40f; // s, sustained limiter hold before cooldown relaxation begins
+		inline constexpr float LimiterSustainedRampS        = 0.80f; // s, ramp duration to full cooldown relaxation
+		inline constexpr float LimiterSustainedCooldownScale= 1.85f; // max cooldown multiplier under sustained limiter
 
 		// Optical radiance & tarmac/diffuser bounce light calibration (ACES Filmic, BloomThreshold=1.90):
 		// Physically consistent linear radiance: restrained under bright Noon+Clear, vivid under Dusk+Overcast.
@@ -132,11 +148,15 @@ namespace TourExhaustBackfire
 		float TailPeakRadiance              = 5.2f;   // linear HDR radiance for amber-orange outer/trailing flame
 		float BounceLightPeakCandelas       = 4.8f;   // cd, crisp subtle rear diffuser & asphalt bounce at peak
 
-		// Overrun & limiter cadence aligned 1:1 with FEngineAudioProfile (TourAudioDsp.h).
-		float OverrunPopProbScale           = 1.0f;   // matches FEngineAudioProfile::ExhaustPopProbScale
+		// Realistic FIA GT3 hot full-load flame probabilities (NA > Turbo) & audio-aligned limiter cadence.
+		float UpshiftFireProb               = 0.0f;   // hot WOT high-RPM upshift ignition-cut flame probability
+		float DownshiftFireProb             = 0.0f;   // hot high-RPM downshift auto-blip flame probability
+		float LiftOffFireProb               = 0.0f;   // hot high-RPM abrupt throttle lift-off flame probability
+		float OverrunPopProbScale           = 0.0f;   // visual coasting overrun flame scale (subset of audio pops)
+		float LimiterPopRate                = 0.0f;   // matches FEngineAudioProfile::LimiterPopRate (TourAudioDsp.h)
 		float LimiterPopCooldownS           = 0.060f; // s, matches FEngineAudioProfile::LimiterPopCooldownSec
 		float MinRetriggerCooldownS         = 0.045f; // s, prevents double-triggering on noisy 1-frame jitter
-		float SecondaryOverrunChance        = 0.28f;  // probability of quick crisp secondary crackle after heavy downshift
+		float SecondaryOverrunChance        = 0.0f;   // probability of crisp secondary crackle after standalone hot downshift
 	};
 
 	// Per-frame read-only powertrain/audio-bridge telemetry fed from ATourDriver (Player & AI).
@@ -192,7 +212,10 @@ namespace TourExhaustBackfire
 		FTourExhaustBackfireEval Step(const FTourExhaustBackfireTelemetry& Telemetry, float DeltaSeconds);
 
 		// Explicit deterministic trigger (used by unit tests, visual capture hooks, and direct event hooks).
-		bool Trigger(ETriggerKind Kind, float IntensityScale = 1.0f);
+		bool Trigger(ETriggerKind Kind, float IntensityScale = 1.0f, bool bApplyCascadeDamping = false);
+
+		// Preheats exhaust thermal state [0..1] for deterministic tests / warm-start captures (strictly 0 on EV).
+		void PreheatExhaust(float Heat01 = 0.95f);
 
 		// Pure envelope evaluation at an arbitrary elapsed age (useful for tests & deterministic capture).
 		FTourExhaustBackfireEval EvaluateCurrent() const;
@@ -207,11 +230,13 @@ namespace TourExhaustBackfire
 
 		const FTourExhaustBackfireSpec& GetSpec() const { return Spec; }
 		bool IsActive() const { return bFlashActive && FlashAgeS >= 0.0f; }
+		float GetExhaustHeat() const { return ExhaustHeat; }
 		uint32 GetTriggerCount() const { return TriggerCounter; }
 		ETriggerKind GetLastTriggerKind() const { return LastTriggerKind; }
 
 	private:
 		bool TriggerInternal(ETriggerKind Kind, float IntensityScale, bool bApplyRapidCascadeDamping);
+		float ComputeHeatProbScale(float MinHeat) const;
 		float NextRand01();
 		float ResolveDurationForKind(ETriggerKind Kind, float IntensityScale) const;
 
@@ -234,6 +259,8 @@ namespace TourExhaustBackfire
 		float PrevThrottle           = 0.0f;
 		float LiftDecay              = 0.0f;
 		float OverrunSmooth          = 0.0f;
+		float ExhaustHeat            = 0.0f; // [0..1] manifold/tailpipe thermal state
+		float LimiterHoldS           = 0.0f; // s, sustained limiter hold timer
 		float PopCooldownS           = 0.0f;
 		float LimiterCooldownS       = 0.0f;
 		float RetriggerCooldownS     = 0.0f;
@@ -268,8 +295,9 @@ public:
 	void UpdateTelemetry(const TourExhaustBackfire::FTourExhaustBackfireTelemetry& Telemetry, float DeltaSeconds,
 		float DistanceToCameraCm = 0.0f, const FVector* CameraLocalPosCm = nullptr);
 
-	// Explicit trigger & immediate freeze/advance helpers (tests & deterministic offscreen proofs).
+	// Explicit trigger, thermal preheat & immediate freeze/advance helpers (tests & deterministic offscreen proofs).
 	bool TriggerBackfire(TourExhaustBackfire::ETriggerKind Kind, float IntensityScale = 1.0f);
+	void PreheatExhaust(float Heat01 = 0.95f) { Controller.PreheatExhaust(Heat01); }
 	void AdvanceFrozenEvaluation(float AgeSeconds, TourExhaustBackfire::ETriggerKind Kind, float IntensityScale = 1.0f,
 		const FVector* CameraLocalPosCm = nullptr);
 
@@ -279,6 +307,7 @@ public:
 	// Diagnostics & test accessors.
 	bool IsInitialized() const { return bInitialized; }
 	bool IsFlashVisible() const { return bCurrentlyVisible; }
+	float GetExhaustHeat() const { return Controller.GetExhaustHeat(); }
 	const TourExhaustBackfire::FTourExhaustBackfireSpec& GetSpec() const { return Controller.GetSpec(); }
 	const TourExhaustBackfire::FTourExhaustBackfireEval& GetLastEval() const { return LastEval; }
 	UProceduralMeshComponent* GetFlameMeshComponent() const { return FlameMesh.Get(); }

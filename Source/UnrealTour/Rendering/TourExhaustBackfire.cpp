@@ -83,14 +83,14 @@ namespace TourExhaustBackfire
 		inline constexpr double BmwTipYCm                =   99.35; // cm, right side ONLY (+Y); zero left pipe
 		inline constexpr double BmwTipZCm                =  -31.43; // cm, low fender exit (~18.6 cm above asphalt)
 		inline constexpr float  BmwBoreRadiusCm          =    5.00f;// cm, single large oval titanium race exit
-		inline constexpr float  BmwMaxJetLengthCm        =   35.0f; // cm, compact high-energy turbo anti-lag blast
-		inline constexpr float  BmwMaxJetRadiusCm        =    8.0f; // cm, single large-bore plume width
+		inline constexpr float  BmwMaxJetLengthCm        =   27.0f; // cm, compact turbine-damped P58 side-fender flame (~26-28 cm)
+		inline constexpr float  BmwMaxJetRadiusCm        =    6.8f; // cm, compact single-bore plume width
 		inline constexpr float  BmwUpshiftDurS           =    0.082f; // s, flat-shift turbo anti-lag cut crack
 		inline constexpr float  BmwDownshiftDurS         =    0.128f; // s, turbo overrun anti-lag pop
 		inline constexpr float  BmwOverrunDurS           =    0.104f; // s, pressurized wastegate/overrun pop
 		inline constexpr float  BmwLimiterDurS           =    0.074f; // s, crisp P58 limiter cut
-		inline constexpr float  BmwCorePeakRad           =   10.6f; // linear HDR high-pressure turbo blue-white core
-		inline constexpr float  BmwTailPeakRad           =    4.1f; // linear HDR amber tail radiance
+		inline constexpr float  BmwCorePeakRad           =    8.8f; // linear HDR turbine-damped core (strictly <= NA cars)
+		inline constexpr float  BmwTailPeakRad           =    3.4f; // linear HDR compact amber tail radiance
 		inline constexpr float  BmwBounceCandelas        =    0.72f;// cd, 18.6 cm above asphalt softly warms side tarmac
 
 		// 5. McLaren 720S GT3 (4.0L Flat-Plane Twin-Turbo V8 M840T, 8,000 RPM):
@@ -100,15 +100,15 @@ namespace TourExhaustBackfire
 		inline constexpr double McLarenTipYCm            =   28.79; // cm, symmetric twin high rear pipe spacing
 		inline constexpr double McLarenTipZCm            =   14.80; // cm, high decklid mounting above diffuser
 		inline constexpr float  McLarenBoreRadiusCm      =    4.00f;// cm, ~80 mm slash-cut race pipes
-		inline constexpr float  McLarenMaxJetLengthCm    =   38.0f; // cm, energetic top-exit twin turbo lance
-		inline constexpr float  McLarenMaxJetRadiusCm    =    7.2f; // cm, crisp twin supersonic cone
+		inline constexpr float  McLarenMaxJetLengthCm    =   34.0f; // cm, short high-exit twin-turbo lance
+		inline constexpr float  McLarenMaxJetRadiusCm    =    6.8f; // cm, crisp twin supersonic cone
 		inline constexpr float  McLarenUpshiftDurS       =    0.076f; // s, rapid 33 ms Xtrac flat-shift anti-lag crack
 		inline constexpr float  McLarenDownshiftDurS     =    0.122f; // s, crisp flat-plane TT V8 auto-blip detonation
 		inline constexpr float  McLarenOverrunDurS       =    0.098f; // s, high-boost lift-off overrun bang
 		inline constexpr float  McLarenLimiterDurS       =    0.070f; // s, 8,000 RPM flat-plane limiter crack
-		inline constexpr float  McLarenCorePeakRad       =   11.0f; // linear HDR high-energy flat-plane TT V8 core
-		inline constexpr float  McLarenTailPeakRad       =    4.1f; // linear HDR amber tail radiance
-		inline constexpr float  McLarenBounceCandelas    =    0.95f;// cd, warms rear decklid, wing underside & tarmac
+		inline constexpr float  McLarenCorePeakRad       =    9.2f; // linear HDR turbine-damped TT V8 core (strictly <= NA cars)
+		inline constexpr float  McLarenTailPeakRad       =    3.6f; // linear HDR amber tail radiance
+		inline constexpr float  McLarenBounceCandelas    =    0.86f;// cd, warms rear decklid, wing underside & tarmac
 
 		FTourExhaustBackfireSpec MakeSu7Spec()
 		{
@@ -143,10 +143,15 @@ namespace TourExhaustBackfire
 			S.CorePeakRadiance = HuracanCorePeakRad;
 			S.TailPeakRadiance = HuracanTailPeakRad;
 			S.BounceLightPeakCandelas = HuracanBounceCandelas;
-			S.OverrunPopProbScale = 1.00f;
+			// Option A FIA GT3 NA V10 calibration: upshift 25-30%, downshift 50-55%, lift-off 25%, secondary 12%, overrun 0.30x.
+			S.UpshiftFireProb = 0.28f;
+			S.DownshiftFireProb = 0.52f;
+			S.LiftOffFireProb = 0.25f;
+			S.OverrunPopProbScale = 0.30f;
+			S.LimiterPopRate = 0.78f; // Matches TourAudioDsp.h HuracanV10
 			S.LimiterPopCooldownS = 0.050f;
 			S.MinRetriggerCooldownS = 0.045f;
-			S.SecondaryOverrunChance = 0.28f;
+			S.SecondaryOverrunChance = 0.12f;
 			return S;
 		}
 
@@ -170,10 +175,15 @@ namespace TourExhaustBackfire
 			S.CorePeakRadiance = PorscheCorePeakRad;
 			S.TailPeakRadiance = PorscheTailPeakRad;
 			S.BounceLightPeakCandelas = PorscheBounceCandelas;
-			S.OverrunPopProbScale = 1.05f;
+			// Option A FIA GT3 NA Flat-6 calibration: upshift 15-20%, downshift 40-45%, lift-off 20%, secondary 10%, overrun 0.25x.
+			S.UpshiftFireProb = 0.18f;
+			S.DownshiftFireProb = 0.42f;
+			S.LiftOffFireProb = 0.20f;
+			S.OverrunPopProbScale = 0.25f;
+			S.LimiterPopRate = 0.74f; // Matches TourAudioDsp.h Porsche992Flat6
 			S.LimiterPopCooldownS = 0.048f;
 			S.MinRetriggerCooldownS = 0.042f;
-			S.SecondaryOverrunChance = 0.24f;
+			S.SecondaryOverrunChance = 0.10f;
 			return S;
 		}
 
@@ -199,10 +209,15 @@ namespace TourExhaustBackfire
 			S.CorePeakRadiance = AmgCorePeakRad;
 			S.TailPeakRadiance = AmgTailPeakRad;
 			S.BounceLightPeakCandelas = AmgBounceCandelas;
-			S.OverrunPopProbScale = 1.36f; // Matches TourAudioDsp.h iconic AMG deceleration burble
+			// Option A FIA GT3 NA 6.2L V8 calibration: upshift 30-35%, downshift 55-65%, lift-off 35%, secondary 18%, overrun 0.35x.
+			S.UpshiftFireProb = 0.32f;
+			S.DownshiftFireProb = 0.60f;
+			S.LiftOffFireProb = 0.35f;
+			S.OverrunPopProbScale = 0.35f;
+			S.LimiterPopRate = 0.94f; // Matches TourAudioDsp.h MercedesAmgV8
 			S.LimiterPopCooldownS = 0.056f;
 			S.MinRetriggerCooldownS = 0.048f;
-			S.SecondaryOverrunChance = 0.44f;
+			S.SecondaryOverrunChance = 0.18f;
 			return S;
 		}
 
@@ -221,14 +236,19 @@ namespace TourExhaustBackfire
 			S.DownshiftDurationS = BmwDownshiftDurS;
 			S.OverrunDurationS = BmwOverrunDurS;
 			S.LimiterDurationS = BmwLimiterDurS;
-			S.CoreDurationFrac = 0.35f; // High-pressure turbo anti-lag blue-white detonation core
+			S.CoreDurationFrac = 0.35f;
 			S.CorePeakRadiance = BmwCorePeakRad;
 			S.TailPeakRadiance = BmwTailPeakRad;
 			S.BounceLightPeakCandelas = BmwBounceCandelas;
-			S.OverrunPopProbScale = 1.15f;
+			// Option A FIA GT3 TT I6 calibration (turbine + FIA cat flame quenching): upshift 5-10%, downshift 15-22%, lift-off 10%, secondary 6%, overrun 0.15x.
+			S.UpshiftFireProb = 0.07f;
+			S.DownshiftFireProb = 0.18f;
+			S.LiftOffFireProb = 0.10f;
+			S.OverrunPopProbScale = 0.15f;
+			S.LimiterPopRate = 0.82f; // Matches TourAudioDsp.h BmwM4TurboI6
 			S.LimiterPopCooldownS = 0.055f;
 			S.MinRetriggerCooldownS = 0.046f;
-			S.SecondaryOverrunChance = 0.34f;
+			S.SecondaryOverrunChance = 0.06f;
 			return S;
 		}
 
@@ -249,14 +269,19 @@ namespace TourExhaustBackfire
 			S.DownshiftDurationS = McLarenDownshiftDurS;
 			S.OverrunDurationS = McLarenOverrunDurS;
 			S.LimiterDurationS = McLarenLimiterDurS;
-			S.CoreDurationFrac = 0.36f; // Crisp flat-plane twin-turbo anti-lag shock core
+			S.CoreDurationFrac = 0.36f;
 			S.CorePeakRadiance = McLarenCorePeakRad;
 			S.TailPeakRadiance = McLarenTailPeakRad;
 			S.BounceLightPeakCandelas = McLarenBounceCandelas;
-			S.OverrunPopProbScale = 1.24f;
+			// Option A FIA GT3 TT V8 calibration (short high-exit pipes, turbine damped): upshift 10-15%, downshift 28-35%, lift-off 18%, secondary 10%, overrun 0.20x.
+			S.UpshiftFireProb = 0.12f;
+			S.DownshiftFireProb = 0.32f;
+			S.LiftOffFireProb = 0.18f;
+			S.OverrunPopProbScale = 0.20f;
+			S.LimiterPopRate = 0.76f; // Matches TourAudioDsp.h McLaren720STurboV8
 			S.LimiterPopCooldownS = 0.052f;
 			S.MinRetriggerCooldownS = 0.044f;
-			S.SecondaryOverrunChance = 0.36f;
+			S.SecondaryOverrunChance = 0.10f;
 			return S;
 		}
 
@@ -344,6 +369,8 @@ namespace TourExhaustBackfire
 		PrevThrottle = 0.0f;
 		LiftDecay = 0.0f;
 		OverrunSmooth = 0.0f;
+		ExhaustHeat = 0.0f;
+		LimiterHoldS = 0.0f;
 		PopCooldownS = 0.0f;
 		LimiterCooldownS = 0.0f;
 		RetriggerCooldownS = 0.0f;
@@ -351,6 +378,27 @@ namespace TourExhaustBackfire
 		TimeSinceLastExtinguishS = 10.0f;
 		PendingSecondaryDelayS = -1.0f;
 		PendingSecondaryScale = 0.0f;
+	}
+
+	void FTourExhaustBackfireController::PreheatExhaust(float Heat01)
+	{
+		if (!bConfigured || !Spec.bHasCombustionExhaust || Spec.TipCount <= 0)
+		{
+			ExhaustHeat = 0.0f;
+			return;
+		}
+		ExhaustHeat = FMath::IsFinite(Heat01) ? FMath::Clamp(Heat01, 0.0f, 1.0f) : 0.0f;
+	}
+
+	float FTourExhaustBackfireController::ComputeHeatProbScale(float MinHeat) const
+	{
+		if (ExhaustHeat < MinHeat)
+		{
+			return 0.0f;
+		}
+		const float HotSpan = FMath::Max(Constants::ExhaustHeatFullHot - MinHeat, 0.05f);
+		const float T = FMath::Clamp((ExhaustHeat - MinHeat) / HotSpan, 0.0f, 1.0f);
+		return FMath::Lerp(Constants::ExhaustHeatMinProbScale, 1.0f, T);
 	}
 
 	float FTourExhaustBackfireController::NextRand01()
@@ -431,9 +479,9 @@ namespace TourExhaustBackfire
 		return true;
 	}
 
-	bool FTourExhaustBackfireController::Trigger(ETriggerKind Kind, float IntensityScale)
+	bool FTourExhaustBackfireController::Trigger(ETriggerKind Kind, float IntensityScale, bool bApplyCascadeDamping)
 	{
-		return TriggerInternal(Kind, IntensityScale, /*bApplyRapidCascadeDamping=*/false);
+		return TriggerInternal(Kind, IntensityScale, bApplyCascadeDamping);
 	}
 
 	FTourExhaustBackfireEval FTourExhaustBackfireController::EvaluateAtAge(
@@ -611,9 +659,19 @@ namespace TourExhaustBackfire
 		const float Blip = Telemetry.bPhysicsGearbox
 			? FMath::Clamp(FMath::IsFinite(Telemetry.PhysicsBlip) ? Telemetry.PhysicsBlip : 0.0f, 0.0f, 1.0f)
 			: 0.0f;
-		const float BoostBonus = (Spec.Aspiration == EAspirationKind::TwinTurbocharged)
-			? (0.14f * FMath::Clamp(FMath::IsFinite(Telemetry.TurboBoostNorm) ? Telemetry.TurboBoostNorm : 0.0f, 0.0f, 1.0f))
-			: 0.0f;
+
+		// Zero-alloc exhaust manifold/tailpipe thermal accumulation [0..1]:
+		// Builds over ~2.5-3.5 s under high load/high RPM; cools smoothly on overrun/low speed.
+		if (Dt > 0.0f)
+		{
+			const float RpmHeatTerm = FMath::Clamp((RpmRatio - 0.30f) / 0.55f, 0.0f, 1.0f);
+			const float TargetHeat = FMath::Clamp(Thr * RpmHeatTerm, 0.0f, 1.0f);
+			const float HeatTauS = (TargetHeat > ExhaustHeat)
+				? Constants::ExhaustHeatBuildTauS
+				: Constants::ExhaustHeatCoolTauS;
+			const float HeatAlpha = 1.0f - FMath::Exp(-Dt / HeatTauS);
+			ExhaustHeat = FMath::Clamp(ExhaustHeat + HeatAlpha * (TargetHeat - ExhaustHeat), 0.0f, 1.0f);
+		}
 
 		// Smooth overrun energy matching TourAudioPowertrain.cpp.
 		const float OverrunWant = FMath::Clamp((RpmRatio - 0.20f) * 1.8f, 0.0f, 1.0f) * FMath::Clamp(1.0f - 3.8f * Thr, 0.0f, 1.0f);
@@ -621,8 +679,8 @@ namespace TourExhaustBackfire
 		OverrunSmooth += SlowAlpha * (OverrunWant - OverrunSmooth);
 		LiftDecay = FMath::Max(0.0f, LiftDecay * (1.0f - 2.8f * Dt));
 
-		// 1. 1:1 Same-Frame Upshift Ignition-Cut Re-Light Bang (matches TourAudioPowertrain & TourAudioRivals exactly):
-		//    Latches when Cut > 0.48, detonates on re-light edge Cut < 0.22 at high RPM/load.
+		// 1. 0-Frame Subset Upshift Ignition-Cut Re-Light Bang (aligned to TourAudioPowertrain & TourAudioRivals):
+		//    Latches when Cut > 0.48, evaluates strict physical AND gate + per-car probability on re-light edge Cut < 0.22.
 		bool bFiredShiftTriggerThisFrame = false;
 		if (Telemetry.bPhysicsGearbox)
 		{
@@ -633,30 +691,44 @@ namespace TourExhaustBackfire
 			else if (bCutEngaged && Cut < Constants::AudioSyncCutReleaseThresh)
 			{
 				bCutEngaged = false;
-				if (RpmRatio >= Constants::UpshiftMinRpmRatio || Thr >= Constants::UpshiftMinThrottle)
+				if (RpmRatio >= Constants::UpshiftMinRpmRatio
+					&& Thr >= Constants::UpshiftMinThrottle
+					&& ExhaustHeat >= Constants::UpshiftMinHeat)
 				{
-					const float Scale = 0.84f + 0.24f * FMath::Clamp((RpmRatio - 0.60f) / 0.40f, 0.0f, 1.0f) + BoostBonus;
-					bFiredShiftTriggerThisFrame = TriggerInternal(ETriggerKind::UpshiftIgnitionCut, Scale, true);
+					const float UpshiftProb = Spec.UpshiftFireProb * ComputeHeatProbScale(Constants::UpshiftMinHeat);
+					if (NextRand01() < UpshiftProb)
+					{
+						const float Scale = 0.84f + 0.24f * FMath::Clamp((RpmRatio - 0.60f) / 0.40f, 0.0f, 1.0f);
+						bFiredShiftTriggerThisFrame = TriggerInternal(ETriggerKind::UpshiftIgnitionCut, Scale, true);
+					}
 				}
 			}
 
-			// 2. 1:1 Same-Frame Downshift Auto-Blip Detonation (matches TourAudioPowertrain & TourAudioRivals exactly):
-			//    Detonates on rising edge Blip > 0.35 (resets below 0.12).
+			// 2. 0-Frame Subset Downshift Auto-Blip Detonation (aligned to TourAudioPowertrain & TourAudioRivals):
+			//    Evaluates strict RPM + thermal gate + per-car probability on rising edge Blip > 0.35 (resets below 0.12).
 			if (Blip > Constants::AudioSyncBlipEngageThresh && !bBlipEngaged)
 			{
 				bBlipEngaged = true;
-				const bool bRapidCascade = (TimeSinceLastTriggerS < Constants::RapidCascadeWindowS);
-				// Immediately cancel any pending secondary overrun pop from a prior gear.
+				// Immediately cancel any pending secondary overrun pop from a prior gear so 6->1 cascades never chain.
 				PendingSecondaryDelayS = -1.0f;
 				PendingSecondaryScale = 0.0f;
-				const float Scale = 0.88f + 0.24f * FMath::Clamp(RpmRatio, 0.0f, 1.0f) + BoostBonus;
-				bFiredShiftTriggerThisFrame = TriggerInternal(ETriggerKind::DownshiftAutoBlip, Scale, true);
-				// Only schedule a secondary overrun crackle outside rapid < 0.16 s downshift cascades
-				// so Monza 6->1 heavy-braking sequences stay crisp with distinct dark gaps.
-				if (!bRapidCascade && Telemetry.bAllowOverrunPops && NextRand01() < Spec.SecondaryOverrunChance)
+				if (RpmRatio >= Constants::DownshiftMinRpmRatio && ExhaustHeat >= Constants::DownshiftMinHeat)
 				{
-					PendingSecondaryDelayS = 0.105f + 0.055f * NextRand01();
-					PendingSecondaryScale = 0.62f + 0.22f * NextRand01();
+					const float DownshiftProb = Spec.DownshiftFireProb * ComputeHeatProbScale(Constants::DownshiftMinHeat);
+					if (NextRand01() < DownshiftProb)
+					{
+						const bool bRapidCascade = (TimeSinceLastTriggerS < Constants::RapidCascadeWindowS);
+						const float Scale = 0.88f + 0.24f * FMath::Clamp(RpmRatio, 0.0f, 1.0f);
+						bFiredShiftTriggerThisFrame = TriggerInternal(ETriggerKind::DownshiftAutoBlip, Scale, true);
+						// Only schedule a secondary overrun crackle outside rapid < 0.16 s downshift cascades
+						// so Monza 6->1 heavy-braking sequences stay crisp with distinct dark gaps.
+						if (bFiredShiftTriggerThisFrame && !bRapidCascade && Telemetry.bAllowOverrunPops
+							&& NextRand01() < Spec.SecondaryOverrunChance)
+						{
+							PendingSecondaryDelayS = 0.105f + 0.055f * NextRand01();
+							PendingSecondaryScale = 0.62f + 0.22f * NextRand01();
+						}
+					}
 				}
 			}
 			else if (Blip < Constants::AudioSyncBlipReleaseThresh)
@@ -673,42 +745,68 @@ namespace TourExhaustBackfire
 			{
 				PendingSecondaryDelayS = -1.0f;
 				if (!bFlashActive && TimeSinceLastExtinguishS >= Constants::RapidCascadeDarkGapS
-					&& Telemetry.bAllowOverrunPops && Thr < Constants::AudioSyncOverrunThrMax && RpmRatio >= Constants::OverrunMinRpmRatio)
+					&& Telemetry.bAllowOverrunPops && Thr < Constants::AudioSyncOverrunThrMax
+					&& RpmRatio >= Constants::OverrunMinRpmRatio && ExhaustHeat >= Constants::DownshiftMinHeat)
 				{
 					TriggerInternal(ETriggerKind::LiftOffOverrunPop, PendingSecondaryScale, true);
 				}
 			}
 		}
 
-		// 3. Hard ECU Rev-Limiter Ignition-Cut Pop:
-		if (Telemetry.bPhysicsGearbox && Telemetry.bPhysicsLimiter && LimiterCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f)
+		// 3. Hard ECU Rev-Limiter Ignition-Cut Pop (aligned with audio LimiterPopRate & sustained >0.4 s cooldown relaxation):
+		if (Telemetry.bPhysicsGearbox && Telemetry.bPhysicsLimiter)
 		{
-			TriggerInternal(ETriggerKind::LimiterCutPop, 0.82f + BoostBonus, true);
-			LimiterCooldownS = FMath::Max(Spec.LimiterPopCooldownS, 0.045f);
+			LimiterHoldS = FMath::Min(LimiterHoldS + Dt, 10.0f);
+			if (LimiterCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f)
+			{
+				const float SustainedT = FMath::Clamp(
+					(LimiterHoldS - Constants::LimiterSustainedDelayS) / Constants::LimiterSustainedRampS, 0.0f, 1.0f);
+				const float RelaxedCooldown = FMath::Max(Spec.LimiterPopCooldownS, 0.045f)
+					* FMath::Lerp(1.0f, Constants::LimiterSustainedCooldownScale, SustainedT);
+				if (ExhaustHeat >= Constants::DownshiftMinHeat && NextRand01() < Spec.LimiterPopRate)
+				{
+					TriggerInternal(ETriggerKind::LimiterCutPop, 0.82f, true);
+				}
+				LimiterCooldownS = RelaxedCooldown;
+			}
+		}
+		else
+		{
+			LimiterHoldS = FMath::Max(0.0f, LimiterHoldS - Dt * 3.0f);
 		}
 
-		// 4. High-RPM Lift-Off & Coasting Overrun Pops (same thresholds as TourAudioRivals / TourAudioPowertrain):
+		// 4. High-RPM Lift-Off & Coasting Overrun Pops (strict thermal/RPM AND gates + per-car visual probability):
 		if (Telemetry.bAllowOverrunPops && Telemetry.bPhysicsGearbox && Telemetry.Gear > 0)
 		{
 			if (PrevThrottle > Constants::AudioSyncLiftPrevThrThresh && Thr < Constants::AudioSyncLiftCurThrThresh)
 			{
 				LiftDecay = 1.0f;
-				if (RpmRatio >= Constants::LiftOffMinRpmRatio && PopCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f)
+				if (RpmRatio >= Constants::LiftOffMinRpmRatio
+					&& ExhaustHeat >= Constants::LiftOffMinHeat
+					&& PopCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f)
 				{
-					const float Scale = 0.72f + 0.28f * FMath::Clamp((RpmRatio - 0.50f) / 0.50f, 0.0f, 1.0f) + BoostBonus;
-					TriggerInternal(ETriggerKind::LiftOffOverrunPop, Scale, true);
+					const float LiftOffProb = Spec.LiftOffFireProb * ComputeHeatProbScale(Constants::LiftOffMinHeat);
+					if (NextRand01() < LiftOffProb)
+					{
+						const float Scale = 0.72f + 0.28f * FMath::Clamp((RpmRatio - 0.50f) / 0.50f, 0.0f, 1.0f);
+						TriggerInternal(ETriggerKind::LiftOffOverrunPop, Scale, true);
+					}
 					PopCooldownS = 0.14f;
 				}
 			}
 			else if (!bFlashActive && TimeSinceLastTriggerS >= Constants::RapidCascadeWindowS
 				&& OverrunSmooth > 0.26f && Thr < Constants::AudioSyncOverrunThrMax
-				&& Cut < Constants::AudioSyncOverrunCutMax && RpmRatio >= Constants::OverrunMinRpmRatio
+				&& Cut < Constants::AudioSyncOverrunCutMax
+				&& RpmRatio >= Constants::OverrunMinRpmRatio
+				&& ExhaustHeat >= Constants::OverrunMinHeat
 				&& PopCooldownS <= 0.0f && RetriggerCooldownS <= 0.0f && Dt > 0.0f)
 			{
-				const float Prob = (0.55f + 1.85f * OverrunSmooth + 1.40f * LiftDecay) * Spec.OverrunPopProbScale * Dt;
+				const float OverrunHeatScale = ComputeHeatProbScale(Constants::OverrunMinHeat);
+				const float Prob = (0.55f + 1.85f * OverrunSmooth + 1.40f * LiftDecay)
+					* Spec.OverrunPopProbScale * OverrunHeatScale * Dt;
 				if (NextRand01() < Prob)
 				{
-					const float Scale = 0.60f + 0.30f * OverrunSmooth + BoostBonus;
+					const float Scale = 0.60f + 0.30f * OverrunSmooth;
 					TriggerInternal(ETriggerKind::LiftOffOverrunPop, Scale, true);
 					PopCooldownS = 0.13f + 0.15f * NextRand01();
 				}

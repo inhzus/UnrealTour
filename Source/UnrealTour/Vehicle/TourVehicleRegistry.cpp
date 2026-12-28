@@ -65,6 +65,7 @@ namespace TourVehicleRegistry
         Su7.DisplayTopSpeedKph = 362.0;
 
         Su7.bUsesSplitStaticPackage = false;
+        Su7.bHasCombustionExhaust = false; // Strictly disabled on Xiaomi SU7 Ultra EV!
         Su7.AssetPrefix = TEXT("SU7");
         Su7.BrakeLightIdleEmissive = Su7TailLightIdleGlow;
         Su7.BrakeLightPeakEmissive = Su7TailBrakePeakGlow;
@@ -149,6 +150,7 @@ namespace TourVehicleRegistry
         Gt3.DisplayTopSpeedKph = 290.0;
 
         Gt3.bUsesSplitStaticPackage = true;
+        Gt3.bHasCombustionExhaust = true;
         Gt3.AssetRoot = TEXT("/Game/Vehicle/GT3");
         Gt3.AssetPrefix = TEXT("GT3");
         Gt3.BrakeLightIdleEmissive = HuracanBrakeLightIdleEmissive;
@@ -261,6 +263,7 @@ namespace TourVehicleRegistry
 
         // Exact studio-verified geometry from Docs/Vehicles/Porsche992GT3R/Model-Spec.md (Item 187).
         P992.bUsesSplitStaticPackage = true;
+        P992.bHasCombustionExhaust = true;
         P992.AssetRoot = TEXT("/Game/Vehicle/Porsche992GT3R");
         P992.AssetPrefix = TEXT("Porsche992GT3R");
         P992.BrakeLightIdleEmissive = Porsche992BrakeLightIdleEmissive;
@@ -430,6 +433,7 @@ namespace TourVehicleRegistry
         // Wave 1A dedicated /Game/Vehicle/MercedesAmgGT3Evo/ visual & UE-verified geometry contract
         // unified with Wave 1B differentiated 51/49 front-mid V8 physics & 16-vert chamfered hull.
         Amg.bUsesSplitStaticPackage = true;
+        Amg.bHasCombustionExhaust = true;
         Amg.bUsesTemporaryFallbackAssets = false;
         Amg.AssetRoot = TEXT("/Game/Vehicle/MercedesAmgGT3Evo");
         Amg.AssetPrefix = TEXT("MercedesAmgGT3Evo");
@@ -579,6 +583,7 @@ namespace TourVehicleRegistry
         // Wave 1A dedicated /Game/Vehicle/BmwM4GT3/ visual & UE-verified geometry contract
         // unified with Wave 1B differentiated 50/50 long-WB twin-turbo I6 physics & 16-vert chamfered hull.
         Bmw.bUsesSplitStaticPackage = true;
+        Bmw.bHasCombustionExhaust = true;
         Bmw.bUsesTemporaryFallbackAssets = false;
         Bmw.AssetRoot = TEXT("/Game/Vehicle/BmwM4GT3");
         Bmw.AssetPrefix = TEXT("BmwM4GT3");
@@ -737,6 +742,7 @@ namespace TourVehicleRegistry
         // Wave 1A dedicated /Game/Vehicle/McLaren720SGT3/ visual & UE-verified geometry contract
         // unified with Wave 1B differentiated 42/58 mid-engine flat-plane TT V8 physics & 16-vert chamfered hull.
         Mac.bUsesSplitStaticPackage = true;
+        Mac.bHasCombustionExhaust = true;
         Mac.bUsesTemporaryFallbackAssets = false;
         Mac.AssetRoot = TEXT("/Game/Vehicle/McLaren720SGT3");
         Mac.AssetPrefix = TEXT("McLaren720SGT3");

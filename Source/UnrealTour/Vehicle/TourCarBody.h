@@ -6,11 +6,13 @@
 #include "TourCarBody.generated.h"
 
 namespace TourVehicleRegistry { struct FVehicleEntry; struct FVehiclePaintDescriptor; }
+namespace TourExhaustBackfire { struct FTourExhaustBackfireTelemetry; }
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UTexture;
+class UTourExhaustBackfireComponent;
 
 /** Cosmetic race body. The owning pawn supplies wheel pose and all physical motion. */
 UCLASS()
@@ -47,6 +49,12 @@ public:
 	// Smooth brake-light emissive intensity in [0, 1] (safe default 0).
 	void SetBrakeIntensity(float Intensity);
 	float GetBrakeIntensity() const { return FMath::Max(0.f, BrakeIntensity); }
+
+	// 1:1 audio-synced GT3 exhaust backfire VFX & diffuser bounce light (strictly no-op on EV).
+	void UpdateExhaustBackfire(const TourExhaustBackfire::FTourExhaustBackfireTelemetry& Telemetry,
+		float DeltaSeconds, float DistanceToCameraCm = 0.0f, const FVector* CameraLocalPosCm = nullptr);
+	void ResetExhaustBackfire();
+	UTourExhaustBackfireComponent* GetExhaustBackfireComponent() const { return ExhaustBackfire.Get(); }
 
 	// Pure helper: returns true only when swapping the shell GLASS slot to opaque DistantGlassMaterial
 	// at >23 m will not occlude rear taillights/brake lights (split-package GT3 cars route rear lamps
@@ -122,6 +130,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DistantGlassMaterial;
 	UPROPERTY() TObjectPtr<UTexture> DefaultBodyBaseColorTex;
 	UPROPERTY() TObjectPtr<UTexture> DefaultGlassBaseColorTex;
+	UPROPERTY(Transient) TObjectPtr<UTourExhaustBackfireComponent> ExhaustBackfire;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
 	FVector PrevContactAOActorLoc = FVector::ZeroVector;
 	bool bHasPrevContactAOLoc = false;

@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "TourModeInternal.h"
 #include "../Audio/TourAudioComponent.h"
+#include "../Rendering/TourExhaustBackfire.h"
 #include "../Rendering/TourLookDev.h"
 #include "../Track/TourTrack.h"
 #include "../Vehicle/TourCarBody.h"
@@ -1374,6 +1375,34 @@ void ATourDriver::TickParticipantCar(float Dt)
         }
         BuildCarSoundFrame(Sound);
         LastSoundFrame = Sound;
+    }
+
+    if (Body && bGT3)
+    {
+        TourExhaustBackfire::FTourExhaustBackfireTelemetry BackfireTel;
+        BackfireTel.Rpm = float(Powertrain.EngineRpm > 0. ? Powertrain.EngineRpm : Powertrain.Rpm[0]);
+        BackfireTel.RedlineRpm = float(Instruments.DisplayRedline > 0. ? Instruments.DisplayRedline : CarSpec.RedlineRpm);
+        BackfireTel.Throttle = ThrottleInput;
+        BackfireTel.Gear = Powertrain.Gear;
+        BackfireTel.PhysicsShiftCut = float(FMath::Clamp(1. - Powertrain.ShiftCut, 0., 1.));
+        BackfireTel.PhysicsBlip = float(Powertrain.ShiftBlip);
+        BackfireTel.TurboBoostNorm = TireState.Profile.bTurbocharged
+            ? float(FMath::Clamp(FMath::IsFinite(Powertrain.TurboBoostNorm) ? Powertrain.TurboBoostNorm : 0., 0., 1.))
+            : 0.0f;
+        BackfireTel.bPhysicsGearbox = true;
+        BackfireTel.bPhysicsLimiter = Powertrain.bLimiterActive;
+        BackfireTel.bAllowOverrunPops = !bStartHold;
+        FVector CamWorldPos = Position;
+        if (const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr)
+        {
+            if (PC->PlayerCameraManager)
+            {
+                CamWorldPos = PC->PlayerCameraManager->GetCameraLocation();
+            }
+        }
+        const float DistToCamCm = float(FVector::Dist(Body->GetActorLocation(), CamWorldPos));
+        const FVector CamLocalPos = Body->GetActorTransform().InverseTransformPosition(CamWorldPos);
+        Body->UpdateExhaustBackfire(BackfireTel, Dt, DistToCamCm, &CamLocalPos);
     }
 
     if (Contacts != 4) ++LostContactFrames;

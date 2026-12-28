@@ -967,7 +967,11 @@ void ATourDriver::ReturnToGrid()
     LastGlobalImpactAudioTime = -10.;
     LastGlobalImpactIntensity = 0.f;
     if (DriveSound) DriveSound->ResetDrive();
-    if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    if (Body)
+    {
+        Body->ResetExhaustBackfire();
+        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    }
     RacecraftMemory = {};
     CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     PreviousSlip = 0.;
@@ -1380,7 +1384,11 @@ bool ATourDriver::RecoverPlayerToTrack()
     Instruments.Rpm = SafeIdleRpm;
     PendingImpactDeltaVMps = 0.;
     StopGamepadHaptics();
-    if (Body) Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    if (Body)
+    {
+        Body->ResetExhaustBackfire();
+        Body->GetRootComponent()->SetRelativeLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+    }
 
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
     {

@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../TourDisplay.h"
 #include "../Audio/TourAudioComponent.h"
+#include "../Rendering/TourExhaustBackfire.h"
 #include "TourModeInternal.h"
 #include "../AI/TourAISpatialField.h"
 #include "../Menu/TourInputGlyphs.h"
@@ -1691,6 +1692,24 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         UpdateCarInstruments(Dt, Forward, Velocity, BodyKg, Pedal, GetFocusedCar() == this);
         BuildCarSoundFrame(Sound);
         LastSoundFrame = Sound;
+        if (Body && bGT3)
+        {
+            TourExhaustBackfire::FTourExhaustBackfireTelemetry BackfireTel;
+            BackfireTel.Rpm = Sound.Rpm;
+            BackfireTel.RedlineRpm = Sound.RedlineRpm;
+            BackfireTel.Throttle = Sound.Throttle;
+            BackfireTel.Gear = Sound.Gear;
+            BackfireTel.PhysicsShiftCut = Sound.PhysicsShiftCut;
+            BackfireTel.PhysicsBlip = Sound.PhysicsBlip;
+            BackfireTel.TurboBoostNorm = FMath::Max(Sound.TurboBoost, 0.0f);
+            BackfireTel.bPhysicsGearbox = Sound.bPhysicsGearbox;
+            BackfireTel.bPhysicsLimiter = Sound.bPhysicsLimiter;
+            BackfireTel.bAllowOverrunPops = !IsStartHoldActive();
+            const FVector CamWorldPos = Camera ? Camera->GetComponentLocation() : GetActorLocation();
+            const float DistToCamCm = float(FVector::Dist(Body->GetActorLocation(), CamWorldPos));
+            const FVector CamLocalPos = Body->GetActorTransform().InverseTransformPosition(CamWorldPos);
+            Body->UpdateExhaustBackfire(BackfireTel, Dt, DistToCamCm, &CamLocalPos);
+        }
         PublishFocusedAudio();
         Instruments.UpdateSplit(Lap, Route.Length);
         // Active physical suspension already heaves, rolls, and pitches the Chaos

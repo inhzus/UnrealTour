@@ -1,6 +1,7 @@
 #include "TourCarBody.h"
 #include "VehicleModel.h"
 #include "TourVehicleRegistry.h"
+#include "../Rendering/TourExhaustBackfire.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
 #include "Engine/World.h"
@@ -1508,6 +1509,13 @@ void ATourCarBody::BeginPlay()
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			SetWheelSpinSpeed(0.f);
+			if (CarEntry.bHasCombustionExhaust && !bShowroomHeroLOD)
+			{
+				ExhaustBackfire = NewObject<UTourExhaustBackfireComponent>(this, TEXT("ExhaustBackfire"));
+				ExhaustBackfire->SetupAttachment(GetRootComponent());
+				ExhaustBackfire->RegisterComponent();
+				ExhaustBackfire->InitializeForVehicle(CarEntry.Model, GetUniqueID());
+			}
 			return;
 		}
 		UE_LOG(LogTemp, Error, TEXT("TOUR static mesh assets for %s are missing under %s; falling back to SU7 visuals."),
@@ -1609,6 +1617,13 @@ void ATourCarBody::BeginPlay()
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			SetWheelSpinSpeed(0.f);
+			if (CarEntry.bHasCombustionExhaust && !bShowroomHeroLOD)
+			{
+				ExhaustBackfire = NewObject<UTourExhaustBackfireComponent>(this, TEXT("ExhaustBackfire"));
+				ExhaustBackfire->SetupAttachment(GetRootComponent());
+				ExhaustBackfire->RegisterComponent();
+				ExhaustBackfire->InitializeForVehicle(CarEntry.Model, GetUniqueID());
+			}
 			return;
 		}
 	}
@@ -2035,6 +2050,26 @@ void ATourCarBody::SetBrakeLights(bool bActive)
 	if (bBraking==bActive && BrakeIntensity>=0.f) return;
 	bBraking = bActive;
 	SetBrakeIntensity(bActive ? 1.f : 0.f);
+}
+
+void ATourCarBody::UpdateExhaustBackfire(
+	const TourExhaustBackfire::FTourExhaustBackfireTelemetry& Telemetry,
+	float DeltaSeconds,
+	float DistanceToCameraCm,
+	const FVector* CameraLocalPosCm)
+{
+	if (ExhaustBackfire)
+	{
+		ExhaustBackfire->UpdateTelemetry(Telemetry, DeltaSeconds, DistanceToCameraCm, CameraLocalPosCm);
+	}
+}
+
+void ATourCarBody::ResetExhaustBackfire()
+{
+	if (ExhaustBackfire)
+	{
+		ExhaustBackfire->ResetBackfire();
+	}
 }
 
 void ATourCarBody::SetBrakeIntensity(float Intensity)

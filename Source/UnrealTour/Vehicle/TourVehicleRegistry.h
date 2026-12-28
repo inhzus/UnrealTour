@@ -97,6 +97,7 @@ namespace TourVehicleRegistry
     struct FTourVehicleGeometrySpec
     {
         bool bUsesSplitStaticPackage = false; // true = 9-mesh Shell + 4xWheel + 4xBrake + MI_*_BrakeLight
+        bool bHasCombustionExhaust = false;   // true on FIA GT3 ICE cars; strictly false on Xiaomi SU7 Ultra EV!
         const TCHAR* AssetRoot = TEXT("");    // e.g. "/Game/Vehicle/GT3" or "/Game/Vehicle/Porsche992GT3R"
         const TCHAR* AssetPrefix = TEXT("");  // e.g. "GT3" or "Porsche992GT3R"
         const TCHAR* BrakeLightMaterialPart = TEXT("BrakeLight");

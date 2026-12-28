@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Menu/TourLocalization.h"
+#include "../Rendering/TourExhaustBackfire.h"
 #include "../Track/CircuitLayout.h"
 #include "../Track/TourTrack.h"
 #include "../Vehicle/TourCarBody.h"
@@ -134,6 +135,116 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
                 FPlatformMisc::RequestExit(false);
             }
         }
+    }
+
+    FString ExhaustShotPath;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourExhaustShot="), ExhaustShotPath, false) && !ExhaustShotPath.IsEmpty())
+    {
+        // Deterministic offscreen 1080p visual proof for FIA GT3 exhaust backfire alignment,
+        // blue-white -> amber thermal optics, diffuser/tarmac bounce, and Dusk vs Noon contrast.
+        static int32 ExhaustStage = 0;
+        static double ExhaustStageStart = 0.0;
+        const FString FullPath = FPaths::IsRelative(ExhaustShotPath)
+            ? (FPaths::ProjectDir() / ExhaustShotPath) : ExhaustShotPath;
+
+        // Allow normal physics & wheel posing to run during the first 0.75 s so all 4 tires
+        // settle 100% flush onto the asphalt at exact FIA ride height before freezing.
+        if (Time < 0.75)
+        {
+            ExhaustStageStart = Time;
+            return false;
+        }
+
+        if (Chassis)
+        {
+            Chassis->SetEnableGravity(false);
+            Chassis->SetPhysicsLinearVelocity(FVector::ZeroVector);
+            Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+        }
+        if (Body)
+        {
+            // Keep brake lights at crisp low DRL so exhaust flash optics & tarmac bounce read cleanly.
+            Body->SetBrakeIntensity(0.0f);
+        }
+
+        const FVector CarPos = GetActorLocation();
+        const FVector CarFwd = GetActorForwardVector();
+        const FVector CarRight = GetActorRightVector();
+        const ETourVehicleId CarModel = Vehicle().Model;
+
+        // Tailored broadcast framing per car to inspect exact real pipe-tip locations + sky/track context.
+        FVector CamOffsetLocal(-525.0, 58.0, 96.0);
+        FVector LookOffsetLocal(-155.0, 0.0, 8.0);
+        float CamFov = 42.0f;
+        if (CarModel == ETourVehicleId::Porsche992Gt3R)
+        {
+            CamOffsetLocal = FVector(-495.0, -52.0, 74.0);
+            LookOffsetLocal = FVector(-185.0, 0.0, -10.0);
+            CamFov = 40.0f;
+        }
+        else if (CarModel == ETourVehicleId::MercedesAmgGt3Evo)
+        {
+            // Low right-rear 3/4 view highlighting the right rocker-sill side-exit pipe ahead of rear wheel.
+            CamOffsetLocal = FVector(-290.0, 325.0, 54.0);
+            LookOffsetLocal = FVector(-25.0, 62.0, -14.0);
+            CamFov = 42.0f;
+        }
+        else if (CarModel == ETourVehicleId::BmwM4Gt3)
+        {
+            // Low right-side 3/4 view highlighting the iconic single right front-fender exhaust behind FR wheel.
+            CamOffsetLocal = FVector(-185.0, 345.0, 52.0);
+            LookOffsetLocal = FVector(78.0, 62.0, -16.0);
+            CamFov = 42.0f;
+        }
+        else if (CarModel == ETourVehicleId::McLaren720SGt3)
+        {
+            // Rear-3/4 chase view showing both high top-angled twin rear pipes & upward supersonic lances.
+            CamOffsetLocal = FVector(-460.0, 128.0, 114.0);
+            LookOffsetLocal = FVector(-165.0, 0.0, 16.0);
+            CamFov = 41.0f;
+        }
+
+        const FVector CamPos = CarPos + CarFwd * CamOffsetLocal.X + CarRight * CamOffsetLocal.Y + FVector(0., 0., CamOffsetLocal.Z);
+        const FVector LookTarget = CarPos + CarFwd * LookOffsetLocal.X + CarRight * LookOffsetLocal.Y + FVector(0., 0., LookOffsetLocal.Z);
+        bInspect = true;
+        bOutCircuitPhotos = true;
+        Camera->SetWorldLocationAndRotation(CamPos, (LookTarget - CamPos).Rotation());
+        Camera->SetFieldOfView(CamFov);
+
+        // Hold detonation right at 20 ms mid-flash peak (vivid blue-white core + amber-orange tail + warm tarmac bounce)
+        // so shader compiles cleanly during warmup and TSR converges crisply before screenshot capture.
+        if (Body)
+        {
+            if (UTourExhaustBackfireComponent* Bf = Body->GetExhaustBackfireComponent())
+            {
+                const FVector CamLocal = Body->GetActorTransform().InverseTransformPosition(CamPos);
+                Bf->AdvanceFrozenEvaluation(0.020f, TourExhaustBackfire::ETriggerKind::DownshiftAutoBlip, 1.05f, &CamLocal);
+            }
+        }
+
+        const double Elapsed = Time - ExhaustStageStart;
+        if (ExhaustStage == 0 && Elapsed >= 1.9)
+        {
+            IFileManager::Get().MakeDirectory(*FPaths::GetPath(FullPath), true);
+            FScreenshotRequest::RequestScreenshot(FullPath, false, false);
+            const UTourExhaustBackfireComponent* Bf = Body ? Body->GetExhaustBackfireComponent() : nullptr;
+            const TourExhaustBackfire::FTourExhaustBackfireEval Ev = Bf ? Bf->GetLastEval() : TourExhaustBackfire::FTourExhaustBackfireEval{};
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR EXHAUST SHOT %s car=%s tod=%s weather=%s tips=%d coreRad=%.2f tailRad=%.2f bounceCd=%.2f len=%.2f"),
+                *FullPath, Vehicle().Id,
+                TourAtmosphere::ResolvedTimeOfDayId(ActiveAtmosphere.TimeOfDay),
+                TourAtmosphere::WeatherId(ActiveAtmosphere.Weather),
+                Bf ? Bf->GetSpec().TipCount : 0,
+                Ev.CoreRadiance, Ev.TailRadiance, Ev.BounceLightCandelas, Ev.ActiveLengthNorm);
+            ExhaustStage = 1;
+            ExhaustStageStart = Time;
+        }
+        else if (ExhaustStage == 1 && Elapsed >= 0.7)
+        {
+            FPlatformMisc::RequestExit(false);
+            return true;
+        }
+        return true;
     }
 
     FString TaillightAuditDir;

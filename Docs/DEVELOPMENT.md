@@ -169,7 +169,7 @@ Command-line flags override saved user selections in `Saved/Config/MainMenu.ini`
 | `-TourAICount=` | `0..8` *(mode-dependent)* | Override AI opponent count. |
 | `-TourLaps=` | `1..99` | Override race lap count. |
 | `-TourTimeOfDay=` | `auto`, `morning`, `noon`, `dusk` | Select time-of-day recipe (`-TourMockLocalHour=0..23` mocks OS hour for `auto`). |
-| `-TourWeather=` | `clear`, `cloudy`, `overcast` | Select weather preset. |
+| `-TourWeather=` | `clear`, `cloudy`, `overcast`, `light-rain`, `heavy-rain`, `dry-to-rain`, `rain-to-dry`, `dynamic` | Select weather preset. |
 | `-TourMapView=` | `orbit`, `topdown`, `cinematic` | Select Circuit Showcase camera view. |
 | `-TourDirect` | *(flag)* | Bypass Main Menu when using `Play.cmd`. |
 | `-TourAI` / `-TourAILaps=N` | `-TourAI`, `-TourAILaps=2`, `-TourCap=120` | Interactive or bounded AI driving with optional speed cap (km/h). |
@@ -221,16 +221,19 @@ Non-interactive AutoDrive runner (offscreen `-RenderOffscreen` or headless `-nul
 
 ### Post-Build Showcase Lap Publisher (`Tools/PublishBuildShowcaseLap.ps1`)
 
-Captures an offscreen 1-lap, 8-car pure-GT3 High-difficulty Spectate race at Epic quality under `Tools/WithGpuLock.ps1`:
-- Uniformly picks from the 5 combustion GT3 models (zero EVs by default), Close Chase rear camera (`-Camera Close` by default; explicit `-Camera` overrides supported), P3/P4 focus slot surrounded by all 5 GT3 manufacturers, and any registered circuit.
+Captures an offscreen 4K UHD (`3840x2160 @ 30fps`) 1-lap, 8-car pure-GT3 High-difficulty Spectate race at Epic quality under `Tools/WithGpuLock.ps1`:
+- Uniformly picks from the 5 combustion GT3 models (zero EVs by default), Close Chase rear camera (`-Camera Close` by default; explicit `-Camera` overrides supported), P3/P4 focus slot surrounded by all 5 GT3 manufacturers, and any registered circuit; supports optional `-Weather` overrides (`clear` default; also accepts `cloudy`, `overcast`, `light-rain`, `heavy-rain`, `dry-to-rain`, `rain-to-dry`, `dynamic`).
 - Captures full composited HUD + bottom proximity radar (`-TourCaptureMovieDir`) alongside frame-synchronized 48 kHz stereo PCM audio (`-TourCaptureAudioWav`).
-- Muxes to a 1080p H.264 + 192 kbps AAC faststart MP4 via `ffmpeg`, verifies A/V stream integrity, loudness, and sync delta, and optionally publishes the finished MP4.
+- Muxes to a 4K UHD (`3840x2160 @ 30fps`) H.264 (`High@L5.1`, `yuv420p`, CRF 20) + 192 kbps AAC faststart MP4 via `ffmpeg`, verifies A/V stream integrity, loudness, and sync delta, and publishes by default to Google Drive (`G:\我的云端硬盘\Video\UnrealTour\`) with DriveFS upload verification and latest-1 retention (or local-only via `-SkipUpload`).
 
 ```powershell
-# Dry-run showcase configuration verification
+# Dry-run 4K showcase configuration verification (default clear weather)
 .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot "$PWD" -Car Porsche992GT3R -Track Suzuka -Camera Close -GridPos 3 -DryRun
 
-# Local-only offscreen capture without cloud upload
+# Dry-run 4K showcase with rain-to-dry weather override
+.\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot "$PWD" -Weather rain-to-dry -DryRun
+
+# Local-only offscreen 4K capture without cloud upload
 .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot "$PWD" -Track Monza -SkipUpload -SaveMp4CopyPath "Saved\Showcase\monza_lap.mp4"
 ```
 

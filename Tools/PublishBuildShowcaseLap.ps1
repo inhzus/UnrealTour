@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Post-Build Epic 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v4: Pure-GT3 Grid + Default Rear Chase Camera + P3/P4 Focus + Live HUD + Synced Game Audio + Google Drive Default).
+    Post-Build Epic 4K 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v5: 4K 3840x2160@30fps Default + Pure-GT3 Grid + Default Rear Chase Camera + P3/P4 Focus + Live HUD + Synced Game Audio + Weather Override + Google Drive Default).
 
 .DESCRIPTION
     Selects a uniform-random combustion GT3 race car (5 GT3 models -- ZERO EVs by default),
@@ -10,17 +10,19 @@
     0-based car index 2 or 3 -- placing the chosen GT3 into that exact slot surrounded by all 5 GT3 manufacturers on an
     8-car pure-GT3 grid), and circuit (all registered circuits, auto-extensible when new tracks
     such as Monza land). Runs a real 8-car High-difficulty Spectate Race for 1 full lap at Epic
-    quality strictly offscreen under Tools/WithGpuLock.ps1 with:
+    quality (default 4K UHD 3840x2160 @ 30 FPS fixed-timestep; optional -Weather override supporting
+    clear/cloudy/overcast/light-rain/heavy-rain/dry-to-rain/rain-to-dry/dynamic) strictly offscreen
+    under Tools/WithGpuLock.ps1 with:
       1) Full composited viewport + live English-only in-race Slate HUD & bottom proximity radar
          (-TourCaptureMovieDir, capturing UI via Slate TakeScreenshot instead of -DUMPMOVIE),
       2) 8-car High-difficulty pure-GT3 wheel-to-wheel pack focused on P3 or P4 (ZERO EVs on grid),
       3) Frame-synchronized 48 kHz stereo PCM game audio (-TourCaptureAudioWav)
          synthesized directly from TourSound::FVoice in lockstep with each captured
          30 FPS video frame (zero speaker playback, zero WASAPI loopback drift).
-    Muxes video + audio into a mobile/browser-ready 1080p H.264 + 192 kbps AAC
-    faststart MP4 via ffmpeg, verifies both streams + audio loudness (non-silent,
-    non-clipping) + A/V sync duration delta, publishes by default to Google Drive
-    (G:\<My Drive>\Video\UnrealTour\) via GoogleDriveFS, waits until GoogleDriveFS
+    Muxes video + audio into a high-quality 4K UHD (3840x2160 @ 30fps) H.264 (High@L5.1,
+    yuv420p, CRF 20) + 192 kbps AAC faststart MP4 via ffmpeg, verifies both streams + audio
+    loudness (non-silent, non-clipping) + A/V sync duration delta, publishes by default to
+    Google Drive (G:\<My Drive>\Video\UnrealTour\) via GoogleDriveFS, waits until GoogleDriveFS
     confirms cloud upload completion in its local metadata SQLite DB, retains only the
     single latest showcase MP4 by default (pruning older *.mp4 files unless they contain
     '_keep' or -KeepPrevious is specified), cleans up temporary raw PNG/WAV files, and
@@ -34,6 +36,9 @@
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera Close -GridPos 3 -DryRun
+
+.EXAMPLE
+    .\Tools\PublishBuildShowcaseLap.ps1 -Weather rain-to-dry -DryRun
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -Destination Oss -Track Silverstone -DryRun
@@ -52,16 +57,16 @@ param(
     [ValidateRange(15, 60)]
     [int]$Fps = 30,
     [ValidateRange(640, 3840)]
-    [int]$Width = 1920,
+    [int]$Width = 3840,
     [ValidateRange(360, 2160)]
-    [int]$Height = 1080,
+    [int]$Height = 2160,
     [ValidateSet('Low', 'Medium', 'High')]
     [string]$AiDifficulty = 'High',
     [ValidateRange(2, 8)]
     [int]$SpectateAiCount = 8,
     [ValidateSet('auto', 'morning', 'noon', 'dusk')]
     [string]$TimeOfDay = 'noon',
-    [ValidateSet('clear', 'cloudy', 'overcast')]
+    [ValidateSet('clear', 'cloudy', 'overcast', 'light-rain', 'heavy-rain', 'dry-to-rain', 'rain-to-dry', 'dynamic')]
     [string]$Weather = 'clear',
     [ValidateSet('GoogleDrive', 'Oss')]
     [string]$Destination = 'GoogleDrive',
@@ -723,10 +728,22 @@ $gridPosLabel = 'P{0}' -f $chosenGridPos
 $gridSlots = Build-ShowcaseGridSlots -ChosenCar $chosenCar -TotalCars $SpectateAiCount -FocusIndex $focusCarIndex
 $gridSlotsCsv = $gridSlots -join ','
 
+$weatherNorm = $Weather.ToLowerInvariant()
+$weatherSuffix = if ($weatherNorm -ne 'clear') { '_{0}' -f $weatherNorm } else { '' }
+$videoProfile = 'high'
+$videoCrf = 20
+$h264Level = if (([int64]$Width * [int64]$Height * [int64]$Fps) -gt ([int64]3840 * 2160 * 30)) {
+    '5.2'
+} elseif ($Width -gt 1920 -or $Height -gt 1080) {
+    '5.1'
+} else {
+    '4.2'
+}
+
 $commitSha = Get-GitShortSha -RepoPath $resolvedProjectRoot
 $stamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
 $prefixClean = $OssPrefix.Trim('/')
-$fileStem = '{0}_{1}_{2}_{3}_{4}_p{5}' -f $stamp, $commitSha, $chosenTrack.Slug, $chosenCar.Slug, $chosenCamera.Slug, $chosenGridPos
+$fileStem = '{0}_{1}_{2}_{3}_{4}_p{5}{6}' -f $stamp, $commitSha, $chosenTrack.Slug, $chosenCar.Slug, $chosenCamera.Slug, $chosenGridPos, $weatherSuffix
 $mp4FileName = '{0}.mp4' -f $fileStem
 $objectKey = '{0}/{1}' -f $prefixClean, $mp4FileName
 $driveTargetPath = Join-Path $resolvedGoogleDriveDir $mp4FileName
@@ -738,11 +755,11 @@ $driveRelFolder = if ($resolvedGoogleDriveDir.StartsWith($myDrivePrefix, [System
 }
 $driveRelPath = '{0}/{1}' -f $driveRelFolder, $mp4FileName
 
-Write-ShowcaseLog ("Selected Showcase Run (v4): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} (id={10}, iniView={11}) quality={12} {13}x{14}@{15}fps tod={16} weather={17} dest={18}" -f `
+Write-ShowcaseLog ("Selected Showcase Run (v5-4k): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} (id={10}, iniView={11}) quality={12} {13}x{14}@{15}fps h264={16}@L{17}/crf{18} tod={19} weather={20} dest={21}" -f `
     $commitSha, $chosenTrack.DisplayName, $chosenTrack.CliId, $chosenCar.DisplayName, $chosenCar.CliId, `
     $gridPosLabel, $focusCarIndex, $SpectateAiCount, $AiDifficulty, $chosenCamera.DisplayName, `
     $chosenCamera.Id, $chosenCamera.IniView, `
-    $Quality, $Width, $Height, $Fps, $TimeOfDay, $Weather, $Destination)
+    $Quality, $Width, $Height, $Fps, $videoProfile, $h264Level, $videoCrf, $TimeOfDay, $weatherNorm, $Destination)
 Write-ShowcaseLog ("Grid Lineup (P1..P{0}): {1}" -f $SpectateAiCount, $gridSlotsCsv)
 if ($Destination -eq 'GoogleDrive') {
     Write-ShowcaseLog ("Target Google Drive Path: {0} (keepPrevious={1})" -f $driveTargetPath, [bool]$KeepPrevious)
@@ -791,7 +808,7 @@ $ueArgs = @(
     ('-TourFocusCar={0}' -f $focusCarIndex),
     $camModeArg,
     ('-TourTimeOfDay={0}' -f $TimeOfDay),
-    ('-TourWeather={0}' -f $Weather),
+    ('-TourWeather={0}' -f $weatherNorm),
     ('-TourCaptureMovieDir="{0}"' -f $framesStageDir),
     ('-TourCaptureAudioWav="{0}"' -f $audioWavPath),
     '-TourCaptureLaps=1',
@@ -820,8 +837,14 @@ if ($DryRun) {
         Quality         = $Quality
         Resolution      = ('{0}x{1}' -f $Width, $Height)
         Fps             = $Fps
+        VideoCodec      = 'h264'
+        VideoProfile    = $videoProfile
+        VideoLevel      = $h264Level
+        VideoCrf        = $videoCrf
+        PixelFormat     = 'yuv420p'
+        FastStart       = $true
         TimeOfDay       = $TimeOfDay
-        Weather         = $Weather
+        Weather         = $weatherNorm
         HudComposited   = $true
         AudioCaptureWav = $audioWavPath
         FileName        = $mp4FileName
@@ -917,8 +940,8 @@ try {
         }
     }
 
-    # Mux 1080p H.264 + 48 kHz stereo AAC (192 kbps) +faststart MP4 via ffmpeg.
-    Write-ShowcaseLog ("Muxing H.264 + 48 kHz Stereo AAC 192k faststart MP4 ({0}x{1} @ {2}fps, crf=21)..." -f $Width, $Height, $Fps)
+    # Mux H.264 (High@L5.1 for 4K@30fps, yuv420p) + 48 kHz stereo AAC (192 kbps) +faststart MP4 via ffmpeg.
+    Write-ShowcaseLog ("Muxing H.264 ({0}@L{1}, yuv420p, crf={2}) + 48 kHz Stereo AAC 192k faststart MP4 ({3}x{4} @ {5}fps)..." -f $videoProfile, $h264Level, $videoCrf, $Width, $Height, $Fps)
     $encClock = [Diagnostics.Stopwatch]::StartNew()
     $ffmpegArgs = @(
         '-y',
@@ -936,7 +959,9 @@ try {
         '-i', $audioWavPath,
         '-c:v', 'libx264',
         '-preset', 'medium',
-        '-crf', '21',
+        '-profile:v', $videoProfile,
+        '-level:v', $h264Level,
+        '-crf', ([string]$videoCrf),
         '-pix_fmt', 'yuv420p',
         '-c:a', 'aac',
         '-b:a', '192k',
@@ -1161,10 +1186,13 @@ try {
         HudComposited    = $true
         Quality          = $Quality
         TimeOfDay        = $TimeOfDay
-        Weather          = $Weather
+        Weather          = $weatherNorm
         Resolution       = $resolutionText
         Fps              = $fpsMeasured
         VideoCodec       = [string]$vStream.codec_name
+        VideoProfile     = $videoProfile
+        VideoLevel       = $h264Level
+        VideoCrf         = $videoCrf
         AudioCodec       = [string]$aStream.codec_name
         AudioSampleRate  = [int]$aStream.sample_rate
         AudioChannels    = [int]$aStream.channels

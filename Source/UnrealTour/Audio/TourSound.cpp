@@ -110,6 +110,13 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.Impacts = Unit(Target.Impacts);
     State.StartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
     State.VehicleLpfAlpha = Unit(FMath::IsFinite(Target.VehicleLpfAlpha) ? Target.VehicleLpfAlpha : 0.f);
+    State.RainIntensity = Unit(FMath::IsFinite(Target.RainIntensity) ? Target.RainIntensity : 0.f);
+    State.EgoRainOcclusion = Unit(FMath::IsFinite(Target.EgoRainOcclusion) ? Target.EgoRainOcclusion : 0.f);
+    State.ListenerRainOcclusion = Unit(FMath::IsFinite(Target.ListenerRainOcclusion) ? Target.ListenerRainOcclusion : 0.f);
+    State.TrackWetnessGlobal = Unit(FMath::IsFinite(Target.TrackWetnessGlobal) ? Target.TrackWetnessGlobal : 0.f);
+    State.RainWindSpeedMps = FMath::Clamp(FMath::IsFinite(Target.RainWindSpeedMps) ? Target.RainWindSpeedMps : 0.f, 0.f, 30.f);
+    State.bTvBroadcast = Target.bTvBroadcast;
+    State.bPerWheelWetnessAuthoritative = Target.bPerWheelWetnessAuthoritative;
     State.Road = Target.Road;
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
@@ -149,6 +156,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     EgoDownshiftBlipTriggers = 0;
     RivalDownshiftBlipTriggers = 0;
     PowertrainDsp.Reset();
+    RainDsp.Reset(State.ListenerRainOcclusion, State.EgoRainOcclusion);
 
     Mixer.Reset();
     OneShotPool.Reset();
@@ -376,6 +384,21 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.Road.Loose += SubFast * (Target.Road.Loose - State.Road.Loose);
         State.Road.BrakeLoad += SubFast * (Target.Road.BrakeLoad - State.Road.BrakeLoad);
         State.Wheel = Target.Wheel;
+
+        const float TargetRainIn = Unit(FMath::IsFinite(Target.RainIntensity) ? Target.RainIntensity : 0.f);
+        if (TargetRainIn <= 1e-4f && State.RainIntensity <= 1e-4f)
+            State.RainIntensity = 0.f;
+        else
+            State.RainIntensity = TargetRainIn;
+        if (TvCutPhase != ETvCutPhase::FadingOut)
+        {
+            State.EgoRainOcclusion = Unit(FMath::IsFinite(Target.EgoRainOcclusion) ? Target.EgoRainOcclusion : 0.f);
+            State.ListenerRainOcclusion = Unit(FMath::IsFinite(Target.ListenerRainOcclusion) ? Target.ListenerRainOcclusion : 0.f);
+        }
+        State.TrackWetnessGlobal += SubSlow * (Unit(FMath::IsFinite(Target.TrackWetnessGlobal) ? Target.TrackWetnessGlobal : 0.f) - State.TrackWetnessGlobal);
+        State.RainWindSpeedMps = FMath::Clamp(FMath::IsFinite(Target.RainWindSpeedMps) ? Target.RainWindSpeedMps : 0.f, 0.f, 30.f);
+        State.bTvBroadcast = Target.bTvBroadcast;
+        State.bPerWheelWetnessAuthoritative = Target.bPerWheelWetnessAuthoritative;
     }
 
     Mixer.BeginSubBlock(SubCount);
@@ -425,6 +448,10 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         }
     }
 
+    const bool bScaleTvAmb = (Target.bTvBroadcast != 0u)
+        || (State.Engine < 0.001f)
+        || (Target.BusTrim[static_cast<int32>(EAudioBus::EgoPowertrain)] < 0.001f);
+
     if (Target.NumRivals > 0 || GetActiveRivalCount() > 0)
     {
         RenderRivalSubBlock(SubCount);
@@ -432,8 +459,6 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         {
             FAudioBusStrip& RivalBus = Mixer.Bus(EAudioBus::RivalPowertrain);
             float* RevBuf = Mixer.GetReverbSendBuffer();
-            const bool bScaleRev = (State.Engine < 0.001f
-                || Target.BusTrim[static_cast<int32>(EAudioBus::EgoPowertrain)] < 0.001f);
             const float InvN = 1.f / float(FMath::Max(SubCount, 1));
             const float GainStep = (TvCutEndGain - TvCutStartGain) * InvN;
             float G = TvCutStartGain;
@@ -442,15 +467,22 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
                 G += GainStep;
                 RivalBus.BufL[I] *= G;
                 RivalBus.BufR[I] *= G;
-                if (bScaleRev) RevBuf[I] *= G;
+                if (bScaleTvAmb) RevBuf[I] *= G;
             }
         }
     }
+
+    // 2b) Procedural Dynamic Rain Bed & Hood/Cockpit Cabin Drops -> AmbienceReverbBus (exact 0 bypass when dry).
+    //     Rendered before TV zero-crossing snap so outgoing rain fades to exact 0.0 prior to occlusion snap.
+    RenderRainAmbienceSubBlock(SubCount, TvCutStartGain, TvCutEndGain, bScaleTvAmb);
 
     if (bTriggerTvZeroSnap)
     {
         TvCutPhase = ETvCutPhase::FadingIn;
         TvCutTimerS = 0.f;
+        State.EgoRainOcclusion = Unit(FMath::IsFinite(Target.EgoRainOcclusion) ? Target.EgoRainOcclusion : 0.f);
+        State.ListenerRainOcclusion = Unit(FMath::IsFinite(Target.ListenerRainOcclusion) ? Target.ListenerRainOcclusion : 0.f);
+        RainDsp.SnapForTvCut(Target);
         UpdateRivalSlots(Target);
         for (int32 V = 0; V < MaxRivals; ++V)
         {
@@ -465,10 +497,26 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 
     // 3) Tires & Surface + Brakes & Assists -> TiresAndSurface & BrakesAndAssists buses.
     RenderTiresAndBrakesSubBlock(SubCount);
-    Mixer.Bus(EAudioBus::TiresAndSurface).ReverbSend =
-        (State.UnderpassReverbBoost > 1.e-5f)
-            ? FMath::Clamp(State.UnderpassReverbBoost * 0.6f, 0.f, UnderpassReverbBoostMax)
-            : 0.f;
+    {
+        float EffWetForReverb = State.TrackWetnessGlobal;
+        if (State.Wheel.bValid)
+        {
+            const float WheelWetMean = 0.25f * (
+                Unit(FMath::IsFinite(State.Wheel.WheelWetness[0]) ? State.Wheel.WheelWetness[0] : 0.f) +
+                Unit(FMath::IsFinite(State.Wheel.WheelWetness[1]) ? State.Wheel.WheelWetness[1] : 0.f) +
+                Unit(FMath::IsFinite(State.Wheel.WheelWetness[2]) ? State.Wheel.WheelWetness[2] : 0.f) +
+                Unit(FMath::IsFinite(State.Wheel.WheelWetness[3]) ? State.Wheel.WheelWetness[3] : 0.f));
+            EffWetForReverb = FMath::Max(EffWetForReverb,
+                (State.bPerWheelWetnessAuthoritative != 0u)
+                    ? WheelWetMean
+                    : FMath::Max(WheelWetMean, Unit(FMath::IsFinite(State.Wheel.Wetness) ? State.Wheel.Wetness : 0.f)));
+        }
+        const float TireReverbScale = FMath::Lerp(0.60f, 0.85f, Unit(EffWetForReverb));
+        Mixer.Bus(EAudioBus::TiresAndSurface).ReverbSend =
+            (State.UnderpassReverbBoost > 1.e-5f)
+                ? FMath::Clamp(State.UnderpassReverbBoost * TireReverbScale, 0.f, UnderpassReverbBoostMax)
+                : 0.f;
+    }
 
     // 4) Aero Wind -> AeroWind bus.
     RenderAeroWindSubBlock(SubCount);
@@ -835,6 +883,8 @@ void FOfflineWavCapturer::StageFrame(const FFrame& InFrame, double NowSec, bool 
         Frame.Rivals = ReadCaptureGainCvar(TEXT("tour.Audio.Rivals"), 1.f);
         Frame.Impacts = ReadCaptureGainCvar(TEXT("tour.Audio.Impacts"), 0.90f);
         Frame.StartLights = ReadCaptureGainCvar(TEXT("tour.Audio.StartLights"), 0.85f);
+        const float RainCvar = ReadCaptureGainCvar(TEXT("tour.Audio.Rain"), 1.f);
+        Frame.RainIntensity = FMath::Clamp(Frame.RainIntensity * RainCvar, 0.f, 1.f);
     }
 
     Frame.NumImpacts = uint8(RecentImpactCount);

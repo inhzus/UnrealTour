@@ -29,6 +29,9 @@ void FVoice::FRivalVoice::Reset()
     TurboBoost = 0.f; PrevTurboBoost = 0.f; TurboFlutterCooldown = 0.f;
     MotorRpm = 0.f; MotorLoad = 0.f; RegenLoad = 0.f;
     TireScrub = 0.f; Kerb = 0.f;
+    WetSpray = 0.f; PuddleDepthMm = 0.f;
+    PuddleBurstEnv = 0.f; PuddleDebounceS = 0.f; PrevPuddleDepthMm = 0.f;
+    bInPuddle = false;
     DistanceM = 100.f; Pan = 0.f; FrontDot = 0.f; ExhaustDot = 0.f;
     Doppler = 1.f;
     UnderpassBoost = 0.f;
@@ -59,6 +62,10 @@ void FVoice::FRivalVoice::Reset()
     EvSpreadPhase = 0.f;
     PrevGainL = PrevGainR = PrevRefGain = 0.f;
     Itd.Reset();
+    SprayBp.Reset();
+    SprayHpLp = 0.f;
+    LastSprayHz = 0.f;
+    SprayRng.Reset(0x6d2b79f5u);
     LastTarget = {};
 }
 
@@ -93,6 +100,11 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     RegenLoad = Unit(FMath::IsFinite(Target.RegenLoad) ? Target.RegenLoad : 0.f);
     TireScrub = FMath::Clamp(FMath::IsFinite(Target.TireScrub) ? Target.TireScrub : 0.f, 0.f, 2.f);
     Kerb = FMath::Clamp(FMath::IsFinite(Target.Kerb) ? Target.Kerb : 0.f, 0.f, 2.f);
+    WetSpray = Unit(FMath::IsFinite(Target.WetSpray) ? Target.WetSpray : 0.f);
+    PuddleDepthMm = FMath::Clamp(FMath::IsFinite(Target.PuddleDepthMm) ? Target.PuddleDepthMm : 0.f, 0.f, 15.f);
+    PrevPuddleDepthMm = PuddleDepthMm;
+    bInPuddle = (PuddleDepthMm >= 1.5f);
+    SprayRng.Reset(0x6d2b79f5u ^ (uint32(FMath::Max(CarIndex, 0) + 1) * 2654435761u));
     DistanceM = FMath::Max(FMath::IsFinite(Target.DistanceM) ? Target.DistanceM : 100.f, 0.5f);
     Pan = FMath::Clamp(FMath::IsFinite(Target.Pan) ? Target.Pan : 0.f, -1.f, 1.f);
     FrontDot = FMath::Clamp(FMath::IsFinite(Target.FrontDot) ? Target.FrontDot : 0.f, -1.f, 1.f);
@@ -134,6 +146,15 @@ void FVoice::FRivalVoice::SnapForTvCut(const FRivalFrame& Target)
     ExhaustFormant0.Reset();
     ExhaustFormant1.Reset();
     NoseLp.Reset();
+    SprayBp.Reset();
+    SprayHpLp = 0.f;
+    LastSprayHz = 0.f;
+    WetSpray = Unit(FMath::IsFinite(Target.WetSpray) ? Target.WetSpray : 0.f);
+    PuddleDepthMm = FMath::Clamp(FMath::IsFinite(Target.PuddleDepthMm) ? Target.PuddleDepthMm : 0.f, 0.f, 15.f);
+    PrevPuddleDepthMm = PuddleDepthMm;
+    PuddleBurstEnv = 0.f;
+    PuddleDebounceS = 0.f;
+    bInPuddle = (PuddleDepthMm >= 1.5f);
     LastRearFactor = -1.f;
     LastNoseFactor = -1.f;
     StealFadeOut = 0.f;
@@ -283,6 +304,20 @@ void FVoice::RenderRivalSubBlock(int32 Count)
         {
             RV.TireScrub += SubFast * (FMath::Clamp(FMath::IsFinite(Src.TireScrub) ? Src.TireScrub : 0.f, 0.f, 2.f) - RV.TireScrub);
             RV.Kerb += SubFast * (FMath::Clamp(FMath::IsFinite(Src.Kerb) ? Src.Kerb : 0.f, 0.f, 2.f) - RV.Kerb);
+            RV.WetSpray += SubSlow * (Unit(FMath::IsFinite(Src.WetSpray) ? Src.WetSpray : 0.f) - RV.WetSpray);
+            const float TargetPuddle = FMath::Clamp(FMath::IsFinite(Src.PuddleDepthMm) ? Src.PuddleDepthMm : 0.f, 0.f, 15.f);
+            RV.PuddleDepthMm = TargetPuddle;
+            RV.PuddleDebounceS = FMath::Max(0.f, RV.PuddleDebounceS - SubDt);
+            const bool bRivDeep = (TargetPuddle >= 1.5f) && (RV.SpeedKph > 25.f) && (RV.DistanceM <= 85.f);
+            const bool bRivRise = bRivDeep && (!RV.bInPuddle || (TargetPuddle - RV.PrevPuddleDepthMm >= 1.2f));
+            if (bRivRise && RV.PuddleDebounceS <= 0.f)
+            {
+                const float DepthNorm = FMath::Clamp((TargetPuddle - 1.1f) / 5.5f, 0.2f, 1.1f);
+                RV.PuddleBurstEnv = FMath::Max(RV.PuddleBurstEnv, DepthNorm * FMath::Clamp(RV.SpeedKph / 180.f, 0.3f, 1.2f));
+                RV.PuddleDebounceS = 0.090f;
+            }
+            RV.bInPuddle = (TargetPuddle >= 1.1f);
+            RV.PrevPuddleDepthMm = TargetPuddle;
         }
 
         if (IsGt3IceProfile(RV.Profile))
@@ -503,6 +538,50 @@ void FVoice::RenderRivalSubBlock(int32 Count)
             const float KerbGain = Moving * Unit(RV.Kerb) * (0.65f + 0.40f * SpeedNorm) * 0.85f * State.Tires;
             const double KerbStep = double(FMath::Clamp(RV.SpeedKph / 54.f, 0.35f, 3.2f) * RV.Doppler * RateScale);
 
+            // Wave 2E: Hero-only rival wet wake spray & puddle burst (<= 85 m, Doppler-shifted 1.2-5.5 kHz,
+            // high-passed > 500 Hz so 220 Hz mud-carve never pumps it, mixed BEFORE AirLp & Itd).
+            // Exact zero-Exp fast bypass when dry (WetSpray <= 0.02 and PuddleBurstEnv <= 0.002).
+            float WakeDirectivity = 1.f;
+            float SprayDistGate = 0.f;
+            float RivalSprayGain = 0.f;
+            float SprayHpCoef = 0.f;
+            float PuddleBurstDecay = 1.f;
+            bool bRunRivalSpray = false;
+            if ((RV.WetSpray > 0.02f || RV.PuddleBurstEnv > 0.002f) && RV.DistanceM <= 85.f)
+            {
+                SprayDistGate = 1.f - FMath::SmoothStep(72.f, 85.f, RV.DistanceM);
+                if (SprayDistGate > 1e-4f)
+                {
+                    WakeDirectivity = 0.55f + 0.65f * Unit(RV.ExhaustDot);
+                    const float RivSpeedSq = SpeedNorm * SpeedNorm;
+                    const float RivSpraySpeed = RivSpeedSq / (1.f + 0.45f * RivSpeedSq);
+                    if (RV.WetSpray > 0.02f)
+                    {
+                        RivalSprayGain = Moving * RV.WetSpray * (0.28f + 0.95f * RivSpraySpeed) * WakeDirectivity * SprayDistGate * 0.62f;
+                    }
+                    const float RivalPuddleGain = (RV.PuddleBurstEnv > 0.002f)
+                        ? (RV.PuddleBurstEnv * WakeDirectivity * SprayDistGate * 0.42f)
+                        : 0.f;
+                    bRunRivalSpray = (RivalSprayGain > 0.001f || RivalPuddleGain > 0.001f);
+                }
+            }
+            if (bRunRivalSpray)
+            {
+                SprayHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 550.f * Dt);
+                PuddleBurstDecay = FMath::Exp(-Dt / 0.055f);
+                const float SprayHz = FMath::Clamp((2400.f + 950.f * SpeedNorm) * RV.Doppler, 1200.f, 5500.f);
+                if (FMath::Abs(SprayHz - RV.LastSprayHz) > 35.f || RV.LastSprayHz <= 0.f)
+                {
+                    RV.SprayBp.Tune(Rate, SprayHz, 0.78f);
+                    RV.LastSprayHz = SprayHz;
+                }
+            }
+            else if (RV.PuddleBurstEnv > 0.f)
+            {
+                RV.PuddleBurstEnv *= FMath::Exp(-SubDt / 0.055f);
+                if (RV.PuddleBurstEnv < 0.001f) RV.PuddleBurstEnv = 0.f;
+            }
+
             if (IsGt3IceProfile(RV.Profile))
             {
                 const FEngineAudioProfile& EngProf = GetEngineAudioProfile(RV.Profile);
@@ -674,6 +753,19 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         Mono += SampleLoopAntiAliasedMono(Bank->TrackTireSqueal, RV.SquealPos, TireStep) * RivalTireGain;
                     if (KerbGain > 0.002f)
                         Mono += SampleLoopAntiAliasedMono(Bank->TrackKerbRumble, RV.KerbPos, KerbStep) * KerbGain;
+                    if (bRunRivalSpray)
+                    {
+                        const float SprayNz = RV.SprayRng.NextSigned();
+                        RV.SprayHpLp += SprayHpCoef * (SprayNz - RV.SprayHpLp);
+                        const float SprayHp = SprayNz - RV.SprayHpLp;
+                        const float SprayFilt = RV.SprayBp.Tick(SprayHp);
+                        Mono += SprayFilt * (RivalSprayGain + RV.PuddleBurstEnv * WakeDirectivity * SprayDistGate * 0.42f);
+                        if (RV.PuddleBurstEnv > 0.f)
+                        {
+                            RV.PuddleBurstEnv *= PuddleBurstDecay;
+                            if (RV.PuddleBurstEnv < 0.001f) RV.PuddleBurstEnv = 0.f;
+                        }
+                    }
 
                     RV.AirLp += AirCoef * (Mono - RV.AirLp);
                     if (bUseTwoPoleAa) RV.AirLp2 += AirCoef * (RV.AirLp - RV.AirLp2);
@@ -725,6 +817,19 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         Mono += SampleLoopAntiAliasedMono(Bank->TrackTireSqueal, RV.SquealPos, TireStep) * RivalTireGain;
                     if (KerbGain > 0.002f)
                         Mono += SampleLoopAntiAliasedMono(Bank->TrackKerbRumble, RV.KerbPos, KerbStep) * KerbGain;
+                    if (bRunRivalSpray)
+                    {
+                        const float SprayNz = RV.SprayRng.NextSigned();
+                        RV.SprayHpLp += SprayHpCoef * (SprayNz - RV.SprayHpLp);
+                        const float SprayHp = SprayNz - RV.SprayHpLp;
+                        const float SprayFilt = RV.SprayBp.Tick(SprayHp);
+                        Mono += SprayFilt * (RivalSprayGain + RV.PuddleBurstEnv * WakeDirectivity * SprayDistGate * 0.42f);
+                        if (RV.PuddleBurstEnv > 0.f)
+                        {
+                            RV.PuddleBurstEnv *= PuddleBurstDecay;
+                            if (RV.PuddleBurstEnv < 0.001f) RV.PuddleBurstEnv = 0.f;
+                        }
+                    }
 
                     RV.AirLp += AirCoef * (Mono - RV.AirLp);
                     if (bUseTwoPoleAa) RV.AirLp2 += AirCoef * (RV.AirLp - RV.AirLp2);

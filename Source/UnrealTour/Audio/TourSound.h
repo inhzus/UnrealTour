@@ -28,6 +28,8 @@ public:
     float GetWallSlapbackGain() const { return PowertrainDsp.WallSlapGain; }
     float GetWallSlapbackDelayMs() const { return (PowertrainDsp.WallSlapDelaySamples / Rate) * 1000.f; }
     float GetTvCutGain() const { return TvCutGain; }
+    float GetRainListenerOcclusion() const { return RainDsp.ListenerOcclSmooth; }
+    float GetRainEgoOcclusion() const { return RainDsp.EgoOcclSmooth; }
     float GetRivalDoppler(int32 CarIndex) const;
     uint64 GetEgoDownshiftBlipTriggerCount() const { return EgoDownshiftBlipTriggers; }
     uint64 GetRivalDownshiftBlipTriggerCount() const { return RivalDownshiftBlipTriggers; }
@@ -83,6 +85,9 @@ private:
         float TurboBoost = 0.f, PrevTurboBoost = 0.f, TurboFlutterCooldown = 0.f;
         float MotorRpm = 0.f, MotorLoad = 0.f, RegenLoad = 0.f;
         float TireScrub = 0.f, Kerb = 0.f;
+        float WetSpray = 0.f, PuddleDepthMm = 0.f;
+        float PuddleBurstEnv = 0.f, PuddleDebounceS = 0.f, PrevPuddleDepthMm = 0.f;
+        bool bInPuddle = false;
         float DistanceM = 100.f, Pan = 0.f, FrontDot = 0.f, ExhaustDot = 0.f;
         float Doppler = 1.f;
         float UnderpassBoost = 0.f;
@@ -118,6 +123,12 @@ private:
         float PrevGainL = 0.f, PrevGainR = 0.f, PrevRefGain = 0.f;
         TourAudio::FMicroItdDelay Itd;
 
+        // Wave 2E: Hero-only lightweight 2-pole rival wake spray & puddle burst filter (isolated RNG).
+        FBand SprayBp;
+        float SprayHpLp = 0.f;
+        float LastSprayHz = 0.f;
+        TourAudio::FRng SprayRng;
+
         // Cached frame snapshot used while releasing after leaving the top-N pool.
         FRivalFrame LastTarget;
 
@@ -141,6 +152,7 @@ private:
     void RenderTiresAndBrakesSubBlock(int32 Count);
     void RenderTiresAndBrakesLegacySubBlock(int32 Count);
     void RenderAeroWindSubBlock(int32 Count);
+    void RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float TvCutEndGain, bool bApplyTvCut);
     void UpdateRivalSlots(const FFrame& Target);
     void RenderRivalSubBlock(int32 Count);
     void RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* OutStereo, bool bResetFadeOnly);
@@ -192,6 +204,21 @@ private:
         float LockFlutterLpL = 0.f, LockFlutterLpR = 0.f;
         float WetHpLpL = 0.f, WetHpLpR = 0.f;
         float WetBandLpL = 0.f, WetBandLpR = 0.f;
+        // Wave 2E: Dual-band pink dry-line wet hiss (550-1800 Hz body + 2.0-6.5 kHz spray + 4.2 kHz Hood LPF)
+        // and pool-free persistent L/R puddle splash/whoosh states (zero FHybridOneShotPool contention).
+        float WetPink0L = 0.f, WetPink1L = 0.f, WetPink2L = 0.f;
+        float WetPink0R = 0.f, WetPink1R = 0.f, WetPink2R = 0.f;
+        float WetBodyHpLpL = 0.f, WetBodyHpLpR = 0.f;
+        float WetBodyLpL = 0.f, WetBodyLpR = 0.f;
+        float WetHoodLpL = 0.f, WetHoodLpR = 0.f;
+        float PuddleSplashEnvL = 0.f, PuddleSplashEnvR = 0.f;
+        float PuddleSplashAttackL = 0.f, PuddleSplashAttackR = 0.f;
+        float PuddleWhooshL = 0.f, PuddleWhooshR = 0.f;
+        float PuddleDebounceL = 0.f, PuddleDebounceR = 0.f;
+        float PrevPuddleDepthL = 0.f, PrevPuddleDepthR = 0.f;
+        bool bInPuddleL = false, bInPuddleR = false;
+        FBand PuddleWhooshBpL, PuddleWhooshBpR;
+        FBand PuddleSplashBpL, PuddleSplashBpR;
 
         // Stochastic gravel wheelwell pebble-ping transients (1.8-5.6 kHz stone click + panel tick).
         float PingEnvL = 0.f, PingEnvR = 0.f;
@@ -350,6 +377,85 @@ private:
     };
 
     FPowertrainDsp PowertrainDsp;
+
+    // Wave 2E: 100% procedural, zero-heap-allocation rain bed & Hood/Cockpit cabin raindrop modal DSP
+    // with dedicated isolated RNG so dry audio stays bit-identical (< 1e-6 diff, 0.000 ms overhead).
+    struct FRainAmbienceDsp
+    {
+        struct FRainDropSlot
+        {
+            float OscX = 0.f;
+            float OscY = 0.f;
+            float CosW = 1.f;
+            float SinW = 0.f;
+            float ClickEnv = 0.f;
+            float BodyX = 0.f;
+            float BodyY = 0.f;
+            float BodyCosW = 1.f;
+            float BodySinW = 0.f;
+            bool bActive = false;
+        };
+        static constexpr int32 DropsPerSide = 2;
+        static constexpr uint32 DefaultSeed = 0x5a71c3e9u;
+
+        TourAudio::FRng Rng = { DefaultSeed };
+        float RainSmooth = 0.f;
+        float ListenerOcclSmooth = 0.f;
+        float EgoOcclSmooth = 0.f;
+        float WindSmooth = 0.f;
+
+        // Decorrelated L/R 3-state Kellet pink noise state.
+        float Pink0L = 0.f, Pink1L = 0.f, Pink2L = 0.f;
+        float Pink0R = 0.f, Pink1R = 0.f, Pink2R = 0.f;
+
+        // Rain bed tone shaping, occlusion/cabin 2-pole LPF, >6.5 kHz fatigue shelf & wind sway.
+        float BedHpLpL = 0.f, BedHpLpR = 0.f;
+        float MistHpLpL = 0.f, MistHpLpR = 0.f;
+        float BedLp1L = 0.f, BedLp1R = 0.f;
+        float BedLp2L = 0.f, BedLp2R = 0.f;
+        float FatigueLpL = 0.f, FatigueLpR = 0.f;
+        float WindGustLp1 = 0.f, WindGustLp2 = 0.f;
+
+        // Hood/Cockpit roof & glass raindrop modal oscillators (zero active in Chase/TV).
+        FRainDropSlot DropsL[DropsPerSide] = {};
+        FRainDropSlot DropsR[DropsPerSide] = {};
+        int32 NextDropSlotL = 0;
+        int32 NextDropSlotR = 0;
+
+        bool HasActiveDrops() const
+        {
+            for (int32 K = 0; K < DropsPerSide; ++K)
+            {
+                if (DropsL[K].bActive || DropsR[K].bActive) return true;
+            }
+            return false;
+        }
+
+        void Reset(float InitListenerOccl = 0.f, float InitEgoOccl = 0.f)
+        {
+            *this = FRainAmbienceDsp{};
+            Rng.Reset(DefaultSeed);
+            ListenerOcclSmooth = FMath::Clamp(InitListenerOccl, 0.f, 1.f);
+            EgoOcclSmooth = FMath::Clamp(InitEgoOccl, 0.f, 1.f);
+        }
+
+        void SnapForTvCut(const FFrame& Target)
+        {
+            ListenerOcclSmooth = FMath::Clamp(
+                FMath::IsFinite(Target.ListenerRainOcclusion) ? Target.ListenerRainOcclusion : 0.f, 0.f, 1.f);
+            EgoOcclSmooth = FMath::Clamp(
+                FMath::IsFinite(Target.EgoRainOcclusion) ? Target.EgoRainOcclusion : 0.f, 0.f, 1.f);
+            BedLp1L = BedLp1R = BedLp2L = BedLp2R = 0.f;
+            FatigueLpL = FatigueLpR = 0.f;
+            for (int32 K = 0; K < DropsPerSide; ++K)
+            {
+                DropsL[K] = {};
+                DropsR[K] = {};
+            }
+        }
+    };
+
+    FRainAmbienceDsp RainDsp;
 
     // Multi-car 3D spatial rival pool (4 Hero + 3 Mid-Field).
     FRivalVoice RivalVoices[MaxRivals];

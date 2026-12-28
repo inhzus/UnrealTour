@@ -304,6 +304,7 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     bool bZoneForcedUnderpassWall = false;
     float ZoneForcedWallDistM = 0.f;
     int8 ZoneWallSide = 0;
+    double CarStationM = -1.0;
 
     if (Route.Survey.IsValid())
     {
@@ -314,6 +315,7 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
             StationM = FMath::Fmod(StationM, LengthM);
             if (StationM < 0.0) StationM += LengthM;
         }
+        CarStationM = StationM;
 
         if (Route.Survey->Crossover.bActive)
         {
@@ -459,6 +461,19 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     const FVector CarPosCm = Chassis ? Chassis->GetComponentLocation() : GetActorLocation();
     const FQuat CarQuat = Chassis ? Chassis->GetComponentQuat() : GetActorQuat();
 
+    // Wave 2E: Dynamic rain soundscape snapshot & 3D overhead rain occlusion (strictly decoupled from
+    // UnderpassReverbBoost and open-sky ConcretePitWall via FTourCircuitSurvey::QueryOverheadRainOcclusion).
+    const FTourWeatherRuntimeTelemetry& Wx = Instruments.Weather;
+    Sound.RainIntensity = Wx.bValid ? FMath::Clamp(Wx.RainIntensity, 0.f, 1.f) : 0.f;
+    Sound.TrackWetnessGlobal = Wx.bValid ? FMath::Clamp(Wx.TrackWetness, 0.f, 1.f) : 0.f;
+    Sound.RainWindSpeedMps = (Sound.RainIntensity > 1e-4f) ? FMath::Lerp(2.5f, 14.0f, Sound.RainIntensity) : 0.f;
+    Sound.EgoRainOcclusion = Route.Survey.IsValid()
+        ? FMath::Clamp(Route.Survey->QueryOverheadRainOcclusion(CarPosCm, CarStationM), 0.f, 1.f)
+        : 0.f;
+    Sound.ListenerRainOcclusion = Sound.EgoRainOcclusion;
+    Sound.bTvBroadcast = 0u;
+    Sound.bPerWheelWetnessAuthoritative = ContactSim.IsValid() ? 1u : 0u;
+
     if (IsValid(Circuit))
     {
         const double RibCm = Circuit->GetSurvey()->KerbStyle.RibPitchCm;
@@ -467,7 +482,8 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     }
 
     const bool bWetMode = TireState.bBrakePackage && TireState.BrakeControllerConfig.bWetMode;
-    WTel.CompoundKind = bWetMode ? 2u : (bGT3 ? 0u : 1u);
+    const bool bWetCompound = (ActiveTireCompound == ETourTireCompound::Wet) || bWetMode;
+    WTel.CompoundKind = bWetCompound ? 2u : (bGT3 ? 0u : 1u);
 
     if (TireState.bBrakePackage)
     {
@@ -482,7 +498,7 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         WTel.MaxBrakeTorqueNm[1] = bGT3 ? 2100.f : 2400.f;
     }
 
-    float MaxWetness = bWetMode ? 1.f : 0.f;
+    float MaxWetness = ContactSim.IsValid() ? 0.f : (bWetMode ? 1.f : Sound.TrackWetnessGlobal);
     float RealScrubSum = 0.f;
     float RealKerbSum = 0.f;
 
@@ -505,7 +521,7 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         const float CornerRadiusM = FMath::Clamp(float(TireState.Profile.WheelRadiusForCorner(I)), 0.20f, 0.55f);
         WTel.WheelRadiusM[I] = CornerRadiusM;
 
-        float WheelWet = bWetMode ? 1.f : 0.f;
+        float WheelWet = ContactSim.IsValid() ? 0.f : (bWetMode ? 1.f : Sound.TrackWetnessGlobal);
         int32 ResolvedSurf = 0;
         if (ContactSim)
         {
@@ -517,8 +533,11 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
             WTel.GrassFraction[I] = FMath::Clamp(FMath::Max(FiniteOr(P.GrassFraction, 0.f), FiniteOr(PatchInfo.GrassFraction, 0.f)), 0.f, 1.f);
             WTel.OffTrackFraction[I] = FMath::Clamp(FMath::Max(FiniteOr(P.OffTrackFraction, 0.f), FiniteOr(PatchInfo.OffTrackFraction, 0.f)), 0.f, 1.f);
             WTel.HeightRangeM[I] = FMath::Max(FiniteOr(PatchInfo.HeightRangeM, 0.f), 0.f);
-            WheelWet = FMath::Max(WheelWet, FMath::Clamp(FiniteOr(P.Wetness, 0.f), 0.f, 1.f));
+            WheelWet = FMath::Clamp(FiniteOr(P.Wetness, 0.f), 0.f, 1.f);
             WTel.WheelWetness[I] = WheelWet;
+            const float DepthMm = FMath::Max(FiniteOr(P.WaterDepthMm, 0.f), FiniteOr(W.WaterDepthMm, 0.f));
+            WTel.WheelWaterDepthMm[I] = FMath::Clamp(DepthMm, 0.f, 15.f);
+            WTel.WheelAquaplaneRatio[I] = FMath::Clamp(FiniteOr(W.HydroplaneFactor, 0.f), 0.f, 1.f);
             MaxWetness = FMath::Max(MaxWetness, WheelWet);
 
             // Real surface polygon classification (Item 206 Fix 3 + Wave 1B):
@@ -973,7 +992,25 @@ void ATourDriver::PublishFocusedAudio()
     TourSound::FFrame Sound = Focus->LastSoundFrame;
     Sound.Hood = !bInspect && !bTvAudioMode && Chase.View == FTourChaseCamera::EView::Hood;
     Sound.Far = bInspect || bTvAudioMode || Chase.View == FTourChaseCamera::EView::Far;
+    Sound.bTvBroadcast = bTvAudioMode ? 1u : 0u;
     Sound.NumRivals = 0;
+
+    // 3D Listener overhead rain occlusion: independently query the active camera/listener position
+    // so TV broadcast cameras and chase cameras decouple cleanly from EgoRainOcclusion & ConcretePitWall.
+    if (Focus->Route.Survey.IsValid())
+    {
+        FVector OcclListenerPos, OcclListenerVel;
+        FRotator OcclListenerRot;
+        ComputeAudioListener(OcclListenerPos, OcclListenerRot, OcclListenerVel);
+        double ListenerStationM = -1.0;
+        if (!bTvAudioMode && Focus->Route.Length > 0. && !Focus->Route.Points.IsEmpty())
+        {
+            const TourDrive::FProjection LProj = Focus->Route.Project3D(OcclListenerPos, Focus->LastRoadEdge);
+            ListenerStationM = LProj.Along * 0.01;
+        }
+        Sound.ListenerRainOcclusion = FMath::Clamp(
+            Focus->Route.Survey->QueryOverheadRainOcclusion(OcclListenerPos, ListenerStationM), 0.f, 1.f);
+    }
 
     auto FillRivalSlot = [](TourSound::FRivalFrame& Dst, int32 CarIdx, const ATourDriver* Car,
         const TourAudio::FDualAnchorGeometry& Geom, float FinalDistanceM)
@@ -1012,6 +1049,25 @@ void ATourDriver::PublishFocusedAudio()
         Dst.TireScrub = FMath::Max(Src.Road.Scrub, RivalUnifiedSlip);
         Dst.Kerb = Src.Road.Kerb;
         Dst.UnderpassBoost = FMath::Clamp(Src.UnderpassReverbBoost, 0.f, TourSound::UnderpassReverbBoostMax);
+
+        float RivalWetMean = 0.f;
+        float RivalMaxPuddleMm = 0.f;
+        if (Src.Wheel.bValid)
+        {
+            for (int32 WIdx = 0; WIdx < TourSound::NumWheels; ++WIdx)
+            {
+                RivalWetMean += FMath::Clamp(Src.Wheel.WheelWetness[WIdx], 0.f, 1.f);
+                RivalMaxPuddleMm = FMath::Max(RivalMaxPuddleMm, FMath::Clamp(Src.Wheel.WheelWaterDepthMm[WIdx], 0.f, 15.f));
+            }
+            RivalWetMean *= 0.25f;
+        }
+        else
+        {
+            RivalWetMean = FMath::Clamp(Src.TrackWetnessGlobal, 0.f, 1.f);
+        }
+        const float RivalSpdGate = FMath::SmoothStep(25.f, 160.f, Src.SpeedKph);
+        Dst.WetSpray = FMath::Clamp(RivalWetMean * RivalSpdGate, 0.f, 1.f);
+        Dst.PuddleDepthMm = RivalMaxPuddleMm;
     };
 
     if (bTvAudioMode)
@@ -1167,7 +1223,7 @@ void ATourDriver::PublishFocusedAudio()
     Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)] = 1.f;
     Sound.VehicleLpfAlpha = FMath::Clamp(FinishPresentation.AudioLpfAlpha, 0.f, 1.f);
 
-    if (bHasOfflineAudio && LastAudioFocusCarIndex != FocusCarIndex
+    if (bHasOfflineAudio && !bTvAudioMode && LastAudioFocusCarIndex != FocusCarIndex
         && OfflineAudioCapturer->GetCapturedVideoFrames() > 0)
     {
         OfflineAudioCapturer->ResetDrive();

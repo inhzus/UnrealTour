@@ -15,6 +15,7 @@ static TAutoConsoleVariable<float> AmbienceGain(TEXT("tour.Audio.Ambience"), 1.f
 static TAutoConsoleVariable<float> RivalGain(TEXT("tour.Audio.Rivals"), 1.0f, TEXT("Multi-car spatial rival gain [0,1]"));
 static TAutoConsoleVariable<float> ImpactGain(TEXT("tour.Audio.Impacts"), 0.90f, TEXT("Collision impact & scrape SFX gain [0,1]"));
 static TAutoConsoleVariable<float> StartLightsGain(TEXT("tour.Audio.StartLights"), 0.85f, TEXT("Standing start lights cue gain [0,1]"));
+static TAutoConsoleVariable<float> RainGain(TEXT("tour.Audio.Rain"), 1.0f, TEXT("Procedural dynamic rain soundscape diagnostic gain [0,1]"));
 static TAutoConsoleVariable<int32> DebugMetersCvar(TEXT("tour.Audio.DebugMeters"), 0,
     TEXT("Log 8-bus RMS/peak/momentary LUFS, voice steals, and block CPU us (0=off, 1=1Hz summary)"));
 
@@ -176,6 +177,8 @@ void UTourAudioComponent::Publish(TourSound::FFrame Frame)
     Frame.Rivals = FMath::Clamp(TourSound::RivalGain.GetValueOnGameThread(), 0.f, 1.f);
     Frame.Impacts = FMath::Clamp(TourSound::ImpactGain.GetValueOnGameThread(), 0.f, 1.f);
     Frame.StartLights = FMath::Clamp(TourSound::StartLightsGain.GetValueOnGameThread(), 0.f, 1.f);
+    const float RainCvar = FMath::Clamp(TourSound::RainGain.GetValueOnGameThread(), 0.f, 1.f);
+    Frame.RainIntensity = FMath::Clamp(Frame.RainIntensity * RainCvar, 0.f, 1.f);
     Frame.NumImpacts = uint8(RecentImpactCount);
     for (int32 I = 0; I < RecentImpactCount; ++I)
     {

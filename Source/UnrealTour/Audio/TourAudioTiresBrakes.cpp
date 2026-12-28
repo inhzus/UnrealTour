@@ -159,6 +159,10 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         D.BurnoutChirpBpR.Tune(Rate, 865.f, 4.2f);
         D.LockShudderBpL.Tune(Rate, 225.f, 1.8f);
         D.LockShudderBpR.Tune(Rate, 245.f, 1.8f);
+        D.PuddleWhooshBpL.Tune(Rate, 340.f, 0.95f);
+        D.PuddleWhooshBpR.Tune(Rate, 365.f, 0.95f);
+        D.PuddleSplashBpL.Tune(Rate, 2350.f, 0.85f);
+        D.PuddleSplashBpR.Tune(Rate, 2550.f, 0.85f);
         D.bFiltersInit = true;
     }
 
@@ -204,6 +208,9 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     float TargetGrass[2] = {0.f, 0.f};
     float TargetGravel[2] = {0.f, 0.f};
     float TargetWetSpray[2] = {0.f, 0.f};
+    float SideMaxPuddleDepthMm[2] = {0.f, 0.f};
+    float SideMaxAquaplane[2] = {0.f, 0.f};
+    float SideHardLoad[2] = {0.f, 0.f};
 
     float PitchNum[2] = {0.f, 0.f}, PitchDen[2] = {0.f, 0.f};
     float BrightNum[2] = {0.f, 0.f}, BrightDen[2] = {0.f, 0.f};
@@ -228,6 +235,9 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     bool bAbsValveEdge[2] = {false, false};
 
     const float GlobalWet = Unit(SafeFinite(W.Wetness, 0.f));
+    const bool bAuthoritativeWet = (State.bPerWheelWetnessAuthoritative != 0u);
+    const float SpeedSqRaw = SpeedNorm * SpeedNorm;
+    const float WetSpeedSqCurve = SpeedSqRaw / (1.f + 0.55f * SpeedSqRaw);
     const float MaxBrkFrontNm = (W.MaxBrakeTorqueNm[0] > 200.f) ? W.MaxBrakeTorqueNm[0] : (bGT3 ? 3800.f : 4500.f);
     const float MaxBrkRearNm  = (W.MaxBrakeTorqueNm[1] > 200.f) ? W.MaxBrakeTorqueNm[1] : (bGT3 ? 2100.f : 2400.f);
 
@@ -285,17 +295,32 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             if (Surf == 4) GravelW = FMath::Max(GravelW, Unit(1.f - KerbW));
             float GrassW = Unit(SafeFinite(W.GrassFraction[I], 0.f));
             if (Surf == 3) GrassW = FMath::Max(GrassW, Unit(1.f - KerbW - GravelW));
-            if (Surf == 0 || Surf == 1 || Surf == 5)
+            if (Surf == 0 || Surf == 1 || Surf == 5 || Surf == 6)
             {
-                // DryAsphalt (0), WetAsphalt (1), and PavedRunoff (5): strictly 0 gravel/pebble pings!
+                // DryAsphalt (0), WetAsphalt (1), PavedRunoff (5), and PaintedLine (6): strictly 0 gravel/pebble pings!
                 GravelW = 0.f;
-                if (GrassW < 0.01f || Surf == 5) GrassW = 0.f;
+                if (GrassW < 0.01f || Surf == 5 || Surf == 6) GrassW = 0.f;
             }
             const float SoftW = Unit(GrassW + GravelW);
             const float HardW = Unit(1.f - SoftW);
 
-            float WheelWet = FMath::Max(GlobalWet, Unit(SafeFinite(W.WheelWetness[I], 0.f)));
-            if (Surf == 1) WheelWet = FMath::Max(WheelWet, 0.65f);
+            // Wave 2E: When bPerWheelWetnessAuthoritative == 1, trust per-wheel WheelWetness[I] directly
+            // (NEVER Max with GlobalWet or force Surf==1 -> 0.65 floor) so Dynamic Dry Line dries cleanly!
+            // Preserve legacy fallback when flag == 0 so legacy tests (TourSoundTests.cpp:2621-2628) pass.
+            float WheelWet = Unit(SafeFinite(W.WheelWetness[I], 0.f));
+            if (!bAuthoritativeWet)
+            {
+                WheelWet = FMath::Max(GlobalWet, WheelWet);
+                if (Surf == 1) WheelWet = FMath::Max(WheelWet, 0.65f);
+            }
+            const float WheelDepthMm = FMath::Clamp(SafeFinite(W.WheelWaterDepthMm[I], 0.f), 0.f, 15.f);
+            const float WheelAquaplane = Unit(SafeFinite(W.WheelAquaplaneRatio[I], 0.f));
+            if (HardW > 0.01f)
+            {
+                SideMaxPuddleDepthMm[Side] = FMath::Max(SideMaxPuddleDepthMm[Side], WheelDepthMm);
+                SideMaxAquaplane[Side] = FMath::Max(SideMaxAquaplane[Side], WheelAquaplane);
+                SideHardLoad[Side] += LoadW * HardW;
+            }
 
             // 1) Decoupled MF6.2 Lateral Slip & Wave 1B Drift Progression:
             //    Stage 1 (0.55-0.85x): approaching-limit low rubber groan
@@ -353,7 +378,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             const float TempPitchMul = 1.f + FMath::Clamp((85.f - EffTempC) * 0.0014f, -0.10f, 0.08f);
             const float LoadPitchMul = 1.f - 0.045f * FMath::Clamp(LoadRatio - 1.f, -0.7f, 1.4f);
             const float AxlePitchMul = bFront ? 1.07f : 0.90f; // Front sharper, Rear meatier/deeper
-            const float WetSquealDamp = 1.f - 0.45f * WheelWet;
+            const float WetSquealDamp = (1.f - 0.45f * WheelWet) * (1.f - 0.65f * WheelAquaplane);
             const float WetPitchMul = 1.f + 0.08f * WheelWet;
             const float WheelPitch = CompoundPitchMul * TempPitchMul * LoadPitchMul * AxlePitchMul * WetPitchMul;
 
@@ -453,7 +478,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
             if (WheelWet > 0.01f && HardW > 0.01f)
             {
-                TargetWetSpray[Side] += LoadW * HardW * WheelWet * Moving * FMath::Pow(FMath::Max(SpeedNorm, 0.001f), 1.25f);
+                // Physical Speed^2 spray curve (soft-compressed at >260 km/h, calibrated to clear 180 km/h >2.5x gate).
+                TargetWetSpray[Side] += LoadW * HardW * WheelWet * Moving * WetSpeedSqCurve;
             }
         }
 
@@ -556,6 +582,57 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     D.GravelGainR     += SubMed * (TargetGravel[1]     - D.GravelGainR);
     D.WetSprayGainL   += SubMed * (TargetWetSpray[0]   - D.WetSprayGainL);
     D.WetSprayGainR   += SubMed * (TargetWetSpray[1]   - D.WetSprayGainR);
+
+    // Wave 2E: Pool-free persistent L/R puddle splash & whoosh state machine (ZERO FHybridOneShotPool contention!).
+    // Triggers rising-edge splash burst at WheelWaterDepthMm >= 1.5 mm with 90 ms per-side debounce.
+    // Exact zero-Exp fast bypass when dry (0 puddle depth & 0 active puddle state).
+    const bool bAnyPuddleState = (SideMaxPuddleDepthMm[0] > 0.f || SideMaxPuddleDepthMm[1] > 0.f
+        || D.PuddleSplashEnvL > 0.f || D.PuddleSplashEnvR > 0.f
+        || D.PuddleWhooshL > 0.f || D.PuddleWhooshR > 0.f
+        || D.PuddleDebounceL > 0.f || D.PuddleDebounceR > 0.f
+        || D.bInPuddleL || D.bInPuddleR);
+    if (bAnyPuddleState)
+    {
+        D.PuddleDebounceL = FMath::Max(0.f, D.PuddleDebounceL - SubDt);
+        D.PuddleDebounceR = FMath::Max(0.f, D.PuddleDebounceR - SubDt);
+        const float PuddleWhooshAtk = 1.f - FMath::Exp(-SubDt / 0.006f);
+        const float PuddleWhooshRel = 1.f - FMath::Exp(-SubDt / 0.075f);
+        const float PuddleSpeedScale = FMath::Clamp(SpeedMps / 50.f, 0.f, 1.30f);
+
+        float TargetPuddleWhoosh[2] = {0.f, 0.f};
+        auto UpdatePuddleSide = [&](int32 Side, float& SplashEnv, float& SplashAtk, float& Whoosh,
+            float& Debounce, float& PrevDepth, bool& bInPuddle)
+        {
+            const float DepthMm = SideMaxPuddleDepthMm[Side];
+            const float LoadAmt = FMath::Min(SideHardLoad[Side], 1.35f);
+            const bool bDeepNow = (DepthMm >= 1.5f) && (SpeedMps > 5.0f) && (LoadAmt > 0.01f);
+            const bool bRisingEdge = bDeepNow && (!bInPuddle || (DepthMm - PrevDepth >= 1.2f));
+            if (bRisingEdge && Debounce <= 0.f)
+            {
+                const float DepthNorm = FMath::Clamp((DepthMm - 1.1f) / 5.5f, 0.18f, 1.15f);
+                const float Amp = FMath::Clamp(DepthNorm * FMath::Max(PuddleSpeedScale, 0.25f) * LoadAmt, 0.15f, 1.35f);
+                SplashEnv = FMath::Max(SplashEnv, Amp);
+                if (SplashAtk < 0.05f) SplashAtk = 0.05f;
+                Debounce = 0.090f; // 90 ms per-side debounce
+            }
+            bInPuddle = (DepthMm >= 1.1f);
+            PrevDepth = DepthMm;
+
+            if (DepthMm > 0.8f && SpeedMps > 4.0f && LoadAmt > 0.01f)
+            {
+                const float DepthGate = FMath::SmoothStep(0.8f, 2.2f, DepthMm);
+                const float DepthScale = FMath::Clamp(0.45f + 0.55f * (DepthMm / 6.0f), 0.f, 1.25f);
+                const float AquaBoost = 1.f + 0.28f * SideMaxAquaplane[Side];
+                TargetPuddleWhoosh[Side] = DepthGate * DepthScale * PuddleSpeedScale * LoadAmt * AquaBoost;
+            }
+            SmoothAsym(Whoosh, TargetPuddleWhoosh[Side], PuddleWhooshAtk, PuddleWhooshRel);
+            if (Whoosh < 1e-5f && TargetPuddleWhoosh[Side] <= 0.f) Whoosh = 0.f;
+        };
+        UpdatePuddleSide(0, D.PuddleSplashEnvL, D.PuddleSplashAttackL, D.PuddleWhooshL,
+            D.PuddleDebounceL, D.PrevPuddleDepthL, D.bInPuddleL);
+        UpdatePuddleSide(1, D.PuddleSplashEnvR, D.PuddleSplashAttackR, D.PuddleWhooshR,
+            D.PuddleDebounceR, D.PrevPuddleDepthR, D.bInPuddleR);
+    }
 
     SmoothAsym(D.BrakeBiteGainL, TargetBrakeBite[0], SubBrakeAtk, SubBrakeRel);
     SmoothAsym(D.BrakeBiteGainR, TargetBrakeBite[1], SubBrakeAtk, SubBrakeRel);
@@ -938,25 +1015,108 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
     }
 
-    // 6) Wet-Asphalt Hiss / Water Spray Layer (2.0-7.2 kHz speed-modulated stereo spray).
-    if (D.WetSprayGainL > 0.0008f || D.WetSprayGainR > 0.0008f)
+    // 6) Wave 2E: Dual-Band Pink Wet-Asphalt Dry-Line Hiss + Pool-Free Persistent L/R Puddle Splash & Whoosh.
+    //    Uses dedicated RainDsp.Rng so dry audio & FVoice::Rng sequence remain 100% bit-identical!
+    const bool bRunWetHiss = (D.WetSprayGainL > 0.0008f || D.WetSprayGainR > 0.0008f);
+    const bool bRunPuddle = (D.PuddleSplashEnvL > 0.0008f || D.PuddleSplashEnvR > 0.0008f
+        || D.PuddleWhooshL > 0.0008f || D.PuddleWhooshR > 0.0008f);
+    if (bRunWetHiss || bRunPuddle)
     {
-        const float HpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 1900.f * Dt);
-        const float LpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 7200.f * Dt);
-        const float GL = D.WetSprayGainL * 0.26f;
-        const float GR = D.WetSprayGainR * 0.26f;
+        const float BodyHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 550.f * Dt);
+        const float BodyLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 1800.f * Dt);
+        const float SprayHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 2000.f * Dt);
+        const float SprayLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 6500.f * Dt);
+        const float HoodLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 4200.f * Dt);
+        const float HoodBlend = Unit(State.Hood);
+        const float GL = D.WetSprayGainL * 0.94f;
+        const float GR = D.WetSprayGainR * 0.94f;
+
+        const float SplashDecay = FMath::Exp(-Dt / 0.048f);
+        const float SplashAtkCoef = 1.f - FMath::Exp(-Dt / 0.0020f);
+        constexpr float PanWetMain = 0.97f;
+        constexpr float PanWetCross = 0.12f;
+
         for (int32 I = 0; I < Count; ++I)
         {
-            const float NL = Rng.NextSigned();
-            const float NR = Rng.NextSigned();
-            D.WetHpLpL += HpCoef * (NL - D.WetHpLpL);
-            D.WetBandLpL += LpCoef * ((NL - D.WetHpLpL) - D.WetBandLpL);
-            D.WetHpLpR += HpCoef * (NR - D.WetHpLpR);
-            D.WetBandLpR += LpCoef * ((NR - D.WetHpLpR) - D.WetBandLpR);
-            const float OutL = D.WetBandLpL * GL;
-            const float OutR = D.WetBandLpR * GR;
-            TireBus.BufL[I] += OutL * PanMain + OutR * PanCross;
-            TireBus.BufR[I] += OutR * PanMain + OutL * PanCross;
+            const float NL = RainDsp.Rng.NextSigned();
+            const float NR = RainDsp.Rng.NextSigned();
+
+            // Decorrelated 3-state pink noise per side for natural wet tread drainage & splash body.
+            D.WetPink0L = 0.99765f * D.WetPink0L + NL * 0.0990460f;
+            D.WetPink1L = 0.96300f * D.WetPink1L + NL * 0.2965164f;
+            D.WetPink2L = 0.57000f * D.WetPink2L + NL * 1.0526913f;
+            const float PinkL = (D.WetPink0L + D.WetPink1L + D.WetPink2L + NL * 0.1848f) * 0.14f;
+
+            D.WetPink0R = 0.99765f * D.WetPink0R + NR * 0.0990460f;
+            D.WetPink1R = 0.96300f * D.WetPink1R + NR * 0.2965164f;
+            D.WetPink2R = 0.57000f * D.WetPink2R + NR * 1.0526913f;
+            const float PinkR = (D.WetPink0R + D.WetPink1R + D.WetPink2R + NR * 0.1848f) * 0.14f;
+
+            float OutL = 0.f;
+            float OutR = 0.f;
+
+            if (bRunWetHiss)
+            {
+                // Band 1: 550-1800 Hz tread drainage body; Band 2: 2.0-6.5 kHz pink-tilted spray hiss.
+                D.WetBodyHpLpL += BodyHpCoef * (PinkL - D.WetBodyHpLpL);
+                D.WetBodyLpL += BodyLpCoef * ((PinkL - D.WetBodyHpLpL) - D.WetBodyLpL);
+                const float SpraySrcL = 0.55f * PinkL + 0.45f * NL;
+                D.WetHpLpL += SprayHpCoef * (SpraySrcL - D.WetHpLpL);
+                D.WetBandLpL += SprayLpCoef * ((SpraySrcL - D.WetHpLpL) - D.WetBandLpL);
+                float HissL = (D.WetBodyLpL * 1.45f + D.WetBandLpL * 1.25f) * GL;
+
+                D.WetBodyHpLpR += BodyHpCoef * (PinkR - D.WetBodyHpLpR);
+                D.WetBodyLpR += BodyLpCoef * ((PinkR - D.WetBodyHpLpR) - D.WetBodyLpR);
+                const float SpraySrcR = 0.55f * PinkR + 0.45f * NR;
+                D.WetHpLpR += SprayHpCoef * (SpraySrcR - D.WetHpLpR);
+                D.WetBandLpR += SprayLpCoef * ((SpraySrcR - D.WetHpLpR) - D.WetBandLpR);
+                float HissR = (D.WetBodyLpR * 1.45f + D.WetBandLpR * 1.25f) * GR;
+
+                // 4.2 kHz wheel-arch isolation LPF in Hood/Cockpit view.
+                if (HoodBlend > 0.01f)
+                {
+                    D.WetHoodLpL += HoodLpCoef * (HissL - D.WetHoodLpL);
+                    D.WetHoodLpR += HoodLpCoef * (HissR - D.WetHoodLpR);
+                    HissL = FMath::Lerp(HissL, D.WetHoodLpL, HoodBlend);
+                    HissR = FMath::Lerp(HissR, D.WetHoodLpR, HoodBlend);
+                }
+                else
+                {
+                    D.WetHoodLpL = HissL;
+                    D.WetHoodLpR = HissR;
+                }
+                OutL += HissL;
+                OutR += HissR;
+            }
+
+            if (bRunPuddle)
+            {
+                if (D.PuddleSplashEnvL > 0.0005f || D.PuddleWhooshL > 0.0005f)
+                {
+                    D.PuddleSplashAttackL += SplashAtkCoef * (1.f - D.PuddleSplashAttackL);
+                    const float SplashL = D.PuddleSplashEnvL * D.PuddleSplashAttackL;
+                    const float WhooshExcL = PinkL * 2.2f + NL * 0.35f;
+                    const float WhooshSigL = D.PuddleWhooshBpL.Tick(WhooshExcL) * (D.PuddleWhooshL * 0.46f + SplashL * 0.54f);
+                    const float BurstSigL = D.PuddleSplashBpL.Tick(NL * 0.65f + PinkL * 0.90f) * (SplashL * 0.34f);
+                    OutL += FastTanh((WhooshSigL + BurstSigL) * 1.25f) * 0.85f;
+                    D.PuddleSplashEnvL *= SplashDecay;
+                    if (D.PuddleSplashEnvL < 0.0005f) { D.PuddleSplashEnvL = 0.f; D.PuddleSplashAttackL = 0.f; }
+                }
+                if (D.PuddleSplashEnvR > 0.0005f || D.PuddleWhooshR > 0.0005f)
+                {
+                    D.PuddleSplashAttackR += SplashAtkCoef * (1.f - D.PuddleSplashAttackR);
+                    const float SplashR = D.PuddleSplashEnvR * D.PuddleSplashAttackR;
+                    const float WhooshExcR = PinkR * 2.2f + NR * 0.35f;
+                    const float WhooshSigR = D.PuddleWhooshBpR.Tick(WhooshExcR) * (D.PuddleWhooshR * 0.46f + SplashR * 0.54f);
+                    const float BurstSigR = D.PuddleSplashBpR.Tick(NR * 0.65f + PinkR * 0.90f) * (SplashR * 0.34f);
+                    OutR += FastTanh((WhooshSigR + BurstSigR) * 1.25f) * 0.85f;
+                    D.PuddleSplashEnvR *= SplashDecay;
+                    if (D.PuddleSplashEnvR < 0.0005f) { D.PuddleSplashEnvR = 0.f; D.PuddleSplashAttackR = 0.f; }
+                }
+            }
+
+            TireBus.BufL[I] += OutL * PanWetMain + OutR * PanWetCross;
+            TireBus.BufR[I] += OutR * PanWetMain + OutL * PanWetCross;
         }
     }
 

@@ -5,6 +5,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "ProceduralMeshComponent.h"
 #include "Camera/TourChaseCamera.h"
+#include "Camera/TourTvDirector.h"
 #include "TourDisplay.h"
 #include "TourDrive.h"
 #include "TourRoute.h"
@@ -261,6 +262,16 @@ public:
     const TArray<TourRace::FCarStanding>& GetStandings() const { return Standings; }
     const TourRace::FDriverIdentity& GetDriverIdentity() const { return DriverIdentity; }
     int32 GetCarRank(int32 CarIndex) const;
+    // --- Spectate Broadcast TV Director Camera (Item 365 Wave 1) ---
+    bool IsTvBroadcastCameraActive() const
+    {
+        return bTvBroadcastCamera && IsSpectatorSession() && !bMenu && !bInspect && !bPhoto && TvDirector.IsConfigured();
+    }
+    FString GetTvCameraHudLabel() const;
+    const FTourTvDirector& GetTvDirector() const { return TvDirector; }
+    void SetTvBroadcastCameraActive(bool bActive);
+    void CycleSpectateCameraView();
+    void ForceNextTvCameraRig();
     int32 GetLastAudioFocusCarIndex() const { return LastAudioFocusCarIndex; }
     double GetLastAudioRpm() const { return LastAudioRpm; }
     int32 GetCarContactCount() const { return CarContacts; }
@@ -516,6 +527,7 @@ private:
     void RequestMenuShot(const FString& Name);
     void ApplyMenuCamera();                                                  // Mode/TourModeCamera.cpp
     void UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, double Kerb, const TourDrive::FProjection& Road);
+    bool CheckTvCameraLineOfSight(const FVector& CamPosCm, const FVector& TargetRoofCm) const;
     void UpdateInspectAndPhotoCamera(APlayerController* PC, float Dt, bool Live,
         bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos);
     bool TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,           // Mode/TourModeCapture.cpp
@@ -535,6 +547,12 @@ private:
 
     // --- Camera & Vehicle Runtime State ---
     FTourChaseCamera Chase;
+    FTourTvDirector TvDirector;
+    bool bTvBroadcastCamera = false;
+    bool bPendingTvForceCutNextRig = false;
+    double TvLosCheckAccumS = 0.0;
+    bool bTvLastLosOccluded = false;
+    double TvAudioCutEnvelopeTimerS = 0.0;
     float Steer = 0, ManualDriverSteerDeg = 0, Azimuth = 0, Elevation = 14, Distance = 660;
     TourSteering::FCountersteerAssistState CountersteerAssistState;
     TourBrakeModes::FAutoBrakeState AutoBrakeAssistState;

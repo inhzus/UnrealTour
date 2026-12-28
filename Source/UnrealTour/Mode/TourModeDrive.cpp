@@ -725,7 +725,19 @@ bool ATourDriver::HandleDriveSessionInput(APlayerController* PC, float Dt, bool 
             PC->WasInputKeyJustPressed(EKeys::V),
             PC->WasInputKeyJustPressed(EKeys::Gamepad_Special_Left)))
     {
-        Chase.CycleView();
+        if (IsSpectatorSession())
+        {
+            CycleSpectateCameraView();
+        }
+        else
+        {
+            Chase.CycleView();
+        }
+    }
+    if (!bMenuBlocking && !bInspect && IsTvBroadcastCameraActive()
+        && (PC->WasInputKeyJustPressed(EKeys::C) || PC->WasInputKeyJustPressed(EKeys::Gamepad_RightThumbstick)))
+    {
+        ForceNextTvCameraRig();
     }
     if (!bMenuBlocking && IsSpectatorSession() && RaceCars.Num() > 1)
     {

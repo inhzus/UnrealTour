@@ -683,6 +683,19 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
 
 void ATourDriver::ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVector& OutVelMps) const
 {
+    if (IsTvBroadcastCameraActive())
+    {
+        const FTourTvDirectorOutput& TvOut = TvDirector.GetLastOutput();
+        if (TvOut.bValid)
+        {
+            OutPos = TvOut.CamWorldPosCm;
+            OutRot = TvOut.CamWorldRot;
+            OutVelMps = TvOut.CamWorldVelMps;
+            if (!FMath::IsFinite(OutVelMps.X) || !FMath::IsFinite(OutVelMps.Y) || !FMath::IsFinite(OutVelMps.Z))
+                OutVelMps = FVector::ZeroVector;
+            return;
+        }
+    }
     const ATourDriver* Focus = GetFocusedCar();
     if (!Focus)
     {
@@ -727,15 +740,16 @@ void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EI
         return;
 
     const ATourDriver* Focus = GetFocusedCar();
-    const FVector FocusPos = Focus ? Focus->GetActorLocation() : GetActorLocation();
+    const bool bTvAudioMode = IsTvBroadcastCameraActive() && TvDirector.GetLastOutput().bValid;
     FVector ListenerPos, ListenerVelMps;
     FRotator ListenerRot;
     ComputeAudioListener(ListenerPos, ListenerRot, ListenerVelMps);
+    const FVector SpatialFocusPos = bTvAudioMode ? ListenerPos : (Focus ? Focus->GetActorLocation() : GetActorLocation());
 
     // Unified Dual-Anchor Spatializer geometry shared cleanly with Rivals & Scrapes.
     const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
         WorldLocation, FVector::ZeroVector, FVector::ForwardVector,
-        FocusPos, ListenerPos, ListenerRot, ListenerVelMps);
+        SpatialFocusPos, ListenerPos, ListenerRot, ListenerVelMps);
     if (!FMath::IsFinite(Geom.DistanceM) || Geom.DistanceM > TourAudio::FSpatializer::EventCullEndM)
         return;
 
@@ -755,6 +769,7 @@ void ATourDriver::PublishFocusedAudio()
 {
     const ATourDriver* Focus = GetFocusedCar();
     if (!Focus) return;
+    const bool bTvAudioMode = IsTvBroadcastCameraActive() && TvDirector.GetLastOutput().bValid;
 
     // Wave 2C: Consume authoritative Physics-Thread FTourCollisionEvent telemetry
     // (clean ClosingVnMps, TangentialVtMps, LocalDeltaVMps, Material & Vehicle MassKg)
@@ -762,10 +777,10 @@ void ATourDriver::PublishFocusedAudio()
     if (DriveSound)
     {
         const double WorldNowSec = GetWorld() ? GetWorld()->GetTimeSeconds() : Time;
-        const FVector FocusPos = Focus->GetActorLocation();
         FVector ListenerPos, ListenerVelMps;
         FRotator ListenerRot;
         ComputeAudioListener(ListenerPos, ListenerRot, ListenerVelMps);
+        const FVector FocusPos = bTvAudioMode ? ListenerPos : Focus->GetActorLocation();
 
         auto ConsumeCollisionEventAudio = [&](ATourDriver* Car)
         {
@@ -844,11 +859,125 @@ void ATourDriver::PublishFocusedAudio()
     }
 
     TourSound::FFrame Sound = Focus->LastSoundFrame;
-    Sound.Hood = !bInspect && Chase.View == FTourChaseCamera::EView::Hood;
-    Sound.Far = bInspect || Chase.View == FTourChaseCamera::EView::Far;
+    Sound.Hood = !bInspect && !bTvAudioMode && Chase.View == FTourChaseCamera::EView::Hood;
+    Sound.Far = bInspect || bTvAudioMode || Chase.View == FTourChaseCamera::EView::Far;
     Sound.NumRivals = 0;
 
-    if (RaceCars.Num() > 1)
+    auto FillRivalSlot = [](TourSound::FRivalFrame& Dst, int32 CarIdx, const ATourDriver* Car,
+        const TourAudio::FDualAnchorGeometry& Geom, float FinalDistanceM)
+    {
+        const TourSound::FFrame& Src = Car->LastSoundFrame;
+        Dst = {};
+        Dst.CarIndex = CarIdx;
+        Dst.Profile = Src.Profile;
+        Dst.DistanceM = FinalDistanceM;
+        Dst.Pan = Geom.Pan;
+        Dst.FrontDot = Geom.FrontDot;
+        Dst.ExhaustDot = Geom.ExhaustDot;
+        Dst.RadialVelMps = Geom.RadialVelMps;
+        Dst.SpeedKph = Src.SpeedKph;
+        Dst.Rpm = Src.Rpm;
+        Dst.RedlineRpm = Src.RedlineRpm;
+        Dst.Throttle = Src.Throttle;
+        Dst.Gear = Src.Gear;
+        Dst.bPhysicsGearbox = Src.bPhysicsGearbox;
+        Dst.PhysicsShiftCut = Src.PhysicsShiftCut;
+        Dst.PhysicsBlip = Src.PhysicsBlip;
+        Dst.bPhysicsLimiter = Src.bPhysicsLimiter;
+        Dst.TurboBoost = Src.TurboBoost;
+        Dst.MotorRpm = Src.MotorRpm;
+        Dst.MotorLoad = Src.MotorLoad;
+        Dst.RegenLoad = Src.RegenLoad;
+        float RivalUnifiedSlip = 0.f;
+        if (Src.Wheel.bValid)
+        {
+            for (int32 WIdx = 0; WIdx < TourSound::NumWheels; ++WIdx)
+            {
+                RivalUnifiedSlip = FMath::Max(RivalUnifiedSlip,
+                    FMath::Max3(Src.Wheel.BurnoutIntensity[WIdx], Src.Wheel.DriftIntensity[WIdx], Src.Wheel.LockupIntensity[WIdx]));
+            }
+        }
+        Dst.TireScrub = FMath::Max(Src.Road.Scrub, RivalUnifiedSlip);
+        Dst.Kerb = Src.Road.Kerb;
+    };
+
+    if (bTvAudioMode)
+    {
+        // Wave 3 TV Trackside Pass-By Audio Routing (RFC Section 4.2, zero DSP changes):
+        //   - Listener sits at TV broadcast camera (CamPos, CamRot, ListenerVelMps).
+        //   - FocusCar is always promoted to Hero RivalSlots[0] with single-anchor FocusPosCm = CamPos
+        //     and telephoto broadcast mic distance compression so approach -> pass-by -> receding Doppler
+        //     and intake-to-exhaust timbre shift stay vivid at telephoto zoom ranges.
+        FVector CamPos, ListenerVelMps;
+        FRotator CamRot;
+        ComputeAudioListener(CamPos, CamRot, ListenerVelMps);
+        const FVector FocusWorldPos = Focus->GetActorLocation();
+
+        auto SafeVelMps = [](const ATourDriver* Car) -> FVector
+        {
+            FVector V = (Car && Car->Chassis) ? (Car->Chassis->GetPhysicsLinearVelocity() * .01) : FVector::ZeroVector;
+            if (!FMath::IsFinite(V.X) || !FMath::IsFinite(V.Y) || !FMath::IsFinite(V.Z))
+                V = FVector::ZeroVector;
+            return V;
+        };
+
+        // Slot 0: Focused car (never distance-culled).
+        const TourAudio::FDualAnchorGeometry FocusGeom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+            FocusWorldPos, SafeVelMps(Focus), Focus->GetActorForwardVector(),
+            /*FocusPosCm=*/CamPos, CamPos, CamRot, ListenerVelMps);
+        const float FocusAudioDistM = float(FTourTvDirector::CompressBroadcastAudioDistanceM(FocusGeom.DistanceM));
+        FillRivalSlot(Sound.RivalSlots[0], FocusCarIndex, Focus, FocusGeom, FocusAudioDistM);
+        int32 NextSlot = 1;
+
+        struct FTvRivalCand
+        {
+            int32 CarIndex = 0;
+            const ATourDriver* Car = nullptr;
+            double DistToCamM = 0.;
+            double DistToFocusM = 0.;
+            double ScoreDistM = 0.;
+            FVector CarPos = FVector::ZeroVector;
+        };
+        TArray<FTvRivalCand, TInlineAllocator<16>> Candidates;
+        constexpr double MaxTvRivalDistM = 240.;
+        constexpr double HysteresisBonusM = 4.;
+
+        for (int32 I = 0; I < RaceCars.Num(); ++I)
+        {
+            const ATourDriver* Car = RaceCars[I].Get();
+            if (!IsValid(Car) || Car == Focus || !Car->Chassis) continue;
+            const FVector CarPos = Car->GetActorLocation();
+            const double DistToCamM = ((CarPos - CamPos) * .01).Size();
+            const double DistToFocusM = ((CarPos - FocusWorldPos) * .01).Size();
+            if (!FMath::IsFinite(DistToCamM) || (DistToCamM > MaxTvRivalDistM && DistToFocusM > 35.0)) continue;
+            const bool bWasActive = LastAudioRivalIndices.Contains(I);
+            Candidates.Add({ I, Car, DistToCamM, DistToFocusM, bWasActive ? (DistToCamM - HysteresisBonusM) : DistToCamM, CarPos });
+        }
+        Candidates.Sort([](const FTvRivalCand& A, const FTvRivalCand& B)
+        {
+            return A.ScoreDistM < B.ScoreDistM;
+        });
+
+        LastAudioRivalIndices.Reset();
+        LastAudioRivalIndices.Add(FocusCarIndex);
+        const int32 ExtraCount = FMath::Min(Candidates.Num(), TourSound::MaxRivals - 1);
+        for (int32 K = 0; K < ExtraCount; ++K)
+        {
+            const FTvRivalCand& C = Candidates[K];
+            LastAudioRivalIndices.Add(C.CarIndex);
+            const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
+                C.CarPos, SafeVelMps(C.Car), C.Car->GetActorForwardVector(),
+                /*FocusPosCm=*/CamPos, CamPos, CamRot, ListenerVelMps);
+            // Apply telephoto broadcast mic distance compression to nearby (< 25 m) battle rivals too.
+            const float FinalDistM = (C.DistToFocusM <= 25.0)
+                ? float(FTourTvDirector::CompressBroadcastAudioDistanceM(Geom.DistanceM))
+                : Geom.DistanceM;
+            FillRivalSlot(Sound.RivalSlots[NextSlot], C.CarIndex, C.Car, Geom, FinalDistM);
+            ++NextSlot;
+        }
+        Sound.NumRivals = uint8(NextSlot);
+    }
+    else if (RaceCars.Num() > 1)
     {
         FVector CamPos, ListenerVelMps;
         FRotator CamRot;
@@ -890,7 +1019,6 @@ void ATourDriver::PublishFocusedAudio()
             const FRivalCandidate& C = Candidates[S];
             LastAudioRivalIndices.Add(C.CarIndex);
             const ATourDriver* Car = C.Car;
-            const TourSound::FFrame& Src = Car->LastSoundFrame;
 
             FVector RivalVelMps = Car->Chassis->GetPhysicsLinearVelocity() * .01;
             if (!FMath::IsFinite(RivalVelMps.X) || !FMath::IsFinite(RivalVelMps.Y) || !FMath::IsFinite(RivalVelMps.Z))
@@ -900,41 +1028,7 @@ void ATourDriver::PublishFocusedAudio()
             const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
                 C.CarPos, RivalVelMps, Car->GetActorForwardVector(),
                 FocusPos, CamPos, CamRot, ListenerVelMps);
-
-            TourSound::FRivalFrame& Dst = Sound.RivalSlots[S];
-            Dst = {};
-            Dst.CarIndex = C.CarIndex;
-            Dst.Profile = Src.Profile;
-            Dst.DistanceM = Geom.DistanceM;
-            Dst.Pan = Geom.Pan;
-            Dst.FrontDot = Geom.FrontDot;
-            Dst.ExhaustDot = Geom.ExhaustDot;
-            Dst.RadialVelMps = Geom.RadialVelMps;
-            Dst.SpeedKph = Src.SpeedKph;
-            Dst.Rpm = Src.Rpm;
-            Dst.RedlineRpm = Src.RedlineRpm;
-            Dst.Throttle = Src.Throttle;
-            Dst.Gear = Src.Gear;
-            Dst.bPhysicsGearbox = Src.bPhysicsGearbox;
-            Dst.PhysicsShiftCut = Src.PhysicsShiftCut;
-            Dst.PhysicsBlip = Src.PhysicsBlip;
-            Dst.bPhysicsLimiter = Src.bPhysicsLimiter;
-            Dst.TurboBoost = Src.TurboBoost;
-            Dst.MotorRpm = Src.MotorRpm;
-            Dst.MotorLoad = Src.MotorLoad;
-            Dst.RegenLoad = Src.RegenLoad;
-            // Wave 1B: propagate max(BurnoutIntensity, DriftIntensity, LockupIntensity) into rival TireScrub.
-            float RivalUnifiedSlip = 0.f;
-            if (Src.Wheel.bValid)
-            {
-                for (int32 WIdx = 0; WIdx < TourSound::NumWheels; ++WIdx)
-                {
-                    RivalUnifiedSlip = FMath::Max(RivalUnifiedSlip,
-                        FMath::Max3(Src.Wheel.BurnoutIntensity[WIdx], Src.Wheel.DriftIntensity[WIdx], Src.Wheel.LockupIntensity[WIdx]));
-                }
-            }
-            Dst.TireScrub = FMath::Max(Src.Road.Scrub, RivalUnifiedSlip);
-            Dst.Kerb = Src.Road.Kerb;
+            FillRivalSlot(Sound.RivalSlots[S], C.CarIndex, Car, Geom, Geom.DistanceM);
         }
     }
 
@@ -944,6 +1038,19 @@ void ATourDriver::PublishFocusedAudio()
     for (int32 BusIdx = 0; BusIdx < static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals); ++BusIdx)
     {
         Sound.BusTrim[BusIdx] = DuckGain;
+    }
+    if (bTvAudioMode)
+    {
+        // Smoothly mute ego on-board buses while preserving trackside RivalPowertrain, Impacts, Ambience/Underpass Reverb & UI.
+        Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::EgoPowertrain)] = 0.f;
+        Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::TiresAndSurface)] = 0.f;
+        Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::BrakesAndAssists)] = 0.f;
+        Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::AeroWind)] = 0.f;
+        if (TvAudioCutEnvelopeTimerS > 0.0)
+        {
+            const float CutEnv = float(FMath::Clamp(1.0 - (TvAudioCutEnvelopeTimerS / 0.025), 0.15, 1.0));
+            Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::RivalPowertrain)] *= CutEnv;
+        }
     }
     Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)] = 1.f;
     Sound.VehicleLpfAlpha = FMath::Clamp(FinishPresentation.AudioLpfAlpha, 0.f, 1.f);

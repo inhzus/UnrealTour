@@ -1022,6 +1022,48 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         HudText(StartX + DriverW, BaseY, SepStr, EmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
         HudText(StartX + DriverW + SepW, BaseY, TagStr, EmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, TagW + 8.f, 11.f);
     }
+
+    // =========================================================================
+    // 8. Spectate TV Broadcast Zone Badge (Item 365 Wave 1; 100% English-Only)
+    //    Minimal bottom-left broadcast badge ("TV CAM · <ZONE>"), strictly hidden
+    //    when Settings.bHud == false or outside Spectate TV Broadcast mode.
+    // =========================================================================
+    if (Car.Settings.bHud && Car.IsTvBroadcastCameraActive()
+        && !Car.IsInMenu() && !Car.IsSettingsOpen() && !Car.IsPauseMenuOpen()
+        && !Car.IsRaceResultsOpen() && !Car.bInspect)
+    {
+        const FString PrefixStr = TEXT("TV CAM");
+        const FString ZoneStr = Car.GetTvDirector().GetActiveHudZoneLabel();
+        const FString SepStr = ZoneStr.IsEmpty() ? FString() : FString(TEXT("  \u00B7  "));
+
+        constexpr float TvEmPx = 14.5f;
+        const FSlateFontInfo TvFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, TvEmPx * 0.625f), FName("Bold"));
+        const float PrefixW = float(Measure->Measure(PrefixStr, TvFont).X) / K;
+        const float SepW = SepStr.IsEmpty() ? 0.f : (float(Measure->Measure(SepStr, TvFont).X) / K);
+        const float ZoneW = ZoneStr.IsEmpty() ? 0.f : (float(Measure->Measure(ZoneStr, TvFont).X) / K);
+        const float ContentW = PrefixW + SepW + ZoneW;
+        const float PillW = FMath::Clamp(ContentW + 36.f, 148.f, 380.f);
+        const float PillH = 34.f;
+        const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
+        const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
+
+        FScopedClip TvBadgeClip(*this, PillX, PillY, PillW, PillH);
+        HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
+        HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
+        HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
+        HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
+        HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
+        HudBox(PillX, PillY, 4.f, PillH, RaceHud::FocusAmber, 2);
+
+        const float TextX = PillX + 18.f;
+        const float TextY = PillY + 23.f;
+        HudText(TextX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
+        if (!ZoneStr.IsEmpty())
+        {
+            HudText(TextX + PrefixW, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+            HudText(TextX + PrefixW + SepW, TextY, ZoneStr, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW + 8.f, 11.f);
+        }
+    }
 }
 
 void FPanel::DrawFinishOverlays(const ATourDriver& Car) const

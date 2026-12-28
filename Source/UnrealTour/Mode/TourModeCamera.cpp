@@ -6,9 +6,11 @@
 #include "../Vehicle/TourCarBody.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
 #include "UnrealClient.h"
@@ -109,6 +111,47 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     }
     // Compose after physics, using the final heading of the focused car. The chase boom must not
     // amplify suspension pitch and roll or trail the car by one physics step.
+    if (!bPhoto && !bInspect && IsTvBroadcastCameraActive())
+    {
+        FTourTvDirectorOutput TvOut = TvDirector.GetLastOutput();
+        if (!TvOut.bValid)
+        {
+            const ATourDriver* Focus = GetFocusedCar();
+            const FVector FocusPos = Focus->GetActorLocation();
+            const FVector FocusVel = Focus->Chassis ? (Focus->Chassis->GetPhysicsLinearVelocity() * .01) : FVector::ZeroVector;
+            const TourDrive::FProjection FocusRoad = Route.Project3D(FocusPos, Focus->LastRoadEdge);
+            FTourTvDirectorInput TvIn;
+            TvIn.Dt = (DeltaTime > 0.f && FMath::IsFinite(DeltaTime)) ? double(DeltaTime) : (1.0 / 60.0);
+            TvIn.Focus.CarIndex = FocusCarIndex;
+            TvIn.Focus.WorldPosCm = FocusPos;
+            TvIn.Focus.WorldVelMps = FocusVel;
+            TvIn.Focus.WorldForward = Focus->GetActorForwardVector();
+            TvIn.Focus.StationM = FocusRoad.Along * 0.01;
+            TvIn.Focus.SpeedMps = FocusVel.Size2D();
+            TvIn.Focus.RoofHeightM = FTourChaseCamera::FVehicleRig::ForVehicle(Focus->Vehicle().Model).MaxTopGroundZCm() * 0.01;
+            TvIn.Focus.RacecraftState = Focus->CurrentRacecraftState;
+            TvIn.bStandingStartHold = IsStartHoldActive();
+            TvOut = TvDirector.Update(TvIn);
+        }
+        if (TvOut.bValid)
+        {
+            if (TvOut.bCameraCutThisFrame)
+            {
+                if (APlayerController* PC = Cast<APlayerController>(GetController()))
+                {
+                    if (PC->PlayerCameraManager)
+                    {
+                        PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+                    }
+                }
+            }
+            Camera->SetWorldLocationAndRotation(TvOut.CamWorldPosCm, TvOut.CamWorldRot);
+            Camera->SetFieldOfView(FMath::Clamp(TvOut.HorizontalFovDeg, 24.f, 60.f));
+        }
+        Super::CalcCamera(DeltaTime, OutResult);
+        OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainYFOV;
+        return;
+    }
     if (!bPhoto && !bInspect)
     {
         const ATourDriver* Focus = GetFocusedCar();
@@ -138,8 +181,211 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     if (!bPhoto && !bInspect) OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainYFOV;
 }
 
+FString ATourDriver::GetTvCameraHudLabel() const
+{
+    if (!IsTvBroadcastCameraActive()) return FString();
+    const FString& Zone = TvDirector.GetActiveHudZoneLabel();
+    if (Zone.IsEmpty()) return FString(TEXT("TV CAM"));
+    return FString::Printf(TEXT("TV CAM \u00B7 %s"), *Zone);
+}
+
+void ATourDriver::SetTvBroadcastCameraActive(bool bActive)
+{
+    const bool bAllowed = bActive && IsSpectatorSession() && TvDirector.IsConfigured();
+    if (bTvBroadcastCamera == bAllowed) return;
+    bTvBroadcastCamera = bAllowed;
+    bPendingTvForceCutNextRig = false;
+    TvLosCheckAccumS = 0.0;
+    bTvLastLosOccluded = false;
+    if (bTvBroadcastCamera)
+    {
+        TvDirector.OnFocusCarChanged();
+        TvAudioCutEnvelopeTimerS = 0.025;
+    }
+    if (APlayerController* PC = Cast<APlayerController>(GetController()))
+    {
+        if (PC->PlayerCameraManager)
+        {
+            PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+        }
+    }
+}
+
+void ATourDriver::CycleSpectateCameraView()
+{
+    if (!IsSpectatorSession())
+    {
+        Chase.CycleView();
+        return;
+    }
+    // Spectate view cycle: TV Broadcast -> Close -> Far -> Hood -> TV Broadcast.
+    if (bTvBroadcastCamera)
+    {
+        Chase.View = FTourChaseCamera::EView::Close;
+        Chase.Reset();
+        SetTvBroadcastCameraActive(false);
+    }
+    else if (Chase.View == FTourChaseCamera::EView::Close)
+    {
+        Chase.View = FTourChaseCamera::EView::Far;
+        Chase.ResetCollisionShock();
+    }
+    else if (Chase.View == FTourChaseCamera::EView::Far)
+    {
+        Chase.View = FTourChaseCamera::EView::Hood;
+        Chase.ResetCollisionShock();
+    }
+    else
+    {
+        Chase.View = FTourChaseCamera::EView::Close;
+        SetTvBroadcastCameraActive(true);
+    }
+}
+
+void ATourDriver::ForceNextTvCameraRig()
+{
+    if (IsTvBroadcastCameraActive())
+    {
+        bPendingTvForceCutNextRig = true;
+    }
+}
+
+bool ATourDriver::CheckTvCameraLineOfSight(const FVector& CamPosCm, const FVector& TargetRoofCm) const
+{
+    UWorld* World = GetWorld();
+    if (!World) return true;
+
+    FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(TourTvDirectorLos), /*bTraceComplex=*/false);
+    QueryParams.AddIgnoredActor(this);
+    if (IsValid(Body)) QueryParams.AddIgnoredActor(Body.Get());
+    for (const TObjectPtr<ATourDriver>& CarPtr : RaceCars)
+    {
+        if (const ATourDriver* Car = CarPtr.Get())
+        {
+            QueryParams.AddIgnoredActor(Car);
+            if (IsValid(Car->Body)) QueryParams.AddIgnoredActor(Car->Body.Get());
+        }
+    }
+    if (IsValid(Circuit))
+    {
+        for (const TObjectPtr<UPrimitiveComponent>& PropComp : Circuit->GetKnockableProps())
+        {
+            if (IsValid(PropComp))
+            {
+                QueryParams.AddIgnoredComponent(PropComp.Get());
+            }
+        }
+    }
+
+    FHitResult Hit;
+    const bool bBlocked = World->SweepSingleByChannel(
+        Hit,
+        CamPosCm,
+        TargetRoofCm,
+        FQuat::Identity,
+        ECC_Visibility,
+        FCollisionShape::MakeSphere(18.0f),
+        QueryParams);
+    return !bBlocked;
+}
+
 void ATourDriver::UpdateChaseCamera(APlayerController* PC, float Dt, bool Live, double Kerb, const TourDrive::FProjection& Road)
 {
+    if (TvAudioCutEnvelopeTimerS > 0.0 && Dt > 0.f && FMath::IsFinite(Dt))
+    {
+        TvAudioCutEnvelopeTimerS = FMath::Max(0.0, TvAudioCutEnvelopeTimerS - double(Dt));
+    }
+
+    if (IsTvBroadcastCameraActive())
+    {
+        LastKerb = Kerb;
+        const ATourDriver* FocusCar = GetFocusedCar();
+        const bool bWatchingSelf = (FocusCar == this);
+        const FVector FocusPos = FocusCar->GetActorLocation();
+        const FVector FocusVel = FocusCar->Chassis ? (FocusCar->Chassis->GetPhysicsLinearVelocity() * .01) : FVector::ZeroVector;
+        const TourDrive::FProjection FocusRoad = bWatchingSelf ? Road : Route.Project3D(FocusPos, FocusCar->LastRoadEdge);
+        const FVector2D FocusRight2D(-FocusRoad.Tangent.Y, FocusRoad.Tangent.X);
+        const double FocusLatM = FVector2D::DotProduct(FVector2D(FocusPos.X, FocusPos.Y) - FocusRoad.Point, FocusRight2D) * 0.01;
+
+        FTourTvDirectorInput TvIn;
+        TvIn.Dt = double(Dt);
+        TvIn.Focus.CarIndex = FocusCarIndex;
+        TvIn.Focus.WorldPosCm = FocusPos;
+        TvIn.Focus.WorldVelMps = FocusVel;
+        TvIn.Focus.WorldForward = FocusCar->GetActorForwardVector();
+        TvIn.Focus.StationM = FocusRoad.Along * 0.01;
+        TvIn.Focus.LateralM = FocusLatM;
+        TvIn.Focus.SpeedMps = FocusVel.Size2D();
+        TvIn.Focus.RoofHeightM = FTourChaseCamera::FVehicleRig::ForVehicle(FocusCar->Vehicle().Model).MaxTopGroundZCm() * 0.01;
+        TvIn.Focus.RacecraftState = FocusCar->CurrentRacecraftState;
+        TvIn.bStandingStartHold = IsStartHoldActive();
+        TvIn.bForceCutNextRig = bPendingTvForceCutNextRig;
+        bPendingTvForceCutNextRig = false;
+
+        for (int32 I = 0; I < RaceCars.Num(); ++I)
+        {
+            const ATourDriver* Car = RaceCars[I].Get();
+            if (!IsValid(Car) || Car == FocusCar || !Car->Chassis) continue;
+            FTourTvCarSnapshot Snap;
+            Snap.CarIndex = I;
+            Snap.WorldPosCm = Car->GetActorLocation();
+            Snap.WorldVelMps = Car->Chassis->GetPhysicsLinearVelocity() * .01;
+            Snap.WorldForward = Car->GetActorForwardVector();
+            if (CarTrackStates.IsValidIndex(I))
+            {
+                Snap.StationM = CarTrackStates[I].StationM;
+                Snap.LateralM = CarTrackStates[I].LateralM;
+            }
+            else
+            {
+                const TourDrive::FProjection RProj = Route.Project3D(Snap.WorldPosCm, Car->LastRoadEdge);
+                Snap.StationM = RProj.Along * 0.01;
+            }
+            Snap.SpeedMps = Snap.WorldVelMps.Size2D();
+            Snap.RoofHeightM = FTourChaseCamera::FVehicleRig::ForVehicle(Car->Vehicle().Model).MaxTopGroundZCm() * 0.01;
+            Snap.RacecraftState = Car->CurrentRacecraftState;
+            TvIn.Rivals.Add(Snap);
+        }
+
+        // Layer-2 12-15 Hz ECC_Visibility 18 cm sphere sweep (every 70 ms) ignoring race cars & knockable props.
+        const FTourTvDirectorOutput& PrevOut = TvDirector.GetLastOutput();
+        if (PrevOut.bValid)
+        {
+            TvLosCheckAccumS += double(FMath::Max(0.f, Dt));
+            if (TvLosCheckAccumS >= 0.070)
+            {
+                TvLosCheckAccumS = 0.0;
+                const FVector TargetRoofCm = FocusPos + FVector(0.0, 0.0, 115.0);
+                bTvLastLosOccluded = !CheckTvCameraLineOfSight(PrevOut.CamWorldPosCm, TargetRoofCm);
+            }
+        }
+        else
+        {
+            TvLosCheckAccumS = 0.0;
+            bTvLastLosOccluded = false;
+        }
+        TvIn.bCurrentRigOccluded = bTvLastLosOccluded;
+        TvIn.LosPrecheck.UserData = const_cast<ATourDriver*>(this);
+        TvIn.LosPrecheck.Fn = [](void* UserData, const FVector& CamPosCm, const FVector& TargetPosCm) -> bool
+        {
+            const ATourDriver* Self = static_cast<const ATourDriver*>(UserData);
+            return Self ? Self->CheckTvCameraLineOfSight(CamPosCm, TargetPosCm) : true;
+        };
+
+        const FTourTvDirectorOutput TvOut = TvDirector.Update(TvIn);
+        if (TvOut.bValid && TvOut.bCameraCutThisFrame)
+        {
+            TvLosCheckAccumS = 0.0;
+            bTvLastLosOccluded = false;
+            TvAudioCutEnvelopeTimerS = 0.025;
+            if (PC && PC->PlayerCameraManager)
+            {
+                PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+            }
+        }
+        return;
+    }
+
     const auto Down = [PC, Live](FKey Key) { return Live && PC->IsInputKeyDown(Key) ? 1.f : 0.f; };
     const auto Axis = [PC, Live](FKey Key) { return Live ? PC->GetInputAnalogKeyState(Key) : 0.f; };
 

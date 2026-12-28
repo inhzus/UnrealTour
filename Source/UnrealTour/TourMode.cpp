@@ -439,6 +439,11 @@ void ATourDriver::InitDrive()
     LastProgress = StalledSeconds = 0.;
     LastRoadEdge = INDEX_NONE;
     FocusCarIndex = 0;
+    bTvBroadcastCamera = false;
+    bPendingTvForceCutNextRig = false;
+    TvLosCheckAccumS = 0.0;
+    bTvLastLosOccluded = false;
+    TvAudioCutEnvelopeTimerS = 0.0;
     LastKerb = 0.;
     LastSoundFrame = {};
     LastAudioFocusCarIndex = 0;
@@ -734,6 +739,19 @@ void ATourDriver::InitDrive()
     if (IsValid(Circuit))
         Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
 
+    // Configure Spectate Broadcast TV Director (Wave 1): Spectate defaults to TV Broadcast;
+    // manual Race & Qualifying strictly remain on Close chase camera.
+    TvDirector.ConfigureForCircuit(TargetTrackId, ActiveSurvey);
+    if (IsSpectatorSession() && !bStraight && !bPhoto && !bTest && !bProbe && !bLapTest)
+    {
+        bTvBroadcastCamera = !FParse::Param(CmdLine, TEXT("TourNoTvCam"));
+        if (FParse::Param(CmdLine, TEXT("TourTvCam")))
+        {
+            bTvBroadcastCamera = true;
+        }
+        TvDirector.OnFocusCarChanged();
+    }
+
     UE_LOG(LogTemp, Display, TEXT("TOUR drivetrain=%s"), bUltra ? CarSpec.DriveLog : TEXT("Legacy"));
     UE_LOG(LogTemp, Display, TEXT("TOUR START TIMING track=%s cars=%d initMs=%.1f trackMs=%.1f tilesPlanMs=%.1f gridMs=%.1f trackWarm=%d tilesWarm=%d"),
         *ActiveDesc.TrackId.ToString(), RaceCars.Num(), InitDriveTotalMs, TrackMs, TilesAndPlanMs, GridMs,
@@ -901,6 +919,13 @@ void ATourDriver::ReturnToGrid()
     LastProgress = StalledSeconds = 0;
     LastRoadEdge = INDEX_NONE;
     bRunning = false;
+    if (bTvBroadcastCamera)
+    {
+        TvDirector.OnFocusCarChanged();
+        TvLosCheckAccumS = 0.0;
+        bTvLastLosOccluded = false;
+        TvAudioCutEnvelopeTimerS = 0.025;
+    }
     bRecovering = false;
     bWrongWay = false;
     ResetTrackRecoveryPrompt();

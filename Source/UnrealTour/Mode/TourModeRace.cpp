@@ -393,6 +393,13 @@ void ATourDriver::SetFocusCar(int32 Index)
     const FTourChaseCamera::EView PreservedView = Chase.View;
     Chase.Reset();
     Chase.View = PreservedView;
+    if (bTvBroadcastCamera)
+    {
+        TvDirector.OnFocusCarChanged();
+        TvLosCheckAccumS = 0.0;
+        bTvLastLosOccluded = false;
+        TvAudioCutEnvelopeTimerS = 0.025;
+    }
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
         if (PC->PlayerCameraManager)
             PC->PlayerCameraManager->SetGameCameraCutThisFrame();

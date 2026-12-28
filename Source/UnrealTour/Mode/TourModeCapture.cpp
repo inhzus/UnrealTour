@@ -1,8 +1,12 @@
 #include "../TourMode.h"
+#include "../Menu/TourInputGlyphs.h"
+#include "../Menu/TourLocalization.h"
 #include "../Track/CircuitLayout.h"
 #include "../Track/TourTrack.h"
 #include "../Vehicle/TourCarBody.h"
+#include "../Vehicle/Physics/TourContactSim.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
@@ -719,6 +723,143 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
             {
                 FPlatformMisc::RequestExit(false);
                 return true;
+            }
+        }
+    }
+
+    FString TvCamShotDir;
+    if (!GIsEditor && FParse::Value(FCommandLine::Get(), TEXT("TourTvCamShot="), TvCamShotDir, false) && !TvCamShotDir.IsEmpty())
+    {
+        // Deterministic 2-shot-per-circuit 1080p offscreen visual proof for Bot Item 365 (TV Director Wave 1):
+        // Uses the REAL live Spectate AI pack, REAL FTourTvDirector rig selection & 2-car battle framing,
+        // REAL Layer-2 ECC_Visibility LOS sweep, REAL TSR CameraCut, and REAL English-only TV CAM badge.
+        struct FTvShotSpec
+        {
+            const TCHAR* FileName;
+            double FocusStationM;
+            double SpeedKph;
+            double SettleS;
+        };
+
+        static bool bTvShotInit = false;
+        static int32 TvShotStage = 0;
+        static double TvStageStartTime = 0.0;
+        static bool bTvStagePlaced = false;
+        static bool bTvShotRequested = false;
+
+        if (!bTvShotInit)
+        {
+            bTvShotInit = true;
+            StartSequence.Reset(false);
+            Settings.bHud = true;
+            Settings.PerfOverlay = TourSettings::EPerfOverlayMode::Off;
+            if (PerfOverlay) PerfOverlay->SetEnabled(false);
+            bTvBroadcastCamera = true;
+            TvDirector.OnFocusCarChanged();
+            TvStageStartTime = Time;
+        }
+
+        const TourTrackRegistry::ETourCircuitId CurTrackId = ActiveTrackId();
+        FTvShotSpec Shots[2];
+        if (CurTrackId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+        {
+            Shots[0] = { TEXT("03_spa_eau_rouge_approach.png"), 755.0, 195.0, 0.85 };
+            Shots[1] = { TEXT("04_spa_raidillon_elevated.png"), 925.0, 185.0, 0.90 };
+        }
+        else if (CurTrackId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+        {
+            Shots[0] = { TEXT("05_suzuka_underpass_portal.png"), 2265.0, 155.0, 0.95 };
+            Shots[1] = { TEXT("06_suzuka_crossover_130r.png"),   4645.0, 210.0, 0.90 };
+        }
+        else
+        {
+            Shots[0] = { TEXT("01_silverstone_front_approach.png"), 40.0,   205.0, 1.00 };
+            Shots[1] = { TEXT("02_silverstone_becketts_sweep.png"), 3665.0, 175.0, 0.95 };
+        }
+
+        if (TvShotStage < 2 && !bTvStagePlaced && Route.Survey.IsValid())
+        {
+            bTvStagePlaced = true;
+            bTvShotRequested = false;
+            TvStageStartTime = Time;
+
+            auto PlacePackCar = [&](ATourDriver* Target, double StationM, double LatM, double SpeedKph)
+            {
+                if (!IsValid(Target) || !Route.Survey.IsValid()) return;
+                const double D = FMath::Fmod(StationM * 100.0 + Route.Length, Route.Length);
+                const FTransform Tx = Route.Survey->TransformAtStationCm(D, LatM * 100.0, 51.0);
+                const FVector Fwd = Tx.GetRotation().GetForwardVector();
+                Target->SetActorLocationAndRotation(Tx.GetLocation(), Tx.GetRotation().Rotator(),
+                    false, nullptr, ETeleportType::TeleportPhysics);
+                Target->LastRoadEdge = INDEX_NONE;
+                Target->Lap.Previous = D;
+                if (Target->Chassis)
+                {
+                    Target->Chassis->SetPhysicsLinearVelocity(Fwd * (SpeedKph / 0.036));
+                    Target->Chassis->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
+                }
+                if (Target->ContactSim) Target->ContactSim->Invalidate();
+                Target->Speed = SpeedKph;
+            };
+
+            const FTvShotSpec& Spec = Shots[TvShotStage];
+            // Place Focus car + close battle pack (< 15 m rival offset) so both solo & 2-car framing shine.
+            PlacePackCar(GetFocusedCarMutable(), Spec.FocusStationM, -1.6, Spec.SpeedKph);
+            int32 RivalSlot = 0;
+            for (int32 I = 0; I < RaceCars.Num(); ++I)
+            {
+                ATourDriver* Car = RaceCars[I].Get();
+                if (!IsValid(Car) || Car == GetFocusedCarMutable()) continue;
+                const double BackM = (RivalSlot == 0) ? -9.5 : (-19.0 - 11.0 * double(RivalSlot));
+                const double LatM = (RivalSlot % 2 == 0) ? +2.1 : -2.2;
+                PlacePackCar(Car, Spec.FocusStationM + BackM, LatM, Spec.SpeedKph * 0.99);
+                ++RivalSlot;
+            }
+            TvDirector.OnFocusCarChanged();
+            TvLosCheckAccumS = 0.0;
+            bTvLastLosOccluded = false;
+            if (PC && PC->PlayerCameraManager)
+            {
+                PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+            }
+        }
+
+        if (TvShotStage < 2)
+        {
+            const FTvShotSpec& Spec = Shots[TvShotStage];
+            const double Elapsed = Time - TvStageStartTime;
+            if (!bTvShotRequested && Elapsed >= Spec.SettleS)
+            {
+                bTvShotRequested = true;
+                const FString OutDir = FPaths::IsRelative(TvCamShotDir)
+                    ? (FPaths::ProjectDir() / TvCamShotDir) : TvCamShotDir;
+                IFileManager::Get().MakeDirectory(*OutDir, true);
+                const FString FullPath = OutDir / Spec.FileName;
+                FScreenshotRequest::RequestScreenshot(FullPath, true, false);
+                const FTourTvDirectorOutput& Out = TvDirector.GetLastOutput();
+                UE_LOG(LogTemp, Display,
+                    TEXT("TOUR TVCAM SHOT %s track=%s rig=%s zone=%s shotType=%d fov=%.1f battle=%d blend=%.2f occluded=%d camZ=%.1f"),
+                    *FullPath,
+                    *TourTrackRegistry::ById(CurTrackId).TrackId.ToString(),
+                    *Out.ActiveRigId.ToString(),
+                    *Out.HudZoneLabel,
+                    int32(Out.ActiveShotType),
+                    Out.HorizontalFovDeg,
+                    Out.bTwoCarBattleActive ? 1 : 0,
+                    Out.BattleBlend,
+                    bTvLastLosOccluded ? 1 : 0,
+                    Out.CamWorldPosCm.Z);
+            }
+            else if (bTvShotRequested && Elapsed >= Spec.SettleS + 0.55)
+            {
+                ++TvShotStage;
+                bTvStagePlaced = false;
+                bTvShotRequested = false;
+                if (TvShotStage >= 2)
+                {
+                    FPlatformMisc::RequestExit(false);
+                    return true;
+                }
             }
         }
     }

@@ -93,11 +93,33 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     const float Rev = IsGt3IceProfile(Profile)
         ? Unit((Rpm - InitProf.RevBaseRpm) / FMath::Max(InitProf.RevSpanRpm, 1.f))
         : Unit((Rpm - 1200.f) / 7400.f);
-    LoadSmooth = (Profile == EVehicleProfile::EV_SU7Ultra) ? Unit(Target.MotorLoad) : Unit(Throttle * 0.92f);
-    Overrun = (Profile == EVehicleProfile::EV_SU7Ultra) ? Unit(Target.RegenLoad) : Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * Throttle);
-    MotorRpm = FMath::Clamp(FMath::IsFinite(Target.MotorRpm) ? Target.MotorRpm : 0.f, 0.f, 32000.f);
-    MotorLoad = Unit(FMath::IsFinite(Target.MotorLoad) ? Target.MotorLoad : 0.f);
-    RegenLoad = Unit(FMath::IsFinite(Target.RegenLoad) ? Target.RegenLoad : 0.f);
+    if (IsGt3IceProfile(Profile))
+    {
+        LoadSmooth = (Target.EngineTorqueNorm >= 0.f && FMath::IsFinite(Target.EngineTorqueNorm))
+            ? Unit(Target.EngineTorqueNorm)
+            : Unit(Throttle * 0.92f);
+        Overrun = Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * Throttle);
+        // Zero-header-edit GT3 Hero state (strictly isolated from EV_SU7Ultra):
+        //   EvLowPos      = 64-bit CrankPhase720 in [0, 1)
+        //   EvHighPos     = LastShiftEventCounter
+        //   EvRegenPos    = LastBackfireEventId
+        //   EvSpreadPhase = PrevShiftPhase (uint8 cast to float)
+        //   MotorRpm      = Pitchless mechanical transient timer (s)
+        //   MotorLoad     = Signed mechanical transient gain (>0 dog-ring lock, <0 pneumatic click)
+        //   RegenLoad     = Mechanical transient 1-pole LP state
+        MotorRpm = 0.f;
+        MotorLoad = 0.f;
+        RegenLoad = 0.f;
+        EvSpreadPhase = float(Target.ShiftPhase);
+    }
+    else
+    {
+        LoadSmooth = Unit(Target.MotorLoad);
+        Overrun = Unit(Target.RegenLoad);
+        MotorRpm = FMath::Clamp(FMath::IsFinite(Target.MotorRpm) ? Target.MotorRpm : 0.f, 0.f, 32000.f);
+        MotorLoad = Unit(FMath::IsFinite(Target.MotorLoad) ? Target.MotorLoad : 0.f);
+        RegenLoad = Unit(FMath::IsFinite(Target.RegenLoad) ? Target.RegenLoad : 0.f);
+    }
     TireScrub = FMath::Clamp(FMath::IsFinite(Target.TireScrub) ? Target.TireScrub : 0.f, 0.f, 2.f);
     Kerb = FMath::Clamp(FMath::IsFinite(Target.Kerb) ? Target.Kerb : 0.f, 0.f, 2.f);
     WetSpray = Unit(FMath::IsFinite(Target.WetSpray) ? Target.WetSpray : 0.f);
@@ -114,17 +136,26 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     Gear = Target.Gear;
     Cut = Unit(Target.PhysicsShiftCut);
     Blip = Unit(Target.PhysicsBlip);
-    bCutEngaged = Cut > 0.48f;
-    bBlipEngaged = Blip > 0.35f;
+    bCutEngaged = Cut > 0.48f || (IsGt3IceProfile(Profile) && Target.ShiftPhase == uint8(EShiftPhase::UpshiftCut));
+    bBlipEngaged = Blip > 0.35f || (IsGt3IceProfile(Profile) && Target.ShiftPhase == uint8(EShiftPhase::DownshiftBlip));
 
     const uint32 Seed = uint32(FMath::Max(CarIndex, 0) + 1);
     for (int32 I = 0; I < FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(Seed * 7919u + uint32(I) * 2311u);
     for (int32 I = 0; I < FEngineAudioProfile::MaxOffBands; ++I) Gt3OffPos[I] = double(Seed * 6131u + uint32(I) * 1997u);
     for (int32 I = 0; I < FEngineAudioProfile::MaxIntakeBands; ++I) Gt3IntakePos[I] = double(Seed * 5233u + uint32(I) * 1741u);
     Gt3TurboSpoolPos = double(Seed * 4817u);
-    EvLowPos = double(Seed * 5381u);
-    EvHighPos = double(Seed * 4219u);
-    EvRegenPos = double(Seed * 3571u);
+    if (IsGt3IceProfile(Profile))
+    {
+        EvLowPos = double(Seed & 15u) * 0.0625;
+        EvHighPos = double(Target.ShiftEventCounter);
+        EvRegenPos = double(Target.BackfireEventId);
+    }
+    else
+    {
+        EvLowPos = double(Seed * 5381u);
+        EvHighPos = double(Seed * 4219u);
+        EvRegenPos = double(Seed * 3571u);
+    }
     SquealPos = double(Seed * 2903u);
     KerbPos = double(Seed * 1789u);
     LastTarget = Target;
@@ -159,6 +190,13 @@ void FVoice::FRivalVoice::SnapForTvCut(const FRivalFrame& Target)
     LastNoseFactor = -1.f;
     StealFadeOut = 0.f;
     StealFadeTime = 0.f;
+    if (IsGt3IceProfile(Profile))
+    {
+        // Clear any in-flight pitchless mechanical shift click across TV camera hard-cuts.
+        MotorRpm = 0.f;
+        MotorLoad = 0.f;
+        RegenLoad = 0.f;
+    }
     bJustSnapped = true;
 }
 
@@ -289,7 +327,22 @@ void FVoice::RenderRivalSubBlock(int32 Count)
         const float Closing = FMath::Clamp(FMath::IsFinite(Src.RadialVelMps) ? Src.RadialVelMps : 0.f, -95.f, 95.f);
         const float TargetDoppler = FSpatializer::ComputeDopplerRatio(Closing);
 
-        RV.Rpm += SubSlow * (TargetRpm - RV.Rpm);
+        const bool bHero = RV.bHeroTier;
+        if (bHero && IsGt3IceProfile(RV.Profile))
+        {
+            // Wave 3 Hero Rival & TV Director Sync: dual-rate RPM tracking matching Ego
+            // (tau = 3.8 ms inside UpshiftCut/DownshiftBlip -> >90% drop in 36 ms; tau = 8.5 ms normal climb).
+            const EShiftPhase CurPhase = static_cast<EShiftPhase>(Src.ShiftPhase);
+            const bool bFastShiftWin = (CurPhase == EShiftPhase::UpshiftCut || CurPhase == EShiftPhase::DownshiftBlip)
+                || (Src.bPhysicsGearbox && (Src.PhysicsShiftCut > 0.35f || Src.PhysicsBlip > 0.25f));
+            const float RpmTau = bFastShiftWin ? 0.0038f : 0.0085f;
+            const float RpmAlpha = 1.f - FMath::Exp(-SubDt / RpmTau);
+            RV.Rpm += RpmAlpha * (TargetRpm - RV.Rpm);
+        }
+        else
+        {
+            RV.Rpm += SubSlow * (TargetRpm - RV.Rpm);
+        }
         RV.SpeedKph += SubSlow * (TargetSpeed - RV.SpeedKph);
         RV.Throttle += SubSlow * (TargetThr - RV.Throttle);
         RV.DistanceM += SubSlow * (TargetDist - RV.DistanceM);
@@ -299,7 +352,6 @@ void FVoice::RenderRivalSubBlock(int32 Count)
         RV.UnderpassBoost += SubSlow * (TargetUnderpass - RV.UnderpassBoost);
         RV.Doppler += SubDoppler * (TargetDoppler - RV.Doppler);
 
-        const bool bHero = RV.bHeroTier;
         if (bHero)
         {
             RV.TireScrub += SubFast * (FMath::Clamp(FMath::IsFinite(Src.TireScrub) ? Src.TireScrub : 0.f, 0.f, 2.f) - RV.TireScrub);
@@ -326,19 +378,41 @@ void FVoice::RenderRivalSubBlock(int32 Count)
             const float Rev = Unit((RV.Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
             if (bHero)
             {
-                const float TargetCut = Src.bPhysicsGearbox ? Unit(Src.PhysicsShiftCut) : 0.f;
-                const float TargetBlip = Src.bPhysicsGearbox ? Unit(Src.PhysicsBlip) : 0.f;
-                RV.Cut += SubFast * (TargetCut - RV.Cut);
-                RV.Blip += SubFast * (TargetBlip - RV.Blip);
-                const float TargetLoad = Unit(RV.Throttle * 0.92f + 0.75f * RV.Blip);
+                const EShiftPhase CurPhase = static_cast<EShiftPhase>(Src.ShiftPhase);
+                const EShiftPhase OldPhase = static_cast<EShiftPhase>(FMath::Clamp(FMath::RoundToInt(RV.EvSpreadPhase), 0, 4));
+                const bool bRivalHasWave0 = (Src.EngineTorqueNorm >= 0.f || Src.ShiftPhase != 0u ||
+                    Src.ShiftEventCounter != 0u || Src.BackfireEventId != 0u);
+
+                const float TargetCut = Src.bPhysicsGearbox
+                    ? ((CurPhase == EShiftPhase::UpshiftCut) ? 1.f : Unit(Src.PhysicsShiftCut))
+                    : 0.f;
+                const float TargetBlip = Src.bPhysicsGearbox
+                    ? ((CurPhase == EShiftPhase::DownshiftBlip) ? FMath::Max(Unit(Src.PhysicsBlip), 0.85f) : Unit(Src.PhysicsBlip))
+                    : 0.f;
+                const float CutTau = (TargetCut >= RV.Cut) ? 0.0020f : 0.0050f;
+                const float BlipTau = (TargetBlip >= RV.Blip) ? 0.0035f : 0.0070f;
+                RV.Cut += (1.f - FMath::Exp(-SubDt / CutTau)) * (TargetCut - RV.Cut);
+                RV.Blip += (1.f - FMath::Exp(-SubDt / BlipTau)) * (TargetBlip - RV.Blip);
+
+                const float TargetLoad = (Src.EngineTorqueNorm >= 0.f && FMath::IsFinite(Src.EngineTorqueNorm))
+                    ? Unit(Src.EngineTorqueNorm)
+                    : Unit(RV.Throttle * 0.92f + 0.75f * RV.Blip);
+                const float LoadTau = (TargetLoad >= RV.LoadSmooth) ? 0.009f : 0.020f;
+                RV.LoadSmooth += (1.f - FMath::Exp(-SubDt / LoadTau)) * (TargetLoad - RV.LoadSmooth);
                 const float TargetOverrun = Unit((Rev - 0.12f) * 1.9f) * Unit(1.f - 3.8f * RV.Throttle);
-                RV.LoadSmooth += SubSlow * (TargetLoad - RV.LoadSmooth);
                 RV.Overrun += SubSlow * (TargetOverrun - RV.Overrun);
 
                 auto PickOneShot = [&](ESampleGroup Group) -> const FSample*
                 {
                     const int32 GIdx = FMath::Clamp(static_cast<int32>(Group), 0, NumSampleGroups - 1);
                     return Bank->PickGroupSample(Group, GroupCursors[GIdx]);
+                };
+                auto TriggerRivalMech = [&](bool bDogRingLock, float Gain)
+                {
+                    // Pitchless 6 ms pneumatic click (<0) or 10 ms dog-ring lock slam (>0); zero sine sweep!
+                    RV.MotorRpm = 0.0001f;
+                    RV.MotorLoad = bDogRingLock ? FMath::Clamp(Gain, 0.05f, 1.0f) : -FMath::Clamp(Gain, 0.05f, 1.0f);
+                    RV.RegenLoad = 0.f;
                 };
 
                 if (EngProf.bTurbocharged)
@@ -378,7 +452,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 if (RV.PrevThrottle > 0.50f && TargetThr < 0.15f)
                 {
                     RV.Lift = 1.f;
-                    if (RV.PopCooldown <= 0.f && RV.Rpm > 3400.f && RV.DistanceM < 65.f)
+                    if (!bRivalHasWave0 && RV.PopCooldown <= 0.f && RV.Rpm > 3400.f && RV.DistanceM < 65.f)
                     {
                         if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
                             RV.TriggerOneShot(*PopS, (0.94f + 0.16f * Unit(RV.Rpm / FMath::Max(Src.RedlineRpm, 1000.f))) * RV.Detune * RV.Doppler, 0.52f * PopRearScale);
@@ -386,7 +460,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     }
                 }
                 RV.PrevThrottle = TargetThr;
-                if (RV.Overrun > 0.22f && RV.Throttle < 0.18f && RV.PopCooldown <= 0.f && RV.DistanceM < 55.f)
+                if (!bRivalHasWave0 && RV.Overrun > 0.22f && RV.Throttle < 0.18f && RV.PopCooldown <= 0.f && RV.DistanceM < 55.f)
                 {
                     const float Prob = (0.55f + 1.9f * RV.Overrun + 1.4f * RV.Lift) * EngProf.ExhaustPopProbScale * SubDt;
                     if (Rng.NextUnit() < Prob)
@@ -399,47 +473,101 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 }
                 RV.Lift *= FMath::Max(0.f, 1.f - 2.8f * SubDt);
 
+                // Item 419 Option A BackfireEventId 1:1 external detonation overlay for Hero Rivals & TV Director focus.
+                const uint32 LastBfId = uint32(FMath::Max(0.0, RV.EvRegenPos));
+                if (Src.BackfireEventId > LastBfId && Src.BackfireEventId != 0u)
+                {
+                    RV.EvRegenPos = double(Src.BackfireEventId);
+                    if (const FSample* PopS = PickOneShot(EngProf.ExhaustPopGroup))
+                        RV.TriggerOneShot(*PopS, (0.94f + 0.18f * Rev + 0.05f * Rng.NextSigned()) * RV.Detune * RV.Doppler,
+                            0.54f * PopRearScale);
+                }
+
+                bool bRivTriggeredUp = false;
+                bool bRivTriggeredDn = false;
                 if (Src.bPhysicsGearbox)
                 {
-                    // Gear-decrement reset + raw TargetBlip/TargetCut edge detection guarantee exact 5/5 1:1
-                    // parity with TourExhaustBackfire across 60 & 120 fps rapid 6->1 cascades.
+                    // Gear-decrement reset + Wave 0 ShiftPhase (UpshiftCut -> UpshiftEngage @ t_engage) &
+                    // downward-compatible raw TargetBlip/TargetCut edge detection guarantee exact 5/5 1:1
+                    // parity with TourExhaustBackfire across 60 & 120 fps rapid 6->1 cascades!
                     if (Src.Gear < RV.Gear && Src.Gear > 0 && RV.Gear > 0)
                     {
                         RV.bBlipEngaged = false;
                     }
-                    if (TargetCut > 0.48f) RV.bCutEngaged = true;
-                    else if (RV.bCutEngaged && TargetCut < 0.22f)
+
+                    const bool bEnterCut = (CurPhase == EShiftPhase::UpshiftCut && OldPhase != EShiftPhase::UpshiftCut)
+                        || (CurPhase == EShiftPhase::None && OldPhase == EShiftPhase::None && TargetCut > 0.48f && !RV.bCutEngaged);
+                    if (bEnterCut)
+                    {
+                        RV.bCutEngaged = true;
+                        TriggerRivalMech(false, 0.34f); // 6 ms pitchless pneumatic actuator disengage click
+                    }
+
+                    const bool bRelightEdge = (OldPhase == EShiftPhase::UpshiftCut &&
+                            (CurPhase == EShiftPhase::UpshiftEngage || CurPhase == EShiftPhase::None))
+                        || (CurPhase == EShiftPhase::None && OldPhase == EShiftPhase::None && RV.bCutEngaged && TargetCut < 0.22f);
+                    if (bRelightEdge)
                     {
                         RV.bCutEngaged = false;
+                        bRivTriggeredUp = true;
+                        TriggerRivalMech(true, 0.48f); // 10 ms pitchless dog-ring lock slam
                         if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
-                            RV.TriggerOneShot(*UpS, (0.94f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.78f * PopRearScale);
+                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * Rev) * RV.Detune * RV.Doppler, 0.72f * PopRearScale);
                     }
-                    if (TargetBlip > 0.35f && !RV.bBlipEngaged)
+
+                    const bool bEnterBlip = (CurPhase == EShiftPhase::DownshiftBlip && OldPhase != EShiftPhase::DownshiftBlip)
+                        || (CurPhase == EShiftPhase::None && OldPhase == EShiftPhase::None && TargetBlip > 0.35f && !RV.bBlipEngaged);
+                    if (bEnterBlip)
                     {
                         RV.bBlipEngaged = true;
+                        bRivTriggeredDn = true;
+                        TriggerRivalMech(false, 0.30f);
                         if (const FSample* DnS = PickOneShot(EngProf.DownshiftBlipGroup))
-                            RV.TriggerOneShot(*DnS, (0.92f + 0.14f * Rev) * RV.Detune * RV.Doppler, 0.74f * PopRearScale);
+                            RV.TriggerOneShot(*DnS, (0.93f + 0.12f * Rev) * RV.Detune * RV.Doppler, 0.56f * PopRearScale);
                         ++RivalDownshiftBlipTriggers;
                     }
-                    else if (TargetBlip < 0.12f)
+                    else if (CurPhase != EShiftPhase::DownshiftBlip && TargetBlip < 0.12f)
                     {
                         RV.bBlipEngaged = false;
+                    }
+
+                    if (CurPhase == EShiftPhase::DownshiftSync && OldPhase != EShiftPhase::DownshiftSync)
+                    {
+                        TriggerRivalMech(true, 0.40f);
                     }
                 }
                 else if (Src.Gear != RV.Gear && Src.Gear > 0 && RV.Gear > 0)
                 {
                     if (Src.Gear < RV.Gear)
                     {
+                        bRivTriggeredDn = true;
+                        TriggerRivalMech(false, 0.30f);
                         if (const FSample* DnS = PickOneShot(EngProf.DownshiftBlipGroup))
-                            RV.TriggerOneShot(*DnS, (0.94f + 0.10f * Rev) * RV.Detune * RV.Doppler, 0.72f * PopRearScale);
+                            RV.TriggerOneShot(*DnS, (0.94f + 0.10f * Rev) * RV.Detune * RV.Doppler, 0.56f * PopRearScale);
                         ++RivalDownshiftBlipTriggers;
                     }
                     else
                     {
+                        bRivTriggeredUp = true;
+                        TriggerRivalMech(true, 0.44f);
                         if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
-                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * RV.Throttle) * RV.Detune * RV.Doppler, 0.76f * PopRearScale);
+                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * RV.Throttle) * RV.Detune * RV.Doppler, 0.70f * PopRearScale);
                     }
                 }
+
+                // Monotonic ShiftEventCounter catch-up guarantees zero dropped shifts at low frame rates.
+                const uint32 LastShiftCnt = uint32(FMath::Max(0.0, RV.EvHighPos));
+                if (Src.ShiftEventCounter > LastShiftCnt)
+                {
+                    if (!bRivTriggeredUp && !bRivTriggeredDn && OldPhase == EShiftPhase::None && CurPhase == EShiftPhase::None)
+                    {
+                        TriggerRivalMech(true, 0.42f);
+                        if (const FSample* UpS = PickOneShot(EngProf.UpshiftBarkGroup))
+                            RV.TriggerOneShot(*UpS, (0.95f + 0.12f * Rev) * RV.Detune * RV.Doppler, 0.68f * PopRearScale);
+                    }
+                    RV.EvHighPos = double(Src.ShiftEventCounter);
+                }
+                RV.EvSpreadPhase = float(Src.ShiftPhase);
             }
             else
             {
@@ -596,8 +724,8 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float OnAlpha = (OnLo == OnHi) ? 0.f : Unit((Rpm - EngProf.OnRpms[OnLo]) / OnSpan);
                 const float OnWLo = FMath::Cos(OnAlpha * 0.5f * UE_PI);
                 const float OnWHi = FMath::Sin(OnAlpha * 0.5f * UE_PI);
-                const double OnStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnLo], 1.f), 0.50f, 1.55f) * PitchMul);
-                const double OnStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnHi], 1.f), 0.50f, 1.55f) * PitchMul);
+                const double OnStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnLo], 1.f), 0.45f, 2.25f) * PitchMul);
+                const double OnStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OnRpms[OnHi], 1.f), 0.45f, 2.25f) * PitchMul);
 
                 int32 OffHi = OffCount - 1;
                 for (int32 I = 0; I < OffCount; ++I) { if (Rpm <= EngProf.OffRpms[I]) { OffHi = I; break; } }
@@ -606,8 +734,8 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float OffAlpha = (OffLo == OffHi) ? 0.f : Unit((Rpm - EngProf.OffRpms[OffLo]) / OffSpan);
                 const float OffWLo = FMath::Cos(OffAlpha * 0.5f * UE_PI);
                 const float OffWHi = FMath::Sin(OffAlpha * 0.5f * UE_PI);
-                const double OffStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffLo], 1.f), 0.50f, 1.55f) * PitchMul);
-                const double OffStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffHi], 1.f), 0.50f, 1.55f) * PitchMul);
+                const double OffStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffLo], 1.f), 0.45f, 2.25f) * PitchMul);
+                const double OffStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.OffRpms[OffHi], 1.f), 0.45f, 2.25f) * PitchMul);
 
                 const FSample* OnSampleLo = Bank->GetSample(EngProf.OnSamples[OnLo]);
                 const FSample* OnSampleHi = Bank->GetSample(EngProf.OnSamples[OnHi]);
@@ -620,9 +748,72 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const float IdleFloor = EngProf.IdleFloorBase + EngProf.IdleFloorRise * FMath::SmoothStep(EngProf.MinRpm, 1800.f, Rpm);
                 const float RpmBuild = EngProf.RpmBuildBase + EngProf.RpmBuildScale * FMath::Pow(Rev, EngProf.RpmBuildExp);
                 const float LoadBoost = EngProf.LoadBoostBase + EngProf.LoadBoostScale * RV.LoadSmooth;
-                const float CutMul = 1.f - 0.68f * RV.Cut;
-                const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * CutMul * EngProf.MasterEngineGain;
+                // Deeper profile-calibrated ignition cut (-16.5..-21.0 dB) applied AFTER FastTanh saturation!
+                const float CutMul = 1.f - EngProf.ShiftCutDepth * RV.Cut;
+                const float EngGain = (IdleFloor + RpmBuild * LoadBoost) * EngProf.MasterEngineGain;
                 const bool bUseOff = (OffWeight > 0.02f);
+
+                // Wave 3 Hero Rival 4-Order Crank-Phase-Locked Lightweight Combustion Core (zero sinf(), zero heap alloc!).
+                const float HalfOrderHz = (Rpm / 120.f) * RV.Detune * RV.Doppler;
+                const float NyquistFadeLo = 0.41f * Rate;
+                const float NyquistFadeSpan = FMath::Max(0.04f * Rate, 100.f);
+                const float BloomEnv = Unit(RV.LoadSmooth) * (1.f - 0.55f * RV.Overrun);
+                float AllOrdGain[FCombustionOrderSpec::NumOrders];
+                float RefSumSq = 0.f;
+                for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
+                {
+                    const float RefW = EngProf.Orders.BaseWeight[K] * FMath::Max(0.15f, 1.f + EngProf.Orders.RevBoost[K] * 0.85f);
+                    RefSumSq += RefW * RefW;
+                }
+                const float CoreNorm = 0.38f / FMath::Sqrt(FMath::Max(0.5f * RefSumSq, 1e-6f));
+                for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
+                {
+                    const float OrderHz = HalfOrderHz * float(EngProf.Orders.Order2x[K]);
+                    const float AaGain = (OrderHz <= NyquistFadeLo) ? 1.f : Unit((NyquistFadeLo + NyquistFadeSpan - OrderHz) / NyquistFadeSpan);
+                    const float LoadW = FMath::Lerp(EngProf.Orders.LowLoadScale[K], 1.f, BloomEnv);
+                    const float RevW = FMath::Max(0.15f, 1.f + EngProf.Orders.RevBoost[K] * Rev);
+                    const float OverThin = (K == 0) ? (1.f - 0.14f * RV.Overrun) : ((K >= 2) ? (1.f - 0.72f * RV.Overrun) : (1.f - 0.28f * RV.Overrun));
+                    AllOrdGain[K] = EngProf.Orders.BaseWeight[K] * LoadW * RevW * OverThin * AaGain * CoreNorm;
+                }
+                // Pick the 4 strongest active firing orders once per 32-sample sub-block (4 LUT reads/sample!).
+                int32 TopIdx[4] = { 0, 1, 2, 3 };
+                float TopGain[4] = { -1.f, -1.f, -1.f, -1.f };
+                for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
+                {
+                    const float G = AllOrdGain[K];
+                    if (G > TopGain[3])
+                    {
+                        int32 Pos = 3;
+                        while (Pos > 0 && G > TopGain[Pos - 1])
+                        {
+                            TopGain[Pos] = TopGain[Pos - 1];
+                            TopIdx[Pos] = TopIdx[Pos - 1];
+                            --Pos;
+                        }
+                        TopGain[Pos] = G;
+                        TopIdx[Pos] = K;
+                    }
+                }
+                const double RivCrankInc720 = 0.5 * (double(Rpm) / 60.0) * double(Dt) * double(RV.Detune * RV.Doppler);
+                const uint32 RivPhaseStart32 = uint32(RV.EvLowPos * 4294967296.0);
+                const uint32 RivPhaseStep32 = uint32(RivCrankInc720 * 4294967296.0 + 0.5);
+                uint32 RivOrdPhase[4];
+                uint32 RivOrdStep[4];
+                float RivOrdGain[4];
+                // Balanced Hero Rival hybrid blend: 4-order crank-locked core gives <0.2% order tracking without
+                // starving the real-recording tailpipe harmonics used by directional nose-on vs tail-on pass-by!
+                const float CoreWeight = 0.44f;
+                const float TexWeightOn = OnWeight * 0.68f;
+                const float TexWeightOff = OffWeight * 0.68f;
+                for (int32 M = 0; M < 4; ++M)
+                {
+                    const int32 K = TopIdx[M];
+                    const uint32 Mult = uint32(EngProf.Orders.Order2x[K]);
+                    RivOrdStep[M] = RivPhaseStep32 * Mult;
+                    RivOrdPhase[M] = RivPhaseStart32 * Mult + EngProf.Orders.PhaseOffset[K] + 0x00100000u;
+                    RivOrdGain[M] = FMath::Max(TopGain[M], 0.f) * CoreWeight;
+                }
+                const float* RESTRICT LutTable = GSineLut2048.Table;
 
                 const float SatDrive = 1.f + RV.LoadSmooth * (EngProf.SatDriveBase + EngProf.SatDriveRev * Rev);
                 const float SatAsym = EngProf.SatAsym * RV.LoadSmooth * (0.40f + 0.60f * Rev);
@@ -662,7 +853,7 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                 const int32 IntakeCount = FMath::Clamp(EngProf.IntakeCount, 0, FEngineAudioProfile::MaxIntakeBands);
                 const float LayoutIntakeScale = (RV.Profile == EVehicleProfile::GT3_Flat6) ? 0.30f : 1.0f;
                 const float RivIntakeGain = (NoseFactor > 0.05f && IntakeCount > 0)
-                    ? ((0.06f + 0.54f * NoseFactor) * LayoutIntakeScale * (0.35f + 0.65f * RV.Throttle) * EngGain)
+                    ? ((0.06f + 0.54f * NoseFactor) * LayoutIntakeScale * (0.35f + 0.65f * RV.Throttle) * EngGain * CutMul)
                     : 0.f;
                 const bool bUseRivIntake = (RivIntakeGain > 0.004f);
                 int32 InHi = FMath::Max(0, IntakeCount - 1), InLo = 0;
@@ -678,8 +869,8 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     const float InAlpha = (InLo == InHi) ? 0.f : Unit((Rpm - EngProf.IntakeRpms[InLo]) / InSpan);
                     InWLo = FMath::Cos(InAlpha * 0.5f * UE_PI);
                     InWHi = FMath::Sin(InAlpha * 0.5f * UE_PI);
-                    InStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InLo], 1.f), 0.50f, 1.55f) * PitchMul);
-                    InStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InHi], 1.f), 0.50f, 1.55f) * PitchMul);
+                    InStep0 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InLo], 1.f), 0.45f, 2.35f) * PitchMul);
+                    InStep1 = double(FMath::Clamp(Rpm / FMath::Max(EngProf.IntakeRpms[InHi], 1.f), 0.45f, 2.35f) * PitchMul);
                     InSampleLo = Bank->GetSample(EngProf.IntakeSamples[InLo]);
                     InSampleHi = (InHi != InLo) ? Bank->GetSample(EngProf.IntakeSamples[InHi]) : nullptr;
                 }
@@ -697,11 +888,24 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         * EngProf.TurboSpoolGain * 0.95f * TurboOrientScale)
                     : 0.f;
 
+                const bool bHasRivMech = (RV.MotorRpm > 0.f && FMath::Abs(RV.MotorLoad) > 0.002f);
+                const float RivMechLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 220.f * Dt);
+
                 for (int32 I = 0; I < Count; ++I)
                 {
                     GainL += StepGainL;
                     GainR += StepGainR;
                     RefGain += StepRefGain;
+
+                    RivOrdPhase[0] += RivOrdStep[0];
+                    RivOrdPhase[1] += RivOrdStep[1];
+                    RivOrdPhase[2] += RivOrdStep[2];
+                    RivOrdPhase[3] += RivOrdStep[3];
+                    const float CoreS =
+                        RivOrdGain[0] * LutTable[RivOrdPhase[0] >> 21] +
+                        RivOrdGain[1] * LutTable[RivOrdPhase[1] >> 21] +
+                        RivOrdGain[2] * LutTable[RivOrdPhase[2] >> 21] +
+                        RivOrdGain[3] * LutTable[RivOrdPhase[3] >> 21];
 
                     float OnS = OnSampleLo ? SampleLoopAntiAliasedMono(*OnSampleLo, RV.Gt3OnPos[OnLo], OnStep0) * OnWLo : 0.f;
                     if (OnHi != OnLo && OnSampleHi) OnS += SampleLoopAntiAliasedMono(*OnSampleHi, RV.Gt3OnPos[OnHi], OnStep1) * OnWHi;
@@ -711,9 +915,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                         if (OffSampleLo) OffS = SampleLoopAntiAliasedMono(*OffSampleLo, RV.Gt3OffPos[OffLo], OffStep0) * OffWLo;
                         if (OffHi != OffLo && OffSampleHi) OffS += SampleLoopAntiAliasedMono(*OffSampleHi, RV.Gt3OffPos[OffHi], OffStep1) * OffWHi;
                     }
-                    const float EngRaw = (OnS * OnWeight + OffS * OffWeight) * EngGain;
+                    const float EngRaw = (CoreS + OnS * TexWeightOn + OffS * TexWeightOff) * EngGain;
                     const float D = EngRaw * SatDrive;
-                    float Mono = FastTanh(D + SatAsym * D * D) * SatNorm;
+                    float Mono = FastTanh(D + SatAsym * D * D) * SatNorm * CutMul;
                     Mono = RV.ExhaustFormant0.Process(Mono);
                     Mono = RV.ExhaustFormant1.Process(Mono);
                     Mono = RV.NoseLp.Process(Mono) * TailpipeOrientScale;
@@ -725,6 +929,30 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     }
                     if (RivTurboSample && RivTurboGain > 0.002f)
                         Mono += SampleLoopAntiAliasedMono(*RivTurboSample, RV.Gt3TurboSpoolPos, RivTurboStep) * RivTurboGain;
+
+                    // Pitchless mechanical shift transient (6 ms pneumatic click / 10 ms dog-ring slam; 0 cycles when idle).
+                    if (bHasRivMech && RV.MotorRpm > 0.f)
+                    {
+                        const bool bDogLock = (RV.MotorLoad > 0.f);
+                        const float Dur = bDogLock ? 0.010f : 0.006f;
+                        const float T = RV.MotorRpm;
+                        if (T >= Dur)
+                        {
+                            RV.MotorRpm = 0.f;
+                            RV.MotorLoad = 0.f;
+                        }
+                        else
+                        {
+                            RV.MotorRpm += Dt;
+                            const float Atk = (T < 0.0006f) ? (T * 1666.7f) : 1.f;
+                            const float Tail = Unit((Dur - T) / 0.0015f);
+                            const float Nz = Rng.NextSigned();
+                            RV.RegenLoad += RivMechLpCoef * (Nz - RV.RegenLoad);
+                            const float LoKnock = RV.RegenLoad * FMath::Exp(-195.f * T) * (bDogLock ? 1.55f : 0.45f);
+                            const float HiClick = (Nz - RV.RegenLoad) * FMath::Exp(-340.f * T) * (bDogLock ? 0.55f : 0.80f);
+                            Mono += (LoKnock + HiClick) * Atk * Tail * FMath::Abs(RV.MotorLoad) * 0.42f;
+                        }
+                    }
 
                     constexpr float RivalAttackDurS = 0.0015f; // 1.5 ms C1 raised-cosine attack ramp
                     for (int32 K = 0; K < MaxRivalOneShots; ++K)
@@ -778,6 +1006,9 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     OutR[I] += ItdR * GainR;
                     RevSendBuf[I] += Filt * RefGain;
                 }
+                // Advance 64-bit crank-phase integrator cleanly across sub-blocks (strictly GT3 ICE).
+                RV.EvLowPos += RivCrankInc720 * double(Count);
+                RV.EvLowPos -= FMath::FloorToDouble(RV.EvLowPos);
             }
             else
             {

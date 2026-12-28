@@ -747,6 +747,355 @@ bool FTourAudioBenchTest::RunTest(const FString&)
         }
     }
 
+    // 9g. Item 424 GT3 Powertrain Audio Redesign Standardized 16-Second 4-State Audition WAV Pack (Chase & Hood).
+    //     4 States per 16s clip (full Wave 0 960 Hz telemetry contract):
+    //       0.0-4.0 s : State 1 - Normal Accel Climb (1st->2nd across old 1.45x freeze zones) + Bosch MS6.4 TC Stutter
+    //       4.0-8.0 s : State 2 - WOT Redline Upshifts (2->3->4->5, 36ms UpshiftCut -> UpshiftEngage + Torque Bite + Pit Wall)
+    //       8.0-12.0s : State 3 - High-RPM Lift-Off Overrun + Driveline Lash + TT BOV (-dBoost/dt) + 5->2 Downshifts + Option A Backfire
+    //       12.0-16.0s: State 4 - Neutral Open-Clutch Rev Blips vs 4th-Gear Loaded Corner-Exit Pull
+    {
+        const FString ScratchParent = TEXT("C:/Users/suun/AppData/Roaming/orca/chat-scratch/842c5d966c8e8b331ba5cfd47e24daaf");
+        const FString RedesignDir = IFileManager::Get().DirectoryExists(*ScratchParent)
+            ? FPaths::Combine(ScratchParent, TEXT("audio_redesign_audition"))
+            : FPaths::Combine(Dir, TEXT("RedesignAudition"));
+        IFileManager::Get().MakeDirectory(*RedesignDir, true);
+
+        struct FRedesignCar
+        {
+            const TCHAR* Slug;
+            TourSound::EVehicleProfile Prof;
+            float IdleRpm;
+            float RedlineRpm;
+            float CutDurS;
+            bool bTurbo;
+        };
+        const FRedesignCar Gt3Cars[5] = {
+            { TEXT("01_huracan_v10"),       TourSound::EVehicleProfile::GT3_V10,                 1350.f, 8600.f, 0.036f, false },
+            { TEXT("02_porsche_992_flat6"), TourSound::EVehicleProfile::GT3_Flat6,               1450.f, 9250.f, 0.032f, false },
+            { TEXT("03_amg_gt3_v8"),        TourSound::EVehicleProfile::GT3_V8_AMG,              1200.f, 7500.f, 0.038f, false },
+            { TEXT("04_bmw_m4_tti6"),       TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,       1250.f, 7300.f, 0.034f, true  },
+            { TEXT("05_mclaren_720s_ttv8"), TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, 1350.f, 8200.f, 0.033f, true  },
+        };
+
+        auto Script16s = [&](const FRedesignCar& Car, float Hood, TourSound::FFrame& F, double T, uint32& ShiftCnt, uint32& BfId)
+        {
+            Stem(F);
+            F.Profile = Car.Prof;
+            F.Hood = Hood;
+            F.bPhysicsGearbox = true;
+            F.RedlineRpm = Car.RedlineRpm;
+            F.WallDistanceM = 100.f;
+            F.WallPan = 0.f;
+            F.PhysicsShiftCut = 0.f;
+            F.PhysicsBlip = 0.f;
+            F.ShiftPhase = uint8(TourSound::EShiftPhase::None);
+            F.ShiftPhaseProgress = 0.f;
+            F.bTcIgnitionCutPulse = 0u;
+            F.TcDriveCut = 0.f;
+            F.ClutchEngagement = 1.f;
+            F.TurboBoost = Car.bTurbo ? 0.f : -1.f;
+            F.RpmRatePerSec = 0.f;
+
+            const float Span = Car.RedlineRpm - Car.IdleRpm;
+            if (T < 4.0)
+            {
+                // State 1 (0.0-4.0 s): Normal 1st->2nd accel climb from 1500 RPM + Bosch MS6.4 TC stutter burst (1.15-1.65s).
+                if (T < 2.20)
+                {
+                    const float U = float(T / 2.20);
+                    F.Gear = 1;
+                    F.Rpm = FMath::Lerp(1500.f, Car.RedlineRpm * 0.96f, U);
+                    F.SpeedKph = 24.f + 86.f * U;
+                    F.RpmRatePerSec = (Car.RedlineRpm * 0.96f - 1500.f) / 2.20f;
+                    F.Throttle = 1.f; F.EngineThrottleActual = 1.f;
+                    F.EngineTorqueNorm = FMath::Clamp(0.55f + 0.42f * U, 0.f, 1.f);
+                    F.SignedDrivelineTorqueNorm = F.EngineTorqueNorm * 0.94f;
+                    F.ForwardG = 0.92f;
+                    if (Car.bTurbo) F.TurboBoost = FMath::SmoothStep(0.15f, 0.65f, U);
+                    if (T >= 1.15 && T < 1.65)
+                    {
+                        F.bTcIgnitionCutPulse = 1u;
+                        F.TcDriveCut = 0.78f;
+                    }
+                }
+                else if (T < 2.20 + double(Car.CutDurS))
+                {
+                    const float U = float((T - 2.20) / double(Car.CutDurS));
+                    F.Gear = 1;
+                    F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.96f, Car.RedlineRpm * 0.68f, U);
+                    F.SpeedKph = 110.f;
+                    F.ShiftPhase = uint8(TourSound::EShiftPhase::UpshiftCut);
+                    F.ShiftPhaseProgress = U;
+                    F.PhysicsShiftCut = 1.f;
+                    F.Throttle = 0.f; F.EngineThrottleActual = 0.f;
+                    F.EngineTorqueNorm = 0.f; F.SignedDrivelineTorqueNorm = 0.f;
+                    if (Car.bTurbo) F.TurboBoost = 0.78f;
+                }
+                else
+                {
+                    if (ShiftCnt < 1u) ShiftCnt = 1u;
+                    const float Local = float(T - (2.20 + double(Car.CutDurS)));
+                    const float U = FMath::Clamp(Local / 1.76f, 0.f, 1.f);
+                    F.Gear = 2;
+                    F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.68f, Car.RedlineRpm * 0.97f, U);
+                    F.ShaftRpm = Car.RedlineRpm * 0.66f;
+                    F.SpeedKph = 110.f + 56.f * U;
+                    F.RpmRatePerSec = (Car.RedlineRpm * 0.29f) / 1.76f;
+                    if (Local < 0.060f)
+                    {
+                        F.ShiftPhase = uint8(TourSound::EShiftPhase::UpshiftEngage);
+                        F.ShiftPhaseProgress = Local / 0.060f;
+                    }
+                    F.Throttle = 1.f; F.EngineThrottleActual = 1.f;
+                    F.EngineTorqueNorm = 0.94f; F.SignedDrivelineTorqueNorm = 0.90f;
+                    F.ForwardG = 0.85f;
+                    if (Car.bTurbo) F.TurboBoost = 0.94f;
+                }
+            }
+            else if (T < 8.0)
+            {
+                // State 2 (4.0-8.0 s): WOT redline upshifts 2->3->4->5 with exact UpshiftCut -> UpshiftEngage + pit wall!
+                const double Pt = T - 4.0;
+                const int32 Seg = FMath::Clamp(int32(Pt / 1.333), 0, 2); // 3 upshifts (2->3, 3->4, 4->5)
+                const double Local = Pt - double(Seg) * 1.333;
+                const int32 GearNum = 3 + Seg;
+                const uint32 TargetShiftCnt = uint32(2 + Seg);
+                if (Local < double(Car.CutDurS))
+                {
+                    const float U = float(Local / double(Car.CutDurS));
+                    F.Gear = GearNum - 1;
+                    F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.98f, Car.RedlineRpm * 0.72f, U);
+                    F.SpeedKph = 166.f + 38.f * float(Seg);
+                    F.ShiftPhase = uint8(TourSound::EShiftPhase::UpshiftCut);
+                    F.ShiftPhaseProgress = U;
+                    F.PhysicsShiftCut = 1.f;
+                    F.Throttle = 0.f; F.EngineThrottleActual = 0.f;
+                    F.EngineTorqueNorm = 0.f; F.SignedDrivelineTorqueNorm = 0.f;
+                    if (Car.bTurbo) F.TurboBoost = 0.80f;
+                }
+                else
+                {
+                    if (ShiftCnt < TargetShiftCnt)
+                    {
+                        ShiftCnt = TargetShiftCnt;
+                        // Option A realistic hot subset: fire external detonation on 3->4 (Seg==1)
+                        if (Seg == 1 && BfId < 1u) { BfId = 1u; F.BackfireIntensity = 0.95f; }
+                    }
+                    const float Post = float(Local - double(Car.CutDurS));
+                    const float U = FMath::Clamp(Post / 1.29f, 0.f, 1.f);
+                    F.Gear = GearNum;
+                    F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.72f, Car.RedlineRpm * 0.98f, U);
+                    F.ShaftRpm = Car.RedlineRpm * 0.69f;
+                    F.SpeedKph = 166.f + 38.f * float(Seg) + 36.f * U;
+                    F.RpmRatePerSec = (Car.RedlineRpm * 0.26f) / 1.29f;
+                    if (Post < 0.060f)
+                    {
+                        F.ShiftPhase = uint8(TourSound::EShiftPhase::UpshiftEngage);
+                        F.ShiftPhaseProgress = Post / 0.060f;
+                    }
+                    F.Throttle = 1.f; F.EngineThrottleActual = 1.f;
+                    F.EngineTorqueNorm = 0.96f; F.SignedDrivelineTorqueNorm = 0.92f;
+                    F.ForwardG = 0.72f;
+                    if (Car.bTurbo) F.TurboBoost = 0.96f;
+                }
+                if (T >= 5.6 && T < 7.8) { F.WallDistanceM = 2.6f; F.WallPan = +0.88f; }
+            }
+            else if (T < 12.0)
+            {
+                // State 3 (8.0-12.0 s): Abrupt lift-off overrun (+0.92 -> -0.68 lash clunk + TT BOV dump + 5->4->3->2 downshifts)
+                const double Bt = T - 8.0;
+                if (Bt < 1.15)
+                {
+                    // Pure high-RPM off-throttle overrun + rapid boost dump (triggers physical -d(Boost)/dt BOV on M4/720S!)
+                    const float U = float(Bt / 1.15);
+                    F.Gear = 5;
+                    F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.95f, Car.RedlineRpm * 0.72f, U);
+                    F.SpeedKph = FMath::Lerp(276.f, 224.f, U);
+                    F.Throttle = 0.f; F.EngineThrottleActual = 0.f;
+                    F.EngineTorqueNorm = 0.04f; F.SignedDrivelineTorqueNorm = -0.68f;
+                    F.ForwardG = -1.35f;
+                    if (Car.bTurbo) F.TurboBoost = FMath::Max(0.f, 0.96f * FMath::Exp(-float(Bt) / 0.055f));
+                }
+                else
+                {
+                    // Three crisp downshifts: 5->4, 4->3, 3->2 (0.85 s each)
+                    const double Dt3 = Bt - 1.15;
+                    const int32 Step = FMath::Clamp(int32(Dt3 / 0.85), 0, 2);
+                    const double Local = Dt3 - double(Step) * 0.85;
+                    const int32 GearNum = 4 - Step;
+                    const uint32 TargetShiftCnt = uint32(5 + Step);
+                    F.Gear = GearNum;
+                    F.SpeedKph = FMath::Max(82.f, 224.f - 48.f * float(Dt3));
+                    F.ForwardG = -1.45f;
+                    if (Local < 0.078)
+                    {
+                        const float U = float(Local / 0.078);
+                        F.ShiftPhase = uint8(TourSound::EShiftPhase::DownshiftBlip);
+                        F.ShiftPhaseProgress = U;
+                        F.PhysicsBlip = 0.88f;
+                        F.ClutchEngagement = 0.10f;
+                        F.Throttle = 0.f; F.EngineThrottleActual = 0.85f;
+                        F.EngineTorqueNorm = 0.65f; F.SignedDrivelineTorqueNorm = 0.f;
+                        F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.64f, Car.RedlineRpm * 0.88f, U);
+                        F.RpmRatePerSec = (Car.RedlineRpm * 0.24f) / 0.078f;
+                        if (ShiftCnt < TargetShiftCnt)
+                        {
+                            ShiftCnt = TargetShiftCnt;
+                            // Option A realistic downshift subset: fire external detonation on 5->4 and 3->2
+                            if ((Step == 0 || Step == 2) && BfId < uint32(2 + Step))
+                            {
+                                BfId = uint32(2 + Step);
+                                F.BackfireIntensity = 0.92f;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        const float U = FMath::Clamp(float((Local - 0.078) / 0.77), 0.f, 1.f);
+                        if (Local < 0.258)
+                        {
+                            F.ShiftPhase = uint8(TourSound::EShiftPhase::DownshiftSync);
+                            F.ShiftPhaseProgress = float((Local - 0.078) / 0.18);
+                        }
+                        F.ClutchEngagement = 1.f;
+                        F.Throttle = 0.f; F.EngineThrottleActual = 0.f;
+                        F.EngineTorqueNorm = 0.04f; F.SignedDrivelineTorqueNorm = -0.65f;
+                        F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.88f, Car.RedlineRpm * 0.60f, U);
+                    }
+                }
+            }
+            else
+            {
+                // State 4 (12.0-16.0 s): Neutral open-clutch rev blips (12.0-13.8 s) vs 3rd->4th loaded corner-exit pull (13.8-16.0 s)
+                const double St = T - 12.0;
+                if (St < 1.80)
+                {
+                    F.Gear = 0;
+                    F.SpeedKph = 0.f;
+                    F.ClutchEngagement = 0.f;
+                    F.SignedDrivelineTorqueNorm = 0.f;
+                    F.ForwardG = 0.f;
+                    float BlipU = 0.f;
+                    float Thr = 0.f;
+                    if (St >= 0.25 && St < 0.75)
+                    {
+                        const float U = float((St - 0.25) / 0.50);
+                        BlipU = FMath::Sin(U * UE_PI) * 0.58f;
+                        Thr = (U < 0.52f) ? 0.75f : 0.f;
+                    }
+                    else if (St >= 1.00 && St < 1.65)
+                    {
+                        const float U = float((St - 1.00) / 0.65);
+                        BlipU = FMath::Sin(U * UE_PI) * 0.85f;
+                        Thr = (U < 0.52f) ? 0.95f : 0.f;
+                    }
+                    F.Rpm = Car.IdleRpm + Span * BlipU;
+                    F.Throttle = Thr; F.EngineThrottleActual = Thr;
+                    F.EngineTorqueNorm = 0.10f + 0.18f * Thr;
+                    if (Car.bTurbo) F.TurboBoost = 0.12f * Thr;
+                }
+                else
+                {
+                    const double Et = St - 1.80; // 2.20 s corner exit pull (3rd -> 4th)
+                    if (Et < 1.05)
+                    {
+                        const float U = float(Et / 1.05);
+                        F.Gear = 3;
+                        F.SpeedKph = 115.f + 58.f * U;
+                        F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.54f, Car.RedlineRpm * 0.95f, U);
+                        F.RpmRatePerSec = (Car.RedlineRpm * 0.41f) / 1.05f;
+                        F.Throttle = FMath::Clamp(0.45f + 0.55f * U, 0.45f, 1.f);
+                        F.EngineThrottleActual = F.Throttle;
+                        F.EngineTorqueNorm = FMath::Clamp(0.58f + 0.38f * U, 0.f, 1.f);
+                        F.SignedDrivelineTorqueNorm = F.EngineTorqueNorm * 0.94f;
+                        F.ForwardG = 0.76f;
+                        if (Car.bTurbo) F.TurboBoost = FMath::SmoothStep(0.05f, 0.50f, U);
+                    }
+                    else if (Et < 1.05 + double(Car.CutDurS))
+                    {
+                        const float U = float((Et - 1.05) / double(Car.CutDurS));
+                        F.Gear = 3; F.SpeedKph = 173.f;
+                        F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.95f, Car.RedlineRpm * 0.72f, U);
+                        F.ShiftPhase = uint8(TourSound::EShiftPhase::UpshiftCut);
+                        F.ShiftPhaseProgress = U;
+                        F.PhysicsShiftCut = 1.f;
+                        F.Throttle = 0.f; F.EngineThrottleActual = 0.f;
+                        F.EngineTorqueNorm = 0.f; F.SignedDrivelineTorqueNorm = 0.f;
+                        if (Car.bTurbo) F.TurboBoost = 0.80f;
+                    }
+                    else
+                    {
+                        if (ShiftCnt < 8u) ShiftCnt = 8u;
+                        const float Post = float(Et - (1.05 + double(Car.CutDurS)));
+                        const float U = FMath::Clamp(Post / 1.11f, 0.f, 1.f);
+                        F.Gear = 4; F.SpeedKph = 173.f + 45.f * U;
+                        F.Rpm = FMath::Lerp(Car.RedlineRpm * 0.72f, Car.RedlineRpm * 0.96f, U);
+                        F.ShaftRpm = Car.RedlineRpm * 0.70f;
+                        F.RpmRatePerSec = (Car.RedlineRpm * 0.24f) / 1.11f;
+                        if (Post < 0.060f)
+                        {
+                            F.ShiftPhase = uint8(TourSound::EShiftPhase::UpshiftEngage);
+                            F.ShiftPhaseProgress = Post / 0.060f;
+                        }
+                        F.Throttle = 1.f; F.EngineThrottleActual = 1.f;
+                        F.EngineTorqueNorm = 0.96f; F.SignedDrivelineTorqueNorm = 0.92f;
+                        F.ForwardG = 0.70f;
+                        if (Car.bTurbo) F.TurboBoost = 0.96f;
+                    }
+                }
+            }
+            F.ShiftEventCounter = ShiftCnt;
+            F.BackfireEventId = BfId;
+        };
+
+        for (int32 C = 0; C < 5; ++C)
+        {
+            const FRedesignCar& Car = Gt3Cars[C];
+            for (int32 Persp = 0; Persp < 2; ++Persp)
+            {
+                const float HoodVal = (Persp == 1) ? 1.f : 0.f;
+                const FString WavName = FString::Printf(TEXT("%s_%s_16s.wav"), Car.Slug, (Persp == 1) ? TEXT("hood") : TEXT("chase"));
+                const FString FullPath = FPaths::Combine(RedesignDir, WavName);
+
+                TourSound::FVoice Voice(Rate);
+                TourSound::FFrame Frame;
+                uint32 ShiftCnt = 0u, BfId = 0u;
+                constexpr int32 Total = 16 * Rate;
+                TArray<int16> Pcm;
+                Pcm.Reserve(Total * 2);
+                float Buffer[Block * 2];
+                float Peak = 0.f;
+                double SumSq = 0., Sum = 0.;
+                bool bFinite = true;
+                for (int32 At = 0; At < Total; At += Block)
+                {
+                    const int32 Chunk = FMath::Min(Block, Total - At);
+                    const double T = double(At) / double(Rate);
+                    Script16s(Car, HoodVal, Frame, T, ShiftCnt, BfId);
+                    Voice.Render(Frame, Buffer, Chunk);
+                    for (int32 I = 0; I < Chunk; ++I)
+                    {
+                        const float L = Buffer[I * 2], R = Buffer[I * 2 + 1];
+                        bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                        Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                        SumSq += double(L) * L + double(R) * R;
+                        Sum += double(L) + double(R);
+                        Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(L, -1.f, 1.f) * 32767.f)));
+                        Pcm.Add(int16(FMath::RoundToInt(FMath::Clamp(R, -1.f, 1.f) * 32767.f)));
+                    }
+                }
+                const double Rms = FMath::Sqrt(SumSq / (2. * double(Total)));
+                const double Dc = FMath::Abs(Sum / (2. * double(Total)));
+                TourAudioBench::WriteWav(FullPath, Pcm, Rate);
+                TestTrue(FString::Printf(TEXT("Redesign 16s Audition %s finite, pk<0.885 (%.4f), |dc|<0.002 (%.6f), rms>0.03 (%.4f)"),
+                    *WavName, Peak, Dc, Rms),
+                    bFinite && Peak < 0.885f && Dc < 0.002 && Rms > 0.03);
+                AddInfo(FString::Printf(TEXT("Redesign 16s Audition %s -> %s (pk=%.4f, rms=%.4f, dc=%.6f)"),
+                    *WavName, *FullPath, Peak, Rms, Dc));
+            }
+        }
+    }
+
     // 10. Stage 1 full-load 8-bus + mixed-GT3 7-rival (V10 + Flat-6 + SU7) + impacts + 4-scrape CPU & metering benchmark (< 0.5 ms / 512 frames).
     {
         TourSound::FVoice BenchVoice(Rate);

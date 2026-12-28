@@ -94,7 +94,8 @@ namespace
         int32 FocusedButtonIndex,
         float ScrimAlpha = 0.64f,
         float CardAlpha = 1.0f,
-        float CardSlideYPx = 0.0f)
+        float CardSlideYPx = 0.0f,
+        ETourWeather Weather = ETourWeather::Clear)
     {
         using namespace TourUI;
         constexpr int32 BaseDepth = 14;
@@ -186,7 +187,7 @@ namespace
         CardP.HudText(TimeRightX, CY + 38.f, TotalTimeLabel(), 11.f, HudSecondary, +1, "Bold", false, BaseDepth + 3, 180.f, 9.f);
         CardP.HudText(TimeRightX, CY + 66.f, FormatTotalTime(HeaderTotalTimeS), 25.f, HudPaper, +1, "Bold", true, BaseDepth + 3, 220.f, 16.f);
 
-        const FString Subtitle = FormatSubtitle(CircuitId, LapCount, Vehicle, bSpectate);
+        const FString Subtitle = TourUI::FormatRaceResultsSubtitleWithWeather(CircuitId, LapCount, Vehicle, bSpectate, Weather);
         CardP.HudText(CX + 28.f, CY + 97.f, Subtitle, 13.f, HudSecondary, -1, "Regular", false, BaseDepth + 3, CW - 56.f, 10.f);
 
         CardP.HudRuleH(CX, ColHeaderDesignY, CW, DividerCol, BaseDepth + 2);
@@ -604,6 +605,9 @@ void Draw(const TourUI::FPanel& Panel, const ATourDriver& Car)
     if (!Car.IsRaceResultsOpen() || Car.IsSettingsOpen()) return;
     const int32 LapGoal = Car.GetActiveLapGoal() > 0 ? Car.GetActiveLapGoal() : TourMenu::DefaultLapCount;
     const TourRace::FFinishPresentationState& Finish = Car.GetFinishPresentation();
+    const ETourWeather ActiveWeather = Car.GetWeatherTelemetry().bValid
+        ? Car.GetWeatherTelemetry().SelectedPreset
+        : Car.Menu.Weather;
     DrawResultsTable(
         Panel,
         Car.GetFinalResults(),
@@ -614,7 +618,8 @@ void Draw(const TourUI::FPanel& Panel, const ATourDriver& Car)
         Car.GetRaceResultsFocusIndex(),
         Finish.ResultsScrimAlpha,
         Finish.ResultsCardAlpha,
-        Finish.ResultsSlideYPx);
+        Finish.ResultsSlideYPx,
+        ActiveWeather);
 }
 
 bool HandleHitBox(ATourDriver& Car, FName BoxName)
@@ -731,4 +736,19 @@ void DrawPreviewFixture(
     DrawResultsTable(Panel, Fixture, false, CircuitId, 3, Vehicle, FocusedButtonIndex);
 }
 #endif
+}
+
+namespace TourUI
+{
+    FString FormatRaceResultsSubtitleWithWeather(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        int32 LapCount,
+        const TourVehicleRegistry::FVehicleEntry& Vehicle,
+        bool bSpectate,
+        ETourWeather Weather)
+    {
+        const FString Base = TourRaceResults::FormatSubtitle(CircuitId, LapCount, Vehicle, bSpectate);
+        const TCHAR* WeatherLabel = FormatLocalizedWeatherSubtitleLabel(Weather);
+        return FString::Printf(TEXT("%s  \u00B7  %s"), *Base, WeatherLabel);
+    }
 }

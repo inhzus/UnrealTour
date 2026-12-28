@@ -421,6 +421,108 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     }
 }
 
+void FPanel::DrawWeatherStrip(const ATourDriver& Car, const ATourDriver* View) const
+{
+    const FTourWeatherRuntimeTelemetry& Wx = (View && View->GetWeatherTelemetry().bValid)
+        ? View->GetWeatherTelemetry()
+        : Car.GetWeatherTelemetry();
+    const FTourHudRect Rect = ComputeWeatherStripRect(
+        Car.Settings.bHud, Wx,
+        Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect, Car.IsRaceResultsOpen());
+    if (!Rect.bVisible)
+    {
+        return;
+    }
+
+    const FWeatherStripView V = EvaluateWeatherStripView(Wx);
+    if (!V.bVisible)
+    {
+        return;
+    }
+
+    constexpr float K = TourHudLayout::DesignToSlate;
+    constexpr float SX = WeatherHud::StripDesignX; // 1528.f
+    constexpr float SY = WeatherHud::StripDesignY; // 368.f
+    constexpr float SW = WeatherHud::StripDesignW; // 360.f
+    constexpr float SH = WeatherHud::StripDesignH; // 32.f
+
+    FScopedClip Clip(*this, SX, SY, SW, SH);
+
+    // Item 281 opaque solid charcoal strip (#232326), 1 px #414144 top divider, 3 px #5AA9E6 rain left bar.
+    HudBox(SX, SY, SW, SH, RaceHud::Header, 0);
+    HudRuleH(SX, SY, SW, RaceHud::Rule, 1);
+    if (V.bIsRainState)
+    {
+        HudBox(SX, SY, 3.f, SH, RaceHud::RainBlue, 2);
+    }
+
+    // 1. Left Segment (X=1544..1662): 8x8 pure Slate vector weather icon + English state text.
+    const float IconX = WeatherHud::LeftSegDesignX; // 1544.f
+    const float IconY = SY + 11.f;                  // 379.f (centered in 32 px strip)
+    switch (V.CurrentState)
+    {
+        case ETourResolvedWeatherState::Clear:
+            HudBox(IconX + 2.f, IconY + 2.f, 4.f, 4.f, RaceHud::FocusAmber, 2);
+            HudBox(IconX + 3.5f, IconY, 1.f, 1.5f, RaceHud::FocusAmber, 2);
+            HudBox(IconX + 3.5f, IconY + 6.5f, 1.f, 1.5f, RaceHud::FocusAmber, 2);
+            HudBox(IconX, IconY + 3.5f, 1.5f, 1.f, RaceHud::FocusAmber, 2);
+            HudBox(IconX + 6.5f, IconY + 3.5f, 1.5f, 1.f, RaceHud::FocusAmber, 2);
+            break;
+        case ETourResolvedWeatherState::Cloudy:
+        case ETourResolvedWeatherState::Overcast:
+        {
+            const C CloudCol = (V.CurrentState == ETourResolvedWeatherState::Overcast)
+                ? ScaleAlpha(RaceHud::Secondary, 0.85f)
+                : RaceHud::Secondary;
+            HudBox(IconX + 2.f, IconY + 1.5f, 4.5f, 3.f, CloudCol, 2);
+            HudBox(IconX + 0.5f, IconY + 3.5f, 7.5f, 3.f, CloudCol, 2);
+            break;
+        }
+        case ETourResolvedWeatherState::LightRain:
+        case ETourResolvedWeatherState::HeavyRain:
+        default:
+        {
+            const C CloudCol = (V.CurrentState == ETourResolvedWeatherState::HeavyRain)
+                ? RaceHud::Primary
+                : RaceHud::Secondary;
+            HudBox(IconX + 2.f, IconY + 0.5f, 4.5f, 2.5f, CloudCol, 2);
+            HudBox(IconX + 0.5f, IconY + 2.2f, 7.5f, 2.5f, CloudCol, 2);
+            const int32 Drops = (V.CurrentState == ETourResolvedWeatherState::HeavyRain) ? 3 : 2;
+            for (int32 D = 0; D < Drops; ++D)
+            {
+                const float Dx = IconX + ((Drops == 3) ? (1.2f + float(D) * 2.6f) : (2.2f + float(D) * 3.4f));
+                Path({
+                    TourUI::V((Dx + 0.8f) * K, (IconY + 5.6f) * K),
+                    TourUI::V(Dx * K,          (IconY + 8.6f) * K)
+                }, RaceHud::RainBlue, 1.25f * K, 3);
+            }
+            break;
+        }
+    }
+
+    HudText(WeatherHud::LeftSegDesignX + 14.f, SY + 21.f, V.StateText,
+        13.5f, V.StateColor, -1, "Bold", false, 3, WeatherHud::LeftSegDesignW - 14.f, 10.f);
+
+    // Subtle vertical hairlines separating the 3 segments.
+    HudRuleV(WeatherHud::CenterSegDesignX - 3.f, SY + 7.f, SH - 14.f, RaceHud::Rule, 1);
+    HudRuleV(WeatherHud::RightSegDesignX - 2.f,  SY + 7.f, SH - 14.f, RaceHud::Rule, 1);
+
+    // 2. Center Segment (X=1668..1782): Wetness tier/depth + 2 px wetness progress bar.
+    HudText(WeatherHud::CenterSegDesignX + WeatherHud::CenterSegDesignW * 0.5f, SY + 20.f, V.WetnessText,
+        13.f, V.WetnessColor, 0, "Bold", true, 3, WeatherHud::CenterSegDesignW - 4.f, 10.f);
+    const float BarY = SY + SH - 4.f;
+    HudBox(WeatherHud::CenterSegDesignX + 2.f, BarY, WeatherHud::CenterSegDesignW - 4.f, 2.f, RaceHud::Rule, 2);
+    if (V.WetnessProgress01 > 0.005f)
+    {
+        const float FillW = (WeatherHud::CenterSegDesignW - 4.f) * V.WetnessProgress01;
+        HudBox(WeatherHud::CenterSegDesignX + 2.f, BarY, FillW, 2.f, V.WetnessColor, 3);
+    }
+
+    // 3. Right Segment (X=1786..1872, right-aligned): Dynamic forecast arrow (#FFBD43) or track temp.
+    HudText(WeatherHud::RightSegDesignX + WeatherHud::RightSegDesignW, SY + 21.f, V.RightText,
+        13.f, V.RightColor, 1, "Bold", true, 3, WeatherHud::RightSegDesignW, 10.f);
+}
+
 void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* View) const
 {
     const FTourHudStripRect R = TourHudLayout::ComputeInstrumentStripRect(
@@ -528,6 +630,38 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
             }
         }
         HudBox(CellX + 43.5f, CellY + 35.f, 1.5f, 10.f, Pal.Primary, 3);
+    }
+
+    // Embedded Left-Wing TireCompound Badge ([518..708, 1034..1052], zero new outer box,
+    // 18 px clear of Option A Radar LeftRail at X=500, baseline Y=1048).
+    {
+        const FTourWeatherRuntimeTelemetry& Wx = (View && View->GetWeatherTelemetry().bValid)
+            ? View->GetWeatherTelemetry()
+            : Car.GetWeatherTelemetry();
+        const FTireCompoundBadgeView TireBadge = EvaluateTireCompoundBadgeView(Wx, bStale);
+        if (TireBadge.bVisible)
+        {
+            const float BX = WeatherHud::TireBadgeDesignX; // 518.f
+            const float BY = WeatherHud::TireBadgeDesignY; // 1034.f
+            const float BW = WeatherHud::TireBadgeDesignW; // 190.f
+            const float BH = WeatherHud::TireBadgeDesignH; // 18.f
+            const float PillW = TireBadge.bIsWetCompound ? 46.f : 56.f;
+
+            HudBox(BX, BY, PillW, BH, TireBadge.CompoundFillColor, 1);
+            if (TireBadge.bIsWetCompound)
+            {
+                HudBox(BX, BY, 2.f, BH, TireBadge.CompoundEdgeColor, 2);
+            }
+            HudText(BX + PillW * 0.5f + (TireBadge.bIsWetCompound ? 1.f : 0.f),
+                WeatherHud::TireBadgeBaseY, TireBadge.CompoundText,
+                12.5f, TireBadge.CompoundTextColor, 0, "Bold", false, 3, PillW - 6.f, 9.5f);
+
+            if (TireBadge.bShowMismatch && !TireBadge.MismatchText.IsEmpty())
+            {
+                HudText(BX + BW, WeatherHud::TireBadgeBaseY, TireBadge.MismatchText,
+                    12.5f, TireBadge.MismatchColor, 1, "Bold", false, 3, BW - PillW - 8.f, 9.5f);
+            }
+        }
     }
 
     // =========================================================================

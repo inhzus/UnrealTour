@@ -1,4 +1,6 @@
 #include "TourDisplayRadar.h"
+#include "TourDisplayInternal.h"
+#include "TourDisplayPhysicsDebug.h"
 #include "../TourDisplay.h"
 #include "../TourSettings.h"
 #include "../Menu/TourLocalization.h"
@@ -415,8 +417,9 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
             }
         }
 
-        // Pairwise zero-overlap verification against ALL simultaneously visible HUD panels
-        // including SpectateFocusBadge (nominal & max 540 px) and max-width TV CAM pill (x<=476).
+        // Pairwise zero-overlap verification across ALL simultaneously visible HUD panels
+        // (12-Panel + 4 Option A Radar Gate: including WeatherStrip, TourPhysicsDebug Compact Y=412,
+        // SpectateFocusBadge nominal & max 540 px, and max-width TV CAM pill x<=476).
         const FTourHudRect Order8 = ComputeOrderRect(true, true, 8, false, false, false);
         const FTourHudRect Footer8 = ComputeLeftFooterRect(true, true, 8, true, false, false, false);
         const FTourPerfOverlayRect PerfDet = ComputePerfOverlayRect(SafeFrameW, SafeFrameH,
@@ -424,6 +427,18 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         const FTourStartLightsRect Lights = ComputeStartLightsRect(SafeFrameW, SafeFrameH,
             TourStart::ETourStartPhase::AllRedHold, false, false, false);
         const FTourHudRect SpecBadge = ComputeSpectateFocusBadgeRect(true, true, true, false, false, false, false);
+        FTourWeatherRuntimeTelemetry RainWx;
+        RainWx.SelectedPreset = ETourWeather::HeavyRain;
+        RainWx.CurrentState = ETourResolvedWeatherState::HeavyRain;
+        RainWx.TrackWetness = 0.92f;
+        RainWx.WaterDepthMm = 2.6f;
+        RainWx.bValid = true;
+        const FTourHudRect WeatherStrip = TourUI::ComputeWeatherStripRect(true, RainWx, false, false, false);
+        TestTrue(TEXT("WeatherStrip visible under HeavyRain"), WeatherStrip.bVisible);
+        const TourPhysicsDebug::FPanelRect PhysDebugCompact = TourPhysicsDebug::ComputePanelRect(
+            SafeFrameW, SafeFrameH, true, true, false, false, false);
+        TestTrue(TEXT("TourPhysicsDebug Compact visible at Y=412"), PhysDebugCompact.bVisible);
+
         // Max-width SpectateFocusBadge (540 px centered at x=960 -> 690..1230, y=862..896).
         const FRadarRect2F SpecBadgeMax{
             TEXT("SpectateFocusBadgeMax"),
@@ -436,15 +451,17 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
             444.f * DesignToSlate, 34.f * DesignToSlate};
 
         const FRadarRect2F OtherPanels[] = {
-            {TEXT("StandingsTower"),    Order8.X, Order8.Y, Order8.W, Order8.H},
-            {TEXT("LeftFooter"),        Footer8.X, Footer8.Y, Footer8.W, Footer8.H},
-            {TEXT("PerfDet"),           PerfDet.X, PerfDet.Y, PerfDet.W, PerfDet.H},
-            {TEXT("StartLights"),       Lights.X, Lights.Y, Lights.W, Lights.H},
-            {TEXT("AlertSlot"),         AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH},
-            {TEXT("Timing"),            TimingX, TimingY, TimingW, TimingH},
-            {TEXT("Minimap"),           MinimapX, MinimapY, MinimapW, MinimapH},
-            {TEXT("InstrumentCluster"), Strip.X, Strip.Y, Strip.W, Strip.H},
-            {TEXT("SpectateFocusBadge"),SpecBadge.X, SpecBadge.Y, SpecBadge.W, SpecBadge.H},
+            {TEXT("StandingsTower"),        Order8.X, Order8.Y, Order8.W, Order8.H},
+            {TEXT("LeftFooter"),            Footer8.X, Footer8.Y, Footer8.W, Footer8.H},
+            {TEXT("PerfDet"),               PerfDet.X, PerfDet.Y, PerfDet.W, PerfDet.H},
+            {TEXT("StartLights"),           Lights.X, Lights.Y, Lights.W, Lights.H},
+            {TEXT("AlertSlot"),             AlertBannerX, AlertBannerY, AlertBannerW, AlertBannerH},
+            {TEXT("Timing"),                TimingX, TimingY, TimingW, TimingH},
+            {TEXT("Minimap"),               MinimapX, MinimapY, MinimapW, MinimapH},
+            {TEXT("WeatherStrip"),          WeatherStrip.X, WeatherStrip.Y, WeatherStrip.W, WeatherStrip.H},
+            {TEXT("PhysicsDebugCompact"),   PhysDebugCompact.X, PhysDebugCompact.Y, PhysDebugCompact.W, PhysDebugCompact.H},
+            {TEXT("InstrumentCluster"),     Strip.X, Strip.Y, Strip.W, Strip.H},
+            {TEXT("SpectateFocusBadge"),    SpecBadge.X, SpecBadge.Y, SpecBadge.W, SpecBadge.H},
             SpecBadgeMax,
             TvCamPillMax,
         };
@@ -456,6 +473,35 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
                     Sub.Intersects(Panel));
             }
         }
+        // Full pairwise zero-overlap across all simultaneously visible right-rail & top/bottom panels
+        // (StartLights vs AlertSlot and SpectateFocusBadge vs SpectateFocusBadgeMax are mutually exclusive).
+        for (int32 I = 0; I < UE_ARRAY_COUNT(OtherPanels); ++I)
+        {
+            for (int32 J = I + 1; J < UE_ARRAY_COUNT(OtherPanels); ++J)
+            {
+                const bool bMutuallyExclusive =
+                    (FCString::Strcmp(OtherPanels[I].Name, TEXT("StartLights")) == 0 && FCString::Strcmp(OtherPanels[J].Name, TEXT("AlertSlot")) == 0)
+                    || (FCString::Strcmp(OtherPanels[I].Name, TEXT("SpectateFocusBadge")) == 0 && FCString::Strcmp(OtherPanels[J].Name, TEXT("SpectateFocusBadgeMax")) == 0);
+                if (bMutuallyExclusive) continue;
+                TestFalse(*FString::Printf(TEXT("12-panel pairwise zero overlap: %s vs %s"), OtherPanels[I].Name, OtherPanels[J].Name),
+                    OtherPanels[I].Intersects(OtherPanels[J]));
+            }
+        }
+        // Embedded Left-Wing TireCompound badge 18 px clear of Option A Radar LeftRail (X=500).
+        const float TireBadgeLeftDesignX = TourUI::WeatherHud::TireBadgeDesignX;
+        const float LeftRailRightDesignX = (OptA.LeftRail.X + OptA.LeftRail.W) / DesignToSlate;
+        TestTrue(TEXT("Embedded TireCompound badge is exact 18 px clear of Option A Radar LeftRail"),
+            FMath::IsNearlyEqual(TireBadgeLeftDesignX - LeftRailRightDesignX, 18.f, 1.e-3f));
+
+        // Dry-Clear auto-hide check.
+        FTourWeatherRuntimeTelemetry DryClearWx;
+        DryClearWx.SelectedPreset = ETourWeather::Clear;
+        DryClearWx.CurrentState = ETourResolvedWeatherState::Clear;
+        DryClearWx.bDynamicActive = false;
+        DryClearWx.TrackWetness = 0.f;
+        DryClearWx.bValid = true;
+        TestFalse(TEXT("WeatherStrip auto-hides on Dry Clear"),
+            TourUI::ComputeWeatherStripRect(true, DryClearWx, false, false, false).bVisible);
 
         // Strictly English-only in-race Micro-Dock label check (ZERO CJK even under zh-CN)
         // + Bilingual Settings label verification.

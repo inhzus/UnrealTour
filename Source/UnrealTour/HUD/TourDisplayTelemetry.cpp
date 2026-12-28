@@ -1,3 +1,4 @@
+#include "TourDisplayInternal.h"
 #include "../TourDisplay.h"
 #include "../TourManual.h"
 #include "../TourRaceRules.h"
@@ -1024,6 +1025,163 @@ FString FormatSpectateFocusLine(
     const FString DriverStr = FormatSpectateFocusDriverName(DisplayName, Archetype, DisplayNameZh);
     const FString TagStr = FormatSpectateFocusArchetypeTag(Archetype, bCustomDriverDNA);
     return FString::Printf(TEXT("%s  \u00B7  %s"), *DriverStr, *TagStr);
+}
+}
+
+namespace TourUI
+{
+bool ShouldShowWeatherStrip(const FTourWeatherRuntimeTelemetry& Weather)
+{
+    const float SafeWet = FMath::IsFinite(Weather.TrackWetness) ? Weather.TrackWetness : 0.f;
+    if (Weather.SelectedPreset == ETourWeather::Clear
+        && Weather.CurrentState == ETourResolvedWeatherState::Clear
+        && !Weather.bDynamicActive
+        && SafeWet <= 0.005f)
+    {
+        return false;
+    }
+    return true;
+}
+
+FTourHudRect ComputeWeatherStripRect(
+    bool bHudVisible,
+    const FTourWeatherRuntimeTelemetry& Weather,
+    bool bInMenu, bool bSettingsOpen, bool bInspect, bool bResultsOpen)
+{
+    if (!bHudVisible || bInMenu || bSettingsOpen || bInspect || bResultsOpen || !ShouldShowWeatherStrip(Weather))
+    {
+        return {};
+    }
+    return FTourHudRect{
+        WeatherHud::StripX,
+        WeatherHud::StripY,
+        WeatherHud::StripW,
+        WeatherHud::StripH,
+        true
+    };
+}
+
+FWeatherStripView EvaluateWeatherStripView(const FTourWeatherRuntimeTelemetry& Weather)
+{
+    FWeatherStripView Out;
+    Out.bVisible = ShouldShowWeatherStrip(Weather);
+    Out.CurrentState = Weather.CurrentState;
+    Out.bIsRainState = TourAtmosphere::IsRainWeatherState(Weather.CurrentState);
+
+    const float SafeWet = FMath::IsFinite(Weather.TrackWetness) ? FMath::Clamp(Weather.TrackWetness, 0.f, 1.f) : 0.f;
+    const float SafeDepth = FMath::IsFinite(Weather.WaterDepthMm) ? FMath::Clamp(Weather.WaterDepthMm, 0.f, 12.f) : 0.f;
+    Out.WetnessProgress01 = SafeWet;
+    Out.WetnessTier = TourAtmosphere::ClassifyTrackWetness(SafeWet, SafeDepth);
+
+    // Strictly English-only left segment state token (ZERO CJK under any UI locale).
+    switch (Weather.CurrentState)
+    {
+        case ETourResolvedWeatherState::Cloudy:    Out.StateText = TEXT("CLOUDY");   break;
+        case ETourResolvedWeatherState::Overcast:  Out.StateText = TEXT("OVERCAST"); break;
+        case ETourResolvedWeatherState::LightRain: Out.StateText = TEXT("LT RAIN");  break;
+        case ETourResolvedWeatherState::HeavyRain: Out.StateText = TEXT("HVY RAIN"); break;
+        case ETourResolvedWeatherState::Clear:
+        default:                                   Out.StateText = TEXT("CLEAR");    break;
+    }
+    Out.StateColor = RaceHud::Primary;
+    Out.AccentBarColor = Out.bIsRainState ? RaceHud::RainBlue : RaceHud::Rule;
+
+    // Strictly English-only center segment wetness tier + water depth readout.
+    switch (Out.WetnessTier)
+    {
+        case ETourTrackWetnessTier::Damp:
+            Out.WetnessText = TEXT("DAMP");
+            Out.WetnessColor = RaceHud::DampBlue;
+            break;
+        case ETourTrackWetnessTier::Wet:
+            Out.WetnessText = (SafeDepth >= 0.05f)
+                ? FString::Printf(TEXT("WET %.1fMM"), SafeDepth)
+                : FString(TEXT("WET"));
+            Out.WetnessColor = RaceHud::RainBlue;
+            break;
+        case ETourTrackWetnessTier::Soaked:
+            Out.WetnessText = (SafeDepth >= 0.05f)
+                ? FString::Printf(TEXT("SOAKED %.1fMM"), SafeDepth)
+                : FString(TEXT("SOAKED"));
+            Out.WetnessColor = RaceHud::Caution;
+            break;
+        case ETourTrackWetnessTier::Dry:
+        default:
+            Out.WetnessText = TEXT("DRY");
+            Out.WetnessColor = RaceHud::Secondary;
+            break;
+    }
+
+    // Strictly English-only right segment: dynamic forecast arrow when transitioning, else track temp.
+    if (Weather.bDynamicActive && Weather.Trend != ETourWeatherTrend::Steady)
+    {
+        Out.bShowingForecast = true;
+        Out.RightColor = RaceHud::FocusAmber;
+        if (Weather.Trend == ETourWeatherTrend::Worsening)
+        {
+            switch (Weather.ForecastState)
+            {
+                case ETourResolvedWeatherState::HeavyRain: Out.RightText = TEXT("\u2192 HVY");  break;
+                case ETourResolvedWeatherState::Overcast:  Out.RightText = TEXT("\u2192 OVRC"); break;
+                case ETourResolvedWeatherState::Cloudy:    Out.RightText = TEXT("\u2192 CLDY"); break;
+                case ETourResolvedWeatherState::LightRain:
+                default:                                   Out.RightText = TEXT("\u2192 RAIN"); break;
+            }
+        }
+        else
+        {
+            switch (Weather.ForecastState)
+            {
+                case ETourResolvedWeatherState::Clear:     Out.RightText = TEXT("\u2192 CLR"); break;
+                case ETourResolvedWeatherState::LightRain: Out.RightText = TEXT("\u2197 LT");  break;
+                case ETourResolvedWeatherState::Cloudy:
+                case ETourResolvedWeatherState::Overcast:
+                default:                                   Out.RightText = TEXT("\u2197 DRY"); break;
+            }
+        }
+    }
+    else
+    {
+        Out.bShowingForecast = false;
+        Out.RightColor = RaceHud::Secondary;
+        const int32 TrackTempInt = FMath::IsFinite(Weather.TrackTempC) ? FMath::RoundToInt(Weather.TrackTempC) : 25;
+        Out.RightText = FString::Printf(TEXT("TRK %d\u00B0C"), TrackTempInt);
+    }
+
+    Out.StripRectDesign     = {WeatherHud::StripDesignX,     WeatherHud::StripDesignY, WeatherHud::StripDesignW,     WeatherHud::StripDesignH, Out.bVisible};
+    Out.LeftSegRectDesign   = {WeatherHud::LeftSegDesignX,   WeatherHud::StripDesignY, WeatherHud::LeftSegDesignW,   WeatherHud::StripDesignH, Out.bVisible};
+    Out.CenterSegRectDesign = {WeatherHud::CenterSegDesignX, WeatherHud::StripDesignY, WeatherHud::CenterSegDesignW, WeatherHud::StripDesignH, Out.bVisible};
+    Out.RightSegRectDesign  = {WeatherHud::RightSegDesignX,  WeatherHud::StripDesignY, WeatherHud::RightSegDesignW,  WeatherHud::StripDesignH, Out.bVisible};
+    return Out;
+}
+
+FTireCompoundBadgeView EvaluateTireCompoundBadgeView(const FTourWeatherRuntimeTelemetry& Weather, bool bStale)
+{
+    FTireCompoundBadgeView Out;
+    Out.bVisible = !bStale;
+    Out.bIsWetCompound = (Weather.ActiveCompound == ETourTireCompound::Wet);
+    Out.CompoundText = Out.bIsWetCompound ? TEXT("WET") : TEXT("SLICK");
+    Out.CompoundTextColor = Out.bIsWetCompound ? RaceHud::RainBlue : RaceHud::Primary;
+    Out.CompoundFillColor = Out.bIsWetCompound
+        ? ScaleAlpha(RaceHud::RainBlue, 0.16f)
+        : RGB(0xffffff, 22.f / 255.f);
+    Out.CompoundEdgeColor = Out.bIsWetCompound ? RaceHud::RainBlue : FLinearColor(0.f, 0.f, 0.f, 0.f);
+    Out.MismatchColor = RaceHud::Caution;
+
+    if (!bStale && Weather.bCompoundMismatch)
+    {
+        Out.bShowMismatch = true;
+        Out.MismatchText = Out.bIsWetCompound ? TEXT("HOT WET") : TEXT("LOW GRIP");
+    }
+
+    Out.BadgeRectDesign = {
+        WeatherHud::TireBadgeDesignX,
+        WeatherHud::TireBadgeDesignY,
+        WeatherHud::TireBadgeDesignW,
+        WeatherHud::TireBadgeDesignH,
+        Out.bVisible
+    };
+    return Out;
 }
 }
 

@@ -181,6 +181,16 @@ namespace TourPauseMenu
 
 namespace TourUI
 {
+    FString FormatPauseSubtitleWithWeather(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        const TourVehicleRegistry::FVehicleEntry& Vehicle,
+        ETourWeather Weather)
+    {
+        const FString Base = TourPauseMenu::FormatSubtitle(CircuitId, Vehicle);
+        const TCHAR* WeatherLabel = FormatLocalizedWeatherSubtitleLabel(Weather);
+        return FString::Printf(TEXT("%s  \u00B7  %s"), *Base, WeatherLabel);
+    }
+
     void FPanel::PauseMenu(const ATourDriver& Car) const
     {
         using namespace TourPauseMenu;
@@ -231,8 +241,11 @@ namespace TourUI
         HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, ScaleAlpha(ModeBadgeCol, 0.20f), BaseDepth + 3);
         HudText(BadgeX + BadgeW * 0.5f + 1.f, BadgeY + 15.5f, ModeBadge, 11.f, ModeBadgeCol, 0, "Bold", false, BaseDepth + 3, BadgeW - 10.f, 9.f);
 
-        // Circuit + active car subtitle (authentic vehicle name + concise localized circuit).
-        const FString Subtitle = FormatSubtitle(Car.ActiveTrackId(), Car.Vehicle());
+        // Circuit + active car + bilingual weather subtitle (TourLoc::Pick).
+        const ETourWeather ActiveWeather = Car.GetWeatherTelemetry().bValid
+            ? Car.GetWeatherTelemetry().SelectedPreset
+            : Car.Menu.Weather;
+        const FString Subtitle = FormatPauseSubtitleWithWeather(Car.ActiveTrackId(), Car.Vehicle(), ActiveWeather);
         HudText(CX + 20.f, CY + 77.f, Subtitle, 11.5f, HudSecondary, -1, "Regular", false, BaseDepth + 3, CW - 40.f, 9.5f);
 
         HudRuleH(CX + 18.f, CY + HeaderDesignH, CW - 36.f, DividerCol, BaseDepth + 2);

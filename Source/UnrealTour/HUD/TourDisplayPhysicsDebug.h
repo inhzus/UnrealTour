@@ -18,6 +18,7 @@ namespace TourPhysicsDebug
 
     // 1920x1080 design-space layout contracts — strictly zero overlap with Standings/PerfOverlay
     // (x=32..300), StartLights/Alerts (y=32..128), Timing/Minimap (x=1528..1888, y=32..368),
+    // WeatherStrip (x=1528..1888, y=368..400), Option A Radar (y=904..1076),
     // and the unified Bottom Instrument Strip (x=500..1420, y=904..1056).
     inline constexpr float FullDesignX = 316.f;
     inline constexpr float FullDesignY = 148.f;
@@ -25,9 +26,9 @@ namespace TourPhysicsDebug
     inline constexpr float FullDesignH = 702.f;
 
     inline constexpr float CompactDesignX = 1480.f;
-    inline constexpr float CompactDesignY = 384.f;
+    inline constexpr float CompactDesignY = 412.f;
     inline constexpr float CompactDesignW = 408.f;
-    inline constexpr float CompactDesignH = 500.f;
+    inline constexpr float CompactDesignH = 472.f;
 
     struct FPanelRect
     {

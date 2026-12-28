@@ -127,6 +127,8 @@ namespace RaceHud
     inline const C BrakeCell    = RGB(0xd42230, 1.f);
     inline const C MapRibbon    = RGB(0xdeddd7, 1.f);
     inline const C StartRedLens = RGB(0xe5252a, 1.f);
+    inline const C RainBlue     = RGB(0x5aa9e6, 1.f);
+    inline const C DampBlue     = RGB(0x93c5fd, 1.f);
 }
 
 // Continuous per-sRGB-channel tyre thermal ramp (replaces cyan/mint/lime completely):
@@ -804,6 +806,119 @@ inline FBottomHudV4View EvaluateBottomHudV4View(
     return Out;
 }
 
+// =========================================================================
+// Bot Item 412 (Wave 2D): In-Race Zero-CJK WeatherStrip & Embedded Left-Wing
+// TireCompound Badge Contracts (1920x1080 design coords -> 1600x900 Slate).
+// Strictly English-only regardless of UI language; Pause & Race Results use
+// bilingual TourLoc::Pick() weather subtitles.
+// =========================================================================
+namespace WeatherHud
+{
+    inline constexpr float StripDesignX      = TourHudLayout::TimingDesignX;                                    // 1528.f
+    inline constexpr float StripDesignY      = TourHudLayout::MinimapDesignY + TourHudLayout::MinimapDesignH;   // 368.f
+    inline constexpr float StripDesignW      = TourHudLayout::TimingDesignW;                                    // 360.f
+    inline constexpr float StripDesignH      = 32.f;
+
+    inline constexpr float StripX            = StripDesignX * TourHudLayout::DesignToSlate;
+    inline constexpr float StripY            = StripDesignY * TourHudLayout::DesignToSlate;
+    inline constexpr float StripW            = StripDesignW * TourHudLayout::DesignToSlate;
+    inline constexpr float StripH            = StripDesignH * TourHudLayout::DesignToSlate;
+
+    inline constexpr float LeftSegDesignX    = 1544.f;
+    inline constexpr float LeftSegDesignW    = 118.f; // 1544..1662
+    inline constexpr float CenterSegDesignX  = 1668.f;
+    inline constexpr float CenterSegDesignW  = 114.f; // 1668..1782
+    inline constexpr float RightSegDesignX   = 1786.f;
+    inline constexpr float RightSegDesignW   = 86.f;  // 1786..1872
+
+    // Embedded left-wing TireCompound badge inside the empty bottom band of InstrumentCluster
+    // (baseline Y=1048, zero new outer box, 18 px clear of Option A Radar LeftRail at X=500).
+    inline constexpr float TireBadgeDesignX  = TourHudLayout::StripDesignX + 18.f;  // 518.f
+    inline constexpr float TireBadgeDesignY  = TourHudLayout::StripDesignY + 130.f; // 1034.f
+    inline constexpr float TireBadgeDesignW  = 190.f;                               // 518..708
+    inline constexpr float TireBadgeDesignH  = 18.f;                                // 1034..1052
+    inline constexpr float TireBadgeBaseY    = TourHudLayout::StripDesignY + 144.f; // 1048.f
+}
+
+struct FWeatherStripView
+{
+    bool bVisible = false;
+    bool bIsRainState = false;
+    bool bShowingForecast = false;
+    ETourResolvedWeatherState CurrentState = ETourResolvedWeatherState::Clear;
+    ETourTrackWetnessTier WetnessTier = ETourTrackWetnessTier::Dry;
+    float WetnessProgress01 = 0.f;
+
+    FString StateText;
+    FString WetnessText;
+    FString RightText;
+
+    C StateColor = FLinearColor::White;
+    C WetnessColor = FLinearColor::White;
+    C RightColor = FLinearColor::White;
+    C AccentBarColor = FLinearColor::White;
+
+    FAssistHudRect StripRectDesign;
+    FAssistHudRect LeftSegRectDesign;
+    FAssistHudRect CenterSegRectDesign;
+    FAssistHudRect RightSegRectDesign;
+};
+
+struct FTireCompoundBadgeView
+{
+    bool bVisible = false;
+    bool bIsWetCompound = false;
+    bool bShowMismatch = false;
+
+    FString CompoundText;
+    FString MismatchText;
+
+    C CompoundTextColor = FLinearColor::White;
+    C CompoundFillColor = FLinearColor::Black;
+    C CompoundEdgeColor = FLinearColor::White;
+    C MismatchColor = FLinearColor::White;
+
+    FAssistHudRect BadgeRectDesign;
+};
+
+UNREALTOUR_API bool ShouldShowWeatherStrip(const FTourWeatherRuntimeTelemetry& Weather);
+UNREALTOUR_API FTourHudRect ComputeWeatherStripRect(
+    bool bHudVisible,
+    const FTourWeatherRuntimeTelemetry& Weather,
+    bool bInMenu, bool bSettingsOpen, bool bInspect, bool bResultsOpen = false);
+UNREALTOUR_API FWeatherStripView EvaluateWeatherStripView(const FTourWeatherRuntimeTelemetry& Weather);
+UNREALTOUR_API FTireCompoundBadgeView EvaluateTireCompoundBadgeView(
+    const FTourWeatherRuntimeTelemetry& Weather, bool bStale);
+
+// Bilingual Pause & Race Results weather labels (TourLoc::Pick; NEVER used on in-race HUD).
+inline const TCHAR* FormatLocalizedWeatherSubtitleLabel(ETourWeather Weather)
+{
+    switch (Weather)
+    {
+        case ETourWeather::Cloudy:    return TourLoc::Pick(TEXT("CLOUDY"),           TEXT("\u591A\u4E91"));
+        case ETourWeather::Overcast:  return TourLoc::Pick(TEXT("OVERCAST"),         TEXT("\u9634\u5929"));
+        case ETourWeather::LightRain: return TourLoc::Pick(TEXT("LIGHT RAIN"),       TEXT("\u5C0F\u96E8"));
+        case ETourWeather::HeavyRain: return TourLoc::Pick(TEXT("HEAVY RAIN"),       TEXT("\u66B4\u96E8"));
+        case ETourWeather::DryToRain: return TourLoc::Pick(TEXT("DRY \u2192 RAIN"),  TEXT("\u6674\u8F6C\u96E8"));
+        case ETourWeather::RainToDry: return TourLoc::Pick(TEXT("RAIN \u2192 DRY"),  TEXT("\u96E8\u8F6C\u6674"));
+        case ETourWeather::Dynamic:   return TourLoc::Pick(TEXT("DYNAMIC"),          TEXT("\u52A8\u6001\u5929\u6C14"));
+        case ETourWeather::Clear:
+        default:                      return TourLoc::Pick(TEXT("CLEAR"),            TEXT("\u6674\u5929"));
+    }
+}
+
+UNREALTOUR_API FString FormatPauseSubtitleWithWeather(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    const TourVehicleRegistry::FVehicleEntry& Vehicle,
+    ETourWeather Weather);
+
+UNREALTOUR_API FString FormatRaceResultsSubtitleWithWeather(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    int32 LapCount,
+    const TourVehicleRegistry::FVehicleEntry& Vehicle,
+    bool bSpectate,
+    ETourWeather Weather);
+
 struct FArea
 {
     float X,Y,W,H;
@@ -1313,6 +1428,7 @@ private:
     void DrawRaceOrder(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawLapTimerAndAlerts(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const;
+    void DrawWeatherStrip(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawProximityRadar(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawInstrumentCluster(const ATourDriver& Car,const ATourDriver* View) const;
     void DrawPerfOverlay(const ATourDriver& Car) const;

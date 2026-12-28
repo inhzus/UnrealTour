@@ -7,9 +7,11 @@
 #include "../Menu/TourMenuModel.h"
 #include "../Menu/TourCircuitDiagram.h"
 #include "TourDisplayInternal.h"
+#include "TourDisplayPhysicsDebug.h"
 #include "TourSlateAIGrid.h"
 #include "TourSlateAiRadarChart.h"
 #include "TourSlatePauseMenu.h"
+#include "TourSlateRaceResults.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Font.h"
@@ -2826,6 +2828,308 @@ bool FTourDisplayV3MonzaHudTest::RunTest(const FString&)
     }
 
     TourLoc::SetLanguage(SavedLang);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3RainWeatherHudTest, "UnrealTour.Display.V3RainWeatherHud",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3RainWeatherHudTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+    using namespace TourUI;
+
+    struct FScopedLangRestore
+    {
+        ETourLanguage Saved;
+        FScopedLangRestore() : Saved(TourLoc::GetLanguage()) {}
+        ~FScopedLangRestore() { TourLoc::SetLanguage(Saved); }
+    } LangGuard;
+
+    auto ContainsCjk = [](const FString& Str) -> bool
+    {
+        for (TCHAR Ch : Str)
+        {
+            const uint32 Cp = static_cast<uint32>(Ch);
+            if ((Cp >= 0x2E80 && Cp <= 0x9FFF) || (Cp >= 0xF900 && Cp <= 0xFAFF) ||
+                (Cp >= 0xFE30 && Cp <= 0xFE4F) || (Cp >= 0xFF00 && Cp <= 0xFFEF))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. Dry-Clear Auto-Hide Gate: hidden on Clear + Dry (<= 0.005) + !bDynamicActive.
+    {
+        FTourWeatherRuntimeTelemetry DryClear;
+        DryClear.SelectedPreset = ETourWeather::Clear;
+        DryClear.CurrentState = ETourResolvedWeatherState::Clear;
+        DryClear.bDynamicActive = false;
+        DryClear.TrackWetness = 0.0f;
+        DryClear.bValid = true;
+        TestFalse(TEXT("Dry Clear (0.0) auto-hides WeatherStrip"), ShouldShowWeatherStrip(DryClear));
+        TestFalse(TEXT("Dry Clear ComputeWeatherStripRect().bVisible == false"),
+            ComputeWeatherStripRect(true, DryClear, false, false, false).bVisible);
+
+        DryClear.TrackWetness = 0.005f;
+        TestFalse(TEXT("Dry Clear at exact 0.005 threshold remains auto-hidden"),
+            ComputeWeatherStripRect(true, DryClear, false, false, false).bVisible);
+
+        DryClear.TrackWetness = 0.006f;
+        TestTrue(TEXT("Clear with TrackWetness > 0.005 shows WeatherStrip"),
+            ComputeWeatherStripRect(true, DryClear, false, false, false).bVisible);
+
+        DryClear.TrackWetness = 0.0f;
+        DryClear.bDynamicActive = true;
+        TestTrue(TEXT("Clear with bDynamicActive == true shows WeatherStrip"),
+            ComputeWeatherStripRect(true, DryClear, false, false, false).bVisible);
+
+        const ETourWeather NonClearPresets[] = {
+            ETourWeather::Cloudy, ETourWeather::Overcast,
+            ETourWeather::LightRain, ETourWeather::HeavyRain,
+            ETourWeather::DryToRain, ETourWeather::RainToDry, ETourWeather::Dynamic
+        };
+        for (ETourWeather Preset : NonClearPresets)
+        {
+            FTourWeatherRuntimeTelemetry Wx;
+            Wx.SelectedPreset = Preset;
+            Wx.CurrentState = TourAtmosphere::ResolveInitialWeatherState(Preset);
+            Wx.bDynamicActive = TourAtmosphere::IsDynamicWeatherPreset(Preset);
+            Wx.bValid = true;
+            TestTrue(*FString::Printf(TEXT("Preset %s shows WeatherStrip"), TourAtmosphere::WeatherId(Preset)),
+                ComputeWeatherStripRect(true, Wx, false, false, false).bVisible);
+        }
+
+        // Visibility gating (HUD off, Menu, Settings, Inspect, Results).
+        FTourWeatherRuntimeTelemetry RainWx;
+        RainWx.SelectedPreset = ETourWeather::HeavyRain;
+        RainWx.CurrentState = ETourResolvedWeatherState::HeavyRain;
+        RainWx.TrackWetness = 0.92f;
+        RainWx.WaterDepthMm = 2.8f;
+        RainWx.bValid = true;
+        TestFalse(TEXT("WeatherStrip hidden when HUD off"), ComputeWeatherStripRect(false, RainWx, false, false, false).bVisible);
+        TestFalse(TEXT("WeatherStrip hidden in Menu"), ComputeWeatherStripRect(true, RainWx, true, false, false).bVisible);
+        TestFalse(TEXT("WeatherStrip hidden in Settings"), ComputeWeatherStripRect(true, RainWx, false, true, false).bVisible);
+        TestFalse(TEXT("WeatherStrip hidden in Inspect"), ComputeWeatherStripRect(true, RainWx, false, false, true).bVisible);
+        TestFalse(TEXT("WeatherStrip hidden in Results"), ComputeWeatherStripRect(true, RainWx, false, false, false, true).bVisible);
+    }
+
+    // 2. Zero-CJK Gate under SimplifiedChinese across ALL 5x4x3x2 states + mismatch & dynamic flags.
+    {
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+
+        const ETourResolvedWeatherState AllStates[5] = {
+            ETourResolvedWeatherState::Clear,
+            ETourResolvedWeatherState::Cloudy,
+            ETourResolvedWeatherState::Overcast,
+            ETourResolvedWeatherState::LightRain,
+            ETourResolvedWeatherState::HeavyRain,
+        };
+        struct FWetSample { float Wet01; float DepthMm; ETourTrackWetnessTier ExpectedTier; };
+        const FWetSample WetSamples[4] = {
+            {0.00f, 0.00f, ETourTrackWetnessTier::Dry},
+            {0.20f, 0.15f, ETourTrackWetnessTier::Damp},
+            {0.55f, 1.20f, ETourTrackWetnessTier::Wet},
+            {0.92f, 2.80f, ETourTrackWetnessTier::Soaked},
+        };
+        const ETourWeatherTrend AllTrends[3] = {
+            ETourWeatherTrend::Steady,
+            ETourWeatherTrend::Clearing,
+            ETourWeatherTrend::Worsening,
+        };
+        const ETourTireCompound AllCompounds[2] = {
+            ETourTireCompound::Slick,
+            ETourTireCompound::Wet,
+        };
+
+        int32 CheckedCombinations = 0;
+        for (ETourResolvedWeatherState State : AllStates)
+        {
+            for (const FWetSample& Wet : WetSamples)
+            {
+                for (ETourWeatherTrend Trend : AllTrends)
+                {
+                    for (ETourTireCompound Compound : AllCompounds)
+                    {
+                        for (bool bMismatch : {false, true})
+                        {
+                            for (bool bDyn : {false, true})
+                            {
+                                FTourWeatherRuntimeTelemetry Wx;
+                                Wx.SelectedPreset = bDyn ? ETourWeather::Dynamic : ETourWeather::HeavyRain;
+                                Wx.CurrentState = State;
+                                Wx.ForecastState = (Trend == ETourWeatherTrend::Worsening)
+                                    ? ETourResolvedWeatherState::HeavyRain
+                                    : ETourResolvedWeatherState::Clear;
+                                Wx.Trend = Trend;
+                                Wx.ActiveCompound = Compound;
+                                Wx.TrackWetness = Wet.Wet01;
+                                Wx.WaterDepthMm = Wet.DepthMm;
+                                Wx.TrackTempC = 24.f;
+                                Wx.bDynamicActive = bDyn;
+                                Wx.bCompoundMismatch = bMismatch;
+                                Wx.bValid = true;
+
+                                const FWeatherStripView StripV = EvaluateWeatherStripView(Wx);
+                                TestEqual(TEXT("Wetness tier matches sample"), StripV.WetnessTier, Wet.ExpectedTier);
+                                TestFalse(TEXT("WeatherStrip StateText non-empty & 0 CJK under zh-CN"),
+                                    StripV.StateText.IsEmpty() || ContainsCjk(StripV.StateText));
+                                TestFalse(TEXT("WeatherStrip WetnessText non-empty & 0 CJK under zh-CN"),
+                                    StripV.WetnessText.IsEmpty() || ContainsCjk(StripV.WetnessText));
+                                TestFalse(TEXT("WeatherStrip RightText non-empty & 0 CJK under zh-CN"),
+                                    StripV.RightText.IsEmpty() || ContainsCjk(StripV.RightText));
+
+                                const FTireCompoundBadgeView BadgeV = EvaluateTireCompoundBadgeView(Wx, false);
+                                TestTrue(TEXT("TireCompoundBadge visible when fresh"), BadgeV.bVisible);
+                                TestFalse(TEXT("TireCompoundBadge CompoundText non-empty & 0 CJK under zh-CN"),
+                                    BadgeV.CompoundText.IsEmpty() || ContainsCjk(BadgeV.CompoundText));
+                                TestFalse(TEXT("TireCompoundBadge MismatchText has 0 CJK under zh-CN"),
+                                    ContainsCjk(BadgeV.MismatchText));
+                                TestEqual(TEXT("TireCompoundBadge mismatch flag matches"), BadgeV.bShowMismatch, bMismatch);
+                                if (bMismatch)
+                                {
+                                    TestEqual(TEXT("Mismatch callout text exact"),
+                                        BadgeV.MismatchText,
+                                        (Compound == ETourTireCompound::Wet) ? FString(TEXT("HOT WET")) : FString(TEXT("LOW GRIP")));
+                                }
+                                else
+                                {
+                                    TestTrue(TEXT("No mismatch text when compound matches"), BadgeV.MismatchText.IsEmpty());
+                                }
+                                ++CheckedCombinations;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        TestEqual(TEXT("Exhaustively verified all 5x4x3x2x2x2=480 states under zh-CN"), CheckedCombinations, 480);
+
+        // Spot-check exact English strings & colors under zh-CN.
+        FTourWeatherRuntimeTelemetry WetDyn;
+        WetDyn.SelectedPreset = ETourWeather::DryToRain;
+        WetDyn.CurrentState = ETourResolvedWeatherState::LightRain;
+        WetDyn.ForecastState = ETourResolvedWeatherState::HeavyRain;
+        WetDyn.Trend = ETourWeatherTrend::Worsening;
+        WetDyn.TrackWetness = 0.55f;
+        WetDyn.WaterDepthMm = 1.2f;
+        WetDyn.TrackTempC = 24.f;
+        WetDyn.bDynamicActive = true;
+        WetDyn.ActiveCompound = ETourTireCompound::Slick;
+        WetDyn.bCompoundMismatch = true;
+        WetDyn.bValid = true;
+        const FWeatherStripView WetDynV = EvaluateWeatherStripView(WetDyn);
+        TestEqual(TEXT("LightRain state text is LT RAIN"), WetDynV.StateText, FString(TEXT("LT RAIN")));
+        TestEqual(TEXT("Wet 1.2mm wetness text is WET 1.2MM"), WetDynV.WetnessText, FString(TEXT("WET 1.2MM")));
+        TestEqual(TEXT("Worsening to HeavyRain forecast is -> HVY"), WetDynV.RightText, FString(TEXT("\u2192 HVY")));
+        TestTrue(TEXT("Rain state sets bIsRainState"), WetDynV.bIsRainState);
+
+        WetDyn.bDynamicActive = false;
+        WetDyn.Trend = ETourWeatherTrend::Steady;
+        WetDyn.CurrentState = ETourResolvedWeatherState::HeavyRain;
+        WetDyn.TrackWetness = 0.92f;
+        WetDyn.WaterDepthMm = 2.8f;
+        const FWeatherStripView HvyStaticV = EvaluateWeatherStripView(WetDyn);
+        TestEqual(TEXT("HeavyRain state text is HVY RAIN"), HvyStaticV.StateText, FString(TEXT("HVY RAIN")));
+        TestEqual(TEXT("Soaked 2.8mm wetness text is SOAKED 2.8MM"), HvyStaticV.WetnessText, FString(TEXT("SOAKED 2.8MM")));
+        TestEqual(TEXT("Static weather right segment shows TRK 24C"), HvyStaticV.RightText, FString(TEXT("TRK 24\u00B0C")));
+
+        // Stale telemetry hides TireCompound badge.
+        TestFalse(TEXT("Stale telemetry hides TireCompoundBadge"), EvaluateTireCompoundBadgeView(WetDyn, true).bVisible);
+    }
+
+    // 3. Exact Geometry, Internal Segments & PhysicsDebug Y=412 Clearance Contracts.
+    {
+        FTourWeatherRuntimeTelemetry RainWx;
+        RainWx.SelectedPreset = ETourWeather::HeavyRain;
+        RainWx.CurrentState = ETourResolvedWeatherState::HeavyRain;
+        RainWx.TrackWetness = 0.92f;
+        RainWx.WaterDepthMm = 2.6f;
+        RainWx.bValid = true;
+
+        const FTourHudRect StripSlate = ComputeWeatherStripRect(true, RainWx, false, false, false);
+        TestTrue(TEXT("WeatherStrip design rect exact [1528..1888, 368..400] (360x32)"),
+            StripSlate.bVisible
+            && FMath::IsNearlyEqual(StripSlate.X / DesignToSlate, 1528.f, 1.e-3f)
+            && FMath::IsNearlyEqual(StripSlate.Y / DesignToSlate, 368.f, 1.e-3f)
+            && FMath::IsNearlyEqual(StripSlate.W / DesignToSlate, 360.f, 1.e-3f)
+            && FMath::IsNearlyEqual(StripSlate.H / DesignToSlate, 32.f, 1.e-3f));
+
+        const FWeatherStripView V = EvaluateWeatherStripView(RainWx);
+        TestTrue(TEXT("WeatherStrip 3 segments strictly inside strip & pairwise disjoint"),
+            V.LeftSegRectDesign.Inside(1528.f, 368.f, 360.f, 32.f)
+            && V.CenterSegRectDesign.Inside(1528.f, 368.f, 360.f, 32.f)
+            && V.RightSegRectDesign.Inside(1528.f, 368.f, 360.f, 32.f)
+            && !V.LeftSegRectDesign.Intersects(V.CenterSegRectDesign)
+            && !V.LeftSegRectDesign.Intersects(V.RightSegRectDesign)
+            && !V.CenterSegRectDesign.Intersects(V.RightSegRectDesign));
+
+        const FTireCompoundBadgeView TireV = EvaluateTireCompoundBadgeView(RainWx, false);
+        TestTrue(TEXT("TireCompoundBadge exact [518..708, 1034..1052] inside Left Wing [500..732, 904..1056]"),
+            TireV.BadgeRectDesign.Inside(StripDesignX, StripDesignY, 232.f, StripDesignH)
+            && FMath::IsNearlyEqual(TireV.BadgeRectDesign.X, 518.f, 1.e-3f)
+            && FMath::IsNearlyEqual(TireV.BadgeRectDesign.Y, 1034.f, 1.e-3f)
+            && FMath::IsNearlyEqual(TireV.BadgeRectDesign.W, 190.f, 1.e-3f)
+            && FMath::IsNearlyEqual(TireV.BadgeRectDesign.H, 18.f, 1.e-3f));
+        TestTrue(TEXT("TireCompoundBadge 18 px clear of Option A Radar LeftRail (X=500) & 3 px clear of RL/RR tire tick (Y=1031)"),
+            FMath::IsNearlyEqual(TireV.BadgeRectDesign.X - StripDesignX, 18.f, 1.e-3f)
+            && TireV.BadgeRectDesign.Y >= (StripDesignY + 127.f + 3.f) - 1.e-3f);
+
+        const TourPhysicsDebug::FPanelRect PhysCompact = TourPhysicsDebug::ComputePanelRect(
+            SafeFrameW, SafeFrameH, true, true, false, false, false);
+        TestTrue(TEXT("TourPhysicsDebug CompactDesignY == 412 (exact 12 px clear below WeatherStrip Y=400)"),
+            PhysCompact.bVisible
+            && FMath::IsNearlyEqual(TourPhysicsDebug::CompactDesignY, 412.f, 1.e-3f)
+            && FMath::IsNearlyEqual(PhysCompact.Y / DesignToSlate - (WeatherHud::StripDesignY + WeatherHud::StripDesignH), 12.f, 1.e-3f));
+        TestTrue(TEXT("TourPhysicsDebug Compact bottom == 884 (exact 20 px clear above Option A Radar MicroDock & Strip Y=904)"),
+            FMath::IsNearlyEqual((PhysCompact.Y + PhysCompact.H) / DesignToSlate, 884.f, 1.e-3f)
+            && ((PhysCompact.Y + PhysCompact.H) / DesignToSlate) <= StripDesignY - 20.f + 1.e-3f);
+    }
+
+    // 4. Pause & Race Results Bilingual Weather Subtitles Gate (EN + zh-CN via TourLoc::Pick).
+    {
+        const TourVehicleRegistry::FVehicleEntry& Huracan = TourVehicleRegistry::ByKind(ETourVehicleId::HuracanGt3);
+        struct FSubtitleExpect
+        {
+            ETourWeather Preset;
+            const TCHAR* EnToken;
+            const TCHAR* ZhToken;
+        };
+        const FSubtitleExpect Cases[] = {
+            {ETourWeather::Clear,     TEXT("CLEAR"),          TEXT("\u6674\u5929")},
+            {ETourWeather::Cloudy,    TEXT("CLOUDY"),         TEXT("\u591A\u4E91")},
+            {ETourWeather::Overcast,  TEXT("OVERCAST"),       TEXT("\u9634\u5929")},
+            {ETourWeather::LightRain, TEXT("LIGHT RAIN"),     TEXT("\u5C0F\u96E8")},
+            {ETourWeather::HeavyRain, TEXT("HEAVY RAIN"),     TEXT("\u66B4\u96E8")},
+            {ETourWeather::DryToRain, TEXT("DRY \u2192 RAIN"),TEXT("\u6674\u8F6C\u96E8")},
+            {ETourWeather::RainToDry, TEXT("RAIN \u2192 DRY"),TEXT("\u96E8\u8F6C\u6674")},
+            {ETourWeather::Dynamic,   TEXT("DYNAMIC"),        TEXT("\u52A8\u6001\u5929\u6C14")},
+        };
+
+        for (const FSubtitleExpect& Case : Cases)
+        {
+            TourLoc::SetLanguage(ETourLanguage::English);
+            const FString PauseEn = FormatPauseSubtitleWithWeather(
+                TourTrackRegistry::ETourCircuitId::SilverstoneGP, Huracan, Case.Preset);
+            const FString ResultsEn = FormatRaceResultsSubtitleWithWeather(
+                TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false, Case.Preset);
+            TestTrue(*FString::Printf(TEXT("EN Pause subtitle contains '%s' (got '%s')"), Case.EnToken, *PauseEn),
+                PauseEn.Contains(Case.EnToken) && !ContainsCjk(PauseEn));
+            TestTrue(*FString::Printf(TEXT("EN Results subtitle contains '%s' (got '%s')"), Case.EnToken, *ResultsEn),
+                ResultsEn.Contains(Case.EnToken) && !ContainsCjk(ResultsEn));
+
+            TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+            const FString PauseZh = FormatPauseSubtitleWithWeather(
+                TourTrackRegistry::ETourCircuitId::SilverstoneGP, Huracan, Case.Preset);
+            const FString ResultsZh = FormatRaceResultsSubtitleWithWeather(
+                TourTrackRegistry::ETourCircuitId::SilverstoneGP, 3, Huracan, false, Case.Preset);
+            TestTrue(*FString::Printf(TEXT("ZH Pause subtitle contains localized weather '%s' (got '%s')"), Case.ZhToken, *PauseZh),
+                PauseZh.Contains(Case.ZhToken) && ContainsCjk(PauseZh));
+            TestTrue(*FString::Printf(TEXT("ZH Results subtitle contains localized weather '%s' (got '%s')"), Case.ZhToken, *ResultsZh),
+                ResultsZh.Contains(Case.ZhToken) && ContainsCjk(ResultsZh));
+        }
+    }
+
     return true;
 }
 #endif

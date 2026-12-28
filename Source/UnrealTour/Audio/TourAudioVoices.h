@@ -98,13 +98,38 @@ private:
         float BounceDelay = 0.f, BounceMix = 0.f;
         TourSound::FBand CrunchBp;
         TourSound::FBand ScrapeBp;
+        // Last rendered stereo contribution used for click-free 3 ms voice-steal fade-out.
+        float LastOutL = 0.f;
+        float LastOutR = 0.f;
 
         float EffectivePriority() const;
     };
 
+    // Fixed-size 3 ms soft fade-out tail for stolen voices (zero runtime heap alloc, zero hard-steal clicks).
+    static constexpr int32 MaxStealFades = 6;
+    struct FStealFade
+    {
+        bool bActive = false;
+        bool bUseWav = false;
+        bool bStereoWav = true;
+        TourSound::EAudioBus TargetBus = TourSound::EAudioBus::EgoPowertrain;
+        const TourSound::FSample* Sample = nullptr;
+        double Cursor = 0.0;
+        float Pitch = 1.f;
+        float Gain = 0.f;
+        float PanL = 0.70710678f;
+        float PanR = 0.70710678f;
+        float FallbackL = 0.f;
+        float FallbackR = 0.f;
+        float Time = 0.f;
+        static constexpr float FadeDurS = 0.003f; // 3 ms C1 raised-cosine fade-out
+    };
+
+    void EnqueueStealFade(const FVoiceSlot& Victim);
     int32 AcquireSlot(float IncomingScore);
 
     FVoiceSlot Slots[MaxVoices];
+    FStealFade StealFades[MaxStealFades];
     float Rate = 48000.f;
     float Dt = 1.f / 48000.f;
     uint64 TriggerCount = 0;

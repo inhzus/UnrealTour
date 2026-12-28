@@ -26,6 +26,11 @@ public:
     float GetLimiterCut() const { return LimiterCut; }
     float GetTurboBoost() const { return TurboBoost; }
     float GetWallSlapbackGain() const { return PowertrainDsp.WallSlapGain; }
+    float GetWallSlapbackDelayMs() const { return (PowertrainDsp.WallSlapDelaySamples / Rate) * 1000.f; }
+    float GetTvCutGain() const { return TvCutGain; }
+    float GetRivalDoppler(int32 CarIndex) const;
+    uint64 GetEgoDownshiftBlipTriggerCount() const { return EgoDownshiftBlipTriggers; }
+    uint64 GetRivalDownshiftBlipTriggerCount() const { return RivalDownshiftBlipTriggers; }
     float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
@@ -47,7 +52,7 @@ public:
     const TourAudio::FAudioMixerGraph& GetMixerGraph() const { return Mixer; }
 
 private:
-    static constexpr int32 MaxRivalOneShots = 2;
+    static constexpr int32 MaxRivalOneShots = 3;
 
     struct FRivalOneShot
     {
@@ -55,6 +60,8 @@ private:
         double Cursor = 0.0;
         float Pitch = 1.0f;
         float Gain = 0.0f;
+        float Time = 0.0f;
+        float LastOut = 0.0f;
         bool bActive = false;
     };
 
@@ -78,10 +85,14 @@ private:
         float TireScrub = 0.f, Kerb = 0.f;
         float DistanceM = 100.f, Pan = 0.f, FrontDot = 0.f, ExhaustDot = 0.f;
         float Doppler = 1.f;
+        float UnderpassBoost = 0.f;
         float Cut = 0.f, Blip = 0.f;
         int32 Gear = 0;
         bool bCutEngaged = false;
         bool bBlipEngaged = false;
+        bool bJustSnapped = false;
+        float StealFadeOut = 0.f;
+        float StealFadeTime = 0.f;
 
         // Playback cursors (mono point-source lookup; sized to FEngineAudioProfile::MaxOnBands/MaxOffBands).
         double Gt3OnPos[TourAudio::FEngineAudioProfile::MaxOnBands] = {};
@@ -100,8 +111,10 @@ private:
         float LastRearFactor = -1.f;
         float LastNoseFactor = -1.f;
 
-        // Spatial filters: 1-pole air-absorption LPF + unified micro-ITD delay line.
+        // Spatial filters: 1-pole (2-pole when high-speed AA active) air-absorption LPF + unified micro-ITD delay line.
         float AirLp = 0.f;
+        float AirLp2 = 0.f;
+        float EvSpreadPhase = 0.f;
         float PrevGainL = 0.f, PrevGainR = 0.f, PrevRefGain = 0.f;
         TourAudio::FMicroItdDelay Itd;
 
@@ -110,6 +123,7 @@ private:
 
         void Reset();
         void BindNewCar(const FRivalFrame& Target, bool bInHeroTier);
+        void SnapForTvCut(const FRivalFrame& Target);
         void TriggerOneShot(const FSample& Sample, float Pitch, float Gain);
     };
 
@@ -259,13 +273,29 @@ private:
     float Overrun = 0.f, LoadSmooth = 0.f, FastThrottle = 0.f;
     float TurboBoost = 0.f, PrevTurboBoost = 0.f, TurboFlutterCooldown = 0.f;
     float RawTach = 950.f, RawThrottle = 0.f;
-    float LimiterPhase = 0.f, LimiterCut = 0.f;
+    float RawCut = 0.f, RawBlip = 0.f;
+    float LimiterPhase = 0.f, LimiterCut = 0.f, LimiterHoldSec = 0.f;
     float PopCooldown = 0.f;
     float GustLp1 = 0.f, GustLp2 = 0.f;
     float WindAirLpL = 0.f, WindAirLpR = 0.f;
     bool bLimiterCutting = false;
     bool bCutEngaged = false;
     bool bBlipEngaged = false;
+    float ActiveUnderpassReleaseSec = UnderpassReverbEnvelopeSec;
+
+    // Frame-rate-independent TV hard-cut state machine (12 ms fade-out -> zero-crossing snap -> 12 ms fade-in).
+    enum class ETvCutPhase : uint8
+    {
+        Idle = 0,
+        FadingOut = 1,
+        FadingIn = 2
+    };
+    uint32 LastTvCameraCutId = 0;
+    ETvCutPhase TvCutPhase = ETvCutPhase::Idle;
+    float TvCutTimerS = 0.f;
+    float TvCutGain = 1.f;
+    uint64 EgoDownshiftBlipTriggers = 0;
+    uint64 RivalDownshiftBlipTriggers = 0;
 
     // Wave 1 powertrain DSP state: 4-band stationary physical formant bank, engine-placement
     // perspective matrix, combustion micro-roughness, part-throttle throat filter, turbo air rush, and EV housing formants.
@@ -295,9 +325,12 @@ private:
         float RoughLp2 = 0.f;
         float ImepLp = 0.f;
 
-        // SU7 Ultra EV load-coupled stator growl & torque-stepped 800V SiC carrier phase.
+        // SU7 Ultra EV load-coupled stator growl & torque-stepped 800V SiC carrier phase + spread-spectrum diffusion.
         float EvStatorPhase = 0.f;
         float EvCarrierPhase = 0.f;
+        float EvSicSweepPhase = 0.f;
+        float EvSicWanderLp = 0.f;
+        float EvMotorDriftLp = 0.f;
         bool bEvFiltersInit = false;
 
         // Wave 3: 64-tap short FIR cabin/exhaust IR convolver & trackside wall slapback early reflection.

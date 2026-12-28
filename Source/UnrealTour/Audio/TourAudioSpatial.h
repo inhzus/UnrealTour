@@ -35,6 +35,7 @@ struct FSpatialSourceParams
     float HoodTrim = 0.f;
     float FarTrim = 0.f;
     float TimbreTilt = 0.f;
+    float MaxResampleStep = 1.f; // > 1.35 caps AirLp cutoff to min(Fc, 0.42 * Rate / Step)
     ESpatialCategory Category = ESpatialCategory::RivalGT3;
 };
 
@@ -52,30 +53,49 @@ struct FSpatialResult
 };
 
 // Fixed-size 32-sample fractional micro-ITD delay line (up to ~0.42 ms on farther ear).
+// Tracks signed interaural delay continuously through 0.0 so pan polarity flips across center
+// never produce a multi-sample phase discontinuity click.
 struct FMicroItdDelay
 {
     static constexpr int32 BufSize = 32;
     float Buf[BufSize] = {};
     int32 Cursor = 0;
+    float CurSignedDelay = 0.f;
+    bool bInitialized = false;
 
     void Reset()
     {
         FMemory::Memzero(Buf, sizeof(Buf));
         Cursor = 0;
+        CurSignedDelay = 0.f;
+        bInitialized = false;
     }
 
     FORCEINLINE void Process(float Input, float DelaySamples, bool bDelayLeft, float& OutL, float& OutR)
     {
-        const float Clamped = FMath::Clamp(DelaySamples, 0.f, float(BufSize - 4));
-        const int32 IntDelay = int32(Clamped);
-        const float Frac = Clamped - float(IntDelay);
+        const float TargetSigned = FMath::Clamp(DelaySamples, 0.f, float(BufSize - 4)) * (bDelayLeft ? 1.f : -1.f);
+        if (!bInitialized)
+        {
+            CurSignedDelay = TargetSigned;
+            bInitialized = true;
+        }
+        else
+        {
+            // Slew-limited signed delay (~1.4 samples/ms @ 48 kHz) guarantees zero-crossing continuity.
+            constexpr float MaxStepPerSample = 0.03f;
+            CurSignedDelay += FMath::Clamp(TargetSigned - CurSignedDelay, -MaxStepPerSample, MaxStepPerSample);
+        }
+        const float AbsDelay = FMath::Abs(CurSignedDelay);
+        const int32 IntDelay = int32(AbsDelay);
+        const float Frac = AbsDelay - float(IntDelay);
         Buf[Cursor] = Input;
         const int32 D0 = (Cursor - IntDelay) & (BufSize - 1);
         const int32 D1 = (D0 - 1) & (BufSize - 1);
         const float Delayed = Buf[D0] + Frac * (Buf[D1] - Buf[D0]);
         Cursor = (Cursor + 1) & (BufSize - 1);
-        OutL = bDelayLeft ? Delayed : Input;
-        OutR = bDelayLeft ? Input : Delayed;
+        const bool bLeft = (CurSignedDelay >= 0.f);
+        OutL = bLeft ? Delayed : Input;
+        OutR = bLeft ? Input : Delayed;
     }
 };
 
@@ -104,6 +124,13 @@ struct FSpatializer
         const FVector& CamPosCm,
         const FRotator& CamRot,
         const FVector& ListenerVelMps);
+
+    // Single-source-of-truth Doppler pitch ratio for all spatialized voices (approaching > 1, receding < 1).
+    static FORCEINLINE float ComputeDopplerRatio(float RadialVelMps)
+    {
+        const float Closing = FMath::Clamp(FMath::IsFinite(RadialVelMps) ? RadialVelMps : 0.f, -95.f, 95.f);
+        return FMath::Clamp(343.f / (343.f - Closing), 0.72f, 1.38f);
+    }
 
     // Evaluate 3-region hybrid rolloff, directivity, perspective trims, constant-power stereo pan,
     // distance/rear/windscreen air-absorption LPF, Doppler pitch ratio, micro-ITD, and reverb send.

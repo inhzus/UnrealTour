@@ -117,6 +117,8 @@ FSpatialResult FSpatializer::Evaluate(const FSpatialSourceParams& Params, float 
 
     const float HoodCapFc = FMath::Lerp(16000.f, 6500.f, HoodTrim);
     Fc = FMath::Clamp(FMath::Min(Fc, HoodCapFc), 900.f, 16000.f);
+    // 330 kph resampling anti-aliasing: cap air/post LPF to min(Fc, 0.42 * Rate / Step) when Step > 1.35.
+    Fc = ComputeAntiAliasCutoffHz(Fc, SafeRate, Params.MaxResampleStep);
 
     Out.SpatialGain = PerspMul * DistAtten * Cull * Directivity;
     const float PanClamped = Pan * PanSpread;
@@ -125,7 +127,7 @@ FSpatialResult FSpatializer::Evaluate(const FSpatialSourceParams& Params, float 
     Out.GainR = Out.SpatialGain * FMath::Sin(Theta);
     Out.AirCutoffHz = Fc;
     Out.AirLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * Fc * Dt);
-    Out.DopplerRatio = FMath::Clamp(343.f / (343.f - Closing), 0.72f, 1.38f);
+    Out.DopplerRatio = ComputeDopplerRatio(Closing);
     Out.ItdDelaySamples = FMath::Clamp(FMath::Abs(Pan) * 0.00042f * SafeRate, 0.f, float(FMicroItdDelay::BufSize - 4));
     Out.bDelayLeft = (Pan > 0.f);
     Out.ReverbSend = bIsRival

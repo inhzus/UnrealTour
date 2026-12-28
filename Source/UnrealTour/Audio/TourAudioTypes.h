@@ -18,9 +18,13 @@ inline constexpr float UnderpassReverbBoostMax    = 0.25f; // dimensionless, add
 inline constexpr float UnderpassReverbEnvelopeSec = 0.15f; // s, smooth attack/release envelope time constant
 
 // [Tuned] Wave 3 trackside barrier / concrete pit-wall close-range slapback early reflection threshold.
-inline constexpr float WallSlapbackMaxDistM       = 6.0f;  // m, exact 0.0 slapback when clearance >= 6.0 m (open track)
-inline constexpr float WallSlapbackMinDelayMs     = 4.0f;  // ms, minimum early-reflection tap delay (~0.7 m wall)
-inline constexpr float WallSlapbackMaxDelayMs     = 18.0f; // ms, maximum early-reflection tap delay (~3.1 m wall)
+inline constexpr float WallSlapbackMaxDistM           = 6.0f;  // m, exact 0.0 slapback when clearance >= 6.0 m (open track)
+inline constexpr float WallSlapbackMinDelayMs         = 4.0f;  // ms, minimum early-reflection tap delay (~0.7 m wall)
+inline constexpr float WallSlapbackMaxDelayMs         = 18.0f; // ms, legacy close-barrier tap delay (~3.1 m wall)
+inline constexpr float WallSlapbackExtendedMaxDelayMs = 64.0f; // ms, physical round-trip up to ~11.0 m wall (BufSize=4096)
+
+// [Tuned] Wave 2D frame-rate-independent TV broadcast hard-cut symmetric crossfade half-duration (12 ms out -> snap -> 12 ms in).
+inline constexpr float TvHardCutFadeSec               = 0.012f; // s, C1 raised-cosine fade-out & fade-in duration
 
 // 8-bus lock-free submix topology feeding Master (UIAndRaceSignals bypasses vehicle limiter).
 enum class EAudioBus : uint8
@@ -240,6 +244,8 @@ struct FRivalFrame
     float RegenLoad = 0.f;
     float TireScrub = 0.f;
     float Kerb = 0.f;
+    // Additive underpass early-reflection reverb boost [0..UnderpassReverbBoostMax] routed into AmbienceReverbBus (TV mode).
+    float UnderpassBoost = 0.f;
 };
 
 // Lock-free POD audio control frame passed through TTripleBuffer<FFrame> (zero heap allocation).
@@ -254,11 +260,15 @@ struct FFrame
     float Master = 1.f, Engine = 1.f, Wind = 1.f, Tires = 1.f;
     float Rivals = 1.0f, Impacts = 0.90f, StartLights = 0.85f;
     float Brakes = 1.0f, Ambience = 1.0f;
-    // Additive early-reflection reverb boost inside a 3D crossover concrete underpass [0..UnderpassReverbBoostMax].
+    // Additive early-reflection reverb boost inside a 3D crossover / overhead-bridge concrete underpass [0..UnderpassReverbBoostMax].
     float UnderpassReverbBoost = 0.f;
-    // Wave 3: Nearest trackside barrier/wall clearance (m, >= WallSlapbackMaxDistM -> exact 0.0 open track) & side pan [-1..+1].
+    float UnderpassAttackSec = UnderpassReverbEnvelopeSec;
+    float UnderpassReleaseSec = UnderpassReverbEnvelopeSec;
+    // Wave 3 / Monza: Nearest trackside barrier/wall clearance (m, >= WallMaxDistM -> exact 0.0 open track) & side pan [-1..+1].
     float WallDistanceM = 100.f;
     float WallPan = 0.f;
+    float WallMaxDistM = WallSlapbackMaxDistM;
+    float WallReflScale = 1.f;
     // Optional per-bus diagnostic mute/solo bitmasks (bit N = EAudioBus(N)) & linear trim multipliers.
     uint16 BusMuteMask = 0;
     uint16 BusSoloMask = 0;
@@ -266,6 +276,8 @@ struct FFrame
     // Optional post-finish warm 1st-order LPF on summed vehicle buses 0..6 (0 = 20 kHz bypassed, 1 = 2.0 kHz warm glass).
     float VehicleLpfAlpha = 0.f;
     uint32 ResetId = 0;
+    // Monotonic TV broadcast camera hard-cut ID consumed on the audio thread for frame-rate-independent 12 ms symmetric cuts.
+    uint32 TvCameraCutId = 0;
     // Physics-driven GT3 gearbox/limiter state (false on legacy/presentation timing).
     bool bPhysicsGearbox = false;
     float PhysicsShiftCut = 0.f;

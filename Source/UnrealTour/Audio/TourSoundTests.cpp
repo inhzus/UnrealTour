@@ -1,10 +1,15 @@
 #include "TourSound.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include <type_traits>
 #include "TourAudioCollision.h"
 #include "TourMenuBgm.h"
+#include "../Camera/TourTvDirector.h"
+#include "../Rendering/TourExhaustBackfire.h"
 #include "../TourDisplay.h"
 #include "../TourStartSequence.h"
+#include "../Track/MonzaCircuitBuilder.h"
+#include "../Track/TourCircuitSurvey.h"
 #include "Components/BoxComponent.h"
 #include "HAL/FileManager.h"
 #include "Misc/AutomationTest.h"
@@ -6671,6 +6676,824 @@ bool FTourAudioOfflineWavCaptureTest::RunTest(const FString&)
     }
 
     IFileManager::Get().Delete(*TempWavPath, false, true, true);
+    return true;
+}
+
+// ============================================================================
+// Monza GP Wave 2D Extreme Acoustics Gate (G1-G6):
+//   G1: 330 kph Doppler monotonicity & EV/GT3 resampling anti-aliasing (>= 6 dB reduction)
+//   G2: Frame-rate-independent TV hard-cut 12 ms symmetric state machine (30/60/120 fps),
+//       FMicroItdDelay zero-crossing continuity & smooth 20-45 m TV distance compression
+//   G3: Sopraelevata (Crossover.bActive == false) asymmetric underpass (>= 90% peak @ 85 m/s,
+//       < 5% @ 0.30 s exit), 1.12 km concrete pit wall 46 ms slapback & TV underpass reverb
+//   G4: 16 s 6th-gear endurance + 3 s sustained limiter relief & SU7 EV 5800 Hz diffusion (< 0.08)
+//   G5: 6->1 five-downshift cascade 1:1 backfire sync (5/5 @ 60 & 120 fps) & click-free soft steals
+//   G6: Real-time DSP budget (<= 0.15 ms/512f incremental, < 0.35 ms/512f total, 0 heap alloc)
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioMonzaExtremeAcousticsTest, "UnrealTour.Audio.MonzaExtremeAcoustics",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioMonzaExtremeAcousticsTest::RunTest(const FString&)
+{
+    constexpr float Rate = 48000.f;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    auto ComputeBandDftMetrics = [](const TArray<float>& Mono, float Fs, float BandLoHz, float BandHiHz,
+        double& OutBandEnergy, double& OutCentroidHz, double& OutMaxSingleBinRatio)
+    {
+        constexpr int32 N = 2048;
+        OutBandEnergy = 0.0;
+        OutCentroidHz = 0.0;
+        OutMaxSingleBinRatio = 0.0;
+        if (Mono.Num() < N) return;
+        const int32 Start = Mono.Num() - N;
+        const int32 KLo = FMath::Max(1, FMath::FloorToInt(BandLoHz * float(N) / Fs));
+        const int32 KHi = FMath::Min(N / 2 - 1, FMath::CeilToInt(BandHiHz * float(N) / Fs));
+        double WeightedHz = 0.0;
+        double TotalEnergy = 0.0;
+        double MaxBinEnergy = 0.0;
+        for (int32 K = KLo; K <= KHi; ++K)
+        {
+            double Re = 0.0, Im = 0.0;
+            const double Step = -2.0 * UE_PI * double(K) / double(N);
+            for (int32 I = 0; I < N; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_PI * double(I) / double(N - 1)));
+                const double X = double(Mono[Start + I]) * Win;
+                const double Ang = Step * double(I);
+                Re += X * FMath::Cos(Ang);
+                Im += X * FMath::Sin(Ang);
+            }
+            const double E = Re * Re + Im * Im;
+            const double Hz = double(K) * double(Fs) / double(N);
+            TotalEnergy += E;
+            WeightedHz += E * Hz;
+            MaxBinEnergy = FMath::Max(MaxBinEnergy, E);
+        }
+        OutBandEnergy = TotalEnergy;
+        OutCentroidHz = (TotalEnergy > 1e-18) ? (WeightedHz / TotalEnergy) : 0.0;
+        OutMaxSingleBinRatio = (TotalEnergy > 1e-18) ? (MaxBinEnergy / TotalEnergy) : 0.0;
+    };
+
+    // ------------------------------------------------------------------
+    // G1: 330 kph Doppler Monotonicity & EV/GT3 Resampling Anti-Aliasing
+    // ------------------------------------------------------------------
+    {
+        auto MeasureRival330 = [&](TourSound::EVehicleProfile Prof, float RadialVelMps,
+            double& OutCentroidHz, double& OutHighBandEnergy, double& OutMaxBinRatio, bool& bOutFinite)
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F;
+            F.Profile = TourSound::EVehicleProfile::GT3_V10;
+            F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 0.f; F.Rivals = 1.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::EgoPowertrain)] = 0.f;
+            F.NumRivals = 1;
+            TourSound::FRivalFrame& R = F.RivalSlots[0];
+            R = {};
+            R.CarIndex = 3; // DetuneForCar(3) = 1.029 -> worst-case high resample step (> 3.1x on EV!)
+            R.Profile = Prof;
+            R.DistanceM = 12.f;
+            R.Pan = 0.f;
+            R.FrontDot = 0.5f;
+            R.ExhaustDot = 0.f; // Hold directivity constant to isolate pure 330 kph Doppler & AA!
+            R.RadialVelMps = RadialVelMps;
+            R.SpeedKph = 330.f;
+            R.Rpm = 7800.f;
+            R.RedlineRpm = 8200.f;
+            R.Throttle = 1.f;
+            R.Gear = 6;
+            R.bPhysicsGearbox = (Prof != TourSound::EVehicleProfile::EV_SU7Ultra);
+            R.TurboBoost = (Prof == TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S) ? 0.95f : 0.f;
+            R.MotorRpm = 25600.f;
+            R.MotorLoad = 0.95f;
+
+            TArray<float> Mono;
+            Mono.Reserve(8 * Blk);
+            bOutFinite = true;
+            for (int32 B = 0; B < 28; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], RR = Buf[I * 2 + 1];
+                    bOutFinite &= FMath::IsFinite(L) && FMath::IsFinite(RR);
+                    if (B >= 20) Mono.Add(0.5f * (L + RR));
+                }
+            }
+            double FullE = 0.0, DummyBin = 0.0;
+            ComputeBandDftMetrics(Mono, Rate, 150.f, 18000.f, FullE, OutCentroidHz, DummyBin);
+            double DummyC = 0.0;
+            ComputeBandDftMetrics(Mono, Rate, 8000.f, 18000.f, OutHighBandEnergy, DummyC, OutMaxBinRatio);
+        };
+
+        double Gt3AppC = 0., Gt3StaC = 0., Gt3RecC = 0., Gt3HiE = 0., Gt3Bin = 0.;
+        bool bGt3Fin = true, bTmpFin = true;
+        MeasureRival330(TourSound::EVehicleProfile::GT3_V10, +91.7f, Gt3AppC, Gt3HiE, Gt3Bin, bTmpFin); bGt3Fin &= bTmpFin;
+        MeasureRival330(TourSound::EVehicleProfile::GT3_V10,   0.0f, Gt3StaC, Gt3HiE, Gt3Bin, bTmpFin); bGt3Fin &= bTmpFin;
+        MeasureRival330(TourSound::EVehicleProfile::GT3_V10, -91.7f, Gt3RecC, Gt3HiE, Gt3Bin, bTmpFin); bGt3Fin &= bTmpFin;
+
+        // Also confirm high-boost Twin-Turbo GT3 approaching at 330 kph stays finite with AA cutoff active.
+        double TurboC = 0., TurboHiE = 0., TurboBin = 0.;
+        MeasureRival330(TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S, +91.7f, TurboC, TurboHiE, TurboBin, bTmpFin); bGt3Fin &= bTmpFin;
+
+        double EvAppC = 0., EvStaC = 0., EvRecC = 0., EvAppHiE = 0., EvAppBin = 0., EvDummyE = 0., EvDummyB = 0.;
+        bool bEvFin = true;
+        MeasureRival330(TourSound::EVehicleProfile::EV_SU7Ultra, +91.7f, EvAppC, EvAppHiE, EvAppBin, bTmpFin); bEvFin &= bTmpFin;
+        MeasureRival330(TourSound::EVehicleProfile::EV_SU7Ultra,   0.0f, EvStaC, EvDummyE, EvDummyB, bTmpFin); bEvFin &= bTmpFin;
+        MeasureRival330(TourSound::EVehicleProfile::EV_SU7Ultra, -91.7f, EvRecC, EvDummyE, EvDummyB, bTmpFin); bEvFin &= bTmpFin;
+
+        // Direct A/B comparison of 3.17x EV resampling: raw unmitigated SampleLoopLinearMono + 15 kHz AirLp
+        // vs our anti-aliased SampleLoopAntiAliasedMono + 2-pole dynamic ComputeAntiAliasCutoffHz (<= 0.42 * Rate / Step).
+        const auto Bank = TourSound::FSampleBank::Get();
+        constexpr double EvStep330 = 3.17;
+        TArray<float> RawEv, AaEv;
+        RawEv.SetNumZeroed(4096);
+        AaEv.SetNumZeroed(4096);
+        double CurRaw = 1234.0, CurAa = 1234.0;
+        const float RawLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 15000.f / Rate);
+        const float AaFc = TourAudio::ComputeAntiAliasCutoffHz(15000.f, Rate, float(EvStep330));
+        const float AaLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * AaFc / Rate);
+        float RawLp = 0.f, AaLp1 = 0.f, AaLp2 = 0.f;
+        for (int32 I = 0; I < 4096; ++I)
+        {
+            const float S0 = TourAudio::SampleLoopLinearMono(Bank->EvMotorHigh, CurRaw, EvStep330);
+            RawLp += RawLpCoef * (S0 - RawLp);
+            RawEv[I] = RawLp;
+
+            const float S1 = TourAudio::SampleLoopAntiAliasedMono(Bank->EvMotorHigh, CurAa, EvStep330);
+            AaLp1 += AaLpCoef * (S1 - AaLp1);
+            AaLp2 += AaLpCoef * (AaLp1 - AaLp2);
+            AaEv[I] = AaLp2;
+        }
+        double Raw8_18E = 0., Aa8_18E = 0., RawC = 0., AaC = 0., RawBin = 0., AaBin = 0.;
+        ComputeBandDftMetrics(RawEv, Rate, 8000.f, 18000.f, Raw8_18E, RawC, RawBin);
+        ComputeBandDftMetrics(AaEv, Rate, 8000.f, 18000.f, Aa8_18E, AaC, AaBin);
+        const double AliasDropDb = 10.0 * FMath::LogX(10.0, (Raw8_18E + 1e-18) / (Aa8_18E + 1e-18));
+
+        TestTrue(FString::Printf(TEXT("G1: 330 kph GT3 & EV Doppler strictly monotonic (GT3 %.0f > %.0f > %.0f Hz; EV %.0f > %.0f > %.0f Hz)"),
+            Gt3AppC, Gt3StaC, Gt3RecC, EvAppC, EvStaC, EvRecC),
+            bGt3Fin && bEvFin && Gt3AppC > Gt3StaC && Gt3StaC > Gt3RecC && EvAppC > EvStaC && EvStaC > EvRecC);
+        TestTrue(FString::Printf(TEXT("G1: 330 kph EV 3.17x anti-aliasing reduces 8-18 kHz folded energy >= 6 dB (drop=%.2f dB, aaFc=%.0f Hz, maxBin=%.4f < 0.12)"),
+            AliasDropDb, AaFc, EvAppBin),
+            AliasDropDb >= 6.0 && AaFc <= (0.42f * Rate / float(EvStep330) + 1.f) && EvAppBin < 0.12);
+        AddInfo(FString::Printf(TEXT("G1 Monza 330 kph AA: AliasDrop=%.2f dB (Fc=%.0f Hz) | GT3=%.0f/%.0f/%.0f Hz | EV=%.0f/%.0f/%.0f Hz"),
+            AliasDropDb, AaFc, Gt3AppC, Gt3StaC, Gt3RecC, EvAppC, EvStaC, EvRecC));
+    }
+
+    // ------------------------------------------------------------------
+    // G2: Frame-Rate-Independent TV Hard-Cut (30/60/120 fps), Micro-ITD & 20-45 m Distance Blend
+    // ------------------------------------------------------------------
+    {
+        const int32 FpsSteps[3] = { 1600, 800, 400 }; // 30 fps, 60 fps, 120 fps @ 48 kHz
+        const TCHAR* FpsLabels[3] = { TEXT("30fps"), TEXT("60fps"), TEXT("120fps") };
+        const float ExpectedPostDoppler = TourAudio::FSpatializer::ComputeDopplerRatio(-88.f);
+
+        for (int32 FIdx = 0; FIdx < 3; ++FIdx)
+        {
+            const int32 StepFrames = FpsSteps[FIdx];
+            TArray<float> StepBuf;
+            StepBuf.SetNumZeroed(StepFrames * 2);
+
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F;
+            F.Profile = TourSound::EVehicleProfile::GT3_V10;
+            F.Master = 1.f; F.Engine = 0.f; F.Wind = 0.f; F.Tires = 0.f; F.Brakes = 0.f; F.Ambience = 1.f; F.Rivals = 1.f;
+            F.Far = 1.f; F.Hood = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::EgoPowertrain)] = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::TiresAndSurface)] = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::BrakesAndAssists)] = 0.f;
+            F.BusTrim[static_cast<int32>(TourSound::EAudioBus::AeroWind)] = 0.f;
+            F.NumRivals = 1;
+            F.RivalSlots[0] = {};
+            F.RivalSlots[0].CarIndex = 0;
+            F.RivalSlots[0].Profile = TourSound::EVehicleProfile::GT3_V10;
+            F.RivalSlots[0].DistanceM = 12.f;
+            F.RivalSlots[0].Pan = -0.9f;
+            F.RivalSlots[0].FrontDot = 0.8f;
+            F.RivalSlots[0].ExhaustDot = -1.0f;
+            F.RivalSlots[0].RadialVelMps = +90.f;
+            F.RivalSlots[0].SpeedKph = 330.f;
+            F.RivalSlots[0].Rpm = 8100.f;
+            F.RivalSlots[0].RedlineRpm = 8600.f;
+            F.RivalSlots[0].Throttle = 1.f;
+            F.RivalSlots[0].Gear = 6;
+            F.RivalSlots[0].bPhysicsGearbox = true;
+            F.TvCameraCutId = 0u;
+
+            // Warm up 200 ms on Cam A (+90 m/s approaching).
+            int32 WarmRendered = 0;
+            while (WarmRendered < 9600)
+            {
+                V.Render(F, StepBuf.GetData(), StepFrames);
+                WarmRendered += StepFrames;
+            }
+            float PrevL = StepBuf[(StepFrames - 1) * 2];
+            float PrevR = StepBuf[(StepFrames - 1) * 2 + 1];
+
+            // Hard-cut to Cam B (-88 m/s receding, pan flipped -0.9 -> +0.9, exhaust flipped -1 -> +1).
+            F.TvCameraCutId = 1u;
+            F.RivalSlots[0].DistanceM = 18.f;
+            F.RivalSlots[0].Pan = +0.9f;
+            F.RivalSlots[0].FrontDot = -0.7f;
+            F.RivalSlots[0].ExhaustDot = +1.0f;
+            F.RivalSlots[0].RadialVelMps = -88.f;
+
+            float MaxStep = 0.f;
+            float DopplerAt25Ms = 1.f;
+            bool bSampled25Ms = false;
+            int32 PostRendered = 0;
+            while (PostRendered < 3200) // ~67 ms post-cut
+            {
+                V.Render(F, StepBuf.GetData(), StepFrames);
+                for (int32 I = 0; I < StepFrames; ++I)
+                {
+                    const float L = StepBuf[I * 2], RR = StepBuf[I * 2 + 1];
+                    MaxStep = FMath::Max(MaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(RR - PrevR)));
+                    PrevL = L; PrevR = RR;
+                }
+                PostRendered += StepFrames;
+                if (!bSampled25Ms && PostRendered >= 1200) // <= 25 ms (for 30fps first 33ms frame already snapped at 12ms!)
+                {
+                    DopplerAt25Ms = V.GetRivalDoppler(0);
+                    bSampled25Ms = true;
+                }
+            }
+            const float DopplerErr = FMath::Abs(DopplerAt25Ms - ExpectedPostDoppler);
+            TestTrue(FString::Printf(TEXT("G2 (%s): TV hard cut MaxStep < 0.15 (%.4f) & Doppler converged < 25 ms (%.4f vs %.4f, err=%.5f < 0.01)"),
+                FpsLabels[FIdx], MaxStep, DopplerAt25Ms, ExpectedPostDoppler, DopplerErr),
+                MaxStep < 0.15f && DopplerErr < 0.01f);
+        }
+
+        // Verify FMicroItdDelay zero-crossing polarity flip produces zero click.
+        TourAudio::FMicroItdDelay Itd;
+        float PrevL = 0.f, PrevR = 0.f, MaxItdStep = 0.f;
+        for (int32 I = 0; I < 2000; ++I)
+        {
+            const float In = 0.5f * FMath::Sin(2.f * UE_PI * 800.f * float(I) / Rate);
+            const bool bLeft = (I >= 500);
+            float OL = 0.f, OR = 0.f;
+            Itd.Process(In, 18.f, bLeft, OL, OR);
+            if (I > 1)
+            {
+                MaxItdStep = FMath::Max(MaxItdStep, FMath::Max(FMath::Abs(OL - PrevL), FMath::Abs(OR - PrevR)));
+            }
+            PrevL = OL; PrevR = OR;
+        }
+        TestTrue(FString::Printf(TEXT("G2: FMicroItdDelay polarity flip stays click-free (MaxStep=%.4f < 0.12)"), MaxItdStep),
+            MaxItdStep < 0.12f);
+
+        // Verify smooth 20-45 m TV broadcast distance compression has no > 1.0 dB/step cliff.
+        auto EvalTvGainDb = [&](double DistToFocusM) -> double
+        {
+            constexpr double RawDistM = 180.0;
+            const double CompDistM = FTourTvDirector::CompressBroadcastAudioDistanceM(RawDistM);
+            const double Blend = FMath::SmoothStep(20.0, 45.0, DistToFocusM);
+            const double EffDist = FMath::Lerp(CompDistM, RawDistM, Blend);
+            TourAudio::FSpatialSourceParams P;
+            P.DistanceM = float(EffDist);
+            P.Category = TourAudio::ESpatialCategory::RivalGT3;
+            const TourAudio::FSpatialResult Res = TourAudio::FSpatializer::Evaluate(P, Rate);
+            return 20.0 * FMath::LogX(10.0, FMath::Max(double(Res.SpatialGain), 1e-6));
+        };
+        double MaxStepDb = 0.0;
+        double PrevDb = EvalTvGainDb(15.0);
+        // 0.25 m/frame = 15 m/s (54 kph) relative separation @ 60 fps across the [20..45] m SmoothStep blend.
+        for (double D = 15.25; D <= 55.0; D += 0.25)
+        {
+            const double CurDb = EvalTvGainDb(D);
+            MaxStepDb = FMath::Max(MaxStepDb, FMath::Abs(CurDb - PrevDb));
+            PrevDb = CurDb;
+        }
+        const double OldCliffDeltaDb = FMath::Abs(EvalTvGainDb(25.1) - EvalTvGainDb(24.9));
+        TestTrue(FString::Printf(TEXT("G2: Smooth 20-45 m TV distance compression has no cliff (maxStep=%.3f dB < 1.0 dB, 25m delta=%.3f dB << 9.5 dB)"),
+            MaxStepDb, OldCliffDeltaDb),
+            MaxStepDb < 1.0 && OldCliffDeltaDb < 0.5);
+    }
+
+    // ------------------------------------------------------------------
+    // G3: Sopraelevata (Crossover.bActive == false), 1.12 km Pit Wall 46 ms Slapback & TV Underpass Reverb
+    // ------------------------------------------------------------------
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey = TourCircuit::BuildMonzaSurvey();
+        TestFalse(TEXT("G3: Monza survey keeps Crossover.bActive == false"), MonzaSurvey->Crossover.bActive);
+        TestTrue(TEXT("G3: Monza survey populates decoupled AcousticZones"), MonzaSurvey->AcousticZones.Num() >= 3);
+
+        // Extract Sopraelevata underpass zone parameters directly from MonzaSurvey.
+        const TourCircuit::FAcousticZone* BridgeZone = nullptr;
+        const TourCircuit::FAcousticZone* PitZone = nullptr;
+        for (const TourCircuit::FAcousticZone& Z : MonzaSurvey->AcousticZones)
+        {
+            if (Z.Kind == TourCircuit::EAcousticZoneKind::UnderpassBridge && !BridgeZone) BridgeZone = &Z;
+            if (Z.Kind == TourCircuit::EAcousticZoneKind::ConcretePitWall && !PitZone) PitZone = &Z;
+        }
+        TestNotNull(TEXT("G3: Monza survey exposes Sopraelevata UnderpassBridge zone"), BridgeZone);
+        TestNotNull(TEXT("G3: Monza survey exposes ConcretePitWall zone"), PitZone);
+
+        if (BridgeZone && PitZone)
+        {
+            // Simulate 85 m/s crossing 25 m Sopraelevata bridge (294 ms dwell = 14,112 samples).
+            TourSound::FVoice UnderV(Rate);
+            TourSound::FFrame UF;
+            UF.Profile = TourSound::EVehicleProfile::GT3_V10;
+            UF.Master = 1.f; UF.Engine = 1.f; UF.Ambience = 1.f; UF.Hood = 0.f; UF.Far = 0.f;
+            UF.Rpm = 8000.f; UF.SpeedKph = 306.f; UF.Gear = 6; UF.Throttle = 1.f; UF.bPhysicsGearbox = true;
+            for (int32 B = 0; B < 24; ++B) UnderV.Render(UF, Buf, Blk);
+            const float BaseWet = UnderV.GetReflectWet();
+
+            UF.UnderpassReverbBoost = BridgeZone->ReverbBoost;
+            UF.UnderpassAttackSec = BridgeZone->AttackSec;
+            UF.UnderpassReleaseSec = BridgeZone->ReleaseSec;
+            UF.WallDistanceM = BridgeZone->ForcedWallDistM;
+            UF.WallPan = 0.f;
+            float PeakWet = BaseWet;
+            float PeakUnderWallGain = 0.f;
+            constexpr int32 DwellFrames = 14112; // 25 m / 85 m/s @ 48 kHz
+            for (int32 Rendered = 0; Rendered < DwellFrames; Rendered += Blk)
+            {
+                UnderV.Render(UF, Buf, FMath::Min(Blk, DwellFrames - Rendered));
+                PeakWet = FMath::Max(PeakWet, UnderV.GetReflectWet());
+                PeakUnderWallGain = FMath::Max(PeakUnderWallGain, UnderV.GetWallSlapbackGain());
+            }
+            const float PeakBoostFrac = (PeakWet - BaseWet) / FMath::Max(BridgeZone->ReverbBoost, 0.01f);
+
+            // Exit bridge: after 0.30 s (14,400 samples), boost must decay below 5%.
+            UF.UnderpassReverbBoost = 0.f;
+            UF.WallDistanceM = 25.f;
+            constexpr int32 ExitFrames = 14400;
+            for (int32 Rendered = 0; Rendered < ExitFrames; Rendered += Blk)
+            {
+                UnderV.Render(UF, Buf, FMath::Min(Blk, ExitFrames - Rendered));
+            }
+            const float ExitResidualFrac = (UnderV.GetReflectWet() - BaseWet) / FMath::Max(BridgeZone->ReverbBoost, 0.01f);
+            TestTrue(FString::Printf(TEXT("G3: Sopraelevata 25 m @ 85 m/s hits >= 90%% peak (%.1f%%, wall=%.3f) & decays < 5%% in 0.30 s (%.2f%%)"),
+                PeakBoostFrac * 100.f, PeakUnderWallGain, ExitResidualFrac * 100.f),
+                PeakBoostFrac >= 0.90f && PeakUnderWallGain > 0.08f && ExitResidualFrac < 0.05f);
+
+            // 1.12 km Concrete Pit Wall at 8.0 m clearance: true ~46.6 ms delay (NOT frozen at 18 ms) + right-side slapback.
+            TourSound::FVoice PitV(Rate);
+            TourSound::FFrame PF = UF;
+            PF.UnderpassReverbBoost = 0.f;
+            PF.WallMaxDistM = PitZone->MaxSlapDistM; // 10.0 m
+            PF.WallDistanceM = 8.0f;
+            PF.WallPan = +1.0f;
+            PF.WallReflScale = 1.20f;
+            for (int32 B = 0; B < 48; ++B) PitV.Render(PF, Buf, Blk);
+            const float PitGain8m = PitV.GetWallSlapbackGain();
+            const float PitDelayMs8m = PitV.GetWallSlapbackDelayMs();
+
+            // Exit pit wall: delay tap must stay frozen during fade-out (zero pitch chirp) and reach exact 0.0.
+            PF.WallDistanceM = 25.f;
+            PitV.Render(PF, Buf, Blk);
+            const float DelayDuringExitMs = PitV.GetWallSlapbackDelayMs();
+            for (int32 B = 0; B < 60; ++B) PitV.Render(PF, Buf, Blk);
+            const float PitGainOpen = PitV.GetWallSlapbackGain();
+            TestTrue(FString::Printf(TEXT("G3: 1.12 km Pit Wall @ 8.0 m renders true ~46.6 ms slapback (delay=%.2f ms, gain=%.4f, exitFrozen=%.2f ms -> open=%.6f)"),
+                PitDelayMs8m, PitGain8m, DelayDuringExitMs, PitGainOpen),
+                PitGain8m > 0.02f && PitDelayMs8m >= 44.0f && PitDelayMs8m <= 49.0f
+                && FMath::Abs(DelayDuringExitMs - PitDelayMs8m) < 0.5f && PitGainOpen == 0.f);
+        }
+
+        // TV mode FRivalFrame::UnderpassBoost routes cleanly into AmbienceReverbBus.
+        auto MeasureTvAmbRms = [&](float UnderpassBoost) -> float
+        {
+            TourSound::FVoice TvV(Rate);
+            TourSound::FFrame TF;
+            TF.Profile = TourSound::EVehicleProfile::GT3_V10;
+            TF.Master = 1.f; TF.Engine = 0.f; TF.Rivals = 1.f; TF.Ambience = 1.f; TF.Far = 1.f;
+            TF.BusTrim[static_cast<int32>(TourSound::EAudioBus::EgoPowertrain)] = 0.f;
+            TF.NumRivals = 1;
+            TF.RivalSlots[0].CarIndex = 0;
+            TF.RivalSlots[0].Profile = TourSound::EVehicleProfile::GT3_V10;
+            TF.RivalSlots[0].DistanceM = 15.f;
+            TF.RivalSlots[0].SpeedKph = 300.f;
+            TF.RivalSlots[0].Rpm = 7900.f;
+            TF.RivalSlots[0].Throttle = 1.f;
+            TF.RivalSlots[0].Gear = 6;
+            TF.RivalSlots[0].bPhysicsGearbox = true;
+            TF.RivalSlots[0].UnderpassBoost = UnderpassBoost;
+            for (int32 B = 0; B < 40; ++B) TvV.Render(TF, Buf, Blk);
+            const TourSound::FBusMeterSnapshot& Amb = TvV.GetBusMetersSnapshot().Bus[static_cast<int32>(TourSound::EAudioBus::AmbienceReverbBus)];
+            return 0.5f * (Amb.RmsL + Amb.RmsR);
+        };
+        const float TvAmbDry = MeasureTvAmbRms(0.f);
+        const float TvAmbUnder = MeasureTvAmbRms(0.25f);
+        TestTrue(FString::Printf(TEXT("G3: TV mode FRivalFrame::UnderpassBoost elevates AmbienceReverbBus (under=%.4f > dry=%.4f * 1.4)"),
+            TvAmbUnder, TvAmbDry),
+            TvAmbUnder > TvAmbDry * 1.4f && TvAmbUnder > 0.01f);
+    }
+
+    // ------------------------------------------------------------------
+    // G4: 16 s 6th-Gear Endurance, Sustained Limiter Relief & SU7 EV 5800 Hz Diffusion
+    // ------------------------------------------------------------------
+    {
+        const TourSound::EVehicleProfile AllProfiles[6] = {
+            TourSound::EVehicleProfile::GT3_V10,
+            TourSound::EVehicleProfile::GT3_Flat6,
+            TourSound::EVehicleProfile::GT3_V8_AMG,
+            TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+            TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+            TourSound::EVehicleProfile::EV_SU7Ultra
+        };
+
+        for (int32 PIdx = 0; PIdx < 6; ++PIdx)
+        {
+            const TourSound::EVehicleProfile Prof = AllProfiles[PIdx];
+            const bool bIsEv = (Prof == TourSound::EVehicleProfile::EV_SU7Ultra);
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame F;
+            F.Profile = Prof;
+            F.Master = 1.f; F.Engine = 1.f; F.Wind = 0.5f; F.Tires = 0.5f; F.Brakes = 0.f; F.Ambience = 0.5f;
+            F.bPhysicsGearbox = !bIsEv;
+            F.Gear = 6;
+            F.Throttle = 1.f;
+            F.ForwardG = 0.15f;
+            F.SpeedKph = bIsEv ? 330.f : 295.f;
+            F.Rpm = bIsEv ? 0.f : (TourAudio::GetEngineAudioProfile(Prof).RevBaseRpm + TourAudio::GetEngineAudioProfile(Prof).RevSpanRpm * 0.96f);
+            F.RedlineRpm = bIsEv ? 8200.f : (TourAudio::GetEngineAudioProfile(Prof).RevBaseRpm + TourAudio::GetEngineAudioProfile(Prof).RevSpanRpm);
+            F.TurboBoost = (!bIsEv && TourAudio::GetEngineAudioProfile(Prof).bTurbocharged) ? 0.96f : 0.f;
+            F.MotorRpm = bIsEv ? 25600.f : 0.f;
+            F.MotorLoad = bIsEv ? 0.95f : 0.f;
+
+            // 16 s steady 6th-gear WOT (1500 blocks x 512f = 16.0 s @ 48 kHz) + 3 s sustained limiter (282 blocks).
+            float Peak = 0.f;
+            float MinLimGain = 1.f;
+            double DcSum = 0.0;
+            int64 DcCount = 0;
+            int32 MaxLimiterPopVoices = 0;
+            bool bFin = true;
+            TArray<float> EvTailMono;
+            if (bIsEv) EvTailMono.Reserve(16384);
+
+            for (int32 B = 0; B < 1500; ++B)
+            {
+                V.Render(F, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], RR = Buf[I * 2 + 1];
+                    bFin &= FMath::IsFinite(L) && FMath::IsFinite(RR);
+                    Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(RR)));
+                    DcSum += double(L) + double(RR);
+                    DcCount += 2;
+                    if (bIsEv && B >= 1468) EvTailMono.Add(0.5f * (L + RR));
+                }
+                if (B >= 100) MinLimGain = FMath::Min(MinLimGain, V.GetMasterLimiterGain());
+            }
+
+            if (!bIsEv)
+            {
+                F.bPhysicsLimiter = true;
+                F.Rpm = F.RedlineRpm;
+                for (int32 B = 0; B < 282; ++B)
+                {
+                    V.Render(F, Buf, Blk);
+                    for (float X : Buf) { bFin &= FMath::IsFinite(X); Peak = FMath::Max(Peak, FMath::Abs(X)); }
+                    MinLimGain = FMath::Min(MinLimGain, V.GetMasterLimiterGain());
+                    if (B >= 40) // Sustained > 0.4 s limiter window
+                    {
+                        MaxLimiterPopVoices = FMath::Max(MaxLimiterPopVoices,
+                            V.GetOneShotPool().GetActiveCountForBus(TourSound::EAudioBus::EgoPowertrain));
+                    }
+                }
+            }
+
+            const double Dc = FMath::Abs(DcSum / double(FMath::Max<int64>(DcCount, 1)));
+            TestTrue(FString::Printf(TEXT("G4 (Profile %d): 16s WOT + 3s limiter Peak < 0.885 (%.4f), |DC| < 0.002 (%.6f), LimGain >= 0.65 (%.3f)"),
+                int32(Prof), Peak, Dc, MinLimGain),
+                bFin && Peak < 0.885f && Dc < 0.002 && MinLimGain >= 0.65f);
+
+            if (Prof == TourSound::EVehicleProfile::GT3_Flat6)
+            {
+                TestTrue(FString::Printf(TEXT("G4 (Porsche 992): Sustained limiter concurrent Ego pop voices <= 3 (max=%d)"),
+                    MaxLimiterPopVoices),
+                    MaxLimiterPopVoices <= 3);
+            }
+            if (bIsEv)
+            {
+                // Measure exact 5.8 kHz SiC carrier single-bin energy ratio (5200..6400 Hz peak bin / 2500..7500 Hz total)
+                // averaged across 8 contiguous 2048-pt windows over the 14 s straight (Welch PSD -> zero single-snapshot bias).
+                double TotalBandE = 0.0;
+                double SicBandE = 0.0;
+                double SicMaxBinRatio = 0.0;
+                constexpr int32 WinN = 2048;
+                constexpr int32 NumWins = 8;
+                const int32 KLo = FMath::Max(1, FMath::FloorToInt(2500.f * float(WinN) / Rate));
+                const int32 KHi = FMath::Min(WinN / 2 - 1, FMath::CeilToInt(7500.f * float(WinN) / Rate));
+                const int32 KSicLo = FMath::Max(KLo, FMath::FloorToInt(5200.f * float(WinN) / Rate));
+                const int32 KSicHi = FMath::Min(KHi, FMath::CeilToInt(6400.f * float(WinN) / Rate));
+                double MaxSicBinE = 0.0;
+                for (int32 K = KLo; K <= KHi; ++K)
+                {
+                    double BinAvgE = 0.0;
+                    const double Step = -2.0 * UE_PI * double(K) / double(WinN);
+                    for (int32 W = 0; W < NumWins; ++W)
+                    {
+                        const int32 Off = W * WinN;
+                        if (Off + WinN > EvTailMono.Num()) break;
+                        double Re = 0.0, Im = 0.0;
+                        for (int32 I = 0; I < WinN; ++I)
+                        {
+                            const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_PI * double(I) / double(WinN - 1)));
+                            const double X = double(EvTailMono[Off + I]) * Win;
+                            const double Ang = Step * double(I);
+                            Re += X * FMath::Cos(Ang);
+                            Im += X * FMath::Sin(Ang);
+                        }
+                        BinAvgE += (Re * Re + Im * Im);
+                    }
+                    BinAvgE /= double(NumWins);
+                    TotalBandE += BinAvgE;
+                    if (K >= KSicLo && K <= KSicHi)
+                    {
+                        SicBandE += BinAvgE;
+                        MaxSicBinE = FMath::Max(MaxSicBinE, BinAvgE);
+                    }
+                }
+                SicMaxBinRatio = (TotalBandE > 1e-18) ? (MaxSicBinE / TotalBandE) : 0.0;
+                const double SicLocalMaxBinRatio = (SicBandE > 1e-18) ? (MaxSicBinE / SicBandE) : 0.0;
+                TestTrue(FString::Printf(TEXT("G4 (SU7 EV 330 kph): 5.8 kHz SiC single-bin energy ratio < 0.08 (global=%.4f, local5.8k=%.4f)"),
+                    SicMaxBinRatio, SicLocalMaxBinRatio),
+                    SicMaxBinRatio < 0.08 && SicLocalMaxBinRatio < 0.30);
+                AddInfo(FString::Printf(TEXT("G4 SU7 EV 330 kph SSFM: 5.8 kHz single-bin global=%.4f, local=%.4f"),
+                    SicMaxBinRatio, SicLocalMaxBinRatio));
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // G5: 6->1 Five-Downshift Cascade 1:1 Backfire Sync (60 & 120 fps) & Soft Voice Steal
+    // ------------------------------------------------------------------
+    {
+        const int32 FrameRates[2] = { 60, 120 };
+        for (int32 FIdx = 0; FIdx < 2; ++FIdx)
+        {
+            const int32 Fps = FrameRates[FIdx];
+            const int32 StepFrames = FMath::RoundToInt(Rate / float(Fps));
+            const float StepDt = float(StepFrames) / Rate;
+            TArray<float> StepBuf;
+            StepBuf.SetNumZeroed(StepFrames * 2);
+
+            TourExhaustBackfire::FTourExhaustBackfireController BackfireCtrl;
+            BackfireCtrl.Configure(ETourVehicleId::HuracanGt3, 1337u);
+
+            TourSound::FVoice EgoV(Rate);
+            TourSound::FVoice RivV(Rate);
+
+            TourSound::FFrame EgoF;
+            EgoF.Profile = TourSound::EVehicleProfile::GT3_V10;
+            EgoF.Master = 1.f; EgoF.Engine = 1.f; EgoF.Rivals = 1.f; EgoF.Impacts = 0.9f;
+            EgoF.bPhysicsGearbox = true;
+            EgoF.RedlineRpm = 8600.f;
+            EgoF.Gear = 6; EgoF.Rpm = 8100.f; EgoF.SpeedKph = 305.f; EgoF.Throttle = 0.f;
+
+            // Populate 4 Hero braking rivals to maximize pool & rival one-shot pressure.
+            EgoF.NumRivals = 4;
+            for (int32 R = 0; R < 4; ++R)
+            {
+                EgoF.RivalSlots[R] = {};
+                EgoF.RivalSlots[R].CarIndex = R + 1;
+                EgoF.RivalSlots[R].Profile = TourSound::EVehicleProfile::GT3_V10;
+                EgoF.RivalSlots[R].DistanceM = 8.f + 3.f * float(R);
+                EgoF.RivalSlots[R].Pan = (R % 2) ? 0.5f : -0.5f;
+                EgoF.RivalSlots[R].ExhaustDot = 0.8f;
+                EgoF.RivalSlots[R].SpeedKph = 290.f;
+                EgoF.RivalSlots[R].Rpm = 7800.f;
+                EgoF.RivalSlots[R].RedlineRpm = 8600.f;
+                EgoF.RivalSlots[R].Gear = 6;
+                EgoF.RivalSlots[R].bPhysicsGearbox = true;
+            }
+
+            TourSound::FFrame RivF;
+            RivF.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+            RivF.Master = 1.f; RivF.Engine = 0.f; RivF.Rivals = 1.f;
+            RivF.NumRivals = 1;
+            RivF.RivalSlots[0] = EgoF.RivalSlots[0];
+            RivF.RivalSlots[0].CarIndex = 10;
+
+            // Warm up 100 ms in 6th gear.
+            for (int32 W = 0; W < Fps / 10; ++W)
+            {
+                EgoV.Render(EgoF, StepBuf.GetData(), StepFrames);
+                RivV.Render(RivF, StepBuf.GetData(), StepFrames);
+            }
+
+            // 5 rapid downshifts (6->5->4->3->2->1) with tight back-to-back blip pulses (including 1-frame gap @ 120 fps!).
+            const float ShiftTimesS[5] = { 0.15f, 0.24f, 0.52f, 0.84f, 1.18f };
+            constexpr float BlipDurS = 0.075f;
+            float PrevL = StepBuf[(StepFrames - 1) * 2];
+            float PrevR = StepBuf[(StepFrames - 1) * 2 + 1];
+            float Peak = 0.f;
+            float MaxStep = 0.f;
+            bool bFin = true;
+            uint32 NextImpactId = 1u;
+            uint32 NextPropId = 1u;
+
+            const int32 TotalSteps = Fps * 2; // 2.0 s cascade
+            for (int32 S = 0; S < TotalSteps; ++S)
+            {
+                const float T = float(S) * StepDt;
+                int32 CurGear = 6;
+                float CurBlip = 0.f;
+                for (int32 K = 0; K < 5; ++K)
+                {
+                    if (T >= ShiftTimesS[K]) CurGear = 5 - K;
+                    if (T >= ShiftTimesS[K] && T < ShiftTimesS[K] + BlipDurS) CurBlip = 0.88f;
+                }
+
+                EgoF.Gear = CurGear;
+                EgoF.PhysicsBlip = CurBlip;
+                EgoF.Rpm = 6400.f + 1200.f * CurBlip;
+                EgoF.SpeedKph = FMath::Max(65.f, 305.f - 120.f * T);
+
+                // Inject 4 collision impacts + 4 prop impacts mid-cascade to force FHybridOneShotPool steals.
+                EgoF.NumImpacts = 0;
+                EgoF.NumPropImpacts = 0;
+                if (S == Fps / 3 || S == Fps / 2)
+                {
+                    EgoF.NumImpacts = 4;
+                    EgoF.NumPropImpacts = 4;
+                    for (int32 K = 0; K < 4; ++K)
+                    {
+                        EgoF.ImpactEvents[K] = { NextImpactId++, TourSound::EImpactMaterial::CarToCar, 0.72f, (K % 2) ? 0.5f : -0.5f, 6.f + float(K), 0.3f, 1300.f };
+                        EgoF.PropImpactEvents[K] = { NextPropId++, TourSound::EPropMaterial::MarkerBoard, 0.65f, (K % 2) ? -0.4f : 0.4f, 5.f + float(K) };
+                    }
+                }
+
+                for (int32 R = 0; R < 4; ++R)
+                {
+                    EgoF.RivalSlots[R].Gear = CurGear;
+                    EgoF.RivalSlots[R].PhysicsBlip = CurBlip;
+                    EgoF.RivalSlots[R].Rpm = EgoF.Rpm;
+                    EgoF.RivalSlots[R].SpeedKph = EgoF.SpeedKph;
+                }
+                RivF.RivalSlots[0].Gear = CurGear;
+                RivF.RivalSlots[0].PhysicsBlip = CurBlip;
+                RivF.RivalSlots[0].Rpm = EgoF.Rpm;
+                RivF.RivalSlots[0].SpeedKph = EgoF.SpeedKph;
+
+                TourExhaustBackfire::FTourExhaustBackfireTelemetry Bt;
+                Bt.Rpm = EgoF.Rpm;
+                Bt.RedlineRpm = EgoF.RedlineRpm;
+                Bt.Throttle = 0.f;
+                Bt.Gear = CurGear;
+                Bt.PhysicsBlip = CurBlip;
+                Bt.bPhysicsGearbox = true;
+                Bt.bAllowOverrunPops = false; // Isolate exact 5/5 downshift blip parity!
+                BackfireCtrl.Step(Bt, StepDt);
+
+                EgoV.Render(EgoF, StepBuf.GetData(), StepFrames);
+                for (int32 I = 0; I < StepFrames; ++I)
+                {
+                    const float L = StepBuf[I * 2], RR = StepBuf[I * 2 + 1];
+                    bFin &= FMath::IsFinite(L) && FMath::IsFinite(RR);
+                    Peak = FMath::Max(Peak, FMath::Max(FMath::Abs(L), FMath::Abs(RR)));
+                    MaxStep = FMath::Max(MaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(RR - PrevR)));
+                    PrevL = L; PrevR = RR;
+                }
+                RivV.Render(RivF, StepBuf.GetData(), StepFrames);
+            }
+
+            const uint32 VisualCount = BackfireCtrl.GetTriggerCount();
+            const uint64 EgoCount = EgoV.GetEgoDownshiftBlipTriggerCount();
+            const uint64 RivCount = RivV.GetRivalDownshiftBlipTriggerCount();
+            TestTrue(FString::Printf(TEXT("G5 (%d fps): 6->1 cascade exact 5/5 parity (Visual=%u, Ego=%llu, HeroRival=%llu), Peak=%.4f < 0.885"),
+                Fps, VisualCount, EgoCount, RivCount, Peak),
+                bFin && VisualCount == 5u && EgoCount == 5u && RivCount == 5u && Peak < 0.885f);
+        }
+
+        // Isolated FHybridOneShotPool voice-steal continuity check:
+        // Fill all 12 slots with active WAV one-shots, advance mid-waveform, force 4 steals, and verify
+        // the 3 ms C1 raised-cosine steal fade keeps MaxStep < 0.18 (zero hard-zero click!).
+        {
+            TourSound::FVoice StealV(Rate);
+            TourSound::FFrame SF;
+            SF.Profile = TourSound::EVehicleProfile::EV_SU7Ultra;
+            SF.Master = 1.f; SF.Engine = 0.f; SF.Wind = 0.f; SF.Tires = 0.f; SF.Brakes = 0.f; SF.Rivals = 0.f; SF.Impacts = 1.f;
+            for (int32 B = 0; B < 16; ++B) StealV.Render(SF, Buf, Blk);
+
+            const auto Bank = TourSound::FSampleBank::Get();
+            TourAudio::FRng StealRng;
+            for (int32 I = 0; I < TourAudio::FHybridOneShotPool::MaxVoices; ++I)
+            {
+                StealV.GetOneShotPool().TriggerWav(Bank->Gt3ExhaustPop, TourSound::EAudioBus::ImpactsAndScrapes,
+                    1.0f, 0.30f, 0.15f, false, 0.707f, 0.707f, 0.f);
+            }
+            // Advance 20 ms into the loudest body of the 12 active one-shots.
+            StealV.Render(SF, Buf, Blk);
+            StealV.Render(SF, Buf, Blk);
+            float PrevL = Buf[(Blk - 1) * 2];
+            float PrevR = Buf[(Blk - 1) * 2 + 1];
+
+            // Force 4 simultaneous priority steals right mid-waveform.
+            for (int32 I = 0; I < 4; ++I)
+            {
+                const TourSound::FImpactEvent Ev = { uint32(I + 1), TourSound::EImpactMaterial::ConcreteWall, 0.75f, (I % 2) ? 0.5f : -0.5f, 5.f, 0.2f, 1300.f };
+                StealV.GetOneShotPool().TriggerImpact(Ev, 0.f, 0.f, StealRng, &Bank->Gt3UpshiftBark, 0.65f);
+            }
+            float StealMaxStep = 0.f;
+            for (int32 B = 0; B < 4; ++B)
+            {
+                StealV.Render(SF, Buf, Blk);
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], RR = Buf[I * 2 + 1];
+                    StealMaxStep = FMath::Max(StealMaxStep, FMath::Max(FMath::Abs(L - PrevL), FMath::Abs(RR - PrevR)));
+                    PrevL = L; PrevR = RR;
+                }
+            }
+            TestTrue(FString::Printf(TEXT("G5: 3 ms soft steal fade prevents hard-steal clicks (steals=%llu, MaxStep=%.4f < 0.18)"),
+                StealV.GetOneShotPool().GetStealCount(), StealMaxStep),
+                StealV.GetOneShotPool().GetStealCount() >= 4u && StealMaxStep < 0.18f);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // G6: Full-Load Monza Real-Time DSP Budget (<= 0.15 ms/512f incremental, < 0.35 ms/512f total, 0 heap alloc)
+    // ------------------------------------------------------------------
+    {
+        auto RunMonzaFullLoadBench = [&](bool bEnableMonzaExtreme, double& OutMeanMs, float& OutPeak, bool& bOutFin)
+        {
+            TourSound::FVoice V(Rate);
+            TourSound::FFrame PF;
+            PF.Profile = TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S;
+            PF.Master = 1.f; PF.Engine = 1.f; PF.Rivals = 1.f; PF.Tires = 1.f; PF.Brakes = 1.f;
+            PF.Wind = 1.f; PF.Ambience = 1.f; PF.Impacts = 0.9f;
+            PF.Hood = 0.f; PF.bPhysicsGearbox = true;
+            PF.Rpm = 7900.f; PF.RedlineRpm = 8200.f; PF.SpeedKph = bEnableMonzaExtreme ? 315.f : 240.f;
+            PF.Gear = 6; PF.Throttle = 1.f; PF.ForwardG = 0.25f; PF.TurboBoost = 0.96f;
+            PF.WallMaxDistM = bEnableMonzaExtreme ? 10.f : 6.f;
+            PF.WallDistanceM = bEnableMonzaExtreme ? 8.0f : 2.0f;
+            PF.WallPan = +0.95f;
+            PF.WallReflScale = bEnableMonzaExtreme ? 1.2f : 1.0f;
+            PF.UnderpassReverbBoost = bEnableMonzaExtreme ? 0.25f : 0.f;
+            PF.UnderpassAttackSec = 0.040f;
+            PF.UnderpassReleaseSec = 0.090f;
+            for (int32 W = 0; W < 4; ++W) PF.Road.AddWheel(1.f, 0.08f, 0.15f, 0.f, 0.25f, 0.04f);
+
+            PF.NumRivals = TourSound::MaxRivals;
+            const TourSound::EVehicleProfile Grid[TourSound::MaxRivals] = {
+                TourSound::EVehicleProfile::EV_SU7Ultra,
+                TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S,
+                TourSound::EVehicleProfile::GT3_Flat6,
+                TourSound::EVehicleProfile::GT3_V8_AMG,
+                TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+                TourSound::EVehicleProfile::GT3_V10,
+                TourSound::EVehicleProfile::EV_SU7Ultra
+            };
+            for (int32 R = 0; R < TourSound::MaxRivals; ++R)
+            {
+                TourSound::FRivalFrame& RF = PF.RivalSlots[R];
+                RF = {};
+                RF.CarIndex = R + 1; RF.Profile = Grid[R];
+                RF.DistanceM = 8.f + 7.f * float(R);
+                RF.Pan = (R % 2) ? 0.7f : -0.7f;
+                RF.FrontDot = (R < 2) ? -0.6f : 0.6f;
+                RF.ExhaustDot = (R < 2) ? -0.9f : 0.9f;
+                RF.RadialVelMps = bEnableMonzaExtreme ? ((R < 2) ? +91.7f : -85.f) : ((R < 2) ? +18.f : -14.f);
+                RF.SpeedKph = bEnableMonzaExtreme ? 330.f : 242.f;
+                RF.Rpm = 7800.f; RF.RedlineRpm = 8600.f;
+                RF.Gear = 6; RF.Throttle = 0.98f; RF.bPhysicsGearbox = (Grid[R] != TourSound::EVehicleProfile::EV_SU7Ultra);
+                RF.TurboBoost = (R == 1 || R == 4) ? 0.95f : 0.f;
+                RF.MotorRpm = bEnableMonzaExtreme ? 25600.f : 18000.f;
+                RF.MotorLoad = 0.95f;
+                RF.UnderpassBoost = bEnableMonzaExtreme ? 0.25f : 0.f;
+                RF.TireScrub = (R < 2) ? 0.45f : 0.f;
+            }
+            PF.ScrapeContacts[0] = { TourSound::EImpactMaterial::ConcreteWall, 0.45f, 55.f, +0.9f, 2.f, true };
+
+            for (int32 B = 0; B < 24; ++B) V.Render(PF, Buf, Blk);
+            constexpr int32 BenchBlocks = 300;
+            double TotalSec = 0.0;
+            OutPeak = 0.f;
+            bOutFin = true;
+            for (int32 B = 0; B < BenchBlocks; ++B)
+            {
+                const double T0 = FPlatformTime::Seconds();
+                V.Render(PF, Buf, Blk);
+                TotalSec += FPlatformTime::Seconds() - T0;
+                for (float X : Buf) { bOutFin &= FMath::IsFinite(X); OutPeak = FMath::Max(OutPeak, FMath::Abs(X)); }
+            }
+            OutMeanMs = TotalSec * 1000.0 / double(BenchBlocks);
+        };
+
+        double BaseMs = 0.0, MonzaMs = 0.0;
+        float BasePeak = 0.f, MonzaPeak = 0.f;
+        bool bBaseFin = true, bMonzaFin = true;
+        RunMonzaFullLoadBench(false, BaseMs, BasePeak, bBaseFin);
+        RunMonzaFullLoadBench(true, MonzaMs, MonzaPeak, bMonzaFin);
+        const double IncrementalMs = FMath::Max(0.0, MonzaMs - BaseMs);
+
+        // Compile-time zero-heap-alloc structural sanity check: FFrame & FRivalFrame remain trivially copyable POD.
+        static_assert(std::is_trivially_copyable_v<TourSound::FRivalFrame>, "FRivalFrame must remain lock-free POD");
+        static_assert(std::is_trivially_copyable_v<TourSound::FFrame>, "FFrame must remain lock-free POD");
+
+        TestTrue(FString::Printf(TEXT("G6: Monza full-load DSP total < 0.35 ms/512f (%.3f ms), incremental <= 0.15 ms (%.3f ms vs base %.3f ms), peak < 0.885 (%.4f)"),
+            MonzaMs, IncrementalMs, BaseMs, MonzaPeak),
+            bBaseFin && bMonzaFin && MonzaPeak < 0.885f && MonzaMs < 0.35 && IncrementalMs <= 0.15);
+        AddInfo(FString::Printf(TEXT("G6 Monza Full-Load CPU: %.3f ms/512f (base=%.3f ms, delta=+%.3f ms, pk=%.4f)"),
+            MonzaMs, BaseMs, IncrementalMs, MonzaPeak));
+    }
+
     return true;
 }
 #endif

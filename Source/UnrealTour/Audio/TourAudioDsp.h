@@ -220,7 +220,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterDutyCycle = 0.46f;
         P.LimiterCutDepth = 0.86f;
         P.LimiterPopRate = 0.74f;
-        P.LimiterPopCooldownSec = 0.036f;
+        P.LimiterPopCooldownSec = 0.048f; // Aligned 1:1 with TourExhaustBackfire Porsche 992 spec
         P.ExhaustPopProbScale = 1.05f;
 
         // Stationary short rear-pipe metallic chainsaw formants (ultra-lean 300/820 Hz cut + explosive 5600 Hz shriek!).
@@ -323,7 +323,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterDutyCycle = 0.58f;
         P.LimiterCutDepth = 0.90f;
         P.LimiterPopRate = 0.94f;
-        P.LimiterPopCooldownSec = 0.070f;
+        P.LimiterPopCooldownSec = 0.056f; // Aligned 1:1 with TourExhaustBackfire Mercedes-AMG spec
         P.ExhaustPopProbScale = 1.36f; // Iconic deep AMG deceleration burble & overrun pops
 
         // Stationary long dual side-pipe thunder formants (92 / 245 Hz thunder + warm dark top -> deepest GT3 centroid!).
@@ -425,7 +425,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.LimiterDutyCycle = 0.42f;
         P.LimiterCutDepth = 0.58f;
         P.LimiterPopRate = 0.82f;
-        P.LimiterPopCooldownSec = 0.062f;
+        P.LimiterPopCooldownSec = 0.055f; // Aligned 1:1 with TourExhaustBackfire BMW M4 spec
         P.ExhaustPopProbScale = 1.15f;
 
         // Stationary post-turbo industrial I6 formants (135 / 420 Hz chest + deep 2.8 kHz turbine valley + boost LP!).
@@ -1124,11 +1124,12 @@ struct FShortFirConvolver64
     }
 };
 
-// Wave 3: Feed-forward trackside barrier / concrete wall slapback early reflection (4-18 ms, 600-4500 Hz BP, zero feedback).
-// Stays exact 0.0 (and zero CPU) when WallDistanceM >= WallSlapbackMaxDistM (open track).
+// Wave 3 / Monza: Feed-forward trackside barrier / concrete wall slapback early reflection (4-64 ms, 600-4500 Hz BP, zero feedback).
+// BufSize=4096 (85.3 ms @ 48 kHz) renders true 46-58 ms physical round-trip delay for 8-10 m concrete pit walls (+12 KB static, 0 extra CPU).
+// Stays exact 0.0 (and zero CPU) when WallDistanceM >= WallMaxDistM (open track).
 struct FWallSlapbackDelay
 {
-    static constexpr int32 BufSize = 1024; // 21.3 ms @ 48 kHz (covers full 4-18 ms + 2nd scatter tap)
+    static constexpr int32 BufSize = 4096; // 85.3 ms @ 48 kHz (covers full 4-64 ms + 1.18x 2nd scatter tap)
     float Buf[BufSize] = {};
     int32 Cursor = 0;
     FMonoBiquad BandPass;
@@ -1390,5 +1391,64 @@ FORCEINLINE float SampleLoopLinearMono(const TourSound::FSample& S, double& Curs
     const float T = float(Cursor - double(I0));
     const float* L = S.Left.GetData();
     return L[I0] + T * (L[I1] - L[I0]);
+}
+
+// Dynamic anti-aliasing cutoff cap for high-speed Doppler/pitch resampling (Step > 1.35):
+// limits post/air lowpass cutoff to min(Fc, 0.42 * Rate / Step) so folded metallic harmonics never leak.
+FORCEINLINE float ComputeAntiAliasCutoffHz(float BaseFcHz, float SampleRate, float MaxResampleStep)
+{
+    if (!FMath::IsFinite(MaxResampleStep) || MaxResampleStep <= 1.35f)
+        return BaseFcHz;
+    const float SafeRate = FMath::Max(SampleRate, 8000.f);
+    const float AaCapHz = FMath::Clamp(0.42f * SafeRate / MaxResampleStep, 2200.f, SafeRate * 0.45f);
+    return FMath::Min(BaseFcHz, AaCapHz);
+}
+
+// Anti-aliased mono point-source loop sampler:
+//   - Step <= 1.35: zero-overhead 2-point linear interpolation (bit-identical to SampleLoopLinearMono).
+//   - Step > 1.35 (e.g. 330 kph EV 3.17-3.34x or GT3/Turbo 2.19-2.20x): smoothly engages a source-domain
+//     4-tap symmetric anti-aliasing pre-filter [0.18, 0.32, 0.32, 0.18] spanned across +/-0.65*Step to
+//     suppress Nyquist-folded metallic aliasing before decimation with exact unity DC gain.
+FORCEINLINE float SampleLoopAntiAliasedMono(const TourSound::FSample& S, double& Cursor, double Step)
+{
+    if (Step <= 1.35)
+    {
+        return SampleLoopLinearMono(S, Cursor, Step);
+    }
+    if (!S.bLoaded || S.NumFrames < 8) return 0.f;
+    const int32 N = S.NumFrames;
+    const double dN = double(N);
+    Cursor += Step;
+    if (Cursor >= dN)
+    {
+        Cursor -= dN;
+        if (Cursor >= dN) Cursor = FMath::Fmod(Cursor, dN);
+    }
+    else if (Cursor < 0.0)
+    {
+        Cursor += dN;
+        if (Cursor < 0.0) Cursor = FMath::Fmod(Cursor, dN) + dN;
+    }
+
+    const float* RESTRICT L = S.Left.GetData();
+    auto ReadWrap = [L, N, dN](double Pos) -> float
+    {
+        if (Pos >= dN) Pos -= dN;
+        else if (Pos < 0.0) Pos += dN;
+        const int32 I0 = FMath::Clamp(int32(Pos), 0, N - 1);
+        const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
+        const float T = float(Pos - double(I0));
+        return L[I0] + T * (L[I1] - L[I0]);
+    };
+
+    const double AaBlend = FMath::Clamp((Step - 1.35) / 0.55, 0.0, 1.0);
+    const double Span = 0.65 * FMath::Min(Step, 4.5) * AaBlend;
+    const double Inner = 0.30 * Span;
+    const double Outer = 0.90 * Span;
+    const float Y0 = ReadWrap(Cursor - Outer);
+    const float Y1 = ReadWrap(Cursor - Inner);
+    const float Y2 = ReadWrap(Cursor + Inner);
+    const float Y3 = ReadWrap(Cursor + Outer);
+    return 0.18f * (Y0 + Y3) + 0.32f * (Y1 + Y2);
 }
 }

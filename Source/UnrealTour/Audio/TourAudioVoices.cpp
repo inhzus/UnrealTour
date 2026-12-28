@@ -29,9 +29,45 @@ void FHybridOneShotPool::Init(float SampleRate)
 void FHybridOneShotPool::Reset()
 {
     for (int32 I = 0; I < MaxVoices; ++I) Slots[I] = {};
+    for (int32 I = 0; I < MaxStealFades; ++I) StealFades[I] = {};
     TriggerCount = 0;
     StealCount = 0;
     DropCount = 0;
+}
+
+void FHybridOneShotPool::EnqueueStealFade(const FVoiceSlot& Victim)
+{
+    if (!Victim.bActive) return;
+    const bool bCanContinueWav = (Victim.Kind == EOneShotKind::WavOnly
+        && Victim.Sample != nullptr
+        && Victim.Sample->bLoaded
+        && int32(Victim.Cursor) < Victim.Sample->NumFrames - 1);
+    if (!bCanContinueWav && FMath::Abs(Victim.LastOutL) < 1e-5f && FMath::Abs(Victim.LastOutR) < 1e-5f)
+        return;
+
+    int32 FadeIdx = 0;
+    float MaxElapsed = -1.f;
+    for (int32 I = 0; I < MaxStealFades; ++I)
+    {
+        if (!StealFades[I].bActive) { FadeIdx = I; break; }
+        if (StealFades[I].Time > MaxElapsed) { MaxElapsed = StealFades[I].Time; FadeIdx = I; }
+    }
+
+    FStealFade& SF = StealFades[FadeIdx];
+    SF = {};
+    SF.bActive = true;
+    SF.bUseWav = bCanContinueWav;
+    SF.bStereoWav = Victim.bStereoWav;
+    SF.TargetBus = Victim.TargetBus;
+    SF.Sample = Victim.Sample;
+    SF.Cursor = Victim.Cursor;
+    SF.Pitch = Victim.Pitch;
+    SF.Gain = Victim.Gain;
+    SF.PanL = Victim.PanL;
+    SF.PanR = Victim.PanR;
+    SF.FallbackL = Victim.LastOutL;
+    SF.FallbackR = Victim.LastOutR;
+    SF.Time = 0.f;
 }
 
 int32 FHybridOneShotPool::AcquireSlot(float IncomingScore)
@@ -55,6 +91,7 @@ int32 FHybridOneShotPool::AcquireSlot(float IncomingScore)
 
     if (VictimIdx != INDEX_NONE && (IncomingScore >= LowestScore || LowestScore < 0.02f))
     {
+        EnqueueStealFade(Slots[VictimIdx]);
         ++StealCount;
         return VictimIdx;
     }
@@ -395,14 +432,22 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
                 const float R = W.Right[Idx] + Frac * (W.Right[Idx + 1] - W.Right[Idx]);
                 if (S.bStereoWav)
                 {
-                    DestBus.BufL[I] += L * GainNow;
-                    DestBus.BufR[I] += R * GainNow;
+                    const float OutL = L * GainNow;
+                    const float OutR = R * GainNow;
+                    DestBus.BufL[I] += OutL;
+                    DestBus.BufR[I] += OutR;
+                    S.LastOutL = OutL;
+                    S.LastOutR = OutR;
                 }
                 else
                 {
                     const float Mono = 0.5f * (L + R) * GainNow;
-                    DestBus.BufL[I] += Mono * S.PanL;
-                    DestBus.BufR[I] += Mono * S.PanR;
+                    const float OutL = Mono * S.PanL;
+                    const float OutR = Mono * S.PanR;
+                    DestBus.BufL[I] += OutL;
+                    DestBus.BufR[I] += OutR;
+                    S.LastOutL = OutL;
+                    S.LastOutR = OutR;
                     if (bSendRev) RevBuf[I] += Mono * S.ReverbSend * ImpactBusGain;
                 }
                 S.Cursor += Step;
@@ -486,11 +531,71 @@ void FHybridOneShotPool::RenderSubBlock(FAudioMixerGraph& Mixer, int32 Count, fl
             Mono = 0.78f * Limit(Mono * S.Gain / 0.78f);
             S.AirLp += S.AirCoef * (Mono - S.AirLp);
 
-            DestBus.BufL[I] += S.AirLp * S.PanL;
-            DestBus.BufR[I] += S.AirLp * S.PanR;
+            const float OutL = S.AirLp * S.PanL;
+            const float OutR = S.AirLp * S.PanR;
+            DestBus.BufL[I] += OutL;
+            DestBus.BufR[I] += OutR;
+            S.LastOutL = OutL;
+            S.LastOutR = OutR;
             if (bSendRev)
             {
                 RevBuf[I] += S.AirLp * S.ReverbSend * ImpactBusGain;
+            }
+        }
+    }
+
+    // Render any active 3 ms voice-steal soft fade-out tails (C1 raised cosine -> zero hard-steal clicks).
+    for (int32 K = 0; K < MaxStealFades; ++K)
+    {
+        FStealFade& SF = StealFades[K];
+        if (!SF.bActive) continue;
+
+        FAudioBusStrip& DestBus = Mixer.Bus(SF.TargetBus);
+        const bool bIsEgo = (SF.TargetBus == TourSound::EAudioBus::EgoPowertrain);
+        const float BusLocalScale = bIsEgo ? EgoOneShotScale : 1.f;
+        const double WavStep = (SF.bUseWav && SF.Sample && SF.Sample->bLoaded)
+            ? (double(SF.Pitch) * (double(SF.Sample->SampleRate) / double(Rate))) : 0.0;
+
+        for (int32 I = 0; I < N; ++I)
+        {
+            if (SF.Time >= FStealFade::FadeDurS)
+            {
+                SF.bActive = false;
+                break;
+            }
+            const float U = FMath::Clamp(SF.Time / FStealFade::FadeDurS, 0.f, 1.f);
+            const float Fade = 0.5f * (1.f + FMath::Cos(UE_PI * U));
+            SF.Time += Dt;
+
+            if (SF.bUseWav && SF.Sample && SF.Sample->bLoaded)
+            {
+                const int32 Idx = int32(SF.Cursor);
+                if (Idx >= SF.Sample->NumFrames - 1)
+                {
+                    SF.bActive = false;
+                    break;
+                }
+                const float Frac = float(SF.Cursor - double(Idx));
+                const float L = SF.Sample->Left[Idx] + Frac * (SF.Sample->Left[Idx + 1] - SF.Sample->Left[Idx]);
+                const float R = SF.Sample->Right[Idx] + Frac * (SF.Sample->Right[Idx + 1] - SF.Sample->Right[Idx]);
+                const float GainNow = SF.Gain * BusLocalScale * Fade;
+                if (SF.bStereoWav)
+                {
+                    DestBus.BufL[I] += L * GainNow;
+                    DestBus.BufR[I] += R * GainNow;
+                }
+                else
+                {
+                    const float Mono = 0.5f * (L + R) * GainNow;
+                    DestBus.BufL[I] += Mono * SF.PanL;
+                    DestBus.BufR[I] += Mono * SF.PanR;
+                }
+                SF.Cursor += WavStep;
+            }
+            else
+            {
+                DestBus.BufL[I] += SF.FallbackL * Fade;
+                DestBus.BufR[I] += SF.FallbackR * Fade;
             }
         }
     }

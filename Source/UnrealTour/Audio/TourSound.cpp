@@ -74,7 +74,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
         ? FMath::Max(9000.f, GetEngineAudioProfile(State.Profile).MaxRpm)
         : 9000.f;
     State.Rpm = FMath::Clamp(FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f, 950.f, ResetMaxRpm);
-    State.SpeedKph = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 360.f);
+    State.SpeedKph = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 380.f);
     State.Throttle = Unit(FMath::IsFinite(Target.Throttle) ? Target.Throttle : 0.f);
     State.ForwardG = FMath::IsFinite(Target.ForwardG) ? Target.ForwardG : 0.f;
     State.MotorRpm = FMath::Clamp(FMath::IsFinite(Target.MotorRpm) ? Target.MotorRpm : 0.f, 0.f, 32000.f);
@@ -90,8 +90,22 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.UnderpassReverbBoost = FMath::Clamp(
         FMath::IsFinite(Target.UnderpassReverbBoost) ? Target.UnderpassReverbBoost : 0.f,
         0.f, UnderpassReverbBoostMax);
+    State.UnderpassAttackSec = (FMath::IsFinite(Target.UnderpassAttackSec) && Target.UnderpassAttackSec > 0.005f)
+        ? FMath::Clamp(Target.UnderpassAttackSec, 0.005f, 1.0f) : UnderpassReverbEnvelopeSec;
+    State.UnderpassReleaseSec = (FMath::IsFinite(Target.UnderpassReleaseSec) && Target.UnderpassReleaseSec > 0.005f)
+        ? FMath::Clamp(Target.UnderpassReleaseSec, 0.005f, 1.0f) : UnderpassReverbEnvelopeSec;
+    ActiveUnderpassReleaseSec = State.UnderpassReleaseSec;
     State.WallDistanceM = FMath::IsFinite(Target.WallDistanceM) ? FMath::Clamp(Target.WallDistanceM, 0.25f, 100.f) : 100.f;
     State.WallPan = FMath::IsFinite(Target.WallPan) ? FMath::Clamp(Target.WallPan, -1.f, 1.f) : 0.f;
+    State.WallMaxDistM = FMath::IsFinite(Target.WallMaxDistM)
+        ? FMath::Clamp(Target.WallMaxDistM, WallSlapbackMaxDistM, 12.0f) : WallSlapbackMaxDistM;
+    State.WallReflScale = FMath::IsFinite(Target.WallReflScale)
+        ? FMath::Clamp(Target.WallReflScale, 0.25f, 2.0f) : 1.f;
+    State.TvCameraCutId = Target.TvCameraCutId;
+    LastTvCameraCutId = Target.TvCameraCutId;
+    TvCutPhase = ETvCutPhase::Idle;
+    TvCutTimerS = 0.f;
+    TvCutGain = 1.f;
     State.Rivals = Unit(Target.Rivals);
     State.Impacts = Unit(Target.Impacts);
     State.StartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
@@ -121,14 +135,19 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     TurboFlutterCooldown = 0.f;
     RawTach = State.Rpm;
     RawThrottle = State.Throttle;
+    RawCut = Cut;
+    RawBlip = Blip;
     LimiterPhase = 0.f;
     LimiterCut = 0.f;
+    LimiterHoldSec = 0.f;
     PopCooldown = 0.f;
     GustLp1 = GustLp2 = 0.f;
     WindAirLpL = WindAirLpR = 0.f;
     bLimiterCutting = false;
     bCutEngaged = Cut > 0.48f;
     bBlipEngaged = Blip > 0.35f;
+    EgoDownshiftBlipTriggers = 0;
+    RivalDownshiftBlipTriggers = 0;
     PowertrainDsp.Reset();
 
     Mixer.Reset();
@@ -161,6 +180,16 @@ int32 FVoice::GetActiveImpactCount() const
     return OneShotPool.GetActiveCountForBus(EAudioBus::ImpactsAndScrapes);
 }
 
+float FVoice::GetRivalDoppler(int32 CarIndex) const
+{
+    for (int32 I = 0; I < MaxRivals; ++I)
+    {
+        if (RivalVoices[I].bActive && RivalVoices[I].CarIndex == CarIndex)
+            return RivalVoices[I].Doppler;
+    }
+    return 1.f;
+}
+
 float FVoice::GetReflectWet() const
 {
     const float DryHood = 1.f - Unit(State.Hood);
@@ -187,11 +216,19 @@ void FVoice::SelectGear(const FFrame& Target)
         const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
         ShiftTime = 0.135f;
         const bool bDown = Next < State.Gear;
+        if (bDown)
+        {
+            // Gear-decrement reset ensures rapid 6->1 cascades never miss a downshift blip edge.
+            bBlipEngaged = false;
+        }
         if (!Target.bPhysicsGearbox)
         {
             Blip = bDown ? 1.f : 0.f;
             if (bDown)
+            {
                 TriggerEgoOneShot(EngProf.DownshiftBlipGroup, 0.94f + 0.10f * Unit(State.Rpm / FMath::Max(State.RedlineRpm, 1000.f)), 0.72f, 0.78f);
+                ++EgoDownshiftBlipTriggers;
+            }
             else
                 TriggerEgoOneShot(EngProf.UpshiftBarkGroup, 0.95f + 0.12f * Unit(State.Throttle), 0.78f, 0.80f);
         }
@@ -277,7 +314,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         }
 
         const float Tach = FMath::IsFinite(Target.Rpm) ? Target.Rpm : 950.f;
-        const float Speed = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 360.f);
+        const float Speed = FMath::Clamp(FMath::IsFinite(Target.SpeedKph) ? Target.SpeedKph : 0.f, 0.f, 380.f);
         const float MaxRpmCap = IsGt3IceProfile(State.Profile)
             ? FMath::Max(9000.f, GetEngineAudioProfile(State.Profile).MaxRpm)
             : 9000.f;
@@ -301,11 +338,28 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         const float TargetUnderpassBoost = FMath::Clamp(
             FMath::IsFinite(Target.UnderpassReverbBoost) ? Target.UnderpassReverbBoost : 0.f,
             0.f, UnderpassReverbBoostMax);
-        const float UnderpassCoef = 1.f - FMath::Exp(-SubDt / UnderpassReverbEnvelopeSec);
+        const float TargetAtkSec = (FMath::IsFinite(Target.UnderpassAttackSec) && Target.UnderpassAttackSec > 0.005f)
+            ? FMath::Clamp(Target.UnderpassAttackSec, 0.005f, 1.0f) : UnderpassReverbEnvelopeSec;
+        const float TargetRelSec = (FMath::IsFinite(Target.UnderpassReleaseSec) && Target.UnderpassReleaseSec > 0.005f)
+            ? FMath::Clamp(Target.UnderpassReleaseSec, 0.005f, 1.0f) : UnderpassReverbEnvelopeSec;
+        if (TargetUnderpassBoost > 0.001f)
+        {
+            ActiveUnderpassReleaseSec = TargetRelSec;
+        }
+        else if (State.UnderpassReverbBoost < 1.e-4f)
+        {
+            ActiveUnderpassReleaseSec = UnderpassReverbEnvelopeSec;
+        }
+        const float EnvSec = (TargetUnderpassBoost >= State.UnderpassReverbBoost) ? TargetAtkSec : ActiveUnderpassReleaseSec;
+        const float UnderpassCoef = 1.f - FMath::Exp(-SubDt / EnvSec);
         State.UnderpassReverbBoost += UnderpassCoef * (TargetUnderpassBoost - State.UnderpassReverbBoost);
         State.WallDistanceM = FMath::IsFinite(Target.WallDistanceM) ? FMath::Clamp(Target.WallDistanceM, 0.25f, 100.f) : 100.f;
         const float TargetWallPan = FMath::IsFinite(Target.WallPan) ? FMath::Clamp(Target.WallPan, -1.f, 1.f) : 0.f;
         State.WallPan += SubSlow * (TargetWallPan - State.WallPan);
+        State.WallMaxDistM = FMath::IsFinite(Target.WallMaxDistM)
+            ? FMath::Clamp(Target.WallMaxDistM, WallSlapbackMaxDistM, 12.0f) : WallSlapbackMaxDistM;
+        State.WallReflScale = FMath::IsFinite(Target.WallReflScale)
+            ? FMath::Clamp(Target.WallReflScale, 0.25f, 2.0f) : 1.f;
         State.Rivals += SubSlow * (Unit(Target.Rivals) - State.Rivals);
         State.Impacts += SubSlow * (Unit(Target.Impacts) - State.Impacts);
         const float TargetStartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
@@ -331,9 +385,82 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
     RenderEgoPowertrainSubBlock(SubCount);
 
     // 2) Rival Powertrain (4 Hero + 3 Mid-Field via Unified Dual-Anchor Spatializer) -> RivalPowertrain + ReverbSend.
+    //    Advance frame-rate-independent TV hard-cut state machine (12 ms C1 fade-out -> zero-crossing snap -> 12 ms C1 fade-in).
+    float TvCutStartGain = TvCutGain;
+    float TvCutEndGain = TvCutGain;
+    bool bTriggerTvZeroSnap = false;
+    if (!bResetFadeOnly && TvCutPhase != ETvCutPhase::Idle)
+    {
+        TvCutTimerS += SubDt;
+        if (TvCutPhase == ETvCutPhase::FadingOut)
+        {
+            if (TvCutTimerS >= TvHardCutFadeSec)
+            {
+                TvCutEndGain = 0.f;
+                TvCutGain = 0.f;
+                bTriggerTvZeroSnap = true;
+            }
+            else
+            {
+                const float U = FMath::Clamp(TvCutTimerS / TvHardCutFadeSec, 0.f, 1.f);
+                TvCutEndGain = 0.5f * (1.f + FMath::Cos(UE_PI * U));
+                TvCutGain = TvCutEndGain;
+            }
+        }
+        else if (TvCutPhase == ETvCutPhase::FadingIn)
+        {
+            if (TvCutTimerS >= TvHardCutFadeSec)
+            {
+                TvCutEndGain = 1.f;
+                TvCutGain = 1.f;
+                TvCutPhase = ETvCutPhase::Idle;
+                TvCutTimerS = 0.f;
+            }
+            else
+            {
+                const float U = FMath::Clamp(TvCutTimerS / TvHardCutFadeSec, 0.f, 1.f);
+                TvCutEndGain = 0.5f * (1.f - FMath::Cos(UE_PI * U));
+                TvCutGain = TvCutEndGain;
+            }
+        }
+    }
+
     if (Target.NumRivals > 0 || GetActiveRivalCount() > 0)
     {
         RenderRivalSubBlock(SubCount);
+        if (TvCutStartGain < 0.9999f || TvCutEndGain < 0.9999f)
+        {
+            FAudioBusStrip& RivalBus = Mixer.Bus(EAudioBus::RivalPowertrain);
+            float* RevBuf = Mixer.GetReverbSendBuffer();
+            const bool bScaleRev = (State.Engine < 0.001f
+                || Target.BusTrim[static_cast<int32>(EAudioBus::EgoPowertrain)] < 0.001f);
+            const float InvN = 1.f / float(FMath::Max(SubCount, 1));
+            const float GainStep = (TvCutEndGain - TvCutStartGain) * InvN;
+            float G = TvCutStartGain;
+            for (int32 I = 0; I < SubCount; ++I)
+            {
+                G += GainStep;
+                RivalBus.BufL[I] *= G;
+                RivalBus.BufR[I] *= G;
+                if (bScaleRev) RevBuf[I] *= G;
+            }
+        }
+    }
+
+    if (bTriggerTvZeroSnap)
+    {
+        TvCutPhase = ETvCutPhase::FadingIn;
+        TvCutTimerS = 0.f;
+        UpdateRivalSlots(Target);
+        for (int32 V = 0; V < MaxRivals; ++V)
+        {
+            FRivalVoice& RV = RivalVoices[V];
+            if (!RV.bActive) continue;
+            if (RV.bReleasing)
+                RV.Reset();
+            else
+                RV.SnapForTvCut(RV.LastTarget);
+        }
     }
 
     // 3) Tires & Surface + Brakes & Assists -> TiresAndSurface & BrakesAndAssists buses.
@@ -447,12 +574,33 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
             PopCooldown = 0.12f;
         }
     }
-    UpdateRivalSlots(Target);
+    if (Target.TvCameraCutId != LastTvCameraCutId)
+    {
+        LastTvCameraCutId = Target.TvCameraCutId;
+        if (TvCutPhase == ETvCutPhase::Idle)
+        {
+            TvCutPhase = ETvCutPhase::FadingOut;
+            TvCutTimerS = 0.f;
+        }
+        else if (TvCutPhase == ETvCutPhase::FadingIn)
+        {
+            TvCutPhase = ETvCutPhase::FadingOut;
+            const float InvU = FMath::Acos(FMath::Clamp(2.f * TvCutGain - 1.f, -1.f, 1.f)) / UE_PI;
+            TvCutTimerS = InvU * TvHardCutFadeSec;
+        }
+    }
+
+    if (TvCutPhase != ETvCutPhase::FadingOut)
+    {
+        UpdateRivalSlots(Target);
+    }
     IngestImpactEvents(Target);
     IngestPropImpactEvents(Target);
     IngestStartToneEvent(Target);
 
     RawThrottle = Unit(FMath::IsFinite(Target.Throttle) ? Target.Throttle : 0.f);
+    RawCut = Target.bPhysicsGearbox ? Unit(FMath::IsFinite(Target.PhysicsShiftCut) ? Target.PhysicsShiftCut : 0.f) : 0.f;
+    RawBlip = Target.bPhysicsGearbox ? Unit(FMath::IsFinite(Target.PhysicsBlip) ? Target.PhysicsBlip : 0.f) : 0.f;
 
     while (Offset < Frames)
     {

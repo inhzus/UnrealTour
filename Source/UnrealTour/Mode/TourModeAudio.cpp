@@ -293,18 +293,79 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         Sound.TurboBoost = 0.f;
     }
 
-    // 1D-station concrete underpass early-reflection reverb boost (zero raycasts; 0% effect when !bActive).
+    // 1D-station acoustic corridor query (O(K <= 6), zero raycasts):
+    // Supports decoupled Wave 0 FAcousticZone (Monza Sopraelevata underpass & 1.12 km concrete pit wall
+    // with Crossover.bActive == false) while preserving 100% Suzuka Crossover.bActive compatibility.
     Sound.UnderpassReverbBoost = 0.f;
-    if (Route.Survey.IsValid() && Route.Survey->Crossover.bActive)
+    Sound.UnderpassAttackSec = TourSound::UnderpassReverbEnvelopeSec;
+    Sound.UnderpassReleaseSec = TourSound::UnderpassReverbEnvelopeSec;
+    Sound.WallMaxDistM = TourSound::WallSlapbackMaxDistM;
+    Sound.WallReflScale = 1.f;
+    bool bZoneForcedUnderpassWall = false;
+    float ZoneForcedWallDistM = 0.f;
+    int8 ZoneWallSide = 0;
+
+    if (Route.Survey.IsValid())
     {
-        const double StationM = Lap.Previous * 0.01;
-        const TourCircuit::FCrossoverZone& Cross = Route.Survey->Crossover;
-        const bool bInUnderpass = (StationM >= Cross.UnderpassStartM && StationM <= Cross.UnderpassEndM);
-        Sound.UnderpassReverbBoost = bInUnderpass ? TourSound::UnderpassReverbBoostMax : 0.f;
+        const double LengthM = Route.Survey->LengthCm * 0.01;
+        double StationM = Lap.Previous * 0.01;
+        if (LengthM > 1.0)
+        {
+            StationM = FMath::Fmod(StationM, LengthM);
+            if (StationM < 0.0) StationM += LengthM;
+        }
+
+        if (Route.Survey->Crossover.bActive)
+        {
+            const TourCircuit::FCrossoverZone& Cross = Route.Survey->Crossover;
+            if (StationM >= Cross.UnderpassStartM && StationM <= Cross.UnderpassEndM)
+            {
+                Sound.UnderpassReverbBoost = TourSound::UnderpassReverbBoostMax;
+                bZoneForcedUnderpassWall = true;
+                ZoneForcedWallDistM = 2.2f;
+            }
+        }
+
+        const TArray<TourCircuit::FAcousticZone>& Zones = Route.Survey->AcousticZones;
+        for (int32 ZIdx = 0; ZIdx < Zones.Num(); ++ZIdx)
+        {
+            const TourCircuit::FAcousticZone& Z = Zones[ZIdx];
+            const bool bInside = (Z.StartM <= Z.EndM)
+                ? (StationM >= Z.StartM && StationM <= Z.EndM)
+                : (StationM >= Z.StartM || StationM <= Z.EndM);
+            if (!bInside) continue;
+
+            if (Z.ReverbBoost > Sound.UnderpassReverbBoost)
+            {
+                Sound.UnderpassReverbBoost = FMath::Clamp(Z.ReverbBoost, 0.f, TourSound::UnderpassReverbBoostMax);
+                if (Z.AttackSec > 0.005f) Sound.UnderpassAttackSec = FMath::Clamp(Z.AttackSec, 0.005f, 1.0f);
+                if (Z.ReleaseSec > 0.005f) Sound.UnderpassReleaseSec = FMath::Clamp(Z.ReleaseSec, 0.005f, 1.0f);
+            }
+            if (Z.MaxSlapDistM > Sound.WallMaxDistM)
+            {
+                Sound.WallMaxDistM = FMath::Clamp(Z.MaxSlapDistM, TourSound::WallSlapbackMaxDistM, 12.0f);
+            }
+            if (Z.Kind == TourCircuit::EAcousticZoneKind::UnderpassBridge)
+            {
+                bZoneForcedUnderpassWall = true;
+                const float ForcedM = (Z.ForcedWallDistM > 0.25f) ? Z.ForcedWallDistM : 2.2f;
+                ZoneForcedWallDistM = (ZoneForcedWallDistM > 0.f) ? FMath::Min(ZoneForcedWallDistM, ForcedM) : ForcedM;
+                Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.15f);
+            }
+            else if (Z.Kind == TourCircuit::EAcousticZoneKind::ConcretePitWall)
+            {
+                ZoneWallSide = Z.WallSide;
+                Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.20f);
+            }
+            else if (Z.Kind == TourCircuit::EAcousticZoneKind::TightBarrierCanyon)
+            {
+                Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.10f);
+            }
+        }
     }
 
-    // Wave 3: Read-only 1D trackside barrier / concrete pit-wall clearance & side pan for close-wall slapback
-    // (zero track geometry changes, zero raycasts; exact 0.0 audio effect in open track >= 6.0 m).
+    // Wave 3 / Monza: Read-only 1D trackside barrier / concrete pit-wall clearance & side pan for close-wall slapback
+    // (zero track geometry changes, zero raycasts; exact 0.0 audio effect in open track >= WallMaxDistM).
     Sound.WallDistanceM = 100.f;
     Sound.WallPan = 0.f;
     if (Route.Length > 0. && !Route.Points.IsEmpty())
@@ -317,21 +378,33 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         constexpr double CarHalfWidthCm = 100.0;
         const double LeftClearM  = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 0) + SignedLatCm - CarHalfWidthCm) * 0.01);
         const double RightClearM = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 1) - SignedLatCm - CarHalfWidthCm) * 0.01);
-        const double MinClearM = FMath::Min(LeftClearM, RightClearM);
-        if (FMath::IsFinite(MinClearM))
+        double ChosenClearM = FMath::Min(LeftClearM, RightClearM);
+        float RawWallSide = (LeftClearM <= RightClearM) ? -1.f : 1.f;
+        // On single-sided concrete pit walls (e.g. Monza +1 right wall), honor the concrete wall even when the
+        // opposite grassy verge barrier sits slightly closer than MaxSlapDistM.
+        if (ZoneWallSide > 0 && RightClearM < double(Sound.WallMaxDistM) && LeftClearM >= double(TourSound::WallSlapbackMaxDistM))
         {
-            Sound.WallDistanceM = float(FMath::Clamp(MinClearM, 0.25, 100.0));
+            ChosenClearM = RightClearM;
+            RawWallSide = 1.f;
+        }
+        else if (ZoneWallSide < 0 && LeftClearM < double(Sound.WallMaxDistM) && RightClearM >= double(TourSound::WallSlapbackMaxDistM))
+        {
+            ChosenClearM = LeftClearM;
+            RawWallSide = -1.f;
+        }
+        if (FMath::IsFinite(ChosenClearM))
+        {
+            Sound.WallDistanceM = float(FMath::Clamp(ChosenClearM, 0.25, 100.0));
             const FVector CarFwd = WallCarQuat.GetAxisX();
             const float HeadingSign = ((FVector2D(CarFwd.X, CarFwd.Y) | WallProj.Tangent) >= 0.0) ? 1.f : -1.f;
-            const float RawWallSide = (LeftClearM <= RightClearM) ? -1.f : 1.f;
             const float Asym = float(FMath::Clamp(FMath::Abs(RightClearM - LeftClearM) / 3.0, 0.0, 1.0));
             Sound.WallPan = FMath::Clamp(RawWallSide * HeadingSign * Asym, -1.f, 1.f);
         }
     }
-    if (Sound.UnderpassReverbBoost > 0.01f)
+    if (bZoneForcedUnderpassWall && ZoneForcedWallDistM > 0.f)
     {
-        // Tight concrete bridge piers / soffit inside Suzuka crossover underpass produce bilateral close slapback.
-        Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, 2.2f);
+        // Tight concrete bridge piers / soffit inside crossover or overhead-bridge underpass produce bilateral close slapback.
+        Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, ZoneForcedWallDistM);
         Sound.WallPan *= 0.25f;
     }
     if (!bGT3)
@@ -938,6 +1011,7 @@ void ATourDriver::PublishFocusedAudio()
         }
         Dst.TireScrub = FMath::Max(Src.Road.Scrub, RivalUnifiedSlip);
         Dst.Kerb = Src.Road.Kerb;
+        Dst.UnderpassBoost = FMath::Clamp(Src.UnderpassReverbBoost, 0.f, TourSound::UnderpassReverbBoostMax);
     };
 
     if (bTvAudioMode)
@@ -978,7 +1052,8 @@ void ATourDriver::PublishFocusedAudio()
             FVector CarPos = FVector::ZeroVector;
         };
         TArray<FTvRivalCand, TInlineAllocator<16>> Candidates;
-        constexpr double MaxTvRivalDistM = 240.;
+        constexpr double MaxTvRivalDistM = 420.;
+        constexpr double MaxTvSlipstreamFocusDistM = 55.;
         constexpr double HysteresisBonusM = 4.;
 
         for (int32 I = 0; I < RaceCars.Num(); ++I)
@@ -988,7 +1063,7 @@ void ATourDriver::PublishFocusedAudio()
             const FVector CarPos = Car->GetActorLocation();
             const double DistToCamM = ((CarPos - CamPos) * .01).Size();
             const double DistToFocusM = ((CarPos - FocusWorldPos) * .01).Size();
-            if (!FMath::IsFinite(DistToCamM) || (DistToCamM > MaxTvRivalDistM && DistToFocusM > 35.0)) continue;
+            if (!FMath::IsFinite(DistToCamM) || (DistToCamM > MaxTvRivalDistM && DistToFocusM > MaxTvSlipstreamFocusDistM)) continue;
             const bool bWasActive = LastAudioRivalIndices.Contains(I);
             Candidates.Add({ I, Car, DistToCamM, DistToFocusM, bWasActive ? (DistToCamM - HysteresisBonusM) : DistToCamM, CarPos });
         }
@@ -1007,10 +1082,11 @@ void ATourDriver::PublishFocusedAudio()
             const TourAudio::FDualAnchorGeometry Geom = TourAudio::FSpatializer::ComputeDualAnchorGeometry(
                 C.CarPos, SafeVelMps(C.Car), C.Car->GetActorForwardVector(),
                 /*FocusPosCm=*/CamPos, CamPos, CamRot, ListenerVelMps);
-            // Apply telephoto broadcast mic distance compression to nearby (< 25 m) battle rivals too.
-            const float FinalDistM = (C.DistToFocusM <= 25.0)
-                ? float(FTourTvDirector::CompressBroadcastAudioDistanceM(Geom.DistanceM))
-                : Geom.DistanceM;
+            // Smooth C1 broadcast-mic distance compression across [20..45] m eliminates the 9.5 dB cliff at 25 m.
+            const float RawDistM = Geom.DistanceM;
+            const float CompressedDistM = float(FTourTvDirector::CompressBroadcastAudioDistanceM(RawDistM));
+            const float DistBlend = float(FMath::SmoothStep(20.0, 45.0, C.DistToFocusM));
+            const float FinalDistM = FMath::Lerp(CompressedDistM, RawDistM, DistBlend);
             FillRivalSlot(Sound.RivalSlots[NextSlot], C.CarIndex, C.Car, Geom, FinalDistM);
             ++NextSlot;
         }
@@ -1078,18 +1154,15 @@ void ATourDriver::PublishFocusedAudio()
     {
         Sound.BusTrim[BusIdx] = DuckGain;
     }
+    Sound.TvCameraCutId = TvCameraCutId;
     if (bTvAudioMode)
     {
         // Smoothly mute ego on-board buses while preserving trackside RivalPowertrain, Impacts, Ambience/Underpass Reverb & UI.
+        // Audio-thread TvCameraCutId state machine executes frame-rate-independent 12 ms symmetric fade-out -> snap -> fade-in.
         Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::EgoPowertrain)] = 0.f;
         Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::TiresAndSurface)] = 0.f;
         Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::BrakesAndAssists)] = 0.f;
         Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::AeroWind)] = 0.f;
-        if (TvAudioCutEnvelopeTimerS > 0.0)
-        {
-            const float CutEnv = float(FMath::Clamp(1.0 - (TvAudioCutEnvelopeTimerS / 0.025), 0.15, 1.0));
-            Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::RivalPowertrain)] *= CutEnv;
-        }
     }
     Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)] = 1.f;
     Sound.VehicleLpfAlpha = FMath::Clamp(FinishPresentation.AudioLpfAlpha, 0.f, 1.f);

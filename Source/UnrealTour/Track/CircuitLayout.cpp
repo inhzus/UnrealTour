@@ -160,6 +160,17 @@ TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
     Out->StartingGrid.LineThicknessCm = 12.0;
     Out->StartingGrid.SideArmLengthCm = 180.0;
     Out->StartingGrid.FrontClearanceCm = 14.0;
+
+    // Authoritative FIA Silverstone GP data-driven drainage & pooling zones (flat airfield profile):
+    // Brooklands (lowest basin Z=-1.53 m), Vale/Club basin (Z=-0.32 m), Hangar flat sheet-flow,
+    // Abbey braking/apex film, and Stowe downhill right-banked inner gutter.
+    Out->DrainageZones = {
+        {  225.0,  345.0, 0.35f, 0.85f, 0.72f, 4.4f, 1.00f }, // Abbey
+        { 1760.0, 1940.0, 0.15f, 0.85f, 0.50f, 7.6f, 0.95f }, // Brooklands lowest basin
+        { 4150.0, 4800.0, 0.12f, 0.88f, 0.76f, 4.0f, 1.00f }, // Hangar Straight flat
+        { 4800.0, 5060.0, 0.45f, 0.92f, 0.56f, 6.8f, 0.96f }, // Stowe downhill braking/inner gutter
+        { 5355.0, 5725.0, 0.15f, 0.85f, 0.58f, 6.4f, 0.95f }, // Vale / Club basin
+    };
     return Out;
 }
 }

@@ -1,5 +1,6 @@
 #include "CircuitScenery.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackWetness.h"
 
 namespace TourCircuit
 {
@@ -83,6 +84,12 @@ double KerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac)
 
 void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
 {
+    const TSharedRef<const FTourCircuitSurvey> SilverstoneSurvey =
+        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+    const bool bHasSurveyStations =
+        SilverstoneSurvey->StationsCm.Num() == Samples + 1 && SilverstoneSurvey->LengthCm > 1.0;
+    const double TotalLenCm = bHasSurveyStations ? SilverstoneSurvey->LengthCm : (double(Samples) * Course.Spacing);
+
     TArray<FSection> Profile;
     for (int32 I=0; I<Samples; ++I) Profile.Add(Section(Course,I));
     // 3 asymmetric sawtooth ribs per 2 m row: exact trough/crest sub-fractions.
@@ -165,6 +172,13 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
                 const double WInterp = FMath::Lerp(Across(I, Y), Across(J, Y), F);
                 Road.UVs.Emplace(RowF * (6000. / Samples) - PeriodShift, Y * .01);
                 Road.UV1.Emplace((WInterp - Rubber) * .01, Load);
+                const double StI = bHasSurveyStations ? SilverstoneSurvey->StationsCm[I] : (double(I) * Course.Spacing);
+                const double StNext = bHasSurveyStations ? SilverstoneSurvey->StationsCm[I + 1] : (double(I + 1) * Course.Spacing);
+                const double FrenetU2 = FMath::Clamp(FMath::Lerp(StI, StNext, F) / TotalLenCm, 0.0, 1.0);
+                const double HalfWInterp = FMath::Lerp(Course.Width(I), Course.Width(J), F);
+                const double CorridorHalfCm = FMath::Max(100.0, HalfWInterp) + TourWetness::LateralMarginCm;
+                const double FrenetV2 = FMath::Clamp(0.5 + 0.5 * (WInterp / CorridorHalfCm), 0.0, 1.0);
+                Road.UV2.Emplace(FrenetU2, FrenetV2);
                 const FVector X = FMath::Lerp(Course.Along(I), Course.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
                 Road.Normals[First + K] = FaceN;
@@ -261,8 +275,6 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             const double Z = Course.SurfaceZ(0, Lat) + 0.45;
             Trim.Box({X*35.-17.5,GridY+Lat,Z},{35,35,.6},(X+Y)%2 ? GridPaint : GridDark);
         }
-    const TSharedRef<const FTourCircuitSurvey> SilverstoneSurvey =
-        TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
     const int32 NumBoxes = SilverstoneSurvey->StartingGrid.MaxBoxes;
     for (int32 I=0; I<NumBoxes; ++I)
     {
@@ -276,5 +288,6 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
                 {Box.SideArmLengthCm, Box.LineThicknessCm, .5}, GridPaint);
         }
     }
+    TourWetness::PopulateBatchFrenetUV2(*SilverstoneSurvey, Trim);
 }
 }

@@ -6,7 +6,13 @@
 #include "TourGroundSurfaceGrid.h"
 #include "TourStartGantryLights.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackWetnessTypes.h"
 #include "TourTrack.generated.h"
+
+namespace TourWetness
+{
+    class FTourTrackWetnessSim;
+}
 
 // UE 5.9 derives the Chaos cache key from the body and provider mesh ID.
 // The stock procedural mesh leaves that ID empty across different courses.
@@ -35,6 +41,7 @@ class UNREALTOUR_API ATourTrack : public AActor
 
 public:
     ATourTrack();
+    virtual ~ATourTrack() override;
     void SetTrackId(TourTrackRegistry::ETourCircuitId InId);
     void SetDeferGeometryBuild(bool bInDefer) { bDeferGeometryBuild = bInDefer; }
     bool IsGeometryBuilt() const { return bGeometryBuilt; }
@@ -90,6 +97,13 @@ public:
     UTexture2D* GetGroundMaskTexture() const { return GroundMaskTexture; }
     FLinearColor GetGroundMaskBounds() const { return GroundMaskBounds; }
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GetGroundSurfaceGrid() const { return GroundSurfaceGrid; }
+    TourWetness::FTourTrackWetnessSim* GetWetnessSim() const { return WetnessSim.Get(); }
+    TSharedPtr<const TourWetness::FTourWetnessSnapshot> GetWetnessSnapshot() const;
+    TSharedPtr<const TourWetness::FTrackDrainageStaticField> GetStaticDrainageField() const;
+    UTexture2D* GetWetnessFieldTexture() const { return WetnessFieldTexture; }
+    void StepWetnessSim(float DeltaSeconds, const TourWetness::FWeatherEnvState& Env,
+        TArrayView<const TourWetness::FWheelTrackPass> WheelPasses = {});
+    void ResetWetnessSim();
     TSharedPtr<const FTourTiles> GetCachedTiles() const { return CachedTiles; }
     void SetCachedTiles(TSharedPtr<const FTourTiles> InTiles) { CachedTiles = MoveTemp(InTiles); }
     const TArray<TObjectPtr<UPrimitiveComponent>>& GetKnockableProps() const { return KnockableProps; }
@@ -170,8 +184,12 @@ private:
     UPROPERTY()
     TObjectPtr<UTexture2D> GroundMaskTexture;
 
+    UPROPERTY()
+    TObjectPtr<UTexture2D> WetnessFieldTexture;
+
     FLinearColor GroundMaskBounds = FLinearColor(0.f, 0.f, 0.f, 0.f);
     TSharedPtr<const TourCircuit::FGroundSurfaceGrid> GroundSurfaceGrid;
+    TSharedPtr<TourWetness::FTourTrackWetnessSim> WetnessSim;
     TSharedPtr<const FTourTiles> CachedTiles;
 
     bool bTrackRenderingVisible = true;

@@ -4,13 +4,14 @@
 #include "CircuitMesh.h"
 #include "TourGroundSurfaceGrid.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackWetnessTypes.h"
 
 class UTexture2D;
 
 namespace TourTrackCache
 {
     inline constexpr uint32 CacheMagic = 0x54434143u; // 'TCAC'
-    inline constexpr uint32 CacheFormatVersion = 1u;
+    inline constexpr uint32 CacheFormatVersion = 2u;
 
     enum class ECacheKind : uint32
     {
@@ -19,7 +20,8 @@ namespace TourTrackCache
         VenueCollision = 3u,
         SpaGeometry = 4u,
         AiPlan = 5u,
-        CircuitGeometry = 6u
+        CircuitGeometry = 6u,
+        DrainageField = 7u
     };
 
     // Deterministic FNV-1a 64-bit hashing helpers (zero platform variance).
@@ -156,4 +158,24 @@ namespace TourTrackCache
     UNREALTOUR_API uint64 ComputeSpaGeometryBuilderHash(const TourCircuit::FTourCircuitSurvey& Survey);
     UNREALTOUR_API bool SaveSpaGeometryBundle(uint64 BuilderHash, const FCachedSpaGeometryBundle& Bundle);
     UNREALTOUR_API bool LoadSpaGeometryBundle(uint64 BuilderHash, FCachedSpaGeometryBundle& OutBundle);
+
+    // Cached 2048x64 static terrain drainage & overhead rain-exposure field (ECacheKind::DrainageField = 7u).
+    UNREALTOUR_API uint64 ComputeDrainageFieldBuilderHash(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        const TourCircuit::FTourCircuitSurvey& Survey);
+    UNREALTOUR_API bool SaveDrainageField(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        uint64 BuilderHash,
+        const TourWetness::FTrackDrainageStaticField& Field);
+    UNREALTOUR_API bool LoadDrainageField(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        uint64 BuilderHash,
+        TourWetness::FTrackDrainageStaticField& OutField);
+    UNREALTOUR_API void StoreInMemoryDrainageField(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        uint64 BuilderHash,
+        TSharedRef<const TourWetness::FTrackDrainageStaticField> Field);
+    UNREALTOUR_API TSharedPtr<const TourWetness::FTrackDrainageStaticField> FindInMemoryDrainageField(
+        TourTrackRegistry::ETourCircuitId CircuitId,
+        uint64 BuilderHash);
 }

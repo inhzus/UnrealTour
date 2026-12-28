@@ -1,5 +1,6 @@
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackWetness.h"
 #include "../Rendering/TourLookDev.h"
 #include "Async/Async.h"
 #include "Engine/World.h"
@@ -173,6 +174,37 @@ ATourTrack::ATourTrack()
     if (CloudMaterial.Succeeded()) Clouds->SetMaterial(CloudMaterial.Object);
 
     FTourLookDev::ConfigureWorldAtmosphere(GetWorld(), {SunLight, Air, Sky, Fog, Clouds});
+}
+
+ATourTrack::~ATourTrack() = default;
+
+TSharedPtr<const TourWetness::FTourWetnessSnapshot> ATourTrack::GetWetnessSnapshot() const
+{
+    return WetnessSim ? WetnessSim->GetSnapshot() : nullptr;
+}
+
+TSharedPtr<const TourWetness::FTrackDrainageStaticField> ATourTrack::GetStaticDrainageField() const
+{
+    return WetnessSim ? WetnessSim->GetStaticField() : nullptr;
+}
+
+void ATourTrack::StepWetnessSim(
+    float DeltaSeconds,
+    const TourWetness::FWeatherEnvState& Env,
+    TArrayView<const TourWetness::FWheelTrackPass> WheelPasses)
+{
+    if (WetnessSim)
+    {
+        WetnessSim->Tick(DeltaSeconds, Env, WheelPasses);
+    }
+}
+
+void ATourTrack::ResetWetnessSim()
+{
+    if (WetnessSim)
+    {
+        WetnessSim->ResetToDry();
+    }
 }
 
 void ATourTrack::SetTrackRenderingVisible(bool bVisible)
@@ -404,6 +436,11 @@ void ATourTrack::EnsureGeometryBuilt()
     const TourTrackRegistry::FTourTrackDescriptor& Desc = GetDescriptor();
     const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = GetSurvey();
 
+    // Initialize static drainage field & 20 Hz dynamic dry-line wetness simulator (0 B/s GPU while dry).
+    WetnessSim = MakeShared<TourWetness::FTourTrackWetnessSim>();
+    WetnessSim->Initialize(TrackId, *Survey, this);
+    WetnessFieldTexture = WetnessSim->GetWetnessTexture();
+
     if (Desc.BuildWorldTrack)
         Desc.BuildWorldTrack(*this, *Survey);
     else
@@ -416,7 +453,7 @@ void ATourTrack::EnsureGeometryBuilt()
     }
 }
 
-void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*Survey*/)
+void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Survey)
 {
     using namespace TourCircuit;
     const FLayout Course;
@@ -653,6 +690,7 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& /*
     BuildTrackWeathering(Course, GroundMask, Weathering);
     if (!Weathering.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, Weathering);
         Weathering.Publish(LandscapeMesh, false, 2);
         auto* WeatherMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/M_TrackWeathering.M_TrackWeathering"));
         LandscapeMesh->SetMaterial(2, WeatherMat ? WeatherMat : Surface);
@@ -781,7 +819,8 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         TourTrackCache::FCachedSpaGeometryBundle CachedGeo;
         if (CachedSpaMask.IsValid()
             && CachedSpaMask->TexSize == 2048
-            && TourTrackCache::LoadSpaGeometryBundle(SpaGeoHash, CachedGeo))
+            && TourTrackCache::LoadSpaGeometryBundle(SpaGeoHash, CachedGeo)
+            && !CachedGeo.Road.Indices.IsEmpty())
         {
             Geo.Road = MoveTemp(CachedGeo.Road);
             Geo.Kerbs = MoveTemp(CachedGeo.Kerbs);
@@ -791,6 +830,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             Geo.Guardrails = MoveTemp(CachedGeo.Guardrails);
             Geo.TyreBarriers = MoveTemp(CachedGeo.TyreBarriers);
             Geo.TerrainCollision = MoveTemp(CachedGeo.TerrainCollision);
+            Geo.Structures = MoveTemp(CachedGeo.Structures);
 
             SpaMask.MinX = CachedSpaMask->MinX;
             SpaMask.MinY = CachedSpaMask->MinY;
@@ -862,6 +902,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveGeo->Guardrails = Geo.Guardrails;
             SaveGeo->TyreBarriers = Geo.TyreBarriers;
             SaveGeo->TerrainCollision = Geo.TerrainCollision;
+            if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
 
             Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, SpaMaskHash, SpaGeoHash]()
             {
@@ -879,6 +920,10 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         auto* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
         MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
         MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        if (WetnessFieldTexture)
+        {
+            MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetnessFieldTexture);
+        }
         return MID;
     };
 
@@ -948,6 +993,7 @@ void ATourTrack::BuildSpaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     BuildSpaWeathering(Survey, SpaWeathering);
     if (!SpaWeathering.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, SpaWeathering);
         SpaWeathering.Publish(LandscapeMesh, false, 2);
         UMaterialInterface* SpaWeatherMat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Game/Track/Spa/Materials/M_SpaWeathering.M_SpaWeathering"));
@@ -1211,6 +1257,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveGeo->TyreBarriers = Geo.TyreBarriers;
             SaveGeo->TerrainCollision = Geo.TerrainCollision;
             if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
+            if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
 
             Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
             {
@@ -1230,6 +1277,10 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         auto* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
         MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
         MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        if (WetnessFieldTexture)
+        {
+            MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetnessFieldTexture);
+        }
         return MID;
     };
     UMaterialInterface* TerrainBoundMat = TerrainMat ? BindSuzukaGroundMask(TerrainMat) : Surface;
@@ -1299,6 +1350,7 @@ void ATourTrack::BuildSuzukaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     BuildSuzukaWeathering(Survey, SuzukaWeathering);
     if (!SuzukaWeathering.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, SuzukaWeathering);
         SuzukaWeathering.Publish(LandscapeMesh, false, 2);
         UMaterialInterface* WeatherMat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Game/Track/Suzuka/Materials/M_SuzukaWeathering.M_SuzukaWeathering"));
@@ -1561,6 +1613,7 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
             SaveGeo->Guardrails = Geo.Guardrails;
             SaveGeo->TyreBarriers = Geo.TyreBarriers;
             SaveGeo->TerrainCollision = Geo.TerrainCollision;
+            if (!NaniteRes.bLoadedStructures) SaveGeo->Structures = Geo.Structures;
             SaveGeo->Structures = Geo.Structures;
 
             Async(EAsyncExecution::ThreadPool, [SaveMask, SaveGeo, MaskHash, GeoHash]()
@@ -1582,6 +1635,10 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
         auto* MID = UMaterialInstanceDynamic::Create(BaseMat, this);
         MID->SetTextureParameterValue(TEXT("GroundMask"), GroundMaskTexture);
         MID->SetVectorParameterValue(TEXT("GroundMaskBounds"), MaskBounds);
+        if (WetnessFieldTexture)
+        {
+            MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetnessFieldTexture);
+        }
         return MID;
     };
     UMaterialInterface* TerrainBoundMat = TerrainMat ? BindMonzaGroundMask(TerrainMat) : Surface;
@@ -1641,6 +1698,7 @@ void ATourTrack::BuildMonzaWorld(const TourCircuit::FTourCircuitSurvey& Survey)
     BuildMonzaWeathering(Survey, MonzaWeathering);
     if (!MonzaWeathering.Indices.IsEmpty())
     {
+        TourWetness::PopulateBatchFrenetUV2(Survey, MonzaWeathering);
         MonzaWeathering.Publish(LandscapeMesh, false, 2);
         UMaterialInterface* WeatherMat = LoadObject<UMaterialInterface>(
             nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaWeathering.M_MonzaWeathering"));

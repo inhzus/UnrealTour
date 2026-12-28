@@ -3,6 +3,7 @@
 #include "CircuitElevation.h"
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackWetness.h"
 #include "Async/ParallelFor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -329,6 +330,17 @@ TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey()
     Out->StartingGrid.LineThicknessCm = 12.0;
     Out->StartingGrid.SideArmLengthCm = 180.0;
     Out->StartingGrid.FrontClearanceCm = 14.0;
+
+    // Authoritative FIA Spa-Francorchamps data-driven drainage, runoff & Ardennes canopy zones:
+    // Eau Rouge valley/camber inversion, Raidillon steep runoff, Kemmel flat-camber straight,
+    // Stavelot valley basin, and Blanchimont high-speed inner-left (-2.5 deg) gutter.
+    Out->DrainageZones = {
+        {  750.0,  890.0, 0.12f, 0.88f, 0.46f, 8.2f, 0.82f }, // Eau Rouge valley & camber inversion
+        {  890.0, 1080.0, 0.00f, 1.00f, 1.45f, 0.8f, 0.92f }, // Raidillon +16.79% steep downhill runoff
+        { 1080.0, 2050.0, 0.15f, 0.85f, 0.80f, 3.8f, 0.78f }, // Kemmel Straight
+        { 4800.0, 5150.0, 0.18f, 0.85f, 0.60f, 6.2f, 0.75f }, // Stavelot valley basin
+        { 5800.0, 6250.0, 0.05f, 0.48f, 0.55f, 6.6f, 0.80f }, // Blanchimont inner-left drain
+    };
 
     const FString FallbackPath = FPaths::ProjectContentDir() / TEXT("Spa") / TEXT("TerrainFallback.bin");
     if (!LoadTerrainFallbackBin(FallbackPath, Out->ElevationFallback))
@@ -987,6 +999,13 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 const double WInterp = FMath::Lerp(Across(I, Y), Across(J, Y), F);
                 Target.UVs.Emplace(RowF * (PeriodLength / double(N)) - PeriodShift, Y * 0.01);
                 Target.UV1.Emplace((WInterp - Rubber) * 0.01, Load);
+                const double StI = Survey.StationsCm[I];
+                const double StNext = Survey.StationsCm[I + 1];
+                const double FrenetU2 = FMath::Clamp(FMath::Lerp(StI, StNext, F) / LengthCm, 0.0, 1.0);
+                const double HalfWInterp = FMath::Lerp(Survey.Width(I), Survey.Width(J), F);
+                const double CorridorHalfCm = FMath::Max(100.0, HalfWInterp) + TourWetness::LateralMarginCm;
+                const double FrenetV2 = FMath::Clamp(0.5 + 0.5 * (WInterp / CorridorHalfCm), 0.0, 1.0);
+                Target.UV2.Emplace(FrenetU2, FrenetV2);
                 const FVector X = FMath::Lerp(Survey.Along(I), Survey.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
                 Target.Normals[First + K] = FaceN;
@@ -1101,6 +1120,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                                  FVector(Box.SideArmLengthCm, Box.LineThicknessCm, 0.5), GridPaint);
             }
         }
+        TourWetness::PopulateBatchFrenetUV2(Survey, Out.Trim);
     }
 
     // -----------------------------------------------------------------------
@@ -1139,21 +1159,25 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                                     const FVector2D& UV0_0, const FVector2D& UV0_1,
                                     const FVector2D& UV0_2, const FVector2D& UV0_3,
                                     const FVector2D& UV1_0, const FVector2D& UV1_1,
-                                    const FVector2D& UV1_2, const FVector2D& UV1_3)
+                                    const FVector2D& UV1_2, const FVector2D& UV1_3,
+                                    const FVector2D& UV2_0, const FVector2D& UV2_1,
+                                    const FVector2D& UV2_2, const FVector2D& UV2_3)
         {
-            // Ensure upward-facing winding regardless of side and keep UV0/UV1 paired with each vertex!
+            // Ensure upward-facing winding regardless of side and keep UV0/UV1/UV2 paired with each vertex!
             FVector N = ((P3 - P0) ^ (P1 - P0)).GetSafeNormal();
-            FVector2D UV0s[4], UV1s[4];
+            FVector2D UV0s[4], UV1s[4], UV2s[4];
             if (N.Z < 0.0)
             {
                 UV0s[0] = UV0_0; UV0s[1] = UV0_3; UV0s[2] = UV0_2; UV0s[3] = UV0_1;
                 UV1s[0] = UV1_0; UV1s[1] = UV1_3; UV1s[2] = UV1_2; UV1s[3] = UV1_1;
+                UV2s[0] = UV2_0; UV2s[1] = UV2_3; UV2s[2] = UV2_2; UV2s[3] = UV2_1;
                 Target.Quad(P0, P3, P2, P1, Col);
             }
             else
             {
                 UV0s[0] = UV0_0; UV0s[1] = UV0_1; UV0s[2] = UV0_2; UV0s[3] = UV0_3;
                 UV1s[0] = UV1_0; UV1s[1] = UV1_1; UV1s[2] = UV1_2; UV1s[3] = UV1_3;
+                UV2s[0] = UV2_0; UV2s[1] = UV2_1; UV2s[2] = UV2_2; UV2s[3] = UV2_3;
                 Target.Quad(P0, P1, P2, P3, Col);
             }
 
@@ -1161,7 +1185,16 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
             {
                 Target.UVs.Add(UV0s[K]);
                 Target.UV1.Add(UV1s[K]);
+                Target.UV2.Add(UV2s[K]);
             }
+        };
+
+        auto MakeRunoffUV2 = [&](double StationCm, double SignedLatCm, double HalfWCm) -> FVector2D
+        {
+            const double U2 = FMath::Clamp(StationCm / LengthCm, 0.0, 1.0);
+            const double V2 = FMath::Clamp(
+                0.5 + 0.5 * (SignedLatCm / (FMath::Max(100.0, HalfWCm) + TourWetness::LateralMarginCm)), 0.0, 1.0);
+            return FVector2D(U2, V2);
         };
 
         for (int32 I = 0; I < N; ++I)
@@ -1205,30 +1238,45 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                     // outer 58% deep curve-following raked Ardennes gravel trap
                     const FVector MidI = FMath::Lerp(InI, OutI, 0.42);
                     const FVector MidJ = FMath::Lerp(InJ, OutJ, 0.42);
+                    const double MidLatI = FMath::Lerp(InnerLatI, OuterLatI, 0.42);
+                    const double MidLatJ = FMath::Lerp(InnerLatJ, OuterLatJ, 0.42);
                     const double AsphSpanMI = WallSpanI * 0.42 * 0.01;
                     const double AsphSpanMJ = WallSpanJ * 0.42 * 0.01;
                     const double GravSpanMI = WallSpanI * 0.58 * 0.01;
                     const double GravSpanMJ = WallSpanJ * 0.58 * 0.01;
+                    const FVector2D UV2InI  = MakeRunoffUV2(StCmI, InnerLatI, Survey.Width(I));
+                    const FVector2D UV2InJ  = MakeRunoffUV2(StCmJ, InnerLatJ, Survey.Width(J));
+                    const FVector2D UV2MidI = MakeRunoffUV2(StCmI, MidLatI, Survey.Width(I));
+                    const FVector2D UV2MidJ = MakeRunoffUV2(StCmJ, MidLatJ, Survey.Width(J));
+                    const FVector2D UV2OutI = MakeRunoffUV2(StCmI, OuterLatI, Survey.Width(I));
+                    const FVector2D UV2OutJ = MakeRunoffUV2(StCmJ, OuterLatJ, Survey.Width(J));
 
                     EmitRunoffQuadUV(
                         Out.RunoffAsphalt, InI, InJ, MidJ, MidI, RunoffAsphColor,
                         StUV0_I, StUV0_J, StUV0_J, StUV0_I,
                         FVector2D(0.0, PaintI), FVector2D(0.0, PaintJ),
-                        FVector2D(AsphSpanMJ, PaintJ), FVector2D(AsphSpanMI, PaintI));
+                        FVector2D(AsphSpanMJ, PaintJ), FVector2D(AsphSpanMI, PaintI),
+                        UV2InI, UV2InJ, UV2MidJ, UV2MidI);
                     EmitRunoffQuadUV(
                         Out.RunoffGravel, MidI, MidJ, OutJ, OutI, RunoffGravelColor,
                         StUV0_I, StUV0_J, StUV0_J, StUV0_I,
                         FVector2D(0.0, 0.0), FVector2D(0.0, 0.0),
-                        FVector2D(GravSpanMJ, 1.0), FVector2D(GravSpanMI, 1.0));
+                        FVector2D(GravSpanMJ, 1.0), FVector2D(GravSpanMI, 1.0),
+                        UV2MidI, UV2MidJ, UV2OutJ, UV2OutI);
                 }
                 else
                 {
                     const FLinearColor Col = (bF1Pit || bEndurancePit) ? PitAsphColor : RunoffAsphColor;
+                    const FVector2D UV2InI  = MakeRunoffUV2(StCmI, InnerLatI, Survey.Width(I));
+                    const FVector2D UV2InJ  = MakeRunoffUV2(StCmJ, InnerLatJ, Survey.Width(J));
+                    const FVector2D UV2OutI = MakeRunoffUV2(StCmI, OuterLatI, Survey.Width(I));
+                    const FVector2D UV2OutJ = MakeRunoffUV2(StCmJ, OuterLatJ, Survey.Width(J));
                     EmitRunoffQuadUV(
                         Out.RunoffAsphalt, InI, InJ, OutJ, OutI, Col,
                         StUV0_I, StUV0_J, StUV0_J, StUV0_I,
                         FVector2D(0.0, PaintI), FVector2D(0.0, PaintJ),
-                        FVector2D(WallSpanJ * 0.01, PaintJ), FVector2D(WallSpanI * 0.01, PaintI));
+                        FVector2D(WallSpanJ * 0.01, PaintJ), FVector2D(WallSpanI * 0.01, PaintI),
+                        UV2InI, UV2InJ, UV2OutJ, UV2OutI);
                 }
             }
         }

@@ -23,9 +23,9 @@ namespace
     constexpr uint32 SilverstoneVenueBuilderVer = 1u;
     constexpr uint32 SilverstoneGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGroundMaskBuilderVer = 2u;       // Wave 1: 75 cm GroundMask pitch
-    constexpr uint32 SpaGeometryBuilderVer = 1u;
     constexpr uint32 CircuitGroundMaskBuilderVer = 3u;   // Wave 1: 75 cm GroundMask pitch
-    constexpr uint32 CircuitGeometryBuilderVer = 6u;     // Wave 1: Suzuka 2-pass 3x3 binomial FineZ smoothing
+    constexpr uint32 CircuitGeometryBuilderVer = 7u;     // Wave 1A: Monotonic Frenet UV2 on Road/Kerbs/Trim/Runoff
+    constexpr uint32 DrainageFieldBuilderVer = 1u;       // Wave 1A: 2048x64 static drainage & rain-exposure bake
 
     struct FCacheFileHeader
     {
@@ -57,6 +57,14 @@ namespace
         TSharedPtr<const FCachedGroundMaskBundle, ESPMode::ThreadSafe> Bundle;
     };
     TMap<uint8, FMemMaskEntry> GMemMaskCache;
+
+    FCriticalSection GMemDrainageLock;
+    struct FMemDrainageEntry
+    {
+        uint64 Hash = 0ull;
+        TSharedPtr<const TourWetness::FTrackDrainageStaticField> Field;
+    };
+    TMap<uint8, FMemDrainageEntry> GMemDrainageCache;
 
     void WriteRawArray(FArchive& Ar, const void* Data, int32 Count, int32 ElemSize)
     {
@@ -98,6 +106,7 @@ namespace
         WriteRawArray(Ar, Batch.Colors.GetData(), Batch.Colors.Num(), sizeof(FColor));
         WriteRawArray(Ar, Batch.UVs.GetData(), Batch.UVs.Num(), sizeof(FVector2D));
         WriteRawArray(Ar, Batch.UV1.GetData(), Batch.UV1.Num(), sizeof(FVector2D));
+        WriteRawArray(Ar, Batch.UV2.GetData(), Batch.UV2.Num(), sizeof(FVector2D));
         WriteRawArray(Ar, Batch.Indices.GetData(), Batch.Indices.Num(), sizeof(int32));
     }
 
@@ -111,6 +120,7 @@ namespace
             && ReadPodArray(Ar, Out.Colors, MaxVerts)
             && ReadPodArray(Ar, Out.UVs, MaxVerts)
             && ReadPodArray(Ar, Out.UV1, MaxVerts)
+            && ReadPodArray(Ar, Out.UV2, MaxVerts)
             && ReadPodArray(Ar, Out.Indices, MaxIndices);
     }
 }
@@ -589,8 +599,14 @@ TSharedPtr<const FCachedGroundMaskBundle, ESPMode::ThreadSafe> FindInMemoryGroun
 
 void ClearInMemoryCaches()
 {
-    FScopeLock Lock(&GMemMaskLock);
-    GMemMaskCache.Reset();
+    {
+        FScopeLock Lock(&GMemMaskLock);
+        GMemMaskCache.Reset();
+    }
+    {
+        FScopeLock Lock(&GMemDrainageLock);
+        GMemDrainageCache.Reset();
+    }
 }
 
 uint64 ComputeCircuitGeometryBuilderHash(
@@ -663,11 +679,56 @@ bool LoadCircuitGeometryBundle(
         && !Ar.IsError();
 }
 
+// Unified Spa geometry cache wrappers: retires the legacy 8-vs-11 batch mismatch by routing
+// Spa directly onto the canonical 11-batch CircuitGeometryBundle format.
 uint64 ComputeSpaGeometryBuilderHash(const TourCircuit::FTourCircuitSurvey& Survey)
 {
-    uint64 H = HashBytes64(&SpaGeometryBuilderVer, sizeof(SpaGeometryBuilderVer));
-    H = ComputeSpaGroundMaskHash(Survey);
-    H = HashBytes64(&SpaGeometryBuilderVer, sizeof(SpaGeometryBuilderVer), H);
+    return ComputeCircuitGeometryBuilderHash(
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        Survey,
+        TEXT("Spa/TerrainFallback.bin"));
+}
+
+bool SaveSpaGeometryBundle(uint64 BuilderHash, const FCachedSpaGeometryBundle& Bundle)
+{
+    return SaveCircuitGeometryBundle(
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        BuilderHash,
+        Bundle);
+}
+
+bool LoadSpaGeometryBundle(uint64 BuilderHash, FCachedSpaGeometryBundle& OutBundle)
+{
+    return LoadCircuitGeometryBundle(
+        TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+        BuilderHash,
+        OutBundle);
+}
+
+uint64 ComputeDrainageFieldBuilderHash(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    const TourCircuit::FTourCircuitSurvey& Survey)
+{
+    uint64 H = HashBytes64(&DrainageFieldBuilderVer, sizeof(DrainageFieldBuilderVer));
+    const uint32 IdVal = static_cast<uint32>(CircuitId);
+    H = HashBytes64(&IdVal, sizeof(IdVal), H);
+
+    const int32 GridS = TourWetness::NumStations;
+    const int32 GridL = TourWetness::NumLateral;
+    const double MarginM = TourWetness::LateralMarginM;
+    const float MaxDepth = TourWetness::MaxWaterDepthMm;
+    H = HashBytes64(&GridS, sizeof(GridS), H);
+    H = HashBytes64(&GridL, sizeof(GridL), H);
+    H = HashBytes64(&MarginM, sizeof(MarginM), H);
+    H = HashBytes64(&MaxDepth, sizeof(MaxDepth), H);
+
+    const int32 N = Survey.NumSamples();
+    H = HashBytes64(&N, sizeof(N), H);
+    H = HashBytes64(&Survey.LengthCm, sizeof(Survey.LengthCm), H);
+    if (!Survey.Line.IsEmpty())
+    {
+        H = HashBytes64(Survey.Line.GetData(), int64(Survey.Line.Num()) * int64(sizeof(FVector)), H);
+    }
     if (!Survey.HalfWidthsCm.IsEmpty())
     {
         H = HashBytes64(Survey.HalfWidthsCm.GetData(), int64(Survey.HalfWidthsCm.Num()) * int64(sizeof(double)), H);
@@ -676,49 +737,130 @@ uint64 ComputeSpaGeometryBuilderHash(const TourCircuit::FTourCircuitSurvey& Surv
     {
         H = HashBytes64(Survey.CamberRad.GetData(), int64(Survey.CamberRad.Num()) * int64(sizeof(double)), H);
     }
+    if (!Survey.Grade.IsEmpty())
+    {
+        H = HashBytes64(Survey.Grade.GetData(), int64(Survey.Grade.Num()) * int64(sizeof(double)), H);
+    }
+    if (!Survey.VerticalCurvInvM.IsEmpty())
+    {
+        H = HashBytes64(Survey.VerticalCurvInvM.GetData(), int64(Survey.VerticalCurvInvM.Num()) * int64(sizeof(double)), H);
+    }
+
+    const int32 NumBends = Survey.Bends.Num();
+    H = HashBytes64(&NumBends, sizeof(NumBends), H);
+    for (const TourCircuit::FBendSpec& B : Survey.Bends)
+    {
+        H = HashBytes64(&B.EntryCm, sizeof(B.EntryCm), H);
+        H = HashBytes64(&B.ExitCm, sizeof(B.ExitCm), H);
+        H = HashBytes64(&B.SignedAngleRad, sizeof(B.SignedAngleRad), H);
+    }
+
+    const uint8 bCrossActive = Survey.Crossover.bActive ? 1u : 0u;
+    H = HashBytes64(&bCrossActive, sizeof(bCrossActive), H);
+    if (Survey.Crossover.bActive)
+    {
+        H = HashBytes64(&Survey.Crossover.UnderpassStartM, sizeof(Survey.Crossover.UnderpassStartM), H);
+        H = HashBytes64(&Survey.Crossover.UnderpassEndM, sizeof(Survey.Crossover.UnderpassEndM), H);
+        H = HashBytes64(&Survey.Crossover.OverpassStartM, sizeof(Survey.Crossover.OverpassStartM), H);
+        H = HashBytes64(&Survey.Crossover.OverpassEndM, sizeof(Survey.Crossover.OverpassEndM), H);
+        H = HashBytes64(&Survey.Crossover.OverpassSoffitZCm, sizeof(Survey.Crossover.OverpassSoffitZCm), H);
+        H = HashBytes64(&Survey.Crossover.AabbCm, sizeof(Survey.Crossover.AabbCm), H);
+    }
+
+    const int32 NumOverhead = Survey.OverheadStructures.Num();
+    H = HashBytes64(&NumOverhead, sizeof(NumOverhead), H);
+    for (const TourCircuit::FOverheadStructureZone& O : Survey.OverheadStructures)
+    {
+        H = HashBytes64(&O.StartM, sizeof(O.StartM), H);
+        H = HashBytes64(&O.EndM, sizeof(O.EndM), H);
+        H = HashBytes64(&O.SoffitZCm, sizeof(O.SoffitZCm), H);
+        H = HashBytes64(&O.AabbCm, sizeof(O.AabbCm), H);
+    }
+
+    const int32 NumZones = Survey.DrainageZones.Num();
+    H = HashBytes64(&NumZones, sizeof(NumZones), H);
+    if (NumZones > 0)
+    {
+        H = HashBytes64(Survey.DrainageZones.GetData(),
+            int64(NumZones) * int64(sizeof(TourWetness::FDrainageZoneSpec)), H);
+    }
     return H;
 }
 
-bool SaveSpaGeometryBundle(uint64 BuilderHash, const FCachedSpaGeometryBundle& Bundle)
+bool SaveDrainageField(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    uint64 BuilderHash,
+    const TourWetness::FTrackDrainageStaticField& Field)
 {
-    TArray<uint8> Bytes;
-    Bytes.Reserve(32 * 1024 * 1024);
-    FMemoryWriter Ar(Bytes);
-    WriteBatchInternal(Ar, Bundle.Road);
-    WriteBatchInternal(Ar, Bundle.Kerbs);
-    WriteBatchInternal(Ar, Bundle.Trim);
-    WriteBatchInternal(Ar, Bundle.RunoffAsphalt);
-    WriteBatchInternal(Ar, Bundle.RunoffGravel);
-    WriteBatchInternal(Ar, Bundle.Guardrails);
-    WriteBatchInternal(Ar, Bundle.TyreBarriers);
-    WriteBatchInternal(Ar, Bundle.TerrainCollision);
+    if (!Field.IsValid())
+    {
+        return false;
+    }
 
-    const FString FileName = FString::Printf(TEXT("SpaGeometry_%016llx.tcache"), BuilderHash);
-    return SaveCacheBlob(FileName, ECacheKind::SpaGeometry, BuilderHash, Bytes);
+    TArray<uint8> Bytes;
+    Bytes.Reserve(TourWetness::GridTexelCount * int32(sizeof(FColor)) + 32);
+    FMemoryWriter Ar(Bytes);
+    double TrackLenM = Field.TrackLengthM;
+    Ar << TrackLenM;
+    WriteRawArray(Ar, Field.PackedRGBA8.GetData(), Field.PackedRGBA8.Num(), sizeof(FColor));
+
+    const FString FileName = FString::Printf(TEXT("DrainageField_%u_%016llx.tcache"), uint32(CircuitId), BuilderHash);
+    return SaveCacheBlob(FileName, ECacheKind::DrainageField, BuilderHash, Bytes);
 }
 
-bool LoadSpaGeometryBundle(uint64 BuilderHash, FCachedSpaGeometryBundle& OutBundle)
+bool LoadDrainageField(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    uint64 BuilderHash,
+    TourWetness::FTrackDrainageStaticField& OutField)
 {
-    OutBundle = {};
-    const FString FileName = FString::Printf(TEXT("SpaGeometry_%016llx.tcache"), BuilderHash);
+    OutField = {};
+    const FString FileName = FString::Printf(TEXT("DrainageField_%u_%016llx.tcache"), uint32(CircuitId), BuilderHash);
     TArray<uint8> Bytes;
-    if (!LoadCacheBlob(FileName, ECacheKind::SpaGeometry, BuilderHash, Bytes))
+    if (!LoadCacheBlob(FileName, ECacheKind::DrainageField, BuilderHash, Bytes))
     {
         return false;
     }
 
     FMemoryReader Ar(Bytes);
-    return ReadBatchInternal(Ar, OutBundle.Road)
-        && ReadBatchInternal(Ar, OutBundle.Kerbs)
-        && ReadBatchInternal(Ar, OutBundle.Trim)
-        && ReadBatchInternal(Ar, OutBundle.RunoffAsphalt)
-        && ReadBatchInternal(Ar, OutBundle.RunoffGravel)
-        && ReadBatchInternal(Ar, OutBundle.Guardrails)
-        && ReadBatchInternal(Ar, OutBundle.TyreBarriers)
-        && ReadBatchInternal(Ar, OutBundle.TerrainCollision)
-        && ReadBatchInternal(Ar, OutBundle.Structures)
-        && ReadBatchInternal(Ar, OutBundle.Terrain)
-        && ReadBatchInternal(Ar, OutBundle.NearTerrain)
-        && !Ar.IsError();
+    Ar << OutField.TrackLengthM;
+    if (Ar.IsError() || !(OutField.TrackLengthM > 1.0))
+    {
+        OutField = {};
+        return false;
+    }
+    if (!ReadPodArray(Ar, OutField.PackedRGBA8, TourWetness::GridTexelCount)
+        || OutField.PackedRGBA8.Num() != TourWetness::GridTexelCount
+        || Ar.IsError())
+    {
+        OutField = {};
+        return false;
+    }
+    return true;
+}
+
+void StoreInMemoryDrainageField(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    uint64 BuilderHash,
+    TSharedRef<const TourWetness::FTrackDrainageStaticField> Field)
+{
+    FScopeLock Lock(&GMemDrainageLock);
+    FMemDrainageEntry& Entry = GMemDrainageCache.FindOrAdd(uint8(CircuitId));
+    Entry.Hash = BuilderHash;
+    Entry.Field = Field;
+}
+
+TSharedPtr<const TourWetness::FTrackDrainageStaticField> FindInMemoryDrainageField(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    uint64 BuilderHash)
+{
+    FScopeLock Lock(&GMemDrainageLock);
+    if (const FMemDrainageEntry* Found = GMemDrainageCache.Find(uint8(CircuitId)))
+    {
+        if (Found->Hash == BuilderHash && Found->Field.IsValid() && Found->Field->IsValid())
+        {
+            return Found->Field;
+        }
+    }
+    return nullptr;
 }
 }

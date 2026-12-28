@@ -14,6 +14,7 @@
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "UnrealClient.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "../TourGroundCheck.h"
@@ -1507,4 +1508,140 @@ bool ATourDriver::TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,
         if (Time > 17) FPlatformMisc::RequestExit(false);
     }
     return false;
+}
+
+void ATourDriver::InitOfflineCapture()
+{
+    OfflineMovieFramesDir.Reset();
+    OfflineMovieWarmupTicks = 0;
+    OfflineMovieFrameIndex = 0;
+    OfflineCaptureLapGoal = 0;
+    OfflineCapturePostCrossingS = -1.0;
+    bOfflineMovieCaptureEnabled = false;
+    bOfflineCaptureFinished = false;
+
+    if (bParticipantCar || GIsEditor)
+    {
+        return;
+    }
+
+    const TCHAR* CmdLine = FCommandLine::Get();
+    FString MovieDirArg;
+    if (FParse::Value(CmdLine, TEXT("TourCaptureMovieDir="), MovieDirArg, false) && !MovieDirArg.IsEmpty())
+    {
+        OfflineMovieFramesDir = FPaths::IsRelative(MovieDirArg)
+            ? (FPaths::ProjectDir() / MovieDirArg)
+            : MovieDirArg;
+        IFileManager::Get().MakeDirectory(*OfflineMovieFramesDir, true);
+        bOfflineMovieCaptureEnabled = true;
+        UE_LOG(LogTemp, Display, TEXT("TOUR CAPTURE MOVIE enabled (HUD-composited): %s"), *OfflineMovieFramesDir);
+    }
+
+    int32 ParsedCaptureLaps = 0;
+    if (FParse::Value(CmdLine, TEXT("TourCaptureLaps="), ParsedCaptureLaps) && ParsedCaptureLaps > 0)
+    {
+        OfflineCaptureLapGoal = ParsedCaptureLaps;
+        UE_LOG(LogTemp, Display, TEXT("TOUR SHOWCASE CAPTURE goalLaps=%d focusCar=%d cars=%d"),
+            OfflineCaptureLapGoal, FocusCarIndex, RaceCars.Num());
+    }
+}
+
+void ATourDriver::StepOfflineMovieAndAudioCapture(float Dt)
+{
+    if (bParticipantCar || bOfflineCaptureFinished || Dt <= 0.f)
+    {
+        return;
+    }
+
+    const bool bHasAudioCapture = OfflineAudioCapturer && OfflineAudioCapturer->IsOpen();
+    if (!bOfflineMovieCaptureEnabled && !bHasAudioCapture && OfflineCaptureLapGoal <= 0)
+    {
+        return;
+    }
+
+    // Wait 2 warmup ticks so STourRoot mounts, Slate completes its initial layout pass,
+    // and TSR converges cleanly -> Frame 0 has crisp 3D + full live HUD and 1:1 audio lock.
+    if (OfflineMovieWarmupTicks < 2)
+    {
+        ++OfflineMovieWarmupTicks;
+        return;
+    }
+
+    if (bOfflineMovieCaptureEnabled && !GUsingNullRHI)
+    {
+        const FString FramePath = OfflineMovieFramesDir / FString::Printf(TEXT("MovieFrame%05d.png"), OfflineMovieFrameIndex);
+        FScreenshotRequest::RequestScreenshot(FramePath, /*bInShowUI=*/true, /*bAddUniqueSuffix=*/false);
+        ++OfflineMovieFrameIndex;
+    }
+
+    if (bHasAudioCapture)
+    {
+        OfflineAudioCapturer->CaptureVideoFrame(double(Dt));
+    }
+
+    if (OfflineCaptureLapGoal > 0)
+    {
+        const ATourDriver* Focus = GetFocusedCar();
+        const bool bFocusDone = Focus && (Focus->Lap.Count >= OfflineCaptureLapGoal);
+        if (bFocusDone)
+        {
+            if (OfflineCapturePostCrossingS < 0.0)
+            {
+                OfflineCapturePostCrossingS = 0.0;
+            }
+            else
+            {
+                OfflineCapturePostCrossingS += double(Dt);
+            }
+        }
+
+        constexpr double PostCrossingTailSec = 1.5;
+        const bool bTailDone = (OfflineCapturePostCrossingS >= PostCrossingTailSec);
+        const bool bTimedOut = (GetRaceElapsedSeconds() > 420.0 * double(OfflineCaptureLapGoal))
+            || (Time > 450.0 * double(OfflineCaptureLapGoal));
+        if (bTailDone || bTimedOut)
+        {
+            bOfflineCaptureFinished = true;
+            const int32 FocusIdx = FocusCarIndex;
+            const int32 FocusRank = GetCarRank(FocusIdx);
+            const double FocusLapTime = Focus ? (Focus->Lap.Last > 0.0 ? Focus->Lap.Last : Focus->Lap.Best) : 0.0;
+            const int32 FocusLaps = Focus ? Focus->Lap.Count : 0;
+            const uint64 AudioFrames = OfflineAudioCapturer ? OfflineAudioCapturer->GetWrittenFrames() : 0u;
+            const double AudioDurS = OfflineAudioCapturer ? OfflineAudioCapturer->GetDurationSeconds() : 0.0;
+            const double AudioRms = OfflineAudioCapturer ? OfflineAudioCapturer->GetRmsLinear() : 0.0;
+            const double AudioRmsDb = (AudioRms > 1.e-7) ? (20.0 * FMath::LogX(10.0, AudioRms)) : -140.0;
+            const float AudioPk = OfflineAudioCapturer ? OfflineAudioCapturer->GetPeakAbs() : 0.f;
+            const double AudioPkDb = (AudioPk > 1.e-7f) ? (20.0 * FMath::LogX(10.0, double(AudioPk))) : -140.0;
+
+            UE_LOG(LogTemp, Display,
+                TEXT("TOUR SHOWCASE CAPTURE %s laps=%d focusCar=%d focusRank=%d focusLapTime=%.3fs raceTime=%.3fs frames=%d audioFrames=%llu audioDur=%.3fs audioRmsDb=%.1f audioPeakDb=%.1f"),
+                bTailDone ? TEXT("PASS") : TEXT("TIMEOUT"),
+                FocusLaps, FocusIdx, FocusRank, FocusLapTime, GetRaceElapsedSeconds(),
+                OfflineMovieFrameIndex, static_cast<unsigned long long>(AudioFrames),
+                AudioDurS, AudioRmsDb, AudioPkDb);
+
+            FinalizeOfflineCapture();
+            FPlatformMisc::RequestExitWithStatus(false, bTailDone ? 0 : 1);
+        }
+    }
+}
+
+void ATourDriver::FinalizeOfflineCapture()
+{
+    if (OfflineAudioCapturer)
+    {
+        const FString WavPathCopy = OfflineAudioCapturer->GetWavPath();
+        const uint64 WrittenFrames = OfflineAudioCapturer->GetWrittenFrames();
+        const double DurSec = OfflineAudioCapturer->GetDurationSeconds();
+        const double RmsLin = OfflineAudioCapturer->GetRmsLinear();
+        const double RmsDb = (RmsLin > 1.e-7) ? (20.0 * FMath::LogX(10.0, RmsLin)) : -140.0;
+        const float PeakLin = OfflineAudioCapturer->GetPeakAbs();
+        const double PeakDb = (PeakLin > 1.e-7f) ? (20.0 * FMath::LogX(10.0, double(PeakLin))) : -140.0;
+        const bool bClosed = OfflineAudioCapturer->Close();
+        UE_LOG(LogTemp, Display,
+            TEXT("TOUR CAPTURE AUDIO WAV closed=%d path=%s samples=%llu dur=%.3fs rmsDb=%.1f peakDb=%.1f"),
+            bClosed ? 1 : 0, *WavPathCopy, static_cast<unsigned long long>(WrittenFrames), DurSec, RmsDb, PeakDb);
+        OfflineAudioCapturer.Reset();
+    }
+    bOfflineMovieCaptureEnabled = false;
 }

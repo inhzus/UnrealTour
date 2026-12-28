@@ -395,6 +395,7 @@ void ATourDriver::InitDrive()
     const double InitDriveStartS = FPlatformTime::Seconds();
     // Reset per-session state so a menu-driven start (including after returning
     // to the menu with M) is identical to the original BeginPlay path.
+    FinalizeOfflineCapture();
     DestroyGridParticipants();
     bMenu = false;
     PauseMenu.Close();
@@ -764,6 +765,7 @@ void ATourDriver::InitDrive()
         bTrackAlreadyWarm ? 1 : 0, bTilesAlreadyCached ? 1 : 0);
     UE_LOG(LogTemp, Display, TEXT("TOUR ready, body=%d mass=%.1f raceMode=%s cars=%d"),
         IsValid(Body.Get()), Chassis->GetMass(), *TourMenu::RaceModeId(ActiveRaceMode), RaceCars.Num());
+    InitOfflineCapture();
 }
 
 void ATourDriver::ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEntry& CarSpec)
@@ -844,6 +846,7 @@ void ATourDriver::EndPlay(const EEndPlayReason::Type Reason)
     }
     if (!bParticipantCar)
     {
+        FinalizeOfflineCapture();
         ReplayFinishHook = nullptr;
         FinishPresentation.Reset();
         QualifyingPbBanner.Reset();
@@ -969,6 +972,7 @@ void ATourDriver::ReturnToGrid()
     LastGlobalImpactAudioTime = -10.;
     LastGlobalImpactIntensity = 0.f;
     if (DriveSound) DriveSound->ResetDrive();
+    if (OfflineAudioCapturer) OfflineAudioCapturer->ResetDrive();
     if (Body)
     {
         Body->ResetExhaustBackfire();
@@ -1620,4 +1624,5 @@ void ATourDriver::Tick(float Dt)
     {
         TourPhysicsDebug::UpdateOverlayState(PhysicsDebugState, double(Dt), *this);
     }
+    StepOfflineMovieAndAudioCapture(Dt);
 }

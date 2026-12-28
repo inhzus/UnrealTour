@@ -330,4 +330,86 @@ private:
     FAudioMetersSnapshot Meters;
     double TotalRenderSec = 0.0;
 };
+
+// Deterministic frame-synchronized 48 kHz 16-bit stereo PCM WAV capturer backed directly
+// by FVoice. Strictly gated behind -TourCaptureAudioWav=<path> during offscreen showcase
+// capture (-RenderOffScreen -nosound) so audio renders 1:1 with fixed-timestep video frames
+// with zero speaker playback, zero WASAPI drift, and zero overhead during interactive play.
+class UNREALTOUR_API FOfflineWavCapturer
+{
+public:
+    static constexpr int32 DefaultSampleRate = 48000;
+    static constexpr int32 NumChannels = 2;
+
+    FOfflineWavCapturer() = default;
+    ~FOfflineWavCapturer();
+
+    FOfflineWavCapturer(const FOfflineWavCapturer&) = delete;
+    FOfflineWavCapturer& operator=(const FOfflineWavCapturer&) = delete;
+
+    bool Open(const FString& InWavPath, int32 InSampleRate = DefaultSampleRate);
+    bool IsOpen() const { return File.IsValid() && Voice.IsValid(); }
+
+    void ResetDrive();
+    void TriggerImpact(FImpactEvent Event);
+    void TriggerPropImpact(FPropImpactEvent Event);
+    void ReportScrapeContact(EScrapeChannel Channel, EImpactMaterial Material,
+        float Intensity, float SpeedMps, float Pan, float DistanceM, double NowSec);
+    bool IsScrapeChannelFresh(EScrapeChannel Channel, double NowSec, double WindowSec = 0.22) const;
+    void ClearScrapeContacts();
+    void TriggerStartTone(EStartToneKind Kind, uint8 LightIndex = 0, float Gain = 0.85f);
+
+    // Stage the latest game-thread FFrame (called from ATourDriver::PublishFocusedAudio).
+    void StageFrame(const FFrame& InFrame, double NowSec, bool bApplyConsoleGains = true);
+
+    // Synthesize and write exact stereo PCM samples for one simulation/video frame (DtSeconds).
+    // Uses a double-precision fractional sample accumulator to prevent cumulative drift.
+    int32 CaptureVideoFrame(double DtSeconds);
+
+    // Patch the RIFF/data byte counts and close the WAV archive (idempotent).
+    bool Close();
+
+    const FString& GetWavPath() const { return WavPath; }
+    int32 GetSampleRate() const { return SampleRate; }
+    uint64 GetWrittenFrames() const { return TotalAudioFrames; }
+    int32 GetCapturedVideoFrames() const { return CapturedVideoFrames; }
+    double GetDurationSeconds() const { return SampleRate > 0 ? double(TotalAudioFrames) / double(SampleRate) : 0.0; }
+    double GetRmsLinear() const;
+    float GetPeakAbs() const { return PeakAbs; }
+
+private:
+    struct FScrapeLatch
+    {
+        FScrapeContactState State;
+        double LastUpdateSec = -100.0;
+    };
+
+    TUniquePtr<FVoice> Voice;
+    TUniquePtr<FArchive> File;
+    FString WavPath;
+    int32 SampleRate = DefaultSampleRate;
+    double SampleAccumulator = 0.0;
+    uint64 TotalAudioFrames = 0;
+    int32 CapturedVideoFrames = 0;
+    double SumSquares = 0.0;
+    float PeakAbs = 0.f;
+
+    FFrame StagedFrame;
+    bool bHasStagedFrame = false;
+    uint32 ResetId = 0;
+    FImpactEvent RecentImpacts[MaxImpactEvents] = {};
+    int32 NextImpactSlot = 0;
+    int32 RecentImpactCount = 0;
+    uint32 NextImpactEventId = 0;
+    FPropImpactEvent RecentPropImpacts[MaxPropImpactEvents] = {};
+    int32 NextPropImpactSlot = 0;
+    int32 RecentPropImpactCount = 0;
+    uint32 NextPropImpactEventId = 0;
+    FScrapeLatch ScrapeLatches[MaxScrapeChannels] = {};
+    FStartToneEvent LastStartToneEvent = {};
+    uint32 NextStartToneEventId = 0;
+
+    TArray<float> FloatScratch;
+    TArray<int16> PcmScratch;
+};
 }

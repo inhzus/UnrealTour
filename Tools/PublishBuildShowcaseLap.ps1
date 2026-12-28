@@ -1,24 +1,33 @@
 ﻿<#
 .SYNOPSIS
-    Post-Build Epic 1-Lap Random-Car / Random-Camera OSS Showcase Publisher for UnrealTour.
+    Post-Build Epic 1-Lap 8-Car Multi-Car Race OSS Showcase Publisher (v2: Live HUD + P2/P3 Focus + Synced Game Audio).
 
 .DESCRIPTION
     Selects a uniform-random vehicle (all 6 playable vehicles), camera mode
-    (Close Chase, Far Chase, Hood, TV Director), and circuit (all registered
-    circuits, auto-extensible when new tracks such as Monza land), runs 1 full
-    lap at Epic quality strictly offscreen under Tools/WithGpuLock.ps1 against
-    an already-built project root (default: canonical C:\Users\suun\code\UnrealTour,
-    zero rebuild), encodes a mobile/browser-ready 1080p H.264 faststart MP4 via
-    ffmpeg, uploads it to Alibaba Cloud OSS via Tools/UploadOssShowcase.py
-    (reading ~/.aws/credentials [unrealtour-oss] at runtime — zero secrets in
-    repo/scripts/logs), verifies the 7-day presigned HTTPS GET URL, cleans up
-    temporary raw PNG frames and scratch files, and outputs a structured summary.
+    (Close Chase, Far Chase, Hood, TV Director), focus grid slot (P2 or P3 —
+    0-based car index 1 or 2 — placing the chosen vehicle into that exact slot),
+    and circuit (all registered circuits, auto-extensible when new tracks such
+    as Monza land). Runs a real 8-car High-difficulty Spectate Race for 1 full
+    lap at Epic quality strictly offscreen under Tools/WithGpuLock.ps1 with:
+      1) Full composited viewport + live English-only in-race Slate HUD
+         (-TourCaptureMovieDir, capturing UI via Slate TakeScreenshot instead of -DUMPMOVIE),
+      2) 8-car High-difficulty multi-car wheel-to-wheel pack focused on P2 or P3,
+      3) Frame-synchronized 48 kHz stereo PCM game audio (-TourCaptureAudioWav)
+         synthesized directly from TourSound::FVoice in lockstep with each captured
+         30 FPS video frame (zero speaker playback, zero WASAPI loopback drift).
+    Muxes video + audio into a mobile/browser-ready 1080p H.264 + 192 kbps AAC
+    faststart MP4 via ffmpeg, verifies both streams + audio loudness (non-silent,
+    non-clipping) + A/V sync duration delta, uploads to Alibaba Cloud OSS via
+    Tools/UploadOssShowcase.py (reading ~/.aws/credentials [unrealtour-oss] at
+    runtime — zero secrets in repo/scripts/logs), verifies the 7-day presigned
+    HTTPS GET URL + signed HEAD, cleans up temporary raw PNG/WAV files, and
+    outputs a structured JSON summary.
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot C:\Users\suun\code\UnrealTour
 
 .EXAMPLE
-    .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera TvDirector -DryRun
+    .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera TvDirector -GridPos 2 -DryRun
 #>
 
 [CmdletBinding()]
@@ -27,6 +36,8 @@ param(
     [string]$Car = '',
     [string]$Track = '',
     [string]$Camera = '',
+    [ValidateSet(0, 2, 3)]
+    [int]$GridPos = 0,
     [ValidateSet('Low', 'Medium', 'High', 'Epic', 'Ultra')]
     [string]$Quality = 'Epic',
     [ValidateRange(15, 60)]
@@ -38,7 +49,7 @@ param(
     [ValidateSet('Low', 'Medium', 'High')]
     [string]$AiDifficulty = 'High',
     [ValidateRange(2, 8)]
-    [int]$SpectateAiCount = 4,
+    [int]$SpectateAiCount = 8,
     [ValidateSet('auto', 'morning', 'noon', 'dusk')]
     [string]$TimeOfDay = 'noon',
     [ValidateSet('clear', 'cloudy', 'overcast')]
@@ -50,9 +61,9 @@ param(
     [ValidateRange(1, 30)]
     [int]$ExpiresDays = 7,
     [ValidateRange(60, 7200)]
-    [int]$CaptureTimeoutSeconds = 1800,
+    [int]$CaptureTimeoutSeconds = 2400,
     [ValidateRange(5, 240)]
-    [int]$GpuLockTimeoutMinutes = 35,
+    [int]$GpuLockTimeoutMinutes = 45,
     [string]$SampleFramesDir = '',
     [string]$SaveMp4CopyPath = '',
     [string]$JsonOutputPath = '',
@@ -104,36 +115,42 @@ function Resolve-VehicleCatalog {
             CliId       = 'SU7'
             Slug        = 'su7-ultra'
             DisplayName = 'Xiaomi SU7 Ultra'
+            IsGt3       = $false
             Aliases     = @('su7', 'su7-ultra', 'su7 ultra', 'xiaomi su7 ultra', 'ultra')
         },
         [pscustomobject]@{
             CliId       = 'GT3'
             Slug        = 'huracan-gt3'
             DisplayName = 'Lamborghini Huracan GT3'
+            IsGt3       = $true
             Aliases     = @('gt3', 'huracan', 'huracan-gt3', 'huracan gt3', 'lamborghini huracan gt3')
         },
         [pscustomobject]@{
             CliId       = 'Porsche992GT3R'
             Slug        = 'porsche-992-gt3-r'
             DisplayName = 'Porsche 911 GT3 R (992)'
+            IsGt3       = $true
             Aliases     = @('porsche992gt3r', 'porsche-992-gt3-r', 'porsche 992 gt3 r', 'porsche 911 gt3 r (992)', '992', 'porsche')
         },
         [pscustomobject]@{
             CliId       = 'MercedesAmgGT3Evo'
             Slug        = 'amg-gt3-evo'
             DisplayName = 'Mercedes-AMG GT3 Evo'
+            IsGt3       = $true
             Aliases     = @('mercedesamggt3evo', 'mercedes-amg-gt3-evo', 'amg-gt3-evo', 'amg gt3 evo', 'mercedes-amg gt3 evo', 'amg')
         },
         [pscustomobject]@{
             CliId       = 'BmwM4GT3'
             Slug        = 'bmw-m4-gt3'
             DisplayName = 'BMW M4 GT3'
+            IsGt3       = $true
             Aliases     = @('bmwm4gt3', 'bmw-m4-gt3', 'bmw m4 gt3', 'm4', 'bmw')
         },
         [pscustomobject]@{
             CliId       = 'McLaren720SGT3'
             Slug        = 'mclaren-720s-gt3'
             DisplayName = 'McLaren 720S GT3'
+            IsGt3       = $true
             Aliases     = @('mclaren720sgt3', 'mclaren-720s-gt3', 'mclaren 720s gt3', '720s', 'mclaren')
         }
     )
@@ -194,40 +211,40 @@ function Resolve-TrackCatalog {
 }
 
 function Resolve-CameraCatalog {
-    # Exact gameplay & broadcast camera modes supported by UnrealTour on c6dc7eb
+    # All 4 gameplay & broadcast camera modes supported by UnrealTour
     # (TourChaseCamera::EView::{Close, Far, Hood} + Spectate Broadcast TV Director).
     return @(
         [pscustomobject]@{
-            Id          = 'Close'
-            Slug        = 'close-chase'
-            DisplayName = 'Close Chase'
-            IniView     = 'close'
+            Id           = 'Close'
+            Slug         = 'close-chase'
+            DisplayName  = 'Close Chase'
+            IniView      = 'close'
             IsTvDirector = $false
-            Aliases     = @('close', 'close-chase', 'close chase', 'chase')
+            Aliases      = @('close', 'close-chase', 'close chase', 'chase')
         },
         [pscustomobject]@{
-            Id          = 'Far'
-            Slug        = 'far-chase'
-            DisplayName = 'Far Chase'
-            IniView     = 'far'
+            Id           = 'Far'
+            Slug         = 'far-chase'
+            DisplayName  = 'Far Chase'
+            IniView      = 'far'
             IsTvDirector = $false
-            Aliases     = @('far', 'far-chase', 'far chase')
+            Aliases      = @('far', 'far-chase', 'far chase')
         },
         [pscustomobject]@{
-            Id          = 'Hood'
-            Slug        = 'hood'
-            DisplayName = 'Hood'
-            IniView     = 'hood'
+            Id           = 'Hood'
+            Slug         = 'hood'
+            DisplayName  = 'Hood'
+            IniView      = 'hood'
             IsTvDirector = $false
-            Aliases     = @('hood', 'cowl', 'bonnet')
+            Aliases      = @('hood', 'cowl', 'bonnet')
         },
         [pscustomobject]@{
-            Id          = 'TvDirector'
-            Slug        = 'tv-director'
-            DisplayName = 'TV Director'
-            IniView     = 'close'
+            Id           = 'TvDirector'
+            Slug         = 'tv-director'
+            DisplayName  = 'TV Director'
+            IniView      = 'close'
             IsTvDirector = $true
-            Aliases     = @('tvdirector', 'tv-director', 'tv director', 'tv', 'broadcast', 'spectate')
+            Aliases      = @('tvdirector', 'tv-director', 'tv director', 'tv', 'broadcast', 'spectate')
         }
     )
 }
@@ -252,6 +269,47 @@ function Select-CatalogItem {
     }
     $valid = ($Catalog | ForEach-Object { $_.DisplayName }) -join ', '
     throw "Unknown $KindName '$Requested'. Valid options: $valid"
+}
+
+function Build-ShowcaseGridSlots {
+    param(
+        [pscustomobject]$ChosenCar,
+        [int]$TotalCars,
+        [int]$FocusIndex
+    )
+    $gt3All = @('GT3', 'Porsche992GT3R', 'MercedesAmgGT3Evo', 'BmwM4GT3', 'McLaren720SGT3')
+    $slots = New-Object string[] $TotalCars
+
+    if (-not $ChosenCar.IsGt3) {
+        # SU7 Ultra focus: evenly-matched SU7 Ultra pack at the front (P1..P4) for intense
+        # lap-long slipstream & braking battles, backed by a diverse GT3 field in P5..P8.
+        $rearGt3 = @('GT3', 'Porsche992GT3R', 'MercedesAmgGT3Evo', 'McLaren720SGT3', 'BmwM4GT3')
+        for ($i = 0; $i -lt $TotalCars; $i++) {
+            if ($i -lt 4) {
+                $slots[$i] = 'SU7'
+            } else {
+                $slots[$i] = $rearGt3[($i - 4) % $rearGt3.Count]
+            }
+        }
+        $slots[$FocusIndex] = $ChosenCar.CliId
+        return $slots
+    }
+
+    # GT3 focus: full 8-car mixed GT3 grid representing all 5 GT3 manufacturers with the
+    # chosen vehicle placed cleanly in P2 or P3 ($FocusIndex) and distinct rival GT3s ahead/behind.
+    $otherGt3 = @($gt3All | Where-Object { $_ -ne $ChosenCar.CliId })
+    $slots[$FocusIndex] = $ChosenCar.CliId
+    $cursor = 0
+    for ($i = 0; $i -lt $TotalCars; $i++) {
+        if ($i -eq $FocusIndex) { continue }
+        if ($cursor -lt $otherGt3.Count) {
+            $slots[$i] = $otherGt3[$cursor]
+        } else {
+            $slots[$i] = $gt3All[($cursor - $otherGt3.Count) % $gt3All.Count]
+        }
+        $cursor++
+    }
+    return $slots
 }
 
 function Get-GitShortSha {
@@ -313,6 +371,14 @@ Quality=$qualityKey
 Reflections=true
 Clouds=true
 
+[Audio]
+MasterVolume=1.0
+EngineVolume=1.0
+RivalVolume=1.0
+TireVolume=1.0
+WindVolume=1.0
+MenuMusicVolume=0.0
+
 [Upscaling]
 Mode=native
 Reflex=false
@@ -322,30 +388,62 @@ FrameGeneration=0
     Set-Content -LiteralPath $Path -Value $iniText -Encoding ASCII
 }
 
-function Parse-LapTimeFromLog {
-    param([string]$LogPath, [bool]$IsTvDirector)
-    if (-not (Test-Path -LiteralPath $LogPath)) { return $null }
+function Parse-ShowcaseLogMetrics {
+    param([string]$LogPath)
+    $result = [ordered]@{
+        Passed       = $false
+        FocusLapTime = $null
+        FocusRank    = $null
+        AudioRmsDb   = $null
+        AudioPeakDb  = $null
+    }
+    if (-not (Test-Path -LiteralPath $LogPath)) { return $result }
     $content = Get-Content -LiteralPath $LogPath -ErrorAction SilentlyContinue
-    if (-not $content) { return $null }
+    if (-not $content) { return $result }
 
     foreach ($line in $content) {
-        if ($line -match 'TOUR AI lap=1 time=([\d.]+)') {
-            return [math]::Round([double]$Matches[1], 3)
+        if ($line -match 'TOUR SHOWCASE CAPTURE PASS\s+laps=\d+\s+focusCar=\d+\s+focusRank=(\d+)\s+focusLapTime=([\d.]+)s.*audioRmsDb=([-\d.]+)\s+audioPeakDb=([-\d.]+)') {
+            $result.Passed = $true
+            $result.FocusRank = [int]$Matches[1]
+            $result.FocusLapTime = [math]::Round([double]$Matches[2], 3)
+            $result.AudioRmsDb = [math]::Round([double]$Matches[3], 1)
+            $result.AudioPeakDb = [math]::Round([double]$Matches[4], 1)
         }
     }
-    foreach ($line in $content) {
-        if ($line -match 'TOUR FINISH car=0\s+\[[^\]]+\]\s+laps=1\s+rawTime=([\d.]+)s') {
-            return [math]::Round([double]$Matches[1], 3)
-        }
+    return $result
+}
+
+function Measure-AudioVolumeDb {
+    param(
+        [string]$FfmpegPath,
+        [string]$MediaPath
+    )
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $rawOut = (& $FfmpegPath -hide_banner -i $MediaPath -vn -af volumedetect -f null NUL 2>&1 | Out-String)
+        $rc = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevPref
     }
-    if ($IsTvDirector) {
-        foreach ($line in $content) {
-            if ($line -match 'TOUR MULTI AI (?:PASS|FAIL) cars=\d+ goalLaps=\d+ time=([\d.]+)\s*s') {
-                return [math]::Round([double]$Matches[1], 3)
-            }
-        }
+    if ($rc -ne 0) {
+        throw "ffmpeg volumedetect failed (exit=$rc) on '$MediaPath'."
     }
-    return $null
+    $meanDb = $null
+    $maxDb = $null
+    if ($rawOut -match 'mean_volume:\s*([-\d.]+|-inf)\s*dB') {
+        $meanDb = if ($Matches[1] -eq '-inf') { [double]::NegativeInfinity } else { [math]::Round([double]$Matches[1], 1) }
+    }
+    if ($rawOut -match 'max_volume:\s*([-\d.]+|-inf)\s*dB') {
+        $maxDb = if ($Matches[1] -eq '-inf') { [double]::NegativeInfinity } else { [math]::Round([double]$Matches[1], 1) }
+    }
+    if ($null -eq $meanDb -or $null -eq $maxDb) {
+        throw "Could not parse volumedetect output for '$MediaPath': $rawOut"
+    }
+    return [pscustomobject]@{
+        MeanVolumeDb = $meanDb
+        MaxVolumeDb  = $maxDb
+    }
 }
 
 # --- Main flow ---
@@ -359,7 +457,7 @@ if (-not (Test-Path -LiteralPath $uprojectPath)) {
     throw "UnrealTour.uproject not found at '$uprojectPath'."
 }
 if (-not (Test-Path -LiteralPath $moduleDll)) {
-    throw "Built project module not found at '$moduleDll'. Build canonical main before publishing a showcase lap."
+    throw "Built project module not found at '$moduleDll'. Build the project before publishing a showcase lap."
 }
 if (-not (Test-Path -LiteralPath $ueExe)) {
     throw "UnrealEditor.exe not found at '$ueExe'. Set UE_ROOT to your UE 5.9 install directory."
@@ -383,24 +481,37 @@ $chosenCar = Select-CatalogItem -Catalog $vehicles -Requested $Car -KindName 've
 $chosenTrack = Select-CatalogItem -Catalog $tracks -Requested $Track -KindName 'track'
 $chosenCamera = Select-CatalogItem -Catalog $cameras -Requested $Camera -KindName 'camera'
 
+# Uniform random P2 or P3 focus slot unless overridden via -GridPos 2|3.
+$chosenGridPos = if ($GridPos -in @(2, 3)) { $GridPos } else { @(2, 3)[(Get-CryptoRandomIndex -Count 2)] }
+$focusCarIndex = $chosenGridPos - 1
+$gridPosLabel = 'P{0}' -f $chosenGridPos
+$gridSlots = Build-ShowcaseGridSlots -ChosenCar $chosenCar -TotalCars $SpectateAiCount -FocusIndex $focusCarIndex
+$gridSlotsCsv = $gridSlots -join ','
+
 $commitSha = Get-GitShortSha -RepoPath $resolvedProjectRoot
 $stamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
 $prefixClean = $OssPrefix.Trim('/')
-$fileStem = '{0}_{1}_{2}_{3}_{4}' -f $stamp, $commitSha, $chosenTrack.Slug, $chosenCar.Slug, $chosenCamera.Slug
+$fileStem = '{0}_{1}_{2}_{3}_{4}_p{5}' -f $stamp, $commitSha, $chosenTrack.Slug, $chosenCar.Slug, $chosenCamera.Slug, $chosenGridPos
 $objectKey = '{0}/{1}.mp4' -f $prefixClean, $fileStem
 
-Write-ShowcaseLog ("Selected Showcase Run: commit={0} track={1} ({2}) car={3} ({4}) camera={5} quality={6} {7}x{8}@{9}fps tod={10} weather={11}" -f `
+Write-ShowcaseLog ("Selected Showcase Run (v2): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} quality={10} {11}x{12}@{13}fps tod={14} weather={15}" -f `
     $commitSha, $chosenTrack.DisplayName, $chosenTrack.CliId, $chosenCar.DisplayName, $chosenCar.CliId, `
-    $chosenCamera.DisplayName, $Quality, $Width, $Height, $Fps, $TimeOfDay, $Weather)
+    $gridPosLabel, $focusCarIndex, $SpectateAiCount, $AiDifficulty, $chosenCamera.DisplayName, `
+    $Quality, $Width, $Height, $Fps, $TimeOfDay, $Weather)
+Write-ShowcaseLog ("Grid Lineup (P1..P{0}): {1}" -f $SpectateAiCount, $gridSlotsCsv)
 Write-ShowcaseLog ("Target OSS ObjectKey: {0}" -f $objectKey)
 
 $workDir = Join-Path $resolvedProjectRoot ("Saved\ShowcaseLap\work_{0}" -f $fileStem)
+$framesStageDir = Join-Path $workDir 'frames'
+$audioWavPath = Join-Path $workDir 'capture_audio.wav'
 $settingsIniPath = Join-Path $workDir 'showcase_settings.ini'
 $gameLogPath = Join-Path $workDir 'game.log'
 $mp4Path = Join-Path $workDir ("{0}.mp4" -f $fileStem)
-$screenshotsDir = Join-Path $resolvedProjectRoot 'Saved\Screenshots\WindowsEditor'
 
-# Build UnrealEditor arguments (strictly offscreen, unattended, zero popups, zero fullscreen).
+$camModeArg = if ($chosenCamera.IsTvDirector) { '-TourTvCam' } else { '-TourNoTvCam' }
+
+# Build UnrealEditor arguments (strictly offscreen, unattended, zero popups, zero fullscreen,
+# HUD-composited per-frame capture via -TourCaptureMovieDir + locked 48 kHz WAV via -TourCaptureAudioWav).
 $ueArgs = @(
     ('"{0}"' -f $uprojectPath),
     '-game',
@@ -417,50 +528,54 @@ $ueArgs = @(
     '-benchmark',
     '-UseFixedTimeStep',
     ('-FPS={0}' -f $Fps),
-    '-DUMPMOVIE',
     '-TourNoMenuSave',
     ('-TourSettingsFile="{0}"' -f $settingsIniPath),
     ('-TourTrack={0}' -f $chosenTrack.CliId),
     ('-TourCar={0}' -f $chosenCar.CliId),
+    '-TourSpectate',
+    ('-TourAICount={0}' -f $SpectateAiCount),
+    '-TourLaps=1',
+    '-TourSkipStartCountdown',
     ('-TourAIDifficulty={0}' -f $AiDifficulty.ToLowerInvariant()),
+    '-TourCustomAILineup=true',
+    ('-TourAIVehicleSlots={0}' -f $gridSlotsCsv),
+    ('-TourFocusCar={0}' -f $focusCarIndex),
+    $camModeArg,
     ('-TourTimeOfDay={0}' -f $TimeOfDay),
     ('-TourWeather={0}' -f $Weather),
-    '-TourAILaps=1',
+    ('-TourCaptureMovieDir="{0}"' -f $framesStageDir),
+    ('-TourCaptureAudioWav="{0}"' -f $audioWavPath),
+    '-TourCaptureLaps=1',
     ('-TourOutput="{0}"' -f $workDir),
     ('-abslog="{0}"' -f $gameLogPath)
 )
 
-if ($chosenCamera.IsTvDirector) {
-    $ueArgs += @(
-        '-TourSpectate',
-        '-TourTvCam',
-        '-TourCustomAILineup=false',
-        ('-TourAICount={0}' -f $SpectateAiCount),
-        '-TourFocusCar=0'
-    )
-} else {
-    $ueArgs += @('-TourAI')
-}
-
 if ($DryRun) {
     $drySummary = [ordered]@{
-        DryRun       = $true
-        CommitSha    = $commitSha
-        ProjectRoot  = $resolvedProjectRoot
-        Track        = $chosenTrack.DisplayName
-        TrackId      = $chosenTrack.CliId
-        Car          = $chosenCar.DisplayName
-        CarId        = $chosenCar.CliId
-        Camera       = $chosenCamera.DisplayName
-        CameraId     = $chosenCamera.Id
-        Quality      = $Quality
-        Resolution   = ('{0}x{1}' -f $Width, $Height)
-        Fps          = $Fps
-        TimeOfDay    = $TimeOfDay
-        Weather      = $Weather
-        ObjectKey    = $objectKey
-        UeExe        = $ueExe
-        UeArgs       = $ueArgs
+        DryRun          = $true
+        CommitSha       = $commitSha
+        ProjectRoot     = $resolvedProjectRoot
+        Track           = $chosenTrack.DisplayName
+        TrackId         = $chosenTrack.CliId
+        Car             = $chosenCar.DisplayName
+        CarId           = $chosenCar.CliId
+        GridPos         = $gridPosLabel
+        FocusCarIndex   = $focusCarIndex
+        RaceCarCount    = $SpectateAiCount
+        AiDifficulty    = $AiDifficulty
+        GridLineup      = $gridSlots
+        Camera          = $chosenCamera.DisplayName
+        CameraId        = $chosenCamera.Id
+        Quality         = $Quality
+        Resolution      = ('{0}x{1}' -f $Width, $Height)
+        Fps             = $Fps
+        TimeOfDay       = $TimeOfDay
+        Weather         = $Weather
+        HudComposited   = $true
+        AudioCaptureWav = $audioWavPath
+        ObjectKey       = $objectKey
+        UeExe           = $ueExe
+        UeArgs          = $ueArgs
     }
     $drySummary | ConvertTo-Json -Depth 5
     exit 0
@@ -474,6 +589,7 @@ if ($runningUe.Count -gt 0) {
 }
 
 $null = New-Item -ItemType Directory -Force -Path $workDir
+$null = New-Item -ItemType Directory -Force -Path $framesStageDir
 Write-ShowcaseSettingsIni -Path $settingsIniPath -IniCameraView $chosenCamera.IniView -QualityPreset $Quality -Difficulty $AiDifficulty
 
 $captureWallSec = 0.0
@@ -484,20 +600,10 @@ $ueExitCode = -1
 $uploadResult = $null
 
 try {
-    # Serialize GPU capture and raw MovieFrame staging inside WithGpuLock so concurrent
-    # visual jobs never overwrite or mix MovieFrame*.png sequences.
-    Write-ShowcaseLog ("Acquiring GPU lock and launching offscreen 1-lap capture (timeout={0}s)..." -f $CaptureTimeoutSeconds)
+    Write-ShowcaseLog ("Acquiring GPU lock and launching offscreen 8-car 1-lap HUD+Audio capture (timeout={0}s)..." -f $CaptureTimeoutSeconds)
     $capClock = [Diagnostics.Stopwatch]::StartNew()
 
-    $framesStageDir = Join-Path $workDir 'frames'
-    $null = New-Item -ItemType Directory -Force -Path $framesStageDir
-
     & $GpuLockScript -TimeoutMinutes $GpuLockTimeoutMinutes -CanonicalRepo $resolvedProjectRoot -ScriptBlock {
-        if (Test-Path -LiteralPath $screenshotsDir) {
-            Get-ChildItem -LiteralPath $screenshotsDir -Filter 'MovieFrame*.png' -File -ErrorAction SilentlyContinue |
-                Remove-Item -Force -ErrorAction SilentlyContinue
-        }
-
         $proc = Start-Process -FilePath $ueExe -WorkingDirectory $resolvedProjectRoot -ArgumentList $ueArgs -PassThru -WindowStyle Hidden
         $null = $proc.Handle
         $timedOut = -not $proc.WaitForExit(1000 * $CaptureTimeoutSeconds)
@@ -506,20 +612,9 @@ try {
                 $proc.Kill()
                 $proc.WaitForExit()
             }
-            if (Test-Path -LiteralPath $screenshotsDir) {
-                Get-ChildItem -LiteralPath $screenshotsDir -Filter 'MovieFrame*.png' -File -ErrorAction SilentlyContinue |
-                    Remove-Item -Force -ErrorAction SilentlyContinue
-            }
             $global:LASTEXITCODE = 124
             return
         }
-
-        # Move captured MovieFrame*.png into our private workDir before releasing the GPU mutex.
-        if (Test-Path -LiteralPath $screenshotsDir) {
-            Get-ChildItem -LiteralPath $screenshotsDir -Filter 'MovieFrame*.png' -File -ErrorAction SilentlyContinue |
-                Move-Item -Destination $framesStageDir -Force
-        }
-
         $global:LASTEXITCODE = $proc.ExitCode
         return
     }
@@ -529,7 +624,9 @@ try {
 
     $frameFiles = @(Get-ChildItem -LiteralPath $framesStageDir -Filter 'MovieFrame*.png' -File -ErrorAction SilentlyContinue | Sort-Object Name)
     $capturedFrameCount = $frameFiles.Count
-    Write-ShowcaseLog ("UE capture finished: exit={0}, frames={1}, wall={2}s" -f $ueExitCode, $capturedFrameCount, $captureWallSec)
+    $wavExists = (Test-Path -LiteralPath $audioWavPath) -and ((Get-Item -LiteralPath $audioWavPath).Length -gt 44)
+    $wavBytes = if ($wavExists) { (Get-Item -LiteralPath $audioWavPath).Length } else { 0 }
+    Write-ShowcaseLog ("UE capture finished: exit={0}, frames={1}, wavBytes={2}, wall={3}s" -f $ueExitCode, $capturedFrameCount, $wavBytes, $captureWallSec)
 
     if ($ueExitCode -eq 124) {
         throw "UnrealEditor capture timed out after ${CaptureTimeoutSeconds}s. See $gameLogPath"
@@ -537,21 +634,20 @@ try {
     if ($capturedFrameCount -lt 30) {
         throw "Too few frames captured ($capturedFrameCount). Check $gameLogPath"
     }
-
-    # Verify lap completion in log (allow exit 0; warn loudly or fail if 0 laps completed).
-    $lapTimeSec = Parse-LapTimeFromLog -LogPath $gameLogPath -IsTvDirector $chosenCamera.IsTvDirector
-    $aiPassed = (Test-Path -LiteralPath $gameLogPath) -and (
-        (Select-String -LiteralPath $gameLogPath -Pattern 'TOUR AI PASS laps=1|TOUR MULTI AI PASS' -Quiet)
-    )
-    if ($ueExitCode -ne 0 -and -not $aiPassed) {
-        $tailLines = if (Test-Path -LiteralPath $gameLogPath) { (Get-Content -LiteralPath $gameLogPath -Tail 20) -join "`n" } else { '(no log)' }
-        throw "UE 1-lap capture exited with code $ueExitCode without lap PASS.`n$tailLines"
-    }
-    if (-not $aiPassed) {
-        Write-ShowcaseLog "Warning: did not see explicit PASS marker in game.log (exit=$ueExitCode, lapTimeSec=$lapTimeSec)." 'WARN'
+    if (-not $wavExists) {
+        throw "Synchronized capture WAV missing or empty at '$audioWavPath'. Check $gameLogPath"
     }
 
-    # Skip dark unrendered init frame 0 when frame 1+ exists and frame 0 is tiny/blank.
+    $logMetrics = Parse-ShowcaseLogMetrics -LogPath $gameLogPath
+    if ($ueExitCode -ne 0 -and -not $logMetrics.Passed) {
+        $tailLines = if (Test-Path -LiteralPath $gameLogPath) { (Get-Content -LiteralPath $gameLogPath -Tail 25) -join "`n" } else { '(no log)' }
+        throw "UE 8-car showcase capture exited with code $ueExitCode without PASS.`n$tailLines"
+    }
+    if (-not $logMetrics.Passed) {
+        Write-ShowcaseLog "Warning: did not see explicit TOUR SHOWCASE CAPTURE PASS marker in game.log (exit=$ueExitCode)." 'WARN'
+    }
+
+    # Skip dark unrendered init frame 0 if ever present (and trim audio identically to maintain 0 ms A/V lock).
     $frame0 = Join-Path $framesStageDir 'MovieFrame00000.png'
     $frame1 = Join-Path $framesStageDir 'MovieFrame00001.png'
     $usedStartFrame = 0
@@ -560,12 +656,12 @@ try {
         $len1 = (Get-Item -LiteralPath $frame1).Length
         if ($len0 -lt ($len1 * 0.25)) {
             $usedStartFrame = 1
-            Write-ShowcaseLog ("Skipping dark init MovieFrame00000.png ({0} bytes vs frame1 {1} bytes)." -f $len0, $len1)
+            Write-ShowcaseLog ("Skipping dark init MovieFrame00000.png ({0} bytes vs frame1 {1} bytes) and trimming audio 1 frame." -f $len0, $len1)
         }
     }
 
-    # Encode 1080p H.264 yuv420p faststart MP4 via ffmpeg.
-    Write-ShowcaseLog ("Encoding H.264 faststart MP4 ({0}x{1} @ {2}fps, crf=21)..." -f $Width, $Height, $Fps)
+    # Mux 1080p H.264 + 48 kHz stereo AAC (192 kbps) +faststart MP4 via ffmpeg.
+    Write-ShowcaseLog ("Muxing H.264 + 48 kHz Stereo AAC 192k faststart MP4 ({0}x{1} @ {2}fps, crf=21)..." -f $Width, $Height, $Fps)
     $encClock = [Diagnostics.Stopwatch]::StartNew()
     $ffmpegArgs = @(
         '-y',
@@ -573,17 +669,29 @@ try {
         '-loglevel', 'warning',
         '-framerate', ([string]$Fps),
         '-start_number', ([string]$usedStartFrame),
-        '-i', (Join-Path $framesStageDir 'MovieFrame%05d.png'),
+        '-i', (Join-Path $framesStageDir 'MovieFrame%05d.png')
+    )
+    if ($usedStartFrame -gt 0) {
+        $trimSec = [math]::Round($usedStartFrame / [double]$Fps, 6)
+        $ffmpegArgs += @('-ss', ([string]$trimSec))
+    }
+    $ffmpegArgs += @(
+        '-i', $audioWavPath,
         '-c:v', 'libx264',
         '-preset', 'medium',
         '-crf', '21',
         '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-b:a', '192k',
+        '-ar', '48000',
+        '-ac', '2',
+        '-shortest',
         '-movflags', '+faststart',
         $mp4Path
     )
     & $ffmpegExe @ffmpegArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "ffmpeg encoding failed with exit code $LASTEXITCODE."
+        throw "ffmpeg H.264+AAC muxing failed with exit code $LASTEXITCODE."
     }
     $encClock.Stop()
     $encodeWallSec = [math]::Round($encClock.Elapsed.TotalSeconds, 2)
@@ -592,21 +700,54 @@ try {
         throw "Encoded MP4 is missing or empty at '$mp4Path'."
     }
 
-    # Immediately delete bulky raw PNG sequence once MP4 is verified on disk.
-    Remove-Item -LiteralPath $framesStageDir -Recurse -Force -ErrorAction SilentlyContinue
-    Write-ShowcaseLog ("Encoded MP4 in {0}s and purged {1} raw PNG frames." -f $encodeWallSec, $capturedFrameCount) 'OK'
+    # Immediately delete bulky raw PNG sequence + raw WAV once MP4 is verified on disk (unless -KeepLocalFiles).
+    if (-not $KeepLocalFiles) {
+        Remove-Item -LiteralPath $framesStageDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $audioWavPath -Force -ErrorAction SilentlyContinue
+    }
+    Write-ShowcaseLog ("Muxed H.264+AAC MP4 in {0}s ({1} frames)." -f $encodeWallSec, $capturedFrameCount) 'OK'
 
-    # Probe final MP4 metadata via ffprobe.
+    # Probe final MP4 metadata via ffprobe (require BOTH H.264 video AND 48 kHz stereo AAC audio).
     $probeJsonRaw = (& $ffprobeExe -v error -print_format json -show_format -show_streams $mp4Path | Out-String)
     if ($LASTEXITCODE -ne 0) {
         throw "ffprobe failed on '$mp4Path'."
     }
     $probe = $probeJsonRaw | ConvertFrom-Json
     $vStream = $probe.streams | Where-Object { $_.codec_type -eq 'video' } | Select-Object -First 1
+    $aStream = $probe.streams | Where-Object { $_.codec_type -eq 'audio' } | Select-Object -First 1
     if (-not $vStream) {
         throw "No video stream detected in '$mp4Path'."
     }
+    if (-not $aStream) {
+        throw "No audio stream detected in '$mp4Path'. Expected 48 kHz stereo AAC."
+    }
+    if ([string]$vStream.codec_name -ne 'h264') {
+        throw "Unexpected video codec '$($vStream.codec_name)' (expected h264)."
+    }
+    if ([string]$aStream.codec_name -ne 'aac' -or [int]$aStream.sample_rate -ne 48000 -or [int]$aStream.channels -ne 2) {
+        throw ("Unexpected audio stream format: codec={0}, rate={1}, channels={2} (expected aac, 48000, 2)." -f `
+            $aStream.codec_name, $aStream.sample_rate, $aStream.channels)
+    }
+
     $durationSec = [math]::Round([double]$probe.format.duration, 2)
+    $videoDurSec = if ($vStream.duration) { [math]::Round([double]$vStream.duration, 3) } else { $durationSec }
+    $audioDurSec = if ($aStream.duration) { [math]::Round([double]$aStream.duration, 3) } else { $durationSec }
+    $avSyncDeltaSec = [math]::Round([math]::Abs($videoDurSec - $audioDurSec), 3)
+    if ($avSyncDeltaSec -gt 0.25) {
+        throw ("A/V duration mismatch {0}s exceeds 0.25s budget (video={1}s, audio={2}s)." -f $avSyncDeltaSec, $videoDurSec, $audioDurSec)
+    }
+
+    # Verify real non-silent, non-clipping audio levels via ffmpeg volumedetect.
+    $vol = Measure-AudioVolumeDb -FfmpegPath $ffmpegExe -MediaPath $mp4Path
+    Write-ShowcaseLog ("Audio QA: codec=aac 48000Hz 2ch dur={0}s (delta={1}s) mean={2} dB max={3} dB" -f `
+        $audioDurSec, $avSyncDeltaSec, $vol.MeanVolumeDb, $vol.MaxVolumeDb) 'OK'
+    if ([double]::IsNegativeInfinity($vol.MeanVolumeDb) -or $vol.MeanVolumeDb -lt -60.0 -or $vol.MaxVolumeDb -lt -30.0) {
+        throw ("Audio track appears silent (mean={0} dB, max={1} dB)." -f $vol.MeanVolumeDb, $vol.MaxVolumeDb)
+    }
+    if ($vol.MaxVolumeDb -gt 0.05) {
+        throw ("Audio track clips above 0 dBFS (max={0} dB)." -f $vol.MaxVolumeDb)
+    }
+
     $fileSizeBytes = [int64](Get-Item -LiteralPath $mp4Path).Length
     $fileSizeMB = [math]::Round($fileSizeBytes / 1MB, 2)
     $resolutionText = '{0}x{1}' -f $vStream.width, $vStream.height
@@ -615,11 +756,11 @@ try {
         $fpsMeasured = [math]::Round([double]$Matches[1] / [double]$Matches[2], 2)
     }
 
-    # Optional: extract 3 evenly spaced sample frames (20%, 50%, 80%) for visual QA inspection.
+    # Optional: extract 3 sampled frames (10% start/T1 pack, 50% mid-lap battle, 85% late-lap) for visual QA.
     $sampledFrames = @()
     if (-not [string]::IsNullOrWhiteSpace($SampleFramesDir)) {
         $null = New-Item -ItemType Directory -Force -Path $SampleFramesDir
-        $fracs = @(0.20, 0.50, 0.80)
+        $fracs = @(0.10, 0.50, 0.85)
         for ($k = 0; $k -lt $fracs.Count; $k++) {
             $tSec = [math]::Round([math]::Max(0.5, $durationSec * $fracs[$k]), 2)
             $samplePng = Join-Path $SampleFramesDir ('sample_{0}_{1}pct.png' -f ($k + 1), [int]($fracs[$k] * 100))
@@ -674,34 +815,49 @@ try {
     }
 
     $summary = [ordered]@{
-        Status          = 'succeeded'
-        ObjectKey       = $objectKey
-        PresignedUrl    = $presignedUrl
-        ExpiresUtc      = $expiresUtc
-        Bucket          = $OssBucket
-        Endpoint        = $OssEndpoint
-        CommitSha       = $commitSha
-        Track           = $chosenTrack.DisplayName
-        TrackId         = $chosenTrack.CliId
-        Car             = $chosenCar.DisplayName
-        CarId           = $chosenCar.CliId
-        Camera          = $chosenCamera.DisplayName
-        CameraId        = $chosenCamera.Id
-        Quality         = $Quality
-        TimeOfDay       = $TimeOfDay
-        Weather         = $Weather
-        Resolution      = $resolutionText
-        Fps             = $fpsMeasured
-        VideoCodec      = [string]$vStream.codec_name
-        DurationSec     = $durationSec
-        FileSizeMB      = $fileSizeMB
-        FileSizeBytes   = $fileSizeBytes
-        LapTimeSec      = $lapTimeSec
-        FramesCaptured  = $capturedFrameCount
-        CaptureWallSec  = $captureWallSec
-        EncodeWallSec   = $encodeWallSec
-        OssVerification = $ossVerify
-        SampleFrames    = $sampledFrames
+        Status           = 'succeeded'
+        ObjectKey        = $objectKey
+        PresignedUrl     = $presignedUrl
+        ExpiresUtc       = $expiresUtc
+        Bucket           = $OssBucket
+        Endpoint         = $OssEndpoint
+        CommitSha        = $commitSha
+        Track            = $chosenTrack.DisplayName
+        TrackId          = $chosenTrack.CliId
+        Car              = $chosenCar.DisplayName
+        CarId            = $chosenCar.CliId
+        GridPos          = $gridPosLabel
+        FocusCarIndex    = $focusCarIndex
+        FocusFinishRank  = $logMetrics.FocusRank
+        RaceCarCount     = $SpectateAiCount
+        AiDifficulty     = $AiDifficulty
+        GridLineup       = $gridSlots
+        Camera           = $chosenCamera.DisplayName
+        CameraId         = $chosenCamera.Id
+        HudComposited    = $true
+        Quality          = $Quality
+        TimeOfDay        = $TimeOfDay
+        Weather          = $Weather
+        Resolution       = $resolutionText
+        Fps              = $fpsMeasured
+        VideoCodec       = [string]$vStream.codec_name
+        AudioCodec       = [string]$aStream.codec_name
+        AudioSampleRate  = [int]$aStream.sample_rate
+        AudioChannels    = [int]$aStream.channels
+        AudioBitrateKbps = 192
+        AudioDurationSec = $audioDurSec
+        AvSyncDeltaSec   = $avSyncDeltaSec
+        AudioMeanDb      = $vol.MeanVolumeDb
+        AudioMaxDb       = $vol.MaxVolumeDb
+        DurationSec      = $durationSec
+        FileSizeMB       = $fileSizeMB
+        FileSizeBytes    = $fileSizeBytes
+        LapTimeSec       = $logMetrics.FocusLapTime
+        FramesCaptured   = $capturedFrameCount
+        CaptureWallSec   = $captureWallSec
+        EncodeWallSec    = $encodeWallSec
+        OssVerification  = $ossVerify
+        SampleFrames     = $sampledFrames
     }
 
     $summaryJson = $summary | ConvertTo-Json -Depth 6
@@ -713,13 +869,15 @@ try {
 
     Write-Output $summaryJson
 } finally {
-    # Always clean up temporary MovieFrame PNGs and (unless -KeepLocalFiles / -SkipUpload) the local workDir.
+    # Always clean up temporary raw PNGs/WAV and (unless -KeepLocalFiles / -SkipUpload) the local workDir.
     if (Test-Path -LiteralPath $workDir) {
-        $framesCleanup = Join-Path $workDir 'frames'
-        if (Test-Path -LiteralPath $framesCleanup) {
-            Remove-Item -LiteralPath $framesCleanup -Recurse -Force -ErrorAction SilentlyContinue
-        }
-        if (-not $KeepLocalFiles -and (-not $SkipUpload -or $null -eq $uploadResult)) {
+        if (-not $KeepLocalFiles) {
+            if (Test-Path -LiteralPath $framesStageDir) {
+                Remove-Item -LiteralPath $framesStageDir -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path -LiteralPath $audioWavPath) {
+                Remove-Item -LiteralPath $audioWavPath -Force -ErrorAction SilentlyContinue
+            }
             if (-not $SkipUpload -and $null -ne $uploadResult) {
                 Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
             }

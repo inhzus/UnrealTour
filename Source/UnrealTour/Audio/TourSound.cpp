@@ -1,5 +1,8 @@
 #include "TourSound.h"
+#include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/Paths.h"
 
 namespace TourSound
 {
@@ -475,5 +478,320 @@ void FVoice::Render(const FFrame& Target, float* Stereo, int32 Frames)
     Meters.ActiveRivals = GetActiveRivalCount();
     Meters.ActiveHeroRivals = GetActiveHeroRivalCount();
     Mixer.PopulateMeters(Meters);
+}
+
+namespace
+{
+float ReadCaptureGainCvar(const TCHAR* Name, float Fallback)
+{
+    if (IConsoleVariable* Var = IConsoleManager::Get().FindConsoleVariable(Name))
+    {
+        return FMath::Clamp(Var->GetFloat(), 0.f, 1.f);
+    }
+    return Fallback;
+}
+
+void WriteWavHeaderBytes(uint8 (&Hdr)[44], int32 InSampleRate, int32 InNumChannels, uint32 DataBytes)
+{
+    auto PutU16 = [&](int32 Offset, uint16 Val)
+    {
+        Hdr[Offset + 0] = uint8(Val & 0xFFu);
+        Hdr[Offset + 1] = uint8((Val >> 8) & 0xFFu);
+    };
+    auto PutU32 = [&](int32 Offset, uint32 Val)
+    {
+        Hdr[Offset + 0] = uint8(Val & 0xFFu);
+        Hdr[Offset + 1] = uint8((Val >> 8) & 0xFFu);
+        Hdr[Offset + 2] = uint8((Val >> 16) & 0xFFu);
+        Hdr[Offset + 3] = uint8((Val >> 24) & 0xFFu);
+    };
+
+    const uint16 BitsPerSample = 16u;
+    const uint16 BlockAlign = uint16(InNumChannels * (BitsPerSample / 8u));
+    const uint32 ByteRate = uint32(InSampleRate) * uint32(BlockAlign);
+    const uint32 RiffSize = 36u + DataBytes;
+
+    Hdr[0] = 'R'; Hdr[1] = 'I'; Hdr[2] = 'F'; Hdr[3] = 'F';
+    PutU32(4, RiffSize);
+    Hdr[8] = 'W'; Hdr[9] = 'A'; Hdr[10] = 'V'; Hdr[11] = 'E';
+    Hdr[12] = 'f'; Hdr[13] = 'm'; Hdr[14] = 't'; Hdr[15] = ' ';
+    PutU32(16, 16u);
+    PutU16(20, 1u); // PCM
+    PutU16(22, uint16(InNumChannels));
+    PutU32(24, uint32(InSampleRate));
+    PutU32(28, ByteRate);
+    PutU16(32, BlockAlign);
+    PutU16(34, BitsPerSample);
+    Hdr[36] = 'd'; Hdr[37] = 'a'; Hdr[38] = 't'; Hdr[39] = 'a';
+    PutU32(40, DataBytes);
+}
+}
+
+FOfflineWavCapturer::~FOfflineWavCapturer()
+{
+    Close();
+}
+
+bool FOfflineWavCapturer::Open(const FString& InWavPath, int32 InSampleRate)
+{
+    Close();
+    if (InWavPath.IsEmpty()) return false;
+
+    const FString Dir = FPaths::GetPath(InWavPath);
+    if (!Dir.IsEmpty())
+    {
+        IFileManager::Get().MakeDirectory(*Dir, true);
+    }
+
+    TUniquePtr<FArchive> Writer(IFileManager::Get().CreateFileWriter(*InWavPath));
+    if (!Writer)
+    {
+        return false;
+    }
+
+    SampleRate = FMath::Clamp(InSampleRate, 8000, 192000);
+    WavPath = InWavPath;
+    SampleAccumulator = 0.0;
+    TotalAudioFrames = 0;
+    CapturedVideoFrames = 0;
+    SumSquares = 0.0;
+    PeakAbs = 0.f;
+    StagedFrame = {};
+    bHasStagedFrame = false;
+    ResetId = 0;
+    NextImpactSlot = 0;
+    RecentImpactCount = 0;
+    NextImpactEventId = 0;
+    NextPropImpactSlot = 0;
+    RecentPropImpactCount = 0;
+    NextPropImpactEventId = 0;
+    LastStartToneEvent = {};
+    NextStartToneEventId = 0;
+    ClearScrapeContacts();
+
+    uint8 InitialHeader[44] = {};
+    WriteWavHeaderBytes(InitialHeader, SampleRate, NumChannels, 0u);
+    Writer->Serialize(InitialHeader, sizeof(InitialHeader));
+    if (Writer->IsError())
+    {
+        Writer->Close();
+        return false;
+    }
+
+    Voice = MakeUnique<FVoice>(float(SampleRate));
+    File = MoveTemp(Writer);
+    return true;
+}
+
+void FOfflineWavCapturer::ResetDrive()
+{
+    ++ResetId;
+    LastStartToneEvent = {};
+    ClearScrapeContacts();
+}
+
+void FOfflineWavCapturer::TriggerImpact(FImpactEvent Event)
+{
+    if (!FMath::IsFinite(Event.Intensity) || !FMath::IsFinite(Event.Pan) ||
+        !FMath::IsFinite(Event.DistanceM) || !FMath::IsFinite(Event.Scrape))
+        return;
+    Event.Intensity = FMath::Clamp(Event.Intensity, 0.f, 1.f);
+    Event.Pan = FMath::Clamp(Event.Pan, -1.f, 1.f);
+    Event.DistanceM = FMath::Max(Event.DistanceM, 0.f);
+    Event.Scrape = FMath::Clamp(Event.Scrape, 0.f, 1.f);
+    Event.VehicleMassKg = (FMath::IsFinite(Event.VehicleMassKg) && Event.VehicleMassKg > 0.f)
+        ? FMath::Clamp(Event.VehicleMassKg, 500.f, 5000.f) : 0.f;
+    if (Event.Intensity <= 0.01f) return;
+    Event.EventId = ++NextImpactEventId;
+    RecentImpacts[NextImpactSlot] = Event;
+    NextImpactSlot = (NextImpactSlot + 1) % MaxImpactEvents;
+    RecentImpactCount = FMath::Min(RecentImpactCount + 1, MaxImpactEvents);
+}
+
+void FOfflineWavCapturer::TriggerPropImpact(FPropImpactEvent Event)
+{
+    if (!FMath::IsFinite(Event.Intensity) || !FMath::IsFinite(Event.Pan) || !FMath::IsFinite(Event.DistanceM))
+        return;
+    Event.Intensity = FMath::Clamp(Event.Intensity, 0.f, 1.f);
+    Event.Pan = FMath::Clamp(Event.Pan, -1.f, 1.f);
+    Event.DistanceM = FMath::Max(Event.DistanceM, 0.f);
+    if (Event.Intensity <= 0.01f) return;
+    Event.EventId = ++NextPropImpactEventId;
+    RecentPropImpacts[NextPropImpactSlot] = Event;
+    NextPropImpactSlot = (NextPropImpactSlot + 1) % MaxPropImpactEvents;
+    RecentPropImpactCount = FMath::Min(RecentPropImpactCount + 1, MaxPropImpactEvents);
+}
+
+void FOfflineWavCapturer::ReportScrapeContact(EScrapeChannel Channel, EImpactMaterial Material,
+    float Intensity, float SpeedMps, float Pan, float DistanceM, double NowSec)
+{
+    const int32 Idx = static_cast<int32>(Channel);
+    if (Idx < 0 || Idx >= MaxScrapeChannels) return;
+    if (!FMath::IsFinite(Intensity) || !FMath::IsFinite(SpeedMps) || !FMath::IsFinite(Pan) || !FMath::IsFinite(DistanceM))
+        return;
+    const float ClampedIntensity = FMath::Clamp(Intensity, 0.f, 1.f);
+    const float ClampedSpeed = FMath::Clamp(SpeedMps, 0.f, 110.f);
+    if (ClampedIntensity <= 0.01f || ClampedSpeed <= 0.5f) return;
+
+    FScrapeLatch& L = ScrapeLatches[Idx];
+    L.State.Material = Material;
+    L.State.Intensity = ClampedIntensity;
+    L.State.SpeedMps = ClampedSpeed;
+    L.State.Pan = FMath::Clamp(Pan, -1.f, 1.f);
+    L.State.DistanceM = FMath::Max(DistanceM, 0.5f);
+    L.State.bActive = true;
+    L.LastUpdateSec = NowSec;
+}
+
+bool FOfflineWavCapturer::IsScrapeChannelFresh(EScrapeChannel Channel, double NowSec, double WindowSec) const
+{
+    const int32 Idx = static_cast<int32>(Channel);
+    if (Idx < 0 || Idx >= MaxScrapeChannels) return false;
+    const FScrapeLatch& L = ScrapeLatches[Idx];
+    return L.State.bActive && (NowSec - L.LastUpdateSec) <= WindowSec && (NowSec >= L.LastUpdateSec - 0.05);
+}
+
+void FOfflineWavCapturer::ClearScrapeContacts()
+{
+    for (int32 C = 0; C < MaxScrapeChannels; ++C)
+    {
+        ScrapeLatches[C] = {};
+    }
+}
+
+void FOfflineWavCapturer::TriggerStartTone(EStartToneKind Kind, uint8 LightIndex, float Gain)
+{
+    if (Kind == EStartToneKind::None || !FMath::IsFinite(Gain))
+        return;
+    const float ClampedGain = FMath::Clamp(Gain, 0.f, 1.f);
+    if (ClampedGain <= 0.001f)
+        return;
+    LastStartToneEvent.EventId = ++NextStartToneEventId;
+    LastStartToneEvent.Kind = Kind;
+    LastStartToneEvent.LightIndex = LightIndex;
+    LastStartToneEvent.Gain = ClampedGain;
+}
+
+void FOfflineWavCapturer::StageFrame(const FFrame& InFrame, double NowSec, bool bApplyConsoleGains)
+{
+    FFrame Frame = InFrame;
+    Frame.ResetId = ResetId;
+    if (bApplyConsoleGains)
+    {
+        Frame.Master = ReadCaptureGainCvar(TEXT("tour.Audio.Master"), 1.f);
+        Frame.Engine = ReadCaptureGainCvar(TEXT("tour.Audio.Engine"), 1.f);
+        Frame.Wind = ReadCaptureGainCvar(TEXT("tour.Audio.Wind"), 1.f);
+        Frame.Tires = ReadCaptureGainCvar(TEXT("tour.Audio.Tires"), 1.f);
+        Frame.Brakes = ReadCaptureGainCvar(TEXT("tour.Audio.Brakes"), 1.f);
+        Frame.Ambience = ReadCaptureGainCvar(TEXT("tour.Audio.Ambience"), 1.f);
+        Frame.Rivals = ReadCaptureGainCvar(TEXT("tour.Audio.Rivals"), 1.f);
+        Frame.Impacts = ReadCaptureGainCvar(TEXT("tour.Audio.Impacts"), 0.90f);
+        Frame.StartLights = ReadCaptureGainCvar(TEXT("tour.Audio.StartLights"), 0.85f);
+    }
+
+    Frame.NumImpacts = uint8(RecentImpactCount);
+    for (int32 I = 0; I < RecentImpactCount; ++I)
+    {
+        const int32 Idx = (NextImpactSlot - RecentImpactCount + I + MaxImpactEvents) % MaxImpactEvents;
+        Frame.ImpactEvents[I] = RecentImpacts[Idx];
+    }
+    Frame.NumPropImpacts = uint8(RecentPropImpactCount);
+    for (int32 I = 0; I < RecentPropImpactCount; ++I)
+    {
+        const int32 Idx = (NextPropImpactSlot - RecentPropImpactCount + I + MaxPropImpactEvents) % MaxPropImpactEvents;
+        Frame.PropImpactEvents[I] = RecentPropImpacts[Idx];
+    }
+    Frame.StartToneEvent = LastStartToneEvent;
+
+    constexpr double ScrapeHoldSec = 0.11;
+    for (int32 C = 0; C < MaxScrapeChannels; ++C)
+    {
+        if (!Frame.ScrapeContacts[C].bActive)
+        {
+            const FScrapeLatch& L = ScrapeLatches[C];
+            if (L.State.bActive && (NowSec - L.LastUpdateSec) <= ScrapeHoldSec && (NowSec >= L.LastUpdateSec - 0.05))
+            {
+                Frame.ScrapeContacts[C] = L.State;
+            }
+        }
+    }
+
+    StagedFrame = Frame;
+    bHasStagedFrame = true;
+}
+
+int32 FOfflineWavCapturer::CaptureVideoFrame(double DtSeconds)
+{
+    if (!IsOpen() || !FMath::IsFinite(DtSeconds) || DtSeconds <= 0.0)
+    {
+        return 0;
+    }
+
+    SampleAccumulator += DtSeconds * double(SampleRate);
+    const int32 NumFramesToRender = int32(FMath::FloorToDouble(SampleAccumulator + 1.e-9));
+    if (NumFramesToRender <= 0)
+    {
+        return 0;
+    }
+    SampleAccumulator -= double(NumFramesToRender);
+
+    const int32 TotalSamples = NumFramesToRender * NumChannels;
+    if (FloatScratch.Num() < TotalSamples)
+    {
+        FloatScratch.SetNumUninitialized(TotalSamples);
+    }
+    if (PcmScratch.Num() < TotalSamples)
+    {
+        PcmScratch.SetNumUninitialized(TotalSamples);
+    }
+
+    if (bHasStagedFrame)
+    {
+        Voice->Render(StagedFrame, FloatScratch.GetData(), NumFramesToRender);
+    }
+    else
+    {
+        FMemory::Memzero(FloatScratch.GetData(), sizeof(float) * TotalSamples);
+    }
+
+    for (int32 I = 0; I < TotalSamples; ++I)
+    {
+        const float Raw = FloatScratch[I];
+        const float Clean = FMath::IsFinite(Raw) ? FMath::Clamp(Raw, -1.f, 1.f) : 0.f;
+        PeakAbs = FMath::Max(PeakAbs, FMath::Abs(Clean));
+        SumSquares += double(Clean) * double(Clean);
+        const int32 Scaled = FMath::RoundToInt(Clean * 32767.f);
+        PcmScratch[I] = int16(FMath::Clamp(Scaled, -32768, 32767));
+    }
+
+    File->Serialize(PcmScratch.GetData(), int64(TotalSamples) * int64(sizeof(int16)));
+    TotalAudioFrames += uint64(NumFramesToRender);
+    ++CapturedVideoFrames;
+    return NumFramesToRender;
+}
+
+double FOfflineWavCapturer::GetRmsLinear() const
+{
+    const double Denom = double(TotalAudioFrames) * double(NumChannels);
+    return (Denom > 0.0) ? FMath::Sqrt(SumSquares / Denom) : 0.0;
+}
+
+bool FOfflineWavCapturer::Close()
+{
+    bool bOk = true;
+    if (File)
+    {
+        const uint64 DataBytes64 = TotalAudioFrames * uint64(NumChannels) * uint64(sizeof(int16));
+        const uint32 DataBytes32 = uint32(FMath::Min<uint64>(DataBytes64, uint64(MAX_uint32 - 36u)));
+        uint8 FinalHeader[44] = {};
+        WriteWavHeaderBytes(FinalHeader, SampleRate, NumChannels, DataBytes32);
+        File->Seek(0);
+        File->Serialize(FinalHeader, sizeof(FinalHeader));
+        File->Flush();
+        bOk = !File->IsError() && File->Close();
+        File.Reset();
+    }
+    Voice.Reset();
+    return bOk;
 }
 }

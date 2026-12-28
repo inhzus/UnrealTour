@@ -544,6 +544,9 @@ private:
         bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos);
     bool TickCaptureAndPhotoHooks(APlayerController* PC, float Dt,           // Mode/TourModeCapture.cpp
         bool& bOutReference, bool& bOutKerbGrassPhotos, bool& bOutCircuitPhotos);
+    void InitOfflineCapture();
+    void StepOfflineMovieAndAudioCapture(float Dt);
+    void FinalizeOfflineCapture();
     void RebuildSharedBrakePlan();                                           // Mode/TourModeSettings.cpp
     void ApplyWindowResCommand();
     void ExecuteSettingsCommands(const TArray<FString>& Commands);
@@ -713,4 +716,14 @@ private:
     bool bPauseSavedClickEvents = false;
     bool bPauseTransitionFrame = false;
     bool bSlateNavSuppressed = false;
+
+    // --- Opt-In Offline Showcase Movie (HUD-Composited) & Frame-Synced Audio WAV Capture ---
+    TUniquePtr<TourSound::FOfflineWavCapturer> OfflineAudioCapturer;
+    FString OfflineMovieFramesDir;
+    int32 OfflineMovieWarmupTicks = 0;
+    int32 OfflineMovieFrameIndex = 0;
+    int32 OfflineCaptureLapGoal = 0;
+    double OfflineCapturePostCrossingS = -1.0;
+    bool bOfflineMovieCaptureEnabled = false;
+    bool bOfflineCaptureFinished = false;
 };

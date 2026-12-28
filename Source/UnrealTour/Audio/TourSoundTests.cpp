@@ -6540,4 +6540,137 @@ bool FTourAudioWave3SpatialAndIrTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioOfflineWavCaptureTest, "UnrealTour.Audio.OfflineWavCapture",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioOfflineWavCaptureTest::RunTest(const FString&)
+{
+    const FString TempWavPath = FPaths::ProjectSavedDir() / TEXT("Automation") / TEXT("OfflineWavCaptureTest.wav");
+    IFileManager::Get().Delete(*TempWavPath, false, true, true);
+
+    constexpr int32 SampleRate = TourSound::FOfflineWavCapturer::DefaultSampleRate;
+    constexpr int32 VideoFps = 30;
+    constexpr int32 NumVideoFrames = 30; // Exact 1.000 s -> 48000 stereo PCM frames
+    constexpr double Dt = 1.0 / double(VideoFps);
+
+    TourSound::FOfflineWavCapturer Capturer;
+    TestTrue(TEXT("Offline WAV capturer opens cleanly"), Capturer.Open(TempWavPath, SampleRate));
+    if (!Capturer.IsOpen())
+    {
+        return false;
+    }
+
+    TourSound::FFrame Frame;
+    Frame.Profile = TourSound::EVehicleProfile::GT3_V10;
+    Frame.Master = 1.f;
+    Frame.Engine = 1.f;
+    Frame.Rivals = 1.f;
+    Frame.Tires = 1.f;
+    Frame.Brakes = 1.f;
+    Frame.Wind = 1.f;
+    Frame.Ambience = 1.f;
+    Frame.Impacts = 0.9f;
+    Frame.bPhysicsGearbox = true;
+    Frame.Gear = 4;
+    Frame.Rpm = 6800.f;
+    Frame.RedlineRpm = 8600.f;
+    Frame.SpeedKph = 215.f;
+    Frame.Throttle = 0.95f;
+    Frame.ForwardG = 0.65f;
+    for (int32 W = 0; W < 4; ++W)
+    {
+        Frame.Road.AddWheel(1.f, 0.08f, 0.f, 0.f, 0.f, 0.03f);
+    }
+    Frame.NumRivals = 1;
+    Frame.RivalSlots[0] = {};
+    Frame.RivalSlots[0].CarIndex = 1;
+    Frame.RivalSlots[0].Profile = TourSound::EVehicleProfile::GT3_Flat6;
+    Frame.RivalSlots[0].DistanceM = 8.5f;
+    Frame.RivalSlots[0].Pan = 0.35f;
+    Frame.RivalSlots[0].FrontDot = 0.8f;
+    Frame.RivalSlots[0].ExhaustDot = 0.9f;
+    Frame.RivalSlots[0].RadialVelMps = -6.0f;
+    Frame.RivalSlots[0].SpeedKph = 218.f;
+    Frame.RivalSlots[0].Rpm = 7200.f;
+    Frame.RivalSlots[0].RedlineRpm = 9000.f;
+    Frame.RivalSlots[0].Gear = 4;
+    Frame.RivalSlots[0].Throttle = 1.0f;
+    Frame.RivalSlots[0].bPhysicsGearbox = true;
+
+    for (int32 F = 0; F < NumVideoFrames; ++F)
+    {
+        if (F == 10)
+        {
+            TourSound::FImpactEvent Ev;
+            Ev.Material = TourSound::EImpactMaterial::CarToCar;
+            Ev.Intensity = 0.45f;
+            Ev.Pan = -0.4f;
+            Ev.DistanceM = 2.0f;
+            Ev.Scrape = 0.2f;
+            Ev.VehicleMassKg = 1320.f;
+            Capturer.TriggerImpact(Ev);
+        }
+        Capturer.StageFrame(Frame, double(F) * Dt, /*bApplyConsoleGains=*/false);
+        const int32 Written = Capturer.CaptureVideoFrame(Dt);
+        TestEqual(TEXT("Exact 1600 stereo samples per 30 FPS video frame"), Written, SampleRate / VideoFps);
+    }
+
+    const uint64 TotalFrames = Capturer.GetWrittenFrames();
+    const double Rms = Capturer.GetRmsLinear();
+    const float Peak = Capturer.GetPeakAbs();
+    TestEqual(TEXT("Total captured PCM frames equals exactly 48000 for 1.0 s"), TotalFrames, uint64(SampleRate));
+    TestTrue(TEXT("Offline WAV capturer closes cleanly"), Capturer.Close());
+
+    TArray<uint8> Bytes;
+    TestTrue(TEXT("WAV file readable from disk"), FFileHelper::LoadFileToArray(Bytes, *TempWavPath));
+    constexpr int32 ExpectedDataBytes = SampleRate * 2 * int32(sizeof(int16));
+    TestEqual(TEXT("WAV total byte length matches 44-byte header + exact PCM payload"), Bytes.Num(), 44 + ExpectedDataBytes);
+
+    if (Bytes.Num() == 44 + ExpectedDataBytes)
+    {
+        auto U16 = [&](int32 At) -> uint16 { return uint16(Bytes[At]) | (uint16(Bytes[At + 1]) << 8); };
+        auto U32 = [&](int32 At) -> uint32
+        {
+            return uint32(Bytes[At]) | (uint32(Bytes[At + 1]) << 8)
+                | (uint32(Bytes[At + 2]) << 16) | (uint32(Bytes[At + 3]) << 24);
+        };
+        TestEqual(TEXT("RIFF FourCC"), U32(0), 0x46464952u);
+        TestEqual(TEXT("RIFF chunk size"), U32(4), uint32(36 + ExpectedDataBytes));
+        TestEqual(TEXT("WAVE FourCC"), U32(8), 0x45564157u);
+        TestEqual(TEXT("fmt FourCC"), U32(12), 0x20746d66u);
+        TestEqual(TEXT("PCM format tag"), U16(20), uint16(1));
+        TestEqual(TEXT("Stereo channels"), U16(22), uint16(2));
+        TestEqual(TEXT("48 kHz sample rate"), U32(24), uint32(SampleRate));
+        TestEqual(TEXT("16-bit sample depth"), U16(34), uint16(16));
+        TestEqual(TEXT("data FourCC"), U32(36), 0x61746164u);
+        TestEqual(TEXT("data chunk size"), U32(40), uint32(ExpectedDataBytes));
+
+        // Verify non-silent, non-clipping stereo PCM payload directly from WAV bytes.
+        const int16* Pcm = reinterpret_cast<const int16*>(Bytes.GetData() + 44);
+        int32 MaxAbsPcm = 0;
+        double SumSqL = 0.0, SumSqR = 0.0;
+        for (int32 I = 0; I < SampleRate; ++I)
+        {
+            const int32 L = int32(Pcm[I * 2]);
+            const int32 R = int32(Pcm[I * 2 + 1]);
+            MaxAbsPcm = FMath::Max(MaxAbsPcm, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+            const double Ln = double(L) / 32768.0;
+            const double Rn = double(R) / 32768.0;
+            SumSqL += Ln * Ln;
+            SumSqR += Rn * Rn;
+        }
+        const double RmsL = FMath::Sqrt(SumSqL / double(SampleRate));
+        const double RmsR = FMath::Sqrt(SumSqR / double(SampleRate));
+        TestTrue(FString::Printf(TEXT("Left/Right channels are non-silent (rmsL=%.4f rmsR=%.4f, peakInt16=%d)"), RmsL, RmsR, MaxAbsPcm),
+            RmsL > 0.01 && RmsR > 0.01 && Rms > 0.01);
+        TestTrue(FString::Printf(TEXT("Stereo PCM preserves anti-clipping headroom (peak=%.4f, int16=%d)"), Peak, MaxAbsPcm),
+            Peak < 0.99f && MaxAbsPcm < 32600);
+        AddInfo(FString::Printf(TEXT("OfflineWavCapture PASS: bytes=%d rmsL=%.4f rmsR=%.4f peak=%.4f"),
+            Bytes.Num(), RmsL, RmsR, Peak));
+    }
+
+    IFileManager::Get().Delete(*TempWavPath, false, true, true);
+    return true;
+}
 #endif

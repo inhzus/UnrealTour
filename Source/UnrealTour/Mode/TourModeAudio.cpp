@@ -15,6 +15,7 @@
 #include "Engine/World.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Misc/Paths.h"
 #include "TextureResource.h"
 
 namespace TourAudio
@@ -148,7 +149,30 @@ static FGroundMaskAudioSurfaceCache& GetGroundMaskAudioCache()
 
 void ATourDriver::InitDriveAudio()
 {
-    if (bPhoto || !GetWorld() || !GetWorld()->GetAudioDeviceRaw() || FParse::Param(FCommandLine::Get(), TEXT("NoTourAudio")))
+    const bool bAudioDisabledCli = FParse::Param(FCommandLine::Get(), TEXT("NoTourAudio"));
+    if (!bPhoto && !bParticipantCar && !GIsEditor && !bAudioDisabledCli)
+    {
+        FString CaptureWavPath;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourCaptureAudioWav="), CaptureWavPath, false) && !CaptureWavPath.IsEmpty())
+        {
+            const FString FullWavPath = FPaths::IsRelative(CaptureWavPath)
+                ? (FPaths::ProjectDir() / CaptureWavPath)
+                : CaptureWavPath;
+            OfflineAudioCapturer = MakeUnique<TourSound::FOfflineWavCapturer>();
+            if (OfflineAudioCapturer->Open(FullWavPath, TourSound::FOfflineWavCapturer::DefaultSampleRate))
+            {
+                UE_LOG(LogTemp, Display, TEXT("TOUR CAPTURE AUDIO WAV opened: %s (%d Hz stereo 16-bit PCM)"),
+                    *FullWavPath, OfflineAudioCapturer->GetSampleRate());
+            }
+            else
+            {
+                UE_LOG(LogTemp, Warning, TEXT("TOUR CAPTURE AUDIO WAV failed to open: %s"), *FullWavPath);
+                OfflineAudioCapturer.Reset();
+            }
+        }
+    }
+
+    if (bPhoto || !GetWorld() || !GetWorld()->GetAudioDeviceRaw() || bAudioDisabledCli)
         return;
     DriveSound = NewObject<UTourAudioComponent>(this);
     DriveSound->SetupAttachment(Chassis);
@@ -729,7 +753,8 @@ void ATourDriver::ComputeAudioListener(FVector& OutPos, FRotator& OutRot, FVecto
 void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EImpactMaterial Material,
     float Intensity, float Scrape)
 {
-    if (!DriveSound || !FMath::IsFinite(Intensity) || !FMath::IsFinite(Scrape) ||
+    const bool bHasOfflineAudio = OfflineAudioCapturer && OfflineAudioCapturer->IsOpen();
+    if ((!DriveSound && !bHasOfflineAudio) || !FMath::IsFinite(Intensity) || !FMath::IsFinite(Scrape) ||
         !FMath::IsFinite(WorldLocation.X) || !FMath::IsFinite(WorldLocation.Y) || !FMath::IsFinite(WorldLocation.Z))
         return;
     const float ClampedIntensity = FMath::Clamp(Intensity, 0.f, 1.f);
@@ -760,7 +785,8 @@ void ATourDriver::TriggerImpactAudio(const FVector& WorldLocation, TourSound::EI
     Ev.DistanceM = Geom.DistanceM;
     Ev.Scrape = FMath::Clamp(Scrape, 0.f, 1.f);
     Ev.VehicleMassKg = float(FMath::Max(Focus ? Focus->Vehicle().MassKg : Vehicle().MassKg, 500.0));
-    DriveSound->TriggerImpact(Ev);
+    if (DriveSound) DriveSound->TriggerImpact(Ev);
+    if (bHasOfflineAudio) OfflineAudioCapturer->TriggerImpact(Ev);
     LastGlobalImpactAudioTime = Time;
     LastGlobalImpactIntensity = ClampedIntensity;
 }
@@ -774,7 +800,8 @@ void ATourDriver::PublishFocusedAudio()
     // Wave 2C: Consume authoritative Physics-Thread FTourCollisionEvent telemetry
     // (clean ClosingVnMps, TangentialVtMps, LocalDeltaVMps, Material & Vehicle MassKg)
     // strictly read-only so Wave 1B / Wave 2B / Wave 1A tests observe unmodified events.
-    if (DriveSound)
+    const bool bHasOfflineAudio = OfflineAudioCapturer && OfflineAudioCapturer->IsOpen();
+    if (DriveSound || bHasOfflineAudio)
     {
         const double WorldNowSec = GetWorld() ? GetWorld()->GetTimeSeconds() : Time;
         FVector ListenerPos, ListenerVelMps;
@@ -795,8 +822,9 @@ void ATourDriver::PublishFocusedAudio()
                 : ((FMath::IsFinite(ColEv.LocalPointM.Y) && ColEv.LocalPointM.Y < 0.0)
                     ? TourSound::EScrapeChannel::LeftWall
                     : TourSound::EScrapeChannel::RightWall);
-            const bool bScrapeFresh = DriveSound->IsScrapeChannelFresh(
-                PreviewChan, WorldNowSec, TourAudio::ScrapeFreshWindowSec);
+            const bool bScrapeFresh = DriveSound
+                ? DriveSound->IsScrapeChannelFresh(PreviewChan, WorldNowSec, TourAudio::ScrapeFreshWindowSec)
+                : OfflineAudioCapturer->IsScrapeChannelFresh(PreviewChan, WorldNowSec, TourAudio::ScrapeFreshWindowSec);
 
             const float CarMassKg = float(FMath::Max(Car->Vehicle().MassKg, 500.0));
             const TourAudio::FCollisionAudioDecision Decision =
@@ -816,10 +844,20 @@ void ATourDriver::PublishFocusedAudio()
 
             if (Decision.bTriggerScrape)
             {
-                DriveSound->ReportScrapeContact(
-                    Decision.ScrapeChannel, Decision.Material,
-                    Decision.ScrapeIntensity, Decision.ScrapeSpeedMps,
-                    Geom.Pan, Geom.DistanceM, WorldNowSec);
+                if (DriveSound)
+                {
+                    DriveSound->ReportScrapeContact(
+                        Decision.ScrapeChannel, Decision.Material,
+                        Decision.ScrapeIntensity, Decision.ScrapeSpeedMps,
+                        Geom.Pan, Geom.DistanceM, WorldNowSec);
+                }
+                if (bHasOfflineAudio)
+                {
+                    OfflineAudioCapturer->ReportScrapeContact(
+                        Decision.ScrapeChannel, Decision.Material,
+                        Decision.ScrapeIntensity, Decision.ScrapeSpeedMps,
+                        Geom.Pan, Geom.DistanceM, WorldNowSec);
+                }
             }
 
             const double CooldownSec = bCarToCar
@@ -837,7 +875,8 @@ void ATourDriver::PublishFocusedAudio()
                     Ev.DistanceM = Geom.DistanceM;
                     Ev.Scrape = Decision.OneShotScrape;
                     Ev.VehicleMassKg = Decision.VehicleMassKg;
-                    DriveSound->TriggerImpact(Ev);
+                    if (DriveSound) DriveSound->TriggerImpact(Ev);
+                    if (bHasOfflineAudio) OfflineAudioCapturer->TriggerImpact(Ev);
                     Car->LastImpactAudioTime = Car->Time;
                     LastGlobalImpactAudioTime = Time;
                     LastGlobalImpactIntensity = Decision.OneShotIntensity;
@@ -1055,21 +1094,34 @@ void ATourDriver::PublishFocusedAudio()
     Sound.BusTrim[static_cast<int32>(TourSound::EAudioBus::UIAndRaceSignals)] = 1.f;
     Sound.VehicleLpfAlpha = FMath::Clamp(FinishPresentation.AudioLpfAlpha, 0.f, 1.f);
 
+    if (bHasOfflineAudio && LastAudioFocusCarIndex != FocusCarIndex
+        && OfflineAudioCapturer->GetCapturedVideoFrames() > 0)
+    {
+        OfflineAudioCapturer->ResetDrive();
+    }
     LastAudioFocusCarIndex = FocusCarIndex;
     LastAudioRpm = Sound.Rpm;
     if (DriveSound) DriveSound->Publish(Sound);
+    if (bHasOfflineAudio)
+    {
+        const double NowSec = GetWorld() ? GetWorld()->GetTimeSeconds() : Time;
+        OfflineAudioCapturer->StageFrame(Sound, NowSec);
+    }
 }
 
 void ATourDriver::OnStartSequenceEvent(const TourStart::FStartSequenceEvent& Event)
 {
-    if (!DriveSound) return;
+    const bool bHasOfflineAudio = OfflineAudioCapturer && OfflineAudioCapturer->IsOpen();
+    if (!DriveSound && !bHasOfflineAudio) return;
     switch (Event.Kind)
     {
         case TourStart::EStartEventKind::RedLightLit:
-            DriveSound->TriggerStartTone(TourSound::EStartToneKind::RedLightBeep, uint8(FMath::Clamp(Event.LightIndex, 0, 255)));
+            if (DriveSound) DriveSound->TriggerStartTone(TourSound::EStartToneKind::RedLightBeep, uint8(FMath::Clamp(Event.LightIndex, 0, 255)));
+            if (bHasOfflineAudio) OfflineAudioCapturer->TriggerStartTone(TourSound::EStartToneKind::RedLightBeep, uint8(FMath::Clamp(Event.LightIndex, 0, 255)));
             break;
         case TourStart::EStartEventKind::LightsOutGo:
-            DriveSound->TriggerStartTone(TourSound::EStartToneKind::LightsOutGo, 0);
+            if (DriveSound) DriveSound->TriggerStartTone(TourSound::EStartToneKind::LightsOutGo, 0);
+            if (bHasOfflineAudio) OfflineAudioCapturer->TriggerStartTone(TourSound::EStartToneKind::LightsOutGo, 0);
             break;
         default:
             break;

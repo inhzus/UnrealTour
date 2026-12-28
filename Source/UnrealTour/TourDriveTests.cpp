@@ -230,10 +230,12 @@ bool FTourTrackLimitsTest::RunTest(const FString&)
         auto RunExcursion = [&](FTrackLimitSteward& Steward,
             double StartStationM, double EntrySpeedMps, double ExitSpeedMps,
             double StationAdvancePerTickM, double DrivenArcPerTickM, int32 OffTicks,
-            double CurvInvM, double LatM, double GravelFrac, bool bTriggerRecovery) -> FStewardEvent
+            double CurvInvM, double LatM, double GravelFrac, bool bTriggerRecovery,
+            double PreviewSpeedMps = -1.0) -> FStewardEvent
         {
             FStewardEvent LastVerdict;
             const double Dt = 0.05;
+            const double EffectivePreviewMps = (PreviewSpeedMps >= 0.0) ? PreviewSpeedMps : EntrySpeedMps;
             double StationM = StartStationM;
             for (int32 T = 0; T < OffTicks; ++T)
             {
@@ -246,7 +248,7 @@ bool FTourTrackLimitsTest::RunTest(const FString&)
                 In.StationM = StationM;
                 In.LateralOffsetM = LatM;
                 In.SpeedMps = FMath::Lerp(EntrySpeedMps, ExitSpeedMps, double(T + 1) / double(OffTicks));
-                In.TrackPreviewSpeedMps = EntrySpeedMps;
+                In.TrackPreviewSpeedMps = EffectivePreviewMps;
                 In.SignedCurvatureInvM = CurvInvM;
                 In.DrivenStep2DM = DrivenArcPerTickM;
                 In.MinWheelExcessM = 0.6;
@@ -269,7 +271,7 @@ bool FTourTrackLimitsTest::RunTest(const FString&)
                 In.StationM = StationM;
                 In.LateralOffsetM = 0.0;
                 In.SpeedMps = ExitSpeedMps;
-                In.TrackPreviewSpeedMps = EntrySpeedMps;
+                In.TrackPreviewSpeedMps = EffectivePreviewMps;
                 In.SignedCurvatureInvM = 0.0;
                 In.DrivenStep2DM = ExitSpeedMps * Dt;
                 In.MinWheelExcessM = -2.0;
@@ -345,6 +347,42 @@ bool FTourTrackLimitsTest::RunTest(const FString&)
         TestEqual(TEXT("Blatant chicane cut adds +5.0 s penalty"), CutSteward.GetLedger().TotalPenaltyS, 5.0);
         TestEqual(TEXT("Blatant chicane cut bypasses warning strike count"), CutSteward.GetLedger().WarningCount, 0);
         TestEqual(TEXT("Blatant chicane cut increments SevereCutCount"), CutSteward.GetLedger().SevereCutCount, 1);
+
+        // 10f. Asphalt escape-road slow-yield (Monza T1/T4 bollard slalom: ChordSavings >= 18 m,
+        //      LiveGainS <= 0.0, visibly slowing): MUST NOT draw false +5.0 s SevereCutPenalty5s!
+        FTrackLimitSteward EscapeSteward;
+        EscapeSteward.Reset(EStewardRuleSet::RaceFiaA1);
+        const FStewardEvent EscapeEv = RunExcursion(EscapeSteward, 4200.0, 45.0, 14.0, 1.6, 1.0, 40,
+            0.015, +10.0, 0.0, false, 20.0);
+        TestEqual(TEXT("Escape-road slow-yield emits OffTrackNoGain instead of SevereCutPenalty5s"),
+            EscapeEv.Verdict, EStewardVerdict::OffTrackNoGain);
+        TestEqual(TEXT("Escape-road slow-yield incurs 0.0 s penalty"), EscapeSteward.GetLedger().TotalPenaltyS, 0.0);
+        TestEqual(TEXT("Escape-road slow-yield records 0 SevereCutCount"), EscapeSteward.GetLedger().SevereCutCount, 0);
+        TestEqual(TEXT("Escape-road slow-yield records 0 WarningCount"), EscapeSteward.GetLedger().WarningCount, 0);
+
+        // 10g. Escape-road time-loss yield with partial rejoin acceleration (ChordSavings >= 18 m,
+        //      EstTimeGainS <= 0.0 throughout): MUST NOT draw +5.0 s SevereCutPenalty5s!
+        FTrackLimitSteward YieldAccelSteward;
+        YieldAccelSteward.Reset(EStewardRuleSet::RaceFiaA1);
+        const FStewardEvent YieldAccelEv = RunExcursion(YieldAccelSteward, 4400.0, 42.0, 38.0, 1.6, 1.0, 40,
+            0.015, +10.0, 0.0, false, 20.0);
+        TestNotEqual(TEXT("Time-losing escape excursion never emits SevereCutPenalty5s"),
+            YieldAccelEv.Verdict, EStewardVerdict::SevereCutPenalty5s);
+        TestEqual(TEXT("Time-losing escape excursion incurs 0.0 s penalty"), YieldAccelSteward.GetLedger().TotalPenaltyS, 0.0);
+        TestEqual(TEXT("Time-losing escape excursion records 0 SevereCutCount"), YieldAccelSteward.GetLedger().SevereCutCount, 0);
+
+        // 10h. High-speed straight-line chicane cut (enters at 55 m/s, cuts 20 m/s chicane at 42 m/s,
+        //      ChordSavings >= 18 m, LiveGainS > 0.0): STILL receives immediate +5.0 s SevereCutPenalty5s!
+        FTrackLimitSteward FastCutSteward;
+        FastCutSteward.Reset(EStewardRuleSet::RaceFiaA1);
+        const FStewardEvent FastCutEv = RunExcursion(FastCutSteward, 4600.0, 55.0, 42.0, 4.6, 2.2, 12,
+            0.015, +10.0, 0.0, false, 20.0);
+        TestEqual(TEXT("High-speed straight-line chicane cutter emits SevereCutPenalty5s immediately"),
+            FastCutEv.Verdict, EStewardVerdict::SevereCutPenalty5s);
+        TestEqual(TEXT("High-speed straight-line chicane cutter receives +5.0 s penalty"),
+            FastCutSteward.GetLedger().TotalPenaltyS, 5.0);
+        TestEqual(TEXT("High-speed straight-line chicane cutter increments SevereCutCount"),
+            FastCutSteward.GetLedger().SevereCutCount, 1);
     }
     return true;
 }

@@ -12,6 +12,7 @@ namespace TourTrackRegistry
         SilverstoneGP = 0,
         SpaFrancorchamps = 1,
         SuzukaGP = 2,
+        MonzaGP = 3,
         Count
     };
 
@@ -98,6 +99,21 @@ namespace TourTrackRegistry
         float BaseSkyLightIntensity = 1.50f;
         float DriveShadowDistanceCm = 22000.0f;
         FLinearColor BaseSkyLuminance = FLinearColor(0.95f, 0.985f, 1.03f);
+
+        // Data-driven Noon sun/skylight tints (optional override; neutral defaults preserve existing circuits)
+        bool bOverrideNoonTints = false;
+        FLinearColor NoonSunTint = FLinearColor(1.0f, 0.985f, 0.955f);
+        FLinearColor NoonSkyLightTint = FLinearColor(1.035f, 1.005f, 0.955f);
+
+        // Optional lower-hemisphere bounce tint & OnTrack auto-exposure damping overrides
+        // (defaults match TourLookDev neutral baseline so Silverstone/Spa/Suzuka are bit-identical)
+        bool bOverrideLowerHemisphereTint = false;
+        FLinearColor LowerHemisphereTint = FLinearColor(0.16f, 0.15f, 0.135f);
+        float OnTrackExposureBiasOffset = 0.0f;
+        float OnTrackAutoExposureSpeedUp = 2.5f;
+        float OnTrackAutoExposureSpeedDown = 1.2f;
+        float OnTrackAutoExposureMinBrightness = -0.50f;
+        float OnTrackAutoExposureMaxBrightness = 0.55f;
     };
 
     // Heavy-corner AI telemetry benchmark zone (replaces Silverstone-only zone bounds).
@@ -178,6 +194,7 @@ namespace TourTrackRegistry
         FTelemetryCornerZone TelemetryZones[3];
         TArray<FPhotoAuditView> PhotoAuditViews;
         double MinimapAspectBias = 1.48;
+        double DiagramRotationDeg = 0.0;
 
         TFunction<TSharedRef<const TourCircuit::FTourCircuitSurvey>()> BuildSurvey;
         TFunction<void(ATourTrack&, const TourCircuit::FTourCircuitSurvey&)> BuildWorldTrack;

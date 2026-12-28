@@ -39,6 +39,30 @@ if /i "%~1"=="-Track=spa-francorchamps-gp" (
   shift /1
   goto parse_check_args
 )
+if /i "%~1"=="-Track=Suzuka" (
+  set "TRACK_CLI=-TourTrack=Suzuka "
+  set "TRACK_SUFFIX=_Suzuka"
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=suzuka-gp" (
+  set "TRACK_CLI=-TourTrack=Suzuka "
+  set "TRACK_SUFFIX=_Suzuka"
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=Monza" (
+  set "TRACK_CLI=-TourTrack=Monza "
+  set "TRACK_SUFFIX=_Monza"
+  shift /1
+  goto parse_check_args
+)
+if /i "%~1"=="-Track=monza-gp" (
+  set "TRACK_CLI=-TourTrack=Monza "
+  set "TRACK_SUFFIX=_Monza"
+  shift /1
+  goto parse_check_args
+)
 if /i "%~1"=="-Track=Silverstone" (
   shift /1
   goto parse_check_args

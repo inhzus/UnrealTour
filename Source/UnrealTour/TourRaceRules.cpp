@@ -118,15 +118,20 @@ namespace TourRaceRules
         const double RefSpeedMps = FMath::Max(EntrySpeedMps, PreviewRefSpeedFactor * MeanPreviewMps);
         const double EstTimeGainS = (DeltaStationM / FMath::Max(MinRefSpeedMps, RefSpeedMps)) - ExcursionDurationS;
         const double SpeedRatio = In.SpeedMps / FMath::Max(MinRefSpeedMps, EntrySpeedMps);
+        const bool bVisiblyYielding = (MeanPreviewMps > MinRefSpeedMps)
+            ? (In.SpeedMps < PreviewRefSpeedFactor * MeanPreviewMps && SpeedRatio < SpeedLossRatioThreshold)
+            : (SpeedRatio < SpeedLossRatioThreshold);
 
         Ledger.bCurrentLapClean = false;
 
         // Verdict 1 — Smart Advantage Filter (0 strikes, +0.0 s): never double-punish gravel traps,
-        // track recovery, clear speed loss without a cut, or non-inside off-track excursions with no time gain.
+        // track recovery, clear speed loss without a cut, asphalt escape-road slow-yields that lose time,
+        // or non-inside off-track excursions with no time gain.
         const bool bNoTimeGained =
             bExcursionUsedRecovery
             || (PeakGravelFrac > GravelNoGainFraction)
             || (SpeedRatio < SpeedLossRatioThreshold && ChordSavingsM < SpeedLossMaxChordM)
+            || (EstTimeGainS <= 0.0 && SpeedRatio < SpeedLossRatioThreshold)
             || (EstTimeGainS <= MinGainThresholdS && !bEnteredInsideCorner);
         if (bNoTimeGained)
         {
@@ -136,7 +141,10 @@ namespace TourRaceRules
         }
 
         // Verdict 2 — Blatant Inside Chicane / Apex Cut (immediate +5.0 s, bypasses warning ladder).
-        if (bEnteredInsideCorner && (ChordSavingsM >= SevereCutChordM || EstTimeGainS >= SevereCutTimeGainS))
+        // Gate chord-triggered penalties on positive time gain & non-yielding pace so asphalt escape-road
+        // excursions (e.g. Monza T1/T4) where drivers lose time never draw a false +5.0 s.
+        const bool bSevereChordCut = (ChordSavingsM >= SevereCutChordM) && (EstTimeGainS > 0.0) && !bVisiblyYielding;
+        if (bEnteredInsideCorner && (bSevereChordCut || EstTimeGainS >= SevereCutTimeGainS))
         {
             ++Ledger.SevereCutCount;
             ++Ledger.PenaltyCount;
@@ -288,22 +296,31 @@ namespace TourRaceRules
         }
 
         // Immediate mid-excursion blatant chicane/apex cut enforcement (>= 18.0 m chord savings on corner inside).
+        // Gate on positive live time gain and non-yielding speed so drivers taking an asphalt escape road
+        // (e.g. Monza T1/T4 bollard slalom) who lose time / visibly slow are not falsely penalized +5.0 s.
         if (!bSevereCutEvaluated && !bExcursionUsedRecovery && PeakGravelFrac <= GravelNoGainFraction && bEnteredInsideCorner)
         {
             const double LiveDeltaM = WrapForwardDeltaM(EntryStationM, In.StationM, In.TrackLengthM);
             const double LiveChordSavingsM = LiveDeltaM - DrivenArc2DM;
             if (LiveChordSavingsM >= SevereCutChordM)
             {
-                bSevereCutEvaluated = true;
-                Ledger.bCurrentLapClean = false;
-                ++Ledger.SevereCutCount;
-                ++Ledger.PenaltyCount;
-                Ledger.TotalPenaltyS += SevereCutPenaltyS;
                 const double MeanPreviewMps = (PreviewSpeedSamples > 0) ? (PreviewSpeedSumMps / double(PreviewSpeedSamples)) : 0.0;
                 const double RefSpeedMps = FMath::Max(EntrySpeedMps, PreviewRefSpeedFactor * MeanPreviewMps);
                 const double LiveGainS = (LiveDeltaM / FMath::Max(MinRefSpeedMps, RefSpeedMps)) - ExcursionDurationS;
-                return EmitEvent(EStewardVerdict::SevereCutPenalty5s, Ledger.WarningCount, SevereCutPenaltyS,
-                    LiveChordSavingsM, LiveGainS, BannerPenaltyDurationS, In.RaceElapsedS);
+                const double LiveSpeedRatio = In.SpeedMps / FMath::Max(MinRefSpeedMps, EntrySpeedMps);
+                const bool bVisiblyYielding = (MeanPreviewMps > MinRefSpeedMps)
+                    ? (In.SpeedMps < PreviewRefSpeedFactor * MeanPreviewMps && LiveSpeedRatio < SpeedLossRatioThreshold)
+                    : (LiveSpeedRatio < SpeedLossRatioThreshold);
+                if (LiveGainS > 0.0 && !bVisiblyYielding)
+                {
+                    bSevereCutEvaluated = true;
+                    Ledger.bCurrentLapClean = false;
+                    ++Ledger.SevereCutCount;
+                    ++Ledger.PenaltyCount;
+                    Ledger.TotalPenaltyS += SevereCutPenaltyS;
+                    return EmitEvent(EStewardVerdict::SevereCutPenalty5s, Ledger.WarningCount, SevereCutPenaltyS,
+                        LiveChordSavingsM, LiveGainS, BannerPenaltyDurationS, In.RaceElapsedS);
+                }
             }
         }
 

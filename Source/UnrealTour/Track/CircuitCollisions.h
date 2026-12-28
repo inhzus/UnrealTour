@@ -79,5 +79,6 @@ int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticM
                                 const TArray<FTransform>& Transforms, UPhysicalMaterial* PhysMat,
                                 float MassKg, const TCHAR* NamePrefix,
                                 TArray<TObjectPtr<UPrimitiveComponent>>& OutProps,
-                                bool bUseTransformGroundZ = false);
+                                bool bUseTransformGroundZ = false,
+                                float MaxDrawDistanceCm = 45000.0f);
 }

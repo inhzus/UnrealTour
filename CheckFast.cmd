@@ -62,7 +62,7 @@ rem   -WithSU7            Also run SU7 smoke + 2-lap SU7 AutoDrive (required
 rem                       during iteration when shared GT3/SU7 physics changed).
 rem   -WithGpuLock        Serialize Smoke/Lap/AutoDrive game stages through
 rem                       Tools\WithGpuLock.ps1 (Global\UnrealTourGpuBench).
-rem   -Track=<Circuit>    Circuit selector (Silverstone|Spa; default Silverstone).
+rem   -Track=<Circuit>    Circuit selector (Silverstone|Spa|Suzuka|Monza; default Silverstone).
 rem   -DryRun             Print resolved stages and commands without running
 rem                       Build.cmd or UnrealEditor-Cmd.exe.
 rem   -Help / -h / /?     Show this usage banner and exit 0.
@@ -265,7 +265,7 @@ goto parse_args
 :parse_track_next
 shift /1
 if "%~1"=="" (
-    echo [CheckFast] ERROR: -Track requires a circuit name ^(Silverstone^|Spa^).
+    echo [CheckFast] ERROR: -Track requires a circuit name ^(Silverstone^|Spa^|Suzuka^|Monza^).
     exit /b 2
 )
 set "NEXT_ARG=%~1"
@@ -304,7 +304,31 @@ if /i "!T_IN!"=="spa-francorchamps-gp" (
     set "TRACK_SUFFIX=_Spa"
     exit /b 0
 )
-echo [CheckFast] ERROR: Unknown -Track="!T_IN!". Valid circuits: Silverstone, Spa.
+if /i "!T_IN!"=="Suzuka" (
+    set "TRACK=Suzuka"
+    set "TRACK_CLI=-TourTrack=Suzuka "
+    set "TRACK_SUFFIX=_Suzuka"
+    exit /b 0
+)
+if /i "!T_IN!"=="suzuka-gp" (
+    set "TRACK=Suzuka"
+    set "TRACK_CLI=-TourTrack=Suzuka "
+    set "TRACK_SUFFIX=_Suzuka"
+    exit /b 0
+)
+if /i "!T_IN!"=="Monza" (
+    set "TRACK=Monza"
+    set "TRACK_CLI=-TourTrack=Monza "
+    set "TRACK_SUFFIX=_Monza"
+    exit /b 0
+)
+if /i "!T_IN!"=="monza-gp" (
+    set "TRACK=Monza"
+    set "TRACK_CLI=-TourTrack=Monza "
+    set "TRACK_SUFFIX=_Monza"
+    exit /b 0
+)
+echo [CheckFast] ERROR: Unknown -Track="!T_IN!". Valid circuits: Silverstone, Spa, Suzuka, Monza.
 exit /b 2
 
 :show_help

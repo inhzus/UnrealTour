@@ -272,6 +272,7 @@ public:
     FString GetTvCameraHudLabel() const;
     const FTourTvDirector& GetTvDirector() const { return TvDirector; }
     FTourTvDirectorSnapshot GetTvDirectorSnapshot() const { return TvDirector.GetTvDirectorSnapshot(); }
+    uint32 GetTvCameraCutId() const { return TvCameraCutId; }
     void SetTvBroadcastCameraActive(bool bActive);
     void SetTvAutoBattleEnabled(bool bEnabled);
     void ToggleTvAutoBattle();
@@ -559,6 +560,7 @@ private:
     double TvLosCheckAccumS = 0.0;
     bool bTvLastLosOccluded = false;
     double TvAudioCutEnvelopeTimerS = 0.0;
+    uint32 TvCameraCutId = 0;
     float Steer = 0, ManualDriverSteerDeg = 0, Azimuth = 0, Elevation = 14, Distance = 660;
     TourSteering::FCountersteerAssistState CountersteerAssistState;
     TourBrakeModes::FAutoBrakeState AutoBrakeAssistState;

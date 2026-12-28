@@ -325,6 +325,13 @@ double FTourCircuitSurvey::KerbEnvelopeAt(double StationCm, double SignedLateral
     const double KerbW = KerbStyle.WidthCm;
     const double Across = FMath::Abs(SignedLateralCm) - HalfWidthCm;
     if (Across <= 0.0 || Across >= KerbW) return 0.0;
+
+    const bool bPeriodic = LengthCm > 1.e-6;
+    const double BaseStation = bPeriodic ? WrapStationCm(StationCm) : StationCm;
+    const double Shifts[3] = { bPeriodic ? -LengthCm : 0.0, 0.0, bPeriodic ? LengthCm : 0.0 };
+    const int32 NumShifts = bPeriodic ? 3 : 1;
+
+    double Best = 0.0;
     for (const FBendSpec& Bend : Bends)
     {
         const bool bInside = SignedLateralCm * Bend.SignedAngleRad > 0.0;
@@ -333,13 +340,18 @@ double FTourCircuitSurvey::KerbEnvelopeAt(double StationCm, double SignedLateral
         const double Start = bInside ? Bend.EntryCm + 600.0 : (Bend.EntryCm + Bend.ExitCm) * 0.5 + 500.0;
         const double End = bInside ? Bend.ExitCm - 600.0 : Bend.ExitCm + 1650.0;
         const double Blend = bInside ? 650.0 : 800.0;
-        if (StationCm > Start - Blend && StationCm < End + Blend)
+        for (int32 K = 0; K < NumShifts; ++K)
         {
-            return FMath::SmoothStep(Start - Blend, Start, StationCm) *
-                (1.0 - FMath::SmoothStep(End, End + Blend, StationCm));
+            const double S = BaseStation + Shifts[K];
+            if (S > Start - Blend && S < End + Blend)
+            {
+                const double Env = FMath::SmoothStep(Start - Blend, Start, S) *
+                    (1.0 - FMath::SmoothStep(End, End + Blend, S));
+                Best = FMath::Max(Best, Env);
+            }
         }
     }
-    return 0.0;
+    return Best;
 }
 
 double FTourCircuitSurvey::KerbRumbleAt(double StationCm, double SignedLateralCm, double HalfWidthCm) const

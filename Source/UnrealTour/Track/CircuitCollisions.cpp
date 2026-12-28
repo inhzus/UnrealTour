@@ -581,7 +581,8 @@ int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticM
                                 const TArray<FTransform>& Transforms, UPhysicalMaterial* PhysMat,
                                 float MassKg, const TCHAR* NamePrefix,
                                 TArray<TObjectPtr<UPrimitiveComponent>>& OutProps,
-                                bool bUseTransformGroundZ)
+                                bool bUseTransformGroundZ,
+                                float MaxDrawDistanceCm)
 {
     if (!Owner || !Parent || !Asset || Transforms.IsEmpty()) return 0;
 
@@ -638,12 +639,14 @@ int32 SpawnKnockableStaticProps(AActor* Owner, USceneComponent* Parent, UStaticM
         Visual->SetGenerateOverlapEvents(false);
         Visual->SetCanEverAffectNavigation(false);
         // Item 295 (T1.5): Keep movable knockable prop visuals out of dynamic VSM/HWRT/SDF
-        // caches and cull at 450 m without altering rigid-body collider physics.
+        // caches and cull at MaxDrawDistanceCm (default 450 m; 850 m for long-straight brake boards)
+        // without altering rigid-body collider physics.
+        const float EffectiveMaxDrawDistanceCm = FMath::Max(0.0f, MaxDrawDistanceCm);
         Visual->SetCastShadow(false);
         Visual->bVisibleInRayTracing = false;
         Visual->bAffectDistanceFieldLighting = false;
-        Visual->LDMaxDrawDistance = 45000.0f;
-        Visual->SetCachedMaxDrawDistance(45000.0f);
+        Visual->LDMaxDrawDistance = EffectiveMaxDrawDistanceCm;
+        Visual->SetCachedMaxDrawDistance(EffectiveMaxDrawDistanceCm);
         Visual->RegisterComponent();
 
         OutProps.Add(Collider);

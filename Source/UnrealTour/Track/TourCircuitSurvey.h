@@ -76,6 +76,8 @@ namespace TourCircuit
         double InnerLipCm = 14.0;
         FLinearColor PrimaryColor = FLinearColor(0.58f, 0.028f, 0.020f);
         FLinearColor SecondaryColor = FLinearColor(0.76f, 0.750f, 0.700f);
+        FLinearColor TertiaryColor = FLinearColor(0.58f, 0.028f, 0.020f);
+        int32 StripeColorCount = 2;
         FLinearColor AntiCutColor = FLinearColor(0.026f, 0.138f, 0.076f);
         bool bUseAntiCutAstro = true;
     };
@@ -106,6 +108,41 @@ namespace TourCircuit
         double BridgeSoffitClearanceCm = 620.0; // [Real] cm, net vertical clearance above underpass road
         double OverpassSoffitZCm = 0.0;         // [Real] cm, world Z of overpass bridge soffit underside
         FBox2D AabbCm = FBox2D(ForceInit);      // [Real] cm, world XY footprint of crossover bridge deck
+    };
+
+    // Non-drivable overhead structure zone (e.g. Monza historic banking viaduct underpass,
+    // gantries, pedestrian bridges), decoupled from drivable Figure-8 FCrossoverZone.
+    struct FOverheadStructureZone
+    {
+        double StartM = 0.0;
+        double EndM = 0.0;
+        double SoffitZCm = 0.0;
+        double DeckThicknessCm = 0.0;
+        double PierClearanceCm = 0.0;
+        FBox AabbCm = FBox(EForceInit::ForceInit);
+    };
+
+    // Trackside acoustic corridor classification (consumed by TourSound / TourModeAudio).
+    enum class EAcousticZoneKind : uint8
+    {
+        Open,
+        UnderpassBridge,
+        ConcretePitWall,
+        TightBarrierCanyon
+    };
+
+    // Per-station acoustic reflection/reverb corridor metadata.
+    struct FAcousticZone
+    {
+        double StartM = 0.0;
+        double EndM = 0.0;
+        EAcousticZoneKind Kind = EAcousticZoneKind::Open;
+        int8 WallSide = 0;
+        float ReverbBoost = 0.0f;
+        float MaxSlapDistM = 0.0f;
+        float ForcedWallDistM = 0.0f;
+        float AttackSec = 0.05f;
+        float ReleaseSec = 0.10f;
     };
 
     // Immutable 3D circuit geometry snapshot shared across GT, AI, UI, and 960 Hz Chaos PT.
@@ -141,6 +178,8 @@ namespace TourCircuit
         FStartingGridConfig StartingGrid;
         FKerbStyle KerbStyle;
         FCrossoverZone Crossover;
+        TArray<FOverheadStructureZone> OverheadStructures;
+        TArray<FAcousticZone> AcousticZones;
 
         // Populate all derived 3D arrays, bounds, slopes, vertical curvature, and start transform.
         void BuildFromRows(const TArray<FSurveyRow3D>& Rows, const TArray<FBendSpec>& InBends);

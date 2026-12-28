@@ -257,4 +257,119 @@ bool FTourTrackElevation3DTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourWave0SharedContractTest, "UnrealTour.Track.Wave0SharedContract",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourWave0SharedContractTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+
+    // 1. Append-only ETourCircuitId preserves 0/1/2 indices and reserves MonzaGP = 3.
+    TestEqual(TEXT("SilverstoneGP == 0"), static_cast<uint8>(ETourCircuitId::SilverstoneGP), static_cast<uint8>(0));
+    TestEqual(TEXT("SpaFrancorchamps == 1"), static_cast<uint8>(ETourCircuitId::SpaFrancorchamps), static_cast<uint8>(1));
+    TestEqual(TEXT("SuzukaGP == 2"), static_cast<uint8>(ETourCircuitId::SuzukaGP), static_cast<uint8>(2));
+    TestEqual(TEXT("MonzaGP == 3"), static_cast<uint8>(ETourCircuitId::MonzaGP), static_cast<uint8>(3));
+    TestEqual(TEXT("ETourCircuitId::Count == 4"), static_cast<uint8>(ETourCircuitId::Count), static_cast<uint8>(4));
+
+    // Existing 3 tracks stay registered with neutral Wave 0 defaults (bit-identical behavior).
+    const TArray<FTourTrackDescriptor>& AllTracks = FTourTrackRegistry::All();
+    TestEqual(TEXT("Wave 0 keeps 3 active registered tracks"), AllTracks.Num(), 3);
+    for (const FTourTrackDescriptor& Desc : AllTracks)
+    {
+        TestEqual(TEXT("DiagramRotationDeg defaults to 0.0"), Desc.DiagramRotationDeg, 0.0);
+        TestFalse(TEXT("bOverrideNoonTints defaults false"), Desc.Atmosphere.bOverrideNoonTints);
+        TestFalse(TEXT("bOverrideLowerHemisphereTint defaults false"), Desc.Atmosphere.bOverrideLowerHemisphereTint);
+        TestEqual(TEXT("OnTrackExposureBiasOffset defaults 0.0"), Desc.Atmosphere.OnTrackExposureBiasOffset, 0.0f);
+        TestTrue(TEXT("OnTrackAutoExposureSpeedUp defaults 2.5"),
+            FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedUp, 2.5f, 1.e-6f));
+        TestTrue(TEXT("OnTrackAutoExposureSpeedDown defaults 1.2"),
+            FMath::IsNearlyEqual(Desc.Atmosphere.OnTrackAutoExposureSpeedDown, 1.2f, 1.e-6f));
+        TestEqual(TEXT("KerbStyle StripeColorCount defaults 2"), Desc.KerbStyle.StripeColorCount, 2);
+    }
+
+    // 2. KerbEnvelopeAt multi-bend Max-wrap & periodic S/F wrap (P0 fix for back-to-back chicanes).
+    FTourCircuitSurvey Survey;
+    Survey.LengthCm = 100000.0; // 1000 m closed loop
+    Survey.KerbStyle.WidthCm = 103.0;
+    Survey.KerbStyle.StripeColorCount = 3;
+    Survey.KerbStyle.PrimaryColor = FLinearColor(0.02f, 0.36f, 0.11f);   // Verde
+    Survey.KerbStyle.SecondaryColor = FLinearColor(0.86f, 0.86f, 0.84f); // Bianco
+    Survey.KerbStyle.TertiaryColor = FLinearColor(0.64f, 0.03f, 0.02f);  // Rosso
+    TestEqual(TEXT("FKerbStyle supports 3-stripe Tricolore"), Survey.KerbStyle.StripeColorCount, 3);
+
+    // Back-to-back chicane: Bend 1 (right turn, outer exit kerb on LEFT extending to 15000 + 1650 + 800 = 17450 cm)
+    // immediately followed by Bend 2 (left turn, inner apex kerb on LEFT active at [15500 + 600 .. 20500 - 600]).
+    FBendSpec Chicane1;
+    Chicane1.Name = FName(TEXT("ChicaneT1"));
+    Chicane1.EntryCm = 10000.0;
+    Chicane1.ExitCm = 15000.0;
+    Chicane1.SignedAngleRad = +1.2; // Right turn -> outer exit kerb on LEFT (-Lat)
+    Chicane1.bHasInnerKerb = true;
+    Chicane1.bHasOuterKerb = true;
+
+    FBendSpec Chicane2;
+    Chicane2.Name = FName(TEXT("ChicaneT2"));
+    Chicane2.EntryCm = 15500.0;
+    Chicane2.ExitCm = 20500.0;
+    Chicane2.SignedAngleRad = -1.2; // Left turn -> inner apex kerb on LEFT (-Lat)
+    Chicane2.bHasInnerKerb = true;
+    Chicane2.bHasOuterKerb = true;
+
+    // Final corner whose outer exit kerb wraps across S/F (LengthCm = 100000 -> +1650 cm).
+    FBendSpec FinalCorner;
+    FinalCorner.Name = FName(TEXT("ParabolicaWrap"));
+    FinalCorner.EntryCm = 95500.0;
+    FinalCorner.ExitCm = 99400.0;
+    FinalCorner.SignedAngleRad = +1.4; // Right turn -> outer exit kerb on LEFT (-Lat) wraps past 100000 cm
+    FinalCorner.bHasInnerKerb = true;
+    FinalCorner.bHasOuterKerb = true;
+
+    Survey.Bends = {Chicane1, Chicane2, FinalCorner};
+
+    const double HalfW = 600.0;
+    const double LeftKerbLat = -(HalfW + 50.0);
+
+    // At 17050 cm on the LEFT side, Chicane1 outer exit tail is decaying (< 0.5) while Chicane2 inner apex is 1.0.
+    const double OverlapEnv = Survey.KerbEnvelopeAt(17050.0, LeftKerbLat, HalfW);
+    TestTrue(FString::Printf(TEXT("KerbEnvelopeAt takes Max across overlapping chicane bends (got %.4f, expected 1.0)"), OverlapEnv),
+        FMath::IsNearlyEqual(OverlapEnv, 1.0, 1.e-6));
+
+    // Periodic wrap past LengthCm: station +500 cm and station -500 cm both resolve FinalCorner's wrapped outer exit kerb.
+    const double WrappedPosEnv = Survey.KerbEnvelopeAt(500.0, LeftKerbLat, HalfW);
+    const double WrappedNegEnv = Survey.KerbEnvelopeAt(-500.0, LeftKerbLat, HalfW);
+    TestTrue(FString::Printf(TEXT("KerbEnvelopeAt wraps across S/F at +500 cm (got %.4f > 0.99)"), WrappedPosEnv),
+        WrappedPosEnv > 0.99);
+    TestTrue(FString::Printf(TEXT("KerbEnvelopeAt wraps negative station -500 cm (got %.4f > 0.99)"), WrappedNegEnv),
+        WrappedNegEnv > 0.99);
+    TestEqual(TEXT("KerbEnvelopeAt returns 0.0 inside asphalt"), Survey.KerbEnvelopeAt(17050.0, -HalfW + 10.0, HalfW), 0.0);
+
+    // 3. Decoupled OverheadStructures & AcousticZones never activate drivable Figure-8 FCrossoverZone.
+    FOverheadStructureZone Viaduct;
+    Viaduct.StartM = 3420.0;
+    Viaduct.EndM = 3465.0;
+    Viaduct.SoffitZCm = 610.0;
+    Viaduct.DeckThicknessCm = 140.0;
+    Viaduct.PierClearanceCm = 350.0;
+    Viaduct.AabbCm = FBox(FVector(-2000.0, -2000.0, 0.0), FVector(2000.0, 2000.0, 750.0));
+    Survey.OverheadStructures.Add(Viaduct);
+
+    FAcousticZone UnderpassAudio;
+    UnderpassAudio.StartM = 3420.0;
+    UnderpassAudio.EndM = 3465.0;
+    UnderpassAudio.Kind = EAcousticZoneKind::UnderpassBridge;
+    UnderpassAudio.WallSide = 0;
+    UnderpassAudio.ReverbBoost = 0.65f;
+    UnderpassAudio.MaxSlapDistM = 18.0f;
+    UnderpassAudio.ForcedWallDistM = 7.5f;
+    Survey.AcousticZones.Add(UnderpassAudio);
+
+    TestFalse(TEXT("Populating OverheadStructures/AcousticZones keeps FCrossoverZone inactive"), Survey.Crossover.bActive);
+    TestEqual(TEXT("OverheadStructures populated"), Survey.OverheadStructures.Num(), 1);
+    TestEqual(TEXT("AcousticZones populated"), Survey.AcousticZones.Num(), 1);
+    TestEqual(TEXT("AcousticZone default AttackSec"), UnderpassAudio.AttackSec, 0.05f);
+    TestEqual(TEXT("AcousticZone default ReleaseSec"), UnderpassAudio.ReleaseSec, 0.10f);
+
+    return true;
+}
 #endif

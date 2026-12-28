@@ -1,5 +1,6 @@
 #pragma once
 #include "UltraDrive.h"
+#include "TourAero.h"
 #include "TourVehicle.h"
 #include "TourPhysicsCore.h"
 #include "TourSteering.h"
@@ -111,7 +112,43 @@ inline constexpr double Su7FloorFrontOverhangM  = 0.5 * 0.01 * (SU7Layout.Front 
 inline constexpr double Su7FloorRearOverhangM   = 0.5 * 0.01 * (SU7Layout.Front + SU7Layout.Rear); // m (1.50 m), [Real] symmetric SU7 underbody rear pitch arm
 
 // [Real/Source] Legacy SU7 non-bAeroGT front downforce share (matching TourAero::FAeroMap::Production 40/60).
-inline constexpr double LegacySu7FrontAeroShare=0.40;            // dimensionless
+inline constexpr double LegacySu7FrontAeroShare=0.40;            // dimensionless, [Real]
+// [Real/Estimated] Shared chassis origin height & legacy SU7 aero proxy bounds (Physics 1.0 Pillar B).
+inline constexpr double NominalChassisOriginHeightM=0.50;        // m (500 mm), [Real] static chassis origin height above flat road
+inline constexpr double LegacySu7AeroStaticRideHeightM=0.10;     // m (100 mm), [Real] SU7 road-car static aero ride height
+inline constexpr double LegacySu7AeroMinRideHeightM=0.015;       // m (15 mm), [Tuned] SU7 minimum aero ride-height clamp
+inline constexpr double LegacySu7AeroMaxRideHeightM=0.45;        // m (450 mm), [Tuned] SU7 maximum aero ride-height clamp
+inline constexpr double MaxAntiGeometryFrac=0.50;                // dimensionless, [Tuned] upper safety clamp on anti-dive / anti-squat fraction
+inline constexpr double MinGeometrySpanM=0.50;                   // m, [Tuned] minimum wheelbase/track denominator safety floor
+inline constexpr double MinRollCenterHeightM=-0.10;              // m (-100 mm), [Tuned] lower physical safety bound on roll-center height
+inline constexpr double MaxRollCenterCgRatio=0.50;               // dimensionless, [Tuned] upper RC/CG height ratio cap for kinematic lateral load transfer
+inline constexpr double DefaultGravityAccelMps2=9.81;            // m/s^2, [Real] standard gravitational acceleration fallback
+inline constexpr double DefaultGyroTorqueLimitNm=400.0;          // N*m, [Tuned] safety clamp on front-wheel steering gyroscopic precession torque
+
+// [Real] Exact zero-sum kinematic lateral load transfer through axle roll center:
+//   dFz_RC = (Fy_axle * h_RC) / TrackM
+// Positive Fy_axle (+Y right turn) loads the outer left wheel (+dFz_RC) and unloads
+// the inner right wheel (-dFz_RC). Clamped symmetrically by both unilateral 0 N floor
+// and MaxLoadN ceiling so the applied pair (+dFz, -dFz) is strictly zero-sum.
+inline double ApplyRollCenterLoadTransfer(
+    double FyAxleN, double RollCenterHeightM, double TrackM, double CgHeightM,
+    double MaxLoadN, double& InOutLeftLoadN, double& InOutRightLoadN)
+{
+    if (!FMath::IsFinite(FyAxleN) || !FMath::IsFinite(RollCenterHeightM)
+        || !FMath::IsFinite(TrackM) || TrackM < MinGeometrySpanM)
+    {
+        return 0.0;
+    }
+    const double MaxRcM = FMath::Max(0.05, MaxRollCenterCgRatio * FMath::Max(0.10, CgHeightM));
+    const double SafeRcM = FMath::Clamp(RollCenterHeightM, MinRollCenterHeightM, MaxRcM);
+    const double RawTransferN = (FyAxleN * SafeRcM) / TrackM;
+    const double MaxPosN = FMath::Min(InOutRightLoadN, FMath::Max(0.0, MaxLoadN - InOutLeftLoadN));
+    const double MaxNegN = FMath::Min(InOutLeftLoadN, FMath::Max(0.0, MaxLoadN - InOutRightLoadN));
+    const double AppliedN = FMath::Clamp(RawTransferN, -MaxNegN, MaxPosN);
+    InOutLeftLoadN += AppliedN;
+    InOutRightLoadN -= AppliedN;
+    return AppliedN;
+}
 
 // [Real/Estimated] Tire contact-patch footprint geometry constants (SI m).
 // Longitudinal patch half-length = 135 mm (270 mm contact length); lateral half-width
@@ -233,79 +270,53 @@ inline TourSurface::FFloorConfig MakeFloorConfig(bool bUseGt3)
     return Cfg;
 }
 
+// Table-driven constexpr POD registry for FIA GT3 underbody floor geometry (Huracan..McLaren720S).
+struct FGt3FloorGeometryRow
+{
+    double StaticHeightM;
+    double PlankClearanceM;
+    double FrontOverhangM;
+    double RearOverhangM;
+    double WidthM;
+};
+
+inline constexpr FGt3FloorGeometryRow Gt3FloorTable[5] = {
+    { Gt3FloorStaticHeightM,         Gt3FloorPlankClearanceM,         Gt3FloorFrontOverhangM,         Gt3FloorRearOverhangM,         Gt3FloorWidthM },
+    { Porsche992FloorStaticHeightM,  Porsche992FloorPlankClearanceM,  Porsche992FloorFrontOverhangM,  Porsche992FloorRearOverhangM,  Porsche992FloorWidthM },
+    { MercedesAmgFloorStaticHeightM, MercedesAmgFloorPlankClearanceM, MercedesAmgFloorFrontOverhangM, MercedesAmgFloorRearOverhangM, MercedesAmgFloorWidthM },
+    { BmwM4FloorStaticHeightM,       BmwM4FloorPlankClearanceM,       BmwM4FloorFrontOverhangM,       BmwM4FloorRearOverhangM,       BmwM4FloorWidthM },
+    { McLaren720SFloorStaticHeightM, McLaren720SFloorPlankClearanceM, McLaren720SFloorFrontOverhangM, McLaren720SFloorRearOverhangM, McLaren720SFloorWidthM },
+};
+
 inline TourSurface::FFloorConfig MakeFloorConfigForVehicle(ETourVehicleId Id, bool bUseGt3)
 {
     TourSurface::FFloorConfig Cfg = MakeFloorConfig(bUseGt3);
     if (!bUseGt3) return Cfg;
-    switch (Id)
-    {
-    case ETourVehicleId::Porsche992Gt3R:
-        Cfg.ClearanceM = Porsche992FloorPlankClearanceM;
-        Cfg.CgFromFrontM = Porsche992FloorFrontOverhangM;
-        Cfg.WheelbaseM = Porsche992FloorFrontOverhangM + Porsche992FloorRearOverhangM;
-        Cfg.TrackM = Porsche992FloorWidthM;
-        break;
-    case ETourVehicleId::MercedesAmgGt3Evo:
-        Cfg.ClearanceM = MercedesAmgFloorPlankClearanceM;
-        Cfg.CgFromFrontM = MercedesAmgFloorFrontOverhangM;
-        Cfg.WheelbaseM = MercedesAmgFloorFrontOverhangM + MercedesAmgFloorRearOverhangM;
-        Cfg.TrackM = MercedesAmgFloorWidthM;
-        break;
-    case ETourVehicleId::BmwM4Gt3:
-        Cfg.ClearanceM = BmwM4FloorPlankClearanceM;
-        Cfg.CgFromFrontM = BmwM4FloorFrontOverhangM;
-        Cfg.WheelbaseM = BmwM4FloorFrontOverhangM + BmwM4FloorRearOverhangM;
-        Cfg.TrackM = BmwM4FloorWidthM;
-        break;
-    case ETourVehicleId::McLaren720SGt3:
-        Cfg.ClearanceM = McLaren720SFloorPlankClearanceM;
-        Cfg.CgFromFrontM = McLaren720SFloorFrontOverhangM;
-        Cfg.WheelbaseM = McLaren720SFloorFrontOverhangM + McLaren720SFloorRearOverhangM;
-        Cfg.TrackM = McLaren720SFloorWidthM;
-        break;
-    case ETourVehicleId::HuracanGt3:
-    default:
-        break;
-    }
+    const int32 RawIdx = static_cast<int32>(Id) - 1;
+    const int32 RowIdx = (RawIdx >= 0 && RawIdx < UE_ARRAY_COUNT(Gt3FloorTable)) ? RawIdx : 0;
+    const FGt3FloorGeometryRow& Row = Gt3FloorTable[RowIdx];
+    Cfg.ClearanceM = Row.PlankClearanceM;
+    Cfg.CgFromFrontM = Row.FrontOverhangM;
+    Cfg.WheelbaseM = Row.FrontOverhangM + Row.RearOverhangM;
+    Cfg.TrackM = Row.WidthM;
     return Cfg;
 }
 
 inline void GetFloorGeometryForVehicle(ETourVehicleId Id, double& OutStaticHeightM, double& OutFrontOverhangM, double& OutRearOverhangM)
 {
-    switch (Id)
+    if (Id == ETourVehicleId::Su7Ultra)
     {
-    case ETourVehicleId::Su7Ultra:
         OutStaticHeightM = Su7FloorStaticHeightM;
         OutFrontOverhangM = Su7FloorFrontOverhangM;
         OutRearOverhangM = Su7FloorRearOverhangM;
-        break;
-    case ETourVehicleId::Porsche992Gt3R:
-        OutStaticHeightM = Porsche992FloorStaticHeightM;
-        OutFrontOverhangM = Porsche992FloorFrontOverhangM;
-        OutRearOverhangM = Porsche992FloorRearOverhangM;
-        break;
-    case ETourVehicleId::MercedesAmgGt3Evo:
-        OutStaticHeightM = MercedesAmgFloorStaticHeightM;
-        OutFrontOverhangM = MercedesAmgFloorFrontOverhangM;
-        OutRearOverhangM = MercedesAmgFloorRearOverhangM;
-        break;
-    case ETourVehicleId::BmwM4Gt3:
-        OutStaticHeightM = BmwM4FloorStaticHeightM;
-        OutFrontOverhangM = BmwM4FloorFrontOverhangM;
-        OutRearOverhangM = BmwM4FloorRearOverhangM;
-        break;
-    case ETourVehicleId::McLaren720SGt3:
-        OutStaticHeightM = McLaren720SFloorStaticHeightM;
-        OutFrontOverhangM = McLaren720SFloorFrontOverhangM;
-        OutRearOverhangM = McLaren720SFloorRearOverhangM;
-        break;
-    case ETourVehicleId::HuracanGt3:
-    default:
-        OutStaticHeightM = Gt3FloorStaticHeightM;
-        OutFrontOverhangM = Gt3FloorFrontOverhangM;
-        OutRearOverhangM = Gt3FloorRearOverhangM;
-        break;
+        return;
     }
+    const int32 RawIdx = static_cast<int32>(Id) - 1;
+    const int32 RowIdx = (RawIdx >= 0 && RawIdx < UE_ARRAY_COUNT(Gt3FloorTable)) ? RawIdx : 0;
+    const FGt3FloorGeometryRow& Row = Gt3FloorTable[RowIdx];
+    OutStaticHeightM = Row.StaticHeightM;
+    OutFrontOverhangM = Row.FrontOverhangM;
+    OutRearOverhangM = Row.RearOverhangM;
 }
 constexpr double Mass=TourUltra::FSpec::Mass, Ratio=Mass/1300.;
 inline double LoadN(double Static,double Travel,double Speed)
@@ -776,6 +787,16 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     double FloorRearOverhangM=Gt3FloorRearOverhangM;
     GetFloorGeometryForVehicle(bGT3Profile ? Prof.VehicleId : ETourVehicleId::Su7Ultra,
         FloorStaticHeightM, FloorFrontOverhangM, FloorRearOverhangM);
+    double Gt3AeroRefFrontM = LegacySu7AeroStaticRideHeightM;
+    double Gt3AeroRefRearM = LegacySu7AeroStaticRideHeightM;
+    if (bUseGt3Susp)
+    {
+        TourAero::GetStaticRideHeightsM(Prof.VehicleId, Gt3AeroRefFrontM, Gt3AeroRefRearM);
+    }
+    const FVector InitRight = State.R.GetRightVector();
+    const double InitAyMps2 = (State.W ^ State.V) | InitRight;
+    double PrevAxleFyFrontN = bUseGt3Susp ? (BodyMass * InitAyMps2 * Prof.StaticFrontShare) : 0.0;
+    double PrevAxleFyRearN = bUseGt3Susp ? (BodyMass * InitAyMps2 * (1.0 - Prof.StaticFrontShare)) : 0.0;
     const double PatchHL=ContactPatchHalfLengthM;
     Result.SlipTelemetry=TourSlip::FCarSlipTelemetrySnapshot{};
     for (int32 J=0; J<N; ++J)
@@ -799,7 +820,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             BumpAll[4]={}, LoadAll[4]={}, ArbAll[4]={};
         double BodyZAll[4]={}, BodyVzAll[4]={}, RoadZAll[4]={}, RoadVzAll[4]={},
             MeshRoadZAll[4]={}, MeshRoadVzAll[4]={}, StaticAll[4]={};
-        const double GravityAccel=State.Gravity!=0. ? -State.Gravity : 9.81;
+        const double GravityAccel=State.Gravity!=0. ? -State.Gravity : DefaultGravityAccelMps2;
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
@@ -811,7 +832,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 BodyMass*GravityAccel*(I<2?Prof.RearAxleM:Prof.FrontAxleM)/(2.*WheelbaseM) :
                 Mass*GravityAccel*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
             const double Vcomp=-Speed.Z;
-            BodyZAll[I]=Mount.Z-.50;
+            BodyZAll[I]=Mount.Z-NominalChassisOriginHeightM;
             BodyVzAll[I]=Speed.Z;
             StaticAll[I]=Static;
             RoadZAll[I]=BodyZAll[I]-TourVehicle::TravelLimit-1.;
@@ -866,9 +887,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.SurfaceKind=Patch.CenterSurfaceKind;
                         P.Normal=FVector::UpVector;
                         RoadZAll[I]=P.Ground.Z;
-                        const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
-                        P.Supported=Raw>=-.12 && Raw<.50;
-                        P.Travel=FMath::Clamp(Raw,-.12,.12);
+                        const double Raw=NominalChassisOriginHeightM+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
+                        P.Supported=Raw>=-TourVehicle::TravelLimit && Raw<NominalChassisOriginHeightM;
+                        P.Travel=FMath::Clamp(Raw,-TourVehicle::TravelLimit,TourVehicle::TravelLimit);
                         SurfaceKind[I]=P.Supported ? Patch.CenterSurfaceKind : -1;
                         const auto Corner=bUseGt3Susp
                             ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,Vcomp,I<2)
@@ -917,7 +938,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                                 ValidMaxH=FMath::Max(ValidMaxH,S.HeightM);
                             }
                         }
-                        const bool bStepBarrier=(ValidMaxH-ValidMinH)>.12;
+                        const bool bStepBarrier=(ValidMaxH-ValidMinH)>TourVehicle::TravelLimit;
                         for (int32 K=0; K<Patch.Count; ++K)
                         {
                             const auto& S=Patch.Samples[K];
@@ -925,9 +946,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             const double W=FMath::Max(0.,S.Weight);
                             if (W<=0.) continue;
                             TotalW+=W;
-                            const double Raw=.50+S.HeightM-Mount.Z-Speed.Z*(.5*H);
-                            if (Raw<-.12 || Raw>=.50) continue; // outside travel / wall step
-                            if (bStepBarrier && S.HeightM>ValidMinH+.12) continue; // barrier/step top, not drivable
+                            const double Raw=NominalChassisOriginHeightM+S.HeightM-Mount.Z-Speed.Z*(.5*H);
+                            if (Raw<-TourVehicle::TravelLimit || Raw>=NominalChassisOriginHeightM) continue; // outside travel / wall step
+                            if (bStepBarrier && S.HeightM>ValidMinH+TourVehicle::TravelLimit) continue; // barrier/step top, not drivable
                             if (ActiveN>=TourContactGeometry::MaxFootprintSamples) break;
                             FActiveSample& A=Active[ActiveN++];
                             A.Ground=S.Ground; A.Normal=S.Normal; A.Weight=W; A.Raw=Raw;
@@ -1050,9 +1071,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 P.Ground=Center;
                 P.Ground.Z=Height(P.Ground,P.Beyond);
                 RoadZAll[I]=P.Ground.Z;
-                const double Raw=.50+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
-                P.Supported=Raw>=-.12 && Raw<.50;
-                P.Travel=FMath::Clamp(Raw,-.12,.12);
+                const double Raw=NominalChassisOriginHeightM+P.Ground.Z-Mount.Z-Speed.Z*(.5*H);
+                P.Supported=Raw>=-TourVehicle::TravelLimit && Raw<NominalChassisOriginHeightM;
+                P.Travel=FMath::Clamp(Raw,-TourVehicle::TravelLimit,TourVehicle::TravelLimit);
                 SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
                 const auto Corner=bUseGt3Susp
                     ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,Vcomp,I<2)
@@ -1215,10 +1236,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 const double RefBodyVz=bHubGrounded ? MeshRoadVzAll[I] : BodyVzAll[I];
                 const double HubRelV=Vehicle->UnsprungVz[I]-RefBodyVz;
                 const double HubDamper=bUseGt3Susp
-                    ? TourVehicle::DamperForceSpec(SuspSpec,HubRelV)
+                    ? TourVehicle::DamperForceSpec(SuspSpec,HubRelV,I<2)
                     : TourVehicle::DamperForceBase(HubRelV)*MassRatio;
                 const double HubTanC=bUseGt3Susp
-                    ? TourVehicle::DamperTangentSpec(SuspSpec,HubRelV)
+                    ? TourVehicle::DamperTangentSpec(SuspSpec,HubRelV,I<2)
                     : TourVehicle::DamperTangentBase(HubRelV,MassRatio);
                 const double PreTravel=FMath::Clamp(Vehicle->UnsprungZ[I]-BodyZAll[I],
                     -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
@@ -1287,13 +1308,13 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Samples[2].Supported && Samples[3].Supported &&
             LoadAll[0]>0. && LoadAll[1]>0. && LoadAll[2]>0. && LoadAll[3]>0.)
         {
-            const double AntiDiveFrac=FMath::Clamp(SuspLut.AntiDivePct[0]/100.,0.,.50);
-            const double AntiSquatFrac=FMath::Clamp(SuspLut.AntiSquatPct[2]/100.,0.,.50);
+            const double AntiDiveFrac=FMath::Clamp(SuspLut.AntiDivePct[0]/100.,0.,MaxAntiGeometryFrac);
+            const double AntiSquatFrac=FMath::Clamp(SuspLut.AntiSquatPct[2]/100.,0.,MaxAntiGeometryFrac);
             double AxleTransfer=0.;
             if (Vehicle->LastAxleFxFrontN<0.)
-                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(SuspSpec.CgHeightM/FMath::Max(.5,WheelbaseM));
+                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(SuspSpec.CgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
             if (Vehicle->LastAxleFxRearN>0.)
-                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(SuspSpec.CgHeightM/FMath::Max(.5,WheelbaseM));
+                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(SuspSpec.CgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
             const double HalfTransfer=.5*AxleTransfer;
             const double MaxF=FMath::Min(LoadAll[2],LoadAll[3]);
             const double MaxR=FMath::Min(LoadAll[0],LoadAll[1]);
@@ -1302,6 +1323,24 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             LoadAll[1]=FMath::Clamp(LoadAll[1]+Clamped,0.,SuspSpec.MaxLoadN);
             LoadAll[2]=FMath::Clamp(LoadAll[2]-Clamped,0.,SuspSpec.MaxLoadN);
             LoadAll[3]=FMath::Clamp(LoadAll[3]-Clamped,0.,SuspSpec.MaxLoadN);
+        }
+        // Physics 1.0 Pillar B: exact zero-sum kinematic roll-center lateral load transfer
+        // using precomputed SuspLut.RollCenterHeightM[4]: dFz_RC = +/- (Fy_axle * h_RC) / T.
+        if (bUseGt3Susp)
+        {
+            const double AxleTrackM=FMath::Max(MinGeometrySpanM,2.*Prof.HalfTrackM);
+            if (Samples[0].Supported && Samples[1].Supported && LoadAll[0]>0. && LoadAll[1]>0.)
+            {
+                const double FrontRcM=.5*(SuspLut.RollCenterHeightM[0]+SuspLut.RollCenterHeightM[1]);
+                ApplyRollCenterLoadTransfer(PrevAxleFyFrontN,FrontRcM,AxleTrackM,SuspSpec.CgHeightM,
+                    SuspSpec.MaxLoadN,LoadAll[0],LoadAll[1]);
+            }
+            if (Samples[2].Supported && Samples[3].Supported && LoadAll[2]>0. && LoadAll[3]>0.)
+            {
+                const double RearRcM=.5*(SuspLut.RollCenterHeightM[2]+SuspLut.RollCenterHeightM[3]);
+                ApplyRollCenterLoadTransfer(PrevAxleFyRearN,RearRcM,AxleTrackM,SuspSpec.CgHeightM,
+                    SuspSpec.MaxLoadN,LoadAll[2],LoadAll[3]);
+            }
         }
         const FVector Up=State.R.GetUpVector();
         const FVector Right=State.R.GetRightVector();
@@ -1381,8 +1420,24 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Vehicle->AeroDraft=FMath::Clamp(Input.AeroDraft,0.,1.);
             if (Vehicle->bAeroGT)
             {
-                Vehicle->AeroRideHeightFrontM=FMath::Clamp(.10-.5*(TravelAll[0]+TravelAll[1]),.015,.45);
-                Vehicle->AeroRideHeightRearM=FMath::Clamp(.10-.5*(TravelAll[2]+TravelAll[3]),.015,.45);
+                if (bUseGt3Susp)
+                {
+                    Vehicle->AeroRideHeightFrontM=FMath::Clamp(
+                        Gt3AeroRefFrontM-.5*(TravelAll[0]+TravelAll[1]),
+                        TourAero::FiaMinAeroRideHeightM,TourAero::FiaMaxAeroRideHeightM);
+                    Vehicle->AeroRideHeightRearM=FMath::Clamp(
+                        Gt3AeroRefRearM-.5*(TravelAll[2]+TravelAll[3]),
+                        TourAero::FiaMinAeroRideHeightM,TourAero::FiaMaxAeroRideHeightM);
+                }
+                else
+                {
+                    Vehicle->AeroRideHeightFrontM=FMath::Clamp(
+                        LegacySu7AeroStaticRideHeightM-.5*(TravelAll[0]+TravelAll[1]),
+                        LegacySu7AeroMinRideHeightM,LegacySu7AeroMaxRideHeightM);
+                    Vehicle->AeroRideHeightRearM=FMath::Clamp(
+                        LegacySu7AeroStaticRideHeightM-.5*(TravelAll[2]+TravelAll[3]),
+                        LegacySu7AeroMinRideHeightM,LegacySu7AeroMaxRideHeightM);
+                }
                 Vehicle->AeroPitchRad=FMath::Asin(FMath::Clamp(Forward | RoadUp,-.35,.35));
                 Vehicle->AeroRollRad=FMath::Atan2(-(Right | RoadUp),FMath::Max(.1,Up | RoadUp));
                 Vehicle->AeroYawRad=FMath::Atan2(State.V|Right,
@@ -1428,6 +1483,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Vehicle->AssistDownforceN=Power.DownN;
             Vehicle->LastAxleFxFrontN=Power.Wheel[0].Fx+Power.Wheel[1].Fx;
             Vehicle->LastAxleFxRearN=Power.Wheel[2].Fx+Power.Wheel[3].Fx;
+        }
+        if (bUseGt3Susp)
+        {
+            PrevAxleFyFrontN=Power.Wheel[0].LateralN+Power.Wheel[1].LateralN;
+            PrevAxleFyRearN=Power.Wheel[2].LateralN+Power.Wheel[3].LateralN;
         }
         FVector StartHoldWheelForce[4]={
             FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector
@@ -1715,7 +1775,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             {
                 const double AvgFrontOmega=.5*(Power.Wheel[0].WheelOmegaRad+Power.Wheel[1].WheelOmegaRad);
                 // Gyroscopic precession: tau = 2 * I_w * (omega_spin x omega_steer) along longitudinal roll axis.
-                const double GyroRollNm=FMath::Clamp(2.*TourUltra::FSpec::WheelInertiaKgM2*AvgFrontOmega*Vehicle->AssistSteerRateRadS,-400.,400.);
+                const double GyroRollNm=FMath::Clamp(2.*TourUltra::FSpec::WheelInertiaKgM2*AvgFrontOmega*Vehicle->AssistSteerRateRadS,
+                    -DefaultGyroTorqueLimitNm,DefaultGyroTorqueLimitNm);
                 const FVector Tgyro=Forward*GyroRollNm;
                 Step.TorqueTire+=Tgyro;
                 Torque+=Tgyro;
@@ -1743,8 +1804,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     && Samples[2].Supported && Samples[3].Supported;
                 if (bAllSupported)
                 {
-                    FloorDivePitchRad=(FrontHeave-RearHeave)/FMath::Max(.5,WheelbaseM);
-                    FloorRollRad=.5*((TravelAll[1]-TravelAll[0])+(TravelAll[3]-TravelAll[2]))/FMath::Max(.5,Prof.TrackM);
+                    FloorDivePitchRad=(FrontHeave-RearHeave)/FMath::Max(MinGeometrySpanM,WheelbaseM);
+                    FloorRollRad=.5*((TravelAll[1]-TravelAll[0])+(TravelAll[3]-TravelAll[2]))/FMath::Max(MinGeometrySpanM,Prof.TrackM);
                 }
                 else
                 {

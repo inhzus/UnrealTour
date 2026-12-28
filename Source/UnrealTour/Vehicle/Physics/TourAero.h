@@ -21,124 +21,136 @@ namespace TourAero
 {
 using TourUltra::FSpec;
 
-// [Estimated] GT3 downforce-coupled aerodynamic yaw-rate damping derivative
-// referenced to WheelbaseM^2 and Gt3YawDampRefSpeedMps (50 m/s = 180 km/h):
-// Mz_damp = -Q * SideArea * C_nr * WheelbaseM^2 * (r / V_ref). Scales with
-// dynamic pressure Q = 0.5*rho*V^2 (rear wing endplates + diffuser strakes),
-// vanishes at V=0, preserves low-speed agility, and logs directly into
-// Out.YawMomentNm for exact ForceGraphReport 10/10 closure.
-inline constexpr double Gt3YawRateDampingCoeff = 3.60; // [Estimated] dimensionless
-inline constexpr double Gt3YawDampRefSpeedMps = 50.0;  // [Estimated] m/s (180 km/h aero-dominant reference speed)
-inline constexpr double MaxAeroYawRateRadS = 8.0;      // [Tuned] rad/s, safety clamp on yaw-rate aero damping input
+// [Tuned] Physics 1.0 Pillar B: GT3 true linear-V aerodynamic yaw-rate damping
+// derivative (Milliken & Milliken N_r = -Q * SideArea * C_nr * L^2 * (r / max(V_min, V))):
+// because dynamic pressure Q ~ V^2 while endplate induced sideslip dBeta = r*L/V ~ 1/V,
+// physical aero yaw damping scales linearly with airspeed V (vanishing cleanly at V=0),
+// removing excessive 220-250 km/h high-speed over-damping (3.60 -> 2.70) while preserving
+// authentic mid-speed yaw stability & <= 18% 220 km/h lane-change overshoot guardrail.
+inline constexpr double Gt3YawRateDampingCoeff = 2.70; // dimensionless, [Tuned]
+inline constexpr double Gt3YawDampRefSpeedMps = 50.0;  // m/s (180 km/h), [Estimated] nominal aero-dominant reference speed
+inline constexpr double Gt3YawDampMinSpeedMps = 10.0;  // m/s (36 km/h), [Tuned] low-speed denominator floor for r / V
+inline constexpr double MaxAeroYawRateRadS = 8.0;      // rad/s, [Tuned] safety clamp on yaw-rate aero damping input
+
+// [Real/Estimated] Physics 1.0 Pillar B FIA GT3 58 mm front splitter + 72-76 mm
+// rear diffuser rake aero platform constants (zero magic numbers; disabled on SU7
+// Production/GTRoadCar maps for 100% bit-identical EV compatibility).
+inline constexpr double FiaGroundEffectRefSpanM = 0.28;   // m, [Real/Tuned] shared F/R ground-effect normalization span (+2.2..3.0%/deg rake pitch shift, zero symmetric-heave CoP creep)
+inline constexpr double FiaStallTransitionLowM = 0.014;   // m (14.0 mm), [Real/Estimated] lower floor of C^1 gentle splitter stall transition
+inline constexpr double FiaStallTransitionHighM = 0.022;  // m (22.0 mm), [Real/Estimated] upper onset of C^1 gentle splitter stall transition
+inline constexpr double FiaStallDownforceFactor = 0.65;   // dimensionless, [Real/Estimated] stalled-floor axle retention factor (upper body/wing stays attached)
+inline constexpr double FiaMinAeroRideHeightM = 0.010;    // m (10.0 mm), [Real/Estimated] physical minimum GT3 aero ride-height clamp
+inline constexpr double FiaMaxAeroRideHeightM = 0.450;    // m (450 mm), [Tuned] maximum GT3 aero ride-height clamp
+inline constexpr double FiaRakeDragCoeffPerRad = 1.25;    // dimensionless, [Real/Estimated] +1 deg dynamic rake adds +2.18% diffuser/wing induced drag
+inline constexpr double FiaHeaveDragCoeffPerM = 0.45;     // 1/m, [Real/Estimated] +10 mm lower mean ride height adds +0.45% ground-effect induced drag
+inline constexpr double MaxRakeDragAngleRad = 0.12;       // rad (~6.9 deg), [Tuned] symmetric dynamic rake angle clamp for drag term
+inline constexpr double MaxHeaveDragM = 0.08;             // m (80 mm), [Tuned] symmetric mean heave clamp for drag term
+inline constexpr double MinRakeDragFrac = 0.0;            // dimensionless, [Tuned] non-negative floor (base FIA BoP CdA is minimum straight drag)
+inline constexpr double MaxRakeDragFrac = 0.25;           // dimensionless, [Tuned] upper bound on rake/heave fractional drag delta
 
 // [Source/Rationale] FIA GT3 (GT World Challenge / Huracan GT3 EVO2) longitudinal
-// slipstream wake envelope (Item 327 / AI 4.1 Wave 2 calibration): peak 40% CdA
-// reduction at close bumper-to-bumper gap, 38 m characteristic decay length,
-// C^1 raised-cosine taper over [78 m, 95 m], and hard physical zero cutoff at
-// 95.0 m (~1.30 s at 265 km/h) so net straight-line slipstream tow exceeds
-// preceding corner dirty-air loss cleanly on Lap 2+ without arcade rubber-banding.
-inline constexpr double Gt3DraftingStrength = 0.40;          // dimensionless peak CdA reduction at DraftFactor=1
-inline constexpr double Gt3DraftingDecayM = 38.0;            // m, characteristic longitudinal wake decay length
-inline constexpr double Gt3DraftingTaperStartM = 78.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
-inline constexpr double Gt3DraftingMaxRangeM = 95.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
+// slipstream wake envelope (Item 327 / AI 4.1 Wave 2 calibration).
+inline constexpr double Gt3DraftingStrength = 0.40;          // dimensionless, [Real/Tuned] peak CdA reduction at DraftFactor=1
+inline constexpr double Gt3DraftingDecayM = 38.0;            // m, [Real/Tuned] characteristic longitudinal wake decay length
+inline constexpr double Gt3DraftingTaperStartM = 78.0;       // m, [Tuned] bumper-to-bumper gap where C^1 cosine cutoff starts
+inline constexpr double Gt3DraftingMaxRangeM = 95.0;         // m, [Real/Tuned] hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
 
-// [Source/Rationale] High-speed GT road car (SU7 Ultra) longitudinal slipstream
-// wake envelope (Item 351 AI 4.2 Wave 2): aligns physical SU7 slipstream decay,
-// C^1 raised-cosine taper, and 95 m zero-wake cutoff with AI spatial-field wake
-// predictions while keeping free-air (DraftFactor=0) forces 100% bit-identical.
-inline constexpr double Su7DraftingStrength = 0.38;          // dimensionless peak CdA reduction at DraftFactor=1
-inline constexpr double Su7DraftingDecayM = 36.0;            // m, characteristic longitudinal wake decay length
-inline constexpr double Su7DraftingTaperStartM = 74.0;       // m, bumper-to-bumper gap where C^1 cosine cutoff starts
-inline constexpr double Su7DraftingMaxRangeM = 95.0;         // m, hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
+// [Source/Rationale] High-speed GT road car (SU7 Ultra) longitudinal slipstream wake envelope.
+inline constexpr double Su7DraftingStrength = 0.38;          // dimensionless, [Real/Tuned] peak CdA reduction at DraftFactor=1
+inline constexpr double Su7DraftingDecayM = 36.0;            // m, [Real/Tuned] characteristic longitudinal wake decay length
+inline constexpr double Su7DraftingTaperStartM = 74.0;       // m, [Tuned] bumper-to-bumper gap where C^1 cosine cutoff starts
+inline constexpr double Su7DraftingMaxRangeM = 95.0;         // m, [Real/Tuned] hard physical zero-wake cutoff (strictly 0 for gap >= 95 m)
 
-// [Source/Rationale] FIA GT3 asymmetric dirty-air downforce washout: low-mounted
-// front splitter & diveplanes lose >2x more downforce in turbulent wake (-14% front)
-// than the elevated rear wing (-6% rear) at DraftFactor=1.0 (~-9.12% net at 39/61
-// balance), preserving authentic front-biased high-speed understeer while stopping
-// catastrophic corner-exit gap blowouts.
-inline constexpr double Gt3DraftingFrontDownforceLoss = 0.14; // dimensionless front-axle downforce loss at DraftFactor=1
-inline constexpr double Gt3DraftingRearDownforceLoss = 0.06;  // dimensionless rear-axle downforce loss at DraftFactor=1
+// [Source/Rationale] FIA GT3 asymmetric dirty-air downforce washout.
+inline constexpr double Gt3DraftingFrontDownforceLoss = 0.14; // dimensionless, [Real/Estimated] front-axle downforce loss at DraftFactor=1
+inline constexpr double Gt3DraftingRearDownforceLoss = 0.06;  // dimensionless, [Real/Estimated] rear-axle downforce loss at DraftFactor=1
 
-// [Source/Rationale] FIA GT3 turbulent wake lateral half-width expansion geometry:
-// W_wake(d) = min(3.2, 0.5 * W_lead + 0.25 + 0.028 * d) [m], matching ~1.6 deg
-// shear-layer half-angle expansion behind a ~2.05 m GT3 chassis.
-inline constexpr double Gt3WakeBaseMarginM = 0.25;           // m, shear-layer margin outside lead half-width at d=0
-inline constexpr double Gt3WakeSpreadRate = 0.028;           // m/m, lateral wake half-width expansion rate per meter gap
-inline constexpr double Gt3WakeMaxHalfWidthM = 3.20;         // m, coherent slipstream half-width upper cap
+// [Source/Rationale] FIA GT3 turbulent wake lateral half-width expansion geometry.
+inline constexpr double Gt3WakeBaseMarginM = 0.25;           // m, [Estimated] shear-layer margin outside lead half-width at d=0
+inline constexpr double Gt3WakeSpreadRate = 0.028;           // m/m, [Estimated] lateral wake half-width expansion rate per meter gap
+inline constexpr double Gt3WakeMaxHalfWidthM = 3.20;         // m, [Tuned] coherent slipstream half-width upper cap
 
-// [Source/Rationale] Speed-dependent longitudinal wake elongation and safety clamps
-// shared across DraftStrengthAtGap() and Evaluate() (preserves bit-identical legacy
-// road-car wake scaling when DraftingMaxRangeM <= 0).
-inline constexpr double DraftDecayMinM = 0.1;                // m, minimum valid characteristic decay length
-inline constexpr double DraftDecaySpeedOffset = 0.4;         // dimensionless, low-speed decay scale offset
-inline constexpr double DraftDecaySpeedRefMps = 50.0;        // m/s (180 km/h), reference speed for wake elongation
-inline constexpr double DraftDecaySpeedScaleMin = 0.5;       // dimensionless, minimum speed multiplier on decay length
-inline constexpr double DraftDecaySpeedScaleMax = 2.5;       // dimensionless, maximum speed multiplier on decay length
-inline constexpr double DraftDownforceMinFactor = 0.2;       // dimensionless, minimum dirty-air downforce multiplier floor
+// [Source/Rationale] Speed-dependent longitudinal wake elongation and safety clamps.
+inline constexpr double DraftDecayMinM = 0.1;                // m, [Tuned] minimum valid characteristic decay length
+inline constexpr double DraftDecaySpeedOffset = 0.4;         // dimensionless, [Estimated] low-speed decay scale offset
+inline constexpr double DraftDecaySpeedRefMps = 50.0;        // m/s (180 km/h), [Estimated] reference speed for wake elongation
+inline constexpr double DraftDecaySpeedScaleMin = 0.5;       // dimensionless, [Tuned] minimum speed multiplier on decay length
+inline constexpr double DraftDecaySpeedScaleMax = 2.5;       // dimensionless, [Tuned] maximum speed multiplier on decay length
+inline constexpr double DraftDownforceMinFactor = 0.2;       // dimensionless, [Tuned] minimum dirty-air downforce multiplier floor
 
-// [Real/Estimated] Porsche 911 GT3 R (992) swan-neck rear wing, pitch-sensitive front
-// splitter & 39/61 rear-engine FIA GT3 aerodynamic map:
-// CopFromFrontM = 2.519 * (1 - 0.368) = 1.5920 m -> CpBehindCgM = +0.0554 m behind
-// the 39/61 CG (1.5366 m from front axle) for positive weathervane stability at 200-260 km/h.
+// [Real/Estimated] Lamborghini Huracan GT3 EVO2 58/74 mm FIA rake aerodynamic map:
+// CopFromFrontM = 2.650 * (1 - 0.390) = 1.6165 m vs CgFromFrontAxleM = 1.5370 m -> CpBehindCgM = +0.0795 m.
+namespace HuracanAero
+{
+    inline constexpr double CdA = 0.95;                      // m^2, [Real/Tuned] Huracan GT3 EVO2 base drag area
+    inline constexpr double DownArea = 2.40;                 // m^2, [Real/Tuned] Huracan GT3 EVO2 base ClA
+    inline constexpr double FrontBalance = 0.39;             // dimensionless, [Real/Tuned] 39/61 front/rear aero share
+    inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] FIA homologated static front splitter height
+    inline constexpr double RideHeightRefRearM = 0.074;      // m (74.0 mm), [Real/Estimated] static rear diffuser height (+16 mm FIA rake)
+    inline constexpr double RideHeightSensitivity = 0.55;    // dimensionless, [Real/Estimated] ground-effect sensitivity
+    inline constexpr double PitchSensitivity = 0.35;         // dimensionless, [Real/Estimated] pitch attitude sensitivity
+    inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
+    inline constexpr double SideArea = 2.05;                 // m^2, [Real/Estimated] mid-engine V10 coupe side profile
+}
+
+// [Real/Estimated] Porsche 911 GT3 R (992) swan-neck rear wing, 58/72 mm FIA rake aero map:
+// CopFromFrontM = 2.519 * (1 - 0.368) = 1.5920 m -> CpBehindCgM = +0.0554 m behind 39/61 CG.
 namespace Porsche992Aero
 {
-    inline constexpr double CdA = 0.956;                     // m^2, 992 swan-neck drag calibrated for FIA GT3 Silverstone/Spa BoP [Real/Tuned]
-    inline constexpr double DownArea = 2.45;                 // m^2, ClA of 992 swan-neck wing & rear diffuser (L/D = 2.563) [Real/Tuned]
-    inline constexpr double FrontBalance = 0.368;            // dimensionless, 36.8/63.2 front/rear aero share (2.2% rearward of 39/61 CG) [Real/Tuned]
-    inline constexpr double RideHeightRefFrontM = 0.095;     // m, front splitter reference ride height [Estimated]
-    inline constexpr double RideHeightRefRearM = 0.100;      // m, rear diffuser reference ride height [Estimated]
-    inline constexpr double RideHeightSensitivity = 0.62;    // dimensionless, tighter 992 front-splitter ride-height sensitivity [Real/Estimated]
-    inline constexpr double PitchSensitivity = 0.42;         // dimensionless, braking nose-down shifts aero balance forward cleanly [Real/Estimated]
-    inline constexpr double StallRideHeightM = 0.017;        // m, 58.00 mm baked splitter remains stall-free down to 17 mm [Estimated]
-    inline constexpr double SideArea = 2.12;                 // m^2, taller 911 roofline & wide rear haunches [Real/Estimated]
+    inline constexpr double CdA = 0.956;                     // m^2, [Real/Tuned] 992 swan-neck drag calibrated for FIA GT3 BoP
+    inline constexpr double DownArea = 2.45;                 // m^2, [Real/Tuned] ClA of 992 swan-neck wing & rear diffuser (L/D = 2.563)
+    inline constexpr double FrontBalance = 0.368;            // dimensionless, [Real/Tuned] 36.8/63.2 front/rear aero share
+    inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] baked SM_Porsche992GT3R_Shell FIA splitter height
+    inline constexpr double RideHeightRefRearM = 0.072;      // m (72.0 mm), [Real/Estimated] static rear diffuser height (+14 mm FIA rake)
+    inline constexpr double RideHeightSensitivity = 0.62;    // dimensionless, [Real/Estimated] tighter 992 front-splitter ground-effect sensitivity
+    inline constexpr double PitchSensitivity = 0.42;         // dimensionless, [Real/Estimated] pitch attitude sensitivity
+    inline constexpr double StallRideHeightM = 0.017;        // m (17.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
+    inline constexpr double SideArea = 2.12;                 // m^2, [Real/Estimated] taller 911 roofline & wide rear haunches
 }
 
-// [Real/Estimated] Mercedes-AMG GT3 Evo front-mid 51/49 FIA GT3 aerodynamic map:
-// CopFromFrontM = 2.625 * (1 - 0.482) = 1.3598 m vs CgFromFrontAxleM = 1.2863 m ->
-// CpBehindCgM = +0.0735 m behind CG for planted high-speed stability without corner-entry understeer.
+// [Real/Estimated] Mercedes-AMG GT3 Evo front-mid 51/49 58/74 mm FIA rake aerodynamic map:
+// CopFromFrontM = 2.625 * (1 - 0.482) = 1.3598 m vs CgFromFrontAxleM = 1.2863 m -> CpBehindCgM = +0.0735 m.
 namespace MercedesAmgAero
 {
-    inline constexpr double CdA = 0.962;                     // m^2, long-hood AMG GT3 Evo drag calibrated for 3-circuit FIA BoP [Real/Tuned]
-    inline constexpr double DownArea = 2.55;                 // m^2, ClA of AMG front diveplanes, splitter & wing (L/D = 2.651) [Real/Tuned]
-    inline constexpr double FrontBalance = 0.482;            // dimensionless, 48.2/51.8 front/rear aero share (2.8% rearward of 51/49 CG) [Real/Tuned]
-    inline constexpr double RideHeightRefFrontM = 0.098;     // m, front splitter reference ride height [Estimated]
-    inline constexpr double RideHeightRefRearM = 0.102;      // m, rear diffuser reference ride height [Estimated]
-    inline constexpr double RideHeightSensitivity = 0.56;    // dimensionless, stable front-mid splitter ride-height sensitivity [Real/Estimated]
-    inline constexpr double PitchSensitivity = 0.36;         // dimensionless, progressive pitch aero shift [Real/Estimated]
-    inline constexpr double StallRideHeightM = 0.018;        // m, splitter ground-effect stall floor [Estimated]
-    inline constexpr double SideArea = 2.18;                 // m^2, long-hood front-mid coupe side profile [Real/Estimated]
+    inline constexpr double CdA = 0.962;                     // m^2, [Real/Tuned] long-hood AMG GT3 Evo drag calibrated for FIA BoP
+    inline constexpr double DownArea = 2.55;                 // m^2, [Real/Tuned] ClA of AMG front diveplanes, splitter & wing (L/D = 2.651)
+    inline constexpr double FrontBalance = 0.482;            // dimensionless, [Real/Tuned] 48.2/51.8 front/rear aero share
+    inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] FIA homologated static front splitter height
+    inline constexpr double RideHeightRefRearM = 0.074;      // m (74.0 mm), [Real/Estimated] static rear diffuser height (+16 mm FIA rake)
+    inline constexpr double RideHeightSensitivity = 0.56;    // dimensionless, [Real/Estimated] front-mid splitter ground-effect sensitivity
+    inline constexpr double PitchSensitivity = 0.36;         // dimensionless, [Real/Estimated] progressive pitch aero shift
+    inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
+    inline constexpr double SideArea = 2.18;                 // m^2, [Real/Estimated] long-hood front-mid coupe side profile
 }
 
-// [Real/Estimated] BMW M4 GT3 long-wheelbase (2,917 mm) 50/50 FIA GT3 aerodynamic map:
-// CopFromFrontM = 2.917 * (1 - 0.460) = 1.5752 m vs CgFromFrontAxleM = 1.4585 m ->
-// CpBehindCgM = +0.1167 m behind CG for supreme high-speed sweeper composure.
+// [Real/Estimated] BMW M4 GT3 long-wheelbase (2,917 mm) 50/50 58/76 mm FIA rake aerodynamic map:
+// CopFromFrontM = 2.917 * (1 - 0.460) = 1.5752 m vs CgFromFrontAxleM = 1.4585 m -> CpBehindCgM = +0.1167 m.
 namespace BmwM4Aero
 {
-    inline constexpr double CdA = 0.958;                     // m^2, BMW M4 GT3 drag calibrated for 3-circuit FIA BoP [Real/Tuned]
-    inline constexpr double DownArea = 2.46;                 // m^2, ClA of M4 GT3 swan-neck wing & rear diffuser (L/D = 2.568) [Real/Tuned]
-    inline constexpr double FrontBalance = 0.460;            // dimensionless, 46.0/54.0 front/rear aero share (4.0% rearward of 50/50 CG) [Real/Tuned]
-    inline constexpr double RideHeightRefFrontM = 0.100;     // m, front splitter reference ride height [Estimated]
-    inline constexpr double RideHeightRefRearM = 0.102;      // m, rear diffuser reference ride height [Estimated]
-    inline constexpr double RideHeightSensitivity = 0.54;    // dimensionless, benign long-WB ride-height sensitivity [Real/Estimated]
-    inline constexpr double PitchSensitivity = 0.34;         // dimensionless, stable long-WB pitch aero balance [Real/Estimated]
-    inline constexpr double StallRideHeightM = 0.018;        // m, splitter ground-effect stall floor [Estimated]
-    inline constexpr double SideArea = 2.26;                 // m^2, 5.02 m long-WB coupe side profile [Real/Estimated]
+    inline constexpr double CdA = 0.958;                     // m^2, [Real/Tuned] BMW M4 GT3 drag calibrated for FIA BoP
+    inline constexpr double DownArea = 2.46;                 // m^2, [Real/Tuned] ClA of M4 GT3 swan-neck wing & rear diffuser (L/D = 2.568)
+    inline constexpr double FrontBalance = 0.460;            // dimensionless, [Real/Tuned] 46.0/54.0 front/rear aero share
+    inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] FIA homologated static front splitter height
+    inline constexpr double RideHeightRefRearM = 0.076;      // m (76.0 mm), [Real/Estimated] static rear diffuser height (+18 mm FIA rake on 2.917 m WB)
+    inline constexpr double RideHeightSensitivity = 0.54;    // dimensionless, [Real/Estimated] benign long-WB ground-effect sensitivity
+    inline constexpr double PitchSensitivity = 0.34;         // dimensionless, [Real/Estimated] stable long-WB pitch aero balance
+    inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
+    inline constexpr double SideArea = 2.26;                 // m^2, [Real/Estimated] 5.02 m long-WB coupe side profile
 }
 
-// [Real/Estimated] McLaren 720S GT3 mid-engine 42/58 high-efficiency FIA GT3 aerodynamic map:
-// CopFromFrontM = 2.670 * (1 - 0.395) = 1.6154 m vs CgFromFrontAxleM = 1.5486 m ->
-// CpBehindCgM = +0.0668 m behind CG with highest L/D (2.655) in the 5-car FIA GT3 grid.
+// [Real/Estimated] McLaren 720S GT3 mid-engine 42/58 58/74 mm FIA rake aerodynamic map:
+// CopFromFrontM = 2.670 * (1 - 0.395) = 1.6154 m vs CgFromFrontAxleM = 1.5486 m -> CpBehindCgM = +0.0668 m.
 namespace McLaren720SAero
 {
-    inline constexpr double CdA = 0.930;                     // m^2, sleek teardrop cabin & dihedral aero ducting (lowest GT3 drag) [Real/Tuned]
-    inline constexpr double DownArea = 2.45;                 // m^2, high-efficiency underfloor & wing ClA (L/D = 2.634) [Real/Tuned]
-    inline constexpr double FrontBalance = 0.395;            // dimensionless, 39.5/60.5 front/rear aero share (2.5% rearward of 42/58 CG) [Real/Tuned]
-    inline constexpr double RideHeightRefFrontM = 0.096;     // m, low ground-effect front splitter reference height [Estimated]
-    inline constexpr double RideHeightRefRearM = 0.098;      // m, rear diffuser reference height [Estimated]
-    inline constexpr double RideHeightSensitivity = 0.60;    // dimensionless, stronger underfloor ground-effect sensitivity [Real/Estimated]
-    inline constexpr double PitchSensitivity = 0.38;         // dimensionless, crisp mid-engine pitch sensitivity [Real/Estimated]
-    inline constexpr double StallRideHeightM = 0.017;        // m, low splitter stall floor [Estimated]
-    inline constexpr double SideArea = 1.98;                 // m^2, low compact carbon MonoCage II side profile [Real/Estimated]
+    inline constexpr double CdA = 0.930;                     // m^2, [Real/Tuned] sleek teardrop cabin & dihedral aero ducting (lowest GT3 drag)
+    inline constexpr double DownArea = 2.45;                 // m^2, [Real/Tuned] high-efficiency underfloor & wing ClA (L/D = 2.634)
+    inline constexpr double FrontBalance = 0.395;            // dimensionless, [Real/Tuned] 39.5/60.5 front/rear aero share
+    inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] FIA homologated static front splitter height
+    inline constexpr double RideHeightRefRearM = 0.074;      // m (74.0 mm), [Real/Estimated] static rear diffuser height (+16 mm FIA rake)
+    inline constexpr double RideHeightSensitivity = 0.60;    // dimensionless, [Real/Estimated] stronger underfloor ground-effect sensitivity
+    inline constexpr double PitchSensitivity = 0.38;         // dimensionless, [Real/Estimated] crisp mid-engine pitch sensitivity
+    inline constexpr double StallRideHeightM = 0.017;        // m (17.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
+    inline constexpr double SideArea = 1.98;                 // m^2, [Real/Estimated] low compact carbon MonoCage II side profile
 }
 
 struct FAeroMapPoint
@@ -161,17 +173,26 @@ struct FAeroMap
     double TrackM = 1.70;                    // 2 * SU7Layout.HalfTrack * .01
 
     // Ride-height / ground-effect map. RideHeightSensitivity is the fractional
-    // downforce change per fractional height reduction from reference
-    // (0.9 -> 10 % lower ride height gives +9 % downforce before stall).
+    // downforce change per fractional height reduction from reference.
+    // When GroundEffectRefSpanM > 0 (FIA GT3 rake aero), both axles normalize
+    // (Ref - Height) / GroundEffectRefSpanM so symmetric heave preserves CoP
+    // while dynamic rake drives authentic FIA pitch aero balance migration.
+    // When StallTransitionHighM > StallTransitionLowM, a C^1 gentle stall
+    // transition spans [StallTransitionLowM, StallTransitionHighM] (14-22 mm).
     double RideHeightRefFrontM = .10;
     double RideHeightRefRearM = .10;
     double RideHeightSensitivity = 0.;
+    double GroundEffectRefSpanM = 0.;        // m, <= 0 sentinel uses RefM (bit-identical legacy SU7)
     double StallRideHeightM = .03;           // below this the floor stalls and collapses
+    double StallTransitionLowM = 0.;         // m, <= 0 sentinel uses legacy [MinRideHeightM, StallRideHeightM]
+    double StallTransitionHighM = 0.;        // m, > StallTransitionLowM enables gentle FIA C^1 stall zone
     double MinRideHeightM = .015;
     double MaxRideHeightM = .45;
     double StallDownforceFactor = .35;
     double MinGroundEffectFactor = .35;
     double MaxGroundEffectFactor = 2.5;
+    double RakeDragCoeffPerRad = 0.;         // dimensionless, 0 = disabled (bit-identical legacy SU7)
+    double HeaveDragCoeffPerM = 0.;          // 1/m, 0 = disabled (bit-identical legacy SU7)
     bool bUseRideHeightTable = false;
     TArray<FAeroMapPoint> FrontRideHeightCurve; // optional lookup table, overrides analytic
     TArray<FAeroMapPoint> RearRideHeightCurve;
@@ -195,13 +216,7 @@ struct FAeroMap
     double CoolingOpenTempC = 70.;
     double CoolingFullTempC = 120.;
 
-    // Drafting wake: a multi-car caller feeds DraftFactor from
-    // DraftStrengthAtGap(), or directly as a normalized 0..1 tow strength.
-    // Optional per-axle dirty-air downforce loss fields default to <= 0
-    // (sentinel: fall back to scalar DraftingDownforceLoss for bit-identical
-    // isotropic behavior on non-GT3 maps). Optional DraftingMaxRangeM > 0
-    // enforces a C^1 cosine cutoff over [DraftingTaperStartM, DraftingMaxRangeM]
-    // to exact 0.0 at >= DraftingMaxRangeM.
+    // Drafting wake parameters.
     double DraftingStrength = 0.;
     double DraftingDownforceLoss = 0.;
     double DraftingFrontDownforceLoss = -1.; // dimensionless, <= 0 sentinel falls back to DraftingDownforceLoss
@@ -214,17 +229,16 @@ struct FAeroMap
     // Production-compatible calibrated map: exactly the scalar drag and
     // downforce curves, 40/60 split, no attitude/cooling/draft sensitivity.
     static FAeroMap Production();
-    // Rich GT road-car map: modest ground-effect, pitch/roll balance, yaw drag,
-    // cooling and drafting. Its level reference point is still exactly the
-    // production drag/downforce curve.
+    // Rich GT road-car map (SU7 Ultra): untouched 100% bit-identical baseline.
     static FAeroMap GTRoadCar();
-    // Fixed-wing GT3 race car map (Lamborghini Huracan GT3): high downforce
-    // (ClA 2.40) and drag (CdA 0.95), 39 % front aero balance, 2.65 m
-    // wheelbase and 42/58 static weight distribution.
+    // Fixed-wing FIA GT3 race car map (Lamborghini Huracan GT3 EVO2, 58/74 mm rake).
     static FAeroMap GT3Race();
-    // Per-vehicle aero map dispatch (Wave 1 physics-2 override slot for Porsche992Gt3R).
+    // Per-vehicle aero map dispatch via table-driven constexpr POD registry.
     static FAeroMap ForVehicle(const TourUltra::FVehicleProfile& Profile);
 };
+
+// Single source of truth for static FIA GT3 (or legacy SU7) front/rear aero reference ride heights.
+void GetStaticRideHeightsM(ETourVehicleId Id, double& OutFrontM, double& OutRearM);
 
 struct FAeroState
 {
@@ -241,13 +255,14 @@ struct FAeroState
 
 struct FAeroOutput
 {
-    double DragN = 0.;          // total drag incl. yaw, cooling and draft
-    double BaseDragN = 0.;      // free-air straight drag
+    double DragN = 0.;          // total drag incl. rake, yaw, cooling and draft
+    double BaseDragN = 0.;      // free-air straight drag at static reference ride height
+    double RakeDragN = 0.;      // dynamic rake & ride-height induced drag increment
     double YawDragN = 0.;       // yaw-induced increment
     double CoolingDragN = 0.;   // duct opening drag
     double DownforceN = 0.;     // total downforce
-    double FrontDownN = 0.;     // front axle share (40 % at level reference)
-    double RearDownN = 0.;      // rear axle share (60 % at level reference)
+    double FrontDownN = 0.;     // front axle share
+    double RearDownN = 0.;      // rear axle share
     double LeftDownN = 0.;      // left side share
     double RightDownN = 0.;     // right side share
     double FrontLeftDownN = 0., FrontRightDownN = 0.;
@@ -276,21 +291,14 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map);
 
 // Ground-effect downforce factor for one end of the car. Uses the lookup
 // table when enabled and populated (linear clamped interpolation), otherwise
-// the analytic sensitivity with a bounded stall collapse below StallRideHeightM.
+// the analytic sensitivity with a bounded gentle stall transition.
 double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool bFront,
                         bool* bStalled = nullptr);
 
-// Normalized wake strength in [0,1] at a following distance GapM. 0 at gap 0
-// would be fully inside the wake (strength 1); decays with gap and extends
-// with speed. When Map.DraftingMaxRangeM > 0, applies a C^1 cosine taper over
-// [DraftingTaperStartM, DraftingMaxRangeM] and returns strictly 0.0 for
-// GapM >= DraftingMaxRangeM. Returns 0 when drafting is disabled.
+// Normalized wake strength in [0,1] at a following distance GapM.
 double DraftStrengthAtGap(double GapM, double SpeedMps, const FAeroMap& Map);
 
-// Lateral slipstream wake half-width (m) at bumper-to-bumper gap GapM (m) behind
-// a lead car of full width LeadWidthM (m):
-//   W_wake(d) = min(Gt3WakeMaxHalfWidthM, 0.5 * LeadWidthM + Gt3WakeBaseMarginM + Gt3WakeSpreadRate * max(0, d))
-// Returns 0 for non-finite inputs.
+// Lateral slipstream wake half-width (m) at bumper-to-bumper gap GapM (m).
 double WakeHalfWidthM(double GapM, double LeadWidthM);
 
 // Scalar shortcuts that mirror the production compatibility path exactly.

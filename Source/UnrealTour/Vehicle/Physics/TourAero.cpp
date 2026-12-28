@@ -4,20 +4,105 @@ namespace TourAero
 {
 namespace
 {
-    double DynamicPressureForce(double Rho, double Area, double Speed)
+    // Named SI clamping and map calibration constants (zero inline magic numbers).
+    inline constexpr double TableFactorMin = 0.05;         // dimensionless, [Tuned] lower clamp for ride-height LUT
+    inline constexpr double TableFactorMax = 5.0;          // dimensionless, [Tuned] upper clamp for ride-height LUT
+    inline constexpr double MinRefHeightM = 1.e-4;         // m, [Tuned] valid positive reference ride-height floor
+    inline constexpr double AttitudePitchMaxRad = 0.35;    // rad (~20 deg), [Tuned] aero pitch input clamp
+    inline constexpr double AttitudeRollMaxRad = 0.35;     // rad (~20 deg), [Tuned] aero roll input clamp
+    inline constexpr double AttitudeYawMaxRad = 1.20;      // rad (~69 deg), [Tuned] aero yaw input clamp
+    inline constexpr double PitchFactorMin = 0.05;         // dimensionless, [Tuned] lower clamp on per-axle pitch factor
+    inline constexpr double PitchFactorMax = 2.50;         // dimensionless, [Tuned] upper clamp on per-axle pitch factor
+    inline constexpr double TotalPitchFactorMin = 0.20;    // dimensionless, [Tuned] lower clamp on total pitch downforce scale
+    inline constexpr double TotalPitchFactorMax = 2.00;    // dimensionless, [Tuned] upper clamp on total pitch downforce scale
+    inline constexpr double YawDownforceMin = 0.20;        // dimensionless, [Tuned] lower clamp on yaw downforce retention
+    inline constexpr double RollShiftMax = 0.45;           // dimensionless, [Tuned] max lateral aero balance transfer fraction
+    inline constexpr double RollLossMin = 0.20;            // dimensionless, [Tuned] minimum downforce retention under extreme roll
+    inline constexpr double MinSideShare = 0.05;           // dimensionless, [Tuned] lower clamp on L/R downforce split
+    inline constexpr double MaxSideShare = 0.95;           // dimensionless, [Tuned] upper clamp on L/R downforce split
+    inline constexpr double MinValidTrackM = 0.50;         // m, [Tuned] minimum valid profile track override
+    inline constexpr double MinWheelbaseM = 0.50;          // m, [Tuned] denominator safety floor for rake angle calculation
+    inline constexpr double LevelCoolantTempC = 25.0;      // degC, [Real] ambient closed-duct reference coolant temperature
+    inline constexpr double LegacySu7RideHeightRefM = 0.10;// m, [Real] SU7 road-car static aero reference ride height
+
+    // Named SI SU7 GTRoadCar() aero parameters (100% bit-identical to pre-Physics 1.0 baseline).
+    namespace Su7RoadAero
     {
-        return .5 * Rho * Area * Speed * Speed;
+        inline constexpr double RideHeightSensitivity = 0.90;  // dimensionless, [Estimated]
+        inline constexpr double PitchSensitivity = 0.55;       // dimensionless, [Estimated]
+        inline constexpr double PitchTotalSensitivity = -0.06; // dimensionless, [Estimated]
+        inline constexpr double RollSensitivity = 0.28;        // dimensionless, [Estimated]
+        inline constexpr double RollTotalLoss = 0.03;          // dimensionless, [Estimated]
+        inline constexpr double YawDrag = 0.85;                // dimensionless, [Estimated]
+        inline constexpr double YawDownforceLoss = 0.18;       // dimensionless, [Estimated]
+        inline constexpr double SideArea = 2.15;               // m^2, [Real/Estimated]
+        inline constexpr double SideForceCoeff = 1.60;         // dimensionless, [Estimated]
+        inline constexpr double SideForceMaxCoeff = 1.10;      // dimensionless, [Estimated]
+        inline constexpr double CoolingDragCdA = 0.045;        // m^2, [Estimated]
+        inline constexpr double CoolingOpenTempC = 70.0;       // degC, [Real]
+        inline constexpr double CoolingFullTempC = 120.0;      // degC, [Real]
+        inline constexpr double DraftingDownforceLoss = 0.14;  // dimensionless, [Estimated]
     }
 
-    double Safe(double Value, double Fallback)
+    // Named SI shared FIA GT3 race aero parameters.
+    namespace Gt3CommonAero
     {
-        return FMath::IsFinite(Value) ? Value : Fallback;
+        inline constexpr double HuracanWheelbaseM = 2.65;      // m, [Real] Huracan GT3 EVO2 wheelbase
+        inline constexpr double HuracanCgFromFrontM = 1.537;   // m, [Real] Huracan 42/58 CG from front axle
+        inline constexpr double HuracanTrackM = 1.60;          // m, [Real] Huracan track width
+        inline constexpr double PitchTotalSensitivity = -0.05; // dimensionless, [Estimated]
+        inline constexpr double RollSensitivity = 0.20;        // dimensionless, [Estimated]
+        inline constexpr double RollTotalLoss = 0.02;          // dimensionless, [Estimated]
+        inline constexpr double YawDrag = 0.85;                // dimensionless, [Estimated]
+        inline constexpr double YawDownforceLoss = 0.18;       // dimensionless, [Estimated]
+        inline constexpr double SideForceCoeff = 1.55;         // dimensionless, [Estimated]
+        inline constexpr double SideForceMaxCoeff = 1.10;      // dimensionless, [Estimated]
+        inline constexpr double DraftingDownforceLoss = 0.14;  // dimensionless, [Real/Estimated]
     }
+
+    // Table-driven constexpr POD registry for all 5 FIA GT3 aero maps.
+    struct FGt3AeroRow
+    {
+        double RideHeightRefFrontM;
+        double RideHeightRefRearM;
+        double RideHeightSensitivity;
+        double PitchSensitivity;
+        double StallRideHeightM;
+        double SideArea;
+    };
+
+    inline constexpr FGt3AeroRow Gt3AeroTable[5] = {
+        { // [0] ETourVehicleId::HuracanGt3
+            HuracanAero::RideHeightRefFrontM, HuracanAero::RideHeightRefRearM,
+            HuracanAero::RideHeightSensitivity, HuracanAero::PitchSensitivity,
+            HuracanAero::StallRideHeightM, HuracanAero::SideArea
+        },
+        { // [1] ETourVehicleId::Porsche992Gt3R
+            Porsche992Aero::RideHeightRefFrontM, Porsche992Aero::RideHeightRefRearM,
+            Porsche992Aero::RideHeightSensitivity, Porsche992Aero::PitchSensitivity,
+            Porsche992Aero::StallRideHeightM, Porsche992Aero::SideArea
+        },
+        { // [2] ETourVehicleId::MercedesAmgGt3Evo
+            MercedesAmgAero::RideHeightRefFrontM, MercedesAmgAero::RideHeightRefRearM,
+            MercedesAmgAero::RideHeightSensitivity, MercedesAmgAero::PitchSensitivity,
+            MercedesAmgAero::StallRideHeightM, MercedesAmgAero::SideArea
+        },
+        { // [3] ETourVehicleId::BmwM4Gt3
+            BmwM4Aero::RideHeightRefFrontM, BmwM4Aero::RideHeightRefRearM,
+            BmwM4Aero::RideHeightSensitivity, BmwM4Aero::PitchSensitivity,
+            BmwM4Aero::StallRideHeightM, BmwM4Aero::SideArea
+        },
+        { // [4] ETourVehicleId::McLaren720SGt3
+            McLaren720SAero::RideHeightRefFrontM, McLaren720SAero::RideHeightRefRearM,
+            McLaren720SAero::RideHeightSensitivity, McLaren720SAero::PitchSensitivity,
+            McLaren720SAero::StallRideHeightM, McLaren720SAero::SideArea
+        },
+    };
 
     double TableFactor(const TArray<FAeroMapPoint>& Curve, double HeightM)
     {
         if (Curve.Num() == 0) return 1.;
-        if (Curve.Num() == 1) return FMath::Max(.05, Curve[0].Factor);
+        if (Curve.Num() == 1) return FMath::Max(TableFactorMin, Curve[0].Factor);
         // The map is a setup-time table; sort a local copy only if needed so
         // evaluation is always deterministic and robust to unsorted input.
         const TArray<FAeroMapPoint>* Source = &Curve;
@@ -32,19 +117,33 @@ namespace
             Source = &Sorted;
         }
         const TArray<FAeroMapPoint>& P = *Source;
-        if (HeightM <= P[0].HeightM) return FMath::Clamp(P[0].Factor, .05, 5.);
-        if (HeightM >= P.Last().HeightM) return FMath::Clamp(P.Last().Factor, .05, 5.);
+        if (HeightM <= P[0].HeightM) return FMath::Clamp(P[0].Factor, TableFactorMin, TableFactorMax);
+        if (HeightM >= P.Last().HeightM) return FMath::Clamp(P.Last().Factor, TableFactorMin, TableFactorMax);
         for (int32 I = 1; I < P.Num(); ++I)
         {
             if (HeightM <= P[I].HeightM)
             {
                 const double Span = P[I].HeightM - P[I - 1].HeightM;
                 const double T = Span > 1.e-12 ? (HeightM - P[I - 1].HeightM) / Span : 0.;
-                return FMath::Clamp(FMath::Lerp(P[I - 1].Factor, P[I].Factor, T), .05, 5.);
+                return FMath::Clamp(FMath::Lerp(P[I - 1].Factor, P[I].Factor, T), TableFactorMin, TableFactorMax);
             }
         }
         return 1.;
     }
+}
+
+void GetStaticRideHeightsM(ETourVehicleId Id, double& OutFrontM, double& OutRearM)
+{
+    if (Id == ETourVehicleId::Su7Ultra)
+    {
+        OutFrontM = LegacySu7RideHeightRefM;
+        OutRearM = LegacySu7RideHeightRefM;
+        return;
+    }
+    const int32 RawIdx = static_cast<int32>(Id) - 1;
+    const int32 RowIdx = (RawIdx >= 0 && RawIdx < UE_ARRAY_COUNT(Gt3AeroTable)) ? RawIdx : 0;
+    OutFrontM = Gt3AeroTable[RowIdx].RideHeightRefFrontM;
+    OutRearM = Gt3AeroTable[RowIdx].RideHeightRefRearM;
 }
 
 FAeroMap FAeroMap::Production()
@@ -56,21 +155,21 @@ FAeroMap FAeroMap::Production()
 FAeroMap FAeroMap::GTRoadCar()
 {
     FAeroMap Map;
-    Map.RideHeightSensitivity = .90;
-    Map.PitchSensitivity = .55;       // 1 deg nose-up shifts ~1 % of downforce rearward
-    Map.PitchTotalSensitivity = -.06; // slight total loss with pitch
-    Map.RollSensitivity = .28;
-    Map.RollTotalLoss = .03;
-    Map.YawDrag = .85;
-    Map.YawDownforceLoss = .18;
-    Map.SideArea = 2.15;
-    Map.SideForceCoeff = 1.60;
-    Map.SideForceMaxCoeff = 1.10;
-    Map.CoolingDragCdA = .045;
-    Map.CoolingOpenTempC = 70.;
-    Map.CoolingFullTempC = 120.;
+    Map.RideHeightSensitivity = Su7RoadAero::RideHeightSensitivity;
+    Map.PitchSensitivity = Su7RoadAero::PitchSensitivity;
+    Map.PitchTotalSensitivity = Su7RoadAero::PitchTotalSensitivity;
+    Map.RollSensitivity = Su7RoadAero::RollSensitivity;
+    Map.RollTotalLoss = Su7RoadAero::RollTotalLoss;
+    Map.YawDrag = Su7RoadAero::YawDrag;
+    Map.YawDownforceLoss = Su7RoadAero::YawDownforceLoss;
+    Map.SideArea = Su7RoadAero::SideArea;
+    Map.SideForceCoeff = Su7RoadAero::SideForceCoeff;
+    Map.SideForceMaxCoeff = Su7RoadAero::SideForceMaxCoeff;
+    Map.CoolingDragCdA = Su7RoadAero::CoolingDragCdA;
+    Map.CoolingOpenTempC = Su7RoadAero::CoolingOpenTempC;
+    Map.CoolingFullTempC = Su7RoadAero::CoolingFullTempC;
     Map.DraftingStrength = Su7DraftingStrength;
-    Map.DraftingDownforceLoss = .14;
+    Map.DraftingDownforceLoss = Su7RoadAero::DraftingDownforceLoss;
     Map.DraftingDecayM = Su7DraftingDecayM;
     Map.DraftingTaperStartM = Su7DraftingTaperStartM;
     Map.DraftingMaxRangeM = Su7DraftingMaxRangeM;
@@ -80,38 +179,37 @@ FAeroMap FAeroMap::GTRoadCar()
 FAeroMap FAeroMap::GT3Race()
 {
     FAeroMap Map;
-    Map.CdA = 0.95;
-    Map.DownArea = 2.40;
-    // [Source/Rationale] Huracan GT3 EVO2 static CG is 42/58 (CgFromFrontAxleM = 1.537 m on
-    // 2.65 m wheelbase). Real mid-engine FIA GT3 aero setups run ~39% front downforce share
-    // (3% rearward of static weight) so Center of Pressure sits behind CG (CopFromFrontM =
-    // 1.617 m -> CpBehindCgM = +0.080 m), keeping gripF < 0.420 for weathervane yaw stability
-    // at 180-260 km/h while preserving crisp turn-in and trail-brake rotation.
-    Map.FrontBalance = 0.39;
-    Map.WheelbaseM = 2.65;
-    Map.CgFromFrontAxleM = 1.537;
-    Map.TrackM = 1.60;
-    Map.RideHeightRefFrontM = .10;
-    Map.RideHeightRefRearM = .10;
-    Map.RideHeightSensitivity = .55;
-    // [Rationale] GT3 race splitter stalls only near ground bottoming (18 mm)
-    // rather than road-car 30 mm so hard 260 km/h braking dive stays smooth.
-    Map.StallRideHeightM = .018;
-    Map.PitchSensitivity = .35;
-    Map.PitchTotalSensitivity = -.05;
-    Map.RollSensitivity = .20;
-    Map.RollTotalLoss = .02;
-    Map.YawDrag = .85;
-    Map.YawDownforceLoss = .18;
-    Map.SideArea = 2.05;
-    Map.SideForceCoeff = 1.55;
-    Map.SideForceMaxCoeff = 1.10;
+    Map.CdA = HuracanAero::CdA;
+    Map.DownArea = HuracanAero::DownArea;
+    Map.FrontBalance = HuracanAero::FrontBalance;
+    Map.WheelbaseM = Gt3CommonAero::HuracanWheelbaseM;
+    Map.CgFromFrontAxleM = Gt3CommonAero::HuracanCgFromFrontM;
+    Map.TrackM = Gt3CommonAero::HuracanTrackM;
+    Map.RideHeightRefFrontM = HuracanAero::RideHeightRefFrontM;
+    Map.RideHeightRefRearM = HuracanAero::RideHeightRefRearM;
+    Map.RideHeightSensitivity = HuracanAero::RideHeightSensitivity;
+    Map.GroundEffectRefSpanM = FiaGroundEffectRefSpanM;
+    Map.StallRideHeightM = HuracanAero::StallRideHeightM;
+    Map.StallTransitionLowM = FiaStallTransitionLowM;
+    Map.StallTransitionHighM = FiaStallTransitionHighM;
+    Map.MinRideHeightM = FiaMinAeroRideHeightM;
+    Map.MaxRideHeightM = FiaMaxAeroRideHeightM;
+    Map.StallDownforceFactor = FiaStallDownforceFactor;
+    Map.RakeDragCoeffPerRad = FiaRakeDragCoeffPerRad;
+    Map.HeaveDragCoeffPerM = FiaHeaveDragCoeffPerM;
+    Map.PitchSensitivity = HuracanAero::PitchSensitivity;
+    Map.PitchTotalSensitivity = Gt3CommonAero::PitchTotalSensitivity;
+    Map.RollSensitivity = Gt3CommonAero::RollSensitivity;
+    Map.RollTotalLoss = Gt3CommonAero::RollTotalLoss;
+    Map.YawDrag = Gt3CommonAero::YawDrag;
+    Map.YawDownforceLoss = Gt3CommonAero::YawDownforceLoss;
+    Map.SideArea = HuracanAero::SideArea;
+    Map.SideForceCoeff = Gt3CommonAero::SideForceCoeff;
+    Map.SideForceMaxCoeff = Gt3CommonAero::SideForceMaxCoeff;
     Map.YawRateDampingCoeff = Gt3YawRateDampingCoeff;
     Map.CoolingDragCdA = 0.;
-    // [Source/Rationale] FIA GT3 realistic 65-70 m slipstream wake envelope & asymmetric
-    // front-biased dirty-air downforce washout (RFC-AI-3.0-Racecraft Sec 1.3 & 6.3).
     Map.DraftingStrength = Gt3DraftingStrength;
-    Map.DraftingDownforceLoss = .14;
+    Map.DraftingDownforceLoss = Gt3CommonAero::DraftingDownforceLoss;
     Map.DraftingFrontDownforceLoss = Gt3DraftingFrontDownforceLoss;
     Map.DraftingRearDownforceLoss = Gt3DraftingRearDownforceLoss;
     Map.DraftingDecayM = Gt3DraftingDecayM;
@@ -127,47 +225,18 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
         return GTRoadCar();
     }
     FAeroMap Map = GT3Race();
-    switch (Profile.VehicleId)
+    const int32 RawIdx = static_cast<int32>(Profile.VehicleId) - 1;
+    const int32 RowIdx = (RawIdx >= 0 && RawIdx < UE_ARRAY_COUNT(Gt3AeroTable)) ? RawIdx : 0;
+    const FGt3AeroRow& Row = Gt3AeroTable[RowIdx];
+    Map.RideHeightRefFrontM = Row.RideHeightRefFrontM;
+    Map.RideHeightRefRearM = Row.RideHeightRefRearM;
+    Map.RideHeightSensitivity = Row.RideHeightSensitivity;
+    Map.PitchSensitivity = Row.PitchSensitivity;
+    Map.StallRideHeightM = Row.StallRideHeightM;
+    Map.SideArea = Row.SideArea;
+    if (RowIdx != 0 && Profile.TrackM > MinValidTrackM)
     {
-    case ETourVehicleId::Porsche992Gt3R:
-        Map.RideHeightRefFrontM = Porsche992Aero::RideHeightRefFrontM;
-        Map.RideHeightRefRearM = Porsche992Aero::RideHeightRefRearM;
-        Map.RideHeightSensitivity = Porsche992Aero::RideHeightSensitivity;
-        Map.PitchSensitivity = Porsche992Aero::PitchSensitivity;
-        Map.StallRideHeightM = Porsche992Aero::StallRideHeightM;
-        Map.SideArea = Porsche992Aero::SideArea;
-        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
-        break;
-    case ETourVehicleId::MercedesAmgGt3Evo:
-        Map.RideHeightRefFrontM = MercedesAmgAero::RideHeightRefFrontM;
-        Map.RideHeightRefRearM = MercedesAmgAero::RideHeightRefRearM;
-        Map.RideHeightSensitivity = MercedesAmgAero::RideHeightSensitivity;
-        Map.PitchSensitivity = MercedesAmgAero::PitchSensitivity;
-        Map.StallRideHeightM = MercedesAmgAero::StallRideHeightM;
-        Map.SideArea = MercedesAmgAero::SideArea;
-        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
-        break;
-    case ETourVehicleId::BmwM4Gt3:
-        Map.RideHeightRefFrontM = BmwM4Aero::RideHeightRefFrontM;
-        Map.RideHeightRefRearM = BmwM4Aero::RideHeightRefRearM;
-        Map.RideHeightSensitivity = BmwM4Aero::RideHeightSensitivity;
-        Map.PitchSensitivity = BmwM4Aero::PitchSensitivity;
-        Map.StallRideHeightM = BmwM4Aero::StallRideHeightM;
-        Map.SideArea = BmwM4Aero::SideArea;
-        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
-        break;
-    case ETourVehicleId::McLaren720SGt3:
-        Map.RideHeightRefFrontM = McLaren720SAero::RideHeightRefFrontM;
-        Map.RideHeightRefRearM = McLaren720SAero::RideHeightRefRearM;
-        Map.RideHeightSensitivity = McLaren720SAero::RideHeightSensitivity;
-        Map.PitchSensitivity = McLaren720SAero::PitchSensitivity;
-        Map.StallRideHeightM = McLaren720SAero::StallRideHeightM;
-        Map.SideArea = McLaren720SAero::SideArea;
-        if (Profile.TrackM > 0.5) Map.TrackM = Profile.TrackM;
-        break;
-    case ETourVehicleId::HuracanGt3:
-    default:
-        break;
+        Map.TrackM = Profile.TrackM;
     }
     Map.CdA = Profile.BaseCdA;
     Map.DownArea = Profile.BaseClA;
@@ -180,7 +249,7 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
 double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool bFront, bool* bStalled)
 {
     if (bStalled) *bStalled = false;
-    if (!FMath::IsFinite(HeightM) || !FMath::IsFinite(RefM) || !(RefM > 1.e-4)) return 1.;
+    if (!FMath::IsFinite(HeightM) || !FMath::IsFinite(RefM) || !(RefM > MinRefHeightM)) return 1.;
     if (Map.bUseRideHeightTable)
     {
         const TArray<FAeroMapPoint>& Table = bFront ? Map.FrontRideHeightCurve : Map.RearRideHeightCurve;
@@ -192,20 +261,41 @@ double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool b
         }
     }
     if (Map.RideHeightSensitivity == 0.) return 1.;
-    const double MinH = FMath::Min(Map.MinRideHeightM, Map.StallRideHeightM);
-    const double StallH = Map.StallRideHeightM;
+    const double NormSpanM = (Map.GroundEffectRefSpanM > MinRefHeightM) ? Map.GroundEffectRefSpanM : RefM;
     double Factor;
-    if (HeightM < StallH)
+    if (Map.StallTransitionHighM > Map.StallTransitionLowM)
     {
-        if (bStalled) *bStalled = true;
-        const double Span = FMath::Max(1.e-9, StallH - MinH);
-        const double T = FMath::SmoothStep(0., 1., (HeightM - MinH) / Span);
-        const double AtStall = 1. + Map.RideHeightSensitivity * (RefM - StallH) / RefM;
-        Factor = FMath::Lerp(Map.StallDownforceFactor, AtStall, T);
+        // Physics 1.0 Pillar B: FIA GT3 gentle C^1 stall transition (14-22 mm)
+        // preventing Eau Rouge 3.1 G compression cliff stalls.
+        if (HeightM < Map.StallTransitionHighM)
+        {
+            if (bStalled) *bStalled = true;
+            const double T = FMath::SmoothStep(Map.StallTransitionLowM, Map.StallTransitionHighM, HeightM);
+            const double AtHigh = 1. + Map.RideHeightSensitivity * (RefM - Map.StallTransitionHighM) / NormSpanM;
+            Factor = FMath::Lerp(Map.StallDownforceFactor, AtHigh, T);
+        }
+        else
+        {
+            Factor = 1. + Map.RideHeightSensitivity * (RefM - HeightM) / NormSpanM;
+        }
     }
     else
     {
-        Factor = 1. + Map.RideHeightSensitivity * (RefM - HeightM) / RefM;
+        // Legacy SU7 / road-car stall transition (100% bit-identical).
+        const double MinH = FMath::Min(Map.MinRideHeightM, Map.StallRideHeightM);
+        const double StallH = Map.StallRideHeightM;
+        if (HeightM < StallH)
+        {
+            if (bStalled) *bStalled = true;
+            const double Span = FMath::Max(1.e-9, StallH - MinH);
+            const double T = FMath::SmoothStep(0., 1., (HeightM - MinH) / Span);
+            const double AtStall = 1. + Map.RideHeightSensitivity * (RefM - StallH) / RefM;
+            Factor = FMath::Lerp(Map.StallDownforceFactor, AtStall, T);
+        }
+        else
+        {
+            Factor = 1. + Map.RideHeightSensitivity * (RefM - HeightM) / RefM;
+        }
     }
     return FMath::Clamp(Factor, Map.MinGroundEffectFactor, Map.MaxGroundEffectFactor);
 }
@@ -274,19 +364,19 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     Out.bStalledRear = bStallRear;
 
     // Attitude clamped to a physical range so blow-ups cannot produce forces.
-    const double Pitch = FMath::Clamp(State.PitchRad, -.35, .35);
-    const double Roll = FMath::Clamp(State.RollRad, -.35, .35);
-    const double Yaw = FMath::Clamp(State.YawRad, -1.2, 1.2);
+    const double Pitch = FMath::Clamp(State.PitchRad, -AttitudePitchMaxRad, AttitudePitchMaxRad);
+    const double Roll = FMath::Clamp(State.RollRad, -AttitudeRollMaxRad, AttitudeRollMaxRad);
+    const double Yaw = FMath::Clamp(State.YawRad, -AttitudeYawMaxRad, AttitudeYawMaxRad);
 
-    const double FrontPitch = FMath::Clamp(1. - Map.PitchSensitivity * Pitch, .05, 2.5);
-    const double RearPitch = FMath::Clamp(1. + Map.PitchSensitivity * Pitch, .05, 2.5);
+    const double FrontPitch = FMath::Clamp(1. - Map.PitchSensitivity * Pitch, PitchFactorMin, PitchFactorMax);
+    const double RearPitch = FMath::Clamp(1. + Map.PitchSensitivity * Pitch, PitchFactorMin, PitchFactorMax);
     Out.PitchFactorFront = FrontPitch;
     Out.PitchFactorRear = RearPitch;
-    const double TotalPitch = FMath::Clamp(1. + Map.PitchTotalSensitivity * Pitch, .2, 2.);
+    const double TotalPitch = FMath::Clamp(1. + Map.PitchTotalSensitivity * Pitch, TotalPitchFactorMin, TotalPitchFactorMax);
 
     const double SinYaw = FMath::Sin(Yaw);
     const double SinYaw2 = SinYaw * SinYaw;
-    Out.YawDownforceFactor = FMath::Clamp(1. - Map.YawDownforceLoss * SinYaw2, .2, 1.);
+    Out.YawDownforceFactor = FMath::Clamp(1. - Map.YawDownforceLoss * SinYaw2, YawDownforceMin, 1.);
 
     const double Draft = FMath::Clamp(State.DraftFactor, 0., 1.);
     Out.DraftDragFactor = FMath::Clamp(1. - FMath::Max(0., Map.DraftingStrength) * Draft, Map.DraftingMinFactor, 1.);
@@ -311,23 +401,42 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
         Out.DraftRearDownforceFactor = DraftDownforce;
     }
 
-    const double RollShift = FMath::Clamp(Map.RollSensitivity * Roll, -.45, .45);
-    const double RollLoss = FMath::Clamp(1. - FMath::Max(0., Map.RollTotalLoss) * FMath::Abs(Roll), .2, 1.);
+    const double RollShift = FMath::Clamp(Map.RollSensitivity * Roll, -RollShiftMax, RollShiftMax);
+    const double RollLoss = FMath::Clamp(1. - FMath::Max(0., Map.RollTotalLoss) * FMath::Abs(Roll), RollLossMin, 1.);
 
     // Cooling drag.
     const double CoolSpan = FMath::Max(1.e-6, Map.CoolingFullTempC - Map.CoolingOpenTempC);
     Out.CoolingOpen = FMath::Clamp((State.CoolantTempC - Map.CoolingOpenTempC) / CoolSpan, 0., 1.);
     Out.CoolingDragN = .5 * Map.AirDensity * FMath::Max(0., Map.CoolingDragCdA) * V * V * Out.CoolingOpen;
 
-    // Drag: base + yaw increment, scaled by the wake, plus cooling opening.
+    // Rake & heave induced drag Cd(hF, hR) for FIA GT3 maps (strictly 0 on legacy SU7/Production).
+    if (Map.RakeDragCoeffPerRad > 0. || Map.HeaveDragCoeffPerM > 0.)
+    {
+        const double StaticRakeM = Map.RideHeightRefRearM - Map.RideHeightRefFrontM;
+        const double LiveRakeM = State.RideHeightRearM - State.RideHeightFrontM;
+        const double DeltaRakeRad = FMath::Clamp(
+            (LiveRakeM - StaticRakeM) / FMath::Max(MinWheelbaseM, Map.WheelbaseM),
+            -MaxRakeDragAngleRad, MaxRakeDragAngleRad);
+        const double StaticMeanH = 0.5 * (Map.RideHeightRefFrontM + Map.RideHeightRefRearM);
+        const double LiveMeanH = 0.5 * (State.RideHeightFrontM + State.RideHeightRearM);
+        // Only compression below static FIA reference adds underbody ground-effect induced drag
+        // (lifting above static reference never subtracts drag below base FIA BoP CdA).
+        const double MeanHeaveM = FMath::Clamp(StaticMeanH - LiveMeanH, 0.0, MaxHeaveDragM);
+        const double RakeDragFrac = FMath::Clamp(
+            Map.RakeDragCoeffPerRad * DeltaRakeRad + Map.HeaveDragCoeffPerM * MeanHeaveM,
+            MinRakeDragFrac, MaxRakeDragFrac);
+        Out.RakeDragN = Out.BaseDragN * RakeDragFrac;
+    }
+
+    // Drag: base + rake + yaw increment, scaled by the wake, plus cooling opening.
     Out.YawDragN = Out.BaseDragN * FMath::Max(0., Map.YawDrag) * SinYaw2;
-    Out.DragN = (Out.BaseDragN + Out.YawDragN) * Out.DraftDragFactor + Out.CoolingDragN;
+    Out.DragN = (Out.RakeDragN != 0.)
+        ? ((Out.BaseDragN + Out.RakeDragN + Out.YawDragN) * Out.DraftDragFactor + Out.CoolingDragN)
+        : ((Out.BaseDragN + Out.YawDragN) * Out.DraftDragFactor + Out.CoolingDragN);
 
     // Downforce: axle weights scaled by ground effect and pitch (and per-axle
     // dirty-air washout when enabled with Draft > 0), then total factors, then
-    // roll transfer left/right. At Draft == 0 or on isotropic maps (both
-    // per-axle loss fields <= 0), the exact scalar path executes so outputs are
-    // 100% bit-identical to free air and legacy road-car maps.
+    // roll transfer left/right.
     const double FrontWeight = bUseAsymmetricDraft
         ? Map.FrontBalance * Out.RideHeightFactorFront * FrontPitch * Out.DraftFrontDownforceFactor
         : Map.FrontBalance * Out.RideHeightFactorFront * FrontPitch;
@@ -343,7 +452,7 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     Out.FrontDownN = Out.DownforceN * Out.FrontBalanceEff;
     Out.RearDownN = Out.DownforceN - Out.FrontDownN;
 
-    const double RightShare = FMath::Clamp(.5 + RollShift, .05, .95);
+    const double RightShare = FMath::Clamp(.5 + RollShift, MinSideShare, MaxSideShare);
     const double LeftShare = 1. - RightShare;
     Out.RightDownN = Out.DownforceN * RightShare;
     Out.LeftDownN = Out.DownforceN * LeftShare;
@@ -352,24 +461,19 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     Out.RearLeftDownN = Out.RearDownN * LeftShare;
     Out.RearRightDownN = Out.RearDownN * RightShare;
 
-    // Center of pressure measured behind the front axle: a 40 % front axle
-    // load share corresponds to 60 % of the wheelbase behind the front axle.
+    // Center of pressure measured behind the front axle.
     Out.CopFromFrontM = Map.WheelbaseM * (1. - Out.FrontBalanceEff);
     Out.CpBehindCgM = Out.CopFromFrontM - Map.CgFromFrontAxleM;
-    // Positive = nose-up moment (downforce at CP behind CG pushes the rear down).
     Out.PitchMomentNm = Out.DownforceN * Out.CpBehindCgM;
-    // Positive = right-side-down roll moment.
     Out.RollMomentNm = .5 * Map.TrackM * (Out.RightDownN - Out.LeftDownN);
 
-    // Sideslip: side force resists lateral velocity; CP behind CG makes the
-    // yaw moment restoring (weathervane stable). Aerodynamic yaw-rate damping
-    // from rear wing endplates / body sides opposes rotation and vanishes at V=0.
+    // Sideslip restoring yaw moment + aerodynamic yaw-rate damping.
     const double Cy = FMath::Clamp(-Map.SideForceCoeff * Yaw, -Map.SideForceMaxCoeff, Map.SideForceMaxCoeff);
     Out.SideForceN = Q * Map.SideArea * Cy;
     const double YawRate = FMath::Clamp(FMath::IsFinite(State.YawRateRadS) ? State.YawRateRadS : 0.,
         -MaxAeroYawRateRadS, MaxAeroYawRateRadS);
     const double YawDampNm = -Q * Map.SideArea * FMath::Max(0., Map.YawRateDampingCoeff)
-        * Map.WheelbaseM * Map.WheelbaseM * (YawRate / FMath::Max(1., Gt3YawDampRefSpeedMps));
+        * Map.WheelbaseM * Map.WheelbaseM * (YawRate / FMath::Max(Gt3YawDampMinSpeedMps, V));
     Out.YawMomentNm = -Out.CpBehindCgM * Out.SideForceN + YawDampNm;
 
     Out.CdAEffective = Q > 1.e-9 ? Out.DragN / Q : Map.CdA;
@@ -382,7 +486,7 @@ double DragAtSpeed(double SpeedMps, const FAeroMap& Map)
     S.SpeedMps = SpeedMps;
     S.RideHeightFrontM = Map.RideHeightRefFrontM;
     S.RideHeightRearM = Map.RideHeightRefRearM;
-    S.CoolantTempC = FMath::Min(25., Map.CoolingOpenTempC);
+    S.CoolantTempC = FMath::Min(LevelCoolantTempC, Map.CoolingOpenTempC);
     return Evaluate(S, Map).DragN;
 }
 
@@ -392,7 +496,7 @@ double DownforceAtSpeed(double SpeedMps, const FAeroMap& Map)
     S.SpeedMps = SpeedMps;
     S.RideHeightFrontM = Map.RideHeightRefFrontM;
     S.RideHeightRearM = Map.RideHeightRefRearM;
-    S.CoolantTempC = FMath::Min(25., Map.CoolingOpenTempC);
+    S.CoolantTempC = FMath::Min(LevelCoolantTempC, Map.CoolingOpenTempC);
     return Evaluate(S, Map).DownforceN;
 }
 
@@ -402,7 +506,7 @@ FAeroState LevelState(double SpeedMps, const FAeroMap& Map)
     S.SpeedMps = SpeedMps;
     S.RideHeightFrontM = Map.RideHeightRefFrontM;
     S.RideHeightRearM = Map.RideHeightRefRearM;
-    S.CoolantTempC = FMath::Min(25., Map.CoolingOpenTempC);
+    S.CoolantTempC = FMath::Min(LevelCoolantTempC, Map.CoolingOpenTempC);
     return S;
 }
 }

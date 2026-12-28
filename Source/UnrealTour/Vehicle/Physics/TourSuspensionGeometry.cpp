@@ -4,6 +4,214 @@ namespace TourSuspension
 {
 namespace
 {
+// Named SI solver tolerances and kinematic geometry constants (zero inline magic numbers).
+inline constexpr double SolverTravelStepM = 0.004;        // m (4 mm), [Tuned] continuation step for wishbone angle solver
+inline constexpr int32 SolverMaxContinuationSteps = 48;   // count, [Tuned] upper bound on continuation substeps
+inline constexpr int32 SolverMaxNewtonIters = 20;         // count, [Tuned] max Newton-Raphson iterations per substep
+inline constexpr double SolverResidualTolM = 1.e-8;       // m, [Tuned] Newton convergence tolerance on upright/Z residuals
+inline constexpr double SolverFiniteDiffEpsRad = 1.e-4;   // rad, [Tuned] finite-difference perturbation for 2x2 Jacobian
+inline constexpr double SolverDetMin = 1.e-12;            // dimensionless, [Tuned] singular Jacobian guard
+inline constexpr double SolverMaxAngleStepRad = 0.15;     // rad, [Tuned] per-iteration wishbone angle clamp
+inline constexpr double MotionRatioTravelStepM = 0.01;    // m (10 mm), [Tuned] central-difference travel step for motion ratio
+inline constexpr double LowerArmSpringMountFrac = 0.60;   // dimensionless, [Estimated] spring mount fraction along lower wishbone
+inline constexpr double MinMotionRatio = 0.05;            // dimensionless, [Tuned] lower safety clamp on motion ratio
+inline constexpr double MaxMotionRatio = 2.50;            // dimensionless, [Tuned] upper safety clamp on motion ratio
+inline constexpr double TieRodBisectBoundRad = 0.20;      // rad, [Tuned] symmetric bisection bracket for bump-steer toe solve
+inline constexpr int32 TieRodBisectIters = 24;            // count, [Tuned] bisection iterations (~2.4e-8 rad resolution)
+inline constexpr double MinWheelbaseM = 0.50;             // m, [Tuned] denominator safety floor for anti-dive/squat wheelbase
+inline constexpr double MinCgHeightM = 0.10;              // m, [Tuned] denominator safety floor for anti-dive/squat CG height
+inline constexpr double AntiGeomMinPct = -100.0;          // %, [Tuned] lower safety clamp on anti-dive / anti-squat percentage
+inline constexpr double AntiGeomMaxPct = 150.0;           // %, [Tuned] upper safety clamp on anti-dive / anti-squat percentage
+inline constexpr double UnsprungMaxStepDtS = 1.0 / 960.0; // s, [Real] internal 960 Hz substep ceiling for StepUnsprung
+inline constexpr int32 UnsprungMaxSubsteps = 64;          // count, [Tuned] substep cap for StepUnsprung
+
+// Named SI Lamborghini Huracan GT3 EVO2 double-wishbone hardpoints (single source for table row 0).
+namespace HuracanGeom
+{
+    inline constexpr double WheelbaseM = 0.01 * (GT3Layout.Front + GT3Layout.Rear); // m (2.650 m), [Real]
+    inline constexpr double TrackFrontM = 0.02 * GT3Layout.HalfTrack;               // m (1.5984 m), [Real]
+    inline constexpr double TrackRearM = 0.02 * GT3Layout.HalfTrack;                // m (1.5984 m), [Real]
+    inline constexpr double CgHeightM = 0.42;                                       // m, [Real/Estimated] V10 CG height
+    inline constexpr double StaticRideHeightM = 0.50;                               // m, [Real] chassis origin above ground
+    inline constexpr double TireRadiusM = 0.340;                                    // m, [Real] normalized GT3 slick rolling radius
+    inline constexpr double FrontBrakeShare = 0.58;                                 // dimensionless, [Real] Huracan brake bias
+    inline constexpr double RearBrakeShare = 0.42;                                  // dimensionless, [Real]
+    inline constexpr double FrontDriveShare = 0.0;                                  // dimensionless, [Real] RWD
+    inline constexpr double RearDriveShare = 1.0;                                   // dimensionless, [Real] RWD
+
+    inline constexpr double FrontUpperInnerFrontX = -0.26;  // m, [Estimated/Tuned]
+    inline constexpr double FrontUpperInnerRearX  = -0.06;  // m, [Estimated/Tuned]
+    inline constexpr double FrontUpperInnerY      = -0.26;  // m, [Estimated/Tuned]
+    inline constexpr double FrontUpperInnerZ      =  0.128; // m, [Estimated/Tuned]
+    inline constexpr double FrontUpperOuterX      = -0.030; // m, [Estimated/Tuned]
+    inline constexpr double FrontUpperOuterY      = -0.02;  // m, [Estimated/Tuned]
+    inline constexpr double FrontUpperOuterZ      =  0.152; // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerInnerFrontX = -0.28;  // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerInnerRearX  = -0.08;  // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerInnerY      = -0.44;  // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerInnerZ      = -0.128; // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerOuterX      =  0.0;   // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerOuterY      =  0.0;   // m, [Estimated/Tuned]
+    inline constexpr double FrontLowerOuterZ      = -0.118; // m, [Estimated/Tuned]
+    inline constexpr double FrontTieRodInnerX     = -0.18;  // m, [Estimated/Tuned]
+    inline constexpr double FrontTieRodInnerY     = -0.48;  // m, [Estimated/Tuned]
+    inline constexpr double FrontTieRodInnerZ     =  0.018; // m, [Estimated/Tuned]
+    inline constexpr double FrontTieRodOuterX     = -0.16;  // m, [Estimated/Tuned]
+    inline constexpr double FrontTieRodOuterY     = -0.11;  // m, [Estimated/Tuned]
+    inline constexpr double FrontTieRodOuterZ     =  0.015; // m, [Estimated/Tuned]
+
+    inline constexpr double RearUpperInnerFrontX  = -0.24;  // m, [Estimated/Tuned]
+    inline constexpr double RearUpperInnerRearX   = -0.04;  // m, [Estimated/Tuned]
+    inline constexpr double RearUpperInnerY       = -0.34;  // m, [Estimated/Tuned]
+    inline constexpr double RearUpperInnerZ       =  0.134; // m, [Estimated/Tuned]
+    inline constexpr double RearUpperOuterX       = -0.015; // m, [Estimated/Tuned]
+    inline constexpr double RearUpperOuterY       = -0.02;  // m, [Estimated/Tuned]
+    inline constexpr double RearUpperOuterZ       =  0.156; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerFrontX  = -0.26;  // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerRearX   = -0.06;  // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerY       = -0.45;  // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerZ       = -0.128; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerOuterX       =  0.0;   // m, [Estimated/Tuned]
+    inline constexpr double RearLowerOuterY       =  0.0;   // m, [Estimated/Tuned]
+    inline constexpr double RearLowerOuterZ       = -0.118; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodInnerX      = -0.20;  // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodInnerY      = -0.49;  // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodInnerZ      =  0.026; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodOuterX      = -0.18;  // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodOuterY      = -0.11;  // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodOuterZ      =  0.020; // m, [Estimated/Tuned]
+}
+
+// Named SI Xiaomi SU7 Ultra rear suspension hardpoints (100% bit-identical to pre-Physics 1.0 baseline).
+namespace Su7Geom
+{
+    inline constexpr double CgHeightM = 0.45;             // m, [Real/Estimated] SU7 EV low battery-pack CG height
+    inline constexpr double StaticRideHeightM = 0.50;     // m, [Real] chassis origin above ground
+    inline constexpr double TireRadiusM = 0.350;          // m, [Real] SU7 21" tire rolling radius
+    inline constexpr double FrontBrakeShare = 0.62;       // dimensionless, [Real] SU7 front brake bias
+    inline constexpr double RearBrakeShare = 0.38;        // dimensionless, [Real] SU7 rear brake bias
+    inline constexpr double FrontDriveShare = 0.14;       // dimensionless, [Real] SU7 tri-motor front drive share
+    inline constexpr double RearDriveShare = 0.86;        // dimensionless, [Real] SU7 tri-motor rear drive share
+    inline constexpr double RearUpperInnerFrontX =  0.07; // m, [Estimated/Tuned]
+    inline constexpr double RearUpperInnerRearX  =  0.27; // m, [Estimated/Tuned]
+    inline constexpr double RearUpperInnerY      = -0.37; // m, [Estimated/Tuned]
+    inline constexpr double RearUpperInnerZ      =  0.145;// m, [Estimated/Tuned]
+    inline constexpr double RearUpperOuterX      = -0.015;// m, [Estimated/Tuned]
+    inline constexpr double RearUpperOuterY      = -0.02; // m, [Estimated/Tuned]
+    inline constexpr double RearUpperOuterZ      =  0.16; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerFrontX = -0.28; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerRearX  = -0.08; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerY      = -0.43; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerInnerZ      = -0.10; // m, [Estimated/Tuned]
+    inline constexpr double RearLowerOuterX      =  0.0;  // m, [Estimated/Tuned]
+    inline constexpr double RearLowerOuterY      =  0.0;  // m, [Estimated/Tuned]
+    inline constexpr double RearLowerOuterZ      = -0.12; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodInnerX     = -0.22; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodInnerY     = -0.55; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodInnerZ     =  0.03; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodOuterX     = -0.20; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodOuterY     = -0.12; // m, [Estimated/Tuned]
+    inline constexpr double RearTieRodOuterZ     =  0.03; // m, [Estimated/Tuned]
+}
+
+// Compile-time POD axle hardpoint descriptor for table-driven GT3 suspension geometry factory.
+struct FAxleHardpointRow
+{
+    double UpperInnerFrontX, UpperInnerRearX, UpperInnerY, UpperInnerZ;
+    double UpperOuterX, UpperOuterY, UpperOuterZ;
+    double LowerInnerFrontX, LowerInnerRearX, LowerInnerY, LowerInnerZ;
+    double LowerOuterX, LowerOuterY, LowerOuterZ;
+    double TieRodInnerX, TieRodInnerY, TieRodInnerZ;
+    double TieRodOuterX, TieRodOuterY, TieRodOuterZ;
+};
+
+struct FGt3GeometryRow
+{
+    double WheelbaseM;
+    double TrackFrontM;
+    double TrackRearM;
+    double CgHeightM;
+    double StaticRideHeightM;
+    double TireRadiusM;
+    double FrontBrakeShare;
+    double RearBrakeShare;
+    double FrontDriveShare;
+    double RearDriveShare;
+    FAxleHardpointRow Front;
+    FAxleHardpointRow Rear;
+};
+
+#define TOUR_MAKE_GT3_GEOM_ROW(Ns) \
+    { \
+        Ns::WheelbaseM, Ns::TrackFrontM, Ns::TrackRearM, Ns::CgHeightM, Ns::StaticRideHeightM, \
+        Ns::TireRadiusM, Ns::FrontBrakeShare, Ns::RearBrakeShare, Ns::FrontDriveShare, Ns::RearDriveShare, \
+        { \
+            Ns::FrontUpperInnerFrontX, Ns::FrontUpperInnerRearX, Ns::FrontUpperInnerY, Ns::FrontUpperInnerZ, \
+            Ns::FrontUpperOuterX, Ns::FrontUpperOuterY, Ns::FrontUpperOuterZ, \
+            Ns::FrontLowerInnerFrontX, Ns::FrontLowerInnerRearX, Ns::FrontLowerInnerY, Ns::FrontLowerInnerZ, \
+            Ns::FrontLowerOuterX, Ns::FrontLowerOuterY, Ns::FrontLowerOuterZ, \
+            Ns::FrontTieRodInnerX, Ns::FrontTieRodInnerY, Ns::FrontTieRodInnerZ, \
+            Ns::FrontTieRodOuterX, Ns::FrontTieRodOuterY, Ns::FrontTieRodOuterZ \
+        }, \
+        { \
+            Ns::RearUpperInnerFrontX, Ns::RearUpperInnerRearX, Ns::RearUpperInnerY, Ns::RearUpperInnerZ, \
+            Ns::RearUpperOuterX, Ns::RearUpperOuterY, Ns::RearUpperOuterZ, \
+            Ns::RearLowerInnerFrontX, Ns::RearLowerInnerRearX, Ns::RearLowerInnerY, Ns::RearLowerInnerZ, \
+            Ns::RearLowerOuterX, Ns::RearLowerOuterY, Ns::RearLowerOuterZ, \
+            Ns::RearTieRodInnerX, Ns::RearTieRodInnerY, Ns::RearTieRodInnerZ, \
+            Ns::RearTieRodOuterX, Ns::RearTieRodOuterY, Ns::RearTieRodOuterZ \
+        } \
+    }
+
+// Table-driven constexpr POD registry for all 5 FIA GT3 double-wishbone/multi-link geometries.
+inline constexpr FGt3GeometryRow Gt3GeometryTable[5] = {
+    TOUR_MAKE_GT3_GEOM_ROW(HuracanGeom),     // [0] ETourVehicleId::HuracanGt3
+    TOUR_MAKE_GT3_GEOM_ROW(Porsche992Geom),  // [1] ETourVehicleId::Porsche992Gt3R
+    TOUR_MAKE_GT3_GEOM_ROW(MercedesAmgGeom), // [2] ETourVehicleId::MercedesAmgGt3Evo
+    TOUR_MAKE_GT3_GEOM_ROW(BmwM4Geom),       // [3] ETourVehicleId::BmwM4Gt3
+    TOUR_MAKE_GT3_GEOM_ROW(McLaren720SGeom), // [4] ETourVehicleId::McLaren720SGt3
+};
+
+#undef TOUR_MAKE_GT3_GEOM_ROW
+
+FVehicleGeometry MakeFromHardpoints(const FGt3GeometryRow& Row)
+{
+    FVehicleGeometry G;
+    G.WheelbaseM = Row.WheelbaseM;
+    G.TrackFrontM = Row.TrackFrontM;
+    G.TrackRearM = Row.TrackRearM;
+    G.CgHeightM = Row.CgHeightM;
+    G.StaticRideHeightM = Row.StaticRideHeightM;
+
+    auto MakeCorner = [&](bool bFront) -> FCornerGeometry
+    {
+        const FAxleHardpointRow& A = bFront ? Row.Front : Row.Rear;
+        FCornerGeometry C;
+        FHardpoints& H = C.Hardpoints;
+        H = TourSuspension::FHardpoints{};
+        H.bFront = bFront;
+        H.WheelbaseM = Row.WheelbaseM;
+        H.TrackHalfM = bFront ? 0.5 * Row.TrackFrontM : 0.5 * Row.TrackRearM;
+        H.CgHeightM = Row.CgHeightM;
+        H.TireRadiusM = Row.TireRadiusM;
+        H.BrakeShare = bFront ? Row.FrontBrakeShare : Row.RearBrakeShare;
+        H.DriveShare = bFront ? Row.FrontDriveShare : Row.RearDriveShare;
+        H.UpperInnerFront = FVector(A.UpperInnerFrontX, A.UpperInnerY, A.UpperInnerZ);
+        H.UpperInnerRear  = FVector(A.UpperInnerRearX,  A.UpperInnerY, A.UpperInnerZ);
+        H.UpperOuter      = FVector(A.UpperOuterX,      A.UpperOuterY, A.UpperOuterZ);
+        H.LowerInnerFront = FVector(A.LowerInnerFrontX, A.LowerInnerY, A.LowerInnerZ);
+        H.LowerInnerRear  = FVector(A.LowerInnerRearX,  A.LowerInnerY, A.LowerInnerZ);
+        H.LowerOuter      = FVector(A.LowerOuterX,      A.LowerOuterY, A.LowerOuterZ);
+        H.TieRodInner     = FVector(A.TieRodInnerX,     A.TieRodInnerY, A.TieRodInnerZ);
+        H.TieRodOuter     = FVector(A.TieRodOuterX,     A.TieRodOuterY, A.TieRodOuterZ);
+        return C;
+    };
+
+    G.FrontLeft = G.FrontRight = MakeCorner(true);
+    G.RearLeft = G.RearRight = MakeCorner(false);
+    return G;
+}
+
 struct FV2
 {
     double Y=0., Z=0.;
@@ -45,7 +253,7 @@ struct FStaticData
     double TieOuterX=0.,TieOuterY=0.,TieOuterZ=0.,TieLen=0.;
     FV2 SideLowerInner,SideLowerOuter,SideUpperInner,SideUpperOuter;
     double CasterRad=0.,ScrubRadiusM=0.,TrailM=0.;
-    double TrackHalfM=.85;
+    double TrackHalfM=0.01*SU7Layout.HalfTrack;
     FHardpoints H;
 };
 
@@ -100,7 +308,7 @@ FPose SolvePose(const FStaticData& S,double TravelM)
     Pose.W=S.W0;
     if (!FMath::IsFinite(TravelM)) return Pose;
     const double T=FMath::Clamp(TravelM,-S.H.DroopTravelM,S.H.BumpTravelM);
-    const int32 Steps=FMath::Clamp(FMath::CeilToInt32(FMath::Abs(T)/.004),1,48);
+    const int32 Steps=FMath::Clamp(FMath::CeilToInt32(FMath::Abs(T)/SolverTravelStepM),1,SolverMaxContinuationSteps);
     const double Dt=T/Steps;
     const FV2 U0{S.OuterU0.Y-S.OuterL0.Y,S.OuterU0.Z-S.OuterL0.Z};
     const FV2 WRel{S.W0.Y-S.OuterL0.Y,S.W0.Z-S.OuterL0.Z};
@@ -108,7 +316,7 @@ FPose SolvePose(const FStaticData& S,double TravelM)
     for (int32 Step=0; Step<Steps; ++Step)
     {
         const double TargetZ=S.W0.Z+Dt*(Step+1);
-        for (int32 Iter=0; Iter<20; ++Iter)
+        for (int32 Iter=0; Iter<SolverMaxNewtonIters; ++Iter)
         {
             auto Eval=[&](double PL,double PU,double& F1,double& F2,FPose* Out)
             {
@@ -131,19 +339,18 @@ FPose SolvePose(const FStaticData& S,double TravelM)
             };
             double F1,F2;
             Eval(PhiL,PhiU,F1,F2,nullptr);
-            if (FMath::Abs(F1)<1.e-8 && FMath::Abs(F2)<1.e-8) break;
+            if (FMath::Abs(F1)<SolverResidualTolM && FMath::Abs(F2)<SolverResidualTolM) break;
             double F1a,F2a,F1b,F2b;
-            const double E=1.e-4;
-            Eval(PhiL+E,PhiU,F1a,F2a,nullptr);
-            Eval(PhiL,PhiU+E,F1b,F2b,nullptr);
-            const double J11=(F1a-F1)/E,J12=(F1b-F1)/E;
-            const double J21=(F2a-F2)/E,J22=(F2b-F2)/E;
+            Eval(PhiL+SolverFiniteDiffEpsRad,PhiU,F1a,F2a,nullptr);
+            Eval(PhiL,PhiU+SolverFiniteDiffEpsRad,F1b,F2b,nullptr);
+            const double J11=(F1a-F1)/SolverFiniteDiffEpsRad,J12=(F1b-F1)/SolverFiniteDiffEpsRad;
+            const double J21=(F2a-F2)/SolverFiniteDiffEpsRad,J22=(F2b-F2)/SolverFiniteDiffEpsRad;
             const double Det=J11*J22-J12*J21;
-            if (FMath::Abs(Det)<1.e-12) break;
+            if (FMath::Abs(Det)<SolverDetMin) break;
             const double DL=(-F1*J22+F2*J12)/Det;
             const double DU=(-F2*J11+F1*J21)/Det;
-            PhiL+=FMath::Clamp(DL,-.15,.15);
-            PhiU+=FMath::Clamp(DU,-.15,.15);
+            PhiL+=FMath::Clamp(DL,-SolverMaxAngleStepRad,SolverMaxAngleStepRad);
+            PhiU+=FMath::Clamp(DU,-SolverMaxAngleStepRad,SolverMaxAngleStepRad);
         }
     }
     {
@@ -165,7 +372,6 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
 {
     const FHardpoints& H=Hardpoints;
     const FStaticData S=BuildStatic(Hardpoints);
-    const FPose Base=SolvePose(S,0.);
     const double T=FMath::Clamp(FMath::IsFinite(TravelM) ? TravelM : 0.,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM);
     const FPose Pose=SolvePose(S,T);
     FKinematics K;
@@ -177,15 +383,14 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
     // gamma is positive when the top rotates outboard.
     K.CamberRad=-Pose.Gamma;
     // Motion ratio from the lower-arm spring mount (60% from pivot to outer).
-    const double TravelStep=.01;
-    const FPose A=SolvePose(S,FMath::Clamp(T-TravelStep,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM));
-    const FPose B=SolvePose(S,FMath::Clamp(T+TravelStep,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM));
+    const double TLo=FMath::Clamp(T-MotionRatioTravelStepM,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM);
+    const double THi=FMath::Clamp(T+MotionRatioTravelStepM,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM);
+    const FPose A=SolvePose(S,TLo);
+    const FPose B=SolvePose(S,THi);
     const double Span=FMath::Max(1.e-6,FMath::Abs(B.PhiL-A.PhiL));
-    const double DTravel=FMath::Max(1.e-6,FMath::Abs(FMath::Clamp(T+TravelStep,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM)-
-        FMath::Clamp(T-TravelStep,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM)));
-    const double ArmArc=.6*S.ArmLL*(Span/DTravel);
-    (void)FMath::Max(1.e-6,FMath::Abs(B.PhiL-A.PhiL));
-    K.MotionRatio=FMath::Clamp(ArmArc,.05,2.5);
+    const double DTravel=FMath::Max(1.e-6,FMath::Abs(THi-TLo));
+    const double ArmArc=LowerArmSpringMountFrac*S.ArmLL*(Span/DTravel);
+    K.MotionRatio=FMath::Clamp(ArmArc,MinMotionRatio,MaxMotionRatio);
     K.WheelRateScale=K.MotionRatio*K.MotionRatio;
     // Bump steer: keep the tie rod length while the upright translates/rotates.
     const FVector Offset3=H.TieRodOuter-H.WheelCenter;
@@ -199,10 +404,10 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
         const FVector Rot(Rel.X*C-Rel.Y*Sn,Rel.X*Sn+Rel.Y*C,Rel.Z);
         return FVector::Dist(WheelCentre3+Rot,H.TieRodInner)-S.TieLen;
     };
-    double Lo=-.20,Hi=.20;
+    double Lo=-TieRodBisectBoundRad,Hi=TieRodBisectBoundRad;
     if (RodError(Lo)*RodError(Hi)<=0.)
     {
-        for (int32 Iter=0; Iter<24; ++Iter)
+        for (int32 Iter=0; Iter<TieRodBisectIters; ++Iter)
         {
             const double Mid=.5*(Lo+Hi);
             if (RodError(Lo)*RodError(Mid)<=0.) Hi=Mid; else Lo=Mid;
@@ -240,10 +445,10 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
         const double ContactZ=H.WheelCenter.Z-H.TireRadiusM;
         const double TanTheta=(ICs.Z-ContactZ)/FMath::Max(1.e-3,FMath::Abs(ICs.Y-ContactX))*
             (ICs.Y<ContactX ? 1. : -1.);
-        const double Wheelbase=FMath::Max(.5,H.WheelbaseM);
-        const double CgHeight=FMath::Max(.1,H.CgHeightM);
-        K.AntiDivePct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.BrakeShare,-100.,150.);
-        K.AntiSquatPct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.DriveShare,-100.,150.);
+        const double Wheelbase=FMath::Max(MinWheelbaseM,H.WheelbaseM);
+        const double CgHeight=FMath::Max(MinCgHeightM,H.CgHeightM);
+        K.AntiDivePct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.BrakeShare,AntiGeomMinPct,AntiGeomMaxPct);
+        K.AntiSquatPct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.DriveShare,AntiGeomMinPct,AntiGeomMaxPct);
     }
     return K;
 }
@@ -278,8 +483,8 @@ FVehicleGeometry FVehicleGeometry::MakeSU7()
     G.WheelbaseM=0.01*SU7Layout.Base();
     G.TrackFrontM=0.02*SU7Layout.HalfTrackFor(0);
     G.TrackRearM=0.02*SU7Layout.HalfTrackFor(2);
-    G.CgHeightM=.45;
-    G.StaticRideHeightM=.50;
+    G.CgHeightM=Su7Geom::CgHeightM;
+    G.StaticRideHeightM=Su7Geom::StaticRideHeightM;
     auto MakeCorner=[&](bool bFront)
     {
         FCornerGeometry C;
@@ -287,20 +492,19 @@ FVehicleGeometry FVehicleGeometry::MakeSU7()
         H=TourSuspension::FHardpoints{};
         H.bFront=bFront;
         H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
-        H.BrakeShare=bFront ? .62 : .38;
-        H.DriveShare=bFront ? .14 : .86;
-        H.TireRadiusM=.350;
+        H.BrakeShare=bFront ? Su7Geom::FrontBrakeShare : Su7Geom::RearBrakeShare;
+        H.DriveShare=bFront ? Su7Geom::FrontDriveShare : Su7Geom::RearDriveShare;
+        H.TireRadiusM=Su7Geom::TireRadiusM;
         if (!bFront)
         {
-            // Rear: slightly longer arms and a lower roll-centre target.
-            H.UpperInnerFront=FVector(.07,-.37,.145);
-            H.UpperInnerRear=FVector(.27,-.37,.145);
-            H.UpperOuter=FVector(-.015,-.02,.16);
-            H.LowerInnerFront=FVector(-.28,-.43,-.10);
-            H.LowerInnerRear=FVector(-.08,-.43,-.10);
-            H.LowerOuter=FVector(0.,0.,-.12);
-            H.TieRodInner=FVector(-.22,-.55,.03);
-            H.TieRodOuter=FVector(-.20,-.12,.03);
+            H.UpperInnerFront=FVector(Su7Geom::RearUpperInnerFrontX,Su7Geom::RearUpperInnerY,Su7Geom::RearUpperInnerZ);
+            H.UpperInnerRear=FVector(Su7Geom::RearUpperInnerRearX,Su7Geom::RearUpperInnerY,Su7Geom::RearUpperInnerZ);
+            H.UpperOuter=FVector(Su7Geom::RearUpperOuterX,Su7Geom::RearUpperOuterY,Su7Geom::RearUpperOuterZ);
+            H.LowerInnerFront=FVector(Su7Geom::RearLowerInnerFrontX,Su7Geom::RearLowerInnerY,Su7Geom::RearLowerInnerZ);
+            H.LowerInnerRear=FVector(Su7Geom::RearLowerInnerRearX,Su7Geom::RearLowerInnerY,Su7Geom::RearLowerInnerZ);
+            H.LowerOuter=FVector(Su7Geom::RearLowerOuterX,Su7Geom::RearLowerOuterY,Su7Geom::RearLowerOuterZ);
+            H.TieRodInner=FVector(Su7Geom::RearTieRodInnerX,Su7Geom::RearTieRodInnerY,Su7Geom::RearTieRodInnerZ);
+            H.TieRodOuter=FVector(Su7Geom::RearTieRodOuterX,Su7Geom::RearTieRodOuterY,Su7Geom::RearTieRodOuterZ);
         }
         return C;
     };
@@ -309,285 +513,21 @@ FVehicleGeometry FVehicleGeometry::MakeSU7()
     return G;
 }
 
-FVehicleGeometry FVehicleGeometry::MakeGT3()
-{
-    // [Source] Lamborghini Huracan GT3 EVO2 double-wishbone race suspension:
-    // Wheelbase 2.65 m, unified track 1.5984 m (GT3Layout HalfTrack = 79.92 cm), CG height 0.42 m, tire radius 0.340 m.
-    // Shorter upper wishbones yield stronger negative camber gain in bump (~-0.9 deg / 40 mm F)
-    // to keep the wide Pirelli slick flat under cornering roll; inclined upper inner pivots
-    // provide ~24% front brake anti-dive and ~22% rear RWD anti-squat.
-    FVehicleGeometry G;
-    G.WheelbaseM=0.01*GT3Layout.Base();
-    G.TrackFrontM=0.02*GT3Layout.HalfTrackFor(0);
-    G.TrackRearM=0.02*GT3Layout.HalfTrackFor(2);
-    G.CgHeightM=.42;
-    G.StaticRideHeightM=.50;
-    auto MakeCorner=[&](bool bFront)
-    {
-        FCornerGeometry C;
-        FHardpoints& H=C.Hardpoints;
-        H=TourSuspension::FHardpoints{};
-        H.bFront=bFront;
-        H.WheelbaseM=G.WheelbaseM;
-        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
-        H.CgHeightM=.42;
-        H.TireRadiusM=.340;
-        H.BrakeShare=bFront ? .58 : .42;
-        H.DriveShare=bFront ? 0. : 1.;
-        if (bFront)
-        {
-            // Front: short angled upper arm for strong camber gain (~-1.05 deg / 40 mm),
-            // ~6.3 deg caster, low race roll-centre, and ~18% front brake anti-dive.
-            H.UpperInnerFront=FVector(-.26,-.26,.128);
-            H.UpperInnerRear=FVector(-.06,-.26,.128);
-            H.UpperOuter=FVector(-.030,-.02,.152);
-            H.LowerInnerFront=FVector(-.28,-.44,-.128);
-            H.LowerInnerRear=FVector(-.08,-.44,-.128);
-            H.LowerOuter=FVector(0.,0.,-.118);
-            H.TieRodInner=FVector(-.18,-.48,.018);
-            H.TieRodOuter=FVector(-.16,-.11,.015);
-        }
-        else
-        {
-            // Rear: slightly longer upper arm for controlled camber gain, rear-mounted
-            // toe-control link for bump toe-in braking/kerb stability, and ~20% RWD anti-squat.
-            H.UpperInnerFront=FVector(-.24,-.34,.134);
-            H.UpperInnerRear=FVector(-.04,-.34,.134);
-            H.UpperOuter=FVector(-.015,-.02,.156);
-            H.LowerInnerFront=FVector(-.26,-.45,-.128);
-            H.LowerInnerRear=FVector(-.06,-.45,-.128);
-            H.LowerOuter=FVector(0.,0.,-.118);
-            H.TieRodInner=FVector(-.20,-.49,.026);
-            H.TieRodOuter=FVector(-.18,-.11,.020);
-        }
-        return C;
-    };
-    G.FrontLeft=G.FrontRight=MakeCorner(true);
-    G.RearLeft=G.RearRight=MakeCorner(false);
-    return G;
-}
-
-FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()
-{
-    // [Source] Porsche 911 GT3 R (992) new-for-992 double-wishbone front + 5-link
-    // multi-link rear kinematics: 2.519 m wheelbase, 1.630 m symmetric track,
-    // 0.410 m flat-6 boxer CG height, 0.340 m tire radius, 57.5/42.5 brake share.
-    FVehicleGeometry G;
-    G.WheelbaseM=Porsche992Geom::WheelbaseM;
-    G.TrackFrontM=Porsche992Geom::TrackFrontM;
-    G.TrackRearM=Porsche992Geom::TrackRearM;
-    G.CgHeightM=Porsche992Geom::CgHeightM;
-    G.StaticRideHeightM=Porsche992Geom::StaticRideHeightM;
-    auto MakeCorner=[&](bool bFront)
-    {
-        using namespace Porsche992Geom;
-        FCornerGeometry C;
-        FHardpoints& H=C.Hardpoints;
-        H=TourSuspension::FHardpoints{};
-        H.bFront=bFront;
-        H.WheelbaseM=Porsche992Geom::WheelbaseM;
-        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
-        H.CgHeightM=Porsche992Geom::CgHeightM;
-        H.TireRadiusM=Porsche992Geom::TireRadiusM;
-        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
-        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
-        if (bFront)
-        {
-            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
-            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
-            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
-            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
-        }
-        else
-        {
-            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
-            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
-            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
-            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
-        }
-        return C;
-    };
-    G.FrontLeft=G.FrontRight=MakeCorner(true);
-    G.RearLeft=G.RearRight=MakeCorner(false);
-    return G;
-}
-
-FVehicleGeometry FVehicleGeometry::MakeMercedesAmgGT3Evo()
-{
-    FVehicleGeometry G;
-    G.WheelbaseM=MercedesAmgGeom::WheelbaseM;
-    G.TrackFrontM=MercedesAmgGeom::TrackFrontM;
-    G.TrackRearM=MercedesAmgGeom::TrackRearM;
-    G.CgHeightM=MercedesAmgGeom::CgHeightM;
-    G.StaticRideHeightM=MercedesAmgGeom::StaticRideHeightM;
-    auto MakeCorner=[&](bool bFront)
-    {
-        using namespace MercedesAmgGeom;
-        FCornerGeometry C;
-        FHardpoints& H=C.Hardpoints;
-        H=TourSuspension::FHardpoints{};
-        H.bFront=bFront;
-        H.WheelbaseM=MercedesAmgGeom::WheelbaseM;
-        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
-        H.CgHeightM=MercedesAmgGeom::CgHeightM;
-        H.TireRadiusM=MercedesAmgGeom::TireRadiusM;
-        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
-        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
-        if (bFront)
-        {
-            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
-            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
-            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
-            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
-        }
-        else
-        {
-            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
-            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
-            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
-            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
-        }
-        return C;
-    };
-    G.FrontLeft=G.FrontRight=MakeCorner(true);
-    G.RearLeft=G.RearRight=MakeCorner(false);
-    return G;
-}
-
-FVehicleGeometry FVehicleGeometry::MakeBmwM4GT3()
-{
-    FVehicleGeometry G;
-    G.WheelbaseM=BmwM4Geom::WheelbaseM;
-    G.TrackFrontM=BmwM4Geom::TrackFrontM;
-    G.TrackRearM=BmwM4Geom::TrackRearM;
-    G.CgHeightM=BmwM4Geom::CgHeightM;
-    G.StaticRideHeightM=BmwM4Geom::StaticRideHeightM;
-    auto MakeCorner=[&](bool bFront)
-    {
-        using namespace BmwM4Geom;
-        FCornerGeometry C;
-        FHardpoints& H=C.Hardpoints;
-        H=TourSuspension::FHardpoints{};
-        H.bFront=bFront;
-        H.WheelbaseM=BmwM4Geom::WheelbaseM;
-        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
-        H.CgHeightM=BmwM4Geom::CgHeightM;
-        H.TireRadiusM=BmwM4Geom::TireRadiusM;
-        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
-        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
-        if (bFront)
-        {
-            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
-            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
-            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
-            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
-        }
-        else
-        {
-            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
-            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
-            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
-            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
-        }
-        return C;
-    };
-    G.FrontLeft=G.FrontRight=MakeCorner(true);
-    G.RearLeft=G.RearRight=MakeCorner(false);
-    return G;
-}
-
-FVehicleGeometry FVehicleGeometry::MakeMcLaren720SGT3()
-{
-    FVehicleGeometry G;
-    G.WheelbaseM=McLaren720SGeom::WheelbaseM;
-    G.TrackFrontM=McLaren720SGeom::TrackFrontM;
-    G.TrackRearM=McLaren720SGeom::TrackRearM;
-    G.CgHeightM=McLaren720SGeom::CgHeightM;
-    G.StaticRideHeightM=McLaren720SGeom::StaticRideHeightM;
-    auto MakeCorner=[&](bool bFront)
-    {
-        using namespace McLaren720SGeom;
-        FCornerGeometry C;
-        FHardpoints& H=C.Hardpoints;
-        H=TourSuspension::FHardpoints{};
-        H.bFront=bFront;
-        H.WheelbaseM=McLaren720SGeom::WheelbaseM;
-        H.TrackHalfM=bFront ? 0.5*G.TrackFrontM : 0.5*G.TrackRearM;
-        H.CgHeightM=McLaren720SGeom::CgHeightM;
-        H.TireRadiusM=McLaren720SGeom::TireRadiusM;
-        H.BrakeShare=bFront ? FrontBrakeShare : RearBrakeShare;
-        H.DriveShare=bFront ? FrontDriveShare : RearDriveShare;
-        if (bFront)
-        {
-            H.UpperInnerFront=FVector(FrontUpperInnerFrontX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperInnerRear=FVector(FrontUpperInnerRearX,FrontUpperInnerY,FrontUpperInnerZ);
-            H.UpperOuter=FVector(FrontUpperOuterX,FrontUpperOuterY,FrontUpperOuterZ);
-            H.LowerInnerFront=FVector(FrontLowerInnerFrontX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerInnerRear=FVector(FrontLowerInnerRearX,FrontLowerInnerY,FrontLowerInnerZ);
-            H.LowerOuter=FVector(FrontLowerOuterX,FrontLowerOuterY,FrontLowerOuterZ);
-            H.TieRodInner=FVector(FrontTieRodInnerX,FrontTieRodInnerY,FrontTieRodInnerZ);
-            H.TieRodOuter=FVector(FrontTieRodOuterX,FrontTieRodOuterY,FrontTieRodOuterZ);
-        }
-        else
-        {
-            H.UpperInnerFront=FVector(RearUpperInnerFrontX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperInnerRear=FVector(RearUpperInnerRearX,RearUpperInnerY,RearUpperInnerZ);
-            H.UpperOuter=FVector(RearUpperOuterX,RearUpperOuterY,RearUpperOuterZ);
-            H.LowerInnerFront=FVector(RearLowerInnerFrontX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerInnerRear=FVector(RearLowerInnerRearX,RearLowerInnerY,RearLowerInnerZ);
-            H.LowerOuter=FVector(RearLowerOuterX,RearLowerOuterY,RearLowerOuterZ);
-            H.TieRodInner=FVector(RearTieRodInnerX,RearTieRodInnerY,RearTieRodInnerZ);
-            H.TieRodOuter=FVector(RearTieRodOuterX,RearTieRodOuterY,RearTieRodOuterZ);
-        }
-        return C;
-    };
-    G.FrontLeft=G.FrontRight=MakeCorner(true);
-    G.RearLeft=G.RearRight=MakeCorner(false);
-    return G;
-}
+FVehicleGeometry FVehicleGeometry::MakeGT3()               { return MakeFromHardpoints(Gt3GeometryTable[0]); }
+FVehicleGeometry FVehicleGeometry::MakePorsche992GT3R()    { return MakeFromHardpoints(Gt3GeometryTable[1]); }
+FVehicleGeometry FVehicleGeometry::MakeMercedesAmgGT3Evo() { return MakeFromHardpoints(Gt3GeometryTable[2]); }
+FVehicleGeometry FVehicleGeometry::MakeBmwM4GT3()          { return MakeFromHardpoints(Gt3GeometryTable[3]); }
+FVehicleGeometry FVehicleGeometry::MakeMcLaren720SGT3()    { return MakeFromHardpoints(Gt3GeometryTable[4]); }
 
 FVehicleGeometry FVehicleGeometry::MakeForVehicle(ETourVehicleId Id)
 {
-    switch (Id)
+    if (Id == ETourVehicleId::Su7Ultra)
     {
-    case ETourVehicleId::Su7Ultra:
         return MakeSU7();
-    case ETourVehicleId::Porsche992Gt3R:
-        return MakePorsche992GT3R();
-    case ETourVehicleId::MercedesAmgGt3Evo:
-        return MakeMercedesAmgGT3Evo();
-    case ETourVehicleId::BmwM4Gt3:
-        return MakeBmwM4GT3();
-    case ETourVehicleId::McLaren720SGt3:
-        return MakeMcLaren720SGT3();
-    case ETourVehicleId::HuracanGt3:
-    default:
-        return MakeGT3();
     }
+    const int32 RawIdx = static_cast<int32>(Id) - 1;
+    const int32 RowIdx = (RawIdx >= 0 && RawIdx < UE_ARRAY_COUNT(Gt3GeometryTable)) ? RawIdx : 0;
+    return MakeFromHardpoints(Gt3GeometryTable[RowIdx]);
 }
 
 FVector ComputeBoxInertia(double MassKg,double LengthM,double WidthM,double HeightM)
@@ -622,7 +562,7 @@ FUnsprungState StepUnsprung(FUnsprungState& State,double RoadZ,double BodyZ,doub
         State.LoadN=FMath::Max(0.,State.LoadN);
         return State;
     }
-    const int32 Substeps=FMath::Clamp(FMath::CeilToInt32(Dt/(1./960.)),1,64);
+    const int32 Substeps=FMath::Clamp(FMath::CeilToInt32(Dt/UnsprungMaxStepDtS),1,UnsprungMaxSubsteps);
     const double H=Dt/Substeps;
     const double M=FMath::Max(1.,P.MassKg);
     const double Road=FMath::IsFinite(RoadZ) ? RoadZ : 0.;

@@ -3,6 +3,7 @@
 #include "../Audio/TourAudioCollision.h"
 #include "../Audio/TourMenuBgm.h"
 #include "../Audio/TourAudioSpatial.h"
+#include "../Rendering/TourExhaustBackfire.h"
 #include "../Track/CircuitVerge.h"
 #include "../Track/TourCircuitSurvey.h"
 #include "../Track/TourTrack.h"
@@ -20,6 +21,17 @@
 
 namespace TourAudio
 {
+static_assert(static_cast<uint8>(TourSound::EShiftPhase::None) == static_cast<uint8>(TourUltra::EShiftAudioPhase::None),
+    "TourSound::EShiftPhase::None must match TourUltra::EShiftAudioPhase::None");
+static_assert(static_cast<uint8>(TourSound::EShiftPhase::UpshiftCut) == static_cast<uint8>(TourUltra::EShiftAudioPhase::UpshiftCut),
+    "TourSound::EShiftPhase::UpshiftCut must match TourUltra::EShiftAudioPhase::UpshiftCut");
+static_assert(static_cast<uint8>(TourSound::EShiftPhase::UpshiftEngage) == static_cast<uint8>(TourUltra::EShiftAudioPhase::UpshiftEngage),
+    "TourSound::EShiftPhase::UpshiftEngage must match TourUltra::EShiftAudioPhase::UpshiftEngage");
+static_assert(static_cast<uint8>(TourSound::EShiftPhase::DownshiftBlip) == static_cast<uint8>(TourUltra::EShiftAudioPhase::DownshiftBlip),
+    "TourSound::EShiftPhase::DownshiftBlip must match TourUltra::EShiftAudioPhase::DownshiftBlip");
+static_assert(static_cast<uint8>(TourSound::EShiftPhase::DownshiftSync) == static_cast<uint8>(TourUltra::EShiftAudioPhase::DownshiftSync),
+    "TourSound::EShiftPhase::DownshiftSync must match TourUltra::EShiftAudioPhase::DownshiftSync");
+
 // Read-only cached 2-bit surface lookup extracted once per track from ATourTrack's
 // 2048x2048 GroundMask distance-field texture (built from FVenueGroundMask / FSpaGroundMask).
 // Distinguishes real paved asphalt runoffs (0), grass/verge (1), and gravel traps (2)
@@ -291,6 +303,76 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     else
     {
         Sound.TurboBoost = 0.f;
+    }
+
+    // Wave 0 GT3 960 Hz powertrain telemetry & exhaust backfire event bridge
+    // (strictly GT3 ICE; Xiaomi SU7 Ultra EV retains downward-compatible defaults untouched).
+    if (bGT3 && bUltra)
+    {
+        const double SafePeakTorqueNm = FMath::Max(
+            FMath::IsFinite(TireState.Profile.PeakTorqueNm) ? TireState.Profile.PeakTorqueNm : 554.0,
+            100.0);
+        const double CombTorqueNm = FMath::IsFinite(Powertrain.TorqueNm[0]) ? Powertrain.TorqueNm[0] : 0.0;
+        const double SignedDrvNm = FMath::IsFinite(Powertrain.SignedDrivelineTorqueNm) ? Powertrain.SignedDrivelineTorqueNm : 0.0;
+        Sound.EngineTorqueNorm = float(FMath::Clamp(CombTorqueNm / SafePeakTorqueNm, 0.0, 1.0));
+        Sound.SignedDrivelineTorqueNorm = float(FMath::Clamp(SignedDrvNm / SafePeakTorqueNm, -1.0, 1.0));
+        Sound.EngineThrottleActual = float(FMath::Clamp(
+            FMath::IsFinite(Powertrain.EngineThrottleActual) ? Powertrain.EngineThrottleActual : double(ThrottleInput),
+            0.0, 1.0));
+        Sound.ClutchEngagement = float(FMath::Clamp(
+            FMath::IsFinite(Powertrain.ClutchEngagement) ? Powertrain.ClutchEngagement : 1.0,
+            0.0, 1.0));
+        Sound.ShaftRpm = float(FMath::Max(
+            FMath::IsFinite(Powertrain.ShaftRpm) ? Powertrain.ShaftRpm : 0.0,
+            0.0));
+        Sound.RpmRatePerSec = float(FMath::Clamp(
+            FMath::IsFinite(Powertrain.RpmRatePerSec) ? Powertrain.RpmRatePerSec : 0.0,
+            -250000.0, 250000.0));
+        Sound.ShiftPhase = Powertrain.ShiftPhase;
+        Sound.ShiftPhaseProgress = float(FMath::Clamp(
+            FMath::IsFinite(Powertrain.ShiftPhaseProgress) ? double(Powertrain.ShiftPhaseProgress) : 0.0,
+            0.0, 1.0));
+        Sound.ShiftEventCounter = Powertrain.ShiftEventCounter;
+        Sound.bTcIgnitionCutPulse = Powertrain.bAssistTcIgnitionCutPulse ? 1u : 0u;
+        Sound.TcDriveCut = float(FMath::Clamp(
+            FMath::IsFinite(Powertrain.AssistDriveCut) ? Powertrain.AssistDriveCut : 0.0,
+            0.0, 1.0));
+    }
+    else
+    {
+        Sound.EngineTorqueNorm = -1.f;
+        Sound.SignedDrivelineTorqueNorm = 0.f;
+        Sound.EngineThrottleActual = -1.f;
+        Sound.ClutchEngagement = 1.f;
+        Sound.ShaftRpm = 0.f;
+        Sound.RpmRatePerSec = 0.f;
+        Sound.ShiftPhase = 0u;
+        Sound.ShiftPhaseProgress = 0.f;
+        Sound.ShiftEventCounter = 0u;
+        Sound.bTcIgnitionCutPulse = 0u;
+        Sound.TcDriveCut = 0.f;
+    }
+
+    if (bGT3 && Body)
+    {
+        if (const UTourExhaustBackfireComponent* BackfireComp = Body->GetExhaustBackfireComponent())
+        {
+            Sound.BackfireEventId = BackfireComp->GetBackfireEventId();
+            Sound.BackfireTriggerKind = static_cast<uint8>(BackfireComp->GetLastBackfireTriggerKind());
+            Sound.BackfireIntensity = BackfireComp->GetLastBackfireIntensity();
+        }
+        else
+        {
+            Sound.BackfireEventId = 0u;
+            Sound.BackfireTriggerKind = 0u;
+            Sound.BackfireIntensity = 0.f;
+        }
+    }
+    else
+    {
+        Sound.BackfireEventId = 0u;
+        Sound.BackfireTriggerKind = 0u;
+        Sound.BackfireIntensity = 0.f;
     }
 
     // 1D-station acoustic corridor query (O(K <= 6), zero raycasts):
@@ -990,6 +1072,16 @@ void ATourDriver::PublishFocusedAudio()
     }
 
     TourSound::FFrame Sound = Focus->LastSoundFrame;
+    // Sync live same-frame Option A exhaust backfire event ID from Focus->Body (covers both player & focused AI cars).
+    if (Focus->bGT3 && Focus->Body)
+    {
+        if (const UTourExhaustBackfireComponent* FocusBackfire = Focus->Body->GetExhaustBackfireComponent())
+        {
+            Sound.BackfireEventId = FocusBackfire->GetBackfireEventId();
+            Sound.BackfireTriggerKind = static_cast<uint8>(FocusBackfire->GetLastBackfireTriggerKind());
+            Sound.BackfireIntensity = FocusBackfire->GetLastBackfireIntensity();
+        }
+    }
     Sound.Hood = !bInspect && !bTvAudioMode && Chase.View == FTourChaseCamera::EView::Hood;
     Sound.Far = bInspect || bTvAudioMode || Chase.View == FTourChaseCamera::EView::Far;
     Sound.bTvBroadcast = bTvAudioMode ? 1u : 0u;
@@ -1068,6 +1160,17 @@ void ATourDriver::PublishFocusedAudio()
         const float RivalSpdGate = FMath::SmoothStep(25.f, 160.f, Src.SpeedKph);
         Dst.WetSpray = FMath::Clamp(RivalWetMean * RivalSpdGate, 0.f, 1.f);
         Dst.PuddleDepthMm = RivalMaxPuddleMm;
+        Dst.EngineTorqueNorm = Src.EngineTorqueNorm;
+        Dst.ShiftPhase = Src.ShiftPhase;
+        Dst.ShiftEventCounter = Src.ShiftEventCounter;
+        Dst.BackfireEventId = Src.BackfireEventId;
+        if (Car->bGT3 && Car->Body)
+        {
+            if (const UTourExhaustBackfireComponent* RivalBackfire = Car->Body->GetExhaustBackfireComponent())
+            {
+                Dst.BackfireEventId = RivalBackfire->GetBackfireEventId();
+            }
+        }
     };
 
     if (bTvAudioMode)

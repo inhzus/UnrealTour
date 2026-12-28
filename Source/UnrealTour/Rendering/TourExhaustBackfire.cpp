@@ -363,6 +363,7 @@ namespace TourExhaustBackfire
 		FlashAgeS = 0.0f;
 		FlashDurationS = 0.0f;
 		FlashIntensity = 0.0f;
+		LastTriggerIntensity = 0.0f;
 		ActiveSeedPhase = 0.0f;
 		bCutEngaged = false;
 		bBlipEngaged = false;
@@ -472,6 +473,7 @@ namespace TourExhaustBackfire
 		FlashAgeS = InitialAgeS;
 		FlashDurationS = ResolvedDurS;
 		FlashIntensity = SafeScale;
+		LastTriggerIntensity = SafeScale;
 		ActiveSeedPhase = NextRand01();
 		++TriggerCounter;
 		RetriggerCooldownS = Spec.MinRetriggerCooldownS;
@@ -495,6 +497,7 @@ namespace TourExhaustBackfire
 	{
 		FTourExhaustBackfireEval Out;
 		Out.TriggerCount = TriggerCount;
+		Out.BackfireEventId = TriggerCount;
 		Out.SeedPhase = SeedPhase;
 
 		if (!InSpec.bHasCombustionExhaust || InSpec.TipCount <= 0 || Kind == ETriggerKind::None)
@@ -597,6 +600,8 @@ namespace TourExhaustBackfire
 		Out.BounceLightCandelas = Out.bActive ? BounceCd : 0.0f;
 		Out.ApparentColor = Out.bActive ? BlendedColor : FLinearColor::Black;
 		Out.BounceColor = Out.bActive ? BounceCol : FLinearColor::Black;
+		Out.EventTriggerKind = Out.bActive ? Kind : ETriggerKind::None;
+		Out.EventIntensity = Out.bActive ? SafeScale : 0.0f;
 		return Out;
 	}
 
@@ -606,9 +611,17 @@ namespace TourExhaustBackfire
 		{
 			FTourExhaustBackfireEval Idle;
 			Idle.TriggerCount = TriggerCounter;
+			Idle.BackfireEventId = TriggerCounter;
+			Idle.EventTriggerKind = LastTriggerKind;
+			Idle.EventIntensity = LastTriggerIntensity;
 			return Idle;
 		}
-		return EvaluateAtAge(Spec, ActiveKind, FlashAgeS, FlashDurationS, FlashIntensity, ActiveSeedPhase, TriggerCounter);
+		FTourExhaustBackfireEval Cur = EvaluateAtAge(Spec, ActiveKind, FlashAgeS, FlashDurationS, FlashIntensity, ActiveSeedPhase, TriggerCounter);
+		// Preserve last-fired event metadata even during rapid-cascade dark-gap blanking (FlashAgeS < 0).
+		Cur.BackfireEventId = TriggerCounter;
+		Cur.EventTriggerKind = LastTriggerKind;
+		Cur.EventIntensity = LastTriggerIntensity;
+		return Cur;
 	}
 
 	FTourExhaustBackfireEval FTourExhaustBackfireController::Step(const FTourExhaustBackfireTelemetry& Telemetry, float DeltaSeconds)
@@ -831,7 +844,7 @@ UTourExhaustBackfireComponent::UTourExhaustBackfireComponent()
 void UTourExhaustBackfireComponent::InitializeForVehicle(ETourVehicleId VehicleId, uint32 DeterministicSeed)
 {
 	Controller.Configure(VehicleId, DeterministicSeed);
-	LastEval = {};
+	LastEval = Controller.EvaluateCurrent();
 	bCurrentlyVisible = false;
 	bLightCurrentlyVisible = false;
 
@@ -1161,6 +1174,6 @@ void UTourExhaustBackfireComponent::AdvanceFrozenEvaluation(
 void UTourExhaustBackfireComponent::ResetBackfire()
 {
 	Controller.Reset();
-	LastEval = {};
+	LastEval = Controller.EvaluateCurrent();
 	SetIdleHidden();
 }

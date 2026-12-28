@@ -774,6 +774,25 @@ namespace TourUltra
         bool bAssistTcIgnitionCutPulse=false;
         double AssistTcIntensity=0., BrakeAbsIntensity=0.;
         bool bTorqueVectoringSupported=false;
+        // Wave 0 GT3 powertrain audio redesign read-only telemetry fields
+        // (zero physics changes; strictly default-zero on SU7 Ultra EV).
+        double SignedDrivelineTorqueNm=0.; // ClutchTorqueNm (+drive / 0 open / -engine braking)
+        double EngineThrottleActual=0.;    // VS.EngineThrottle (after throttle-body tau, brake priority & blip)
+        double ShaftRpm=0.;                // Gearbox input shaft synchronous RPM reflected to crankshaft
+        double RpmRatePerSec=0.;           // Instantaneous physical d(RPM)/dt for audio subframe extrapolation
+        uint8 ShiftPhase=0;                // TourUltra::EShiftAudioPhase (0=None,1=UpshiftCut,2=UpshiftEngage,3=DownshiftBlip,4=DownshiftSync)
+        float ShiftPhaseProgress=0.f;      // Normalized [0..1] progress within active ShiftPhase
+        uint32 ShiftEventCounter=0;        // Monotonic uint32(VS.ShiftEvents) dog-ring engagement counter
+    };
+
+    // Wave 0 read-only sequential shift phase contract shared with TourSound::EShiftPhase.
+    enum class EShiftAudioPhase : uint8
+    {
+        None          = 0,
+        UpshiftCut    = 1,
+        UpshiftEngage = 2,
+        DownshiftBlip = 3,
+        DownshiftSync = 4
     };
 
     // Persistent per-vehicle tire state (relaxation, thermal, wear, mode).

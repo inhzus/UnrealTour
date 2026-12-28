@@ -108,6 +108,16 @@ enum class EStartToneKind : uint8
     NewBestLap = 4     // Subtle 2-note Qualifying personal-best lap chime (A5 -> E6, ~260 ms)
 };
 
+// Wave 0 960 Hz sequential gearbox shift phase contract (matches TourUltra::EShiftAudioPhase 1:1).
+enum class EShiftPhase : uint8
+{
+    None          = 0,
+    UpshiftCut    = 1,
+    UpshiftEngage = 2,
+    DownshiftBlip = 3,
+    DownshiftSync = 4
+};
+
 // Lock-free standing-start cue event delivered through the frame triple buffer.
 struct FStartToneEvent
 {
@@ -252,6 +262,11 @@ struct FRivalFrame
     // Wave 0 dynamic rain rival wake spray & puddle burst inputs (default-zero POD).
     float WetSpray = 0.f;      // [0..1] rival tire/diffuser wake spray intensity
     float PuddleDepthMm = 0.f; // [0..15] mm rival max wheel puddle depth
+    // Wave 0 GT3 powertrain telemetry & exhaust backfire event contract (downward-compatible POD).
+    float EngineTorqueNorm = -1.f;  // < 0 legacy throttle proxy; >= 0 normalized CombTorqueNm / PeakTorqueNm
+    uint8 ShiftPhase = 0u;          // TourSound::EShiftPhase (0=None,1=UpshiftCut,2=UpshiftEngage,3=DownshiftBlip,4=DownshiftSync)
+    uint32 ShiftEventCounter = 0u;  // Monotonic physical dog-ring shift completion counter
+    uint32 BackfireEventId = 0u;    // Monotonic TourExhaustBackfire Option A flame detonation ID (0 = none / EV)
 };
 static_assert(std::is_trivially_copyable_v<FWheelTelemetry>, "TourSound::FWheelTelemetry must remain lock-free POD");
 static_assert(std::is_trivially_copyable_v<FRivalFrame>, "TourSound::FRivalFrame must remain lock-free POD");
@@ -317,6 +332,22 @@ struct FFrame
     float RainWindSpeedMps = 0.f;               // [0..30] m/s ambient rain wind speed
     uint8 bTvBroadcast = 0u;                    // 0/1 explicit TV Director broadcast mode flag
     uint8 bPerWheelWetnessAuthoritative = 0u;   // 0/1 when 1, per-wheel WheelWetness[I] is authoritative (no GlobalWet Max)
+    // Wave 0 960 Hz GT3 powertrain telemetry & exhaust backfire event contract (downward-compatible POD;
+    // negative sentinels preserve legacy fallback; SU7 Ultra EV keeps defaults untouched).
+    float EngineTorqueNorm = -1.f;              // < 0 legacy fallback; >= 0 normalized net combustion torque (CombTorqueNm / PeakTorqueNm)
+    float SignedDrivelineTorqueNorm = 0.f;      // [-1..+1] signed gearbox input torque (ClutchTorqueNm / PeakTorqueNm: +drive/0 open/-overrun)
+    float EngineThrottleActual = -1.f;          // < 0 legacy fallback to Throttle; >= 0 electronic throttle body opening [0..1]
+    float ClutchEngagement = 1.f;               // [0..1] race clutch engagement (0 = neutral/launch-hold/downshift-blip, 1 = locked)
+    float ShaftRpm = 0.f;                       // Gearbox input shaft synchronous RPM reflected to crankshaft
+    float RpmRatePerSec = 0.f;                  // Instantaneous physical d(RPM)/dt for audio subframe extrapolation
+    uint8 ShiftPhase = 0u;                      // TourSound::EShiftPhase (0=None,1=UpshiftCut,2=UpshiftEngage,3=DownshiftBlip,4=DownshiftSync)
+    float ShiftPhaseProgress = 0.f;             // [0..1] normalized progress within active ShiftPhase
+    uint32 ShiftEventCounter = 0u;              // Monotonic physical dog-ring shift completion counter
+    uint8 bTcIgnitionCutPulse = 0u;             // 0/1 Bosch MS6.4 TC1/TC2 discrete ignition-cut pulse flag
+    float TcDriveCut = 0.f;                     // [0..1] aggregate traction-control drive torque cut fraction
+    uint32 BackfireEventId = 0u;                // Monotonic TourExhaustBackfire Option A flame detonation ID (0 = none / EV)
+    uint8 BackfireTriggerKind = 0u;             // TourExhaustBackfire::ETriggerKind cast to uint8 (0=None..4=LimiterCutPop)
+    float BackfireIntensity = 0.f;              // Option A detonation intensity scale for 1:1 audio external crack overlay
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

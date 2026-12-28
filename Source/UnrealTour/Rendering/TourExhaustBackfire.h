@@ -191,6 +191,10 @@ namespace TourExhaustBackfire
 		FLinearColor BounceColor    = FLinearColor::Black; // dynamic tarmac bounce light tint
 		float SeedPhase             = 0.0f;
 		uint32 TriggerCount         = 0;
+		// Wave 0 shared audio-sync backfire event contract (strictly monotonic ID; valid even during rapid-cascade dark-gap blanking).
+		uint32 BackfireEventId      = 0;
+		ETriggerKind EventTriggerKind = ETriggerKind::None;
+		float EventIntensity        = 0.0f;
 	};
 
 	// Authoritative lookup for all 6 UnrealTour vehicles (5 GT3 + Xiaomi SU7 Ultra EV).
@@ -232,7 +236,9 @@ namespace TourExhaustBackfire
 		bool IsActive() const { return bFlashActive && FlashAgeS >= 0.0f; }
 		float GetExhaustHeat() const { return ExhaustHeat; }
 		uint32 GetTriggerCount() const { return TriggerCounter; }
+		uint32 GetBackfireEventId() const { return TriggerCounter; }
 		ETriggerKind GetLastTriggerKind() const { return LastTriggerKind; }
+		float GetLastTriggerIntensity() const { return LastTriggerIntensity; }
 
 	private:
 		bool TriggerInternal(ETriggerKind Kind, float IntensityScale, bool bApplyRapidCascadeDamping);
@@ -250,6 +256,7 @@ namespace TourExhaustBackfire
 		float FlashAgeS              = 0.0f;
 		float FlashDurationS         = 0.0f;
 		float FlashIntensity         = 0.0f;
+		float LastTriggerIntensity   = 0.0f;
 		float ActiveSeedPhase        = 0.0f;
 		uint32 TriggerCounter        = 0;
 
@@ -308,6 +315,9 @@ public:
 	bool IsInitialized() const { return bInitialized; }
 	bool IsFlashVisible() const { return bCurrentlyVisible; }
 	float GetExhaustHeat() const { return Controller.GetExhaustHeat(); }
+	uint32 GetBackfireEventId() const { return Controller.GetBackfireEventId(); }
+	TourExhaustBackfire::ETriggerKind GetLastBackfireTriggerKind() const { return Controller.GetLastTriggerKind(); }
+	float GetLastBackfireIntensity() const { return Controller.GetLastTriggerIntensity(); }
 	const TourExhaustBackfire::FTourExhaustBackfireSpec& GetSpec() const { return Controller.GetSpec(); }
 	const TourExhaustBackfire::FTourExhaustBackfireEval& GetLastEval() const { return LastEval; }
 	UProceduralMeshComponent* GetFlameMeshComponent() const { return FlameMesh.Get(); }

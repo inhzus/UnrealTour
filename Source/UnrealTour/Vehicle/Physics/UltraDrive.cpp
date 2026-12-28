@@ -2158,6 +2158,37 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.bOverRevProtected=VS.bOverRevProtected;
         Out.TurboBoostNorm=Prof.bTurbocharged ? VS.TurboBoostNorm : 0.;
         Out.TurboBoostBar=Prof.bTurbocharged ? (VS.TurboBoostNorm*Prof.TurboMaxBoostBar) : 0.;
+        Out.SignedDrivelineTorqueNm=ClutchTorqueNm;
+        Out.EngineThrottleActual=VS.EngineThrottle;
+        Out.ShaftRpm=ShaftRpm;
+        Out.RpmRatePerSec=(Dt>1.e-9) ? ((NextOmegaEngine-OmegaEngine)/Dt*RadSToRpm) : 0.;
+        if (VS.ShiftCutTimer>0.)
+        {
+            const double ActiveCutDurS=FMath::Max(1.e-4,FMath::Clamp(Prof.ShiftTimeS,FMath::Min(.035,ShiftCutDurationS),ShiftCutDurationS));
+            Out.ShiftPhase=uint8(EShiftAudioPhase::UpshiftCut);
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftCutTimer/ActiveCutDurS,0.,1.));
+        }
+        else if (VS.ShiftBlipTimer>0.)
+        {
+            Out.ShiftPhase=uint8(EShiftAudioPhase::DownshiftBlip);
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftBlipTimer/FMath::Max(1.e-4,ShiftBlipDurationS),0.,1.));
+        }
+        else if (VS.DownshiftSyncTimer>0.)
+        {
+            Out.ShiftPhase=uint8(EShiftAudioPhase::DownshiftSync);
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.DownshiftSyncTimer/FMath::Max(1.e-4,DownshiftSyncDurationS),0.,1.));
+        }
+        else if (VS.ShiftEngageTimer>0.)
+        {
+            Out.ShiftPhase=uint8(EShiftAudioPhase::UpshiftEngage);
+            Out.ShiftPhaseProgress=float(FMath::Clamp(1.-VS.ShiftEngageTimer/FMath::Max(1.e-4,ShiftEngageDurationS),0.,1.));
+        }
+        else
+        {
+            Out.ShiftPhase=uint8(EShiftAudioPhase::None);
+            Out.ShiftPhaseProgress=0.f;
+        }
+        Out.ShiftEventCounter=uint32(FMath::Max(0,VS.ShiftEvents));
         Out.RegenN=0.;
         Out.RegenW=0.;
         Out.BrakeRegenEnergyJ=0.;

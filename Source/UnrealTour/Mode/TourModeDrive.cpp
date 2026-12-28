@@ -1777,6 +1777,15 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             const float DistToCamCm = float(FVector::Dist(Body->GetActorLocation(), CamWorldPos));
             const FVector CamLocalPos = Body->GetActorTransform().InverseTransformPosition(CamWorldPos);
             Body->UpdateExhaustBackfire(BackfireTel, Dt, DistToCamCm, &CamLocalPos);
+            if (const UTourExhaustBackfireComponent* BackfireComp = Body->GetExhaustBackfireComponent())
+            {
+                Sound.BackfireEventId = BackfireComp->GetBackfireEventId();
+                Sound.BackfireTriggerKind = static_cast<uint8>(BackfireComp->GetLastBackfireTriggerKind());
+                Sound.BackfireIntensity = BackfireComp->GetLastBackfireIntensity();
+                LastSoundFrame.BackfireEventId = Sound.BackfireEventId;
+                LastSoundFrame.BackfireTriggerKind = Sound.BackfireTriggerKind;
+                LastSoundFrame.BackfireIntensity = Sound.BackfireIntensity;
+            }
         }
         PublishFocusedAudio();
         Instruments.UpdateSplit(Lap, Route.Length);

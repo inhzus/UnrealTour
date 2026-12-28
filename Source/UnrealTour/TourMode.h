@@ -21,6 +21,7 @@
 #include "TourFinishSequence.h"
 #include "TourReplayHook.h"
 #include "TourManual.h"
+#include "TourAtmosphereTypes.h"
 #include "TourSettings.h"
 #include "Rendering/TourPerfOverlay.h"
 #include "Audio/TourSound.h"
@@ -358,6 +359,12 @@ public:
     void MenuActivate();
     void MenuSelectPaint(int32 Index);
     void MenuSetMapView(TourMenu::EMapView View);
+    void MenuMoveTimeOfDay(int32 Delta);
+    void MenuSetTimeOfDay(TourAtmosphere::ETourTimeOfDaySetting Setting);
+    void MenuMoveWeather(int32 Delta);
+    void MenuSetWeather(TourAtmosphere::ETourWeather Weather);
+    const TourAtmosphere::FTourResolvedAtmosphere& GetResolvedAtmosphere() const { return ActiveAtmosphere; }
+    void ApplyActiveAtmosphere();
     void MenuSetFocus(TourMenu::EFocus Focus);
     void MenuQuit();
     void MenuOpenSettings();
@@ -366,6 +373,7 @@ public:
     // The active overlay owns all HUD drawing, input and hit targets.
     bool bMenuOverlay = false;
     TourMenu::FMenuState Menu;
+    TourAtmosphere::FTourResolvedAtmosphere ActiveAtmosphere;
     FString MenuSettingsCommand;
     UPROPERTY(Transient) TObjectPtr<ATourMenuStage> MenuStage;
 

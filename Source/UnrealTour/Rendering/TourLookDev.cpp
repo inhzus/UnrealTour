@@ -28,6 +28,7 @@
 namespace
 {
 	TWeakObjectPtr<UVolumetricCloudComponent> ConfiguredClouds;
+	TourAtmosphere::FTourResolvedAtmosphere GActiveAtmosphere;
 
 	// The stock volumetric cloud instance has very sparse cover (-0.2), so the sky
 	// reads as a flat pale gradient. Re-drive its parameters at runtime on a dynamic
@@ -315,6 +316,66 @@ void FTourLookDev::ConfigureSuzukaAutumnAtmosphere(UWorld* World, const TourLook
 		{
 			SkyLight->RecaptureSky();
 		}
+	}
+}
+
+TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipe(
+	TourTrackRegistry::ETourCircuitId CircuitId,
+	const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+	bool bCloudsVisible)
+{
+	// Step 1 contract stub: returns Noon + Clear baseline recipe.
+	// Step 2 (visuals) replaces this with the full 3x3 per-circuit physical recipes.
+	(void)CircuitId;
+	(void)ResolvedAtmos;
+	(void)bCloudsVisible;
+	return TourLookDev::FTourAtmosphereRecipe();
+}
+
+void FTourLookDev::ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
+	const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+	bool bCloudsVisible,
+	const TourLookDev::FAtmosphereComponents& Components)
+{
+	// Step 1 contract stub: caches active atmosphere and forwards to Noon + Clear baseline.
+	// Step 2 (visuals) replaces this with full 3x3 atmosphere & cloud MID application.
+	GActiveAtmosphere = ResolvedAtmos;
+	ApplyTrackAtmosphere(World, CircuitId, Components);
+	if (World)
+	{
+		SetCloudsVisible(World, bCloudsVisible);
+	}
+}
+
+TourAtmosphere::FTourResolvedAtmosphere FTourLookDev::GetActiveAtmosphere()
+{
+	return GActiveAtmosphere;
+}
+
+void FTourLookDev::ApplyAtmospherePostProcess(
+	FPostProcessSettings& PP,
+	TourLookDev::EPostProcessContext Context,
+	const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+	TourTrackRegistry::ETourCircuitId CircuitId,
+	bool bCloudsVisible)
+{
+	// Step 1 contract stub: forwards to baseline Noon + Clear post-process per context.
+	// Step 2 (visuals) replaces this with recipe-modulated post-process tuning.
+	(void)ResolvedAtmos;
+	(void)CircuitId;
+	(void)bCloudsVisible;
+	switch (Context)
+	{
+	case TourLookDev::EPostProcessContext::Showroom:
+		ConfigureShowroomPostProcess(PP);
+		break;
+	case TourLookDev::EPostProcessContext::CircuitShowcase:
+		ConfigureCircuitShowcasePostProcess(PP);
+		break;
+	case TourLookDev::EPostProcessContext::OnTrack:
+	default:
+		ConfigureCameraPostProcess(PP);
+		break;
 	}
 }
 

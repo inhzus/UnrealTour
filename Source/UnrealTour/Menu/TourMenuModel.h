@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../TourAtmosphereTypes.h"
 #include "../Track/TourTrackRegistry.h"
 #include "../Vehicle/TourVehicleTypes.h"
 
@@ -52,6 +53,8 @@ namespace TourMenu
         AICount,
         AILineup,
         Difficulty,
+        TimeOfDay,
+        Weather,
         Start,
         Settings,
         Quit,
@@ -180,6 +183,9 @@ namespace TourMenu
         uint32 AIVehiclePoolMask = 0;
         TArray<ETourVehicleId> AIVehicleSlots;
         uint32 AILineupSeed = 1;
+        ETourTimeOfDaySetting TimeOfDaySetting = ETourTimeOfDaySetting::Auto;
+        ETourWeather Weather = ETourWeather::Clear;
+        ETourResolvedTimeOfDay ResolvedAutoTimeOfDay = ETourResolvedTimeOfDay::Noon;
         int32 Focus = int32(EFocus::Start);
         double Clock = 0.;
         FString Status;

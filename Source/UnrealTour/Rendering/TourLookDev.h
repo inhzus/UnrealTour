@@ -1,7 +1,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "../TourAtmosphereTypes.h"
 #include "../TourSettings.h"
+#include "../Track/TourTrackRegistry.h"
 
 class AActor;
 class UDecalComponent;
@@ -12,11 +14,6 @@ class USkyLightComponent;
 class UVolumetricCloudComponent;
 class UWorld;
 struct FPostProcessSettings;
-
-namespace TourTrackRegistry
-{
-	enum class ETourCircuitId : uint8;
-}
 
 namespace TourLookDev
 {
@@ -37,6 +34,68 @@ namespace TourLookDev
 		USkyLightComponent* SkyLight = nullptr;
 		UExponentialHeightFogComponent* Fog = nullptr;
 		UVolumetricCloudComponent* Clouds = nullptr;
+	};
+
+	enum class EPostProcessContext : uint8
+	{
+		OnTrack = 0,
+		Showroom = 1,
+		CircuitShowcase = 2
+	};
+
+	struct FTourAtmosphereRecipe
+	{
+		// Directional sun light
+		float SunPitchDeg = -48.0f;
+		float SunYawDeg = -46.0f;
+		float SunIntensityLux = 11.4f;
+		FLinearColor SunColor = FLinearColor(1.0f, 0.985f, 0.955f);
+		float SunSourceAngleDeg = 2.0f;
+		float CloudShadowStrength = 0.28f;
+
+		// SkyAtmosphere scattering
+		float RayleighScale = 0.0345f;
+		float MieScatteringScale = 0.0018f;
+		float MieAbsorptionScale = 0.00028f;
+		float MieAnisotropy = 0.74f;
+		float MultiScatteringFactor = 1.0f;
+		FLinearColor SkyLuminanceFactor = FLinearColor(0.95f, 0.985f, 1.03f);
+		float AerialStartDepthKm = 0.14f;
+		float AerialViewDistanceScale = 0.95f;
+
+		// SkyLight one-shot 512px static recapture
+		float SkyLightIntensity = 1.50f;
+		FLinearColor SkyLightColor = FLinearColor(1.035f, 1.005f, 0.955f);
+		FLinearColor LowerHemisphereColor = FLinearColor(0.16f, 0.15f, 0.135f);
+		float CloudAOStrength = 0.26f;
+
+		// ExponentialHeightFog (VolumetricFog remains disabled)
+		float FogDensity = 0.0026f;
+		float FogHeightFalloff = 0.26f;
+		float FogStartDistanceCm = 22000.0f;
+		float FogMaxOpacity = 0.22f;
+
+		// VolumetricCloud (m_SimpleVolumetricCloud_Inst)
+		float TargetSkyCoverageFrac = 0.16f;
+		float CloudGlobalCoverageBias = -0.14f;
+		float CloudGlobalDensity = 0.012f;
+		float CloudGlobalScale = 190.0f;
+		FLinearColor CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.0f, 0.84f);
+		float CloudLayerBottomKm = 1.8f;
+		float CloudLayerHeightKm = 3.6f;
+
+		// Post-process deltas relative to Noon + Clear baseline (0 / neutral for Noon + Clear)
+		float OnTrackExposureBiasDelta = 0.0f;
+		float ShowroomExposureBiasDelta = 0.0f;
+		float ShowcaseExposureBiasDelta = 0.0f;
+		FLinearColor HighlightGainTint = FLinearColor(1.01f, 1.002f, 0.992f, 1.0f);
+		FLinearColor ShadowGammaTint = FLinearColor(1.00f, 1.00f, 1.00f, 1.0f);
+		float SaturationScale = 1.03f;
+		float ContrastScale = 1.025f;
+
+		// Phase 2 reserved read-only thermal metadata (unused by Phase 1 physics)
+		float AmbientTempC = 25.0f;
+		float TrackTempC = 35.0f;
 	};
 }
 
@@ -77,12 +136,46 @@ public:
 	static void ConfigureSuzukaAutumnAtmosphere(UWorld* World, const TourLookDev::FAtmosphereComponents& Components = {});
 
 	/**
+	 * Builds the deterministic physical atmosphere recipe for a given circuit,
+	 * resolved time-of-day, weather, and cloud visibility state.
+	 */
+	static TourLookDev::FTourAtmosphereRecipe BuildAtmosphereRecipe(
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+		bool bCloudsVisible = true);
+
+	/**
 	 * Restores the exact per-circuit world atmosphere preset (Silverstone GP,
 	 * Spa-Francorchamps, or Suzuka GP) cleanly when swapping circuits in-menu
 	 * or entering a driving session, preventing cross-circuit atmosphere bleed.
 	 */
 	static void ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
 		const TourLookDev::FAtmosphereComponents& Components = {});
+
+	/**
+	 * Applies per-circuit world atmosphere modulated by resolved time-of-day,
+	 * weather, and cloud visibility state.
+	 */
+	static void ApplyTrackAtmosphere(UWorld* World, TourTrackRegistry::ETourCircuitId CircuitId,
+		const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+		bool bCloudsVisible = true,
+		const TourLookDev::FAtmosphereComponents& Components = {});
+
+	/**
+	 * Returns the currently active resolved atmosphere cached by FTourLookDev.
+	 */
+	static TourAtmosphere::FTourResolvedAtmosphere GetActiveAtmosphere();
+
+	/**
+	 * Configures post-processing for the specified camera context modulated by
+	 * the active resolved time-of-day and weather recipe.
+	 */
+	static void ApplyAtmospherePostProcess(
+		FPostProcessSettings& PP,
+		TourLookDev::EPostProcessContext Context,
+		const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+		TourTrackRegistry::ETourCircuitId CircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+		bool bCloudsVisible = true);
 
 	/**
 	 * Configures GT7-inspired filmic ACES tone mapping, subtle photographic color

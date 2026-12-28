@@ -268,6 +268,12 @@ TourTrackRegistry::ETourCircuitId ATourDriver::ActiveTrackId() const
     return IsValid(Circuit) ? Circuit->GetTrackId() : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
 }
 
+void ATourDriver::ApplyActiveAtmosphere()
+{
+    // Step 1 contract stub: Step 2 (visuals) implements full world, showroom, showcase, and cloud sync.
+    ActiveAtmosphere = TourAtmosphere::ResolveAtmosphereNow({ Menu.TimeOfDaySetting, Menu.Weather });
+}
+
 bool ATourDriver::EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId)
 {
     if (IsValid(Circuit) && Circuit->GetTrackId() == TargetId)

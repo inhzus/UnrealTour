@@ -658,6 +658,28 @@ void ATourDriver::MenuActivate()
 
 void ATourDriver::MenuSelectPaint(int32 Index) { ResetMenuQuitConfirm(); TourMenu::SetPaint(Menu, Index); SyncMenuStage(true); }
 void ATourDriver::MenuSetMapView(TourMenu::EMapView View) { ResetMenuQuitConfirm(); TourMenu::SetMapView(Menu, View); SyncMenuStage(true); }
+void ATourDriver::MenuMoveTimeOfDay(int32 Delta)
+{
+    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
+    (void)Delta;
+}
+void ATourDriver::MenuSetTimeOfDay(TourAtmosphere::ETourTimeOfDaySetting Setting)
+{
+    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
+    Menu.TimeOfDaySetting = Setting;
+    ApplyActiveAtmosphere();
+}
+void ATourDriver::MenuMoveWeather(int32 Delta)
+{
+    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
+    (void)Delta;
+}
+void ATourDriver::MenuSetWeather(TourAtmosphere::ETourWeather Weather)
+{
+    // Step 1 contract stub: Step 3 (ui) implements full menu mutation, persistence, and status.
+    Menu.Weather = Weather;
+    ApplyActiveAtmosphere();
+}
 void ATourDriver::MenuSetFocus(TourMenu::EFocus Focus)
 {
     if (Focus != TourMenu::EFocus::Quit) ResetMenuQuitConfirm();

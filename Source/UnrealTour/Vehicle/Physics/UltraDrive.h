@@ -678,6 +678,8 @@ namespace TourUltra
         double KerbFraction=0., GrassFraction=0., GravelFraction=0., OffTrackFraction=0.;
         // Read-only dynamic toe angle (rad) copied from TourContact.h for Physics Debug HUD.
         double ToeRad=0.;
+        // Wave 0 dynamic rain / standing-water / painted-line / rubber-line per-wheel inputs.
+        double WaterDepthMm=0., PaintFraction=0., RubberDensity=0.;
     };
 
     struct FWheel
@@ -712,6 +714,8 @@ namespace TourUltra
         double EscBrakeDeltaNm=0., DriveCutPerWheel=0., TvBrakeDeltaNm=0.;
         double AbsTargetSlip=.10, AbsSlip=0., EbdDeltaNm=0., SurfaceMuScale=1.;
         bool bWheelLocked=false, bWheelSpinning=false;
+        // Wave 0 dynamic rain per-wheel hydrodynamic drag, hydroplaning lift & water depth telemetry.
+        double WaterDragN=0., HydroplaneFactor=0., WaterDepthMm=0.;
         double LongitudinalN() const { return Fx; }
     };
 

@@ -4,6 +4,7 @@
 #include "GameFramework/HUD.h"
 #include "AI/TourAIDriverProfile.h"
 #include "TourRoute.h"
+#include "TourAtmosphereTypes.h"
 #include "TourSettings.h"
 #include "TourStartSequence.h"
 #include "Vehicle/TourVehicleTypes.h"
@@ -62,6 +63,24 @@ struct FTourHudAlert
     ETourHudAlertTone Tone = ETourHudAlertTone::Caution;
     bool bCritical = false;
     bool bBlackWhiteFlag = false;
+};
+
+struct FTourWeatherRuntimeTelemetry
+{
+    ETourWeather SelectedPreset             = ETourWeather::Clear;
+    ETourResolvedWeatherState CurrentState  = ETourResolvedWeatherState::Clear;
+    ETourResolvedWeatherState ForecastState = ETourResolvedWeatherState::Clear;
+    ETourWeatherTrend Trend                 = ETourWeatherTrend::Steady;
+    ETourTireCompound ActiveCompound        = ETourTireCompound::Slick;
+    float RainIntensity                     = 0.f;  // [0..1]
+    float TrackWetness                      = 0.f;  // [0..1]
+    float WaterDepthMm                      = 0.f;  // [0..12] mm
+    float AmbientTempC                      = 25.f;
+    float TrackTempC                        = 35.f;
+    float SecondsToNextPhase                = -1.f;
+    bool bDynamicActive                     = false;
+    bool bCompoundMismatch                  = false;
+    bool bValid                             = false;
 };
 
 struct FTourTelemetry
@@ -176,6 +195,8 @@ struct FTourTelemetry
     double GPeakAccumS = 0.;
     FVector2D PeakGVec = FVector2D::ZeroVector;
     bool bDualAxisG = false;
+    // Wave 0 read-only in-race weather & tire compound HUD telemetry snapshot (zero CJK).
+    FTourWeatherRuntimeTelemetry Weather;
 
     bool IsStale() const { return !bHasValidSample || SampleStaleS > 0.25; }
     void UpdateGear(double SignedKph, float Throttle);

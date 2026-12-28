@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "TourTrackWetnessTypes.h"
 
 namespace TourCircuit
 {
@@ -180,6 +181,7 @@ namespace TourCircuit
         FCrossoverZone Crossover;
         TArray<FOverheadStructureZone> OverheadStructures;
         TArray<FAcousticZone> AcousticZones;
+        TArray<TourWetness::FDrainageZoneSpec> DrainageZones;
 
         // Populate all derived 3D arrays, bounds, slopes, vertical curvature, and start transform.
         void BuildFromRows(const TArray<FSurveyRow3D>& Rows, const TArray<FBendSpec>& InBends);
@@ -237,5 +239,10 @@ namespace TourCircuit
 
         // Global closest-point projection returning phase in [0, 2*pi) and whether inside road edge.
         bool ProjectOnCircuit(const FVector& PositionCm, double& OutPhaseRad, double* OutStationCm = nullptr) const;
+
+        // 3D overhead rain occlusion [0..1] (0=exposed sky, 1=sheltered directly beneath an overhead
+        // bridge deck such as Suzuka Crossover or Monza Sopraelevata). Strictly checks 3D WorldPosCm.Z < SoffitZCm
+        // and physical bridge deck footprint (excluding open 95 m approach ramps & open ConcretePitWall).
+        float QueryOverheadRainOcclusion(const FVector& WorldPosCm, double StationM = -1.0) const;
     };
 }

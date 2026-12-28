@@ -11,8 +11,8 @@
 // share one canonical, lock-free, trivially-copyable contract without circular dependencies.
 namespace TourSlip
 {
-    // Exact 1:1 parity with TourTire::ESurface (0..5, including Item 195 PavedRunoff == 5)
-    // for seamless Gravel Option B & Audio/Visuals interop.
+    // Exact 1:1 parity with TourTire::ESurface (0..6, including PavedRunoff == 5 and PaintedLine == 6)
+    // for seamless Gravel Option B, Dynamic Rain & Audio/Visuals interop.
     enum class ESurfaceKind : uint8
     {
         DryAsphalt  = 0, // Matches TourTire::ESurface::DryAsphalt
@@ -21,9 +21,10 @@ namespace TourSlip
         Grass       = 3, // Matches TourTire::ESurface::Grass
         Gravel      = 4, // Matches TourTire::ESurface::Gravel
         PavedRunoff = 5, // Matches TourTire::ESurface::PavedRunoff (clean asphalt runoff / pit apron)
+        PaintedLine = 6, // Matches TourTire::ESurface::PaintedLine (FIA white edge lines & starting grid)
     };
 
-    inline constexpr int32 SurfaceKindCount = 6;
+    inline constexpr int32 SurfaceKindCount = 7;
 
     // Canonical SI threshold constants & rationale shared by Physics Wave 1A and unit tests.
     namespace Constants
@@ -154,7 +155,7 @@ namespace TourSlip
         return T * T * (3.f - 2.f * T);
     }
 
-    // Rubber-on-paved hard-surface multiplier (DryAsphalt, Kerb, PavedRunoff = 1.0; WetAsphalt = 0.35; Grass/Gravel = 0.0).
+    // Rubber-on-paved hard-surface multiplier (DryAsphalt, Kerb, PavedRunoff, PaintedLine = 1.0; WetAsphalt = 0.35; Grass/Gravel = 0.0).
     constexpr float HardSurfaceWeight(ESurfaceKind Surface)
     {
         switch (Surface)
@@ -162,6 +163,7 @@ namespace TourSlip
         case ESurfaceKind::DryAsphalt:
         case ESurfaceKind::Kerb:
         case ESurfaceKind::PavedRunoff:
+        case ESurfaceKind::PaintedLine:
             return Constants::DryHardSurfaceWeight;
         case ESurfaceKind::WetAsphalt:
             return Constants::WetHardSurfaceWeight;
@@ -172,7 +174,7 @@ namespace TourSlip
         }
     }
 
-    // Loose-surface dust/roost multiplier (Gravel = 1.0; Grass = 0.42; paved/runoff/kerb = 0.0).
+    // Loose-surface dust/roost multiplier (Gravel = 1.0; Grass = 0.42; paved/runoff/kerb/paint = 0.0).
     constexpr float LooseSurfaceDustGain(ESurfaceKind Surface)
     {
         switch (Surface)
@@ -185,6 +187,7 @@ namespace TourSlip
         case ESurfaceKind::WetAsphalt:
         case ESurfaceKind::Kerb:
         case ESurfaceKind::PavedRunoff:
+        case ESurfaceKind::PaintedLine:
         default:
             return 0.f;
         }

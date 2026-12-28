@@ -8,6 +8,7 @@
 #include "TourContactGeometry.h"
 #include "TourRoadRoughness.h"
 #include "TourWheelSlipTelemetry.h"
+#include "../../Track/TourTrackWetnessTypes.h"
 #include "../TourCarBody.h"
 #include "../TourVehicleRegistry.h"
 
@@ -336,6 +337,10 @@ struct FControls
     double AeroDraft=0.;          // [0..1] normalized slipstream factor forwarded to Vehicle->AeroDraft
     int32 AdvisoryShiftRequest=0; // -1 down, 0 none, +1 up (AI/ECU advisory; does NOT set ManualShiftHoldTimer)
     bool bStartHold=false;        // Standing-start 10 s grid hold: pin vehicle on road plane while allowing free revving
+    // Wave 0 lock-free 2048x64 wetness/dynamic dry-line snapshot shared read-only with 960 Hz Chaos PT.
+    TSharedPtr<const TourWetness::FTourWetnessSnapshot> WetnessSnapshot;
+    // True ONLY when a legacy explicit wetness override is active with WetnessSnapshot == nullptr.
+    bool bLegacyWetnessOverride=false;
 };
 
 // Precomputed suspension camber/toe delta LUT from TourSuspensionGeometry
@@ -539,6 +544,7 @@ struct FContactPatchInfo
     double NormalX=0.,NormalY=0.,NormalZ=0.;
     double KerbFraction=0.,GrassFraction=0.,OffTrackFraction=0.;
     double GravelFraction=0.,SinkageM=0.;
+    double WaterDepthMm=0.,PaintFraction=0.,RubberDensity=0.;
     int32 SurfaceKind=-1;
     double SweptHit=0.;
     void Reset() { *this=FContactPatchInfo(); }
@@ -556,6 +562,9 @@ struct FContactPatchInfo
         OffTrackFraction+=O.OffTrackFraction*W;
         GravelFraction+=O.GravelFraction*W;
         SinkageM+=O.SinkageM*W;
+        WaterDepthMm+=O.WaterDepthMm*W;
+        PaintFraction+=O.PaintFraction*W;
+        RubberDensity+=O.RubberDensity*W;
         SweptHit+=O.SweptHit*W;
         if (W>0. && O.SurfaceKind>=0) SurfaceKind=O.SurfaceKind;
     }
@@ -565,7 +574,9 @@ struct FContactPatchInfo
         HeightRangeM*=S; Coverage*=S; LenM*=S; SweepM*=S;
         HeightMinM*=S; HeightMaxM*=S; NormalX*=S; NormalY*=S; NormalZ*=S;
         KerbFraction*=S; GrassFraction*=S; OffTrackFraction*=S;
-        GravelFraction*=S; SinkageM*=S; SweptHit*=S;
+        GravelFraction*=S; SinkageM*=S;
+        WaterDepthMm*=S; PaintFraction*=S; RubberDensity*=S;
+        SweptHit*=S;
     }
 };
 
@@ -1347,12 +1358,19 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Result.Tires[I].CamberRad=DynamicCamber;
             Result.Tires[I].ToeRad=DynamicToe;
             Result.Tires[I].SurfaceKind=(Vehicle&&Vehicle->bSurfaceActive) ? SurfaceKind[I] : -1;
-            Result.Tires[I].Wetness=FMath::Max(Input.Wetness,
-                (Vehicle&&Vehicle->BrakeControllerConfig.bWetMode)?1.:0.);
+            // Wave 0: decouple per-wheel wetness from binary BrakeControllerConfig.bWetMode.
+            // Preserve legacy bWetMode -> 1.0 fallback ONLY when WetnessSnapshot == nullptr AND
+            // an explicit legacy wetness override is active.
+            const bool bUseLegacyWetFallback = (!Input.WetnessSnapshot.IsValid() && Input.bLegacyWetnessOverride
+                && Vehicle && Vehicle->BrakeControllerConfig.bWetMode);
+            Result.Tires[I].Wetness = bUseLegacyWetFallback ? FMath::Max(Input.Wetness, 1.) : Input.Wetness;
             Result.Tires[I].KerbFraction=PatchInfo[I].KerbFraction;
             Result.Tires[I].GrassFraction=PatchInfo[I].GrassFraction;
             Result.Tires[I].GravelFraction=PatchInfo[I].GravelFraction;
             Result.Tires[I].OffTrackFraction=PatchInfo[I].OffTrackFraction;
+            Result.Tires[I].WaterDepthMm=PatchInfo[I].WaterDepthMm;
+            Result.Tires[I].PaintFraction=PatchInfo[I].PaintFraction;
+            Result.Tires[I].RubberDensity=PatchInfo[I].RubberDensity;
         }
         if (Vehicle)
         {

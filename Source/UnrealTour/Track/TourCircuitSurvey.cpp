@@ -418,4 +418,137 @@ bool FTourCircuitSurvey::ProjectOnCircuit(const FVector& PositionCm, double& Out
     }
     return BestXY < FMath::Square(Width(BestEdge));
 }
+
+float FTourCircuitSurvey::QueryOverheadRainOcclusion(const FVector& WorldPosCm, double StationM) const
+{
+    if (!FMath::IsFinite(WorldPosCm.X) || !FMath::IsFinite(WorldPosCm.Y) || !FMath::IsFinite(WorldPosCm.Z))
+    {
+        return 0.0f;
+    }
+
+    const FVector2D PosXY(WorldPosCm.X, WorldPosCm.Y);
+    float MaxOcclusion = 0.0f;
+
+    // 1. Drivable 3D Figure-8 Crossover (e.g., Suzuka overpass bridge deck ONLY — never the 95 m approach
+    //    and strictly zero when on or above the upper overpass deck Z >= OverpassSoffitZCm).
+    if (Crossover.bActive && WorldPosCm.Z < Crossover.OverpassSoffitZCm
+        && Crossover.AabbCm.bIsValid && Crossover.AabbCm.IsInsideOrOn(PosXY))
+    {
+        if (Line.Num() >= 3 && LengthCm > 1.e-3 && Crossover.OverpassEndM > Crossover.OverpassStartM)
+        {
+            // Project 2D XY onto the solid overpass deck segments [OverpassStartM, OverpassEndM].
+            const int32 N = Line.Num();
+            const int32 StartIdx = SampleIndex(Crossover.OverpassStartM * 100.0);
+            const int32 EndIdx = SampleIndex(Crossover.OverpassEndM * 100.0);
+            const int32 SpanCount = ((EndIdx - StartIdx + N) % N) + 1;
+
+            double BestDistSq = TNumericLimits<double>::Max();
+            double BestHalfWidthCm = NominalHalfWidthCm;
+            for (int32 Step = 0; Step < SpanCount; ++Step)
+            {
+                const int32 I = WrapIndex(StartIdx + Step);
+                const FVector A3 = At(I);
+                const FVector B3 = At(I + 1);
+                const FVector2D A(A3.X, A3.Y);
+                const FVector2D Seg(B3.X - A3.X, B3.Y - A3.Y);
+                const double SegSq = Seg.SizeSquared();
+                double T = 0.0;
+                if (SegSq > 1.e-6)
+                {
+                    T = FMath::Clamp(((PosXY - A) | Seg) / SegSq, 0.0, 1.0);
+                }
+                const double DistSq = (PosXY - (A + Seg * T)).SizeSquared();
+                if (DistSq < BestDistSq)
+                {
+                    BestDistSq = DistSq;
+                    BestHalfWidthCm = FMath::Lerp(Width(I), Width(I + 1), T);
+                }
+            }
+
+            // Physical solid bridge deck + concrete parapet overhang (~2.5 m beyond white line)
+            // plus a 1.5 m rain drip-line feather at the deck edge.
+            constexpr double BridgeParapetMarginCm = 250.0;
+            constexpr double DripLineFeatherCm     = 150.0;
+            const double DeckHalfWidthCm = BestHalfWidthCm + BridgeParapetMarginCm;
+            const double DistCm = FMath::Sqrt(BestDistSq);
+            if (DistCm <= DeckHalfWidthCm)
+            {
+                MaxOcclusion = 1.0f;
+            }
+            else if (DistCm < DeckHalfWidthCm + DripLineFeatherCm)
+            {
+                const float Alpha = static_cast<float>((DistCm - DeckHalfWidthCm) / DripLineFeatherCm);
+                const float Smooth = Alpha * Alpha * (3.0f - 2.0f * Alpha);
+                MaxOcclusion = FMath::Max(MaxOcclusion, 1.0f - Smooth);
+            }
+        }
+        else
+        {
+            // Minimal synthetic survey fixture without Line[] samples: rely directly on 3D Aabb + SoffitZ.
+            MaxOcclusion = 1.0f;
+        }
+    }
+
+    // 2. Non-drivable Overhead Structures (e.g., Monza historic Sopraelevata viaduct).
+    //    Strictly decoupled from AcousticZones / open ConcretePitWall.
+    const double LengthM = LengthCm * 0.01;
+    for (const FOverheadStructureZone& Zone : OverheadStructures)
+    {
+        if (WorldPosCm.Z >= Zone.SoffitZCm)
+        {
+            continue;
+        }
+        if (Zone.AabbCm.IsValid)
+        {
+            if (WorldPosCm.X < Zone.AabbCm.Min.X || WorldPosCm.X > Zone.AabbCm.Max.X
+                || WorldPosCm.Y < Zone.AabbCm.Min.Y || WorldPosCm.Y > Zone.AabbCm.Max.Y)
+            {
+                continue;
+            }
+        }
+
+        float ZoneOccl = 1.0f;
+        if (StationM >= 0.0 && Zone.EndM > Zone.StartM)
+        {
+            constexpr double StationFeatherM = 2.0;
+            double S = StationM;
+            if (LengthM > 1.0)
+            {
+                S = FMath::Fmod(FMath::Fmod(S, LengthM) + LengthM, LengthM);
+            }
+            double DistOutsideM = 0.0;
+            if (S < Zone.StartM)
+            {
+                DistOutsideM = Zone.StartM - S;
+                if (LengthM > 1.0)
+                {
+                    DistOutsideM = FMath::Min(DistOutsideM, (S + LengthM) - Zone.EndM);
+                }
+            }
+            else if (S > Zone.EndM)
+            {
+                DistOutsideM = S - Zone.EndM;
+                if (LengthM > 1.0)
+                {
+                    DistOutsideM = FMath::Min(DistOutsideM, Zone.StartM - (S - LengthM));
+                }
+            }
+
+            if (DistOutsideM >= StationFeatherM)
+            {
+                ZoneOccl = 0.0f;
+            }
+            else if (DistOutsideM > 0.0)
+            {
+                const float Alpha = static_cast<float>(DistOutsideM / StationFeatherM);
+                const float Smooth = Alpha * Alpha * (3.0f - 2.0f * Alpha);
+                ZoneOccl = 1.0f - Smooth;
+            }
+        }
+
+        MaxOcclusion = FMath::Max(MaxOcclusion, ZoneOccl);
+    }
+
+    return FMath::Clamp(MaxOcclusion, 0.0f, 1.0f);
+}
 }

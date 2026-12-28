@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "../Vehicle/TourVehicleTypes.h"
+#include <type_traits>
 
 namespace TourSound
 {
@@ -178,8 +179,10 @@ struct FWheelTelemetry
     float OffTrackFraction[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float HeightRangeM[NumWheels] = {0.f, 0.f, 0.f, 0.f};
     float WheelWetness[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+    float WheelWaterDepthMm[NumWheels] = {0.f, 0.f, 0.f, 0.f};     // [0..15] mm per-wheel local standing water depth
+    float WheelAquaplaneRatio[NumWheels] = {0.f, 0.f, 0.f, 0.f};   // [0..1] per-wheel hydroplaning lift ratio
     float NominalLoadN[NumWheels] = {0.f, 0.f, 0.f, 0.f};
-    int8 SurfaceKind[NumWheels] = {0, 0, 0, 0}; // TourSlip::ESurfaceKind / TourTire::ESurface (0=Dry,1=Wet,2=Kerb,3=Grass,4=Gravel,5=PavedRunoff)
+    int8 SurfaceKind[NumWheels] = {0, 0, 0, 0}; // TourSlip::ESurfaceKind / TourTire::ESurface (0=Dry,1=Wet,2=Kerb,3=Grass,4=Gravel,5=PavedRunoff,6=PaintedLine)
     uint8 bWheelLocked[NumWheels] = {0, 0, 0, 0};
     uint8 bWheelSpinning[NumWheels] = {0, 0, 0, 0};
     uint8 CompoundKind = 0; // 0=GT3 Racing Slick, 1=SU7 Road Sport, 2=Wet Intermediate
@@ -246,7 +249,12 @@ struct FRivalFrame
     float Kerb = 0.f;
     // Additive underpass early-reflection reverb boost [0..UnderpassReverbBoostMax] routed into AmbienceReverbBus (TV mode).
     float UnderpassBoost = 0.f;
+    // Wave 0 dynamic rain rival wake spray & puddle burst inputs (default-zero POD).
+    float WetSpray = 0.f;      // [0..1] rival tire/diffuser wake spray intensity
+    float PuddleDepthMm = 0.f; // [0..15] mm rival max wheel puddle depth
 };
+static_assert(std::is_trivially_copyable_v<FWheelTelemetry>, "TourSound::FWheelTelemetry must remain lock-free POD");
+static_assert(std::is_trivially_copyable_v<FRivalFrame>, "TourSound::FRivalFrame must remain lock-free POD");
 
 // Lock-free POD audio control frame passed through TTripleBuffer<FFrame> (zero heap allocation).
 struct FFrame
@@ -301,7 +309,16 @@ struct FFrame
     FScrapeContactState ScrapeContacts[MaxScrapeChannels];
     // Read-only per-wheel tire/thermal/brake/ABS/surface/floor telemetry bridge.
     FWheelTelemetry Wheel;
+    // Wave 0 dynamic rain & 3D overhead occlusion soundscape inputs (default-zero POD; 0 = exact dry bypass).
+    float RainIntensity = 0.f;                  // [0..1] global rainfall intensity
+    float EgoRainOcclusion = 0.f;               // [0..1] 3D overhead bridge roof occlusion at ego car
+    float ListenerRainOcclusion = 0.f;          // [0..1] 3D overhead bridge occlusion at active listener
+    float TrackWetnessGlobal = 0.f;             // [0..1] global track surface wetness baseline
+    float RainWindSpeedMps = 0.f;               // [0..30] m/s ambient rain wind speed
+    uint8 bTvBroadcast = 0u;                    // 0/1 explicit TV Director broadcast mode flag
+    uint8 bPerWheelWetnessAuthoritative = 0u;   // 0/1 when 1, per-wheel WheelWetness[I] is authoritative (no GlobalWet Max)
 };
+static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 
 // A constant-peak bandpass filter. Coefficients depend only on the device sample rate.
 struct FBand

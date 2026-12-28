@@ -24,7 +24,7 @@ inline FVector Out(double Angle)
 struct FBatch
 {
     TArray<FVector> Points, Normals;
-    TArray<FVector2D> UVs, UV1;
+    TArray<FVector2D> UVs, UV1, UV2;
     TArray<FColor> Colors;
     TArray<int32> Indices;
     TArray<FProcMeshTangent> Tangents;
@@ -104,7 +104,8 @@ struct FBatch
     {
         check(UVs.IsEmpty() || UVs.Num()==Points.Num());
         check(UV1.IsEmpty() || UV1.Num()==Points.Num());
-        Mesh->CreateMeshSection(Section,Points,Indices,Normals,UVs,UV1,{}, {},Colors,Tangents,bCollision);
+        check(UV2.IsEmpty() || UV2.Num()==Points.Num());
+        Mesh->CreateMeshSection(Section,Points,Indices,Normals,UVs,UV1,UV2,{},Colors,Tangents,bCollision);
     }
 };
 

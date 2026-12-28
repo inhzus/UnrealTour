@@ -254,20 +254,27 @@ void ATourDriver::BeginPlay()
         Menu.Status.Reset();
         Menu.StatusUntil = -1.;
     }
-    // Apply explicit atmosphere CLI overrides directly so direct boots and offscreen captures
-    // work identically regardless of whether Step 3 menu config parsing has resolved them yet.
+    // Apply unified atmosphere/weather/tire CLI overrides directly so direct boots, offscreen captures,
+    // and menu-driven starts share the exact single-source parser in TourAtmosphereTypes.h.
     {
-        FString CliTod, CliWeather;
-        ETourTimeOfDaySetting ParsedTod = Menu.TimeOfDaySetting;
-        ETourWeather ParsedWeather = Menu.Weather;
-        if (FParse::Value(CmdLine, TEXT("TourTimeOfDay="), CliTod) && TourAtmosphere::ParseTimeOfDaySetting(CliTod, ParsedTod))
+        const TourAtmosphere::FTourAtmosphereCliOverrides AtmosCli = TourAtmosphere::ParseAtmosphereCliOverrides(CmdLine);
+        if (AtmosCli.bHasTimeOfDay)
         {
-            Menu.TimeOfDaySetting = ParsedTod;
+            Menu.TimeOfDaySetting = AtmosCli.TimeOfDay;
         }
-        if (FParse::Value(CmdLine, TEXT("TourWeather="), CliWeather) && TourAtmosphere::ParseWeather(CliWeather, ParsedWeather))
+        if (AtmosCli.bHasWeather)
         {
-            Menu.Weather = ParsedWeather;
+            Menu.Weather = AtmosCli.Weather;
         }
+        SessionTireCompoundSetting = AtmosCli.bHasTireCompound
+            ? AtmosCli.TireCompound
+            : TourAtmosphere::ETourTireCompoundSetting::Auto;
+        SessionWeatherRate = AtmosCli.bHasWeatherRate
+            ? AtmosCli.WeatherRate
+            : TourAtmosphere::ETourWeatherRate::Auto;
+        SessionWeatherSeed = AtmosCli.bHasWeatherSeed
+            ? AtmosCli.WeatherSeed
+            : TourAtmosphere::DefaultWeatherSeed;
     }
     Settings.SelectedTrack = TourMenu::GetTrack(Menu).Id;
     Settings.SessionLapCount = Menu.LapCount;
@@ -286,6 +293,79 @@ TourTrackRegistry::ETourCircuitId ATourDriver::ActiveTrackId() const
     return IsValid(Circuit) ? Circuit->GetTrackId() : TourTrackRegistry::ETourCircuitId::SilverstoneGP;
 }
 
+void ATourDriver::UpdateInstrumentsWeatherSnapshot()
+{
+    const ETourResolvedWeatherState InitialState =
+        TourAtmosphere::ResolveInitialWeatherState(ActiveAtmosphere.Weather, SessionWeatherSeed);
+    ActiveTireCompound = TourAtmosphere::ResolveStartingTireCompound(
+        SessionTireCompoundSetting, ActiveAtmosphere.Weather, InitialState);
+
+    FTourWeatherRuntimeTelemetry& Wx = Instruments.Weather;
+    Wx.SelectedPreset = ActiveAtmosphere.Weather;
+    Wx.CurrentState = InitialState;
+    Wx.ForecastState = InitialState;
+    Wx.Trend = ETourWeatherTrend::Steady;
+    Wx.ActiveCompound = ActiveTireCompound;
+    Wx.bDynamicActive = TourAtmosphere::IsDynamicWeatherPreset(ActiveAtmosphere.Weather);
+
+    switch (InitialState)
+    {
+        case ETourResolvedWeatherState::LightRain:
+            Wx.RainIntensity = 0.35f;
+            Wx.TrackWetness  = 0.55f;
+            Wx.WaterDepthMm  = 0.80f;
+            Wx.AmbientTempC  = 17.f;
+            Wx.TrackTempC    = 19.f;
+            break;
+        case ETourResolvedWeatherState::HeavyRain:
+            Wx.RainIntensity = 1.00f;
+            Wx.TrackWetness  = 0.92f;
+            Wx.WaterDepthMm  = 2.60f;
+            Wx.AmbientTempC  = 15.f;
+            Wx.TrackTempC    = 16.f;
+            break;
+        case ETourResolvedWeatherState::Overcast:
+            Wx.RainIntensity = 0.f;
+            Wx.TrackWetness  = 0.f;
+            Wx.WaterDepthMm  = 0.f;
+            Wx.AmbientTempC  = 20.f;
+            Wx.TrackTempC    = 26.f;
+            break;
+        case ETourResolvedWeatherState::Cloudy:
+            Wx.RainIntensity = 0.f;
+            Wx.TrackWetness  = 0.f;
+            Wx.WaterDepthMm  = 0.f;
+            Wx.AmbientTempC  = 22.f;
+            Wx.TrackTempC    = 31.f;
+            break;
+        case ETourResolvedWeatherState::Clear:
+        default:
+            Wx.RainIntensity = 0.f;
+            Wx.TrackWetness  = 0.f;
+            Wx.WaterDepthMm  = 0.f;
+            Wx.AmbientTempC  = 25.f;
+            Wx.TrackTempC    = 35.f;
+            break;
+    }
+
+    if (ActiveAtmosphere.Weather == ETourWeather::DryToRain)
+    {
+        Wx.ForecastState = ETourResolvedWeatherState::LightRain;
+        Wx.Trend = ETourWeatherTrend::Worsening;
+    }
+    else if (ActiveAtmosphere.Weather == ETourWeather::RainToDry)
+    {
+        Wx.ForecastState = ETourResolvedWeatherState::Clear;
+        Wx.Trend = ETourWeatherTrend::Clearing;
+    }
+
+    const ETourTrackWetnessTier Tier = TourAtmosphere::ClassifyTrackWetness(Wx.TrackWetness, Wx.WaterDepthMm);
+    Wx.bCompoundMismatch =
+        (Wx.ActiveCompound == ETourTireCompound::Slick && (Tier == ETourTrackWetnessTier::Wet || Tier == ETourTrackWetnessTier::Soaked))
+        || (Wx.ActiveCompound == ETourTireCompound::Wet && Tier == ETourTrackWetnessTier::Dry && !Wx.bDynamicActive);
+    Wx.bValid = true;
+}
+
 void ATourDriver::ApplyActiveAtmosphere()
 {
     ActiveAtmosphere = TourAtmosphere::ResolveAtmosphereNow({ Menu.TimeOfDaySetting, Menu.Weather });
@@ -293,6 +373,7 @@ void ATourDriver::ApplyActiveAtmosphere()
     {
         Menu.ResolvedAutoTimeOfDay = ActiveAtmosphere.TimeOfDay;
     }
+    UpdateInstrumentsWeatherSnapshot();
 
     const TourTrackRegistry::ETourCircuitId CircuitId = ActiveTrackId();
     UWorld* World = GetWorld();

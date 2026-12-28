@@ -387,6 +387,12 @@ public:
     void MenuMoveWeather(int32 Delta);
     void MenuSetWeather(TourAtmosphere::ETourWeather Weather);
     const TourAtmosphere::FTourResolvedAtmosphere& GetResolvedAtmosphere() const { return ActiveAtmosphere; }
+    TourAtmosphere::ETourTireCompoundSetting GetSessionTireCompoundSetting() const { return SessionTireCompoundSetting; }
+    TourAtmosphere::ETourTireCompound GetActiveTireCompound() const { return ActiveTireCompound; }
+    TourAtmosphere::ETourWeatherRate GetSessionWeatherRate() const { return SessionWeatherRate; }
+    uint32 GetSessionWeatherSeed() const { return SessionWeatherSeed; }
+    const FTourWeatherRuntimeTelemetry& GetWeatherTelemetry() const { return Instruments.Weather; }
+    void UpdateInstrumentsWeatherSnapshot();
     void ApplyActiveAtmosphere();
     void MenuSetFocus(TourMenu::EFocus Focus);
     void MenuQuit();
@@ -397,6 +403,10 @@ public:
     bool bMenuOverlay = false;
     TourMenu::FMenuState Menu;
     TourAtmosphere::FTourResolvedAtmosphere ActiveAtmosphere;
+    TourAtmosphere::ETourTireCompoundSetting SessionTireCompoundSetting = TourAtmosphere::ETourTireCompoundSetting::Auto;
+    TourAtmosphere::ETourTireCompound ActiveTireCompound = TourAtmosphere::ETourTireCompound::Slick;
+    TourAtmosphere::ETourWeatherRate SessionWeatherRate = TourAtmosphere::ETourWeatherRate::Auto;
+    uint32 SessionWeatherSeed = TourAtmosphere::DefaultWeatherSeed;
     FString MenuSettingsCommand;
     UPROPERTY(Transient) TObjectPtr<ATourMenuStage> MenuStage;
 

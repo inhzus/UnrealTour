@@ -2579,9 +2579,14 @@ bool FTourMenuAtmosphereTest::RunTest(const FString&)
         TestEqual(TEXT("Default Weather is Clear"), State.Weather, ETourWeather::Clear);
         TestTrue(TEXT("AdjustFocus +1 cycles Clear -> Cloudy"), AdjustFocus(State, 1) && State.Weather == ETourWeather::Cloudy);
         TestTrue(TEXT("AdjustFocus +1 cycles Cloudy -> Overcast"), AdjustFocus(State, 1) && State.Weather == ETourWeather::Overcast);
-        TestEqual(TEXT("ActivateFocus wraps Overcast -> Clear"), ActivateFocus(State), EMenuCommand::Changed);
+        TestTrue(TEXT("AdjustFocus +1 cycles Overcast -> LightRain"), AdjustFocus(State, 1) && State.Weather == ETourWeather::LightRain);
+        TestTrue(TEXT("AdjustFocus +1 cycles LightRain -> HeavyRain"), AdjustFocus(State, 1) && State.Weather == ETourWeather::HeavyRain);
+        TestTrue(TEXT("AdjustFocus +1 cycles HeavyRain -> DryToRain"), AdjustFocus(State, 1) && State.Weather == ETourWeather::DryToRain);
+        TestTrue(TEXT("AdjustFocus +1 cycles DryToRain -> RainToDry"), AdjustFocus(State, 1) && State.Weather == ETourWeather::RainToDry);
+        TestTrue(TEXT("AdjustFocus +1 cycles RainToDry -> Dynamic"), AdjustFocus(State, 1) && State.Weather == ETourWeather::Dynamic);
+        TestEqual(TEXT("ActivateFocus wraps Dynamic -> Clear"), ActivateFocus(State), EMenuCommand::Changed);
         TestEqual(TEXT("Wrapped back to Clear"), State.Weather, ETourWeather::Clear);
-        TestTrue(TEXT("AdjustFocus -1 wraps Clear -> Overcast"), AdjustFocus(State, -1) && State.Weather == ETourWeather::Overcast);
+        TestTrue(TEXT("AdjustFocus -1 wraps Clear -> Dynamic"), AdjustFocus(State, -1) && State.Weather == ETourWeather::Dynamic);
     }
 
     // 7. Scheme A2 HOME 6-row + Summary + CTA zero-overlap geometry & Toast horizontal isolation.

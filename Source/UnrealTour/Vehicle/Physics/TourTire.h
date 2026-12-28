@@ -28,9 +28,10 @@ enum class ESurface : uint8
     Kerb = 2,
     Grass = 3,
     Gravel = 4,
-    PavedRunoff = 5
+    PavedRunoff = 5,
+    PaintedLine = 6
 };
-inline constexpr int32 SurfaceCount = 6;
+inline constexpr int32 SurfaceCount = 7;
 
 // [Real/Estimated] Clean non-rubbered FIA paved asphalt runoff apron friction fraction
 // relative to rubbered-in racing tarmac (0.95 -> ~95% dry grip, zero grass/debris penalty).
@@ -39,6 +40,13 @@ inline constexpr double PavedRunoffMuFraction = 0.95;    // dimensionless
 inline constexpr double PavedRunoffRolling = 0.014;      // dimensionless
 // [Estimated] Paved runoff lateral relaxation scale (matches asphalt carcass compliance).
 inline constexpr double PavedRunoffRelaxScale = 1.02;    // dimensionless
+// [Real/Estimated] Painted track-edge white lines & starting grid markings friction fraction
+// relative to dry asphalt (~84% dry grip; wet acrylic drop handled in Wave 1B physics).
+inline constexpr double PaintedLineMuFraction = 0.84;    // dimensionless
+// [Real] Painted line rolling resistance coefficient (matches smooth asphalt).
+inline constexpr double PaintedLineRolling = 0.013;      // dimensionless
+// [Estimated] Painted line lateral relaxation scale.
+inline constexpr double PaintedLineRelaxScale = 1.00;    // dimensionless
 // [Real] Dry asphalt surface temperature for tire contact-patch conduction (C).
 inline constexpr double DefaultDryRoadTempC = 35.0;      // C
 // [Real] Wet rain-cooled asphalt surface temperature for evaporative cooling (C).
@@ -77,12 +85,12 @@ struct FParams
     double SlideGrip = .82;       // post-peak sliding plateau fraction
     double SlideWidth = .8;       // width of the smooth fall-off
 
-    // --- Surface table: Dry, Wet, Kerb, Grass, Gravel, PavedRunoff ---
-    // Ordering: dry > paved_runoff > kerb > wet > gravel > grass. Grass keeps the production
-    // 0.50 mu and DryAsphalt keeps 1.22.
-    double SurfaceMu[SurfaceCount] = {1.22, .92, 1.08, .50, .60, 1.22 * PavedRunoffMuFraction};
-    double SurfaceRolling[SurfaceCount] = {.013, .016, .015, .045, .060, PavedRunoffRolling};
-    double SurfaceRelaxScale[SurfaceCount] = {1.0, 1.15, .85, 1.35, 1.5, PavedRunoffRelaxScale};
+    // --- Surface table: Dry, Wet, Kerb, Grass, Gravel, PavedRunoff, PaintedLine ---
+    // Ordering: dry > paved_runoff > kerb > painted_line > wet > gravel > grass. Grass keeps the
+    // production 0.50 mu and DryAsphalt keeps 1.22.
+    double SurfaceMu[SurfaceCount] = {1.22, .92, 1.08, .50, .60, 1.22 * PavedRunoffMuFraction, 1.22 * PaintedLineMuFraction};
+    double SurfaceRolling[SurfaceCount] = {.013, .016, .015, .045, .060, PavedRunoffRolling, PaintedLineRolling};
+    double SurfaceRelaxScale[SurfaceCount] = {1.0, 1.15, .85, 1.35, 1.5, PavedRunoffRelaxScale, PaintedLineRelaxScale};
 
     // --- Low-speed and numerical guards ---
     double RelaxLongM = .08;      // m, longitudinal relaxation length

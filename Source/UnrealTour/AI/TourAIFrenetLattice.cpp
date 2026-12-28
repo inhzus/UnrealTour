@@ -273,9 +273,9 @@ namespace FrenetDetail
         .FeintBlendRateMps     = 2.8,
         .DeadlockYieldDurS     = 2.0,
         .DeadlockPostLaunchM   = 700.0,
-        .SbsCornerConcedeS     = 1.8,
-        .SbsCornerDeadlockS    = 3.4,
-        .SbsStraightDeadlockS  = 3.2,
+        .SbsCornerConcedeS     = 1.65,
+        .SbsCornerDeadlockS    = 3.0,
+        .SbsStraightDeadlockS  = 2.8,
         .MarginSmallM          = 0.15,
         .MarginDoorM           = 0.35,
         .MarginWideM           = 0.85,
@@ -394,7 +394,7 @@ namespace FrenetDetail
         .ProactiveVLineStyleWeight = 0.18,
         .CleanAirMinTtcS       = 1.50,
         .CleanAirBlendRateMps  = 1.6,
-        .CleanAirCostIntent    = 0.35,
+        .CleanAirCostIntent    = 0.58,
         .DefRearThreatMinGapM  = 4.0,
         .DefRearQuarterGuardGapM = 6.0,
         .DefDefaultPassScore   = 0.60,
@@ -995,6 +995,10 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         LatticeMem.LastLatCurvInvM = 0.0;
         LatticeMem.SideBySideDurationS = 0.0;
         LatticeMem.SideBySideRivalIndex = INDEX_NONE;
+        LatticeMem.ProactiveVLineExitLatchS = 0.0;
+        LatticeMem.ProactiveVLineCornerId = INDEX_NONE;
+        LatticeMem.ProactiveVLineInsideSign = 0;
+        LatticeMem.ProactiveVLineSetupOffM = 0.0;
 
         Out.WinnerIndex = 0;
         Out.WinnerId = ELatticeCandidateId::NominalRacingLine;
@@ -1033,6 +1037,17 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
     const double BestAheadDs = AheadPred ? AheadPred->InitialDsM : PhysConst.HugeCost;
     const double BestBehindGapM = BehindPred ? BehindPred->InitialBumperGapM : PhysConst.HugeCost;
     const double ComputedAeroDraft = Field.Wake.DraftFactor;
+
+    // Tick RC-4c proactive V-Line exit-straightening latch; clear cleanly once corner exits or side-by-side starts.
+    LatticeMem.ProactiveVLineExitLatchS = FMath::Max(0.0, LatticeMem.ProactiveVLineExitLatchS - SafeDt);
+    if (ClosestSide || Horizon.bHighSpeedSweeperAhead || !C0 || !C0->bValid
+        || C0->CornerId != LatticeMem.ProactiveVLineCornerId || C0->DistToExitM <= 0.0)
+    {
+        LatticeMem.ProactiveVLineExitLatchS = 0.0;
+        LatticeMem.ProactiveVLineCornerId = INDEX_NONE;
+        LatticeMem.ProactiveVLineInsideSign = 0;
+        LatticeMem.ProactiveVLineSetupOffM = 0.0;
+    }
 
     // Track continuous side-by-side duration to cleanly resolve prolonged deadlocks (e.g. 24.8 s Spa stalls!).
     if (ClosestSide)
@@ -1179,7 +1194,12 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             const double NotHugeClosingW = 1.0 - SmoothStepRange(Cfg.TowStayHugeClosingStartMps, Cfg.TowStayHugeClosingEndMps, ClosingC0Mps);
             const double PotentialTowDraft = FTourAISpatialField::ComputeWakeFactor(
                 BestAheadGapM, 0.0, Ego.SpeedMps, ClosestAhead->HalfWidthM);
-            const double TowStayW = bCommittedToAhead
+            const bool bCleanAirPreEntryTowExempt = Horizon.bDirtyAirEscapeActive
+                && (!Input.bHasTrackSamples
+                    || (C0 && C0->DistToEntryM >= Cfg.CleanAirPreEntryMinDistM
+                        && C0->DistToEntryM <= Cfg.CleanAirPreEntryMaxDistM
+                        && Input.NearCurvAbs < Cfg.CleanAirPreEntryMaxCurvInvM));
+            const double TowStayW = (bCommittedToAhead || bCleanAirPreEntryTowExempt)
                 ? 0.0
                 : (StraightBeforePullOutW * GapTowStayW * NotSlingshotReleaseW * NotHugeClosingW);
             ActiveTowStayW = TowStayW;
@@ -1677,7 +1697,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         const bool bFeintContinuation = !bHardSweeperBlock && !bHardNarrow3Wide
             && (Input.PrevDummyFeintTimerS > 0.0)
             && (Input.PrevDummyFeintTargetCar == ClosestAhead->CarIndex)
-            && (DistToBrakeM > 115.0)
+            && (DistToBrakeM > Cfg.FeintContinueMinDistToBrakeM)
             && (Input.NearCurvAbs < 0.0032);
         if (bFeintContinuation)
         {
@@ -1748,14 +1768,19 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 const int32 SignIn = (InsideSign != 0) ? InsideSign : (bRightOpen ? +1 : -1);
                 const double LatIn = FMath::Clamp((SignIn > 0) ? RightLaneLat : LeftLaneLat, -PassBound, PassBound);
 
+                const bool bDefendableHeavyBrake = !C0
+                    || (C0->BrakingEnergyJPerKg >= Cfg.FeintMinBrakeEnergyJ
+                        || C0->MinApexSpeedMps <= Cfg.OutBrakeRealZoneMaxApexMps);
                 const bool bCanFeint = (InsideSign != 0) && bOutsideOpen
+                    && (Input.DriverDNA.RacecraftBoldness >= Cfg.FeintMinBoldness)
                     && (Input.DummyFeintsUsedThisStraight == 0)
                     && !bAttackCommitted
                     && !bAheadBraking
                     && (Input.NearCurvAbs < PhysConst.CurvMildInvM)
-                    && (DistToBrakeM >= 125.0 && DistToBrakeM <= 235.0)
-                    && (BestAheadGapM >= 7.0 && BestAheadGapM <= 22.0)
+                    && (DistToBrakeM >= Cfg.FeintMinDistToBrakeM && DistToBrakeM <= Cfg.FeintMaxDistToBrakeM)
+                    && (BestAheadGapM >= Cfg.FeintMinGapM && BestAheadGapM <= Cfg.FeintMaxGapM)
                     && (C0PassScore >= PhysConst.ModerateRatio)
+                    && bDefendableHeavyBrake
                     && (Horizon.RacePhase != ERacePhase::Lap1Survival)
                     && (ClosingMps > PhysConst.Quarter || ComputedAeroDraft >= 0.14);
 
@@ -1877,33 +1902,53 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             }
         }
 
-        // AI 4.3 Wave 3: Proactive V-Line Setup at High-Exit-Leverage Corners (one corner ahead of long straights).
+        // AI 4.3 Wave 3 + AI 4.4 Wave 2 (RC-4c): Proactive V-Line Setup & Exit-Straightening Latch.
         // Evaluates independently of direct C1/C2 pass availability when trailing 0.30..0.95 s into a corner
-        // with ExitLeverageScore >= 0.45 (strictly relative offset <= 0.90 m -> zero off-line speed trim penalty,
-        // cleaner TourAero front downforce on entry, and straighter late-apex exit onto the following straight!).
+        // with ExitLeverageScore >= 0.38, and latches smoothly from DistToApexM <= 14 m through DistToExitM > 0
+        // so proactive V-Line carries its exit-speed advantage cleanly onto the following straight instead of
+        // snapping back to C0 at the apex!
         FLatticeCandidate& C7Proactive = Out.Candidates[int32(ELatticeCandidateId::SwitchbackCutback)];
-        if (!C7Proactive.bValid && Horizon.bProactiveVLineSetupActive && !bLap1ZipperFunnel
-            && !bHardSweeperBlock && !bHardNarrow3Wide && !bInDeadlockCooldown
+        const bool bVLineExitLatchLive = (LatticeMem.ProactiveVLineExitLatchS > 0.0)
+            && C0 && C0->bValid && (C0->CornerId == LatticeMem.ProactiveVLineCornerId)
+            && (DistToApexM <= Cfg.ProactiveVLineApexPhaseDistM) && (C0->DistToExitM > 0.0);
+        if (!C7Proactive.bValid && (Horizon.bProactiveVLineSetupActive || bVLineExitLatchLive)
+            && !bLap1ZipperFunnel && !bHardSweeperBlock && !bHardNarrow3Wide && !bInDeadlockCooldown
             && (InsideSign != 0) && Input.TrackPreview)
         {
-            const bool bVLineLateApexPhase = (DistToApexM <= 14.0);
+            const bool bVLineLateApexPhase = (DistToApexM <= Cfg.ProactiveVLineApexPhaseDistM) && (!C0 || C0->DistToExitM > 0.0);
             const double VSafeBound = FMath::Max(PhysConst.SafeLatBoundFloorM, SafeHalfW - FrenetDetail::LExec.ProactiveVLineEdgePadM);
-            const double RawVTargetLat = bVLineLateApexPhase
-                ? Input.PlannedLineLatM
-                : (Input.PlannedLineLatM + Horizon.ProactiveVLineOffsetM);
+            const double ActiveSetupOffM = Horizon.bProactiveVLineSetupActive
+                ? Horizon.ProactiveVLineOffsetM : LatticeMem.ProactiveVLineSetupOffM;
+            const int32 ActiveVInsideSign = (LatticeMem.ProactiveVLineInsideSign != 0 && bVLineExitLatchLive)
+                ? LatticeMem.ProactiveVLineInsideSign : InsideSign;
+            const double SetupApexTaperW = SmoothStepRange(
+                Cfg.ProactiveVLineApexPhaseDistM, Cfg.ProactiveVLineApexPhaseDistM + 16.0, DistToApexM);
+            double RawVTargetLat = Input.PlannedLineLatM + ActiveSetupOffM * SetupApexTaperW;
+            if (bVLineLateApexPhase)
+            {
+                // Strictly zero outward setup offset at or past apex (DistToApexM <= 14 m):
+                // hold a gentle inside-straightening exit corridor through DistToExitM > 0!
+                const double DistToExitM = C0 ? FMath::Max(0.0, C0->DistToExitM) : 0.0;
+                const double ExitProgress = 1.0 - SmoothStepRange(0.0, Cfg.ProactiveVLineExitStraightenSpanM, DistToExitM);
+                const double InsideStraightenM = double(ActiveVInsideSign) * Cfg.ProactiveVLineExitInsideBiasM * FMath::Sin(UE_DOUBLE_PI * ExitProgress);
+                RawVTargetLat = Input.PlannedLineLatM + InsideStraightenM;
+            }
             const double VTargetLat = FMath::Clamp(RawVTargetLat, -VSafeBound, VSafeBound);
             const FCandidateLaneSafety VSafe = FTourAISpatialField::EvaluateCandidateLane(
                 Ego, Field, *Input.TrackPreview, VTargetLat, 2.0,
                 Cfg.CandidateMinDoorClearanceM + FrenetDetail::LExec.MarginSmallM, ClosestAhead->CarIndex, Cfg.CandidateFeasibilityHorizonS);
             if (VSafe.bCorridorOpen && VSafe.MinTtcS >= FrenetDetail::LExec.ProactiveVLineMinTtcS)
             {
-                const double UVLine = AttackTierScale * (0.46 + FrenetDetail::LExec.ProactiveVLineExitWeight * C0ExitScore
+                const double BaseUVLine = AttackTierScale * (0.46 + FrenetDetail::LExec.ProactiveVLineExitWeight * C0ExitScore
                     + FrenetDetail::LExec.ProactiveVLineStyleWeight * FMath::Max(0.0, LineStyleVU)) - Lap1BrkLungePen - AttackTierPen;
+                const double UVLine = bVLineLateApexPhase
+                    ? FMath::Max(BaseUVLine, AttackTierScale * Cfg.ProactiveVLineExitLatchCostIntent - AttackTierPen)
+                    : BaseUVLine;
                 C7Proactive.Maneuver = EManeuverType::OverUnderCutback;
                 C7Proactive.LaneSlot = bVLineLateApexPhase ? ELaneSlot::Inside : ELaneSlot::Outside;
                 C7Proactive.TargetTrackLatM = VTargetLat;
                 C7Proactive.BlendRateMps = 1.9;
-                C7Proactive.PassSign = bVLineLateApexPhase ? InsideSign : OutsideSign;
+                C7Proactive.PassSign = bVLineLateApexPhase ? ActiveVInsideSign : OutsideSign;
                 C7Proactive.PrimaryOpponentIndex = ClosestAhead->CarIndex;
                 C7Proactive.bUseCenterlineLat = false;
                 C7Proactive.bCutbackSetupCap = false;
@@ -1913,15 +1958,21 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             }
         }
 
-        // --- C6: CleanAirWakeEscape ---
-        // Guard against high-G corner turn-in & aero sweepers (Maggotts, Pouhon, 130R):
-        // Wave 4's physical DirtyAirCornerSpeedScale smoothly trims cornering speed on C0
-        // without pushing cars toward the outside grass or dropping curvature feedforward at 230 kph!
+        // --- C6: CleanAirWakeEscape (AI 4.4 Wave 2 RC-4a) ---
+        // Fixed A && !A dead code: align C6 strictly to the pre-entry high-speed sweeper setup band
+        // (95-180 m before corner entry, NOT blocked by bHardSweeperBlock or < 30 m bHighGCornerEntryGuard),
+        // applying a modest 0.55-0.85 m clean-air relative offset with full curvature feedforward intact!
+        const bool bCleanAirInPreEntryBand = !Input.bHasTrackSamples
+            || (C0 && C0->DistToEntryM >= Cfg.CleanAirPreEntryMinDistM
+                && C0->DistToEntryM <= Cfg.CleanAirPreEntryMaxDistM
+                && Input.NearCurvAbs < Cfg.CleanAirPreEntryMaxCurvInvM);
         if (Horizon.bDirtyAirEscapeActive && Input.TrackPreview && !bLap1HairpinSurvival
-            && !bHighGCornerEntryGuard && !bHardSweeperBlock)
+            && bCleanAirInPreEntryBand)
         {
+            const double CleanAirBoundM = FMath::Max(PhysConst.SafeLatBoundFloorM, SafeHalfW - Cfg.CleanAirEdgeSafetyPadM);
+            const double BoundedEscOffM = FMath::Clamp(Horizon.DirtyAirEscapeOffsetM, -Cfg.CleanAirMaxOffsetClampM, Cfg.CleanAirMaxOffsetClampM);
             const double EscapeLat = FMath::Clamp(
-                Input.PlannedLineLatM + Horizon.DirtyAirEscapeOffsetM, -SafeHalfW, SafeHalfW);
+                Input.PlannedLineLatM + BoundedEscOffM, -CleanAirBoundM, CleanAirBoundM);
             const FCandidateLaneSafety EscapeSafe = FTourAISpatialField::EvaluateCandidateLane(
                 Ego, Field, *Input.TrackPreview, EscapeLat, PhysConst.DefaultBlendRateMps, PhysConst.ThreeQuarter, INDEX_NONE, Cfg.CandidateFeasibilityHorizonS);
             if (EscapeSafe.bCorridorOpen && EscapeSafe.MinTtcS >= FrenetDetail::LExec.CleanAirMinTtcS)
@@ -1936,6 +1987,42 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 C6.bValid = true;
                 C6.CostIntent = -FrenetDetail::LExec.CleanAirCostIntent; // Beats passive drafting C0 when aero sweeper washout hits; yields to active passes
                 C6.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, EscapeLat, 0.0, BaseTransLenM);
+            }
+        }
+    }
+
+    // RC-4c standalone V-Line exit-straightening latch continuation when C0->DistToExitM > 0 even if ClosestAhead just cleared!
+    if (!bActiveLaunchZipper && !ClosestSide && !ClosestAhead
+        && !Input.bBlueFlagYieldActive && !Input.bDisableAttackDefense
+        && !bLap1ZipperFunnel && !Horizon.bHighSpeedSweeperAhead
+        && (LatticeMem.ProactiveVLineExitLatchS > 0.0)
+        && C0 && C0->bValid && (C0->CornerId == LatticeMem.ProactiveVLineCornerId)
+        && (C0->DistToApexM <= Cfg.ProactiveVLineApexPhaseDistM) && (C0->DistToExitM > 0.0)
+        && (LatticeMem.ProactiveVLineInsideSign != 0) && Input.TrackPreview)
+    {
+        FLatticeCandidate& C7Latch = Out.Candidates[int32(ELatticeCandidateId::SwitchbackCutback)];
+        if (!C7Latch.bValid)
+        {
+            const double VSafeBound = FMath::Max(PhysConst.SafeLatBoundFloorM, SafeHalfW - FrenetDetail::LExec.ProactiveVLineEdgePadM);
+            const double ExitProgress = 1.0 - SmoothStepRange(0.0, Cfg.ProactiveVLineExitStraightenSpanM, FMath::Max(0.0, C0->DistToExitM));
+            const double InsideStraightenM = double(LatticeMem.ProactiveVLineInsideSign) * Cfg.ProactiveVLineExitInsideBiasM * FMath::Sin(UE_DOUBLE_PI * ExitProgress);
+            const double VTargetLat = FMath::Clamp(Input.PlannedLineLatM + InsideStraightenM, -VSafeBound, VSafeBound);
+            const FCandidateLaneSafety VSafe = FTourAISpatialField::EvaluateCandidateLane(
+                Ego, Field, *Input.TrackPreview, VTargetLat, 2.0,
+                Cfg.CandidateMinDoorClearanceM + FrenetDetail::LExec.MarginSmallM, INDEX_NONE, Cfg.CandidateFeasibilityHorizonS);
+            if (VSafe.bCorridorOpen && VSafe.MinTtcS >= FrenetDetail::LExec.ProactiveVLineMinTtcS)
+            {
+                C7Latch.Maneuver = EManeuverType::OverUnderCutback;
+                C7Latch.LaneSlot = ELaneSlot::Inside;
+                C7Latch.TargetTrackLatM = VTargetLat;
+                C7Latch.BlendRateMps = 1.9;
+                C7Latch.PassSign = LatticeMem.ProactiveVLineInsideSign;
+                C7Latch.PrimaryOpponentIndex = INDEX_NONE;
+                C7Latch.bUseCenterlineLat = false;
+                C7Latch.bCutbackSetupCap = false;
+                C7Latch.bValid = true;
+                C7Latch.CostIntent = -Cfg.ProactiveVLineExitLatchCostIntent;
+                C7Latch.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, VTargetLat, 0.0, BaseTransLenM);
             }
         }
     }
@@ -2310,6 +2397,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 const double TowDecay = 1.0 - SmoothStepRange(1.2, FrenetDetail::LExec.TowDecayEndTimeS, RN.TimeS);
                 const bool bEarlyPullOutWakeLoss = !bIsNominalLine
                     && (Cand.Id == ELatticeCandidateId::InsideAttack || Cand.Id == ELatticeCandidateId::OutsideSweep)
+                    && (Cand.Maneuver != EManeuverType::DummyFeint)
                     && (ActiveTowStayW > 1.e-4);
                 const double WakeRetainScale = bEarlyPullOutWakeLoss
                     ? (1.0 - ActiveTowStayW * Cfg.TowStayPullOutWakeLossFrac) : 1.0;
@@ -2383,7 +2471,8 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
                 && !Out.bGracefulTurnInAbort
                 && (RN.TimeS >= Cfg.SwitchbackExitGainStartTimeS)
                 && ((Horizon.bLeadDefendingInside && BestAheadGapM <= Cfg.SwitchbackDefendMaxGapM)
-                    || Horizon.bProactiveVLineSetupActive);
+                    || Horizon.bProactiveVLineSetupActive
+                    || (LatticeMem.ProactiveVLineExitLatchS > 0.0));
             if (bSwitchbackExitBoost)
             {
                 const double ExitGainW = SmoothStepRange(Cfg.SwitchbackExitGainStartTimeS, 2.0, RN.TimeS);
@@ -2491,6 +2580,24 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
 
     LatticeMem.LastWinner = Win.Id;
     LatticeMem.LastLatCurvInvM = Out.NextTickCurvInvM;
+    // Arm/refresh RC-4c proactive V-Line exit-straightening latch when C7 proactive setup wins approaching apex.
+    if (Win.Id == ELatticeCandidateId::SwitchbackCutback
+        && !Win.bUseCenterlineLat
+        && !Out.bGracefulTurnInAbort
+        && C0 && C0->bValid && C0->DistToExitM > 0.0
+        && (Horizon.bProactiveVLineSetupActive || LatticeMem.ProactiveVLineExitLatchS > 0.0))
+    {
+        LatticeMem.ProactiveVLineCornerId = C0->CornerId;
+        if (Horizon.bProactiveVLineSetupActive)
+        {
+            if (InsideSign != 0) LatticeMem.ProactiveVLineInsideSign = InsideSign;
+            if (C0->DistToApexM > Cfg.ProactiveVLineApexPhaseDistM)
+            {
+                LatticeMem.ProactiveVLineSetupOffM = Horizon.ProactiveVLineOffsetM;
+            }
+            LatticeMem.ProactiveVLineExitLatchS = Cfg.ProactiveVLineExitLatchMaxS;
+        }
+    }
     return Out;
 }
 }

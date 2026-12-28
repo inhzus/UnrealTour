@@ -197,6 +197,24 @@ namespace TourAI
             double LowAttackCostPenalty;
             double MediumDefenseAssertivenessScale;
             double LowDefenseAssertivenessScale;
+            // AI 4.4 Wave 2 (RC-4a/b/c): C6 pre-entry sweeper setup band, O5 TowStay-decoupled feint window, C7 V-Line exit latch.
+            double CleanAirPreEntryMinDistM;
+            double CleanAirPreEntryMaxDistM;
+            double CleanAirPreEntryMaxCurvInvM;
+            double CleanAirMaxOffsetClampM;
+            double CleanAirEdgeSafetyPadM;
+            double FeintMinDistToBrakeM;
+            double FeintMaxDistToBrakeM;
+            double FeintContinueMinDistToBrakeM;
+            double FeintMinBoldness;
+            double FeintMinBrakeEnergyJ;
+            double FeintMinGapM;
+            double FeintMaxGapM;
+            double ProactiveVLineApexPhaseDistM;
+            double ProactiveVLineExitLatchMaxS;
+            double ProactiveVLineExitStraightenSpanM;
+            double ProactiveVLineExitInsideBiasM;
+            double ProactiveVLineExitLatchCostIntent;
         };
         inline constexpr FFrenetLatticeConfig Cfg = {
             .WeightTimeProgress = 2.40,
@@ -349,7 +367,24 @@ namespace TourAI
             .MediumAttackCostPenalty = 0.18,
             .LowAttackCostPenalty = 0.42,
             .MediumDefenseAssertivenessScale = 0.72,
-            .LowDefenseAssertivenessScale = 0.45
+            .LowDefenseAssertivenessScale = 0.45,
+            .CleanAirPreEntryMinDistM = 95.0,
+            .CleanAirPreEntryMaxDistM = 180.0,
+            .CleanAirPreEntryMaxCurvInvM = 0.0045,
+            .CleanAirMaxOffsetClampM = 0.85,
+            .CleanAirEdgeSafetyPadM = 0.55,
+            .FeintMinDistToBrakeM = 115.0,
+            .FeintMaxDistToBrakeM = 195.0,
+            .FeintContinueMinDistToBrakeM = 108.0,
+            .FeintMinBoldness = 0.72,
+            .FeintMinBrakeEnergyJ = 350.0,
+            .FeintMinGapM = 6.0,
+            .FeintMaxGapM = 24.0,
+            .ProactiveVLineApexPhaseDistM = 14.0,
+            .ProactiveVLineExitLatchMaxS = 2.20,
+            .ProactiveVLineExitStraightenSpanM = 36.0,
+            .ProactiveVLineExitInsideBiasM = 0.14,
+            .ProactiveVLineExitLatchCostIntent = 0.72
         };
     }
 
@@ -398,6 +433,11 @@ namespace TourAI
         int32 SideBySideRivalIndex = INDEX_NONE;
         double DeadlockYieldTimerS = 0.0;
         int32 DeadlockYieldRivalIndex = INDEX_NONE;
+        // AI 4.4 Wave 2 (RC-4c): Smooth proactive V-Line exit straightening latch (DistToApex <= 14 m -> DistToExit > 0).
+        double ProactiveVLineExitLatchS = 0.0;
+        int32 ProactiveVLineCornerId = INDEX_NONE;
+        int32 ProactiveVLineInsideSign = 0;
+        double ProactiveVLineSetupOffM = 0.0;
     };
 
     // Input bundle for unified 9-candidate C^2 Frenet lattice evaluation (pure POD, zero heap).

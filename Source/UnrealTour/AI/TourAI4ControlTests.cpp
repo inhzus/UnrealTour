@@ -5480,6 +5480,247 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 bCoeffExact ? 1 : 0, bBoundaryExact ? 1 : 0, bDerivExact ? 1 : 0, Poly.C3, Poly.C4, Poly.C5),
                 bCoeffExact && bBoundaryExact && bDerivExact);
         }
+
+        // =====================================================================
+        // AI 4.4 Wave 2 Deterministic Unit Tests (AI44-W2A .. AI44-W2C)
+        // =====================================================================
+
+        // AI44-W2A (RC-4a): C6 CleanAirWakeEscape A && !A dead-code fix —
+        // active & winning in the [95, 180] m pre-entry high-speed sweeper setup band even when
+        // Horizon.bHighSpeedSweeperAhead is true, clamped to [0.55, 0.85] m relative offset,
+        // and cleanly blocked inside < 95 m tight corner turn-in!
+        {
+            const FTrackPreviewView SilvPrev = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 68.0);
+            const FTacticalCornerNode* FastSweeper = nullptr;
+            for (const FTacticalCornerNode& C : Gt3HighDrv.CircuitTopology.Corners)
+            {
+                if ((C.bIsHighSpeedAeroSweeper || C.PeakAeroLatG >= 1.25) && C.MinApexSpeedMps >= 45.0 && C.PrecedingStraightM >= 140.0)
+                {
+                    FastSweeper = &C;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI44-W2A: Located Silverstone high-speed sweeper with >= 140 m approach"), FastSweeper != nullptr);
+            if (FastSweeper)
+            {
+                auto EvalC6AtDistBeforeEntry = [&](double DistBeforeEntryM, bool& OutValid, bool& OutWon, double& OutRelOffM, bool& OutHorSweeper)
+                {
+                    const double StM = WrapStationPositiveM(FastSweeper->EntryStationM - DistBeforeEntryM, TrackLenM);
+                    double RV = 66.0, RK = 0.0, RLat = 0.0, RHw = 7.5, RAcc = 0.0;
+                    FTourAISpatialField::SampleTrackPreview(SilvPrev, StM, RV, RK, RLat, RHw, RAcc);
+
+                    FCarKinematicInput EgoC6;
+                    EgoC6.CarIndex = 1; EgoC6.StationM = StM; EgoC6.LateralM = RLat;
+                    EgoC6.SpeedMps = FMath::Max(60.0, RV); EgoC6.TotalProgressM = TrackLenM + StM;
+                    FCarKinematicInput LeadC6 = EgoC6;
+                    LeadC6.CarIndex = 0; LeadC6.StationM = WrapStationPositiveM(StM + 20.6, TrackLenM); // 16.0 m bumper gap
+                    LeadC6.TotalProgressM = TrackLenM + StM + 20.6;
+
+                    TStaticArray<FCarKinematicInput, 2> PairC6 = { LeadC6, EgoC6 };
+                    FSpatialField FieldC6;
+                    FTourAISpatialField::BuildSpatialField(EgoC6, PairC6.GetData(), 2, SilvPrev, FieldC6);
+
+                    FTourAITacticalPlanner::FTacticalEvalInput TacC6;
+                    TacC6.Ego = EgoC6; TacC6.LapCount = 1; TacC6.LapGoal = 3;
+                    TacC6.TotalProgressM = EgoC6.TotalProgressM;
+                    TacC6.SafeHalfWidthM = FMath::Max(3.5, RHw - 1.5);
+                    TacC6.PlannedLineLatM = RLat;
+                    TacC6.UpcomingSignedCurvInvM = RK;
+                    TacC6.NearCurvAbs = FMath::Abs(RK);
+                    TacC6.MidCurvAbs = FMath::Abs(RK);
+                    TacC6.SpatialField = &FieldC6;
+                    TacC6.TrackPreview = &SilvPrev;
+                    TacC6.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::TireWhisperer);
+                    const FTacticalHorizonPlan HorC6 = FTourAITacticalPlanner::EvaluateHorizon(TacC6);
+                    OutHorSweeper = HorC6.bHighSpeedSweeperAhead;
+
+                    FLatticeEvalInput LatC6;
+                    LatC6.Ego = EgoC6; LatC6.AllCars = PairC6.GetData(); LatC6.NumCars = 2;
+                    LatC6.TrackLengthM = TrackLenM; LatC6.SafeHalfWidthM = TacC6.SafeHalfWidthM; LatC6.RawHalfWidthM = RHw;
+                    LatC6.PlannedLineLatM = RLat; LatC6.UpcomingSignedCurvInvM = RK;
+                    LatC6.NearCurvAbs = FMath::Abs(RK); LatC6.MidCurvAbs = FMath::Abs(RK);
+                    LatC6.LapCount = 1; LatC6.TotalProgressM = EgoC6.TotalProgressM; LatC6.bHasTrackSamples = true;
+                    LatC6.SpatialField = &FieldC6; LatC6.Horizon = &HorC6; LatC6.TrackPreview = &SilvPrev;
+                    LatC6.DriverDNA = TacC6.DriverDNA;
+                    FLatticeMemory MemC6;
+                    const FLatticeEvalOutput OutC6 = FTourAIFrenetLattice::EvaluateLattice(LatC6, MemC6);
+                    const FLatticeCandidate& CandC6 = OutC6.Candidates[int32(ELatticeCandidateId::CleanAirWakeEscape)];
+                    OutValid = CandC6.bValid && !CandC6.bMasked && !CandC6.bUseCenterlineLat;
+                    OutWon = (OutC6.WinnerId == ELatticeCandidateId::CleanAirWakeEscape);
+                    OutRelOffM = FMath::Abs(CandC6.TargetTrackLatM - RLat);
+                };
+
+                bool bPreValid = false, bPreWon = false, bPreSweeper = false;
+                double PreOffM = 0.0;
+                EvalC6AtDistBeforeEntry(130.0, bPreValid, bPreWon, PreOffM, bPreSweeper);
+
+                bool bLateValid = false, bLateWon = false, bLateSweeper = false;
+                double LateOffM = 0.0;
+                EvalC6AtDistBeforeEntry(20.0, bLateValid, bLateWon, LateOffM, bLateSweeper);
+
+                TestTrue(FString::Printf(TEXT("AI44-W2A (RC-4a C6): pre130m(valid=%d won=%d off=%.2fm sweeper=%d) late20m(valid=%d)"),
+                    bPreValid ? 1 : 0, bPreWon ? 1 : 0, PreOffM, bPreSweeper ? 1 : 0, bLateValid ? 1 : 0),
+                    bPreValid && bPreWon && PreOffM >= 0.54 && PreOffM <= 0.86 && !bLateValid);
+            }
+        }
+
+        // AI44-W2B (RC-4b): O5 DummyFeint decoupled from TowStay in [115, 195] m pre-braking zone
+        // for bold attackers (RacecraftBoldness >= 0.72), while conservative drivers (< 0.72) hold tow!
+        {
+            TourDrive::FRoute SpaRoadW2;
+            SpaRoadW2.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+            TourDrive::FRacingDriver SpaDrvW2;
+            SpaDrvW2.Plan(SpaRoadW2, Gt3DryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const double SpaLenW2 = SpaRoadW2.Length * 0.01;
+            const FTrackPreviewView SpaPrevW2 = SpaDrvW2.BuildTrackPreviewView(SpaLenW2, 7.0, 0.0, 0.0, 72.0);
+            const FTacticalCornerNode* LesCombesW2 = SpaDrvW2.CircuitTopology.FindCornerNearStation(2210.0, 160.0);
+            TestTrue(TEXT("AI44-W2B: Located Les Combes heavy braking zone"), LesCombesW2 != nullptr);
+            if (LesCombesW2)
+            {
+                auto EvalO5 = [&](EDriverArchetype Arch, double DistBeforeBrakeM, FLatticeEvalOutput& OutRes, bool& OutTowStay)
+                {
+                    const double StM = WrapStationPositiveM(LesCombesW2->BrakePointM - DistBeforeBrakeM, SpaLenW2);
+                    double RV = 74.0, RK = 0.0, RLat = 0.0, RHw = 7.0, RAcc = 0.5;
+                    FTourAISpatialField::SampleTrackPreview(SpaPrevW2, StM, RV, RK, RLat, RHw, RAcc);
+
+                    FCarKinematicInput EgoO5;
+                    EgoO5.CarIndex = 1; EgoO5.StationM = StM; EgoO5.LateralM = 0.0;
+                    EgoO5.SpeedMps = 74.0; EgoO5.AccelMps2 = 0.8; EgoO5.FilteredAccelMps2 = 0.8; EgoO5.bHasFilteredAccel = true;
+                    EgoO5.TotalProgressM = SpaLenW2 + StM;
+                    FCarKinematicInput LeadO5 = EgoO5;
+                    LeadO5.CarIndex = 0; LeadO5.StationM = WrapStationPositiveM(StM + 16.6, SpaLenW2); // 12.0 m gap
+                    LeadO5.SpeedMps = 73.2; LeadO5.TotalProgressM = SpaLenW2 + StM + 16.6;
+
+                    TStaticArray<FCarKinematicInput, 2> PairO5 = { LeadO5, EgoO5 };
+                    FSpatialField FieldO5;
+                    FTourAISpatialField::BuildSpatialField(EgoO5, PairO5.GetData(), 2, SpaPrevW2, FieldO5);
+
+                    FTourAITacticalPlanner::FTacticalEvalInput TacO5;
+                    TacO5.Ego = EgoO5; TacO5.LapCount = 1; TacO5.LapGoal = 3;
+                    TacO5.TotalProgressM = EgoO5.TotalProgressM;
+                    TacO5.SafeHalfWidthM = 5.2; TacO5.PlannedLineLatM = 0.0;
+                    TacO5.SpatialField = &FieldO5; TacO5.TrackPreview = &SpaPrevW2;
+                    TacO5.DriverDNA = FDriverDNA::ForArchetype(Arch);
+                    const FTacticalHorizonPlan HorO5 = FTourAITacticalPlanner::EvaluateHorizon(TacO5);
+                    OutTowStay = HorO5.bStayInTowBeforePullOut;
+
+                    FLatticeEvalInput LatO5;
+                    LatO5.Ego = EgoO5; LatO5.AllCars = PairO5.GetData(); LatO5.NumCars = 2;
+                    LatO5.TrackLengthM = SpaLenW2; LatO5.SafeHalfWidthM = 5.2; LatO5.RawHalfWidthM = RHw;
+                    LatO5.PlannedLineLatM = 0.0; LatO5.LapCount = 1; LatO5.TotalProgressM = EgoO5.TotalProgressM;
+                    LatO5.bHasTrackSamples = true; LatO5.DriverDNA = TacO5.DriverDNA;
+                    LatO5.SpatialField = &FieldO5; LatO5.Horizon = &HorO5; LatO5.TrackPreview = &SpaPrevW2;
+                    FLatticeMemory MemO5;
+                    OutRes = FTourAIFrenetLattice::EvaluateLattice(LatO5, MemO5);
+                };
+
+                FLatticeEvalOutput BoldOut, CalmOut;
+                bool bBoldTow = false, bCalmTow = false;
+                EvalO5(EDriverArchetype::ApexHunter, 155.0, BoldOut, bBoldTow);    // Boldness = 0.88 >= 0.72
+                EvalO5(EDriverArchetype::PrecisionPace, 155.0, CalmOut, bCalmTow); // Boldness = 0.58 < 0.72
+
+                TestTrue(FString::Printf(TEXT("AI44-W2B (RC-4b O5): bold(man=%d towStay=%d) calm(man=%d towStay=%d)"),
+                    int32(BoldOut.Maneuver), bBoldTow ? 1 : 0, int32(CalmOut.Maneuver), bCalmTow ? 1 : 0),
+                    bBoldTow
+                    && BoldOut.Maneuver == EManeuverType::DummyFeint
+                    && CalmOut.Maneuver != EManeuverType::DummyFeint);
+            }
+        }
+
+        // AI44-W2C (RC-4c): C7 Proactive V-Line Exit-Straightening Latch from DistToApexM <= 14 m
+        // through DistToExitM > 0 — sustains C7 cleanly past apex even when trailing gap closes < 6 m,
+        // then releases cleanly back to C0 once DistToExitM <= 0!
+        {
+            const FTrackPreviewView SilvPrev = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 50.0);
+            const FTacticalCornerNode* VCorner = nullptr;
+            for (const FTacticalCornerNode& C : Gt3HighDrv.CircuitTopology.Corners)
+            {
+                const double ApexToExitM = WrapStationForwardM(C.ApexStationM, C.ExitStationM, TrackLenM);
+                if (C.ExitLeverageScore >= 0.38 && C.MinApexSpeedMps <= 50.0 && !C.bIsHighSpeedAeroSweeper
+                    && C.TurnSign != 0 && !(C.bIsHairpinOrChicane && C.GapToNextCornerM < 55.0 && C.NextCornerSign == -C.TurnSign)
+                    && ApexToExitM > 12.0)
+                {
+                    if (!VCorner || C.ExitLeverageScore > VCorner->ExitLeverageScore)
+                    {
+                        VCorner = &C;
+                    }
+                }
+            }
+            TestTrue(TEXT("AI44-W2C: Located high-exit-leverage V-Line corner"), VCorner != nullptr);
+            if (VCorner)
+            {
+                const FDriverDNA VLineDNA = FDriverDNA::ForArchetype(EDriverArchetype::SwitchbackArtist);
+                FLatticeMemory VMem;
+
+                auto StepVLine = [&](double StM, double LeadGapM, bool bIncludeLead) -> FLatticeEvalOutput
+                {
+                    double RV = 36.0, RK = 0.0, RLat = 0.0, RHw = 7.5, RAcc = 0.0;
+                    FTourAISpatialField::SampleTrackPreview(SilvPrev, StM, RV, RK, RLat, RHw, RAcc);
+                    FCarKinematicInput EgoV;
+                    EgoV.CarIndex = 1; EgoV.StationM = StM; EgoV.LateralM = RLat;
+                    EgoV.SpeedMps = FMath::Max(25.0, RV); EgoV.TotalProgressM = TrackLenM + StM;
+
+                    TStaticArray<FCarKinematicInput, 2> CarsV;
+                    int32 NumV = 1;
+                    CarsV[0] = EgoV;
+                    if (bIncludeLead)
+                    {
+                        FCarKinematicInput LeadV = EgoV;
+                        LeadV.CarIndex = 0;
+                        LeadV.StationM = WrapStationPositiveM(StM + LeadGapM + 4.6, TrackLenM);
+                        LeadV.TotalProgressM = TrackLenM + StM + LeadGapM + 4.6;
+                        CarsV[0] = LeadV; CarsV[1] = EgoV;
+                        NumV = 2;
+                    }
+                    FSpatialField FieldV;
+                    FTourAISpatialField::BuildSpatialField(EgoV, CarsV.GetData(), NumV, SilvPrev, FieldV);
+
+                    FTourAITacticalPlanner::FTacticalEvalInput TacV;
+                    TacV.Ego = EgoV; TacV.LapCount = 1; TacV.LapGoal = 3;
+                    TacV.TotalProgressM = EgoV.TotalProgressM;
+                    TacV.SafeHalfWidthM = FMath::Max(3.5, RHw - 1.5);
+                    TacV.PlannedLineLatM = RLat; TacV.UpcomingSignedCurvInvM = RK;
+                    TacV.NearCurvAbs = FMath::Abs(RK); TacV.MidCurvAbs = FMath::Abs(RK);
+                    TacV.SpatialField = &FieldV; TacV.TrackPreview = &SilvPrev; TacV.DriverDNA = VLineDNA;
+                    const FTacticalHorizonPlan HorV = FTourAITacticalPlanner::EvaluateHorizon(TacV);
+
+                    FLatticeEvalInput LatV;
+                    LatV.Ego = EgoV; LatV.AllCars = CarsV.GetData(); LatV.NumCars = NumV;
+                    LatV.TrackLengthM = TrackLenM; LatV.SafeHalfWidthM = TacV.SafeHalfWidthM; LatV.RawHalfWidthM = RHw;
+                    LatV.PlannedLineLatM = RLat; LatV.UpcomingSignedCurvInvM = RK;
+                    LatV.NearCurvAbs = FMath::Abs(RK); LatV.MidCurvAbs = FMath::Abs(RK);
+                    LatV.LapCount = 1; LatV.TotalProgressM = EgoV.TotalProgressM; LatV.bHasTrackSamples = true;
+                    LatV.DriverDNA = VLineDNA; LatV.SpatialField = &FieldV; LatV.Horizon = &HorV; LatV.TrackPreview = &SilvPrev;
+                    return FTourAIFrenetLattice::EvaluateLattice(LatV, VMem);
+                };
+
+                // 1) Pre-apex setup (25 m before apex, trailing 18 m behind): arms C7 proactive setup & latch.
+                const double SetupStM = WrapStationPositiveM(VCorner->ApexStationM - 25.0, TrackLenM);
+                const FLatticeEvalOutput OutSetup = StepVLine(SetupStM, 18.0, true);
+                const bool bSetupArmed = (OutSetup.WinnerId == ELatticeCandidateId::SwitchbackCutback)
+                    && (VMem.ProactiveVLineExitLatchS > 0.5);
+
+                // 2) Post-apex exit phase (DistToApex <= 14 m, DistToExit > 0, gap closed to 5.0 m < 6.0 m):
+                //    exit latch MUST sustain C7 cleanly through exit instead of snapping straight to C0!
+                const double ExitMidStM = WrapStationPositiveM(VCorner->ExitStationM - 8.0, TrackLenM);
+                const FLatticeEvalOutput OutExit = StepVLine(ExitMidStM, 5.0, true);
+                const bool bExitLatched = (OutExit.WinnerId == ELatticeCandidateId::SwitchbackCutback)
+                    && !OutExit.bUseCenterlineLat
+                    && (VMem.ProactiveVLineExitLatchS > 0.0);
+
+                // 3) Past corner exit (15 m onto following straight): latch releases cleanly!
+                const double PostExitStM = WrapStationPositiveM(VCorner->ExitStationM + 15.0, TrackLenM);
+                const FLatticeEvalOutput OutPost = StepVLine(PostExitStM, 18.0, true);
+                const bool bPostReleased = (OutPost.WinnerId != ELatticeCandidateId::SwitchbackCutback)
+                    && (VMem.ProactiveVLineExitLatchS <= 1.e-6);
+
+                TestTrue(FString::Printf(TEXT("AI44-W2C (RC-4c C7 Exit Latch): setup=%d(win=%d) exitLatched=%d(win=%d) postRel=%d(latch=%.2f)"),
+                    bSetupArmed ? 1 : 0, int32(OutSetup.WinnerId),
+                    bExitLatched ? 1 : 0, int32(OutExit.WinnerId),
+                    bPostReleased ? 1 : 0, VMem.ProactiveVLineExitLatchS),
+                    bSetupArmed && bExitLatched && bPostReleased);
+            }
+        }
     }
 
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;

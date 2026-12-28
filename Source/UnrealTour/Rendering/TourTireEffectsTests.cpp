@@ -597,4 +597,123 @@ bool FTourTireEffectsOptionBStagingTest::RunTest(const FString&)
 	return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTireEffectsWetSprayPoolTest, "UnrealTour.Visuals.TireEffects.WetSprayPoolAndLiveSunSync",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTireEffectsWetSprayPoolTest::RunTest(const FString&)
+{
+	using namespace TourTireEffects;
+	using namespace TourTireEffects::Constants;
+
+	auto MakeFastWetWheel = [](const FVector& PosCm, float SpeedMps)
+	{
+		TourSlip::FWheelSlipVfxAudioState W;
+		W.ContactPointCm = FVector3f(PosCm);
+		W.ContactNormal = FVector3f(0.f, 0.f, 1.f);
+		W.WheelLongAxis = FVector3f(1.f, 0.f, 0.f);
+		W.WheelVelWorldMps = FVector3f(SpeedMps, 0.f, 0.f);
+		W.RoadSpeedMps = SpeedMps;
+		W.WheelRadiusM = 0.340f;
+		W.TireWidthM = 0.325f;
+		W.FzN = 3600.f;
+		W.SurfaceKind = TourSlip::ESurfaceKind::DryAsphalt;
+		W.bSupported = 1;
+		return W;
+	};
+
+	// 1. Quality budget scales cleanly (Epic 512, High 384, Med 192, Low 128) & FOV-scaled rival cull reaches 150 m.
+	TestEqual(TEXT("Epic WetSpray budget == 512"), ResolveQualityBudget(TourSettings::EQualityPreset::Epic).MaxWetSprayPuffs, 512);
+	TestEqual(TEXT("High WetSpray budget == 384"), ResolveQualityBudget(TourSettings::EQualityPreset::High).MaxWetSprayPuffs, 384);
+	TestEqual(TEXT("Medium WetSpray budget == 192"), ResolveQualityBudget(TourSettings::EQualityPreset::Medium).MaxWetSprayPuffs, 192);
+	TestEqual(TEXT("Low WetSpray budget == 128"), ResolveQualityBudget(TourSettings::EQualityPreset::Low).MaxWetSprayPuffs, 128);
+	TestTrue(TEXT("WetSpray cull @ 75 deg == 75 m"), FMath::IsNearlyEqual(ComputeWetSprayCullDistCm(75.0f), 7500.f, 10.f));
+	TestTrue(TEXT("WetSpray cull @ 24 deg telephoto clamped to 150 m"), FMath::IsNearlyEqual(ComputeWetSprayCullDistCm(24.0f), 15000.f, 10.f));
+
+	// 2. Focus car emits wet spray on wet tarmac, drops sharply on carved Dynamic Dry Line, and respects PeakAlpha <= 0.26.
+	{
+		FTourWetSprayPool WetPool;
+		FTourWetSprayPool DryLinePool;
+		WetPool.Initialize();
+		DryLinePool.Initialize();
+
+		const float WetArr[4] = { 0.90f, 0.90f, 0.90f, 0.90f };
+		const float PuddleArr[4] = { 0.45f, 0.45f, 0.45f, 0.45f };
+		const float NoDryLine[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		const float StrongDryLine[4] = { 0.92f, 0.92f, 0.92f, 0.92f };
+
+		for (int32 S = 0; S < 25; ++S)
+		{
+			const double X = double(S) * 140.0;
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 52.f);
+			}
+			WetPool.StepCar(1u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, NoDryLine, true, 0.04f);
+			WetPool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+
+			DryLinePool.StepCar(2u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, StrongDryLine, true, 0.04f);
+			DryLinePool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+		}
+
+		TestTrue(TEXT("Wet tarmac at 52 m/s spawns dedicated wet spray puffs"), WetPool.GetTotalPuffsSpawned() > 20);
+		TestTrue(TEXT("Wet spray focus PeakAlpha <= 0.26 cap"),
+			WetPool.GetMaxActivePeakAlpha() > 0.05f && WetPool.GetMaxActivePeakAlpha() <= WetSprayFocusPeakAlphaCap + 1e-3f);
+		TestTrue(TEXT("Carved Dynamic Dry Line sharply suppresses wet spray vs off-line puddles"),
+			DryLinePool.GetTotalPuffsSpawned() * 2 < WetPool.GetTotalPuffsSpawned());
+		TestTrue(TEXT("WetSprayPool vertices remain finite"), WetPool.HasFiniteVertices());
+	}
+
+	// 3. Rival spray obeys PeakAlpha <= 0.18 cap and telephoto cull up to 150 m (culled at 90 m @ 75 deg, active at 110 m @ 30 deg).
+	{
+		FTourWetSprayPool RivalWide;
+		FTourWetSprayPool RivalTele;
+		RivalWide.Initialize();
+		RivalTele.Initialize();
+
+		const float WetArr[4] = { 0.85f, 0.85f, 0.85f, 0.85f };
+		const float PuddleArr[4] = { 0.30f, 0.30f, 0.30f, 0.30f };
+		const float ZeroArr[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		for (int32 S = 0; S < 20; ++S)
+		{
+			const double X = double(S) * 140.0;
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 48.f);
+			}
+			RivalWide.StepCar(11u, Wheels, false, 9000.f, 75.f, WetArr, PuddleArr, ZeroArr, true, 0.04f);
+			RivalWide.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+
+			RivalTele.StepCar(12u, Wheels, false, 11000.f, 30.f, WetArr, PuddleArr, ZeroArr, true, 0.04f);
+			RivalTele.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+		}
+
+		TestEqual(TEXT("Rival @ 90 m / 75 deg FOV culled (0 spray puffs)"), int32(RivalWide.GetTotalPuffsSpawned()), 0);
+		TestTrue(TEXT("Rival @ 110 m / 30 deg telephoto FOV spawns spray puffs"), RivalTele.GetTotalPuffsSpawned() > 0);
+		TestTrue(TEXT("Rival wet spray PeakAlpha <= 0.18 cap"),
+			RivalTele.GetMaxActiveRivalPeakAlpha() > 0.02f &&
+			RivalTele.GetMaxActiveRivalPeakAlpha() <= WetSprayRivalPeakAlphaCap + 1e-3f);
+	}
+
+	// 4. ATourTireEffectsManager WetSprayMesh anti-ghosting hygiene & sort priority == 1.
+	ATourTireEffectsManager* Mgr = NewObject<ATourTireEffectsManager>(GetTransientPackage());
+	if (TestNotNull(TEXT("ATourTireEffectsManager constructed for wet spray test"), Mgr))
+	{
+		Mgr->InitializeEffects();
+		const UProceduralMeshComponent* SprayComp = Mgr->GetWetSprayComponent();
+		if (TestNotNull(TEXT("WetSpray PMC exists"), SprayComp))
+		{
+			TestFalse(TEXT("WetSpray CastShadow disabled"), SprayComp->CastShadow != 0);
+			TestFalse(TEXT("WetSpray bVisibleInRayTracing disabled"), SprayComp->bVisibleInRayTracing != 0);
+			TestFalse(TEXT("WetSpray bAffectDynamicIndirectLighting disabled"), SprayComp->bAffectDynamicIndirectLighting != 0);
+			TestEqual(TEXT("WetSpray TranslucencySortPriority == 1 (< Backfire 2 < Rain 3)"),
+				SprayComp->TranslucencySortPriority, 1);
+		}
+	}
+
+	return !HasAnyErrors();
+}
+
 #endif

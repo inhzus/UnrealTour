@@ -1,6 +1,9 @@
 #include "TourTireEffects.h"
+#include "TourWeatherSubsystem.h"
 
 #include "../TourMode.h"
+#include "../Track/TourTrack.h"
+#include "../Track/TourTrackWetnessTypes.h"
 #include "../Vehicle/TourCarBody.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DirectionalLightComponent.h"
@@ -38,17 +41,24 @@ namespace TourTireEffects
 		switch (Quality)
 		{
 		case TourSettings::EQualityPreset::Low:
-			return { 1024, 128 };
+			return { 1024, 128, 128 };
 		case TourSettings::EQualityPreset::Medium:
-			return { 2048, 192 };
+			return { 2048, 192, 192 };
 		case TourSettings::EQualityPreset::High:
-			return { 3072, 256 };
+			return { 3072, 256, 384 };
 		case TourSettings::EQualityPreset::Epic:
 		case TourSettings::EQualityPreset::Cinematic:
 		case TourSettings::EQualityPreset::EngineDefault:
 		default:
-			return { Constants::MaxSkidQuads, Constants::MaxSmokePuffs };
+			return { Constants::MaxSkidQuads, Constants::MaxSmokePuffs, Constants::MaxWetSprayPuffs };
 		}
+	}
+
+	float ComputeWetSprayCullDistCm(float CameraFovDeg)
+	{
+		const float SafeFov = (FMath::IsFinite(CameraFovDeg) && CameraFovDeg > 5.0f) ? CameraFovDeg : 75.0f;
+		const float FovScale = FMath::Clamp(75.0f / SafeFov, 1.0f, 2.0f);
+		return FMath::Min(Constants::WetSprayBaseCullDistCm * FovScale, Constants::WetSprayMaxCullDistCm);
 	}
 
 	namespace
@@ -1549,6 +1559,561 @@ float FTourSmokePlumePool::GetMaxActiveEndRadiusCmByKind(TourTireEffects::EPuffK
 }
 
 // ============================================================================
+// FTourWetSprayPool (Dedicated 1-DC 512-Pool Wet Tire Spray & Diffuser Roost)
+// ============================================================================
+
+void FTourWetSprayPool::Initialize()
+{
+	using namespace TourTireEffects::Constants;
+	if (bInitialized)
+	{
+		Reset();
+		return;
+	}
+
+	const int32 NumVerts = MaxWetSprayPuffs * 4;
+	const int32 NumIndices = MaxWetSprayPuffs * 6;
+	Vertices.SetNumZeroed(NumVerts);
+	Normals.Init(FVector::UpVector, NumVerts);
+	UV0.SetNumUninitialized(NumVerts);
+	UV1.SetNumZeroed(NumVerts);
+	Colors.Init(FLinearColor(0.56f, 0.60f, 0.66f, 0.f), NumVerts);
+	Indices.SetNumUninitialized(NumIndices);
+
+	for (int32 P = 0; P < MaxWetSprayPuffs; ++P)
+	{
+		const int32 V = P * 4;
+		UV0[V + 0] = FVector2D(0.0, 0.0);
+		UV0[V + 1] = FVector2D(1.0, 0.0);
+		UV0[V + 2] = FVector2D(1.0, 1.0);
+		UV0[V + 3] = FVector2D(0.0, 1.0);
+
+		const int32 I = P * 6;
+		Indices[I + 0] = V + 0;
+		Indices[I + 1] = V + 1;
+		Indices[I + 2] = V + 2;
+		Indices[I + 3] = V + 0;
+		Indices[I + 4] = V + 2;
+		Indices[I + 5] = V + 3;
+	}
+
+	bInitialized = true;
+	bSectionCreated = false;
+	bMeshSectionVisible = false;
+	ActivePuffBudget = MaxWetSprayPuffs;
+	ActivePuffCount = 0;
+	NextRecycleCursor = 0;
+	TotalPuffsSpawned = 0;
+	SimTimeS = 0.0;
+	for (FSprayPuff& Puff : Puffs) { Puff = FSprayPuff{}; }
+	for (FCarSpraySlot& Slot : CarSlots) { Slot = FCarSpraySlot{}; }
+}
+
+void FTourWetSprayPool::Reset()
+{
+	if (!bInitialized)
+	{
+		Initialize();
+		return;
+	}
+	ActivePuffCount = 0;
+	NextRecycleCursor = 0;
+	TotalPuffsSpawned = 0;
+	SimTimeS = 0.0;
+	for (FSprayPuff& Puff : Puffs) { Puff.bAlive = false; }
+	for (FCarSpraySlot& Slot : CarSlots) { Slot = FCarSpraySlot{}; }
+}
+
+void FTourWetSprayPool::SetActivePuffBudget(int32 PuffBudget)
+{
+	ActivePuffBudget = FMath::Clamp(PuffBudget, 64, TourTireEffects::Constants::MaxWetSprayPuffs);
+}
+
+float FTourWetSprayPool::NextRand01(uint32& State)
+{
+	uint32 X = State;
+	X ^= X << 13;
+	X ^= X >> 17;
+	X ^= X << 5;
+	State = (X == 0u) ? 0x9E3779B9u : X;
+	return static_cast<float>(State & 0x00FFFFFFu) / static_cast<float>(0x01000000u);
+}
+
+int32 FTourWetSprayPool::FindOrAllocateCarSlot(uint32 CarId)
+{
+	using namespace TourTireEffects::Constants;
+	int32 FreeIdx = INDEX_NONE;
+	int32 OldestIdx = 0;
+	double OldestTime = TNumericLimits<double>::Max();
+	for (int32 I = 0; I < MaxTrackedCars; ++I)
+	{
+		if (CarSlots[I].bUsed && CarSlots[I].CarId == CarId)
+		{
+			CarSlots[I].LastSeenTimeS = SimTimeS;
+			return I;
+		}
+		if (!CarSlots[I].bUsed && FreeIdx == INDEX_NONE)
+		{
+			FreeIdx = I;
+		}
+		if (CarSlots[I].LastSeenTimeS < OldestTime)
+		{
+			OldestTime = CarSlots[I].LastSeenTimeS;
+			OldestIdx = I;
+		}
+	}
+	const int32 Target = (FreeIdx != INDEX_NONE) ? FreeIdx : OldestIdx;
+	CarSlots[Target] = FCarSpraySlot{};
+	CarSlots[Target].bUsed = true;
+	CarSlots[Target].CarId = CarId;
+	CarSlots[Target].LastSeenTimeS = SimTimeS;
+	for (int32 C = 0; C < WheelsPerCar; ++C)
+	{
+		CarSlots[Target].Wheels[C].RngState = 0x6C8E9CF5u ^ (CarId * 2654435761u) ^ (uint32(C + 1) * 2246822519u);
+	}
+	return Target;
+}
+
+int32 FTourWetSprayPool::AcquirePuffSlot(uint32 CarId, bool bIsFocusCar)
+{
+	using namespace TourTireEffects::Constants;
+	const int32 Budget = FMath::Clamp(ActivePuffBudget, 1, MaxWetSprayPuffs);
+	const int32 PerCarCap = bIsFocusCar
+		? FMath::Min(FocusCarWetSprayBudget, Budget)
+		: FMath::Min(RivalPerCarWetSprayBudget, FMath::Max(12, Budget / 8));
+
+	int32 OwnedCount = 0;
+	int32 OldestOwnedIdx = INDEX_NONE;
+	float OldestOwnedAge = -1.f;
+	for (int32 I = 0; I < Budget; ++I)
+	{
+		if (Puffs[I].bAlive && Puffs[I].OwnerCarId == CarId)
+		{
+			++OwnedCount;
+			if (Puffs[I].AgeS > OldestOwnedAge)
+			{
+				OldestOwnedAge = Puffs[I].AgeS;
+				OldestOwnedIdx = I;
+			}
+		}
+	}
+	if (OwnedCount >= PerCarCap && OldestOwnedIdx != INDEX_NONE)
+	{
+		return OldestOwnedIdx;
+	}
+
+	for (int32 Offset = 0; Offset < Budget; ++Offset)
+	{
+		const int32 Idx = (NextRecycleCursor + Offset) % Budget;
+		if (!Puffs[Idx].bAlive)
+		{
+			NextRecycleCursor = (Idx + 1) % Budget;
+			return Idx;
+		}
+	}
+
+	// Pool full: recycle oldest rival puff first when focus car needs a slot.
+	int32 RecycleIdx = 0;
+	float BestScore = -1.f;
+	for (int32 I = 0; I < Budget; ++I)
+	{
+		const float AgeFrac = Puffs[I].AgeS / FMath::Max(Puffs[I].LifetimeS, 0.05f);
+		const float PriorityBonus = (bIsFocusCar && !Puffs[I].bOwnerIsFocus) ? 1.5f : 0.f;
+		const float Score = AgeFrac + PriorityBonus;
+		if (Score > BestScore)
+		{
+			BestScore = Score;
+			RecycleIdx = I;
+		}
+	}
+	return RecycleIdx;
+}
+
+void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+	bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
+	const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
+	bool bRainLightTint, float DeltaSeconds)
+{
+	using namespace TourTireEffects::Constants;
+	if (!bInitialized)
+	{
+		Initialize();
+	}
+	const float SafeDt = (FMath::IsFinite(DeltaSeconds) && DeltaSeconds > 0.f) ? FMath::Clamp(DeltaSeconds, 0.f, 0.25f) : 0.f;
+	if (SafeDt <= 0.f)
+	{
+		return;
+	}
+
+	// FOV-scaled rival culling up to 150 m so telephoto TV Director keeps dramatic rival spray clouds.
+	const float CullDistCm = TourTireEffects::ComputeWetSprayCullDistCm(CameraFovDeg);
+	if (!bIsFocusCar && DistanceToCameraCm >= CullDistCm)
+	{
+		return;
+	}
+	const float RivalDistFrac = bIsFocusCar ? 0.f : FMath::Clamp(DistanceToCameraCm / FMath::Max(CullDistCm, 1000.f), 0.f, 1.f);
+	const float RivalRateScale = bIsFocusCar ? 1.0f : FMath::Lerp(0.82f, 0.35f, RivalDistFrac);
+
+	const int32 SlotIdx = FindOrAllocateCarSlot(CarId);
+	FCarSpraySlot& Slot = CarSlots[SlotIdx];
+
+	for (int32 C = 0; C < WheelsPerCar; ++C)
+	{
+		const TourSlip::FWheelSlipVfxAudioState& W = Wheels[C];
+		FWheelSprayEmitter& Em = Slot.Wheels[C];
+		Em.CooldownS = FMath::Max(0.f, Em.CooldownS - SafeDt);
+
+		if (W.bSupported == 0)
+		{
+			Em.SpawnAccum = 0.f;
+			continue;
+		}
+
+		const FVector RawPos(W.ContactPointCm);
+		const FVector RawNorm(W.ContactNormal);
+		if (!TourTireEffects::IsFiniteVec(RawPos) || !TourTireEffects::IsFiniteVec(RawNorm))
+		{
+			continue;
+		}
+
+		const float SpeedMps = FMath::Abs(W.RoadSpeedMps);
+		if (SpeedMps < WetSprayMinSpeedMps)
+		{
+			Em.SpawnAccum = 0.f;
+			continue;
+		}
+
+		// Combine per-wheel wetness field with legacy SurfaceKind/WetSprayIntensity fallback;
+		// riding on a carved Dynamic Dry Line (LocalDryLine -> 1) sharply suppresses wet spray!
+		const float FieldWet = FMath::Clamp(LocalWetness[C], 0.f, 1.f);
+		const float DryLine  = FMath::Clamp(LocalDryLine[C], 0.f, 1.f);
+		const float Puddle   = FMath::Clamp(LocalPuddleNorm[C], 0.f, 1.f);
+		const float LegacyWet = (W.SurfaceKind == TourSlip::ESurfaceKind::WetAsphalt)
+			? FMath::Max(0.55f, W.WetSprayIntensity)
+			: W.WetSprayIntensity;
+		const float EffWet = FMath::Max(FieldWet, LegacyWet) * (1.0f - 0.85f * DryLine);
+
+		if (EffWet <= WetSprayMinWetness)
+		{
+			Em.SpawnAccum = 0.f;
+			continue;
+		}
+
+		// Speed^1.4 * EffWet * (1 + 1.6 * PuddleDepthNorm), boosted on rear wheels for FIA diffuser roost.
+		const bool bRearWheel = (C >= 2);
+		const float SpeedFactor = FMath::Pow(FMath::Clamp((SpeedMps - 8.0f) / 42.0f, 0.f, 1.8f), 1.4f);
+		const float SprayDrive = FMath::Clamp(SpeedFactor * EffWet * (1.0f + 1.6f * Puddle) * (bRearWheel ? 1.25f : 0.72f), 0.f, 1.6f);
+		const float SpawnRateHz = FMath::Lerp(3.5f, WetSprayMaxSpawnRateHz, FMath::Clamp(SprayDrive, 0.f, 1.f));
+
+		Em.SpawnAccum = FMath::Min(Em.SpawnAccum + SpawnRateHz * RivalRateScale * SafeDt, 3.0f);
+		if (Em.SpawnAccum < 1.0f || Em.CooldownS > 0.f)
+		{
+			continue;
+		}
+
+		const FVector Normal = RawNorm.GetSafeNormal(1e-4, FVector::UpVector);
+		FVector LongAxis(W.WheelLongAxis);
+		if (!TourTireEffects::IsFiniteVec(LongAxis))
+		{
+			LongAxis = FVector::ForwardVector;
+		}
+		LongAxis = (LongAxis - Normal * (LongAxis | Normal)).GetSafeNormal(1e-4, FVector::ForwardVector);
+		const FVector SideAxis = (Normal ^ LongAxis).GetSafeNormal(1e-4, FVector::RightVector);
+
+		// Rear wheels emit slightly farther back & higher to form the iconic GT3 rear diffuser roost plume.
+		const float SideSign = (C % 2) ? 1.0f : -1.0f;
+		const FVector SpawnOrigin = RawPos
+			- LongAxis * (bRearWheel ? 28.0 : 16.0)
+			+ Normal * (bRearWheel ? 16.0 : 10.0)
+			- SideAxis * (bRearWheel ? SideSign * 14.0 : 0.0);
+
+		const float SpacingCm = FMath::Lerp(WetSprayMinSpacingCm, WetSprayMinSpacingCm * 1.6f, RivalDistFrac);
+		if (Em.bHasLastSpawn && FVector::DistSquared(SpawnOrigin, Em.LastSpawnPosCm) < FMath::Square(double(SpacingCm)))
+		{
+			continue;
+		}
+
+		Em.SpawnAccum -= 1.0f;
+		Em.CooldownS = WetSprayMinCooldownS;
+		Em.LastSpawnPosCm = SpawnOrigin;
+		Em.bHasLastSpawn = true;
+
+		const int32 PuffIdx = AcquirePuffSlot(CarId, bIsFocusCar);
+		FSprayPuff& Puff = Puffs[PuffIdx];
+
+		const float R0 = NextRand01(Em.RngState);
+		const float R1 = NextRand01(Em.RngState);
+		const float R2 = NextRand01(Em.RngState);
+		const float R3 = NextRand01(Em.RngState);
+
+		FVector HubVelCmS = FVector::ZeroVector;
+		const FVector RawVel(W.WheelVelWorldMps);
+		if (TourTireEffects::IsFiniteVec(RawVel))
+		{
+			HubVelCmS = RawVel * 100.0;
+		}
+
+		const float Intensity01 = FMath::Clamp(SprayDrive, 0.f, 1.f);
+		const float UpDraftCmS = bRearWheel
+			? (FMath::Lerp(95.f, 215.f, Intensity01) + R2 * 45.f)
+			: (FMath::Lerp(48.f, 110.f, Intensity01) + R2 * 25.f);
+		const float OutwardCmS = SideSign * (bRearWheel ? FMath::Lerp(25.f, 70.f, R0) : FMath::Lerp(35.f, 80.f, R0));
+
+		Puff.bAlive = true;
+		Puff.OwnerCarId = CarId;
+		Puff.bOwnerIsFocus = bIsFocusCar;
+		Puff.PosCm = SpawnOrigin + SideAxis * ((R0 - 0.5f) * 18.f) + Normal * (R2 * 8.f);
+		Puff.VelCmS = HubVelCmS * (bRearWheel ? 0.34 : 0.28) + Normal * UpDraftCmS + SideAxis * OutwardCmS;
+		Puff.AgeS = 0.f;
+		Puff.LifetimeS = bRearWheel
+			? FMath::Lerp(0.45f, 0.82f, 0.55f * Intensity01 + 0.45f * R1)
+			: FMath::Lerp(0.32f, 0.56f, 0.55f * Intensity01 + 0.45f * R1);
+		Puff.StartRadiusCm = bRearWheel ? (22.f + R0 * 8.f) : (16.f + R0 * 5.f);
+		Puff.EndRadiusCm = bRearWheel
+			? FMath::Lerp(96.f, 148.f, Intensity01)
+			: FMath::Lerp(68.f, 104.f, Intensity01);
+		Puff.BuoyancyCmS2 = bRearWheel ? 24.f : -12.f;
+		Puff.RotationRad = R1 * UE_TWO_PI;
+		Puff.SpinRateRadS = (R2 - 0.5f) * 1.8f;
+		Puff.SeedPhase = R3;
+
+		// Cool mist albedo; rear diffuser plume picks up subtle FIA crimson rain-light scatter!
+		FLinearColor MistRgb(0.58f, 0.63f, 0.70f, 1.f);
+		if (bRearWheel && bRainLightTint && R0 > 0.35f)
+		{
+			MistRgb = FMath::Lerp(MistRgb, FLinearColor(0.88f, 0.28f, 0.28f, 1.f), 0.24f * Intensity01);
+		}
+		Puff.BaseRgb = MistRgb;
+
+		const float AlphaCap = bIsFocusCar ? WetSprayFocusPeakAlphaCap : WetSprayRivalPeakAlphaCap;
+		const float RawPeak = FMath::Lerp(0.08f, AlphaCap, Intensity01) * (bRearWheel ? 1.0f : 0.78f);
+		Puff.PeakAlpha = FMath::Clamp(RawPeak, 0.04f, AlphaCap);
+
+		++TotalPuffsSpawned;
+	}
+}
+
+void FTourWetSprayPool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+	const FRotator& CameraRot, float DeltaSeconds, bool bVisible)
+{
+	using namespace TourTireEffects::Constants;
+	if (!bInitialized)
+	{
+		return;
+	}
+
+	const float SafeDt = FMath::Clamp(DeltaSeconds, 0.f, 0.25f);
+	SimTimeS += SafeDt;
+	const float DragDecay = (SafeDt > 0.f) ? FMath::Exp(-SafeDt / WetSprayWakeDragTauS) : 1.f;
+
+	const FRotationMatrix CamMat(CameraRot);
+	const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y).GetSafeNormal(1e-4, FVector::RightVector);
+	const FVector CamUp = CamMat.GetScaledAxis(EAxis::Z).GetSafeNormal(1e-4, FVector::UpVector);
+	const FVector CamForward = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
+	const FVector SafeCamPos = TourTireEffects::IsFiniteVec(CameraPosCm) ? CameraPosCm : FVector::ZeroVector;
+
+	ActivePuffCount = 0;
+	FVector CollapseAnchor = FVector::ZeroVector;
+	bool bHasAnchor = false;
+
+	for (int32 I = 0; I < MaxWetSprayPuffs; ++I)
+	{
+		FSprayPuff& Puff = Puffs[I];
+		if (!Puff.bAlive)
+		{
+			continue;
+		}
+		Puff.AgeS += SafeDt;
+		if (Puff.AgeS >= Puff.LifetimeS || I >= ActivePuffBudget)
+		{
+			Puff.bAlive = false;
+			continue;
+		}
+
+		Puff.VelCmS *= DragDecay;
+		Puff.VelCmS.Z += Puff.BuoyancyCmS2 * SafeDt;
+		Puff.PosCm += Puff.VelCmS * SafeDt;
+		Puff.RotationRad += Puff.SpinRateRadS * SafeDt;
+
+		if (!TourTireEffects::IsFiniteVec(Puff.PosCm))
+		{
+			Puff.bAlive = false;
+			continue;
+		}
+		if (!bHasAnchor)
+		{
+			CollapseAnchor = Puff.PosCm;
+			bHasAnchor = true;
+		}
+		++ActivePuffCount;
+	}
+
+	const bool bWantVisible = bVisible && (ActivePuffCount > 0);
+	if (bWantVisible)
+	{
+		for (int32 I = 0; I < MaxWetSprayPuffs; ++I)
+		{
+			const int32 BaseV = I * 4;
+			const FSprayPuff& Puff = Puffs[I];
+			if (!Puff.bAlive)
+			{
+				Vertices[BaseV + 0] = CollapseAnchor;
+				Vertices[BaseV + 1] = CollapseAnchor;
+				Vertices[BaseV + 2] = CollapseAnchor;
+				Vertices[BaseV + 3] = CollapseAnchor;
+				Colors[BaseV + 0].A = 0.f;
+				Colors[BaseV + 1].A = 0.f;
+				Colors[BaseV + 2].A = 0.f;
+				Colors[BaseV + 3].A = 0.f;
+				continue;
+			}
+
+			const float U = FMath::Clamp(Puff.AgeS / FMath::Max(Puff.LifetimeS, 0.05f), 0.f, 1.f);
+			const float ExpandT = 1.f - FMath::Pow(1.f - U, 1.65f);
+			float RadiusCm = FMath::Lerp(Puff.StartRadiusCm, Puff.EndRadiusCm, ExpandT);
+
+			// Strict 4K overdraw screen-space radius clamp <= 0.22.
+			const double DistToCamCm = FVector::Dist(Puff.PosCm, SafeCamPos);
+			if (DistToCamCm > 50.0)
+			{
+				RadiusCm = FMath::Min(RadiusCm, float(DistToCamCm) * MaxScreenRadiusRatio);
+			}
+
+			const float FadeIn = TourSlip::SmoothStep(0.f, 0.12f, U);
+			const float FadeOut = (U <= 0.30f) ? 1.f : FMath::Pow(FMath::Clamp((1.f - U) / 0.70f, 0.f, 1.f), 2.0f);
+			const float AlphaCap = Puff.bOwnerIsFocus ? WetSprayFocusPeakAlphaCap : WetSprayRivalPeakAlphaCap;
+			const float Alpha = FMath::Clamp(Puff.PeakAlpha * FadeIn * FadeOut, 0.f, AlphaCap);
+
+			const float CosR = FMath::Cos(Puff.RotationRad);
+			const float SinR = FMath::Sin(Puff.RotationRad);
+			const FVector RVec = (CamRight * CosR + CamUp * SinR) * RadiusCm;
+			const FVector UVec = (-CamRight * SinR + CamUp * CosR) * RadiusCm;
+
+			Vertices[BaseV + 0] = Puff.PosCm - RVec - UVec;
+			Vertices[BaseV + 1] = Puff.PosCm + RVec - UVec;
+			Vertices[BaseV + 2] = Puff.PosCm + RVec + UVec;
+			Vertices[BaseV + 3] = Puff.PosCm - RVec + UVec;
+
+			const FVector BillNormal = -CamForward;
+			Normals[BaseV + 0] = BillNormal;
+			Normals[BaseV + 1] = BillNormal;
+			Normals[BaseV + 2] = BillNormal;
+			Normals[BaseV + 3] = BillNormal;
+
+			const FVector2D PuffMeta(Puff.SeedPhase, U);
+			UV1[BaseV + 0] = PuffMeta;
+			UV1[BaseV + 1] = PuffMeta;
+			UV1[BaseV + 2] = PuffMeta;
+			UV1[BaseV + 3] = PuffMeta;
+
+			FLinearColor C = Puff.BaseRgb;
+			C.A = Alpha;
+			Colors[BaseV + 0] = C;
+			Colors[BaseV + 1] = C;
+			Colors[BaseV + 2] = C;
+			Colors[BaseV + 3] = C;
+		}
+	}
+
+	if (Mesh)
+	{
+		if (bWantVisible)
+		{
+			if (!bSectionCreated)
+			{
+				Mesh->CreateMeshSection_LinearColor(
+					0,
+					Vertices,
+					Indices,
+					Normals,
+					UV0,
+					UV1,
+					TourTireEffects::EmptyUVArray(),
+					TourTireEffects::EmptyUVArray(),
+					Colors,
+					TourTireEffects::EmptyTangentArray(),
+					false,
+					true);
+				bSectionCreated = true;
+				bMeshSectionVisible = true;
+			}
+			else
+			{
+				Mesh->UpdateMeshSection_LinearColor(
+					0,
+					Vertices,
+					Normals,
+					UV0,
+					UV1,
+					TourTireEffects::EmptyUVArray(),
+					TourTireEffects::EmptyUVArray(),
+					Colors,
+					TourTireEffects::EmptyTangentArray(),
+					true);
+				if (!bMeshSectionVisible)
+				{
+					Mesh->SetMeshSectionVisible(0, true);
+					bMeshSectionVisible = true;
+				}
+			}
+		}
+		else if (bSectionCreated && bMeshSectionVisible)
+		{
+			Mesh->SetMeshSectionVisible(0, false);
+			bMeshSectionVisible = false;
+		}
+	}
+	else
+	{
+		bMeshSectionVisible = bWantVisible;
+	}
+}
+
+uint64 FTourWetSprayPool::GetAllocatedBytes() const
+{
+	return Vertices.GetAllocatedSize() + Indices.GetAllocatedSize() + Normals.GetAllocatedSize()
+		+ UV0.GetAllocatedSize() + UV1.GetAllocatedSize() + Colors.GetAllocatedSize();
+}
+
+bool FTourWetSprayPool::HasFiniteVertices() const
+{
+	for (const FVector& V : Vertices)
+	{
+		if (!TourTireEffects::IsFiniteVec(V))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+float FTourWetSprayPool::GetMaxActivePeakAlpha() const
+{
+	float MaxA = 0.f;
+	for (const FSprayPuff& P : Puffs)
+	{
+		if (P.bAlive && P.PeakAlpha > MaxA)
+		{
+			MaxA = P.PeakAlpha;
+		}
+	}
+	return MaxA;
+}
+
+float FTourWetSprayPool::GetMaxActiveRivalPeakAlpha() const
+{
+	float MaxA = 0.f;
+	for (const FSprayPuff& P : Puffs)
+	{
+		if (P.bAlive && !P.bOwnerIsFocus && P.PeakAlpha > MaxA)
+		{
+			MaxA = P.PeakAlpha;
+		}
+	}
+	return MaxA;
+}
+
+// ============================================================================
 // ATourTireEffectsManager
 // ============================================================================
 
@@ -1565,6 +2130,13 @@ ATourTireEffectsManager::ATourTireEffectsManager()
 	SmokeMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TireSmokePlume"));
 	SmokeMesh->SetupAttachment(SkidmarkMesh);
 	ConfigureVfxMeshComponent(SmokeMesh);
+	SmokeMesh->TranslucencySortPriority = 1;
+
+	WetSprayMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TireWetSpray"));
+	WetSprayMesh->SetupAttachment(SkidmarkMesh);
+	ConfigureVfxMeshComponent(WetSprayMesh);
+	// Strictly below TourExhaustBackfire::FlameMesh (2) so backfire flames punch through spray.
+	WetSprayMesh->TranslucencySortPriority = 1;
 }
 
 void ATourTireEffectsManager::ConfigureVfxMeshComponent(UProceduralMeshComponent* Mesh)
@@ -1604,9 +2176,15 @@ void ATourTireEffectsManager::InitializeEffects()
 
 	ConfigureVfxMeshComponent(SkidmarkMesh);
 	ConfigureVfxMeshComponent(SmokeMesh);
+	ConfigureVfxMeshComponent(WetSprayMesh);
+	if (WetSprayMesh)
+	{
+		WetSprayMesh->TranslucencySortPriority = 1;
+	}
 
 	SkidmarkPool.Initialize();
 	SmokePool.Initialize();
+	WetSprayPool.Initialize();
 
 	if (UMaterialInterface* SkidMat = LoadObject<UMaterialInterface>(nullptr, SkidmarkMaterialPath))
 	{
@@ -1631,27 +2209,66 @@ void ATourTireEffectsManager::InitializeEffects()
 		}
 	}
 
+	if (UMaterialInterface* SprayMat = LoadObject<UMaterialInterface>(nullptr, WetSprayMaterialPath))
+	{
+		WetSprayMID = UMaterialInstanceDynamic::Create(SprayMat, this);
+		if (WetSprayMID && WetSprayMesh)
+		{
+			WetSprayMesh->SetMaterial(0, WetSprayMID);
+		}
+	}
+
 	SyncSunLighting(GetWorld());
 	bInitialized = true;
 }
 
 void ATourTireEffectsManager::SyncSunLighting(UWorld* World)
 {
-	if (!World || !SmokeMID || bSunSynced)
+	// Fixed Wave 2A: Never lock out lighting updates after frame 0 (old bSunSynced one-shot bug).
+	// Continuously sync sun direction/color & live MPC_TourWeather.SunAndSkyTint when atmosphere changes.
+	if (!World || !SmokeMID)
 	{
 		return;
 	}
+
+	FVector SunDir(0.45, -0.35, 0.82);
+	FLinearColor SunCol(1.0f, 0.96f, 0.88f, 1.0f);
+	bool bFoundSun = false;
 	for (TActorIterator<AActor> It(World); It; ++It)
 	{
 		if (const UDirectionalLightComponent* Sun = It->FindComponentByClass<UDirectionalLightComponent>())
 		{
-			const FVector SunDir = (-Sun->GetForwardVector()).GetSafeNormal(1e-4, FVector(0.45, -0.35, 0.82));
-			const FLinearColor SunCol = Sun->GetLightColor();
-			SmokeMID->SetVectorParameterValue(TEXT("SunDirection"), FLinearColor(float(SunDir.X), float(SunDir.Y), float(SunDir.Z), 0.f));
-			SmokeMID->SetVectorParameterValue(TEXT("SunColor"), SunCol);
-			bSunSynced = true;
+			SunDir = (-Sun->GetForwardVector()).GetSafeNormal(1e-4, SunDir);
+			const float LuxScale = FMath::Clamp(Sun->Intensity / 11.4f, 0.08f, 1.25f);
+			SunCol = Sun->GetLightColor() * LuxScale;
+			SunCol.A = 1.0f;
+			bFoundSun = true;
 			break;
 		}
+	}
+
+	FLinearColor SkyTint(0.42f, 0.50f, 0.62f, 1.0f);
+	if (const UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
+	{
+		SkyTint = WxSub->GetVisualState().SunAndSkyTint;
+	}
+	else if (bFoundSun)
+	{
+		SkyTint = FLinearColor(0.42f, 0.50f, 0.62f, 1.0f);
+	}
+
+	const bool bSunChanged = !LastSyncedSunDir.Equals(SunDir, 1.e-3)
+		|| !LastSyncedSunColor.Equals(SunCol, 1.e-3f)
+		|| !LastSyncedSkyTint.Equals(SkyTint, 1.e-3f);
+	if (SunSyncUpdateCount == 0 || bSunChanged)
+	{
+		SmokeMID->SetVectorParameterValue(TEXT("SunDirection"), FLinearColor(float(SunDir.X), float(SunDir.Y), float(SunDir.Z), 0.f));
+		SmokeMID->SetVectorParameterValue(TEXT("SunColor"), SunCol);
+		SmokeMID->SetVectorParameterValue(TEXT("SkyAmbientColor"), SkyTint);
+		LastSyncedSunDir = SunDir;
+		LastSyncedSunColor = SunCol;
+		LastSyncedSkyTint = SkyTint;
+		++SunSyncUpdateCount;
 	}
 }
 
@@ -1659,8 +2276,10 @@ void ATourTireEffectsManager::ResetEffects()
 {
 	SkidmarkPool.Reset();
 	SmokePool.Reset();
+	WetSprayPool.Reset();
 	SkidmarkPool.CommitToMesh(SkidmarkMesh, SkidmarkMID, false);
 	SmokePool.StepSimulationAndCommit(SmokeMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
+	WetSprayPool.StepSimulationAndCommit(WetSprayMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 }
 
 void ATourTireEffectsManager::SetEffectsEnabled(bool bEnabled)
@@ -1678,10 +2297,15 @@ void ATourTireEffectsManager::SetEffectsEnabled(bool bEnabled)
 	{
 		SmokeMesh->SetVisibility(bEnabled, false);
 	}
+	if (WetSprayMesh)
+	{
+		WetSprayMesh->SetVisibility(bEnabled, false);
+	}
 	if (!bEnabled)
 	{
 		SkidmarkPool.CommitToMesh(SkidmarkMesh, SkidmarkMID, false);
 		SmokePool.StepSimulationAndCommit(SmokeMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
+		WetSprayPool.StepSimulationAndCommit(WetSprayMesh, FVector::ZeroVector, FRotator::ZeroRotator, 0.f, false);
 	}
 }
 
@@ -1695,6 +2319,7 @@ void ATourTireEffectsManager::ApplyQualityBudget(TourSettings::EQualityPreset Qu
 	const TourTireEffects::FQualityBudget Budget = TourTireEffects::ResolveQualityBudget(Quality);
 	SkidmarkPool.SetActiveQuadBudget(Budget.MaxSkidQuads);
 	SmokePool.SetActivePuffBudget(Budget.MaxSmokePuffs);
+	WetSprayPool.SetActivePuffBudget(Budget.MaxWetSprayPuffs);
 }
 
 void ATourTireEffectsManager::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
@@ -1712,6 +2337,23 @@ void ATourTireEffectsManager::StepCar(uint32 CarId, const TourSlip::FWheelSlipVf
 	SmokePool.StepCar(CarId, Wheels, bIsFocusCar, DistanceToCameraCm, DeltaSeconds);
 }
 
+void ATourTireEffectsManager::StepCarWetSpray(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+	bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
+	const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
+	bool bRainLightTint, float DeltaSeconds)
+{
+	if (!bInitialized)
+	{
+		InitializeEffects();
+	}
+	if (!bEffectsEnabled)
+	{
+		return;
+	}
+	WetSprayPool.StepCar(CarId, Wheels, bIsFocusCar, DistanceToCameraCm, CameraFovDeg,
+		LocalWetness, LocalPuddleNorm, LocalDryLine, bRainLightTint, DeltaSeconds);
+}
+
 void ATourTireEffectsManager::CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds)
 {
 	if (!bInitialized)
@@ -1722,8 +2364,13 @@ void ATourTireEffectsManager::CommitFrame(const FVector& CameraPosCm, const FRot
 	{
 		SmokeMesh->SetMaterial(0, SmokeMID);
 	}
+	if (WetSprayMID && WetSprayMesh && WetSprayMesh->GetMaterial(0) != WetSprayMID)
+	{
+		WetSprayMesh->SetMaterial(0, WetSprayMID);
+	}
 	SkidmarkPool.CommitToMesh(SkidmarkMesh, SkidmarkMID, bEffectsEnabled);
 	SmokePool.StepSimulationAndCommit(SmokeMesh, CameraPosCm, CameraRot, DeltaSeconds, bEffectsEnabled);
+	WetSprayPool.StepSimulationAndCommit(WetSprayMesh, CameraPosCm, CameraRot, DeltaSeconds, bEffectsEnabled);
 }
 
 // ============================================================================
@@ -1868,14 +2515,26 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 	const ATourDriver* FocusCar = PrimaryDriver ? PrimaryDriver->GetFocusedCar() : Drivers[0];
 	FVector CamPos = FocusCar ? FocusCar->GetActorLocation() : Drivers[0]->GetActorLocation();
 	FRotator CamRot = FocusCar ? FocusCar->GetActorRotation() : FRotator::ZeroRotator;
+	float CamFovDeg = 75.0f;
 	if (const APlayerController* PC = World->GetFirstPlayerController())
 	{
 		if (PC->PlayerCameraManager)
 		{
 			CamPos = PC->PlayerCameraManager->GetCameraLocation();
 			CamRot = PC->PlayerCameraManager->GetCameraRotation();
+			CamFovDeg = FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle(), 24.0f, 110.0f);
 		}
 	}
+
+	const UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>();
+	const float GlobalWet = WxSub ? WxSub->GetVisualState().GlobalWetness : 0.0f;
+	const float GlobalPuddle = WxSub ? WxSub->GetVisualState().GlobalPuddleLevel : 0.0f;
+	const bool bRainLightTint = WxSub && (WxSub->GetVisualState().RainLightActive > 0.5f);
+	const ATourTrack* Track = PrimaryDriver ? PrimaryDriver->GetActiveTrackActor() : nullptr;
+	const TSharedPtr<const TourWetness::FTourWetnessSnapshot> WetSnap = Track ? Track->GetWetnessSnapshot() : nullptr;
+	const bool bHasWetSnap = WetSnap.IsValid() && WetSnap->IsWetActive();
+	const bool bHasRoute = PrimaryDriver && (PrimaryDriver->Route.Length > 100.0);
+	const TSharedPtr<const TourCircuit::FTourCircuitSurvey> Survey = Track ? TSharedPtr<const TourCircuit::FTourCircuitSurvey>(Track->GetSurvey()) : nullptr;
 
 	for (int32 I = 0; I < DriverCount; ++I)
 	{
@@ -1883,6 +2542,34 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 		const bool bIsFocus = (D == FocusCar);
 		const float DistCm = float(FVector::Dist(D->GetActorLocation(), CamPos));
 		Mgr->StepCar(D->GetUniqueID(), D->WheelSlipState, bIsFocus, DistCm, DeltaTime);
+
+		// Dedicated 1-DC 512-pool wet tire spray: sample per-wheel wetness/puddle/dry-line field (0 cost when dry).
+		if (bHasWetSnap || GlobalWet > 0.05f)
+		{
+			float WheelWet[4] = { GlobalWet, GlobalWet, GlobalWet, GlobalWet };
+			float WheelPuddle[4] = { GlobalPuddle * 0.5f, GlobalPuddle * 0.5f, GlobalPuddle * 0.5f, GlobalPuddle * 0.5f };
+			float WheelDryLine[4] = { 0.f, 0.f, 0.f, 0.f };
+			if (bHasWetSnap && bHasRoute)
+			{
+				for (int32 C = 0; C < 4; ++C)
+				{
+					const FVector WPos(D->WheelSlipState[C].ContactPointCm);
+					if (D->WheelSlipState[C].bSupported != 0 && TourTireEffects::IsFiniteVec(WPos))
+					{
+						const TourDrive::FProjection Proj = PrimaryDriver->Route.Project3D(WPos, D->LastRoadEdge);
+						const FVector2D Right2D(-Proj.Tangent.Y, Proj.Tangent.X);
+						const double AcrossCm = FVector2D::DotProduct(FVector2D(WPos.X, WPos.Y) - Proj.Point, Right2D);
+						const double HalfWCm = Survey.IsValid() ? Survey->HalfWidthAtStationCm(Proj.Along) : 750.0;
+						const TourWetness::FTourWetnessSnapshot::FSample S = WetSnap->SampleFast(Proj.Along, AcrossCm, HalfWCm);
+						WheelWet[C] = S.SurfaceWetness;
+						WheelPuddle[C] = FMath::Clamp(S.WaterDepthMm / TourWetness::MaxWaterDepthMm, 0.f, 1.f);
+						WheelDryLine[C] = S.DryLineClearance;
+					}
+				}
+			}
+			Mgr->StepCarWetSpray(D->GetUniqueID(), D->WheelSlipState, bIsFocus, DistCm, CamFovDeg,
+				WheelWet, WheelPuddle, WheelDryLine, bRainLightTint, DeltaTime);
+		}
 
 		// Mirror per-wheel physical WheelOmegaRad into ATourCarBody spin sheen whenever
 		// Wave 1A slip telemetry is actively populated on this driver.

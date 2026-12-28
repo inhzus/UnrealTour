@@ -111,6 +111,12 @@ public:
 	static constexpr int32 DlssRRPresetE = 5;
 	static constexpr int32 DlssRRPresetF = 6;
 
+	// Dynamic rain & Showroom safety ceilings (Wave 2A):
+	static constexpr float MaxShowroomRainExposureBiasDelta = 0.14f;
+	static constexpr float MaxRainFogDensity = 0.0085f;
+	static constexpr float MaxRainFogMaxOpacity = 0.55f;
+	static constexpr float MinRainFogStartDistanceCm = 4500.0f;
+
 	static int32 ResolveDlssPresetForMode(TourSettings::EUpscaler Mode);
 	static int32 ResolveDlssRRPreset(bool bRayReconstruction);
 	static void ApplyDlssModeCVars(TourSettings::EUpscaler Mode);
@@ -137,11 +143,59 @@ public:
 
 	/**
 	 * Builds the deterministic physical atmosphere recipe for a given circuit,
+	 * resolved time-of-day, instantaneous static weather state (Clear/Cloudy/Overcast/LightRain/HeavyRain),
+	 * and cloud visibility state.
+	 */
+	static TourLookDev::FTourAtmosphereRecipe BuildAtmosphereRecipeForState(
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+		TourAtmosphere::ETourResolvedWeatherState WeatherState,
+		bool bCloudsVisible = true);
+
+	/**
+	 * Smoothly interpolates every physical atmosphere parameter between two recipes
+	 * for zero-hitch continuous Dry <-> Clouding <-> LightRain <-> HeavyRain transitions.
+	 */
+	static TourLookDev::FTourAtmosphereRecipe LerpAtmosphereRecipe(
+		const TourLookDev::FTourAtmosphereRecipe& A,
+		const TourLookDev::FTourAtmosphereRecipe& B,
+		float Alpha);
+
+	/**
+	 * Builds the deterministic physical atmosphere recipe for a given circuit,
 	 * resolved time-of-day, weather, and cloud visibility state.
 	 */
 	static TourLookDev::FTourAtmosphereRecipe BuildAtmosphereRecipe(
 		TourTrackRegistry::ETourCircuitId CircuitId,
 		const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos,
+		bool bCloudsVisible = true);
+
+	/**
+	 * Applies an interpolated live atmosphere recipe to world components without ever
+	 * enabling SkyLight RealTimeCapture or ExponentialHeightFog VolumetricFog.
+	 * Pass bRecaptureSky=true only when throttled (|dCloud| >= 0.12 && dt >= 5.0 s).
+	 */
+	static void ApplyAtmosphereRecipeLive(
+		UWorld* World,
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		const TourLookDev::FTourAtmosphereRecipe& Recipe,
+		bool bCloudsVisible,
+		bool bRecaptureSky,
+		bool bInShowroom = false,
+		TourAtmosphere::ETourResolvedWeatherState WeatherStateHint = TourAtmosphere::ETourResolvedWeatherState::Clear,
+		const TourLookDev::FAtmosphereComponents& Components = {});
+
+	/**
+	 * Configures post-processing for a live interpolated atmosphere recipe & context
+	 * (enforcing Showroom rain exposure clamping <= +0.14 EV and rain anti-mud FilmToe=0.44).
+	 */
+	static void ApplyAtmospherePostProcessForRecipe(
+		FPostProcessSettings& PP,
+		TourLookDev::EPostProcessContext Context,
+		const TourLookDev::FTourAtmosphereRecipe& Recipe,
+		TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+		TourAtmosphere::ETourResolvedWeatherState WeatherState,
+		TourTrackRegistry::ETourCircuitId CircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP,
 		bool bCloudsVisible = true);
 
 	/**

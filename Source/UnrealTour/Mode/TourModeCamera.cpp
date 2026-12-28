@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../Menu/TourMenuStage.h"
 #include "../Rendering/TourLookDev.h"
+#include "../Rendering/TourWeatherSubsystem.h"
 #include "../Track/CircuitLayout.h"
 #include "../Track/TourTrack.h"
 #include "../Vehicle/TourCarBody.h"
@@ -90,13 +91,34 @@ void ATourDriver::ApplyMenuCamera()
         Camera->SetUpdateOrthoPlanes(true);
         Camera->SetWorldLocationAndRotation(Location, Rotation);
         Camera->SetFieldOfView(Fov);
+        if (UWorld* World = GetWorld())
+        {
+            if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                WxSub->NotifyCameraFrame(
+                    Location, Fov, bShowcaseChanged || bCircuitViewCut,
+                    /*bInShowroom=*/false, /*bInCircuitShowcase=*/true, bHighAltitudeOverview,
+                    /*bIsHoodView=*/false, /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
+            }
+        }
         return;
     }
     const FTransform& Hero = MenuStage->GetShowroomView();
     Camera->SetProjectionMode(ECameraProjectionMode::Perspective);
     Camera->SetWorldLocationAndRotation(Hero.GetLocation(), Hero.GetRotation());
-    Camera->SetFieldOfView(2.f * FMath::RadiansToDegrees(FMath::Atan(.303f * FMath::Max(1.f, Aspect / 1.778f))));
+    const float ShowroomFov = 2.f * FMath::RadiansToDegrees(FMath::Atan(.303f * FMath::Max(1.f, Aspect / 1.778f)));
+    Camera->SetFieldOfView(ShowroomFov);
     Camera->PostProcessSettings.DepthOfFieldFocalDistance = MenuStage->GetShowroomFocalDistance();
+    if (UWorld* World = GetWorld())
+    {
+        if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            WxSub->NotifyCameraFrame(
+                Hero.GetLocation(), ShowroomFov, bShowcaseChanged,
+                /*bInShowroom=*/true, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
+                /*bIsHoodView=*/false, /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
+        }
+    }
 }
 
 void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
@@ -152,7 +174,23 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
                 }
             }
             Camera->SetWorldLocationAndRotation(TvOut.CamWorldPosCm, TvOut.CamWorldRot);
-            Camera->SetFieldOfView(FMath::Clamp(TvOut.HorizontalFovDeg, 24.f, 60.f));
+            const float TvFov = FMath::Clamp(TvOut.HorizontalFovDeg, 24.f, 60.f);
+            Camera->SetFieldOfView(TvFov);
+            if (UWorld* World = GetWorld())
+            {
+                if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
+                {
+                    const ATourDriver* Focus = GetFocusedCar();
+                    const double DistToFocusCm = Focus ? FVector::Dist(TvOut.CamWorldPosCm, Focus->GetActorLocation()) : 1e9;
+                    const bool bNearLowRig = (TvOut.ActiveShotType == ETourTvShotType::LowKerb
+                        || TvOut.ActiveShotType == ETourTvShotType::RearReceding)
+                        && (DistToFocusCm <= double(TourWeather::Constants::TvNearLowMaxDistCm));
+                    WxSub->NotifyCameraFrame(
+                        TvOut.CamWorldPosCm, TvFov, TvOut.bCameraCutThisFrame,
+                        /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
+                        /*bIsHoodView=*/false, /*bIsTvBroadcast=*/true, bNearLowRig);
+                }
+            }
         }
         Super::CalcCamera(DeltaTime, OutResult);
         OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainYFOV;
@@ -189,7 +227,19 @@ void ATourDriver::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
             }
         }
         Camera->SetWorldLocationAndRotation(CamWorldPos, Heading + Chase.Aim);
-        Camera->SetFieldOfView(FMath::Clamp(float(Chase.Fov), 35.f, 110.f));
+        const float ChaseFov = FMath::Clamp(float(Chase.Fov), 35.f, 110.f);
+        Camera->SetFieldOfView(ChaseFov);
+        if (UWorld* World = GetWorld())
+        {
+            if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                WxSub->NotifyCameraFrame(
+                    CamWorldPos, ChaseFov, Chase.bGlanceCut,
+                    /*bInShowroom=*/false, /*bInCircuitShowcase=*/false, /*bTopDownShowcase=*/false,
+                    /*bIsHoodView=*/(Chase.View == FTourChaseCamera::EView::Hood),
+                    /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
+            }
+        }
     }
     Super::CalcCamera(DeltaTime, OutResult);
     if (!bPhoto && !bInspect) OutResult.AspectRatioAxisConstraint = AspectRatio_MaintainYFOV;

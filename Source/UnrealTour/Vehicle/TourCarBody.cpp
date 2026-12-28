@@ -6,6 +6,7 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
@@ -1576,6 +1577,7 @@ void ATourCarBody::BeginPlay()
 		TailLights = Materials[Red];
 		TailBrakeLights = Materials[TailBrake];
 		TailLensMaterial = Materials[TailLens];
+		Su7HeadlightMaterial = Materials[WhiteLED];
 		PaintMaterial = Materials[Paint];
 		StripeMaterial = Materials[Stripe];
 		CaliperMaterial = Materials[Caliper];
@@ -1832,6 +1834,251 @@ bool ATourCarBody::ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVeh
 	return Spec.bUsesSplitStaticPackage;
 }
 
+bool ATourCarBody::ShouldUseDistantOpaqueGlass(ERivalDetailTier Tier, bool bHeadlightsBoosted)
+{
+	// Wave 2A fix for >35 m DistantGlassMaterial headlight blackout:
+	// In rain/wet/overcast/dusk (bHeadlightsBoosted == true), keep CloseGlassMaterial (with its HDR
+	// EmissiveTex headlights) active through DistantMid (35-65 m) so chasing cars keep bright headlights
+	// in rain spray and inside M_Gt3Mirror. Only swap at DistantFar (>65 m). In dry daylight, preserve >35 m.
+	if (bHeadlightsBoosted)
+	{
+		return Tier == ERivalDetailTier::DistantFar;
+	}
+	return Tier != ERivalDetailTier::HeroClose;
+}
+
+void ATourCarBody::RefreshGlassSlotMaterial()
+{
+	if (!StaticShell || GlassSlotIndex == INDEX_NONE || !CloseGlassMaterial || !DistantGlassMaterial)
+	{
+		return;
+	}
+	if (!ShouldSwapGlassForDistantTier(Vehicle()))
+	{
+		return;
+	}
+	const bool bUseOpaque = ShouldUseDistantOpaqueGlass(DetailTier, bHeadlightsBoostedForRain);
+	UMaterialInterface* TargetGlass = bUseOpaque
+		? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get())
+		: CloseGlassMaterial.Get();
+	if (StaticShell->GetMaterial(GlassSlotIndex) != TargetGlass)
+	{
+		StaticShell->SetMaterial(GlassSlotIndex, TargetGlass);
+	}
+}
+
+void ATourCarBody::EnsureFocusHeadlightSpots()
+{
+	if (HeadlightSpotL && HeadlightSpotR)
+	{
+		return;
+	}
+	auto MakeSpot = [&](const TCHAR* Name, double SideSign) -> USpotLightComponent*
+	{
+		USpotLightComponent* Spot = NewObject<USpotLightComponent>(this, Name);
+		Spot->SetupAttachment(GetRootComponent());
+		Spot->SetMobility(EComponentMobility::Movable);
+		Spot->SetRelativeLocation(FVector(232.0, SideSign * 66.0, 52.0));
+		Spot->SetRelativeRotation(FRotator(-7.5f, SideSign * 1.5f, 0.0f));
+		Spot->SetIntensityUnits(ELightUnits::Candelas);
+		Spot->SetIntensity(0.0f);
+		Spot->SetLightColor(FLinearColor(1.0f, 0.98f, 0.94f), true);
+		Spot->SetAttenuationRadius(2600.0f);
+		Spot->SetInnerConeAngle(10.0f);
+		Spot->SetOuterConeAngle(22.0f);
+		Spot->SetSourceRadius(4.0f);
+		// Strict 4K GPU budget invariant: NEVER cast shadows, pollute Lumen GI, or double-shade reflections
+		// (emissive headlamp lenses already reflect natively in Lumen HWRT wet puddles).
+		Spot->SetCastShadows(false);
+		Spot->SetCastVolumetricShadow(false);
+		Spot->SetAffectGlobalIllumination(false);
+		Spot->SetAffectReflection(false);
+		Spot->SetVisibility(false, false);
+		if (GetWorld())
+		{
+			Spot->RegisterComponent();
+		}
+		return Spot;
+	};
+	if (!HeadlightSpotL) HeadlightSpotL = MakeSpot(TEXT("FocusHeadlightSpotL"), -1.0);
+	if (!HeadlightSpotR) HeadlightSpotR = MakeSpot(TEXT("FocusHeadlightSpotR"), +1.0);
+}
+
+void ATourCarBody::EnsureRivalHeadlightHalos()
+{
+	if (HeadlightHaloMesh)
+	{
+		return;
+	}
+	HeadlightHaloMesh = NewObject<UProceduralMeshComponent>(this, TEXT("RivalHeadlightHalos"));
+	HeadlightHaloMesh->SetupAttachment(GetRootComponent());
+	HeadlightHaloMesh->SetMobility(EComponentMobility::Movable);
+	HeadlightHaloMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	HeadlightHaloMesh->SetGenerateOverlapEvents(false);
+	HeadlightHaloMesh->SetCastShadow(false);
+	HeadlightHaloMesh->bCastContactShadow = false;
+	HeadlightHaloMesh->bAffectDistanceFieldLighting = false;
+	HeadlightHaloMesh->bAffectDynamicIndirectLighting = false;
+	HeadlightHaloMesh->bVisibleInRayTracing = false;
+	HeadlightHaloMesh->bRenderInDepthPass = false;
+	HeadlightHaloMesh->SetReceivesDecals(false);
+	HeadlightHaloMesh->TranslucencySortPriority = 1;
+
+	// Build 2 crossed soft-edge additive beam/halo quads per headlamp (L & R) — 4 quads total.
+	TArray<FVector> Verts;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FLinearColor> Colors;
+	const TArray<FProcMeshTangent> EmptyTangents;
+
+	const FLinearColor HaloTint(0.88f, 0.95f, 1.0f, 1.0f);
+	for (const double SideSign : { -1.0, 1.0 })
+	{
+		const FVector Origin(218.0, SideSign * 70.0, 10.0);
+		const FVector Tip(490.0, SideSign * 92.0, -14.0);
+		for (int32 Plane = 0; Plane < 2; ++Plane)
+		{
+			const FVector Axis = (Plane == 0) ? FVector(0.0, 1.0, 0.0) : FVector(0.0, 0.0, 1.0);
+			const int32 BaseV = Verts.Num();
+			Verts.Add(Origin - Axis * 12.0);
+			Verts.Add(Origin + Axis * 12.0);
+			Verts.Add(Tip + Axis * 56.0);
+			Verts.Add(Tip - Axis * 56.0);
+			const FVector N = (Plane == 0) ? FVector::UpVector : FVector::RightVector;
+			Normals.Append({ N, N, N, N });
+			UV0.Append({ FVector2D(0.0, 0.0), FVector2D(0.0, 1.0), FVector2D(1.0, 1.0), FVector2D(1.0, 0.0) });
+			Colors.Append({ HaloTint, HaloTint, HaloTint, HaloTint });
+			Indices.Append({ BaseV + 0, BaseV + 1, BaseV + 2, BaseV + 0, BaseV + 2, BaseV + 3 });
+		}
+	}
+
+	HeadlightHaloMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, Colors, EmptyTangents, false);
+	if (UMaterialInterface* HaloMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo")))
+	{
+		HeadlightHaloMID = UMaterialInstanceDynamic::Create(HaloMat, this);
+		if (HeadlightHaloMID)
+		{
+			HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), 0.45f);
+			HeadlightHaloMesh->SetMaterial(0, HeadlightHaloMID);
+		}
+	}
+	HeadlightHaloMesh->SetVisibility(false, false);
+	if (GetWorld())
+	{
+		HeadlightHaloMesh->RegisterComponent();
+	}
+	bHeadlightHalosVisible = false;
+}
+
+void ATourCarBody::SetWeatherLightingState(
+	int32 InCarIndex,
+	bool bInIsFocusCar,
+	float InRainLightActive,
+	float InHeadlightBoost,
+	bool bInShowroomSuppressed)
+{
+	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
+	const float EffBoost = bSuppressed ? 1.0f : FMath::Clamp(InHeadlightBoost, 1.0f, 3.0f);
+	const float EffRainLight = bSuppressed ? 0.0f : FMath::Clamp(InRainLightActive, 0.0f, 1.0f);
+
+	// 1. Staggered per-car FIA 4 Hz rain light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID.
+	const float PhaseOffset = static_cast<float>(FMath::Abs(InCarIndex) % 8) * 0.19f;
+	if (!FMath::IsNearlyEqual(AppliedRainLightPhaseOffset, PhaseOffset, 1.e-4f))
+	{
+		AppliedRainLightPhaseOffset = PhaseOffset;
+		if (Vehicle().bUsesSplitStaticPackage && TailBrakeLights)
+		{
+			TailBrakeLights->SetScalarParameterValue(TEXT("RainLightPhaseOffset"), PhaseOffset);
+		}
+	}
+
+	// 2. Boost Xiaomi SU7 Ultra WhiteLED headlamps in rain (no FIA rear rain light strobe on road EV).
+	if (!Vehicle().bUsesSplitStaticPackage && Su7HeadlightMaterial)
+	{
+		if (!FMath::IsNearlyEqual(AppliedSu7HeadlightBoost, EffBoost, 0.02f))
+		{
+			Su7HeadlightMaterial->SetScalarParameterValue(TEXT("Glow"), 8.5f * EffBoost);
+			AppliedSu7HeadlightBoost = EffBoost;
+		}
+	}
+
+	// 3. Preserve >35 m chasing headlights in rain and inside M_Gt3Mirror.
+	const bool bBoosted = !bSuppressed && (EffBoost > 1.05f || EffRainLight > 0.5f);
+	if (bHeadlightsBoostedForRain != bBoosted)
+	{
+		bHeadlightsBoostedForRain = bBoosted;
+		RefreshGlassSlotMaterial();
+	}
+
+	// 4. Focus-car-only 2 non-shadow SpotLights (strictly 0 SpotLights on rivals & in Showroom).
+	const bool bWantFocusSpots = bInIsFocusCar && !bSuppressed && (EffBoost > 1.05f);
+	if (bWantFocusSpots)
+	{
+		EnsureFocusHeadlightSpots();
+		const float TargetCandelas = FMath::Lerp(160.0f, 360.0f, FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f));
+		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
+		{
+			if (!Spot) continue;
+			if (!Spot->IsVisible()) Spot->SetVisibility(true, false);
+			if (!FMath::IsNearlyEqual(Spot->Intensity, TargetCandelas, 10.0f))
+			{
+				Spot->SetIntensity(TargetCandelas);
+			}
+		}
+	}
+	else
+	{
+		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
+		{
+			if (!Spot) continue;
+			if (Spot->IsVisible())
+			{
+				Spot->SetIntensity(0.0f);
+				Spot->SetVisibility(false, false);
+			}
+		}
+	}
+
+	// 5. Cheap unlit additive headlight halo cones on non-focus rivals in rain (0 dynamic lights).
+	const bool bWantRivalHalos = !bInIsFocusCar && !bSuppressed && (EffBoost > 1.25f);
+	if (bWantRivalHalos)
+	{
+		EnsureRivalHeadlightHalos();
+		if (HeadlightHaloMesh)
+		{
+			if (!bHeadlightHalosVisible)
+			{
+				HeadlightHaloMesh->SetVisibility(true, false);
+				bHeadlightHalosVisible = true;
+			}
+			if (HeadlightHaloMID)
+			{
+				const float HaloInt = FMath::Lerp(0.28f, 0.62f, FMath::Clamp((EffBoost - 1.25f) / 1.35f, 0.0f, 1.0f));
+				HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), HaloInt);
+			}
+		}
+	}
+	else if (HeadlightHaloMesh && bHeadlightHalosVisible)
+	{
+		HeadlightHaloMesh->SetVisibility(false, false);
+		bHeadlightHalosVisible = false;
+	}
+}
+
+int32 ATourCarBody::GetActiveHeadlightSpotCount() const
+{
+	int32 Count = 0;
+	if (HeadlightSpotL && HeadlightSpotL->IsVisible() && HeadlightSpotL->Intensity > 0.01f) ++Count;
+	if (HeadlightSpotR && HeadlightSpotR->IsVisible() && HeadlightSpotR->Intensity > 0.01f) ++Count;
+	return Count;
+}
+
+bool ATourCarBody::AreHeadlightHalosVisible() const
+{
+	return HeadlightHaloMesh != nullptr && bHeadlightHalosVisible;
+}
+
 void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 {
 	if (bShowroomHeroLOD || !bUsingStaticMeshes || DetailTier == NewTier)
@@ -1875,17 +2122,7 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			StaticShell->bAffectDistanceFieldLighting = !bDistant;
 			bFlagsChanged = true;
 		}
-		if (GlassSlotIndex != INDEX_NONE && CloseGlassMaterial && DistantGlassMaterial
-			&& ShouldSwapGlassForDistantTier(Vehicle()))
-		{
-			UMaterialInterface* TargetGlass = bDistant
-				? static_cast<UMaterialInterface*>(DistantGlassMaterial.Get())
-				: CloseGlassMaterial.Get();
-			if (StaticShell->GetMaterial(GlassSlotIndex) != TargetGlass)
-			{
-				StaticShell->SetMaterial(GlassSlotIndex, TargetGlass);
-			}
-		}
+		RefreshGlassSlotMaterial();
 		if (bFlagsChanged && !bProxyDirty)
 		{
 			StaticShell->MarkRenderStateDirty();

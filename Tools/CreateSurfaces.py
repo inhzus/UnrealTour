@@ -262,6 +262,10 @@ skid_head = scalar("RingHeadSerial", 0.0, -1040, 280)
 skid_cap = scalar("RingCapacity", 4096.0, -1040, 380)
 skid_fade = scalar("RingFadeQuads", 410.0, -1040, 480)
 skid_exposure = scalar("SurfaceExposure", 1.0, -1040, -400)
+weather_mpc = u.EditorAssetLibrary.load_asset("/Game/Rendering/MPC_TourWeather")
+assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather (run CreateWeatherAssets.py first)"
+skid_wet = node("CollectionParameter", -1040, 600, collection=weather_mpc, parameter_name="GlobalWetness")
+skid_showroom = node("CollectionParameter", -1040, 720, collection=weather_mpc, parameter_name="ShowroomMask")
 
 skid_color = custom(-520, -260, "Dynamic skidmark rubber and dirt tint", """
 float2 c = floor(float2(UV0.x * 18.0, UV0.y * 42.0));
@@ -302,9 +306,13 @@ float tailFade = (HeadSerial > 0.5 && age >= 0.0)
     ? saturate((Capacity - age) / max(FadeQuads, 1.0))
     : 1.0;
 
-return saturate(Alpha * edge * pattern * tailFade);
+// Damp dry-rubber skidmarks slightly on wet/puddled surfaces so black rubber doesn't float above water reflections
+float wetDamp = lerp(1.0, 0.58, saturate(GlobalWet) * saturate(Showroom));
+
+return saturate(Alpha * edge * pattern * tailFade * wetDamp);
 """, 1, Alpha=(skid_vc, "A"), UV0=skid_uv0, UV1=skid_uv1,
-    HeadSerial=skid_head, Capacity=skid_cap, FadeQuads=skid_fade)
+    HeadSerial=skid_head, Capacity=skid_cap, FadeQuads=skid_fade,
+    GlobalWet=skid_wet, Showroom=skid_showroom)
 output(skid_opacity, "OPACITY")
 save()
 
@@ -406,4 +414,125 @@ smoke_depth_fade = node("DepthFade", -260, 180, fade_distance_default=42.0)
 wire(smoke_shape, smoke_depth_fade, "Opacity")
 wire(smoke_depth_dist, smoke_depth_fade, "FadeDistance")
 output(smoke_depth_fade, "OPACITY")
+save()
+
+# ==============================================================================
+# M_TourRainStreaks — Wave 2A Zero-Seam 1-DC GPU Toroidal Rain Volume
+#   All 4 vertices of each rain quad share an identical quad center in WPos so
+#   frac() toroidal wrapping moves the entire quad atomically (0 boundary stretching!).
+#   UV0=(0..1,0..1) expands camera-facing velocity-aligned thin rain streaks around
+#   the wrapped center; UV1=(HalfWidthCm, HalfLengthCm); VC=(Layer01, SpeedScale, Phase, Alpha).
+#   Item 164 hygiene: MSM_UNLIT, output_translucent_velocity=False, no SSR, no FrontLayer.
+# ==============================================================================
+mat = material("M_TourRainStreaks")
+mat.set_editor_property("two_sided", True)
+mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("allow_front_layer_translucency", False)
+mat.set_editor_property("screen_space_reflections", False)
+mat.set_editor_property("output_translucent_velocity", False)
+
+r_rain = node("CollectionParameter", -1140, -480, collection=weather_mpc, parameter_name="RainIntensity")
+r_time = node("CollectionParameter", -1140, -360, collection=weather_mpc, parameter_name="WeatherTime")
+r_fov = node("CollectionParameter", -1140, -240, collection=weather_mpc, parameter_name="CameraFovScale")
+r_show = node("CollectionParameter", -1140, -120, collection=weather_mpc, parameter_name="ShowroomMask")
+r_wind = node("CollectionParameter", -1140, 20, collection=weather_mpc, parameter_name="WindAndCamVel")
+r_cvel = node("CollectionParameter", -1140, 160, collection=weather_mpc, parameter_name="CamWorldVel")
+r_sky = node("CollectionParameter", -1140, 300, collection=weather_mpc, parameter_name="SunAndSkyTint")
+r_uv0 = node("TextureCoordinate", -1140, 460, coordinate_index=0)
+r_uv1 = node("TextureCoordinate", -1140, 580, coordinate_index=1)
+r_vc = node("VertexColor", -1140, 700)
+r_wpos = node("WorldPosition", -1140, 840)
+r_cpos = node("CameraPositionWS", -1140, 960)
+r_near_box = scalar("NearBoxSizeCm", 1400.0, -1140, 1080)
+r_mid_box = scalar("MidBoxSizeCm", 3600.0, -1140, 1180)
+r_fall_spd = scalar("FallSpeedCmPerSec", 1150.0, -1140, 1280)
+
+r_wpo = custom(-460, 480, "Zero-seam 2-shell GPU toroidal rain streak WPO", """
+float active = saturate(RainInt) * saturate(Showroom);
+if (active <= 1e-4) return float3(0.0, 0.0, -50000.0);
+
+float layer = saturate(VC.r);
+float box = max(lerp(NearBox, MidBox, layer), 400.0);
+float speedScale = max(VC.g, 0.5);
+
+// Relative velocity in cm/s (fall + wind - camera motion) tilts streaks naturally at high speed.
+float3 relVel = float3(WindCam.x * 100.0, WindCam.y * 100.0, -FallSpeed * speedScale) - CamVel.xyz * 100.0;
+float relSpeed = max(length(relVel), 100.0);
+float3 streakDir = relVel / relSpeed;
+
+// Atomic per-quad toroidal wrap (all 4 corners share identical WPos -> zero wrap stretching!).
+float3 shifted = WPos - CamPos + relVel * Time;
+float3 wrapped = frac(shifted / box) * box - 0.5 * box;
+float3 quadCenter = CamPos + wrapped;
+
+// Camera-facing width axis perpendicular to velocity-stretched streak axis.
+float3 toCam = CamPos - quadCenter;
+float dist = max(length(toCam), 1.0);
+float3 viewDir = toCam / dist;
+float3 sideAxis = cross(streakDir, viewDir);
+float sideLen = length(sideAxis);
+sideAxis = (sideLen > 1e-4) ? (sideAxis / sideLen) : float3(1.0, 0.0, 0.0);
+
+// Stretch streak slightly with relative speed & attenuate telephoto width via CameraFovScale.
+float fovWidth = lerp(0.65, 1.0, saturate(FovScale));
+float speedStretch = clamp(relSpeed / 1200.0, 0.85, 2.25);
+float halfW = max(UV1.x * 1.45, 0.65) * fovWidth;
+float halfL = max(UV1.y * 1.15, 14.0) * speedStretch;
+float sx = (UV0.x - 0.5) * 2.0;
+float sy = (UV0.y - 0.5) * 2.0;
+float3 cornerPos = quadCenter + sideAxis * (sx * halfW) + streakDir * (sy * halfL);
+return cornerPos - WPos;
+""", 3, RainInt=r_rain, Showroom=r_show, VC=(r_vc, ""), NearBox=r_near_box, MidBox=r_mid_box,
+    FallSpeed=r_fall_spd, WindCam=(r_wind, ""), CamVel=(r_cvel, ""), WPos=r_wpos, CamPos=r_cpos,
+    Time=r_time, FovScale=r_fov, UV0=r_uv0, UV1=r_uv1)
+output(r_wpo, "WORLD_POSITION_OFFSET")
+
+r_emissive = custom(-460, -180, "Unlit sky-tinted rain streak radiance", """
+float3 baseTint = max(SunSky.rgb, float3(0.28, 0.32, 0.38));
+return baseTint * lerp(1.35, 2.15, saturate(RainInt)) * saturate(Showroom);
+""", 3, SunSky=(r_sky, ""), RainInt=r_rain, Showroom=r_show)
+output(r_emissive, "EMISSIVE_COLOR")
+
+r_opacity = custom(-460, 80, "Rain streak alpha with telephoto FOV attenuation & Showroom suppression", """
+float active = saturate(RainInt) * saturate(Showroom);
+if (active <= 1e-4) return 0.0;
+float uEdge = 1.0 - smoothstep(0.10, 0.50, abs(UV0.x - 0.5));
+float vEdge = smoothstep(0.0, 0.22, UV0.y) * (1.0 - smoothstep(0.78, 1.0, UV0.y));
+// Attenuate outer/mid layer more aggressively on 24 deg telephoto TV cameras to prevent rain clutter.
+float layer = saturate(VC.r);
+float fovAtten = lerp(clamp(FovScale, 0.42, 1.0), clamp(FovScale * FovScale, 0.20, 1.0), layer);
+float perStreak = max(VC.a, 0.36);
+return saturate(active * uEdge * vEdge * fovAtten * perStreak * 0.42);
+""", 1, RainInt=r_rain, Showroom=r_show, UV0=r_uv0, FovScale=r_fov, VC=(r_vc, ""))
+output(r_opacity, "OPACITY")
+save()
+
+# ==============================================================================
+# M_HeadlightHalo — Wave 2A Ultra-Cheap Unlit Additive Rival Headlight Halo Cone
+#   Zero dynamic lights on rivals (0 SpotLights); MSM_UNLIT + output_translucent_velocity=False.
+# ==============================================================================
+mat = material("M_HeadlightHalo")
+mat.set_editor_property("two_sided", True)
+mat.set_editor_property("blend_mode", u.BlendMode.BLEND_ADDITIVE)
+mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+mat.set_editor_property("allow_front_layer_translucency", False)
+mat.set_editor_property("screen_space_reflections", False)
+mat.set_editor_property("output_translucent_velocity", False)
+
+h_vc = node("VertexColor", -820, -200)
+h_uv0 = node("TextureCoordinate", -820, -40, coordinate_index=0)
+h_int = scalar("HaloIntensity", 0.45, -820, 120)
+h_show = node("CollectionParameter", -820, 240, collection=weather_mpc, parameter_name="ShowroomMask")
+h_em = custom(-360, -80, "Soft additive volumetric headlight cone glow in rain mist", """
+float along = saturate(UV0.x);
+float across = abs(UV0.y - 0.5) * 2.0;
+float coreFade = (1.0 - smoothstep(0.0, 1.0, along));
+coreFade *= coreFade;
+float radial = 1.0 - smoothstep(0.08, 0.96, across);
+radial *= radial;
+float headHot = (1.0 - smoothstep(0.0, 0.14, along)) * radial * 0.65;
+return Col * saturate(Intensity * Showroom) * (coreFade * radial * 0.45 + headHot);
+""", 3, Col=(h_vc, ""), UV0=h_uv0, Intensity=h_int, Showroom=h_show)
+output(h_em, "EMISSIVE_COLOR")
 save()

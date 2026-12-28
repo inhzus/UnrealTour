@@ -289,10 +289,33 @@ namespace TourExhaustBackfire
 
 	float ResolveBounceLightAtmosphereScale(const TourAtmosphere::FTourResolvedAtmosphere& ResolvedAtmos)
 	{
-		return (ResolvedAtmos.TimeOfDay == TourAtmosphere::ETourResolvedTimeOfDay::Dusk
-			&& ResolvedAtmos.Weather == TourAtmosphere::ETourWeather::Overcast)
-			? Constants::DuskOvercastBounceScale
-			: 1.0f;
+		using TourAtmosphere::ETourResolvedTimeOfDay;
+		using TourAtmosphere::ETourResolvedWeatherState;
+		using TourAtmosphere::ETourWeather;
+
+		// Preserve exact legacy dry baseline (1.0f, except Dusk+Overcast = 0.85f).
+		if (ResolvedAtmos.Weather == ETourWeather::Clear || ResolvedAtmos.Weather == ETourWeather::Cloudy)
+		{
+			return 1.0f;
+		}
+		if (ResolvedAtmos.Weather == ETourWeather::Overcast)
+		{
+			return (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+				? Constants::DuskOvercastBounceScale
+				: 1.0f;
+		}
+
+		const ETourResolvedWeatherState State =
+			TourAtmosphere::ResolveInitialWeatherState(ResolvedAtmos.Weather);
+		if (State == ETourResolvedWeatherState::HeavyRain)
+		{
+			return (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.70f : 0.74f;
+		}
+		if (State == ETourResolvedWeatherState::LightRain)
+		{
+			return (ResolvedAtmos.TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.78f : 0.82f;
+		}
+		return 1.0f;
 	}
 
 	// ============================================================================
@@ -747,6 +770,8 @@ void UTourExhaustBackfireComponent::InitializeForVehicle(ETourVehicleId VehicleI
 		FlameMesh->SetReceivesDecals(false);
 		FlameMesh->SetRenderCustomDepth(false);
 		FlameMesh->SetCanEverAffectNavigation(false);
+		// Render additive backfire plasma cleanly on top of translucent tire wet spray (sort priority 1).
+		FlameMesh->TranslucencySortPriority = 2;
 		FlameMesh->SetVisibility(false, false);
 		FlameMesh->RegisterComponent();
 	}
@@ -939,8 +964,19 @@ void UTourExhaustBackfireComponent::ApplyEvalToComponents(
 
 	if (BounceLight)
 	{
-		const float AtmosBounceScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
-			FTourLookDev::GetActiveAtmosphere());
+		const TourAtmosphere::FTourResolvedAtmosphere ActiveAtmos = FTourLookDev::GetActiveAtmosphere();
+		const float AtmosBounceScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(ActiveAtmos);
+		const TourAtmosphere::ETourResolvedWeatherState WeatherState =
+			TourAtmosphere::ResolveInitialWeatherState(ActiveAtmos.Weather);
+		const bool bWetRainSoften = TourAtmosphere::IsRainWeatherState(WeatherState);
+		const float TargetSourceRadiusCm = bWetRainSoften
+			? 18.0f
+			: TourExhaustBackfire::Constants::BounceLightSourceRadiusCm;
+		if (!FMath::IsNearlyEqual(BounceLight->SourceRadius, TargetSourceRadiusCm, 0.25f))
+		{
+			BounceLight->SetSourceRadius(TargetSourceRadiusCm);
+		}
+
 		const float AppliedBounceCd = Eval.BounceLightCandelas * AtmosBounceScale;
 		const bool bWantLight = (AppliedBounceCd > 0.01f)
 			&& (DistanceToCameraCm <= TourExhaustBackfire::Constants::BounceLightCullDistCm);

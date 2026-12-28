@@ -34,6 +34,21 @@ namespace TourTireEffects
 		inline constexpr int32 FocusCarPuffBudget    = 160;
 		inline constexpr int32 RivalPerCarPuffBudget = 32;
 
+		// Dedicated 1-DC 512-pool wet tire spray capacity (Epic 512 = 160 focus + 48x7 rivals).
+		inline constexpr int32 MaxWetSprayPuffs           = 512;
+		inline constexpr int32 FocusCarWetSprayBudget     = 160;
+		inline constexpr int32 RivalPerCarWetSprayBudget  = 48;
+		inline constexpr float WetSprayBaseCullDistCm     = 7500.f;  // 75 m @ 75 deg -> 150 m @ <= 37.5 deg TV telephoto
+		inline constexpr float WetSprayMaxCullDistCm      = 15000.f; // 150 m hard ceiling
+		inline constexpr float WetSprayMinSpeedMps        = 12.0f;   // m/s (~43 km/h) minimum speed for aerodynamic spray lift
+		inline constexpr float WetSprayMinWetness         = 0.12f;   // minimum effective wetness after dry-line suppression
+		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.26f;   // 4K overdraw hard cap for focus car
+		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.18f;   // 4K overdraw hard cap for chasing/leading rivals
+		inline constexpr float WetSprayMaxSpawnRateHz     = 22.0f;
+		inline constexpr float WetSprayMinCooldownS       = 0.028f;
+		inline constexpr float WetSprayMinSpacingCm       = 68.0f;
+		inline constexpr float WetSprayWakeDragTauS       = 0.52f;
+
 		// Rival distance LOD culling & following-visibility attenuation (cm).
 		inline constexpr float RivalMidLodDistCm         = 2500.f; // 25 m: coarser skid step
 		inline constexpr float RivalCullDistCm           = 6000.f; // 60 m: hard 0-puff & 0-skid cull
@@ -84,6 +99,7 @@ namespace TourTireEffects
 
 		inline constexpr const TCHAR* SkidmarkMaterialPath = TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark");
 		inline constexpr const TCHAR* SmokeMaterialPath    = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
+		inline constexpr const TCHAR* WetSprayMaterialPath = TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray");
 	}
 
 	enum class EPuffKind : uint8
@@ -97,11 +113,13 @@ namespace TourTireEffects
 
 	struct FQualityBudget
 	{
-		int32 MaxSkidQuads  = Constants::MaxSkidQuads;
-		int32 MaxSmokePuffs = Constants::MaxSmokePuffs;
+		int32 MaxSkidQuads     = Constants::MaxSkidQuads;
+		int32 MaxSmokePuffs    = Constants::MaxSmokePuffs;
+		int32 MaxWetSprayPuffs = Constants::MaxWetSprayPuffs;
 	};
 
 	FQualityBudget ResolveQualityBudget(TourSettings::EQualityPreset Quality);
+	float ComputeWetSprayCullDistCm(float CameraFovDeg);
 	bool IsTireEffectsCVarEnabled();
 }
 
@@ -300,8 +318,100 @@ private:
 };
 
 /**
- * Single world-scoped actor owning the zero-plugin procedural skidmark ribbons (<= 2 draw calls)
- * and pooled tire smoke / gravel dust billboards (1 draw call).
+ * Zero-allocation dedicated 1-draw-call 512-pool wet tire spray & rear diffuser roost plume.
+ * Completely decoupled from RubberSmoke/GravelDust so wet spray never competes for 384 smoke slots,
+ * drops sharply on carved Dynamic Dry Lines, and uses FOV-scaled rival culling up to 150 m.
+ */
+struct UNREALTOUR_API FTourWetSprayPool
+{
+public:
+	void Initialize();
+	void Reset();
+	void SetActivePuffBudget(int32 PuffBudget);
+
+	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
+		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
+		bool bRainLightTint, float DeltaSeconds);
+
+	void StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+		const FRotator& CameraRot, float DeltaSeconds, bool bVisible);
+
+	bool IsInitialized() const { return bInitialized; }
+	int32 GetActivePuffBudget() const { return ActivePuffBudget; }
+	int32 GetActivePuffCount() const { return ActivePuffCount; }
+	uint64 GetTotalPuffsSpawned() const { return TotalPuffsSpawned; }
+	int32 GetDrawCallCount() const { return bMeshSectionVisible ? 1 : 0; }
+	uint64 GetAllocatedBytes() const;
+	bool HasFiniteVertices() const;
+	float GetMaxActivePeakAlpha() const;
+	float GetMaxActiveRivalPeakAlpha() const;
+
+private:
+	struct FSprayPuff
+	{
+		bool bAlive = false;
+		uint32 OwnerCarId = 0;
+		bool bOwnerIsFocus = false;
+		FVector PosCm = FVector::ZeroVector;
+		FVector VelCmS = FVector::ZeroVector;
+		float AgeS = 0.f;
+		float LifetimeS = 0.65f;
+		float StartRadiusCm = 20.f;
+		float EndRadiusCm = 115.f;
+		float BuoyancyCmS2 = 18.f;
+		float PeakAlpha = 0.16f;
+		float RotationRad = 0.f;
+		float SpinRateRadS = 0.f;
+		float SeedPhase = 0.f;
+		FLinearColor BaseRgb = FLinearColor(0.56f, 0.60f, 0.66f, 1.f);
+	};
+
+	struct FWheelSprayEmitter
+	{
+		float SpawnAccum = 0.f;
+		float CooldownS = 0.f;
+		FVector LastSpawnPosCm = FVector::ZeroVector;
+		bool bHasLastSpawn = false;
+		uint32 RngState = 0x9E3779B9u;
+	};
+
+	struct FCarSpraySlot
+	{
+		bool bUsed = false;
+		uint32 CarId = 0;
+		double LastSeenTimeS = -10.0;
+		FWheelSprayEmitter Wheels[TourTireEffects::Constants::WheelsPerCar];
+	};
+
+	int32 FindOrAllocateCarSlot(uint32 CarId);
+	int32 AcquirePuffSlot(uint32 CarId, bool bIsFocusCar);
+	static float NextRand01(uint32& State);
+
+	bool bInitialized = false;
+	bool bSectionCreated = false;
+	bool bMeshSectionVisible = false;
+	int32 ActivePuffBudget = TourTireEffects::Constants::MaxWetSprayPuffs;
+	int32 ActivePuffCount = 0;
+	int32 NextRecycleCursor = 0;
+	uint64 TotalPuffsSpawned = 0;
+	double SimTimeS = 0.0;
+
+	FSprayPuff Puffs[TourTireEffects::Constants::MaxWetSprayPuffs];
+	FCarSpraySlot CarSlots[TourTireEffects::Constants::MaxTrackedCars];
+
+	TArray<FVector> Vertices;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+};
+
+/**
+ * Single world-scoped actor owning the zero-plugin procedural skidmark ribbons (<= 2 draw calls),
+ * pooled tire smoke / gravel dust billboards (1 draw call), and dedicated 512-pool wet tire spray
+ * (1 draw call when wet, 0 when dry).
  * Strictly enforces Item 164 Lumen/DF/Shadow/Velocity anti-ghosting hygiene.
  */
 UCLASS(NotBlueprintable, Transient)
@@ -320,23 +430,33 @@ public:
 
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
+	void StepCarWetSpray(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
+		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
+		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
+		bool bRainLightTint, float DeltaSeconds);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds);
 
 	// Inspection & verification helpers.
 	UProceduralMeshComponent* GetSkidmarkComponent() const { return SkidmarkMesh.Get(); }
 	UProceduralMeshComponent* GetSmokeComponent() const { return SmokeMesh.Get(); }
+	UProceduralMeshComponent* GetWetSprayComponent() const { return WetSprayMesh.Get(); }
 	UMaterialInstanceDynamic* GetSkidmarkMID() const { return SkidmarkMID.Get(); }
 	UMaterialInstanceDynamic* GetSmokeMID() const { return SmokeMID.Get(); }
+	UMaterialInstanceDynamic* GetWetSprayMID() const { return WetSprayMID.Get(); }
 
 	const FTourSkidmarkRibbonPool& GetSkidmarkPool() const { return SkidmarkPool; }
 	const FTourSmokePlumePool& GetSmokePool() const { return SmokePool; }
+	const FTourWetSprayPool& GetWetSprayPool() const { return WetSprayPool; }
 
 	int32 GetSkidmarkDrawCallCount() const { return bEffectsEnabled ? SkidmarkPool.GetVisibleSectionCount() : 0; }
 	int32 GetSmokeDrawCallCount() const { return bEffectsEnabled ? SmokePool.GetDrawCallCount() : 0; }
-	int32 GetTotalDrawCallCount() const { return GetSkidmarkDrawCallCount() + GetSmokeDrawCallCount(); }
+	int32 GetWetSprayDrawCallCount() const { return bEffectsEnabled ? WetSprayPool.GetDrawCallCount() : 0; }
+	int32 GetTotalDrawCallCount() const { return GetSkidmarkDrawCallCount() + GetSmokeDrawCallCount() + GetWetSprayDrawCallCount(); }
 	uint64 GetTotalSkidQuadsEmitted() const { return SkidmarkPool.GetTotalQuadsEmitted(); }
 	int32 GetActivePuffCount() const { return SmokePool.GetActivePuffCount(); }
+	int32 GetActiveWetSprayCount() const { return WetSprayPool.GetActivePuffCount(); }
 	bool IsEffectsEnabled() const { return bEffectsEnabled; }
+	int32 GetSunSyncUpdateCount() const { return SunSyncUpdateCount; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -346,15 +466,21 @@ private:
 
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SkidmarkMesh;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SmokeMesh;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> WetSprayMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SkidmarkMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SmokeMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WetSprayMID;
 
 	FTourSkidmarkRibbonPool SkidmarkPool;
 	FTourSmokePlumePool SmokePool;
+	FTourWetSprayPool WetSprayPool;
 	TourSettings::EQualityPreset AppliedQuality = TourSettings::EQualityPreset::Epic;
 	bool bInitialized = false;
 	bool bEffectsEnabled = true;
-	bool bSunSynced = false;
+	int32 SunSyncUpdateCount = 0;
+	FLinearColor LastSyncedSunColor = FLinearColor(-1.f, -1.f, -1.f, -1.f);
+	FLinearColor LastSyncedSkyTint  = FLinearColor(-1.f, -1.f, -1.f, -1.f);
+	FVector LastSyncedSunDir        = FVector::ZeroVector;
 };
 
 /**

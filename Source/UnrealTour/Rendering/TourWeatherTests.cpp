@@ -1,0 +1,382 @@
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "TourWeatherSubsystem.h"
+#include "TourLookDev.h"
+#include "TourExhaustBackfire.h"
+#include "TourTireEffects.h"
+#include "../Vehicle/TourCarBody.h"
+#include "../Track/TourTrackRegistry.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
+#include "Components/SkyLightComponent.h"
+#include "Components/VolumetricCloudComponent.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceConstant.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "ProceduralMeshComponent.h"
+
+namespace
+{
+	bool IsWeatherRecipeFinite(const TourLookDev::FTourAtmosphereRecipe& R)
+	{
+		return FMath::IsFinite(R.SunPitchDeg) && FMath::IsFinite(R.SunYawDeg) &&
+			FMath::IsFinite(R.SunIntensityLux) && FMath::IsFinite(R.SunSourceAngleDeg) &&
+			FMath::IsFinite(R.RayleighScale) && FMath::IsFinite(R.MieScatteringScale) &&
+			FMath::IsFinite(R.SkyLightIntensity) && FMath::IsFinite(R.FogDensity) &&
+			FMath::IsFinite(R.FogStartDistanceCm) && FMath::IsFinite(R.FogMaxOpacity) &&
+			FMath::IsFinite(R.TargetSkyCoverageFrac) && FMath::IsFinite(R.OnTrackExposureBiasDelta) &&
+			FMath::IsFinite(R.ShowroomExposureBiasDelta) && FMath::IsFinite(R.AmbientTempC) &&
+			FMath::IsFinite(R.TrackTempC);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourWeatherAtmosphereAndTimelineTest, "UnrealTour.Visuals.Weather.AtmosphereRecipesAndTimeline",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
+{
+	using namespace TourAtmosphere;
+	using namespace TourLookDev;
+	using namespace TourTrackRegistry;
+	using namespace TourWeather;
+
+	const ETourCircuitId Circuits[] = {
+		ETourCircuitId::SilverstoneGP,
+		ETourCircuitId::SpaFrancorchamps,
+		ETourCircuitId::SuzukaGP,
+		ETourCircuitId::MonzaGP
+	};
+	const ETourResolvedTimeOfDay Tods[] = {
+		ETourResolvedTimeOfDay::Morning,
+		ETourResolvedTimeOfDay::Noon,
+		ETourResolvedTimeOfDay::Dusk
+	};
+
+	// 1. All 4 circuits x 3 ToD: LightRain & HeavyRain physical monotonicity & safety ceilings.
+	for (const ETourCircuitId CircuitId : Circuits)
+	{
+		for (const ETourResolvedTimeOfDay Tod : Tods)
+		{
+			const FTourAtmosphereRecipe ClearR     = FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, Tod, ETourResolvedWeatherState::Clear, true);
+			const FTourAtmosphereRecipe CloudyR    = FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, Tod, ETourResolvedWeatherState::Cloudy, true);
+			const FTourAtmosphereRecipe OvercastR  = FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, Tod, ETourResolvedWeatherState::Overcast, true);
+			const FTourAtmosphereRecipe LightRainR = FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, Tod, ETourResolvedWeatherState::LightRain, true);
+			const FTourAtmosphereRecipe HeavyRainR = FTourLookDev::BuildAtmosphereRecipeForState(CircuitId, Tod, ETourResolvedWeatherState::HeavyRain, true);
+
+			TestTrue(TEXT("LightRain & HeavyRain recipes finite"),
+				IsWeatherRecipeFinite(LightRainR) && IsWeatherRecipeFinite(HeavyRainR));
+			TestTrue(TEXT("SunIntensity strictly monotonic Clear > Cloudy > Overcast > LightRain > HeavyRain"),
+				ClearR.SunIntensityLux > CloudyR.SunIntensityLux &&
+				CloudyR.SunIntensityLux > OvercastR.SunIntensityLux &&
+				OvercastR.SunIntensityLux > LightRainR.SunIntensityLux &&
+				LightRainR.SunIntensityLux > HeavyRainR.SunIntensityLux &&
+				HeavyRainR.SunIntensityLux >= 0.8f);
+			TestTrue(TEXT("Sun SourceAngle widens monotonically Overcast(14) -> LightRain(20) -> HeavyRain(26)"),
+				FMath::IsNearlyEqual(OvercastR.SunSourceAngleDeg, 14.0f, 0.05f) &&
+				FMath::IsNearlyEqual(LightRainR.SunSourceAngleDeg, 20.0f, 0.05f) &&
+				FMath::IsNearlyEqual(HeavyRainR.SunSourceAngleDeg, 26.0f, 0.05f));
+			TestTrue(TEXT("Rain fog density <= 0.0085, opacity <= 0.55, start >= 4500 cm"),
+				LightRainR.FogDensity <= FTourLookDev::MaxRainFogDensity + 1e-5f &&
+				HeavyRainR.FogDensity <= FTourLookDev::MaxRainFogDensity + 1e-5f &&
+				LightRainR.FogMaxOpacity <= FTourLookDev::MaxRainFogMaxOpacity + 1e-5f &&
+				HeavyRainR.FogMaxOpacity <= FTourLookDev::MaxRainFogMaxOpacity + 1e-5f &&
+				LightRainR.FogStartDistanceCm >= FTourLookDev::MinRainFogStartDistanceCm - 1.0f &&
+				HeavyRainR.FogStartDistanceCm >= FTourLookDev::MinRainFogStartDistanceCm - 1.0f);
+			TestTrue(TEXT("Showroom exposure bias delta clamped <= +0.14 EV in rain"),
+				LightRainR.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f &&
+				HeavyRainR.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f);
+
+			// LerpAtmosphereRecipe endpoints & midpoint monotonicity.
+			const FTourAtmosphereRecipe Lerp0 = FTourLookDev::LerpAtmosphereRecipe(ClearR, HeavyRainR, 0.0f);
+			const FTourAtmosphereRecipe LerpMid = FTourLookDev::LerpAtmosphereRecipe(ClearR, HeavyRainR, 0.5f);
+			const FTourAtmosphereRecipe Lerp1 = FTourLookDev::LerpAtmosphereRecipe(ClearR, HeavyRainR, 1.0f);
+			TestTrue(TEXT("Lerp(0) matches A sun intensity"),
+				FMath::IsNearlyEqual(Lerp0.SunIntensityLux, ClearR.SunIntensityLux, 1e-4f));
+			TestTrue(TEXT("Lerp(1) matches B sun intensity"),
+				FMath::IsNearlyEqual(Lerp1.SunIntensityLux, HeavyRainR.SunIntensityLux, 1e-4f));
+			TestTrue(TEXT("Lerp(0.5) is finite and strictly between A and B"),
+				IsWeatherRecipeFinite(LerpMid) &&
+				LerpMid.SunIntensityLux < ClearR.SunIntensityLux &&
+				LerpMid.SunIntensityLux > HeavyRainR.SunIntensityLux &&
+				LerpMid.FogDensity > ClearR.FogDensity &&
+				LerpMid.FogDensity < HeavyRainR.FogDensity);
+		}
+	}
+
+	// 2. ApplyAtmosphereRecipeLive never enables RealTimeCapture or VolumetricFog; Showroom enforces exposure clamp.
+	{
+		UDirectionalLightComponent* Sun = NewObject<UDirectionalLightComponent>(GetTransientPackage());
+		USkyAtmosphereComponent* Atmos = NewObject<USkyAtmosphereComponent>(GetTransientPackage());
+		USkyLightComponent* SkyLight = NewObject<USkyLightComponent>(GetTransientPackage());
+		UExponentialHeightFogComponent* Fog = NewObject<UExponentialHeightFogComponent>(GetTransientPackage());
+		UVolumetricCloudComponent* Clouds = NewObject<UVolumetricCloudComponent>(GetTransientPackage());
+		FAtmosphereComponents Comps{ Sun, Atmos, SkyLight, Fog, Clouds };
+
+		const FTourAtmosphereRecipe HeavyR = FTourLookDev::BuildAtmosphereRecipeForState(
+			ETourCircuitId::SpaFrancorchamps, ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::HeavyRain, true);
+		FTourLookDev::ApplyAtmosphereRecipeLive(nullptr, ETourCircuitId::SpaFrancorchamps, HeavyR, true, true, false,
+			ETourResolvedWeatherState::HeavyRain, Comps);
+		TestFalse(TEXT("ApplyAtmosphereRecipeLive NEVER enables SkyLight bRealTimeCapture"), SkyLight->bRealTimeCapture);
+		TestFalse(TEXT("ApplyAtmosphereRecipeLive NEVER enables Fog bEnableVolumetricFog"), Fog->bEnableVolumetricFog != 0);
+		TestTrue(TEXT("ApplyAtmosphereRecipeLive applies HeavyRain SourceAngle 26 deg"),
+			FMath::IsNearlyEqual(Sun->LightSourceAngle, 26.0f, 0.05f));
+
+		FPostProcessSettings BaseShowroom, RainShowroom, RainTrack;
+		FTourLookDev::ConfigureShowroomPostProcess(BaseShowroom);
+		FTourLookDev::ApplyAtmospherePostProcessForRecipe(RainShowroom, EPostProcessContext::Showroom, HeavyR,
+			ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::HeavyRain, ETourCircuitId::SilverstoneGP, true);
+		TestTrue(TEXT("Showroom HeavyRain exposure delta strictly <= +0.14 EV above baseline"),
+			RainShowroom.AutoExposureBias <= BaseShowroom.AutoExposureBias + FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f);
+
+		FTourLookDev::ApplyAtmospherePostProcessForRecipe(RainTrack, EPostProcessContext::OnTrack, HeavyR,
+			ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::HeavyRain, ETourCircuitId::SilverstoneGP, true);
+		TestTrue(TEXT("OnTrack rain anti-mud FilmToe == 0.44"),
+			FMath::IsNearlyEqual(RainTrack.FilmToe, 0.44f, 1e-4f));
+	}
+
+	// 3. Throttled static SkyLight recapture gate (|dCloud| >= 0.12 && dt >= 5.0 s).
+	TestFalse(TEXT("SkyRecapture blocked when |dCloud| < 0.12"), ShouldRecaptureSkyThrottled(0.25f, 0.15f, 8.0f));
+	TestFalse(TEXT("SkyRecapture blocked when dt < 5.0 s"), ShouldRecaptureSkyThrottled(0.60f, 0.15f, 4.9f));
+	TestTrue(TEXT("SkyRecapture allowed when |dCloud| >= 0.12 && dt >= 5.0 s"), ShouldRecaptureSkyThrottled(0.275f, 0.15f, 5.0f));
+
+	// 4. Weather timeline determinism across static + dynamic presets.
+	{
+		const FDynamicPhaseEval ClearEv = EvaluateWeatherTimeline(ETourWeather::Clear, 60.0f);
+		const FDynamicPhaseEval LightEv = EvaluateWeatherTimeline(ETourWeather::LightRain, 60.0f);
+		const FDynamicPhaseEval HeavyEv = EvaluateWeatherTimeline(ETourWeather::HeavyRain, 60.0f);
+		TestEqual(TEXT("Clear timeline RainIntensity == 0"), ClearEv.RainIntensity, 0.0f);
+		TestTrue(TEXT("LightRain timeline RainIntensity in [0.30, 0.55]"), LightEv.RainIntensity >= 0.30f && LightEv.RainIntensity <= 0.55f);
+		TestTrue(TEXT("HeavyRain timeline RainIntensity >= 0.90"), HeavyEv.RainIntensity >= 0.90f);
+
+		const FDynamicPhaseEval DryToRain0 = EvaluateWeatherTimeline(ETourWeather::DryToRain, 0.0f, 42u, ETourWeatherRate::Rate4x);
+		const FDynamicPhaseEval DryToRainEnd = EvaluateWeatherTimeline(ETourWeather::DryToRain, 400.0f, 42u, ETourWeatherRate::Rate4x);
+		TestTrue(TEXT("DryToRain starts dry and finishes raining"),
+			DryToRain0.RainIntensity < 0.05f && DryToRainEnd.RainIntensity > 0.70f);
+
+		const FDynamicPhaseEval RainToDry0 = EvaluateWeatherTimeline(ETourWeather::RainToDry, 0.0f, 42u, ETourWeatherRate::Rate4x);
+		const FDynamicPhaseEval RainToDryEnd = EvaluateWeatherTimeline(ETourWeather::RainToDry, 400.0f, 42u, ETourWeatherRate::Rate4x);
+		TestTrue(TEXT("RainToDry starts raining and finishes dry"),
+			RainToDry0.RainIntensity >= 0.30f && RainToDryEnd.RainIntensity < 0.05f);
+
+		const FDynamicPhaseEval DynA = EvaluateWeatherTimeline(ETourWeather::Dynamic, 125.0f, 777u, ETourWeatherRate::Rate1x);
+		const FDynamicPhaseEval DynB = EvaluateWeatherTimeline(ETourWeather::Dynamic, 125.0f, 777u, ETourWeatherRate::Rate1x);
+		TestTrue(TEXT("Dynamic timeline deterministic for identical seed & time"),
+			FMath::IsNearlyEqual(DynA.RainIntensity, DynB.RainIntensity, 1e-6f) &&
+			FMath::IsNearlyEqual(DynA.CloudCoverage, DynB.CloudCoverage, 1e-6f) &&
+			DynA.CurrentState == DynB.CurrentState);
+	}
+
+	// 5. Telephoto FOV attenuation & context-aware M_PP_RainLens gating.
+	{
+		TestTrue(TEXT("CameraFovScale at 75 deg == 1.0"), FMath::IsNearlyEqual(ComputeCameraFovScale(75.0f), 1.0f, 1e-3f));
+		TestTrue(TEXT("CameraFovScale at 24 deg telephoto ~= 0.32"), FMath::IsNearlyEqual(ComputeCameraFovScale(24.0f), 24.0f / 75.0f, 0.02f));
+
+		float BlendW = -1.f, LensW = -1.f, ClearR = -1.f;
+		// Showroom strictly 0 even under HeavyRain + DraftSpray
+		ComputeRainLensBlend(1.0f, 1.0f, true, false, false, true, false, false, BlendW, LensW, ClearR);
+		TestEqual(TEXT("RainLens strictly 0 in Showroom"), BlendW, 0.0f);
+		// CircuitShowcase strictly 0
+		ComputeRainLensBlend(1.0f, 1.0f, false, true, false, true, false, false, BlendW, LensW, ClearR);
+		TestEqual(TEXT("RainLens strictly 0 in CircuitShowcase"), BlendW, 0.0f);
+		// RenderStability strictly 0
+		ComputeRainLensBlend(1.0f, 1.0f, false, false, true, true, false, false, BlendW, LensW, ClearR);
+		TestEqual(TEXT("RainLens strictly 0 in RenderStability"), BlendW, 0.0f);
+		// Dry strictly 0
+		ComputeRainLensBlend(0.0f, 0.0f, false, false, false, true, false, false, BlendW, LensW, ClearR);
+		TestEqual(TEXT("RainLens strictly 0 when dry"), BlendW, 0.0f);
+		// Hood view active in rain with 55% clear center
+		ComputeRainLensBlend(0.85f, 0.2f, false, false, false, true, false, false, BlendW, LensW, ClearR);
+		TestTrue(TEXT("Hood view activates RainLens in rain with ClearRadius == 0.55"),
+			BlendW > 0.5f && FMath::IsNearlyEqual(ClearR, Constants::HoodClearRadius, 1e-3f));
+		// Distant TV rig (non-LowKerb) strictly 0; near LowKerb active
+		ComputeRainLensBlend(0.85f, 0.0f, false, false, false, false, true, false, BlendW, LensW, ClearR);
+		TestEqual(TEXT("Long telephoto TV rig disables RainLens"), BlendW, 0.0f);
+		ComputeRainLensBlend(0.85f, 0.0f, false, false, false, false, true, true, BlendW, LensW, ClearR);
+		TestTrue(TEXT("Near LowKerb/RearReceding TV rig activates RainLens"), BlendW > 0.3f);
+	}
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourWeatherActorsLightingAndBackfireTest, "UnrealTour.Visuals.Weather.RainVolumeCarLightsAndBackfire",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
+{
+	using namespace TourWeather;
+	using namespace TourWeather::Constants;
+
+	// 1. 1-DC GPU Toroidal Rain Volume Actor invariants.
+	ATourRainVolumeActor* RainActor = NewObject<ATourRainVolumeActor>(GetTransientPackage());
+	if (TestNotNull(TEXT("ATourRainVolumeActor constructed"), RainActor))
+	{
+		RainActor->InitializeRainMesh();
+		TestEqual(TEXT("RainVolume builds exactly 2,400 rain streak quads"), RainActor->GetStreakQuadCount(), TotalRainStreaks);
+		TestEqual(TEXT("RainVolume hidden initially -> 0 draw calls"), RainActor->GetDrawCallCount(), 0);
+		RainActor->SetRainVisible(true);
+		TestEqual(TEXT("RainVolume visible -> strictly 1 draw call"), RainActor->GetDrawCallCount(), 1);
+		RainActor->SetRainVisible(false);
+		TestEqual(TEXT("RainVolume hidden when dry -> 0 draw calls"), RainActor->GetDrawCallCount(), 0);
+
+		const UProceduralMeshComponent* Mesh = RainActor->GetRainMeshComponent();
+		if (TestNotNull(TEXT("RainVolume PMC exists"), Mesh))
+		{
+			TestFalse(TEXT("RainVolume CastShadow disabled"), Mesh->CastShadow != 0);
+			TestFalse(TEXT("RainVolume bVisibleInRayTracing disabled"), Mesh->bVisibleInRayTracing != 0);
+			TestFalse(TEXT("RainVolume bAffectDynamicIndirectLighting disabled"), Mesh->bAffectDynamicIndirectLighting != 0);
+			TestFalse(TEXT("RainVolume bAffectDistanceFieldLighting disabled"), Mesh->bAffectDistanceFieldLighting != 0);
+			TestEqual(TEXT("RainVolume TranslucencySortPriority == 3 (> Backfire 2 > WetSpray 1)"), Mesh->TranslucencySortPriority, 3);
+		}
+	}
+
+	// 2. ATourCarBody rain-light stagger, >35 m headlight fix, focus-only 2 SpotLights, and Showroom suppression.
+	{
+		TestFalse(TEXT("ShouldUseDistantOpaqueGlass keeps CloseGlass (headlights) in DistantMid when boosted"),
+			ATourCarBody::ShouldUseDistantOpaqueGlass(ATourCarBody::ERivalDetailTier::DistantMid, true));
+		TestTrue(TEXT("ShouldUseDistantOpaqueGlass preserves legacy opaque swap in DistantMid when dry"),
+			ATourCarBody::ShouldUseDistantOpaqueGlass(ATourCarBody::ERivalDetailTier::DistantMid, false));
+		TestTrue(TEXT("ShouldUseDistantOpaqueGlass still swaps in DistantFar (>65 m)"),
+			ATourCarBody::ShouldUseDistantOpaqueGlass(ATourCarBody::ERivalDetailTier::DistantFar, true));
+
+		ATourCarBody* FocusCar = NewObject<ATourCarBody>(GetTransientPackage());
+		ATourCarBody* RivalCar = NewObject<ATourCarBody>(GetTransientPackage());
+		if (TestNotNull(TEXT("FocusCar constructed"), FocusCar) && TestNotNull(TEXT("RivalCar constructed"), RivalCar))
+		{
+			// Focus car in HeavyRain -> 2 non-shadow SpotLights, 0 halos, phase offset = 0.0
+			FocusCar->SetWeatherLightingState(0, true, 1.0f, 2.6f, false);
+			TestEqual(TEXT("Focus car enables 2 non-shadow headlight SpotLights in HeavyRain"),
+				FocusCar->GetActiveHeadlightSpotCount(), 2);
+			TestFalse(TEXT("Focus car disables rival headlight halos"), FocusCar->AreHeadlightHalosVisible());
+			TestTrue(TEXT("CarIndex 0 phase offset == 0.0"),
+				FMath::IsNearlyEqual(FocusCar->GetAppliedRainLightPhaseOffset(), 0.0f, 1e-4f));
+
+			// Rival car index 3 in HeavyRain -> 0 SpotLights, unlit halos visible, staggered phase 3 * 0.19 s
+			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false);
+			TestEqual(TEXT("Rival car NEVER enables dynamic SpotLights (0)"),
+				RivalCar->GetActiveHeadlightSpotCount(), 0);
+			TestTrue(TEXT("Rival car enables cheap unlit headlight halos in rain"),
+				RivalCar->AreHeadlightHalosVisible());
+			TestTrue(TEXT("CarIndex 3 staggered RainLightPhaseOffset == 0.57 s"),
+				FMath::IsNearlyEqual(RivalCar->GetAppliedRainLightPhaseOffset(), 3.0f * 0.19f, 1e-4f));
+
+			// Showroom suppression turns off both SpotLights and rival halos
+			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.0f, true);
+			RivalCar->SetWeatherLightingState(3, false, 0.0f, 1.0f, true);
+			TestEqual(TEXT("Showroom suppresses focus SpotLights"), FocusCar->GetActiveHeadlightSpotCount(), 0);
+			TestFalse(TEXT("Showroom suppresses rival headlight halos"), RivalCar->AreHeadlightHalosVisible());
+		}
+	}
+
+	// 3. Exhaust Backfire rain bounce damping & sort priority > WetSprayMesh.
+	{
+		using namespace TourAtmosphere;
+		const float NoonClearScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
+			{ ETourResolvedTimeOfDay::Noon, ETourWeather::Clear, false, false, -1 });
+		const float DuskOvercastScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
+			{ ETourResolvedTimeOfDay::Dusk, ETourWeather::Overcast, false, false, -1 });
+		const float NoonLightRainScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
+			{ ETourResolvedTimeOfDay::Noon, ETourWeather::LightRain, false, false, -1 });
+		const float NoonHeavyRainScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
+			{ ETourResolvedTimeOfDay::Noon, ETourWeather::HeavyRain, false, false, -1 });
+		const float DuskHeavyRainScale = TourExhaustBackfire::ResolveBounceLightAtmosphereScale(
+			{ ETourResolvedTimeOfDay::Dusk, ETourWeather::HeavyRain, false, false, -1 });
+
+		TestTrue(TEXT("Noon+Clear backfire bounce scale preserved at 1.0"), FMath::IsNearlyEqual(NoonClearScale, 1.0f, 1e-4f));
+		TestTrue(TEXT("Dusk+Overcast backfire bounce scale preserved at 0.85"), FMath::IsNearlyEqual(DuskOvercastScale, 0.85f, 1e-4f));
+		TestTrue(TEXT("Rain damps backfire bounce light strictly within [0.70, 0.85]"),
+			NoonLightRainScale <= 0.85f && NoonLightRainScale >= 0.70f &&
+			NoonHeavyRainScale < NoonLightRainScale &&
+			DuskHeavyRainScale >= 0.70f && DuskHeavyRainScale <= NoonHeavyRainScale);
+	}
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourWeatherMaterialsAndAssetsTest, "UnrealTour.Visuals.Weather.MaterialsAndAssets",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
+{
+	using namespace TourWeather::Constants;
+
+	// 1. MPC_TourWeather exists and exposes all required parameters.
+	UMaterialParameterCollection* Mpc = LoadObject<UMaterialParameterCollection>(nullptr, WeatherMpcPath);
+	if (TestNotNull(TEXT("MPC_TourWeather asset loads cleanly"), Mpc))
+	{
+		TestTrue(TEXT("MPC_TourWeather has >= 8 scalar parameters"), Mpc->ScalarParameters.Num() >= 8);
+		TestTrue(TEXT("MPC_TourWeather has >= 3 vector parameters"), Mpc->VectorParameters.Num() >= 3);
+	}
+
+	// 2. M_TourRainStreaks (1-DC zero-seam GPU toroidal rain) enforces MSM_Unlit & output_translucent_velocity=false.
+	UMaterial* RainStreaksMat = LoadObject<UMaterial>(nullptr, RainStreaksMatPath);
+	if (TestNotNull(TEXT("M_TourRainStreaks asset loads cleanly"), RainStreaksMat))
+	{
+		TestEqual(TEXT("M_TourRainStreaks uses BLEND_Translucent"), int32(RainStreaksMat->GetBlendMode()), int32(BLEND_Translucent));
+		TestTrue(TEXT("M_TourRainStreaks uses MSM_Unlit"), RainStreaksMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestFalse(TEXT("M_TourRainStreaks disables OutputTranslucentVelocity"), RainStreaksMat->bOutputTranslucentVelocity != 0);
+	}
+
+	// 3. M_TireWetSpray & M_HeadlightHalo enforce MSM_Unlit & output_translucent_velocity=false.
+	UMaterial* WetSprayMat = LoadObject<UMaterial>(nullptr, TourTireEffects::Constants::WetSprayMaterialPath);
+	if (TestNotNull(TEXT("M_TireWetSpray asset loads cleanly"), WetSprayMat))
+	{
+		TestEqual(TEXT("M_TireWetSpray uses BLEND_Translucent"), int32(WetSprayMat->GetBlendMode()), int32(BLEND_Translucent));
+		TestTrue(TEXT("M_TireWetSpray uses MSM_Unlit"), WetSprayMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestFalse(TEXT("M_TireWetSpray disables OutputTranslucentVelocity"), WetSprayMat->bOutputTranslucentVelocity != 0);
+	}
+
+	UMaterial* HaloMat = LoadObject<UMaterial>(nullptr, TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo"));
+	if (TestNotNull(TEXT("M_HeadlightHalo asset loads cleanly"), HaloMat))
+	{
+		TestEqual(TEXT("M_HeadlightHalo uses BLEND_Additive"), int32(HaloMat->GetBlendMode()), int32(BLEND_Additive));
+		TestTrue(TEXT("M_HeadlightHalo uses MSM_Unlit"), HaloMat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestFalse(TEXT("M_HeadlightHalo disables OutputTranslucentVelocity"), HaloMat->bOutputTranslucentVelocity != 0);
+	}
+
+	// 4. Huracan MI_GT3_BrakeLight exposes 3-channel DRL/Brake/RainLight parameters (preserving TourGT3Tests scalars).
+	UMaterialInstanceConstant* HuracanBrake = LoadObject<UMaterialInstanceConstant>(
+		nullptr, TEXT("/Game/Vehicle/GT3/MI_GT3_BrakeLight.MI_GT3_BrakeLight"));
+	if (TestNotNull(TEXT("Huracan MI_GT3_BrakeLight loads cleanly"), HuracanBrake))
+	{
+		float UseDual = 0.f, RainIdle = 0.f, RainPeak = 0.f, PhaseOff = -1.f;
+		TestTrue(TEXT("Huracan MI_GT3_BrakeLight has UseDualChannelBrake parameter"),
+			HuracanBrake->GetScalarParameterValue(FMaterialParameterInfo(TEXT("UseDualChannelBrake")), UseDual));
+		TestTrue(TEXT("Huracan MI_GT3_BrakeLight has RainLightIdle parameter"),
+			HuracanBrake->GetScalarParameterValue(FMaterialParameterInfo(TEXT("RainLightIdle")), RainIdle));
+		TestTrue(TEXT("Huracan MI_GT3_BrakeLight has RainLightPeak parameter"),
+			HuracanBrake->GetScalarParameterValue(FMaterialParameterInfo(TEXT("RainLightPeak")), RainPeak));
+		TestTrue(TEXT("Huracan MI_GT3_BrakeLight has RainLightPhaseOffset parameter"),
+			HuracanBrake->GetScalarParameterValue(FMaterialParameterInfo(TEXT("RainLightPhaseOffset")), PhaseOff));
+		TestTrue(TEXT("Huracan UseDualChannelBrake >= 0.5 & RainLightPeak > RainLightIdle * 2"),
+			UseDual >= 0.5f && RainIdle >= 0.4f && RainPeak > RainIdle * 2.0f);
+	}
+
+	// 5. All 4 circuits' Road & Kerb materials expose TrackWetnessField texture parameter for UV2 Three-Zone Wet PBR.
+	const TCHAR* WetRoadMaterialPaths[] = {
+		TEXT("/Game/Track/M_Circuit.M_Circuit"),
+		TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"),
+		TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"),
+		TEXT("/Game/Track/Suzuka/Materials/M_SuzukaAsphalt.M_SuzukaAsphalt"),
+		TEXT("/Game/Track/Suzuka/Materials/M_SuzukaKerb.M_SuzukaKerb"),
+		TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt"),
+		TEXT("/Game/Track/Monza/Materials/M_MonzaKerb.M_MonzaKerb"),
+	};
+	for (const TCHAR* Path : WetRoadMaterialPaths)
+	{
+		UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, Path);
+		if (TestNotNull(FString::Printf(TEXT("Track wet material loads: %s"), Path), Mat))
+		{
+			UTexture* WetTex = nullptr;
+			const bool bHasParam = Mat->GetTextureParameterValue(FMaterialParameterInfo(TEXT("TrackWetnessField")), WetTex);
+			TestTrue(FString::Printf(TEXT("%s exposes TrackWetnessField UV2 texture parameter"), Path),
+				bHasParam && WetTex != nullptr);
+		}
+	}
+
+	return !HasAnyErrors();
+}
+
+#endif

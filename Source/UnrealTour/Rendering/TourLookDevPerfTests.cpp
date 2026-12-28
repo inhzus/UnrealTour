@@ -564,6 +564,12 @@ bool FTourLookDevPerfWaveB1Test::RunTest(const FString&)
 			TestEqual(TEXT("Showroom restore reactivates 3 studio RectLights"), RestoredVisible, 3);
 			TestEqual(TEXT("Showroom restore keeps exactly 1 shadow-casting key RectLight"), RestoredShadow, 1);
 		}
+
+		// Wave 2A: >35 m DistantMid headlight preservation in rain while keeping dry opaque swap.
+		TestFalse(TEXT("Wave 2A: DistantMid keeps CloseGlassMaterial when headlights are boosted in rain"),
+			ATourCarBody::ShouldUseDistantOpaqueGlass(ATourCarBody::ERivalDetailTier::DistantMid, true));
+		TestTrue(TEXT("Wave 2A: DistantMid preserves legacy opaque glass swap in dry daylight"),
+			ATourCarBody::ShouldUseDistantOpaqueGlass(ATourCarBody::ERivalDetailTier::DistantMid, false));
 	}
 
 	return !HasAnyErrors();

@@ -274,6 +274,13 @@ def build_glass(tex):
     peak_ref = scalar(mat, "PeakEmissiveRef", 3.80, -980, 820)
     rain_idle = scalar(mat, "RainLightIdle", 0.65, -980, 920)
     rain_peak = scalar(mat, "RainLightPeak", 2.80, -980, 1020)
+    rain_phase = scalar(mat, "RainLightPhaseOffset", 0.0, -980, 1120)
+    weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+    assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather"
+    mpc_rain_active = expression(mat, "CollectionParameter", -980, 1220, collection=weather_mpc, parameter_name="RainLightActive")
+    mpc_wx_time = expression(mat, "CollectionParameter", -980, 1320, collection=weather_mpc, parameter_name="WeatherTime")
+    mpc_head_boost = expression(mat, "CollectionParameter", -980, 1420, collection=weather_mpc, parameter_name="HeadlightBoost")
+    mpc_showroom = expression(mat, "CollectionParameter", -980, 1520, collection=weather_mpc, parameter_name="ShowroomMask")
     cam_vec = expression(mat, "CameraVectorWS", -980, -320)
     norm_ws = expression(mat, "VertexNormalWS", -980, -220)
 
@@ -331,25 +338,35 @@ return max(0.09, aaRough);
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
 
     em_inputs = []
-    for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak"):
+    for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak",
+                  "PhaseOff", "RainActive", "WxTime", "HeadBoost", "Showroom"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         em_inputs.append(pin)
     emissive = expression(
         mat, "Custom", -260, 480,
-        description="Front DRL or 3-channel rear DRL/Brake/RainLight ACES-safe crimson emissive",
+        description="Front DRL (HeadlightBoost) or 3-channel rear DRL/Brake/RainLight + FIA 4 Hz crimson strobe",
         inputs=em_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
         code="""
+float outdoor = saturate(Showroom);
 if (UseDual < 0.5)
 {
-    return EmisTex * EmStrength;
+    float boost = lerp(1.0, max(HeadBoost, 1.0), outdoor);
+    return EmisTex * EmStrength * boost;
 }
 float brakeFrac = saturate((EmStrength - IdleRef) / max(PeakRef - IdleRef, 0.01));
 // R = horizontal 992 DRL lightbar, G = outer/upper brake clusters, B = center FIA rain light LEDs
 float drlInt = lerp(IdleRef, PeakRef * 0.80, brakeFrac);
 float brakeInt = lerp(0.0, PeakRef, brakeFrac);
 float rainInt = lerp(RainIdle, RainPeak, brakeFrac);
+// FIA 4 Hz (250 ms) staggered soft-edge crimson strobe when wet/raining outdoors
+if (RainActive * outdoor > 0.5)
+{
+    float cyc = frac((WxTime + PhaseOff) * 4.0);
+    float pulse = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.56, cyc));
+    rainInt = max(rainInt, lerp(0.25, 4.80, pulse));
+}
 float totalInt = max(EmisTex.r * drlInt, max(EmisTex.g * brakeInt, EmisTex.b * rainInt));
 // ACES-safe deep crimson (linear): neutralizes AP1 red-to-orange skew under Sun=11.4 / +0.32 EV
 float3 crimson = float3(1.0, 0.002, 0.016);
@@ -363,6 +380,11 @@ return crimson * totalInt;
     wire(peak_ref, emissive, "PeakRef")
     wire(rain_idle, emissive, "RainIdle")
     wire(rain_peak, emissive, "RainPeak")
+    wire(rain_phase, emissive, "PhaseOff")
+    wire(mpc_rain_active, emissive, "RainActive")
+    wire(mpc_wx_time, emissive, "WxTime")
+    wire(mpc_head_boost, emissive, "HeadBoost")
+    wire(mpc_showroom, emissive, "Showroom")
 
     output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")

@@ -38,6 +38,12 @@ assert noise, "Missing engine tiling noise"
 
 WRAP_SHARED = u.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS
 CLAMP_SHARED = u.SamplerSourceMode.SSM_CLAMP_WORLD_GROUP_SETTINGS
+FROM_ASSET = u.SamplerSourceMode.SSM_FROM_TEXTURE_ASSET
+
+weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather"
+t_wetness_default = assets.load_asset("/Game/Rendering/T_TrackWetness_Default")
+assert t_wetness_default, "Missing /Game/Rendering/T_TrackWetness_Default"
 
 
 def import_monza_pbr_textures() -> dict[str, u.Texture2D]:
@@ -218,6 +224,155 @@ def save_mat(mat: u.Material):
     u.log("Saved " + mat.get_path_name())
 
 
+def output_wet_road_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry_norm, road_uv, tint_vc, is_kerb_only=False):
+    uv2 = node("TextureCoordinate", -20, -680, coordinate_index=2)
+    wet_tex = node(
+        "TextureSampleParameter2D", 200, -680,
+        texture=t_wetness_default,
+        parameter_name="TrackWetnessField",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+        sampler_source=FROM_ASSET,
+    )
+    assert edit.connect_material_expressions(uv2, "", wet_tex, "UVs")
+    wet4 = node("AppendVector", 440, -680)
+    assert edit.connect_material_expressions(wet_tex, "", wet4, "A")
+    assert edit.connect_material_expressions(wet_tex, "A", wet4, "B")
+
+    mpc_rain = node("CollectionParameter", 200, -520, collection=weather_mpc, parameter_name="RainIntensity")
+    mpc_time = node("CollectionParameter", 200, -400, collection=weather_mpc, parameter_name="WeatherTime")
+    mpc_show = node("CollectionParameter", 200, -280, collection=weather_mpc, parameter_name="ShowroomMask")
+    wpos = node("WorldPosition", 200, -160)
+    cpos = node("CameraPositionWS", 200, -40)
+    vnorm = node("VertexNormalWS", 200, 80)
+    kerb_flag = "1.0" if is_kerb_only else "0.0"
+
+    wet_base = shader(720, -420, "Wave 2A Three-Zone Wet Albedo & Dynamic Dry Line", f"""
+float outdoor = saturate(Showroom);
+float wetR = saturate(Wet.r) * outdoor;
+float dryLine = saturate(Wet.b);
+if (wetR <= 1e-4) return DryBase;
+float edge = abs(Road.y);
+float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
+float isKerb = {kerb_flag};
+float isAstro = (1.0 - {kerb_flag}) * smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float effWet = saturate(wetR * (1.0 - 0.72 * dryLine));
+float darkTarget = lerp(0.44, 0.70, max(isWhiteLine, isKerb));
+darkTarget = lerp(darkTarget, 0.68, isAstro);
+float3 wetCol = DryBase * lerp(1.0, darkTarget, effWet);
+float puddleMask = smoothstep(0.115, 0.34, saturate(Wet.g * (1.0 - dryLine * 0.92)) * outdoor) * (1.0 - isAstro);
+wetCol *= lerp(1.0, 0.88, puddleMask);
+return max(wetCol, 0.0);
+""", 3, DryBase=dry_base, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc)
+
+    wet_spec = shader(720, -140, "Wave 2A Wet Dielectric Specular", f"""
+float outdoor = saturate(Showroom);
+float wetR = saturate(Wet.r) * outdoor;
+if (wetR <= 1e-4) return DrySpec;
+float edge = abs(Road.y);
+float isAstro = (1.0 - {kerb_flag}) * smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float dryLine = saturate(Wet.b);
+float effWet = saturate(wetR * (1.0 - 0.72 * dryLine));
+return clamp(lerp(DrySpec, lerp(0.56, 0.24, isAstro), effWet), 0.14, 0.60);
+""", 1, DrySpec=dry_spec, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc)
+
+    wet_rough = shader(720, 120, "Wave 2A Three-Zone Wet Roughness (Wet>=0.265, Puddle 0.035-0.085, 70-140m Ramp, Specular AA)", f"""
+float outdoor = saturate(Showroom);
+float wetR = saturate(Wet.r) * outdoor;
+if (wetR <= 1e-4) return DryR;
+float edge = abs(Road.y);
+float isAstro = (1.0 - {kerb_flag}) * smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float dryLine = saturate(Wet.b);
+float effWet = saturate(wetR * (1.0 - 0.72 * dryLine));
+float wetFilmR = max(0.265, lerp(DryR, lerp(0.285, 0.56, dryLine), effWet));
+float puddleBase = saturate(Wet.g * (1.0 - dryLine * 0.92)) * outdoor;
+float puddleVar = sin(WPos.x * 0.0014 + sin(WPos.y * 0.0021) * 1.7) * cos(WPos.y * 0.0019 - WPos.x * 0.0008);
+float puddleRaw = saturate(puddleBase + puddleVar * 0.085 * smoothstep(0.03, 0.14, puddleBase));
+float puddleMask = smoothstep(0.125, 0.28, puddleRaw) * (1.0 - isAstro);
+float puddleNearR = lerp(0.085, 0.035, smoothstep(0.14, 0.55, puddleRaw));
+float camDistCm = length(WPos - CamPos);
+float distRamp = smoothstep(7000.0, 14000.0, camDistCm);
+float puddleR = lerp(puddleNearR, max(0.27, wetFilmR), distRamp);
+float outR = lerp(wetFilmR, puddleR, puddleMask);
+float3 nNorm = normalize(VNorm);
+float3 dndu = ddx(nNorm);
+float3 dndv = ddy(nNorm);
+float nVar = clamp(dot(dndu, dndu) + dot(dndv, dndv), 0.0, 1.0);
+outR = sqrt(saturate(outR * outR + min(nVar * 0.50, 0.14)));
+if (puddleMask < 0.04) outR = max(0.265, outR);
+outR = lerp(outR, max(0.50, lerp(DryR, 0.56, effWet)), isAstro);
+return clamp(outR, 0.035, 0.96);
+""", 1, DryR=dry_rough, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc, WPos=wpos, CamPos=cpos, VNorm=vnorm)
+
+    wet_norm = shader(720, 420, "Wave 2A Puddle Normal Flattening + <24m 2-Layer Voronoi Raindrop Ripples", f"""
+float outdoor = saturate(Showroom);
+float wetR = saturate(Wet.r) * outdoor;
+if (wetR <= 1e-4) return DryNorm;
+float edge = abs(Road.y);
+float isAstro = (1.0 - {kerb_flag}) * smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edge)) * step(0.08, Tint.g) * step(Tint.r, 0.08);
+float dryLine = saturate(Wet.b);
+float puddleBase = saturate(Wet.g * (1.0 - dryLine * 0.92)) * outdoor;
+float puddleVar = sin(WPos.x * 0.0014 + sin(WPos.y * 0.0021) * 1.7) * cos(WPos.y * 0.0019 - WPos.x * 0.0008);
+float puddleRaw = saturate(puddleBase + puddleVar * 0.085 * smoothstep(0.03, 0.14, puddleBase));
+float puddleMask = smoothstep(0.125, 0.28, puddleRaw) * (1.0 - isAstro);
+if (puddleMask <= 1e-3) return DryNorm;
+float2 rippleXY = float2(0.0, 0.0);
+float camDistCm = length(WPos - CamPos);
+float rippleFade = (1.0 - smoothstep(1200.0, 2400.0, camDistCm)) * (1.0 - smoothstep(0.06, 0.25, fwidth(Road.x)));
+float rippleAmt = puddleMask * saturate(RainInt) * rippleFade;
+if (rippleAmt > 0.01)
+{{
+    struct RippleGen {{
+        float2 H22(float2 p) {{
+            float3 a = frac(p.xyx * float3(123.34, 234.34, 345.65));
+            a += dot(a, a + 34.45);
+            return frac(float2(a.x * a.y, a.y * a.z));
+        }}
+        float2 Layer(float2 uv, float t) {{
+            float2 id = floor(uv);
+            float2 gv = frac(uv) - 0.5;
+            float2 h = H22(id);
+            float phase = frac(t + h.x);
+            float2 dVec = gv - (h - 0.5) * 0.45;
+            float dist = length(dVec) + 1e-4;
+            float radius = phase * 0.48;
+            float ring = sin((dist - radius) * 34.0) * exp(-abs(dist - radius) * 14.0) * (1.0 - phase) * smoothstep(0.0, 0.08, phase);
+            return (dVec / dist) * ring;
+        }}
+    }};
+    RippleGen rg;
+    float2 wpM = WPos.xy * 0.01;
+    float2 r1 = rg.Layer(wpM * 2.15, Time * 1.35);
+    float2 r2 = rg.Layer(wpM * 3.40 + float2(17.3, 9.1), Time * 1.75 + 0.37);
+    rippleXY = clamp((r1 * 0.62 + r2 * 0.38) * 0.070 * rippleAmt, -0.075, 0.075);
+}}
+return normalize(lerp(DryNorm, normalize(float3(rippleXY, 1.0)), puddleMask));
+""", 3, DryNorm=dry_norm, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc,
+        WPos=wpos, CamPos=cpos, RainInt=mpc_rain, Time=mpc_time)
+
+    output(wet_base, "BASE_COLOR")
+    output(wet_spec, "SPECULAR")
+    output(wet_rough, "ROUGHNESS")
+    output(wet_norm, "NORMAL")
+
+
+def output_wet_global_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry_norm, min_rough=0.27, albedo_dark=0.52, wet_spec=0.50):
+    mpc_wet = node("CollectionParameter", 180, -340, collection=weather_mpc, parameter_name="GlobalWetness")
+    mpc_show = node("CollectionParameter", 180, -220, collection=weather_mpc, parameter_name="ShowroomMask")
+    output(shader(520, -280, "Wave 2A Global Wet Albedo", f"""
+float w = saturate(GlobalWet) * saturate(Showroom);
+return DryBase * lerp(1.0, {albedo_dark:.3f}, w);
+""", 3, DryBase=dry_base, GlobalWet=mpc_wet, Showroom=mpc_show), "BASE_COLOR")
+    output(shader(520, 40, f"Wave 2A Global Wet Roughness (>={min_rough:.2f})", f"""
+float w = saturate(GlobalWet) * saturate(Showroom);
+return max({min_rough:.3f}, lerp(DryR, max({min_rough:.3f}, DryR * 0.62), w));
+""", 1, DryR=dry_rough, GlobalWet=mpc_wet, Showroom=mpc_show), "ROUGHNESS")
+    output(shader(520, 220, "Wave 2A Global Wet Specular", f"""
+float w = saturate(GlobalWet) * saturate(Showroom);
+return lerp(DryS, {wet_spec:.3f}, w);
+""", 1, DryS=dry_spec, GlobalWet=mpc_wet, Showroom=mpc_show), "SPECULAR")
+    output(dry_norm, "NORMAL")
+
+
 # ==============================================================================
 # 1. M_MonzaAsphalt — High-Grip Italian FIA Tarmac (2896.5 m Exact Half-Lap Period, Roughness >= 0.58)
 # ==============================================================================
@@ -345,8 +500,7 @@ return float4(totalWear, groove, marbles, 0.0);
     Macro=(macro, "R"),
 )
 
-output(
-    shader(
+mnz_asp_dry_base = shader(
         -220,
         -420,
         "Monza dark Italian resurfaced SMA asphalt, crisp white lines & Tricolore green astroturf",
@@ -407,12 +561,9 @@ return lerp(roadOut, astroCol, isAstro * (1.0 - drain));
         Wear=rubber,
         Lane=line,
         Macro=(macro, "R"),
-    ),
-    "BASE_COLOR",
-)
+    )
 
-output(
-    shader(
+mnz_asp_dry_spec = shader(
         -220,
         225,
         "Monza dielectric specular",
@@ -438,12 +589,9 @@ return clamp(s, 0.14, 0.50);
         AspORM=(asp_orm1, "RGB"),
         Patch=patch,
         Wear=rubber,
-    ),
-    "SPECULAR",
-)
+    )
 
-output(
-    shader(
+mnz_asp_dry_rough = shader(
         -220,
         65,
         "Monza roughness strictly >= 0.58 with mip compensation",
@@ -479,12 +627,9 @@ return clamp(lerp(outR, 0.60, drain * 0.75), 0.58, 0.96);
         Patch=patch,
         Wear=rubber,
         Macro=(macro, "R"),
-    ),
-    "ROUGHNESS",
-)
+    )
 
-output(
-    shader(
+mnz_asp_dry_norm = shader(
         -220,
         410,
         "Monza dual-scale near+mid asphalt normal & astroturf",
@@ -505,9 +650,8 @@ return normalize(lerp(nAsp, nAstro, isAstro));
         AspNorm=(asp_norm1, "RGB"),
         AspNorm2=(asp_norm2, "RGB"),
         AstroNorm=(astro_norm, "RGB"),
-    ),
-    "NORMAL",
-)
+    )
+output_wet_road_pbr(node, output, shader, mnz_asp_dry_base, mnz_asp_dry_spec, mnz_asp_dry_rough, mnz_asp_dry_norm, uv, paint, is_kerb_only=False)
 save_mat(mat)
 
 
@@ -565,8 +709,7 @@ return float4(chip, rubberScuff, groove, ribCrest);
     Scuff=(k_scuff, "R"),
 )
 
-output(
-    shader(
+mnz_kerb_dry_base = shader(
         -320,
         -260,
         "Monza Italian Tricolore kerb albedo",
@@ -594,11 +737,8 @@ return max(col, 0.0);
         KORM=(k_orm, "RGB"),
         Macro=(k_macro, "R"),
         FX=kerb_fx,
-    ),
-    "BASE_COLOR",
-)
-output(
-    shader(
+    )
+mnz_kerb_dry_spec = shader(
         -320,
         220,
         "Monza kerb specular",
@@ -611,11 +751,8 @@ return clamp(s, 0.22, 0.50);
 """,
         1,
         FX=kerb_fx,
-    ),
-    "SPECULAR",
-)
-output(
-    shader(
+    )
+mnz_kerb_dry_rough = shader(
         -320,
         40,
         "Monza kerb roughness",
@@ -632,11 +769,8 @@ return clamp(r, 0.42, 0.95);
         KORM=(k_orm, "RGB"),
         Macro=(k_macro, "R"),
         FX=kerb_fx,
-    ),
-    "ROUGHNESS",
-)
-output(
-    shader(
+    )
+mnz_kerb_dry_norm = shader(
         -320,
         380,
         "Monza kerb molded concrete normal",
@@ -657,9 +791,8 @@ return normalize(n);
         3,
         Road=uv,
         KNorm=(k_norm, "RGB"),
-    ),
-    "NORMAL",
-)
+    )
+output_wet_road_pbr(node, output, shader, mnz_kerb_dry_base, mnz_kerb_dry_spec, mnz_kerb_dry_rough, mnz_kerb_dry_norm, uv, paint, is_kerb_only=True)
 save_mat(mat)
 
 
@@ -720,8 +853,7 @@ return float3(soilRim, gravelSpill, barrierDark);
     GravORM=(r_grav_orm, "RGB"),
 )
 
-output(
-    shader(
+mnz_runoff_dry_base = shader(
         -320,
         -260,
         "Monza runoff tarmac + Height-Lerp rims",
@@ -746,11 +878,8 @@ return max(col, 0.0);
         SoilBase=(r_soil_b, "RGB"),
         GravBase=(r_grav_b, "RGB"),
         Rim=runoff_rim,
-    ),
-    "BASE_COLOR",
-)
-output(
-    shader(
+    )
+mnz_runoff_dry_rough = shader(
         -320,
         80,
         "Monza Runoff roughness",
@@ -768,11 +897,8 @@ return r;
         AspORM=(r_orm1, "RGB"),
         Macro=(r_macro, "R"),
         Rim=runoff_rim,
-    ),
-    "ROUGHNESS",
-)
-output(
-    shader(
+    )
+mnz_runoff_dry_spec = shader(
         -320,
         220,
         "Monza Runoff specular",
@@ -784,11 +910,8 @@ return clamp(s, 0.14, 0.40);
 """,
         1,
         Rim=runoff_rim,
-    ),
-    "SPECULAR",
-)
-output(
-    shader(
+    )
+mnz_runoff_dry_norm = shader(
         -320,
         380,
         "Monza Runoff dual-scale normal",
@@ -807,9 +930,8 @@ return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
         AspN2=(r_norm2, "RGB"),
         SoilN=(r_soil_n, "RGB"),
         Rim=runoff_rim,
-    ),
-    "NORMAL",
-)
+    )
+output_wet_global_pbr(node, output, shader, mnz_runoff_dry_base, mnz_runoff_dry_spec, mnz_runoff_dry_rough, mnz_runoff_dry_norm, min_rough=0.27, albedo_dark=0.52, wet_spec=0.50)
 save_mat(mat)
 
 
@@ -873,8 +995,7 @@ return float4(furrowWave, furrowFade, soilBorder, trapM);
     Macro=(gr_macro, "R"),
 )
 
-output(
-    shader(
+mnz_grav_dry_base = shader(
         -320,
         -240,
         "Monza pale Alpine river-gravel trap albedo",
@@ -893,11 +1014,8 @@ return max(col, 0.0);
         Macro=(gr_macro, "R"),
         SoilBase=(gr_soil_b, "RGB"),
         Field=gravel_field,
-    ),
-    "BASE_COLOR",
-)
-output(
-    shader(
+    )
+mnz_grav_dry_rough = shader(
         -320,
         80,
         "Monza gravel roughness",
@@ -909,12 +1027,9 @@ return lerp(r, 0.90, Field.z * 0.75);
         ORM=(gr_orm1, "RGB"),
         Macro=(gr_macro, "R"),
         Field=gravel_field,
-    ),
-    "ROUGHNESS",
-)
-output(node("Constant", -320, 220, r=0.20), "SPECULAR")
-output(
-    shader(
+    )
+mnz_grav_dry_spec = node("Constant", -320, 220, r=0.20)
+mnz_grav_dry_norm = shader(
         -320,
         380,
         "Monza gravel pebbles + curve-following raked furrow normal",
@@ -940,9 +1055,8 @@ return normalize(float3(totalN, 1.0));
         N2=(gr_norm2, "RGB"),
         SoilN=(gr_soil_n, "RGB"),
         Field=gravel_field,
-    ),
-    "NORMAL",
-)
+    )
+output_wet_global_pbr(node, output, shader, mnz_grav_dry_base, mnz_grav_dry_spec, mnz_grav_dry_rough, mnz_grav_dry_norm, min_rough=0.48, albedo_dark=0.72, wet_spec=0.20)
 save_mat(mat)
 
 
@@ -1010,8 +1124,7 @@ return float4(soilBlend, gravelBlend, 0.0, nearMask);
     OrgNoise=(org_noise, "R"),
 )
 
-output(
-    shader(
+mnz_terr_dry_base = shader(
         -420,
         -280,
         "Parco di Monza Lombardy parkland turf + broadleaf woodland duff + verge loam",
@@ -1079,11 +1192,8 @@ return max(col, 0.0);
         GrassORM=(g1_orm, "RGB"),
         SoilBase=(soil_base, "RGB"),
         SoilORM=(soil_orm, "RGB"),
-    ),
-    "BASE_COLOR",
-)
-output(
-    shader(
+    )
+mnz_terr_dry_norm = shader(
         -420,
         120,
         "Monza dual-scale near+mid turf & sandy-loam normal",
@@ -1102,11 +1212,8 @@ return normalize(float3(lerp(nGrass, nSoil, max(W.x, W.y * 0.78)), 1.0));
         GrassN1=(g1_norm, "RGB"),
         GrassN2=(g2_norm, "RGB"),
         SoilN=(soil_norm, "RGB"),
-    ),
-    "NORMAL",
-)
-output(
-    shader(
+    )
+mnz_terr_dry_rough = shader(
         -420,
         340,
         "Monza matte terrain roughness",
@@ -1124,20 +1231,16 @@ return lerp(grassR, soilR, max(W.x, W.y * 0.75));
         W=terrain_weights,
         GrassORM=(g1_orm, "RGB"),
         SoilORM=(soil_orm, "RGB"),
-    ),
-    "ROUGHNESS",
-)
-output(
-    shader(
+    )
+mnz_terr_dry_spec = shader(
         -420,
         520,
         "Monza matte dielectric terrain specular",
         "return lerp(0.115, 0.130, max(W.x, W.y));",
         1,
         W=terrain_weights,
-    ),
-    "SPECULAR",
-)
+    )
+output_wet_global_pbr(node, output, shader, mnz_terr_dry_base, mnz_terr_dry_spec, mnz_terr_dry_rough, mnz_terr_dry_norm, min_rough=0.48, albedo_dark=0.72, wet_spec=0.20)
 save_mat(mat)
 
 
@@ -1470,8 +1573,16 @@ return float4(max(col, 0.0), saturate(alpha));
     GrvORM=(grv_orm, "RGB"),
 )
 
-output(shader(-180, -240, "RGB", "return RGBA.rgb;", 3, RGBA=weather_rgba), "BASE_COLOR")
-output(shader(-180, -40, "Opacity", "return RGBA.a;", 1, RGBA=weather_rgba), "OPACITY")
+wx_mpc_wet = node("CollectionParameter", -520, 260, collection=weather_mpc, parameter_name="GlobalWetness")
+wx_mpc_show = node("CollectionParameter", -520, 380, collection=weather_mpc, parameter_name="ShowroomMask")
+output(shader(-180, -240, "RGB with wet darkening", """
+float w = saturate(GlobalWet) * saturate(Showroom);
+return RGBA.rgb * lerp(1.0, 0.62, w);
+""", 3, RGBA=weather_rgba, GlobalWet=wx_mpc_wet, Showroom=wx_mpc_show), "BASE_COLOR")
+output(shader(-180, -40, "Opacity with wet skidmark damping", """
+float w = saturate(GlobalWet) * saturate(Showroom);
+return RGBA.a * lerp(1.0, 0.58, w);
+""", 1, RGBA=weather_rgba, GlobalWet=wx_mpc_wet, Showroom=wx_mpc_show), "OPACITY")
 output(
     shader(
         -180,

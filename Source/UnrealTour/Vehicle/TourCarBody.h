@@ -11,6 +11,7 @@ class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class USpotLightComponent;
 class UTexture;
 class UTourExhaustBackfireComponent;
 
@@ -61,6 +62,22 @@ public:
 	// into a dedicated BRAKELIGHT slot, whereas SU7 Ultra's Glass slot sits directly over Red/TailBrake).
 	static bool ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVehicleEntry& Spec);
 
+	// Wave 2A weather lighting synchronization:
+	//  - Sets staggered FIA 4 Hz rain-light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID
+	//  - Preserves >35 m headlights in rain / M_Gt3Mirror
+	//  - Enables 2 non-shadow SpotLights ONLY on the focus car (0 SpotLights on rivals, 0 in Showroom)
+	//  - Enables cheap unlit additive headlight halo cones on rivals in rain (0 dynamic lights)
+	void SetWeatherLightingState(
+		int32 InCarIndex,
+		bool bInIsFocusCar,
+		float InRainLightActive,
+		float InHeadlightBoost,
+		bool bInShowroomSuppressed);
+
+	int32 GetActiveHeadlightSpotCount() const;
+	bool AreHeadlightHalosVisible() const;
+	float GetAppliedRainLightPhaseOffset() const { return AppliedRainLightPhaseOffset; }
+
 	// ACES-safe SU7 Ultra coachwork taillight/brake-light linear RGB constants (behind 82.6%-opaque M_Glazing):
 	// subtle blue counter-tint neutralizes ACES AP1 red-to-orange skew under +0.32 EV / Sun=11.4.
 	static const FLinearColor Su7TailLightCrimsonColor;
@@ -92,6 +109,10 @@ public:
 		DistantMid = 1,
 		DistantFar = 2,
 	};
+	// Pure helper (Wave 2A): when headlights are boosted in rain/wet/low-light, keep CloseGlassMaterial
+	// (with HDR EmissiveTex headlights) active through DistantMid (35-65 m) so chasing headlights shine
+	// in rain and inside M_Gt3Mirror; in dry clear daylight preserve the legacy >35 m opaque swap.
+	static bool ShouldUseDistantOpaqueGlass(ERivalDetailTier Tier, bool bHeadlightsBoosted);
 	static ERivalDetailTier ComputeDetailTier(double CameraDistanceCm, ERivalDetailTier CurrentTier, bool bForceHero);
 	// Item 295 (T1.6): Hysteresis gates for rival wheel/caliper HWRT (>18 m off, <15 m on)
 	// and distant brake caliper visibility (>30 m hidden, <26 m shown). Showroom hero stays true.
@@ -108,6 +129,9 @@ protected:
 
 private:
 	void ApplyDetailTier(ERivalDetailTier NewTier);
+	void RefreshGlassSlotMaterial();
+	void EnsureFocusHeadlightSpots();
+	void EnsureRivalHeadlightHalos();
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
@@ -120,6 +144,7 @@ private:
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLights;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailBrakeLights;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> TailLensMaterial;
+	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Su7HeadlightMaterial;
 	UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> WheelSpinMaterials;
 	TArray<int32> WheelSpinMaterialCorners;
 	UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> PaintMaterial;
@@ -131,6 +156,10 @@ private:
 	UPROPERTY() TObjectPtr<UTexture> DefaultBodyBaseColorTex;
 	UPROPERTY() TObjectPtr<UTexture> DefaultGlassBaseColorTex;
 	UPROPERTY(Transient) TObjectPtr<UTourExhaustBackfireComponent> ExhaustBackfire;
+	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotL;
+	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotR;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> HeadlightHaloMesh;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeadlightHaloMID;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
 	FVector PrevContactAOActorLoc = FVector::ZeroVector;
 	bool bHasPrevContactAOLoc = false;
@@ -139,6 +168,10 @@ private:
 	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
 	bool bWheelRayTracingEnabled = true;
 	bool bCalipersVisible = true;
+	bool bHeadlightsBoostedForRain = false;
+	bool bHeadlightHalosVisible = false;
+	float AppliedRainLightPhaseOffset = -1.f;
+	float AppliedSu7HeadlightBoost = 1.f;
 	bool bKestrel = false;
 	const TourVehicleRegistry::FVehicleEntry* RequestedEntry = nullptr;
 	const TourVehicleRegistry::FVehicleEntry* LoadedEntry = nullptr;

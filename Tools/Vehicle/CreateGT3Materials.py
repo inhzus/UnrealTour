@@ -242,6 +242,18 @@ def build_glass(tex):
     base_scale = scalar(mat, "BaseColorScale", 1.0, -980, -440)
     metal_scale = scalar(mat, "MetallicScale", 1.0, -980, -80)
     em_scale = scalar(mat, "EmissiveStrength", 1.2, -980, 520)
+    use_dual = scalar(mat, "UseDualChannelBrake", 0.0, -980, 620)
+    idle_ref = scalar(mat, "IdleEmissiveRef", 0.72, -980, 720)
+    peak_ref = scalar(mat, "PeakEmissiveRef", 3.80, -980, 820)
+    rain_idle = scalar(mat, "RainLightIdle", 0.72, -980, 920)
+    rain_peak = scalar(mat, "RainLightPeak", 2.80, -980, 1020)
+    rain_phase = scalar(mat, "RainLightPhaseOffset", 0.0, -980, 1120)
+    weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+    assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather"
+    mpc_rain_active = expression(mat, "CollectionParameter", -980, 1220, collection=weather_mpc, parameter_name="RainLightActive")
+    mpc_wx_time = expression(mat, "CollectionParameter", -980, 1320, collection=weather_mpc, parameter_name="WeatherTime")
+    mpc_head_boost = expression(mat, "CollectionParameter", -980, 1420, collection=weather_mpc, parameter_name="HeadlightBoost")
+    mpc_showroom = expression(mat, "CollectionParameter", -980, 1520, collection=weather_mpc, parameter_name="ShowroomMask")
     cam_vec = expression(mat, "CameraVectorWS", -980, -320)
     norm_ws = expression(mat, "VertexNormalWS", -980, -220)
     op_inputs = []
@@ -295,7 +307,57 @@ return max(0.09, aaRough);
     wire(metallic_scaled, rough, "M")
     wire(norm_ws, rough, "N")
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
-    emissive = mul(mat, emis, em_scale, -300, 420, a_pin="RGB", b_pin="")
+    em_inputs = []
+    for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak",
+                  "PhaseOff", "RainActive", "WxTime", "HeadBoost", "Showroom"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        em_inputs.append(pin)
+    emissive = expression(
+        mat, "Custom", -260, 480,
+        description="Huracan front DRL (HeadlightBoost) or 3-channel rear DRL(R)/Brake(G)/RainLight(B) + FIA 4 Hz pulse",
+        inputs=em_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="""
+float outdoor = saturate(Showroom);
+if (UseDual < 0.5)
+{
+    float boost = lerp(1.0, max(HeadBoost, 1.0), outdoor);
+    return EmisTex * EmStrength * boost;
+}
+float brakeFrac = saturate((EmStrength - IdleRef) / max(PeakRef - IdleRef, 0.01));
+// Full 3-channel DRL(R)/Brake(G)/RainLight(B) with seamless fallback for baked crimson T_GT3_BRAKELIGHT_Emissive
+bool hasSplitGB = (EmisTex.g > 0.08 || EmisTex.b > 0.08);
+float drlMask = EmisTex.r;
+float brakeMask = hasSplitGB ? EmisTex.g : EmisTex.r;
+float rainMask = hasSplitGB ? EmisTex.b : EmisTex.r;
+float drlInt = lerp(IdleRef, PeakRef * 0.85, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef, brakeFrac);
+float rainInt = hasSplitGB ? lerp(RainIdle, RainPeak, brakeFrac) : 0.0;
+// FIA 4 Hz (250 ms) staggered soft-edge crimson rain-light strobe when wet/raining outdoors
+if (RainActive * outdoor > 0.5)
+{
+    float cyc = frac((WxTime + PhaseOff) * 4.0);
+    float pulse = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.56, cyc));
+    rainInt = max(rainInt, lerp(0.25, 4.80, pulse));
+}
+float totalInt = max(drlMask * drlInt, max(brakeMask * brakeInt, rainMask * rainInt));
+float3 crimson = float3(1.0, 0.002, 0.016);
+return crimson * totalInt;
+""",
+    )
+    wire(emis, emissive, "EmisTex", "RGB")
+    wire(em_scale, emissive, "EmStrength")
+    wire(use_dual, emissive, "UseDual")
+    wire(idle_ref, emissive, "IdleRef")
+    wire(peak_ref, emissive, "PeakRef")
+    wire(rain_idle, emissive, "RainIdle")
+    wire(rain_peak, emissive, "RainPeak")
+    wire(rain_phase, emissive, "PhaseOff")
+    wire(mpc_rain_active, emissive, "RainActive")
+    wire(mpc_wx_time, emissive, "WxTime")
+    wire(mpc_head_boost, emissive, "HeadBoost")
+    wire(mpc_showroom, emissive, "Showroom")
     output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")
     output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
@@ -336,6 +398,27 @@ def main():
         return
     if os.getenv("GT3_GLASS_ONLY") == "1":
         build_glass(tex)
+        glass_m = assets.load_asset(f"{DEST}/M_GT3Glass")
+        common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+        glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
+        glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
+        build_instance("MI_GT3_Glass", glass_m, tex, glass_pairs,
+                       {"OpacityScale": .91, "BaseColorScale": 1.0, "MetallicScale": 1.0,
+                        "UseDualChannelBrake": 0.0, "EmissiveStrength": 1.05})
+        brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
+        brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")
+        build_instance("MI_GT3_BrakeLight", glass_m, tex, brake_pairs, {
+            "OpacityScale": 1.75,
+            "BaseColorScale": 0.32,
+            "MetallicScale": 0.0,
+            "UseDualChannelBrake": 1.0,
+            "EmissiveStrength": 0.72,
+            "IdleEmissiveRef": 0.72,
+            "PeakEmissiveRef": 3.80,
+            "RainLightIdle": 0.72,
+            "RainLightPeak": 2.80,
+            "RainLightPhaseOffset": 0.0,
+        })
         return
     build_coachwork_standard(tex)
     build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
@@ -360,14 +443,26 @@ def main():
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
     build_instance("MI_GT3_Glass", glass_m, tex, glass_pairs,
-                   {"OpacityScale": .91, "BaseColorScale": 1.0, "MetallicScale": 1.0, "EmissiveStrength": 1.05})
+                   {"OpacityScale": .91, "BaseColorScale": 1.0, "MetallicScale": 1.0,
+                    "UseDualChannelBrake": 0.0, "EmissiveStrength": 1.05})
     brake_pairs = {k: ("GLASS", v) for k, v in common.items()}
     brake_pairs["EmissiveTex"] = ("BRAKELIGHT", "Emissive")
     # Zero MetallicScale (source GLASS_metallicRoughness has Metallic=0.994 on taillight lenses,
     # killing diffuse red), darken unlit ruby lens albedo (BaseColorScale=0.32), boost lens body
-    # opacity (0.50*1.75=0.875), and bind dedicated ACES-safe crimson T_GT3_BRAKELIGHT_Emissive.
-    build_instance("MI_GT3_BrakeLight", glass_m, tex, brake_pairs,
-                   {"OpacityScale": 1.75, "BaseColorScale": 0.32, "MetallicScale": 0.0, "EmissiveStrength": 0.72})
+    # opacity (0.50*1.75=0.875), and bind dedicated ACES-safe crimson T_GT3_BRAKELIGHT_Emissive
+    # with Wave 2A 3-channel DRL(R)/Brake(G)/RainLight(B) + FIA 4 Hz rain light strobe parity.
+    build_instance("MI_GT3_BrakeLight", glass_m, tex, brake_pairs, {
+        "OpacityScale": 1.75,
+        "BaseColorScale": 0.32,
+        "MetallicScale": 0.0,
+        "UseDualChannelBrake": 1.0,
+        "EmissiveStrength": 0.72,
+        "IdleEmissiveRef": 0.72,
+        "PeakEmissiveRef": 3.80,
+        "RainLightIdle": 0.72,
+        "RainLightPeak": 2.80,
+        "RainLightPhaseOffset": 0.0,
+    })
     u.log("[CreateGT3Materials] All GT3 textures and materials created.")
 
 

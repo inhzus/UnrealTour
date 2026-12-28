@@ -455,6 +455,20 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(MonzaAerialShadowCm, 70000.0f, 1.0f));
 		TestTrue(TEXT("Monza Helicopter Overview shadow distance covers full 2.4 km span + slant (>= 4200 m)"),
 			MonzaOverviewShadowCm >= 420000.0f && MonzaOverviewShadowCm <= 550000.0f);
+
+		// 9. Wave 2A LightRain & HeavyRain atmosphere recipes + Showroom isolation clamp.
+		const FTourResolvedAtmosphere NoonLightRain{ ETourResolvedTimeOfDay::Noon, ETourWeather::LightRain, false, false, -1 };
+		const FTourResolvedAtmosphere NoonHeavyRain{ ETourResolvedTimeOfDay::Noon, ETourWeather::HeavyRain, false, false, -1 };
+		const FTourAtmosphereRecipe LightRainRecipe = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::SilverstoneGP, NoonLightRain, true);
+		const FTourAtmosphereRecipe HeavyRainRecipe = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::SilverstoneGP, NoonHeavyRain, true);
+		TestTrue(TEXT("Wave 2A LightRain & HeavyRain SunIntensity strictly below Overcast"),
+			LightRainRecipe.SunIntensityLux < FTourLookDev::BuildAtmosphereRecipe(ETourCircuitId::SilverstoneGP, NoonOvercast, true).SunIntensityLux &&
+			HeavyRainRecipe.SunIntensityLux < LightRainRecipe.SunIntensityLux);
+		TestTrue(TEXT("Wave 2A Showroom rain exposure bias delta clamped <= +0.14 EV"),
+			LightRainRecipe.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f &&
+			HeavyRainRecipe.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f);
 	}
 
 	return !HasAnyErrors();

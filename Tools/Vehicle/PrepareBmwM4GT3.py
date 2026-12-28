@@ -826,10 +826,10 @@ def main():
                         if tri.normal.y * ctr_tri.y < -0.25 * abs(ctr_tri.y):
                             continue
                 flip_mirror = False
-                if is_shell_body and 0.30 <= ctr_tri.x <= 0.44 and abs(ctr_tri.y) >= 0.88 and 0.41 <= ctr_tri.z <= 0.56 and tri.normal.x > 0.5:
+                if is_shell_body and 0.30 <= ctr_tri.x <= 0.44 and abs(ctr_tri.y) >= 0.85 and 0.41 <= ctr_tri.z <= 0.565 and tri.normal.x > 0.5:
                     avg_u = sum(uv_layer.data[li].uv.x for li in tri.loops) / 3.0
                     avg_v = sum(uv_layer.data[li].uv.y for li in tri.loops) / 3.0
-                    if avg_u >= 0.85 and avg_v <= 0.10:
+                    if avg_u >= 0.87 and avg_v <= 0.07:
                         flip_mirror = True
                         flipped_mirror_tris += 1
                 if flip_mirror:

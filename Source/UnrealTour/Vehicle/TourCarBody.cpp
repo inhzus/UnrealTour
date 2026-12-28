@@ -2,10 +2,15 @@
 #include "VehicleModel.h"
 #include "TourVehicleRegistry.h"
 #include "../Rendering/TourExhaustBackfire.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
 #include "ProceduralMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -2007,6 +2012,151 @@ void ATourCarBody::Tick(float DeltaSeconds)
 		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis);
 	}
 	UpdateContactAOStrength(DistCm, DeltaSeconds);
+
+#if WITH_DEV_AUTOMATION_TESTS
+	if (!GIsEditor && GetAttachParentActor() == PC->GetPawn())
+	{
+		FString MirrorShotPath;
+		if (FParse::Value(FCommandLine::Get(), TEXT("TourMirrorShot="), MirrorShotPath, false) && !MirrorShotPath.IsEmpty())
+		{
+			static int32 MirrorStage = 0;
+			static double MirrorElapsed = 0.0;
+			static TWeakObjectPtr<ACameraActor> MirrorCam;
+			static TWeakObjectPtr<ATourCarBody> MirrorRival;
+			MirrorElapsed += double(DeltaSeconds);
+
+			if (StaticShell && StaticShell->GetStaticMesh())
+			{
+				// True measured left side-mirror glass centroid & outward geometric normal (shell-local cm).
+				// Strictly obeys physical law of reflection R = I - 2(I.N)N with ZERO normal hacks.
+				FVector MirrorLocal(36.5, -96.0, 48.8);
+				FVector NormalLocal(-0.883, 0.469, 0.002);
+				double InboardOffsetCm = 17.5;
+				switch (Vehicle().Model)
+				{
+				case ETourVehicleId::HuracanGt3:
+					MirrorLocal = FVector(84.6, -100.7, 28.1);
+					NormalLocal = FVector(-0.948, 0.316, 0.043);
+					InboardOffsetCm = 18.0;
+					break;
+				case ETourVehicleId::Porsche992Gt3R:
+					MirrorLocal = FVector(56.4, -91.3, 34.8);
+					NormalLocal = FVector(-0.937, 0.341, 0.070);
+					InboardOffsetCm = 16.0;
+					break;
+				case ETourVehicleId::MercedesAmgGt3Evo:
+					MirrorLocal = FVector(-8.6, -93.3, 41.7);
+					NormalLocal = FVector(-0.895, 0.445, 0.007);
+					InboardOffsetCm = 15.0;
+					break;
+				case ETourVehicleId::McLaren720SGt3:
+					MirrorLocal = FVector(84.8, -97.1, 36.6);
+					NormalLocal = FVector(-0.890, 0.415, -0.187);
+					InboardOffsetCm = 20.0;
+					break;
+				case ETourVehicleId::BmwM4Gt3:
+				default:
+					break;
+				}
+				NormalLocal = NormalLocal.GetSafeNormal();
+
+				// Desired rearward reflected ray clearing the rear fender on the left pursuing lane.
+				const FVector RDesiredLocal = FVector(-0.994, -0.105, 0.015).GetSafeNormal();
+				const FVector DCamLocal = (2.0 * FVector::DotProduct(RDesiredLocal, NormalLocal) * NormalLocal - RDesiredLocal).GetSafeNormal();
+				const double CamDistCm = InboardOffsetCm / FMath::Max(0.25, FMath::Abs(DCamLocal.Y));
+				const FVector CamLocal = MirrorLocal + DCamLocal * CamDistCm;
+
+				const FTransform ShellXf = StaticShell->GetComponentTransform();
+				const FVector MirrorWorld = ShellXf.TransformPosition(MirrorLocal);
+				const FVector NormalWorld = ShellXf.TransformVectorNoScale(NormalLocal).GetSafeNormal();
+				const FVector CamWorld = ShellXf.TransformPosition(CamLocal);
+				const FVector IWorld = (MirrorWorld - CamWorld).GetSafeNormal();
+				const FVector RWorld = (IWorld - 2.0 * FVector::DotProduct(IWorld, NormalWorld) * NormalWorld).GetSafeNormal();
+
+				if (!MirrorCam.IsValid())
+				{
+					FActorSpawnParameters SP;
+					SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					ACameraActor* Cam = World->SpawnActor<ACameraActor>(CamWorld, (MirrorWorld - CamWorld).Rotation(), SP);
+					if (Cam && Cam->GetCameraComponent())
+					{
+						Cam->GetCameraComponent()->SetFieldOfView(58.0f);
+						Cam->GetCameraComponent()->bConstrainAspectRatio = false;
+						if (const AActor* Pawn = PC->GetPawn())
+						{
+							if (const UCameraComponent* PawnCam = Pawn->FindComponentByClass<UCameraComponent>())
+							{
+								Cam->GetCameraComponent()->PostProcessBlendWeight = PawnCam->PostProcessBlendWeight;
+								Cam->GetCameraComponent()->PostProcessSettings = PawnCam->PostProcessSettings;
+							}
+						}
+						const_cast<APlayerController*>(PC)->SetViewTarget(Cam);
+						MirrorCam = Cam;
+					}
+				}
+				if (MirrorCam.IsValid())
+				{
+					MirrorCam->SetActorLocationAndRotation(CamWorld, (MirrorWorld - CamWorld).Rotation());
+				}
+
+				if (!MirrorRival.IsValid())
+				{
+					// Spawn a brightly painted Solarbeam Yellow GT3 rival right on the exact reflected ray
+					// (~6.5 m nose-to-mirror behind on the left pursuing lane) using track LOD1 + HWRT BLAS.
+					const FVector RivalTarget = MirrorWorld + RWorld * 840.0;
+					const FVector RivalPos(RivalTarget.X, RivalTarget.Y, GetActorLocation().Z);
+					const FRotator RivalRot = GetActorRotation();
+					FActorSpawnParameters SP;
+					SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					if (ATourCarBody* Rival = World->SpawnActorDeferred<ATourCarBody>(
+						ATourCarBody::StaticClass(), FTransform(RivalRot, RivalPos), nullptr, nullptr,
+						ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+					{
+						const TourVehicleRegistry::FVehicleEntry* RivalSpec =
+							TourVehicleRegistry::Find(TEXT("MercedesAmgGT3Evo"));
+						Rival->SetRequestedVehicle(RivalSpec);
+						Rival->SetShowroomHeroLOD(false);
+						Rival->FinishSpawning(FTransform(RivalRot, RivalPos));
+						// Apply vivid Solarbeam Yellow factory paint so the pursuing car pops unmistakably.
+						if (RivalSpec)
+						{
+							for (const auto& P : RivalSpec->Paints)
+							{
+								if (FString(P.Id).Contains(TEXT("yellow")) || P.HueBucket == 3)
+								{
+									Rival->SetPaintVariant(P);
+									break;
+								}
+							}
+						}
+						MirrorRival = Rival;
+					}
+				}
+
+				if (MirrorStage == 0 && MirrorElapsed >= 2.2)
+				{
+					const FString FullPath = FPaths::IsRelative(MirrorShotPath)
+						? (FPaths::ProjectDir() / MirrorShotPath)
+						: MirrorShotPath;
+					IFileManager::Get().MakeDirectory(*FPaths::GetPath(FullPath), true);
+					FScreenshotRequest::RequestScreenshot(FullPath, false, false);
+					UE_LOG(LogTemp, Display,
+						TEXT("TOUR MIRROR SHOT %s car=%s cam=(%.1f,%.1f,%.1f) mirror=(%.1f,%.1f,%.1f) R=(%.3f,%.3f,%.3f)"),
+						*FullPath, Vehicle().Id,
+						CamLocal.X, CamLocal.Y, CamLocal.Z,
+						MirrorLocal.X, MirrorLocal.Y, MirrorLocal.Z,
+						RWorld.X, RWorld.Y, RWorld.Z);
+					MirrorStage = 1;
+					MirrorElapsed = 0.0;
+				}
+				else if (MirrorStage == 1 && MirrorElapsed >= 0.7)
+				{
+					FPlatformMisc::RequestExit(false);
+				}
+			}
+		}
+	}
+#endif
 }
 
 void ATourCarBody::ComputeWheelAndCaliperRotation(int32 Index, float SteerDegrees, float SpinDegrees,

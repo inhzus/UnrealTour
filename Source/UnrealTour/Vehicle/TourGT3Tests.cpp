@@ -1214,4 +1214,56 @@ bool FTourWaveBCleanPaintsTest::RunTest(const FString&)
     return !HasAnyErrors();
 }
 
+// Verify all 5 GT3 race cars have dedicated opaque physical side-mirror slots (MIRROR -> MI_Gt3Mirror)
+// so Epic (@3) Lumen HWRT HitLighting traces true optical reflections with FrontLayer.Allow=0 intact.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourGT3RealMirrorsTest, "UnrealTour.Vehicle.GT3RealMirrors",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourGT3RealMirrorsTest::RunTest(const FString&)
+{
+    using namespace TourVehicleRegistry;
+
+    UMaterialInterface* MirrorMaster = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Vehicle/M_Gt3Mirror.M_Gt3Mirror"));
+    UMaterialInstance* MirrorMI = LoadObject<UMaterialInstance>(nullptr, TEXT("/Game/Vehicle/MI_Gt3Mirror.MI_Gt3Mirror"));
+    if (!TestNotNull(TEXT("M_Gt3Mirror master material loads"), MirrorMaster) ||
+        !TestNotNull(TEXT("MI_Gt3Mirror material instance loads"), MirrorMI))
+    {
+        return false;
+    }
+
+    TestEqual(TEXT("MI_Gt3Mirror uses BLEND_Opaque for native Epic Lumen HWRT"),
+        MirrorMI->GetBlendMode(), BLEND_Opaque);
+    TestFalse(TEXT("MI_Gt3Mirror is single-sided to prevent backface self-intersection"),
+        MirrorMI->IsTwoSided());
+
+    float MirrorRough = -1.f;
+    float MirrorMetal = -1.f;
+    TestTrue(TEXT("MI_Gt3Mirror exposes BaseRoughness in physical mirror range [0.01, 0.08]"),
+        MirrorMI->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("BaseRoughness")), MirrorRough) &&
+        MirrorRough >= 0.01f && MirrorRough <= 0.08f);
+    TestTrue(TEXT("MI_Gt3Mirror exposes Metallic >= 0.95"),
+        MirrorMI->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("Metallic")), MirrorMetal) &&
+        MirrorMetal >= 0.95f);
+
+    const TArray<const FVehicleEntry*> Gt3Cars = ByClass(ETourVehicleClass::Gt3);
+    TestEqual(TEXT("All 5 GT3 race cars audited for real opaque mirrors"), Gt3Cars.Num(), 5);
+    for (const FVehicleEntry* Gt3 : Gt3Cars)
+    {
+        if (!Gt3) continue;
+        UStaticMesh* Shell = LoadObject<UStaticMesh>(nullptr, *Gt3->AssetPath(TEXT("SM"), TEXT("Shell")));
+        if (!TestNotNull(FString::Printf(TEXT("%s Shell loads"), Gt3->Id), Shell)) continue;
+
+        TestTrue(FString::Printf(TEXT("%s Shell preserves >= 4 LODs"), Gt3->Id), Shell->GetNumLODs() >= 4);
+        const int32 MirrorIdx = Shell->GetMaterialIndex(FName(TEXT("MIRROR")));
+        TestTrue(FString::Printf(TEXT("%s Shell has dedicated MIRROR slot"), Gt3->Id), MirrorIdx != INDEX_NONE);
+        if (MirrorIdx != INDEX_NONE)
+        {
+            UMaterialInterface* BoundMat = Shell->GetMaterial(MirrorIdx);
+            TestEqual(FString::Printf(TEXT("%s MIRROR slot binds MI_Gt3Mirror"), Gt3->Id),
+                BoundMat, static_cast<UMaterialInterface*>(MirrorMI));
+        }
+    }
+    return !HasAnyErrors();
+}
+
 #endif

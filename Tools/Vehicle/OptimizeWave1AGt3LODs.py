@@ -60,14 +60,15 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
             rt_proxy.set_editor_property("enabled", False)
             sm.set_editor_property("ray_tracing_proxy_settings", rt_proxy)
         slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
-        if "GLASS" in slots:
-            glass_slot = slots.index("GLASS")
-            for lod_idx in range(built):
-                for sec_idx in range(sm.get_num_sections(lod_idx)):
-                    if sub.get_lod_material_slot(sm, lod_idx, sec_idx) == glass_slot:
-                        sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
-                        sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
-            u.log(f"[OptimizeWave1AGt3LODs] {path}: aligned rendering-LOD HWRT & excluded GLASS slot {glass_slot} across {built} LODs")
+        for excluded_slot in ("GLASS", "MIRROR"):
+            if excluded_slot in slots:
+                slot_idx = slots.index(excluded_slot)
+                for lod_idx in range(built):
+                    for sec_idx in range(sm.get_num_sections(lod_idx)):
+                        if sub.get_lod_material_slot(sm, lod_idx, sec_idx) == slot_idx:
+                            sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
+                            sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
+                u.log(f"[OptimizeWave1AGt3LODs] {path}: aligned rendering-LOD HWRT & excluded {excluded_slot} slot {slot_idx} across {built} LODs")
 
     assert assets.save_loaded_asset(sm, False), f"Failed saving {path}"
     sizes = sub.get_lod_screen_sizes(sm)

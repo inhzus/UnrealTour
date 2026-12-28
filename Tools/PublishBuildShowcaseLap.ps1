@@ -1,33 +1,41 @@
 ﻿<#
 .SYNOPSIS
-    Post-Build Epic 1-Lap 8-Car Multi-Car Race OSS Showcase Publisher (v2: Live HUD + P2/P3 Focus + Synced Game Audio).
+    Post-Build Epic 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v3: Pure-GT3 Grid + First-Person View + P3/P4 Focus + Live HUD + Synced Game Audio + Google Drive Default).
 
 .DESCRIPTION
-    Selects a uniform-random vehicle (all 6 playable vehicles), camera mode
-    (Close Chase, Far Chase, Hood, TV Director), focus grid slot (P2 or P3 —
-    0-based car index 1 or 2 — placing the chosen vehicle into that exact slot),
-    and circuit (all registered circuits, auto-extensible when new tracks such
-    as Monza land). Runs a real 8-car High-difficulty Spectate Race for 1 full
-    lap at Epic quality strictly offscreen under Tools/WithGpuLock.ps1 with:
-      1) Full composited viewport + live English-only in-race Slate HUD
+    Selects a uniform-random combustion GT3 race car (5 GT3 models -- ZERO EVs by default),
+    first-person driving camera (Hood -- no TV Director or Chase views by default; explicit
+    -Camera override remains supported), focus grid slot (P3 or P4 -- 0-based car index 2 or 3 --
+    placing the chosen GT3 into that exact slot surrounded by all 5 GT3 manufacturers on an
+    8-car pure-GT3 grid), and circuit (all registered circuits, auto-extensible when new tracks
+    such as Monza land). Runs a real 8-car High-difficulty Spectate Race for 1 full lap at Epic
+    quality strictly offscreen under Tools/WithGpuLock.ps1 with:
+      1) Full composited viewport + live English-only in-race Slate HUD & bottom proximity radar
          (-TourCaptureMovieDir, capturing UI via Slate TakeScreenshot instead of -DUMPMOVIE),
-      2) 8-car High-difficulty multi-car wheel-to-wheel pack focused on P2 or P3,
+      2) 8-car High-difficulty pure-GT3 wheel-to-wheel pack focused on P3 or P4 (ZERO EVs on grid),
       3) Frame-synchronized 48 kHz stereo PCM game audio (-TourCaptureAudioWav)
          synthesized directly from TourSound::FVoice in lockstep with each captured
          30 FPS video frame (zero speaker playback, zero WASAPI loopback drift).
     Muxes video + audio into a mobile/browser-ready 1080p H.264 + 192 kbps AAC
     faststart MP4 via ffmpeg, verifies both streams + audio loudness (non-silent,
-    non-clipping) + A/V sync duration delta, uploads to Alibaba Cloud OSS via
-    Tools/UploadOssShowcase.py (reading ~/.aws/credentials [unrealtour-oss] at
-    runtime — zero secrets in repo/scripts/logs), verifies the 7-day presigned
-    HTTPS GET URL + signed HEAD, cleans up temporary raw PNG/WAV files, and
+    non-clipping) + A/V sync duration delta, publishes by default to Google Drive
+    (G:\<My Drive>\Video\UnrealTour\) via GoogleDriveFS, waits until GoogleDriveFS
+    confirms cloud upload completion in its local metadata SQLite DB, retains only the
+    single latest showcase MP4 by default (pruning older *.mp4 files unless they contain
+    '_keep' or -KeepPrevious is specified), cleans up temporary raw PNG/WAV files, and
     outputs a structured JSON summary.
+    Alibaba Cloud OSS upload (-Destination Oss) remains available only as an explicit
+    non-default opt-in (reading ~/.aws/credentials [unrealtour-oss] at runtime -- zero
+    secrets in repo/scripts/logs).
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot C:\Users\suun\code\UnrealTour
 
 .EXAMPLE
-    .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera TvDirector -GridPos 2 -DryRun
+    .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera Hood -GridPos 3 -DryRun
+
+.EXAMPLE
+    .\Tools\PublishBuildShowcaseLap.ps1 -Destination Oss -Track Silverstone -DryRun
 #>
 
 [CmdletBinding()]
@@ -36,7 +44,7 @@ param(
     [string]$Car = '',
     [string]$Track = '',
     [string]$Camera = '',
-    [ValidateSet(0, 2, 3)]
+    [ValidateRange(0, 8)]
     [int]$GridPos = 0,
     [ValidateSet('Low', 'Medium', 'High', 'Epic', 'Ultra')]
     [string]$Quality = 'Epic',
@@ -54,6 +62,12 @@ param(
     [string]$TimeOfDay = 'noon',
     [ValidateSet('clear', 'cloudy', 'overcast')]
     [string]$Weather = 'clear',
+    [ValidateSet('GoogleDrive', 'Oss')]
+    [string]$Destination = 'GoogleDrive',
+    [string]$GoogleDriveDir = '',
+    [ValidateRange(15, 3600)]
+    [int]$DriveUploadTimeoutSeconds = 900,
+    [switch]$KeepPrevious,
     [string]$OssProfile = 'unrealtour-oss',
     [string]$OssBucket = 'inhzus',
     [string]$OssEndpoint = 'oss-cn-hangzhou.aliyuncs.com',
@@ -96,7 +110,7 @@ function Get-CryptoRandomIndex {
     $bytes = New-Object byte[] 4
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try {
-        $limit = [uint64][uint32]::MaxValue - (([uint64][uint32]::MaxValue + 1UL) % [uint64]$Count)
+        $limit = [uint64][uint32]::MaxValue - (([uint64][uint32]::MaxValue + [uint64]1) % [uint64]$Count)
         while ($true) {
             $rng.GetBytes($bytes)
             $val = [BitConverter]::ToUInt32($bytes, 0)
@@ -110,19 +124,16 @@ function Get-CryptoRandomIndex {
 }
 
 function Resolve-VehicleCatalog {
+    # v3 Showcase Policy: Default random selection pool contains ONLY the 5 combustion GT3 race cars
+    # (DefaultPool = $true). SU7 Ultra remains resolvable strictly via explicit -Car SU7 override
+    # and is NEVER picked by default or placed into the 8-car AI grid.
     return @(
-        [pscustomobject]@{
-            CliId       = 'SU7'
-            Slug        = 'su7-ultra'
-            DisplayName = 'Xiaomi SU7 Ultra'
-            IsGt3       = $false
-            Aliases     = @('su7', 'su7-ultra', 'su7 ultra', 'xiaomi su7 ultra', 'ultra')
-        },
         [pscustomobject]@{
             CliId       = 'GT3'
             Slug        = 'huracan-gt3'
             DisplayName = 'Lamborghini Huracan GT3'
             IsGt3       = $true
+            DefaultPool = $true
             Aliases     = @('gt3', 'huracan', 'huracan-gt3', 'huracan gt3', 'lamborghini huracan gt3')
         },
         [pscustomobject]@{
@@ -130,6 +141,7 @@ function Resolve-VehicleCatalog {
             Slug        = 'porsche-992-gt3-r'
             DisplayName = 'Porsche 911 GT3 R (992)'
             IsGt3       = $true
+            DefaultPool = $true
             Aliases     = @('porsche992gt3r', 'porsche-992-gt3-r', 'porsche 992 gt3 r', 'porsche 911 gt3 r (992)', '992', 'porsche')
         },
         [pscustomobject]@{
@@ -137,6 +149,7 @@ function Resolve-VehicleCatalog {
             Slug        = 'amg-gt3-evo'
             DisplayName = 'Mercedes-AMG GT3 Evo'
             IsGt3       = $true
+            DefaultPool = $true
             Aliases     = @('mercedesamggt3evo', 'mercedes-amg-gt3-evo', 'amg-gt3-evo', 'amg gt3 evo', 'mercedes-amg gt3 evo', 'amg')
         },
         [pscustomobject]@{
@@ -144,6 +157,7 @@ function Resolve-VehicleCatalog {
             Slug        = 'bmw-m4-gt3'
             DisplayName = 'BMW M4 GT3'
             IsGt3       = $true
+            DefaultPool = $true
             Aliases     = @('bmwm4gt3', 'bmw-m4-gt3', 'bmw m4 gt3', 'm4', 'bmw')
         },
         [pscustomobject]@{
@@ -151,7 +165,16 @@ function Resolve-VehicleCatalog {
             Slug        = 'mclaren-720s-gt3'
             DisplayName = 'McLaren 720S GT3'
             IsGt3       = $true
+            DefaultPool = $true
             Aliases     = @('mclaren720sgt3', 'mclaren-720s-gt3', 'mclaren 720s gt3', '720s', 'mclaren')
+        },
+        [pscustomobject]@{
+            CliId       = 'SU7'
+            Slug        = 'su7-ultra'
+            DisplayName = 'Xiaomi SU7 Ultra'
+            IsGt3       = $false
+            DefaultPool = $false
+            Aliases     = @('su7', 'su7-ultra', 'su7 ultra', 'xiaomi su7 ultra', 'ultra')
         }
     )
 }
@@ -211,15 +234,27 @@ function Resolve-TrackCatalog {
 }
 
 function Resolve-CameraCatalog {
-    # All 4 gameplay & broadcast camera modes supported by UnrealTour
-    # (TourChaseCamera::EView::{Close, Far, Hood} + Spectate Broadcast TV Director).
+    # v3 Showcase Policy: Default selection uses UnrealTour's first-person driving view (Hood —
+    # authentic cowl-mounted first-person camera in FTourChaseCamera::EView::Hood; no separate
+    # Cockpit enum exists). Chase and TV Director views remain available strictly via explicit
+    # -Camera override and are excluded from default selection (DefaultPool = $false).
     return @(
+        [pscustomobject]@{
+            Id           = 'Hood'
+            Slug         = 'hood'
+            DisplayName  = 'Hood (First-Person)'
+            IniView      = 'hood'
+            IsTvDirector = $false
+            DefaultPool  = $true
+            Aliases      = @('hood', 'cowl', 'bonnet', 'fpv', 'first-person', 'firstperson', 'cockpit')
+        },
         [pscustomobject]@{
             Id           = 'Close'
             Slug         = 'close-chase'
             DisplayName  = 'Close Chase'
             IniView      = 'close'
             IsTvDirector = $false
+            DefaultPool  = $false
             Aliases      = @('close', 'close-chase', 'close chase', 'chase')
         },
         [pscustomobject]@{
@@ -228,15 +263,8 @@ function Resolve-CameraCatalog {
             DisplayName  = 'Far Chase'
             IniView      = 'far'
             IsTvDirector = $false
+            DefaultPool  = $false
             Aliases      = @('far', 'far-chase', 'far chase')
-        },
-        [pscustomobject]@{
-            Id           = 'Hood'
-            Slug         = 'hood'
-            DisplayName  = 'Hood'
-            IniView      = 'hood'
-            IsTvDirector = $false
-            Aliases      = @('hood', 'cowl', 'bonnet')
         },
         [pscustomobject]@{
             Id           = 'TvDirector'
@@ -244,6 +272,7 @@ function Resolve-CameraCatalog {
             DisplayName  = 'TV Director'
             IniView      = 'close'
             IsTvDirector = $true
+            DefaultPool  = $false
             Aliases      = @('tvdirector', 'tv-director', 'tv director', 'tv', 'broadcast', 'spectate')
         }
     )
@@ -256,8 +285,14 @@ function Select-CatalogItem {
         [string]$KindName
     )
     if ([string]::IsNullOrWhiteSpace($Requested)) {
-        $pickIdx = Get-CryptoRandomIndex -Count $Catalog.Count
-        return $Catalog[$pickIdx]
+        $pool = @($Catalog | Where-Object {
+            -not ($_.PSObject.Properties.Name -contains 'DefaultPool') -or $_.DefaultPool
+        })
+        if ($pool.Count -eq 0) {
+            throw "Default selection pool for $KindName is empty."
+        }
+        $pickIdx = Get-CryptoRandomIndex -Count $pool.Count
+        return $pool[$pickIdx]
     }
     $norm = $Requested.Trim().ToLowerInvariant()
     foreach ($item in $Catalog) {
@@ -277,26 +312,11 @@ function Build-ShowcaseGridSlots {
         [int]$TotalCars,
         [int]$FocusIndex
     )
+    # Pure combustion GT3 field (all 5 GT3 manufacturers, ZERO EVs on the AI race grid).
+    # Places the focus vehicle cleanly at $FocusIndex (P3 or P4 by default) surrounded by
+    # distinct GT3 rivals ahead and behind so every manufacturer appears on track.
     $gt3All = @('GT3', 'Porsche992GT3R', 'MercedesAmgGT3Evo', 'BmwM4GT3', 'McLaren720SGT3')
     $slots = New-Object string[] $TotalCars
-
-    if (-not $ChosenCar.IsGt3) {
-        # SU7 Ultra focus: evenly-matched SU7 Ultra pack at the front (P1..P4) for intense
-        # lap-long slipstream & braking battles, backed by a diverse GT3 field in P5..P8.
-        $rearGt3 = @('GT3', 'Porsche992GT3R', 'MercedesAmgGT3Evo', 'McLaren720SGT3', 'BmwM4GT3')
-        for ($i = 0; $i -lt $TotalCars; $i++) {
-            if ($i -lt 4) {
-                $slots[$i] = 'SU7'
-            } else {
-                $slots[$i] = $rearGt3[($i - 4) % $rearGt3.Count]
-            }
-        }
-        $slots[$FocusIndex] = $ChosenCar.CliId
-        return $slots
-    }
-
-    # GT3 focus: full 8-car mixed GT3 grid representing all 5 GT3 manufacturers with the
-    # chosen vehicle placed cleanly in P2 or P3 ($FocusIndex) and distinct rival GT3s ahead/behind.
     $otherGt3 = @($gt3All | Where-Object { $_ -ne $ChosenCar.CliId })
     $slots[$FocusIndex] = $ChosenCar.CliId
     $cursor = 0
@@ -413,6 +433,219 @@ function Parse-ShowcaseLogMetrics {
     return $result
 }
 
+function Get-DefaultGoogleDriveDir {
+    # Construct 'G:\<My Drive (zh-CN)>\Video\UnrealTour' via Unicode codepoints so this script
+    # stays pure ASCII and immune to Windows PowerShell 5.1 vs pwsh BOM/codepage differences.
+    $myDriveZh = -join ([char[]]@(0x6211, 0x7684, 0x4E91, 0x7AEF, 0x786C, 0x76D8))
+    return (Join-Path (Join-Path 'G:\' $myDriveZh) 'Video\UnrealTour')
+}
+
+function Invoke-DriveFsDbQuery {
+    param(
+        [string]$MiseExePath,
+        [string]$FileName,
+        [string]$ParentFolderName,
+        [int64]$ExpectedSizeBytes
+    )
+    $pyCode = @'
+import glob, json, os, shutil, sqlite3, sys, tempfile
+
+file_name = sys.argv[1]
+parent_name = sys.argv[2]
+expected_size = int(sys.argv[3])
+
+root = os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Google', 'DriveFS')
+dbs = sorted(glob.glob(os.path.join(root, '*', 'metadata_sqlite_db')))
+if not dbs:
+    print(json.dumps({'found_db': False, 'error': 'DriveFS metadata_sqlite_db not found'}))
+    sys.exit(0)
+
+best = None
+for db in dbs:
+    tmp_dir = tempfile.mkdtemp(prefix='drivefs_ro_')
+    try:
+        tmp_db = os.path.join(tmp_dir, 'metadata_sqlite_db')
+        shutil.copy2(db, tmp_db)
+        for ext in ('-wal', '-shm'):
+            src_ext = db + ext
+            if os.path.exists(src_ext):
+                shutil.copy2(src_ext, tmp_db + ext)
+        con = sqlite3.connect('file:' + tmp_db + '?mode=ro', uri=True)
+        con.text_factory = bytes
+        cur = con.cursor()
+        ops_rows = cur.execute('SELECT id, proto FROM operations').fetchall()
+        ops_count = len(ops_rows)
+        fn_bytes = file_name.encode('utf-8')
+        ops_for_file = sum(1 for _, p in ops_rows if p and fn_bytes in p)
+
+        matched = None
+        if file_name:
+            rows = cur.execute(
+                'SELECT stable_id, id, local_title, file_size, is_folder, trashed '
+                'FROM items WHERE local_title = ? AND is_folder = 0 AND trashed = 0',
+                (file_name,)
+            ).fetchall()
+            for sid, cid_b, title_b, fsize, is_folder, trashed in rows:
+                cid = cid_b.decode('utf-8', 'replace') if cid_b else ''
+                parent_ok = True
+                if parent_name:
+                    p_ids = [r[0] for r in cur.execute(
+                        'SELECT parent_stable_id FROM stable_parents WHERE item_stable_id = ?',
+                        (sid,)
+                    ).fetchall()]
+                    parent_ok = False
+                    for pid in p_ids:
+                        prow = cur.execute('SELECT local_title FROM items WHERE stable_id = ?', (pid,)).fetchone()
+                        if prow and prow[0] and prow[0].decode('utf-8', 'replace').lower() == parent_name.lower():
+                            parent_ok = True
+                            break
+                if not parent_ok:
+                    continue
+                props = [
+                    k.decode('utf-8', 'replace')
+                    for (k,) in cur.execute(
+                        'SELECT key FROM item_properties WHERE item_stable_id = ?', (sid,)
+                    ).fetchall()
+                ]
+                canceled = ('upload-canceled' in props) or ('do-not-upload' in props)
+                cid_valid = bool(cid) and len(cid) >= 10 and (not cid.lower().startswith('local'))
+                size_ok = (expected_size <= 0) or (int(fsize or 0) == expected_size)
+                ops_for_item = ops_for_file
+                if cid_valid:
+                    cid_bytes = cid.encode('utf-8')
+                    ops_for_item = max(ops_for_item, sum(1 for _, p in ops_rows if p and cid_bytes in p))
+                candidate = {
+                    'found_db': True,
+                    'db_path': db,
+                    'found_item': True,
+                    'stable_id': int(sid),
+                    'cloud_id': cid,
+                    'cloud_id_valid': cid_valid,
+                    'file_size': int(fsize or 0),
+                    'expected_size': expected_size,
+                    'size_matches': size_ok,
+                    'upload_canceled': canceled,
+                    'operations_total': ops_count,
+                    'operations_for_item': ops_for_item,
+                    'uploaded': bool(cid_valid and size_ok and (not canceled) and ops_for_item == 0),
+                }
+                if matched is None or candidate['uploaded']:
+                    matched = candidate
+                    if matched['uploaded']:
+                        break
+        con.close()
+        if matched is not None:
+            best = matched
+            if matched['uploaded']:
+                break
+        elif best is None:
+            best = {
+                'found_db': True,
+                'db_path': db,
+                'found_item': False,
+                'operations_total': ops_count,
+                'operations_for_item': ops_for_file,
+                'uploaded': False,
+            }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+print(json.dumps(best or {'found_db': False, 'uploaded': False}))
+'@
+    $raw = ($pyCode | & $MiseExePath exec -- python - $FileName $ParentFolderName ([string]$ExpectedSizeBytes) | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($raw)) {
+        throw "DriveFS metadata query failed (exit=$LASTEXITCODE): $raw"
+    }
+    return ($raw | ConvertFrom-Json)
+}
+
+function Wait-GoogleDriveUpload {
+    param(
+        [string]$MiseExePath,
+        [string]$TargetPath,
+        [int64]$ExpectedSizeBytes,
+        [int]$TimeoutSeconds = 300
+    )
+    $fileName = Split-Path -Leaf $TargetPath
+    $parentName = Split-Path -Leaf (Split-Path -Parent $TargetPath)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $lastState = $null
+    $uploadedSinceSec = $null
+
+    while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        $state = Invoke-DriveFsDbQuery -MiseExePath $MiseExePath -FileName $fileName -ParentFolderName $parentName -ExpectedSizeBytes $ExpectedSizeBytes
+        $lastState = $state
+        if ($state.PSObject.Properties.Name -contains 'upload_canceled' -and $state.upload_canceled) {
+            throw "GoogleDriveFS marked '$fileName' as upload-canceled / do-not-upload."
+        }
+        if ($state.uploaded) {
+            # Wait briefly for global operations queue to hit 0 (or settle 6s with item uploaded & 0 item ops).
+            if ($state.operations_total -eq 0) {
+                $clock.Stop()
+                return [pscustomobject]@{
+                    Verified          = $true
+                    CloudId           = [string]$state.cloud_id
+                    CloudUrl          = ('https://drive.google.com/file/d/{0}/view' -f $state.cloud_id)
+                    FileSizeBytes     = [int64]$state.file_size
+                    OperationsPending = [int]$state.operations_total
+                    ElapsedSec        = [math]::Round($clock.Elapsed.TotalSeconds, 2)
+                    DriveDbPath       = [string]$state.db_path
+                }
+            }
+            if ($null -eq $uploadedSinceSec) {
+                $uploadedSinceSec = $clock.Elapsed.TotalSeconds
+            } elseif (($clock.Elapsed.TotalSeconds - $uploadedSinceSec) -ge 6.0) {
+                $clock.Stop()
+                return [pscustomobject]@{
+                    Verified          = $true
+                    CloudId           = [string]$state.cloud_id
+                    CloudUrl          = ('https://drive.google.com/file/d/{0}/view' -f $state.cloud_id)
+                    FileSizeBytes     = [int64]$state.file_size
+                    OperationsPending = [int]$state.operations_total
+                    ElapsedSec        = [math]::Round($clock.Elapsed.TotalSeconds, 2)
+                    DriveDbPath       = [string]$state.db_path
+                }
+            }
+        }
+        Start-Sleep -Seconds 2
+    }
+
+    $diag = if ($lastState) { ($lastState | ConvertTo-Json -Compress) } else { 'no-state' }
+    throw ("Timed out after {0}s waiting for GoogleDriveFS to upload '{1}'. Last state: {2}" -f $TimeoutSeconds, $fileName, $diag)
+}
+
+function Wait-DriveFsOperationsIdle {
+    param(
+        [string]$MiseExePath,
+        [int]$TimeoutSeconds = 30
+    )
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        $state = Invoke-DriveFsDbQuery -MiseExePath $MiseExePath -FileName '' -ParentFolderName '' -ExpectedSizeBytes 0
+        if ($state.found_db -and $state.operations_total -eq 0) {
+            return $true
+        }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
+
+function Prune-OldShowcaseMp4s {
+    param(
+        [string]$DirectoryPath,
+        [string]$KeepFileName
+    )
+    $removed = @()
+    $existing = @(Get-ChildItem -LiteralPath $DirectoryPath -Filter '*.mp4' -File -ErrorAction SilentlyContinue)
+    foreach ($f in $existing) {
+        if ($f.Name -ieq $KeepFileName) { continue }
+        if ($f.Name -match '_keep') { continue }
+        Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
+        $removed += $f.Name
+    }
+    return $removed
+}
+
 function Measure-AudioVolumeDb {
     param(
         [string]$FfmpegPath,
@@ -452,6 +685,7 @@ $uprojectPath = Join-Path $resolvedProjectRoot 'UnrealTour.uproject'
 $moduleDll = Join-Path $resolvedProjectRoot 'Binaries\Win64\UnrealEditor-UnrealTour.dll'
 $ueRoot = if ($env:UE_ROOT) { $env:UE_ROOT } else { 'C:\Program Files\Epic Games\UE_5.9' }
 $ueExe = Join-Path $ueRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
+$resolvedGoogleDriveDir = if ([string]::IsNullOrWhiteSpace($GoogleDriveDir)) { Get-DefaultGoogleDriveDir } else { $GoogleDriveDir }
 
 if (-not (Test-Path -LiteralPath $uprojectPath)) {
     throw "UnrealTour.uproject not found at '$uprojectPath'."
@@ -465,7 +699,7 @@ if (-not (Test-Path -LiteralPath $ueExe)) {
 if (-not (Test-Path -LiteralPath $GpuLockScript)) {
     throw "GPU lock wrapper not found at '$GpuLockScript'."
 }
-if (-not $SkipUpload -and -not (Test-Path -LiteralPath $OssUploadScript)) {
+if (-not $SkipUpload -and $Destination -eq 'Oss' -and -not (Test-Path -LiteralPath $OssUploadScript)) {
     throw "OSS upload helper not found at '$OssUploadScript'."
 }
 
@@ -481,8 +715,8 @@ $chosenCar = Select-CatalogItem -Catalog $vehicles -Requested $Car -KindName 've
 $chosenTrack = Select-CatalogItem -Catalog $tracks -Requested $Track -KindName 'track'
 $chosenCamera = Select-CatalogItem -Catalog $cameras -Requested $Camera -KindName 'camera'
 
-# Uniform random P2 or P3 focus slot unless overridden via -GridPos 2|3.
-$chosenGridPos = if ($GridPos -in @(2, 3)) { $GridPos } else { @(2, 3)[(Get-CryptoRandomIndex -Count 2)] }
+# Uniform random P3 or P4 focus slot unless overridden via -GridPos 1..8.
+$chosenGridPos = if ($GridPos -ge 1 -and $GridPos -le $SpectateAiCount) { $GridPos } else { @(3, 4)[(Get-CryptoRandomIndex -Count 2)] }
 $focusCarIndex = $chosenGridPos - 1
 $gridPosLabel = 'P{0}' -f $chosenGridPos
 $gridSlots = Build-ShowcaseGridSlots -ChosenCar $chosenCar -TotalCars $SpectateAiCount -FocusIndex $focusCarIndex
@@ -492,14 +726,27 @@ $commitSha = Get-GitShortSha -RepoPath $resolvedProjectRoot
 $stamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
 $prefixClean = $OssPrefix.Trim('/')
 $fileStem = '{0}_{1}_{2}_{3}_{4}_p{5}' -f $stamp, $commitSha, $chosenTrack.Slug, $chosenCar.Slug, $chosenCamera.Slug, $chosenGridPos
-$objectKey = '{0}/{1}.mp4' -f $prefixClean, $fileStem
+$mp4FileName = '{0}.mp4' -f $fileStem
+$objectKey = '{0}/{1}' -f $prefixClean, $mp4FileName
+$driveTargetPath = Join-Path $resolvedGoogleDriveDir $mp4FileName
+$myDrivePrefix = ('G:\' + (-join ([char[]]@(0x6211, 0x7684, 0x4E91, 0x7AEF, 0x786C, 0x76D8))) + '\')
+$driveRelFolder = if ($resolvedGoogleDriveDir.StartsWith($myDrivePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $resolvedGoogleDriveDir.Substring($myDrivePrefix.Length).Trim('\').Replace('\', '/')
+} else {
+    (Split-Path -Leaf $resolvedGoogleDriveDir)
+}
+$driveRelPath = '{0}/{1}' -f $driveRelFolder, $mp4FileName
 
-Write-ShowcaseLog ("Selected Showcase Run (v2): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} quality={10} {11}x{12}@{13}fps tod={14} weather={15}" -f `
+Write-ShowcaseLog ("Selected Showcase Run (v3): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} quality={10} {11}x{12}@{13}fps tod={14} weather={15} dest={16}" -f `
     $commitSha, $chosenTrack.DisplayName, $chosenTrack.CliId, $chosenCar.DisplayName, $chosenCar.CliId, `
     $gridPosLabel, $focusCarIndex, $SpectateAiCount, $AiDifficulty, $chosenCamera.DisplayName, `
-    $Quality, $Width, $Height, $Fps, $TimeOfDay, $Weather)
+    $Quality, $Width, $Height, $Fps, $TimeOfDay, $Weather, $Destination)
 Write-ShowcaseLog ("Grid Lineup (P1..P{0}): {1}" -f $SpectateAiCount, $gridSlotsCsv)
-Write-ShowcaseLog ("Target OSS ObjectKey: {0}" -f $objectKey)
+if ($Destination -eq 'GoogleDrive') {
+    Write-ShowcaseLog ("Target Google Drive Path: {0} (keepPrevious={1})" -f $driveTargetPath, [bool]$KeepPrevious)
+} else {
+    Write-ShowcaseLog ("Target OSS ObjectKey: {0}" -f $objectKey)
+}
 
 $workDir = Join-Path $resolvedProjectRoot ("Saved\ShowcaseLap\work_{0}" -f $fileStem)
 $framesStageDir = Join-Path $workDir 'frames'
@@ -555,6 +802,7 @@ if ($DryRun) {
         DryRun          = $true
         CommitSha       = $commitSha
         ProjectRoot     = $resolvedProjectRoot
+        Destination     = $Destination
         Track           = $chosenTrack.DisplayName
         TrackId         = $chosenTrack.CliId
         Car             = $chosenCar.DisplayName
@@ -573,7 +821,12 @@ if ($DryRun) {
         Weather         = $Weather
         HudComposited   = $true
         AudioCaptureWav = $audioWavPath
-        ObjectKey       = $objectKey
+        FileName        = $mp4FileName
+        GoogleDriveDir  = $resolvedGoogleDriveDir
+        GoogleDrivePath = $driveTargetPath
+        GoogleDriveRel  = $driveRelPath
+        KeepPrevious    = [bool]$KeepPrevious
+        ObjectKey       = if ($Destination -eq 'Oss') { $objectKey } else { '' }
         UeExe           = $ueExe
         UeArgs          = $ueArgs
     }
@@ -598,6 +851,7 @@ $capturedFrameCount = 0
 $usedStartFrame = 0
 $ueExitCode = -1
 $uploadResult = $null
+$publishSucceeded = $false
 
 try {
     Write-ShowcaseLog ("Acquiring GPU lock and launching offscreen 8-car 1-lap HUD+Audio capture (timeout={0}s)..." -f $CaptureTimeoutSeconds)
@@ -778,49 +1032,115 @@ try {
         Copy-Item -LiteralPath $mp4Path -Destination $SaveMp4CopyPath -Force
     }
 
-    # Upload to Alibaba Cloud OSS via mise-managed Python stdlib script.
+    # Publish verified MP4 to selected destination (default: Google Drive via GoogleDriveFS;
+    # Alibaba Cloud OSS only when explicitly opted in via -Destination Oss).
     $presignedUrl = ''
     $expiresUtc = ''
     $ossVerify = $null
+    $googleDriveResult = $null
+    $prunedPreviousFiles = @()
+    $publishSucceeded = $false
+
     if (-not $SkipUpload) {
-        Write-ShowcaseLog ("Uploading {0} MB MP4 to OSS ({1}/{2})..." -f $fileSizeMB, $OssBucket, $objectKey)
-        $pyOut = (& $miseExe exec -- python $OssUploadScript `
-            --file $mp4Path `
-            --object-key $objectKey `
-            --profile $OssProfile `
-            --bucket $OssBucket `
-            --endpoint $OssEndpoint `
-            --expires-days $ExpiresDays `
-            --json | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) {
-            throw "OSS upload failed (exit=$LASTEXITCODE): $pyOut"
-        }
-        $uploadResult = $pyOut | ConvertFrom-Json
-        $presignedUrl = [string]$uploadResult.presigned_url
-        $expiresUtc = if ($uploadResult.expires_utc -is [DateTime]) {
-            $uploadResult.expires_utc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        if ($Destination -eq 'GoogleDrive') {
+            $driveRoot = [System.IO.Path]::GetPathRoot($resolvedGoogleDriveDir)
+            if (-not (Test-Path -LiteralPath $driveRoot)) {
+                throw "Google Drive mount '$driveRoot' is not available. Ensure Google Drive for Desktop (GoogleDriveFS) is running."
+            }
+            $driveFsProc = @(Get-Process -Name 'GoogleDriveFS' -ErrorAction SilentlyContinue)
+            if ($driveFsProc.Count -eq 0) {
+                throw "GoogleDriveFS process is not running; cannot verify cloud upload to '$resolvedGoogleDriveDir'."
+            }
+            if (-not (Test-Path -LiteralPath $resolvedGoogleDriveDir)) {
+                $null = New-Item -ItemType Directory -Force -Path $resolvedGoogleDriveDir
+                Write-ShowcaseLog ("Created Google Drive folder: {0}" -f $resolvedGoogleDriveDir)
+            }
+            Write-ShowcaseLog ("Copying {0} MB verified MP4 to Google Drive ({1})..." -f $fileSizeMB, $driveTargetPath)
+            Copy-Item -LiteralPath $mp4Path -Destination $driveTargetPath -Force
+            if (-not (Test-Path -LiteralPath $driveTargetPath)) {
+                throw "Failed to copy MP4 to Google Drive target '$driveTargetPath'."
+            }
+            $copiedLen = [int64](Get-Item -LiteralPath $driveTargetPath).Length
+            if ($copiedLen -ne $fileSizeBytes) {
+                throw ("Copied file size mismatch on Google Drive ({0} bytes vs expected {1} bytes)." -f $copiedLen, $fileSizeBytes)
+            }
+
+            Write-ShowcaseLog ("Waiting for GoogleDriveFS cloud upload completion (timeout={0}s)..." -f $DriveUploadTimeoutSeconds)
+            $driveVerify = Wait-GoogleDriveUpload `
+                -MiseExePath $miseExe `
+                -TargetPath $driveTargetPath `
+                -ExpectedSizeBytes $fileSizeBytes `
+                -TimeoutSeconds $DriveUploadTimeoutSeconds
+            Write-ShowcaseLog ("Google Drive cloud upload VERIFIED: cloudId={0} size={1}B elapsed={2}s pendingOps={3}" -f `
+                $driveVerify.CloudId, $driveVerify.FileSizeBytes, $driveVerify.ElapsedSec, $driveVerify.OperationsPending) 'OK'
+
+            if (-not $KeepPrevious) {
+                $prunedPreviousFiles = @(Prune-OldShowcaseMp4s -DirectoryPath $resolvedGoogleDriveDir -KeepFileName $mp4FileName)
+                if ($prunedPreviousFiles.Count -gt 0) {
+                    Write-ShowcaseLog ("Pruned {0} older showcase MP4(s) from Google Drive: {1}" -f `
+                        $prunedPreviousFiles.Count, ($prunedPreviousFiles -join ', '))
+                    $null = Wait-DriveFsOperationsIdle -MiseExePath $miseExe -TimeoutSeconds 30
+                }
+            }
+
+            $googleDriveResult = [ordered]@{
+                Directory           = $resolvedGoogleDriveDir
+                FilePath            = $driveTargetPath
+                DriveRelativePath   = $driveRelPath
+                FileName            = $mp4FileName
+                CloudId             = $driveVerify.CloudId
+                CloudUrl            = $driveVerify.CloudUrl
+                VerifiedSizeBytes   = $driveVerify.FileSizeBytes
+                UploadElapsedSec    = $driveVerify.ElapsedSec
+                OperationsPending   = $driveVerify.OperationsPending
+                PrunedPreviousFiles = $prunedPreviousFiles
+                KeepPrevious        = [bool]$KeepPrevious
+            }
+            $publishSucceeded = $true
         } else {
-            [string]$uploadResult.expires_utc
+            Write-ShowcaseLog ("Uploading {0} MB MP4 to OSS ({1}/{2})..." -f $fileSizeMB, $OssBucket, $objectKey)
+            $pyOut = (& $miseExe exec -- python $OssUploadScript `
+                --file $mp4Path `
+                --object-key $objectKey `
+                --profile $OssProfile `
+                --bucket $OssBucket `
+                --endpoint $OssEndpoint `
+                --expires-days $ExpiresDays `
+                --json | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) {
+                throw "OSS upload failed (exit=$LASTEXITCODE): $pyOut"
+            }
+            $uploadResult = $pyOut | ConvertFrom-Json
+            $presignedUrl = [string]$uploadResult.presigned_url
+            $expiresUtc = if ($uploadResult.expires_utc -is [DateTime]) {
+                $uploadResult.expires_utc.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+            } else {
+                [string]$uploadResult.expires_utc
+            }
+            $ossVerify = [ordered]@{
+                PutStatus           = $uploadResult.put_status
+                GetRangeStatus      = $uploadResult.get_range_status
+                SignedHeadStatus    = $uploadResult.signed_head_status
+                DirectHeadStatus    = $uploadResult.direct_head_status
+                VerifiedContentType = $uploadResult.verified_content_type
+                VerifiedLengthBytes = $uploadResult.verified_content_length
+            }
+            $publishSucceeded = $true
+            Write-ShowcaseLog ("OSS upload + verification PASS (GET_RANGE={0}, SIGNED_HEAD={1}, Content-Type={2})." -f `
+                $uploadResult.get_range_status, $uploadResult.signed_head_status, $uploadResult.verified_content_type) 'OK'
         }
-        $ossVerify = [ordered]@{
-            PutStatus           = $uploadResult.put_status
-            GetRangeStatus      = $uploadResult.get_range_status
-            SignedHeadStatus    = $uploadResult.signed_head_status
-            DirectHeadStatus    = $uploadResult.direct_head_status
-            VerifiedContentType = $uploadResult.verified_content_type
-            VerifiedLengthBytes = $uploadResult.verified_content_length
-        }
-        Write-ShowcaseLog ("OSS upload + verification PASS (GET_RANGE={0}, SIGNED_HEAD={1}, Content-Type={2})." -f `
-            $uploadResult.get_range_status, $uploadResult.signed_head_status, $uploadResult.verified_content_type) 'OK'
     }
 
     $summary = [ordered]@{
         Status           = 'succeeded'
-        ObjectKey        = $objectKey
+        Destination      = $Destination
+        FileName         = $mp4FileName
+        GoogleDrive      = $googleDriveResult
+        ObjectKey        = if ($Destination -eq 'Oss') { $objectKey } else { '' }
         PresignedUrl     = $presignedUrl
         ExpiresUtc       = $expiresUtc
-        Bucket           = $OssBucket
-        Endpoint         = $OssEndpoint
+        Bucket           = if ($Destination -eq 'Oss') { $OssBucket } else { '' }
+        Endpoint         = if ($Destination -eq 'Oss') { $OssEndpoint } else { '' }
         CommitSha        = $commitSha
         Track            = $chosenTrack.DisplayName
         TrackId          = $chosenTrack.CliId
@@ -878,7 +1198,7 @@ try {
             if (Test-Path -LiteralPath $audioWavPath) {
                 Remove-Item -LiteralPath $audioWavPath -Force -ErrorAction SilentlyContinue
             }
-            if (-not $SkipUpload -and $null -ne $uploadResult) {
+            if (-not $SkipUpload -and $publishSucceeded) {
                 Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
             }
         }

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Post-Build Epic 4K 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v5: 4K 3840x2160@30fps Default + Pure-GT3 Grid + Default Rear Chase Camera + P3/P4 Focus + Live HUD + Synced Game Audio + Weather Override + Google Drive Default).
+    Post-Build Epic 4K 1-Lap 8-Car Pure-GT3 Race Showcase Publisher (v6: Async Raw-Frame Pipe to ffmpeg h264_nvenc + 4K 3840x2160@30fps Default + Pure-GT3 Grid + Default Rear Chase Camera + P3/P4 Focus + Live HUD + Synced Game Audio + Weather Override + Google Drive Default).
 
 .DESCRIPTION
     Selects a uniform-random combustion GT3 race car (5 GT3 models -- ZERO EVs by default),
@@ -14,18 +14,20 @@
     clear/cloudy/overcast/light-rain/heavy-rain/dry-to-rain/rain-to-dry/dynamic) strictly offscreen
     under Tools/WithGpuLock.ps1 with:
       1) Full composited viewport + live English-only in-race Slate HUD & bottom proximity radar
-         (-TourCaptureMovieDir, capturing UI via Slate TakeScreenshot instead of -DUMPMOVIE),
+         piped asynchronously as raw BGRA frames directly to ffmpeg h264_nvenc (-TourCaptureVideoOut,
+         with automatic probe/fallback to libx264; legacy -TourCaptureMovieDir PNG sequence mode
+         remains supported via -CaptureMode PngSequence),
       2) 8-car High-difficulty pure-GT3 wheel-to-wheel pack focused on P3 or P4 (ZERO EVs on grid),
       3) Frame-synchronized 48 kHz stereo PCM game audio (-TourCaptureAudioWav)
          synthesized directly from TourSound::FVoice in lockstep with each captured
          30 FPS video frame (zero speaker playback, zero WASAPI loopback drift).
-    Muxes video + audio into a high-quality 4K UHD (3840x2160 @ 30fps) H.264 (High@L5.1,
-    yuv420p, CRF 20) + 192 kbps AAC faststart MP4 via ffmpeg, verifies both streams + audio
-    loudness (non-silent, non-clipping) + A/V sync duration delta, publishes by default to
-    Google Drive (G:\<My Drive>\Video\UnrealTour\) via GoogleDriveFS, waits until GoogleDriveFS
-    confirms cloud upload completion in its local metadata SQLite DB, retains only the
-    single latest showcase MP4 by default (pruning older *.mp4 files unless they contain
-    '_keep' or -KeepPrevious is specified), cleans up temporary raw PNG/WAV files, and
+    Fast-muxes the NVENC/x264 H.264 stream (-c:v copy, High@L5.1, yuv420p) + 192 kbps AAC faststart
+    MP4 via ffmpeg, verifies both streams + exact frame count + audio loudness (non-silent,
+    non-clipping) + A/V sync duration delta, extracts optional SampleFramesDir proof PNGs directly
+    from the final MP4, publishes by default to Google Drive (G:\<My Drive>\Video\UnrealTour\) via
+    GoogleDriveFS, waits until GoogleDriveFS confirms cloud upload completion in its local metadata
+    SQLite DB, retains only the single latest showcase MP4 by default (pruning older *.mp4 files
+    unless they contain '_keep' or -KeepPrevious is specified), cleans up temporary files, and
     outputs a structured JSON summary.
     Alibaba Cloud OSS upload (-Destination Oss) remains available only as an explicit
     non-default opt-in (reading ~/.aws/credentials [unrealtour-oss] at runtime -- zero
@@ -68,6 +70,15 @@ param(
     [string]$TimeOfDay = 'noon',
     [ValidateSet('clear', 'cloudy', 'overcast', 'light-rain', 'heavy-rain', 'dry-to-rain', 'rain-to-dry', 'dynamic')]
     [string]$Weather = 'clear',
+    [ValidateSet('VideoPipe', 'PngSequence')]
+    [string]$CaptureMode = 'VideoPipe',
+    [ValidateSet('auto', 'h264_nvenc', 'libx264')]
+    [string]$VideoEncoder = 'auto',
+    [string]$VideoPreset = '',
+    [ValidateRange(0, 51)]
+    [int]$VideoQuality = 0,
+    [ValidateRange(0, 100000)]
+    [int]$MaxFrames = 0,
     [ValidateSet('GoogleDrive', 'Oss')]
     [string]$Destination = 'GoogleDrive',
     [string]$GoogleDriveDir = '',
@@ -94,6 +105,38 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# --- Named Pipeline Constants (unit + rationale; zero raw magic numbers) ---
+$PIPELINE_VERSION               = 'v6-4k-nvenc-pipe'
+$DEFAULT_NVENC_PRESET           = 'p4'
+$DEFAULT_NVENC_CQ               = 19
+$DEFAULT_X264_PRESET            = 'medium'
+$DEFAULT_X264_CRF               = 20
+$VIDEO_PROFILE                  = 'high'
+$VIDEO_PIXEL_FORMAT             = 'yuv420p'
+$H264_LEVEL_42                  = '4.2'
+$H264_LEVEL_51                  = '5.1'
+$H264_LEVEL_52                  = '5.2'
+$H264_L42_MAX_WIDTH_PX          = 1920
+$H264_L42_MAX_HEIGHT_PX         = 1080
+$H264_L51_MAX_PIXELS_PER_SEC    = [int64]3840 * 2160 * 30
+$AUDIO_CODEC                    = 'aac'
+$AUDIO_BITRATE_KBPS             = 192
+$AUDIO_SAMPLE_RATE_HZ           = 48000
+$AUDIO_CHANNELS                 = 2
+$WAV_HEADER_MIN_BYTES           = 44
+$MIN_CAPTURED_FRAMES            = 30
+$MAX_AV_SYNC_DELTA_SEC          = 0.25
+$MIN_AUDIO_MEAN_DB              = -60.0
+$MIN_AUDIO_MAX_DB               = -30.0
+$MAX_AUDIO_PEAK_DB              = 0.05
+$SAMPLE_FRAME_FRACTIONS         = @(0.10, 0.50, 0.85)
+$SAMPLE_FRAME_MIN_TIME_SEC      = 0.5
+$LEGACY_DARK_FRAME0_SIZE_RATIO  = 0.25
+$DRIVE_SETTLE_SECONDS           = 6.0
+$DRIVE_POLL_INTERVAL_SECONDS    = 2
+$DRIVE_IDLE_TIMEOUT_SECONDS     = 30
+$EXIT_CODE_TIMEOUT              = 124
 
 $ScriptDir = $PSScriptRoot
 $GpuLockScript = Join-Path $ScriptDir 'WithGpuLock.ps1'
@@ -417,23 +460,47 @@ FrameGeneration=0
 function Parse-ShowcaseLogMetrics {
     param([string]$LogPath)
     $result = [ordered]@{
-        Passed       = $false
-        FocusLapTime = $null
-        FocusRank    = $null
-        AudioRmsDb   = $null
-        AudioPeakDb  = $null
+        Passed               = $false
+        FocusLapTime         = $null
+        FocusRank            = $null
+        Frames               = $null
+        AudioRmsDb           = $null
+        AudioPeakDb          = $null
+        PipeClosed           = $false
+        PipeEncoder          = ''
+        PipeFramesRequested  = $null
+        PipeFramesCaptured   = $null
+        PipeFramesWritten    = $null
+        PipeAvgReadbackMs    = $null
+        PipeAvgWallMs        = $null
+        PipeWallSec          = $null
+        PipeStalls           = $null
+        PipeFfmpegExit       = $null
     }
     if (-not (Test-Path -LiteralPath $LogPath)) { return $result }
     $content = Get-Content -LiteralPath $LogPath -ErrorAction SilentlyContinue
     if (-not $content) { return $result }
 
     foreach ($line in $content) {
-        if ($line -match 'TOUR SHOWCASE CAPTURE PASS\s+laps=\d+\s+focusCar=\d+\s+focusRank=(\d+)\s+focusLapTime=([\d.]+)s.*audioRmsDb=([-\d.]+)\s+audioPeakDb=([-\d.]+)') {
+        if ($line -match 'TOUR SHOWCASE CAPTURE PASS\s+laps=\d+\s+focusCar=\d+\s+focusRank=(\d+)\s+focusLapTime=([\d.]+)s.*frames=(\d+).*audioRmsDb=([-\d.]+)\s+audioPeakDb=([-\d.]+)') {
             $result.Passed = $true
             $result.FocusRank = [int]$Matches[1]
             $result.FocusLapTime = [math]::Round([double]$Matches[2], 3)
-            $result.AudioRmsDb = [math]::Round([double]$Matches[3], 1)
-            $result.AudioPeakDb = [math]::Round([double]$Matches[4], 1)
+            $result.Frames = [int]$Matches[3]
+            $result.AudioRmsDb = [math]::Round([double]$Matches[4], 1)
+            $result.AudioPeakDb = [math]::Round([double]$Matches[5], 1)
+        }
+        if ($line -match 'TOUR CAPTURE VIDEO PIPE closed=(\d+)\s+encoder=(\S+)\s+path=.*\s+framesRequested=(\d+)\s+framesCaptured=(\d+)\s+framesWritten=(\d+)\s+avgReadbackMs=([\d.]+)\s+avgWallMs=([\d.]+)\s+wallSec=([\d.]+)\s+stalls=(\d+)\s+bytes=\d+\s+ffmpegExit=(-?\d+)') {
+            $result.PipeClosed = ([int]$Matches[1] -eq 1)
+            $result.PipeEncoder = [string]$Matches[2]
+            $result.PipeFramesRequested = [int]$Matches[3]
+            $result.PipeFramesCaptured = [int]$Matches[4]
+            $result.PipeFramesWritten = [int]$Matches[5]
+            $result.PipeAvgReadbackMs = [math]::Round([double]$Matches[6], 2)
+            $result.PipeAvgWallMs = [math]::Round([double]$Matches[7], 2)
+            $result.PipeWallSec = [math]::Round([double]$Matches[8], 2)
+            $result.PipeStalls = [int]$Matches[9]
+            $result.PipeFfmpegExit = [int]$Matches[10]
         }
     }
     return $result
@@ -600,7 +667,7 @@ function Wait-GoogleDriveUpload {
             }
             if ($null -eq $uploadedSinceSec) {
                 $uploadedSinceSec = $clock.Elapsed.TotalSeconds
-            } elseif (($clock.Elapsed.TotalSeconds - $uploadedSinceSec) -ge 6.0) {
+            } elseif (($clock.Elapsed.TotalSeconds - $uploadedSinceSec) -ge $DRIVE_SETTLE_SECONDS) {
                 $clock.Stop()
                 return [pscustomobject]@{
                     Verified          = $true
@@ -613,7 +680,7 @@ function Wait-GoogleDriveUpload {
                 }
             }
         }
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds $DRIVE_POLL_INTERVAL_SECONDS
     }
 
     $diag = if ($lastState) { ($lastState | ConvertTo-Json -Compress) } else { 'no-state' }
@@ -623,7 +690,7 @@ function Wait-GoogleDriveUpload {
 function Wait-DriveFsOperationsIdle {
     param(
         [string]$MiseExePath,
-        [int]$TimeoutSeconds = 30
+        [int]$TimeoutSeconds = $DRIVE_IDLE_TIMEOUT_SECONDS
     )
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
@@ -631,7 +698,7 @@ function Wait-DriveFsOperationsIdle {
         if ($state.found_db -and $state.operations_total -eq 0) {
             return $true
         }
-        Start-Sleep -Seconds 2
+        Start-Sleep -Seconds $DRIVE_POLL_INTERVAL_SECONDS
     }
     return $false
 }
@@ -730,14 +797,27 @@ $gridSlotsCsv = $gridSlots -join ','
 
 $weatherNorm = $Weather.ToLowerInvariant()
 $weatherSuffix = if ($weatherNorm -ne 'clear') { '_{0}' -f $weatherNorm } else { '' }
-$videoProfile = 'high'
-$videoCrf = 20
-$h264Level = if (([int64]$Width * [int64]$Height * [int64]$Fps) -gt ([int64]3840 * 2160 * 30)) {
-    '5.2'
-} elseif ($Width -gt 1920 -or $Height -gt 1080) {
-    '5.1'
+$videoProfile = $VIDEO_PROFILE
+$effectiveVideoQuality = if ($VideoQuality -gt 0) {
+    $VideoQuality
+} elseif ($CaptureMode -eq 'PngSequence' -or $VideoEncoder -eq 'libx264') {
+    $DEFAULT_X264_CRF
 } else {
-    '4.2'
+    $DEFAULT_NVENC_CQ
+}
+$effectiveVideoPreset = if (-not [string]::IsNullOrWhiteSpace($VideoPreset)) {
+    $VideoPreset
+} elseif ($CaptureMode -eq 'PngSequence' -or $VideoEncoder -eq 'libx264') {
+    $DEFAULT_X264_PRESET
+} else {
+    $DEFAULT_NVENC_PRESET
+}
+$h264Level = if (([int64]$Width * [int64]$Height * [int64]$Fps) -gt $H264_L51_MAX_PIXELS_PER_SEC) {
+    $H264_LEVEL_52
+} elseif ($Width -gt $H264_L42_MAX_WIDTH_PX -or $Height -gt $H264_L42_MAX_HEIGHT_PX) {
+    $H264_LEVEL_51
+} else {
+    $H264_LEVEL_42
 }
 
 $commitSha = Get-GitShortSha -RepoPath $resolvedProjectRoot
@@ -755,11 +835,11 @@ $driveRelFolder = if ($resolvedGoogleDriveDir.StartsWith($myDrivePrefix, [System
 }
 $driveRelPath = '{0}/{1}' -f $driveRelFolder, $mp4FileName
 
-Write-ShowcaseLog ("Selected Showcase Run (v5-4k): commit={0} track={1} ({2}) car={3} ({4}) gridPos={5} (focusIdx={6}) field={7}x{8} camera={9} (id={10}, iniView={11}) quality={12} {13}x{14}@{15}fps h264={16}@L{17}/crf{18} tod={19} weather={20} dest={21}" -f `
-    $commitSha, $chosenTrack.DisplayName, $chosenTrack.CliId, $chosenCar.DisplayName, $chosenCar.CliId, `
+Write-ShowcaseLog ("Selected Showcase Run ({0}): commit={1} track={2} ({3}) car={4} ({5}) gridPos={6} (focusIdx={7}) field={8}x{9} camera={10} (id={11}, iniView={12}) quality={13} {14}x{15}@{16}fps mode={17} encoder={18} preset={19} h264={20}@L{21}/q{22} tod={23} weather={24} dest={25}" -f `
+    $PIPELINE_VERSION, $commitSha, $chosenTrack.DisplayName, $chosenTrack.CliId, $chosenCar.DisplayName, $chosenCar.CliId, `
     $gridPosLabel, $focusCarIndex, $SpectateAiCount, $AiDifficulty, $chosenCamera.DisplayName, `
     $chosenCamera.Id, $chosenCamera.IniView, `
-    $Quality, $Width, $Height, $Fps, $videoProfile, $h264Level, $videoCrf, $TimeOfDay, $weatherNorm, $Destination)
+    $Quality, $Width, $Height, $Fps, $CaptureMode, $VideoEncoder, $effectiveVideoPreset, $videoProfile, $h264Level, $effectiveVideoQuality, $TimeOfDay, $weatherNorm, $Destination)
 Write-ShowcaseLog ("Grid Lineup (P1..P{0}): {1}" -f $SpectateAiCount, $gridSlotsCsv)
 if ($Destination -eq 'GoogleDrive') {
     Write-ShowcaseLog ("Target Google Drive Path: {0} (keepPrevious={1})" -f $driveTargetPath, [bool]$KeepPrevious)
@@ -769,6 +849,7 @@ if ($Destination -eq 'GoogleDrive') {
 
 $workDir = Join-Path $resolvedProjectRoot ("Saved\ShowcaseLap\work_{0}" -f $fileStem)
 $framesStageDir = Join-Path $workDir 'frames'
+$rawVideoMp4Path = Join-Path $workDir 'capture_video.mp4'
 $audioWavPath = Join-Path $workDir 'capture_audio.wav'
 $settingsIniPath = Join-Path $workDir 'showcase_settings.ini'
 $gameLogPath = Join-Path $workDir 'game.log'
@@ -777,7 +858,8 @@ $mp4Path = Join-Path $workDir ("{0}.mp4" -f $fileStem)
 $camModeArg = if ($chosenCamera.IsTvDirector) { '-TourTvCam' } else { '-TourNoTvCam' }
 
 # Build UnrealEditor arguments (strictly offscreen, unattended, zero popups, zero fullscreen,
-# HUD-composited per-frame capture via -TourCaptureMovieDir + locked 48 kHz WAV via -TourCaptureAudioWav).
+# HUD-composited async raw-frame pipe via -TourCaptureVideoOut (or legacy -TourCaptureMovieDir)
+# + locked 48 kHz stereo WAV via -TourCaptureAudioWav).
 $ueArgs = @(
     ('"{0}"' -f $uprojectPath),
     '-game',
@@ -808,17 +890,37 @@ $ueArgs = @(
     ('-TourFocusCar={0}' -f $focusCarIndex),
     $camModeArg,
     ('-TourTimeOfDay={0}' -f $TimeOfDay),
-    ('-TourWeather={0}' -f $weatherNorm),
-    ('-TourCaptureMovieDir="{0}"' -f $framesStageDir),
-    ('-TourCaptureAudioWav="{0}"' -f $audioWavPath),
-    '-TourCaptureLaps=1',
-    ('-TourOutput="{0}"' -f $workDir),
-    ('-abslog="{0}"' -f $gameLogPath)
+    ('-TourWeather={0}' -f $weatherNorm)
 )
+
+if ($CaptureMode -eq 'VideoPipe') {
+    $ueArgs += ('-TourCaptureVideoOut="{0}"' -f $rawVideoMp4Path)
+    $ueArgs += ('-TourCaptureVideoCodec={0}' -f $VideoEncoder)
+    $ueArgs += ('-TourCaptureFfmpeg="{0}"' -f $ffmpegExe)
+    if (-not [string]::IsNullOrWhiteSpace($VideoPreset)) {
+        $ueArgs += ('-TourCaptureVideoPreset={0}' -f $VideoPreset)
+    }
+    if ($VideoQuality -gt 0) {
+        $ueArgs += ('-TourCaptureVideoCq={0}' -f $VideoQuality)
+    }
+} else {
+    $ueArgs += ('-TourCaptureMovieDir="{0}"' -f $framesStageDir)
+}
+
+$ueArgs += ('-TourCaptureAudioWav="{0}"' -f $audioWavPath)
+if ($MaxFrames -gt 0) {
+    $ueArgs += ('-TourCaptureMaxFrames={0}' -f $MaxFrames)
+} else {
+    $ueArgs += '-TourCaptureLaps=1'
+}
+$ueArgs += ('-TourOutput="{0}"' -f $workDir)
+$ueArgs += ('-abslog="{0}"' -f $gameLogPath)
 
 if ($DryRun) {
     $drySummary = [ordered]@{
         DryRun          = $true
+        PipelineVersion = $PIPELINE_VERSION
+        CaptureMode     = $CaptureMode
         CommitSha       = $commitSha
         ProjectRoot     = $resolvedProjectRoot
         Destination     = $Destination
@@ -837,15 +939,19 @@ if ($DryRun) {
         Quality         = $Quality
         Resolution      = ('{0}x{1}' -f $Width, $Height)
         Fps             = $Fps
+        MaxFrames       = $MaxFrames
         VideoCodec      = 'h264'
+        VideoEncoder    = $VideoEncoder
+        VideoPreset     = $effectiveVideoPreset
         VideoProfile    = $videoProfile
         VideoLevel      = $h264Level
-        VideoCrf        = $videoCrf
-        PixelFormat     = 'yuv420p'
+        VideoCrf        = $effectiveVideoQuality
+        PixelFormat     = $VIDEO_PIXEL_FORMAT
         FastStart       = $true
         TimeOfDay       = $TimeOfDay
         Weather         = $weatherNorm
         HudComposited   = $true
+        VideoPipeOut    = if ($CaptureMode -eq 'VideoPipe') { $rawVideoMp4Path } else { '' }
         AudioCaptureWav = $audioWavPath
         FileName        = $mp4FileName
         GoogleDriveDir  = $resolvedGoogleDriveDir
@@ -868,7 +974,9 @@ if ($runningUe.Count -gt 0) {
 }
 
 $null = New-Item -ItemType Directory -Force -Path $workDir
-$null = New-Item -ItemType Directory -Force -Path $framesStageDir
+if ($CaptureMode -eq 'PngSequence') {
+    $null = New-Item -ItemType Directory -Force -Path $framesStageDir
+}
 Write-ShowcaseSettingsIni -Path $settingsIniPath -IniCameraView $chosenCamera.IniView -QualityPreset $Quality -Difficulty $AiDifficulty
 
 $captureWallSec = 0.0
@@ -876,11 +984,12 @@ $encodeWallSec = 0.0
 $capturedFrameCount = 0
 $usedStartFrame = 0
 $ueExitCode = -1
+$actualVideoEncoder = $VideoEncoder
 $uploadResult = $null
 $publishSucceeded = $false
 
 try {
-    Write-ShowcaseLog ("Acquiring GPU lock and launching offscreen 8-car 1-lap HUD+Audio capture (timeout={0}s)..." -f $CaptureTimeoutSeconds)
+    Write-ShowcaseLog ("Acquiring GPU lock and launching offscreen 8-car HUD+Audio capture (mode={0}, timeout={1}s)..." -f $CaptureMode, $CaptureTimeoutSeconds)
     $capClock = [Diagnostics.Stopwatch]::StartNew()
 
     & $GpuLockScript -TimeoutMinutes $GpuLockTimeoutMinutes -CanonicalRepo $resolvedProjectRoot -ScriptBlock {
@@ -892,7 +1001,7 @@ try {
                 $proc.Kill()
                 $proc.WaitForExit()
             }
-            $global:LASTEXITCODE = 124
+            $global:LASTEXITCODE = $EXIT_CODE_TIMEOUT
             return
         }
         $global:LASTEXITCODE = $proc.ExitCode
@@ -902,94 +1011,169 @@ try {
     $capClock.Stop()
     $captureWallSec = [math]::Round($capClock.Elapsed.TotalSeconds, 2)
 
-    $frameFiles = @(Get-ChildItem -LiteralPath $framesStageDir -Filter 'MovieFrame*.png' -File -ErrorAction SilentlyContinue | Sort-Object Name)
-    $capturedFrameCount = $frameFiles.Count
-    $wavExists = (Test-Path -LiteralPath $audioWavPath) -and ((Get-Item -LiteralPath $audioWavPath).Length -gt 44)
+    $wavExists = (Test-Path -LiteralPath $audioWavPath) -and ((Get-Item -LiteralPath $audioWavPath).Length -gt $WAV_HEADER_MIN_BYTES)
     $wavBytes = if ($wavExists) { (Get-Item -LiteralPath $audioWavPath).Length } else { 0 }
-    Write-ShowcaseLog ("UE capture finished: exit={0}, frames={1}, wavBytes={2}, wall={3}s" -f $ueExitCode, $capturedFrameCount, $wavBytes, $captureWallSec)
-
-    if ($ueExitCode -eq 124) {
-        throw "UnrealEditor capture timed out after ${CaptureTimeoutSeconds}s. See $gameLogPath"
-    }
-    if ($capturedFrameCount -lt 30) {
-        throw "Too few frames captured ($capturedFrameCount). Check $gameLogPath"
-    }
-    if (-not $wavExists) {
-        throw "Synchronized capture WAV missing or empty at '$audioWavPath'. Check $gameLogPath"
-    }
-
     $logMetrics = Parse-ShowcaseLogMetrics -LogPath $gameLogPath
-    if ($ueExitCode -ne 0 -and -not $logMetrics.Passed) {
-        $tailLines = if (Test-Path -LiteralPath $gameLogPath) { (Get-Content -LiteralPath $gameLogPath -Tail 25) -join "`n" } else { '(no log)' }
-        throw "UE 8-car showcase capture exited with code $ueExitCode without PASS.`n$tailLines"
-    }
-    if (-not $logMetrics.Passed) {
-        Write-ShowcaseLog "Warning: did not see explicit TOUR SHOWCASE CAPTURE PASS marker in game.log (exit=$ueExitCode)." 'WARN'
-    }
 
-    # Skip dark unrendered init frame 0 if ever present (and trim audio identically to maintain 0 ms A/V lock).
-    $frame0 = Join-Path $framesStageDir 'MovieFrame00000.png'
-    $frame1 = Join-Path $framesStageDir 'MovieFrame00001.png'
-    $usedStartFrame = 0
-    if ((Test-Path -LiteralPath $frame0) -and (Test-Path -LiteralPath $frame1)) {
-        $len0 = (Get-Item -LiteralPath $frame0).Length
-        $len1 = (Get-Item -LiteralPath $frame1).Length
-        if ($len0 -lt ($len1 * 0.25)) {
-            $usedStartFrame = 1
-            Write-ShowcaseLog ("Skipping dark init MovieFrame00000.png ({0} bytes vs frame1 {1} bytes) and trimming audio 1 frame." -f $len0, $len1)
+    if ($CaptureMode -eq 'VideoPipe') {
+        $rawVideoExists = (Test-Path -LiteralPath $rawVideoMp4Path) -and ((Get-Item -LiteralPath $rawVideoMp4Path).Length -gt 0)
+        $rawVideoBytes = if ($rawVideoExists) { (Get-Item -LiteralPath $rawVideoMp4Path).Length } else { 0 }
+        if ($null -ne $logMetrics.PipeFramesWritten) {
+            $capturedFrameCount = $logMetrics.PipeFramesWritten
+        } elseif ($null -ne $logMetrics.Frames) {
+            $capturedFrameCount = $logMetrics.Frames
         }
+        if (-not [string]::IsNullOrWhiteSpace($logMetrics.PipeEncoder)) {
+            $actualVideoEncoder = $logMetrics.PipeEncoder
+        }
+        Write-ShowcaseLog ("UE video-pipe capture finished: exit={0}, encoder={1}, frames={2}, rawVideoBytes={3}, wavBytes={4}, avgWallMs={5}, wall={6}s" -f `
+            $ueExitCode, $actualVideoEncoder, $capturedFrameCount, $rawVideoBytes, $wavBytes, $logMetrics.PipeAvgWallMs, $captureWallSec)
+
+        if ($ueExitCode -eq $EXIT_CODE_TIMEOUT) {
+            throw "UnrealEditor capture timed out after ${CaptureTimeoutSeconds}s. See $gameLogPath"
+        }
+        if (-not $rawVideoExists) {
+            throw "Async video pipe MP4 missing or empty at '$rawVideoMp4Path'. Check $gameLogPath"
+        }
+        if ($capturedFrameCount -lt $MIN_CAPTURED_FRAMES) {
+            throw "Too few frames captured ($capturedFrameCount < $MIN_CAPTURED_FRAMES). Check $gameLogPath"
+        }
+        if (-not $wavExists) {
+            throw "Synchronized capture WAV missing or empty at '$audioWavPath'. Check $gameLogPath"
+        }
+        if ($ueExitCode -ne 0 -and -not $logMetrics.Passed) {
+            $tailLines = if (Test-Path -LiteralPath $gameLogPath) { (Get-Content -LiteralPath $gameLogPath -Tail 25) -join "`n" } else { '(no log)' }
+            throw "UE 8-car showcase capture exited with code $ueExitCode without PASS.`n$tailLines"
+        }
+        if (-not $logMetrics.Passed) {
+            Write-ShowcaseLog "Warning: did not see explicit TOUR SHOWCASE CAPTURE PASS marker in game.log (exit=$ueExitCode)." 'WARN'
+        }
+
+        # Fast stream-copy remux: video stream is already H.264 High@L5.1 yuv420p from NVENC/x264 pipe;
+        # mux 48 kHz stereo AAC (192 kbps) +faststart in < 1s with zero video re-encoding.
+        Write-ShowcaseLog ("Fast-muxing {0} H.264 stream (-c:v copy) + 48 kHz Stereo AAC {1}k faststart MP4..." -f $actualVideoEncoder, $AUDIO_BITRATE_KBPS)
+        $encClock = [Diagnostics.Stopwatch]::StartNew()
+        $ffmpegArgs = @(
+            '-y',
+            '-hide_banner',
+            '-loglevel', 'warning',
+            '-i', $rawVideoMp4Path,
+            '-i', $audioWavPath,
+            '-map', '0:v:0',
+            '-map', '1:a:0',
+            '-c:v', 'copy',
+            '-c:a', $AUDIO_CODEC,
+            '-b:a', ('{0}k' -f $AUDIO_BITRATE_KBPS),
+            '-ar', ([string]$AUDIO_SAMPLE_RATE_HZ),
+            '-ac', ([string]$AUDIO_CHANNELS),
+            '-shortest',
+            '-movflags', '+faststart',
+            $mp4Path
+        )
+        & $ffmpegExe @ffmpegArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "ffmpeg stream-copy + AAC muxing failed with exit code $LASTEXITCODE."
+        }
+        $encClock.Stop()
+        $encodeWallSec = [math]::Round($encClock.Elapsed.TotalSeconds, 2)
+
+        if (-not (Test-Path -LiteralPath $mp4Path) -or (Get-Item -LiteralPath $mp4Path).Length -le 0) {
+            throw "Muxed MP4 is missing or empty at '$mp4Path'."
+        }
+
+        if (-not $KeepLocalFiles) {
+            Remove-Item -LiteralPath $rawVideoMp4Path -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $audioWavPath -Force -ErrorAction SilentlyContinue
+        }
+        Write-ShowcaseLog ("Muxed H.264+AAC MP4 (-c:v copy) in {0}s ({1} frames)." -f $encodeWallSec, $capturedFrameCount) 'OK'
+    } else {
+        $actualVideoEncoder = 'libx264'
+        $frameFiles = @(Get-ChildItem -LiteralPath $framesStageDir -Filter 'MovieFrame*.png' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+        $capturedFrameCount = $frameFiles.Count
+        Write-ShowcaseLog ("UE capture finished: exit={0}, frames={1}, wavBytes={2}, wall={3}s" -f $ueExitCode, $capturedFrameCount, $wavBytes, $captureWallSec)
+
+        if ($ueExitCode -eq $EXIT_CODE_TIMEOUT) {
+            throw "UnrealEditor capture timed out after ${CaptureTimeoutSeconds}s. See $gameLogPath"
+        }
+        if ($capturedFrameCount -lt $MIN_CAPTURED_FRAMES) {
+            throw "Too few frames captured ($capturedFrameCount < $MIN_CAPTURED_FRAMES). Check $gameLogPath"
+        }
+        if (-not $wavExists) {
+            throw "Synchronized capture WAV missing or empty at '$audioWavPath'. Check $gameLogPath"
+        }
+
+        if ($ueExitCode -ne 0 -and -not $logMetrics.Passed) {
+            $tailLines = if (Test-Path -LiteralPath $gameLogPath) { (Get-Content -LiteralPath $gameLogPath -Tail 25) -join "`n" } else { '(no log)' }
+            throw "UE 8-car showcase capture exited with code $ueExitCode without PASS.`n$tailLines"
+        }
+        if (-not $logMetrics.Passed) {
+            Write-ShowcaseLog "Warning: did not see explicit TOUR SHOWCASE CAPTURE PASS marker in game.log (exit=$ueExitCode)." 'WARN'
+        }
+
+        # Skip dark unrendered init frame 0 if ever present (and trim audio identically to maintain 0 ms A/V lock).
+        $frame0 = Join-Path $framesStageDir 'MovieFrame00000.png'
+        $frame1 = Join-Path $framesStageDir 'MovieFrame00001.png'
+        $usedStartFrame = 0
+        if ((Test-Path -LiteralPath $frame0) -and (Test-Path -LiteralPath $frame1)) {
+            $len0 = (Get-Item -LiteralPath $frame0).Length
+            $len1 = (Get-Item -LiteralPath $frame1).Length
+            if ($len0 -lt ($len1 * $LEGACY_DARK_FRAME0_SIZE_RATIO)) {
+                $usedStartFrame = 1
+                Write-ShowcaseLog ("Skipping dark init MovieFrame00000.png ({0} bytes vs frame1 {1} bytes) and trimming audio 1 frame." -f $len0, $len1)
+            }
+        }
+
+        # Mux H.264 (High@L5.1 for 4K@30fps, yuv420p) + 48 kHz stereo AAC (192 kbps) +faststart MP4 via ffmpeg.
+        Write-ShowcaseLog ("Muxing H.264 ({0}@L{1}, {2}, crf={3}) + 48 kHz Stereo AAC {4}k faststart MP4 ({5}x{6} @ {7}fps)..." -f $videoProfile, $h264Level, $VIDEO_PIXEL_FORMAT, $effectiveVideoQuality, $AUDIO_BITRATE_KBPS, $Width, $Height, $Fps)
+        $encClock = [Diagnostics.Stopwatch]::StartNew()
+        $ffmpegArgs = @(
+            '-y',
+            '-hide_banner',
+            '-loglevel', 'warning',
+            '-framerate', ([string]$Fps),
+            '-start_number', ([string]$usedStartFrame),
+            '-i', (Join-Path $framesStageDir 'MovieFrame%05d.png')
+        )
+        if ($usedStartFrame -gt 0) {
+            $trimSec = [math]::Round($usedStartFrame / [double]$Fps, 6)
+            $ffmpegArgs += @('-ss', ([string]$trimSec))
+        }
+        $ffmpegArgs += @(
+            '-i', $audioWavPath,
+            '-c:v', 'libx264',
+            '-preset', $effectiveVideoPreset,
+            '-profile:v', $videoProfile,
+            '-level:v', $h264Level,
+            '-crf', ([string]$effectiveVideoQuality),
+            '-pix_fmt', $VIDEO_PIXEL_FORMAT,
+            '-c:a', $AUDIO_CODEC,
+            '-b:a', ('{0}k' -f $AUDIO_BITRATE_KBPS),
+            '-ar', ([string]$AUDIO_SAMPLE_RATE_HZ),
+            '-ac', ([string]$AUDIO_CHANNELS),
+            '-shortest',
+            '-movflags', '+faststart',
+            $mp4Path
+        )
+        & $ffmpegExe @ffmpegArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "ffmpeg H.264+AAC muxing failed with exit code $LASTEXITCODE."
+        }
+        $encClock.Stop()
+        $encodeWallSec = [math]::Round($encClock.Elapsed.TotalSeconds, 2)
+
+        if (-not (Test-Path -LiteralPath $mp4Path) -or (Get-Item -LiteralPath $mp4Path).Length -le 0) {
+            throw "Encoded MP4 is missing or empty at '$mp4Path'."
+        }
+
+        # Immediately delete bulky raw PNG sequence + raw WAV once MP4 is verified on disk (unless -KeepLocalFiles).
+        if (-not $KeepLocalFiles) {
+            Remove-Item -LiteralPath $framesStageDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $audioWavPath -Force -ErrorAction SilentlyContinue
+        }
+        Write-ShowcaseLog ("Muxed H.264+AAC MP4 in {0}s ({1} frames)." -f $encodeWallSec, $capturedFrameCount) 'OK'
     }
 
-    # Mux H.264 (High@L5.1 for 4K@30fps, yuv420p) + 48 kHz stereo AAC (192 kbps) +faststart MP4 via ffmpeg.
-    Write-ShowcaseLog ("Muxing H.264 ({0}@L{1}, yuv420p, crf={2}) + 48 kHz Stereo AAC 192k faststart MP4 ({3}x{4} @ {5}fps)..." -f $videoProfile, $h264Level, $videoCrf, $Width, $Height, $Fps)
-    $encClock = [Diagnostics.Stopwatch]::StartNew()
-    $ffmpegArgs = @(
-        '-y',
-        '-hide_banner',
-        '-loglevel', 'warning',
-        '-framerate', ([string]$Fps),
-        '-start_number', ([string]$usedStartFrame),
-        '-i', (Join-Path $framesStageDir 'MovieFrame%05d.png')
-    )
-    if ($usedStartFrame -gt 0) {
-        $trimSec = [math]::Round($usedStartFrame / [double]$Fps, 6)
-        $ffmpegArgs += @('-ss', ([string]$trimSec))
-    }
-    $ffmpegArgs += @(
-        '-i', $audioWavPath,
-        '-c:v', 'libx264',
-        '-preset', 'medium',
-        '-profile:v', $videoProfile,
-        '-level:v', $h264Level,
-        '-crf', ([string]$videoCrf),
-        '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac',
-        '-b:a', '192k',
-        '-ar', '48000',
-        '-ac', '2',
-        '-shortest',
-        '-movflags', '+faststart',
-        $mp4Path
-    )
-    & $ffmpegExe @ffmpegArgs
-    if ($LASTEXITCODE -ne 0) {
-        throw "ffmpeg H.264+AAC muxing failed with exit code $LASTEXITCODE."
-    }
-    $encClock.Stop()
-    $encodeWallSec = [math]::Round($encClock.Elapsed.TotalSeconds, 2)
-
-    if (-not (Test-Path -LiteralPath $mp4Path) -or (Get-Item -LiteralPath $mp4Path).Length -le 0) {
-        throw "Encoded MP4 is missing or empty at '$mp4Path'."
-    }
-
-    # Immediately delete bulky raw PNG sequence + raw WAV once MP4 is verified on disk (unless -KeepLocalFiles).
-    if (-not $KeepLocalFiles) {
-        Remove-Item -LiteralPath $framesStageDir -Recurse -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $audioWavPath -Force -ErrorAction SilentlyContinue
-    }
-    Write-ShowcaseLog ("Muxed H.264+AAC MP4 in {0}s ({1} frames)." -f $encodeWallSec, $capturedFrameCount) 'OK'
-
-    # Probe final MP4 metadata via ffprobe (require BOTH H.264 video AND 48 kHz stereo AAC audio).
+    # Probe final MP4 metadata via ffprobe (require BOTH H.264 High yuv420p video AND 48 kHz stereo AAC audio).
     $probeJsonRaw = (& $ffprobeExe -v error -print_format json -show_format -show_streams $mp4Path | Out-String)
     if ($LASTEXITCODE -ne 0) {
         throw "ffprobe failed on '$mp4Path'."
@@ -1006,27 +1190,41 @@ try {
     if ([string]$vStream.codec_name -ne 'h264') {
         throw "Unexpected video codec '$($vStream.codec_name)' (expected h264)."
     }
-    if ([string]$aStream.codec_name -ne 'aac' -or [int]$aStream.sample_rate -ne 48000 -or [int]$aStream.channels -ne 2) {
-        throw ("Unexpected audio stream format: codec={0}, rate={1}, channels={2} (expected aac, 48000, 2)." -f `
-            $aStream.codec_name, $aStream.sample_rate, $aStream.channels)
+    if ([string]$vStream.pix_fmt -ne $VIDEO_PIXEL_FORMAT) {
+        throw "Unexpected video pixel format '$($vStream.pix_fmt)' (expected $VIDEO_PIXEL_FORMAT)."
+    }
+    if ([int]$vStream.width -ne $Width -or [int]$vStream.height -ne $Height) {
+        throw ("Unexpected video resolution {0}x{1} (expected {2}x{3})." -f $vStream.width, $vStream.height, $Width, $Height)
+    }
+    $probedNbFrames = 0
+    if (($vStream.PSObject.Properties.Name -contains 'nb_frames') -and $vStream.nb_frames) {
+        $probedNbFrames = [int]$vStream.nb_frames
+        $expectedStreamFrames = $capturedFrameCount - $usedStartFrame
+        if ($expectedStreamFrames -gt 0 -and $probedNbFrames -ne $expectedStreamFrames) {
+            throw ("Video frame count mismatch: ffprobe nb_frames={0} vs captured={1}." -f $probedNbFrames, $expectedStreamFrames)
+        }
+    }
+    if ([string]$aStream.codec_name -ne $AUDIO_CODEC -or [int]$aStream.sample_rate -ne $AUDIO_SAMPLE_RATE_HZ -or [int]$aStream.channels -ne $AUDIO_CHANNELS) {
+        throw ("Unexpected audio stream format: codec={0}, rate={1}, channels={2} (expected {3}, {4}, {5})." -f `
+            $aStream.codec_name, $aStream.sample_rate, $aStream.channels, $AUDIO_CODEC, $AUDIO_SAMPLE_RATE_HZ, $AUDIO_CHANNELS)
     }
 
     $durationSec = [math]::Round([double]$probe.format.duration, 2)
     $videoDurSec = if ($vStream.duration) { [math]::Round([double]$vStream.duration, 3) } else { $durationSec }
     $audioDurSec = if ($aStream.duration) { [math]::Round([double]$aStream.duration, 3) } else { $durationSec }
     $avSyncDeltaSec = [math]::Round([math]::Abs($videoDurSec - $audioDurSec), 3)
-    if ($avSyncDeltaSec -gt 0.25) {
-        throw ("A/V duration mismatch {0}s exceeds 0.25s budget (video={1}s, audio={2}s)." -f $avSyncDeltaSec, $videoDurSec, $audioDurSec)
+    if ($avSyncDeltaSec -gt $MAX_AV_SYNC_DELTA_SEC) {
+        throw ("A/V duration mismatch {0}s exceeds {1}s budget (video={2}s, audio={3}s)." -f $avSyncDeltaSec, $MAX_AV_SYNC_DELTA_SEC, $videoDurSec, $audioDurSec)
     }
 
     # Verify real non-silent, non-clipping audio levels via ffmpeg volumedetect.
     $vol = Measure-AudioVolumeDb -FfmpegPath $ffmpegExe -MediaPath $mp4Path
     Write-ShowcaseLog ("Audio QA: codec=aac 48000Hz 2ch dur={0}s (delta={1}s) mean={2} dB max={3} dB" -f `
         $audioDurSec, $avSyncDeltaSec, $vol.MeanVolumeDb, $vol.MaxVolumeDb) 'OK'
-    if ([double]::IsNegativeInfinity($vol.MeanVolumeDb) -or $vol.MeanVolumeDb -lt -60.0 -or $vol.MaxVolumeDb -lt -30.0) {
+    if ([double]::IsNegativeInfinity($vol.MeanVolumeDb) -or $vol.MeanVolumeDb -lt $MIN_AUDIO_MEAN_DB -or $vol.MaxVolumeDb -lt $MIN_AUDIO_MAX_DB) {
         throw ("Audio track appears silent (mean={0} dB, max={1} dB)." -f $vol.MeanVolumeDb, $vol.MaxVolumeDb)
     }
-    if ($vol.MaxVolumeDb -gt 0.05) {
+    if ($vol.MaxVolumeDb -gt $MAX_AUDIO_PEAK_DB) {
         throw ("Audio track clips above 0 dBFS (max={0} dB)." -f $vol.MaxVolumeDb)
     }
 
@@ -1038,14 +1236,13 @@ try {
         $fpsMeasured = [math]::Round([double]$Matches[1] / [double]$Matches[2], 2)
     }
 
-    # Optional: extract 3 sampled frames (10% start/T1 pack, 50% mid-lap battle, 85% late-lap) for visual QA.
+    # Optional: extract 3 sampled frames (10% start/T1 pack, 50% mid-lap battle, 85% late-lap) fast (~1s) directly from final MP4.
     $sampledFrames = @()
     if (-not [string]::IsNullOrWhiteSpace($SampleFramesDir)) {
         $null = New-Item -ItemType Directory -Force -Path $SampleFramesDir
-        $fracs = @(0.10, 0.50, 0.85)
-        for ($k = 0; $k -lt $fracs.Count; $k++) {
-            $tSec = [math]::Round([math]::Max(0.5, $durationSec * $fracs[$k]), 2)
-            $samplePng = Join-Path $SampleFramesDir ('sample_{0}_{1}pct.png' -f ($k + 1), [int]($fracs[$k] * 100))
+        for ($k = 0; $k -lt $SAMPLE_FRAME_FRACTIONS.Count; $k++) {
+            $tSec = [math]::Round([math]::Max($SAMPLE_FRAME_MIN_TIME_SEC, $durationSec * $SAMPLE_FRAME_FRACTIONS[$k]), 2)
+            $samplePng = Join-Path $SampleFramesDir ('sample_{0}_{1}pct.png' -f ($k + 1), [int]($SAMPLE_FRAME_FRACTIONS[$k] * 100))
             & $ffmpegExe -y -hide_banner -loglevel error -ss ([string]$tSec) -i $mp4Path -frames:v 1 $samplePng
             if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $samplePng)) {
                 $sampledFrames += $samplePng
@@ -1160,56 +1357,64 @@ try {
     }
 
     $summary = [ordered]@{
-        Status           = 'succeeded'
-        Destination      = $Destination
-        FileName         = $mp4FileName
-        GoogleDrive      = $googleDriveResult
-        ObjectKey        = if ($Destination -eq 'Oss') { $objectKey } else { '' }
-        PresignedUrl     = $presignedUrl
-        ExpiresUtc       = $expiresUtc
-        Bucket           = if ($Destination -eq 'Oss') { $OssBucket } else { '' }
-        Endpoint         = if ($Destination -eq 'Oss') { $OssEndpoint } else { '' }
-        CommitSha        = $commitSha
-        Track            = $chosenTrack.DisplayName
-        TrackId          = $chosenTrack.CliId
-        Car              = $chosenCar.DisplayName
-        CarId            = $chosenCar.CliId
-        GridPos          = $gridPosLabel
-        FocusCarIndex    = $focusCarIndex
-        FocusFinishRank  = $logMetrics.FocusRank
-        RaceCarCount     = $SpectateAiCount
-        AiDifficulty     = $AiDifficulty
-        GridLineup       = $gridSlots
-        Camera           = $chosenCamera.DisplayName
-        CameraId         = $chosenCamera.Id
-        CameraIniView    = $chosenCamera.IniView
-        HudComposited    = $true
-        Quality          = $Quality
-        TimeOfDay        = $TimeOfDay
-        Weather          = $weatherNorm
-        Resolution       = $resolutionText
-        Fps              = $fpsMeasured
-        VideoCodec       = [string]$vStream.codec_name
-        VideoProfile     = $videoProfile
-        VideoLevel       = $h264Level
-        VideoCrf         = $videoCrf
-        AudioCodec       = [string]$aStream.codec_name
-        AudioSampleRate  = [int]$aStream.sample_rate
-        AudioChannels    = [int]$aStream.channels
-        AudioBitrateKbps = 192
-        AudioDurationSec = $audioDurSec
-        AvSyncDeltaSec   = $avSyncDeltaSec
-        AudioMeanDb      = $vol.MeanVolumeDb
-        AudioMaxDb       = $vol.MaxVolumeDb
-        DurationSec      = $durationSec
-        FileSizeMB       = $fileSizeMB
-        FileSizeBytes    = $fileSizeBytes
-        LapTimeSec       = $logMetrics.FocusLapTime
-        FramesCaptured   = $capturedFrameCount
-        CaptureWallSec   = $captureWallSec
-        EncodeWallSec    = $encodeWallSec
-        OssVerification  = $ossVerify
-        SampleFrames     = $sampledFrames
+        Status             = 'succeeded'
+        PipelineVersion    = $PIPELINE_VERSION
+        CaptureMode        = $CaptureMode
+        Destination        = $Destination
+        FileName           = $mp4FileName
+        GoogleDrive        = $googleDriveResult
+        ObjectKey          = if ($Destination -eq 'Oss') { $objectKey } else { '' }
+        PresignedUrl       = $presignedUrl
+        ExpiresUtc         = $expiresUtc
+        Bucket             = if ($Destination -eq 'Oss') { $OssBucket } else { '' }
+        Endpoint           = if ($Destination -eq 'Oss') { $OssEndpoint } else { '' }
+        CommitSha          = $commitSha
+        Track              = $chosenTrack.DisplayName
+        TrackId            = $chosenTrack.CliId
+        Car                = $chosenCar.DisplayName
+        CarId              = $chosenCar.CliId
+        GridPos            = $gridPosLabel
+        FocusCarIndex      = $focusCarIndex
+        FocusFinishRank    = $logMetrics.FocusRank
+        RaceCarCount       = $SpectateAiCount
+        AiDifficulty       = $AiDifficulty
+        GridLineup         = $gridSlots
+        Camera             = $chosenCamera.DisplayName
+        CameraId           = $chosenCamera.Id
+        CameraIniView      = $chosenCamera.IniView
+        HudComposited      = $true
+        Quality            = $Quality
+        TimeOfDay          = $TimeOfDay
+        Weather            = $weatherNorm
+        Resolution         = $resolutionText
+        Fps                = $fpsMeasured
+        VideoCodec         = [string]$vStream.codec_name
+        VideoEncoder       = $actualVideoEncoder
+        VideoProfile       = $videoProfile
+        VideoLevel         = $h264Level
+        VideoCrf           = $effectiveVideoQuality
+        PixelFormat        = [string]$vStream.pix_fmt
+        AudioCodec         = [string]$aStream.codec_name
+        AudioSampleRate    = [int]$aStream.sample_rate
+        AudioChannels      = [int]$aStream.channels
+        AudioBitrateKbps   = $AUDIO_BITRATE_KBPS
+        AudioDurationSec   = $audioDurSec
+        AvSyncDeltaSec     = $avSyncDeltaSec
+        AudioMeanDb        = $vol.MeanVolumeDb
+        AudioMaxDb         = $vol.MaxVolumeDb
+        DurationSec        = $durationSec
+        FileSizeMB         = $fileSizeMB
+        FileSizeBytes      = $fileSizeBytes
+        LapTimeSec         = $logMetrics.FocusLapTime
+        FramesCaptured     = $capturedFrameCount
+        FramesProbed       = $probedNbFrames
+        PipeAvgReadbackMs  = $logMetrics.PipeAvgReadbackMs
+        PipeAvgWallMs      = $logMetrics.PipeAvgWallMs
+        PipeStalls         = $logMetrics.PipeStalls
+        CaptureWallSec     = $captureWallSec
+        EncodeWallSec      = $encodeWallSec
+        OssVerification    = $ossVerify
+        SampleFrames       = $sampledFrames
     }
 
     $summaryJson = $summary | ConvertTo-Json -Depth 6
@@ -1221,9 +1426,12 @@ try {
 
     Write-Output $summaryJson
 } finally {
-    # Always clean up temporary raw PNGs/WAV and (unless -KeepLocalFiles / -SkipUpload) the local workDir.
+    # Always clean up temporary raw video/PNGs/WAV and (unless -KeepLocalFiles / -SkipUpload) the local workDir.
     if (Test-Path -LiteralPath $workDir) {
         if (-not $KeepLocalFiles) {
+            if (Test-Path -LiteralPath $rawVideoMp4Path) {
+                Remove-Item -LiteralPath $rawVideoMp4Path -Force -ErrorAction SilentlyContinue
+            }
             if (Test-Path -LiteralPath $framesStageDir) {
                 Remove-Item -LiteralPath $framesStageDir -Recurse -Force -ErrorAction SilentlyContinue
             }

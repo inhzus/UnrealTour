@@ -2,16 +2,145 @@
 #include "TourTrackCache.h"
 #include "Algo/Sort.h"
 #include "Async/Async.h"
+#include "Async/ParallelFor.h"
 #include "Engine/Texture2D.h"
 #include "Misc/App.h"
 #include "RenderingThread.h"
 #include "RHI.h"
 #include "TextureResource.h"
+#include <cmath>
 
 namespace TourWetness
 {
 namespace
 {
+    namespace WetnessSimConstants
+    {
+        // Unit conversion & structural geometry guards:
+        inline constexpr double CmToMeters = 0.01;                      // m/cm
+        inline constexpr double MetersToCm = 100.0;                     // cm/m
+        inline constexpr double MinTrackLengthM = 1.0;                  // m, guard against degenerate zero-length survey
+        inline constexpr double MinHalfWidthM = 1.0;                    // m, minimum carriageway half-width denominator
+        inline constexpr float SecondsPerHour = 3600.0f;                // s/h, converts WMO mm/h rainfall to mm/s
+        inline constexpr float InvUint8Max = 1.0f / 255.0f;             // 1/LSB, unpacks 8-bit normalized channel
+        inline constexpr float InvMaxDepthMm = 1.0f / MaxWaterDepthMm;  // 1/mm, normalizes depth [0..12] to [0..1]
+        inline constexpr int64 GridByteCount = int64(GridTexelCount) * int64(sizeof(FColor)); // bytes, 524,288 B (512 KB)
+        inline constexpr size_t UploadCacheLineAlignBytes = 64;         // bytes, x86-64 L1d cache line alignment for 16x16 tile
+
+        // Zero-cost dry fast-path & fixed-timestep accumulator bounds:
+        inline constexpr float MoistureActiveThreshold = 1.e-4f;        // mm or [0..1], below which surface is bone-dry
+        inline constexpr float DryFastPathRainThresholdMmPerHr = 1.e-4f;// mm/h, rainfall floor triggering PDE execution
+        inline constexpr float MaxTickDeltaSeconds = 0.5f;              // s, clamps long hitch frames
+        inline constexpr float FixedStepEpsilonS = 1.e-5f;              // s, floating-point accumulator epsilon at 20 Hz
+        inline constexpr int32 MaxSubStepsPerTick = 10;                 // steps, cap per Tick (0.5 s / 0.05 s)
+        inline constexpr int32 InitialPassesReserveCount = 64;          // passes, preallocated capacity (16 cars x 4 wheels)
+
+        // Pre-unpacked static terrain table fallbacks & flow visualization gain:
+        inline constexpr float MinCanopyEvapScale = 0.15f;              // dimensionless, dense tree canopy shade floor
+        inline constexpr float FallbackStaticDrainRate = 0.5f;          // dimensionless, fallback drainage rate
+        inline constexpr float FallbackStaticBasinMm = 0.5f;            // mm, fallback basin retention depth
+        inline constexpr float FallbackStaticRainExp = 1.0f;            // dimensionless, open-sky exposure fallback
+        inline constexpr float FallbackStaticCanopyEvap = 1.0f;         // dimensionless, unshaded evaporation fallback
+        inline constexpr double FlowBiasSlopeGain = 12.0;               // dimensionless, scales 3D slope magnitude into [0..1]
+
+        // Swept-segment tire water evacuation & dynamic dry-line carving:
+        inline constexpr double MinActiveWheelSpeedMps = 0.5;           // m/s, ignore stationary wheels
+        inline constexpr double MinActiveWheelLoadN = 100.0;            // N, ignore airborne/unloaded wheels
+        inline constexpr float TireTotalEvacFraction = 0.32f;           // dimensionless, nominal contact-patch water evacuation
+        inline constexpr float TireSprayLossFraction = 0.12f;           // dimensionless, permanent airborne spray loss
+        inline constexpr float TireLateralPushFraction = 0.20f;         // dimensionless, lateral splash push to flanking bins
+        inline constexpr float SprayLossRatio = TireSprayLossFraction / TireTotalEvacFraction;
+        inline constexpr float LateralPushRatio = TireLateralPushFraction / TireTotalEvacFraction;
+        inline constexpr double TeleportStationJumpM = 45.0;            // m, jump threshold disabling swept interpolation
+        inline constexpr double TeleportFallbackSegLenM = 1.0;          // m, representative footprint length on teleport
+        inline constexpr double MinSweptSegLenM = 0.25;                 // m, minimum longitudinal swept segment length
+        inline constexpr double SweptSubstepBinFraction = 0.5;          // bins, Nyquist half-bin substep target spacing
+        inline constexpr int32 MaxSweptSubsteps = 24;                   // substeps, upper cap per wheel pass
+        inline constexpr float MinLonWeight = 0.05f;                    // dimensionless, lower longitudinal coverage weight
+        inline constexpr float MaxLonWeight = 1.0f;                     // dimensionless, upper longitudinal coverage weight
+        inline constexpr double MinFootprintHalfWidthM = 0.28;          // m, minimum evacuation half-width
+        inline constexpr double FootprintSprayMarginM = 0.16;           // m, turbulent tire-shoulder spray margin
+        inline constexpr double MinLatBinWidthM = 0.1;                  // m, lateral bin width denominator guard
+        inline constexpr int32 MinLatRadiusBins = 1;                    // bins, minimum lateral kernel radius
+        inline constexpr int32 MaxLatRadiusBins = 3;                    // bins, maximum lateral kernel radius
+        inline constexpr double RefTireSpeedMps = 50.0;                 // m/s (180 km/h), reference evacuation speed
+        inline constexpr float MinSpeedFactor = 0.05f;                  // dimensionless
+        inline constexpr float MaxSpeedFactor = 1.50f;                  // dimensionless
+        inline constexpr double RefTireLoadN = 3500.0;                  // N, nominal GT3 corner vertical load
+        inline constexpr float MinLoadFactor = 0.40f;                   // dimensionless
+        inline constexpr float MaxLoadFactor = 1.40f;                   // dimensionless
+        inline constexpr float TreadVoidBoostGain = 0.45f;              // dimensionless, wet-tire pumping bonus gain
+        inline constexpr float MaxTreadVoidFraction = 0.6f;             // dimensionless
+        inline constexpr float RefWetTreadDepthMm = 6.5f;               // mm, new FIA wet tire tread depth
+        inline constexpr float MaxTreadDepthFactor = 1.25f;             // dimensionless
+        inline constexpr double RefThermalDeltaC = 55.0;                // degC, reference tread-to-water temperature delta
+        inline constexpr float MinThermalFactor = 0.25f;                // dimensionless
+        inline constexpr float MaxThermalFactor = 1.85f;                // dimensionless
+        inline constexpr double MinKernelSigmaM = 0.18;                 // m, Gaussian lateral kernel floor
+        inline constexpr double FootprintSigmaRatio = 0.65;             // dimensionless, sigma / footprint half-width
+        inline constexpr float MinKernelWeightCutoff = 0.08f;           // dimensionless, tail cutoff for Gaussian kernel
+        inline constexpr float MaxEvacFracPerSubstep = 0.62f;           // dimensionless, single-substep depletion cap
+        inline constexpr float HalfSplitFactor = 0.5f;                  // dimensionless, symmetric left/right splash split
+        inline constexpr float ThinFilmGateDepthMm = 1.4f;              // mm, standing-water depth suppressing capillary drying
+        inline constexpr float ThinFilmGateMaxSuppress = 0.85f;         // dimensionless, max drying suppression under water
+        inline constexpr float TireCapillaryDryRate = 0.095f;           // 1/pass, warm-tire capillary film drying rate
+        inline constexpr float TireDryLineCarveRate = 0.14f;            // 1/pass, racing-groove clearance carving rate
+
+        // Penman-Dalton evaporation model (open unshaded asphalt):
+        inline constexpr float MinVpd = 0.08f;                          // dimensionless, vapor-pressure deficit floor
+        inline constexpr float MaxVpd = 1.0f;                           // dimensionless, vapor-pressure deficit ceiling
+        inline constexpr float EvapBaseTempC = 5.0f;                    // degC, thermal evaporation baseline offset
+        inline constexpr float EvapTempSpanC = 30.0f;                   // degC, thermal evaporation normalization span
+        inline constexpr float MinEvapTempFactor = 0.15f;               // dimensionless
+        inline constexpr float MaxEvapTempFactor = 2.0f;                // dimensionless
+        inline constexpr float EvapWindBase = 0.55f;                    // dimensionless, still-air evaporation base
+        inline constexpr float EvapWindSlopePerMps = 0.22f;             // s/m, wind convection multiplier slope
+        inline constexpr float MaxEvapWindSpeedMps = 20.0f;             // m/s, wind speed clamp
+        inline constexpr float EvapSolarBase = 0.35f;                   // dimensionless, overcast baseline solar factor
+        inline constexpr float EvapSolarGain = 1.15f;                   // dimensionless, direct sun solar multiplier
+        inline constexpr float ActiveRainEvapThresholdMmPerHr = 0.5f;   // mm/h, rain rate suppressing surface evaporation
+        inline constexpr float ActiveRainEvapSuppression = 0.40f;       // dimensionless, evaporation multiplier during rain
+        inline constexpr float BaseEvapCoeffMmPerS = 0.0022f;           // mm/s, reference open-asphalt evaporation rate
+
+        // Manning sheet-flow drainage & hydraulic catchment convergence:
+        inline constexpr float CatchmentBasinGainPerMm = 1.48f;         // 1/mm, concentrates runoff into FIA low basins
+        inline constexpr float SubBasinMicroDrainRatePerS = 0.0042f;    // 1/s, sub-basin porous asphalt micro-drainage
+        inline constexpr float ManningSheetDrainCoeff = 0.042f;         // mm^(-2/3)/s, Manning h^(5/3) sheet runoff coeff
+        inline constexpr float ManningExcessExponent = 2.0f / 3.0f;     // dimensionless, exact Manning Rh^(2/3) exponent
+
+        // Capillary micro-wetness & dry-line clearance coupling:
+        inline constexpr float MinInflowForWetCouplingMm = 1.e-6f;      // mm, rain inflow floor for capillary coupling
+        inline constexpr float InflowMicroWetGainPerMm = 8.0f;          // 1/mm, rain inflow to micro-wetness gain
+        inline constexpr float MaxInflowMicroWetStep = 0.25f;           // dimensionless, per-step micro-wetness cap
+        inline constexpr float InflowDryLineErodePerMm = 1.8f;          // 1/mm, rain inflow erodes carved dry line
+        inline constexpr float StandingFilmWetThresholdMm = 0.04f;      // mm, film depth driving capillary wetness upward
+        inline constexpr float FilmTargetWetBase = 0.20f;               // dimensionless, minimum target wetness under film
+        inline constexpr float FilmTargetWetScaleMm = 0.45f;            // mm, film depth reaching saturated wetness
+        inline constexpr float FilmWetRelaxRatePerS = 1.8f;             // 1/s, capillary wetting relaxation rate
+        inline constexpr float MicroEvapBaseMult = 2.2f;                // dimensionless, baseline capillary drying multiplier
+        inline constexpr float MicroEvapDryLineBoost = 1.4f;            // dimensionless, warm dry-groove drying boost
+        inline constexpr float DeepWaterDryLineResetMm = 0.5f;          // mm, depth above which standing water erases groove
+        inline constexpr float DeepWaterDryLineDecayPerMmS = 0.15f;     // 1/(mm*s), groove decay rate under deep water
+
+        // Conservative lateral gravity & hydrostatic leveling diffusion (Step 2b):
+        inline constexpr float LateralSurfaceTensionDepthMm = 0.6f;     // mm, mobility H/(H+0.6) prevents thin-film creep
+        inline constexpr float LateralLevelingDiffCoeff = 0.0014f;      // dimensionless, hydrostatic leveling diffusivity
+        inline constexpr float LateralGravityAdvectCoeff = 0.018f;      // dimensionless, camber downslope gravity advection
+        inline constexpr float MaxLateralFluxFraction = 0.22f;          // dimensionless, CFL stability cap (< 0.5)
+
+        // RGBA8 snapshot A-channel packing blend:
+        inline constexpr float FlowChannelBasinWeight = 0.5f;           // dimensionless, basin depth share in A-channel
+        inline constexpr float FlowChannelSlopeWeight = 0.5f;           // dimensionless, terrain slope share in A-channel
+    }
+
+    struct alignas(WetnessSimConstants::UploadCacheLineAlignBytes) FPdeChunkAccum
+    {
+        double SumWet = 0.0;
+        double SumDepth = 0.0;
+        float PeakDepth = 0.0f;
+        float PeakWet = 0.0f;
+    };
+
     inline double EnvelopeWrapCm(double StationCm, double LengthCm, double StartCm, double EndCm, double BlendCm)
     {
         double Best = 0.0;
@@ -517,14 +646,16 @@ void FTourTrackWetnessSim::Initialize(
     const TourCircuit::FTourCircuitSurvey& Survey,
     UObject* TextureOuter)
 {
+    using namespace WetnessSimConstants;
     CircuitId = InCircuitId;
-    TrackLengthM = Survey.LengthCm * 0.01;
-    NominalHalfWidthM = FMath::Max(1.0, Survey.NominalHalfWidthCm * 0.01);
+    TrackLengthM = Survey.LengthCm * CmToMeters;
+    NominalHalfWidthM = FMath::Max(MinHalfWidthM, Survey.NominalHalfWidthCm * CmToMeters);
     StepAccumulatorS = 0.0f;
     Generation = 0;
     LastUploadedGeneration = 0;
     GpuUploadCount = 0;
     GpuUploadBytes = 0;
+    UploadRingOverflowAllocCount = 0;
     MeanSurfaceWetness = 0.0f;
     MeanWaterDepthMm = 0.0f;
     PeakWaterDepthMm = 0.0f;
@@ -537,7 +668,7 @@ void FTourTrackWetnessSim::Initialize(
     WaterDepthMm.SetNumZeroed(GridTexelCount);
     MicroWetness.SetNumZeroed(GridTexelCount);
     DryLineClear.SetNumZeroed(GridTexelCount);
-    SortedPassesScratch.Reserve(64);
+    SortedPassesScratch.Reserve(InitialPassesReserveCount);
 
     for (int32 Slot = 0; Slot < SnapshotPoolSize; ++Slot)
     {
@@ -548,17 +679,41 @@ void FTourTrackWetnessSim::Initialize(
     }
     NextPoolSlot = 0;
 
+    LastUploadedRingSlot.Reset();
+    NextUploadRingSlot = 0;
+    for (int32 Slot = 0; Slot < UploadRingSlotCount; ++Slot)
+    {
+        UploadRingPool[Slot].Reset();
+    }
+
     if (TextureOuter)
     {
         CreateTransientWetnessTexture(TextureOuter);
+        InitializeUploadRingPool();
     }
 
     bInitialized = true;
     PublishSnapshot(CurrentEnv, /*bUploadTexture=*/false);
 }
 
+void FTourTrackWetnessSim::InitializeUploadRingPool()
+{
+    for (int32 Slot = 0; Slot < UploadRingSlotCount; ++Slot)
+    {
+        if (!UploadRingPool[Slot].IsValid())
+        {
+            UploadRingPool[Slot] = MakeShared<FUploadRingSlot, ESPMode::ThreadSafe>();
+            UploadRingPool[Slot]->TransposedPixels.SetNumZeroed(GridTexelCount);
+            UploadRingPool[Slot]->Region = FUpdateTextureRegion2D(0, 0, 0, 0, NumStations, NumLateral);
+            UploadRingPool[Slot]->bInFlightOnRenderThread.store(false, std::memory_order_relaxed);
+        }
+    }
+    NextUploadRingSlot = 0;
+}
+
 void FTourTrackWetnessSim::PrecomputePerCellStaticTables(const TourCircuit::FTourCircuitSurvey& Survey)
 {
+    using namespace WetnessSimConstants;
     StaticDrainRate.SetNumUninitialized(GridTexelCount);
     StaticBasinMm.SetNumUninitialized(GridTexelCount);
     StaticRainExp.SetNumUninitialized(GridTexelCount);
@@ -567,15 +722,14 @@ void FTourTrackWetnessSim::PrecomputePerCellStaticTables(const TourCircuit::FTou
     StaticFlowBias.SetNumUninitialized(GridTexelCount);
 
     const double BinLenM = TrackLengthM / double(NumStations);
-    constexpr float Inv255 = 1.0f / 255.0f;
     const FColor* StatData = (StaticField.IsValid() && StaticField->IsValid())
         ? StaticField->PackedRGBA8.GetData() : nullptr;
 
     for (int32 S = 0; S < NumStations; ++S)
     {
-        const double StCm = (double(S) + 0.5) * BinLenM * 100.0;
-        const double HalfWM = Survey.HalfWidthAtStationCm(StCm) * 0.01;
-        const double CorridorHalfM = FMath::Max(1.0, HalfWM) + LateralMarginM;
+        const double StCm = (double(S) + 0.5) * BinLenM * MetersToCm;
+        const double HalfWM = Survey.HalfWidthAtStationCm(StCm) * CmToMeters;
+        const double CorridorHalfM = FMath::Max(MinHalfWidthM, HalfWM) + LateralMarginM;
         const double Camber = Survey.CamberAtStationCm(StCm);
         const double Grade = Survey.GradeAtStationCm(StCm);
         const int32 RowOffset = S * NumLateral;
@@ -590,23 +744,23 @@ void FTourTrackWetnessSim::PrecomputePerCellStaticTables(const TourCircuit::FTou
             if (StatData)
             {
                 const FColor C = StatData[Idx];
-                StaticDrainRate[Idx] = static_cast<float>(C.R) * Inv255;
-                StaticBasinMm[Idx] = static_cast<float>(C.G) * (Inv255 * MaxWaterDepthMm);
-                StaticRainExp[Idx] = static_cast<float>(C.B) * Inv255;
-                StaticCanopyEvap[Idx] = FMath::Max(0.15f, UnpackCanopyEvap(C.A));
+                StaticDrainRate[Idx] = static_cast<float>(C.R) * InvUint8Max;
+                StaticBasinMm[Idx] = static_cast<float>(C.G) * (InvUint8Max * MaxWaterDepthMm);
+                StaticRainExp[Idx] = static_cast<float>(C.B) * InvUint8Max;
+                StaticCanopyEvap[Idx] = FMath::Max(MinCanopyEvapScale, UnpackCanopyEvap(C.A));
             }
             else
             {
-                StaticDrainRate[Idx] = 0.5f;
-                StaticBasinMm[Idx] = 0.5f;
-                StaticRainExp[Idx] = 1.0f;
-                StaticCanopyEvap[Idx] = 1.0f;
+                StaticDrainRate[Idx] = FallbackStaticDrainRate;
+                StaticBasinMm[Idx] = FallbackStaticBasinMm;
+                StaticRainExp[Idx] = FallbackStaticRainExp;
+                StaticCanopyEvap[Idx] = FallbackStaticCanopyEvap;
             }
 
             // DownslopeRight = -dZ/dy: positive means right edge is lower so water flows toward +L.
             StaticDownslopeR[Idx] = static_cast<float>(-SlopeDzDy);
             const float SlopeMag = FMath::Clamp(
-                static_cast<float>(FMath::Sqrt(SlopeDzDy * SlopeDzDy + Grade * Grade) * 12.0), 0.0f, 1.0f);
+                static_cast<float>(FMath::Sqrt(SlopeDzDy * SlopeDzDy + Grade * Grade) * FlowBiasSlopeGain), 0.0f, 1.0f);
             StaticFlowBias[Idx] = SlopeMag;
         }
     }
@@ -614,6 +768,7 @@ void FTourTrackWetnessSim::PrecomputePerCellStaticTables(const TourCircuit::FTou
 
 void FTourTrackWetnessSim::CreateTransientWetnessTexture(UObject* TextureOuter)
 {
+    using namespace WetnessSimConstants;
     if (!IsInGameThread() || !TextureOuter)
     {
         return;
@@ -644,7 +799,7 @@ void FTourTrackWetnessSim::CreateTransientWetnessTexture(UObject* TextureOuter)
             FTexture2DMipMap& Mip = PlatformData->Mips[0];
             if (void* Dst = Mip.BulkData.Lock(LOCK_READ_WRITE))
             {
-                FMemory::Memzero(Dst, int64(GridTexelCount) * int64(sizeof(FColor)));
+                FMemory::Memzero(Dst, GridByteCount);
                 Mip.BulkData.Unlock();
             }
         }
@@ -678,6 +833,7 @@ void FTourTrackWetnessSim::SeedUniformWetness(
     float BaseWaterDepthMm,
     const FWeatherEnvState& Env)
 {
+    using namespace WetnessSimConstants;
     if (!bInitialized)
     {
         return;
@@ -705,7 +861,7 @@ void FTourTrackWetnessSim::SeedUniformWetness(
     MeanSurfaceWetness = static_cast<float>(SumWet / double(GridTexelCount));
     MeanWaterDepthMm = static_cast<float>(SumDepth / double(GridTexelCount));
     PeakWaterDepthMm = PeakDepth;
-    bHasAnyMoisture = (PeakDepth > 1.e-4f || MeanSurfaceWetness > 1.e-4f);
+    bHasAnyMoisture = (PeakDepth > MoistureActiveThreshold || MeanSurfaceWetness > MoistureActiveThreshold);
     CurrentEnv = Env;
     if (bHasAnyMoisture)
     {
@@ -719,13 +875,14 @@ void FTourTrackWetnessSim::Tick(
     const FWeatherEnvState& Env,
     TArrayView<const FWheelTrackPass> WheelPasses)
 {
+    using namespace WetnessSimConstants;
     if (!bInitialized)
     {
         return;
     }
 
     // Strict zero-cost dry fast-path: 0 PDE work, 0 GPU bytes uploaded while completely dry.
-    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= 1.e-4f && !bHasAnyMoisture)
+    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
     {
         CurrentEnv = Env;
         CurrentEnv.bWetActive = 0;
@@ -733,13 +890,11 @@ void FTourTrackWetnessSim::Tick(
         return;
     }
 
-    const float ClampedDt = FMath::Clamp(DeltaSeconds, 0.0f, 0.5f);
+    const float ClampedDt = FMath::Clamp(DeltaSeconds, 0.0f, MaxTickDeltaSeconds);
     StepAccumulatorS += ClampedDt;
 
-    constexpr float StepEps = 1.e-5f;
     int32 SubSteps = 0;
-    constexpr int32 MaxSubStepsPerTick = 10;
-    while (StepAccumulatorS + StepEps >= FixedStepS && SubSteps < MaxSubStepsPerTick)
+    while (StepAccumulatorS + FixedStepEpsilonS >= FixedStepS && SubSteps < MaxSubStepsPerTick)
     {
         StepAccumulatorS = FMath::Max(0.0f, StepAccumulatorS - FixedStepS);
         StepFixed20Hz(Env, (SubSteps == 0) ? WheelPasses : TArrayView<const FWheelTrackPass>());
@@ -751,7 +906,8 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
     const FWeatherEnvState& Env,
     TArrayView<const FWheelTrackPass> WheelPasses)
 {
-    if (WheelPasses.IsEmpty() || TrackLengthM <= 1.0)
+    using namespace WetnessSimConstants;
+    if (WheelPasses.IsEmpty() || TrackLengthM <= MinTrackLengthM)
     {
         return;
     }
@@ -759,7 +915,7 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
     SortedPassesScratch.Reset();
     for (const FWheelTrackPass& P : WheelPasses)
     {
-        if (P.bSupported != 0 && P.SpeedMps > 0.5 && P.LoadN > 100.0)
+        if (P.bSupported != 0 && P.SpeedMps > MinActiveWheelSpeedMps && P.LoadN > MinActiveWheelLoadN)
         {
             SortedPassesScratch.Add(P);
         }
@@ -778,8 +934,6 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
     });
 
     const double BinLenM = TrackLengthM / double(NumStations);
-    constexpr float SprayLossRatio = 0.12f / 0.32f;    // ~12% permanent airborne spray loss
-    constexpr float LateralPushRatio = 0.20f / 0.32f;  // ~20% lateral splash push to flanking bins
 
     for (const FWheelTrackPass& Pass : SortedPassesScratch)
     {
@@ -787,22 +941,29 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
         double DeltaS = Pass.CurStationM - Pass.PrevStationM;
         DeltaS -= TrackLengthM * FMath::RoundToDouble(DeltaS / TrackLengthM);
 
-        const bool bTeleport = FMath::Abs(DeltaS) > 45.0;
-        const double SegLenM = bTeleport ? 1.0 : FMath::Max(0.25, FMath::Abs(DeltaS));
-        const int32 NumSub = bTeleport ? 1 : FMath::Clamp(FMath::CeilToInt(SegLenM / (0.5 * BinLenM)), 1, 24);
-        const float LonWeight = FMath::Clamp(static_cast<float>((SegLenM / double(NumSub)) / BinLenM), 0.05f, 1.0f);
+        const bool bTeleport = FMath::Abs(DeltaS) > TeleportStationJumpM;
+        const double SegLenM = bTeleport ? TeleportFallbackSegLenM : FMath::Max(MinSweptSegLenM, FMath::Abs(DeltaS));
+        const int32 NumSub = bTeleport ? 1 : FMath::Clamp(
+            FMath::CeilToInt(SegLenM / (SweptSubstepBinFraction * BinLenM)), 1, MaxSweptSubsteps);
+        const float LonWeight = FMath::Clamp(
+            static_cast<float>((SegLenM / double(NumSub)) / BinLenM), MinLonWeight, MaxLonWeight);
 
-        const double CorridorHalfM = FMath::Max(1.0, Pass.HalfWidthM) + LateralMarginM;
+        const double CorridorHalfM = FMath::Max(MinHalfWidthM, Pass.HalfWidthM) + LateralMarginM;
         const double LatBinWidthM = (2.0 * CorridorHalfM) / double(NumLateral - 1);
-        const double FootprintHalfM = FMath::Max(0.28, 0.5 * Pass.TireWidthM + 0.16);
-        const int32 LatRadiusBins = FMath::Clamp(FMath::CeilToInt(FootprintHalfM / FMath::Max(0.1, LatBinWidthM)), 1, 3);
+        const double FootprintHalfM = FMath::Max(MinFootprintHalfWidthM, 0.5 * Pass.TireWidthM + FootprintSprayMarginM);
+        const int32 LatRadiusBins = FMath::Clamp(
+            FMath::CeilToInt(FootprintHalfM / FMath::Max(MinLatBinWidthM, LatBinWidthM)),
+            MinLatRadiusBins, MaxLatRadiusBins);
 
-        const float SpeedFactor = FMath::Clamp(static_cast<float>(Pass.SpeedMps / 50.0), 0.05f, 1.50f);
-        const float LoadFactor = FMath::Clamp(static_cast<float>(Pass.LoadN / 3500.0), 0.40f, 1.40f);
-        const float TreadBoost = 1.0f + 0.45f * FMath::Clamp(Pass.VoidFraction, 0.0f, 0.6f)
-            * FMath::Clamp(Pass.TreadDepthMm / 6.5f, 0.0f, 1.25f);
+        const float SpeedFactor = FMath::Clamp(
+            static_cast<float>(Pass.SpeedMps / RefTireSpeedMps), MinSpeedFactor, MaxSpeedFactor);
+        const float LoadFactor = FMath::Clamp(
+            static_cast<float>(Pass.LoadN / RefTireLoadN), MinLoadFactor, MaxLoadFactor);
+        const float TreadBoost = 1.0f + TreadVoidBoostGain * FMath::Clamp(Pass.VoidFraction, 0.0f, MaxTreadVoidFraction)
+            * FMath::Clamp(Pass.TreadDepthMm / RefWetTreadDepthMm, 0.0f, MaxTreadDepthFactor);
         const float ThermalFactor = FMath::Clamp(
-            static_cast<float>((Pass.TreadTempC - double(Env.WaterTempC)) / 55.0), 0.25f, 1.85f);
+            static_cast<float>((Pass.TreadTempC - double(Env.WaterTempC)) / RefThermalDeltaC),
+            MinThermalFactor, MaxThermalFactor);
 
         for (int32 Step = 0; Step < NumSub; ++Step)
         {
@@ -831,8 +992,8 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
                     continue;
                 }
                 const float KernelW = static_cast<float>(
-                    FMath::Exp(-0.5 * FMath::Square(DistLatM / FMath::Max(0.18, 0.65 * FootprintHalfM))));
-                if (KernelW < 0.08f)
+                    FMath::Exp(-0.5 * FMath::Square(DistLatM / FMath::Max(MinKernelSigmaM, FootprintSigmaRatio * FootprintHalfM))));
+                if (KernelW < MinKernelWeightCutoff)
                 {
                     continue;
                 }
@@ -841,15 +1002,15 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
                 const float CurDepth = WaterDepthMm[Idx];
 
                 // 1. Mass-conserving water evacuation: ~12% permanent spray loss + ~20% lateral splash push.
-                if (CurDepth > 1.e-4f)
+                if (CurDepth > MoistureActiveThreshold)
                 {
                     const float EvacFrac = FMath::Clamp(
-                        0.32f * SpeedFactor * FMath::Sqrt(LoadFactor) * TreadBoost * KernelW * LonWeight,
-                        0.0f, 0.62f);
+                        TireTotalEvacFraction * SpeedFactor * FMath::Sqrt(LoadFactor) * TreadBoost * KernelW * LonWeight,
+                        0.0f, MaxEvacFracPerSubstep);
                     const float EvacMm = CurDepth * EvacFrac;
                     WaterDepthMm[Idx] = FMath::Max(0.0f, CurDepth - EvacMm);
 
-                    const float PushEach = 0.5f * LateralPushRatio * EvacMm;
+                    const float PushEach = HalfSplitFactor * LateralPushRatio * EvacMm;
                     const int32 PushOffset = LatRadiusBins + 1;
                     const int32 LeftBin = FMath::Max(0, L - PushOffset);
                     const int32 RightBin = FMath::Min(NumLateral - 1, L + PushOffset);
@@ -867,11 +1028,12 @@ void FTourTrackWetnessSim::ApplySweptTirePasses(
                 }
 
                 // 2. Warm tire capillary film drying & racing-groove dry-line carving.
-                const float ThinFilmGate = 1.0f - FMath::Clamp(WaterDepthMm[Idx] / 1.4f, 0.0f, 0.85f);
-                const float WetDryDelta = 0.095f * SpeedFactor * ThermalFactor * ThinFilmGate * KernelW * LonWeight;
+                const float ThinFilmGate = 1.0f - FMath::Clamp(
+                    WaterDepthMm[Idx] / ThinFilmGateDepthMm, 0.0f, ThinFilmGateMaxSuppress);
+                const float WetDryDelta = TireCapillaryDryRate * SpeedFactor * ThermalFactor * ThinFilmGate * KernelW * LonWeight;
                 MicroWetness[Idx] = FMath::Max(0.0f, MicroWetness[Idx] - WetDryDelta);
 
-                const float DryCarveDelta = 0.14f * SpeedFactor * ThinFilmGate * KernelW * LonWeight;
+                const float DryCarveDelta = TireDryLineCarveRate * SpeedFactor * ThinFilmGate * KernelW * LonWeight;
                 DryLineClear[Idx] = FMath::Clamp(DryLineClear[Idx] + DryCarveDelta, 0.0f, 1.0f);
             }
         }
@@ -882,13 +1044,30 @@ void FTourTrackWetnessSim::StepFixed20Hz(
     const FWeatherEnvState& Env,
     TArrayView<const FWheelTrackPass> WheelPasses)
 {
+    StepFixed20HzImpl</*bUseFastCbrt=*/true>(Env, WheelPasses, /*bParallel=*/true);
+}
+
+void FTourTrackWetnessSim::StepFixed20HzSerialReference(
+    const FWeatherEnvState& Env,
+    TArrayView<const FWheelTrackPass> WheelPasses)
+{
+    StepFixed20HzImpl</*bUseFastCbrt=*/false>(Env, WheelPasses, /*bParallel=*/false);
+}
+
+template <bool bUseFastCbrt>
+void FTourTrackWetnessSim::StepFixed20HzImpl(
+    const FWeatherEnvState& Env,
+    TArrayView<const FWheelTrackPass> WheelPasses,
+    bool bParallel)
+{
+    using namespace WetnessSimConstants;
     if (!bInitialized)
     {
         return;
     }
 
     // Strict zero-cost dry guard.
-    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= 1.e-4f && !bHasAnyMoisture)
+    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
     {
         CurrentEnv = Env;
         CurrentEnv.bWetActive = 0;
@@ -896,15 +1075,15 @@ void FTourTrackWetnessSim::StepFixed20Hz(
     }
 
     constexpr float Dt = FixedStepS;
-    const float RainMmPerS = FMath::Max(0.0f, Env.RainRateMmPerHr) / 3600.0f;
+    const float RainMmPerS = FMath::Max(0.0f, Env.RainRateMmPerHr) / SecondsPerHour;
 
     // Penman-Dalton evaporation model (mm/s on open unshaded asphalt).
-    const float Vpd = FMath::Clamp(1.0f - Env.RelativeHumidity, 0.08f, 1.0f);
-    const float TempFactor = FMath::Clamp((Env.DryTrackTempC - 5.0f) / 30.0f, 0.15f, 2.0f);
-    const float WindFactor = 0.55f + 0.22f * FMath::Clamp(Env.WindSpeedMps, 0.0f, 20.0f);
-    const float SolarFactor = 0.35f + 1.15f * FMath::Clamp(Env.SolarIrradiance, 0.0f, 1.0f);
-    const float RainEvapSuppression = (Env.RainRateMmPerHr > 0.5f) ? 0.40f : 1.0f;
-    const float BaseEvapMmPerS = 0.0022f * Vpd * TempFactor * WindFactor * SolarFactor * RainEvapSuppression;
+    const float Vpd = FMath::Clamp(1.0f - Env.RelativeHumidity, MinVpd, MaxVpd);
+    const float TempFactor = FMath::Clamp((Env.DryTrackTempC - EvapBaseTempC) / EvapTempSpanC, MinEvapTempFactor, MaxEvapTempFactor);
+    const float WindFactor = EvapWindBase + EvapWindSlopePerMps * FMath::Clamp(Env.WindSpeedMps, 0.0f, MaxEvapWindSpeedMps);
+    const float SolarFactor = EvapSolarBase + EvapSolarGain * FMath::Clamp(Env.SolarIrradiance, 0.0f, 1.0f);
+    const float RainEvapSuppression = (Env.RainRateMmPerHr > ActiveRainEvapThresholdMmPerHr) ? ActiveRainEvapSuppression : 1.0f;
+    const float BaseEvapMmPerS = BaseEvapCoeffMmPerS * Vpd * TempFactor * WindFactor * SolarFactor * RainEvapSuppression;
 
     // 1. Apply deterministic swept-segment tire water evacuation & dry-line carving first.
     if (!WheelPasses.IsEmpty())
@@ -912,166 +1091,259 @@ void FTourTrackWetnessSim::StepFixed20Hz(
         ApplySweptTirePasses(Env, WheelPasses);
     }
 
-    // 2. Integrate rain accumulation, Penman-Dalton evaporation, Manning sheet drainage,
-    //    and conservative lateral gravity diffusion row by row.
-    float RowFlux[NumLateral - 1];
+    // Acquire target snapshot buffer up-front so RGBA8 packing fuses into the 8-chunk PDE sweep
+    // while each 64-texel row stays hot in L1d cache.
+    TSharedPtr<FTourWetnessSnapshot> Target = AcquireSnapshotSlot();
+    FColor* RESTRICT DstPacked = Target->PackedRGBA8.GetData();
+
+    float* RESTRICT DepthPtr = WaterDepthMm.GetData();
+    float* RESTRICT WetPtr = MicroWetness.GetData();
+    float* RESTRICT DryPtr = DryLineClear.GetData();
+    const float* RESTRICT DrainPtr = StaticDrainRate.GetData();
+    const float* RESTRICT BasinPtr = StaticBasinMm.GetData();
+    const float* RESTRICT RainExpPtr = StaticRainExp.GetData();
+    const float* RESTRICT CanopyPtr = StaticCanopyEvap.GetData();
+    const float* RESTRICT DownslopePtr = StaticDownslopeR.GetData();
+    const float* RESTRICT FlowPtr = StaticFlowBias.GetData();
+
+    // 2. Partition all 2048 independent station rows into WetnessPdeChunkCount (8) chunks of 256 rows,
+    //    solving Step 2a (source/sink) + Step 2b (conservative lateral diffusion) + RGBA8 packing
+    //    in parallel with zero cross-row dependencies and stack-local accumulators.
+    FPdeChunkAccum ChunkAccs[WetnessPdeChunkCount];
+    auto SolveChunk = [&](int32 ChunkIdx)
+    {
+        const int32 StartS = ChunkIdx * WetnessPdeRowsPerChunk;
+        const int32 EndS = StartS + WetnessPdeRowsPerChunk;
+        float RowFlux[NumLateral - 1];
+        double LocalSumWet = 0.0;
+        double LocalSumDepth = 0.0;
+        float LocalPeakDepth = 0.0f;
+        float LocalPeakWet = 0.0f;
+
+        for (int32 S = StartS; S < EndS; ++S)
+        {
+            const int32 RowOffset = S * NumLateral;
+
+            // 2a. Per-cell source/sink terms (rain inflow, Manning drainage above BasinMm, evaporation).
+            for (int32 L = 0; L < NumLateral; ++L)
+            {
+                const int32 Idx = RowOffset + L;
+                const float DrainRate = DrainPtr[Idx];
+                const float BasinMm = BasinPtr[Idx];
+                const float RainExp = RainExpPtr[Idx];
+                const float CanopyEvap = CanopyPtr[Idx];
+
+                float H = DepthPtr[Idx];
+                float W = WetPtr[Idx];
+                float C = DryPtr[Idx];
+
+                // Hydraulic catchment convergence concentrates runoff into FIA low-lying basins.
+                const float CatchmentScale = 1.0f + CatchmentBasinGainPerMm * BasinMm;
+                const float InflowMm = RainExp * RainMmPerS * CatchmentScale * Dt;
+
+                // Manning sheet-flow drainage above BasinMm + gentle sub-basin micro-drainage.
+                float DrainMm = SubBasinMicroDrainRatePerS * DrainRate * H * Dt;
+                const float ExcessMm = H - BasinMm;
+                if (ExcessMm > 0.0f)
+                {
+                    float Excess53 = 0.0f;
+                    if constexpr (bUseFastCbrt)
+                    {
+                        Excess53 = std::cbrtf(ExcessMm * ExcessMm) * ExcessMm;
+                    }
+                    else
+                    {
+                        Excess53 = ExcessMm * FMath::Pow(ExcessMm, ManningExcessExponent);
+                    }
+                    DrainMm += ManningSheetDrainCoeff * DrainRate * Excess53 * Dt;
+                }
+                DrainMm = FMath::Min(H, DrainMm);
+
+                // Penman-Dalton surface evaporation modulated by tree canopy shade.
+                const float LocalEvapMm = BaseEvapMmPerS * CanopyEvap * Dt;
+
+                H = FMath::Clamp(H + InflowMm - DrainMm - LocalEvapMm, 0.0f, MaxWaterDepthMm);
+
+                // Couple capillary micro-wetness with rain, standing water, and evaporation.
+                if (InflowMm > MinInflowForWetCouplingMm)
+                {
+                    W += (1.0f - W) * FMath::Clamp(InflowMm * InflowMicroWetGainPerMm, 0.0f, MaxInflowMicroWetStep);
+                    C = FMath::Max(0.0f, C - InflowMm * InflowDryLineErodePerMm);
+                }
+                if (H > StandingFilmWetThresholdMm)
+                {
+                    const float TargetW = FMath::Clamp(FilmTargetWetBase + H / FilmTargetWetScaleMm, 0.0f, 1.0f);
+                    if (W < TargetW)
+                    {
+                        W = FMath::Lerp(W, TargetW, FMath::Clamp(Dt * FilmWetRelaxRatePerS, 0.0f, 1.0f));
+                    }
+                }
+                else
+                {
+                    // Car-warmed dry groove (C > 0) evaporates residual capillary moisture faster.
+                    const float MicroEvap = BaseEvapMmPerS * CanopyEvap * (MicroEvapBaseMult + MicroEvapDryLineBoost * C) * Dt;
+                    W = FMath::Max(0.0f, W - MicroEvap);
+                }
+
+                if (H > DeepWaterDryLineResetMm)
+                {
+                    C *= FMath::Clamp(1.0f - (H - DeepWaterDryLineResetMm) * DeepWaterDryLineDecayPerMmS * Dt, 0.0f, 1.0f);
+                }
+
+                DepthPtr[Idx] = H;
+                WetPtr[Idx] = FMath::Clamp(W, 0.0f, 1.0f);
+                DryPtr[Idx] = FMath::Clamp(C, 0.0f, 1.0f);
+            }
+
+            // 2b. Conservative lateral gravity & leveling diffusion (zero-flux reflective ends).
+            // Surface-tension mobility H/(H+0.6) prevents thin capillary films from creeping back
+            // over a carved dry line while allowing deeper puddles to flow along corner camber.
+            for (int32 L = 0; L < NumLateral - 1; ++L)
+            {
+                const int32 I0 = RowOffset + L;
+                const int32 I1 = I0 + 1;
+                const float H0 = DepthPtr[I0];
+                const float H1 = DepthPtr[I1];
+                const float HAvg = HalfSplitFactor * (H0 + H1);
+                const float Mobility = (HAvg > MoistureActiveThreshold)
+                    ? (HAvg / (HAvg + LateralSurfaceTensionDepthMm)) : 0.0f;
+                const float DownR = HalfSplitFactor * (DownslopePtr[I0] + DownslopePtr[I1]);
+
+                float Flux = Mobility * (LateralLevelingDiffCoeff * (H0 - H1) + LateralGravityAdvectCoeff * DownR * HAvg);
+                if (Flux > 0.0f)
+                {
+                    Flux = FMath::Min(Flux, MaxLateralFluxFraction * H0);
+                }
+                else
+                {
+                    Flux = FMath::Max(Flux, -MaxLateralFluxFraction * H1);
+                }
+                RowFlux[L] = Flux;
+            }
+            for (int32 L = 0; L < NumLateral - 1; ++L)
+            {
+                const int32 I0 = RowOffset + L;
+                const int32 I1 = I0 + 1;
+                const float Flux = RowFlux[L];
+                DepthPtr[I0] = FMath::Clamp(DepthPtr[I0] - Flux, 0.0f, MaxWaterDepthMm);
+                DepthPtr[I1] = FMath::Clamp(DepthPtr[I1] + Flux, 0.0f, MaxWaterDepthMm);
+            }
+
+            // 2c. Fused row statistics & RGBA8 snapshot quantization while row is hot in L1d.
+            for (int32 L = 0; L < NumLateral; ++L)
+            {
+                const int32 Idx = RowOffset + L;
+                const float H = DepthPtr[Idx];
+                const float W = WetPtr[Idx];
+                const float C = DryPtr[Idx];
+                LocalSumDepth += double(H);
+                LocalSumWet += double(W);
+                LocalPeakDepth = FMath::Max(LocalPeakDepth, H);
+                LocalPeakWet = FMath::Max(LocalPeakWet, W);
+
+                const float FlowChannel = FlowChannelBasinWeight * (BasinPtr[Idx] * InvMaxDepthMm)
+                    + FlowChannelSlopeWeight * FlowPtr[Idx];
+                DstPacked[Idx] = FColor(
+                    QuantizeUnitToU8(W),
+                    QuantizeDepthMmToU8(H),
+                    QuantizeUnitToU8(C),
+                    QuantizeUnitToU8(FlowChannel));
+            }
+        }
+
+        ChunkAccs[ChunkIdx].SumWet = LocalSumWet;
+        ChunkAccs[ChunkIdx].SumDepth = LocalSumDepth;
+        ChunkAccs[ChunkIdx].PeakDepth = LocalPeakDepth;
+        ChunkAccs[ChunkIdx].PeakWet = LocalPeakWet;
+    };
+
+    if (bParallel)
+    {
+        ParallelFor(WetnessPdeChunkCount, SolveChunk);
+    }
+    else
+    {
+        for (int32 ChunkIdx = 0; ChunkIdx < WetnessPdeChunkCount; ++ChunkIdx)
+        {
+            SolveChunk(ChunkIdx);
+        }
+    }
+
+    // 3. Deterministic fixed-order reduction across chunks 0..7 (100% deterministic across runs).
     double SumWet = 0.0;
     double SumDepth = 0.0;
     float PeakDepth = 0.0f;
     float PeakWet = 0.0f;
-
-    for (int32 S = 0; S < NumStations; ++S)
+    for (int32 ChunkIdx = 0; ChunkIdx < WetnessPdeChunkCount; ++ChunkIdx)
     {
-        const int32 RowOffset = S * NumLateral;
-
-        // 2a. Per-cell source/sink terms (rain inflow, Manning drainage above BasinMm, evaporation).
-        for (int32 L = 0; L < NumLateral; ++L)
-        {
-            const int32 Idx = RowOffset + L;
-            const float DrainRate = StaticDrainRate[Idx];
-            const float BasinMm = StaticBasinMm[Idx];
-            const float RainExp = StaticRainExp[Idx];
-            const float CanopyEvap = StaticCanopyEvap[Idx];
-
-            float H = WaterDepthMm[Idx];
-            float W = MicroWetness[Idx];
-            float C = DryLineClear[Idx];
-
-            // Hydraulic catchment convergence concentrates runoff into FIA low-lying basins.
-            const float CatchmentScale = 1.0f + 1.48f * BasinMm;
-            const float InflowMm = RainExp * RainMmPerS * CatchmentScale * Dt;
-
-            // Manning sheet-flow drainage above BasinMm + gentle sub-basin micro-drainage.
-            float DrainMm = 0.0042f * DrainRate * H * Dt;
-            const float ExcessMm = H - BasinMm;
-            if (ExcessMm > 0.0f)
-            {
-                const float Excess53 = ExcessMm * FMath::Pow(ExcessMm, 2.0f / 3.0f);
-                DrainMm += 0.042f * DrainRate * Excess53 * Dt;
-            }
-            DrainMm = FMath::Min(H, DrainMm);
-
-            // Penman-Dalton surface evaporation modulated by tree canopy shade.
-            const float LocalEvapMm = BaseEvapMmPerS * CanopyEvap * Dt;
-
-            H = FMath::Clamp(H + InflowMm - DrainMm - LocalEvapMm, 0.0f, MaxWaterDepthMm);
-
-            // Couple capillary micro-wetness with rain, standing water, and evaporation.
-            if (InflowMm > 1.e-6f)
-            {
-                W += (1.0f - W) * FMath::Clamp(InflowMm * 8.0f, 0.0f, 0.25f);
-                C = FMath::Max(0.0f, C - InflowMm * 1.8f);
-            }
-            if (H > 0.04f)
-            {
-                const float TargetW = FMath::Clamp(0.20f + H / 0.45f, 0.0f, 1.0f);
-                if (W < TargetW)
-                {
-                    W = FMath::Lerp(W, TargetW, FMath::Clamp(Dt * 1.8f, 0.0f, 1.0f));
-                }
-            }
-            else
-            {
-                // Car-warmed dry groove (C > 0) evaporates residual capillary moisture faster.
-                const float MicroEvap = BaseEvapMmPerS * CanopyEvap * (2.2f + 1.4f * C) * Dt;
-                W = FMath::Max(0.0f, W - MicroEvap);
-            }
-
-            if (H > 0.5f)
-            {
-                C *= FMath::Clamp(1.0f - (H - 0.5f) * 0.15f * Dt, 0.0f, 1.0f);
-            }
-
-            WaterDepthMm[Idx] = H;
-            MicroWetness[Idx] = FMath::Clamp(W, 0.0f, 1.0f);
-            DryLineClear[Idx] = FMath::Clamp(C, 0.0f, 1.0f);
-        }
-
-        // 2b. Conservative lateral gravity & leveling diffusion (zero-flux reflective ends).
-        // Surface-tension mobility H/(H+0.6) prevents thin capillary films from creeping back
-        // over a carved dry line while allowing deeper puddles to flow along corner camber.
-        for (int32 L = 0; L < NumLateral - 1; ++L)
-        {
-            const int32 I0 = RowOffset + L;
-            const int32 I1 = I0 + 1;
-            const float H0 = WaterDepthMm[I0];
-            const float H1 = WaterDepthMm[I1];
-            const float HAvg = 0.5f * (H0 + H1);
-            const float Mobility = (HAvg > 1.e-4f) ? (HAvg / (HAvg + 0.6f)) : 0.0f;
-            const float DownR = 0.5f * (StaticDownslopeR[I0] + StaticDownslopeR[I1]);
-
-            float Flux = Mobility * (0.0014f * (H0 - H1) + 0.018f * DownR * HAvg);
-            if (Flux > 0.0f)
-            {
-                Flux = FMath::Min(Flux, 0.22f * H0);
-            }
-            else
-            {
-                Flux = FMath::Max(Flux, -0.22f * H1);
-            }
-            RowFlux[L] = Flux;
-        }
-        for (int32 L = 0; L < NumLateral - 1; ++L)
-        {
-            const int32 I0 = RowOffset + L;
-            const int32 I1 = I0 + 1;
-            const float Flux = RowFlux[L];
-            WaterDepthMm[I0] = FMath::Clamp(WaterDepthMm[I0] - Flux, 0.0f, MaxWaterDepthMm);
-            WaterDepthMm[I1] = FMath::Clamp(WaterDepthMm[I1] + Flux, 0.0f, MaxWaterDepthMm);
-        }
-
-        for (int32 L = 0; L < NumLateral; ++L)
-        {
-            const int32 Idx = RowOffset + L;
-            const float H = WaterDepthMm[Idx];
-            const float W = MicroWetness[Idx];
-            SumDepth += double(H);
-            SumWet += double(W);
-            PeakDepth = FMath::Max(PeakDepth, H);
-            PeakWet = FMath::Max(PeakWet, W);
-        }
+        SumWet += ChunkAccs[ChunkIdx].SumWet;
+        SumDepth += ChunkAccs[ChunkIdx].SumDepth;
+        PeakDepth = FMath::Max(PeakDepth, ChunkAccs[ChunkIdx].PeakDepth);
+        PeakWet = FMath::Max(PeakWet, ChunkAccs[ChunkIdx].PeakWet);
     }
 
     MeanSurfaceWetness = static_cast<float>(SumWet / double(GridTexelCount));
     MeanWaterDepthMm = static_cast<float>(SumDepth / double(GridTexelCount));
     PeakWaterDepthMm = PeakDepth;
-    bHasAnyMoisture = (PeakDepth > 1.e-4f || PeakWet > 1.e-4f);
+    bHasAnyMoisture = (PeakDepth > MoistureActiveThreshold || PeakWet > MoistureActiveThreshold);
 
     CurrentEnv = Env;
-    CurrentEnv.bWetActive = (bHasAnyMoisture || Env.RainRateMmPerHr > 1.e-4f || Env.bWetActive != 0) ? 1u : 0u;
-    PublishSnapshot(CurrentEnv, /*bUploadTexture=*/CurrentEnv.bWetActive != 0);
+    CurrentEnv.bWetActive = (bHasAnyMoisture || Env.RainRateMmPerHr > DryFastPathRainThresholdMmPerHr || Env.bWetActive != 0) ? 1u : 0u;
+    if (CurrentEnv.bWetActive == 0 && !bHasAnyMoisture)
+    {
+        FMemory::Memzero(DstPacked, GridByteCount);
+    }
+    CommitSnapshot(Target, CurrentEnv, /*bUploadTexture=*/CurrentEnv.bWetActive != 0, bParallel);
 }
 
-void FTourTrackWetnessSim::PublishSnapshot(const FWeatherEnvState& Env, bool bUploadTexture)
+TSharedPtr<FTourWetnessSnapshot> FTourTrackWetnessSim::AcquireSnapshotSlot()
 {
     // Pick an unshared pool buffer for zero steady-state allocations; allocate fresh if all pinned.
-    TSharedPtr<FTourWetnessSnapshot> Target;
     for (int32 Try = 0; Try < SnapshotPoolSize; ++Try)
     {
         const int32 Slot = (NextPoolSlot + Try) % SnapshotPoolSize;
         if (SnapshotPool[Slot].IsValid() && SnapshotPool[Slot].IsUnique())
         {
-            Target = SnapshotPool[Slot];
             NextPoolSlot = (Slot + 1) % SnapshotPoolSize;
-            break;
+            return SnapshotPool[Slot];
         }
     }
-    if (!Target.IsValid())
-    {
-        Target = MakeShared<FTourWetnessSnapshot>();
-        Target->PackedRGBA8.SetNumUninitialized(GridTexelCount);
-    }
 
+    TSharedPtr<FTourWetnessSnapshot> Fresh = MakeShared<FTourWetnessSnapshot>();
+    Fresh->PackedRGBA8.SetNumUninitialized(GridTexelCount);
+    return Fresh;
+}
+
+void FTourTrackWetnessSim::CommitSnapshot(
+    const TSharedPtr<FTourWetnessSnapshot>& Target,
+    const FWeatherEnvState& Env,
+    bool bUploadTexture,
+    bool bParallelTranspose)
+{
     ++Generation;
     Target->Generation = Generation;
     Target->TrackLengthM = TrackLengthM;
     Target->Env = Env;
     Target->StaticField = StaticField;
 
+    ActiveSnapshot = Target;
+
+    if (bUploadTexture && Env.bWetActive != 0 && Generation != LastUploadedGeneration)
+    {
+        UploadSnapshotToGpuTexture(*Target, bParallelTranspose);
+        LastUploadedGeneration = Generation;
+    }
+}
+
+void FTourTrackWetnessSim::PublishSnapshot(const FWeatherEnvState& Env, bool bUploadTexture)
+{
+    using namespace WetnessSimConstants;
+    TSharedPtr<FTourWetnessSnapshot> Target = AcquireSnapshotSlot();
     FColor* RESTRICT Dst = Target->PackedRGBA8.GetData();
+
     if (Env.bWetActive == 0 && !bHasAnyMoisture)
     {
-        FMemory::Memzero(Dst, int64(GridTexelCount) * int64(sizeof(FColor)));
+        FMemory::Memzero(Dst, GridByteCount);
     }
     else
     {
@@ -1080,11 +1352,11 @@ void FTourTrackWetnessSim::PublishSnapshot(const FWeatherEnvState& Env, bool bUp
         const float* RESTRICT DryPtr = DryLineClear.GetData();
         const float* RESTRICT BasinPtr = StaticBasinMm.GetData();
         const float* RESTRICT FlowPtr = StaticFlowBias.GetData();
-        constexpr float InvMaxDepth = 1.0f / MaxWaterDepthMm;
 
         for (int32 Idx = 0; Idx < GridTexelCount; ++Idx)
         {
-            const float FlowChannel = 0.5f * (BasinPtr[Idx] * InvMaxDepth) + 0.5f * FlowPtr[Idx];
+            const float FlowChannel = FlowChannelBasinWeight * (BasinPtr[Idx] * InvMaxDepthMm)
+                + FlowChannelSlopeWeight * FlowPtr[Idx];
             Dst[Idx] = FColor(
                 QuantizeUnitToU8(WetPtr[Idx]),
                 QuantizeDepthMmToU8(DepthPtr[Idx]),
@@ -1093,17 +1365,64 @@ void FTourTrackWetnessSim::PublishSnapshot(const FWeatherEnvState& Env, bool bUp
         }
     }
 
-    ActiveSnapshot = Target;
+    CommitSnapshot(Target, Env, bUploadTexture, /*bParallelTranspose=*/true);
+}
 
-    if (bUploadTexture && Env.bWetActive != 0 && Generation != LastUploadedGeneration)
+void FTourTrackWetnessSim::TransposeSnapshotTiled(
+    const FColor* RESTRICT SrcRowMajor,
+    FColor* RESTRICT DstColMajor,
+    bool bParallel)
+{
+    using namespace WetnessSimConstants;
+    check(SrcRowMajor != nullptr && DstColMajor != nullptr);
+
+    auto TransposeChunk = [SrcRowMajor, DstColMajor](int32 ChunkIdx)
     {
-        UploadSnapshotToGpuTexture(*Target);
-        LastUploadedGeneration = Generation;
+        // 16x16 FColor stack tile = 1024 B (16 x 64 B cache lines): eliminates 8 KB power-of-two
+        // L1d stride conflict misses when transposing 2048x64 row-major into 64x2048 column-major.
+        alignas(UploadCacheLineAlignBytes) FColor Tile[UploadTransposeTileDim][UploadTransposeTileDim];
+
+        const int32 StartS = ChunkIdx * WetnessPdeRowsPerChunk;
+        const int32 EndS = StartS + WetnessPdeRowsPerChunk;
+
+        for (int32 TileS = StartS; TileS < EndS; TileS += UploadTransposeTileDim)
+        {
+            for (int32 TileL = 0; TileL < NumLateral; TileL += UploadTransposeTileDim)
+            {
+                for (int32 LocalS = 0; LocalS < UploadTransposeTileDim; ++LocalS)
+                {
+                    const FColor* RESTRICT SrcRow = SrcRowMajor + (TileS + LocalS) * NumLateral + TileL;
+                    for (int32 LocalL = 0; LocalL < UploadTransposeTileDim; ++LocalL)
+                    {
+                        Tile[LocalL][LocalS] = SrcRow[LocalL];
+                    }
+                }
+
+                for (int32 LocalL = 0; LocalL < UploadTransposeTileDim; ++LocalL)
+                {
+                    FColor* RESTRICT DstRow = DstColMajor + (TileL + LocalL) * NumStations + TileS;
+                    FMemory::Memcpy(DstRow, Tile[LocalL], sizeof(FColor) * UploadTransposeTileDim);
+                }
+            }
+        }
+    };
+
+    if (bParallel)
+    {
+        ParallelFor(WetnessPdeChunkCount, TransposeChunk);
+    }
+    else
+    {
+        for (int32 ChunkIdx = 0; ChunkIdx < WetnessPdeChunkCount; ++ChunkIdx)
+        {
+            TransposeChunk(ChunkIdx);
+        }
     }
 }
 
-void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot& Snap)
+void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot& Snap, bool bParallelTranspose)
 {
+    using namespace WetnessSimConstants;
     if (!IsInGameThread() || Snap.Env.bWetActive == 0)
     {
         return;
@@ -1115,42 +1434,67 @@ void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot
         return;
     }
 
-    const int64 ByteCount = int64(GridTexelCount) * int64(sizeof(FColor));
     ++GpuUploadCount;
-    GpuUploadBytes += uint64(ByteCount);
+    GpuUploadBytes += uint64(GridByteCount);
+
+    if (!UploadRingPool[0].IsValid())
+    {
+        InitializeUploadRingPool();
+    }
+
+    // Acquire a free preallocated 512 KB ring slot (0 steady-state heap allocations at 20 Hz).
+    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> SelectedSlot;
+    for (int32 Try = 0; Try < UploadRingSlotCount; ++Try)
+    {
+        const int32 SlotIdx = (NextUploadRingSlot + Try) % UploadRingSlotCount;
+        const TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe>& Candidate = UploadRingPool[SlotIdx];
+        if (Candidate.IsValid() && !Candidate->bInFlightOnRenderThread.load(std::memory_order_acquire))
+        {
+            SelectedSlot = Candidate;
+            NextUploadRingSlot = (SlotIdx + 1) % UploadRingSlotCount;
+            break;
+        }
+    }
+    if (!SelectedSlot.IsValid())
+    {
+        // Defensive fallback only if all 3 RT slots are still in flight simultaneously.
+        SelectedSlot = MakeShared<FUploadRingSlot, ESPMode::ThreadSafe>();
+        SelectedSlot->TransposedPixels.SetNumUninitialized(GridTexelCount);
+        SelectedSlot->Region = FUpdateTextureRegion2D(0, 0, 0, 0, NumStations, NumLateral);
+        ++UploadRingOverflowAllocCount;
+    }
+
+    // 16x16 L1 cache-tiled transpose from CPU [S * NumLateral + L] into GPU [L * NumStations + S].
+    TransposeSnapshotTiled(Snap.PackedRGBA8.GetData(), SelectedSlot->TransposedPixels.GetData(), bParallelTranspose);
+    LastUploadedRingSlot = SelectedSlot;
 
     if (!FApp::CanEverRender() || Tex->GetResource() == nullptr)
     {
         return;
     }
 
-    // Transpose CPU cache-friendly [S * NumLateral + L] into GPU 2048x64 [L * NumStations + S]
-    // so HLSL sampling via UV2 = (StationNorm, LateralNorm) with AddressX=Wrap, AddressY=Clamp
-    // maps 1:1 to every texel (S, L). Freed cleanly on render thread after RHI upload.
-    FColor* UploadCopy = static_cast<FColor*>(FMemory::Malloc(ByteCount));
-    const FColor* RESTRICT Src = Snap.PackedRGBA8.GetData();
-    for (int32 S = 0; S < NumStations; ++S)
-    {
-        const FColor* RESTRICT SrcRow = Src + S * NumLateral;
-        for (int32 L = 0; L < NumLateral; ++L)
-        {
-            UploadCopy[L * NumStations + S] = SrcRow[L];
-        }
-    }
-    FUpdateTextureRegion2D* Region = new FUpdateTextureRegion2D(0, 0, 0, 0, NumStations, NumLateral);
-
+    SelectedSlot->bInFlightOnRenderThread.store(true, std::memory_order_release);
+    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> SlotKeepAlive = SelectedSlot;
     Tex->UpdateTextureRegions(
         0,
         1,
-        Region,
+        &SelectedSlot->Region,
         static_cast<uint32>(NumStations * sizeof(FColor)),
         static_cast<uint32>(sizeof(FColor)),
-        reinterpret_cast<uint8*>(UploadCopy),
-        [](uint8* SrcData, const FUpdateTextureRegion2D* Regions)
+        reinterpret_cast<uint8*>(SelectedSlot->TransposedPixels.GetData()),
+        [SlotKeepAlive](uint8* /*SrcData*/, const FUpdateTextureRegion2D* /*Regions*/)
         {
-            FMemory::Free(SrcData);
-            delete Regions;
+            SlotKeepAlive->bInFlightOnRenderThread.store(false, std::memory_order_release);
         });
+}
+
+TArrayView<const FColor> FTourTrackWetnessSim::GetLastUploadedGpuBufferView() const
+{
+    if (LastUploadedRingSlot.IsValid())
+    {
+        return LastUploadedRingSlot->TransposedPixels;
+    }
+    return {};
 }
 
 double FTourTrackWetnessSim::GetTotalWaterVolumeMmCells() const

@@ -763,7 +763,235 @@ bool FTourTrackCacheV2AndSpaRoundTripTest::RunTest(const FString&)
         TestEqual(TEXT("Single wet step uploads 1x 512 KB"), Sim.GetGpuUploadCount(), uint64(1));
         TestEqual(TEXT("Single wet step uploads 524,288 bytes"),
             Sim.GetGpuUploadBytes(), uint64(GridTexelCount * sizeof(FColor)));
+        TestEqual(TEXT("Preallocated 3-slot upload ring incurs 0 overflow heap allocations"),
+            Sim.GetUploadRingOverflowAllocCount(), uint64(0));
     }
+
+    return !HasAnyErrors();
+}
+
+// ============================================================================
+// 5. Pillar B Golden Parallel-vs-Serial Bit-Exact & 16x16 Tiled Transpose Gate
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTrackWetnessParallelBitExactTest, "UnrealTour.Track.DrainageParallelBitExact",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTrackWetnessParallelBitExactTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+    using namespace TourTrackRegistry;
+    using namespace TourWetness;
+
+    // Named engineering constants for Pillar B golden parallel-vs-serial verification (zero magic numbers):
+    constexpr int32 GoldenHeavyRainSteps          = 24;      // steps (1.2 s @ 20 Hz matching rain preset warmup)
+    constexpr int32 GoldenCarCount                = 8;       // cars, full GT3 race grid
+    constexpr int32 WheelsPerCar                  = 4;       // wheels/car
+    constexpr float HeavyRainRateMmPerHr          = 14.0f;   // mm/h, WMO HeavyRain rainfall rate
+    constexpr float HeavyRainAmbientTempC         = 15.0f;   // degC
+    constexpr float HeavyRainTrackTempC           = 17.0f;   // degC
+    constexpr float HeavyRainWaterTempC           = 12.0f;   // degC
+    constexpr float HeavyRainHumidity             = 0.94f;   // [0..1]
+    constexpr float HeavyRainWindSpeedMps         = 4.0f;    // m/s
+    constexpr float HeavyRainSolarIrradiance      = 0.06f;   // [0..1]
+    constexpr float HeavyRainCloudCover           = 0.98f;   // [0..1]
+    constexpr float SeedSurfaceWetness01          = 0.92f;   // [0..1], initial HeavyRain film wetness
+    constexpr float SeedStandingWaterDepthMm      = 2.50f;   // mm, exceeds BasinMm on straights to stress Manning cbrtf
+    constexpr double PackSpeedMps                 = 58.0;    // m/s (~209 km/h GT3 average race speed)
+    constexpr double PackSpacingM                 = 32.0;    // m, longitudinal car stagger along track
+    constexpr double PackSpreadStepM              = 0.18;    // m, realistic +/-0.18 m lateral racing-line spread
+    constexpr int32 PackSpreadBuckets             = 3;       // buckets (-1, 0, +1)
+    constexpr double CarCornerLoadN               = 3600.0;  // N, nominal GT3 corner load
+    constexpr double WetTireWidthM                = 0.325;   // m, GT3 tire width
+    constexpr double WetTreadTempC                = 72.0;    // degC, operating wet-tire temperature
+    constexpr float WetTireVoidFrac               = 0.32f;   // [0..1], grooved wet-tire void fraction
+    constexpr float WetTireTreadDepthMm           = 6.5f;    // mm, new FIA wet tire tread depth
+    constexpr double CmToMeters                   = 0.01;    // m/cm
+    constexpr double MetersToCm                   = 100.0;   // cm/m
+    constexpr float MaxAllowedDepthErrorMm        = 1.e-5f;  // mm, Pillar B Gate 2 WaterDepthMm ceiling
+    constexpr int32 ExpectedMaxLsbDiff            = 0;       // LSB, strictly 0 LSB diff on all 131,072 texels
+    constexpr float ExcessRegimeProbeDepthMm      = 1.0f;    // mm, depth above straight BasinMm confirming Manning regime
+    constexpr int32 MinExpectedExcessCells        = 10000;   // cells, minimum grid cells exercising cbrtf vs powf
+    constexpr double WheelLatOffsetsM[WheelsPerCar] = { -0.82, +0.82, -0.84, +0.84 };
+
+    FScopedDrainageTestCacheDir TestCache(TEXT("_Test_DrainageParallelBitExact"));
+    const TSharedRef<const FTourCircuitSurvey> Survey = GetSurvey(ETourCircuitId::SilverstoneGP);
+    const double TrackLenM = Survey->LengthCm * CmToMeters;
+
+    FWeatherEnvState HeavyRainEnv;
+    HeavyRainEnv.RainRateMmPerHr  = HeavyRainRateMmPerHr;
+    HeavyRainEnv.AmbientTempC     = HeavyRainAmbientTempC;
+    HeavyRainEnv.DryTrackTempC    = HeavyRainTrackTempC;
+    HeavyRainEnv.WaterTempC       = HeavyRainWaterTempC;
+    HeavyRainEnv.RelativeHumidity = HeavyRainHumidity;
+    HeavyRainEnv.WindSpeedMps     = HeavyRainWindSpeedMps;
+    HeavyRainEnv.SolarIrradiance  = HeavyRainSolarIrradiance;
+    HeavyRainEnv.CloudCover       = HeavyRainCloudCover;
+    HeavyRainEnv.bWetActive       = 1u;
+
+    auto RunScenario = [&](FTourTrackWetnessSim& Sim, bool bSerialRef, UObject* TextureOuter)
+    {
+        Sim.Initialize(ETourCircuitId::SilverstoneGP, *Survey, TextureOuter);
+        Sim.SeedUniformWetness(SeedSurfaceWetness01, SeedStandingWaterDepthMm, HeavyRainEnv);
+
+        constexpr double Dt = double(FTourTrackWetnessSim::FixedStepS);
+        TArray<FWheelTrackPass> Passes;
+        Passes.Reserve(GoldenCarCount * WheelsPerCar);
+
+        for (int32 Step = 0; Step < GoldenHeavyRainSteps; ++Step)
+        {
+            Passes.Reset();
+            const double T0 = double(Step) * Dt;
+            const double T1 = double(Step + 1) * Dt;
+            for (int32 CarIdx = 0; CarIdx < GoldenCarCount; ++CarIdx)
+            {
+                const double BasePhaseM = double(CarIdx) * PackSpacingM;
+                const double PrevS = FMath::Fmod(BasePhaseM + PackSpeedMps * T0, TrackLenM);
+                const double CurS  = FMath::Fmod(BasePhaseM + PackSpeedMps * T1, TrackLenM);
+                const double HalfWM = Survey->HalfWidthAtStationCm(CurS * MetersToCm) * CmToMeters;
+                const double CarSpreadM = (double(CarIdx % PackSpreadBuckets) - 1.0) * PackSpreadStepM;
+
+                for (int32 W = 0; W < WheelsPerCar; ++W)
+                {
+                    FWheelTrackPass P;
+                    P.CarId        = uint64(CarIdx + 1);
+                    P.PrevStationM = PrevS;
+                    P.CurStationM  = CurS;
+                    P.PrevLateralM = CarSpreadM + WheelLatOffsetsM[W];
+                    P.CurLateralM  = CarSpreadM + WheelLatOffsetsM[W];
+                    P.HalfWidthM   = HalfWM;
+                    P.SpeedMps     = PackSpeedMps;
+                    P.LoadN        = CarCornerLoadN;
+                    P.TireWidthM   = WetTireWidthM;
+                    P.TreadTempC   = WetTreadTempC;
+                    P.VoidFraction = WetTireVoidFrac;
+                    P.TreadDepthMm = WetTireTreadDepthMm;
+                    P.CompoundKind = 1u;
+                    P.bSupported   = 1u;
+                    Passes.Add(P);
+                }
+            }
+
+            FWeatherEnvState StepEnv = HeavyRainEnv;
+            StepEnv.SimTimeS = static_cast<float>(T1);
+            if (bSerialRef)
+            {
+                Sim.StepFixed20HzSerialReference(StepEnv, Passes);
+            }
+            else
+            {
+                Sim.StepFixed20Hz(StepEnv, Passes);
+            }
+        }
+    };
+
+    FTourTrackWetnessSim SimParallel;
+    FTourTrackWetnessSim SimParallelRepeat;
+    FTourTrackWetnessSim SimSerial;
+    RunScenario(SimParallel,       /*bSerialRef=*/false, GetTransientPackage());
+    RunScenario(SimParallelRepeat, /*bSerialRef=*/false, nullptr);
+    RunScenario(SimSerial,         /*bSerialRef=*/true,  nullptr);
+
+    const TSharedPtr<const FTourWetnessSnapshot> SnapPar = SimParallel.GetSnapshot();
+    const TSharedPtr<const FTourWetnessSnapshot> SnapRep = SimParallelRepeat.GetSnapshot();
+    const TSharedPtr<const FTourWetnessSnapshot> SnapSer = SimSerial.GetSnapshot();
+    if (!TestTrue(TEXT("Parallel, repeat, and serial snapshots valid"),
+        SnapPar.IsValid() && SnapRep.IsValid() && SnapSer.IsValid()))
+    {
+        return false;
+    }
+
+    // 1. Continuous WaterDepthMm error across all 131,072 cells strictly < 1e-5 mm (cbrtf vs powf + 8-chunk ParallelFor).
+    const TArrayView<const float> DepthPar = SimParallel.GetWaterDepthMmView();
+    const TArrayView<const float> DepthRep = SimParallelRepeat.GetWaterDepthMmView();
+    const TArrayView<const float> DepthSer = SimSerial.GetWaterDepthMmView();
+    if (!TestEqual(TEXT("WaterDepthMm arrays have 131,072 cells"), DepthPar.Num(), GridTexelCount)
+        || !TestEqual(TEXT("Serial WaterDepthMm has 131,072 cells"), DepthSer.Num(), GridTexelCount))
+    {
+        return false;
+    }
+
+    float MaxDepthErrMm = 0.0f;
+    int32 ActiveExcessCells = 0;
+    for (int32 Idx = 0; Idx < GridTexelCount; ++Idx)
+    {
+        MaxDepthErrMm = FMath::Max(MaxDepthErrMm, FMath::Abs(DepthPar[Idx] - DepthSer[Idx]));
+        if (DepthSer[Idx] > ExcessRegimeProbeDepthMm)
+        {
+            ++ActiveExcessCells;
+        }
+    }
+    TestTrue(TEXT("Manning excess-water regime exercised on >10,000 cells"), ActiveExcessCells > MinExpectedExcessCells);
+    TestTrue(FString::Printf(TEXT("Max WaterDepthMm error < 1e-5 mm across all 131,072 cells (got %.3e mm)"), MaxDepthErrMm),
+        MaxDepthErrMm < MaxAllowedDepthErrorMm);
+
+    // 2. Strictly 0 LSB diff across all 131,072 PackedRGBA8 texels (R, G, B, A).
+    int32 MaxLsbDiff = 0;
+    int32 DiffTexelCount = 0;
+    for (int32 Idx = 0; Idx < GridTexelCount; ++Idx)
+    {
+        const FColor A = SnapPar->PackedRGBA8[Idx];
+        const FColor B = SnapSer->PackedRGBA8[Idx];
+        const int32 CellDiff = FMath::Max(
+            FMath::Max(FMath::Abs(int32(A.R) - int32(B.R)), FMath::Abs(int32(A.G) - int32(B.G))),
+            FMath::Max(FMath::Abs(int32(A.B) - int32(B.B)), FMath::Abs(int32(A.A) - int32(B.A))));
+        if (CellDiff > 0)
+        {
+            ++DiffTexelCount;
+            MaxLsbDiff = FMath::Max(MaxLsbDiff, CellDiff);
+        }
+    }
+    TestEqual(TEXT("Strictly 0 LSB max diff across all 131,072 PackedRGBA8 texels"), MaxLsbDiff, ExpectedMaxLsbDiff);
+    TestEqual(TEXT("Zero differing PackedRGBA8 texels between parallel and serial"), DiffTexelCount, 0);
+
+    // 3. Cross-run parallel determinism (fixed chunk reduction order 0..7 yields bit-identical outputs).
+    TestEqual(TEXT("Parallel repeat PackedRGBA8 is bit-identical"), SnapPar->PackedRGBA8, SnapRep->PackedRGBA8);
+    TestEqual(TEXT("Parallel repeat WaterDepthMm is byte-identical"),
+        FMemory::Memcmp(DepthPar.GetData(), DepthRep.GetData(), size_t(GridTexelCount) * sizeof(float)), 0);
+    TestEqual(TEXT("Parallel repeat MeanSurfaceWetness is bit-identical"),
+        SimParallel.GetMeanSurfaceWetness(), SimParallelRepeat.GetMeanSurfaceWetness());
+    TestEqual(TEXT("Parallel repeat MeanWaterDepthMm is bit-identical"),
+        SimParallel.GetMeanWaterDepthMm(), SimParallelRepeat.GetMeanWaterDepthMm());
+    TestEqual(TEXT("Parallel repeat PeakWaterDepthMm is bit-identical"),
+        SimParallel.GetPeakWaterDepthMm(), SimParallelRepeat.GetPeakWaterDepthMm());
+
+    // 4. 3-slot preallocated ring upload pool & 16x16 L1 cache-tiled transpose byte-exact match vs scalar transpose.
+    const uint64 ExpectedUploads = uint64(GoldenHeavyRainSteps + 1); // 1 seed + 24 steps cycling through 3 ring slots
+    TestEqual(TEXT("GPU upload count matches 1 seed + 24 wet steps"), SimParallel.GetGpuUploadCount(), ExpectedUploads);
+    TestEqual(TEXT("GPU upload bytes == 25 x 524,288 bytes"),
+        SimParallel.GetGpuUploadBytes(), ExpectedUploads * uint64(GridTexelCount * sizeof(FColor)));
+    TestEqual(TEXT("3-slot preallocated ring upload pool incurred 0 overflow allocations"),
+        SimParallel.GetUploadRingOverflowAllocCount(), uint64(0));
+
+    TArray<FColor> ScalarTransposed;
+    ScalarTransposed.SetNumUninitialized(GridTexelCount);
+    const FColor* SrcSer = SnapSer->PackedRGBA8.GetData();
+    for (int32 S = 0; S < NumStations; ++S)
+    {
+        const FColor* SrcRow = SrcSer + S * NumLateral;
+        for (int32 L = 0; L < NumLateral; ++L)
+        {
+            ScalarTransposed[L * NumStations + S] = SrcRow[L];
+        }
+    }
+
+    const TArrayView<const FColor> RingUploadedGpuBuf = SimParallel.GetLastUploadedGpuBufferView();
+    if (TestEqual(TEXT("Ring uploaded GPU buffer has 131,072 texels"), RingUploadedGpuBuf.Num(), GridTexelCount))
+    {
+        TestEqual(TEXT("16x16 tiled ring GPU buffer is 100% byte-identical to scalar reference transpose"),
+            FMemory::Memcmp(RingUploadedGpuBuf.GetData(), ScalarTransposed.GetData(), size_t(GridTexelCount) * sizeof(FColor)), 0);
+    }
+
+    // Also verify serial execution mode of TransposeSnapshotTiled is 100% byte-identical.
+    TArray<FColor> TiledSerialOut;
+    TiledSerialOut.SetNumUninitialized(GridTexelCount);
+    FTourTrackWetnessSim::TransposeSnapshotTiled(SnapPar->PackedRGBA8.GetData(), TiledSerialOut.GetData(), /*bParallel=*/false);
+    TestEqual(TEXT("TransposeSnapshotTiled serial mode is 100% byte-identical to scalar reference"),
+        FMemory::Memcmp(TiledSerialOut.GetData(), ScalarTransposed.GetData(), size_t(GridTexelCount) * sizeof(FColor)), 0);
+
+    AddInfo(FString::Printf(
+        TEXT("Pillar B Parallel-vs-Serial Golden Gate: steps=%d cars=%d excessCells=%d maxDepthErr=%.3e mm maxLsbDiff=%d ringOverflow=%llu"),
+        GoldenHeavyRainSteps, GoldenCarCount, ActiveExcessCells, MaxDepthErrMm, MaxLsbDiff,
+        static_cast<unsigned long long>(SimParallel.GetUploadRingOverflowAllocCount())));
 
     return !HasAnyErrors();
 }

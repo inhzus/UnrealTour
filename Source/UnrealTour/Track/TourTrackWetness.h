@@ -5,6 +5,8 @@
 #include "TourCircuitSurvey.h"
 #include "TourTrackRegistry.h"
 #include "TourTrackWetnessTypes.h"
+#include "RHI.h"
+#include <atomic>
 
 class UObject;
 class UTexture2D;
@@ -33,13 +35,25 @@ namespace TourWetness
         TourCircuit::FBatch& Batch);
 
     // Game-thread single-writer 20 Hz deterministic mass-conserving Dynamic Dry-Line PDE solver.
-    // Owns the 2048x64 static field, double/triple-buffered immutable FTourWetnessSnapshot ring
-    // (zero steady-state heap allocations), and transient PF_B8G8R8A8 GPU texture T_TrackWetnessField
+    // Owns the 2048x64 static field, triple-buffered immutable FTourWetnessSnapshot ring
+    // (zero steady-state heap allocations), triple-buffered preallocated 512 KB GPU upload ring
+    // with 16x16 L1 cache-tiled transpose, and transient PF_B8G8R8A8 GPU texture T_TrackWetnessField
     // uploaded strictly when bWetActive != 0 (0 B/s when dry).
     class UNREALTOUR_API FTourTrackWetnessSim
     {
     public:
-        static constexpr float FixedStepS = 0.05f; // 20 Hz deterministic step
+        static constexpr float FixedStepS = 0.05f; // s, 20 Hz deterministic PDE step interval
+        static constexpr int32 WetnessPdeChunkCount = 8; // chunks, matches 8-core topology (256 rows/chunk)
+        static constexpr int32 WetnessPdeRowsPerChunk = NumStations / WetnessPdeChunkCount; // rows/chunk (256)
+        static constexpr int32 UploadRingSlotCount = 3; // slots, triple-buffered 512 KB RT upload ring (zero 20 Hz Malloc)
+        static constexpr int32 UploadTransposeTileDim = 16; // texels, 16x16 FColor tile = 1024 B (16 x 64 B L1d lines)
+
+        static_assert(NumStations % WetnessPdeChunkCount == 0,
+            "NumStations must divide evenly by WetnessPdeChunkCount.");
+        static_assert(WetnessPdeRowsPerChunk % UploadTransposeTileDim == 0,
+            "WetnessPdeRowsPerChunk must divide evenly by UploadTransposeTileDim.");
+        static_assert(NumLateral % UploadTransposeTileDim == 0,
+            "NumLateral must divide evenly by UploadTransposeTileDim.");
 
         FTourTrackWetnessSim() = default;
 
@@ -63,10 +77,23 @@ namespace TourWetness
             const FWeatherEnvState& Env,
             TArrayView<const FWheelTrackPass> WheelPasses = {});
 
-        // Execute exactly one deterministic 20 Hz (0.05 s) PDE + swept-tire step.
+        // Execute exactly one deterministic 20 Hz (0.05 s) 8-chunk parallel PDE + swept-tire step.
         void StepFixed20Hz(
             const FWeatherEnvState& Env,
             TArrayView<const FWheelTrackPass> WheelPasses = {});
+
+        // Execute one single-threaded reference 20 Hz step (legacy powf Manning exponent) for
+        // golden parallel-vs-serial bit-exact regression verification.
+        void StepFixed20HzSerialReference(
+            const FWeatherEnvState& Env,
+            TArrayView<const FWheelTrackPass> WheelPasses = {});
+
+        // 16x16 L1 cache-tiled transpose from CPU row-major [S * NumLateral + L] to GPU column-major
+        // [L * NumStations + S], eliminating 8 KB power-of-two L1d stride conflict thrashing.
+        static void TransposeSnapshotTiled(
+            const FColor* RESTRICT SrcRowMajor,
+            FColor* RESTRICT DstColMajor,
+            bool bParallel = true);
 
         bool IsInitialized() const { return bInitialized; }
         bool IsWetActive() const { return bHasAnyMoisture || CurrentEnv.bWetActive != 0; }
@@ -75,10 +102,13 @@ namespace TourWetness
         uint64 GetGeneration() const { return Generation; }
         uint64 GetGpuUploadCount() const { return GpuUploadCount; }
         uint64 GetGpuUploadBytes() const { return GpuUploadBytes; }
+        uint64 GetUploadRingOverflowAllocCount() const { return UploadRingOverflowAllocCount; }
         float GetMeanSurfaceWetness() const { return MeanSurfaceWetness; }
         float GetMeanWaterDepthMm() const { return MeanWaterDepthMm; }
         float GetPeakWaterDepthMm() const { return PeakWaterDepthMm; }
         double GetTotalWaterVolumeMmCells() const;
+        TArrayView<const float> GetWaterDepthMmView() const { return WaterDepthMm; }
+        TArrayView<const FColor> GetLastUploadedGpuBufferView() const;
 
         TSharedPtr<const FTourWetnessSnapshot> GetSnapshot() const { return ActiveSnapshot; }
         TSharedPtr<const FTrackDrainageStaticField> GetStaticField() const { return StaticField; }
@@ -87,24 +117,46 @@ namespace TourWetness
         FTrackWetnessFieldView MakeAiView(double GlobalRainIntensity = 0.0) const;
 
     private:
-        static constexpr int32 SnapshotPoolSize = 3;
+        static constexpr int32 SnapshotPoolSize = 3; // slots, triple-buffered immutable CPU snapshot ring
+        static constexpr double DefaultNominalHalfWidthM = 7.5; // m, fallback carriageway half-width prior to Initialize
+
+        struct FUploadRingSlot
+        {
+            TArray<FColor> TransposedPixels; // GridTexelCount (131,072) FColor entries = 512 KB persistent buffer
+            FUpdateTextureRegion2D Region = FUpdateTextureRegion2D(0, 0, 0, 0, NumStations, NumLateral);
+            std::atomic<bool> bInFlightOnRenderThread{ false };
+        };
+
+        template <bool bUseFastCbrt>
+        void StepFixed20HzImpl(
+            const FWeatherEnvState& Env,
+            TArrayView<const FWheelTrackPass> WheelPasses,
+            bool bParallel);
 
         void PrecomputePerCellStaticTables(const TourCircuit::FTourCircuitSurvey& Survey);
         void CreateTransientWetnessTexture(UObject* TextureOuter);
+        void InitializeUploadRingPool();
         void ApplySweptTirePasses(const FWeatherEnvState& Env, TArrayView<const FWheelTrackPass> WheelPasses);
+        TSharedPtr<FTourWetnessSnapshot> AcquireSnapshotSlot();
+        void CommitSnapshot(
+            const TSharedPtr<FTourWetnessSnapshot>& Target,
+            const FWeatherEnvState& Env,
+            bool bUploadTexture,
+            bool bParallelTranspose);
         void PublishSnapshot(const FWeatherEnvState& Env, bool bUploadTexture);
-        void UploadSnapshotToGpuTexture(const FTourWetnessSnapshot& Snap);
+        void UploadSnapshotToGpuTexture(const FTourWetnessSnapshot& Snap, bool bParallelTranspose = true);
 
         bool bInitialized = false;
         bool bHasAnyMoisture = false;
         TourTrackRegistry::ETourCircuitId CircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
         double TrackLengthM = 0.0;
-        double NominalHalfWidthM = 7.5;
+        double NominalHalfWidthM = DefaultNominalHalfWidthM;
         float StepAccumulatorS = 0.0f;
         uint64 Generation = 0;
         uint64 LastUploadedGeneration = 0;
         uint64 GpuUploadCount = 0;
         uint64 GpuUploadBytes = 0;
+        uint64 UploadRingOverflowAllocCount = 0;
         float MeanSurfaceWetness = 0.0f;
         float MeanWaterDepthMm = 0.0f;
         float PeakWaterDepthMm = 0.0f;
@@ -115,6 +167,11 @@ namespace TourWetness
         int32 NextPoolSlot = 0;
         TSharedPtr<const FTourWetnessSnapshot> ActiveSnapshot;
         TWeakObjectPtr<UTexture2D> WetnessTexture;
+
+        // Preallocated 3-slot 512 KB GPU upload ring (thread-safe shared ptr keeps RT upload memory valid across destruction).
+        TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> UploadRingPool[UploadRingSlotCount];
+        TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> LastUploadedRingSlot;
+        int32 NextUploadRingSlot = 0;
 
         // Pre-unpacked per-cell static physical parameters (zero bitfield decode in 20 Hz loop).
         TArray<float> StaticDrainRate;   // [0..1]

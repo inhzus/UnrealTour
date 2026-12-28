@@ -9,6 +9,7 @@
 #include "TourLookDev.h"
 #include "TourWeatherSubsystem.generated.h"
 
+class ATourCarBody;
 class ATourDriver;
 class ATourTrack;
 class UCameraComponent;
@@ -46,6 +47,15 @@ namespace TourWeather
 		inline constexpr float ChaseClearRadius       = 0.65f;
 		inline constexpr float TvNearLowLensWeight    = 0.45f;
 		inline constexpr float TvNearLowMaxDistCm     = 1200.0f; // 12 m max range for LowKerb / RearReceding
+
+		// Weak-pointer vehicle lineup cache & swept tire-pass bounds (zero per-frame TActorIterator / heap alloc):
+		inline constexpr int32 MaxCachedVehicles             = 8;     // cars, max active grid lineup cached inline
+		inline constexpr int32 WheelsPerVehicle              = 4;     // wheels, per-car contact patches tracked
+		inline constexpr int32 MaxSweptWheelPasses           = MaxCachedVehicles * WheelsPerVehicle; // 32 inline passes
+		inline constexpr int32 AttachedActorsScratchReserve  = 4;     // actors, reusable scratch capacity for refresh
+		inline constexpr float DefaultHorizontalFovDeg       = 75.0f; // deg, nominal horizontal camera FOV baseline
+		inline constexpr float InitialSkyRecaptureElapsedS   = 10.0f; // s, ensures first dynamic cloud delta can recapture
+		inline constexpr float DefaultClearCloudCoverage     = 0.15f; // [0..1], baseline Clear sky cloud fraction
 
 		// Asset paths (MPC & PP created in Wave 0; zero-seam toroidal rain material built in Wave 2A CreateSurfaces.py):
 		inline constexpr const TCHAR* WeatherMpcPath       = TEXT("/Game/Rendering/MPC_TourWeather.MPC_TourWeather");
@@ -223,16 +233,32 @@ public:
 	ATourRainVolumeActor* GetRainVolumeActor() const { return RainVolume.Get(); }
 	UMaterialInstanceDynamic* GetRainLensMID() const { return RainLensMID.Get(); }
 	int32 GetSkyRecaptureCount() const { return SkyRecaptureCount; }
+	int32 GetVehicleCacheRefreshCount() const { return VehicleCacheRefreshCount; }
 
 	// Explicit state push for unit tests & direct inspection.
 	void PushMpcParameters(UWorld* World, const TourWeather::FTourWeatherVisualState& State);
 	void EnsureTrackWetnessMaterialsBound(ATourTrack* Track);
 
 private:
+	struct FCachedVehicleEntry
+	{
+		TWeakObjectPtr<ATourDriver> Driver;
+		TWeakObjectPtr<ATourCarBody> CarBody;
+	};
+
 	ATourRainVolumeActor* EnsureRainVolume();
 	void EnsureRainLensOnCamera(UCameraComponent* Camera, float BlendWeight, float LensWeight, float ClearRadius, float DraftSpray);
-	void StepTrackWetnessFromCars(ATourTrack* Track, ATourDriver* PrimaryDriver, const TArray<ATourDriver*, TInlineAllocator<8>>& Drivers, float DeltaTime);
-	void UpdateCarWeatherLighting(const TArray<ATourDriver*, TInlineAllocator<8>>& Drivers, const ATourDriver* FocusCar);
+	ATourCarBody* FindAttachedCarBody(ATourDriver* Driver);
+	void RefreshVehicleCacheIfNeeded(
+		UWorld* World,
+		ATourDriver*& OutPrimaryDriver,
+		TArray<ATourDriver*, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>>& OutDrivers);
+	void StepTrackWetnessFromCars(
+		ATourTrack* Track,
+		ATourDriver* PrimaryDriver,
+		const TArray<ATourDriver*, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>>& Drivers,
+		float DeltaTime);
+	void UpdateCarWeatherLighting(const ATourDriver* FocusCar);
 
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> WeatherMpc;
 	UPROPERTY(Transient) TObjectPtr<ATourRainVolumeActor> RainVolume;
@@ -241,12 +267,21 @@ private:
 	TWeakObjectPtr<ATourTrack> BoundWetnessTrack;
 	TWeakObjectPtr<UTexture2D> BoundWetnessTex;
 
+	// Weak-pointer vehicle & track cache refreshed only when lineup handles change (eliminates per-frame
+	// TActorIterator world scans and GetAttachedActors heap allocations).
+	TWeakObjectPtr<ATourDriver> CachedPrimaryDriver;
+	TWeakObjectPtr<ATourTrack> CachedTrack;
+	TWeakObjectPtr<UCameraComponent> CachedDriverCamera;
+	TArray<FCachedVehicleEntry, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>> CachedVehicles;
+	TArray<AActor*> AttachedActorsScratch;
+	int32 VehicleCacheRefreshCount = 0;
+
 	TourWeather::FTourWeatherVisualState VisualState;
 
 	// Camera state fed by TourModeCamera.cpp (with safe fallback from PlayerCameraManager).
 	FVector PrevCamPosCm = FVector::ZeroVector;
 	bool bHasPrevCamPos = false;
-	float LastCamFovDeg = 75.0f;
+	float LastCamFovDeg = TourWeather::Constants::DefaultHorizontalFovDeg;
 	bool bCamCameraCut = false;
 	bool bCamInShowroom = false;
 	bool bCamInCircuitShowcase = false;
@@ -260,8 +295,8 @@ private:
 	ETourWeather LastAppliedPreset = ETourWeather::Clear;
 	TourTrackRegistry::ETourCircuitId LastAppliedCircuit = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
 	bool bPresetInitialized = false;
-	float LastCapturedCloudCoverage = 0.15f;
-	float ElapsedSinceSkyRecaptureS = 10.0f;
+	float LastCapturedCloudCoverage = TourWeather::Constants::DefaultClearCloudCoverage;
+	float ElapsedSinceSkyRecaptureS = TourWeather::Constants::InitialSkyRecaptureElapsedS;
 	int32 SkyRecaptureCount = 0;
 	uint64 LastSteppedWetnessGen = 0;
 	bool bRenderStabilityActive = false;
@@ -272,10 +307,10 @@ private:
 	{
 		bool bValid = false;
 		uint32 CarUniqueId = 0;
-		double PrevStationM[4] = {};
-		double PrevLateralM[4] = {};
+		double PrevStationM[TourWeather::Constants::WheelsPerVehicle] = {};
+		double PrevLateralM[TourWeather::Constants::WheelsPerVehicle] = {};
 	};
-	FCarPrevWheelState PrevWheelStates[8];
+	FCarPrevWheelState PrevWheelStates[TourWeather::Constants::MaxCachedVehicles];
 
 #if WITH_DEV_AUTOMATION_TESTS
 	bool bVisualProofChecked = false;
@@ -285,6 +320,6 @@ private:
 	int32 VisualProofFrames = 0;
 	bool bVisualProofShotTaken = false;
 	void TickVisualProofCapture(UWorld* World, ATourDriver* PrimaryDriver, ATourTrack* Track,
-		const TArray<ATourDriver*, TInlineAllocator<8>>& Drivers);
+		const TArray<ATourDriver*, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>>& Drivers);
 #endif
 };

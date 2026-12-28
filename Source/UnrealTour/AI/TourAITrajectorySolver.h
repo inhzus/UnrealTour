@@ -53,6 +53,7 @@ namespace TourAI
 
             double HereAlongM = 0.0;
             double CurrentSpeedMps = 0.0;
+            double CurrentLatVelMps = 0.0;
             double CurrentOffsetM = 0.0;
             double TargetOffsetM = 0.0;
             double TargetTrackLateralM = 0.0;

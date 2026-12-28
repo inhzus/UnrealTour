@@ -376,6 +376,7 @@ struct FRacingDriver
     bool IsTrackingCenterlineLat() const { return bTrackingCenterlineLat; }
     double GetLastAppliedFfWeight() const { return LastAppliedFfWeight; }
     double GetLastQuinticCurvFfInvM() const { return LastQuinticCurvFfInvM; }
+    double GetLastHighSpeedYawGuardW() const { return LastHighSpeedYawGuardW; }
     double GetActiveAeroDraft() const { return FMath::Clamp(ActiveRacecraft.AeroDraft, 0., 1.); }
     // Physical mid-corner dirty-air cornering speed budget scale (Item 329 Wave 4):
     //   sqrt(max(MinBudgetScale^2, 1 - FrontAeroCornerGain * Gt3DraftFrontDownforceLoss * LiveDraft * AeroCornerW))
@@ -432,6 +433,7 @@ private:
     bool bReturnDevInitialized = false;
     double LastAppliedFfWeight = 0.58;
     double LastQuinticCurvFfInvM = 0.;
+    double LastHighSpeedYawGuardW = 0.;
     double LateralOffsetBlendRateMps = 2.5;
     FRacecraftInput ActiveRacecraft;
     double FilteredSteerRad = 0.;
@@ -547,6 +549,15 @@ namespace LateralControlCalibration
     inline constexpr double CenterlineReturnOmegaPerS = 3.20;             // rad/s: critically-damped natural frequency
     inline constexpr double CenterlineReturnMaxAccelMps2 = 10.0;          // m/s^2: C^2 lateral acceleration cap during return
     inline constexpr double CenterlineReturnLookMaxS = 0.45;              // s: max lookahead decay horizon for closed-form e_look(t)
+    // [Physical] High-tier past-white-line outer washout arrest brake (Item 350 AI 4.2 Wave 1):
+    // Strictly inactive inside asphalt and on clean solo laps (solo asphaltExc <= +0.27 m < 0.35 m) and
+    // on inside apex kerbs; arrests genuine outer washouts drifting past +0.35 m before +1.35 m off-track abort.
+    inline constexpr double HighTierOuterWashoutStartM = 0.35;            // m past outer white line engaging arrest brake
+    inline constexpr double HighTierOuterWashoutMinVelMps = 0.55;         // m/s outward lateral drift velocity floor
+    inline constexpr double HighTierOuterWashoutBrakeSlope = 0.90;        // 1/m proportional brake floor per m past start
+    inline constexpr double HighTierOuterWashoutMaxBrake = 0.55;          // dimensionless max outer-washout arrest brake floor
+    inline constexpr double HighTierOuterWashoutGoalSlope = 0.22;         // 1/m proportional corner-speed trim on outer washout
+    inline constexpr double HighTierOuterWashoutMinGoalScale = 0.72;      // dimensionless lower floor on outer-washout goal scale
 }
 
 // Named SI calibration constants for physical mid-corner dirty-air cornering speed budget (Item 329 Wave 4).

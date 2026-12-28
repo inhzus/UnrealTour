@@ -317,6 +317,7 @@ namespace TourRace
         double FollowStateHoldS = 0.0;
         double PrevFollowCapMps = 0.0;
         bool bWasYielding = false;
+        double SlowDeadlockTimerS = 0.0;
         double PrevEgoLateralM = 0.0;
         double EgoLateralVelMps = 0.0;
         bool bHasPrevEgoLat = false;

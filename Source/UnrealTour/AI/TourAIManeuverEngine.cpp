@@ -135,9 +135,21 @@ namespace ManeuverDetail
         inline constexpr double InlineHairpinCrawlApexFrac     = 0.68;  // dimensionless: >= 68% of ApexRef floor
         inline constexpr double InlineHairpinCrawlMinCurvInvM  = 0.008; // 1/m: hairpin/slow-corner curvature threshold
         inline constexpr double InlineHairpinCrawlMaxApexMps   = 28.0;  // m/s (~100 kph): restrict crawl floor strictly to hairpins/slow corners
-        inline constexpr double InlineHairpinCrawlMinEgoMps    = 8.0;   // m/s (~29 kph): exclude standing-start acceleration from rest
+        inline constexpr double InlineHairpinCrawlMinEgoMps    = 8.0;   // m/s (~29 kph): exclude standing-start acceleration from rest (< 350 m)
         inline constexpr double InlineHairpinCrawlMinLeadFrac  = 0.62;  // dimensionless: lead must not be stalled (< 62% ApexRef)
         inline constexpr double InlineHairpinCrawlHoldGainPerS = 1.25;  // 1/s: smooth non-stall recovery accel gain
+        // [Physical] Post-launch low-speed hairpin crawl floor & multi-car deadlock release (Item 350 AI 4.2 Wave 1):
+        // Once past standing-start launch (>= 350 m), lower ego crawl-floor speed gate to 3.0 m/s so slow-chicane
+        // multi-car stacks (Spa Bus Stop) stay protected; if a front-most car with open track ahead stalls < 20 kph
+        // for > 1.5 s, release it smoothly to >= 8.5 m/s so deadlocks break cleanly without wall pushes.
+        inline constexpr double InlineHairpinCrawlPostLaunchProgressM = 350.0; // m: post-launch progress lowering ego floor gate
+        inline constexpr double InlineHairpinCrawlPostLaunchMinEgoMps = 3.0;   // m/s (~10.8 kph): post-launch crawl floor speed gate
+        inline constexpr double SlowDeadlockSpeedThreshMps            = 5.56;  // m/s (~20.0 kph): low-speed deadlock ceiling
+        inline constexpr double SlowDeadlockPersistS                  = 1.50;  // s: dwell duration before front-most release
+        inline constexpr double SlowDeadlockReleaseHysteresisS        = 0.25;  // s: release latch margin until reaching release speed
+        inline constexpr double SlowDeadlockOpenAheadGapM             = 6.50;  // m: clear inline gap confirming front-most stalled car
+        inline constexpr double SlowDeadlockReleaseSpeedMps           = 8.50;  // m/s (~30.6 kph): minimum release speed floor
+        inline constexpr double SlowDeadlockReleaseAccelGainPerS      = 1.60;  // 1/s: smooth release recovery acceleration gain
     }
 
     struct FTrackFollowContext
@@ -214,7 +226,8 @@ namespace ManeuverDetail
         bool bTightCornerMode,
         const FTrackPreviewView* TrackPreview = nullptr,
         const FHorizonCornerRef* C0 = nullptr,
-        bool bCompactPackStart = false)
+        bool bCompactPackStart = false,
+        double TotalProgressM = 0.0)
     {
         const FTrackFollowContext Ctx = SampleTrackFollowContext(TrackPreview, C0, Ego, Ahead);
         FContinuousFollowInput In;
@@ -235,6 +248,7 @@ namespace ManeuverDetail
         In.CornerApexRefMps = Ctx.CornerApexRefMps;
         In.EgoPeakBrakeDecelMps2 = (TrackPreview && TrackPreview->PeakBrakeDecelMps2 > 1.0)
             ? TrackPreview->PeakBrakeDecelMps2 : 0.0;
+        In.TotalProgressM = TotalProgressM;
         In.bHasTrackPlan = Ctx.bHasPlan;
         In.bTightCornerMode = bTightCornerMode;
         In.bCompactPackStart = bCompactPackStart;
@@ -421,9 +435,11 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         && (LeadAcc > InlineHairpinCrawlLeadAccMps2);
     const bool bCompactEntryNonCascade = In.bCompactPackStart
         && (GapArcM > InlineHairpinCrawlCompactGapM);
+    const double EffCrawlMinEgoMps = (In.TotalProgressM >= InlineHairpinCrawlPostLaunchProgressM)
+        ? InlineHairpinCrawlPostLaunchMinEgoMps : InlineHairpinCrawlMinEgoMps;
     const bool bInlineHairpinCrawlFloor = bHairpinCrawlZone
         && (CrawlApexRefMps <= InlineHairpinCrawlMaxApexMps)
-        && (Ego.SpeedMps >= InlineHairpinCrawlMinEgoMps)
+        && (Ego.SpeedMps >= EffCrawlMinEgoMps)
         && (bLeadRollingSafe || bCompactEntryNonCascade)
         && (Ahead.SpeedMps >= InlineHairpinCrawlMinLeadFrac * CrawlApexRefMps);
     const double InlineHairpinFloorMps = InlineHairpinCrawlApexFrac * CrawlApexRefMps;
@@ -1060,7 +1076,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     Ego, *AheadCar, Nb.InitialBumperGapArcM, HardBumperBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                    bLeadBrk || bCloseCoast, Input.TrackPreview, C0, true);
+                    bLeadBrk || bCloseCoast, Input.TrackPreview, C0, true, Input.TotalProgressM);
                 AccumulateFollow(LOut, LW, Nb.MinTtcS, Nb.InitialBumperGapArcM, AheadCar->CarIndex);
             }
         }
@@ -1217,7 +1233,8 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     const FContinuousFollowOutput POut = ManeuverDetail::ComputeContinuousFollower(
                         Ego, *AheadCar, Nb.InitialBumperGapArcM, HardBumperBufferM, AbsUpcomingKSide,
                         CornerApproachWeight, CornerSeverity, DirtyAirDownforceScale, ComputedAeroDraft,
-                        Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact);
+                        Input.DriverDNA.RacecraftBoldness, bLap1HairpinSurvival, Input.TrackPreview, C0,
+                        bLap1ZipperCompact, Input.TotalProgressM);
                     AccumulateFollow(POut, PackW, Nb.MinTtcS, Nb.InitialBumperGapArcM, AheadCar->CarIndex);
                 }
             }
@@ -1313,7 +1330,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                     Ego, *ClosestAhead, AheadGapArcM, EffBufferM,
                     AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                     DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                    bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact);
+                    bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact, Input.TotalProgressM);
                 MOut.SpeedEnvelopeMps += 45.0 * (1.0 - LaneW) * (1.0 - LaneW);
                 // When the rival is laterally separated in the adjacent staggered column on Lap 1
                 // hairpin entry (AbsDn >= CombW + 0.55 m), floor the continuous cap at the non-stall
@@ -1390,7 +1407,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         Ego, *OtherAhead, Nb.InitialBumperGapArcM, HardBumperBufferM,
                         AbsUpcomingKGlobal, CornerApproachWeight, CornerSeverity,
                         DirtyAirDownforceScale, ComputedAeroDraft, Input.DriverDNA.RacecraftBoldness,
-                        bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact);
+                        bLap1HairpinSurvival, Input.TrackPreview, C0, bLap1ZipperCompact, Input.TotalProgressM);
                     if (bLap1HairpinSurvival && DnToEgo >= OtherCombW + 0.55 && Nb.InitialBumperGapArcM > HardBumperBufferM)
                     {
                         using namespace ManeuverDetail::FollowControlCal;
@@ -1441,6 +1458,67 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
     Plan.GapErrorM = GapErr;
     Plan.bHasLongitudinalLead = bHasLead;
     Plan.bHasContinuousFollow = bHasContFollow;
+
+    // Post-launch multi-car low-speed deadlock detector & front-most car release (Item 350 AI 4.2 Wave 1):
+    // If Ego stalls < 20 kph (5.56 m/s) in multi-car traffic past 350 m with open inline track ahead (>= 6.5 m)
+    // and no overlapped side rival nose-ahead, accumulate SlowDeadlockTimerS; once > 1.5 s, release Ego's
+    // speed cap & follow/CBF ceiling to >= 8.5 m/s so slow chicanes (Spa Bus Stop) break lockups cleanly!
+    bool bDeadlockFrontRelease = false;
+    {
+        using namespace ManeuverDetail::FollowControlCal;
+        double MinInlineFrontGapM = 999.0;
+        bool bSideRivalAhead = false;
+        for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
+        {
+            const FNeighborPrediction& Nb = Field.Neighbors[NIdx];
+            const double CombW = Ego.HalfWidthM + Nb.HalfWidthM;
+            if (Nb.InitialDsM > 0.0 && FMath::Abs(Nb.InitialDnM) < CombW + 0.60)
+            {
+                MinInlineFrontGapM = FMath::Min(MinInlineFrontGapM, Nb.InitialBumperGapArcM);
+            }
+            if (Nb.bLongitudinalOverlapNow
+                && (Nb.InitialDsM > 0.15 || (FMath::Abs(Nb.InitialDsM) <= 0.15 && Nb.CarIndex < Ego.CarIndex)))
+            {
+                bSideRivalAhead = true;
+            }
+        }
+        const bool bPostLaunch = (Input.TotalProgressM >= InlineHairpinCrawlPostLaunchProgressM);
+        const bool bOpenInlineAhead = (MinInlineFrontGapM >= SlowDeadlockOpenAheadGapM);
+        const bool bSlowMultiCarStall = bPostLaunch
+            && (Ego.SpeedMps < SlowDeadlockSpeedThreshMps)
+            && (Field.NumNeighbors > 0)
+            && bOpenInlineAhead
+            && !bSideRivalAhead;
+        if (bSlowMultiCarStall)
+        {
+            Mem.SlowDeadlockTimerS += SafeDt;
+        }
+        else if (Mem.SlowDeadlockTimerS > SlowDeadlockPersistS
+            && bPostLaunch && bOpenInlineAhead && !bSideRivalAhead
+            && Ego.SpeedMps < SlowDeadlockReleaseSpeedMps)
+        {
+            // Keep release latched until Ego smoothly accelerates up to SlowDeadlockReleaseSpeedMps.
+            Mem.SlowDeadlockTimerS = FMath::Max(Mem.SlowDeadlockTimerS, SlowDeadlockPersistS + SlowDeadlockReleaseHysteresisS);
+        }
+        else
+        {
+            Mem.SlowDeadlockTimerS = 0.0;
+        }
+        bDeadlockFrontRelease = (Mem.SlowDeadlockTimerS > SlowDeadlockPersistS)
+            && bPostLaunch && bOpenInlineAhead && !bSideRivalAhead;
+        if (bDeadlockFrontRelease)
+        {
+            if (Plan.SpeedCapMps > 0.0 && Plan.SpeedCapMps < SlowDeadlockReleaseSpeedMps)
+            {
+                Plan.SpeedCapMps = SlowDeadlockReleaseSpeedMps;
+            }
+            if (Plan.bHasContinuousFollow)
+            {
+                const double ReleaseAcc = SlowDeadlockReleaseAccelGainPerS * (SlowDeadlockReleaseSpeedMps - Ego.SpeedMps);
+                Plan.FollowAccelCmdMps2 = FMath::Max(Plan.FollowAccelCmdMps2, ReleaseAcc);
+            }
+        }
+    }
 
     // -------------------------------------------------------------------------
     // 5. LAYER 3C: NON-BYPASSABLE HARD CBF & FIA SAFETY FILTER
@@ -1498,8 +1576,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
                         && (Blk.FilteredAccelMps2 > InlineHairpinCrawlLeadAccMps2);
                     const bool bCbfCompactEntrySafe = bLap1ZipperCompact
                         && (Blk.InitialBumperGapArcM > InlineHairpinCrawlCompactGapM);
+                    const double EffCbfCrawlMinEgoMps = (Input.TotalProgressM >= InlineHairpinCrawlPostLaunchProgressM)
+                        ? InlineHairpinCrawlPostLaunchMinEgoMps : InlineHairpinCrawlMinEgoMps;
                     if (CbfApexRefMps <= InlineHairpinCrawlMaxApexMps
-                        && Ego.SpeedMps >= InlineHairpinCrawlMinEgoMps
+                        && Ego.SpeedMps >= EffCbfCrawlMinEgoMps
                         && (bCbfRollingSafe || bCbfCompactEntrySafe)
                         && Blk.SpeedMps >= InlineHairpinCrawlMinLeadFrac * CbfApexRefMps)
                     {
@@ -1528,6 +1608,19 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
             if (EffCbfSpeedCap > 0.0 && (Plan.SpeedCapMps <= 0.0 || EffCbfSpeedCap < Plan.SpeedCapMps))
             {
                 Plan.SpeedCapMps = EffCbfSpeedCap;
+            }
+        }
+        if (bDeadlockFrontRelease)
+        {
+            using namespace ManeuverDetail::FollowControlCal;
+            if (Plan.SpeedCapMps > 0.0 && Plan.SpeedCapMps < SlowDeadlockReleaseSpeedMps)
+            {
+                Plan.SpeedCapMps = SlowDeadlockReleaseSpeedMps;
+            }
+            if (Plan.bHasContinuousFollow)
+            {
+                const double ReleaseAcc = SlowDeadlockReleaseAccelGainPerS * (SlowDeadlockReleaseSpeedMps - Ego.SpeedMps);
+                Plan.FollowAccelCmdMps2 = FMath::Max(Plan.FollowAccelCmdMps2, ReleaseAcc);
             }
         }
 

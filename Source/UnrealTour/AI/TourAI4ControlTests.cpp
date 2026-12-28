@@ -3123,6 +3123,414 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // 19. BOT ITEM 350 — AI 4.2 WAVE 1 STABILITY CONTAINMENT & SU7 CHAPEL FIX
+    //     19A: Tight-hairpin bOutsideOfBend speed margin + all-lap HairpinOuterInsetM
+    //     19B: 272 kph 172 m slipstream braking lookahead, straight/exit LatStopPadM & Bus Stop deadlock release
+    //     19F: Universal 137 kph (38 m/s) post-peak yaw guard on SU7 Ultra (0 trigger on clean cornering)
+    // =========================================================================
+    {
+        TourDrive::FRoute SilverRoad, SpaRoad, SuzRoad;
+        SilverRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP));
+        SpaRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps));
+        SuzRoad.InitFromSurvey(TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP));
+        TourUltra::FVehicleState Gt3St;
+        Gt3St.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourDrive::FVehicleEnvelope Gt3Env, Su7Env;
+        Gt3Env.UseGT3(1.0, Gt3St);
+        Su7Env.UseUltra(1.0, false, TEXT("race"));
+
+        TourDrive::FRacingDriver SilvDrv, SpaDrv, SuzDrv;
+        SilvDrv.Plan(SilverRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        SpaDrv.Plan(SpaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        SuzDrv.Plan(SuzRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const double SilverLenM = SilverRoad.Length * 0.01;
+        const double SpaLenM = SpaRoad.Length * 0.01;
+        const FTrackPreviewView SilvView = SilvDrv.BuildTrackPreviewView(SilverLenM, 7.5, 0.0, 0.0, 68.0);
+        const FTrackPreviewView SpaView = SpaDrv.BuildTrackPreviewView(SpaLenM, 7.0, 0.0, 0.0, 68.0);
+
+        // 19A(i). Tight-hairpin bOutsideOfBend centrifugal speed-margin trim & outward velocity damping
+        //         (active on Village/Loop/Hairpin/Rivage outside; strictly 0 on straights & optimal line).
+        {
+            int32 HairpinIdx = INDEX_NONE;
+            int32 StraightIdx = INDEX_NONE;
+            const int32 NSilv = SilvDrv.SharedPlan.Samples.Num();
+            for (int32 I = 0; I < NSilv; ++I)
+            {
+                const auto& S = SilvDrv.SharedPlan.Samples[I];
+                if (HairpinIdx == INDEX_NONE && S.CenterStationM >= 720.0 && S.CenterStationM <= 980.0
+                    && FMath::Abs(S.SignedCurvatureInvM) >= 0.016 && S.TargetSpeedMps <= 32.0)
+                {
+                    HairpinIdx = I;
+                }
+                if (StraightIdx == INDEX_NONE && S.CenterStationM >= 3950.0 && S.CenterStationM <= 4250.0
+                    && S.CurvatureInvM < 0.0010)
+                {
+                    // Ensure next 180 m is straight so displaced arc is strictly straight-only.
+                    bool bAllStraight = true;
+                    for (int32 K = 1; K <= 30; ++K)
+                    {
+                        const double SampleCm = FMath::Fmod(SilvDrv.Line.Stations[I] + double(K) * 600.0, SilvDrv.Line.Length);
+                        const int32 SIdx = SilvDrv.Line.SampleIndex(SampleCm);
+                        if (SilvDrv.SharedPlan.Samples[SIdx].CurvatureInvM > 0.0020)
+                        {
+                            bAllStraight = false;
+                            break;
+                        }
+                    }
+                    if (bAllStraight) StraightIdx = I;
+                }
+            }
+            TestTrue(TEXT("AI4-19A(i): Located Silverstone tight hairpin and 180 m straight samples"),
+                HairpinIdx != INDEX_NONE && StraightIdx != INDEX_NONE);
+            if (HairpinIdx != INDEX_NONE && StraightIdx != INDEX_NONE)
+            {
+                const auto& HP = SilvDrv.SharedPlan.Samples[HairpinIdx];
+                const double OutSign = (HP.SignedCurvatureInvM > 0.0) ? -1.0 : +1.0;
+
+                FTourAITrajectorySolver::FOffLineSolveInput BaseIn;
+                BaseIn.Line = &SilvDrv.Line;
+                BaseIn.SharedPlan = &SilvDrv.SharedPlan;
+                BaseIn.BrakeEnv = Gt3Env.BuildBrakeEnvelope();
+                BaseIn.LateralUse = 0.92;
+                BaseIn.BrakeUse = 0.95;
+                BaseIn.DownforceUse = 0.95;
+                BaseIn.VehicleHalfWidthM = Gt3Env.HalfWidth;
+                BaseIn.HereAlongM = SilvDrv.Line.Stations[HairpinIdx] * 0.01;
+                BaseIn.CurrentSpeedMps = HP.TargetSpeedMps;
+                BaseIn.CurrentOffsetM = OutSign * 1.80;
+                BaseIn.TargetOffsetM = OutSign * 1.80;
+                BaseIn.bSideBySide = true;
+
+                const FDisplacedArcResult ResOut = FTourAITrajectorySolver::SolveDisplacedArcBraking(BaseIn);
+
+                FTourAITrajectorySolver::FOffLineSolveInput VelIn = BaseIn;
+                VelIn.CurrentLatVelMps = OutSign * 1.40; // 1.40 m/s outward lateral velocity (> 0.40 m/s)
+                const FDisplacedArcResult ResVel = FTourAITrajectorySolver::SolveDisplacedArcBraking(VelIn);
+
+                FTourAITrajectorySolver::FOffLineSolveInput OptIn = BaseIn;
+                OptIn.CurrentOffsetM = 0.0;
+                OptIn.TargetOffsetM = 0.0;
+                OptIn.bSideBySide = false;
+                const FDisplacedArcResult ResOpt = FTourAITrajectorySolver::SolveDisplacedArcBraking(OptIn);
+
+                FTourAITrajectorySolver::FOffLineSolveInput StrIn = BaseIn;
+                StrIn.HereAlongM = SilvDrv.Line.Stations[StraightIdx] * 0.01;
+                StrIn.CurrentSpeedMps = SilvDrv.SharedPlan.Samples[StraightIdx].TargetSpeedMps;
+                const FDisplacedArcResult ResStr = FTourAITrajectorySolver::SolveDisplacedArcBraking(StrIn);
+
+                TestTrue(FString::Printf(TEXT("AI4-19A(i): Tight-hairpin outside margin trims speed (opt=%.2f -> out=%.2f -> outVel=%.2f m/s; optAct=%d, strAct=%d)"),
+                    HP.TargetSpeedMps, ResOut.SpeedCapMps, ResVel.SpeedCapMps, ResOpt.bActive ? 1 : 0, ResStr.bActive ? 1 : 0),
+                    ResOut.bActive && ResOut.SpeedCapMps < HP.TargetSpeedMps * 0.985
+                    && ResVel.bActive && ResVel.SpeedCapMps < ResOut.SpeedCapMps - 0.15
+                    && !ResOpt.bActive && !ResStr.bActive);
+            }
+        }
+
+        // 19A(ii). All-lap HairpinOuterInsetM (0.78 m) active on Lap 2+ Village/Loop/Hairpin/Rivage outside
+        //          while remaining strictly inactive on straights and < 180 m launch grid.
+        {
+            FTrackPreviewView SynthHPView;
+            SynthHPView.TrackLengthM = 5800.0;
+            SynthHPView.FallbackHalfWidthM = 7.5;
+            SynthHPView.FallbackSpeedMps = 22.0;
+
+            FCarKinematicInput EgoHP;
+            EgoHP.CarIndex = 1; EgoHP.StationM = 800.0; EgoHP.LateralM = -4.90; EgoHP.SpeedMps = 21.0;
+            EgoHP.HalfWidthM = 1.0; EgoHP.HalfLengthM = 2.3; EgoHP.bHasFilteredAccel = true;
+            FCarKinematicInput RivalIn = EgoHP;
+            RivalIn.CarIndex = 0; RivalIn.StationM = 800.5; RivalIn.LateralM = -2.10; // Inside rival on right turn (+K)
+
+            TStaticArray<FCarKinematicInput, 2> PairHP = { RivalIn, EgoHP };
+            FSpatialField FieldHP;
+            FTourAISpatialField::BuildSpatialField(EgoHP, PairHP.GetData(), 2, SynthHPView, FieldHP);
+
+            FTacticalHorizonPlan HorHP;
+            HorHP.RacePhase = ERacePhase::MidRaceSetup;
+            HorHP.InsideSign = +1; // Right turn: inside = +Lat, outside = -Lat
+            HorHP.bTightHairpinAhead = true;
+            HorHP.NumCorners = 1;
+            HorHP.Corners[0].bValid = true;
+            HorHP.Corners[0].MinApexSpeedMps = 21.0;
+            HorHP.Corners[0].DistToEntryM = 5.0;
+            HorHP.Corners[0].DistToExitM = 45.0;
+
+            FLatticeEvalInput LatInHP;
+            LatInHP.Ego = EgoHP; LatInHP.AllCars = PairHP.GetData(); LatInHP.NumCars = 2;
+            LatInHP.TrackLengthM = 5800.0; LatInHP.SafeHalfWidthM = 5.50; LatInHP.RawHalfWidthM = 7.50;
+            LatInHP.PlannedLineLatM = -4.50; LatInHP.UpcomingSignedCurvInvM = +0.017;
+            LatInHP.NearCurvAbs = 0.017; LatInHP.MidCurvAbs = 0.017;
+            LatInHP.LapCount = 2; LatInHP.TotalProgressM = 12400.0; // Lap 3 (well past Lap 1 < 450 m!)
+            LatInHP.bHasTrackSamples = true; LatInHP.SpatialField = &FieldHP; LatInHP.Horizon = &HorHP;
+            LatInHP.TrackPreview = &SynthHPView;
+
+            FLatticeMemory MemHP;
+            const FLatticeEvalOutput OutHP = FTourAIFrenetLattice::EvaluateLattice(LatInHP, MemHP);
+
+            // Same geometry on a Lap 3 straight: no hairpin inset!
+            FTacticalHorizonPlan HorStr = HorHP;
+            HorStr.InsideSign = 0;
+            HorStr.bTightHairpinAhead = false;
+            HorStr.Corners[0].MinApexSpeedMps = 62.0;
+            FLatticeEvalInput LatInStr = LatInHP;
+            LatInStr.UpcomingSignedCurvInvM = 0.0;
+            LatInStr.NearCurvAbs = 0.0; LatInStr.MidCurvAbs = 0.0;
+            LatInStr.Horizon = &HorStr;
+            FLatticeMemory MemStr;
+            const FLatticeEvalOutput OutStr = FTourAIFrenetLattice::EvaluateLattice(LatInStr, MemStr);
+
+            const double ExpectedBoundM = 5.50 - FrenetLatticeCal::HairpinOuterInsetM; // 4.72 m
+            TestTrue(FString::Printf(TEXT("AI4-19A(ii): All-lap HairpinOuterInsetM=0.78m protects Lap 3 tight hairpin outside (lat=%.3f >= -%.2f) without restricting straights (strLat=%.3f)"),
+                OutHP.TargetTrackLatM, ExpectedBoundM, OutStr.TargetTrackLatM),
+                OutHP.bSideBySide
+                && OutHP.TargetTrackLatM >= -ExpectedBoundM - 1.e-4
+                && OutStr.TargetTrackLatM < -ExpectedBoundM - 0.25);
+
+            // Deep inside-cut CBF escalation (>0.85 m past inside white line / past kerb) pulls firmly back
+            // onto asphalt while legal kerb-edge ride (PastAsphaltM <= 0.85 m) keeps <= 0.55 m gentle nudge intact.
+            FCbfDriveFilterInput LegalKerbIn;
+            LegalKerbIn.CurCenterLatM = -7.05; // 0.55 m onto inside apex kerb (<= 0.85 m legal kerb)
+            LegalKerbIn.LatVelMps = -0.80;
+            LegalKerbIn.SpeedMps = 26.0;
+            LegalKerbIn.TrackHalfWidthM = 7.5;
+            LegalKerbIn.CarHalfWidthM = 1.0;
+            LegalKerbIn.LocalSignedCurvInvM = -0.022;
+            LegalKerbIn.PeakLatAccelMps2 = 16.0;
+            LegalKerbIn.CurrentLatAccelMps2 = 12.0;
+            LegalKerbIn.InwardEdgeMarginM = 0.05;
+            const FCbfDriveFilterOutput LegalKerbOut = FTourAISafetyCBF::FilterDriveExecution(LegalKerbIn);
+
+            FCbfDriveFilterInput DeepCutIn = LegalKerbIn;
+            DeepCutIn.CurCenterLatM = -7.95; // 1.45 m past inside white line (deeply past kerb)
+            DeepCutIn.LatVelMps = -1.20;
+            const FCbfDriveFilterOutput DeepCutOut = FTourAISafetyCBF::FilterDriveExecution(DeepCutIn);
+            TestTrue(FString::Printf(TEXT("AI4-19A(iii): Inside CBF stays gentle on legal kerb (pull=%.2fm <= 0.56) and escalates on deep inside-cut (pull=%.2fm > 1.2m, ffFade=%.2f > 0.45)"),
+                LegalKerbOut.InwardAimPullM, DeepCutOut.InwardAimPullM, DeepCutOut.SteerFeedforwardFade),
+                LegalKerbOut.bEdgeCbfTriggered && LegalKerbOut.InwardAimPullM <= 0.56
+                && DeepCutOut.bEdgeCbfTriggered
+                && DeepCutOut.InwardAimPullM > 1.20
+                && DeepCutOut.SteerFeedforwardFade > 0.45);
+        }
+
+        // 19B(i). 272 kph (75.6 m/s) 138-172 m high-speed slipstream braking lookahead (Suzuka / Spa)
+        //         vs zero clean-air impact.
+        {
+            auto Find272KphLookaheadSample = [](const TourDrive::FRacingDriver& Drv) -> int32
+            {
+                const int32 NS = Drv.SharedPlan.Samples.Num();
+                for (int32 I = 0; I < NS; ++I)
+                {
+                    const auto& S = Drv.SharedPlan.Samples[I];
+                    if (S.CurvatureInvM >= 0.0020 || S.TargetSpeedMps < 70.0) continue;
+                    const double Along108Cm = FMath::Fmod(Drv.Line.Stations[I] + 10800.0, Drv.Line.Length);
+                    const double Along138Cm = FMath::Fmod(Drv.Line.Stations[I] + 13800.0, Drv.Line.Length);
+                    const double Along172Cm = FMath::Fmod(Drv.Line.Stations[I] + 17200.0, Drv.Line.Length);
+                    const auto& S108 = Drv.SharedPlan.Samples[Drv.Line.SampleIndex(Along108Cm)];
+                    const auto& S138 = Drv.SharedPlan.Samples[Drv.Line.SampleIndex(Along138Cm)];
+                    const auto& S172 = Drv.SharedPlan.Samples[Drv.Line.SampleIndex(Along172Cm)];
+                    // Require 108 m lookahead still above braking bind while 138-172 m reaches a true
+                    // braking corner target (<= 44 m/s at 138 m or <= 34 m/s at 172 m).
+                    if (S108.TargetSpeedMps >= 56.0 && S108.CurvatureInvM < 0.0035
+                        && (S138.TargetSpeedMps <= 44.0 || S172.TargetSpeedMps <= 34.0))
+                    {
+                        return I;
+                    }
+                }
+                return INDEX_NONE;
+            };
+            const TourDrive::FRoute* LookRoad = &SuzRoad;
+            int32 ApproachIdx = Find272KphLookaheadSample(SuzDrv);
+            if (ApproachIdx == INDEX_NONE)
+            {
+                LookRoad = &SpaRoad;
+                ApproachIdx = Find272KphLookaheadSample(SpaDrv);
+            }
+            TestTrue(TEXT("AI4-19B(i): Found 272+ kph 138-172 m high-speed braking approach sample"), ApproachIdx != INDEX_NONE);
+            if (ApproachIdx != INDEX_NONE)
+            {
+                auto Probe272Kph = [&](double DraftVal) -> double
+                {
+                    TourDrive::FRacingDriver D;
+                    D.Plan(*LookRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                    TourDrive::FRacecraftInput Rc;
+                    Rc.bActive = (DraftVal > 0.0);
+                    Rc.AeroDraft = DraftVal;
+                    D.SetRacecraftInput(Rc);
+                    const int32 NL = D.SharedPlan.Samples.Num();
+                    const FVector2D P = D.Line.Points[ApproachIdx];
+                    const FVector2D F = (D.Line.Points[(ApproachIdx + 1) % NL] - P).GetSafeNormal();
+                    const double VRunMps = FMath::Max(75.6, D.Speed[ApproachIdx] + 2.0); // 272+ kph slipstream overspeed
+                    float Str = 0.f, Thr = 0.f, Brk = 0.f; double GKph = 0.0;
+                    D.Drive(1.0 / 60.0, ApproachIdx, P, F, F * VRunMps, 0.0, 0.01, 145.0, 265.0, 26.0, Str, Thr, Brk, GKph);
+                    return GKph;
+                };
+                const double CleanKph = Probe272Kph(0.0);
+                const double DraftKph = Probe272Kph(0.75);
+                TestTrue(FString::Printf(TEXT("AI4-19B(i): 272 kph 138-172 m slipstream lookahead anticipates high-speed braking (clean=%.1f -> draft=%.1f kph)"),
+                    CleanKph, DraftKph),
+                    DraftKph < CleanKph - 1.5);
+            }
+        }
+
+        // 19B(ii). Unbound straight & corner-exit LatStopPadM (TotalProgressM >= 260 m && SideClosingLatMps > 0.45 m/s)
+        //          while staying strictly 0.000 m when parallel or on standing-start grid (< 260 m).
+        {
+            FTrackPreviewView StraightView;
+            StraightView.TrackLengthM = 6950.0;
+            StraightView.FallbackHalfWidthM = 7.5;
+            StraightView.FallbackSpeedMps = 45.0;
+
+            auto EvalExit2Wide = [&](double ProgressM, double OtherLatVel, double EgoLatVel) -> double
+            {
+                FCarKinematicInput EgoE;
+                EgoE.CarIndex = 1; EgoE.StationM = 420.0; EgoE.LateralM = +1.30; EgoE.SpeedMps = 36.0;
+                EgoE.LateralVelMps = EgoLatVel; EgoE.HalfWidthM = 1.0; EgoE.HalfLengthM = 2.3; EgoE.bHasFilteredAccel = true;
+                FCarKinematicInput OtherE = EgoE;
+                OtherE.CarIndex = 0; OtherE.StationM = 420.2; OtherE.LateralM = -1.50; OtherE.LateralVelMps = OtherLatVel;
+
+                TStaticArray<FCarKinematicInput, 2> PairE = { OtherE, EgoE };
+                FSpatialField FieldE;
+                FTourAISpatialField::BuildSpatialField(EgoE, PairE.GetData(), 2, StraightView, FieldE);
+
+                FTacticalHorizonPlan HorE;
+                HorE.RacePhase = (ProgressM < 260.0) ? ERacePhase::Lap1Survival : ERacePhase::MidRaceSetup;
+
+                FLatticeEvalInput LatInE;
+                LatInE.Ego = EgoE; LatInE.AllCars = PairE.GetData(); LatInE.NumCars = 2;
+                LatInE.TrackLengthM = 6950.0; LatInE.SafeHalfWidthM = 6.50; LatInE.RawHalfWidthM = 7.50;
+                LatInE.PlannedLineLatM = 0.0; LatInE.UpcomingSignedCurvInvM = 0.001;
+                LatInE.NearCurvAbs = 0.001; LatInE.MidCurvAbs = 0.001; // Straight / La Source exit (< 0.0045!)
+                LatInE.TotalProgressM = ProgressM; LatInE.LapCount = (ProgressM > 6950.0) ? 1 : 0;
+                LatInE.bHasTrackSamples = true; LatInE.SpatialField = &FieldE; LatInE.Horizon = &HorE;
+                LatInE.TrackPreview = &StraightView;
+
+                FLatticeMemory MemE;
+                const FLatticeEvalOutput OutE = FTourAIFrenetLattice::EvaluateLattice(LatInE, MemE);
+                return OutE.TargetTrackLatM;
+            };
+
+            const double LatParallel = EvalExit2Wide(420.0, 0.0, 0.0);
+            const double LatConverge = EvalExit2Wide(420.0, +2.20, -0.80); // SideClosingLatMps = 3.0 m/s > 0.45 m/s
+            const double LatGridLaunch = EvalExit2Wide(120.0, +2.20, -0.80); // < 260 m standing start
+
+            TestTrue(FString::Printf(TEXT("AI4-19B(ii): Straight/exit LatStopPadM expands on converging 2-wide (par=%.3f -> conv=%.3f m, pad=+%.3f m) while 0.000 m on launch grid (grid=%.3f m)"),
+                LatParallel, LatConverge, LatConverge - LatParallel, LatGridLaunch),
+                LatConverge >= LatParallel + 0.90
+                && FMath::IsNearlyEqual(LatGridLaunch, LatParallel, 1.e-6));
+        }
+
+        // 19B(iii). B4 Bus Stop post-launch crawl floor (3.0 m/s >= 350 m) & front-most deadlock release (>= 8.5 m/s).
+        {
+            FContinuousFollowInput CrawlIn;
+            CrawlIn.GapArcM = 1.70;
+            CrawlIn.HardBumperBufferM = 2.00;
+            CrawlIn.AbsUpcomingK = 0.018;
+            CrawlIn.CornerApproachWeight = 1.0;
+            CrawlIn.CornerSeverity = 1.0;
+            CrawlIn.CornerApexRefMps = 19.5;
+            CrawlIn.LeadApexFloorMps = 13.0;
+            CrawlIn.bTightCornerMode = true;
+            CrawlIn.Ahead.SpeedMps = 13.5;
+            CrawlIn.Ahead.AccelMps2 = 0.2;
+            CrawlIn.Ahead.FilteredAccelMps2 = 0.2;
+            CrawlIn.Ahead.bHasFilteredAccel = true;
+            CrawlIn.Ego.SpeedMps = 4.5; // Between 3.0 and 8.0 m/s
+
+            CrawlIn.TotalProgressM = 150.0; // Pre-350 m launch: retains 8.0 m/s gate
+            const FContinuousFollowOutput PreLaunchCrawl = FTourAIManeuverEngine::EvaluateContinuousFollower(CrawlIn);
+            CrawlIn.TotalProgressM = 6840.0; // Post-350 m Bus Stop: 3.0 m/s gate engages crawl floor
+            const FContinuousFollowOutput PostLaunchCrawl = FTourAIManeuverEngine::EvaluateContinuousFollower(CrawlIn);
+
+            // Multi-car low-speed deadlock (< 20 kph for > 1.5 s with open inline road ahead -> release front-most >= 8.5 m/s)
+            FCarTrackState FrontCar, SideCar;
+            FrontCar.CarIndex = 2; FrontCar.StationM = 6840.0; FrontCar.LateralM = -0.8; FrontCar.SpeedMps = 3.2;
+            FrontCar.AccelMps2 = -0.2; FrontCar.TotalProgressM = 6840.0; FrontCar.RaceElapsedS = 155.0;
+            FrontCar.HalfWidthM = 1.0; FrontCar.HalfLengthM = 2.3;
+            SideCar = FrontCar;
+            SideCar.CarIndex = 5; SideCar.StationM = 6839.2; SideCar.LateralM = +1.3; SideCar.SpeedMps = 2.5;
+            SideCar.TotalProgressM = 6839.2;
+
+            const TourDrive::FAIPersonalityProfile PBal = TourDrive::FAIPersonalityProfile::ForPersonality(TourDrive::EAIPersonality::Balanced);
+            FRacecraftMemory DeadlockMem;
+            FRacecraftDecision LastDec;
+            for (int32 Tick = 0; Tick < 100; ++Tick) // 1.67 s > 1.50 s
+            {
+                LastDec = EvaluateRacecraft(
+                    FrontCar, { FrontCar, SideCar }, SpaLenM, 7.0, -1.0, +0.018, PBal, 1.0 / 60.0, DeadlockMem, &SpaView);
+            }
+            const bool bReleasedTo85 = (!LastDec.DriverInput.bHasContinuousFollow)
+                || (LastDec.DriverInput.LongitudinalSpeedCapMps >= 8.50 && LastDec.DriverInput.FollowAccelCmdMps2 > 2.0);
+            TestTrue(FString::Printf(TEXT("AI4-19B(iii): Post-350m crawl floor engages at 4.5 m/s (pre=%.2f -> post=%.2f m/s) and >1.5s Bus Stop deadlock releases front car >= 8.5 m/s (hasF=%d, cap=%.2f, acc=%.2f)"),
+                PreLaunchCrawl.SpeedEnvelopeMps, PostLaunchCrawl.SpeedEnvelopeMps,
+                LastDec.DriverInput.bHasContinuousFollow ? 1 : 0,
+                LastDec.DriverInput.LongitudinalSpeedCapMps, LastDec.DriverInput.FollowAccelCmdMps2),
+                PostLaunchCrawl.SpeedEnvelopeMps >= 13.0 && PreLaunchCrawl.SpeedEnvelopeMps < 13.0 && bReleasedTo85);
+        }
+
+        // 19F. Universal Post-Peak High-Speed Yaw Guard on SU7 Ultra at Silverstone Chapel (137 kph = 38.0 m/s):
+        //      - Clean normal cornering (|RearSlip| <= 0.04 rad): strictly 0.000 activation (0.000 s solo impact).
+        //      - Genuine post-peak rear breakaway (|RearSlip| > 0.115 rad && YawOvershoot > 0.12 rad/s in spin dir):
+        //        triggers cleanly on non-GT3 SU7 Ultra with countersteer catch + stabilizing throttle trim!
+        {
+            TourDrive::FRacingDriver Su7Drv;
+            Su7Drv.Plan(SilverRoad, Su7Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const int32 NSu7 = Su7Drv.SharedPlan.Samples.Num();
+            int32 ChapelIdx = INDEX_NONE;
+            for (int32 I = 0; I < NSu7; ++I)
+            {
+                const auto& S = Su7Drv.SharedPlan.Samples[I];
+                if (S.CenterStationM >= 3680.0 && S.CenterStationM <= 3860.0
+                    && FMath::Abs(S.SignedCurvatureInvM) >= 0.0040)
+                {
+                    ChapelIdx = I;
+                    break;
+                }
+            }
+            TestTrue(TEXT("AI4-19F: Located Silverstone Chapel corner sample for SU7 Ultra"), ChapelIdx != INDEX_NONE);
+            if (ChapelIdx != INDEX_NONE)
+            {
+                const double VChapelMps = 38.0; // 136.8 kph (SU7 Chapel breakaway speed)
+                const FVector2D Pos = Su7Drv.Line.Points[ChapelIdx];
+                const FVector2D Fwd = (Su7Drv.Line.Points[(ChapelIdx + 1) % NSu7] - Pos).GetSafeNormal();
+                const FVector2D RightVec(-Fwd.Y, Fwd.X);
+                const double SignedK = Su7Drv.SignedCurvature[ChapelIdx];
+                const double TurnSign = (SignedK >= 0.0) ? +1.0 : -1.0; // +1 right turn, -1 left turn
+                const double DesiredYawApprox = VChapelMps * SignedK;
+
+                // Clean cornering probe (steady velocity aligned with heading, nominal yaw rate)
+                TourDrive::FRacingDriver CleanDrv;
+                CleanDrv.Plan(SilverRoad, Su7Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                float StrClean = 0.f, ThrClean = 0.f, BrkClean = 0.f; double GoalClean = 0.0;
+                CleanDrv.Drive(1.0 / 60.0, ChapelIdx, Pos, Fwd, Fwd * VChapelMps, DesiredYawApprox, 0.04, 150.0, 300.0, 28.0,
+                    StrClean, ThrClean, BrkClean, GoalClean);
+                const double CleanGuardW = CleanDrv.GetLastHighSpeedYawGuardW();
+
+                // Post-peak rear breakaway probe at 137 kph:
+                // Tail steps out opposite TurnSign -> Side = -TurnSign * 5.2 m/s, YawRate overshoots DesiredYaw by +TurnSign * 0.55 rad/s
+                // => RearSlip = (Side - YawRate * 1.5) / 38 has sign -TurnSign (|RearSlip| > 0.16 rad > 0.115),
+                //    YawError = DesiredYaw - YawRate has sign -TurnSign (|YawError| ~ 0.55 > 0.12) => YawError * RearSlip > 0!
+                TourDrive::FRacingDriver SnapDrv;
+                SnapDrv.Plan(SilverRoad, Su7Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+                const FVector2D SnapVel = (Fwd * FMath::Sqrt(VChapelMps * VChapelMps - 5.2 * 5.2)) + RightVec * (-TurnSign * 5.2);
+                const double SnapYaw = DesiredYawApprox + TurnSign * 0.55;
+                float StrSnap = 0.f, ThrSnap = 0.f, BrkSnap = 0.f; double GoalSnap = 0.0;
+                SnapDrv.Drive(1.0 / 60.0, ChapelIdx, Pos, Fwd, SnapVel, SnapYaw, 0.16, 150.0, 300.0, 28.0,
+                    StrSnap, ThrSnap, BrkSnap, GoalSnap);
+                const double SnapGuardW = SnapDrv.GetLastHighSpeedYawGuardW();
+                // Catch countersteer must push Steering in the -TurnSign direction relative to clean cornering!
+                const double CatchSteerDelta = double(StrSnap - StrClean) * (-TurnSign);
+
+                TestTrue(FString::Printf(TEXT("AI4-19F: Universal 137 kph SU7 yaw guard stays 0 on clean cornering (w=%.4f) and catches post-peak breakaway (w=%.3f, catchDelta=%.3f, thr=%.2f->%.2f)"),
+                    CleanGuardW, SnapGuardW, CatchSteerDelta, ThrClean, ThrSnap),
+                    !Su7Env.bGT3
+                    && FMath::IsNearlyZero(CleanGuardW, 1.e-9)
+                    && SnapGuardW >= 0.15
+                    && CatchSteerDelta > 0.10
+                    && ThrSnap <= ThrClean);
+            }
+        }
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CONTROL_TESTS elapsed=%.2f ms"), ElapsedMs);
     TestTrue(FString::Printf(TEXT("AI4ControlTests executes in pure-math milliseconds (%.2f ms < 4000 ms)"), ElapsedMs),

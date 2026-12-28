@@ -108,16 +108,18 @@ namespace RearFlashStabilityCal
     inline constexpr double HotRearCornerGoalMinScale = 0.84;
 }
 
-// Named SI calibration constants for universal high-speed rear-slip yaw-damping margin (Item 327 Wave 2).
-// Pure vehicle-dynamics stability guard (zero per-car/per-track hacks; strictly 0.000 s/lap impact on clean
-// solo laps and normal 2.0 g high-speed cornering where steady |RearSlip| <= 0.095 rad). Engages ONLY on
-// genuine post-peak high-speed rear breakaway (|alpha_R| > 0.115 rad AND YawRate overshooting DesiredYaw
-// in the spin direction) to catch snaps (e.g. 200R at 217 km/h) cleanly before beta diverges to -30 deg.
+// Named SI calibration constants for universal post-peak high-speed rear-slip yaw-damping margin
+// (Item 327 Wave 2 + Item 350 AI 4.2 Wave 1).
+// Pure vehicle-dynamics stability guard across ALL vehicles (GT3, SU7 Ultra, future cars; zero per-car/
+// per-track hacks; strictly 0.000 s/lap impact on clean solo laps and normal high-speed cornering where
+// steady |RearSlip| <= 0.095 rad). Engages ONLY on genuine post-peak breakaway (|alpha_R| > 0.115 rad
+// AND YawRate overshooting DesiredYaw in the spin direction) to catch snaps (e.g. SU7 Chapel 137 kph &
+// GT3 200R 217 kph) cleanly before beta diverges.
 namespace HighSpeedYawGuardCal
 {
-    // [Physical] m/s: speed onset (151 km/h) and full-authority speed (201 km/h) for aero-speed yaw stability guard.
-    inline constexpr double SpeedOnsetMps = 42.0;
-    inline constexpr double SpeedFullMps  = 56.0;
+    // [Physical] m/s: universal speed onset (115.2 km/h) and full-authority speed (165.6 km/h).
+    inline constexpr double SpeedOnsetMps = 32.0;
+    inline constexpr double SpeedFullMps  = 46.0;
     // [Physical] rad: post-peak rear slip onset (~6.6 deg, strictly above 2.0 g slick cornering) and full authority (~10.0 deg).
     inline constexpr double RearSlipOnsetRad = 0.115;
     inline constexpr double RearSlipFullRad  = 0.175;
@@ -126,7 +128,7 @@ namespace HighSpeedYawGuardCal
     inline constexpr double MinYawOvershootRadS = 0.12;
     inline constexpr double FullYawOvershootRadS = 0.30;
     // [Physical] s: additional yaw-rate damping gain opposing divergent yaw rate during high-speed rear breakaway.
-    inline constexpr double ExtraYawDampGainS = 0.20;
+    inline constexpr double ExtraYawDampGainS = 0.26;
     // [Dimensionless] elevated actuator slew multiplier specifically when steering INTO high-speed oversteer.
     inline constexpr double CountersteerRateBoostMax = 1.95;
     // [Dimensionless] gentle power-oversteer throttle trim floor (62% stabilizing maintenance throttle — never 0%
@@ -160,8 +162,9 @@ namespace SlipstreamBrakeCal
     // trailing cars arriving +15 kph hot in slipstream start decelerating ~12-18 m earlier before turn-in
     // purely from physical dirty-air target scaling without hurting straight-line top speed or launch T1.
     inline constexpr double HighAeroEntryDecelFrac = 0.78;
-    // [Physical] m: forward preview distances along Line capturing 60-110 m slipstream high-aero braking zones.
-    inline constexpr double LookaheadDistancesM[] = { 16.0, 28.0, 44.0, 62.0, 82.0, 108.0 };
+    // [Physical] m: forward preview distances along Line capturing 16-172 m slipstream high-aero braking zones
+    // (covers 272+ kph trailing approaches into Suzuka T1, Spa Les Combes, and Bus Stop; zero clean-air effect).
+    inline constexpr double LookaheadDistancesM[] = { 16.0, 28.0, 44.0, 62.0, 82.0, 108.0, 138.0, 172.0 };
 }
 
 // Thread-safe per-circuit AI plan cache (in-memory + P3 Saved/TrackCache/ disk persistence).
@@ -1868,6 +1871,7 @@ void FRacingDriver::ResetForStandingStart()
     bReturnDevInitialized = false;
     LastAppliedFfWeight = LateralControlCalibration::CleanCornerFeedforwardWeight;
     LastQuinticCurvFfInvM = 0.;
+    LastHighSpeedYawGuardW = 0.;
     LateralOffsetBlendRateMps = 2.5;
     ActiveRacecraft = {};
     ActiveGravelFraction = 0.;
@@ -2876,16 +2880,16 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         LateralControlCalibration::StanleyCrossTrackClampRad)
         + FMath::Clamp(HeadingErrRad * 0.40, -0.055, 0.055)) * StanleyGripFade;
 
-    // Active oversteer countersteer beyond normal rear-slip deadband, plus universal high-speed
-    // post-peak yaw-rate breakaway guard (strictly gated on YawError * RearSlip > 0 so normal
-    // 2.0 g high-speed cornering in Copse/Maggotts/Pouhon/130R is NEVER opposed — Item 327 Wave 2).
+    // Active oversteer countersteer beyond normal rear-slip deadband, plus universal post-peak
+    // high-speed yaw-rate breakaway guard across all vehicles (strictly gated on YawError * RearSlip > 0
+    // so normal high-speed cornering in Copse/Maggotts/Chapel/Pouhon/130R is NEVER opposed — Item 350 Wave 1).
     const double AbsRearSlipRad = FMath::Abs(RearSlip);
     const double YawOvershootInSpinDir = (YawError * RearSlip > 0.0) ? FMath::Abs(YawError) : 0.0;
-    const double HighSpeedYawGuardW = Car.bGT3
-        ? (TourAI::SmoothStepRange(HighSpeedYawGuardCal::SpeedOnsetMps, HighSpeedYawGuardCal::SpeedFullMps, V)
-            * TourAI::SmoothStepRange(HighSpeedYawGuardCal::RearSlipOnsetRad, HighSpeedYawGuardCal::RearSlipFullRad, AbsRearSlipRad)
-            * TourAI::SmoothStepRange(HighSpeedYawGuardCal::MinYawOvershootRadS, HighSpeedYawGuardCal::FullYawOvershootRadS, YawOvershootInSpinDir))
-        : 0.0;
+    const double HighSpeedYawGuardW =
+        TourAI::SmoothStepRange(HighSpeedYawGuardCal::SpeedOnsetMps, HighSpeedYawGuardCal::SpeedFullMps, V)
+        * TourAI::SmoothStepRange(HighSpeedYawGuardCal::RearSlipOnsetRad, HighSpeedYawGuardCal::RearSlipFullRad, AbsRearSlipRad)
+        * TourAI::SmoothStepRange(HighSpeedYawGuardCal::MinYawOvershootRadS, HighSpeedYawGuardCal::FullYawOvershootRadS, YawOvershootInSpinDir);
+    LastHighSpeedYawGuardW = HighSpeedYawGuardW;
     const double EffYawDampGain = Profile.YawDampGain + HighSpeedYawGuardCal::ExtraYawDampGainS * HighSpeedYawGuardW;
     const double ExcessRearSlip = RearSlip - FMath::Clamp(RearSlip, -Profile.RearSlipDeadbandRad, Profile.RearSlipDeadbandRad);
     const double CountersteerRad = Profile.CountersteerGain * ExcessRearSlip;
@@ -2943,9 +2947,12 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         const bool bCatchingOversteer = (FMath::Abs(CountersteerRad) > 0.02)
             && ((DesiredSteerDelta * CountersteerRad) > 0.0);
         const double BaseCatchBoost = FMath::Lerp(1.6, HighSpeedYawGuardCal::CountersteerRateBoostMax, HighSpeedYawGuardW);
-        const double CountersteerBoost = bCatchingOversteer ? FMath::Lerp(BaseCatchBoost, 1.25, RearFlashHotBlend) : 1.0;
+        // Preserve full high-speed yaw-guard countersteer authority during active post-peak breakaway:
+        // damping countersteer slew on hot rear slicks (>155 C) prevented catching high-speed rear snaps.
+        const double FlashCatchBlend = RearFlashHotBlend * (1.0 - HighSpeedYawGuardW);
+        const double CountersteerBoost = bCatchingOversteer ? FMath::Lerp(BaseCatchBoost, 1.25, FlashCatchBlend) : 1.0;
         const double EffectiveSteerDamp = bCatchingOversteer
-            ? FMath::Lerp(1.0, RearFlashSteerRateScale, 0.50) : RearFlashSteerRateScale;
+            ? FMath::Lerp(1.0, RearFlashSteerRateScale, 0.50 * (1.0 - HighSpeedYawGuardW)) : RearFlashSteerRateScale;
         const double MaxSteerRateRadPerS = BaseSteerRateRadPerS * CountersteerBoost * EffectiveSteerDamp;
         const double MaxStep = MaxSteerRateRadPerS * SafeDt;
         FilteredSteerRad += FMath::Clamp(DesiredSteerDelta, -MaxStep, MaxStep);
@@ -3131,6 +3138,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         SolveIn.VehicleHalfWidthM = Car.HalfWidth;
         SolveIn.HereAlongM = Here.Along * 0.01;
         SolveIn.CurrentSpeedMps = V;
+        SolveIn.CurrentLatVelMps = Velocity | LineRight;
         SolveIn.CurrentOffsetM = OffLineOffsetM;
         SolveIn.TargetOffsetM = TargetLateralOffsetM;
         SolveIn.TargetTrackLateralM = bCommandingOffLineCorridor ? CurrentTrackLateralM : 0.0;
@@ -3322,8 +3330,9 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
         {
             Goal *= FMath::Lerp(0.76, 1.0, CbfThrottleScale);
         }
-        // Progressive edge-washout brake authority ONLY on non-High tiers when ACTUALLY drifting
-        // outward or past the white line (never false-braking clean parallel 2-wide cars on asphalt!).
+        // Progressive edge-washout brake authority on non-High tiers, plus strictly past-white-line outer
+        // washout arrest on High tier (> 0.35 m past outer white line while drifting outward > 0.55 m/s;
+        // strictly 0.0 on clean solo laps, inside apex kerbs, and clean parallel 2-wide on asphalt!).
         if (Profile.Tier != EAIDifficulty::High)
         {
             const double EdgeBrakeStartM = FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth - 0.35);
@@ -3334,6 +3343,23 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
             {
                 EdgeBrakeFloor = FMath::Clamp(EdgeBrakeExcessM * 1.25, 0.0, 0.78);
                 Goal *= FMath::Clamp(1.0 - 0.25 * EdgeBrakeExcessM, 0.68, 1.0);
+            }
+        }
+        else
+        {
+            const bool bOnInsideApexKerb = (FMath::Abs(KNow) > TourAI::FrenetLatticeCal::InsideCornerCbfMinCurvInvM)
+                && ((ActualCenterLatM * KNow) > 0.0);
+            const double PastOuterWhiteM = FMath::Abs(ActualCenterLatM)
+                - FMath::Max(1.0, HereCenterHalfW - Car.HalfWidth)
+                - LateralControlCalibration::HighTierOuterWashoutStartM;
+            if (!bOnInsideApexKerb && PastOuterWhiteM > 0.0
+                && OutwardLatVelNow > LateralControlCalibration::HighTierOuterWashoutMinVelMps)
+            {
+                EdgeBrakeFloor = FMath::Max(EdgeBrakeFloor,
+                    FMath::Clamp(PastOuterWhiteM * LateralControlCalibration::HighTierOuterWashoutBrakeSlope,
+                        0.0, LateralControlCalibration::HighTierOuterWashoutMaxBrake));
+                Goal *= FMath::Clamp(1.0 - LateralControlCalibration::HighTierOuterWashoutGoalSlope * PastOuterWhiteM,
+                    LateralControlCalibration::HighTierOuterWashoutMinGoalScale, 1.0);
             }
         }
     }

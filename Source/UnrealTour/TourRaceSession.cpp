@@ -1202,6 +1202,7 @@ FRacecraftDecision EvaluateRacecraft(
     ManMem.FollowStateHoldS = InOutMemory.FollowStateHoldS;
     ManMem.PrevFollowCapMps = InOutMemory.PrevFollowCapMps;
     ManMem.bWasYielding = InOutMemory.bWasYielding;
+    ManMem.SlowDeadlockTimerS = InOutMemory.SlowDeadlockTimerS;
     ManMem.LatticeMem = InOutMemory.LatticeMem;
 
     TourAI::FTourAIManeuverEngine::FManeuverEvalInput ManIn;
@@ -1261,6 +1262,7 @@ FRacecraftDecision EvaluateRacecraft(
     InOutMemory.FollowStateHoldS = ManMem.FollowStateHoldS;
     InOutMemory.PrevFollowCapMps = ManMem.PrevFollowCapMps;
     InOutMemory.bWasYielding = ManMem.bWasYielding;
+    InOutMemory.SlowDeadlockTimerS = ManMem.SlowDeadlockTimerS;
     InOutMemory.LatticeMem = ManMem.LatticeMem;
 
     // 3b. Advance deterministic cognitive pressure & bounded micro-mistake model (RFC Section 4.3).

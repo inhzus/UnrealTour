@@ -107,6 +107,12 @@ namespace TourAI
         inline constexpr double CornerSideSwipeMaxCurvInvM    = 0.0190;// 1/m: exclude tight hairpins (Village/La Source > 0.020, already covered by SideBySideHairpinExtraClearM)
         inline constexpr double CornerSideSwipeMinSpeedMps    = 22.0;  // m/s (~79 kph): speed floor for momentum-driven corner-exit side-swipes
         inline constexpr double CornerSideSwipeMinProgressM   = 450.0; // m: post-T1 launch progress engaging closing-velocity door buffer
+        // [Physical] Universal post-launch straight & corner-exit 2-wide convergence door buffer (Item 350 AI 4.2 Wave 1):
+        // Unbinds predictive LatStopPadM from MaxCornerKNow >= 0.0045 to all post-launch overlapped convergence
+        // (TotalProgressM >= 260 m && SideClosingLatMps > 0.45 m/s, e.g. Spa L3 La Source exit), while staying
+        // strictly 0.000 m when running parallel (preserving StandingStartAI 0/0/0).
+        inline constexpr double SideBySideConvergenceMinProgressM  = 260.0; // m: post-standing-start-grid progress floor
+        inline constexpr double SideBySideConvergenceMinClosingMps = 0.45;  // m/s: lateral closing deadband (0.000 m when parallel)
         // [Physical] Lap 1 tight-hairpin 2-wide/3-wide exit asphalt margin (Spa La Source <= 90 kph apex; Item 329 Wave 4C).
         inline constexpr double Lap1HairpinOuterInsetM        = 0.90; // m: exit asphalt inset inside white line
         inline constexpr double Lap1TightHairpinMaxApexMps    = 25.0; // m/s (~90 kph): excludes fast sweeping Lap 1 T1s (Suzuka T1)
@@ -114,13 +120,27 @@ namespace TourAI
         inline constexpr double Lap1HairpinExitMaxProgressM   = 450.0;// m: Lap 1 post-apex exit coverage through La Source exit
         inline constexpr double Lap1HairpinExitMaxSpeedMps    = 32.0; // m/s (~115 kph): tight hairpin exit speed cap
         inline constexpr double Lap1HairpinExitMinCurvInvM    = 0.014;// 1/m: true tight-hairpin curvature (excludes Abbey 0.004 / Suzuka T1 0.006)
+        // [Physical] All-lap tight-hairpin 2-wide/3-wide safe outer inset (Item 350 AI 4.2 Wave 1):
+        // Extends outer white-line protection past Lap 1 < 450 m to all laps on Village, Loop, Suzuka Hairpin,
+        // and Lap 2+ Rivage (|K| >= 0.0135 || MinApex <= 25.0 m/s), keeping standing-start grid < 180 m untouched.
+        inline constexpr double HairpinOuterInsetM            = 0.78;   // m: all-lap tight-hairpin outer asphalt inset
+        inline constexpr double TightHairpinInsetMinCurvInvM  = 0.0135; // 1/m (R <= 74 m): tight-hairpin curvature onset
+        inline constexpr double TightHairpinInsetMaxApexMps   = 25.0;   // m/s (~90 kph): tight-hairpin apex speed ceiling
+        inline constexpr double TightHairpinInsetMaxDistM     = 110.0;  // m: entry-to-exit lookahead window for tight hairpin
         // [Physical] Inside-apex white-line CBF gentle nudge bounds (Item 329 Wave 4C):
         // On the inside apex of a corner (CurCenterLatM * LocalSignedCurvInvM > 0), never yank +2.85 m outward,
         // kill 100% corner curvature feedforward, or slam -16 m/s^2 brakes (which launches cars off the outside of Maggotts!).
         inline constexpr double InsideCornerCbfMinCurvInvM         = 0.0020; // 1/m: corner curvature threshold
-        inline constexpr double InsideCornerCbfMaxPullM            = 0.55;   // m: gentle outward kerb-clearance nudge
-        inline constexpr double InsideCornerCbfMaxFfFade           = 0.25;   // dimensionless: preserve >= 75% corner curvature FF
+        inline constexpr double InsideCornerCbfMaxPullM            = 0.55;   // m: gentle outward kerb-clearance nudge (while on asphalt/kerb)
+        inline constexpr double InsideCornerCbfMaxFfFade           = 0.25;   // dimensionless: preserve >= 75% corner curvature FF on asphalt/kerb
         inline constexpr double InsideCornerCbfPastAsphaltTrimStartM = 0.45; // m: only trim throttle if deeply past inside edge
+        // [Physical] Progressive return-to-asphalt escalation when cutting deeply past inside kerb (Item 350 AI 4.2 Wave 1):
+        // Strictly 0.0 across the full 0..0.85 m legal inside apex kerb (zero false outward yanks on Maggotts,
+        // Degner 2, The Loop, Stavelot), escalating smoothly across [0.85 m, 1.45 m] past the inside white line!
+        inline constexpr double InsideCornerCbfEscalateStartM      = 0.85;   // m past inside white line (past kerb) starting escalation
+        inline constexpr double InsideCornerCbfEscalateFullM       = 1.45;   // m past inside white line reaching full return pull
+        inline constexpr double InsideCornerCbfEscalateMaxPullM    = 1.45;   // m: max return-to-asphalt pull on deep inside cuts
+        inline constexpr double InsideCornerCbfEscalateMaxFfFade   = 0.55;   // dimensionless: max FF fade on deep inside cuts
 
         // [Physical] m/s^3 reference lateral jerk normalization for dimensionless C^2 smoothness cost
         // (calibrated to crisp 3.0 m / 1.55 s GT3 quintic lane change RMS jerk ~20 m/s^3).

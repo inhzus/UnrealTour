@@ -38,6 +38,7 @@ namespace TourAI
         double FollowStateHoldS = 0.0;
         double PrevFollowCapMps = 0.0;
         bool bWasYielding = false;
+        double SlowDeadlockTimerS = 0.0;
         FLatticeMemory LatticeMem;
     };
 
@@ -75,6 +76,8 @@ namespace TourAI
         // [Physical] m/s^2: Ego vehicle-specific peak braking capacity Car.BrakeCapacityN(V)/Car.Mass * 0.94
         // (<= 0 falls back to legacy synthetic curve for unit tests without a vehicle envelope).
         double EgoPeakBrakeDecelMps2 = 0.0;
+        // [Physical] m: cumulative race distance traveled (gates post-launch >= 350 m crawl floor).
+        double TotalProgressM = 0.0;
         bool bHasTrackPlan = false;
         bool bTightCornerMode = false;
         bool bCompactPackStart = false;

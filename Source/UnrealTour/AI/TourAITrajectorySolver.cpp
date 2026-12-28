@@ -132,6 +132,23 @@ namespace TrajectorySolverDetail
         inline constexpr double RearFlashConservationOnsetC    = 145.0;  // deg C: hot rear-flash conservation onset
         inline constexpr double RearFlashConservationSlopePerC = 0.0018; // 1/deg C: proportional grip margin above 145 C
         inline constexpr double RearFlashConservationMaxTrim   = 0.10;   // dimensionless: max thermal grip conservation
+        // [Physical] Tight-hairpin outside-line centrifugal margin & outward lateral-velocity damping (Item 350 AI 4.2 Wave 1):
+        // Prevents outer-lane 2-wide/off-line washouts in tight hairpins (Village, The Loop, Suzuka Hairpin,
+        // Spa Rivage) where zero outward runoff corridor exists; strictly 0.000 on straights and optimal racing line.
+        inline constexpr double TightHairpinOuterCurvOnsetInvM   = 0.0125; // 1/m (R <= 80 m): tight-hairpin curvature onset
+        inline constexpr double TightHairpinOuterCurvFullInvM    = 0.0200; // 1/m (R <= 50 m): full tight-hairpin margin
+        inline constexpr double TightHairpinOuterOffLineTrim     = 0.145;  // dimensionless: ~-7.5% speed margin matching constrained outer-half radius sqrt(R_off/R_opt)
+        inline constexpr double TightHairpinOuterVelDampS        = 0.18;   // s: outward lateral-velocity damping horizon
+        inline constexpr double TightHairpinOuterMinOffsetM      = 0.40;   // m: off-line threshold matching bOutsideOfBend
+        inline constexpr double TightHairpinOuterFullOffsetM     = 1.60;   // m: full outside off-line offset ramp
+        inline constexpr double TightHairpinOuterVelThreshMps    = 0.40;   // m/s: outward lateral velocity deadband before damping
+        inline constexpr double TightHairpinOuterVelCurvOnsetInvM = 0.0060; // 1/m (R <= 167 m): medium-corner outward-drift damping onset
+        inline constexpr double TightHairpinOuterVelRefCorridorM = 1.50;   // m: reference tight-hairpin outer runoff corridor width
+        inline constexpr double TightHairpinOuterVelMaxTrim      = 0.11;   // dimensionless: max velocity-damping lateral grip trim
+        inline constexpr double TightHairpinOuterMaxTotalTrim    = 0.22;   // dimensionless: ceiling on combined outside-hairpin trim
+        inline constexpr double TightHairpinOuterVelFadeStartM   = 24.0;   // m: near-corner horizon holding full outward velocity damping
+        inline constexpr double TightHairpinOuterVelFadeEndM     = 60.0;   // m: lookahead fade-out for instantaneous lateral velocity
+        inline constexpr double TightHairpinOuterMinScaleSq      = 0.76;   // dimensionless: lower clamp on (1 - TotalTrim)
     }
 
     static FCriticalSection GLineBasisCacheMutex;
@@ -355,10 +372,37 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             MinApexV = FMath::Min(MinApexV, LocalLimit);
         }
 
-        // Wave 4C: Linked S-bend 2-wide lateral-speed conservation & >145 C rear flash thermal margin.
+        // Wave 4C + AI 4.2 Wave 1: Tight-hairpin outside-line centrifugal margin, linked S-bend
+        // 2-wide conservation, and >145 C rear flash thermal margin.
         if (bRoadCurves)
         {
             using namespace TrajectorySolverDetail::TrajectorySolverCal;
+            double HairpinOuterTrim = 0.0;
+            if (bOutsideOfBend)
+            {
+                const double HairpinCurvW = SmoothStepRange(
+                    TightHairpinOuterCurvOnsetInvM, TightHairpinOuterCurvFullInvM, AbsOptK);
+                const double VelCurvW = SmoothStepRange(
+                    TightHairpinOuterVelCurvOnsetInvM, TightHairpinOuterCurvOnsetInvM, AbsOptK);
+                if (HairpinCurvW > 1.e-4 || VelCurvW > 1.e-4)
+                {
+                    const double OffLineW = Input.bSideBySide
+                        ? 1.0
+                        : SmoothStepRange(TightHairpinOuterMinOffsetM, TightHairpinOuterFullOffsetM, FMath::Abs(AppliedOff[I]));
+                    const double OutwardLatVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
+                    const double ExcessOutVelMps = FMath::Max(0.0, OutwardLatVelMps - TightHairpinOuterVelThreshMps);
+                    const double SampleDistM = double(I) * DisplacedArcStepM;
+                    const double VelNearW = 1.0 - SmoothStepRange(
+                        TightHairpinOuterVelFadeStartM, TightHairpinOuterVelFadeEndM, SampleDistM);
+                    const double VelTrim = FMath::Min(
+                        TightHairpinOuterVelMaxTrim,
+                        (ExcessOutVelMps * TightHairpinOuterVelDampS) / TightHairpinOuterVelRefCorridorM)
+                        * VelNearW * VelCurvW;
+                    HairpinOuterTrim = FMath::Min(
+                        TightHairpinOuterMaxTotalTrim,
+                        HairpinCurvW * TightHairpinOuterOffLineTrim * OffLineW + VelTrim);
+                }
+            }
             const double WarmTireW = Input.Thermal.bValid
                 ? SmoothStepRange(SideBySideLinkedWarmFlashOnC, SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC)
                 : 0.0;
@@ -370,10 +414,10 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 : 0.0;
             const double FlashTrim = FMath::Min(
                 RearFlashConservationMaxTrim, RearFlashExcessC * RearFlashConservationSlopePerC);
-            const double ConserveTrim = SideBySideLinkedLatUseTrim * SbsLinkedW + FlashTrim;
+            const double ConserveTrim = HairpinOuterTrim + SideBySideLinkedLatUseTrim * SbsLinkedW + FlashTrim;
             if (ConserveTrim > 1.e-4)
             {
-                const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, 0.85, 1.0));
+                const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, TightHairpinOuterMinScaleSq, 1.0));
                 const double ConserveV = OptSpeed[I] * ConserveScale * ThermalSpeedScale;
                 if (LocalLimit < 119.0)
                 {

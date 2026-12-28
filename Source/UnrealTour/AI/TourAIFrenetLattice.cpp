@@ -358,10 +358,16 @@ FCbfDriveFilterOutput FTourAISafetyCBF::FilterDriveExecution(const FCbfDriveFilt
         Out.bEdgeCbfTriggered = true;
         if (bOnInsideOfCorner)
         {
-            Out.InwardAimPullM = -EdgeSign * FMath::Clamp(ViolationM * 1.85 + OutwardVelMps * 0.30, 0.0, InsideCornerCbfMaxPullM);
-            Out.SteerFeedforwardFade = FMath::Clamp(ViolationM / 0.55, 0.0, InsideCornerCbfMaxFfFade);
             const double SafeEdgeDistM = FMath::Max(0.5, Input.TrackHalfWidthM - Input.CarHalfWidthM);
             const double PastAsphaltM = FMath::Abs(Input.CurCenterLatM) - SafeEdgeDistM;
+            const double InsideCutW = SmoothStepRange(
+                InsideCornerCbfEscalateStartM, InsideCornerCbfEscalateFullM, PastAsphaltM);
+            const double EffMaxPullM = FMath::Lerp(InsideCornerCbfMaxPullM, InsideCornerCbfEscalateMaxPullM, InsideCutW);
+            const double EffMaxFfFade = FMath::Lerp(InsideCornerCbfMaxFfFade, InsideCornerCbfEscalateMaxFfFade, InsideCutW);
+            const double PullGain = FMath::Lerp(1.85, 2.50, InsideCutW);
+            const double VelGain = FMath::Lerp(0.30, 0.45, InsideCutW);
+            Out.InwardAimPullM = -EdgeSign * FMath::Clamp(ViolationM * PullGain + OutwardVelMps * VelGain, 0.0, EffMaxPullM);
+            Out.SteerFeedforwardFade = FMath::Clamp(ViolationM / 0.55, 0.0, EffMaxFfFade);
             if (PastAsphaltM > InsideCornerCbfPastAsphaltTrimStartM)
             {
                 Out.ThrottleScale = FMath::Clamp(1.0 - 0.85 * (PastAsphaltM - InsideCornerCbfPastAsphaltTrimStartM), 0.45, 1.0);
@@ -780,6 +786,7 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
             ClosestLeftSide != nullptr, ClosestRightSide != nullptr);
 
         double ParallelLat = Input.PlannedLineLatM;
+        double ActiveLatStopPadM = 0.0;
         bool b3WideLift = false;
         if (ClosestLeftSide && ClosestRightSide)
         {
@@ -804,43 +811,75 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         {
             const bool bOtherOnLeft = (ClosestSide->LateralM < Ego.LateralM)
                 || (FMath::IsNearlyEqual(ClosestSide->LateralM, Ego.LateralM, 0.05) && Ego.CarIndex > ClosestSide->CarIndex);
-            // Physical lateral closing-velocity stopping-distance door buffer (Item 329 Wave 4C):
-            // Active during post-launch cornering (TotalProgressM >= 450 m && |K| >= 0.0045) where
-            // rapid racing-line swings (Rivage, Suzuka Esses, Luffield) converge 2-wide cars; strictly
-            // 0.000 m on standing-start grids and clean parallel straights!
+            // Physical lateral closing-velocity stopping-distance door buffer (Item 329 Wave 4C + Item 350 AI 4.2 Wave 1):
+            // Active during post-launch cornering (TotalProgressM >= 450 m && |K| >= 0.0045) AND universally on
+            // straights & corner exits once past standing-start grid (TotalProgressM >= 260 m && bLongitudinalOverlapNow
+            // && SideClosingLatMps > 0.45 m/s, e.g. Spa L3 La Source exit); strictly 0.000 m when running parallel!
+            const bool bOverlapSideNow = (Field.ClosestSideIdx != INDEX_NONE)
+                && Field.Neighbors[Field.ClosestSideIdx].bLongitudinalOverlapNow;
+            const double SideLatVelMps = bOverlapSideNow
+                ? Field.Neighbors[Field.ClosestSideIdx].LateralVelMps : 0.0;
+            const double RawSideClosingLatMps = bOverlapSideNow
+                ? FMath::Max(0.0, bOtherOnLeft ? (SideLatVelMps - Ego.LateralVelMps) : (Ego.LateralVelMps - SideLatVelMps))
+                : 0.0;
             const double MaxCornerKNow = FMath::Max(AbsUpcomingKSide, Input.NearCurvAbs);
-            const bool bCornerSideSwipeRisk = (Input.TotalProgressM >= CornerSideSwipeMinProgressM)
+            const bool bCornerSideSwipeRisk = bOverlapSideNow
+                && (Input.TotalProgressM >= CornerSideSwipeMinProgressM)
                 && (Ego.SpeedMps >= CornerSideSwipeMinSpeedMps)
                 && (MaxCornerKNow >= CornerSideSwipeMinCurvInvM)
                 && (MaxCornerKNow < CornerSideSwipeMaxCurvInvM);
-            const double SideLatVelMps = (bCornerSideSwipeRisk && Field.ClosestSideIdx != INDEX_NONE)
-                ? Field.Neighbors[Field.ClosestSideIdx].LateralVelMps : 0.0;
-            const double SideClosingLatMps = bCornerSideSwipeRisk
-                ? FMath::Max(0.0, bOtherOnLeft ? (SideLatVelMps - Ego.LateralVelMps) : (Ego.LateralVelMps - SideLatVelMps))
+            const bool bUniversalConvergenceRisk = bOverlapSideNow
+                && (Input.TotalProgressM >= SideBySideConvergenceMinProgressM)
+                && (RawSideClosingLatMps > SideBySideConvergenceMinClosingMps);
+            const double SideClosingLatMps = (bCornerSideSwipeRisk || bUniversalConvergenceRisk)
+                ? RawSideClosingLatMps : 0.0;
+            const double LatStopPadM = (SideClosingLatMps > 0.0)
+                ? FMath::Clamp(
+                    (SideClosingLatMps * SideClosingLatMps) / (2.0 * SideBySideLatDecelMps2)
+                    + SideBySideClosingTimeS * SideClosingLatMps,
+                    0.0, SideBySideMaxClosingPadM)
                 : 0.0;
-            const double LatStopPadM = FMath::Clamp(
-                (SideClosingLatMps * SideClosingLatMps) / (2.0 * SideBySideLatDecelMps2)
-                + SideBySideClosingTimeS * SideClosingLatMps,
-                0.0, SideBySideMaxClosingPadM);
+            ActiveLatStopPadM = LatStopPadM;
             const double DynMinLatSpacingM = MinLatSpacingM + LatStopPadM;
             ParallelLat = bOtherOnLeft
                 ? FMath::Max(Input.PlannedLineLatM, ClosestSide->LateralM + DynMinLatSpacingM)
                 : FMath::Min(Input.PlannedLineLatM, ClosestSide->LateralM - DynMinLatSpacingM);
-            // Wave 4C: Lap 1 tight-hairpin 2-wide/3-wide asphalt inset >= 0.90 m (Spa La Source <= 90 kph apex;
-            // gated past launch grid > 180 m and strictly on true tight hairpins K >= 0.014 or MinApex <= 25 m/s
-            // so fast sweeping Lap 1 T1s like Silverstone Abbey & Suzuka T1 keep full grid width!).
+            // Wave 4C + AI 4.2 Wave 1: Tight-hairpin 2-wide/3-wide safe outer asphalt inset:
+            // - Lap 1 La Source exit retains 0.90 m inset (Lap1HairpinOuterInsetM) past 180 m launch grid.
+            // - ALL laps on tight hairpins (|K| >= 0.0135 || MinApex <= 25.0 m/s within 110 m entry window)
+            //   apply HairpinOuterInsetM = 0.78 m on the outside of the bend, protecting Village, The Loop,
+            //   Suzuka Hairpin, and Lap 2+ Rivage while keeping standing-start grid (< 180 m) & fast sweepers untouched!
             const bool bTightHairpinZone = (C0 && C0->MinApexSpeedMps <= Lap1TightHairpinMaxApexMps)
                 || (Input.TotalProgressM >= Lap1HairpinExitMinProgressM
                     && Input.TotalProgressM < Lap1HairpinExitMaxProgressM
                     && Ego.SpeedMps <= Lap1HairpinExitMaxSpeedMps
                     && (Horizon.bTightHairpinAhead || Input.NearCurvAbs >= Lap1HairpinExitMinCurvInvM));
+            const bool bOnHairpinOutside = (AssignedSlot == ELaneSlot::Outside)
+                || (InsideSign != 0 && ParallelLat * InsideSign < 0.0);
             const bool bLap1HairpinInset = bLap1HairpinSurvival && bTightHairpinZone
-                && (Input.TotalProgressM >= Lap1HairpinExitMinProgressM
-                    || AssignedSlot == ELaneSlot::Outside
-                    || (InsideSign != 0 && ParallelLat * InsideSign < 0.0));
-            const double ParBoundM = bLap1HairpinInset
-                ? FMath::Max(1.5, SafeHalfW - Lap1HairpinOuterInsetM) : SafeHalfW;
-            ParallelLat = FMath::Clamp(ParallelLat, -ParBoundM, ParBoundM);
+                && (Input.TotalProgressM >= Lap1HairpinExitMinProgressM || bOnHairpinOutside);
+            const bool bAllLapTightHairpin = (Input.TotalProgressM >= Lap1HairpinExitMinProgressM)
+                && ((MaxCornerKNow >= TightHairpinInsetMinCurvInvM)
+                    || (C0 && C0->bValid && C0->MinApexSpeedMps <= TightHairpinInsetMaxApexMps
+                        && C0->DistToEntryM <= TightHairpinInsetMaxDistM));
+            const double ActiveHairpinInsetM = bLap1HairpinInset
+                ? Lap1HairpinOuterInsetM
+                : ((bAllLapTightHairpin && bOnHairpinOutside) ? HairpinOuterInsetM : 0.0);
+            const double RawParBoundM = (ActiveHairpinInsetM > 0.0)
+                ? FMath::Max(1.5, SafeHalfW - ActiveHairpinInsetM) : SafeHalfW;
+            // Never let the outer-asphalt inset shove Ego laterally INTO an overlapped rival's door:
+            // preserve at least CombW + TwoWideCleanDoorPadM (capped at SafeHalfW) on the rival-facing side.
+            const double MinDoorClearSpacingM = Ego.HalfWidthM + ClosestSide->HalfWidthM + TwoWideCleanDoorPadM;
+            if (bOtherOnLeft)
+            {
+                const double EffUpperM = FMath::Min(SafeHalfW, FMath::Max(RawParBoundM, ClosestSide->LateralM + MinDoorClearSpacingM));
+                ParallelLat = FMath::Clamp(ParallelLat, -RawParBoundM, EffUpperM);
+            }
+            else
+            {
+                const double EffLowerM = FMath::Max(-SafeHalfW, FMath::Min(-RawParBoundM, ClosestSide->LateralM - MinDoorClearSpacingM));
+                ParallelLat = FMath::Clamp(ParallelLat, EffLowerM, RawParBoundM);
+            }
 
             // Check 3-wide outer/rear axle threat approaching a corner.
             for (int32 NIdx = 0; NIdx < Field.NumNeighbors; ++NIdx)
@@ -879,9 +918,9 @@ FLatticeEvalOutput FTourAIFrenetLattice::EvaluateLattice(
         CPar.Poly = FQuinticLateralPoly::Solve(N0, NPrime0, NDoublePrime0, ParallelLat, 0.0,
             FMath::Clamp(SafeSpeedMps * 0.70, 16.0, 55.0));
 
-        // Mask C0 if C0 would steer into the overlapped side rival!
+        // Mask C0 if C0 would steer into the overlapped side rival (including dynamic closing stopping-distance pad)!
         const double C0DistToSide = FMath::Abs(Out.Candidates[0].TargetTrackLatM - ClosestSide->LateralM);
-        if (C0DistToSide < Ego.HalfWidthM + ClosestSide->HalfWidthM + FiaMandatoryDoorMarginM)
+        if (C0DistToSide < Ego.HalfWidthM + ClosestSide->HalfWidthM + FiaMandatoryDoorMarginM + ActiveLatStopPadM)
         {
             Out.Candidates[0].bMasked = true;
         }

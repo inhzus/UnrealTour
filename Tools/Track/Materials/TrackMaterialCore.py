@@ -202,15 +202,31 @@ class CoreEngineAssets:
     cc0_asphalt_base: Optional[u.Texture2D] = None
     cc0_asphalt_norm: Optional[u.Texture2D] = None
     cc0_asphalt_orm: Optional[u.Texture2D] = None
+    cc0_asphalt_coarse_base: Optional[u.Texture2D] = None
+    cc0_asphalt_coarse_norm: Optional[u.Texture2D] = None
+    cc0_asphalt_coarse_orm: Optional[u.Texture2D] = None
     cc0_gravel_base: Optional[u.Texture2D] = None
     cc0_gravel_norm: Optional[u.Texture2D] = None
     cc0_gravel_orm: Optional[u.Texture2D] = None
+    cc0_gravel_angular_base: Optional[u.Texture2D] = None
+    cc0_gravel_angular_norm: Optional[u.Texture2D] = None
+    cc0_gravel_angular_orm: Optional[u.Texture2D] = None
     cc0_grass_base: Optional[u.Texture2D] = None
     cc0_grass_norm: Optional[u.Texture2D] = None
     cc0_grass_orm: Optional[u.Texture2D] = None
     cc0_rock_base: Optional[u.Texture2D] = None
     cc0_rock_norm: Optional[u.Texture2D] = None
     cc0_rock_orm: Optional[u.Texture2D] = None
+    pbr_astroturf_base: Optional[u.Texture2D] = None
+    pbr_astroturf_norm: Optional[u.Texture2D] = None
+    pbr_astroturf_orm: Optional[u.Texture2D] = None
+    pbr_runoff_base: Optional[u.Texture2D] = None
+    pbr_runoff_norm: Optional[u.Texture2D] = None
+    pbr_runoff_orm: Optional[u.Texture2D] = None
+    pbr_steel_norm: Optional[u.Texture2D] = None
+    pbr_steel_orm: Optional[u.Texture2D] = None
+    pbr_rubber_norm: Optional[u.Texture2D] = None
+    pbr_rubber_orm: Optional[u.Texture2D] = None
 
 
 def _try_load_pbr(name: str) -> Optional[u.Texture2D]:
@@ -246,15 +262,31 @@ def load_core_assets(ensure_gm_folder: str = "/Game/Track/PBR") -> CoreEngineAss
         cc0_asphalt_base=_try_load_pbr("T_PBR_AsphaltRace_Base"),
         cc0_asphalt_norm=_try_load_pbr("T_PBR_AsphaltRace_Normal"),
         cc0_asphalt_orm=_try_load_pbr("T_PBR_AsphaltRace_ORM"),
+        cc0_asphalt_coarse_base=_try_load_pbr("T_PBR_AsphaltCoarse_Base"),
+        cc0_asphalt_coarse_norm=_try_load_pbr("T_PBR_AsphaltCoarse_Normal"),
+        cc0_asphalt_coarse_orm=_try_load_pbr("T_PBR_AsphaltCoarse_ORM"),
         cc0_gravel_base=_try_load_pbr("T_PBR_GravelSilverstone_Base"),
         cc0_gravel_norm=_try_load_pbr("T_PBR_GravelSilverstone_Normal"),
         cc0_gravel_orm=_try_load_pbr("T_PBR_GravelSilverstone_ORM"),
+        cc0_gravel_angular_base=_try_load_pbr("T_PBR_GravelAngular_Base"),
+        cc0_gravel_angular_norm=_try_load_pbr("T_PBR_GravelAngular_Normal"),
+        cc0_gravel_angular_orm=_try_load_pbr("T_PBR_GravelAngular_ORM"),
         cc0_grass_base=_try_load_pbr("T_PBR_GrassParkland_Base"),
         cc0_grass_norm=_try_load_pbr("T_PBR_GrassParkland_Normal"),
         cc0_grass_orm=_try_load_pbr("T_PBR_GrassParkland_ORM"),
         cc0_rock_base=_try_load_pbr("T_PBR_ArdennesShaleRock_Base"),
         cc0_rock_norm=_try_load_pbr("T_PBR_ArdennesShaleRock_Normal"),
         cc0_rock_orm=_try_load_pbr("T_PBR_ArdennesShaleRock_ORM"),
+        pbr_astroturf_base=_try_load_pbr("T_PBR_Astroturf_Base"),
+        pbr_astroturf_norm=_try_load_pbr("T_PBR_Astroturf_Normal"),
+        pbr_astroturf_orm=_try_load_pbr("T_PBR_Astroturf_ORM"),
+        pbr_runoff_base=_try_load_pbr("T_PBR_AsphaltRunoff_Base"),
+        pbr_runoff_norm=_try_load_pbr("T_PBR_AsphaltRunoff_Normal"),
+        pbr_runoff_orm=_try_load_pbr("T_PBR_AsphaltRunoff_ORM"),
+        pbr_steel_norm=_try_load_pbr("T_PBR_GalvanizedSteel_Normal"),
+        pbr_steel_orm=_try_load_pbr("T_PBR_GalvanizedSteel_ORM"),
+        pbr_rubber_norm=_try_load_pbr("T_PBR_RubberTread_Normal"),
+        pbr_rubber_orm=_try_load_pbr("T_PBR_RubberTread_ORM"),
     )
 
 
@@ -1355,15 +1387,11 @@ return 0.62 * coarse + 0.38 * lerp(r2.x, r2.y, f2.y);
         UV=displaced,
     )
 
-    use_shared_cc0_asp = (
-        core.cc0_asphalt_base is not None
-        and core.cc0_asphalt_norm is not None
-        and core.cc0_asphalt_orm is not None
-    )
-    t_asp_b = core.cc0_asphalt_base if use_shared_cc0_asp else tex["Asphalt_Base"]
-    t_asp_n = core.cc0_asphalt_norm if use_shared_cc0_asp else tex["Asphalt_Normal"]
-    t_asp_o = core.cc0_asphalt_orm if use_shared_cc0_asp else tex["Asphalt_ORM"]
-    asp_divisor = CC0_ASPHALT_CAL_DIVISOR if use_shared_cc0_asp else profile.asp_norm_divisor
+    t_asp_b = tex.get("Asphalt_Base") or core.cc0_asphalt_base
+    t_asp_n = tex.get("Asphalt_Normal") or core.cc0_asphalt_norm
+    t_asp_o = tex.get("Asphalt_ORM") or core.cc0_asphalt_orm
+    assert t_asp_b and t_asp_n and t_asp_o, f"Missing asphalt PBR maps for {profile.mat_name}"
+    asp_divisor = CC0_ASPHALT_CAL_DIVISOR
 
     asp_base1 = b.tex_sample(t_asp_b, uv_asp1, -1140, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     asp_norm1 = b.tex_sample(t_asp_n, uv_asp1, -1140, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
@@ -1772,7 +1800,7 @@ return clamp(s, 0.22, {profile.spec_max:.3f});
         f"""
 float distFade = 1.0 - smoothstep(0.05, 0.38, fwidth(Road.x));
 float paintR = {profile.paint_rough_base:.3f} - {profile.paint_rough_crest_drop:.3f} * FX.w
-             + (KORM.g - 0.62) * {profile.paint_rough_orm_scale:.3f}
+             + (KORM.g - 0.85) * {profile.paint_rough_orm_scale:.3f}
              + (Macro - 0.5) * 0.06 + (1.0 - distFade) * 0.05;
 float r = lerp(paintR, 0.88, FX.x * 0.82);
 r = lerp(r, {profile.scuff_rough:.3f}, FX.y * 0.60);
@@ -1865,8 +1893,9 @@ def build_runoff_material(
     r_soil_b = b.tex_sample(tex["Soil_Base"], uv_rsoil, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     r_soil_n = b.tex_sample(tex["Soil_Normal"], uv_rsoil, -1340, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     r_soil_orm = b.tex_sample(tex["Soil_ORM"], uv_rsoil, -1340, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    t_rgrav_b = core.cc0_gravel_base if core.cc0_gravel_base is not None else tex["Gravel_Base"]
-    t_rgrav_o = core.cc0_gravel_orm if core.cc0_gravel_orm is not None else tex["Gravel_ORM"]
+    t_rgrav_b = tex.get("Gravel_Base") or core.cc0_gravel_base
+    t_rgrav_o = tex.get("Gravel_ORM") or core.cc0_gravel_orm
+    assert t_rgrav_b and t_rgrav_o, f"Missing runoff gravel PBR maps for {profile.mat_name}"
     r_grav_b = b.tex_sample(t_rgrav_b, uv_rgrav, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     r_grav_orm = b.tex_sample(t_rgrav_o, uv_rgrav, -1340, 1100, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
@@ -2082,9 +2111,10 @@ def build_gravel_material(
     uv_grmacro = b.shader(-1700, 140, "Gravel 19m damp/warp macro UV", "return Pos.xy * 0.01 / 19.0;", 2, Pos=wpos)
     uv_grsoil = b.shader(-1700, 300, "Gravel border soil UV", "return Pos.xy * 0.01 / 2.15;", 2, Pos=wpos)
 
-    t_grv_b = core.cc0_gravel_base if core.cc0_gravel_base is not None else tex["Gravel_Base"]
-    t_grv_n = core.cc0_gravel_norm if core.cc0_gravel_norm is not None else tex["Gravel_Normal"]
-    t_grv_o = core.cc0_gravel_orm if core.cc0_gravel_orm is not None else tex["Gravel_ORM"]
+    t_grv_b = tex.get("Gravel_Base") or core.cc0_gravel_base
+    t_grv_n = tex.get("Gravel_Normal") or core.cc0_gravel_norm
+    t_grv_o = tex.get("Gravel_ORM") or core.cc0_gravel_orm
+    assert t_grv_b and t_grv_n and t_grv_o, f"Missing gravel PBR maps for {profile.mat_name}"
 
     gr_base1 = b.tex_sample(t_grv_b, uv_gr1, -1340, -400, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     gr_norm1 = b.tex_sample(t_grv_n, uv_gr1, -1340, -240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)

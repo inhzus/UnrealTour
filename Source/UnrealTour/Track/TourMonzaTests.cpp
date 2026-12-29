@@ -427,6 +427,15 @@ bool FTourMonzaCircuitTest::RunTest(const FString&)
                 TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
                 TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
             }
+            else if (MeshName == TEXT("SM_ArchKit_Skyline_FarTreeWall"))
+            {
+                TestTrue(TEXT("Monza SkylineFarTreeWall StartCullCm configured (>0)"),
+                         ISM->InstanceStartCullDistance > 0);
+                TestTrue(TEXT("Monza SkylineFarTreeWall EndCullCm configured (>StartCullCm and <=190000)"),
+                         ISM->InstanceEndCullDistance > ISM->InstanceStartCullDistance && ISM->InstanceEndCullDistance <= 190000);
+                TestFalse(TEXT("Monza SkylineFarTreeWall zero shadow"), ISM->CastShadow);
+                TestFalse(TEXT("Monza SkylineFarTreeWall zero WPO"), ISM->bEvaluateWorldPositionOffset);
+            }
         }
         AddInfo(FString::Printf(TEXT("Monza ISM counts: TotalTrees=%d CloseShadow=%d Grass=%d ReflProxies=%d"),
             TotalTrees, CloseShadowTrees, TotalGrass, ReflProxies));

@@ -61,9 +61,10 @@ def load_pbr(name: str) -> u.Texture2D:
     return tex
 
 
-t_asphalt_base = load_pbr("T_PBR_AsphaltRace_Base")
-t_asphalt_norm = load_pbr("T_PBR_AsphaltRace_Normal")
-t_asphalt_orm = load_pbr("T_PBR_AsphaltRace_ORM")
+t_asphalt_base = load_pbr("T_PBR_AsphaltCoarse_Base")
+t_asphalt_norm = load_pbr("T_PBR_AsphaltCoarse_Normal")
+t_asphalt_orm = load_pbr("T_PBR_AsphaltCoarse_ORM")
+t_asphalt_race_orm = load_pbr("T_PBR_AsphaltRace_ORM")
 
 t_runoff_base = load_pbr("T_PBR_AsphaltRunoff_Base")
 t_runoff_norm = load_pbr("T_PBR_AsphaltRunoff_Normal")
@@ -892,7 +893,7 @@ build_weathering_material(
         chevron_u_fade_hi=0.04,
         chevron_v_angle=1.45,
     ),
-    t_asphalt_orm,
+    t_asphalt_race_orm,
     t_gravel_orm,
     core,
 )

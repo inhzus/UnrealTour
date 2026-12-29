@@ -46,28 +46,23 @@ from Materials.TrackMaterialCore import (
 ROOT = Path(__file__).resolve().parents[3]
 SUZUKA_PBR_SRC = ROOT / "Saved" / "SuzukaPBR"
 SUZUKA_TEX_FOLDER = "/Game/Track/Suzuka/Textures"
-SPA_TEX_FOLDER = "/Game/Track/Spa/Textures"
 MAT_FOLDER = "/Game/Track/Suzuka/Materials"
 
-
-def _load_spa_tex(name: str) -> u.Texture2D:
-    path = f"{SPA_TEX_FOLDER}/{name}"
-    t = ASSETS.load_asset(path)
-    assert t, f"Missing shared 2K PBR texture {path}"
-    return t
-
-
 core = load_core_assets()
-core.ground_mask_default = _load_spa_tex("T_Spa_GroundMask_Default")
 
-# Track 1.2 cleanup: T_Suzuka_GrassMie_* and legacy Spa Asphalt/Gravel/Rock procedural maps were
-# retired after Track 1.1 Wave 2 migrated those slots to shared 2K CC0 PBR maps under /Game/Track/PBR/.
+# Track 2.0-C Wave 1: All shared PBR/CC0 maps are sourced from /Game/Track/PBR/ (zero cross-circuit
+# coupling to /Game/Track/Spa/Textures/). Suzuka retains fine dense T_PBR_AsphaltRace and rounded
+# river-pebble T_PBR_GravelSilverstone, plus its unique regional T_Suzuka_SoilMie_*.
 assert (
     core.cc0_asphalt_base and core.cc0_asphalt_norm and core.cc0_asphalt_orm
     and core.cc0_gravel_base and core.cc0_gravel_norm and core.cc0_gravel_orm
     and core.cc0_grass_base and core.cc0_grass_norm and core.cc0_grass_orm
     and core.cc0_rock_base and core.cc0_rock_norm and core.cc0_rock_orm
-), "Missing shared 2K CC0 PBR textures under /Game/Track/PBR/ (run ImportTrackPBRTextures.py)"
+    and core.pbr_astroturf_base and core.pbr_astroturf_norm and core.pbr_astroturf_orm
+    and core.pbr_runoff_base and core.pbr_runoff_norm and core.pbr_runoff_orm
+    and core.pbr_steel_norm and core.pbr_steel_orm
+    and core.pbr_rubber_norm and core.pbr_rubber_orm
+), "Missing shared 2K PBR/CC0 textures under /Game/Track/PBR/ (run ImportTrackPBRTextures.py)"
 
 suzuka_tex = import_pbr_texture_set(
     SUZUKA_PBR_SRC,
@@ -81,18 +76,18 @@ suzuka_tex = import_pbr_texture_set(
 tex = {
     "Asphalt_Base": core.cc0_asphalt_base,
     "Asphalt_Normal": core.cc0_asphalt_norm,
-    "Asphalt_ORM": _load_spa_tex("T_Spa_Asphalt_ORM"),
-    "Astroturf_Base": _load_spa_tex("T_Spa_Astroturf_Base"),
-    "Astroturf_Normal": _load_spa_tex("T_Spa_Astroturf_Normal"),
-    "Astroturf_ORM": _load_spa_tex("T_Spa_Astroturf_ORM"),
-    "KerbConcrete_Normal": _load_spa_tex("T_Spa_KerbConcrete_Normal"),
-    "KerbConcrete_ORM": _load_spa_tex("T_Spa_KerbConcrete_ORM"),
-    "AsphaltRunoff_Base": _load_spa_tex("T_Spa_AsphaltRunoff_Base"),
-    "AsphaltRunoff_Normal": _load_spa_tex("T_Spa_AsphaltRunoff_Normal"),
-    "AsphaltRunoff_ORM": _load_spa_tex("T_Spa_AsphaltRunoff_ORM"),
+    "Asphalt_ORM": core.cc0_asphalt_orm,
+    "Astroturf_Base": core.pbr_astroturf_base,
+    "Astroturf_Normal": core.pbr_astroturf_norm,
+    "Astroturf_ORM": core.pbr_astroturf_orm,
+    "KerbConcrete_Normal": core.conc_shared_norm,
+    "KerbConcrete_ORM": core.conc_shared_orm,
+    "AsphaltRunoff_Base": core.pbr_runoff_base,
+    "AsphaltRunoff_Normal": core.pbr_runoff_norm,
+    "AsphaltRunoff_ORM": core.pbr_runoff_orm,
     "Gravel_Base": core.cc0_gravel_base,
     "Gravel_Normal": core.cc0_gravel_norm,
-    "Gravel_ORM": _load_spa_tex("T_Spa_GravelArdennes_ORM"),
+    "Gravel_ORM": core.cc0_gravel_orm,
     "Grass_Base": core.cc0_grass_base,
     "Grass_Normal": core.cc0_grass_norm,
     "Grass_ORM": core.cc0_grass_orm,
@@ -102,10 +97,10 @@ tex = {
     "Rock_Base": core.cc0_rock_base,
     "Rock_Normal": core.cc0_rock_norm,
     "Rock_ORM": core.cc0_rock_orm,
-    "Armco_Normal": _load_spa_tex("T_Spa_Armco_Normal"),
-    "Armco_ORM": _load_spa_tex("T_Spa_Armco_ORM"),
-    "RubberTyre_Normal": _load_spa_tex("T_Spa_RubberTyre_Normal"),
-    "RubberTyre_ORM": _load_spa_tex("T_Spa_RubberTyre_ORM"),
+    "Armco_Normal": core.pbr_steel_norm,
+    "Armco_ORM": core.pbr_steel_orm,
+    "RubberTyre_Normal": core.pbr_rubber_norm,
+    "RubberTyre_ORM": core.pbr_rubber_orm,
 }
 
 # 1. M_SuzukaAsphalt — High-grip Japanese volcanic tarmac (2900 m half-lap period)
@@ -315,8 +310,8 @@ build_weathering_material(
         skid_spec=0.44,
         kerb_scuff_spec=0.42,
     ),
-    tex["Asphalt_ORM"],
-    tex["Gravel_ORM"],
+    core.cc0_asphalt_orm,
+    core.cc0_gravel_orm,
     core,
 )
 

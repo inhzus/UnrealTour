@@ -50,10 +50,11 @@ namespace TourTrackPerf10
     // Nanite raster path (zero programmable WPO evaluation or WPO velocity writes) across all 4 circuits.
     constexpr int32 FixedFunctionNaniteWpoDisableDistanceCm = 1;
 
-    // P1.0-C4: Suzuka Hero Ferris Wheel rotation & distance/frustum update-throttling constants.
-    // At 0.06 rad/s (104.7 s/rev) and 25 m rim radius, rim tangential speed is 1.5 m/s; at >400 m
-    // distance, 15 Hz updates move < 0.15 px/frame while flattening SceneCulling/NumUpdatedInstances.
-    constexpr double FerrisOmegaRadPerSec = 0.06;                    // rad/s (~104.7 s/rev)
+    // P1.0-C4 + Track 2.0-C Wave 1: Suzuka Hero Ferris Wheel rotation & distance/frustum update-throttling constants.
+    // Real Suzuka Circuit Wheel rotates gracefully (~7 min/rev, 0.015 rad/s -> 0.375 m/s rim speed); combined with
+    // thickened spokes and calmer WhiteSteel contrast, this eliminates 1-px bright-sky TSR shimmer while preserving
+    // P1.0-C4's 400 m 15 Hz SceneCulling throttling unchanged.
+    constexpr double FerrisOmegaRadPerSec = 0.015;                   // rad/s (~419 s/rev, authentic Ferris wheel speed)
     constexpr float FerrisMaxTickDeltaSec = 0.10f;                   // s, clamp hitch delta
     constexpr double FerrisRimRadiusCm = 2500.0;                     // cm (25.0 m wheel rim radius)
     constexpr int32 FerrisGondolaCount = 28;                         // 28 upright suspended cabins

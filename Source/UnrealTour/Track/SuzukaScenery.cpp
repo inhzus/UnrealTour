@@ -93,7 +93,9 @@ int32 SuzukaAppendSplineCatchFence(
     Spec.OverhangInCm = OverhangInCm;
     Spec.OverhangUpCm = OverhangUpCm;
     Spec.PostEmbedCm = 18.0;
-    Spec.bIncludeHorizontalCables = true;
+    // Track 2.0-C Wave 1: Align with Monza anti-shimmer catch-fence spec (omit 1.6 cm sub-pixel
+    // horizontal steel ribbons over mip-anti-aliased MI_CatchFenceWire to eliminate Main Straight TSR shimmer).
+    Spec.bIncludeHorizontalCables = false;
     Spec.bFullFourSidedPosts = true;
     return AppendSplineCatchFence(WireBatch, SteelBatch, Survey, Spec,
         [&Survey](int32 Row, double LatCm, double ZOffCm)

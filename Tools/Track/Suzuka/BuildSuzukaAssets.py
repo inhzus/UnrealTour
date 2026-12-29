@@ -936,8 +936,8 @@ def _append_ferris_base(b: ObjBuilder, hub_z: float):
             l0, r0 = tier_pts[ti]
             l1, r1 = tier_pts[ti + 1]
             # Diagonal steel gusset X-bracing between A-frame bays
-            b.add_beam("GalvSteel", l0, r1, 16.0, segs=8)
-            b.add_beam("GalvSteel", r0, l1, 16.0, segs=8)
+            b.add_beam("WhiteSteel", l0, r1, 20.0, segs=8)
+            b.add_beam("WhiteSteel", r0, l1, 20.0, segs=8)
 
         # Stationary steel axle bearing pillow block & saddle at top of A-frame
         b.add_box("DarkSteel", 0.0, sy * 435.0, hub_z - 40.0, 260.0, 145.0, 240.0)
@@ -949,8 +949,10 @@ def _append_ferris_base(b: ObjBuilder, hub_z: float):
 
 def _append_ferris_rotor(b: ObjBuilder, hub_z: float):
     """Rotating steel wheel structure (hub medallion + 16-seg outer/inner/mid rims
-    + 28 radial tubular spokes + diagonal truss webbing + fine tension cables + hanger pins).
+    + 28 radial tubular spokes + diagonal truss webbing + bracing ties + hanger pins).
     When hub_z == 0.0, rotor is centered at local origin (0,0,0) for clean rotation around local Y!
+    Track 2.0-C Wave 1: Gently thickened sub-pixel spokes/truss struts & unified matte painted
+    WhiteSteel finish eliminate 1-px bright-sky TSR temporal aliasing from the Starting Grid.
     """
     r_outer = 2500.0
     r_inner = 2230.0
@@ -972,33 +974,33 @@ def _append_ferris_rotor(b: ObjBuilder, hub_z: float):
         for sy in (-half_w, +half_w):
             # Smooth 16-segment outer & 12-segment inner tubular rim rings
             b.add_beam("WhiteSteel", (c0 * r_outer, sy, hub_z + s0 * r_outer),
-                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 34.0, segs=16)
+                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 36.0, segs=16)
             b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.86, hub_z + s0 * r_inner),
-                       (c1 * r_inner, sy * 0.86, hub_z + s1 * r_inner), 24.0, segs=12)
+                       (c1 * r_inner, sy * 0.86, hub_z + s1 * r_inner), 26.0, segs=12)
             # Mid stiffening tension ring
             b.add_beam("WhiteSteel", (c0 * r_mid, sy * 0.66, hub_z + s0 * r_mid),
-                       (c1 * r_mid, sy * 0.66, hub_z + s1 * r_mid), 16.0, segs=10)
-            # Primary radial tubular spoke
+                       (c1 * r_mid, sy * 0.66, hub_z + s1 * r_mid), 22.0, segs=10)
+            # Primary radial tubular spoke (22 cm radius avoids sub-pixel aliasing at 400 m)
             b.add_beam("WhiteSteel", (c0 * r_hub, sy * 0.56, hub_z + s0 * r_hub),
-                       (c0 * r_outer, sy, hub_z + s0 * r_outer), 15.0, segs=10)
+                       (c0 * r_outer, sy, hub_z + s0 * r_outer), 22.0, segs=10)
             # Rim truss radial & diagonal cross-bracing struts
             b.add_beam("WhiteSteel", (c0 * r_inner, sy * 0.86, hub_z + s0 * r_inner),
-                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 11.5, segs=8)
-            b.add_beam("GalvSteel", (c0 * r_outer, sy, hub_z + s0 * r_outer),
-                       (c1 * r_inner, sy * 0.86, hub_z + s1 * r_inner), 8.5, segs=6)
-            # Fine radial steel tension cable spanning hub -> mid ring (every alternate bay)
+                       (c1 * r_outer, sy, hub_z + s1 * r_outer), 17.5, segs=8)
+            b.add_beam("WhiteSteel", (c0 * r_outer, sy, hub_z + s0 * r_outer),
+                       (c1 * r_inner, sy * 0.86, hub_z + s1 * r_inner), 15.0, segs=8)
+            # Structural radial steel bracing rod spanning hub -> mid ring (every alternate bay)
             if i % 2 == 0:
-                b.add_beam("GalvSteel", (c0 * r_hub, sy * 0.56, hub_z + s0 * r_hub),
-                           (c1 * r_mid, sy * 0.66, hub_z + s1 * r_mid), 4.8, segs=6)
+                b.add_beam("WhiteSteel", (c0 * r_hub, sy * 0.56, hub_z + s0 * r_hub),
+                           (c1 * r_mid, sy * 0.66, hub_z + s1 * r_mid), 12.0, segs=6)
 
         # Axial cross-bars connecting front & back rim rings (gondola hanger axle + inner truss tie)
         px = c0 * r_outer
         pz = hub_z + s0 * r_outer
-        b.add_beam("WhiteSteel", (px, -half_w, pz), (px, +half_w, pz), 18.0, segs=10)
+        b.add_beam("WhiteSteel", (px, -half_w, pz), (px, +half_w, pz), 20.0, segs=10)
         b.add_beam("WhiteSteel", (c0 * r_inner, -half_w * 0.86, hub_z + s0 * r_inner),
-                   (c0 * r_inner, +half_w * 0.86, hub_z + s0 * r_inner), 14.0, segs=8)
-        b.add_beam("GalvSteel", (c0 * r_inner, -half_w * 0.86, hub_z + s0 * r_inner),
-                   (c1 * r_inner, +half_w * 0.86, hub_z + s1 * r_inner), 7.0, segs=6)
+                   (c0 * r_inner, +half_w * 0.86, hub_z + s0 * r_inner), 16.0, segs=8)
+        b.add_beam("WhiteSteel", (c0 * r_inner, -half_w * 0.86, hub_z + s0 * r_inner),
+                   (c1 * r_inner, +half_w * 0.86, hub_z + s1 * r_inner), 13.5, segs=6)
 
 
 def build_ferris_wheel():

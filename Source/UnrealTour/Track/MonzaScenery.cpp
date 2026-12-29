@@ -972,6 +972,11 @@ void BuildMonzaScenery(
                         FVector(ScXY, 1.05, ScZ));
                 }
             }
+            // Track 2.0-C Wave 1: Calibrated far-distance culling for Monza SkylineFarTreeWalls
+            // (keeps full 1.12 km Main Straight, Curva Grande, Serraglio & Parabolica horizons 100% solid
+            // while culling opposite-end woodland walls beyond 1.35-1.75 km).
+            Wave3.SkylineFarTreeWallStartCullCm = 135000;
+            Wave3.SkylineFarTreeWallEndCullCm = 175000;
             // Add low ivy/undergrowth clusters hugging the 1955 Sopraelevata concrete bridge pier roots
             const double BrYawRad = FMath::DegreesToRadians(MonzaMeta::SopraelevataYawDeg);
             const FVector BrAlong(FMath::Cos(BrYawRad), FMath::Sin(BrYawRad), 0.0);

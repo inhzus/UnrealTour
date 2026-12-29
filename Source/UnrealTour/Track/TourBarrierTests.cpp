@@ -703,6 +703,13 @@ bool FTourTrack11Wave1ContractTest::RunTest(const FString&)
                 TestFalse(FString::Printf(TEXT("%s zero RT"), *MeshName), ISM->bVisibleInRayTracing);
                 TestFalse(FString::Printf(TEXT("%s zero DF"), *MeshName), ISM->bAffectDistanceFieldLighting);
                 TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+                if (MeshName == TEXT("SM_ArchKit_Skyline_FarTreeWall"))
+                {
+                    TestTrue(TEXT("Silverstone SkylineFarTreeWall StartCullCm configured (>0)"),
+                             ISM->InstanceStartCullDistance > 0);
+                    TestTrue(TEXT("Silverstone SkylineFarTreeWall EndCullCm configured (>StartCullCm and <=280000)"),
+                             ISM->InstanceEndCullDistance > ISM->InstanceStartCullDistance && ISM->InstanceEndCullDistance <= 280000);
+                }
             }
             else if (MeshName.StartsWith(TEXT("SM_ArchKit_Understory_Cluster")) || MeshName == TEXT("SM_ArchKit_Understory_SlopeSkirt"))
             {

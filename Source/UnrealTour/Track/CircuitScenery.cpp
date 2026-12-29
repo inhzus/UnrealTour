@@ -891,6 +891,11 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
             const double HS = 1.35 + 0.35 * double(Hi % 3);
             Props.Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ), FVector(HS, 1.25, 1.15 + 0.15 * double(Hi % 2)));
         }
+        // Track 2.0-C Wave 1: Calibrated far-distance culling for Silverstone perimeter horizon walls
+        // (max slant distance from 05-overview camera is ~2.54 km and all driving sightlines <= 2.15 km,
+        // so 2.20-2.65 km preserves zero overview/driving horizon holes while culling far opposite-airfield walls).
+        Props.Wave3.SkylineFarTreeWallStartCullCm = 220000;
+        Props.Wave3.SkylineFarTreeWallEndCullCm = 265000;
     }
 
     // Modern BRDC / Wing Hospitality Pavilions facing north toward the Wing

@@ -5,6 +5,7 @@ Run as an Unreal Python commandlet after BuildTrackPBRTextures.py:
         -nosplash -nop4 -run=pythonscript -script=Tools/Track/ImportTrackPBRTextures.py
 """
 
+import os
 from pathlib import Path
 import unreal as u
 
@@ -15,8 +16,12 @@ DEST = "/Game/Track/PBR"
 assets = u.EditorAssetLibrary
 tools = u.AssetToolsHelpers.get_asset_tools()
 
+only_raw = os.getenv("PBR_ONLY", "").strip()
+only_prefixes = [s.strip() for s in only_raw.split(",") if s.strip()] if only_raw else []
 pngs = sorted(SRC.glob("T_PBR_*.png"))
-assert pngs, f"No staged T_PBR_*.png found in {SRC}; run BuildTrackPBRTextures.py first"
+if only_prefixes:
+    pngs = [p for p in pngs if any(p.stem.startswith(pref) for pref in only_prefixes)]
+assert pngs, f"No staged T_PBR_*.png found in {SRC} (filter={only_prefixes}); run CalibrateCC0Textures.py first"
 
 tasks = []
 for png in pngs:

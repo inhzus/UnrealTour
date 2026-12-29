@@ -35,7 +35,6 @@ from Materials.TrackMaterialCore import (
     build_road_asphalt_material,
     build_runoff_material,
     build_terrain_material,
-    ensure_ground_mask_default,
     import_pbr_texture_set,
     load_core_assets,
 )
@@ -46,48 +45,42 @@ TEX_FOLDER = "/Game/Track/Spa/Textures"
 MAT_FOLDER = "/Game/Track/Spa/Materials"
 
 core = load_core_assets()
-gm_spa = ensure_ground_mask_default(TEX_FOLDER, "T_Spa_GroundMask_Default")
-core.ground_mask_default = gm_spa
 
-# Track 1.2 cleanup: Asphalt Base/Normal, Gravel Base/Normal, GrassArdennes, SlateRock, and
-# Concrete_ORM were retired after Track 1.1 Wave 2 migrated those slots to shared 2K CC0 PBR
-# textures under /Game/Track/PBR/. T_Spa_Asphalt_ORM and T_Spa_GravelArdennes_ORM remain
-# referenced by M_{Spa,Suzuka,Monza}Weathering, and T_Spa_Concrete_Normal by landmark materials.
+# Track 2.0-C Wave 1: All cross-track shared maps (Astroturf, AsphaltRunoff, ConcreteFormwork,
+# GalvanizedSteel, RubberTread, GroundMask_Default) and 2K CC0 micro-textures (AsphaltCoarse,
+# GravelAngular, GrassParkland, ArdennesShaleRock) are sourced from /Game/Track/PBR/.
+# Only Spa's unique regional soil (T_Spa_SoilArdennes_*) remains in /Game/Track/Spa/Textures/.
 assert (
-    core.cc0_asphalt_base and core.cc0_asphalt_norm and core.cc0_asphalt_orm
-    and core.cc0_gravel_base and core.cc0_gravel_norm and core.cc0_gravel_orm
+    core.cc0_asphalt_coarse_base and core.cc0_asphalt_coarse_norm and core.cc0_asphalt_coarse_orm
+    and core.cc0_gravel_angular_base and core.cc0_gravel_angular_norm and core.cc0_gravel_angular_orm
     and core.cc0_grass_base and core.cc0_grass_norm and core.cc0_grass_orm
     and core.cc0_rock_base and core.cc0_rock_norm and core.cc0_rock_orm
-), "Missing shared 2K CC0 PBR textures under /Game/Track/PBR/ (run ImportTrackPBRTextures.py)"
+    and core.pbr_astroturf_base and core.pbr_astroturf_norm and core.pbr_astroturf_orm
+    and core.pbr_runoff_base and core.pbr_runoff_norm and core.pbr_runoff_orm
+    and core.pbr_steel_norm and core.pbr_steel_orm
+    and core.pbr_rubber_norm and core.pbr_rubber_orm
+), "Missing shared 2K PBR/CC0 textures under /Game/Track/PBR/ (run CalibrateCC0Textures.py + ImportTrackPBRTextures.py)"
 
 SPA_TEXTURE_NAMES = [
-    "T_Spa_Asphalt_ORM",
-    "T_Spa_AsphaltRunoff_Base", "T_Spa_AsphaltRunoff_Normal", "T_Spa_AsphaltRunoff_ORM",
-    "T_Spa_KerbConcrete_Normal", "T_Spa_KerbConcrete_ORM",
-    "T_Spa_Astroturf_Base", "T_Spa_Astroturf_Normal", "T_Spa_Astroturf_ORM",
-    "T_Spa_GravelArdennes_ORM",
     "T_Spa_SoilArdennes_Base", "T_Spa_SoilArdennes_Normal", "T_Spa_SoilArdennes_ORM",
-    "T_Spa_Armco_Normal", "T_Spa_Armco_ORM",
-    "T_Spa_RubberTyre_Normal", "T_Spa_RubberTyre_ORM",
-    "T_Spa_Concrete_Normal",
 ]
 raw_tex = import_pbr_texture_set(SRC, TEX_FOLDER, SPA_TEXTURE_NAMES, allow_existing_if_missing_png=True)
 
 tex = {
-    "Asphalt_Base": core.cc0_asphalt_base,
-    "Asphalt_Normal": core.cc0_asphalt_norm,
-    "Asphalt_ORM": raw_tex["T_Spa_Asphalt_ORM"],
-    "Astroturf_Base": raw_tex["T_Spa_Astroturf_Base"],
-    "Astroturf_Normal": raw_tex["T_Spa_Astroturf_Normal"],
-    "Astroturf_ORM": raw_tex["T_Spa_Astroturf_ORM"],
-    "KerbConcrete_Normal": raw_tex["T_Spa_KerbConcrete_Normal"],
-    "KerbConcrete_ORM": raw_tex["T_Spa_KerbConcrete_ORM"],
-    "AsphaltRunoff_Base": raw_tex["T_Spa_AsphaltRunoff_Base"],
-    "AsphaltRunoff_Normal": raw_tex["T_Spa_AsphaltRunoff_Normal"],
-    "AsphaltRunoff_ORM": raw_tex["T_Spa_AsphaltRunoff_ORM"],
-    "Gravel_Base": core.cc0_gravel_base,
-    "Gravel_Normal": core.cc0_gravel_norm,
-    "Gravel_ORM": raw_tex["T_Spa_GravelArdennes_ORM"],
+    "Asphalt_Base": core.cc0_asphalt_coarse_base,
+    "Asphalt_Normal": core.cc0_asphalt_coarse_norm,
+    "Asphalt_ORM": core.cc0_asphalt_coarse_orm,
+    "Astroturf_Base": core.pbr_astroturf_base,
+    "Astroturf_Normal": core.pbr_astroturf_norm,
+    "Astroturf_ORM": core.pbr_astroturf_orm,
+    "KerbConcrete_Normal": core.conc_shared_norm,
+    "KerbConcrete_ORM": core.conc_shared_orm,
+    "AsphaltRunoff_Base": core.pbr_runoff_base,
+    "AsphaltRunoff_Normal": core.pbr_runoff_norm,
+    "AsphaltRunoff_ORM": core.pbr_runoff_orm,
+    "Gravel_Base": core.cc0_gravel_angular_base,
+    "Gravel_Normal": core.cc0_gravel_angular_norm,
+    "Gravel_ORM": core.cc0_gravel_angular_orm,
     "Grass_Base": core.cc0_grass_base,
     "Grass_Normal": core.cc0_grass_norm,
     "Grass_ORM": core.cc0_grass_orm,
@@ -97,10 +90,10 @@ tex = {
     "Rock_Base": core.cc0_rock_base,
     "Rock_Normal": core.cc0_rock_norm,
     "Rock_ORM": core.cc0_rock_orm,
-    "Armco_Normal": raw_tex["T_Spa_Armco_Normal"],
-    "Armco_ORM": raw_tex["T_Spa_Armco_ORM"],
-    "RubberTyre_Normal": raw_tex["T_Spa_RubberTyre_Normal"],
-    "RubberTyre_ORM": raw_tex["T_Spa_RubberTyre_ORM"],
+    "Armco_Normal": core.pbr_steel_norm,
+    "Armco_ORM": core.pbr_steel_orm,
+    "RubberTyre_Normal": core.pbr_rubber_norm,
+    "RubberTyre_ORM": core.pbr_rubber_orm,
 }
 
 # 1. M_SpaAsphalt — Belgian Ardennes porphyry SMA (3500 m half-lap period)

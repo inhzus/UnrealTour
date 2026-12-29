@@ -1,6 +1,6 @@
 """Offline CC0 2K Photogrammetry Texture Downloader & FIA Physical Calibrator.
 
-Downloads 5 verified CC0 1.0 photogrammetry texture sets (2048x2048) from Poly Haven
+Downloads 7 verified CC0 1.0 photogrammetry texture sets (2048x2048) from Poly Haven
 and AmbientCG, calibrates them offline to match UnrealTour's FIA daylight linear albedo
 envelope and ORM quantile distributions, and stages calibrated 2K PNGs into
 `Saved/TrackPBR/` for headless UE import into `/Game/Track/PBR/`.
@@ -170,6 +170,51 @@ CC0_SPECS: tuple[CC0TextureSpec, ...] = (
         rough_bounds=(0.64, 0.96),
         flatten_sigma_px=256.0,
         flatten_blend=0.45,
+    ),
+    CC0TextureSpec(
+        output_name="T_PBR_AsphaltCoarse",
+        source="polyhaven",
+        asset_id="asphalt_pit_lane",
+        display_name="Asphalt Pit Lane",
+        source_url="https://polyhaven.com/a/asphalt_pit_lane",
+        license_id="CC0 1.0",
+        physical_tile_m=2.0,
+        # Exact FIA 0.0520 luminance parity with visibly coarser multi-mineral open-graded aggregate
+        # for Spa & Silverstone vs fine dense T_PBR_AsphaltRace on Monza & Suzuka.
+        target_lin_rgb=(0.0522, 0.0520, 0.0517),
+        target_lum_std=0.0148,
+        # Locked to T_PBR_AsphaltRace ORM quantiles -> exact Rain v2.1 WET_PUDDLE_AGG_INTERLOCK parity
+        ao_quantiles=(0.62, 0.89, 0.98, 1.00, 1.00),
+        rough_quantiles=(0.610, 0.625, 0.638, 0.650, 0.672),
+        height_quantiles=(0.590, 0.720, 0.782, 0.837, 0.900),
+        target_normal_rms=0.258,
+        spec_aa_strength=0.48,
+        rough_bounds=(0.54, 0.92),
+        flatten_sigma_px=192.0,
+        flatten_blend=0.72,
+        normal_flatten_sigma_px=128.0,
+    ),
+    CC0TextureSpec(
+        output_name="T_PBR_GravelAngular",
+        source="polyhaven",
+        asset_id="gravel_stones",
+        display_name="Gravel Stones",
+        source_url="https://polyhaven.com/a/gravel_stones",
+        license_id="CC0 1.0",
+        physical_tile_m=2.0,
+        # Crisp angular crushed-rock / fractured shale gravel for Spa & Monza vs rounded clean_pebbles
+        # on Silverstone & Suzuka; locked to identical FIA linear albedo & ORM quantiles.
+        target_lin_rgb=(0.1460, 0.1330, 0.1140),
+        target_lum_std=0.0410,
+        ao_quantiles=(0.34, 0.72, 0.94, 1.00, 1.00),
+        rough_quantiles=(0.72, 0.84, 0.87, 0.90, 0.94),
+        height_quantiles=(0.45, 0.57, 0.66, 0.74, 0.84),
+        target_normal_rms=0.505,
+        spec_aa_strength=0.58,
+        rough_bounds=(0.68, 0.98),
+        flatten_sigma_px=220.0,
+        flatten_blend=0.65,
+        normal_flatten_sigma_px=128.0,
     ),
 )
 

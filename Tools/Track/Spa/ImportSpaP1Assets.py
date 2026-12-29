@@ -198,9 +198,9 @@ def build_spa_weathering_material():
       Type 3: F1 & Endurance Pit Lane box oil / carbon brake-dust staining
       Type 4: Authentic FIA Spa painted runoff stripes / chevrons (red-yellow & charcoal-white)
     """
-    t_asp_orm = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_Asphalt_ORM")
-    t_grv_orm = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_GravelArdennes_ORM")
-    assert t_asp_orm and t_grv_orm, "Missing Spa P0 ORM textures"
+    t_asp_orm = assets.load_asset("/Game/Track/PBR/T_PBR_AsphaltRace_ORM")
+    t_grv_orm = assets.load_asset("/Game/Track/PBR/T_PBR_GravelSilverstone_ORM")
+    assert t_asp_orm and t_grv_orm, "Missing shared /Game/Track/PBR/ ORM textures"
 
     mat = new_material(MAT_DEST, "M_SpaWeathering")
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
@@ -548,11 +548,6 @@ def main():
     t_bigscreen = import_texture("T_Spa_BigScreen", FURN_DEST, srgb=True, never_stream=True)
     t_gantry = import_texture("T_Spa_GantryBanner", LAND_DEST, srgb=True)
     t_erbanner = import_texture("T_Spa_EauRougeBanner", LAND_DEST, srgb=True)
-
-    # Reuse Spa P0 2K detail normals (all under /Game/Track/Spa/Textures/)
-    t_armco_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_Armco_Normal")
-    t_rub_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_RubberTyre_Normal")
-    t_conc_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_Concrete_Normal")
 
     # 3. Wave 2A Unified Anti-Cartoon Weathering Material Instances (zero flat make_solid_mat!)
     wire_mi = assets.load_asset("/Game/Track/MI_CatchFenceWire")

@@ -364,6 +364,34 @@ def main():
         build_japanese_autumn_foliage_material()
         u.log("SUZUKA_FOLIAGE_MATERIAL_ONLY=1: Updated M_SuzukaAutumnFoliage with M5 trackside wetness.")
         return
+    if os.getenv("FERRIS_ONLY") == "1":
+        white_steel = make_weathered_mi(
+            LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.35, 0.36, 0.37), 0.62, 0.06, 0.36,
+            detail_kind="steel", tile_m=1.8, norm_str=0.38, rain=0.34, splash=0.32,
+        )
+        ferris_mats = {
+            "GalvSteel": assets.load_asset(f"{FURN_DEST}/MI_SuzukaFurn_GalvSteel"),
+            "DarkSteel": assets.load_asset(f"{FURN_DEST}/MI_SuzukaFurn_DarkSteel"),
+            "WhiteSteel": white_steel,
+            "SuzukaRed": assets.load_asset(f"{FURN_DEST}/MI_SuzukaFurn_Red"),
+            "Concrete": assets.load_asset(f"{LAND_DEST}/MI_SuzukaLand_Concrete"),
+            "ArchGlass": assets.load_asset("/Game/Track/ArchKit/Materials/MI_Suzuka_GlassParallax")
+                or assets.load_asset(f"{LAND_DEST}/MI_SuzukaLand_ArchGlass"),
+            "GondolaWhite": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_White"),
+            "GondolaSilver": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Silver"),
+            "GondolaRed": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Red"),
+            "GondolaSlate": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Slate"),
+            "GondolaChampagne": assets.load_asset(f"{LAND_DEST}/MI_SuzukaGondola_Champagne"),
+        }
+        assert all(ferris_mats.values()), f"Missing Suzuka Ferris material(s): {[k for k, v in ferris_mats.items() if not v]}"
+        for lname in (
+            "SM_SuzukaFerrisWheel",
+            "SM_SuzukaFerrisWheel_Base",
+            "SM_SuzukaFerrisWheel_Rotor",
+        ):
+            import_obj(lname, LAND_DEST, ferris_mats, enable_nanite=True)
+        u.log("FERRIS_ONLY=1: Updated MI_SuzukaLand_WhiteSteel and Ferris Wheel meshes cleanly.")
+        return
     # 1. Import Suzuka textures
     t_b150 = import_texture("T_Suzuka_BrakeBoard_150", FURN_DEST, srgb=True)
     t_b100 = import_texture("T_Suzuka_BrakeBoard_100", FURN_DEST, srgb=True)
@@ -377,11 +405,6 @@ def main():
     t_pitbanner = import_texture("T_Suzuka_PitBanner", LAND_DEST, srgb=True)
     t_timing = import_texture("T_Suzuka_TimingTower", LAND_DEST, srgb=True)
 
-    # Reuse existing 2K detail normals from /Game/Track/Spa/Textures/
-    t_armco_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_Armco_Normal")
-    t_rub_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_RubberTyre_Normal")
-    t_conc_n = assets.load_asset("/Game/Track/Spa/Textures/T_Spa_Concrete_Normal")
-
     # 2. Wave 2A Unified Anti-Cartoon Weathering Material Instances (zero flat make_solid_mat!)
     wire_mi = assets.load_asset("/Game/Track/MI_CatchFenceWire")
     assert wire_mi, "Missing /Game/Track/MI_CatchFenceWire; run ImportSilverstoneFurniture.py first"
@@ -389,7 +412,7 @@ def main():
     furn_mats = {
         "GalvSteel": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_GalvSteel", (0.42, 0.44, 0.46), 0.44, 0.72, 0.54, detail_kind="steel", tile_m=1.2, norm_str=0.88, rain=0.28, splash=0.34),
         "DarkSteel": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_DarkSteel", (0.048, 0.052, 0.062), 0.48, 0.54, 0.48, detail_kind="steel", tile_m=1.4, norm_str=0.78, rain=0.24, splash=0.32),
-        "WhiteSteel": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.46, 0.47, 0.46), 0.46, 0.18, 0.48, detail_kind="steel", tile_m=1.8, norm_str=0.46, rain=0.34, splash=0.32),
+        "WhiteSteel": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_WhiteSteel", (0.35, 0.36, 0.37), 0.62, 0.06, 0.36, detail_kind="steel", tile_m=1.8, norm_str=0.38, rain=0.34, splash=0.32),
         "RubberBelt": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_RubberBelt", (0.028, 0.030, 0.033), 0.88, 0.0, 0.24, detail_kind="rubber", tile_m=0.85, norm_str=1.18, rain=0.18, splash=0.36, scuff=0.78),
         "BoardEdge": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_BoardEdge", (0.14, 0.15, 0.16), 0.74, 0.0, 0.30, detail_kind="concrete", tile_m=1.6, norm_str=0.45, rain=0.22, splash=0.26),
         "SuzukaRed": make_weathered_mi(FURN_DEST, "MI_SuzukaFurn_Red", (0.42, 0.030, 0.024), 0.48, 0.05, 0.44, detail_kind="corrug", tile_m=1.8, norm_str=0.65, rain=0.28, splash=0.32, scuff=0.35),

@@ -33,8 +33,9 @@ def ensure_dir(content_dir: str) -> None:
         assets.make_directory(content_dir)
 
 
-def write_zero_rgba_png(path: Path, width: int = 4, height: int = 4) -> None:
-    """Write an uncompressed-source 4x4 all-zero 8-bit RGBA PNG using Python stdlib only."""
+def write_rgba_png(path: Path, width: int, height: int, rgba_bytes: bytes) -> None:
+    """Write an 8-bit RGBA PNG using Python stdlib only."""
+    assert len(rgba_bytes) == width * height * 4, "RGBA byte length mismatch"
     path.parent.mkdir(parents=True, exist_ok=True)
 
     def chunk(tag: bytes, data: bytes) -> bytes:
@@ -42,10 +43,258 @@ def write_zero_rgba_png(path: Path, width: int = 4, height: int = 4) -> None:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)  # 8-bit RGBA
-    raw_rows = b"".join(b"\x00" + (b"\x00" * (width * 4)) for _ in range(height))
-    idat = zlib.compress(raw_rows, level=9)
+    stride = width * 4
+    rows = bytearray((stride + 1) * height)
+    for y in range(height):
+        dst = y * (stride + 1)
+        rows[dst] = 0
+        rows[dst + 1 : dst + 1 + stride] = rgba_bytes[y * stride : (y + 1) * stride]
+    idat = zlib.compress(bytes(rows), level=6)
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
     path.write_bytes(png)
+
+
+def write_zero_rgba_png(path: Path, width: int = 4, height: int = 4) -> None:
+    """Write an uncompressed-source 4x4 all-zero 8-bit RGBA PNG using Python stdlib only."""
+    write_rgba_png(path, width, height, b"\x00" * (width * height * 4))
+
+
+def _clamp01(v: float) -> float:
+    return 0.0 if v < 0.0 else (1.0 if v > 1.0 else v)
+
+
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    t = _clamp01((x - edge0) / max(edge1 - edge0, 1e-6))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _hash21(ix: int, iy: int, seed: int) -> float:
+    h = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+    h = (h ^ (h >> 16)) & 0xFFFFFFFF
+    return (h & 0x00FFFFFF) / float(0x01000000)
+
+
+def _periodic_fbm_grid(size: int, octaves: list, seed_base: int, contrast_gain: float = 1.65) -> list:
+    """Build a strictly periodic [size x size] tileable Hermite value-noise FBM in [0, 1]."""
+    out = [0.0] * (size * size)
+    weight_sum = sum(w for _, w in octaves)
+    for oct_idx, (freq, weight) in enumerate(octaves):
+        seed = seed_base + oct_idx * 97
+        lattice = [[_hash21(gx, gy, seed) for gx in range(freq)] for gy in range(freq)]
+        xs = []
+        for x in range(size):
+            u = ((x + 0.5) / size) * freq
+            x0 = int(u) % freq
+            x1 = (x0 + 1) % freq
+            tx = u - int(u)
+            tx = tx * tx * (3.0 - 2.0 * tx)
+            xs.append((x0, x1, tx))
+        w_norm = weight / weight_sum
+        for y in range(size):
+            v = ((y + 0.5) / size) * freq
+            y0 = int(v) % freq
+            y1 = (y0 + 1) % freq
+            ty = v - int(v)
+            ty = ty * ty * (3.0 - 2.0 * ty)
+            row0 = lattice[y0]
+            row1 = lattice[y1]
+            row_off = y * size
+            for x in range(size):
+                x0, x1, tx = xs[x]
+                a = row0[x0] + (row0[x1] - row0[x0]) * tx
+                b = row1[x0] + (row1[x1] - row1[x0]) * tx
+                out[row_off + x] += (a + (b - a) * ty) * w_norm
+    return [_clamp01((v - 0.5) * contrast_gain + 0.5) for v in out]
+
+
+def create_wet_spray_noise_lut_texture():
+    """P1.3-A3: Bake 256x256 seamless periodic multi-frequency noise LUT for M_TireWetSpray.
+
+    Channels (uncompressed linear BGRA8, TA_Wrap, bilinear, NeverStream=True):
+      - R: Coarse swirling billow / domain-warp X (4+8+16 octaves)
+      - G: Orthogonal coarse swirling billow / domain-warp Y (4+8+16 octaves)
+      - B: Medium wispy spray turbulence (8+16+32 octaves)
+      - A: High-frequency liquid flecks / fine mist grain (16+32+64 octaves)
+    """
+    size = 256
+    ch_r = _periodic_fbm_grid(size, [(4, 0.55), (8, 0.30), (16, 0.15)], seed_base=11, contrast_gain=1.85)
+    ch_g = _periodic_fbm_grid(size, [(4, 0.55), (8, 0.30), (16, 0.15)], seed_base=37, contrast_gain=1.85)
+    ch_b = _periodic_fbm_grid(size, [(8, 0.50), (16, 0.32), (32, 0.18)], seed_base=73, contrast_gain=1.95)
+    ch_a = _periodic_fbm_grid(size, [(16, 0.45), (32, 0.35), (64, 0.20)], seed_base=131, contrast_gain=2.10)
+
+    rgba = bytearray(size * size * 4)
+    for i in range(size * size):
+        b4 = i * 4
+        rgba[b4 + 0] = int(round(ch_r[i] * 255.0))
+        rgba[b4 + 1] = int(round(ch_g[i] * 255.0))
+        rgba[b4 + 2] = int(round(ch_b[i] * 255.0))
+        rgba[b4 + 3] = int(round(ch_a[i] * 255.0))
+
+    png_path = TEMP_DIR / "T_TireWetSpray_NoiseLUT.png"
+    write_rgba_png(png_path, size, size, bytes(rgba))
+
+    task = u.AssetImportTask()
+    task.filename = str(png_path.resolve())
+    task.destination_path = ASSET_DIR
+    task.destination_name = "T_TireWetSpray_NoiseLUT"
+    task.replace_existing = True
+    task.automated = True
+    task.save = True
+    tools.import_asset_tasks([task])
+
+    tex_path = f"{ASSET_DIR}/T_TireWetSpray_NoiseLUT"
+    tex = assets.load_asset(tex_path)
+    assert tex, f"Failed importing {tex_path}"
+
+    tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("mip_gen_settings", u.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    tex.set_editor_property("address_x", u.TextureAddress.TA_WRAP)
+    tex.set_editor_property("address_y", u.TextureAddress.TA_WRAP)
+    tex.set_editor_property("filter", u.TextureFilter.TF_BILINEAR)
+    tex.set_editor_property("never_stream", True)
+    assert assets.save_loaded_asset(tex, False), f"Failed saving {tex_path}"
+    u.log(f"Weather assets saved {tex_path} ({tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()})")
+
+    try:
+        png_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return tex
+
+
+def create_rain_lens_voronoi_lut_texture():
+    """P1.3-B1: Bake 256x256 strictly periodic 12x12 Voronoi teardrop normal/mask/bokeh LUT.
+
+    Channels (uncompressed linear BGRA8, TA_Wrap, bilinear, NeverStream=True):
+      - R: Droplet refraction normal X encoded as nx * 0.5 + 0.5 (0.5 outside drops)
+      - G: Droplet refraction normal Y encoded as ny * 0.5 + 0.5 (0.5 outside drops)
+      - B: Smooth teardrop mask [0..1]
+      - A: Optical bokeh / meniscus rim weight [0..1]
+    """
+    size = 256
+    grid_n = 12
+    density_cut = 0.48
+    min_rad = 0.14
+    max_rad = 0.30
+    wobble_amp = 0.082
+    stretch_y = 0.82
+    max_rad_bound_sq = (max_rad * (1.0 + wobble_amp)) ** 2
+
+    # Precompute periodic 12x12 Voronoi cells.
+    cells = [[None for _ in range(grid_n)] for _ in range(grid_n)]
+    two_pi = 2.0 * math.pi
+    for cy in range(grid_n):
+        for cx in range(grid_n):
+            hx = _hash21(cx, cy, 401)
+            hy = _hash21(cx, cy, 809)
+            h3 = _hash21(cx, cy, 1217)
+            # Strictly periodic organic clustering modulo grid_n.
+            ang_x = (cx / grid_n) * two_pi * 2.0
+            ang_y = (cy / grid_n) * two_pi * 2.0
+            cluster = 0.5 + 0.5 * math.sin(ang_x + math.sin(ang_y) * 1.4)
+            if hx * 0.74 + cluster * 0.26 < density_cut:
+                continue
+            center_x = 0.14 + (0.86 - 0.14) * hx
+            center_y = 0.14 + (0.86 - 0.14) * hy
+            base_rad = min_rad + (max_rad - min_rad) * (h3 * h3)
+            phi = hy * two_pi
+            cells[cy][cx] = (center_x, center_y, base_rad, math.sin(phi), math.cos(phi))
+
+    rgba = bytearray(size * size * 4)
+    for py in range(size):
+        v = ((py + 0.5) / size) * grid_n
+        iy = int(v)
+        fy = v - iy
+        oy0 = -1 if fy < 0.5 else 0
+        row_off = py * size * 4
+        for px in range(size):
+            u_coord = ((px + 0.5) / size) * grid_n
+            ix = int(u_coord)
+            fx = u_coord - ix
+            ox0 = -1 if fx < 0.5 else 0
+
+            best_mask = 0.0
+            best_off_x = 0.0
+            best_off_y = 0.0
+            best_bokeh = 0.0
+
+            for dy in (0, 1):
+                oy = oy0 + dy
+                cy = (iy + oy) % grid_n
+                cell_row = cells[cy]
+                for dx in (0, 1):
+                    ox = ox0 + dx
+                    cx = (ix + ox) % grid_n
+                    c = cell_row[cx]
+                    if c is None:
+                        continue
+                    c_x, c_y, base_rad, s_phi, c_phi = c
+                    ddx = fx - (ox + c_x)
+                    ddy = fy - (oy + c_y)
+                    taper_x = 1.0 + _clamp01(-ddy * 1.8) * 0.14
+                    dsx = ddx * taper_x
+                    dsy = ddy * stretch_y
+                    dist_sq = dsx * dsx + dsy * dsy
+                    if dist_sq >= max_rad_bound_sq:
+                        continue
+                    dist = math.sqrt(max(dist_sq, 1e-8))
+                    inv_d = 1.0 / dist
+                    dnx = dsx * inv_d
+                    dny = dsy * inv_d
+                    c3 = dnx * (dnx * dnx - 3.0 * dny * dny)
+                    s3 = dny * (3.0 * dnx * dnx - dny * dny)
+                    org_rad = base_rad * (1.0 + (s3 * c_phi + c3 * s_phi) * wobble_amp)
+                    m = 1.0 - _smoothstep(org_rad * 0.52, org_rad, dist)
+                    if m > best_mask:
+                        best_mask = m
+                        inv_rad = 1.0 / max(org_rad, 1e-3)
+                        best_off_x = max(-1.0, min(1.0, dsx * inv_rad)) if dist > 1e-4 else 0.0
+                        best_off_y = max(-1.0, min(1.0, dsy * inv_rad)) if dist > 1e-4 else 0.0
+                        size_norm = _clamp01(org_rad / max(max_rad, 1e-3))
+                        edge = _smoothstep(org_rad * 0.62, org_rad * 0.94, dist) * (
+                            1.0 - _smoothstep(org_rad * 0.94, org_rad * 1.12, dist)
+                        )
+                        best_bokeh = _clamp01(size_norm * (0.65 + 0.35 * edge))
+
+            b4 = row_off + px * 4
+            rgba[b4 + 0] = int(round(_clamp01(best_off_x * 0.5 + 0.5) * 255.0))
+            rgba[b4 + 1] = int(round(_clamp01(best_off_y * 0.5 + 0.5) * 255.0))
+            rgba[b4 + 2] = int(round(_clamp01(best_mask) * 255.0))
+            rgba[b4 + 3] = int(round(_clamp01(best_bokeh) * 255.0))
+
+    png_path = TEMP_DIR / "T_RainLens_VoronoiLUT.png"
+    write_rgba_png(png_path, size, size, bytes(rgba))
+
+    task = u.AssetImportTask()
+    task.filename = str(png_path.resolve())
+    task.destination_path = ASSET_DIR
+    task.destination_name = "T_RainLens_VoronoiLUT"
+    task.replace_existing = True
+    task.automated = True
+    task.save = True
+    tools.import_asset_tasks([task])
+
+    tex_path = f"{ASSET_DIR}/T_RainLens_VoronoiLUT"
+    tex = assets.load_asset(tex_path)
+    assert tex, f"Failed importing {tex_path}"
+
+    tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP)
+    tex.set_editor_property("srgb", False)
+    tex.set_editor_property("mip_gen_settings", u.TextureMipGenSettings.TMGS_NO_MIPMAPS)
+    tex.set_editor_property("address_x", u.TextureAddress.TA_WRAP)
+    tex.set_editor_property("address_y", u.TextureAddress.TA_WRAP)
+    tex.set_editor_property("filter", u.TextureFilter.TF_BILINEAR)
+    tex.set_editor_property("never_stream", True)
+    assert assets.save_loaded_asset(tex, False), f"Failed saving {tex_path}"
+    u.log(f"Weather assets saved {tex_path} ({tex.blueprint_get_size_x()}x{tex.blueprint_get_size_y()})")
+
+    try:
+        png_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return tex
 
 
 def create_mpc_tour_weather():
@@ -311,13 +560,14 @@ return saturate(active * uEdge * vEdge * fovAtten * perStreak * 0.22);
     return mat
 
 
-def create_tire_wet_spray_material(mpc):
-    """M3 ACC-Intense 3-layer wet tire & diffuser twin-vortex spray material.
+def create_tire_wet_spray_material(mpc, noise_lut):
+    """P1.3-A3 + M3 ACC-Intense 3-layer wet tire & diffuser twin-vortex spray material.
 
-    UV1.x encodes layer + seed: floor(UV1.x) = 0 (ContactSplash), 1 (RoosterTail), 2 (DiffuserVortex);
-    frac(UV1.x) = per-particle seed. UV1.y = normalized age [0..1].
-    HDR vertex color R > 0.72 injects real-time internal crimson taillight/brake/4Hz-FIA-rain-light
-    volumetric backscatter so following-car wake walls glow vividly crimson in HeavyRain!
+    Performance 1.3 (P1.3-A3): Replaces 20+ per-pixel transcendental sin/cos FBM evaluations with
+    2 bilinear texture lookups into the offline-baked 256x256 tileable T_TireWetSpray_NoiseLUT
+    while preserving 100% of 3-layer morphology (ContactSplash, RoosterTail, DiffuserVortex),
+    Mie sky lighting, ACES-safe deep crimson taillight/4Hz FIA rain-light internal backscatter,
+    MSM_UNLIT, BLEND_TRANSLUCENT, output_translucent_velocity=False, and DepthFade.
     """
     mat = load_or_create_material("M_TireWetSpray")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_SURFACE)
@@ -335,20 +585,29 @@ def create_tire_wet_spray_material(mpc):
     showroom = mpc_param(mat, mpc, "ShowroomMask", -1120, -680)
     cam_vel = mpc_param(mat, mpc, "CamWorldVel", -1120, -840)
     depth_dist = make_node(mat, "ScalarParameter", -1120, 260, parameter_name="DepthFadeDistance", default_value=52.0)
+    noise_tex = make_node(
+        mat,
+        "TextureObjectParameter",
+        -1120,
+        420,
+        texture=noise_lut,
+        parameter_name="SprayNoiseLUT",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+    )
 
     emissive = make_custom(
         mat,
         -520,
         -320,
-        "M3 3-layer Mie sky-lit wet spray + volumetric internal crimson taillight/4Hz FIA rain-light backscatter",
+        "P1.3-A3 LUT-driven 3-layer Mie sky-lit wet spray + volumetric internal crimson taillight backscatter",
         """
 float2 p = (UV0 - 0.5) * 2.0;
 float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
 float seed = frac(UV1.x);
 float age = saturate(UV1.y);
-float wisp1 = sin(p.x * 4.4 + seed * 11.3 + age * 2.4) * cos(p.y * 4.1 - seed * 7.9);
-float wisp2 = sin((p.x - p.y) * 8.2 + seed * 19.1) * cos((p.x + p.y) * 7.6 - age * 3.1);
-float wisp = 0.65 * wisp1 + 0.35 * wisp2;
+float2 lutUv = UV0 * 0.85 + float2(seed * 1.37 + age * 0.16, seed * 0.79 - age * 0.12);
+float4 nSample = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, lutUv, 0.0);
+float wisp = ((nSample.r * 0.65 + nSample.b * 0.35) - 0.5) * 2.0;
 float bright = max(CamVel.a, 0.45);
 float3 skyIrrad = max(SunSky.rgb, float3(0.24, 0.28, 0.34));
 // Directional top-lit cloud volume shading (lighter sky-lit crest, denser cool storm underside)
@@ -376,6 +635,7 @@ return (baseMist + redBackscatter) * saturate(Showroom);
         SunSky=(sun_sky, ""),
         CamVel=(cam_vel, ""),
         Showroom=showroom,
+        NoiseLut=noise_tex,
     )
     out_prop(mat, emissive, "EMISSIVE_COLOR")
 
@@ -383,50 +643,48 @@ return (baseMist + redBackscatter) * saturate(Showroom);
         mat,
         -560,
         60,
-        "M3 3-layer spray morphology: ContactSplash droplets, RoosterTail plumes, DiffuserVortex wake clouds",
+        "P1.3-A3 2-tap LUT 3-layer spray morphology: ContactSplash, RoosterTail, DiffuserVortex",
         """
 float2 p = (UV0 - 0.5) * 2.0;
+float pLen = length(p);
+float quadSafe = 1.0 - smoothstep(0.74, 0.98, pLen);
+if (quadSafe <= 1e-4) return 0.0;
+
 float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
 float seed = frac(UV1.x);
 float age = saturate(UV1.y);
 float ang = seed * 6.2831853 + age * lerp(0.8, 1.9, saturate(layerIdx * 0.5));
-float ca = cos(ang);
-float sa = sin(ang);
+float sa, ca;
+sincos(ang, sa, ca);
 float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-float quadSafe = 1.0 - smoothstep(0.74, 0.98, length(p));
+float2 seedOff = float2(seed * 1.73, seed * 2.41);
+
+// Tap 1: 2D domain-warp vector from periodic R8G8 channels of T_TireWetSpray_NoiseLUT
+float2 warpUv = rp * ((layerIdx < 0.5) ? 0.62 : 0.44) + seedOff + float2(age * 0.22, -age * 0.19);
+float4 nWarp = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, warpUv, 0.0);
+float2 warpVec = (nWarp.rg * 2.0 - 1.0);
 
 if (layerIdx < 0.5)
 {
-    // Layer 0: Contact Splash Jet — organic high-frequency turbulent liquid spray & micro-droplet burst
-    // (domain-warped multi-octave spray wisps + non-periodic radial liquid streaks; ZERO regular dot grid!)
-    float2 sw;
-    sw.x = sin(rp.y * 4.8 + seed * 17.3 + age * 3.1) * 0.28 + cos((rp.x + rp.y) * 8.6 - seed * 11.1) * 0.12;
-    sw.y = cos(rp.x * 4.5 - seed * 13.7 + age * 2.8) * 0.28 + sin((rp.x - rp.y) * 9.2 + seed * 7.4) * 0.12;
-    float2 sp = rp + sw * (0.45 + 0.55 * age);
+    // Layer 0: Contact Splash Jet — domain-warped turbulent liquid spray & micro-droplet burst
+    float2 sp = rp + warpVec * (0.26 * (0.45 + 0.55 * age));
     float sr = length(sp);
-    float s1 = sin(sp.x * 5.3 + seed * 19.1) * cos(sp.y * 5.7 - seed * 14.3);
-    float s2 = sin((sp.x * 11.7 - sp.y * 10.3) + seed * 29.7) * cos((sp.x * 9.9 + sp.y * 12.1) - age * 4.2);
-    float s3 = sin(sp.x * 21.3 + sp.y * 17.9 + seed * 41.3) * cos(sp.y * 19.7 - sp.x * 15.1);
-    float sprayFbm = 0.50 * s1 + 0.32 * s2 + 0.18 * s3;
+    float2 detailUv = sp * 0.78 + seedOff * 1.31 + float2(-age * 0.15, age * 0.28);
+    float4 nDet = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, detailUv, 0.0);
+    float sprayFbm = (nDet.r * 0.48 + nDet.b * 0.34 + nDet.a * 0.18) * 2.0 - 1.0;
     float fineMist = (1.0 - smoothstep(0.08, 0.86, sr + sprayFbm * 0.28)) * saturate(0.62 + 0.48 * sprayFbm);
-    float fineFlecks = pow(saturate(0.5 + 0.5 * s3), 3.2) * (1.0 - smoothstep(0.18, 0.82, sr)) * 0.55;
+    float fineFlecks = pow(saturate(nDet.a), 2.8) * (1.0 - smoothstep(0.18, 0.82, sr)) * 0.55;
     float splash = saturate(fineMist * 0.78 + fineFlecks) * quadSafe;
     return min(0.38, saturate(Alpha * splash * saturate(Showroom)));
 }
 
-// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): multi-octave swirling curl-turbulence cloud volume
+// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): 2-tap LUT swirling cloud volume
 float warpAmp = (layerIdx > 1.5) ? 0.30 : 0.24;
-float2 warp;
-warp.x = sin(rp.y * 3.2 + seed * 13.7 + age * 2.4) * warpAmp
-       + cos((rp.x - rp.y) * 5.8 - seed * 8.3) * (warpAmp * 0.45);
-warp.y = cos(rp.x * 3.0 - seed * 10.9 + age * 2.1) * warpAmp
-       + sin((rp.x + rp.y) * 5.4 + seed * 6.1) * (warpAmp * 0.45);
-float2 wp = rp + warp * (0.55 + 0.60 * age);
+float2 wp = rp + warpVec * (warpAmp * (0.55 + 0.60 * age));
 float r = length(wp);
-float f1 = sin(wp.x * 3.1 + seed * 15.7) * cos(wp.y * 3.3 - seed * 10.3);
-float f2 = sin((wp.x + wp.y) * 6.2 + age * 2.8) * cos((wp.x - wp.y) * 5.7 - seed * 8.1);
-float f3 = sin(wp.x * 11.4 - wp.y * 9.8 + seed * 21.3) * cos(wp.y * 10.6 + seed * 14.9);
-float fbm = 0.52 * f1 + 0.32 * f2 + 0.16 * f3;
+float2 fbmUv = wp * 0.54 + seedOff * 1.17 + float2(age * 0.18, -age * 0.14);
+float4 nFbm = Texture2DSampleLevel(NoiseLut, NoiseLutSampler, fbmUv, 0.0);
+float fbm = (nFbm.r * 0.52 + nFbm.b * 0.32 + nFbm.a * 0.16) * 2.0 - 1.0;
 
 // Layer 2 (DiffuserVortex) has fuller volumetric fill for ACC-Intense visibility occlusion
 float edgeLo = (layerIdx > 1.5) ? 0.14 : 0.08;
@@ -441,6 +699,7 @@ return min(0.42, saturate(Alpha * softMist * saturate(Showroom)));
         UV0=uv0,
         UV1=uv1,
         Showroom=showroom,
+        NoiseLut=noise_tex,
     )
 
     depth_fade = make_node(mat, "DepthFade", -260, 180, fade_distance_default=52.0)
@@ -449,7 +708,7 @@ return min(0.42, saturate(Alpha * softMist * saturate(Showroom)));
     out_prop(mat, depth_fade, "OPACITY")
 
     assert assets.save_loaded_asset(mat, False), "Failed saving M_TireWetSpray"
-    u.log("Weather assets saved /Game/Rendering/M_TireWetSpray (M3 3-layer ACC-Intense)")
+    u.log("Weather assets saved /Game/Rendering/M_TireWetSpray (P1.3-A3 2-tap LUT 3-layer ACC-Intense)")
     return mat
 
 
@@ -628,18 +887,17 @@ return min(0.34, saturate(active * VC_A * shape));
     return mat
 
 
-def create_rain_lens_pp_material(mpc):
-    """P1.2-A3 + Item 457 M7-Lite: Single-tap zero-redundant-copy edge rain lens with branch-gated 5-tap bokeh.
+def create_rain_lens_pp_material(mpc, voronoi_lut):
+    """P1.3-B1 + P1.2-A3: Offline-baked 256x256 coprime-tiled Voronoi LUT edge rain lens.
 
-    Performance 1.2 Wave 2 (P1.2-A3) optimization:
-      - Eliminates 4 unconditional full-screen 4K SceneTexture taps (was 5 x 8.3M = 41.5M fetches/frame!).
-      - Central ~66% driving vision & empty bezel pixels perform ONLY 1 direct BaseSceneCol pass-through tap
-        with zero Voronoi evaluation and zero bokeh lookups (-75%+ 4K SceneColor bandwidth).
-      - Replaces transcendental atan2/sin teardrop wobble inside 3x3 Voronoi cells with exact algebraic 3-lobe
-        polynomials (cos(3t)=x(x^2-3y^2), sin(3t)=y(3x^2-y^2)) and gates Scale 3 micro-spray to outer bezel
-        (edgeMask > 0.16).
-      - Preserves 100% of M7-Lite 3-scale organic teardrop clustering, stick-slip gravity drip, speed radial
-        fling, 5-tap optical foreground bokeh, caustic glint, and 0-cost clear/Showroom pass-through.
+    Performance 1.3 (P1.3-B1) optimization:
+      - Preserves MD_POST_PROCESS (after tonemapping), single SceneTexture:PostProcessInput0 pass-through
+        for central ~66% clear view and empty bezel early-out, and branch-gated SceneTextureLookup 5-tap
+        optical foreground bokeh + Fresnel catchlight + bottom caustic inside droplets.
+      - Replaces all 3 runtime Voronoi neighborhood loops (12-27 cell hash/distance/sincos evaluations/px)
+        with 2-3 hardware bilinear lookups into the offline-baked 256x256 periodic T_RainLens_VoronoiLUT
+        using mutually coprime scales & rotations (+9 deg, +27 deg, -33 deg) so 4K screen edges exhibit
+        zero visible tiling repetition.
     """
     mat = load_or_create_material("M_PP_RainLens")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_POST_PROCESS)
@@ -664,12 +922,21 @@ def create_rain_lens_pp_material(mpc):
     lens_weight = make_node(mat, "ScalarParameter", -1240, 360, parameter_name="LensWeight", default_value=0.0)
     clear_radius = make_node(mat, "ScalarParameter", -1240, 480, parameter_name="CenterClearRadius", default_value=0.66)
     draft_spray = make_node(mat, "ScalarParameter", -1240, 600, parameter_name="DraftSprayExposure", default_value=0.0)
+    voronoi_tex = make_node(
+        mat,
+        "TextureObjectParameter",
+        -1240,
+        740,
+        texture=voronoi_lut,
+        parameter_name="RainLensVoronoiLUT",
+        sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR,
+    )
 
     pp_emissive = make_custom(
         mat,
         -360,
         -80,
-        "P1.2-A3 Single-tap early-out + exact 2x2 Voronoi + droplet-gated bokeh edge rain lens",
+        "P1.3-B1 Coprime dual/triple Voronoi LUT + single-tap early-out + droplet-gated bokeh edge rain lens",
         """
 // 1. Immediate single-tap pass-through when dry/Showroom or inside central ~66% crystal-clear driving view.
 float eff = saturate((RainInt + DraftSpray * 0.75) * LensWeight * Showroom);
@@ -680,73 +947,6 @@ float r = length(c * float2(0.94, 1.06));
 float edgeMask = smoothstep(clamp(ClearRad, 0.45, 0.85), 1.05, r);
 if (edgeMask <= 1e-4) return max(BaseCol.rgb, 0.0);
 
-struct LensDropGen {
-    float2 H22(float2 p) {
-        float3 a = frac(p.xyx * float3(127.1, 311.7, 74.7));
-        a += dot(a, a.yzx + 19.19);
-        return frac(float2((a.x + a.y) * a.z, (a.x + a.z) * a.y));
-    }
-    float H21(float2 p) {
-        p = frac(p * float2(234.34, 435.345));
-        p += dot(p, p + 34.23);
-        return frac(p.x * p.y);
-    }
-    float2 Rot2(float2 v, float ca, float sa) {
-        return float2(v.x * ca - v.y * sa, v.x * sa + v.y * ca);
-    }
-    // Exact 2x2 neighborhood equivalence to 3x3 Voronoi: since jitter is in [0.14, 0.86] and maxRad*(1+wobble) <= 0.33,
-    // the opposite +/-1 cell is always >= 0.64 away and can NEVER overlap fp -> 100% identical droplets in 4/9 iterations!
-    float4 VoronoiDrops(float2 p, float densityCut, float minRad, float maxRad, float wobbleAmp, float stretchY, float ca, float sa) {
-        float2 id = floor(p);
-        float2 fp = frac(p);
-        int ox0 = (fp.x < 0.5) ? -1 : 0;
-        int oy0 = (fp.y < 0.5) ? -1 : 0;
-        float2 bestOff = float2(0.0, 0.0);
-        float bestMask = 0.0;
-        float bestSize = 0.0;
-        float bestEdge = 0.0;
-        float maxRadBoundSq = (maxRad * (1.0 + wobbleAmp)) * (maxRad * (1.0 + wobbleAmp));
-        [unroll]
-        for (int dy = 0; dy <= 1; ++dy) {
-            int oy = oy0 + dy;
-            [unroll]
-            for (int dx = 0; dx <= 1; ++dx) {
-                int ox = ox0 + dx;
-                float2 cell = id + float2(ox, oy);
-                float2 h = H22(cell);
-                float cluster = 0.5 + 0.5 * sin(cell.x * 0.73 + sin(cell.y * 0.61) * 1.8);
-                if (h.x * 0.74 + cluster * 0.26 < densityCut) continue;
-                float2 center = float2(ox, oy) + lerp(0.14, 0.86, h);
-                float2 d = fp - center;
-                float2 ds = float2(d.x * (1.0 + saturate(-d.y * 1.8) * 0.14), d.y * stretchY);
-                float distSq = dot(ds, ds);
-                if (distSq >= maxRadBoundSq) continue;
-                float h3 = H21(cell + 17.3);
-                float invDist = rsqrt(max(distSq, 1e-6));
-                float dist = distSq * invDist;
-                float2 dn = ds * invDist;
-                // Exact 3-lobe angular harmonic via algebraic identity (zero inverse-tangent calls):
-                // sin(3*theta + phi) = sin(3t)*cos(phi) + cos(3t)*sin(phi)
-                float c3 = dn.x * (dn.x * dn.x - 3.0 * dn.y * dn.y);
-                float s3 = dn.y * (3.0 * dn.x * dn.x - dn.y * dn.y);
-                float phi = h.y * 6.2831853;
-                float sPhi, cPhi;
-                sincos(phi, sPhi, cPhi);
-                float orgRad = lerp(minRad, maxRad, h3 * h3) * (1.0 + (s3 * cPhi + c3 * sPhi) * wobbleAmp);
-                float m = 1.0 - smoothstep(orgRad * 0.52, orgRad, dist);
-                if (m > bestMask) {
-                    bestMask = m;
-                    bestOff = Rot2((dist > 1e-4) ? (ds / max(orgRad, 1e-3)) : float2(0.0, 0.0), ca, -sa);
-                    bestSize = orgRad / max(maxRad, 1e-3);
-                    bestEdge = smoothstep(orgRad * 0.62, orgRad * 0.94, dist) * (1.0 - smoothstep(orgRad * 0.94, orgRad * 1.12, dist));
-                }
-            }
-        }
-        return float4(bestOff.x, bestOff.y, bestMask, bestSize * (0.65 + 0.35 * bestEdge));
-    }
-};
-
-LensDropGen dg;
 float speedNorm = saturate(WindCam.a / 55.0);
 float2 radialDir = normalize(c + float2(1e-4, 1e-4));
 float2 uvWarp = UV + float2(sin(UV.y * 7.3) * 0.008, cos(UV.x * 6.1) * 0.006);
@@ -755,42 +955,53 @@ float2 totalOff = float2(0.0, 0.0);
 float totalMask = 0.0;
 float totalBokeh = 0.0;
 
-// Scale 1 (1.0x): Large organic foreground droplets with stick-slip gravity drip
+// Layer 1 (Large foreground teardrops): scale (0.58, 0.33), +9 deg, stick-slip vertical drip + radial fling
 {
     float ca = 0.9877, sa = 0.1564;
-    float2 p1 = dg.Rot2(uvWarp * float2(6.8, 3.85), ca, sa);
-    float colSeed = dg.H21(float2(floor(p1.x), 3.7));
+    float2 q1 = uvWarp * float2(0.58, 0.33);
+    float2 p1 = float2(q1.x * ca - q1.y * sa, q1.x * sa + q1.y * ca);
+    float colBand = floor(p1.x * 12.0);
+    float colSeed = frac(sin(colBand * 127.1 + 3.7) * 43758.5453);
     float slipPhase = Time * (0.08 + 0.12 * colSeed) * (1.0 - 0.55 * speedNorm) + colSeed * 9.0;
     float stickSlip = floor(slipPhase) + smoothstep(0.65, 1.0, frac(slipPhase));
-    p1.y -= stickSlip * 0.42;
-    p1 -= dg.Rot2(radialDir, ca, sa) * (Time * 0.22 * speedNorm);
-    float4 v1 = dg.VoronoiDrops(p1, 0.50, 0.15, 0.30, 0.085, lerp(0.84, 0.68, speedNorm), ca, sa);
-    totalOff += v1.xy * (v1.z * 0.024);
-    totalMask = max(totalMask, v1.z);
-    totalBokeh = max(totalBokeh, v1.z * lerp(0.70, 1.00, v1.w));
+    p1.y -= stickSlip * 0.035;
+    float2 rRot = float2(radialDir.x * ca - radialDir.y * sa, radialDir.x * sa + radialDir.y * ca);
+    p1 -= rRot * (Time * 0.018 * speedNorm);
+    float4 s1 = Texture2DSampleLevel(VoronoiLut, VoronoiLutSampler, p1, 0.0);
+    float2 nLoc = (s1.rg * 2.0 - 1.0);
+    float2 nScr = float2(nLoc.x * ca + nLoc.y * sa, -nLoc.x * sa + nLoc.y * ca);
+    totalOff += nScr * (s1.b * 0.024);
+    totalMask = max(totalMask, s1.b);
+    totalBokeh = max(totalBokeh, s1.b * lerp(0.70, 1.00, s1.a));
 }
 
-// Scale 2 (0.55x): Medium clustered droplets rotated +24 deg
+// Layer 2 (Medium clustered droplets): coprime scale (0.97, 0.55), +27 deg, independent flow & offset
 {
-    float ca = 0.9135, sa = 0.4067;
+    float ca = 0.8910, sa = 0.4540;
     float2 flow2 = lerp(float2(0.0, 0.18), radialDir * 0.95, speedNorm);
-    float2 p2 = dg.Rot2((uvWarp - flow2 * (Time * 0.09)) * float2(13.5, 7.6), ca, sa);
-    float4 v2 = dg.VoronoiDrops(p2, 0.52, 0.12, 0.25, 0.070, lerp(0.90, 0.72, speedNorm), ca, sa);
-    totalOff += v2.xy * (v2.z * 0.016);
-    totalMask = max(totalMask, v2.z * 0.90);
-    totalBokeh = max(totalBokeh, v2.z * 0.78 * lerp(0.58, 0.95, v2.w));
+    float2 q2 = (uvWarp - flow2 * (Time * 0.09)) * float2(0.97, 0.55);
+    float2 p2 = float2(q2.x * ca - q2.y * sa, q2.x * sa + q2.y * ca) + float2(0.37, 0.61);
+    float4 s2 = Texture2DSampleLevel(VoronoiLut, VoronoiLutSampler, p2, 0.0);
+    float2 nLoc = (s2.rg * 2.0 - 1.0);
+    float2 nScr = float2(nLoc.x * ca + nLoc.y * sa, -nLoc.x * sa + nLoc.y * ca);
+    totalOff += nScr * (s2.b * 0.016);
+    totalMask = max(totalMask, s2.b * 0.90);
+    totalBokeh = max(totalBokeh, s2.b * 0.78 * lerp(0.58, 0.95, s2.a));
 }
 
-// Scale 3 (0.25x): Fine outer-bezel micro-spray beads (strictly gated to edgeMask > 0.16!)
+// Layer 3 (Fine outer-bezel micro-spray beads): coprime scale (1.93, 1.09), -33 deg, gated to edgeMask > 0.16
 if (edgeMask > 0.16)
 {
     float ca = 0.8387, sa = -0.5446;
-    float2 p3 = dg.Rot2((uvWarp - radialDir * (Time * (0.025 + 0.11 * speedNorm))) * float2(27.0, 15.2), ca, sa);
-    float4 v3 = dg.VoronoiDrops(p3, 0.56, 0.10, 0.20, 0.050, 0.94, ca, sa);
+    float2 q3 = (uvWarp - radialDir * (Time * (0.025 + 0.11 * speedNorm))) * float2(1.93, 1.09);
+    float2 p3 = float2(q3.x * ca - q3.y * sa, q3.x * sa + q3.y * ca) + float2(0.73, 0.19);
+    float4 s3 = Texture2DSampleLevel(VoronoiLut, VoronoiLutSampler, p3, 0.0);
+    float2 nLoc = (s3.rg * 2.0 - 1.0);
+    float2 nScr = float2(nLoc.x * ca + nLoc.y * sa, -nLoc.x * sa + nLoc.y * ca);
     float outerRing = smoothstep(0.16, 0.80, edgeMask);
-    totalOff += v3.xy * (v3.z * outerRing * 0.010);
-    totalMask = max(totalMask, v3.z * outerRing * 0.76);
-    totalBokeh = max(totalBokeh, v3.z * outerRing * 0.52);
+    totalOff += nScr * (s3.b * outerRing * 0.010);
+    totalMask = max(totalMask, s3.b * outerRing * 0.76);
+    totalBokeh = max(totalBokeh, s3.b * outerRing * 0.52);
 }
 
 float rimBokeh = smoothstep(0.58, 1.00, edgeMask) * 0.28;
@@ -804,7 +1015,7 @@ if (m <= 1e-4 && b <= 0.01) return max(BaseCol.rgb, 0.0);
 
 // 3. Branch-gated refracted center & bokeh lookups:
 //    - Inside droplets (m > 1e-4): full 5-tap disk optical bokeh + Fresnel catchlight & bottom caustic.
-//    - Empty extreme corner bezel (m <= 1e-4, b > 0.01): lightweight 2-tap symmetric soft defocus (saves 3 4K taps/px!).
+//    - Empty extreme corner bezel (m <= 1e-4, b > 0.01): lightweight 2-tap symmetric soft defocus.
 float2 rUV = clamp(UV - dropOff, float2(0.001, 0.001), float2(0.999, 0.999));
 float offLenSq = dot(dropOff, dropOff);
 float3 c0 = (offLenSq > 1e-10)
@@ -857,11 +1068,12 @@ return max(col, 0.0);
         LensWeight=lens_weight,
         ClearRad=clear_radius,
         DraftSpray=draft_spray,
+        VoronoiLut=voronoi_tex,
     )
     out_prop(mat, pp_emissive, "EMISSIVE_COLOR")
 
     assert assets.save_loaded_asset(mat, False), "Failed saving M_PP_RainLens"
-    u.log("Weather assets saved /Game/Rendering/M_PP_RainLens (P1.2-A3 single-tap branch-gated Voronoi bokeh)")
+    u.log("Weather assets saved /Game/Rendering/M_PP_RainLens (P1.3-B1 coprime Voronoi LUT + single-tap bokeh)")
     return mat
 
 
@@ -972,18 +1184,28 @@ def create_gt3_headlight_ies_profile():
 def main() -> None:
     ensure_dir(ASSET_DIR)
     mpc = create_mpc_tour_weather()
+    if os.environ.get("PERF13_WEATHER_ONLY") == "1":
+        noise_lut = create_wet_spray_noise_lut_texture()
+        voronoi_lut = create_rain_lens_voronoi_lut_texture()
+        create_tire_wet_spray_material(mpc, noise_lut)
+        create_rain_lens_pp_material(mpc, voronoi_lut)
+        u.log("PERF13_WEATHER_ONLY BAKE COMPLETE")
+        return
     if os.environ.get("RAIN_LENS_ONLY") == "1":
-        create_rain_lens_pp_material(mpc)
+        voronoi_lut = create_rain_lens_voronoi_lut_texture()
+        create_rain_lens_pp_material(mpc, voronoi_lut)
         u.log("RAIN_LENS_ONLY BAKE COMPLETE")
         return
     create_default_wetness_texture()
     create_gt3_headlight_ies_profile()
+    noise_lut = create_wet_spray_noise_lut_texture()
+    voronoi_lut = create_rain_lens_voronoi_lut_texture()
     create_rain_volume_material(mpc)
-    create_tire_wet_spray_material(mpc)
+    create_tire_wet_spray_material(mpc, noise_lut)
     create_rain_squall_sheets_material(mpc)
     create_rain_splash_mist_material(mpc)
-    create_rain_lens_pp_material(mpc)
-    u.log("WAVE0+WAVE2 WEATHER ASSETS COMPLETE")
+    create_rain_lens_pp_material(mpc, voronoi_lut)
+    u.log("WAVE0+WAVE2+PERF13 WEATHER ASSETS COMPLETE")
 
 
 if __name__ == "__main__":

@@ -38,6 +38,22 @@ namespace TourWeather
 		return CVarTourStormLightning.GetValueOnAnyThread() != 0;
 	}
 
+	bool ResolveAnisotropicMaterialsGate(
+		float GlobalWetness,
+		bool bInShowroom,
+		bool bCurrentlyEnabled)
+	{
+		if (bInShowroom || !FMath::IsFinite(GlobalWetness))
+		{
+			return false;
+		}
+		if (bCurrentlyEnabled)
+		{
+			return GlobalWetness > Constants::AnisoDisableWetnessThresh;
+		}
+		return GlobalWetness > Constants::AnisoEnableWetnessThresh;
+	}
+
 	namespace
 	{
 		// Named runtime constants for UTourWeatherSubsystem tick, wetness environment coupling,
@@ -1485,6 +1501,11 @@ void UTourWeatherSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	bHasCachedMpcState = false;
 	WetnessProjectionSkippedFrameCount = 0;
 	WetnessProjectionExecutedFrameCount = 0;
+	bAnisoGateInitialized = false;
+	bAppliedAnisoEnabled = true;
+	bSavedAnisoValid = false;
+	SavedAnisoValue = 1;
+	AnisoCvarWriteCount = 0;
 	for (FCarPrevWheelState& S : PrevWheelStates)
 	{
 		S = {};
@@ -1516,7 +1537,58 @@ void UTourWeatherSubsystem::Deinitialize()
 	CachedDriverCamera.Reset();
 	CachedVehicles.Reset();
 	AttachedActorsScratch.Reset();
+	RestoreAnisotropicMaterialsGate();
 	Super::Deinitialize();
+}
+
+void UTourWeatherSubsystem::UpdateAnisotropicMaterialsGate(float GlobalWetness, bool bInShowroom)
+{
+	const bool bCurrent = bAnisoGateInitialized ? bAppliedAnisoEnabled : false;
+	const bool bDesired = TourWeather::ResolveAnisotropicMaterialsGate(GlobalWetness, bInShowroom, bCurrent);
+	if (bAnisoGateInitialized && bDesired == bAppliedAnisoEnabled)
+	{
+		return;
+	}
+
+	bAnisoGateInitialized = true;
+	bAppliedAnisoEnabled = bDesired;
+
+	if (IConsoleVariable* AnisoVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AnisotropicMaterials")))
+	{
+		if ((AnisoVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode)
+		{
+			if (!bSavedAnisoValid)
+			{
+				SavedAnisoValue = AnisoVar->GetInt();
+				bSavedAnisoValid = true;
+			}
+			const int32 DesiredInt = bDesired ? 1 : 0;
+			if (AnisoVar->GetInt() != DesiredInt)
+			{
+				AnisoVar->Set(DesiredInt, ECVF_SetByCode);
+				++AnisoCvarWriteCount;
+			}
+		}
+	}
+}
+
+void UTourWeatherSubsystem::RestoreAnisotropicMaterialsGate()
+{
+	if (!bSavedAnisoValid)
+	{
+		bAnisoGateInitialized = false;
+		return;
+	}
+	if (IConsoleVariable* AnisoVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AnisotropicMaterials")))
+	{
+		if ((AnisoVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && AnisoVar->GetInt() != SavedAnisoValue)
+		{
+			AnisoVar->Set(SavedAnisoValue, ECVF_SetByCode);
+		}
+	}
+	bSavedAnisoValid = false;
+	bAnisoGateInitialized = false;
+	bAppliedAnisoEnabled = (SavedAnisoValue != 0);
 }
 
 TStatId UTourWeatherSubsystem::GetStatId() const
@@ -2618,6 +2690,9 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		VisualState.GlobalWetness = bInShowroom ? 0.0f : Phase.TargetWetness;
 		VisualState.GlobalPuddleLevel = bInShowroom ? 0.0f : Phase.TargetPuddleLevel;
 	}
+
+	// P1.3-A1: Runtime hysteresis gate for r.AnisotropicMaterials (> 0.015 on, <= 0.005 or Showroom off).
+	UpdateAnisotropicMaterialsGate(VisualState.GlobalWetness, bInShowroom);
 
 	// Update vehicle lighting flags (FIA 4 Hz rain light & headlight boost).
 	ComputeVehicleLightingFlags(

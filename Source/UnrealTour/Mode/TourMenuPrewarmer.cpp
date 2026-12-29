@@ -14,9 +14,11 @@
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
+#include "LocalVertexFactory.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "PSOPrecacheMaterial.h"
 #include "UObject/UObjectGlobals.h"
 
 FTourMenuPrewarmer::FTourMenuPrewarmer()
@@ -67,6 +69,7 @@ void FTourMenuPrewarmer::Reset()
     QueuedAssetSet.Reset();
     PrewarmedObjectSet.Reset();
     PrewarmedAssets.Reset();
+    ReleasePrecachedPsos();
     RestoreUncookedAsyncTimeLimits();
 }
 
@@ -133,6 +136,33 @@ bool FTourMenuPrewarmer::IsReadyForSelection(
         && InFlightBatches.IsEmpty();
 }
 
+void FTourMenuPrewarmer::TryPrecacheMaterialPsosAsync(UMaterialInterface* Mat)
+{
+    if (!Mat || PrewarmedPsoMaterialSet.Contains(Mat)) return;
+    PrewarmedPsoMaterialSet.Add(Mat);
+    if (!IsComponentPSOPrecachingEnabled()) return;
+
+    FPSOPrecacheParams PrecacheParams;
+    PrecacheParams.bDefaultMaterial = false;
+    PrecacheParams.bCastShadow = true;
+    const FVertexFactoryType* LocalVf = &FLocalVertexFactory::StaticType;
+    const int32 PrevNum = PrewarmedPsoRequestIDs.Num();
+    Mat->PrecachePSOs(MakeArrayView(&LocalVf, 1), PrecacheParams, EPSOPrecachePriority::Low, PrewarmedPsoRequestIDs);
+    const int32 Added = PrewarmedPsoRequestIDs.Num() - PrevNum;
+    PrewarmedPsoRequestCount += (Added > 0) ? Added : 1;
+}
+
+void FTourMenuPrewarmer::ReleasePrecachedPsos()
+{
+    if (!PrewarmedPsoRequestIDs.IsEmpty())
+    {
+        ReleasePSOPrecacheData(PrewarmedPsoRequestIDs);
+        PrewarmedPsoRequestIDs.Reset();
+    }
+    PrewarmedPsoMaterialSet.Reset();
+    PrewarmedPsoRequestCount = 0;
+}
+
 void FTourMenuPrewarmer::TrackPrewarmedObject(UObject* Obj)
 {
     if (!Obj) return;
@@ -140,6 +170,20 @@ void FTourMenuPrewarmer::TrackPrewarmedObject(UObject* Obj)
     {
         PrewarmedObjectSet.Add(Obj);
         PrewarmedAssets.Emplace(Obj);
+        if (UMaterialInterface* Mat = Cast<UMaterialInterface>(Obj))
+        {
+            TryPrecacheMaterialPsosAsync(Mat);
+        }
+        else if (UStaticMesh* Mesh = Cast<UStaticMesh>(Obj))
+        {
+            for (const FStaticMaterial& Slot : Mesh->GetStaticMaterials())
+            {
+                if (Slot.MaterialInterface)
+                {
+                    TryPrecacheMaterialPsosAsync(Slot.MaterialInterface);
+                }
+            }
+        }
     }
 }
 
@@ -205,13 +249,48 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/Vehicle/SM_Sable_BrakeR.SM_Sable_BrakeR"));
     Enqueue(TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork"));
 
-    // 2. Core track & shared weather materials + offline-cooked Nanite tiles driven from FTourTrackDescriptor (N-track).
+    // 2. Core track, VFX, Rain v2.1 / Perf 1.3 shared materials & LUTs + offline-cooked Nanite tiles (N-track).
     Enqueue(TEXT("/Game/Surface/M_Track.M_Track"));
+    Enqueue(TEXT("/Game/Surface/M_Car.M_Car"));
+    Enqueue(TEXT("/Game/Surface/M_Glazing.M_Glazing"));
+    Enqueue(TEXT("/Game/Surface/M_ContactAO.M_ContactAO"));
+    Enqueue(TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark"));
+    Enqueue(TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume"));
+    Enqueue(TEXT("/Game/Surface/M_ExhaustBackfire.M_ExhaustBackfire"));
+    Enqueue(TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo"));
+    Enqueue(TEXT("/Game/Surface/M_TourRainStreaks.M_TourRainStreaks"));
     Enqueue(TEXT("/Game/Rendering/MPC_TourWeather.MPC_TourWeather"));
     Enqueue(TEXT("/Game/Rendering/T_TrackWetness_Default.T_TrackWetness_Default"));
+    Enqueue(TEXT("/Game/Rendering/T_IES_GT3_Endurance.T_IES_GT3_Endurance"));
+    Enqueue(TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT"));
+    Enqueue(TEXT("/Game/Rendering/T_RainLens_VoronoiLUT.T_RainLens_VoronoiLUT"));
     Enqueue(TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume"));
+    Enqueue(TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets"));
+    Enqueue(TEXT("/Game/Rendering/M_TourRainSplashMist.M_TourRainSplashMist"));
     Enqueue(TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray"));
     Enqueue(TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens"));
+    Enqueue(TEXT("/Game/UnrealTour/VFX/NS_TourRainGPU.NS_TourRainGPU"));
+    Enqueue(TEXT("/Game/UnrealTour/VFX/M_TourRainDropParticle.M_TourRainDropParticle"));
+    Enqueue(TEXT("/Game/UnrealTour/VFX/M_TourRainBokehParticle.M_TourRainBokehParticle"));
+    Enqueue(TEXT("/Game/UnrealTour/VFX/M_TourRainMicroSplash.M_TourRainMicroSplash"));
+    Enqueue(TEXT("/Game/UnrealTour/VFX/T_RainRipple_4Ch.T_RainRipple_4Ch"));
+    Enqueue(TEXT("/Game/Track/MI_CatchFenceWire.MI_CatchFenceWire"));
+    if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
+    {
+        Enqueue(TEXT("/Game/Track/MI_GrassTuft_Silverstone.MI_GrassTuft_Silverstone"));
+    }
+    else if (CircuitId == TourTrackRegistry::ETourCircuitId::SpaFrancorchamps)
+    {
+        Enqueue(TEXT("/Game/Track/MI_GrassTuft_Spa.MI_GrassTuft_Spa"));
+    }
+    else if (CircuitId == TourTrackRegistry::ETourCircuitId::SuzukaGP)
+    {
+        Enqueue(TEXT("/Game/Track/MI_GrassTuft_Suzuka.MI_GrassTuft_Suzuka"));
+    }
+    else if (CircuitId == TourTrackRegistry::ETourCircuitId::MonzaGP)
+    {
+        Enqueue(TEXT("/Game/Track/MI_GrassTuft_Monza.MI_GrassTuft_Monza"));
+    }
     const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(CircuitId);
     for (const FString& MatPath : Desc.PrewarmMaterials)
     {

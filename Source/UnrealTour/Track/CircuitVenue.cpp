@@ -699,6 +699,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             if (!bActive || !Entry.Mesh) continue;
 
             const bool bIsWire = (Entry.Category == EVenueNaniteCat::StructWire);
+            static constexpr float SilverstoneWireMaxDrawDistanceCm = 110000.0f; // 1100 m, aligned with Spa/Suzuka/Monza catch fencing
             auto* Comp = NewObject<UStaticMeshComponent>(Structures->GetOwner(), *Entry.AssetName);
             Comp->SetMobility(EComponentMobility::Static);
             // Attach NearTerrain to LandscapeMesh (non-shadow-casting ground) and venue/barriers to VenueStructures.
@@ -708,11 +709,17 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
             Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Comp->SetGenerateOverlapEvents(false);
             Comp->SetCanEverAffectNavigation(false);
-            Comp->SetCastShadow(!bIsNearTerrain);
+            // P1.3-A2: Align Silverstone SM_VenueWire_* (10 non-Nanite masked catch-fence tiles)
+            // with Spa/Suzuka/Monza catch-fence convention: disable VSM shadows and cull at 1100 m.
+            Comp->SetCastShadow(!bIsNearTerrain && !bIsWire);
+            if (bIsWire)
+            {
+                Comp->SetCachedMaxDrawDistance(SilverstoneWireMaxDrawDistanceCm);
+            }
             // Solid buildings, guardrails, tyre walls, and glazing contribute to
             // Lumen Surface Cache / Mesh Distance Fields for real GI bounce.
             // Masked catch-fencing (M_Wire) bypasses Nanite programmable masked
-            // rasterization and skips SDF/HWRT any-hit overhead while keeping crisp VSM shadows.
+            // rasterization and skips SDF/HWRT/VSM overhead.
             Comp->bDisallowNanite = bIsWire;
             Comp->bAffectDistanceFieldLighting = !bIsWire && !bIsNearTerrain;
             Comp->bAffectDynamicIndirectLighting = true;

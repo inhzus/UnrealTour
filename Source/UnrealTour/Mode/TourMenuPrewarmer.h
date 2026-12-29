@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Async/Future.h"
 #include "Engine/StreamableManager.h"
+#include "PSOPrecache.h"
 #include "Templates/Atomic.h"
 #include "UObject/StrongObjectPtr.h"
 #include "../Menu/TourMenuModel.h"
@@ -91,6 +92,9 @@ public:
     void Reset();
 
     int32 GetPrewarmedAssetCount() const { return PrewarmedAssets.Num(); }
+    int32 GetPrewarmedPsoRequestCount() const { return PrewarmedPsoRequestCount; }
+    int32 GetQueuedAssetCount() const { return AssetQueue.Num(); }
+    bool IsAssetQueuedForTest(const FString& Path) const { return QueuedAssetSet.Contains(Path); }
     int32 GetRemainingAssetCount() const { return FMath::Max(0, AssetQueue.Num() - AssetCursor) + InFlightAssetCount; }
     int32 GetInFlightBatchCount() const { return InFlightBatches.Num(); }
     int32 GetAsyncBatchSubmitCount() const { return AsyncBatchSubmitCount; }
@@ -140,6 +144,8 @@ private:
     void BuildAssetQueue(TourTrackRegistry::ETourCircuitId CircuitId);
     int32 HarvestCompletedHandles();
     void TrackPrewarmedObject(UObject* Obj);
+    void TryPrecacheMaterialPsosAsync(UMaterialInterface* Mat);
+    void ReleasePrecachedPsos();
     void ApplyUncookedAsyncTimeLimits();
     void RestoreUncookedAsyncTimeLimits();
 
@@ -165,4 +171,8 @@ private:
     TSet<FString> QueuedAssetSet;
     TSet<const UObject*> PrewarmedObjectSet;
     TArray<TStrongObjectPtr<UObject>> PrewarmedAssets;
+    // P1.3-B2: Non-blocking background PSO precache tracking for prewarmed materials & meshes.
+    TSet<const UMaterialInterface*> PrewarmedPsoMaterialSet;
+    TArray<FMaterialPSOPrecacheRequestID> PrewarmedPsoRequestIDs;
+    int32 PrewarmedPsoRequestCount = 0;
 };

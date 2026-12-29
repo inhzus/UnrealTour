@@ -67,6 +67,7 @@ namespace TourWeather
 		inline constexpr const TCHAR* RainStreaksMatPath   = TEXT("/Game/Surface/M_TourRainStreaks.M_TourRainStreaks");
 		inline constexpr const TCHAR* RainVolumeFallback   = TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume");
 		inline constexpr const TCHAR* RainLensMatPath      = TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens");
+		inline constexpr const TCHAR* RainLensVoronoiLutPath = TEXT("/Game/Rendering/T_RainLens_VoronoiLUT.T_RainLens_VoronoiLUT");
 		inline constexpr const TCHAR* RainSquallMatPath    = TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets");
 		inline constexpr const TCHAR* RainSplashMatPath    = TEXT("/Game/Rendering/M_TourRainSplashMist.M_TourRainSplashMist");
 
@@ -127,6 +128,12 @@ namespace TourWeather
 		inline constexpr int32 QuadsPerRivalHalo           = 4;      // quads/car (2 glare cards + 2 wet ground pools)
 		inline constexpr int32 MaxBatchedRivalHalos        = MaxCachedVehicles; // max rivals batched into 1 DC
 		inline constexpr const TCHAR* HeadlightHaloMatPath = TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo");
+
+		// Performance 1.3 (P1.3-A1): Hysteresis thresholds for runtime r.AnisotropicMaterials gating.
+		// All MP_ANISOTROPY usage is exclusively wet-road streaking BRDF in TrackMaterialCore.py;
+		// disabling on dry tracks / Showroom eliminates idle RenderAnisotropyPass (0.245-0.287 ms) + lighting overhead.
+		inline constexpr float AnisoEnableWetnessThresh    = 0.015f; // [0..1], enable above this wetness
+		inline constexpr float AnisoDisableWetnessThresh   = 0.005f; // [0..1], disable at or below this wetness
 	}
 
 	struct FStormLightningEval
@@ -140,6 +147,13 @@ namespace TourWeather
 
 	// Pure CVar query for distant storm lightning & thunder (default ON = true).
 	UNREALTOUR_API bool IsStormLightningCVarEnabled();
+
+	// Performance 1.3 (P1.3-A1): Pure hysteresis resolver for runtime r.AnisotropicMaterials gating
+	// (enable when !Showroom && GlobalWetness > 0.015; disable when Showroom || GlobalWetness <= 0.005).
+	UNREALTOUR_API bool ResolveAnisotropicMaterialsGate(
+		float GlobalWetness,
+		bool bInShowroom,
+		bool bCurrentlyEnabled);
 
 	// Pure deterministic dynamic storm wind-gust vector evaluator (drives rain slant, squalls, ripples & spray).
 	UNREALTOUR_API FVector3f EvaluateWindGust(
@@ -517,6 +531,16 @@ public:
 	uint64 GetTireWakeMidParamWriteCount() const { return TireWakeMidParamWriteCount; }
 	uint64 GetWetnessProjectionSkippedFrameCount() const { return WetnessProjectionSkippedFrameCount; }
 	uint64 GetWetnessProjectionExecutedFrameCount() const { return WetnessProjectionExecutedFrameCount; }
+	bool IsAnisotropicMaterialsGateEnabled() const { return bAppliedAnisoEnabled; }
+	uint64 GetAnisoCvarWriteCount() const { return AnisoCvarWriteCount; }
+	void ApplyAnisotropicMaterialsGateForTest(float GlobalWetness, bool bInShowroom)
+	{
+		UpdateAnisotropicMaterialsGate(GlobalWetness, bInShowroom);
+	}
+	void RestoreAnisotropicMaterialsGateForTest()
+	{
+		RestoreAnisotropicMaterialsGate();
+	}
 	void EnsureRainLensOnCameraForTest(UCameraComponent* Camera, float BlendWeight, float LensWeight, float ClearRadius, float DraftSpray)
 	{
 		EnsureRainLensOnCamera(Camera, BlendWeight, LensWeight, ClearRadius, DraftSpray);
@@ -548,6 +572,8 @@ private:
 		float DeltaTime);
 	void UpdateCarWeatherLighting(const ATourDriver* FocusCar, bool bEnableVolumetricHeadlights);
 	void PushTireWakeParameters(const TourWeather::FTireWakeShaderParams& Params);
+	void UpdateAnisotropicMaterialsGate(float GlobalWetness, bool bInShowroom);
+	void RestoreAnisotropicMaterialsGate();
 
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> WeatherMpc;
 	UPROPERTY(Transient) TObjectPtr<ATourRainVolumeActor> RainVolume;
@@ -582,6 +608,12 @@ private:
 	// P1.2-B3: 20 Hz drainage projection gate counters.
 	uint64 WetnessProjectionSkippedFrameCount = 0;
 	uint64 WetnessProjectionExecutedFrameCount = 0;
+	// P1.3-A1: Runtime r.AnisotropicMaterials hysteresis gate state & telemetry.
+	bool bAnisoGateInitialized = false;
+	bool bAppliedAnisoEnabled = true;
+	bool bSavedAnisoValid = false;
+	int32 SavedAnisoValue = 1;
+	uint64 AnisoCvarWriteCount = 0;
 
 	// Weak-pointer vehicle & track cache refreshed only when lineup handles change (eliminates per-frame
 	// TActorIterator world scans and GetAttachedActors heap allocations).

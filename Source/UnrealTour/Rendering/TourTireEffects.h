@@ -49,7 +49,16 @@ namespace TourTireEffects
 		inline constexpr float WetSprayMinCooldownS       = 0.016f;
 		inline constexpr float WetSprayMinSpacingCm       = 44.0f;
 		inline constexpr float WetSprayWakeDragTauS       = 0.72f;
-		inline constexpr float WetSprayMaxScreenRadRatio  = 0.30f;   // allows immersive ACC close-following wake occlusion without full-screen stall
+		inline constexpr float WetSprayMaxScreenRadRatio  = 0.19f;   // P1.3-A3: tightened 0.30 -> 0.19 to curb 10-25x fullscreen overdraw while keeping close-follow wake immersion
+
+		// P1.3-A3: Frustum 45 m forward-pack density quota (preserves 100% spray on focus car + nearest 2 rivals).
+		inline constexpr float WetSprayFrustumAheadDistCm      = 4500.f;  // 45 m forward-cone density quota reach
+		inline constexpr float WetSprayFrustumMinAheadDot      = 0.25f;   // forward frustum half-cone cosine (~75 deg)
+		inline constexpr float WetSprayBackCullDistCm          = 600.f;   // 6 m grace radius behind camera before skipping rival emission
+		inline constexpr float WetSprayBackCullMaxDot          = -0.15f;  // strictly behind camera threshold
+		inline constexpr int32 WetSprayDensityQuotaMinCars     = 4;       // >= 4 forward rivals activates adaptive pack quota
+		inline constexpr int32 WetSprayFullBudgetNearestRivals = 2;       // nearest 1-2 forward rivals keep 100% full volume
+		inline constexpr int32 WetSprayCongestedActivePoolCap  = 1050;    // congested-pack active pool ceiling (~950-1100 quads)
 
 		// Rival distance LOD culling & following-visibility attenuation (cm).
 		inline constexpr float RivalMidLodDistCm         = 2500.f; // 25 m: coarser skid step
@@ -102,6 +111,7 @@ namespace TourTireEffects
 		inline constexpr const TCHAR* SkidmarkMaterialPath = TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark");
 		inline constexpr const TCHAR* SmokeMaterialPath    = TEXT("/Game/Surface/M_TireSmokePlume.M_TireSmokePlume");
 		inline constexpr const TCHAR* WetSprayMaterialPath = TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray");
+		inline constexpr const TCHAR* WetSprayNoiseLutPath = TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT");
 	}
 
 	enum class EPuffKind : uint8
@@ -128,8 +138,23 @@ namespace TourTireEffects
 		int32 MaxWetSprayPuffs = Constants::MaxWetSprayPuffs;
 	};
 
-	FQualityBudget ResolveQualityBudget(TourSettings::EQualityPreset Quality);
-	float ComputeWetSprayCullDistCm(float CameraFovDeg);
+	// P1.3-A3: Per-car overdraw-aware density quota in congested 45 m forward packs.
+	struct FWetSprayPackQuota
+	{
+		float SpawnRateScale    = 1.0f; // 1.0 for focus car & nearest 1-2 forward rivals
+		float VortexRadiusScale = 1.0f; // DiffuserVortex EndRadius scale (1.0 for focus & nearest 1-2)
+		int32 EffectivePoolCap  = Constants::MaxWetSprayPuffs;
+		bool  bSkipEmission     = false;
+	};
+
+	UNREALTOUR_API FQualityBudget ResolveQualityBudget(TourSettings::EQualityPreset Quality);
+	UNREALTOUR_API float ComputeWetSprayCullDistCm(float CameraFovDeg);
+	UNREALTOUR_API FWetSprayPackQuota EvaluateWetSprayPackQuota(
+		bool bIsFocusCar,
+		int32 ForwardPackCarCount,
+		int32 ForwardRivalRank,
+		bool bBehindCamera,
+		int32 BaseQualityPoolBudget);
 	bool IsTireEffectsCVarEnabled();
 }
 
@@ -340,11 +365,13 @@ public:
 	void Initialize();
 	void Reset();
 	void SetActivePuffBudget(int32 PuffBudget);
+	void SetAdaptivePackPoolCap(int32 PackPoolCap);
 
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
-		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
+		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f,
+		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{});
 
 	void StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
 		const FRotator& CameraRot, float DeltaSeconds, bool bVisible,
@@ -352,6 +379,7 @@ public:
 
 	bool IsInitialized() const { return bInitialized; }
 	int32 GetActivePuffBudget() const { return ActivePuffBudget; }
+	int32 GetEffectivePuffBudget() const { return FMath::Min(ActivePuffBudget, AdaptivePackPoolCap); }
 	int32 GetActivePuffCount() const { return ActivePuffCount; }
 	int32 GetActivePuffCountByLayer(TourTireEffects::EWetSprayLayer Layer) const;
 	uint64 GetTotalPuffsSpawned() const { return TotalPuffsSpawned; }
@@ -412,6 +440,7 @@ private:
 	bool bSectionCreated = false;
 	bool bMeshSectionVisible = false;
 	int32 ActivePuffBudget = TourTireEffects::Constants::MaxWetSprayPuffs;
+	int32 AdaptivePackPoolCap = TourTireEffects::Constants::MaxWetSprayPuffs;
 	int32 ActivePuffCount = 0;
 	int32 NextRecycleCursor = 0;
 	uint64 TotalPuffsSpawned = 0;
@@ -454,7 +483,9 @@ public:
 	void StepCarWetSpray(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
-		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
+		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f,
+		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{});
+	void SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
 		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);
 

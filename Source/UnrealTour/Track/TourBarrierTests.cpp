@@ -188,34 +188,41 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
             TestTrue(FString::Printf(TEXT("%s Nanite enabled"), *SMC->GetName()), SM->GetNaniteSettings().bEnabled);
             TestEqual(FString::Printf(TEXT("%s visual-only NoCollision"), *SMC->GetName()),
                       SMC->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
-            TestTrue(FString::Printf(TEXT("%s CastShadow enabled"), *SMC->GetName()), SMC->CastShadow);
             const FString Name = SMC->GetName();
-            if (Name.StartsWith(TEXT("SM_VenueStruct_")))
-            {
-                ++NaniteStructCount;
-                TestTrue(FString::Printf(TEXT("%s AffectDistanceFieldLighting for Lumen GI"), *Name),
-                         SMC->bAffectDistanceFieldLighting);
-            }
-            else if (Name.StartsWith(TEXT("SM_VenueWire_")))
+            if (Name.StartsWith(TEXT("SM_VenueWire_")))
             {
                 ++NaniteWireCount;
+                TestFalse(FString::Printf(TEXT("%s P1.3-A2 wire fence skips VSM shadow"), *Name),
+                          SMC->CastShadow != 0);
+                TestTrue(FString::Printf(TEXT("%s P1.3-A2 wire fence 1100 m max draw distance"), *Name),
+                         FMath::IsNearlyEqual(SMC->CachedMaxDrawDistance, 110000.0f, 1.0f));
                 TestFalse(FString::Printf(TEXT("%s wire fence skips SDF"), *Name),
                           SMC->bAffectDistanceFieldLighting);
             }
-            else if (Name.StartsWith(TEXT("SM_Guardrail_")))
+            else
             {
-                ++NaniteGuardrailCount;
-                TestTrue(FString::Printf(TEXT("%s AffectDistanceFieldLighting"), *Name),
-                         SMC->bAffectDistanceFieldLighting);
-            }
-            else if (Name.StartsWith(TEXT("SM_TyreWall_")))
-            {
-                ++NaniteTyreCount;
-            }
-            else if (Name == TEXT("SM_VenueGlass"))
-            {
-                ++NaniteGlassCount;
-                TestTrue(TEXT("SM_VenueGlass AffectDistanceFieldLighting"), SMC->bAffectDistanceFieldLighting);
+                TestTrue(FString::Printf(TEXT("%s CastShadow enabled"), *Name), SMC->CastShadow);
+                if (Name.StartsWith(TEXT("SM_VenueStruct_")))
+                {
+                    ++NaniteStructCount;
+                    TestTrue(FString::Printf(TEXT("%s AffectDistanceFieldLighting for Lumen GI"), *Name),
+                             SMC->bAffectDistanceFieldLighting);
+                }
+                else if (Name.StartsWith(TEXT("SM_Guardrail_")))
+                {
+                    ++NaniteGuardrailCount;
+                    TestTrue(FString::Printf(TEXT("%s AffectDistanceFieldLighting"), *Name),
+                             SMC->bAffectDistanceFieldLighting);
+                }
+                else if (Name.StartsWith(TEXT("SM_TyreWall_")))
+                {
+                    ++NaniteTyreCount;
+                }
+                else if (Name == TEXT("SM_VenueGlass"))
+                {
+                    ++NaniteGlassCount;
+                    TestTrue(TEXT("SM_VenueGlass AffectDistanceFieldLighting"), SMC->bAffectDistanceFieldLighting);
+                }
             }
         }
         TestTrue(TEXT("Nanite opaque venue structure tiles loaded (>=15)"), NaniteStructCount >= 15);

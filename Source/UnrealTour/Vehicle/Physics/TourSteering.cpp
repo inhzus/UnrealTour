@@ -74,22 +74,6 @@ namespace SteeringConstants
     inline constexpr double DefaultDigitalRatePerS = 5.25;        // s^-1, [Tuned] default keyboard tap turn-in rate
     inline constexpr double DefaultWheelRatePerS = 16.;           // s^-1, [Tuned] default analog tracking rate
 
-    // EvaluateFeel motion feel bounds [Tuned]
-    inline constexpr double MaxMotionScale = 2.;                  // dimensionless
-    inline constexpr double FeelSpeedNormMps = 60.;               // m/s (216 km/h)
-    inline constexpr double FeelSpeedFactorMax = 1.5;             // dimensionless
-    inline constexpr double FeelFovScaleDeg = 4.5;                // deg
-    inline constexpr double FeelFovMaxDeg = 6.;                   // deg
-    inline constexpr double FeelHorizonRollGain = .35;            // dimensionless
-    inline constexpr double FeelHorizonRollMaxDeg = 6.;           // deg
-    inline constexpr double FeelBoomPitchGain = .4;               // dimensionless
-    inline constexpr double FeelBoomPitchMaxDeg = 4.;             // deg
-    inline constexpr double FeelHeaveGain = .35;                  // dimensionless
-    inline constexpr double FeelHeaveMaxM = .08;                  // m
-    inline constexpr double FeelGShakeGain = .15;                 // dimensionless/g
-    inline constexpr double FeelKerbShakeGain = .4;               // dimensionless
-    inline constexpr double FeelShakeMax = 1.5;                   // dimensionless
-
     // Countersteer assist internal guards [Tuned]
     inline constexpr double DefaultCounterSteerLimitRad = 0.45;   // rad
     inline constexpr double MaxBetaHalfPiFrac = 0.49;             // dimensionless
@@ -413,22 +397,6 @@ double StepSteer(FSteerState& S,double TargetRad,double Dt,bool bDigital,const F
     // frame-rate invariant across 30/60/120 Hz with zero zero-crossing overshoot.
     const double ExpStep=Target+(Current-Target)*FMath::Exp(-Rate*Dt);
     return S.AngleRad=ExpStep;
-}
-
-FFeelOutput EvaluateFeel(const FFeelInput& In,double MotionScale)
-{
-    using namespace SteeringConstants;
-    FFeelOutput Out;
-    const double Scale=Clamp(MotionScale,0.,MaxMotionScale);
-    const double Speed=FMath::Max(0.,FiniteOr(In.SpeedMps,0.));
-    const double SpeedFactor=FMath::Clamp(Speed/FeelSpeedNormMps,0.,FeelSpeedFactorMax);
-    Out.FovOffsetDeg=Clamp(FeelFovScaleDeg*SpeedFactor*Scale,0.,FeelFovMaxDeg);
-    Out.HorizonRollDeg=Clamp(-FMath::RadiansToDegrees(FiniteOr(In.RollRad,0.))*FeelHorizonRollGain*Scale,-FeelHorizonRollMaxDeg,FeelHorizonRollMaxDeg);
-    Out.BoomPitchDeg=Clamp(FMath::RadiansToDegrees(FiniteOr(In.PitchRad,0.))*FeelBoomPitchGain*Scale,-FeelBoomPitchMaxDeg,FeelBoomPitchMaxDeg);
-    Out.HeaveOffsetM=Clamp(FiniteOr(In.HeaveM,0.)*FeelHeaveGain*Scale,-FeelHeaveMaxM,FeelHeaveMaxM);
-    const double G=FiniteOr(In.LateralG,0.)+FiniteOr(In.LongitudinalG,0.);
-    Out.ShakeAmplitude=Clamp((FeelGShakeGain*FMath::Abs(G)+FeelKerbShakeGain*FMath::Abs(FiniteOr(In.KerbImpulse,0.)))*Scale,0.,FeelShakeMax);
-    return Out;
 }
 
 const TCHAR* CountersteerAssistName(ECountersteerAssist Mode)

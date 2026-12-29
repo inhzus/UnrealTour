@@ -261,12 +261,6 @@ constexpr const FGt3AeroTrimRow& GetGt3AeroTrim(ETourAeroTrimPackage Trim)
         : FGt3AeroTrimTable[0];
 }
 
-struct FAeroMapPoint
-{
-    double HeightM = 0.;
-    double Factor = 1.;
-};
-
 struct FAeroMap
 {
     // Calibrated baseline: at level reference ride height, zero yaw, no draft
@@ -301,9 +295,6 @@ struct FAeroMap
     double MaxGroundEffectFactor = Defaults::MaxGroundEffectFactor;
     double RakeDragCoeffPerRad = 0.;         // dimensionless, 0 = disabled (bit-identical legacy SU7)
     double HeaveDragCoeffPerM = 0.;          // 1/m, 0 = disabled (bit-identical legacy SU7)
-    bool bUseRideHeightTable = false;
-    TArray<FAeroMapPoint> FrontRideHeightCurve; // optional lookup table, overrides analytic
-    TArray<FAeroMapPoint> RearRideHeightCurve;
 
     // Attitude sensitivity. Pitch: nose-up unloads the front and loads the rear
     // with factor 1 - k*pitch / 1 + k*pitch. Roll: right side down shifts
@@ -469,9 +460,8 @@ FAeroOutput EvaluateWithEnvironment(const FAeroState& State, const FAeroMap& Map
     const FVector& RightAxis = FVector::RightVector,
     bool bApplyWindFromBodyVel = false);
 
-// Ground-effect downforce factor for one end of the car. Uses the lookup
-// table when enabled and populated (linear clamped interpolation), otherwise
-// the analytic sensitivity with a bounded gentle stall transition.
+// Ground-effect downforce factor for one end of the car using the analytic
+// sensitivity with a bounded gentle stall transition.
 double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool bFront,
                         bool* bStalled = nullptr);
 

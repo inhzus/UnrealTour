@@ -233,15 +233,6 @@ namespace TourSteering
         double SpeedMps=0.;
         void Reset(){AngleRad=0.;SpeedMps=0.;}
     };
-    struct FFeelInput
-    {
-        double SpeedMps=0., YawRateRad=0., LateralG=0., LongitudinalG=0.;
-        double HeaveM=0., RollRad=0., PitchRad=0., KerbImpulse=0.;
-    };
-    struct FFeelOutput
-    {
-        double FovOffsetDeg=0., HorizonRollDeg=0., BoomPitchDeg=0., HeaveOffsetM=0., ShakeAmplitude=0.;
-    };
 
     struct FSteerEnvelopeParams
     {
@@ -402,5 +393,4 @@ namespace TourSteering
     // Integrates the steering filter toward Target (radians). Digital keys use
     // the tap/release rates; analog supports rate-limited wheel/gamepad input.
     double StepSteer(FSteerState& S,double TargetRad,double Dt,bool bDigital,const FInputFilter& F);
-    FFeelOutput EvaluateFeel(const FFeelInput& In,double MotionScale=1.);
 }

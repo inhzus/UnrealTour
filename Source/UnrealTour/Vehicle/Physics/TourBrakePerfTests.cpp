@@ -58,7 +58,7 @@ bool FTourBrakeRobustnessTest::RunTest(const FString&)
         TourBrakeThermal::FTuning::GT3Sprint(), true);
     const TourBrakeController::FControllerConfig Cfg = TourBrakeController::FControllerConfig::GT3Race();
     const TourBrakeDrivetrain::FRegenSpec RegenSpec = TourBrakeDrivetrain::FRegenSpec::Production();
-    const TourBrakeAero::FActiveAeroSpec AeroSpec = TourBrakeAero::FActiveAeroSpec::GT3Race();
+    const TourBrakeAero::FActiveAeroSpec AeroSpec = TourBrakeAero::FActiveAeroSpec::Su7ActiveAero();
     const TourBrakePlanner::FBrakeEnvelope Env = TourBrakePlanner::FBrakeEnvelope::GT3Race();
     FLcg Rng;
 

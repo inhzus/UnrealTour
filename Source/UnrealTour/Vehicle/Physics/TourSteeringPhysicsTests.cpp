@@ -159,29 +159,6 @@ bool FTourSteeringPhysicsTest::RunTest(const FString&)
         TestTrue(TEXT("Reversal crosses zero within 100 ms"),R.AngleRad<-.2);
     }
 
-    // 6. Motion-feel hooks.
-    {
-        FFeelInput In;
-        In.SpeedMps=30.;
-        In.LateralG=1.1;
-        In.LongitudinalG=-.6;
-        In.RollRad=FMath::DegreesToRadians(1.5);
-        In.PitchRad=FMath::DegreesToRadians(-1.0);
-        In.HeaveM=.02;
-        In.KerbImpulse=.5;
-        const auto O0=EvaluateFeel(FFeelInput{},1.);
-        const auto O=EvaluateFeel(In,1.);
-        Print(FString::Printf(TEXT("feel fov=%.3f roll=%.3f pitch=%.3f heave=%.4f shake=%.3f"),
-            O.FovOffsetDeg,O.HorizonRollDeg,O.BoomPitchDeg,O.HeaveOffsetM,O.ShakeAmplitude));
-        TestTrue(TEXT("Motion feel hooks are finite and bounded"),
-            FMath::IsFinite(O.FovOffsetDeg)&&FMath::Abs(O.HorizonRollDeg)<=6.&&FMath::Abs(O.BoomPitchDeg)<=4.&&
-            FMath::Abs(O.HeaveOffsetM)<=.08&&O.ShakeAmplitude>=0.&&O.ShakeAmplitude<=1.5);
-        TestTrue(TEXT("Empty input produces zero output"),O0.FovOffsetDeg==0.&&O0.ShakeAmplitude==0.);
-        TestTrue(TEXT("Shake increases with lateral/kerb input"),O.ShakeAmplitude>=O0.ShakeAmplitude);
-        const auto O2=EvaluateFeel(In,2.);
-        TestTrue(TEXT("Motion scale scales bounded response"),FMath::Abs(O2.HorizonRollDeg)>=FMath::Abs(O.HorizonRollDeg)-1e-9);
-    }
-
     // 7. Steering return & reversal BEFORE (11/13/11) vs AFTER (18/22/16) across
     //    keyboard, gamepad, and wheel at 30, 60, and 120 Hz.
     {

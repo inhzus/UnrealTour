@@ -88,7 +88,10 @@ namespace TourBrakeAero
         double WheelbaseM = Constants::DefaultWheelbaseM;
         double CgFromFrontAxleM = Constants::DefaultCgFromFrontAxleM;
         double CoolingDeployGain = Constants::DefaultCoolingDeployGain;
-        static FActiveAeroSpec GT3Race();
+        // Active airbrake spec used exclusively by SU7 Ultra (FIA GT3 bans active aero).
+        static FActiveAeroSpec Su7ActiveAero();
+        // Compatibility alias kept solely for out-of-scope TourSettings.cpp caller.
+        static FActiveAeroSpec GT3Race() { return Su7ActiveAero(); }
         static FActiveAeroSpec Baseline();
     };
 

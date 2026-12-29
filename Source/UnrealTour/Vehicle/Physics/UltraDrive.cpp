@@ -643,9 +643,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     {
         if (bGroovedTire)
         {
-            const double RawWear=bUseMF62Pre
-                ? FMath::Max(VS.Tire[I].Wear,VS.Thermal3Zone[I].MeanZoneWear())
-                : VS.Tire[I].Wear;
+            double RawWear=VS.Tire[I].Wear;
+            if (bUseMF62Pre)
+            {
+                const bool bExtWearOverride=FMath::Abs(VS.Tire[I].Wear-VS.LastSyncedWear[I])>SimConstants::SmallEps;
+                RawWear=bExtWearOverride ? VS.Tire[I].Wear : VS.Thermal3Zone[I].MeanZoneWear();
+            }
             WheelWearPre[I]=FMath::IsFinite(RawWear) ? FMath::Clamp(RawWear,0.,1.) : 0.;
             WornDrainSpec[I]=(WheelWearPre[I]>0.)
                 ? TourWetPhysics::ResolveWornDrainSpec(VS.Compound.WetDrainSpec,WheelWearPre[I])
@@ -1013,11 +1016,31 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             Sur=static_cast<TourTire::ESurface>(FMath::Clamp(C[I].SurfaceKind,0,TourTire::SurfaceCount-1));
         Surface[I]=Sur;
         TourTire::FTireState& TS=VS.Tire[I];
-        // Honor external test/grid overrides to Tire[I].TreadC (e.g. cold 45 C start).
-        if (bUseMF62 && VS.bThermal && FMath::Abs(TS.TreadC-VS.LastSyncedTreadC[I])>SimConstants::SmallEps)
+        // Honor external test/grid overrides to Tire[I].TreadC and Tire[I].Wear
+        // while keeping MF6.2 Thermal3Zone.ZoneWear[0..2] as the sole GT3 wear SSOT.
+        if (bUseMF62 && VS.bThermal)
         {
-            VS.Thermal3Zone[I].Init(TS.TreadC,TS.TreadC,VS.Thermal3ZoneParams);
-            VS.LastSyncedTreadC[I]=VS.Thermal3Zone[I].MeanTreadC();
+            if (FMath::Abs(TS.TreadC-VS.LastSyncedTreadC[I])>SimConstants::SmallEps)
+            {
+                const double PrevZoneWear[3]={
+                    VS.Thermal3Zone[I].ZoneWear[0],
+                    VS.Thermal3Zone[I].ZoneWear[1],
+                    VS.Thermal3Zone[I].ZoneWear[2]};
+                VS.Thermal3Zone[I].Init(TS.TreadC,TS.TreadC,VS.Thermal3ZoneParams);
+                for (int32 Z=0; Z<3; ++Z) VS.Thermal3Zone[I].ZoneWear[Z]=PrevZoneWear[Z];
+                VS.LastSyncedTreadC[I]=VS.Thermal3Zone[I].MeanTreadC();
+            }
+            if (FMath::Abs(TS.Wear-VS.LastSyncedWear[I])>SimConstants::SmallEps)
+            {
+                const double SeedWear=FMath::Clamp(TS.Wear,0.,1.);
+                for (int32 Z=0; Z<3; ++Z) VS.Thermal3Zone[I].ZoneWear[Z]=SeedWear;
+                VS.LastSyncedWear[I]=SeedWear;
+            }
+            else
+            {
+                TS.Wear=FMath::Clamp(VS.Thermal3Zone[I].MeanZoneWear(),0.,1.);
+                VS.LastSyncedWear[I]=TS.Wear;
+            }
         }
         // Explicit/classified non-dry surfaces compute load-sensitive grip
         // from the surface table; dry asphalt keeps the averaged MeanGripN
@@ -2938,17 +2961,19 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 TS.LastThermalScale=VS.Thermal3Zone[I].EffectiveGripScale;
                 VS.LastSyncedTreadC[I]=TS.TreadC;
 
-                // Advance Wear, Grain, HeatCycles & SlipEnergy using 3-Zone MeanTreadC directly
-                // (preserving WHB >85 C 2.5x dry-line overheat wear acceleration with zero FParams copy).
+                // Physics 2.0 Wave 1: Unified GT3 wear SSOT. StepThermal3Zone above is
+                // the SOLE writer of GT3 tread wear (ZoneWear[0..2]); StepConditionOnly
+                // advances only non-wear condition state (Grain, HeatCycles, SlipEnergy,
+                // AgeSeconds) with bAdvanceWear=false, then read-only scalar TS.Wear is
+                // mirrored from Thermal3Zone.MeanZoneWear() for telemetry & WearGripScale.
                 const double ConditionSlipPowerW=(C[I].LoadN>0. && Out.Wheel[I].GripN>0.)
                     ? (FMath::Abs(Out.Wheel[I].Fx*ThermalLonSlipVelMps)+
                         FMath::Abs(Out.Wheel[I].LateralN*(FMath::Tan(FMath::Clamp(TS.RelaxAlpha,-TourTire::Constants::SlipPowerTanClampRad,TourTire::Constants::SlipPowerTanClampRad))*Veff)))
                     : 0.;
-                const double WearMult=(VS.Thermal3ZoneParams.OverheatWearMult>SimConstants::OverheatWearActiveEps
-                    && TS.TreadC>VS.Thermal3ZoneParams.OverheatWearTempC)
-                    ? VS.Thermal3ZoneParams.OverheatWearMult
-                    : 1.0;
-                TourTire::StepConditionOnly(TS,ConditionSlipPowerW,TS.TreadC,TP,Dt,WearMult);
+                TourTire::StepConditionOnly(TS,ConditionSlipPowerW,TS.TreadC,TP,Dt,0.0,/*bAdvanceWear=*/false);
+                TS.Wear=FMath::Clamp(VS.Thermal3Zone[I].MeanZoneWear(),0.,1.);
+                VS.LastSyncedWear[I]=TS.Wear;
+                TS.LastWearScale=TourTire::WearGripScale(TS,TP);
             }
             else
             {
@@ -2989,7 +3014,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         if (bGroovedTire)
         {
             const double PostWear=bUseMF62
-                ? FMath::Max(TS.Wear,VS.Thermal3Zone[I].MeanZoneWear())
+                ? FMath::Clamp(VS.Thermal3Zone[I].MeanZoneWear(),0.,1.)
                 : TS.Wear;
             const double PostTreadDepthMm=(PostWear>0.)
                 ? TourWetPhysics::ResolveWornDrainSpec(VS.Compound.WetDrainSpec,PostWear).TreadDepthMm

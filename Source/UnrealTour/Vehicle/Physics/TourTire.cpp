@@ -533,23 +533,27 @@ void StepState(FTireState& State, const FInputs& In, const FOutputs& Out,
 }
 
 void StepConditionOnly(FTireState& State, double SlipPowerW, double EffectiveTreadC,
-    const FParams& P, double Dt, double WearRateMultiplier)
+    const FParams& P, double Dt, double WearRateMultiplier, bool bAdvanceWear)
 {
     if (!FMath::IsFinite(Dt) || !(Dt > 0.0)) return;
 
     const double Power = FMath::Max(0.0, FiniteOr(SlipPowerW, 0.0));
     const double Tt = FMath::Clamp(FiniteOr(EffectiveTreadC, P.OptimalTempC), P.MinTreadC, P.MaxTreadC);
-    const double RawWearMult = FMath::Max(0.0, FiniteOr(WearRateMultiplier, 1.0));
-    double EffWearMult = RawWearMult;
-    if (P.bUseThreePhaseGt3WearCurve && RawWearMult > 0.0)
+    double EffWearRatePerMJ = 0.0;
+    if (bAdvanceWear)
     {
-        // Smooth C0 linear overheat wear ramp for dry Pirelli DHE above 108 C -> 130 C (1.0x -> 2.4x; 2.08x at 125 C).
-        const double PeakMult = (RawWearMult > Constants::OverheatMultActiveThreshold)
-            ? RawWearMult
-            : Constants::Gt3DheOverheatWearMaxMult;
-        EffWearMult = EvaluateGt3DheOverheatWearMult(Tt, PeakMult);
+        const double RawWearMult = FMath::Max(0.0, FiniteOr(WearRateMultiplier, 1.0));
+        double EffWearMult = RawWearMult;
+        if (P.bUseThreePhaseGt3WearCurve && RawWearMult > 0.0)
+        {
+            // Smooth C0 linear overheat wear ramp for dry Pirelli DHE above 108 C -> 130 C (1.0x -> 2.4x; 2.08x at 125 C).
+            const double PeakMult = (RawWearMult > Constants::OverheatMultActiveThreshold)
+                ? RawWearMult
+                : Constants::Gt3DheOverheatWearMaxMult;
+            EffWearMult = EvaluateGt3DheOverheatWearMult(Tt, PeakMult);
+        }
+        EffWearRatePerMJ = FMath::Max(0.0, P.WearRatePerMJ) * EffWearMult;
     }
-    const double EffWearRatePerMJ = FMath::Max(0.0, P.WearRatePerMJ) * EffWearMult;
 
     const double EnergyJ = Power * Dt;
     State.AccumulatedSlipEnergyJ += EnergyJ;
@@ -558,7 +562,10 @@ void StepConditionOnly(FTireState& State, double SlipPowerW, double EffectiveTre
 
     if (EnergyMJ > 0.0)
     {
-        State.Wear = FMath::Clamp(State.Wear + EnergyMJ * EffWearRatePerMJ, 0.0, 1.0);
+        if (bAdvanceWear)
+        {
+            State.Wear = FMath::Clamp(State.Wear + EnergyMJ * EffWearRatePerMJ, 0.0, 1.0);
+        }
         if (Tt < P.WindowLowC && Power > P.GrainColdPowerW)
         {
             State.Grain = FMath::Clamp(State.Grain + EnergyMJ * FMath::Max(0.0, P.GrainColdRatePerMJ), 0.0, 1.0);
@@ -573,7 +580,10 @@ void StepConditionOnly(FTireState& State, double SlipPowerW, double EffectiveTre
     {
         State.bWasHot = true;
         State.HeatCycles += 1;
-        State.Wear = FMath::Clamp(State.Wear + FMath::Max(0.0, P.HeatCycleWear), 0.0, 1.0);
+        if (bAdvanceWear)
+        {
+            State.Wear = FMath::Clamp(State.Wear + FMath::Max(0.0, P.HeatCycleWear), 0.0, 1.0);
+        }
     }
     else if (Tt < P.HotResetC)
     {

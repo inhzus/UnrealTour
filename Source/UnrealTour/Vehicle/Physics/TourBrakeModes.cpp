@@ -18,7 +18,7 @@ FSetupProfile FSetupProfile::GT3Race()
     P.Compound = TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
     P.Hardware = TourBrakeHardware::FPackageSpec::GT3RaceSprint();
     P.Thermal = TourBrakeThermal::FTuning::GT3Sprint();
-    P.Aero = TourBrakeAero::FActiveAeroSpec::GT3Race();
+    P.Aero = TourBrakeAero::FActiveAeroSpec::Su7ActiveAero();
     P.Regen = TourBrakeDrivetrain::FRegenSpec::Production();
     P.Controller = TourBrakeController::FControllerConfig::GT3Race();
     P.Launch = TourBrakeGrip::FLaunchEnvelopeSpec::Default();

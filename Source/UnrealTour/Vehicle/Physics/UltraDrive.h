@@ -1391,8 +1391,6 @@ namespace TourUltra
         double ActiveLateralGripScale=Constants::DefaultActiveLateralGripScale; // GT tuning: offsets FrictionEllipse tan-normalisation loss
         // Optional staggered per-axle tire load reference (N); 0 = use Params.LoadRefN (SU7 default).
         double FrontLoadRefN=0., RearLoadRefN=0.;
-        TourBrakes::FBrakeSpec BrakeSpec;
-        TourBrakes::FBrakeState BrakeState;
         // Braking overhaul package (active default; disabled by ResetCompat).
         bool bBrakePackage=true;
         TourBrakeGrip::FCompoundSpec Compound;
@@ -1479,12 +1477,17 @@ namespace TourUltra
         // (default Mode == Off for exact 0-ULP parity on all existing pure unit tests & SU7 hash).
         TourDamage::FState DamageState;
         // Read-only accessor returning current effective worn tread depth (mm) for Corner in [0..3].
+        // Physics 2.0 Wave 1: GT3 uses Thermal3Zone.ZoneWear[0..2] as sole wear SSOT
+        // (honoring external test overrides to Tire[Idx].Wear before the next substep).
         double GetEffectiveTreadDepthMm(int32 Corner) const
         {
             const int32 Idx=FMath::Clamp(Corner,0,3);
-            const double Wear01=(Profile.bGT3() && bUseTireMF62 && !bPhysicsCompat)
-                ? FMath::Max(Tire[Idx].Wear,Thermal3Zone[Idx].MeanZoneWear())
-                : Tire[Idx].Wear;
+            double Wear01=Tire[Idx].Wear;
+            if (Profile.bGT3() && bUseTireMF62 && !bPhysicsCompat)
+            {
+                const bool bExternalOverride=FMath::Abs(Tire[Idx].Wear-LastSyncedWear[Idx])>1.e-6;
+                Wear01=bExternalOverride ? Tire[Idx].Wear : Thermal3Zone[Idx].MeanZoneWear();
+            }
             return TourWetPhysics::ResolveWornDrainSpec(Compound.WetDrainSpec,Wear01).TreadDepthMm;
         }
         // Step 13: Huracan GT3 EVO2 Pirelli P Zero DHE Pacejka MF6.2 core tire,
@@ -1498,6 +1501,19 @@ namespace TourUltra
             Constants::DefaultLastSyncedTreadC, Constants::DefaultLastSyncedTreadC,
             Constants::DefaultLastSyncedTreadC, Constants::DefaultLastSyncedTreadC
         };
+        double LastSyncedWear[4]={0.,0.,0.,0.};
+        // Physics 2.0 Wave 1 Cold Compat Isolation Audit:
+        // Legacy Stage 5 TourBrakes fields are NEVER read on the active production path
+        // (bBrakePackage == true for SU7 Ultra and all 5 GT3s). Grouped at the cold tail
+        // of FVehicleState to improve 960 Hz hot-path cache locality while keeping 100%
+        // ABI/API compatibility with out-of-scope TourSettings.cpp / TourModeDrive.cpp
+        // and bPhysicsCompat rollback tests.
+        TourBrakes::FBrakeSpec BrakeSpec;
+        TourBrakes::FBrakeState BrakeState;
+        static constexpr size_t LegacyCompatBrakesBytes()
+        {
+            return sizeof(TourBrakes::FBrakeSpec) + sizeof(TourBrakes::FBrakeState);
+        }
         // Standing-start 10 s grid hold state (RFC-StandingStart-FiveRedLights):
         // synchronized per substep from TourContact::FControls::bStartHold.
         bool bStartHold=false;
@@ -1643,8 +1659,9 @@ namespace TourUltra
             for (int32 I=0; I<4; ++I) EffectiveTreadDepthMm[I]=Compound.WetDrainSpec.TreadDepthMm;
             LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
             bBrakePackage=true;
-            AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::GT3Race();
+            AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::Su7ActiveAero();
             TourBrakeAero::ResetState(AeroBrakeState);
+            for (int32 I=0; I<4; ++I) LastSyncedWear[I]=0.;
             BrakeControllerConfig=TourBrakeController::FControllerConfig::GT3Race();
             TourBrakeController::ResetState(BrakeControllerState,BrakeControllerConfig);
             RegenSpec=TourBrakeDrivetrain::FRegenSpec::Production();
@@ -1762,6 +1779,7 @@ namespace TourUltra
                     Tire[I].PressureKPa=Thermal3Zone[I].PressureKPa;
                     Tire[I].LastThermalScale=Thermal3Zone[I].EffectiveGripScale;
                     LastSyncedTreadC[I]=Tire[I].TreadC;
+                    LastSyncedWear[I]=0.;
                 }
                 CombinedLateralYield=Gt3CombinedLateralYield;
                 // GT3 uses pure unscaled Pirelli P Zero DHE DryMu without the
@@ -2090,6 +2108,7 @@ namespace TourUltra
             StartHoldVirtualRpm=0.;
             bStartHoldAnchorValid=false;
             StartHoldAnchorM=FVector::ZeroVector;
+            for (int32 I=0; I<4; ++I) LastSyncedWear[I]=0.;
         }
         FVehicleState() { Reset(); }
     };

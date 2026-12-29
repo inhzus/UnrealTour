@@ -1,6 +1,6 @@
 #include "TourBrakes.h"
+#include "TourContact.h"
 #include "UltraDrive.h"
-#include "TourTireBrakeSim.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -26,7 +26,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourBrakingSystemTest, "UnrealTour.Drive.Braki
 bool FTourBrakingSystemTest::RunTest(const FString&)
 {
     using namespace TourBrakes;
-    using namespace TourTireBrakeSim;
 
     // 1. Production compatibility caps: exact 4,500 / 2,500 Nm per wheel and
     // linear pedal response.
@@ -391,31 +390,54 @@ bool FTourBrakingSystemTest::RunTest(const FString&)
         TestTrue(TEXT("Regen plus friction never exceeds tire capacity"), bSum);
     }
 
-    // 7. Repeated 100-0 stops heat the brakes, fade increases stopping distance
-    // by at least 5 %, and a long high-speed coast recovers most of the fade.
+    // 7. Repeated 100-0 stops through production TourContact::Solve heat the
+    // brakes, fade increases stopping distance, and a long high-speed coast
+    // recovers at least 90 % of the fade loss.
     {
-        FSimConfig Config = FSimConfig::TireV2();
-        FSimControls Controls;
-        Controls.Brake = 1.;
-        TourBrakes::FBrakeState Carry;
-        TourBrakes::ResetState(Carry, Config.BrakeSpec);
+        TourUltra::FVehicleState VS;
+        VS.ResetCompat();
+        VS.bBrakePackage = false;
+        VS.bBrakeV2 = true;
+        VS.BrakeSpec = TourBrakes::FBrakeSpec();
+        TourBrakes::ResetState(VS.BrakeState, VS.BrakeSpec);
+
+        auto MakeBody100 = []()
+        {
+            TourContact::FBody B;
+            B.X = FVector(0., 0., .50);
+            B.V = FVector(100. / 3.6, 0., 0.);
+            B.W = FVector::ZeroVector;
+            B.R = FQuat::Identity;
+            const double M = TourUltra::FSpec::Mass;
+            B.Moment = FVector(M * (1.96 * 1.96 + .66 * .66) / 12.,
+                M * (4.88 * 4.88 + .66 * .66) / 12., M * (4.88 * 4.88 + 1.96 * 1.96) / 12.);
+            B.Gravity = -9.81;
+            return B;
+        };
+        auto Flat = [](FVector, double& Beyond) { Beyond = -1.; return 0.; };
+        const double Dt = 1. / 120.;
+
         double Distances[10] = {};
         double TempsAfter[10] = {};
         double FadeAfter[10] = {};
         for (int32 StopIndex = 0; StopIndex < 10; ++StopIndex)
         {
-            FSimState S;
-            TourTireBrakeSim::InitSimState(S, Config, 100. / 3.6);
-            S.Brakes = Carry;
-            const double X0 = S.Body.X.X;
-            const double Dt = 1. / 120.;
-            for (int32 K = 0; K < 120 * 8 && FMath::Abs(S.Body.V.X) > .05; ++K)
-                TourTireBrakeSim::StepSim(S, Config, Controls, Dt);
-            Distances[StopIndex] = S.Body.X.X - X0;
-            Carry = S.Brakes;
-            TempsAfter[StopIndex] = Carry.DiscTempC[0];
-            FadeAfter[StopIndex] = Carry.Fade[0];
-            // Coast at 25 m/s for 5 s between stops (airflow cooling).
+            TourContact::FBody Body = MakeBody100();
+            TourUltra::FBattery Pack;
+            TourContact::FControls C;
+            C.Brake = 1.;
+            const double X0 = Body.X.X;
+            for (int32 K = 0; K < 120 * 8 && FMath::Abs(Body.V.X) > .05; ++K)
+            {
+                TourContact::FResult R;
+                TourContact::Solve(Body, C, Pack, Dt, 8, Flat,
+                    [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {},
+                    R, &VS);
+                Body.Advance(R.Force, R.Torque, Dt);
+            }
+            Distances[StopIndex] = Body.X.X - X0;
+            TempsAfter[StopIndex] = VS.BrakeState.DiscTempC[0];
+            FadeAfter[StopIndex] = VS.BrakeState.Fade[0];
             if (StopIndex + 1 < 10)
             {
                 FBrakeInput Coast;
@@ -423,7 +445,7 @@ bool FTourBrakingSystemTest::RunTest(const FString&)
                 Coast.SpeedMps = 25.;
                 for (int32 I = 0; I < 4; ++I) Coast.WheelSpeedMps[I] = 25.;
                 for (int32 K = 0; K < 120 * 5; ++K)
-                    TourBrakes::Step(Carry, Config.BrakeSpec, Coast, Dt);
+                    TourBrakes::Step(VS.BrakeState, VS.BrakeSpec, Coast, Dt);
             }
         }
         PrintBrake(TEXT("fade"), FString::Printf(TEXT("stops=10 d1=%.3f d10=%.3f increase_pct=%.2f disc1_C=%.1f disc10_C=%.1f fade10=%.3f"),
@@ -434,17 +456,17 @@ bool FTourBrakingSystemTest::RunTest(const FString&)
         TestTrue(TEXT("Fade increases 100-0 stopping distance by at least 5 percent"),
             Distances[9] > Distances[0] * 1.05 && Distances[0] > 29. && Distances[0] < 37.);
         // Long high-speed coast recovers at least 90 % of the fade loss.
-        const double FadeBeforeCooldown = Carry.Fade[0];
+        const double FadeBeforeCooldown = VS.BrakeState.Fade[0];
         FBrakeInput Cool;
         Cool.Pedal = 0.;
         Cool.SpeedMps = 35.;
         for (int32 I = 0; I < 4; ++I) Cool.WheelSpeedMps[I] = 35.;
         for (int32 K = 0; K < 120 * 180; ++K)
-            TourBrakes::Step(Carry, Config.BrakeSpec, Cool, 1. / 120.);
+            TourBrakes::Step(VS.BrakeState, VS.BrakeSpec, Cool, 1. / 120.);
         const double LossBefore = 1. - FadeBeforeCooldown;
-        const double LossAfter = 1. - Carry.Fade[0];
+        const double LossAfter = 1. - VS.BrakeState.Fade[0];
         PrintBrake(TEXT("fade"), FString::Printf(TEXT("cooldown fade_before=%.3f fade_after=%.3f loss_remaining_pct=%.2f disc_C=%.1f"),
-            FadeBeforeCooldown, Carry.Fade[0], LossBefore > 1.e-6 ? 100. * LossAfter / LossBefore : 0., Carry.DiscTempC[0]));
+            FadeBeforeCooldown, VS.BrakeState.Fade[0], LossBefore > 1.e-6 ? 100. * LossAfter / LossBefore : 0., VS.BrakeState.DiscTempC[0]));
         TestTrue(TEXT("Cooldown recovers at least 90 percent of fade"), LossBefore > .01 && LossAfter <= .10 * LossBefore);
     }
     return true;

@@ -134,27 +134,6 @@ bool FTourAeroTest::RunTest(const FString&)
             RideHeightFactor(.02, Prod.RideHeightRefFrontM, Prod, true) == 1.);
     }
 
-    // Lookup-table ride height map.
-    {
-        FAeroMap Table = GT;
-        Table.bUseRideHeightTable = true;
-        Table.FrontRideHeightCurve = {{.05, .70}, {.10, 1.0}, {.15, .85}};
-        Table.RearRideHeightCurve = {{.15, .80}, {.12, .90}, {.09, 1.0}, {.06, .75}}; // unsorted on purpose
-        TestTrue(TEXT("Table interpolation at a knot"), FMath::Abs(RideHeightFactor(.10, .10, Table, true) - 1.0) < 1.e-12);
-        TestTrue(TEXT("Table interpolation at midpoint"),
-            FMath::Abs(RideHeightFactor(.075, .10, Table, true) - .85) < 1.e-12);
-        TestTrue(TEXT("Table clamps below the first knot"), RideHeightFactor(.01, .10, Table, true) == .70);
-        TestTrue(TEXT("Table clamps above the last knot"), RideHeightFactor(.30, .10, Table, true) == .85);
-        TestTrue(TEXT("Unsorted rear table still interpolates"),
-            FMath::Abs(RideHeightFactor(.105, .10, Table, false) - .95) < 1.e-12);
-        const double First = RideHeightFactor(.075, .10, Table, false);
-        const double Second = RideHeightFactor(.075, .10, Table, false);
-        TestTrue(TEXT("Table lookup is repeatable"), First == Second);
-        const FAeroState Ref = LevelState(V300, GT);
-        TestTrue(TEXT("Table changes downforce relative to the analytic map"),
-            FMath::Abs(Evaluate(Ref, Table).DownforceN / Evaluate(Ref, GT).DownforceN - 1.) > 1.e-6);
-    }
-
     // ---- 3. Pitch and roll balance -----------------------------------------
     {
         const FAeroState Ref = LevelState(250. / 3.6, GT);

@@ -17,7 +17,7 @@ bool FTourBrakeAeroTest::RunTest(const FString&)
     {
         UE_LOG(LogTemp, Display, TEXT("TOUR BRAKEAERO %s"), *Text);
     };
-    const FActiveAeroSpec GT3 = FActiveAeroSpec::GT3Race();
+    const FActiveAeroSpec GT3 = FActiveAeroSpec::Su7ActiveAero();
     const FActiveAeroSpec Base = FActiveAeroSpec::Baseline();
 
     // 1. Coast / acceleration aero is identical to the calibrated curves.

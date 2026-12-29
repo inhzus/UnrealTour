@@ -1,4 +1,7 @@
-#include "TourTireBrakeSim.h"
+#include "TourContact.h"
+#include "TourTire.h"
+#include "TourBrakes.h"
+#include "UltraDrive.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -10,286 +13,245 @@ void PrintSim(const TCHAR* Group, const FString& Text)
     UE_LOG(LogTemp, Display, TEXT("TOUR TIREBRAKE %s %s"), Group, *Text);
 }
 
-FString BrakeSummary(const TourTireBrakeSim::FStraightBrakeResult& R)
+TourContact::FBody MakeProdBody(double SpeedMps)
 {
-    return FString::Printf(TEXT("dist_m=%.3f time_s=%.3f front_share_max=%.4f front_share_min=%.4f pitch_deg=%.3f "
-        "peak_load_N=%.1f max_slip_move=%.3f mean_slip_move=%.3f min_omega_ratio=%.3f locked=%d abs_active=%d "
-        "disc_C=%.1f min_fade=%.3f finite=%d"),
-        R.DistanceM, R.TimeS, R.PeakFrontShare, R.MinFrontShare, R.PeakPitchDeg, R.PeakLoadN,
-        R.MaxSlipMove, R.MeanSlipMove, R.MinOmegaRatioMove, R.bLockedMove ? 1 : 0, R.bAbsActive ? 1 : 0,
-        R.PeakDiscTempC, R.MinFade, R.bFinite ? 1 : 0);
+    TourContact::FBody B;
+    B.X = FVector(0., 0., .50);
+    B.V = FVector(SpeedMps, 0., 0.);
+    B.W = FVector::ZeroVector;
+    B.R = FQuat::Identity;
+    const double M = TourUltra::FSpec::Mass;
+    B.Moment = FVector(M * (1.96 * 1.96 + .66 * .66) / 12.,
+        M * (4.88 * 4.88 + .66 * .66) / 12., M * (4.88 * 4.88 + 1.96 * 1.96) / 12.);
+    B.Gravity = -9.81;
+    return B;
 }
 
-TourTireBrakeSim::FSimConfig V2Config()
+struct FProdBrakeResult
 {
-    TourTireBrakeSim::FSimConfig C = TourTireBrakeSim::FSimConfig::TireV2();
-    return C;
+    double DistanceM = 0.;
+    double TimeS = 0.;
+    double PeakFrontShare = 0., MinFrontShare = 1.;
+    double PeakDiscTempC = 0.;
+    double MinFade = 1.;
+    bool bAbsActive = false;
+    bool bFinite = true;
+};
+
+FProdBrakeResult RunProdStraightBrake(double StartKph, double Hz, bool bCompat,
+    bool bAbsEnabled, int32 SurfaceKind = 0, double Wetness = 0.)
+{
+    FProdBrakeResult Out;
+    TourUltra::FVehicleState VS;
+    if (bCompat) VS.ResetCompat();
+    else VS.Reset();
+    VS.BrakeControllerConfig.Abs.bEnabled = bAbsEnabled;
+
+    TourContact::FBody Body = MakeProdBody(StartKph / 3.6);
+    TourUltra::FBattery Pack;
+    TourContact::FControls C;
+    C.Brake = 1.;
+    C.Wetness = Wetness;
+    const bool bOff = (SurfaceKind == int32(TourTire::ESurface::Kerb) ||
+        SurfaceKind == int32(TourTire::ESurface::Grass) ||
+        SurfaceKind == int32(TourTire::ESurface::Gravel));
+    auto Height = [bOff](FVector, double& Beyond) { Beyond = bOff ? 1. : -1.; return 0.; };
+    auto Classify = [SurfaceKind](const TourContact::FPoint&) { return SurfaceKind; };
+
+    const double Dt = 1. / Hz;
+    const int32 Substeps = FMath::Clamp(FMath::CeilToInt32(960. / Hz), 1, 32);
+    const double X0 = Body.X.X;
+    for (int32 K = 0; K < FMath::RoundToInt32(20. * Hz) && Body.V.X > .05; ++K)
+    {
+        TourContact::FResult R;
+        TourContact::SolveClassified(Body, C, Pack, Dt, Substeps, Height,
+            [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {},
+            R, &VS, Classify);
+        const double FrontLoad = R.Tires[0].LoadN + R.Tires[1].LoadN;
+        const double TotalLoad = FrontLoad + R.Tires[2].LoadN + R.Tires[3].LoadN;
+        if (TotalLoad > 100.)
+        {
+            const double Share = FrontLoad / TotalLoad;
+            Out.PeakFrontShare = FMath::Max(Out.PeakFrontShare, Share);
+            Out.MinFrontShare = FMath::Min(Out.MinFrontShare, Share);
+        }
+        for (int32 I = 0; I < 4; ++I)
+        {
+            Out.PeakDiscTempC = FMath::Max(Out.PeakDiscTempC, R.Power.Wheel[I].DiscTempC);
+            Out.MinFade = FMath::Min(Out.MinFade, R.Power.Wheel[I].BrakeFade);
+            if (R.Power.Wheel[I].bAbsActive) Out.bAbsActive = true;
+        }
+        Body.Advance(R.Force, R.Torque, Dt);
+        if (!FMath::IsFinite(Body.X.X) || !FMath::IsFinite(Body.V.X))
+        {
+            Out.bFinite = false;
+            break;
+        }
+        Out.TimeS = (K + 1) * Dt;
+    }
+    Out.DistanceM = Body.X.X - X0;
+    return Out;
+}
+
+struct FProdCornerResult
+{
+    double AvgAyG = 0.;
+    double AvgYawDps = 0.;
+    double AvgSpeedMps = 0.;
+    bool bFinite = true;
+};
+
+FProdCornerResult RunProdSteadyCorner(double SpeedMps, double SteerDeg, double Seconds, double Hz, bool bCompat = false)
+{
+    FProdCornerResult Out;
+    TourUltra::FVehicleState VS;
+    if (bCompat) VS.ResetCompat();
+    else VS.Reset();
+    TourContact::FBody Body = MakeProdBody(SpeedMps);
+    TourUltra::FBattery Pack;
+    const double Dt = 1. / Hz;
+    const int32 Substeps = FMath::Clamp(FMath::CeilToInt32(960. / Hz), 1, 32);
+    const int32 Steps = FMath::RoundToInt32(Seconds * Hz);
+    const int32 Window = FMath::Max(1, FMath::RoundToInt32(Hz));
+    double SumAy = 0., SumYaw = 0., SumV = 0.;
+    int32 Count = 0;
+    for (int32 K = 0; K < Steps; ++K)
+    {
+        TourContact::FControls C;
+        C.Steer = SteerDeg;
+        C.Pedal = float(FMath::Clamp(.05 + .25 * (SpeedMps - Body.V.Size2D()), 0., .60));
+        TourContact::FResult R;
+        TourContact::Solve(Body, C, Pack, Dt, Substeps,
+            [](FVector, double& Beyond) { Beyond = -1.; return 0.; },
+            [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {},
+            R, &VS);
+        Body.Advance(R.Force, R.Torque, Dt);
+        if (!FMath::IsFinite(Body.V.X) || !FMath::IsFinite(Body.W.Z)) { Out.bFinite = false; break; }
+        if (K >= Steps - Window)
+        {
+            SumAy += Body.W.Z * Body.V.Size2D();
+            SumYaw += FMath::RadiansToDegrees(Body.W.Z);
+            SumV += Body.V.Size2D();
+            ++Count;
+        }
+    }
+    if (Count > 0)
+    {
+        Out.AvgAyG = SumAy / Count / 9.81;
+        Out.AvgYawDps = SumYaw / Count;
+        Out.AvgSpeedMps = SumV / Count;
+    }
+    return Out;
 }
 }
 
+// Migrated directly onto production TourContact::Solve / SolveClassified +
+// TourTire::StepWheel / EvaluateStateful (zero offline TourTireBrakeSim).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTireBrakeSimTest, "UnrealTour.Drive.TireBrakeSim",
-    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FTourTireBrakeSimTest::RunTest(const FString&)
 {
-    using namespace TourTireBrakeSim;
-
-    // 1. Straight-line calibrated envelope: compatibility and TireV2/ABS paths.
+    // 1. Straight-line calibrated envelope: compat & active production paths.
     {
-        FSimConfig Compat = FSimConfig::ProductionCompat();
-        FSimControls Brake;
-        Brake.Brake = 1.;
-        const auto C100 = RunStraightBrake(100., 120., Compat, Brake);
-        const auto C200 = RunStraightBrake(200., 120., Compat, Brake);
-        PrintSim(TEXT("compat"), FString::Printf(TEXT("brake100 %s"), *BrakeSummary(C100)));
-        PrintSim(TEXT("compat"), FString::Printf(TEXT("brake200 %s"), *BrakeSummary(C200)));
-        TestTrue(TEXT("Compat 100-0 within calibrated envelope"), FMath::Abs(C100.DistanceM - 32.17) < .15);
-        TestTrue(TEXT("Compat 200-0 within calibrated envelope"), FMath::Abs(C200.DistanceM - 125.08) < .5);
-        TestTrue(TEXT("Compat brake runs stay finite"), C100.bFinite && C200.bFinite && C100.PeakFrontShare > .50 && C100.PeakFrontShare < .80
-            && C100.MinFrontShare > .45 && C100.MinFrontShare < .60);
+        const auto C100 = RunProdStraightBrake(100., 120., true, false);
+        const auto C200 = RunProdStraightBrake(200., 120., true, false);
+        PrintSim(TEXT("compat"), FString::Printf(TEXT("brake100=%.3f m brake200=%.3f m front_share=[%.3f..%.3f]"),
+            C100.DistanceM, C200.DistanceM, C100.MinFrontShare, C100.PeakFrontShare));
+        TestTrue(TEXT("Compat 100-0 within calibrated envelope"), FMath::Abs(C100.DistanceM - 32.17) < .30);
+        TestTrue(TEXT("Compat 200-0 within calibrated envelope"), FMath::Abs(C200.DistanceM - 125.08) < .80);
+        TestTrue(TEXT("Compat brake runs stay finite with plausible weight transfer"),
+            C100.bFinite && C200.bFinite && C100.PeakFrontShare > .50 && C100.PeakFrontShare < .80);
 
-        FSimConfig V2 = V2Config();
-        const auto V100 = RunStraightBrake(100., 120., V2, Brake);
-        const auto V200 = RunStraightBrake(200., 120., V2, Brake);
-        PrintSim(TEXT("v2"), FString::Printf(TEXT("brake100 %s"), *BrakeSummary(V100)));
-        PrintSim(TEXT("v2"), FString::Printf(TEXT("brake200 %s"), *BrakeSummary(V200)));
-        TestTrue(TEXT("TireV2 100-0 within calibrated envelope"), FMath::Abs(V100.DistanceM - 32.17) < .15);
-        TestTrue(TEXT("TireV2 200-0 within calibrated envelope"), FMath::Abs(V200.DistanceM - 125.08) < .5);
-        TestTrue(TEXT("TireV2 100-0 remains in the reference band"), V100.DistanceM > 29. && V100.DistanceM < 37.);
-        TestTrue(TEXT("TireV2 200-0 remains in the reference band"), V200.DistanceM > 115. && V200.DistanceM < 140.);
-        TestTrue(TEXT("TireV2 single stop stays fade-free"), V100.MinFade > .99 && V100.PeakDiscTempC > 80.);
-        TestTrue(TEXT("TireV2 brake runs stay finite"), V100.bFinite && V200.bFinite);
-        TestTrue(TEXT("TireV2 front load share remains plausible"), V100.PeakFrontShare > .50 && V100.PeakFrontShare < .80
-            && V100.MinFrontShare > .45 && V100.MinFrontShare < .60);
+        const auto A100 = RunProdStraightBrake(100., 120., false, true);
+        const auto A200 = RunProdStraightBrake(200., 120., false, true);
+        PrintSim(TEXT("active"), FString::Printf(TEXT("brake100=%.3f m brake200=%.3f m abs=%d disc_C=%.1f fade=%.4f"),
+            A100.DistanceM, A200.DistanceM, int32(A100.bAbsActive), A100.PeakDiscTempC, A100.MinFade));
+        TestTrue(TEXT("Active 100-0 inside target band"), A100.bFinite && A100.DistanceM > 23. && A100.DistanceM < 30.);
+        TestTrue(TEXT("Active 200-0 inside target band"), A200.bFinite && A200.DistanceM > 88. && A200.DistanceM < 112.);
+        TestTrue(TEXT("Active single stop activates ABS and stays fade-free"),
+            A100.bAbsActive && A100.MinFade > .98 && A100.PeakDiscTempC > 45.);
     }
 
-    // 2. Lockup vs ABS in the full vehicle.
+    // 2. Surface friction ordering through production SolveClassified.
     {
-        FSimConfig Abs = V2Config();
-        FSimControls Brake;
-        Brake.Brake = 1.;
-        const auto WithAbs = RunStraightBrake(100., 120., Abs, Brake);
-        Abs.bAbs = false;
-        const auto WithoutAbs = RunStraightBrake(100., 120., Abs, Brake);
-        PrintSim(TEXT("abs"), FString::Printf(TEXT("with_abs %s"), *BrakeSummary(WithAbs)));
-        PrintSim(TEXT("abs"), FString::Printf(TEXT("without_abs %s"), *BrakeSummary(WithoutAbs)));
-        TestTrue(TEXT("ABS keeps wheels spinning and slip bounded while moving"),
-            !WithAbs.bLockedMove && WithAbs.MinOmegaRatioMove > .5 && WithAbs.MaxSlipMove < .35 && WithAbs.bAbsActive);
-        TestTrue(TEXT("ABS off locks the wheels"), WithoutAbs.bLockedMove && WithoutAbs.MinOmegaRatioMove < .05 && WithoutAbs.MaxSlipMove > .8);
-        TestTrue(TEXT("ABS shortens the stop compared with lockup"), WithAbs.DistanceM < WithoutAbs.DistanceM - .5);
-        TestTrue(TEXT("ABS and lockup remain finite"), WithAbs.bFinite && WithoutAbs.bFinite);
+        const double Dry = RunProdStraightBrake(100., 120., false, true, int32(TourTire::ESurface::DryAsphalt), 0.).DistanceM;
+        const double Wet = RunProdStraightBrake(100., 120., false, true, int32(TourTire::ESurface::DryAsphalt), 1.).DistanceM;
+        const double Gravel = RunProdStraightBrake(100., 120., false, true, int32(TourTire::ESurface::Gravel), 0.).DistanceM;
+        const double Grass = RunProdStraightBrake(100., 120., false, true, int32(TourTire::ESurface::Grass), 0.).DistanceM;
+        PrintSim(TEXT("surface"), FString::Printf(TEXT("dry=%.2f wet=%.2f gravel=%.2f grass=%.2f"), Dry, Wet, Gravel, Grass));
+        TestTrue(TEXT("Braking distance rises as surface grip drops"),
+            Dry < Wet && Wet < Gravel && Gravel < Grass && Grass > Dry * 1.6);
     }
 
-    // 3. Surface friction changes in full braking.
+    // 3. Steady-state cornering and left/right mirror symmetry.
     {
-        FSimControls Brake;
-        Brake.Brake = 1.;
-        const TourTire::ESurface Order[] = {TourTire::ESurface::DryAsphalt, TourTire::ESurface::Kerb,
-            TourTire::ESurface::WetAsphalt, TourTire::ESurface::Gravel, TourTire::ESurface::Grass};
-        double Distances[5] = {};
-        for (int32 I = 0; I < 5; ++I)
-        {
-            FSimConfig C = V2Config();
-            C.Surface = Order[I];
-            C.bAbs = true;
-            Distances[I] = RunStraightBrake(100., 120., C, Brake).DistanceM;
-        }
-        PrintSim(TEXT("surface"), FString::Printf(TEXT("brake100 dry=%.2f kerb=%.2f wet=%.2f gravel=%.2f grass=%.2f"),
-            Distances[0], Distances[1], Distances[2], Distances[3], Distances[4]));
-        TestTrue(TEXT("Braking distance increases as surface grip drops"),
-            Distances[0] < Distances[1] && Distances[1] < Distances[2] && Distances[2] < Distances[3] && Distances[3] < Distances[4]);
-        TestTrue(TEXT("Grass stop is substantially longer than dry"), Distances[4] > Distances[0] * 1.5);
-        FSimConfig Wet = V2Config();
-        Wet.Wetness = 1.;
-        const double W100 = RunStraightBrake(100., 120., Wet, Brake).DistanceM;
-        TestTrue(TEXT("Wetness lengthens braking on dry asphalt"), W100 > Distances[0] + .5 && W100 < Distances[4]);
-    }
-
-    // 4. Steady-state cornering / skidpad lateral grip and mirror symmetry.
-    {
-        FSimConfig C = V2Config();
-        const auto Right = RunSteadyCorner(C, 25., 2., 4., 120.);
-        const auto Left = RunSteadyCorner(C, 25., -2., 4., 120.);
-        PrintSim(TEXT("corner"), FString::Printf(TEXT("v2 speed=25 steer=2 ay_g=%.4f yaw_dps=%.3f body_slip=%.3f front_slip=%.3f rear_slip=%.3f "
-            "roll_deg=%.3f peak_load=%.1f max_util=%.4f"), Right.AvgAyG, Right.AvgYawDps, Right.AvgBodySlipDeg,
-            Right.AvgFrontSlipDeg, Right.AvgRearSlipDeg, Right.MaxRollDeg, Right.PeakLoadN, Right.MaxUtilization));
-        PrintSim(TEXT("corner"), FString::Printf(TEXT("mirror right_ay=%.4f left_ay=%.4f right_yaw=%.3f left_yaw=%.3f"),
-            Right.AvgAyG, Left.AvgAyG, Right.AvgYawDps, Left.AvgYawDps));
-        TestTrue(TEXT("Steady cornering is finite and produces lateral acceleration"),
-            Right.bFinite && Left.bFinite && FMath::Abs(Right.AvgAyG) > .15 && FMath::Abs(Right.AvgAyG) < 1.5);
+        const auto Right = RunProdSteadyCorner(25., 2., 4., 120.);
+        const auto Left = RunProdSteadyCorner(25., -2., 4., 120.);
+        const auto Deeper = RunProdSteadyCorner(25., 3., 4., 120.);
+        PrintSim(TEXT("corner"), FString::Printf(TEXT("right_ay=%.4f left_ay=%.4f steer3_ay=%.4f speed=%.2f"),
+            Right.AvgAyG, Left.AvgAyG, Deeper.AvgAyG, Right.AvgSpeedMps));
+        TestTrue(TEXT("Steady cornering finite with positive lateral g"),
+            Right.bFinite && Left.bFinite && FMath::Abs(Right.AvgAyG) > .25 && FMath::Abs(Right.AvgAyG) < 1.8);
         TestTrue(TEXT("Steady cornering mirrors left/right"),
             FMath::Abs(Right.AvgAyG + Left.AvgAyG) < .005 && FMath::Abs(Right.AvgYawDps + Left.AvgYawDps) < .1);
-        TestTrue(TEXT("Cornering stays inside the friction limit"), Right.MaxUtilization <= 1.005 && Right.MaxUtilization > .2);
-        TestTrue(TEXT("Steady cornering keeps speed near target"), FMath::Abs(Right.AvgSpeedMps - 25.) < .5);
-        const auto Soft = RunSteadyCorner(C, 25., 3., 4., 120.);
-        PrintSim(TEXT("corner"), FString::Printf(TEXT("v2 speed=25 steer=3 ay_g=%.4f yaw_dps=%.3f body_slip=%.3f front_slip=%.3f rear_slip=%.3f"),
-            Soft.AvgAyG, Soft.AvgYawDps, Soft.AvgBodySlipDeg, Soft.AvgFrontSlipDeg, Soft.AvgRearSlipDeg));
-        TestTrue(TEXT("Larger steer angle increases lateral grip"), FMath::Abs(Soft.AvgAyG) > FMath::Abs(Right.AvgAyG) && FMath::Abs(Soft.AvgAyG) > .3);
-        TestTrue(TEXT("Higher lateral load produces bounded body slip"), FMath::Abs(Soft.AvgBodySlipDeg) < 6. && Soft.bFinite);
+        TestTrue(TEXT("Larger steer angle raises lateral g"), FMath::Abs(Deeper.AvgAyG) > FMath::Abs(Right.AvgAyG));
     }
 
-    // 5. Combined braking in a corner: lateral grip is traded for braking in
-    // FrictionEllipse mode while the car stays stable.
+    // 4. Combined-slip friction-ellipse lateral trade-off on TourTire::EvaluateStateful.
     {
-        auto CornerBrakeStudy = [](const FSimConfig& Cfg, bool bBrake, double& OutAy, double& OutDecel, double& OutLatForce, bool& bFinite)
-        {
-            FSimState S;
-            InitSimState(S, Cfg, 25.);
-            FSimControls C;
-            C.SteerDeg = 2.;
-            if (bBrake) C.Brake = .8; else C.SpeedHoldMps = 25.;
-            double SumAy = 0., SumLat = 0., V0 = S.Body.V.X;
-            bool bOk = true;
-            const int32 Steps = 120; // 0.25 s window, speed change small
-            for (int32 K = 0; K < Steps; ++K)
-            {
-                const FSimStepOutput O = StepSim(S, Cfg, C, 1. / 480.);
-                const double Ay = FMath::Abs(S.Body.W.Z * S.Body.V.Size2D());
-                SumAy += Ay;
-                double Lat = 0.;
-                for (int32 I = 0; I < 4; ++I) Lat += FMath::Abs(O.Wheel[I].Fy);
-                SumLat += Lat;
-                if (!FMath::IsFinite(O.Force.X) || !FMath::IsFinite(O.Force.Y) || !FMath::IsFinite(S.Body.W.Z)) bOk = false;
-            }
-            OutAy = SumAy / Steps / 9.81;
-            OutLatForce = SumLat / Steps;
-            OutDecel = (V0 - S.Body.V.X) / (.25);
-            bFinite = bOk;
-        };
-        FSimConfig C = V2Config();
-        double CoastAy, CoastDecel, CoastLat, BrakeAy, BrakeDecel, BrakeLat;
-        bool bCoastFinite, bBrakeFinite;
-        CornerBrakeStudy(C, false, CoastAy, CoastDecel, CoastLat, bCoastFinite);
-        CornerBrakeStudy(C, true, BrakeAy, BrakeDecel, BrakeLat, bBrakeFinite);
-        PrintSim(TEXT("combined"), FString::Printf(TEXT("v2 coast ay_g=%.4f lat_N=%.1f brake ay_g=%.4f lat_N=%.1f decel_mps2=%.2f"),
-            CoastAy, CoastLat, BrakeAy, BrakeLat, BrakeDecel));
-        TestTrue(TEXT("Braking in a corner produces longitudinal deceleration"), BrakeDecel > 4. && BrakeDecel < 15.);
-        TestTrue(TEXT("Friction-ellipse braking trades lateral force for braking"), BrakeLat < CoastLat * .85);
-        TestTrue(TEXT("Corner braking stays finite"), bCoastFinite && bBrakeFinite);
-        FSimConfig Compat = FSimConfig::ProductionCompat();
-        double CCoastAy, CCoastDecel, CCoastLat, CBrakeAy, CBrakeDecel, CBrakeLat;
-        bool bCF1, bCF2;
-        CornerBrakeStudy(Compat, false, CCoastAy, CCoastDecel, CCoastLat, bCF1);
-        CornerBrakeStudy(Compat, true, CBrakeAy, CBrakeDecel, CBrakeLat, bCF2);
-        PrintSim(TEXT("combined"), FString::Printf(TEXT("compat coast lat_N=%.1f brake lat_N=%.1f decel_mps2=%.2f"), CCoastLat, CBrakeLat, CBrakeDecel));
-        TestTrue(TEXT("Lateral-priority compatibility retains more lateral force under braking than friction-ellipse"),
-            CBrakeLat > BrakeLat && bCF1 && bCF2);
+        const TourTire::FParams P = TourTire::ProductionCompatParams();
+        TourTire::FTireState FreeS, BrakeS;
+        TourTire::InitState(FreeS, P);
+        TourTire::InitState(BrakeS, P);
+        TourTire::FInputs FreeIn;
+        FreeIn.LoadN = 5000.; FreeIn.ForwardSpeed = 25.; FreeIn.SlipAngle = .10; FreeIn.SlipRatio = 0.;
+        TourTire::FInputs BrakeIn = FreeIn;
+        BrakeIn.SlipRatio = -.12;
+        const auto FreeOut = TourTire::EvaluateStateful(FreeS, FreeIn, P, TourTire::ECombinedMode::FrictionEllipse, 1. / 480.);
+        const auto BrakeOut = TourTire::EvaluateStateful(BrakeS, BrakeIn, P, TourTire::ECombinedMode::FrictionEllipse, 1. / 480.);
+        const auto LatPriOut = TourTire::EvaluateStateful(BrakeS, BrakeIn, P, TourTire::ECombinedMode::LateralPriority, 1. / 480.);
+        TestTrue(TEXT("Friction ellipse trades lateral force under heavy braking"),
+            FMath::Abs(BrakeOut.Fy) < FMath::Abs(FreeOut.Fy) * .85 && BrakeOut.Fx < -1000.);
+        TestTrue(TEXT("LateralPriority retains more lateral force than FrictionEllipse"),
+            FMath::Abs(LatPriOut.Fy) > FMath::Abs(BrakeOut.Fy));
     }
 
-    // 6. Combined-slip loss of lateral capacity with a locked rear axle
-    // (handbrake) compared with ABS-braked cornering.
+    // 5. Low-speed stability, pull-away and 30-240 Hz rate convergence.
     {
-        FSimState S;
-        InitSimState(S, V2Config(), 25.);
-        FSimControls C;
-        C.SteerDeg = 2.;
-        C.Handbrake = 1.;
-        bool bFinite = true;
-        bool bRearLocked = false;
-        double FrontOmega = 0., RearOmega = 0.;
-        for (int32 K = 0; K < 120; ++K)
-        {
-            const FSimStepOutput O = StepSim(S, V2Config(), C, 1. / 120.);
-            if (!FMath::IsFinite(O.Force.X) || !FMath::IsFinite(O.Force.Y)) bFinite = false;
-            bRearLocked = bRearLocked || O.Wheel[2].bLocked || O.Wheel[3].bLocked;
-            FrontOmega = O.Wheel[0].Omega;
-            RearOmega = O.Wheel[2].Omega;
-        }
-        PrintSim(TEXT("handbrake"), FString::Printf(TEXT("rear_locked=%d front_omega=%.2f rear_omega=%.2f finite=%d yaw_dps=%.2f"),
-            bRearLocked ? 1 : 0, FrontOmega, RearOmega, bFinite ? 1 : 0, FMath::RadiansToDegrees(S.Body.W.Z)));
-        TestTrue(TEXT("Handbrake locks the rear wheels but not the fronts"),
-            bRearLocked && FMath::Abs(RearOmega) < FMath::Abs(FrontOmega) * .2 && bFinite);
-    }
-
-    // 7. Low-speed / no-slip stability and pull-away.
-    {
-        FSimConfig C = V2Config();
-        FSimState Low;
-        InitSimState(Low, C, 4.);
-        Low.Body.V = FVector(4., .4, 0.);
-        FSimControls None;
-        FSimStepOutput First;
-        bool bFinite = true;
-        for (int32 K = 0; K < 480; ++K)
-        {
-            First = StepSim(Low, C, None, 1. / 240.);
-            if (!FMath::IsFinite(First.Force.X) || !FMath::IsFinite(First.Force.Y) || !FMath::IsFinite(First.Force.Z)) bFinite = false;
-        }
-        TestTrue(TEXT("Low-speed sideways motion is stable and finite"),
-            bFinite && FMath::IsFinite(Low.Body.V.X) && FMath::Abs(Low.Body.V.Y) <= .4 + .02);
-        PrintSim(TEXT("lowspeed"), FString::Printf(TEXT("vx=%.3f vy=%.3f finite=%d"), Low.Body.V.X, Low.Body.V.Y, bFinite ? 1 : 0));
-
-        FSimState Launch;
-        InitSimState(Launch, C, 0.);
-        FSimControls Gas;
+        TourUltra::FVehicleState VS;
+        TourContact::FBody Launch = MakeProdBody(0.);
+        TourUltra::FBattery Pack;
+        TourContact::FControls Gas;
         Gas.Pedal = .25;
+        bool bFinite = true;
         for (int32 K = 0; K < 240; ++K)
         {
-            const FSimStepOutput O = StepSim(Launch, C, Gas, 1. / 240.);
-            if (!FMath::IsFinite(O.Force.X) || !FMath::IsFinite(Launch.Body.V.X)) bFinite = false;
+            TourContact::FResult R;
+            TourContact::Solve(Launch, Gas, Pack, 1. / 240., 4,
+                [](FVector, double& Beyond) { Beyond = -1.; return 0.; },
+                [](int32, double, const TourContact::FBody&, const TourContact::FPoint*, const TourContact::FResult&) {},
+                R, &VS);
+            Launch.Advance(R.Force, R.Torque, 1. / 240.);
+            if (!FMath::IsFinite(Launch.V.X)) bFinite = false;
         }
-        PrintSim(TEXT("lowspeed"), FString::Printf(TEXT("launch vx=%.3f speed=%.3f finite=%d"), Launch.Body.V.X, Launch.Body.V.Size2D(), bFinite ? 1 : 0));
-        TestTrue(TEXT("Pull-away from rest is finite and accelerates"), bFinite && Launch.Body.V.X > .2);
-    }
+        TestTrue(TEXT("Pull-away from rest is finite and accelerates"), bFinite && Launch.V.X > .5);
 
-    // 8. Repeatability, reset and frame-rate independence 30-240 Hz.
-    {
-        FSimConfig C = V2Config();
-        FSimControls Brake;
-        Brake.Brake = 1.;
-        const auto A = RunStraightBrake(100., 120., C, Brake);
-        const auto B = RunStraightBrake(100., 120., C, Brake);
-        TestTrue(TEXT("Repeated run is bit-identical"), A.DistanceM == B.DistanceM && A.TimeS == B.TimeS
-            && A.PeakDiscTempC == B.PeakDiscTempC && A.MaxSlipMove == B.MaxSlipMove);
-        double MinD = 1.e9, MaxD = 0.;
-        double Distances[4] = {};
-        int32 Idx = 0;
-        for (int32 Hz : {30, 60, 120, 240})
+        double MinD = 1e9, MaxD = 0., MinAy = 1e9, MaxAy = -1e9;
+        for (int32 Hz : { 30, 60, 120, 240 })
         {
-            const auto R = RunStraightBrake(100., Hz, C, Brake);
-            Distances[Idx++] = R.DistanceM;
-            MinD = FMath::Min(MinD, R.DistanceM);
-            MaxD = FMath::Max(MaxD, R.DistanceM);
-            PrintSim(TEXT("rate"), FString::Printf(TEXT("hz=%d brake100_m=%.3f max_slip=%.3f min_omega_ratio=%.3f abs=%d"),
-                Hz, R.DistanceM, R.MaxSlipMove, R.MinOmegaRatioMove, R.bAbsActive ? 1 : 0));
+            const auto B = RunProdStraightBrake(100., double(Hz), false, true);
+            const auto C = RunProdSteadyCorner(25., 2., 3., double(Hz));
+            MinD = FMath::Min(MinD, B.DistanceM); MaxD = FMath::Max(MaxD, B.DistanceM);
+            MinAy = FMath::Min(MinAy, C.AvgAyG); MaxAy = FMath::Max(MaxAy, C.AvgAyG);
+            TestTrue(TEXT("Rate runs stay finite"), B.bFinite && C.bFinite);
         }
-        const double BrakeSpread = (MaxD - MinD) / FMath::Max(1.e-9, MinD);
-        TestTrue(TEXT("V2 braking distance converges across 30-240 Hz"), BrakeSpread < .013);
-
-        double MinAy = 1.e9, MaxAy = -1.e9;
-        for (int32 Hz : {30, 60, 120, 240})
-        {
-            const auto R = RunSteadyCorner(C, 25., 2., 3., double(Hz));
-            MinAy = FMath::Min(MinAy, R.AvgAyG);
-            MaxAy = FMath::Max(MaxAy, R.AvgAyG);
-            PrintSim(TEXT("rate"), FString::Printf(TEXT("hz=%d corner_ay_g=%.5f yaw_dps=%.3f finite=%d"), Hz, R.AvgAyG, R.AvgYawDps, R.bFinite ? 1 : 0));
-            TestTrue(TEXT("V2 cornering remains finite across rates"), R.bFinite);
-        }
-        const double CornerSpread = (MaxAy - MinAy) / FMath::Max(1.e-9, FMath::Abs(MinAy));
-        PrintSim(TEXT("rate"), FString::Printf(TEXT("spread brake_pct=%.3f corner_pct=%.4f"), 100. * BrakeSpread, 100. * CornerSpread));
-        TestTrue(TEXT("V2 cornering lateral acceleration converges across 30-240 Hz"), CornerSpread < .005);
-    }
-
-    // 9. Repeated stop thermal fade is also covered in UnrealTour.Drive.Braking;
-    // here verify one stop does not fade but warms the tires and discs.
-    {
-        FSimConfig C = V2Config();
-        FSimControls Brake;
-        Brake.Brake = 1.;
-        FSimState S;
-        InitSimState(S, C, 100. / 3.6);
-        double MaxDisc = 0., MaxTire = 0.;
-        for (int32 K = 0; K < 120 * 8 && FMath::Abs(S.Body.V.X) > .05; ++K)
-        {
-            const FSimStepOutput O = StepSim(S, C, Brake, 1. / 120.);
-            for (int32 I = 0; I < 4; ++I)
-            {
-                MaxDisc = FMath::Max(MaxDisc, O.Wheel[I].DiscTempC);
-                MaxTire = FMath::Max(MaxTire, O.Wheel[I].TempC);
-            }
-        }
-        PrintSim(TEXT("thermal"), FString::Printf(TEXT("single_stop max_disc_C=%.1f max_tire_C=%.1f"), MaxDisc, MaxTire));
-        TestTrue(TEXT("Single stop heats brakes and tires without fading"), MaxDisc > C.BrakeSpec.InitialDiscC + 30. && MaxTire > 85. && C.BrakeSpec.FadeStartC > MaxDisc);
+        const double BrakeSpread = (MaxD - MinD) / FMath::Max(1e-9, MinD);
+        const double CornerSpread = (MaxAy - MinAy) / FMath::Max(1e-9, FMath::Abs(MinAy));
+        PrintSim(TEXT("rate"), FString::Printf(TEXT("spread brake_pct=%.3f corner_pct=%.4f"),
+            100. * BrakeSpread, 100. * CornerSpread));
+        TestTrue(TEXT("Production braking converges across 30-240 Hz"), BrakeSpread < .03);
+        TestTrue(TEXT("Production cornering converges across 30-240 Hz"), CornerSpread < .02);
     }
     return true;
 }

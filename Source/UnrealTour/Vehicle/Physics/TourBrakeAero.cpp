@@ -49,7 +49,7 @@ TourAero::FAeroState MakeAeroState(const FAeroBrakeInput& In, const FActiveAeroS
 }
 }
 
-FActiveAeroSpec FActiveAeroSpec::GT3Race()
+FActiveAeroSpec FActiveAeroSpec::Su7ActiveAero()
 {
     FActiveAeroSpec S;
     S.AirDensity = Constants::DefaultAirDensityKgM3;

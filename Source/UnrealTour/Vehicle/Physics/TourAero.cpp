@@ -5,8 +5,6 @@ namespace TourAero
 namespace
 {
     // Named SI clamping and map calibration constants (zero inline magic numbers).
-    inline constexpr double TableFactorMin = 0.05;         // dimensionless, [Tuned] lower clamp for ride-height LUT
-    inline constexpr double TableFactorMax = 5.0;          // dimensionless, [Tuned] upper clamp for ride-height LUT
     inline constexpr double MinRefHeightM = 1.e-4;         // m, [Tuned] valid positive reference ride-height floor
     inline constexpr double AttitudePitchMaxRad = 0.35;    // rad (~20 deg), [Tuned] aero pitch input clamp
     inline constexpr double AttitudeRollMaxRad = 0.35;     // rad (~20 deg), [Tuned] aero roll input clamp
@@ -24,7 +22,7 @@ namespace
     inline constexpr double MinWheelbaseM = 0.50;          // m, [Tuned] denominator safety floor for rake angle calculation
     inline constexpr double LevelCoolantTempC = 25.0;      // degC, [Real] ambient closed-duct reference coolant temperature
     inline constexpr double LegacySu7RideHeightRefM = 0.10;// m, [Real] SU7 road-car static aero reference ride height
-    inline constexpr double TableSpanEpsM = 1.e-12;        // m, [Tuned] minimum ride-height LUT knot spacing
+    inline constexpr double WindMagEpsMps = 1.e-12;          // m/s, [Tuned] minimum wind speed magnitude guard
     inline constexpr double StallSpanEpsM = 1.e-9;         // m, [Tuned] denominator guard for legacy stall smoothstep
     inline constexpr double TaperSpanEpsM = 1.e-9;         // m, [Tuned] denominator guard for wake cosine taper
     inline constexpr double CoolTempSpanEpsC = 1.e-6;      // C, [Tuned] denominator guard for coolant thermostat ramp
@@ -115,38 +113,6 @@ namespace
             McLaren720SAero::SideForceCoeff, McLaren720SAero::YawFrontBalanceShiftPerRad
         },
     };
-
-    double TableFactor(const TArray<FAeroMapPoint>& Curve, double HeightM)
-    {
-        if (Curve.Num() == 0) return 1.;
-        if (Curve.Num() == 1) return FMath::Max(TableFactorMin, Curve[0].Factor);
-        // The map is a setup-time table; sort a local copy only if needed so
-        // evaluation is always deterministic and robust to unsorted input.
-        const TArray<FAeroMapPoint>* Source = &Curve;
-        TArray<FAeroMapPoint> Sorted;
-        bool bSorted = true;
-        for (int32 I = 1; I < Curve.Num(); ++I)
-            if (Curve[I].HeightM < Curve[I - 1].HeightM) { bSorted = false; break; }
-        if (!bSorted)
-        {
-            Sorted = Curve;
-            Sorted.Sort([](const FAeroMapPoint& A, const FAeroMapPoint& B) { return A.HeightM < B.HeightM; });
-            Source = &Sorted;
-        }
-        const TArray<FAeroMapPoint>& P = *Source;
-        if (HeightM <= P[0].HeightM) return FMath::Clamp(P[0].Factor, TableFactorMin, TableFactorMax);
-        if (HeightM >= P.Last().HeightM) return FMath::Clamp(P.Last().Factor, TableFactorMin, TableFactorMax);
-        for (int32 I = 1; I < P.Num(); ++I)
-        {
-            if (HeightM <= P[I].HeightM)
-            {
-                const double Span = P[I].HeightM - P[I - 1].HeightM;
-                const double T = Span > TableSpanEpsM ? (HeightM - P[I - 1].HeightM) / Span : 0.;
-                return FMath::Clamp(FMath::Lerp(P[I - 1].Factor, P[I].Factor, T), TableFactorMin, TableFactorMax);
-            }
-        }
-        return 1.;
-    }
 }
 
 void GetStaticRideHeightsM(ETourVehicleId Id, double& OutFrontM, double& OutRearM)
@@ -311,18 +277,9 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile,
 
 double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool bFront, bool* bStalled)
 {
+    (void)bFront;
     if (bStalled) *bStalled = false;
     if (!FMath::IsFinite(HeightM) || !FMath::IsFinite(RefM) || !(RefM > MinRefHeightM)) return 1.;
-    if (Map.bUseRideHeightTable)
-    {
-        const TArray<FAeroMapPoint>& Table = bFront ? Map.FrontRideHeightCurve : Map.RearRideHeightCurve;
-        if (Table.Num() >= 2)
-        {
-            if (bStalled && Map.RideHeightSensitivity > 0.)
-                *bStalled = HeightM < Map.StallRideHeightM;
-            return TableFactor(Table, HeightM);
-        }
-    }
     if (Map.RideHeightSensitivity == 0.) return 1.;
     const double NormSpanM = (Map.GroundEffectRefSpanM > MinRefHeightM) ? Map.GroundEffectRefSpanM : RefM;
     double Factor;
@@ -431,7 +388,7 @@ FAeroEnvironment FAeroEnvironment::FromAltitudeAndTemp(double InAltitudeM, doubl
     if (FMath::IsFinite(InWindWorldMps.X) && FMath::IsFinite(InWindWorldMps.Y) && FMath::IsFinite(InWindWorldMps.Z))
     {
         const double WindMag = InWindWorldMps.Size();
-        Env.WindWorldMps = (WindMag > MaxWindSpeedMps && WindMag > TableSpanEpsM)
+        Env.WindWorldMps = (WindMag > MaxWindSpeedMps && WindMag > WindMagEpsMps)
             ? (InWindWorldMps * (MaxWindSpeedMps / WindMag))
             : InWindWorldMps;
     }

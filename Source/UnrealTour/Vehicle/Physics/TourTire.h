@@ -407,14 +407,14 @@ FOutputs EvaluateStateful(FTireState& State, const FInputs& In, const FParams& P
 void StepState(FTireState& State, const FInputs& In, const FOutputs& Out,
     const FParams& Params, double Dt);
 
-// Physics 1.1 Pillar B: Pure SI condition-only update (Wear, Grain, HeatCycles,
-// AccumulatedSlipEnergyJ, AgeSeconds, LastWearScale) driven by an externally
-// owned effective tread temperature (e.g., GT3 3-Zone MF6.2 thermal SSOT).
-// Skips the redundant 2-node thermal ODE and ideal-gas pressure integration
-// while preserving identical wear, cold graining, heat-cycle counting, and
-// optional overheat wear acceleration (e.g., WHB >85 C 2.5x dry-line wear).
+// Physics 1.1 Pillar B / Physics 2.0 Wave 1: Pure SI condition-only update
+// (Grain, HeatCycles, AccumulatedSlipEnergyJ, AgeSeconds, LastWearScale, and
+// optional scalar Wear when bAdvanceWear is true). On the live 960 Hz GT3 path,
+// MF6.2 Thermal3Zone.ZoneWear[0..2] is the sole wear SSOT and calls this with
+// bAdvanceWear = false so wear is never computed twice.
 void StepConditionOnly(FTireState& State, double SlipPowerW, double EffectiveTreadC,
-    const FParams& Params, double Dt, double WearRateMultiplier = 1.0);
+    const FParams& Params, double Dt, double WearRateMultiplier = 1.0,
+    bool bAdvanceWear = true);
 
 // Force-request combined-slip helper for compatibility with TourUltra::Step's
 // ideal ABS/TCS path. Lateral force is independent of the longitudinal request;

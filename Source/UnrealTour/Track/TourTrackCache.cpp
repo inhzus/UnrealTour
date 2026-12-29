@@ -25,6 +25,7 @@ namespace
     constexpr uint32 SpaGroundMaskBuilderVer = 2u;       // Wave 1: 75 cm GroundMask pitch
     constexpr uint32 CircuitGroundMaskBuilderVer = 3u;   // Wave 1: 75 cm GroundMask pitch
     constexpr uint32 CircuitGeometryBuilderVer = 8u;     // Track 1.0 Wave 1: 3D arc-length UV3 on Road/Kerbs for stretch-free kerb slopes
+    constexpr uint32 MonzaTerrainCollisionVer = 3u;      // Perf 1.4-A3: Monza TerrainCollision corridor filter (32 m bit-identical inner + outer buffer ring)
     constexpr uint32 DrainageFieldBuilderVer = 1u;       // Wave 1A: 2048x64 static drainage & rain-exposure bake
 
     struct FCacheFileHeader
@@ -618,6 +619,10 @@ uint64 ComputeCircuitGeometryBuilderHash(
 {
     uint64 H = ComputeCircuitGroundMaskHash(CircuitId, Survey, TerrainFallbackRelPath);
     H = HashBytes64(&CircuitGeometryBuilderVer, sizeof(CircuitGeometryBuilderVer), H);
+    if (CircuitId == TourTrackRegistry::ETourCircuitId::MonzaGP)
+    {
+        H = HashBytes64(&MonzaTerrainCollisionVer, sizeof(MonzaTerrainCollisionVer), H);
+    }
     if (!Survey.HalfWidthsCm.IsEmpty())
     {
         H = HashBytes64(Survey.HalfWidthsCm.GetData(), int64(Survey.HalfWidthsCm.Num()) * int64(sizeof(double)), H);

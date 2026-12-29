@@ -265,8 +265,6 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT"));
     Enqueue(TEXT("/Game/Rendering/T_RainLens_VoronoiLUT.T_RainLens_VoronoiLUT"));
     Enqueue(TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume"));
-    Enqueue(TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets"));
-    Enqueue(TEXT("/Game/Rendering/M_TourRainSplashMist.M_TourRainSplashMist"));
     Enqueue(TEXT("/Game/Rendering/M_TireWetSpray.M_TireWetSpray"));
     Enqueue(TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens"));
     Enqueue(TEXT("/Game/UnrealTour/VFX/NS_TourRainGPU.NS_TourRainGPU"));
@@ -275,6 +273,10 @@ void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId Circu
     Enqueue(TEXT("/Game/UnrealTour/VFX/M_TourRainMicroSplash.M_TourRainMicroSplash"));
     Enqueue(TEXT("/Game/UnrealTour/VFX/T_RainRipple_4Ch.T_RainRipple_4Ch"));
     Enqueue(TEXT("/Game/Track/MI_CatchFenceWire.MI_CatchFenceWire"));
+    // Perf 1.4-A4: Live Circuit Wave 1A dynamic FIA marshal LED & split windsock assets.
+    Enqueue(TEXT("/Game/Track/ArchKit/Materials/M_MarshalLED_Dynamic.M_MarshalLED_Dynamic"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_WindsockCone.SM_ArchKit_FIA_WindsockCone"));
+    Enqueue(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_WindsockMast.SM_ArchKit_FIA_WindsockMast"));
     if (CircuitId == TourTrackRegistry::ETourCircuitId::SilverstoneGP)
     {
         Enqueue(TEXT("/Game/Track/MI_GrassTuft_Silverstone.MI_GrassTuft_Silverstone"));

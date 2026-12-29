@@ -39,7 +39,7 @@
 #include "NiagaraNodeOutput.h"
 #include "NiagaraNodeCustomHlsl.h"
 #include "NiagaraSpriteRendererProperties.h"
-#include "NiagaraDataInterfaceCollisionQuery.h"
+#include "NiagaraDataInterface.h"
 #include "NiagaraExternalSystemEditorUtilities.h"
 #include "EdGraphSchema_Niagara.h"
 
@@ -83,11 +83,12 @@ namespace TourRainNiagaraBuilder
 
 	// Creates a reusable UNiagaraScript module asset containing a single UNiagaraNodeCustomHlsl
 	// wired cleanly between the ParameterMap input and output nodes (plus an optional
-	// UNiagaraDataInterfaceCollisionQuery input for GPU SceneDepth collision).
+	// UNiagaraDataInterfaceGBuffer input for GPU SceneDepth/WorldNormal collision without
+	// triggering GlobalDistanceFieldUpdate).
 	static UNiagaraScript* CreateCustomHlslModuleScript(
 		const FString& ScriptName,
 		const FString& HlslCode,
-		bool bIncludeCollisionQueryDI,
+		bool bIncludeGBufferDI,
 		FAutomationTestBase* Test)
 	{
 		UNiagaraScript* TemplateModule = LoadObject<UNiagaraScript>(nullptr, DefaultModuleAssetPath);
@@ -95,6 +96,17 @@ namespace TourRainNiagaraBuilder
 		{
 			if (Test) Test->AddError(FString::Printf(TEXT("Failed to load Niagara DefaultModule at %s"), DefaultModuleAssetPath));
 			return nullptr;
+		}
+
+		UClass* GBufferDIClass = nullptr;
+		if (bIncludeGBufferDI)
+		{
+			GBufferDIClass = LoadClass<UNiagaraDataInterface>(nullptr, TEXT("/Script/Niagara.NiagaraDataInterfaceGBuffer"));
+			if (!GBufferDIClass)
+			{
+				if (Test) Test->AddError(TEXT("Failed to resolve /Script/Niagara.NiagaraDataInterfaceGBuffer class"));
+				return nullptr;
+			}
 		}
 
 		const FString PkgName = FString::Printf(TEXT("%s/%s"), VfxPackageRoot, *ScriptName);
@@ -186,14 +198,14 @@ namespace TourRainNiagaraBuilder
 		// Configure Signature inputs/outputs before Finalize() calls AllocateDefaultPins().
 		FNiagaraFunctionSignature Sig;
 		Sig.Name = FName(*ScriptName);
-		Sig.bSupportsCPU = true;
+		Sig.bSupportsCPU = !bIncludeGBufferDI;
 		Sig.bSupportsGPU = true;
 		Sig.Inputs.Add(FNiagaraVariable(FNiagaraTypeDefinition::GetParameterMapDef(), TEXT("Map")));
-		if (bIncludeCollisionQueryDI)
+		if (bIncludeGBufferDI)
 		{
 			Sig.Inputs.Add(FNiagaraVariable(
-				FNiagaraTypeDefinition(UNiagaraDataInterfaceCollisionQuery::StaticClass()),
-				TEXT("CollisionQuery")));
+				FNiagaraTypeDefinition(GBufferDIClass),
+				TEXT("GBuffer")));
 		}
 		Sig.Outputs.Add(FNiagaraVariable(FNiagaraTypeDefinition::GetParameterMapDef(), TEXT("Map")));
 		HlslNode->Signature = Sig;
@@ -219,12 +231,12 @@ namespace TourRainNiagaraBuilder
 		}
 		UEdGraphPin* HlslMapIn = nullptr;
 		UEdGraphPin* HlslMapOut = nullptr;
-		UEdGraphPin* HlslCollIn = nullptr;
+		UEdGraphPin* HlslGBufferIn = nullptr;
 		for (UEdGraphPin* P : HlslNode->Pins)
 		{
 			if (P->Direction == EGPD_Input && P->PinName == TEXT("Map")) HlslMapIn = P;
 			else if (P->Direction == EGPD_Output && P->PinName == TEXT("Map")) HlslMapOut = P;
-			else if (P->Direction == EGPD_Input && P->PinName == TEXT("CollisionQuery")) HlslCollIn = P;
+			else if (P->Direction == EGPD_Input && P->PinName == TEXT("GBuffer")) HlslGBufferIn = P;
 		}
 
 		if (!SrcMapOut || !DstMapIn || !HlslMapIn || !HlslMapOut)
@@ -236,7 +248,7 @@ namespace TourRainNiagaraBuilder
 		Schema->TryCreateConnection(SrcMapOut, HlslMapIn);
 		Schema->TryCreateConnection(HlslMapOut, DstMapIn);
 
-		if (bIncludeCollisionQueryDI && HlslCollIn)
+		if (bIncludeGBufferDI && HlslGBufferIn)
 		{
 			FGraphNodeCreator<UNiagaraNodeInput> DiCreator(*Graph);
 			UNiagaraNodeInput* DiNode = DiCreator.CreateNode(false);
@@ -244,18 +256,18 @@ namespace TourRainNiagaraBuilder
 			DiNode->NodePosY = 180;
 			DiNode->Usage = ENiagaraInputNodeUsage::Parameter;
 			DiNode->Input = FNiagaraVariable(
-				FNiagaraTypeDefinition(UNiagaraDataInterfaceCollisionQuery::StaticClass()),
-				TEXT("Module.CollisionQuery"));
+				FNiagaraTypeDefinition(GBufferDIClass),
+				TEXT("Module.GBuffer"));
 			DiNode->ExposureOptions.bExposed = 1;
 			DiNode->ExposureOptions.bRequired = 0;
 			DiNode->ExposureOptions.bCanAutoBind = 0;
 			DiNode->ExposureOptions.bHidden = 0;
 
-			UNiagaraDataInterfaceCollisionQuery* CollDI =
-				NewObject<UNiagaraDataInterfaceCollisionQuery>(DiNode, TEXT("CollisionQueryDI"), RF_Transactional);
+			UNiagaraDataInterface* GBufferDI =
+				NewObject<UNiagaraDataInterface>(DiNode, GBufferDIClass, TEXT("GBufferDI"), RF_Transactional);
 			if (FObjectPropertyBase* DiProp = FindFProperty<FObjectPropertyBase>(UNiagaraNodeInput::StaticClass(), TEXT("DataInterface")))
 			{
-				DiProp->SetObjectPropertyValue_InContainer(DiNode, CollDI);
+				DiProp->SetObjectPropertyValue_InContainer(DiNode, GBufferDI);
 			}
 			DiCreator.Finalize();
 
@@ -263,7 +275,7 @@ namespace TourRainNiagaraBuilder
 			{
 				if (P->Direction == EGPD_Output)
 				{
-					Schema->TryCreateConnection(P, HlslCollIn);
+					Schema->TryCreateConnection(P, HlslGBufferIn);
 					break;
 				}
 			}
@@ -406,13 +418,33 @@ float3 Rel = Pos - BoxCenter;
 Rel = frac(Rel / BoxSize + 0.5) * BoxSize - 0.5 * BoxSize;
 Pos = BoxCenter + Rel;
 
-// GPU SceneDepth occlusion + Suzuka/Monza overhead bridge shelter mask
+// GPU SceneDepth occlusion via GBuffer DI (RequiresDepthBuffer=true, RequiresGlobalDistanceField=false)
+// + Suzuka/Monza overhead bridge shelter mask
 float SceneDepth = -1.0;
-float3 CamPosW = User.CameraPos;
 bool bInsideView = false;
-float3 HitPosW = float3(0.0, 0.0, 0.0);
-float3 HitNormalW = float3(0.0, 0.0, 1.0);
-CollisionQuery.QuerySceneDepthGPU(Pos, SceneDepth, CamPosW, bInsideView, HitPosW, HitNormalW);
+#if GPU_SIMULATION
+{
+    FLWCVector3 LwcSamplePos = MakeLWCVector3(GetEngineOwnerLWCTile(), Pos);
+    float4 SamplePosition = float4(LWCToFloat(LWCAdd(LwcSamplePos, PrimaryView.TileOffset.PreViewTranslation)), 1.0);
+    float4 ClipPosition = mul(SamplePosition, View.TranslatedWorldToClip);
+    if (ClipPosition.w > 0.0001)
+    {
+        float2 ScreenPosition = ClipPosition.xy / ClipPosition.w;
+        if (all(abs(ScreenPosition.xy) <= float2(1.0, 1.0)))
+        {
+            bInsideView = true;
+            float2 ViewportUV = float2(ScreenPosition.x * 0.5 + 0.5, -ScreenPosition.y * 0.5 + 0.5);
+            bool bDepthValid = false;
+            float SampledDepth = -1.0;
+            GBuffer.DecodeDepth(ViewportUV, true, bDepthValid, SampledDepth);
+            if (bDepthValid)
+            {
+                SceneDepth = SampledDepth;
+            }
+        }
+    }
+}
+#endif
 
 float3 ToDrop = Pos - User.CameraPos;
 float DistCm = max(length(ToDrop), 1.0);
@@ -591,13 +623,33 @@ float3 Rel = Pos - BoxCenter;
 Rel = frac(Rel / BoxSize + 0.5) * BoxSize - 0.5 * BoxSize;
 Pos = BoxCenter + Rel;
 
-// 4. Real GPU SceneDepth collision + overhead bridge shelter occlusion (Suzuka Crossover / Monza)
+// 4. Real GPU SceneDepth collision via GBuffer DI (0 GlobalDistanceFieldUpdate cost)
+//    + overhead bridge shelter occlusion (Suzuka Crossover / Monza)
 float SceneDepth = -1.0;
-float3 CamPosW = User.CameraPos;
 bool bInsideView = false;
-float3 HitPosW = float3(0.0, 0.0, 0.0);
-float3 HitNormalW = float3(0.0, 0.0, 1.0);
-CollisionQuery.QuerySceneDepthGPU(Pos, SceneDepth, CamPosW, bInsideView, HitPosW, HitNormalW);
+#if GPU_SIMULATION
+{
+    FLWCVector3 LwcSamplePos = MakeLWCVector3(GetEngineOwnerLWCTile(), Pos);
+    float4 SamplePosition = float4(LWCToFloat(LWCAdd(LwcSamplePos, PrimaryView.TileOffset.PreViewTranslation)), 1.0);
+    float4 ClipPosition = mul(SamplePosition, View.TranslatedWorldToClip);
+    if (ClipPosition.w > 0.0001)
+    {
+        float2 ScreenPosition = ClipPosition.xy / ClipPosition.w;
+        if (all(abs(ScreenPosition.xy) <= float2(1.0, 1.0)))
+        {
+            bInsideView = true;
+            float2 ViewportUV = float2(ScreenPosition.x * 0.5 + 0.5, -ScreenPosition.y * 0.5 + 0.5);
+            bool bDepthValid = false;
+            float SampledDepth = -1.0;
+            GBuffer.DecodeDepth(ViewportUV, true, bDepthValid, SampledDepth);
+            if (bDepthValid)
+            {
+                SceneDepth = SampledDepth;
+            }
+        }
+    }
+}
+#endif
 
 float3 ToDrop = Pos - User.CameraPos;
 float DistCm = max(length(ToDrop), 1.0);
@@ -742,11 +794,43 @@ float3 ProbePos = User.CameraPos
     + User.CameraUp * (VerticalFrac * VertSpanCm);
 
 float SceneDepth = -1.0;
-float3 CamPosW = User.CameraPos;
 bool bInsideView = false;
 float3 HitPosW = float3(0.0, 0.0, 0.0);
 float3 HitNormalW = float3(0.0, 0.0, 1.0);
-CollisionQuery.QuerySceneDepthGPU(ProbePos, SceneDepth, CamPosW, bInsideView, HitPosW, HitNormalW);
+#if GPU_SIMULATION
+{
+    float3 LwcTile = GetEngineOwnerLWCTile();
+    FLWCVector3 LwcSamplePos = MakeLWCVector3(LwcTile, ProbePos);
+    float4 SamplePosition = float4(LWCToFloat(LWCAdd(LwcSamplePos, PrimaryView.TileOffset.PreViewTranslation)), 1.0);
+    float4 ClipPosition = mul(SamplePosition, View.TranslatedWorldToClip);
+    if (ClipPosition.w > 0.0001)
+    {
+        float2 ScreenPosition = ClipPosition.xy / ClipPosition.w;
+        if (all(abs(ScreenPosition.xy) <= float2(1.0, 1.0)))
+        {
+            bInsideView = true;
+            float2 ViewportUV = float2(ScreenPosition.x * 0.5 + 0.5, -ScreenPosition.y * 0.5 + 0.5);
+            bool bDepthValid = false;
+            float SampledDepth = -1.0;
+            GBuffer.DecodeDepth(ViewportUV, true, bDepthValid, SampledDepth);
+            bool bNormalValid = false;
+            float3 SampledNormal = float3(0.0, 0.0, 1.0);
+            GBuffer.DecodeWorldNormal(ViewportUV, true, bNormalValid, SampledNormal);
+            if (bDepthValid)
+            {
+                SceneDepth = SampledDepth;
+                FLWCVector3 WorldPosition = WorldPositionFromSceneDepth(ScreenPosition.xy, SceneDepth);
+                LWCSetTile(WorldPosition, LWCGetTile(WorldPosition) - LwcTile);
+                HitPosW = LWCToFloat(WorldPosition);
+                if (bNormalValid)
+                {
+                    HitNormalW = SampledNormal;
+                }
+            }
+        }
+    }
+}
+#endif
 
 bool bUnderBridge = (HitPosW.x >= User.ShelterMin.x && HitPosW.x <= User.ShelterMax.x &&
                      HitPosW.y >= User.ShelterMin.y && HitPosW.y <= User.ShelterMax.y &&

@@ -365,7 +365,6 @@ bool FTourPerf13GuardrailTest::RunTest(const FString&)
 		const TCHAR* ExpectedQueuedAssets[] = {
 			TEXT("/Game/Rendering/T_TireWetSpray_NoiseLUT.T_TireWetSpray_NoiseLUT"),
 			TEXT("/Game/Rendering/T_RainLens_VoronoiLUT.T_RainLens_VoronoiLUT"),
-			TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets"),
 			TEXT("/Game/Rendering/T_IES_GT3_Endurance.T_IES_GT3_Endurance"),
 			TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo"),
 			TEXT("/Game/Surface/M_DynamicSkidmark.M_DynamicSkidmark"),

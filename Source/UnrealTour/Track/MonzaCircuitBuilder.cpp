@@ -1410,32 +1410,141 @@ void BuildMonzaGeometry(const FTourCircuitSurvey& Survey, FMonzaBuildGeometry& O
                 }
             }
 
-            // Hidden Off-Track Chaos TerrainCollision (Sec 5): 32 m far / 8 m near
+            // Hidden Off-Track Chaos TerrainCollision (Sec 5): corridor-filtered mesh
+            // Perf 1.4-A3: Retain every 32 m quad touching the 110 m NearCellTier corridor plus
+            // a 1-cell (16 m) outer halo (>= 126 m from centerline vs <= 42 m max Monza outer wall)
+            // instead of emitting the entire 7.04 km x 7.04 km Parco di Monza woodland.
+            // Strictly preserve original 32 m (Step = 2) quads everywhere within NearCellTier == 2
+            // (<= 52 m, covering road, kerbs, runoffs, gravel, and barriers) so FTourTiles
+            // LargeFaceSpanCm (> 20 m) filtering and AsphaltCells remain 100% bit-identical
+            // (0.000 s lap drift); apply 3x3 (10.67 m) subdivision only in the outer 52..110 m
+            // off-track buffer ring (strictly outside all barriers).
             {
                 const int32 Step = 2;
                 const int32 GX = (NX - 1) / Step + 1;
                 const int32 GY = (NY - 1) / Step + 1;
+                const int32 QuadX = GX - 1;
+                const int32 QuadY = GY - 1;
+                constexpr int32 OuterSub = 3;
+                constexpr int32 OuterStride = OuterSub + 1;
+
+                TArray<uint8> ActiveQuad;
+                ActiveQuad.SetNumZeroed(QuadX * QuadY);
+                TArray<uint8> ActiveVert;
+                ActiveVert.SetNumZeroed(GX * GY);
+
+                struct FOuterBufferCell
+                {
+                    int32 Jx = 0, Jy = 0;
+                    double X0 = 0.0, Y0 = 0.0, X1 = 0.0, Y1 = 0.0;
+                    double SubZ[OuterStride * OuterStride];
+                };
+                TArray<FOuterBufferCell> OuterBufferCells;
+                OuterBufferCells.Reserve(1024);
+
+                int32 CoarseQuadCount = 0;
+                for (int32 Jy = 0; Jy < QuadY; ++Jy)
+                {
+                    const int32 Cy0 = FMath::Min(Jy * Step, CellY - 1);
+                    const int32 Cy1 = FMath::Min(Cy0 + 1, CellY - 1);
+                    const int32 CyMin = FMath::Max(0, Jy * Step - 1);
+                    const int32 CyMax = FMath::Min(CellY - 1, Jy * Step + Step);
+                    for (int32 Jx = 0; Jx < QuadX; ++Jx)
+                    {
+                        const int32 Cx0 = FMath::Min(Jx * Step, CellX - 1);
+                        const int32 Cx1 = FMath::Min(Cx0 + 1, CellX - 1);
+                        const uint8 T00 = NearCellTier[Cy0 * CellX + Cx0];
+                        const uint8 T10 = NearCellTier[Cy0 * CellX + Cx1];
+                        const uint8 T01 = NearCellTier[Cy1 * CellX + Cx0];
+                        const uint8 T11 = NearCellTier[Cy1 * CellX + Cx1];
+                        const bool bInnerTrackZone = (T00 == 2u) || (T10 == 2u) || (T01 == 2u) || (T11 == 2u);
+                        const bool bOuterNearRing = !bInnerTrackZone && ((T00 == 1u) || (T10 == 1u) || (T01 == 1u) || (T11 == 1u));
+
+                        if (bOuterNearRing)
+                        {
+                            ActiveQuad[Jy * QuadX + Jx] = 2u;
+                            FOuterBufferCell& C = OuterBufferCells.AddDefaulted_GetRef();
+                            C.Jx = Jx;
+                            C.Jy = Jy;
+                            C.X0 = Grid.BoundsCm.Min.X + double(Cx0) * Grid.CellCm;
+                            C.Y0 = Grid.BoundsCm.Min.Y + double(Cy0) * Grid.CellCm;
+                            C.X1 = Grid.BoundsCm.Min.X + double(FMath::Min(Cx0 + Step, NX - 1)) * Grid.CellCm;
+                            C.Y1 = Grid.BoundsCm.Min.Y + double(FMath::Min(Cy0 + Step, NY - 1)) * Grid.CellCm;
+                            continue;
+                        }
+
+                        bool bEmitCoarse = bInnerTrackZone;
+                        if (!bEmitCoarse)
+                        {
+                            const int32 CxMin = FMath::Max(0, Jx * Step - 1);
+                            const int32 CxMax = FMath::Min(CellX - 1, Jx * Step + Step);
+                            for (int32 Cy = CyMin; Cy <= CyMax && !bEmitCoarse; ++Cy)
+                            {
+                                const uint8* RowTier = NearCellTier.GetData() + Cy * CellX;
+                                for (int32 Cx = CxMin; Cx <= CxMax; ++Cx)
+                                {
+                                    if (RowTier[Cx] != 0u)
+                                    {
+                                        bEmitCoarse = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        if (bEmitCoarse)
+                        {
+                            ActiveQuad[Jy * QuadX + Jx] = 1u;
+                            ActiveVert[Jy * GX + Jx] = 1u;
+                            ActiveVert[Jy * GX + (Jx + 1)] = 1u;
+                            ActiveVert[(Jy + 1) * GX + Jx] = 1u;
+                            ActiveVert[(Jy + 1) * GX + (Jx + 1)] = 1u;
+                            ++CoarseQuadCount;
+                        }
+                    }
+                }
+
                 TArray<double> FarZ;
-                FarZ.SetNumUninitialized(GX * GY);
+                FarZ.SetNumZeroed(GX * GY);
                 ParallelFor(GY, [&](int32 Jy)
                 {
                     const int32 Sy = FMath::Min(Jy * Step, NY - 1);
                     const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
                     for (int32 Jx = 0; Jx < GX; ++Jx)
                     {
+                        const int32 VKey = Jy * GX + Jx;
+                        if (!ActiveVert[VKey]) continue;
                         const int32 Sx = FMath::Min(Jx * Step, NX - 1);
                         const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
-                        FarZ[Jy * GX + Jx] = ActiveEval.EvalZCm(X, Y);
+                        FarZ[VKey] = ActiveEval.EvalZCm(X, Y);
                     }
                 });
 
-                Out.TerrainCollision.Points.Reserve(GX * GY);
-                Out.TerrainCollision.Normals.Reserve(GX * GY);
-                Out.TerrainCollision.Tangents.Reserve(GX * GY);
-                Out.TerrainCollision.UVs.Reserve(GX * GY);
-                Out.TerrainCollision.UV1.Reserve(GX * GY);
-                Out.TerrainCollision.Colors.Reserve(GX * GY);
-                Out.TerrainCollision.Indices.Reserve((GX - 1) * (GY - 1) * 6);
+                ParallelFor(OuterBufferCells.Num(), [&](int32 Idx)
+                {
+                    FOuterBufferCell& C = OuterBufferCells[Idx];
+                    for (int32 Sy = 0; Sy <= OuterSub; ++Sy)
+                    {
+                        const double Py = FMath::Lerp(C.Y0, C.Y1, double(Sy) / double(OuterSub));
+                        for (int32 Sx = 0; Sx <= OuterSub; ++Sx)
+                        {
+                            const double Px = FMath::Lerp(C.X0, C.X1, double(Sx) / double(OuterSub));
+                            C.SubZ[Sy * OuterStride + Sx] = ActiveEval.EvalZCm(Px, Py);
+                        }
+                    }
+                });
+
+                TArray<int32> FarIdx;
+                FarIdx.Init(INDEX_NONE, GX * GY);
+                const int32 EstVerts = FMath::Max(CoarseQuadCount + OuterBufferCells.Num() * (OuterStride * OuterStride) + 256, 4);
+                const int32 EstIndices = (CoarseQuadCount + OuterBufferCells.Num() * (OuterSub * OuterSub)) * 6;
+                Out.TerrainCollision.Points.Reserve(EstVerts);
+                Out.TerrainCollision.Normals.Reserve(EstVerts);
+                Out.TerrainCollision.Tangents.Reserve(EstVerts);
+                Out.TerrainCollision.UVs.Reserve(EstVerts);
+                Out.TerrainCollision.UV1.Reserve(EstVerts);
+                Out.TerrainCollision.Colors.Reserve(EstVerts);
+                Out.TerrainCollision.Indices.Reserve(EstIndices);
 
                 for (int32 Jy = 0; Jy < GY; ++Jy)
                 {
@@ -1443,25 +1552,65 @@ void BuildMonzaGeometry(const FTourCircuitSurvey& Survey, FMonzaBuildGeometry& O
                     const double Y = Grid.BoundsCm.Min.Y + double(Sy) * Grid.CellCm;
                     for (int32 Jx = 0; Jx < GX; ++Jx)
                     {
+                        const int32 VKey = Jy * GX + Jx;
+                        if (!ActiveVert[VKey]) continue;
                         const int32 Sx = FMath::Min(Jx * Step, NX - 1);
                         const double X = Grid.BoundsCm.Min.X + double(Sx) * Grid.CellCm;
-                        Out.TerrainCollision.Points.Emplace(X, Y, FarZ[Jy * GX + Jx]);
+                        const int32 VIdx = Out.TerrainCollision.Points.Emplace(X, Y, FarZ[VKey]);
                         Out.TerrainCollision.Normals.Add(FVector::UpVector);
                         Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
                         Out.TerrainCollision.UVs.Emplace(X * 0.001, Y * 0.001);
                         Out.TerrainCollision.UV1.Emplace(0.0, 0.0);
                         Out.TerrainCollision.Colors.Add(FColor::White);
+                        FarIdx[VKey] = VIdx;
                     }
                 }
-                for (int32 Jy = 0; Jy < GY - 1; ++Jy)
+
+                int32 OuterCursor = 0;
+                for (int32 Jy = 0; Jy < QuadY; ++Jy)
                 {
-                    for (int32 Jx = 0; Jx < GX - 1; ++Jx)
+                    for (int32 Jx = 0; Jx < QuadX; ++Jx)
                     {
-                        const int32 I00 = Jy * GX + Jx;
-                        const int32 I10 = I00 + 1;
-                        const int32 I01 = I00 + GX;
-                        const int32 I11 = I01 + 1;
-                        Out.TerrainCollision.Indices.Append({I00, I11, I10, I00, I01, I11});
+                        const uint8 QuadTier = ActiveQuad[Jy * QuadX + Jx];
+                        if (QuadTier == 0u) continue;
+                        if (QuadTier == 1u)
+                        {
+                            const int32 I00 = FarIdx[Jy * GX + Jx];
+                            const int32 I10 = FarIdx[Jy * GX + (Jx + 1)];
+                            const int32 I01 = FarIdx[(Jy + 1) * GX + Jx];
+                            const int32 I11 = FarIdx[(Jy + 1) * GX + (Jx + 1)];
+                            Out.TerrainCollision.Indices.Append({I00, I11, I10, I00, I01, I11});
+                        }
+                        else
+                        {
+                            const FOuterBufferCell& C = OuterBufferCells[OuterCursor++];
+                            const int32 Base = Out.TerrainCollision.Points.Num();
+                            for (int32 Sy = 0; Sy <= OuterSub; ++Sy)
+                            {
+                                const double Py = FMath::Lerp(C.Y0, C.Y1, double(Sy) / double(OuterSub));
+                                for (int32 Sx = 0; Sx <= OuterSub; ++Sx)
+                                {
+                                    const double Px = FMath::Lerp(C.X0, C.X1, double(Sx) / double(OuterSub));
+                                    Out.TerrainCollision.Points.Emplace(Px, Py, C.SubZ[Sy * OuterStride + Sx]);
+                                    Out.TerrainCollision.Normals.Add(FVector::UpVector);
+                                    Out.TerrainCollision.Tangents.Emplace(FVector::ForwardVector, false);
+                                    Out.TerrainCollision.UVs.Emplace(Px * 0.001, Py * 0.001);
+                                    Out.TerrainCollision.UV1.Emplace(0.0, 0.0);
+                                    Out.TerrainCollision.Colors.Add(FColor::White);
+                                }
+                            }
+                            for (int32 Sy = 0; Sy < OuterSub; ++Sy)
+                            {
+                                for (int32 Sx = 0; Sx < OuterSub; ++Sx)
+                                {
+                                    const int32 A = Base + Sy * OuterStride + Sx;
+                                    const int32 B = A + 1;
+                                    const int32 CIdx = A + OuterStride + 1;
+                                    const int32 D = A + OuterStride;
+                                    Out.TerrainCollision.Indices.Append({A, CIdx, B, A, D, CIdx});
+                                }
+                            }
+                        }
                     }
                 }
             }

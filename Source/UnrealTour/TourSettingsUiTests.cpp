@@ -150,22 +150,22 @@ namespace
                 if (!CheckText(TEXT("Left on Row 0 hot-swaps Language back to English immediately"),
                     H.Car->SettingsMenu.Draft.Language==ETourLanguage::English &&
                     !TourLoc::IsChinese())) return true;
-                // Verify zero-scroll Essentials-Only Tab 0 row count (SU7 hides Gearbox -> 6 rows, GT3 -> 7 rows; wheel hides Countersteer).
+                // Verify Tab 0 row count (SU7 hides Gearbox -> 7 rows, GT3 -> 8 rows; wheel hides Countersteer).
                 {
-                    const int32 ExpectedRows = 1 + (H.Car->IsGT3() ? 1 : 0) + 4 + (H.Car->IsHardwareWheelConnected() ? 0 : 1);
-                    if (!CheckText(TEXT("Tab 0 exposes Essentials-Only rows with auto-hidden Gearbox on SU7 EV"),
+                    const int32 ExpectedRows = 1 + (H.Car->IsGT3() ? 1 : 0) + 5 + (H.Car->IsHardwareWheelConnected() ? 0 : 1);
+                    if (!CheckText(TEXT("Tab 0 exposes Essentials-Only rows + DamageMode with auto-hidden Gearbox on SU7 EV"),
                         H.Car->SettingsMenu.RowCount()==ExpectedRows &&
-                        H.Car->SettingsMenu.RowCount()<=7 &&
+                        H.Car->SettingsMenu.RowCount()<=8 &&
                         (H.Car->IsGT3() || H.Car->SettingsMenu.RowId(1)==TourSettings::ESettingId::AbsMode)))
                         return true;
                 }
-                // Move down to Braking Aid (last row of Tab 0) for discrete choice/save/reset checks.
-                H.Car->SettingsMenu.MoveSelection(H.Car->SettingsMenu.RowCount() - 1);
+                // Move down to Braking Aid (penultimate row of Tab 0, before DamageMode) for discrete choice/save/reset checks.
+                H.Car->SettingsMenu.MoveSelection(H.Car->SettingsMenu.RowCount() - 2);
                 Stage = 13;
                 WaitFrames = 2;
                 return false;
             case 13:
-                if (!CheckText(TEXT("Last row of Tab 0 is unified Braking Aid (default HUD Cue)"),
+                if (!CheckText(TEXT("Penultimate row of Tab 0 is unified Braking Aid (default HUD Cue)"),
                     H.Car->SettingsMenu.SelectedId()==TourSettings::ESettingId::BrakingAid &&
                     H.Car->SettingsMenu.Draft.GetBrakingAid()==TourSettings::EBrakingAid::HudCue)) return true;
                 Tap(H, EKeys::Right, 2);

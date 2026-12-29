@@ -84,6 +84,7 @@ namespace TourSettings
     enum class ETcLevel : uint8 { Off = 0, Low = 1, Medium = 2, High = 3 };
     enum class EEspLevel : uint8 { Off = 0, Weak = 1, Strong = 2 };
     enum class EBrakingAid : uint8 { Off = 0, HudCue = 1, AutoBrake = 2 };
+    enum class ETourDamageMode : uint8 { Off = 0, Light = 1, Realistic = 2 };
     using ECountersteerAssist = TourSteering::ECountersteerAssist;
 
     // Per-slot pre-race AI personality override state (Bot Item 315).
@@ -155,6 +156,7 @@ namespace TourSettings
         EscLevel,
         CountersteerAssist,
         BrakingAid,
+        DamageMode,
         AiDifficulty,
         AiSpeedCap,
         CameraView,
@@ -187,6 +189,7 @@ namespace TourSettings
         GamepadHaptics,
         FfbGain,
         FfbDamping,
+        FfbRoadDetail,
         FfbInvert,
         WheelRotationDeg,
         Count
@@ -210,6 +213,7 @@ namespace TourSettings
         FString AbsMode = TEXT("default"); // Monotonic: off / competition / weak / default / strong
         bool bEbd = true;                  // Road/EV default true; FIA GT3 uses mechanical dual-master balance bar (false) unless bEbdOverridden
         bool bEbdOverridden = false;       // Tracks explicit user/CLI/test EBD override for FIA GT3 authenticity
+        ETourDamageMode DamageMode = ETourDamageMode::Light; // Mechanical/aero collision damage mode (Off / Light Auto-Repair / Realistic)
         // Assists
         double TcLevel = 0.25;             // Discrete TC tier scalar (Off 0.00 / Low 0.25 / Medium 0.55 / High 0.85)
         double Tc2Level = 0.50;            // GT3 TC2 ignition-cut severity (auto-coupled to TC tier unless CLI/test overridden)
@@ -275,6 +279,7 @@ namespace TourSettings
         bool bGamepadHaptics = true;
         double FfbGain = 1.0;
         double FfbDamping = 0.15;
+        double FfbRoadDetail = 1.0;
         bool bFfbInvert = false;
         int32 WheelRotationDeg = 540; // 360, 540 (GT3 default), 720, 900
 
@@ -373,6 +378,7 @@ namespace TourSettings
         TOptional<FString> BrakeMode;
         TOptional<bool> BrakeAssist;
         TOptional<double> GripScale;
+        TOptional<ETourDamageMode> DamageMode;
         TOptional<FString> AssistPreset;
         TOptional<bool> Abs;
         TOptional<FString> AbsMode;
@@ -503,3 +509,5 @@ namespace TourSettings
         void ResetDefaults();
     };
 }
+
+using ETourDamageMode = TourSettings::ETourDamageMode;

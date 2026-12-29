@@ -491,6 +491,12 @@ namespace
         static const FChoiceSet BrakingAidZh = MakeChoices(
             {TEXT("off"), TEXT("hud_cue"), TEXT("auto_brake")},
             {TEXT("\u5173"), TEXT("HUD \u63D0\u793A"), TEXT("\u81EA\u52A8\u5239\u8F66")});
+        static const FChoiceSet DamageModeEn = MakeChoices(
+            {TEXT("off"), TEXT("light"), TEXT("realistic")},
+            {TEXT("Off"), TEXT("Light (Auto-Repair)"), TEXT("Realistic")});
+        static const FChoiceSet DamageModeZh = MakeChoices(
+            {TEXT("off"), TEXT("light"), TEXT("realistic")},
+            {TEXT("\u5173\u95ED"), TEXT("\u8F7B\u5EA6\uFF08\u81EA\u52A8\u6062\u590D\uFF09"), TEXT("\u62DF\u771F")});
         static const FChoiceSet CameraEn = MakeChoices(
             {TEXT("close"), TEXT("far"), TEXT("hood")},
             {TEXT("Close Chase (Default)"), TEXT("Far Chase"), TEXT("Hood")});
@@ -576,6 +582,7 @@ namespace
         case ESettingId::EscLevel: return bZh ? EspZh : EspEn;
         case ESettingId::CountersteerAssist: return bZh ? CountersteerZh : CountersteerEn;
         case ESettingId::BrakingAid: return bZh ? BrakingAidZh : BrakingAidEn;
+        case ESettingId::DamageMode: return bZh ? DamageModeZh : DamageModeEn;
         case ESettingId::CameraView: return bZh ? CameraZh : CameraEn;
         case ESettingId::PerfOverlay: return bZh ? PerfOverlayZh : PerfOverlayEn;
         case ESettingId::WindowMode: return bZh ? WindowZh : WindowEn;
@@ -643,6 +650,16 @@ namespace
         default:                     return TEXT("hud_cue");
         }
     }
+    const TCHAR* DamageModeKey(ETourDamageMode Mode)
+    {
+        switch (Mode)
+        {
+        case ETourDamageMode::Off:       return TEXT("off");
+        case ETourDamageMode::Light:     return TEXT("light");
+        case ETourDamageMode::Realistic: return TEXT("realistic");
+        default:                         return TEXT("light");
+        }
+    }
     bool TryParseTcTier(const FString& Raw, ETcLevel& Out)
     {
         const FString Lower = LowerTrim(Raw);
@@ -668,6 +685,27 @@ namespace
             Lower == TEXT("hud") || Lower == TEXT("1")) { Out = EBrakingAid::HudCue; return true; }
         if (Lower == TEXT("auto_brake") || Lower == TEXT("autobrake") || Lower == TEXT("auto") ||
             Lower == TEXT("2")) { Out = EBrakingAid::AutoBrake; return true; }
+        return false;
+    }
+    bool TryParseDamageMode(const FString& Raw, ETourDamageMode& Out)
+    {
+        const FString Lower = LowerTrim(Raw);
+        if (Lower == TEXT("off") || Lower == TEXT("none") || Lower == TEXT("0"))
+        {
+            Out = ETourDamageMode::Off;
+            return true;
+        }
+        if (Lower == TEXT("light") || Lower == TEXT("auto") || Lower == TEXT("auto_repair") ||
+            Lower == TEXT("autorepair") || Lower == TEXT("1"))
+        {
+            Out = ETourDamageMode::Light;
+            return true;
+        }
+        if (Lower == TEXT("realistic") || Lower == TEXT("full") || Lower == TEXT("sim") || Lower == TEXT("2"))
+        {
+            Out = ETourDamageMode::Realistic;
+            return true;
+        }
         return false;
     }
     const TCHAR* CountersteerAssistKey(ECountersteerAssist Mode) { return TourSteering::CountersteerAssistName(Mode); }
@@ -772,6 +810,7 @@ namespace
         case ESettingId::SteeringDeadzone: Out = S.SteeringDeadzone; return true;
         case ESettingId::FfbGain: Out = S.FfbGain; return true;
         case ESettingId::FfbDamping: Out = S.FfbDamping; return true;
+        case ESettingId::FfbRoadDetail: Out = S.FfbRoadDetail; return true;
         default: return false;
         }
     }
@@ -793,6 +832,7 @@ namespace
         case ESettingId::SteeringDeadzone: S.SteeringDeadzone = Value; return true;
         case ESettingId::FfbGain: S.FfbGain = Value; return true;
         case ESettingId::FfbDamping: S.FfbDamping = Value; return true;
+        case ESettingId::FfbRoadDetail: S.FfbRoadDetail = Value; return true;
         default: return false;
         }
     }
@@ -813,6 +853,7 @@ namespace
             return EspLevelKey(QuantizeEspLevel(S.EscLevel));
         case ESettingId::CountersteerAssist: return CountersteerAssistKey(S.CountersteerAssist);
         case ESettingId::BrakingAid: return BrakingAidKey(S.GetBrakingAid());
+        case ESettingId::DamageMode: return DamageModeKey(S.DamageMode);
         case ESettingId::AiDifficulty: return AiDifficultyKey(S.AiDifficulty);
         case ESettingId::AiSpeedCap: return FString::FromInt(S.AiSpeedCapKph);
         case ESettingId::CameraView: return CameraKey(S.CameraView);
@@ -953,6 +994,13 @@ namespace
             S.SetBrakingAid(Mode);
             return true;
         }
+        case ESettingId::DamageMode:
+        {
+            ETourDamageMode Mode = ETourDamageMode::Light;
+            if (!TryParseDamageMode(Lower, Mode)) return false;
+            S.DamageMode = Mode;
+            return true;
+        }
         case ESettingId::AiDifficulty:
             if (Lower == TEXT("low") || Lower == TEXT("easy") || Lower == TEXT("0")) { S.AiDifficulty = EAIDifficulty::Low; return true; }
             if (Lower == TEXT("medium") || Lower == TEXT("med") || Lower == TEXT("normal") || Lower == TEXT("1")) { S.AiDifficulty = EAIDifficulty::Medium; return true; }
@@ -1086,6 +1134,8 @@ const TArray<FOptionDef>& Options()
             TEXT("Gamepad & keyboard oversteer catch aid (Off / Weak / Strong). Pure front-wheel steering correction; hidden when a steering wheel is connected.")},
         {ESettingId::BrakingAid, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Braking Aid"), TEXT("Brakes"), TEXT("BrakingAid"),
             TEXT("Corner braking guidance & intervention: Off, HUD Cue (braking prompt & suggested gear; B toggles), or Auto-Brake (HUD cue + proportional corner-entry braking).")},
+        {ESettingId::DamageMode, ECategory::PhysicsBrakes, EOptionKind::Choice, TEXT("Damage Mode"), TEXT("Physics"), TEXT("DamageMode"),
+            TEXT("Mechanical & aerodynamic collision damage: Off, Light (Auto-Repair, recovers on track), or Realistic (persists until restart).")},
         {ESettingId::CameraView, ECategory::Driving, EOptionKind::Choice, TEXT("Driving Camera"), TEXT("Camera"), TEXT("View"),
             TEXT("In-race driving camera view: Close Chase, Far Chase or Hood (press V or gamepad View while driving to cycle).")},
         {ESettingId::FovOffset, ECategory::Driving, EOptionKind::Slider, TEXT("Field of View Offset"), TEXT("Camera"), TEXT("FovOffsetDeg"),
@@ -1163,6 +1213,9 @@ const TArray<FOptionDef>& Options()
         {ESettingId::FfbDamping, ECategory::Controls, EOptionKind::Slider, TEXT("FFB Damping"), TEXT("Controls"), TEXT("FfbDamping"),
             TEXT("Local 400 Hz steering-wheel velocity damping to prevent direct-drive oscillation (15% default)."),
             0.0, 1.00, 0.05, true, TEXT("")},
+        {ESettingId::FfbRoadDetail, ECategory::Controls, EOptionKind::Slider, TEXT("FFB Road Detail"), TEXT("Controls"), TEXT("FfbRoadDetail"),
+            TEXT("Road surface roughness, kerb impact and tire modal vibration detail gain in force feedback (100% default)."),
+            0.0, 1.50, 0.05, true, TEXT("")},
         {ESettingId::FfbInvert, ECategory::Controls, EOptionKind::Toggle, TEXT("Invert FFB"), TEXT("Controls"), TEXT("FfbInvert"),
             TEXT("Invert DirectInput8 steering-wheel constant-force polarity for reversed wheel drivers.")},
         {ESettingId::WheelRotationDeg, ECategory::Controls, EOptionKind::Choice, TEXT("Wheel Rotation"), TEXT("Controls"), TEXT("WheelRotationDeg"),
@@ -1194,6 +1247,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::EscLevel: return TEXT("\u8F66\u8EAB\u7A33\u5B9A\u63A7\u5236 (ESP)");
     case ESettingId::CountersteerAssist: return TEXT("\u53CD\u6253\u8F85\u52A9");
     case ESettingId::BrakingAid: return TEXT("\u5239\u8F66\u8F85\u52A9");
+    case ESettingId::DamageMode: return TEXT("\u8F66\u635F\u6A21\u5F0F");
     case ESettingId::CameraView: return TEXT("\u9A7E\u9A76\u89C6\u89D2");
     case ESettingId::FovOffset: return TEXT("FOV \u89C6\u91CE\u504F\u79FB");
     case ESettingId::HeightOffset: return TEXT("\u89C6\u89D2\u9AD8\u5EA6\u504F\u79FB");
@@ -1226,6 +1280,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::GamepadHaptics: return TEXT("\u624B\u67C4\u9707\u52A8\u53CD\u9988");
     case ESettingId::FfbGain: return TEXT("FFB \u529B\u56DE\u9988\u5F3A\u5EA6");
     case ESettingId::FfbDamping: return TEXT("FFB \u963B\u5C3C");
+    case ESettingId::FfbRoadDetail: return TEXT("FFB \u8DEF\u611F\u7EC6\u8282");
     case ESettingId::FfbInvert: return TEXT("\u53CD\u8F6C FFB \u65B9\u5411");
     case ESettingId::WheelRotationDeg: return TEXT("\u65B9\u5411\u76D8\u8F6C\u89D2");
     default:
@@ -1252,6 +1307,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::EscLevel: return TEXT("\u57FA\u4E8E\u7269\u7406\u5DEE\u52A8\u5236\u52A8\u7684\u8F66\u8EAB\u6A2A\u6446\u7A33\u5B9A\u63A7\u5236\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002FIA GT3 \u9ED8\u8BA4\u5173\u95ED\uFF0CSU7 Ultra \u9ED8\u8BA4\u5F31\u6863\u3002");
     case ESettingId::CountersteerAssist: return TEXT("\u624B\u67C4\u4E0E\u952E\u76D8\u7529\u5C3E\u53CD\u6253\u4FEE\u6B63\u8F85\u52A9\uFF08\u5173 / \u5F31 / \u5F3A\uFF09\u3002\u7EAF\u524D\u8F6E\u8F6C\u89D2\u4FEE\u6B63\uFF0C\u8FDE\u63A5\u65B9\u5411\u76D8\u65F6\u81EA\u52A8\u9690\u85CF\u3002");
     case ESettingId::BrakingAid: return TEXT("\u5165\u5F2F\u5239\u8F66\u6307\u5F15\u4E0E\u4ECB\u5165\uFF1A\u5173\u3001HUD \u63D0\u793A\uFF08\u5165\u5F2F\u5239\u8F66\u70B9\u4E0E\u5EFA\u8BAE\u6321\u4F4D\uFF0CB \u952E\u53EF\u4E34\u65F6\u5F00\u5173\uFF09\u6216\u81EA\u52A8\u5239\u8F66\uFF08HUD \u63D0\u793A\u5E76\u53E0\u52A0\u6BD4\u4F8B\u5F0F\u5165\u5F2F\u8F85\u52A9\u5236\u52A8\uFF09\u3002");
+    case ESettingId::DamageMode: return TEXT("\u673A\u68B0\u4E0E\u6C14\u52A8\u78B0\u649E\u8F66\u635F\u6A21\u5F0F\uFF1A\u5173\u95ED\u3001\u8F7B\u5EA6\uFF08\u81EA\u52A8\u6062\u590D\uFF0C\u884C\u9A76\u4E2D\u9010\u6E10\u4FEE\u590D\uFF09\u6216\u62DF\u771F\uFF08\u6301\u7EED\u751F\u6548\u76F4\u81F3\u91CD\u542F\uFF09\u3002");
     case ESettingId::CameraView: return TEXT("\u8D5B\u4E8B\u9A7E\u9A76\u89C6\u89D2\uFF1A\u8FD1\u666F\u8FFD\u5C3E\u3001\u8FDC\u666F\u8FFD\u5C3E\u6216\u673A\u76D6\u89C6\u89D2\uFF08\u9A7E\u9A76\u4E2D\u6309 V \u6216\u624B\u67C4 View \u952E\u5207\u6362\uFF09\u3002");
     case ESettingId::FovOffset: return TEXT("\u5728\u52A8\u6001\u9A7E\u9A76\u89C6\u91CE\u57FA\u7840\u4E0A\u53E0\u52A0 FOV \u89D2\u5EA6\u504F\u79FB\u3002");
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
@@ -1284,6 +1340,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::GamepadHaptics: return TEXT("\u8DEF\u80A9\u3001\u8F6E\u80CE\u6ED1\u79FB\u6781\u9650\u3001ABS \u8109\u52A8\u3001TC \u4E0E\u78B0\u649E\u7684\u53CC\u9A6C\u8FBE\u624B\u67C4\u9707\u52A8\u53CD\u9988\u3002");
     case ESettingId::FfbGain: return TEXT("\u624B\u67C4\u9707\u52A8\u4E0E DirectInput8 \u65B9\u5411\u76D8\u7684\u4E3B\u529B\u56DE\u9988\u5F3A\u5EA6\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
     case ESettingId::FfbDamping: return TEXT("400 Hz \u672C\u5730\u65B9\u5411\u76D8\u89D2\u901F\u5EA6\u963B\u5C3C\uFF0C\u6291\u5236\u76F4\u9A71\u65B9\u5411\u76D8\u9AD8\u901F\u632F\u8361\uFF08\u9ED8\u8BA4 15%\uFF09\u3002");
+    case ESettingId::FfbRoadDetail: return TEXT("\u529B\u53CD\u9988\u4E2D\u7684\u8DEF\u9762\u7EB9\u7406\u3001\u8DEF\u80A9\u51B2\u51FB\u4E0E\u8F6E\u80CE\u6A21\u6001\u632F\u52A8\u7EC6\u8282\u589E\u76CA\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
     case ESettingId::FfbInvert: return TEXT("\u53CD\u8F6C DirectInput8 \u65B9\u5411\u76D8\u6052\u529B\u8F93\u51FA\u65B9\u5411\uFF0C\u9002\u914D\u53CD\u5411\u9A71\u52A8\u65B9\u5411\u76D8\u3002");
     case ESettingId::WheelRotationDeg: return TEXT("\u65B9\u5411\u76D8\u786C\u4EF6\u6700\u5927\u8F6C\u89D2\uFF08FIA GT3 \u9ED8\u8BA4 540\u00B0\uFF09\u3002");
     default:
@@ -1404,6 +1461,13 @@ FString ValueText(const FTourSettings& Settings, ESettingId Id)
         const int32 Index = ChoiceIndex(Id, CurrentChoiceKey(Settings, Id));
         return Index != INDEX_NONE ? Set.Labels[Index]
             : FString(TourLoc::Pick(TEXT("HUD CUE"), TEXT("HUD \u63D0\u793A")));
+    }
+    case ESettingId::DamageMode:
+    {
+        const FChoiceSet& Set = GetChoices(Id);
+        const int32 Index = ChoiceIndex(Id, DamageModeKey(Settings.DamageMode));
+        return Index != INDEX_NONE ? Set.Labels[Index]
+            : FString(TourLoc::Pick(TEXT("Light (Auto-Repair)"), TEXT("\u8F7B\u5EA6\uFF08\u81EA\u52A8\u6062\u590D\uFF09")));
     }
     case ESettingId::CameraView:
     {
@@ -1574,6 +1638,8 @@ void Validate(FTourSettings& S)
     S.EscLevel = ClampFinite(S.EscLevel, 0.0, 1.0, 0.35);
     if (static_cast<uint8>(S.CountersteerAssist) > static_cast<uint8>(ECountersteerAssist::Strong))
         S.CountersteerAssist = ECountersteerAssist::Off;
+    if (static_cast<uint8>(S.DamageMode) > static_cast<uint8>(ETourDamageMode::Realistic))
+        S.DamageMode = ETourDamageMode::Light;
     S.VectorLevel = ClampFinite(S.VectorLevel, 0.0, 1.0, 0.30);
     // Keep bAbs and AbsMode strictly synchronized.
     const FString LowerAbs = LowerTrim(S.AbsMode);
@@ -1599,6 +1665,7 @@ void Validate(FTourSettings& S)
     S.SteeringDeadzone = ClampFinite(S.SteeringDeadzone, 0.0, 0.30, 0.11);
     S.FfbGain = ClampFinite(S.FfbGain, 0.0, 1.50, 1.00);
     S.FfbDamping = ClampFinite(S.FfbDamping, 0.0, 1.00, 0.15);
+    S.FfbRoadDetail = ClampFinite(S.FfbRoadDetail, 0.0, 1.50, 1.00);
     if (!IsValidWheelRotation(S.WheelRotationDeg)) S.WheelRotationDeg = 540;
     if (const TourTrackRegistry::FTourTrackDescriptor* TrackDesc = TourTrackRegistry::Find(S.SelectedTrack))
         S.SelectedTrack = TrackDesc->TrackId.ToString();
@@ -1749,7 +1816,7 @@ bool FTourSettings::HasCustomAiPersonalities() const
 bool FTourSettings::Equals(const FTourSettings& O) const
 {
     return Language == O.Language && PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
-        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
+        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd && DamageMode == O.DamageMode &&
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) &&
         Nearly(EscLevel, O.EscLevel) && CountersteerAssist == O.CountersteerAssist && Nearly(VectorLevel, O.VectorLevel) &&
         bLaunchControl == O.bLaunchControl && bManualShiftMode == O.bManualShiftMode &&
@@ -1767,7 +1834,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
         Nearly(SteeringDeadzone, O.SteeringDeadzone) &&
         bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
-        Nearly(FfbDamping, O.FfbDamping) && bFfbInvert == O.bFfbInvert &&
+        Nearly(FfbDamping, O.FfbDamping) && Nearly(FfbRoadDetail, O.FfbRoadDetail) && bFfbInvert == O.bFfbInvert &&
         WheelRotationDeg == O.WheelRotationDeg &&
         SelectedTrack.Equals(O.SelectedTrack, ESearchCase::IgnoreCase) &&
         SessionLapCount == O.SessionLapCount &&
@@ -1785,6 +1852,7 @@ bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
 {
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
         Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd && bEbdOverridden == O.bEbdOverridden &&
+        DamageMode == O.DamageMode &&
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) && bTc2Overridden == O.bTc2Overridden &&
         Nearly(EscLevel, O.EscLevel) && bEscOverridden == O.bEscOverridden &&
         CountersteerAssist == O.CountersteerAssist &&
@@ -2151,6 +2219,18 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
     {
         Cli.GripScale = FMath::Clamp(GripValue, 0.60, 1.00);
         Add(FString::Printf(TEXT("TourGripScale=%.3f"), *Cli.GripScale));
+    }
+
+    FString DamageText;
+    if (FParse::Value(Stream, TEXT("TourDamageMode="), DamageText) ||
+        FParse::Value(Stream, TEXT("TourDamage="), DamageText))
+    {
+        ETourDamageMode ParsedDamage = ETourDamageMode::Light;
+        if (TryParseDamageMode(DamageText, ParsedDamage))
+        {
+            Cli.DamageMode = ParsedDamage;
+            Add(FString::Printf(TEXT("TourDamageMode=%s"), DamageModeKey(ParsedDamage)));
+        }
     }
 
     FString PresetText;
@@ -2541,6 +2621,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.BrakeMode.IsSet()) Out.BrakeMode = Cli.BrakeMode.GetValue();
     if (Cli.BrakeAssist.IsSet()) Out.bBrakeAssist = Cli.BrakeAssist.GetValue();
     if (Cli.GripScale.IsSet()) Out.GripScale = Cli.GripScale.GetValue();
+    if (Cli.DamageMode.IsSet()) Out.DamageMode = Cli.DamageMode.GetValue();
     if (Out.PhysicsMode != EPhysicsMode::Compat)
     {
         if (Cli.AssistPreset.IsSet())
@@ -2842,6 +2923,10 @@ FTourSettings MakeAiParticipantSettings(const FTourSettings& SessionSettings)
     Ai.bLaunchControl = true;
     Ai.bBrakeAssist = false;
     Ai.CountersteerAssist = ECountersteerAssist::Off;
+    if (Ai.DamageMode == ETourDamageMode::Realistic)
+    {
+        Ai.DamageMode = ETourDamageMode::Light;
+    }
     return Ai;
 }
 
@@ -3088,9 +3173,9 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d radar=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%d/%ddeg overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f damage=%s abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d radar=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, TourLoc::LanguageKey(S.Language), PhysicsKey(S.PhysicsMode), *S.BrakeMode,
-        S.bBrakeAssist ? 1 : 0, S.GripScale, S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
+        S.bBrakeAssist ? 1 : 0, S.GripScale, DamageModeKey(S.DamageMode), S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
         CountersteerAssistKey(S.CountersteerAssist), S.VectorLevel,
         S.bLaunchControl ? 1 : 0, S.bCornerAdvice ? 1 : 0, AiDifficultyKey(S.AiDifficulty), S.AiSpeedCapKph, CameraKey(S.CameraView),
         S.FovOffsetDeg, S.HeightOffsetCm, S.bHud ? 1 : 0, S.bShowProximityRadar ? 1 : 0, PerfOverlayKey(S.PerfOverlay), WindowKey(S.WindowMode), *S.Resolution,
@@ -3098,7 +3183,7 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
         S.MasterVolume, S.EngineVolume, S.RivalVolume, S.TireVolume, S.WindVolume, S.MenuMusicVolume,
         S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone,
-        S.bGamepadHaptics ? 1 : 0, S.FfbGain, S.FfbDamping, S.bFfbInvert ? 1 : 0, S.WheelRotationDeg, *Overrides);
+        S.bGamepadHaptics ? 1 : 0, S.FfbGain, S.FfbDamping, S.FfbRoadDetail, S.bFfbInvert ? 1 : 0, S.WheelRotationDeg, *Overrides);
 }
 
 void FTourSettingsMenu::Open(const FTourSettings& Active)

@@ -81,6 +81,22 @@ struct FTourWeatherRuntimeTelemetry
     bool bDynamicActive                     = false;
     bool bCompoundMismatch                  = false;
     bool bValid                             = false;
+    FVector2f WindWorldMps                  = FVector2f::ZeroVector;
+    float WindSpeedMps                      = 0.f;
+    float WindGustAlpha                     = 0.f;
+    float AirDensityKgM3                    = 1.225f;
+    float AltitudeM                         = 0.f;
+};
+
+struct FTourDamageTelemetry
+{
+    uint8 Mode = 0;
+    float FrontAero = 0.f;
+    float RearAero = 0.f;
+    float CornerSusp[4] = {};
+    float SteerBiasDeg = 0.f;
+    bool bAnyDamaged = false;
+    bool bRecovering = false;
 };
 
 struct FTourTelemetry
@@ -197,6 +213,8 @@ struct FTourTelemetry
     bool bDualAxisG = false;
     // Wave 0 read-only in-race weather & tire compound HUD telemetry snapshot (zero CJK).
     FTourWeatherRuntimeTelemetry Weather;
+    // Physics 1.6 Wave 0 read-only mechanical & aero damage telemetry snapshot.
+    FTourDamageTelemetry Damage;
 
     bool IsStale() const { return !bHasValidSample || SampleStaleS > 0.25; }
     void UpdateGear(double SignedKph, float Throttle);

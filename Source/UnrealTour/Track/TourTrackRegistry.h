@@ -168,6 +168,7 @@ namespace TourTrackRegistry
 
         double LengthM = 0.0;
         double ElevationGainM = 0.0;
+        double AltitudeM = 0.0;
         int32 CornerCount = 0;
         int32 SectorCount = 3;
         double SectorFractions[2] = {178.0 / 600.0, 419.0 / 600.0};

@@ -51,6 +51,7 @@ namespace
 
         D.LengthM = 5891.0;
         D.ElevationGainM = 11.1;
+        D.AltitudeM = 153.0;
         D.CornerCount = 18;
         D.SectorCount = 3;
         D.SectorFractions[0] = 178.0 / 600.0;
@@ -257,6 +258,7 @@ namespace
 
         D.LengthM = 7004.0;
         D.ElevationGainM = 102.2;
+        D.AltitudeM = 430.0;
         D.CornerCount = 19;
         D.SectorCount = 3;
         D.SectorFractions[0] = 2210.0 / 7004.0;
@@ -484,6 +486,7 @@ namespace
 
         D.LengthM = 5807.0;
         D.ElevationGainM = 40.4;
+        D.AltitudeM = 45.0;
         D.CornerCount = 18;
         D.SectorCount = 3;
         D.SectorFractions[0] = TourCircuit::SuzukaMeta::Sector1Fraction;
@@ -715,6 +718,7 @@ namespace
 
         D.LengthM = 5793.0;
         D.ElevationGainM = 12.8;
+        D.AltitudeM = 180.0;
         D.CornerCount = 11;
         D.SectorCount = 3;
         D.SectorFractions[0] = TourCircuit::MonzaMeta::Sector1Fraction;

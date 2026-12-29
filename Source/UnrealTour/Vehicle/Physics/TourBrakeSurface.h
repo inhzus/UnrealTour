@@ -77,16 +77,24 @@ namespace TourBrakeSurface
         inline constexpr double BrakeIntegrateDtS = 1.0 / 120.0;  // s, 120 Hz stop-distance integrator
         inline constexpr int32 BrakeIntegrateMaxSteps = 120 * 40; // 40 s upper integration cap
         inline constexpr double MinBrakeDecelMps2 = 0.10;         // m/s^2
+        // [Real/Estimated] Consolidated struct & helper defaults (referenced from TourSurfaceTable SSOT where shared).
+        inline constexpr double DefaultWetnessDerate = TourSurfaceTable::Constants::StandingWaterWetRetain; // dimensionless (0.85)
+        inline constexpr double DefaultTrackTempC = 25.0;         // C
+        inline constexpr double DefaultLiveWaterTempC = 19.0;     // C
+        inline constexpr double DefaultLiveDryRoadTempC = 35.0;   // C
+        inline constexpr double DefaultLiveAmbientTempC = 22.0;   // C
+        inline constexpr double DefaultBrakeDownAreaM2 = 0.48;    // m^2, reference CL*A for BrakingDistanceOnSurfaceM
+        inline constexpr double DefaultBrakeCdAM2 = 0.72;         // m^2, reference Cd*A for BrakingDistanceOnSurfaceM
     }
 
     struct FSurfaceBrakeSpec
     {
         double MuScale = 1.;
-        double Rolling = .013;
-        double WetnessDerate = .85;
-        double HydroplaneSpeedMps = 80.;
+        double Rolling = TourSurfaceTable::Constants::DefaultRollingCrr;
+        double WetnessDerate = Constants::DefaultWetnessDerate;
+        double HydroplaneSpeedMps = TourSurfaceTable::Constants::DefaultHydroplaneSpeedMps;
         double KerbRumbleAmp = 0.;
-        double KerbFreqHzPerMps = .6;
+        double KerbFreqHzPerMps = TourSurfaceTable::Constants::DefaultKerbFreqHzPerMps;
         double DebrisGainPerS = 0.;
         double CoolingScale = 1.;
         double LockFrictionLoss = 0.;
@@ -102,7 +110,7 @@ namespace TourBrakeSurface
     struct FEnvironment
     {
         double Wetness = 0.;
-        double TrackTempC = 25.;
+        double TrackTempC = Constants::DefaultTrackTempC;
         double GradientDeg = 0.;
         double CrossSlopeDeg = 0.;
         double Debris = 0.;
@@ -121,13 +129,17 @@ namespace TourBrakeSurface
         double WheelRubberDensity[4] = {0., 0., 0., 0.};
         double WheelPaintFraction[4] = {0., 0., 0., 0.};
         TourWetPhysics::FTireWetDrainSpec DrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
+        // Physics 1.5: per-wheel tire wear [0..1] for wet-groove drainage degradation (default 0 => 0 ULP).
+        double WheelWear[4] = {0., 0., 0., 0.};
     };
 
     struct FEnvironmentOutput
     {
         double MuScale[4] = {1., 1., 1., 1.};
         double SurfaceMu[4] = {1., 1., 1., 1.};
-        double Rolling[4] = {.013, .013, .013, .013};
+        double Rolling[4] = {
+            TourSurfaceTable::Constants::DefaultRollingCrr, TourSurfaceTable::Constants::DefaultRollingCrr,
+            TourSurfaceTable::Constants::DefaultRollingCrr, TourSurfaceTable::Constants::DefaultRollingCrr};
         double NormalLoadScale = 1.;
         double GradeAccelMps2 = 0.;
         double LateralGradeAccelMps2 = 0.;
@@ -173,9 +185,9 @@ namespace TourBrakeSurface
         // Wave 1B per-wheel substep wetness bridge (consumed by UltraDrive::Step; persisted in LastUsedWet for Record).
         FSubstepWetContact LiveSubstepWet[4];
         FSubstepWetContact LastUsedWet[4];
-        double LiveWaterTempC   = 19.0;
-        double LiveDryRoadTempC = 35.0;
-        double LiveAmbientTempC = 22.0;
+        double LiveWaterTempC   = Constants::DefaultLiveWaterTempC;
+        double LiveDryRoadTempC = Constants::DefaultLiveDryRoadTempC;
+        double LiveAmbientTempC = Constants::DefaultLiveAmbientTempC;
         bool   bLiveEnvValid    = false;
     };
 
@@ -192,7 +204,7 @@ namespace TourBrakeSurface
         double Wetness = 0.;
         double GradientDeg = 0.;
         double CrossSlopeDeg = 0.;
-        double SurfaceTempC = 25.;
+        double SurfaceTempC = Constants::DefaultTrackTempC;
         // Wave 1B per-wheel wetness, water depth, rubber, paint & compound drain spec.
         double WheelWetness[4] = {-1., -1., -1., -1.};
         double WheelWaterDepthMm[4] = {-1., -1., -1., -1.};
@@ -202,6 +214,8 @@ namespace TourBrakeSurface
         double WheelRubberDensity[4] = {0., 0., 0., 0.};
         double WheelPaintFraction[4] = {0., 0., 0., 0.};
         TourWetPhysics::FTireWetDrainSpec DrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
+        // Physics 1.5: per-wheel tire wear [0..1] for wet-groove drainage degradation (default 0 => 0 ULP).
+        double WheelWear[4] = {0., 0., 0., 0.};
     };
 
     void ResetState(FState& State);
@@ -210,5 +224,8 @@ namespace TourBrakeSurface
     FEnvironmentOutput Step(FState& State, const FStepInput& In);
     double GradientAccelMps2(double GradientDeg, double CrossSlopeDeg = 0.);
     double BrakingDistanceOnSurfaceM(double V0Mps, double V1Mps, double Mu, double Wetness,
-        double GradientDeg, double MassKg, double Crr = .013, double DownArea = .48, double CdA = .72);
+        double GradientDeg, double MassKg,
+        double Crr = TourSurfaceTable::Constants::DefaultRollingCrr,
+        double DownArea = Constants::DefaultBrakeDownAreaM2,
+        double CdA = Constants::DefaultBrakeCdAM2);
 }

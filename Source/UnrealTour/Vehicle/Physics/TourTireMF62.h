@@ -885,6 +885,8 @@ namespace TourTireMF62
         // Wave 1B per-wheel local water depth & temperature (WaterDepthMm < 0 falls back to legacy scalar Wetness).
         double WaterDepthMm = -1.0;   // mm, >= 0 uses TourWetPhysics::EvaluateWetCoolingFactor(WaterDepthMm)
         double WaterTempC = Constants::DefaultUnsetWaterTempC; // C, < -500 derives AmbientC - DefaultWaterTempOffsetC (3 C)
+        // Physics 1.5: groove-wear evaporative cooling multiplier in [0.80, 1.00] (1.0 = unworn / slick, 0 ULP).
+        double WetCoolingGrooveScale = 1.0;
     };
 
     // Evaluates full MF6.2 pure + combined tire forces, signed pneumatic trail, and aligning torque.

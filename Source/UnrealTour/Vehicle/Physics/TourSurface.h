@@ -50,6 +50,11 @@ namespace TourSurface
         inline constexpr double DefaultFloorStiffnessNPerM = 180000.0; // N/m
         inline constexpr double DefaultFloorDamperNsPerM = 9000.0; // N*s/m
         inline constexpr double DefaultFloorMaxForceN = 60000.0; // N
+        inline constexpr double DefaultFloorFrictionMu = 0.55; // dimensionless
+        inline constexpr double DefaultTrackM = 1.70; // m
+        inline constexpr double DefaultCgFromFrontM = 1.55; // m
+        inline constexpr double DefaultAmbientTempC = 25.0; // C
+        inline constexpr double DefaultSurfaceRestitution = 0.20; // dimensionless
         inline constexpr double MaxFloorFrictionMu = 1.50; // dimensionless
         inline constexpr double FloorDragSpeedRampMps = 2.0; // m/s
         inline constexpr double FloorMaxDragMultiplier = 1.50; // dimensionless
@@ -73,13 +78,13 @@ namespace TourSurface
         double KerbRumbleM=0.;
         double KerbFreqHz=0.;
         double WetSensitivity=0.;
-        double Restitution=.2;
-        double WallFriction=.4;
+        double Restitution=Constants::DefaultSurfaceRestitution;
+        double WallFriction=TourSurfaceTable::Constants::DefaultWallFriction;
     };
     struct FEnvironment
     {
         double Wetness=0.;       // 0 dry .. 1 standing wet
-        double AmbientC=25.;
+        double AmbientC=Constants::DefaultAmbientTempC;
         double TrackTempC=Constants::TrackTempRefC;
         double RubberLevel=0.;   // 0 clean .. 1 rubbered
         double WaterDepthMm=-1.; // mm, < 0 derives proxy depth from Wetness for wet rubber-line inversion
@@ -97,7 +102,7 @@ namespace TourSurface
     {
         double DownhillAccelMps2=0., NormalLoadN=0., FrictionCapacityN=0., LateralAccelMps2=0.;
     };
-    FSlopeResult EvaluateSlope(double MassKg,double SlopeRad,double Mu,double Gravity=9.81,
+    FSlopeResult EvaluateSlope(double MassKg,double SlopeRad,double Mu,double Gravity=Constants::StandardGravityMps2,
         double LateralSlopeRad=0.);
 
     // Kerb rumble: vertical speed/force oscillation proportional to surface
@@ -113,12 +118,12 @@ namespace TourSurface
     // clamped so the floor cannot penetrate the nominal limit.
     struct FFloorConfig
     {
-        double ClearanceM=.025;
-        double StiffnessNPerM=180000.;
-        double DamperNsPerM=9000.;
-        double MaxForceN=60000.;
-        double FrictionMu=.55;
-        double WheelbaseM=3.0, TrackM=1.70, CgFromFrontM=1.55;
+        double ClearanceM=Constants::DefaultFloorClearanceM;
+        double StiffnessNPerM=Constants::DefaultFloorStiffnessNPerM;
+        double DamperNsPerM=Constants::DefaultFloorDamperNsPerM;
+        double MaxForceN=Constants::DefaultFloorMaxForceN;
+        double FrictionMu=Constants::DefaultFloorFrictionMu;
+        double WheelbaseM=Constants::DefaultWheelbaseM, TrackM=Constants::DefaultTrackM, CgFromFrontM=Constants::DefaultCgFromFrontM;
     };
     struct FFloorResult
     {

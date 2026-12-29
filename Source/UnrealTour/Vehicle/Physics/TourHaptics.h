@@ -181,6 +181,38 @@ namespace TourHaptics
         inline constexpr double ScrapeTyreHeavyMaxAmp = 0.52;           // [Tuned] dimensionless, FIA rubber tyre barrier heavy drag (mu=0.72)
         inline constexpr double ScrapeTyreLightMaxAmp = 0.18;           // [Tuned] dimensionless, muffled rubber high-freq rasp
         inline constexpr double ScrapeTyreFreqHz = 14.0;                // [Tuned] Hz, low-frequency rubber belt drag carrier
+
+        // Physics 1.5 Direction 1: Standing-water puddle impulse, hydroplane floating attenuation,
+        // lockup flatspot 1x wheel-rotation thump, and unsprung modal micro-roughness texture.
+        inline constexpr double PuddleDepthOnsetMm = 1.0;               // [Tuned] mm, standing puddle onset for water-drag rumble
+        inline constexpr double PuddleDepthFullMm = 5.0;                // [Tuned] mm, deep puddle full-scale saturation
+        inline constexpr double PuddleSpeedOnsetMps = 8.0;              // [Tuned] m/s (28.8 km/h), puddle rumble speed onset
+        inline constexpr double PuddleSpeedFullMps = 45.0;              // [Tuned] m/s (162 km/h), puddle rumble full amplitude speed
+        inline constexpr double PuddleHeavyMaxAmp = 0.52;               // [Tuned] dimensionless, bounded heavy-motor water-drag impulse
+        inline constexpr double PuddleLightMaxAmp = 0.24;               // [Tuned] dimensionless, light-motor spray chatter cap
+        inline constexpr double PuddleCarrierHz = 24.0;                 // [Tuned] Hz, puddle displacement surge carrier
+        inline constexpr double PuddleCarrierBase = 0.78;               // [Tuned] dimensionless, puddle carrier DC floor
+        inline constexpr double PuddleCarrierMod = 0.22;                // [Tuned] dimensionless, puddle carrier AC modulation depth
+        inline constexpr double HydroFloatOnset = 0.25;                 // [Real/Tuned] dimensionless, HydroplaneFactor onset attenuating front slip cue
+        inline constexpr double HydroFloatFull = 0.90;                  // [Real/Tuned] dimensionless, full hydroplane floating attenuation
+        inline constexpr double HydroFloatMinSlipScale = 0.15;          // [Real/Tuned] dimensionless, viscous water-shear floor at full float
+        inline constexpr double FlatspotOnset = 0.05;                   // [Real/Tuned] dimensionless, matches 960 Hz flatspot threshold
+        inline constexpr double FlatspotSpeedOnsetMps = 4.0;            // [Tuned] m/s (14.4 km/h), flatspot pulse speed onset
+        inline constexpr double FlatspotSpeedFullMps = 35.0;            // [Tuned] m/s (126 km/h), flatspot pulse full amplitude speed
+        inline constexpr double FlatspotLoadOnsetN = 500.0;             // [Tuned] N, flatspot contact load gate onset
+        inline constexpr double FlatspotLoadFullN = 3500.0;             // [Tuned] N, flatspot contact load gate full weight
+        inline constexpr double FlatspotHeavyMaxAmp = 0.42;             // [Tuned] dimensionless, heavy-motor 1x flatspot thump cap
+        inline constexpr double FlatspotLightMaxAmp = 0.30;             // [Tuned] dimensionless, light-motor 1x flatspot vibration cap
+        inline constexpr double FlatspotSameSideWeight = 0.80;          // [Tuned] dimensionless, same-side flatspot spatial weight
+        inline constexpr double FlatspotCrossSideWeight = 0.20;         // [Tuned] dimensionless, opposite-side flatspot cross-bleed weight
+        inline constexpr double FlatspotRearScale = 0.60;               // [Tuned] dimensionless, rear flatspot weight relative to front
+        inline constexpr double FlatspotPulseBase = 0.25;               // [Tuned] dimensionless, minimum continuous flatspot rumble floor
+        inline constexpr double FlatspotPulseMod = 0.75;                // [Tuned] dimensionless, 1x wheel-rotation thump peak swing
+        inline constexpr double FlatspotFallbackRadiusM = 0.34;         // [Real] m, GT3 fallback rolling radius when WheelOmegaRad is unset
+        inline constexpr double ModalRmsOnset = 0.04;                   // [Tuned] dimensionless, sub-threshold road-hop silence floor
+        inline constexpr double ModalRearScale = 0.65;                  // [Tuned] dimensionless, rear modal RMS weight relative to front
+        inline constexpr double ModalHeavyMaxAmp = 0.28;                // [Tuned] dimensionless, heavy-motor unsprung wheel-hop cap
+        inline constexpr double ModalLightMaxAmp = 0.22;                // [Tuned] dimensionless, light-motor micro-roughness texture cap
     }
 
     struct FHapticsConfig
@@ -287,6 +319,12 @@ namespace TourHaptics
         // Wave 2A: authoritative Physics-Thread collision telemetry & vehicle mass for directional thud + scrape.
         FTourCollisionEvent CollisionEvent;                               // read-only PT->GT collision snapshot
         double VehicleMassKg = Defaults::ReferenceVehicleMassKg;          // kg, vehicle chassis mass for thud tail weight
+        // Physics 1.5 Direction 1: trailing default-zero per-wheel wet puddle, hydroplaning,
+        // lockup flatspot, and unsprung modal RMS telemetry (preserves 0-change legacy callers).
+        double WheelWaterDepthMm[4] = {};                                 // mm, standing water film depth (FL, FR, RL, RR)
+        double WheelHydroplane[4] = {};                                   // [0..1], NASA TN D-2056 hydroplaning factor
+        double WheelFlatspot[4] = {};                                     // [0..1], lockup flatspot severity
+        double WheelModalRms[4] = {};                                     // [0..1], unsprung wheel-hop modal RMS intensity
     };
 
     struct FHapticsOutput
@@ -321,6 +359,9 @@ namespace TourHaptics
         double ScrapeLightEnv[2] = {};
         double ScrapePhaseRad = 0.0;
         double ScrapeCarrierHz = Defaults::ScrapeArmcoFreqHz;
+        // Physics 1.5 Direction 1: puddle & per-wheel 1x flatspot oscillator phases.
+        double PuddlePhaseRad = 0.0;
+        double FlatspotPhaseRad[4] = {};
         double SmoothLL = 0.0, SmoothLS = 0.0, SmoothRL = 0.0, SmoothRS = 0.0;
         bool bInitialized = false;
 

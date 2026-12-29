@@ -140,6 +140,10 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
     double WheelGravelDust[4] = {};
     double WheelVSlipLon[4] = {};
     double WheelOmega[4] = {};
+    double WheelWaterDepthMm[4] = {};
+    double WheelHydroplane[4] = {};
+    double WheelFlatspot[4] = {};
+    double WheelModalRms[4] = {};
     for (int32 I = 0; I < 4; ++I)
     {
         LoadN[I] = NonNeg(In.WheelLoadN[I]);
@@ -156,6 +160,10 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         WheelGravelDust[I] = UnitClamp(In.WheelGravelDust[I]);
         WheelVSlipLon[I] = FiniteOr(In.WheelVSlipLonMps[I], 0.0);
         WheelOmega[I] = FMath::Abs(FiniteOr(In.WheelOmegaRad[I], 0.0));
+        WheelWaterDepthMm[I] = NonNeg(In.WheelWaterDepthMm[I]);
+        WheelHydroplane[I] = UnitClamp(In.WheelHydroplane[I]);
+        WheelFlatspot[I] = UnitClamp(In.WheelFlatspot[I]);
+        WheelModalRms[I] = UnitClamp(In.WheelModalRms[I]);
     }
 
     if (!State.bInitialized)
@@ -181,8 +189,10 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         State.CollisionTailEnv[0] = State.CollisionTailEnv[1] = 0.0;
         State.ScrapeHeavyEnv[0] = State.ScrapeHeavyEnv[1] = 0.0;
         State.ScrapeLightEnv[0] = State.ScrapeLightEnv[1] = 0.0;
+        State.PuddlePhaseRad = 0.0;
         for (int32 I = 0; I < 4; ++I)
         {
+            State.FlatspotPhaseRad[I] = 0.0;
             State.PrevLoadN[I] = LoadN[I];
             State.PrevAbsCycles[I] = In.WheelAbsCycles[I];
         }
@@ -489,6 +499,86 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         }
     }
 
+    // 1e. Physics 1.5 Direction 1: Asymmetric standing-water puddle water-drag impulse,
+    // lockup flatspot 1x wheel-rotation thump, and unsprung modal wheel-hop texture.
+    // Strictly 0.0 when all four trailing WheelWaterDepthMm/Hydroplane/Flatspot/ModalRms arrays are 0.
+    double PuddleHeavy[2] = { 0.0, 0.0 };
+    double PuddleLight[2] = { 0.0, 0.0 };
+    const double SideWaterMm[2] = {
+        FMath::Max(WheelWaterDepthMm[0], WheelWaterDepthMm[2]),
+        FMath::Max(WheelWaterDepthMm[1], WheelWaterDepthMm[3])
+    };
+    if ((SideWaterMm[0] > Defaults::PuddleDepthOnsetMm || SideWaterMm[1] > Defaults::PuddleDepthOnsetMm)
+        && SpeedMps > Defaults::PuddleSpeedOnsetMps)
+    {
+        State.PuddlePhaseRad = WrapPhase(State.PuddlePhaseRad + UE_DOUBLE_TWO_PI * Defaults::PuddleCarrierHz * SafeDt);
+        const double PuddleSpeedGate = Smooth01(Defaults::PuddleSpeedOnsetMps, Defaults::PuddleSpeedFullMps, SpeedMps);
+        const double PuddleCarrier = Defaults::PuddleCarrierBase
+            + Defaults::PuddleCarrierMod * FMath::Sin(State.PuddlePhaseRad);
+        for (int32 Side = 0; Side < 2; ++Side)
+        {
+            if (SideWaterMm[Side] > Defaults::PuddleDepthOnsetMm)
+            {
+                const double DepthEnv = Smooth01(Defaults::PuddleDepthOnsetMm, Defaults::PuddleDepthFullMm, SideWaterMm[Side]);
+                PuddleHeavy[Side] = UnitClamp(Defaults::PuddleHeavyMaxAmp * DepthEnv * PuddleSpeedGate * PuddleCarrier);
+                PuddleLight[Side] = UnitClamp(Defaults::PuddleLightMaxAmp * DepthEnv * PuddleSpeedGate * PuddleCarrier);
+            }
+        }
+    }
+
+    double FlatspotHeavy[2] = { 0.0, 0.0 };
+    double FlatspotLight[2] = { 0.0, 0.0 };
+    const double MaxFlatspot = FMath::Max(FMath::Max(WheelFlatspot[0], WheelFlatspot[1]),
+        FMath::Max(WheelFlatspot[2], WheelFlatspot[3]));
+    if (MaxFlatspot > Defaults::FlatspotOnset && SpeedMps > Defaults::FlatspotSpeedOnsetMps)
+    {
+        const double FlatSpeedGate = Smooth01(Defaults::FlatspotSpeedOnsetMps, Defaults::FlatspotSpeedFullMps, SpeedMps);
+        double WheelFlatEnv[4] = { 0.0, 0.0, 0.0, 0.0 };
+        for (int32 I = 0; I < 4; ++I)
+        {
+            if (WheelFlatspot[I] <= Defaults::FlatspotOnset) continue;
+            const double OmegaRadS = (WheelOmega[I] > 0.1)
+                ? WheelOmega[I]
+                : (SpeedMps / Defaults::FlatspotFallbackRadiusM);
+            State.FlatspotPhaseRad[I] = WrapPhase(State.FlatspotPhaseRad[I] + OmegaRadS * SafeDt);
+            const double HalfCos = 0.5 * (1.0 + FMath::Cos(State.FlatspotPhaseRad[I]));
+            const double Pulse1x = HalfCos * HalfCos * HalfCos;
+            const double Sev = FMath::Clamp(
+                (WheelFlatspot[I] - Defaults::FlatspotOnset) / (1.0 - Defaults::FlatspotOnset), 0.0, 1.0);
+            const double LoadGate = (LoadN[I] > 0.0)
+                ? Smooth01(Defaults::FlatspotLoadOnsetN, Defaults::FlatspotLoadFullN, LoadN[I])
+                : 1.0;
+            WheelFlatEnv[I] = UnitClamp(Sev * FlatSpeedGate * LoadGate
+                * (Defaults::FlatspotPulseBase + Defaults::FlatspotPulseMod * Pulse1x));
+        }
+        const double LeftFlat = FMath::Max(WheelFlatEnv[0], Defaults::FlatspotRearScale * WheelFlatEnv[2]);
+        const double RightFlat = FMath::Max(WheelFlatEnv[1], Defaults::FlatspotRearScale * WheelFlatEnv[3]);
+        FlatspotHeavy[0] = UnitClamp(Defaults::FlatspotHeavyMaxAmp
+            * (Defaults::FlatspotSameSideWeight * LeftFlat + Defaults::FlatspotCrossSideWeight * RightFlat));
+        FlatspotHeavy[1] = UnitClamp(Defaults::FlatspotHeavyMaxAmp
+            * (Defaults::FlatspotSameSideWeight * RightFlat + Defaults::FlatspotCrossSideWeight * LeftFlat));
+        FlatspotLight[0] = UnitClamp(Defaults::FlatspotLightMaxAmp
+            * (Defaults::FlatspotSameSideWeight * LeftFlat + Defaults::FlatspotCrossSideWeight * RightFlat));
+        FlatspotLight[1] = UnitClamp(Defaults::FlatspotLightMaxAmp
+            * (Defaults::FlatspotSameSideWeight * RightFlat + Defaults::FlatspotCrossSideWeight * LeftFlat));
+    }
+
+    double ModalHeavy[2] = { 0.0, 0.0 };
+    double ModalLight[2] = { 0.0, 0.0 };
+    const double SideModal[2] = {
+        FMath::Max(WheelModalRms[0], Defaults::ModalRearScale * WheelModalRms[2]),
+        FMath::Max(WheelModalRms[1], Defaults::ModalRearScale * WheelModalRms[3])
+    };
+    for (int32 Side = 0; Side < 2; ++Side)
+    {
+        if (SideModal[Side] > Defaults::ModalRmsOnset)
+        {
+            const double ModalEnv = Smooth01(Defaults::ModalRmsOnset, 1.0, SideModal[Side]);
+            ModalHeavy[Side] = UnitClamp(Defaults::ModalHeavyMaxAmp * ModalEnv);
+            ModalLight[Side] = UnitClamp(Defaults::ModalLightMaxAmp * ModalEnv);
+        }
+    }
+
     // -------------------------------------------------------------------------
     // 2. Light High-Frequency Layer (LeftSmall, RightSmall) & Lockup Shudder
     // -------------------------------------------------------------------------
@@ -521,6 +611,13 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
             }
         }
         FrontSlipSig[I] = UnitClamp(Curve * Gate);
+        // Physics 1.5 Direction 1: HydroplaneFactor > 0.25 attenuates front light-motor grip warning
+        // to simulate front tires floating on the water wedge (0 ULP unchanged when <= 0.25).
+        if (WheelHydroplane[I] > Defaults::HydroFloatOnset)
+        {
+            const double FloatFrac = Smooth01(Defaults::HydroFloatOnset, Defaults::HydroFloatFull, WheelHydroplane[I]);
+            FrontSlipSig[I] *= FMath::Lerp(1.0, Defaults::HydroFloatMinSlipScale, FloatFrac);
+        }
     }
 
     const double SlipLeftSmall = UnitClamp(
@@ -582,16 +679,18 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         }
     }
 
-    // Combine heavy motor channels (Kerb, Surface/Gravel, TC, Burnout, Rear Drift, Lockup Shudder, Floor, Barrier/Collision Hit & Scrape).
+    // Combine heavy motor channels (Kerb, Surface/Gravel, Puddle, Flatspot, Modal, TC, Burnout, Rear Drift, Lockup Shudder, Floor, Barrier/Collision Hit & Scrape).
     const double SpinDriveHeavyL = FMath::Max(FMath::Max(TcRumble, BurnoutSide[0]), FMath::Max(RearDriftSide[0], LockHeavySide[0]));
     const double SpinDriveHeavyR = FMath::Max(FMath::Max(TcRumble, BurnoutSide[1]), FMath::Max(RearDriftSide[1], LockHeavySide[1]));
     const double ImpactHeavyL = FMath::Max(HitHeavy, CollisionHeavySide[0]);
     const double ImpactHeavyR = FMath::Max(HitHeavy, CollisionHeavySide[1]);
+    const double ModalWetHeavyL = FMath::Max(PuddleHeavy[0], FMath::Max(FlatspotHeavy[0], ModalHeavy[0]));
+    const double ModalWetHeavyR = FMath::Max(PuddleHeavy[1], FMath::Max(FlatspotHeavy[1], ModalHeavy[1]));
     const double RawLL = UnitClamp(
-        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], SurfaceHeavy[0]), SpinDriveHeavyL), FMath::Max(FloorHeavy, ImpactHeavyL))
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[0], FMath::Max(SurfaceHeavy[0], ModalWetHeavyL)), SpinDriveHeavyL), FMath::Max(FloorHeavy, ImpactHeavyL))
         + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[0], TcRumble));
     const double RawRL = UnitClamp(
-        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], SurfaceHeavy[1]), SpinDriveHeavyR), FMath::Max(FloorHeavy, ImpactHeavyR))
+        FMath::Max(FMath::Max(FMath::Max(KerbSide[1], FMath::Max(SurfaceHeavy[1], ModalWetHeavyR)), SpinDriveHeavyR), FMath::Max(FloorHeavy, ImpactHeavyR))
         + Defaults::HeavyKerbTcOverlapMix * FMath::Min(KerbSide[1], TcRumble));
 
     // 2c. High-speed aero micro-buzz (> 40 m/s).
@@ -603,8 +702,10 @@ FHapticsOutput Step(const FHapticsInput& In, double Dt,
         AeroBuzz = UnitClamp(Cfg.AeroBuzzMaxAmp) * AeroNorm * AeroNorm;
     }
 
-    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, SurfaceLight[0]), AbsLightSide[0]), FMath::Max(AeroBuzz, CollisionScrapeLightSide[0])));
-    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, SurfaceLight[1]), AbsLightSide[1]), FMath::Max(AeroBuzz, CollisionScrapeLightSide[1])));
+    const double ModalWetLightL = FMath::Max(PuddleLight[0], FMath::Max(FlatspotLight[0], ModalLight[0]));
+    const double ModalWetLightR = FMath::Max(PuddleLight[1], FMath::Max(FlatspotLight[1], ModalLight[1]));
+    const double RawLS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipLeftSmall, FMath::Max(SurfaceLight[0], ModalWetLightL)), AbsLightSide[0]), FMath::Max(AeroBuzz, CollisionScrapeLightSide[0])));
+    const double RawRS = UnitClamp(FMath::Max(FMath::Max(FMath::Max(SlipRightSmall, FMath::Max(SurfaceLight[1], ModalWetLightR)), AbsLightSide[1]), FMath::Max(AeroBuzz, CollisionScrapeLightSide[1])));
 
     // -------------------------------------------------------------------------
     // 3. Asymmetric Attack/Release Smoothing & Master Gain

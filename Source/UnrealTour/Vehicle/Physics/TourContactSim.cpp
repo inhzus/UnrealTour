@@ -1972,8 +1972,10 @@ class FTourContactBatchCallback final
                                 Step.Patch[0].GravelFraction, Step.Patch[1].GravelFraction, Snap.SpeedMps, NowS);
                             const double WetNm = TourContactSim::ComputeFfbWetChatterNm(
                                 Step.Power.Wheel[0].WaterDepthMm, Step.Power.Wheel[1].WaterDepthMm, Snap.SpeedMps, NowS);
-                            Snap.KerbImpulseNm = (GravelNm != 0.0 || WetNm != 0.0)
-                                ? FMath::Clamp(KerbNm + GravelNm + WetNm,
+                            const double ModalNm = State.Vehicle.WheelModalState.LastModalFfbNm;
+                            const double FlatspotNm = State.Vehicle.WheelModalState.LastFlatspotFfbNm;
+                            Snap.KerbImpulseNm = (GravelNm != 0.0 || WetNm != 0.0 || ModalNm != 0.0 || FlatspotNm != 0.0)
+                                ? FMath::Clamp(KerbNm + GravelNm + WetNm + ModalNm + FlatspotNm,
                                     -TourContactSim::FfbSurfaceImpulseMaxNm, TourContactSim::FfbSurfaceImpulseMaxNm)
                                 : KerbNm;
                             if (Step.Power.bBrakeAbsActive)

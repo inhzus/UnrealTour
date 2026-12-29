@@ -68,6 +68,14 @@ namespace TourWetPhysics
         inline constexpr double WetCoolSplashSpanMm      = 3.0;
         inline constexpr double WetCoolSplashBonusWeight = 0.35;
 
+        // [Real/Calibrated] Physics 1.5 wet-tire tread-groove wear degradation parameters:
+        // Grooved tires wear linearly from new tread depth down to a 1.0 mm residual floor
+        // and degrade drain threshold smoothly down to 0.65 mm (asphalt MPD + shallow groove),
+        // with evaporative/splash groove cooling reduced by up to 20% at full wear.
+        inline constexpr double WornTreadDepthFloorMm     = 1.0;
+        inline constexpr double WornDrainThresholdFloorMm = 0.65;
+        inline constexpr double WornWetCoolingLossMax     = 0.20;
+
         // [Real] Per-compound physical tread drainage geometry constants (SI / mm / kPa).
         inline constexpr double Gt3DryVoidFraction        = 0.0;
         inline constexpr double Gt3DryTreadDepthMm        = 0.0;
@@ -188,4 +196,18 @@ namespace TourWetPhysics
 
     // Local per-wheel water-film evaporative + splash cooling multiplier [0..1.35].
     UNREALTOUR_API double EvaluateWetCoolingFactor(double WaterDepthMm);
+
+    // Physics 1.5: Resolves effective tread drainage geometry for a worn tire (pure SI).
+    // Slicks (TreadDepthMm <= 0) and unworn tires (Wear01 <= 0) return Base verbatim (0 ULP).
+    // Grooved tires reduce TreadDepthMm linearly to 1.0 mm floor and DrainThresholdMm smoothly
+    // to 0.65 mm floor across Wear01 in [0, 1].
+    UNREALTOUR_API FTireWetDrainSpec ResolveWornDrainSpec(
+        const FTireWetDrainSpec& Base,
+        double Wear01);
+
+    // Physics 1.5: Groove-wear evaporative/splash cooling multiplier in [0.80, 1.00].
+    // Returns exact 1.0 for slicks (TreadDepthMm <= 0) and unworn tires (Wear01 <= 0).
+    UNREALTOUR_API double EvaluateWornWetCoolingScale(
+        const FTireWetDrainSpec& Base,
+        double Wear01);
 }

@@ -186,15 +186,19 @@ FEnvironmentOutput Evaluate(const FEnvironment& Env, double SpeedMps, const doub
         const double Load = LoadN ? FMath::Max(0.0, FiniteOr(LoadN[I], 0.0)) : 0.0;
         if (DepthMm > TourSurfaceTable::Constants::SmallPositiveEps && WheelV > 1.0e-3)
         {
+            const TourWetPhysics::FTireWetDrainSpec EffDrainSpec =
+                (Env.DrainSpec.TreadDepthMm > 0.0 && Env.WheelWear[I] > 0.0)
+                ? TourWetPhysics::ResolveWornDrainSpec(Env.DrainSpec, Env.WheelWear[I])
+                : Env.DrainSpec;
             const double PressKPa = (FMath::IsFinite(Env.WheelPressureKPa[I]) && Env.WheelPressureKPa[I] > 1.0)
                 ? Env.WheelPressureKPa[I]
-                : Env.DrainSpec.NominalPressureKPa;
+                : EffDrainSpec.NominalPressureKPa;
             const double NomLoad = (FMath::IsFinite(Env.NominalLoadN[I]) && Env.NominalLoadN[I] > 100.0)
                 ? Env.NominalLoadN[I]
                 : Constants::DefaultNominalLoadN;
             const double EffLoad = (Load > 1.0) ? Load : NomLoad;
             const TourWetPhysics::FHydroplaningResult Hydro = TourWetPhysics::EvaluateHydroplaning(
-                WheelV, DepthMm, PressKPa, EffLoad, NomLoad, Env.DrainSpec);
+                WheelV, DepthMm, PressKPa, EffLoad, NomLoad, EffDrainSpec);
             Out.HydroplaneFactor[I]     = Hydro.HydroplaneFactor;
             Out.HydroplaneGripScale[I]  = Hydro.GripScale;
             Out.HydroplaneTrailScale[I] = Hydro.AlignTrailScale;
@@ -343,6 +347,7 @@ FEnvironmentOutput Step(FState& State, const FStepInput& In)
         Env.NominalLoadN[I] = In.NominalLoadN[I];
         Env.WheelRubberDensity[I] = In.WheelRubberDensity[I];
         Env.WheelPaintFraction[I] = In.WheelPaintFraction[I];
+        Env.WheelWear[I] = In.WheelWear[I];
     }
     return Evaluate(Env, V, In.LoadN);
 }

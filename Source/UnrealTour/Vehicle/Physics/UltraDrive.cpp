@@ -608,6 +608,31 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     double BrakeSurfMuScale[4]={1.,1.,1.,1.};
     const bool bUseBrakeSurface=VS.bBrakePackage&&VS.bBrakeSurfaceActive;
     const bool bUseMF62Pre=bGT3 && VS.bUseTireMF62 && !VS.bPhysicsCompat;
+    // Physics 1.5 Direction 2: Resolve per-wheel worn wet-tire tread drainage spec
+    // (fast-path skips out-of-line call when slick or Wear == 0 => 0 ULP, ~0 ns overhead).
+    const bool bGroovedTire=VS.Compound.WetDrainSpec.TreadDepthMm>0.;
+    double WheelWearPre[4]={0.,0.,0.,0.};
+    TourWetPhysics::FTireWetDrainSpec WornDrainSpec[4];
+    for (int32 I=0; I<4; ++I)
+    {
+        if (bGroovedTire)
+        {
+            const double RawWear=bUseMF62Pre
+                ? FMath::Max(VS.Tire[I].Wear,VS.Thermal3Zone[I].MeanZoneWear())
+                : VS.Tire[I].Wear;
+            WheelWearPre[I]=FMath::IsFinite(RawWear) ? FMath::Clamp(RawWear,0.,1.) : 0.;
+            WornDrainSpec[I]=(WheelWearPre[I]>0.)
+                ? TourWetPhysics::ResolveWornDrainSpec(VS.Compound.WetDrainSpec,WheelWearPre[I])
+                : VS.Compound.WetDrainSpec;
+        }
+        else
+        {
+            WornDrainSpec[I]=VS.Compound.WetDrainSpec;
+        }
+        VS.EffectiveTreadDepthMm[I]=WornDrainSpec[I].TreadDepthMm;
+        Out.EffectiveTreadDepthMm[I]=WornDrainSpec[I].TreadDepthMm;
+        Out.Wheel[I].EffectiveTreadDepthMm=WornDrainSpec[I].TreadDepthMm;
+    }
     if (bUseBrakeSurface)
     {
         TourBrakeSurface::FStepInput SIn;
@@ -637,6 +662,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             SIn.WheelWaterDepthMm[I]=WheelWaterDepthMm[I];
             SIn.WheelRubberDensity[I]=WheelRubberDensity[I];
             SIn.WheelPaintFraction[I]=WheelPaintFrac[I];
+            SIn.WheelWear[I]=WheelWearPre[I];
             SIn.WheelPressureKPa[I]=bUseMF62Pre
                 ? (VS.bThermal ? VS.Thermal3Zone[I].PressureKPa : ((I<2) ? VS.TireMF62Front.NominalPressureKPa : VS.TireMF62Rear.NominalPressureKPa))
                 : (VS.bThermal ? VS.Tire[I].PressureKPa : VS.Compound.WetDrainSpec.NominalPressureKPa);
@@ -672,13 +698,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         {
             if (WheelWaterDepthMm[I]>SimConstants::RatioEps && FMath::Abs(C[I].SpeedMps)>SimConstants::MilliEps)
             {
-                const double PressKPa=VS.bThermal ? VS.Tire[I].PressureKPa : VS.Compound.WetDrainSpec.NominalPressureKPa;
+                const double PressKPa=VS.bThermal ? VS.Tire[I].PressureKPa : WornDrainSpec[I].NominalPressureKPa;
                 const double NomLoad=(bGT3 && VS.FrontLoadRefN>1. && VS.RearLoadRefN>1.)
                     ? ((I<2) ? VS.FrontLoadRefN : VS.RearLoadRefN)
                     : TP.LoadRefN;
                 const double EffLoad=(C[I].LoadN>1.) ? C[I].LoadN : NomLoad;
                 const TourWetPhysics::FHydroplaningResult Hydro=TourWetPhysics::EvaluateHydroplaning(
-                    FMath::Abs(C[I].SpeedMps),WheelWaterDepthMm[I],PressKPa,EffLoad,NomLoad,VS.Compound.WetDrainSpec);
+                    FMath::Abs(C[I].SpeedMps),WheelWaterDepthMm[I],PressKPa,EffLoad,NomLoad,WornDrainSpec[I]);
                 WheelHydroFactor[I]=Hydro.HydroplaneFactor;
                 WheelHydroGripScale[I]=Hydro.GripScale;
                 WheelHydroTrailScale[I]=Hydro.AlignTrailScale;
@@ -2870,6 +2896,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 ThIn.Wetness=WheelWetness[I];
                 ThIn.WaterDepthMm=(WheelWaterDepthMm[I]>0. || bHasLiveEnv) ? WheelWaterDepthMm[I] : -1.0;
                 ThIn.WaterTempC=bHasLiveEnv ? EnvWaterTempC : SimConstants::EnvAmbientUnsetC;
+                ThIn.WetCoolingGrooveScale=(bGroovedTire && WheelWearPre[I]>0.)
+                    ? TourWetPhysics::EvaluateWornWetCoolingScale(VS.Compound.WetDrainSpec,WheelWearPre[I])
+                    : 1.0;
                 TourTireMF62::StepThermal3Zone(VS.Thermal3Zone[I],ThIn,VS.Thermal3ZoneParams,Dt);
                 TS.TreadC=VS.Thermal3Zone[I].MeanTreadC();
                 TS.CarcassC=VS.Thermal3Zone[I].CarcassC;
@@ -2893,9 +2922,13 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             else
             {
                 // SU7 Ultra EV & Compat path: preserved bit-identically (0 ULP drift on 0xABADB4E0010E52CC).
-                const double WheelWetCool=(WheelWaterDepthMm[I]>SimConstants::RatioEps)
+                double WheelWetCool=(WheelWaterDepthMm[I]>SimConstants::RatioEps)
                     ? FMath::Clamp(TourWetPhysics::EvaluateWetCoolingFactor(WheelWaterDepthMm[I]),0.,SimConstants::WetCoolingMaxFactor)
                     : WheelWetness[I];
+                if (WheelWaterDepthMm[I]>SimConstants::RatioEps && WheelWearPre[I]>0. && VS.Compound.WetDrainSpec.TreadDepthMm>0.)
+                {
+                    WheelWetCool*=TourWetPhysics::EvaluateWornWetCoolingScale(VS.Compound.WetDrainSpec,WheelWearPre[I]);
+                }
                 TourTire::FInputs In;
                 In.LoadN=C[I].LoadN;
                 In.ForwardSpeed=C[I].SpeedMps;
@@ -2922,6 +2955,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         W.CarcassC=TS.CarcassC;
         W.Wear=TS.Wear;
         W.Grain=TS.Grain;
+        if (bGroovedTire)
+        {
+            const double PostWear=bUseMF62
+                ? FMath::Max(TS.Wear,VS.Thermal3Zone[I].MeanZoneWear())
+                : TS.Wear;
+            const double PostTreadDepthMm=(PostWear>0.)
+                ? TourWetPhysics::ResolveWornDrainSpec(VS.Compound.WetDrainSpec,PostWear).TreadDepthMm
+                : VS.Compound.WetDrainSpec.TreadDepthMm;
+            VS.EffectiveTreadDepthMm[I]=PostTreadDepthMm;
+            Out.EffectiveTreadDepthMm[I]=PostTreadDepthMm;
+            W.EffectiveTreadDepthMm=PostTreadDepthMm;
+        }
         W.RelaxAlphaRad=TS.RelaxAlpha;
         W.RelaxKappa=TS.RelaxKappa;
         if (bUseMF62)

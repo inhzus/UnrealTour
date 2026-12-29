@@ -140,4 +140,45 @@ double EvaluateWetCoolingFactor(double WaterDepthMm)
         * FMath::Clamp((WaterDepthMm - Constants::WetCoolSplashStartMm) / Constants::WetCoolSplashSpanMm, 0.0, 1.0);
     return FilmSat + SplashBonus;
 }
+
+FTireWetDrainSpec ResolveWornDrainSpec(
+    const FTireWetDrainSpec& Base,
+    double Wear01)
+{
+    // Slick tires (0 mm grooves) and unworn tires return Base verbatim (0 ULP).
+    if (!FMath::IsFinite(Base.TreadDepthMm) || Base.TreadDepthMm <= 0.0)
+    {
+        return Base;
+    }
+    if (!FMath::IsFinite(Wear01) || Wear01 <= 0.0)
+    {
+        return Base;
+    }
+    const double W = FMath::Clamp(Wear01, 0.0, 1.0);
+    const double Remain = 1.0 - W;
+    const double FloorDepthMm = FMath::Min(Base.TreadDepthMm, Constants::WornTreadDepthFloorMm);
+    const double SafeBaseDrainMm = FMath::IsFinite(Base.DrainThresholdMm) ? FMath::Max(0.0, Base.DrainThresholdMm) : 0.0;
+    const double FloorDrainMm = FMath::Min(SafeBaseDrainMm, Constants::WornDrainThresholdFloorMm);
+
+    FTireWetDrainSpec Out = Base;
+    Out.TreadDepthMm = FloorDepthMm + (Base.TreadDepthMm - FloorDepthMm) * Remain;
+    Out.DrainThresholdMm = FloorDrainMm + (SafeBaseDrainMm - FloorDrainMm) * Remain;
+    return Out;
+}
+
+double EvaluateWornWetCoolingScale(
+    const FTireWetDrainSpec& Base,
+    double Wear01)
+{
+    if (!FMath::IsFinite(Base.TreadDepthMm) || Base.TreadDepthMm <= 0.0)
+    {
+        return 1.0;
+    }
+    if (!FMath::IsFinite(Wear01) || Wear01 <= 0.0)
+    {
+        return 1.0;
+    }
+    const double W = FMath::Clamp(Wear01, 0.0, 1.0);
+    return 1.0 - Constants::WornWetCoolingLossMax * W;
+}
 }

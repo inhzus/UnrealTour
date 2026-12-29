@@ -10,6 +10,7 @@
 #include "TourBrakeDrivetrain.h"
 #include "TourBrakeGrip.h"
 #include "TourBrakeSurface.h"
+#include "TourWheelModal.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -1267,6 +1268,8 @@ namespace TourUltra
         bool bWheelLocked=false, bWheelSpinning=false;
         // Wave 0 dynamic rain per-wheel hydrodynamic drag, hydroplaning lift & water depth telemetry.
         double WaterDragN=0., HydroplaneFactor=0., WaterDepthMm=0.;
+        // Physics 1.5: read-only effective worn tread groove depth (mm) for wet drainage & spray telemetry.
+        double EffectiveTreadDepthMm=0.;
         double LongitudinalN() const { return Fx; }
     };
 
@@ -1334,6 +1337,8 @@ namespace TourUltra
         uint8 ShiftPhase=0;                // TourUltra::EShiftAudioPhase (0=None,1=UpshiftCut,2=UpshiftEngage,3=DownshiftBlip,4=DownshiftSync)
         float ShiftPhaseProgress=0.f;      // Normalized [0..1] progress within active ShiftPhase
         uint32 ShiftEventCounter=0;        // Monotonic uint32(VS.ShiftEvents) dog-ring engagement counter
+        // Physics 1.5: read-only effective worn tread groove depth per corner (mm) exposed for TourWeatherSubsystem.
+        double EffectiveTreadDepthMm[4]={0.,0.,0.,0.};
     };
 
     // Wave 0 read-only sequential shift phase contract shared with TourSound::EShiftPhase.
@@ -1458,6 +1463,22 @@ namespace TourUltra
         double UnsprungTireLoadN[4]={0.,0.,0.,0.};
         double GravelSinkageM[4]={0.,0.,0.,0.};
         bool UnsprungInitialized[4]={false,false,false,false};
+        // Physics 1.5: 4-wheel rotation phase [0, 2*pi), unsprung modal/flatspot FFB state,
+        // bounded flatspot vertical load perturbation switch (skipped when Flatspot <= 0.05),
+        // and read-only effective worn tread groove depth (mm) exposed for TourWeatherSubsystem.
+        double WheelPhaseRad[4]={0.,0.,0.,0.};
+        double EffectiveTreadDepthMm[4]={0.,0.,0.,0.};
+        bool bFlatspotLoadPerturbation=true;
+        TourWheelModal::FState WheelModalState;
+        // Read-only accessor returning current effective worn tread depth (mm) for Corner in [0..3].
+        double GetEffectiveTreadDepthMm(int32 Corner) const
+        {
+            const int32 Idx=FMath::Clamp(Corner,0,3);
+            const double Wear01=(Profile.bGT3() && bUseTireMF62 && !bPhysicsCompat)
+                ? FMath::Max(Tire[Idx].Wear,Thermal3Zone[Idx].MeanZoneWear())
+                : Tire[Idx].Wear;
+            return TourWetPhysics::ResolveWornDrainSpec(Compound.WetDrainSpec,Wear01).TreadDepthMm;
+        }
         // Step 13: Huracan GT3 EVO2 Pirelli P Zero DHE Pacejka MF6.2 core tire,
         // over-peak pneumatic trail reversal, and 3-zone + flash + brake-to-rim thermal state.
         bool bUseTireMF62=false;
@@ -1547,7 +1568,11 @@ namespace TourUltra
                 UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
                 GravelSinkageM[I]=0.;
                 UnsprungInitialized[I]=false;
+                WheelPhaseRad[I]=0.;
+                EffectiveTreadDepthMm[I]=0.;
             }
+            bFlatspotLoadPerturbation=true;
+            WheelModalState.Reset();
             for (int32 I=0; I<4; ++I)
             {
                 WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
@@ -1605,6 +1630,7 @@ namespace TourUltra
             // traction envelope. Compat rollback restores RoadPS4S below.
             Compound=TourBrakeGrip::FCompoundSpec::RaceSlickGT3();
             TourBrakeGrip::ApplyCompound(Compound,Params);
+            for (int32 I=0; I<4; ++I) EffectiveTreadDepthMm[I]=Compound.WetDrainSpec.TreadDepthMm;
             LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
             bBrakePackage=true;
             AeroBrakeSpec=TourBrakeAero::FActiveAeroSpec::GT3Race();
@@ -1684,6 +1710,7 @@ namespace TourUltra
 
                 Compound=TourBrakeGrip::FCompoundSpec::PirelliDheGT3();
                 TourBrakeGrip::ApplyCompound(Compound,Params);
+                for (int32 I=0; I<4; ++I) EffectiveTreadDepthMm[I]=Compound.WetDrainSpec.TreadDepthMm;
                 Params.SlideGrip=Gt3SlickSlideGrip;
                 Params.SlideWidth=Gt3SlickSlideWidth;
                 Params.TreadHeatCapacityJPerK=Gt3StandaloneTreadHeatCapJPerK;
@@ -1906,8 +1933,10 @@ namespace TourUltra
                 UnsprungTireLoadN[I]=0.;
                 GravelSinkageM[I]=0.;
                 UnsprungInitialized[I]=false;
+                WheelPhaseRad[I]=0.;
                 AssistBrakeDeltaNm[I]=0.;
             }
+            WheelModalState.Reset();
         }
         // Physics 1.3 Pillar 1: Apply circuit-specific FIA GT3 aero trim package and coupled
         // brake cooling duct opening (strictly no-op on SU7 Ultra EV for 0-ULP isolation).
@@ -1966,7 +1995,10 @@ namespace TourUltra
                 UnsprungZ[I]=0.; UnsprungVz[I]=0.; UnsprungTireLoadN[I]=0.;
                 GravelSinkageM[I]=0.;
                 UnsprungInitialized[I]=false;
+                WheelPhaseRad[I]=0.;
             }
+            bFlatspotLoadPerturbation=false;
+            WheelModalState.Reset();
             for (int32 I=0; I<4; ++I)
             {
                 WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
@@ -2024,6 +2056,7 @@ namespace TourUltra
             Params.HeatCycleGripLoss=0.;
             Compound=TourBrakeGrip::FCompoundSpec::RoadPS4S();
             TourBrakeGrip::ApplyCompound(Compound,Params);
+            for (int32 I=0; I<4; ++I) EffectiveTreadDepthMm[I]=Compound.WetDrainSpec.TreadDepthMm;
             Params.RelaxLatM=Constants::DefaultRelaxLatM;
             Params.RelaxLongM=Constants::DefaultRelaxLongM;
             for (auto& T : Tire) TourTire::InitState(T,Params,Constants::DefaultTireWarmTempC);

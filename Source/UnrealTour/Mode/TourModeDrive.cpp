@@ -152,6 +152,10 @@ void ATourDriver::UpdateGamepadHaptics(APlayerController* PC, float Dt, int32 Co
         In.WheelGravelDust[I] = double(WheelSlipState[I].GravelDustIntensity);
         In.WheelVSlipLonMps[I] = double(WheelSlipState[I].VSlipLonMps);
         In.WheelOmegaRad[I] = double(WheelSlipState[I].WheelOmegaRad);
+        In.WheelWaterDepthMm[I] = Powertrain.Wheel[I].WaterDepthMm;
+        In.WheelHydroplane[I] = Powertrain.Wheel[I].HydroplaneFactor;
+        In.WheelFlatspot[I] = TireState.BrakeSurfaceState.Flatspot[I];
+        In.WheelModalRms[I] = TireState.WheelModalState.WheelModalRms[I];
     }
     In.KerbVerticalForceN = ContactSim ? ContactSim->Ledger.Kerb.Z : 0.;
     In.FloorVerticalForceN = ContactSim ? ContactSim->Ledger.Floor.Z : 0.;

@@ -1543,6 +1543,20 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             }
             const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
             const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
+            // Physics 1.5 Direction 1: Bounded zero-mean lockup flatspot 1x vertical load perturbation
+            // (<= +/-5% Fz, applied prior to Result.Tires[I] so FForceLedger::Validate() remains 100% closed;
+            // strictly skipped with 0 ULP overhead whenever Flatspot[I] <= 0.05).
+            if (Vehicle && Vehicle->bFlatspotLoadPerturbation && !Vehicle->bPhysicsCompat
+                && P.Supported && LoadAll[I]>0.
+                && Vehicle->BrakeSurfaceState.Flatspot[I]>TourWheelModal::Constants::FlatspotActiveThreshold)
+            {
+                const double PerturbFrac=TourWheelModal::EvaluateFlatspotLoadPerturbationFrac(
+                    Vehicle->BrakeSurfaceState.Flatspot[I],Vehicle->WheelPhaseRad[I],U);
+                if (PerturbFrac!=0.)
+                {
+                    LoadAll[I]=FMath::Max(0.,LoadAll[I]*(1.+PerturbFrac));
+                }
+            }
             Result.Tires[I]={LoadAll[I],U,Slip,P.Beyond<=0.,Input.Grip,-1.,P.Travel,VcompAll[I],
                 SpringAll[I],DamperAll[I],ArbAll[I],BumpAll[I]};
             Result.Tires[I].CamberRad=DynamicCamber;
@@ -1825,6 +1839,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 ? Wheel.WheelOmegaRad
                 : (Wheel.TreadMps/FMath::Max(Constants::MinVisualWheelRadiusM,CornerRadiusM));
             Result.Rotation[I]+=VisualOmegaRad*H;
+            if (Vehicle && !Vehicle->bPhysicsCompat)
+            {
+                Vehicle->WheelPhaseRad[I]=TourWheelModal::AdvanceWheelPhaseRad(
+                    Vehicle->WheelPhaseRad[I],bStartHoldActive ? 0.0 : VisualOmegaRad,H);
+            }
 
             // Populate unified 960 Hz POD tire slip/surface telemetry (RFC Item 198 Sec. 1.2-1.4, 0 heap allocs).
             TourSlip::FWheelSlipVfxAudioState WState;
@@ -1876,6 +1895,26 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             : FMath::Atan2(State.V | Right, FMath::Max(1.0, FMath::Abs(State.V | Fwd2))));
         Result.SlipTelemetry.YawRateRadS=float(bStartHoldActive ? 0.0 : State.W.Z);
         Result.SlipTelemetry.bValid=1u;
+        // Physics 1.5 Direction 1: 960 Hz front-axle unsprung wheel-hop high-pass FFB (<= +/-1.4 N*m)
+        // + lockup flatspot 1x phase harmonic FFB (<= +/-2.2 N*m) + per-wheel modal RMS [0..1].
+        if (Vehicle && !Vehicle->bPhysicsCompat)
+        {
+            TourWheelModal::FStepInput ModalIn;
+            ModalIn.VehicleSpeedMps=bStartHoldActive ? 0.0 : State.V.Size2D();
+            const bool bUseUnsprungSignals=Vehicle->bUnsprungDynamics;
+            for (int32 I=0; I<4; ++I)
+            {
+                ModalIn.UnsprungVzMps[I]=bUseUnsprungSignals ? Vehicle->UnsprungVz[I] : VcompAll[I];
+                ModalIn.WheelLoadN[I]=(bUseUnsprungSignals && Vehicle->UnsprungInitialized[I])
+                    ? Vehicle->UnsprungTireLoadN[I]
+                    : Result.Tires[I].LoadN;
+                ModalIn.Flatspot[I]=Vehicle->BrakeSurfaceState.Flatspot[I];
+                ModalIn.WheelPhaseRad[I]=Vehicle->WheelPhaseRad[I];
+                ModalIn.WheelSpeedMps[I]=bStartHoldActive ? 0.0 : Result.Tires[I].SpeedMps;
+                ModalIn.bWheelSupported[I]=Samples[I].Supported;
+            }
+            TourWheelModal::Step(Vehicle->WheelModalState,ModalIn,H);
+        }
         if (bStartHoldActive && !StartHoldYawTorque.IsNearlyZero())
         {
             Step.TorqueTire+=StartHoldYawTorque;

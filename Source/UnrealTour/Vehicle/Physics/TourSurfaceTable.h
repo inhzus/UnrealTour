@@ -100,12 +100,18 @@ namespace TourSurfaceTable
         // [Real/Estimated] Standing water / debris wet rolling resistance increase.
         inline constexpr double AuxiliaryWetRollingMult = 1.15; // dimensionless
 
-        // --- Safety Clamps ---
+        // --- Safety Clamps & Struct Row Defaults ---
         // [Tuned] Bounds on per-wheel brake-surface combined mu multiplier.
         inline constexpr double MinBrakeSurfaceMuScale = 0.05; // dimensionless
         inline constexpr double MaxBrakeSurfaceMuScale = 1.60; // dimensionless
         // [Tuned] Epsilon guard against zero/tiny friction or blend weights.
         inline constexpr double SmallPositiveEps = 1.0e-6; // dimensionless
+        // [Real/Estimated] Reference dry-asphalt FSurfaceRow defaults shared by TourSurface & TourBrakeSurface.
+        inline constexpr double DefaultRollingCrr = 0.013;           // dimensionless
+        inline constexpr double DefaultKerbFreqHzPerMps = 0.60;      // Hz/(m/s)
+        inline constexpr double DefaultHydroplaneSpeedMps = 80.0;    // m/s
+        inline constexpr double DefaultRestitution = 0.15;           // dimensionless
+        inline constexpr double DefaultWallFriction = 0.40;          // dimensionless
     }
 
     // Complete physical & braking/collision descriptor for one surface kind (trivially copyable POD).
@@ -113,25 +119,25 @@ namespace TourSurfaceTable
     {
         ETourSurfaceId Id       = ETourSurfaceId::DryAsphalt;
         const TCHAR* Name       = TEXT("dry");
-        double DryMu            = Constants::ReferenceDryMu; // dimensionless (at ReferenceDryMu = 1.22 baseline)
-        double DryMuRatio       = 1.0;                       // dimensionless (DryMu / ReferenceDryMu)
-        double RollingCrr       = 0.013;                     // dimensionless, dry rolling resistance
-        double WetRollingMult   = 1.18;                      // dimensionless, wet rolling multiplier at Wetness=1
-        double RelaxScale       = 1.0;                       // dimensionless, relaxation-length multiplier
-        double WetRetain        = 1.0;                       // dimensionless, wet mu retention at Wetness=1
-        double WetAsphaltCapRatio = 0.0;                     // dimensionless, >0 caps wet target at WetAsphalt*ratio
-        double KerbRumbleM      = 0.0;                       // m, vertical kerb rumble profile amplitude
-        double KerbFreqHz       = 0.0;                       // Hz, nominal kerb rumble frequency at 30 m/s
-        double KerbRumbleAmpN   = 0.0;                       // N, brake-surface vertical buzz amplitude
-        double KerbFreqHzPerMps = 0.60;                      // Hz/(m/s), rumble spatial pitch slope
-        double HydroplaneSpeedMps = 80.0;                    // m/s, legacy reference hydroplaning speed
-        double DebrisGainPerS   = 0.0;                       // s^-1, loose-surface dirty-tire pickup rate
-        double CoolingScale     = 1.0;                       // dimensionless, brake-duct airflow cooling scale
-        double LockFrictionLoss = 0.0;                       // dimensionless, locked-wheel loose-surface loss
-        double FlatspotRatePerS = 0.0;                       // s^-1, locked-wheel flat-spot buildup rate
-        double FlatspotRecoveryPerS = 0.0;                   // s^-1, rolling flat-spot recovery rate
-        double Restitution      = 0.15;                      // dimensionless, surface impact restitution
-        double WallFriction     = 0.40;                      // dimensionless, tangential sliding friction
+        double DryMu            = Constants::ReferenceDryMu;        // dimensionless (at ReferenceDryMu = 1.22 baseline)
+        double DryMuRatio       = 1.0;                              // dimensionless (DryMu / ReferenceDryMu)
+        double RollingCrr       = Constants::DefaultRollingCrr;     // dimensionless, dry rolling resistance
+        double WetRollingMult   = Constants::AsphaltWetRollingMult; // dimensionless, wet rolling multiplier at Wetness=1
+        double RelaxScale       = 1.0;                              // dimensionless, relaxation-length multiplier
+        double WetRetain        = 1.0;                              // dimensionless, wet mu retention at Wetness=1
+        double WetAsphaltCapRatio = 0.0;                            // dimensionless, >0 caps wet target at WetAsphalt*ratio
+        double KerbRumbleM      = 0.0;                              // m, vertical kerb rumble profile amplitude
+        double KerbFreqHz       = 0.0;                              // Hz, nominal kerb rumble frequency at 30 m/s
+        double KerbRumbleAmpN   = 0.0;                              // N, brake-surface vertical buzz amplitude
+        double KerbFreqHzPerMps = Constants::DefaultKerbFreqHzPerMps;     // Hz/(m/s), rumble spatial pitch slope
+        double HydroplaneSpeedMps = Constants::DefaultHydroplaneSpeedMps; // m/s, legacy reference hydroplaning speed
+        double DebrisGainPerS   = 0.0;                              // s^-1, loose-surface dirty-tire pickup rate
+        double CoolingScale     = 1.0;                              // dimensionless, brake-duct airflow cooling scale
+        double LockFrictionLoss = 0.0;                              // dimensionless, locked-wheel loose-surface loss
+        double FlatspotRatePerS = 0.0;                              // s^-1, locked-wheel flat-spot buildup rate
+        double FlatspotRecoveryPerS = 0.0;                          // s^-1, rolling flat-spot recovery rate
+        double Restitution      = Constants::DefaultRestitution;    // dimensionless, surface impact restitution
+        double WallFriction     = Constants::DefaultWallFriction;   // dimensionless, tangential sliding friction
     };
     static_assert(std::is_trivially_copyable_v<FSurfaceRow>,
         "TourSurfaceTable::FSurfaceRow must remain trivially copyable POD.");

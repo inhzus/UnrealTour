@@ -737,9 +737,13 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     const double RotorC = FMath::Clamp(FiniteOr(In.BrakeRotorTempC, P.AmbientC), P.MinTempC, Constants::MaxBrakeRotorTempC);
     const double Wetness = FMath::Clamp(FiniteOr(In.Wetness, 0.0), 0.0, 1.0);
     const bool bUseWaterDepth = FMath::IsFinite(In.WaterDepthMm) && (In.WaterDepthMm >= 0.0);
-    const double WetCoolFactor = bUseWaterDepth
+    double WetCoolFactor = bUseWaterDepth
         ? TourWetPhysics::EvaluateWetCoolingFactor(In.WaterDepthMm)
         : Wetness;
+    if (FMath::IsFinite(In.WetCoolingGrooveScale) && In.WetCoolingGrooveScale < 1.0)
+    {
+        WetCoolFactor *= FMath::Max(0.0, In.WetCoolingGrooveScale);
+    }
     const double DryRoadC = FMath::Clamp(FiniteOr(In.RoadTempC, Constants::DefaultRoadTempC), P.MinTempC, P.MaxTempC);
     const double EffWaterTempC = bUseWaterDepth
         ? ((FMath::IsFinite(In.WaterTempC) && In.WaterTempC > Constants::WaterTempSentinelC)

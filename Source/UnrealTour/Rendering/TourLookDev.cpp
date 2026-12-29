@@ -1,4 +1,5 @@
 #include "TourLookDev.h"
+#include "TourVramBudget.h"
 #include "../TourSettings.h"
 #include "../Track/TourTrack.h"
 #include "HAL/IConsoleManager.h"
@@ -31,6 +32,7 @@ namespace
 	TWeakObjectPtr<UMaterialInstanceDynamic> ConfiguredCloudMID;
 	TourAtmosphere::FTourResolvedAtmosphere GActiveAtmosphere;
 	bool GActiveCloudsVisible = true;
+	bool GShowroomHeroRenderingActive = false;
 	TourTrackRegistry::ETourCircuitId GActiveCircuitId = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
 
 	UVolumetricCloudComponent* FindWorldCloudComponent(UWorld* World)
@@ -1711,6 +1713,8 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 	const int32 ReflLevel = SgRefl ? FMath::Clamp(SgRefl->GetInt(), 0, 4) : 3;
 	const int32 GiLevel = SgGi ? FMath::Clamp(SgGi->GetInt(), 0, 4) : 3;
 
+	GShowroomHeroRenderingActive = bShowroomHero;
+
 	if (bShowroomHero)
 	{
 		const bool bLumenReflOn = !ReflAllow || ReflAllow->GetInt() != 0;
@@ -1743,6 +1747,9 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 			}
 			SpgDownsample->Set(TierSpgDownsample, ECVF_SetByScalability);
 		}
+		// Perf 2.0 Wave 2.1: Reclaim Showroom RenderTargetPool overallocation (VSM 4096 -> 2048 &
+		// TSR History 150% -> 100%) while keeping FrontLayerTranslucency glass reflections 100% intact.
+		TourVramBudget::ReapplyCurrentScalabilityCaps(/*bInShowroom=*/true, GetActiveUpscalingState().bActiveDlss);
 		return;
 	}
 
@@ -1771,6 +1778,7 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 	{
 		SpgDownsample->Set(TierSpgDownsample, ECVF_SetByScalability);
 	}
+	TourVramBudget::ReapplyCurrentScalabilityCaps(/*bInShowroom=*/false, GetActiveUpscalingState().bActiveDlss);
 }
 
 void FTourLookDev::ConfigureCircuitShowcasePostProcess(FPostProcessSettings& PP)
@@ -2161,6 +2169,77 @@ namespace
 	TourLookDev::FTourUpscalingState GActiveUpscalingState;
 }
 
+bool FTourLookDev::IsShowroomHeroRenderingActive()
+{
+	return GShowroomHeroRenderingActive;
+}
+
+TourLookDev::FTourDynamicResConfig FTourLookDev::ResolveDynamicResConfig(
+	const TourSettings::FUpscaling& Options, bool bDlssActive, bool bAllowDynamicRes)
+{
+	TourLookDev::FTourDynamicResConfig Out;
+	const float TargetFps = float(FMath::Clamp(Options.DynamicResTargetFps, 30, 240));
+	const float MinPct = FMath::IsFinite(Options.DynamicResMinScreenPercentage)
+		? FMath::Clamp(Options.DynamicResMinScreenPercentage, 50.0f, 95.0f)
+		: 75.0f;
+	const float MaxPct = FMath::IsFinite(Options.DynamicResMaxScreenPercentage)
+		? FMath::Clamp(Options.DynamicResMaxScreenPercentage, MinPct, 100.0f)
+		: 100.0f;
+
+	Out.TargetFps = TargetFps;
+	Out.FrameTimeBudgetMs = 1000.0f / TargetFps;
+	Out.MinScreenPercentage = MinPct;
+	Out.MaxScreenPercentage = MaxPct;
+
+	// Native TSR dynamic resolution activates only when DLSS is not active and dynamic
+	// resolution is explicitly enabled for a live non-fixed-step rendering session.
+	const bool bEnable = bAllowDynamicRes && !bDlssActive && Options.bDynamicResolution;
+	Out.bEnabled = bEnable;
+	Out.OperationMode = bEnable ? 2 : 0;
+	return Out;
+}
+
+void FTourLookDev::ApplyDynamicResCVars(const TourLookDev::FTourDynamicResConfig& Config)
+{
+	IConsoleManager& Console = IConsoleManager::Get();
+	auto SetIntCode = [&](const TCHAR* Name, int32 Val)
+	{
+		if (IConsoleVariable* Var = Console.FindConsoleVariable(Name))
+		{
+			if ((Var->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode)
+			{
+				Var->Set(Val, ECVF_SetByCode);
+			}
+		}
+	};
+	auto SetFloatCode = [&](const TCHAR* Name, float Val)
+	{
+		if (IConsoleVariable* Var = Console.FindConsoleVariable(Name))
+		{
+			if ((Var->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode)
+			{
+				Var->Set(Val, ECVF_SetByCode);
+			}
+		}
+	};
+
+	if (Config.bEnabled)
+	{
+		SetFloatCode(TEXT("r.DynamicRes.MinScreenPercentage"), Config.MinScreenPercentage);
+		SetFloatCode(TEXT("r.DynamicRes.MaxScreenPercentage"), Config.MaxScreenPercentage);
+		SetFloatCode(TEXT("r.DynamicRes.FrameTimeBudget"), Config.FrameTimeBudgetMs);
+		SetFloatCode(TEXT("r.DynamicRes.TargetedGPUHeadRoomPercentage"), Config.TargetedGpuHeadroomPct);
+		SetIntCode(TEXT("r.DynamicRes.MinResolutionChangePeriod"), Config.MinResolutionChangePeriod);
+		SetFloatCode(TEXT("r.DynamicRes.ChangePercentageThreshold"), Config.ChangePercentageThreshold);
+		SetFloatCode(TEXT("r.DynamicRes.IncreaseAmortizationBlendFactor"), Config.IncreaseAmortizationBlend);
+		SetIntCode(TEXT("r.DynamicRes.OperationMode"), Config.OperationMode);
+	}
+	else
+	{
+		SetIntCode(TEXT("r.DynamicRes.OperationMode"), 0);
+	}
+}
+
 int32 FTourLookDev::ResolveDlssPresetForMode(TourSettings::EUpscaler Mode)
 {
 	// Item 298/299 (Option A): Use DLSS 4.5 2nd-gen Transformer Preset M (13) across all
@@ -2340,11 +2419,17 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 	{
 		Result.AppliedMode = bRequestedDlss ? EUpscaler::Native : Options.Mode;
 		Result.AppliedScreenPercentage = bRequestedDlss ? 100.f : Scale;
+		Result.bDynamicResolutionActive = false;
+		Result.DynamicResMinScreenPercentage = Result.AppliedScreenPercentage;
+		Result.DynamicResMaxScreenPercentage = Result.AppliedScreenPercentage;
+		Result.DynamicResTargetFps = 0.f;
 		Result.StatusMessage = bRequestedDlss
 			? TEXT("TSR Native (100%) - DLSS unavailable in headless mode")
 			: FString::Printf(TEXT("TSR (%.0f%%)"), Result.AppliedScreenPercentage);
 		GActiveUpscalingState.ResolvedMode = Result.AppliedMode;
 		GActiveUpscalingState.bActiveDlss = false;
+		GActiveUpscalingState.bDynamicResolution = false;
+		GActiveUpscalingState.DynamicResTargetFps = 0.0f;
 		GActiveUpscalingState.bRayReconstruction = false;
 		GActiveUpscalingState.bReflex = false;
 		GActiveUpscalingState.FrameGenMultiplier = 0;
@@ -2444,15 +2529,28 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 	}
 #endif
 	if (bRequestedDlss && !bDlss) Scale = 100.f;
-	if (bRuntimeSwitch || Options.Mode != EUpscaler::Native || bDlss)
+
+	// Native TSR dynamic resolution: disabled in fixed-timestep deterministic captures and when DLSS is active.
+	const bool bAllowDynRes = !FApp::UseFixedTimeStep() && !FParse::Param(FCommandLine::Get(), TEXT("TourStability"));
+	const TourLookDev::FTourDynamicResConfig DynResCfg = ResolveDynamicResConfig(Options, bDlss, bAllowDynRes);
+	ApplyDynamicResCVars(DynResCfg);
+
+	if (!DynResCfg.bEnabled && (bRuntimeSwitch || Options.Mode != EUpscaler::Native || bDlss))
 	{
 		if (IConsoleVariable* ScreenPct = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
 			ScreenPct->Set(Scale, ECVF_SetByCode);
 	}
 
+	// Keep VRAM tier & TSR history caps synchronized with active DLSS/Showroom state.
+	TourVramBudget::ReapplyCurrentScalabilityCaps(IsShowroomHeroRenderingActive(), bDlss);
+
 	Result.AppliedMode = (bRequestedDlss && !bDlss) ? EUpscaler::Native : Options.Mode;
-	Result.AppliedScreenPercentage = Scale;
+	Result.AppliedScreenPercentage = DynResCfg.bEnabled ? DynResCfg.MaxScreenPercentage : Scale;
 	Result.bDlssActive = bDlss;
+	Result.bDynamicResolutionActive = DynResCfg.bEnabled;
+	Result.DynamicResMinScreenPercentage = DynResCfg.bEnabled ? DynResCfg.MinScreenPercentage : Result.AppliedScreenPercentage;
+	Result.DynamicResMaxScreenPercentage = DynResCfg.bEnabled ? DynResCfg.MaxScreenPercentage : Result.AppliedScreenPercentage;
+	Result.DynamicResTargetFps = DynResCfg.bEnabled ? DynResCfg.TargetFps : 0.0f;
 	Result.bRayReconstructionActive = bRR;
 	Result.bReflexActive = bReflex;
 	Result.AppliedFrameGeneration = Multiplier;
@@ -2460,21 +2558,38 @@ TourSettings::FUpscalingApplyResult FTourLookDev::ApplyUpscaling(const TourSetti
 
 	GActiveUpscalingState.ResolvedMode = Result.AppliedMode;
 	GActiveUpscalingState.bActiveDlss = bDlss;
+	GActiveUpscalingState.bDynamicResolution = DynResCfg.bEnabled;
+	GActiveUpscalingState.DynamicResTargetFps = DynResCfg.bEnabled ? DynResCfg.TargetFps : 0.0f;
 	GActiveUpscalingState.bRayReconstruction = bRR;
 	GActiveUpscalingState.bReflex = bReflex;
 	GActiveUpscalingState.FrameGenMultiplier = Multiplier;
-	GActiveUpscalingState.ScreenPercentage = Scale;
+	GActiveUpscalingState.ScreenPercentage = Result.AppliedScreenPercentage;
 
 	TArray<FString> Parts;
-	Parts.Add(FString::Printf(TEXT("%s (%.0f%%)"), bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale));
+	if (DynResCfg.bEnabled)
+	{
+		Parts.Add(FString::Printf(TEXT("TSR Dynamic (%.0f-%.0f%% @ %.0f FPS)"),
+			DynResCfg.MinScreenPercentage, DynResCfg.MaxScreenPercentage, DynResCfg.TargetFps));
+	}
+	else
+	{
+		Parts.Add(FString::Printf(TEXT("%s (%.0f%%)"), bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale));
+	}
 	if (bRR) Parts.Add(TEXT("RR"));
 	if (bReflex) Parts.Add(TEXT("Reflex"));
 	if (Multiplier > 0) Parts.Add(FString::Printf(TEXT("FG %dx"), Multiplier));
 	if (bRequestedDlss && !bDlss) Parts.Add(TEXT("DLSS fallback to TSR"));
 	Result.StatusMessage = FString::Join(Parts, TEXT(" + "));
 
-	UE_LOG(LogTemp, Display, TEXT("TOUR upscaler=%s scale=%.2f RR=%d Reflex=%d FG=%d runtime=%d preset=%d rrPreset=%d"),
-		bDlss ? TEXT("DLSS") : TEXT("TSR"), Scale, bRR, bReflex, Multiplier, bRuntimeSwitch ? 1 : 0,
+	UE_LOG(LogTemp, Display,
+		TEXT("TOUR upscaler=%s scale=%.2f dynres=%d targetFps=%.0f minPct=%.0f maxPct=%.0f RR=%d Reflex=%d FG=%d runtime=%d preset=%d rrPreset=%d"),
+		bDlss ? TEXT("DLSS") : (DynResCfg.bEnabled ? TEXT("TSR_DYN") : TEXT("TSR")),
+		Result.AppliedScreenPercentage,
+		DynResCfg.bEnabled ? 1 : 0,
+		DynResCfg.bEnabled ? DynResCfg.TargetFps : 0.0f,
+		DynResCfg.bEnabled ? DynResCfg.MinScreenPercentage : Result.AppliedScreenPercentage,
+		DynResCfg.bEnabled ? DynResCfg.MaxScreenPercentage : Result.AppliedScreenPercentage,
+		bRR, bReflex, Multiplier, bRuntimeSwitch ? 1 : 0,
 		AppliedDlssPreset, AppliedRrPreset);
 	return Result;
 }

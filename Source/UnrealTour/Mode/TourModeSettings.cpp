@@ -2,6 +2,7 @@
 #include "TourModeInternal.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Rendering/TourLookDev.h"
+#include "../Rendering/TourVramBudget.h"
 #include "../Vehicle/Physics/TourAssists.h"
 #include "../Vehicle/Physics/TourBrakeController.h"
 #include "../Vehicle/Physics/TourRoadRoughness.h"
@@ -340,6 +341,13 @@ void ATourDriver::ApplyRuntimeSettings(bool bStartup, const TourSettings::FTourS
     if (bUpscalingChanged)
     {
         LastUpscalingApply = FTourLookDev::ApplyUpscaling(Settings.GetUpscaling(), !bStartup);
+    }
+    if (bStartup || bDisplayChanged || bUpscalingChanged)
+    {
+        TourVramBudget::RefreshAndApplyActiveBudget(
+            FTourLookDev::IsShowroomHeroRenderingActive(),
+            LastUpscalingApply.bDlssActive,
+            bStartup && !bSettingsRuntimeApplied);
     }
     if (PerfOverlay)
     {

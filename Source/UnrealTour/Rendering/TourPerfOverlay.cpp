@@ -130,6 +130,17 @@ void FormatUpscalingTag(const TourLookDev::FTourUpscalingState& State, TCHAR* Ou
             : TEXT("DLSS Q");
         Written = FCString::Snprintf(OutBuf, BufChars, TEXT("%s"), Tier);
     }
+    else if (State.bDynamicResolution)
+    {
+        if (State.DynamicResTargetFps >= 30.0f)
+        {
+            Written = FCString::Snprintf(OutBuf, BufChars, TEXT("TSR Dyn %dHz"), FMath::RoundToInt(State.DynamicResTargetFps));
+        }
+        else
+        {
+            Written = FCString::Snprintf(OutBuf, BufChars, TEXT("TSR Dyn %d%%"), ScalePct);
+        }
+    }
     else if (State.ResolvedMode == TourSettings::EUpscaler::TsrQuality)
     {
         Written = FCString::Snprintf(OutBuf, BufChars, TEXT("TSR Q %d%%"), ScalePct);

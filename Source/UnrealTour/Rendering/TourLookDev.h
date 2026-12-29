@@ -17,10 +17,26 @@ struct FPostProcessSettings;
 
 namespace TourLookDev
 {
+	struct FTourDynamicResConfig
+	{
+		bool bEnabled = false;
+		int32 OperationMode = 0;           // 0 = disabled, 2 = active regardless of GameUserSettings
+		float MinScreenPercentage = 75.0f; // [50..95]
+		float MaxScreenPercentage = 100.0f;// [Min..100]
+		float TargetFps = 90.0f;           // [30..240]
+		float FrameTimeBudgetMs = 11.111f; // 1000.0 / TargetFps
+		float TargetedGpuHeadroomPct = 10.0f;
+		int32 MinResolutionChangePeriod = 8;
+		float ChangePercentageThreshold = 2.0f;
+		float IncreaseAmortizationBlend = 0.15f;
+	};
+
 	struct FTourUpscalingState
 	{
 		TourSettings::EUpscaler ResolvedMode = TourSettings::EUpscaler::Native;
 		bool bActiveDlss = false;
+		bool bDynamicResolution = false;
+		float DynamicResTargetFps = 0.0f;
 		bool bRayReconstruction = false;
 		bool bReflex = false;
 		int32 FrameGenMultiplier = 0; // 0 (off), 2, 3, or 4
@@ -171,6 +187,10 @@ public:
 	static int32 ResolveDlssRRPreset(bool bRayReconstruction);
 	static void ApplyDlssModeCVars(TourSettings::EUpscaler Mode);
 	static bool ShouldDilateStreamlineMotionVectors(int32 FrameGenerationMultiplier);
+	static TourLookDev::FTourDynamicResConfig ResolveDynamicResConfig(
+		const TourSettings::FUpscaling& Options, bool bDlssActive, bool bAllowDynamicRes = true);
+	static void ApplyDynamicResCVars(const TourLookDev::FTourDynamicResConfig& Config);
+	static bool IsShowroomHeroRenderingActive();
 
 	static TourSettings::FUpscalingCapabilities QueryUpscalingCapabilities();
 	static TourLookDev::FTourUpscalingState GetActiveUpscalingState();

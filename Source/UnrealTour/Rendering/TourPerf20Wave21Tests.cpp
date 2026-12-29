@@ -1,0 +1,417 @@
+// TourPerf20Wave21Tests.cpp — Item 532 (Performance 2.0 Wave 2.1 Guardrails)
+//
+// Dedicated unit & contract guardrails for Performance 2.0 Wave 2.1:
+//   1. Automatic <= 8 GB VRAM tiering (DXGI dedicated VRAM classification, deterministic CLI/CVar
+//      overrides, strict upper-bound scalability caps that never upgrade Low/Medium presets,
+//      16 GB+ full-fidelity preservation, live CVar application & clean restore).
+//   2. Showroom RenderTargetPool reclamation (SetShowroomHeroRendering(true) caps VSM MaxPhysicalPages
+//      <= 2048 & TSR History <= 100% while preserving FrontLayerTranslucency reflections, 0.45 roughness
+//      clamp, and Epic SPG=32 / Ultra SPG=16; SetShowroomHeroRendering(false) restores exact VRAM-tier
+//      on-track scalability caps).
+//   3. Native TSR Dynamic Resolution (r.DynamicRes.*) & DLSS 4.5 / Streamline config contracts
+//      (CLI parsing, UserSettings.ini persistence round-trip, mutual exclusion with active DLSS,
+//      TSR 100% history cap when DLSS is active, PerfOverlay tag formatting, and non-DLSS build safety).
+
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "TourLookDev.h"
+#include "TourPerfOverlay.h"
+#include "TourVramBudget.h"
+#include "../TourSettings.h"
+#include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/Paths.h"
+
+namespace TourPerf20Wave21TestHelpers
+{
+	struct FScopedCvarInt
+	{
+		IConsoleVariable* Var = nullptr;
+		int32 OriginalVal = 0;
+		EConsoleVariableFlags OriginalFlags = ECVF_Default;
+		bool bCreatedMock = false;
+		FString Name;
+
+		FScopedCvarInt(const TCHAR* InName, int32 MockDefault)
+			: Name(InName)
+		{
+			IConsoleManager& Console = IConsoleManager::Get();
+			Var = Console.FindConsoleVariable(InName);
+			if (Var)
+			{
+				OriginalVal = Var->GetInt();
+				OriginalFlags = static_cast<EConsoleVariableFlags>(Var->GetFlags() & ECVF_SetByMask);
+			}
+			else
+			{
+				Var = Console.RegisterConsoleVariable(InName, MockDefault, TEXT("Perf20Wave21 test mock"), ECVF_Default);
+				bCreatedMock = (Var != nullptr);
+			}
+		}
+
+		~FScopedCvarInt()
+		{
+			if (!Var) return;
+			if (bCreatedMock)
+			{
+				IConsoleManager::Get().UnregisterConsoleObject(Var, false);
+			}
+			else
+			{
+				Var->Set(OriginalVal, OriginalFlags);
+			}
+		}
+	};
+
+	struct FScopedCvarFloat
+	{
+		IConsoleVariable* Var = nullptr;
+		float OriginalVal = 0.0f;
+		EConsoleVariableFlags OriginalFlags = ECVF_Default;
+		bool bCreatedMock = false;
+
+		FScopedCvarFloat(const TCHAR* InName, float MockDefault)
+		{
+			IConsoleManager& Console = IConsoleManager::Get();
+			Var = Console.FindConsoleVariable(InName);
+			if (Var)
+			{
+				OriginalVal = Var->GetFloat();
+				OriginalFlags = static_cast<EConsoleVariableFlags>(Var->GetFlags() & ECVF_SetByMask);
+			}
+			else
+			{
+				Var = Console.RegisterConsoleVariable(InName, MockDefault, TEXT("Perf20Wave21 test mock"), ECVF_Default);
+				bCreatedMock = (Var != nullptr);
+			}
+		}
+
+		~FScopedCvarFloat()
+		{
+			if (!Var) return;
+			if (bCreatedMock)
+			{
+				IConsoleManager::Get().UnregisterConsoleObject(Var, false);
+			}
+			else
+			{
+				Var->Set(OriginalVal, OriginalFlags);
+			}
+		}
+	};
+} // namespace TourPerf20Wave21TestHelpers
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourPerf20Wave21GuardrailTest, "UnrealTour.Perf20.Wave21Guardrails",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
+{
+	using namespace TourVramBudget;
+	using namespace TourPerf20Wave21TestHelpers;
+
+	// =========================================================================
+	// 1. Automatic <= 8 GB VRAM Tier Classification & Deterministic Overrides
+	// =========================================================================
+	{
+		// Boundary classification
+		TestEqual(TEXT("VRAM 4096 MB -> Constrained8GB"), ClassifyDedicatedVramMB(4096), ETourVramTier::Constrained8GB);
+		TestEqual(TEXT("VRAM 6144 MB -> Constrained8GB"), ClassifyDedicatedVramMB(6144), ETourVramTier::Constrained8GB);
+		TestEqual(TEXT("VRAM 7950 MB (8 GB card usable) -> Constrained8GB"), ClassifyDedicatedVramMB(7950), ETourVramTier::Constrained8GB);
+		TestEqual(TEXT("VRAM 8192 MB -> Constrained8GB"), ClassifyDedicatedVramMB(8192), ETourVramTier::Constrained8GB);
+		TestEqual(TEXT("VRAM 8704 MB (8.5 GiB ceiling) -> Constrained8GB"), ClassifyDedicatedVramMB(Constrained8GBMaxMB), ETourVramTier::Constrained8GB);
+		TestEqual(TEXT("VRAM 10240 MB -> Standard12GB"), ClassifyDedicatedVramMB(10240), ETourVramTier::Standard12GB);
+		TestEqual(TEXT("VRAM 12288 MB -> Standard12GB"), ClassifyDedicatedVramMB(12288), ETourVramTier::Standard12GB);
+		TestEqual(TEXT("VRAM 14335 MB -> Standard12GB"), ClassifyDedicatedVramMB(Standard12GBMaxMB), ETourVramTier::Standard12GB);
+		TestEqual(TEXT("VRAM 16384 MB (RTX 5070 Ti) -> High16GBPlus"), ClassifyDedicatedVramMB(16384), ETourVramTier::High16GBPlus);
+		TestEqual(TEXT("VRAM 24576 MB -> High16GBPlus"), ClassifyDedicatedVramMB(24576), ETourVramTier::High16GBPlus);
+		TestEqual(TEXT("VRAM 0 MB (NullRHI / unknown) -> High16GBPlus safe fallback"), ClassifyDedicatedVramMB(0), ETourVramTier::High16GBPlus);
+
+		// Tier budgets satisfy monotonic ordering and <= 8 GB safety caps
+		const FTourVramTierBudget B8 = GetBudgetForTier(ETourVramTier::Constrained8GB);
+		const FTourVramTierBudget B12 = GetBudgetForTier(ETourVramTier::Standard12GB);
+		const FTourVramTierBudget B16 = GetBudgetForTier(ETourVramTier::High16GBPlus);
+
+		TestEqual(TEXT("<=8GB MaxTsrHistoryScreenPercentage == 100"), B8.MaxTsrHistoryScreenPercentage, 100);
+		TestEqual(TEXT("<=8GB MaxVsmPhysicalPages == 2048"), B8.MaxVsmPhysicalPages, 2048);
+		TestEqual(TEXT("<=8GB MaxLumenSurfaceCacheAtlasSize == 3072"), B8.MaxLumenSurfaceCacheAtlasSize, 3072);
+		TestEqual(TEXT("<=8GB MaxStreamingPoolSizeMB == 1024"), B8.MaxStreamingPoolSizeMB, 1024);
+		TestEqual(TEXT("<=8GB RenderTargetPoolMinMB == 512"), B8.RenderTargetPoolMinMB, 512);
+		TestTrue(TEXT("<=8GB TargetRenderTargetPoolPeakMB <= 1550"), B8.TargetRenderTargetPoolPeakMB <= 1550);
+
+		TestEqual(TEXT("16GB+ preserves full TSR History 150%"), B16.MaxTsrHistoryScreenPercentage, 150);
+		TestEqual(TEXT("16GB+ preserves full VSM 4096 pages"), B16.MaxVsmPhysicalPages, 4096);
+		TestEqual(TEXT("16GB+ preserves full Lumen SurfaceCache 4096"), B16.MaxLumenSurfaceCacheAtlasSize, 4096);
+		TestEqual(TEXT("16GB+ preserves full Streaming Pool 2048 MB"), B16.MaxStreamingPoolSizeMB, 2048);
+
+		TestTrue(TEXT("Monotonic budgets: 8GB <= 12GB <= 16GB+"),
+			B8.MaxTsrHistoryScreenPercentage <= B12.MaxTsrHistoryScreenPercentage &&
+			B12.MaxTsrHistoryScreenPercentage <= B16.MaxTsrHistoryScreenPercentage &&
+			B8.MaxVsmPhysicalPages <= B12.MaxVsmPhysicalPages &&
+			B12.MaxVsmPhysicalPages <= B16.MaxVsmPhysicalPages &&
+			B8.MaxLumenSurfaceCacheAtlasSize <= B12.MaxLumenSurfaceCacheAtlasSize &&
+			B12.MaxLumenSurfaceCacheAtlasSize <= B16.MaxLumenSurfaceCacheAtlasSize &&
+			B8.MaxStreamingPoolSizeMB <= B12.MaxStreamingPoolSizeMB &&
+			B12.MaxStreamingPoolSizeMB <= B16.MaxStreamingPoolSizeMB &&
+			B8.RenderTargetPoolMinMB <= B12.RenderTargetPoolMinMB &&
+			B12.RenderTargetPoolMinMB <= B16.RenderTargetPoolMinMB);
+
+		// CLI & CVar deterministic override precedence
+		const FTourVramProbeResult Auto16 = ResolveVramProfile(TEXT(""), 16303, 15227, TEXT("RTX 5070 Ti"));
+		TestEqual(TEXT("Auto 16303 MB -> High16GBPlus"), Auto16.ResolvedTier, ETourVramTier::High16GBPlus);
+		TestFalse(TEXT("Auto detection reports bOverrideActive == false"), Auto16.bOverrideActive);
+
+		const FTourVramProbeResult CliMb8 = ResolveVramProfile(TEXT("-TourVramBudgetMB=8192"), 16303, 15227, TEXT("RTX 5070 Ti"));
+		TestEqual(TEXT("CLI -TourVramBudgetMB=8192 overrides 16 GB GPU to Constrained8GB"), CliMb8.ResolvedTier, ETourVramTier::Constrained8GB);
+		TestTrue(TEXT("CLI override sets bOverrideActive"), CliMb8.bOverrideActive && CliMb8.EffectiveVramMB == 8192);
+
+		const FTourVramProbeResult CliTier8 = ResolveVramProfile(TEXT("-TourVramTier=8gb"), 16303, 15227, TEXT("RTX 5070 Ti"));
+		TestEqual(TEXT("CLI -TourVramTier=8gb overrides to Constrained8GB"), CliTier8.ResolvedTier, ETourVramTier::Constrained8GB);
+
+		const FTourVramProbeResult CliWinsCvar = ResolveVramProfile(TEXT("-TourVramTier=12gb"), 16303, 15227, TEXT("RTX 5070 Ti"), 8192, TEXT("8gb"));
+		TestEqual(TEXT("CLI -TourVramTier takes priority over CVar override"), CliWinsCvar.ResolvedTier, ETourVramTier::Standard12GB);
+
+		const FTourVramProbeResult CvarMb8 = ResolveVramProfile(TEXT(""), 16303, 15227, TEXT("RTX 5070 Ti"), 8192, TEXT("auto"));
+		TestEqual(TEXT("CVar VramOverrideMB=8192 simulates Constrained8GB"), CvarMb8.ResolvedTier, ETourVramTier::Constrained8GB);
+
+		const FTourVramProbeResult InvalidCli = ResolveVramProfile(TEXT("-TourVramTier=bogus"), 8192, 7400, TEXT("RTX 4060"));
+		TestEqual(TEXT("Invalid CLI tier falls back cleanly to detected hardware 8 GB"), InvalidCli.ResolvedTier, ETourVramTier::Constrained8GB);
+		TestFalse(TEXT("Invalid CLI tier leaves bOverrideActive == false"), InvalidCli.bOverrideActive);
+
+		// Strict upper-bound semantics: Low/Medium presets are NEVER upgraded by VRAM tiering
+		TestEqual(TEXT("Low preset VSM 512 stays 512 on Constrained8GB"),
+			ResolveEffectiveVsmPhysicalPages(512, ETourVramTier::Constrained8GB, false), 512);
+		TestEqual(TEXT("Medium preset VSM 1024 stays 1024 on Constrained8GB"),
+			ResolveEffectiveVsmPhysicalPages(1024, ETourVramTier::Constrained8GB, false), 1024);
+		TestEqual(TEXT("Epic preset VSM 4096 caps to 2048 on Constrained8GB"),
+			ResolveEffectiveVsmPhysicalPages(4096, ETourVramTier::Constrained8GB, false), 2048);
+		TestEqual(TEXT("Epic preset VSM 4096 stays 4096 on High16GBPlus on-track"),
+			ResolveEffectiveVsmPhysicalPages(4096, ETourVramTier::High16GBPlus, false), 4096);
+		TestEqual(TEXT("Showroom caps Epic VSM 4096 to 2048 even on High16GBPlus"),
+			ResolveEffectiveVsmPhysicalPages(4096, ETourVramTier::High16GBPlus, true), ShowroomVsmMaxPhysicalPages);
+
+		TestEqual(TEXT("Epic TSR 150% stays 150% on High16GBPlus on-track TSR"),
+			ResolveEffectiveTsrHistoryScreenPercentage(150, ETourVramTier::High16GBPlus, false, false), 150);
+		TestEqual(TEXT("Epic TSR 150% caps to 100% on Constrained8GB"),
+			ResolveEffectiveTsrHistoryScreenPercentage(150, ETourVramTier::Constrained8GB, false, false), 100);
+		TestEqual(TEXT("Showroom caps Epic TSR 150% to 100% on High16GBPlus"),
+			ResolveEffectiveTsrHistoryScreenPercentage(150, ETourVramTier::High16GBPlus, true, false), ShowroomTsrHistoryScreenPercentage);
+		TestEqual(TEXT("Active DLSS caps TSR History 150% to 100% on High16GBPlus"),
+			ResolveEffectiveTsrHistoryScreenPercentage(150, ETourVramTier::High16GBPlus, false, true), 100);
+
+		TestEqual(TEXT("Medium Lumen Atlas 2048 stays 2048 on Constrained8GB (never upgraded)"),
+			ResolveEffectiveLumenSurfaceCacheAtlasSize(2048, ETourVramTier::Constrained8GB), 2048);
+		TestEqual(TEXT("Epic Lumen Atlas 4096 caps to 3072 on Constrained8GB"),
+			ResolveEffectiveLumenSurfaceCacheAtlasSize(4096, ETourVramTier::Constrained8GB), 3072);
+		TestEqual(TEXT("Epic Lumen Atlas 4096 stays 4096 on High16GBPlus"),
+			ResolveEffectiveLumenSurfaceCacheAtlasSize(4096, ETourVramTier::High16GBPlus), 4096);
+
+		TestEqual(TEXT("Epic Streaming Pool 2048 caps to 1024 on Constrained8GB"),
+			ResolveEffectiveStreamingPoolSizeMB(2048, ETourVramTier::Constrained8GB), 1024);
+		TestEqual(TEXT("Epic Streaming Pool 2048 stays 2048 on High16GBPlus"),
+			ResolveEffectiveStreamingPoolSizeMB(2048, ETourVramTier::High16GBPlus), 2048);
+	}
+
+	// =========================================================================
+	// 2. Live CVar Application: <= 8 GB Tier & Showroom RT Pool Reclamation + Restore
+	// =========================================================================
+	{
+		FScopedCvarInt SgShadow(TEXT("sg.ShadowQuality"), 3);
+		FScopedCvarInt SgAA(TEXT("sg.AntiAliasingQuality"), 3);
+		FScopedCvarInt SgGI(TEXT("sg.GlobalIlluminationQuality"), 3);
+		FScopedCvarInt SgTex(TEXT("sg.TextureQuality"), 3);
+		FScopedCvarInt SgRefl(TEXT("sg.ReflectionQuality"), 3);
+		FScopedCvarInt VsmPages(TEXT("r.Shadow.Virtual.MaxPhysicalPages"), 4096);
+		FScopedCvarInt TsrHist(TEXT("r.TSR.History.ScreenPercentage"), 150);
+		FScopedCvarInt AtlasSize(TEXT("r.LumenScene.SurfaceCache.AtlasSize"), 4096);
+		FScopedCvarInt StreamPool(TEXT("r.Streaming.PoolSize"), 2048);
+		FScopedCvarInt StreamTemp(TEXT("r.Streaming.MaxTempMemoryAllowed"), 16);
+		FScopedCvarInt RtPoolMin(TEXT("r.RenderTargetPoolMin"), 1000);
+		FScopedCvarInt FrontLayer(TEXT("r.Lumen.TranslucencyReflections.FrontLayer.Allow"), 0);
+		FScopedCvarFloat MaxRough(TEXT("r.Lumen.Reflections.MaxRoughnessToTraceClamp"), 0.25f);
+		FScopedCvarInt SpgDown(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), 32);
+
+		if (SgShadow.Var && SgAA.Var && SgGI.Var && SgTex.Var && SgRefl.Var &&
+			VsmPages.Var && TsrHist.Var && AtlasSize.Var && StreamPool.Var && RtPoolMin.Var &&
+			FrontLayer.Var && MaxRough.Var && SpgDown.Var)
+		{
+			SgShadow.Var->Set(3, ECVF_SetByScalability);
+			SgAA.Var->Set(3, ECVF_SetByScalability);
+			SgGI.Var->Set(3, ECVF_SetByScalability);
+			SgTex.Var->Set(3, ECVF_SetByScalability);
+			SgRefl.Var->Set(3, ECVF_SetByScalability);
+			VsmPages.Var->Set(4096, ECVF_SetByScalability);
+			TsrHist.Var->Set(150, ECVF_SetByScalability);
+			AtlasSize.Var->Set(4096, ECVF_SetByScalability);
+			StreamPool.Var->Set(2048, ECVF_SetByScalability);
+			FrontLayer.Var->Set(0, ECVF_SetByScalability);
+			MaxRough.Var->Set(0.25f, ECVF_SetByScalability);
+			SpgDown.Var->Set(32, ECVF_SetByScalability);
+
+			// 2a. 16 GB+ Showroom entry: preserves FrontLayer=1, MaxRough>=0.45, Epic SPG=32,
+			//     while reclaiming VSM 4096->2048 and TSR History 150->100.
+			SetTestOverride(true, ETourVramTier::High16GBPlus, 16384);
+			RefreshAndApplyActiveBudget(/*bInShowroom=*/false, /*bDlssActive=*/false, false);
+			TestEqual(TEXT("16GB+ on-track Epic VSM stays 4096"), VsmPages.Var->GetInt(), 4096);
+			TestEqual(TEXT("16GB+ on-track Epic TSR History stays 150"), TsrHist.Var->GetInt(), 150);
+
+			FTourLookDev::SetShowroomHeroRendering(true);
+			TestTrue(TEXT("IsShowroomHeroRenderingActive() == true"), FTourLookDev::IsShowroomHeroRenderingActive());
+			TestEqual(TEXT("Showroom preserves FrontLayer.Allow == 1"), FrontLayer.Var->GetInt(), 1);
+			TestTrue(TEXT("Showroom preserves MaxRoughness >= 0.45"), MaxRough.Var->GetFloat() >= 0.449f);
+			TestEqual(TEXT("Showroom preserves Epic SPG == 32"), SpgDown.Var->GetInt(), 32);
+			TestEqual(TEXT("Showroom reclaims VSM MaxPhysicalPages == 2048"), VsmPages.Var->GetInt(), 2048);
+			TestEqual(TEXT("Showroom reclaims TSR History == 100"), TsrHist.Var->GetInt(), 100);
+
+			// Leaving Showroom restores 16 GB+ on-track Epic 4096 / 150 cleanly.
+			FTourLookDev::SetShowroomHeroRendering(false);
+			TestFalse(TEXT("IsShowroomHeroRenderingActive() == false"), FTourLookDev::IsShowroomHeroRenderingActive());
+			TestEqual(TEXT("Leaving Showroom restores Epic FrontLayer == 0"), FrontLayer.Var->GetInt(), 0);
+			TestEqual(TEXT("Leaving Showroom restores 16GB+ Epic VSM == 4096"), VsmPages.Var->GetInt(), 4096);
+			TestEqual(TEXT("Leaving Showroom restores 16GB+ Epic TSR History == 150"), TsrHist.Var->GetInt(), 150);
+
+			// 2b. <= 8 GB tier: caps all 5 budgets cleanly on Epic and stays capped after leaving Showroom.
+			SetTestOverride(true, ETourVramTier::Constrained8GB, 8192);
+			RefreshAndApplyActiveBudget(/*bInShowroom=*/false, /*bDlssActive=*/false, false);
+			TestEqual(TEXT("<=8GB applies VSM MaxPhysicalPages == 2048"), VsmPages.Var->GetInt(), 2048);
+			TestEqual(TEXT("<=8GB applies TSR History == 100"), TsrHist.Var->GetInt(), 100);
+			TestEqual(TEXT("<=8GB applies Lumen SurfaceCache == 3072"), AtlasSize.Var->GetInt(), 3072);
+			TestEqual(TEXT("<=8GB applies Streaming Pool == 1024"), StreamPool.Var->GetInt(), 1024);
+			TestEqual(TEXT("<=8GB applies RenderTargetPoolMin == 512"), RtPoolMin.Var->GetInt(), 512);
+			if (StreamTemp.Var)
+			{
+				TestEqual(TEXT("<=8GB applies MaxTempMemoryAllowed == 12"), StreamTemp.Var->GetInt(), 12);
+			}
+
+			FTourLookDev::SetShowroomHeroRendering(true);
+			FTourLookDev::SetShowroomHeroRendering(false);
+			TestEqual(TEXT("<=8GB stays capped at VSM 2048 after leaving Showroom"), VsmPages.Var->GetInt(), 2048);
+			TestEqual(TEXT("<=8GB stays capped at TSR History 100 after leaving Showroom"), TsrHist.Var->GetInt(), 100);
+
+			SetTestOverride(false);
+		}
+	}
+
+	// =========================================================================
+	// 3. Native TSR Dynamic Resolution & DLSS 4.5 / Streamline Config Contracts
+	// =========================================================================
+	{
+		using namespace TourSettings;
+
+		// CLI parsing: -TourUpscaler=TSRDynamic alias & explicit dynamic-res flags + clamping
+		const FUpscaling DynAlias = ResolveUpscaling(TEXT("-TourUpscaler=TSRDynamic -TourDynamicResTargetFps=120 -TourDynamicResMinPct=72 -TourDynamicResMaxPct=98"));
+		TestEqual(TEXT("TSRDynamic alias maps to EUpscaler::Native"), DynAlias.Mode, EUpscaler::Native);
+		TestTrue(TEXT("TSRDynamic alias enables bDynamicResolution"), DynAlias.bDynamicResolution);
+		TestEqual(TEXT("DynamicResTargetFps parsed == 120"), DynAlias.DynamicResTargetFps, 120);
+		TestTrue(TEXT("DynamicResMinPct parsed == 72"), FMath::IsNearlyEqual(DynAlias.DynamicResMinScreenPercentage, 72.f, 0.01f));
+		TestTrue(TEXT("DynamicResMaxPct parsed == 98"), FMath::IsNearlyEqual(DynAlias.DynamicResMaxScreenPercentage, 98.f, 0.01f));
+
+		const FUpscaling Clamped = ResolveUpscaling(TEXT("-TourDynamicRes=1 -TourDynamicResTargetFps=999 -TourDynamicResMinPct=10 -TourDynamicResMaxPct=500"));
+		TestTrue(TEXT("Out-of-range DynamicRes fields clamp safely"),
+			Clamped.bDynamicResolution &&
+			Clamped.DynamicResTargetFps == 240 &&
+			FMath::IsNearlyEqual(Clamped.DynamicResMinScreenPercentage, 50.f, 0.01f) &&
+			FMath::IsNearlyEqual(Clamped.DynamicResMaxScreenPercentage, 100.f, 0.01f));
+
+		// ResolveDynamicResConfig contract: active for Native TSR, mutually exclusive with active DLSS and fixed-step
+		const TourLookDev::FTourDynamicResConfig EnabledCfg =
+			FTourLookDev::ResolveDynamicResConfig(DynAlias, /*bDlssActive=*/false, /*bAllowDynamicRes=*/true);
+		TestTrue(TEXT("Native TSR DynamicRes enables OperationMode == 2"), EnabledCfg.bEnabled && EnabledCfg.OperationMode == 2);
+		TestTrue(TEXT("120 FPS budget == 8.333 ms"), FMath::IsNearlyEqual(EnabledCfg.FrameTimeBudgetMs, 1000.0f / 120.0f, 0.02f));
+		TestEqual(TEXT("Anti-oscillation MinResolutionChangePeriod == 8"), EnabledCfg.MinResolutionChangePeriod, 8);
+
+		const TourLookDev::FTourDynamicResConfig DlssConflictCfg =
+			FTourLookDev::ResolveDynamicResConfig(DynAlias, /*bDlssActive=*/true, /*bAllowDynamicRes=*/true);
+		TestFalse(TEXT("Active DLSS disables UE DynamicRes (OperationMode == 0)"),
+			DlssConflictCfg.bEnabled || DlssConflictCfg.OperationMode != 0);
+
+		const TourLookDev::FTourDynamicResConfig FixedStepCfg =
+			FTourLookDev::ResolveDynamicResConfig(DynAlias, /*bDlssActive=*/false, /*bAllowDynamicRes=*/false);
+		TestFalse(TEXT("Fixed-timestep/stability mode disables DynamicRes (OperationMode == 0)"),
+			FixedStepCfg.bEnabled || FixedStepCfg.OperationMode != 0);
+
+		// Live CVar application for ApplyDynamicResCVars
+		{
+			FScopedCvarInt OpMode(TEXT("r.DynamicRes.OperationMode"), 0);
+			FScopedCvarFloat MinSp(TEXT("r.DynamicRes.MinScreenPercentage"), 70.0f);
+			FScopedCvarFloat MaxSp(TEXT("r.DynamicRes.MaxScreenPercentage"), 100.0f);
+			FScopedCvarFloat BudgetMs(TEXT("r.DynamicRes.FrameTimeBudget"), 33.3f);
+			FScopedCvarInt ChangePeriod(TEXT("r.DynamicRes.MinResolutionChangePeriod"), 8);
+
+			FTourLookDev::ApplyDynamicResCVars(EnabledCfg);
+			if (OpMode.Var && MinSp.Var && MaxSp.Var && BudgetMs.Var && ChangePeriod.Var)
+			{
+				TestEqual(TEXT("ApplyDynamicResCVars sets r.DynamicRes.OperationMode == 2"), OpMode.Var->GetInt(), 2);
+				TestTrue(TEXT("ApplyDynamicResCVars sets r.DynamicRes.MinScreenPercentage == 72"),
+					FMath::IsNearlyEqual(MinSp.Var->GetFloat(), 72.0f, 0.05f));
+				TestTrue(TEXT("ApplyDynamicResCVars sets r.DynamicRes.MaxScreenPercentage == 98"),
+					FMath::IsNearlyEqual(MaxSp.Var->GetFloat(), 98.0f, 0.05f));
+				TestTrue(TEXT("ApplyDynamicResCVars sets r.DynamicRes.FrameTimeBudget == 8.333"),
+					FMath::IsNearlyEqual(BudgetMs.Var->GetFloat(), 1000.0f / 120.0f, 0.05f));
+				TestEqual(TEXT("ApplyDynamicResCVars sets MinResolutionChangePeriod == 8"), ChangePeriod.Var->GetInt(), 8);
+
+				FTourLookDev::ApplyDynamicResCVars(DlssConflictCfg);
+				TestEqual(TEXT("Disabling DynamicRes restores r.DynamicRes.OperationMode == 0"), OpMode.Var->GetInt(), 0);
+			}
+		}
+
+		// UserSettings.ini persistence round-trip for DynamicRes fields (without changing Options().Num() == 45)
+		{
+			FTourSettings S;
+			ResetToDefaults(S);
+			TestFalse(TEXT("Default bDynamicResolution == false (zero regression)"), S.bDynamicResolution);
+			S.bDynamicResolution = true;
+			S.DynamicResTargetFps = 120;
+			S.DynamicResMinScreenPercentage = 80.0f;
+			S.DynamicResMaxScreenPercentage = 100.0f;
+
+			const FString Dir = FPaths::ProjectSavedDir() / TEXT("Settings/Tests");
+			IFileManager::Get().MakeDirectory(*Dir, true);
+			const FString Path = Dir / TEXT("Perf20DynResSettingsTest.ini");
+			IFileManager::Get().Delete(*Path, false, true, true);
+
+			FString Err;
+			TestTrue(TEXT("Save DynamicRes settings to INI"), SaveToFile(S, Path, &Err));
+			FTourSettings Loaded;
+			ResetToDefaults(Loaded);
+			TestTrue(TEXT("Load DynamicRes settings from INI"), LoadFromFile(Loaded, Path, &Err));
+			TestTrue(TEXT("DynamicRes settings round-trip cleanly"),
+				Loaded.bDynamicResolution &&
+				Loaded.DynamicResTargetFps == 120 &&
+				FMath::IsNearlyEqual(Loaded.DynamicResMinScreenPercentage, 80.0f, 0.05f) &&
+				FMath::IsNearlyEqual(Loaded.DynamicResMaxScreenPercentage, 100.0f, 0.05f));
+			IFileManager::Get().Delete(*Path, false, true, true);
+		}
+
+		// ParseCommandLine & Resolve integration for -TourUpscaler=TSRDynamic & -TourDynamicResTargetFps
+		{
+			FTourSettings Defaults;
+			ResetToDefaults(Defaults);
+			const FCliOverrides Cli = ParseCommandLine(TEXT("-TourUpscaler=TSRDynamic -TourDynamicResTargetFps=90 -TourDynamicResMinPct=75"));
+			const FTourSettings Res = Resolve(Defaults, Defaults, Cli);
+			TestTrue(TEXT("ParseCommandLine/Resolve enables Native TSR DynamicRes"),
+				Res.Upscaler == EUpscaler::Native &&
+				Res.bDynamicResolution &&
+				Res.DynamicResTargetFps == 90 &&
+				FMath::IsNearlyEqual(Res.DynamicResMinScreenPercentage, 75.0f, 0.01f));
+		}
+
+		// PerfOverlay upscaling tag formatting for TSR DynamicRes
+		{
+			TCHAR Buf[48];
+			TourLookDev::FTourUpscalingState St;
+			St.ResolvedMode = EUpscaler::Native;
+			St.bActiveDlss = false;
+			St.bDynamicResolution = true;
+			St.DynamicResTargetFps = 90.0f;
+			TourPerf::FormatUpscalingTag(St, Buf, UE_ARRAY_COUNT(Buf));
+			TestEqual(TEXT("PerfOverlay formats TSR DynamicRes 90Hz tag"), FString(Buf), FString(TEXT("TSR Dyn 90Hz")));
+		}
+	}
+
+	return !HasAnyErrors();
+}
+
+#endif

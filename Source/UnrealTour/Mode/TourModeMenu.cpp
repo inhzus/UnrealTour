@@ -857,6 +857,9 @@ void ATourDriver::EnterMenu()
     SessionWeatherRate = Menu.WeatherRate;
     SessionWeatherSeed = Menu.WeatherSeed;
     SyncMenuStage(false);
+    // Apply Showroom hero + RT pool reclamation caps before Frame 0 renders so Showroom
+    // never over-allocates a 4096-page VSM pool or 150% TSR history buffer on startup.
+    FTourLookDev::SetShowroomHeroRendering(true);
     ApplyActiveAtmosphere();
     if (APlayerController* PC = Cast<APlayerController>(GetController()))
     {

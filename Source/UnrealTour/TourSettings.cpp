@@ -80,6 +80,22 @@ static bool TryParseFrameGen(const FString& Raw, int32& Out)
     return false;
 }
 
+static bool IsTsrDynamicAlias(const FString& Raw)
+{
+    const FString Key = Raw.TrimStartAndEnd();
+    return Key.Equals(TEXT("TSRDynamic"), ESearchCase::IgnoreCase) ||
+        Key.Equals(TEXT("tsr_dynamic"), ESearchCase::IgnoreCase) ||
+        Key.Equals(TEXT("DynamicTSR"), ESearchCase::IgnoreCase) ||
+        Key.Equals(TEXT("dynamic"), ESearchCase::IgnoreCase);
+}
+
+static void ClampDynamicResFields(int32& TargetFps, float& MinPct, float& MaxPct)
+{
+    TargetFps = FMath::Clamp(TargetFps, 30, 240);
+    MinPct = FMath::IsFinite(MinPct) ? FMath::Clamp(MinPct, 50.f, 95.f) : 75.f;
+    MaxPct = FMath::IsFinite(MaxPct) ? FMath::Clamp(MaxPct, MinPct, 100.f) : 100.f;
+}
+
 FUpscaling ReadDefaultGameUpscaling()
 {
     FUpscaling Defaults;
@@ -87,11 +103,24 @@ FUpscaling ReadDefaultGameUpscaling()
     const TCHAR* Section = TEXT("Tour.Upscaling");
     FString Mode;
     GConfig->GetString(Section, TEXT("Mode"), Mode, GGameIni);
-    Defaults.Mode = ParseUpscaler(Mode);
+    if (IsTsrDynamicAlias(Mode))
+    {
+        Defaults.Mode = EUpscaler::Native;
+        Defaults.bDynamicResolution = true;
+    }
+    else
+    {
+        Defaults.Mode = ParseUpscaler(Mode);
+    }
     GConfig->GetBool(Section, TEXT("RayReconstruction"), Defaults.bRayReconstruction, GGameIni);
     GConfig->GetBool(Section, TEXT("Reflex"), Defaults.bReflex, GGameIni);
     GConfig->GetInt(Section, TEXT("FrameGeneration"), Defaults.FrameGeneration, GGameIni);
+    GConfig->GetBool(Section, TEXT("DynamicRes"), Defaults.bDynamicResolution, GGameIni);
+    GConfig->GetInt(Section, TEXT("DynamicResTargetFps"), Defaults.DynamicResTargetFps, GGameIni);
+    GConfig->GetFloat(Section, TEXT("DynamicResMinPct"), Defaults.DynamicResMinScreenPercentage, GGameIni);
+    GConfig->GetFloat(Section, TEXT("DynamicResMaxPct"), Defaults.DynamicResMaxScreenPercentage, GGameIni);
     if (Defaults.FrameGeneration < 2 || Defaults.FrameGeneration > 4) Defaults.FrameGeneration = 0;
+    ClampDynamicResFields(Defaults.DynamicResTargetFps, Defaults.DynamicResMinScreenPercentage, Defaults.DynamicResMaxScreenPercentage);
     return Defaults;
 }
 
@@ -100,15 +129,46 @@ FUpscaling ResolveUpscaling(const TCHAR* Args, const FUpscaling& Defaults)
     FUpscaling Out = Defaults;
     const TCHAR* Stream = Args ? Args : TEXT("");
     FString Value;
-    if (FParse::Value(Stream, TEXT("TourUpscaler="), Value)) Out.Mode = ParseUpscaler(Value);
+    if (FParse::Value(Stream, TEXT("TourUpscaler="), Value))
+    {
+        if (IsTsrDynamicAlias(Value))
+        {
+            Out.Mode = EUpscaler::Native;
+            Out.bDynamicResolution = true;
+        }
+        else
+        {
+            Out.Mode = ParseUpscaler(Value);
+        }
+    }
     FParse::Bool(Stream, TEXT("TourRR="), Out.bRayReconstruction);
     FParse::Bool(Stream, TEXT("TourReflex="), Out.bReflex);
+    if (!FParse::Bool(Stream, TEXT("TourDynamicRes="), Out.bDynamicResolution))
+    {
+        FParse::Bool(Stream, TEXT("TourDynRes="), Out.bDynamicResolution);
+    }
+    int32 ParsedTargetFps = 0;
+    if (FParse::Value(Stream, TEXT("TourDynamicResTargetFps="), ParsedTargetFps))
+    {
+        Out.DynamicResTargetFps = ParsedTargetFps;
+    }
+    float ParsedMinPct = 0.f;
+    if (FParse::Value(Stream, TEXT("TourDynamicResMinPct="), ParsedMinPct))
+    {
+        Out.DynamicResMinScreenPercentage = ParsedMinPct;
+    }
+    float ParsedMaxPct = 0.f;
+    if (FParse::Value(Stream, TEXT("TourDynamicResMaxPct="), ParsedMaxPct))
+    {
+        Out.DynamicResMaxScreenPercentage = ParsedMaxPct;
+    }
     if (FParse::Value(Stream, TEXT("TourFG="), Value))
     {
         int32 ParsedFg = 0;
         Out.FrameGeneration = TryParseFrameGen(Value, ParsedFg) ? ParsedFg : 0;
     }
     if (Out.FrameGeneration < 2 || Out.FrameGeneration > 4) Out.FrameGeneration = 0;
+    ClampDynamicResFields(Out.DynamicResTargetFps, Out.DynamicResMinScreenPercentage, Out.DynamicResMaxScreenPercentage);
     return Out;
 }
 
@@ -1641,6 +1701,7 @@ void Validate(FTourSettings& S)
     if (static_cast<uint8>(S.Upscaler) > static_cast<uint8>(EUpscaler::DlssPerformance)) S.Upscaler = EUpscaler::Native;
     if (S.FrameGeneration < 2 || S.FrameGeneration > 4) S.FrameGeneration = 0;
     if (S.FrameGeneration > 0) S.bReflex = true;
+    ClampDynamicResFields(S.DynamicResTargetFps, S.DynamicResMinScreenPercentage, S.DynamicResMaxScreenPercentage);
     S.Resolution = LowerTrim(S.Resolution);
     if (!IsValidResolution(S.Resolution)) S.Resolution = TEXT("default");
     if (!IsValidFps(S.FpsCap)) S.FpsCap = 120;
@@ -1879,7 +1940,11 @@ bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
 bool FTourSettings::UpscalingEquals(const FTourSettings& O) const
 {
     return Upscaler == O.Upscaler && bReflex == O.bReflex &&
-        bRayReconstruction == O.bRayReconstruction && FrameGeneration == O.FrameGeneration;
+        bRayReconstruction == O.bRayReconstruction && FrameGeneration == O.FrameGeneration &&
+        bDynamicResolution == O.bDynamicResolution &&
+        DynamicResTargetFps == O.DynamicResTargetFps &&
+        FMath::IsNearlyEqual(DynamicResMinScreenPercentage, O.DynamicResMinScreenPercentage, 1.e-3f) &&
+        FMath::IsNearlyEqual(DynamicResMaxScreenPercentage, O.DynamicResMaxScreenPercentage, 1.e-3f);
 }
 
 FString DefaultConfigPath()
@@ -1959,6 +2024,34 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
                 Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
             }
             continue;
+        }
+        if (FCString::Stricmp(*Section, TEXT("Upscaling")) == 0)
+        {
+            if (FCString::Stricmp(*Key, TEXT("DynamicRes")) == 0)
+            {
+                bool bDynVal = false;
+                if (ParseBoolText(Value, bDynVal)) InOut.bDynamicResolution = bDynVal;
+                else Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+                continue;
+            }
+            if (FCString::Stricmp(*Key, TEXT("DynamicResTargetFps")) == 0)
+            {
+                if (IsNumericText(Value)) InOut.DynamicResTargetFps = FCString::Atoi(*Value);
+                else Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+                continue;
+            }
+            if (FCString::Stricmp(*Key, TEXT("DynamicResMinPct")) == 0)
+            {
+                if (IsNumericText(Value)) InOut.DynamicResMinScreenPercentage = FCString::Atof(*Value);
+                else Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+                continue;
+            }
+            if (FCString::Stricmp(*Key, TEXT("DynamicResMaxPct")) == 0)
+            {
+                if (IsNumericText(Value)) InOut.DynamicResMaxScreenPercentage = FCString::Atof(*Value);
+                else Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+                continue;
+            }
         }
         if (FCString::Stricmp(*Section, TEXT("Session")) == 0 && FCString::Stricmp(*Key, TEXT("Track")) == 0)
         {
@@ -2137,6 +2230,13 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
             if (Def.Id == ESettingId::Clouds)
             {
                 Content += FString::Printf(TEXT("StormLightning=%s\n"), Settings.bStormLightning ? TEXT("true") : TEXT("false"));
+            }
+            if (Def.Id == ESettingId::FrameGeneration)
+            {
+                Content += FString::Printf(TEXT("DynamicRes=%s\n"), Settings.bDynamicResolution ? TEXT("true") : TEXT("false"));
+                Content += FString::Printf(TEXT("DynamicResTargetFps=%d\n"), Settings.DynamicResTargetFps);
+                Content += FString::Printf(TEXT("DynamicResMinPct=%.1f\n"), Settings.DynamicResMinScreenPercentage);
+                Content += FString::Printf(TEXT("DynamicResMaxPct=%.1f\n"), Settings.DynamicResMaxScreenPercentage);
             }
         }
         if (bWroteSection) Content += TEXT("\n");
@@ -2497,9 +2597,40 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
     FString UpscalerText;
     if (FParse::Value(Stream, TEXT("TourUpscaler="), UpscalerText))
     {
-        const EUpscaler Mode = ParseUpscaler(UpscalerText);
-        Cli.Upscaler = Mode;
-        Add(FString::Printf(TEXT("TourUpscaler=%s"), UpscalerKey(Mode)));
+        if (IsTsrDynamicAlias(UpscalerText))
+        {
+            Cli.Upscaler = EUpscaler::Native;
+            Cli.DynamicResolution = true;
+            Add(TEXT("TourUpscaler=tsr_dynamic"));
+        }
+        else
+        {
+            const EUpscaler Mode = ParseUpscaler(UpscalerText);
+            Cli.Upscaler = Mode;
+            Add(FString::Printf(TEXT("TourUpscaler=%s"), UpscalerKey(Mode)));
+        }
+    }
+    if (ReadCliBool(TEXT("TourDynamicRes="), bToggle) || ReadCliBool(TEXT("TourDynRes="), bToggle))
+    {
+        Cli.DynamicResolution = bToggle;
+        Add(FString::Printf(TEXT("TourDynamicRes=%d"), bToggle ? 1 : 0));
+    }
+    int32 DynTargetFps = 0;
+    if (FParse::Value(Stream, TEXT("TourDynamicResTargetFps="), DynTargetFps))
+    {
+        Cli.DynamicResTargetFps = FMath::Clamp(DynTargetFps, 30, 240);
+        Add(FString::Printf(TEXT("TourDynamicResTargetFps=%d"), *Cli.DynamicResTargetFps));
+    }
+    float DynPct = 0.f;
+    if (FParse::Value(Stream, TEXT("TourDynamicResMinPct="), DynPct) && FMath::IsFinite(DynPct))
+    {
+        Cli.DynamicResMinPct = FMath::Clamp(DynPct, 50.f, 95.f);
+        Add(FString::Printf(TEXT("TourDynamicResMinPct=%.0f"), *Cli.DynamicResMinPct));
+    }
+    if (FParse::Value(Stream, TEXT("TourDynamicResMaxPct="), DynPct) && FMath::IsFinite(DynPct))
+    {
+        Cli.DynamicResMaxPct = FMath::Clamp(DynPct, 50.f, 100.f);
+        Add(FString::Printf(TEXT("TourDynamicResMaxPct=%.0f"), *Cli.DynamicResMaxPct));
     }
     if (ReadCliBool(TEXT("TourRR="), bToggle))
     {
@@ -2720,6 +2851,10 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
         if (!Out.bReflex && !Cli.FrameGeneration.IsSet()) Out.FrameGeneration = 0;
     }
     if (Cli.FrameGeneration.IsSet()) Out.FrameGeneration = Cli.FrameGeneration.GetValue();
+    if (Cli.DynamicResolution.IsSet()) Out.bDynamicResolution = Cli.DynamicResolution.GetValue();
+    if (Cli.DynamicResTargetFps.IsSet()) Out.DynamicResTargetFps = Cli.DynamicResTargetFps.GetValue();
+    if (Cli.DynamicResMinPct.IsSet()) Out.DynamicResMinScreenPercentage = Cli.DynamicResMinPct.GetValue();
+    if (Cli.DynamicResMaxPct.IsSet()) Out.DynamicResMaxScreenPercentage = Cli.DynamicResMaxPct.GetValue();
     if (Cli.Track.IsSet()) Out.SelectedTrack = Cli.Track.GetValue();
     if (Cli.LapCount.IsSet()) Out.SessionLapCount = Cli.LapCount.GetValue();
     if (Cli.Language.IsSet()) Out.Language = Cli.Language.GetValue();

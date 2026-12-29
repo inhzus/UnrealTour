@@ -21,11 +21,19 @@ namespace TourSettings
         bool bRayReconstruction = false;
         bool bReflex = false;
         int32 FrameGeneration = 0; // 0 = Off, 2 = 2x, 3 = 3x, 4 = 4x
+        bool bDynamicResolution = false; // Native TSR dynamic resolution (r.DynamicRes.*)
+        int32 DynamicResTargetFps = 90;  // Target FPS budget for native TSR dynamic resolution [30..240]
+        float DynamicResMinScreenPercentage = 75.f;  // Lower scale bound [50..95]
+        float DynamicResMaxScreenPercentage = 100.f; // Upper scale bound [Min..100]
 
         bool operator==(const FUpscaling& Other) const
         {
             return Mode == Other.Mode && bRayReconstruction == Other.bRayReconstruction &&
-                bReflex == Other.bReflex && FrameGeneration == Other.FrameGeneration;
+                bReflex == Other.bReflex && FrameGeneration == Other.FrameGeneration &&
+                bDynamicResolution == Other.bDynamicResolution &&
+                DynamicResTargetFps == Other.DynamicResTargetFps &&
+                FMath::IsNearlyEqual(DynamicResMinScreenPercentage, Other.DynamicResMinScreenPercentage, 1.e-3f) &&
+                FMath::IsNearlyEqual(DynamicResMaxScreenPercentage, Other.DynamicResMaxScreenPercentage, 1.e-3f);
         }
         bool operator!=(const FUpscaling& Other) const { return !(*this == Other); }
     };
@@ -55,6 +63,10 @@ namespace TourSettings
         EUpscaler AppliedMode = EUpscaler::Native;
         float AppliedScreenPercentage = 100.f;
         bool bDlssActive = false;
+        bool bDynamicResolutionActive = false;
+        float DynamicResMinScreenPercentage = 100.f;
+        float DynamicResMaxScreenPercentage = 100.f;
+        float DynamicResTargetFps = 0.f;
         bool bRayReconstructionActive = false;
         bool bReflexActive = false;
         int32 AppliedFrameGeneration = 0;
@@ -252,6 +264,10 @@ namespace TourSettings
         bool bReflex = false;
         bool bRayReconstruction = false;
         int32 FrameGeneration = 0; // 0 = Off, 2 = 2x, 3 = 3x, 4 = 4x
+        bool bDynamicResolution = false;
+        int32 DynamicResTargetFps = 90;
+        float DynamicResMinScreenPercentage = 75.f;
+        float DynamicResMaxScreenPercentage = 100.f;
         // Session preferences (persisted in Saved/UserSettings.ini [Session], overridden by -TourTrack= / -TourLaps=)
         FString SelectedTrack = TEXT("silverstone-2024-gp");
         int32 SessionLapCount = 3; // [Design] Default 3-lap sprint race (0 = unlimited via CLI -TourLaps=0)
@@ -313,13 +329,21 @@ namespace TourSettings
         ETcLevel GetTcTier() const { return QuantizeTcLevel(TcLevel); }
         EEspLevel GetEspTier() const { return QuantizeEspLevel(EscLevel); }
 
-        FUpscaling GetUpscaling() const { return {Upscaler, bRayReconstruction, bReflex, FrameGeneration}; }
+        FUpscaling GetUpscaling() const
+        {
+            return {Upscaler, bRayReconstruction, bReflex, FrameGeneration,
+                bDynamicResolution, DynamicResTargetFps, DynamicResMinScreenPercentage, DynamicResMaxScreenPercentage};
+        }
         void SetUpscaling(const FUpscaling& U)
         {
             Upscaler = U.Mode;
             bRayReconstruction = U.bRayReconstruction;
             bReflex = U.bReflex;
             FrameGeneration = U.FrameGeneration;
+            bDynamicResolution = U.bDynamicResolution;
+            DynamicResTargetFps = U.DynamicResTargetFps;
+            DynamicResMinScreenPercentage = U.DynamicResMinScreenPercentage;
+            DynamicResMaxScreenPercentage = U.DynamicResMaxScreenPercentage;
         }
         bool Equals(const FTourSettings& Other) const;
         bool PhysicsEquals(const FTourSettings& Other) const;
@@ -410,6 +434,10 @@ namespace TourSettings
         TOptional<bool> RayReconstruction;
         TOptional<bool> Reflex;
         TOptional<int32> FrameGeneration;
+        TOptional<bool> DynamicResolution;
+        TOptional<int32> DynamicResTargetFps;
+        TOptional<float> DynamicResMinPct;
+        TOptional<float> DynamicResMaxPct;
         TOptional<FString> Track;
         TOptional<int32> LapCount;
         TOptional<ETourLanguage> Language;

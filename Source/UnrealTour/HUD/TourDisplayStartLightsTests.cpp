@@ -171,19 +171,19 @@ bool FTourStartLightsLayoutTest::RunTest(const FString&)
     AdvanceTo(10.3);
     TestEqual(TEXT("T=10.3s is GoBanner"), Seq.Phase, ETourStartPhase::GoBanner);
     TestEqual(TEXT("T=10.3s red lights snap out to 0"), Seq.LitRedLights, 0);
-    TestTrue(TEXT("T=10.3s GO banner full opacity"), FMath::IsNearlyEqual(Seq.GoBannerAlpha, 1.f, 0.01f));
-    TestTrue(TEXT("Visible at T=10.3s Lights-Out GO!"),
+    TestTrue(TEXT("T=10.3s lights-out gantry full opacity"), FMath::IsNearlyEqual(Seq.GoBannerAlpha, 1.f, 0.01f));
+    TestTrue(TEXT("Visible at T=10.3s Lights-Out"),
         ComputeStartLightsRect(SafeFrameW, SafeFrameH, Seq.Phase, false, false, false).bVisible);
 
     AdvanceTo(11.25);
     TestEqual(TEXT("T=11.25s is GoBanner fade"), Seq.Phase, ETourStartPhase::GoBanner);
-    TestTrue(TEXT("T=11.25s GO banner fading smoothly"), Seq.GoBannerAlpha > 0.2f && Seq.GoBannerAlpha < 0.8f);
-    TestTrue(TEXT("Visible during GO fade-out"),
+    TestTrue(TEXT("T=11.25s lights-out gantry fading smoothly"), Seq.GoBannerAlpha > 0.2f && Seq.GoBannerAlpha < 0.8f);
+    TestTrue(TEXT("Visible during lights-out fade-out"),
         ComputeStartLightsRect(SafeFrameW, SafeFrameH, Seq.Phase, false, false, false).bVisible);
 
     AdvanceTo(11.6);
     TestEqual(TEXT("T=11.6s transitions to Active"), Seq.Phase, ETourStartPhase::Active);
-    TestEqual(TEXT("T=11.6s GO alpha is 0"), Seq.GoBannerAlpha, 0.f);
+    TestEqual(TEXT("T=11.6s lights-out alpha is 0"), Seq.GoBannerAlpha, 0.f);
     TestFalse(TEXT("Hidden cleanly during Active racing"),
         ComputeStartLightsRect(SafeFrameW, SafeFrameH, Seq.Phase, false, false, false).bVisible);
 

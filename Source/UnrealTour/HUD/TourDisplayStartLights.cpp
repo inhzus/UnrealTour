@@ -27,26 +27,58 @@ FTourStartLightsRect ComputeStartLightsRect(
 }
 }
 
-namespace TourUI
+namespace TourStartLightsDetail
 {
-void FPanel::DrawStartLights(const ATourDriver& Car) const
+struct FVisualState
+{
+    bool bVisible = false;
+    float Alpha = 0.f;
+    int32 PodCount = TourStart::FStartSequenceConfig::TotalRedLights; // 5
+    int32 LitCount = 0;
+};
+
+static FVisualState EvaluateVisualState(
+    const TourStart::FTourStartSequenceState& Seq,
+    bool bInMenu, bool bSettingsOpen, bool bInspect)
 {
     using TourStart::ETourStartPhase;
-    const TourStart::FTourStartSequenceState& Seq = Car.GetStartSequence();
+    FVisualState Out;
     const FTourStartLightsRect R = TourHudLayout::ComputeStartLightsRect(
         TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
-        Seq.Phase, Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
+        Seq.Phase, bInMenu, bSettingsOpen, bInspect);
     if (!R.bVisible)
     {
-        return;
+        return Out;
     }
 
     const bool bRedLights = (Seq.Phase == ETourStartPhase::RedLights);
     const bool bAllRed = (Seq.Phase == ETourStartPhase::AllRedHold);
-    const bool bGo = (Seq.Phase == ETourStartPhase::GoBanner);
+    const bool bLightsOut = (Seq.Phase == ETourStartPhase::GoBanner);
 
-    const float Alpha = bGo ? FMath::Clamp(Seq.GoBannerAlpha, 0.f, 1.f) : 1.f;
+    const float Alpha = bLightsOut ? FMath::Clamp(Seq.GoBannerAlpha, 0.f, 1.f) : 1.f;
     if (Alpha <= 0.01f)
+    {
+        return Out;
+    }
+
+    Out.bVisible = true;
+    Out.Alpha = Alpha;
+    Out.LitCount = bAllRed
+        ? Out.PodCount
+        : bRedLights
+            ? FMath::Clamp(Seq.LitRedLights, 0, Out.PodCount)
+            : 0;
+    return Out;
+}
+}
+
+namespace TourUI
+{
+void FPanel::DrawStartLights(const ATourDriver& Car) const
+{
+    const TourStartLightsDetail::FVisualState State = TourStartLightsDetail::EvaluateVisualState(
+        Car.GetStartSequence(), Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
+    if (!State.bVisible)
     {
         return;
     }
@@ -58,34 +90,125 @@ void FPanel::DrawStartLights(const ATourDriver& Car) const
     constexpr float PanelH = TourHudLayout::StartLightsDesignH; // 96
 
     // P1.2-C: Fixed-width 420x96 start lights box with strictly bounded pods; redundant FScopedClip pruned.
-    HudBox(PanelX, PanelY, PanelW, PanelH, ScaleAlpha(RaceHud::Surface, Alpha), 0);
-    HudRuleH(PanelX, PanelY, PanelW, ScaleAlpha(RaceHud::Rule, Alpha), 1);
-
-    // GoBanner extinguishes all five lenses immediately and displays only GO / 起步! in the same footprint.
-    if (bGo)
-    {
-        HudText(960.f, PanelY + 66.f, TourHudLayout::StartLightsGoLabel(), 48.f, ScaleAlpha(RaceHud::Positive, Alpha), 0, "Bold", false, 2, 380.f, 32.f);
-        return;
-    }
-
-    constexpr int32 PodCount = TourStart::FStartSequenceConfig::TotalRedLights; // 5
-    const int32 LitCount = bAllRed
-        ? PodCount
-        : bRedLights
-            ? FMath::Clamp(Seq.LitRedLights, 0, PodCount)
-            : 0;
+    // FIA/GT3 broadcast style: at lights-out (GoBanner), all five red lenses extinguish simultaneously
+    // with no arcade "GO" text; the dark 5-pod gantry lingers briefly and smoothly fades out via State.Alpha.
+    HudBox(PanelX, PanelY, PanelW, PanelH, ScaleAlpha(RaceHud::Surface, State.Alpha), 0);
+    HudRuleH(PanelX, PanelY, PanelW, ScaleAlpha(RaceHud::Rule, State.Alpha), 1);
 
     // Five dark circular sockets centered at x = 804 + 78*i, y = PanelY + 48 (80); socket r=30, lens r=25.
-    for (int32 I = 0; I < PodCount; ++I)
+    for (int32 I = 0; I < State.PodCount; ++I)
     {
         const float Cx = (804.f + 78.f * float(I)) * K;
         const float Cy = (PanelY + 48.f) * K;
-        CircleFill(Cx, Cy, 30.f * K, ScaleAlpha(RaceHud::Socket, Alpha), 1);
-        CircleStroke(Cx, Cy, 30.f * K, ScaleAlpha(RaceHud::Rule, Alpha), 1.f * K, 36, 2);
-        if (I < LitCount)
+        CircleFill(Cx, Cy, 30.f * K, ScaleAlpha(RaceHud::Socket, State.Alpha), 1);
+        CircleStroke(Cx, Cy, 30.f * K, ScaleAlpha(RaceHud::Rule, State.Alpha), 1.f * K, 36, 2);
+        if (I < State.LitCount)
         {
-            CircleFill(Cx, Cy, 25.f * K, ScaleAlpha(RaceHud::StartRedLens, Alpha), 3);
+            CircleFill(Cx, Cy, 25.f * K, ScaleAlpha(RaceHud::StartRedLens, State.Alpha), 3);
         }
     }
 }
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourStartLightsLightsOutTest, "UnrealTour.Display.StartLightsLightsOut",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourStartLightsLightsOutTest::RunTest(const FString&)
+{
+    using TourStart::ETourStartPhase;
+    using TourStart::FTourStartSequenceState;
+    using TourStartLightsDetail::EvaluateVisualState;
+    using TourStartLightsDetail::FVisualState;
+
+    FTourStartSequenceState Seq;
+    Seq.Reset(/*bInEnabled=*/true);
+
+    // Staging: 5 unlit dark sockets at full opacity.
+    {
+        const FVisualState S = EvaluateVisualState(Seq, false, false, false);
+        TestTrue(TEXT("Staging visible"), S.bVisible);
+        TestEqual(TEXT("Staging pod count is 5"), S.PodCount, 5);
+        TestEqual(TEXT("Staging lit count is 0"), S.LitCount, 0);
+        TestTrue(TEXT("Staging full opacity"), FMath::IsNearlyEqual(S.Alpha, 1.f, 0.001f));
+    }
+
+    auto AdvanceTo = [&](double TargetS)
+    {
+        const double Dt = 1.0 / 60.0;
+        while (Seq.ElapsedS + 1.e-6 < TargetS)
+        {
+            Seq.Advance(FMath::Min(Dt, TargetS - Seq.ElapsedS), false);
+        }
+    };
+
+    // RedLights (T=7.3s): 3 of 5 red lenses illuminated.
+    AdvanceTo(7.3);
+    {
+        const FVisualState S = EvaluateVisualState(Seq, false, false, false);
+        TestTrue(TEXT("RedLights visible"), S.bVisible);
+        TestEqual(TEXT("RedLights pod count is 5"), S.PodCount, 5);
+        TestEqual(TEXT("RedLights 3 lenses lit"), S.LitCount, 3);
+        TestTrue(TEXT("RedLights full opacity"), FMath::IsNearlyEqual(S.Alpha, 1.f, 0.001f));
+    }
+
+    // AllRedHold (T=9.4s): all 5 red lenses illuminated.
+    AdvanceTo(9.4);
+    {
+        const FVisualState S = EvaluateVisualState(Seq, false, false, false);
+        TestTrue(TEXT("AllRedHold visible"), S.bVisible);
+        TestEqual(TEXT("AllRedHold pod count is 5"), S.PodCount, 5);
+        TestEqual(TEXT("AllRedHold 5 lenses lit"), S.LitCount, 5);
+        TestTrue(TEXT("AllRedHold full opacity"), FMath::IsNearlyEqual(S.Alpha, 1.f, 0.001f));
+    }
+
+    // Lights-Out hold (T=10.3s, GoBanner phase): all 5 lenses extinguish synchronously, dark gantry lingers at alpha=1.
+    AdvanceTo(10.3);
+    {
+        const FVisualState S = EvaluateVisualState(Seq, false, false, false);
+        TestEqual(TEXT("T=10.3s phase is GoBanner"), Seq.Phase, ETourStartPhase::GoBanner);
+        TestTrue(TEXT("Lights-Out hold gantry stays visible"), S.bVisible);
+        TestEqual(TEXT("Lights-Out hold renders all 5 dark pods"), S.PodCount, 5);
+        TestEqual(TEXT("Lights-Out hold extinguishes all 5 red lenses"), S.LitCount, 0);
+        TestTrue(TEXT("Lights-Out hold full opacity"), FMath::IsNearlyEqual(S.Alpha, 1.f, 0.01f));
+    }
+
+    // Defensive check: even if LitRedLights were non-zero during GoBanner, Lights-Out always draws 0 lit lenses.
+    {
+        FTourStartSequenceState DirtyGo = Seq;
+        DirtyGo.LitRedLights = 5;
+        const FVisualState S = EvaluateVisualState(DirtyGo, false, false, false);
+        TestTrue(TEXT("Defensive GoBanner visible"), S.bVisible);
+        TestEqual(TEXT("Defensive GoBanner forces 0 lit lenses"), S.LitCount, 0);
+    }
+
+    // Lights-Out fade (T=11.25s): dark 5-pod gantry smoothly fades out.
+    AdvanceTo(11.25);
+    {
+        const FVisualState S = EvaluateVisualState(Seq, false, false, false);
+        TestTrue(TEXT("Lights-Out fade gantry visible"), S.bVisible);
+        TestEqual(TEXT("Lights-Out fade renders all 5 dark pods"), S.PodCount, 5);
+        TestEqual(TEXT("Lights-Out fade keeps 0 red lenses"), S.LitCount, 0);
+        TestTrue(TEXT("Lights-Out fade alpha smoothly decaying"), S.Alpha > 0.2f && S.Alpha < 0.8f);
+    }
+
+    // Near-zero alpha cutoff hides gantry cleanly.
+    {
+        FTourStartSequenceState NearZero = Seq;
+        NearZero.GoBannerAlpha = 0.01f;
+        TestFalse(TEXT("Alpha <= 0.01 hides gantry"), EvaluateVisualState(NearZero, false, false, false).bVisible);
+    }
+
+    // Hidden in Menu, Settings, and Inspect camera during Lights-Out.
+    TestFalse(TEXT("Hidden in Menu during Lights-Out"), EvaluateVisualState(Seq, true, false, false).bVisible);
+    TestFalse(TEXT("Hidden in Settings during Lights-Out"), EvaluateVisualState(Seq, false, true, false).bVisible);
+    TestFalse(TEXT("Hidden in Inspect during Lights-Out"), EvaluateVisualState(Seq, false, false, true).bVisible);
+
+    // Active (T=11.6s): hidden cleanly.
+    AdvanceTo(11.6);
+    TestFalse(TEXT("Hidden during Active racing"), EvaluateVisualState(Seq, false, false, false).bVisible);
+
+    return true;
+}
+#endif

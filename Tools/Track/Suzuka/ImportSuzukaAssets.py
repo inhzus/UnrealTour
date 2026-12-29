@@ -267,9 +267,22 @@ return max(base * ao * speck, 0.0);
     wire(uv, col, "Data")
     wire(wpos, col, "Pos")
     wire(irand, col, "Rand")
-    out(col, "BASE_COLOR")
-    out(node(mat, "Constant", -460, 120, r=0.86), "ROUGHNESS")
-    out(node(mat, "Constant", -460, 240, r=0.18), "SPECULAR")
+    fol_rough = node(mat, "Constant", -460, 120, r=0.86)
+    fol_spec = node(mat, "Constant", -460, 240, r=0.18)
+
+    import sys as _sys
+    _track_tools_dir = str(Path(__file__).resolve().parents[1])
+    if _track_tools_dir not in _sys.path:
+        _sys.path.insert(0, _track_tools_dir)
+    from TrackWetnessHelper import apply_trackside_wetness
+    _weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+    assert _weather_mpc, "Missing /Game/Rendering/MPC_TourWeather"
+    apply_trackside_wetness(
+        mat, _weather_mpc, col, fol_rough, dry_spec=fol_spec,
+        albedo_dark=0.72, sat_boost=1.15, wet_min_rough=0.48, wet_rough_scale=0.62,
+        wet_spec=0.22, grazing_sheen=0.032, vertical_drips=False,
+        far_min_rough=0.74, far_start_cm=3200.0, far_end_cm=7000.0,
+    )
 
     p_c = u.CustomInput()
     p_c.set_editor_property("input_name", "Col")
@@ -344,6 +357,10 @@ def import_obj(mesh_name: str, dest_folder: str, mat_map: dict, enable_nanite: b
 
 
 def main():
+    if os.getenv("SUZUKA_FOLIAGE_MATERIAL_ONLY") == "1":
+        build_japanese_autumn_foliage_material()
+        u.log("SUZUKA_FOLIAGE_MATERIAL_ONLY=1: Updated M_SuzukaAutumnFoliage with M5 trackside wetness.")
+        return
     # 1. Import Suzuka textures
     t_b150 = import_texture("T_Suzuka_BrakeBoard_150", FURN_DEST, srgb=True)
     t_b100 = import_texture("T_Suzuka_BrakeBoard_100", FURN_DEST, srgb=True)

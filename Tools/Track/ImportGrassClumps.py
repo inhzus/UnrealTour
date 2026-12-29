@@ -7,14 +7,22 @@ and author 3 circuit biome Material Instances:
 Run after BuildGrassClumps.py:
     & 'C:\\Program Files\\Epic Games\\UE_5.9\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe' "$PWD/UnrealTour.uproject" -nullrhi -nosound -unattended -nosplash -nop4 -run=pythonscript "-script=$PWD/Tools/Track/ImportGrassClumps.py"
 """
+import sys
 from pathlib import Path
 import unreal as u
+
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
 
 FOLDER = '/Game/Track'
 ASSETS = u.EditorAssetLibrary
 TOOLS = u.AssetToolsHelpers.get_asset_tools()
 EDIT = u.MaterialEditingLibrary
 SRC_DIR = Path(__file__).resolve().parents[2] / 'Saved' / 'GrassClumps'
+WEATHER_MPC = ASSETS.load_asset('/Game/Rendering/MPC_TourWeather')
+assert WEATHER_MPC, 'Missing /Game/Rendering/MPC_TourWeather'
 
 
 def build_grass_tuft_material():
@@ -145,8 +153,6 @@ return max(col, 0.0);
             'DryBias': p_dry_bias,
         },
     )
-    assert EDIT.connect_material_property(base_color, '', u.MaterialProperty.MP_BASE_COLOR)
-
     rough = make_custom(
         -460, 80, 'Wave 1 matte fibrous grass roughness (0.85-0.95)',
         """
@@ -157,11 +163,16 @@ return clamp(lerp(0.95, 0.85, h) + smoothstep(0.72, 0.92, pal) * 0.04, 0.85, 0.9
         1,
         {'BladeUV': uv},
     )
-    assert EDIT.connect_material_property(rough, '', u.MaterialProperty.MP_ROUGHNESS)
-
     spec = EDIT.create_material_expression(mat, u.MaterialExpressionConstant, -460, 240)
     spec.set_editor_property('r', 0.045)
-    assert EDIT.connect_material_property(spec, '', u.MaterialProperty.MP_SPECULAR)
+
+    # Wave 1A M5: Subtle wet grass darkening/saturation + grazing sheen (R >= 0.44 + Specular AA -> 0 shimmer!)
+    apply_trackside_wetness(
+        mat, WEATHER_MPC, base_color, rough, dry_spec=spec,
+        albedo_dark=0.70, sat_boost=1.16, wet_min_rough=0.44, wet_rough_scale=0.54,
+        wet_spec=0.22, grazing_sheen=0.040, vertical_drips=False,
+        far_min_rough=0.64, far_start_cm=2800.0, far_end_cm=6000.0,
+    )
 
     # Preserve sculpted radial-blended upward normals on both sides of each blade
     two_sided_sign = EDIT.create_material_expression(mat, u.MaterialExpressionTwoSidedSign, -1240, 340)

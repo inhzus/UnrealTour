@@ -18,8 +18,15 @@ Creates:
   - /Game/Track/SM_FarCrown_SilverBirch    (Opaque Nanite fixed-function rasterization)
 """
 
+import os
+import sys
 from pathlib import Path
 import unreal as u
+
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC_DIR = ROOT / "Saved" / "SilverstoneFarCrowns"
@@ -27,6 +34,8 @@ FOLDER = "/Game/Track"
 ASSETS = u.EditorAssetLibrary
 TOOLS = u.AssetToolsHelpers.get_asset_tools()
 EDIT = u.MaterialEditingLibrary
+WEATHER_MPC = ASSETS.load_asset("/Game/Rendering/MPC_TourWeather")
+assert WEATHER_MPC, "Missing /Game/Rendering/MPC_TourWeather"
 
 
 def node(mat, cls, x, y, **values):
@@ -157,9 +166,12 @@ return max(col * vary * lumVar * cavityAO * heightAO * grain, 0.0);
     assert EDIT.connect_material_expressions(rand, "", crown_col, "Rand")
     assert EDIT.connect_material_expressions(wpos, "", crown_col, "WPos")
 
-    assert EDIT.connect_material_property(crown_col, "", u.MaterialProperty.MP_BASE_COLOR)
-    assert EDIT.connect_material_property(p_rough, "", u.MaterialProperty.MP_ROUGHNESS)
-    assert EDIT.connect_material_property(p_spec, "", u.MaterialProperty.MP_SPECULAR)
+    apply_trackside_wetness(
+        mat, WEATHER_MPC, crown_col, p_rough, dry_spec=p_spec,
+        albedo_dark=0.72, sat_boost=1.14, wet_min_rough=0.52, wet_rough_scale=0.68,
+        wet_spec=0.20, grazing_sheen=0.025, vertical_drips=False,
+        far_min_rough=0.76, far_start_cm=3500.0, far_end_cm=7500.0,
+    )
     assert EDIT.connect_material_property(c_metal, "", u.MaterialProperty.MP_METALLIC)
 
     EDIT.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
@@ -211,6 +223,9 @@ SPECS = {
 
 def main():
     master = build_far_crown_material()
+    if os.getenv("FARCROWN_MATERIALS_ONLY") == "1":
+        u.log("FARCROWN_MATERIALS_ONLY=1: Updated M_ParklandFarCrown with M5 trackside wetness.")
+        return
     for mesh_name, cfg in SPECS.items():
         fbx = SRC_DIR / f"{mesh_name}.fbx"
         assert fbx.exists(), f"Missing {fbx}"

@@ -23,16 +23,26 @@ Wave 2C Upgrades (Item 282 Option A):
 """
 
 import json
+import os
+import sys
 from pathlib import Path
 import unreal as u
 
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
+
 root = Path(__file__).resolve().parents[2]
 source = root / "Saved" / "ParklandTrees"
-manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+MATERIALS_ONLY = os.getenv("PARKLAND_MATERIALS_ONLY") == "1"
+manifest = {} if MATERIALS_ONLY else json.loads((source / "manifest.json").read_text(encoding="utf-8"))
 folder = "/Game/Track"
 assets = u.EditorAssetLibrary
 tools = u.AssetToolsHelpers.get_asset_tools()
 edit = u.MaterialEditingLibrary
+weather_mpc = assets.load_asset("/Game/Rendering/MPC_TourWeather")
+assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather"
 
 
 def node(mat, cls, x, y, **values):
@@ -94,57 +104,58 @@ def set_preserve_area(mesh):
 
 
 # ------------------------------------------------------------------ textures
-tasks = []
-for png in sorted(source.glob("T_*.png")):
-    task = u.AssetImportTask()
-    for key, value in dict(
-        automated=True,
-        replace_existing=True,
-        save=True,
-        filename=str(png.resolve()),
-        destination_path=folder,
-        destination_name=png.stem,
-    ).items():
-        task.set_editor_property(key, value)
-    tasks.append(task)
-if tasks:
-    tools.import_asset_tasks(tasks)
-
 textures = {}
-for png in sorted(source.glob("T_*.png")):
-    tex = assets.load_asset(folder + "/" + png.stem)
-    assert tex, png.stem
-    if png.stem.endswith("_Normal"):
-        tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
-        tex.set_editor_property("srgb", False)
-    else:
-        tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
-        tex.set_editor_property("srgb", True)
-        if "_Leaf_" in png.stem:
-            # Wave 2C: Raise alpha coverage preservation threshold to 0.58 so thin needles
-            # and leaves stay thick & full across all mip levels (zero dead-stick erosion!).
-            try:
-                tex.set_editor_property("alpha_coverage_thresholds", u.Vector4(0.0, 0.0, 0.0, 0.58))
-            except Exception:
-                pass
-    tex.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
-    assert assets.save_loaded_asset(tex, False)
-    textures[png.stem] = tex
+if not MATERIALS_ONLY:
+    tasks = []
+    for png in sorted(source.glob("T_*.png")):
+        task = u.AssetImportTask()
+        for key, value in dict(
+            automated=True,
+            replace_existing=True,
+            save=True,
+            filename=str(png.resolve()),
+            destination_path=folder,
+            destination_name=png.stem,
+        ).items():
+            task.set_editor_property(key, value)
+        tasks.append(task)
+    if tasks:
+        tools.import_asset_tasks(tasks)
 
-# Also raise alpha_coverage_thresholds on existing Silverstone parkland leaf textures on disk
-for legacy_leaf_tex in ("T_EnglishBeech_Leaf_Base", "T_EnglishOak_Leaf_Base", "T_OldOak_Leaf_Base"):
-    if legacy_leaf_tex not in textures and assets.does_asset_exist(folder + "/" + legacy_leaf_tex):
-        tex = assets.load_asset(folder + "/" + legacy_leaf_tex)
-        if tex:
-            try:
-                tex.set_editor_property("alpha_coverage_thresholds", u.Vector4(0.0, 0.0, 0.0, 0.56))
-            except Exception:
-                pass
-            assert assets.save_loaded_asset(tex, False)
-            textures[legacy_leaf_tex] = tex
-            u.log(f"Updated alpha_coverage_thresholds on existing {legacy_leaf_tex}")
+    for png in sorted(source.glob("T_*.png")):
+        tex = assets.load_asset(folder + "/" + png.stem)
+        assert tex, png.stem
+        if png.stem.endswith("_Normal"):
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_NORMALMAP)
+            tex.set_editor_property("srgb", False)
+        else:
+            tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("srgb", True)
+            if "_Leaf_" in png.stem:
+                # Wave 2C: Raise alpha coverage preservation threshold to 0.58 so thin needles
+                # and leaves stay thick & full across all mip levels (zero dead-stick erosion!).
+                try:
+                    tex.set_editor_property("alpha_coverage_thresholds", u.Vector4(0.0, 0.0, 0.0, 0.58))
+                except Exception:
+                    pass
+        tex.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
+        assert assets.save_loaded_asset(tex, False)
+        textures[png.stem] = tex
 
-u.log("Botanical tree textures imported/updated: %d" % len(textures))
+    # Also raise alpha_coverage_thresholds on existing Silverstone parkland leaf textures on disk
+    for legacy_leaf_tex in ("T_EnglishBeech_Leaf_Base", "T_EnglishOak_Leaf_Base", "T_OldOak_Leaf_Base"):
+        if legacy_leaf_tex not in textures and assets.does_asset_exist(folder + "/" + legacy_leaf_tex):
+            tex = assets.load_asset(folder + "/" + legacy_leaf_tex)
+            if tex:
+                try:
+                    tex.set_editor_property("alpha_coverage_thresholds", u.Vector4(0.0, 0.0, 0.0, 0.56))
+                except Exception:
+                    pass
+                assert assets.save_loaded_asset(tex, False)
+                textures[legacy_leaf_tex] = tex
+                u.log(f"Updated alpha_coverage_thresholds on existing {legacy_leaf_tex}")
+
+    u.log("Botanical tree textures imported/updated: %d" % len(textures))
 
 
 def load_default_tex(preferred_name, fallback_suffix):
@@ -209,20 +220,23 @@ return max(col * rootAO, 0.0);
     assert edit.connect_material_expressions(base, "RGB", bark_col, "Tex")
     assert edit.connect_material_expressions(tint, "", bark_col, "Tint")
     assert edit.connect_material_expressions(local_pos, "", bark_col, "LP")
-    assert edit.connect_material_property(bark_col, "", u.MaterialProperty.MP_BASE_COLOR)
 
+    bark_rough = scalar_parameter(mat, -420, 180, "Roughness", 0.90)
+    bark_spec = scalar_parameter(mat, -420, 280, "Specular", 0.20)
+    bark_norm = None
     if with_normal:
-        normal = node(
+        bark_norm = node(
             mat, u.MaterialExpressionTextureSampleParameter2D, -920, 220,
             parameter_name="Normal",
             texture=default_bark_norm,
             sampler_type=u.MaterialSamplerType.SAMPLERTYPE_NORMAL,
         )
-        assert edit.connect_material_property(normal, "RGB", u.MaterialProperty.MP_NORMAL)
-    assert edit.connect_material_property(scalar_parameter(mat, -420, 180, "Roughness", 0.90), "",
-                                         u.MaterialProperty.MP_ROUGHNESS)
-    assert edit.connect_material_property(scalar_parameter(mat, -420, 280, "Specular", 0.20), "",
-                                         u.MaterialProperty.MP_SPECULAR)
+    apply_trackside_wetness(
+        mat, weather_mpc, bark_col, bark_rough, dry_spec=bark_spec,
+        dry_norm=(bark_norm, "RGB") if bark_norm is not None else None,
+        albedo_dark=0.56, sat_boost=1.06, wet_min_rough=0.42, wet_rough_scale=0.50,
+        wet_spec=0.34, vertical_drips=True, drip_min_rough=0.38, drip_max_rough=0.46, far_min_rough=0.66,
+    )
     assert edit.connect_material_property(constant(mat, -420, 380, 0.0), "", u.MaterialProperty.MP_METALLIC)
     edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
     edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
@@ -298,7 +312,6 @@ return max(rawCol * vary * lumVar * heightAO, 0.0);
         3, Tex=(base, "RGB"), Tint=tint, Cool=cool_tint, Warm=warm_tint,
         Desat=desat, Rand=rand, LP=local_pos, CrownZ=crown_z,
     )
-    assert edit.connect_material_property(leaf_col, "", u.MaterialProperty.MP_BASE_COLOR)
 
     # Wave 2C: Strengthened distance-aware mip-alpha coverage preservation (fw * 6.0)
     # keeps conifer needles, birch crowns & shrubs lush and dark from 15 m to horizon with zero TSR shimmer!
@@ -337,14 +350,12 @@ return saturate(Alpha * mipGain);
             "return normalize(lerp(LeafN, normalize(CrownN), 0.52));",
             3, LeafN=(normal, "RGB"), CrownN=crown_ts,
         )
-        assert edit.connect_material_property(blended_n, "", u.MaterialProperty.MP_NORMAL)
     else:
         blended_n = custom(
             -260, 200, "Spherical bent canopy normal",
             "return normalize(lerp(float3(0.0, 0.0, 1.0), normalize(CrownN), 0.62));",
             3, CrownN=crown_ts,
         )
-        assert edit.connect_material_property(blended_n, "", u.MaterialProperty.MP_NORMAL)
 
     sub = custom(
         -420, 420, "Sunlit foliage subsurface transmission",
@@ -352,10 +363,15 @@ return saturate(Alpha * mipGain);
         3, Col=leaf_col, SssScale=sss_scale,
     )
     assert edit.connect_material_property(sub, "", u.MaterialProperty.MP_SUBSURFACE_COLOR)
-    assert edit.connect_material_property(scalar_parameter(mat, -420, 560, "Roughness", 0.78), "",
-                                         u.MaterialProperty.MP_ROUGHNESS)
-    assert edit.connect_material_property(scalar_parameter(mat, -420, 660, "Specular", 0.20), "",
-                                         u.MaterialProperty.MP_SPECULAR)
+    leaf_rough = scalar_parameter(mat, -420, 560, "Roughness", 0.78)
+    leaf_spec = scalar_parameter(mat, -420, 660, "Specular", 0.20)
+    # Wave 1A M5: Subtle wet foliage darkening/saturation + grazing sheen (R >= 0.46 + Specular AA -> 0 shimmer!)
+    apply_trackside_wetness(
+        mat, weather_mpc, leaf_col, leaf_rough, dry_spec=leaf_spec, dry_norm=blended_n,
+        albedo_dark=0.72, sat_boost=1.15, wet_min_rough=0.46, wet_rough_scale=0.60,
+        wet_spec=0.24, grazing_sheen=0.035, vertical_drips=False,
+        far_min_rough=0.72, far_start_cm=3000.0, far_end_cm=6500.0,
+    )
     edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
     edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
     assert assets.save_loaded_asset(mat, False)
@@ -367,6 +383,10 @@ bark = build_bark("M_ParklandBark", True)
 bark_flat = build_bark("M_ParklandBarkFlat", False)
 leaf = build_leaf("M_ParklandLeaf", True)
 leaf_flat = build_leaf("M_ParklandLeafFlat", False)
+
+if MATERIALS_ONLY:
+    u.log("PARKLAND_MATERIALS_ONLY=1: Updated M_ParklandBark/BarkFlat/Leaf/LeafFlat with M5 trackside wetness.")
+    sys.exit(0)
 
 # Wave 2C Per-species realistic desaturated biome calibrations (ZERO neon greens or pastel mint!)
 LEAF_SPECS = {

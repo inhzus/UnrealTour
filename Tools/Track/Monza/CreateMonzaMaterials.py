@@ -21,8 +21,14 @@ Run as an Unreal Python commandlet:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 import unreal as u
+
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parents[1])
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from TrackWetnessHelper import apply_trackside_wetness
 
 ROOT = Path(__file__).resolve().parents[3]
 MONZA_PBR_SRC = ROOT / "Saved" / "MonzaPBR"
@@ -238,33 +244,35 @@ WET_ASTRO_TINT_MIN_G = 0.08              # Vertex green threshold identifying as
 WET_ASTRO_TINT_MAX_R = 0.08              # Vertex red ceiling identifying astroturf
 WET_DRY_LINE_WET_REDUCTION = 0.72        # Dry-line groove wetness reduction factor
 WET_DRY_LINE_PUDDLE_REDUCTION = 0.92     # Dry-line groove puddle suppression factor
-WET_ASPHALT_DARK_TARGET = 0.44           # Wet asphalt albedo darkening multiplier
+WET_ASPHALT_DARK_TARGET = 0.40           # Item 457 M1: deep porous soaked wet tarmac albedo darkening
 WET_PAINT_DARK_TARGET = 0.70             # Wet white-line/kerb albedo darkening multiplier
 WET_ASTRO_DARK_TARGET = 0.68             # Wet astroturf albedo darkening multiplier
-WET_PUDDLE_ALBEDO_LO = 0.115             # Puddle albedo darkening ramp start
-WET_PUDDLE_ALBEDO_HI = 0.28              # Puddle albedo darkening ramp end
-WET_PUDDLE_ALBEDO_TINT = 0.86            # Deep standing puddle cool-slate albedo multiplier
+WET_PUDDLE_ALBEDO_LO = 0.168             # Puddle albedo darkening ramp start (~2.02 mm)
+WET_PUDDLE_ALBEDO_HI = 0.275             # Puddle albedo darkening ramp end (~3.30 mm)
+WET_PUDDLE_ALBEDO_TINT = 0.84            # Deep standing puddle cool-slate albedo multiplier
 WET_ASPHALT_SPEC = 0.62                  # Wet asphalt dielectric specular (clear water F0=0.02 + sheen)
 WET_ASTRO_SPEC = 0.24                    # Wet astroturf dielectric specular
 WET_SPEC_MIN = 0.14                      # Lower clamp for dielectric specular
 WET_SPEC_MAX = 0.68                      # Upper clamp for dielectric specular
-WET_FILM_MIN_ROUGH = 0.135               # Item 446 Option A: real glossy wet-film reflections (not starved above 0.25)
-WET_FILM_WET_TARGET_ROUGH = 0.165        # Saturated wet film target roughness (glossy wet tarmac across full lap)
+WET_FILM_MIN_ROUGH = 0.155               # Item 457 M1: aggregate-valley glossy wet film floor
+WET_FILM_VALLEY_ROUGH = 0.165            # Wet film micro-valley glossy target roughness
+WET_FILM_PEAK_ROUGH = 0.320              # Exposed aggregate stone crown roughness (kills ice-rink!)
 WET_FILM_DRY_LINE_ROUGH = 0.58           # Driven dry-line / transient tire water-wake matte target roughness
 WET_PUDDLE_FREQ_X = 0.0014               # rad/cm, organic puddle basin X frequency
 WET_PUDDLE_FREQ_Y1 = 0.0021              # rad/cm, organic puddle domain-warp Y frequency
 WET_PUDDLE_WARP_AMP = 1.7                # rad, organic puddle domain-warp amplitude
 WET_PUDDLE_FREQ_Y2 = 0.0019              # rad/cm, organic puddle cosine Y frequency
 WET_PUDDLE_FREQ_X2 = 0.0008              # rad/cm, organic puddle cosine X frequency
-WET_PUDDLE_VAR_AMP = 0.105               # Multi-octave organic puddle & tire-edge perturbation amplitude
+WET_PUDDLE_VAR_AMP = 0.115               # Multi-octave organic puddle & basin edge perturbation amplitude
 WET_PUDDLE_VAR_GATE_LO = 0.015           # Minimum puddleBase before organic trig activates
 WET_PUDDLE_VAR_GATE_HI = 0.09            # Full organic puddle perturbation threshold
-WET_PUDDLE_MASK_LO = 0.080               # Standing puddle mask ramp start (~0.96 mm)
-WET_PUDDLE_MASK_HI = 0.220               # Standing puddle mask ramp end (~2.64 mm)
+WET_PUDDLE_MASK_LO = 0.168               # Item 457 M1: organic basin puddle ramp start (~2.02 mm, ~60% textured / ~40% puddles)
+WET_PUDDLE_MASK_HI = 0.255               # Standing puddle mask ramp end (~3.06 mm)
+WET_PUDDLE_AGG_INTERLOCK = 0.052         # 2K aggregate height-lerp puddle border interlock
 WET_PUDDLE_CLAMP_EPS = 0.04              # Below this puddleMask, enforce wetFilm >= WET_FILM_MIN_ROUGH
-WET_PUDDLE_NEAR_ROUGH_LO = 0.068         # Shallow standing puddle roughness
+WET_PUDDLE_NEAR_ROUGH_LO = 0.058         # Shallow standing puddle roughness
 WET_PUDDLE_NEAR_ROUGH_HI = 0.030         # Deep standing puddle mirror roughness
-WET_PUDDLE_DEPTH_LO = 0.09               # Puddle roughness depth ramp start
+WET_PUDDLE_DEPTH_LO = 0.168              # Puddle roughness depth ramp start
 WET_PUDDLE_DEPTH_HI = 0.42               # Puddle roughness depth ramp end
 WET_PUDDLE_DIST_RAMP_START_CM = 8000.0   # 80 m -> start ramping wet/puddle roughness toward 0.28 for zero horizon shimmer
 WET_PUDDLE_DIST_RAMP_END_CM = 16000.0    # 160 m -> distant specular AA ramp complete
@@ -276,20 +284,26 @@ WET_ASTRO_TARGET_ROUGH = 0.56            # Matte astroturf wet target roughness
 WET_ROUGH_MIN = 0.030                    # Global wet-road minimum roughness
 WET_ROUGH_MAX = 0.96                     # Global wet-road maximum roughness
 WET_PUDDLE_NORM_EPS = 1e-3               # Early-out threshold for wet ripple/puddle normal update
-WET_RIPPLE_FADE_START_CM = 1800.0        # 18 m -> begin raindrop ripple distance fade
-WET_RIPPLE_FADE_END_CM = 3400.0          # 34 m -> zero ripples beyond 34 m (visible across ~30 m, 0 shimmer)
+WET_RIPPLE_FADE_START_CM = 1400.0        # 14 m -> begin high-freq micro raindrop ripple distance fade
+WET_RIPPLE_FADE_END_CM = 2800.0          # 28 m -> zero micro ripples beyond 28 m (zero shimmer!)
 WET_RIPPLE_AMT_EPS = 0.008               # Skip Voronoi ripple loop when contribution negligible
-WET_RIPPLE_SCALE_1 = 2.05                # 1/m, coarse Voronoi raindrop cell frequency
-WET_RIPPLE_SPEED_1 = 1.45                # Hz, coarse Voronoi raindrop animation rate
-WET_RIPPLE_WEIGHT_1 = 0.62               # Coarse ripple layer blend weight
-WET_RIPPLE_SCALE_2 = 3.35                # 1/m, fine Voronoi raindrop cell frequency
-WET_RIPPLE_SPEED_2 = 1.85                # Hz, fine Voronoi raindrop animation rate
-WET_RIPPLE_WEIGHT_2 = 0.38               # Fine ripple layer blend weight
-WET_RIPPLE_STRENGTH = 0.145              # Normal perturbation amplitude (clearly visible raindrop impacts)
-WET_RIPPLE_CLAMP = 0.160                 # Max ripple normal XY magnitude
+WET_RIPPLE_SCALE_1 = 5.20                # 1/m, ~16 cm physical macro raindrop impact cells
+WET_RIPPLE_SPEED_1 = 1.65                # Hz, macro micro-ripple expansion rate
+WET_RIPPLE_WEIGHT_1 = 0.48               # Macro micro-ripple layer weight
+WET_RIPPLE_SCALE_2 = 8.80                # 1/m, ~10 cm mid raindrop impact cells
+WET_RIPPLE_SPEED_2 = 2.15                # Hz, mid micro-ripple expansion rate
+WET_RIPPLE_WEIGHT_2 = 0.34               # Mid micro-ripple layer weight
+WET_RIPPLE_SCALE_3 = 13.50               # 1/m, ~6.5 cm fine raindrop splash cells
+WET_RIPPLE_SPEED_3 = 2.65                # Hz, fine micro-ripple expansion rate
+WET_RIPPLE_WEIGHT_3 = 0.18               # Fine micro-ripple layer weight
+WET_RIPPLE_STRENGTH = 0.140              # Crisp micro-ripple normal perturbation amplitude
+WET_RIPPLE_CLAMP = 0.155                 # Max ripple + capillary normal XY magnitude
+WET_CAPILLARY_FADE_START_CM = 1400.0     # 14 m -> begin subtle wind capillary micro-chop fade
+WET_CAPILLARY_FADE_END_CM = 2800.0       # 28 m -> zero wind capillary beyond 28 m
+WET_CAPILLARY_STRENGTH = 0.0085          # Subtle non-periodic wind capillary shimmer (ZERO washboard stripes!)
 
 
-def output_wet_road_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry_norm, road_uv, tint_vc, is_kerb_only=False):
+def output_wet_road_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry_norm, road_uv, tint_vc, is_kerb_only=False, agg_height=None):
     uv2 = node("TextureCoordinate", -20, -680, coordinate_index=2)
     wet_tex = node(
         "TextureSampleParameter2D", 200, -680,
@@ -306,12 +320,15 @@ def output_wet_road_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry
     mpc_rain = node("CollectionParameter", 200, -520, collection=weather_mpc, parameter_name="RainIntensity")
     mpc_time = node("CollectionParameter", 200, -400, collection=weather_mpc, parameter_name="WeatherTime")
     mpc_show = node("CollectionParameter", 200, -280, collection=weather_mpc, parameter_name="ShowroomMask")
-    wpos = node("WorldPosition", 200, -160)
-    cpos = node("CameraPositionWS", 200, -40)
-    vnorm = node("VertexNormalWS", 200, 80)
+    mpc_wind = node("CollectionParameter", 200, -160, collection=weather_mpc, parameter_name="WindAndCamVel")
+    wpos = node("WorldPosition", 200, -40)
+    cpos = node("CameraPositionWS", 200, 80)
+    vnorm = node("VertexNormalWS", 200, 200)
+    if agg_height is None:
+        agg_height = node("Constant", 200, 320, r=0.5)
     kerb_flag = "1.0" if is_kerb_only else "0.0"
 
-    wet_eval = shader(560, -260, "P1.0-C3 Shared WetEval CSE Prefix (Item 446: effWet, isAstro, puddleRaw, camDistCm)", f"""
+    wet_eval = shader(560, -260, "P1.0-C3 Shared WetEval CSE Prefix (Item 457 M1: effWet, isAstro, puddleRaw, camDistCm)", f"""
 float outdoor = saturate(Showroom);
 float wetR = saturate(Wet.r) * outdoor;
 if (wetR <= {WET_DRY_EPSILON}) return float4(0.0, 0.0, -1.0, 0.0);
@@ -338,13 +355,14 @@ float puddleBase = saturate(Wet.g * (1.0 - dryLine * {WET_DRY_LINE_PUDDLE_REDUCT
 float puddleRaw = puddleBase;
 if (puddleBase > {WET_PUDDLE_VAR_GATE_LO})
 {{
-    puddleRaw = saturate(puddleBase + orgNoise * {WET_PUDDLE_VAR_AMP} * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
+    float heightInterlock = (0.50 - saturate(AggH)) * {WET_PUDDLE_AGG_INTERLOCK};
+    puddleRaw = saturate(puddleBase + (orgNoise * {WET_PUDDLE_VAR_AMP} + heightInterlock) * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
 }}
 float camDistCm = length(WPos - CamPos);
 return float4(effWet, isAstro, puddleRaw, camDistCm);
-""", 4, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc, WPos=wpos, CamPos=cpos)
+""", 4, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc, WPos=wpos, CamPos=cpos, AggH=agg_height)
 
-    wet_base = shader(860, -420, "Item 446 Three-Zone Wet Albedo, Organic Dry Line & Transient Tire Wake", f"""
+    wet_base = shader(860, -420, "Item 457 M1 Three-Zone Wet Albedo, Organic Basin Puddles & Transient Tire Wake", f"""
 if (WetEval.z < 0.0) return DryBase;
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
@@ -360,23 +378,23 @@ wetCol *= lerp(1.0, {WET_PUDDLE_ALBEDO_TINT}, puddleMask);
 return max(wetCol, 0.0);
 """, 3, DryBase=dry_base, WetEval=wet_eval, Road=road_uv)
 
-    wet_spec = shader(860, -140, "Item 446 Wet Dielectric Specular", f"""
+    wet_spec = shader(860, -140, "Item 457 M1 Wet Dielectric Specular", f"""
 if (WetEval.z < 0.0) return DrySpec;
 return clamp(lerp(DrySpec, lerp({WET_ASPHALT_SPEC}, {WET_ASTRO_SPEC}, WetEval.y), WetEval.x), {WET_SPEC_MIN}, {WET_SPEC_MAX});
 """, 1, DrySpec=dry_spec, WetEval=wet_eval)
 
-    wet_rough = shader(860, 120, "Item 446 Wet Sheen (0.135-0.18), Organic Tire Wake, Puddle Mirrors (0.03-0.068) & Horizon Specular AA", f"""
+    wet_rough = shader(860, 120, "Item 457 M1 Aggregate-Through Wet Film Roughness, Organic Basin Puddles & Horizon Specular AA", f"""
 if (WetEval.z < 0.0) return DryR;
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
 float puddleRaw = WetEval.z;
 float camDistCm = WetEval.w;
-// Recover organic-perturbed dryLine directly from CSE WetEval.x without duplicating trig!
 float wetR = max(saturate(Wet.r), 1e-4);
 float dryLine = saturate((1.0 - effWet / wetR) / {WET_DRY_LINE_WET_REDUCTION});
-// Transient tire water-wake roughens wet tarmac visibly behind passing tires even before a full dry groove forms.
 float wakeBoost = smoothstep(0.05, 0.45, dryLine);
-float wetTargetR = lerp({WET_FILM_WET_TARGET_ROUGH}, {WET_FILM_DRY_LINE_ROUGH}, max(dryLine, wakeBoost * 0.65));
+float aggPeak = smoothstep(0.28, 0.84, saturate(AggH));
+float filmBaseR = lerp({WET_FILM_VALLEY_ROUGH}, {WET_FILM_PEAK_ROUGH}, aggPeak);
+float wetTargetR = lerp(filmBaseR, {WET_FILM_DRY_LINE_ROUGH}, max(dryLine, wakeBoost * 0.65));
 float wetFilmNearR = max({WET_FILM_MIN_ROUGH}, lerp(DryR, wetTargetR, effWet));
 float distRamp = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
 float wetFilmR = lerp(wetFilmNearR, max({WET_PUDDLE_FAR_MIN_ROUGH}, wetFilmNearR), distRamp);
@@ -398,24 +416,25 @@ outR = sqrt(saturate(outR * outR + min(nVar * {WET_SPEC_AA_VAR_SCALE}, {WET_SPEC
 if (puddleMask < {WET_PUDDLE_CLAMP_EPS}) outR = max({WET_FILM_MIN_ROUGH}, outR);
 outR = lerp(outR, max({WET_ASTRO_MIN_ROUGH}, lerp(DryR, {WET_ASTRO_TARGET_ROUGH}, effWet)), isAstro);
 return clamp(outR, {WET_ROUGH_MIN}, {WET_ROUGH_MAX});
-""", 1, DryR=dry_rough, WetEval=wet_eval, Wet=wet4, VNorm=vnorm)
+""", 1, DryR=dry_rough, WetEval=wet_eval, Wet=wet4, VNorm=vnorm, AggH=agg_height)
 
-    wet_norm = shader(860, 420, "Item 446 Puddle Normal Flattening + <34m 2-Layer Voronoi Raindrop Ripples (fwidth bug fixed)", f"""
+    wet_norm = shader(860, 420, "Item 457 M1 Aggregate-Through Wet Normal + 3-Scale Micro Raindrop Ripples + Wind Capillary Waves", f"""
 if (WetEval.z < 0.0) return DryNorm;
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
 float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, WetEval.z) * (1.0 - isAstro);
-float wetSheenRipples = smoothstep(0.50, 0.92, effWet) * 0.48 * (1.0 - isAstro);
-float rippleSurface = max(puddleMask, wetSheenRipples);
-if (rippleSurface <= {WET_PUDDLE_NORM_EPS}) return DryNorm;
+float aggPeak = smoothstep(0.28, 0.84, saturate(AggH));
+float flattenBlend = saturate(puddleMask * 0.94 + effWet * (1.0 - aggPeak) * 0.08) * (1.0 - isAstro);
+float rippleSurface = max(puddleMask, smoothstep(0.60, 0.95, effWet) * 0.22 * (1.0 - aggPeak)) * (1.0 - isAstro);
+if (max(flattenBlend, rippleSurface) <= {WET_PUDDLE_NORM_EPS}) return DryNorm;
 
 float2 rippleXY = float2(0.0, 0.0);
 float camDistCm = WetEval.w;
-// Removed broken fwidth(Road.x) grazing kill; use clean 18..34 m distance fade + gentle view elevation guard.
 float elevCos = saturate(abs(CamPos.z - WPos.z) / max(camDistCm, 1.0));
 float rippleFade = (1.0 - smoothstep({WET_RIPPLE_FADE_START_CM}, {WET_RIPPLE_FADE_END_CM}, camDistCm))
                  * smoothstep(0.020, 0.085, elevCos);
 float rippleAmt = rippleSurface * saturate(RainInt) * rippleFade;
+float2 wpM = WPos.xy * 0.01;
 if (rippleAmt > {WET_RIPPLE_AMT_EPS})
 {{
     struct RippleGen {{
@@ -429,22 +448,47 @@ if (rippleAmt > {WET_RIPPLE_AMT_EPS})
             float2 gv = frac(uv) - 0.5;
             float2 h = H22(id);
             float phase = frac(t + h.x);
-            float2 dVec = gv - (h - 0.5) * 0.45;
+            float2 dVec = gv - (h - 0.5) * 0.48;
             float dist = length(dVec) + 1e-4;
-            float radius = phase * 0.48;
-            float ring = sin((dist - radius) * 34.0) * exp(-abs(dist - radius) * 12.0) * (1.0 - phase) * smoothstep(0.0, 0.08, phase);
+            float radius = phase * 0.45;
+            float ring = sin((dist - radius) * 26.0) * exp(-abs(dist - radius) * 12.0) * (1.0 - phase) * smoothstep(0.0, 0.08, phase);
             return (dVec / dist) * ring;
         }}
     }};
     RippleGen rg;
-    float2 wpM = WPos.xy * 0.01;
     float2 r1 = rg.Layer(wpM * {WET_RIPPLE_SCALE_1}, Time * {WET_RIPPLE_SPEED_1});
     float2 r2 = rg.Layer(wpM * {WET_RIPPLE_SCALE_2} + float2(17.3, 9.1), Time * {WET_RIPPLE_SPEED_2} + 0.37);
-    rippleXY = clamp((r1 * {WET_RIPPLE_WEIGHT_1} + r2 * {WET_RIPPLE_WEIGHT_2}) * {WET_RIPPLE_STRENGTH} * rippleAmt, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
+    float2 r3 = rg.Layer(wpM * {WET_RIPPLE_SCALE_3} + float2(-11.7, 23.4), Time * {WET_RIPPLE_SPEED_3} + 0.71);
+    rippleXY = (r1 * {WET_RIPPLE_WEIGHT_1} + r2 * {WET_RIPPLE_WEIGHT_2} + r3 * {WET_RIPPLE_WEIGHT_3}) * ({WET_RIPPLE_STRENGTH} * rippleAmt);
 }}
-float flattenBlend = max(puddleMask, wetSheenRipples * 0.35);
-return normalize(lerp(DryNorm, normalize(float3(rippleXY, 1.0)), flattenBlend));
-""", 3, DryNorm=dry_norm, WetEval=wet_eval, WPos=wpos, CamPos=cpos, RainInt=mpc_rain, Time=mpc_time)
+
+float capFade = (1.0 - smoothstep({WET_CAPILLARY_FADE_START_CM}, {WET_CAPILLARY_FADE_END_CM}, camDistCm))
+              * smoothstep(0.020, 0.085, elevCos) * puddleMask;
+if (capFade > 0.05)
+{{
+    float2 windXY = WindCam.xy;
+    float windSpd = length(windXY);
+    float2 wDir = (windSpd > 0.1) ? (windXY / windSpd) : float2(0.85, -0.52);
+    float2 wPerp = float2(-wDir.y, wDir.x);
+    float windGain = saturate(0.35 + windSpd * 0.14);
+    float2 adv = wpM - wDir * (Time * (0.28 + windSpd * 0.06));
+    float gustPatch = smoothstep(0.18, 0.85, 0.5 + 0.5 * sin(adv.x * 0.42 + cos(adv.y * 0.37) * 1.9) * cos(adv.y * 0.48 - adv.x * 0.31));
+    float warp1 = sin(adv.y * 4.7 + cos(adv.x * 3.9) * 1.6) * 1.8;
+    float warp2 = cos(adv.x * 5.3 - sin(adv.y * 4.1) * 1.5) * 1.6;
+    float2 d1 = normalize(wDir * 0.92 + wPerp * 0.39);
+    float2 d2 = normalize(wDir * 0.74 - wPerp * 0.67);
+    float2 d3 = normalize(wDir * 0.45 + wPerp * 0.89);
+    float c1 = sin(dot(adv, d1) * 34.0 + warp1 - Time * 3.8);
+    float c2 = sin(dot(adv, d2) * 47.0 + warp2 - Time * 4.6);
+    float c3 = sin(dot(adv, d3) * 61.0 - warp1 * 0.7 - Time * 5.4);
+    float2 capSlope = d1 * (c1 * 0.45) + d2 * (c2 * 0.35) + d3 * (c3 * 0.20);
+    rippleXY += capSlope * ({WET_CAPILLARY_STRENGTH} * capFade * windGain * gustPatch);
+}}
+
+rippleXY = clamp(rippleXY, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
+float3 baseWetN = normalize(lerp(DryNorm, float3(0.0, 0.0, 1.0), flattenBlend));
+return normalize(float3(baseWetN.xy + rippleXY, baseWetN.z));
+""", 3, DryNorm=dry_norm, WetEval=wet_eval, WPos=wpos, CamPos=cpos, RainInt=mpc_rain, Time=mpc_time, WindCam=(mpc_wind, ""), AggH=agg_height)
 
     output(wet_base, "BASE_COLOR")
     output(wet_spec, "SPECULAR")
@@ -452,22 +496,26 @@ return normalize(lerp(DryNorm, normalize(float3(rippleXY, 1.0)), flattenBlend));
     output(wet_norm, "NORMAL")
 
 
-def output_wet_global_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry_norm, min_rough=0.27, albedo_dark=0.52, wet_spec=0.50):
-    mpc_wet = node("CollectionParameter", 180, -340, collection=weather_mpc, parameter_name="GlobalWetness")
-    mpc_show = node("CollectionParameter", 180, -220, collection=weather_mpc, parameter_name="ShowroomMask")
-    output(shader(520, -280, "Wave 2A Global Wet Albedo", f"""
-float w = saturate(GlobalWet) * saturate(Showroom);
-return DryBase * lerp(1.0, {albedo_dark:.3f}, w);
-""", 3, DryBase=dry_base, GlobalWet=mpc_wet, Showroom=mpc_show), "BASE_COLOR")
-    output(shader(520, 40, f"Wave 2A Global Wet Roughness (>={min_rough:.2f})", f"""
-float w = saturate(GlobalWet) * saturate(Showroom);
-return max({min_rough:.3f}, lerp(DryR, max({min_rough:.3f}, DryR * 0.62), w));
-""", 1, DryR=dry_rough, GlobalWet=mpc_wet, Showroom=mpc_show), "ROUGHNESS")
-    output(shader(520, 220, "Wave 2A Global Wet Specular", f"""
-float w = saturate(GlobalWet) * saturate(Showroom);
-return lerp(DryS, {wet_spec:.3f}, w);
-""", 1, DryS=dry_spec, GlobalWet=mpc_wet, Showroom=mpc_show), "SPECULAR")
-    output(dry_norm, "NORMAL")
+def output_wet_global_pbr(mat_obj, dry_base, dry_spec, dry_rough, dry_norm, min_rough=0.27, albedo_dark=0.52, wet_spec=0.50,
+                          sat_boost=1.08, grazing_sheen=0.0, far_min_rough=0.40, far_start_cm=4800.0, far_end_cm=9500.0):
+    apply_trackside_wetness(
+        mat_obj,
+        weather_mpc,
+        dry_base,
+        dry_rough,
+        dry_spec=dry_spec,
+        dry_norm=dry_norm,
+        albedo_dark=albedo_dark,
+        sat_boost=sat_boost,
+        wet_min_rough=min_rough,
+        wet_rough_scale=0.52 if min_rough >= 0.38 else 0.32,
+        wet_spec=wet_spec,
+        grazing_sheen=grazing_sheen,
+        vertical_drips=False,
+        far_min_rough=far_min_rough,
+        far_start_cm=far_start_cm,
+        far_end_cm=far_end_cm,
+    )
 
 
 # ==============================================================================
@@ -748,7 +796,7 @@ return normalize(lerp(nAsp, nAstro, isAstro));
         AspNorm2=(asp_norm2, "RGB"),
         AstroNorm=(astro_norm, "RGB"),
     )
-output_wet_road_pbr(node, output, shader, mnz_asp_dry_base, mnz_asp_dry_spec, mnz_asp_dry_rough, mnz_asp_dry_norm, uv, paint, is_kerb_only=False)
+output_wet_road_pbr(node, output, shader, mnz_asp_dry_base, mnz_asp_dry_spec, mnz_asp_dry_rough, mnz_asp_dry_norm, uv, paint, is_kerb_only=False, agg_height=(asp_orm1, "B"))
 save_mat(mat)
 
 
@@ -889,7 +937,7 @@ return normalize(n);
         Road=uv,
         KNorm=(k_norm, "RGB"),
     )
-output_wet_road_pbr(node, output, shader, mnz_kerb_dry_base, mnz_kerb_dry_spec, mnz_kerb_dry_rough, mnz_kerb_dry_norm, uv, paint, is_kerb_only=True)
+output_wet_road_pbr(node, output, shader, mnz_kerb_dry_base, mnz_kerb_dry_spec, mnz_kerb_dry_rough, mnz_kerb_dry_norm, uv, paint, is_kerb_only=True, agg_height=(k_orm, "B"))
 save_mat(mat)
 
 
@@ -1028,7 +1076,7 @@ return normalize(float3(lerp(nAsp, nSoil, Rim.x * 0.80), 1.0));
         SoilN=(r_soil_n, "RGB"),
         Rim=runoff_rim,
     )
-output_wet_global_pbr(node, output, shader, mnz_runoff_dry_base, mnz_runoff_dry_spec, mnz_runoff_dry_rough, mnz_runoff_dry_norm, min_rough=0.27, albedo_dark=0.52, wet_spec=0.50)
+output_wet_global_pbr(mat, mnz_runoff_dry_base, mnz_runoff_dry_spec, mnz_runoff_dry_rough, mnz_runoff_dry_norm, min_rough=0.22, albedo_dark=0.48, wet_spec=0.56, sat_boost=1.06, far_min_rough=0.34, far_start_cm=5500.0, far_end_cm=11000.0)
 save_mat(mat)
 
 
@@ -1153,7 +1201,7 @@ return normalize(float3(totalN, 1.0));
         SoilN=(gr_soil_n, "RGB"),
         Field=gravel_field,
     )
-output_wet_global_pbr(node, output, shader, mnz_grav_dry_base, mnz_grav_dry_spec, mnz_grav_dry_rough, mnz_grav_dry_norm, min_rough=0.48, albedo_dark=0.72, wet_spec=0.20)
+output_wet_global_pbr(mat, mnz_grav_dry_base, mnz_grav_dry_spec, mnz_grav_dry_rough, mnz_grav_dry_norm, min_rough=0.42, albedo_dark=0.58, wet_spec=0.32, sat_boost=1.12, grazing_sheen=0.025, far_min_rough=0.56)
 save_mat(mat)
 
 
@@ -1337,7 +1385,7 @@ mnz_terr_dry_spec = shader(
         1,
         W=terrain_weights,
     )
-output_wet_global_pbr(node, output, shader, mnz_terr_dry_base, mnz_terr_dry_spec, mnz_terr_dry_rough, mnz_terr_dry_norm, min_rough=0.48, albedo_dark=0.72, wet_spec=0.20)
+output_wet_global_pbr(mat, mnz_terr_dry_base, mnz_terr_dry_spec, mnz_terr_dry_rough, mnz_terr_dry_norm, min_rough=0.42, albedo_dark=0.68, wet_spec=0.26, sat_boost=1.16, grazing_sheen=0.045, far_min_rough=0.58)
 save_mat(mat)
 
 
@@ -1365,6 +1413,7 @@ def build_biplanar_nanite_mat(
     rain_strength: float = 0.36,
     splash_strength: float = 0.38,
     use_uv0_height: bool = False,
+    wet_profile: str = "concrete",
 ):
     m = open_mat(mat_name, nanite=True)
     n_fn, out_fn, sh_fn, t_fn, _ = make_builder(m)
@@ -1444,8 +1493,7 @@ return float2(horiz / 11.0, frac(p.z / 1.35));
     scuff = t_fn(t_scuff_shared, uv_scuff, -980, -240, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
     h_expr = "saturate(UV0.y)" if use_uv0_height else "saturate(frac(Pos.z * 0.0025 + 0.15))"
-    out_fn(
-        sh_fn(
+    dry_base_expr = sh_fn(
             -420,
             -220,
             f"{mat_name} weathered albedo",
@@ -1485,11 +1533,8 @@ return max(col, 0.0);
             ORM=(det_orm, "RGB"),
             Grime=(grime, "RGB"),
             Scuff=(scuff, "RGB"),
-        ),
-        "BASE_COLOR",
-    )
-    out_fn(
-        sh_fn(
+        )
+    dry_rough_expr = sh_fn(
             -420,
             40,
             f"{mat_name} roughness",
@@ -1511,9 +1556,7 @@ return clamp(r, 0.18, 0.98);
             ORM=(det_orm, "RGB"),
             Grime=(grime, "RGB"),
             Scuff=(scuff, "RGB"),
-        ),
-        "ROUGHNESS",
-    )
+        )
     out_fn(
         sh_fn(
             -420,
@@ -1531,9 +1574,8 @@ return {metallic:.3f} * (1.0 - scuffAmt * 0.85) * (1.0 - Grime.r * isVert * 0.30
         ),
         "METALLIC",
     )
-    out_fn(n_fn("Constant", -420, 320, r=specular), "SPECULAR")
-    out_fn(
-        sh_fn(
+    dry_spec_expr = n_fn("Constant", -420, 320, r=specular)
+    dry_norm_expr = sh_fn(
             -420,
             460,
             f"{mat_name} dual-scale normal",
@@ -1548,31 +1590,41 @@ return normalize(float3(n, 1.0));
             Pos=wpos,
             DetN=(det_n, "RGB"),
             DetNMid=(det_n_mid, "RGB"),
-        ),
-        "NORMAL",
-    )
+        )
+    if wet_profile == "armco":
+        apply_trackside_wetness(m, weather_mpc, dry_base_expr, dry_rough_expr, dry_spec=dry_spec_expr, dry_norm=dry_norm_expr,
+                                albedo_dark=0.76, sat_boost=1.05, wet_min_rough=0.18, wet_rough_scale=0.48,
+                                wet_spec=0.62, vertical_drips=True, drip_min_rough=0.18, drip_max_rough=0.26, far_min_rough=0.34)
+    elif wet_profile == "tyre":
+        apply_trackside_wetness(m, weather_mpc, dry_base_expr, dry_rough_expr, dry_spec=dry_spec_expr, dry_norm=dry_norm_expr,
+                                albedo_dark=0.65, sat_boost=1.04, wet_min_rough=0.22, wet_rough_scale=0.26,
+                                wet_spec=0.58, vertical_drips=True, drip_min_rough=0.20, drip_max_rough=0.26, far_min_rough=0.38)
+    else:
+        apply_trackside_wetness(m, weather_mpc, dry_base_expr, dry_rough_expr, dry_spec=dry_spec_expr, dry_norm=dry_norm_expr,
+                                albedo_dark=0.52, sat_boost=1.06, wet_min_rough=0.34, wet_rough_scale=0.48,
+                                wet_spec=0.56, vertical_drips=True, drip_min_rough=0.18, drip_max_rough=0.28, far_min_rough=0.40)
     save_mat(m)
 
 
 build_biplanar_nanite_mat(
     "M_MonzaArmco", tex["Armco_Normal"], tex["Armco_ORM"],
     1.45, 0.46, 0.52, 0.48, 0.94,
-    scuff_strength=0.84, joint_strength=0.60, rain_strength=0.34, splash_strength=0.40, use_uv0_height=True,
+    scuff_strength=0.84, joint_strength=0.60, rain_strength=0.34, splash_strength=0.40, use_uv0_height=True, wet_profile="armco",
 )
 build_biplanar_nanite_mat(
     "M_MonzaTyreWall", tex["RubberTyre_Normal"], tex["RubberTyre_ORM"],
     1.10, 0.88, 0.0, 0.26, 1.22,
-    scuff_strength=0.65, joint_strength=0.0, rain_strength=0.20, splash_strength=0.36, use_uv0_height=True,
+    scuff_strength=0.65, joint_strength=0.0, rain_strength=0.20, splash_strength=0.36, use_uv0_height=True, wet_profile="tyre",
 )
 build_biplanar_nanite_mat(
     "M_MonzaStructure", t_conc_shared_n, t_conc_shared_orm,
     2.85, 0.86, 0.0, 0.32, 1.12,
-    scuff_strength=0.72, joint_strength=0.82, rain_strength=0.52, splash_strength=0.48, use_uv0_height=False,
+    scuff_strength=0.72, joint_strength=0.82, rain_strength=0.52, splash_strength=0.48, use_uv0_height=False, wet_profile="concrete",
 )
 build_biplanar_nanite_mat(
     "M_MonzaCore", t_conc_shared_n, t_conc_shared_orm,
     2.60, 0.80, 0.04, 0.36, 0.96,
-    scuff_strength=0.35, joint_strength=0.65, rain_strength=0.42, splash_strength=0.40, use_uv0_height=False,
+    scuff_strength=0.35, joint_strength=0.65, rain_strength=0.42, splash_strength=0.40, use_uv0_height=False, wet_profile="concrete",
 )
 
 

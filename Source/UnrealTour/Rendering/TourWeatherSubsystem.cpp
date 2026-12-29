@@ -54,15 +54,15 @@ namespace TourWeather
 		inline constexpr float HeavyRainSeedWetness              = 0.96f;   // [0..1], initial HeavyRain saturated surface wetness
 		inline constexpr float LightRainSeedWetness              = 0.72f;   // [0..1], initial LightRain glossy wet surface
 		inline constexpr float RainToDrySeedWetness              = 0.88f;   // [0..1], initial RainToDry soaked surface for clear dry-line carving
-		inline constexpr float HeavyRainSeedDepthMm              = 1.10f;   // mm, Item 446 Option A saturated wet sheen across full lap
-		inline constexpr float LightRainSeedDepthMm              = 0.42f;   // mm, LightRain wet sheen with localized shallow puddles
-		inline constexpr float RainToDrySeedDepthMm              = 0.85f;   // mm, RainToDry initial standing film before drying
-		inline constexpr float HeavyRainSeedBasinFillFrac        = 0.62f;   // [0..1], pre-fills natural drainage basins organically at t=0
-		inline constexpr float LightRainSeedBasinFillFrac        = 0.28f;   // [0..1], modest shallow puddles in depressions for LightRain
-		inline constexpr float RainToDrySeedBasinFillFrac        = 0.45f;   // [0..1], retains outer puddles while racing line dries
-		inline constexpr float HeavyRainSeedOrganicPatchMm       = 0.85f;   // mm, organic puddle lenses along straights/gutters
-		inline constexpr float LightRainSeedOrganicPatchMm       = 0.35f;   // mm, subtle micro-puddle variation for LightRain
-		inline constexpr float RainToDrySeedOrganicPatchMm       = 0.55f;   // mm, natural puddle breakup for RainToDry
+		inline constexpr float HeavyRainSeedDepthMm              = 0.54f;   // mm, Item 457 M1 aggregate-through wet film (~60%) + organic basin puddles (~40%)
+		inline constexpr float LightRainSeedDepthMm              = 0.34f;   // mm, LightRain wet sheen with localized shallow puddles
+		inline constexpr float RainToDrySeedDepthMm              = 0.62f;   // mm, RainToDry initial standing film before drying
+		inline constexpr float HeavyRainSeedBasinFillFrac        = 0.82f;   // [0..1], focuses standing mirror puddles into natural drainage basins
+		inline constexpr float LightRainSeedBasinFillFrac        = 0.36f;   // [0..1], modest shallow puddles in depressions for LightRain
+		inline constexpr float RainToDrySeedBasinFillFrac        = 0.58f;   // [0..1], retains outer puddles while racing line dries
+		inline constexpr float HeavyRainSeedOrganicPatchMm       = 1.45f;   // mm, high-contrast organic puddle lenses separated by textured wet tarmac
+		inline constexpr float LightRainSeedOrganicPatchMm       = 0.45f;   // mm, subtle micro-puddle variation for LightRain
+		inline constexpr float RainToDrySeedOrganicPatchMm       = 0.80f;   // mm, natural puddle breakup for RainToDry
 		inline constexpr int32 RainPresetWarmupSteps             = 30;      // steps (1.5 s @ 20 Hz), basin relaxation warmup
 		inline constexpr float HeavyRainWarmupRateMmPerHr        = 14.0f;   // mm/h, WMO HeavyRain warmup rate
 		inline constexpr float LightRainWarmupRateMmPerHr        = 4.5f;    // mm/h, WMO LightRain warmup rate

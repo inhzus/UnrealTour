@@ -402,7 +402,15 @@ return min(0.26, saturate(Alpha * softMist * saturate(Showroom)));
 
 
 def create_rain_lens_pp_material(mpc):
-    """Item 446 Option A refractive edge-droplet post-process material (central ~65% crystal clear, 0 cost when dry)."""
+    """Item 457 M7-Lite: Multi-scale jittered Voronoi/Poisson droplet clustering (3 sizes) + 5-tap foreground bokeh.
+
+    Eliminates regular gridded soap-bubbles:
+      - Scale 1 (1.0x): Large organic teardrop foreground drops with stick-slip gravity drip & fine clear trail
+      - Scale 2 (0.55x): Rotated 3x3 Voronoi medium clustered droplets with gravity + radial airflow fling
+      - Scale 3 (0.25x): Counter-rotated fine micro-spray beads flung radially at speed
+      - Soft 5-tap disk foreground bokeh defocus inside droplets & extreme outer lens bezel
+      - Central ~66% driving view remains 100% crystal clear; 0 cost & exact pass-through when dry/Showroom.
+    """
     mat = load_or_create_material("M_PP_RainLens")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_POST_PROCESS)
     if hasattr(u, "BlendableLocation"):
@@ -411,92 +419,138 @@ def create_rain_lens_pp_material(mpc):
                 mat.set_editor_property("blendable_location", getattr(u.BlendableLocation, candidate))
                 break
 
-    spos = make_node(mat, "ScreenPosition", -1360, -280)
-    rain_int = mpc_param(mat, mpc, "RainIntensity", -1360, 40)
-    wx_time = mpc_param(mat, mpc, "WeatherTime", -1360, 160)
-    showroom = mpc_param(mat, mpc, "ShowroomMask", -1360, 280)
-    wind_cam = mpc_param(mat, mpc, "WindAndCamVel", -1360, 400)
-    lens_weight = make_node(mat, "ScalarParameter", -1360, 520, parameter_name="LensWeight", default_value=0.0)
-    clear_radius = make_node(mat, "ScalarParameter", -1360, 640, parameter_name="CenterClearRadius", default_value=0.65)
-    draft_spray = make_node(mat, "ScalarParameter", -1360, 760, parameter_name="DraftSprayExposure", default_value=0.0)
+    spos = make_node(mat, "ScreenPosition", -1560, -280)
+    rain_int = mpc_param(mat, mpc, "RainIntensity", -1560, 40)
+    wx_time = mpc_param(mat, mpc, "WeatherTime", -1560, 160)
+    showroom = mpc_param(mat, mpc, "ShowroomMask", -1560, 280)
+    wind_cam = mpc_param(mat, mpc, "WindAndCamVel", -1560, 400)
+    lens_weight = make_node(mat, "ScalarParameter", -1560, 520, parameter_name="LensWeight", default_value=0.0)
+    clear_radius = make_node(mat, "ScalarParameter", -1560, 640, parameter_name="CenterClearRadius", default_value=0.66)
+    draft_spray = make_node(mat, "ScalarParameter", -1560, 760, parameter_name="DraftSprayExposure", default_value=0.0)
 
-    # Compute 2-layer procedural refractive droplet normals, edge highlights, and speed-driven streaks.
-    # Returns float4(refractOffsetU, refractOffsetV, dropMask, specAndRim) so SceneTexture samples refracted pixels!
+    # Returns float4(refractOffU, refractOffV, dropMask, bokehScale) using 3-scale 3x3 jittered Voronoi clustering.
     drop_field = make_custom(
         mat,
-        -900,
+        -1100,
         80,
-        "2-layer procedural refractive camera-lens droplets & speed-driven streaks (edge-only)",
+        "M7-Lite 3-scale jittered Voronoi/Poisson lens droplets (gravity stick-slip + speed radial fling + bokeh)",
         """
 float eff = saturate((RainInt + DraftSpray * 0.75) * LensWeight * Showroom);
 if (eff <= 1e-4) return float4(0.0, 0.0, 0.0, 0.0);
 
 float2 c = (UV - 0.5) * 2.0;
-// Slightly wider horizontal aspect for 16:9 widescreen so corner & side beads frame the driving view cleanly.
-float r = length(c * float2(0.95, 1.05));
-float edgeMask = smoothstep(clamp(ClearRad, 0.42, 0.85), 1.06, r);
+// Aspect-aware elliptical clear zone keeps central ~66% driving vision 100% crystal clear.
+float r = length(c * float2(0.94, 1.06));
+float edgeMask = smoothstep(clamp(ClearRad, 0.45, 0.85), 1.05, r);
 if (edgeMask <= 1e-4) return float4(0.0, 0.0, 0.0, 0.0);
 
+struct LensDropGen {
+    float2 H22(float2 p) {
+        float3 a = frac(p.xyx * float3(127.1, 311.7, 74.7));
+        a += dot(a, a.yzx + 19.19);
+        return frac(float2((a.x + a.y) * a.z, (a.x + a.z) * a.y));
+    }
+    float H21(float2 p) {
+        p = frac(p * float2(234.34, 435.345));
+        p += dot(p, p + 34.23);
+        return frac(p.x * p.y);
+    }
+    float2 Rot2(float2 v, float ca, float sa) {
+        return float2(v.x * ca - v.y * sa, v.x * sa + v.y * ca);
+    }
+    // 3x3 neighbor jittered Voronoi/Poisson droplet field: zero grid alignment & zero clipped edges!
+    float4 VoronoiDrops(float2 p, float densityCut, float minRad, float maxRad, float wobbleAmp, float stretchY, float ca, float sa) {
+        float2 id = floor(p);
+        float2 fp = frac(p);
+        float2 bestOff = float2(0.0, 0.0);
+        float bestMask = 0.0;
+        float bestSize = 0.0;
+        float bestEdge = 0.0;
+        [unroll]
+        for (int oy = -1; oy <= 1; ++oy) {
+            [unroll]
+            for (int ox = -1; ox <= 1; ++ox) {
+                float2 cell = id + float2(ox, oy);
+                float2 h = H22(cell);
+                float h3 = H21(cell + 17.3);
+                // Organic Poisson-like cluster modulation so droplets group naturally with clear gaps
+                float cluster = 0.5 + 0.5 * sin(cell.x * 0.73 + sin(cell.y * 0.61) * 1.8);
+                float active = step(densityCut, h.x * 0.74 + cluster * 0.26);
+                if (active < 0.5) continue;
+                float2 center = float2(ox, oy) + lerp(0.14, 0.86, h);
+                float2 d = fp - center;
+                // Natural gravity-sagged teardrop deformation: slightly fuller at bottom, gently tapered at top
+                float2 ds = float2(d.x * (1.0 + saturate(-d.y * 1.8) * 0.14), d.y * stretchY);
+                float ang = atan2(ds.y, ds.x);
+                float orgRad = lerp(minRad, maxRad, h3 * h3) * (1.0 + sin(ang * 3.0 + h.y * 6.283) * wobbleAmp);
+                float dist = length(ds);
+                float m = 1.0 - smoothstep(orgRad * 0.52, orgRad, dist);
+                if (m > bestMask) {
+                    bestMask = m;
+                    float2 nLocal = (dist > 1e-4) ? (ds / max(orgRad, 1e-3)) : float2(0.0, 0.0);
+                    // Un-rotate local gradient back to screen UV space
+                    bestOff = Rot2(nLocal, ca, -sa);
+                    bestSize = orgRad / max(maxRad, 1e-3);
+                    bestEdge = smoothstep(orgRad * 0.62, orgRad * 0.94, dist) * (1.0 - smoothstep(orgRad * 0.94, orgRad * 1.12, dist));
+                }
+            }
+        }
+        return float4(bestOff.x, bestOff.y, bestMask, bestSize * (0.65 + 0.35 * bestEdge));
+    }
+};
+
+LensDropGen dg;
 float speedNorm = saturate(WindCam.a / 55.0);
-float2 outOff = float2(0.0, 0.0);
-float dropMask = 0.0;
-float highlight = 0.0;
-float rimDark = 0.0;
+float2 radialDir = normalize(c + float2(1e-4, 1e-4));
+// Subtle non-linear UV warp breaks any remaining global alignment
+float2 uvWarp = UV + float2(sin(UV.y * 7.3) * 0.008, cos(UV.x * 6.1) * 0.006);
 
-// Layer 1: Fine realistic beaded droplets on outer camera lens edge with subtle gravity/airflow trails.
+float2 totalOff = float2(0.0, 0.0);
+float totalMask = 0.0;
+float totalBokeh = 0.0;
+
+// Scale 1 (1.0x): Large foreground lens droplets with slow stick-slip gravity drip + gentle speed radial drift
 {
-    float2 grid = float2(18.0, 10.5);
-    float2 uv1 = UV * grid;
-    float colId = floor(uv1.x);
-    float colHash = frac(sin(colId * 127.1 + 31.7) * 43758.5453);
-    float slideRate = (0.14 + 0.32 * speedNorm) * (0.75 + 0.5 * colHash);
-    uv1.y -= Time * slideRate + colHash * 9.0;
-    float2 id = floor(uv1);
-    float2 gv = frac(uv1) - 0.5;
-    float h1 = frac(sin(dot(id, float2(127.1, 311.7))) * 43758.5453);
-    float h2 = frac(sin(dot(id, float2(269.5, 183.3))) * 43758.5453);
-    float activeCell = step(0.56, h1);
-    float wobbleX = sin(uv1.y * 2.4 + h2 * 6.283) * 0.12;
-    float2 dropPos = float2((h1 - 0.5) * 0.48 + wobbleX, (h2 - 0.5) * 0.34);
-    float2 d = gv - dropPos;
-    d.y *= lerp(0.86, 0.58, speedNorm);
-    float rad = lerp(0.10, 0.17, h2);
-    float dist = length(d);
-    float m = (1.0 - smoothstep(rad * 0.60, rad, dist)) * activeCell;
-    float trail = (1.0 - smoothstep(0.0, rad * 0.38, abs(d.x)))
-                * smoothstep(0.0, -0.42, d.y) * (1.0 - smoothstep(-0.42, -0.02, d.y)) * activeCell * 0.28;
-    float2 normal2 = (dist > 1e-4) ? (d / rad) : float2(0.0, 0.0);
-    outOff += normal2 * (m * 0.012 + trail * 0.003);
-    dropMask = max(dropMask, saturate(m + trail));
-    float topSpec = exp(-dot(normal2 - float2(-0.18, -0.42), normal2 - float2(-0.18, -0.42)) * 12.0) * m;
-    float botCaustic = exp(-dot(normal2 - float2(0.10, 0.52), normal2 - float2(0.10, 0.52)) * 14.0) * m * 0.55;
-    highlight += (topSpec + botCaustic) * 0.72;
-    rimDark += smoothstep(rad * 0.68, rad * 0.95, dist) * (1.0 - smoothstep(rad * 0.95, rad * 1.10, dist)) * activeCell * 0.22;
+    float ca = 0.9877, sa = 0.1564; // ~9 deg organic rotation
+    float2 p1 = dg.Rot2(uvWarp * float2(6.8, 3.85), ca, sa);
+    float colSeed = dg.H21(float2(floor(p1.x), 3.7));
+    float slipPhase = Time * (0.08 + 0.12 * colSeed) * (1.0 - 0.55 * speedNorm) + colSeed * 9.0;
+    float stickSlip = floor(slipPhase) + smoothstep(0.65, 1.0, frac(slipPhase));
+    p1.y -= stickSlip * 0.42;
+    p1 -= dg.Rot2(radialDir, ca, sa) * (Time * 0.22 * speedNorm);
+    float4 v1 = dg.VoronoiDrops(p1, 0.50, 0.15, 0.30, 0.085, lerp(0.84, 0.68, speedNorm), ca, sa);
+    totalOff += v1.xy * (v1.z * 0.024);
+    totalMask = max(totalMask, v1.z);
+    totalBokeh = max(totalBokeh, v1.z * lerp(0.70, 1.00, v1.w));
 }
 
-// Layer 2: Micro spray droplets pushed radially outward by high-speed airflow.
+// Scale 2 (0.55x): Medium clustered droplets rotated +24 deg (gravity at low speed -> radial fling at high speed)
 {
-    float2 grid2 = float2(34.0, 19.0);
-    float2 radialDir = normalize(c + float2(1e-4, 1e-4));
-    float2 uv2 = UV * grid2 - radialDir * (Time * (0.45 + 1.45 * speedNorm));
-    float2 id2 = floor(uv2);
-    float2 gv2 = frac(uv2) - 0.5;
-    float h3 = frac(sin(dot(id2, float2(41.3, 289.1))) * 43758.5453);
-    float h4 = frac(sin(dot(id2, float2(193.7, 97.5))) * 43758.5453);
-    float active2 = step(0.62, h3);
-    float2 d2 = gv2 - (float2(h3, h4) - 0.5) * 0.46;
-    float rad2 = lerp(0.08, 0.14, h4);
-    float dist2 = length(d2);
-    float m2 = (1.0 - smoothstep(rad2 * 0.55, rad2, dist2)) * active2;
-    float2 n2 = (dist2 > 1e-4) ? (d2 / rad2) : float2(0.0, 0.0);
-    outOff += n2 * (m2 * 0.008);
-    dropMask = max(dropMask, m2 * 0.75);
-    highlight += exp(-dot(n2 - float2(-0.15, -0.40), n2 - float2(-0.15, -0.40)) * 12.0) * m2 * 0.50;
-    rimDark += smoothstep(rad2 * 0.68, rad2 * 0.95, dist2) * (1.0 - smoothstep(rad2 * 0.95, rad2 * 1.10, dist2)) * active2 * 0.16;
+    float ca = 0.9135, sa = 0.4067; // +24 deg
+    float2 flow2 = lerp(float2(0.0, 0.18), radialDir * 0.95, speedNorm);
+    float2 p2 = dg.Rot2((uvWarp - flow2 * (Time * 0.09)) * float2(13.5, 7.6), ca, sa);
+    float4 v2 = dg.VoronoiDrops(p2, 0.52, 0.12, 0.25, 0.070, lerp(0.90, 0.72, speedNorm), ca, sa);
+    totalOff += v2.xy * (v2.z * 0.016);
+    totalMask = max(totalMask, v2.z * 0.90);
+    totalBokeh = max(totalBokeh, v2.z * 0.78 * lerp(0.58, 0.95, v2.w));
 }
 
-float scale = eff * edgeMask;
-return float4(outOff.x * scale, outOff.y * scale, saturate(dropMask * scale), clamp((highlight - rimDark * 0.35) * scale, -0.18, 0.72));
+// Scale 3 (0.25x): Fine micro-spray beads rotated -33 deg, concentrated on outer bezel & flung radially
+{
+    float ca = 0.8387, sa = -0.5446; // -33 deg
+    float2 p3 = dg.Rot2((uvWarp - radialDir * (Time * (0.025 + 0.11 * speedNorm))) * float2(27.0, 15.2), ca, sa);
+    float4 v3 = dg.VoronoiDrops(p3, 0.56, 0.10, 0.20, 0.050, 0.94, ca, sa);
+    float outerRing = smoothstep(0.16, 0.80, edgeMask);
+    totalOff += v3.xy * (v3.z * outerRing * 0.010);
+    totalMask = max(totalMask, v3.z * outerRing * 0.76);
+    totalBokeh = max(totalBokeh, v3.z * outerRing * 0.52);
+}
+
+// Very gentle foreground lens-rim bokeh condensation on extreme corners so drops sit naturally in optical depth
+float rimBokeh = smoothstep(0.58, 1.00, edgeMask) * 0.28;
+// Use gentle sqrt visibility lift so low Chase LensWeight (~0.26) still shows crisp optical bokeh droplets on outer bezel
+float visGain = saturate(pow(eff, 0.55) * edgeMask);
+return float4(totalOff.x * visGain, totalOff.y * visGain, saturate(totalMask * visGain), saturate(max(totalBokeh, rimBokeh) * visGain));
 """,
         4,
         UV=(spos, ""),
@@ -509,51 +563,92 @@ return float4(outOff.x * scale, outOff.y * scale, saturate(dropMask * scale), cl
         DraftSpray=draft_spray,
     )
 
-    refract_uv = make_custom(
-        mat,
-        -620,
-        -180,
-        "Refracted ViewportUV clamped safely within [0.001, 0.999]",
+    # 5-tap disk foreground bokeh UVs (when DropData.w == 0 -> all 5 hit exact UV -> 0 blurring, 100% L1 cache hit!)
+    refract_uv0 = make_custom(
+        mat, -780, -340, "Bokeh center refracted UV",
         "return clamp(UV - DropData.xy, float2(0.001, 0.001), float2(0.999, 0.999));",
-        2,
-        UV=(spos, ""),
-        DropData=drop_field,
+        2, UV=(spos, ""), DropData=drop_field,
+    )
+    refract_uv1 = make_custom(
+        mat, -780, -200, "Bokeh tap 1 (+NE)",
+        "return clamp(UV - DropData.xy + float2(0.0072, 0.0080) * DropData.w, float2(0.001, 0.001), float2(0.999, 0.999));",
+        2, UV=(spos, ""), DropData=drop_field,
+    )
+    refract_uv2 = make_custom(
+        mat, -780, -60, "Bokeh tap 2 (-NW)",
+        "return clamp(UV - DropData.xy + float2(-0.0072, 0.0080) * DropData.w, float2(0.001, 0.001), float2(0.999, 0.999));",
+        2, UV=(spos, ""), DropData=drop_field,
+    )
+    refract_uv3 = make_custom(
+        mat, -780, 80, "Bokeh tap 3 (+SE)",
+        "return clamp(UV - DropData.xy + float2(0.0048, -0.0112) * DropData.w, float2(0.001, 0.001), float2(0.999, 0.999));",
+        2, UV=(spos, ""), DropData=drop_field,
+    )
+    refract_uv4 = make_custom(
+        mat, -780, 220, "Bokeh tap 4 (-SW)",
+        "return clamp(UV - DropData.xy + float2(-0.0048, -0.0112) * DropData.w, float2(0.001, 0.001), float2(0.999, 0.999));",
+        2, UV=(spos, ""), DropData=drop_field,
     )
 
-    scene_tex = make_node(
-        mat,
-        "SceneTexture",
-        -420,
-        -260,
-        scene_texture_id=u.SceneTextureId.PPI_POST_PROCESS_INPUT0,
-    )
-    wire(refract_uv, scene_tex, "UVs")
+    scene_taps = []
+    for idx, (uv_node, y_pos) in enumerate((
+        (refract_uv0, -340),
+        (refract_uv1, -200),
+        (refract_uv2, -60),
+        (refract_uv3, 80),
+        (refract_uv4, 220),
+    )):
+        st = make_node(
+            mat,
+            "SceneTexture",
+            -480,
+            y_pos,
+            scene_texture_id=u.SceneTextureId.PPI_POST_PROCESS_INPUT0,
+        )
+        wire(uv_node, st, "UVs")
+        scene_taps.append(st)
 
     pp_emissive = make_custom(
         mat,
-        -140,
         -120,
-        "Composite refracted droplets with crisp specular glint and subtle wet rim",
+        -80,
+        "M7-Lite Composite soft foreground bokeh droplets with crisp optical caustic & clean center",
         """
-float3 col = SceneCol.rgb;
 float m = saturate(DropData.z);
-float specRim = DropData.w;
-// Subtle optical brightening on droplet top highlight & slight dark rim refraction contrast (NO grey veil!).
-float3 skyGlint = float3(0.76, 0.83, 0.92);
-col *= (1.0 + clamp(specRim, -0.22, 0.0) * 0.65);
-col += skyGlint * max(specRim, 0.0) * 0.42;
-// Very gentle coolness inside droplet body from sky Fresnel reflection
-col = lerp(col, col * float3(0.96, 0.99, 1.03) + skyGlint * 0.035, m * 0.45);
+float b = saturate(DropData.w);
+if (m <= 1e-4 && b <= 1e-4) return max(C0.rgb, 0.0);
+
+// Soft 5-tap disk foreground bokeh average (authentic out-of-focus camera lens optics)
+float3 bokehCol = C0.rgb * 0.28 + (C1.rgb + C2.rgb + C3.rgb + C4.rgb) * 0.18;
+float3 col = lerp(C0.rgb, bokehCol, saturate(b * 1.15));
+
+// Derive optical Fresnel catchlight & subtle bottom internal caustic directly from refraction vector (NO grey veil!)
+float offLen = length(DropData.xy);
+float2 nDir = (offLen > 1e-5) ? (DropData.xy / offLen) : float2(0.0, 0.0);
+float rim = smoothstep(0.0012, 0.0075, offLen) * m;
+float topSpec = pow(saturate(dot(nDir, normalize(float2(-0.32, -0.94)))), 3.2) * rim;
+float botCaustic = pow(saturate(dot(nDir, normalize(float2(0.24, 0.97)))), 4.0) * rim;
+
+float3 skyGlint = float3(0.88, 0.93, 0.99);
+// Subtle dark optical edge refraction contrast + crisp bright top-left glint & bottom caustic
+col *= (1.0 - rim * 0.18);
+col += skyGlint * (topSpec * 0.42 + botCaustic * 0.28);
+// Tiny cool Fresnel tint inside droplet body (pure transparent water lens, zero cloudy grey disc)
+col = lerp(col, col * float3(0.97, 0.995, 1.03) + skyGlint * 0.022, m * 0.32);
 return max(col, 0.0);
 """,
         3,
-        SceneCol=(scene_tex, "Color"),
+        C0=(scene_taps[0], "Color"),
+        C1=(scene_taps[1], "Color"),
+        C2=(scene_taps[2], "Color"),
+        C3=(scene_taps[3], "Color"),
+        C4=(scene_taps[4], "Color"),
         DropData=drop_field,
     )
     out_prop(mat, pp_emissive, "EMISSIVE_COLOR")
 
     assert assets.save_loaded_asset(mat, False), "Failed saving M_PP_RainLens"
-    u.log("Weather assets saved /Game/Rendering/M_PP_RainLens")
+    u.log("Weather assets saved /Game/Rendering/M_PP_RainLens (M7-Lite Voronoi bokeh)")
     return mat
 
 

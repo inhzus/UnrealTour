@@ -159,6 +159,25 @@ namespace
                         (H.Car->IsGT3() || H.Car->SettingsMenu.RowId(1)==TourSettings::ESettingId::AbsMode)))
                         return true;
                 }
+                // Verify Tab 0 last row is Damage Mode (Off / Light Auto-Repair / Realistic) with bilingual labels,
+                // and Tab 4 Controls exposes FFB Road Detail slider (0..150%, default 100%).
+                {
+                    const int32 LastTab0Idx = H.Car->SettingsMenu.RowCount() - 1;
+                    if (!CheckText(TEXT("Tab 0 last row is DamageMode with bilingual label & Light default"),
+                        H.Car->SettingsMenu.RowId(LastTab0Idx) == TourSettings::ESettingId::DamageMode &&
+                        H.Car->SettingsMenu.Draft.DamageMode == TourSettings::ETourDamageMode::Light &&
+                        FString(TourSettings::OptionLabel(TourSettings::ESettingId::DamageMode)) == TEXT("Damage Mode") &&
+                        TourSettings::ValueText(H.Car->SettingsMenu.Draft, TourSettings::ESettingId::DamageMode) == TEXT("Light (Auto-Repair)")))
+                        return true;
+                    const TArray<TourSettings::ESettingId> CtrlRows =
+                        TourSettings::CategoryOptions(TourSettings::ECategory::Controls, H.Car->SettingsMenu.Context);
+                    if (!CheckText(TEXT("Tab 4 Controls exposes FfbRoadDetail slider at default 100%"),
+                        CtrlRows.Contains(TourSettings::ESettingId::FfbRoadDetail) &&
+                        FMath::IsNearlyEqual(H.Car->SettingsMenu.Draft.FfbRoadDetail, 1.0, 1.e-6) &&
+                        FString(TourSettings::OptionLabel(TourSettings::ESettingId::FfbRoadDetail)) == TEXT("FFB Road Detail") &&
+                        TourSettings::ValueText(H.Car->SettingsMenu.Draft, TourSettings::ESettingId::FfbRoadDetail) == TEXT("100%")))
+                        return true;
+                }
                 // Move down to Braking Aid (penultimate row of Tab 0, before DamageMode) for discrete choice/save/reset checks.
                 H.Car->SettingsMenu.MoveSelection(H.Car->SettingsMenu.RowCount() - 2);
                 Stage = 13;
@@ -885,6 +904,183 @@ namespace
         bool bCaptureOnly = false;
         FString ShotDir;
     };
+
+    // Item 503 Offscreen GPU Visual Proof Harness (invoked explicitly via -TourItem503ShotDir=).
+    // Captures live in-race HUD (under zh-CN to prove 0-CJK enforcement on minimap wind compass & damage HUD)
+    // and bilingual Settings pages (EN + zh-CN focused on DamageMode in Tab 0 and FfbRoadDetail in Tab 4).
+    class FVerifyItem503VisualProofCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FVerifyItem503VisualProofCommand(FAutomationTestBase* InTest)
+            : Test(InTest), StartedAt(FPlatformTime::Seconds())
+        {
+            FParse::Value(FCommandLine::Get(), TEXT("TourItem503ShotDir="), ShotDir, false);
+            FParse::Value(FCommandLine::Get(), TEXT("TourItem503Prefix="), ShotPrefix, false);
+            bCaptureSettings = !FParse::Param(FCommandLine::Get(), TEXT("TourItem503SkipSettings"));
+        }
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds() - StartedAt > 60.0)
+            {
+                return Fail(TEXT("Timed out waiting for Item 503 visual proof capture"));
+            }
+
+            FSettingsUiHarness H;
+            if (Stage > 0 && !FindSettingsUiHarness(H))
+            {
+                return Fail(TEXT("Lost game harness during Item 503 visual proof capture"));
+            }
+
+            if (bKeyHeld)
+            {
+                SendViewportKey(H, HeldKey, false);
+                bKeyHeld = false;
+                WaitFrames = 3;
+                return false;
+            }
+            if (WaitFrames > 0)
+            {
+                --WaitFrames;
+                return false;
+            }
+            if (!FindSettingsUiHarness(H)) return false;
+
+            switch (Stage)
+            {
+            case 0:
+                // Wait for scene + HUD to render live frames (verifying STourInvalidationPanel live offscreen refresh).
+                if (H.World->TimeSeconds < 1.5 || H.Hud->LastHUDRenderTime <= 0.f) return false;
+                // Set UI language to Simplified Chinese during in-race HUD capture to visually prove 0-CJK HUD redline.
+                TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+                WaitFrames = 6;
+                Stage = 1;
+                return false;
+            case 1:
+                RequestShot(TEXT("hud_inrace_zhlocale"));
+                WaitFrames = 8;
+                Stage = bCaptureSettings ? 2 : 99;
+                return false;
+            case 2:
+                // Open Settings (F1), focus Damage Mode (last row of Tab 0) in English.
+                TourLoc::SetLanguage(ETourLanguage::English);
+                Tap(H, EKeys::F1, 3);
+                return false;
+            case 3:
+                if (!H.Car->IsSettingsOpen()) return Fail(TEXT("F1 failed to open Settings"));
+                H.Car->SettingsMenu.Draft.Language = ETourLanguage::English;
+                H.Car->SettingsMenu.MoveCategory(0 - H.Car->SettingsMenu.Category);
+                H.Car->SettingsMenu.FocusZone = TourSettings::ESettingsFocusZone::Options;
+                H.Car->SettingsMenu.MoveSelection(H.Car->SettingsMenu.RowCount() - 1 - H.Car->SettingsMenu.Selection);
+                if (H.Car->SettingsMenu.SelectedId() != TourSettings::ESettingId::DamageMode)
+                {
+                    return Fail(TEXT("Expected Tab 0 last row to be DamageMode"));
+                }
+                WaitFrames = 6;
+                Stage = 4;
+                return false;
+            case 4:
+                RequestShot(TEXT("settings_en_damage"));
+                WaitFrames = 8;
+                Stage = 5;
+                return false;
+            case 5:
+                // Live hot-swap to Simplified Chinese on Tab 0 focused on Damage Mode (车损模式).
+                TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+                H.Car->SettingsMenu.Draft.Language = ETourLanguage::SimplifiedChinese;
+                WaitFrames = 6;
+                Stage = 6;
+                return false;
+            case 6:
+                RequestShot(TEXT("settings_zh_damage"));
+                WaitFrames = 8;
+                Stage = 7;
+                return false;
+            case 7:
+                // Switch to Tab 4 Controls and focus FfbRoadDetail (FFB 路感细节) in zh-CN.
+                H.Car->SettingsMenu.MoveCategory(int32(TourSettings::ECategory::Controls) - H.Car->SettingsMenu.Category);
+                H.Car->SettingsMenu.FocusZone = TourSettings::ESettingsFocusZone::Options;
+                for (int32 I = 0; I < H.Car->SettingsMenu.RowCount(); ++I)
+                {
+                    if (H.Car->SettingsMenu.RowId(I) == TourSettings::ESettingId::FfbRoadDetail)
+                    {
+                        H.Car->SettingsMenu.MoveSelection(I - H.Car->SettingsMenu.Selection);
+                        break;
+                    }
+                }
+                if (H.Car->SettingsMenu.SelectedId() != TourSettings::ESettingId::FfbRoadDetail)
+                {
+                    return Fail(TEXT("Expected Tab 4 Controls to expose FfbRoadDetail"));
+                }
+                WaitFrames = 6;
+                Stage = 8;
+                return false;
+            case 8:
+                RequestShot(TEXT("settings_zh_ffb"));
+                WaitFrames = 8;
+                Stage = 9;
+                return false;
+            case 9:
+                // Switch back to English on Tab 4 Controls focused on FFB Road Detail.
+                TourLoc::SetLanguage(ETourLanguage::English);
+                H.Car->SettingsMenu.Draft.Language = ETourLanguage::English;
+                WaitFrames = 6;
+                Stage = 10;
+                return false;
+            case 10:
+                RequestShot(TEXT("settings_en_ffb"));
+                WaitFrames = 8;
+                Stage = 99;
+                return false;
+            case 99:
+                TourLoc::SetLanguage(ETourLanguage::English);
+                UE_LOG(LogTemp, Display, TEXT("TOUR VERIFY Item503VisualProof PASS"));
+                return true;
+            default:
+                return Fail(TEXT("Invalid Item503VisualProof stage"));
+            }
+        }
+
+    private:
+        void Tap(const FSettingsUiHarness& H, FKey Key, int32 NextStage)
+        {
+            SendViewportKey(H, Key, true);
+            HeldKey = Key;
+            bKeyHeld = true;
+            Stage = NextStage;
+        }
+
+        void RequestShot(const TCHAR* Name) const
+        {
+            if (ShotDir.IsEmpty()) return;
+            const FString FullDir = FPaths::IsRelative(ShotDir) ? (FPaths::ProjectDir() / ShotDir) : ShotDir;
+            IFileManager::Get().MakeDirectory(*FullDir, true);
+            const FString FileBase = ShotPrefix.IsEmpty()
+                ? FString(Name)
+                : (ShotPrefix + TEXT("_") + FString(Name));
+            const FString Path = FullDir / (FileBase + TEXT(".png"));
+            FScreenshotRequest::RequestScreenshot(Path, true, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR ITEM503 PROOF shot %s"), *Path);
+        }
+
+        bool Fail(const TCHAR* Message)
+        {
+            UE_LOG(LogTemp, Error, TEXT("TOUR VERIFY Item503VisualProof FAIL: %s"), Message);
+            Test->AddError(Message);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+            return true;
+        }
+
+        FAutomationTestBase* Test = nullptr;
+        double StartedAt = 0.0;
+        int32 Stage = 0;
+        int32 WaitFrames = 0;
+        FKey HeldKey = EKeys::Invalid;
+        bool bKeyHeld = false;
+        bool bCaptureSettings = true;
+        FString ShotDir;
+        FString ShotPrefix;
+    };
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsUiTest,"UnrealTour.Settings.UI",
@@ -900,6 +1096,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourSettingsRenderIntegrityTest,"UnrealTour.Se
 bool FTourSettingsRenderIntegrityTest::RunTest(const FString&)
 {
     ADD_LATENT_AUTOMATION_COMMAND(FVerifyRenderIntegrityCommand(this));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourItem503VisualProofTest,"UnrealTour.Settings.Item503VisualProof",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTourItem503VisualProofTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FVerifyItem503VisualProofCommand(this));
     return true;
 }
 #endif

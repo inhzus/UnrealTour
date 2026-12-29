@@ -15,6 +15,15 @@ namespace
                (Cp >= 0xFE30 && Cp <= 0xFE4F) || (Cp >= 0xFF00 && Cp <= 0xFFEF);
     }
 
+    bool ContainsCjkText(const FString& Text)
+    {
+        for (TCHAR Ch : Text)
+        {
+            if (IsCjkChar(Ch)) return true;
+        }
+        return false;
+    }
+
     TArray<FString> WrapDescriptionLines(const FString& Text, const TSharedRef<FSlateFontMeasure>& Measure,
         const FSlateFontInfo& Font, float MaxWidth, int32 MaxLines)
     {
@@ -842,7 +851,7 @@ void FPanel::Settings(const ATourDriver& Car) const
             }
             else
             {
-                // Choice machined < Value > stepper
+                // Choice machined < Value > stepper (avoid forced monospace on CJK strings like 轻度（自动恢复）).
                 constexpr float StepW = 248.f;
                 constexpr float StepH = 34.f;
                 const float StepX = ListX + ListW - StepW - 14.f;
@@ -851,7 +860,8 @@ void FPanel::Settings(const ATourDriver& Car) const
                 const C ArrCol = bFocused ? MenuA2::InkPrimary : MenuA2::InkSub;
                 SP.Arrow(StepX + 16.f, MidY, -1, ArrCol);
                 SP.Arrow(StepX + StepW - 16.f, MidY, 1, ArrCol);
-                SP.Text(StepX + StepW * 0.5f, MidY, RowValue(Id), 13, MenuA2::InkPrimary, StepW - 56.f, true, "Bold", true);
+                const FString ChoiceVal = RowValue(Id);
+                SP.Text(StepX + StepW * 0.5f, MidY, ChoiceVal, 13, MenuA2::InkPrimary, StepW - 56.f, true, "Bold", !ContainsCjkText(ChoiceVal));
             }
         }
 
@@ -872,7 +882,7 @@ void FPanel::Settings(const ATourDriver& Car) const
                 const FString CatTag = bZh ? FString(CategoryName(ECategory(M.Category))) : FString(CategoryName(ECategory(M.Category))).ToUpper();
                 SP.Text(InspX + 22.f, CardY + 24.f,
                     FString::Printf(TEXT("%s  \u00B7  %02d / %02d"), *CatTag, M.Selection + 1, M.RowCount()),
-                    11, MenuA2::Brass, InspW - 44.f, false, "Bold", true);
+                    11, MenuA2::Brass, InspW - 44.f, false, "Bold", !ContainsCjkText(CatTag));
                 SP.Text(InspX + 22.f, CardY + 54.f, OptionLabel(D->Id), 20, MenuA2::InkPrimary, InspW - 44.f, false, "Bold");
 
                 const FSlateFontInfo DescFont = TourLoc::MakeSlateFont(12.5f, FName(TEXT("Regular")));
@@ -892,7 +902,7 @@ void FPanel::Settings(const ATourDriver& Car) const
                 const float MetaY = CardY + CardH - ((!SelAvail || (D->Id == ESettingId::Upscaler && !Caps.bDlssAvailable)) ? 104.f : 62.f);
                 BoxF(InspX + 22.f, MetaY - 12.f, InspW - 44.f, 1.f, MenuA2::Hairline, 0.f, 5);
                 SP.Text(InspX + 22.f, MetaY + 4.f, TourLoc::Pick(TEXT("DEFAULT VALUE"), TEXT("\u9ED8\u8BA4\u503C")), 10, MenuA2::InkMute, 200.f, false, "Bold");
-                SP.Text(InspX + 22.f, MetaY + 24.f, DefaultValStr, 13, MenuA2::InkPrimary, 210.f, false, "Bold", true);
+                SP.Text(InspX + 22.f, MetaY + 24.f, DefaultValStr, 13, MenuA2::InkPrimary, 210.f, false, "Bold", !ContainsCjkText(DefaultValStr));
 
                 SP.Text(InspX + 250.f, MetaY + 4.f, TourLoc::Pick(TEXT("APPLY BEHAVIOR"), TEXT("\u751F\u6548\u65F6\u673A")), 10, MenuA2::InkMute, 220.f, false, "Bold");
                 SP.Text(InspX + 250.f, MetaY + 24.f, SettingApplyBehaviorLabel(D->Id), 13, MenuA2::InkPrimary, 224.f, false, "Bold");

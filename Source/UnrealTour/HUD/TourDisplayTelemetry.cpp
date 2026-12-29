@@ -3,6 +3,7 @@
 #include "../TourManual.h"
 #include "../TourRaceRules.h"
 #include "../TourRaceSession.h"
+#include "../Menu/TourCircuitDiagram.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "../Vehicle/Physics/TourBrakePlanner.h"
 
@@ -1181,6 +1182,238 @@ FTireCompoundBadgeView EvaluateTireCompoundBadgeView(const FTourWeatherRuntimeTe
         WeatherHud::TireBadgeDesignH,
         Out.bVisible
     };
+    return Out;
+}
+
+FMinimapWindView EvaluateMinimapWindView(
+    TourTrackRegistry::ETourCircuitId TrackId,
+    const FTourWeatherRuntimeTelemetry& Weather)
+{
+    FMinimapWindView Out;
+    Out.bVisible = true;
+    Out.NorthLabel = TEXT("N");
+    Out.CompassRectDesign = {
+        MinimapWindHud::CompassDesignX,
+        MinimapWindHud::CompassDesignY,
+        MinimapWindHud::CompassDesignW,
+        MinimapWindHud::CompassDesignH,
+        true
+    };
+    Out.TrackFitRectDesign = {
+        MinimapWindHud::TrackFitDesignX,
+        MinimapWindHud::TrackFitDesignY,
+        MinimapWindHud::TrackFitDesignW,
+        MinimapWindHud::TrackFitDesignH,
+        true
+    };
+
+    // World North is (0, -1) in UnrealTour (+X=East, +Y=South / -Y=North).
+    // Apply exact same circuit DiagramRotationDeg as minimap polyline (-90 deg Monza -> North at 3 o'clock).
+    const FVector2D RotNorth = TourMenu::RotateWorldVectorToDiagram(TrackId, FVector2D(0.0, -1.0));
+    Out.DiagramNorthDir = RotNorth.GetSafeNormal(1.e-6);
+    if (Out.DiagramNorthDir.IsNearlyZero(1.e-4))
+    {
+        Out.DiagramNorthDir = FVector2D(0.0, -1.0);
+    }
+
+    const bool bVecFinite = FMath::IsFinite(Weather.WindWorldMps.X) && FMath::IsFinite(Weather.WindWorldMps.Y);
+    const FVector2D WorldWind = bVecFinite
+        ? FVector2D(double(Weather.WindWorldMps.X), double(Weather.WindWorldMps.Y))
+        : FVector2D::ZeroVector;
+    const double VecSpeedMps = WorldWind.Size();
+    const double ReportedSpeedMps = (FMath::IsFinite(Weather.WindSpeedMps) && Weather.WindSpeedMps > 0.f)
+        ? double(Weather.WindSpeedMps)
+        : 0.0;
+    const double SpeedMps = (ReportedSpeedMps > 0.0) ? ReportedSpeedMps : VecSpeedMps;
+    const double GustAlpha = FMath::IsFinite(Weather.WindGustAlpha)
+        ? FMath::Clamp(double(Weather.WindGustAlpha), 0.0, 1.0)
+        : 0.0;
+
+    Out.SpeedKph = FMath::Max(0, FMath::RoundToInt(SpeedMps * 3.6));
+    Out.bCalm = (SpeedMps < double(MinimapWindHud::CalmSpeedThresholdMps));
+    if (Out.bCalm)
+    {
+        Out.bGust = false;
+        Out.bShowArrow = false;
+        Out.DiagramWindDir = FVector2D::ZeroVector;
+        Out.TitleText = TEXT("WIND");
+        Out.SpeedText = TEXT("CALM");
+        Out.TitleColor = RaceHud::Primary;
+        Out.ArrowColor = RaceHud::Secondary;
+        Out.SpeedColor = RaceHud::Secondary;
+        return Out;
+    }
+
+    // Wind vector arrow points in the blowing direction (downwind vector +WindWorldMps).
+    if (VecSpeedMps > 1.e-4)
+    {
+        const FVector2D RotWind = TourMenu::RotateWorldVectorToDiagram(TrackId, WorldWind);
+        Out.DiagramWindDir = RotWind.GetSafeNormal(1.e-6);
+        Out.bShowArrow = !Out.DiagramWindDir.IsNearlyZero(1.e-4);
+    }
+    else
+    {
+        Out.bShowArrow = false;
+        Out.DiagramWindDir = FVector2D::ZeroVector;
+    }
+
+    Out.bGust = (GustAlpha >= double(MinimapWindHud::GustAlphaThreshold))
+        || (SpeedMps >= double(MinimapWindHud::GustSpeedThresholdMps));
+    Out.TitleText = Out.bGust ? TEXT("GUST") : TEXT("WIND");
+    Out.SpeedText = FString::Printf(TEXT("%d KM/H"), Out.SpeedKph);
+    Out.TitleColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Primary;
+    Out.ArrowColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Primary;
+    Out.SpeedColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Primary;
+    return Out;
+}
+
+FDamageHudView EvaluateDamageHudView(const FTourTelemetry& Data)
+{
+    FDamageHudView Out;
+    const bool bStale = Data.IsStale();
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
+
+    Out.ChipRectDesign = {
+        DamageHud::ChipDesignX,
+        DamageHud::ChipDesignY,
+        DamageHud::ChipDesignW,
+        DamageHud::ChipDesignH,
+        false
+    };
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const float CellX = OX + 18.f + 102.f * float(I % 2);
+        const float CellY = OY + 20.f + 62.f * float(I / 2);
+        Out.CornerNotchRectsDesign[I] = {
+            CellX + DamageHud::CornerNotchOffsetX,
+            CellY + DamageHud::CornerNotchOffsetY,
+            DamageHud::CornerNotchWidth,
+            DamageHud::CornerNotchHeight,
+            false
+        };
+        Out.CornerColors[I] = RaceHud::Secondary;
+    }
+
+    if (bStale)
+    {
+        return Out;
+    }
+
+    const FTourDamageTelemetry& Dmg = Data.Damage;
+    const float FrontAero = FMath::IsFinite(Dmg.FrontAero) ? FMath::Clamp(Dmg.FrontAero, 0.f, 1.f) : 0.f;
+    const float RearAero = FMath::IsFinite(Dmg.RearAero) ? FMath::Clamp(Dmg.RearAero, 0.f, 1.f) : 0.f;
+    const float SteerBiasAbs = FMath::IsFinite(Dmg.SteerBiasDeg) ? FMath::Abs(Dmg.SteerBiasDeg) : 0.f;
+    const bool bAeroDamaged = (FrontAero > DamageHud::DamageActiveEpsilon) || (RearAero > DamageHud::DamageActiveEpsilon);
+
+    bool bAnyCorner = false;
+    bool bAnyCornerBoolFlag = false;
+    float MaxSev = FMath::Max(FrontAero, RearAero);
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const float SuspVal = FMath::IsFinite(Dmg.CornerSusp[I])
+            ? FMath::Clamp(Dmg.CornerSusp[I], 0.f, 1.f)
+            : 0.f;
+        const bool bFlag = Data.TireDisplay[I].bDamaged;
+        const bool bCornerHit = bFlag || (SuspVal > DamageHud::DamageActiveEpsilon);
+        Out.bCornerDamaged[I] = bCornerHit;
+        Out.CornerSeverity[I] = (SuspVal > DamageHud::DamageActiveEpsilon)
+            ? SuspVal
+            : (bFlag ? 0.50f : 0.f);
+        if (bCornerHit)
+        {
+            bAnyCorner = true;
+            if (bFlag) bAnyCornerBoolFlag = true;
+            MaxSev = FMath::Max(MaxSev, Out.CornerSeverity[I]);
+        }
+    }
+
+    const bool bHasDamage = Dmg.bAnyDamaged || bAnyCorner || bAeroDamaged || Dmg.bRecovering;
+    if (!bHasDamage)
+    {
+        return Out;
+    }
+
+    Out.bVisible = true;
+    Out.bRecovering = Dmg.bRecovering;
+    Out.MaxSeverity = MaxSev;
+    Out.bCritical = !Out.bRecovering && (MaxSev >= DamageHud::SevereDamageThreshold || bAnyCornerBoolFlag);
+    Out.ChipRectDesign.bVisible = true;
+
+    for (int32 I = 0; I < 4; ++I)
+    {
+        if (Out.bCornerDamaged[I])
+        {
+            Out.CornerNotchRectsDesign[I].bVisible = true;
+            if (Out.bRecovering)
+            {
+                Out.CornerColors[I] = RaceHud::FocusAmber;
+            }
+            else if (Out.CornerSeverity[I] >= DamageHud::SevereDamageThreshold || Data.TireDisplay[I].bDamaged)
+            {
+                Out.CornerColors[I] = RaceHud::Critical;
+            }
+            else
+            {
+                Out.CornerColors[I] = RaceHud::Caution;
+            }
+        }
+    }
+
+    // Strictly 100% English-only status badge & subsystem tokens (ZERO CJK under any locale).
+    if (Out.bRecovering)
+    {
+        Out.TagText = TEXT("REPAIR");
+        Out.AccentColor = RaceHud::FocusAmber;
+        Out.TagTextColor = RaceHud::FocusAmber;
+        Out.TagFillColor = ScaleAlpha(RaceHud::FocusAmber, 0.16f);
+        Out.DetailColor = RaceHud::FocusAmber;
+    }
+    else
+    {
+        Out.TagText = TEXT("DMG");
+        Out.AccentColor = Out.bCritical ? RaceHud::Critical : RaceHud::Caution;
+        Out.TagTextColor = Out.AccentColor;
+        Out.TagFillColor = ScaleAlpha(Out.AccentColor, 0.18f);
+        Out.DetailColor = Out.bCritical ? RaceHud::Primary : RaceHud::Caution;
+    }
+
+    static const TCHAR* CornerCodes[4] = {TEXT("FL"), TEXT("FR"), TEXT("RL"), TEXT("RR")};
+    FString CornerList;
+    for (int32 I = 0; I < 4; ++I)
+    {
+        if (Out.bCornerDamaged[I])
+        {
+            if (!CornerList.IsEmpty()) CornerList += TEXT(" ");
+            CornerList += CornerCodes[I];
+        }
+    }
+
+    TArray<FString, TInlineAllocator<3>> Parts;
+    if (!CornerList.IsEmpty())
+    {
+        Parts.Add(CornerList);
+    }
+    if (bAeroDamaged)
+    {
+        Parts.Add(TEXT("AERO"));
+    }
+    else if (Parts.IsEmpty() && SteerBiasAbs >= 0.5f)
+    {
+        Parts.Add(TEXT("ALIGN"));
+    }
+
+    if (!Parts.IsEmpty())
+    {
+        Out.DetailText = FString::Join(Parts, TEXT(" \u00B7 "));
+    }
+    else
+    {
+        Out.DetailText = Out.bRecovering ? TEXT("AUTO") : TEXT("CHASSIS");
+    }
+
     return Out;
 }
 }

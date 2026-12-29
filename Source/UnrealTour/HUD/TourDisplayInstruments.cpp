@@ -567,7 +567,68 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
 
     // =========================================================================
     // 2. Left Wing — Four Live Thermal & Load Tyre Cells (0..232)
+    //    + Item 503 Compact Damage / Auto-Repair Status Chip & Per-Corner Alerts
     // =========================================================================
+    FTourTelemetry DamagePreviewTel;
+    const FTourTelemetry* DamageSourcePtr = &Data;
+#if WITH_DEV_AUTOMATION_TESTS
+    {
+        FString PreviewMode;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false) && !PreviewMode.IsEmpty())
+        {
+            if (PreviewMode.Equals(TEXT("damage"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("wind_damage"), ESearchCase::IgnoreCase))
+            {
+                DamagePreviewTel = Data;
+                DamagePreviewTel.bHasValidSample = true;
+                DamagePreviewTel.SampleStaleS = 0.0;
+                DamagePreviewTel.TireDisplay[0].bDamaged = true;
+                DamagePreviewTel.Damage.Mode = uint8(ETourDamageMode::Realistic);
+                DamagePreviewTel.Damage.FrontAero = 0.55f;
+                DamagePreviewTel.Damage.CornerSusp[0] = 0.62f;
+                DamagePreviewTel.Damage.bAnyDamaged = true;
+                DamagePreviewTel.Damage.bRecovering = false;
+                DamageSourcePtr = &DamagePreviewTel;
+            }
+            else if (PreviewMode.Equals(TEXT("repair"), ESearchCase::IgnoreCase))
+            {
+                DamagePreviewTel = Data;
+                DamagePreviewTel.bHasValidSample = true;
+                DamagePreviewTel.SampleStaleS = 0.0;
+                DamagePreviewTel.TireDisplay[0].bDamaged = true;
+                DamagePreviewTel.TireDisplay[1].bDamaged = true;
+                DamagePreviewTel.Damage.Mode = uint8(ETourDamageMode::Light);
+                DamagePreviewTel.Damage.FrontAero = 0.30f;
+                DamagePreviewTel.Damage.CornerSusp[0] = 0.35f;
+                DamagePreviewTel.Damage.CornerSusp[1] = 0.25f;
+                DamagePreviewTel.Damage.bAnyDamaged = true;
+                DamagePreviewTel.Damage.bRecovering = true;
+                DamageSourcePtr = &DamagePreviewTel;
+            }
+        }
+    }
+#endif
+    const FDamageHudView DmgView = EvaluateDamageHudView(*DamageSourcePtr);
+    if (DmgView.bVisible && DmgView.ChipRectDesign.bVisible)
+    {
+        constexpr float DX = DamageHud::ChipDesignX;      // 518.f
+        constexpr float DY = DamageHud::ChipDesignY;      // 905.f
+        constexpr float DW = DamageHud::ChipDesignW;      // 190.f
+        constexpr float DH = DamageHud::ChipDesignH;      // 16.f
+        constexpr float PillW = DamageHud::TagPillDesignW;// 54.f
+
+        HudBox(DX, DY, PillW, DH, DmgView.TagFillColor, 1);
+        HudBox(DX, DY, 2.f, DH, DmgView.AccentColor, 2);
+        HudText(DX + PillW * 0.5f + 1.f, DamageHud::ChipBaseY, DmgView.TagText,
+            11.5f, DmgView.TagTextColor, 0, "Bold", false, 3, PillW - 6.f, 9.f);
+
+        if (!DmgView.DetailText.IsEmpty())
+        {
+            HudText(DX + DW, DamageHud::ChipBaseY, DmgView.DetailText,
+                11.5f, DmgView.DetailColor, 1, "Bold", false, 3, DW - PillW - 6.f, 9.f);
+        }
+    }
+
     const bool bDefaultThreeZone = bIsGT3 && View->TireState.bUseTireMF62 && !View->TireState.bPhysicsCompat;
     for (int32 I = 0; I < 4; ++I)
     {
@@ -577,6 +638,18 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const auto& Snap = Data.TireDisplay[I];
         const bool bThermalOk = !bStale && Snap.bThermalValid;
         const bool bShowThreeZone = bThermalOk ? Snap.bThreeZone : bDefaultThreeZone;
+
+        // Per-corner mechanical/tyre damage accent notch & 1 px tread perimeter frame (0 occlusion of thermal ribs/text).
+        if (DmgView.bCornerDamaged[I])
+        {
+            const C CornerDmgCol = DmgView.CornerColors[I];
+            const FAssistHudRect& Notch = DmgView.CornerNotchRectsDesign[I];
+            HudBox(Notch.X, Notch.Y, Notch.W, Notch.H, CornerDmgCol, 2);
+            HudRuleH(CellX - 1.f, CellY + 1.f, 24.f, CornerDmgCol, 2);
+            HudRuleH(CellX - 1.f, CellY + 30.f, 24.f, CornerDmgCol, 2);
+            HudRuleV(CellX - 1.f, CellY + 1.f, 30.f, CornerDmgCol, 2);
+            HudRuleV(CellX + 22.f, CellY + 1.f, 30.f, CornerDmgCol, 2);
+        }
 
         // 22 x 28 thermal tread area at (+0, +2): three 6x28 ribs at pitch 8 or 22x28 uniform block.
         if (bShowThreeZone)

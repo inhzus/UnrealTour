@@ -891,6 +891,111 @@ UNREALTOUR_API FWeatherStripView EvaluateWeatherStripView(const FTourWeatherRunt
 UNREALTOUR_API FTireCompoundBadgeView EvaluateTireCompoundBadgeView(
     const FTourWeatherRuntimeTelemetry& Weather, bool bStale);
 
+// =========================================================================
+// Item 503 (Physics 1.6 Wave 1B): Always-Visible English-Only Minimap Wind
+// Compass & Left-Wing Mechanical/Aero Damage Indicator Contracts.
+// Strictly zero CJK under any UI locale, strictly inside existing HUD boxes.
+// =========================================================================
+namespace MinimapWindHud
+{
+    // Top-left Wind Compass housing inside existing 360 x 200 Minimap (1528..1888, 168..368).
+    inline constexpr float CompassDesignX         = TourHudLayout::MinimapDesignX + 8.f; // 1536.f
+    inline constexpr float CompassDesignY         = TourHudLayout::MinimapDesignY + 8.f; // 176.f
+    inline constexpr float CompassDesignW         = 72.f;                                // 1536..1608
+    inline constexpr float CompassDesignH         = 80.f;                                // 176..256
+    inline constexpr float DialCenterDesignX      = CompassDesignX + CompassDesignW * 0.5f; // 1572.f
+    inline constexpr float DialCenterDesignY      = CompassDesignY + 29.f;               // 205.f
+    inline constexpr float DialRadiusDesign       = 13.5f;
+    inline constexpr float NorthLabelRadiusDesign = 20.5f;
+    inline constexpr float ArrowTailRadiusDesign  = 9.0f;
+    inline constexpr float ArrowTipRadiusDesign   = 10.5f;
+
+    // Shifted track ribbon fit box strictly disjoint from Compass (14 px horizontal clearance > 11 px focus dot radius)
+    // and strictly inside [1528..1888, 168..368] with >= 14 px outer padding on all 4 sides.
+    inline constexpr float TrackFitDesignX        = 1622.f;
+    inline constexpr float TrackFitDesignY        = 184.f;
+    inline constexpr float TrackFitDesignW        = 252.f;                               // 1622..1874
+    inline constexpr float TrackFitDesignH        = 168.f;                               // 184..352
+    inline constexpr float TrackCenterDesignX     = TrackFitDesignX + TrackFitDesignW * 0.5f; // 1748.f
+    inline constexpr float TrackCenterDesignY     = TrackFitDesignY + TrackFitDesignH * 0.5f; // 268.f
+
+    inline constexpr float CalmSpeedThresholdMps  = 0.25f;
+    inline constexpr float GustAlphaThreshold     = 0.55f;
+    inline constexpr float GustSpeedThresholdMps  = 6.0f;
+}
+
+struct FMinimapWindView
+{
+    bool bVisible = true;
+    bool bCalm = true;
+    bool bGust = false;
+    bool bShowArrow = false;
+    int32 SpeedKph = 0;
+
+    // Unit direction vectors in Slate diagram coordinates (+X right, +Y down).
+    // DiagramNorthDir points to geographic North after circuit DiagramRotationDeg (-90 deg Monza -> +X / 3 o'clock).
+    // DiagramWindDir points in the blowing (downwind) direction (+WindWorldMps) after the same rotation.
+    FVector2D DiagramNorthDir = FVector2D(0.0, -1.0);
+    FVector2D DiagramWindDir = FVector2D::ZeroVector;
+
+    FString NorthLabel = TEXT("N");
+    FString TitleText;
+    FString SpeedText;
+
+    C TitleColor = FLinearColor::White;
+    C ArrowColor = FLinearColor::White;
+    C SpeedColor = FLinearColor::White;
+
+    FAssistHudRect CompassRectDesign;
+    FAssistHudRect TrackFitRectDesign;
+};
+
+namespace DamageHud
+{
+    // Compact top-band Damage / Auto-Repair status chip inside Left Wing [500..732, 904..1056]
+    // (Y=905..921 leaves 3 px clear gap above FL/FR cells at Y=924, 18 px clear of Option A Radar LeftRail at X=500).
+    inline constexpr float ChipDesignX            = TourHudLayout::StripDesignX + 18.f;  // 518.f
+    inline constexpr float ChipDesignY            = TourHudLayout::StripDesignY + 1.f;   // 905.f
+    inline constexpr float ChipDesignW            = 190.f;                               // 518..708
+    inline constexpr float ChipDesignH            = 16.f;                                // 905..921
+    inline constexpr float ChipBaseY              = TourHudLayout::StripDesignY + 13.f;  // 917.f
+    inline constexpr float TagPillDesignW         = 54.f;                                // 518..572
+    inline constexpr float CornerNotchOffsetX     = -6.f;                                // 512..515 (left) / 614..617 (right)
+    inline constexpr float CornerNotchWidth       = 3.f;
+    inline constexpr float CornerNotchOffsetY     = 2.f;
+    inline constexpr float CornerNotchHeight      = 28.f;
+    inline constexpr float DamageActiveEpsilon    = 0.01f;
+    inline constexpr float SevereDamageThreshold  = 0.45f;
+}
+
+struct FDamageHudView
+{
+    bool bVisible = false;
+    bool bRecovering = false;
+    bool bCritical = false;
+    bool bCornerDamaged[4] = {};
+    float CornerSeverity[4] = {};
+    float MaxSeverity = 0.f;
+
+    FString TagText;      // "DMG" or "REPAIR" (100% English-only)
+    FString DetailText;   // e.g. "FL FR", "AERO", "FL · AERO", "AUTO" (100% English-only)
+
+    C TagTextColor = FLinearColor::White;
+    C TagFillColor = FLinearColor::Black;
+    C AccentColor = FLinearColor::White;
+    C DetailColor = FLinearColor::White;
+    C CornerColors[4] = {};
+
+    FAssistHudRect ChipRectDesign;
+    FAssistHudRect CornerNotchRectsDesign[4];
+};
+
+UNREALTOUR_API FMinimapWindView EvaluateMinimapWindView(
+    TourTrackRegistry::ETourCircuitId TrackId,
+    const FTourWeatherRuntimeTelemetry& Weather);
+
+UNREALTOUR_API FDamageHudView EvaluateDamageHudView(const FTourTelemetry& Data);
+
 // Bilingual Pause & Race Results weather labels (TourLoc::Pick; NEVER used on in-race HUD).
 inline const TCHAR* FormatLocalizedWeatherSubtitleLabel(ETourWeather Weather)
 {

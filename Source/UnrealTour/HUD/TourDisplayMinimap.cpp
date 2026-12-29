@@ -1,6 +1,10 @@
 #include "TourDisplayInternal.h"
 #include "../Menu/TourCircuitDiagram.h"
 #include "../Menu/TourMenuSafeFrame.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 namespace TourMinimapCacheInternal
 {
@@ -235,12 +239,8 @@ namespace TourMinimapCacheInternal
         if (Count >= 4)
         {
             constexpr float K = TourHudLayout::DesignToSlate;
-            constexpr float BoxX = TourHudLayout::MinimapDesignX; // 1528
-            constexpr float BoxY = TourHudLayout::MinimapDesignY; // 168
-            constexpr float BoxW = TourHudLayout::MinimapDesignW; // 360
-            constexpr float BoxH = TourHudLayout::MinimapDesignH; // 200
-            constexpr float FitW = 312.f;
-            constexpr float FitH = 166.f;
+            constexpr float FitW = TourUI::MinimapWindHud::TrackFitDesignW; // 252
+            constexpr float FitH = TourUI::MinimapWindHud::TrackFitDesignH; // 168
 
             FVector2D MinPt(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
             FVector2D MaxPt(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
@@ -253,7 +253,9 @@ namespace TourMinimapCacheInternal
             const double SpanY = FMath::Max(1.e-4, MaxPt.Y - MinPt.Y);
             Entry.ScaleFit = FMath::Min(double(FitW) / SpanX, double(FitH) / SpanY);
             Entry.MidPt = (MinPt + MaxPt) * 0.5;
-            const FVector2D CenterDesign(double(BoxX) + double(BoxW) * 0.5, double(BoxY) + double(BoxH) * 0.5);
+            const FVector2D CenterDesign{
+                static_cast<double>(TourUI::MinimapWindHud::TrackCenterDesignX),
+                static_cast<double>(TourUI::MinimapWindHud::TrackCenterDesignY)};
 
             // Split closed loop in two halves so RDP never sees coincident start/end endpoints.
             // Guarantee < 0.12 px chord error at native 4K (2.0x over 1920x1080 design coords).
@@ -463,12 +465,127 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         TourMinimapCacheInternal::GetCachedInRaceMinimap(TrackId);
     if (Cached.SlateLoop.Num() < 4) return;
 
-    const FVector2D CenterDesign(double(BoxX) + double(BoxW) * 0.5, double(BoxY) + double(BoxH) * 0.5);
+    const FVector2D CenterDesign{
+        static_cast<double>(MinimapWindHud::TrackCenterDesignX),
+        static_cast<double>(MinimapWindHud::TrackCenterDesignY)};
     auto ToSlate = [&](const FVector2D& Q) -> V
     {
         const FVector2D D = CenterDesign + (Q - Cached.MidPt) * Cached.ScaleFit;
         return V(float(D.X) * K, float(D.Y) * K);
     };
+
+    // =========================================================================
+    // Item 503 (Wave 1B): Always-Visible Top-Left English Wind Compass
+    // Strictly inside [1536..1608, 176..256] (72x80), 14 px clear of track ribbon
+    // fit box [1622..1874, 184..352] across all 4 circuits; 0 CJK under any locale.
+    // =========================================================================
+    {
+        FTourWeatherRuntimeTelemetry WindWx = (View && View->GetWeatherTelemetry().bValid)
+            ? View->GetWeatherTelemetry()
+            : Car.GetWeatherTelemetry();
+
+#if WITH_DEV_AUTOMATION_TESTS
+        FString PreviewMode;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false) && !PreviewMode.IsEmpty())
+        {
+            if (PreviewMode.Equals(TEXT("wind"), ESearchCase::IgnoreCase))
+            {
+                // Steady ENE breeze (~14 km/h): clearly verifies 0 deg (Spa) vs -90 deg (Monza) rotation.
+                WindWx.bValid = true;
+                WindWx.WindWorldMps = FVector2f(3.35f, -1.93f); // 3.87 m/s (~14 km/h) blowing toward ENE
+                WindWx.WindSpeedMps = 3.87f;
+                WindWx.WindGustAlpha = 0.15f;
+            }
+            else if (PreviewMode.Equals(TEXT("gust"), ESearchCase::IgnoreCase)
+                || PreviewMode.Equals(TEXT("wind_damage"), ESearchCase::IgnoreCase))
+            {
+                // Strong gust (~26 km/h): triggers FocusAmber (#FFBD43) + GUST highlight.
+                WindWx.bValid = true;
+                WindWx.WindWorldMps = FVector2f(6.25f, -3.61f); // 7.22 m/s (~26 km/h)
+                WindWx.WindSpeedMps = 7.22f;
+                WindWx.WindGustAlpha = 0.78f;
+            }
+            else if (PreviewMode.Equals(TEXT("calm"), ESearchCase::IgnoreCase))
+            {
+                WindWx.bValid = true;
+                WindWx.WindWorldMps = FVector2f::ZeroVector;
+                WindWx.WindSpeedMps = 0.0f;
+                WindWx.WindGustAlpha = 0.0f;
+            }
+        }
+#endif
+
+        const FMinimapWindView WindV = EvaluateMinimapWindView(TrackId, WindWx);
+        if (WindV.bVisible)
+        {
+            constexpr float WX = MinimapWindHud::CompassDesignX; // 1536.f
+            constexpr float WY = MinimapWindHud::CompassDesignY; // 176.f
+            constexpr float WW = MinimapWindHud::CompassDesignW; // 72.f
+            constexpr float WH = MinimapWindHud::CompassDesignH; // 80.f
+            constexpr float Cx = MinimapWindHud::DialCenterDesignX; // 1572.f
+            constexpr float Cy = MinimapWindHud::DialCenterDesignY; // 205.f
+            constexpr float RingR = MinimapWindHud::DialRadiusDesign; // 13.5f
+
+            // Compact machined compass cell (opaque #1C1C20 + 1 px #414144 border; 2 px FocusAmber top bar on gust).
+            HudBox(WX, WY, WW, WH, RGB(0x1c1c20, 1.f), 1);
+            HudRuleH(WX, WY, WW, RaceHud::Rule, 2);
+            HudRuleH(WX, WY + WH - 1.f, WW, RaceHud::Rule, 2);
+            HudRuleV(WX, WY, WH, RaceHud::Rule, 2);
+            HudRuleV(WX + WW - 1.f, WY, WH, RaceHud::Rule, 2);
+            if (WindV.bGust)
+            {
+                HudBox(WX, WY, WW, 2.f, RaceHud::FocusAmber, 3);
+            }
+
+            // Compass dial ring & 4 cardinal ticks rotated into the map's North frame.
+            CircleStroke(Cx * K, Cy * K, RingR * K, RaceHud::Rule, 1.25f * K, 32, 2);
+            const FVector2D NDir = WindV.DiagramNorthDir;
+            const FVector2D EDir(-NDir.Y, NDir.X);
+            const FVector2D CardinalDirs[4] = {NDir, EDir, -NDir, -EDir};
+            for (int32 CIdx = 0; CIdx < 4; ++CIdx)
+            {
+                const float InnerR = (CIdx == 0) ? (RingR - 3.2f) : (RingR - 2.2f);
+                const V TickA((Cx + float(CardinalDirs[CIdx].X) * InnerR) * K,
+                              (Cy + float(CardinalDirs[CIdx].Y) * InnerR) * K);
+                const V TickB((Cx + float(CardinalDirs[CIdx].X) * RingR) * K,
+                              (Cy + float(CardinalDirs[CIdx].Y) * RingR) * K);
+                Path({TickA, TickB}, (CIdx == 0) ? RaceHud::Primary : RaceHud::Pending,
+                    (CIdx == 0 ? 1.5f : 1.0f) * K, 3);
+            }
+
+            // Rotated North ('N') reference glyph strictly outside the compass ring (12 o'clock on Spa, 3 o'clock on Monza).
+            const float NX = Cx + float(NDir.X) * MinimapWindHud::NorthLabelRadiusDesign;
+            const float NY = Cy + float(NDir.Y) * MinimapWindHud::NorthLabelRadiusDesign;
+            HudText(NX, NY + 3.8f, WindV.NorthLabel, 10.5f, RaceHud::Primary, 0, "Bold", false, 4, 16.f, 8.5f);
+
+            // Downwind blowing vector arrow (+WindWorldMps rotated via RotateWorldVectorToDiagram), or steady calm pip.
+            if (WindV.bShowArrow)
+            {
+                const FVector2D WDir = WindV.DiagramWindDir;
+                const FVector2D WPerp(-WDir.Y, WDir.X);
+                const V Tail((Cx - float(WDir.X) * MinimapWindHud::ArrowTailRadiusDesign) * K,
+                             (Cy - float(WDir.Y) * MinimapWindHud::ArrowTailRadiusDesign) * K);
+                const V Tip((Cx + float(WDir.X) * MinimapWindHud::ArrowTipRadiusDesign) * K,
+                            (Cy + float(WDir.Y) * MinimapWindHud::ArrowTipRadiusDesign) * K);
+                const V WingL = Tip + V((-float(WDir.X) * 5.0f + float(WPerp.X) * 3.6f) * K,
+                                        (-float(WDir.Y) * 5.0f + float(WPerp.Y) * 3.6f) * K);
+                const V WingR = Tip + V((-float(WDir.X) * 5.0f - float(WPerp.X) * 3.6f) * K,
+                                        (-float(WDir.Y) * 5.0f - float(WPerp.Y) * 3.6f) * K);
+                CircleFill(float(Tail.X), float(Tail.Y), 1.6f * K, WindV.ArrowColor, 4);
+                Path({Tail, Tip}, WindV.ArrowColor, 1.8f * K, 4);
+                Path({WingL, Tip, WingR}, WindV.ArrowColor, 1.8f * K, 4);
+            }
+            else
+            {
+                CircleFill(Cx * K, Cy * K, 2.2f * K, RaceHud::Secondary, 4);
+            }
+
+            // Divider & strictly English-only WIND / GUST + KM/H (or CALM) readout.
+            HudRuleH(WX + 6.f, WY + 51.f, WW - 12.f, RaceHud::Rule, 2);
+            HudText(Cx, WY + 63.f, WindV.TitleText, 10.5f, WindV.TitleColor, 0, "Bold", false, 4, WW - 8.f, 8.5f);
+            HudText(Cx, WY + 76.f, WindV.SpeedText, 12.0f, WindV.SpeedColor, 0, "Bold", true, 4, WW - 8.f, 8.5f);
+        }
+    }
 
     // Aspect-correct 4 px #DEDDD7 circuit ribbon on opaque #151517 charcoal backing.
     Path(TArray<V>(Cached.SlateLoop), RaceHud::MapRibbon, 4.f * K, 1);

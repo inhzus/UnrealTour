@@ -26,4 +26,7 @@ namespace TourMenu
     // Maps a world-space XY coordinate (cm) into the same normalized diagram space as DiagramPoints(Id),
     // consistently applying FTourTrackDescriptor::DiagramRotationDeg (-90 deg on Monza -> horizontal).
     bool DiagramWorldToNorm(TourTrackRegistry::ETourCircuitId Id, const FVector2D& WorldXY, FVector2D& OutNorm);
+    // Rotates a pure 2D world-space vector (+X=East, +Y=South / -Y=North) into diagram space
+    // using the circuit's FTourTrackDescriptor::DiagramRotationDeg (-90 deg on Monza -> North at 3 o'clock).
+    FVector2D RotateWorldVectorToDiagram(TourTrackRegistry::ETourCircuitId Id, const FVector2D& WorldVec);
 }

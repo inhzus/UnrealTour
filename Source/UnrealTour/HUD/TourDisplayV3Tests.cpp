@@ -3334,4 +3334,360 @@ bool FTourDisplayHudInvalidationLiveUpdateTest::RunTest(const FString&)
 
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayV3WindAndDamageHudTest, "UnrealTour.Display.V3WindAndDamageHud",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
+{
+    using namespace TourHudLayout;
+    using namespace TourUI;
+    using TourTrackRegistry::ETourCircuitId;
+
+    struct FScopedLangRestore
+    {
+        ETourLanguage Saved;
+        FScopedLangRestore() : Saved(TourLoc::GetLanguage()) {}
+        ~FScopedLangRestore() { TourLoc::SetLanguage(Saved); }
+    } LangGuard;
+
+    auto ContainsCjk = [](const FString& Str) -> bool
+    {
+        for (TCHAR Ch : Str)
+        {
+            const uint32 Cp = static_cast<uint32>(Ch);
+            if ((Cp >= 0x2E80 && Cp <= 0x9FFF) || (Cp >= 0xF900 && Cp <= 0xFAFF) ||
+                (Cp >= 0xFE30 && Cp <= 0xFE4F) || (Cp >= 0xFF00 && Cp <= 0xFFEF))
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // -------------------------------------------------------------------------
+    // 1. RotateWorldVectorToDiagram: Spa/Silverstone/Suzuka (0 deg) vs Monza (-90 deg)
+    //    World convention: +X = East, +Y = South (-Y = North).
+    // -------------------------------------------------------------------------
+    {
+        const FVector2D WorldNorth(0.0, -1.0);
+        const FVector2D WorldEast(1.0, 0.0);
+        const FVector2D WorldSouth(0.0, 1.0);
+        const FVector2D WorldWest(-1.0, 0.0);
+
+        const ETourCircuitId ZeroRotTracks[3] = {
+            ETourCircuitId::SilverstoneGP,
+            ETourCircuitId::SpaFrancorchamps,
+            ETourCircuitId::SuzukaGP,
+        };
+        for (ETourCircuitId Id : ZeroRotTracks)
+        {
+            const FVector2D N = TourMenu::RotateWorldVectorToDiagram(Id, WorldNorth);
+            const FVector2D E = TourMenu::RotateWorldVectorToDiagram(Id, WorldEast);
+            TestTrue(TEXT("0-deg circuit keeps North at 12 o'clock (0, -1)"),
+                FMath::IsNearlyEqual(N.X, 0.0, 1.e-6) && FMath::IsNearlyEqual(N.Y, -1.0, 1.e-6));
+            TestTrue(TEXT("0-deg circuit keeps East at 3 o'clock (+1, 0)"),
+                FMath::IsNearlyEqual(E.X, 1.0, 1.e-6) && FMath::IsNearlyEqual(E.Y, 0.0, 1.e-6));
+        }
+
+        const FVector2D MonzaN = TourMenu::RotateWorldVectorToDiagram(ETourCircuitId::MonzaGP, WorldNorth);
+        const FVector2D MonzaE = TourMenu::RotateWorldVectorToDiagram(ETourCircuitId::MonzaGP, WorldEast);
+        const FVector2D MonzaS = TourMenu::RotateWorldVectorToDiagram(ETourCircuitId::MonzaGP, WorldSouth);
+        const FVector2D MonzaW = TourMenu::RotateWorldVectorToDiagram(ETourCircuitId::MonzaGP, WorldWest);
+        TestTrue(TEXT("Monza (-90 deg) rotates North (-Y) to 3 o'clock (+1, 0)"),
+            FMath::IsNearlyEqual(MonzaN.X, 1.0, 1.e-6) && FMath::IsNearlyEqual(MonzaN.Y, 0.0, 1.e-6));
+        TestTrue(TEXT("Monza (-90 deg) rotates East (+X) to 6 o'clock (0, +1)"),
+            FMath::IsNearlyEqual(MonzaE.X, 0.0, 1.e-6) && FMath::IsNearlyEqual(MonzaE.Y, 1.0, 1.e-6));
+        TestTrue(TEXT("Monza (-90 deg) rotates South (+Y) to 9 o'clock (-1, 0)"),
+            FMath::IsNearlyEqual(MonzaS.X, -1.0, 1.e-6) && FMath::IsNearlyEqual(MonzaS.Y, 0.0, 1.e-6));
+        TestTrue(TEXT("Monza (-90 deg) rotates West (-X) to 12 o'clock (0, -1)"),
+            FMath::IsNearlyEqual(MonzaW.X, 0.0, 1.e-6) && FMath::IsNearlyEqual(MonzaW.Y, -1.0, 1.e-6));
+
+        // Diagonal vector angle parity: Spa vs Monza differ by exact +90 deg CW in screen (Y-down) coordinates,
+        // and RotateWorldVectorToDiagram matches DiagramWorldToNorm(B) - DiagramWorldToNorm(A) direction.
+        const FVector2D DiagWorld(3.0, -4.0); // 5 m/s ENE
+        const FVector2D SpaDiag = TourMenu::RotateWorldVectorToDiagram(ETourCircuitId::SpaFrancorchamps, DiagWorld);
+        const FVector2D MonzaDiag = TourMenu::RotateWorldVectorToDiagram(ETourCircuitId::MonzaGP, DiagWorld);
+        const double SpaAngDeg = FMath::RadiansToDegrees(FMath::Atan2(SpaDiag.Y, SpaDiag.X));
+        const double MonzaAngDeg = FMath::RadiansToDegrees(FMath::Atan2(MonzaDiag.Y, MonzaDiag.X));
+        double DeltaDeg = MonzaAngDeg - SpaAngDeg;
+        while (DeltaDeg <= -180.0) DeltaDeg += 360.0;
+        while (DeltaDeg > 180.0) DeltaDeg -= 360.0;
+        TestTrue(*FString::Printf(TEXT("Monza rotates arbitrary wind vector by +90 deg CW vs Spa (got %.2f deg)"), DeltaDeg),
+            FMath::IsNearlyEqual(DeltaDeg, 90.0, 1.e-3));
+        TestTrue(TEXT("RotateWorldVectorToDiagram preserves vector magnitude"),
+            FMath::IsNearlyEqual(MonzaDiag.Size(), DiagWorld.Size(), 1.e-6));
+
+        FVector2D NormA = FVector2D::ZeroVector, NormB = FVector2D::ZeroVector;
+        TestTrue(TEXT("Monza DiagramWorldToNorm consistency check"),
+            TourMenu::DiagramWorldToNorm(ETourCircuitId::MonzaGP, FVector2D(0.0, 0.0), NormA) &&
+            TourMenu::DiagramWorldToNorm(ETourCircuitId::MonzaGP, DiagWorld * 1000.0, NormB));
+        const FVector2D NormDir = (NormB - NormA).GetSafeNormal();
+        const FVector2D VecDir = MonzaDiag.GetSafeNormal();
+        TestTrue(TEXT("RotateWorldVectorToDiagram aligns 1:1 with DiagramWorldToNorm displacement"),
+            FVector2D::DotProduct(NormDir, VecDir) > 0.999999);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Minimap Wind Compass States: Calm, Normal Breeze, Gust Highlight & 0-CJK under zh-CN
+    // -------------------------------------------------------------------------
+    {
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+
+        // Calm (< 0.25 m/s): stable CALM, no jittering arrow, 0 CJK.
+        FTourWeatherRuntimeTelemetry CalmWx;
+        CalmWx.bValid = true;
+        CalmWx.WindWorldMps = FVector2f(0.10f, -0.05f);
+        CalmWx.WindSpeedMps = 0.24f;
+        CalmWx.WindGustAlpha = 0.0f;
+        const FMinimapWindView CalmSpa = EvaluateMinimapWindView(ETourCircuitId::SpaFrancorchamps, CalmWx);
+        TestTrue(TEXT("Calm wind compass stays visible"), CalmSpa.bVisible && CalmSpa.bCalm && !CalmSpa.bShowArrow && !CalmSpa.bGust);
+        TestEqual(TEXT("Calm title is WIND"), CalmSpa.TitleText, FString(TEXT("WIND")));
+        TestEqual(TEXT("Calm speed text is CALM"), CalmSpa.SpeedText, FString(TEXT("CALM")));
+        TestEqual(TEXT("Calm north label is N"), CalmSpa.NorthLabel, FString(TEXT("N")));
+        TestFalse(TEXT("Calm wind has 0 CJK under zh-CN"),
+            ContainsCjk(CalmSpa.TitleText) || ContainsCjk(CalmSpa.SpeedText) || ContainsCjk(CalmSpa.NorthLabel));
+
+        // Steady breeze (2.0 m/s -> 7 KM/H, downwind vector points +WindWorldMps).
+        FTourWeatherRuntimeTelemetry BreezeWx;
+        BreezeWx.bValid = true;
+        BreezeWx.WindWorldMps = FVector2f(0.0f, -2.0f); // Blowing straight North (-Y)
+        BreezeWx.WindSpeedMps = 2.0f;
+        BreezeWx.WindGustAlpha = 0.20f;
+        const FMinimapWindView BreezeSpa = EvaluateMinimapWindView(ETourCircuitId::SpaFrancorchamps, BreezeWx);
+        const FMinimapWindView BreezeMonza = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, BreezeWx);
+        TestTrue(TEXT("Steady breeze shows downwind arrow without gust highlight"),
+            !BreezeSpa.bCalm && !BreezeSpa.bGust && BreezeSpa.bShowArrow);
+        TestEqual(TEXT("Steady breeze 2.0 m/s -> 7 KM/H"), BreezeSpa.SpeedText, FString(TEXT("7 KM/H")));
+        TestEqual(TEXT("Steady breeze title is WIND"), BreezeSpa.TitleText, FString(TEXT("WIND")));
+        TestTrue(TEXT("Steady breeze uses Primary #FAF9F5"),
+            BreezeSpa.TitleColor.Equals(RaceHud::Primary, 1.e-4f) &&
+            BreezeSpa.ArrowColor.Equals(RaceHud::Primary, 1.e-4f));
+        TestTrue(TEXT("Spa North-blowing wind points 12 o'clock (0, -1)"),
+            FMath::IsNearlyEqual(BreezeSpa.DiagramWindDir.X, 0.0, 1.e-5) &&
+            FMath::IsNearlyEqual(BreezeSpa.DiagramWindDir.Y, -1.0, 1.e-5));
+        TestTrue(TEXT("Monza North-blowing wind rotates to 3 o'clock (+1, 0)"),
+            FMath::IsNearlyEqual(BreezeMonza.DiagramWindDir.X, 1.0, 1.e-5) &&
+            FMath::IsNearlyEqual(BreezeMonza.DiagramWindDir.Y, 0.0, 1.e-5));
+        TestTrue(TEXT("Monza North reference rotates to 3 o'clock (+1, 0)"),
+            FMath::IsNearlyEqual(BreezeMonza.DiagramNorthDir.X, 1.0, 1.e-5) &&
+            FMath::IsNearlyEqual(BreezeMonza.DiagramNorthDir.Y, 0.0, 1.e-5));
+        TestFalse(TEXT("Steady breeze has 0 CJK under zh-CN"),
+            ContainsCjk(BreezeMonza.TitleText) || ContainsCjk(BreezeMonza.SpeedText) || ContainsCjk(BreezeMonza.NorthLabel));
+
+        // Gust triggered by WindGustAlpha >= 0.55.
+        FTourWeatherRuntimeTelemetry GustAlphaWx = BreezeWx;
+        GustAlphaWx.WindSpeedMps = 5.0f; // 18 KM/H
+        GustAlphaWx.WindGustAlpha = 0.55f;
+        const FMinimapWindView GustAlphaV = EvaluateMinimapWindView(ETourCircuitId::SpaFrancorchamps, GustAlphaWx);
+        TestTrue(TEXT("WindGustAlpha >= 0.55 switches WIND -> GUST in FocusAmber #FFBD43"),
+            GustAlphaV.bGust && GustAlphaV.TitleText == TEXT("GUST") && GustAlphaV.SpeedText == TEXT("18 KM/H") &&
+            GustAlphaV.TitleColor.Equals(RaceHud::FocusAmber, 1.e-4f) &&
+            GustAlphaV.ArrowColor.Equals(RaceHud::FocusAmber, 1.e-4f));
+
+        // Gust triggered by WindSpeedMps >= 6.0 even when WindGustAlpha == 0.
+        FTourWeatherRuntimeTelemetry GustSpeedWx = BreezeWx;
+        GustSpeedWx.WindSpeedMps = 6.0f; // 22 KM/H
+        GustSpeedWx.WindGustAlpha = 0.0f;
+        const FMinimapWindView GustSpeedV = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, GustSpeedWx);
+        TestTrue(TEXT("WindSpeedMps >= 6.0 switches WIND -> GUST in FocusAmber #FFBD43"),
+            GustSpeedV.bGust && GustSpeedV.TitleText == TEXT("GUST") && GustSpeedV.SpeedText == TEXT("22 KM/H") &&
+            GustSpeedV.TitleColor.Equals(RaceHud::FocusAmber, 1.e-4f) &&
+            GustSpeedV.ArrowColor.Equals(RaceHud::FocusAmber, 1.e-4f));
+        TestFalse(TEXT("Gust HUD text has 0 CJK under zh-CN"),
+            ContainsCjk(GustSpeedV.TitleText) || ContainsCjk(GustSpeedV.SpeedText));
+
+        // NaN/Inf safety guard.
+        FTourWeatherRuntimeTelemetry BadWx;
+        BadWx.WindWorldMps = FVector2f(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity());
+        BadWx.WindSpeedMps = std::numeric_limits<float>::quiet_NaN();
+        BadWx.WindGustAlpha = std::numeric_limits<float>::infinity();
+        const FMinimapWindView BadV = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, BadWx);
+        TestTrue(TEXT("NaN/Inf wind telemetry degrades cleanly to CALM"),
+            BadV.bCalm && !BadV.bShowArrow && BadV.SpeedText == TEXT("CALM"));
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. All 4 Circuits Minimap Ribbon vs Wind Compass 0-px Overlap & 360x200 Containment
+    // -------------------------------------------------------------------------
+    {
+        const ETourCircuitId AllTracks[4] = {
+            ETourCircuitId::SilverstoneGP,
+            ETourCircuitId::SpaFrancorchamps,
+            ETourCircuitId::SuzukaGP,
+            ETourCircuitId::MonzaGP,
+        };
+        const FTourWeatherRuntimeTelemetry SampleWx{};
+        const FMinimapWindView LayoutV = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, SampleWx);
+        const FAssistHudRect& CR = LayoutV.CompassRectDesign;
+        const FAssistHudRect& TR = LayoutV.TrackFitRectDesign;
+
+        TestTrue(TEXT("Wind Compass strictly inside original 360x200 minimap box"),
+            CR.Inside(MinimapDesignX, MinimapDesignY, MinimapDesignW, MinimapDesignH));
+        TestTrue(TEXT("Track Fit Box strictly inside original 360x200 minimap box"),
+            TR.Inside(MinimapDesignX, MinimapDesignY, MinimapDesignW, MinimapDesignH));
+        TestFalse(TEXT("Wind Compass and Track Fit Box are strictly disjoint"), CR.Intersects(TR));
+        TestTrue(TEXT("Wind Compass has >= 14 px horizontal gap from Track Fit Box (> 11 px focus dot radius)"),
+            (TR.X - (CR.X + CR.W)) >= 13.99f);
+
+        for (ETourCircuitId Id : AllTracks)
+        {
+            const TArray<FVector2D>& Pts = TourMenu::DiagramPoints(Id);
+            TestTrue(TEXT("Circuit diagram points non-empty"), Pts.Num() >= 100);
+            FVector2D MinPt(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
+            FVector2D MaxPt(-TNumericLimits<double>::Max(), -TNumericLimits<double>::Max());
+            for (const FVector2D& Q : Pts)
+            {
+                MinPt = FVector2D::Min(MinPt, Q);
+                MaxPt = FVector2D::Max(MaxPt, Q);
+            }
+            const double SpanX = FMath::Max(1.e-4, MaxPt.X - MinPt.X);
+            const double SpanY = FMath::Max(1.e-4, MaxPt.Y - MinPt.Y);
+            const double ScaleFit = FMath::Min(double(MinimapWindHud::TrackFitDesignW) / SpanX,
+                                               double(MinimapWindHud::TrackFitDesignH) / SpanY);
+            const FVector2D MidPt = (MinPt + MaxPt) * 0.5;
+            const FVector2D CenterDesign{
+                static_cast<double>(MinimapWindHud::TrackCenterDesignX),
+                static_cast<double>(MinimapWindHud::TrackCenterDesignY)};
+
+            double MinCompassDist = TNumericLimits<double>::Max();
+            double MinBoxMargin = TNumericLimits<double>::Max();
+            for (const FVector2D& Q : Pts)
+            {
+                const FVector2D D = CenterDesign + (Q - MidPt) * ScaleFit;
+                const double ClampX = FMath::Clamp(D.X, double(CR.X), double(CR.X + CR.W));
+                const double ClampY = FMath::Clamp(D.Y, double(CR.Y), double(CR.Y + CR.H));
+                MinCompassDist = FMath::Min(MinCompassDist, FVector2D::Distance(D, FVector2D(ClampX, ClampY)));
+
+                const double EdgeMargin = FMath::Min(
+                    FMath::Min(D.X - double(MinimapDesignX), double(MinimapDesignX + MinimapDesignW) - D.X),
+                    FMath::Min(D.Y - double(MinimapDesignY), double(MinimapDesignY + MinimapDesignH) - D.Y));
+                MinBoxMargin = FMath::Min(MinBoxMargin, EdgeMargin);
+            }
+            TestTrue(*FString::Printf(TEXT("Track %d has 0 px overlap with Wind Compass (minDist=%.1f px > 11 px focus dot)"),
+                int32(Id), MinCompassDist), MinCompassDist > 11.5);
+            TestTrue(*FString::Printf(TEXT("Track %d stays strictly inside 360x200 minimap box (minMargin=%.1f px > 11 px focus dot)"),
+                int32(Id), MinBoxMargin), MinBoxMargin > 11.5);
+
+            if (Id == ETourCircuitId::MonzaGP)
+            {
+                const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Id);
+                FVector2D SfNorm = FVector2D::ZeroVector, AscariNorm = FVector2D::ZeroVector;
+                TestTrue(TEXT("Monza S/F & Ascari norm points valid"),
+                    TourMenu::DiagramWorldToNorm(Id, FVector2D(Survey->Line[0].X, Survey->Line[0].Y), SfNorm) &&
+                    TourMenu::DiagramWorldToNorm(Id, FVector2D(
+                        Survey->At(Survey->SampleIndex(3620.0 * 100.0)).X,
+                        Survey->At(Survey->SampleIndex(3620.0 * 100.0)).Y), AscariNorm));
+                const double SepPx = FMath::Abs(SfNorm.Y - AscariNorm.Y) * ScaleFit;
+                TestTrue(*FString::Printf(TEXT("Shifted Monza minimap parallel straight separation %.1f px > 22 px focus dot"), SepPx),
+                    SepPx > 22.0);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Damage HUD (bDamaged + Instruments.Damage + Light REPAIR) & Zero-Overlap Proof
+    // -------------------------------------------------------------------------
+    {
+        TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
+
+        // Clean telemetry -> hidden.
+        FTourTelemetry Clean;
+        Clean.bHasValidSample = true;
+        Clean.SampleStaleS = 0.016;
+        const FDamageHudView CleanV = EvaluateDamageHudView(Clean);
+        TestFalse(TEXT("Clean telemetry hides Damage HUD"), CleanV.bVisible || CleanV.ChipRectDesign.bVisible);
+        for (int32 I = 0; I < 4; ++I)
+        {
+            TestFalse(TEXT("Clean corner is undamaged"), CleanV.bCornerDamaged[I] || CleanV.CornerNotchRectsDesign[I].bVisible);
+        }
+
+        // Stale telemetry suppresses Damage HUD even when damage flags are set.
+        FTourTelemetry StaleDmg;
+        StaleDmg.bHasValidSample = false;
+        StaleDmg.TireDisplay[0].bDamaged = true;
+        StaleDmg.Damage.bAnyDamaged = true;
+        TestFalse(TEXT("Stale telemetry hides Damage HUD"), EvaluateDamageHudView(StaleDmg).bVisible);
+
+        // Realistic corner + aero damage -> DMG critical + FL notch + AERO token, 0 CJK under zh-CN.
+        FTourTelemetry Hit = Clean;
+        Hit.TireDisplay[0].bDamaged = true;
+        Hit.Damage.Mode = uint8(ETourDamageMode::Realistic);
+        Hit.Damage.FrontAero = 0.55f;
+        Hit.Damage.CornerSusp[0] = 0.62f;
+        Hit.Damage.bAnyDamaged = true;
+        Hit.Damage.bRecovering = false;
+        const FDamageHudView HitV = EvaluateDamageHudView(Hit);
+        TestTrue(TEXT("Active corner+aero damage shows DMG badge in Critical color"),
+            HitV.bVisible && !HitV.bRecovering && HitV.bCritical &&
+            HitV.TagText == TEXT("DMG") &&
+            HitV.DetailText.Contains(TEXT("FL")) && HitV.DetailText.Contains(TEXT("AERO")) &&
+            HitV.bCornerDamaged[0] && !HitV.bCornerDamaged[1] && !HitV.bCornerDamaged[2] && !HitV.bCornerDamaged[3] &&
+            HitV.AccentColor.Equals(RaceHud::Critical, 1.e-4f));
+        TestFalse(TEXT("DMG HUD has 0 CJK under zh-CN"),
+            ContainsCjk(HitV.TagText) || ContainsCjk(HitV.DetailText));
+
+        // Light Auto-Repair active -> REPAIR in FocusAmber + FL/FR notches, 0 CJK under zh-CN.
+        FTourTelemetry Repair = Clean;
+        Repair.TireDisplay[0].bDamaged = true;
+        Repair.TireDisplay[1].bDamaged = true;
+        Repair.Damage.Mode = uint8(ETourDamageMode::Light);
+        Repair.Damage.CornerSusp[0] = 0.35f;
+        Repair.Damage.CornerSusp[1] = 0.25f;
+        Repair.Damage.bAnyDamaged = true;
+        Repair.Damage.bRecovering = true;
+        const FDamageHudView RepairV = EvaluateDamageHudView(Repair);
+        TestTrue(TEXT("Light auto-repair switches tag to REPAIR in FocusAmber #FFBD43"),
+            RepairV.bVisible && RepairV.bRecovering && !RepairV.bCritical &&
+            RepairV.TagText == TEXT("REPAIR") &&
+            RepairV.DetailText.Contains(TEXT("FL")) && RepairV.DetailText.Contains(TEXT("FR")) &&
+            RepairV.AccentColor.Equals(RaceHud::FocusAmber, 1.e-4f) &&
+            RepairV.CornerColors[0].Equals(RaceHud::FocusAmber, 1.e-4f) &&
+            RepairV.CornerColors[1].Equals(RaceHud::FocusAmber, 1.e-4f));
+        TestFalse(TEXT("REPAIR HUD has 0 CJK under zh-CN"),
+            ContainsCjk(RepairV.TagText) || ContainsCjk(RepairV.DetailText));
+
+        // Pairwise zero-overlap & Left-Wing containment proof with all 4 corners damaged simultaneously.
+        FTourTelemetry All4 = Clean;
+        for (int32 I = 0; I < 4; ++I) All4.TireDisplay[I].bDamaged = true;
+        All4.Damage.FrontAero = 0.4f;
+        All4.Damage.bAnyDamaged = true;
+        const FDamageHudView All4V = EvaluateDamageHudView(All4);
+
+        const FAssistHudRect TireCells[4] = {
+            {StripDesignX +  18.f, StripDesignY + 20.f, 88.f, 45.f, true}, // FL
+            {StripDesignX + 120.f, StripDesignY + 20.f, 88.f, 45.f, true}, // FR
+            {StripDesignX +  18.f, StripDesignY + 82.f, 88.f, 45.f, true}, // RL
+            {StripDesignX + 120.f, StripDesignY + 82.f, 88.f, 45.f, true}, // RR
+        };
+        const FAssistHudRect TireBadge{
+            WeatherHud::TireBadgeDesignX, WeatherHud::TireBadgeDesignY,
+            WeatherHud::TireBadgeDesignW, WeatherHud::TireBadgeDesignH, true};
+
+        struct FLeftWingPart { const TCHAR* Name; FAssistHudRect Rect; };
+        const FLeftWingPart Parts[] = {
+            {TEXT("DamageChip"),     All4V.ChipRectDesign},
+            {TEXT("DamageNotchFL"),  All4V.CornerNotchRectsDesign[0]},
+            {TEXT("DamageNotchFR"),  All4V.CornerNotchRectsDesign[1]},
+            {TEXT("DamageNotchRL"),  All4V.CornerNotchRectsDesign[2]},
+            {TEXT("DamageNotchRR"),  All4V.CornerNotchRectsDesign[3]},
+            {TEXT("TireCellFL"),     TireCells[0]},
+            {TEXT("TireCellFR"),     TireCells[1]},
+            {TEXT("TireCellRL"),     TireCells[2]},
+            {TEXT("TireCellRR"),     TireCells[3]},
+            {TEXT("TireCompound"),   TireBadge},
+        };
+        for (int32 A = 0; A < UE_ARRAY_COUNT(Parts); ++A)
+        {
+            TestTrue(*FString::Printf(TEXT("%s strictly inside Left Wing [500..732, 904..1056]"), Parts[A].Name),
+                Parts[A].Rect.Inside(StripDesignX, StripDesignY, 232.f, StripDesignH));
+            for (int32 B = A + 1; B < UE_ARRAY_COUNT(Parts); ++B)
+            {
+                TestFalse(*FString::Printf(TEXT("Left Wing zero overlap: %s vs %s"), Parts[A].Name, Parts[B].Name),
+                    Parts[A].Rect.Intersects(Parts[B].Rect));
+            }
+        }
+    }
+
+    return true;
+}
 #endif

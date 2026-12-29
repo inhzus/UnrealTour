@@ -166,4 +166,15 @@ namespace TourMenu
         OutNorm = (RotXY - E.RotCenter) / E.WorldUniformSpan;
         return true;
     }
+
+    FVector2D RotateWorldVectorToDiagram(TourTrackRegistry::ETourCircuitId Id, const FVector2D& WorldVec)
+    {
+        const TourTrackRegistry::FTourTrackDescriptor& Desc = TourTrackRegistry::ById(Id);
+        if (FMath::IsNearlyZero(Desc.DiagramRotationDeg, 1.e-6))
+        {
+            return WorldVec;
+        }
+        const double RotRad = FMath::DegreesToRadians(Desc.DiagramRotationDeg);
+        return RotateDiagramXY(WorldVec, FMath::Cos(RotRad), FMath::Sin(RotRad));
+    }
 }

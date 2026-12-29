@@ -291,8 +291,10 @@ inline TourContact::FForceLedger EstimateStraightLedger(const FQuat& Q,
         const FVector Fl=Fwd2*A.Wheel[I].LongitudinalN();
         const FVector Flat=LatDir*A.Wheel[I].LateralN;
         const FVector Fn=FVector::UpVector*Patches[I].LoadN;
-        FVector Arm=Q.RotateVector(FVector(0.01*SU7Layout.Axle(I).X,0.01*SU7Layout.Axle(I).Y,0.));
-        Arm.Z-=.50;
+        FVector Arm=Q.RotateVector(FVector(
+            TourContact::Constants::CmToM*SU7Layout.Axle(I).X,
+            TourContact::Constants::CmToM*SU7Layout.Axle(I).Y,0.));
+        Arm.Z-=TourContact::NominalChassisOriginHeightM;
         L.TireLongitudinal+=Fl;
         L.TireLateral+=Flat;
         L.Normal+=Fn;
@@ -309,7 +311,9 @@ inline TourContact::FForceLedger EstimateStraightLedger(const FQuat& Q,
         for (int32 I=0; I<4; ++I)
         {
             const FVector Fdw=-Up*A.AeroWheelDownN[I];
-            const FVector Arm=Q.RotateVector(FVector(0.01*SU7Layout.Axle(I).X,0.01*SU7Layout.Axle(I).Y,0.));
+            const FVector Arm=Q.RotateVector(FVector(
+                TourContact::Constants::CmToM*SU7Layout.Axle(I).X,
+                TourContact::Constants::CmToM*SU7Layout.Axle(I).Y,0.));
             L.AeroDownforce+=Fdw;
             L.TorqueAero+=Arm^Fdw;
         }
@@ -317,7 +321,8 @@ inline TourContact::FForceLedger EstimateStraightLedger(const FQuat& Q,
     else
     {
         L.AeroDownforce=-Up*A.DownN;
-        const FVector Arm=Q.RotateVector(FVector(.01*(.4*SU7Layout.Base()-SU7Layout.Rear),0.,0.));
+        const FVector Arm=Q.RotateVector(FVector(
+            TourContact::Constants::CmToM*(TourContact::LegacySu7FrontAeroShare*SU7Layout.Base()-SU7Layout.Rear),0.,0.));
         L.TorqueAero+=Arm^L.AeroDownforce;
     }
     L.AeroSide=Right*A.AeroSideN;
@@ -326,8 +331,8 @@ inline TourContact::FForceLedger EstimateStraightLedger(const FQuat& Q,
     L.DragN=A.DragN;
     L.Applied=L.TireLongitudinal+L.TireLateral+L.Normal+L.AeroDrag+L.AeroDownforce+L.AeroSide;
     L.Torque=L.TorqueTire+L.TorqueNormal+L.TorqueAero+L.TorqueKerb+L.TorqueFloor;
-    L.Gravity=FVector(0.,0.,-TourUltra::FSpec::Mass*9.81);
-    L.GravityN=TourUltra::FSpec::Mass*9.81;
+    L.Gravity=FVector(0.,0.,-TourUltra::FSpec::Mass*TourContact::DefaultGravityAccelMps2);
+    L.GravityN=TourUltra::FSpec::Mass*TourContact::DefaultGravityAccelMps2;
     L.Total=L.Applied+L.Gravity;
     L.AppliedDriveN=A.AppliedDriveN;
     L.BrakeN=A.BrakeN;

@@ -102,7 +102,7 @@ namespace Gt3Susp
     inline constexpr double HighSpeedBumpFraction=0.5*(FrontHighSpeedBumpFraction+RearHighSpeedBumpFraction);          // dimensionless, [Estimated] axle-mean HS bump summary
     inline constexpr double HighSpeedReboundFraction=0.5*(FrontHighSpeedReboundFraction+RearHighSpeedReboundFraction); // dimensionless, [Estimated] axle-mean HS rebound summary
     inline constexpr double AntiRollFrontNPerM=26700.;             // N/m, [Real/Tuned] front GT3 blade ARB (+1 click balancing Physics 1.1 -2.9/-2.6 deg FIA camber while preserving rear roll stiffness)
-    inline constexpr double AntiRollRearNPerM=14500.;              // N/m, [Real/Tuned] rear GT3 blade ARB (preserves <=1.05 deg/g roll gradient and P992 > Hur > Mac order)
+    inline constexpr double AntiRollRearNPerM=15200.;              // N/m, [Real/Tuned] rear GT3 blade ARB (+1 click offsetting Physics 1.4 dynamic RC drop under aero heave; preserves <=1.05 deg/g roll gradient and P992 < Hur order)
     inline constexpr double FrontHeavePackerStartM=.021;           // m, [Real/Estimated] symmetric front-axle heave packer onset
     inline constexpr double FrontHeavePackerRateNPerM2=2.4e7;      // N/m^2, [Estimated] progressive front heave packer stiffness per wheel
     inline constexpr double RearHeavePackerStartM=.027;            // m, [Real/Estimated] symmetric rear-axle heave packer onset (Eau Rouge 3.1 G)
@@ -124,6 +124,9 @@ namespace Gt3Susp
     inline constexpr double RollInertiaScale=1.0;                  // dimensionless, [Real/Estimated] nominal Huracan roll inertia scale
     inline constexpr double PitchInertiaScale=1.0;                 // dimensionless, [Real/Estimated] nominal Huracan pitch inertia scale
     inline constexpr double YawInertiaScale=1.0;                   // dimensionless, [Real/Estimated] nominal Huracan yaw inertia scale
+    inline constexpr double ChassisTorsionalStiffnessNmPerDeg=30000.0; // N*m/deg, [Real] Huracan GT3 EVO2 aluminum-carbon hybrid spaceframe
+    inline constexpr double TrackFrontM=0.02*GT3Layout.HalfTrack;  // m, [Real] 1.5984 m front track SSOT
+    inline constexpr double TrackRearM=0.02*GT3Layout.HalfTrack;   // m, [Real] 1.5984 m rear track SSOT
 }
 
 // [Source] Porsche 911 GT3 R (992) race coilover & KW V6 Racing 5-way solid-piston
@@ -168,6 +171,9 @@ namespace Porsche992Susp
     inline constexpr double RollInertiaScale=0.96;                 // dimensionless, [Real/Estimated] flat-6 boxer roll inertia (-4%)
     inline constexpr double PitchInertiaScale=1.08;                // dimensionless, [Real/Estimated] rear-overhung engine pitch inertia (+8%)
     inline constexpr double YawInertiaScale=1.10;                  // dimensionless, [Real/Estimated] rear-engine polar yaw inertia (+10%)
+    inline constexpr double ChassisTorsionalStiffnessNmPerDeg=36000.0; // N*m/deg, [Real] 992 GT3 R Al-steel hybrid + FIA welded roll cage
+    inline constexpr double TrackFrontM=0.02*Porsche992GT3RLayout.HalfTrack; // m, [Real] 1.630 m front track SSOT
+    inline constexpr double TrackRearM=0.02*Porsche992GT3RLayout.HalfTrack;  // m, [Real] 1.630 m rear track SSOT
 }
 
 // [Source] Mercedes-AMG GT3 Evo race coilover & Bilstein/Ohlins 4-way digressive
@@ -210,6 +216,9 @@ namespace MercedesAmgSusp
     inline constexpr double RollInertiaScale=1.04;                 // dimensionless, [Real/Estimated] front-mid V8 + transaxle roll inertia (+4%)
     inline constexpr double PitchInertiaScale=1.06;                // dimensionless, [Real/Estimated] front-mid V8 + transaxle pitch inertia (+6%)
     inline constexpr double YawInertiaScale=1.08;                  // dimensionless, [Real/Estimated] front-mid dumbbell yaw inertia (+8%)
+    inline constexpr double ChassisTorsionalStiffnessNmPerDeg=31000.0; // N*m/deg, [Real] AMG GT3 Evo aluminum spaceframe
+    inline constexpr double TrackFrontM=0.02*MercedesAmgGt3EvoLayout.HalfTrack; // m, [Real] 1.640 m front track SSOT
+    inline constexpr double TrackRearM=0.02*MercedesAmgGt3EvoLayout.HalfTrack;  // m, [Real] 1.640 m rear track SSOT
 }
 
 // [Source] BMW M4 GT3 (G82) race coilover & KW 5-way Motorsport damper package
@@ -252,6 +261,9 @@ namespace BmwM4Susp
     inline constexpr double RollInertiaScale=1.06;                 // dimensionless, [Real/Estimated] coupe roofline + I6 roll inertia (+6%)
     inline constexpr double PitchInertiaScale=1.14;                // dimensionless, [Real/Estimated] 5.02 m long-WB body pitch inertia (+14%)
     inline constexpr double YawInertiaScale=1.16;                  // dimensionless, [Real/Estimated] 2,917 mm long-WB yaw inertia (+16%)
+    inline constexpr double ChassisTorsionalStiffnessNmPerDeg=34000.0; // N*m/deg, [Real] BMW M4 GT3 steel-carbon composite + FIA roll cage
+    inline constexpr double TrackFrontM=0.02*BmwM4Gt3Layout.HalfTrack; // m, [Real] 1.630 m front track SSOT
+    inline constexpr double TrackRearM=0.02*BmwM4Gt3Layout.HalfTrack;  // m, [Real] 1.630 m rear track SSOT
 }
 
 // [Source] McLaren 720S GT3 carbon MonoCage II race coilover & 4-way Ohlins
@@ -294,6 +306,17 @@ namespace McLaren720SSusp
     inline constexpr double RollInertiaScale=0.95;                 // dimensionless, [Real/Estimated] carbon tub roll inertia (-5%)
     inline constexpr double PitchInertiaScale=0.94;                // dimensionless, [Real/Estimated] centralized mid-engine pitch inertia (-6%)
     inline constexpr double YawInertiaScale=0.92;                  // dimensionless, [Real/Estimated] compact carbon tub yaw inertia (-8%)
+    inline constexpr double ChassisTorsionalStiffnessNmPerDeg=45000.0; // N*m/deg, [Real] McLaren 720S GT3 carbon MonoCage II monocoque
+    inline constexpr double TrackFrontM=0.02*McLaren720SGt3Layout.HalfTrack; // m, [Real] 1.650 m front track SSOT
+    inline constexpr double TrackRearM=0.02*McLaren720SGt3Layout.HalfTrack;  // m, [Real] 1.650 m rear track SSOT
+}
+
+// [Real] Physics 1.4 Pillar 2B: Closed-form 2x2 chassis torsional compliance constants.
+namespace ChassisTorsion
+{
+    inline constexpr double DegToRad = UE_DOUBLE_PI / 180.0;   // rad/deg, [Real] degree-to-radian conversion
+    inline constexpr double MinTrackM = 0.50;                  // m, [Tuned] axle track denominator floor
+    inline constexpr double MinStiffnessNmPerDeg = 100.0;      // N*m/deg, [Tuned] minimum finite chassis stiffness guard
 }
 
 // Compile-time POD row for the table-driven FIA GT3 suspension registry (Physics 1.0 Pillar B).
@@ -326,6 +349,9 @@ struct FGt3SuspensionRow
     double RollInertiaScale;
     double PitchInertiaScale;
     double YawInertiaScale;
+    double ChassisTorsionalStiffnessNmPerDeg;
+    double TrackFrontM;
+    double TrackRearM;
 };
 
 // Table-driven constexpr POD registry indexed by GT3 order (Huracan..McLaren720S).
@@ -342,7 +368,8 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         Gt3Susp::RearHeavePackerStartM, Gt3Susp::RearHeavePackerRateNPerM2,
         Gt3Susp::BumpStopStartM, Gt3Susp::BumpStopRateNPerM2, Gt3Susp::MaxLoadN,
         Gt3Susp::StaticFrontCamberRad, Gt3Susp::StaticRearCamberRad, Gt3Susp::StaticRearToeInRad,
-        Gt3Susp::CgHeightM, Gt3Susp::RollInertiaScale, Gt3Susp::PitchInertiaScale, Gt3Susp::YawInertiaScale
+        Gt3Susp::CgHeightM, Gt3Susp::RollInertiaScale, Gt3Susp::PitchInertiaScale, Gt3Susp::YawInertiaScale,
+        Gt3Susp::ChassisTorsionalStiffnessNmPerDeg, Gt3Susp::TrackFrontM, Gt3Susp::TrackRearM
     },
     { // [1] ETourVehicleId::Porsche992Gt3R
         Porsche992Susp::FrontWheelRateNPerM, Porsche992Susp::RearWheelRateNPerM,
@@ -356,7 +383,8 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         Porsche992Susp::RearHeavePackerStartM, Porsche992Susp::RearHeavePackerRateNPerM2,
         Porsche992Susp::BumpStopStartM, Porsche992Susp::BumpStopRateNPerM2, Porsche992Susp::MaxLoadN,
         Porsche992Susp::StaticFrontCamberRad, Porsche992Susp::StaticRearCamberRad, Porsche992Susp::StaticRearToeInRad,
-        Porsche992Susp::CgHeightM, Porsche992Susp::RollInertiaScale, Porsche992Susp::PitchInertiaScale, Porsche992Susp::YawInertiaScale
+        Porsche992Susp::CgHeightM, Porsche992Susp::RollInertiaScale, Porsche992Susp::PitchInertiaScale, Porsche992Susp::YawInertiaScale,
+        Porsche992Susp::ChassisTorsionalStiffnessNmPerDeg, Porsche992Susp::TrackFrontM, Porsche992Susp::TrackRearM
     },
     { // [2] ETourVehicleId::MercedesAmgGt3Evo
         MercedesAmgSusp::FrontWheelRateNPerM, MercedesAmgSusp::RearWheelRateNPerM,
@@ -370,7 +398,8 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         MercedesAmgSusp::RearHeavePackerStartM, MercedesAmgSusp::RearHeavePackerRateNPerM2,
         MercedesAmgSusp::BumpStopStartM, MercedesAmgSusp::BumpStopRateNPerM2, MercedesAmgSusp::MaxLoadN,
         MercedesAmgSusp::StaticFrontCamberRad, MercedesAmgSusp::StaticRearCamberRad, MercedesAmgSusp::StaticRearToeInRad,
-        MercedesAmgSusp::CgHeightM, MercedesAmgSusp::RollInertiaScale, MercedesAmgSusp::PitchInertiaScale, MercedesAmgSusp::YawInertiaScale
+        MercedesAmgSusp::CgHeightM, MercedesAmgSusp::RollInertiaScale, MercedesAmgSusp::PitchInertiaScale, MercedesAmgSusp::YawInertiaScale,
+        MercedesAmgSusp::ChassisTorsionalStiffnessNmPerDeg, MercedesAmgSusp::TrackFrontM, MercedesAmgSusp::TrackRearM
     },
     { // [3] ETourVehicleId::BmwM4Gt3
         BmwM4Susp::FrontWheelRateNPerM, BmwM4Susp::RearWheelRateNPerM,
@@ -384,7 +413,8 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         BmwM4Susp::RearHeavePackerStartM, BmwM4Susp::RearHeavePackerRateNPerM2,
         BmwM4Susp::BumpStopStartM, BmwM4Susp::BumpStopRateNPerM2, BmwM4Susp::MaxLoadN,
         BmwM4Susp::StaticFrontCamberRad, BmwM4Susp::StaticRearCamberRad, BmwM4Susp::StaticRearToeInRad,
-        BmwM4Susp::CgHeightM, BmwM4Susp::RollInertiaScale, BmwM4Susp::PitchInertiaScale, BmwM4Susp::YawInertiaScale
+        BmwM4Susp::CgHeightM, BmwM4Susp::RollInertiaScale, BmwM4Susp::PitchInertiaScale, BmwM4Susp::YawInertiaScale,
+        BmwM4Susp::ChassisTorsionalStiffnessNmPerDeg, BmwM4Susp::TrackFrontM, BmwM4Susp::TrackRearM
     },
     { // [4] ETourVehicleId::McLaren720SGt3
         McLaren720SSusp::FrontWheelRateNPerM, McLaren720SSusp::RearWheelRateNPerM,
@@ -398,7 +428,8 @@ inline constexpr FGt3SuspensionRow Gt3SuspensionTable[5] = {
         McLaren720SSusp::RearHeavePackerStartM, McLaren720SSusp::RearHeavePackerRateNPerM2,
         McLaren720SSusp::BumpStopStartM, McLaren720SSusp::BumpStopRateNPerM2, McLaren720SSusp::MaxLoadN,
         McLaren720SSusp::StaticFrontCamberRad, McLaren720SSusp::StaticRearCamberRad, McLaren720SSusp::StaticRearToeInRad,
-        McLaren720SSusp::CgHeightM, McLaren720SSusp::RollInertiaScale, McLaren720SSusp::PitchInertiaScale, McLaren720SSusp::YawInertiaScale
+        McLaren720SSusp::CgHeightM, McLaren720SSusp::RollInertiaScale, McLaren720SSusp::PitchInertiaScale, McLaren720SSusp::YawInertiaScale,
+        McLaren720SSusp::ChassisTorsionalStiffnessNmPerDeg, McLaren720SSusp::TrackFrontM, McLaren720SSusp::TrackRearM
     },
 };
 
@@ -443,6 +474,12 @@ struct FSuspensionSpec
     bool bCellastoHysteresis = false;
     double CellastoHysteresisEta = Cellasto::HysteresisFactor;
     double CellastoRefSpeedMps = Cellasto::HysteresisRefSpeedMps;
+    // Physics 1.4 Pillar 2B: Opt-in closed-form 2x2 chassis torsional compliance
+    // (true for FIA GT3 via FromRow; false for SU7 EV -> 0-ULP isolation).
+    bool bChassisTorsionActive = false;
+    double ChassisTorsionalStiffnessNmPerDeg = Gt3Susp::ChassisTorsionalStiffnessNmPerDeg;
+    double TrackFrontM = Gt3Susp::TrackFrontM;
+    double TrackRearM = Gt3Susp::TrackRearM;
 
     static FSuspensionSpec FromRow(const FGt3SuspensionRow& R)
     {
@@ -481,6 +518,10 @@ struct FSuspensionSpec
         S.bCellastoHysteresis = true;
         S.CellastoHysteresisEta = Cellasto::HysteresisFactor;
         S.CellastoRefSpeedMps = Cellasto::HysteresisRefSpeedMps;
+        S.bChassisTorsionActive = true;
+        S.ChassisTorsionalStiffnessNmPerDeg = R.ChassisTorsionalStiffnessNmPerDeg;
+        S.TrackFrontM = R.TrackFrontM;
+        S.TrackRearM = R.TrackRearM;
         return S;
     }
 
@@ -785,6 +826,42 @@ inline FCornerLoad CornerLoadSpec(const FSuspensionSpec& S,double StaticLoad,dou
     return C;
 }
 
+// Physics 1.4 Pillar 2B: Closed-form 2x2 series-spring chassis torsional compliance.
+// Computes equal-and-opposite internal warp relief forces on front and rear axles
+// (zero net external roll moment, exact zero-sum left/right vertical load conservation,
+// and exact 0.0 perturbation during pure steady-state roll where phi_F == phi_R).
+inline void ComputeChassisWarpRelief(const FSuspensionSpec& S, const double Travel[4],
+    double& OutFrontDeltaFzN, double& OutRearDeltaFzN)
+{
+    OutFrontDeltaFzN = 0.;
+    OutRearDeltaFzN = 0.;
+    if (!S.bChassisTorsionActive || !(S.ChassisTorsionalStiffnessNmPerDeg > ChassisTorsion::MinStiffnessNmPerDeg))
+    {
+        return;
+    }
+    const double Tf = FMath::Max(ChassisTorsion::MinTrackM, S.TrackFrontM);
+    const double Tr = FMath::Max(ChassisTorsion::MinTrackM, S.TrackRearM);
+    const double PhiF = (Travel[0] - Travel[1]) / Tf;
+    const double PhiR = (Travel[2] - Travel[3]) / Tr;
+    const double PhiWarp = PhiF - PhiR;
+    if (PhiWarp == 0.)
+    {
+        return;
+    }
+    const double Kf = (0.5 * S.FrontWheelRateNPerM + S.AntiRollFrontNPerM) * Tf * Tf;
+    const double Kr = (0.5 * S.RearWheelRateNPerM + S.AntiRollRearNPerM) * Tr * Tr;
+    const double SumK = Kf + Kr;
+    if (!(SumK > 0.) || !(Kf > 0.) || !(Kr > 0.))
+    {
+        return;
+    }
+    const double KSeries = (Kf * Kr) / SumK;
+    const double KChassisNmPerRad = S.ChassisTorsionalStiffnessNmPerDeg / ChassisTorsion::DegToRad;
+    const double DeltaMNm = (KSeries * KSeries / (KChassisNmPerRad + KSeries)) * PhiWarp;
+    OutFrontDeltaFzN = -DeltaMNm / Tf;
+    OutRearDeltaFzN  = +DeltaMNm / Tr;
+}
+
 inline void AntiRollSpec(const FSuspensionSpec& S,const double Travel[4],double Load[4],double Arb[4],const double* Vcomp=nullptr)
 {
     const double FrontHeave=.5*(Travel[0]+Travel[1]);
@@ -811,11 +888,14 @@ inline void AntiRollSpec(const FSuspensionSpec& S,const double Travel[4],double 
         if (Load[2]>0.) Load[2]+=RearPackerN;
         if (Load[3]>0.) Load[3]+=RearPackerN;
     }
+    double WarpDeltaFz[2] = { 0., 0. };
+    ComputeChassisWarpRelief(S, Travel, WarpDeltaFz[0], WarpDeltaFz[1]);
     for (int32 Axle=0; Axle<2; ++Axle)
     {
         const int32 L=Axle*2, R=L+1;
         const double K=(Axle==0?S.AntiRollFrontNPerM:S.AntiRollRearNPerM);
-        const double Transfer=FMath::Clamp(K*(Travel[L]-Travel[R]),-Load[L],Load[R]);
+        const double RawTransfer=K*(Travel[L]-Travel[R])+WarpDeltaFz[Axle];
+        const double Transfer=FMath::Clamp(RawTransfer,-Load[L],Load[R]);
         Load[L]+=Transfer;
         Load[R]-=Transfer;
         Arb[L]+=Transfer;

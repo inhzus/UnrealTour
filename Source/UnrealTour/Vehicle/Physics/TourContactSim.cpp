@@ -26,6 +26,46 @@
 
 namespace TourContactSimInternal
 {
+namespace Constants
+{
+    inline constexpr double MToCm = 100.0;                        // cm/m, [Real] SI meters to Unreal centimetres
+    inline constexpr double CmToM = 0.01;                         // m/cm, [Real] Unreal centimetres to SI meters
+    inline constexpr double SecToMs = 1000.0;                     // ms/s, [Real] seconds to milliseconds
+    inline constexpr double SecToUs = 1.0e6;                      // us/s, [Real] seconds to microseconds
+    inline constexpr double UsToMs = 0.001;                       // ms/us, [Real] microseconds to milliseconds
+    inline constexpr double FullCircleDeg = 360.0;                // deg, [Real] full wheel revolution wrap
+    inline constexpr float  FullCircleDegF = 360.0f;              // deg, [Real] float full wheel revolution wrap
+    inline constexpr double QuarterMeanWeight = 0.25;             // dimensionless, [Real] 4-wheel mean weight (1/4)
+    inline constexpr double ThirdWeight = 1.0 / 3.0;              // dimensionless, [Real] triangle vertex centroid factor (1/3)
+    inline constexpr double GridMinLineThicknessCm = 4.0;         // cm, [Tuned] minimum painted starting-grid line thickness
+    inline constexpr double GridMinBoxWidthCm = 100.0;            // cm, [Tuned] minimum painted starting-grid box width
+    inline constexpr double ActiveGateEps = 1.0e-6;               // dimensionless, [Tuned] surface/FFB gate threshold
+    inline constexpr double FfbGravelSecondaryPhaseRad = 1.13;    // rad, [Tuned] incommensurate gravel secondary phase
+    inline constexpr double FfbWetSecondaryPhaseRad = 0.79;       // rad, [Tuned] incommensurate wet puddle secondary phase
+    inline constexpr double FfbAbsMinDutyClamp = 0.15;            // dimensionless, [Tuned] minimum ABS pulse duty clamp
+    inline constexpr double CellSizeCm = TourContactGeometry::Constants::SpatialCellSizeCm; // cm (500 cm = 5 m)
+    inline constexpr double CellHalfSizeCm = 0.5 * CellSizeCm;    // cm (250 cm = 2.5 m)
+    inline constexpr double ProjectFastDistCm = 2000.0;           // cm (20 m), [Tuned] local route projection hint radius
+    inline constexpr double LargeFaceSpanCm = 2000.0;             // cm (20 m), [Tuned] oversized terrain triangle cutoff
+    inline constexpr double LocalProjSpanCm = 1000.0;             // cm (10 m), [Tuned] local projection triangle span limit
+    inline constexpr double ProbeCentroidLerp = 0.15;             // dimensionless, [Tuned] inward vertex probe blend
+    inline constexpr double InteriorProbeBeyondCm = -20.0;        // cm, [Tuned] interior asphalt probe clearance inside edge
+    inline constexpr double LargeFaceZMarginCm = 0.1;             // cm (1 mm), [Tuned] buried large-face Z margin
+    inline constexpr double LargeFaceBaryMinEps = -1.0e-5;        // dimensionless, [Tuned] large-face barycentric lower eps
+    inline constexpr double LargeFaceBaryMaxEps = 1.00001;        // dimensionless, [Tuned] large-face barycentric upper eps
+    inline constexpr double CorridorSegLenSqEps = 1.0e-12;        // cm^2, [Tuned] degenerate route segment guard
+    inline constexpr double CorridorStampPadCm = 450.0;           // cm, [Tuned] corridor cell stamp padding
+    inline constexpr double CorridorMaxBeyondCm = 400.0;          // cm, [Tuned] max cell-center offset outside road edge
+    inline constexpr double FullContainmentBaryEps = 1.0e-7;      // dimensionless, [Tuned] fast-path A full-triangle containment margin
+    inline constexpr double FastPathFullCoverageTol = 1.0e-5;     // dimensionless, [Tuned] fast-path B coverage completeness tolerance
+    inline constexpr double PaintWeightSumEps = 1.0e-9;           // dimensionless, [Tuned] footprint paint-weight denominator guard
+    inline constexpr double ContactHeightPullMinDeltaCm = 1.0e-3; // cm, [Tuned] minimum Z-pull delta to modify contact location
+    inline constexpr double RealTouchMinClosingVnMps = 0.05;      // m/s, [Tuned] closing speed confirming physical contact
+    inline constexpr double TyreCrushActiveVnMps = 0.05;          // m/s, [Tuned] inward speed keeping tyre crush active
+    inline constexpr double PostSolveDeltaVTouchMps = 0.05;       // m/s, [Tuned] post-solve DeltaV confirming physical contact
+    inline constexpr double StepTimeMismatchTolS = 1.0e-5;        // s, [Tuned] outer frame vs callback accumulated time tolerance
+}
+
 TAtomic<bool> GForceSequentialForTest(false);
 TAtomic<bool> GFlatAsphaltFastPathEnabled(true);
 
@@ -50,7 +90,7 @@ inline void ClipAsphaltPoly(const FAsphaltLocalVertex* In, int32 InCount,
         if (bAIn != bBIn)
         {
             const double Denom = Cb - Ca;
-            const double T = FMath::Abs(Denom) > 1.e-15 ? (Bound - Ca) / Denom : 0.;
+            const double T = FMath::Abs(Denom) > TourContactGeometry::Constants::ClipDenomEps ? (Bound - Ca) / Denom : 0.;
             FAsphaltLocalVertex P;
             P.U = A.U + (B.U - A.U) * T;
             P.V = A.V + (B.V - A.V) * T;
@@ -133,8 +173,8 @@ double ComputePaintedLineFraction(const TourCircuit::FTourCircuitSurvey& Survey,
         return 0.0;
     }
 
-    const double HalfThick = 0.5 * FMath::Max(4.0, Grid.LineThicknessCm);
-    const double HalfBoxW = 0.5 * FMath::Max(100.0, Grid.BoxWidthCm);
+    const double HalfThick = 0.5 * FMath::Max(TourContactSimInternal::Constants::GridMinLineThicknessCm, Grid.LineThicknessCm);
+    const double HalfBoxW = 0.5 * FMath::Max(TourContactSimInternal::Constants::GridMinBoxWidthCm, Grid.BoxWidthCm);
     for (int32 Slot = 0; Slot < Grid.MaxBoxes; ++Slot)
     {
         const double FrontS = Grid.FirstBoxStationCm - double(Slot) * Grid.LongitudinalStepCm;
@@ -170,7 +210,7 @@ int32 ClassifyTrackSurfaceWithPaint(const TourCircuit::FTourCircuitSurvey& Surve
     double AlongCm, double AcrossCm, double HalfWidthCm, double BeyondCm,
     bool bIncludePaintedLine)
 {
-    if (BeyondCm <= 1.e-6)
+    if (BeyondCm <= TourContactSimInternal::Constants::ActiveGateEps)
     {
         if (bIncludePaintedLine && ComputePaintedLineFraction(Survey, AlongCm, AcrossCm, HalfWidthCm, BeyondCm) > 0.5)
         {
@@ -195,7 +235,7 @@ int32 ClassifyTrackSurfaceWithPaint(const TourCircuit::FTourCircuitSurvey& Surve
     // so upper bridge-deck wheels NEVER inherit lower-deck grass flags from the 2D SurfaceGrid.
     if (Survey.Crossover.bActive && Survey.Crossover.OverpassEndM > Survey.Crossover.OverpassStartM)
     {
-        const double AlongM = Survey.WrapStationCm(AlongCm) * 0.01;
+        const double AlongM = Survey.WrapStationCm(AlongCm) * TourContactSimInternal::Constants::CmToM;
         if (AlongM >= (Survey.Crossover.OverpassStartM - BridgeDeckShoulderPadM) &&
             AlongM <= (Survey.Crossover.OverpassEndM + BridgeDeckShoulderPadM))
         {
@@ -244,13 +284,13 @@ double ComputeFfbGravelChatterNm(double LeftGravelFrac, double RightGravelFrac, 
     const double L = FMath::Clamp(FMath::IsFinite(LeftGravelFrac) ? LeftGravelFrac : 0.0, 0.0, 1.0);
     const double R = FMath::Clamp(FMath::IsFinite(RightGravelFrac) ? RightGravelFrac : 0.0, 0.0, 1.0);
     const double MaxG = FMath::Max(L, R);
-    if (MaxG <= 1.e-6) return 0.0;
+    if (MaxG <= TourContactSimInternal::Constants::ActiveGateEps) return 0.0;
     const double V = FMath::Abs(FMath::IsFinite(SpeedMps) ? SpeedMps : 0.0);
     const double SpeedGate = FMath::SmoothStep(FfbGravelSpeedOnsetMps, FfbGravelSpeedFullMps, V);
-    if (SpeedGate <= 1.e-6) return 0.0;
+    if (SpeedGate <= TourContactSimInternal::Constants::ActiveGateEps) return 0.0;
     const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
     const double Wave = (FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbGravelPrimaryHz)
-        + FfbGravelSecondaryWeight * FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbGravelSecondaryHz + 1.13))
+        + FfbGravelSecondaryWeight * FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbGravelSecondaryHz + TourContactSimInternal::Constants::FfbGravelSecondaryPhaseRad))
         / (1.0 + FfbGravelSecondaryWeight);
     const double ChatterNm = FfbGravelChatterMaxNm * MaxG * SpeedGate * Wave;
     // Right wheel in gravel pulls rim right (+); left wheel in gravel pulls rim left (-).
@@ -265,7 +305,8 @@ double ComputeFfbFrontLockupChatterNm(double LeftFrontLockup, double RightFrontL
     const double R = FMath::Clamp(FMath::IsFinite(RightFrontLockup) ? RightFrontLockup : 0.0, 0.0, 1.0);
     const double MaxLock = FMath::Max(L, R);
     if (MaxLock <= FfbFrontLockupOnset) return 0.0;
-    const double Norm = FMath::Clamp((MaxLock - FfbFrontLockupOnset) / FMath::Max(1.e-6, 1.0 - FfbFrontLockupOnset), 0.0, 1.0);
+    const double Norm = FMath::Clamp((MaxLock - FfbFrontLockupOnset)
+        / FMath::Max(TourContactSimInternal::Constants::ActiveGateEps, 1.0 - FfbFrontLockupOnset), 0.0, 1.0);
     const double Hz = FMath::Lerp(FfbFrontLockupMinHz, FfbFrontLockupMaxHz, Norm);
     const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
     return FMath::Clamp(FfbFrontLockupMaxNm * Norm * FMath::Sin(T * UE_DOUBLE_TWO_PI * Hz),
@@ -280,11 +321,11 @@ double ComputeFfbWetChatterNm(double LeftWaterDepthMm, double RightWaterDepthMm,
     if (MaxDepth <= FfbWetDepthOnsetMm) return 0.0;
     const double V = FMath::Abs(FMath::IsFinite(SpeedMps) ? SpeedMps : 0.0);
     const double SpeedGate = FMath::SmoothStep(FfbWetSpeedOnsetMps, FfbWetSpeedFullMps, V);
-    if (SpeedGate <= 1.e-6) return 0.0;
+    if (SpeedGate <= TourContactSimInternal::Constants::ActiveGateEps) return 0.0;
     const double DepthGate = FMath::SmoothStep(FfbWetDepthOnsetMm, FfbWetDepthFullMm, MaxDepth);
     const double T = FMath::IsFinite(TimeS) ? TimeS : 0.0;
     const double Wave = (FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbWetPrimaryHz)
-        + FfbWetSecondaryWeight * FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbWetSecondaryHz + 0.79))
+        + FfbWetSecondaryWeight * FMath::Sin(T * UE_DOUBLE_TWO_PI * FfbWetSecondaryHz + TourContactSimInternal::Constants::FfbWetSecondaryPhaseRad))
         / (1.0 + FfbWetSecondaryWeight);
     return FMath::Clamp(FfbWetChatterMaxNm * DepthGate * SpeedGate * Wave,
         -FfbWetChatterMaxNm, FfbWetChatterMaxNm);
@@ -557,7 +598,7 @@ struct FTourTiles
                 TSharedRef<FTourTiles> Loaded = MakeShared<FTourTiles>(InRoute, ActiveSurvey, ActiveSurfaceGrid);
                 if (Loaded->DeserializeFromBytes(CachedBytes))
                 {
-                    const double ElapsedMs = (FPlatformTime::Seconds() - StartS) * 1000.0;
+                    const double ElapsedMs = (FPlatformTime::Seconds() - StartS) * TourContactSimInternal::Constants::SecToMs;
                     UE_LOG(LogTemp, Display, TEXT("TOUR ground cache (disk hit %.1f ms) triangles=%d cells=%d asphaltFastCells=%d/%d bytes=%lld"),
                         ElapsedMs, Loaded->Field.Faces.Num(), Loaded->Field.Cells.Num(),
                         Loaded->FastSafeCellCount, Loaded->Field.Cells.Num(), Loaded->Field.AllocatedBytes());
@@ -580,7 +621,7 @@ struct FTourTiles
         }
         Built->Field.BuildCells();
         Built->BuildAsphaltFastPath();
-        const double ElapsedMs = (FPlatformTime::Seconds() - StartS) * 1000.0;
+        const double ElapsedMs = (FPlatformTime::Seconds() - StartS) * TourContactSimInternal::Constants::SecToMs;
         UE_LOG(LogTemp, Display, TEXT("TOUR ground cache (built %.1f ms) triangles=%d cells=%d asphaltFastCells=%d/%d bytes=%lld"),
             ElapsedMs, Built->Field.Faces.Num(), Built->Field.Cells.Num(),
             Built->FastSafeCellCount, Built->Field.Cells.Num(), Built->Field.AllocatedBytes());
@@ -653,13 +694,14 @@ struct FTourTiles
     bool EvaluateAsphaltCell(const FIntPoint& CellKey, const TArray<int32>& FaceList,
         const TourDrive::FProjection& CellPatch, FAsphaltCell& OutCell) const
     {
+        using namespace TourContactSimInternal::Constants;
         const int32 RouteCount = Route.Points.Num() - 1;
         auto ProjectFast = [&](const FVector2D& Pcm, int32 PreferEdge) -> TourDrive::FProjection
         {
             if (PreferEdge >= 0 && PreferEdge < RouteCount)
             {
                 const double DistSq = FVector2D::DistSquared(Pcm, Route.Points[PreferEdge]);
-                if (DistSq < 2000.0 * 2000.0)
+                if (DistSq < ProjectFastDistCm * ProjectFastDistCm)
                 {
                     return Route.Project(Pcm, PreferEdge);
                 }
@@ -667,11 +709,11 @@ struct FTourTiles
             return Route.Project(Pcm);
         };
 
-        const double MinX = double(CellKey.X) * 500.0;
-        const double MaxX = MinX + 500.0;
-        const double MinY = double(CellKey.Y) * 500.0;
-        const double MaxY = MinY + 500.0;
-        const FVector2D CellCenter(MinX + 250.0, MinY + 250.0);
+        const double MinX = double(CellKey.X) * CellSizeCm;
+        const double MaxX = MinX + CellSizeCm;
+        const double MinY = double(CellKey.Y) * CellSizeCm;
+        const double MaxY = MinY + CellSizeCm;
+        const FVector2D CellCenter(MinX + CellHalfSizeCm, MinY + CellHalfSizeCm);
 
         TArray<int32> AsphaltFaces;
         TArray<int32> LargeFaces;
@@ -679,7 +721,7 @@ struct FTourTiles
         LargeFaces.Reserve(8);
 
         bool bCellSafe = true;
-        double MinRoadZCm = 1.e18;
+        double MinRoadZCm = TourContactGeometry::Constants::UnboundedSurfaceZCm;
 
         for (int32 FaceIdx : FaceList)
         {
@@ -688,7 +730,7 @@ struct FTourTiles
 
             const double SpanX = F.MaxXY.X - F.MinXY.X;
             const double SpanY = F.MaxXY.Y - F.MinXY.Y;
-            if (SpanX > 2000.0 || SpanY > 2000.0)
+            if (SpanX > LargeFaceSpanCm || SpanY > LargeFaceSpanCm)
             {
                 LargeFaces.Add(FaceIdx);
                 continue;
@@ -697,7 +739,7 @@ struct FTourTiles
             const FVector V0 = F.A;
             const FVector V1 = F.A + F.AB;
             const FVector V2 = F.A + F.AC;
-            const bool bUseLocalProj = (SpanX <= 1000.0 && SpanY <= 1000.0);
+            const bool bUseLocalProj = (SpanX <= LocalProjSpanCm && SpanY <= LocalProjSpanCm);
             const int32 VHint = bUseLocalProj ? CellPatch.Edge : INDEX_NONE;
             const auto P0 = ProjectFast(FVector2D(V0.X, V0.Y), VHint);
             const auto P1 = ProjectFast(FVector2D(V1.X, V1.Y), VHint);
@@ -715,12 +757,12 @@ struct FTourTiles
             // Verify upper-envelope status strictly on probes inside the interior-asphalt
             // region (Beyond < -20 cm) so off-track verge/terrain triangles that merely tuck
             // underneath the road edge are recognized as buried under the road, not partially occluded.
-            const FVector Centroid = (V0 + V1 + V2) * (1.0 / 3.0);
+            const FVector Centroid = (V0 + V1 + V2) * ThirdWeight;
             const FVector Probes[7] = {
                 Centroid,
-                FMath::Lerp(V0, Centroid, 0.15),
-                FMath::Lerp(V1, Centroid, 0.15),
-                FMath::Lerp(V2, Centroid, 0.15),
+                FMath::Lerp(V0, Centroid, ProbeCentroidLerp),
+                FMath::Lerp(V1, Centroid, ProbeCentroidLerp),
+                FMath::Lerp(V2, Centroid, ProbeCentroidLerp),
                 0.5 * (V0 + V1),
                 0.5 * (V1 + V2),
                 0.5 * (V2 + V0)
@@ -732,12 +774,13 @@ struct FTourTiles
             {
                 const auto PP = ProjectFast(FVector2D(Probe.X, Probe.Y), VHint);
                 const double ProbeBeyond = PP.Distance - Survey->Width(PP.Edge);
-                if (ProbeBeyond >= -20.0) continue;
+                if (ProbeBeyond >= InteriorProbeBeyondCm) continue;
                 ++InteriorProbeCount;
                 bool bHit = false;
-                const double EnvM = Field.SamplePointM(Probe * 0.01, -10000.0, bHit, true);
-                const double TriZM = Probe.Z * 0.01;
-                if (!bHit || TriZM >= EnvM - 1.e-4)
+                const double EnvM = Field.SamplePointM(Probe * CmToM,
+                    TourContactGeometry::Constants::DefaultEnvSentinelM, bHit, true);
+                const double TriZM = Probe.Z * CmToM;
+                if (!bHit || TriZM >= EnvM - TourContactGeometry::Constants::UpperEnvelopeTolM)
                 {
                     ++OnEnvelopeCount;
                 }
@@ -771,20 +814,20 @@ struct FTourTiles
             {
                 const TourContactGeometry::FTriangleField::FTriangle& LF = Field.Faces[LargeIdx];
                 const double LargeMaxZ = FMath::Max3(LF.A.Z, (LF.A + LF.AB).Z, (LF.A + LF.AC).Z);
-                if (LargeMaxZ < MinRoadZCm - 0.1)
+                if (LargeMaxZ < MinRoadZCm - LargeFaceZMarginCm)
                 {
                     continue;
                 }
                 for (const FVector2D& Pt : CellPts)
                 {
                     const auto PP = ProjectFast(Pt, CellPatch.Edge);
-                    if (PP.Distance - Survey->Width(PP.Edge) >= -20.0) continue;
+                    if (PP.Distance - Survey->Width(PP.Edge) >= InteriorProbeBeyondCm) continue;
                     const FVector D(Pt.X - LF.A.X, Pt.Y - LF.A.Y, 0.0);
                     const double U = (D ^ LF.AC).Z * LF.Inv;
                     const double V = (LF.AB ^ D).Z * LF.Inv;
-                    if (U < -1.e-5 || V < -1.e-5 || U + V > 1.00001) continue;
+                    if (U < LargeFaceBaryMinEps || V < LargeFaceBaryMinEps || U + V > LargeFaceBaryMaxEps) continue;
                     const double PlaneZ = LF.A.Z + U * LF.AB.Z + V * LF.AC.Z;
-                    if (PlaneZ >= MinRoadZCm - 0.1)
+                    if (PlaneZ >= MinRoadZCm - LargeFaceZMarginCm)
                     {
                         bCellSafe = false;
                         break;
@@ -838,37 +881,38 @@ struct FTourTiles
 
         // Stamp every route segment into every existing 5 m Field.Cell whose center can
         // possibly satisfy Distance <= Survey->Width(Edge) + 400.0 cm.
+        using namespace TourContactSimInternal::Constants;
         for (int32 I = 0; I < RouteCount; ++I)
         {
             const FVector2D& P0 = Route.Points[I];
             const FVector2D& P1 = Route.Points[I + 1];
             const FVector2D SegD = P1 - P0;
             const double SegLenSq = SegD.SizeSquared();
-            if (SegLenSq <= 1.e-12) continue;
+            if (SegLenSq <= CorridorSegLenSqEps) continue;
             const double InvSegLenSq = 1.0 / SegLenSq;
 
             const double SegWidth = FMath::Max(Survey->Width(I), Survey->Width((I + 1) % RouteCount));
-            const double Margin = SegWidth + 450.0;
+            const double Margin = SegWidth + CorridorStampPadCm;
             const double MinX = FMath::Min(P0.X, P1.X) - Margin;
             const double MaxX = FMath::Max(P0.X, P1.X) + Margin;
             const double MinY = FMath::Min(P0.Y, P1.Y) - Margin;
             const double MaxY = FMath::Max(P0.Y, P1.Y) + Margin;
 
-            const int32 CxLo = FMath::FloorToInt32((MinX - 250.0) / 500.0);
-            const int32 CxHi = FMath::FloorToInt32((MaxX - 250.0) / 500.0) + 1;
-            const int32 CyLo = FMath::FloorToInt32((MinY - 250.0) / 500.0);
-            const int32 CyHi = FMath::FloorToInt32((MaxY - 250.0) / 500.0) + 1;
+            const int32 CxLo = FMath::FloorToInt32((MinX - CellHalfSizeCm) / CellSizeCm);
+            const int32 CxHi = FMath::FloorToInt32((MaxX - CellHalfSizeCm) / CellSizeCm) + 1;
+            const int32 CyLo = FMath::FloorToInt32((MinY - CellHalfSizeCm) / CellSizeCm);
+            const int32 CyHi = FMath::FloorToInt32((MaxY - CellHalfSizeCm) / CellSizeCm) + 1;
 
             for (int32 Cy = CyLo; Cy <= CyHi; ++Cy)
             {
-                const double CellCenterY = double(Cy) * 500.0 + 250.0;
+                const double CellCenterY = double(Cy) * CellSizeCm + CellHalfSizeCm;
                 for (int32 Cx = CxLo; Cx <= CxHi; ++Cx)
                 {
                     const FIntPoint Key(Cx, Cy);
                     const TArray<int32>* FaceList = Field.Cells.Find(Key);
                     if (!FaceList || FaceList->IsEmpty()) continue;
 
-                    const FVector2D CellCenter(double(Cx) * 500.0 + 250.0, CellCenterY);
+                    const FVector2D CellCenter(double(Cx) * CellSizeCm + CellHalfSizeCm, CellCenterY);
                     const double T = FMath::Clamp(((CellCenter - P0) | SegD) * InvSegLenSq, 0.0, 1.0);
                     const FVector2D Closest = P0 + SegD * T;
                     const double DistSq = (CellCenter - Closest).SizeSquared();
@@ -952,7 +996,7 @@ struct FTourTiles
         {
             if (!MultiDeckCells.IsEmpty() && MultiDeckCells.Contains(Cand.Key)) continue;
             const double Dist = FMath::Sqrt(Cand.BestDistSq);
-            if (Dist - Survey->Width(Cand.BestEdge) > 400.0) continue;
+            if (Dist - Survey->Width(Cand.BestEdge) > CorridorMaxBeyondCm) continue;
             FWorkItem& W = WorkItems.AddDefaulted_GetRef();
             W.Key = Cand.Key;
             W.FaceList = Cand.FaceList;
@@ -1004,16 +1048,18 @@ struct FTourTiles
             return;
         }
 
+        using namespace TourContactSimInternal::Constants;
         for (const auto& Pair : Field.Cells)
         {
             const FIntPoint CellKey = Pair.Key;
             const TArray<int32>& FaceList = Pair.Value;
             if (FaceList.IsEmpty()) continue;
 
-            const FVector2D CellCenter(double(CellKey.X) * 500.0 + 250.0, double(CellKey.Y) * 500.0 + 250.0);
+            const FVector2D CellCenter(double(CellKey.X) * CellSizeCm + CellHalfSizeCm,
+                double(CellKey.Y) * CellSizeCm + CellHalfSizeCm);
             const TourDrive::FProjection CellPatch = Route.Project(CellCenter);
             const double CellCenterBeyond = CellPatch.Distance - Survey->Width(CellPatch.Edge);
-            if (CellCenterBeyond > 400.0) continue;
+            if (CellCenterBeyond > CorridorMaxBeyondCm) continue;
 
             FAsphaltCell Cell;
             if (EvaluateAsphaltCell(CellKey, FaceList, CellPatch, Cell))
@@ -1027,16 +1073,19 @@ struct FTourTiles
 
     double Sample(FVector P, int32 Edge, double& Beyond) const
     {
-        P *= 100.;
+        using namespace TourContactSimInternal::Constants;
+        P *= MToCm;
         const auto Patch = Route.Project3D(P, Edge);
         Beyond = Patch.Distance - Survey->Width(Patch.Edge);
         bool bField = false;
         const double FallbackM = Survey->FallbackHeightM(P.X, P.Y, bField);
         const bool bMultiDeck = !MultiDeckCells.IsEmpty()
             && MultiDeckCells.Contains(TourContactGeometry::FTriangleField::Key(P));
-        const double MaxSurfaceZCm = bMultiDeck ? (P.Z + TourContactSim::MultiDeckCeilingMarginCm) : 1.e18;
+        const double MaxSurfaceZCm = bMultiDeck
+            ? (P.Z + TourContactSim::MultiDeckCeilingMarginCm)
+            : TourContactGeometry::Constants::UnboundedSurfaceZCm;
         bool bHit = false;
-        return Field.SamplePointM(P * .01, FallbackM, bHit, false, MaxSurfaceZCm);
+        return Field.SamplePointM(P * CmToM, FallbackM, bHit, false, MaxSurfaceZCm);
     }
 
     // Active-overhaul surface classification matching physical 3D concrete kerb envelope
@@ -1044,8 +1093,9 @@ struct FTourTiles
     // 0 dry asphalt, 2 kerb, 3 grass, 4 gravel, 5 paved runoff (TourTire::ESurface indices).
     int32 Classify(FVector Point, int32 Edge, double Beyond) const
     {
-        if (Beyond <= 1.e-6) return int32(TourTire::ESurface::DryAsphalt);
-        const FVector Pcm = Point * 100.;
+        using namespace TourContactSimInternal::Constants;
+        if (Beyond <= ActiveGateEps) return int32(TourTire::ESurface::DryAsphalt);
+        const FVector Pcm = Point * MToCm;
         const FVector2D Cm(Pcm.X, Pcm.Y);
         const auto Patch = Route.Project3D(Pcm, Edge);
         const double Across = FVector2D::CrossProduct(Patch.Tangent, Cm - Patch.Point);
@@ -1058,7 +1108,8 @@ struct FTourTiles
     int32 ClassifyLocal(const FVector& PointM, const TourDrive::FProjection& Patch, int32 /*Edge*/, double& OutBeyond,
         bool bIncludePaintedLine = false) const
     {
-        const double Cx = PointM.X * 100., Cy = PointM.Y * 100.;
+        using namespace TourContactSimInternal::Constants;
+        const double Cx = PointM.X * MToCm, Cy = PointM.Y * MToCm;
         const double Dx = Cx - Patch.Point.X, Dy = Cy - Patch.Point.Y;
         const double Along = Patch.Along + Dx * Patch.Tangent.X + Dy * Patch.Tangent.Y;
         const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Dx, Dy));
@@ -1070,8 +1121,9 @@ struct FTourTiles
 
     double LocalBeyondCm(const FVector& PointM, const TourDrive::FProjection& Patch, double EdgeHalfWidthCm) const
     {
-        const double Dx = PointM.X * 100. - Patch.Point.X;
-        const double Dy = PointM.Y * 100. - Patch.Point.Y;
+        using namespace TourContactSimInternal::Constants;
+        const double Dx = PointM.X * MToCm - Patch.Point.X;
+        const double Dy = PointM.Y * MToCm - Patch.Point.Y;
         const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(Dx, Dy));
         return FMath::Abs(Across) - EdgeHalfWidthCm;
     }
@@ -1099,7 +1151,8 @@ struct FTourTiles
         R = R.GetSafeNormal();
         if (R.IsNearlyZero()) R = FVector2D(-L.Y, L.X);
 
-        const double HL = HalfLengthM * 100., HW = HalfWidthM * 100.;
+        using namespace TourContactSimInternal::Constants;
+        const double HL = HalfLengthM * MToCm, HW = HalfWidthM * MToCm;
         const double ExtX = FMath::Abs(L.X) * HL + FMath::Abs(R.X) * HW;
         const double ExtY = FMath::Abs(L.Y) * HL + FMath::Abs(R.Y) * HW;
 
@@ -1125,9 +1178,10 @@ struct FTourTiles
             const double MaxDeltaU = FMath::Abs(dUL) + FMath::Abs(dUR);
             const double MaxDeltaV = FMath::Abs(dVL) + FMath::Abs(dVR);
             const double MaxDeltaUV = FMath::Abs(dUL + dVL) + FMath::Abs(dUR + dVR);
-            if (Uc - MaxDeltaU >= 1.e-7 && Vc - MaxDeltaV >= 1.e-7 && (Uc + Vc) + MaxDeltaUV <= 1.0 - 1.e-7)
+            if (Uc - MaxDeltaU >= FullContainmentBaryEps && Vc - MaxDeltaV >= FullContainmentBaryEps &&
+                (Uc + Vc) + MaxDeltaUV <= 1.0 - FullContainmentBaryEps)
             {
-                const double CenterHeightM = (F.A.Z + Uc * F.AB.Z + Vc * F.AC.Z) * 0.01;
+                const double CenterHeightM = (F.A.Z + Uc * F.AB.Z + Vc * F.AC.Z) * CmToM;
                 Out.CenterHeightM = CenterHeightM;
                 Out.CenterSurfaceKind = 0;
                 Out.bOverlapHit = true;
@@ -1198,11 +1252,12 @@ struct FTourTiles
             CandPtr = LocalCands;
         }
 
-        const double RectArea = 4. * HL * HW;
+        const double RectArea = TourContactGeometry::Constants::RectAreaMultiplier * HL * HW;
         double Covered = 0.;
-        double CenterBestCm = -1.e18;
+        double CenterBestCm = -TourContactGeometry::Constants::UnboundedSurfaceZCm;
         bool bCenterHit = false;
-        double MinH = 1.e9, MaxH = -1.e9;
+        double MinH = TourContactGeometry::Constants::HeightBoundsInitM;
+        double MaxH = -TourContactGeometry::Constants::HeightBoundsInitM;
         int32 SeamTrisTested = 0;
         Out.Count = 0;
 
@@ -1217,15 +1272,19 @@ struct FTourTiles
             }
 
             // Evaluate exact center height on any candidate containing Ccm.
-            if (Ccm.X >= F.MinXY.X - .001 && Ccm.X <= F.MaxXY.X + .001 &&
-                Ccm.Y >= F.MinXY.Y - .001 && Ccm.Y <= F.MaxXY.Y + .001)
+            if (Ccm.X >= F.MinXY.X - TourContactGeometry::Constants::PointAabbPadCm &&
+                Ccm.X <= F.MaxXY.X + TourContactGeometry::Constants::PointAabbPadCm &&
+                Ccm.Y >= F.MinXY.Y - TourContactGeometry::Constants::PointAabbPadCm &&
+                Ccm.Y <= F.MaxXY.Y + TourContactGeometry::Constants::PointAabbPadCm)
             {
                 const FVector Dc = Ccm - F.A;
                 const double Uc = (Dc ^ F.AC).Z * F.Inv;
-                if (Uc >= -1.e-8 && Uc <= 1.00000001)
+                if (Uc >= TourContactGeometry::Constants::BarycentricMinEps &&
+                    Uc <= TourContactGeometry::Constants::BarycentricMaxEps)
                 {
                     const double Vc = (F.AB ^ Dc).Z * F.Inv;
-                    if (Vc >= -1.e-8 && Uc + Vc <= 1.00000001)
+                    if (Vc >= TourContactGeometry::Constants::BarycentricMinEps &&
+                        Uc + Vc <= TourContactGeometry::Constants::BarycentricMaxEps)
                     {
                         CenterBestCm = FMath::Max(CenterBestCm, F.A.Z + Uc * F.AB.Z + Vc * F.AC.Z);
                         bCenterHit = true;
@@ -1265,13 +1324,13 @@ struct FTourTiles
                 Area2 += A.U * B.V - B.U * A.V;
             }
             const double Area = FMath::Abs(Area2) * .5;
-            if (Area < 1.e-5) continue;
+            if (Area < TourContactGeometry::Constants::MinClipAreaCm2) continue;
             const double Frac = FMath::Clamp(Area / RectArea, 0., 1.);
             if (Frac <= 0.) continue;
 
             double Cx = 0., Cy = 0.;
-            const double Denom = 3. * Area2;
-            if (FMath::Abs(Denom) > 1.e-12)
+            const double Denom = TourContactGeometry::Constants::ShoelaceCentroidDivisor * Area2;
+            if (FMath::Abs(Denom) > TourContactGeometry::Constants::ShoelaceDenomEps)
             {
                 for (int32 I = 0; I < Count; ++I)
                 {
@@ -1296,12 +1355,12 @@ struct FTourTiles
             const double BaryU = (DC ^ F.AC).Z * F.Inv;
             const double BaryV = (F.AB ^ DC).Z * F.Inv;
             const double Cz = F.A.Z + BaryU * F.AB.Z + BaryV * F.AC.Z;
-            const double HeightM = Cz * .01;
-            if (HeightM < -1000.) continue;
+            const double HeightM = Cz * CmToM;
+            if (HeightM < TourContactGeometry::Constants::InvalidSampleHeightM) continue;
 
             TourContactGeometry::FFootprintSample S;
-            S.AlongM = Cx * .01;
-            S.LateralM = Cy * .01;
+            S.AlongM = Cx * CmToM;
+            S.LateralM = Cy * CmToM;
             S.HeightM = HeightM;
             S.Ground = FVector(CenterM.X + L.X * S.AlongM + R.X * S.LateralM,
                 CenterM.Y + L.Y * S.AlongM + R.Y * S.LateralM, HeightM);
@@ -1323,13 +1382,13 @@ struct FTourTiles
             Covered += Frac;
         }
 
-        if (!bCenterHit || Out.Count <= 0 || Covered < 1.0 - 1.e-5)
+        if (!bCenterHit || Out.Count <= 0 || Covered < 1.0 - FastPathFullCoverageTol)
         {
             Out.Count = 0;
             return false;
         }
 
-        Out.CenterHeightM = CenterBestCm * 0.01;
+        Out.CenterHeightM = CenterBestCm * CmToM;
         Out.CenterSurfaceKind = 0;
         Out.bOverlapHit = true;
         Out.bFieldCoverage = Survey->GroundFallbackBoundsCm.bIsValid
@@ -1347,11 +1406,12 @@ struct FTourTiles
         const TourWetness::FTourWetnessSnapshot* WetnessSnapshot = nullptr,
         TourBrakeSurface::FSubstepWetContact* OutWet = nullptr) const
     {
+        using namespace TourContactSimInternal::Constants;
         if (bOutUsedFastPath) *bOutUsedFastPath = false;
         Out = TourContactGeometry::FFootprint();
         Out.Center = CenterM; Out.LongAxis = LongAxis; Out.LatAxis = LatAxis;
         Out.HalfLengthM = HalfLengthM; Out.HalfWidthM = HalfWidthM;
-        const FVector Ccm = CenterM * 100.0;
+        const FVector Ccm = CenterM * MToCm;
         const auto CenterPatch = Route.Project3D(Ccm, Edge);
         const double EdgeHalfWidthCm = Survey->Width(CenterPatch.Edge);
         Out.CenterBeyond = CenterPatch.Distance - EdgeHalfWidthCm;
@@ -1381,7 +1441,7 @@ struct FTourTiles
 
         if (bAllowFastPath && !bMultiDeck && Out.CenterBeyond < TourContactSim::FlatAsphaltFastPathMarginCm)
         {
-            const double PatchRadiusCm = FMath::Sqrt(HalfLengthM * HalfLengthM + HalfWidthM * HalfWidthM) * 100.0;
+            const double PatchRadiusCm = FMath::Sqrt(HalfLengthM * HalfLengthM + HalfWidthM * HalfWidthM) * MToCm;
             if (Out.CenterBeyond + PatchRadiusCm < TourContactSim::FlatAsphaltMaxCornerBeyondCm)
             {
                 if (TryQueryFootprintFastAsphalt(CenterM, Ccm, LongAxis, LatAxis,
@@ -1410,7 +1470,9 @@ struct FTourTiles
 
         bool bField = false;
         const double DefaultM = Survey->FallbackHeightM(Ccm.X, Ccm.Y, bField);
-        const double MaxSurfaceZCm = bMultiDeck ? (Ccm.Z + TourContactSim::MultiDeckCeilingMarginCm) : 1.e18;
+        const double MaxSurfaceZCm = bMultiDeck
+            ? (Ccm.Z + TourContactSim::MultiDeckCeilingMarginCm)
+            : TourContactGeometry::Constants::UnboundedSurfaceZCm;
         bool bHit = false;
         Out.CenterHeightM = Field.SamplePointM(CenterM, DefaultM, bHit, true, MaxSurfaceZCm);
         double CenterBeyondSample = 0.;
@@ -1420,7 +1482,8 @@ struct FTourTiles
         Out.bOverlapHit = RR.bSweptHit;
         Out.bFieldCoverage = bField;
         Out.TrianglesTested = RR.TrianglesTested;
-        double MinH = 1.e9, MaxH = -1.e9;
+        double MinH = TourContactGeometry::Constants::HeightBoundsInitM;
+        double MaxH = -TourContactGeometry::Constants::HeightBoundsInitM;
         double PaintW = 0.0, TotalSampleW = 0.0;
         for (int32 K = 0; K < RR.Count && Out.Count < TourContactGeometry::MaxFootprintSamples; ++K)
         {
@@ -1442,7 +1505,7 @@ struct FTourTiles
         }
         if (bWetSnapActive && OutWet != nullptr)
         {
-            OutWet->PaintFraction = (TotalSampleW > 1.e-9)
+            OutWet->PaintFraction = (TotalSampleW > PaintWeightSumEps)
                 ? FMath::Clamp(PaintW / TotalSampleW, 0.0, 1.0)
                 : TourContactSim::ComputePaintedLineFraction(
                     *Survey, CenterPatch.Along, CenterAcrossCm, EdgeHalfWidthCm, Out.CenterBeyond);
@@ -1753,7 +1816,7 @@ class FTourContactBatchCallback final
                 FStepCarHandle& CH = StepCars.AddDefaulted_GetRef();
                 CH.Handle = PrimaryHandle;
                 CH.JobIdx = JobIdx;
-                CH.MassKg = FMath::Max(100.0, In.Vehicle.Profile.MassKg);
+                CH.MassKg = FMath::Max(TourCollisionModel::MinValidMassKg, In.Vehicle.Profile.MassKg);
                 CH.CgOffsetCm = In.CgOffsetCm;
             }
             if (In.ColliderProxy && In.ColliderProxy != In.Proxy)
@@ -1765,7 +1828,7 @@ class FTourContactBatchCallback final
                         FStepCarHandle& CH = StepCars.AddDefaulted_GetRef();
                         CH.Handle = ExtraHandle;
                         CH.JobIdx = JobIdx;
-                        CH.MassKg = FMath::Max(100.0, In.Vehicle.Profile.MassKg);
+                        CH.MassKg = FMath::Max(TourCollisionModel::MinValidMassKg, In.Vehicle.Profile.MassKg);
                         CH.CgOffsetCm = In.CgOffsetCm;
                     }
                 }
@@ -1915,9 +1978,10 @@ class FTourContactBatchCallback final
                                 : KerbNm;
                             if (Step.Power.bBrakeAbsActive)
                             {
-                                const double Duty = FMath::Clamp(.25 * (Step.Power.Wheel[0].BrakeAbsDuty +
+                                const double Duty = FMath::Clamp(TourContactSimInternal::Constants::QuarterMeanWeight *
+                                    (Step.Power.Wheel[0].BrakeAbsDuty +
                                     Step.Power.Wheel[1].BrakeAbsDuty + Step.Power.Wheel[2].BrakeAbsDuty +
-                                    Step.Power.Wheel[3].BrakeAbsDuty), .15, 1.);
+                                    Step.Power.Wheel[3].BrakeAbsDuty), TourContactSimInternal::Constants::FfbAbsMinDutyClamp, 1.);
                                 const double Hz = TourContactSim::FfbAbsBaseHz + TourContactSim::FfbAbsSpanHz * Duty;
                                 Snap.AbsPulseNm = TourContactSim::FfbAbsPulseMaxNm * Duty * FMath::Sin(NowS * 2. * UE_DOUBLE_PI * Hz);
                             }
@@ -1959,7 +2023,7 @@ class FTourContactBatchCallback final
 
             Out.Battery = State.Battery;
             Out.Vehicle = State.Vehicle;
-            Out.Us = (FPlatformTime::Seconds() - CarStart) * 1.e6;
+            Out.Us = (FPlatformTime::Seconds() - CarStart) * TourContactSimInternal::Constants::SecToUs;
         };
 
         // 1-car solo fast path: zero ParallelFor dispatch overhead when NumJobs == 1.
@@ -1988,7 +2052,7 @@ class FTourContactBatchCallback final
             {
                 FVector DampLinearImpulseNS = FVector::ZeroVector;
                 FVector DampDeltaAngVelRadS = FVector::ZeroVector;
-                const FVector CurVelMps(Job.Body->GetV() * 0.01);
+                const FVector CurVelMps(Job.Body->GetV() * TourContactSimInternal::Constants::CmToM);
                 const FVector CurAngVelRadS(Job.Body->GetW());
                 const FQuat CurRot(Job.Body->GetR());
                 if (TourCollisionModel::ComputePostImpactDampingStep(
@@ -1998,7 +2062,7 @@ class FTourContactBatchCallback final
                     if (!DampLinearImpulseNS.IsNearlyZero())
                     {
                         Job.Body->SetLinearImpulse(
-                            Job.Body->LinearImpulse() + Chaos::FVec3(DampLinearImpulseNS * 100.0), false, false);
+                            Job.Body->LinearImpulse() + Chaos::FVec3(DampLinearImpulseNS * TourContactSimInternal::Constants::MToCm), false, false);
                     }
                     if (!DampDeltaAngVelRadS.IsNearlyZero())
                     {
@@ -2011,7 +2075,7 @@ class FTourContactBatchCallback final
             TourCollisionModel::StepTyreCrushInactivity(State.TyreCrush, Dt);
         }
 
-        const double BatchWallUs = (FPlatformTime::Seconds() - BatchStart) * 1.e6;
+        const double BatchWallUs = (FPlatformTime::Seconds() - BatchStart) * TourContactSimInternal::Constants::SecToUs;
         BatchOut.BatchWallUs = BatchWallUs;
         for (int32 JobIdx = 0; JobIdx < NumJobs; ++JobIdx)
         {
@@ -2084,7 +2148,7 @@ class FTourContactBatchCallback final
                 ? 0.5 * ((P0.Z + Car0->CgOffsetCm) + (P1.Z + Car1->CgOffsetCm))
                 : (Car0 ? (P0.Z + Car0->CgOffsetCm) : (P1.Z + Car1->CgOffsetCm));
 
-            const FVector VrelMps = (V0 - V1) * 0.01;
+            const FVector VrelMps = (V0 - V1) * TourContactSimInternal::Constants::CmToM;
             const double StepDt = GetDeltaTime_Internal();
             double BestClosingVnMps = 0.0;
             double BestTangentialVtMps = 0.0;
@@ -2092,7 +2156,7 @@ class FTourContactBatchCallback final
             FVector BestWorldPointCm = Car0 ? P0 : P1;
             FVector BestEffNormal = FVector::ForwardVector;
             double DeepestPenCm = 0.0;
-            double MinSeparationCm = 1.e9;
+            double MinSeparationCm = TourContactGeometry::Constants::HeightBoundsInitM;
             bool bHasActivePoint = false;
 
             const bool bIsTyrePair = (Surface == ECollisionSurface::TyreBarrier) && ((Car0 != nullptr) != (Car1 != nullptr));
@@ -2157,7 +2221,7 @@ class FTourContactBatchCallback final
                 {
                     const double MidZ = 0.5 * (double(Loc0.Z) + double(Loc1.Z));
                     const double DeltaZ = TourCollisionModel::ComputeContactHeightPullDeltaZCm(MidZ, TargetCgZCm);
-                    if (FMath::Abs(DeltaZ) > 1.e-3)
+                    if (FMath::Abs(DeltaZ) > TourContactSimInternal::Constants::ContactHeightPullMinDeltaCm)
                     {
                         Loc0.Z += DeltaZ;
                         Loc1.Z += DeltaZ;
@@ -2173,7 +2237,7 @@ class FTourContactBatchCallback final
                 // WorldNormal points away from Particle 1 toward Particle 0 -> closing speed = -(V0-V1).N.
                 const double Vn = FMath::Max(0.0, -(VrelMps | EffN));
                 const double Vt = (VrelMps - EffN * (VrelMps | EffN)).Size();
-                const double Score = Vn + 0.25 * Vt;
+                const double Score = Vn + TourCollisionModel::TangentialSeverityWeight * Vt;
                 if (Score > BestPointScore)
                 {
                     BestPointScore = Score;
@@ -2203,7 +2267,7 @@ class FTourContactBatchCallback final
             // 5. Record pre-solve kinematics & peak contact metadata BEFORE viscoelastic crush velocity
             // modification so FTourCollisionEvent captures the true total frame DeltaV.
             // Distinguish genuine physical contact from Chaos speculative broadphase pairs (Phi > 1 cm & separating).
-            const bool bPairRealTouch = (DeepestPenCm > 0.0) || (MinSeparationCm <= 1.0 && BestClosingVnMps > 0.05);
+            const bool bPairRealTouch = (DeepestPenCm > 0.0) || (MinSeparationCm <= 1.0 && BestClosingVnMps > TourContactSimInternal::Constants::RealTouchMinClosingVnMps);
             auto RecordCarContact = [&](const FStepCarHandle* Car, const FVector& CarPosCm,
                 const FVector& CarVelCmS, const FQuat& CarRot, double OtherMassKg)
             {
@@ -2215,7 +2279,7 @@ class FTourContactBatchCallback final
                     SC.PreSolveVelCmS = CarVelCmS;
                     SC.PreSolveRot = CarRot;
                 }
-                const FVector LocalPtM = CarRot.UnrotateVector((BestWorldPointCm - CarPosCm) * 0.01);
+                const FVector LocalPtM = CarRot.UnrotateVector((BestWorldPointCm - CarPosCm) * TourContactSimInternal::Constants::CmToM);
                 SC.Contacts.Record(LocalPtM, BestClosingVnMps, BestTangentialVtMps,
                     OtherMassKg, Surface, bPairRealTouch);
                 bAnyStepContact = true;
@@ -2237,12 +2301,12 @@ class FTourContactBatchCallback final
                 WallOutN = WallOutN.GetSafeNormal();
                 if (!WallOutN.IsNearlyZero())
                 {
-                    const double InwardVnMps = -((CarVelCmS * 0.01) | WallOutN);
+                    const double InwardVnMps = -((CarVelCmS * TourContactSimInternal::Constants::CmToM) | WallOutN);
                     if (!Crush.bActive && InwardVnMps > TourCollisionModel::TyreCrushEngageVnMps)
                     {
                         Crush.bActive = true;
                         Crush.WallOutNormal = WallOutN;
-                        Crush.MaxPenM = DeepestPenCm * 0.01;
+                        Crush.MaxPenM = DeepestPenCm * TourContactSimInternal::Constants::CmToM;
                         Crush.PeakClosingVnMps = InwardVnMps;
                         Crush.TimeSinceContactS = 0.0;
                     }
@@ -2253,18 +2317,18 @@ class FTourContactBatchCallback final
                         // along curved tyre-barrier arcs (dot > 0.35), while still rejecting opposite
                         // back-faces (< -0.30).
                         TourCollisionModel::UpdateTyreCrushWallOutNormal(Crush.WallOutNormal, WallOutN, StepDt);
-                        const double PenM = DeepestPenCm * 0.01;
+                        const double PenM = DeepestPenCm * TourContactSimInternal::Constants::CmToM;
                         Crush.MaxPenM = FMath::Max(Crush.MaxPenM, PenM);
-                        const double LockedInwardVnMps = -((CarVelCmS * 0.01) | Crush.WallOutNormal);
+                        const double LockedInwardVnMps = -((CarVelCmS * TourContactSimInternal::Constants::CmToM) | Crush.WallOutNormal);
                         Crush.PeakClosingVnMps = FMath::Max(Crush.PeakClosingVnMps, FMath::Max(0.0, LockedInwardVnMps));
 
                         const double AllowedOffsetM = TourCollisionModel::ComputeTyreCrushAllowedOffsetM(Crush.PeakClosingVnMps);
                         // While compressing inward, allow smooth travel up to AllowedOffsetM backed by rigid core.
                         // Once stopped/unloading, hold the crushed tyre pocket depth so Chaos never springs back!
-                        const double TargetPenM = (LockedInwardVnMps > 0.05)
+                        const double TargetPenM = (LockedInwardVnMps > TourContactSimInternal::Constants::TyreCrushActiveVnMps)
                             ? AllowedOffsetM
                             : FMath::Min(AllowedOffsetM, FMath::Max(PenM, Crush.MaxPenM));
-                        const double TargetSepCm = -TargetPenM * 100.0;
+                        const double TargetSepCm = -TargetPenM * TourContactSimInternal::Constants::MToCm;
                         for (int32 PtIdx = 0; PtIdx < NumPts; ++PtIdx)
                         {
                             if (!Pair.IsContactPointDisabled(PtIdx))
@@ -2282,13 +2346,13 @@ class FTourContactBatchCallback final
                         // early and slide past a thin trimesh ribbon.
                         if (StepContacts.IsValidIndex(TyreCar->JobIdx)
                             && !StepContacts[TyreCar->JobIdx].bTyreCrushAppliedThisStep
-                            && LockedInwardVnMps > 0.05)
+                            && LockedInwardVnMps > TourContactSimInternal::Constants::TyreCrushActiveVnMps)
                         {
-                            FVector WorldVelMps = CarVelCmS * 0.01;
+                            FVector WorldVelMps = CarVelCmS * TourContactSimInternal::Constants::CmToM;
                             if (TourCollisionModel::ApplyTyreCrushVelocityStep(
                                 WorldVelMps, Crush.WallOutNormal, PenM, TyreCar->MassKg, StepDt))
                             {
-                                Pair.ModifyParticleVelocity(Chaos::FVec3(WorldVelMps * 100.0), TyreCarIdx);
+                                Pair.ModifyParticleVelocity(Chaos::FVec3(WorldVelMps * TourContactSimInternal::Constants::MToCm), TyreCarIdx);
                                 StepContacts[TyreCar->JobIdx].bTyreCrushAppliedThisStep = true;
                             }
                         }
@@ -2322,8 +2386,9 @@ class FTourContactBatchCallback final
             const FQuat BodyRot(Body->GetR());
 
             // Skip speculative non-touching Chaos pairs that produced no physical contact impulse.
-            const FVector RawWorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * 0.01;
-            const bool bRealContact = SC.Contacts.HasAnyRealTouch() || SC.bTyreCrushAppliedThisStep || (RawWorldDeltaVMps.Size() > 0.05);
+            const FVector RawWorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * TourContactSimInternal::Constants::CmToM;
+            const bool bRealContact = SC.Contacts.HasAnyRealTouch() || SC.bTyreCrushAppliedThisStep ||
+                (RawWorldDeltaVMps.Size() > TourContactSimInternal::Constants::PostSolveDeltaVTouchMps);
             if (!bRealContact)
             {
                 SC.Reset();
@@ -2343,7 +2408,7 @@ class FTourContactBatchCallback final
             }
 
             // Populate lock-free POD FTourCollisionEvent PT->GT telemetry from per-category summary.
-            const FVector WorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * 0.01;
+            const FVector WorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * TourContactSimInternal::Constants::CmToM;
             const FTourCollisionEvent Ev = SC.Contacts.BuildCollisionEvent(
                 SC.PreSolveRot.UnrotateVector(WorldDeltaVMps));
 
@@ -2416,7 +2481,7 @@ public:
                 {
                     ++Stats.ActiveManagers;
                     Stats.RegisteredCars += Pinned->Slots.Num();
-                    Stats.LastBatchWallMs = FMath::Max(Stats.LastBatchWallMs, Pinned->LastBatchWallUs * 0.001);
+                    Stats.LastBatchWallMs = FMath::Max(Stats.LastBatchWallMs, Pinned->LastBatchWallUs * TourContactSimInternal::Constants::UsToMs);
                     Stats.LastBatchCars = FMath::Max(Stats.LastBatchCars, Pinned->LastBatchCars);
                 }
             }
@@ -3142,7 +3207,7 @@ bool FTourContactSim::Begin(bool Active, int32 Edge, const TourContact::FControl
     Input.Vehicle = Car.TireState;
     Input.Policy = Policy;
     Input.Epoch = Epoch;
-    Input.Gravity = Car.GetWorld()->GetGravityZ() * .01;
+    Input.Gravity = Car.GetWorld()->GetGravityZ() * TourContactSimInternal::Constants::CmToM;
     Input.CgOffsetCm = TourCollisionModel::ComputePhysicalCgOffsetCm(Car.TireState.Profile.CgHeightM);
     Input.FfbChannel = FfbChannel;
     Input.FfbGain = FfbGain;
@@ -3191,8 +3256,8 @@ void FTourContactSim::Finish(double Dt)
         SubstepsLast = Steps;
         SubstepsFrame += Steps;
         ++CallbacksLast;
-        CallbackDtMs = Frame.Seconds * 1000.;
-        BatchWallMsLast += Frame.BatchWallUs * 0.001;
+        CallbackDtMs = Frame.Seconds * TourContactSimInternal::Constants::SecToMs;
+        BatchWallMsLast += Frame.BatchWallUs * TourContactSimInternal::Constants::UsToMs;
         BatchCarsLast = Frame.BatchCars;
         Count += Steps;
         Time += Frame.Seconds;
@@ -3212,7 +3277,7 @@ void FTourContactSim::Finish(double Dt)
             }
             bHaveSlipTelemetry = true;
         }
-        InnerStepMs = Frame.SubstepH * 1000.;
+        InnerStepMs = Frame.SubstepH * TourContactSimInternal::Constants::SecToMs;
         bSolverClamped = Frame.bClamped;
         if (Frame.bClamped)
         {
@@ -3242,7 +3307,9 @@ void FTourContactSim::Finish(double Dt)
                 if (!P.Supported) { Lost[I] = true; continue; }
                 ++Hits[I];
 #if WITH_DEV_AUTOMATION_TESTS
-                if (Car.GroundCheck) Car.GroundCheck->Support(I, 100. * P.Ground, 100. * P.Travel);
+                if (Car.GroundCheck) Car.GroundCheck->Support(I,
+                    TourContactSimInternal::Constants::MToCm * P.Ground,
+                    TourContactSimInternal::Constants::MToCm * P.Travel);
 #endif
             }
             const auto& P = Frame.Samples[Steps - 1][I];
@@ -3250,7 +3317,7 @@ void FTourContactSim::Finish(double Dt)
             Amount[I] = 0.;
             if (P.Supported && P.Beyond > 0. && Patches[I].LoadN > 0.)
             {
-                const FVector PointCm = P.Ground * 100.;
+                const FVector PointCm = P.Ground * TourContactSimInternal::Constants::MToCm;
                 const auto Patch = Car.Route.Project3D(PointCm, Car.LastRoadEdge);
                 const double Across = FVector2D::CrossProduct(Patch.Tangent, FVector2D(PointCm.X, PointCm.Y) - Patch.Point);
                 const double HalfW = Tiles->Survey->Width(Patch.Edge);
@@ -3266,7 +3333,7 @@ void FTourContactSim::Finish(double Dt)
         Ledger.Scale(1. / LedgerWeight);
         for (int32 I = 0; I < 4; ++I) PatchInfo[I].Scale(1. / LedgerWeight);
     }
-    if (!Count || FMath::Abs(Time - Dt) > 1.e-5)
+    if (!Count || FMath::Abs(Time - Dt) > TourContactSimInternal::Constants::StepTimeMismatchTolS)
     {
         if (!Count && SkippedStale > 0) return;
         UE_LOG(LogTemp, Warning, TEXT("TOUR contact time mismatch step=%.6f frame=%.6f samples=%d"), Time, Dt, Count);
@@ -3282,8 +3349,9 @@ void FTourContactSim::Finish(double Dt)
     {
         if (!Lost[I]) ++Contacts;
         Slip = FMath::Max(Slip, FMath::Abs(Patches[I].SlipAngleRad));
-        Car.Spin[I] = FMath::Fmod(Car.Spin[I] + FMath::RadiansToDegrees(Radians[I]), 360.);
-        if (Car.Spin[I] < 0.f) Car.Spin[I] += 360.f;
+        Car.Spin[I] = FMath::Fmod(Car.Spin[I] + FMath::RadiansToDegrees(Radians[I]),
+            TourContactSimInternal::Constants::FullCircleDeg);
+        if (Car.Spin[I] < 0.f) Car.Spin[I] += TourContactSimInternal::Constants::FullCircleDegF;
         CornerSpinSpeeds[I] = float(FMath::Abs(Radians[I]) / Time);
 #if WITH_DEV_AUTOMATION_TESTS
         if (Car.GroundCheck) Car.GroundCheck->StepResult(I, Count, double(Hits[I]) / Count, Loads[I] / Time);

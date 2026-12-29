@@ -162,6 +162,27 @@ namespace TourCollisionModel
     // impulse-weighted contact centroid across simultaneous multi-car pileup pairs.
     inline constexpr double MultiContactCentroidWeightFloor   = 0.05; // m/s
 
+    // Named SI math / unit / geometry clamp constants (zero inline magic floats).
+    inline constexpr double MToCm                             = 100.0;  // cm/m, [Real] SI meters to Unreal centimetres
+    inline constexpr double GravityAccelMps2                  = 9.81;   // m/s^2, [Real] standard gravity
+    inline constexpr double SmoothStepCubicCoeff              = 3.0;    // dimensionless, [Real] Hermite smoothstep 3*t^2 - 2*t^3
+    inline constexpr double NormalLenSqEps                    = 1.0e-12;// dimensionless, [Tuned] unit-normal magnitude guard
+    inline constexpr double EnvelopeSpanEps                   = 1.0e-9; // dimensionless, [Tuned] saturation span denominator floor
+    inline constexpr double AngleSmallRadEps                  = 1.0e-6; // rad, [Tuned] slerp small-angle linear fallback threshold
+    inline constexpr double MinValidMassKg                    = 100.0;  // kg, [Tuned] minimum valid vehicle mass guard
+    inline constexpr double MinCrushSpeedMps                  = 1.0e-4; // m/s, [Tuned] active crush/scrub speed threshold
+    inline constexpr double TangentialSeverityWeight          = 0.25;   // dimensionless, [Tuned] scrape speed weight in collision severity
+    inline constexpr double FfbFallbackTorqueEpsNm            = 1.0e-6; // N*m, [Tuned] near-zero DeltaV FFB fallback threshold
+    inline constexpr double CentroidWeightSumEps              = 1.0e-9; // m/s, [Tuned] contact centroid denominator guard
+    inline constexpr double Su7DefaultFrontAxleXCm            = 155.0;  // cm, [Real] SU7 front axle X
+    inline constexpr double Su7DefaultRearAxleXCm             = 145.0;  // cm, [Real] SU7 rear axle X
+    inline constexpr double HullMinEndHalfWidthCm             = 20.0;   // cm, [Tuned] minimum nose/tail half-width clamp
+    inline constexpr double HullMinMidHalfWidthCm             = 30.0;   // cm, [Tuned] minimum mid-body half-width clamp
+    inline constexpr double HullEndTaperMinMarginCm           = 5.0;    // cm, [Tuned] minimum mid-to-end width taper margin
+    inline constexpr double HullMinUpperEndHalfWidthCm        = 12.0;   // cm, [Tuned] minimum upper nose/tail half-width clamp
+    inline constexpr double HullMinOverhangLengthCm           = 20.0;   // cm, [Tuned] minimum shoulder-to-end overhang span
+    inline constexpr double HullMinUpperOverhangMarginCm      = 5.0;    // cm, [Tuned] minimum upper shoulder-to-end overhang span
+
     struct FContactMaterialParams
     {
         double Restitution            = CarChassisRestitution;
@@ -175,7 +196,7 @@ namespace TourCollisionModel
     {
         if (!FMath::IsFinite(X) || Edge1 <= Edge0) return 0.0;
         const double T = FMath::Clamp((X - Edge0) / (Edge1 - Edge0), 0.0, 1.0);
-        return T * T * (3.0 - 2.0 * T);
+        return T * T * (SmoothStepCubicCoeff - 2.0 * T);
     }
 
     // Pure velocity-shaped Car<->Car restitution e(v_n).
@@ -211,7 +232,7 @@ namespace TourCollisionModel
             return FVector::ForwardVector;
         }
         const double LenSq = WorldNormal.SizeSquared();
-        if (LenSq <= 1.e-12)
+        if (LenSq <= NormalLenSqEps)
         {
             return FVector::ForwardVector;
         }
@@ -222,7 +243,7 @@ namespace TourCollisionModel
         }
         const double ClampedZ = FMath::Clamp(N.Z, -HorizontalNormalClampAbsNz, HorizontalNormalClampAbsNz);
         const double HorizLenSq = N.X * N.X + N.Y * N.Y;
-        if (HorizLenSq <= 1.e-12)
+        if (HorizLenSq <= NormalLenSqEps)
         {
             return N;
         }
@@ -246,7 +267,7 @@ namespace TourCollisionModel
         {
             return DefaultPhysicalCgOffsetCm;
         }
-        return FMath::Clamp(CgHeightM * 100.0 - ChassisActorOriginHeightCm,
+        return FMath::Clamp(CgHeightM * MToCm - ChassisActorOriginHeightCm,
             MinPhysicalCgOffsetCm, MaxPhysicalCgOffsetCm);
     }
 
@@ -269,7 +290,7 @@ namespace TourCollisionModel
         {
         case ECollisionSurface::CarChassis:
             Out.Restitution = ComputeCarCarRestitution(ClosingVnMps);
-            Out.RestitutionThresholdCmS = CarCarRestitutionZeroBelowMps * 100.0;
+            Out.RestitutionThresholdCmS = CarCarRestitutionZeroBelowMps * MToCm;
             Out.DynamicFriction = double(CarChassisFriction);
             Out.StaticFriction = double(CarChassisStaticFriction);
             break;
@@ -337,7 +358,7 @@ namespace TourCollisionModel
         {
             return Value;
         }
-        const double Span = FMath::Max(1.e-9, Limit - Knee);
+        const double Span = FMath::Max(EnvelopeSpanEps, Limit - Knee);
         const double Excess = (AbsVal - Knee) / Span;
         const double ClampedAbs = FMath::Min(Limit, Knee + Span * std::tanh(Excess));
         bOutModified = true;
@@ -353,7 +374,7 @@ namespace TourCollisionModel
         const FQuat& BodyRot,
         bool bHasBarrierContact)
     {
-        const double MaxVzCmS = (bHasBarrierContact ? BarrierMaxPostSolveVzMps : CarCarMaxPostSolveVzMps) * 100.0;
+        const double MaxVzCmS = (bHasBarrierContact ? BarrierMaxPostSolveVzMps : CarCarMaxPostSolveVzMps) * MToCm;
         const double MaxRollPitchRadS = bHasBarrierContact
             ? BarrierMaxPostSolveRollPitchRadS
             : CarCarMaxPostSolveRollPitchRadS;
@@ -452,8 +473,8 @@ namespace TourCollisionModel
     struct FChamferedHullSpec
     {
         double FrontNoseXCm       = Su7HullFrontNoseXCm;
-        double FrontShoulderXCm   = 155.0 + HullWheelbaseShoulderMarginCm;
-        double RearShoulderXCm    = -(145.0 + HullWheelbaseShoulderMarginCm);
+        double FrontShoulderXCm   = Su7DefaultFrontAxleXCm + HullWheelbaseShoulderMarginCm;
+        double RearShoulderXCm    = -(Su7DefaultRearAxleXCm + HullWheelbaseShoulderMarginCm);
         double RearTailXCm        = Su7HullRearTailXCm;
         double MidHalfWidthCm     = Su7HullMidHalfWidthCm;
         double FrontNoseTaperCm   = Su7HullFrontNoseTaperCm;
@@ -464,8 +485,8 @@ namespace TourCollisionModel
         double UpperSideInsetCm   = HullUpperSideInsetCm;
         double UpperEndInsetCm    = HullUpperEndInsetCm;
 
-        double FrontNoseHalfWidthCm() const { return FMath::Max(20.0, MidHalfWidthCm - FrontNoseTaperCm); }
-        double RearTailHalfWidthCm() const { return FMath::Max(20.0, MidHalfWidthCm - RearTailTaperCm); }
+        double FrontNoseHalfWidthCm() const { return FMath::Max(HullMinEndHalfWidthCm, MidHalfWidthCm - FrontNoseTaperCm); }
+        double RearTailHalfWidthCm() const { return FMath::Max(HullMinEndHalfWidthCm, MidHalfWidthCm - RearTailTaperCm); }
     };
 
     // Pure deterministic 16-vertex boat-tapered chamfered convex hull generator (CG-local cm).
@@ -473,18 +494,18 @@ namespace TourCollisionModel
     // followed by 8 inward-sloped upper-shoulder vertices at Z=+32 cm (-8 cm side inset).
     inline TArray<FVector> BuildChamferedHullVertices(const FChamferedHullSpec& Spec)
     {
-        const double MidY = FMath::Max(30.0, Spec.MidHalfWidthCm);
-        const double FrontY = FMath::Clamp(Spec.FrontNoseHalfWidthCm(), 20.0, MidY - 5.0);
-        const double RearY = FMath::Clamp(Spec.RearTailHalfWidthCm(), 20.0, MidY - 5.0);
+        const double MidY = FMath::Max(HullMinMidHalfWidthCm, Spec.MidHalfWidthCm);
+        const double FrontY = FMath::Clamp(Spec.FrontNoseHalfWidthCm(), HullMinEndHalfWidthCm, MidY - HullEndTaperMinMarginCm);
+        const double RearY = FMath::Clamp(Spec.RearTailHalfWidthCm(), HullMinEndHalfWidthCm, MidY - HullEndTaperMinMarginCm);
 
-        const double UpMidY = FMath::Max(20.0, MidY - Spec.UpperSideInsetCm);
-        const double UpFrontY = FMath::Max(12.0, FrontY - Spec.UpperSideInsetCm);
-        const double UpRearY = FMath::Max(12.0, RearY - Spec.UpperSideInsetCm);
+        const double UpMidY = FMath::Max(HullMinEndHalfWidthCm, MidY - Spec.UpperSideInsetCm);
+        const double UpFrontY = FMath::Max(HullMinUpperEndHalfWidthCm, FrontY - Spec.UpperSideInsetCm);
+        const double UpRearY = FMath::Max(HullMinUpperEndHalfWidthCm, RearY - Spec.UpperSideInsetCm);
 
-        const double FrontShX = FMath::Min(Spec.FrontShoulderXCm, Spec.FrontNoseXCm - 20.0);
-        const double RearShX = FMath::Max(Spec.RearShoulderXCm, Spec.RearTailXCm + 20.0);
-        const double UpFrontX = FMath::Max(FrontShX + 5.0, Spec.FrontNoseXCm - Spec.UpperEndInsetCm);
-        const double UpRearX = FMath::Min(RearShX - 5.0, Spec.RearTailXCm + Spec.UpperEndInsetCm);
+        const double FrontShX = FMath::Min(Spec.FrontShoulderXCm, Spec.FrontNoseXCm - HullMinOverhangLengthCm);
+        const double RearShX = FMath::Max(Spec.RearShoulderXCm, Spec.RearTailXCm + HullMinOverhangLengthCm);
+        const double UpFrontX = FMath::Max(FrontShX + HullMinUpperOverhangMarginCm, Spec.FrontNoseXCm - Spec.UpperEndInsetCm);
+        const double UpRearX = FMath::Min(RearShX - HullMinUpperOverhangMarginCm, Spec.RearTailXCm + Spec.UpperEndInsetCm);
 
         TArray<FVector> Verts;
         Verts.Reserve(ChamferedHullVertexCount);
@@ -587,7 +608,7 @@ namespace TourCollisionModel
         }
         const double Alpha = FMath::Clamp(1.0 - FMath::Exp(-DtS / TyreCrushNormalSlerpTauS), 0.0, 1.0);
         const double Theta = FMath::Acos(CosTheta);
-        if (Theta < 1.e-6)
+        if (Theta < AngleSmallRadEps)
         {
             InOutWallOutNormal = Target;
             return true;
@@ -653,7 +674,7 @@ namespace TourCollisionModel
         double MassKg,
         double DtS)
     {
-        if (DtS <= 0.0 || MassKg <= 100.0 || !FMath::IsFinite(DepthM))
+        if (DtS <= 0.0 || MassKg <= MinValidMassKg || !FMath::IsFinite(DepthM))
         {
             return false;
         }
@@ -665,7 +686,7 @@ namespace TourCollisionModel
         // Inward closing speed along -N (positive while moving INTO the tyre wall).
         const double VDotN = InOutWorldVelMps | N;
         const double VInMps = -VDotN;
-        if (VInMps <= 1.e-4)
+        if (VInMps <= MinCrushSpeedMps)
         {
             return false;
         }
@@ -682,7 +703,7 @@ namespace TourCollisionModel
         }
 
         // Bound resultant deceleration (normal + tangential rubber scrub) to structural yield plateau.
-        const double MaxTotalForceN = MassKg * TyreCrushYieldDecelG * 9.81;
+        const double MaxTotalForceN = MassKg * TyreCrushYieldDecelG * GravityAccelMps2;
         const double EffMu = (VtMps > 0.5) ? TyreCrushFrictionMu : 0.0;
         const double MaxNormalForceN = MaxTotalForceN / FMath::Sqrt(1.0 + EffMu * EffMu);
         Fn = FMath::Min(Fn, MaxNormalForceN);
@@ -695,7 +716,7 @@ namespace TourCollisionModel
         const double NewVInMps = FMath::Max(0.0, VInMps - DeltaVnMps);
 
         FVector NewVtVec = VtVec;
-        if (VtMps > 1.e-4)
+        if (VtMps > MinCrushSpeedMps)
         {
             const double DeltaVtMps = FMath::Min(VtMps, TyreCrushFrictionMu * DeltaVnMps);
             NewVtVec = VtVec * ((VtMps - DeltaVtMps) / VtMps);
@@ -781,7 +802,7 @@ namespace TourCollisionModel
     {
         OutLinearImpulseNS = FVector::ZeroVector;
         OutDeltaAngVelRadS = FVector::ZeroVector;
-        if (State.Envelope <= 0.0 || DtS <= 0.0 || MassKg <= 100.0)
+        if (State.Envelope <= 0.0 || DtS <= 0.0 || MassKg <= MinValidMassKg)
         {
             return false;
         }
@@ -790,7 +811,7 @@ namespace TourCollisionModel
         if (FMath::IsFinite(WorldVelMps.Z))
         {
             const double AlphaZ = 1.0 - FMath::Exp(-PostImpactDampVerticalPerS * Env * DtS);
-            const double MaxDeltaVz = PostImpactDampMaxVerticalG * 9.81 * DtS;
+            const double MaxDeltaVz = PostImpactDampMaxVerticalG * GravityAccelMps2 * DtS;
             const double DeltaVz = FMath::Clamp(-WorldVelMps.Z * AlphaZ, -MaxDeltaVz, MaxDeltaVz);
             OutLinearImpulseNS.Z = MassKg * DeltaVz;
         }
@@ -841,7 +862,7 @@ struct FTourCollisionEvent
 
     double SeverityScore() const
     {
-        return LocalDeltaVMps.Size() + ClosingVnMps + 0.25 * TangentialVtMps;
+        return LocalDeltaVMps.Size() + ClosingVnMps + TourCollisionModel::TangentialSeverityWeight * TangentialVtMps;
     }
 
     // Merge another substep event within the same GT frame: sums LocalDeltaVMps across
@@ -942,7 +963,7 @@ namespace TourCollisionModel
 
         // If an event carries normal closing speed & off-center contact point with negligible DeltaV,
         // derive a bounded directional kick toward the contacted side (+Y right -> +, -Y left -> -).
-        if (FMath::Abs(RawTorqueNm) < 1.e-6 && ClosingVn >= FfbCollisionMinClosingVnMps && NormY != 0.0)
+        if (FMath::Abs(RawTorqueNm) < FfbFallbackTorqueEpsNm && ClosingVn >= FfbCollisionMinClosingVnMps && NormY != 0.0)
         {
             RawTorqueNm = NormY * ClosingVn * FfbCollisionLateralGainNmPerMps * FfbCollisionClosingFallbackScale;
         }
@@ -1022,7 +1043,7 @@ namespace TourCollisionModel
             ++PairCount;
             const double SafeVn = FMath::Max(0.0, FMath::IsFinite(InClosingVnMps) ? InClosingVnMps : 0.0);
             const double SafeVt = FMath::Max(0.0, FMath::IsFinite(InTangentialVtMps) ? InTangentialVtMps : 0.0);
-            const double Severity = SafeVn + 0.25 * SafeVt;
+            const double Severity = SafeVn + TangentialSeverityWeight * SafeVt;
             const double Weight = FMath::Max(MultiContactCentroidWeightFloor, Severity);
             WeightedLocalPointM += LocalPointM * Weight;
             WeightSum += Weight;
@@ -1039,7 +1060,7 @@ namespace TourCollisionModel
 
         FVector EffectiveLocalPointM() const
         {
-            return (WeightSum > 1.e-9) ? (WeightedLocalPointM / WeightSum) : BestLocalPointM;
+            return (WeightSum > CentroidWeightSumEps) ? (WeightedLocalPointM / WeightSum) : BestLocalPointM;
         }
     };
 

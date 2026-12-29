@@ -27,6 +27,7 @@ inline constexpr int32 UnsprungMaxSubsteps = 64;          // count, [Tuned] subs
 inline constexpr double LineIntersectEps = 1.0e-9;        // dimensionless, [Tuned] parallel-line denominator guard
 inline constexpr double GeomDenomEps = 1.0e-6;            // m/rad, [Tuned] kingpin/span denominator safety floor
 inline constexpr double SideViewIcMinArmM = 1.0e-3;       // m, [Tuned] side-view instant-center horizontal arm floor
+inline constexpr double PercentScale = 100.0;             // %, [Real] fraction-to-percentage multiplier
 inline constexpr double BoxInertiaDivisor = 12.0;         // dimensionless, [Real] solid cuboid moment-of-inertia factor (1/12)
 inline constexpr double MinInertiaExtentM = 1.0e-4;       // m, [Tuned] minimum rigid-body box extent for positive-definite tensor
 
@@ -234,6 +235,26 @@ inline FV2 RotateAround(FV2 P, FV2 V, double Angle)
     return {P.Y+Dy*C-Dz*S,P.Z+Dy*S+Dz*C};
 }
 
+// 3D Rodrigues rotation of Point around a unit axis passing through Pivot.
+// For a pure +X wishbone hinge axis (Axis = (1, 0, 0)), this matches RotateAround
+// in Y-Z bit-for-bit while preserving true 3D ball-joint X migration for inclined pivots.
+inline FVector RotateAroundAxis3D(const FVector& Pivot, const FVector& UnitAxis, const FVector& Point, double AngleRad)
+{
+    if (AngleRad == 0.) return Point;
+    const FVector Rel = Point - Pivot;
+    const double C = FMath::Cos(AngleRad), S = FMath::Sin(AngleRad);
+    const double AxisDot = UnitAxis | Rel;
+    return Pivot + Rel * C + (UnitAxis ^ Rel) * S + UnitAxis * (AxisDot * (1. - C));
+}
+
+inline FVector MakeForwardAlignedAxis(const FVector& A, const FVector& B)
+{
+    FVector Dir = A - B;
+    if (Dir.X < 0.) Dir = -Dir;
+    const FVector Unit = Dir.GetSafeNormal();
+    return Unit.IsNearlyZero() ? FVector::ForwardVector : Unit;
+}
+
 inline double Cross2(FV2 A,FV2 B) { return A.Y*B.Z-A.Z*B.Y; }
 
 bool IntersectLines(FV2 A,FV2 B,FV2 C,FV2 D,FV2& Out)
@@ -422,9 +443,32 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
         // RodError's yaw angle Delta rotates (+X) toward (+Y) = toe-out, so K.ToeRad = -Delta.
         K.ToeRad=-.5*(Lo+Hi);
     }
-    K.CasterRad=S.CasterRad;
-    K.ScrubRadiusM=S.ScrubRadiusM;
-    K.TrailM=S.TrailM;
+    // Physics 1.4 Pillar 2A: Full-travel 3D suspension kinematics from displaced
+    // ball joints (BL3, BU3) and upright rotation Pose.Gamma (exact 0-ULP match at T == 0).
+    const double GroundZ = (T == 0.) ? (H.WheelCenter.Z - H.TireRadiusM) : (Pose.W.Z - H.TireRadiusM);
+    FVector WheelCentreDyn3 = H.WheelCenter;
+    if (T == 0.)
+    {
+        K.CasterRad = S.CasterRad;
+        K.ScrubRadiusM = S.ScrubRadiusM;
+        K.TrailM = S.TrailM;
+    }
+    else
+    {
+        const FVector PivotL3 = (H.LowerInnerFront + H.LowerInnerRear) * .5;
+        const FVector PivotU3 = (H.UpperInnerFront + H.UpperInnerRear) * .5;
+        const FVector AxisL3 = MakeForwardAlignedAxis(H.LowerInnerFront, H.LowerInnerRear);
+        const FVector AxisU3 = MakeForwardAlignedAxis(H.UpperInnerFront, H.UpperInnerRear);
+        const FVector BL3 = RotateAroundAxis3D(PivotL3, AxisL3, H.LowerOuter, Pose.PhiL);
+        const FVector BU3 = RotateAroundAxis3D(PivotU3, AxisU3, H.UpperOuter, Pose.PhiU);
+        WheelCentreDyn3 = FVector(H.WheelCenter.X + (BL3.X - H.LowerOuter.X), Pose.W.Y, Pose.W.Z);
+        const FVector Kingpin3 = BU3 - BL3;
+        K.CasterRad = FMath::Atan2(-Kingpin3.X, FMath::Max(GeomDenomEps, Kingpin3.Z));
+        const double KingpinGroundT = (GroundZ - BL3.Z) / FMath::Max(GeomDenomEps, Kingpin3.Z);
+        const FVector GroundPoint3 = BL3 + Kingpin3 * KingpinGroundT;
+        K.ScrubRadiusM = Pose.W.Y - GroundPoint3.Y;
+        K.TrailM = GroundPoint3.X - WheelCentreDyn3.X;
+    }
     // Front-view instant centre and roll-centre height (axle symmetric).
     const FV2 BL=RotateAround(S.PivotL,S.OuterL0,Pose.PhiL);
     const FV2 BU=RotateAround(S.PivotU,S.OuterU0,Pose.PhiU);
@@ -433,27 +477,28 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
     {
         K.InstantCenterY=IC.Y;
         K.InstantCenterZ=IC.Z;
-        const FV2 Contact{Pose.W.Y,Pose.W.Z-Hardpoints.TireRadiusM};
+        const FV2 Contact{Pose.W.Y,GroundZ};
         const double CenterY=-S.TrackHalfM;
         if (FMath::Abs(IC.Y-Contact.Y)>LineIntersectEps)
         {
             const double F=(CenterY-Contact.Y)/(IC.Y-Contact.Y);
-            const double Ground=Pose.W.Z-Hardpoints.TireRadiusM;
-            K.RollCenterHeightM=Contact.Z+F*(IC.Z-Contact.Z)-Ground;
+            K.RollCenterHeightM=Contact.Z+F*(IC.Z-Contact.Z)-GroundZ;
         }
     }
-    // Side-view instant centre for anti-dive / anti-squat.
+    // Side-view instant centre for dynamic anti-dive / anti-squat across wheel travel:
+    // chassis-fixed wishbone hinge-plane SVIC paired with the displaced tire contact patch
+    // (exact 0-ULP match at T == 0; progressive reduction in bump compression).
     FV2 ICs{0.,0.};
     if (IntersectLines(S.SideLowerInner,S.SideLowerOuter,S.SideUpperInner,S.SideUpperOuter,ICs))
     {
-        const double ContactX=H.WheelCenter.X;
-        const double ContactZ=H.WheelCenter.Z-H.TireRadiusM;
+        const double ContactX=WheelCentreDyn3.X;
+        const double ContactZ=GroundZ;
         const double TanTheta=(ICs.Z-ContactZ)/FMath::Max(SideViewIcMinArmM,FMath::Abs(ICs.Y-ContactX))*
             (ICs.Y<ContactX ? 1. : -1.);
         const double Wheelbase=FMath::Max(MinWheelbaseM,H.WheelbaseM);
         const double CgHeight=FMath::Max(MinCgHeightM,H.CgHeightM);
-        K.AntiDivePct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.BrakeShare,AntiGeomMinPct,AntiGeomMaxPct);
-        K.AntiSquatPct=FMath::Clamp(100.*TanTheta*Wheelbase/CgHeight*Hardpoints.DriveShare,AntiGeomMinPct,AntiGeomMaxPct);
+        K.AntiDivePct=FMath::Clamp(PercentScale*TanTheta*Wheelbase/CgHeight*Hardpoints.BrakeShare,AntiGeomMinPct,AntiGeomMaxPct);
+        K.AntiSquatPct=FMath::Clamp(PercentScale*TanTheta*Wheelbase/CgHeight*Hardpoints.DriveShare,AntiGeomMinPct,AntiGeomMaxPct);
     }
     return K;
 }

@@ -67,30 +67,48 @@ namespace TourWetPhysics
         inline constexpr double WetCoolSplashStartMm     = 1.0;
         inline constexpr double WetCoolSplashSpanMm      = 3.0;
         inline constexpr double WetCoolSplashBonusWeight = 0.35;
+
+        // [Real] Per-compound physical tread drainage geometry constants (SI / mm / kPa).
+        inline constexpr double Gt3DryVoidFraction        = 0.0;
+        inline constexpr double Gt3DryTreadDepthMm        = 0.0;
+        inline constexpr double Gt3DryDrainThresholdMm    = 0.40;
+        inline constexpr double Gt3DryNominalPressureKPa  = 186.0;
+        inline constexpr double Gt3WetVoidFraction        = 0.32;
+        inline constexpr double Gt3WetTreadDepthMm        = 6.5;
+        inline constexpr double Gt3WetDrainThresholdMm    = 2.40;
+        inline constexpr double Gt3WetNominalPressureKPa  = 196.0;
+        inline constexpr double RoadSportVoidFraction     = 0.22;
+        inline constexpr double RoadSportTreadDepthMm     = 5.5;
+        inline constexpr double RoadSportDrainThresholdMm = 1.50;
+        inline constexpr double RoadSportNominalPressureKPa = 260.0;
+        inline constexpr double DefaultCriticalSpeedMps   = 100.0;
     }
 
     // Per-compound physical tread drainage geometry (pure SI POD).
     struct FTireWetDrainSpec
     {
-        double VoidFraction     = 0.0;   // dimensionless [0..1]
-        double TreadDepthMm     = 0.0;   // mm
-        double DrainThresholdMm = 0.40;  // mm (macro-texture MPD + groove volume)
-        double NominalPressureKPa = 186.0; // kPa
+        double VoidFraction       = Constants::Gt3DryVoidFraction;       // dimensionless [0..1]
+        double TreadDepthMm       = Constants::Gt3DryTreadDepthMm;       // mm
+        double DrainThresholdMm   = Constants::Gt3DryDrainThresholdMm;   // mm (macro-texture MPD + groove volume)
+        double NominalPressureKPa = Constants::Gt3DryNominalPressureKPa; // kPa
 
         // FIA GT3 Pirelli P Zero DHE/DHF Dry Slick (0 mm grooves; relies solely on asphalt MPD).
         static constexpr FTireWetDrainSpec Gt3DrySlick()
         {
-            return { 0.00, 0.0, 0.40, 186.0 };
+            return { Constants::Gt3DryVoidFraction, Constants::Gt3DryTreadDepthMm,
+                Constants::Gt3DryDrainThresholdMm, Constants::Gt3DryNominalPressureKPa };
         }
         // FIA GT3 Pirelli P Zero WHB Full-Wet (6.5 mm grooves, 32% void ratio, +0.10 bar hot pressure).
         static constexpr FTireWetDrainSpec Gt3FullWet()
         {
-            return { 0.32, 6.5, 2.40, 196.0 };
+            return { Constants::Gt3WetVoidFraction, Constants::Gt3WetTreadDepthMm,
+                Constants::Gt3WetDrainThresholdMm, Constants::Gt3WetNominalPressureKPa };
         }
         // Xiaomi SU7 Ultra Road Sport (PS4S / Trofeo RS: 5.5 mm grooves, 22% void ratio, 260 kPa).
         static constexpr FTireWetDrainSpec RoadSport()
         {
-            return { 0.22, 5.5, 1.50, 260.0 };
+            return { Constants::RoadSportVoidFraction, Constants::RoadSportTreadDepthMm,
+                Constants::RoadSportDrainThresholdMm, Constants::RoadSportNominalPressureKPa };
         }
     };
     static_assert(std::is_trivially_copyable_v<FTireWetDrainSpec>,
@@ -99,7 +117,7 @@ namespace TourWetPhysics
     // Single-source hydroplaning evaluation output (SI).
     struct FHydroplaningResult
     {
-        double CriticalSpeedMps = 100.0; // m/s, NASA TN D-2056 dynamic hydroplaning speed V_p
+        double CriticalSpeedMps = Constants::DefaultCriticalSpeedMps; // m/s, NASA TN D-2056 dynamic hydroplaning speed V_p
         double ExcessWaterMm    = 0.0;   // mm, max(0, WaterDepthMm - DrainThresholdMm)
         double DepthGate        = 0.0;   // [0..1], smooth water depth separation gate G_h
         double SpeedGate        = 0.0;   // [0..1], smooth dynamic pressure lift gate

@@ -31,6 +31,34 @@ namespace TourSteering
     inline constexpr double DefaultEpsMaxAssistTorqueNm=26.0;      // [Estimated] N*m, soft tanh EPS motor saturation knee
     inline constexpr double DefaultEpsMaxAssistFraction=0.95;      // [Tuned] dimensionless, cap ensures |T_eps| < |T_rack|
 
+    // Named SI default steering geometry, input filter & high-speed taper constants (zero inline magic floats).
+    namespace Defaults
+    {
+        inline constexpr double CountersteerPhysicalLimitRad = 0.45;  // rad, default road-wheel lock limit
+        inline constexpr double CountersteerWheelbaseM = 2.65;        // m, nominal GT3 wheelbase
+        inline constexpr double CountersteerRearAxleArmM = 1.325;     // m, nominal CG-to-rear-axle arm
+        inline constexpr double MaxSteerRad = 0.55;                   // rad, road-wheel center lock at low speed
+        inline constexpr double WheelbaseM = 3.0;                     // m, default SU7 wheelbase
+        inline constexpr double TrackM = 1.70;                        // m, default SU7 track width
+        inline constexpr double MechanicalTrailM = 0.017;             // m, default mechanical trail
+        inline constexpr double CasterTrailM = 0.02;                  // m, legacy additive trail
+        inline constexpr double KingpinInclinationRad = 0.10;         // rad, default KPI
+        inline constexpr double InputDeadzone = 0.11;                 // dimensionless, analog stick deadzone
+        inline constexpr double DigitalRatePerS = 5.25;               // s^-1, digital key turn-in rate
+        inline constexpr double ReturnRatePerS = 18.0;                // s^-1, self-aligning return-to-center rate
+        inline constexpr double ReverseRatePerS = 22.0;               // s^-1, active opposite-lock reversal rate
+        inline constexpr double WheelRatePerS = 16.0;                 // s^-1, analog gamepad/wheel tracking rate
+        inline constexpr double SlipAngleReserveScale = 1.15;         // dimensionless, peak slick slip reserve multiplier
+        inline constexpr double MinSlipFloorScale = 0.85;             // dimensionless, min usable slip floor scale
+        inline constexpr double TaperStartSpeedMps = 33.33;           // m/s (120 km/h), high-speed taper onset
+        inline constexpr double TaperEndSpeedMps = 65.28;             // m/s (235 km/h), high-speed taper plateau
+        inline constexpr double HighSpeedAuthorityScale = 0.54;       // dimensionless, authority floor >= 235 km/h
+        inline constexpr double CountersteerSlipStartRad = 0.035;     // rad (~2.0 deg), countersteer slip unlock onset
+        inline constexpr double CountersteerSlipFullRad = 0.105;      // rad (~6.0 deg), countersteer slip full unlock
+        inline constexpr double CountersteerYawStartRadS = 0.12;      // rad/s (~6.9 deg/s), countersteer yaw unlock onset
+        inline constexpr double CountersteerYawFullRadS = 0.35;       // rad/s (~20.1 deg/s), countersteer yaw full unlock
+    }
+
     // Item 181 (Assists P5): Optional Gamepad/Keyboard Countersteer Assistance mode
     // (GT7 / Forza Normal benchmarked). DirectInput8 steering wheels and AI drivers
     // always bypass countersteer assist; Off mode is 100% bit-identical to pre-P5.
@@ -131,9 +159,9 @@ namespace TourSteering
         double SpeedMps = 0.;                // chassis planar speed (m/s)
         double SideslipRad = 0.;             // CG sideslip atan2(V.Right, max(1, |V.Fwd|)) (rad)
         double YawRateRadS = 0.;             // chassis yaw rate (+ = turning right, rad/s)
-        double PhysicalSteerLimitRad = 0.45; // speed-dependent physical road-wheel lock limit (rad)
-        double WheelbaseM = 2.65;            // wheelbase L (m)
-        double RearAxleArmM = 1.325;         // CG-to-rear-axle arm L_r (m)
+        double PhysicalSteerLimitRad = Defaults::CountersteerPhysicalLimitRad; // speed-dependent physical road-wheel lock limit (rad)
+        double WheelbaseM = Defaults::CountersteerWheelbaseM;                  // wheelbase L (m)
+        double RearAxleArmM = Defaults::CountersteerRearAxleArmM;              // CG-to-rear-axle arm L_r (m)
         double Dt = 0.;                      // step time (s)
     };
 
@@ -160,13 +188,13 @@ namespace TourSteering
     struct FSteerGeometry
     {
         double SteeringRatio=DefaultSteeringRatio; // steering-wheel degrees per road-wheel degree
-        double MaxSteerRad=.55;         // road-wheel centre lock at low speed
-        double WheelbaseM=3.0;
-        double TrackM=1.70;
+        double MaxSteerRad=Defaults::MaxSteerRad;  // road-wheel centre lock at low speed
+        double WheelbaseM=Defaults::WheelbaseM;
+        double TrackM=Defaults::TrackM;
         double AckermannFactor=1.0;     // 0 = parallel steering, 1 = full Ackermann
-        double MechanicalTrailM=.017;   // kingpin trail from Stage 4 (overridden from SuspLut in TourContact)
-        double CasterTrailM=.02;        // legacy FeedbackFromTire additive trail (unused by FeedbackFromFrontAxle)
-        double KingpinInclinationRad=.10;
+        double MechanicalTrailM=Defaults::MechanicalTrailM; // kingpin trail from Stage 4 (overridden from SuspLut in TourContact)
+        double CasterTrailM=Defaults::CasterTrailM;         // legacy FeedbackFromTire additive trail (unused by FeedbackFromFrontAxle)
+        double KingpinInclinationRad=Defaults::KingpinInclinationRad;
         double ScrubRadiusM=Gt3ScrubRadiusM; // [Real] m, negative = kingpin ground intercept outboard of patch
     };
     struct FAnglePair
@@ -179,25 +207,25 @@ namespace TourSteering
     };
     struct FInputFilter
     {
-        double Deadzone=.11;
+        double Deadzone=Defaults::InputDeadzone;
         double CurveExponent=1.0;
         double LinearScale=1.0;
         double QuadraticMix=0.0; // 0 = pure power curve, .48 = linear+quadratic gamepad stick feel
         // [Rationale] Digital key turn-in rate (s^-1): 100 ms tap reaches 40.8% lock
         // for fine keyboard modulation (preserves UnrealTour.Drive.Manual 0.40..0.42).
-        double DigitalRatePerS=5.25;     // s^-1
+        double DigitalRatePerS=Defaults::DigitalRatePerS;     // s^-1
         // [Rationale] Steering return-to-center rate (s^-1, tau = 55.6 ms): matches
         // GT3 caster/pneumatic-trail rack self-aligning snap-back (95%->5% in 164 ms,
         // 95%->1% in 253 ms; down from 11.0 s^-1 / 268 ms & 414 ms lazy unwind tail).
-        double ReturnRatePerS=18.0;      // s^-1
+        double ReturnRatePerS=Defaults::ReturnRatePerS;       // s^-1
         // [Rationale] Active opposite-lock reversal rate across zero (s^-1, tau = 45.5 ms):
         // full-lock zero-crossing in 31.5 ms (down from 13.0 s^-1 / 53.3 ms) for crisp
         // chicane transitions and oversteer catches without dead-lag.
-        double ReverseRatePerS=22.0;     // s^-1
+        double ReverseRatePerS=Defaults::ReverseRatePerS;     // s^-1
         // [Rationale] Analog gamepad/wheel tracking rate (s^-1, tau = 62.5 ms):
         // reaches 95% target in 187 ms (down from 11.0 s^-1 / 272 ms) while staying
         // smooth and overshoot-free across 30/60/120 Hz.
-        double WheelRatePerS=16.0;       // s^-1
+        double WheelRatePerS=Defaults::WheelRatePerS;         // s^-1
     };
     struct FSteerState
     {
@@ -220,10 +248,10 @@ namespace TourSteering
         // [Rationale] 1.15x peak slick slip angle (7.16 deg -> 8.23 deg) added to
         // Ackermann kinematic angle atan(L*a_y/v^2) so the driver can reach and
         // modulate past peak front lateral force at all speeds (30-250+ km/h).
-        double SlipAngleReserveScale=1.15; // dimensionless multiplier on PeakSlipAngleDeg
+        double SlipAngleReserveScale=Defaults::SlipAngleReserveScale; // dimensionless multiplier on PeakSlipAngleDeg
         // [Rationale] Lower clamp floor (85% of PeakSlipAngleDeg) prevents high-speed
         // road-wheel lock collapse below usable slip authority.
-        double MinSlipFloorScale=.85;      // dimensionless multiplier on PeakSlipAngleDeg
+        double MinSlipFloorScale=Defaults::MinSlipFloorScale;         // dimensionless multiplier on PeakSlipAngleDeg
     };
 
     // Opt-in speed-sensitive manual steering authority taper (keyboard/gamepad/wheel).
@@ -236,25 +264,25 @@ namespace TourSteering
         // [Rationale] Smoothstep taper onset speed (m/s): 33.33 m/s (120 km/h) keeps
         // hairpins and medium corners at 100% authority and begins tapering gently
         // right around 140 km/h (~96% authority at 140 km/h).
-        double TaperStartSpeedMps=33.33;     // m/s (120 km/h)
+        double TaperStartSpeedMps=Defaults::TaperStartSpeedMps;             // m/s (120 km/h)
         // [Rationale] Speed where high-speed authority plateau is reached (m/s):
         // 65.28 m/s (235 km/h) places 200 km/h at ~5.9 deg and 250 km/h at ~4.8 deg
         // road-wheel lock (bicycle model L*a_y/v^2 + (alpha_f-alpha_r) + transient margin).
-        double TaperEndSpeedMps=65.28;       // m/s (235 km/h)
+        double TaperEndSpeedMps=Defaults::TaperEndSpeedMps;                 // m/s (235 km/h)
         // [Rationale] High-speed turn-in authority multiplier at >= 235 km/h
         // (0.54 * 8.86 deg = 4.78 deg road wheel ~ 64.6 deg steering wheel at 13.5:1),
         // eliminating 2x high-speed oversensitivity while keeping >1.8 g cornering grip.
-        double HighSpeedAuthorityScale=.54;  // dimensionless in [0.35, 1.0]
+        double HighSpeedAuthorityScale=Defaults::HighSpeedAuthorityScale;   // dimensionless in [0.35, 1.0]
         // [Rationale] Sideslip magnitude (rad) over which countersteering into the
         // skid (Demand * SideslipRad > 0 in UE +X fwd / +Y right frame) releases the
         // high-speed taper back to 1.0 so full PhysicalSteerLimitDeg catches slides.
-        double CountersteerSlipStartRad=.035; // rad (~2.0 deg onset)
-        double CountersteerSlipFullRad=.105;  // rad (~6.0 deg full unlock)
+        double CountersteerSlipStartRad=Defaults::CountersteerSlipStartRad; // rad (~2.0 deg onset)
+        double CountersteerSlipFullRad=Defaults::CountersteerSlipFullRad;   // rad (~6.0 deg full unlock)
         // [Rationale] Opposing yaw-rate magnitude (rad/s) over which countersteering
         // against chassis rotation (Demand * YawRateRadS < 0) unlocks full lock early
         // during rapid rear breakaway before large sideslip develops.
-        double CountersteerYawStartRadS=.12;  // rad/s (~6.9 deg/s onset)
-        double CountersteerYawFullRadS=.35;   // rad/s (~20.1 deg/s full unlock)
+        double CountersteerYawStartRadS=Defaults::CountersteerYawStartRadS; // rad/s (~6.9 deg/s onset)
+        double CountersteerYawFullRadS=Defaults::CountersteerYawFullRadS;   // rad/s (~20.1 deg/s full unlock)
     };
 
     FAnglePair Ackermann(double CenterAngleRad,const FSteerGeometry& G);

@@ -10,6 +10,33 @@ namespace TourContactGeometry
 {
 constexpr int32 MaxFootprintSamples=96;
 
+// Named SI/cm contact-geometry constants (zero inline magic floats).
+namespace Constants
+{
+    inline constexpr double DefaultHalfLengthM = 0.135;          // m (270 mm nominal longitudinal contact patch)
+    inline constexpr double DefaultHalfWidthM = 0.14;            // m (280 mm nominal lateral contact patch)
+    inline constexpr double SpatialCellSizeCm = 500.0;           // cm (5.0 m spatial hash cell width)
+    inline constexpr double UnboundedSurfaceZCm = 1.0e18;        // cm, sentinel disabling upper Z ceiling
+    inline constexpr double SurfaceZClampThresholdCm = 1.0e17;   // cm, threshold detecting active multi-deck Z ceiling
+    inline constexpr double MToCm = 100.0;                       // cm/m, SI meters to UE centimetres
+    inline constexpr double CmToM = 0.01;                        // m/cm, UE centimetres to SI meters
+    inline constexpr double ClipDenomEps = 1.0e-15;              // cm, Sutherland-Hodgman edge intersection guard
+    inline constexpr double TriDegenerateCrossEps = 1.0e-8;      // cm^2, degenerate 2D triangle guard
+    inline constexpr double PointAabbPadCm = 0.001;              // cm, 2D triangle AABB query epsilon
+    inline constexpr double BarycentricMinEps = -1.0e-8;         // dimensionless, lower barycentric tolerance
+    inline constexpr double BarycentricMaxEps = 1.00000001;      // dimensionless, upper barycentric tolerance
+    inline constexpr double RectAreaMultiplier = 4.0;            // dimensionless, full area = 4 * HL * HW
+    inline constexpr double MinClipAreaCm2 = 1.0e-5;             // cm^2, minimum clipped overlap polygon area
+    inline constexpr double ShoelaceCentroidDivisor = 3.0;       // dimensionless, polygon centroid 3 * Area2 factor
+    inline constexpr double ShoelaceDenomEps = 1.0e-12;          // cm^2, polygon centroid denominator guard
+    inline constexpr double InvalidSampleHeightM = -1000.0;      // m, invalid ground sample cutoff
+    inline constexpr double DefaultEnvSentinelM = -10000.0;      // m, empty-envelope fallback height
+    inline constexpr double UpperEnvelopeTolM = 1.0e-4;          // m (0.1 mm), upper-envelope height match tolerance
+    inline constexpr double HeightBoundsInitM = 1.0e9;           // m, min/max height accumulator sentinel
+    inline constexpr double ResidualCoverageEps = 1.0e-6;        // dimensionless, uncovered patch area threshold
+    inline constexpr double ResidualWeightSumEps = 1.0e-9;       // dimensionless, covered-centroid weight guard
+}
+
 struct FFootprintSample
 {
     FVector Ground=FVector::ZeroVector; // world m (contact patch sample point)
@@ -32,7 +59,7 @@ struct FFootprint
     FVector Center=FVector::ZeroVector; // predicted mid-substep wheel center (world m)
     FVector LongAxis=FVector::ForwardVector; // unit horizontal wheel rolling axis
     FVector LatAxis=FVector::RightVector;    // unit horizontal lateral axis
-    double HalfLengthM=.135, HalfWidthM=.14;
+    double HalfLengthM=Constants::DefaultHalfLengthM, HalfWidthM=Constants::DefaultHalfWidthM;
     double CenterHeightM=0.;
     double CenterBeyond=0.;
     double MinHeightM=0.,MaxHeightM=0.;
@@ -44,7 +71,7 @@ struct FFootprint
     void Reset()
     {
         Count=0; Center=FVector::ZeroVector; LongAxis=FVector::ForwardVector; LatAxis=FVector::RightVector;
-        HalfLengthM=.135; HalfWidthM=.14; CenterHeightM=0.; CenterBeyond=0.; MinHeightM=MaxHeightM=0.;
+        HalfLengthM=Constants::DefaultHalfLengthM; HalfWidthM=Constants::DefaultHalfWidthM; CenterHeightM=0.; CenterBeyond=0.; MinHeightM=MaxHeightM=0.;
         CenterSurfaceKind=-1; bOverlapHit=false; bFieldCoverage=false; TrianglesTested=0;
     }
     void AddSample(const FFootprintSample& S)
@@ -91,7 +118,7 @@ public:
     };
     TArray<FTriangle> Faces;
     TMap<FIntPoint,TArray<int32>> Cells;
-    static FIntPoint Key(FVector Pcm) { return {FMath::FloorToInt32(Pcm.X/500.),FMath::FloorToInt32(Pcm.Y/500.)}; }
+    static FIntPoint Key(FVector Pcm) { return {FMath::FloorToInt32(Pcm.X/Constants::SpatialCellSizeCm),FMath::FloorToInt32(Pcm.Y/Constants::SpatialCellSizeCm)}; }
 
     void Reset() { Faces.Reset(); Cells.Reset(); }
     void AddTriangleCm(const FVector& A,const FVector& B,const FVector& C);
@@ -102,7 +129,7 @@ public:
     // <= MaxSurfaceZCm, or DefaultHeightM when no qualifying triangle covers
     // the point. Default MaxSurfaceZCm=1e18 preserves identical semantics to
     // the pre-Wave-0 upper-envelope sampler.
-    double SamplePointM(const FVector& PointM,double DefaultHeightM,bool& bHit,bool bSkipSteep=false,double MaxSurfaceZCm=1.e18) const;
+    double SamplePointM(const FVector& PointM,double DefaultHeightM,bool& bHit,bool bSkipSteep=false,double MaxSurfaceZCm=Constants::UnboundedSurfaceZCm) const;
 
     // Oriented rectangle footprint query. CenterM/LongAxis/LatAxis in world
     // meters; rectangle spans +-HalfLengthM along LongAxis and +-HalfWidthM
@@ -124,6 +151,6 @@ public:
     };
     void QueryRectangle(const FVector& CenterM,const FVector& LongAxis,const FVector& LatAxis,
         double HalfLengthM,double HalfWidthM,double DefaultHeightM,bool bFieldValid,FRectResult& Out,
-        double MaxSurfaceZCm=1.e18) const;
+        double MaxSurfaceZCm=Constants::UnboundedSurfaceZCm) const;
 };
 }

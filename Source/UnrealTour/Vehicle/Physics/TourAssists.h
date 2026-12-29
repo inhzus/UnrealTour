@@ -70,27 +70,75 @@ namespace TourAssists
         inline constexpr double IceTc2MinCutAuthority = 0.30;     // dimensionless, TC2=0.0 mild 1-2 cylinder cut ceiling
         inline constexpr double IceTc2MaxCutAuthority = 0.88;     // dimensionless, TC2=1.0 aggressive multi-cylinder cut ceiling
         inline constexpr double Gt3DefaultTc2Level = 0.50;        // dimensionless, default GT3 TC2 ignition-cut severity
+
+        // Named SI default FConfig / FInput / FOutput constants (zero inline magic floats).
+        inline constexpr double DefaultTcTargetSlipRatio = 0.10;       // dimensionless
+        inline constexpr double DefaultTcSlewUpPerS = 16.0;            // s^-1
+        inline constexpr double DefaultTcSlewDownPerS = 6.0;           // s^-1
+        inline constexpr double DefaultTcMaxCut = 0.95;                // dimensionless
+        inline constexpr double DefaultTcMinSpeedMps = 2.0;            // m/s
+        inline constexpr double DefaultEscYawGainNmPerRadS = 1200.0;   // N*m/(rad/s)
+        inline constexpr double DefaultEscSideslipGainNmPerRad = 2500.0; // N*m/rad
+        inline constexpr double DefaultEscMaxYawMomentNm = 1800.0;     // N*m
+        inline constexpr double DefaultEscFilteredYawTauS = 0.03;      // s
+        inline constexpr double DefaultEscSideslipThresholdRad = 0.06; // rad
+        inline constexpr double DefaultEscMinSpeedMps = 8.0;           // m/s
+        inline constexpr double DefaultEscYawDeadbandRad = 0.015;      // rad/s
+        inline constexpr double DefaultEscBrakeShare = 0.6;            // dimensionless
+        inline constexpr double DefaultEscBrakeFrontShare = 0.6;       // dimensionless
+        inline constexpr double DefaultEscMaxDriveCut = 0.5;           // dimensionless
+        inline constexpr double DefaultUndersteerGradient = 0.0022;    // s^2/m
+        inline constexpr double DefaultWheelbaseM = 3.0;               // m
+        inline constexpr double DefaultTrackM = 1.70;                  // m
+        inline constexpr double DefaultLaunchInitialScale = 0.7;       // dimensionless
+        inline constexpr double DefaultLaunchRampSeconds = 0.6;        // s
+        inline constexpr double DefaultLaunchAbortSlipRatio = 0.35;    // dimensionless
+        inline constexpr double DefaultLaunchAbortSeconds = 0.15;      // s
+        inline constexpr double DefaultLaunchEndSpeedMps = 28.0;       // m/s
+        inline constexpr double DefaultTcIntegralMax = 0.20;           // dimensionless
+        inline constexpr double DefaultEscMaxBrakeCapacityShare = 0.80;// dimensionless
+        inline constexpr double DefaultVectorBiasMax = 0.25;           // dimensionless
+        inline constexpr double DefaultLaunchTargetSlipRatio = 0.11;   // dimensionless
+        inline constexpr double DefaultLaunchSurfaceSlipScale = 0.90;  // dimensionless
+        inline constexpr double DefaultBatterySoc = 0.85;              // dimensionless
+        inline constexpr double DefaultOutputEscBrakeFrontShare = 0.55;// dimensionless
+        inline constexpr double DefaultOutputEscBrakeRearShare = 0.45; // dimensionless
     }
 
     struct FConfig
     {
         double TcLevel=0., EscLevel=0., VectorLevel=0., LaunchLevel=0.;
         int32 Mode=0;
-        double TcTargetSlipRatio=.10, TcSlewUpPerS=16., TcSlewDownPerS=6., TcMaxCut=.95, TcMinSpeedMps=2.;
-        double EscYawGainNmPerRadS=1200., EscSideslipGainNmPerRad=2500., EscMaxYawMomentNm=1800.;
-        double EscFilteredYawTau=.03;
-        double EscSideslipThresholdRad=.06, EscMinSpeedMps=8., EscYawDeadbandRad=.015;
-        double EscBrakeShare=.6, EscBrakeFrontShare=.6, EscMaxDriveCut=.5;
-        double UndersteerGradient=.0022, WheelbaseM=3.0, TrackM=1.70;
-        double LaunchInitialScale=.7, LaunchRampSeconds=.6, LaunchAbortSlipRatio=.35, LaunchAbortSeconds=.15;
-        double LaunchEndSpeedMps=28.;
+        double TcTargetSlipRatio=Constants::DefaultTcTargetSlipRatio;
+        double TcSlewUpPerS=Constants::DefaultTcSlewUpPerS;
+        double TcSlewDownPerS=Constants::DefaultTcSlewDownPerS;
+        double TcMaxCut=Constants::DefaultTcMaxCut;
+        double TcMinSpeedMps=Constants::DefaultTcMinSpeedMps;
+        double EscYawGainNmPerRadS=Constants::DefaultEscYawGainNmPerRadS;
+        double EscSideslipGainNmPerRad=Constants::DefaultEscSideslipGainNmPerRad;
+        double EscMaxYawMomentNm=Constants::DefaultEscMaxYawMomentNm;
+        double EscFilteredYawTau=Constants::DefaultEscFilteredYawTauS;
+        double EscSideslipThresholdRad=Constants::DefaultEscSideslipThresholdRad;
+        double EscMinSpeedMps=Constants::DefaultEscMinSpeedMps;
+        double EscYawDeadbandRad=Constants::DefaultEscYawDeadbandRad;
+        double EscBrakeShare=Constants::DefaultEscBrakeShare;
+        double EscBrakeFrontShare=Constants::DefaultEscBrakeFrontShare;
+        double EscMaxDriveCut=Constants::DefaultEscMaxDriveCut;
+        double UndersteerGradient=Constants::DefaultUndersteerGradient;
+        double WheelbaseM=Constants::DefaultWheelbaseM;
+        double TrackM=Constants::DefaultTrackM;
+        double LaunchInitialScale=Constants::DefaultLaunchInitialScale;
+        double LaunchRampSeconds=Constants::DefaultLaunchRampSeconds;
+        double LaunchAbortSlipRatio=Constants::DefaultLaunchAbortSlipRatio;
+        double LaunchAbortSeconds=Constants::DefaultLaunchAbortSeconds;
+        double LaunchEndSpeedMps=Constants::DefaultLaunchEndSpeedMps;
         static FConfig ForMode(TourDrivetrain::EDriveMode Mode);
         // Subtle GT-style default used by production active physics.
         static FConfig ProductionGT();
         static FConfig ForPreset(EPreset Preset);
         // --- Step 3 additions (trailing; defaults keep the calibrated path) ---
         double TcIntegralGainPerS=0.0;
-        double TcIntegralMax=.20;
+        double TcIntegralMax=Constants::DefaultTcIntegralMax;
         double TcFeedForwardGain=0.0;
         double TcWetTargetSlipScale=1.0;
         double TcKerbTargetSlipScale=1.0;
@@ -104,15 +152,15 @@ namespace TourAssists
         double EscRollGainNmPerRad=0.0;
         double EscSpeedScheduleMps=0.0;
         double EscHighSpeedGainScale=1.0;
-        double EscMaxBrakeCapacityShare=.80;
+        double EscMaxBrakeCapacityShare=Constants::DefaultEscMaxBrakeCapacityShare;
         double EscRegenCut=0.0;
         // Rear independent-motor torque vectoring.
-        double VectorBiasMax=.25;
+        double VectorBiasMax=Constants::DefaultVectorBiasMax;
         // Launch maps: 0 = calibrated neutral ramp (default), 1 = staged
         // preload/hold, 2 = competitive high-slip launch.
         int32 LaunchMode=0;
-        double LaunchTargetSlipRatio=.11;
-        double LaunchSurfaceSlipScale=.90;
+        double LaunchTargetSlipRatio=Constants::DefaultLaunchTargetSlipRatio;
+        double LaunchSurfaceSlipScale=Constants::DefaultLaunchSurfaceSlipScale;
         int32 Preset=0;
         bool bUseWheelSlipSensor=false;
         // --- P4 ICE dual-stage TC1/TC2 ignition-cut extensions (trailing) ---
@@ -165,10 +213,10 @@ namespace TourAssists
         double RollRad=0.;
         double SteerRateRadS=0.;
         double DownforceN=0.;
-        double WheelRadiusM=.350;
+        double WheelRadiusM=Constants::DefaultWheelRadiusM;
         bool bUseMeasuredWheelSlip=false;
         // Step 4: SOC/thermal-aware TV and explicit launch preload/hold.
-        double BatterySoc=.85;
+        double BatterySoc=Constants::DefaultBatterySoc;
         double MotorThermalScale=1.;
         bool bLaunchHold=false;
         // Wave 1B per-wheel wetness & standing water depth (defaults preserve scalar Wetness fallback).
@@ -186,7 +234,10 @@ namespace TourAssists
         // Ready to feed TourDrivetrain::FDrivetrainInput::Assist.
         TourDrivetrain::FAssistHandshake ToHandshake() const;
         // Step 3 observability / actuation extensions (trailing).
-        double TcTargetSlip[4]={.10,.10,.10,.10};
+        double TcTargetSlip[4]={
+            Constants::DefaultTcTargetSlipRatio, Constants::DefaultTcTargetSlipRatio,
+            Constants::DefaultTcTargetSlipRatio, Constants::DefaultTcTargetSlipRatio
+        };
         double TcIntegral[4]={0.,0.,0.,0.};
         int32 EscMode=0;
         int32 LaunchStage=0;
@@ -194,8 +245,8 @@ namespace TourAssists
         double VectorBias=0.;
         double VectorYawMomentNm=0.;
         double RegenScale=1.;
-        double EscBrakeFrontShare=.55;
-        double EscBrakeRearShare=.45;
+        double EscBrakeFrontShare=Constants::DefaultOutputEscBrakeFrontShare;
+        double EscBrakeRearShare=Constants::DefaultOutputEscBrakeRearShare;
         double EscDriveCut=0.;
         int32 Preset=0;
         // Step 4: coast/regen rear-motor torque vectoring bias.

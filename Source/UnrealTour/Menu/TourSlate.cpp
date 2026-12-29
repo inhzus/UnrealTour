@@ -400,6 +400,9 @@ public:
     void Construct(const FArguments&)
     {
         SetCanTick(false);
+        // Scheme A2: ZERO SBackgroundBlur passes across all menu, garage, circuit, AI lineup,
+        // settings, and HUD pages to guarantee native 4K 60+ fps budget.
+        ChildSlot[SNew(SOverlay)];
         Reveal=Sequence.AddCurve(0.f,.19f,ECurveEaseFunction::QuadOut);
     }
 
@@ -423,9 +426,6 @@ public:
         if (bPageChanged)
         {
             Page = Next;
-            // Scheme A2: ZERO SBackgroundBlur passes across all menu, garage, circuit, AI lineup,
-            // settings, and HUD pages to guarantee native 4K 60+ fps budget.
-            ChildSlot[SNew(SOverlay)];
             if (Page != 4) Sequence.Play(AsShared());
         }
 
@@ -591,7 +591,7 @@ public:
         if (Page<4 && Sequence.IsPlaying())
             FSlateDrawElement::MakeBox(List,Z+4,Geo.ToPaintGeometry(),FCoreStyle::Get().GetBrush("WhiteBrush"),
                 ESlateDrawEffect::None,TourUI::RGB(0x050c16,.35f*(1.f-Reveal.GetLerp())));
-        return Z+6;
+        return Z+24;
     }
 private:
     TourUI::FArea Hovered{};

@@ -2117,4 +2117,207 @@ bool FTourPauseMenuFlowTest::RunTest(const FString&)
     return true;
 }
 
+namespace
+{
+    class FTourMenuClickAndRepaintProofCommand : public IAutomationLatentCommand
+    {
+    public:
+        explicit FTourMenuClickAndRepaintProofCommand(FAutomationTestBase* InTest)
+            : Test(InTest)
+            , StartedAt(FPlatformTime::Seconds())
+            , ShotDir(FPaths::ProjectSavedDir() / TEXT("ClickProof"))
+        {
+            FString CliDir;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourClickProofDir="), CliDir, false) && !CliDir.IsEmpty())
+            {
+                ShotDir = FPaths::IsRelative(CliDir) ? (FPaths::ProjectDir() / CliDir) : CliDir;
+            }
+        }
+
+        virtual bool Update() override
+        {
+            if (FPlatformTime::Seconds() - StartedAt > 120.0)
+            {
+                return Fail(TEXT("Timed out waiting for ClickAndRepaintProof"));
+            }
+            FMenuHarness H;
+            if (!FindMenuHarness(H)) return false;
+
+            if (WaitFrames > 0)
+            {
+                --WaitFrames;
+                return false;
+            }
+
+            switch (Stage)
+            {
+            case 0:
+            {
+                if (!H.Car->IsInMenu() || H.Hud->LastHUDRenderTime <= 0.f || H.World->TimeSeconds < 0.4f) return false;
+                if (!H.Car->MenuStage || !H.Car->MenuStage->IsInitialized()) return false;
+                InitialTrack = H.Car->Menu.Track;
+                RequestShot(TEXT("01_home"));
+                WaitFrames = 8;
+                Stage = 1;
+                return false;
+            }
+            case 1:
+            {
+                if (!ClickHitBox(H, FVector2D(1538.f, 140.f), TEXT("MenuTrackNext"))) return true;
+                WaitFrames = 10;
+                Stage = 2;
+                return false;
+            }
+            case 2:
+            {
+                if (H.Car->IsMenuHeavySwitchCoolingDown()) return false;
+                if (H.Car->Menu.Track == InitialTrack)
+                {
+                    return Fail(TEXT("Clicking MenuTrackNext did not change Menu.Track"));
+                }
+                RequestShot(TEXT("02_home_track_changed"));
+                WaitFrames = 8;
+                Stage = 3;
+                return false;
+            }
+            case 3:
+            {
+                if (!ClickHitBox(H, FVector2D(54.f, 291.f), TEXT("OpenTrack"))) return true;
+                WaitFrames = 10;
+                Stage = 4;
+                return false;
+            }
+            case 4:
+            {
+                if (H.Car->IsMenuHeavySwitchCoolingDown()) return false;
+                if (H.Car->MenuPage != TourMenu::EPage::Track)
+                {
+                    return Fail(TEXT("Clicking OpenTrack did not switch to Circuit page"));
+                }
+                RequestShot(TEXT("03_track_select"));
+                WaitFrames = 8;
+                Stage = 5;
+                return false;
+            }
+            case 5:
+            {
+                if (!ClickHitBox(H, FVector2D(54.f, 464.f), TEXT("MenuSettings"))) return true;
+                WaitFrames = 10;
+                Stage = 6;
+                return false;
+            }
+            case 6:
+            {
+                if (!H.Car->IsSettingsOpen())
+                {
+                    return Fail(TEXT("Clicking MenuSettings did not open Settings"));
+                }
+                RequestShot(TEXT("04_settings"));
+                WaitFrames = 8;
+                Stage = 7;
+                return false;
+            }
+            case 7:
+            {
+                // Click the Left Rail HOME tab (X=54, Y=127 in 1600x900 safe frame) from inside Settings.
+                const float S = FMath::Min(H.Size.X / 1600.f, H.Size.Y / 900.f);
+                const FVector2D Offset((H.Size.X - 1600.f * S) * 0.5f, (H.Size.Y - 900.f * S) * 0.5f);
+                DispatchLeftClick(H, Offset + FVector2D(54.f, 127.f) * S);
+                WaitFrames = 10;
+                Stage = 8;
+                return false;
+            }
+            case 8:
+            {
+                if (H.Car->IsSettingsOpen() || H.Car->MenuPage != TourMenu::EPage::Home)
+                {
+                    return Fail(TEXT("Clicking Left Rail HOME tab from Settings did not return to Home Menu"));
+                }
+                const auto& StartR = TourMenuSafeFrame::HomeStartCta;
+                if (!ClickHitBox(H, FVector2D(StartR.X + StartR.W * 0.5f, StartR.Y + StartR.H * 0.5f), TEXT("MenuStart"))) return true;
+                WaitFrames = 6;
+                Stage = 9;
+                return false;
+            }
+            case 9:
+            {
+                if (H.Car->IsInMenu() || H.Car->Route.Length < 100000.0)
+                {
+                    return false;
+                }
+                WaitFrames = 12;
+                Stage = 10;
+                return false;
+            }
+            case 10:
+            {
+                if (H.Car->IsInMenu() || H.Car->IsSettingsOpen() || H.Car->IsPauseMenuOpen())
+                {
+                    return Fail(TEXT("Entering Race did not clear menu/settings state"));
+                }
+                RequestShot(TEXT("05_in_race"));
+                WaitFrames = 10;
+                Stage = 11;
+                return false;
+            }
+            case 11:
+            default:
+                UE_LOG(LogTemp, Display, TEXT("TOUR VERIFY ClickAndRepaintProof PASS dir=%s"), *ShotDir);
+                return true;
+            }
+        }
+
+    private:
+        bool ClickHitBox(const FMenuHarness& H, FVector2D ReferencePoint, const TCHAR* Name)
+        {
+            const float S = FMath::Min(H.Size.X / 1600.f, H.Size.Y / 900.f);
+            const FVector2D Pixel = ReferencePoint * S + FVector2D((H.Size.X - 1600.f * S) * 0.5f, (H.Size.Y - 900.f * S) * 0.5f);
+            const FHUDHitBox* Box = H.Hud->GetHitBoxWithName(FName(Name));
+            if (!Box)
+            {
+                Fail(*FString::Printf(TEXT("Missing hitbox %s"), Name));
+                return false;
+            }
+            if (!Box->Contains(Pixel))
+            {
+                Fail(*FString::Printf(TEXT("Computed click point falls outside hitbox %s"), Name));
+                return false;
+            }
+            DispatchLeftClick(H, Pixel);
+            return true;
+        }
+
+        void RequestShot(const TCHAR* Name)
+        {
+            IFileManager::Get().MakeDirectory(*ShotDir, true);
+            const FString Path = ShotDir / (FString(Name) + TEXT(".png"));
+            FScreenshotRequest::RequestScreenshot(Path, true, false);
+            UE_LOG(LogTemp, Display, TEXT("TOUR CLICK PROOF SHOT %s"), *Path);
+        }
+
+        bool Fail(const TCHAR* Message)
+        {
+            UE_LOG(LogTemp, Error, TEXT("TOUR VERIFY ClickAndRepaintProof FAIL: %s"), Message);
+            Test->AddError(Message);
+            FPlatformMisc::RequestExitWithStatus(false, 1);
+            return true;
+        }
+
+        FAutomationTestBase* Test = nullptr;
+        double StartedAt = 0.0;
+        FString ShotDir;
+        int32 Stage = 0;
+        int32 WaitFrames = 0;
+        int32 InitialTrack = 0;
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourMenuClickAndRepaintProofTest, "UnrealTour.Menu.ClickAndRepaintProof",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+bool FTourMenuClickAndRepaintProofTest::RunTest(const FString&)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FTourMenuClickAndRepaintProofCommand(this));
+    return true;
+}
+
 #endif

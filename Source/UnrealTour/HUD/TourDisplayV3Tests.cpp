@@ -24,7 +24,11 @@
 #include "Misc/Paths.h"
 #include "Rendering/DrawElements.h"
 #include "Types/PaintArgs.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/SCompoundWidget.h"
 #include "Widgets/SLeafWidget.h"
+#include "Widgets/SOverlay.h"
 #include "Widgets/SWindow.h"
 #include <limits>
 
@@ -3222,6 +3226,68 @@ public:
     mutable int32 PaintCount = 0;
     mutable int32 LastPaintedSpeedKph = -1;
 };
+
+// Mirrors STourRoot (SCompoundWidget owning an SOverlay child + painting Menu/Settings/HUD directly).
+class SMenuHudRootMirrorWidget final : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SMenuHudRootMirrorWidget) {}
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments&)
+    {
+        SetCanTick(false);
+        ChildSlot[SNew(SOverlay)];
+    }
+
+    void ReplaceOverlayChild()
+    {
+        ChildSlot[SNew(SOverlay)];
+    }
+
+    virtual FVector2D ComputeDesiredSize(float) const override
+    {
+        return FVector2D(1600.0, 900.0);
+    }
+
+    virtual int32 OnPaint(
+        const FPaintArgs& Args,
+        const FGeometry& AllottedGeometry,
+        const FSlateRect& MyCullingRect,
+        FSlateWindowElementList& OutDrawElements,
+        int32 LayerId,
+        const FWidgetStyle& InWidgetStyle,
+        bool bParentEnabled) const override
+    {
+        LayerId = SCompoundWidget::OnPaint(
+            Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled) + 1;
+        ++PaintCount;
+        LastPaintedPage = LivePage;
+        LastPaintedLabel = LiveLabel;
+        LastPaintedMenuVisible = (LivePage < 4);
+        LastPaintedPauseOpen = bLivePauseOpen;
+        LastPaintedResultsOpen = bLiveResultsOpen;
+        FSlateDrawElement::MakeBox(
+            OutDrawElements,
+            LayerId + 20,
+            AllottedGeometry.ToPaintGeometry(),
+            FCoreStyle::Get().GetBrush("WhiteBrush"),
+            ESlateDrawEffect::None,
+            FLinearColor::White);
+        return LayerId + 24;
+    }
+
+    int32 LivePage = 0;
+    FString LiveLabel = TEXT("HOME: SILVERSTONE");
+    bool bLivePauseOpen = false;
+    bool bLiveResultsOpen = false;
+    mutable int32 PaintCount = 0;
+    mutable int32 LastPaintedPage = -1;
+    mutable FString LastPaintedLabel;
+    mutable bool LastPaintedMenuVisible = false;
+    mutable bool LastPaintedPauseOpen = false;
+    mutable bool LastPaintedResultsOpen = false;
+};
 } // namespace
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayHudInvalidationLiveUpdateTest, "UnrealTour.Display.HudInvalidationLiveUpdate",
@@ -3369,6 +3435,200 @@ bool FTourDisplayHudInvalidationLiveUpdateTest::RunTest(const FString&)
                 Counter->PaintCount, SettledPaintCount + 1);
             TestEqual(TEXT("Visible-window invalidated frame painted updated 242 KM/H"),
                 Counter->LastPaintedSpeedKph, 242);
+        }
+
+        // 3d. Item 551 P0 regression: exact production hierarchy
+        //     SScaleBox(EStretch::ScaleToFit) [HitTestInvisible] -> SBox -> SInvalidationPanel / STourInvalidationPanel -> STourRoot mirror.
+        //     SScaleBox(ScaleToFit) executes TWO SlatePrepass passes per frame before OnPaint()
+        //     (normalizing prepass + final scaled prepass). Raw SInvalidationPanel drains
+        //     WidgetsNeedingPostUpdate on Pass 1 and then resets FinalUpdateList to empty on Pass 2,
+        //     permanently freezing UI text and keeping menus stuck on screen after entering gameplay.
+        {
+            auto TickScaledLayer = [&](const TSharedRef<SScaleBox>& ScaleLayer, float ViewW, float ViewH, float DpiScale, double TimeS)
+            {
+                const FVector2f LogicalSize(ViewW / DpiScale, ViewH / DpiScale);
+                const TSharedRef<SWindow> Win = SNew(SWindow)
+                    .ClientSize(FVector2D(LogicalSize.X, LogicalSize.Y))
+                    .CreateTitleBar(false);
+                const FGeometry RootGeo = FGeometry::MakeRoot(LogicalSize, FSlateLayoutTransform(DpiScale));
+                const FSlateRect ViewportCull(0.f, 0.f, ViewW, ViewH);
+                ScaleLayer->SlatePrepass(DpiScale);
+                FHittestGrid Grid;
+                Grid.SetHittestArea(FVector2D::ZeroVector, FVector2D(ViewW, ViewH));
+                FPaintArgs Args(nullptr, Grid, FVector2D::ZeroVector, TimeS, 1.f / 60.f);
+                FSlateWindowElementList List(Win);
+                ScaleLayer->Paint(Args, RootGeo, ViewportCull, List, 0, Style, true);
+            };
+
+            // Control reproduction: raw SInvalidationPanel inside SScaleBox(ScaleToFit) at 4K 200% DPI.
+            {
+                TSharedPtr<SMenuHudRootMirrorWidget> RawRoot;
+                TSharedPtr<SInvalidationPanel> RawPanel;
+                const TSharedRef<SScaleBox> RawLayer =
+                    SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
+                    [
+                        SNew(SBox).WidthOverride(1600.f).HeightOverride(900.f)
+                        [
+                            SAssignNew(RawPanel, SInvalidationPanel)
+                            [
+                                SAssignNew(RawRoot, SMenuHudRootMirrorWidget)
+                            ]
+                        ]
+                    ];
+                RawLayer->SetVisibility(EVisibility::HitTestInvisible);
+                RawPanel->SetCanCache(true);
+
+                // Warmup until SScaleBox + SInvalidationPanel geometry settles.
+                for (int32 F = 0; F < 3; ++F)
+                {
+                    TickScaledLayer(RawLayer, 3840.f, 2160.f, 2.0f, 1.0 + double(F) * 0.016);
+                }
+                const int32 RawSettled = RawRoot->PaintCount;
+                TestTrue(TEXT("Control SScaleBox+SInvalidationPanel painted initial Home Menu"), RawSettled >= 1);
+                TestEqual(TEXT("Control initial label is HOME: SILVERSTONE"), RawRoot->LastPaintedLabel, FString(TEXT("HOME: SILVERSTONE")));
+
+                // Click/key changes track text + Invalidate(Paint): raw SInvalidationPanel freezes!
+                RawRoot->LiveLabel = TEXT("HOME: MONZA");
+                RawRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(RawLayer, 3840.f, 2160.f, 2.0f, 1.064);
+                TestEqual(TEXT("Control raw SInvalidationPanel inside SScaleBox(ScaleToFit) freezes on text update"),
+                    RawRoot->PaintCount, RawSettled);
+                TestEqual(TEXT("Control raw SInvalidationPanel remains stuck on HOME: SILVERSTONE"),
+                    RawRoot->LastPaintedLabel, FString(TEXT("HOME: SILVERSTONE")));
+
+                // Entering Race (Page 0 -> 4 + ChildSlot replace + Paint): raw SInvalidationPanel keeps Menu stuck on screen!
+                RawRoot->LivePage = 4;
+                RawRoot->LiveLabel = TEXT("RACE HUD");
+                RawRoot->ReplaceOverlayChild();
+                RawRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(RawLayer, 3840.f, 2160.f, 2.0f, 1.080);
+                TestEqual(TEXT("Control raw SInvalidationPanel keeps Menu frozen even after entering race"),
+                    RawRoot->LastPaintedPage, 0);
+                TestTrue(TEXT("Control raw SInvalidationPanel menu never clears"), RawRoot->LastPaintedMenuVisible);
+            }
+
+            // Fixed STourInvalidationPanel inside SScaleBox(ScaleToFit) across 16:9 1080p, 4K 200% DPI, and 21:9 ultrawide.
+            struct FScaleCase
+            {
+                const TCHAR* Name;
+                float ViewW;
+                float ViewH;
+                float DpiScale;
+                float RaceBoxW;
+            };
+            const FScaleCase ScaleCases[] = {
+                {TEXT("1080p_100DPI"), 1920.f, 1080.f, 1.0f, 1600.f},
+                {TEXT("4K_200DPI"),    3840.f, 2160.f, 2.0f, 1600.f},
+                {TEXT("21x9_100DPI"),  2560.f, 1080.f, 1.0f, 2560.f * TourHudLayout::DesignToSlate},
+            };
+
+            for (const FScaleCase& Case : ScaleCases)
+            {
+                TSharedPtr<SBox> HostBox;
+                TSharedPtr<STourInvalidationPanel> TourPanel;
+                TSharedPtr<SMenuHudRootMirrorWidget> TourRoot;
+                const TSharedRef<SScaleBox> TourLayer =
+                    SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
+                    [
+                        SAssignNew(HostBox, SBox).WidthOverride(1600.f).HeightOverride(900.f)
+                        [
+                            SAssignNew(TourPanel, STourInvalidationPanel)
+                            [
+                                SAssignNew(TourRoot, SMenuHudRootMirrorWidget)
+                            ]
+                        ]
+                    ];
+                TourLayer->SetVisibility(EVisibility::HitTestInvisible);
+                TourPanel->SetCanCache(true);
+
+                // Warmup to settle initial SScaleBox geometry.
+                for (int32 F = 0; F < 3; ++F)
+                {
+                    TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.0 + double(F) * 0.016);
+                }
+                const int32 SettledCount = TourRoot->PaintCount;
+                TestTrue(FString::Printf(TEXT("%s: warmup painted initial Home Menu"), Case.Name), SettledCount >= 1);
+                TestEqual(FString::Printf(TEXT("%s: initial label painted"), Case.Name),
+                    TourRoot->LastPaintedLabel, FString(TEXT("HOME: SILVERSTONE")));
+
+                // Static frame with no invalidation must hit fast-path cache (0 redundant repaints).
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.064);
+                TestEqual(FString::Printf(TEXT("%s: static menu frame hits cache (0 redundant repaints)"), Case.Name),
+                    TourRoot->PaintCount, SettledCount);
+
+                // 1) Menu click / track switch -> text must repaint on the very next frame.
+                TourRoot->LiveLabel = TEXT("HOME: MONZA");
+                TourRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.080);
+                TestEqual(FString::Printf(TEXT("%s: track switch repaints immediately"), Case.Name),
+                    TourRoot->PaintCount, SettledCount + 1);
+                TestEqual(FString::Printf(TEXT("%s: track switch updated text to HOME: MONZA"), Case.Name),
+                    TourRoot->LastPaintedLabel, FString(TEXT("HOME: MONZA")));
+
+                // Subsequent static frame caches again.
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.096);
+                TestEqual(FString::Printf(TEXT("%s: post-update static frame caches again"), Case.Name),
+                    TourRoot->PaintCount, SettledCount + 1);
+
+                // 2) Open Settings (Page 3) -> repaints immediately.
+                TourRoot->LivePage = 3;
+                TourRoot->LiveLabel = TEXT("SETTINGS: DISPLAY");
+                TourRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.112);
+                TestEqual(FString::Printf(TEXT("%s: opening Settings repaints Page 3"), Case.Name),
+                    TourRoot->LastPaintedPage, 3);
+                TestEqual(FString::Printf(TEXT("%s: Settings label updated"), Case.Name),
+                    TourRoot->LastPaintedLabel, FString(TEXT("SETTINGS: DISPLAY")));
+
+                // 3) Enter Race (Page 4, clear all menus, test ChildOrder + 21:9 SBox width resize).
+                TourRoot->LivePage = 4;
+                TourRoot->LiveLabel = TEXT("RACE HUD: 184 KPH");
+                TourRoot->ReplaceOverlayChild();
+                if (!FMath::IsNearlyEqual(Case.RaceBoxW, 1600.f, 0.25f))
+                {
+                    HostBox->SetWidthOverride(Case.RaceBoxW);
+                }
+                TourRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.128);
+                TestEqual(FString::Printf(TEXT("%s: entering race transitions to Page 4 immediately"), Case.Name),
+                    TourRoot->LastPaintedPage, 4);
+                TestFalse(FString::Printf(TEXT("%s: all menus cleared upon entering race"), Case.Name),
+                    TourRoot->LastPaintedMenuVisible);
+                TestEqual(FString::Printf(TEXT("%s: Race HUD text painted"), Case.Name),
+                    TourRoot->LastPaintedLabel, FString(TEXT("RACE HUD: 184 KPH")));
+
+                // 4) Open Pause Menu -> repaints immediately.
+                TourRoot->bLivePauseOpen = true;
+                TourRoot->LiveLabel = TEXT("PAUSED");
+                TourRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.144);
+                TestTrue(FString::Printf(TEXT("%s: Pause Menu repaints open"), Case.Name), TourRoot->LastPaintedPauseOpen);
+                TestEqual(FString::Printf(TEXT("%s: Pause Menu label updated"), Case.Name),
+                    TourRoot->LastPaintedLabel, FString(TEXT("PAUSED")));
+
+                // 5) Race Results -> repaints immediately.
+                TourRoot->bLivePauseOpen = false;
+                TourRoot->bLiveResultsOpen = true;
+                TourRoot->LiveLabel = TEXT("RACE RESULTS: P1");
+                TourRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.160);
+                TestFalse(FString::Printf(TEXT("%s: Pause Menu closed"), Case.Name), TourRoot->LastPaintedPauseOpen);
+                TestTrue(FString::Printf(TEXT("%s: Race Results repaints open"), Case.Name), TourRoot->LastPaintedResultsOpen);
+
+                // 6) Return to Main Menu (Page 0, restore 1600x900 SBox) -> repaints immediately.
+                TourRoot->bLiveResultsOpen = false;
+                TourRoot->LivePage = 0;
+                TourRoot->LiveLabel = TEXT("HOME: RETURNED");
+                HostBox->SetWidthOverride(1600.f);
+                TourRoot->Invalidate(EInvalidateWidgetReason::Paint);
+                TickScaledLayer(TourLayer, Case.ViewW, Case.ViewH, Case.DpiScale, 2.176);
+                TestEqual(FString::Printf(TEXT("%s: Return to Main Menu repaints Page 0"), Case.Name),
+                    TourRoot->LastPaintedPage, 0);
+                TestTrue(FString::Printf(TEXT("%s: Main Menu visible again"), Case.Name),
+                    TourRoot->LastPaintedMenuVisible);
+                TestEqual(FString::Printf(TEXT("%s: Return label updated"), Case.Name),
+                    TourRoot->LastPaintedLabel, FString(TEXT("HOME: RETURNED")));
+            }
         }
     }
 

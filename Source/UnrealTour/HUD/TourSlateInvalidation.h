@@ -61,8 +61,52 @@ public:
 
     virtual bool CustomPrepass(float LayoutScaleMultiplier) override
     {
+        const uint64 CurrentFrame = GFrameCounter;
+        const bool bRepeatedSameFramePrepass =
+            bPrepassedSinceLastPaint && (LastPrepassFrameCounter == CurrentFrame);
+        const bool bSkippedPaintFromEarlierFrame =
+            bPrepassedSinceLastPaint && (LastPrepassFrameCounter != CurrentFrame);
         bPrepassedSinceLastPaint = true;
-        return SInvalidationPanel::CustomPrepass(LayoutScaleMultiplier);
+        LastPrepassFrameCounter = CurrentFrame;
+
+        if (!GetCanCache())
+        {
+            return true;
+        }
+
+        if (NeedsPrepass() || bSkippedPaintFromEarlierFrame)
+        {
+            SetNeedsSlowPath(true);
+        }
+#if UE_SLATE_WITH_DYNAMIC_INVALIDATION
+        else if (!NeedsSlowPath())
+        {
+            if (!SupportsInvalidationRecursive(EInvalidationStrategy::UseCachedValue))
+            {
+                SetNeedsSlowPath(true);
+            }
+        }
+#endif
+
+        // UE 5.9 SScaleBox(EStretch::ScaleToFit) runs TWO prepasses on its child subtree in a
+        // single frame before OnPaint() (normalizing prepass + final scaled prepass). Pass 1
+        // already ran ProcessInvalidation() and moved all dirty widgets (Paint, Layout, Prepass,
+        // ChildOrder, Visibility) into FinalUpdateList while emptying WidgetsNeedingPostUpdate.
+        // Calling ProcessInvalidation() a second time on Pass 2 while on the fast path executes
+        // FinalUpdateList.Reset(0) and wipes out every queued repaint before OnPaint() runs.
+        // Skip the redundant same-frame ProcessInvalidation() when already on the fast path so
+        // FinalUpdateList from Pass 1 stays 100% intact; escalate to slow path if an earlier
+        // frame prepassed without painting, and still prepass children on slow path.
+        if (!bRepeatedSameFramePrepass || NeedsSlowPath())
+        {
+            ProcessInvalidation();
+        }
+        if (NeedsSlowPath())
+        {
+            FChildren* Children = SCompoundWidget::GetChildren();
+            Prepass_ChildLoop(LayoutScaleMultiplier, Children);
+        }
+        return false;
     }
 
     virtual int32 OnPaint(
@@ -96,4 +140,5 @@ public:
 
 private:
     mutable bool bPrepassedSinceLastPaint = false;
+    mutable uint64 LastPrepassFrameCounter = MAX_uint64;
 };

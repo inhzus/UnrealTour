@@ -420,6 +420,18 @@ namespace TourTireMF62
         inline constexpr double CamberZoneShiftPerRad = 3.5; // rad^-1
         // [Estimated] Cornering lateral load shift sensitivity biasing heat toward Outer shoulder (dimensionless).
         inline constexpr double LateralLoadZoneShiftGain = 0.20; // dimensionless
+        // [Real/Estimated] Physics 2.0 Wave 2 (Seam #3): Inflation pressure crown load-distribution coupling.
+        // Overpressure (dp_i > 0) crowns the tread center (heats Mid rib); underpressure (dp_i < 0)
+        // collapses the center onto both shoulders (heats Inner & Outer ribs symmetrically).
+        inline constexpr double PressureCrownShiftGain = 0.72; // dimensionless, [Real/Estimated]
+        inline constexpr double MaxPressureCrownShift = 0.17;  // dimensionless, [Tuned]
+        inline constexpr double PressureCrownDeltaClamp = 0.40;// dimensionless, [Tuned]
+        // [Real/Calibrated] Three-phase FIA GT3 per-zone wear curve parameters matching TourTire::Constants.
+        inline constexpr double Gt3ZoneWearPhase1End = 0.08;      // dimensionless, [Real] Phase I fresh plateau end (matches TourTire::Constants::Gt3WearPhase1End)
+        inline constexpr double Gt3ZoneWearPhase2End = 0.65;      // dimensionless, [Real] Phase II steady degradation end
+        inline constexpr double Gt3ZoneWearPhase2EndGrip = 0.92;  // dimensionless, [Real] Phase II end grip retention
+        inline constexpr double MinZoneWearGripFloor = 0.05;      // dimensionless, [Tuned] lower wear grip floor
+        inline constexpr double DefaultZoneWearGripLoss = 0.25;   // dimensionless, [Real/Estimated] fallback full-wear grip loss
         // [Tuned] Maximum magnitude of Inner/Outer zone heat bias around uniform 1/3 share.
         inline constexpr double MaxZoneHeatBias = 0.22; // dimensionless
         // [Tuned] Minimum and maximum single-zone slip heat share bounds.
@@ -773,6 +785,8 @@ namespace TourTireMF62
     {
         double AmbientC = Constants::DefaultAmbientC;                          // C
         double ColdPressureKPa = Constants::Gt3ColdPressureKPa;                // kPa
+        double NominalHotPressureKPa = Constants::Gt3NominalPressureKPa;       // kPa, [Real] hot crown-neutral optimum pressure
+        double PressureCrownShiftGain = Constants::PressureCrownShiftGain;     // dimensionless, [Real/Estimated] dp_i -> Mid/Shoulder share shift
         double FlashHeatCapacityJPerK = Constants::FlashHeatCapacityJPerK;     // J/K per zone
         double ZoneTreadHeatCapacityJPerK = Constants::ZoneTreadHeatCapacityJPerK; // J/K per zone
         double CarcassHeatCapacityJPerK = Constants::CarcassHeatCapacityJPerK; // J/K
@@ -935,6 +949,11 @@ namespace TourTireMF62
 
     // Evaluates effective thermal grip multiplier from current 3-zone tread, flash-surface, and blister state.
     double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThermal3ZoneParams& P);
+
+    // Physics 2.0 Wave 2 (Seam #3): Evaluates load-weighted 3-zone tread wear grip scale directly
+    // from ZoneWear[0..2] weighted by live contact-patch ZoneLoadShare[0..2].
+    double EvaluateThermal3ZoneWearGripScale(const FThermal3ZoneState& State, double WearGripLoss,
+        double MinWearGripScale, bool bUseThreePhaseGt3WearCurve = true);
 
     // Physics 1.3 Pillar 2A: Evaluates compound overheat wear-rate multiplier at TreadC (smooth [108, 130] C ramp for dry DHE; step for WHB).
     double EvaluateOverheatWearMultiplier(double TreadC, const FThermal3ZoneParams& P);

@@ -35,10 +35,12 @@ inline constexpr double MaxAeroYawRateRadS = 8.0;      // rad/s, [Tuned] safety 
 // [Real/Estimated] Physics 1.0 Pillar B FIA GT3 58 mm front splitter + 72-76 mm
 // rear diffuser rake aero platform constants (zero magic numbers; disabled on SU7
 // Production/GTRoadCar maps for 100% bit-identical EV compatibility).
-inline constexpr double FiaGroundEffectRefSpanM = 0.28;   // m, [Real/Tuned] shared F/R ground-effect normalization span (+2.2..3.0%/deg rake pitch shift, zero symmetric-heave CoP creep)
+inline constexpr double FiaGroundEffectRefSpanM = 0.274;  // m, [Real/Tuned] shared F/R ground-effect normalization span (+2.2..3.0%/deg pure coupled rake pitch shift, zero double-counting & zero symmetric-heave CoP creep)
 inline constexpr double FiaStallTransitionLowM = 0.014;   // m (14.0 mm), [Real/Estimated] lower floor of C^1 gentle splitter stall transition
 inline constexpr double FiaStallTransitionHighM = 0.022;  // m (22.0 mm), [Real/Estimated] upper onset of C^1 gentle splitter stall transition
 inline constexpr double FiaStallDownforceFactor = 0.65;   // dimensionless, [Real/Estimated] stalled-floor axle retention factor (upper body/wing stays attached)
+inline constexpr double FiaSplitterStallDiffuserWashout = 0.10; // dimensionless (10.0% in 8-12% band), [Real/Estimated] Physics 2.0 Wave 2 rear diffuser washout under front splitter stall (< 22 mm)
+inline constexpr double MaxSplitterStallDiffuserWashout = 0.50; // dimensionless, [Tuned] upper safety clamp on front-stall rear diffuser washout
 inline constexpr double FiaMinAeroRideHeightM = 0.010;    // m (10.0 mm), [Real/Estimated] physical minimum GT3 aero ride-height clamp
 inline constexpr double FiaMaxAeroRideHeightM = 0.450;    // m (450 mm), [Tuned] maximum GT3 aero ride-height clamp
 inline constexpr double FiaRakeDragCoeffPerRad = 1.25;    // dimensionless, [Real/Estimated] +1 deg dynamic rake adds +2.18% diffuser/wing induced drag
@@ -125,7 +127,7 @@ namespace MercedesAmgAero
     inline constexpr double FrontBalance = 0.482;            // dimensionless, [Real/Tuned] 48.2/51.8 front/rear aero share
     inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] FIA homologated static front splitter height
     inline constexpr double RideHeightRefRearM = 0.074;      // m (74.0 mm), [Real/Estimated] static rear diffuser height (+16 mm FIA rake)
-    inline constexpr double RideHeightSensitivity = 0.56;    // dimensionless, [Real/Estimated] front-mid splitter ground-effect sensitivity
+    inline constexpr double RideHeightSensitivity = 0.54;    // dimensionless, [Real/Estimated] front-mid splitter ground-effect sensitivity (calibrated for coupled pitch/ride-height Seam #2)
     inline constexpr double PitchSensitivity = 0.36;         // dimensionless, [Real/Estimated] progressive pitch aero shift
     inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 2.18;                 // m^2, [Real/Estimated] long-hood front-mid coupe side profile
@@ -144,7 +146,7 @@ namespace BmwM4Aero
     inline constexpr double FrontBalance = 0.460;            // dimensionless, [Real/Tuned] 46.0/54.0 front/rear aero share
     inline constexpr double RideHeightRefFrontM = 0.058;     // m (58.0 mm), [Real] FIA homologated static front splitter height
     inline constexpr double RideHeightRefRearM = 0.076;      // m (76.0 mm), [Real/Estimated] static rear diffuser height (+18 mm FIA rake on 2.917 m WB)
-    inline constexpr double RideHeightSensitivity = 0.54;    // dimensionless, [Real/Estimated] benign long-WB ground-effect sensitivity
+    inline constexpr double RideHeightSensitivity = 0.48;    // dimensionless, [Real/Estimated] benign long-WB ground-effect sensitivity (calibrated for coupled pitch/ride-height Seam #2)
     inline constexpr double PitchSensitivity = 0.34;         // dimensionless, [Real/Estimated] stable long-WB pitch aero balance
     inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 2.26;                 // m^2, [Real/Estimated] 5.02 m long-WB coupe side profile
@@ -295,6 +297,10 @@ struct FAeroMap
     double MaxGroundEffectFactor = Defaults::MaxGroundEffectFactor;
     double RakeDragCoeffPerRad = 0.;         // dimensionless, 0 = disabled (bit-identical legacy SU7)
     double HeaveDragCoeffPerM = 0.;          // 1/m, 0 = disabled (bit-identical legacy SU7)
+    // Physics 2.0 Wave 2 (Seam #2): Coupled pitch-ride-height formula eliminating dive double-counting
+    // and smooth rear diffuser washout when front splitter stalls (< 22 mm). Both disabled on SU7/Production (0 ULP).
+    bool bCoupledPitchRideHeight = false;
+    double SplitterStallDiffuserWashout = 0.; // dimensionless, 0 = disabled (0.10 on FIA GT3 maps)
 
     // Attitude sensitivity. Pitch: nose-up unloads the front and loads the rear
     // with factor 1 - k*pitch / 1 + k*pitch. Roll: right side down shifts
@@ -438,6 +444,7 @@ struct FAeroOutput
     double RollMomentNm = 0.;   // positive = right-side-down moment
     double RideHeightFactorFront = 1., RideHeightFactorRear = 1.;
     double PitchFactorFront = 1., PitchFactorRear = 1.;
+    double DiffuserWashoutFactor = 1.;
     double YawDownforceFactor = 1.;
     double DraftDragFactor = 1.;
     double DraftFrontDownforceFactor = 1.;

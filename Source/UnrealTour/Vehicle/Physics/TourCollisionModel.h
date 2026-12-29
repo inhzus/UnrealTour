@@ -737,6 +737,151 @@ namespace TourCollisionModel
     }
 
     // ------------------------------------------------------------------------
+    // 8b. Physics 2.0 Wave 2 (Seam #4): Armco Elastoplastic Yield & Slide Drag
+    // ------------------------------------------------------------------------
+    // Corrugated steel W-beam guardrail on frangible I-posts: 15-25 cm controlled
+    // elastoplastic yield deflection backed by rigid post line + speed-dependent
+    // corrugated rail slide friction, establishing a distinct physical deceleration
+    // hierarchy: ConcreteWall > ArmcoBarrier > TyreBarrier.
+    inline constexpr double ArmcoYieldEngageVnMps           = 2.5;       // m/s, [Real/Estimated] min inward closing speed for steel rail plastic yield
+    inline constexpr double ArmcoYieldMinOffsetM            = 0.15;      // m (15.0 cm), [Real/Estimated] controlled rail yield deflection at moderate hits
+    inline constexpr double ArmcoYieldMaxOffsetM            = 0.25;      // m (25.0 cm), [Real/Estimated] hard post-line yield backstop at severe hits
+    inline constexpr double ArmcoYieldHighEnergyStartVnMps  = 12.0;      // m/s, [Estimated] closing speed where post-yield reserve begins
+    inline constexpr double ArmcoYieldHighEnergyEndVnMps    = 26.0;      // m/s, [Estimated] closing speed for full 25 cm yield stroke
+    inline constexpr double ArmcoYieldStiffnessK1NPerM      = 280000.0;  // N/m (280 kN/m), [Real/Estimated] corrugated steel W-beam linear stiffness
+    inline constexpr double ArmcoYieldStiffnessK2NPerM2     = 1200000.0; // N/m^2 (1.2 MN/m^2), [Estimated] rail tensioning progressive stiffness
+    inline constexpr double ArmcoYieldDampingCNsPerM        = 62000.0;   // N*s/m (62 kN*s/m), [Estimated] steel plastic bending dissipation
+    inline constexpr double ArmcoYieldReferenceMassKg       = 1300.0;    // kg, [Real] GT3 reference mass
+    inline constexpr double ArmcoYieldDecelCapG             = 95.0;      // g, [Estimated] Armco yield ceiling (above Tyre 64 G, below rigid Concrete)
+    inline constexpr double ArmcoSlideDragBaseMu            = CarArmcoContactDynamicFriction; // dimensionless (0.21), [Real/Tuned] base painted steel friction
+    inline constexpr double ArmcoSlideDragOnsetVtMps        = 4.0;       // m/s, [Tuned] tangential scrape speed above which corrugation drag ramps in
+    inline constexpr double ArmcoSlideDragSpeedGainPerMps   = 0.0045;    // s/m, [Estimated] speed-dependent W-beam/post snag friction slope
+    inline constexpr double ArmcoSlideDragMaxExtraMu        = 0.14;      // dimensionless, [Tuned] bounded extra high-speed scrape drag (mu in [0.21, 0.35])
+    inline constexpr double ArmcoSlideStaticMuMargin        = 0.04;      // dimensionless, [Tuned] static-over-dynamic friction margin on Armco
+    inline constexpr double ArmcoYieldReleaseTimeoutS       = 0.10;      // s, [Tuned] inactivity window resetting Armco yield pocket state
+
+    struct FArmcoYieldState
+    {
+        bool    bActive = false;
+        FVector WallOutNormal = FVector::ForwardVector; // Horizontal unit normal pointing FROM guardrail TOWARD car
+        double  MaxPenM = 0.0;                          // Deepest controlled rail yield deflection reached (m)
+        double  PeakClosingVnMps = 0.0;                 // Peak inward closing speed captured on impact (m/s)
+        double  TimeSinceContactS = 0.0;                // Elapsed time since last active Armco contact (s)
+
+        void Reset()
+        {
+            bActive = false;
+            WallOutNormal = FVector::ForwardVector;
+            MaxPenM = 0.0;
+            PeakClosingVnMps = 0.0;
+            TimeSinceContactS = 0.0;
+        }
+    };
+
+    // Pure speed-dependent corrugated steel guardrail slide friction mu(v_t) in [0.21, 0.35].
+    inline double EvaluateArmcoSlideFrictionMu(double TangentialVtMps)
+    {
+        if (!FMath::IsFinite(TangentialVtMps) || TangentialVtMps <= ArmcoSlideDragOnsetVtMps)
+        {
+            return ArmcoSlideDragBaseMu;
+        }
+        const double ExtraMu = FMath::Clamp(
+            (TangentialVtMps - ArmcoSlideDragOnsetVtMps) * ArmcoSlideDragSpeedGainPerMps,
+            0.0, ArmcoSlideDragMaxExtraMu);
+        return ArmcoSlideDragBaseMu + ExtraMu;
+    }
+
+    // Pure controlled Armco elastoplastic yield offset in [0.15, 0.25] m.
+    inline double ComputeArmcoYieldAllowedOffsetM(double PeakClosingVnMps)
+    {
+        if (!FMath::IsFinite(PeakClosingVnMps) || PeakClosingVnMps <= ArmcoYieldHighEnergyStartVnMps)
+        {
+            return ArmcoYieldMinOffsetM;
+        }
+        const double Alpha = SmoothStep01(
+            ArmcoYieldHighEnergyStartVnMps, ArmcoYieldHighEnergyEndVnMps, PeakClosingVnMps);
+        return FMath::Lerp(ArmcoYieldMinOffsetM, ArmcoYieldMaxOffsetM, Alpha);
+    }
+
+    // Pure unilateral elastoplastic Armco rail force F_n(x, x_dot) = max(0, k1*x + k2*x^2 + c*x_dot) (N).
+    inline double EvaluateArmcoYieldForceN(double DepthM, double ClosingVnMps)
+    {
+        if (!FMath::IsFinite(DepthM) || !FMath::IsFinite(ClosingVnMps))
+        {
+            return 0.0;
+        }
+        const double X = FMath::Clamp(DepthM, 0.0, ArmcoYieldMaxOffsetM);
+        const double RawForce = ArmcoYieldStiffnessK1NPerM * X
+            + ArmcoYieldStiffnessK2NPerM2 * X * X
+            + ArmcoYieldDampingCNsPerM * ClosingVnMps;
+        return FMath::Max(0.0, RawForce);
+    }
+
+    // Pure single-step PT elastoplastic Armco yield & speed-dependent guardrail slide drag step.
+    // Decelerates inward normal velocity and scrubs tangential velocity using EvaluateArmcoSlideFrictionMu(v_t)
+    // without elastic spring-back. Returns true iff InOutWorldVelMps was modified.
+    inline bool ApplyArmcoYieldVelocityStep(
+        FVector& InOutWorldVelMps,
+        const FVector& WallOutNormal,
+        double DepthM,
+        double MassKg,
+        double DtS)
+    {
+        if (DtS <= 0.0 || MassKg <= MinValidMassKg || !FMath::IsFinite(DepthM))
+        {
+            return false;
+        }
+        const FVector N = FVector(WallOutNormal.X, WallOutNormal.Y, 0.0).GetSafeNormal();
+        if (N.IsNearlyZero())
+        {
+            return false;
+        }
+        const double VDotN = InOutWorldVelMps | N;
+        const double VInMps = -VDotN;
+        if (VInMps <= MinCrushSpeedMps)
+        {
+            return false;
+        }
+
+        const FVector VtVec = InOutWorldVelMps - N * VDotN;
+        const double VtMps = VtVec.Size();
+        const double EffMu = EvaluateArmcoSlideFrictionMu(VtMps);
+
+        const double MassScale = FMath::Max(1.0, MassKg / ArmcoYieldReferenceMassKg);
+        double Fn = EvaluateArmcoYieldForceN(DepthM, VInMps) * MassScale;
+        const double MaxTotalForceN = MassKg * ArmcoYieldDecelCapG * GravityAccelMps2;
+        const double MaxNormalForceN = MaxTotalForceN / FMath::Sqrt(1.0 + EffMu * EffMu);
+        Fn = FMath::Min(Fn, MaxNormalForceN);
+        if (Fn <= 0.0)
+        {
+            return false;
+        }
+
+        const double DeltaVnMps = FMath::Min(VInMps, (Fn / MassKg) * DtS);
+        const double NewVInMps = FMath::Max(0.0, VInMps - DeltaVnMps);
+
+        FVector NewVtVec = VtVec;
+        if (VtMps > MinCrushSpeedMps)
+        {
+            const double DeltaVtMps = FMath::Min(VtMps, EffMu * DeltaVnMps);
+            NewVtVec = VtVec * ((VtMps - DeltaVtMps) / VtMps);
+        }
+
+        InOutWorldVelMps = NewVtVec - N * NewVInMps;
+        return true;
+    }
+
+    inline void StepArmcoYieldInactivity(FArmcoYieldState& State, double DtS)
+    {
+        if (!State.bActive || DtS <= 0.0) return;
+        State.TimeSinceContactS += DtS;
+        if (State.TimeSinceContactS >= ArmcoYieldReleaseTimeoutS)
+        {
+            State.Reset();
+        }
+    }
+
+    // ------------------------------------------------------------------------
     // 9. Wave 1B: Floor Rebound Damping & Transient Post-Impact Damping
     // ------------------------------------------------------------------------
 
@@ -746,22 +891,28 @@ namespace TourCollisionModel
 
     // [Tuned] PT-only transient post-impact structural hysteresis damping triggered STRICTLY
     // by collision impulse (DeltaV > 0.6 m/s; strictly 0.0 in clean driving!), decaying over Tau=0.22 s.
-    inline constexpr double PostImpactDampTriggerDeltaVMps = 0.6;   // m/s, minimum impact DeltaV to trigger
-    inline constexpr double PostImpactDampFullDeltaVMps    = 4.5;   // m/s, impact DeltaV for full Env=1.0
-    inline constexpr double PostImpactDampMinOnsetEnv      = 0.25;  // dimensionless, initial envelope above trigger
-    inline constexpr double PostImpactDampTauS             = 0.22;  // s, exponential decay time constant
-    inline constexpr double PostImpactDampEnvCutoff        = 1.e-4; // dimensionless, snap to exact 0.0 below
-    inline constexpr double PostImpactDampVerticalPerS     = 3.5;   // s^-1, c_z = 3.5 * m * Env
-    inline constexpr double PostImpactDampRollPitchPerS    = 4.0;   // s^-1, roll & pitch angular damping * Env
-    inline constexpr double PostImpactDampYawPerS          = 1.2;   // s^-1, light yaw angular damping * Env
-    inline constexpr double PostImpactDampMaxVerticalG     = 2.5;   // g, safety cap on vertical settling force
+    // Physics 2.0 Wave 2 (Seam #4): Tier yaw damping so light door-to-door rubs (0.6-1.5 m/s)
+    // apply <= 8% yaw drag (eliminating sticky side-by-side rub feel) while severe shunts (>= 4.5 m/s)
+    // keep full 1.2 s^-1 yaw stabilization.
+    inline constexpr double PostImpactDampTriggerDeltaVMps = 0.6;   // m/s, [Tuned] minimum impact DeltaV to trigger
+    inline constexpr double PostImpactDampLightRubMaxDeltaVMps = 1.5; // m/s, [Tuned] upper bound of light door-to-door rub band
+    inline constexpr double PostImpactDampFullDeltaVMps    = 4.5;   // m/s, [Tuned] impact DeltaV for full Env=1.0
+    inline constexpr double PostImpactDampMinOnsetEnv      = 0.25;  // dimensionless, [Tuned] initial vertical/roll-pitch envelope above trigger
+    inline constexpr double PostImpactDampLightRubYawScale = 0.08;  // dimensionless, [Tuned] de-sticking yaw damping scale during 0.6-1.5 m/s rubs
+    inline constexpr double PostImpactDampTauS             = 0.22;  // s, [Tuned] exponential decay time constant
+    inline constexpr double PostImpactDampEnvCutoff        = 1.e-4; // dimensionless, [Tuned] snap to exact 0.0 below
+    inline constexpr double PostImpactDampVerticalPerS     = 3.5;   // s^-1, [Tuned] c_z = 3.5 * m * Env
+    inline constexpr double PostImpactDampRollPitchPerS    = 4.0;   // s^-1, [Tuned] roll & pitch angular damping * Env
+    inline constexpr double PostImpactDampYawPerS          = 1.2;   // s^-1, [Tuned] yaw angular damping * YawEnvelope
+    inline constexpr double PostImpactDampMaxVerticalG     = 2.5;   // g, [Tuned] safety cap on vertical settling force
 
     struct FPostImpactDampingState
     {
-        double Envelope = 0.0; // [0, 1], strictly 0.0 during clean non-collision driving
+        double Envelope = 0.0;    // [0, 1], vertical/roll/pitch settling envelope (0.0 in clean driving)
+        double YawEnvelope = 0.0; // [0, 1], tiered yaw damping envelope (suppressed on light 0.6-1.5 m/s rubs)
 
         bool IsActive() const { return Envelope > 0.0; }
-        void Reset() { Envelope = 0.0; }
+        void Reset() { Envelope = 0.0; YawEnvelope = 0.0; }
     };
 
     // Trigger transient structural hysteresis damping strictly when collision DeltaV > 0.6 m/s.
@@ -775,16 +926,31 @@ namespace TourCollisionModel
             PostImpactDampTriggerDeltaVMps, PostImpactDampFullDeltaVMps, ImpactDeltaVMps);
         const double TargetEnv = FMath::Lerp(PostImpactDampMinOnsetEnv, 1.0, Alpha);
         State.Envelope = FMath::Clamp(FMath::Max(State.Envelope, TargetEnv), 0.0, 1.0);
+
+        // Tiered yaw envelope: light 0.6-1.5 m/s side-by-side rubs keep yaw drag <= 8% of Env
+        // so wheel-to-wheel close racing stays crisp; smoothly ramps to full 1.0 at >= 4.5 m/s.
+        const double YawTierAlpha = SmoothStep01(
+            PostImpactDampLightRubMaxDeltaVMps, PostImpactDampFullDeltaVMps, ImpactDeltaVMps);
+        const double YawScale = FMath::Lerp(PostImpactDampLightRubYawScale, 1.0, YawTierAlpha);
+        const double TargetYawEnv = TargetEnv * YawScale;
+        State.YawEnvelope = FMath::Clamp(FMath::Max(State.YawEnvelope, TargetYawEnv), 0.0, 1.0);
         return true;
     }
 
     inline void DecayPostImpactDamping(FPostImpactDampingState& State, double DtS)
     {
         if (State.Envelope <= 0.0 || DtS <= 0.0) return;
-        State.Envelope *= FMath::Exp(-DtS / PostImpactDampTauS);
+        const double Decay = FMath::Exp(-DtS / PostImpactDampTauS);
+        State.Envelope *= Decay;
+        State.YawEnvelope *= Decay;
         if (State.Envelope < PostImpactDampEnvCutoff)
         {
             State.Envelope = 0.0;
+            State.YawEnvelope = 0.0;
+        }
+        else if (State.YawEnvelope < PostImpactDampEnvCutoff)
+        {
+            State.YawEnvelope = 0.0;
         }
     }
 
@@ -807,6 +973,7 @@ namespace TourCollisionModel
             return false;
         }
         const double Env = FMath::Clamp(State.Envelope, 0.0, 1.0);
+        const double YawEnv = FMath::Clamp(State.YawEnvelope, 0.0, 1.0);
 
         if (FMath::IsFinite(WorldVelMps.Z))
         {
@@ -820,7 +987,7 @@ namespace TourCollisionModel
         {
             const FVector LocalW = BodyRot.UnrotateVector(WorldAngVelRadS);
             const double AlphaRP = 1.0 - FMath::Exp(-PostImpactDampRollPitchPerS * Env * DtS);
-            const double AlphaYaw = 1.0 - FMath::Exp(-PostImpactDampYawPerS * Env * DtS);
+            const double AlphaYaw = 1.0 - FMath::Exp(-PostImpactDampYawPerS * YawEnv * DtS);
             const FVector DeltaLocalW(
                 -LocalW.X * AlphaRP,
                 -LocalW.Y * AlphaRP,
@@ -1123,6 +1290,49 @@ namespace TourCollisionModel
             Ev.Material = static_cast<uint8>(Primary.Material);
             Ev.bValid = true;
             return Ev;
+        }
+
+        // Physics 2.0 Wave 2 (Seam #4): Preserves simultaneous Car-Car + Barrier contacts
+        // in the same Chaos step so secondary zone damage is never dropped when a car is
+        // pinched between a rival and a guardrail. Returns true iff both categories fired.
+        static constexpr double DualContactMinDeltaVShare = 0.15; // dimensionless, [Tuned]
+        bool BuildDualCollisionEvents(const FVector& LocalDeltaVMps,
+            FTourCollisionEvent& OutPrimary, FTourCollisionEvent& OutSecondary) const
+        {
+            OutPrimary.Reset();
+            OutSecondary.Reset();
+            if (!HasAnyContact()) return false;
+
+            if (!(CarCar.bHasContact && Barrier.bHasContact))
+            {
+                OutPrimary = BuildCollisionEvent(LocalDeltaVMps);
+                return false;
+            }
+
+            const bool bPickBarrier = Barrier.BestSeverity >= CarCar.BestSeverity;
+            const FStepContactCategory& Pri = bPickBarrier ? Barrier : CarCar;
+            const FStepContactCategory& Sec = bPickBarrier ? CarCar : Barrier;
+
+            const double PriSev = FMath::Max(MultiContactCentroidWeightFloor, Pri.BestSeverity);
+            const double SecSev = FMath::Max(MultiContactCentroidWeightFloor, Sec.BestSeverity);
+            const double SecShare = FMath::Clamp(SecSev / (PriSev + SecSev), DualContactMinDeltaVShare, 0.5);
+
+            OutPrimary.LocalDeltaVMps = LocalDeltaVMps;
+            OutPrimary.LocalPointM = Pri.EffectiveLocalPointM();
+            OutPrimary.ClosingVnMps = Pri.ClosingVnMps;
+            OutPrimary.TangentialVtMps = Pri.TangentialVtMps;
+            OutPrimary.OtherMassKg = Pri.OtherMassKg;
+            OutPrimary.Material = static_cast<uint8>(Pri.Material);
+            OutPrimary.bValid = true;
+
+            OutSecondary.LocalDeltaVMps = LocalDeltaVMps * SecShare;
+            OutSecondary.LocalPointM = Sec.EffectiveLocalPointM();
+            OutSecondary.ClosingVnMps = Sec.ClosingVnMps;
+            OutSecondary.TangentialVtMps = Sec.TangentialVtMps;
+            OutSecondary.OtherMassKg = Sec.OtherMassKg;
+            OutSecondary.Material = static_cast<uint8>(Sec.Material);
+            OutSecondary.bValid = true;
+            return true;
         }
     };
 } // namespace TourCollisionModel

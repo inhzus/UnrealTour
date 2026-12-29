@@ -270,6 +270,7 @@ FThermal3ZoneParams FThermal3ZoneParams::PirelliWhbGT3()
 {
     FThermal3ZoneParams P;
     P.ColdPressureKPa = Constants::WhbColdPressureKPa;
+    P.NominalHotPressureKPa = Constants::WhbNominalPressureKPa;
     P.ZoneTreadHeatCapacityJPerK = Constants::WhbZoneTreadHeatCapacityJPerK;
     P.CarcassHeatCapacityJPerK = Constants::WhbCarcassHeatCapacityJPerK;
     P.CoolBaseZoneWPerK = Constants::WhbCoolBaseZoneWPerK;
@@ -720,6 +721,67 @@ double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThe
     return FMath::Clamp(WeightedScaleSum * BlisterPenalty, Constants::MinThermalGripScale, Constants::MaxThermalGripScale);
 }
 
+double EvaluateThermal3ZoneWearGripScale(const FThermal3ZoneState& State, double WearGripLoss,
+    double MinWearGripScale, bool bUseThreePhaseGt3WearCurve)
+{
+    const double Loss = FMath::Max(0.0, FiniteOr(WearGripLoss, Constants::DefaultZoneWearGripLoss));
+    const double Floor = FMath::Clamp(FiniteOr(MinWearGripScale, Constants::MinZoneWearGripFloor),
+        Constants::MinZoneWearGripFloor, 1.0);
+    const double EndGrip = FMath::Clamp(1.0 - Loss, Constants::MinZoneWearGripFloor, 1.0);
+    const double PlateauEndGrip = FMath::Max(EndGrip, Constants::Gt3ZoneWearPhase2EndGrip);
+    const double Phase2Span = Constants::Gt3ZoneWearPhase2End - Constants::Gt3ZoneWearPhase1End;
+    const double Phase3Span = 1.0 - Constants::Gt3ZoneWearPhase2End;
+    const double Phase2Slope = (PlateauEndGrip - 1.0) / Phase2Span;
+    const double Drop = PlateauEndGrip - EndGrip;
+    const double M0 = FMath::Clamp(Phase2Slope * Phase3Span, -3.0 * Drop, 0.0);
+
+    auto ZoneFactor = [&](double RawWear) -> double
+    {
+        const double W = FMath::Clamp(FiniteOr(RawWear, 0.0), 0.0, 1.0);
+        if (!bUseThreePhaseGt3WearCurve)
+        {
+            return FMath::Clamp(1.0 - Loss * W, Floor, 1.0);
+        }
+        if (W <= Constants::Gt3ZoneWearPhase1End)
+        {
+            return 1.0;
+        }
+        if (W <= Constants::Gt3ZoneWearPhase2End)
+        {
+            const double T = (W - Constants::Gt3ZoneWearPhase1End) / Phase2Span;
+            return FMath::Lerp(1.0, PlateauEndGrip, T);
+        }
+        const double U = FMath::Clamp((W - Constants::Gt3ZoneWearPhase2End) / Phase3Span, 0.0, 1.0);
+        const double U2 = U * U;
+        const double U3 = U2 * U;
+        const double H00 = 2.0 * U3 - 3.0 * U2 + 1.0;
+        const double H10 = U3 - 2.0 * U2 + U;
+        const double H01 = -2.0 * U3 + 3.0 * U2;
+        return FMath::Clamp(H00 * PlateauEndGrip + H10 * M0 + H01 * EndGrip, EndGrip, PlateauEndGrip);
+    };
+
+    double Weights[3];
+    double WeightSum = 0.0;
+    for (int32 Z = 0; Z < 3; ++Z)
+    {
+        const double W = FMath::Max(0.0, FiniteOr(State.ZoneLoadShare[Z], 1.0 / 3.0));
+        Weights[Z] = W;
+        WeightSum += W;
+    }
+    if (!(WeightSum > Constants::MinPositiveTol))
+    {
+        Weights[0] = Weights[1] = Weights[2] = 1.0 / 3.0;
+        WeightSum = 1.0;
+    }
+
+    double WeightedGrip = 0.0;
+    for (int32 Z = 0; Z < 3; ++Z)
+    {
+        WeightedGrip += (Weights[Z] / WeightSum) * ZoneFactor(State.ZoneWear[Z]);
+    }
+    return FMath::Clamp(WeightedGrip, Floor, 1.0);
+}
+
 void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     const FThermal3ZoneParams& P, double Dt)
 {
@@ -756,15 +818,28 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
         : DryRoadC;
 
     // Distribute contact-patch load & energy across [0]=Inner, [1]=Middle, [2]=Outer based on
-    // inward camber & cornering roll. Positive inward camber loads Inner; positive LateralLoadShift loads Outer.
+    // inward camber, cornering roll, and inflation pressure deviation dp_i (Seam #3):
+    //   - Positive inward camber loads Inner; positive LateralLoadShift loads Outer.
+    //   - Overpressure (dp_i > 0) crowns the center (heats Mid); underpressure (dp_i < 0)
+    //     collapses the center onto both shoulders (heats Inner & Outer).
     const double Bias = FMath::Clamp(
         P.CamberZoneShiftPerRad * InwardCamber - P.LateralLoadZoneShiftGain * LatShift,
         -Constants::MaxZoneHeatBias,
         Constants::MaxZoneHeatBias);
+    const double Pi0 = FMath::Max(Constants::MinNominalPressureKPa,
+        FiniteOr(P.NominalHotPressureKPa, Constants::Gt3NominalPressureKPa));
+    const double LivePressureKPa = (FMath::IsFinite(State.PressureKPa) && State.PressureKPa > 0.0)
+        ? State.PressureKPa
+        : Pi0;
+    const double PressureDpi = FMath::Clamp((LivePressureKPa - Pi0) / Pi0,
+        -Constants::PressureCrownDeltaClamp, Constants::PressureCrownDeltaClamp);
+    const double CrownShift = FMath::Clamp(
+        FMath::Max(0.0, FiniteOr(P.PressureCrownShiftGain, Constants::PressureCrownShiftGain)) * PressureDpi,
+        -Constants::MaxPressureCrownShift, Constants::MaxPressureCrownShift);
     const double RawShare[3] = {
-        FMath::Clamp((1.0 / 3.0) + Bias, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare),
-        1.0 / 3.0,
-        FMath::Clamp((1.0 / 3.0) - Bias, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare)
+        FMath::Clamp((1.0 / 3.0) + Bias - 0.5 * CrownShift, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare),
+        FMath::Clamp((1.0 / 3.0) + CrownShift, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare),
+        FMath::Clamp((1.0 / 3.0) - Bias - 0.5 * CrownShift, Constants::MinZoneHeatShare, Constants::MaxZoneHeatShare)
     };
     const double ShareNorm = RawShare[0] + RawShare[1] + RawShare[2];
     const double ZoneShare[3] = {

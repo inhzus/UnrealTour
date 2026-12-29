@@ -1652,6 +1652,7 @@ class FTourContactBatchCallback final
         TourUltra::FBattery Battery;
         TourUltra::FVehicleState Vehicle;
         TourCollisionModel::FTyreCrushState TyreCrush;
+        TourCollisionModel::FArmcoYieldState ArmcoYield;
         TourCollisionModel::FPostImpactDampingState PostImpactDamp;
         double FfbCollisionTorqueNm = 0.0; // Wave 2A: signed 400 Hz FFB collision rim shock (N*m, tau=55 ms)
         FTourFfbSnapshot LastFfbSnap{};    // Last published 960 Hz FFB snapshot for immediate post-solve shock update
@@ -1691,6 +1692,7 @@ class FTourContactBatchCallback final
     {
         bool bHasContact = false;
         bool bTyreCrushAppliedThisStep = false;
+        bool bArmcoYieldAppliedThisStep = false;
         FVector PreSolveVelCmS = FVector::ZeroVector;
         FQuat PreSolveRot = FQuat::Identity;
         TourCollisionModel::FStepContactAccumulator Contacts;
@@ -1699,6 +1701,7 @@ class FTourContactBatchCallback final
         {
             bHasContact = false;
             bTyreCrushAppliedThisStep = false;
+            bArmcoYieldAppliedThisStep = false;
             PreSolveVelCmS = FVector::ZeroVector;
             PreSolveRot = FQuat::Identity;
             Contacts.Reset();
@@ -2083,8 +2086,9 @@ class FTourContactBatchCallback final
                 }
                 TourCollisionModel::DecayPostImpactDamping(State.PostImpactDamp, Dt);
             }
-            // Decay tyre-wall crush pocket state cleanly when separated from any tyre barrier.
+            // Decay tyre-wall crush & Armco yield pocket states cleanly when separated from barriers.
             TourCollisionModel::StepTyreCrushInactivity(State.TyreCrush, Dt);
+            TourCollisionModel::StepArmcoYieldInactivity(State.ArmcoYield, Dt);
         }
 
         const double BatchWallUs = (FPlatformTime::Seconds() - BatchStart) * TourContactSimInternal::Constants::SecToUs;
@@ -2172,8 +2176,9 @@ class FTourContactBatchCallback final
             bool bHasActivePoint = false;
 
             const bool bIsTyrePair = (Surface == ECollisionSurface::TyreBarrier) && ((Car0 != nullptr) != (Car1 != nullptr));
-            const FStepCarHandle* TyreCar = bIsTyrePair ? (Car0 ? Car0 : Car1) : nullptr;
-            const int32 TyreCarIdx = (bIsTyrePair && Car1) ? 1 : 0;
+            const bool bIsArmcoPair = (Surface == ECollisionSurface::ArmcoBarrier) && ((Car0 != nullptr) != (Car1 != nullptr));
+            const FStepCarHandle* TyreCar = (bIsTyrePair || bIsArmcoPair) ? (Car0 ? Car0 : Car1) : nullptr;
+            const int32 TyreCarIdx = ((bIsTyrePair || bIsArmcoPair) && Car1) ? 1 : 0;
             FCarSimState* TyreCarState = (TyreCar && WorkJobs.IsValidIndex(TyreCar->JobIdx)
                 && CarStates.IsValidIndex(WorkJobs[TyreCar->JobIdx].StateIdx))
                 ? &CarStates[WorkJobs[TyreCar->JobIdx].StateIdx]
@@ -2195,13 +2200,18 @@ class FTourContactBatchCallback final
                 }
                 const FVector EffN = bNormalClamped ? ClampedN : RawN.GetSafeNormal();
 
-                // While embedded inside a crushed tyre wall, reject opposite back-face normals of the
-                // double-sided trimesh ribbon ONLY if another active front-face point exists on this pair
-                // (prevents ever disabling all contacts on a hollow ribbon).
-                if (bIsTyrePair && TyreCarState && TyreCarState->TyreCrush.bActive && NumPts > 1)
+                // While embedded inside a crushed tyre wall or yielding Armco guardrail, reject opposite
+                // back-face normals of the double-sided trimesh ribbon ONLY if another active front-face
+                // point exists on this pair (prevents ever disabling all contacts on a hollow ribbon).
+                const bool bActiveYieldBackFaceCheck = TyreCarState && NumPts > 1
+                    && ((bIsTyrePair && TyreCarState->TyreCrush.bActive) || (bIsArmcoPair && TyreCarState->ArmcoYield.bActive));
+                if (bActiveYieldBackFaceCheck)
                 {
+                    const FVector& LockedOutN = bIsTyrePair
+                        ? TyreCarState->TyreCrush.WallOutNormal
+                        : TyreCarState->ArmcoYield.WallOutNormal;
                     const FVector CandidateWallOutN = (TyreCarIdx == 0) ? EffN : -EffN;
-                    if ((CandidateWallOutN | TyreCarState->TyreCrush.WallOutNormal) < TourCollisionModel::TyreCrushBackFaceDotReject)
+                    if ((CandidateWallOutN | LockedOutN) < TourCollisionModel::TyreCrushBackFaceDotReject)
                     {
                         bool bHasFrontFacePoint = false;
                         for (int32 OtherIdx = 0; OtherIdx < NumPts; ++OtherIdx)
@@ -2209,7 +2219,7 @@ class FTourContactBatchCallback final
                             if (OtherIdx == PtIdx || Pair.IsContactPointDisabled(OtherIdx)) continue;
                             const FVector OtherN = TourCollisionModel::ClampHorizontalNormal(FVector(Pair.GetWorldNormal(OtherIdx)));
                             const FVector OtherOutN = (TyreCarIdx == 0) ? OtherN : -OtherN;
-                            if ((OtherOutN | TyreCarState->TyreCrush.WallOutNormal) >= TourCollisionModel::TyreCrushBackFaceDotReject)
+                            if ((OtherOutN | LockedOutN) >= TourCollisionModel::TyreCrushBackFaceDotReject)
                             {
                                 bHasFrontFacePoint = true;
                                 break;
@@ -2263,8 +2273,15 @@ class FTourContactBatchCallback final
             if (!bHasActivePoint) continue;
 
             // 3. Velocity-shaped inelastic restitution & surface friction.
-            const TourCollisionModel::FContactMaterialParams MatParams =
+            TourCollisionModel::FContactMaterialParams MatParams =
                 TourCollisionModel::SelectContactMaterialParams(Surface, BestClosingVnMps);
+            if (bIsArmcoPair)
+            {
+                // Physics 2.0 Wave 2 (Seam #4): Speed-dependent corrugated Armco guardrail slide drag.
+                MatParams.DynamicFriction = TourCollisionModel::EvaluateArmcoSlideFrictionMu(BestTangentialVtMps);
+                MatParams.StaticFriction = FMath::Max(MatParams.StaticFriction,
+                    MatParams.DynamicFriction + TourCollisionModel::ArmcoSlideStaticMuMargin);
+            }
             Pair.ModifyRestitution(MatParams.Restitution);
             Pair.ModifyRestitutionThreshold(MatParams.RestitutionThresholdCmS);
             Pair.ModifyDynamicFriction(MatParams.DynamicFriction);
@@ -2371,6 +2388,69 @@ class FTourContactBatchCallback final
                     }
                 }
             }
+
+            // 6b. Physics 2.0 Wave 2 (Seam #4): Controlled 15-25 cm Armco elastoplastic rail yield
+            // + speed-dependent guardrail slide drag so ConcreteWall > ArmcoBarrier > TyreBarrier
+            // peak deceleration hierarchy is physically distinct without tunneling.
+            if (bIsArmcoPair && TyreCar && TyreCarState && StepDt > 0.0)
+            {
+                TourCollisionModel::FArmcoYieldState& Yield = TyreCarState->ArmcoYield;
+                const FVector CarVelCmS = (TyreCarIdx == 0) ? V0 : V1;
+                FVector WallOutN = (TyreCarIdx == 0) ? BestEffNormal : -BestEffNormal;
+                WallOutN.Z = 0.0;
+                WallOutN = WallOutN.GetSafeNormal();
+                if (!WallOutN.IsNearlyZero())
+                {
+                    const double InwardVnMps = -((CarVelCmS * TourContactSimInternal::Constants::CmToM) | WallOutN);
+                    if (!Yield.bActive && InwardVnMps > TourCollisionModel::ArmcoYieldEngageVnMps)
+                    {
+                        Yield.bActive = true;
+                        Yield.WallOutNormal = WallOutN;
+                        Yield.MaxPenM = DeepestPenCm * TourContactSimInternal::Constants::CmToM;
+                        Yield.PeakClosingVnMps = InwardVnMps;
+                        Yield.TimeSinceContactS = 0.0;
+                    }
+                    if (Yield.bActive)
+                    {
+                        Yield.TimeSinceContactS = 0.0;
+                        TourCollisionModel::UpdateTyreCrushWallOutNormal(Yield.WallOutNormal, WallOutN, StepDt);
+                        const double PenM = DeepestPenCm * TourContactSimInternal::Constants::CmToM;
+                        Yield.MaxPenM = FMath::Max(Yield.MaxPenM, PenM);
+                        const double LockedInwardVnMps = -((CarVelCmS * TourContactSimInternal::Constants::CmToM) | Yield.WallOutNormal);
+                        Yield.PeakClosingVnMps = FMath::Max(Yield.PeakClosingVnMps, FMath::Max(0.0, LockedInwardVnMps));
+
+                        const double AllowedOffsetM = TourCollisionModel::ComputeArmcoYieldAllowedOffsetM(Yield.PeakClosingVnMps);
+                        const double TargetPenM = (LockedInwardVnMps > TourContactSimInternal::Constants::TyreCrushActiveVnMps)
+                            ? AllowedOffsetM
+                            : FMath::Min(AllowedOffsetM, FMath::Max(PenM, Yield.MaxPenM));
+                        const double TargetSepCm = -TargetPenM * TourContactSimInternal::Constants::MToCm;
+                        for (int32 PtIdx = 0; PtIdx < NumPts; ++PtIdx)
+                        {
+                            if (!Pair.IsContactPointDisabled(PtIdx))
+                            {
+                                const FVector PtRawN(Pair.GetWorldNormal(PtIdx));
+                                if (TourCollisionModel::ShouldApplyTyreCrushTargetSeparation(PtRawN))
+                                {
+                                    Pair.ModifyTargetSeparation(TargetSepCm, PtIdx);
+                                }
+                            }
+                        }
+
+                        if (StepContacts.IsValidIndex(TyreCar->JobIdx)
+                            && !StepContacts[TyreCar->JobIdx].bArmcoYieldAppliedThisStep
+                            && LockedInwardVnMps > TourContactSimInternal::Constants::TyreCrushActiveVnMps)
+                        {
+                            FVector WorldVelMps = CarVelCmS * TourContactSimInternal::Constants::CmToM;
+                            if (TourCollisionModel::ApplyArmcoYieldVelocityStep(
+                                WorldVelMps, Yield.WallOutNormal, PenM, TyreCar->MassKg, StepDt))
+                            {
+                                Pair.ModifyParticleVelocity(Chaos::FVec3(WorldVelMps * TourContactSimInternal::Constants::MToCm), TyreCarIdx);
+                                StepContacts[TyreCar->JobIdx].bArmcoYieldAppliedThisStep = true;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2399,7 +2479,7 @@ class FTourContactBatchCallback final
 
             // Skip speculative non-touching Chaos pairs that produced no physical contact impulse.
             const FVector RawWorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * TourContactSimInternal::Constants::CmToM;
-            const bool bRealContact = SC.Contacts.HasAnyRealTouch() || SC.bTyreCrushAppliedThisStep ||
+            const bool bRealContact = SC.Contacts.HasAnyRealTouch() || SC.bTyreCrushAppliedThisStep || SC.bArmcoYieldAppliedThisStep ||
                 (RawWorldDeltaVMps.Size() > TourContactSimInternal::Constants::PostSolveDeltaVTouchMps);
             if (!bRealContact)
             {
@@ -2409,9 +2489,10 @@ class FTourContactBatchCallback final
 
             // 5. PT vertical/roll safety envelope on active contact ticks (barrier & car-car).
             // Gate Barrier elevation (0.8 -> 1.2 rad/s) strictly on real barrier impact above
-            // BarrierEnvelopeMinClosingVnMps (or active tyre crush) so minor wall brushes in
+            // BarrierEnvelopeMinClosingVnMps (or active tyre crush / Armco yield) so minor wall brushes in
             // Car-Car pack incidents keep the tighter 0.8 rad/s Car-Car stability cap.
-            const bool bElevateBarrierEnvelope = SC.Contacts.ShouldElevateBarrierEnvelope() || SC.bTyreCrushAppliedThisStep;
+            const bool bElevateBarrierEnvelope = SC.Contacts.ShouldElevateBarrierEnvelope()
+                || SC.bTyreCrushAppliedThisStep || SC.bArmcoYieldAppliedThisStep;
             if (TourCollisionModel::ApplyPostSolveStabilityEnvelope(
                 VelCmS, AngVelRadS, BodyRot, bElevateBarrierEnvelope))
             {
@@ -2420,9 +2501,13 @@ class FTourContactBatchCallback final
             }
 
             // Populate lock-free POD FTourCollisionEvent PT->GT telemetry from per-category summary.
+            // Physics 2.0 Wave 2 (Seam #4): Preserve simultaneous CarCar + Barrier events so
+            // secondary zone collision damage is never dropped during multi-contact pinches.
             const FVector WorldDeltaVMps = (VelCmS - SC.PreSolveVelCmS) * TourContactSimInternal::Constants::CmToM;
-            const FTourCollisionEvent Ev = SC.Contacts.BuildCollisionEvent(
-                SC.PreSolveRot.UnrotateVector(WorldDeltaVMps));
+            const FVector LocalDeltaVMps = SC.PreSolveRot.UnrotateVector(WorldDeltaVMps);
+            FTourCollisionEvent Ev;
+            FTourCollisionEvent SecondaryEv;
+            SC.Contacts.BuildDualCollisionEvents(LocalDeltaVMps, Ev, SecondaryEv);
 
             // Wave 1B: Trigger transient post-impact structural hysteresis damping strictly on impact DeltaV > 0.6 m/s.
             // Wave 2A: Consume FTourCollisionEvent read-only to inject signed CollisionTorqueNm into the 400 Hz FFB channel.
@@ -2450,6 +2535,11 @@ class FTourContactBatchCallback final
                         DmgProf.HalfTrackM + 0.15);
                     TourDamage::AccumulateCollision(
                         CarState.Vehicle.DamageState, Ev, DmgCfg, CarState.Vehicle.DamageState.SimTimeS);
+                    if (SecondaryEv.bValid)
+                    {
+                        TourDamage::AccumulateCollision(
+                            CarState.Vehicle.DamageState, SecondaryEv, DmgCfg, CarState.Vehicle.DamageState.SimTimeS);
+                    }
                     if (BatchOut.Cars.IsValidIndex(JobIdx))
                     {
                         BatchOut.Cars[JobIdx].Vehicle.DamageState = CarState.Vehicle.DamageState;

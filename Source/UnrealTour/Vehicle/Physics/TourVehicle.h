@@ -679,6 +679,117 @@ namespace Unsprung
         return BaseTireRateNPerM * Scale;
     }
 
+    // Physics 2.0 Wave 2 (Seam #1): Series spring/ARB/damper conversion for true 2-DOF
+    // quarter-car unsprung/sprung coupling. Converts calibrated effective wheel-to-ground
+    // rates K_eff into true wheel-to-hub coilover rates K_s = (K_eff * K_t) / (K_t - K_eff)
+    // so static ride height, aero heave drop, and 1g roll gradient match Wave 1 baseline
+    // while the unsprung hub genuinely couples to the sprung chassis.
+    inline constexpr double SeriesMinMarginRatio = 0.15;       // dimensionless, [Tuned] min (K_t - K_eff)/K_t safety margin
+    inline constexpr double MaxCarcassDynamicSpikeN = 5200.0; // N, [Real/Estimated] physical tire sidewall dynamic spike guardrail above sprung chassis load before rim-bottoming
+    inline constexpr double CarcassProgStartM = 0.009;        // m (9.0 mm), [Real/Estimated] radial tire deflection onset for C1 progressive sidewall belt/bead stiffening (pure linear K_t below 9 mm: rest, 1g roll, Class A roughness)
+    inline constexpr double CarcassProgBlendM = 0.005;        // m (5.0 mm), [Estimated] C1 smooth quadratic-to-linear transition span into reinforced sidewall stiffness
+    inline constexpr double CarcassProgMaxExtraK = 225000.0;  // N/m, [Real/Estimated] capped additional radial stiffness above linear K_t preventing high-load pinch-flat without spiking kerb FFB
+    inline constexpr double SeriesFrontPackerStartScale = 0.85; // dimensionless, [Tuned] front third-element packer onset scale in series hub travel preserving Wave 1 fender/splitter clearance
+    inline constexpr double MaxwellBodyDampCompGain = 1.48;   // dimensionless, [Estimated/Tuned] high-dive symmetric axle heave-bump Maxwell damping compensation above onset speed
+    inline constexpr double MaxwellHeaveOnsetMps = 0.06;      // m/s (60 mm/s), [Estimated/Tuned] symmetric axle heave-bump onset speed keeping roll unwind, corner exit, kerbs, and roughness strictly 0.0 N
+
+    // C1 smooth progressive sidewall radial stiffening: exact zero below CarcassProgStartM,
+    // quadratic stiffness ramp across CarcassProgBlendM, then bounded extra slope CarcassProgMaxExtraK.
+    inline void EvaluateProgressiveCarcass(
+        double TireDefM, double& OutExtraForceN, double& OutExtraTangentK)
+    {
+        const double Over = TireDefM - CarcassProgStartM;
+        if (!(Over > 0.0))
+        {
+            OutExtraForceN = 0.0;
+            OutExtraTangentK = 0.0;
+            return;
+        }
+        if (Over < CarcassProgBlendM)
+        {
+            const double Slope = CarcassProgMaxExtraK / CarcassProgBlendM;
+            OutExtraForceN = 0.5 * Slope * Over * Over;
+            OutExtraTangentK = Slope * Over;
+        }
+        else
+        {
+            OutExtraForceN = CarcassProgMaxExtraK * (Over - 0.5 * CarcassProgBlendM);
+            OutExtraTangentK = CarcassProgMaxExtraK;
+        }
+    }
+
+    inline FSuspensionSpec ConvertToSeries2DofSpec(
+        const FSuspensionSpec& EffSpec,
+        double NomFrontTireRateNPerM,
+        double NomRearTireRateNPerM)
+    {
+        if (!EffSpec.bUseSpec)
+        {
+            return EffSpec;
+        }
+        const double KtF = (FMath::IsFinite(NomFrontTireRateNPerM) && NomFrontTireRateNPerM > 1.0)
+            ? NomFrontTireRateNPerM : TireRateNPerM;
+        const double KtR = (FMath::IsFinite(NomRearTireRateNPerM) && NomRearTireRateNPerM > 1.0)
+            ? NomRearTireRateNPerM : TireRateNPerM;
+
+        const double ScaleF = FMath::Clamp((KtF - EffSpec.FrontWheelRateNPerM) / KtF, SeriesMinMarginRatio, 1.0);
+        const double ScaleR = FMath::Clamp((KtR - EffSpec.RearWheelRateNPerM) / KtR, SeriesMinMarginRatio, 1.0);
+        const double ScaleMean = 0.5 * (ScaleF + ScaleR);
+        const double SqrtScaleF = FMath::Sqrt(ScaleF);
+        const double SqrtScaleR = FMath::Sqrt(ScaleR);
+
+        const double KsF = EffSpec.FrontWheelRateNPerM / ScaleF;
+        const double KsR = EffSpec.RearWheelRateNPerM / ScaleR;
+
+        // Preserve exact wheel-to-ground roll stiffness K_roll_eff = K_eff + 2 * K_arb_eff
+        // when the ARB acts across the two wheel hubs in series with tire radial stiffness K_t.
+        const double KrollEffF = EffSpec.FrontWheelRateNPerM + 2.0 * EffSpec.AntiRollFrontNPerM;
+        const double KrollEffR = EffSpec.RearWheelRateNPerM + 2.0 * EffSpec.AntiRollRearNPerM;
+        const double RollScaleF = FMath::Clamp((KtF - KrollEffF) / KtF, SeriesMinMarginRatio, 1.0);
+        const double RollScaleR = FMath::Clamp((KtR - KrollEffR) / KtR, SeriesMinMarginRatio, 1.0);
+        const double KrollSF = KrollEffF / RollScaleF;
+        const double KrollSR = KrollEffR / RollScaleR;
+
+        FSuspensionSpec Out = EffSpec;
+        Out.FrontWheelRateNPerM = KsF;
+        Out.RearWheelRateNPerM = KsR;
+        Out.AntiRollFrontNPerM = FMath::Max(EffSpec.AntiRollFrontNPerM, 0.5 * (KrollSF - KsF));
+        Out.AntiRollRearNPerM = FMath::Max(EffSpec.AntiRollRearNPerM, 0.5 * (KrollSR - KsR));
+
+        // Compensate low-speed body-control damping for hub-to-body velocity split (v_susp = Scale * v_body)
+        // while scaling high-speed blow-off fraction by sqrt(Scale) so C_high = EffC_high / sqrt(Scale)
+        // matches the exact sqrt((Ks+Kt)/Kt) rise in hub critical damping (paired with MaxwellBodyDampCompGain
+        // for exact Newton-3rd-law pitch/heave body control without overdamping hub rebound).
+        const double ScaleF2 = ScaleF * ScaleF;
+        const double ScaleR2 = ScaleR * ScaleR;
+        Out.FrontLowSpeedBumpNsPerM = EffSpec.FrontLowSpeedBumpNsPerM / ScaleF;
+        Out.FrontLowSpeedReboundNsPerM = EffSpec.FrontLowSpeedReboundNsPerM / ScaleF;
+        Out.RearLowSpeedBumpNsPerM = EffSpec.RearLowSpeedBumpNsPerM / ScaleR;
+        Out.RearLowSpeedReboundNsPerM = EffSpec.RearLowSpeedReboundNsPerM / ScaleR;
+        Out.LowSpeedBumpNsPerM = 0.5 * (Out.FrontLowSpeedBumpNsPerM + Out.RearLowSpeedBumpNsPerM);
+        Out.LowSpeedReboundNsPerM = 0.5 * (Out.FrontLowSpeedReboundNsPerM + Out.RearLowSpeedReboundNsPerM);
+        Out.FrontHighSpeedBumpFraction = EffSpec.FrontHighSpeedBumpFraction * SqrtScaleF;
+        Out.FrontHighSpeedReboundFraction = EffSpec.FrontHighSpeedReboundFraction * SqrtScaleF;
+        Out.RearHighSpeedBumpFraction = EffSpec.RearHighSpeedBumpFraction * SqrtScaleR;
+        Out.RearHighSpeedReboundFraction = EffSpec.RearHighSpeedReboundFraction * SqrtScaleR;
+        Out.HighSpeedBumpFraction = 0.5 * (Out.FrontHighSpeedBumpFraction + Out.RearHighSpeedBumpFraction);
+        Out.HighSpeedReboundFraction = 0.5 * (Out.FrontHighSpeedReboundFraction + Out.RearHighSpeedReboundFraction);
+        Out.DamperKneeMps = EffSpec.DamperKneeMps;
+
+        // Scale heave-packer and bump-stop engagement in hub-travel space so total chassis+tire
+        // drop under 250 km/h braking and Eau Rouge 3.1 G compression protects fender & splitter clearance.
+        const double ScaleF3 = ScaleF2 * ScaleF;
+        const double ScaleR3 = ScaleR2 * ScaleR;
+        const double ScaleMean3 = ScaleMean * ScaleMean * ScaleMean;
+        Out.FrontHeavePackerStartM = EffSpec.FrontHeavePackerStartM * ScaleF * SeriesFrontPackerStartScale;
+        Out.FrontHeavePackerRateNPerM2 = EffSpec.FrontHeavePackerRateNPerM2 / ScaleF3;
+        Out.RearHeavePackerStartM = EffSpec.RearHeavePackerStartM * ScaleR;
+        Out.RearHeavePackerRateNPerM2 = EffSpec.RearHeavePackerRateNPerM2 / ScaleR3;
+        Out.BumpStopStartM = EffSpec.BumpStopStartM * ScaleMean;
+        Out.BumpStopRateNPerM2 = EffSpec.BumpStopRateNPerM2 / ScaleMean3;
+        return Out;
+    }
+
     inline double PressureScaledTireRateNPerM(double PressureKPa, double NominalPressureKPa)
     {
         return PressureScaledTireRateNPerM(TireRateNPerM, PressureKPa, NominalPressureKPa);

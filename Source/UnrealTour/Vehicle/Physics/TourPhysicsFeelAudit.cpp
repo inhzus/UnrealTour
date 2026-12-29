@@ -721,7 +721,7 @@ FFeelAuditReport RunFullAudit()
 FString FormatHumanReadableReport(const FFeelAuditReport& R)
 {
     FString S;
-    S += TEXT("=== TourPhysicsFeelAudit (Physics 2.0 Wave 1 Baseline) ===\n");
+    S += TEXT("=== TourPhysicsFeelAudit (Physics 2.0 Wave 2) ===\n");
     S += FString::Printf(TEXT("AllGatesPass=%d Digest=0x%016llX\n\n"),
         int32(R.bAllGatesPass), (unsigned long long)R.DeterministicDigest);
 

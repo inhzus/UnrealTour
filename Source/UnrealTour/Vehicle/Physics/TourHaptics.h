@@ -33,7 +33,7 @@ namespace TourHaptics
         inline constexpr double KerbForceWeight = 0.70;           // [Tuned] dimensionless, Ledger.Kerb.Z contribution vs footprint relief
         inline constexpr double KerbReliefGain = 0.85;            // [Tuned] dimensionless, relief-to-heavy-motor mapping scale
         inline constexpr double KerbLoadRateWeight = 0.35;        // [Tuned] dimensionless, vertical load-rate spike overlay weight
-        inline constexpr double LoadRateOnsetNPerS = 35000.0;     // [Tuned] N/s, vertical wheel load-rate impulse onset
+        inline constexpr double LoadRateOnsetNPerS = 105000.0;    // [Tuned] N/s, vertical wheel load-rate impulse onset (above smooth Class A 2-DOF carcass micro-ripple, below step/kerb impacts)
         inline constexpr double LoadRateFullNPerS = 180000.0;     // [Tuned] N/s, vertical wheel load-rate impulse full scale
         inline constexpr double KerbMaxAmp = 0.85;                // [Tuned] dimensionless, reserves 15% headroom for barrier hits
 

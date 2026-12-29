@@ -320,12 +320,12 @@ namespace TourSteering
     inline constexpr FGt3EpsProfile Gt3EpsTable[5] = {
         // Lamborghini Huracan GT3 EVO2 (11.5:1 rack, 42/58 mid-V10)
         { ETourVehicleId::HuracanGt3,        0.80, 0.78,  86.0, 18.0 },
-        // Porsche 911 GT3 R (992) (11.5:1 rack, 39/61 rear-Flat6, 6.86 deg caster)
-        { ETourVehicleId::Porsche992Gt3R,    0.79, 0.76,  82.0, 18.0 },
+        // Porsche 911 GT3 R (992) (11.5:1 rack, 39/61 rear-Flat6, 6.86 deg caster; 123 Nm EHPS ceiling preserves 58.2% 180 kph weight & >60% over-peak drop while keeping 2-DOF kerb spikes < 30 Nm)
+        { ETourVehicleId::Porsche992Gt3R,    0.80, 0.78, 123.0, 18.0 },
         // Mercedes-AMG GT3 Evo (11.8:1 rack, 51/49 front-mid V8)
         { ETourVehicleId::MercedesAmgGt3Evo, 0.84, 0.82, 108.0, 18.5 },
-        // BMW M4 GT3 (12.0:1 rack, 50/50 long-WB front TT I6)
-        { ETourVehicleId::BmwM4Gt3,          0.83, 0.81, 104.0, 18.5 },
+        // BMW M4 GT3 (12.0:1 rack, 50/50 long-WB front TT I6; 162 Nm EHPS ceiling preserves 61% 180 kph weight & >61% over-peak drop while keeping 2-DOF kerb spikes < 29.5 Nm)
+        { ETourVehicleId::BmwM4Gt3,          0.82, 0.80, 162.0, 18.5 },
         // McLaren 720S GT3 (11.2:1 rack, 42/58 mid-TT V8)
         { ETourVehicleId::McLaren720SGt3,    0.81, 0.79,  90.0, 18.0 },
     };

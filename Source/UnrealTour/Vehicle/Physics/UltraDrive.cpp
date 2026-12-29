@@ -1058,7 +1058,24 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         const double TScale=VS.bThermal
             ? (bUseMF62 ? VS.Thermal3Zone[I].EffectiveGripScale : TourTire::ThermalGripScale(TS.TreadC,TP))
             : 1.;
-        const double WScale=VS.bThermal ? TourTire::WearGripScale(TS,TP) : 1.;
+        // Physics 2.0 Wave 2 (Seam #3): GT3 grip wear degradation is driven directly by
+        // load-weighted 3-zone ZoneWear[0..2] (single source of truth from Wave 1), while
+        // SU7 EV / compat keeps legacy scalar TourTire::WearGripScale bit-identically.
+        auto EvalGt3ZoneWearGripScale=[&](const TourTire::FTireState& S, const TourTireMF62::FThermal3ZoneState& Th3) -> double
+        {
+            const double BaseWear=TourTireMF62::EvaluateThermal3ZoneWearGripScale(
+                Th3,TP.WearGripLoss,TP.MinWearGripScale,TP.bUseThreePhaseGt3WearCurve);
+            const double Grain=FMath::Clamp(FMath::IsFinite(S.Grain) ? S.Grain : 0.,0.,1.);
+            const double Cycles=double(FMath::Max(0,S.HeatCycles));
+            const double Factor=BaseWear
+                -FMath::Max(0.,TP.GrainGripLoss)*Grain
+                -FMath::Max(0.,TP.HeatCycleGripLoss)*Cycles;
+            return FMath::Clamp(Factor,
+                FMath::Clamp(TP.MinWearGripScale,TourTire::Constants::MinWearGripFloor,1.),1.);
+        };
+        const double WScale=VS.bThermal
+            ? (bUseMF62 ? EvalGt3ZoneWearGripScale(TS,VS.Thermal3Zone[I]) : TourTire::WearGripScale(TS,TP))
+            : 1.;
         const double PScale=(VS.bThermal && !bUseMF62) ? TourTire::PressureGripScale(TS.PressureKPa,TP) : 1.;
         ThermalScale[I]=TScale;
         WearScale[I]=WScale;
@@ -2973,7 +2990,15 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 TourTire::StepConditionOnly(TS,ConditionSlipPowerW,TS.TreadC,TP,Dt,0.0,/*bAdvanceWear=*/false);
                 TS.Wear=FMath::Clamp(VS.Thermal3Zone[I].MeanZoneWear(),0.,1.);
                 VS.LastSyncedWear[I]=TS.Wear;
-                TS.LastWearScale=TourTire::WearGripScale(TS,TP);
+                {
+                    const double BaseWear=TourTireMF62::EvaluateThermal3ZoneWearGripScale(
+                        VS.Thermal3Zone[I],TP.WearGripLoss,TP.MinWearGripScale,TP.bUseThreePhaseGt3WearCurve);
+                    const double Grain=FMath::Clamp(FMath::IsFinite(TS.Grain) ? TS.Grain : 0.,0.,1.);
+                    const double Cycles=double(FMath::Max(0,TS.HeatCycles));
+                    TS.LastWearScale=FMath::Clamp(
+                        BaseWear-FMath::Max(0.,TP.GrainGripLoss)*Grain-FMath::Max(0.,TP.HeatCycleGripLoss)*Cycles,
+                        FMath::Clamp(TP.MinWearGripScale,TourTire::Constants::MinWearGripFloor,1.),1.);
+                }
             }
             else
             {
@@ -3036,7 +3061,7 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             W.TireGasRimC=VS.Thermal3Zone[I].GasRimC;
             W.TirePressureKPa=VS.Thermal3Zone[I].PressureKPa;
             W.MuScale=VS.bThermal
-                ? (VS.Thermal3Zone[I].EffectiveGripScale*TourTire::WearGripScale(TS,TP)*OutPressMuY)
+                ? (VS.Thermal3Zone[I].EffectiveGripScale*TS.LastWearScale*OutPressMuY)
                 : 1.;
         }
         else

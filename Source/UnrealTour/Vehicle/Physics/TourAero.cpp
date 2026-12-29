@@ -180,6 +180,8 @@ FAeroMap FAeroMap::GT3Race()
     Map.StallDownforceFactor = FiaStallDownforceFactor;
     Map.RakeDragCoeffPerRad = FiaRakeDragCoeffPerRad;
     Map.HeaveDragCoeffPerM = FiaHeaveDragCoeffPerM;
+    Map.bCoupledPitchRideHeight = true;
+    Map.SplitterStallDiffuserWashout = FiaSplitterStallDiffuserWashout;
     Map.PitchSensitivity = HuracanAero::PitchSensitivity;
     Map.PitchTotalSensitivity = Gt3CommonAero::PitchTotalSensitivity;
     Map.RollSensitivity = Gt3CommonAero::RollSensitivity;
@@ -452,11 +454,42 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     const double Roll = FMath::Clamp(State.RollRad, -AttitudeRollMaxRad, AttitudeRollMaxRad);
     const double Yaw = FMath::Clamp(State.YawRad, -AttitudeYawMaxRad, AttitudeYawMaxRad);
 
-    const double FrontPitch = FMath::Clamp(1. - Map.PitchSensitivity * Pitch, PitchFactorMin, PitchFactorMax);
-    const double RearPitch = FMath::Clamp(1. + Map.PitchSensitivity * Pitch, PitchFactorMin, PitchFactorMax);
+    // Physics 2.0 Wave 2 (Seam #2): For FIA GT3 coupled aero, subtract geometric pitch
+    // already captured by (h_F - h_F0) - (h_R - h_R0) / Wheelbase from State.PitchRad so
+    // braking dive / acceleration squat is never double-counted by RideHeightFactor * Pitch.
+    // Static reference (h_F0, h_R0, Pitch=0) stays exact 0-ULP; SU7/Production stay bit-identical.
+    double EffectiveAttitudePitch = Pitch;
+    if (Map.bCoupledPitchRideHeight)
+    {
+        const double GeomPitch = FMath::Clamp(
+            ((State.RideHeightFrontM - Map.RideHeightRefFrontM)
+             - (State.RideHeightRearM - Map.RideHeightRefRearM))
+            / FMath::Max(MinWheelbaseM, Map.WheelbaseM),
+            -AttitudePitchMaxRad, AttitudePitchMaxRad);
+        EffectiveAttitudePitch = FMath::Clamp(
+            Pitch - GeomPitch, -AttitudePitchMaxRad, AttitudePitchMaxRad);
+    }
+
+    const double FrontPitch = FMath::Clamp(1. - Map.PitchSensitivity * EffectiveAttitudePitch, PitchFactorMin, PitchFactorMax);
+    const double RearPitch = FMath::Clamp(1. + Map.PitchSensitivity * EffectiveAttitudePitch, PitchFactorMin, PitchFactorMax);
     Out.PitchFactorFront = FrontPitch;
     Out.PitchFactorRear = RearPitch;
     const double TotalPitch = FMath::Clamp(1. + Map.PitchTotalSensitivity * Pitch, TotalPitchFactorMin, TotalPitchFactorMax);
+
+    // Physics 2.0 Wave 2 (Seam #2): Smooth C^1 rear diffuser downforce washout (8-12%)
+    // when the front splitter enters its stall zone (h_F < 22 mm), modelling underbody
+    // mass-flow starvation into the rear diffuser while staying exact 1.0 above 22 mm.
+    double DiffuserWashout = 1.;
+    if (Map.SplitterStallDiffuserWashout > 0.
+        && Map.StallTransitionHighM > Map.StallTransitionLowM
+        && State.RideHeightFrontM < Map.StallTransitionHighM)
+    {
+        const double StallSeverity = 1. - FMath::SmoothStep(
+            Map.StallTransitionLowM, Map.StallTransitionHighM, State.RideHeightFrontM);
+        const double MaxWashout = FMath::Clamp(Map.SplitterStallDiffuserWashout, 0., MaxSplitterStallDiffuserWashout);
+        DiffuserWashout = FMath::Clamp(1. - MaxWashout * StallSeverity, 1. - MaxSplitterStallDiffuserWashout, 1.);
+    }
+    Out.DiffuserWashoutFactor = DiffuserWashout;
 
     const double SinYaw = FMath::Sin(Yaw);
     const double SinYaw2 = SinYaw * SinYaw;
@@ -552,6 +585,7 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     double RearWeight = bUseAsymmetricDraft
         ? (1. - BaseFrontBalance) * Out.RideHeightFactorRear * RearPitch * Out.DraftRearDownforceFactor
         : (1. - BaseFrontBalance) * Out.RideHeightFactorRear * RearPitch;
+    if (DiffuserWashout != 1.) RearWeight *= DiffuserWashout;
     if (DmgFrontDfScale != 1.) FrontWeight *= DmgFrontDfScale;
     if (DmgRearDfScale != 1.) RearWeight *= DmgRearDfScale;
     const double WeightSum = FrontWeight + RearWeight;

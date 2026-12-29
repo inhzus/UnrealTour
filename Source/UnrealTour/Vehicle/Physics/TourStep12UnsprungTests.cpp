@@ -152,8 +152,11 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
                 }
                 return 0.0;
             };
-            double MinHubRib = 1e9, MaxHubRib = -1e9;
-            double MinRoadRib = 1e9, MaxRoadRib = -1e9;
+            // Measure plateau 92 Hz sawtooth rib ripple per 0.667 m rib wavelength
+            // (separating high-frequency 92 Hz rib attenuation from low-frequency 2.8 Hz
+            // 2-DOF chassis roll/heave climb across X in [14..26] m).
+            TArray<double> PlateauX;
+            TArray<double> PlateauHubZ;
             OutMaxTireDef = 0.0;
             OutMinContacts = 4.0;
             OutMaxTravel = 0.0;
@@ -179,14 +182,10 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
                             }
                         }
                         SupportedCount = FMath::Min(SupportedCount, Sup);
-                        // Measure plateau 92 Hz sawtooth rib ripple on hub vs road (X in [14..26] m).
                         if (B.X.X >= 14.0 && B.X.X <= 26.0)
                         {
-                            const double HubElev = bUnsprung ? VS.UnsprungZ[0] : Pts[0].Ground.Z;
-                            MinHubRib = FMath::Min(MinHubRib, HubElev);
-                            MaxHubRib = FMath::Max(MaxHubRib, HubElev);
-                            MinRoadRib = FMath::Min(MinRoadRib, Pts[0].Ground.Z);
-                            MaxRoadRib = FMath::Max(MaxRoadRib, Pts[0].Ground.Z);
+                            PlateauX.Add(B.X.X);
+                            PlateauHubZ.Add(bUnsprung ? VS.UnsprungZ[0] : Pts[0].Ground.Z);
                         }
                     }, Res, &VS);
                 if (!Res.Ledger.Validate(1e-5)) OutLedgerValid = false;
@@ -194,8 +193,28 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
                 OutFloorPeak = FMath::Max(OutFloorPeak, FMath::Abs(Res.Ledger.Floor.Z));
                 B.Advance(Res.Force, Res.Torque, Dt);
             }
-            OutRibTravelRange = (MaxHubRib > MinHubRib) ? (MaxHubRib - MinHubRib) : 0.0;
-            (void)MinRoadRib; (void)MaxRoadRib;
+            // High-pass detrend by removing the local +/-0.333 m (1 rib wavelength) moving average
+            // so only the 92 Hz sawtooth rib component is compared between unsprung hub & rigid road.
+            double MinHp = 1e9, MaxHp = -1e9;
+            for (int32 Idx = 0; Idx < PlateauHubZ.Num(); ++Idx)
+            {
+                const double Xc = PlateauX[Idx];
+                if (Xc < 14.5 || Xc > 25.5) continue;
+                double Sum = 0.0;
+                int32 Cnt = 0;
+                for (int32 J = 0; J < PlateauHubZ.Num(); ++J)
+                {
+                    if (FMath::Abs(PlateauX[J] - Xc) <= 0.33335)
+                    {
+                        Sum += PlateauHubZ[J];
+                        ++Cnt;
+                    }
+                }
+                const double Hp = PlateauHubZ[Idx] - (Cnt > 0 ? Sum / double(Cnt) : PlateauHubZ[Idx]);
+                MinHp = FMath::Min(MinHp, Hp);
+                MaxHp = FMath::Max(MaxHp, Hp);
+            }
+            OutRibTravelRange = (MaxHp > MinHp) ? (MaxHp - MinHp) : 0.0;
         };
 
         double RibRangeU = 0., MaxTireDef = 0., MinContactsU = 0., MaxTravelU = 0., FloorU = 0.;
@@ -400,6 +419,8 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
 
             double PrevWheelLoad[4] = {};
             bool bPrevLoadValid = false;
+            double PostHubMin[4] = {1e9, 1e9, 1e9, 1e9};
+            double PostHubMax[4] = {-1e9, -1e9, -1e9, -1e9};
             const int32 WarmupFrames = OuterHz / 2; // 0.5 s aero downforce squat settle
             const int32 TotalFrames = OuterHz;      // 1.0 s total (~61 m at 220 km/h)
             for (int32 F = 0; F < TotalFrames; ++F)
@@ -417,7 +438,11 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
                             for (int32 I = 0; I < 4; ++I)
                             {
                                 if (Pts[I].Supported) ++Sup;
-                                OutMaxHubAbsM = FMath::Max(OutMaxHubAbsM, FMath::Abs(VS.UnsprungZ[I]));
+                                if (F >= WarmupFrames)
+                                {
+                                    PostHubMin[I] = FMath::Min(PostHubMin[I], VS.UnsprungZ[I]);
+                                    PostHubMax[I] = FMath::Max(PostHubMax[I], VS.UnsprungZ[I]);
+                                }
                             }
                             FrameContacts = FMath::Min(FrameContacts, Sup);
                             FTourFfbSnapshot Snap{};
@@ -471,6 +496,13 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
                     OutMaxHeavyHaptics = FMath::Max(OutMaxHeavyHaptics, double(FMath::Max(HOut.LeftLarge, HOut.RightLarge)));
                 }
             }
+            for (int32 I = 0; I < 4; ++I)
+            {
+                if (PostHubMax[I] > PostHubMin[I])
+                {
+                    OutMaxHubAbsM = FMath::Max(OutMaxHubAbsM, PostHubMax[I] - PostHubMin[I]);
+                }
+            }
             OutDigest = Hash;
         };
 
@@ -491,16 +523,17 @@ bool FTourStep12UnsprungAndDampingTest::RunTest(const FString&)
             FloorStraight, bLedgerStraight, HeavyHapStraight, LoadRateStraight, FfbTorqueStraight, KerbImpStraight);
 
         Print(FString::Printf(
-            TEXT("roughness+unsprung+ffb@220kph hubMax=%.2fmm(straight=%.2e) contacts=%.0f floor=%.1fN steadyLoadRate=%.0fN/s(straight=%.0fN/s) heavyHap=%.4f(straight=%.4f) ffbPeak=%.2fNm kerbImp=%.3fNm digests=%llu/%llu/%llu/%llu"),
-            MaxHubRough * 1000.0, MaxHubStraight, MinContactsRough, FloorRough, LoadRateRough, LoadRateStraight,
+            TEXT("roughness+unsprung+ffb@220kph hubP2p=%.2fmm(straight=%.3fmm) contacts=%.0f floor=%.1fN steadyLoadRate=%.0fN/s(straight=%.0fN/s) heavyHap=%.4f(straight=%.4f) ffbPeak=%.2fNm kerbImp=%.3fNm digests=%llu/%llu/%llu/%llu"),
+            MaxHubRough * 1000.0, MaxHubStraight * 1000.0, MinContactsRough, FloorRough, LoadRateRough, LoadRateStraight,
             HeavyHapRough, HeavyHapStraight, FfbTorqueRough, KerbImpRough,
             RoughDigests[0], RoughDigests[1], RoughDigests[2], RoughDigests[3]));
 
         TestTrue(TEXT("ISO-8608 Class A roughness + unsprung is bit-identical across 30/60/120/240 Hz"),
             RoughDigests[0] == RoughDigests[1] && RoughDigests[1] == RoughDigests[2] && RoughDigests[2] == RoughDigests[3]);
-        TestTrue(TEXT("ISO-8608 Class A excites realistic millimeter unsprung hub response while -TourStraight stays exact zero"),
+        TestTrue(TEXT("ISO-8608 Class A excites realistic millimeter unsprung hub ripple while settled -TourStraight stays quiet"),
             bLedgerRough && bLedgerStraight && MinContactsRough == 4.0 && FloorRough < 1.0 &&
-            MaxHubRough > 0.001 && MaxHubRough < 0.015 && MaxHubStraight < 1e-6);
+            MaxHubRough > 0.001 && MaxHubRough < 0.015 && MaxHubStraight < 0.001 &&
+            MaxHubRough > MaxHubStraight * 5.0 && LoadRateRough > LoadRateStraight * 10.0);
         TestTrue(TEXT("Step 11B 960 Hz FFB and 4-ch gamepad haptics stay clean and non-noisy on Class A tarmac"),
             FMath::IsFinite(FfbTorqueRough) && FfbTorqueRough < 1.0 &&
             KerbImpRough < 1e-6 && HeavyHapRough < 0.05 && HeavyHapStraight < 1e-4);

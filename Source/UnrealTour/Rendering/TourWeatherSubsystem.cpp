@@ -5,6 +5,7 @@
 #include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourCarBody.h"
 
+#include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
@@ -741,27 +742,6 @@ ATourRainVolumeActor::ATourRainVolumeActor()
 	RainMesh->BoundsScale = 1000.0f;
 	RainMesh->SetVisibility(false, false);
 
-	// Item 458 M6: Zero-RT 1-DC wind-driven distant squall sheets (25-110 m, IsRayTracingRelevant() == false).
-	SquallMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("DistantRainSquallSheets"));
-	SquallMesh->SetupAttachment(RainMesh);
-	SquallMesh->SetMobility(EComponentMobility::Movable);
-	SquallMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	SquallMesh->SetGenerateOverlapEvents(false);
-	SquallMesh->SetCanEverAffectNavigation(false);
-	SquallMesh->SetCastShadow(false);
-	SquallMesh->bCastContactShadow = false;
-	SquallMesh->bAffectDistanceFieldLighting = false;
-	SquallMesh->bAffectDynamicIndirectLighting = false;
-	SquallMesh->bAffectIndirectLightingWhileHidden = false;
-	SquallMesh->SetReceivesDecals(false);
-	SquallMesh->bRenderInMainPass = true;
-	SquallMesh->bRenderInDepthPass = false;
-	SquallMesh->bVisibleInRayTracing = false;
-	SquallMesh->bVisibleInRealTimeSkyCaptures = false;
-	SquallMesh->TranslucencySortPriority = 2;
-	SquallMesh->BoundsScale = 1000.0f;
-	SquallMesh->SetVisibility(false, false);
-
 	// Item 484 Q3 Ultra: Native UE 5.9 GPU Niagara particle rain (20,000 Ultra particles,
 	// 3D Curl wind turbulence, aero wake deflection, SceneDepth collision + micro-splashes).
 	// Strictly bVisibleInRayTracing = false (0.000 ms HWRT BLAS) and deactivated when dry/Showroom (+0.00 ms).
@@ -783,26 +763,6 @@ ATourRainVolumeActor::ATourRainVolumeActor()
 	RainNiagaraComp->BoundsScale = 1000.0f;
 	RainNiagaraComp->SetVisibility(false, false);
 	RainNiagaraComp->SetComponentTickEnabled(false);
-
-	// Legacy 200 floating white-W splash mist billboard component kept hidden & retired in Item 484 Q3
-	// (superseded by 1,600+ GPU SceneDepth collision micro-splash particles inside NS_TourRainGPU).
-	SplashMistMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("NearRainSplashMist"));
-	SplashMistMesh->SetupAttachment(RainMesh);
-	SplashMistMesh->SetMobility(EComponentMobility::Movable);
-	SplashMistMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	SplashMistMesh->SetGenerateOverlapEvents(false);
-	SplashMistMesh->SetCanEverAffectNavigation(false);
-	SplashMistMesh->SetCastShadow(false);
-	SplashMistMesh->bCastContactShadow = false;
-	SplashMistMesh->bAffectDistanceFieldLighting = false;
-	SplashMistMesh->bAffectDynamicIndirectLighting = false;
-	SplashMistMesh->bAffectIndirectLightingWhileHidden = false;
-	SplashMistMesh->SetReceivesDecals(false);
-	SplashMistMesh->bRenderInMainPass = false;
-	SplashMistMesh->bRenderInDepthPass = false;
-	SplashMistMesh->bVisibleInRayTracing = false;
-	SplashMistMesh->bVisibleInRealTimeSkyCaptures = false;
-	SplashMistMesh->SetVisibility(false, false);
 
 	// P1.2-B2: Single-draw-call batched rival headlight halos (glare cards + wet ground pools for all rivals).
 	// Uses zero-RT UTourVfxQuadMeshComponent with bUnlitCompactVertexUpdate=false so world-space CarFwdWS
@@ -961,35 +921,10 @@ void ATourRainVolumeActor::InitializeRainMesh()
 	}
 
 	StreakQuadCount = NumQuads;
-	InitializeSquallMesh();
 	InitializeNiagaraRain();
-	// Legacy 200 floating white-W splash mist billboards are permanently disabled in Item 484 Q3.
-	SplashMistQuadCount = 0;
-	bSplashSectionCreated = false;
-	if (SplashMistMesh)
-	{
-		SplashMistMesh->SetVisibility(false, false);
-	}
 	bInitialized = true;
 	bMeshVisible = false;
-	bSquallVisible = false;
-	bSplashVisible = false;
 	RainMesh->SetVisibility(false, false);
-}
-
-void ATourRainVolumeActor::InitializeSquallMesh()
-{
-	// Item 507 Plan A: Legacy concentric cylindrical SquallMesh (M_TourRainSquallSheets) is permanently
-	// retired in favor of NS_TourRainGPU FarStormCurtain (3,600 GPU particles) + continuous
-	// ExponentialHeightFog + VolumetricFog, eliminating periodic sine sky bands and 28 m hard road cutoffs.
-	SquallPanelCount = 0;
-	bSquallVisible = false;
-	SquallMID = nullptr;
-	if (SquallMesh)
-	{
-		SquallMesh->ClearAllMeshSections();
-		SquallMesh->SetVisibility(false, false);
-	}
 }
 
 void ATourRainVolumeActor::InitializeNiagaraRain()
@@ -1319,30 +1254,6 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 	{
 		RainMesh->SetVisibility(bVisible, false);
 	}
-	if (!bVisible)
-	{
-		SetSquallAndSplashEnabled(false, false);
-	}
-}
-
-void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool /*bEnableSquall*/, bool /*bEnableSplash*/)
-{
-	if (!bInitialized)
-	{
-		InitializeRainMesh();
-	}
-	// Item 507 Plan A: Legacy concentric cylindrical SquallMesh curtains remain permanently hidden/retired.
-	bSquallVisible = false;
-	if (SquallMesh && SquallMesh->IsVisible())
-	{
-		SquallMesh->SetVisibility(false, false);
-	}
-	// Legacy 200 white-W SplashMistMesh billboards remain strictly hidden/retired in Item 484 Q3.
-	bSplashVisible = false;
-	if (SplashMistMesh && SplashMistMesh->IsVisible())
-	{
-		SplashMistMesh->SetVisibility(false, false);
-	}
 }
 
 void ATourRainVolumeActor::UpdateFrameEffects(
@@ -1355,9 +1266,7 @@ void ATourRainVolumeActor::UpdateFrameEffects(
 	float HeadlightBeamEnable,
 	float /*RainIntensity*/,
 	float /*WeatherTimeS*/,
-	bool bWantRain,
-	bool /*bWantSquall*/,
-	bool /*bWantSplash*/)
+	bool bWantRain)
 {
 	if (!bInitialized)
 	{
@@ -1380,7 +1289,6 @@ void ATourRainVolumeActor::UpdateFrameEffects(
 			RainMesh->SetVisibility(bUseLegacyStreaks, false);
 		}
 	}
-	SetSquallAndSplashEnabled(false, false);
 
 	// 1. Update fallback legacy streak headlight cone only if Niagara is unavailable.
 	if (bUseLegacyStreaks && RainMID)
@@ -2837,12 +2745,10 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		PushTireWakeParameters(FTireWakeShaderParams{});
 	}
 
-	// Item 484 Q3 Ultra + Item 507 Plan A: Drive UE 5.9 GPU Niagara particle rain (20,000 Ultra particles,
+	// Item 484 Q3 Ultra + Visuals 2.2B Wave 2: Drive UE 5.9 GPU Niagara particle rain (20,000 Ultra particles,
 	// including 3,600 FarStormCurtain particles, aero wake deflection, SceneDepth collision + 1,600+ GPU
-	// micro-splashes). Legacy cylindrical SquallMesh (M_TourRainSquallSheets) is permanently retired
-	// (bWantSquallSheets = false) so distant storm depth comes from FarStormCurtain + continuous fog.
+	// micro-splashes). Legacy retired SquallMesh/SplashMistMesh components have been completely removed.
 	const bool bWantRainVolume = (VisualState.RainIntensity > RainVolumeActiveThreshold) && !bInShowroom && !bTopDownShowcase;
-	constexpr bool bWantSquallSheets = false;
 	if (bWantRainVolume)
 	{
 		if (ATourRainVolumeActor* Rain = EnsureRainVolume())
@@ -2959,7 +2865,7 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 			Rain->UpdateFrameEffects(
 				CamPosCm, CamRot, GroundZCm, FocusPos, FocusRot, bHasFocus, HeadEnable,
 				VisualState.RainIntensity, VisualState.WeatherTimeS,
-				true, bWantSquallSheets, false);
+				true);
 		}
 	}
 	else if (IsValid(RainVolume))
@@ -3048,6 +2954,10 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			bVisualProofForceLightning = FParse::Param(FCommandLine::Get(), TEXT("TourRainForceLightning"));
 			bVisualProofForceBrake = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofBrake"));
 			bVisualProofForceIdle = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofIdle"));
+			bVisualProofWheelShot = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofWheelShot"));
+			bVisualProofTailShot = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofTailShot"));
+			VisualProofBrakeDiscC = -1.0f;
+			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofBrakeDiscC="), VisualProofBrakeDiscC);
 			VisualProofCaptureFrameOverride = 0;
 			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofFrame="), VisualProofCaptureFrameOverride);
 			VisualProofFrames = 0;
@@ -3077,6 +2987,78 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			if (ATourCarBody* Body = Entry.CarBody.Get(); IsValid(Body))
 			{
 				Body->SetBrakeIntensity(TargetBrake);
+			}
+		}
+	}
+
+	if (VisualProofBrakeDiscC >= 0.0f)
+	{
+		const float FrontC = VisualProofBrakeDiscC;
+		const float RearC = FrontC * 0.80f;
+		const float ProofTemps[4] = { FrontC, FrontC, RearC, RearC };
+		for (FCachedVehicleEntry& Entry : CachedVehicles)
+		{
+			if (ATourCarBody* Body = Entry.CarBody.Get(); IsValid(Body))
+			{
+				Body->SetBrakeDiscTempsC(ProofTemps);
+			}
+		}
+	}
+
+	if ((bVisualProofWheelShot || bVisualProofTailShot) && VisualProofFrames >= 20)
+	{
+		const ATourDriver* FocusCar = PrimaryDriver ? PrimaryDriver->GetFocusedCar() : nullptr;
+		ATourCarBody* FocusBody = nullptr;
+		for (const FCachedVehicleEntry& Entry : CachedVehicles)
+		{
+			if (Entry.Driver.Get() == FocusCar)
+			{
+				FocusBody = Entry.CarBody.Get();
+				break;
+			}
+		}
+		if (IsValid(FocusBody))
+		{
+			const FTransform BodyXf = FocusBody->GetActorTransform();
+			// Frame either a low corner-entry/TV telephoto front-3/4 view of the left front brake disc
+			// or a close rear-3/4 taillight optical gradient inspection view.
+			const FVector LocalCamPos = bVisualProofWheelShot
+				? FVector(215.0, -235.0, 22.0)
+				: FVector(-345.0, -95.0, 42.0);
+			const FVector LocalTarget = bVisualProofWheelShot
+				? FVector(95.0, -78.0, -14.0)
+				: FVector(-195.0, 0.0, 24.0);
+			const float TargetFovDeg = bVisualProofWheelShot ? 38.0f : 44.0f;
+			const FVector CamWorld = BodyXf.TransformPosition(LocalCamPos);
+			const FVector LookWorld = BodyXf.TransformPosition(LocalTarget);
+			const FRotator CamRot = (LookWorld - CamWorld).Rotation();
+
+			if (!VisualProofCam.IsValid())
+			{
+				FActorSpawnParameters SP;
+				SP.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				if (ACameraActor* Cam = World->SpawnActor<ACameraActor>(CamWorld, CamRot, SP))
+				{
+					if (UCameraComponent* CamComp = Cam->GetCameraComponent())
+					{
+						CamComp->SetFieldOfView(TargetFovDeg);
+						CamComp->bConstrainAspectRatio = false;
+						if (const UCameraComponent* PawnCam = PrimaryDriver->FindComponentByClass<UCameraComponent>())
+						{
+							CamComp->PostProcessBlendWeight = PawnCam->PostProcessBlendWeight;
+							CamComp->PostProcessSettings = PawnCam->PostProcessSettings;
+						}
+					}
+					if (APlayerController* PC = World->GetFirstPlayerController())
+					{
+						PC->SetViewTarget(Cam);
+					}
+					VisualProofCam = Cam;
+				}
+			}
+			else
+			{
+				VisualProofCam->SetActorLocationAndRotation(CamWorld, CamRot);
 			}
 		}
 	}
@@ -3250,8 +3232,20 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 		FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
 		const float MeanDepthMm = (Track && Track->GetWetnessSim()) ? Track->GetWetnessSim()->GetMeanWaterDepthMm() : 0.0f;
 		const float PeakDepthMm = (Track && Track->GetWetnessSim()) ? Track->GetWetnessSim()->GetPeakWaterDepthMm() : 0.0f;
+		float FocusDiscNorm = 0.0f;
+		for (const FCachedVehicleEntry& Entry : CachedVehicles)
+		{
+			if (Entry.Driver.Get() == PrimaryDriver)
+			{
+				if (const ATourCarBody* Body = Entry.CarBody.Get(); IsValid(Body))
+				{
+					FocusDiscNorm = FMath::Max(Body->GetBrakeDiscTempNorm(0), Body->GetBrakeDiscTempNorm(1));
+				}
+				break;
+			}
+		}
 		UE_LOG(LogTemp, Display,
-			TEXT("TOUR RAIN VISUAL PROOF [%s] path=%s rain=%.2f wet=%.2f puddle=%.2f meanMm=%.2f peakMm=%.2f hudMm=%.2f showroomMask=%.1f rainLight=%.1f headBoost=%.2f lensW=%.2f rainDC=%d niagaraGpu=%d splashDC=%d avgFps=%.2f avgMs=%.2f"),
+			TEXT("TOUR RAIN VISUAL PROOF [%s] path=%s rain=%.2f wet=%.2f puddle=%.2f meanMm=%.2f peakMm=%.2f hudMm=%.2f showroomMask=%.1f rainLight=%.1f headBoost=%.2f lensW=%.2f rainDC=%d niagaraGpu=%d splashDC=%d discFrontC=%.1f discNorm=%.2f avgFps=%.2f avgMs=%.2f"),
 			*VisualProofScenario, *ShotPath,
 			VisualState.RainIntensity, VisualState.GlobalWetness, VisualState.GlobalPuddleLevel,
 			MeanDepthMm, PeakDepthMm, PrimaryDriver->Instruments.Weather.WaterDepthMm,
@@ -3259,6 +3253,7 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			VisualState.LensPPWeight, RainVolume ? RainVolume->GetDrawCallCount() : 0,
 			(RainVolume && RainVolume->IsUsingNiagaraGpuRain()) ? 1 : 0,
 			RainVolume ? RainVolume->GetSplashDrawCallCount() : 0,
+			PrimaryDriver->Instruments.BrakeDiscFrontC, FocusDiscNorm,
 			AvgFps, AvgMs);
 	}
 	else if (bVisualProofPair && bVisualProofShotTaken && !bVisualProofSecondShotTaken && VisualProofFrames >= TargetCaptureFrame + 4)

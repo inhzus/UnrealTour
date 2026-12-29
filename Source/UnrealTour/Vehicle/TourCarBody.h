@@ -202,6 +202,16 @@ public:
 	void SetWheelSpinSpeeds(const float (&RadiansPerSecond)[4]);
 	void SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond);
 	float GetWheelSpinSpeed(int32 Corner) const;
+
+	// Visuals 2.2B Wave 2: Physical brake-disc thermal glow normalization & per-corner MID drive
+	// (read-only consumption of physics BrakeDiscTempC[4], zero physics side effects).
+	static constexpr float BrakeDiscGlowStartTempC = 380.0f; // degC, onset of visible dark-cherry incandescence
+	static constexpr float BrakeDiscGlowSpanTempC  = 470.0f; // degC, 380..850 C -> [0..1]
+	static constexpr float BrakeDiscTempDirtyEps   = 0.005f; // dimensionless, skips redundant MID writes
+	static float ComputeBrakeDiscTempNorm(float TempC);
+	void SetBrakeDiscTempC(int32 Corner, float TempC);
+	void SetBrakeDiscTempsC(const float (&TempC)[4]);
+	float GetBrakeDiscTempNorm(int32 Corner) const;
 	// Main-menu / grid paint selection: applies full Wave B dual-path descriptor (RaceLivery,
 	// Clean UV0 4-Channel PaintMask FactoryPaint/MinimalistStripe, clean OEM glass sunstrip,
 	// or SU7 Ultra stripe-delete / custom stripe / curated caliper finish).
@@ -305,6 +315,7 @@ private:
 	bool bBraking = false;
 	float BrakeIntensity = -1.f;
 	float WheelSpinSpeedRad[4] = {-1.f, -1.f, -1.f, -1.f};
+	float BrakeDiscTempNorm[4] = {-1.f, -1.f, -1.f, -1.f};
 	FVector CachedWheelHubPos[4] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
 	FQuat CachedCaliperRot[4] = { FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity };
 	bool bHasCachedWheelPose[4] = { false, false, false, false };

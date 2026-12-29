@@ -149,7 +149,8 @@ def finish_material(mat, name):
 
 
 def build_wheel_tire_opaque(tex):
-    """P1.1-C1: Single-sided opaque PBR for closed GT3 wheels & tires (hardware backface culling)."""
+    """P1.1-C1 + Visuals 2.2B Wave 2: Single-sided opaque PBR for closed GT3 wheels & tires
+    with SpinSpeed motion sheen and local-space physical brake-disc blackbody thermal glow."""
     mat = get_material("M_GT3WheelTire")
     mat.set_editor_property("two_sided", False)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
@@ -158,14 +159,91 @@ def build_wheel_tire_opaque(tex):
     mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
     nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
     output(base, "BASE_COLOR", "RGB")
-    floor = scalar(mat, "MinRoughness", .16, -540, 640)
-    rough = expression(mat, "Max", -240, 60)
-    wire(mr, rough, "A", "G")
-    wire(floor, rough, "B")
+    floor = scalar(mat, "MinRoughness", .16, -540, 520)
+    spin = scalar(mat, "SpinSpeed", 0.0, -540, 620)
+    r_inputs = []
+    for pname in ("Rough", "Floor", "Spin"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        r_inputs.append(pin)
+    rough = expression(
+        mat, "Custom", -240, 60,
+        description="Roughness floor with subtle high-RPM wheel spin sheen",
+        inputs=r_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
+        code="float baseR = max(Rough, Floor); return clamp(lerp(baseR, max(baseR, 0.34), saturate(Spin) * 0.25), 0.04, 0.98);",
+    )
+    wire(mr, rough, "Rough", "G")
+    wire(floor, rough, "Floor")
+    wire(spin, rough, "Spin")
     output(rough, "ROUGHNESS")
     output(mr, "METALLIC", "B")
     output(mr, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
+
+    # Visuals 2.2B Wave 2: Physical brake-disc thermal blackbody glow (radial + axial local rotor mask).
+    disc_norm = scalar(mat, "BrakeDiscTempNorm", 0.0, -980, 740)
+    disc_enable = scalar(mat, "BrakeDiscGlowEnable", 0.0, -980, 840)
+    wpos = expression(mat, "WorldPosition", -1240, 960)
+    local_pos = expression(
+        mat, "TransformPosition", -980, 960,
+        transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+        transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+    )
+    wire(wpos, local_pos, "")
+    norm_ws = expression(mat, "VertexNormalWS", -1240, 1080)
+    local_nrm = expression(
+        mat, "Transform", -980, 1080,
+        transform_source_type=u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+        transform_type=u.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
+    )
+    wire(norm_ws, local_nrm, "")
+    disc_inputs = []
+    for pname in ("LP", "LN", "BaseRGB", "TempNorm", "GlowEnable"):
+        pin = u.CustomInput()
+        pin.set_editor_property("input_name", pname)
+        disc_inputs.append(pin)
+    disc_glow = expression(
+        mat, "Custom", -240, 840,
+        description="Physical GT3 brake-disc radial blackbody thermal glow",
+        inputs=disc_inputs,
+        output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
+        code="""
+if (GlowEnable < 0.5 || TempNorm <= 1e-4)
+{
+    return float3(0.0, 0.0, 0.0);
+}
+float r = length(LP.xz);
+float radMask = smoothstep(10.0, 11.4, r) * (1.0 - smoothstep(18.6, 19.8, r));
+float axialMask = 1.0 - smoothstep(6.8, 8.2, abs(LP.y));
+float discMask = radMask * axialMask;
+if (discMask <= 1e-4)
+{
+    return float3(0.0, 0.0, 0.0);
+}
+float t = saturate(TempNorm);
+float padBand = 0.68 + 0.32 * sin(saturate((r - 10.8) / 8.2) * 3.14159265);
+float trackTex = 0.88 + 0.12 * sin(r * 16.0);
+float slotDetail = lerp(0.42, 1.05, saturate(dot(BaseRGB, float3(0.30, 0.60, 0.10)) * 3.0));
+float faceBias = lerp(0.70, 1.0, abs(normalize(LN).y));
+float effT = saturate(t * padBand);
+// ACES-calibrated physical blackbody: dark cherry (380-550 C) -> deep crimson-orange (650 C) -> fiery orange-red (850 C)
+float3 cCherry = float3(1.00, 0.015, 0.002);
+float3 cCrimson = float3(1.00, 0.065, 0.005);
+float3 cBright = float3(1.00, 0.175, 0.010);
+float3 bbColor = (effT < 0.5)
+    ? lerp(cCherry, cCrimson, effT * 2.0)
+    : lerp(cCrimson, cBright, (effT - 0.5) * 2.0);
+float intensity = lerp(0.18, 4.20, pow(effT, 1.40)) * smoothstep(0.0, 0.08, t);
+return bbColor * (intensity * discMask * trackTex * slotDetail * faceBias);
+""",
+    )
+    wire(local_pos, disc_glow, "LP")
+    wire(local_nrm, disc_glow, "LN")
+    wire(base, disc_glow, "BaseRGB", "RGB")
+    wire(disc_norm, disc_glow, "TempNorm")
+    wire(disc_enable, disc_glow, "GlowEnable")
+    output(disc_glow, "EMISSIVE_COLOR")
     finish_material(mat, "M_GT3WheelTire")
 
 
@@ -360,14 +438,14 @@ return max(0.09, aaRough);
     wire(veh_wet, rough, "Wet")
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
     em_inputs = []
-    for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak",
-                  "PhaseOff", "RainActive", "WxTime", "HeadBoost", "Showroom"):
+    for pname in ("EmisTex", "BaseRGB", "BaseN", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak",
+                  "PhaseOff", "RainActive", "WxTime", "HeadBoost", "Showroom", "N", "V"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         em_inputs.append(pin)
     emissive = expression(
         mat, "Custom", -260, 480,
-        description="Huracan front DRL (HeadlightBoost) or 3-channel rear DRL(R)/Brake(G)/RainLight(B) + FIA 4 Hz pulse",
+        description="Huracan front DRL (HeadlightBoost) or 3-channel rear DRL/Brake/RainLight with N.V optical gradient + FIA 4 Hz pulse",
         inputs=em_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT3,
         code="""
@@ -395,11 +473,25 @@ if (RainActive * outdoor > 0.5)
     rainInt = max(rainInt, lerp(0.30, 3.10, pulse));
 }
 float totalInt = max(drlMask * drlInt, max(brakeMask * brakeInt, rainMask * rainInt));
-float3 crimson = float3(1.0, 0.0, 0.032);
-return crimson * totalInt;
+// Visuals 2.2B Wave 2: View-dependent N.V optical waveguide gradient + ACES-safe ruby knee
+// (bright collimated crimson LED core with deep dark-ruby rim falloff, eliminating flat pink washout).
+float ndv = saturate(abs(dot(normalize(N), normalize(V))));
+float peakMask = max(drlMask, max(brakeMask, rainMask));
+float lensSlope = saturate(1.0 - length(BaseN.xy) * 1.45);
+float housingOptic = lerp(0.52, 1.12, saturate(dot(BaseRGB, float3(0.35, 0.50, 0.15)) * 2.4 + 0.30));
+float coreCollim = pow(ndv, 2.5);
+float opticalGain = lerp(0.14, 1.00, coreCollim) * lerp(0.58, 1.08, smoothstep(0.20, 0.92, peakMask)) * lerp(0.72, 1.05, lensSlope) * housingOptic;
+float compInt = min(totalInt, 2.45) + max(totalInt - 2.45, 0.0) * 0.22;
+float coreMix = pow(ndv, 3.2) * smoothstep(0.50, 0.95, peakMask) * lensSlope;
+float3 deepRubyRim = float3(0.95, 0.0, 0.008);
+float3 brightLedCore = float3(1.0, 0.008, 0.006);
+float3 ledColor = lerp(deepRubyRim, brightLedCore, coreMix * 0.85);
+return ledColor * (compInt * opticalGain);
 """,
     )
     wire(emis, emissive, "EmisTex", "RGB")
+    wire(base, emissive, "BaseRGB", "RGB")
+    wire(nrm, emissive, "BaseN", "RGB")
     wire(em_scale, emissive, "EmStrength")
     wire(use_dual, emissive, "UseDual")
     wire(idle_ref, emissive, "IdleRef")
@@ -411,6 +503,8 @@ return crimson * totalInt;
     wire(mpc_wx_time, emissive, "WxTime")
     wire(mpc_head_boost, emissive, "HeadBoost")
     wire(mpc_showroom, emissive, "Showroom")
+    wire(norm_ws, emissive, "N")
+    wire(cam_vec, emissive, "V")
     output(base_tinted, "BASE_COLOR")
     output(rough, "ROUGHNESS")
     output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
@@ -486,9 +580,11 @@ def main():
         wheel_tire = assets.load_asset(f"{DEST}/M_GT3WheelTire")
         common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
         build_instance("MI_GT3_Tire", wheel_tire, tex,
-                       {k: ("TIRE", v) for k, v in common.items()}, {"MinRoughness": .54})
+                       {k: ("TIRE", v) for k, v in common.items()},
+                       {"MinRoughness": .54, "SpinSpeed": 0.0, "BrakeDiscTempNorm": 0.0, "BrakeDiscGlowEnable": 0.0})
         build_instance("MI_GT3_Wheel", wheel_tire, tex,
-                       {k: ("WHEEL", v) for k, v in common.items()})
+                       {k: ("WHEEL", v) for k, v in common.items()},
+                       {"SpinSpeed": 0.0, "BrakeDiscTempNorm": 0.0, "BrakeDiscGlowEnable": 1.0})
         u.log("[CreateGT3Materials] Rebuilt single-sided M_GT3WheelTire + MI_GT3_Tire/Wheel only.")
         return
     build_coachwork_standard(tex)
@@ -510,9 +606,11 @@ def main():
     build_instance("MI_GT3_Interior", interior_m, tex,
                    {k: ("INTERIOR", v) for k, v in common.items()})
     build_instance("MI_GT3_Tire", wheel_tire, tex,
-                   {k: ("TIRE", v) for k, v in common.items()}, {"MinRoughness": .54})
+                   {k: ("TIRE", v) for k, v in common.items()},
+                   {"MinRoughness": .54, "SpinSpeed": 0.0, "BrakeDiscTempNorm": 0.0, "BrakeDiscGlowEnable": 0.0})
     build_instance("MI_GT3_Wheel", wheel_tire, tex,
-                   {k: ("WHEEL", v) for k, v in common.items()})
+                   {k: ("WHEEL", v) for k, v in common.items()},
+                   {"SpinSpeed": 0.0, "BrakeDiscTempNorm": 0.0, "BrakeDiscGlowEnable": 1.0})
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")
     build_instance("MI_GT3_Glass", glass_m, tex, glass_pairs,

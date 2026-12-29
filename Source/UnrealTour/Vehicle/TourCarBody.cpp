@@ -1449,6 +1449,10 @@ void ATourCarBody::BeginPlay()
 	{
 		SpeedRad = -1.f;
 	}
+	for (float& DiscNorm : BrakeDiscTempNorm)
+	{
+		DiscNorm = -1.f;
+	}
 	auto ConfigureCoachworkMID = [](UMaterialInstanceDynamic* M, const FFinish& F)
 	{
 		M->SetScalarParameterValue(TEXT("Lacquer"), F.Coat);
@@ -1462,6 +1466,8 @@ void ATourCarBody::BeginPlay()
 		M->SetScalarParameterValue(TEXT("BrushedMetal"), F.BrushedMetal);
 		M->SetScalarParameterValue(TEXT("RubberGrain"), F.RubberGrain);
 		M->SetScalarParameterValue(TEXT("SpinSpeed"), 0.f);
+		M->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), 0.f);
+		M->SetScalarParameterValue(TEXT("BrakeDiscGlowEnable"), 0.f);
 	};
 	auto CreateDistantGlassMID = [&](UMaterialInterface* Base)
 	{
@@ -1615,9 +1621,11 @@ void ATourCarBody::BeginPlay()
 				const int32 NumWheelSlots = StaticWheels[I]->GetNumMaterials();
 				for (int32 SlotIdx = 0; SlotIdx < NumWheelSlots; ++SlotIdx)
 				{
-					float DummySpin = 0.f;
+					float DummyScalar = 0.f;
 					UMaterialInterface* SlotMat = StaticWheels[I]->GetMaterial(SlotIdx);
-					if (SlotMat && SlotMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("SpinSpeed")), DummySpin))
+					const bool bHasSpin = SlotMat && SlotMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("SpinSpeed")), DummyScalar);
+					const bool bHasDiscGlow = SlotMat && SlotMat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("BrakeDiscTempNorm")), DummyScalar);
+					if (bHasSpin || bHasDiscGlow)
 					{
 						if (UMaterialInstanceDynamic* WheelMID = StaticWheels[I]->CreateDynamicMaterialInstance(SlotIdx, SlotMat))
 						{
@@ -1639,6 +1647,8 @@ void ATourCarBody::BeginPlay()
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			SetWheelSpinSpeed(0.f);
+			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
+			SetBrakeDiscTempsC(ColdDiscs);
 			if (CarEntry.bHasCombustionExhaust && !bShowroomHeroLOD)
 			{
 				ExhaustBackfire = NewObject<UTourExhaustBackfireComponent>(this, TEXT("ExhaustBackfire"));
@@ -1673,14 +1683,18 @@ void ATourCarBody::BeginPlay()
 			auto* M = UMaterialInstanceDynamic::Create(Base,this);
 			ConfigureCoachworkMID(M, Finishes[I]);
 			Materials[I] = M;
-			// Give each corner's rotating wheel surfaces dedicated MIDs so SetWheelSpinSpeeds
-			// blurs spinning rear burnout wheels independently while stationary/locked front wheels stay crisp.
-			if (I==Rubber || I==Alloy || I==Gunmetal)
+			// Give each corner's rotating wheel surfaces (including SU7 Ceramic brake rotors) dedicated MIDs
+			// so SetWheelSpinSpeeds and SetBrakeDiscTempsC drive all 4 corners independently.
+			if (I==Rubber || I==Alloy || I==Gunmetal || I==Ceramic)
 			{
 				for (int32 Corner = 0; Corner < 4; ++Corner)
 				{
 					auto* WM = UMaterialInstanceDynamic::Create(Base, this);
 					ConfigureCoachworkMID(WM, Finishes[I]);
+					if (I == Ceramic)
+					{
+						WM->SetScalarParameterValue(TEXT("BrakeDiscGlowEnable"), 1.f);
+					}
 					WheelMaterials[Corner][I] = WM;
 					WheelSpinMaterials.Add(WM);
 					WheelSpinMaterialCorners.Add(Corner);
@@ -1749,6 +1763,8 @@ void ATourCarBody::BeginPlay()
 			SetActorTickEnabled(!bShowroomHeroLOD);
 			SetBrakeIntensity(0.f);
 			SetWheelSpinSpeed(0.f);
+			const float ColdDiscs[4] = {0.f, 0.f, 0.f, 0.f};
+			SetBrakeDiscTempsC(ColdDiscs);
 			if (CarEntry.bHasCombustionExhaust && !bShowroomHeroLOD)
 			{
 				ExhaustBackfire = NewObject<UTourExhaustBackfireComponent>(this, TEXT("ExhaustBackfire"));
@@ -3097,6 +3113,56 @@ float ATourCarBody::GetWheelSpinSpeed(int32 Corner) const
 		return 0.f;
 	}
 	return WheelSpinSpeedRad[Corner];
+}
+
+float ATourCarBody::ComputeBrakeDiscTempNorm(float TempC)
+{
+	if (!FMath::IsFinite(TempC) || TempC <= BrakeDiscGlowStartTempC)
+	{
+		return 0.0f;
+	}
+	return FMath::Clamp((TempC - BrakeDiscGlowStartTempC) / BrakeDiscGlowSpanTempC, 0.0f, 1.0f);
+}
+
+void ATourCarBody::SetBrakeDiscTempC(int32 Corner, float TempC)
+{
+	if (Corner < 0 || Corner >= 4)
+	{
+		return;
+	}
+	const float Norm = ComputeBrakeDiscTempNorm(TempC);
+	const float Prev = BrakeDiscTempNorm[Corner];
+	const bool bHitEndpoint = (Norm <= 0.f && Prev > 0.f) || (Norm >= 1.f && Prev < 1.f);
+	if (Prev >= 0.f && !bHitEndpoint && FMath::IsNearlyEqual(Prev, Norm, BrakeDiscTempDirtyEps))
+	{
+		return;
+	}
+	BrakeDiscTempNorm[Corner] = Norm;
+	const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
+	for (int32 Idx = 0; Idx < Count; ++Idx)
+	{
+		if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
+		{
+			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
+		}
+	}
+}
+
+void ATourCarBody::SetBrakeDiscTempsC(const float (&TempC)[4])
+{
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		SetBrakeDiscTempC(Corner, TempC[Corner]);
+	}
+}
+
+float ATourCarBody::GetBrakeDiscTempNorm(int32 Corner) const
+{
+	if (Corner < 0 || Corner >= 4 || BrakeDiscTempNorm[Corner] < 0.f)
+	{
+		return 0.f;
+	}
+	return BrakeDiscTempNorm[Corner];
 }
 
 void ATourCarBody::SetPaintVariant(const TourVehicleRegistry::FVehiclePaintDescriptor& Paint)

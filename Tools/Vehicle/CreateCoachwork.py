@@ -78,6 +78,8 @@ carbon_weave = scalar("CarbonWeave", 0.0, -1450, 360)
 brushed_metal = scalar("BrushedMetal", 0.0, -1450, 460)
 rubber_grain = scalar("RubberGrain", 0.0, -1450, 560)
 spin_speed = scalar("SpinSpeed", 0.0, -1450, 660)
+brake_disc_temp_norm = scalar("BrakeDiscTempNorm", 0.0, -1450, 760)
+brake_disc_glow_enable = scalar("BrakeDiscGlowEnable", 0.0, -1450, 860)
 
 # Geometry vectors & object-local coordinates (rigidly attached to moving vehicle/wheels!)
 cam_vec = expression("CameraVectorWS", -1450, -820)
@@ -331,10 +333,36 @@ return sqrt(saturate(cr * cr + SpecAA * 0.85));
 )
 output(coat_rough, "CUSTOM_DATA1")
 
-# Emissive glow for DRLs, running lights, and dynamic brake-light flare
-glow = expression("Multiply", -580, 120)
-wire(glow_param, glow, "A")
-wire(paint, glow, "B")
+# Emissive glow for DRLs, running lights, dynamic brake-light flare, and SU7 Ceramic brake-disc blackbody glow
+glow = custom(
+    -380, 120, "Coachwork lamp emissive + SU7 Ceramic brake-disc blackbody thermal glow", """
+float3 baseEmissive = Glow * Paint;
+if (GlowEnable < 0.5 || TempNorm <= 1e-4)
+{
+    return baseEmissive;
+}
+float r = length(LP.xz);
+float radMask = smoothstep(10.2, 11.8, r) * (1.0 - smoothstep(19.4, 20.9, r));
+float t = saturate(TempNorm);
+float padBand = 0.68 + 0.32 * sin(saturate((r - 11.0) / 9.0) * 3.14159265);
+float trackTex = 0.88 + 0.12 * sin(r * 15.0);
+float effT = saturate(t * padBand);
+float3 cCherry = float3(1.00, 0.015, 0.002);
+float3 cCrimson = float3(1.00, 0.065, 0.005);
+float3 cBright = float3(1.00, 0.175, 0.010);
+float3 bbColor = (effT < 0.5)
+    ? lerp(cCherry, cCrimson, effT * 2.0)
+    : lerp(cCrimson, cBright, (effT - 0.5) * 2.0);
+float intensity = lerp(0.18, 4.20, pow(effT, 1.40)) * smoothstep(0.0, 0.08, t);
+return baseEmissive + bbColor * (intensity * radMask * trackTex);
+""",
+    3,
+    Glow=glow_param,
+    Paint=(paint, ""),
+    LP=local_pos,
+    TempNorm=brake_disc_temp_norm,
+    GlowEnable=brake_disc_glow_enable,
+)
 output(glow, "EMISSIVE_COLOR")
 
 assert assets.save_loaded_asset(mat, False)

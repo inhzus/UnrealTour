@@ -72,8 +72,6 @@ namespace TourWeather
 		inline constexpr const TCHAR* RainVolumeFallback   = TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume");
 		inline constexpr const TCHAR* RainLensMatPath      = TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens");
 		inline constexpr const TCHAR* RainLensVoronoiLutPath = TEXT("/Game/Rendering/T_RainLens_VoronoiLUT.T_RainLens_VoronoiLUT");
-		inline constexpr const TCHAR* RainSquallMatPath    = TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets");
-		inline constexpr const TCHAR* RainSplashMatPath    = TEXT("/Game/Rendering/M_TourRainSplashMist.M_TourRainSplashMist");
 
 		// Item 484 Q3 Ultra & Q4 Wave 1 VFX asset paths (UE 5.9 native Niagara GPU rain + Lagarde 4-ch ripples):
 		inline constexpr const TCHAR* RainNiagaraSystemPath  = TEXT("/Game/UnrealTour/VFX/NS_TourRainGPU.NS_TourRainGPU");
@@ -101,12 +99,6 @@ namespace TourWeather
 		inline constexpr float TireWakeMaxDistCm             = 4600.0f;  // cm (46 m), matches TrackMaterialCore wake fade end
 		inline constexpr float TireWakeDefaultHalfTrackM     = 0.85f;    // m, nominal GT3/SU7 half track width
 		inline constexpr float TireWakeDefaultAxleOffsetM    = 1.35f;    // m, nominal half wheelbase from CG to axle
-
-		// Item 458 M6: Distant squall sheets (25-110 m, 1 DC) & near-field ground/car-roof splash mist (1 DC) bounds:
-		inline constexpr int32 SquallSheetPanelCount       = 10;
-		inline constexpr int32 SplashGroundCount           = 160;
-		inline constexpr int32 SplashCarRoofCount          = 40;
-		inline constexpr int32 TotalSplashMistQuads        = SplashGroundCount + SplashCarRoofCount; // 200 quads = 1 DC
 
 		// Item 458 M4: Max concurrent unshadowed rear crimson wet-road reflection bounce lights (Focus + 3 closest rivals <= 40 m):
 		inline constexpr int32 MaxRearCrimsonBounceRivals  = 3;
@@ -383,7 +375,6 @@ public:
 
 	void InitializeRainMesh();
 	void SetRainVisible(bool bVisible);
-	void SetSquallAndSplashEnabled(bool bEnableSquall, bool bEnableSplash);
 	void UpdateNiagaraRain(const TourWeather::FRainNiagaraFrameParams& Params, bool bWantRain);
 	void UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity);
 	void UpdateFrameEffects(
@@ -396,45 +387,32 @@ public:
 		float HeadlightBeamEnable,
 		float RainIntensity,
 		float WeatherTimeS,
-		bool bWantRain,
-		bool bWantSquall,
-		bool bWantSplash);
+		bool bWantRain);
 
 	UProceduralMeshComponent* GetRainMeshComponent() const { return RainMesh.Get(); }
 	UNiagaraComponent* GetRainNiagaraComponent() const { return RainNiagaraComp.Get(); }
 	UNiagaraSystem* GetRainNiagaraSystem() const { return RainNiagaraSystem.Get(); }
 	bool IsUsingNiagaraGpuRain() const { return bNiagaraActive && RainNiagaraSystem != nullptr; }
-	UTourVfxQuadMeshComponent* GetSquallMeshComponent() const { return SquallMesh.Get(); }
-	UTourVfxQuadMeshComponent* GetSplashMistMeshComponent() const { return SplashMistMesh.Get(); }
 	UTourVfxQuadMeshComponent* GetRivalHaloBatchMeshComponent() const { return RivalHaloBatchMesh.Get(); }
 	UMaterialInstanceDynamic* GetRainMID() const { return RainMID.Get(); }
-	UMaterialInstanceDynamic* GetSquallMID() const { return SquallMID.Get(); }
-	UMaterialInstanceDynamic* GetSplashMistMID() const { return SplashMistMID.Get(); }
 	UMaterialInstanceDynamic* GetRivalHaloBatchMID() const { return RivalHaloBatchMID.Get(); }
 	int32 GetStreakQuadCount() const { return StreakQuadCount; }
-	int32 GetSquallPanelCount() const { return SquallPanelCount; }
-	int32 GetSplashMistQuadCount() const { return SplashMistQuadCount; }
 	int32 GetBatchedRivalHaloCount() const { return BatchedRivalHaloCount; }
 	int32 GetRivalHaloDrawCallCount() const { return (bRivalHaloBatchVisible && bRivalHaloSectionCreated && BatchedRivalHaloCount > 0) ? 1 : 0; }
 	uint64 GetRivalHaloMidParamWriteCount() const { return RivalHaloMidParamWriteCount; }
 	int32 GetDrawCallCount() const { return (bMeshVisible && bInitialized) ? 1 : 0; }
-	int32 GetSquallDrawCallCount() const { return (bSquallVisible && bInitialized) ? 1 : 0; }
-	int32 GetSplashDrawCallCount() const { return 0; } // Legacy 200 white-W splash billboards permanently retired in Item 484 Q3
+	int32 GetSquallDrawCallCount() const { return 0; } // Retired squall sheets permanently removed in Visuals 2.2B Wave 2
+	int32 GetSplashDrawCallCount() const { return 0; } // Retired splash billboards permanently removed in Visuals 2.2B Wave 2
 	bool IsRainVisible() const { return bMeshVisible || bNiagaraActive; }
 
 private:
-	void InitializeSquallMesh();
 	void InitializeNiagaraRain();
 
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> RainMesh;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraComponent> RainNiagaraComp;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> RainNiagaraSystem;
-	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SquallMesh;
-	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SplashMistMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> RivalHaloBatchMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RainMID;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SquallMID;
-	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SplashMistMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RivalHaloBatchMID;
 
 	// P1.2-B2: Pre-allocated zero-heap-alloc buffers for batched rival headlight halos (all rivals = 1 DC).
@@ -461,35 +439,11 @@ private:
 	FVector CachedNiagaraShelterMax = FVector::ZeroVector;
 	TourWeather::FRainNiagaraSpawnRates CachedNiagaraSpawnRates;
 
-	// Pre-allocated zero-heap-alloc buffers for near-field ground & car-roof splash mist (200 quads = 1 DC).
-	struct FSplashSeed
-	{
-		float AngleRad = 0.f;
-		float DistCm = 500.f;
-		float PhaseOffset = 0.f;
-		float RateHz = 3.0f;
-		float SizeCm = 11.f;
-		FVector CarLocalOffsetCm = FVector::ZeroVector;
-		bool bOnCarRoof = false;
-	};
-	TArray<FSplashSeed> SplashSeeds;
-	TArray<FVector> SplashVerts;
-	TArray<int32> SplashIndices;
-	TArray<FVector> SplashNormals;
-	TArray<FVector2D> SplashUV0;
-	TArray<FVector2D> SplashUV1;
-	TArray<FLinearColor> SplashColors;
-
 	int32 StreakQuadCount = 0;
-	int32 SquallPanelCount = 0;
-	int32 SplashMistQuadCount = 0;
 	bool bInitialized = false;
 	bool bNiagaraInitialized = false;
 	bool bNiagaraActive = false;
 	bool bMeshVisible = false;
-	bool bSquallVisible = false;
-	bool bSplashVisible = false;
-	bool bSplashSectionCreated = false;
 };
 
 /**
@@ -692,8 +646,12 @@ private:
 	bool bVisualProofForceLightning = false;
 	bool bVisualProofForceBrake = false;
 	bool bVisualProofForceIdle = false;
+	bool bVisualProofWheelShot = false;
+	bool bVisualProofTailShot = false;
+	float VisualProofBrakeDiscC = -1.0f;
 	int32 VisualProofCaptureFrameOverride = 0;
 	double VisualProofStationM = -1.0;
+	TWeakObjectPtr<class ACameraActor> VisualProofCam;
 	FString VisualProofOutDir;
 	FString VisualProofScenario;
 	int32 VisualProofFrames = 0;

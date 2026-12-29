@@ -2049,10 +2049,26 @@ void ATourDriver::UpdateLiveCircuitSignals(float Dt)
 void ATourDriver::Tick(float Dt)
 {
     Super::Tick(Dt);
+    auto PushBrakeDiscGlowTemps = [&]()
+    {
+        if (!Body) return;
+        float DiscTempsC[4] = {};
+        for (int32 WheelIdx = 0; WheelIdx < 4; ++WheelIdx)
+        {
+            const double SurfC = Powertrain.Wheel[WheelIdx].BrakeDiscSurfaceC;
+            const double BulkC = Powertrain.Wheel[WheelIdx].DiscTempC;
+            const double PeakC = FMath::Max(
+                FMath::IsFinite(SurfC) ? SurfC : 0.0,
+                FMath::IsFinite(BulkC) ? BulkC : 0.0);
+            DiscTempsC[WheelIdx] = static_cast<float>(PeakC);
+        }
+        Body->SetBrakeDiscTempsC(DiscTempsC);
+    };
     if (bParticipantCar)
     {
         if (GetWorld() && GetWorld()->IsPaused()) return;
         TickParticipantCar(Dt);
+        PushBrakeDiscGlowTemps();
         return;
     }
 #if WITH_DEV_AUTOMATION_TESTS
@@ -2095,6 +2111,7 @@ void ATourDriver::Tick(float Dt)
     if (TickCaptureAndPhotoHooks(PC, Dt, bReference, bKerbGrassPhotos, bCircuitPhotos)) return;
 
     StepPrimaryVehicleDrive(PC, Dt, Live, bMenuBlocking, bReference, bKerbGrassPhotos, bCircuitPhotos);
+    PushBrakeDiscGlowTemps();
     UpdateRaceFinishState(Dt);
     UpdateLiveCircuitSignals(bMenuBlocking ? 0.f : Dt);
     UpdateProximityRadar(Dt);

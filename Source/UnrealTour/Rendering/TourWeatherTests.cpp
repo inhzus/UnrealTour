@@ -21,6 +21,7 @@
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialParameterCollection.h"
+#include "Misc/PackageName.h"
 #include "ProceduralMeshComponent.h"
 
 namespace
@@ -470,47 +471,78 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestEqual(TEXT("RainVolume TranslucencySortPriority == 3 (> Backfire 2 > WetSpray 1)"), Mesh->TranslucencySortPriority, 3);
 		}
 
-		// Item 458 M6 / Item 484 Q3 / Item 507 Plan A: Both legacy SquallMesh (concentric cylindrical
-		// M_TourRainSquallSheets) and legacy 200 white-W SplashMistMesh billboards are permanently retired
-		// in favor of NS_TourRainGPU (FarStormCurtain + CollisionMicroSplashes) + continuous height/volumetric fog.
-		TestEqual(TEXT("Item 507 Plan A: Retired cylindrical SquallMesh builds 0 panels"),
-			RainActor->GetSquallPanelCount(), 0);
-		TestEqual(TEXT("Item 507 Plan A: SquallDrawCallCount strictly 0"),
-			RainActor->GetSquallDrawCallCount(), 0);
-		TestEqual(TEXT("Item 484 Q3: Legacy floating white-W SplashMist billboards retired (0 quads, 0 DCs)"),
-			RainActor->GetSplashMistQuadCount(), 0);
-		TestEqual(TEXT("Item 484 Q3: SplashDrawCallCount strictly 0"), RainActor->GetSplashDrawCallCount(), 0);
-		if (const UTourVfxQuadMeshComponent* SqComp = RainActor->GetSquallMeshComponent())
+		// Visuals 2.2B Wave 2: Retired SquallMesh (M_TourRainSquallSheets) and SplashMistMesh
+		// (M_TourRainSplashMist) dead components are completely removed from ATourRainVolumeActor.
+		// Only BatchedRivalHeadlightHalos remains as a UTourVfxQuadMeshComponent.
+		TestEqual(TEXT("Wave 2: SquallDrawCallCount strictly 0"), RainActor->GetSquallDrawCallCount(), 0);
+		TestEqual(TEXT("Wave 2: SplashDrawCallCount strictly 0"), RainActor->GetSplashDrawCallCount(), 0);
+		TArray<UTourVfxQuadMeshComponent*> QuadComps;
+		RainActor->GetComponents<UTourVfxQuadMeshComponent>(QuadComps);
+		bool bFoundDeadSquall = false;
+		bool bFoundDeadSplash = false;
+		for (const UTourVfxQuadMeshComponent* Comp : QuadComps)
 		{
-			TestFalse(TEXT("M6: SquallMesh IsRayTracingRelevant() == false"), SqComp->IsRayTracingRelevant());
-			TestFalse(TEXT("M6: SquallMesh bVisibleInRayTracing == false"), SqComp->bVisibleInRayTracing != 0);
-			TestFalse(TEXT("Item 507 Plan A: Retired SquallMesh stays hidden initially"), SqComp->IsVisible());
+			if (!Comp) continue;
+			const FString CompName = Comp->GetName();
+			if (CompName.Contains(TEXT("Squall"))) bFoundDeadSquall = true;
+			if (CompName.Contains(TEXT("SplashMist"))) bFoundDeadSplash = true;
 		}
-		if (const UTourVfxQuadMeshComponent* SpComp = RainActor->GetSplashMistMeshComponent())
-		{
-			TestFalse(TEXT("M6: SplashMistMesh IsRayTracingRelevant() == false"), SpComp->IsRayTracingRelevant());
-			TestFalse(TEXT("M6: SplashMistMesh bVisibleInRayTracing == false"), SpComp->bVisibleInRayTracing != 0);
-			TestFalse(TEXT("Item 484 Q3: Retired SplashMistMesh stays hidden"), SpComp->IsVisible());
-		}
+		TestFalse(TEXT("Wave 2: ATourRainVolumeActor no longer constructs dead SquallMesh component"), bFoundDeadSquall);
+		TestFalse(TEXT("Wave 2: ATourRainVolumeActor no longer constructs dead SplashMistMesh component"), bFoundDeadSplash);
+		TestEqual(TEXT("Wave 2: ATourRainVolumeActor has exactly 1 UTourVfxQuadMeshComponent (BatchedRivalHeadlightHalos)"),
+			QuadComps.Num(), 1);
 
-		// Item 507 Plan A regression guard: even if callers request squall sheets during HeavyRain / Niagara
-		// rain ticks, SquallMesh must remain strictly hidden with 0 draw calls (FarStormCurtain carries far depth).
 		const FRainNiagaraSpawnRates HeavyRates = ComputeRainNiagaraSpawnRates(
 			1.0f, TourSettings::EQualityPreset::Epic, false, false, false, false);
 		TestTrue(TEXT("Item 507 Plan A: NS_TourRainGPU FarStormCurtain spawn rate active in HeavyRain"),
 			HeavyRates.FarPerSec >= 3000.0f);
-		RainActor->SetSquallAndSplashEnabled(true, true);
 		RainActor->UpdateFrameEffects(
 			FVector(1000.0, 2000.0, 200.0), FRotator::ZeroRotator, 50.0f,
 			FVector(1200.0, 2000.0, 100.0), FRotator::ZeroRotator, true, 1.0f,
-			1.0f, 12.5f, /*bWantRain=*/true, /*bWantSquall=*/true, /*bWantSplash=*/true);
-		TestEqual(TEXT("Item 507 Plan A: SquallDrawCallCount stays strictly 0 during active HeavyRain"),
+			1.0f, 12.5f, /*bWantRain=*/true);
+		TestEqual(TEXT("Wave 2: SquallDrawCallCount stays strictly 0 during active HeavyRain"),
 			RainActor->GetSquallDrawCallCount(), 0);
-		if (const UTourVfxQuadMeshComponent* SqComp = RainActor->GetSquallMeshComponent())
-		{
-			TestFalse(TEXT("Item 507 Plan A: SquallMesh stays hidden during active HeavyRain"), SqComp->IsVisible());
-		}
 		RainActor->SetRainVisible(false);
+	}
+
+	// 1b. Visuals 2.2B Wave 2: Physical brake-disc thermal glow normalization & per-corner MID drive.
+	{
+		TestTrue(TEXT("BrakeDiscTempNorm == 0.0 at cold 40 C"),
+			FMath::IsNearlyZero(ATourCarBody::ComputeBrakeDiscTempNorm(40.0f), 1e-6f));
+		TestTrue(TEXT("BrakeDiscTempNorm == 0.0 at threshold 380 C"),
+			FMath::IsNearlyZero(ATourCarBody::ComputeBrakeDiscTempNorm(380.0f), 1e-6f));
+		TestTrue(TEXT("BrakeDiscTempNorm == 0.5 at midpoint 615 C"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeBrakeDiscTempNorm(615.0f), 0.5f, 1e-4f));
+		TestTrue(TEXT("BrakeDiscTempNorm == 1.0 at peak 850 C"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeBrakeDiscTempNorm(850.0f), 1.0f, 1e-4f));
+		TestTrue(TEXT("BrakeDiscTempNorm clamped to 1.0 above 850 C (1100 C)"),
+			FMath::IsNearlyEqual(ATourCarBody::ComputeBrakeDiscTempNorm(1100.0f), 1.0f, 1e-4f));
+		TestTrue(TEXT("BrakeDiscTempNorm guards NaN/Inf/negative to 0.0"),
+			ATourCarBody::ComputeBrakeDiscTempNorm(NAN) == 0.0f &&
+			ATourCarBody::ComputeBrakeDiscTempNorm(INFINITY) == 0.0f &&
+			ATourCarBody::ComputeBrakeDiscTempNorm(-100.0f) == 0.0f);
+
+		ATourCarBody* DiscBody = NewObject<ATourCarBody>(GetTransientPackage());
+		if (TestNotNull(TEXT("Wave 2: ATourCarBody created for brake-disc thermal test"), DiscBody))
+		{
+			const float HotFrontTemps[4] = { 800.0f, 760.0f, 520.0f, 340.0f };
+			DiscBody->SetBrakeDiscTempsC(HotFrontTemps);
+			TestTrue(TEXT("Wave 2: FL brake disc norm matches 800 C (~0.894)"),
+				FMath::IsNearlyEqual(DiscBody->GetBrakeDiscTempNorm(0), (800.0f - 380.0f) / 470.0f, 1e-3f));
+			TestTrue(TEXT("Wave 2: FR brake disc norm matches 760 C (~0.809)"),
+				FMath::IsNearlyEqual(DiscBody->GetBrakeDiscTempNorm(1), (760.0f - 380.0f) / 470.0f, 1e-3f));
+			TestTrue(TEXT("Wave 2: RL brake disc norm matches 520 C (~0.298)"),
+				FMath::IsNearlyEqual(DiscBody->GetBrakeDiscTempNorm(2), (520.0f - 380.0f) / 470.0f, 1e-3f));
+			TestTrue(TEXT("Wave 2: RR cold disc (<380 C) stays strictly 0.0"),
+				FMath::IsNearlyZero(DiscBody->GetBrakeDiscTempNorm(3), 1e-5f));
+			const float ColdReset[4] = { 120.0f, 120.0f, 120.0f, 120.0f };
+			DiscBody->SetBrakeDiscTempsC(ColdReset);
+			for (int32 C = 0; C < 4; ++C)
+			{
+				TestTrue(FString::Printf(TEXT("Wave 2: Corner %d cools cleanly to 0.0"), C),
+					FMath::IsNearlyZero(DiscBody->GetBrakeDiscTempNorm(C), 1e-5f));
+			}
+		}
 	}
 
 	// 2. ATourCarBody rain-light stagger, >35 m headlight fix, focus-only 2 SpotLights, M4 volumetric scattering
@@ -754,17 +786,14 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 		}
 	}
 
-	// 7. Item 458 M6: M_TourRainSquallSheets & M_TourRainSplashMist enforce MSM_Unlit & output_translucent_velocity=false,
-	//    and M_TourRainStreaks exposes world-space FocusHeadlightPos/FocusHeadlightDir (no static ScreenUV hotspot!).
-	for (const TCHAR* Path : { RainSquallMatPath, RainSplashMatPath })
+	// 7. Visuals 2.2B Wave 2: Retired M_TourRainSquallSheets & M_TourRainSplashMist packages are deleted,
+	//    and M_TourRainStreaks still exposes world-space FocusHeadlightPos/FocusHeadlightDir.
+	for (const TCHAR* RetiredPkg : {
+		TEXT("/Game/Rendering/M_TourRainSquallSheets"),
+		TEXT("/Game/Rendering/M_TourRainSplashMist") })
 	{
-		UMaterial* Mat = LoadObject<UMaterial>(nullptr, Path);
-		if (TestNotNull(FString::Printf(TEXT("M6 material loads: %s"), Path), Mat))
-		{
-			TestEqual(FString::Printf(TEXT("M6: %s uses BLEND_Translucent"), Path), int32(Mat->GetBlendMode()), int32(BLEND_Translucent));
-			TestTrue(FString::Printf(TEXT("M6: %s uses MSM_Unlit"), Path), Mat->GetShadingModels().HasShadingModel(MSM_Unlit));
-			TestFalse(FString::Printf(TEXT("M6: %s disables OutputTranslucentVelocity"), Path), Mat->bOutputTranslucentVelocity != 0);
-		}
+		TestFalse(FString::Printf(TEXT("Wave 2: Retired rain asset package deleted: %s"), RetiredPkg),
+			FPackageName::DoesPackageExist(RetiredPkg));
 	}
 	if (UMaterial* StreaksMat = LoadObject<UMaterial>(nullptr, RainStreaksMatPath))
 	{
@@ -773,6 +802,107 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 			StreaksMat->GetVectorParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("FocusHeadlightPos")), DummyVec));
 		TestTrue(TEXT("M6: M_TourRainStreaks exposes world-space FocusHeadlightDir parameter"),
 			StreaksMat->GetVectorParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("FocusHeadlightDir")), DummyVec));
+	}
+
+	// 8. Visuals 2.2B Wave 2: All 6 cars' brake-disc thermal glow material contracts (wheel enabled, tire disabled).
+	{
+		const TCHAR* BrakeGlowParentMaterials[] = {
+			TEXT("/Game/Vehicle/GT3/M_GT3WheelTire.M_GT3WheelTire"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_WheelTire.M_Porsche992GT3R_WheelTire"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_WheelTire.M_MercedesAmgGT3Evo_WheelTire"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Coachwork.M_BmwM4GT3_Coachwork"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_WheelTire.M_BmwM4GT3_WheelTire"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_WheelTire.M_McLaren720SGT3_WheelTire"),
+			TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork"),
+		};
+		for (const TCHAR* MatPath : BrakeGlowParentMaterials)
+		{
+			UMaterial* Mat = LoadObject<UMaterial>(nullptr, MatPath);
+			if (TestNotNull(FString::Printf(TEXT("Wave 2: Brake glow parent loads: %s"), MatPath), Mat))
+			{
+				float DefNorm = -1.f, DefEnable = -1.f, DefSpin = -1.f;
+				TestTrue(FString::Printf(TEXT("Wave 2: %s exposes BrakeDiscTempNorm (default 0)"), MatPath),
+					Mat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("BrakeDiscTempNorm")), DefNorm) &&
+					FMath::IsNearlyZero(DefNorm, 1e-4f));
+				TestTrue(FString::Printf(TEXT("Wave 2: %s exposes BrakeDiscGlowEnable (default 0)"), MatPath),
+					Mat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("BrakeDiscGlowEnable")), DefEnable) &&
+					FMath::IsNearlyZero(DefEnable, 1e-4f));
+				TestTrue(FString::Printf(TEXT("Wave 2: %s exposes SpinSpeed"), MatPath),
+					Mat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("SpinSpeed")), DefSpin));
+			}
+		}
+
+		const TCHAR* Gt3WheelInstances[] = {
+			TEXT("/Game/Vehicle/GT3/MI_GT3_Wheel.MI_GT3_Wheel"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/MI_Porsche992GT3R_Wheel.MI_Porsche992GT3R_Wheel"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/MI_MercedesAmgGT3Evo_Wheel.MI_MercedesAmgGT3Evo_Wheel"),
+			TEXT("/Game/Vehicle/BmwM4GT3/MI_BmwM4GT3_Wheel.MI_BmwM4GT3_Wheel"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/MI_McLaren720SGT3_Wheel.MI_McLaren720SGT3_Wheel"),
+		};
+		for (const TCHAR* MiPath : Gt3WheelInstances)
+		{
+			UMaterialInstanceConstant* MI = LoadObject<UMaterialInstanceConstant>(nullptr, MiPath);
+			if (TestNotNull(FString::Printf(TEXT("Wave 2: GT3 wheel MI loads: %s"), MiPath), MI))
+			{
+				float GlowEn = 0.f;
+				TestTrue(FString::Printf(TEXT("Wave 2: %s enables BrakeDiscGlowEnable >= 0.5"), MiPath),
+					MI->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BrakeDiscGlowEnable")), GlowEn) && GlowEn >= 0.5f);
+			}
+		}
+
+		const TCHAR* Gt3TireInstances[] = {
+			TEXT("/Game/Vehicle/GT3/MI_GT3_Tire.MI_GT3_Tire"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/MI_Porsche992GT3R_Tire.MI_Porsche992GT3R_Tire"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/MI_MercedesAmgGT3Evo_Tire.MI_MercedesAmgGT3Evo_Tire"),
+			TEXT("/Game/Vehicle/BmwM4GT3/MI_BmwM4GT3_Tire.MI_BmwM4GT3_Tire"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/MI_McLaren720SGT3_Tire.MI_McLaren720SGT3_Tire"),
+		};
+		for (const TCHAR* MiPath : Gt3TireInstances)
+		{
+			UMaterialInstanceConstant* MI = LoadObject<UMaterialInstanceConstant>(nullptr, MiPath);
+			if (TestNotNull(FString::Printf(TEXT("Wave 2: GT3 tire MI loads: %s"), MiPath), MI))
+			{
+				float GlowEn = 1.f;
+				MI->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BrakeDiscGlowEnable")), GlowEn);
+				TestTrue(FString::Printf(TEXT("Wave 2: %s keeps BrakeDiscGlowEnable == 0.0 (rubber never glows)"), MiPath),
+					GlowEn <= 0.01f);
+			}
+		}
+	}
+
+	// 9. Visuals 2.2B Wave 2: All 5 GT3 M_*_Glass materials implement view-dependent N.V taillight optical gradient
+	//    while preserving output_translucent_velocity == true.
+	{
+		const TCHAR* Gt3GlassMaterials[] = {
+			TEXT("/Game/Vehicle/GT3/M_GT3Glass.M_GT3Glass"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Glass.M_Porsche992GT3R_Glass"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_Glass.M_MercedesAmgGT3Evo_Glass"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Glass.M_BmwM4GT3_Glass"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_Glass.M_McLaren720SGT3_Glass"),
+		};
+		for (const TCHAR* MatPath : Gt3GlassMaterials)
+		{
+			UMaterial* Mat = LoadObject<UMaterial>(nullptr, MatPath);
+			if (TestNotNull(FString::Printf(TEXT("Wave 2: GT3 glass loads: %s"), MatPath), Mat))
+			{
+				TestTrue(FString::Printf(TEXT("Wave 2: %s preserves output_translucent_velocity == true"), MatPath),
+					Mat->bOutputTranslucentVelocity != 0);
+				bool bFoundTaillightNdv = false;
+				for (const UMaterialExpression* Expr : Mat->GetExpressions())
+				{
+					if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+					{
+						if (Custom->Code.Contains(TEXT("UseDual")) && Custom->Code.Contains(TEXT("dot(normalize(N), normalize(V))")))
+						{
+							bFoundTaillightNdv = true;
+							break;
+						}
+					}
+				}
+				TestTrue(FString::Printf(TEXT("Wave 2: %s wires view-dependent N.V optical gradient into taillight emissive"), MatPath),
+					bFoundTaillightNdv);
+			}
+		}
 	}
 
 	return !HasAnyErrors();

@@ -308,6 +308,59 @@ struct FShortFirConvolver64
         bKernelReady = true;
     }
 
+    static FORCEINLINE void ConvolveChannelSimd(
+        const float* RESTRICT Hist,
+        const float* RESTRICT Krn,
+        float* RESTRICT Out,
+        int32 Count,
+        int32 Taps)
+    {
+        int32 I = 0;
+        for (; I + 15 < Count; I += 16)
+        {
+            const float* RESTRICT S = Hist + I;
+            VectorRegister4Float Acc0 = VectorZeroFloat();
+            VectorRegister4Float Acc1 = VectorZeroFloat();
+            VectorRegister4Float Acc2 = VectorZeroFloat();
+            VectorRegister4Float Acc3 = VectorZeroFloat();
+            for (int32 K = 0; K < Taps; ++K)
+            {
+                const VectorRegister4Float KV = VectorLoadFloat1(Krn + K);
+                const float* RESTRICT SK = S + K;
+                Acc0 = VectorMultiplyAdd(VectorLoad(SK),      KV, Acc0);
+                Acc1 = VectorMultiplyAdd(VectorLoad(SK + 4),  KV, Acc1);
+                Acc2 = VectorMultiplyAdd(VectorLoad(SK + 8),  KV, Acc2);
+                Acc3 = VectorMultiplyAdd(VectorLoad(SK + 12), KV, Acc3);
+            }
+            VectorStore(Acc0, Out + I);
+            VectorStore(Acc1, Out + I + 4);
+            VectorStore(Acc2, Out + I + 8);
+            VectorStore(Acc3, Out + I + 12);
+        }
+        for (; I + 3 < Count; I += 4)
+        {
+            const float* RESTRICT S = Hist + I;
+            VectorRegister4Float Acc0 = VectorZeroFloat();
+            for (int32 K = 0; K < Taps; ++K)
+            {
+                Acc0 = VectorMultiplyAdd(VectorLoad(S + K), VectorLoadFloat1(Krn + K), Acc0);
+            }
+            VectorStore(Acc0, Out + I);
+        }
+        for (; I < Count; ++I)
+        {
+            const float* RESTRICT S = Hist + I;
+            VectorRegister4Float Sum = VectorZeroFloat();
+            for (int32 K = 0; K < Taps; K += 4)
+            {
+                Sum = VectorMultiplyAdd(VectorLoad(S + K), VectorLoadAligned(Krn + K), Sum);
+            }
+            alignas(16) float Tmp[4];
+            VectorStoreAligned(Sum, Tmp);
+            Out[I] = (Tmp[0] + Tmp[1]) + (Tmp[2] + Tmp[3]);
+        }
+    }
+
     void ProcessBlock(float* RESTRICT BufL, float* RESTRICT BufR, int32 Count)
     {
         if (!bKernelReady || Count <= 0 || Count > TourSound::SubBlockMax) return;
@@ -317,60 +370,8 @@ struct FShortFirConvolver64
         FMemory::Memcpy(HistL + (NumTaps - 1), BufL, sizeof(float) * Count);
         FMemory::Memcpy(HistR + (NumTaps - 1), BufR, sizeof(float) * Count);
 
-        const float* RESTRICT KrnL = RevKernelL;
-        const float* RESTRICT KrnR = RevKernelR;
-
-        int32 I = 0;
-        for (; I + 1 < Count; I += 2)
-        {
-            const float* RESTRICT SrcL0 = HistL + HistBase + I;
-            const float* RESTRICT SrcR0 = HistR + HistBase + I;
-            VectorRegister4Float SumL0 = VectorZeroFloat();
-            VectorRegister4Float SumL1 = VectorZeroFloat();
-            VectorRegister4Float SumR0 = VectorZeroFloat();
-            VectorRegister4Float SumR1 = VectorZeroFloat();
-            for (int32 K = 0; K < Taps; K += 8)
-            {
-                const VectorRegister4Float KL0 = VectorLoadAligned(KrnL + K);
-                const VectorRegister4Float KL1 = VectorLoadAligned(KrnL + K + 4);
-                const VectorRegister4Float KR0 = VectorLoadAligned(KrnR + K);
-                const VectorRegister4Float KR1 = VectorLoadAligned(KrnR + K + 4);
-                SumL0 = VectorMultiplyAdd(VectorLoad(SrcL0 + K),     KL0, SumL0);
-                SumL1 = VectorMultiplyAdd(VectorLoad(SrcL0 + K + 1), KL0, SumL1);
-                SumL0 = VectorMultiplyAdd(VectorLoad(SrcL0 + K + 4), KL1, SumL0);
-                SumL1 = VectorMultiplyAdd(VectorLoad(SrcL0 + K + 5), KL1, SumL1);
-                SumR0 = VectorMultiplyAdd(VectorLoad(SrcR0 + K),     KR0, SumR0);
-                SumR1 = VectorMultiplyAdd(VectorLoad(SrcR0 + K + 1), KR0, SumR1);
-                SumR0 = VectorMultiplyAdd(VectorLoad(SrcR0 + K + 4), KR1, SumR0);
-                SumR1 = VectorMultiplyAdd(VectorLoad(SrcR0 + K + 5), KR1, SumR1);
-            }
-            alignas(16) float TmpL0[4], TmpL1[4], TmpR0[4], TmpR1[4];
-            VectorStoreAligned(SumL0, TmpL0);
-            VectorStoreAligned(SumL1, TmpL1);
-            VectorStoreAligned(SumR0, TmpR0);
-            VectorStoreAligned(SumR1, TmpR1);
-            BufL[I]     = (TmpL0[0] + TmpL0[1]) + (TmpL0[2] + TmpL0[3]);
-            BufL[I + 1] = (TmpL1[0] + TmpL1[1]) + (TmpL1[2] + TmpL1[3]);
-            BufR[I]     = (TmpR0[0] + TmpR0[1]) + (TmpR0[2] + TmpR0[3]);
-            BufR[I + 1] = (TmpR1[0] + TmpR1[1]) + (TmpR1[2] + TmpR1[3]);
-        }
-        for (; I < Count; ++I)
-        {
-            const float* RESTRICT SrcL = HistL + HistBase + I;
-            const float* RESTRICT SrcR = HistR + HistBase + I;
-            VectorRegister4Float SumL = VectorZeroFloat();
-            VectorRegister4Float SumR = VectorZeroFloat();
-            for (int32 K = 0; K < Taps; K += 4)
-            {
-                SumL = VectorMultiplyAdd(VectorLoad(SrcL + K), VectorLoadAligned(KrnL + K), SumL);
-                SumR = VectorMultiplyAdd(VectorLoad(SrcR + K), VectorLoadAligned(KrnR + K), SumR);
-            }
-            alignas(16) float TmpL[4], TmpR[4];
-            VectorStoreAligned(SumL, TmpL);
-            VectorStoreAligned(SumR, TmpR);
-            BufL[I] = (TmpL[0] + TmpL[1]) + (TmpL[2] + TmpL[3]);
-            BufR[I] = (TmpR[0] + TmpR[1]) + (TmpR[2] + TmpR[3]);
-        }
+        ConvolveChannelSimd(HistL + HistBase, RevKernelL, BufL, Count, Taps);
+        ConvolveChannelSimd(HistR + HistBase, RevKernelR, BufR, Count, Taps);
 
         FMemory::Memmove(HistL, HistL + Count, sizeof(float) * (NumTaps - 1));
         FMemory::Memmove(HistR, HistR + Count, sizeof(float) * (NumTaps - 1));

@@ -69,15 +69,15 @@ namespace TourWeather
 		inline constexpr float HeavyRainSeedWetness              = 0.96f;   // [0..1], initial HeavyRain saturated surface wetness
 		inline constexpr float LightRainSeedWetness              = 0.72f;   // [0..1], initial LightRain glossy wet surface
 		inline constexpr float RainToDrySeedWetness              = 0.88f;   // [0..1], initial RainToDry soaked surface for clear dry-line carving
-		inline constexpr float HeavyRainSeedDepthMm              = 0.54f;   // mm, Item 457 M1 aggregate-through wet film (~60%) + organic basin puddles (~40%)
-		inline constexpr float LightRainSeedDepthMm              = 0.34f;   // mm, LightRain wet sheen with localized shallow puddles
-		inline constexpr float RainToDrySeedDepthMm              = 0.62f;   // mm, RainToDry initial standing film before drying
-		inline constexpr float HeavyRainSeedBasinFillFrac        = 0.82f;   // [0..1], focuses standing mirror puddles into natural drainage basins
-		inline constexpr float LightRainSeedBasinFillFrac        = 0.36f;   // [0..1], modest shallow puddles in depressions for LightRain
-		inline constexpr float RainToDrySeedBasinFillFrac        = 0.58f;   // [0..1], retains outer puddles while racing line dries
-		inline constexpr float HeavyRainSeedOrganicPatchMm       = 1.45f;   // mm, high-contrast organic puddle lenses separated by textured wet tarmac
-		inline constexpr float LightRainSeedOrganicPatchMm       = 0.45f;   // mm, subtle micro-puddle variation for LightRain
-		inline constexpr float RainToDrySeedOrganicPatchMm       = 0.80f;   // mm, natural puddle breakup for RainToDry
+		inline constexpr float HeavyRainSeedDepthMm              = 0.32f;   // mm, Item 485 Q1 Ultra: calibrated for 25-38% corner puddles + ~62% wet SMA asphalt
+		inline constexpr float LightRainSeedDepthMm              = 0.24f;   // mm, LightRain wet sheen with localized shallow puddles
+		inline constexpr float RainToDrySeedDepthMm              = 0.46f;   // mm, RainToDry initial standing film before drying
+		inline constexpr float HeavyRainSeedBasinFillFrac        = 0.50f;   // [0..1], Item 485 Q1 Ultra: organic 25-38% basin puddles without corner saturation
+		inline constexpr float LightRainSeedBasinFillFrac        = 0.30f;   // [0..1], modest shallow puddles in depressions for LightRain
+		inline constexpr float RainToDrySeedBasinFillFrac        = 0.48f;   // [0..1], retains outer puddles while racing line dries
+		inline constexpr float HeavyRainSeedOrganicPatchMm       = 1.10f;   // mm, Item 485 Q1 Ultra: balanced organic puddle lenses across straights & corners
+		inline constexpr float LightRainSeedOrganicPatchMm       = 0.42f;   // mm, subtle micro-puddle variation for LightRain
+		inline constexpr float RainToDrySeedOrganicPatchMm       = 0.72f;   // mm, natural puddle breakup for RainToDry
 		inline constexpr int32 RainPresetWarmupSteps             = 30;      // steps (1.5 s @ 20 Hz), basin relaxation warmup
 		inline constexpr float HeavyRainWarmupRateMmPerHr        = 14.0f;   // mm/h, WMO HeavyRain warmup rate
 		inline constexpr float LightRainWarmupRateMmPerHr        = 4.5f;    // mm/h, WMO LightRain warmup rate
@@ -606,6 +606,73 @@ namespace TourWeather
 		Out.FarPerSec    = Constants::UltraSpawnRateFarPerSec * TotalScale;
 		Out.SplashPerSec = bAllowSplashes ? (Constants::UltraSpawnRateSplashPerSec * TotalScale) : 0.0f;
 		Out.WakeStrength = WakeScale;
+		return Out;
+	}
+
+	FTireWakeShaderParams BuildTireWakeShaderParams(
+		TArrayView<const FTireWakeCarSample> Cars,
+		const FVector2D& CamPosCm,
+		float GlobalWetness,
+		bool bInShowroom)
+	{
+		FTireWakeShaderParams Out;
+		if (bInShowroom || !FMath::IsFinite(GlobalWetness) || GlobalWetness <= 0.02f || Cars.IsEmpty())
+		{
+			return Out;
+		}
+
+		struct FCandidate
+		{
+			int32 Index = 0;
+			double SortKey = 0.0;
+			float WakeStrength = 0.0f;
+		};
+		TArray<FCandidate, TInlineAllocator<Constants::MaxCachedVehicles>> Candidates;
+		const float WetGain = FMath::Clamp(GlobalWetness * 1.15f, 0.0f, 1.0f);
+		const float SpeedSpan = FMath::Max(1.0f, Constants::TireWakeFullSpeedMps - Constants::TireWakeMinSpeedMps);
+		const double MaxDistSq = double(Constants::TireWakeMaxDistCm) * double(Constants::TireWakeMaxDistCm);
+
+		for (int32 I = 0; I < Cars.Num(); ++I)
+		{
+			const FTireWakeCarSample& C = Cars[I];
+			if (!FMath::IsFinite(C.SpeedMps) || C.SpeedMps < Constants::TireWakeMinSpeedMps)
+			{
+				continue;
+			}
+			const double DistSq = FVector2D::DistSquared(C.PosCm, CamPosCm);
+			if (!C.bIsFocus && DistSq > MaxDistSq)
+			{
+				continue;
+			}
+			const float SpeedAlpha = FMath::Clamp((C.SpeedMps - Constants::TireWakeMinSpeedMps) / SpeedSpan, 0.0f, 1.0f);
+			const float Strength = SpeedAlpha * WetGain;
+			if (Strength <= 0.01f)
+			{
+				continue;
+			}
+			// Always prioritize focus car in slot 0, then closest moving rivals by camera distance.
+			Candidates.Add({ I, C.bIsFocus ? -1.0 : DistSq, Strength });
+		}
+
+		Candidates.Sort([](const FCandidate& A, const FCandidate& B) { return A.SortKey < B.SortKey; });
+		const int32 Count = FMath::Min(Candidates.Num(), Constants::MaxTireWakeCars);
+		Out.ActiveCount = Count;
+		for (int32 Slot = 0; Slot < Count; ++Slot)
+		{
+			const FTireWakeCarSample& C = Cars[Candidates[Slot].Index];
+			const FVector2D Fwd = C.Fwd2D.GetSafeNormal(1e-4);
+			const FVector2D SafeFwd = Fwd.IsNearlyZero() ? FVector2D(1.0, 0.0) : Fwd;
+			Out.Pos[Slot] = FLinearColor(
+				float(C.PosCm.X),
+				float(C.PosCm.Y),
+				FMath::Clamp(C.SpeedMps, 0.0f, 120.0f),
+				Candidates[Slot].WakeStrength);
+			Out.Dir[Slot] = FLinearColor(
+				float(SafeFwd.X),
+				float(SafeFwd.Y),
+				FMath::Clamp(C.HalfTrackM, 0.55f, 1.15f),
+				FMath::Clamp(C.AxleOffsetM, 0.90f, 2.00f));
+		}
 		return Out;
 	}
 }
@@ -1194,6 +1261,8 @@ void UTourWeatherSubsystem::Deinitialize()
 	BoundLensCamera.Reset();
 	BoundWetnessTrack.Reset();
 	BoundWetnessTex.Reset();
+	BoundWetRoadMIDs.Reset();
+	bTireWakeParamsActive = false;
 	CachedPrimaryDriver.Reset();
 	CachedTrack.Reset();
 	CachedDriverCamera.Reset();
@@ -1312,14 +1381,15 @@ void UTourWeatherSubsystem::EnsureTrackWetnessMaterialsBound(ATourTrack* Track)
 	{
 		return;
 	}
-	if (BoundWetnessTrack.Get() == Track && BoundWetnessTex.Get() == WetTex)
+	if (BoundWetnessTrack.Get() == Track && BoundWetnessTex.Get() == WetTex && !BoundWetRoadMIDs.IsEmpty())
 	{
 		return;
 	}
 
+	BoundWetRoadMIDs.Reset();
 	// Scan procedural mesh components on ATourTrack (e.g. LandscapeMesh road/kerb/weathering sections)
 	// and bind TrackWetnessField on any material exposing that parameter (ensuring Silverstone's
-	// M_Circuit Section 4 and M_TrackWeathering Section 2 receive the live 2048x64 texture too).
+	// M_Circuit Section 4 and all 4 circuits' road/kerb MIDs are cached for Q4 Ultra tire wake updates).
 	TInlineComponentArray<UProceduralMeshComponent*> ProcComps;
 	Track->GetComponents<UProceduralMeshComponent>(ProcComps);
 	for (UProceduralMeshComponent* Comp : ProcComps)
@@ -1336,10 +1406,6 @@ void UTourWeatherSubsystem::EnsureTrackWetnessMaterialsBound(ATourTrack* Track)
 			{
 				continue;
 			}
-			if (DummyTex == WetTex)
-			{
-				continue;
-			}
 
 			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Mat);
 			if (!MID)
@@ -1352,13 +1418,56 @@ void UTourWeatherSubsystem::EnsureTrackWetnessMaterialsBound(ATourTrack* Track)
 			}
 			if (MID)
 			{
-				MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetTex);
+				if (DummyTex != WetTex)
+				{
+					MID->SetTextureParameterValue(TEXT("TrackWetnessField"), WetTex);
+				}
+				BoundWetRoadMIDs.AddUnique(MID);
 			}
 		}
 	}
 
 	BoundWetnessTrack = Track;
 	BoundWetnessTex = WetTex;
+}
+
+void UTourWeatherSubsystem::PushTireWakeParameters(const TourWeather::FTireWakeShaderParams& Params)
+{
+	using namespace TourWeather::Constants;
+	if (BoundWetRoadMIDs.IsEmpty())
+	{
+		return;
+	}
+	if (Params.ActiveCount == 0 && !bTireWakeParamsActive)
+	{
+		// Strictly 0 parameter updates per frame when dry / Clear / Showroom / idle (+0.00 ms).
+		return;
+	}
+
+	static const FName PosNames[MaxTireWakeCars] = {
+		FName(TEXT("TireWakePos0")), FName(TEXT("TireWakePos1")),
+		FName(TEXT("TireWakePos2")), FName(TEXT("TireWakePos3"))
+	};
+	static const FName DirNames[MaxTireWakeCars] = {
+		FName(TEXT("TireWakeDir0")), FName(TEXT("TireWakeDir1")),
+		FName(TEXT("TireWakeDir2")), FName(TEXT("TireWakeDir3"))
+	};
+
+	for (const TWeakObjectPtr<UMaterialInstanceDynamic>& WeakMid : BoundWetRoadMIDs)
+	{
+		if (UMaterialInstanceDynamic* Mid = WeakMid.Get(); IsValid(Mid))
+		{
+			for (int32 Slot = 0; Slot < MaxTireWakeCars; ++Slot)
+			{
+				Mid->SetVectorParameterValue(PosNames[Slot], Params.Pos[Slot]);
+				if (Slot < Params.ActiveCount)
+				{
+					Mid->SetVectorParameterValue(DirNames[Slot], Params.Dir[Slot]);
+				}
+			}
+		}
+	}
+	bTireWakeParamsActive = (Params.ActiveCount > 0);
 }
 
 void UTourWeatherSubsystem::EnsureRainLensOnCamera(
@@ -2174,6 +2283,37 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 
 	// Push all 11 frozen MPC_TourWeather parameters.
 	PushMpcParameters(World, VisualState);
+
+	// Item 485 Q4 Ultra: Push moving-car tire-over-puddle V-wake diffusion wave parameters to bound wet road MIDs
+	// (strictly bypassed with 0 parameter writes when Clear / dry / Showroom / idle -> +0.00 ms).
+	if (!bInShowroom && !bRenderStabilityActive && VisualState.GlobalWetness > 0.02f && !BoundWetRoadMIDs.IsEmpty())
+	{
+		TArray<FTireWakeCarSample, TInlineAllocator<MaxCachedVehicles>> WakeSamples;
+		for (const ATourDriver* D : Drivers)
+		{
+			if (!IsValid(D)) continue;
+			const FVector Loc = D->GetActorLocation();
+			const FVector Fwd = D->GetActorForwardVector();
+			FTireWakeCarSample Sample;
+			Sample.PosCm = FVector2D(Loc.X, Loc.Y);
+			Sample.Fwd2D = FVector2D(Fwd.X, Fwd.Y);
+			Sample.SpeedMps = FMath::Clamp(float(D->Speed) * (1.0f / 3.6f), 0.0f, 120.0f);
+			Sample.HalfTrackM = TireWakeDefaultHalfTrackM;
+			Sample.AxleOffsetM = TireWakeDefaultAxleOffsetM;
+			Sample.bIsFocus = (D == FocusCar);
+			WakeSamples.Add(Sample);
+		}
+		const FTireWakeShaderParams WakeParams = BuildTireWakeShaderParams(
+			MakeArrayView(WakeSamples),
+			FVector2D(CamPosCm.X, CamPosCm.Y),
+			VisualState.GlobalWetness,
+			bInShowroom);
+		PushTireWakeParameters(WakeParams);
+	}
+	else if (bTireWakeParamsActive)
+	{
+		PushTireWakeParameters(FTireWakeShaderParams{});
+	}
 
 	// Item 484 Q3 Ultra: Drive UE 5.9 GPU Niagara particle rain (20,000 Ultra particles, aero wake deflection,
 	// SceneDepth collision + 1,600+ GPU micro-splashes) & distant squalls. Strictly 0 cost in Clear/Showroom/TopDown.

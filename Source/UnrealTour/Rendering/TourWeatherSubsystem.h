@@ -89,6 +89,14 @@ namespace TourWeather
 		inline constexpr float AeroWakeMaxRivalDistCm        = 2800.0f;  // cm (28 m), rival aero wake tracking radius
 		inline constexpr float ShelterSearchRadiusCm         = 6500.0f;  // cm (65 m), overhead bridge shelter query radius
 
+		// Item 485 Q4 Ultra: Dynamic tire-over-puddle V-wake diffusion wave shader bridge (4 moving cars, 0 cost when dry/Showroom):
+		inline constexpr int32 MaxTireWakeCars               = 4;        // cars (focus + 3 closest moving rivals)
+		inline constexpr float TireWakeMinSpeedMps           = 2.0f;     // m/s, stationary/crawling cars emit 0 wake
+		inline constexpr float TireWakeFullSpeedMps          = 16.0f;    // m/s (~58 km/h), full V-wake wave strength
+		inline constexpr float TireWakeMaxDistCm             = 4600.0f;  // cm (46 m), matches TrackMaterialCore wake fade end
+		inline constexpr float TireWakeDefaultHalfTrackM     = 0.85f;    // m, nominal GT3/SU7 half track width
+		inline constexpr float TireWakeDefaultAxleOffsetM    = 1.35f;    // m, nominal half wheelbase from CG to axle
+
 		// Item 458 M6: Distant squall sheets (25-110 m, 1 DC) & near-field ground/car-roof splash mist (1 DC) bounds:
 		inline constexpr int32 SquallSheetPanelCount       = 10;
 		inline constexpr int32 SplashGroundCount           = 160;
@@ -256,6 +264,39 @@ namespace TourWeather
 		bool bInCircuitShowcase,
 		bool bTopDownShowcase,
 		bool bRenderStabilityMode);
+
+	// Item 485 Q4 Ultra: Pure moving-car tire-over-puddle wake diffusion wave shader parameter packer
+	// (strictly 0 active wakes when dry / Clear / Showroom -> +0.00 ms).
+	struct FTireWakeCarSample
+	{
+		FVector2D PosCm = FVector2D::ZeroVector;
+		FVector2D Fwd2D = FVector2D(1.0, 0.0);
+		float SpeedMps = 0.0f;
+		float HalfTrackM = Constants::TireWakeDefaultHalfTrackM;
+		float AxleOffsetM = Constants::TireWakeDefaultAxleOffsetM;
+		bool bIsFocus = false;
+	};
+	struct FTireWakeShaderParams
+	{
+		FLinearColor Pos[Constants::MaxTireWakeCars] = {
+			FLinearColor(0.f, 0.f, 0.f, 0.f),
+			FLinearColor(0.f, 0.f, 0.f, 0.f),
+			FLinearColor(0.f, 0.f, 0.f, 0.f),
+			FLinearColor(0.f, 0.f, 0.f, 0.f),
+		};
+		FLinearColor Dir[Constants::MaxTireWakeCars] = {
+			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
+			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
+			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
+			FLinearColor(1.f, 0.f, Constants::TireWakeDefaultHalfTrackM, Constants::TireWakeDefaultAxleOffsetM),
+		};
+		int32 ActiveCount = 0;
+	};
+	UNREALTOUR_API FTireWakeShaderParams BuildTireWakeShaderParams(
+		TArrayView<const FTireWakeCarSample> Cars,
+		const FVector2D& CamPosCm,
+		float GlobalWetness,
+		bool bInShowroom);
 
 	// Per-frame Niagara GPU rain parameters pushed from UTourWeatherSubsystem to ATourRainVolumeActor.
 	struct FRainNiagaraFrameParams
@@ -445,6 +486,7 @@ private:
 		const TArray<ATourDriver*, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>>& Drivers,
 		float DeltaTime);
 	void UpdateCarWeatherLighting(const ATourDriver* FocusCar, bool bEnableVolumetricHeadlights);
+	void PushTireWakeParameters(const TourWeather::FTireWakeShaderParams& Params);
 
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> WeatherMpc;
 	UPROPERTY(Transient) TObjectPtr<ATourRainVolumeActor> RainVolume;
@@ -452,6 +494,8 @@ private:
 	TWeakObjectPtr<UCameraComponent> BoundLensCamera;
 	TWeakObjectPtr<ATourTrack> BoundWetnessTrack;
 	TWeakObjectPtr<UTexture2D> BoundWetnessTex;
+	TArray<TWeakObjectPtr<UMaterialInstanceDynamic>, TInlineAllocator<8>> BoundWetRoadMIDs;
+	bool bTireWakeParamsActive = false;
 
 	// Weak-pointer vehicle & track cache refreshed only when lineup handles change (eliminates per-frame
 	// TActorIterator world scans and GetAttachedActors heap allocations).

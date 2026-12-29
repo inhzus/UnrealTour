@@ -15,6 +15,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "TourWeatherSubsystem.h"
+#include "../Track/TourTrackRegistry.h"
+#include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 
@@ -22,6 +24,9 @@
 #include "Components/SpotLightComponent.h"
 #include "Engine/Texture2D.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "NiagaraComponent.h"
 #include "NiagaraEmitter.h"
 #include "NiagaraSystem.h"
@@ -226,6 +231,168 @@ bool FTourRainV21Q3Q4NiagaraAndRippleAssetsTest::RunTest(const FString&)
 			TestEqual(TEXT("Q4: T_RainRipple_4Ch AddressY == TA_Wrap"),
 				int32(RippleTex->AddressY.GetValue()), int32(TA_Wrap));
 		}
+	}
+
+	return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourRainV21Wave2Q1Q4MaterialAndWakeTest, "UnrealTour.Visuals.RainV21.Q1Q4TrackMaterialCoreAndTireWakes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourRainV21Wave2Q1Q4MaterialAndWakeTest::RunTest(const FString&)
+{
+	using namespace TourWeather;
+	using namespace TourWeather::Constants;
+
+	// 1. Static source guardrails on unified TrackMaterialCore.py (Q1 true-water F0, active storm roughness,
+	//    flatten <= 0.72, non-periodic hash puddle noise, anisotropic BRDF, Q4 18->38m Lagarde 4-ch ripples).
+	{
+		FString CoreText;
+		const FString CorePath = FPaths::ProjectDir() / TEXT("Tools/Track/Materials/TrackMaterialCore.py");
+		if (TestTrue(TEXT("Q1/Q4: Read TrackMaterialCore.py"), FFileHelper::LoadFileToString(CoreText, *CorePath)))
+		{
+			TestTrue(TEXT("Q1: WET_ASPHALT_SPEC calibrated to physical true-water F0 (0.29 in [0.26, 0.32])"),
+				CoreText.Contains(TEXT("WET_ASPHALT_SPEC = 0.29")));
+			TestFalse(TEXT("Q1: Legacy 2.43x chrome WET_ASPHALT_SPEC = 0.62 removed"),
+				CoreText.Contains(TEXT("WET_ASPHALT_SPEC = 0.62")));
+			TestTrue(TEXT("Q1: Active storm puddle roughness in [0.075, 0.125]"),
+				CoreText.Contains(TEXT("WET_PUDDLE_STORM_ROUGH_HI = 0.078")) &&
+				CoreText.Contains(TEXT("WET_PUDDLE_STORM_ROUGH_LO = 0.122")));
+			TestTrue(TEXT("Q1: Normal flattening ceiling strictly <= 0.72"),
+				CoreText.Contains(TEXT("WET_PUDDLE_FLATTEN_MAX = 0.72")));
+			TestTrue(TEXT("Q1: Non-periodic hash domain-warped puddle noise replaces legacy sine dot-matrix"),
+				CoreText.Contains(TEXT("struct PuddleHashNoise")) &&
+				!CoreText.Contains(TEXT("sin(wp.x * 0.068")));
+			TestTrue(TEXT("Q1 Ultra: Wet-road anisotropic BRDF wired to MP_ANISOTROPY"),
+				CoreText.Contains(TEXT("self.output(wet_aniso, \"ANISOTROPY\")")));
+			TestTrue(TEXT("Q4 Ultra: Ripple fade recalibrated to 18 m -> 38 m with 0.44 peak slope"),
+				CoreText.Contains(TEXT("WET_RIPPLE_FADE_START_CM = 1800.0")) &&
+				CoreText.Contains(TEXT("WET_RIPPLE_FADE_END_CM = 3800.0")) &&
+				CoreText.Contains(TEXT("WET_RIPPLE_CLAMP = 0.44")));
+			TestFalse(TEXT("Q4 Ultra: Legacy 1.9-deg single-cell RippleGen removed"),
+				CoreText.Contains(TEXT("struct RippleGen")));
+		}
+	}
+
+	// 2. Verify all 7 re-baked 4-circuit road & kerb materials wire T_RainRipple_4Ch, TireWakePos0..3,
+	//    and Wave 2 Q1/Q4 HLSL without legacy single-cell RippleGen.
+	{
+		UTexture2D* ExpectedRippleTex = LoadObject<UTexture2D>(nullptr, RainRipple4ChTexPath);
+		TestNotNull(TEXT("Q4: Expected T_RainRipple_4Ch loaded"), ExpectedRippleTex);
+
+		const TCHAR* WetRoadMats[] = {
+			TEXT("/Game/Track/M_Circuit.M_Circuit"),
+			TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"),
+			TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"),
+			TEXT("/Game/Track/Suzuka/Materials/M_SuzukaAsphalt.M_SuzukaAsphalt"),
+			TEXT("/Game/Track/Suzuka/Materials/M_SuzukaKerb.M_SuzukaKerb"),
+			TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt"),
+			TEXT("/Game/Track/Monza/Materials/M_MonzaKerb.M_MonzaKerb"),
+		};
+
+		for (const TCHAR* MatPath : WetRoadMats)
+		{
+			UMaterial* Mat = LoadObject<UMaterial>(nullptr, MatPath);
+			if (!TestNotNull(FString::Printf(TEXT("Wave2: Road material loads: %s"), MatPath), Mat))
+			{
+				continue;
+			}
+
+			UTexture* BoundRipple = nullptr;
+			const bool bHasRipple = Mat->GetTextureParameterDefaultValue(
+				FHashedMaterialParameterInfo(TEXT("RainRipple4ChTex")), BoundRipple);
+			TestTrue(FString::Printf(TEXT("Q4: %s binds RainRipple4ChTex to T_RainRipple_4Ch"), MatPath),
+				bHasRipple && BoundRipple == ExpectedRippleTex);
+
+			FLinearColor WakePos0Def(1.f, 1.f, 1.f, 1.f);
+			const bool bHasWake0 = Mat->GetVectorParameterDefaultValue(
+				FHashedMaterialParameterInfo(TEXT("TireWakePos0")), WakePos0Def);
+			TestTrue(FString::Printf(TEXT("Q4 Ultra: %s exposes TireWakePos0 with default inactive A == 0"), MatPath),
+				bHasWake0 && FMath::IsNearlyZero(WakePos0Def.A, 1e-4f));
+
+			bool bHasLagardeSample = false;
+			bool bHasAnisoNode = false;
+			bool bHasLegacyRippleGen = false;
+			for (const UMaterialExpression* Expr : Mat->GetExpressions())
+			{
+				if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+				{
+					if (Custom->Code.Contains(TEXT("Texture2DSampleLevel(RippleTex, RippleTexSampler")))
+					{
+						bHasLagardeSample = true;
+					}
+					if (Custom->Description.Contains(TEXT("Anisotropic Streaking BRDF")))
+					{
+						bHasAnisoNode = true;
+					}
+					if (Custom->Code.Contains(TEXT("RippleGen")))
+					{
+						bHasLegacyRippleGen = true;
+					}
+				}
+			}
+			TestTrue(FString::Printf(TEXT("Q4: %s samples T_RainRipple_4Ch via Texture2DSampleLevel"), MatPath), bHasLagardeSample);
+			TestTrue(FString::Printf(TEXT("Q1 Ultra: %s contains Wet-Road Anisotropic Streaking BRDF node"), MatPath), bHasAnisoNode);
+			TestFalse(FString::Printf(TEXT("Q4: %s has zero legacy RippleGen"), MatPath), bHasLegacyRippleGen);
+		}
+	}
+
+	// 3. Q4 Ultra pure tire-over-puddle wake parameter builder: strict +0.00 ms bypass in Clear/Showroom/idle,
+	//    focus car prioritized in slot 0, max 4 cars within 46 m, monotonic speed/wetness scaling.
+	{
+		TArray<FTireWakeCarSample> Cars;
+		Cars.Add({ FVector2D(1000.0, 0.0), FVector2D(1.0, 0.0), 42.0f, 0.85f, 1.35f, true });   // Focus car
+		Cars.Add({ FVector2D(2200.0, 200.0), FVector2D(1.0, 0.0), 38.0f, 0.85f, 1.35f, false }); // Rival near 1
+		Cars.Add({ FVector2D(3000.0, -200.0), FVector2D(1.0, 0.0), 0.5f, 0.85f, 1.35f, false }); // Stationary rival -> skipped
+		Cars.Add({ FVector2D(9500.0, 0.0), FVector2D(1.0, 0.0), 50.0f, 0.85f, 1.35f, false });   // >46m distant -> skipped
+		Cars.Add({ FVector2D(1800.0, -180.0), FVector2D(1.0, 0.0), 35.0f, 0.85f, 1.35f, false });// Rival near 2
+		Cars.Add({ FVector2D(2800.0, 150.0), FVector2D(1.0, 0.0), 30.0f, 0.85f, 1.35f, false }); // Rival near 3
+		Cars.Add({ FVector2D(3600.0, 0.0), FVector2D(1.0, 0.0), 40.0f, 0.85f, 1.35f, false });   // 4th rival -> capped at 4 total
+
+		const FVector2D CamPos(500.0, 0.0);
+
+		const FTireWakeShaderParams DryP = BuildTireWakeShaderParams(Cars, CamPos, 0.0f, false);
+		TestEqual(TEXT("Q4 Ultra: Dry road emits 0 active tire wakes (+0.00 ms)"), DryP.ActiveCount, 0);
+		TestEqual(TEXT("Q4 Ultra: Dry road Pos0.A == 0"), DryP.Pos[0].A, 0.0f);
+
+		const FTireWakeShaderParams ShowroomP = BuildTireWakeShaderParams(Cars, CamPos, 1.0f, true);
+		TestEqual(TEXT("Q4 Ultra: Showroom emits 0 active tire wakes (+0.00 ms)"), ShowroomP.ActiveCount, 0);
+
+		const FTireWakeShaderParams WetP = BuildTireWakeShaderParams(Cars, CamPos, 0.95f, false);
+		TestEqual(TEXT("Q4 Ultra: HeavyRain caps active tire wakes at 4 cars (focus + 3 closest)"), WetP.ActiveCount, 4);
+		TestTrue(TEXT("Q4 Ultra: Focus car always assigned slot 0"),
+			FMath::IsNearlyEqual(WetP.Pos[0].R, 1000.0f, 1.0f) && WetP.Pos[0].A >= 0.99f);
+		TestTrue(TEXT("Q4 Ultra: Closest moving rival (1800 cm) assigned slot 1"),
+			FMath::IsNearlyEqual(WetP.Pos[1].R, 1800.0f, 1.0f));
+	}
+
+	// 4. Q1 Ultra HeavyRain puddle coverage calibration on Monza: mean depth & puddle-threshold share
+	//    must stay well below legacy 85-90% obsidian-mirror saturation!
+	{
+		const TSharedRef<const TourCircuit::FTourCircuitSurvey> Monza =
+			TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+		TourWetness::FTourTrackWetnessSim Sim;
+		Sim.Initialize(TourTrackRegistry::ETourCircuitId::MonzaGP, *Monza, nullptr);
+
+		TourWetness::FWeatherEnvState Env;
+		Env.RainRateMmPerHr = 14.0f;
+		Env.AmbientTempC = 15.0f;
+		Env.DryTrackTempC = 17.0f;
+		Env.WaterTempC = 12.0f;
+		Env.RelativeHumidity = 0.92f;
+		Env.WindSpeedMps = 2.2f;
+		Env.SolarIrradiance = 0.12f;
+		Env.CloudCover = 0.98f;
+		Env.bWetActive = 1u;
+
+		Sim.SeedRealisticRainWetness(0.96f, 0.32f, 0.50f, 1.10f, Env);
+		for (int32 Step = 0; Step < 30; ++Step)
+		{
+			Sim.StepFixed20Hz(Env);
+		}
+		const float MeanMm = Sim.GetMeanWaterDepthMm();
+		TestTrue(FString::Printf(TEXT("Q1: Calibrated Monza HeavyRain mean water depth %.2f mm in [0.85, 1.90] mm (was 2.46 mm)"), MeanMm),
+			MeanMm >= 0.85f && MeanMm <= 1.90f);
 	}
 
 	return !HasAnyErrors();

@@ -16,6 +16,7 @@ class URectLightComponent;
 class USpotLightComponent;
 class UTexture;
 class UTourExhaustBackfireComponent;
+class UTourVfxQuadMeshComponent;
 
 /** Cosmetic race body. The owning pawn supplies wheel pose and all physical motion. */
 UCLASS()
@@ -139,6 +140,8 @@ public:
 	static constexpr float RearRectDualBarSplit = 0.55f;           // dimensionless, per-bar share for dual-bar cars
 	static constexpr float RearRectActiveThresholdCd = 0.02f;      // cd, visibility gate preventing idle ground wash
 	static constexpr float RearRectVolumetricScatterPeak = 2.4f;   // volumetric mist scatter during heavy-rain braking
+	// Performance 1.2 Wave 2 (P1.2-B2): Rival headlight halo MID dirty-check epsilon (zero magic numbers).
+	static constexpr float HaloIntensityDirtyEps = 0.005f;         // dimensionless, skips redundant MID writes
 
 	static FTourRearTaillightRectSpec ResolveRearTaillightRectSpec(ETourVehicleId Model);
 	static float ComputeRearTaillightRectIntensityCandelas(
@@ -168,10 +171,14 @@ public:
 		float InRearRedBounceDrive = 0.0f,
 		bool bInEnableVolumetricHeadlights = false,
 		float InBrakeDrive = -1.0f,
-		float InRainStrobeDrive = -1.0f);
+		float InRainStrobeDrive = -1.0f,
+		bool bInUseExternalBatchedHalos = false);
 
 	int32 GetActiveHeadlightSpotCount() const;
 	bool AreHeadlightHalosVisible() const;
+	bool IsUsingExternalBatchedHalos() const { return bExternalBatchedHalosActive; }
+	UTourVfxQuadMeshComponent* GetHeadlightHaloMeshComponent() const { return HeadlightHaloMesh.Get(); }
+	uint64 GetHaloMidParamWriteCount() const { return HaloMidParamWriteCount; }
 	bool IsRearCrimsonBounceActive() const;
 	int32 GetRearTaillightRectLightCount() const;
 	URectLightComponent* GetRearTaillightRectLight(int32 Index) const;
@@ -267,7 +274,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotR;
 	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightL;
 	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightR;
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> HeadlightHaloMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> HeadlightHaloMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeadlightHaloMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Su7GlazingMaterial;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
@@ -283,6 +290,9 @@ private:
 	bool bLastReportedFocusCar = false;
 	bool bHeadlightsBoostedForRain = false;
 	bool bHeadlightHalosVisible = false;
+	bool bExternalBatchedHalosActive = false;
+	float AppliedHaloIntensity = -1.f;
+	uint64 HaloMidParamWriteCount = 0;
 	float AppliedRainLightPhaseOffset = -1.f;
 	float AppliedSu7HeadlightBoost = 1.f;
 	bool bKestrel = false;

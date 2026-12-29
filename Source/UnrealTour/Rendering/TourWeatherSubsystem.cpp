@@ -769,6 +769,30 @@ ATourRainVolumeActor::ATourRainVolumeActor()
 	SplashMistMesh->bVisibleInRayTracing = false;
 	SplashMistMesh->bVisibleInRealTimeSkyCaptures = false;
 	SplashMistMesh->SetVisibility(false, false);
+
+	// P1.2-B2: Single-draw-call batched rival headlight halos (glare cards + wet ground pools for all rivals).
+	// Uses zero-RT UTourVfxQuadMeshComponent with bUnlitCompactVertexUpdate=false so world-space CarFwdWS
+	// encoded in VertexNormalWS updates accurately on moving/turning cars for M_HeadlightHalo's Fresnel cone.
+	RivalHaloBatchMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("BatchedRivalHeadlightHalos"));
+	RivalHaloBatchMesh->SetupAttachment(RainMesh);
+	RivalHaloBatchMesh->SetMobility(EComponentMobility::Movable);
+	RivalHaloBatchMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	RivalHaloBatchMesh->SetGenerateOverlapEvents(false);
+	RivalHaloBatchMesh->SetCanEverAffectNavigation(false);
+	RivalHaloBatchMesh->SetCastShadow(false);
+	RivalHaloBatchMesh->bCastContactShadow = false;
+	RivalHaloBatchMesh->bAffectDistanceFieldLighting = false;
+	RivalHaloBatchMesh->bAffectDynamicIndirectLighting = false;
+	RivalHaloBatchMesh->bAffectIndirectLightingWhileHidden = false;
+	RivalHaloBatchMesh->SetReceivesDecals(false);
+	RivalHaloBatchMesh->bRenderInMainPass = true;
+	RivalHaloBatchMesh->bRenderInDepthPass = false;
+	RivalHaloBatchMesh->bVisibleInRayTracing = false;
+	RivalHaloBatchMesh->bVisibleInRealTimeSkyCaptures = false;
+	RivalHaloBatchMesh->TranslucencySortPriority = 1;
+	RivalHaloBatchMesh->BoundsScale = 1000.0f;
+	RivalHaloBatchMesh->SetUnlitCompactVertexUpdate(false);
+	RivalHaloBatchMesh->SetVisibility(false, false);
 }
 
 void ATourRainVolumeActor::InitializeRainMesh()
@@ -1043,6 +1067,7 @@ void ATourRainVolumeActor::UpdateNiagaraRain(const TourWeather::FRainNiagaraFram
 			RainNiagaraComp->SetComponentTickEnabled(false);
 			bNiagaraActive = false;
 		}
+		bHasCachedNiagaraStaticParams = false;
 		return;
 	}
 
@@ -1054,6 +1079,7 @@ void ATourRainVolumeActor::UpdateNiagaraRain(const TourWeather::FRainNiagaraFram
 		RainNiagaraComp->SetVisibility(true, false);
 		RainNiagaraComp->Activate(true);
 		bNiagaraActive = true;
+		bHasCachedNiagaraStaticParams = false;
 	}
 
 	// Retire legacy rigid straight-line PMC rain whenever Niagara GPU particle rain is active.
@@ -1068,20 +1094,16 @@ void ATourRainVolumeActor::UpdateNiagaraRain(const TourWeather::FRainNiagaraFram
 	const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y).GetSafeNormal(1e-4, FVector::RightVector);
 	const FVector CamUp    = CamMat.GetScaledAxis(EAxis::Z).GetSafeNormal(1e-4, FVector::UpVector);
 
+	// Dynamic per-frame camera/wind/car kinematics:
 	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraPos"), Params.CamPosCm);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraFwd"), CamFwd);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraRight"), CamRight);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraUp"), CamUp);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraVel"), FVector(Params.CamVelCmS));
-	RainNiagaraComp->SetVariableFloat(TEXT("User.CameraFovScale"), Params.CameraFovScale);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.RainIntensity"), Params.RainIntensity);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.WindVelocity"), FVector(Params.WindVelCmS));
-	RainNiagaraComp->SetVariableLinearColor(TEXT("User.SunAndSkyTint"), Params.SunAndSkyTint);
 	RainNiagaraComp->SetVariableFloat(TEXT("User.GroundZ"), Params.GroundZCm);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.HeadlightPos"), Params.HeadlightPosCm);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.HeadlightDir"), Params.HeadlightDir);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.HeadlightBoost"), Params.HeadlightBoost);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.WakeStrength"), Params.SpawnRates.WakeStrength);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarPos"), Params.FocusCarPosCm);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarVel"), FVector(Params.FocusCarVelCmS));
 	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarFwd"), Params.FocusCarFwd);
@@ -1092,12 +1114,219 @@ void ATourRainVolumeActor::UpdateNiagaraRain(const TourWeather::FRainNiagaraFram
 	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival1Pos"), Params.Rival1PosCm);
 	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival1Vel"), FVector(Params.Rival1VelCmS));
 	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival1Fwd"), Params.Rival1Fwd);
-	RainNiagaraComp->SetVariableVec3(TEXT("User.ShelterMin"), Params.ShelterMinCm);
-	RainNiagaraComp->SetVariableVec3(TEXT("User.ShelterMax"), Params.ShelterMaxCm);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateNear"), Params.SpawnRates.NearPerSec);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateMid"), Params.SpawnRates.MidPerSec);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateFar"), Params.SpawnRates.FarPerSec);
-	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateSplash"), Params.SpawnRates.SplashPerSec);
+
+	// P1.2-B2: Dirty-check slow-varying / steady-state Niagara user parameters (skips ~11 parameter-store writes/frame).
+	using namespace TourWeather::Constants;
+	const bool bFirstPush = !bHasCachedNiagaraStaticParams;
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraFovScale, Params.CameraFovScale, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.CameraFovScale"), Params.CameraFovScale);
+		CachedNiagaraFovScale = Params.CameraFovScale;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraRainIntensity, Params.RainIntensity, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.RainIntensity"), Params.RainIntensity);
+		CachedNiagaraRainIntensity = Params.RainIntensity;
+	}
+	if (bFirstPush || !CachedNiagaraSunSkyTint.Equals(Params.SunAndSkyTint, NiagaraColorDirtyEps))
+	{
+		RainNiagaraComp->SetVariableLinearColor(TEXT("User.SunAndSkyTint"), Params.SunAndSkyTint);
+		CachedNiagaraSunSkyTint = Params.SunAndSkyTint;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraHeadlightBoost, Params.HeadlightBoost, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.HeadlightBoost"), Params.HeadlightBoost);
+		CachedNiagaraHeadlightBoost = Params.HeadlightBoost;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraWakeStrength, Params.SpawnRates.WakeStrength, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.WakeStrength"), Params.SpawnRates.WakeStrength);
+		CachedNiagaraWakeStrength = Params.SpawnRates.WakeStrength;
+	}
+	if (bFirstPush || !CachedNiagaraShelterMin.Equals(Params.ShelterMinCm, NiagaraShelterDirtyEpsCm))
+	{
+		RainNiagaraComp->SetVariableVec3(TEXT("User.ShelterMin"), Params.ShelterMinCm);
+		CachedNiagaraShelterMin = Params.ShelterMinCm;
+	}
+	if (bFirstPush || !CachedNiagaraShelterMax.Equals(Params.ShelterMaxCm, NiagaraShelterDirtyEpsCm))
+	{
+		RainNiagaraComp->SetVariableVec3(TEXT("User.ShelterMax"), Params.ShelterMaxCm);
+		CachedNiagaraShelterMax = Params.ShelterMaxCm;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraSpawnRates.NearPerSec, Params.SpawnRates.NearPerSec, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateNear"), Params.SpawnRates.NearPerSec);
+		CachedNiagaraSpawnRates.NearPerSec = Params.SpawnRates.NearPerSec;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraSpawnRates.MidPerSec, Params.SpawnRates.MidPerSec, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateMid"), Params.SpawnRates.MidPerSec);
+		CachedNiagaraSpawnRates.MidPerSec = Params.SpawnRates.MidPerSec;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraSpawnRates.FarPerSec, Params.SpawnRates.FarPerSec, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateFar"), Params.SpawnRates.FarPerSec);
+		CachedNiagaraSpawnRates.FarPerSec = Params.SpawnRates.FarPerSec;
+	}
+	if (bFirstPush || !FMath::IsNearlyEqual(CachedNiagaraSpawnRates.SplashPerSec, Params.SpawnRates.SplashPerSec, NiagaraScalarDirtyEps))
+	{
+		RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateSplash"), Params.SpawnRates.SplashPerSec);
+		CachedNiagaraSpawnRates.SplashPerSec = Params.SpawnRates.SplashPerSec;
+	}
+	bHasCachedNiagaraStaticParams = true;
+}
+
+void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity)
+{
+	using namespace TourWeather::Constants;
+	if (!RivalHaloBatchMesh)
+	{
+		return;
+	}
+
+	const int32 ActiveCars = FMath::Min(Rivals.Num(), MaxBatchedRivalHalos);
+	if (ActiveCars <= 0 || HaloIntensity <= 1.e-4f)
+	{
+		BatchedRivalHaloCount = 0;
+		if (bRivalHaloBatchVisible)
+		{
+			RivalHaloBatchMesh->SetVisibility(false, false);
+			bRivalHaloBatchVisible = false;
+		}
+		return;
+	}
+
+	constexpr int32 MaxQuads = MaxBatchedRivalHalos * QuadsPerRivalHalo;
+	constexpr int32 MaxVerts = MaxQuads * 4;
+	constexpr int32 MaxIndices = MaxQuads * 6;
+	if (RivalHaloVerts.Num() != MaxVerts)
+	{
+		RivalHaloVerts.Init(FVector::ZeroVector, MaxVerts);
+		RivalHaloNormals.Init(FVector::UpVector, MaxVerts);
+		RivalHaloUV0.Init(FVector2D::ZeroVector, MaxVerts);
+		RivalHaloUV1.Init(FVector2D::ZeroVector, MaxVerts);
+		RivalHaloColors.Init(FLinearColor(0.f, 0.f, 0.f, 0.f), MaxVerts);
+		RivalHaloIndices.SetNumUninitialized(MaxIndices);
+		for (int32 Q = 0; Q < MaxQuads; ++Q)
+		{
+			const int32 V = Q * 4;
+			const int32 I = Q * 6;
+			RivalHaloIndices[I + 0] = V + 0;
+			RivalHaloIndices[I + 1] = V + 1;
+			RivalHaloIndices[I + 2] = V + 2;
+			RivalHaloIndices[I + 3] = V + 0;
+			RivalHaloIndices[I + 4] = V + 2;
+			RivalHaloIndices[I + 5] = V + 3;
+		}
+	}
+
+	const FLinearColor GlareTint(0.92f, 0.965f, 1.0f, 1.0f); // A = 1.0 -> directional lens glare card
+	const FLinearColor PoolTint(0.86f, 0.93f, 1.0f, 0.0f);   // A = 0.0 -> wet asphalt ground light pool
+
+	int32 QuadCursor = 0;
+	for (int32 R = 0; R < ActiveCars; ++R)
+	{
+		const FTransform& Xf = Rivals[R].WorldTransform;
+		const FVector MountCm = Rivals[R].HeadlightLocalOffsetCm;
+		const FVector CarFwdWS = Xf.GetUnitAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
+
+		for (const double SideSign : { -1.0, 1.0 })
+		{
+			// 1. Directional lens glare card (4 identical center verts expanded camera-facing in shader WPO).
+			{
+				const FVector LensCenterWS = Xf.TransformPosition(FVector(MountCm.X + 4.0, SideSign * MountCm.Y, MountCm.Z));
+				const int32 V = QuadCursor * 4;
+				RivalHaloVerts[V + 0] = LensCenterWS;
+				RivalHaloVerts[V + 1] = LensCenterWS;
+				RivalHaloVerts[V + 2] = LensCenterWS;
+				RivalHaloVerts[V + 3] = LensCenterWS;
+				RivalHaloNormals[V + 0] = CarFwdWS;
+				RivalHaloNormals[V + 1] = CarFwdWS;
+				RivalHaloNormals[V + 2] = CarFwdWS;
+				RivalHaloNormals[V + 3] = CarFwdWS;
+				RivalHaloUV0[V + 0] = FVector2D(0.0, 0.0);
+				RivalHaloUV0[V + 1] = FVector2D(1.0, 0.0);
+				RivalHaloUV0[V + 2] = FVector2D(1.0, 1.0);
+				RivalHaloUV0[V + 3] = FVector2D(0.0, 1.0);
+				RivalHaloColors[V + 0] = GlareTint;
+				RivalHaloColors[V + 1] = GlareTint;
+				RivalHaloColors[V + 2] = GlareTint;
+				RivalHaloColors[V + 3] = GlareTint;
+				++QuadCursor;
+			}
+			// 2. Subtle wet ground light pool (~2 cm above road plane).
+			{
+				const double PoolZ = -48.0;
+				const double StartX = MountCm.X + 18.0;
+				const double EndX = MountCm.X + 440.0;
+				const double CenterY = SideSign * (MountCm.Y * 0.85);
+				const double HalfNearY = 58.0;
+				const double HalfFarY = 128.0;
+				const int32 V = QuadCursor * 4;
+				RivalHaloVerts[V + 0] = Xf.TransformPosition(FVector(StartX, CenterY - HalfNearY, PoolZ));
+				RivalHaloVerts[V + 1] = Xf.TransformPosition(FVector(StartX, CenterY + HalfNearY, PoolZ));
+				RivalHaloVerts[V + 2] = Xf.TransformPosition(FVector(EndX,   CenterY + HalfFarY,  PoolZ));
+				RivalHaloVerts[V + 3] = Xf.TransformPosition(FVector(EndX,   CenterY - HalfFarY,  PoolZ));
+				RivalHaloNormals[V + 0] = FVector::UpVector;
+				RivalHaloNormals[V + 1] = FVector::UpVector;
+				RivalHaloNormals[V + 2] = FVector::UpVector;
+				RivalHaloNormals[V + 3] = FVector::UpVector;
+				RivalHaloUV0[V + 0] = FVector2D(0.0, 0.0);
+				RivalHaloUV0[V + 1] = FVector2D(0.0, 1.0);
+				RivalHaloUV0[V + 2] = FVector2D(1.0, 1.0);
+				RivalHaloUV0[V + 3] = FVector2D(1.0, 0.0);
+				RivalHaloColors[V + 0] = PoolTint;
+				RivalHaloColors[V + 1] = PoolTint;
+				RivalHaloColors[V + 2] = PoolTint;
+				RivalHaloColors[V + 3] = PoolTint;
+				++QuadCursor;
+			}
+		}
+	}
+
+	const int32 ActiveQuads = QuadCursor;
+	for (int32 Q = ActiveQuads; Q < MaxQuads; ++Q)
+	{
+		const int32 V = Q * 4;
+		RivalHaloVerts[V + 0] = FVector::ZeroVector;
+		RivalHaloVerts[V + 1] = FVector::ZeroVector;
+		RivalHaloVerts[V + 2] = FVector::ZeroVector;
+		RivalHaloVerts[V + 3] = FVector::ZeroVector;
+	}
+
+	if (!bRivalHaloSectionCreated)
+	{
+		RivalHaloBatchMesh->CreateMeshSection_LinearColor(
+			0, RivalHaloVerts, RivalHaloIndices, RivalHaloNormals, RivalHaloUV0, RivalHaloUV1, RivalHaloColors, false);
+		if (UMaterialInterface* HaloMat = LoadObject<UMaterialInterface>(nullptr, HeadlightHaloMatPath))
+		{
+			RivalHaloBatchMID = UMaterialInstanceDynamic::Create(HaloMat, this);
+			if (RivalHaloBatchMID)
+			{
+				RivalHaloBatchMesh->SetMaterial(0, RivalHaloBatchMID);
+			}
+		}
+		bRivalHaloSectionCreated = true;
+	}
+	else
+	{
+		RivalHaloBatchMesh->UpdateMeshSection_LinearColor(
+			0, RivalHaloVerts, RivalHaloNormals, RivalHaloUV0, RivalHaloUV1, RivalHaloColors, false, ActiveQuads);
+	}
+
+	if (RivalHaloBatchMID && !FMath::IsNearlyEqual(AppliedRivalHaloIntensity, HaloIntensity, HaloIntensityDirtyEps))
+	{
+		RivalHaloBatchMID->SetScalarParameterValue(TEXT("HaloIntensity"), HaloIntensity);
+		AppliedRivalHaloIntensity = HaloIntensity;
+		++RivalHaloMidParamWriteCount;
+	}
+
+	BatchedRivalHaloCount = ActiveCars;
+	if (!bRivalHaloBatchVisible)
+	{
+		RivalHaloBatchMesh->SetVisibility(true, false);
+		bRivalHaloBatchVisible = true;
+	}
 }
 
 void ATourRainVolumeActor::SetRainVisible(bool bVisible)
@@ -1244,6 +1473,18 @@ void UTourWeatherSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	AttachedActorsScratch.Reset();
 	AttachedActorsScratch.Reserve(TourWeather::Constants::AttachedActorsScratchReserve);
 	VehicleCacheRefreshCount = 0;
+	bHasPushedTireWakeParams = false;
+	LastPushedTireWakeParams = {};
+	TireWakeMidParamWriteCount = 0;
+	AppliedRainLensWeight = -1.f;
+	AppliedRainLensClearRadius = -1.f;
+	AppliedRainLensDraftSpray = -1.f;
+	AppliedRainLensBlendWeight = -1.f;
+	RainLensMidParamWriteCount = 0;
+	LastMpcInstance.Reset();
+	bHasCachedMpcState = false;
+	WetnessProjectionSkippedFrameCount = 0;
+	WetnessProjectionExecutedFrameCount = 0;
 	for (FCarPrevWheelState& S : PrevWheelStates)
 	{
 		S = {};
@@ -1263,6 +1504,13 @@ void UTourWeatherSubsystem::Deinitialize()
 	BoundWetnessTex.Reset();
 	BoundWetRoadMIDs.Reset();
 	bTireWakeParamsActive = false;
+	bHasPushedTireWakeParams = false;
+	AppliedRainLensWeight = -1.f;
+	AppliedRainLensClearRadius = -1.f;
+	AppliedRainLensDraftSpray = -1.f;
+	AppliedRainLensBlendWeight = -1.f;
+	LastMpcInstance.Reset();
+	bHasCachedMpcState = false;
 	CachedPrimaryDriver.Reset();
 	CachedTrack.Reset();
 	CachedDriverCamera.Reset();
@@ -1353,21 +1601,69 @@ void UTourWeatherSubsystem::PushMpcParameters(UWorld* World, const TourWeather::
 	const float EffRainLight = State.bShowroomIsolated ? 0.0f : State.RainLightActive;
 	const float EffHeadlight = State.bShowroomIsolated ? 1.0f : State.HeadlightBoost;
 	const float CamSpeedMps = State.CamWorldVelMps.Size();
+	const FLinearColor WindCamVal(State.WindVelocityMps.X, State.WindVelocityMps.Y, State.WindVelocityMps.Z, CamSpeedMps);
+	const FLinearColor CamVelVal(State.CamWorldVelMps.X, State.CamWorldVelMps.Y, State.CamWorldVelMps.Z, State.WetSprayBrightScale);
 
-	Inst->SetScalarParameterValue(TEXT("RainIntensity"), EffRain);
-	Inst->SetScalarParameterValue(TEXT("GlobalWetness"), EffWet);
-	Inst->SetScalarParameterValue(TEXT("GlobalPuddleLevel"), EffPud);
-	Inst->SetScalarParameterValue(TEXT("WeatherTime"), State.WeatherTimeS);
-	Inst->SetScalarParameterValue(TEXT("RainLightActive"), EffRainLight);
-	Inst->SetScalarParameterValue(TEXT("HeadlightBoost"), EffHeadlight);
-	Inst->SetScalarParameterValue(TEXT("CameraFovScale"), State.CameraFovScale);
-	Inst->SetScalarParameterValue(TEXT("ShowroomMask"), EffMask);
-
-	Inst->SetVectorParameterValue(TEXT("WindAndCamVel"),
-		FLinearColor(State.WindVelocityMps.X, State.WindVelocityMps.Y, State.WindVelocityMps.Z, CamSpeedMps));
-	Inst->SetVectorParameterValue(TEXT("CamWorldVel"),
-		FLinearColor(State.CamWorldVelMps.X, State.CamWorldVelMps.Y, State.CamWorldVelMps.Z, State.WetSprayBrightScale));
-	Inst->SetVectorParameterValue(TEXT("SunAndSkyTint"), State.SunAndSkyTint);
+	// P1.2-B2: Dirty-check MPC parameter writes keyed on collection instance (skips steady-state redundant writes).
+	const bool bForceMpc = !bHasCachedMpcState || (LastMpcInstance.Get() != Inst);
+	constexpr float MpcEps = 1.e-4f;
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcRain, EffRain, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("RainIntensity"), EffRain);
+		CachedMpcRain = EffRain;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcWet, EffWet, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("GlobalWetness"), EffWet);
+		CachedMpcWet = EffWet;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcPuddle, EffPud, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("GlobalPuddleLevel"), EffPud);
+		CachedMpcPuddle = EffPud;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcTime, State.WeatherTimeS, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("WeatherTime"), State.WeatherTimeS);
+		CachedMpcTime = State.WeatherTimeS;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcRainLight, EffRainLight, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("RainLightActive"), EffRainLight);
+		CachedMpcRainLight = EffRainLight;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcHeadlight, EffHeadlight, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("HeadlightBoost"), EffHeadlight);
+		CachedMpcHeadlight = EffHeadlight;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcFov, State.CameraFovScale, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("CameraFovScale"), State.CameraFovScale);
+		CachedMpcFov = State.CameraFovScale;
+	}
+	if (bForceMpc || !FMath::IsNearlyEqual(CachedMpcShowroom, EffMask, MpcEps))
+	{
+		Inst->SetScalarParameterValue(TEXT("ShowroomMask"), EffMask);
+		CachedMpcShowroom = EffMask;
+	}
+	if (bForceMpc || !CachedMpcWindCam.Equals(WindCamVal, MpcEps))
+	{
+		Inst->SetVectorParameterValue(TEXT("WindAndCamVel"), WindCamVal);
+		CachedMpcWindCam = WindCamVal;
+	}
+	if (bForceMpc || !CachedMpcCamVel.Equals(CamVelVal, MpcEps))
+	{
+		Inst->SetVectorParameterValue(TEXT("CamWorldVel"), CamVelVal);
+		CachedMpcCamVel = CamVelVal;
+	}
+	if (bForceMpc || !CachedMpcSunSky.Equals(State.SunAndSkyTint, MpcEps))
+	{
+		Inst->SetVectorParameterValue(TEXT("SunAndSkyTint"), State.SunAndSkyTint);
+		CachedMpcSunSky = State.SunAndSkyTint;
+	}
+	LastMpcInstance = Inst;
+	bHasCachedMpcState = true;
 }
 
 void UTourWeatherSubsystem::EnsureTrackWetnessMaterialsBound(ATourTrack* Track)
@@ -1387,6 +1683,7 @@ void UTourWeatherSubsystem::EnsureTrackWetnessMaterialsBound(ATourTrack* Track)
 	}
 
 	BoundWetRoadMIDs.Reset();
+	bHasPushedTireWakeParams = false;
 	// Scan procedural mesh components on ATourTrack (e.g. LandscapeMesh road/kerb/weathering sections)
 	// and bind TrackWetnessField on any material exposing that parameter (ensuring Silverstone's
 	// M_Circuit Section 4 and all 4 circuits' road/kerb MIDs are cached for Q4 Ultra tire wake updates).
@@ -1431,6 +1728,21 @@ void UTourWeatherSubsystem::EnsureTrackWetnessMaterialsBound(ATourTrack* Track)
 	BoundWetnessTex = WetTex;
 }
 
+void UTourWeatherSubsystem::PushTireWakeParametersForTest(
+	const TourWeather::FTireWakeShaderParams& Params,
+	TArrayView<UMaterialInstanceDynamic* const> TestMids)
+{
+	BoundWetRoadMIDs.Reset();
+	for (UMaterialInstanceDynamic* Mid : TestMids)
+	{
+		if (IsValid(Mid))
+		{
+			BoundWetRoadMIDs.AddUnique(Mid);
+		}
+	}
+	PushTireWakeParameters(Params);
+}
+
 void UTourWeatherSubsystem::PushTireWakeParameters(const TourWeather::FTireWakeShaderParams& Params)
 {
 	using namespace TourWeather::Constants;
@@ -1453,20 +1765,69 @@ void UTourWeatherSubsystem::PushTireWakeParameters(const TourWeather::FTireWakeS
 		FName(TEXT("TireWakeDir2")), FName(TEXT("TireWakeDir3"))
 	};
 
+	// P1.2-B2: Per-slot dirty flags skip redundant SetVectorParameterValue calls on unchanged/inactive slots
+	// and straight-line driving where car forward heading (TireWakeDir) barely changes.
+	bool bPosDirty[MaxTireWakeCars] = {};
+	bool bDirDirty[MaxTireWakeCars] = {};
+	bool bAnyDirty = false;
+	for (int32 Slot = 0; Slot < MaxTireWakeCars; ++Slot)
+	{
+		const FLinearColor& NewPos = Params.Pos[Slot];
+		const FLinearColor& OldPos = LastPushedTireWakeParams.Pos[Slot];
+		const bool bNewActive = (Slot < Params.ActiveCount && NewPos.A > 1.e-4f);
+		const bool bOldActive = (bHasPushedTireWakeParams && OldPos.A > 1.e-4f);
+		if (!bHasPushedTireWakeParams)
+		{
+			bPosDirty[Slot] = bNewActive || bTireWakeParamsActive;
+		}
+		else if (bNewActive || bOldActive)
+		{
+			bPosDirty[Slot] =
+				!FMath::IsNearlyEqual(NewPos.R, OldPos.R, TireWakePosDirtyEpsCm) ||
+				!FMath::IsNearlyEqual(NewPos.G, OldPos.G, TireWakePosDirtyEpsCm) ||
+				!FMath::IsNearlyEqual(NewPos.B, OldPos.B, TireWakeSpeedDirtyEpsMps) ||
+				!FMath::IsNearlyEqual(NewPos.A, OldPos.A, TireWakeStrengthDirtyEps);
+		}
+		if (bNewActive)
+		{
+			const FLinearColor& NewDir = Params.Dir[Slot];
+			const FLinearColor& OldDir = LastPushedTireWakeParams.Dir[Slot];
+			bDirDirty[Slot] = !bHasPushedTireWakeParams ||
+				!FMath::IsNearlyEqual(NewDir.R, OldDir.R, TireWakeDirDirtyEps) ||
+				!FMath::IsNearlyEqual(NewDir.G, OldDir.G, TireWakeDirDirtyEps) ||
+				!FMath::IsNearlyEqual(NewDir.B, OldDir.B, TireWakeDirDirtyEps) ||
+				!FMath::IsNearlyEqual(NewDir.A, OldDir.A, TireWakeDirDirtyEps);
+		}
+		bAnyDirty = bAnyDirty || bPosDirty[Slot] || bDirDirty[Slot];
+	}
+
+	if (!bAnyDirty)
+	{
+		bTireWakeParamsActive = (Params.ActiveCount > 0);
+		return;
+	}
+
 	for (const TWeakObjectPtr<UMaterialInstanceDynamic>& WeakMid : BoundWetRoadMIDs)
 	{
 		if (UMaterialInstanceDynamic* Mid = WeakMid.Get(); IsValid(Mid))
 		{
 			for (int32 Slot = 0; Slot < MaxTireWakeCars; ++Slot)
 			{
-				Mid->SetVectorParameterValue(PosNames[Slot], Params.Pos[Slot]);
-				if (Slot < Params.ActiveCount)
+				if (bPosDirty[Slot])
+				{
+					Mid->SetVectorParameterValue(PosNames[Slot], Params.Pos[Slot]);
+					++TireWakeMidParamWriteCount;
+				}
+				if (bDirDirty[Slot])
 				{
 					Mid->SetVectorParameterValue(DirNames[Slot], Params.Dir[Slot]);
+					++TireWakeMidParamWriteCount;
 				}
 			}
 		}
 	}
+	LastPushedTireWakeParams = Params;
+	bHasPushedTireWakeParams = true;
 	bTireWakeParamsActive = (Params.ActiveCount > 0);
 }
 
@@ -1477,6 +1838,7 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 	float ClearRadius,
 	float DraftSpray)
 {
+	using namespace TourWeather::Constants;
 	if (!IsValid(Camera))
 	{
 		return;
@@ -1491,9 +1853,13 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 
 	if (!RainLensMID)
 	{
-		if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TourWeather::Constants::RainLensMatPath))
+		if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, RainLensMatPath))
 		{
 			RainLensMID = UMaterialInstanceDynamic::Create(BaseMat, this);
+			AppliedRainLensWeight = -1.f;
+			AppliedRainLensClearRadius = -1.f;
+			AppliedRainLensDraftSpray = -1.f;
+			AppliedRainLensBlendWeight = -1.f;
 		}
 	}
 	if (!RainLensMID)
@@ -1501,9 +1867,35 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 		return;
 	}
 
-	RainLensMID->SetScalarParameterValue(TEXT("LensWeight"), bWantActive ? LensWeight : 0.0f);
-	RainLensMID->SetScalarParameterValue(TEXT("CenterClearRadius"), ClearRadius);
-	RainLensMID->SetScalarParameterValue(TEXT("DraftSprayExposure"), bWantActive ? DraftSpray : 0.0f);
+	// P1.2-B2: Dirty-check all 3 RainLensMID scalar parameters & camera blendable weight (0 steady-state writes).
+	const float TargetLensWeight = bWantActive ? LensWeight : 0.0f;
+	const float TargetDraftSpray = bWantActive ? DraftSpray : 0.0f;
+	const float FinalWeight = bWantActive ? BlendWeight : 0.0f;
+
+	if (!FMath::IsNearlyEqual(AppliedRainLensWeight, TargetLensWeight, RainLensParamDirtyEps))
+	{
+		RainLensMID->SetScalarParameterValue(TEXT("LensWeight"), TargetLensWeight);
+		AppliedRainLensWeight = TargetLensWeight;
+		++RainLensMidParamWriteCount;
+	}
+	if (bWantActive && !FMath::IsNearlyEqual(AppliedRainLensClearRadius, ClearRadius, RainLensParamDirtyEps))
+	{
+		RainLensMID->SetScalarParameterValue(TEXT("CenterClearRadius"), ClearRadius);
+		AppliedRainLensClearRadius = ClearRadius;
+		++RainLensMidParamWriteCount;
+	}
+	if (!FMath::IsNearlyEqual(AppliedRainLensDraftSpray, TargetDraftSpray, RainLensParamDirtyEps))
+	{
+		RainLensMID->SetScalarParameterValue(TEXT("DraftSprayExposure"), TargetDraftSpray);
+		AppliedRainLensDraftSpray = TargetDraftSpray;
+		++RainLensMidParamWriteCount;
+	}
+
+	const bool bCameraChanged = (BoundLensCamera.Get() != Camera);
+	if (!bCameraChanged && FMath::IsNearlyEqual(AppliedRainLensBlendWeight, FinalWeight, RainLensParamDirtyEps))
+	{
+		return;
+	}
 
 	// Update existing WeightedBlendable entry in-place (0 reallocations) or append once.
 	TArray<FWeightedBlendable>& Blendables = Camera->PostProcessSettings.WeightedBlendables.Array;
@@ -1517,7 +1909,6 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 		}
 	}
 
-	const float FinalWeight = bWantActive ? BlendWeight : 0.0f;
 	if (FoundIdx != INDEX_NONE)
 	{
 		Blendables[FoundIdx].Weight = FinalWeight;
@@ -1527,6 +1918,7 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 		Blendables.Add(FWeightedBlendable(FinalWeight, RainLensMID.Get()));
 	}
 	BoundLensCamera = Camera;
+	AppliedRainLensBlendWeight = FinalWeight;
 }
 
 ATourCarBody* UTourWeatherSubsystem::FindAttachedCarBody(ATourDriver* Driver)
@@ -1728,6 +2120,12 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 		return;
 	}
 
+	// P1.2-B3: Harvest any completed single-flight async background PDE step non-blockingly first.
+	if (Sim->HarvestAsyncStep(/*bBlockUntilComplete=*/false))
+	{
+		LastSteppedWetnessGen = Sim->GetGeneration();
+	}
+
 	const bool bNeedWetSim = (VisualState.RainRateMmPerHr > WetSimMinRainRateMmPerHr)
 		|| (VisualState.GlobalWetness > WetSimMinGlobalWetness)
 		|| Sim->IsWetActive()
@@ -1750,6 +2148,18 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 	Env.SimTimeS         = VisualState.WeatherTimeS;
 	Env.bWetActive       = (Env.RainRateMmPerHr > WetSimMinRainRateMmPerHr || Sim->IsWetActive()) ? 1u : 0u;
 
+	// P1.2-B3: Gate 32-wheel Route.Project3D + HalfWidthAtStationCm strictly to 20 Hz PDE step frames
+	// (skips 75% of projections @ 80 FPS and 89% @ 180 FPS) and dispatch PDE + 512 KB transpose via TickAsync.
+	const bool bWillStep = !Sim->IsAsyncStepInFlight() && Sim->WillStepOnDelta(DeltaTime, Env);
+	if (!bWillStep)
+	{
+		++WetnessProjectionSkippedFrameCount;
+		Sim->TickAsync(DeltaTime, Env, {});
+		LastSteppedWetnessGen = Sim->GetGeneration();
+		return;
+	}
+
+	++WetnessProjectionExecutedFrameCount;
 	// Build swept-segment tire water evacuation passes from live cars (zero heap alloc).
 	TArray<TourWetness::FWheelTrackPass, TInlineAllocator<MaxSweptWheelPasses>> Passes;
 	const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = Track->GetSurvey();
@@ -1812,7 +2222,7 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 		Prev.bValid = true;
 	}
 
-	Track->StepWetnessSim(DeltaTime, Env, Passes);
+	Sim->TickAsync(DeltaTime, Env, Passes);
 	LastSteppedWetnessGen = Sim->GetGeneration();
 }
 
@@ -1867,6 +2277,14 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 		}
 	}
 
+	// P1.2-B2: Batch all non-focus rivals' headlight halos onto ATourRainVolumeActor::RivalHaloBatchMesh (1 DC total, -6 DC).
+	const float EffHaloBoost = VisualState.bShowroomIsolated ? 1.0f : FMath::Clamp(VisualState.HeadlightBoost, 1.0f, 3.0f);
+	const bool bWantBatchedHalos = !VisualState.bShowroomIsolated && (EffHaloBoost > 1.25f);
+	const float BatchedHaloIntensity = bWantBatchedHalos
+		? FMath::Lerp(0.35f, 0.85f, FMath::Clamp((EffHaloBoost - 1.25f) / 1.35f, 0.0f, 1.0f))
+		: 0.0f;
+	TArray<ATourRainVolumeActor::FRivalHaloInstance, TInlineAllocator<MaxCachedVehicles>> BatchedHalos;
+
 	// Zero heap allocation & zero GetAttachedActors on steady frames: iterate cached weak pointers directly.
 	for (int32 I = 0; I < CachedVehicles.Num(); ++I)
 	{
@@ -1899,6 +2317,12 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 		}
 		const float LegacyRedAggregate = FMath::Clamp(BrakeDrive + RainStrobeDrive * 0.45f, 0.0f, 2.0f);
 
+		const bool bBatchThisRivalHalo = bWantBatchedHalos && !bIsFocus;
+		if (bBatchThisRivalHalo)
+		{
+			BatchedHalos.Add({ CarBody->GetActorTransform(), CarBody->Vehicle().HeadlightLocalOffsetCm });
+		}
+
 		CarBody->SetWeatherLightingState(
 			I,
 			bIsFocus,
@@ -1911,7 +2335,20 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 			LegacyRedAggregate,
 			bEnableVolumetricHeadlights,
 			BrakeDrive,
-			RainStrobeDrive);
+			RainStrobeDrive,
+			/*bInUseExternalBatchedHalos=*/bBatchThisRivalHalo);
+	}
+
+	if (!BatchedHalos.IsEmpty())
+	{
+		if (ATourRainVolumeActor* Rain = EnsureRainVolume())
+		{
+			Rain->UpdateBatchedRivalHalos(BatchedHalos, BatchedHaloIntensity);
+		}
+	}
+	else if (IsValid(RainVolume))
+	{
+		RainVolume->UpdateBatchedRivalHalos({}, 0.0f);
 	}
 }
 

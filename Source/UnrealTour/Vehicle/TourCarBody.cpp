@@ -2,6 +2,7 @@
 #include "VehicleModel.h"
 #include "TourVehicleRegistry.h"
 #include "../Rendering/TourExhaustBackfire.h"
+#include "../Rendering/TourVfxQuadMeshComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -2228,7 +2229,8 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	{
 		return;
 	}
-	HeadlightHaloMesh = NewObject<UProceduralMeshComponent>(this, TEXT("RivalHeadlightHalos"));
+	// P1.2-B2: Zero-RT UTourVfxQuadMeshComponent eliminates UProceduralMeshComponent FRayTracingGeometry allocation.
+	HeadlightHaloMesh = NewObject<UTourVfxQuadMeshComponent>(this, TEXT("RivalHeadlightHalos"));
 	HeadlightHaloMesh->SetupAttachment(GetRootComponent());
 	HeadlightHaloMesh->SetMobility(EComponentMobility::Movable);
 	HeadlightHaloMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -2241,6 +2243,7 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	HeadlightHaloMesh->bRenderInDepthPass = false;
 	HeadlightHaloMesh->SetReceivesDecals(false);
 	HeadlightHaloMesh->TranslucencySortPriority = 1;
+	HeadlightHaloMesh->SetUnlitCompactVertexUpdate(false);
 
 	// Item 446 Option A: replace legacy 2.72 m side-visible crossed triangle cones with:
 	//   1) 2 camera-facing directional headlamp glare cards anchored at real headlamp lenses
@@ -2251,8 +2254,8 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	TArray<int32> Indices;
 	TArray<FVector> Normals;
 	TArray<FVector2D> UV0;
+	TArray<FVector2D> EmptyUV1;
 	TArray<FLinearColor> Colors;
-	const TArray<FProcMeshTangent> EmptyTangents;
 
 	const FVector MountCm = Vehicle().HeadlightLocalOffsetCm;
 	const FLinearColor GlareTint(0.92f, 0.965f, 1.0f, 1.0f); // A = 1.0 -> directional lens glare card
@@ -2287,13 +2290,15 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 		Indices.Append({ BaseP + 0, BaseP + 1, BaseP + 2, BaseP + 0, BaseP + 2, BaseP + 3 });
 	}
 
-	HeadlightHaloMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, Colors, EmptyTangents, false);
+	HeadlightHaloMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, EmptyUV1, Colors, false);
 	if (UMaterialInterface* HaloMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo")))
 	{
 		HeadlightHaloMID = UMaterialInstanceDynamic::Create(HaloMat, this);
 		if (HeadlightHaloMID)
 		{
 			HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), 0.55f);
+			AppliedHaloIntensity = 0.55f;
+			++HaloMidParamWriteCount;
 			HeadlightHaloMesh->SetMaterial(0, HeadlightHaloMID);
 		}
 	}
@@ -2317,7 +2322,8 @@ void ATourCarBody::SetWeatherLightingState(
 	float InRearRedBounceDrive,
 	bool bInEnableVolumetricHeadlights,
 	float InBrakeDrive,
-	float InRainStrobeDrive)
+	float InRainStrobeDrive,
+	bool bInUseExternalBatchedHalos)
 {
 	bLastReportedFocusCar = bInIsFocusCar;
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
@@ -2478,9 +2484,22 @@ void ATourCarBody::SetWeatherLightingState(
 	}
 
 	// 5. Directional lens glare cards + subtle wet ground pools on non-focus rivals in rain (0 dynamic lights).
+	// P1.2-B2: When UTourWeatherSubsystem batches all rival halos onto ATourRainVolumeActor::RivalHaloBatchMesh
+	// (bInUseExternalBatchedHalos == true), skip per-car mesh creation/rendering (-6 translucent draw calls);
+	// otherwise use per-car zero-RT UTourVfxQuadMeshComponent with HaloIntensityDirtyEps MID dirty-checking.
 	const bool bWantRivalHalos = !bInIsFocusCar && !bSuppressed && (EffBoost > 1.25f);
-	if (bWantRivalHalos)
+	if (bWantRivalHalos && bInUseExternalBatchedHalos)
 	{
+		bExternalBatchedHalosActive = true;
+		if (HeadlightHaloMesh && bHeadlightHalosVisible)
+		{
+			HeadlightHaloMesh->SetVisibility(false, false);
+			bHeadlightHalosVisible = false;
+		}
+	}
+	else if (bWantRivalHalos)
+	{
+		bExternalBatchedHalosActive = false;
 		EnsureRivalHeadlightHalos();
 		if (HeadlightHaloMesh)
 		{
@@ -2492,14 +2511,23 @@ void ATourCarBody::SetWeatherLightingState(
 			if (HeadlightHaloMID)
 			{
 				const float HaloInt = FMath::Lerp(0.35f, 0.85f, FMath::Clamp((EffBoost - 1.25f) / 1.35f, 0.0f, 1.0f));
-				HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), HaloInt);
+				if (!FMath::IsNearlyEqual(AppliedHaloIntensity, HaloInt, HaloIntensityDirtyEps))
+				{
+					HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), HaloInt);
+					AppliedHaloIntensity = HaloInt;
+					++HaloMidParamWriteCount;
+				}
 			}
 		}
 	}
-	else if (HeadlightHaloMesh && bHeadlightHalosVisible)
+	else
 	{
-		HeadlightHaloMesh->SetVisibility(false, false);
-		bHeadlightHalosVisible = false;
+		bExternalBatchedHalosActive = false;
+		if (HeadlightHaloMesh && bHeadlightHalosVisible)
+		{
+			HeadlightHaloMesh->SetVisibility(false, false);
+			bHeadlightHalosVisible = false;
+		}
 	}
 }
 
@@ -2541,7 +2569,7 @@ float ATourCarBody::GetHeadlightVolumetricScatteringIntensity() const
 
 bool ATourCarBody::AreHeadlightHalosVisible() const
 {
-	return HeadlightHaloMesh != nullptr && bHeadlightHalosVisible;
+	return bExternalBatchedHalosActive || (HeadlightHaloMesh != nullptr && bHeadlightHalosVisible);
 }
 
 FVector ATourCarBody::GetHeadlightSpotRelativeLocation(int32 SideIndex) const

@@ -113,6 +113,20 @@ namespace TourWeather
 		inline constexpr float LightningMaxIntervalS       = 45.0f;
 		inline constexpr float ThunderMinDelayS            = 2.2f;
 		inline constexpr float ThunderMaxDelayS            = 4.8f;
+
+		// Performance 1.2 Wave 2 (P1.2-B2): Named MID/Niagara dirty-check epsilons & batched rival halo bounds.
+		inline constexpr float RainLensParamDirtyEps       = 0.002f; // dimensionless, RainLensMID dirty epsilon
+		inline constexpr float HaloIntensityDirtyEps       = 0.005f; // dimensionless, RivalHaloBatchMID dirty epsilon
+		inline constexpr float TireWakePosDirtyEpsCm       = 2.0f;   // cm, tire-wake XY position dirty threshold
+		inline constexpr float TireWakeSpeedDirtyEpsMps    = 0.25f;  // m/s, tire-wake speed dirty threshold
+		inline constexpr float TireWakeStrengthDirtyEps    = 0.005f; // dimensionless, tire-wake strength dirty threshold
+		inline constexpr float TireWakeDirDirtyEps         = 0.004f; // dimensionless, tire-wake forward vector dirty threshold
+		inline constexpr float NiagaraScalarDirtyEps       = 1.e-3f; // dimensionless, Niagara scalar param dirty epsilon
+		inline constexpr float NiagaraColorDirtyEps        = 1.e-3f; // dimensionless, Niagara tint dirty epsilon
+		inline constexpr float NiagaraShelterDirtyEpsCm    = 1.0f;   // cm, overhead bridge shelter AABB dirty threshold
+		inline constexpr int32 QuadsPerRivalHalo           = 4;      // quads/car (2 glare cards + 2 wet ground pools)
+		inline constexpr int32 MaxBatchedRivalHalos        = MaxCachedVehicles; // max rivals batched into 1 DC
+		inline constexpr const TCHAR* HeadlightHaloMatPath = TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo");
 	}
 
 	struct FStormLightningEval
@@ -342,10 +356,17 @@ class UNREALTOUR_API ATourRainVolumeActor : public AActor
 public:
 	ATourRainVolumeActor();
 
+	struct FRivalHaloInstance
+	{
+		FTransform WorldTransform = FTransform::Identity;
+		FVector HeadlightLocalOffsetCm = FVector(215.0, 70.0, 20.0);
+	};
+
 	void InitializeRainMesh();
 	void SetRainVisible(bool bVisible);
 	void SetSquallAndSplashEnabled(bool bEnableSquall, bool bEnableSplash);
 	void UpdateNiagaraRain(const TourWeather::FRainNiagaraFrameParams& Params, bool bWantRain);
+	void UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity);
 	void UpdateFrameEffects(
 		const FVector& CamPosCm,
 		const FRotator& CamRot,
@@ -366,12 +387,17 @@ public:
 	bool IsUsingNiagaraGpuRain() const { return bNiagaraActive && RainNiagaraSystem != nullptr; }
 	UTourVfxQuadMeshComponent* GetSquallMeshComponent() const { return SquallMesh.Get(); }
 	UTourVfxQuadMeshComponent* GetSplashMistMeshComponent() const { return SplashMistMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetRivalHaloBatchMeshComponent() const { return RivalHaloBatchMesh.Get(); }
 	UMaterialInstanceDynamic* GetRainMID() const { return RainMID.Get(); }
 	UMaterialInstanceDynamic* GetSquallMID() const { return SquallMID.Get(); }
 	UMaterialInstanceDynamic* GetSplashMistMID() const { return SplashMistMID.Get(); }
+	UMaterialInstanceDynamic* GetRivalHaloBatchMID() const { return RivalHaloBatchMID.Get(); }
 	int32 GetStreakQuadCount() const { return StreakQuadCount; }
 	int32 GetSquallPanelCount() const { return SquallPanelCount; }
 	int32 GetSplashMistQuadCount() const { return SplashMistQuadCount; }
+	int32 GetBatchedRivalHaloCount() const { return BatchedRivalHaloCount; }
+	int32 GetRivalHaloDrawCallCount() const { return (bRivalHaloBatchVisible && bRivalHaloSectionCreated && BatchedRivalHaloCount > 0) ? 1 : 0; }
+	uint64 GetRivalHaloMidParamWriteCount() const { return RivalHaloMidParamWriteCount; }
 	int32 GetDrawCallCount() const { return (bMeshVisible && bInitialized) ? 1 : 0; }
 	int32 GetSquallDrawCallCount() const { return (bSquallVisible && bInitialized) ? 1 : 0; }
 	int32 GetSplashDrawCallCount() const { return 0; } // Legacy 200 white-W splash billboards permanently retired in Item 484 Q3
@@ -386,9 +412,35 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> RainNiagaraSystem;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SquallMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SplashMistMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> RivalHaloBatchMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RainMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SquallMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SplashMistMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RivalHaloBatchMID;
+
+	// P1.2-B2: Pre-allocated zero-heap-alloc buffers for batched rival headlight halos (all rivals = 1 DC).
+	TArray<FVector> RivalHaloVerts;
+	TArray<int32> RivalHaloIndices;
+	TArray<FVector> RivalHaloNormals;
+	TArray<FVector2D> RivalHaloUV0;
+	TArray<FVector2D> RivalHaloUV1;
+	TArray<FLinearColor> RivalHaloColors;
+	int32 BatchedRivalHaloCount = 0;
+	float AppliedRivalHaloIntensity = -1.f;
+	uint64 RivalHaloMidParamWriteCount = 0;
+	bool bRivalHaloSectionCreated = false;
+	bool bRivalHaloBatchVisible = false;
+
+	// P1.2-B2: Cached slow-varying Niagara user parameters to skip redundant per-frame parameter-store writes.
+	bool bHasCachedNiagaraStaticParams = false;
+	float CachedNiagaraFovScale = -1.f;
+	float CachedNiagaraRainIntensity = -1.f;
+	float CachedNiagaraHeadlightBoost = -1.f;
+	float CachedNiagaraWakeStrength = -1.f;
+	FLinearColor CachedNiagaraSunSkyTint = FLinearColor(-1.f, -1.f, -1.f, -1.f);
+	FVector CachedNiagaraShelterMin = FVector::ZeroVector;
+	FVector CachedNiagaraShelterMax = FVector::ZeroVector;
+	TourWeather::FRainNiagaraSpawnRates CachedNiagaraSpawnRates;
 
 	// Pre-allocated zero-heap-alloc buffers for near-field ground & car-roof splash mist (200 quads = 1 DC).
 	struct FSplashSeed
@@ -461,6 +513,15 @@ public:
 	UMaterialInstanceDynamic* GetRainLensMID() const { return RainLensMID.Get(); }
 	int32 GetSkyRecaptureCount() const { return SkyRecaptureCount; }
 	int32 GetVehicleCacheRefreshCount() const { return VehicleCacheRefreshCount; }
+	uint64 GetRainLensMidParamWriteCount() const { return RainLensMidParamWriteCount; }
+	uint64 GetTireWakeMidParamWriteCount() const { return TireWakeMidParamWriteCount; }
+	uint64 GetWetnessProjectionSkippedFrameCount() const { return WetnessProjectionSkippedFrameCount; }
+	uint64 GetWetnessProjectionExecutedFrameCount() const { return WetnessProjectionExecutedFrameCount; }
+	void EnsureRainLensOnCameraForTest(UCameraComponent* Camera, float BlendWeight, float LensWeight, float ClearRadius, float DraftSpray)
+	{
+		EnsureRainLensOnCamera(Camera, BlendWeight, LensWeight, ClearRadius, DraftSpray);
+	}
+	void PushTireWakeParametersForTest(const TourWeather::FTireWakeShaderParams& Params, TArrayView<UMaterialInstanceDynamic* const> TestMids);
 
 	// Explicit state push for unit tests & direct inspection.
 	void PushMpcParameters(UWorld* World, const TourWeather::FTourWeatherVisualState& State);
@@ -496,6 +557,31 @@ private:
 	TWeakObjectPtr<UTexture2D> BoundWetnessTex;
 	TArray<TWeakObjectPtr<UMaterialInstanceDynamic>, TInlineAllocator<8>> BoundWetRoadMIDs;
 	bool bTireWakeParamsActive = false;
+	// P1.2-B2: MID/MPC dirty-check caches & telemetry counters (zero steady-state redundant writes).
+	bool bHasPushedTireWakeParams = false;
+	TourWeather::FTireWakeShaderParams LastPushedTireWakeParams;
+	uint64 TireWakeMidParamWriteCount = 0;
+	float AppliedRainLensWeight = -1.f;
+	float AppliedRainLensClearRadius = -1.f;
+	float AppliedRainLensDraftSpray = -1.f;
+	float AppliedRainLensBlendWeight = -1.f;
+	uint64 RainLensMidParamWriteCount = 0;
+	TWeakObjectPtr<UMaterialParameterCollectionInstance> LastMpcInstance;
+	bool bHasCachedMpcState = false;
+	float CachedMpcRain = -1.f;
+	float CachedMpcWet = -1.f;
+	float CachedMpcPuddle = -1.f;
+	float CachedMpcTime = -1.f;
+	float CachedMpcRainLight = -1.f;
+	float CachedMpcHeadlight = -1.f;
+	float CachedMpcFov = -1.f;
+	float CachedMpcShowroom = -1.f;
+	FLinearColor CachedMpcWindCam = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
+	FLinearColor CachedMpcCamVel = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
+	FLinearColor CachedMpcSunSky = FLinearColor(-1e6f, 0.f, 0.f, 0.f);
+	// P1.2-B3: 20 Hz drainage projection gate counters.
+	uint64 WetnessProjectionSkippedFrameCount = 0;
+	uint64 WetnessProjectionExecutedFrameCount = 0;
 
 	// Weak-pointer vehicle & track cache refreshed only when lineup handles change (eliminates per-frame
 	// TActorIterator world scans and GetAttachedActors heap allocations).

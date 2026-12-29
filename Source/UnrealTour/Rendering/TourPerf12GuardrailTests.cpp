@@ -1,4 +1,5 @@
 #include "TourVfxQuadMeshComponent.h"
+#include "TourWeatherSubsystem.h"
 #include "../HUD/TourDisplayInternal.h"
 #include "../Menu/TourLocalization.h"
 #include "../Menu/TourMenuModel.h"
@@ -6,8 +7,14 @@
 #include "../TourSettings.h"
 #include "../Track/TourTrackRegistry.h"
 #include "../Track/TourTrackWetness.h"
+#include "../Vehicle/TourCarBody.h"
+#include "Camera/CameraComponent.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionSceneTexture.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
@@ -638,6 +645,189 @@ bool FTourPerf12GuardrailTest::RunTest(const FString&)
 			TestEqual(TEXT("P1.2-D1: Uncooked opening window (< 10.0 s) submits 0 GT async-load batches"),
 				Prewarmer.GetAsyncBatchSubmitCount(), 0);
 			Prewarmer.Reset();
+		}
+	}
+
+	// =========================================================================
+	// 6. P1.2-B2 (Wave 2): CarBody & WeatherSubsystem MID Dirty-Checking + 1-DC Zero-RT Rival Halo Batching
+	// =========================================================================
+	{
+		TestTrue(TEXT("P1.2-B2: ATourCarBody::HaloIntensityDirtyEps == 0.005"),
+			FMath::IsNearlyEqual(ATourCarBody::HaloIntensityDirtyEps, 0.005f, 1.e-5f));
+		TestTrue(TEXT("P1.2-B2: TourWeather::Constants::RainLensParamDirtyEps == 0.002"),
+			FMath::IsNearlyEqual(TourWeather::Constants::RainLensParamDirtyEps, 0.002f, 1.e-5f));
+
+		// 6a. Standalone rival ATourCarBody uses zero-RT UTourVfxQuadMeshComponent and skips steady-state HaloMID writes.
+		ATourCarBody* RivalBody = NewObject<ATourCarBody>(GetTransientPackage());
+		if (TestNotNull(TEXT("P1.2-B2: Transient rival ATourCarBody constructed"), RivalBody))
+		{
+			RivalBody->SetWeatherLightingState(1, false, 1.0f, 2.6f, false, -1.0f, 45.0f, false, 0.0f, false, 0.0f, 0.0f, false);
+			TestTrue(TEXT("P1.2-B2: Standalone rival halos visible"), RivalBody->AreHeadlightHalosVisible());
+			const UTourVfxQuadMeshComponent* HaloMesh = RivalBody->GetHeadlightHaloMeshComponent();
+			if (TestNotNull(TEXT("P1.2-B2: HeadlightHaloMesh migrated to UTourVfxQuadMeshComponent"), HaloMesh))
+			{
+				TestFalse(TEXT("P1.2-B2: HeadlightHaloMesh IsRayTracingRelevant() == false"), HaloMesh->IsRayTracingRelevant());
+			}
+			const uint64 WritesAfterInit = RivalBody->GetHaloMidParamWriteCount();
+			for (int32 Frame = 0; Frame < 10; ++Frame)
+			{
+				RivalBody->SetWeatherLightingState(1, false, 1.0f, 2.6f, false, -1.0f, 45.0f, false, 0.0f, false, 0.0f, 0.0f, false);
+			}
+			TestEqual(TEXT("P1.2-B2: 10 steady-state frames emit 0 redundant HeadlightHaloMID writes"),
+				RivalBody->GetHaloMidParamWriteCount(), WritesAfterInit);
+		}
+
+		// 6b. External batched rival halo mode suppresses per-car mesh creation while preserving AreHeadlightHalosVisible().
+		ATourCarBody* BatchedRivalBody = NewObject<ATourCarBody>(GetTransientPackage());
+		if (TestNotNull(TEXT("P1.2-B2: Transient batched rival ATourCarBody constructed"), BatchedRivalBody))
+		{
+			BatchedRivalBody->SetWeatherLightingState(2, false, 1.0f, 2.6f, false, -1.0f, 45.0f, false, 0.0f, false, 0.0f, 0.0f, true);
+			TestTrue(TEXT("P1.2-B2: Batched rival reports AreHeadlightHalosVisible() == true"), BatchedRivalBody->AreHeadlightHalosVisible());
+			TestTrue(TEXT("P1.2-B2: Batched rival sets IsUsingExternalBatchedHalos() == true"), BatchedRivalBody->IsUsingExternalBatchedHalos());
+			TestNull(TEXT("P1.2-B2: Batched rival spawns 0 per-car HeadlightHaloMesh components"), BatchedRivalBody->GetHeadlightHaloMeshComponent());
+		}
+
+		// 6c. ATourRainVolumeActor batches 7 rivals into 1 zero-RT UTourVfxQuadMeshComponent draw call with MID dirty-check.
+		ATourRainVolumeActor* RainActor = NewObject<ATourRainVolumeActor>(GetTransientPackage());
+		if (TestNotNull(TEXT("P1.2-B2: Transient ATourRainVolumeActor constructed"), RainActor))
+		{
+			const UTourVfxQuadMeshComponent* BatchMesh = RainActor->GetRivalHaloBatchMeshComponent();
+			if (TestNotNull(TEXT("P1.2-B2: RivalHaloBatchMesh exists on ATourRainVolumeActor"), BatchMesh))
+			{
+				TestFalse(TEXT("P1.2-B2: RivalHaloBatchMesh IsRayTracingRelevant() == false"), BatchMesh->IsRayTracingRelevant());
+			}
+			TArray<ATourRainVolumeActor::FRivalHaloInstance> Rivals;
+			for (int32 I = 0; I < 7; ++I)
+			{
+				ATourRainVolumeActor::FRivalHaloInstance Inst;
+				Inst.WorldTransform = FTransform(FRotator::ZeroRotator, FVector(double(I) * 800.0, 0.0, 50.0));
+				Inst.HeadlightLocalOffsetCm = FVector(215.0, 70.0, 20.0);
+				Rivals.Add(Inst);
+			}
+			RainActor->UpdateBatchedRivalHalos(Rivals, 0.85f);
+			TestEqual(TEXT("P1.2-B2: 7 batched rivals draw in strictly 1 Draw Call (-6 DC)"), RainActor->GetRivalHaloDrawCallCount(), 1);
+			TestEqual(TEXT("P1.2-B2: BatchedRivalHaloCount == 7"), RainActor->GetBatchedRivalHaloCount(), 7);
+			const uint64 BatchWrites1 = RainActor->GetRivalHaloMidParamWriteCount();
+			for (int32 Frame = 0; Frame < 10; ++Frame)
+			{
+				RainActor->UpdateBatchedRivalHalos(Rivals, 0.85f);
+			}
+			TestEqual(TEXT("P1.2-B2: 10 steady-state frames emit 0 redundant RivalHaloBatchMID writes"),
+				RainActor->GetRivalHaloMidParamWriteCount(), BatchWrites1);
+			RainActor->UpdateBatchedRivalHalos({}, 0.0f);
+			TestEqual(TEXT("P1.2-B2: Empty rival list hides batch (0 Draw Calls)"), RainActor->GetRivalHaloDrawCallCount(), 0);
+		}
+
+		// 6d. UTourWeatherSubsystem RainLensMID & TireWake MID dirty-checking emits 0 steady-state redundant writes.
+		UTourWeatherSubsystem* WxSub = NewObject<UTourWeatherSubsystem>(GetTransientPackage());
+		UCameraComponent* TestCam = NewObject<UCameraComponent>(GetTransientPackage());
+		if (TestNotNull(TEXT("P1.2-B2: Transient UTourWeatherSubsystem & UCameraComponent constructed"), WxSub) && TestCam)
+		{
+			WxSub->EnsureRainLensOnCameraForTest(TestCam, 1.0f, 0.34f, 0.65f, 0.20f);
+			const uint64 LensWrites1 = WxSub->GetRainLensMidParamWriteCount();
+			TestTrue(TEXT("P1.2-B2: Initial RainLens push writes 3 scalar params"), LensWrites1 == 3);
+			for (int32 Frame = 0; Frame < 10; ++Frame)
+			{
+				WxSub->EnsureRainLensOnCameraForTest(TestCam, 1.0f, 0.34f, 0.65f, 0.20f);
+			}
+			TestEqual(TEXT("P1.2-B2: 10 steady-state RainLens frames emit 0 redundant MID writes"),
+				WxSub->GetRainLensMidParamWriteCount(), LensWrites1);
+
+			if (UMaterial* RoadMat = LoadObject<UMaterial>(nullptr, TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt")))
+			{
+				UMaterialInstanceDynamic* TestRoadMid = UMaterialInstanceDynamic::Create(RoadMat, GetTransientPackage());
+				UMaterialInstanceDynamic* MidArr[] = { TestRoadMid };
+				TourWeather::FTireWakeShaderParams WakeP;
+				WakeP.ActiveCount = 1;
+				WakeP.Pos[0] = FLinearColor(1000.f, 0.f, 40.f, 0.9f);
+				WakeP.Dir[0] = FLinearColor(1.f, 0.f, 0.85f, 1.35f);
+				WxSub->PushTireWakeParametersForTest(WakeP, MidArr);
+				const uint64 WakeWrites1 = WxSub->GetTireWakeMidParamWriteCount();
+				TestEqual(TEXT("P1.2-B2: Initial 1-car tire wake push writes only 2 vector params (Pos0+Dir0, skipping 3 inactive slots)"),
+					WakeWrites1, uint64(2));
+				for (int32 Frame = 0; Frame < 10; ++Frame)
+				{
+					WxSub->PushTireWakeParametersForTest(WakeP, MidArr);
+				}
+				TestEqual(TEXT("P1.2-B2: 10 steady-state tire wake frames emit 0 redundant MID writes"),
+					WxSub->GetTireWakeMidParamWriteCount(), WakeWrites1);
+				// Straight-line motion changes Pos0.R while Dir0 stays constant -> writes ONLY Pos0 (+1, not +2).
+				WakeP.Pos[0].R += 65.0f;
+				WxSub->PushTireWakeParametersForTest(WakeP, MidArr);
+				TestEqual(TEXT("P1.2-B2: Straight-line tire wake update skips unchanged TireWakeDir0 write (+1 only)"),
+					WxSub->GetTireWakeMidParamWriteCount(), WakeWrites1 + 1);
+			}
+		}
+	}
+
+	// =========================================================================
+	// 7. P1.2-B3 (Wave 2): TourWeatherSubsystem 20 Hz Projection Gate & Async PDE Wiring
+	// =========================================================================
+	{
+		FString WxSrc;
+		const FString WxPath = FPaths::ProjectDir() / TEXT("Source/UnrealTour/Rendering/TourWeatherSubsystem.cpp");
+		if (TestTrue(TEXT("P1.2-B3: Read TourWeatherSubsystem.cpp"), FFileHelper::LoadFileToString(WxSrc, *WxPath)))
+		{
+			TestTrue(TEXT("P1.2-B3: StepTrackWetnessFromCars gates 32-wheel projections with Sim->WillStepOnDelta"),
+				WxSrc.Contains(TEXT("Sim->WillStepOnDelta(DeltaTime, Env)")));
+			TestTrue(TEXT("P1.2-B3: StepTrackWetnessFromCars harvests background PDE non-blockingly via Sim->HarvestAsyncStep"),
+				WxSrc.Contains(TEXT("Sim->HarvestAsyncStep(/*bBlockUntilComplete=*/false)")));
+			TestTrue(TEXT("P1.2-B3: StepTrackWetnessFromCars dispatches async PDE via Sim->TickAsync"),
+				WxSrc.Contains(TEXT("Sim->TickAsync(DeltaTime, Env,")));
+			TestFalse(TEXT("P1.2-B3: StepTrackWetnessFromCars no longer blocks GT with synchronous Track->StepWetnessSim"),
+				WxSrc.Contains(TEXT("Track->StepWetnessSim(DeltaTime, Env, Passes)")));
+		}
+	}
+
+	// =========================================================================
+	// 8. P1.2-A2 & P1.2-A3 (Wave 2): 55-105 m Distant Wet-Road Tightening & Single-Tap M_PP_RainLens
+	// =========================================================================
+	{
+		FString CoreSrc;
+		const FString CorePath = FPaths::ProjectDir() / TEXT("Tools/Track/Materials/TrackMaterialCore.py");
+		if (TestTrue(TEXT("P1.2-A2: Read TrackMaterialCore.py"), FFileHelper::LoadFileToString(CoreSrc, *CorePath)))
+		{
+			TestTrue(TEXT("P1.2-A2: WET_PUDDLE_DIST_RAMP_START_CM == 5500.0 (preserves 0-55 m midfield 100%)"),
+				CoreSrc.Contains(TEXT("WET_PUDDLE_DIST_RAMP_START_CM = 5500.0")));
+			TestTrue(TEXT("P1.2-A2: WET_PUDDLE_DIST_RAMP_END_CM == 10500.0"),
+				CoreSrc.Contains(TEXT("WET_PUDDLE_DIST_RAMP_END_CM = 10500.0")));
+			TestTrue(TEXT("P1.2-A2: WET_ANISO_DIST_START_CM == 5500.0 & END_CM == 10500.0"),
+				CoreSrc.Contains(TEXT("WET_ANISO_DIST_START_CM = 5500.0")) &&
+				CoreSrc.Contains(TEXT("WET_ANISO_DIST_END_CM = 10500.0")));
+			TestTrue(TEXT("P1.2-A2: wet_wave_eval early-outs beyond 46 m tire wake range"),
+				CoreSrc.Contains(TEXT("camDistCm >= {WET_TIRE_WAKE_FADE_END_CM}")));
+		}
+
+		UMaterial* LensMat = LoadObject<UMaterial>(nullptr, TourWeather::Constants::RainLensMatPath);
+		if (TestNotNull(TEXT("P1.2-A3: M_PP_RainLens loads cleanly"), LensMat))
+		{
+			int32 SceneTexNodeCount = 0;
+			bool bHasGatedLookup = false;
+			bool bHasLegacyAtan2 = false;
+			for (const UMaterialExpression* Expr : LensMat->GetExpressions())
+			{
+				if (Cast<UMaterialExpressionSceneTexture>(Expr) != nullptr)
+				{
+					++SceneTexNodeCount;
+				}
+				if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+				{
+					if (Custom->Code.Contains(TEXT("SceneTextureLookup(ViewportUVToSceneTextureUV")))
+					{
+						bHasGatedLookup = true;
+					}
+					if (Custom->Code.Contains(TEXT("atan2(")))
+					{
+						bHasLegacyAtan2 = true;
+					}
+				}
+			}
+			TestEqual(TEXT("P1.2-A3: M_PP_RainLens uses strictly 1 SceneTexture node (eliminates 4 unconditional 4K fetches)"),
+				SceneTexNodeCount, 1);
+			TestTrue(TEXT("P1.2-A3: M_PP_RainLens gates bokeh taps via SceneTextureLookup inside droplet branch"),
+				bHasGatedLookup);
+			TestFalse(TEXT("P1.2-A3: M_PP_RainLens eliminates transcendental atan2 inside Voronoi loops"),
+				bHasLegacyAtan2);
 		}
 	}
 

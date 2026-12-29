@@ -104,9 +104,9 @@ WET_PUDDLE_STORM_ROUGH_HI = 0.078        # Q1 Ultra: active HeavyRain deep puddl
 WET_PUDDLE_DEPTH_LO = 0.205              # Puddle roughness depth ramp start
 WET_PUDDLE_DEPTH_HI = 0.44               # Puddle roughness depth ramp end
 WET_PUDDLE_FLATTEN_MAX = 0.72            # Q1 Ultra: strict normal flattening ceiling (<= 0.72, retains micro-relief)
-WET_PUDDLE_DIST_RAMP_START_CM = 8000.0   # 80 m -> start ramping wet/puddle roughness toward 0.28
-WET_PUDDLE_DIST_RAMP_END_CM = 16000.0    # 160 m -> distant specular AA ramp complete
-WET_PUDDLE_FAR_MIN_ROUGH = 0.28          # Far roughness floor (locks RenderStability <= 1.40)
+WET_PUDDLE_DIST_RAMP_START_CM = 5500.0   # P1.2-A2: 55 m -> preserve 0-55 m near/midfield puddles & reflections 100% unchanged
+WET_PUDDLE_DIST_RAMP_END_CM = 10500.0    # P1.2-A2: 105 m -> smooth horizon ramp to 0.28 (> Epic MaxRoughnessToTraceClamp 0.25)
+WET_PUDDLE_FAR_MIN_ROUGH = 0.28          # Far roughness floor (locks RenderStability <= 1.40 & ends far sub-pixel HWRT rays)
 WET_SPEC_AA_VAR_SCALE = 0.55             # Tokuyoshi-Kaplanyan normal variance weight
 WET_SPEC_AA_MAX_R2 = 0.16                # Tokuyoshi-Kaplanyan roughness^2 clamp
 WET_ASTRO_MIN_ROUGH = 0.50               # Matte astroturf wet roughness floor
@@ -115,8 +115,8 @@ WET_ROUGH_MIN = 0.058                    # Q1 Ultra: global wet-road minimum rou
 WET_ROUGH_MAX = 0.96                     # Global wet-road maximum roughness
 WET_ANISO_FILM_STRENGTH = 0.58           # Q1 Ultra: wet SMA asphalt longitudinal anisotropic streaking BRDF
 WET_ANISO_PUDDLE_STRENGTH = 0.20         # Q1 Ultra: softer standing-puddle anisotropic streaking
-WET_ANISO_DIST_START_CM = 4500.0         # 45 m -> begin fading wet-road anisotropy for zero far shimmer
-WET_ANISO_DIST_END_CM = 11000.0          # 110 m -> zero anisotropy in far horizon
+WET_ANISO_DIST_START_CM = 5500.0         # P1.2-A2: 55 m -> full longitudinal anisotropy preserved across 0-55 m near/midfield
+WET_ANISO_DIST_END_CM = 10500.0          # P1.2-A2: 105 m -> zero anisotropy in far horizon (aligned with 55-105 m reflection ramp)
 WET_ANISO_MAX = 0.65                     # Upper bound for UE MP_Anisotropy
 WET_PUDDLE_NORM_EPS = 1e-3               # Early-out threshold for wet ripple/puddle normal update
 WET_RIPPLE_FADE_START_CM = 1800.0        # Q4 Ultra: 18 m -> covers full 12-30 m chase sweet spot
@@ -534,33 +534,41 @@ struct PuddleHashNoise {{
     }}
 }};
 PuddleHashNoise pn;
-float2 wp = WPos.xy;
-float2 wpM = wp * 0.01;
-float2 warpM = float2(
-    pn.VN(wpM * 0.18 + float2(13.7, 4.1)) - 0.5,
-    pn.VN(wpM * 0.18 + float2(31.4, 19.3)) - 0.5
-) * 2.8;
-float2 qM = wpM + warpM;
-float nMacro = sin(WPos.x * {WET_PUDDLE_FREQ_X} + warpM.x * 0.42 + sin((wp.y + warpM.y * 100.0) * {WET_PUDDLE_FREQ_Y1}) * {WET_PUDDLE_WARP_AMP})
-             * cos((wp.y + warpM.y * 100.0) * {WET_PUDDLE_FREQ_Y2} - (wp.x + warpM.x * 100.0) * {WET_PUDDLE_FREQ_X2});
-float2 qRot = float2(0.829 * qM.x - 0.559 * qM.y, 0.559 * qM.x + 0.829 * qM.y);
-float nMid   = pn.VN(qM * 0.24 + float2(7.3, 11.9)) * 2.0 - 1.0;
-float nFine  = pn.VN(qRot * 0.88 + float2(23.1, 5.7)) * 2.0 - 1.0;
-float nMicro = pn.VN(qM * 2.35 + float2(41.2, 17.8)) * 2.0 - 1.0;
-float orgNoise = 0.26 * nMacro + 0.38 * nMid + 0.25 * nFine + 0.11 * nMicro;
-
-float dryRaw = saturate(Wet.b);
-float dryLine = saturate(dryRaw + (0.60 * nMid + 0.40 * nFine) * 0.24 * dryRaw * (1.0 - dryRaw));
-float effWet = saturate(wetR * (1.0 - {WET_DRY_LINE_WET_REDUCTION} * dryLine));
-
-float puddleBase = saturate(Wet.g * (1.0 - dryLine * {WET_DRY_LINE_PUDDLE_REDUCTION})) * outdoor;
-float puddleRaw = puddleBase;
-if (puddleBase > {WET_PUDDLE_VAR_GATE_LO})
-{{
-    float heightInterlock = (0.50 - saturate(AggH)) * {WET_PUDDLE_AGG_INTERLOCK};
-    puddleRaw = saturate(puddleBase + (orgNoise * {WET_PUDDLE_VAR_AMP} + heightInterlock) * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
-}}
 float camDistCm = length(WPos - CamPos);
+float dryRaw = saturate(Wet.b);
+float effWet = saturate(wetR * (1.0 - {WET_DRY_LINE_WET_REDUCTION} * dryRaw));
+float puddleBase = saturate(Wet.g * (1.0 - dryRaw * {WET_DRY_LINE_PUDDLE_REDUCTION})) * outdoor;
+float puddleRaw = puddleBase;
+
+// P1.2-A2 CSE: Evaluate 5-octave non-periodic hash puddle noise only within 0-105 m where sub-meter edges resolve;
+// beyond 105 m (WET_PUDDLE_DIST_RAMP_END_CM) roughness already reaches >= 0.28 and fine breakup is sub-pixel.
+if (camDistCm < {WET_PUDDLE_DIST_RAMP_END_CM} && (puddleBase > {WET_PUDDLE_VAR_GATE_LO} || (dryRaw > 0.002 && dryRaw < 0.998)))
+{{
+    float2 wp = WPos.xy;
+    float2 wpM = wp * 0.01;
+    float2 warpM = float2(
+        pn.VN(wpM * 0.18 + float2(13.7, 4.1)) - 0.5,
+        pn.VN(wpM * 0.18 + float2(31.4, 19.3)) - 0.5
+    ) * 2.8;
+    float2 qM = wpM + warpM;
+    float2 qRot = float2(0.829 * qM.x - 0.559 * qM.y, 0.559 * qM.x + 0.829 * qM.y);
+    float nMid   = pn.VN(qM * 0.24 + float2(7.3, 11.9)) * 2.0 - 1.0;
+    float nFine  = pn.VN(qRot * 0.88 + float2(23.1, 5.7)) * 2.0 - 1.0;
+
+    float dryLine = saturate(dryRaw + (0.60 * nMid + 0.40 * nFine) * 0.24 * dryRaw * (1.0 - dryRaw));
+    effWet = saturate(wetR * (1.0 - {WET_DRY_LINE_WET_REDUCTION} * dryLine));
+    puddleBase = saturate(Wet.g * (1.0 - dryLine * {WET_DRY_LINE_PUDDLE_REDUCTION})) * outdoor;
+    puddleRaw = puddleBase;
+    if (puddleBase > {WET_PUDDLE_VAR_GATE_LO})
+    {{
+        float nMacro = sin(WPos.x * {WET_PUDDLE_FREQ_X} + warpM.x * 0.42 + sin((wp.y + warpM.y * 100.0) * {WET_PUDDLE_FREQ_Y1}) * {WET_PUDDLE_WARP_AMP})
+                     * cos((wp.y + warpM.y * 100.0) * {WET_PUDDLE_FREQ_Y2} - (wp.x + warpM.x * 100.0) * {WET_PUDDLE_FREQ_X2});
+        float nMicro = pn.VN(qM * 2.35 + float2(41.2, 17.8)) * 2.0 - 1.0;
+        float orgNoise = 0.26 * nMacro + 0.38 * nMid + 0.25 * nFine + 0.11 * nMicro;
+        float heightInterlock = (0.50 - saturate(AggH)) * {WET_PUDDLE_AGG_INTERLOCK};
+        puddleRaw = saturate(puddleBase + (orgNoise * {WET_PUDDLE_VAR_AMP} + heightInterlock) * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
+    }}
+}}
 return float4(effWet, isAstro, puddleRaw, camDistCm);
 """,
             4,
@@ -583,13 +591,14 @@ return float4(effWet, isAstro, puddleRaw, camDistCm);
 if (WetEval.z < 0.0) return float4(0.0, 0.0, 0.0, 0.0);
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
-if (isAstro > 0.98) return float4(0.0, 0.0, 0.0, 0.0);
+float camDistCm = WetEval.w;
+// P1.2-A2 CSE: Ripples/capillary end at 38 m and tire wakes end at 46 m -> early-out all far road pixels (>= 46 m).
+if (isAstro > 0.98 || camDistCm >= {WET_TIRE_WAKE_FADE_END_CM}) return float4(0.0, 0.0, 0.0, 0.0);
 
 float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, WetEval.z) * (1.0 - isAstro);
 float aggPeak = smoothstep(0.28, 0.84, saturate(AggH));
 // Concentric ripples propagate cleanly on standing water puddles; porous wet SMA asphalt stays stony & gritty!
 float rippleSurface = max(puddleMask, smoothstep(0.72, 0.98, effWet) * 0.055 * (1.0 - aggPeak)) * (1.0 - isAstro);
-float camDistCm = WetEval.w;
 float elevCos = saturate(abs(CamPos.z - WPos.z) / max(camDistCm, 1.0));
 float2 wpM = WPos.xy * 0.01;
 
@@ -664,8 +673,11 @@ if (capFade > 0.05)
 }}
 
 // 3. Q4 Ultra: Dynamic tire-over-puddle V-shaped Kelvin/bow wake diffusion waves (up to 4 moving cars)
-float wakeDistFade = (1.0 - smoothstep({WET_TIRE_WAKE_FADE_START_CM}, {WET_TIRE_WAKE_FADE_END_CM}, camDistCm))
-                   * aaBandLimit * saturate(puddleMask * 1.15 + effWet * 0.32) * (1.0 - isAstro);
+float anyWake = WakePos0.w + WakePos1.w + WakePos2.w + WakePos3.w;
+float wakeDistFade = (anyWake > 0.01)
+    ? ((1.0 - smoothstep({WET_TIRE_WAKE_FADE_START_CM}, {WET_TIRE_WAKE_FADE_END_CM}, camDistCm))
+       * aaBandLimit * saturate(puddleMask * 1.15 + effWet * 0.32) * (1.0 - isAstro))
+    : 0.0;
 if (wakeDistFade > 0.02)
 {{
     float4 carPos[4] = {{ WakePos0, WakePos1, WakePos2, WakePos3 }};
@@ -724,10 +736,13 @@ if (wakeDistFade > 0.02)
     }}
 }}
 
-// Transform world-space wave gradient cleanly into road tangent space so every concentric ring & V-wake
-// tilts accurately in 3D regardless of circuit heading!
-float2 waveTS = mul(Parameters.TangentToWorld, float3(-gradWS.x, -gradWS.y, 0.0)).xy;
-waveTS = clamp(waveTS, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
+// Transform world-space wave gradient cleanly into road tangent space only when non-zero.
+float2 waveTS = float2(0.0, 0.0);
+if (dot(gradWS, gradWS) > 1e-8)
+{{
+    waveTS = mul(Parameters.TangentToWorld, float3(-gradWS.x, -gradWS.y, 0.0)).xy;
+    waveTS = clamp(waveTS, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
+}}
 return float4(waveTS.x, waveTS.y, saturate(waveRoughBoost), saturate(waveCrestGlint));
 """,
             4,
@@ -819,7 +834,7 @@ float wetFilmR = lerp(wetFilmNearR, max({WET_PUDDLE_FAR_MIN_ROUGH}, wetFilmNearR
 
 float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, puddleRaw) * (1.0 - isAstro);
 float outR = wetFilmR;
-if (puddleMask > 0.0)
+if (puddleMask > 0.0 && distRamp < 0.999)
 {{
     float depthFrac = smoothstep({WET_PUDDLE_DEPTH_LO}, {WET_PUDDLE_DEPTH_HI}, puddleRaw);
     float rInt = saturate(RainInt);
@@ -871,11 +886,10 @@ float flattenBlend = min({WET_PUDDLE_FLATTEN_MAX}, saturate(puddleMask * 0.68 + 
 // shards along road Tangent X while keeping lateral scatter tight (zero cost when dry/far).
 float filmMask = effWet * (1.0 - puddleMask) * (1.0 - isAstro);
 float anisoNear = 1.0 - smoothstep(2500.0, 7500.0, WetEval.w);
-float3 shapedDryN = normalize(float3(
-    DryNorm.x * lerp(1.0, 1.18, filmMask * anisoNear),
-    DryNorm.y * lerp(1.0, 0.72, filmMask * anisoNear),
-    DryNorm.z
-));
+float shapeAmt = filmMask * anisoNear;
+float3 shapedDryN = (shapeAmt > 1e-4)
+    ? normalize(float3(DryNorm.x * lerp(1.0, 1.18, shapeAmt), DryNorm.y * lerp(1.0, 0.72, shapeAmt), DryNorm.z))
+    : DryNorm;
 
 float3 baseWetN = normalize(lerp(shapedDryN, float3(0.0, 0.0, 1.0), flattenBlend));
 return normalize(float3(baseWetN.xy + WaveEval.xy, baseWetN.z));
@@ -892,7 +906,7 @@ return normalize(float3(baseWetN.xy + WaveEval.xy, baseWetN.z));
             720,
             "Q1 Ultra Wet-Road Anisotropic Streaking BRDF (MP_ANISOTROPY, strictly 0.0 when dry/Showroom)",
             f"""
-if (WetEval.z < 0.0) return 0.0;
+if (WetEval.z < 0.0 || WetEval.w >= {WET_ANISO_DIST_END_CM}) return 0.0;
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
 if (isAstro > 0.95) return 0.0;

@@ -7,6 +7,7 @@
 #include "TourStartGantryLights.h"
 #include "TourTrackRegistry.h"
 #include "TourTrackWetnessTypes.h"
+#include "TourTrackLiveSignals.h"
 #include "../TourCircuitSignals.h"
 #include "TourTrack.generated.h"
 
@@ -77,6 +78,18 @@ public:
     void SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSignalSnapshot& Snapshot);
     const TourCircuitSignals::FLiveCircuitSignalSnapshot& GetLastLiveCircuitSignals() const { return CachedLiveCircuitSignals; }
     int32 GetLiveCircuitSignalSyncCount() const { return LiveCircuitSignalSyncCount; }
+    void RegisterLiveMarshalPanels(
+        UInstancedStaticMeshComponent* InPanelsISM,
+        TArray<TourTrackLiveSignals::FMarshalPanelMetadata>&& InPanelMeta);
+    void RegisterLiveWindsocks(
+        UInstancedStaticMeshComponent* InMastsISM,
+        UInstancedStaticMeshComponent* InConesISM,
+        TArray<TourTrackLiveSignals::FWindsockMount>&& InMounts);
+    UInstancedStaticMeshComponent* GetLiveMarshalPanelsISM() const { return LiveMarshalPanelsISM; }
+    UInstancedStaticMeshComponent* GetLiveWindsockMastsISM() const { return LiveWindsockMastsISM; }
+    UInstancedStaticMeshComponent* GetLiveWindsockConesISM() const { return LiveWindsockConesISM; }
+    const TourTrackLiveSignals::FRuntimeState& GetLiveSignalRuntime() const { return LiveSignalRuntime; }
+    TourTrackLiveSignals::FRuntimeState& GetMutableLiveSignalRuntime() { return LiveSignalRuntime; }
     TourStartGantry::FStartGantryLightState GetStartLightsState() const { return CachedStartLightState; }
     int32 GetStartLightUpdateCount() const { return StartLightUpdateCount; }
     UProceduralMeshComponent* GetStartGantryLights() const { return StartGantryLights; }
@@ -168,6 +181,17 @@ private:
 
     TourCircuitSignals::FLiveCircuitSignalSnapshot CachedLiveCircuitSignals;
     int32 LiveCircuitSignalSyncCount = 0;
+
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> LiveMarshalPanelsISM;
+
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> LiveWindsockMastsISM;
+
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> LiveWindsockConesISM;
+
+    TourTrackLiveSignals::FRuntimeState LiveSignalRuntime;
 
     void BuildStartGantryLights(const FTransform& GantryWorldTransform);
 

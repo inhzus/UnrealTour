@@ -503,13 +503,38 @@ void ATourTrack::ResetStartLights()
     SetStartLightsState(TourStartGantry::FStartGantryLightState{});
 }
 
+void ATourTrack::RegisterLiveMarshalPanels(
+    UInstancedStaticMeshComponent* InPanelsISM,
+    TArray<TourTrackLiveSignals::FMarshalPanelMetadata>&& InPanelMeta)
+{
+    LiveMarshalPanelsISM = InPanelsISM;
+    LiveSignalRuntime.PanelMeta = MoveTemp(InPanelMeta);
+    LiveSignalRuntime.AppliedPanelStates.Reset();
+    LiveSignalRuntime.bPanelsInitialized = false;
+    LiveSignalRuntime.PanelUploadCount = 0;
+    LiveSignalRuntime.PanelInstanceWriteCount = 0;
+}
+
+void ATourTrack::RegisterLiveWindsocks(
+    UInstancedStaticMeshComponent* InMastsISM,
+    UInstancedStaticMeshComponent* InConesISM,
+    TArray<TourTrackLiveSignals::FWindsockMount>&& InMounts)
+{
+    LiveWindsockMastsISM = InMastsISM;
+    LiveWindsockConesISM = InConesISM;
+    LiveSignalRuntime.WindsockMounts = MoveTemp(InMounts);
+    LiveSignalRuntime.ScratchConeTransforms.SetNum(LiveSignalRuntime.WindsockMounts.Num());
+    LiveSignalRuntime.bWindsocksInitialized = false;
+    LiveSignalRuntime.LastWindsockUpdateTimeSec = -1.0;
+    LiveSignalRuntime.WindsockUpdateCount = 0;
+}
+
 void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSignalSnapshot& Snapshot)
 {
     CachedLiveCircuitSignals = Snapshot;
     ++LiveCircuitSignalSyncCount;
 
-    // Wave 0 minimal shell: synchronize overhead start gantry lights through the dirty-checked MID path.
-    // Wave 1A Track package extends this sink to drive FIA marshal LED panels and dynamic windsock cones.
+    // 1. Synchronize overhead FIA start gantry lights through the dirty-checked MID path.
     TourStartGantry::FStartGantryLightState GantryState;
     if (!Snapshot.bInMenuShowcase)
     {
@@ -517,6 +542,17 @@ void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSi
         GantryState.bGreenLit = Snapshot.bGantryGreenLit;
     }
     SetStartLightsState(GantryState);
+
+    // 2. Synchronize 3D trackside FIA marshal LED panels & split windsock cones (dirty-checked, zero WPO).
+    const double NowSec = LiveSignalRuntime.bHasTimeOverride
+        ? LiveSignalRuntime.TimeOverrideSec
+        : (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
+    TourTrackLiveSignals::SyncTrackLiveSignals(
+        LiveSignalRuntime,
+        LiveMarshalPanelsISM,
+        LiveWindsockConesISM,
+        Snapshot,
+        NowSec);
 }
 
 const TourTrackRegistry::FTourTrackDescriptor& ATourTrack::GetDescriptor() const
@@ -627,6 +663,10 @@ void ATourTrack::EnsureGeometryBuilt()
         bTrackRenderingVisible = true;
         SetTrackRenderingVisible(false);
     }
+
+#if WITH_DEV_AUTOMATION_TESTS
+    TourTrackLiveSignals::MaybeInstallLiveSignalsPhotoCapture(*this);
+#endif
 }
 
 void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Survey)

@@ -1,4 +1,6 @@
 #include "TourTrackSceneryCommon.h"
+#include "TourTrack.h"
+#include "TourTrackLiveSignals.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
@@ -680,8 +682,16 @@ void PublishWave3TrackDetails(
         Details.TVCameraTowers, true, 115000, 160000);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_ApexCamBox.SM_ArchKit_FIA_ApexCamBox"),
         Details.ApexCamBoxes, false, 38000, 62000);
-    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_Windsock.SM_ArchKit_FIA_Windsock"),
-        Details.Windsocks, true, 95000, 135000);
+    if (ATourTrack* TrackOwner = Cast<ATourTrack>(&Owner))
+    {
+        TourTrackLiveSignals::PublishDynamicWindsocks(
+            *TrackOwner, Parent, Details.Windsocks, 95000, 135000, LogContext);
+    }
+    else
+    {
+        Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_Windsock.SM_ArchKit_FIA_Windsock"),
+            Details.Windsocks, true, 95000, 135000);
+    }
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitBollard.SM_ArchKit_FIA_PitBollard"),
         Details.PitBollards, false, 45000, 75000);
 

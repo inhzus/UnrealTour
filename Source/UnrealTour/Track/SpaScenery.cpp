@@ -2,6 +2,7 @@
 #include "CircuitCollisions.h"
 #include "SpaCircuitBuilder.h"
 #include "TourTrack.h"
+#include "TourTrackLiveSignals.h"
 #include "TourTrackSceneryCommon.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -109,6 +110,7 @@ void BuildSpaScenery(
 
     TArray<FTransform> Brake150, Brake100, Brake50;
     TArray<FTransform> TyreBelts, MarshalLEDs, PitWallStands, PitSpeedSigns, StartPods;
+    TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> EauRougeStands, MainStands, F1Pits, ControlTowers, EndurancePits, StartGantries;
     TArray<FTransform> NearSpruce, NearPine, NearBirch, MidSpruce, MidPine, MidBirch, FarClusters, Shrubs;
@@ -218,6 +220,7 @@ void BuildSpaScenery(
             Pos.Z = FMath::Max(Pos.Z, TerZ - 12.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw + double(OuterSide) * 14.0;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            MarshalLEDStationsM.Add(float(PanelM));
         }
         static constexpr double ExtraMarshalPosts[][2] = {
             { 560.0, -1.0}, // Endurance descent
@@ -237,6 +240,7 @@ void BuildSpaScenery(
             Pos.Z = FMath::Max(Pos.Z, TerZ - 12.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw + double(Side) * 14.0;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            MarshalLEDStationsM.Add(float(P[0]));
         }
     }
 
@@ -1111,7 +1115,10 @@ void BuildSpaScenery(
 
     // P1.2 FIA Micro-Furniture (Nanite ISM, zero Chaos collision overhead)
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaTyreConveyorBelt.SM_SpaTyreConveyorBelt"), TyreBelts, true, 90000, 130000, false, false);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaMarshalLEDPanel.SM_SpaMarshalLEDPanel"),   MarshalLEDs, true, 95000, 135000, false, false);
+    TourTrackLiveSignals::PublishDynamicMarshalPanelsISM(
+        Track, VisualRoot,
+        TEXT("/Game/Track/Spa/Furniture/SM_SpaMarshalLEDPanel.SM_SpaMarshalLEDPanel"),
+        MarshalLEDs, MarshalLEDStationsM, 95000, 135000, TEXT("SpaScenery"));
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaPitWallStand.SM_SpaPitWallStand"),         PitWallStands, true, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaPitSpeedSign_80.SM_SpaPitSpeedSign_80"),   PitSpeedSigns, true, 75000, 105000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaStartLightPod.SM_SpaStartLightPod"),       StartPods, true, 0, 0, false, false);

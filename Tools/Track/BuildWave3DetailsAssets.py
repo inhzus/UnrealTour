@@ -280,6 +280,78 @@ def build_windsock() -> ArchMeshBuilder:
 
 
 # ==============================================================================
+# 5b. Live Circuit Wave 1A Split FIA Windsock Mast & Cone (Zero WPO!)
+#     - SM_ArchKit_FIA_WindsockMast: static concrete footing + 5.4 m pole + swivel cap (bCastShadow=true)
+#     - SM_ArchKit_FIA_WindsockCone: swivel pivot at local (0,0,0) -> mounts at mast (0,0,554 cm),
+#       extends horizontally along local +X (downwind) so runtime FRotator(DroopPitchDeg, WindYawDeg, 0)
+#       applies exact discrete 4-tier droop (-32/-18/-6/0 deg) with bCastShadow=false & zero WPO!
+# ==============================================================================
+def build_windsock_mast() -> ArchMeshBuilder:
+    b = ArchMeshBuilder("SM_ArchKit_FIA_WindsockMast")
+    # Concrete ground footing + base flange
+    b.add_beveled_box("Concrete", 0.0, 0.0, 10.0, 58.0, 58.0, 20.0, 2.2)
+    b.add_beveled_box("GalvSteel", 0.0, 0.0, 22.0, 32.0, 32.0, 4.0, 0.8)
+    # 5.4 m tapered galvanized steel mast (thick lower section -> slender upper section)
+    b.add_tube("GalvSteel", (0.0, 0.0, 24.0), (0.0, 0.0, 320.0), 5.6, segs=10)
+    b.add_tube("GalvSteel", (0.0, 0.0, 315.0), (0.0, 0.0, 548.0), 3.8, segs=10)
+    # Top swivel mast cap (cone swivel pivot sits at Z = 554 cm)
+    b.add_tube("DarkSteel", (0.0, 0.0, 546.0), (0.0, 0.0, 560.0), 4.8, segs=8)
+    return b
+
+
+def build_windsock_cone() -> ArchMeshBuilder:
+    b = ArchMeshBuilder("SM_ArchKit_FIA_WindsockCone")
+    # Pivot (0, 0, 0) corresponds to mast swivel pin at (0, 0, 554 cm).
+    # Swivel sleeve collar around mast top + 3 wire throat-ring harness struts extending toward +X (downwind).
+    b.add_tube("DarkSteel", (0.0, 0.0, -4.0), (0.0, 0.0, +4.0), 5.4, segs=8)
+    ring_x = 34.0
+    segs = 14
+    for ang_deg in (0.0, 120.0, 240.0):
+        ar = math.radians(ang_deg)
+        ry = math.cos(ar) * 26.0
+        rz = math.sin(ar) * 26.0
+        b.add_tube("GalvSteel", (0.0, 0.0, 0.0), (ring_x, ry, rz), 1.2, segs=6)
+    # Rigid circular galvanized throat hoop ring at x = 34 cm
+    for si in range(segs):
+        a0 = 2.0 * math.pi * si / segs
+        a1 = 2.0 * math.pi * ((si + 1) % segs) / segs
+        b.add_tube(
+            "GalvSteel",
+            (ring_x, math.cos(a0) * 26.2, math.sin(a0) * 26.2),
+            (ring_x, math.cos(a1) * 26.2, math.sin(a1) * 26.2),
+            1.1,
+            segs=5,
+        )
+
+    # 5-band orange-white-orange-white-orange fabric cone (1.90 m long) extending horizontally along +X.
+    # Built horizontal (tiny 4 cm organic tail sag only) so runtime FRotator(DroopPitchDeg, WindYawDeg, 0)
+    # maps Calm=-32 deg, Moderate=-18 deg, Strong=-6 deg, Gale=0 deg accurately with ZERO WPO!
+    band_mats = ("WindsockOrange", "WindsockWhite", "WindsockOrange", "WindsockWhite", "WindsockOrange")
+    band_len = 38.0
+    for bi, bmat in enumerate(band_mats):
+        t0 = bi / 5.0
+        t1 = (bi + 1) / 5.0
+        x0 = ring_x + bi * band_len
+        x1 = ring_x + (bi + 1) * band_len
+        z0 = -4.0 * (t0 ** 1.5)
+        z1 = -4.0 * (t1 ** 1.5)
+        r0 = 26.0 * (1.0 - 0.56 * t0)
+        r1 = 26.0 * (1.0 - 0.56 * t1)
+        for si in range(segs):
+            a0 = 2.0 * math.pi * si / segs
+            a1 = 2.0 * math.pi * ((si + 1) % segs) / segs
+            w0 = 1.0 + 0.04 * math.sin(a0 * 3.0 + bi * 1.4)
+            w1 = 1.0 + 0.04 * math.sin(a1 * 3.0 + bi * 1.4)
+            p00 = (x0, math.cos(a0) * r0 * w0, z0 + math.sin(a0) * r0 * w0)
+            p01 = (x0, math.cos(a1) * r0 * w1, z0 + math.sin(a1) * r0 * w1)
+            p10 = (x1, math.cos(a0) * r1 * w0, z1 + math.sin(a0) * r1 * w0)
+            p11 = (x1, math.cos(a1) * r1 * w1, z1 + math.sin(a1) * r1 * w1)
+            b.add_quad(bmat, p00, p10, p11, p01)
+            b.add_quad(bmat, p01, p11, p10, p00)
+    return b
+
+
+# ==============================================================================
 # 6. FIA Corner Number Sign Board (T1..T19 via PerInstanceCustomData atlas!)
 #    Faces oncoming traffic (-X in OBJ? Wait: track forward is +X, so sign face
 #    facing oncoming cars looks toward -X, OR facing track -Y angled toward oncoming!
@@ -750,6 +822,8 @@ def main() -> None:
         ("SM_ArchKit_FIA_TVCameraTower", build_tv_camera_tower()),
         ("SM_ArchKit_FIA_ApexCamBox", build_apex_cam_box()),
         ("SM_ArchKit_FIA_Windsock", build_windsock()),
+        ("SM_ArchKit_FIA_WindsockMast", build_windsock_mast()),
+        ("SM_ArchKit_FIA_WindsockCone", build_windsock_cone()),
         ("SM_ArchKit_FIA_CornerSign", build_corner_sign()),
         ("SM_ArchKit_FIA_PitBollard", build_pit_bollard()),
         ("SM_ArchKit_FIA_DrainageGrate", build_recessed_drainage_grate()),

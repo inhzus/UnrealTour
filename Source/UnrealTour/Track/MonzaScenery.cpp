@@ -3,6 +3,7 @@
 #include "MonzaCircuitBuilder.h"
 #include "MonzaSurveyMeta.h"
 #include "TourTrack.h"
+#include "TourTrackLiveSignals.h"
 #include "TourTrackSceneryCommon.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -124,6 +125,7 @@ void BuildMonzaScenery(
 
     TArray<FTransform> Brake200, Brake150, Brake100, Brake50, ChicaneBollards;
     TArray<FTransform> TyreBelts, MarshalLEDs, MarshalHuts, PitWallStands, PitSpeedSigns;
+    TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> OvalBridges, OvalBankings, PitBuildings, ControlTowers, MainStands, BankStands, StartGantries;
     TArray<FTransform> CanopyProxies;
@@ -460,6 +462,7 @@ void BuildMonzaScenery(
             const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 115.0), 0.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            MarshalLEDStationsM.Add(float(StM));
             if (K % 2 == 0)
             {
                 FVector HutPos = MonzaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 360.0), 0.0);
@@ -1031,7 +1034,10 @@ void BuildMonzaScenery(
 
     // Trackside FIA Furniture (EndCullCm >= 135000 on high-speed straights!)
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaTyreConveyorBelt.SM_MonzaTyreConveyorBelt"),     TyreBelts,     true,  95000, 140000, false, false);
-    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaMarshalLEDPanel.SM_MonzaMarshalLEDPanel"),       MarshalLEDs,   true, 100000, 145000, false, false);
+    TourTrackLiveSignals::PublishDynamicMarshalPanelsISM(
+        Track, VisualRoot,
+        TEXT("/Game/Track/Monza/Furniture/SM_MonzaMarshalLEDPanel.SM_MonzaMarshalLEDPanel"),
+        MarshalLEDs, MarshalLEDStationsM, 100000, 145000, TEXT("MonzaScenery"));
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaMarshalHut.SM_MonzaMarshalHut"),                 MarshalHuts,   true, 110000, 150000, false, false);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaPitWallStand.SM_MonzaPitWallStand"),             PitWallStands, true,      0,      0, false, false);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaPitSpeedSign_80.SM_MonzaPitSpeedSign_80"),       PitSpeedSigns, true,  95000, 140000, false, false);

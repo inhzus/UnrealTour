@@ -8,6 +8,7 @@ Run headless AFTER TrackWave3Materials.py, BuildWave3DetailsAssets.py & BuildWav
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import unreal as u
 
@@ -158,6 +159,15 @@ def main():
         "SkylineMieHill": load_mat("MI_Arch_SkylineMieHill"),
     }
 
+    if os.environ.get("TOUR_ONLY_LIVE_CIRCUIT") == "1":
+        for name, df, rt, ferr in (
+            ("SM_ArchKit_FIA_WindsockMast", False, False, 1.0),
+            ("SM_ArchKit_FIA_WindsockCone", False, False, 1.0),
+        ):
+            import_obj(name, mat_map, gen_df=df, ray_tracing=rt, fallback_err=ferr)
+        u.log("ImportWave3DetailsAssets: imported WindsockMast & WindsockCone only (TOUR_ONLY_LIVE_CIRCUIT=1).")
+        return
+
     fia_specs = [
         ("SM_ArchKit_FIA_TecproBarrier", False, False, 1.0),
         ("SM_ArchKit_FIA_TecproSingleRed", False, False, 1.0),
@@ -166,6 +176,8 @@ def main():
         ("SM_ArchKit_FIA_TVCameraTower", True, False, 1.0),
         ("SM_ArchKit_FIA_ApexCamBox", False, False, 1.2),
         ("SM_ArchKit_FIA_Windsock", False, False, 1.0),
+        ("SM_ArchKit_FIA_WindsockMast", False, False, 1.0),
+        ("SM_ArchKit_FIA_WindsockCone", False, False, 1.0),
         ("SM_ArchKit_FIA_CornerSign", False, False, 1.0),
         ("SM_ArchKit_FIA_PitBollard", False, False, 1.2),
         ("SM_ArchKit_FIA_DrainageGrate", False, False, 1.2),

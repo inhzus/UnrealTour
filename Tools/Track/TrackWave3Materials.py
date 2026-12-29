@@ -9,6 +9,9 @@ Outputs under /Game/Track/ArchKit/Materials/ & /Game/Track/ArchKit/Textures/:
   Master Materials (Nanite + ISM fixed-function, strictly ZERO WPO!):
     - M_TrackCornerSign        : Samples T_ArchKit_CornerNumbers via PerInstanceCustomData(0)
                                  for crisp exact per-corner turn numbers in 1 DrawCall!
+    - M_MarshalLED_Dynamic     : Procedural 22x16 FIA LED dot-matrix flag panel via
+                                 PerInstanceCustomData(0)=FlagCode(0..7) & (1)=BlinkPhase
+                                 (ACES-safe 4.5-8.0 emissive, zero dynamic light, zero WPO!)
     - M_TrackUnderstory        : Zero-WPO opaque two-sided foliage shader for 3D sculpted
                                  ferns, woodland shrubs, woody stems & fallen leaf litter duff
                                  (world-space macro variation + root AO + M5 wetness sheen)
@@ -25,6 +28,7 @@ Run headless via:
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 import unreal as u
@@ -218,6 +222,144 @@ return float2((col + cell.x) * 0.25, (row + cell.y) * 0.20);
 
 
 # ==============================================================================
+# 1b. M_MarshalLED_Dynamic — Procedural 22x16 FIA LED Flag Matrix (Zero WPO!)
+#     PerInstanceCustomData(0) = FlagCode 0..7 (1:1 TourCircuitSignals::EFiaFlagState)
+#     PerInstanceCustomData(1) = BlinkPhase (0.25 / 1.0)
+# ==============================================================================
+def build_marshal_led_dynamic_master():
+    mat = open_mat("M_MarshalLED_Dynamic", two_sided=False)
+    uv0 = node(mat, "TextureCoordinate", -1240, -180, coordinate_index=0)
+    cid_flag = node(mat, "PerInstanceCustomData", -1240, 0, data_index=0)
+    cid_blink = node(mat, "PerInstanceCustomData", -1240, 140, data_index=1)
+    try:
+        cid_flag.set_editor_property("default_value", 1.0)
+        cid_blink.set_editor_property("default_value", 1.0)
+    except Exception:
+        pass
+
+    emissive = custom(
+        mat,
+        -620,
+        -60,
+        "22x16 FIA Marshal LED Matrix (CustomData[0]=FlagCode 0..7, CustomData[1]=BlinkPhase)",
+        """
+float code = floor(FlagCode + 0.5);
+float blink = clamp(Blink, 0.0, 1.0);
+
+// Matte black louver bezel around active 22x16 diode matrix
+float2 innerUV = (UV - float2(0.045, 0.055)) / float2(0.91, 0.89);
+float inBounds = step(0.0, innerUV.x) * step(innerUV.x, 1.0)
+               * step(0.0, innerUV.y) * step(innerUV.y, 1.0);
+float2 safeUV = saturate(innerUV);
+
+float2 grid = float2(22.0, 16.0);
+float2 cellPos = safeUV * grid;
+float2 cellIdx = floor(min(cellPos, grid - float2(1.0, 1.0)));
+float2 cellLocal = frac(cellPos) - float2(0.5, 0.5);
+
+// Distance/footprint-aware AA circular diode mask (prevents far sub-pixel shimmer)
+float fw = max(length(fwidth(cellPos)), 0.02);
+float dist = length(cellLocal);
+float diodeSharp = 1.0 - smoothstep(0.30 - fw * 0.5, 0.38 + fw * 0.5, dist);
+float farFade = smoothstep(0.55, 1.35, fw);
+float diodeMask = lerp(diodeSharp, 0.48, farFade) * inBounds;
+float hotCore = (1.0 - smoothstep(0.0, 0.24, dist)) * (1.0 - farFade);
+float diodeGain = lerp(0.92, 1.15, hotCore);
+
+// ACES-safe FIA motorsport emissive palette (calibrated for UE 5.9 ACES Filmic)
+float3 cGreen  = float3(0.010, 0.940, 0.180);
+float3 cYellow = float3(1.000, 0.720, 0.008);
+float3 cRed    = float3(1.000, 0.010, 0.018);
+float3 cBlue   = float3(0.018, 0.280, 1.000);
+float3 cWhite  = float3(0.960, 0.970, 1.000);
+
+float3 col = float3(0.0, 0.0, 0.0);
+float inten = 0.0;
+
+if (code < 0.5)
+{
+    // 0: Off (standby / red-light start hold)
+    col = float3(0.0, 0.0, 0.0);
+    inten = 0.0;
+}
+else if (code < 1.5)
+{
+    // 1: Green (Track Clear / Lights-Out Green)
+    bool isBorder = (cellIdx.x < 0.5 || cellIdx.x > 20.5 || cellIdx.y < 0.5 || cellIdx.y > 14.5);
+    col = cGreen;
+    inten = isBorder ? 4.5 : 5.4;
+}
+else if (code < 2.5)
+{
+    // 2: Yellow (Single Local Yellow — flashing)
+    bool isBorder = (cellIdx.x < 0.5 || cellIdx.x > 20.5 || cellIdx.y < 0.5 || cellIdx.y > 14.5);
+    col = cYellow;
+    inten = (isBorder ? 5.2 : 6.6) * blink;
+}
+else if (code < 3.5)
+{
+    // 3: DoubleYellow (Twin horizontal yellow bands + bold frame — flashing)
+    bool isBorder = (cellIdx.x < 1.5 || cellIdx.x > 19.5 || cellIdx.y < 1.5 || cellIdx.y > 13.5);
+    bool isMidGap = (cellIdx.y >= 6.5 && cellIdx.y <= 8.5) && (cellIdx.x >= 2.5 && cellIdx.x <= 18.5);
+    col = cYellow;
+    inten = isMidGap ? 0.25 : ((isBorder ? 7.8 : 7.0) * blink);
+}
+else if (code < 4.5)
+{
+    // 4: SurfaceSlippery (5 symmetric FIA Red & Yellow vertical bands snapped to discrete diode columns 4-5-4-5-4)
+    bool isRedStripe = (cellIdx.x < 3.5) || (cellIdx.x > 8.5 && cellIdx.x < 12.5) || (cellIdx.x > 17.5);
+    col = isRedStripe ? cRed : cYellow;
+    inten = isRedStripe ? 6.2 : 5.6;
+}
+else if (code < 5.5)
+{
+    // 5: Blue (FIA Blue Flag — flashing)
+    bool isBorder = (cellIdx.x < 0.5 || cellIdx.x > 20.5 || cellIdx.y < 0.5 || cellIdx.y > 14.5);
+    col = cBlue;
+    inten = (isBorder ? 5.6 : 7.4) * blink;
+}
+else if (code < 6.5)
+{
+    // 6: Checkered (FIA Black & White 6x4 checkered finish flag snapped to discrete whole LED diodes)
+    float cx = floor((cellIdx.x + 0.5) * 6.0 / 22.0);
+    float cy = floor(cellIdx.y * 0.25);
+    bool isWhiteSq = fmod(cx + cy, 2.0) < 0.5;
+    col = cWhite;
+    inten = isWhiteSq ? 6.2 : 0.0;
+}
+else
+{
+    // 7: White (FIA Final Lap White Flag)
+    bool isBorder = (cellIdx.x < 0.5 || cellIdx.x > 20.5 || cellIdx.y < 0.5 || cellIdx.y > 14.5);
+    col = cWhite;
+    inten = isBorder ? 4.6 : 5.6;
+}
+
+return col * (inten * diodeMask * diodeGain);
+""",
+        3,
+        UV=uv0,
+        FlagCode=cid_flag,
+        Blink=cid_blink,
+    )
+
+    base_col = node(mat, "Constant3Vector", -620, -240, constant=u.LinearColor(0.014, 0.015, 0.017, 1.0))
+    metallic = node(mat, "Constant", -620, 140, r=0.05)
+    specular = node(mat, "Constant", -620, 240, r=0.28)
+    rough = node(mat, "Constant", -620, 340, r=0.46)
+
+    out(base_col, "BASE_COLOR")
+    out(metallic, "METALLIC")
+    out(specular, "SPECULAR")
+    out(rough, "ROUGHNESS")
+    out(emissive, "EMISSIVE_COLOR")
+
+    # STRICTLY ZERO WPO: MP_WORLD_POSITION_OFFSET is NOT connected!
+    save_mat(mat, nanite=True, ism=True)
+    return mat
+
+
+# ==============================================================================
 # 2. M_TrackUnderstory — Zero-WPO Opaque 3D Forest Understory (Fern / Shrub / Duff)
 # ==============================================================================
 def build_understory_master(weather_mpc):
@@ -376,6 +518,11 @@ return SSSCol * isLeaf * smoothstep(0.24, 0.94, h);
 
 
 def main():
+    if os.environ.get("TOUR_ONLY_LIVE_CIRCUIT") == "1":
+        build_marshal_led_dynamic_master()
+        u.log("TrackWave3Materials: built M_MarshalLED_Dynamic only (TOUR_ONLY_LIVE_CIRCUIT=1).")
+        return
+
     weather_mpc = load_asset_req("/Game/Rendering/MPC_TourWeather")
     m_arch = load_asset_req(f"{DEST_MAT}/M_TrackArchWeatheredBase")
     t_conc_n = load_asset_req(f"{PBR}/T_PBR_ConcreteFormwork_Normal")
@@ -387,6 +534,7 @@ def main():
 
     atlas_tex = import_corner_atlas()
     build_corner_sign_master(atlas_tex, weather_mpc)
+    build_marshal_led_dynamic_master()
     m_under = build_understory_master(weather_mpc)
 
     # ------------------------------------------------------------------

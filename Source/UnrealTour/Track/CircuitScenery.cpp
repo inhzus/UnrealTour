@@ -2,6 +2,8 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
 #include "CircuitVerge.h"
+#include "TourTrack.h"
+#include "TourTrackLiveSignals.h"
 #include "TourTrackSceneryCommon.h"
 #include "Async/ParallelFor.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -64,6 +66,7 @@ struct FRoadside
     // P1.2 FIA Silverstone trackside micro-furniture & P1.3 3D British hedgerows
     TArray<FTransform> BrakeBoards150, BrakeBoards100, BrakeBoards50;
     TArray<FTransform> TyreConveyorBelts, MarshalLEDPanels, PitWallStands;
+    TArray<float> MarshalLEDPanelStationsM;
     TArray<FTransform> PitSpeedSigns, StartLightPods, ArmcoPosts, DrainageGrates;
     TArray<FTransform> Hedgerows, ApexMarkers;
     // Wave 2A FIA non-trademarked trackside Armco sponsor boards (4 rotating strips)
@@ -281,7 +284,17 @@ struct FRoadside
         BatchProp(TEXT("/Game/Track/SM_TrafficCone.SM_TrafficCone"), ApexMarkers, false, 24000, 38000, false, false);
         // P1.2 FIA Silverstone micro-furniture (Nanite ISM batched, zero Chaos collision overhead)
         BatchNanite(TEXT("/Game/Track/Furniture/SM_TyreConveyorBelt.SM_TyreConveyorBelt"), TyreConveyorBelts, true, 90000, 120000, false, false);
-        BatchNanite(TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"), MarshalLEDPanels, true, 90000, 120000, false, false);
+        if (ATourTrack* TrackOwner = (Parent ? Cast<ATourTrack>(Parent->GetOwner()) : nullptr))
+        {
+            TourTrackLiveSignals::PublishDynamicMarshalPanelsISM(
+                *TrackOwner, Parent,
+                TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"),
+                MarshalLEDPanels, MarshalLEDPanelStationsM, 90000, 120000, TEXT("SilverstoneScenery"));
+        }
+        else
+        {
+            BatchNanite(TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"), MarshalLEDPanels, true, 90000, 120000, false, false);
+        }
         BatchNanite(TEXT("/Game/Track/Furniture/SM_PitWallStand.SM_PitWallStand"), PitWallStands, true, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_PitSpeedSign_80.SM_PitSpeedSign_80"), PitSpeedSigns, true, 70000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/Furniture/SM_StartLightPod.SM_StartLightPod"), StartLightPods, true, 0, 0, false, false);
@@ -1129,6 +1142,7 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         const FVector Pos = GroundAt(Course.Offset(K, double(OuterSide) * (Wall + 145.0), 0.0), FieldHeight - 1.0);
         const double Yaw = Course.Along(K).Rotation().Yaw + double(OuterSide) * 14.0;
         Plants.MarshalLEDPanels.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
+        Plants.MarshalLEDPanelStationsM.Add(float(PanelM));
     }
 
     // 3. Track 1.0 Wave 2 Silverstone Hamilton Straight & Venue Architectural Upgrades:

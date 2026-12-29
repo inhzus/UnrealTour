@@ -3,6 +3,7 @@
 #include "SuzukaCircuitBuilder.h"
 #include "SuzukaSurveyMeta.h"
 #include "TourTrack.h"
+#include "TourTrackLiveSignals.h"
 #include "TourTrackSceneryCommon.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -126,6 +127,7 @@ void BuildSuzukaScenery(
 
     TArray<FTransform> Brake150, Brake100, Brake50;
     TArray<FTransform> TyreBelts, MarshalLEDs, MarshalHuts, PitWallStands, PitSpeedSigns;
+    TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens, CatchFences;
     TArray<FTransform> FerrisWheels, PitBuildings, ControlTowers, MainStands, BankStands;
     TArray<FTransform> StartGantries, BridgeArches;
@@ -229,6 +231,7 @@ void BuildSuzukaScenery(
             Pos.Z = FMath::Max(Pos.Z, TerZ - 12.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw + double(OuterSide) * 14.0;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            MarshalLEDStationsM.Add(float(PanelM));
 
             // Place a trackside FIA Marshal Shelter Hut at every 2nd corner behind the outer barrier
             if ((Bi % 2) == 0)
@@ -260,6 +263,7 @@ void BuildSuzukaScenery(
             Pos.Z = FMath::Max(Pos.Z, TerZ - 12.0);
             const double Yaw = Survey.Along2D(Row).Rotation().Yaw + double(Side) * 14.0;
             MarshalLEDs.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            MarshalLEDStationsM.Add(float(P[0]));
         }
     }
 
@@ -1222,7 +1226,10 @@ void BuildSuzukaScenery(
 
     // Trackside FIA Micro-Furniture (Static Nanite ISM, zero Chaos collision cost)
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaTyreConveyorBelt.SM_SuzukaTyreConveyorBelt"),       TyreBelts,      true,  90000, 130000, false, false);
-    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaMarshalLEDPanel.SM_SuzukaMarshalLEDPanel"),         MarshalLEDs,    true,  95000, 135000, false, false);
+    TourTrackLiveSignals::PublishDynamicMarshalPanelsISM(
+        Track, VisualRoot,
+        TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaMarshalLEDPanel.SM_SuzukaMarshalLEDPanel"),
+        MarshalLEDs, MarshalLEDStationsM, 95000, 135000, TEXT("SuzukaScenery"));
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaMarshalHut.SM_SuzukaMarshalHut"),                   MarshalHuts,    true, 110000, 150000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaPitWallStand.SM_SuzukaPitWallStand"),               PitWallStands,  true,      0,      0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaPitSpeedSign_80.SM_SuzukaPitSpeedSign_80"),         PitSpeedSigns,  true,  75000, 105000, false, false);

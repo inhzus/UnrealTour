@@ -1751,7 +1751,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Axle.RightFyN=Power.Wheel[1].LateralN;
             Axle.RightAlignTorqueNm=Power.Wheel[1].AlignTorqueNm;
             Axle.MeanSlipAngleRad=.5*(Result.Tires[0].SlipAngleRad+Result.Tires[1].SlipAngleRad);
-            TourSteering::FEpsParams EpsParams;
+            const TourSteering::FEpsParams EpsParams = TourSteering::FEpsParams::ForVehicle(ActiveVehicleId);
             const auto Ffb=TourSteering::FeedbackFromFrontAxle(Axle,SteerGeo,State.V.Size2D(),EpsParams);
             double RimTorqueNm=Ffb.SteeringWheelTorqueNm;
             // Option B: lateral gravel berm plowing resistance on turned front wheels

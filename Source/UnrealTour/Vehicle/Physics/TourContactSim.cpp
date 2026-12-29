@@ -1889,7 +1889,10 @@ class FTourContactBatchCallback final
                         FTourFfbSnapshot Snap{};
                         const double NowS = FPlatformTime::Seconds();
                         Snap.TimestampS = NowS;
-                        Snap.FfbPeakTorqueNm = TourSteering::DefaultFfbPeakTorqueNm;
+                        const ETourVehicleId FfbVehicleId = State.Vehicle.Profile.bGT3()
+                            ? State.Vehicle.Profile.VehicleId
+                            : ETourVehicleId::Su7Ultra;
+                        Snap.FfbPeakTorqueNm = TourSteering::FEpsParams::ForVehicle(FfbVehicleId).FfbPeakTorqueNm;
                         Snap.Gain = In.FfbGain;
                         Snap.Damping = In.FfbDamping;
                         Snap.bActive = In.bFfbActive ? 1 : 0;

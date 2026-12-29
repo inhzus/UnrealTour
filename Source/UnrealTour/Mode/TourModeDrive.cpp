@@ -1767,7 +1767,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     if (!Scheduled) Body->SetWheelSpinSpeeds(CornerSpinRates);
     if (bUltra)
     {
-        const TourSteering::FEpsParams EpsParams;
+        const TourSteering::FEpsParams EpsParams = TourSteering::FEpsParams::ForVehicle(
+            bGT3 ? CarSpec.Model : ETourVehicleId::Su7Ultra);
         double BaseTorqueNm = 0.;
         double BaseNorm = 0.;
         if (Scheduled && TireState.bSteeringActive && !bPhysicsCompat)

@@ -33,6 +33,94 @@ namespace
     {
         return FMath::IsFinite(Value) ? Value : Fallback;
     }
+
+    // Physics 1.2 compile-time drive mode preset POD table (indexed by EDriveMode).
+    struct FDriveModePresetSpec
+    {
+        EDriveMode Mode;
+        double ThrottleMapMin;
+        double TorqueScale;
+        double RegenStrength;
+        bool bLaunchEnabled;
+        double TcLevel;
+        double TcTargetSlipRatio;
+        double VectorLevel;
+        double LaunchRampSeconds;
+        double LaunchInitialScale;
+        double LaunchTargetSlipRatio;
+        double LaunchAbortSlipRatio;
+        FDifferentialConfig::EMode FrontDiffMode;
+        FDifferentialConfig::EMode RearDiffMode;
+    };
+
+    inline constexpr FDriveModePresetSpec DriveModePresetTable[5] = {
+        // Comfort [Tuned]
+        { EDriveMode::Comfort, .50, 1.,  .65, true,  .75, .09, .50, 1.4, .55, .09, .32,
+          FDifferentialConfig::EMode::Open, FDifferentialConfig::EMode::Lsd },
+        // Sport [Tuned]
+        { EDriveMode::Sport,   .35, 1.,  .85, true,  .45, .10, .40,  .8, .65, .10, .38,
+          FDifferentialConfig::EMode::Open, FDifferentialConfig::EMode::Lsd },
+        // Race [Tuned]
+        { EDriveMode::Race,    .25, 1.,  1.,  true,  .20, .12, .30,  .5, .75, .12, .45,
+          FDifferentialConfig::EMode::Open, FDifferentialConfig::EMode::Vectoring },
+        // Wet [Tuned]
+        { EDriveMode::Wet,     .65, .85, .45, false, .90, .07, .60, 2.0, .35, .07, .28,
+          FDifferentialConfig::EMode::Open, FDifferentialConfig::EMode::Lsd },
+        // Off (neutral/unassisted; identical to production calibration) [Real]
+        { EDriveMode::Off,     .4,  1.,  1.,  false, 0.,  .10, 0.,  0.,  1.,  .10, .35,
+          FDifferentialConfig::EMode::Open, FDifferentialConfig::EMode::Open },
+    };
+
+    // Single-motor EV reference powertrain constants [Estimated]
+    namespace SingleMotorEvSpec
+    {
+        inline constexpr double JoulesPerKwh = 3600000.;
+        inline constexpr double PackKwh = 60.;                 // kWh
+        inline constexpr double RatedW = 120000.;              // W
+        inline constexpr double PeakW = 260000.;               // W
+        inline constexpr double BurstDurationS = 10.;          // s
+        inline constexpr double PeakRegenW = 120000.;          // W
+        inline constexpr double PeakRegenG = .25;              // g
+        inline constexpr double RedlineRpm = 18000.;           // RPM
+        inline constexpr double FixedReduction = 9.0;          // dimensionless
+        inline constexpr double LsdPreloadNm = 40.;            // N*m
+        inline constexpr double LsdPowerLock = .30;            // dimensionless
+        inline constexpr double LsdCoastLock = .20;            // dimensionless
+        inline constexpr double LsdLockCapNm = 600.;           // N*m
+        inline constexpr FTorquePoint CurveKnots[7] = {
+            { 0., 350. }, { 3000., 350. }, { 6000., 350. }, { 9000., 230. },
+            { 12000., 175. }, { 15000., 130. }, { 18000., 0. }
+        };
+    }
+
+    // Generalized 6-speed GT ICE reference powertrain constants [Estimated]
+    namespace Gt6SpeedSpec
+    {
+        inline constexpr double RedlineRpm = 8000.;            // RPM
+        inline constexpr double LsdPreloadNm = 50.;            // N*m
+        inline constexpr double LsdPowerLock = .35;            // dimensionless
+        inline constexpr double LsdCoastLock = .25;            // dimensionless
+        inline constexpr double LsdLockCapNm = 900.;           // N*m
+        inline constexpr double LsdViscousNmPerRadS = 25.;     // N*m/(rad/s)
+        inline constexpr double GearRatios[6] = { 3.2, 2.1, 1.55, 1.20, .97, .80 };
+        inline constexpr double FinalDrive = 3.9;              // dimensionless
+        inline constexpr double UpRpm = 7300.;                 // RPM
+        inline constexpr double DownRpm = 3600.;               // RPM
+        inline constexpr double MinShiftIntervalS = .25;       // s
+        inline constexpr double ShiftCutS = .10;               // s
+        inline constexpr double EngageS = .08;                 // s
+        inline constexpr double EngageStartScale = .30;        // dimensionless
+        inline constexpr double RevMatchS = .16;               // s
+        inline constexpr double RevMatchTorqueNm = 240.;       // N*m
+        inline constexpr double RevMatchGainNmPerRpm = .35;    // N*m/RPM
+        inline constexpr double RevMatchTargetRatio = .95;     // dimensionless
+        inline constexpr double NonLimitingEnergyJ = 1.e12;    // J
+        inline constexpr double NonLimitingPowerW = 1.e9;      // W
+        inline constexpr FTorquePoint CurveKnots[8] = {
+            { 800., 380. }, { 2500., 520. }, { 4000., 610. }, { 5500., 660. },
+            { 6500., 640. }, { 7200., 560. }, { 7800., 420. }, { 8000., 0. }
+        };
+    }
 }
 
 // ============================================================================
@@ -77,7 +165,7 @@ void FTorqueCurve::Rebuild()
     Points.Reset();
     for (const FTorquePoint& P : Clean)
     {
-        if (Points.Num() > 0 && FMath::Abs(P.Rpm - Points.Last().Rpm) < 1.e-9)
+        if (Points.Num() > 0 && FMath::Abs(P.Rpm - Points.Last().Rpm) < Constants::EpsilonTiny)
             Points.Last().TorqueNm = FMath::Max(Points.Last().TorqueNm, P.TorqueNm);
         else
             Points.Add(P);
@@ -94,12 +182,12 @@ void FTorqueCurve::Rebuild()
         for (int32 I = 0; I < N - 1; ++I)
         {
             H[I] = Points[I + 1].Rpm - Points[I].Rpm;
-            D[I] = H[I] > 1.e-9 ? (Points[I + 1].TorqueNm - Points[I].TorqueNm) / H[I] : 0.;
+            D[I] = H[I] > Constants::EpsilonTiny ? (Points[I + 1].TorqueNm - Points[I].TorqueNm) / H[I] : 0.;
         }
         Slopes.SetNumZeroed(N);
         auto EndSlope = [](double H0, double H1, double D0, double D1)
         {
-            if (!(H0 > 1.e-9) || !(H1 > 1.e-9)) return 0.;
+            if (!(H0 > Constants::EpsilonTiny) || !(H1 > Constants::EpsilonTiny)) return 0.;
             double M = ((2. * H0 + H1) * D0 - H0 * D1) / (H0 + H1);
             if (FMath::Sign(M) != FMath::Sign(D0)) M = 0.;
             else if (FMath::Sign(D0) != FMath::Sign(D1) && FMath::Abs(M) > 3. * FMath::Abs(D0))
@@ -127,7 +215,7 @@ void FTorqueCurve::Rebuild()
         }
     }
     for (const FTorquePoint& P : Points)
-        PeakW = FMath::Max(PeakW, P.TorqueNm * P.Rpm * UE_DOUBLE_PI / 30.);
+        PeakW = FMath::Max(PeakW, P.TorqueNm * P.Rpm * Constants::RpmToRadS);
 }
 
 bool FTorqueCurve::IsValid() const
@@ -162,7 +250,7 @@ double FTorqueCurve::TorqueAt(double Rpm) const
     int32 I = 0;
     while (I < N - 2 && X > Points[I + 1].Rpm) ++I;
     const double H = Points[I + 1].Rpm - Points[I].Rpm;
-    if (!(H > 1.e-9)) return Points[I].TorqueNm;
+    if (!(H > Constants::EpsilonTiny)) return Points[I].TorqueNm;
     const double T = (X - Points[I].Rpm) / H;
     const double T2 = T * T, T3 = T2 * T;
     const double M0 = Slopes.Num() == N ? Slopes[I] : 0.;
@@ -178,7 +266,7 @@ double FTorqueCurve::TorqueAt(double Rpm) const
 double FTorqueCurve::PowerAt(double Rpm) const
 {
     if (!FMath::IsFinite(Rpm)) return 0.;
-    return TorqueAt(Rpm) * FMath::Abs(Rpm) * UE_DOUBLE_PI / 30.;
+    return TorqueAt(Rpm) * FMath::Abs(Rpm) * Constants::RpmToRadS;
 }
 
 double FTorqueCurve::MaxTorqueNm() const
@@ -198,13 +286,13 @@ double FTorqueCurve::RedlineRpm() const
 
 double FTorqueCurve::BaseRpm() const
 {
-    if (bUltraMotor) return UltraMotor.PeakW / UltraMotor.StallNm * 30. / UE_DOUBLE_PI;
+    if (bUltraMotor) return UltraMotor.PeakW / UltraMotor.StallNm * Constants::RadSToRpm;
     const double Red = RedlineRpm();
     if (!(Red > 0.) || !(PeakW > 0.)) return 0.;
-    for (int32 K = 1; K <= 200; ++K)
+    for (int32 K = 1; K <= Constants::BaseRpmSearchSteps; ++K)
     {
-        const double Rpm = Red * K / 200.;
-        if (PowerAt(Rpm) >= .99 * PeakW) return Rpm;
+        const double Rpm = Red * K / double(Constants::BaseRpmSearchSteps);
+        if (PowerAt(Rpm) >= Constants::BaseRpmPowerThresholdFrac * PeakW) return Rpm;
     }
     return Red;
 }
@@ -265,7 +353,7 @@ double StepGearbox(FShiftState& State, const FGearboxConfig& Config, double Engi
     State.SinceShiftStart += Dt;
 
     // Finish a shift once the torque cut has elapsed.
-    if (State.bShiftPending && State.CutRemaining <= 1.e-9)
+    if (State.bShiftPending && State.CutRemaining <= Constants::EpsilonTiny)
     {
         State.Gear = State.PendingGear;
         State.bShiftPending = false;
@@ -295,7 +383,7 @@ double StepGearbox(FShiftState& State, const FGearboxConfig& Config, double Engi
         Scale = FMath::Clamp(Config.CutTorqueScale, 0., 1.);
         if (State.BlipRemaining > 0.)
         {
-            const double Current = FMath::Max(1.e-9, Config.RatioForGear(State.Gear));
+            const double Current = FMath::Max(Constants::EpsilonTiny, Config.RatioForGear(State.Gear));
             const double Target = Config.RatioForGear(State.PendingGear);
             const double TargetRpm = EngineRpm * (Target / Current) * Config.RevMatchTargetRatio;
             const double Need = FMath::Max(0., TargetRpm - EngineRpm);
@@ -305,8 +393,8 @@ double StepGearbox(FShiftState& State, const FGearboxConfig& Config, double Engi
                 if (Config.RevMatchGainNmPerRpm > 0.)
                     Blip = Need * Config.RevMatchGainNmPerRpm;
                 else if (Config.RevMatchTorqueNm > 0.)
-                    Blip = Config.RevMatchTorqueNm * FMath::SmoothStep(0., 200., Need);
-                const double Cap = Config.RevMatchTorqueNm > 0. ? Config.RevMatchTorqueNm : 500.;
+                    Blip = Config.RevMatchTorqueNm * FMath::SmoothStep(0., Constants::RevMatchSmoothSpanRpm, Need);
+                const double Cap = Config.RevMatchTorqueNm > 0. ? Config.RevMatchTorqueNm : Constants::RevMatchFallbackCapNm;
                 Blip = FMath::Clamp(Blip, 0., Cap);
             }
             State.BlipTorqueNm = Blip;
@@ -326,7 +414,7 @@ double StepGearbox(FShiftState& State, const FGearboxConfig& Config, double Engi
         if (State.EngageRemaining > 0.)
         {
             const double Elapsed = FMath::Max(0., Config.EngageSeconds - State.EngageRemaining);
-            const double T = Config.EngageSeconds > 1.e-9
+            const double T = Config.EngageSeconds > Constants::EpsilonTiny
                 ? FMath::Clamp(Elapsed / Config.EngageSeconds, 0., 1.) : 1.;
             Scale = FMath::Lerp(FMath::Clamp(Config.EngageStartScale, 0., 1.), 1., FMath::SmoothStep(0., 1., T));
             State.EngageRemaining = FMath::Max(0., State.EngageRemaining - Dt);
@@ -352,8 +440,8 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
         return Out;
     const double CapL = FMath::Max(0., CapacityLeftNm);
     const double CapR = FMath::Max(0., CapacityRightNm);
-    const double Radius = FMath::Max(.05, RadiusM);
-    const double Track = FMath::Max(.05, HalfTrackM);
+    const double Radius = FMath::Max(Constants::MinWheelRadiusM, RadiusM);
+    const double Track = FMath::Max(Constants::MinHalfTrackM, HalfTrackM);
     const double T = TotalTorqueNm;
     const double BaseTorque = .5 * T;
     const double SpeedDiff = SpeedLeftRadPerSec - SpeedRightRadPerSec;
@@ -365,7 +453,7 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
         // Equal torque to both wheels, limited by the lower-grip wheel.
         const double Mag = FMath::Min(FMath::Abs(BaseTorque), FMath::Min(CapL, CapR));
         Out.TorqueLeftNm = Out.TorqueRightNm = FMath::Sign(T) * Mag;
-        Out.bCapped = FMath::Abs(Out.TorqueLeftNm + Out.TorqueRightNm - T) > 1.e-9;
+        Out.bCapped = FMath::Abs(Out.TorqueLeftNm + Out.TorqueRightNm - T) > Constants::EpsilonTiny;
         break;
     }
     case FDifferentialConfig::EMode::Lsd:
@@ -374,8 +462,12 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
         double Lock = FMath::Max(0., Config.PreloadNm) + Ramp * FMath::Abs(T)
             + FMath::Max(0., Config.ViscousNmPerRadPerSec) * FMath::Abs(SpeedDiff);
         if (Config.LockingTorqueCapNm > 0.) Lock = FMath::Min(Lock, Config.LockingTorqueCapNm);
-        const double Ref = FMath::Max(1.e-6, Config.LockSpeedRefRadPerSec);
-        const double Dir = FMath::Clamp(SpeedDiff / Ref, -1., 1.);
+        const double Ref = FMath::Max(Constants::EpsilonSmall, Config.LockSpeedRefRadPerSec);
+        // Physics 1.2 Pillar 2A: C^infinity tanh engagement when enabled (GT3 Drexler LSD),
+        // keeping legacy C^0 Clamp(SpeedDiff / Ref, -1, 1) bit-identical when false.
+        const double Dir = Config.bSmoothEngagementTanh
+            ? FMath::Tanh(SpeedDiff / Ref)
+            : FMath::Clamp(SpeedDiff / Ref, -1., 1.);
         // Faster wheel loses torque, slower wheel gains: the locking torque
         // opposes the speed difference.
         double TL = FMath::Clamp(BaseTorque - Lock * Dir, -CapL, CapL);
@@ -383,14 +475,14 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
         Out.TorqueLeftNm = TL;
         Out.TorqueRightNm = TR;
         Out.LockTorqueNm = .5 * FMath::Abs(TR - TL);
-        Out.bCapped = FMath::Abs(TL + TR - T) > 1.e-9;
+        Out.bCapped = FMath::Abs(TL + TR - T) > Constants::EpsilonTiny;
         break;
     }
     case FDifferentialConfig::EMode::Locked:
     {
         // Spool: equal wheel speeds, torque distributed by available capacity.
         const double Sum = CapL + CapR;
-        if (Sum > 1.e-12)
+        if (Sum > Constants::EpsilonSpoolSum)
         {
             double TR = FMath::Clamp(T * CapR / Sum, -CapR, CapR);
             double TL = FMath::Clamp(T - TR, -CapL, CapL);
@@ -398,7 +490,7 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
             Out.TorqueLeftNm = TL;
             Out.TorqueRightNm = TR;
             Out.LockTorqueNm = .5 * FMath::Abs(TR - TL);
-            Out.bCapped = FMath::Abs(TL + TR - T) > 1.e-9;
+            Out.bCapped = FMath::Abs(TL + TR - T) > Constants::EpsilonTiny;
         }
         break;
     }
@@ -413,7 +505,7 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
         Out.TorqueLeftNm = TL;
         Out.TorqueRightNm = TR;
         Out.LockTorqueNm = .5 * FMath::Abs(TR - TL);
-        Out.bCapped = FMath::Abs(TL + TR - T) > 1.e-9;
+        Out.bCapped = FMath::Abs(TL + TR - T) > Constants::EpsilonTiny;
         break;
     }
     }
@@ -434,7 +526,7 @@ FDifferentialOutput Split(const FDifferentialConfig& Config, FDifferentialState*
 void ResetEnergy(FEnergyState& State, const FEnergyConfig& Config, double InitialSoc)
 {
     State = FEnergyState();
-    State.InitialSoc = FMath::Clamp(SafeValue(InitialSoc, .96), 0., 1.);
+    State.InitialSoc = FMath::Clamp(SafeValue(InitialSoc, Constants::DefaultInitialSoc), 0., 1.);
     State.Soc = State.InitialSoc;
     State.BoostJ = Config.BurstJ;
     State.PackTempC = Config.AmbientC;
@@ -447,9 +539,9 @@ double AvailableW(const FEnergyState& State, const FEnergyConfig& Config, double
     if (!(Dt > 0.) || !FMath::IsFinite(Dt)) return 0.;
     const double Soc = FMath::Clamp(SafeValue(State.Soc, 0.), 0., 1.);
     const double Ramp = FMath::Clamp((Soc - Config.LowSocStart)
-        / FMath::Max(1.e-9, Config.LowSocFull - Config.LowSocStart), 0., 1.);
+        / FMath::Max(Constants::EpsilonTiny, Config.LowSocFull - Config.LowSocStart), 0., 1.);
     const double Peak = FMath::Lerp(Config.LowSocPeakW, Config.PeakW, Ramp)
-        * FMath::Clamp(Soc / FMath::Max(1.e-9, Config.LowSocStart), 0., 1.);
+        * FMath::Clamp(Soc / FMath::Max(Constants::EpsilonTiny, Config.LowSocStart), 0., 1.);
     const double Excess = Config.RatedW + State.BoostJ / Dt;
     const double Energy = Soc * Config.UsableJ / Dt;
     const double Derate = FMath::Clamp(Config.DischargeDerate * State.Derate, 0., 1.);
@@ -460,11 +552,11 @@ double RegenAcceptanceW(const FEnergyState& State, const FEnergyConfig& Config, 
 {
     if (!(Dt > 0.) || !FMath::IsFinite(Dt)) return 0.;
     const double Soc = FMath::Clamp(SafeValue(State.Soc, 0.), 0., 1.);
-    const double Charge = FMath::Clamp((1. - Soc) / FMath::Max(1.e-9, Config.RegenSocTaper), 0., 1.)
+    const double Charge = FMath::Clamp((1. - Soc) / FMath::Max(Constants::EpsilonTiny, Config.RegenSocTaper), 0., 1.)
         * FMath::Clamp(Config.ChargeDerate * State.ChargeDerate, 0., 1.);
     const double Power = Config.PeakRegenW * Charge;
     const double Energy = (1. - Soc) * Config.UsableJ
-        / (Dt * FMath::Max(1.e-9, Config.RegenEfficiency));
+        / (Dt * FMath::Max(Constants::EpsilonTiny, Config.RegenEfficiency));
     return FMath::Max(0., FMath::Min(Power, Energy));
 }
 
@@ -487,8 +579,8 @@ void AdvanceEnergy(FEnergyState& State, const FEnergyConfig& Config, double DcWa
             + FMath::Max(0., Config.ThermalRegenLossFrac) * State.RegenW;
         const double CoolW = FMath::Max(0., Config.PackCoolWPerK) * (State.PackTempC - Config.AmbientC);
         State.PackTempC += (HeatW - CoolW) * Dt / FMath::Max(1., Config.PackHeatCapacityJPerK);
-        const double SpanD = FMath::Max(1.e-6, Config.DerateEndC - Config.DerateStartC);
-        const double SpanR = FMath::Max(1.e-6, Config.RegenDerateEndC - Config.RegenDerateStartC);
+        const double SpanD = FMath::Max(Constants::EpsilonSmall, Config.DerateEndC - Config.DerateStartC);
+        const double SpanR = FMath::Max(Constants::EpsilonSmall, Config.RegenDerateEndC - Config.RegenDerateStartC);
         const double DriveDerate = FMath::Clamp(1. - (State.PackTempC - Config.DerateStartC) / SpanD
             * (1. - Config.DerateMin), Config.DerateMin, 1.);
         const double ChargeDerate = FMath::Clamp(1. - (State.PackTempC - Config.RegenDerateStartC) / SpanR
@@ -509,87 +601,23 @@ void AdvanceEnergy(FEnergyState& State, const FEnergyConfig& Config, double DcWa
 // ============================================================================
 FDriveModeConfig Preset(EDriveMode Mode)
 {
+    const int32 Idx = FMath::Clamp(int32(Mode), 0, 4);
+    const FDriveModePresetSpec& Spec = DriveModePresetTable[Idx];
     FDriveModeConfig M;
     M.Mode = Mode;
-    switch (Mode)
-    {
-    case EDriveMode::Off:
-        // Neutral/unassisted: identical to the production allocation.
-        M.ThrottleMapMin = .4;
-        M.TorqueScale = 1.;
-        M.RegenStrength = 1.;
-        M.bLaunchEnabled = false;
-        M.TcLevel = 0.;
-        M.TcTargetSlipRatio = .10;
-        M.VectorLevel = 0.;
-        M.LaunchRampSeconds = 0.;
-        M.LaunchInitialScale = 1.;
-        M.LaunchTargetSlipRatio = .10;
-        M.LaunchAbortSlipRatio = .35;
-        M.FrontDiffMode = FDifferentialConfig::EMode::Open;
-        M.RearDiffMode = FDifferentialConfig::EMode::Open;
-        break;
-    case EDriveMode::Race:
-        M.ThrottleMapMin = .25;
-        M.TorqueScale = 1.;
-        M.RegenStrength = 1.;
-        M.bLaunchEnabled = true;
-        M.TcLevel = .20;
-        M.TcTargetSlipRatio = .12;
-        M.VectorLevel = .30;
-        M.LaunchRampSeconds = .5;
-        M.LaunchInitialScale = .75;
-        M.LaunchTargetSlipRatio = .12;
-        M.LaunchAbortSlipRatio = .45;
-        M.FrontDiffMode = FDifferentialConfig::EMode::Open;
-        M.RearDiffMode = FDifferentialConfig::EMode::Vectoring;
-        break;
-    case EDriveMode::Sport:
-        M.ThrottleMapMin = .35;
-        M.TorqueScale = 1.;
-        M.RegenStrength = .85;
-        M.bLaunchEnabled = true;
-        M.TcLevel = .45;
-        M.TcTargetSlipRatio = .10;
-        M.VectorLevel = .40;
-        M.LaunchRampSeconds = .8;
-        M.LaunchInitialScale = .65;
-        M.LaunchTargetSlipRatio = .10;
-        M.LaunchAbortSlipRatio = .38;
-        M.FrontDiffMode = FDifferentialConfig::EMode::Open;
-        M.RearDiffMode = FDifferentialConfig::EMode::Lsd;
-        break;
-    case EDriveMode::Comfort:
-        M.ThrottleMapMin = .50;
-        M.TorqueScale = 1.;
-        M.RegenStrength = .65;
-        M.bLaunchEnabled = true;
-        M.TcLevel = .75;
-        M.TcTargetSlipRatio = .09;
-        M.VectorLevel = .50;
-        M.LaunchRampSeconds = 1.4;
-        M.LaunchInitialScale = .55;
-        M.LaunchTargetSlipRatio = .09;
-        M.LaunchAbortSlipRatio = .32;
-        M.FrontDiffMode = FDifferentialConfig::EMode::Open;
-        M.RearDiffMode = FDifferentialConfig::EMode::Lsd;
-        break;
-    case EDriveMode::Wet:
-        M.ThrottleMapMin = .65;
-        M.TorqueScale = .85;
-        M.RegenStrength = .45;
-        M.bLaunchEnabled = false;
-        M.TcLevel = .90;
-        M.TcTargetSlipRatio = .07;
-        M.VectorLevel = .60;
-        M.LaunchRampSeconds = 2.0;
-        M.LaunchInitialScale = .35;
-        M.LaunchTargetSlipRatio = .07;
-        M.LaunchAbortSlipRatio = .28;
-        M.FrontDiffMode = FDifferentialConfig::EMode::Open;
-        M.RearDiffMode = FDifferentialConfig::EMode::Lsd;
-        break;
-    }
+    M.ThrottleMapMin = Spec.ThrottleMapMin;
+    M.TorqueScale = Spec.TorqueScale;
+    M.RegenStrength = Spec.RegenStrength;
+    M.bLaunchEnabled = Spec.bLaunchEnabled;
+    M.TcLevel = Spec.TcLevel;
+    M.TcTargetSlipRatio = Spec.TcTargetSlipRatio;
+    M.VectorLevel = Spec.VectorLevel;
+    M.LaunchRampSeconds = Spec.LaunchRampSeconds;
+    M.LaunchInitialScale = Spec.LaunchInitialScale;
+    M.LaunchTargetSlipRatio = Spec.LaunchTargetSlipRatio;
+    M.LaunchAbortSlipRatio = Spec.LaunchAbortSlipRatio;
+    M.FrontDiffMode = Spec.FrontDiffMode;
+    M.RearDiffMode = Spec.RearDiffMode;
     return M;
 }
 
@@ -622,7 +650,7 @@ FDrivetrainConfig FDrivetrainConfig::MakeUltraConfig(EDriveMode Mode)
     C.Gearbox.Ratios = {1.};
     C.Gearbox.FinalDrive = 1.;
     C.Gearbox.bAuto = false;
-    C.Gearbox.UpRpm = 1.e9;
+    C.Gearbox.UpRpm = Constants::InfiniteRpmSentinel;
     C.Gearbox.DownRpm = 0.;
     C.Gearbox.ShiftCutSeconds = 0.;
 
@@ -646,29 +674,29 @@ FDrivetrainConfig FDrivetrainConfig::MakeUltraConfig(EDriveMode Mode)
 
 FDrivetrainConfig FDrivetrainConfig::MakeSingleMotorEV(EDriveMode Mode)
 {
+    using namespace SingleMotorEvSpec;
     FDrivetrainConfig C;
     C.Gearbox.Ratios = {1.};
     C.Gearbox.FinalDrive = 1.;
     C.Gearbox.bAuto = false;
-    C.Energy.UsableJ = 60. * 3600000.;
-    C.Energy.RatedW = 120000.;
-    C.Energy.PeakW = 260000.;
-    C.Energy.BurstJ = (C.Energy.PeakW - C.Energy.RatedW) * 10.;
-    C.Energy.PeakRegenW = 120000.;
-    C.Energy.PeakRegenG = .25;
+    C.Energy.UsableJ = PackKwh * JoulesPerKwh;
+    C.Energy.RatedW = RatedW;
+    C.Energy.PeakW = PeakW;
+    C.Energy.BurstJ = (C.Energy.PeakW - C.Energy.RatedW) * BurstDurationS;
+    C.Energy.PeakRegenW = PeakRegenW;
+    C.Energy.PeakRegenG = PeakRegenG;
 
-    FTorqueCurve Curve = FTorqueCurve::FromPoints({
-        {0., 350.}, {3000., 350.}, {6000., 350.}, {9000., 230.},
-        {12000., 175.}, {15000., 130.}, {18000., 0.}}, 18000.);
+    TArray<FTorquePoint> Knots(CurveKnots, UE_ARRAY_COUNT(CurveKnots));
+    FTorqueCurve Curve = FTorqueCurve::FromPoints(Knots, RedlineRpm);
     FMotorUnit Rear;
     Rear.Motor.Curve = Curve;
-    Rear.Motor.FixedReduction = 9.0;
+    Rear.Motor.FixedReduction = FixedReduction;
     Rear.WheelMask = (1 << 2) | (1 << 3);
     Rear.Diff.Mode = FDifferentialConfig::EMode::Lsd;
-    Rear.Diff.PreloadNm = 40.;
-    Rear.Diff.PowerLock = .30;
-    Rear.Diff.CoastLock = .20;
-    Rear.Diff.LockingTorqueCapNm = 600.;
+    Rear.Diff.PreloadNm = LsdPreloadNm;
+    Rear.Diff.PowerLock = LsdPowerLock;
+    Rear.Diff.CoastLock = LsdCoastLock;
+    Rear.Diff.LockingTorqueCapNm = LsdLockCapNm;
     C.Motors.Add(Rear);
     ApplyMode(C, Mode);
     return C;
@@ -676,41 +704,41 @@ FDrivetrainConfig FDrivetrainConfig::MakeSingleMotorEV(EDriveMode Mode)
 
 FDrivetrainConfig FDrivetrainConfig::MakeGT6Speed(EDriveMode Mode)
 {
+    using namespace Gt6SpeedSpec;
     FDrivetrainConfig C;
     // Naturally aspirated 4.0 L flat-six style curve: ~380 kW at 5500 rpm.
-    FTorqueCurve Curve = FTorqueCurve::FromPoints({
-        {800., 380.}, {2500., 520.}, {4000., 610.}, {5500., 660.},
-        {6500., 640.}, {7200., 560.}, {7800., 420.}, {8000., 0.}}, 8000.);
+    TArray<FTorquePoint> Knots(CurveKnots, UE_ARRAY_COUNT(CurveKnots));
+    FTorqueCurve Curve = FTorqueCurve::FromPoints(Knots, RedlineRpm);
     FMotorUnit Rear;
     Rear.Motor.Curve = Curve;
     Rear.Motor.FixedReduction = 1.;
     Rear.WheelMask = (1 << 2) | (1 << 3);
     Rear.Diff.Mode = FDifferentialConfig::EMode::Lsd;
-    Rear.Diff.PreloadNm = 50.;
-    Rear.Diff.PowerLock = .35;
-    Rear.Diff.CoastLock = .25;
-    Rear.Diff.LockingTorqueCapNm = 900.;
-    Rear.Diff.ViscousNmPerRadPerSec = 25.;
+    Rear.Diff.PreloadNm = LsdPreloadNm;
+    Rear.Diff.PowerLock = LsdPowerLock;
+    Rear.Diff.CoastLock = LsdCoastLock;
+    Rear.Diff.LockingTorqueCapNm = LsdLockCapNm;
+    Rear.Diff.ViscousNmPerRadPerSec = LsdViscousNmPerRadS;
     C.Motors.Add(Rear);
-    C.Gearbox.Ratios = {3.2, 2.1, 1.55, 1.20, .97, .80};
-    C.Gearbox.FinalDrive = 3.9;
+    C.Gearbox.Ratios = TArray<double>(GearRatios, UE_ARRAY_COUNT(GearRatios));
+    C.Gearbox.FinalDrive = FinalDrive;
     C.Gearbox.bAuto = true;
-    C.Gearbox.UpRpm = 7300.;
-    C.Gearbox.DownRpm = 3600.;
-    C.Gearbox.MinShiftIntervalSeconds = .25;
-    C.Gearbox.ShiftCutSeconds = .10;
+    C.Gearbox.UpRpm = UpRpm;
+    C.Gearbox.DownRpm = DownRpm;
+    C.Gearbox.MinShiftIntervalSeconds = MinShiftIntervalS;
+    C.Gearbox.ShiftCutSeconds = ShiftCutS;
     C.Gearbox.CutTorqueScale = 0.;
-    C.Gearbox.EngageSeconds = .08;
-    C.Gearbox.EngageStartScale = .30;
-    C.Gearbox.RevMatchSeconds = .16;
-    C.Gearbox.RevMatchTorqueNm = 240.;
-    C.Gearbox.RevMatchGainNmPerRpm = .35;
-    C.Gearbox.RevMatchTargetRatio = .95;
+    C.Gearbox.EngageSeconds = EngageS;
+    C.Gearbox.EngageStartScale = EngageStartScale;
+    C.Gearbox.RevMatchSeconds = RevMatchS;
+    C.Gearbox.RevMatchTorqueNm = RevMatchTorqueNm;
+    C.Gearbox.RevMatchGainNmPerRpm = RevMatchGainNmPerRpm;
+    C.Gearbox.RevMatchTargetRatio = RevMatchTargetRatio;
     // Internal-combustion: make the battery budget non-limiting.
-    C.Energy.UsableJ = 1.e12;
-    C.Energy.RatedW = 1.e9;
-    C.Energy.PeakW = 1.e9;
-    C.Energy.BurstJ = 1.e9;
+    C.Energy.UsableJ = NonLimitingEnergyJ;
+    C.Energy.RatedW = NonLimitingPowerW;
+    C.Energy.PeakW = NonLimitingPowerW;
+    C.Energy.BurstJ = NonLimitingPowerW;
     C.Energy.AuxW = 0.;
     C.Energy.PeakRegenW = 0.;
     C.Energy.PeakRegenG = 0.;
@@ -751,11 +779,11 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
     FDrivetrainOutput Out;
     if (!State.bInitialized)
     {
-        const double Initial = FMath::Clamp(SafeValue(State.Energy.Soc, .96), 0., 1.);
+        const double Initial = FMath::Clamp(SafeValue(State.Energy.Soc, Constants::DefaultInitialSoc), 0., 1.);
         State.Reset(Config, Initial);
     }
     const double Dt = Input.Dt;
-    const double Radius = FMath::Max(.05, SafeValue(Config.WheelRadius, FSpec::Radius));
+    const double Radius = FMath::Max(Constants::MinWheelRadiusM, SafeValue(Config.WheelRadius, FSpec::Radius));
     if (!(Dt > 0.) || !FMath::IsFinite(Dt))
     {
         Out.Gear = State.Shift.Gear;
@@ -785,11 +813,11 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         const double G = WI.MeanGripN >= 0. ? SafeValue(WI.MeanGripN, 0.)
             : TourUltra::Grip(Load, WI.bAsphalt);
         GripN[I] = G * GripScale;
-        Qy[I] = -SlipAngle / FMath::Max(1.e-6, Config.PeakSlipAngleRad);
+        Qy[I] = -SlipAngle / FMath::Max(Constants::EpsilonSmall, Config.PeakSlipAngleRad);
         Capacity[I] = GripN[I] * TourUltra::LongitudinalLimit(Qy[I]);
         Compliance[I] = Config.PeakSlipRatio * FMath::Abs(SpeedW[I]) / FMath::Max(1., GripN[I]);
-        Direction[I] = FMath::Clamp(SpeedW[I] / .6, -1., 1.);
-        const double BrakeFraction = SpeedW[I] < -.1 ? FMath::Max(Stop, Gas) : Stop;
+        Direction[I] = FMath::Clamp(SpeedW[I] / Constants::WheelDirectionRampSpeedMps, -1., 1.);
+        const double BrakeFraction = SpeedW[I] < Constants::DefaultReverseSpeedMps ? FMath::Max(Stop, Gas) : Stop;
         const double BrakeCapacity = (I < 2 ? Config.BrakeTorqueFrontNm : Config.BrakeTorqueRearNm) / Radius;
         BrakeN[I] = Direction[I] * FMath::Min(BrakeFraction * BrakeCapacity, Capacity[I]);
         RollingN[I] = Direction[I] * FMath::Min(Config.Crr * Load, Capacity[I] - FMath::Abs(BrakeN[I]));
@@ -810,8 +838,8 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
     if (PrimaryCount > 0) PrimarySpeed /= PrimaryCount;
     const double PrimaryRed = NumUnits > 0 ? Config.Motors[PrimaryUnit].Motor.FixedReduction
         * Config.Gearbox.FinalDrive * Config.Gearbox.RatioForGear(State.Shift.Gear) : 1.;
-    const double EngineRpmBefore = FMath::Abs(PrimarySpeed) * FMath::Max(1.e-9, PrimaryRed)
-        * 30. / (UE_DOUBLE_PI * Radius);
+    const double EngineRpmBefore = FMath::Abs(PrimarySpeed) * FMath::Max(Constants::EpsilonTiny, PrimaryRed)
+        * Constants::RadSToRpm / Radius;
     StepGearbox(State.Shift, Config.Gearbox, EngineRpmBefore, Gas, Speed, Dt);
     const double GearRatioNow = Config.Gearbox.RatioForGear(State.Shift.Gear) * Config.Gearbox.FinalDrive;
     Out.Gear = State.Shift.Gear;
@@ -824,8 +852,8 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
     const double Aux = FMath::Min(FMath::Max(0., Config.Energy.AuxW), Out.LimitW);
     const double WheelBudget = FMath::Max(0., (Out.LimitW - Aux) * Config.InverterEfficiency * Config.GearEfficiency);
     const double GasCurve = Gas * (Config.Mode.ThrottleMapMin + (1. - Config.Mode.ThrottleMapMin) * Gas);
-    const double AssistLaunch = FMath::Clamp(SafeValue(Input.Assist.LaunchScale, 1.), 0., 4.);
-    const double BaseDemand = GasCurve * FMath::Clamp(Config.Mode.TorqueScale, 0., 2.) * AssistLaunch
+    const double AssistLaunch = FMath::Clamp(SafeValue(Input.Assist.LaunchScale, 1.), 0., Constants::AssistLaunchScaleMax);
+    const double BaseDemand = GasCurve * FMath::Clamp(Config.Mode.TorqueScale, 0., Constants::ModeTorqueScaleMax) * AssistLaunch
         * FMath::Clamp(State.Shift.TorqueScale, 0., 1.);
 
     double Share[4] = {0., 0., 0., 0.};
@@ -848,7 +876,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         const double Peak = FMath::Max(0., Unit.Motor.Curve.PeakW);
         Share[U] = Unit.ShareOverride > 0. ? Unit.ShareOverride
             : (TotalPeakW > 0. ? Peak / TotalPeakW : 1. / FMath::Max(1, NumUnits));
-        UnitReduction[U] = FMath::Max(1.e-6, Unit.Motor.FixedReduction * GearRatioNow);
+        UnitReduction[U] = FMath::Max(Constants::EpsilonSmall, Unit.Motor.FixedReduction * GearRatioNow);
         UnitFactor[U] = UnitReduction[U] * Config.GearEfficiency / (Radius * UnitN[U]);
         double BaseSpeed = 0., Slope = 0.;
         for (int32 K = 0; K < UnitN[U]; ++K)
@@ -860,7 +888,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         Slope /= UnitN[U];
         UnitBaseSpeed[U] = BaseSpeed;
         UnitSlope[U] = Slope;
-        const double BaseRpm = FMath::Abs(BaseSpeed) * UnitReduction[U] * 30. / (UE_DOUBLE_PI * Radius);
+        const double BaseRpm = FMath::Abs(BaseSpeed) * UnitReduction[U] * Constants::RadSToRpm / Radius;
         const double Factor = UnitFactor[U];
         // Per-wheel force the motor/pedal request would make at this speed,
         // before traction capacity or TC cuts.
@@ -881,7 +909,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         State.Launch.Reset();
     }
     else if (!State.Launch.bActive && !State.Launch.bAborted && Gas >= LC.MinPedal
-        && Brake <= .05 && Speed < LC.MaxSpeedMps)
+        && Brake <= Constants::LaunchBrakeReleaseMax && Speed < LC.MaxSpeedMps)
     {
         State.Launch.bActive = true;
         State.Launch.Timer = 0.;
@@ -892,7 +920,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
     if (State.Launch.bActive)
     {
         State.Launch.Timer += Dt;
-        const double T = LC.RampSeconds > 1.e-9 ? FMath::Clamp(State.Launch.Timer / LC.RampSeconds, 0., 1.) : 1.;
+        const double T = LC.RampSeconds > Constants::EpsilonTiny ? FMath::Clamp(State.Launch.Timer / LC.RampSeconds, 0., 1.) : 1.;
         State.Launch.Scale = FMath::Lerp(LC.InitialTorqueScale, 1., FMath::SmoothStep(0., 1., T));
         State.Launch.Stage = int32(T >= 1. ? ELaunchStage::Full : ELaunchStage::Ramping);
         if (MaxRawSlip > LC.AbortSlipRatio)
@@ -907,7 +935,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
             }
         }
         else State.Launch.AbortTimer = 0.;
-        if (State.Launch.bActive && (Speed >= LC.MaxSpeedMps || Gas < .2 || Brake > .05))
+        if (State.Launch.bActive && (Speed >= LC.MaxSpeedMps || Gas < Constants::LaunchMinGasContinue || Brake > Constants::LaunchBrakeReleaseMax))
         {
             State.Launch.bActive = false;
             State.Launch.Stage = Speed >= LC.MaxSpeedMps ? int32(ELaunchStage::Completed) : int32(ELaunchStage::Inactive);
@@ -940,11 +968,11 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
                 SlipEst = Config.PeakSlipRatio
                     * (BaseNomForce[U] * State.Launch.Scale * (1. - PrevCut) - BrakeN[I])
                     / FMath::Max(1., GripN[I]);
-            SlipEst = FMath::Clamp(SlipEst, -2., 5.);
+            SlipEst = FMath::Clamp(SlipEst, Constants::TcSlipEstimateMin, Constants::TcSlipEstimateMax);
             State.Tc.SlipEstimate[I] = SlipEst;
             const double Rise = FMath::Max(0., Config.Traction.CutRiseRatePerSec) * Dt;
             const double Fall = FMath::Max(0., Config.Traction.CutFallRatePerSec) * Dt;
-            if (TcLevel > 0. && Gas > .02 && Brake <= .01 && Speed > Config.Traction.MinSpeedMps)
+            if (TcLevel > 0. && Gas > Constants::TcMinGasThreshold && Brake <= Constants::TcMaxBrakeThreshold && Speed > Config.Traction.MinSpeedMps)
             {
                 // Feed-forward cut: the quasi-static slip estimate is linear
                 // in applied torque, so the exact cut that brings demand slip
@@ -953,7 +981,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
                 // the feedback aggressiveness.
                 const double RawSlipDrive = Config.PeakSlipRatio
                     * (BaseNomForce[U] * State.Launch.Scale - BrakeN[I]) / FMath::Max(1., GripN[I]);
-                const double FeedForward = RawSlipDrive > TcTarget && RawSlipDrive > 1.e-6
+                const double FeedForward = RawSlipDrive > TcTarget && RawSlipDrive > Constants::EpsilonSmall
                     ? 1. - TcTarget / RawSlipDrive : 0.;
                 const double Error = SlipEst - TcTarget;
                 double& Integral = State.Tc.Integral[I];
@@ -1005,7 +1033,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         // right single-wheel motors on the same axle.
         double BiasForce = 0.;
         if (N == 1 && Config.bVectorAcrossIndependentAxles && Config.Mode.VectorLevel > 0.
-            && Gas > .01 && Brake <= .01)
+            && Gas > Constants::VectorMinGasThreshold && Brake <= Constants::VectorMaxBrakeThreshold)
         {
             const int32 W = UnitW[U][0];
             const bool bLeft = (W % 2) == 0;
@@ -1019,7 +1047,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
             if (bHasPartner)
             {
                 const double Mz = SafeValue(Input.Assist.YawMomentRequestNm, 0.) * Config.Mode.VectorLevel;
-                BiasForce = (bLeft ? 1. : -1.) * Mz / (2. * FMath::Max(.05, Config.HalfTrackM));
+                BiasForce = (bLeft ? 1. : -1.) * Mz / (2. * FMath::Max(Constants::MinHalfTrackM, Config.HalfTrackM));
             }
         }
 
@@ -1035,8 +1063,8 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         High = FMath::Max(0., High);
         double Low = 0.;
         const double ShareBudget = WheelBudget * Share[U];
-        const double RpmScale = Reduction * 30. / (UE_DOUBLE_PI * Radius);
-        for (int32 J = 0; J < 18 && High - Low > 1.e-4; ++J)
+        const double RpmScale = Reduction * Constants::RadSToRpm / Radius;
+        for (int32 J = 0; J < Constants::BisectMaxIterations && High - Low > Constants::BisectForceTolN; ++J)
         {
             const double Trial = .5 * (Low + High);
             const double TrialSpeed = FMath::Abs(BaseSpeed + Slope * Trial);
@@ -1087,7 +1115,7 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         // the combined contact, motor torque, pack acceptance, SOC taper, a
         // deceleration ceiling and a low-speed fade.
         const double RegenLimit = RegenAcceptanceW(State.Energy, Config.Energy, Dt)
-            * FMath::Clamp(Config.Mode.RegenStrength * SafeValue(Input.Assist.RegenScale, 1.), 0., 2.);
+            * FMath::Clamp(Config.Mode.RegenStrength * SafeValue(Input.Assist.RegenScale, 1.), 0., Constants::RegenStrengthScaleMax);
         Out.RegenAcceptanceW = FMath::Max(Out.RegenAcceptanceW, RegenLimit);
         const double MotorLimit = Unit.Motor.Curve.TorqueAt(Rpm) * Reduction / (Radius * N);
         const double Available = FMath::Min3(MotorLimit,
@@ -1168,8 +1196,8 @@ FDrivetrainOutput Step(FDrivetrainState& State, const FDrivetrainConfig& Config,
         State.LastSlipEstimate[I] = Out.Wheel[I].SlipRatio;
     }
     if (Brake > 0.)
-        Out.Phase = Out.RegenForceN > 1.e-6 ? EDrivePhase::Regen : EDrivePhase::Brake;
-    else if (Out.DriveForceN > 1.e-6) Out.Phase = EDrivePhase::Drive;
+        Out.Phase = Out.RegenForceN > Constants::EpsilonSmall ? EDrivePhase::Regen : EDrivePhase::Brake;
+    else if (Out.DriveForceN > Constants::EpsilonSmall) Out.Phase = EDrivePhase::Drive;
     else Out.Phase = EDrivePhase::Coast;
     return Out;
 }

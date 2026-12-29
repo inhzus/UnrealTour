@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "../TourVehicleTypes.h"
 
 // Stage 8 steering, input and driver-interface physics. Pure calculations,
 // deterministic, SI units. Provides rack/steering-wheel mapping, Ackermann
@@ -12,7 +13,7 @@ namespace TourSteering
     inline constexpr double Gt3ScrubRadiusM=-0.01644;              // [Real] m, MakeGT3() front KPI 4.236 deg (negative = self-stabilizing)
     inline constexpr double Su7MechanicalTrailM=0.01673;           // [Real] m, MakeSU7() front caster 4.160 deg, R=0.350 m
     inline constexpr double Su7ScrubRadiusM=-0.01673;              // [Real] m, MakeSU7() front KPI 4.160 deg
-    inline constexpr double DefaultSteeringRatio=13.5;             // [Real] rad/rad, Huracan GT3 EVO2 rack ratio
+    inline constexpr double DefaultSteeringRatio=13.5;             // [Real] rad/rad, SU7 Ultra EV / legacy fallback rack ratio (GT3 uses per-car 11.2-12.0)
     inline constexpr double DefaultServoTorqueLimitNm=35.0;        // [Estimated] N*m, absolute rim torque safety clamp
     inline constexpr double DefaultColumnInertiaKgM2=0.045;        // [Estimated] kg*m^2, GT3 rim + column + reflected rack/EPS rotor
     inline constexpr double DefaultColumnDampingNmsPerRad=0.35;    // [Estimated] N*m*s/rad, column bearing + rack viscous seal damping
@@ -284,6 +285,32 @@ namespace TourSteering
         double MeanSlipAngleRad=0.;
     };
 
+    // Physics 1.2 Pillar 2B: Compile-time per-car FIA GT3 electro-hydraulic power
+    // steering (EHPS) calibration table (zero runtime allocation). Eliminates
+    // 180-240 km/h high-downforce FFB flat-top clipping while keeping default
+    // FEpsParams{} 100% unchanged for SU7 Ultra EV (0xABADB4E0010E52CC) & legacy tests.
+    struct FGt3EpsProfile
+    {
+        ETourVehicleId VehicleId;
+        double AssistLowSpeed;        // dimensionless, [Real/Tuned] EHPS boost <= 10 m/s
+        double AssistHighSpeed;       // dimensionless, [Real/Tuned] EHPS boost >= 65 m/s
+        double MaxAssistTorqueNm;     // N*m, [Real/Tuned] EHPS hydraulic/motor assist ceiling at steering wheel
+        double FfbPeakTorqueNm;       // N*m, [Real/Tuned] full-scale 400 Hz FFB reference rim torque
+    };
+
+    inline constexpr FGt3EpsProfile Gt3EpsTable[5] = {
+        // Lamborghini Huracan GT3 EVO2 (11.5:1 rack, 42/58 mid-V10)
+        { ETourVehicleId::HuracanGt3,        0.80, 0.78,  86.0, 18.0 },
+        // Porsche 911 GT3 R (992) (11.5:1 rack, 39/61 rear-Flat6, 6.86 deg caster)
+        { ETourVehicleId::Porsche992Gt3R,    0.79, 0.76,  82.0, 18.0 },
+        // Mercedes-AMG GT3 Evo (11.8:1 rack, 51/49 front-mid V8)
+        { ETourVehicleId::MercedesAmgGt3Evo, 0.84, 0.82, 108.0, 18.5 },
+        // BMW M4 GT3 (12.0:1 rack, 50/50 long-WB front TT I6)
+        { ETourVehicleId::BmwM4Gt3,          0.83, 0.81, 104.0, 18.5 },
+        // McLaren 720S GT3 (11.2:1 rack, 42/58 mid-TT V8)
+        { ETourVehicleId::McLaren720SGt3,    0.81, 0.79,  90.0, 18.0 },
+    };
+
     struct FEpsParams
     {
         bool bEnabled=true;
@@ -294,6 +321,10 @@ namespace TourSteering
         double MaxAssistTorqueNm=DefaultEpsMaxAssistTorqueNm; // [Estimated] N*m soft tanh assist ceiling at steering wheel
         double FfbPeakTorqueNm=DefaultFfbPeakTorqueNm;        // [Real] N*m full-scale FFB reference (FIA GT3 rim effort)
         double ServoTorqueLimitNm=DefaultServoTorqueLimitNm;  // [Estimated] N*m absolute safety clamp
+
+        // Returns calibrated per-car EHPS parameters for all 5 FIA GT3 vehicles,
+        // and default FEpsParams{} for SU7 Ultra EV (bit-exact 0 ULP preservation).
+        static FEpsParams ForVehicle(ETourVehicleId VehicleId);
     };
 
     struct FColumnParams

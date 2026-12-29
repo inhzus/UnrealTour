@@ -193,7 +193,7 @@ namespace TourUltra
     inline constexpr double Porsche992LaunchPreloadRpm = 5300.0;      // RPM, standstill launch hold for 4.2L flat-6 [Estimated]
     inline constexpr double Porsche992LaunchClutchEngageRpm = 4800.0; // RPM, multi-plate carbon launch clutch engagement ceiling matching 6,750 RPM flat-6 torque band [Real/Tuned]
     inline constexpr double Porsche992LaunchClutchFullSpeedMps = 10.5;// m/s (37.8 km/h), 1st-gear speed where flat-6 shaft reaches ~4,100 RPM for full clutch lockup [Real/Tuned]
-    inline constexpr double Porsche992LsdLockCapNm = 680.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double Porsche992LsdLockCapNm = 680.0;           // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
 
     // [Real/Tuned] Porsche 911 GT3 R (992) dual-stage Bosch MS6.4 TC1/TC2 calibration:
     // higher exit slip target matching planted 61% rear-engine slick traction, smoother
@@ -222,7 +222,7 @@ namespace TourUltra
     inline constexpr double MercedesAmgLaunchClutchEngageRpm = 2900.0; // RPM, crisp launch clutch bite harnessing Bosch MS6.4 1st-gear torque map [Real/Tuned]
     inline constexpr double MercedesAmgLaunchClutchFullSpeedMps = 7.0; // m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
     inline constexpr double MercedesAmgFirstGearTorqueLimitNm = 565.0; // N*m, Bosch MS6.4 1st-gear torque-by-gear ceiling (475 Nm net clutch + 82 Nm crank inertia -> 13.2 kN peak slick grip) [Real/Tuned]
-    inline constexpr double MercedesAmgLsdLockCapNm = 700.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double MercedesAmgLsdLockCapNm = 700.0;           // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
     inline constexpr double MercedesAmgTcTargetSlipRatio = 0.121;      // dimensionless, crisp rear slip target for 635 Nm V8 exit drive [Real/Tuned]
     inline constexpr double MercedesAmgDefaultTc2Level = 0.45;         // dimensionless, low-tier TC2 severity [Real/Tuned]
     inline constexpr double MercedesAmgMedTc2Level = 0.62;             // dimensionless, medium-tier TC2 severity [Real/Tuned]
@@ -255,7 +255,7 @@ namespace TourUltra
     inline constexpr double BmwM4LaunchClutchEngageRpm = 3200.0;       // RPM, crisp launch clutch bite keeping twin-turbos spooled [Real/Tuned]
     inline constexpr double BmwM4LaunchClutchFullSpeedMps = 7.5;       // m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
     inline constexpr double BmwM4FirstGearTorqueLimitNm = 535.0;       // N*m, P58 Bosch MS6.4 1st-gear boost-by-gear torque ceiling (466 Nm net clutch + 63 Nm crank inertia -> 13.4 kN peak slick grip) [Real/Tuned]
-    inline constexpr double BmwM4LsdLockCapNm = 690.0;                 // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double BmwM4LsdLockCapNm = 690.0;                 // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
     inline constexpr double BmwM4TcTargetSlipRatio = 0.118;            // dimensionless, progressive long-WB exit slip target [Real/Tuned]
     inline constexpr double BmwM4DefaultTc2Level = 0.48;               // dimensionless, low-tier TC2 severity [Real/Tuned]
     inline constexpr double BmwM4MedTc2Level = 0.62;                   // dimensionless, medium-tier TC2 severity [Real/Tuned]
@@ -287,7 +287,7 @@ namespace TourUltra
     inline constexpr double McLaren720SLaunchPreloadRpm = 4800.0;      // RPM, standstill launch hold for flat-plane TT V8 [Estimated]
     inline constexpr double McLaren720SLaunchClutchEngageRpm = 5200.0; // RPM, launch clutch engagement ceiling keeping twin-scrolls spooled [Real/Tuned]
     inline constexpr double McLaren720SLaunchClutchFullSpeedMps = 12.0;// m/s, 1st-gear full launch clutch lockup speed [Real/Tuned]
-    inline constexpr double McLaren720SLsdLockCapNm = 660.0;           // N*m, mechanical clutch-pack LSD lock ceiling [Estimated]
+    inline constexpr double McLaren720SLsdLockCapNm = 660.0;           // N*m, legacy shift-tuning LSD cap constant (live Drexler LSD consumes FGt3DiffTable::LockCapNm) [Estimated]
     inline constexpr double McLaren720STcTargetSlipRatio = 0.122;      // dimensionless, agile 58% rear-weight exit slip target [Real/Tuned]
     inline constexpr double McLaren720SDefaultTc2Level = 0.46;         // dimensionless, low-tier TC2 severity [Real/Tuned]
     inline constexpr double McLaren720SMedTc2Level = 0.61;             // dimensionless, medium-tier TC2 severity [Real/Tuned]
@@ -699,6 +699,51 @@ namespace TourUltra
         }
     };
 
+    // Physics 1.2 Pillar 2A: Single-source compile-time Drexler multi-plate mechanical LSD table
+    // for all 5 FIA GT3 vehicles (zero runtime allocation). Preserves validated PreloadNm /
+    // PowerLock / CoastLock ramp values while fixing oil-bath clutch-pack viscous shear
+    // (6.0 N*m/(rad/s)), C^infinity tanh engagement reference speed (1.8-2.3 rad/s), and
+    // 2nd-gear exit locking torque ceilings (1020-1120 N*m).
+    inline constexpr double Gt3DrexlerViscousNmPerRadS = 6.0;         // N*m/(rad/s), [Real/Estimated] Drexler oil-bath carbon/sintered multi-plate viscous shear
+
+    struct FGt3DiffProfile
+    {
+        ETourVehicleId VehicleId;
+        double PreloadNm;         // N*m, [Real/Tuned] static clutch-pack preload
+        double PowerLock;         // dimensionless, [Real/Tuned] drive-side ramp lock fraction
+        double CoastLock;         // dimensionless, [Real/Tuned] overrun/trail-braking ramp lock fraction
+        double ViscousNmPerRadS;  // N*m/(rad/s), [Real/Estimated] oil-bath multi-plate viscous shear
+        double LockSpeedRefRadS;  // rad/s, [Real/Tuned] C^infinity tanh engagement reference wheel-speed diff
+        double LockCapNm;         // N*m, [Real/Estimated] clutch-pack peak locking torque ceiling
+    };
+
+    struct FGt3DiffTable
+    {
+        static constexpr int32 NumVehicles = 5;
+        static constexpr FGt3DiffProfile Entries[NumVehicles] = {
+            // Lamborghini Huracan GT3 EVO2 (42/58 mid-V10)
+            { ETourVehicleId::HuracanGt3,         90.0, 0.45, 0.60, Gt3DrexlerViscousNmPerRadS, 2.0, 1050.0 },
+            // Porsche 911 GT3 R (992) (39/61 rear-Flat6)
+            { ETourVehicleId::Porsche992Gt3R,    100.0, 0.50, 0.55, Gt3DrexlerViscousNmPerRadS, 1.8, 1120.0 },
+            // Mercedes-AMG GT3 Evo (51/49 front-mid V8)
+            { ETourVehicleId::MercedesAmgGt3Evo,  85.0, 0.42, 0.52, Gt3DrexlerViscousNmPerRadS, 2.2, 1020.0 },
+            // BMW M4 GT3 (50/50 front-TT I6)
+            { ETourVehicleId::BmwM4Gt3,           88.0, 0.44, 0.54, Gt3DrexlerViscousNmPerRadS, 2.3, 1040.0 },
+            // McLaren 720S GT3 (42/58 mid-TT V8)
+            { ETourVehicleId::McLaren720SGt3,     92.0, 0.46, 0.58, Gt3DrexlerViscousNmPerRadS, 1.9, 1060.0 },
+        };
+
+        static constexpr const FGt3DiffProfile& Find(ETourVehicleId VehicleId)
+        {
+            for (int32 I = 0; I < NumVehicles; ++I)
+            {
+                if (Entries[I].VehicleId == VehicleId)
+                    return Entries[I];
+            }
+            return Entries[0]; // Default fallback: Huracan GT3 EVO2
+        }
+    };
+
     // Per-vehicle sequential gearbox & ECU shift calibration.
     struct FShiftTuning
     {
@@ -855,9 +900,9 @@ namespace TourUltra
         double EngineInertiaKgM2 = 0.22;
         double ClutchMaxTorqueNm = 950.;
         double ReverseRatio = 2.90;
-        double LsdPreloadNm = 90.;
-        double LsdPowerLock = 0.45;
-        double LsdCoastLock = 0.60;
+        double LsdPreloadNm = FGt3DiffTable::Entries[0].PreloadNm;
+        double LsdPowerLock = FGt3DiffTable::Entries[0].PowerLock;
+        double LsdCoastLock = FGt3DiffTable::Entries[0].CoastLock;
         // Wave 1B deterministic first-order twin-turbocharger boost parameters
         // (bTurbocharged == false on all NA/EV cars -> strictly skipped with zero overhead).
         bool bTurbocharged = false;

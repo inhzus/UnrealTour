@@ -1354,8 +1354,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         constexpr double EngineOverSpeedMarginRpm=120.; // RPM, [Estimated] crankshaft numerical overspeed ceiling above redline
         constexpr double MinTurboOffBoostFrac=.50;      // dimensionless, [Real/Estimated] minimum off-boost NA torque floor
         constexpr double MinActiveShiftDurationS=1.e-4; // s, [Estimated] division guard for normalized shift phase progress
-        const double LsdLockCapNm = ShiftCfg.LsdLockCapNm;
-        constexpr double LsdViscousNmPerRadS=40.;       // N*m/(rad/s), [Estimated] LSD viscous speed-diff damping
+        const FGt3DiffProfile& DiffProf = FGt3DiffTable::Find(Prof.VehicleId);
+        const double LsdLockCapNm = DiffProf.LockCapNm;
 
         // Data-driven per-vehicle ICE full-load PCHIP torque curve (zero-alloc per-vehicle fallback).
         const FEngineTorqueCurve& TorqueCurve = ResolveEngineTorqueCurve(Prof);
@@ -1956,29 +1956,31 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             }
         }
         VS.LastAxleTorqueNm=AxleTorqueNm;
-        // [Source/Rationale] GT3 Drexler mechanical clutch-pack LSD engagement
-        // reference wheel-speed differential (rad/s): 1.5 rad/s (~0.5 m/s across
-        // rear track) gives crisp progressive locking without low-speed chatter.
-        static constexpr double Gt3LsdLockSpeedRefRadS=1.5;
+        // Physics 1.2 Pillar 2A: Per-car Drexler mechanical multi-plate LSD with
+        // real oil-bath clutch-pack viscous shear (6.0 N*m/(rad/s)) and C^infinity
+        // tanh progressive engagement across wheel-speed differential.
+        constexpr double LsdShaftCapacityGripScale = 2.0; // dimensionless, [Estimated] unclamped half-shaft torque headroom factor
+        constexpr double LsdZeroYawMomentRequestNm = 0.0; // N*m, [Real] passive mechanical LSD receives zero active yaw-moment bias
         TourDrivetrain::FDifferentialConfig LsdCfg;
         LsdCfg.Mode=TourDrivetrain::FDifferentialConfig::EMode::Lsd;
         LsdCfg.PreloadNm=Prof.LsdPreloadNm;
         LsdCfg.PowerLock=Prof.LsdPowerLock;
         LsdCfg.CoastLock=Prof.LsdCoastLock;
         LsdCfg.LockingTorqueCapNm=LsdLockCapNm;
-        LsdCfg.ViscousNmPerRadPerSec=LsdViscousNmPerRadS;
-        LsdCfg.LockSpeedRefRadPerSec=Gt3LsdLockSpeedRefRadS;
+        LsdCfg.ViscousNmPerRadPerSec=DiffProf.ViscousNmPerRadS;
+        LsdCfg.LockSpeedRefRadPerSec=DiffProf.LockSpeedRefRadS;
+        LsdCfg.bSmoothEngagementTanh=true;
         TourDrivetrain::FDifferentialState LsdState;
         const double OmegaRL=VS.bWheelDynamics&&VS.WheelDynInitialized[2] ? VS.WheelOmega[2] : C[2].SpeedMps/RearWheelRadius;
         const double OmegaRR=VS.bWheelDynamics&&VS.WheelDynInitialized[3] ? VS.WheelOmega[3] : C[3].SpeedMps/RearWheelRadius;
         // P1: pass unclamped shaft torque ceiling into TourDrivetrain::Split (instead
         // of Capacity[I]*R) so the Drexler LSD transmits true post-TC torque to each
         // rear wheel without silently pre-clamping corner-exit drive under active TC.
-        const double LsdCapL=FMath::Max(Out.Wheel[2].GripN*RearWheelRadius*2.,FMath::Abs(AxleTorqueNm));
-        const double LsdCapR=FMath::Max(Out.Wheel[3].GripN*RearWheelRadius*2.,FMath::Abs(AxleTorqueNm));
+        const double LsdCapL=FMath::Max(Out.Wheel[2].GripN*RearWheelRadius*LsdShaftCapacityGripScale,FMath::Abs(AxleTorqueNm));
+        const double LsdCapR=FMath::Max(Out.Wheel[3].GripN*RearWheelRadius*LsdShaftCapacityGripScale,FMath::Abs(AxleTorqueNm));
         const TourDrivetrain::FDifferentialOutput LsdOut=TourDrivetrain::Split(
             LsdCfg,&LsdState,AxleTorqueNm,OmegaRL,OmegaRR,
-            LsdCapL,LsdCapR,RearWheelRadius,0.,Prof.HalfTrackM);
+            LsdCapL,LsdCapR,RearWheelRadius,LsdZeroYawMomentRequestNm,Prof.HalfTrackM);
         VS.LsdLockTorqueNm=LsdOut.LockTorqueNm;
 
         const bool bReverse = (VS.Gear == -1);

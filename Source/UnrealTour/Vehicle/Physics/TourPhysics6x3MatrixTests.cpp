@@ -336,7 +336,7 @@ bool FTourPhysics6x3MatrixAuditTest::RunTest(const FString&)
             Axle.RightFyN = Res.Power.Wheel[1].LateralN;
             Axle.RightAlignTorqueNm = Res.Power.Wheel[1].AlignTorqueNm;
             Axle.MeanSlipAngleRad = 0.5 * (Res.Tires[0].SlipAngleRad + Res.Tires[1].SlipAngleRad);
-            const TourSteering::FEpsParams Eps;
+            const TourSteering::FEpsParams Eps = TourSteering::FEpsParams::ForVehicle(Id);
             const auto ExpectedFfb = TourSteering::FeedbackFromFrontAxle(Axle, ExpectedGeo, 40.0, Eps);
 
             RimTorqueByCar[I] = FMath::Abs(Res.Power.SteeringWheelTorqueNm);

@@ -624,7 +624,7 @@ bool FTourPhysicsWaveA2Test::RunTest(const FString&)
             TourSteering::FSteerGeometry OldGeo = SpecGeo;
             OldGeo.SteeringRatio = TourSteering::DefaultSteeringRatio;
 
-            TourSteering::FEpsParams Eps;
+            const TourSteering::FEpsParams Eps = TourSteering::FEpsParams::ForVehicle(Id);
             OutExpectedSpecRimNm = TourSteering::FeedbackFromFrontAxle(Axle, SpecGeo, Body.V.Size2D(), Eps).SteeringWheelTorqueNm;
             OutOldSu7RimNm = TourSteering::FeedbackFromFrontAxle(Axle, OldGeo, Body.V.Size2D(), Eps).SteeringWheelTorqueNm;
         };

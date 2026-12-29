@@ -331,9 +331,12 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestEqual(TEXT("RainVolume TranslucencySortPriority == 3 (> Backfire 2 > WetSpray 1)"), Mesh->TranslucencySortPriority, 3);
 		}
 
-		// Item 458 M6: SquallMesh & SplashMistMesh are zero-RT UTourVfxQuadMeshComponents (0.000 ms HWRT BLAS).
+		// Item 458 M6 / Item 484 Q3: SquallMesh is zero-RT UTourVfxQuadMeshComponent; legacy 200 white-W
+		// SplashMistMesh billboards are permanently retired in favor of Niagara GPU CollisionMicroSplashes.
 		TestEqual(TEXT("M6: RainVolume builds 10 distant squall sheet panels"), RainActor->GetSquallPanelCount(), SquallSheetPanelCount);
-		TestEqual(TEXT("M6: RainVolume builds 200 near-field ground+roof splash mist quads"), RainActor->GetSplashMistQuadCount(), TotalSplashMistQuads);
+		TestEqual(TEXT("Item 484 Q3: Legacy floating white-W SplashMist billboards retired (0 quads, 0 DCs)"),
+			RainActor->GetSplashMistQuadCount(), 0);
+		TestEqual(TEXT("Item 484 Q3: SplashDrawCallCount strictly 0"), RainActor->GetSplashDrawCallCount(), 0);
 		if (const UTourVfxQuadMeshComponent* SqComp = RainActor->GetSquallMeshComponent())
 		{
 			TestFalse(TEXT("M6: SquallMesh IsRayTracingRelevant() == false"), SqComp->IsRayTracingRelevant());
@@ -343,6 +346,7 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 		{
 			TestFalse(TEXT("M6: SplashMistMesh IsRayTracingRelevant() == false"), SpComp->IsRayTracingRelevant());
 			TestFalse(TEXT("M6: SplashMistMesh bVisibleInRayTracing == false"), SpComp->bVisibleInRayTracing != 0);
+			TestFalse(TEXT("Item 484 Q3: Retired SplashMistMesh stays hidden"), SpComp->IsVisible());
 		}
 	}
 

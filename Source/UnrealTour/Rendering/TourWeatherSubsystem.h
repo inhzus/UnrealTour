@@ -15,6 +15,8 @@ class ATourTrack;
 class UCameraComponent;
 class UMaterialInstanceDynamic;
 class UMaterialParameterCollection;
+class UNiagaraComponent;
+class UNiagaraSystem;
 class UProceduralMeshComponent;
 class UTourVfxQuadMeshComponent;
 
@@ -67,6 +69,25 @@ namespace TourWeather
 		inline constexpr const TCHAR* RainLensMatPath      = TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens");
 		inline constexpr const TCHAR* RainSquallMatPath    = TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets");
 		inline constexpr const TCHAR* RainSplashMatPath    = TEXT("/Game/Rendering/M_TourRainSplashMist.M_TourRainSplashMist");
+
+		// Item 484 Q3 Ultra & Q4 Wave 1 VFX asset paths (UE 5.9 native Niagara GPU rain + Lagarde 4-ch ripples):
+		inline constexpr const TCHAR* RainNiagaraSystemPath  = TEXT("/Game/UnrealTour/VFX/NS_TourRainGPU.NS_TourRainGPU");
+		inline constexpr const TCHAR* RainDropMatPath        = TEXT("/Game/UnrealTour/VFX/M_TourRainDropParticle.M_TourRainDropParticle");
+		inline constexpr const TCHAR* RainBokehMatPath       = TEXT("/Game/UnrealTour/VFX/M_TourRainBokehParticle.M_TourRainBokehParticle");
+		inline constexpr const TCHAR* RainMicroSplashMatPath = TEXT("/Game/UnrealTour/VFX/M_TourRainMicroSplash.M_TourRainMicroSplash");
+		inline constexpr const TCHAR* RainRipple4ChTexPath   = TEXT("/Game/UnrealTour/VFX/T_RainRipple_4Ch.T_RainRipple_4Ch");
+
+		// Item 484 Q3 Ultra: 20,000 active GPU particle budget @ HeavyRain Epic:
+		//   NearBokeh (2667/s * 0.60 s = 1,600) + MidRain (16500/s * 0.80 s = 13,200)
+		//   + FarCurtain (3600/s * 1.00 s = 3,600) + CollisionMicroSplashes (6667/s * 0.24 s = 1,600) = 20,000
+		inline constexpr float UltraSpawnRateNearPerSec      = 2667.0f;  // particles/s (near 1..6 m bokeh discs)
+		inline constexpr float UltraSpawnRateMidPerSec       = 16500.0f; // particles/s (mid multi-size + wake + SceneDepth)
+		inline constexpr float UltraSpawnRateFarPerSec       = 3600.0f;  // particles/s (far storm veil)
+		inline constexpr float UltraSpawnRateSplashPerSec    = 6667.0f;  // particles/s (>= 1,600 active collision micro-splashes)
+		inline constexpr int32 UltraTargetActiveGpuParticles = 20000;    // total Ultra active GPU particle budget
+		inline constexpr int32 MinCollisionMicroSplashes     = 1200;     // minimum GPU collision micro-splash count at Ultra
+		inline constexpr float AeroWakeMaxRivalDistCm        = 2800.0f;  // cm (28 m), rival aero wake tracking radius
+		inline constexpr float ShelterSearchRadiusCm         = 6500.0f;  // cm (65 m), overhead bridge shelter query radius
 
 		// Item 458 M6: Distant squall sheets (25-110 m, 1 DC) & near-field ground/car-roof splash mist (1 DC) bounds:
 		inline constexpr int32 SquallSheetPanelCount       = 10;
@@ -217,6 +238,53 @@ namespace TourWeather
 		bool bInShowroom,
 		float& OutRainLightActive,
 		float& OutHeadlightBoost);
+
+	// Item 484 Q3 Ultra: Pure quality & weather-scaled Niagara GPU particle spawn-rate resolver
+	// (strictly 0 when dry / Clear / Showroom / TopDown -> +0.00 ms; 20,000 active particles @ Epic HeavyRain).
+	struct FRainNiagaraSpawnRates
+	{
+		float NearPerSec   = 0.0f;
+		float MidPerSec    = 0.0f;
+		float FarPerSec    = 0.0f;
+		float SplashPerSec = 0.0f;
+		float WakeStrength = 0.0f;
+	};
+	UNREALTOUR_API FRainNiagaraSpawnRates ComputeRainNiagaraSpawnRates(
+		float RainIntensity,
+		TourSettings::EQualityPreset Quality,
+		bool bInShowroom,
+		bool bInCircuitShowcase,
+		bool bTopDownShowcase,
+		bool bRenderStabilityMode);
+
+	// Per-frame Niagara GPU rain parameters pushed from UTourWeatherSubsystem to ATourRainVolumeActor.
+	struct FRainNiagaraFrameParams
+	{
+		FVector CamPosCm = FVector::ZeroVector;
+		FRotator CamRot = FRotator::ZeroRotator;
+		FVector3f CamVelCmS = FVector3f::ZeroVector;
+		float CameraFovScale = 1.0f;
+		float RainIntensity = 0.0f;
+		FVector3f WindVelCmS = FVector3f::ZeroVector;
+		FLinearColor SunAndSkyTint = FLinearColor(0.45f, 0.52f, 0.62f, 1.0f);
+		float GroundZCm = 0.0f;
+		FVector HeadlightPosCm = FVector(0.0, 0.0, -50000.0);
+		FVector HeadlightDir = FVector::ForwardVector;
+		float HeadlightBoost = 1.0f;
+		FVector FocusCarPosCm = FVector(0.0, 0.0, -50000.0);
+		FVector3f FocusCarVelCmS = FVector3f::ZeroVector;
+		FVector FocusCarFwd = FVector::ForwardVector;
+		FVector FocusCarRight = FVector::RightVector;
+		FVector Rival0PosCm = FVector(0.0, 0.0, -50000.0);
+		FVector3f Rival0VelCmS = FVector3f::ZeroVector;
+		FVector Rival0Fwd = FVector::ForwardVector;
+		FVector Rival1PosCm = FVector(0.0, 0.0, -50000.0);
+		FVector3f Rival1VelCmS = FVector3f::ZeroVector;
+		FVector Rival1Fwd = FVector::ForwardVector;
+		FVector ShelterMinCm = FVector(1e9, 1e9, 1e9);
+		FVector ShelterMaxCm = FVector(-1e9, -1e9, -1e9);
+		FRainNiagaraSpawnRates SpawnRates;
+	};
 }
 
 /**
@@ -236,6 +304,7 @@ public:
 	void InitializeRainMesh();
 	void SetRainVisible(bool bVisible);
 	void SetSquallAndSplashEnabled(bool bEnableSquall, bool bEnableSplash);
+	void UpdateNiagaraRain(const TourWeather::FRainNiagaraFrameParams& Params, bool bWantRain);
 	void UpdateFrameEffects(
 		const FVector& CamPosCm,
 		const FRotator& CamRot,
@@ -251,6 +320,9 @@ public:
 		bool bWantSplash);
 
 	UProceduralMeshComponent* GetRainMeshComponent() const { return RainMesh.Get(); }
+	UNiagaraComponent* GetRainNiagaraComponent() const { return RainNiagaraComp.Get(); }
+	UNiagaraSystem* GetRainNiagaraSystem() const { return RainNiagaraSystem.Get(); }
+	bool IsUsingNiagaraGpuRain() const { return bNiagaraActive && RainNiagaraSystem != nullptr; }
 	UTourVfxQuadMeshComponent* GetSquallMeshComponent() const { return SquallMesh.Get(); }
 	UTourVfxQuadMeshComponent* GetSplashMistMeshComponent() const { return SplashMistMesh.Get(); }
 	UMaterialInstanceDynamic* GetRainMID() const { return RainMID.Get(); }
@@ -261,14 +333,16 @@ public:
 	int32 GetSplashMistQuadCount() const { return SplashMistQuadCount; }
 	int32 GetDrawCallCount() const { return (bMeshVisible && bInitialized) ? 1 : 0; }
 	int32 GetSquallDrawCallCount() const { return (bSquallVisible && bInitialized) ? 1 : 0; }
-	int32 GetSplashDrawCallCount() const { return (bSplashVisible && bInitialized) ? 1 : 0; }
-	bool IsRainVisible() const { return bMeshVisible; }
+	int32 GetSplashDrawCallCount() const { return 0; } // Legacy 200 white-W splash billboards permanently retired in Item 484 Q3
+	bool IsRainVisible() const { return bMeshVisible || bNiagaraActive; }
 
 private:
 	void InitializeSquallMesh();
-	void InitializeSplashMistMesh();
+	void InitializeNiagaraRain();
 
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> RainMesh;
+	UPROPERTY(Transient) TObjectPtr<UNiagaraComponent> RainNiagaraComp;
+	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> RainNiagaraSystem;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SquallMesh;
 	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SplashMistMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RainMID;
@@ -298,6 +372,8 @@ private:
 	int32 SquallPanelCount = 0;
 	int32 SplashMistQuadCount = 0;
 	bool bInitialized = false;
+	bool bNiagaraInitialized = false;
+	bool bNiagaraActive = false;
 	bool bMeshVisible = false;
 	bool bSquallVisible = false;
 	bool bSplashVisible = false;
@@ -427,6 +503,9 @@ private:
 	bool bVisualProofActive = false;
 	bool bVisualProofPair = false;
 	bool bVisualProofForceLightning = false;
+	bool bVisualProofForceBrake = false;
+	bool bVisualProofForceIdle = false;
+	int32 VisualProofCaptureFrameOverride = 0;
 	double VisualProofStationM = -1.0;
 	FString VisualProofOutDir;
 	FString VisualProofScenario;

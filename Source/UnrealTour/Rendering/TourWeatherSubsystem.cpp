@@ -19,6 +19,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 #include "ProceduralMeshComponent.h"
 #include "ShaderCompiler.h"
 #include "UnrealClient.h"
@@ -554,6 +556,58 @@ namespace TourWeather
 			OutHeadlightBoost = 1.0f;
 		}
 	}
+
+	FRainNiagaraSpawnRates ComputeRainNiagaraSpawnRates(
+		float RainIntensity,
+		TourSettings::EQualityPreset Quality,
+		bool bInShowroom,
+		bool bInCircuitShowcase,
+		bool bTopDownShowcase,
+		bool bRenderStabilityMode)
+	{
+		FRainNiagaraSpawnRates Out;
+		if (bInShowroom || bTopDownShowcase || !FMath::IsFinite(RainIntensity) || RainIntensity <= RainVolumeActiveThreshold)
+		{
+			// Strictly 0 when Clear / dry / Showroom / TopDown -> +0.00 ms GPU cost.
+			return Out;
+		}
+
+		const float SafeRain = FMath::Clamp(RainIntensity, 0.0f, 1.0f);
+		const float RainScale = FMath::Lerp(0.32f, 1.0f, SafeRain);
+		float QualityScale = 1.0f;
+		bool bAllowSplashes = !bInCircuitShowcase && !bRenderStabilityMode;
+		float WakeScale = 1.0f;
+		switch (Quality)
+		{
+		case TourSettings::EQualityPreset::Low:
+			QualityScale = 0.25f;
+			bAllowSplashes = false;
+			WakeScale = 0.0f;
+			break;
+		case TourSettings::EQualityPreset::Medium:
+			QualityScale = 0.42f;
+			bAllowSplashes = false;
+			WakeScale = 0.50f;
+			break;
+		case TourSettings::EQualityPreset::High:
+			QualityScale = 0.68f;
+			WakeScale = 0.85f;
+			break;
+		case TourSettings::EQualityPreset::Epic:
+		default:
+			QualityScale = 1.0f; // Option C Ultra: full 20,000 active GPU particles + wake deflection
+			WakeScale = 1.0f;
+			break;
+		}
+
+		const float TotalScale = RainScale * QualityScale;
+		Out.NearPerSec   = Constants::UltraSpawnRateNearPerSec * TotalScale;
+		Out.MidPerSec    = Constants::UltraSpawnRateMidPerSec * TotalScale;
+		Out.FarPerSec    = Constants::UltraSpawnRateFarPerSec * TotalScale;
+		Out.SplashPerSec = bAllowSplashes ? (Constants::UltraSpawnRateSplashPerSec * TotalScale) : 0.0f;
+		Out.WakeStrength = WakeScale;
+		return Out;
+	}
 }
 
 // ============================================================================
@@ -607,7 +661,30 @@ ATourRainVolumeActor::ATourRainVolumeActor()
 	SquallMesh->BoundsScale = 1000.0f;
 	SquallMesh->SetVisibility(false, false);
 
-	// Item 458 M6: Zero-RT 1-DC near-field ground & car-roof splash mist (IsRayTracingRelevant() == false).
+	// Item 484 Q3 Ultra: Native UE 5.9 GPU Niagara particle rain (20,000 Ultra particles,
+	// 3D Curl wind turbulence, aero wake deflection, SceneDepth collision + micro-splashes).
+	// Strictly bVisibleInRayTracing = false (0.000 ms HWRT BLAS) and deactivated when dry/Showroom (+0.00 ms).
+	RainNiagaraComp = CreateDefaultSubobject<UNiagaraComponent>(TEXT("NiagaraGpuRain"));
+	RainNiagaraComp->SetupAttachment(RainMesh);
+	RainNiagaraComp->SetMobility(EComponentMobility::Movable);
+	RainNiagaraComp->bAutoActivate = false;
+	RainNiagaraComp->SetCastShadow(false);
+	RainNiagaraComp->bCastContactShadow = false;
+	RainNiagaraComp->bAffectDistanceFieldLighting = false;
+	RainNiagaraComp->bAffectDynamicIndirectLighting = false;
+	RainNiagaraComp->bAffectIndirectLightingWhileHidden = false;
+	RainNiagaraComp->SetReceivesDecals(false);
+	RainNiagaraComp->bRenderInMainPass = true;
+	RainNiagaraComp->bRenderInDepthPass = false;
+	RainNiagaraComp->bVisibleInRayTracing = false;
+	RainNiagaraComp->bVisibleInRealTimeSkyCaptures = false;
+	RainNiagaraComp->TranslucencySortPriority = 3;
+	RainNiagaraComp->BoundsScale = 1000.0f;
+	RainNiagaraComp->SetVisibility(false, false);
+	RainNiagaraComp->SetComponentTickEnabled(false);
+
+	// Legacy 200 floating white-W splash mist billboard component kept hidden & retired in Item 484 Q3
+	// (superseded by 1,600+ GPU SceneDepth collision micro-splash particles inside NS_TourRainGPU).
 	SplashMistMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("NearRainSplashMist"));
 	SplashMistMesh->SetupAttachment(RainMesh);
 	SplashMistMesh->SetMobility(EComponentMobility::Movable);
@@ -620,12 +697,10 @@ ATourRainVolumeActor::ATourRainVolumeActor()
 	SplashMistMesh->bAffectDynamicIndirectLighting = false;
 	SplashMistMesh->bAffectIndirectLightingWhileHidden = false;
 	SplashMistMesh->SetReceivesDecals(false);
-	SplashMistMesh->bRenderInMainPass = true;
+	SplashMistMesh->bRenderInMainPass = false;
 	SplashMistMesh->bRenderInDepthPass = false;
 	SplashMistMesh->bVisibleInRayTracing = false;
 	SplashMistMesh->bVisibleInRealTimeSkyCaptures = false;
-	SplashMistMesh->TranslucencySortPriority = 2;
-	SplashMistMesh->BoundsScale = 1000.0f;
 	SplashMistMesh->SetVisibility(false, false);
 }
 
@@ -762,7 +837,14 @@ void ATourRainVolumeActor::InitializeRainMesh()
 
 	StreakQuadCount = NumQuads;
 	InitializeSquallMesh();
-	InitializeSplashMistMesh();
+	InitializeNiagaraRain();
+	// Legacy 200 floating white-W splash mist billboards are permanently disabled in Item 484 Q3.
+	SplashMistQuadCount = 0;
+	bSplashSectionCreated = false;
+	if (SplashMistMesh)
+	{
+		SplashMistMesh->SetVisibility(false, false);
+	}
 	bInitialized = true;
 	bMeshVisible = false;
 	bSquallVisible = false;
@@ -851,96 +933,104 @@ void ATourRainVolumeActor::InitializeSquallMesh()
 	SquallMesh->SetVisibility(false, false);
 }
 
-void ATourRainVolumeActor::InitializeSplashMistMesh()
+void ATourRainVolumeActor::InitializeNiagaraRain()
 {
 	using namespace TourWeather::Constants;
-	if (!SplashMistMesh)
+	if (bNiagaraInitialized || !RainNiagaraComp)
 	{
 		return;
 	}
-
-	const int32 NumQuads = TotalSplashMistQuads;
-	const int32 NumVerts = NumQuads * 4;
-	const int32 NumIndices = NumQuads * 6;
-
-	SplashSeeds.SetNum(NumQuads);
-	SplashVerts.SetNumZeroed(NumVerts);
-	SplashNormals.Init(FVector::UpVector, NumVerts);
-	SplashUV0.SetNumUninitialized(NumVerts);
-	SplashUV1.SetNumZeroed(NumVerts);
-	SplashColors.Init(FLinearColor(0.82f, 0.88f, 0.96f, 0.f), NumVerts);
-	SplashIndices.SetNumUninitialized(NumIndices);
-
-	uint32 Rng = 0x3C6EF372u;
-	for (int32 Q = 0; Q < NumQuads; ++Q)
+	bNiagaraInitialized = true;
+	RainNiagaraSystem = LoadObject<UNiagaraSystem>(nullptr, RainNiagaraSystemPath);
+	if (RainNiagaraSystem)
 	{
-		FSplashSeed& S = SplashSeeds[Q];
-		S.bOnCarRoof = (Q >= SplashGroundCount);
-		S.AngleRad = TourWeather::NextDetRand01(Rng) * UE_TWO_PI;
-		S.DistCm = FMath::Lerp(280.f, 2350.f, FMath::Sqrt(TourWeather::NextDetRand01(Rng)));
-		S.PhaseOffset = TourWeather::NextDetRand01(Rng);
-		S.RateHz = FMath::Lerp(2.4f, 4.6f, TourWeather::NextDetRand01(Rng));
-		if (S.bOnCarRoof)
-		{
-			// Distribute splash crowns across car hood (X: +85..+195), roof (X: -65..+55), and rear wing (X: -205..-160).
-			const float Zone = TourWeather::NextDetRand01(Rng);
-			if (Zone < 0.40f)
-			{
-				// Front hood / fenders
-				S.CarLocalOffsetCm = FVector(
-					FMath::Lerp(85.0, 195.0, TourWeather::NextDetRand01(Rng)),
-					FMath::Lerp(-78.0, 78.0, TourWeather::NextDetRand01(Rng)),
-					26.0);
-			}
-			else if (Zone < 0.82f)
-			{
-				// Cabin roof & upper glass surround
-				S.CarLocalOffsetCm = FVector(
-					FMath::Lerp(-65.0, 50.0, TourWeather::NextDetRand01(Rng)),
-					FMath::Lerp(-58.0, 58.0, TourWeather::NextDetRand01(Rng)),
-					62.0);
-			}
-			else
-			{
-				// Rear deck & GT3 rear wing mainplane
-				S.CarLocalOffsetCm = FVector(
-					FMath::Lerp(-215.0, -155.0, TourWeather::NextDetRand01(Rng)),
-					FMath::Lerp(-82.0, 82.0, TourWeather::NextDetRand01(Rng)),
-					54.0);
-			}
-			S.SizeCm = FMath::Lerp(5.5f, 9.5f, TourWeather::NextDetRand01(Rng));
-		}
-		else
-		{
-			S.SizeCm = FMath::Lerp(9.0f, 16.5f, TourWeather::NextDetRand01(Rng));
-		}
+		RainNiagaraComp->SetAsset(RainNiagaraSystem);
+		RainNiagaraComp->bVisibleInRayTracing = false;
+		RainNiagaraComp->SetCastShadow(false);
+		RainNiagaraComp->SetVisibility(false, false);
+		RainNiagaraComp->SetComponentTickEnabled(false);
+	}
+}
 
-		const int32 V = Q * 4;
-		SplashUV0[V + 0] = FVector2D(0.0, 0.0);
-		SplashUV0[V + 1] = FVector2D(1.0, 0.0);
-		SplashUV0[V + 2] = FVector2D(1.0, 1.0);
-		SplashUV0[V + 3] = FVector2D(0.0, 1.0);
-
-		const int32 I = Q * 6;
-		SplashIndices[I + 0] = V + 0;
-		SplashIndices[I + 1] = V + 1;
-		SplashIndices[I + 2] = V + 2;
-		SplashIndices[I + 3] = V + 0;
-		SplashIndices[I + 4] = V + 2;
-		SplashIndices[I + 5] = V + 3;
+void ATourRainVolumeActor::UpdateNiagaraRain(const TourWeather::FRainNiagaraFrameParams& Params, bool bWantRain)
+{
+	if (!bInitialized)
+	{
+		InitializeRainMesh();
+	}
+	if (!bNiagaraInitialized)
+	{
+		InitializeNiagaraRain();
 	}
 
-	if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, RainSplashMatPath))
+	const bool bCanUseNiagara = (RainNiagaraComp != nullptr && RainNiagaraSystem != nullptr);
+	const bool bActivate = bWantRain && bCanUseNiagara
+		&& (Params.SpawnRates.MidPerSec > 1.0f || Params.SpawnRates.NearPerSec > 1.0f);
+
+	if (!bActivate)
 	{
-		SplashMistMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-		if (SplashMistMID)
+		if (bNiagaraActive && RainNiagaraComp)
 		{
-			SplashMistMesh->SetMaterial(0, SplashMistMID);
+			RainNiagaraComp->DeactivateImmediate();
+			RainNiagaraComp->SetVisibility(false, false);
+			RainNiagaraComp->SetComponentTickEnabled(false);
+			bNiagaraActive = false;
 		}
+		return;
 	}
-	SplashMistQuadCount = NumQuads;
-	bSplashSectionCreated = false;
-	SplashMistMesh->SetVisibility(false, false);
+
+	// Keep Niagara component anchored at camera so FixedBounds never frustum-cull.
+	RainNiagaraComp->SetWorldLocation(Params.CamPosCm);
+	if (!bNiagaraActive)
+	{
+		RainNiagaraComp->SetComponentTickEnabled(true);
+		RainNiagaraComp->SetVisibility(true, false);
+		RainNiagaraComp->Activate(true);
+		bNiagaraActive = true;
+	}
+
+	// Retire legacy rigid straight-line PMC rain whenever Niagara GPU particle rain is active.
+	if (bMeshVisible && RainMesh)
+	{
+		bMeshVisible = false;
+		RainMesh->SetVisibility(false, false);
+	}
+
+	const FRotationMatrix CamMat(Params.CamRot);
+	const FVector CamFwd   = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
+	const FVector CamRight = CamMat.GetScaledAxis(EAxis::Y).GetSafeNormal(1e-4, FVector::RightVector);
+	const FVector CamUp    = CamMat.GetScaledAxis(EAxis::Z).GetSafeNormal(1e-4, FVector::UpVector);
+
+	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraPos"), Params.CamPosCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraFwd"), CamFwd);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraRight"), CamRight);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraUp"), CamUp);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.CameraVel"), FVector(Params.CamVelCmS));
+	RainNiagaraComp->SetVariableFloat(TEXT("User.CameraFovScale"), Params.CameraFovScale);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.RainIntensity"), Params.RainIntensity);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.WindVelocity"), FVector(Params.WindVelCmS));
+	RainNiagaraComp->SetVariableLinearColor(TEXT("User.SunAndSkyTint"), Params.SunAndSkyTint);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.GroundZ"), Params.GroundZCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.HeadlightPos"), Params.HeadlightPosCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.HeadlightDir"), Params.HeadlightDir);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.HeadlightBoost"), Params.HeadlightBoost);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.WakeStrength"), Params.SpawnRates.WakeStrength);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarPos"), Params.FocusCarPosCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarVel"), FVector(Params.FocusCarVelCmS));
+	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarFwd"), Params.FocusCarFwd);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.FocusCarRight"), Params.FocusCarRight);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival0Pos"), Params.Rival0PosCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival0Vel"), FVector(Params.Rival0VelCmS));
+	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival0Fwd"), Params.Rival0Fwd);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival1Pos"), Params.Rival1PosCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival1Vel"), FVector(Params.Rival1VelCmS));
+	RainNiagaraComp->SetVariableVec3(TEXT("User.Rival1Fwd"), Params.Rival1Fwd);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.ShelterMin"), Params.ShelterMinCm);
+	RainNiagaraComp->SetVariableVec3(TEXT("User.ShelterMax"), Params.ShelterMaxCm);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateNear"), Params.SpawnRates.NearPerSec);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateMid"), Params.SpawnRates.MidPerSec);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateFar"), Params.SpawnRates.FarPerSec);
+	RainNiagaraComp->SetVariableFloat(TEXT("User.SpawnRateSplash"), Params.SpawnRates.SplashPerSec);
 }
 
 void ATourRainVolumeActor::SetRainVisible(bool bVisible)
@@ -948,6 +1038,13 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 	if (!bInitialized)
 	{
 		InitializeRainMesh();
+	}
+	if (!bVisible && bNiagaraActive && RainNiagaraComp)
+	{
+		RainNiagaraComp->DeactivateImmediate();
+		RainNiagaraComp->SetVisibility(false, false);
+		RainNiagaraComp->SetComponentTickEnabled(false);
+		bNiagaraActive = false;
 	}
 	if (bMeshVisible == bVisible)
 	{
@@ -964,7 +1061,7 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 	}
 }
 
-void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool bEnableSquall, bool bEnableSplash)
+void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool bEnableSquall, bool /*bEnableSplash*/)
 {
 	if (!bInitialized)
 	{
@@ -978,17 +1075,11 @@ void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool bEnableSquall, bool bE
 			SquallMesh->SetVisibility(bEnableSquall, false);
 		}
 	}
-	if (bSplashVisible != bEnableSplash)
+	// Legacy 200 white-W SplashMistMesh billboards remain strictly hidden/retired in Item 484 Q3.
+	bSplashVisible = false;
+	if (SplashMistMesh && SplashMistMesh->IsVisible())
 	{
-		bSplashVisible = bEnableSplash;
-		if (SplashMistMesh)
-		{
-			SplashMistMesh->SetVisibility(bEnableSplash, false);
-			if (bSplashSectionCreated)
-			{
-				SplashMistMesh->SetMeshSectionVisible(0, bEnableSplash);
-			}
-		}
+		SplashMistMesh->SetVisibility(false, false);
 	}
 }
 
@@ -1004,22 +1095,33 @@ void ATourRainVolumeActor::UpdateFrameEffects(
 	float WeatherTimeS,
 	bool bWantRain,
 	bool bWantSquall,
-	bool bWantSplash)
+	bool /*bWantSplash*/)
 {
 	if (!bInitialized)
 	{
 		InitializeRainMesh();
 	}
-	SetRainVisible(bWantRain);
-	SetSquallAndSplashEnabled(bWantRain && bWantSquall, bWantRain && bWantSplash);
-
 	if (!bWantRain)
 	{
+		SetRainVisible(false);
 		return;
 	}
 
-	// 1. M6: Update world-space headlight cone parameters on M_TourRainStreaks (replaces static ScreenUV ellipse).
-	if (RainMID)
+	// Keep legacy PMC straight-line mesh hidden whenever native GPU Niagara rain is active
+	// (NEVER call SetRainVisible(false) here, as that also deactivates RainNiagaraComp!).
+	const bool bUseLegacyStreaks = !bNiagaraActive;
+	if (bMeshVisible != bUseLegacyStreaks)
+	{
+		bMeshVisible = bUseLegacyStreaks;
+		if (RainMesh)
+		{
+			RainMesh->SetVisibility(bUseLegacyStreaks, false);
+		}
+	}
+	SetSquallAndSplashEnabled(bWantSquall, false);
+
+	// 1. Update fallback legacy streak headlight cone only if Niagara is unavailable.
+	if (bUseLegacyStreaks && RainMID)
 	{
 		if (bHasFocusCar && HeadlightBeamEnable > 0.01f)
 		{
@@ -1036,101 +1138,10 @@ void ATourRainVolumeActor::UpdateFrameEffects(
 		}
 	}
 
-	// 2. M6: Keep 1-DC distant squall sheets centered horizontally around camera (25-110 m).
+	// 2. Keep 1-DC distant squall sheets centered horizontally around camera (25-110 m).
 	if (bSquallVisible && SquallMesh)
 	{
 		SquallMesh->SetWorldLocation(FVector(CamPosCm.X, CamPosCm.Y, GroundZCm));
-	}
-
-	// 3. M6: Update near-field ground & car-roof splash mist billboards in-place (0 heap alloc, 0.000 ms HWRT BLAS).
-	if (bSplashVisible && SplashMistMesh && SplashSeeds.Num() == TourWeather::Constants::TotalSplashMistQuads)
-	{
-		const FRotationMatrix CamMat(CamRot);
-		const FVector CamFwd = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
-		FVector CamRight = FVector(-CamFwd.Y, CamFwd.X, 0.0).GetSafeNormal(1e-4, FVector::RightVector);
-		const FVector UpVec = FVector::UpVector;
-		const FQuat CarQuat = FocusCarRot.Quaternion();
-		const float SafeRain = FMath::Clamp(RainIntensity, 0.f, 1.f);
-
-		for (int32 Q = 0; Q < SplashSeeds.Num(); ++Q)
-		{
-			const FSplashSeed& S = SplashSeeds[Q];
-			const int32 V = Q * 4;
-			const float Cycle = WeatherTimeS * S.RateHz + S.PhaseOffset * 13.7f;
-			const float Phase = FMath::Frac(Cycle);
-			const float CycleId = FMath::FloorToFloat(Cycle);
-
-			FVector BasePos;
-			float Alpha = 0.0f;
-			if (S.bOnCarRoof)
-			{
-				if (bHasFocusCar)
-				{
-					// Small per-cycle jitter across the car hood/roof/wing so splashes sparkle organically
-					const float Jx = FMath::Sin(CycleId * 12.9898f + float(Q) * 3.1f) * 18.0f;
-					const float Jy = FMath::Cos(CycleId * 78.233f + float(Q) * 2.7f) * 14.0f;
-					BasePos = FocusCarPosCm + CarQuat.RotateVector(S.CarLocalOffsetCm + FVector(Jx, Jy, 0.0));
-					Alpha = FMath::Lerp(0.18f, 0.34f, SafeRain);
-				}
-				else
-				{
-					BasePos = CamPosCm - FVector(0.0, 0.0, 5000.0);
-					Alpha = 0.0f;
-				}
-			}
-			else
-			{
-				// Distribute ground splash crowns ahead of & around camera on wet asphalt plane
-				const float Ang = S.AngleRad + FMath::Fmod(CycleId * 1.61803f, UE_TWO_PI);
-				const FVector ForwardBias = FVector(CamFwd.X, CamFwd.Y, 0.0).GetSafeNormal(1e-4, FVector::ForwardVector) * 750.0;
-				BasePos = FVector(
-					CamPosCm.X + ForwardBias.X + FMath::Cos(Ang) * S.DistCm,
-					CamPosCm.Y + ForwardBias.Y + FMath::Sin(Ang) * S.DistCm,
-					GroundZCm + 1.5);
-				const float DistFade = 1.0f - FMath::SmoothStep(1400.0f, 2400.0f, S.DistCm);
-				Alpha = FMath::Lerp(0.14f, 0.28f, SafeRain) * DistFade;
-			}
-
-			const float HalfW = S.SizeCm * FMath::Lerp(0.75f, 1.35f, Phase);
-			const float HeightCm = S.SizeCm * FMath::Lerp(0.85f, 1.55f, Phase);
-			const FVector ROff = CamRight * HalfW;
-			const FVector UOff = UpVec * HeightCm;
-
-			SplashVerts[V + 0] = BasePos - ROff;
-			SplashVerts[V + 1] = BasePos + ROff;
-			SplashVerts[V + 2] = BasePos + ROff + UOff;
-			SplashVerts[V + 3] = BasePos - ROff + UOff;
-
-			const FVector BillNorm = -CamFwd;
-			SplashNormals[V + 0] = BillNorm;
-			SplashNormals[V + 1] = BillNorm;
-			SplashNormals[V + 2] = BillNorm;
-			SplashNormals[V + 3] = BillNorm;
-
-			const FVector2D Meta(FMath::Frac(S.PhaseOffset + CycleId * 0.37f), Phase);
-			SplashUV1[V + 0] = Meta;
-			SplashUV1[V + 1] = Meta;
-			SplashUV1[V + 2] = Meta;
-			SplashUV1[V + 3] = Meta;
-
-			const FLinearColor Col(0.84f, 0.90f, 0.98f, Alpha);
-			SplashColors[V + 0] = Col;
-			SplashColors[V + 1] = Col;
-			SplashColors[V + 2] = Col;
-			SplashColors[V + 3] = Col;
-		}
-
-		if (!bSplashSectionCreated)
-		{
-			SplashMistMesh->CreateMeshSection_LinearColor(
-				0, SplashVerts, SplashIndices, SplashNormals, SplashUV0, SplashUV1, SplashColors, false);
-			bSplashSectionCreated = true;
-		}
-		else
-		{
-			SplashMistMesh->UpdateMeshSection_LinearColor(
-				0, SplashVerts, SplashNormals, SplashUV0, SplashUV1, SplashColors, false);
-		}
 	}
 }
 
@@ -1762,21 +1773,22 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 		const bool bAllowCrimsonBounce = bWantWetCrimsonBounce
 			&& (bIsFocus || ((I < 32) && ((BounceSlotMask & (1u << uint32(I))) != 0u)));
 
-		float RedBounceDrive = 0.0f;
+		// Item 484 Q2: Strictly separate braking intensity and 4 Hz FIA rain-light strobe pulse
+		// (0.0 baseline when stationary unbraked -> zero red floor wash or idle crimson disc).
+		float BrakeDrive = 0.0f;
+		float RainStrobeDrive = 0.0f;
 		if (bAllowCrimsonBounce)
 		{
-			const float BrakeVal = FMath::Clamp(FMath::Max(CarBody->GetBrakeIntensity(), D->BrakeInput), 0.0f, 1.0f);
-			float RainPulse = 0.0f;
-			if (VisualState.RainLightActive > 0.5f)
+			BrakeDrive = FMath::Clamp(FMath::Max(CarBody->GetBrakeIntensity(), D->BrakeInput), 0.0f, 1.0f);
+			if (VisualState.RainLightActive > 0.5f && CarBody->IsGT3())
 			{
 				const float PhaseOff = static_cast<float>(I % 8) * 0.19f;
 				const float Cyc = FMath::Frac((VisualState.WeatherTimeS + PhaseOff) * 4.0f);
-				const float Pulse = FMath::SmoothStep(0.0f, 0.08f, Cyc) * (1.0f - FMath::SmoothStep(0.46f, 0.56f, Cyc));
-				RainPulse = 0.30f + 0.70f * Pulse;
+				// Crisp 4 Hz FIA rain-light duty cycle (strictly 0.0 during OFF half-cycle)
+				RainStrobeDrive = FMath::SmoothStep(0.0f, 0.06f, Cyc) * (1.0f - FMath::SmoothStep(0.40f, 0.48f, Cyc));
 			}
-			// Taillight DRL baseline + brake surge + 4 Hz FIA rain strobe
-			RedBounceDrive = FMath::Clamp(0.42f + BrakeVal * 1.10f + RainPulse * 0.78f, 0.0f, 2.0f);
 		}
+		const float LegacyRedAggregate = FMath::Clamp(BrakeDrive + RainStrobeDrive * 0.45f, 0.0f, 2.0f);
 
 		CarBody->SetWeatherLightingState(
 			I,
@@ -1787,8 +1799,10 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 			bIsFocus ? LeadCarDistCm : -1.0f,
 			CarSpeedMps,
 			bAllowCrimsonBounce,
-			RedBounceDrive,
-			bEnableVolumetricHeadlights);
+			LegacyRedAggregate,
+			bEnableVolumetricHeadlights,
+			BrakeDrive,
+			RainStrobeDrive);
 	}
 }
 
@@ -2161,13 +2175,11 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	// Push all 11 frozen MPC_TourWeather parameters.
 	PushMpcParameters(World, VisualState);
 
-	// Update 1-DC GPU Toroidal Rain + M6 Squall Sheets + M6 Ground/Roof Splash Mist (0 cost when dry/Showroom/TopDown).
+	// Item 484 Q3 Ultra: Drive UE 5.9 GPU Niagara particle rain (20,000 Ultra particles, aero wake deflection,
+	// SceneDepth collision + 1,600+ GPU micro-splashes) & distant squalls. Strictly 0 cost in Clear/Showroom/TopDown.
 	const bool bWantRainVolume = (VisualState.RainIntensity > RainVolumeActiveThreshold) && !bInShowroom && !bTopDownShowcase;
 	const bool bWantSquallSheets = bWantRainVolume && !bInCircuitShowcase
 		&& (ActiveQuality != TourSettings::EQualityPreset::Low);
-	const bool bWantSplashMist = bWantRainVolume && !bInCircuitShowcase && !bRenderStabilityActive
-		&& (ActiveQuality != TourSettings::EQualityPreset::Low)
-		&& (ActiveQuality != TourSettings::EQualityPreset::Medium);
 	if (bWantRainVolume)
 	{
 		if (ATourRainVolumeActor* Rain = EnsureRainVolume())
@@ -2181,10 +2193,110 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 				GroundZCm = FocusCar->WheelSlipState[2].ContactPointCm.Z;
 			}
 			const float HeadEnable = (bHasFocus && VisualState.HeadlightBoost > 1.05f) ? 1.0f : 0.0f;
+
+			// Populate Niagara GPU frame parameters (camera, wind, headlight cone, aero wake & bridge shelter).
+			FRainNiagaraFrameParams NParams;
+			NParams.CamPosCm = CamPosCm;
+			NParams.CamRot = CamRot;
+			NParams.CamVelCmS = VisualState.CamWorldVelMps * 100.0f;
+			NParams.CameraFovScale = VisualState.CameraFovScale;
+			NParams.RainIntensity = VisualState.RainIntensity;
+			NParams.WindVelCmS = VisualState.WindVelocityMps * 100.0f;
+			NParams.SunAndSkyTint = VisualState.SunAndSkyTint;
+			NParams.GroundZCm = GroundZCm;
+			NParams.HeadlightBoost = (HeadEnable > 0.01f) ? VisualState.HeadlightBoost : 1.0f;
+			NParams.SpawnRates = ComputeRainNiagaraSpawnRates(
+				VisualState.RainIntensity, ActiveQuality, bInShowroom, bInCircuitShowcase, bTopDownShowcase, bRenderStabilityActive);
+
+			if (bHasFocus)
+			{
+				const FVector Fwd = FocusCar->GetActorForwardVector().GetSafeNormal(1e-4, FVector::ForwardVector);
+				const FVector Right = FocusCar->GetActorRightVector().GetSafeNormal(1e-4, FVector::RightVector);
+				const float SpeedCmS = FMath::Clamp(float(FocusCar->Speed) * (100.0f / 3.6f), 0.0f, 12000.0f);
+				NParams.HeadlightPosCm = FocusPos + Fwd * 215.0 + FVector(0.0, 0.0, 14.0);
+				NParams.HeadlightDir = Fwd;
+				NParams.FocusCarPosCm = FocusPos;
+				NParams.FocusCarVelCmS = FVector3f(Fwd * double(SpeedCmS));
+				NParams.FocusCarFwd = Fwd;
+				NParams.FocusCarRight = Right;
+
+				// Gather up to 2 nearest rivals within 28 m for multi-car Option C Ultra aero wake deflection.
+				double BestD0 = double(AeroWakeMaxRivalDistCm);
+				double BestD1 = double(AeroWakeMaxRivalDistCm);
+				const ATourDriver* Rival0 = nullptr;
+				const ATourDriver* Rival1 = nullptr;
+				for (const ATourDriver* Other : Drivers)
+				{
+					if (!IsValid(Other) || Other == FocusCar) continue;
+					const double DistCm = FVector::Dist(Other->GetActorLocation(), FocusPos);
+					if (DistCm < BestD0)
+					{
+						BestD1 = BestD0; Rival1 = Rival0;
+						BestD0 = DistCm; Rival0 = Other;
+					}
+					else if (DistCm < BestD1)
+					{
+						BestD1 = DistCm; Rival1 = Other;
+					}
+				}
+				if (Rival0)
+				{
+					const FVector RFwd = Rival0->GetActorForwardVector().GetSafeNormal(1e-4, FVector::ForwardVector);
+					const float RSpdCmS = FMath::Clamp(float(Rival0->Speed) * (100.0f / 3.6f), 0.0f, 12000.0f);
+					NParams.Rival0PosCm = Rival0->GetActorLocation();
+					NParams.Rival0VelCmS = FVector3f(RFwd * double(RSpdCmS));
+					NParams.Rival0Fwd = RFwd;
+				}
+				if (Rival1)
+				{
+					const FVector RFwd = Rival1->GetActorForwardVector().GetSafeNormal(1e-4, FVector::ForwardVector);
+					const float RSpdCmS = FMath::Clamp(float(Rival1->Speed) * (100.0f / 3.6f), 0.0f, 12000.0f);
+					NParams.Rival1PosCm = Rival1->GetActorLocation();
+					NParams.Rival1VelCmS = FVector3f(RFwd * double(RSpdCmS));
+					NParams.Rival1Fwd = RFwd;
+				}
+			}
+
+			// Feed nearest overhead bridge deck shelter AABB (Suzuka Crossover / Monza Sopraelevata)
+			// so zero particles spawn beneath a dry bridge underpass.
+			if (Track)
+			{
+				const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = Track->GetSurvey();
+				bool bFoundShelter = false;
+				if (Survey->Crossover.bActive && Survey->Crossover.AabbCm.bIsValid)
+				{
+					const FVector2D Mid2D = Survey->Crossover.AabbCm.GetCenter();
+					if (FVector2D::Distance(Mid2D, FVector2D(CamPosCm.X, CamPosCm.Y)) <= double(ShelterSearchRadiusCm))
+					{
+						const double SoffitZ = Survey->Crossover.OverpassSoffitZCm;
+						const double FloorZ = SoffitZ - Survey->Crossover.BridgeSoffitClearanceCm - 250.0;
+						NParams.ShelterMinCm = FVector(Survey->Crossover.AabbCm.Min.X, Survey->Crossover.AabbCm.Min.Y, FloorZ);
+						NParams.ShelterMaxCm = FVector(Survey->Crossover.AabbCm.Max.X, Survey->Crossover.AabbCm.Max.Y, SoffitZ + 25.0);
+						bFoundShelter = true;
+					}
+				}
+				if (!bFoundShelter)
+				{
+					double BestShelterDist = double(ShelterSearchRadiusCm);
+					for (const TourCircuit::FOverheadStructureZone& Zone : Survey->OverheadStructures)
+					{
+						if (!Zone.AabbCm.IsValid) continue;
+						const double D = FVector::Dist2D(Zone.AabbCm.GetCenter(), CamPosCm);
+						if (D < BestShelterDist)
+						{
+							BestShelterDist = D;
+							NParams.ShelterMinCm = FVector(Zone.AabbCm.Min.X, Zone.AabbCm.Min.Y, Zone.SoffitZCm - 900.0);
+							NParams.ShelterMaxCm = FVector(Zone.AabbCm.Max.X, Zone.AabbCm.Max.Y, Zone.SoffitZCm + 25.0);
+						}
+					}
+				}
+			}
+
+			Rain->UpdateNiagaraRain(NParams, true);
 			Rain->UpdateFrameEffects(
 				CamPosCm, CamRot, GroundZCm, FocusPos, FocusRot, bHasFocus, HeadEnable,
 				VisualState.RainIntensity, VisualState.WeatherTimeS,
-				true, bWantSquallSheets, bWantSplashMist);
+				true, bWantSquallSheets, false);
 		}
 	}
 	else if (IsValid(RainVolume))
@@ -2258,6 +2370,10 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofStationM="), VisualProofStationM);
 			bVisualProofPair = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofPair"));
 			bVisualProofForceLightning = FParse::Param(FCommandLine::Get(), TEXT("TourRainForceLightning"));
+			bVisualProofForceBrake = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofBrake"));
+			bVisualProofForceIdle = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofIdle"));
+			VisualProofCaptureFrameOverride = 0;
+			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofFrame="), VisualProofCaptureFrameOverride);
 			VisualProofFrames = 0;
 			bVisualProofShotTaken = false;
 			bVisualProofSecondShotTaken = false;
@@ -2272,6 +2388,22 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 	}
 
 	++VisualProofFrames;
+
+	if (bVisualProofForceBrake || bVisualProofForceIdle)
+	{
+		const float TargetBrake = bVisualProofForceBrake ? 1.0f : 0.0f;
+		for (FCachedVehicleEntry& Entry : CachedVehicles)
+		{
+			if (ATourDriver* D = Entry.Driver.Get(); IsValid(D))
+			{
+				D->BrakeInput = TargetBrake;
+			}
+			if (ATourCarBody* Body = Entry.CarBody.Get(); IsValid(Body))
+			{
+				Body->SetBrakeIntensity(TargetBrake);
+			}
+		}
+	}
 
 	// Scenario-specific deterministic setup on frame 20 once track/cars/shaders are spawned.
 	if (VisualProofFrames == 20 && Track && Track->GetWetnessSim() && Track->GetWetnessSim()->IsInitialized())
@@ -2416,9 +2548,10 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 	}
 
 	const bool bShadersBusy = (GShaderCompilingManager && GShaderCompilingManager->IsCompiling());
-	const int32 TargetCaptureFrame = VisualProofScenario.Equals(TEXT("showroom"), ESearchCase::IgnoreCase)
+	const int32 DefaultTargetFrame = VisualProofScenario.Equals(TEXT("showroom"), ESearchCase::IgnoreCase)
 		? 70
 		: (VisualProofScenario.Equals(TEXT("heavyrain"), ESearchCase::IgnoreCase) ? 140 : 110);
+	const int32 TargetCaptureFrame = (VisualProofCaptureFrameOverride > 20) ? VisualProofCaptureFrameOverride : DefaultTargetFrame;
 
 	// Measure steady-state wall FPS across the 60 frames leading into capture.
 	if (!bShadersBusy && VisualProofFrames >= TargetCaptureFrame - 60 && VisualProofFrames < TargetCaptureFrame)
@@ -2442,12 +2575,14 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 		const float MeanDepthMm = (Track && Track->GetWetnessSim()) ? Track->GetWetnessSim()->GetMeanWaterDepthMm() : 0.0f;
 		const float PeakDepthMm = (Track && Track->GetWetnessSim()) ? Track->GetWetnessSim()->GetPeakWaterDepthMm() : 0.0f;
 		UE_LOG(LogTemp, Display,
-			TEXT("TOUR RAIN VISUAL PROOF [%s] path=%s rain=%.2f wet=%.2f puddle=%.2f meanMm=%.2f peakMm=%.2f hudMm=%.2f showroomMask=%.1f rainLight=%.1f headBoost=%.2f lensW=%.2f rainDC=%d avgFps=%.2f avgMs=%.2f"),
+			TEXT("TOUR RAIN VISUAL PROOF [%s] path=%s rain=%.2f wet=%.2f puddle=%.2f meanMm=%.2f peakMm=%.2f hudMm=%.2f showroomMask=%.1f rainLight=%.1f headBoost=%.2f lensW=%.2f rainDC=%d niagaraGpu=%d splashDC=%d avgFps=%.2f avgMs=%.2f"),
 			*VisualProofScenario, *ShotPath,
 			VisualState.RainIntensity, VisualState.GlobalWetness, VisualState.GlobalPuddleLevel,
 			MeanDepthMm, PeakDepthMm, PrimaryDriver->Instruments.Weather.WaterDepthMm,
 			VisualState.ShowroomMask, VisualState.RainLightActive, VisualState.HeadlightBoost,
 			VisualState.LensPPWeight, RainVolume ? RainVolume->GetDrawCallCount() : 0,
+			(RainVolume && RainVolume->IsUsingNiagaraGpuRain()) ? 1 : 0,
+			RainVolume ? RainVolume->GetSplashDrawCallCount() : 0,
 			AvgFps, AvgMs);
 	}
 	else if (bVisualProofPair && bVisualProofShotTaken && !bVisualProofSecondShotTaken && VisualProofFrames >= TargetCaptureFrame + 4)

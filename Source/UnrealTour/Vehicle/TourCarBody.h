@@ -12,6 +12,7 @@ class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
+class URectLightComponent;
 class USpotLightComponent;
 class UTexture;
 class UTourExhaustBackfireComponent;
@@ -113,13 +114,47 @@ public:
 	// into a dedicated BRAKELIGHT slot, whereas SU7 Ultra's Glass slot sits directly over Red/TailBrake).
 	static bool ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVehicleEntry& Spec);
 
-	// Wave 2A / Item 446 / Item 458 weather lighting & M2 wetness synchronization:
+	// Item 484 Q2: Physical horizontal rear taillight URectLight geometry spec per vehicle
+	// (completely replaces legacy -34 deg downward circular RearCrimsonBounceLight USpotLightComponent).
+	struct FTourRearTaillightRectSpec
+	{
+		bool bDualBars = true;               // false = single full-width bar (SU7, 992); true = symmetric L/R bars
+		FVector LocalOffsetCm = FVector(-220.0, 56.0, 30.0); // cm, chassis-local rear mount (+Y = half-spacing)
+		float SourceWidthCm = 46.0f;         // cm, horizontal emitting bar width matching real lamp cluster
+		float SourceHeightCm = 4.5f;         // cm, ultra-slim vertical height (4..6 cm)
+		float PitchDeg = -1.5f;              // deg, low grazing rear pitch in [-6..0] deg (eliminates ground disc)
+		float BarnDoorAngleDeg = 52.0f;      // deg, trims steep downward spill directly beneath bumper
+		float BarnDoorLengthCm = 18.0f;      // cm, virtual light housing depth
+		float AttenuationRadiusCm = 1200.0f; // cm (12 m), longitudinal wet-asphalt reflection column reach
+		float SpecularScale = 1.00f;         // full grazing specular highlight column on wet asphalt (UE clamps [0..1])
+		float DiffuseScale = 0.01f;          // 100:1 specular-to-diffuse ratio (strictly zero red floor wash!)
+	};
+
+	// Named photometric constants for physical inverse-squared rear taillight RectLights (Candelas).
+	// Calibrated in 4K Epic ACES (Sun=1.8..3.0 in rain) so wet-road specular ribbons are rich deep crimson
+	// with ZERO pink-white overexposure and ZERO circular red floor discs.
+	static constexpr float RearRectBrakePeakCandelas = 4.2f;       // cd, total brake-bar peak (rich crimson, zero pink clip)
+	static constexpr float RearRectRainStrobePeakCandelas = 1.8f;  // cd, GT3-only 4 Hz FIA rain-light ON-pulse peak
+	static constexpr float RearRectRivalRoleScale = 0.85f;         // dimensionless, rival car intensity scale
+	static constexpr float RearRectDualBarSplit = 0.55f;           // dimensionless, per-bar share for dual-bar cars
+	static constexpr float RearRectActiveThresholdCd = 0.02f;      // cd, visibility gate preventing idle ground wash
+	static constexpr float RearRectVolumetricScatterPeak = 2.4f;   // volumetric mist scatter during heavy-rain braking
+
+	static FTourRearTaillightRectSpec ResolveRearTaillightRectSpec(ETourVehicleId Model);
+	static float ComputeRearTaillightRectIntensityCandelas(
+		float BrakeIntensity,
+		float RainStrobePulse,
+		bool bIsGT3,
+		bool bIsFocusCar,
+		bool bDualBars);
+
+	// Wave 2A / Item 446 / Item 458 / Item 484 Q2 weather lighting & M2 wetness synchronization:
 	//  - Sets staggered FIA 4 Hz rain-light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID
 	//  - Pushes live per-car CarSpeedMps onto Paint & Glass MIDs for M2 side rivulet airflow slant
 	//  - Preserves >35 m headlights in rain / M_Gt3Mirror
-	//  - Enables 2 non-shadow IES-profiled endurance SpotLights ONLY on the focus car (with wet-road reflections,
-	//    rain-only 3D VolumetricScatteringIntensity, and close-following lead-car glare attenuation)
-	//  - Enables lightweight unshadowed rear crimson wet-road reflection bounce light on Focus + closest rivals
+	//  - Enables 2 non-shadow IES-profiled endurance SpotLights ONLY on the focus car
+	//  - Drives physical horizontal URectLightComponent taillight reflection bar(s) with separated
+	//    BrakeIntensity & 4 Hz FIA RainStrobePulse (zero idle red floor / zero circular SpotLight disc)
 	//  - Enables directional lens glare cards + subtle wet ground pools on rivals in rain (0 headlight dynamic lights)
 	void SetWeatherLightingState(
 		int32 InCarIndex,
@@ -131,11 +166,15 @@ public:
 		float InCarSpeedMps = -1.0f,
 		bool bInAllowRearCrimsonBounce = false,
 		float InRearRedBounceDrive = 0.0f,
-		bool bInEnableVolumetricHeadlights = false);
+		bool bInEnableVolumetricHeadlights = false,
+		float InBrakeDrive = -1.0f,
+		float InRainStrobeDrive = -1.0f);
 
 	int32 GetActiveHeadlightSpotCount() const;
 	bool AreHeadlightHalosVisible() const;
 	bool IsRearCrimsonBounceActive() const;
+	int32 GetRearTaillightRectLightCount() const;
+	URectLightComponent* GetRearTaillightRectLight(int32 Index) const;
 	float GetHeadlightVolumetricScatteringIntensity() const;
 	float GetAppliedRainLightPhaseOffset() const { return AppliedRainLightPhaseOffset; }
 	FVector GetHeadlightSpotRelativeLocation(int32 SideIndex) const;
@@ -197,7 +236,7 @@ private:
 	void ApplyDetailTier(ERivalDetailTier NewTier);
 	void RefreshGlassSlotMaterial();
 	void EnsureFocusHeadlightSpots();
-	void EnsureRearCrimsonBounceLight();
+	void EnsureRearTaillightRectLights();
 	void EnsureRivalHeadlightHalos();
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
@@ -226,7 +265,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTourExhaustBackfireComponent> ExhaustBackfire;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotL;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotR;
-	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> RearCrimsonBounceLight;
+	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightL;
+	UPROPERTY(Transient) TObjectPtr<URectLightComponent> RearTaillightRectLightR;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> HeadlightHaloMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeadlightHaloMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Su7GlazingMaterial;

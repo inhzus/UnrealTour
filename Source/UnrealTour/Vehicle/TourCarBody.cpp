@@ -7,6 +7,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/RectLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -2059,46 +2060,166 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 	if (!HeadlightSpotR) HeadlightSpotR = MakeSpot(TEXT("FocusHeadlightSpotR"), +1.0);
 }
 
-void ATourCarBody::EnsureRearCrimsonBounceLight()
+ATourCarBody::FTourRearTaillightRectSpec ATourCarBody::ResolveRearTaillightRectSpec(ETourVehicleId Model)
 {
-	if (RearCrimsonBounceLight)
+	FTourRearTaillightRectSpec Spec;
+	switch (Model)
+	{
+	case ETourVehicleId::Su7Ultra:
+		// Xiaomi SU7 Ultra: single full-width horizontal halo lightbar (SM_Sable_Shell tail X ~= -256 cm)
+		Spec.bDualBars = false;
+		Spec.LocalOffsetCm = FVector(-257.0, 0.0, 38.0);
+		Spec.SourceWidthCm = 152.0f;
+		Spec.SourceHeightCm = 5.0f;
+		Spec.PitchDeg = -1.5f;
+		Spec.SpecularScale = 1.00f;
+		Spec.DiffuseScale = 0.01f;
+		break;
+
+	case ETourVehicleId::Porsche992Gt3R:
+		// Porsche 911 GT3 R (992): single full-width horizontal 992 LED lightbar (body rear X ~= -205 cm)
+		Spec.bDualBars = false;
+		Spec.LocalOffsetCm = FVector(-208.0, 0.0, 32.0);
+		Spec.SourceWidthCm = 148.0f;
+		Spec.SourceHeightCm = 4.5f;
+		Spec.PitchDeg = -1.5f;
+		Spec.SpecularScale = 1.00f;
+		Spec.DiffuseScale = 0.01f;
+		break;
+
+	case ETourVehicleId::HuracanGt3:
+		// Lamborghini Huracan GT3 EVO2: symmetric dual narrow horizontal Y-motif bars (body rear X ~= -199 cm)
+		Spec.bDualBars = true;
+		Spec.LocalOffsetCm = FVector(-202.0, 56.0, 28.0);
+		Spec.SourceWidthCm = 44.0f;
+		Spec.SourceHeightCm = 4.5f;
+		Spec.PitchDeg = -1.5f;
+		Spec.SpecularScale = 1.00f;
+		Spec.DiffuseScale = 0.01f;
+		break;
+
+	case ETourVehicleId::MercedesAmgGt3Evo:
+		// Mercedes-AMG GT3 Evo: symmetric dual slim horizontal rear blades (body rear X ~= -237 cm)
+		Spec.bDualBars = true;
+		Spec.LocalOffsetCm = FVector(-240.0, 58.0, 31.0);
+		Spec.SourceWidthCm = 48.0f;
+		Spec.SourceHeightCm = 4.5f;
+		Spec.PitchDeg = -1.5f;
+		Spec.SpecularScale = 1.00f;
+		Spec.DiffuseScale = 0.01f;
+		break;
+
+	case ETourVehicleId::BmwM4Gt3:
+		// BMW M4 GT3: symmetric dual G82 OLED rear blades (body rear X ~= -254 cm)
+		Spec.bDualBars = true;
+		Spec.LocalOffsetCm = FVector(-257.0, 58.0, 35.0);
+		Spec.SourceWidthCm = 48.0f;
+		Spec.SourceHeightCm = 5.0f;
+		Spec.PitchDeg = -2.0f;
+		Spec.SpecularScale = 1.00f;
+		Spec.DiffuseScale = 0.01f;
+		break;
+
+	case ETourVehicleId::McLaren720SGt3:
+		// McLaren 720S GT3: symmetric dual ultra-slim curved LED tail blades (body rear X ~= -190 cm)
+		Spec.bDualBars = true;
+		Spec.LocalOffsetCm = FVector(-193.0, 56.0, 30.0);
+		Spec.SourceWidthCm = 44.0f;
+		Spec.SourceHeightCm = 4.0f;
+		Spec.PitchDeg = -1.5f;
+		Spec.SpecularScale = 1.00f;
+		Spec.DiffuseScale = 0.01f;
+		break;
+
+	default:
+		break;
+	}
+	return Spec;
+}
+
+float ATourCarBody::ComputeRearTaillightRectIntensityCandelas(
+	float BrakeIntensity,
+	float RainStrobePulse,
+	bool bIsGT3,
+	bool bIsFocusCar,
+	bool bDualBars)
+{
+	const float SafeBrake = FMath::IsFinite(BrakeIntensity) ? FMath::Clamp(BrakeIntensity, 0.0f, 1.0f) : 0.0f;
+	const float SafeStrobe = (bIsGT3 && FMath::IsFinite(RainStrobePulse))
+		? FMath::Clamp(RainStrobePulse, 0.0f, 1.0f)
+		: 0.0f;
+
+	// Strictly zero when stationary/unbraked and 4 Hz FIA rain strobe is in OFF phase:
+	// Lumen HWRT naturally reflects the emissive DRL lamp bars without any fake floor wash.
+	const float BrakeCd = (SafeBrake > 0.04f) ? (SafeBrake * RearRectBrakePeakCandelas) : 0.0f;
+	const float StrobeCd = (SafeStrobe > 0.02f) ? (SafeStrobe * RearRectRainStrobePeakCandelas) : 0.0f;
+	const float TotalCd = FMath::Max(BrakeCd, StrobeCd) + FMath::Min(BrakeCd, StrobeCd) * 0.45f;
+	if (TotalCd <= RearRectActiveThresholdCd)
+	{
+		return 0.0f;
+	}
+	const float RoleScale = bIsFocusCar ? 1.0f : RearRectRivalRoleScale;
+	const float BarScale = bDualBars ? RearRectDualBarSplit : 1.0f;
+	return TotalCd * RoleScale * BarScale;
+}
+
+void ATourCarBody::EnsureRearTaillightRectLights()
+{
+	const FTourRearTaillightRectSpec Spec = ResolveRearTaillightRectSpec(Vehicle().Model);
+	const bool bNeedSecond = Spec.bDualBars;
+	if (RearTaillightRectLightL && (!bNeedSecond || RearTaillightRectLightR))
 	{
 		return;
 	}
-	// Item 458 M4: Lightweight unshadowed downward-backward crimson SpotLight behind taillight/diffuser.
-	// Casts a natural, soft-edged red wet-asphalt reflection bounce & volumetric mist halo trailing
-	// 1-6 m behind the tail lamps without bleeding forward into the rear windshield or creating a
-	// neon underglow bar beneath the bumper (0 shadow maps).
-	USpotLightComponent* Bounce = NewObject<USpotLightComponent>(this, TEXT("RearCrimsonBounceLight"));
-	Bounce->SetupAttachment(GetRootComponent());
-	Bounce->SetMobility(EComponentMobility::Movable);
-	const double RearX = -FMath::Max(Vehicle().HeadlightLocalOffsetCm.X + 26.0, 248.0);
-	Bounce->SetRelativeLocation(FVector(RearX, 0.0, 18.0));
-	Bounce->SetRelativeRotation(FRotator(-34.0f, 180.0f, 0.0f));
-	Bounce->SetInnerConeAngle(22.0f);
-	Bounce->SetOuterConeAngle(68.0f);
-	Bounce->bUseInverseSquaredFalloff = false;
-	Bounce->SetLightFalloffExponent(2.8f);
-	Bounce->SetIntensityUnits(ELightUnits::Unitless);
-	Bounce->SetIntensity(0.0f);
-	// ACES-safe deep crimson (matching FIA rain light & brake clusters; zero orange/pink wash)
-	Bounce->SetLightColor(FLinearColor(1.0f, 0.010f, 0.016f), true);
-	Bounce->SetAttenuationRadius(560.0f);
-	Bounce->SetSourceRadius(32.0f);
-	Bounce->SetSoftSourceRadius(52.0f);
-	Bounce->SetSourceLength(0.0f);
-	Bounce->SetSpecularScale(1.25f);
-	Bounce->SetVolumetricScatteringIntensity(4.2f);
-	Bounce->SetCastShadows(false);
-	Bounce->SetCastVolumetricShadow(false);
-	Bounce->SetAffectGlobalIllumination(false);
-	Bounce->SetAffectReflection(true);
-	Bounce->SetVisibility(false, false);
-	if (GetWorld())
+
+	// Item 484 Q2: Physical horizontal URectLightComponent taillight reflection bar(s).
+	// Low grazing rear pitch (~-3..-4 deg), narrow 4-5 cm height, physical inverse-squared
+	// falloff (Candelas), high SpecularScale + restrained DiffuseScale (0.08) so braking and
+	// 4 Hz FIA rain-light flashes cast realistic elongated crimson specular reflection columns
+	// along wet asphalt & puddles with ZERO circular red ground disc.
+	auto MakeRectBar = [&](const TCHAR* Name, double YOffsetCm) -> URectLightComponent*
 	{
-		Bounce->RegisterComponent();
+		URectLightComponent* Rect = NewObject<URectLightComponent>(this, Name);
+		Rect->SetupAttachment(GetRootComponent());
+		Rect->SetMobility(EComponentMobility::Movable);
+		Rect->SetRelativeLocation(FVector(Spec.LocalOffsetCm.X, YOffsetCm, Spec.LocalOffsetCm.Z));
+		Rect->SetRelativeRotation(FRotator(Spec.PitchDeg, 180.0f, 0.0f));
+		// URectLightComponent natively evaluates physical inverse-squared area-light falloff in Candelas.
+		Rect->SetIntensityUnits(ELightUnits::Candelas);
+		Rect->SetIntensity(0.0f);
+		// ACES-safe deep crimson (matching FIA rain light & brake clusters; zero orange/pink wash)
+		Rect->SetLightColor(FLinearColor(1.0f, 0.008f, 0.015f), true);
+		Rect->SetSourceWidth(Spec.SourceWidthCm);
+		Rect->SetSourceHeight(Spec.SourceHeightCm);
+		Rect->SetBarnDoorAngle(Spec.BarnDoorAngleDeg);
+		Rect->SetBarnDoorLength(Spec.BarnDoorLengthCm);
+		Rect->SetAttenuationRadius(Spec.AttenuationRadiusCm);
+		Rect->SetSpecularScale(Spec.SpecularScale);
+		Rect->SetDiffuseScale(Spec.DiffuseScale);
+		Rect->SetVolumetricScatteringIntensity(0.0f);
+		Rect->SetCastShadows(false);
+		Rect->SetCastVolumetricShadow(false);
+		Rect->SetAffectGlobalIllumination(false);
+		Rect->SetAffectReflection(true);
+		Rect->SetVisibility(false, false);
+		if (GetWorld())
+		{
+			Rect->RegisterComponent();
+		}
+		return Rect;
+	};
+
+	if (!RearTaillightRectLightL)
+	{
+		const double LeftY = bNeedSecond ? -FMath::Abs(Spec.LocalOffsetCm.Y) : 0.0;
+		RearTaillightRectLightL = MakeRectBar(
+			bNeedSecond ? TEXT("RearTaillightRectLightL") : TEXT("RearTaillightRectLightBar"),
+			LeftY);
 	}
-	RearCrimsonBounceLight = Bounce;
+	if (bNeedSecond && !RearTaillightRectLightR)
+	{
+		RearTaillightRectLightR = MakeRectBar(TEXT("RearTaillightRectLightR"), FMath::Abs(Spec.LocalOffsetCm.Y));
+	}
 }
 
 void ATourCarBody::EnsureRivalHeadlightHalos()
@@ -2194,7 +2315,9 @@ void ATourCarBody::SetWeatherLightingState(
 	float InCarSpeedMps,
 	bool bInAllowRearCrimsonBounce,
 	float InRearRedBounceDrive,
-	bool bInEnableVolumetricHeadlights)
+	bool bInEnableVolumetricHeadlights,
+	float InBrakeDrive,
+	float InRainStrobeDrive)
 {
 	bLastReportedFocusCar = bInIsFocusCar;
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
@@ -2304,35 +2427,54 @@ void ATourCarBody::SetWeatherLightingState(
 		}
 	}
 
-	// 4b. Item 458 M4: Lightweight unshadowed rear crimson wet-road reflection bounce light (Focus + closest rivals in rain).
-	const float SafeRedDrive = FMath::Clamp(InRearRedBounceDrive, 0.0f, 2.0f);
-	const bool bWantCrimsonBounce = !bSuppressed && bInAllowRearCrimsonBounce && (SafeRedDrive > 0.05f);
-	if (bWantCrimsonBounce)
+	// 4b. Item 484 Q2: Physical horizontal URectLightComponent taillight reflection bar(s) with
+	//     separated braking & 4 Hz FIA rain-light drive (zero idle floor wash, zero circular disc).
+	const FTourRearTaillightRectSpec TailSpec = ResolveRearTaillightRectSpec(Vehicle().Model);
+	float ResolvedBrake = InBrakeDrive;
+	float ResolvedStrobe = InRainStrobeDrive;
+	if (ResolvedBrake < 0.0f && ResolvedStrobe < 0.0f)
 	{
-		EnsureRearCrimsonBounceLight();
-		if (RearCrimsonBounceLight)
+		// Backward-compatible mapping for callers passing aggregate InRearRedBounceDrive only.
+		ResolvedBrake = FMath::Clamp(InRearRedBounceDrive * 0.65f, 0.0f, 1.0f);
+		ResolvedStrobe = 0.0f;
+	}
+	const float TargetRectCd = (!bSuppressed && bInAllowRearCrimsonBounce)
+		? ComputeRearTaillightRectIntensityCandelas(
+			ResolvedBrake, ResolvedStrobe, IsGT3(), bInIsFocusCar, TailSpec.bDualBars)
+		: 0.0f;
+	if (TargetRectCd > RearRectActiveThresholdCd)
+	{
+		EnsureRearTaillightRectLights();
+		const float VolDrive = FMath::Clamp(FMath::Max(ResolvedBrake, ResolvedStrobe * 0.45f), 0.0f, 1.0f);
+		const float TargetVolInt = bInEnableVolumetricHeadlights
+			? (RearRectVolumetricScatterPeak * VolDrive * (bInIsFocusCar ? 1.0f : RearRectRivalRoleScale))
+			: 0.0f;
+		for (URectLightComponent* Rect : { RearTaillightRectLightL.Get(), RearTaillightRectLightR.Get() })
 		{
-			const float RoleScale = bInIsFocusCar ? 1.0f : 0.78f;
-			const float TargetBounceInt = FMath::Lerp(2.4f, 9.5f, FMath::Clamp(SafeRedDrive * 0.65f, 0.0f, 1.0f)) * RoleScale;
-			const float TargetVolInt = bInEnableVolumetricHeadlights ? (4.2f * RoleScale) : 0.0f;
-			if (!RearCrimsonBounceLight->IsVisible())
+			if (!Rect) continue;
+			if (!Rect->IsVisible())
 			{
-				RearCrimsonBounceLight->SetVisibility(true, false);
+				Rect->SetVisibility(true, false);
 			}
-			if (!FMath::IsNearlyEqual(RearCrimsonBounceLight->Intensity, TargetBounceInt, 0.15f))
+			if (!FMath::IsNearlyEqual(Rect->Intensity, TargetRectCd, 0.08f))
 			{
-				RearCrimsonBounceLight->SetIntensity(TargetBounceInt);
+				Rect->SetIntensity(TargetRectCd);
 			}
-			if (!FMath::IsNearlyEqual(RearCrimsonBounceLight->VolumetricScatteringIntensity, TargetVolInt, 0.1f))
+			if (!FMath::IsNearlyEqual(Rect->VolumetricScatteringIntensity, TargetVolInt, 0.08f))
 			{
-				RearCrimsonBounceLight->SetVolumetricScatteringIntensity(TargetVolInt);
+				Rect->SetVolumetricScatteringIntensity(TargetVolInt);
 			}
 		}
 	}
-	else if (RearCrimsonBounceLight && RearCrimsonBounceLight->IsVisible())
+	else
 	{
-		RearCrimsonBounceLight->SetIntensity(0.0f);
-		RearCrimsonBounceLight->SetVisibility(false, false);
+		for (URectLightComponent* Rect : { RearTaillightRectLightL.Get(), RearTaillightRectLightR.Get() })
+		{
+			if (!Rect || !Rect->IsVisible()) continue;
+			Rect->SetIntensity(0.0f);
+			Rect->SetVolumetricScatteringIntensity(0.0f);
+			Rect->SetVisibility(false, false);
+		}
 	}
 
 	// 5. Directional lens glare cards + subtle wet ground pools on non-focus rivals in rain (0 dynamic lights).
@@ -2371,7 +2513,23 @@ int32 ATourCarBody::GetActiveHeadlightSpotCount() const
 
 bool ATourCarBody::IsRearCrimsonBounceActive() const
 {
-	return RearCrimsonBounceLight != nullptr && RearCrimsonBounceLight->IsVisible() && RearCrimsonBounceLight->Intensity > 0.01f;
+	return (RearTaillightRectLightL != nullptr && RearTaillightRectLightL->IsVisible() && RearTaillightRectLightL->Intensity > RearRectActiveThresholdCd)
+		|| (RearTaillightRectLightR != nullptr && RearTaillightRectLightR->IsVisible() && RearTaillightRectLightR->Intensity > RearRectActiveThresholdCd);
+}
+
+int32 ATourCarBody::GetRearTaillightRectLightCount() const
+{
+	int32 Count = 0;
+	if (RearTaillightRectLightL != nullptr) ++Count;
+	if (RearTaillightRectLightR != nullptr) ++Count;
+	return Count;
+}
+
+URectLightComponent* ATourCarBody::GetRearTaillightRectLight(int32 Index) const
+{
+	if (Index == 0) return RearTaillightRectLightL.Get();
+	if (Index == 1) return RearTaillightRectLightR.Get();
+	return nullptr;
 }
 
 float ATourCarBody::GetHeadlightVolumetricScatteringIntensity() const

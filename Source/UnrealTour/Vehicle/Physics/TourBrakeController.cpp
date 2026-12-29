@@ -8,6 +8,17 @@ inline double FiniteOr(double V, double Fallback)
 {
     return FMath::IsFinite(V) ? V : Fallback;
 }
+
+inline double Clamp(double V, double Lo, double Hi)
+{
+    return FMath::Clamp(FiniteOr(V, Lo), Lo, Hi);
+}
+
+double SmoothStep01(double X)
+{
+    const double C = FMath::Clamp(X, 0.0, 1.0);
+    return C * C * (Constants::SmoothStepLinearCoeff - Constants::SmoothStepCubicCoeff * C);
+}
 }
 
 const TCHAR* AbsModeName(EAbsMode Mode)
@@ -53,13 +64,20 @@ void ApplyAbsMode(FAbsConfig& Abs, EAbsMode Mode)
 {
     // Snapshot the vehicle's calibrated base parameters on first ApplyAbsMode so
     // switching maps scales relative to GT3 (0.068..0.072) or SU7 (0.100) without clobbering.
-    if (Abs.BaseTargetSlip <= 1e-6) Abs.BaseTargetSlip = Abs.TargetSlip > 1e-6 ? Abs.TargetSlip : Constants::AbsFallbackTargetSlip;
-    if (Abs.BaseLowSlip <= 1e-6) Abs.BaseLowSlip = Abs.LowSlip > 1e-6 ? Abs.LowSlip : Abs.BaseTargetSlip * Constants::AbsFallbackLowSlipFrac;
-    if (Abs.BaseHighSlip <= 1e-6) Abs.BaseHighSlip = Abs.HighSlip > 1e-6 ? Abs.HighSlip : Abs.BaseTargetSlip * Constants::AbsFallbackHighSlipFrac;
-    if (Abs.BaseApplyRatePerS <= 1e-6) Abs.BaseApplyRatePerS = Abs.ApplyRatePerS > 1e-6 ? Abs.ApplyRatePerS : Constants::AbsFallbackApplyRatePerS;
-    if (Abs.BaseReleaseRatePerS <= 1e-6) Abs.BaseReleaseRatePerS = Abs.ReleaseRatePerS > 1e-6 ? Abs.ReleaseRatePerS : Constants::AbsFallbackReleaseRatePerS;
-    if (Abs.BaseFeedbackGain <= 1e-6) Abs.BaseFeedbackGain = Abs.FeedbackGain > 1e-6 ? Abs.FeedbackGain : Constants::AbsFallbackFeedbackGain;
-    if (Abs.BaseLateralSlipPenalty <= 1e-6) Abs.BaseLateralSlipPenalty = Abs.LateralSlipPenalty > 1e-6 ? Abs.LateralSlipPenalty : Constants::AbsFallbackLateralPenalty;
+    if (Abs.BaseTargetSlip <= Constants::AbsBaseInitEps)
+        Abs.BaseTargetSlip = Abs.TargetSlip > Constants::AbsBaseInitEps ? Abs.TargetSlip : Constants::AbsFallbackTargetSlip;
+    if (Abs.BaseLowSlip <= Constants::AbsBaseInitEps)
+        Abs.BaseLowSlip = Abs.LowSlip > Constants::AbsBaseInitEps ? Abs.LowSlip : Abs.BaseTargetSlip * Constants::AbsFallbackLowSlipFrac;
+    if (Abs.BaseHighSlip <= Constants::AbsBaseInitEps)
+        Abs.BaseHighSlip = Abs.HighSlip > Constants::AbsBaseInitEps ? Abs.HighSlip : Abs.BaseTargetSlip * Constants::AbsFallbackHighSlipFrac;
+    if (Abs.BaseApplyRatePerS <= Constants::AbsBaseInitEps)
+        Abs.BaseApplyRatePerS = Abs.ApplyRatePerS > Constants::AbsBaseInitEps ? Abs.ApplyRatePerS : Constants::AbsFallbackApplyRatePerS;
+    if (Abs.BaseReleaseRatePerS <= Constants::AbsBaseInitEps)
+        Abs.BaseReleaseRatePerS = Abs.ReleaseRatePerS > Constants::AbsBaseInitEps ? Abs.ReleaseRatePerS : Constants::AbsFallbackReleaseRatePerS;
+    if (Abs.BaseFeedbackGain <= Constants::AbsBaseInitEps)
+        Abs.BaseFeedbackGain = Abs.FeedbackGain > Constants::AbsBaseInitEps ? Abs.FeedbackGain : Constants::AbsFallbackFeedbackGain;
+    if (Abs.BaseLateralSlipPenalty <= Constants::AbsBaseInitEps)
+        Abs.BaseLateralSlipPenalty = Abs.LateralSlipPenalty > Constants::AbsBaseInitEps ? Abs.LateralSlipPenalty : Constants::AbsFallbackLateralPenalty;
 
     struct FAbsModePreset
     {
@@ -87,7 +105,9 @@ void ApplyAbsMode(FAbsConfig& Abs, EAbsMode Mode)
 
     Abs.Mode = Mode;
     const int32 ModeIdx = int32(Mode);
-    const FAbsModePreset& Preset = (ModeIdx >= 0 && ModeIdx < 5) ? ModeTable[ModeIdx] : ModeTable[int32(EAbsMode::Default)];
+    const FAbsModePreset& Preset = (ModeIdx >= 0 && ModeIdx < UE_ARRAY_COUNT(ModeTable))
+        ? ModeTable[ModeIdx]
+        : ModeTable[int32(EAbsMode::Default)];
     Abs.bEnabled = Preset.bEnabled;
     if (Preset.bOverrideMinScale) Abs.MinScale = Preset.MinScale;
     Abs.TargetSlip = FMath::Clamp(Abs.BaseTargetSlip * Preset.SlipScale,
@@ -105,52 +125,38 @@ void ApplyAbsMode(FAbsConfig& Abs, EAbsMode Mode)
         Constants::AbsMinLateralPenalty, Constants::AbsMaxLateralPenalty);
 }
 
-namespace
-{
-inline double Clamp(double V, double Lo, double Hi)
-{
-    return FMath::Clamp(FiniteOr(V, Lo), Lo, Hi);
-}
-
-double SmoothStep01(double X)
-{
-    const double C = FMath::Clamp(X, 0., 1.);
-    return C * C * (3. - 2. * C);
-}
-}
-
 FControllerConfig FControllerConfig::GT3Race()
 {
     FControllerConfig C;
     C.Hardware = TourBrakeHardware::FPackageSpec::GT3RaceSprint();
     C.Thermal = TourBrakeThermal::FTuning::GT3Sprint();
-    C.Pedal.AnalogDeadzone = .04;
+    C.Pedal.AnalogDeadzone = Constants::DefaultPedalDeadzone;
     C.Pedal.AnalogExponent = 1.0;
-    C.Pedal.KeyboardAttackPerS = 9.;
-    C.Pedal.KeyboardReleasePerS = 14.;
-    C.Pedal.AnalogAttackPerS = 24.;
-    C.Pedal.AnalogReleasePerS = 18.;
+    C.Pedal.KeyboardAttackPerS = Constants::DefaultKeyboardAttackPerS;
+    C.Pedal.KeyboardReleasePerS = Constants::DefaultKeyboardReleasePerS;
+    C.Pedal.AnalogAttackPerS = Constants::DefaultAnalogAttackPerS;
+    C.Pedal.AnalogReleasePerS = Constants::DefaultAnalogReleasePerS;
     C.Pedal.bProgressiveDigital = true;
     C.Pedal.bBrakeAssist = true;
-    C.Pedal.AssistPressThreshold = .72;
-    C.Pedal.AssistReleaseThreshold = .30;
-    C.Pedal.AssistPressRatePerS = 5.;
-    C.Pedal.AssistTargetPedal = 1.;
+    C.Pedal.AssistPressThreshold = Constants::DefaultAssistPressThreshold;
+    C.Pedal.AssistReleaseThreshold = Constants::DefaultAssistReleaseThreshold;
+    C.Pedal.AssistPressRatePerS = Constants::DefaultAssistPressRatePerS;
+    C.Pedal.AssistTargetPedal = 1.0;
     C.Abs.bEnabled = true;
-    C.Abs.TargetSlip = .10;
-    C.Abs.LowSlip = .090;
-    C.Abs.HighSlip = .135;
-    C.Abs.ApplyRatePerS = 36.;
-    C.Abs.ReleaseRatePerS = 40.;
+    C.Abs.TargetSlip = Constants::RacePresetAbsTargetSlip;
+    C.Abs.LowSlip = Constants::RacePresetAbsLowSlip;
+    C.Abs.HighSlip = Constants::RacePresetAbsHighSlip;
+    C.Abs.ApplyRatePerS = Constants::RacePresetAbsApplyRatePerS;
+    C.Abs.ReleaseRatePerS = Constants::RacePresetAbsReleaseRatePerS;
     C.Abs.FeedForwardGain = 1.0;
-    C.Abs.FeedbackGain = 18.;
-    C.Abs.MinScale = .02;
+    C.Abs.FeedbackGain = Constants::RacePresetAbsFeedbackGain;
+    C.Abs.MinScale = Constants::DefaultAbsMinScale;
     C.Abs.MinSpeedMps = Constants::AbsMinActiveSpeedMps;
-    C.Abs.HighSpeedSlipReduction = .008;
-    C.Abs.HighSpeedRefMps = 90.;
-    C.Abs.LateralSlipPenalty = .25;
-    C.Abs.SplitMuGain = .15;
-    C.Abs.DutySmoothingPerS = 20.;
+    C.Abs.HighSpeedSlipReduction = Constants::RacePresetAbsHighSpeedReduction;
+    C.Abs.HighSpeedRefMps = Constants::DefaultAbsHighSpeedRefMps;
+    C.Abs.LateralSlipPenalty = Constants::DefaultAbsLateralPenalty;
+    C.Abs.SplitMuGain = Constants::DefaultAbsSplitMuGain;
+    C.Abs.DutySmoothingPerS = Constants::DefaultAbsDutySmoothingPerS;
     C.Abs.bCycling = true;
     C.Abs.Mode = EAbsMode::Default;
     C.Abs.bAllowEscWithoutPedal = true;
@@ -163,26 +169,26 @@ FControllerConfig FControllerConfig::GT3Race()
     C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
     C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
     C.Ebd.bEnabled = true;
-    C.Ebd.BaseFrontShare = .668;
-    C.Ebd.MinFrontShare = .55;
-    C.Ebd.MaxFrontShare = .76;
-    C.Ebd.LoadTransferGain = .55;
-    C.Ebd.CapacityGain = .35;
-    C.Ebd.ReferenceShare = .60;
-    C.Ebd.SlewRatePerS = 8.;
-    C.Ebd.RearSlipProtection = .90;
+    C.Ebd.BaseFrontShare = Constants::DefaultEbdBaseFrontShare;
+    C.Ebd.MinFrontShare = Constants::DefaultEbdMinFrontShare;
+    C.Ebd.MaxFrontShare = Constants::DefaultEbdMaxFrontShare;
+    C.Ebd.LoadTransferGain = Constants::DefaultEbdLoadTransferGain;
+    C.Ebd.CapacityGain = Constants::DefaultEbdCapacityGain;
+    C.Ebd.ReferenceShare = Constants::DefaultEbdReferenceShare;
+    C.Ebd.SlewRatePerS = Constants::RacePresetEbdSlewRatePerS;
+    C.Ebd.RearSlipProtection = Constants::DefaultEbdRearSlipProtection;
     C.Ebd.bPerWheel = true;
-    C.Ebd.LeftRightGain = .35;
-    C.Ebd.MaxLeftRightTrim = .20;
-    C.Ebd.LeftRightSlewPerS = 6.0;
+    C.Ebd.LeftRightGain = Constants::DefaultEbdLeftRightGain;
+    C.Ebd.MaxLeftRightTrim = Constants::DefaultEbdMaxLeftRightTrim;
+    C.Ebd.LeftRightSlewPerS = Constants::DefaultEbdLeftRightSlewPerS;
     C.Regen.bEnabled = true;
-    C.Regen.HandoffStartMps = 0.;
-    C.Regen.HandoffEndMps = 5.;
-    C.Regen.MaxRegenShare = .65;
-    C.Regen.SmoothTauS = .04;
+    C.Regen.HandoffStartMps = 0.0;
+    C.Regen.HandoffEndMps = Constants::DefaultRegenHandoffEndMps;
+    C.Regen.MaxRegenShare = Constants::DefaultRegenMaxShare;
+    C.Regen.SmoothTauS = Constants::DefaultRegenSmoothTauS;
     C.bEnableThermal = true;
     C.bHardwarePackage = true;
-    C.MaxEscDeltaNm = 2500.;
+    C.MaxEscDeltaNm = Constants::DefaultMaxEscDeltaNm;
     return C;
 }
 
@@ -222,6 +228,9 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
     C.Hardware.Rear.WheelRadiusM = WheelRadiusM;
 
     C.Hardware.Master.bBrakeByWire = false;
+    // Physics 1.2 Pillar 1: FIA GT3 mechanical dual-master-cylinder balance bar (exact
+    // front/rear hydraulic pressure ratio without single-master 0.82 * 1.50x clamping).
+    C.Hardware.Master.bMechanicalBalanceBar = true;
     C.Hardware.Master.MaxLinePressureBar = Profile.MasterMaxPressureBar;
     C.Hardware.Master.AttackTauS = Profile.BrakeAttackTauS;
     C.Hardware.Master.ReleaseTauS = Profile.BrakeReleaseTauS;
@@ -247,14 +256,17 @@ FControllerConfig FControllerConfig::ForGt3Vehicle(ETourVehicleId VehicleId)
     C.Abs.BaseFeedbackGain = C.Abs.FeedbackGain;
     C.Abs.BaseLateralSlipPenalty = C.Abs.LateralSlipPenalty;
 
+    // Physics 1.2 Pillar 1: FIA GT3 regulations ban electronic dynamic EBD;
+    // static mechanical dual-master bias + Bosch M5 4-channel yaw-aware ABS govern braking.
+    C.Ebd.bEnabled = false;
+    C.Ebd.bPerWheel = false;
     C.Ebd.BaseFrontShare = Profile.EbdBaseFrontShare;
     C.Ebd.MinFrontShare = Profile.EbdMinFrontShare;
     C.Ebd.MaxFrontShare = Profile.EbdMaxFrontShare;
     C.Ebd.ReferenceShare = Profile.EbdReferenceShare;
 
     // P1-9: Synchronize master cylinder front share and EBD bounds with each GT3's
-    // per-vehicle Ebd configuration so non-EBD / direct EvaluateCorner paths use
-    // authentic vehicle bias (57.5%..64.5%) instead of stale 66.8%.
+    // per-vehicle mechanical balance-bar bias (57.5%..64.5%) instead of stale 66.8%.
     C.Hardware.Master.FrontShare = C.Ebd.BaseFrontShare;
     C.Hardware.Master.EbdMinShare = C.Ebd.MinFrontShare;
     C.Hardware.Master.EbdMaxShare = C.Ebd.MaxFrontShare;
@@ -267,13 +279,13 @@ FControllerConfig FControllerConfig::Road()
     FControllerConfig C = GT3Race();
     C.Hardware = TourBrakeHardware::FPackageSpec::RoadCarbonCeramic();
     C.Thermal = TourBrakeThermal::FTuning::RoadCarbonCeramic();
-    C.Abs.TargetSlip = .105;
-    C.Abs.LowSlip = .085;
-    C.Abs.HighSlip = .150;
+    C.Abs.TargetSlip = Constants::RoadPresetAbsTargetSlip;
+    C.Abs.LowSlip = Constants::RoadPresetAbsLowSlip;
+    C.Abs.HighSlip = Constants::RoadPresetAbsHighSlip;
     C.Abs.BaseTargetSlip = C.Abs.TargetSlip;
     C.Abs.BaseLowSlip = C.Abs.LowSlip;
     C.Abs.BaseHighSlip = C.Abs.HighSlip;
-    C.Ebd.BaseFrontShare = .643;
+    C.Ebd.BaseFrontShare = Constants::RoadPresetEbdBaseFrontShare;
     C.Pedal.bBrakeAssist = true;
     return C;
 }
@@ -294,23 +306,23 @@ FControllerConfig FControllerConfig::Compat()
 void ResetState(FControllerState& State, const FControllerConfig& Config, double InitialTempC)
 {
     State = FControllerState{};
-    State.Pedal.RawPedal = 0.;
-    State.Pedal.EffectivePedal = 0.;
-    State.Pedal.PreviousRaw = 0.;
-    State.Pedal.AssistScale = 1.;
+    State.Pedal.RawPedal = 0.0;
+    State.Pedal.EffectivePedal = 0.0;
+    State.Pedal.PreviousRaw = 0.0;
+    State.Pedal.AssistScale = 1.0;
     State.Pedal.bInitialized = true;
     for (int32 I = 0; I < 4; ++I)
     {
         State.Abs[I] = FAbsWheelState{};
-        State.Abs[I].Scale = 1.;
+        State.Abs[I].Scale = 1.0;
         State.Abs[I].TargetSlip = Config.Abs.TargetSlip;
-        State.Abs[I].FeedForward = 1.;
+        State.Abs[I].FeedForward = 1.0;
         State.Abs[I].bInitialized = true;
         const bool bFront = I < 2;
         const TourBrakeThermal::FTuning T = TourBrakeThermal::TuningForCorner(
             bFront ? Config.Hardware.Front : Config.Hardware.Rear, Config.Thermal, bFront);
         TourBrakeThermal::ResetState(State.Thermal[I], T);
-        const double Init = FMath::IsFinite(InitialTempC) && InitialTempC > 0.
+        const double Init = FMath::IsFinite(InitialTempC) && InitialTempC > 0.0
             ? FMath::Clamp(InitialTempC, T.MinC, T.MaxC) : T.InitialC;
         State.Thermal[I].DiscSurfaceC = Init;
         State.Thermal[I].DiscBulkC = Init;
@@ -324,44 +336,48 @@ void ResetState(FControllerState& State, const FControllerConfig& Config, double
         State.WetFilm[I].Reset();
     }
     State.Ebd.FrontShare = Config.Ebd.BaseFrontShare;
-    State.Ebd.FrontLeftTrim = 0.;
-    State.Ebd.RearLeftTrim = 0.;
+    State.Ebd.FrontLeftTrim = 0.0;
+    State.Ebd.RearLeftTrim = 0.0;
     State.Ebd.bInitialized = true;
-    State.RegenBlend.Handoff = Config.Regen.bEnabled ? 0. : 1.;
-    State.RegenBlend.BlendScale = Config.Regen.bEnabled ? 0. : 1.;
+    State.RegenBlend.Handoff = Config.Regen.bEnabled ? 0.0 : 1.0;
+    State.RegenBlend.BlendScale = Config.Regen.bEnabled ? 0.0 : 1.0;
     State.RegenBlend.bInitialized = true;
-    State.Time = 0.;
+    State.Time = 0.0;
     State.bInitialized = true;
 }
 
 double MapPedal(double RawPedal, const FPedalConfig& Pedal)
 {
-    const double Raw = Clamp(RawPedal, 0., 1.);
-    if (Raw <= 1e-5) return 0.;
-    if (Raw >= 1. - 1e-5) return 1.;
-    const double Dead = FMath::Clamp(FiniteOr(Pedal.AnalogDeadzone, .04), 0., .35);
-    if (Raw <= Dead) return 0.;
-    const double X = (Raw - Dead) / FMath::Max(.05, 1. - Dead);
-    const double Exp = FMath::Clamp(FiniteOr(Pedal.AnalogExponent, 1.), .4, 3.);
-    return FMath::Clamp(FMath::Pow(X, Exp), 0., 1.);
+    const double Raw = Clamp(RawPedal, 0.0, 1.0);
+    if (Raw <= Constants::PedalZeroSnapEps) return 0.0;
+    if (Raw >= 1.0 - Constants::PedalZeroSnapEps) return 1.0;
+    const double Dead = FMath::Clamp(FiniteOr(Pedal.AnalogDeadzone, Constants::DefaultPedalDeadzone),
+        0.0, Constants::MaxAnalogDeadzone);
+    if (Raw <= Dead) return 0.0;
+    const double X = (Raw - Dead) / FMath::Max(Constants::MinPedalActiveSpan, 1.0 - Dead);
+    const double Exp = FMath::Clamp(FiniteOr(Pedal.AnalogExponent, 1.0),
+        Constants::MinAnalogExponent, Constants::MaxAnalogExponent);
+    return FMath::Clamp(FMath::Pow(X, Exp), 0.0, 1.0);
 }
 
 double TargetSlipForWheel(const FAbsConfig& Abs, double SpeedMps, double LateralUtilization,
     double SplitMuDelta)
 {
     double Target = Abs.TargetSlip;
-    if (SpeedMps > 40. && Abs.HighSpeedRefMps > 40.)
+    if (SpeedMps > Constants::HighSpeedSlipOnsetMps && Abs.HighSpeedRefMps > Constants::HighSpeedSlipOnsetMps)
     {
-        const double F = FMath::Clamp((SpeedMps - 40.) / (Abs.HighSpeedRefMps - 40.), 0., 1.);
-        Target -= FMath::Max(0., Abs.HighSpeedSlipReduction) * F;
+        const double F = FMath::Clamp(
+            (SpeedMps - Constants::HighSpeedSlipOnsetMps) / (Abs.HighSpeedRefMps - Constants::HighSpeedSlipOnsetMps),
+            0.0, 1.0);
+        Target -= FMath::Max(0.0, Abs.HighSpeedSlipReduction) * F;
     }
     // P2 fix: LateralSlipPenalty is a fractional reduction (not an absolute slip
     // subtraction), preventing GT3 TargetSlip (0.071) from slamming into the 0.035
     // floor at just 14.4% lateral utilization.
-    const double LatPenaltyFrac = FMath::Clamp(Abs.LateralSlipPenalty, 0., 0.60) *
-        FMath::Clamp(LateralUtilization, 0., 1.);
-    Target *= (1. - LatPenaltyFrac);
-    Target += FMath::Clamp(SplitMuDelta, -.03, .03);
+    const double LatPenaltyFrac = FMath::Clamp(Abs.LateralSlipPenalty, 0.0, Constants::MaxLateralPenaltyClamp) *
+        FMath::Clamp(LateralUtilization, 0.0, 1.0);
+    Target *= (1.0 - LatPenaltyFrac);
+    Target += FMath::Clamp(SplitMuDelta, -Constants::SplitMuDeltaLimit, Constants::SplitMuDeltaLimit);
     return FMath::Clamp(Target, Constants::AbsMinTargetSlipFloor, Constants::AbsMaxTargetSlipCeiling);
 }
 
@@ -370,28 +386,32 @@ double TargetSlipForWheelYaw(const FAbsConfig& Abs, int32 WheelIndex, double Spe
     double SideslipRad)
 {
     double Target = TargetSlipForWheel(Abs, SpeedMps, LateralUtilization, SplitMuDelta);
-    const double Steer = FiniteOr(SteeringRad, 0.);
-    const double Yaw = FiniteOr(YawRateRadS, 0.);
-    const double Beta = FiniteOr(SideslipRad, 0.);
+    const double Steer = FiniteOr(SteeringRad, 0.0);
+    const double Yaw = FiniteOr(YawRateRadS, 0.0);
+    const double Beta = FiniteOr(SideslipRad, 0.0);
     const double AbsSteer = FMath::Abs(Steer);
     const double AbsYaw = FMath::Abs(Yaw);
     const double AbsBeta = FMath::Abs(Beta);
-    if (AbsSteer <= Constants::AbsYawSteerThresholdRad && AbsYaw <= 0.05 && AbsBeta <= Constants::AbsYawSideslipGuardRad)
+    if (AbsSteer <= Constants::AbsYawSteerThresholdRad &&
+        AbsYaw <= Constants::YawRateActiveDeadbandRadS &&
+        AbsBeta <= Constants::AbsYawSideslipGuardRad)
+    {
         return Target;
+    }
 
     // Positive Steer/Yaw = right turn -> Left wheels (0=FL, 2=RL) are OUTSIDE; Right wheels (1=FR, 3=RR) are INSIDE.
-    const double TurnSign = (AbsYaw > 0.05) ? FMath::Sign(Yaw) : FMath::Sign(Steer);
+    const double TurnSign = (AbsYaw > Constants::YawRateActiveDeadbandRadS) ? FMath::Sign(Yaw) : FMath::Sign(Steer);
     const bool bFront = WheelIndex < 2;
     const bool bLeft = (WheelIndex % 2) == 0;
-    const bool bIsOutside = (TurnSign > 0.) ? bLeft : !bLeft;
+    const bool bIsOutside = (TurnSign > 0.0) ? bLeft : !bLeft;
     const double CornerAuth = FMath::Clamp(
         FMath::Max(AbsYaw / Constants::AbsYawRateRefRadS,
-            (AbsSteer - Constants::AbsYawSteerThresholdRad) / 0.12),
-        0., 1.);
+            (AbsSteer - Constants::AbsYawSteerThresholdRad) / Constants::SteerAuthSpanRad),
+        0.0, 1.0);
     const double OversteerFrac = FMath::Clamp(
         (AbsBeta - Constants::AbsYawSideslipGuardRad) /
-        FMath::Max(0.01, Constants::AbsYawSideslipFullRad - Constants::AbsYawSideslipGuardRad),
-        0., 1.);
+        FMath::Max(Constants::MinSideslipGuardSpanRad, Constants::AbsYawSideslipFullRad - Constants::AbsYawSideslipGuardRad),
+        0.0, 1.0);
 
     double YawScale = 1.0;
     if (bFront && bIsOutside)
@@ -405,9 +425,9 @@ double TargetSlipForWheelYaw(const FAbsConfig& Abs, int32 WheelIndex, double Spe
         // (suppressed smoothly as sideslip approaches oversteer guard).
         const double Bonus = bFront ? Constants::AbsYawInsideFrontTrailBonusFrac
                                     : Constants::AbsYawInsideRearTrailBonusFrac;
-        YawScale += Bonus * CornerAuth * (1. - OversteerFrac);
+        YawScale += Bonus * CornerAuth * (1.0 - OversteerFrac);
     }
-    if (!bFront && OversteerFrac > 0.)
+    if (!bFront && OversteerFrac > 0.0)
     {
         // Tighten rear-axle ABS target slip under high sideslip to prevent trail-brake spin.
         YawScale -= Constants::AbsYawOversteerRearTightenFrac * OversteerFrac;
@@ -419,24 +439,25 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
     const FControllerInput& In)
 {
     FControllerOutput Out;
-    if (!FMath::IsFinite(In.Dt) || !(In.Dt > 0.)) return Out;
+    if (!FMath::IsFinite(In.Dt) || !(In.Dt > 0.0)) return Out;
     if (!State.bInitialized) ResetState(State, Config);
     const double Dt = In.Dt;
-    const double Speed = FMath::Max(0., FiniteOr(In.SpeedMps, 0.));
-    const double Radius = FMath::Clamp(FiniteOr(In.WheelRadiusM, .35), .05, 2.);
-    const double Raw = FMath::IsFinite(In.Pedal) ? FMath::Clamp(In.Pedal, 0., 1.) : 0.;
+    const double Speed = FMath::Max(0.0, FiniteOr(In.SpeedMps, 0.0));
+    const double Radius = FMath::Clamp(FiniteOr(In.WheelRadiusM, Constants::DefaultWheelRadiusM),
+        Constants::MinWheelRadiusM, Constants::MaxWheelRadiusM);
+    const double Raw = FMath::IsFinite(In.Pedal) ? FMath::Clamp(In.Pedal, 0.0, 1.0) : 0.0;
     State.Time += Dt;
 
     // --- Pedal mapping, progressive digital/keyboard ramp and brake assist --
-    const bool bDigital = Raw <= 1e-4 || Raw >= 1. - 1e-4;
+    const bool bDigital = Raw <= Constants::DigitalPedalEps || Raw >= 1.0 - Constants::DigitalPedalEps;
     double Target = MapPedal(Raw, Config.Pedal);
     if (bDigital && !Config.Pedal.bProgressiveDigital) Target = Raw;
-    const double RiseRate = Dt > 1e-6 ? (Raw - State.Pedal.PreviousRaw) / Dt : 0.;
+    const double RiseRate = Dt > Constants::MinRiseRateDtS ? (Raw - State.Pedal.PreviousRaw) / Dt : 0.0;
     if (Config.Pedal.bBrakeAssist)
     {
         if (!State.Pedal.bAssistActive)
         {
-            const bool bFast = (Raw - State.Pedal.PreviousRaw) >= .15 ||
+            const bool bFast = (Raw - State.Pedal.PreviousRaw) >= Constants::FastPressStepThreshold ||
                 RiseRate >= Config.Pedal.AssistPressRatePerS;
             if (Raw >= Config.Pedal.AssistPressThreshold && bFast)
                 State.Pedal.bAssistActive = true;
@@ -446,18 +467,18 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             State.Pedal.bAssistActive = false;
         }
         if (State.Pedal.bAssistActive)
-            Target = FMath::Max(Target, FMath::Clamp(Config.Pedal.AssistTargetPedal, 0., 1.));
+            Target = FMath::Max(Target, FMath::Clamp(Config.Pedal.AssistTargetPedal, 0.0, 1.0));
     }
     else State.Pedal.bAssistActive = false;
 
     const double Attack = bDigital ? Config.Pedal.KeyboardAttackPerS : Config.Pedal.AnalogAttackPerS;
     const double Release = bDigital ? Config.Pedal.KeyboardReleasePerS : Config.Pedal.AnalogReleasePerS;
     const double Delta = Target - State.Pedal.EffectivePedal;
-    const double Rate = Delta >= 0. ? Attack : Release;
-    const double MaxStep = FMath::Max(0., Rate) * Dt;
+    const double Rate = Delta >= 0.0 ? Attack : Release;
+    const double MaxStep = FMath::Max(0.0, Rate) * Dt;
     State.Pedal.EffectivePedal = FMath::Clamp(State.Pedal.EffectivePedal +
-        FMath::Clamp(Delta, -MaxStep, MaxStep), 0., 1.);
-    if (FMath::Abs(Target - State.Pedal.EffectivePedal) < 1e-7)
+        FMath::Clamp(Delta, -MaxStep, MaxStep), 0.0, 1.0);
+    if (FMath::Abs(Target - State.Pedal.EffectivePedal) < Constants::PedalTargetSnapEps)
         State.Pedal.EffectivePedal = Target;
     State.Pedal.RawPedal = Raw;
     State.Pedal.PreviousRaw = Raw;
@@ -468,21 +489,21 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
     Out.bBrakeAssistActive = State.Pedal.bAssistActive;
     Out.bDigitalInput = bDigital;
 
-    // --- EBD dynamic brake balance -----------------------------------------
+    // --- EBD dynamic brake balance (Road/EV) vs static mechanical balance bar (FIA GT3) ---
     if (Config.Ebd.bEnabled)
     {
-        double TotalLoad = 0., FrontLoad = 0., TotalCap = 0., FrontCap = 0.;
+        double TotalLoad = 0.0, FrontLoad = 0.0, TotalCap = 0.0, FrontCap = 0.0;
         for (int32 I = 0; I < 4; ++I)
         {
-            const double Load = FMath::Max(0., FiniteOr(In.TireLoadN[I], 0.));
-            const double Cap = FMath::Max(0., FiniteOr(In.TireCapacityN[I], 0.));
+            const double Load = FMath::Max(0.0, FiniteOr(In.TireLoadN[I], 0.0));
+            const double Cap = FMath::Max(0.0, FiniteOr(In.TireCapacityN[I], 0.0));
             TotalLoad += Load;
             TotalCap += Cap;
             if (I < 2) { FrontLoad += Load; FrontCap += Cap; }
         }
         double Want = Config.Ebd.BaseFrontShare;
-        if (TotalCap > 1.) Want = FrontCap / TotalCap;
-        else if (TotalLoad > 1.)
+        if (TotalCap > Constants::MinEbdCapacityDenomN) Want = FrontCap / TotalCap;
+        else if (TotalLoad > Constants::MinEbdCapacityDenomN)
         {
             const double LoadShare = FrontLoad / TotalLoad;
             Want = Config.Ebd.BaseFrontShare +
@@ -490,14 +511,15 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         }
         Want = FMath::Clamp(Want, Config.Ebd.MinFrontShare, Config.Ebd.MaxFrontShare);
         const double Cur = State.Ebd.bInitialized ? State.Ebd.FrontShare : Config.Ebd.BaseFrontShare;
-        const double Step = FMath::Max(0., Config.Ebd.SlewRatePerS) * Dt;
-        State.Ebd.FrontShare = FMath::Clamp(Cur + FMath::Clamp(Want - Cur, -Step, Step),
+        const double StepDelta = FMath::Max(0.0, Config.Ebd.SlewRatePerS) * Dt;
+        State.Ebd.FrontShare = FMath::Clamp(Cur + FMath::Clamp(Want - Cur, -StepDelta, StepDelta),
             Config.Ebd.MinFrontShare, Config.Ebd.MaxFrontShare);
         State.Ebd.bInitialized = true;
     }
     else
     {
-        State.Ebd.FrontShare = FMath::Clamp(Config.Ebd.BaseFrontShare, .3, .85);
+        State.Ebd.FrontShare = FMath::Clamp(Config.Ebd.BaseFrontShare,
+            Constants::DisabledEbdMinShare, Constants::DisabledEbdMaxShare);
         State.Ebd.bInitialized = true;
     }
     Out.EbdFrontShare = State.Ebd.FrontShare;
@@ -508,41 +530,41 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
     Out.EbdBaseShare = Config.Ebd.BaseFrontShare;
 
     // Step 3/4 per-wheel EBD: left/right trim inside each axle from relative
-    // tire capacity (load * surface μ) AND thermal-hydraulic fade headroom.
-    // With equal left/right capacities and temperatures the trim is zero.
-    double EbdTrim[4] = {1., 1., 1., 1.};
-    double CornerFade[4] = {1., 1., 1., 1.};
+    // tire capacity (load * surface mu) AND thermal-hydraulic fade headroom.
+    // With equal left/right capacities and temperatures (or EBD disabled on GT3) the trim is zero.
+    double EbdTrim[4] = {1.0, 1.0, 1.0, 1.0};
+    double CornerFade[4] = {1.0, 1.0, 1.0, 1.0};
     for (int32 I = 0; I < 4; ++I)
     {
         const bool bFront = I < 2;
         const TourBrakeHardware::FBrakeCornerSpec& Corner = bFront ? Config.Hardware.Front : Config.Hardware.Rear;
         const TourBrakeThermal::FTuning& Tuning = TourBrakeThermal::TuningForCorner(Corner, Config.Thermal, bFront);
         const TourBrakeThermal::FOutput TPre = TourBrakeThermal::Describe(State.Thermal[I], Corner, Config.Hardware.Fluid, Tuning);
-        CornerFade[I] = FMath::Clamp(TPre.CombinedFade * TPre.FluidPressureScale, .25, 1.);
+        CornerFade[I] = FMath::Clamp(TPre.CombinedFade * TPre.FluidPressureScale, Constants::MinCornerFadeClamp, 1.0);
     }
     if (Config.Ebd.bEnabled && Config.Ebd.bPerWheel)
     {
-        const double Slew = FMath::Max(0., Config.Ebd.LeftRightSlewPerS) * Dt;
-        const double MaxTrim = FMath::Clamp(Config.Ebd.MaxLeftRightTrim, 0., .45);
+        const double Slew = FMath::Max(0.0, Config.Ebd.LeftRightSlewPerS) * Dt;
+        const double MaxTrim = FMath::Clamp(Config.Ebd.MaxLeftRightTrim, 0.0, Constants::MaxPerWheelTrimClamp);
         for (int32 Axle = 0; Axle < 2; ++Axle)
         {
             const int32 L = Axle * 2, R = L + 1;
-            const double CapL = FMath::Max(1., FiniteOr(In.TireCapacityN[L], 0.)) *
-                Clamp(In.SurfaceMuScale[L], .2, 1.5) * CornerFade[L];
-            const double CapR = FMath::Max(1., FiniteOr(In.TireCapacityN[R], 0.)) *
-                Clamp(In.SurfaceMuScale[R], .2, 1.5) * CornerFade[R];
-            const double Diff = (CapL - CapR) / FMath::Max(1., CapL + CapR);
+            const double CapL = FMath::Max(Constants::MinEbdCapacityDenomN, FiniteOr(In.TireCapacityN[L], 0.0)) *
+                Clamp(In.SurfaceMuScale[L], Constants::MinSurfaceMuScale, Constants::MaxSurfaceMuScale) * CornerFade[L];
+            const double CapR = FMath::Max(Constants::MinEbdCapacityDenomN, FiniteOr(In.TireCapacityN[R], 0.0)) *
+                Clamp(In.SurfaceMuScale[R], Constants::MinSurfaceMuScale, Constants::MaxSurfaceMuScale) * CornerFade[R];
+            const double Diff = (CapL - CapR) / FMath::Max(Constants::MinEbdCapacityDenomN, CapL + CapR);
             const double Want = FMath::Clamp(Diff * Config.Ebd.LeftRightGain, -MaxTrim, MaxTrim);
             double& Trim = Axle == 0 ? State.Ebd.FrontLeftTrim : State.Ebd.RearLeftTrim;
             Trim = FMath::Clamp(Trim + FMath::Clamp(Want - Trim, -Slew, Slew), -MaxTrim, MaxTrim);
-            EbdTrim[L] = 1. + Trim;
-            EbdTrim[R] = 1. - Trim;
+            EbdTrim[L] = 1.0 + Trim;
+            EbdTrim[R] = 1.0 - Trim;
         }
     }
     else
     {
-        State.Ebd.FrontLeftTrim = 0.;
-        State.Ebd.RearLeftTrim = 0.;
+        State.Ebd.FrontLeftTrim = 0.0;
+        State.Ebd.RearLeftTrim = 0.0;
     }
     Out.EbdFrontLeftTrim = State.Ebd.FrontLeftTrim;
     Out.EbdRearLeftTrim = State.Ebd.RearLeftTrim;
@@ -550,30 +572,30 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
     // --- Regen low-speed handoff -------------------------------------------
     if (Config.Regen.bEnabled)
     {
-        const double Start = FMath::Max(0., Config.Regen.HandoffStartMps);
-        const double End = FMath::Max(Start + .1, Config.Regen.HandoffEndMps);
+        const double Start = FMath::Max(0.0, Config.Regen.HandoffStartMps);
+        const double End = FMath::Max(Start + Constants::MinRegenHandoffSpanMps, Config.Regen.HandoffEndMps);
         const double TargetHandoff = SmoothStep01((Speed - Start) / (End - Start));
-        const double Tau = FMath::Max(0., Config.Regen.SmoothTauS);
-        const double Alpha = Tau > 1e-6 ? 1. - FMath::Exp(-Dt / Tau) : 1.;
+        const double Tau = FMath::Max(0.0, Config.Regen.SmoothTauS);
+        const double Alpha = Tau > Constants::MinRegenTauS ? 1.0 - FMath::Exp(-Dt / Tau) : 1.0;
         State.RegenBlend.Handoff += (TargetHandoff - State.RegenBlend.Handoff) * Alpha;
-        State.RegenBlend.Handoff = FMath::Clamp(State.RegenBlend.Handoff, 0., 1.);
+        State.RegenBlend.Handoff = FMath::Clamp(State.RegenBlend.Handoff, 0.0, 1.0);
         State.RegenBlend.BlendScale = State.RegenBlend.Handoff;
     }
     else
     {
-        State.RegenBlend.Handoff = 1.;
-        State.RegenBlend.BlendScale = 1.;
+        State.RegenBlend.Handoff = 1.0;
+        State.RegenBlend.BlendScale = 1.0;
     }
     State.RegenBlend.bInitialized = true;
-    Out.RegenBlendScale = Config.Regen.bEnabled ? State.RegenBlend.BlendScale : 0.;
+    Out.RegenBlendScale = Config.Regen.bEnabled ? State.RegenBlend.BlendScale : 0.0;
 
     // --- Per-wheel brake/ABS/thermal ---------------------------------------
     const TourBrakeThermal::FTuning FrontTuning = TourBrakeThermal::TuningForCorner(
         Config.Hardware.Front, Config.Thermal, true);
     const TourBrakeThermal::FTuning RearTuning = TourBrakeThermal::TuningForCorner(
         Config.Hardware.Rear, Config.Thermal, false);
-    const double Handbrake = Clamp(In.Handbrake, 0., 1.);
-    double MinFade = 1.;
+    const double Handbrake = Clamp(In.Handbrake, 0.0, 1.0);
+    double MinFade = 1.0;
     for (int32 I = 0; I < 4; ++I)
     {
         const bool bFront = I < 2;
@@ -584,40 +606,41 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
 
         const TourBrakeHardware::FThermalContext Ctx{Ther.PadC, Ther.DiscSurfaceC, Ther.FluidC};
         const TourBrakeHardware::FCornerHydraulics Hyd = TourBrakeHardware::EvaluateCorner(
-            Config.Hardware, bFront, PedalEff, State.Ebd.FrontShare, 1., Ctx);
+            Config.Hardware, bFront, PedalEff, State.Ebd.FrontShare, 1.0, Ctx);
 
-        const double WheelSpeed = FMath::IsFinite(In.WheelSpeedMps[I]) && In.WheelSpeedMps[I] >= 0.
+        const double WheelSpeed = FMath::IsFinite(In.WheelSpeedMps[I]) && In.WheelSpeedMps[I] >= 0.0
             ? In.WheelSpeedMps[I] : Speed;
         const double AbsWheelSpeed = FMath::Abs(WheelSpeed);
         const double WetBiteScale = TourBrakeHardware::StepDiscWetFilm(
             State.WetFilm[I], Corner.Disc.Material, In.WaterSprayFactor[I],
             Ther.DiscSurfaceC, Hyd.LinePressureBar * EbdTrim[I], AbsWheelSpeed, Dt);
-        const double CapN = FMath::Max(0., FiniteOr(In.TireCapacityN[I], 0.));
-        const double CapTorque = CapN > 0. ? CapN * Radius : 1.e9;
+        const double CapN = FMath::Max(0.0, FiniteOr(In.TireCapacityN[I], 0.0));
+        const double CapTorque = CapN > 0.0 ? CapN * Radius : Constants::UncappedTireTorqueNm;
         // Step 4 thermal-hydraulic ESC arbitration: scale ESC brake demand by
         // corner thermal-hydraulic headroom so faded corners do not over-demand.
         const double ThermalArb = CornerFade[I];
-        const double Esc = FMath::Clamp(FiniteOr(In.EscTorqueDeltaNm[I], 0.) * ThermalArb,
-            -FMath::Max(0., Config.MaxEscDeltaNm), FMath::Max(0., Config.MaxEscDeltaNm));
-        const double HydTorqueWithWet = (WetBiteScale < 1.0 - 1.e-9)
+        const double Esc = FMath::Clamp(FiniteOr(In.EscTorqueDeltaNm[I], 0.0) * ThermalArb,
+            -FMath::Max(0.0, Config.MaxEscDeltaNm), FMath::Max(0.0, Config.MaxEscDeltaNm));
+        const double HydTorqueWithWet = (WetBiteScale < 1.0 - Constants::WetBiteActiveEps)
             ? (Hyd.TorqueAtPressureNm * WetBiteScale)
             : Hyd.TorqueAtPressureNm;
-        const double RequestTotal = FMath::Max(0., HydTorqueWithWet * EbdTrim[I] + Esc);
+        const double RequestTotal = FMath::Max(0.0, HydTorqueWithWet * EbdTrim[I] + Esc);
 
         // Step 4 / P2 active Hall-effect 48-tooth period-capture sensor model
-        // (dv = v^2 * dt_clock / ToothArcM clamped to [0.02, 0.25] m/s, plus 200 Hz ECU cadence).
+        // (dv = v^2 * dt_clock / ToothArcM clamped to [0.02, 0.25] m/s, plus 400 Hz ECU cadence).
         ++Abs.SensorTick;
         if (!Abs.bInitialized)
         {
             Abs.SensorQuantizedSpeedMps = AbsWheelSpeed;
             Abs.PrevSensorSpeedMps = AbsWheelSpeed;
-            Abs.FilteredWheelDecelMps2 = 0.;
+            Abs.FilteredWheelDecelMps2 = 0.0;
         }
-        const double ToothArcM = (2. * UE_DOUBLE_PI * Radius) / FMath::Max(4., double(Config.Abs.SensorTeeth));
+        const double ToothArcM = (2.0 * UE_DOUBLE_PI * Radius) / FMath::Max(Constants::MinSensorTeeth, double(Config.Abs.SensorTeeth));
         const double PeriodCaptureStepMps = FMath::Clamp(
-            (AbsWheelSpeed * AbsWheelSpeed * Constants::AbsSensorClockResolutionS) / FMath::Max(1e-4, ToothArcM),
+            (AbsWheelSpeed * AbsWheelSpeed * Constants::AbsSensorClockResolutionS) / FMath::Max(Constants::MinToothArcM, ToothArcM),
             Constants::AbsSensorMinQuantMps, Constants::AbsSensorMaxQuantMps);
-        if (Config.Abs.bEnableSensorModel && Config.Abs.SensorTeeth > 4 && Config.Abs.SensorPeriodS > 1e-4)
+        if (Config.Abs.bEnableSensorModel && Config.Abs.SensorTeeth > int32(Constants::MinSensorTeeth) &&
+            Config.Abs.SensorPeriodS > Constants::MinSensorPeriodS)
         {
             Abs.SensorTimerS += Dt;
             if (!Abs.bInitialized || Abs.SensorTimerS >= Config.Abs.SensorPeriodS)
@@ -625,14 +648,15 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
                 const double Elapsed = FMath::Max(Dt, Abs.SensorTimerS);
                 Abs.SensorTimerS = FMath::Fmod(Abs.SensorTimerS, Config.Abs.SensorPeriodS);
                 double QSpeed = FMath::RoundToDouble(AbsWheelSpeed / PeriodCaptureStepMps) * PeriodCaptureStepMps;
-                if (Config.Abs.SensorNoiseSigma > 1e-9)
+                if (Config.Abs.SensorNoiseSigma > Constants::SensorNoiseEps)
                 {
-                    const uint32 H = (Abs.SensorTick * 2654435761u) ^ (uint32(I + 1) * 2246822519u);
-                    const double U = (double(H & 0xFFFFu) / 32767.5) - 1.0;
-                    QSpeed = FMath::Max(0., QSpeed + U * Config.Abs.SensorNoiseSigma);
+                    const uint32 H = (Abs.SensorTick * Constants::SensorNoiseHashMulA) ^ (uint32(I + 1) * Constants::SensorNoiseHashMulB);
+                    const double U = (double(H & 0xFFFFu) / Constants::SensorNoiseHalfRange) - 1.0;
+                    QSpeed = FMath::Max(0.0, QSpeed + U * Config.Abs.SensorNoiseSigma);
                 }
-                const double InstDecel = FMath::Clamp((Abs.PrevSensorSpeedMps - QSpeed) / Elapsed, -60., 120.);
-                const double DecelAlpha = 1. - FMath::Exp(-Elapsed / .012);
+                const double InstDecel = FMath::Clamp((Abs.PrevSensorSpeedMps - QSpeed) / Elapsed,
+                    Constants::WheelDecelMinMps2, Constants::WheelDecelMaxMps2);
+                const double DecelAlpha = 1.0 - FMath::Exp(-Elapsed / Constants::WheelDecelFilterTauS);
                 Abs.FilteredWheelDecelMps2 += (InstDecel - Abs.FilteredWheelDecelMps2) * DecelAlpha;
                 Abs.PrevSensorSpeedMps = QSpeed;
                 Abs.SensorQuantizedSpeedMps = QSpeed;
@@ -640,8 +664,9 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         }
         else
         {
-            const double InstDecel = FMath::Clamp((Abs.PrevSensorSpeedMps - AbsWheelSpeed) / FMath::Max(Dt, 1e-5), -60., 120.);
-            const double DecelAlpha = 1. - FMath::Exp(-Dt / .012);
+            const double InstDecel = FMath::Clamp((Abs.PrevSensorSpeedMps - AbsWheelSpeed) / FMath::Max(Dt, Constants::MinDerivDtS),
+                Constants::WheelDecelMinMps2, Constants::WheelDecelMaxMps2);
+            const double DecelAlpha = 1.0 - FMath::Exp(-Dt / Constants::WheelDecelFilterTauS);
             Abs.FilteredWheelDecelMps2 += (InstDecel - Abs.FilteredWheelDecelMps2) * DecelAlpha;
             Abs.PrevSensorSpeedMps = AbsWheelSpeed;
             Abs.SensorQuantizedSpeedMps = AbsWheelSpeed;
@@ -649,35 +674,38 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
 
         // P2 non-omniscient slip measurement: derived purely from wheel-speed
         // tone-ring sensor & measured wheel slip (zero CapTorque peeking).
-        double Measured = FMath::Clamp(-FiniteOr(In.SlipRatio[I], 0.), 0., 2.);
+        double Measured = FMath::Clamp(-FiniteOr(In.SlipRatio[I], 0.0), 0.0, Constants::MaxMeasuredSlip);
         if (Config.Abs.bEnableSensorModel && Config.Abs.bUseWheelSlipSensor && Speed > Config.Abs.MinSpeedMps)
         {
-            const double SpeedDiffSlip = FMath::Clamp((Speed - Abs.SensorQuantizedSpeedMps) / FMath::Max(Speed, 2.0), 0., 1.5);
-            const double SlipQuantum = PeriodCaptureStepMps / FMath::Max(Speed, 2.0);
-            const double QuantRawSlip = SlipQuantum > 1e-6
+            const double SafeSpeed = FMath::Max(Speed, Constants::MinSlipSpeedDenomMps);
+            const double SpeedDiffSlip = FMath::Clamp((Speed - Abs.SensorQuantizedSpeedMps) / SafeSpeed, 0.0, Constants::MaxSpeedDiffSlip);
+            const double SlipQuantum = PeriodCaptureStepMps / SafeSpeed;
+            const double QuantRawSlip = SlipQuantum > Constants::MinSlipQuantum
                 ? FMath::RoundToDouble(Measured / SlipQuantum) * SlipQuantum
                 : Measured;
             Measured = FMath::Max(SpeedDiffSlip, QuantRawSlip);
         }
-        const double Lateral = FMath::Clamp(FiniteOr(In.LateralUtilization[I], 0.), 0., 1.);
+        const double Lateral = FMath::Clamp(FiniteOr(In.LateralUtilization[I], 0.0), 0.0, 1.0);
         const double SplitDelta = Config.Abs.SplitMuGain *
-            (FMath::Clamp(FiniteOr(In.SurfaceMuScale[I], 1.), .2, 1.5) - 1.);
+            (FMath::Clamp(FiniteOr(In.SurfaceMuScale[I], 1.0), Constants::MinSurfaceMuScale, Constants::MaxSurfaceMuScale) - 1.0);
         const double TargetSlip = TargetSlipForWheelYaw(Config.Abs, I, Speed, Lateral, SplitDelta,
             In.SteeringRad, In.YawRateRadS, In.SideslipRad);
-        const double BaseTargetSafe = FMath::Max(.02, Config.Abs.TargetSlip);
-        const double EffLowSlip = FMath::Clamp(TargetSlip * (Config.Abs.LowSlip / BaseTargetSafe), .015, TargetSlip * .96);
-        const double EffHighSlip = FMath::Clamp(TargetSlip * (Config.Abs.HighSlip / BaseTargetSafe), TargetSlip * 1.08, .22);
+        const double BaseTargetSafe = FMath::Max(Constants::MinBaseTargetSlip, Config.Abs.TargetSlip);
+        const double EffLowSlip = FMath::Clamp(TargetSlip * (Config.Abs.LowSlip / BaseTargetSafe),
+            Constants::MinEffLowSlip, TargetSlip * Constants::MaxEffLowSlipFrac);
+        const double EffHighSlip = FMath::Clamp(TargetSlip * (Config.Abs.HighSlip / BaseTargetSafe),
+            TargetSlip * Constants::MinEffHighSlipFrac, Constants::MaxEffHighSlip);
 
-        const bool bEscDemand = Config.Abs.bAllowEscWithoutPedal && FMath::Abs(Esc) > 1.;
+        const bool bEscDemand = Config.Abs.bAllowEscWithoutPedal && FMath::Abs(Esc) > Constants::MinTorqueForAbsNm;
         const bool bAbsAllowed = Config.Abs.bEnabled && Config.Abs.Mode != EAbsMode::Off &&
             !In.bThresholdMode && In.bAbsEnabled[I] && Speed >= Config.Abs.MinSpeedMps &&
-            (PedalEff > .01 || bEscDemand) && RequestTotal > 1.;
-        double Scale = 1.;
+            (PedalEff > Constants::MinPedalForAbs || bEscDemand) && RequestTotal > Constants::MinTorqueForAbsNm;
+        double Scale = 1.0;
         bool bActive = false;
         bool bLocked = false;
         if (bAbsAllowed)
         {
-            const double Old = Abs.bInitialized ? FMath::Clamp(Abs.Scale, Config.Abs.MinScale, 1.) : 1.;
+            const double Old = Abs.bInitialized ? FMath::Clamp(Abs.Scale, Config.Abs.MinScale, 1.0) : 1.0;
             if (!Abs.bSlipInitialized)
             {
                 Abs.FilteredSlip = Measured;
@@ -688,62 +716,66 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             else
             {
                 Abs.PrevFilteredSlip = Abs.FilteredSlip;
-                const double SlipAlpha = 1. - FMath::Exp(-Dt / Constants::AbsSlipFilterTauS);
+                const double SlipAlpha = 1.0 - FMath::Exp(-Dt / Constants::AbsSlipFilterTauS);
                 Abs.FilteredSlip += (Measured - Abs.FilteredSlip) * SlipAlpha;
             }
-            const double SlipRatePerS = FMath::Clamp((Abs.FilteredSlip - Abs.PrevFilteredSlip) / FMath::Max(Dt, 1e-5), -20., 40.);
+            const double SlipRatePerS = FMath::Clamp(
+                (Abs.FilteredSlip - Abs.PrevFilteredSlip) / FMath::Max(Dt, Constants::MinDerivDtS),
+                Constants::SlipRateMinPerS, Constants::SlipRateMaxPerS);
             // Phase-lead slip predictor: anticipates imminent lockup from slip rate
             // without ever reading ground-truth TireCapacityN / CapTorque.
-            const double PredSlip = Abs.FilteredSlip + Constants::AbsSlipRateLeadS * FMath::Max(0., SlipRatePerS);
+            const double PredSlip = Abs.FilteredSlip + Constants::AbsSlipRateLeadS * FMath::Max(0.0, SlipRatePerS);
             const bool bExcessDecel = Abs.FilteredWheelDecelMps2 > Constants::AbsDumpWheelDecelMps2 &&
-                (Abs.FilteredSlip > EffLowSlip || Measured > EffLowSlip) && SlipRatePerS > 0.05;
+                (Abs.FilteredSlip > EffLowSlip || Measured > EffLowSlip) && SlipRatePerS > Constants::ExcessDecelMinSlipRatePerS;
             // Fast low-speed emergency dump bypass on raw Measured > EffHighSlip prevents
             // sudden low-inertia lockup as vehicle speed approaches zero.
-            const bool bEmergencyHighSlip = Measured > EffHighSlip && (SlipRatePerS > -0.25 || Measured > EffHighSlip * 1.25);
+            const bool bEmergencyHighSlip = Measured > EffHighSlip &&
+                (SlipRatePerS > Constants::EmergencyHighSlipRatePerS || Measured > EffHighSlip * Constants::EmergencyHighSlipMult);
 
             // 3-state Bosch M5 solenoid pressure regulator: Dump (2) / Hold (1) / Apply (0).
             int32 DesiredValve = 1;
             double NewScale = Old;
             const bool bNeedDump = bEmergencyHighSlip ||
-                (Abs.FilteredSlip > EffHighSlip && SlipRatePerS > -0.35) ||
-                (PredSlip > EffHighSlip && SlipRatePerS > 0.10) ||
-                (Abs.FilteredSlip > TargetSlip && SlipRatePerS > 0.15) ||
+                (Abs.FilteredSlip > EffHighSlip && SlipRatePerS > Constants::DumpHighSlipRatePerS) ||
+                (PredSlip > EffHighSlip && SlipRatePerS > Constants::DumpPredSlipRatePerS) ||
+                (Abs.FilteredSlip > TargetSlip && SlipRatePerS > Constants::DumpTargetSlipRatePerS) ||
                 bExcessDecel;
             const bool bNeedApply = (Abs.FilteredSlip < EffLowSlip && Measured < TargetSlip) ||
-                (Abs.FilteredSlip < TargetSlip && SlipRatePerS < -0.05 && Measured < TargetSlip);
+                (Abs.FilteredSlip < TargetSlip && SlipRatePerS < Constants::ApplySlipRatePerS && Measured < TargetSlip);
             if (bNeedDump)
             {
                 DesiredValve = 2; // Dump
                 const double PeakSlip = FMath::Max3(Measured, PredSlip, Abs.FilteredSlip);
-                const double SlipExcess = FMath::Max(0., PeakSlip - TargetSlip);
+                const double SlipExcess = FMath::Max(0.0, PeakSlip - TargetSlip);
                 const double DecelBoost = bExcessDecel
-                    ? FMath::Clamp((Abs.FilteredWheelDecelMps2 - Constants::AbsDumpWheelDecelMps2) / 25., 0., 0.8)
-                    : 0.;
-                const double UrgencyFloor = bEmergencyHighSlip ? 0.80 : 0.45;
+                    ? FMath::Clamp((Abs.FilteredWheelDecelMps2 - Constants::AbsDumpWheelDecelMps2) / Constants::DecelBoostSpanMps2,
+                        0.0, Constants::DecelBoostMax)
+                    : 0.0;
+                const double UrgencyFloor = bEmergencyHighSlip ? Constants::UrgencyFloorEmergency : Constants::UrgencyFloorNormal;
                 const double DumpMult = FMath::Clamp(UrgencyFloor + Config.Abs.FeedbackGain * SlipExcess + DecelBoost,
                     UrgencyFloor, Constants::AbsMaxDumpRateMult);
-                const double RawDumpDelta = FMath::Max(0., Config.Abs.ReleaseRatePerS) * DumpMult * Dt;
+                const double RawDumpDelta = FMath::Max(0.0, Config.Abs.ReleaseRatePerS) * DumpMult * Dt;
                 const double BoundedDumpDelta = FMath::Min(RawDumpDelta, Constants::AbsMaxSingleStepDump);
-                NewScale = FMath::Clamp(Old - BoundedDumpDelta, Config.Abs.MinScale, 1.);
+                NewScale = FMath::Clamp(Old - BoundedDumpDelta, Config.Abs.MinScale, 1.0);
             }
             else if (bNeedApply)
             {
                 DesiredValve = 0; // Apply / rebuild scaled by hydraulic accumulator pressure
-                const double RebuildRate = FMath::Max(0., Config.Abs.ApplyRatePerS) *
-                    FMath::Clamp(Abs.AccumulatorPressure, Constants::AbsAccumulatorMinPressure, 1.);
+                const double RebuildRate = FMath::Max(0.0, Config.Abs.ApplyRatePerS) *
+                    FMath::Clamp(Abs.AccumulatorPressure, Constants::AbsAccumulatorMinPressure, 1.0);
                 const double BoundedApplyDelta = FMath::Min(RebuildRate * Dt, Constants::AbsMaxSingleStepDump);
-                NewScale = FMath::Clamp(Old + BoundedApplyDelta, Config.Abs.MinScale, 1.);
-                if (Abs.FilteredSlip < EffLowSlip * .6 && NewScale > .999)
-                    NewScale = 1.;
+                NewScale = FMath::Clamp(Old + BoundedApplyDelta, Config.Abs.MinScale, 1.0);
+                if (Abs.FilteredSlip < EffLowSlip * Constants::ApplyFullSnapSlipFrac && NewScale > Constants::ScaleFullSnapThreshold)
+                    NewScale = 1.0;
             }
             else
             {
                 DesiredValve = 1; // Hold inside hysteresis band with proportional trim around TargetSlip
                 const double BandError = Abs.FilteredSlip - TargetSlip;
-                if (Old < .999 || BandError > 0.)
+                if (Old < Constants::ScaleFullSnapThreshold || BandError > 0.0)
                 {
                     const double HoldTrim = -Constants::AbsHoldGainPerSlip * BandError * Dt;
-                    NewScale = FMath::Clamp(Old + HoldTrim, Config.Abs.MinScale, 1.);
+                    NewScale = FMath::Clamp(Old + HoldTrim, Config.Abs.MinScale, 1.0);
                 }
             }
 
@@ -751,10 +783,10 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             Abs.ValveDwellS += Dt;
             if (DesiredValve != Abs.ValveState)
             {
-                if (Abs.ValveDwellS >= FMath::Max(0., Config.Abs.ValveMinDwellS) || DesiredValve == 2)
+                if (Abs.ValveDwellS >= FMath::Max(0.0, Config.Abs.ValveMinDwellS) || DesiredValve == 2)
                 {
                     Abs.ValveState = DesiredValve;
-                    Abs.ValveDwellS = 0.;
+                    Abs.ValveDwellS = 0.0;
                 }
                 else
                 {
@@ -765,40 +797,43 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             {
                 Abs.AccumulatorPressure = FMath::Clamp(
                     Abs.AccumulatorPressure - Constants::AbsAccumulatorDrainPerS * Dt,
-                    Constants::AbsAccumulatorMinPressure, 1.);
+                    Constants::AbsAccumulatorMinPressure, 1.0);
             }
             else
             {
                 Abs.AccumulatorPressure = FMath::Clamp(
-                    Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .15 * Dt,
-                    Constants::AbsAccumulatorMinPressure, 1.);
+                    Abs.AccumulatorPressure + FMath::Max(0.0, Config.Abs.PumpRecoveryPerS) * Constants::PumpRecoveryActiveScale * Dt,
+                    Constants::AbsAccumulatorMinPressure, 1.0);
             }
             const double Change = NewScale - Old;
-            const double Dir = Change < -1e-4 ? -1. : (Change > 1e-4 ? 1. : 0.);
-            if (Dir != 0.)
+            const double Dir = Change < -Constants::CycleDirEps ? -1.0 : (Change > Constants::CycleDirEps ? 1.0 : 0.0);
+            if (Dir != 0.0)
             {
-                if (Abs.Direction != 0. && Dir != Abs.Direction &&
-                    FMath::Abs(NewScale - Abs.LastFlipScale) >= .012)
+                if (Abs.Direction != 0.0 && Dir != Abs.Direction &&
+                    FMath::Abs(NewScale - Abs.LastFlipScale) >= Constants::CycleMinFlipDelta)
                 {
                     ++Abs.Cycles;
                     Abs.LastFlipScale = NewScale;
                 }
-                else if (Abs.Direction == 0.) Abs.LastFlipScale = Old;
+                else if (Abs.Direction == 0.0) Abs.LastFlipScale = Old;
                 Abs.Direction = Dir;
             }
-            if (NewScale >= .999 && Measured < EffLowSlip * .5)
+            if (NewScale >= Constants::ScaleFullSnapThreshold && Measured < EffLowSlip * Constants::CycleResetSlipFrac)
             {
-                Abs.Direction = 0.;
+                Abs.Direction = 0.0;
                 Abs.LastFlipScale = NewScale;
             }
             Scale = NewScale;
-            bActive = (Scale < .995) || (Abs.ValveState == 2) || (Measured > EffHighSlip);
+            bActive = (Scale < Constants::AbsActiveScaleThreshold) || (Abs.ValveState == 2) || (Measured > EffHighSlip);
             // Only flag true lockup above low-speed standstill cutoff (1.5 m/s) when
             // wheel remains deeply locked despite ABS modulation (not on 1-frame dump entry).
-            bLocked = (Speed > 1.5 && Measured > .38 && RequestTotal * Scale > CapTorque * 1.05 && Abs.ValveState != 2);
-            const double Alpha = FMath::Clamp(Dt * Config.Abs.DutySmoothingPerS, 0., 1.);
-            Abs.Duty += ((bActive ? 1. : 0.) - Abs.Duty) * Alpha;
-            Abs.FeedForward = 1.;
+            bLocked = (Speed > Constants::LockupMinSpeedMps &&
+                Measured > Constants::LockupSlipAbsOn &&
+                RequestTotal * Scale > CapTorque * Constants::LockupTorqueMarginAbsOn &&
+                Abs.ValveState != 2);
+            const double Alpha = FMath::Clamp(Dt * Config.Abs.DutySmoothingPerS, 0.0, 1.0);
+            Abs.Duty += ((bActive ? 1.0 : 0.0) - Abs.Duty) * Alpha;
+            Abs.FeedForward = 1.0;
             Abs.Scale = NewScale;
             Abs.TargetSlip = TargetSlip;
             Abs.EstimatedSlip = Measured;
@@ -807,45 +842,47 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         }
         else
         {
-            Scale = 1.;
+            Scale = 1.0;
             bActive = false;
-            bLocked = (Speed > 1.5 && Measured > .32 && RequestTotal > CapTorque * 1.02);
-            Abs.Scale = 1.;
-            Abs.Direction = 0.;
+            bLocked = (Speed > Constants::LockupMinSpeedMps &&
+                Measured > Constants::LockupSlipAbsOff &&
+                RequestTotal > CapTorque * Constants::LockupTorqueMarginAbsOff);
+            Abs.Scale = 1.0;
+            Abs.Direction = 0.0;
             Abs.TargetSlip = TargetSlip;
             Abs.EstimatedSlip = Measured;
-            Abs.FeedForward = 1.;
+            Abs.FeedForward = 1.0;
             Abs.bSlipInitialized = false;
             Abs.bLocked = bLocked;
             Abs.bInitialized = true;
             Abs.ValveState = 0;
-            Abs.ValveDwellS = 0.;
-            const double DutyDecayAlpha = FMath::Clamp(Dt * Config.Abs.DutySmoothingPerS, 0., 1.);
-            Abs.Duty += (0. - Abs.Duty) * DutyDecayAlpha;
+            Abs.ValveDwellS = 0.0;
+            const double DutyDecayAlpha = FMath::Clamp(Dt * Config.Abs.DutySmoothingPerS, 0.0, 1.0);
+            Abs.Duty += (0.0 - Abs.Duty) * DutyDecayAlpha;
             if (Abs.Duty < Constants::AbsDutySnapZeroThreshold)
             {
-                Abs.Duty = 0.;
+                Abs.Duty = 0.0;
             }
             Abs.AccumulatorPressure = FMath::Clamp(
-                Abs.AccumulatorPressure + FMath::Max(0., Config.Abs.PumpRecoveryPerS) * .25 * Dt,
-                Constants::AbsAccumulatorMinPressure, 1.);
+                Abs.AccumulatorPressure + FMath::Max(0.0, Config.Abs.PumpRecoveryPerS) * Constants::PumpRecoveryIdleScale * Dt,
+                Constants::AbsAccumulatorMinPressure, 1.0);
         }
         Abs.bActive = bActive;
-        Abs.PressureBar = Hyd.LinePressureBar * FMath::Clamp(EbdTrim[I], 0., 1.5) * Scale;
+        Abs.PressureBar = Hyd.LinePressureBar * FMath::Clamp(EbdTrim[I], 0.0, Constants::MaxEbdPressureTrimScale) * Scale;
 
         const double TotalAfterAbs = RequestTotal * Scale;
-        double Regen = 0.;
+        double Regen = 0.0;
         if (Config.Regen.bEnabled)
         {
-            const double Avail = FMath::Max(0., FiniteOr(In.AvailableRegenTorqueNm[I], 0.)) *
+            const double Avail = FMath::Max(0.0, FiniteOr(In.AvailableRegenTorqueNm[I], 0.0)) *
                 State.RegenBlend.Handoff;
-            const double ShareCap = FMath::Clamp(Config.Regen.MaxRegenShare, 0., 1.);
+            const double ShareCap = FMath::Clamp(Config.Regen.MaxRegenShare, 0.0, 1.0);
             Regen = FMath::Clamp(FMath::Min3(Avail, TotalAfterAbs * ShareCap, CapTorque * ShareCap),
-                0., FMath::Max(0., TotalAfterAbs));
+                0.0, FMath::Max(0.0, TotalAfterAbs));
         }
-        const double FrictionService = FMath::Max(0., TotalAfterAbs - Regen);
-        const double HandbrakeTorque = I >= 2 ? FMath::Max(0., Handbrake * Config.Hardware.HandbrakeTorqueNm *
-            FMath::Clamp(Hyd.ThermalScale, 0., 1.)) : 0.;
+        const double FrictionService = FMath::Max(0.0, TotalAfterAbs - Regen);
+        const double HandbrakeTorque = I >= 2 ? FMath::Max(0.0, Handbrake * Config.Hardware.HandbrakeTorqueNm *
+            FMath::Clamp(Hyd.ThermalScale, 0.0, 1.0)) : 0.0;
         const double Total = FrictionService + Regen + HandbrakeTorque;
 
         // Thermal update from actual friction + handbrake power.
@@ -853,8 +890,8 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         TourBrakeThermal::FInput TIn;
         TIn.FrictionPowerW = FrictionPower;
         TIn.SpeedMps = AbsWheelSpeed;
-        TIn.AirflowFactor = TourBrakeHardware::DuctAirflowFactor(Speed, 1.) *
-            FMath::Clamp(FiniteOr(In.CoolingScale[I], 1.), .2, 1.5);
+        TIn.AirflowFactor = TourBrakeHardware::DuctAirflowFactor(Speed, 1.0) *
+            FMath::Clamp(FiniteOr(In.CoolingScale[I], 1.0), Constants::MinCoolingScale, Constants::MaxCoolingScale);
         TIn.Dt = Dt;
         TIn.WaterSprayFactor = In.WaterSprayFactor[I];
         TIn.AmbientTempC = In.AmbientTempC;
@@ -888,11 +925,11 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         W.PadFade = TOut.PadFade;
         W.DiscFade = TOut.DiscFade;
         W.FluidFade = TOut.FluidPressureScale;
-        W.CombinedFade = FMath::Clamp(TOut.CombinedFade * Hyd.FluidPressureScale, .01, 1.);
+        W.CombinedFade = FMath::Clamp(TOut.CombinedFade * Hyd.FluidPressureScale, Constants::MinCombinedFade, 1.0);
         W.CoolingPowerW = TOut.CoolingPowerW;
         W.EbdScale = EbdTrim[I];
-        W.EbdDeltaNm = (EbdTrim[I] - 1.) * Hyd.TorqueAtPressureNm;
-        W.bEscModulated = bActive && PedalEff <= .01 && FMath::Abs(Esc) > 1.;
+        W.EbdDeltaNm = (EbdTrim[I] - 1.0) * Hyd.TorqueAtPressureNm;
+        W.bEscModulated = bActive && PedalEff <= Constants::MinPedalForAbs && FMath::Abs(Esc) > Constants::MinTorqueForAbsNm;
         W.ThermalArbitrationScale = ThermalArb;
         W.AccumulatorPressure = Abs.AccumulatorPressure;
         W.ValveState = Abs.ValveState;
@@ -907,8 +944,10 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         Out.bAnyAbsActive = Out.bAnyAbsActive || bActive;
         if (bActive)
         {
-            const double WheelIntensity = FMath::Clamp((1. - Scale) / FMath::Max(0.15, 1. - Config.Abs.MinScale), 0., 1.);
-            Out.AbsIntensity = FMath::Max(Out.AbsIntensity, FMath::Max(WheelIntensity, Abs.ValveState == 2 ? 0.5 : 0.));
+            const double WheelIntensity = FMath::Clamp(
+                (1.0 - Scale) / FMath::Max(Constants::AbsIntensityMinDenom, 1.0 - Config.Abs.MinScale), 0.0, 1.0);
+            Out.AbsIntensity = FMath::Max(Out.AbsIntensity,
+                FMath::Max(WheelIntensity, Abs.ValveState == 2 ? Constants::AbsDumpMinIntensity : 0.0));
         }
         Out.bAnyLocked = Out.bAnyLocked || bLocked;
         Out.bWarning = Out.bWarning || W.bPadFadeWarning || W.bFluidWarning;
@@ -918,10 +957,12 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
     // Keep per-wheel EBD deltas zero-sum per axle for telemetry; the axle
     // balance target is unchanged (small per-corner thermal differences are
     // absorbed in the common baseline).
-    const double FrontEbdSum=Out.Wheel[0].EbdDeltaNm+Out.Wheel[1].EbdDeltaNm;
-    const double RearEbdSum=Out.Wheel[2].EbdDeltaNm+Out.Wheel[3].EbdDeltaNm;
-    Out.Wheel[0].EbdDeltaNm-=.5*FrontEbdSum; Out.Wheel[1].EbdDeltaNm-=.5*FrontEbdSum;
-    Out.Wheel[2].EbdDeltaNm-=.5*RearEbdSum; Out.Wheel[3].EbdDeltaNm-=.5*RearEbdSum;
+    const double FrontEbdSum = Out.Wheel[0].EbdDeltaNm + Out.Wheel[1].EbdDeltaNm;
+    const double RearEbdSum = Out.Wheel[2].EbdDeltaNm + Out.Wheel[3].EbdDeltaNm;
+    Out.Wheel[0].EbdDeltaNm -= Constants::AxleHalfFactor * FrontEbdSum;
+    Out.Wheel[1].EbdDeltaNm -= Constants::AxleHalfFactor * FrontEbdSum;
+    Out.Wheel[2].EbdDeltaNm -= Constants::AxleHalfFactor * RearEbdSum;
+    Out.Wheel[3].EbdDeltaNm -= Constants::AxleHalfFactor * RearEbdSum;
     return Out;
 }
 }

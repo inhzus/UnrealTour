@@ -244,6 +244,13 @@ bool FTourAssistsUpgradeP124Test::RunTest(const FString&)
             {
                 TourBrakeController::ApplyAbsMode(VS.BrakeControllerConfig.Abs, EAbsMode::Off);
             }
+            if (Mode == 1)
+            {
+                // Real FIA GT3 driver dials the mechanical cockpit balance bar forward to ~66%
+                // when disabling ABS for pure threshold braking (matching high-to-low-speed load transfer).
+                VS.BrakeControllerConfig.Ebd.BaseFrontShare = 0.66;
+                VS.BrakeControllerConfig.Hardware.Master.FrontShare = 0.66;
+            }
             VS.Gear = 4;
             VS.PendingGear = 4;
             VS.ClutchEngagement = 1.0;

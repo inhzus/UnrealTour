@@ -1783,7 +1783,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
 bool FTourSettings::PhysicsEquals(const FTourSettings& O) const
 {
     return PhysicsMode == O.PhysicsMode && BrakeMode == O.BrakeMode && bBrakeAssist == O.bBrakeAssist &&
-        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd &&
+        Nearly(GripScale, O.GripScale) && bAbs == O.bAbs && AbsMode == O.AbsMode && bEbd == O.bEbd && bEbdOverridden == O.bEbdOverridden &&
         Nearly(TcLevel, O.TcLevel) && Nearly(Tc2Level, O.Tc2Level) && bTc2Overridden == O.bTc2Overridden &&
         Nearly(EscLevel, O.EscLevel) && bEscOverridden == O.bEscOverridden &&
         CountersteerAssist == O.CountersteerAssist &&
@@ -2541,7 +2541,11 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
             Out.AbsMode = TourBrakeController::AbsModeName(Parsed);
             Out.bAbs = (Parsed != TourBrakeController::EAbsMode::Off);
         }
-        if (Cli.Ebd.IsSet()) Out.bEbd = Cli.Ebd.GetValue();
+        if (Cli.Ebd.IsSet())
+        {
+            Out.bEbd = Cli.Ebd.GetValue();
+            Out.bEbdOverridden = true;
+        }
         if (Cli.TcLevel.IsSet())
         {
             Out.TcLevel = Cli.TcLevel.GetValue();
@@ -2763,10 +2767,15 @@ void ApplyLiveAssistAndBrakeConfig(const FTourSettings& Settings, TourUltra::FVe
         ? TourBrakeController::ParseAbsMode(Settings.AbsMode)
         : TourBrakeController::EAbsMode::Off;
     TourBrakeController::ApplyAbsMode(State.BrakeControllerConfig.Abs, TargetAbsMode);
-    State.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
     State.AssistConfig.TcLevel = Settings.TcLevel;
     if (State.Profile.bGT3())
     {
+        // Physics 1.2 Pillar 1: FIA GT3 defaults to mechanical dual-master balance bar
+        // (dynamic EBD disabled) + Bosch M5 yaw-aware ABS, while preserving explicit
+        // player/CLI manual EBD override via bEbdOverridden.
+        const bool bEnableGt3Ebd = Settings.bEbdOverridden ? Settings.bEbd : false;
+        State.BrakeControllerConfig.Ebd.bEnabled = bEnableGt3Ebd;
+        State.BrakeControllerConfig.Ebd.bPerWheel = bEnableGt3Ebd;
         const ETcLevel TcTier = QuantizeTcLevel(Settings.TcLevel);
         const double HuracanCoupledTc2 = Tc2LevelForVehicle(TcTier, ETourVehicleId::HuracanGt3);
         const bool bExplicitTc2 = Settings.bTc2Overridden ||
@@ -2780,6 +2789,7 @@ void ApplyLiveAssistAndBrakeConfig(const FTourSettings& Settings, TourUltra::FVe
     }
     else
     {
+        State.BrakeControllerConfig.Ebd.bEnabled = Settings.bEbd;
         State.AssistConfig.Tc2Level = -1.0;
         State.AssistConfig.EscLevel = Settings.EscLevel;
         State.AssistConfig.VectorLevel = Settings.VectorLevel;
@@ -2798,6 +2808,7 @@ FTourSettings MakeAiParticipantSettings(const FTourSettings& SessionSettings)
     Ai.bAbs = true;
     Ai.AbsMode = TEXT("default");
     Ai.bEbd = true;
+    Ai.bEbdOverridden = false;
     Ai.TcLevel = 0.25;
     Ai.Tc2Level = TourAssists::Constants::Gt3DefaultTc2Level;
     Ai.bTc2Overridden = false;

@@ -16,112 +16,322 @@ inline double Clamp(double V, double Lo, double Hi)
 
 double Smooth01(double T)
 {
-    const double C = FMath::Clamp(T, 0., 1.);
-    return C * C * (3. - 2. * C);
+    const double C = FMath::Clamp(T, 0.0, 1.0);
+    return C * C * (Constants::SmoothStepLinearCoeff - Constants::SmoothStepCubicCoeff * C);
+}
+
+// Compile-time POD table of rotor material thermal fade curves (indexed by EDiscMaterial).
+struct FDiscFadeCurveRow
+{
+    double StartC;    // C, surface temperature where rotor thermal fade begins [Real/Estimated]
+    double EndC;      // C, surface temperature where rotor reaches minimum friction factor [Real/Estimated]
+    double MinFactor; // dimensionless, friction scale floor at >= EndC [Estimated]
+};
+
+inline constexpr FDiscFadeCurveRow DiscFadeTable[3] = {
+    { 660.0,  880.0, 0.48 }, // [0] EDiscMaterial::CastIron: grey cast iron glazing fade [Real/Estimated]
+    { 800.0,  980.0, 0.60 }, // [1] EDiscMaterial::CarbonCeramic: SiC matrix fade envelope [Real/Estimated]
+    { 900.0, 1100.0, 0.62 }, // [2] EDiscMaterial::CarbonCarbon: endurance carbon-carbon fade envelope [Real/Estimated]
+};
+
+// Compile-time POD hardware package preset descriptor (zero runtime allocations, 0-ULP bit-exact).
+struct FPackagePresetRow
+{
+    EDiscMaterial DiscMaterial;
+    double FrontOuterRadiusM;
+    double FrontInnerRadiusM;
+    double FrontThicknessM;
+    double DiscDensityKgM3;
+    double DiscSpecificHeatJPerKgK;
+    double DiscEmissivity;
+    double DiscVentilationFactor;
+    double FrontRadiatingAreaM2;
+    EPadCompound PadCompound;
+    double FrontPadMuOptimal;
+    double PadOptimalLowC;
+    double PadOptimalHighC;
+    double PadFadeStartC;
+    double PadFadeEndC;
+    double PadMinFade;
+    double PadColdFraction;
+    double FrontPadMassKg;
+    double PadSpecificHeatJPerKgK;
+    int32 FrontPistons;
+    double FrontPistonDiameterM;
+    double FrontPadMeanRadiusM;
+    double CaliperClampEfficiency;
+    double FrontDuctEfficiency;
+
+    double RearOuterRadiusM;
+    double RearInnerRadiusM;
+    double RearThicknessM;
+    double RearRadiatingAreaM2;
+    double RearPadMuOptimal;
+    double RearPadMassKg;
+    int32 RearPistons;
+    double RearPistonDiameterM;
+    double RearPadMeanRadiusM;
+    double RearDuctEfficiency;
+
+    double MasterMaxLinePressureBar;
+    double MasterRearLinePressureFactor;
+    double MasterFrontShare;
+    double MasterEbdMinShare;
+    double MasterEbdMaxShare;
+    double MasterPedalDeadTravel;
+    double MasterPedalExponent;
+    double MasterAttackTauS;
+    double MasterReleaseTauS;
+    bool bMasterBrakeByWire;
+
+    double FluidDryBoilC;
+    double FluidWetBoilC;
+    double FluidBoilOnsetC;
+    double FluidMinPressureScale;
+    double FluidMassKg;
+
+    double HandbrakeTorqueNm;
+    double MaxEscDeltaNm;
+    double FrontAirflowFactor;
+    double RearAirflowFactor;
+};
+
+// Indexed presets: [0] CompatLegacy, [1] RoadCarbonCeramic (SU7 Ultra), [2] GT3RaceSprint.
+inline constexpr FPackagePresetRow PackagePresets[3] = {
+    // [0] CompatLegacy: legacy 380/360 mm cast-iron production caps (~4.5 / 2.5 kN*m per wheel) [Real/Estimated]
+    {
+        EDiscMaterial::CastIron, 0.190, 0.085, 0.032, 7200.0, 480.0, 0.80, 0.72, 0.30,
+        EPadCompound::Street, 0.58, 80.0, 380.0, 420.0, 600.0, Constants::DefaultPadMinFade, 0.90,
+        Constants::DefaultPadMassKg, Constants::DefaultPadSpecificHeatJPerKgK,
+        6, 0.019, 0.1425, 0.97, 1.0,
+        0.180, 0.080, 0.032, 0.30, 0.58, Constants::DefaultPadMassKg, 4, 0.019, 0.135, 1.0,
+        150.0, 0.86, 0.643, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
+        0.03, Constants::DefaultPedalExponent, Constants::DefaultAttackTauS, Constants::DefaultReleaseTauS, true,
+        230.0, 155.0, 150.0, 0.30, Constants::DefaultFluidMassKg,
+        0.0, 0.0, 0.9, 0.75
+    },
+    // [1] RoadCarbonCeramic: SU7 Ultra road CCB 404/390 mm discs, street-track pads [Real/Estimated]
+    {
+        EDiscMaterial::CarbonCeramic, 0.202, 0.090, 0.034, 2300.0, 1300.0, 0.86, 0.95, 0.40,
+        EPadCompound::Street, 0.58, 80.0, 420.0, 460.0, 640.0, Constants::DefaultPadMinFade, 0.88,
+        Constants::DefaultPadMassKg, Constants::DefaultPadSpecificHeatJPerKgK,
+        6, 0.019, 0.1515, 0.97, 1.0,
+        0.195, 0.085, 0.032, 0.40, 0.58, Constants::DefaultPadMassKg, 4, 0.019, 0.14625, 1.0,
+        155.0, 0.865, 0.643, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
+        0.04, Constants::DefaultPedalExponent, Constants::DefaultAttackTauS, Constants::DefaultReleaseTauS, true,
+        230.0, 155.0, 150.0, 0.28, Constants::DefaultFluidMassKg,
+        5000.0, 2000.0, 0.95, 0.8
+    },
+    // [2] GT3RaceSprint: 410/390 mm high-capacity sprint CCB baseline (~7.4 / 3.7 kN*m per wheel) [Real/Estimated]
+    {
+        EDiscMaterial::CarbonCeramic, 0.205, 0.085, 0.044, 2300.0, 1400.0, 0.90, 1.0, 0.52,
+        EPadCompound::Race, 0.60, 55.0, 520.0, 560.0, 780.0, 0.45, 0.99,
+        0.78, 1450.0,
+        6, 0.024, 0.15375, 0.97, 1.15,
+        0.195, 0.080, 0.040, 0.46, 0.58, 0.64, 4, 0.024, 0.14625, 0.90,
+        150.0, 0.82, 0.668, 0.55, 0.76,
+        0.035, 0.94, 0.020, 0.030, true,
+        340.0, 290.0, 290.0, 0.22, 0.60,
+        4200.0, 2500.0, 1.10, 0.90
+    },
+};
+
+FPackageSpec BuildPackageFromPreset(const FPackagePresetRow& Row)
+{
+    FPackageSpec P;
+    P.Front.Disc.Material = Row.DiscMaterial;
+    P.Front.Disc.OuterRadiusM = Row.FrontOuterRadiusM;
+    P.Front.Disc.InnerRadiusM = Row.FrontInnerRadiusM;
+    P.Front.Disc.ThicknessM = Row.FrontThicknessM;
+    P.Front.Disc.DensityKgM3 = Row.DiscDensityKgM3;
+    P.Front.Disc.SpecificHeatJPerKgK = Row.DiscSpecificHeatJPerKgK;
+    P.Front.Disc.Emissivity = Row.DiscEmissivity;
+    P.Front.Disc.VentilationFactor = Row.DiscVentilationFactor;
+    P.Front.Disc.RadiatingAreaM2 = Row.FrontRadiatingAreaM2;
+
+    P.Front.Pad.Compound = Row.PadCompound;
+    P.Front.Pad.MuOptimal = Row.FrontPadMuOptimal;
+    P.Front.Pad.OptimalLowC = Row.PadOptimalLowC;
+    P.Front.Pad.OptimalHighC = Row.PadOptimalHighC;
+    P.Front.Pad.FadeStartC = Row.PadFadeStartC;
+    P.Front.Pad.FadeEndC = Row.PadFadeEndC;
+    P.Front.Pad.MinFade = Row.PadMinFade;
+    P.Front.Pad.ColdFraction = Row.PadColdFraction;
+    P.Front.Pad.PadMassKg = Row.FrontPadMassKg;
+    P.Front.Pad.PadSpecificHeatJPerKgK = Row.PadSpecificHeatJPerKgK;
+
+    P.Front.Caliper.Pistons = Row.FrontPistons;
+    P.Front.Caliper.PistonDiameterM = Row.FrontPistonDiameterM;
+    P.Front.Caliper.PadMeanRadiusM = Row.FrontPadMeanRadiusM;
+    P.Front.Caliper.ClampEfficiency = Row.CaliperClampEfficiency;
+    P.Front.DuctEfficiency = Row.FrontDuctEfficiency;
+
+    P.Rear = P.Front;
+    P.Rear.Disc.OuterRadiusM = Row.RearOuterRadiusM;
+    P.Rear.Disc.InnerRadiusM = Row.RearInnerRadiusM;
+    P.Rear.Disc.ThicknessM = Row.RearThicknessM;
+    P.Rear.Disc.RadiatingAreaM2 = Row.RearRadiatingAreaM2;
+    P.Rear.Pad.MuOptimal = Row.RearPadMuOptimal;
+    P.Rear.Pad.PadMassKg = Row.RearPadMassKg;
+    P.Rear.Caliper.Pistons = Row.RearPistons;
+    P.Rear.Caliper.PistonDiameterM = Row.RearPistonDiameterM;
+    P.Rear.Caliper.PadMeanRadiusM = Row.RearPadMeanRadiusM;
+    P.Rear.DuctEfficiency = Row.RearDuctEfficiency;
+
+    P.Master.MaxLinePressureBar = Row.MasterMaxLinePressureBar;
+    P.Master.RearLinePressureFactor = Row.MasterRearLinePressureFactor;
+    P.Master.FrontShare = Row.MasterFrontShare;
+    P.Master.EbdMinShare = Row.MasterEbdMinShare;
+    P.Master.EbdMaxShare = Row.MasterEbdMaxShare;
+    P.Master.PedalDeadTravel = Row.MasterPedalDeadTravel;
+    P.Master.PedalExponent = Row.MasterPedalExponent;
+    P.Master.AttackTauS = Row.MasterAttackTauS;
+    P.Master.ReleaseTauS = Row.MasterReleaseTauS;
+    P.Master.bBrakeByWire = Row.bMasterBrakeByWire;
+    P.Master.bMechanicalBalanceBar = false;
+
+    P.Fluid.DryBoilC = Row.FluidDryBoilC;
+    P.Fluid.WetBoilC = Row.FluidWetBoilC;
+    P.Fluid.BoilOnsetC = Row.FluidBoilOnsetC;
+    P.Fluid.MinPressureScale = Row.FluidMinPressureScale;
+    P.Fluid.FluidMassKg = Row.FluidMassKg;
+
+    P.HandbrakeTorqueNm = Row.HandbrakeTorqueNm;
+    P.MaxEscDeltaNm = Row.MaxEscDeltaNm;
+    P.FrontAirflowFactor = Row.FrontAirflowFactor;
+    P.RearAirflowFactor = Row.RearAirflowFactor;
+    return P;
+}
+
+// FIA GT3 mechanical dual-master-cylinder balance bar pressure ratio P_R / P_F:
+//   P_R / P_F = Clamp((k_F / k_R) * ((1 - s_F) / s_F), BalanceBarMinPressureRatio, BalanceBarMaxPressureRatio)
+// where k_F, k_R are front/rear torque-per-bar gains at optimal warm pad friction.
+double BalanceBarRearPressureRatio(const FPackageSpec& Package, double TargetFrontShare)
+{
+    const double Share = FMath::Clamp(
+        FiniteOr(TargetFrontShare, Package.Master.FrontShare),
+        Package.Master.EbdMinShare, Package.Master.EbdMaxShare);
+    const double FrontTorquePerBar = TorqueNm(
+        ClampForceN(1.0, Package.Front.Caliper),
+        FMath::Max(Constants::MinPadMu, Package.Front.Pad.MuOptimal),
+        Package.Front.Caliper);
+    const double RearTorquePerBar = TorqueNm(
+        ClampForceN(1.0, Package.Rear.Caliper),
+        FMath::Max(Constants::MinPadMu, Package.Rear.Pad.MuOptimal),
+        Package.Rear.Caliper);
+    const double TargetRearRatio = (1.0 - Share) / FMath::Max(Constants::MinShareDenom, Share);
+    return FMath::Clamp(
+        (FrontTorquePerBar / FMath::Max(Constants::MinTorquePerBarNm, RearTorquePerBar)) * TargetRearRatio,
+        Constants::BalanceBarMinPressureRatio,
+        Constants::BalanceBarMaxPressureRatio);
 }
 }
 
 // --- Disc geometry ----------------------------------------------------------
 double FDiscSpec::FrictionRadiusM() const
 {
-    const double Outer = FMath::Max(FiniteOr(OuterRadiusM, .15), .02);
-    const double Inner = FMath::Clamp(FiniteOr(InnerRadiusM, Outer * .45), 0., Outer * .96);
+    const double Outer = FMath::Max(FiniteOr(OuterRadiusM, Constants::FallbackDiscOuterRadiusM), Constants::MinDiscOuterRadiusM);
     // Effective radius of an annular pad: weighted toward the outer half.
-    return FMath::Clamp(.75 * Outer, .02, 2.);
+    return FMath::Clamp(Constants::FrictionRadiusOuterScale * Outer, Constants::MinDiscOuterRadiusM, Constants::MaxFrictionRadiusM);
 }
 
 double FDiscSpec::SweptVolumeM3() const
 {
-    const double Outer = FMath::Max(FiniteOr(OuterRadiusM, .15), .02);
-    const double Inner = FMath::Clamp(FiniteOr(InnerRadiusM, Outer * .45), 0., Outer * .96);
-    const double Thickness = FMath::Max(FiniteOr(ThicknessM, .03), .002);
-    const double Vent = FMath::Clamp(FiniteOr(VentilationFactor, 1.), .3, 1.2);
+    const double Outer = FMath::Max(FiniteOr(OuterRadiusM, Constants::FallbackDiscOuterRadiusM), Constants::MinDiscOuterRadiusM);
+    const double Inner = FMath::Clamp(FiniteOr(InnerRadiusM, Outer * Constants::FallbackDiscInnerRatio), 0.0, Outer * Constants::MaxDiscInnerRatio);
+    const double Thickness = FMath::Max(FiniteOr(ThicknessM, Constants::FallbackDiscThicknessM), Constants::MinDiscThicknessM);
+    const double Vent = FMath::Clamp(FiniteOr(VentilationFactor, 1.0), Constants::MinVentilationFactor, Constants::MaxVentilationFactor);
     return UE_DOUBLE_PI * (Outer * Outer - Inner * Inner) * Thickness * Vent;
 }
 
 double FDiscSpec::MassKg() const
 {
-    return FMath::Max(.2, SweptVolumeM3() * FMath::Max(500., FiniteOr(DensityKgM3, 2300.)));
+    return FMath::Max(Constants::MinDiscMassKg,
+        SweptVolumeM3() * FMath::Max(Constants::MinDiscDensityKgM3, FiniteOr(DensityKgM3, Constants::DefaultDiscDensityKgM3)));
 }
 
 double FDiscSpec::HeatCapacityJPerK() const
 {
-    return FMath::Max(500., MassKg() * FMath::Max(200., FiniteOr(SpecificHeatJPerKgK, 800.)));
+    return FMath::Max(Constants::MinDiscHeatCapacityJPerK,
+        MassKg() * FMath::Max(Constants::MinDiscSpecificHeatJPerKgK, FiniteOr(SpecificHeatJPerKgK, Constants::FallbackDiscSpecificHeatJPerKgK)));
 }
 
 double FDiscSpec::FaceAreaM2() const
 {
-    const double Outer = FMath::Max(FiniteOr(OuterRadiusM, .15), .02);
-    const double Inner = FMath::Clamp(FiniteOr(InnerRadiusM, Outer * .45), 0., Outer * .96);
-    return FMath::Max(.005, UE_DOUBLE_PI * (Outer * Outer - Inner * Inner));
+    const double Outer = FMath::Max(FiniteOr(OuterRadiusM, Constants::FallbackDiscOuterRadiusM), Constants::MinDiscOuterRadiusM);
+    const double Inner = FMath::Clamp(FiniteOr(InnerRadiusM, Outer * Constants::FallbackDiscInnerRatio), 0.0, Outer * Constants::MaxDiscInnerRatio);
+    return FMath::Max(Constants::MinDiscFaceAreaM2, UE_DOUBLE_PI * (Outer * Outer - Inner * Inner));
 }
 
 double FDiscSpec::RadiationAreaM2() const
 {
-    const double A = FiniteOr(RadiatingAreaM2, .0);
-    return FMath::Clamp(A > 0. ? A : 2.2 * FaceAreaM2(), .01, 2.0);
+    const double A = FiniteOr(RadiatingAreaM2, 0.0);
+    return FMath::Clamp(A > 0.0 ? A : Constants::DefaultRadiationAreaScale * FaceAreaM2(),
+        Constants::MinRadiationAreaM2, Constants::MaxRadiationAreaM2);
 }
 
 double FPadSpec::PadHeatCapacityJPerK() const
 {
-    return FMath::Max(150., FMath::Max(0., FiniteOr(PadMassKg, .5)) *
-        FMath::Max(300., FiniteOr(PadSpecificHeatJPerKgK, 900.)));
+    return FMath::Max(Constants::MinPadHeatCapacityJPerK,
+        FMath::Max(0.0, FiniteOr(PadMassKg, Constants::FallbackPadMassKg)) *
+        FMath::Max(Constants::MinPadSpecificHeatJPerKgK, FiniteOr(PadSpecificHeatJPerKgK, Constants::FallbackPadSpecificHeatJPerKgK)));
 }
 
 double FPadSpec::MuScaleAtTemp(double TempC) const
 {
-    if (!FMath::IsFinite(TempC)) return 1.;
+    if (!FMath::IsFinite(TempC)) return 1.0;
     const double T = TempC;
-    const double Low = FMath::Max(20., FiniteOr(OptimalLowC, 150.));
-    const double High = FMath::Max(Low, FiniteOr(OptimalHighC, 450.));
-    const double FadeStart = FMath::Max(High, FiniteOr(FadeStartC, 500.));
-    const double FadeEnd = FMath::Max(FadeStart + 1., FiniteOr(FadeEndC, 630.));
-    const double Cold = FMath::Clamp(FiniteOr(ColdFraction, .86), .2, 1.);
-    if (T <= 20.) return Cold;
+    const double Low = FMath::Max(Constants::PadColdRefTempC, FiniteOr(OptimalLowC, Constants::DefaultPadOptimalLowC));
+    const double High = FMath::Max(Low, FiniteOr(OptimalHighC, Constants::DefaultPadOptimalHighC));
+    const double FadeStart = FMath::Max(High, FiniteOr(FadeStartC, Constants::FallbackPadFadeStartC));
+    const double FadeEnd = FMath::Max(FadeStart + Constants::MinPadFadeSpanC, FiniteOr(FadeEndC, Constants::DefaultPadFadeEndC));
+    const double Cold = FMath::Clamp(FiniteOr(ColdFraction, Constants::DefaultPadColdFraction), Constants::MinPadColdFraction, 1.0);
+    if (T <= Constants::PadColdRefTempC) return Cold;
     if (T < Low)
     {
-        const double X = (T - 20.) / (Low - 20.);
-        return FMath::Clamp(FMath::Lerp(Cold, 1., Smooth01(X)), .2, 1.);
+        const double X = (T - Constants::PadColdRefTempC) / (Low - Constants::PadColdRefTempC);
+        return FMath::Clamp(FMath::Lerp(Cold, 1.0, Smooth01(X)), Constants::MinPadColdFraction, 1.0);
     }
-    if (T <= FadeStart) return 1.;
-    if (T >= FadeEnd) return FMath::Clamp(FiniteOr(MinFade, .36), .05, 1.);
+    if (T <= FadeStart) return 1.0;
+    const double FadeFloor = FiniteOr(MinFade, Constants::DefaultPadMinFade);
+    if (T >= FadeEnd) return FMath::Clamp(FadeFloor, Constants::MinFadeFloor, 1.0);
     const double X = (T - FadeStart) / (FadeEnd - FadeStart);
-    return FMath::Clamp(FMath::Lerp(1., FiniteOr(MinFade, .36), Smooth01(X)), .05, 1.);
+    return FMath::Clamp(FMath::Lerp(1.0, FadeFloor, Smooth01(X)), Constants::MinFadeFloor, 1.0);
 }
 
 double FPadSpec::MuAtTemp(double TempC) const
 {
-    return FMath::Max(.02, FiniteOr(MuOptimal, .55) * MuScaleAtTemp(TempC));
+    return FMath::Max(Constants::MinPadMu, FiniteOr(MuOptimal, Constants::FallbackPadMuOptimal) * MuScaleAtTemp(TempC));
 }
 
 double FCaliperSpec::PistonAreaM2() const
 {
-    const int32 Count = FMath::Clamp(FiniteOr(double(Pistons), 4.), 1., 16.);
-    const double D = FMath::Clamp(FiniteOr(PistonDiameterM, .025), .005, .08);
-    return double(Count) * UE_DOUBLE_PI * .25 * D * D;
+    const int32 Count = FMath::Clamp(FiniteOr(double(Pistons), Constants::FallbackPistonCount),
+        Constants::MinPistonCount, Constants::MaxPistonCount);
+    const double D = FMath::Clamp(FiniteOr(PistonDiameterM, Constants::FallbackPistonDiameterM),
+        Constants::MinPistonDiameterM, Constants::MaxPistonDiameterM);
+    return double(Count) * UE_DOUBLE_PI * Constants::CircleAreaQuarterFactor * D * D;
 }
 
 double FFluidSpec::HeatCapacityJPerK() const
 {
-    return FMath::Max(100., FMath::Max(0., FiniteOr(FluidMassKg, .4)) *
-        FMath::Max(500., FiniteOr(SpecificHeatJPerKgK, 1800.)));
+    return FMath::Max(Constants::MinFluidHeatCapacityJPerK,
+        FMath::Max(0.0, FiniteOr(FluidMassKg, Constants::FallbackFluidMassKg)) *
+        FMath::Max(Constants::MinFluidSpecificHeatJPerKgK, FiniteOr(SpecificHeatJPerKgK, Constants::FallbackFluidSpecificHeatJPerKgK)));
 }
 
 // --- Thermal/material curves ------------------------------------------------
 double DiscFadeFactor(double DiscSurfaceC, const FDiscSpec& Disc)
 {
-    if (!FMath::IsFinite(DiscSurfaceC)) return 1.;
-    double Start = 800., End = 980., MinFactor = .60;
-    switch (Disc.Material)
-    {
-    case EDiscMaterial::CastIron: Start = 660.; End = 880.; MinFactor = .48; break;
-    case EDiscMaterial::CarbonCarbon: Start = 900.; End = 1100.; MinFactor = .62; break;
-    default: break;
-    }
-    if (DiscSurfaceC <= Start) return 1.;
-    if (DiscSurfaceC >= End) return MinFactor;
-    const double X = (DiscSurfaceC - Start) / (End - Start);
-    return FMath::Clamp(FMath::Lerp(1., MinFactor, Smooth01(X)), .05, 1.);
+    if (!FMath::IsFinite(DiscSurfaceC)) return 1.0;
+    const int32 MatIdx = static_cast<int32>(Disc.Material);
+    const FDiscFadeCurveRow& Row = (MatIdx >= 0 && MatIdx < UE_ARRAY_COUNT(DiscFadeTable))
+        ? DiscFadeTable[MatIdx]
+        : DiscFadeTable[static_cast<int32>(EDiscMaterial::CarbonCeramic)];
+    if (DiscSurfaceC <= Row.StartC) return 1.0;
+    if (DiscSurfaceC >= Row.EndC) return Row.MinFactor;
+    const double X = (DiscSurfaceC - Row.StartC) / (Row.EndC - Row.StartC);
+    return FMath::Clamp(FMath::Lerp(1.0, Row.MinFactor, Smooth01(X)), Constants::MinFadeFloor, 1.0);
 }
 
 double PadMuScale(double PadTempC, const FPadSpec& Pad)
@@ -131,247 +341,109 @@ double PadMuScale(double PadTempC, const FPadSpec& Pad)
 
 double FluidPressureScale(double FluidC, const FFluidSpec& Fluid)
 {
-    if (!FMath::IsFinite(FluidC)) return 1.;
-    const double Onset = FMath::Max(60., FiniteOr(Fluid.BoilOnsetC, 245.));
-    const double Boil = FMath::Max(Onset + 5., FiniteOr(Fluid.DryBoilC, 320.));
-    if (FluidC <= Onset) return 1.;
-    if (FluidC >= Boil) return FMath::Clamp(FiniteOr(Fluid.MinPressureScale, .18), .02, 1.);
+    if (!FMath::IsFinite(FluidC)) return 1.0;
+    const double Onset = FMath::Max(Constants::MinFluidBoilOnsetC, FiniteOr(Fluid.BoilOnsetC, Constants::DefaultFluidBoilOnsetC));
+    const double Boil = FMath::Max(Onset + Constants::MinFluidBoilSpanC, FiniteOr(Fluid.DryBoilC, Constants::DefaultFluidDryBoilC));
+    if (FluidC <= Onset) return 1.0;
+    const double MinScale = FiniteOr(Fluid.MinPressureScale, Constants::DefaultFluidMinPressureScale);
+    if (FluidC >= Boil) return FMath::Clamp(MinScale, Constants::MinFluidPressureScaleFloor, 1.0);
     const double X = (FluidC - Onset) / (Boil - Onset);
-    return FMath::Clamp(FMath::Lerp(1., FiniteOr(Fluid.MinPressureScale, .18), Smooth01(X)), .02, 1.);
+    return FMath::Clamp(FMath::Lerp(1.0, MinScale, Smooth01(X)), Constants::MinFluidPressureScaleFloor, 1.0);
 }
 
 double PedalPressureCurve(double Pedal, const FMasterCylinderSpec& Master)
 {
-    const double P = Clamp(Pedal, 0., 1.);
-    const double Dead = FMath::Clamp(FiniteOr(Master.PedalDeadTravel, .04), 0., .6);
-    if (P <= Dead) return 0.;
-    const double X = (P - Dead) / FMath::Max(.05, 1. - Dead);
-    const double Exp = FMath::Clamp(FiniteOr(Master.PedalExponent, .92), .3, 3.);
-    return FMath::Clamp(FMath::Pow(X, Exp), 0., 1.);
+    const double P = Clamp(Pedal, 0.0, 1.0);
+    const double Dead = FMath::Clamp(FiniteOr(Master.PedalDeadTravel, Constants::DefaultPedalDeadTravel),
+        0.0, Constants::MaxPedalDeadTravel);
+    if (P <= Dead) return 0.0;
+    const double X = (P - Dead) / FMath::Max(Constants::MinPedalActiveSpan, 1.0 - Dead);
+    const double Exp = FMath::Clamp(FiniteOr(Master.PedalExponent, Constants::DefaultPedalExponent),
+        Constants::MinPedalExponent, Constants::MaxPedalExponent);
+    return FMath::Clamp(FMath::Pow(X, Exp), 0.0, 1.0);
 }
 
 double ClampForceN(double LinePressureBar, const FCaliperSpec& Caliper)
 {
-    const double Bar = FMath::Max(0., FiniteOr(LinePressureBar, 0.));
-    return Bar * 1.e5 * Caliper.PistonAreaM2() *
-        FMath::Clamp(FiniteOr(Caliper.ClampEfficiency, .97), .2, 1.2);
+    const double Bar = FMath::Max(0.0, FiniteOr(LinePressureBar, 0.0));
+    return Bar * Constants::BarToPascals * Caliper.PistonAreaM2() *
+        FMath::Clamp(FiniteOr(Caliper.ClampEfficiency, Constants::DefaultClampEfficiency),
+            Constants::MinClampEfficiency, Constants::MaxClampEfficiency);
 }
 
 double TorqueNm(double ClampForceNValue, double PadMu, const FCaliperSpec& Caliper)
 {
     // Two friction faces (one each side of the disc).
-    const double Radius = FMath::Clamp(FiniteOr(Caliper.PadMeanRadiusM, .15), .03, .6);
-    return 2. * FMath::Max(0., FiniteOr(ClampForceNValue, 0.)) *
-        FMath::Max(0., FiniteOr(PadMu, 0.)) * Radius / FMath::Max(.2, FiniteOr(Caliper.BridgeStiffness, 1.));
+    const double Radius = FMath::Clamp(FiniteOr(Caliper.PadMeanRadiusM, Constants::DefaultPadMeanRadiusM),
+        Constants::MinPadMeanRadiusM, Constants::MaxPadMeanRadiusM);
+    return Constants::DiscFrictionFaces * FMath::Max(0.0, FiniteOr(ClampForceNValue, 0.0)) *
+        FMath::Max(0.0, FiniteOr(PadMu, 0.0)) * Radius /
+        FMath::Max(Constants::MinBridgeStiffness, FiniteOr(Caliper.BridgeStiffness, Constants::DefaultBridgeStiffness));
 }
 
 // --- Packages ---------------------------------------------------------------
-FPackageSpec FPackageSpec::CompatLegacy()
-{
-    FPackageSpec P;
-    P.Front.Disc.Material = EDiscMaterial::CastIron;
-    P.Front.Disc.OuterRadiusM = .190;
-    P.Front.Disc.InnerRadiusM = .085;
-    P.Front.Disc.ThicknessM = .032;
-    P.Front.Disc.DensityKgM3 = 7200.;
-    P.Front.Disc.SpecificHeatJPerKgK = 480.;
-    P.Front.Disc.Emissivity = .80;
-    P.Front.Disc.VentilationFactor = .72;
-    P.Front.Disc.RadiatingAreaM2 = .30;
-    P.Front.Pad.Compound = EPadCompound::Street;
-    P.Front.Pad.MuOptimal = .58;
-    P.Front.Pad.OptimalLowC = 80.;
-    P.Front.Pad.OptimalHighC = 380.;
-    P.Front.Pad.FadeStartC = 420.;
-    P.Front.Pad.FadeEndC = 600.;
-    P.Front.Pad.ColdFraction = .90;
-    P.Front.Caliper.Pistons = 6;
-    P.Front.Caliper.PistonDiameterM = .019;
-    P.Front.Caliper.PadMeanRadiusM = .1425;
-    P.Front.Caliper.ClampEfficiency = .97;
-    P.Rear = P.Front;
-    P.Rear.Disc.OuterRadiusM = .180;
-    P.Rear.Disc.InnerRadiusM = .080;
-    P.Rear.Caliper.Pistons = 4;
-    P.Rear.Caliper.PadMeanRadiusM = .135;
-    P.Master.MaxLinePressureBar = 150.;
-    P.Master.RearLinePressureFactor = .86;
-    P.Master.FrontShare = .643;
-    P.Master.PedalDeadTravel = .03;
-    P.Fluid.DryBoilC = 230.;
-    P.Fluid.WetBoilC = 155.;
-    P.Fluid.BoilOnsetC = 150.;
-    P.Fluid.MinPressureScale = .30;
-    P.HandbrakeTorqueNm = 0.;
-    P.MaxEscDeltaNm = 0.;
-    P.FrontAirflowFactor = .9;
-    P.RearAirflowFactor = .75;
-    return P;
-}
-
-FPackageSpec FPackageSpec::RoadCarbonCeramic()
-{
-    FPackageSpec P;
-    P.Front.Disc.Material = EDiscMaterial::CarbonCeramic;
-    P.Front.Disc.OuterRadiusM = .202;
-    P.Front.Disc.InnerRadiusM = .090;
-    P.Front.Disc.ThicknessM = .034;
-    P.Front.Disc.DensityKgM3 = 2300.;
-    P.Front.Disc.SpecificHeatJPerKgK = 1300.;
-    P.Front.Disc.Emissivity = .86;
-    P.Front.Disc.VentilationFactor = .95;
-    P.Front.Disc.RadiatingAreaM2 = .40;
-    P.Front.Pad.Compound = EPadCompound::Street;
-    P.Front.Pad.MuOptimal = .58;
-    P.Front.Pad.OptimalLowC = 80.;
-    P.Front.Pad.OptimalHighC = 420.;
-    P.Front.Pad.FadeStartC = 460.;
-    P.Front.Pad.FadeEndC = 640.;
-    P.Front.Pad.ColdFraction = .88;
-    P.Front.Caliper.Pistons = 6;
-    P.Front.Caliper.PistonDiameterM = .019;
-    P.Front.Caliper.PadMeanRadiusM = .1515;
-    P.Front.Caliper.ClampEfficiency = .97;
-    P.Rear = P.Front;
-    P.Rear.Disc.OuterRadiusM = .195;
-    P.Rear.Disc.InnerRadiusM = .085;
-    P.Rear.Disc.ThicknessM = .032;
-    P.Rear.Caliper.Pistons = 4;
-    P.Rear.Caliper.PadMeanRadiusM = .14625;
-    P.Rear.Pad.MuOptimal = .58;
-    P.Master.MaxLinePressureBar = 155.;
-    P.Master.RearLinePressureFactor = .865;
-    P.Master.FrontShare = .643;
-    P.Master.PedalDeadTravel = .04;
-    P.Fluid.DryBoilC = 230.;
-    P.Fluid.WetBoilC = 155.;
-    P.Fluid.BoilOnsetC = 150.;
-    P.Fluid.MinPressureScale = .28;
-    P.HandbrakeTorqueNm = 5000.;
-    P.MaxEscDeltaNm = 2000.;
-    P.FrontAirflowFactor = .95;
-    P.RearAirflowFactor = .8;
-    return P;
-}
-
-FPackageSpec FPackageSpec::GT3RaceSprint()
-{
-    FPackageSpec P;
-    P.Front.Disc.Material = EDiscMaterial::CarbonCeramic;
-    P.Front.Disc.OuterRadiusM = .205;
-    P.Front.Disc.InnerRadiusM = .085;
-    P.Front.Disc.ThicknessM = .044;
-    P.Front.Disc.DensityKgM3 = 2300.;
-    P.Front.Disc.SpecificHeatJPerKgK = 1400.;
-    P.Front.Disc.Emissivity = .90;
-    P.Front.Disc.VentilationFactor = 1.0;
-    P.Front.Disc.RadiatingAreaM2 = .52;
-    P.Front.Pad.Compound = EPadCompound::Race;
-    P.Front.Pad.MuOptimal = .60;
-    P.Front.Pad.OptimalLowC = 55.;
-    P.Front.Pad.OptimalHighC = 520.;
-    P.Front.Pad.FadeStartC = 560.;
-    P.Front.Pad.FadeEndC = 780.;
-    P.Front.Pad.MinFade = .45;
-    P.Front.Pad.ColdFraction = .99;
-    P.Front.Pad.PadMassKg = .78;
-    P.Front.Pad.PadSpecificHeatJPerKgK = 1450.;
-    P.Front.Caliper.Pistons = 6;
-    P.Front.Caliper.PistonDiameterM = .024;
-    P.Front.Caliper.PadMeanRadiusM = .15375;
-    P.Front.Caliper.ClampEfficiency = .97;
-    P.Front.DuctEfficiency = 1.15;
-
-    P.Rear = P.Front;
-    P.Rear.Disc.OuterRadiusM = .195;
-    P.Rear.Disc.InnerRadiusM = .080;
-    P.Rear.Disc.ThicknessM = .040;
-    P.Rear.Disc.RadiatingAreaM2 = .46;
-    P.Rear.Pad.MuOptimal = .58;
-    P.Rear.Pad.OptimalLowC = 55.;
-    P.Rear.Pad.ColdFraction = .99;
-    P.Rear.Pad.PadMassKg = .64;
-    P.Rear.Pad.PadSpecificHeatJPerKgK = 1450.;
-    P.Rear.Caliper.Pistons = 4;
-    P.Rear.Caliper.PistonDiameterM = .024;
-    P.Rear.Caliper.PadMeanRadiusM = .14625;
-    P.Rear.DuctEfficiency = .90;
-
-    P.Master.MaxLinePressureBar = 150.;
-    P.Master.RearLinePressureFactor = .82;
-    P.Master.FrontShare = .668;
-    P.Master.EbdMinShare = .55;
-    P.Master.EbdMaxShare = .76;
-    P.Master.PedalDeadTravel = .035;
-    P.Master.PedalExponent = .94;
-    P.Master.AttackTauS = .020;
-    P.Master.ReleaseTauS = .030;
-    P.Master.bBrakeByWire = true;
-    P.Fluid.DryBoilC = 340.;
-    P.Fluid.WetBoilC = 290.;
-    P.Fluid.BoilOnsetC = 290.;
-    P.Fluid.MinPressureScale = .22;
-    P.Fluid.FluidMassKg = .60;
-    P.HandbrakeTorqueNm = 4200.;
-    P.MaxEscDeltaNm = 2500.;
-    P.FrontAirflowFactor = 1.10;
-    P.RearAirflowFactor = .90;
-    return P;
-}
+FPackageSpec FPackageSpec::CompatLegacy()      { return BuildPackageFromPreset(PackagePresets[0]); }
+FPackageSpec FPackageSpec::RoadCarbonCeramic() { return BuildPackageFromPreset(PackagePresets[1]); }
+FPackageSpec FPackageSpec::GT3RaceSprint()     { return BuildPackageFromPreset(PackagePresets[2]); }
 
 // --- Hydraulics -------------------------------------------------------------
 void LinePressuresBar(double Pedal, double FluidPressureFactor,
     const FMasterCylinderSpec& Master, double& OutFrontBar, double& OutRearBar)
 {
     const double Curve = PedalPressureCurve(Pedal, Master);
-    const double Fluid = FMath::Clamp(FiniteOr(FluidPressureFactor, 1.), .02, 1.);
-    const double Line = FMath::Max(0., FiniteOr(Master.MaxLinePressureBar, 150.)) * Curve * Fluid;
+    const double Fluid = FMath::Clamp(FiniteOr(FluidPressureFactor, 1.0), Constants::MinFluidPressureScaleFloor, 1.0);
+    const double Line = FMath::Max(0.0, FiniteOr(Master.MaxLinePressureBar, Constants::DefaultMaxLinePressureBar)) * Curve * Fluid;
     OutFrontBar = Line;
-    OutRearBar = Line * FMath::Clamp(FiniteOr(Master.RearLinePressureFactor, .82), .2, 1.2);
+    OutRearBar = Line * FMath::Clamp(FiniteOr(Master.RearLinePressureFactor, Constants::DefaultRearLinePressureFactor),
+        Constants::MinRearLinePressureFactor, Constants::MaxRearLinePressureFactor);
 }
 
 double FullPedalTorqueNm(const FPackageSpec& Package, bool bFront)
 {
     const FBrakeCornerSpec& Corner = bFront ? Package.Front : Package.Rear;
-    double FrontBar = 0., RearBar = 0.;
-    LinePressuresBar(1., 1., Package.Master, FrontBar, RearBar);
+    double FrontBar = 0.0, RearBar = 0.0;
+    LinePressuresBar(1.0, 1.0, Package.Master, FrontBar, RearBar);
     const double Bar = bFront ? FrontBar : RearBar;
-    const double Clamp = ClampForceN(Bar, Corner.Caliper);
-    const double Mu = FMath::Max(.02, Corner.Pad.MuOptimal);
-    return TorqueNm(Clamp, Mu, Corner.Caliper);
+    const double ClampVal = ClampForceN(Bar, Corner.Caliper);
+    const double Mu = FMath::Max(Constants::MinPadMu, Corner.Pad.MuOptimal);
+    return TorqueNm(ClampVal, Mu, Corner.Caliper);
 }
 
 double FrontTorqueShare(const FPackageSpec& Package)
 {
     const double F = FullPedalTorqueNm(Package, true);
     const double R = FullPedalTorqueNm(Package, false);
-    return (F + R) > 1.e-9 ? F / (F + R) : .5;
+    return (F + R) > Constants::MinTorqueSumDenomNm ? F / (F + R) : Constants::FallbackFrontTorqueShare;
 }
 
 double TotalFullPedalTorqueNm(const FPackageSpec& Package)
 {
-    return 2. * (FullPedalTorqueNm(Package, true) + FullPedalTorqueNm(Package, false));
+    return Constants::DiscFrictionFaces * (FullPedalTorqueNm(Package, true) + FullPedalTorqueNm(Package, false));
 }
 
 double TorqueToForceN(double TorqueNmValue, double WheelRadiusM)
 {
-    const double R = FMath::Clamp(FiniteOr(WheelRadiusM, .35), .05, 2.);
-    return FMath::Max(0., FiniteOr(TorqueNmValue, 0.)) / R;
+    const double R = FMath::Clamp(FiniteOr(WheelRadiusM, Constants::DefaultWheelRadiusM),
+        Constants::MinWheelRadiusM, Constants::MaxWheelRadiusM);
+    return FMath::Max(0.0, FiniteOr(TorqueNmValue, 0.0)) / R;
 }
 
 double DuctAirflowFactor(double SpeedMps, double DuctOpening)
 {
-    const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
-    const double Open = FMath::Clamp(FiniteOr(DuctOpening, 1.), 0., 1.);
-    return FMath::Clamp(.55 + .45 * Open + .35 * FMath::Sqrt(V / 40.) * Open, .5, 1.6);
+    const double V = FMath::Max(0.0, FiniteOr(SpeedMps, 0.0));
+    const double Open = FMath::Clamp(FiniteOr(DuctOpening, 1.0), 0.0, 1.0);
+    return FMath::Clamp(
+        Constants::DuctBaseAirflow + Constants::DuctOpeningGain * Open +
+        Constants::DuctSpeedGain * FMath::Sqrt(V / Constants::DuctRefSpeedMps) * Open,
+        Constants::DuctMinAirflowFactor, Constants::DuctMaxAirflowFactor);
 }
 
 double StepDiscWetFilm(FDiscWetFilmState& State, EDiscMaterial Material,
     double WaterSprayFactor, double DiscSurfaceC, double LinePressureBar,
     double WheelSpeedMps, double Dt)
 {
-    const double Spray = Clamp(WaterSprayFactor, 0., 1.);
-    if (Spray <= 1.e-9 && State.FilmFraction <= 1.e-9)
+    const double Spray = Clamp(WaterSprayFactor, 0.0, 1.0);
+    if (Spray <= WetFilmConstants::DryFastPathEps && State.FilmFraction <= WetFilmConstants::DryFastPathEps)
     {
         State.FilmFraction = 0.0;
         State.BiteScale = 1.0;
@@ -397,7 +469,7 @@ double StepDiscWetFilm(FDiscWetFilmState& State, EDiscMaterial Material,
 
     if (FMath::IsFinite(Dt) && Dt > 0.0)
     {
-        const double TempC = FiniteOr(DiscSurfaceC, 40.0);
+        const double TempC = FiniteOr(DiscSurfaceC, Constants::DefaultInitialTempC);
         const double Bar = FMath::Max(0.0, FiniteOr(LinePressureBar, 0.0));
         const double AbsV = FMath::Abs(FiniteOr(WheelSpeedMps, 0.0));
         const double SplashIn = (TempC < WetFilmConstants::SplashCutoffTempC)
@@ -408,12 +480,13 @@ double StepDiscWetFilm(FDiscWetFilmState& State, EDiscMaterial Material,
             * FMath::Max(0.0, TempC - WetFilmConstants::BoilOnsetTempC);
         const double TotalRate = SplashIn + WipeOut + BoilOut;
         double Theta = Clamp(State.FilmFraction, 0.0, 1.0);
-        if (TotalRate > 1.e-9)
+        if (TotalRate > WetFilmConstants::DryFastPathEps)
         {
             const double Eq = SplashIn / TotalRate;
             Theta = Eq + (Theta - Eq) * FMath::Exp(-TotalRate * Dt);
         }
-        State.FilmFraction = (Theta < 1.e-7 && SplashIn <= 0.0) ? 0.0 : FMath::Clamp(Theta, 0.0, 1.0);
+        State.FilmFraction = (Theta < WetFilmConstants::FilmSnapZeroEps && SplashIn <= 0.0)
+            ? 0.0 : FMath::Clamp(Theta, 0.0, 1.0);
     }
 
     State.BiteScale = FMath::Clamp(1.0 - MaxLoss * State.FilmFraction, 1.0 - MaxLoss, 1.0);
@@ -425,27 +498,38 @@ FCornerHydraulics EvaluateCorner(const FPackageSpec& Package, bool bFront, doubl
 {
     FCornerHydraulics Out;
     const FBrakeCornerSpec& Corner = bFront ? Package.Front : Package.Rear;
-    const double P = Clamp(Pedal, 0., 1.);
+    const double P = Clamp(Pedal, 0.0, 1.0);
     Out.PedalEffective = P;
     Out.PistonAreaM2 = Corner.Caliper.PistonAreaM2();
-    Out.FrictionRadiusM = FMath::Clamp(FiniteOr(Corner.Caliper.PadMeanRadiusM, Corner.Disc.FrictionRadiusM()), .03, .6);
+    Out.FrictionRadiusM = FMath::Clamp(FiniteOr(Corner.Caliper.PadMeanRadiusM, Corner.Disc.FrictionRadiusM()),
+        Constants::MinPadMeanRadiusM, Constants::MaxPadMeanRadiusM);
 
-    double FrontBar = 0., RearBar = 0.;
+    double FrontBar = 0.0, RearBar = 0.0;
     const double FluidScale = FluidPressureScale(Thermal.FluidTempC, Package.Fluid);
     LinePressuresBar(P, FluidPressureFactor * FluidScale, Package.Master, FrontBar, RearBar);
 
-    // EBD trims the rear pressure so the axle torque share tracks the target.
-    const double BaseShare = FrontTorqueShare(Package);
     const double TargetShare = FMath::Clamp(
-        EffectiveFrontShare > 0. ? EffectiveFrontShare : Package.Master.FrontShare,
+        EffectiveFrontShare > 0.0 ? EffectiveFrontShare : Package.Master.FrontShare,
         Package.Master.EbdMinShare, Package.Master.EbdMaxShare);
     if (!bFront)
     {
-        const double BaseRearRatio = (1. - BaseShare) / FMath::Max(1.e-4, BaseShare);
-        const double TargetRearRatio = (1. - TargetShare) / FMath::Max(1.e-4, TargetShare);
-        RearBar *= FMath::Clamp(TargetRearRatio / FMath::Max(1.e-4, BaseRearRatio), .45, 1.5);
+        if (Package.Master.bMechanicalBalanceBar)
+        {
+            // Physics 1.2 Pillar 1: Exact FIA GT3 mechanical dual-master-cylinder balance bar ratio
+            // with physical bounds [0.40, 1.65] (eliminates legacy 0.82 * 1.50x clamping on 992/720S).
+            RearBar = FrontBar * BalanceBarRearPressureRatio(Package, TargetShare);
+        }
+        else
+        {
+            // Legacy single-master proportioning + EBD rear trim (0-ULP bit-exact for SU7 EV / Road / Compat).
+            const double BaseShare = FrontTorqueShare(Package);
+            const double BaseRearRatio = (1.0 - BaseShare) / FMath::Max(Constants::MinShareDenom, BaseShare);
+            const double TargetRearRatio = (1.0 - TargetShare) / FMath::Max(Constants::MinShareDenom, TargetShare);
+            RearBar *= FMath::Clamp(TargetRearRatio / FMath::Max(Constants::MinShareDenom, BaseRearRatio),
+                Constants::LegacyEbdMinRearScale, Constants::LegacyEbdMaxRearScale);
+        }
     }
-    const double Bar = FMath::Max(0., bFront ? FrontBar : RearBar);
+    const double Bar = FMath::Max(0.0, bFront ? FrontBar : RearBar);
     Out.LinePressureBar = Bar;
     Out.ClampForceN = ClampForceN(Bar, Corner.Caliper);
 
@@ -453,10 +537,14 @@ FCornerHydraulics EvaluateCorner(const FPackageSpec& Package, bool bFront, doubl
     Out.PadMuScale = PadMuScale(Thermal.PadTempC, Corner.Pad);
     Out.DiscFadeScale = DiscFadeFactor(Thermal.DiscSurfaceC, Corner.Disc);
     Out.FluidPressureScale = FluidScale;
-    Out.ThermalScale = FMath::Clamp(Out.PadMuScale * Out.DiscFadeScale * Out.FluidPressureScale, .01, 1.);
+    Out.ThermalScale = FMath::Clamp(Out.PadMuScale * Out.DiscFadeScale * Out.FluidPressureScale,
+        Constants::MinThermalScale, 1.0);
     Out.TorqueAtPressureNm = TorqueNm(Out.ClampForceN, Out.PadMu * Out.DiscFadeScale, Corner.Caliper);
-    const double FullBar = bFront ? FMath::Max(0., Package.Master.MaxLinePressureBar)
-        : FMath::Max(0., Package.Master.MaxLinePressureBar * Package.Master.RearLinePressureFactor);
+    const double FullBar = bFront
+        ? FMath::Max(0.0, Package.Master.MaxLinePressureBar)
+        : (Package.Master.bMechanicalBalanceBar
+            ? FMath::Max(0.0, Package.Master.MaxLinePressureBar * BalanceBarRearPressureRatio(Package, Package.Master.FrontShare))
+            : FMath::Max(0.0, Package.Master.MaxLinePressureBar * Package.Master.RearLinePressureFactor));
     // Full-pedal torque uses the optimal (warm) pad so EBD/ABS have a stable reference.
     Out.MaxTorqueNm = TorqueNm(ClampForceN(FullBar, Corner.Caliper),
         Corner.Pad.MuOptimal * Out.DiscFadeScale, Corner.Caliper);
@@ -466,6 +554,6 @@ FCornerHydraulics EvaluateCorner(const FPackageSpec& Package, bool bFront, doubl
 FCornerHydraulics EvaluateCorner(const FPackageSpec& Package, bool bFront, double Pedal,
     const FThermalContext& Thermal)
 {
-    return EvaluateCorner(Package, bFront, Pedal, Package.Master.FrontShare, 1., Thermal);
+    return EvaluateCorner(Package, bFront, Pedal, Package.Master.FrontShare, 1.0, Thermal);
 }
 }

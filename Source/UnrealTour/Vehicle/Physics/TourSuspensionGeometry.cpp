@@ -34,8 +34,8 @@ namespace HuracanGeom
     inline constexpr double CgHeightM = 0.42;                                       // m, [Real/Estimated] V10 CG height
     inline constexpr double StaticRideHeightM = 0.50;                               // m, [Real] chassis origin above ground
     inline constexpr double TireRadiusM = 0.340;                                    // m, [Real] normalized GT3 slick rolling radius
-    inline constexpr double FrontBrakeShare = 0.58;                                 // dimensionless, [Real] Huracan brake bias
-    inline constexpr double RearBrakeShare = 0.42;                                  // dimensionless, [Real]
+    inline constexpr double FrontBrakeShare = 0.610;                                // dimensionless, [Real] Huracan brake bias (aligned to FGt3BrakeTable)
+    inline constexpr double RearBrakeShare = 0.390;                                 // dimensionless, [Real] Huracan rear brake bias (1 - FrontBrakeShare)
     inline constexpr double FrontDriveShare = 0.0;                                  // dimensionless, [Real] RWD
     inline constexpr double RearDriveShare = 1.0;                                   // dimensionless, [Real] RWD
 

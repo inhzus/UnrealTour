@@ -208,7 +208,8 @@ namespace TourSettings
         double GripScale = 1.0;
         bool bAbs = true;
         FString AbsMode = TEXT("default"); // Monotonic: off / competition / weak / default / strong
-        bool bEbd = true;
+        bool bEbd = true;                  // Road/EV default true; FIA GT3 uses mechanical dual-master balance bar (false) unless bEbdOverridden
+        bool bEbdOverridden = false;       // Tracks explicit user/CLI/test EBD override for FIA GT3 authenticity
         // Assists
         double TcLevel = 0.25;             // Discrete TC tier scalar (Off 0.00 / Low 0.25 / Medium 0.55 / High 0.85)
         double Tc2Level = 0.50;            // GT3 TC2 ignition-cut severity (auto-coupled to TC tier unless CLI/test overridden)

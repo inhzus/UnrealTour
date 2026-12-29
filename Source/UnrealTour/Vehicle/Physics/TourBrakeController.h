@@ -5,8 +5,10 @@
 #include "TourBrakeThermal.h"
 
 // Per-wheel brake controller for the braking overhaul: progressive pedal map
-// and brake assist, EBD dynamic balance, slip-target ABS with cycling, ESC
-// brake-delta hooks, handbrake, regen blend and per-corner thermal stepping.
+// and brake assist, EBD dynamic balance (road/EV) or FIA GT3 mechanical
+// dual-master-cylinder balance bar, slip-target Bosch M5 yaw-aware ABS with
+// cycling, ESC brake-delta hooks, handbrake, regen blend and per-corner
+// thermal stepping.
 //
 // Pure deterministic gameplay physics (SI). One Step call advances the pedal
 // state, EBD, ABS and thermal nodes for all four wheels. It is safe to call at
@@ -16,9 +18,71 @@ namespace TourBrakeController
 {
     struct FAbsConfig;
 
-    // Named SI / dimensionless constants with engineering provenance for P2 ABS.
+    // Named SI / dimensionless constants with engineering provenance for pedal, EBD,
+    // regen blend, and Bosch M5 motorsport ABS dynamics.
     namespace Constants
     {
+        // --- Default controller struct & preset SI parameters ---
+        inline constexpr double DefaultPedalDeadzone = 0.04;               // dimensionless, analog brake pedal deadzone [Real/Tuned]
+        inline constexpr double DefaultKeyboardAttackPerS = 9.0;           // s^-1, road/EV keyboard ramp 0 -> 1 in ~0.11 s [Tuned]
+        inline constexpr double DefaultKeyboardReleasePerS = 14.0;         // s^-1, road/EV keyboard release ramp [Tuned]
+        inline constexpr double DefaultAnalogAttackPerS = 24.0;            // s^-1, road/EV analog pedal attack rate [Tuned]
+        inline constexpr double DefaultAnalogReleasePerS = 18.0;           // s^-1, road/EV analog pedal release rate [Tuned]
+        inline constexpr double DefaultAssistPressThreshold = 0.72;        // dimensionless, raw pedal threshold arming EBA [Real/Tuned]
+        inline constexpr double DefaultAssistReleaseThreshold = 0.30;      // dimensionless, raw pedal threshold disarming EBA [Real/Tuned]
+        inline constexpr double DefaultAssistPressRatePerS = 5.0;          // s^-1, emergency pedal rise rate arming EBA [Real/Tuned]
+
+        inline constexpr double DefaultAbsTargetSlip = 0.095;              // dimensionless, default struct ABS target slip [Estimated]
+        inline constexpr double DefaultAbsLowSlip = 0.080;                 // dimensionless, default struct ABS low hysteresis slip [Estimated]
+        inline constexpr double DefaultAbsHighSlip = 0.125;                // dimensionless, default struct ABS high dump slip [Estimated]
+        inline constexpr double DefaultAbsApplyRatePerS = 5.0;             // s^-1, default struct ABS rebuild rate [Estimated]
+        inline constexpr double DefaultAbsReleaseRatePerS = 35.0;          // s^-1, default struct ABS dump rate [Estimated]
+        inline constexpr double DefaultAbsFeedbackGain = 14.0;             // dimensionless, default struct ABS proportional gain [Estimated]
+        inline constexpr double DefaultAbsMinScale = 0.02;                 // dimensionless, minimum ABS hydraulic pressure scale [Tuned]
+        inline constexpr double DefaultAbsHighSpeedReduction = 0.015;      // dimensionless, high-speed target slip reduction [Estimated]
+        inline constexpr double DefaultAbsHighSpeedRefMps = 90.0;          // m/s (324 km/h), full high-speed slip reduction reference [Estimated]
+        inline constexpr double DefaultAbsLateralPenalty = 0.25;           // dimensionless, cornering lateral utilization slip penalty [Estimated]
+        inline constexpr double DefaultAbsSplitMuGain = 0.15;              // dimensionless, split-mu surface scale target shift [Estimated]
+        inline constexpr double DefaultAbsDutySmoothingPerS = 20.0;        // s^-1, ABS duty filter bandwidth [Tuned]
+        inline constexpr int32 DefaultAbsSensorTeeth = 48;                 // count, Bosch M5 active Hall-effect tone-ring teeth [Real]
+        inline constexpr double DefaultAbsValveMinDwellS = 0.003;          // s (3 ms), solenoid valve chatter guard at 960-1920 Hz [Real/Tuned]
+        inline constexpr double DefaultAbsPumpRecoveryPerS = 6.0;          // s^-1, hydraulic ABS pump accumulator recovery rate [Estimated]
+
+        inline constexpr double RacePresetAbsTargetSlip = 0.10;            // dimensionless, GT3Race/SU7 baseline ABS target slip [Estimated]
+        inline constexpr double RacePresetAbsLowSlip = 0.090;              // dimensionless, GT3Race/SU7 baseline ABS low slip [Estimated]
+        inline constexpr double RacePresetAbsHighSlip = 0.135;             // dimensionless, GT3Race/SU7 baseline ABS high slip [Estimated]
+        inline constexpr double RacePresetAbsApplyRatePerS = 36.0;         // s^-1, GT3Race/SU7 ABS pressure rebuild rate [Estimated]
+        inline constexpr double RacePresetAbsReleaseRatePerS = 40.0;       // s^-1, GT3Race/SU7 ABS solenoid dump rate [Estimated]
+        inline constexpr double RacePresetAbsFeedbackGain = 18.0;          // dimensionless, GT3Race/SU7 ABS feedback gain [Estimated]
+        inline constexpr double RacePresetAbsHighSpeedReduction = 0.008;   // dimensionless, GT3Race/SU7 high-speed slip reduction [Estimated]
+        inline constexpr double RacePresetEbdSlewRatePerS = 8.0;           // s^-1, GT3Race/SU7 dynamic EBD bias slew rate [Tuned]
+
+        inline constexpr double RoadPresetAbsTargetSlip = 0.105;           // dimensionless, road CCB ABS target slip [Estimated]
+        inline constexpr double RoadPresetAbsLowSlip = 0.085;              // dimensionless, road CCB ABS low slip [Estimated]
+        inline constexpr double RoadPresetAbsHighSlip = 0.150;             // dimensionless, road CCB ABS high slip [Estimated]
+        inline constexpr double RoadPresetEbdBaseFrontShare = 0.643;       // dimensionless, road CCB static front share [Real/Estimated]
+
+        inline constexpr double DefaultEbdBaseFrontShare = 0.668;          // dimensionless, default baseline front share [Estimated]
+        inline constexpr double DefaultEbdMinFrontShare = 0.55;            // dimensionless, default EBD min front share clamp [Estimated]
+        inline constexpr double DefaultEbdMaxFrontShare = 0.76;            // dimensionless, default EBD max front share clamp [Estimated]
+        inline constexpr double DefaultEbdLoadTransferGain = 0.55;         // dimensionless, EBD load-transfer fallback gain [Estimated]
+        inline constexpr double DefaultEbdCapacityGain = 0.35;             // dimensionless, EBD tire capacity gain [Estimated]
+        inline constexpr double DefaultEbdReferenceShare = 0.60;           // dimensionless, EBD static load reference share [Estimated]
+        inline constexpr double DefaultEbdSlewRatePerS = 0.85;             // s^-1, default struct EBD front-share slew rate [Tuned]
+        inline constexpr double DefaultEbdRearSlipProtection = 0.90;       // dimensionless, EBD rear slip margin [Estimated]
+        inline constexpr double DefaultEbdLeftRightGain = 0.35;            // dimensionless, per-wheel L/R EBD trim gain [Estimated]
+        inline constexpr double DefaultEbdMaxLeftRightTrim = 0.20;         // dimensionless, max +/-20% per-wheel EBD trim [Tuned]
+        inline constexpr double DefaultEbdLeftRightSlewPerS = 6.0;         // s^-1, per-wheel EBD trim slew rate [Tuned]
+
+        inline constexpr double DefaultRegenHandoffEndMps = 5.0;           // m/s (18 km/h), low-speed regen friction handoff speed [Real]
+        inline constexpr double DefaultRegenMaxShare = 0.65;               // dimensionless, max EV regenerative braking torque share [Real/Estimated]
+        inline constexpr double DefaultRegenSmoothTauS = 0.04;             // s (40 ms), regen handoff low-pass smoothing tau [Tuned]
+
+        inline constexpr double DefaultMaxEscDeltaNm = 2500.0;             // N*m, default max per-wheel ESC brake delta [Estimated]
+        inline constexpr double DefaultWheelRadiusM = 0.350;               // m, default rolling radius [Real]
+        inline constexpr double DefaultInitialTempC = 40.0;                // C, default initial thermal node temperature [Real]
+        inline constexpr double AmbientOverrideSentinelC = -1000.0;        // C, sentinel value selecting Tuning.AmbientC [Tuned]
+
         // [Real/Estimated] Monotonic Bosch M5 motorsport ABS map scale multipliers
         // applied relative to each vehicle's calibrated BaseTargetSlip/LowSlip/HighSlip
         // (prevents clobbering GT3 0.071 slick targets with SU7 0.100 values):
@@ -97,6 +161,97 @@ namespace TourBrakeController
         inline constexpr double AbsHighSlipCeilingScale = 1.35;          // dimensionless, HighSlip clamp upper bound relative to AbsMaxTargetSlipCeiling [Tuned]
         inline constexpr double AbsMinLateralPenalty = 0.05;             // dimensionless, lower clamp for scaled LateralSlipPenalty [Tuned]
         inline constexpr double AbsMaxLateralPenalty = 0.55;             // dimensionless, upper clamp for scaled LateralSlipPenalty [Tuned]
+        inline constexpr double AbsBaseInitEps = 1.0e-6;                 // dimensionless, threshold to detect uninitialized Base* ABS fields [Tuned]
+
+        // --- Pedal, EBD, Regen, Sensor & Solenoid runtime threshold constants ---
+        inline constexpr double PedalZeroSnapEps = 1.0e-5;               // dimensionless, raw pedal snap-to-zero threshold [Tuned]
+        inline constexpr double MaxAnalogDeadzone = 0.35;                // dimensionless, upper safety clamp on analog deadzone [Tuned]
+        inline constexpr double MinPedalActiveSpan = 0.05;               // dimensionless, minimum active analog pedal range [Tuned]
+        inline constexpr double MinAnalogExponent = 0.4;                 // dimensionless, lower safety clamp on analog exponent [Tuned]
+        inline constexpr double MaxAnalogExponent = 3.0;                 // dimensionless, upper safety clamp on analog exponent [Tuned]
+        inline constexpr double DigitalPedalEps = 1.0e-4;                // dimensionless, digital (0/1) keyboard press detection margin [Tuned]
+        inline constexpr double MinRiseRateDtS = 1.0e-6;                 // s, safe dt guard for pedal rise rate [Tuned]
+        inline constexpr double FastPressStepThreshold = 0.15;           // dimensionless, single-frame pedal jump arming EBA [Tuned]
+        inline constexpr double PedalTargetSnapEps = 1.0e-7;             // dimensionless, effective pedal convergence snap tolerance [Tuned]
+
+        inline constexpr double HighSpeedSlipOnsetMps = 40.0;            // m/s (144 km/h), speed above which high-speed ABS slip taper begins [Estimated]
+        inline constexpr double MaxLateralPenaltyClamp = 0.60;           // dimensionless, upper clamp on fractional lateral slip penalty [Tuned]
+        inline constexpr double SplitMuDeltaLimit = 0.03;                // dimensionless, max split-mu target slip shift (+/-3%) [Tuned]
+        inline constexpr double YawRateActiveDeadbandRadS = 0.05;        // rad/s, minimum yaw rate engaging yaw-aware ABS modulation [Tuned]
+        inline constexpr double SteerAuthSpanRad = 0.12;                 // rad (~6.9 deg), steering angle span for full cornering authority [Tuned]
+        inline constexpr double MinSideslipGuardSpanRad = 0.01;          // rad, safe denominator guard for sideslip ramp [Tuned]
+
+        inline constexpr double MinWheelRadiusM = 0.05;                  // m, lower safety bound on wheel radius [Tuned]
+        inline constexpr double MaxWheelRadiusM = 2.0;                   // m, upper safety bound on wheel radius [Tuned]
+        inline constexpr double MinEbdCapacityDenomN = 1.0;              // N, safe denominator guard for EBD load/capacity sum [Tuned]
+        inline constexpr double DisabledEbdMinShare = 0.3;               // dimensionless, safety clamp floor when EBD disabled [Tuned]
+        inline constexpr double DisabledEbdMaxShare = 0.85;              // dimensionless, safety clamp ceiling when EBD disabled [Tuned]
+        inline constexpr double MinCornerFadeClamp = 0.25;               // dimensionless, lower clamp on corner thermal-hydraulic headroom [Tuned]
+        inline constexpr double MaxPerWheelTrimClamp = 0.45;             // dimensionless, upper safety clamp on per-wheel L/R EBD trim [Tuned]
+        inline constexpr double MinSurfaceMuScale = 0.2;                 // dimensionless, lower safety clamp on surface mu scale [Tuned]
+        inline constexpr double MaxSurfaceMuScale = 1.5;                 // dimensionless, upper safety clamp on surface mu scale [Tuned]
+        inline constexpr double MinRegenHandoffSpanMps = 0.1;            // m/s, minimum regen handoff speed ramp width [Tuned]
+        inline constexpr double MinRegenTauS = 1.0e-6;                   // s, minimum exponential smoothing tau for regen blend [Tuned]
+        inline constexpr double UncappedTireTorqueNm = 1.0e9;            // N*m, sentinel cap torque when TireCapacityN <= 0 [Tuned]
+        inline constexpr double WetBiteActiveEps = 1.0e-9;               // dimensionless, wet-film active bite multiplication epsilon [Tuned]
+
+        inline constexpr double MinSensorTeeth = 4.0;                    // count, lower safety bound on tone-ring tooth count [Tuned]
+        inline constexpr double MinSensorPeriodS = 1.0e-4;               // s, lower bound enabling discrete sensor cadence [Tuned]
+        inline constexpr double MinToothArcM = 1.0e-4;                   // m, safe denominator guard for tooth arc length [Tuned]
+        inline constexpr double SensorNoiseEps = 1.0e-9;                 // m/s, threshold enabling synthetic tone-ring noise [Tuned]
+        inline constexpr uint32 SensorNoiseHashMulA = 2654435761u;       // dimensionless, Knuth multiplicative hash constant [Real]
+        inline constexpr uint32 SensorNoiseHashMulB = 2246822519u;       // dimensionless, xxHash prime mixing constant [Real]
+        inline constexpr double SensorNoiseHalfRange = 32767.5;          // dimensionless, 16-bit signed-unit normalization divisor [Real]
+        inline constexpr double WheelDecelMinMps2 = -60.0;               // m/s^2, lower clamp on measured wheel deceleration [Tuned]
+        inline constexpr double WheelDecelMaxMps2 = 120.0;               // m/s^2, upper clamp on measured wheel deceleration [Tuned]
+        inline constexpr double WheelDecelFilterTauS = 0.012;            // s (12 ms), tone-ring wheel-decel low-pass filter tau [Real/Estimated]
+        inline constexpr double MinDerivDtS = 1.0e-5;                    // s, safe dt guard for numerical differentiation [Tuned]
+        inline constexpr double MaxMeasuredSlip = 2.0;                   // dimensionless, upper clamp on measured braking slip [Tuned]
+        inline constexpr double MinSlipSpeedDenomMps = 2.0;              // m/s, low-speed denominator floor for slip quantization [Tuned]
+        inline constexpr double MaxSpeedDiffSlip = 1.5;                  // dimensionless, upper clamp on tone-ring speed-diff slip [Tuned]
+        inline constexpr double MinSlipQuantum = 1.0e-6;                 // dimensionless, minimum slip quantization step [Tuned]
+        inline constexpr double MinBaseTargetSlip = 0.02;                // dimensionless, safe denominator floor for target slip scaling [Tuned]
+        inline constexpr double MinEffLowSlip = 0.015;                   // dimensionless, absolute lower bound on effective LowSlip [Tuned]
+        inline constexpr double MaxEffLowSlipFrac = 0.96;                // dimensionless, upper ratio of EffLowSlip to TargetSlip [Tuned]
+        inline constexpr double MinEffHighSlipFrac = 1.08;               // dimensionless, lower ratio of EffHighSlip to TargetSlip [Tuned]
+        inline constexpr double MaxEffHighSlip = 0.22;                   // dimensionless, absolute upper bound on effective HighSlip [Tuned]
+        inline constexpr double MinPedalForAbs = 0.01;                   // dimensionless, minimum effective pedal enabling ABS [Tuned]
+        inline constexpr double MinTorqueForAbsNm = 1.0;                 // N*m, minimum requested torque enabling ABS [Tuned]
+        inline constexpr double SlipRateMinPerS = -20.0;                 // s^-1, lower clamp on filtered slip derivative [Tuned]
+        inline constexpr double SlipRateMaxPerS = 40.0;                  // s^-1, upper clamp on filtered slip derivative [Tuned]
+        inline constexpr double ExcessDecelMinSlipRatePerS = 0.05;       // s^-1, min positive slip rate confirming decel dump [Tuned]
+        inline constexpr double EmergencyHighSlipRatePerS = -0.25;       // s^-1, slip rate guard for emergency high-slip dump [Tuned]
+        inline constexpr double EmergencyHighSlipMult = 1.25;            // dimensionless, severe slip bypass multiple of EffHighSlip [Tuned]
+        inline constexpr double DumpHighSlipRatePerS = -0.35;            // s^-1, slip rate threshold for high-slip dump [Tuned]
+        inline constexpr double DumpPredSlipRatePerS = 0.10;             // s^-1, slip rate threshold for phase-lead dump [Tuned]
+        inline constexpr double DumpTargetSlipRatePerS = 0.15;           // s^-1, slip rate threshold for target-exceedance dump [Tuned]
+        inline constexpr double ApplySlipRatePerS = -0.05;               // s^-1, recovering slip rate enabling pressure rebuild [Tuned]
+        inline constexpr double DecelBoostSpanMps2 = 25.0;               // m/s^2, excess wheel-decel normalization span [Tuned]
+        inline constexpr double DecelBoostMax = 0.8;                     // dimensionless, maximum excess-decel dump rate boost [Tuned]
+        inline constexpr double UrgencyFloorEmergency = 0.80;            // dimensionless, minimum dump urgency on emergency high slip [Tuned]
+        inline constexpr double UrgencyFloorNormal = 0.45;               // dimensionless, minimum dump urgency on normal ABS dump [Tuned]
+        inline constexpr double ApplyFullSnapSlipFrac = 0.6;             // dimensionless, low-slip fraction snapping scale to 1.0 [Tuned]
+        inline constexpr double ScaleFullSnapThreshold = 0.999;          // dimensionless, threshold snapping ABS scale to 1.0 [Tuned]
+        inline constexpr double PumpRecoveryActiveScale = 0.15;          // dimensionless, accumulator recovery rate multiplier while ABS active [Tuned]
+        inline constexpr double PumpRecoveryIdleScale = 0.25;            // dimensionless, accumulator recovery rate multiplier while ABS idle [Tuned]
+        inline constexpr double CycleDirEps = 1.0e-4;                    // dimensionless, minimum scale step registering valve direction [Tuned]
+        inline constexpr double CycleMinFlipDelta = 0.012;               // dimensionless, hysteresis amplitude counting one ABS cycle [Tuned]
+        inline constexpr double CycleResetSlipFrac = 0.5;                // dimensionless, low-slip fraction resetting cycle direction [Tuned]
+        inline constexpr double AbsActiveScaleThreshold = 0.995;         // dimensionless, scale below which ABS is flagged active [Tuned]
+        inline constexpr double LockupMinSpeedMps = 1.5;                 // m/s (5.4 km/h), standstill cutoff for wheel lockup flag [Real/Tuned]
+        inline constexpr double LockupSlipAbsOn = 0.38;                  // dimensionless, deep slip threshold flagging lockup with ABS on [Tuned]
+        inline constexpr double LockupTorqueMarginAbsOn = 1.05;          // dimensionless, torque-to-capacity margin for ABS-on lockup flag [Tuned]
+        inline constexpr double LockupSlipAbsOff = 0.32;                 // dimensionless, slip threshold flagging lockup with ABS off [Tuned]
+        inline constexpr double LockupTorqueMarginAbsOff = 1.02;         // dimensionless, torque-to-capacity margin for ABS-off lockup flag [Tuned]
+        inline constexpr double MaxEbdPressureTrimScale = 1.5;           // dimensionless, upper clamp on EBD pressure trim telemetry [Tuned]
+        inline constexpr double MinCoolingScale = 0.2;                   // dimensionless, lower clamp on per-wheel cooling scale [Tuned]
+        inline constexpr double MaxCoolingScale = 1.5;                   // dimensionless, upper clamp on per-wheel cooling scale [Tuned]
+        inline constexpr double MinCombinedFade = 0.01;                  // dimensionless, lower clamp on combined brake fade [Tuned]
+        inline constexpr double AbsIntensityMinDenom = 0.15;             // dimensionless, safe denominator floor for ABS intensity telemetry [Tuned]
+        inline constexpr double AbsDumpMinIntensity = 0.5;               // dimensionless, minimum HUD/audio ABS intensity during Dump state [Tuned]
+        inline constexpr double AxleHalfFactor = 0.5;                    // dimensionless, half-axle zero-sum EBD telemetry factor [Real]
+        inline constexpr double SmoothStepLinearCoeff = 3.0;             // dimensionless, Hermite smoothstep linear coeff [Real]
+        inline constexpr double SmoothStepCubicCoeff = 2.0;              // dimensionless, Hermite smoothstep cubic coeff [Real]
     }
 
     // Physics 1.0 Pillar A: Table-driven POD brake hardware, bias & Bosch M5 ABS calibration
@@ -120,7 +275,7 @@ namespace TourBrakeController
         double AbsLowSlip;              // dimensionless, Bosch M5 release hysteresis floor [Real/Estimated]
         double AbsHighSlip;             // dimensionless, Bosch M5 high-slip dump onset [Real/Estimated]
         double AbsLateralSlipPenalty;   // dimensionless, cornering trail-braking slip tightening [Real/Estimated]
-        double EbdBaseFrontShare;       // dimensionless, static front brake bias [Real]
+        double EbdBaseFrontShare;       // dimensionless, static mechanical balance-bar front brake bias [Real]
         double EbdMinFrontShare;        // dimensionless, minimum EBD front share clamp [Real/Tuned]
         double EbdMaxFrontShare;        // dimensionless, maximum EBD front share clamp [Real/Tuned]
         double EbdReferenceShare;       // dimensionless, static front weight reference [Real]
@@ -174,26 +329,26 @@ namespace TourBrakeController
 
     struct FPedalConfig
     {
-        double AnalogDeadzone = .04;
+        double AnalogDeadzone = Constants::DefaultPedalDeadzone;
         double AnalogExponent = 1.0;
-        double KeyboardAttackPerS = 9.0;     // 0 -> 1 in ~0.11 s
-        double KeyboardReleasePerS = 14.0;
-        double AnalogAttackPerS = 24.0;
-        double AnalogReleasePerS = 18.0;
+        double KeyboardAttackPerS = Constants::DefaultKeyboardAttackPerS;     // 0 -> 1 in ~0.11 s
+        double KeyboardReleasePerS = Constants::DefaultKeyboardReleasePerS;
+        double AnalogAttackPerS = Constants::DefaultAnalogAttackPerS;
+        double AnalogReleasePerS = Constants::DefaultAnalogReleasePerS;
         bool bProgressiveDigital = true;
         bool bBrakeAssist = true;
-        double AssistPressThreshold = .72;   // raw pedal that arms emergency assist
-        double AssistReleaseThreshold = .30; // raw pedal that disarms it
-        double AssistPressRatePerS = 5.0;    // raw pedal rise that counts as emergency
+        double AssistPressThreshold = Constants::DefaultAssistPressThreshold;     // raw pedal that arms emergency assist
+        double AssistReleaseThreshold = Constants::DefaultAssistReleaseThreshold; // raw pedal that disarms it
+        double AssistPressRatePerS = Constants::DefaultAssistPressRatePerS;       // raw pedal rise that counts as emergency
         double AssistTargetPedal = 1.0;
     };
 
     struct FPedalState
     {
-        double RawPedal = 0.;
-        double EffectivePedal = 0.;
-        double PreviousRaw = 0.;
-        double AssistScale = 1.;
+        double RawPedal = 0.0;
+        double EffectivePedal = 0.0;
+        double PreviousRaw = 0.0;
+        double AssistScale = 1.0;
         bool bAssistActive = false;
         bool bDigital = false;
         bool bInitialized = false;
@@ -202,69 +357,69 @@ namespace TourBrakeController
     struct FAbsConfig
     {
         bool bEnabled = true;
-        double TargetSlip = .095;
-        double LowSlip = .080;
-        double HighSlip = .125;
-        double ApplyRatePerS = 5.0;          // scale toward 1 when below target
-        double ReleaseRatePerS = 35.0;       // fast dump when above target
+        double TargetSlip = Constants::DefaultAbsTargetSlip;
+        double LowSlip = Constants::DefaultAbsLowSlip;
+        double HighSlip = Constants::DefaultAbsHighSlip;
+        double ApplyRatePerS = Constants::DefaultAbsApplyRatePerS;         // scale toward 1 when below target
+        double ReleaseRatePerS = Constants::DefaultAbsReleaseRatePerS;     // fast dump when above target
         double FeedForwardGain = 1.0;
-        double FeedbackGain = 14.0;
-        double MinScale = .02;
+        double FeedbackGain = Constants::DefaultAbsFeedbackGain;
+        double MinScale = Constants::DefaultAbsMinScale;
         double MinSpeedMps = Constants::AbsMinActiveSpeedMps;
-        double HighSpeedSlipReduction = .015; // target reduction at >= 90 m/s
-        double HighSpeedRefMps = 90.;
-        double LateralSlipPenalty = .25;
-        double SplitMuGain = .15;
-        double DutySmoothingPerS = 20.;
+        double HighSpeedSlipReduction = Constants::DefaultAbsHighSpeedReduction; // target reduction at >= 90 m/s
+        double HighSpeedRefMps = Constants::DefaultAbsHighSpeedRefMps;
+        double LateralSlipPenalty = Constants::DefaultAbsLateralPenalty;
+        double SplitMuGain = Constants::DefaultAbsSplitMuGain;
+        double DutySmoothingPerS = Constants::DefaultAbsDutySmoothingPerS;
         bool bCycling = true;
         // Step 3: multi-level map and ESC/ABS shared-hydraulics coordination.
         EAbsMode Mode = EAbsMode::Default;
         bool bAllowEscWithoutPedal = true;
         bool bUseWheelSlipSensor = true;
         // Step 4 / P2: wheel-speed tone-ring sensor & hydraulic valve/pump model.
-        int32 SensorTeeth = 48;
+        int32 SensorTeeth = Constants::DefaultAbsSensorTeeth;
         double SensorPeriodS = Constants::AbsSensorPeriodDefaultS;
-        double SensorNoiseSigma = 0.;
-        double ValveMinDwellS = .003;      // 1920 Hz chatter guard
-        double PumpRecoveryPerS = 6.0;
+        double SensorNoiseSigma = 0.0;
+        double ValveMinDwellS = Constants::DefaultAbsValveMinDwellS;      // 1920 Hz chatter guard
+        double PumpRecoveryPerS = Constants::DefaultAbsPumpRecoveryPerS;
         bool bEnableSensorModel = true;
         // P2 per-vehicle calibrated base parameters (<= 0 auto-snapshots from
         // TargetSlip/LowSlip/HighSlip on first ApplyAbsMode call).
-        double BaseTargetSlip = 0.;
-        double BaseLowSlip = 0.;
-        double BaseHighSlip = 0.;
-        double BaseApplyRatePerS = 0.;
-        double BaseReleaseRatePerS = 0.;
-        double BaseFeedbackGain = 0.;
-        double BaseLateralSlipPenalty = 0.;
+        double BaseTargetSlip = 0.0;
+        double BaseLowSlip = 0.0;
+        double BaseHighSlip = 0.0;
+        double BaseApplyRatePerS = 0.0;
+        double BaseReleaseRatePerS = 0.0;
+        double BaseFeedbackGain = 0.0;
+        double BaseLateralSlipPenalty = 0.0;
     };
 
     struct FAbsWheelState
     {
-        double Scale = 1.;
-        double TargetSlip = .095;
-        double EstimatedSlip = 0.;
-        double Direction = 0.;
+        double Scale = 1.0;
+        double TargetSlip = Constants::DefaultAbsTargetSlip;
+        double EstimatedSlip = 0.0;
+        double Direction = 0.0;
         int32 Cycles = 0;
-        double Duty = 0.;
-        double LastTorqueNm = 0.;
-        double PressureBar = 0.;
-        double FeedForward = 1.;
-        double FilteredSlip = 0.;
-        double LastFlipScale = 1.;
+        double Duty = 0.0;
+        double LastTorqueNm = 0.0;
+        double PressureBar = 0.0;
+        double FeedForward = 1.0;
+        double FilteredSlip = 0.0;
+        double LastFlipScale = 1.0;
         bool bSlipInitialized = false;
         bool bActive = false;
         bool bLocked = false;
         bool bFault = false;
         bool bInitialized = false;
         // Step 4 / P2: sensor quantization/latency, wheel decel & hydraulic valve state.
-        double SensorTimerS = 0.;
-        double SensorQuantizedSpeedMps = 0.;
-        double PrevSensorSpeedMps = 0.;
-        double FilteredWheelDecelMps2 = 0.;
-        double PrevFilteredSlip = 0.;
-        double ValveDwellS = 0.;
-        double AccumulatorPressure = 1.;
+        double SensorTimerS = 0.0;
+        double SensorQuantizedSpeedMps = 0.0;
+        double PrevSensorSpeedMps = 0.0;
+        double FilteredWheelDecelMps2 = 0.0;
+        double PrevFilteredSlip = 0.0;
+        double ValveDwellS = 0.0;
+        double AccumulatorPressure = 1.0;
         int32 ValveState = 0; // 0=Apply, 1=Hold, 2=Dump
         uint32 SensorTick = 0;
     };
@@ -272,45 +427,45 @@ namespace TourBrakeController
     struct FEbdConfig
     {
         bool bEnabled = true;
-        double BaseFrontShare = .668;
-        double MinFrontShare = .55;
-        double MaxFrontShare = .76;
-        double LoadTransferGain = .55;
-        double CapacityGain = .35;
-        double ReferenceShare = .60;
-        double SlewRatePerS = .85;
-        double RearSlipProtection = .90;
+        double BaseFrontShare = Constants::DefaultEbdBaseFrontShare;
+        double MinFrontShare = Constants::DefaultEbdMinFrontShare;
+        double MaxFrontShare = Constants::DefaultEbdMaxFrontShare;
+        double LoadTransferGain = Constants::DefaultEbdLoadTransferGain;
+        double CapacityGain = Constants::DefaultEbdCapacityGain;
+        double ReferenceShare = Constants::DefaultEbdReferenceShare;
+        double SlewRatePerS = Constants::DefaultEbdSlewRatePerS;
+        double RearSlipProtection = Constants::DefaultEbdRearSlipProtection;
         // Step 3: per-wheel left/right EBD trim inside each axle. Symmetric
         // straight-line inputs produce exactly zero trim (bit-identical
         // baseline); split-mu/kerb/load-imbalance inputs shift brake torque
         // toward the higher-capacity wheel while preserving the axle total.
         bool bPerWheel = true;
-        double LeftRightGain = .35;
-        double MaxLeftRightTrim = .20;
-        double LeftRightSlewPerS = 6.0;
+        double LeftRightGain = Constants::DefaultEbdLeftRightGain;
+        double MaxLeftRightTrim = Constants::DefaultEbdMaxLeftRightTrim;
+        double LeftRightSlewPerS = Constants::DefaultEbdLeftRightSlewPerS;
     };
 
     struct FEbdState
     {
-        double FrontShare = .668;
-        double FrontLeftTrim = 0.;
-        double RearLeftTrim = 0.;
+        double FrontShare = Constants::DefaultEbdBaseFrontShare;
+        double FrontLeftTrim = 0.0;
+        double RearLeftTrim = 0.0;
         bool bInitialized = false;
     };
 
     struct FRegenBlendConfig
     {
         bool bEnabled = true;
-        double HandoffStartMps = 0.;
-        double HandoffEndMps = 5.;
-        double MaxRegenShare = .65;
-        double SmoothTauS = .04;
+        double HandoffStartMps = 0.0;
+        double HandoffEndMps = Constants::DefaultRegenHandoffEndMps;
+        double MaxRegenShare = Constants::DefaultRegenMaxShare;
+        double SmoothTauS = Constants::DefaultRegenSmoothTauS;
     };
 
     struct FRegenBlendState
     {
-        double Handoff = 0.;
-        double BlendScale = 1.;
+        double Handoff = 0.0;
+        double BlendScale = 1.0;
         bool bInitialized = false;
     };
 
@@ -324,11 +479,11 @@ namespace TourBrakeController
         FRegenBlendConfig Regen;
         bool bEnableThermal = true;
         bool bHardwarePackage = true;
-        double MaxEscDeltaNm = 2500.;
+        double MaxEscDeltaNm = Constants::DefaultMaxEscDeltaNm;
         bool bWetMode = false;
 
         static FControllerConfig GT3Race();
-        // Per-vehicle GT3 brake controller factory (Wave 1 physics-2 override slot for Porsche992Gt3R).
+        // Per-vehicle FIA GT3 brake controller factory (mechanical dual-master balance bar + Bosch M5 yaw-aware ABS).
         static FControllerConfig ForGt3Vehicle(ETourVehicleId VehicleId);
         static FControllerConfig Road();
         static FControllerConfig Compat();
@@ -336,95 +491,95 @@ namespace TourBrakeController
 
     struct FControllerInput
     {
-        double Pedal = 0.;
-        double Handbrake = 0.;
-        double SpeedMps = 0.;
-        double WheelSpeedMps[4] = {-1., -1., -1., -1.};
+        double Pedal = 0.0;
+        double Handbrake = 0.0;
+        double SpeedMps = 0.0;
+        double WheelSpeedMps[4] = {-1.0, -1.0, -1.0, -1.0};
         double SlipRatio[4] = {};            // negative while braking
         double TireCapacityN[4] = {};        // per-wheel longitudinal grip capacity
         double TireLoadN[4] = {};
         double LateralUtilization[4] = {};
-        double SurfaceMuScale[4] = {1., 1., 1., 1.};
-        double CoolingScale[4] = {1., 1., 1., 1.};
+        double SurfaceMuScale[4] = {1.0, 1.0, 1.0, 1.0};
+        double CoolingScale[4] = {1.0, 1.0, 1.0, 1.0};
         double AvailableRegenTorqueNm[4] = {};
         double EscTorqueDeltaNm[4] = {};
         bool bAbsEnabled[4] = {true, true, true, true};
         bool bThresholdMode = false;         // ABS off / manual threshold braking
-        double SteeringRad = 0.;
-        double YawRateRadS = 0.;
-        double SideslipRad = 0.;
-        double WheelRadiusM = .350;
-        double Dt = 0.;
+        double SteeringRad = 0.0;
+        double YawRateRadS = 0.0;
+        double SideslipRad = 0.0;
+        double WheelRadiusM = Constants::DefaultWheelRadiusM;
+        double Dt = 0.0;
         // Wave 1B per-wheel water-arch spray factor [0..1] for rotor wet film & +38% convective cooling.
-        double WaterSprayFactor[4] = {0., 0., 0., 0.};
-        double AmbientTempC = -1000.; // C, < -500 uses Tuning.AmbientC
+        double WaterSprayFactor[4] = {0.0, 0.0, 0.0, 0.0};
+        double AmbientTempC = Constants::AmbientOverrideSentinelC; // C, < -500 uses Tuning.AmbientC
     };
 
     struct FWheelBrakeOutput
     {
-        double FrictionTorqueNm = 0.;
-        double RegenTorqueNm = 0.;
-        double HandbrakeNm = 0.;
-        double EscTorqueNm = 0.;
-        double TotalTorqueNm = 0.;
-        double PressureBar = 0.;
-        double ClampForceN = 0.;
-        double PadMu = 0.;
-        double ThermalScale = 1.;
-        double AbsScale = 1.;
-        double AbsTargetSlip = .095;
-        double EstimatedSlip = 0.;
-        double AbsDuty = 0.;
+        double FrictionTorqueNm = 0.0;
+        double RegenTorqueNm = 0.0;
+        double HandbrakeNm = 0.0;
+        double EscTorqueNm = 0.0;
+        double TotalTorqueNm = 0.0;
+        double PressureBar = 0.0;
+        double ClampForceN = 0.0;
+        double PadMu = 0.0;
+        double ThermalScale = 1.0;
+        double AbsScale = 1.0;
+        double AbsTargetSlip = Constants::DefaultAbsTargetSlip;
+        double EstimatedSlip = 0.0;
+        double AbsDuty = 0.0;
         int32 AbsCycles = 0;
         bool bAbsActive = false;
         bool bLocked = false;
-        double DiscSurfaceC = 40.;
-        double DiscBulkC = 40.;
-        double PadC = 40.;
-        double CaliperC = 40.;
-        double FluidC = 40.;
-        double PadFade = 1.;
-        double DiscFade = 1.;
-        double FluidFade = 1.;
-        double CombinedFade = 1.;
-        double CoolingPowerW = 0.;
-        double EbdScale = 1.;
-        double EbdDeltaNm = 0.;
+        double DiscSurfaceC = Constants::DefaultInitialTempC;
+        double DiscBulkC = Constants::DefaultInitialTempC;
+        double PadC = Constants::DefaultInitialTempC;
+        double CaliperC = Constants::DefaultInitialTempC;
+        double FluidC = Constants::DefaultInitialTempC;
+        double PadFade = 1.0;
+        double DiscFade = 1.0;
+        double FluidFade = 1.0;
+        double CombinedFade = 1.0;
+        double CoolingPowerW = 0.0;
+        double EbdScale = 1.0;
+        double EbdDeltaNm = 0.0;
         bool bEscModulated = false;
-        double ThermalArbitrationScale = 1.;
-        double AccumulatorPressure = 1.;
+        double ThermalArbitrationScale = 1.0;
+        double AccumulatorPressure = 1.0;
         int32 ValveState = 0;
         bool bPadFadeWarning = false;
         bool bFluidWarning = false;
         bool bDiscGlow = false;
-        double WetFilmBiteScale = 1.;
+        double WetFilmBiteScale = 1.0;
     };
 
     struct FControllerOutput
     {
-        double RawPedal = 0.;
-        double EffectivePedal = 0.;
+        double RawPedal = 0.0;
+        double EffectivePedal = 0.0;
         bool bBrakeAssistActive = false;
         bool bDigitalInput = false;
         FWheelBrakeOutput Wheel[4];
-        double EbdFrontShare = .668;
-        double RegenBlendScale = 1.;
-        double TotalFrictionTorqueNm = 0.;
-        double TotalRegenTorqueNm = 0.;
-        double TotalBrakeTorqueNm = 0.;
+        double EbdFrontShare = Constants::DefaultEbdBaseFrontShare;
+        double RegenBlendScale = 1.0;
+        double TotalFrictionTorqueNm = 0.0;
+        double TotalRegenTorqueNm = 0.0;
+        double TotalBrakeTorqueNm = 0.0;
         bool bAnyAbsActive = false;
         bool bAnyLocked = false;
         bool bWarning = false;
-        double ThermalFadeMin = 1.;
+        double ThermalFadeMin = 1.0;
         int32 AbsMode = int32(EAbsMode::Default);
         int32 AbsLevel = int32(EAbsMode::Default);
         int32 AbsEnabled = 0;
         int32 EbdEnabled = 1;
-        double EbdBaseShare = .668;
-        double EbdFrontLeftTrim = 0.;
-        double EbdRearLeftTrim = 0.;
+        double EbdBaseShare = Constants::DefaultEbdBaseFrontShare;
+        double EbdFrontLeftTrim = 0.0;
+        double EbdRearLeftTrim = 0.0;
         // P2 HUD/audio telemetry: normalized ABS intervention depth (0..1).
-        double AbsIntensity = 0.;
+        double AbsIntensity = 0.0;
     };
 
     struct FControllerState
@@ -435,14 +590,15 @@ namespace TourBrakeController
         FRegenBlendState RegenBlend;
         TourBrakeThermal::FState Thermal[4];
         TourBrakeHardware::FDiscWetFilmState WetFilm[4];
-        double Time = 0.;
+        double Time = 0.0;
         bool bInitialized = false;
     };
 
-    void ResetState(FControllerState& State, const FControllerConfig& Config, double InitialTempC = 40.);
+    void ResetState(FControllerState& State, const FControllerConfig& Config,
+        double InitialTempC = Constants::DefaultInitialTempC);
     double MapPedal(double RawPedal, const FPedalConfig& Pedal);
     double TargetSlipForWheel(const FAbsConfig& Abs, double SpeedMps, double LateralUtilization,
-        double SplitMuDelta = 0.);
+        double SplitMuDelta = 0.0);
     // P2 yaw-aware per-wheel ABS target slip for progressive trail-braking
     // (WheelIndex: 0=FL, 1=FR, 2=RL, 3=RR; positive steer/yaw = right turn).
     double TargetSlipForWheelYaw(const FAbsConfig& Abs, int32 WheelIndex, double SpeedMps,

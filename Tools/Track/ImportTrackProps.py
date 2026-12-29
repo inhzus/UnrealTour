@@ -115,6 +115,7 @@ def build_surface(name, with_normal):
     assert edit.connect_material_property(scalar_parameter(mat, -400, 380, "Metallic", 0.0), "",
                                          u.MaterialProperty.MP_METALLIC)
     edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES)
+    edit.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
     assert assets.save_loaded_asset(mat, False)
     u.log("Created " + name)
     return mat
@@ -169,15 +170,19 @@ for tree, info in manifest.items():
     )
     u.log(f"Created {mi_name}")
 
+# P1.1-C2: Static non-knockable Silverstone visual props routed through Nanite ISM (knockable cones/extinguishers remain non-Nanite).
+NANITE_STATIC_PROPS = {"SM_TyreStack", "SM_HayBaleRound", "SM_HayBaleSquare"}
+
 # -------------------------------------------------------------- static meshes
 for tree in manifest:
+    use_nanite = tree in NANITE_STATIC_PROPS
     opts = u.FbxImportUI()
     opts.import_materials = opts.import_textures = False
     opts.automated_import_should_detect_type = False
     opts.mesh_type_to_import = u.FBXImportType.FBXIT_STATIC_MESH
     data = opts.static_mesh_import_data
     data.auto_generate_collision = data.generate_lightmap_u_vs = False
-    data.build_nanite = False
+    data.build_nanite = use_nanite
     data.normal_import_method = u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS
     task = u.AssetImportTask()
     task.filename = str(source / (tree + ".fbx"))
@@ -190,6 +195,14 @@ for tree in manifest:
     assert mesh, tree
     mi = instances[LOOK[tree][0]]
     mesh.set_material(0, mi)
+    if use_nanite:
+        ns = mesh.get_editor_property("nanite_settings")
+        ns.enabled = True
+        ns.keep_percent_triangles = 1.0
+        ns.fallback_target = u.NaniteFallbackTarget.PERCENT_TRIANGLES
+        ns.fallback_percent_triangles = 1.0
+        mesh.set_editor_property("nanite_settings", ns)
+        assert mesh.get_editor_property("nanite_settings").enabled, tree
     saved = mesh.get_editor_property("static_materials")
     assert saved[0].get_editor_property("material_interface") == mi, tree
     bounds = mesh.get_bounding_box()

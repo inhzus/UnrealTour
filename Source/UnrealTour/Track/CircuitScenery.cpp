@@ -7,11 +7,46 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "StaticMeshResources.h"
 
 namespace TourCircuit
 {
 namespace
 {
+// P1.1-C2: 1 cm disable distance locks static Silverstone Nanite ISMs onto UE's 100% fixed-function raster path.
+constexpr int32 SilverstoneFixedFunctionNaniteWpoDisableDistanceCm = 1;
+
+// Compute tight vertex AABB from LOD0 PositionVertexBuffer when available so Nanite cluster
+// bounding-box padding never inflates GroundMask footprints or TyreStackCollision radii (0.000 cm parity).
+FBox ComputeExactStaticMeshLocalBounds(const UStaticMesh* Asset)
+{
+    if (!Asset)
+    {
+        return FBox(FVector(-150., -150., 0.), FVector(150., 150., 300.));
+    }
+    if (const FStaticMeshRenderData* RenderData = Asset->GetRenderData())
+    {
+        if (!RenderData->LODResources.IsEmpty())
+        {
+            const FPositionVertexBuffer& PosVB = RenderData->LODResources[0].VertexBuffers.PositionVertexBuffer;
+            const uint32 NumVerts = PosVB.GetNumVertices();
+            if (NumVerts > 0)
+            {
+                FBox TightBounds(ForceInit);
+                for (uint32 V = 0; V < NumVerts; ++V)
+                {
+                    TightBounds += FVector(PosVB.VertexPosition(V));
+                }
+                if (TightBounds.IsValid)
+                {
+                    return TightBounds;
+                }
+            }
+        }
+    }
+    return Asset->GetBoundingBox();
+}
+
 struct FRoadside
 {
     // Near trackside 3D Nanite botanical foliage (<= 72 m, casts static VSM shadows)
@@ -83,7 +118,7 @@ struct FRoadside
         {
             if (Transforms.IsEmpty()) return;
             UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
-            const FBox Bounds = Asset ? Asset->GetBoundingBox()
+            const FBox Bounds = Asset ? ComputeExactStaticMeshLocalBounds(Asset)
                                       : FBox(FVector(-150., -150., 0.), FVector(150., 150., 300.));
             Mask.MarkMeshInstances(Transforms, Bounds, FVenueGroundMask::FlagStructure, PadCm);
         };
@@ -112,10 +147,10 @@ struct FRoadside
         // frustum culling without disturbing visual range or silhouette.
         auto BatchNanite = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
                                     bool bCastShadow = true, int32 StartCullCm = 0, int32 EndCullCm = 0,
-                                    bool bRayTracing = true, bool bAffectDF = true)
+                                    bool bRayTracing = true, bool bAffectDF = true) -> UStaticMesh*
         {
             UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
-            if (!Asset || Transforms.IsEmpty()) return;
+            if (!Asset || Transforms.IsEmpty()) return Asset;
             auto* Component = NewObject<UInstancedStaticMeshComponent>(Parent->GetOwner());
             Component->SetMobility(EComponentMobility::Static);
             Component->SetupAttachment(Parent);
@@ -129,12 +164,13 @@ struct FRoadside
             Component->bEvaluateWorldPositionOffset = false;
             Component->bWorldPositionOffsetWritesVelocity = false;
             Component->bEvaluateWorldPositionOffsetInRayTracing = false;
-            Component->WorldPositionOffsetDisableDistance = 1;
+            Component->WorldPositionOffsetDisableDistance = SilverstoneFixedFunctionNaniteWpoDisableDistanceCm;
             Component->UpdateInitialEvaluateWorldPositionOffset();
             if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
             Component->SetStaticMesh(Asset);
             Component->AddInstances(Transforms, false, false, false);
             Component->RegisterComponent();
+            return Asset;
         };
 
         auto BatchProp = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,
@@ -156,7 +192,7 @@ struct FRoadside
             Component->bEvaluateWorldPositionOffset = false;
             Component->bWorldPositionOffsetWritesVelocity = false;
             Component->bEvaluateWorldPositionOffsetInRayTracing = false;
-            Component->WorldPositionOffsetDisableDistance = 1;
+            Component->WorldPositionOffsetDisableDistance = SilverstoneFixedFunctionNaniteWpoDisableDistanceCm;
             Component->UpdateInitialEvaluateWorldPositionOffset();
             if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
             Component->SetStaticMesh(Asset);
@@ -185,14 +221,15 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/SM_FarCrown_Spruce.SM_FarCrown_Spruce"), FarFirs, false, 0, 0, false, false);
         BatchNanite(TEXT("/Game/Track/SM_FarCrown_SilverBirch.SM_FarCrown_SilverBirch"), FarBirches, false, 0, 0, false, false);
 
-        // Natural stone ledges (Nanite) & non-Nanite trackside/farmland props (HISM)
+        // Natural stone ledges & P1.1-C2 static non-knockable trackside/farmland props (Nanite ISM)
         BatchNanite(TEXT("/Game/Track/SM_SchistLedge.SM_SchistLedge"), Ledges, true, 100000, 120000, false, false);
         BatchNanite(TEXT("/Game/Track/SM_SchistFold.SM_SchistFold"), Folds, true, 100000, 120000, false, false);
-        UStaticMesh* TyreMesh = BatchProp(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, false, false);
+        UStaticMesh* TyreMesh = BatchNanite(TEXT("/Game/Track/SM_TyreStack.SM_TyreStack"), TyreStacks, true, 100000, 120000, false, false);
         if (TyreMesh && CollisionSink && CollisionSink->TyreStacks && !TyreStacks.IsEmpty())
         {
             FBatch TyreCollision;
-            TourTrackCollision::AppendTyreStackCollision(TyreCollision, TyreStacks, TyreMesh->GetBoundingBox());
+            TourTrackCollision::AppendTyreStackCollision(
+                TyreCollision, TyreStacks, ComputeExactStaticMeshLocalBounds(TyreMesh));
             TyreCollision.Publish(CollisionSink->TyreStacks, true, 0);
             UE_LOG(LogTemp, Display, TEXT("TOUR tyre stack collision stacks=%d tris=%d"),
                    TyreStacks.Num(), TyreCollision.Indices.Num() / 3);
@@ -230,8 +267,8 @@ struct FRoadside
             BatchProp(TEXT("/Game/Track/Furniture/SM_BrakeBoard_100.SM_BrakeBoard_100"), BrakeBoards100, true, 65000, 90000, false, false);
             BatchProp(TEXT("/Game/Track/Furniture/SM_BrakeBoard_50.SM_BrakeBoard_50"), BrakeBoards50, true, 65000, 90000, false, false);
         }
-        BatchProp(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, false, 115000, 140000, false, false);
-        BatchProp(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, false, 115000, 140000, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_HayBaleRound.SM_HayBaleRound"), HayRound, false, 115000, 140000, false, false);
+        BatchNanite(TEXT("/Game/Track/SM_HayBaleSquare.SM_HayBaleSquare"), HaySquare, false, 115000, 140000, false, false);
 
         // Silverstone infield & venue 3D architecture (Nanite ISM + Static shadow cache).
         // Keep hero grandstands/buildings in HWRT/DF while excluding small infield props

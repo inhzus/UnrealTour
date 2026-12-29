@@ -1132,10 +1132,10 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const FString SepStr = TEXT("  \u00B7  ");
 
         constexpr float EmPx = 15.f;
-        const FSlateFontInfo Font = TourLoc::MakeSlateFont(FMath::Max(5.5f, EmPx * 0.625f), FName("Bold"));
-        const float DriverW = float(Measure->Measure(DriverStr, Font).X) / K;
-        const float SepW = float(Measure->Measure(SepStr, Font).X) / K;
-        const float TagW = float(Measure->Measure(TagStr, Font).X) / K;
+        FHudFontMetricsEntry& Entry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, EmPx, FName("Bold"));
+        const float DriverW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(DriverStr)).X) / K;
+        const float SepW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(SepStr)).X) / K;
+        const float TagW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(TagStr)).X) / K;
         const float ContentW = DriverW + SepW + TagW;
         const float PillW = FMath::Clamp(ContentW + 46.f, 340.f, 540.f);
         const float PillH = TourHudLayout::SpectateFocusDesignH;
@@ -1177,11 +1177,11 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const FString SepStr = TEXT("  \u00B7  ");
 
         constexpr float TvEmPx = 14.5f;
-        const FSlateFontInfo TvFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, TvEmPx * 0.625f), FName("Bold"));
-        const float PrefixW = float(Measure->Measure(PrefixStr, TvFont).X) / K;
-        const float SepW = float(Measure->Measure(SepStr, TvFont).X) / K;
-        const float RawZoneW = ZoneStr.IsEmpty() ? 0.f : (float(Measure->Measure(ZoneStr, TvFont).X) / K);
-        const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(Measure->Measure(ModeStr, TvFont).X) / K);
+        FHudFontMetricsEntry& TvEntry = FHudFontMetricsCache::Get().FindOrBuild(*Measure, TvEmPx, FName("Bold"));
+        const float PrefixW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(PrefixStr)).X) / K;
+        const float SepW = float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(SepStr)).X) / K;
+        const float RawZoneW = ZoneStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ZoneStr)).X) / K);
+        const float ModeW = ModeStr.IsEmpty() ? 0.f : (float(FHudFontMetricsCache::MeasureCoreView(*Measure, TvEntry, FStringView(ModeStr)).X) / K);
 
         // Keep strictly inside [32..476] design X (max 444 px) and reserve exact width for
         // "TV CAM" + " · AUTO"/" · HOLD" so mode suffix can NEVER be clipped by long zone labels.

@@ -57,6 +57,7 @@ namespace TourTrackPerf10
     constexpr double FerrisRimRadiusCm = 2500.0;                     // cm (25.0 m wheel rim radius)
     constexpr int32 FerrisGondolaCount = 28;                         // 28 upright suspended cabins
     constexpr int32 FerrisAppearanceBucketCount = 5;                 // 5 ISM buckets (White/Silver/Crimson/Slate/Champagne)
+    constexpr int32 FerrisMaxGondolasPerBucket = 12;                 // inline stack capacity (>= max 11 gondolas in bucket 0)
     constexpr int32 FerrisColorPatternLength = 10;
     constexpr int32 FerrisColorPattern[FerrisColorPatternLength] = { 0, 1, 0, 2, 0, 1, 3, 0, 4, 1 };
     constexpr double FerrisFullRateMaxDistCm = 40000.0;              // <= 400 m: update every frame
@@ -388,7 +389,8 @@ void ATourTrack::Tick(float DeltaSeconds)
 
     if (bAnyBucketISM && SuzukaFerrisGondolas.Num() == TourTrackPerf10::FerrisAppearanceBucketCount)
     {
-        TArray<FTransform> BucketTransforms[TourTrackPerf10::FerrisAppearanceBucketCount];
+        TArray<FTransform, TInlineAllocator<TourTrackPerf10::FerrisMaxGondolasPerBucket>>
+            BucketTransforms[TourTrackPerf10::FerrisAppearanceBucketCount];
         for (int32 SlotIdx = 0; SlotIdx < TourTrackPerf10::FerrisGondolaCount; ++SlotIdx)
         {
             const int32 BucketIdx = TourTrackPerf10::FerrisColorPattern[SlotIdx % TourTrackPerf10::FerrisColorPatternLength];
@@ -408,9 +410,12 @@ void ATourTrack::Tick(float DeltaSeconds)
                 if (!BucketTransforms[BucketIdx].IsEmpty()
                     && BucketISM->GetInstanceCount() == BucketTransforms[BucketIdx].Num())
                 {
+                    // P1.1-D: Incremental GPU Scene instance transform update (bMarkRenderStateDirty=false +
+                    // MarkRenderInstancesDirty()) avoids destroying/rebuilding all 5 ISM scene proxies (28 removed instances/frame).
                     BucketISM->BatchUpdateInstancesTransforms(
-                        0, BucketTransforms[BucketIdx], /*bWorldSpace=*/true, /*bMarkRenderStateDirty=*/true,
-                        /*bTeleport=*/bTeleportAfterResume);
+                        0, MakeArrayView(BucketTransforms[BucketIdx]), /*bWorldSpace=*/true,
+                        /*bMarkRenderStateDirty=*/false, /*bTeleport=*/bTeleportAfterResume);
+                    BucketISM->MarkRenderInstancesDirty();
                 }
             }
         }

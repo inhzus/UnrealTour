@@ -17,14 +17,41 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
+FTourMenuPrewarmer::FTourMenuPrewarmer()
+    : AsyncGuard(MakeShared<FAsyncGuardState, ESPMode::ThreadSafe>())
+{
+}
+
 FTourMenuPrewarmer::~FTourMenuPrewarmer()
 {
+    AsyncGuard->bAlive.Store(false);
     Reset();
 }
 
 void FTourMenuPrewarmer::Reset()
 {
     ++Generation;
+    ++AsyncGuard->StreamGeneration;
+
+    for (FInFlightBatch& Batch : InFlightBatches)
+    {
+        if (Batch.Handle.IsValid())
+        {
+            Batch.Handle->CancelHandle();
+        }
+    }
+    InFlightBatches.Reset();
+    InFlightAssetCount = 0;
+
+    for (TSharedPtr<FStreamableHandle>& Handle : CompletedHandles)
+    {
+        if (Handle.IsValid())
+        {
+            Handle->ReleaseHandle();
+        }
+    }
+    CompletedHandles.Reset();
+
     if (CpuPrepFuture.IsValid())
     {
         CpuPrepFuture.Wait();
@@ -35,6 +62,7 @@ void FTourMenuPrewarmer::Reset()
     AssetQueue.Reset();
     AssetCursor = 0;
     QueuedAssetSet.Reset();
+    PrewarmedObjectSet.Reset();
     PrewarmedAssets.Reset();
 }
 
@@ -61,7 +89,47 @@ bool FTourMenuPrewarmer::IsReadyForSelection(
     if (MakeKey(Menu, Settings) != ActiveKey) return false;
     return TourSound::FSampleBank::IsPrewarmReady()
         && bCpuPrepDone.Load()
-        && (AssetCursor >= AssetQueue.Num());
+        && (AssetCursor >= AssetQueue.Num())
+        && InFlightBatches.IsEmpty();
+}
+
+void FTourMenuPrewarmer::TrackPrewarmedObject(UObject* Obj)
+{
+    if (!Obj) return;
+    if (!PrewarmedObjectSet.Contains(Obj))
+    {
+        PrewarmedObjectSet.Add(Obj);
+        PrewarmedAssets.Emplace(Obj);
+    }
+}
+
+void FTourMenuPrewarmer::HarvestCompletedHandles()
+{
+    for (int32 Idx = InFlightBatches.Num() - 1; Idx >= 0; --Idx)
+    {
+        FInFlightBatch& Batch = InFlightBatches[Idx];
+        if (!Batch.Handle.IsValid())
+        {
+            InFlightAssetCount = FMath::Max(0, InFlightAssetCount - Batch.RequestedCount);
+            InFlightBatches.RemoveAtSwap(Idx);
+            continue;
+        }
+        if (Batch.Handle->HasLoadCompleted() || Batch.Handle->WasCanceled())
+        {
+            if (Batch.Handle->HasLoadCompleted())
+            {
+                TArray<UObject*> Loaded;
+                Batch.Handle->GetLoadedAssets(Loaded);
+                for (UObject* Obj : Loaded)
+                {
+                    TrackPrewarmedObject(Obj);
+                }
+                CompletedHandles.Add(MoveTemp(Batch.Handle));
+            }
+            InFlightAssetCount = FMath::Max(0, InFlightAssetCount - Batch.RequestedCount);
+            InFlightBatches.RemoveAtSwap(Idx);
+        }
+    }
 }
 
 void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId CircuitId)
@@ -416,11 +484,14 @@ void FTourMenuPrewarmer::StartForSelection(const FSelectionKey& Key, const TourS
 void FTourMenuPrewarmer::Tick(const TourMenu::FMenuState& Menu, const TourSettings::FTourSettings& Settings,
     float LastFrameDt, double BudgetMs)
 {
+    (void)BudgetMs;
+    HarvestCompletedHandles();
+
     const FSelectionKey Key = MakeKey(Menu, Settings);
     if (!bHasActiveKey || Key != ActiveKey)
     {
         StartForSelection(Key, Settings);
-        return; // Give the newly spawned background thread a frame before GT asset streaming
+        return; // Give the newly spawned background thread a frame before async asset streaming
     }
 
     if (AssetCursor >= AssetQueue.Num())
@@ -428,28 +499,74 @@ void FTourMenuPrewarmer::Tick(const TourMenu::FMenuState& Menu, const TourSettin
         return;
     }
 
-    // Protect Menu 55+ FPS target: skip GT asset slice if previous frame exceeded 19 ms.
-    if (LastFrameDt > 0.019f)
+    // Bound concurrent in-flight async batches to keep AsyncLoadingThread pipelined without stalling GT.
+    if (InFlightBatches.Num() >= PrewarmMaxInFlightBatches)
     {
         return;
     }
 
-    const double StartSec = FPlatformTime::Seconds();
-    const double BudgetSec = FMath::Clamp(BudgetMs, 0.2, 2.0) * 0.001;
-    int32 LoadedThisFrame = 0;
-    constexpr int32 MaxAssetsPerFrame = 2;
+    // Protect Menu 62+ FPS 1% Low target: defer new async submissions if previous frame exceeded 19 ms.
+    if (LastFrameDt > PrewarmFrameDtGuardSec)
+    {
+        return;
+    }
 
-    while (AssetCursor < AssetQueue.Num() && LoadedThisFrame < MaxAssetsPerFrame)
+    TArray<FSoftObjectPath> BatchPaths;
+    BatchPaths.Reserve(PrewarmAsyncBatchSize);
+    int32 ResidentHits = 0;
+
+    while (AssetCursor < AssetQueue.Num()
+        && BatchPaths.Num() < PrewarmAsyncBatchSize
+        && ResidentHits < PrewarmMaxResidentScanPerFrame)
     {
         const FString& Path = AssetQueue[AssetCursor++];
-        if (UObject* Obj = StaticLoadObject(UObject::StaticClass(), nullptr, *Path))
+        // Zero-I/O fast path when asset is already resident in memory (never triggers FlushAsyncLoading).
+        if (UObject* AlreadyLoaded = FindObject<UObject>(nullptr, *Path))
         {
-            PrewarmedAssets.Emplace(Obj);
+            TrackPrewarmedObject(AlreadyLoaded);
+            ++ResidentHits;
+            continue;
         }
-        ++LoadedThisFrame;
-        if ((FPlatformTime::Seconds() - StartSec) >= BudgetSec)
+        FSoftObjectPath SoftPath(Path);
+        if (SoftPath.IsValid())
         {
-            break;
+            BatchPaths.Add(MoveTemp(SoftPath));
+        }
+    }
+
+    if (BatchPaths.IsEmpty())
+    {
+        return;
+    }
+
+    const int32 BatchCount = BatchPaths.Num();
+    const uint32 StreamGen = AsyncGuard->StreamGeneration.Load();
+    TSharedRef<FAsyncGuardState, ESPMode::ThreadSafe> GuardRef = AsyncGuard;
+    FStreamableDelegate OnComplete = FStreamableDelegate::CreateLambda([this, GuardRef, StreamGen]()
+    {
+        if (!GuardRef->bAlive.Load() || GuardRef->StreamGeneration.Load() != StreamGen)
+        {
+            return;
+        }
+        HarvestCompletedHandles();
+    });
+
+    TSharedPtr<FStreamableHandle> Handle = StreamableManager.RequestAsyncLoad(
+        MoveTemp(BatchPaths),
+        MoveTemp(OnComplete),
+        FStreamableManager::DefaultAsyncLoadPriority,
+        /*bManageActiveHandle=*/false,
+        /*bStartStalled=*/false,
+        TEXT("TourMenuPrewarmer"));
+
+    if (Handle.IsValid())
+    {
+        ++AsyncBatchSubmitCount;
+        InFlightBatches.Add(FInFlightBatch{Handle, BatchCount});
+        InFlightAssetCount += BatchCount;
+        if (Handle->HasLoadCompleted())
+        {
+            HarvestCompletedHandles();
         }
     }
 }

@@ -80,6 +80,17 @@ public:
     // Parked Showroom preview cars display clean idle/DRL taillights with zero brake flare.
     static constexpr float ShowroomIdleBrakeIntensity = 0.0f;
 
+    // P1.1-B: Showroom Lumen ScreenProbeGather downsample alignment (Epic @3 -> 32, Ultra @Cine -> 16).
+    static constexpr int32 ShowroomSpgDownsampleEpic = 32;
+    static constexpr int32 ShowroomSpgDownsampleUltra = 16;
+    static constexpr int32 ScalabilityUltraTierIndex = 4;
+    static constexpr int32 ScalabilityEpicTierIndex = 3;
+    static constexpr int32 ScalabilityMinLumenGiTierIndex = 2;
+
+    // Aligns r.Lumen.ScreenProbeGather.DownsampleFactor in Showroom with active GlobalIlluminationQuality tier
+    // (respecting higher-priority Console/Code overrides). Wave 2 will also remove the legacy 16 clamp in TourLookDev.cpp.
+    static void AlignShowroomSpgDownsampleToScalabilityTier();
+
 private:
     bool EnsureInitialized();
     void BuildShowroom();

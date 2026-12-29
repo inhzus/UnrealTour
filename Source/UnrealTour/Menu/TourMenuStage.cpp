@@ -18,9 +18,11 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
+#include "Misc/ConfigCacheIni.h"
 
 namespace TourMenuStageInternal
 {
@@ -1274,6 +1276,44 @@ void ATourMenuStage::BuildPreviewCarLodProxies()
     }
 }
 
+void ATourMenuStage::AlignShowroomSpgDownsampleToScalabilityTier()
+{
+    IConsoleManager& Console = IConsoleManager::Get();
+    IConsoleVariable* SpgDownsample = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
+    if (!SpgDownsample || ((SpgDownsample->GetFlags() & ECVF_SetByMask) > ECVF_SetByScalability))
+    {
+        return;
+    }
+    const IConsoleVariable* GiAllow = Console.FindConsoleVariable(TEXT("r.Lumen.DiffuseIndirect.Allow"));
+    if (GiAllow && GiAllow->GetInt() == 0)
+    {
+        return;
+    }
+    const IConsoleVariable* SgGi = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
+    const int32 GiLevel = SgGi ? FMath::Clamp(SgGi->GetInt(), 0, ScalabilityUltraTierIndex) : ScalabilityEpicTierIndex;
+    if (GiLevel < ScalabilityMinLumenGiTierIndex)
+    {
+        return;
+    }
+
+    const FString GiSection = (GiLevel >= ScalabilityUltraTierIndex)
+        ? FString(TEXT("GlobalIlluminationQuality@Cine"))
+        : FString::Printf(TEXT("GlobalIlluminationQuality@%d"), GiLevel);
+
+    int32 TierSpgDownsample = (GiLevel >= ScalabilityUltraTierIndex)
+        ? ShowroomSpgDownsampleUltra
+        : ShowroomSpgDownsampleEpic;
+    if (GConfig)
+    {
+        GConfig->GetInt(*GiSection, TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), TierSpgDownsample, GScalabilityIni);
+    }
+
+    if (SpgDownsample->GetInt() != TierSpgDownsample)
+    {
+        SpgDownsample->Set(TierSpgDownsample, ECVF_SetByScalability);
+    }
+}
+
 void ATourMenuStage::ApplyShowroomVisibility()
 {
     if (ShowroomGalleryComp)
@@ -1426,6 +1466,11 @@ void ATourMenuStage::ApplyShowroomVisibility()
     TourMenuStageInternal::ApplyMenuStageWeatherGuards(
         GetWorld(), bShowroomVisible, View, Wx.Preset, Wx.Seed, StageClock, CurCircuitFov,
         TourMenuStageInternal::IsDeterministicMenuCaptureCmd());
+
+    if (bShowroomVisible)
+    {
+        AlignShowroomSpgDownsampleToScalabilityTier();
+    }
 }
 
 void ATourMenuStage::SetShowroomVisible(bool bVisible)
@@ -1901,6 +1946,7 @@ void ATourMenuStage::Tick(float Dt)
     const bool bSnap = TourMenuStageInternal::IsDeterministicMenuCaptureCmd();
     if (PreviewCar && bShowroomVisible)
     {
+        AlignShowroomSpgDownsampleToScalabilityTier();
         if (!bSnap)
         {
             if (StageClock >= ManualOrbitHoldUntil)

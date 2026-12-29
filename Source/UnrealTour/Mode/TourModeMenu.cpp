@@ -992,9 +992,9 @@ void ATourDriver::TickMenu(float Dt)
         return;
     }
     // P2: Strictly frame-budgeted (<= 1.6 ms GT) background pre-warming while browsing menu.
-    if (MenuPrewarmer && Menu.Clock >= 0.35 && !bMenuCapture)
+    if (MenuPrewarmer && Menu.Clock >= FTourMenuPrewarmer::PrewarmStartDelaySec && !bMenuCapture)
     {
-        MenuPrewarmer->Tick(Menu, Settings, Dt, 1.6);
+        MenuPrewarmer->Tick(Menu, Settings, Dt, FTourMenuPrewarmer::PrewarmDefaultBudgetMs);
     }
     APlayerController* PC = Cast<APlayerController>(GetController());
     if (!PC) return;

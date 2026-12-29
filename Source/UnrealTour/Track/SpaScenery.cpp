@@ -1059,7 +1059,8 @@ void BuildSpaScenery(
             for (const FSpaSkylineSpan& S : SkySpans)
             {
                 const int32 SideIdx = (S.Side > 0) ? 1 : 0;
-                for (double StM = S.StartM; StM <= S.EndM; StM += 26.0)
+                int32 WallStepIdx = 0;
+                for (double StM = S.StartM; StM <= S.EndM; StM += 26.0, ++WallStepIdx)
                 {
                     const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
                     const FVector Fwd = Survey.Along2D(Row);
@@ -1072,13 +1073,22 @@ void BuildSpaScenery(
                     const double Sc = Rng.FRandRange(1.45, 1.95);
                     FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
                         FVector(P.X, P.Y, TerZ - 55.0), FVector(Sc * 1.15, Sc * 1.15, Sc));
-                    // Opaque zero-shadow skyline tree wall behind the conifers to seal flat horizon sky!
-                    const FVector WPos = Survey.Line[Row] + Right * (double(S.Side) * (OffCm + 5500.0));
-                    const double WZ = EvalTerrainZCm(Survey, TerrainEval, WPos.X, WPos.Y, TerZ);
-                    Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0),
-                        FVector(WPos.X, WPos.Y, WZ - 120.0), FVector(1.35, 1.15, 1.45));
+                    // Track 1.2: SM_ArchKit_Skyline_FarTreeWall is 56 m * 1.35 = 75.6 m wide; placing every
+                    // 52 m (stride 2) + span tail preserves ~23.6 m overlap per segment (zero horizon gaps)
+                    // while removing redundant 3x wall overdraw in NaniteVisBuffer.
+                    if ((WallStepIdx % 2) == 0 || StM + 26.0 > S.EndM)
+                    {
+                        const FVector WPos = Survey.Line[Row] + Right * (double(S.Side) * (OffCm + 5500.0));
+                        const double WZ = EvalTerrainZCm(Survey, TerrainEval, WPos.X, WPos.Y, TerZ);
+                        Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0),
+                            FVector(WPos.X, WPos.Y, WZ - 120.0), FVector(1.35, 1.15, 1.45));
+                    }
                 }
             }
+            // Track 1.2: Cull opposite-valley skyline walls beyond 1.20-1.60 km (all Spa driving/broadcast
+            // sightlines including Kemmel -> Les Combes <= 1.0 km and Pouhon -> Blanchimont <= 1.15 km stay 100% solid).
+            Wave3.SkylineFarTreeWallStartCullCm = 120000;
+            Wave3.SkylineFarTreeWallEndCullCm = 160000;
         }
     }
 
@@ -1217,7 +1227,8 @@ void BuildSpaScenery(
     }
 
     // Wave 2C: 100% Curated CC-BY Botanical Nanite Foliage + 4-Tree Fused Ardennes Canopy Clusters
-    //          (ZERO legacy opaque procedural SM_SpaArdennesSpruce / SM_SpaArdennesPine!)
+    //          (Keep valley conifers uncapped so 2.15 km aerial Circuit Select / 08-overview stays lush;
+    //          UE5 Nanite HZB already culls occluded far valley clusters during driving/broadcast views.)
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSpruce.SM_BotanicalSpruce"),           NearSpruce, true,  0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalScotsPine.SM_BotanicalScotsPine"),     NearPine,   true,  0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/SM_BotanicalSilverBirch.SM_BotanicalSilverBirch"), NearBirch,  true,  0, 0, false, false);

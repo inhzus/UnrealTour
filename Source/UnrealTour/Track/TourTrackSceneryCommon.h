@@ -270,6 +270,9 @@ struct FWave3TrackDetails
 
     // Track 1.1 Wave 1: Low-Poly Opaque Skyline Silhouettes (strictly bCastShadow=false, zero RT/DF!)
     TArray<FTransform> SkylineFarTreeWalls;
+    // Track 1.2: Optional per-circuit far-distance culling for SkylineFarTreeWalls (0 = uncapped).
+    int32 SkylineFarTreeWallStartCullCm = 0;
+    int32 SkylineFarTreeWallEndCullCm = 0;
     TArray<FTransform> SkylineMieHills;
     TArray<FTransform> SkylineParkPavilions;
     TArray<FTransform> SkylineAirfieldHangars;

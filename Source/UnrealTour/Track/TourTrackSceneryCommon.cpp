@@ -756,9 +756,10 @@ void PublishWave3TrackDetails(
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Paddock_HospitalityB.SM_ArchKit_Paddock_HospitalityB"),
         Details.PaddockHospitalityB, true, 0, 0);
 
-    // 5. Track 1.1 Wave 1: Low-Poly Opaque Skyline Silhouettes (strictly bCastShadow=false, zero RT/DF!)
+    // 5. Track 1.1 Wave 1 / Track 1.2: Low-Poly Opaque Skyline Silhouettes (strictly bCastShadow=false, zero RT/DF!)
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_FarTreeWall.SM_ArchKit_Skyline_FarTreeWall"),
-        Details.SkylineFarTreeWalls, false, 0, 0);
+        Details.SkylineFarTreeWalls, false,
+        Details.SkylineFarTreeWallStartCullCm, Details.SkylineFarTreeWallEndCullCm);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_MieHill.SM_ArchKit_Skyline_MieHill"),
         Details.SkylineMieHills, false, 0, 0);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_ParkPavilion.SM_ArchKit_Skyline_ParkPavilion"),

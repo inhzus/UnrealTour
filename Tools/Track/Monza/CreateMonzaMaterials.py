@@ -70,19 +70,26 @@ if MONZA_PBR_SRC.exists():
     pngs = sorted(MONZA_PBR_SRC.glob("T_Monza_*.png"))
     assert len(pngs) <= 6, f"Monza texture budget exceeded: {len(pngs)} > 6"
 
+# Track 1.2 cleanup: T_Monza_GrassLombardy_* and legacy Spa Asphalt/Gravel procedural maps were
+# retired after Track 1.1 Wave 2 migrated those slots to shared 2K CC0 PBR maps under /Game/Track/PBR/.
+assert (
+    core.cc0_asphalt_base and core.cc0_asphalt_norm and core.cc0_asphalt_orm
+    and core.cc0_gravel_base and core.cc0_gravel_norm and core.cc0_gravel_orm
+    and core.cc0_grass_base and core.cc0_grass_norm and core.cc0_grass_orm
+), "Missing shared 2K CC0 PBR textures under /Game/Track/PBR/ (run ImportTrackPBRTextures.py)"
+
 monza_tex = import_pbr_texture_set(
     MONZA_PBR_SRC,
     MONZA_TEX_FOLDER,
     [
-        "T_Monza_GrassLombardy_Base", "T_Monza_GrassLombardy_Normal", "T_Monza_GrassLombardy_ORM",
         "T_Monza_SoilLombardy_Base", "T_Monza_SoilLombardy_Normal", "T_Monza_SoilLombardy_ORM",
     ],
     allow_existing_if_missing_png=True,
 )
 
 tex = {
-    "Asphalt_Base": _load_spa_tex("T_Spa_Asphalt_Base"),
-    "Asphalt_Normal": _load_spa_tex("T_Spa_Asphalt_Normal"),
+    "Asphalt_Base": core.cc0_asphalt_base,
+    "Asphalt_Normal": core.cc0_asphalt_norm,
     "Asphalt_ORM": _load_spa_tex("T_Spa_Asphalt_ORM"),
     "Astroturf_Base": _load_spa_tex("T_Spa_Astroturf_Base"),
     "Astroturf_Normal": _load_spa_tex("T_Spa_Astroturf_Normal"),
@@ -92,12 +99,12 @@ tex = {
     "AsphaltRunoff_Base": _load_spa_tex("T_Spa_AsphaltRunoff_Base"),
     "AsphaltRunoff_Normal": _load_spa_tex("T_Spa_AsphaltRunoff_Normal"),
     "AsphaltRunoff_ORM": _load_spa_tex("T_Spa_AsphaltRunoff_ORM"),
-    "Gravel_Base": _load_spa_tex("T_Spa_GravelArdennes_Base"),
-    "Gravel_Normal": _load_spa_tex("T_Spa_GravelArdennes_Normal"),
+    "Gravel_Base": core.cc0_gravel_base,
+    "Gravel_Normal": core.cc0_gravel_norm,
     "Gravel_ORM": _load_spa_tex("T_Spa_GravelArdennes_ORM"),
-    "Grass_Base": monza_tex["T_Monza_GrassLombardy_Base"],
-    "Grass_Normal": monza_tex["T_Monza_GrassLombardy_Normal"],
-    "Grass_ORM": monza_tex["T_Monza_GrassLombardy_ORM"],
+    "Grass_Base": core.cc0_grass_base,
+    "Grass_Normal": core.cc0_grass_norm,
+    "Grass_ORM": core.cc0_grass_orm,
     "Soil_Base": monza_tex["T_Monza_SoilLombardy_Base"],
     "Soil_Normal": monza_tex["T_Monza_SoilLombardy_Normal"],
     "Soil_ORM": monza_tex["T_Monza_SoilLombardy_ORM"],

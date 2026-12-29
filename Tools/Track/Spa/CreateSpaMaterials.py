@@ -49,24 +49,33 @@ core = load_core_assets()
 gm_spa = ensure_ground_mask_default(TEX_FOLDER, "T_Spa_GroundMask_Default")
 core.ground_mask_default = gm_spa
 
+# Track 1.2 cleanup: Asphalt Base/Normal, Gravel Base/Normal, GrassArdennes, SlateRock, and
+# Concrete_ORM were retired after Track 1.1 Wave 2 migrated those slots to shared 2K CC0 PBR
+# textures under /Game/Track/PBR/. T_Spa_Asphalt_ORM and T_Spa_GravelArdennes_ORM remain
+# referenced by M_{Spa,Suzuka,Monza}Weathering, and T_Spa_Concrete_Normal by landmark materials.
+assert (
+    core.cc0_asphalt_base and core.cc0_asphalt_norm and core.cc0_asphalt_orm
+    and core.cc0_gravel_base and core.cc0_gravel_norm and core.cc0_gravel_orm
+    and core.cc0_grass_base and core.cc0_grass_norm and core.cc0_grass_orm
+    and core.cc0_rock_base and core.cc0_rock_norm and core.cc0_rock_orm
+), "Missing shared 2K CC0 PBR textures under /Game/Track/PBR/ (run ImportTrackPBRTextures.py)"
+
 SPA_TEXTURE_NAMES = [
-    "T_Spa_Asphalt_Base", "T_Spa_Asphalt_Normal", "T_Spa_Asphalt_ORM",
+    "T_Spa_Asphalt_ORM",
     "T_Spa_AsphaltRunoff_Base", "T_Spa_AsphaltRunoff_Normal", "T_Spa_AsphaltRunoff_ORM",
     "T_Spa_KerbConcrete_Normal", "T_Spa_KerbConcrete_ORM",
     "T_Spa_Astroturf_Base", "T_Spa_Astroturf_Normal", "T_Spa_Astroturf_ORM",
-    "T_Spa_GravelArdennes_Base", "T_Spa_GravelArdennes_Normal", "T_Spa_GravelArdennes_ORM",
-    "T_Spa_GrassArdennes_Base", "T_Spa_GrassArdennes_Normal", "T_Spa_GrassArdennes_ORM",
+    "T_Spa_GravelArdennes_ORM",
     "T_Spa_SoilArdennes_Base", "T_Spa_SoilArdennes_Normal", "T_Spa_SoilArdennes_ORM",
-    "T_Spa_SlateRock_Base", "T_Spa_SlateRock_Normal", "T_Spa_SlateRock_ORM",
     "T_Spa_Armco_Normal", "T_Spa_Armco_ORM",
     "T_Spa_RubberTyre_Normal", "T_Spa_RubberTyre_ORM",
-    "T_Spa_Concrete_Normal", "T_Spa_Concrete_ORM",
+    "T_Spa_Concrete_Normal",
 ]
 raw_tex = import_pbr_texture_set(SRC, TEX_FOLDER, SPA_TEXTURE_NAMES, allow_existing_if_missing_png=True)
 
 tex = {
-    "Asphalt_Base": raw_tex["T_Spa_Asphalt_Base"],
-    "Asphalt_Normal": raw_tex["T_Spa_Asphalt_Normal"],
+    "Asphalt_Base": core.cc0_asphalt_base,
+    "Asphalt_Normal": core.cc0_asphalt_norm,
     "Asphalt_ORM": raw_tex["T_Spa_Asphalt_ORM"],
     "Astroturf_Base": raw_tex["T_Spa_Astroturf_Base"],
     "Astroturf_Normal": raw_tex["T_Spa_Astroturf_Normal"],
@@ -76,18 +85,18 @@ tex = {
     "AsphaltRunoff_Base": raw_tex["T_Spa_AsphaltRunoff_Base"],
     "AsphaltRunoff_Normal": raw_tex["T_Spa_AsphaltRunoff_Normal"],
     "AsphaltRunoff_ORM": raw_tex["T_Spa_AsphaltRunoff_ORM"],
-    "Gravel_Base": raw_tex["T_Spa_GravelArdennes_Base"],
-    "Gravel_Normal": raw_tex["T_Spa_GravelArdennes_Normal"],
+    "Gravel_Base": core.cc0_gravel_base,
+    "Gravel_Normal": core.cc0_gravel_norm,
     "Gravel_ORM": raw_tex["T_Spa_GravelArdennes_ORM"],
-    "Grass_Base": raw_tex["T_Spa_GrassArdennes_Base"],
-    "Grass_Normal": raw_tex["T_Spa_GrassArdennes_Normal"],
-    "Grass_ORM": raw_tex["T_Spa_GrassArdennes_ORM"],
+    "Grass_Base": core.cc0_grass_base,
+    "Grass_Normal": core.cc0_grass_norm,
+    "Grass_ORM": core.cc0_grass_orm,
     "Soil_Base": raw_tex["T_Spa_SoilArdennes_Base"],
     "Soil_Normal": raw_tex["T_Spa_SoilArdennes_Normal"],
     "Soil_ORM": raw_tex["T_Spa_SoilArdennes_ORM"],
-    "Rock_Base": raw_tex["T_Spa_SlateRock_Base"],
-    "Rock_Normal": raw_tex["T_Spa_SlateRock_Normal"],
-    "Rock_ORM": raw_tex["T_Spa_SlateRock_ORM"],
+    "Rock_Base": core.cc0_rock_base,
+    "Rock_Normal": core.cc0_rock_norm,
+    "Rock_ORM": core.cc0_rock_orm,
     "Armco_Normal": raw_tex["T_Spa_Armco_Normal"],
     "Armco_ORM": raw_tex["T_Spa_Armco_ORM"],
     "RubberTyre_Normal": raw_tex["T_Spa_RubberTyre_Normal"],

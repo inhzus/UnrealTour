@@ -500,6 +500,15 @@ bool FTourSpaBarrierCollisionTest::RunTest(const FString&)
                     }
                 }
             }
+            else if (MeshName == TEXT("SM_ArchKit_Skyline_FarTreeWall"))
+            {
+                TestTrue(TEXT("Spa SkylineFarTreeWall StartCullCm configured (>0)"),
+                         ISM->InstanceStartCullDistance > 0);
+                TestTrue(TEXT("Spa SkylineFarTreeWall EndCullCm configured (>0 and <=180000)"),
+                         ISM->InstanceEndCullDistance > ISM->InstanceStartCullDistance && ISM->InstanceEndCullDistance <= 180000);
+                TestFalse(TEXT("Spa SkylineFarTreeWall zero shadow"), ISM->CastShadow);
+                TestFalse(TEXT("Spa SkylineFarTreeWall zero WPO"), ISM->bEvaluateWorldPositionOffset);
+            }
         }
         AddInfo(FString::Printf(
             TEXT("Spa P2 scenery seating audit: brakeBoards=%d furniture=%d landmarks=%d conifers=%d floatingTrees=%d floatingScreens=%d"),

@@ -60,19 +60,27 @@ def _load_spa_tex(name: str) -> u.Texture2D:
 core = load_core_assets()
 core.ground_mask_default = _load_spa_tex("T_Spa_GroundMask_Default")
 
+# Track 1.2 cleanup: T_Suzuka_GrassMie_* and legacy Spa Asphalt/Gravel/Rock procedural maps were
+# retired after Track 1.1 Wave 2 migrated those slots to shared 2K CC0 PBR maps under /Game/Track/PBR/.
+assert (
+    core.cc0_asphalt_base and core.cc0_asphalt_norm and core.cc0_asphalt_orm
+    and core.cc0_gravel_base and core.cc0_gravel_norm and core.cc0_gravel_orm
+    and core.cc0_grass_base and core.cc0_grass_norm and core.cc0_grass_orm
+    and core.cc0_rock_base and core.cc0_rock_norm and core.cc0_rock_orm
+), "Missing shared 2K CC0 PBR textures under /Game/Track/PBR/ (run ImportTrackPBRTextures.py)"
+
 suzuka_tex = import_pbr_texture_set(
     SUZUKA_PBR_SRC,
     SUZUKA_TEX_FOLDER,
     [
-        "T_Suzuka_GrassMie_Base", "T_Suzuka_GrassMie_Normal", "T_Suzuka_GrassMie_ORM",
         "T_Suzuka_SoilMie_Base", "T_Suzuka_SoilMie_Normal", "T_Suzuka_SoilMie_ORM",
     ],
     allow_existing_if_missing_png=True,
 )
 
 tex = {
-    "Asphalt_Base": _load_spa_tex("T_Spa_Asphalt_Base"),
-    "Asphalt_Normal": _load_spa_tex("T_Spa_Asphalt_Normal"),
+    "Asphalt_Base": core.cc0_asphalt_base,
+    "Asphalt_Normal": core.cc0_asphalt_norm,
     "Asphalt_ORM": _load_spa_tex("T_Spa_Asphalt_ORM"),
     "Astroturf_Base": _load_spa_tex("T_Spa_Astroturf_Base"),
     "Astroturf_Normal": _load_spa_tex("T_Spa_Astroturf_Normal"),
@@ -82,18 +90,18 @@ tex = {
     "AsphaltRunoff_Base": _load_spa_tex("T_Spa_AsphaltRunoff_Base"),
     "AsphaltRunoff_Normal": _load_spa_tex("T_Spa_AsphaltRunoff_Normal"),
     "AsphaltRunoff_ORM": _load_spa_tex("T_Spa_AsphaltRunoff_ORM"),
-    "Gravel_Base": _load_spa_tex("T_Spa_GravelArdennes_Base"),
-    "Gravel_Normal": _load_spa_tex("T_Spa_GravelArdennes_Normal"),
+    "Gravel_Base": core.cc0_gravel_base,
+    "Gravel_Normal": core.cc0_gravel_norm,
     "Gravel_ORM": _load_spa_tex("T_Spa_GravelArdennes_ORM"),
-    "Grass_Base": suzuka_tex["T_Suzuka_GrassMie_Base"],
-    "Grass_Normal": suzuka_tex["T_Suzuka_GrassMie_Normal"],
-    "Grass_ORM": suzuka_tex["T_Suzuka_GrassMie_ORM"],
+    "Grass_Base": core.cc0_grass_base,
+    "Grass_Normal": core.cc0_grass_norm,
+    "Grass_ORM": core.cc0_grass_orm,
     "Soil_Base": suzuka_tex["T_Suzuka_SoilMie_Base"],
     "Soil_Normal": suzuka_tex["T_Suzuka_SoilMie_Normal"],
     "Soil_ORM": suzuka_tex["T_Suzuka_SoilMie_ORM"],
-    "Rock_Base": _load_spa_tex("T_Spa_SlateRock_Base"),
-    "Rock_Normal": _load_spa_tex("T_Spa_SlateRock_Normal"),
-    "Rock_ORM": _load_spa_tex("T_Spa_SlateRock_ORM"),
+    "Rock_Base": core.cc0_rock_base,
+    "Rock_Normal": core.cc0_rock_norm,
+    "Rock_ORM": core.cc0_rock_orm,
     "Armco_Normal": _load_spa_tex("T_Spa_Armco_Normal"),
     "Armco_ORM": _load_spa_tex("T_Spa_Armco_ORM"),
     "RubberTyre_Normal": _load_spa_tex("T_Spa_RubberTyre_Normal"),

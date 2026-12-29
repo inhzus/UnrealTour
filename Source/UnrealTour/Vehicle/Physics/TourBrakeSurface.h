@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourBrakeAero.h"
 #include "TourSurfaceTable.h"
 #include "TourWetPhysics.h"
 
@@ -46,8 +47,8 @@ namespace TourBrakeSurface
         inline constexpr double HydroplaneWarnFactor = 0.08;      // dimensionless, H_p onset flagging bHydroplaning
         inline constexpr double DefaultNominalLoadN = 3500.0;     // N, fallback nominal corner load for stateless SurfaceMuFor
         // [Real] Standard gravitational acceleration & dry air density (SI).
-        inline constexpr double StandardGravityMps2 = 9.81;       // m/s^2
-        inline constexpr double AirDensityKgPerM3 = 1.225;        // kg/m^3
+        inline constexpr double StandardGravityMps2 = 9.81;                                          // m/s^2
+        inline constexpr double AirDensityKgPerM3 = TourBrakeAero::Constants::DefaultAirDensityKgM3; // kg/m^3
         // [Tuned] Road gradient / cross-slope safety clamp (deg) & normal load / split-mu bounds.
         inline constexpr double MaxGradientDeg = 45.0;            // deg
         inline constexpr double MinNormalLoadScale = 0.30;        // dimensionless

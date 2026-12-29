@@ -68,8 +68,8 @@ namespace TourWeather
 		inline constexpr float MinSolarIrradiance                = 0.05f;   // [0..1], overcast irradiance floor
 		inline constexpr double MinRouteLengthCm                 = 100.0;   // cm (1 m), valid Frenet route projection guard
 		inline constexpr double CmToMetersScale                  = 0.01;    // m/cm
-		inline constexpr float WetTireVoidFraction               = 0.32f;   // [0..1], FIA grooved wet-tire void fraction
-		inline constexpr float WetTireTreadDepthMm               = 6.5f;    // mm, new FIA grooved wet-tire tread depth
+		inline constexpr float WetTireVoidFraction               = float(TourWetPhysics::Constants::Gt3WetVoidFraction); // [0..1], FIA grooved wet-tire void fraction
+		inline constexpr float WetTireTreadDepthMm               = float(TourWetPhysics::Constants::Gt3WetTreadDepthMm); // mm, new FIA grooved wet-tire tread depth
 		inline constexpr float MinWheelPassSpeedMps              = 2.0f;    // m/s, skip stationary/crawling wheels
 		inline constexpr float MinWheelPassLoadN                 = 2500.0f; // N, fallback corner vertical load floor
 		inline constexpr float MinWheelPassTireWidthM            = 0.305f;  // m, GT3 front tire width floor
@@ -2178,7 +2178,6 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 
 		const bool bIsWetTire = (D->GetActiveTireCompound() == ETourTireCompound::Wet);
 		const float VoidFrac = bIsWetTire ? WetTireVoidFraction : 0.0f;
-		const float TreadMm  = bIsWetTire ? WetTireTreadDepthMm : 0.0f;
 
 		for (int32 C = 0; C < WheelsPerVehicle; ++C)
 		{
@@ -2208,7 +2207,7 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 				Pass.TireWidthM   = double(FMath::Max(W.TireWidthM, MinWheelPassTireWidthM));
 				Pass.TreadTempC   = double(FMath::Max(W.T_bulk, MinWheelPassTreadTempC));
 				Pass.VoidFraction = VoidFrac;
-				Pass.TreadDepthMm = TreadMm;
+				Pass.TreadDepthMm = bIsWetTire ? float(D->TireState.GetEffectiveTreadDepthMm(C)) : 0.0f;
 				Pass.CompoundKind = bIsWetTire ? 1u : 0u;
 				Pass.bSupported   = 1u;
 				Passes.Add(Pass);

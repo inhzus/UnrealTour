@@ -15,7 +15,7 @@ namespace TourBrakeModes
     namespace Constants
     {
         inline constexpr double InitialBrakeTempC = 40.;             // C, cold-start brake node temp [Real]
-        inline constexpr double DefaultEbdFrontShare = .668;         // dimensionless, SU7 default EBD front share [Estimated]
+        inline constexpr double DefaultEbdFrontShare = TourBrakeHardware::Constants::DefaultFrontShare; // dimensionless, SU7 default EBD front share [Estimated]
         inline constexpr double WetAeroBrakeDeltaClA = .35;          // m^2, wet mode airbrake extra ClA [Estimated]
         inline constexpr double WetAeroBrakeDeltaCdA = .06;          // m^2, wet mode airbrake extra CdA [Estimated]
         inline constexpr double WetAbsTargetSlip = .11;              // dimensionless, wet mode ABS target slip [Estimated]

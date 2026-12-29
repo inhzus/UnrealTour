@@ -131,6 +131,7 @@ namespace TourBrakeHardware
         inline constexpr double DefaultAttackTauS = 0.025;              // s, hydraulic pressure build lag tau [Real/Estimated]
         inline constexpr double DefaultReleaseTauS = 0.035;             // s, hydraulic pressure release lag tau [Real/Estimated]
         inline constexpr double DefaultFrontShare = 0.668;              // dimensionless, default front torque share [Estimated]
+        inline constexpr double RoadDefaultFrontShare = 0.643;          // dimensionless, road/compat static front torque share [Real/Estimated]
         inline constexpr double DefaultEbdMinShare = 0.55;              // dimensionless, default EBD front share floor [Estimated]
         inline constexpr double DefaultEbdMaxShare = 0.76;              // dimensionless, default EBD front share ceiling [Estimated]
         inline constexpr double DefaultComplianceBarPerM3 = 3.0e8;      // bar/m^3, hydraulic line compliance [Estimated]

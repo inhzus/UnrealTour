@@ -731,6 +731,8 @@ void ATourDriver::InitDrive()
         TireState.AeroAirDensityKgM3 = TourAero::ComputeIsaAirDensityKgM3(
             ActiveDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC);
     }
+    TourMfd::InitFromVehicleState(MfdState, TireState, Settings);
+    TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
     ApplyActiveAtmosphere();
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
     if (bUltra)
@@ -1046,6 +1048,8 @@ void ATourDriver::ReturnToGrid()
         TireState.AeroAirDensityKgM3 = TourAero::ComputeIsaAirDensityKgM3(
             ActiveDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC);
     }
+    TourMfd::InitFromVehicleState(MfdState, TireState, Settings);
+    TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
     AutoBrakeAidPedal = 0.;
     AutoBrakeAssistState = {};
     LastCueBrakeEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
@@ -1093,6 +1097,7 @@ void ATourDriver::ReturnToGrid()
     Chase.Reset();
     Cue = {};
     Instruments.ResetRun();
+    TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
     ProximityRadar.Reset();
     LastSoundFrame = {};
     LastSoundFrame.Profile = TourSound::ToAudioVehicleProfile(Vehicle().AudioProfile);
@@ -1334,6 +1339,233 @@ FCarTrackSpot SelectSafeRecoverySpot(
     return Candidates[BestFallbackIdx];
 }
 } // namespace TourTrackRecovery
+
+namespace TourMfd
+{
+void InitFromVehicleState(
+    FRuntimeState& State,
+    const TourUltra::FVehicleState& VehicleState,
+    const TourSettings::FTourSettings& Settings)
+{
+    State.Reset();
+    State.VehicleId = VehicleState.Profile.VehicleId;
+    const auto& Ebd = VehicleState.BrakeControllerConfig.Ebd;
+    const auto& Master = VehicleState.BrakeControllerConfig.Hardware.Master;
+    const double BaseShare = FMath::IsFinite(Ebd.BaseFrontShare)
+        ? Ebd.BaseFrontShare
+        : TourBrakeHardware::Constants::DefaultFrontShare;
+    const double SafeMin = FMath::Max(
+        FMath::Max(Ebd.MinFrontShare, Master.EbdMinShare),
+        BaseShare - BrakeBiasMaxDeltaShare);
+    const double SafeMax = FMath::Min(
+        FMath::Min(Ebd.MaxFrontShare, Master.EbdMaxShare),
+        BaseShare + BrakeBiasMaxDeltaShare);
+
+    State.BaseFrontShare = BaseShare;
+    State.MinFrontShare = FMath::Min(SafeMin, BaseShare);
+    State.MaxFrontShare = FMath::Max(SafeMax, BaseShare);
+    State.LiveFrontShare = FMath::Clamp(BaseShare, State.MinFrontShare, State.MaxFrontShare);
+    State.bBrakeBiasEditable = VehicleState.Profile.bGT3()
+        && !VehicleState.bPhysicsCompat
+        && Master.bMechanicalBalanceBar;
+    State.SelectedRow = State.bBrakeBiasEditable
+        ? ETourMfdRow::BrakeBias
+        : ETourMfdRow::TractionControl;
+    State.LiveTcTier = TourSettings::QuantizeTcLevel(VehicleState.AssistConfig.TcLevel);
+    State.LiveAbsMode = VehicleState.BrakeControllerConfig.Abs.bEnabled
+        ? VehicleState.BrakeControllerConfig.Abs.Mode
+        : TourBrakeController::EAbsMode::Off;
+    State.SyncedSettingsTcLevel = Settings.TcLevel;
+    State.SyncedSettingsAbsMode = Settings.AbsMode;
+    State.bSyncedSettingsAbs = Settings.bAbs;
+    State.bDirtyBias = false;
+    State.bDirtyTc = false;
+    State.bDirtyAbs = false;
+    State.ActiveRemainS = 0.0;
+    State.RepeatCooldownS = 0.0;
+    State.LastHeldAdjustDir = 0;
+    State.bInitialized = true;
+}
+
+void SyncFromSettingsIfChanged(
+    FRuntimeState& State,
+    const TourSettings::FTourSettings& Settings,
+    const TourUltra::FVehicleState& VehicleState)
+{
+    if (!State.bInitialized)
+    {
+        InitFromVehicleState(State, VehicleState, Settings);
+        return;
+    }
+    if (!FMath::IsNearlyEqual(State.SyncedSettingsTcLevel, Settings.TcLevel, 1.e-6))
+    {
+        State.SyncedSettingsTcLevel = Settings.TcLevel;
+        State.LiveTcTier = TourSettings::QuantizeTcLevel(VehicleState.AssistConfig.TcLevel);
+        State.bDirtyTc = false;
+    }
+    if (State.bSyncedSettingsAbs != Settings.bAbs || State.SyncedSettingsAbsMode != Settings.AbsMode)
+    {
+        State.bSyncedSettingsAbs = Settings.bAbs;
+        State.SyncedSettingsAbsMode = Settings.AbsMode;
+        State.LiveAbsMode = VehicleState.BrakeControllerConfig.Abs.bEnabled
+            ? VehicleState.BrakeControllerConfig.Abs.Mode
+            : TourBrakeController::EAbsMode::Off;
+        State.bDirtyAbs = false;
+    }
+}
+
+bool StepRow(FRuntimeState& State, int32 Delta)
+{
+    if (!State.bInitialized || Delta == 0) return false;
+    constexpr int32 RowCount = static_cast<int32>(ETourMfdRow::Count);
+    const int32 Cur = static_cast<int32>(State.SelectedRow);
+    const int32 Step = (Delta > 0) ? 1 : -1;
+    const int32 Next = (Cur + Step + RowCount) % RowCount;
+    State.SelectedRow = static_cast<ETourMfdRow>(Next);
+    State.ActiveRemainS = ActiveHoldDurationS;
+    return true;
+}
+
+bool AdjustSelected(FRuntimeState& State, int32 Delta)
+{
+    if (!State.bInitialized || Delta == 0) return false;
+    const int32 Dir = (Delta > 0) ? 1 : -1;
+    State.ActiveRemainS = ActiveHoldDurationS;
+
+    switch (State.SelectedRow)
+    {
+    case ETourMfdRow::BrakeBias:
+    {
+        if (!State.bBrakeBiasEditable) return false;
+        const double OffsetSteps = FMath::RoundToDouble((State.LiveFrontShare - State.BaseFrontShare) / BrakeBiasStepShare);
+        const double Candidate = State.BaseFrontShare + (OffsetSteps + double(Dir)) * BrakeBiasStepShare;
+        const double Clamped = FMath::Clamp(Candidate, State.MinFrontShare, State.MaxFrontShare);
+        if (FMath::IsNearlyEqual(Clamped, State.LiveFrontShare, 1.e-9)) return false;
+        State.LiveFrontShare = Clamped;
+        State.bDirtyBias = true;
+        return true;
+    }
+    case ETourMfdRow::TractionControl:
+    {
+        const int32 Cur = static_cast<int32>(State.LiveTcTier);
+        const int32 Next = FMath::Clamp(Cur + Dir, 0, static_cast<int32>(TourSettings::ETcLevel::High));
+        if (Next == Cur) return false;
+        State.LiveTcTier = static_cast<TourSettings::ETcLevel>(Next);
+        State.bDirtyTc = true;
+        return true;
+    }
+    case ETourMfdRow::Abs:
+    {
+        const int32 Cur = static_cast<int32>(State.LiveAbsMode);
+        const int32 Next = FMath::Clamp(Cur + Dir, 0, static_cast<int32>(TourBrakeController::EAbsMode::Strong));
+        if (Next == Cur) return false;
+        State.LiveAbsMode = static_cast<TourBrakeController::EAbsMode>(Next);
+        State.bDirtyAbs = true;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+void TickTimer(FRuntimeState& State, double Dt)
+{
+    if (!FMath::IsFinite(Dt) || Dt <= 0.0) return;
+    if (State.ActiveRemainS > 0.0)
+    {
+        State.ActiveRemainS = FMath::Max(0.0, State.ActiveRemainS - Dt);
+    }
+    if (State.RepeatCooldownS > 0.0)
+    {
+        State.RepeatCooldownS = FMath::Max(0.0, State.RepeatCooldownS - Dt);
+    }
+}
+
+void ApplyToVehicleState(const FRuntimeState& State, TourUltra::FVehicleState& VehicleState)
+{
+    if (!State.bInitialized || VehicleState.bPhysicsCompat) return;
+    if (State.bDirtyBias && State.bBrakeBiasEditable && VehicleState.Profile.bGT3())
+    {
+        const double ClampedShare = FMath::Clamp(State.LiveFrontShare, State.MinFrontShare, State.MaxFrontShare);
+        VehicleState.BrakeControllerConfig.Ebd.BaseFrontShare = ClampedShare;
+        VehicleState.BrakeControllerConfig.Hardware.Master.FrontShare = ClampedShare;
+        VehicleState.BrakeControllerState.Ebd.FrontShare = ClampedShare;
+    }
+    if (State.bDirtyTc)
+    {
+        VehicleState.AssistConfig.TcLevel = TourSettings::TcLevelToScalar(State.LiveTcTier);
+        VehicleState.AssistConfig.Tc2Level = VehicleState.Profile.bGT3()
+            ? TourSettings::Tc2LevelForVehicle(State.LiveTcTier, VehicleState.Profile.VehicleId)
+            : -1.0;
+    }
+    if (State.bDirtyAbs)
+    {
+        TourBrakeController::ApplyAbsMode(VehicleState.BrakeControllerConfig.Abs, State.LiveAbsMode);
+    }
+}
+
+void BuildTelemetry(
+    const FRuntimeState& State,
+    const TourUltra::FVehicleState& VehicleState,
+    FTourMfdTelemetry& Out)
+{
+    Out = FTourMfdTelemetry{};
+    if (!State.bInitialized) return;
+    const double LiveShare = (State.bBrakeBiasEditable && State.bDirtyBias)
+        ? FMath::Clamp(State.LiveFrontShare, State.MinFrontShare, State.MaxFrontShare)
+        : VehicleState.BrakeControllerConfig.Ebd.BaseFrontShare;
+    const TourSettings::ETcLevel TcTier = State.bDirtyTc
+        ? State.LiveTcTier
+        : TourSettings::QuantizeTcLevel(VehicleState.AssistConfig.TcLevel);
+    const TourBrakeController::EAbsMode AbsMode = State.bDirtyAbs
+        ? State.LiveAbsMode
+        : (VehicleState.BrakeControllerConfig.Abs.bEnabled
+            ? VehicleState.BrakeControllerConfig.Abs.Mode
+            : TourBrakeController::EAbsMode::Off);
+
+    Out.SelectedRow = State.SelectedRow;
+    Out.BrakeBiasFrontPct = float(LiveShare * 100.0);
+    Out.BrakeBiasBasePct = float(State.BaseFrontShare * 100.0);
+    Out.BrakeBiasDeltaPct = float((LiveShare - State.BaseFrontShare) * 100.0);
+    Out.BrakeBiasMinPct = float(State.MinFrontShare * 100.0);
+    Out.BrakeBiasMaxPct = float(State.MaxFrontShare * 100.0);
+    Out.TcTierIndex = static_cast<int32>(TcTier);
+    Out.TcLevel = float(TourSettings::TcLevelToScalar(TcTier));
+    Out.Tc2Level = VehicleState.Profile.bGT3()
+        ? float(FMath::Max(0.0, TourSettings::Tc2LevelForVehicle(TcTier, VehicleState.Profile.VehicleId)))
+        : 0.0f;
+    Out.AbsModeIndex = static_cast<int32>(AbsMode);
+    Out.ActiveRemainS = float(FMath::Max(0.0, State.ActiveRemainS));
+    Out.ActiveAlpha = (State.ActiveRemainS <= 0.0)
+        ? 0.0f
+        : float(FMath::Clamp(State.ActiveRemainS / FadeOutDurationS, 0.0, 1.0));
+    Out.bVisible = (State.ActiveRemainS > 0.0);
+    Out.bBrakeBiasEditable = State.bBrakeBiasEditable;
+    Out.bValid = true;
+}
+} // namespace TourMfd
+
+bool ATourDriver::AdjustMfdRow(int32 Delta)
+{
+    const bool bChanged = TourMfd::StepRow(MfdState, Delta);
+    TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
+    return bChanged;
+}
+
+bool ATourDriver::AdjustMfdValue(int32 Delta)
+{
+    const bool bChanged = TourMfd::AdjustSelected(MfdState, Delta);
+    SyncMfdToPhysics();
+    TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
+    return bChanged;
+}
+
+void ATourDriver::SyncMfdToPhysics()
+{
+    if (bParticipantCar || bAutoDrive || !bUltra || bPhysicsCompat) return;
+    TourMfd::SyncFromSettingsIfChanged(MfdState, Settings, TireState);
+    TourMfd::ApplyToVehicleState(MfdState, TireState);
+}
 
 void ATourDriver::ResetTrackRecoveryPrompt()
 {

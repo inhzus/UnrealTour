@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourBrakeAero.h"
 #include "TourSurfaceTable.h"
 #include "TourTire.h"
 #include "TourWetPhysics.h"
@@ -29,8 +30,8 @@ namespace TourBrakeGrip
     namespace Constants
     {
         // [Real] Standard gravity & ISA sea-level dry air density (SI).
-        inline constexpr double StandardGravityMps2 = 9.81;        // m/s^2
-        inline constexpr double AirDensityKgPerM3 = 1.225;         // kg/m^3
+        inline constexpr double StandardGravityMps2 = 9.81;                                          // m/s^2
+        inline constexpr double AirDensityKgPerM3 = TourBrakeAero::Constants::DefaultAirDensityKgM3; // kg/m^3
         // [Real] SU7 Ultra reference vehicle mass, wheelbase, CG height & static axle balance (SI).
         inline constexpr double ReferenceMassKg = 2435.0;          // kg
         inline constexpr double ReferenceWheelbaseM = 3.0;         // m

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "TourBrakeAero.h"
 
 // Braking-distance and corner-entry planner for the overhauled grip, brake and
 // active-aero envelope. Used by AutoDrive (TourRacingDriver), the manual brake
@@ -59,8 +60,8 @@ namespace TourBrakePlanner
     {
         // --- Default FBrakeEnvelope SI parameters & RoadLegacy preset ---
         inline constexpr double DefaultMassKg = 2435.0;                  // kg, SU7 Ultra curb+driver baseline mass [Real]
-        inline constexpr double DefaultGravityMps2 = 9.81;               // m/s^2, standard gravitational acceleration [Real]
-        inline constexpr double DefaultAirDensityKgM3 = 1.225;           // kg/m^3, ISA sea-level air density [Real]
+        inline constexpr double DefaultGravityMps2 = 9.81;                                                 // m/s^2, standard gravitational acceleration [Real]
+        inline constexpr double DefaultAirDensityKgM3 = TourBrakeAero::Constants::DefaultAirDensityKgM3; // kg/m^3, ISA sea-level air density [Real]
         inline constexpr double DefaultMu = 1.44;                        // dimensionless, race slick baseline friction [Estimated]
         inline constexpr double RoadLegacyMu = 1.22;                     // dimensionless, SU7 legacy road tire friction [Real/Estimated]
         inline constexpr double DefaultLoadRefN = 6600.0;                // N, race slick reference corner load [Estimated]

@@ -15,6 +15,7 @@ namespace TourBrakeAero
     namespace Constants
     {
         // --- Default active-aero vehicle & actuator SI specification ---
+        // Single compile-time source of truth for ISA sea-level air density across brake physics headers.
         inline constexpr double DefaultAirDensityKgM3 = 1.225;       // kg/m^3, ISA sea-level air density [Real]
         inline constexpr double MinAirDensityKgM3 = 0.2;             // kg/m^3, lower safety clamp on air density [Tuned]
         inline constexpr double DefaultBaseClA = 0.48;               // m^2, SU7 base downforce area [Real]

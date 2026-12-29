@@ -568,6 +568,7 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
         OutDmg.bAnyDamaged = Dmg.HasHudWarning();
         OutDmg.bRecovering = (Dmg.bRecovering != 0);
     }
+    TourMfd::BuildTelemetry(MfdState, TireState, Instruments.Mfd);
 
     if (SafeDt > 0. && SafeDt <= 0.25)
     {
@@ -816,9 +817,77 @@ void ATourDriver::TogglePhysicsDebugCompact()
     TourPhysicsDebug::ToggleCompact(PhysicsDebugState);
 }
 
+void ATourDriver::HandleMfdDriveInput(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking)
+{
+    TourMfd::TickTimer(MfdState, double(Dt));
+    const bool bAllowMfdInput = PC != nullptr
+        && Live
+        && !bMenuBlocking
+        && !bMenu
+        && !bParticipantCar
+        && !bAutoDrive
+        && !IsSpectatorSession()
+        && !bInspect
+        && !bStraight
+        && bUltra
+        && !bPhysicsCompat
+        && !IsFinishSequenceActive();
+    if (!bAllowMfdInput)
+    {
+        MfdState.LastHeldAdjustDir = 0;
+        MfdState.RepeatCooldownS = 0.0;
+        return;
+    }
+
+    auto JustPressed = [PC](const FKey& Key) { return PC->WasInputKeyJustPressed(Key); };
+    auto IsDown = [PC](const FKey& Key) { return PC->IsInputKeyDown(Key); };
+
+    if (JustPressed(EKeys::Gamepad_DPad_Up) || JustPressed(EKeys::Up))
+    {
+        TourMfd::StepRow(MfdState, -1);
+    }
+    else if (JustPressed(EKeys::Gamepad_DPad_Down) || JustPressed(EKeys::Down))
+    {
+        TourMfd::StepRow(MfdState, 1);
+    }
+
+    const bool bDecPressed = JustPressed(EKeys::Gamepad_DPad_Left) || JustPressed(EKeys::Left) || JustPressed(EKeys::LeftBracket);
+    const bool bIncPressed = JustPressed(EKeys::Gamepad_DPad_Right) || JustPressed(EKeys::Right) || JustPressed(EKeys::RightBracket);
+    const bool bDecDown = IsDown(EKeys::Gamepad_DPad_Left) || IsDown(EKeys::Left) || IsDown(EKeys::LeftBracket);
+    const bool bIncDown = IsDown(EKeys::Gamepad_DPad_Right) || IsDown(EKeys::Right) || IsDown(EKeys::RightBracket);
+
+    if (bIncPressed && !bDecPressed)
+    {
+        TourMfd::AdjustSelected(MfdState, 1);
+        MfdState.LastHeldAdjustDir = 1;
+        MfdState.RepeatCooldownS = TourMfd::RepeatInitialDelayS;
+    }
+    else if (bDecPressed && !bIncPressed)
+    {
+        TourMfd::AdjustSelected(MfdState, -1);
+        MfdState.LastHeldAdjustDir = -1;
+        MfdState.RepeatCooldownS = TourMfd::RepeatInitialDelayS;
+    }
+    else if (MfdState.LastHeldAdjustDir != 0)
+    {
+        const bool bStillHeld = (MfdState.LastHeldAdjustDir > 0) ? (bIncDown && !bDecDown) : (bDecDown && !bIncDown);
+        if (!bStillHeld)
+        {
+            MfdState.LastHeldAdjustDir = 0;
+            MfdState.RepeatCooldownS = 0.0;
+        }
+        else if (MfdState.RepeatCooldownS <= 0.0)
+        {
+            TourMfd::AdjustSelected(MfdState, MfdState.LastHeldAdjustDir);
+            MfdState.RepeatCooldownS = TourMfd::RepeatIntervalS;
+        }
+    }
+}
+
 void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,
     bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos)
 {
+    HandleMfdDriveInput(PC, Dt, Live, bMenuBlocking);
     const auto Down = [PC, Live](FKey Key) { return Live && PC->IsInputKeyDown(Key) ? 1.f : 0.f; };
     const auto Axis = [PC, Live](FKey Key) { return Live ? PC->GetInputAnalogKeyState(Key) : 0.f; };
     const auto Press = [PC, Live](FKey Key) { return Live && PC->WasInputKeyJustPressed(Key); };
@@ -860,9 +929,15 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
     SteeringFilter.QuadraticMix = .48;
     TourDrive::FManualInput Controls;
     if (!bMenuBlocking)
+    {
+        const float RawPadBrake = Axis(EKeys::Gamepad_LeftTriggerAxis);
+        const float ShapedPadBrake = (RawPadBrake > 0.f)
+            ? float(TourSteering::ApplyPedalCurve(double(RawPadBrake), Settings.BrakeGamma, 0.0))
+            : 0.f;
         Controls = {Down(EKeys::D) - Down(EKeys::A), Wheel,
             FMath::Max(Down(EKeys::W), Axis(EKeys::Gamepad_RightTriggerAxis)),
-            FMath::Max(Down(EKeys::S), Axis(EKeys::Gamepad_LeftTriggerAxis))};
+            FMath::Max(Down(EKeys::S), ShapedPadBrake)};
+    }
     if (bBrakeAssistAid && !bMenuBlocking && Live && bUltra && !bStraight)
     {
         // P5 Proportional Corner Brake Assist: smoothly modulates brake pedal [0..1]
@@ -927,7 +1002,10 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         {
             bWheelInputActive = true;
             Pedal = FMath::Max(Pedal, float(WS.Throttle));
-            Brake = FMath::Max(Brake, float(WS.Brake));
+            const float ShapedWheelBrake = (WS.Brake > 0.0)
+                ? float(TourSteering::ApplyPedalCurve(WS.Brake, Settings.BrakeGamma, 0.0))
+                : 0.f;
+            Brake = FMath::Max(Brake, ShapedWheelBrake);
             const double SpecSteerRatio = Vehicle().SteeringRatio;
             const double SteerRatio = (FMath::IsFinite(SpecSteerRatio) && SpecSteerRatio > 1.0)
                 ? SpecSteerRatio
@@ -1528,6 +1606,9 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         TireState.AeroAirDensityKgM3 = LiveAirDensityKgM3;
         TireState.AeroWindWorldMps = LiveWindWorldMps;
     }
+    // Physics 1.7 Wave 1A: Session-scoped MFD frame-boundary sync (after ContactSim->Finish(),
+    // before ContactSim->Begin(); zero INI writes, zero AI replan, 0-ULP when unedited).
+    SyncMfdToPhysics();
 
     TourContact::FControls PrimaryControls{Pedal, Brake, Steer, GripScale, Wetness, ManualShift};
     PrimaryControls.WetnessSnapshot = bLiveWetSnap ? ActiveWetSnap : nullptr;
@@ -1780,6 +1861,17 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             double CueBaseMu = TireState.Compound.DryMu;
             double CueHydroScale = 1.0;
             const double CueNomLoadN = FMath::Max(500.0, TireState.Compound.LoadRefN);
+            double MeanCueWear01 = 0.0;
+            for (int32 C = 0; C < 4; ++C)
+            {
+                const double CornerWear = (bGT3 && TireState.bUseTireMF62 && !TireState.bPhysicsCompat)
+                    ? FMath::Max(TireState.Tire[C].Wear, TireState.Thermal3Zone[C].MeanZoneWear())
+                    : TireState.Tire[C].Wear;
+                MeanCueWear01 += FMath::Clamp(CornerWear, 0.0, 1.0);
+            }
+            MeanCueWear01 *= 0.25;
+            const TourWetPhysics::FTireWetDrainSpec CueDrainSpec =
+                TourWetPhysics::ResolveWornDrainSpec(TireState.Compound.WetDrainSpec, MeanCueWear01);
             if (bLiveWetSnap)
             {
                 const FVector2D CueRoadRight(-Road.Tangent.Y, Road.Tangent.X);
@@ -1790,18 +1882,18 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
                 CueBaseMu = FMath::Lerp(TireState.Compound.DryMu, TireState.Compound.WetMu, CueWet.WetnessFrac)
                     * CueWet.LocalMuScale;
                 CueHydroScale = TourWetPhysics::ComputeHydroplaneGripScale(
-                    Velocity.Size2D(), CueWet.WaterFilmMm, TireState.Compound.WetDrainSpec.NominalPressureKPa,
-                    CueNomLoadN, CueNomLoadN, TireState.Compound.WetDrainSpec.VoidFraction,
-                    TireState.Compound.WetDrainSpec.TreadDepthMm, TireState.Compound.WetDrainSpec.DrainThresholdMm);
+                    Velocity.Size2D(), CueWet.WaterFilmMm, CueDrainSpec.NominalPressureKPa,
+                    CueNomLoadN, CueNomLoadN, CueDrainSpec.VoidFraction,
+                    CueDrainSpec.TreadDepthMm, CueDrainSpec.DrainThresholdMm);
             }
             else if (TireState.BrakeControllerConfig.bWetMode)
             {
                 CueBaseMu = TireState.Compound.WetMu;
                 CueHydroScale = TourWetPhysics::ComputeHydroplaneGripScale(
                     Velocity.Size2D(), TourAI::WetGripCal::LegacyStandingWaterProxyMm,
-                    TireState.Compound.WetDrainSpec.NominalPressureKPa, CueNomLoadN, CueNomLoadN,
-                    TireState.Compound.WetDrainSpec.VoidFraction, TireState.Compound.WetDrainSpec.TreadDepthMm,
-                    TireState.Compound.WetDrainSpec.DrainThresholdMm);
+                    CueDrainSpec.NominalPressureKPa, CueNomLoadN, CueNomLoadN,
+                    CueDrainSpec.VoidFraction, CueDrainSpec.TreadDepthMm,
+                    CueDrainSpec.DrainThresholdMm);
             }
             const double SurfaceThermalMu = CueBaseMu * GripScale * CueHydroScale * MeanThermalWearScale;
             const double Grip = SurfaceThermalMu * 9.81;

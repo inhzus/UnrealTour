@@ -186,6 +186,7 @@ namespace TourSettings
         SteeringSensitivity,
         SteeringCurve,
         SteeringDeadzone,
+        BrakeGamma,
         GamepadHaptics,
         FfbGain,
         FfbDamping,
@@ -276,6 +277,7 @@ namespace TourSettings
         double SteeringSensitivity = 1.0;
         double SteeringCurve = 1.0;
         double SteeringDeadzone = 0.11;
+        double BrakeGamma = 1.0; // Analog brake pedal trail-braking gamma [0.80..2.20], default 1.00 (0-ULP linear)
         bool bGamepadHaptics = true;
         double FfbGain = 1.0;
         double FfbDamping = 0.15;
@@ -378,6 +380,7 @@ namespace TourSettings
         TOptional<FString> BrakeMode;
         TOptional<bool> BrakeAssist;
         TOptional<double> GripScale;
+        TOptional<double> BrakeGamma;
         TOptional<ETourDamageMode> DamageMode;
         TOptional<FString> AssistPreset;
         TOptional<bool> Abs;

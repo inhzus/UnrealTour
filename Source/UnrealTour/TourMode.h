@@ -158,6 +158,69 @@ namespace TourTrackRecovery
         const TArray<FCarTrackSpot>& OccupiedAiSpots);
 }
 
+// Physics 1.7 Wave 1A: Pure session-scoped live in-race MFD electronics controller
+// (Brake Bias +/-0.5% inside Base +/-6.0% & EBD safety envelope, discrete TC1/TC2, 5-level Bosch M5 ABS).
+// Zero INI persistence, zero RebuildSharedBrakePlan() AI replanning, zero 960 Hz inner-loop arithmetic.
+namespace TourMfd
+{
+    inline constexpr double BrakeBiasStepShare     = 0.005; // 0.5% front bias click
+    inline constexpr double BrakeBiasMaxDeltaShare = 0.060; // +/-6.0% safe offset around vehicle factory base
+    inline constexpr double ActiveHoldDurationS    = 3.50;  // s, HUD MFD strip auto-fade hold after input
+    inline constexpr double FadeOutDurationS       = 0.45;  // s, smooth trailing alpha fade window
+    inline constexpr double RepeatInitialDelayS    = 0.35;  // s, hold-repeat initial debounce
+    inline constexpr double RepeatIntervalS        = 0.14;  // s, hold-repeat throttle interval
+
+    struct FRuntimeState
+    {
+        ETourMfdRow SelectedRow = ETourMfdRow::BrakeBias;
+        ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+        double BaseFrontShare = TourBrakeHardware::Constants::DefaultFrontShare;
+        double MinFrontShare  = TourBrakeHardware::Constants::DefaultEbdMinShare;
+        double MaxFrontShare  = TourBrakeHardware::Constants::DefaultEbdMaxShare;
+        double LiveFrontShare = TourBrakeHardware::Constants::DefaultFrontShare;
+        TourSettings::ETcLevel LiveTcTier = TourSettings::ETcLevel::Low;
+        TourBrakeController::EAbsMode LiveAbsMode = TourBrakeController::EAbsMode::Default;
+        double ActiveRemainS = 0.0;
+        double RepeatCooldownS = 0.0;
+        int32 LastHeldAdjustDir = 0;
+        bool bBrakeBiasEditable = false;
+        bool bDirtyBias = false;
+        bool bDirtyTc = false;
+        bool bDirtyAbs = false;
+        bool bInitialized = false;
+        // Snapshot of persistent Settings at last sync so explicit F1 Settings Apply&Save edits
+        // seamlessly resync the session MFD without touching Mode/TourModeSettings.cpp.
+        double SyncedSettingsTcLevel = 0.25;
+        FString SyncedSettingsAbsMode = TEXT("default");
+        bool bSyncedSettingsAbs = true;
+
+        void Reset() { *this = FRuntimeState{}; }
+    };
+
+    UNREALTOUR_API void InitFromVehicleState(
+        FRuntimeState& State,
+        const TourUltra::FVehicleState& VehicleState,
+        const TourSettings::FTourSettings& Settings);
+
+    UNREALTOUR_API void SyncFromSettingsIfChanged(
+        FRuntimeState& State,
+        const TourSettings::FTourSettings& Settings,
+        const TourUltra::FVehicleState& VehicleState);
+
+    UNREALTOUR_API bool StepRow(FRuntimeState& State, int32 Delta);
+    UNREALTOUR_API bool AdjustSelected(FRuntimeState& State, int32 Delta);
+    UNREALTOUR_API void TickTimer(FRuntimeState& State, double Dt);
+
+    // Frame-boundary synchronization (after ContactSim->Finish(), before ContactSim->Begin()).
+    // Strictly 0-ULP no-op when unedited or on SU7 EV Brake Bias bypass.
+    UNREALTOUR_API void ApplyToVehicleState(const FRuntimeState& State, TourUltra::FVehicleState& VehicleState);
+
+    UNREALTOUR_API void BuildTelemetry(
+        const FRuntimeState& State,
+        const TourUltra::FVehicleState& VehicleState,
+        FTourMfdTelemetry& Out);
+}
+
 UCLASS()
 class ATourMode : public AGameModeBase
 {
@@ -449,6 +512,11 @@ public:
     void TogglePhysicsDebug();
     void TogglePhysicsDebugCompact();
     const TourPhysicsDebug::FOverlayState& GetPhysicsDebugState() const { return PhysicsDebugState; }
+    // Physics 1.7 Wave 1A: Session-scoped in-race MFD electronics adjustment (BB / TC / ABS).
+    const TourMfd::FRuntimeState& GetMfdState() const { return MfdState; }
+    bool AdjustMfdRow(int32 Delta);
+    bool AdjustMfdValue(int32 Delta);
+    void SyncMfdToPhysics();
     const struct FTourContactSim* GetContactSimReadOnly() const { return ContactSim.Get(); }
     const UBoxComponent* GetChassisComponent() const { return Chassis.Get(); }
     double GetSteeringWheelTorqueNm() const { return SteeringWheelTorqueNm; }
@@ -514,6 +582,7 @@ private:
         const TourDrive::FProjection& Road, const TourDrive::FTrackLimitsSample& LimitsSample, bool bStewardActive);
     void UpdateCarInstruments(float Dt, const FVector& Forward, const FVector& Velocity, double BodyKg, float Pedal, bool bUseChaseG);
     bool HandleDriveSessionInput(APlayerController* PC, float Dt, bool Live, bool& bOutMenuBlocking);
+    void HandleMfdDriveInput(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking);
     void StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool Live, bool bMenuBlocking,
         bool bReference, bool bKerbGrassPhotos, bool bCircuitPhotos);
     void InitHardwareWheelDevice();
@@ -727,6 +796,7 @@ private:
     TUniquePtr<TourPerf::FTourPerfOverlayCollector> PerfOverlay;
     TourRadar::FRuntimeState ProximityRadar;
     TourPhysicsDebug::FOverlayState PhysicsDebugState;
+    TourMfd::FRuntimeState MfdState;
 
     // --- In-Game Pause Menu Runtime State ---
     TourPauseMenu::FState PauseMenu;

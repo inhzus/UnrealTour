@@ -808,6 +808,7 @@ namespace
         case ESettingId::SteeringSensitivity: Out = S.SteeringSensitivity; return true;
         case ESettingId::SteeringCurve: Out = S.SteeringCurve; return true;
         case ESettingId::SteeringDeadzone: Out = S.SteeringDeadzone; return true;
+        case ESettingId::BrakeGamma: Out = S.BrakeGamma; return true;
         case ESettingId::FfbGain: Out = S.FfbGain; return true;
         case ESettingId::FfbDamping: Out = S.FfbDamping; return true;
         case ESettingId::FfbRoadDetail: Out = S.FfbRoadDetail; return true;
@@ -830,6 +831,7 @@ namespace
         case ESettingId::SteeringSensitivity: S.SteeringSensitivity = Value; return true;
         case ESettingId::SteeringCurve: S.SteeringCurve = Value; return true;
         case ESettingId::SteeringDeadzone: S.SteeringDeadzone = Value; return true;
+        case ESettingId::BrakeGamma: S.BrakeGamma = Value; return true;
         case ESettingId::FfbGain: S.FfbGain = Value; return true;
         case ESettingId::FfbDamping: S.FfbDamping = Value; return true;
         case ESettingId::FfbRoadDetail: S.FfbRoadDetail = Value; return true;
@@ -1205,6 +1207,9 @@ const TArray<FOptionDef>& Options()
         {ESettingId::SteeringDeadzone, ECategory::Controls, EOptionKind::Slider, TEXT("Steering Deadzone"), TEXT("Controls"), TEXT("SteeringDeadzone"),
             TEXT("Manual steering stick dead zone (11% default)."),
             0.0, 0.30, 0.01, true, TEXT("")},
+        {ESettingId::BrakeGamma, ECategory::Controls, EOptionKind::Slider, TEXT("Brake Pedal Curve"), TEXT("Controls"), TEXT("BrakeGamma"),
+            TEXT("Analog brake pedal trail-braking gamma for gamepad trigger and pedals (1.00 = linear default; 1.35-1.80 widens light-braking control)."),
+            0.80, 2.20, 0.05, false, TEXT("")},
         {ESettingId::GamepadHaptics, ECategory::Controls, EOptionKind::Toggle, TEXT("Gamepad Haptics"), TEXT("Controls"), TEXT("GamepadHaptics"),
             TEXT("Dual-motor gamepad tactile feedback for kerbs, tire slip saturation, ABS pulses, TC and impacts.")},
         {ESettingId::FfbGain, ECategory::Controls, EOptionKind::Slider, TEXT("FFB Gain"), TEXT("Controls"), TEXT("FfbGain"),
@@ -1277,6 +1282,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::SteeringSensitivity: return TEXT("\u8F6C\u5411\u7075\u654F\u5EA6");
     case ESettingId::SteeringCurve: return TEXT("\u8F6C\u5411\u7EBF\u6027\u66F2\u7EBF");
     case ESettingId::SteeringDeadzone: return TEXT("\u8F6C\u5411\u6B7B\u533A");
+    case ESettingId::BrakeGamma: return TEXT("\u5239\u8F66\u8E0F\u677F\u66F2\u7EBF");
     case ESettingId::GamepadHaptics: return TEXT("\u624B\u67C4\u9707\u52A8\u53CD\u9988");
     case ESettingId::FfbGain: return TEXT("FFB \u529B\u56DE\u9988\u5F3A\u5EA6");
     case ESettingId::FfbDamping: return TEXT("FFB \u963B\u5C3C");
@@ -1337,6 +1343,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::SteeringSensitivity: return TEXT("\u624B\u67C4\u6447\u6746\u4E0E\u952E\u76D8\u624B\u52A8\u8F6C\u5411\u5E45\u5EA6\u500D\u7387\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
     case ESettingId::SteeringCurve: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u975E\u7EBF\u6027\u66F2\u7EBF\u6307\u6570\uFF08\u9ED8\u8BA4 1.00\uFF0C\u8D8A\u4F4E\u54CD\u5E94\u8D8A\u7075\u654F\uFF09\u3002");
     case ESettingId::SteeringDeadzone: return TEXT("\u624B\u67C4\u8F6C\u5411\u6447\u6746\u4E2D\u5FC3\u6B7B\u533A\u6BD4\u4F8B\uFF08\u9ED8\u8BA4 11%\uFF09\u3002");
+    case ESettingId::BrakeGamma: return TEXT("\u624B\u67C4\u6273\u673A\u4E0E\u6A21\u62DF\u5239\u8F66\u8E0F\u677F\u7684\u5FAA\u8FF9\u5236\u52A8\u66F2\u7EBF\u6307\u6570\uFF081.00 \u4E3A\u7EBF\u6027\u9ED8\u8BA4\uFF0C1.35\u20131.80 \u53EF\u62D3\u5BBD\u8F7B\u8E29\u5FAA\u8FF9\u5239\u8F66\u7CBE\u5EA6\uFF09\u3002");
     case ESettingId::GamepadHaptics: return TEXT("\u8DEF\u80A9\u3001\u8F6E\u80CE\u6ED1\u79FB\u6781\u9650\u3001ABS \u8109\u52A8\u3001TC \u4E0E\u78B0\u649E\u7684\u53CC\u9A6C\u8FBE\u624B\u67C4\u9707\u52A8\u53CD\u9988\u3002");
     case ESettingId::FfbGain: return TEXT("\u624B\u67C4\u9707\u52A8\u4E0E DirectInput8 \u65B9\u5411\u76D8\u7684\u4E3B\u529B\u56DE\u9988\u5F3A\u5EA6\uFF08\u9ED8\u8BA4 100%\uFF09\u3002");
     case ESettingId::FfbDamping: return TEXT("400 Hz \u672C\u5730\u65B9\u5411\u76D8\u89D2\u901F\u5EA6\u963B\u5C3C\uFF0C\u6291\u5236\u76F4\u9A71\u65B9\u5411\u76D8\u9AD8\u901F\u632F\u8361\uFF08\u9ED8\u8BA4 15%\uFF09\u3002");
@@ -1663,6 +1670,7 @@ void Validate(FTourSettings& S)
     S.SteeringSensitivity = ClampFinite(S.SteeringSensitivity, 0.50, 1.50, 1.00);
     S.SteeringCurve = ClampFinite(S.SteeringCurve, 0.60, 2.00, 1.00);
     S.SteeringDeadzone = ClampFinite(S.SteeringDeadzone, 0.0, 0.30, 0.11);
+    S.BrakeGamma = ClampFinite(S.BrakeGamma, 0.80, 2.20, 1.00);
     S.FfbGain = ClampFinite(S.FfbGain, 0.0, 1.50, 1.00);
     S.FfbDamping = ClampFinite(S.FfbDamping, 0.0, 1.00, 0.15);
     S.FfbRoadDetail = ClampFinite(S.FfbRoadDetail, 0.0, 1.50, 1.00);
@@ -1832,7 +1840,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         Nearly(TireVolume, O.TireVolume) && Nearly(WindVolume, O.WindVolume) &&
         Nearly(MenuMusicVolume, O.MenuMusicVolume) &&
         Nearly(SteeringSensitivity, O.SteeringSensitivity) && Nearly(SteeringCurve, O.SteeringCurve) &&
-        Nearly(SteeringDeadzone, O.SteeringDeadzone) &&
+        Nearly(SteeringDeadzone, O.SteeringDeadzone) && Nearly(BrakeGamma, O.BrakeGamma) &&
         bGamepadHaptics == O.bGamepadHaptics && Nearly(FfbGain, O.FfbGain) &&
         Nearly(FfbDamping, O.FfbDamping) && Nearly(FfbRoadDetail, O.FfbRoadDetail) && bFfbInvert == O.bFfbInvert &&
         WheelRotationDeg == O.WheelRotationDeg &&
@@ -2219,6 +2227,13 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
     {
         Cli.GripScale = FMath::Clamp(GripValue, 0.60, 1.00);
         Add(FString::Printf(TEXT("TourGripScale=%.3f"), *Cli.GripScale));
+    }
+
+    double BrakeGammaVal = 0.0;
+    if (FParse::Value(Stream, TEXT("TourBrakeGamma="), BrakeGammaVal) && FMath::IsFinite(BrakeGammaVal))
+    {
+        Cli.BrakeGamma = FMath::Clamp(BrakeGammaVal, 0.80, 2.20);
+        Add(FString::Printf(TEXT("TourBrakeGamma=%.2f"), *Cli.BrakeGamma));
     }
 
     FString DamageText;
@@ -2621,6 +2636,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.BrakeMode.IsSet()) Out.BrakeMode = Cli.BrakeMode.GetValue();
     if (Cli.BrakeAssist.IsSet()) Out.bBrakeAssist = Cli.BrakeAssist.GetValue();
     if (Cli.GripScale.IsSet()) Out.GripScale = Cli.GripScale.GetValue();
+    if (Cli.BrakeGamma.IsSet()) Out.BrakeGamma = Cli.BrakeGamma.GetValue();
     if (Cli.DamageMode.IsSet()) Out.DamageMode = Cli.DamageMode.GetValue();
     if (Out.PhysicsMode != EPhysicsMode::Compat)
     {
@@ -3173,7 +3189,7 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
 {
     const FString Overrides = Cli.ActiveOverrides.Num() > 0 ?
         FString::Join(Cli.ActiveOverrides, TEXT(",")) : FString(TEXT("none"));
-    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f damage=%s abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d radar=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f ffb=%d/%.2f/%.2f/%.2f/%d/%ddeg overrides=%s"),
+    return FString::Printf(TEXT("file=%s loaded=%d ignored_saved=%d lang=%s physics=%s brake_mode=%s brake_assist=%d grip=%.3f damage=%s abs=%d ebd=%d tc=%.2f esc=%.2f countersteer=%s vector=%.2f launch=%d corner_advice=%d ai_diff=%s ai_cap=%d camera=%s fov=%+.0f height=%+.0f hud=%d radar=%d perf_overlay=%s window=%s res=%s vsync=%d fps=%d quality=%s reflections=%d clouds=%d upscaler=%s reflex=%d rr=%d fg=%d audio=%.2f/%.2f/%.2f/%.2f/%.2f/%.2f steering=%.2f/%.2f/%.2f brake_gamma=%.2f ffb=%d/%.2f/%.2f/%.2f/%d/%ddeg overrides=%s"),
         *FriendlyPath(Path), bLoadedFile ? 1 : 0, bIgnoredSaved ? 1 : 0, TourLoc::LanguageKey(S.Language), PhysicsKey(S.PhysicsMode), *S.BrakeMode,
         S.bBrakeAssist ? 1 : 0, S.GripScale, DamageModeKey(S.DamageMode), S.bAbs ? 1 : 0, S.bEbd ? 1 : 0, S.TcLevel, S.EscLevel,
         CountersteerAssistKey(S.CountersteerAssist), S.VectorLevel,
@@ -3182,7 +3198,7 @@ FString SettingsSummary(const FTourSettings& S, const FString& Path, bool bLoade
         S.bVSync ? 1 : 0, S.FpsCap, QualityKey(S.Quality), S.bReflections ? 1 : 0, S.bClouds ? 1 : 0,
         UpscalerKey(S.Upscaler), S.bReflex ? 1 : 0, S.bRayReconstruction ? 1 : 0, S.FrameGeneration,
         S.MasterVolume, S.EngineVolume, S.RivalVolume, S.TireVolume, S.WindVolume, S.MenuMusicVolume,
-        S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone,
+        S.SteeringSensitivity, S.SteeringCurve, S.SteeringDeadzone, S.BrakeGamma,
         S.bGamepadHaptics ? 1 : 0, S.FfbGain, S.FfbDamping, S.FfbRoadDetail, S.bFfbInvert ? 1 : 0, S.WheelRotationDeg, *Overrides);
 }
 

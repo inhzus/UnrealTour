@@ -397,6 +397,7 @@ namespace TourSteering
         double SpeedMps,double Dt,const FSteerGeometry& Geom,
         const FColumnParams& Col=FColumnParams{},const FEpsParams& Eps=FEpsParams{});
     double ApplyCurve(double Raw,const FInputFilter& F);
+    // Single canonical pure analog brake/throttle pedal curve (0-ULP identity at Exponent=1.0, Deadzone=0.0).
     double ApplyPedalCurve(double Raw,double Exponent,double Deadzone=0.);
     // Integrates the steering filter toward Target (radians). Digital keys use
     // the tap/release rates; analog supports rate-limited wheel/gamepad input.

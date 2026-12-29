@@ -110,6 +110,34 @@ struct FTourDamageTelemetry
     bool bRecovering = false;
 };
 
+enum class ETourMfdRow : uint8
+{
+    BrakeBias = 0,
+    TractionControl = 1,
+    Abs = 2,
+    Count = 3
+};
+
+// Physics 1.7 Wave 0 read-only in-race MFD electronics telemetry contract (zero CJK).
+struct FTourMfdTelemetry
+{
+    ETourMfdRow SelectedRow = ETourMfdRow::BrakeBias;
+    float BrakeBiasFrontPct = 61.0f;  // Live mechanical front brake bias (%)
+    float BrakeBiasBasePct  = 61.0f;  // Vehicle factory baseline front brake bias (%)
+    float BrakeBiasDeltaPct = 0.0f;   // Signed offset from factory baseline (%)
+    float BrakeBiasMinPct   = 55.0f;  // Per-vehicle safe lower envelope (%)
+    float BrakeBiasMaxPct   = 67.0f;  // Per-vehicle safe upper envelope (%)
+    int32 TcTierIndex       = 1;      // TourSettings::ETcLevel: 0=Off, 1=Low, 2=Medium, 3=High
+    float TcLevel           = 0.25f;  // Live TC1 / eTCS scalar [0..1]
+    float Tc2Level          = 0.50f;  // Live GT3 TC2 ignition-cut scalar [0..1] (0 on EV)
+    int32 AbsModeIndex      = 3;      // TourBrakeController::EAbsMode: 0=Off..4=Strong
+    float ActiveRemainS     = 0.0f;   // Remaining popup visibility hold timer (s)
+    float ActiveAlpha       = 0.0f;   // [0..1] smooth fade-out alpha for HUD MFD strip
+    bool bVisible           = false;  // True while MFD strip is active
+    bool bBrakeBiasEditable = false;  // True on FIA GT3 balance bar, false (read-only bypass) on SU7 EV
+    bool bValid             = false;
+};
+
 struct FTourTelemetry
 {
     struct FTire
@@ -226,6 +254,8 @@ struct FTourTelemetry
     FTourWeatherRuntimeTelemetry Weather;
     // Physics 1.6 Wave 0 read-only mechanical & aero damage telemetry snapshot.
     FTourDamageTelemetry Damage;
+    // Physics 1.7 Wave 0 read-only in-race MFD electronics adjustment snapshot.
+    FTourMfdTelemetry Mfd;
 
     bool IsStale() const { return !bHasValidSample || SampleStaleS > 0.25; }
     void UpdateGear(double SignedKph, float Throttle);

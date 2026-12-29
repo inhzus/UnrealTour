@@ -58,6 +58,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         FMath::IsNearlyEqual(D.MenuMusicVolume,1.));
     TestTrue(TEXT("Default steering"),FMath::IsNearlyEqual(D.SteeringSensitivity,1.)&&
         FMath::IsNearlyEqual(D.SteeringCurve,1.)&&FMath::IsNearlyEqual(D.SteeringDeadzone,.11)&&
+        FMath::IsNearlyEqual(D.BrakeGamma,1.)&&
         D.bGamepadHaptics && FMath::IsNearlyEqual(D.FfbGain,1.) && FMath::IsNearlyEqual(D.FfbDamping,.15) &&
         FMath::IsNearlyEqual(D.FfbRoadDetail,1.) && !D.bFfbInvert && D.WheelRotationDeg==540);
     {
@@ -88,9 +89,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
     }
 
-    // Descriptor schema and category counts (Physics 1.6 Wave 0 adds DamageMode + FfbRoadDetail).
+    // Descriptor schema and category counts (Physics 1.7 Wave 0 adds BrakeGamma).
     TestEqual(TEXT("Default language is English"),D.Language,ETourLanguage::English);
-    TestEqual(TEXT("Option count"),Options().Num(),43);
+    TestEqual(TEXT("Option count"),Options().Num(),44);
     TestEqual(TEXT("Assists & Physics full options (Language + 6 essentials + DamageMode)"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Language is row 0 of first tab"),CategoryOptions(ECategory::PhysicsBrakes)[0],ESettingId::Language);
     TestEqual(TEXT("Row 1 is Gearbox"),CategoryOptions(ECategory::PhysicsBrakes)[1],ESettingId::ManualShiftMode);
@@ -123,7 +124,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Driving & Camera options (CornerAdvice merged into BrakingAid + ProximityRadar + ManualCooldownLap)"),CategoryOptions(ECategory::Driving).Num(),8);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),6);
-    TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),9);
+    TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),10);
     TestEqual(TEXT("Bindings category has no editable rows"),CategoryOptions(ECategory::Bindings).Num(),0);
     TestEqual(TEXT("Credits category has no editable rows"),CategoryOptions(ECategory::Credits).Num(),0);
     TestEqual(TEXT("Settings category count is 7"),int32(ECategory::Count),7);
@@ -144,6 +145,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         ValueText(D,ESettingId::DamageMode)==TEXT("Light (Auto-Repair)"));
     TestTrue(TEXT("FfbRoadDetail default text is 100%"),
         ValueText(D,ESettingId::FfbRoadDetail)==TEXT("100%"));
+    TestTrue(TEXT("BrakeGamma default text is 1.00"),
+        ValueText(D,ESettingId::BrakeGamma)==TEXT("1.00"));
     TestTrue(TEXT("CountersteerAssist default is OFF"),
         D.CountersteerAssist==ECountersteerAssist::Off &&
         ValueText(D,ESettingId::CountersteerAssist)==TEXT("OFF"));
@@ -390,7 +393,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Custom.Upscaler=EUpscaler::DlssPerformance; Custom.bReflex=true;
     Custom.bRayReconstruction=true; Custom.FrameGeneration=3;
     Custom.MasterVolume=.5; Custom.EngineVolume=.7; Custom.RivalVolume=.85; Custom.TireVolume=.4; Custom.WindVolume=.6; Custom.MenuMusicVolume=.75;
-    Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05;
+    Custom.SteeringSensitivity=1.2; Custom.SteeringCurve=1.5; Custom.SteeringDeadzone=.05; Custom.BrakeGamma=1.55;
     Custom.bGamepadHaptics=false; Custom.FfbGain=1.25; Custom.FfbDamping=.35; Custom.FfbRoadDetail=1.25; Custom.bFfbInvert=true; Custom.WheelRotationDeg=900;
     Custom.SelectedTrack=TEXT("spa-francorchamps-gp");
     const FString Dir=FPaths::ProjectSavedDir()/TEXT("Settings/Tests");
@@ -414,6 +417,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         Content.Contains(TEXT("[Upscaling]"))&&Content.Contains(TEXT("Mode=dlss_performance"))&&
         Content.Contains(TEXT("FrameGeneration=3"))&&
         Content.Contains(TEXT("[Audio]"))&&Content.Contains(TEXT("Rivals=0.8500"))&&Content.Contains(TEXT("[Controls]"))&&
+        Content.Contains(TEXT("BrakeGamma=1.5500"))&&
         Content.Contains(TEXT("FfbRoadDetail=1.2500"))&&
         Content.Contains(TEXT("[Session]"))&&Content.Contains(TEXT("Track=spa-francorchamps-gp")));
     FTourSettings Loaded=D;
@@ -493,7 +497,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     Bad2.GripScale=-2.; Bad2.TcLevel=9.; Bad2.EscLevel=-1.; Bad2.VectorLevel=2.;
     Bad2.FovOffsetDeg=100.; Bad2.HeightOffsetCm=-999.;
     Bad2.MasterVolume=2.; Bad2.EngineVolume=-1.; Bad2.RivalVolume=2.5; Bad2.TireVolume=3.; Bad2.WindVolume=-2.; Bad2.MenuMusicVolume=4.;
-    Bad2.SteeringSensitivity=9.; Bad2.SteeringCurve=.1; Bad2.SteeringDeadzone=.9;
+    Bad2.SteeringSensitivity=9.; Bad2.SteeringCurve=.1; Bad2.SteeringDeadzone=.9; Bad2.BrakeGamma=9.0;
     Bad2.FfbGain=5.; Bad2.FfbDamping=-1.; Bad2.FfbRoadDetail=5.; Bad2.WheelRotationDeg=450;
     Bad2.DamageMode=static_cast<ETourDamageMode>(99);
     Bad2.Resolution=TEXT("Bogus"); Bad2.FpsCap=17; Bad2.AiSpeedCapKph=20;
@@ -518,6 +522,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         FMath::IsNearlyEqual(Bad2.TireVolume,1.)&&
         FMath::IsNearlyEqual(Bad2.WindVolume,0.)&&FMath::IsNearlyEqual(Bad2.MenuMusicVolume,1.)&&FMath::IsNearlyEqual(Bad2.SteeringSensitivity,1.5)&&
         FMath::IsNearlyEqual(Bad2.SteeringCurve,.6)&&FMath::IsNearlyEqual(Bad2.SteeringDeadzone,.3)&&
+        FMath::IsNearlyEqual(Bad2.BrakeGamma,2.2)&&
         FMath::IsNearlyEqual(Bad2.FfbGain,1.5)&&FMath::IsNearlyEqual(Bad2.FfbDamping,0.)&&
         FMath::IsNearlyEqual(Bad2.FfbRoadDetail,1.5)&&Bad2.DamageMode==ETourDamageMode::Light&&
         Bad2.WheelRotationDeg==540&&

@@ -368,8 +368,11 @@ double ApplyPedalCurve(double Raw,double Exponent,double Deadzone)
     const double X=Clamp(Raw,0.,1.);
     const double Dead=Clamp(Deadzone,0.,MaxPedalDeadzone);
     if (X<=Dead) return 0.;
+    const double Exp=Clamp(Exponent,MinCurveExponent,MaxCurveExponent);
+    // Strict 0-ULP identity when BrakeGamma == 1.0 and no deadzone.
+    if (Dead<=0. && FMath::IsNearlyEqual(Exp,1.,1.e-12)) return X;
     const double Normalized=(X-Dead)/FMath::Max(EpsilonSmall,1.-Dead);
-    return Clamp(FMath::Pow(Normalized,Clamp(Exponent,MinCurveExponent,MaxCurveExponent)),0.,1.);
+    return Clamp(FMath::Pow(Normalized,Exp),0.,1.);
 }
 
 double StepSteer(FSteerState& S,double TargetRad,double Dt,bool bDigital,const FInputFilter& F)

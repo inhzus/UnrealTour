@@ -105,7 +105,7 @@ inline constexpr FPackagePresetRow PackagePresets[3] = {
         Constants::DefaultPadMassKg, Constants::DefaultPadSpecificHeatJPerKgK,
         6, 0.019, 0.1425, 0.97, 1.0,
         0.180, 0.080, 0.032, 0.30, 0.58, Constants::DefaultPadMassKg, 4, 0.019, 0.135, 1.0,
-        150.0, 0.86, 0.643, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
+        150.0, 0.86, Constants::RoadDefaultFrontShare, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
         0.03, Constants::DefaultPedalExponent, Constants::DefaultAttackTauS, Constants::DefaultReleaseTauS, true,
         230.0, 155.0, 150.0, 0.30, Constants::DefaultFluidMassKg,
         0.0, 0.0, 0.9, 0.75
@@ -117,7 +117,7 @@ inline constexpr FPackagePresetRow PackagePresets[3] = {
         Constants::DefaultPadMassKg, Constants::DefaultPadSpecificHeatJPerKgK,
         6, 0.019, 0.1515, 0.97, 1.0,
         0.195, 0.085, 0.032, 0.40, 0.58, Constants::DefaultPadMassKg, 4, 0.019, 0.14625, 1.0,
-        155.0, 0.865, 0.643, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
+        155.0, 0.865, Constants::RoadDefaultFrontShare, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
         0.04, Constants::DefaultPedalExponent, Constants::DefaultAttackTauS, Constants::DefaultReleaseTauS, true,
         230.0, 155.0, 150.0, 0.28, Constants::DefaultFluidMassKg,
         5000.0, 2000.0, 0.95, 0.8
@@ -129,7 +129,7 @@ inline constexpr FPackagePresetRow PackagePresets[3] = {
         0.78, 1450.0,
         6, 0.024, 0.15375, 0.97, 1.15,
         0.195, 0.080, 0.040, 0.46, 0.58, 0.64, 4, 0.024, 0.14625, 0.90,
-        150.0, 0.82, 0.668, 0.55, 0.76,
+        150.0, 0.82, Constants::DefaultFrontShare, Constants::DefaultEbdMinShare, Constants::DefaultEbdMaxShare,
         0.035, 0.94, 0.020, 0.030, true,
         340.0, 290.0, 290.0, 0.22, 0.60,
         4200.0, 2500.0, 1.10, 0.90

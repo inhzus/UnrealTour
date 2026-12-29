@@ -1,4 +1,5 @@
 #include "TourBrakeModes.h"
+#include "TourSteering.h"
 
 namespace TourBrakeModes
 {
@@ -261,9 +262,10 @@ double FAutoBrakeState::Limit()
 
 double GamepadBrakeCurve(double Raw, double Deadzone, double Exponent)
 {
+    // Converged onto TourSteering::ApplyPedalCurve single source of truth (0-ULP bit-exact).
     const double Dead = FMath::Clamp(FiniteOr(Deadzone, Constants::GamepadDefaultDeadzone), 0., Constants::GamepadMaxDeadzone);
-    const double X = FMath::Clamp((FiniteOr(Raw, 0.) - Dead) / FMath::Max(Constants::GamepadMinActiveSpan, 1. - Dead), 0., 1.);
-    return FMath::Clamp(FMath::Pow(X, FMath::Clamp(FiniteOr(Exponent, Constants::GamepadDefaultExponent), .5, Constants::GamepadMaxExponent)), 0., 1.);
+    const double Exp = FMath::Clamp(FiniteOr(Exponent, Constants::GamepadDefaultExponent), .5, Constants::GamepadMaxExponent);
+    return TourSteering::ApplyPedalCurve(Raw, Exp, Dead);
 }
 
 double KeyboardBrakeStep(double Current, double Target, double Dt, double AttackPerS,

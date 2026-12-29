@@ -26,7 +26,7 @@ int32 SurfaceIndex(ESurface Surface)
 
 double CamberGripFactor(double CamberRad, const FParams& P)
 {
-    const double Ref = FMath::Max(P.CamberRefRad, 1.0e-6);
+    const double Ref = FMath::Max(P.CamberRefRad, Constants::MinCamberRefRad);
     const double Ratio = FMath::Min(FMath::Abs(CamberRad) / Ref, Constants::CamberRatioMax);
     const double Loss = FMath::Max(0.0, P.CamberGripLoss) * Ratio * Ratio;
     return FMath::Clamp(1.0 - Loss, Constants::CamberGripMinScale, 1.0);
@@ -53,12 +53,13 @@ FOutputs EvaluateInternal(const FInputs& In, const FParams& P, ECombinedMode Mod
 
     const double Load = In.LoadN;
     const double Speed = In.ForwardSpeed;
-    const double PeakRatio = FMath::Max(P.PeakSlipRatio, 1.0e-5);
-    const double PeakAngle = FMath::Max(P.PeakSlipAngle, 1.0e-5);
+    const double PeakRatio = FMath::Max(P.PeakSlipRatio, Constants::MinSlipShapeParam);
+    const double PeakAngle = FMath::Max(P.PeakSlipAngle, Constants::MinSlipShapeParam);
 
-    const double Kappa = FMath::Clamp(In.SlipRatio, -FMath::Max(P.MaxSlipRatio, 1.0e-3), FMath::Max(P.MaxSlipRatio, 1.0e-3));
-    const double Alpha = FMath::Clamp(In.SlipAngle - In.SteerRad - In.ToeRad,
-        -FMath::Max(P.MaxSlipAngleRad, 1.0e-3), FMath::Max(P.MaxSlipAngleRad, 1.0e-3));
+    const double MaxKappa = FMath::Max(P.MaxSlipRatio, Constants::MinSlipClampParam);
+    const double MaxAlpha = FMath::Max(P.MaxSlipAngleRad, Constants::MinSlipClampParam);
+    const double Kappa = FMath::Clamp(In.SlipRatio, -MaxKappa, MaxKappa);
+    const double Alpha = FMath::Clamp(In.SlipAngle - In.SteerRad - In.ToeRad, -MaxAlpha, MaxAlpha);
     const double Camber = FMath::Clamp(In.CamberRad, -Constants::CamberEvalClampRad, Constants::CamberEvalClampRad);
 
     const double MuSurface = SurfaceMu(In.Surface, In.Wetness, P);
@@ -97,7 +98,7 @@ FOutputs EvaluateInternal(const FInputs& In, const FParams& P, ECombinedMode Mod
         // slip angle. Force magnitude follows SlipShape(rho) and points along
         // the slip vector, giving natural combined-slip trade-off.
         const double TanAlpha = FMath::Tan(Alpha);
-        const double TanPeak = FMath::Max(FMath::Tan(PeakAngle), 1.0e-5);
+        const double TanPeak = FMath::Max(FMath::Tan(PeakAngle), Constants::MinSlipShapeParam);
         const double Sx = Kappa / PeakRatio;
         const double Sy = -TanAlpha / TanPeak;
         Rho = Hypot(Sx, Sy);
@@ -158,7 +159,7 @@ FOutputs EvaluateInternal(const FInputs& In, const FParams& P, ECombinedMode Mod
 
     // Slip power is the frictional dissipation that heats the tire. The low
     // speed floor gives a finite slip velocity at standstill wheelspin.
-    const double Veff = FMath::Max(FMath::Abs(Speed), FMath::Max(P.SlipSpeedFloorMps, 0.1));
+    const double Veff = FMath::Max(FMath::Abs(Speed), FMath::Max(P.SlipSpeedFloorMps, Constants::MinSpeedDenomFloorMps));
     const double VLong = Kappa * Veff;
     const double VLat = FMath::Tan(FMath::Clamp(Alpha, -Constants::SlipPowerTanClampRad, Constants::SlipPowerTanClampRad)) * Veff;
     const double Power = FMath::Abs(O.Fx * VLong) + FMath::Abs(O.Fy * VLat);
@@ -171,11 +172,11 @@ void UpdateRelaxation(FTireState& State, const FInputs& In, const FParams& P, do
     if (!FMath::IsFinite(Dt) || !(Dt > 0.0)) return;
     const int32 Surf = SurfaceIndex(In.Surface);
     const double RelaxScale = P.SurfaceRelaxScale[Surf] > 0.0 ? P.SurfaceRelaxScale[Surf] : 1.0;
-    const double Speed = FMath::Max(FMath::Abs(FiniteOr(In.ForwardSpeed, 0.0)), FMath::Max(P.LowSpeedFloorMps, 0.1));
-    const double TauK = FMath::Max(1.0e-6, FMath::Max(P.RelaxLongM, 0.0) * RelaxScale / Speed);
-    const double TauA = FMath::Max(1.0e-6, FMath::Max(P.RelaxLatM, 0.0) * RelaxScale / Speed);
-    const double MaxK = FMath::Max(P.MaxSlipRatio, 1.0e-3);
-    const double MaxA = FMath::Max(P.MaxSlipAngleRad, 1.0e-3);
+    const double Speed = FMath::Max(FMath::Abs(FiniteOr(In.ForwardSpeed, 0.0)), FMath::Max(P.LowSpeedFloorMps, Constants::MinSpeedDenomFloorMps));
+    const double TauK = FMath::Max(Constants::MinRelaxTauS, FMath::Max(P.RelaxLongM, 0.0) * RelaxScale / Speed);
+    const double TauA = FMath::Max(Constants::MinRelaxTauS, FMath::Max(P.RelaxLatM, 0.0) * RelaxScale / Speed);
+    const double MaxK = FMath::Max(P.MaxSlipRatio, Constants::MinSlipClampParam);
+    const double MaxA = FMath::Max(P.MaxSlipAngleRad, Constants::MinSlipClampParam);
     const double TargetK = FMath::Clamp(FiniteOr(In.SlipRatio, 0.0), -MaxK, MaxK);
     const double TargetA = FMath::Clamp(FiniteOr(In.SlipAngle, 0.0), -MaxA, MaxA);
 
@@ -343,7 +344,7 @@ double SlipShape(double R, const FParams& P)
         const double T = 1.0 - R;
         return 1.0 - T * T * T;
     }
-    const double Width = FMath::Max(P.SlideWidth, 1.0e-5);
+    const double Width = FMath::Max(P.SlideWidth, Constants::MinSlipShapeParam);
     const double Z = (R - 1.0) / Width;
     return P.SlideGrip + (1.0 - P.SlideGrip) / (1.0 + Z * Z);
 }
@@ -371,12 +372,58 @@ double ThermalGripScale(double TempC, const FParams& P)
     return FMath::Clamp(FMath::Lerp(1.0, P.HotGrip, T), P.HotGrip, 1.0);
 }
 
+double EvaluateThreePhaseGt3WearFactor(double Wear, double WearGripLoss)
+{
+    const double W = FMath::Clamp(FiniteOr(Wear, 0.0), 0.0, 1.0);
+    if (W <= Constants::Gt3WearPhase1End)
+    {
+        return 1.0;
+    }
+    const double Loss = FMath::Max(0.0, FiniteOr(WearGripLoss, Constants::DefaultWearGripLoss));
+    const double EndGrip = FMath::Clamp(1.0 - Loss, Constants::MinWearGripFloor, 1.0);
+    const double PlateauEndGrip = FMath::Max(EndGrip, Constants::Gt3WearPhase2EndGrip);
+    const double Phase2Span = Constants::Gt3WearPhase2End - Constants::Gt3WearPhase1End;
+    if (W <= Constants::Gt3WearPhase2End)
+    {
+        const double T = (W - Constants::Gt3WearPhase1End) / Phase2Span;
+        return FMath::Lerp(1.0, PlateauEndGrip, T);
+    }
+    // Phase III [0.65, 1.00]: C1 cubic Hermite matching Phase II slope at Wear = 0.65
+    // and landing smoothly at EndGrip (0.750 for default 0.25 WearGripLoss) with zero slope at Wear = 1.0.
+    const double Phase3Span = 1.0 - Constants::Gt3WearPhase2End;
+    const double U = FMath::Clamp((W - Constants::Gt3WearPhase2End) / Phase3Span, 0.0, 1.0);
+    const double Drop = PlateauEndGrip - EndGrip;
+    const double Phase2Slope = (PlateauEndGrip - 1.0) / Phase2Span;
+    const double M0 = FMath::Clamp(Phase2Slope * Phase3Span, -3.0 * Drop, 0.0);
+    const double U2 = U * U;
+    const double U3 = U2 * U;
+    const double H00 = 2.0 * U3 - 3.0 * U2 + 1.0;
+    const double H10 = U3 - 2.0 * U2 + U;
+    const double H01 = -2.0 * U3 + 3.0 * U2;
+    return FMath::Clamp(H00 * PlateauEndGrip + H10 * M0 + H01 * EndGrip, EndGrip, PlateauEndGrip);
+}
+
+double EvaluateGt3DheOverheatWearMult(double TreadC, double MaxMult)
+{
+    const double SafeMax = FMath::Max(1.0, FiniteOr(MaxMult, Constants::Gt3DheOverheatWearMaxMult));
+    if (!FMath::IsFinite(TreadC) || TreadC <= Constants::Gt3DheOverheatWearStartC || SafeMax <= 1.0)
+    {
+        return 1.0;
+    }
+    const double SpanC = FMath::Max(1.0, Constants::Gt3DheOverheatWearFullC - Constants::Gt3DheOverheatWearStartC);
+    const double Frac = FMath::Clamp((TreadC - Constants::Gt3DheOverheatWearStartC) / SpanC, 0.0, 1.0);
+    return FMath::Lerp(1.0, SafeMax, Frac);
+}
+
 double WearGripScale(const FTireState& State, const FParams& P)
 {
     const double Wear = FMath::Clamp(FiniteOr(State.Wear, 0.0), 0.0, 1.0);
     const double Grain = FMath::Clamp(FiniteOr(State.Grain, 0.0), 0.0, 1.0);
     const double Cycles = double(FMath::Max(0, State.HeatCycles));
-    const double Factor = 1.0 - FMath::Max(0.0, P.WearGripLoss) * Wear
+    const double BaseWearFactor = P.bUseThreePhaseGt3WearCurve
+        ? EvaluateThreePhaseGt3WearFactor(Wear, P.WearGripLoss)
+        : (1.0 - FMath::Max(0.0, P.WearGripLoss) * Wear);
+    const double Factor = BaseWearFactor
         - FMath::Max(0.0, P.GrainGripLoss) * Grain
         - FMath::Max(0.0, P.HeatCycleGripLoss) * Cycles;
     return FMath::Clamp(Factor, FMath::Clamp(P.MinWearGripScale, Constants::MinWearGripFloor, 1.0), 1.0);
@@ -418,7 +465,7 @@ void InitWheelState(FWheelDynamicsState& State, const FParams& P, double SpeedMp
 {
     State = FWheelDynamicsState{};
     InitState(State.Tire, P);
-    if (RadiusM > 1.0e-3 && FMath::IsFinite(SpeedMps))
+    if (RadiusM > Constants::MinValidRadiusM && FMath::IsFinite(SpeedMps))
         State.Omega = SpeedMps / RadiusM;
     else
         State.Omega = 0.0;
@@ -492,8 +539,17 @@ void StepConditionOnly(FTireState& State, double SlipPowerW, double EffectiveTre
 
     const double Power = FMath::Max(0.0, FiniteOr(SlipPowerW, 0.0));
     const double Tt = FMath::Clamp(FiniteOr(EffectiveTreadC, P.OptimalTempC), P.MinTreadC, P.MaxTreadC);
-    const double WearMult = FMath::Max(0.0, FiniteOr(WearRateMultiplier, 1.0));
-    const double EffWearRatePerMJ = FMath::Max(0.0, P.WearRatePerMJ) * WearMult;
+    const double RawWearMult = FMath::Max(0.0, FiniteOr(WearRateMultiplier, 1.0));
+    double EffWearMult = RawWearMult;
+    if (P.bUseThreePhaseGt3WearCurve && RawWearMult > 0.0)
+    {
+        // Smooth C0 linear overheat wear ramp for dry Pirelli DHE above 108 C -> 130 C (1.0x -> 2.4x; 2.08x at 125 C).
+        const double PeakMult = (RawWearMult > Constants::OverheatMultActiveThreshold)
+            ? RawWearMult
+            : Constants::Gt3DheOverheatWearMaxMult;
+        EffWearMult = EvaluateGt3DheOverheatWearMult(Tt, PeakMult);
+    }
+    const double EffWearRatePerMJ = FMath::Max(0.0, P.WearRatePerMJ) * EffWearMult;
 
     const double EnergyJ = Power * Dt;
     State.AccumulatedSlipEnergyJ += EnergyJ;
@@ -538,7 +594,7 @@ void CombinedForcesRequest(double GripN, double Qy, double FxRequest,
     }
     const double Sign = FxRequest >= 0.0 ? 1.0 : -1.0;
     const double Target = FMath::Abs(FxRequest);
-    if (FMath::Abs(Qy) < 1.0e-9)
+    if (FMath::Abs(Qy) < Constants::ZeroSlipEps)
     {
         const double Y = FMath::Clamp(Target / GripN, 0.0, 1.0);
         G = Y;
@@ -552,7 +608,7 @@ void CombinedForcesRequest(double GripN, double Qy, double FxRequest,
     const double MagFx = FMath::Min(Target, Cap);
     Fx = Sign * MagFx;
     Fy = GripN * S * SignOf(Qy);
-    Qx = Sign * MagFx / FMath::Max(1.0e-9, GripN);
+    Qx = Sign * MagFx / FMath::Max(Constants::ZeroSlipEps, GripN);
     G = FMath::Sqrt(Fx * Fx + Fy * Fy) / GripN;
 }
 
@@ -561,7 +617,7 @@ FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double Radius
     const FParams& P, ECombinedMode Mode, double Dt)
 {
     FOutputs Zero;
-    if (!FMath::IsFinite(Dt) || !(Dt > 0.0) || !FMath::IsFinite(RadiusM) || RadiusM <= 1.0e-3)
+    if (!FMath::IsFinite(Dt) || !(Dt > 0.0) || !FMath::IsFinite(RadiusM) || RadiusM <= Constants::MinValidRadiusM)
         return Zero;
     const double Radius = FMath::Clamp(RadiusM, Constants::WheelMinRadiusM, Constants::WheelMaxRadiusM);
     const double Inertia = FMath::Max(
@@ -569,7 +625,8 @@ FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double Radius
     const double Drive = FiniteOr(DriveTorqueNm, 0.0);
     const double Brake = FMath::Max(0.0, FiniteOr(BrakeTorqueNm, 0.0));
     const double V = FiniteOr(In.ForwardSpeed, 0.0);
-    const double Denom = FMath::Max(FMath::Abs(V), FMath::Max(P.SlipSpeedFloorMps, 0.1));
+    const double Denom = FMath::Max(FMath::Abs(V), FMath::Max(P.SlipSpeedFloorMps, Constants::MinSpeedDenomFloorMps));
+    const double MaxKappa = FMath::Max(P.MaxSlipRatio, Constants::MinSlipClampParam);
 
     double Omega = FiniteOr(State.Omega, 0.0);
     const double StartOmega = Omega;
@@ -582,20 +639,19 @@ FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double Radius
 
     for (int32 K = 0; K < SubSteps; ++K)
     {
-        const double X = FMath::Clamp((Omega * Radius - V) / Denom,
-            -FMath::Max(P.MaxSlipRatio, 1.0e-3), FMath::Max(P.MaxSlipRatio, 1.0e-3));
+        const double X = FMath::Clamp((Omega * Radius - V) / Denom, -MaxKappa, MaxKappa);
         SubIn.SlipRatio = X;
         FOutputs Force = EvaluateStateful(State.Tire, SubIn, P, Mode, H);
         const double Fx = FMath::IsFinite(Force.Fx) ? Force.Fx : 0.0;
         // Brake torque always opposes wheel rotation; at zero speed it holds
         // the wheel against forward rotation.
-        const double BrakeDir = Omega < -1.0e-6 ? -1.0 : 1.0;
+        const double BrakeDir = Omega < -Constants::BrakeOmegaSignEpsRadS ? -1.0 : 1.0;
         const double RollingTorque = -SignOf(Omega) * FMath::Abs(Force.RollingResistanceN) * Radius;
         const double NetTorque = Drive - BrakeDir * Brake - Fx * Radius + RollingTorque;
         // Backward-Euler damping of the rising tire slope keeps the stiff
         // wheel/tire pair stable even at 30 Hz outer steps.
         const double KLong = FMath::Max(0.0, Force.LongitudinalStiffnessNPerKappa);
-        const double Slope = FMath::Abs(X) <= FMath::Max(P.PeakSlipRatio, 1.0e-4) * Constants::WheelSlopeBandMult
+        const double Slope = FMath::Abs(X) <= FMath::Max(P.PeakSlipRatio, Constants::MinSlopePeakRatio) * Constants::WheelSlopeBandMult
             ? (KLong / Denom)
             : 0.0;
         const double Damp = FMath::Max(Constants::WheelMinDampingFactor, 1.0 + (H / Inertia) * Radius * Radius * Slope);
@@ -606,7 +662,7 @@ FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double Radius
             Candidate = 0.0;
             State.bLocked = true;
         }
-        else if (FMath::Abs(Candidate) > 1.0e-9)
+        else if (FMath::Abs(Candidate) > Constants::ZeroSlipEps)
         {
             State.bLocked = false;
         }
@@ -616,8 +672,7 @@ FOutputs StepWheel(FWheelDynamicsState& State, double InertiaKgM2, double Radius
     State.Omega = Omega;
     State.WheelAngleRad += Omega * Dt;
 
-    const double KFinal = FMath::Clamp((Omega * Radius - V) / Denom,
-        -FMath::Max(P.MaxSlipRatio, 1.0e-3), FMath::Max(P.MaxSlipRatio, 1.0e-3));
+    const double KFinal = FMath::Clamp((Omega * Radius - V) / Denom, -MaxKappa, MaxKappa);
     FInputs FinalIn = In;
     FinalIn.SlipRatio = KFinal;
     FOutputs Out = EvaluateSteadyWithState(State.Tire, FinalIn, P, Mode);

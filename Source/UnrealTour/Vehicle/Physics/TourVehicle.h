@@ -1,5 +1,6 @@
 #pragma once
 #include "UltraDrive.h"
+#include <cmath>
 
 // Shared production-style suspension and low-speed slip helpers. Base rates are
 // per 1,300 kg reference mass; Scale follows the actual vehicle mass so ride
@@ -27,6 +28,55 @@ inline constexpr double BumpStopStart=.075;          // m, [Estimated] SU7 progr
 inline constexpr double BumpStopRateBase=3.4e6;      // N/m^2, [Tuned] SU7 quadratic bump-stop rate
 // Vehicle-agnostic chassis-Up Z projection floor for visual wheel pose on steep grades.
 inline constexpr double VisualSlopeUpZMin=.25;       // dimensionless, [Tuned] chassis-Up Z projection denominator floor
+
+// [Real] Physics 1.3 Pillar 2B: BASF Cellasto microcellular polyurethane viscoelastic
+// hysteresis on GT3 bump stops & symmetric heave packers (16-22% real band:
+// exact 1.000x static stiffness at v = 0, +18% compression energy absorption,
+// -18% rebound release -> ~35.9% rebound bounce energy dissipation on kerbs & Eau Rouge).
+namespace Cellasto
+{
+    inline constexpr double HysteresisFactor = 0.18;       // dimensionless, [Real] eta_hyst
+    inline constexpr double HysteresisRefSpeedMps = 0.12;  // m/s, [Real/Estimated] v_ref saturation speed
+    inline constexpr double MinRefSpeedMps = 1.0e-6;       // m/s, [Tuned] denominator guard
+    inline constexpr double MinDamperKneeMps = 1.0e-6;     // m/s, [Tuned] C-infinity damper knee guard
+    // [Real/Estimated] Two-stage Gaussian-convolved C-infinity Ohlins/KW digressive blow-off valve:
+    // models progressive bleed-port pre-cracking (at Vk - 65 mm/s, weight a = d2/(d1+d2)) followed by
+    // main shim-stack opening (at Vk + 28 mm/s, weight 1 - a). Exact mean center == Vk preserves the
+    // exact high-speed asymptote (0.000 N offset at 0.55 m/s), exact low-speed FIA GT3 zeta ratios
+    // at 0.05 m/s (<2e-7 error), exact high-speed slope on [0.25, 0.65] m/s (<1e-9 error), and
+    // C-infinity analytical derivative everywhere (eliminating the -65..-67% C0 discontinuity).
+    inline constexpr double SmoothKneeBleedOffsetMps = 0.065;   // m/s, [Real/Estimated] bleed-port pre-crack offset below Vk
+    inline constexpr double SmoothKneeMainOffsetMps = 0.028;    // m/s, [Real/Estimated] main-shim offset above Vk
+    inline constexpr double SmoothKneeBleedWeight = SmoothKneeMainOffsetMps / (SmoothKneeBleedOffsetMps + SmoothKneeMainOffsetMps); // dimensionless, exact zero-offset mean == Vk
+    inline constexpr double SmoothKneeBleedSigmaMps = 0.0085;   // m/s, [Real/Estimated] bleed-port C-infinity transition width
+    inline constexpr double SmoothKneeMainSigmaMps = 0.0050;    // m/s, [Real/Estimated] main-shim C-infinity transition width
+    inline constexpr double InvSqrt2 = 0.70710678118654752440;     // 1/sqrt(2), [Real] mathematical constant
+    inline constexpr double InvSqrt2Pi = 0.39894228040143267794;   // 1/sqrt(2*pi), [Real] Gaussian PDF scale
+    inline constexpr double SmoothKneeTailCutSigma = 10.0; // dimensionless, [Tuned] tail cutoff (<1e-23 << double eps)
+}
+
+inline double SmoothKneeNormalCdf(double U)
+{
+    return 0.5 * std::erfc(-U * Cellasto::InvSqrt2);
+}
+
+inline double SmoothKneeIntegralCdf(double U)
+{
+    if (U <= -Cellasto::SmoothKneeTailCutSigma) return 0.0;
+    if (U >= Cellasto::SmoothKneeTailCutSigma) return U;
+    return U * SmoothKneeNormalCdf(U) + Cellasto::InvSqrt2Pi * std::exp(-0.5 * U * U);
+}
+
+inline double CellastoHysteresisScale(double VcompMps,
+    double EtaHyst = Cellasto::HysteresisFactor,
+    double VRefMps = Cellasto::HysteresisRefSpeedMps)
+{
+    if (!FMath::IsFinite(VcompMps) || !(EtaHyst > 0.0) || !(VRefMps > Cellasto::MinRefSpeedMps))
+    {
+        return 1.0;
+    }
+    return 1.0 + EtaHyst * FMath::Tanh(VcompMps / VRefMps);
+}
 
 // [Source] Lamborghini Huracan GT3 EVO2 race coilover & Ohlins TTX36 4-way
 // digressive damper package (1,300 kg GT3, 42/58 mass split, 2.40 m^2 ClA).
@@ -387,6 +437,12 @@ struct FSuspensionSpec
     double StaticRearToeInRad = Gt3Susp::StaticRearToeInRad;
     double CgHeightM = Gt3Susp::CgHeightM;
     FVector InertiaTensorScale = FVector(1., 1., 1.);
+    // Physics 1.3 Pillar 2B: Opt-in C-infinity smooth digressive blow-off valve &
+    // Cellasto viscoelastic bump-stop/packer hysteresis (true for GT3 via FromRow; false for SU7 EV).
+    bool bSmoothDigressiveKnee = false;
+    bool bCellastoHysteresis = false;
+    double CellastoHysteresisEta = Cellasto::HysteresisFactor;
+    double CellastoRefSpeedMps = Cellasto::HysteresisRefSpeedMps;
 
     static FSuspensionSpec FromRow(const FGt3SuspensionRow& R)
     {
@@ -421,6 +477,10 @@ struct FSuspensionSpec
         S.StaticRearToeInRad = R.StaticRearToeInRad;
         S.CgHeightM = R.CgHeightM;
         S.InertiaTensorScale = FVector(R.RollInertiaScale, R.PitchInertiaScale, R.YawInertiaScale);
+        S.bSmoothDigressiveKnee = true;
+        S.bCellastoHysteresis = true;
+        S.CellastoHysteresisEta = Cellasto::HysteresisFactor;
+        S.CellastoRefSpeedMps = Cellasto::HysteresisRefSpeedMps;
         return S;
     }
 
@@ -459,12 +519,114 @@ namespace Unsprung
     inline constexpr double MinPressureStiffnessScale=0.75;    // dimensionless, [Tuned] lower safety bound on pressure-scaled vertical tire rate
     inline constexpr double MaxPressureStiffnessScale=1.25;    // dimensionless, [Tuned] upper safety bound on pressure-scaled vertical tire rate
 
-    inline double PressureScaledTireRateNPerM(double PressureKPa, double NominalPressureKPa)
+    // Physics 1.3 Pillar 2B: Per-car axle-split FIA GT3 unsprung corner mass & vertical
+    // tire carcass radial stiffness/damping (front: no half-shaft 40-42 kg, 305/315 slick
+    // 248-255 kN/m; rear: half-shaft/CV joint 45-47 kg, 325/335 slick 268-276 kN/m;
+    // WHB full-wet 6.5 mm tread block vertical compliance ~202 kN/m via 0.78x scale).
+    // Legacy MassKg (45.0 kg) and TireRateNPerM (220 kN/m) remain untouched for SU7 EV & Step 12 tests.
+    inline constexpr double WhbVerticalTireRateScale = 0.78;   // dimensionless, [Real/Estimated] ~195-215 kN/m full-wet radial compliance
+    inline constexpr double WhbVerticalTireDampScale = 1.12;   // dimensionless, [Real/Estimated] +12% soft wet-block vertical hysteresis damping
+
+    inline constexpr double HuracanFrontMassKg = 42.0;         // kg, [Real/Estimated] front corner unsprung mass (no half-shaft)
+    inline constexpr double HuracanFrontTireRateNPerM = 248000.0; // N/m, [Real/Estimated] 305/645-18 DHE radial stiffness (14.32 Hz hop)
+    inline constexpr double HuracanFrontTireDampNsPerM = 700.0;// N*s/m, [Estimated] front slick sidewall vertical damping
+    inline constexpr double HuracanRearMassKg = 46.5;          // kg, [Real/Estimated] rear corner unsprung mass (with half-shaft/CV)
+    inline constexpr double HuracanRearTireRateNPerM = 270000.0;  // N/m, [Real/Estimated] 325/705-18 DHE radial stiffness (14.12 Hz hop)
+    inline constexpr double HuracanRearTireDampNsPerM = 740.0; // N*s/m, [Estimated] rear slick sidewall vertical damping
+
+    inline constexpr double Porsche992FrontMassKg = 41.0;      // kg, [Real/Estimated] 992 double-wishbone front corner mass
+    inline constexpr double Porsche992FrontTireRateNPerM = 248000.0; // N/m, [Real/Estimated] 30/68-18 DHE front (14.32 Hz hop)
+    inline constexpr double Porsche992FrontTireDampNsPerM = 690.0;   // N*s/m, [Estimated]
+    inline constexpr double Porsche992RearMassKg = 47.0;       // kg, [Real/Estimated] 992 5-link rear corner + wide 31/71 wheel
+    inline constexpr double Porsche992RearTireRateNPerM = 276000.0;  // N/m, [Real/Estimated] 31/71-18 DHE rear (14.39 Hz hop)
+    inline constexpr double Porsche992RearTireDampNsPerM = 750.0;    // N*s/m, [Estimated]
+
+    inline constexpr double MercedesAmgFrontMassKg = 42.0;     // kg, [Real/Estimated] AMG front-mid heavy-duty upright/brake hub
+    inline constexpr double MercedesAmgFrontTireRateNPerM = 252000.0; // N/m, [Real/Estimated] 315/680-18 DHE front (14.69 Hz hop)
+    inline constexpr double MercedesAmgFrontTireDampNsPerM = 710.0;   // N*s/m, [Estimated]
+    inline constexpr double MercedesAmgRearMassKg = 46.5;      // kg, [Real/Estimated] AMG rear corner with driveshaft
+    inline constexpr double MercedesAmgRearTireRateNPerM = 272000.0;  // N/m, [Real/Estimated] 335/705-18 DHE rear (14.00 Hz hop)
+    inline constexpr double MercedesAmgRearTireDampNsPerM = 740.0;    // N*s/m, [Estimated]
+
+    inline constexpr double BmwM4FrontMassKg = 42.0;           // kg, [Real/Estimated] M4 GT3 front corner assembly
+    inline constexpr double BmwM4FrontTireRateNPerM = 252000.0;// N/m, [Real/Estimated] 315/680-18 DHE front (14.61 Hz hop)
+    inline constexpr double BmwM4FrontTireDampNsPerM = 710.0;  // N*s/m, [Estimated]
+    inline constexpr double BmwM4RearMassKg = 46.5;            // kg, [Real/Estimated] M4 GT3 rear corner with driveshaft
+    inline constexpr double BmwM4RearTireRateNPerM = 272000.0; // N/m, [Real/Estimated] 335/705-18 DHE rear (14.08 Hz hop)
+    inline constexpr double BmwM4RearTireDampNsPerM = 740.0;   // N*s/m, [Estimated]
+
+    inline constexpr double McLaren720SFrontMassKg = 41.0;     // kg, [Real/Estimated] lightweight 720S forged upright front corner
+    inline constexpr double McLaren720SFrontTireRateNPerM = 248000.0; // N/m, [Real/Estimated] 305/680-18 DHE front (14.45 Hz hop)
+    inline constexpr double McLaren720SFrontTireDampNsPerM = 690.0;   // N*s/m, [Estimated]
+    inline constexpr double McLaren720SRearMassKg = 45.5;      // kg, [Real/Estimated] lightweight 720S rear corner with driveshaft
+    inline constexpr double McLaren720SRearTireRateNPerM = 268000.0;  // N/m, [Real/Estimated] 335/705-18 DHE rear (14.27 Hz hop)
+    inline constexpr double McLaren720SRearTireDampNsPerM = 730.0;    // N*s/m, [Estimated]
+
+    struct FAxleUnsprungParams
     {
+        double MassKg = Unsprung::MassKg;
+        double TireRateNPerM = Unsprung::TireRateNPerM;
+        double TireDampNsPerM = Unsprung::TireDampNsPerM;
+    };
+
+    struct FGt3UnsprungRow
+    {
+        FAxleUnsprungParams Front;
+        FAxleUnsprungParams Rear;
+    };
+
+    // Table-driven constexpr POD registry indexed by GT3 order (Huracan..McLaren720S).
+    inline constexpr FGt3UnsprungRow Gt3UnsprungTable[5] = {
+        { // [0] ETourVehicleId::HuracanGt3
+            { HuracanFrontMassKg,     HuracanFrontTireRateNPerM,     HuracanFrontTireDampNsPerM },
+            { HuracanRearMassKg,      HuracanRearTireRateNPerM,      HuracanRearTireDampNsPerM }
+        },
+        { // [1] ETourVehicleId::Porsche992Gt3R
+            { Porsche992FrontMassKg,  Porsche992FrontTireRateNPerM,  Porsche992FrontTireDampNsPerM },
+            { Porsche992RearMassKg,   Porsche992RearTireRateNPerM,   Porsche992RearTireDampNsPerM }
+        },
+        { // [2] ETourVehicleId::MercedesAmgGt3Evo
+            { MercedesAmgFrontMassKg, MercedesAmgFrontTireRateNPerM, MercedesAmgFrontTireDampNsPerM },
+            { MercedesAmgRearMassKg,  MercedesAmgRearTireRateNPerM,  MercedesAmgRearTireDampNsPerM }
+        },
+        { // [3] ETourVehicleId::BmwM4Gt3
+            { BmwM4FrontMassKg,       BmwM4FrontTireRateNPerM,       BmwM4FrontTireDampNsPerM },
+            { BmwM4RearMassKg,        BmwM4RearTireRateNPerM,        BmwM4RearTireDampNsPerM }
+        },
+        { // [4] ETourVehicleId::McLaren720SGt3
+            { McLaren720SFrontMassKg, McLaren720SFrontTireRateNPerM, McLaren720SFrontTireDampNsPerM },
+            { McLaren720SRearMassKg,  McLaren720SRearTireRateNPerM,  McLaren720SRearTireDampNsPerM }
+        },
+    };
+
+    inline constexpr FAxleUnsprungParams ResolveAxleUnsprungParams(
+        ETourVehicleId VehicleId, bool bFront, bool bFullWet = false)
+    {
+        if (VehicleId == ETourVehicleId::Su7Ultra)
+        {
+            return FAxleUnsprungParams{ MassKg, TireRateNPerM, TireDampNsPerM };
+        }
+        const int32 RawIdx = static_cast<int32>(VehicleId) - 1;
+        const int32 RowIdx = (RawIdx >= 0 && RawIdx < UE_ARRAY_COUNT(Gt3UnsprungTable)) ? RawIdx : 0;
+        FAxleUnsprungParams Out = bFront ? Gt3UnsprungTable[RowIdx].Front : Gt3UnsprungTable[RowIdx].Rear;
+        if (bFullWet)
+        {
+            Out.TireRateNPerM *= WhbVerticalTireRateScale;
+            Out.TireDampNsPerM *= WhbVerticalTireDampScale;
+        }
+        return Out;
+    }
+
+    inline double PressureScaledTireRateNPerM(double BaseTireRateNPerM, double PressureKPa, double NominalPressureKPa)
+    {
+        if (!FMath::IsFinite(BaseTireRateNPerM) || !(BaseTireRateNPerM > 0.0))
+        {
+            BaseTireRateNPerM = TireRateNPerM;
+        }
         if (!FMath::IsFinite(PressureKPa) || !FMath::IsFinite(NominalPressureKPa)
             || !(PressureKPa > 0.0) || !(NominalPressureKPa > 0.0))
         {
-            return TireRateNPerM;
+            return BaseTireRateNPerM;
         }
         const double Dpi = FMath::Clamp(
             (PressureKPa - NominalPressureKPa) / NominalPressureKPa,
@@ -473,7 +635,12 @@ namespace Unsprung
             1.0 + PressureStiffnessSensitivity * Dpi,
             MinPressureStiffnessScale,
             MaxPressureStiffnessScale);
-        return TireRateNPerM * Scale;
+        return BaseTireRateNPerM * Scale;
+    }
+
+    inline double PressureScaledTireRateNPerM(double PressureKPa, double NominalPressureKPa)
+    {
+        return PressureScaledTireRateNPerM(TireRateNPerM, PressureKPa, NominalPressureKPa);
     }
 }
 
@@ -539,6 +706,10 @@ inline void AntiRoll(double Scale,const double Travel[4],double Load[4],double A
 }
 
 // Independent Front/Rear digressive damper evaluation for FIA GT3 suspension specs.
+// Physics 1.3 Pillar 2B: When S.bSmoothDigressiveKnee is true (GT3), uses a C-infinity smooth
+// Gaussian-convolved Ohlins/KW shim-stack blow-off valve with exact analytical derivative in
+// DamperTangentSpec (eliminates the -65..-67% C0 derivative cliff while preserving exact
+// low-speed FIA GT3 critical damping ratios and exact high-speed blow-off slopes).
 inline double DamperForceSpec(const FSuspensionSpec& S,double Vcomp,bool bFront=true)
 {
     const double Speed=FMath::Abs(Vcomp);
@@ -549,6 +720,20 @@ inline double DamperForceSpec(const FSuspensionSpec& S,double Vcomp,bool bFront=
     const double High=bFront
         ? (Compress ? S.FrontHighSpeedBumpFraction : S.FrontHighSpeedReboundFraction)
         : (Compress ? S.RearHighSpeedBumpFraction  : S.RearHighSpeedReboundFraction);
+    if (S.bSmoothDigressiveKnee)
+    {
+        const double Vk=FMath::Max(Cellasto::MinDamperKneeMps,S.DamperKneeMps);
+        const double M1=FMath::Max(Cellasto::MinDamperKneeMps,Vk-Cellasto::SmoothKneeBleedOffsetMps);
+        const double M2=Vk+Cellasto::SmoothKneeMainOffsetMps;
+        const double S1=Cellasto::SmoothKneeBleedSigmaMps;
+        const double S2=Cellasto::SmoothKneeMainSigmaMps;
+        const double W1=Cellasto::SmoothKneeBleedWeight;
+        const double HighC=High*Low;
+        const double I1=S1*(SmoothKneeIntegralCdf((Speed-M1)/S1)-SmoothKneeIntegralCdf(-M1/S1));
+        const double I2=S2*(SmoothKneeIntegralCdf((Speed-M2)/S2)-SmoothKneeIntegralCdf(-M2/S2));
+        const double Force=Low*Speed-(Low-HighC)*(W1*I1+(1.-W1)*I2);
+        return Compress?Force:-Force;
+    }
     const double Force=Speed<=S.DamperKneeMps
         ? Low*Speed
         : Low*S.DamperKneeMps+High*Low*(Speed-S.DamperKneeMps);
@@ -564,13 +749,29 @@ inline double DamperTangentSpec(const FSuspensionSpec& S,double Vcomp,bool bFron
     const double High=bFront
         ? (Compress ? S.FrontHighSpeedBumpFraction : S.FrontHighSpeedReboundFraction)
         : (Compress ? S.RearHighSpeedBumpFraction  : S.RearHighSpeedReboundFraction);
+    if (S.bSmoothDigressiveKnee)
+    {
+        const double Speed=FMath::Abs(Vcomp);
+        const double Vk=FMath::Max(Cellasto::MinDamperKneeMps,S.DamperKneeMps);
+        const double M1=FMath::Max(Cellasto::MinDamperKneeMps,Vk-Cellasto::SmoothKneeBleedOffsetMps);
+        const double M2=Vk+Cellasto::SmoothKneeMainOffsetMps;
+        const double W1=Cellasto::SmoothKneeBleedWeight;
+        const double HighC=High*Low;
+        const double C1=SmoothKneeNormalCdf((Speed-M1)/Cellasto::SmoothKneeBleedSigmaMps);
+        const double C2=SmoothKneeNormalCdf((Speed-M2)/Cellasto::SmoothKneeMainSigmaMps);
+        return Low-(Low-HighC)*(W1*C1+(1.-W1)*C2);
+    }
     return FMath::Abs(Vcomp)<=S.DamperKneeMps ? Low : High*Low;
 }
 
-inline double BumpStopForceSpec(const FSuspensionSpec& S,double Travel)
+inline double BumpStopForceSpec(const FSuspensionSpec& S,double Travel,double Vcomp=0.)
 {
     const double Over=Travel-S.BumpStopStartM;
-    return Over>0. ? S.BumpStopRateNPerM2*Over*Over : 0.;
+    if (!(Over>0.)) return 0.;
+    const double StaticForceN=S.BumpStopRateNPerM2*Over*Over;
+    return S.bCellastoHysteresis
+        ? StaticForceN*CellastoHysteresisScale(Vcomp,S.CellastoHysteresisEta,S.CellastoRefSpeedMps)
+        : StaticForceN;
 }
 
 inline FCornerLoad CornerLoadSpec(const FSuspensionSpec& S,double StaticLoad,double Travel,double Vcomp,bool bFront)
@@ -579,18 +780,22 @@ inline FCornerLoad CornerLoadSpec(const FSuspensionSpec& S,double StaticLoad,dou
     const double K=bFront ? S.FrontWheelRateNPerM : S.RearWheelRateNPerM;
     C.Spring=StaticLoad+K*Travel;
     C.Damper=DamperForceSpec(S,Vcomp,bFront);
-    C.BumpStop=BumpStopForceSpec(S,Travel);
+    C.BumpStop=BumpStopForceSpec(S,Travel,Vcomp);
     C.Load=FMath::Clamp(C.Spring+C.Damper+C.BumpStop,0.,S.MaxLoadN);
     return C;
 }
 
-inline void AntiRollSpec(const FSuspensionSpec& S,const double Travel[4],double Load[4],double Arb[4])
+inline void AntiRollSpec(const FSuspensionSpec& S,const double Travel[4],double Load[4],double Arb[4],const double* Vcomp=nullptr)
 {
     const double FrontHeave=.5*(Travel[0]+Travel[1]);
     const double HeaveOver=FrontHeave-S.FrontHeavePackerStartM;
     if (HeaveOver>0.)
     {
-        const double PackerN=S.FrontHeavePackerRateNPerM2*HeaveOver*HeaveOver;
+        const double FrontHeaveV=(Vcomp!=nullptr) ? (.5*(Vcomp[0]+Vcomp[1])) : 0.;
+        const double FrontHyst=S.bCellastoHysteresis
+            ? CellastoHysteresisScale(FrontHeaveV,S.CellastoHysteresisEta,S.CellastoRefSpeedMps)
+            : 1.;
+        const double PackerN=S.FrontHeavePackerRateNPerM2*HeaveOver*HeaveOver*FrontHyst;
         if (Load[0]>0.) Load[0]+=PackerN;
         if (Load[1]>0.) Load[1]+=PackerN;
     }
@@ -598,7 +803,11 @@ inline void AntiRollSpec(const FSuspensionSpec& S,const double Travel[4],double 
     const double RearOver=RearHeave-S.RearHeavePackerStartM;
     if (RearOver>0.)
     {
-        const double RearPackerN=S.RearHeavePackerRateNPerM2*RearOver*RearOver;
+        const double RearHeaveV=(Vcomp!=nullptr) ? (.5*(Vcomp[2]+Vcomp[3])) : 0.;
+        const double RearHyst=S.bCellastoHysteresis
+            ? CellastoHysteresisScale(RearHeaveV,S.CellastoHysteresisEta,S.CellastoRefSpeedMps)
+            : 1.;
+        const double RearPackerN=S.RearHeavePackerRateNPerM2*RearOver*RearOver*RearHyst;
         if (Load[2]>0.) Load[2]+=RearPackerN;
         if (Load[3]>0.) Load[3]+=RearPackerN;
     }

@@ -70,6 +70,7 @@ namespace Constants
     inline constexpr double ThermalSubstepMaxDtS = 0.05;        // s, max 2-node thermal Euler substep (20 Hz)
     inline constexpr int32 ThermalMaxSubsteps = 256;            // dimensionless, substep ceiling
     inline constexpr double SentinelUnsetTempC = -500.0;        // C, threshold below which optional temp is unset
+    inline constexpr double DefaultUnsetTempC = -1000.0;        // C, default sentinel for optional brake/road temp inputs
     inline constexpr double JoulesPerMegajoule = 1.0e6;         // J/MJ, [Real] SI unit conversion
     inline constexpr double MinHotPressureRatio = 0.50;         // dimensionless, lower ideal-gas pressure clamp
     inline constexpr double MaxHotPressureRatio = 2.00;         // dimensionless, upper ideal-gas pressure clamp
@@ -78,12 +79,97 @@ namespace Constants
     inline constexpr double MinWearGripFloor = 0.05;            // dimensionless, minimum configurable wear floor
     inline constexpr double WheelMinRadiusM = 0.05;             // m, minimum physical wheel radius clamp
     inline constexpr double WheelMaxRadiusM = 2.00;             // m, maximum physical wheel radius clamp
+    inline constexpr double WheelDefaultRadiusM = 0.350;        // m, [Real] default wheel radius for InitWheelState
     inline constexpr double WheelDefaultInertiaKgM2 = 1.20;     // kg*m^2, fallback wheel spin inertia
     inline constexpr double WheelMinInertiaKgM2 = 1.0e-3;       // kg*m^2, inertia denominator floor
     inline constexpr double WheelMaxSubstepDtS = 1.0 / 960.0;   // s, 960 Hz wheel spin internal substep
     inline constexpr int32 WheelMaxSubsteps = 128;              // dimensionless, wheel spin substep ceiling
     inline constexpr double WheelSlopeBandMult = 1.05;          // dimensionless, rising-slope damping slip band
     inline constexpr double WheelMinDampingFactor = 0.25;       // dimensionless, backward-Euler damping floor
+
+    // [Tuned] Numerical denominator & tolerance floors (eliminates inline magic literals in TourTire.cpp).
+    inline constexpr double MinCamberRefRad = 1.0e-6;           // rad, floor on CamberRefRad
+    inline constexpr double MinSlipShapeParam = 1.0e-5;         // dimensionless, floor on PeakSlipRatio/PeakSlipAngle/SlideWidth
+    inline constexpr double MinSlipClampParam = 1.0e-3;         // dimensionless, floor on MaxSlipRatio/MaxSlipAngleRad
+    inline constexpr double MinSpeedDenomFloorMps = 0.1;        // m/s, floor on slip/relaxation speed floor
+    inline constexpr double MinRelaxTauS = 1.0e-6;              // s, minimum relaxation time constant
+    inline constexpr double MinValidRadiusM = 1.0e-3;           // m, minimum valid wheel radius in InitWheelState/StepWheel
+    inline constexpr double ZeroSlipEps = 1.0e-9;               // dimensionless, zero-slip / lockup tolerance
+    inline constexpr double BrakeOmegaSignEpsRadS = 1.0e-6;     // rad/s, reverse wheel-spin brake-direction threshold
+    inline constexpr double MinSlopePeakRatio = 1.0e-4;         // dimensionless, floor on PeakSlipRatio in wheel slope band
+    inline constexpr double OverheatMultActiveThreshold = 1.001;// dimensionless, threshold identifying active overheat multiplier
+
+    // [Real/Calibrated] Default Road/SU7 FParams & FTireState SI constants (preserves SU7 EV 0 ULP lock).
+    inline constexpr double DefaultDryMu = 1.22;                // dimensionless, [Real] RoadPS4S dry peak mu
+    inline constexpr double DefaultLoadRefN = 6000.0;           // N, [Real] nominal load sensitivity reference
+    inline constexpr double DefaultLoadSlope = 0.08;            // dimensionless, [Real] load sensitivity slope
+    inline constexpr double DefaultLoadClampMin = 0.72;         // dimensionless, [Tuned] lower load-sensitivity clamp
+    inline constexpr double DefaultLoadClampMax = 1.10;         // dimensionless, [Tuned] upper load-sensitivity clamp
+    inline constexpr double DefaultPeakSlipRatio = 0.10;        // dimensionless, [Real] peak longitudinal slip ratio
+    inline constexpr double DefaultPeakSlipAngleRad = 0.125;    // rad (~7.16 deg), [Real] peak lateral slip angle
+    inline constexpr double DefaultSlideGrip = 0.82;            // dimensionless, [Real] post-peak sliding plateau
+    inline constexpr double DefaultSlideWidth = 0.8;            // dimensionless, [Tuned] post-peak smooth fall-off width
+    inline constexpr double DefaultRelaxLongM = 0.08;           // m, [Real/Estimated] longitudinal relaxation length
+    inline constexpr double DefaultRelaxLatM = 0.40;            // m, [Real/Estimated] lateral relaxation length
+    inline constexpr double DefaultLowSpeedFloorMps = 3.0;      // m/s, [Tuned] relaxation denominator speed floor
+    inline constexpr double DefaultSlipSpeedFloorMps = 1.5;     // m/s, [Tuned] slip-ratio denominator speed floor
+    inline constexpr double DefaultMaxSlipRatio = 2.0;          // dimensionless, [Tuned] max longitudinal slip clamp
+    inline constexpr double DefaultMaxSlipAngleRad = 1.4;       // rad, [Tuned] max lateral slip clamp
+    inline constexpr double DefaultCamberStiffness = 0.75;      // dimensionless, [Estimated] camber thrust per rad
+    inline constexpr double DefaultCamberRefRad = 0.12;         // rad, [Estimated] camber grip-loss reference angle
+    inline constexpr double DefaultCamberGripLoss = 0.18;       // dimensionless, [Estimated] max lateral camber grip loss
+    inline constexpr double DefaultPneumaticTrailM = 0.045;     // m, [Real] zero-slip pneumatic trail
+    inline constexpr double DefaultOptimalTempC = 90.0;         // C, [Real] reference optimal tread temperature
+    inline constexpr double DefaultWindowLowC = 75.0;           // C, [Real] lower thermal grip window
+    inline constexpr double DefaultWindowHighC = 110.0;         // C, [Real] upper thermal grip window
+    inline constexpr double DefaultColdTempC = 20.0;            // C, [Real] cold reference temperature
+    inline constexpr double DefaultHotTempC = 150.0;            // C, [Real] severe overheat reference temperature
+    inline constexpr double DefaultColdGrip = 0.85;             // dimensionless, [Estimated] cold tire grip floor
+    inline constexpr double DefaultHotGrip = 0.82;              // dimensionless, [Estimated] overheated tire grip floor
+    inline constexpr double DefaultAmbientC = 25.0;             // C, [Real] ISA reference track ambient temperature
+    inline constexpr double DefaultTreadHeatCapJPerK = 12000.0; // J/K, [Estimated] bulk tread thermal capacitance
+    inline constexpr double DefaultCarcassHeatCapJPerK = 28000.0;// J/K, [Estimated] carcass thermal capacitance
+    inline constexpr double DefaultHeatFraction = 0.30;         // dimensionless, [Estimated] slip power into tread
+    inline constexpr double DefaultCarcassHeatFraction = 0.05;  // dimensionless, [Estimated] slip power into carcass
+    inline constexpr double DefaultCoolBaseWPerK = 12.0;        // W/K, [Estimated] base convective tread cooling
+    inline constexpr double DefaultCoolSpeedWPerKPerMps = 1.4;  // W/(K*m/s), [Estimated] speed convective tread cooling
+    inline constexpr double DefaultCarcassCoolWPerK = 4.0;      // W/K, [Estimated] base convective carcass cooling
+    inline constexpr double DefaultCarcassCoolSpeedWPerKPerMps = 0.25; // W/(K*m/s), [Estimated] speed carcass cooling
+    inline constexpr double DefaultTreadCarcassWPerK = 90.0;    // W/K, [Estimated] tread-to-carcass thermal conductance
+    inline constexpr double DefaultWetEvapCoolBaseWPerK = 12.0; // W/K, [Estimated] base wet evaporative cooling
+    inline constexpr double DefaultWetEvapCoolSpeedWPerKPerMps = 1.6; // W/(K*m/s), [Estimated] speed wet spray cooling
+    inline constexpr double DefaultGasRimHeatCapJPerK = 2800.0; // J/K, [Estimated] wheel rim + cavity air capacitance
+    inline constexpr double DefaultRimToCarcassWPerK = 12.0;    // W/K, [Estimated] rim/gas-to-carcass conductance
+    inline constexpr double DefaultRimCoolBaseWPerK = 1.5;      // W/K, [Estimated] wheel rim natural convection
+    inline constexpr double DefaultRimCoolSpeedWPerKPerMps = 0.09; // W/(K*m/s), [Estimated] speed rim convection
+    inline constexpr double DefaultMaxTreadC = 260.0;           // C, [Tuned] thermal node upper safety clamp
+    inline constexpr double DefaultMinTreadC = -20.0;           // C, [Tuned] thermal node lower safety clamp
+    inline constexpr double DefaultWearRatePerMJ = 0.002;       // 1/MJ, [Estimated] road-sport wear rate
+    inline constexpr double DefaultWearGripLoss = 0.25;         // dimensionless, [Estimated] full-wear grip loss
+    inline constexpr double DefaultGrainColdRatePerMJ = 0.25;   // 1/MJ, [Estimated] cold graining accumulation rate
+    inline constexpr double DefaultGrainColdPowerW = 1500.0;    // W, [Estimated] cold graining slip-power threshold
+    inline constexpr double DefaultGrainRecoveryPerS = 0.015;   // 1/s, [Estimated] in-window graining scrub-off rate
+    inline constexpr double DefaultGrainGripLoss = 0.12;        // dimensionless, [Estimated] max graining grip loss
+    inline constexpr double DefaultHeatCycleWear = 0.0005;      // dimensionless, [Estimated] wear per heat cycle
+    inline constexpr double DefaultHeatCycleGripLoss = 0.001;   // dimensionless, [Estimated] grip loss per heat cycle
+    inline constexpr double DefaultHotResetC = 50.0;            // C, [Estimated] cool-down temperature to re-arm heat cycle
+    inline constexpr double DefaultMinWearGripScale = 0.40;     // dimensionless, [Tuned] lower floor on wear/grain scale
+    inline constexpr double DefaultColdPressureKPa = 210.0;     // kPa, [Real] default road-car cold fill pressure
+    inline constexpr double DefaultPressureOptimalKPa = 250.0;  // kPa, [Real] default road-car hot optimal pressure
+    inline constexpr double DefaultPressureGripSensitivity = 2.0; // dimensionless, [Estimated] quadratic pressure grip loss
+    inline constexpr double DefaultInitStateTempC = 85.0;       // C, [Estimated] default warm-state initial temperature
+
+    // [Real/Calibrated] Physics 1.3 Pillar 2A: Dry Pirelli P Zero DHE 3-Phase C1 Endurance Wear Curve
+    // & Overheat Wear Acceleration (opt-in via FParams::bUseThreePhaseGt3WearCurve; 0 ULP impact on SU7 EV).
+    //   Phase I   [0.00, 0.08]: Fresh-tire sweet spot -> exact 1.000 grip (zero 2-lap sprint drift).
+    //   Phase II  [0.08, 0.65]: Linear long-stint plateau -> 1.000 down to 0.920 (predictable 10-15 lap stint).
+    //   Phase III [0.65, 1.00]: C1 Hermite soft cliff -> 0.920 smoothly down to (1 - WearGripLoss) = 0.750.
+    inline constexpr double Gt3WearPhase1End = 0.08;            // dimensionless, [Real/Tuned] fresh sweet-spot ceiling
+    inline constexpr double Gt3WearPhase2End = 0.65;            // dimensionless, [Real/Tuned] steady plateau cliff knee
+    inline constexpr double Gt3WearPhase2EndGrip = 0.920;       // dimensionless, [Real/Tuned] grip factor at 65% wear knee
+    inline constexpr double Gt3DheOverheatWearStartC = 108.0;   // C, [Real/Estimated] dry DHE overheat wear ramp onset
+    inline constexpr double Gt3DheOverheatWearFullC = 130.0;    // C, [Real/Estimated] dry DHE full overheat wear saturation
+    inline constexpr double Gt3DheOverheatWearMaxMult = 2.40;   // dimensionless, [Real/Estimated] 2.40x at >=130 C (2.08x at 125 C)
 }
 
 // LateralPriority reproduces the production ABS/TCS stability contract: the
@@ -99,17 +185,17 @@ enum class ECombinedMode : uint8
 struct FParams
 {
     // --- Friction and load sensitivity (calibrated to TourUltra::FSpec) ---
-    double DryMu = 1.22;          // DryAsphalt peak friction coefficient
-    double LoadRefN = 6000.;      // load at which load sensitivity is 1.0
-    double LoadSlope = .08;       // fractional mu loss per LoadRef of overload
-    double LoadClampMin = .72;    // clamp on the load-sensitivity factor
-    double LoadClampMax = 1.10;
+    double DryMu = Constants::DefaultDryMu;               // DryAsphalt peak friction coefficient
+    double LoadRefN = Constants::DefaultLoadRefN;         // load at which load sensitivity is 1.0
+    double LoadSlope = Constants::DefaultLoadSlope;       // fractional mu loss per LoadRef of overload
+    double LoadClampMin = Constants::DefaultLoadClampMin; // clamp on the load-sensitivity factor
+    double LoadClampMax = Constants::DefaultLoadClampMax;
 
     // --- Normalized slip shape (matches UltraDrive::SlipShape exactly) ---
-    double PeakSlipRatio = .10;   // peak longitudinal slip ratio
-    double PeakSlipAngle = .125;  // rad, 7.16 degrees
-    double SlideGrip = .82;       // post-peak sliding plateau fraction
-    double SlideWidth = .8;       // width of the smooth fall-off
+    double PeakSlipRatio = Constants::DefaultPeakSlipRatio;    // peak longitudinal slip ratio
+    double PeakSlipAngle = Constants::DefaultPeakSlipAngleRad; // rad, 7.16 degrees
+    double SlideGrip = Constants::DefaultSlideGrip;            // post-peak sliding plateau fraction
+    double SlideWidth = Constants::DefaultSlideWidth;          // width of the smooth fall-off
 
     // --- Surface table: Dry, Wet, Kerb, Grass, Gravel, PavedRunoff, PaintedLine ---
     // Initialized directly from unified TourSurfaceTable::Table SSOT.
@@ -133,64 +219,67 @@ struct FParams
     };
 
     // --- Low-speed and numerical guards ---
-    double RelaxLongM = .08;      // m, longitudinal relaxation length
-    double RelaxLatM = .40;       // m, lateral relaxation length
-    double LowSpeedFloorMps = 3.; // m/s, floor in sigma / max(|v|, floor)
-    double SlipSpeedFloorMps = 1.5; // m/s, slip-ratio denominator floor
-    double MaxSlipRatio = 2.0;
-    double MaxSlipAngleRad = 1.4;
+    double RelaxLongM = Constants::DefaultRelaxLongM;             // m, longitudinal relaxation length
+    double RelaxLatM = Constants::DefaultRelaxLatM;               // m, lateral relaxation length
+    double LowSpeedFloorMps = Constants::DefaultLowSpeedFloorMps; // m/s, floor in sigma / max(|v|, floor)
+    double SlipSpeedFloorMps = Constants::DefaultSlipSpeedFloorMps; // m/s, slip-ratio denominator floor
+    double MaxSlipRatio = Constants::DefaultMaxSlipRatio;
+    double MaxSlipAngleRad = Constants::DefaultMaxSlipAngleRad;
 
     // --- Camber, toe and aligning torque ---
-    double CamberStiffness = .75;   // camber thrust per rad, fraction of grip
-    double CamberRefRad = .12;      // rad, reference camber for grip loss
-    double CamberGripLoss = .18;    // maximum fractional lateral grip loss
-    double PneumaticTrailM = .045;  // m, zero-slip pneumatic trail
+    double CamberStiffness = Constants::DefaultCamberStiffness; // camber thrust per rad, fraction of grip
+    double CamberRefRad = Constants::DefaultCamberRefRad;       // rad, reference camber for grip loss
+    double CamberGripLoss = Constants::DefaultCamberGripLoss;   // maximum fractional lateral grip loss
+    double PneumaticTrailM = Constants::DefaultPneumaticTrailM; // m, zero-slip pneumatic trail
 
     // --- Thermal state ---
-    double OptimalTempC = 90.;
-    double WindowLowC = 75.;
-    double WindowHighC = 110.;
-    double ColdTempC = 20.;
-    double HotTempC = 150.;
-    double ColdGrip = .85;
-    double HotGrip = .82;
-    double AmbientC = 25.;
-    double TreadHeatCapacityJPerK = 12000.;
-    double CarcassHeatCapacityJPerK = 28000.;
-    double HeatFraction = .30;        // share of tire slip power into tread
-    double CarcassHeatFraction = .05; // share of slip power into carcass
-    double CoolBaseWPerK = 12.;
-    double CoolSpeedWPerKPerMps = 1.4;
-    double CarcassCoolWPerK = 4.;
-    double CarcassCoolSpeedWPerKPerMps = .25;
-    double TreadCarcassWPerK = 90.;
+    double OptimalTempC = Constants::DefaultOptimalTempC;
+    double WindowLowC = Constants::DefaultWindowLowC;
+    double WindowHighC = Constants::DefaultWindowHighC;
+    double ColdTempC = Constants::DefaultColdTempC;
+    double HotTempC = Constants::DefaultHotTempC;
+    double ColdGrip = Constants::DefaultColdGrip;
+    double HotGrip = Constants::DefaultHotGrip;
+    double AmbientC = Constants::DefaultAmbientC;
+    double TreadHeatCapacityJPerK = Constants::DefaultTreadHeatCapJPerK;
+    double CarcassHeatCapacityJPerK = Constants::DefaultCarcassHeatCapJPerK;
+    double HeatFraction = Constants::DefaultHeatFraction;               // share of tire slip power into tread
+    double CarcassHeatFraction = Constants::DefaultCarcassHeatFraction; // share of slip power into carcass
+    double CoolBaseWPerK = Constants::DefaultCoolBaseWPerK;
+    double CoolSpeedWPerKPerMps = Constants::DefaultCoolSpeedWPerKPerMps;
+    double CarcassCoolWPerK = Constants::DefaultCarcassCoolWPerK;
+    double CarcassCoolSpeedWPerKPerMps = Constants::DefaultCarcassCoolSpeedWPerKPerMps;
+    double TreadCarcassWPerK = Constants::DefaultTreadCarcassWPerK;
     double RollingHysteresisTreadFraction = 0.;   // dimensionless, cyclic tread flex share of Crr*Fz*|V|
     double RollingHysteresisCarcassFraction = 0.; // dimensionless, cyclic carcass flex share of Crr*Fz*|V|
     double RoadConductionWPerK = 0.;              // W/K, contact-patch thermal conduction to road surface
-    double WetEvapCoolBaseWPerK = 12.;            // W/K, base wet-track evaporative cooling at Wetness == 1
-    double WetEvapCoolSpeedWPerKPerMps = 1.6;     // W/(K*m/s), speed-dependent spray cooling at Wetness == 1
-    double GasRimHeatCapacityJPerK = 2800.;       // J/K, wheel rim + cavity air thermal capacitance
+    double WetEvapCoolBaseWPerK = Constants::DefaultWetEvapCoolBaseWPerK; // W/K, base wet-track evaporative cooling at Wetness == 1
+    double WetEvapCoolSpeedWPerKPerMps = Constants::DefaultWetEvapCoolSpeedWPerKPerMps; // W/(K*m/s), speed-dependent spray cooling at Wetness == 1
+    double GasRimHeatCapacityJPerK = Constants::DefaultGasRimHeatCapJPerK; // J/K, wheel rim + cavity air thermal capacitance
     double BrakeToRimWPerK = 0.;                  // W/K, brake rotor radiant/convective coupling into rim/gas (0 disables rim node)
-    double RimToCarcassWPerK = 12.;               // W/K, rim/gas thermal coupling into carcass inner liner
-    double RimCoolBaseWPerK = 1.5;                // W/K, wheel rim natural convective cooling to ambient
-    double RimCoolSpeedWPerKPerMps = .09;         // W/(K*m/s), wheel rim speed-dependent convective cooling
-    double MaxTreadC = 260.;
-    double MinTreadC = -20.;
+    double RimToCarcassWPerK = Constants::DefaultRimToCarcassWPerK;       // W/K, rim/gas thermal coupling into carcass inner liner
+    double RimCoolBaseWPerK = Constants::DefaultRimCoolBaseWPerK;         // W/K, wheel rim natural convective cooling to ambient
+    double RimCoolSpeedWPerKPerMps = Constants::DefaultRimCoolSpeedWPerKPerMps; // W/(K*m/s), wheel rim speed-dependent convective cooling
+    double MaxTreadC = Constants::DefaultMaxTreadC;
+    double MinTreadC = Constants::DefaultMinTreadC;
 
     // --- Wear, graining, heat cycles and pressure ---
-    double WearRatePerMJ = .002;       // wear fraction per MJ of slip energy
-    double WearGripLoss = .25;         // fractional grip loss at Wear == 1
-    double GrainColdRatePerMJ = .25;   // graining fraction per MJ below window
-    double GrainColdPowerW = 1500.;    // minimum slip power for cold graining
-    double GrainRecoveryPerS = .015;   // graining recovery per second in window
-    double GrainGripLoss = .12;        // fractional grip loss at Grain == 1
-    double HeatCycleWear = .0005;      // wear added per cold -> hot crossing
-    double HeatCycleGripLoss = .001;   // fractional grip loss per heat cycle
-    double HotResetC = 50.;            // must cool below this to re-arm cycle
-    double MinWearGripScale = .40;
-    double ColdPressureKPa = 210.;
-    double PressureOptimalKPa = 250.;
-    double PressureGripSensitivity = 2.0;
+    double WearRatePerMJ = Constants::DefaultWearRatePerMJ;           // wear fraction per MJ of slip energy
+    double WearGripLoss = Constants::DefaultWearGripLoss;             // fractional grip loss at Wear == 1
+    double GrainColdRatePerMJ = Constants::DefaultGrainColdRatePerMJ; // graining fraction per MJ below window
+    double GrainColdPowerW = Constants::DefaultGrainColdPowerW;       // minimum slip power for cold graining
+    double GrainRecoveryPerS = Constants::DefaultGrainRecoveryPerS;   // graining recovery per second in window
+    double GrainGripLoss = Constants::DefaultGrainGripLoss;           // fractional grip loss at Grain == 1
+    double HeatCycleWear = Constants::DefaultHeatCycleWear;           // wear added per cold -> hot crossing
+    double HeatCycleGripLoss = Constants::DefaultHeatCycleGripLoss;   // fractional grip loss per heat cycle
+    double HotResetC = Constants::DefaultHotResetC;                   // must cool below this to re-arm cycle
+    double MinWearGripScale = Constants::DefaultMinWearGripScale;
+    double ColdPressureKPa = Constants::DefaultColdPressureKPa;
+    double PressureOptimalKPa = Constants::DefaultPressureOptimalKPa;
+    double PressureGripSensitivity = Constants::DefaultPressureGripSensitivity;
+    // Physics 1.3 Pillar 2A: opt-in dry Pirelli DHE 3-phase C1 endurance wear curve & >108 C overheat wear ramp
+    // (enabled strictly by TourBrakeGrip::PirelliDheGT3; false preserves SU7 EV & legacy tests bit-exact).
+    bool bUseThreePhaseGt3WearCurve = false;
 };
 
 struct FTireState
@@ -198,14 +287,17 @@ struct FTireState
     // Relaxation state. RelaxKappa / RelaxAlpha are the filtered slips.
     double RelaxKappa = 0., RelaxAlpha = 0.;
     // Two-node tread/carcass + optional rim/gas thermal state, Celsius.
-    double TreadC = 85., CarcassC = 85., GasRimC = 85.;
+    double TreadC = Constants::DefaultInitStateTempC;
+    double CarcassC = Constants::DefaultInitStateTempC;
+    double GasRimC = Constants::DefaultInitStateTempC;
     // Simplified deterministic condition state.
     double Wear = 0., Grain = 0.;
     int32 HeatCycles = 0;
     bool bInitialized = false;
     bool bWasHot = false;
     // Cold-fill pressure and hot running pressure.
-    double ColdPressureKPa = 210., PressureKPa = 210.;
+    double ColdPressureKPa = Constants::DefaultColdPressureKPa;
+    double PressureKPa = Constants::DefaultColdPressureKPa;
     // Telemetry accumulators.
     double AccumulatedSlipEnergyJ = 0.;
     double AgeSeconds = 0.;
@@ -226,9 +318,9 @@ struct FInputs
     double Wetness = 0.;      // 0..1 blends dry toward wet
     ESurface Surface = ESurface::DryAsphalt;
     double GripScale = 1.;
-    double BrakeRotorTempC = -1000.; // C, optional brake rotor temp for radiant rim heat (< -500 disables)
-    double RoadTempC = -1000.;       // C, optional road surface temp for conduction (< -500 uses AmbientC)
-    double RollingPowerW = -1.;      // W, optional explicit rolling power (< 0 derives Crr*LoadN*|V|)
+    double BrakeRotorTempC = Constants::DefaultUnsetTempC; // C, optional brake rotor temp for radiant rim heat (< -500 disables)
+    double RoadTempC = Constants::DefaultUnsetTempC;       // C, optional road surface temp for conduction (< -500 uses AmbientC)
+    double RollingPowerW = -1.;                            // W, optional explicit rolling power (< 0 derives Crr*LoadN*|V|)
 };
 
 struct FOutputs
@@ -240,7 +332,7 @@ struct FOutputs
     double AlignTorqueNm = 0.;
     double GripN = 0., Mu = 0., Utilization = 0.;
     double ThermalScale = 1., WearScale = 1., PressureScale = 1.;
-    double SurfaceMu = 1.22, LoadSensitivity = 1., CamberGripScale = 1.;
+    double SurfaceMu = Constants::DefaultDryMu, LoadSensitivity = 1., CamberGripScale = 1.;
     double GripScaleApplied = 1.;
     double SlipRatioEff = 0., SlipAngleEff = 0.;
     double SlipRatioRelaxed = 0., SlipAngleRelaxed = 0.;
@@ -281,13 +373,15 @@ double SlipShape(double R, const FParams& Params);
 // normalized slip angle qy (friction ellipse with lateral priority).
 double LongitudinalLimit(double Qy, const FParams& Params);
 double ThermalGripScale(double TempC, const FParams& Params);
+double EvaluateThreePhaseGt3WearFactor(double Wear, double WearGripLoss);
+double EvaluateGt3DheOverheatWearMult(double TreadC, double MaxMult = Constants::Gt3DheOverheatWearMaxMult);
 double WearGripScale(const FTireState& State, const FParams& Params);
 double PressureGripScale(double PressureKPa, const FParams& Params);
 
 // --- State lifecycle ---------------------------------------------------------
 void InitState(FTireState& State, const FParams& Params, double TreadC = -1.);
 void ResetState(FTireState& State, const FParams& Params);
-void InitWheelState(FWheelDynamicsState& State, const FParams& Params, double SpeedMps = 0., double RadiusM = .350);
+void InitWheelState(FWheelDynamicsState& State, const FParams& Params, double SpeedMps = 0., double RadiusM = Constants::WheelDefaultRadiusM);
 
 // --- Stateless steady-state evaluation --------------------------------------
 FOutputs Evaluate(const FInputs& In, const FParams& Params,

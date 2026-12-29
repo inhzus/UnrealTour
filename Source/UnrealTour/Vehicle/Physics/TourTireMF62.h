@@ -464,6 +464,81 @@ namespace TourTireMF62
         // [Tuned] Output clamp bounds on combined 3-zone + flash thermal grip multiplier.
         inline constexpr double MinThermalGripScale = 0.50; // dimensionless, [Tuned]
         inline constexpr double MaxThermalGripScale = 1.05; // dimensionless, [Tuned]
+
+        // --- Numerical Guards & Default Thermal State Constants (zero inline magic floats) ---
+        inline constexpr double BlendActiveEps = 1.0e-12;           // dimensionless, [Tuned] zero-branch threshold for wet/loose blend
+        inline constexpr double MinPositiveTol = 1.0e-6;            // dimensionless, [Tuned] denominator & positive-weight guard
+        inline constexpr double MinMagicDenomN = 1.0e-3;            // N, [Tuned] C*D stiffness denominator floor
+        inline constexpr double MinHydroBlendEps = 1.0e-9;          // dimensionless, [Tuned] hydroplane trail-loss gate
+        inline constexpr double MinPeakCyMargin = 1.0e-3;           // dimensionless, [Tuned] Cy > 1 + margin guard for analytical peak
+        inline constexpr double SweepLoopEpsDeg = 1.0e-9;           // deg, [Tuned] inclusive upper-bound loop epsilon
+        inline constexpr double DefaultInitGasRimC = 70.0;          // C, [Estimated] default warm-state initial gas/rim temperature
+        inline constexpr double DefaultUnsetWaterTempC = -1000.0;   // C, [Tuned] unset optional water-temp input sentinel
+        inline constexpr double JoulesPerMegajoule = 1.0e6;         // J/MJ, [Real] SI unit conversion
+
+        // --- Physics 1.3 Pillar 2A: Dry Pirelli DHE Overheat Wear, Thermal Blistering,
+        //     3-Zone Tread-Thinning Capacitance & Track-Aware Cold Pressure Constants ---
+        inline constexpr double DheOverheatWearTempC = 108.0;       // C, [Real/Estimated] dry DHE overheat wear ramp onset
+        inline constexpr double DheOverheatWearFullTempC = 130.0;   // C, [Real/Estimated] dry DHE full overheat wear saturation
+        inline constexpr double DheOverheatWearMult = 2.40;         // dimensionless, [Real/Estimated] 2.40x at >=130 C (2.08x at 125 C)
+        inline constexpr double DheZoneWearRatePerMJ = 0.0045;      // 1/MJ, [Real/Estimated] 3-zone wear rate matching Gt3WearRatePerMJ
+        inline constexpr double TreadThinningMaxCapLoss = 0.30;     // dimensionless, [Real/Estimated] -30% max tread heat capacity at 100% wear
+        inline constexpr double MinTreadThinningCapScale = 0.70;    // dimensionless, [Tuned] >= 70% retained bulk tread heat capacity floor
+        inline constexpr double DheBlisterOnsetTempC = 118.0;       // C, [Real/Estimated] sustained bulk tread blistering threshold
+        inline constexpr double DheBlisterFullTempC = 138.0;        // C, [Real/Estimated] full thermal blistering severity temperature
+        inline constexpr double DheBlisterMinSlipPowerW = 2500.0;   // W, [Real/Estimated] minimum frictional slip power to grow blisters
+        inline constexpr double DheBlisterRatePerMJ = 0.18;         // 1/MJ, [Tuned] sustained 2+ lap overheat abuse accumulation rate
+        inline constexpr double DheMaxBlisterGripLoss = 0.08;       // dimensionless, [Tuned] bounded playable blistering ceiling (<= 8%)
+        inline constexpr double MaxBlisterGripLossCeiling = 0.08;   // dimensionless, [Tuned] hard safety cap on blistering grip loss
+        // [Real/Estimated] Track-aware Pirelli DHE cold fill pressure deltas around 155.0 kPa Silverstone baseline.
+        inline constexpr double SpaFrontColdPressureKPa = 156.0;    // kPa, [Real/Estimated] +1.0 kPa front for Kemmel straight cooling
+        inline constexpr double SpaRearColdPressureKPa = 155.0;     // kPa, [Real/Estimated] nominal rear cold pressure at Spa
+        inline constexpr double SuzukaLeftColdPressureKPa = 152.5;  // kPa, [Real/Estimated] -2.5 kPa high-load left shoulder trim at Suzuka
+        inline constexpr double SuzukaRightColdPressureKPa = 155.5; // kPa, [Real/Estimated] +0.5 kPa right-side cold trim at Suzuka
+        inline constexpr double MonzaFrontColdPressureKPa = 158.0;  // kPa, [Real/Estimated] +3.0 kPa long-straight cooling compensation
+        inline constexpr double MonzaRearColdPressureKPa = 157.0;   // kPa, [Real/Estimated] +2.0 kPa rear straight cooling compensation
+
+        // --- Per-Car FIA GT3 MF6.2 Axle Constants (zero inline magic literals in Gt3MF62Table) ---
+        inline constexpr double Porsche992FrontNominalLoadN = 2720.0;  // N, [Real] 39/61 rear-engine front axle nominal load
+        inline constexpr double Porsche992FrontPKy1 = 56.16;           // rad^-1, [Real/Estimated]
+        inline constexpr double Porsche992FrontPKy2 = 3.25;            // dimensionless, [Real/Estimated]
+        inline constexpr double Porsche992RearNominalLoadN = 4020.0;   // N, [Real] 39/61 rear-engine rear axle nominal load
+        inline constexpr double Porsche992RearRadiusM = 0.355;         // m, [Real] 31/71-18 rear slick unloaded radius
+        inline constexpr double Porsche992RearPKx1 = 37.5;             // dimensionless, [Real/Estimated]
+        inline constexpr double Porsche992RearPDx2 = -0.135;           // dimensionless, [Real/Estimated]
+        inline constexpr double Porsche992RearPKy1 = 71.39;            // rad^-1, [Real/Estimated]
+        inline constexpr double Porsche992RearPKy2 = 4.15;             // dimensionless, [Real/Estimated]
+        inline constexpr double Porsche992RearPEy2 = 0.42;             // dimensionless, [Estimated]
+
+        inline constexpr double MercedesAmgFrontNominalLoadN = 3520.0; // N, [Real] 51/49 front-mid V8 front nominal load
+        inline constexpr double MercedesAmgFrontPKy1 = 56.59;          // rad^-1, [Real/Estimated]
+        inline constexpr double MercedesAmgFrontPKy2 = 3.35;           // dimensionless, [Real/Estimated]
+        inline constexpr double MercedesAmgRearNominalLoadN = 3550.0;  // N, [Real] 51/49 front-mid V8 rear nominal load
+        inline constexpr double MercedesAmgRearPKx1 = 36.0;            // dimensionless, [Real/Estimated]
+        inline constexpr double MercedesAmgRearPDx2 = -0.145;          // dimensionless, [Real/Estimated]
+        inline constexpr double MercedesAmgRearPKy1 = 69.43;           // rad^-1, [Real/Estimated]
+        inline constexpr double MercedesAmgRearPKy2 = 4.05;            // dimensionless, [Real/Estimated]
+        inline constexpr double MercedesAmgRearPEy2 = 0.43;            // dimensionless, [Estimated]
+
+        inline constexpr double BmwM4FrontNominalLoadN = 3450.0;       // N, [Real] 50/50 long-WB front nominal load
+        inline constexpr double BmwM4FrontPKy1 = 56.04;                // rad^-1, [Real/Estimated]
+        inline constexpr double BmwM4FrontPKy2 = 3.32;                 // dimensionless, [Real/Estimated]
+        inline constexpr double BmwM4RearNominalLoadN = 3480.0;        // N, [Real] 50/50 long-WB rear nominal load
+        inline constexpr double BmwM4RearPKx1 = 36.5;                  // dimensionless, [Real/Estimated]
+        inline constexpr double BmwM4RearPDx2 = -0.145;                // dimensionless, [Real/Estimated]
+        inline constexpr double BmwM4RearPKy1 = 69.90;                 // rad^-1, [Real/Estimated]
+        inline constexpr double BmwM4RearPKy2 = 4.05;                  // dimensionless, [Real/Estimated]
+        inline constexpr double BmwM4RearPEy2 = 0.42;                  // dimensionless, [Estimated]
+
+        inline constexpr double McLaren720SFrontNominalLoadN = 2880.0; // N, [Real] 42/58 mid-engine front nominal load
+        inline constexpr double McLaren720SFrontPKy1 = 55.76;          // rad^-1, [Real/Estimated]
+        inline constexpr double McLaren720SFrontPKy2 = 3.30;           // dimensionless, [Real/Estimated]
+        inline constexpr double McLaren720SRearNominalLoadN = 3760.0;  // N, [Real] 42/58 mid-engine rear nominal load
+        inline constexpr double McLaren720SRearPKx1 = 36.0;            // dimensionless, [Real/Estimated]
+        inline constexpr double McLaren720SRearPDx2 = -0.142;          // dimensionless, [Real/Estimated]
+        inline constexpr double McLaren720SRearPKy1 = 69.90;           // rad^-1, [Real/Estimated]
+        inline constexpr double McLaren720SRearPKy2 = 4.05;            // dimensionless, [Real/Estimated]
+        inline constexpr double McLaren720SRearPEy2 = 0.43;            // dimensionless, [Estimated]
     }
 
     // Compile-time POD row for one FIA GT3 axle Pirelli P Zero DHE MF6.2 parameter set (Physics 1.1 Pillar A).
@@ -504,25 +579,67 @@ namespace TourTireMF62
         },
         { // [1] Porsche 911 GT3 R 992 (39/61 rear-engine, 30/68-18 F / 31/71-18 R)
             ETourVehicleId::Porsche992Gt3R,
-            { 2720.0, 0.340, Constants::Gt3FrontSidewallHeightM, Constants::PKx1, Constants::PDx2, 56.16, 3.25, Constants::PEy2 },
-            { 4020.0, 0.355, Constants::Gt3RearSidewallHeightM,  37.5,            -0.135,          71.39, 4.15, 0.42 }
+            { Constants::Porsche992FrontNominalLoadN, Constants::Gt3FrontRadiusM, Constants::Gt3FrontSidewallHeightM,
+              Constants::PKx1, Constants::PDx2, Constants::Porsche992FrontPKy1, Constants::Porsche992FrontPKy2, Constants::PEy2 },
+            { Constants::Porsche992RearNominalLoadN, Constants::Porsche992RearRadiusM, Constants::Gt3RearSidewallHeightM,
+              Constants::Porsche992RearPKx1, Constants::Porsche992RearPDx2, Constants::Porsche992RearPKy1, Constants::Porsche992RearPKy2, Constants::Porsche992RearPEy2 }
         },
         { // [2] Mercedes-AMG GT3 Evo (51/49 front-mid V8, 315/680-18 F / 335/705-18 R)
             ETourVehicleId::MercedesAmgGt3Evo,
-            { 3520.0, 0.340, Constants::Gt3FrontSidewallHeightM, Constants::PKx1, Constants::PDx2, 56.59, 3.35, Constants::PEy2 },
-            { 3550.0, 0.352, Constants::Gt3RearSidewallHeightM,  36.0,            -0.145,          69.43, 4.05, 0.43 }
+            { Constants::MercedesAmgFrontNominalLoadN, Constants::Gt3FrontRadiusM, Constants::Gt3FrontSidewallHeightM,
+              Constants::PKx1, Constants::PDx2, Constants::MercedesAmgFrontPKy1, Constants::MercedesAmgFrontPKy2, Constants::PEy2 },
+            { Constants::MercedesAmgRearNominalLoadN, Constants::Gt3RearRadiusM, Constants::Gt3RearSidewallHeightM,
+              Constants::MercedesAmgRearPKx1, Constants::MercedesAmgRearPDx2, Constants::MercedesAmgRearPKy1, Constants::MercedesAmgRearPKy2, Constants::MercedesAmgRearPEy2 }
         },
         { // [3] BMW M4 GT3 (50/50 long-WB TT I6, 315/680-18 F / 335/705-18 R)
             ETourVehicleId::BmwM4Gt3,
-            { 3450.0, 0.340, Constants::Gt3FrontSidewallHeightM, Constants::PKx1, Constants::PDx2, 56.04, 3.32, Constants::PEy2 },
-            { 3480.0, 0.352, Constants::Gt3RearSidewallHeightM,  36.5,            -0.145,          69.90, 4.05, 0.42 }
+            { Constants::BmwM4FrontNominalLoadN, Constants::Gt3FrontRadiusM, Constants::Gt3FrontSidewallHeightM,
+              Constants::PKx1, Constants::PDx2, Constants::BmwM4FrontPKy1, Constants::BmwM4FrontPKy2, Constants::PEy2 },
+            { Constants::BmwM4RearNominalLoadN, Constants::Gt3RearRadiusM, Constants::Gt3RearSidewallHeightM,
+              Constants::BmwM4RearPKx1, Constants::BmwM4RearPDx2, Constants::BmwM4RearPKy1, Constants::BmwM4RearPKy2, Constants::BmwM4RearPEy2 }
         },
         { // [4] McLaren 720S GT3 (42/58 mid-engine TT V8, 305/680-18 F / 335/705-18 R)
             ETourVehicleId::McLaren720SGt3,
-            { 2880.0, 0.340, Constants::Gt3FrontSidewallHeightM, Constants::PKx1, Constants::PDx2, 55.76, 3.30, Constants::PEy2 },
-            { 3760.0, 0.352, Constants::Gt3RearSidewallHeightM,  36.0,            -0.142,          69.90, 4.05, 0.43 }
+            { Constants::McLaren720SFrontNominalLoadN, Constants::Gt3FrontRadiusM, Constants::Gt3FrontSidewallHeightM,
+              Constants::PKx1, Constants::PDx2, Constants::McLaren720SFrontPKy1, Constants::McLaren720SFrontPKy2, Constants::PEy2 },
+            { Constants::McLaren720SRearNominalLoadN, Constants::Gt3RearRadiusM, Constants::Gt3RearSidewallHeightM,
+              Constants::McLaren720SRearPKx1, Constants::McLaren720SRearPDx2, Constants::McLaren720SRearPKy1, Constants::McLaren720SRearPKy2, Constants::McLaren720SRearPEy2 }
         },
     };
+
+    // Physics 1.3 Pillar 2A: Track-aware Pirelli DHE cold fill pressure POD table
+    // indexed by ETourCircuitId order [0]=Silverstone, [1]=Spa, [2]=Suzuka, [3]=Monza.
+    // Silverstone strictly preserves 155.0 kPa (0 ULP drift); Monza/Suzuka stay within +-3 kPa
+    // so multi-lap stints settle squarely in the Pirelli DHE 184-190 kPa hot window.
+    struct FGt3TrackColdPressureRow
+    {
+        double FrontLeftKPa;
+        double FrontRightKPa;
+        double RearLeftKPa;
+        double RearRightKPa;
+    };
+
+    inline constexpr FGt3TrackColdPressureRow Gt3TrackColdPressureTable[4] = {
+        { Constants::Gt3ColdPressureKPa,        Constants::Gt3ColdPressureKPa,         Constants::Gt3ColdPressureKPa,        Constants::Gt3ColdPressureKPa },         // [0] Silverstone GP (0 ULP baseline)
+        { Constants::SpaFrontColdPressureKPa,   Constants::SpaFrontColdPressureKPa,    Constants::SpaRearColdPressureKPa,    Constants::SpaRearColdPressureKPa },     // [1] Spa-Francorchamps
+        { Constants::SuzukaLeftColdPressureKPa, Constants::SuzukaRightColdPressureKPa, Constants::SuzukaLeftColdPressureKPa, Constants::SuzukaRightColdPressureKPa }, // [2] Suzuka GP
+        { Constants::MonzaFrontColdPressureKPa, Constants::MonzaFrontColdPressureKPa,  Constants::MonzaRearColdPressureKPa,  Constants::MonzaRearColdPressureKPa },   // [3] Monza GP
+    };
+
+    inline constexpr double ResolveGt3TrackColdPressureKPa(int32 CircuitIndex, int32 CornerIndex)
+    {
+        const int32 RowIdx = (CircuitIndex >= 0 && CircuitIndex < UE_ARRAY_COUNT(Gt3TrackColdPressureTable))
+            ? CircuitIndex
+            : 0;
+        const FGt3TrackColdPressureRow& Row = Gt3TrackColdPressureTable[RowIdx];
+        switch (CornerIndex)
+        {
+        case 0: return Row.FrontLeftKPa;
+        case 1: return Row.FrontRightKPa;
+        case 2: return Row.RearLeftKPa;
+        default: return Row.RearRightKPa;
+        }
+    }
 
     // Looks up the compile-time POD row for any FIA GT3 vehicle (defaults to HuracanGt3 for unknown/non-GT3 IDs).
     inline constexpr const FGt3MF62CarRow& GetGt3CarRow(ETourVehicleId VehicleId)
@@ -694,9 +811,18 @@ namespace TourTireMF62
         double FlashOverheatMaxLoss = Constants::FlashOverheatMaxLoss;         // dimensionless
         double MinTempC = Constants::MinTempC;                                 // C
         double MaxTempC = Constants::MaxTempC;                                 // C
-        // Wave 1B: Overheat wear acceleration thresholds (disabled on dry slick via Mult=1.0; WHB=2.5x above 85 C).
-        double OverheatWearTempC = Constants::HotTempC;                        // C
-        double OverheatWearMult = 1.0;                                         // dimensionless
+        // Wave 1B / Physics 1.3 Pillar 2A: Overheat wear acceleration, thermal blistering & 3-zone tread thinning.
+        // Dry Pirelli DHE ramps wear 1.0x -> 2.4x across [108, 130] C (2.08x @ 125 C); WHB uses 2.5x above 85 C.
+        double OverheatWearTempC = Constants::DheOverheatWearTempC;            // C
+        double OverheatWearMult = Constants::DheOverheatWearMult;              // dimensionless
+        double OverheatWearFullTempC = Constants::DheOverheatWearFullTempC;    // C
+        double ZoneWearRatePerMJ = Constants::DheZoneWearRatePerMJ;            // 1/MJ, 3-zone asymmetric wear rate
+        double TreadThinningCapacityLoss = Constants::TreadThinningMaxCapLoss; // dimensionless, max -30% tread heat capacity at wear == 1
+        double BlisterOnsetTempC = Constants::DheBlisterOnsetTempC;            // C, bulk tread blistering onset (118 C)
+        double BlisterFullTempC = Constants::DheBlisterFullTempC;              // C, full blistering severity temp (138 C)
+        double BlisterMinSlipPowerW = Constants::DheBlisterMinSlipPowerW;      // W, slip-power threshold to grow blisters (2500 W)
+        double BlisterRatePerMJ = Constants::DheBlisterRatePerMJ;              // 1/MJ, sustained overheat blister accumulation rate
+        double MaxBlisterGripLoss = Constants::DheMaxBlisterGripLoss;          // dimensionless, bounded playable cap (<= 8%)
 
         // Wave 1B: Pirelli P Zero WHB Full-Wet 3-zone thermal factory (45-75 C window, 166 kPa cold, dry-line overheat).
         static FThermal3ZoneParams PirelliWhbGT3();
@@ -705,27 +831,38 @@ namespace TourTireMF62
     struct FThermal3ZoneState
     {
         // Zone indices: [0] = Inner, [1] = Middle, [2] = Outer.
-        double FlashC[3] = { 85.0, 85.0, 85.0 };  // C, fast surface skin
-        double TreadC[3] = { 85.0, 85.0, 85.0 };  // C, bulk tread across 3 lateral ribs
+        double FlashC[3] = { Constants::DefaultInitTreadC, Constants::DefaultInitTreadC, Constants::DefaultInitTreadC }; // C, fast surface skin
+        double TreadC[3] = { Constants::DefaultInitTreadC, Constants::DefaultInitTreadC, Constants::DefaultInitTreadC }; // C, bulk tread across 3 lateral ribs
         double ZoneLoadShare[3] = { 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0 }; // dimensionless normalized contact-patch load share
-        double CarcassC = 85.0;                   // C, structural carcass
-        double GasRimC = 70.0;                    // C, cavity air + rim node (heated by brakes)
-        double PressureKPa = Constants::Gt3NominalPressureKPa; // kPa, live ideal-gas hot pressure
-        double EffectiveGripScale = 1.0;          // dimensionless combined load-weighted 3-zone + flash grip scale
+        double CarcassC = Constants::DefaultInitTreadC;                // C, structural carcass
+        double GasRimC = Constants::DefaultInitGasRimC;                // C, cavity air + rim node (heated by brakes)
+        double PressureKPa = Constants::Gt3NominalPressureKPa;         // kPa, live ideal-gas hot pressure
+        double EffectiveGripScale = 1.0;                               // dimensionless combined load-weighted 3-zone + flash + blister grip scale
+        // Physics 1.3 Pillar 2A: per-zone asymmetric wear [0..1] (Inner/Mid/Outer) & irreversible thermal blister [0..1].
+        double ZoneWear[3] = { 0.0, 0.0, 0.0 };                        // dimensionless [0..1]
+        double Blister = 0.0;                                          // dimensionless [0..1]
 
         void Init(double InitialTreadC, double InitialGasRimC, const FThermal3ZoneParams& P);
         double MeanTreadC() const { return (TreadC[0] + TreadC[1] + TreadC[2]) / 3.0; }
         double MeanFlashC() const { return (FlashC[0] + FlashC[1] + FlashC[2]) / 3.0; }
+        double MeanZoneWear() const { return (ZoneWear[0] + ZoneWear[1] + ZoneWear[2]) / 3.0; }
+        double ZoneHeatCapacityScale(int32 Zone, const FThermal3ZoneParams& P) const
+        {
+            const int32 ClampedZ = FMath::Clamp(Zone, 0, 2);
+            const double ThinLoss = FMath::Clamp(P.TreadThinningCapacityLoss, 0.0, Constants::TreadThinningMaxCapLoss);
+            const double W = FMath::Clamp(ZoneWear[ClampedZ], 0.0, 1.0);
+            return FMath::Clamp(1.0 - ThinLoss * W, Constants::MinTreadThinningCapScale, 1.0);
+        }
         double WeightedTreadC() const
         {
             const double SumW = ZoneLoadShare[0] + ZoneLoadShare[1] + ZoneLoadShare[2];
-            if (!(SumW > 1.0e-6)) return MeanTreadC();
+            if (!(SumW > Constants::MinPositiveTol)) return MeanTreadC();
             return (ZoneLoadShare[0] * TreadC[0] + ZoneLoadShare[1] * TreadC[1] + ZoneLoadShare[2] * TreadC[2]) / SumW;
         }
         double WeightedFlashC() const
         {
             const double SumW = ZoneLoadShare[0] + ZoneLoadShare[1] + ZoneLoadShare[2];
-            if (!(SumW > 1.0e-6)) return MeanFlashC();
+            if (!(SumW > Constants::MinPositiveTol)) return MeanFlashC();
             return (ZoneLoadShare[0] * FlashC[0] + ZoneLoadShare[1] * FlashC[1] + ZoneLoadShare[2] * FlashC[2]) / SumW;
         }
         double EffectiveModulusTempC() const
@@ -740,14 +877,14 @@ namespace TourTireMF62
         double SlipPowerW = 0.0;      // W, frictional slip power from FMF62Output::SlipPowerW
         double ForwardSpeedMps = 0.0; // m/s, convective airflow cooling speed
         double InwardCamberRad = 0.0; // rad, + = negative camber leaning top inward (heats Inner zone)
-        double BrakeRotorTempC = 25.0;// C, Step 4 TourBrakeController rotor temperature for radiant rim heat
+        double BrakeRotorTempC = Constants::DefaultAmbientC; // C, Step 4 TourBrakeController rotor temperature for radiant rim heat
         double LateralLoadShift = 0.0;// dimensionless [-1, +1]: + shifts cornering energy toward Outer zone
         double RollingPowerW = 0.0;   // W, Crr * LoadN * |ForwardSpeedMps| cyclic rolling-deflection power
         double RoadTempC = Constants::DefaultRoadTempC; // C, asphalt surface temperature for contact-patch conduction
         double Wetness = 0.0;         // dimensionless [0..1], legacy wet-track evaporative water-film cooling
         // Wave 1B per-wheel local water depth & temperature (WaterDepthMm < 0 falls back to legacy scalar Wetness).
         double WaterDepthMm = -1.0;   // mm, >= 0 uses TourWetPhysics::EvaluateWetCoolingFactor(WaterDepthMm)
-        double WaterTempC = -1000.0;  // C, < -500 derives AmbientC - DefaultWaterTempOffsetC (3 C)
+        double WaterTempC = Constants::DefaultUnsetWaterTempC; // C, < -500 derives AmbientC - DefaultWaterTempOffsetC (3 C)
     };
 
     // Evaluates full MF6.2 pure + combined tire forces, signed pneumatic trail, and aligning torque.
@@ -794,6 +931,9 @@ namespace TourTireMF62
     void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
         const FThermal3ZoneParams& P, double Dt);
 
-    // Evaluates effective thermal grip multiplier from current 3-zone tread and flash-surface temperatures.
+    // Evaluates effective thermal grip multiplier from current 3-zone tread, flash-surface, and blister state.
     double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThermal3ZoneParams& P);
+
+    // Physics 1.3 Pillar 2A: Evaluates compound overheat wear-rate multiplier at TreadC (smooth [108, 130] C ramp for dry DHE; step for WHB).
+    double EvaluateOverheatWearMultiplier(double TreadC, const FThermal3ZoneParams& P);
 }

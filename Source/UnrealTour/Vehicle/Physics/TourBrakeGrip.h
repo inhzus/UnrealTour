@@ -84,6 +84,47 @@ namespace TourBrakeGrip
         inline constexpr int32 StopIntegrateMaxSteps = 120 * 30;   // 30 s upper integration cap
         inline constexpr int32 StopFixedPointIters = 12;           // load-transfer fixed-point iterations
         inline constexpr double StopInitialDecelGuessMps2 = 10.0;  // m/s^2
+
+        // [Real/Estimated/Tuned] Named SI compound-table constants (zero inline literals in CompoundTable).
+        inline constexpr double RaceSlickLoadRefN = 6600.0;        // N
+        inline constexpr double RaceSlickLoadSlope = 0.06;         // dimensionless
+        inline constexpr double RaceSlickLoadClampMin = 0.74;      // dimensionless
+        inline constexpr double RaceSlickLoadClampMax = 1.08;      // dimensionless
+        inline constexpr double RaceSlickRelaxLatM = 0.24;         // m
+
+        inline constexpr double DheDryMu = 1.58;                   // dimensionless, [Real/Estimated] Pirelli P Zero DHE dry slick
+        inline constexpr double DheWetMu = 0.78;                   // dimensionless, [Real/Estimated] un-grooved dry slick on wet
+        inline constexpr double DheKerbMu = 1.30;                  // dimensionless, [Real/Estimated] dry painted FIA kerb
+        inline constexpr double DheGrassMu = 0.46;                 // dimensionless, [Real/Estimated] slick on grass verge
+        inline constexpr double DheGravelMu = 0.58;                // dimensionless, [Real/Estimated] slick on loose gravel
+        inline constexpr double DheLoadRefN = 3200.0;              // N, [Real] FIA GT3 nominal load sensitivity reference
+        inline constexpr double DheLoadSlope = 0.104;              // dimensionless, [Real] FIA GT3 Pirelli DHE load sensitivity
+        inline constexpr double DheLoadClampMin = 0.74;            // dimensionless, [Tuned]
+        inline constexpr double DheLoadClampMax = 1.04;            // dimensionless, [Tuned]
+        inline constexpr double DheRollingCrr = 0.013;             // dimensionless, [Real] dry slick rolling resistance
+
+        inline constexpr double WhbDryMu = 1.26;                   // dimensionless, [Real] Pirelli P Zero WHB full-wet dry mu
+        inline constexpr double WhbWetMu = 1.14;                   // dimensionless, [Real] high-silica wet compound on 0.5 mm film
+        inline constexpr double WhbKerbMu = 1.06;                  // dimensionless, [Real/Estimated] WHB dry kerb mu
+        inline constexpr double WhbGrassMu = 0.54;                 // dimensionless, [Real/Estimated] 6.5 mm blocks on grass
+        inline constexpr double WhbGravelMu = 0.64;                // dimensionless, [Real/Estimated] 6.5 mm blocks on gravel
+        inline constexpr double WhbLoadSlope = 0.095;              // dimensionless, [Real/Estimated] WHB load sensitivity
+        inline constexpr double WhbPeakSlipRatio = 0.115;          // dimensionless, [Real/Estimated] grooved wet block peak slip
+        inline constexpr double WhbRelaxLongM = 0.045;             // m, [Real/Estimated] WHB longitudinal relaxation length
+        inline constexpr double WhbRelaxLatM = 0.34;               // m, [Real/Estimated] WHB lateral relaxation length
+        inline constexpr double WhbRollingCrr = 0.017;             // dimensionless, [Real] WHB rolling resistance (+31% hysteresis)
+
+        inline constexpr double WetInterDryMu = 1.32;              // dimensionless, [Estimated] intermediate dry asphalt mu
+        inline constexpr double WetInterWetMu = 1.20;              // dimensionless, [Estimated] intermediate wet asphalt mu
+        inline constexpr double WetInterKerbMu = 1.18;             // dimensionless, [Estimated] intermediate kerb mu
+        inline constexpr double WetInterGrassMu = 0.52;            // dimensionless, [Estimated] intermediate grass mu
+        inline constexpr double WetInterGravelMu = 0.62;           // dimensionless, [Estimated] intermediate gravel mu
+        inline constexpr double WetInterLoadRefN = 6400.0;         // N, [Estimated]
+        inline constexpr double WetInterLoadSlope = 0.07;          // dimensionless, [Estimated]
+
+        inline constexpr double EnduranceDryMu = 1.38;             // dimensionless, [Estimated] harder endurance slick dry mu
+        inline constexpr double EnduranceLoadRefN = 6500.0;        // N, [Estimated]
+        inline constexpr double EnduranceLoadSlope = 0.065;        // dimensionless, [Estimated]
     }
 
     struct FCompoundSpec
@@ -106,6 +147,8 @@ namespace TourBrakeGrip
         // Wave 1B: Physical tread drainage geometry & full-wet compound tag (pure SI, shared with TourWetPhysics).
         TourWetPhysics::FTireWetDrainSpec WetDrainSpec = TourWetPhysics::FTireWetDrainSpec::RoadSport();
         bool bFullWetCompound = false;
+        // Physics 1.3 Pillar 2A: Opt-in 3-phase C1 endurance wear curve & >108 C overheat wear ramp (Pirelli DHE GT3 only).
+        bool bUseThreePhaseGt3WearCurve = false;
 
         static constexpr const FCompoundSpec& FromId(ECompoundId Id);
         static FCompoundSpec RoadPS4S();
@@ -131,7 +174,7 @@ namespace TourBrakeGrip
             Constants::DefaultLoadClampMin, Constants::DefaultLoadClampMax,
             Constants::DefaultPeakSlipRatio, Constants::DefaultRelaxLongM, Constants::DefaultRelaxLatM,
             TourSurfaceTable::Table[0].RollingCrr, 1.0, 1.0,
-            TourWetPhysics::FTireWetDrainSpec::RoadSport(), false
+            TourWetPhysics::FTireWetDrainSpec::RoadSport(), false, false
         },
         // 1: RaceSlickGT3 — [Tuned] SU7 Ultra active-mode compound (1.44/1.22 scaled table; preserves SU7 EV lock).
         {
@@ -140,54 +183,60 @@ namespace TourBrakeGrip
             TourSurfaceTable::Table[2].DryMu * Constants::RaceSlickScale,   // KerbMu = 1.08 * 1.44 / 1.22
             TourSurfaceTable::Table[3].DryMu * Constants::RaceSlickScale,   // GrassMu = 0.50 * 1.44 / 1.22
             TourSurfaceTable::Table[4].DryMu * Constants::RaceSlickScale,   // GravelMu = 0.60 * 1.44 / 1.22
-            6600.0, 0.06, 0.74, 1.08,
-            0.10, 0.03, 0.24,
+            Constants::RaceSlickLoadRefN, Constants::RaceSlickLoadSlope,
+            Constants::RaceSlickLoadClampMin, Constants::RaceSlickLoadClampMax,
+            Constants::DefaultPeakSlipRatio, Constants::DefaultRelaxLongM, Constants::RaceSlickRelaxLatM,
             TourSurfaceTable::Table[0].RollingCrr, 1.0, 1.0,
-            TourWetPhysics::FTireWetDrainSpec::RoadSport(), false
+            TourWetPhysics::FTireWetDrainSpec::RoadSport(), false, false
         },
         // 2: PirelliDheGT3 — [Real/Estimated] Pirelli P Zero DHE FIA GT3 dry racing slick (305/645-18 F, 325/705-18 R).
         {
-            1.58,  // DryMu [Real/Estimated] rubbered-in track slick peak mu
-            0.78,  // WetMu [Real/Estimated] un-grooved dry slick on wet asphalt
-            1.30,  // KerbMu [Real/Estimated] dry painted FIA kerb mu (~82% dry asphalt)
-            0.46,  // GrassMu [Real/Estimated] treadless slick on grass verge
-            0.58,  // GravelMu [Real/Estimated] treadless slick on loose gravel
-            3200.0, 0.104, 0.74, 1.04,
-            0.10, 0.03, 0.24,
-            0.013, 1.0, 1.0,
-            TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick(), false
+            Constants::DheDryMu,
+            Constants::DheWetMu,
+            Constants::DheKerbMu,
+            Constants::DheGrassMu,
+            Constants::DheGravelMu,
+            Constants::DheLoadRefN, Constants::DheLoadSlope,
+            Constants::DheLoadClampMin, Constants::DheLoadClampMax,
+            Constants::DefaultPeakSlipRatio, Constants::DefaultRelaxLongM, Constants::RaceSlickRelaxLatM,
+            Constants::DheRollingCrr, 1.0, 1.0,
+            TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick(), false, true
         },
         // 3: PirelliWhbGT3 — [Real] Pirelli P Zero WHB FIA GT3 Full-Wet (32% void, 6.5 mm grooves, 2.40 mm drain).
         {
-            1.26,  // DryMu [Real] ~20% below DHE due to 32% void-ratio blocks
-            1.14,  // WetMu [Real] soft high-silica wet rubber on 0.5 mm wet asphalt
-            1.06,  // KerbMu [Real/Estimated] dry painted kerb mu
-            0.54,  // GrassMu [Real/Estimated] 6.5 mm tread blocks on grass
-            0.64,  // GravelMu [Real/Estimated] 6.5 mm tread blocks on gravel
-            3200.0, 0.095, 0.74, 1.04,
-            0.115, 0.045, 0.34,
-            0.017, 1.0, 1.0,
-            TourWetPhysics::FTireWetDrainSpec::Gt3FullWet(), true
+            Constants::WhbDryMu,
+            Constants::WhbWetMu,
+            Constants::WhbKerbMu,
+            Constants::WhbGrassMu,
+            Constants::WhbGravelMu,
+            Constants::DheLoadRefN, Constants::WhbLoadSlope,
+            Constants::DheLoadClampMin, Constants::DheLoadClampMax,
+            Constants::WhbPeakSlipRatio, Constants::WhbRelaxLongM, Constants::WhbRelaxLatM,
+            Constants::WhbRollingCrr, 1.0, 1.0,
+            TourWetPhysics::FTireWetDrainSpec::Gt3FullWet(), true, false
         },
         // 4: WetIntermediate — [Estimated] Grooved intermediate compound for wet-mode braking & SU7 wet preset.
         {
-            1.32, 1.20, 1.18, 0.52, 0.62,
-            6400.0, 0.07, 0.74, 1.08,
-            0.10, 0.03, 0.24,
+            Constants::WetInterDryMu, Constants::WetInterWetMu, Constants::WetInterKerbMu,
+            Constants::WetInterGrassMu, Constants::WetInterGravelMu,
+            Constants::WetInterLoadRefN, Constants::WetInterLoadSlope,
+            Constants::RaceSlickLoadClampMin, Constants::RaceSlickLoadClampMax,
+            Constants::DefaultPeakSlipRatio, Constants::DefaultRelaxLongM, Constants::RaceSlickRelaxLatM,
             TourSurfaceTable::Table[0].RollingCrr, 1.0, 1.0,
-            TourWetPhysics::FTireWetDrainSpec::Gt3FullWet(), true
+            TourWetPhysics::FTireWetDrainSpec::Gt3FullWet(), true, false
         },
         // 5: EnduranceSlick — [Estimated] Harder endurance slick compound between road and sprint slick.
         {
-            1.38,
+            Constants::EnduranceDryMu,
             TourSurfaceTable::Table[1].DryMu * Constants::RaceSlickScale,
             TourSurfaceTable::Table[2].DryMu * Constants::RaceSlickScale,
             TourSurfaceTable::Table[3].DryMu * Constants::RaceSlickScale,
             TourSurfaceTable::Table[4].DryMu * Constants::RaceSlickScale,
-            6500.0, 0.065, 0.74, 1.08,
-            0.10, 0.03, 0.24,
+            Constants::EnduranceLoadRefN, Constants::EnduranceLoadSlope,
+            Constants::RaceSlickLoadClampMin, Constants::RaceSlickLoadClampMax,
+            Constants::DefaultPeakSlipRatio, Constants::DefaultRelaxLongM, Constants::RaceSlickRelaxLatM,
             TourSurfaceTable::Table[0].RollingCrr, 1.0, 1.0,
-            TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick(), false
+            TourWetPhysics::FTireWetDrainSpec::Gt3DrySlick(), false, false
         }
     };
 

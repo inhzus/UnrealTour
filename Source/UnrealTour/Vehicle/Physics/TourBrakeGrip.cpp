@@ -49,6 +49,7 @@ void ApplyCompound(const FCompoundSpec& Compound, TourTire::FParams& Params)
     Params.PeakSlipRatio = FMath::Max(Constants::MinPeakSlipRatio, FiniteOr(Compound.PeakSlipRatio, Constants::DefaultPeakSlipRatio));
     Params.RelaxLongM = FMath::Max(0.0, FiniteOr(Compound.RelaxLongM, Constants::DefaultRelaxLongM));
     Params.RelaxLatM = FMath::Max(0.0, FiniteOr(Compound.RelaxLatM, Constants::DefaultRelaxLatM));
+    Params.bUseThreePhaseGt3WearCurve = Compound.bUseThreePhaseGt3WearCurve;
 }
 
 double GripAtLoad(double LoadN, double MuSurface, double LoadRefN, double LoadSlope,

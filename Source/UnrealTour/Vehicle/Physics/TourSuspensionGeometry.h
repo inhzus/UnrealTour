@@ -11,27 +11,66 @@ namespace TourSuspension
     // [Tuned] Minimum half-track safety floor (m) for front-view roll-center intersection.
     inline constexpr double MinTrackHalfM = 0.50; // m
 
+    // Named SI default hardpoints, chassis & unsprung parameter constants (zero inline magic floats).
+    namespace Constants
+    {
+        inline constexpr double CmToM = 0.01;                         // m/cm, [Real] Unreal cm to SI m
+        inline constexpr double HalfTrackCmToTrackM = 0.02;           // m/cm, [Real] half-track cm to full track m
+        inline constexpr double DefaultUpperInnerFrontX = 0.05;       // m, [Estimated/Tuned] SU7 front double-wishbone default
+        inline constexpr double DefaultUpperInnerRearX = 0.25;        // m, [Estimated/Tuned]
+        inline constexpr double DefaultUpperInnerY = -0.36;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultUpperInnerZ = 0.14;            // m, [Estimated/Tuned]
+        inline constexpr double DefaultUpperOuterX = -0.02;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultUpperOuterY = -0.02;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultUpperOuterZ = 0.155;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultLowerInnerFrontX = -0.30;      // m, [Estimated/Tuned]
+        inline constexpr double DefaultLowerInnerRearX = -0.10;       // m, [Estimated/Tuned]
+        inline constexpr double DefaultLowerInnerY = -0.42;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultLowerInnerZ = -0.10;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultLowerOuterZ = -0.12;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultTieRodInnerX = -0.20;          // m, [Estimated/Tuned]
+        inline constexpr double DefaultTieRodInnerY = -0.55;          // m, [Estimated/Tuned]
+        inline constexpr double DefaultTieRodInnerZ = 0.02;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultTieRodOuterX = -0.18;          // m, [Estimated/Tuned]
+        inline constexpr double DefaultTieRodOuterY = -0.12;          // m, [Estimated/Tuned]
+        inline constexpr double DefaultTieRodOuterZ = 0.02;           // m, [Estimated/Tuned]
+        inline constexpr double DefaultTireRadiusM = 0.350;           // m, [Real] SU7 21" tire rolling radius
+        inline constexpr double DefaultBrakeShare = 0.62;             // dimensionless, [Real] SU7 front brake bias
+        inline constexpr double DefaultDriveShare = 0.38;             // dimensionless, [Estimated] default axle drive share
+        inline constexpr double DefaultWheelbaseM = 3.0;              // m, [Real] SU7 nominal wheelbase
+        inline constexpr double DefaultTrackM = 1.70;                 // m, [Real] SU7 nominal track width
+        inline constexpr double DefaultCgHeightM = 0.45;              // m, [Real/Estimated] SU7 CG height
+        inline constexpr double DefaultStaticRideHeightM = 0.50;      // m, [Real] chassis origin above ground
+        inline constexpr double DefaultTravelLimitM = 0.12;           // m, [Real] suspension bump/droop stroke limit
+        inline constexpr double DefaultUnsprungMassKg = 45.0;         // kg, [Real] default corner unsprung mass
+        inline constexpr double DefaultUnsprungTireRateNPerM = 220000.0; // N/m, [Real] default radial tire rate
+        inline constexpr double DefaultUnsprungTireDampNsPerM = 900.0;// N*s/m, [Estimated] standalone StepUnsprung sidewall damping
+        inline constexpr double DefaultUnsprungWheelRateNPerM = 51000.0; // N/m, [Estimated] default SU7 base wheel rate
+        inline constexpr double DefaultUnsprungDamperRateNsPerM = 4400.0;// N*s/m, [Estimated] default SU7 base damper rate
+        inline constexpr double DefaultUnsprungStaticLoadN = 6000.0;  // N, [Estimated] default static corner load
+    }
+
     struct FHardpoints
     {
-        FVector UpperInnerFront=FVector(.05,-.36,.14);
-        FVector UpperInnerRear=FVector(.25,-.36,.14);
-        FVector UpperOuter=FVector(-.02,-.02,.155);
-        FVector LowerInnerFront=FVector(-.30,-.42,-.10);
-        FVector LowerInnerRear=FVector(-.10,-.42,-.10);
-        FVector LowerOuter=FVector(0.,0.,-.12);
+        FVector UpperInnerFront = FVector(Constants::DefaultUpperInnerFrontX, Constants::DefaultUpperInnerY, Constants::DefaultUpperInnerZ);
+        FVector UpperInnerRear = FVector(Constants::DefaultUpperInnerRearX, Constants::DefaultUpperInnerY, Constants::DefaultUpperInnerZ);
+        FVector UpperOuter = FVector(Constants::DefaultUpperOuterX, Constants::DefaultUpperOuterY, Constants::DefaultUpperOuterZ);
+        FVector LowerInnerFront = FVector(Constants::DefaultLowerInnerFrontX, Constants::DefaultLowerInnerY, Constants::DefaultLowerInnerZ);
+        FVector LowerInnerRear = FVector(Constants::DefaultLowerInnerRearX, Constants::DefaultLowerInnerY, Constants::DefaultLowerInnerZ);
+        FVector LowerOuter = FVector(0., 0., Constants::DefaultLowerOuterZ);
         // Rear-mounted tie-rod geometry (X < 0 behind upright) so bump compression
         // produces true geometric bump toe-in (+ToeRad = front of wheel rotates inboard -Y).
-        FVector TieRodInner=FVector(-.20,-.55,.02);
-        FVector TieRodOuter=FVector(-.18,-.12,.02);
-        FVector WheelCenter=FVector::ZeroVector;
-        bool bFront=true;
-        double TireRadiusM=.350;
-        double BrakeShare=.62;
-        double DriveShare=.38; // fraction of drive torque handled by this axle
-        double WheelbaseM=3.0; // m, vehicle wheelbase for side-view anti-dive/squat
-        double TrackHalfM=0.01*SU7Layout.HalfTrack; // m, [Real] axle half-track width for front-view roll-center height
-        double CgHeightM=.45;  // m, CG height above ground for anti-dive/squat
-        double BumpTravelM=.12, DroopTravelM=.12;
+        FVector TieRodInner = FVector(Constants::DefaultTieRodInnerX, Constants::DefaultTieRodInnerY, Constants::DefaultTieRodInnerZ);
+        FVector TieRodOuter = FVector(Constants::DefaultTieRodOuterX, Constants::DefaultTieRodOuterY, Constants::DefaultTieRodOuterZ);
+        FVector WheelCenter = FVector::ZeroVector;
+        bool bFront = true;
+        double TireRadiusM = Constants::DefaultTireRadiusM;
+        double BrakeShare = Constants::DefaultBrakeShare;
+        double DriveShare = Constants::DefaultDriveShare; // fraction of drive torque handled by this axle
+        double WheelbaseM = Constants::DefaultWheelbaseM; // m, vehicle wheelbase for side-view anti-dive/squat
+        double TrackHalfM = Constants::CmToM * SU7Layout.HalfTrack; // m, [Real] axle half-track width for front-view roll-center height
+        double CgHeightM = Constants::DefaultCgHeightM;  // m, CG height above ground for anti-dive/squat
+        double BumpTravelM = Constants::DefaultTravelLimitM, DroopTravelM = Constants::DefaultTravelLimitM;
     };
 
     struct FKinematics
@@ -296,8 +335,9 @@ namespace TourSuspension
     struct FVehicleGeometry
     {
         FCornerGeometry FrontLeft,FrontRight,RearLeft,RearRight;
-        double WheelbaseM=3.0, TrackFrontM=1.70, TrackRearM=1.70;
-        double CgHeightM=.45, StaticRideHeightM=.50;
+        double WheelbaseM=Constants::DefaultWheelbaseM;
+        double TrackFrontM=Constants::DefaultTrackM, TrackRearM=Constants::DefaultTrackM;
+        double CgHeightM=Constants::DefaultCgHeightM, StaticRideHeightM=Constants::DefaultStaticRideHeightM;
         const FCornerGeometry& Corner(int32 Wheel) const; // 0 FL, 1 FR, 2 RL, 3 RR
         FKinematics Kinematics(int32 Wheel,double TravelM) const;
         double AxleRollCenterHeight(bool bFront,double LeftTravel,double RightTravel) const;
@@ -318,13 +358,13 @@ namespace TourSuspension
     // Unsprung corner dynamics (wheel hop) with tire and suspension dampers.
     struct FUnsprungParams
     {
-        double MassKg=45.;
-        double TireRateNPerM=220000.;
-        double TireDampNsPerM=900.;
-        double WheelRateNPerM=51000.;
-        double DamperRateNsPerM=4400.;
-        double StaticLoadN=6000.;
-        double BumpTravelM=.12, DroopTravelM=.12;
+        double MassKg=Constants::DefaultUnsprungMassKg;
+        double TireRateNPerM=Constants::DefaultUnsprungTireRateNPerM;
+        double TireDampNsPerM=Constants::DefaultUnsprungTireDampNsPerM;
+        double WheelRateNPerM=Constants::DefaultUnsprungWheelRateNPerM;
+        double DamperRateNsPerM=Constants::DefaultUnsprungDamperRateNsPerM;
+        double StaticLoadN=Constants::DefaultUnsprungStaticLoadN;
+        double BumpTravelM=Constants::DefaultTravelLimitM, DroopTravelM=Constants::DefaultTravelLimitM;
     };
     struct FUnsprungState
     {

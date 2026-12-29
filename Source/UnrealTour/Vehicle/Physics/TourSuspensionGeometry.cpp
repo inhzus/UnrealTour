@@ -24,6 +24,11 @@ inline constexpr double AntiGeomMinPct = -100.0;          // %, [Tuned] lower sa
 inline constexpr double AntiGeomMaxPct = 150.0;           // %, [Tuned] upper safety clamp on anti-dive / anti-squat percentage
 inline constexpr double UnsprungMaxStepDtS = 1.0 / 960.0; // s, [Real] internal 960 Hz substep ceiling for StepUnsprung
 inline constexpr int32 UnsprungMaxSubsteps = 64;          // count, [Tuned] substep cap for StepUnsprung
+inline constexpr double LineIntersectEps = 1.0e-9;        // dimensionless, [Tuned] parallel-line denominator guard
+inline constexpr double GeomDenomEps = 1.0e-6;            // m/rad, [Tuned] kingpin/span denominator safety floor
+inline constexpr double SideViewIcMinArmM = 1.0e-3;       // m, [Tuned] side-view instant-center horizontal arm floor
+inline constexpr double BoxInertiaDivisor = 12.0;         // dimensionless, [Real] solid cuboid moment-of-inertia factor (1/12)
+inline constexpr double MinInertiaExtentM = 1.0e-4;       // m, [Tuned] minimum rigid-body box extent for positive-definite tensor
 
 // Named SI Lamborghini Huracan GT3 EVO2 double-wishbone hardpoints (single source for table row 0).
 namespace HuracanGeom
@@ -235,7 +240,7 @@ bool IntersectLines(FV2 A,FV2 B,FV2 C,FV2 D,FV2& Out)
 {
     const FV2 AB{B.Y-A.Y,B.Z-A.Z},CD{D.Y-C.Y,D.Z-C.Z};
     const double Den=Cross2(AB,CD);
-    if (FMath::Abs(Den)<1.e-9) return false;
+    if (FMath::Abs(Den)<LineIntersectEps) return false;
     const FV2 AC{C.Y-A.Y,C.Z-A.Z};
     const double T=Cross2(AC,CD)/Den;
     Out={A.Y+AB.Y*T,A.Z+AB.Z*T};
@@ -253,7 +258,7 @@ struct FStaticData
     double TieOuterX=0.,TieOuterY=0.,TieOuterZ=0.,TieLen=0.;
     FV2 SideLowerInner,SideLowerOuter,SideUpperInner,SideUpperOuter;
     double CasterRad=0.,ScrubRadiusM=0.,TrailM=0.;
-    double TrackHalfM=0.01*SU7Layout.HalfTrack;
+    double TrackHalfM=Constants::CmToM*SU7Layout.HalfTrack;
     FHardpoints H;
 };
 
@@ -283,14 +288,14 @@ FStaticData BuildStatic(const FHardpoints& H)
     // Caster: kingpin axis projected on the X-Z side view (positive = upper
     // ball joint behind the lower ball joint).
     const FVector Kingpin=H.UpperOuter-H.LowerOuter;
-    S.CasterRad=FMath::Atan2(-Kingpin.X,FMath::Max(1.e-6,Kingpin.Z));
+    S.CasterRad=FMath::Atan2(-Kingpin.X,FMath::Max(GeomDenomEps,Kingpin.Z));
     // Scrub radius and mechanical trail from the kingpin-ground intersection.
     const double GroundZ=H.WheelCenter.Z-H.TireRadiusM;
-    const double T=(GroundZ-H.LowerOuter.Z)/FMath::Max(1.e-6,Kingpin.Z);
+    const double T=(GroundZ-H.LowerOuter.Z)/FMath::Max(GeomDenomEps,Kingpin.Z);
     const FVector GroundPoint=H.LowerOuter+Kingpin*T;
     S.ScrubRadiusM=H.WheelCenter.Y-GroundPoint.Y;
     S.TrailM=GroundPoint.X-H.WheelCenter.X;
-    S.TrackHalfM=FMath::Max(MinTrackHalfM,FMath::IsFinite(H.TrackHalfM) ? H.TrackHalfM : 0.01*SU7Layout.HalfTrack);
+    S.TrackHalfM=FMath::Max(MinTrackHalfM,FMath::IsFinite(H.TrackHalfM) ? H.TrackHalfM : Constants::CmToM*SU7Layout.HalfTrack);
     return S;
 }
 
@@ -387,8 +392,8 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
     const double THi=FMath::Clamp(T+MotionRatioTravelStepM,-Hardpoints.DroopTravelM,Hardpoints.BumpTravelM);
     const FPose A=SolvePose(S,TLo);
     const FPose B=SolvePose(S,THi);
-    const double Span=FMath::Max(1.e-6,FMath::Abs(B.PhiL-A.PhiL));
-    const double DTravel=FMath::Max(1.e-6,FMath::Abs(THi-TLo));
+    const double Span=FMath::Max(GeomDenomEps,FMath::Abs(B.PhiL-A.PhiL));
+    const double DTravel=FMath::Max(GeomDenomEps,FMath::Abs(THi-TLo));
     const double ArmArc=LowerArmSpringMountFrac*S.ArmLL*(Span/DTravel);
     K.MotionRatio=FMath::Clamp(ArmArc,MinMotionRatio,MaxMotionRatio);
     K.WheelRateScale=K.MotionRatio*K.MotionRatio;
@@ -430,7 +435,7 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
         K.InstantCenterZ=IC.Z;
         const FV2 Contact{Pose.W.Y,Pose.W.Z-Hardpoints.TireRadiusM};
         const double CenterY=-S.TrackHalfM;
-        if (FMath::Abs(IC.Y-Contact.Y)>1.e-9)
+        if (FMath::Abs(IC.Y-Contact.Y)>LineIntersectEps)
         {
             const double F=(CenterY-Contact.Y)/(IC.Y-Contact.Y);
             const double Ground=Pose.W.Z-Hardpoints.TireRadiusM;
@@ -443,7 +448,7 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
     {
         const double ContactX=H.WheelCenter.X;
         const double ContactZ=H.WheelCenter.Z-H.TireRadiusM;
-        const double TanTheta=(ICs.Z-ContactZ)/FMath::Max(1.e-3,FMath::Abs(ICs.Y-ContactX))*
+        const double TanTheta=(ICs.Z-ContactZ)/FMath::Max(SideViewIcMinArmM,FMath::Abs(ICs.Y-ContactX))*
             (ICs.Y<ContactX ? 1. : -1.);
         const double Wheelbase=FMath::Max(MinWheelbaseM,H.WheelbaseM);
         const double CgHeight=FMath::Max(MinCgHeightM,H.CgHeightM);
@@ -480,9 +485,9 @@ double FVehicleGeometry::AxleRollCenterHeight(bool bFront,double LeftTravel,doub
 FVehicleGeometry FVehicleGeometry::MakeSU7()
 {
     FVehicleGeometry G;
-    G.WheelbaseM=0.01*SU7Layout.Base();
-    G.TrackFrontM=0.02*SU7Layout.HalfTrackFor(0);
-    G.TrackRearM=0.02*SU7Layout.HalfTrackFor(2);
+    G.WheelbaseM=Constants::CmToM*SU7Layout.Base();
+    G.TrackFrontM=Constants::HalfTrackCmToTrackM*SU7Layout.HalfTrackFor(0);
+    G.TrackRearM=Constants::HalfTrackCmToTrackM*SU7Layout.HalfTrackFor(2);
     G.CgHeightM=Su7Geom::CgHeightM;
     G.StaticRideHeightM=Su7Geom::StaticRideHeightM;
     auto MakeCorner=[&](bool bFront)
@@ -534,15 +539,15 @@ FVector ComputeBoxInertia(double MassKg,double LengthM,double WidthM,double Heig
 {
     const double M=FMath::Max(0.,MassKg);
     return FVector(
-        M*(FMath::Square(WidthM)+FMath::Square(HeightM))/12.,
-        M*(FMath::Square(LengthM)+FMath::Square(HeightM))/12.,
-        M*(FMath::Square(LengthM)+FMath::Square(WidthM))/12.);
+        M*(FMath::Square(WidthM)+FMath::Square(HeightM))/BoxInertiaDivisor,
+        M*(FMath::Square(LengthM)+FMath::Square(HeightM))/BoxInertiaDivisor,
+        M*(FMath::Square(LengthM)+FMath::Square(WidthM))/BoxInertiaDivisor);
 }
 
 FMatrix ComputeInertiaTensor(double MassKg,const FVector& HalfExtents,const FVector& CgOffset)
 {
-    const FVector L(FMath::Max(1.e-4,HalfExtents.X*2.),FMath::Max(1.e-4,HalfExtents.Y*2.),
-        FMath::Max(1.e-4,HalfExtents.Z*2.));
+    const FVector L(FMath::Max(MinInertiaExtentM,HalfExtents.X*2.),FMath::Max(MinInertiaExtentM,HalfExtents.Y*2.),
+        FMath::Max(MinInertiaExtentM,HalfExtents.Z*2.));
     FVector I=ComputeBoxInertia(MassKg,L.X,L.Y,L.Z);
     // Parallel-axis shift of the reference point from the box centre.
     I.X+=MassKg*(FMath::Square(CgOffset.Y)+FMath::Square(CgOffset.Z));

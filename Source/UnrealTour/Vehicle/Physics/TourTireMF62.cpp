@@ -69,7 +69,7 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
     L.MuX = BaseMuX * PressMuX * CamberMuX * TotalLambdaMu;
     L.Dx = Fz * L.MuX;
     L.Cx = FMath::Max(Constants::MinShapeFactorC, P.PCx1);
-    const double StiffExp = (WetFilmBlend > 1.0e-12)
+    const double StiffExp = (WetFilmBlend > Constants::BlendActiveEps)
         ? FMath::Lerp(Constants::LowMuSurfaceStiffExponent, Constants::WetFilmStiffExponent, FMath::Clamp(WetFilmBlend, 0.0, 1.0))
         : Constants::LowMuSurfaceStiffExponent;
     const double LowMuStiffScale = FMath::Pow(
@@ -81,7 +81,7 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
         * LowMuStiffScale
         * ThermalModulusScale;
     L.Ex = FMath::Clamp(P.PEx1 + P.PEx2 * Dfz, Constants::MinCurvatureE, Constants::MaxCurvatureE);
-    if (LooseBlend > 1.0e-12)
+    if (LooseBlend > Constants::BlendActiveEps)
     {
         const double LB = FMath::Clamp(LooseBlend, 0.0, 1.0);
         L.Cx = FMath::Max(Constants::MinShapeFactorC, FMath::Lerp(L.Cx, Constants::LooseSurfaceCxTarget, LB));
@@ -89,7 +89,7 @@ inline FPureLongParams ComputePureLongParams(double Fz, double Dfz, double Dpi,
             Constants::MinCurvatureE, Constants::MaxCurvatureE);
         L.KxKappa *= FMath::Lerp(1.0, Constants::LooseSurfaceLongStiffScale, LB);
     }
-    L.Bx = L.KxKappa / FMath::Max(L.Cx * L.Dx, 1.0e-3);
+    L.Bx = L.KxKappa / FMath::Max(L.Cx * L.Dx, Constants::MinMagicDenomN);
     return L;
 }
 } // namespace
@@ -104,7 +104,7 @@ double EvaluateLateralCurvatureEy(double Dfz, const FMF62Params& P)
         // C1 hyperbolic tangent cap: matches value (PEy1) and derivative (dEy/dEyRaw = 1) at EyRaw = PEy1
         // while smoothly saturating below MaxHighLoadCurvatureEy (0.25) at high aero/braking vertical loads.
         const double Span = Constants::MaxHighLoadCurvatureEy - P.PEy1;
-        if (Span > 1.0e-6)
+        if (Span > Constants::MinPositiveTol)
         {
             Ey = P.PEy1 + Span * FMath::Tanh((EyRaw - P.PEy1) / Span);
         }
@@ -136,7 +136,7 @@ double EvaluateRelaxationLengthLatM(double LoadN, double NominalLoadN, double Pr
         ? FMath::Clamp(SidewallHeightM, Constants::RelaxMinSidewallHeightM, Constants::RelaxMaxSidewallHeightM)
         : Constants::Gt3FrontSidewallHeightM;
 
-    const double SidewallSpanM = FMath::Max(1.0e-6, Constants::Gt3RearSidewallHeightM - Constants::Gt3FrontSidewallHeightM);
+    const double SidewallSpanM = FMath::Max(Constants::MinPositiveTol, Constants::Gt3RearSidewallHeightM - Constants::Gt3FrontSidewallHeightM);
     const double SidewallSlope = (Constants::RelaxLatRearBaseM - Constants::RelaxLatFrontBaseM) / SidewallSpanM;
     double BaseSigmaM = Constants::RelaxLatFrontBaseM
         + SidewallSlope * (SafeSidewallM - Constants::Gt3FrontSidewallHeightM);
@@ -293,6 +293,7 @@ FThermal3ZoneParams FThermal3ZoneParams::PirelliWhbGT3()
     P.FlashOverheatSpanC = Constants::WhbFlashOverheatSpanC;
     P.FlashOverheatMaxLoss = Constants::WhbFlashOverheatMaxLoss;
     P.OverheatWearTempC = Constants::WhbOverheatWearTempC;
+    P.OverheatWearFullTempC = Constants::WhbOverheatWearTempC;
     P.OverheatWearMult = Constants::WhbOverheatWearMult;
     return P;
 }
@@ -334,14 +335,14 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
     {
         *OutPeakForceXN = L.Dx;
     }
-    if (!(L.Dx > 1.0e-6) || !(L.Bx > 1.0e-6))
+    if (!(L.Dx > Constants::MinPositiveTol) || !(L.Bx > Constants::MinPositiveTol))
     {
         return 0.0;
     }
 
     const double Y = FMath::Clamp(TargetFxN / L.Dx, -1.0, 1.0);
     const double AbsY = FMath::Abs(Y);
-    if (AbsY <= 1.0e-12)
+    if (AbsY <= Constants::BlendActiveEps)
     {
         return 0.0;
     }
@@ -359,7 +360,7 @@ double SolveSlipRatioForForce(double TargetFxN, double LoadN, double CamberRad,
         const double AtanZ = FMath::Atan(Z);
         const double Residual = (Z - L.Ex * (Z - AtanZ)) - TargetU;
         const double Deriv = (1.0 - L.Ex) + L.Ex / (1.0 + Z * Z);
-        Z = FMath::Max(0.0, Z - Residual / FMath::Max(1.0e-6, Deriv));
+        Z = FMath::Max(0.0, Z - Residual / FMath::Max(Constants::MinPositiveTol, Deriv));
     }
 
     const double Kappa = (Y >= 0.0 ? 1.0 : -1.0) * (Z / L.Bx);
@@ -442,7 +443,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     // (grass/wet/gravel; wet film uses WetFilmStiffExponent = 0.68 so dry-slick peak alpha
     // narrows from 6.9 deg -> 4.5-5.5 deg) while ThermalModulusScale applies the physically
     // signed rubber viscoelastic modulus curve.
-    const double LatStiffExp = (WetFilmBlend > 1.0e-12)
+    const double LatStiffExp = (WetFilmBlend > Constants::BlendActiveEps)
         ? FMath::Lerp(Constants::LowMuSurfaceStiffExponent, Constants::WetFilmStiffExponent, WetFilmBlend)
         : Constants::LowMuSurfaceStiffExponent;
     const double LowMuStiffScale = FMath::Pow(
@@ -457,7 +458,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
             * LowMuStiffScale
             * ThermalModulusScale);
     double Ey = EvaluateLateralCurvatureEy(Dfz, P);
-    if (LooseBlend > 1.0e-12)
+    if (LooseBlend > Constants::BlendActiveEps)
     {
         Cy = FMath::Max(Constants::MinShapeFactorC, FMath::Lerp(Cy, Constants::LooseSurfaceCyTarget, LooseBlend));
         Ey = FMath::Clamp(FMath::Lerp(Ey, Constants::LooseSurfaceEyTarget, LooseBlend),
@@ -466,7 +467,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
             KyAlpha * FMath::Lerp(1.0, Constants::LooseSurfaceLatStiffScale, LooseBlend));
     }
 
-    const double By = KyAlpha / FMath::Max(Cy * Dy, 1.0e-3);
+    const double By = KyAlpha / FMath::Max(Cy * Dy, Constants::MinMagicDenomN);
 
     // Camber thrust shift enters the MF6.2 slip argument so camber thrust stays
     // bounded cleanly within Dy even at zero slip angle and scales with surface friction.
@@ -497,8 +498,8 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     double Fy = GyKappa * Fy0;
 
     // Smooth friction-ellipse envelope guard under extreme combined slip (+-90 deg / lockup).
-    const double NormX = (Dx > 1.0e-6) ? (Fx / Dx) : 0.0;
-    const double NormY = (Dy > 1.0e-6) ? (Fy / Dy) : 0.0;
+    const double NormX = (Dx > Constants::MinPositiveTol) ? (Fx / Dx) : 0.0;
+    const double NormY = (Dy > Constants::MinPositiveTol) ? (Fy / Dy) : 0.0;
     const double EllipseMag = FMath::Sqrt(NormX * NormX + NormY * NormY);
     if (EllipseMag > 1.0)
     {
@@ -515,7 +516,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
         * FMath::Clamp(1.0 - P.QDz3 * FMath::Abs(Gamma), Constants::MinTrailCamberScale, 1.0)
         * FMath::Clamp(1.0 + P.QPz1 * Dpi, Constants::MinTrailPressScale, Constants::MaxTrailPressScale);
     double Dt = FMath::Clamp(DtBase, Constants::MinPneumaticTrailM, Constants::MaxPneumaticTrailM);
-    if (HydroFactor > 1.0e-9)
+    if (HydroFactor > Constants::MinHydroBlendEps)
     {
         // Wave 1B: Hydrodynamic water wedge lifts contact patch leading edge, collapsing pneumatic trail
         // up to 85% (MaxHydroplaneTrailLoss) for authentic light/floating steering feel in puddles.
@@ -545,7 +546,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
     // C_y * atan(u) = pi/2 -> u = tan(pi / (2*C_y)), then solve z - E_y*(z - atan(z)) = u
     // for z = B_y * alpha_peak (strictly monotone for E_y < 1; 4 Newton steps reach <1e-6 rad).
     double AlphaPeakEstRad = Constants::MaxAlphaPeakEstRad;
-    if (Cy > 1.0 + 1.0e-3 && By > 1.0e-3)
+    if (Cy > 1.0 + Constants::MinPeakCyMargin && By > Constants::MinMagicDenomN)
     {
         const double TargetU = FMath::Tan(0.5 * UE_DOUBLE_PI / Cy);
         double Z = TargetU;
@@ -554,7 +555,7 @@ FMF62Output Evaluate(const FMF62Input& In, const FMF62Params& P)
             const double AtanZ = FMath::Atan(Z);
             const double Residual = (Z - Ey * (Z - AtanZ)) - TargetU;
             const double Deriv = (1.0 - Ey) + Ey / (1.0 + Z * Z);
-            Z = FMath::Max(0.0, Z - Residual / FMath::Max(1.0e-6, Deriv));
+            Z = FMath::Max(0.0, Z - Residual / FMath::Max(Constants::MinPositiveTol, Deriv));
         }
         AlphaPeakEstRad = FMath::Clamp(Z / By, Constants::MinAlphaPeakEstRad, Constants::MaxAlphaPeakEstRad);
     }
@@ -622,7 +623,7 @@ double FindPeakLateralSlipAngleRad(double LoadN, double CamberRad,
     // Fine 0.005 deg refinement around coarse peak.
     const double LoDeg = FMath::Max(Constants::PeakSweepMinDeg, BestAlphaDeg - Constants::PeakSweepRefineHalfSpanDeg);
     const double HiDeg = FMath::Min(Constants::PeakSweepMaxDeg, BestAlphaDeg + Constants::PeakSweepRefineHalfSpanDeg);
-    for (double AlphaDeg = LoDeg; AlphaDeg <= HiDeg + 1e-9; AlphaDeg += Constants::PeakSweepFineStepDeg)
+    for (double AlphaDeg = LoDeg; AlphaDeg <= HiDeg + Constants::SweepLoopEpsDeg; AlphaDeg += Constants::PeakSweepFineStepDeg)
     {
         FMF62Input In;
         In.LoadN = LoadN;
@@ -659,7 +660,9 @@ void FThermal3ZoneState::Init(double InitialTreadC, double InitialGasRimC, const
         FlashC[Z] = T;
         TreadC[Z] = T;
         ZoneLoadShare[Z] = 1.0 / 3.0;
+        ZoneWear[Z] = 0.0;
     }
+    Blister = 0.0;
     CarcassC = T;
     GasRimC = G;
     const double CavityTempC = Constants::CavityGasRimWeight * GasRimC
@@ -667,6 +670,22 @@ void FThermal3ZoneState::Init(double InitialTreadC, double InitialGasRimC, const
     PressureKPa = P.ColdPressureKPa * (CavityTempC + Constants::KelvinOffsetC)
         / FMath::Max(1.0, P.AmbientC + Constants::KelvinOffsetC);
     EffectiveGripScale = EvaluateThermal3ZoneGripScale(*this, P);
+}
+
+double EvaluateOverheatWearMultiplier(double TreadC, const FThermal3ZoneParams& P)
+{
+    const double MaxMult = FMath::Max(1.0, FiniteOr(P.OverheatWearMult, 1.0));
+    if (!FMath::IsFinite(TreadC) || TreadC <= P.OverheatWearTempC || MaxMult <= 1.0)
+    {
+        return 1.0;
+    }
+    const double SpanC = P.OverheatWearFullTempC - P.OverheatWearTempC;
+    if (SpanC <= Constants::MinPositiveTol)
+    {
+        return MaxMult;
+    }
+    const double Frac = FMath::Clamp((TreadC - P.OverheatWearTempC) / SpanC, 0.0, 1.0);
+    return FMath::Lerp(1.0, MaxMult, Frac);
 }
 
 double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThermal3ZoneParams& P)
@@ -679,7 +698,7 @@ double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThe
         Weights[Z] = W;
         WeightSum += W;
     }
-    if (!(WeightSum > 1.0e-6))
+    if (!(WeightSum > Constants::MinPositiveTol))
     {
         Weights[0] = Weights[1] = Weights[2] = 1.0 / 3.0;
         WeightSum = 1.0;
@@ -695,7 +714,10 @@ double EvaluateThermal3ZoneGripScale(const FThermal3ZoneState& State, const FThe
         const double FlashPenalty = 1.0 - P.FlashOverheatMaxLoss * FlashSmooth;
         WeightedScaleSum += (Weights[Z] / WeightSum) * (BulkScale * FlashPenalty);
     }
-    return FMath::Clamp(WeightedScaleSum, Constants::MinThermalGripScale, Constants::MaxThermalGripScale);
+    const double MaxBlisterLoss = FMath::Clamp(FiniteOr(P.MaxBlisterGripLoss, 0.0), 0.0, Constants::MaxBlisterGripLossCeiling);
+    const double BlisterFrac = FMath::Clamp(FiniteOr(State.Blister, 0.0), 0.0, 1.0);
+    const double BlisterPenalty = 1.0 - MaxBlisterLoss * BlisterFrac;
+    return FMath::Clamp(WeightedScaleSum * BlisterPenalty, Constants::MinThermalGripScale, Constants::MaxThermalGripScale);
 }
 
 void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
@@ -725,7 +747,7 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
             : FMath::Clamp(P.AmbientC - Constants::DefaultWaterTempOffsetC, P.MinTempC, P.MaxTempC))
         : Constants::DefaultWetRoadTempC;
     const double RoadWetBlend = FMath::Clamp(WetCoolFactor, 0.0, 1.0);
-    const double RoadC = RoadWetBlend > 1.0e-6
+    const double RoadC = RoadWetBlend > Constants::MinPositiveTol
         ? FMath::Lerp(DryRoadC, EffWaterTempC, RoadWetBlend)
         : DryRoadC;
 
@@ -755,10 +777,16 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
     const double CTread = FMath::Max(Constants::MinTreadHeatCapacityJPerK, P.ZoneTreadHeatCapacityJPerK);
     const double CCarcass = FMath::Max(Constants::MinCarcassHeatCapacityJPerK, P.CarcassHeatCapacityJPerK);
     const double CGasRim = FMath::Max(Constants::MinGasRimHeatCapacityJPerK, P.GasRimHeatCapacityJPerK);
+    // Physics 1.3 Pillar 2A: Tread-thinning bulk heat capacitance per zone (70%..100% of CTread, unconditionally stable at 960 Hz).
+    const double CTreadZone[3] = {
+        FMath::Max(Constants::MinTreadHeatCapacityJPerK, CTread * State.ZoneHeatCapacityScale(0, P)),
+        FMath::Max(Constants::MinTreadHeatCapacityJPerK, CTread * State.ZoneHeatCapacityScale(1, P)),
+        FMath::Max(Constants::MinTreadHeatCapacityJPerK, CTread * State.ZoneHeatCapacityScale(2, P))
+    };
 
     const double KCoolZone = FMath::Max(0.0, P.CoolBaseZoneWPerK + P.CoolSpeedZoneWPerKPerMps * SpeedMps);
     const double KRoadZone = FMath::Max(0.0, P.RoadConductionZoneWPerK);
-    const double KWetZone = (WetCoolFactor > 1.0e-6)
+    const double KWetZone = (WetCoolFactor > Constants::MinPositiveTol)
         ? (WetCoolFactor * FMath::Max(0.0, P.WetEvapCoolBaseZoneWPerK + P.WetEvapCoolSpeedZoneWPerKPerMps * SpeedMps))
         : 0.0;
     const double KCoolCarcass = FMath::Max(0.0, P.CarcassCoolBaseWPerK + P.CarcassCoolSpeedWPerKPerMps * SpeedMps);
@@ -801,7 +829,7 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
             TotalTreadToCarcassW += ToCarcassW;
 
             NextTread[Z] = FMath::Clamp(
-                State.TreadC[Z] + H * (FlashToTreadW + QRollTreadW + LateralFlowW - ToCarcassW) / CTread,
+                State.TreadC[Z] + H * (FlashToTreadW + QRollTreadW + LateralFlowW - ToCarcassW) / CTreadZone[Z],
                 P.MinTempC,
                 P.MaxTempC);
         }
@@ -828,6 +856,32 @@ void StepThermal3Zone(FThermal3ZoneState& State, const FThermal3ZoneInput& In,
         }
         State.CarcassC = NextCarcass;
         State.GasRimC = NextGasRim;
+    }
+
+    // Physics 1.3 Pillar 2A: 3-zone asymmetric tread wear (Inner/Mid/Outer) & irreversible thermal blistering.
+    const double StepEnergyMJ = (PowerW * Dt) / Constants::JoulesPerMegajoule;
+    if (StepEnergyMJ > 0.0)
+    {
+        const double BaseZoneRate = FMath::Max(0.0, FiniteOr(P.ZoneWearRatePerMJ, 0.0));
+        if (BaseZoneRate > 0.0)
+        {
+            for (int32 Z = 0; Z < 3; ++Z)
+            {
+                const double OhMult = EvaluateOverheatWearMultiplier(State.TreadC[Z], P);
+                const double ZoneDensityScale = 3.0 * ZoneShare[Z];
+                const double PrevWear = FMath::Clamp(FiniteOr(State.ZoneWear[Z], 0.0), 0.0, 1.0);
+                State.ZoneWear[Z] = FMath::Clamp(PrevWear + StepEnergyMJ * BaseZoneRate * OhMult * ZoneDensityScale, 0.0, 1.0);
+            }
+        }
+        const double WeightedBulkC = State.WeightedTreadC();
+        const double BlisterRate = FMath::Max(0.0, FiniteOr(P.BlisterRatePerMJ, 0.0));
+        if (BlisterRate > 0.0 && PowerW > P.BlisterMinSlipPowerW && WeightedBulkC > P.BlisterOnsetTempC)
+        {
+            const double BlisterSpanC = FMath::Max(1.0, P.BlisterFullTempC - P.BlisterOnsetTempC);
+            const double TempSeverity = FMath::Clamp((WeightedBulkC - P.BlisterOnsetTempC) / BlisterSpanC, 0.0, 1.0);
+            const double PrevBlister = FMath::Clamp(FiniteOr(State.Blister, 0.0), 0.0, 1.0);
+            State.Blister = FMath::Clamp(PrevBlister + StepEnergyMJ * BlisterRate * TempSeverity, 0.0, 1.0);
+        }
     }
 
     // Ideal-gas hot tire pressure driven by cavity gas + rim temperature (65%) and carcass (35%).

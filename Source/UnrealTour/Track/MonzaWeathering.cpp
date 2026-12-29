@@ -115,6 +115,11 @@ void BuildMonzaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatherin
         {3380.0, 3492.0, +320.0, 235.0, 0.56f}, // T8 Ascari entry
         {4545.0, 4695.0, -340.0, 245.0, 0.62f}, // T11 Parabolica (Alboreto) heavy braking
         {4580.0, 4690.0, -145.0, 215.0, 0.38f}, // T11 inside line
+        // Track 1.1 Wave 2: wide multi-trajectory heavy-braking rubber transitions (340->65 kph stops)
+        { 310.0,  488.0, -240.0, 365.0, 0.36f}, // T1 Rettifilo wide braking rubber apron
+        {1540.0, 1706.0, +230.0, 355.0, 0.32f}, // T4 Roggia wide braking transition
+        {3368.0, 3498.0, +235.0, 340.0, 0.30f}, // T8 Ascari wide entry braking transition
+        {4530.0, 4702.0, -250.0, 360.0, 0.34f}, // T11 Parabolica wide heavy braking apron
     };
     for (const FMonzaBrakingSkid& Z : BrakingZones)
     {
@@ -217,7 +222,18 @@ void BuildMonzaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatherin
                 const FVector P01 = MonzaRoadOffsetSurface(Survey, Row0, Lat0 + HalfBox0, 0.44);
                 const FVector P10 = MonzaRoadOffsetSurface(Survey, Row1, Lat1 - HalfBox1, 0.44);
                 const FVector P11 = MonzaRoadOffsetSurface(Survey, Row1, Lat1 + HalfBox1, 0.44);
-                AppendMonzaDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.46f);
+                AppendMonzaDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.56f);
+
+                // Track 1.1 Wave 2: Secondary pit-box entry brake-dust & oil sump stain
+                const int32 SRow0 = Survey.SampleIndex(FMath::Fmod((CenterM - 4.2) + LenM, LenM) * 100.0);
+                const int32 SRow1 = Survey.SampleIndex(FMath::Fmod((CenterM - 0.5) + LenM, LenM) * 100.0);
+                const double SHalf0 = HalfBox0 * 0.76;
+                const double SHalf1 = HalfBox1 * 0.76;
+                const FVector Q00 = MonzaRoadOffsetSurface(Survey, SRow0, Lat0 - SHalf0, 0.46);
+                const FVector Q01 = MonzaRoadOffsetSurface(Survey, SRow0, Lat0 + SHalf0, 0.46);
+                const FVector Q10 = MonzaRoadOffsetSurface(Survey, SRow1, Lat1 - SHalf1, 0.46);
+                const FVector Q11 = MonzaRoadOffsetSurface(Survey, SRow1, Lat1 + SHalf1, 0.46);
+                AppendMonzaDecalQuad(OutWeathering, Q00, Q10, Q11, Q01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.42f);
             }
         };
         EmitPitStains(5540.0, 5785.0, 12);

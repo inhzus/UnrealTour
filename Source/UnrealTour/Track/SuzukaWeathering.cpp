@@ -123,6 +123,11 @@ void BuildSuzukaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatheri
         { 330.0,  415.0, -145.0, 210.0, 0.36f}, // T1 First Curve inside overtake line
         {2558.0, 2638.0, +145.0, 215.0, 0.38f}, // T11 Hairpin inside overtake line
         {5035.0, 5134.0, -145.0, 215.0, 0.40f}, // T16 Casio Triangle inside overtake line
+        // Track 1.1 Wave 2: wide multi-trajectory heavy-braking rubber transitions
+        { 292.0,  426.0, -250.0, 345.0, 0.30f}, // T1 First Curve wide downhill braking transition
+        {2522.0, 2648.0, +245.0, 355.0, 0.34f}, // T11 Hairpin wide braking rubber apron
+        {3412.0, 3544.0, +235.0, 330.0, 0.28f}, // T13 Spoon entry rubber transition
+        {4995.0, 5144.0, -245.0, 360.0, 0.36f}, // T16 Casio Triangle heaviest braking transition
     };
     for (const FSuzukaBrakingSkid& Z : BrakingZones)
     {
@@ -226,7 +231,18 @@ void BuildSuzukaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatheri
                 const FVector P01 = SuzukaRoadOffsetSurface(Survey, Row0, Lat0 + HalfBox0, 0.44);
                 const FVector P10 = SuzukaRoadOffsetSurface(Survey, Row1, Lat1 - HalfBox1, 0.44);
                 const FVector P11 = SuzukaRoadOffsetSurface(Survey, Row1, Lat1 + HalfBox1, 0.44);
-                AppendSuzukaDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.48f);
+                AppendSuzukaDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.56f);
+
+                // Track 1.1 Wave 2: Secondary pit-box carbon dust & rear-sump oil patch
+                const int32 SRow0 = Survey.SampleIndex(FMath::Fmod((CenterM - 4.2) + LenM, LenM) * 100.0);
+                const int32 SRow1 = Survey.SampleIndex(FMath::Fmod((CenterM - 0.5) + LenM, LenM) * 100.0);
+                const double SHalf0 = HalfBox0 * 0.72;
+                const double SHalf1 = HalfBox1 * 0.72;
+                const FVector Q00 = SuzukaRoadOffsetSurface(Survey, SRow0, Lat0 - SHalf0, 0.46);
+                const FVector Q01 = SuzukaRoadOffsetSurface(Survey, SRow0, Lat0 + SHalf0, 0.46);
+                const FVector Q10 = SuzukaRoadOffsetSurface(Survey, SRow1, Lat1 - SHalf1, 0.46);
+                const FVector Q11 = SuzukaRoadOffsetSurface(Survey, SRow1, Lat1 + SHalf1, 0.46);
+                AppendSuzukaDecalQuad(OutWeathering, Q00, Q10, Q11, Q01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.42f);
             }
         };
         EmitPitStains(5580.0, 5785.0, 12);

@@ -113,6 +113,12 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
         { 642.0,  718.0, -180.0, 210.0, 0.30f}, // Village inside overtake line
         {1675.0, 1756.0, +160.0, 210.0, 0.32f}, // Brooklands inside overtake line
         {4715.0, 4798.0, -170.0, 215.0, 0.36f}, // Stowe inside overtake line
+        // Track 1.1 Wave 2: wide transitional multi-trajectory braking rubber aprons into heavy stops
+        { 158.0,  226.0, -255.0, 320.0, 0.24f}, // Abbey approach rubber transition
+        { 612.0,  726.0, -285.0, 340.0, 0.28f}, // Village wide braking transition
+        {1642.0, 1768.0, +270.0, 345.0, 0.30f}, // Brooklands wide braking transition
+        {4675.0, 4808.0, -290.0, 360.0, 0.32f}, // Stowe heaviest braking rubber apron
+        {5248.0, 5362.0, +265.0, 335.0, 0.28f}, // Vale wide chicane braking transition
     };
     for (const FBrakingSkid& Z : BrakingZones)
     {
@@ -197,13 +203,24 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
         const double X = -10500.0 + double(Box) * 1650.0;
         const double Y = -5950.0;
         const double ZOff = -0.82; // +0.33 cm above L52 pit lane (-1.15 cm)
-        const double HalfLen = 290.0;
-        const double HalfWid = 165.0;
+        const double HalfLen = 315.0;
+        const double HalfWid = 178.0;
         const FVector P00(X - HalfLen, Y - HalfWid, Elev.GroundElevationCm(X - HalfLen, Y - HalfWid) + ZOff);
         const FVector P10(X + HalfLen, Y - HalfWid, Elev.GroundElevationCm(X + HalfLen, Y - HalfWid) + ZOff);
         const FVector P11(X + HalfLen, Y + HalfWid, Elev.GroundElevationCm(X + HalfLen, Y + HalfWid) + ZOff);
         const FVector P01(X - HalfLen, Y + HalfWid, Elev.GroundElevationCm(X - HalfLen, Y + HalfWid) + ZOff);
-        AppendDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.46f);
+        AppendDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.56f);
+
+        // Track 1.1 Wave 2: Secondary pit-box entry brake-dust & rear-axle oil sump stain
+        const double Sx = X - 140.0;
+        const double Sy = Y + ((Box % 2 == 0) ? -45.0 : 45.0);
+        const double SHL = 175.0;
+        const double SHW = 115.0;
+        const FVector Q00(Sx - SHL, Sy - SHW, Elev.GroundElevationCm(Sx - SHL, Sy - SHW) + ZOff + 0.02);
+        const FVector Q10(Sx + SHL, Sy - SHW, Elev.GroundElevationCm(Sx + SHL, Sy - SHW) + ZOff + 0.02);
+        const FVector Q11(Sx + SHL, Sy + SHW, Elev.GroundElevationCm(Sx + SHL, Sy + SHW) + ZOff + 0.02);
+        const FVector Q01(Sx - SHL, Sy + SHW, Elev.GroundElevationCm(Sx - SHL, Sy + SHW) + ZOff + 0.02);
+        AppendDecalQuad(OutWeathering, Q00, Q10, Q11, Q01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.42f);
     }
 
     // ------------------------------------------------------------------ 5. Authentic FIA Silverstone Anti-Slip Painted Runoff Chevrons (Type 4)

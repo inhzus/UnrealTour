@@ -155,16 +155,22 @@ ASPHALT_MARBLES_DARK = 0.68              # Off-line rubber marble cluster darken
 ASPHALT_MARBLES_ROUGH = 0.91             # Matte dusty rubber marble roughness
 ASPHALT_MARBLES_SPEC = 0.21              # Matte off-line marble dielectric specular
 
-# Non-corduroy domain-warped gravel constants
+# Non-corduroy domain-warped gravel constants (Track 1.1 Wave 2 dual-band distFade fix)
 GRAVEL_MICRO_TILE_M = 1.65               # m, fine pebble scale (1240 px/m at 2K)
 GRAVEL_MID_TILE_M = 4.45                 # m, rotated 41.3 deg mid pebble cluster scale
 GRAVEL_MACRO_TILE_M = 11.40              # m, rotated 73.1 deg broad gravel tonal scale
 GRAVEL_RAKE_PITCH_M = 0.72               # m, subtle irregular harrow drag spacing
 GRAVEL_RAKE_WARP_M = 0.58                # m, 2D domain-warp amplitude (destroys regular corduroy!)
-GRAVEL_RAKE_SHADE_AMP = 0.042            # Gentle trough AO (down from 0.14 corduroy waves!)
-GRAVEL_RAKE_NORMAL_RELIEF = 0.95         # Gentle pebble-dominant relief (down from 2.65 sand-dune!)
-GRAVEL_RAKE_NORMAL_CLAMP = 0.16          # Tangent-space clamp so pebbles dominate specular breakup
-GRAVEL_RUT_DEPTH_DARK = 0.16             # Subtle darkened upturned damp sub-gravel in excursion ruts
+GRAVEL_RAKE_SHADE_AMP = 0.058            # Subtle trough AO (preserves pebble depth without washboard waves)
+GRAVEL_RAKE_NORMAL_RELIEF = 1.15         # Gentle pebble-dominant relief
+GRAVEL_RAKE_NORMAL_CLAMP = 0.20          # Tangent-space clamp so pebbles dominate specular breakup
+GRAVEL_RUT_DEPTH_DARK = 0.18             # Subtle darkened upturned damp sub-gravel in excursion ruts
+GRAVEL_NEAR_FADE_LO = 0.14               # m/px, fine 1.65 m pebble normal fade start (preserves 20-50 m grazing relief)
+GRAVEL_NEAR_FADE_HI = 0.62               # m/px, fine 1.65 m pebble normal fade end
+GRAVEL_MID_FADE_LO = 0.32                # m/px, mid 4.45 m pebble cluster normal fade start
+GRAVEL_MID_FADE_HI = 1.45                # m/px, mid 4.45 m pebble cluster normal fade end (zero far TSR shimmer)
+GRAVEL_SPEC_AA_FAR_ROUGH = 0.045         # Distance roughness floor boost to guarantee RenderStability <= 1.40
+CC0_ASPHALT_CAL_DIVISOR = 0.0520         # Calibrated linear luminance mean of 2K CC0 T_PBR_AsphaltRace_Base
 
 # Kerb precast concrete joint & UV3 slope-fix constants
 KERB_PRECAST_JOINT_FREQ = 1.5            # 1/m -> every 0.667 m precast concrete block seam
@@ -193,6 +199,23 @@ class CoreEngineAssets:
     scuff_shared: u.Texture2D
     conc_shared_norm: u.Texture2D
     conc_shared_orm: u.Texture2D
+    cc0_asphalt_base: Optional[u.Texture2D] = None
+    cc0_asphalt_norm: Optional[u.Texture2D] = None
+    cc0_asphalt_orm: Optional[u.Texture2D] = None
+    cc0_gravel_base: Optional[u.Texture2D] = None
+    cc0_gravel_norm: Optional[u.Texture2D] = None
+    cc0_gravel_orm: Optional[u.Texture2D] = None
+    cc0_grass_base: Optional[u.Texture2D] = None
+    cc0_grass_norm: Optional[u.Texture2D] = None
+    cc0_grass_orm: Optional[u.Texture2D] = None
+    cc0_rock_base: Optional[u.Texture2D] = None
+    cc0_rock_norm: Optional[u.Texture2D] = None
+    cc0_rock_orm: Optional[u.Texture2D] = None
+
+
+def _try_load_pbr(name: str) -> Optional[u.Texture2D]:
+    path = f"/Game/Track/PBR/{name}"
+    return ASSETS.load_asset(path) if ASSETS.does_asset_exist(path) else None
 
 
 def load_core_assets(ensure_gm_folder: str = "/Game/Track/PBR") -> CoreEngineAssets:
@@ -220,6 +243,18 @@ def load_core_assets(ensure_gm_folder: str = "/Game/Track/PBR") -> CoreEngineAss
         scuff_shared=scuff,
         conc_shared_norm=conc_n,
         conc_shared_orm=conc_orm,
+        cc0_asphalt_base=_try_load_pbr("T_PBR_AsphaltRace_Base"),
+        cc0_asphalt_norm=_try_load_pbr("T_PBR_AsphaltRace_Normal"),
+        cc0_asphalt_orm=_try_load_pbr("T_PBR_AsphaltRace_ORM"),
+        cc0_gravel_base=_try_load_pbr("T_PBR_GravelSilverstone_Base"),
+        cc0_gravel_norm=_try_load_pbr("T_PBR_GravelSilverstone_Normal"),
+        cc0_gravel_orm=_try_load_pbr("T_PBR_GravelSilverstone_ORM"),
+        cc0_grass_base=_try_load_pbr("T_PBR_GrassParkland_Base"),
+        cc0_grass_norm=_try_load_pbr("T_PBR_GrassParkland_Normal"),
+        cc0_grass_orm=_try_load_pbr("T_PBR_GrassParkland_ORM"),
+        cc0_rock_base=_try_load_pbr("T_PBR_ArdennesShaleRock_Base"),
+        cc0_rock_norm=_try_load_pbr("T_PBR_ArdennesShaleRock_Normal"),
+        cc0_rock_orm=_try_load_pbr("T_PBR_ArdennesShaleRock_ORM"),
     )
 
 
@@ -1320,11 +1355,21 @@ return 0.62 * coarse + 0.38 * lerp(r2.x, r2.y, f2.y);
         UV=displaced,
     )
 
-    asp_base1 = b.tex_sample(tex["Asphalt_Base"], uv_asp1, -1140, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    asp_norm1 = b.tex_sample(tex["Asphalt_Normal"], uv_asp1, -1140, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    asp_norm2 = b.tex_sample(tex["Asphalt_Normal"], uv_asp2, -1140, -360, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    asp_orm1 = b.tex_sample(tex["Asphalt_ORM"], uv_asp1, -1140, -200, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    asp_base2 = b.tex_sample(tex["Asphalt_Base"], uv_asp2, -1140, -40, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    use_shared_cc0_asp = (
+        core.cc0_asphalt_base is not None
+        and core.cc0_asphalt_norm is not None
+        and core.cc0_asphalt_orm is not None
+    )
+    t_asp_b = core.cc0_asphalt_base if use_shared_cc0_asp else tex["Asphalt_Base"]
+    t_asp_n = core.cc0_asphalt_norm if use_shared_cc0_asp else tex["Asphalt_Normal"]
+    t_asp_o = core.cc0_asphalt_orm if use_shared_cc0_asp else tex["Asphalt_ORM"]
+    asp_divisor = CC0_ASPHALT_CAL_DIVISOR if use_shared_cc0_asp else profile.asp_norm_divisor
+
+    asp_base1 = b.tex_sample(t_asp_b, uv_asp1, -1140, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    asp_norm1 = b.tex_sample(t_asp_n, uv_asp1, -1140, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    asp_norm2 = b.tex_sample(t_asp_n, uv_asp2, -1140, -360, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    asp_orm1 = b.tex_sample(t_asp_o, uv_asp1, -1140, -200, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    asp_base2 = b.tex_sample(t_asp_b, uv_asp2, -1140, -40, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     astro_base = b.tex_sample(tex["Astroturf_Base"], uv_astro, -1140, 120, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     astro_norm = b.tex_sample(tex["Astroturf_Normal"], uv_astro, -1140, 280, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     astro_orm = b.tex_sample(tex["Astroturf_ORM"], uv_astro, -1140, 440, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
@@ -1415,7 +1460,7 @@ float isAstro = smoothstep(8.64, 8.70, edge) * (1.0 - smoothstep(9.46, 9.52, edg
 float isWhiteLine = smoothstep(7.28, 7.36, edge) * (1.0 - smoothstep(7.48, 7.54, edge));
 
 float3 aspMix = lerp(AspBase1, AspBase2, 0.36);
-float3 aspFactor = clamp(aspMix / {profile.asp_norm_divisor:.4f}, 0.60, 1.52);
+float3 aspFactor = clamp(aspMix / {asp_divisor:.4f}, 0.60, 1.52);
 float tarmacMod = ({profile.tarmac_base_gain:.3f} + 0.14 * (Macro - 0.5) + 0.13 * (Patch - 0.5) + 0.06 * (Streak - 0.5)) * lerp(0.84, 1.08, AspORM.r);
 float3 grainCol = aspFactor * tarmacMod;
 
@@ -1820,8 +1865,10 @@ def build_runoff_material(
     r_soil_b = b.tex_sample(tex["Soil_Base"], uv_rsoil, -1340, 460, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     r_soil_n = b.tex_sample(tex["Soil_Normal"], uv_rsoil, -1340, 620, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     r_soil_orm = b.tex_sample(tex["Soil_ORM"], uv_rsoil, -1340, 780, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    r_grav_b = b.tex_sample(tex["Gravel_Base"], uv_rgrav, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    r_grav_orm = b.tex_sample(tex["Gravel_ORM"], uv_rgrav, -1340, 1100, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    t_rgrav_b = core.cc0_gravel_base if core.cc0_gravel_base is not None else tex["Gravel_Base"]
+    t_rgrav_o = core.cc0_gravel_orm if core.cc0_gravel_orm is not None else tex["Gravel_ORM"]
+    r_grav_b = b.tex_sample(t_rgrav_b, uv_rgrav, -1340, 940, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    r_grav_orm = b.tex_sample(t_rgrav_o, uv_rgrav, -1340, 1100, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
     runoff_rim = b.shader(
         -760,
@@ -2035,12 +2082,17 @@ def build_gravel_material(
     uv_grmacro = b.shader(-1700, 140, "Gravel 19m damp/warp macro UV", "return Pos.xy * 0.01 / 19.0;", 2, Pos=wpos)
     uv_grsoil = b.shader(-1700, 300, "Gravel border soil UV", "return Pos.xy * 0.01 / 2.15;", 2, Pos=wpos)
 
-    gr_base1 = b.tex_sample(tex["Gravel_Base"], uv_gr1, -1340, -400, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    gr_norm1 = b.tex_sample(tex["Gravel_Normal"], uv_gr1, -1340, -240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    gr_orm1 = b.tex_sample(tex["Gravel_ORM"], uv_gr1, -1340, -80, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    gr_base2 = b.tex_sample(tex["Gravel_Base"], uv_gr2, -1340, 80, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    gr_norm2 = b.tex_sample(tex["Gravel_Normal"], uv_gr2, -1340, 240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    gr_base3 = b.tex_sample(tex["Gravel_Base"], uv_gr3, -1340, 400, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    t_grv_b = core.cc0_gravel_base if core.cc0_gravel_base is not None else tex["Gravel_Base"]
+    t_grv_n = core.cc0_gravel_norm if core.cc0_gravel_norm is not None else tex["Gravel_Normal"]
+    t_grv_o = core.cc0_gravel_orm if core.cc0_gravel_orm is not None else tex["Gravel_ORM"]
+
+    gr_base1 = b.tex_sample(t_grv_b, uv_gr1, -1340, -400, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    gr_norm1 = b.tex_sample(t_grv_n, uv_gr1, -1340, -240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    gr_orm1 = b.tex_sample(t_grv_o, uv_gr1, -1340, -80, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    gr_base2 = b.tex_sample(t_grv_b, uv_gr2, -1340, 80, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    gr_norm2 = b.tex_sample(t_grv_n, uv_gr2, -1340, 240, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    gr_orm2 = b.tex_sample(t_grv_o, uv_gr2, -1340, 320, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    gr_base3 = b.tex_sample(t_grv_b, uv_gr3, -1340, 400, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     gr_macro = b.tex_sample(core.noise, uv_grmacro, -1340, 560, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
     gr_soil_b = b.tex_sample(tex["Soil_Base"], uv_grsoil, -1340, 720, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     gr_soil_n = b.tex_sample(tex["Soil_Normal"], uv_grsoil, -1340, 880, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
@@ -2102,12 +2154,23 @@ return float4(warpedRake, rakeFade, soilBorder, rutMask);
         **field_inputs,
     )
 
-    gt = profile.gravel_tint
+    # Per-circuit mineral hue balance on top of the shared 2K CC0 clean_pebbles base
+    _regional_gravel_mult = {
+        "M_SpaGravel": (0.86, 0.90, 0.98),       # Cool Ardennes slate/river-stone balance
+        "M_SuzukaGravel": (0.90, 0.92, 0.94),    # Balanced Mie river gravel (prevents over-brightening)
+        "M_MonzaGravel": (0.91, 0.93, 0.95),     # Pale Alpine dolomite gravel
+    }.get(profile.mat_name, (1.0, 1.0, 1.0))
+    gt = (
+        profile.gravel_tint[0] * _regional_gravel_mult[0],
+        profile.gravel_tint[1] * _regional_gravel_mult[1],
+        profile.gravel_tint[2] * _regional_gravel_mult[2],
+    )
     base_inputs = dict(
         Base1=(gr_base1, "RGB"),
         Base2=(gr_base2, "RGB"),
         Base3=(gr_base3, "RGB"),
         ORM=(gr_orm1, "RGB"),
+        ORM2=(gr_orm2, "RGB"),
         Macro=(gr_macro, "R"),
         SoilBase=(gr_soil_b, "RGB"),
         Field=gravel_field,
@@ -2123,12 +2186,14 @@ return float4(warpedRake, rakeFade, soilBorder, rutMask);
     dry_base = b.shader(
         -320,
         -240,
-        f"{profile.mat_name} Track 1.0 3-scale non-corduroy pebble trap albedo",
+        f"{profile.mat_name} Track 1.1 3-scale CC0 photogrammetry pebble trap albedo",
         f"""
 // 3-scale stochastic non-harmonic pebble mix kills wallpaper & sand-dune patterns
-float3 gMix = lerp(lerp(Base1, Base2, 0.40), Base3, 0.24) * float3({gt[0]:.3f}, {gt[1]:.3f}, {gt[2]:.3f});
+float3 gMix = lerp(lerp(Base1, Base2, 0.42), Base3, 0.22) * float3({gt[0]:.3f}, {gt[1]:.3f}, {gt[2]:.3f});
 {tint_line}float moisture = 0.85 + 0.26 * Macro;
-float3 col = gMix{tint_mul} * moisture * lerp(0.76, 1.16, ORM.r) * {profile.albedo_gain:.3f};
+// Dual-scale AO preserves pebble cavity depth across 20-50 m grazing angles
+float dualAO = lerp(ORM.r, ORM2.r, 0.38);
+float3 col = gMix{tint_mul} * moisture * lerp(0.68, 1.16, dualAO) * {profile.albedo_gain:.3f};
 // Subtle pebble-dominant irregular rake shading (zero corduroy!)
 col *= 1.0 + Field.x * Field.y * {profile.rake_shade_amp:.4f};
 // Darkened damp upturned gravel along scattered off-track car excursion ruts
@@ -2147,12 +2212,15 @@ return max(col, 0.0);
         dry_rough = b.shader(
             -320,
             80,
-            f"{profile.mat_name} gravel roughness",
-            """
-float r = clamp(R + (ORM.g - 0.90) * 0.38 - (Macro - 0.5) * 0.08 - Field.w * 0.04, 0.82, 0.98);
+            f"{profile.mat_name} gravel roughness with distance Specular AA",
+            f"""
+float fwM = length(fwidth(Pos.xy) * 0.01);
+float nearFade = 1.0 - smoothstep({GRAVEL_NEAR_FADE_LO:.2f}, {GRAVEL_NEAR_FADE_HI:.2f}, fwM);
+float r = clamp(R + (ORM.g - 0.90) * 0.38 - (Macro - 0.5) * 0.08 - Field.w * 0.04 + (1.0 - nearFade) * {GRAVEL_SPEC_AA_FAR_ROUGH:.3f}, 0.82, 0.98);
 return lerp(r, 0.92, Field.z * 0.75);
 """,
             1,
+            Pos=wpos,
             R=rough_p,
             ORM=(gr_orm1, "RGB"),
             Macro=(gr_macro, "R"),
@@ -2163,12 +2231,15 @@ return lerp(r, 0.92, Field.z * 0.75);
         dry_rough = b.shader(
             -320,
             80,
-            f"{profile.mat_name} gravel roughness",
+            f"{profile.mat_name} gravel roughness with distance Specular AA",
             f"""
-float r = clamp({profile.rough_base:.3f} + (ORM.g - 0.88) * 0.40 - (Macro - 0.5) * 0.08 - Field.w * 0.04, 0.78, 0.98);
+float fwM = length(fwidth(Pos.xy) * 0.01);
+float nearFade = 1.0 - smoothstep({GRAVEL_NEAR_FADE_LO:.2f}, {GRAVEL_NEAR_FADE_HI:.2f}, fwM);
+float r = clamp({profile.rough_base:.3f} + (ORM.g - 0.88) * 0.40 - (Macro - 0.5) * 0.08 - Field.w * 0.04 + (1.0 - nearFade) * {GRAVEL_SPEC_AA_FAR_ROUGH:.3f}, 0.78, 0.98);
 return lerp(r, 0.90, Field.z * 0.75);
 """,
             1,
+            Pos=wpos,
             ORM=(gr_orm1, "RGB"),
             Macro=(gr_macro, "R"),
             Field=gravel_field,
@@ -2178,12 +2249,14 @@ return lerp(r, 0.90, Field.z * 0.75);
     dry_norm = b.shader(
         -320,
         380,
-        f"{profile.mat_name} coarse multi-scale pebbles + subtle domain-warped drag relief normal",
+        f"{profile.mat_name} Track 1.1 dual-band CC0 pebble normal (20-50 m grazing relief + TSR anti-shimmer)",
         f"""
-float distFade = 1.0 - smoothstep(0.05, 0.44, length(fwidth(Pos.xy) * 0.01));
+float fwM = length(fwidth(Pos.xy) * 0.01);
+float nearFade = 1.0 - smoothstep({GRAVEL_NEAR_FADE_LO:.2f}, {GRAVEL_NEAR_FADE_HI:.2f}, fwM);
+float midFade  = 1.0 - smoothstep({GRAVEL_MID_FADE_LO:.2f}, {GRAVEL_MID_FADE_HI:.2f}, fwM);
 float2 n2Rot = float2(0.751 * N2.x + 0.660 * N2.y, -0.660 * N2.x + 0.751 * N2.y);
-// Emphasize coarse 2K gravel stone facets over broad sine furrows
-float2 pebbleN = (N1.xy * 0.92 + n2Rot * 0.52) * 1.46 * distFade;
+// Dual-band pebble normals keep 20-50 m grazing gravel crisp while fading cleanly beyond 65 m for TSR stability
+float2 pebbleN = N1.xy * (1.26 * nearFade) + n2Rot * (0.84 * midFade);
 
 float relief = (Field.x * {profile.rake_normal_relief:.3f} - Field.w * 1.15) * Field.y;
 float3 a = ddx(Pos);
@@ -2193,7 +2266,7 @@ float denom = max(0.25, length(cross(a, b)));
 float3 slopeWS = (cross(b, surfN) * ddx(relief) + cross(surfN, a) * ddy(relief)) / denom;
 float2 rakeN = -clamp(mul(Parameters.TangentToWorld, slopeWS).xy, -{GRAVEL_RAKE_NORMAL_CLAMP:.3f}, {GRAVEL_RAKE_NORMAL_CLAMP:.3f}) * Field.y;
 
-float2 totalN = lerp(pebbleN + rakeN, SoilN.xy * 0.78 * distFade, Field.z * 0.80);
+float2 totalN = lerp(pebbleN + rakeN, SoilN.xy * 0.78 * nearFade, Field.z * 0.80);
 return normalize(float3(totalN, 1.0));
 """,
         3,
@@ -3009,11 +3082,38 @@ def build_terrain_material(
     uv_soil = b.shader(-1840, -160, "Soil 2.1m UV", "return Pos.xy * 0.01 / 2.10;", 2, Pos=wpos)
     uv_org = b.shader(-1840, 180, "Organic verge noise UV", "return Pos.xy * 0.01 / 7.5;", 2, Pos=wpos)
 
-    g1_base = b.tex_sample(tex["Grass_Base"], uv_g1, -1480, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    g1_norm = b.tex_sample(tex["Grass_Normal"], uv_g1, -1480, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-    g1_orm = b.tex_sample(tex["Grass_ORM"], uv_g1, -1480, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-    g2_base = b.tex_sample(tex["Grass_Base"], uv_g2, -1480, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-    g2_norm = b.tex_sample(tex["Grass_Normal"], uv_g2, -1480, -40, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    use_cc0_grass = (
+        core.cc0_grass_base is not None
+        and core.cc0_grass_norm is not None
+        and core.cc0_grass_orm is not None
+    )
+    t_grass_b = core.cc0_grass_base if use_cc0_grass else tex["Grass_Base"]
+    t_grass_n = core.cc0_grass_norm if use_cc0_grass else tex["Grass_Normal"]
+    t_grass_o = core.cc0_grass_orm if use_cc0_grass else tex["Grass_ORM"]
+
+    g1_base_raw = b.tex_sample(t_grass_b, uv_g1, -1480, -680, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    g1_norm = b.tex_sample(t_grass_n, uv_g1, -1480, -520, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    g1_orm = b.tex_sample(t_grass_o, uv_g1, -1480, -360, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    g2_base_raw = b.tex_sample(t_grass_b, uv_g2, -1480, -200, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    g2_norm = b.tex_sample(t_grass_n, uv_g2, -1480, -40, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+
+    # Preserve each circuit's authentic biome grass palette over shared 2K CC0 GrassParkland base
+    _biome_grass_tint = {
+        "M_SpaTerrain": (0.654, 0.748, 0.716),
+        "M_SuzukaTerrain": (1.338, 1.095, 1.012),
+        "M_MonzaTerrain": (1.003, 1.090, 0.904),
+    }.get(profile.mat_name)
+    if use_cc0_grass and _biome_grass_tint is not None:
+        bt = _biome_grass_tint
+        g1_base = b.shader(-1220, -680, f"{profile.mat_name} biome grass tint near",
+                           f"return C * float3({bt[0]:.3f}, {bt[1]:.3f}, {bt[2]:.3f});", 3, C=(g1_base_raw, "RGB"))
+        g2_base = b.shader(-1220, -200, f"{profile.mat_name} biome grass tint mid",
+                           f"return C * float3({bt[0]:.3f}, {bt[1]:.3f}, {bt[2]:.3f});", 3, C=(g2_base_raw, "RGB"))
+        g1_base_pin = g1_base
+        g2_base_pin = g2_base
+    else:
+        g1_base_pin = (g1_base_raw, "RGB")
+        g2_base_pin = (g2_base_raw, "RGB")
 
     soil_base = b.tex_sample(tex["Soil_Base"], uv_soil, -1480, 120, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
     soil_norm = b.tex_sample(tex["Soil_Normal"], uv_soil, -1480, 280, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
@@ -3023,7 +3123,7 @@ def build_terrain_material(
     weight_inputs = dict(GM=gm4, GrassORM=(g1_orm, "RGB"), SoilORM=(soil_orm, "RGB"), OrgNoise=(org_noise, "R"))
     base_inputs = dict(
         Pos=wpos, VNorm=vnorm, CamVec=camvec,
-        Grass1=(g1_base, "RGB"), Grass2=(g2_base, "RGB"), GrassORM=(g1_orm, "RGB"),
+        Grass1=g1_base_pin, Grass2=g2_base_pin, GrassORM=(g1_orm, "RGB"),
         SoilBase=(soil_base, "RGB"), SoilORM=(soil_orm, "RGB"),
     )
     norm_inputs = dict(Pos=wpos, GrassN1=(g1_norm, "RGB"), GrassN2=(g2_norm, "RGB"), SoilN=(soil_norm, "RGB"))
@@ -3040,9 +3140,12 @@ return uv / 4.20;
 """,
             2, Pos=wpos, N=vnorm,
         )
-        rock_base = b.tex_sample(tex["Rock_Base"], uv_rock, -1480, 600, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-        rock_norm = b.tex_sample(tex["Rock_Normal"], uv_rock, -1480, 760, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-        rock_orm = b.tex_sample(tex["Rock_ORM"], uv_rock, -1480, 920, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+        t_rock_b = core.cc0_rock_base if core.cc0_rock_base is not None else tex["Rock_Base"]
+        t_rock_n = core.cc0_rock_norm if core.cc0_rock_norm is not None else tex["Rock_Normal"]
+        t_rock_o = core.cc0_rock_orm if core.cc0_rock_orm is not None else tex["Rock_ORM"]
+        rock_base = b.tex_sample(t_rock_b, uv_rock, -1480, 600, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+        rock_norm = b.tex_sample(t_rock_n, uv_rock, -1480, 760, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        rock_orm = b.tex_sample(t_rock_o, uv_rock, -1480, 920, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
         weight_inputs["N"] = vnorm
         weight_inputs["RockORM"] = (rock_orm, "RGB")
         base_inputs["RockBase"] = (rock_base, "RGB")

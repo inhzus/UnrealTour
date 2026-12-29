@@ -702,18 +702,21 @@ return normalize(float3(n, 1.0));
 
 
 # ==============================================================================
-# 4. M_TrackBridgeConcrete — Box-Girder Concrete + Water-Drip Tear Stains
+# 4. M_TrackBridgeConcrete — Box-Girder Concrete + Formwork Tie-Holes + Splash/Spalling
 # ==============================================================================
-def build_bridge_concrete_master(t_conc_n, t_conc_orm, t_grime, mpc):
+def build_bridge_concrete_master(t_conc_b, t_conc_n, t_conc_orm, t_grime, t_scuff, mpc):
     mat = open_mat("M_TrackBridgeConcrete", two_sided=False)
 
     wpos = node(mat, "WorldPosition", -2000, -40)
     vnorm = node(mat, "VertexNormalWS", -2000, 140)
-    wet = mpc_wetness(mat, mpc, -2000, 300)
+    uv0 = node(mat, "TextureCoordinate", -2000, 260, coordinate_index=0)
+    wet = mpc_wetness(mat, mpc, -2000, 380)
 
-    p_col = node(mat, "VectorParameter", -1440, -340, parameter_name="BaseColor", default_value=u.LinearColor(0.30, 0.29, 0.27, 1.0))
-    p_drip = node(mat, "ScalarParameter", -1440, -160, parameter_name="WaterStreakStrength", default_value=0.72)
-    p_age = node(mat, "ScalarParameter", -1440, -40, parameter_name="AgePatina", default_value=0.55)
+    p_col = node(mat, "VectorParameter", -1440, -340, parameter_name="BaseColor", default_value=u.LinearColor(0.28, 0.275, 0.26, 1.0))
+    p_drip = node(mat, "ScalarParameter", -1440, -160, parameter_name="WaterStreakStrength", default_value=0.78)
+    p_age = node(mat, "ScalarParameter", -1440, -40, parameter_name="AgePatina", default_value=0.60)
+    p_splash = node(mat, "ScalarParameter", -1440, 80, parameter_name="FootSplashStrength", default_value=0.64)
+    p_scuff = node(mat, "ScalarParameter", -1440, 200, parameter_name="ScuffStrength", default_value=0.35)
 
     uv_form = custom(
         mat, -1620, -20, "Bridge concrete formwork biplanar UV",
@@ -721,7 +724,7 @@ def build_bridge_concrete_master(t_conc_n, t_conc_orm, t_grime, mpc):
 float3 p = Pos * 0.01;
 float3 an = abs(N);
 float2 uv = (an.z >= an.x && an.z >= an.y) ? p.xy : ((an.y >= an.x) ? float2(p.x, p.z) : float2(p.y, p.z));
-return uv / 2.6;
+return uv / 2.4;
 """,
         2, Pos=wpos, N=vnorm,
     )
@@ -735,13 +738,25 @@ return float2(h / 4.8, p.z / 5.4);
 """,
         2, Pos=wpos, N=vnorm,
     )
+    uv_scuff = custom(
+        mat, -1620, 320, "Bridge wall barrier-height scuff UV",
+        """
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float h = (an.y >= an.x) ? p.x : p.y;
+return float2(h / 10.5, saturate(UV0.y));
+""",
+        2, Pos=wpos, N=vnorm, UV0=uv0,
+    )
 
-    s_cn = tex2d(mat, t_conc_n, uv_form, -1180, -120, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+    s_cb = tex2d(mat, t_conc_b, uv_form, -1180, -260, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
+    s_cn = tex2d(mat, t_conc_n, uv_form, -1180, -100, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
     s_co = tex2d(mat, t_conc_orm, uv_form, -1180, 60, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
     s_gr = tex2d(mat, t_grime, uv_drip, -1180, 240, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    s_sc = tex2d(mat, t_scuff, uv_scuff, -1180, 400, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
 
     b_col = custom(
-        mat, -540, -180, "Weathered bridge concrete with formwork seams, water tear stains & soffit AO",
+        mat, -540, -180, "Track 1.1 CC0 bridge concrete: formwork tie-holes, wall-foot splash, spalling & scuffs",
         """
 float3 p = Pos * 0.01;
 float3 an = abs(N);
@@ -749,56 +764,88 @@ float h = (an.y >= an.x) ? p.x : p.y;
 float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
 float isSoffit = smoothstep(-0.45, -0.85, N.z);
 
+// Blend calibrated 2K CC0 concrete_layers_02 albedo mottling (mean ~0.24) with circuit tint
+float3 cc0Factor = clamp(ConcBase / 0.240, 0.62, 1.38);
+
 // Horizontal poured concrete formwork lift lines every 1.25 m + vertical joint every 4.0 m + tie-rod holes
 float fw = length(fwidth(float2(h, p.z)));
-float seamVis = 1.0 - smoothstep(0.18, 0.72, fw);
-float liftLine = (1.0 - smoothstep(0.010, 0.026, abs(frac(p.z / 1.25) - 0.5) * 2.0)) * seamVis * isVert;
-float jointLine = (1.0 - smoothstep(0.008, 0.020, abs(frac(h / 4.0) - 0.5) * 2.0)) * seamVis * isVert;
-float2 tieCell = abs(frac(float2(h / 1.333, p.z / 1.25)) - 0.5) * float2(1.333, 1.25);
-float tieHole = (1.0 - smoothstep(0.022, 0.042, length(tieCell))) * seamVis * isVert;
+float seamVis = 1.0 - smoothstep(0.18, 0.78, fw);
+float liftLine = (1.0 - smoothstep(0.010, 0.028, abs(frac(p.z / 1.25) - 0.5) * 2.0)) * seamVis * isVert;
+float jointLine = (1.0 - smoothstep(0.008, 0.022, abs(frac(h / 4.0) - 0.5) * 2.0)) * seamVis * isVert;
+float2 tieCell = (frac(float2(h / 1.333, p.z / 1.25)) - 0.5) * float2(1.333, 1.25);
+float tieDist = length(tieCell);
+float tieHole = (1.0 - smoothstep(0.022, 0.044, tieDist)) * seamVis * isVert;
+// Subtle rust/mineral bleed streak dripping 25 cm directly below each tie-rod hole
+float tieDrip = (1.0 - smoothstep(0.012, 0.040, abs(tieCell.x)))
+              * smoothstep(0.02, -0.02, tieCell.y) * smoothstep(-0.32, -0.04, tieCell.y)
+              * seamVis * isVert * (0.45 + 0.55 * Grime.r);
 
-float3 col = Col * lerp(0.72, 1.10, ORM.r) * (0.88 + 0.22 * (Grime.b - 0.5));
-col *= (1.0 - liftLine * 0.24 - jointLine * 0.30 - tieHole * 0.38);
+float3 col = Col * lerp(float3(1.0, 1.0, 1.0), cc0Factor, 0.72) * lerp(0.70, 1.10, ORM.r) * (0.86 + 0.24 * (Grime.b - 0.5));
+col *= (1.0 - liftLine * 0.26 - jointLine * 0.34 - tieHole * 0.48);
+col = lerp(col, col * float3(0.56, 0.48, 0.40), tieDrip * 0.46);
 
 // Prominent vertical rainwater tear-stain streaks hanging down girder & pier faces
-float tearWave = smoothstep(0.30, 0.82, Grime.r) * (0.65 + 0.35 * sin(h * 1.9 + Grime.g * 4.0));
+float tearWave = smoothstep(0.28, 0.80, Grime.r) * (0.65 + 0.35 * sin(h * 1.9 + Grime.g * 4.0));
 float tearStreak = saturate(tearWave * DripStr * isVert);
-col = lerp(col, col * float3(0.44, 0.43, 0.40), tearStreak * 0.84);
+col = lerp(col, col * float3(0.42, 0.41, 0.38), tearStreak * 0.86);
 
-// Warm/cool weathered mineral staining + efflorescence/lichen patina (strong on 1955 Monza Sopraelevata!)
-float patina = smoothstep(0.50, 0.84, Grime.g) * Age;
-col = lerp(col, col * float3(0.66, 0.70, 0.54) + float3(0.016, 0.020, 0.010), patina * 0.56);
+// Wall-foot road-dust / damp silt splash (0..65 cm above wing-wall / pier base using UV0.y)
+float baseBand = (1.0 - smoothstep(0.02, 0.34, saturate(UV0.y))) * isVert;
+float footSplash = saturate(baseBand * SplashStr * (0.58 + 0.62 * Grime.g));
+col = lerp(col, col * float3(0.44, 0.41, 0.36) + float3(0.012, 0.010, 0.008), footSplash * 0.82);
 
-// Underside soffit natural occlusion darkening
-col *= lerp(1.0, 0.62, isSoffit);
+// Racing-height tyre-rub scuff streaks along wing walls & lower barriers
+float scuffBand = smoothstep(0.10, 0.22, saturate(UV0.y)) * (1.0 - smoothstep(0.58, 0.78, saturate(UV0.y))) * isVert;
+float scuffAmt = saturate(Scuff.r * scuffBand * ScuffStr);
+col = lerp(col, float3(0.022, 0.022, 0.025), scuffAmt * 0.74);
+
+// Historic concrete spalling / exposed aggregate flaking + lichen patina (strong on 1955 Monza Sopraelevata!)
+float spallMask = smoothstep(0.62, 0.86, Grime.g * 0.62 + (1.0 - ORM.b) * 0.52) * smoothstep(0.35, 0.90, Age);
+col = lerp(col, col * float3(0.58, 0.55, 0.50) + float3(0.014, 0.013, 0.010), spallMask * 0.64);
+float patina = smoothstep(0.48, 0.82, Grime.g) * Age;
+col = lerp(col, col * float3(0.62, 0.67, 0.50) + float3(0.015, 0.019, 0.009), patina * 0.58);
+
+// Underside soffit natural occlusion darkening (deeper box-girder underside shadow)
+col *= lerp(1.0, 0.54, isSoffit);
 col *= lerp(1.0, 0.56, Wet * 0.82);
 return max(col, 0.0);
 """,
-        3, Col=p_col, Pos=wpos, N=vnorm, ORM=(s_co, "RGB"), Grime=(s_gr, "RGB"), DripStr=p_drip, Age=p_age, Wet=wet,
+        3, Col=p_col, Pos=wpos, N=vnorm, UV0=uv0, ConcBase=(s_cb, "RGB"), ORM=(s_co, "RGB"),
+        Grime=(s_gr, "RGB"), Scuff=(s_sc, "RGB"), DripStr=p_drip, Age=p_age, SplashStr=p_splash, ScuffStr=p_scuff, Wet=wet,
     )
     out(b_col, "BASE_COLOR")
 
     b_r = custom(
-        mat, -540, 40, "Bridge concrete roughness",
+        mat, -540, 40, "Bridge concrete roughness (spalling, splash & scuffs)",
         """
-float r = clamp(0.86 + (ORM.g - 0.84) * 0.55 + Grime.r * 0.08, 0.42, 0.97);
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float spall = smoothstep(0.62, 0.86, Grime.g * 0.62 + (1.0 - ORM.b) * 0.52) * smoothstep(0.35, 0.90, Age);
+float r = clamp(0.86 + (ORM.g - 0.85) * 0.58 + Grime.r * 0.08 + spall * 0.07, 0.44, 0.98);
+r = lerp(r, 0.88, saturate(Scuff.r * ScuffStr * isVert) * 0.65);
 return lerp(r, max(0.30, r * 0.50), Wet * 0.82);
 """,
-        1, ORM=(s_co, "RGB"), Grime=(s_gr, "RGB"), Wet=wet,
+        1, N=vnorm, ORM=(s_co, "RGB"), Grime=(s_gr, "RGB"), Scuff=(s_sc, "RGB"), Age=p_age, ScuffStr=p_scuff, Wet=wet,
     )
     out(b_r, "ROUGHNESS")
     out(node(mat, "Constant", -540, 180, r=0.0), "METALLIC")
     out(node(mat, "Constant", -540, 280, r=0.28), "SPECULAR")
 
     b_n = custom(
-        mat, -540, 400, "Bridge concrete formwork normal",
+        mat, -540, 400, "Bridge concrete CC0 formwork + tie-hole recess normal",
         """
 float fw = length(fwidth(Pos.xyz) * 0.01);
-float nearFade = 1.0 - smoothstep(0.08, 0.70, fw);
+float nearFade = 1.0 - smoothstep(0.08, 0.72, fw);
 float midFade  = 1.0 - smoothstep(0.45, 2.40, fw);
-return normalize(float3(ConcN.xy * (1.10 * nearFade + 0.55 * midFade), 1.0));
+float3 p = Pos * 0.01;
+float3 an = abs(N);
+float h = (an.y >= an.x) ? p.x : p.y;
+float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
+float2 tieCell = (frac(float2(h / 1.333, p.z / 1.25)) - 0.5) * float2(1.333, 1.25);
+float tieRing = smoothstep(0.015, 0.036, length(tieCell)) * (1.0 - smoothstep(0.036, 0.060, length(tieCell))) * nearFade * isVert;
+float2 tieGrad = normalize(tieCell + 1e-4) * (tieRing * 0.32);
+return normalize(float3(ConcN.xy * (1.15 * nearFade + 0.58 * midFade) + tieGrad, 1.0));
 """,
-        3, Pos=wpos, ConcN=(s_cn, "RGB"),
+        3, Pos=wpos, N=vnorm, ConcN=(s_cn, "RGB"),
     )
     out(b_n, "NORMAL")
     save_mat(mat)
@@ -924,6 +971,7 @@ return max(col, 0.0);
 
 
 def main():
+    t_conc_b = load_tex(f"{PBR}/T_PBR_ConcreteFormwork_Base")
     t_conc_n = load_tex(f"{PBR}/T_PBR_ConcreteFormwork_Normal")
     t_conc_orm = load_tex(f"{PBR}/T_PBR_ConcreteFormwork_ORM")
     t_steel_n = load_tex(f"{PBR}/T_PBR_GalvanizedSteel_Normal")
@@ -934,15 +982,16 @@ def main():
     t_rubber_orm = load_tex(f"{PBR}/T_PBR_RubberTread_ORM")
     t_grime = load_tex(f"{PBR}/T_PBR_GrimeRainStreaks")
     t_scuff = load_tex(f"{PBR}/T_PBR_TyreScuffDecal")
-    t_spa_rock_b = load_tex("/Game/Track/Spa/Textures/T_Spa_SlateRock_Base")
-    t_spa_rock_n = load_tex("/Game/Track/Spa/Textures/T_Spa_SlateRock_Normal")
-    t_spa_rock_orm = load_tex("/Game/Track/Spa/Textures/T_Spa_SlateRock_ORM")
+    # Track 1.1 Wave 2: Use calibrated 2K CC0 Ardennes shale rock scan (Poly Haven dark_rock_02)
+    t_spa_rock_b = load_tex(f"{PBR}/T_PBR_ArdennesShaleRock_Base")
+    t_spa_rock_n = load_tex(f"{PBR}/T_PBR_ArdennesShaleRock_Normal")
+    t_spa_rock_orm = load_tex(f"{PBR}/T_PBR_ArdennesShaleRock_ORM")
     mpc = load_mpc("/Game/Rendering/MPC_TourWeather")
 
     m_glass = build_parallax_glass_master(t_grime, mpc)
     m_arch = build_arch_weathered_master(t_conc_n, t_conc_orm, t_grime, t_scuff, mpc)
     m_shale = build_ardennes_shale_master(t_spa_rock_b, t_spa_rock_n, t_spa_rock_orm, t_grime, mpc)
-    m_bridge = build_bridge_concrete_master(t_conc_n, t_conc_orm, t_grime, mpc)
+    m_bridge = build_bridge_concrete_master(t_conc_b, t_conc_n, t_conc_orm, t_grime, t_scuff, mpc)
     m_armco = build_wbeam_armco_master(t_steel_n, t_steel_orm, t_scuff, t_grime, mpc)
     m_crowd = build_spectator_crowd_master()
 
@@ -1044,8 +1093,8 @@ def main():
     # 3. Suzuka GP Material Instances (Crossover Bridge + Crash Pads + Race Control Parallax)
     # ------------------------------------------------------------------
     make_mi("MI_Suzuka_BridgeConcrete", m_bridge,
-            vectors={"BaseColor": (0.32, 0.31, 0.29)},
-            scalars={"WaterStreakStrength": 0.78, "AgePatina": 0.48})
+            vectors={"BaseColor": (0.285, 0.278, 0.262)},
+            scalars={"WaterStreakStrength": 0.84, "AgePatina": 0.56, "FootSplashStrength": 0.72, "ScuffStrength": 0.48})
     make_mi("MI_Suzuka_GlassParallax", m_glass,
             vectors={"GlassTint": (0.018, 0.036, 0.056), "InteriorColor": (0.12, 0.13, 0.14)},
             scalars={"InteriorLightScale": 0.36, "Roughness": 0.065, "InteriorDepthM": 3.4, "PaneWidthM": 2.4, "PaneHeightM": 3.0, "StyleMode": 2.0})
@@ -1072,8 +1121,8 @@ def main():
     # 4. Monza GP Material Instances (1955 Sopraelevata + 3D W-Beam Armco + Jersey Wall + Tifosi)
     # ------------------------------------------------------------------
     make_mi("MI_Monza_SopraelevataConcrete", m_bridge,
-            vectors={"BaseColor": (0.27, 0.26, 0.23)},
-            scalars={"WaterStreakStrength": 0.86, "AgePatina": 0.84})
+            vectors={"BaseColor": (0.245, 0.238, 0.212)},
+            scalars={"WaterStreakStrength": 0.92, "AgePatina": 0.94, "FootSplashStrength": 0.74, "ScuffStrength": 0.24})
     make_mi("MI_Monza_WBeamArmco", m_armco,
             vectors={"SteelTint": (0.45, 0.47, 0.49)})
     make_mi("MI_Monza_JerseyWall", m_arch,

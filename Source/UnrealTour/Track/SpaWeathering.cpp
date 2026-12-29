@@ -144,6 +144,11 @@ void BuildSpaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeathering)
         {2080.0, 2174.0, -150.0, 215.0, 0.38f}, // Les Combes slipstream inside line
         {2705.0, 2788.0, -145.0, 210.0, 0.32f}, // Bruxelles inside line
         {6518.0, 6620.0, -155.0, 215.0, 0.38f}, // Bus Stop inside overtake line
+        // Track 1.1 Wave 2: wide multi-trajectory heavy-braking rubber transitions
+        { 112.0,  242.0, -245.0, 345.0, 0.30f}, // La Source wide braking rubber build-up
+        {2040.0, 2184.0, -255.0, 355.0, 0.34f}, // Les Combes Kemmel-end heavy braking transition
+        {2672.0, 2798.0, -245.0, 340.0, 0.28f}, // Bruxelles downhill wide braking transition
+        {6480.0, 6630.0, -260.0, 360.0, 0.34f}, // Bus Stop Chicane heaviest braking rubber apron
     };
     for (const FSpaBrakingSkid& Z : BrakingZones)
     {
@@ -240,11 +245,20 @@ void BuildSpaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeathering)
             const double Lat1 = FMath::Clamp(Survey.Width(Row1) + LatFromEdgeCm, Inner1 + 180.0, Wall1 - 180.0);
             if (Wall0 - Inner0 < 420.0 || Wall1 - Inner1 < 420.0) continue;
 
-            const FVector P00 = SpaRoadOffsetSurface(Survey, Row0, Lat0 - 165.0, 0.44);
-            const FVector P01 = SpaRoadOffsetSurface(Survey, Row0, Lat0 + 165.0, 0.44);
-            const FVector P10 = SpaRoadOffsetSurface(Survey, Row1, Lat1 - 165.0, 0.44);
-            const FVector P11 = SpaRoadOffsetSurface(Survey, Row1, Lat1 + 165.0, 0.44);
-            AppendSpaDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.50f);
+            const FVector P00 = SpaRoadOffsetSurface(Survey, Row0, Lat0 - 178.0, 0.44);
+            const FVector P01 = SpaRoadOffsetSurface(Survey, Row0, Lat0 + 178.0, 0.44);
+            const FVector P10 = SpaRoadOffsetSurface(Survey, Row1, Lat1 - 178.0, 0.44);
+            const FVector P11 = SpaRoadOffsetSurface(Survey, Row1, Lat1 + 178.0, 0.44);
+            AppendSpaDecalQuad(OutWeathering, P00, P10, P11, P01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.58f);
+
+            // Track 1.1 Wave 2: Secondary pit-box entry brake-dust & sump oil blotch
+            const int32 SRow0 = Survey.SampleIndex(FMath::Fmod((CenterM - 4.4) + Survey.LengthCm * 0.01, Survey.LengthCm * 0.01) * 100.0);
+            const int32 SRow1 = Survey.SampleIndex(FMath::Fmod((CenterM - 0.6) + Survey.LengthCm * 0.01, Survey.LengthCm * 0.01) * 100.0);
+            const FVector Q00 = SpaRoadOffsetSurface(Survey, SRow0, Lat0 - 115.0, 0.46);
+            const FVector Q01 = SpaRoadOffsetSurface(Survey, SRow0, Lat0 + 115.0, 0.46);
+            const FVector Q10 = SpaRoadOffsetSurface(Survey, SRow1, Lat1 - 115.0, 0.46);
+            const FVector Q11 = SpaRoadOffsetSurface(Survey, SRow1, Lat1 + 115.0, 0.46);
+            AppendSpaDecalQuad(OutWeathering, Q00, Q10, Q11, Q01, 0.0, 1.0, 0.0, 1.0, 3.0, 1.0, OilTint, 0.42f);
         }
     };
     // F1 Pit Lane boxes (stations 6815..6990 m and 15..185 m, right side)

@@ -1475,12 +1475,22 @@ void FTourLookDev::SetShowroomHeroRendering(bool bShowroomHero)
 				MaxRoughClamp->Set(FMath::Max(MaxRoughClamp->GetFloat(), 0.45f), ECVF_SetByScalability);
 			}
 		}
-		if (bLumenGiOn && GiLevel >= 2)
+		// P1.1-B2: Respect active GI scalability tier (Epic @3 -> 32, Ultra @Cine -> 16) rather than
+		// clamping Epic down to Ultra's 16 (which overflowed Async Compute SPG by 4.52 ms -> +1.09 ms GPU).
+		if (bLumenGiOn && GiLevel >= 2 && CanModifyScalabilityCvar(SpgDownsample))
 		{
-			if (CanModifyScalabilityCvar(SpgDownsample))
+			constexpr int32 ShowroomScalabilityUltraTier = 4;
+			constexpr int32 ShowroomSpgDownsampleEpic = 32;
+			constexpr int32 ShowroomSpgDownsampleUltra = 16;
+			const FString GiSection = MakeSectionName(TEXT("GlobalIlluminationQuality"), GiLevel);
+			int32 TierSpgDownsample = (GiLevel >= ShowroomScalabilityUltraTier)
+				? ShowroomSpgDownsampleUltra
+				: ShowroomSpgDownsampleEpic;
+			if (GConfig)
 			{
-				SpgDownsample->Set(FMath::Min(SpgDownsample->GetInt(), 16), ECVF_SetByScalability);
+				GConfig->GetInt(*GiSection, TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"), TierSpgDownsample, GScalabilityIni);
 			}
+			SpgDownsample->Set(TierSpgDownsample, ECVF_SetByScalability);
 		}
 		return;
 	}

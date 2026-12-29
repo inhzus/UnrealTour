@@ -144,8 +144,29 @@ def finish_material(mat, name):
     u.log(f"[CreateGT3Materials] material {DEST}/{name} saved")
 
 
+def build_wheel_tire_opaque(tex):
+    """P1.1-C1: Single-sided opaque PBR for closed GT3 wheels & tires (hardware backface culling)."""
+    mat = get_material("M_GT3WheelTire")
+    mat.set_editor_property("two_sided", False)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], 0, u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], 0, u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", .16, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    finish_material(mat, "M_GT3WheelTire")
+
+
 def build_coachwork_standard(tex):
-    """Opaque single-UV PBR: CHASSIS, TIRE, WHEEL."""
+    """Opaque single-UV PBR (two-sided for thin chassis panels): CHASSIS."""
     mat = get_material("M_GT3Coachwork")
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
@@ -421,11 +442,23 @@ def main():
             "RainLightPhaseOffset": 0.0,
         })
         return
+    if os.getenv("GT3_WHEELTIRES_ONLY") == "1":
+        build_wheel_tire_opaque(tex)
+        wheel_tire = assets.load_asset(f"{DEST}/M_GT3WheelTire")
+        common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+        build_instance("MI_GT3_Tire", wheel_tire, tex,
+                       {k: ("TIRE", v) for k, v in common.items()}, {"MinRoughness": .54})
+        build_instance("MI_GT3_Wheel", wheel_tire, tex,
+                       {k: ("WHEEL", v) for k, v in common.items()})
+        u.log("[CreateGT3Materials] Rebuilt single-sided M_GT3WheelTire + MI_GT3_Tire/Wheel only.")
+        return
     build_coachwork_standard(tex)
+    build_wheel_tire_opaque(tex)
     build_coachwork_multiuv(tex, "M_GT3Body", masked=True)
     build_coachwork_multiuv(tex, "M_GT3Interior", masked=False)
     build_glass(tex)
     coachwork = assets.load_asset(f"{DEST}/M_GT3Coachwork")
+    wheel_tire = assets.load_asset(f"{DEST}/M_GT3WheelTire")
     body_m = assets.load_asset(f"{DEST}/M_GT3Body")
     interior_m = assets.load_asset(f"{DEST}/M_GT3Interior")
     glass_m = assets.load_asset(f"{DEST}/M_GT3Glass")
@@ -437,9 +470,9 @@ def main():
                    {k: ("CHASSIS", v) for k, v in common.items()})
     build_instance("MI_GT3_Interior", interior_m, tex,
                    {k: ("INTERIOR", v) for k, v in common.items()})
-    build_instance("MI_GT3_Tire", coachwork, tex,
+    build_instance("MI_GT3_Tire", wheel_tire, tex,
                    {k: ("TIRE", v) for k, v in common.items()}, {"MinRoughness": .54})
-    build_instance("MI_GT3_Wheel", coachwork, tex,
+    build_instance("MI_GT3_Wheel", wheel_tire, tex,
                    {k: ("WHEEL", v) for k, v in common.items()})
     glass_pairs = {k: ("GLASS", v) for k, v in common.items()}
     glass_pairs["EmissiveTex"] = ("GLASS", "Emissive")

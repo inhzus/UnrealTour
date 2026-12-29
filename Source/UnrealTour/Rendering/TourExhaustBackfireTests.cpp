@@ -9,7 +9,7 @@
 #include "Engine/World.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
-#include "ProceduralMeshComponent.h"
+#include "TourVfxQuadMeshComponent.h"
 
 namespace
 {

@@ -1,11 +1,11 @@
 #include "TourTireEffects.h"
+#include "TourVfxQuadMeshComponent.h"
 
 #include "../Vehicle/TourCarBody.h"
 #include "Engine/EngineTypes.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
-#include "ProceduralMeshComponent.h"
 #include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -107,13 +107,13 @@ bool FTourTireEffectsRingBufferTest::RunTest(const FString&)
 	TestEqual(TEXT("Smoke plume uses exactly 1 draw call when active"), Mgr->GetSmokeDrawCallCount(), 1);
 	TestTrue(TEXT("Total tire VFX draw calls <= 3"), Mgr->GetTotalDrawCallCount() <= 3);
 
-	if (const UProceduralMeshComponent* SkidComp = Mgr->GetSkidmarkComponent())
+	if (const UTourVfxQuadMeshComponent* SkidComp = Mgr->GetSkidmarkComponent())
 	{
-		TestTrue(TEXT("Skidmark PMC section count <= 2"), SkidComp->GetNumSections() <= 2);
+		TestTrue(TEXT("Skidmark VFX mesh section count <= 2"), SkidComp->GetNumSections() <= 2);
 	}
-	if (const UProceduralMeshComponent* SmokeComp = Mgr->GetSmokeComponent())
+	if (const UTourVfxQuadMeshComponent* SmokeComp = Mgr->GetSmokeComponent())
 	{
-		TestEqual(TEXT("Smoke PMC section count == 1"), SmokeComp->GetNumSections(), 1);
+		TestEqual(TEXT("Smoke VFX mesh section count == 1"), SmokeComp->GetNumSections(), 1);
 	}
 
 	// Strict 0 heap allocations after init.
@@ -305,10 +305,10 @@ bool FTourTireEffectsMaterialAndSheenTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("ATourTireEffectsManager constructed"), Mgr))
 	{
 		Mgr->InitializeEffects();
-		const UProceduralMeshComponent* Comps[2] = { Mgr->GetSkidmarkComponent(), Mgr->GetSmokeComponent() };
+		const UTourVfxQuadMeshComponent* Comps[2] = { Mgr->GetSkidmarkComponent(), Mgr->GetSmokeComponent() };
 		for (int32 I = 0; I < 2; ++I)
 		{
-			const UProceduralMeshComponent* C = Comps[I];
+			const UTourVfxQuadMeshComponent* C = Comps[I];
 			if (!TestNotNull(I == 0 ? TEXT("Skidmark PMC exists") : TEXT("Smoke PMC exists"), C)) continue;
 			TestFalse(TEXT("CastShadow disabled"), C->CastShadow != 0);
 			TestFalse(TEXT("bCastContactShadow disabled"), C->bCastContactShadow != 0);
@@ -702,8 +702,8 @@ bool FTourTireEffectsWetSprayPoolTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("ATourTireEffectsManager constructed for wet spray test"), Mgr))
 	{
 		Mgr->InitializeEffects();
-		const UProceduralMeshComponent* SprayComp = Mgr->GetWetSprayComponent();
-		if (TestNotNull(TEXT("WetSpray PMC exists"), SprayComp))
+		const UTourVfxQuadMeshComponent* SprayComp = Mgr->GetWetSprayComponent();
+		if (TestNotNull(TEXT("WetSpray VFX mesh exists"), SprayComp))
 		{
 			TestFalse(TEXT("WetSpray CastShadow disabled"), SprayComp->CastShadow != 0);
 			TestFalse(TEXT("WetSpray bVisibleInRayTracing disabled"), SprayComp->bVisibleInRayTracing != 0);

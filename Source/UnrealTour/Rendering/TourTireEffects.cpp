@@ -1,4 +1,5 @@
 #include "TourTireEffects.h"
+#include "TourVfxQuadMeshComponent.h"
 #include "TourWeatherSubsystem.h"
 
 #include "../TourMode.h"
@@ -13,7 +14,6 @@
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
-#include "ProceduralMeshComponent.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
@@ -63,18 +63,6 @@ namespace TourTireEffects
 
 	namespace
 	{
-		const TArray<FVector2D>& EmptyUVArray()
-		{
-			static const TArray<FVector2D> Empty;
-			return Empty;
-		}
-
-		const TArray<FProcMeshTangent>& EmptyTangentArray()
-		{
-			static const TArray<FProcMeshTangent> Empty;
-			return Empty;
-		}
-
 		bool IsFiniteVec(const FVector& V)
 		{
 			return FMath::IsFinite(V.X) && FMath::IsFinite(V.Y) && FMath::IsFinite(V.Z);
@@ -571,7 +559,7 @@ void FTourSkidmarkRibbonPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVf
 	}
 }
 
-void FTourSkidmarkRibbonPool::CommitToMesh(UProceduralMeshComponent* Mesh, UMaterialInstanceDynamic* MID, bool bVisible)
+void FTourSkidmarkRibbonPool::CommitToMesh(UTourVfxQuadMeshComponent* Mesh, UMaterialInstanceDynamic* MID, bool bVisible)
 {
 	using namespace TourTireEffects::Constants;
 	if (!bInitialized)
@@ -605,11 +593,7 @@ void FTourSkidmarkRibbonPool::CommitToMesh(UProceduralMeshComponent* Mesh, UMate
 					Sec.Normals,
 					Sec.UV0,
 					Sec.UV1,
-					TourTireEffects::EmptyUVArray(),
-					TourTireEffects::EmptyUVArray(),
 					Sec.Colors,
-					TourTireEffects::EmptyTangentArray(),
-					false,
 					true);
 				if (MID)
 				{
@@ -628,10 +612,7 @@ void FTourSkidmarkRibbonPool::CommitToMesh(UProceduralMeshComponent* Mesh, UMate
 					Sec.Normals,
 					Sec.UV0,
 					Sec.UV1,
-					TourTireEffects::EmptyUVArray(),
-					TourTireEffects::EmptyUVArray(),
 					Sec.Colors,
-					TourTireEffects::EmptyTangentArray(),
 					true);
 				Sec.bDirty = false;
 				++LastUploadedSectionCount;
@@ -1287,7 +1268,7 @@ void FTourSmokePlumePool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAud
 	}
 }
 
-void FTourSmokePlumePool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+void FTourSmokePlumePool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
 	const FRotator& CameraRot, float DeltaSeconds, bool bVisible)
 {
 	using namespace TourTireEffects::Constants;
@@ -1427,11 +1408,7 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh
 					Normals,
 					UV0,
 					UV1,
-					TourTireEffects::EmptyUVArray(),
-					TourTireEffects::EmptyUVArray(),
 					Colors,
-					TourTireEffects::EmptyTangentArray(),
-					false,
 					true);
 				bSectionCreated = true;
 				bMeshSectionVisible = true;
@@ -1444,10 +1421,7 @@ void FTourSmokePlumePool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh
 					Normals,
 					UV0,
 					UV1,
-					TourTireEffects::EmptyUVArray(),
-					TourTireEffects::EmptyUVArray(),
 					Colors,
-					TourTireEffects::EmptyTangentArray(),
 					true);
 				if (!bMeshSectionVisible)
 				{
@@ -1897,7 +1871,7 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 	}
 }
 
-void FTourWetSprayPool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+void FTourWetSprayPool::StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
 	const FRotator& CameraRot, float DeltaSeconds, bool bVisible)
 {
 	using namespace TourTireEffects::Constants;
@@ -2032,11 +2006,7 @@ void FTourWetSprayPool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh, 
 					Normals,
 					UV0,
 					UV1,
-					TourTireEffects::EmptyUVArray(),
-					TourTireEffects::EmptyUVArray(),
 					Colors,
-					TourTireEffects::EmptyTangentArray(),
-					false,
 					true);
 				bSectionCreated = true;
 				bMeshSectionVisible = true;
@@ -2049,10 +2019,7 @@ void FTourWetSprayPool::StepSimulationAndCommit(UProceduralMeshComponent* Mesh, 
 					Normals,
 					UV0,
 					UV1,
-					TourTireEffects::EmptyUVArray(),
-					TourTireEffects::EmptyUVArray(),
 					Colors,
-					TourTireEffects::EmptyTangentArray(),
 					true);
 				if (!bMeshSectionVisible)
 				{
@@ -2127,23 +2094,23 @@ ATourTireEffectsManager::ATourTireEffectsManager()
 	SetCanBeDamaged(false);
 	bRelevantForLevelBounds = false;
 
-	SkidmarkMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("DynamicSkidmarks"));
+	SkidmarkMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("DynamicSkidmarks"));
 	SetRootComponent(SkidmarkMesh);
 	ConfigureVfxMeshComponent(SkidmarkMesh);
 
-	SmokeMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TireSmokePlume"));
+	SmokeMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("TireSmokePlume"));
 	SmokeMesh->SetupAttachment(SkidmarkMesh);
 	ConfigureVfxMeshComponent(SmokeMesh);
 	SmokeMesh->TranslucencySortPriority = 1;
 
-	WetSprayMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("TireWetSpray"));
+	WetSprayMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("TireWetSpray"));
 	WetSprayMesh->SetupAttachment(SkidmarkMesh);
 	ConfigureVfxMeshComponent(WetSprayMesh);
 	// Strictly below TourExhaustBackfire::FlameMesh (2) so backfire flames punch through spray.
 	WetSprayMesh->TranslucencySortPriority = 1;
 }
 
-void ATourTireEffectsManager::ConfigureVfxMeshComponent(UProceduralMeshComponent* Mesh)
+void ATourTireEffectsManager::ConfigureVfxMeshComponent(UTourVfxQuadMeshComponent* Mesh)
 {
 	if (!Mesh)
 	{

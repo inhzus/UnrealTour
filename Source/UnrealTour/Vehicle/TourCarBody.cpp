@@ -1867,6 +1867,33 @@ bool ATourCarBody::ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentV
 	return bCurrentVisible ? (CameraDistanceCm <= RivalCaliperHideDistCm) : (CameraDistanceCm < RivalCaliperShowDistCm);
 }
 
+bool ATourCarBody::ComputeRivalWheelLod1Active(double CameraDistanceCm, bool bCurrentLod1Active, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm < 0.0)
+	{
+		return false;
+	}
+	// P1.1-C1: Step non-focus rival wheels to LOD1 beyond 15 m; restore auto LOD0 below 12 m.
+	return bCurrentLod1Active ? (CameraDistanceCm >= RivalWheelLod1ExitDistCm) : (CameraDistanceCm > RivalWheelLod1DistCm);
+}
+
+int32 ATourCarBody::ResolveTrackWheelForcedLod(ERivalDetailTier Tier, bool bRivalLod1Active, int32 NumWheelLODs)
+{
+	if (NumWheelLODs <= 1)
+	{
+		return TrackWheelAutoLodModel;
+	}
+	if (Tier == ERivalDetailTier::DistantFar)
+	{
+		return FMath::Min(TrackWheelDistantFarForcedLodModel, NumWheelLODs);
+	}
+	if (Tier == ERivalDetailTier::DistantMid || bRivalLod1Active)
+	{
+		return FMath::Min(TrackWheelDistantMidForcedLodModel, NumWheelLODs);
+	}
+	return TrackWheelAutoLodModel;
+}
+
 float ATourCarBody::ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero)
 {
 	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm <= ContactAOFadeStartDistCm
@@ -2120,6 +2147,7 @@ void ATourCarBody::SetWeatherLightingState(
 	bool bInShowroomSuppressed,
 	float InLeadCarDistCm)
 {
+	bLastReportedFocusCar = bInIsFocusCar;
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
 	const float EffBoost = bSuppressed ? 1.0f : FMath::Clamp(InHeadlightBoost, 1.0f, 3.0f);
 	const float EffRainLight = bSuppressed ? 0.0f : FMath::Clamp(InRainLightActive, 0.0f, 1.0f);
@@ -2304,11 +2332,7 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			const int32 NumWheelLODs = StaticWheels[I]->GetStaticMesh()->GetNumLODs();
 			if (NumWheelLODs > 1)
 			{
-				const int32 WheelForcedLod = (NewTier == ERivalDetailTier::HeroClose)
-					? TrackWheelAutoLodModel
-					: (NewTier == ERivalDetailTier::DistantMid
-						? FMath::Min(TrackWheelDistantMidForcedLodModel, NumWheelLODs)
-						: FMath::Min(TrackWheelDistantFarForcedLodModel, NumWheelLODs));
+				const int32 WheelForcedLod = ResolveTrackWheelForcedLod(NewTier, bRivalWheelLod1Active, NumWheelLODs);
 				if (StaticWheels[I]->ForcedLodModel != WheelForcedLod)
 				{
 					StaticWheels[I]->SetForcedLodModel(WheelForcedLod);
@@ -2346,28 +2370,43 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 	}
 }
 
-void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers)
+void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1)
 {
 	if (bShowroomHeroLOD || !bUsingStaticMeshes)
 	{
 		return;
 	}
-	if (bWheelRayTracingEnabled == bEnableWheelRT && bCalipersVisible == bShowCalipers)
+	if (bWheelRayTracingEnabled == bEnableWheelRT && bCalipersVisible == bShowCalipers && bRivalWheelLod1Active == bEnableRivalWheelLod1)
 	{
 		return;
 	}
 	const bool bRestoringCalipers = (!bCalipersVisible && bShowCalipers);
 	bWheelRayTracingEnabled = bEnableWheelRT;
 	bCalipersVisible = bShowCalipers;
+	bRivalWheelLod1Active = bEnableRivalWheelLod1;
 
 	for (int32 I = 0; I < 4; ++I)
 	{
 		if (StaticWheels[I] && StaticWheels[I]->GetStaticMesh())
 		{
+			bool bWheelProxyDirty = false;
+			const int32 NumWheelLODs = StaticWheels[I]->GetStaticMesh()->GetNumLODs();
+			if (NumWheelLODs > 1)
+			{
+				const int32 WheelForcedLod = ResolveTrackWheelForcedLod(DetailTier, bRivalWheelLod1Active, NumWheelLODs);
+				if (StaticWheels[I]->ForcedLodModel != WheelForcedLod)
+				{
+					StaticWheels[I]->SetForcedLodModel(WheelForcedLod);
+					bWheelProxyDirty = true;
+				}
+			}
 			if (bool(StaticWheels[I]->bVisibleInRayTracing) != bEnableWheelRT)
 			{
 				StaticWheels[I]->bVisibleInRayTracing = bEnableWheelRT;
-				StaticWheels[I]->MarkRenderStateDirty();
+				if (!bWheelProxyDirty)
+				{
+					StaticWheels[I]->MarkRenderStateDirty();
+				}
 			}
 		}
 		if (StaticCalipers[I] && StaticCalipers[I]->GetStaticMesh())
@@ -2417,11 +2456,14 @@ void ATourCarBody::Tick(float DeltaSeconds)
 	{
 		ApplyDetailTier(NextTier);
 	}
+	const bool bIsFocusCar = bLastReportedFocusCar
+		|| (GetAttachParentActor() != nullptr && (GetAttachParentActor() == PC->GetPawn() || GetAttachParentActor() == PC->GetViewTarget()));
 	const bool bNextWheelRT = ComputeWheelRayTracingEnabled(DistCm, bWheelRayTracingEnabled, bShowroomHeroLOD);
 	const bool bNextCalipersVis = ComputeCaliperVisible(DistCm, bCalipersVisible, bShowroomHeroLOD);
-	if (bNextWheelRT != bWheelRayTracingEnabled || bNextCalipersVis != bCalipersVisible)
+	const bool bNextWheelLod1 = ComputeRivalWheelLod1Active(DistCm, bRivalWheelLod1Active, bShowroomHeroLOD || bIsFocusCar);
+	if (bNextWheelRT != bWheelRayTracingEnabled || bNextCalipersVis != bCalipersVisible || bNextWheelLod1 != bRivalWheelLod1Active)
 	{
-		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis);
+		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis, bNextWheelLod1);
 	}
 	UpdateContactAOStrength(DistCm, DeltaSeconds);
 

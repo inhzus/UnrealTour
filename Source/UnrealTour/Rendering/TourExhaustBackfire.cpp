@@ -1,11 +1,11 @@
 #include "TourExhaustBackfire.h"
 #include "TourLookDev.h"
+#include "TourVfxQuadMeshComponent.h"
 
 #include "Components/PointLightComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
-#include "ProceduralMeshComponent.h"
 
 namespace TourExhaustBackfire
 {
@@ -866,7 +866,7 @@ void UTourExhaustBackfireComponent::InitializeForVehicle(ETourVehicleId VehicleI
 
 	if (!FlameMesh)
 	{
-		FlameMesh = NewObject<UProceduralMeshComponent>(Owner, TEXT("ExhaustBackfireMesh"));
+		FlameMesh = NewObject<UTourVfxQuadMeshComponent>(Owner, TEXT("ExhaustBackfireMesh"));
 		FlameMesh->SetupAttachment(this);
 		FlameMesh->SetMobility(EComponentMobility::Movable);
 		FlameMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -948,7 +948,7 @@ void UTourExhaustBackfireComponent::BuildPooledFlameMesh(const TourExhaustBackfi
 	TArray<FVector> Normals;
 	TArray<FVector2D> UV0;
 	TArray<FLinearColor> Colors;
-	const TArray<FProcMeshTangent> EmptyTangents;
+	const TArray<FVector2D> EmptyUV1;
 
 	const int32 VertsPerTip = NumFins * (AxialSegs + 1) * 2 + 4;
 	const int32 TrisPerTip  = NumFins * AxialSegs * 2 + 2;
@@ -1018,7 +1018,7 @@ void UTourExhaustBackfireComponent::BuildPooledFlameMesh(const TourExhaustBackfi
 	}
 
 	FlameMesh->ClearAllMeshSections();
-	FlameMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, Colors, EmptyTangents, false);
+	FlameMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, EmptyUV1, Colors, false);
 	FlameMesh->SetMeshSectionVisible(0, true);
 }
 

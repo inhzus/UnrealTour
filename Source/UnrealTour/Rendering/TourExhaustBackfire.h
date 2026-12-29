@@ -8,7 +8,7 @@
 
 class UMaterialInstanceDynamic;
 class UPointLightComponent;
-class UProceduralMeshComponent;
+class UTourVfxQuadMeshComponent;
 
 namespace TourExhaustBackfire
 {
@@ -320,7 +320,7 @@ public:
 	float GetLastBackfireIntensity() const { return Controller.GetLastTriggerIntensity(); }
 	const TourExhaustBackfire::FTourExhaustBackfireSpec& GetSpec() const { return Controller.GetSpec(); }
 	const TourExhaustBackfire::FTourExhaustBackfireEval& GetLastEval() const { return LastEval; }
-	UProceduralMeshComponent* GetFlameMeshComponent() const { return FlameMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetFlameMeshComponent() const { return FlameMesh.Get(); }
 	UMaterialInstanceDynamic* GetFlameMID() const { return FlameMID.Get(); }
 	UPointLightComponent* GetBounceLightComponent() const { return BounceLight.Get(); }
 
@@ -330,7 +330,7 @@ private:
 		float DistanceToCameraCm, const FVector* CameraLocalPosCm);
 	void SetIdleHidden();
 
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> FlameMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> FlameMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> FlameMID;
 	UPROPERTY(Transient) TObjectPtr<UPointLightComponent> BounceLight;
 

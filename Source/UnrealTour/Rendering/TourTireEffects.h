@@ -7,7 +7,7 @@
 #include "../Vehicle/Physics/TourWheelSlipTelemetry.h"
 #include "TourTireEffects.generated.h"
 
-class UProceduralMeshComponent;
+class UTourVfxQuadMeshComponent;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class ATourDriver;
@@ -138,7 +138,7 @@ public:
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
 
-	void CommitToMesh(UProceduralMeshComponent* Mesh, UMaterialInstanceDynamic* MID, bool bVisible);
+	void CommitToMesh(UTourVfxQuadMeshComponent* Mesh, UMaterialInstanceDynamic* MID, bool bVisible);
 
 	// Diagnostics & deterministic test accessors.
 	bool IsInitialized() const { return bInitialized; }
@@ -229,7 +229,7 @@ public:
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float DeltaSeconds);
 
-	void StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+	void StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
 		const FRotator& CameraRot, float DeltaSeconds, bool bVisible);
 
 	// Diagnostics & deterministic test accessors.
@@ -334,7 +334,7 @@ public:
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
 		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
 
-	void StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
+	void StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
 		const FRotator& CameraRot, float DeltaSeconds, bool bVisible);
 
 	bool IsInitialized() const { return bInitialized; }
@@ -437,9 +437,9 @@ public:
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds);
 
 	// Inspection & verification helpers.
-	UProceduralMeshComponent* GetSkidmarkComponent() const { return SkidmarkMesh.Get(); }
-	UProceduralMeshComponent* GetSmokeComponent() const { return SmokeMesh.Get(); }
-	UProceduralMeshComponent* GetWetSprayComponent() const { return WetSprayMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetSkidmarkComponent() const { return SkidmarkMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetSmokeComponent() const { return SmokeMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetWetSprayComponent() const { return WetSprayMesh.Get(); }
 	UMaterialInstanceDynamic* GetSkidmarkMID() const { return SkidmarkMID.Get(); }
 	UMaterialInstanceDynamic* GetSmokeMID() const { return SmokeMID.Get(); }
 	UMaterialInstanceDynamic* GetWetSprayMID() const { return WetSprayMID.Get(); }
@@ -462,11 +462,11 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	static void ConfigureVfxMeshComponent(UProceduralMeshComponent* Mesh);
+	static void ConfigureVfxMeshComponent(UTourVfxQuadMeshComponent* Mesh);
 
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SkidmarkMesh;
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> SmokeMesh;
-	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> WetSprayMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SkidmarkMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SmokeMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> WetSprayMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SkidmarkMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SmokeMID;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> WetSprayMID;

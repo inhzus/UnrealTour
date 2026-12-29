@@ -149,8 +149,29 @@ def finish_material(mat, name):
     u.log(f"[CreatePorsche992GT3RMaterials] material {DEST}/{name} saved")
 
 
+def build_wheel_tire_opaque(tex):
+    """P1.1-C1: Single-sided opaque single-UV PBR for closed 992 GT3 R wheels & tires."""
+    mat = get_material("M_Porsche992GT3R_WheelTire")
+    mat.set_editor_property("two_sided", False)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
+    base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
+    mr = tex_param(mat, "MRTex", tex[("WHEEL", "MetallicRoughness")], u.MaterialSamplerType.SAMPLERTYPE_MASKS, -500, -100)
+    nrm = tex_param(mat, "NormalTex", tex[("WHEEL", "Normal")], u.MaterialSamplerType.SAMPLERTYPE_NORMAL, -500, 200)
+    output(base, "BASE_COLOR", "RGB")
+    floor = scalar(mat, "MinRoughness", 0.16, -540, 640)
+    rough = expression(mat, "Max", -240, 60)
+    wire(mr, rough, "A", "G")
+    wire(floor, rough, "B")
+    output(rough, "ROUGHNESS")
+    output(mr, "METALLIC", "B")
+    output(mr, "AMBIENT_OCCLUSION", "R")
+    output(nrm, "NORMAL", "RGB")
+    finish_material(mat, "M_Porsche992GT3R_WheelTire")
+
+
 def build_coachwork_opaque(tex):
-    """Opaque single-UV PBR with MinRoughness floor: TIRE, WHEEL."""
+    """Opaque single-UV PBR with MinRoughness floor (legacy two-sided coachwork parent)."""
     mat = get_material("M_Porsche992GT3R_Coachwork")
     mat.set_editor_property("two_sided", True)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
@@ -428,12 +449,27 @@ def main():
         u.log("[CreatePorsche992GT3RMaterials] Rebuilt M_Porsche992GT3R_Glass only.")
         return
 
+    if os.getenv("P992_WHEELTIRES_ONLY") == "1":
+        build_wheel_tire_opaque(tex)
+        wheel_tire = assets.load_asset(f"{DEST}/M_Porsche992GT3R_WheelTire")
+        common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+        build_instance("MI_Porsche992GT3R_Tire", wheel_tire, tex,
+                       {k: ("TIRE", v) for k, v in common.items()},
+                       {"MinRoughness": 0.56})
+        build_instance("MI_Porsche992GT3R_Wheel", wheel_tire, tex,
+                       {k: ("WHEEL", v) for k, v in common.items()},
+                       {"MinRoughness": 0.16})
+        u.log("[CreatePorsche992GT3RMaterials] Rebuilt single-sided M_Porsche992GT3R_WheelTire + Tire/Wheel only.")
+        return
+
     build_coachwork_opaque(tex)
+    build_wheel_tire_opaque(tex)
     build_chassis_masked(tex)
     build_body_clearcoat(tex)
     build_glass(tex)
 
     coachwork = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Coachwork")
+    wheel_tire = assets.load_asset(f"{DEST}/M_Porsche992GT3R_WheelTire")
     chassis_m = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Chassis")
     body_m = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Body")
     glass_m = assets.load_asset(f"{DEST}/M_Porsche992GT3R_Glass")
@@ -448,10 +484,10 @@ def main():
     build_instance("MI_Porsche992GT3R_Interior", chassis_m, tex,
                    {k: ("INTERIOR", v) for k, v in common.items()},
                    {"MinRoughness": 0.42, "OpacityScale": 1.0})
-    build_instance("MI_Porsche992GT3R_Tire", coachwork, tex,
+    build_instance("MI_Porsche992GT3R_Tire", wheel_tire, tex,
                    {k: ("TIRE", v) for k, v in common.items()},
                    {"MinRoughness": 0.56})
-    build_instance("MI_Porsche992GT3R_Wheel", coachwork, tex,
+    build_instance("MI_Porsche992GT3R_Wheel", wheel_tire, tex,
                    {k: ("WHEEL", v) for k, v in common.items()},
                    {"MinRoughness": 0.16})
 

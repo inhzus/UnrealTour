@@ -1,3 +1,7 @@
+#include "TourExhaustBackfire.h"
+#include "TourLookDev.h"
+#include "TourTireEffects.h"
+#include "TourVfxQuadMeshComponent.h"
 #include "../HUD/TourDisplayInternal.h"
 #include "../Menu/TourLocalization.h"
 #include "../Menu/TourMenuModel.h"
@@ -5,16 +9,20 @@
 #include "../Mode/TourMenuPrewarmer.h"
 #include "../TourSettings.h"
 #include "../Track/TourTrack.h"
+#include "../Vehicle/TourCarBody.h"
+#include "../Vehicle/TourVehicleRegistry.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "PrimitiveSceneProxy.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -49,6 +57,17 @@ namespace TourPerf11Guardrails
 	constexpr float FerrisTestTickDeltaSec             = 0.05f;
 	constexpr double FerrisPositionToleranceCm         = 0.5;
 	constexpr int32 ExpectedNaniteWpoDisableDistCm     = 1;
+
+	// P1.1-A: UTourVfxQuadMeshComponent named constants.
+	constexpr uint32 ExpectedVfxNumTexCoords           = 2;
+
+	// P1.1-C1: Rival wheel LOD1 distance hysteresis constants (cm).
+	constexpr double ExpectedRivalWheelLod1EnterCm     = 1500.0;
+	constexpr double ExpectedRivalWheelLod1ExitCm      = 1200.0;
+	constexpr double RivalWheelTestMidBandCm           = 1350.0;
+	constexpr double RivalWheelTestCloseCm             = 1000.0;
+	constexpr double RivalWheelTestFarCm               = 2000.0;
+	constexpr int32 ExpectedWheelLodCount              = 3;
 
 	struct FLegacyHudLayoutRef
 	{
@@ -532,6 +551,267 @@ bool FTourPerf11GuardrailTest::RunTest(const FString&)
 			CircuitScenerySrc.Contains(TEXT("AppendTyreStackCollision")));
 		TestTrue(TEXT("P1.1-C2: Knockable props preserved untouched"),
 			CircuitScenerySrc.Contains(TEXT("SpawnKnockableStaticProps")));
+	}
+
+	// 7. P1.1-A: UTourVfxQuadMeshComponent zero-RT BLAS invariant (IsRayTracingRelevant() == false).
+	{
+		TestEqual(TEXT("P1.1-A: UTourVfxQuadMeshComponent uses compact 2-UV vertex layout"),
+			TourVfxQuadMeshConstants::NumTexCoords, ExpectedVfxNumTexCoords);
+
+		if (UWorld* TestWorld = UWorld::CreateWorld(EWorldType::None, false))
+		{
+			ATourTireEffectsManager* Mgr = TestWorld->SpawnActor<ATourTireEffectsManager>(
+				ATourTireEffectsManager::StaticClass(), FTransform::Identity);
+			if (TestNotNull(TEXT("P1.1-A: ATourTireEffectsManager spawns"), Mgr))
+			{
+				Mgr->InitializeEffects();
+				UTourVfxQuadMeshComponent* Comps[3] = {
+					Mgr->GetSkidmarkComponent(),
+					Mgr->GetSmokeComponent(),
+					Mgr->GetWetSprayComponent()
+				};
+				const TArray<FVector> QuadVerts = {
+					FVector(0.0, 0.0, 0.0), FVector(100.0, 0.0, 0.0),
+					FVector(100.0, 100.0, 0.0), FVector(0.0, 100.0, 0.0)
+				};
+				const TArray<int32> QuadIndices = { 0, 1, 2, 0, 2, 3 };
+				const TArray<FVector> QuadNormals = {
+					FVector::UpVector, FVector::UpVector, FVector::UpVector, FVector::UpVector
+				};
+				const TArray<FVector2D> QuadUV = {
+					FVector2D(0.0, 0.0), FVector2D(1.0, 0.0), FVector2D(1.0, 1.0), FVector2D(0.0, 1.0)
+				};
+				const TArray<FLinearColor> QuadCols = {
+					FLinearColor::White, FLinearColor::White, FLinearColor::White, FLinearColor::White
+				};
+
+				for (int32 I = 0; I < 3; ++I)
+				{
+					UTourVfxQuadMeshComponent* VfxComp = Comps[I];
+					if (!TestNotNull(TEXT("P1.1-A: TireEffects VFX component is UTourVfxQuadMeshComponent"), VfxComp))
+					{
+						continue;
+					}
+					VfxComp->CreateMeshSection_LinearColor(0, QuadVerts, QuadIndices, QuadNormals, QuadUV, QuadUV, QuadCols, true);
+				}
+
+				TestWorld->SendAllEndOfFrameUpdates();
+
+				for (int32 I = 0; I < 3; ++I)
+				{
+					UTourVfxQuadMeshComponent* VfxComp = Comps[I];
+					if (!VfxComp) continue;
+					TestFalse(TEXT("P1.1-A: TireEffects UTourVfxQuadMeshComponent IsRayTracingRelevant() == false"),
+						VfxComp->IsRayTracingRelevant());
+					TestFalse(TEXT("P1.1-A: TireEffects UTourVfxQuadMeshComponent bVisibleInRayTracing == false"),
+						VfxComp->bVisibleInRayTracing != 0);
+					if (FPrimitiveSceneProxy* Proxy = VfxComp->GetSceneProxy())
+					{
+#if RHI_RAYTRACING
+						TestFalse(TEXT("P1.1-A: TireEffects VFX SceneProxy IsRayTracingRelevant() == false"),
+							Proxy->IsRayTracingRelevant());
+						TestFalse(TEXT("P1.1-A: TireEffects VFX SceneProxy HasRayTracingRepresentation() == false"),
+							Proxy->HasRayTracingRepresentation());
+#endif
+					}
+				}
+			}
+
+			// Verify combustion GT3 ExhaustBackfire FlameMesh also uses UTourVfxQuadMeshComponent with IsRayTracingRelevant() == false.
+			const TourVehicleRegistry::FVehicleEntry* Gt3Entry = nullptr;
+			for (const TourVehicleRegistry::FVehicleEntry* Entry : TourVehicleRegistry::ByClass(ETourVehicleClass::Gt3))
+			{
+				if (Entry && Entry->bUsesSplitStaticPackage && Entry->bHasCombustionExhaust)
+				{
+					Gt3Entry = Entry;
+					break;
+				}
+			}
+			if (TestNotNull(TEXT("P1.1-A: Combustion split-package GT3 registered"), Gt3Entry))
+			{
+				ATourCarBody* TrackGt3 = TestWorld->SpawnActorDeferred<ATourCarBody>(
+					ATourCarBody::StaticClass(), FTransform::Identity, nullptr, nullptr,
+					ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+				if (TestNotNull(TEXT("P1.1-A: Track GT3 spawns for backfire & wheel LOD1 checks"), TrackGt3))
+				{
+					TrackGt3->SetRequestedVehicle(Gt3Entry);
+					TrackGt3->SetShowroomHeroLOD(false);
+					TrackGt3->FinishSpawning(FTransform::Identity);
+					TrackGt3->DispatchBeginPlay();
+					TestWorld->SendAllEndOfFrameUpdates();
+
+					UTourExhaustBackfireComponent* Backfire = TrackGt3->GetExhaustBackfireComponent();
+					if (TestNotNull(TEXT("P1.1-A: Combustion GT3 owns ExhaustBackfire"), Backfire))
+					{
+						UTourVfxQuadMeshComponent* FlameMesh = Backfire->GetFlameMeshComponent();
+						if (TestNotNull(TEXT("P1.1-A: FlameMesh is UTourVfxQuadMeshComponent"), FlameMesh))
+						{
+							TestFalse(TEXT("P1.1-A: FlameMesh UTourVfxQuadMeshComponent IsRayTracingRelevant() == false"),
+								FlameMesh->IsRayTracingRelevant());
+							TestFalse(TEXT("P1.1-A: FlameMesh bVisibleInRayTracing == false"),
+								FlameMesh->bVisibleInRayTracing != 0);
+							if (FPrimitiveSceneProxy* FlameProxy = FlameMesh->GetSceneProxy())
+							{
+#if RHI_RAYTRACING
+								TestFalse(TEXT("P1.1-A: FlameMesh SceneProxy IsRayTracingRelevant() == false"),
+									FlameProxy->IsRayTracingRelevant());
+								TestFalse(TEXT("P1.1-A: FlameMesh SceneProxy HasRayTracingRepresentation() == false"),
+									FlameProxy->HasRayTracingRepresentation());
+#endif
+							}
+						}
+					}
+
+					// P1.1-C1 runtime check: RivalWheelLod1 steps all 4 track wheels cleanly to LOD1 (ForcedLodModel=2) and back to 0.
+					TrackGt3->SetRivalWheelLod1ForTest(true);
+					TestTrue(TEXT("P1.1-C1: SetRivalWheelLod1ForTest(true) activates rival wheel LOD1"),
+						TrackGt3->IsRivalWheelLod1Active());
+					for (int32 W = 0; W < 4; ++W)
+					{
+						if (UStaticMeshComponent* WheelComp = TrackGt3->GetStaticWheelComponent(W))
+						{
+							TestEqual(FString::Printf(TEXT("P1.1-C1: Wheel[%d] ForcedLodModel == LOD1 (2) beyond 15 m"), W),
+								WheelComp->ForcedLodModel, ATourCarBody::TrackWheelDistantMidForcedLodModel);
+						}
+					}
+					TrackGt3->SetRivalWheelLod1ForTest(false);
+					TestFalse(TEXT("P1.1-C1: SetRivalWheelLod1ForTest(false) restores close auto wheel LOD"),
+						TrackGt3->IsRivalWheelLod1Active());
+					for (int32 W = 0; W < 4; ++W)
+					{
+						if (UStaticMeshComponent* WheelComp = TrackGt3->GetStaticWheelComponent(W))
+						{
+							TestEqual(FString::Printf(TEXT("P1.1-C1: Wheel[%d] ForcedLodModel == auto (0) below 12 m"), W),
+								WheelComp->ForcedLodModel, ATourCarBody::TrackWheelAutoLodModel);
+						}
+					}
+				}
+			}
+
+			TestWorld->DestroyWorld(false);
+		}
+
+		// Source-level contract: verify FTourVfxQuadMeshSceneProxy explicitly overrides IsRayTracingRelevant() == false
+		// & HasRayTracingRepresentation() == false with zero FRayTracingGeometry usage, and VFX owners dropped ProcMesh.
+		FString VfxProxySrc, TireSrc, BackfireSrc;
+		TestTrue(TEXT("P1.1-A: Read TourVfxQuadMeshComponent.cpp"),
+			FFileHelper::LoadFileToString(VfxProxySrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/Rendering/TourVfxQuadMeshComponent.cpp"))));
+		TestTrue(TEXT("P1.1-A: FTourVfxQuadMeshSceneProxy overrides IsRayTracingRelevant() == false"),
+			VfxProxySrc.Contains(TEXT("virtual bool IsRayTracingRelevant() const override { return false; }")));
+		TestTrue(TEXT("P1.1-A: FTourVfxQuadMeshSceneProxy overrides HasRayTracingRepresentation() == false"),
+			VfxProxySrc.Contains(TEXT("virtual bool HasRayTracingRepresentation() const override { return false; }")));
+		TestFalse(TEXT("P1.1-A: TourVfxQuadMeshComponent.cpp never allocates FRayTracingGeometry"),
+			VfxProxySrc.Contains(TEXT("FRayTracingGeometry")));
+		TestTrue(TEXT("P1.1-A: Read TourTireEffects.cpp"),
+			FFileHelper::LoadFileToString(TireSrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/Rendering/TourTireEffects.cpp"))));
+		TestFalse(TEXT("P1.1-A: TourTireEffects.cpp uses zero UProceduralMeshComponent"),
+			TireSrc.Contains(TEXT("UProceduralMeshComponent")));
+		TestTrue(TEXT("P1.1-A: Read TourExhaustBackfire.cpp"),
+			FFileHelper::LoadFileToString(BackfireSrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/Rendering/TourExhaustBackfire.cpp"))));
+		TestFalse(TEXT("P1.1-A: TourExhaustBackfire.cpp uses zero UProceduralMeshComponent"),
+			BackfireSrc.Contains(TEXT("UProceduralMeshComponent")));
+	}
+
+	// 8. P1.1-C1: Dedicated single-sided M_*_WheelTire materials (keeping thin bodywork/chassis two-sided) + LOD1 hysteresis.
+	{
+		TestTrue(TEXT("P1.1-C1: RivalWheelLod1DistCm == 1500.0"),
+			FMath::IsNearlyEqual(ATourCarBody::RivalWheelLod1DistCm, ExpectedRivalWheelLod1EnterCm, 1.e-6));
+		TestTrue(TEXT("P1.1-C1: RivalWheelLod1ExitDistCm == 1200.0"),
+			FMath::IsNearlyEqual(ATourCarBody::RivalWheelLod1ExitDistCm, ExpectedRivalWheelLod1ExitCm, 1.e-6));
+		TestFalse(TEXT("P1.1-C1: Rival wheel LOD1 inactive at 10 m"),
+			ATourCarBody::ComputeRivalWheelLod1Active(RivalWheelTestCloseCm, false, false));
+		TestFalse(TEXT("P1.1-C1: Rival wheel LOD1 hysteresis stays inactive at 13.5 m when approaching from close"),
+			ATourCarBody::ComputeRivalWheelLod1Active(RivalWheelTestMidBandCm, false, false));
+		TestTrue(TEXT("P1.1-C1: Rival wheel LOD1 activates beyond 15 m (20 m)"),
+			ATourCarBody::ComputeRivalWheelLod1Active(RivalWheelTestFarCm, false, false));
+		TestTrue(TEXT("P1.1-C1: Rival wheel LOD1 hysteresis stays active at 13.5 m when approaching from far"),
+			ATourCarBody::ComputeRivalWheelLod1Active(RivalWheelTestMidBandCm, true, false));
+		TestFalse(TEXT("P1.1-C1: Rival wheel LOD1 restores LOD0 below 12 m (10 m)"),
+			ATourCarBody::ComputeRivalWheelLod1Active(RivalWheelTestCloseCm, true, false));
+		TestFalse(TEXT("P1.1-C1: Showroom hero / focus car NEVER steps to rival wheel LOD1"),
+			ATourCarBody::ComputeRivalWheelLod1Active(RivalWheelTestFarCm, false, true));
+		TestEqual(TEXT("P1.1-C1: ResolveTrackWheelForcedLod maps HeroClose+RivalLod1 -> LOD1 (2)"),
+			ATourCarBody::ResolveTrackWheelForcedLod(ATourCarBody::ERivalDetailTier::HeroClose, true, ExpectedWheelLodCount),
+			ATourCarBody::TrackWheelDistantMidForcedLodModel);
+		TestEqual(TEXT("P1.1-C1: ResolveTrackWheelForcedLod maps DistantFar -> LOD2 (3)"),
+			ATourCarBody::ResolveTrackWheelForcedLod(ATourCarBody::ERivalDetailTier::DistantFar, true, ExpectedWheelLodCount),
+			ATourCarBody::TrackWheelDistantFarForcedLodModel);
+
+		const TCHAR* SingleSidedWheelMaterials[] = {
+			TEXT("/Game/Vehicle/GT3/M_GT3WheelTire.M_GT3WheelTire"),
+			TEXT("/Game/Vehicle/GT3/MI_GT3_Tire.MI_GT3_Tire"),
+			TEXT("/Game/Vehicle/GT3/MI_GT3_Wheel.MI_GT3_Wheel"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_WheelTire.M_Porsche992GT3R_WheelTire"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/MI_Porsche992GT3R_Tire.MI_Porsche992GT3R_Tire"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/MI_Porsche992GT3R_Wheel.MI_Porsche992GT3R_Wheel"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_WheelTire.M_MercedesAmgGT3Evo_WheelTire"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/MI_MercedesAmgGT3Evo_Tire.MI_MercedesAmgGT3Evo_Tire"),
+			TEXT("/Game/Vehicle/MercedesAmgGT3Evo/MI_MercedesAmgGT3Evo_Wheel.MI_MercedesAmgGT3Evo_Wheel"),
+			TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_WheelTire.M_BmwM4GT3_WheelTire"),
+			TEXT("/Game/Vehicle/BmwM4GT3/MI_BmwM4GT3_Tire.MI_BmwM4GT3_Tire"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_WheelTire.M_McLaren720SGT3_WheelTire"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/MI_McLaren720SGT3_Tire.MI_McLaren720SGT3_Tire"),
+			TEXT("/Game/Vehicle/McLaren720SGT3/MI_McLaren720SGT3_Wheel.MI_McLaren720SGT3_Wheel"),
+		};
+		for (const TCHAR* MatPath : SingleSidedWheelMaterials)
+		{
+			UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPath);
+			if (TestNotNull(FString::Printf(TEXT("P1.1-C1: Load %s"), MatPath), Mat))
+			{
+				TestEqual(FString::Printf(TEXT("P1.1-C1: %s is BLEND_Opaque"), MatPath),
+					static_cast<int32>(Mat->GetBlendMode()), static_cast<int32>(BLEND_Opaque));
+				TestFalse(FString::Printf(TEXT("P1.1-C1: %s is single-sided (two_sided == false)"), MatPath),
+					Mat->IsTwoSided());
+			}
+		}
+
+		// Thin bodywork/grilles & BMW M4 open-spoke wheel (3,678 boundary edges) MUST remain two-sided (0 holes!).
+		const TCHAR* PreservedTwoSidedMaterials[] = {
+			TEXT("/Game/Vehicle/GT3/M_GT3Body.M_GT3Body"),
+			TEXT("/Game/Vehicle/GT3/M_GT3Coachwork.M_GT3Coachwork"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Body.M_Porsche992GT3R_Body"),
+			TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Chassis.M_Porsche992GT3R_Chassis"),
+			TEXT("/Game/Vehicle/BmwM4GT3/MI_BmwM4GT3_Wheel.MI_BmwM4GT3_Wheel"),
+		};
+		for (const TCHAR* MatPath : PreservedTwoSidedMaterials)
+		{
+			UMaterialInterface* Mat = LoadObject<UMaterialInterface>(nullptr, MatPath);
+			if (TestNotNull(FString::Printf(TEXT("P1.1-C1: Load preserved two-sided %s"), MatPath), Mat))
+			{
+				TestTrue(FString::Printf(TEXT("P1.1-C1: %s stays two-sided (zero thin-sheet holes)"), MatPath),
+					Mat->IsTwoSided());
+			}
+		}
+	}
+
+	// 9. TourLookDev Showroom SPG cleanup: FTourLookDev::SetShowroomHeroRendering(true) directly respects Epic SPG=32.
+	{
+		IConsoleManager& Console = IConsoleManager::Get();
+		IConsoleVariable* SpgVar = Console.FindConsoleVariable(TEXT("r.Lumen.ScreenProbeGather.DownsampleFactor"));
+		IConsoleVariable* SgGiVar = Console.FindConsoleVariable(TEXT("sg.GlobalIlluminationQuality"));
+		if (SpgVar && SgGiVar)
+		{
+			const int32 PrevSpg = SpgVar->GetInt();
+			const EConsoleVariableFlags PrevSpgPri = static_cast<EConsoleVariableFlags>(SpgVar->GetFlags() & ECVF_SetByMask);
+			const int32 PrevGi = SgGiVar->GetInt();
+			const EConsoleVariableFlags PrevGiPri = static_cast<EConsoleVariableFlags>(SgGiVar->GetFlags() & ECVF_SetByMask);
+
+			SgGiVar->Set(ATourMenuStage::ScalabilityEpicTierIndex, ECVF_SetByScalability);
+			SpgVar->Set(ExpectedUltraSpgDownsample, ECVF_SetByScalability);
+			FTourLookDev::SetShowroomHeroRendering(true);
+			TestEqual(TEXT("P1.1-B2: FTourLookDev::SetShowroomHeroRendering(true) keeps Epic SPG == 32"),
+				SpgVar->GetInt(), ExpectedEpicSpgDownsample);
+
+			SgGiVar->Set(ATourMenuStage::ScalabilityUltraTierIndex, ECVF_SetByScalability);
+			FTourLookDev::SetShowroomHeroRendering(true);
+			TestEqual(TEXT("P1.1-B2: FTourLookDev::SetShowroomHeroRendering(true) preserves Ultra SPG == 16"),
+				SpgVar->GetInt(), ExpectedUltraSpgDownsample);
+
+			SpgVar->ClearFlags(ECVF_SetByMask);
+			SpgVar->Set(PrevSpg, PrevSpgPri);
+			SgGiVar->ClearFlags(ECVF_SetByMask);
+			SgGiVar->Set(PrevGi, PrevGiPri);
+		}
 	}
 
 	return !HasAnyErrors();

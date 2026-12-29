@@ -89,6 +89,10 @@ CAR_CONFIGS = [
         "glass_emissive": 1.60,
         "glass_metallic_scale": 1.0,
         "glass_two_sided": False,
+        # P1.1-C1 manifold audit: BMW M4 GT3 TIRE slot is 100% outward-facing (single-sided safe),
+        # whereas WHEEL slot has 3,678 open thin-sheet spoke boundary edges (91.9% outboard outward)
+        # and stays on two-sided M_BmwM4GT3_Coachwork to guarantee zero spoke backface holes.
+        "wheel_single_sided": False,
         "wheel_scalars": {"MinRoughness": 0.16, "SpinSpeed": 0.0},
     },
     {
@@ -207,12 +211,11 @@ def import_textures(prefix, dest, tex_list):
     return out
 
 
-def build_coachwork_opaque(prefix, dest, tex):
+def build_coachwork_opaque_impl(dest, name, tex, two_sided):
     """Opaque single-UV PBR with MinRoughness floor, SpinSpeed motion sheen, and optional
-    forged-wheel metallic/specular calibration: TIRE, WHEEL."""
-    name = f"M_{prefix}_Coachwork"
+    forged-wheel metallic/specular calibration."""
     mat = get_material(dest, name)
-    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("two_sided", two_sided)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_OPAQUE)
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_DEFAULT_LIT)
     base = tex_param(mat, "BaseColorTex", tex[("WHEEL", "BaseColor")], u.MaterialSamplerType.SAMPLERTYPE_COLOR, -500, -400)
@@ -266,6 +269,16 @@ def build_coachwork_opaque(prefix, dest, tex):
     output(mr, "AMBIENT_OCCLUSION", "R")
     output(nrm, "NORMAL", "RGB")
     finish_material(mat, dest, name)
+
+
+def build_coachwork_opaque(prefix, dest, tex):
+    """Two-sided opaque single-UV PBR parent (kept for thin/open meshes like BMW M4 spokes)."""
+    build_coachwork_opaque_impl(dest, f"M_{prefix}_Coachwork", tex, two_sided=True)
+
+
+def build_wheel_tire_opaque(prefix, dest, tex):
+    """P1.1-C1: Single-sided opaque single-UV PBR for audited closed GT3 wheels & tires."""
+    build_coachwork_opaque_impl(dest, f"M_{prefix}_WheelTire", tex, two_sided=False)
 
 
 def build_chassis_masked(prefix, dest, tex):
@@ -530,7 +543,7 @@ def build_instance(dest, name, parent, tex, pairs, scalars=None):
 def build_car(cfg):
     prefix = cfg["prefix"]
     dest = f"/Game/Vehicle/{prefix}"
-    if os.getenv("WAVE1A_MATERIALS_ONLY") == "1" or os.getenv("WAVE1A_GLASS_ONLY") == "1":
+    if os.getenv("WAVE1A_MATERIALS_ONLY") == "1" or os.getenv("WAVE1A_GLASS_ONLY") == "1" or os.getenv("WAVE1A_WHEELTIRES_ONLY") == "1":
         tex = {}
         for m, k, _ in cfg["textures"]:
             t = assets.load_asset(f"{dest}/T_{prefix}_{m}_{k}")
@@ -544,12 +557,30 @@ def build_car(cfg):
         u.log(f"[CreateWave1AGt3Materials] Rebuilt glass material only for {prefix}.")
         return
 
+    if os.getenv("WAVE1A_WHEELTIRES_ONLY") == "1":
+        build_wheel_tire_opaque(prefix, dest, tex)
+        wheel_tire = assets.load_asset(f"{dest}/M_{prefix}_WheelTire")
+        coachwork = assets.load_asset(f"{dest}/M_{prefix}_Coachwork")
+        wheel_parent = wheel_tire if cfg.get("wheel_single_sided", True) else coachwork
+        common = {"BaseColorTex": "BaseColor", "MRTex": "MetallicRoughness", "NormalTex": "Normal"}
+        build_instance(dest, f"MI_{prefix}_Tire", wheel_tire, tex,
+                       {k: ("TIRE", v) for k, v in common.items()},
+                       {"MinRoughness": 0.56, "SpinSpeed": 0.0})
+        build_instance(dest, f"MI_{prefix}_Wheel", wheel_parent, tex,
+                       {k: ("WHEEL", v) for k, v in common.items()},
+                       cfg["wheel_scalars"])
+        u.log(f"[CreateWave1AGt3Materials] Rebuilt single-sided M_{prefix}_WheelTire + Tire/Wheel only (wheel_single_sided={cfg.get('wheel_single_sided', True)}).")
+        return
+
     build_coachwork_opaque(prefix, dest, tex)
+    build_wheel_tire_opaque(prefix, dest, tex)
     build_chassis_masked(prefix, dest, tex)
     build_body_clearcoat(prefix, dest, tex, cfg["repaint_mode"])
     build_glass(prefix, dest, tex, two_sided=cfg.get("glass_two_sided", True))
 
     coachwork = assets.load_asset(f"{dest}/M_{prefix}_Coachwork")
+    wheel_tire = assets.load_asset(f"{dest}/M_{prefix}_WheelTire")
+    wheel_parent = wheel_tire if cfg.get("wheel_single_sided", True) else coachwork
     chassis_m = assets.load_asset(f"{dest}/M_{prefix}_Chassis")
     body_m = assets.load_asset(f"{dest}/M_{prefix}_Body")
     glass_m = assets.load_asset(f"{dest}/M_{prefix}_Glass")
@@ -573,10 +604,10 @@ def build_car(cfg):
         build_instance(dest, f"MI_{prefix}_Inside", chassis_m, tex,
                        {k: ("INSIDE", v) for k, v in common.items()},
                        {"MinRoughness": 0.44, "OpacityScale": 1.0})
-    build_instance(dest, f"MI_{prefix}_Tire", coachwork, tex,
+    build_instance(dest, f"MI_{prefix}_Tire", wheel_tire, tex,
                    {k: ("TIRE", v) for k, v in common.items()},
                    {"MinRoughness": 0.56, "SpinSpeed": 0.0})
-    build_instance(dest, f"MI_{prefix}_Wheel", coachwork, tex,
+    build_instance(dest, f"MI_{prefix}_Wheel", wheel_parent, tex,
                    {k: ("WHEEL", v) for k, v in common.items()},
                    cfg["wheel_scalars"])
 

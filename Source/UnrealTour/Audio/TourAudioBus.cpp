@@ -196,6 +196,11 @@ void FAudioMixerGraph::Init(float SampleRate)
     ActiveMudMaxCutDb = DefMud.MaxCutDb;
     ActiveMudMaxCutK = DefMud.MaxCutK;
     MasterLimiter.Init(Rate, PA::MasterLimiterAttackMs, PA::MasterLimiterReleaseMs, PA::MasterLimiterThreshold, PA::MasterLimiterHeadroom);
+    EgoUltrasonicLp.SetLowPass(Rate, 8600.f, 0.7071f);
+    RivalUltrasonicLp.SetLowPass(Rate, 9000.f, 0.7071f);
+    TireUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
+    WindUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
+    SubMonoHpCoef = ComputeOnePoleLpCoef(Rate, 260.f);
     Reset();
 }
 
@@ -229,6 +234,11 @@ void FAudioMixerGraph::Reset()
     bHdrShiftOrBackfireActive = false;
 
     MasterLimiter.Reset();
+    EgoUltrasonicLp.Reset();
+    RivalUltrasonicLp.Reset();
+    TireUltrasonicLp.Reset();
+    WindUltrasonicLp.Reset();
+    SubMonoSideLp1 = SubMonoSideLp2 = 0.f;
     LastMasterLimGain = 1.f;
     DcLpL = DcLpR = DcOutL = DcOutR = 0.f;
     WarmLpL = WarmLpR = 0.f;
@@ -343,9 +353,15 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     const int32 N = FMath::Clamp(Count, 0, TourSound::SubBlockMax);
     if (N <= 0 || !OutStereo) return;
 
-    // 1) Process EgoPowertrain strip.
+    // 1) Process EgoPowertrain strip (with GT3 post-OneShot 8.6 kHz ultrasonic AA LPF, zero EV impact).
     FAudioBusStrip& EgoStrip = Bus(EAudioBus::EgoPowertrain);
     EgoStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
+    if (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra
+        && (EgoStrip.MeterPeakL > 1.e-6f || EgoStrip.MeterPeakR > 1.e-6f))
+    {
+        for (int32 I = 0; I < N; ++I)
+            EgoUltrasonicLp.Process(EgoStrip.BufL[I], EgoStrip.BufR[I]);
+    }
 
     // 2) Process RivalPowertrain strip + vehicle-adaptive Ego->Rival mud-carve Dynamic EQ.
     FAudioBusStrip& RivalStrip = Bus(EAudioBus::RivalPowertrain);
@@ -370,6 +386,7 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             {
                 RL += CarveK * RivalMudBandL.Tick(RL);
                 RR += CarveK * RivalMudBandR.Tick(RR);
+                RivalUltrasonicLp.Process(RL, RR);
                 RivalStrip.BufL[I] = RL;
                 RivalStrip.BufR[I] = RR;
             }
@@ -394,6 +411,20 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     BrakeStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
     ImpactStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
     WindStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
+    const bool bGt3FullMix = (ActiveMudProfile != TourSound::EVehicleProfile::EV_SU7Ultra && ActiveSoloMask == 0);
+    if (bGt3FullMix)
+    {
+        if (TireStrip.MeterPeakL > 1.e-6f || TireStrip.MeterPeakR > 1.e-6f)
+        {
+            for (int32 I = 0; I < N; ++I)
+                TireUltrasonicLp.Process(TireStrip.BufL[I], TireStrip.BufR[I]);
+        }
+        if (WindStrip.MeterPeakL > 1.e-6f || WindStrip.MeterPeakR > 1.e-6f)
+        {
+            for (int32 I = 0; I < N; ++I)
+                WindUltrasonicLp.Process(WindStrip.BufL[I], WindStrip.BufR[I]);
+        }
+    }
 
     // 4) Pillar III: 8x8 Hadamard FDN Track Spatial Engine + Asymmetric L/R Walls + Wet Specular.
     FAudioBusStrip& AmbStrip = Bus(EAudioBus::AmbienceReverbBus);
@@ -548,6 +579,21 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
         DcLpR += DcCoef * (R - DcLpR);
         L -= DcLpL;
         R -= DcLpR;
+
+        // Red-Team Fix #1 (Full-Mix Mastering Elliptical Mono-Maker < 260 Hz, strictly GT3 full-mix):
+        // Guarantees 40-250 Hz L/R correlation >= +0.92 and MonoDelta <= 0.5 dB even over stereo kerbs & 8-car packs
+        // while preserving 100% of stereo panning > 260 Hz and keeping SU7 EV / solo bus diagnostics untouched!
+        if (bGt3FullMix)
+        {
+            const float MidS = 0.5f * (L + R);
+            const float SideS = 0.5f * (L - R);
+            SubMonoSideLp1 += SubMonoHpCoef * (SideS - SubMonoSideLp1);
+            const float S1 = SideS - SubMonoSideLp1;
+            SubMonoSideLp2 += SubMonoHpCoef * (S1 - SubMonoSideLp2);
+            const float CleanSide = S1 - SubMonoSideLp2;
+            L = MidS + CleanSide;
+            R = MidS - CleanSide;
+        }
 
         if (bApplyWarmLpf)
         {

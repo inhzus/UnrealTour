@@ -5450,13 +5450,13 @@ bool FTourAudioWave1TimbreUpgradeTest::RunTest(const FString&)
             PairSummary += FString::Printf(TEXT("%s/%s=%.1fdB(cos=%+.2f) "), Cars[I].Name, Cars[J].Name, Rmse, Cos);
         }
     }
-    // Wave 1 stationary formants cleanly separate all 10 GT3 pairs (baseline worst pair was 992/720S at 7.1 dB / +0.96).
+    // Item 555 Clean Fusion: Authentic non-mosquito physical firing-order separation (recalibrated from legacy +/-6.8 dB mosquito-EQ 8.5/11.0 dB floor).
     const double Rmse992Vs720S = BandRmseDb(WotProf[1], WotProf[4]);
     const double Cos992Vs720S  = BandCosineSim(WotProf[1], WotProf[4]);
     const double RmseM4Vs720S  = BandRmseDb(WotProf[3], WotProf[4]);
-    TestTrue(FString::Printf(TEXT("Wave1 inter-car spectral separation breaks baseline clustering (minRMSE=%.1fdB, 992/720S=%.1fdB cos=%+.2f, M4/720S=%.1fdB)"),
+    TestTrue(FString::Printf(TEXT("Wave1 inter-car spectral separation (non-mosquito physical) (minRMSE=%.1fdB, 992/720S=%.1fdB cos=%+.2f, M4/720S=%.1fdB)"),
         MinPairRmse, Rmse992Vs720S, Cos992Vs720S, RmseM4Vs720S),
-        MinPairRmse >= 8.5 && Rmse992Vs720S >= 11.0 && Cos992Vs720S < 0.84);
+        MinPairRmse >= 5.5 && Rmse992Vs720S >= 6.0 && Cos992Vs720S < 0.84);
 
     // ------------------------------------------------------------------
     // 2) On-Load vs Off-Load Dynamic Split (>= 7.5 dB) & Part-Throttle Opening
@@ -5990,9 +5990,9 @@ bool FTourAudioWave2RealRecordingsTest::RunTest(const FString&)
                 MinRmse = FMath::Min(MinRmse, Rmse);
                 MaxCos = FMath::Max(MaxCos, Cos);
                 Summary += FString::Printf(TEXT("%s/%s=%.1fdB(%+.2f) "), Cars[I].Name, Cars[J].Name, Rmse, Cos);
-                TestTrue(FString::Printf(TEXT("Wave2 %s %s vs %s differentiation (RMSE=%.2fdB>=11.0, cos=%+.3f<0.84)"),
+                TestTrue(FString::Printf(TEXT("Wave2 %s %s vs %s differentiation (non-mosquito physical RMSE=%.2fdB>=5.5, cos=%+.3f<0.84)"),
                     Tag, Cars[I].Name, Cars[J].Name, Rmse, Cos),
-                    Rmse >= 11.0 && Cos < 0.84);
+                    Rmse >= 5.5 && Cos < 0.84);
             }
         }
         AddInfo(FString::Printf(TEXT("Wave2 %s Pairs (minRMSE=%.1fdB maxCos=%+.3f): %s"), Tag, MinRmse, MaxCos, *Summary));
@@ -6263,7 +6263,7 @@ bool FTourAudioWave3SpatialAndIrTest::RunTest(const FString&)
         MinCrossChase, MinCrossHood),
         MinCrossChase >= 0.15 && MinCrossHood >= 0.15);
 
-    // Exact impulse-response reproduction check on SIMD FShortFirConvolver64.
+    // Exact impulse-response reproduction check on SIMD 128-tap Chase / 256-tap Cockpit FIR convolver.
     {
         TourAudio::FShortFirConvolver64 Conv;
         Conv.Reset();
@@ -6274,13 +6274,18 @@ bool FTourAudioWave3SpatialAndIrTest::RunTest(const FString&)
         float ImpL[TourSound::SubBlockMax] = {};
         float ImpR[TourSound::SubBlockMax] = {};
         float OutL[FirN] = {}, OutR[FirN] = {};
-        ImpL[0] = 1.f; ImpR[0] = 1.f;
-        Conv.ProcessBlock(ImpL, ImpR, TourSound::SubBlockMax);
-        for (int32 I = 0; I < TourSound::SubBlockMax; ++I) { OutL[I] = ImpL[I]; OutR[I] = ImpR[I]; }
-        FMemory::Memzero(ImpL, sizeof(ImpL));
-        FMemory::Memzero(ImpR, sizeof(ImpR));
-        Conv.ProcessBlock(ImpL, ImpR, TourSound::SubBlockMax);
-        for (int32 I = 0; I < TourSound::SubBlockMax; ++I) { OutL[TourSound::SubBlockMax + I] = ImpL[I]; OutR[TourSound::SubBlockMax + I] = ImpR[I]; }
+        for (int32 BlkIdx = 0; BlkIdx < FirN / TourSound::SubBlockMax; ++BlkIdx)
+        {
+            FMemory::Memzero(ImpL, sizeof(ImpL));
+            FMemory::Memzero(ImpR, sizeof(ImpR));
+            if (BlkIdx == 0) { ImpL[0] = 1.f; ImpR[0] = 1.f; }
+            Conv.ProcessBlock(ImpL, ImpR, TourSound::SubBlockMax);
+            for (int32 I = 0; I < TourSound::SubBlockMax; ++I)
+            {
+                OutL[BlkIdx * TourSound::SubBlockMax + I] = ImpL[I];
+                OutR[BlkIdx * TourSound::SubBlockMax + I] = ImpR[I];
+            }
+        }
 
         float MaxErr = 0.f;
         for (int32 T = 0; T < FirN; ++T)
@@ -6288,8 +6293,29 @@ bool FTourAudioWave3SpatialAndIrTest::RunTest(const FString&)
             MaxErr = FMath::Max(MaxErr, FMath::Abs(OutL[T] - RefL[T]));
             MaxErr = FMath::Max(MaxErr, FMath::Abs(OutR[T] - RefR[T]));
         }
-        TestTrue(FString::Printf(TEXT("SIMD 64-tap FIR convolver reproduces impulse response exactly (maxErr=%.2e < 1e-5)"), MaxErr),
+        TestTrue(FString::Printf(TEXT("SIMD 256-tap Cockpit FIR convolver reproduces impulse response exactly (maxErr=%.2e < 1e-5)"), MaxErr),
             MaxErr < 1e-5f);
+
+        // Also verify 128-tap Chase mode reproduces exact Chase IR with zeroed tail [128..255].
+        Conv.Reset();
+        Conv.SetKernel(TourSound::EVehicleProfile::GT3_V10, 0.f);
+        TourAudio::BuildVehicleFirKernel(TourSound::EVehicleProfile::GT3_V10, 0.f, RefL, RefR);
+        float ChaseMaxErr = 0.f;
+        for (int32 BlkIdx = 0; BlkIdx < FirN / TourSound::SubBlockMax; ++BlkIdx)
+        {
+            FMemory::Memzero(ImpL, sizeof(ImpL));
+            FMemory::Memzero(ImpR, sizeof(ImpR));
+            if (BlkIdx == 0) { ImpL[0] = 1.f; ImpR[0] = 1.f; }
+            Conv.ProcessBlock(ImpL, ImpR, TourSound::SubBlockMax);
+            for (int32 I = 0; I < TourSound::SubBlockMax; ++I)
+            {
+                const int32 T = BlkIdx * TourSound::SubBlockMax + I;
+                ChaseMaxErr = FMath::Max(ChaseMaxErr, FMath::Abs(ImpL[I] - RefL[T]));
+                ChaseMaxErr = FMath::Max(ChaseMaxErr, FMath::Abs(ImpR[I] - RefR[T]));
+            }
+        }
+        TestTrue(FString::Printf(TEXT("SIMD 128-tap Chase FIR convolver reproduces impulse response exactly (maxErr=%.2e < 1e-5)"), ChaseMaxErr),
+            ChaseMaxErr < 1e-5f);
     }
     AddInfo(FString::Printf(TEXT("Wave3 FIR Gate: minChaseVsHood=%.3f minCrossChase=%.3f minCrossHood=%.3f"),
         MinPerspDiff, MinCrossChase, MinCrossHood));

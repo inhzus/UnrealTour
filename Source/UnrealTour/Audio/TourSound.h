@@ -4,6 +4,7 @@
 #include "TourAudioTypes.h"
 #include "TourAudioBank.h"
 #include "TourAudioDsp.h"
+#include "TourAudioCombustionWaveguide.h"
 #include "TourAudioSpatial.h"
 #include "TourAudioBus.h"
 #include "TourAudioVoices.h"
@@ -144,7 +145,8 @@ private:
         float LastRearFactor = -1.f;
         float LastNoseFactor = -1.f;
 
-        // Audio 1.2 Pillar 4 + Audio 1.3 Pillar 2: Strongly-typed GT3 Hero & Tier-2 state.
+        // Audio 1.2 Pillar 4 + Audio 1.3 Pillar 2 + Item 555 Clean Fusion: Per-cylinder waveguide + ADAA1/Lite rival voice.
+        TourAudio::FCombustionWaveguideVoice Waveguide;
         double Gt3CrankPhase720 = 0.0;
         uint32 LastShiftEventCounter = 0u;
         uint32 LastBackfireEventId = 0u;
@@ -558,6 +560,9 @@ private:
         float RoughLp1 = 0.f;
         float RoughLp2 = 0.f;
         float ImepLp = 0.f;
+
+        // Item 555 Clean Fusion: Per-cylinder crank-angle combustion + dual-bank waveguide + 2x-OS 3-band saturation.
+        TourAudio::FCombustionWaveguideVoice Waveguide;
 
         // Wave 1 GT3 Redesign: Single-source 64-bit crank-angle integrator (1.0 == 720-deg 4-stroke cycle),
         // 3-zone overrun hollow cavity & burble, dual-shaft gearbox coast-flank state, post-shift bite/rebound,

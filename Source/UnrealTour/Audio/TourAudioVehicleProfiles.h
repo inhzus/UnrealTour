@@ -95,7 +95,7 @@ struct FEngineAudioProfile
     float LoadBoostScale = 0.72f;
     float MasterEngineGain = 0.71f;
     float EgoFormantMakeupGain = 0.93f;
-    float HoodMakeupGain = 0.52f;
+    float HoodMakeupGain = 0.82f;
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
     float SatAsym = 0.04f;
@@ -110,11 +110,11 @@ struct FEngineAudioProfile
     float ExhaustPopProbScale = 1.0f;
 
     FFormantBand Formants[NumFormants] = {
-        {240.f,  0.95f,  5.5f},
-        {3800.f, 1.05f,  2.2f},
-        {7800.f, 0.85f, -3.5f}
+        {245.f,  0.80f,  3.2f},
+        {2650.f, 0.85f,  3.4f},
+        {7400.f, 0.85f, -0.6f}
     };
-    float ExhaustLpBaseHz = 9800.f;
+    float ExhaustLpBaseHz = 8600.f;
     float ExhaustLpBoostDropHz = 0.f;
     float ExhaustLpQ = 0.7071f;
 
@@ -123,7 +123,7 @@ struct FEngineAudioProfile
     float TextureMixWeight = 0.46f;
     float IntakeHelmholtzGain = 0.12f;
     float ShiftCutDepth = 0.900f;
-    float TcCutPeriodSec = 0.020f;
+    float TcCutPeriodSec = 0.021f;
     float ReboundHz = 16.0f;
     float OverrunEvacTauSec = 0.026f;
     float OverrunBurbleGain = 0.22f;
@@ -134,20 +134,20 @@ struct FEngineAudioProfile
     float GearboxInputRpmSlope = 0.96f;
     float GearboxCoastBrightness = 0.12f;
 
-    float CabinLpHz = 7200.f;
-    float CabinLpWet = 0.25f;
-    float CabinResHz = 2850.f;
-    float CabinResQ = 1.15f;
-    float CabinResDb = 4.6f;
-    float IntakeBandLoHz = 1750.f;
-    float IntakeBandHiHz = 6800.f;
-    float IntakeLoadBoost = 0.88f;
-    float RearExhaustHoodAtten = 0.68f;
+    float CabinLpHz = 5200.f;
+    float CabinLpWet = 0.30f;
+    float CabinResHz = 2150.f;
+    float CabinResQ = 1.10f;
+    float CabinResDb = 3.4f;
+    float IntakeBandLoHz = 1250.f;
+    float IntakeBandHiHz = 5200.f;
+    float IntakeLoadBoost = 1.15f;
+    float RearExhaustHoodAtten = 0.48f;
 
     float PrimaryFiringOrder = 5.0f;
     float RoughnessAmpDepth = 0.085f;
     float RoughnessPitchDepth = 0.0042f;
-    float ThroatClosedHz = 215.f;
+    float ThroatClosedHz = 480.f;
     float ThroatOpenHz = 11000.f;
     float OffLoadGainScale = 0.26f;
 
@@ -215,18 +215,18 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3Flat6ExhaustPop;
 
         P.MinRpm = 950.f; P.MaxRpm = 9600.f; P.RevBaseRpm = 1350.f; P.RevSpanRpm = 7900.f;
-        P.IdleFloorBase = 0.14f; P.MasterEngineGain = 0.70f; P.EgoFormantMakeupGain = 0.66f;
-        P.HoodMakeupGain = 0.62f; P.SatDriveBase = 0.36f; P.SatDriveRev = 0.78f;
+        P.IdleFloorBase = 0.14f; P.MasterEngineGain = 0.70f; P.EgoFormantMakeupGain = 0.92f;
+        P.HoodMakeupGain = 0.94f; P.SatDriveBase = 0.36f; P.SatDriveRev = 0.78f;
         P.SatAsym = 0.19f; P.IntakePresence = 1.85f;
 
         P.LimiterBaseHz = 21.0f; P.LimiterRevHz = 5.5f; P.LimiterDutyCycle = 0.46f;
         P.LimiterCutDepth = 0.86f; P.LimiterPopRate = 0.74f; P.LimiterPopCooldownSec = 0.048f;
         P.ExhaustPopProbScale = 1.05f;
 
-        P.Formants[0] = {280.f,  0.85f, -6.5f};
-        P.Formants[1] = {820.f,  1.00f, -5.8f};
-        P.Formants[2] = {5400.f, 0.80f,  6.8f};
-        P.ExhaustLpBaseHz = 14500.f; P.ExhaustLpBoostDropHz = 0.f;
+        P.Formants[0] = {300.f,  0.85f,  1.2f};
+        P.Formants[1] = {1950.f, 0.95f,  2.4f};
+        P.Formants[2] = {6200.f, 0.85f, -1.8f};
+        P.ExhaustLpBaseHz = 9200.f; P.ExhaustLpBoostDropHz = 0.f;
 
         P.Orders.Order2x[0] = 6;  P.Orders.Order2x[1] = 12; P.Orders.Order2x[2] = 18; P.Orders.Order2x[3] = 24;
         P.Orders.Order2x[4] = 30; P.Orders.Order2x[5] = 36; P.Orders.Order2x[6] = 42; P.Orders.Order2x[7] = 48;
@@ -242,12 +242,12 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxFinalBasePitch = 0.42f; P.GearboxFinalSpeedSlope = 1.62f;
         P.GearboxInputBasePitch = 0.46f; P.GearboxInputRpmSlope = 1.04f;
 
-        P.CabinLpHz = 9800.f; P.CabinLpWet = 0.18f; P.CabinResHz = 6000.f;
-        P.CabinResQ = 1.05f; P.CabinResDb = 6.5f; P.IntakeBandLoHz = 1950.f;
-        P.IntakeBandHiHz = 8800.f; P.IntakeLoadBoost = 0.90f; P.RearExhaustHoodAtten = 0.86f;
+        P.CabinLpHz = 6200.f; P.CabinLpWet = 0.24f; P.CabinResHz = 2650.f;
+        P.CabinResQ = 1.05f; P.CabinResDb = 3.2f; P.IntakeBandLoHz = 1450.f;
+        P.IntakeBandHiHz = 6200.f; P.IntakeLoadBoost = 0.92f; P.RearExhaustHoodAtten = 0.56f;
 
         P.PrimaryFiringOrder = 3.0f; P.RoughnessAmpDepth = 0.080f; P.RoughnessPitchDepth = 0.0040f;
-        P.ThroatClosedHz = 3200.f; P.ThroatOpenHz = 12000.f; P.OffLoadGainScale = 0.18f;
+        P.ThroatClosedHz = 620.f; P.ThroatOpenHz = 12000.f; P.OffLoadGainScale = 0.18f;
 
         P.GearRatios[0] = 2.98f; P.GearRatios[1] = 2.08f; P.GearRatios[2] = 1.56f;
         P.GearRatios[3] = 1.24f; P.GearRatios[4] = 1.02f; P.GearRatios[5] = 0.85f;
@@ -280,7 +280,7 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.IntakeSamples[1] = TourSound::ESampleId::Gt3V8AmgIntake4400;
         P.IntakeSamples[2] = TourSound::ESampleId::Gt3V8AmgIntake6800;
         P.IntakeRpms[0] = 2000.f; P.IntakeRpms[1] = 4400.f; P.IntakeRpms[2] = 6800.f;
-        P.IntakeChaseGain = 0.05f; P.IntakeHoodGain = 0.58f; P.IntakeThrottleExp = 0.95f;
+        P.IntakeChaseGain = 0.05f; P.IntakeHoodGain = 1.25f; P.IntakeThrottleExp = 0.95f;
 
         P.GearboxSample = TourSound::ESampleId::Gt3V8AmgGearbox;
         P.UpshiftBarkGroup = TourSound::ESampleGroup::Gt3V8AmgUpshiftBark;
@@ -288,18 +288,18 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3V8AmgExhaustPop;
 
         P.MinRpm = 850.f; P.MaxRpm = 7800.f; P.RevBaseRpm = 1100.f; P.RevSpanRpm = 6400.f;
-        P.IdleFloorBase = 0.24f; P.IdleFloorRise = 0.14f; P.MasterEngineGain = 0.72f;
-        P.EgoFormantMakeupGain = 0.37f; P.HoodMakeupGain = 0.86f; P.SatDriveBase = 0.40f;
+        P.IdleFloorBase = 0.16f; P.IdleFloorRise = 0.10f; P.MasterEngineGain = 0.72f;
+        P.EgoFormantMakeupGain = 0.92f; P.HoodMakeupGain = 0.64f; P.SatDriveBase = 0.40f;
         P.SatDriveRev = 0.76f; P.SatAsym = 0.24f; P.IntakePresence = 0.55f;
 
         P.LimiterBaseHz = 10.5f; P.LimiterRevHz = 2.0f; P.LimiterDutyCycle = 0.58f;
         P.LimiterCutDepth = 0.90f; P.LimiterPopRate = 0.94f; P.LimiterPopCooldownSec = 0.056f;
         P.ExhaustPopProbScale = 1.36f;
 
-        P.Formants[0] = {95.f,   1.00f,  6.2f};
-        P.Formants[1] = {250.f,  1.10f,  4.8f};
-        P.Formants[2] = {2200.f, 0.80f, -6.5f};
-        P.ExhaustLpBaseHz = 2800.f; P.ExhaustLpBoostDropHz = 0.f;
+        P.Formants[0] = {105.f,  0.90f,  2.8f};
+        P.Formants[1] = {860.f,  0.95f,  1.8f};
+        P.Formants[2] = {3200.f, 0.80f, -2.8f};
+        P.ExhaustLpBaseHz = 4800.f; P.ExhaustLpBoostDropHz = 0.f;
 
         P.Orders.Order2x[0] = 3;  P.Orders.Order2x[1] = 4;  P.Orders.Order2x[2] = 5;  P.Orders.Order2x[3] = 7;
         P.Orders.Order2x[4] = 8;  P.Orders.Order2x[5] = 12; P.Orders.Order2x[6] = 16; P.Orders.Order2x[7] = 20;
@@ -315,9 +315,9 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxFinalBasePitch = 0.32f; P.GearboxFinalSpeedSlope = 1.32f;
         P.GearboxInputBasePitch = 0.35f; P.GearboxInputRpmSlope = 0.84f;
 
-        P.CabinLpHz = 180.f; P.CabinLpWet = 0.99f; P.CabinResHz = 115.f;
-        P.CabinResQ = 1.35f; P.CabinResDb = 6.8f; P.IntakeBandLoHz = 120.f;
-        P.IntakeBandHiHz = 360.f; P.IntakeLoadBoost = 0.90f; P.RearExhaustHoodAtten = 0.85f;
+        P.CabinLpHz = 2800.f; P.CabinLpWet = 0.36f; P.CabinResHz = 420.f;
+        P.CabinResQ = 1.15f; P.CabinResDb = 2.6f; P.IntakeBandLoHz = 340.f;
+        P.IntakeBandHiHz = 2200.f; P.IntakeLoadBoost = 0.86f; P.RearExhaustHoodAtten = 0.54f;
 
         P.PrimaryFiringOrder = 4.0f; P.RoughnessAmpDepth = 0.135f; P.RoughnessPitchDepth = 0.0055f;
         P.ThroatClosedHz = 195.f; P.ThroatOpenHz = 6500.f; P.OffLoadGainScale = 0.40f;
@@ -362,18 +362,18 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3TurboI6ExhaustPop;
 
         P.MinRpm = 900.f; P.MaxRpm = 7600.f; P.RevBaseRpm = 1200.f; P.RevSpanRpm = 6100.f;
-        P.IdleFloorBase = 0.34f; P.MasterEngineGain = 0.70f; P.EgoFormantMakeupGain = 0.38f;
-        P.HoodMakeupGain = 0.86f; P.SatDriveBase = 0.34f; P.SatDriveRev = 0.70f;
+        P.IdleFloorBase = 0.16f; P.MasterEngineGain = 0.70f; P.EgoFormantMakeupGain = 0.92f;
+        P.HoodMakeupGain = 0.66f; P.SatDriveBase = 0.34f; P.SatDriveRev = 0.70f;
         P.SatAsym = 0.16f; P.IntakePresence = 1.20f;
 
         P.LimiterBaseHz = 13.0f; P.LimiterRevHz = 3.0f; P.LimiterDutyCycle = 0.42f;
         P.LimiterCutDepth = 0.58f; P.LimiterPopRate = 0.82f; P.LimiterPopCooldownSec = 0.055f;
         P.ExhaustPopProbScale = 1.15f;
 
-        P.Formants[0] = {140.f,  1.15f,  5.8f};
-        P.Formants[1] = {430.f,  1.30f,  5.6f};
-        P.Formants[2] = {2800.f, 0.80f, -6.8f};
-        P.ExhaustLpBaseHz = 1850.f; P.ExhaustLpBoostDropHz = 450.f;
+        P.Formants[0] = {185.f,  1.00f,  2.2f};
+        P.Formants[1] = {780.f,  1.05f,  1.6f};
+        P.Formants[2] = {3200.f, 0.80f, -2.6f};
+        P.ExhaustLpBaseHz = 3400.f; P.ExhaustLpBoostDropHz = 550.f;
 
         P.Orders.Order2x[0] = 3;  P.Orders.Order2x[1] = 6;  P.Orders.Order2x[2] = 12; P.Orders.Order2x[3] = 18;
         P.Orders.Order2x[4] = 24; P.Orders.Order2x[5] = 30; P.Orders.Order2x[6] = 36; P.Orders.Order2x[7] = 42;
@@ -389,9 +389,9 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxFinalBasePitch = 0.35f; P.GearboxFinalSpeedSlope = 1.42f;
         P.GearboxInputBasePitch = 0.38f; P.GearboxInputRpmSlope = 0.92f;
 
-        P.CabinLpHz = 360.f; P.CabinLpWet = 0.96f; P.CabinResHz = 165.f;
-        P.CabinResQ = 1.25f; P.CabinResDb = 6.8f; P.IntakeBandLoHz = 175.f;
-        P.IntakeBandHiHz = 680.f; P.IntakeLoadBoost = 0.96f; P.RearExhaustHoodAtten = 0.88f;
+        P.CabinLpHz = 2400.f; P.CabinLpWet = 0.52f; P.CabinResHz = 195.f;
+        P.CabinResQ = 1.15f; P.CabinResDb = 2.6f; P.IntakeBandLoHz = 320.f;
+        P.IntakeBandHiHz = 1650.f; P.IntakeLoadBoost = 0.92f; P.RearExhaustHoodAtten = 0.54f;
 
         P.PrimaryFiringOrder = 3.0f; P.RoughnessAmpDepth = 0.058f; P.RoughnessPitchDepth = 0.0034f;
         P.ThroatClosedHz = 480.f; P.ThroatOpenHz = 6200.f; P.OffLoadGainScale = 0.50f;
@@ -445,18 +445,18 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.ExhaustPopGroup = TourSound::ESampleGroup::Gt3TurboV8ExhaustPop;
 
         P.MinRpm = 950.f; P.MaxRpm = 8500.f; P.RevBaseRpm = 1300.f; P.RevSpanRpm = 6900.f;
-        P.IdleFloorBase = 0.85f; P.RpmBuildScale = 0.72f; P.MasterEngineGain = 0.70f;
-        P.EgoFormantMakeupGain = 0.32f; P.HoodMakeupGain = 0.72f; P.SatDriveBase = 0.35f;
+        P.IdleFloorBase = 0.15f; P.RpmBuildScale = 0.96f; P.MasterEngineGain = 0.70f;
+        P.EgoFormantMakeupGain = 0.92f; P.HoodMakeupGain = 0.82f; P.SatDriveBase = 0.35f;
         P.SatDriveRev = 0.74f; P.SatAsym = 0.15f; P.IntakePresence = 0.90f;
 
         P.LimiterBaseHz = 16.5f; P.LimiterRevHz = 3.5f; P.LimiterDutyCycle = 0.44f;
         P.LimiterCutDepth = 0.64f; P.LimiterPopRate = 0.76f; P.LimiterPopCooldownSec = 0.052f;
         P.ExhaustPopProbScale = 1.24f;
 
-        P.Formants[0] = {260.f,  0.75f, -6.8f};
-        P.Formants[1] = {1080.f, 1.35f,  6.8f};
-        P.Formants[2] = {3800.f, 0.68f, -7.0f};
-        P.ExhaustLpBaseHz = 2150.f; P.ExhaustLpBoostDropHz = 450.f;
+        P.Formants[0] = {225.f,  0.85f,  2.0f};
+        P.Formants[1] = {1220.f, 1.00f,  2.2f};
+        P.Formants[2] = {4200.f, 0.80f, -2.6f};
+        P.ExhaustLpBaseHz = 4400.f; P.ExhaustLpBoostDropHz = 650.f;
 
         P.Orders.Order2x[0] = 8;  P.Orders.Order2x[1] = 16; P.Orders.Order2x[2] = 24; P.Orders.Order2x[3] = 32;
         P.Orders.Order2x[4] = 40; P.Orders.Order2x[5] = 48; P.Orders.Order2x[6] = 56; P.Orders.Order2x[7] = 64;
@@ -472,9 +472,9 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.GearboxFinalBasePitch = 0.38f; P.GearboxFinalSpeedSlope = 1.54f;
         P.GearboxInputBasePitch = 0.42f; P.GearboxInputRpmSlope = 0.98f;
 
-        P.CabinLpHz = 1150.f; P.CabinLpWet = 0.90f; P.CabinResHz = 290.f;
-        P.CabinResQ = 1.45f; P.CabinResDb = 6.8f; P.IntakeBandLoHz = 950.f;
-        P.IntakeBandHiHz = 4500.f; P.IntakeLoadBoost = 0.88f; P.RearExhaustHoodAtten = 0.66f;
+        P.CabinLpHz = 2600.f; P.CabinLpWet = 0.46f; P.CabinResHz = 310.f;
+        P.CabinResQ = 1.15f; P.CabinResDb = 2.4f; P.IntakeBandLoHz = 780.f;
+        P.IntakeBandHiHz = 3800.f; P.IntakeLoadBoost = 0.88f; P.RearExhaustHoodAtten = 0.52f;
 
         P.PrimaryFiringOrder = 4.0f; P.RoughnessAmpDepth = 0.062f; P.RoughnessPitchDepth = 0.0036f;
         P.ThroatClosedHz = 1200.f; P.ThroatOpenHz = 6800.f; P.OffLoadGainScale = 0.56f;
@@ -490,9 +490,9 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
         P.TurboSpoolMinRpm = 2000.f; P.TurboSpoolFullRpm = 3600.f;
         P.TurboSpoolTauSec = 0.12f; P.TurboDumpTauSec = 0.038f;
         P.TurboPitchMin = 0.80f; P.TurboPitchMax = 1.54f;
-        P.TurboSpoolGain = 0.095f; P.TurboHoodBoost = 5.60f;
+        P.TurboSpoolGain = 0.22f; P.TurboHoodBoost = 2.80f;
         P.TurboFlutterGain = 0.72f; P.TurboFlutterShiftGain = 0.46f;
-        P.TurboAirBandLoHz = 2300.f; P.TurboAirBandHiHz = 6200.f; P.TurboAirGain = 0.03f;
+        P.TurboAirBandLoHz = 2300.f; P.TurboAirBandHiHz = 6200.f; P.TurboAirGain = 0.13f;
         return P;
     }();
     switch (Profile)
@@ -549,10 +549,14 @@ inline const FEvAudioProfile& GetEvAudioProfile()
     return Su7UltraEv;
 }
 
+// Item 555 Clean Fusion: 128-tap Chase (2.67 ms tailpipe dispersion + asphalt ground-bounce)
+// and 256-tap Cockpit/Hood (5.33 ms carbon-monocoque 85 Hz chest resonance + natural bulkhead occlusion) FIR IR.
 struct FShortFirSpec
 {
-    static constexpr int32 NumTaps = 64;
-    static constexpr int32 NumReflections = 6;
+    static constexpr int32 ChaseTaps = 128;
+    static constexpr int32 CockpitTaps = 256;
+    static constexpr int32 NumTaps = CockpitTaps;
+    static constexpr int32 NumReflections = 10;
 
     struct FTap
     {
@@ -561,61 +565,78 @@ struct FShortFirSpec
         int32 StereoShift;
     };
 
+    int32 ActiveTaps;
     float WetStrength;
     float TailLpCoef;
     float Dispersion;
+    float MonocoqueHz;
+    float MonocoqueGain;
     FTap Taps[NumReflections];
 };
 
 inline const FShortFirSpec& GetVehicleFirSpec(TourSound::EVehicleProfile Profile, bool bHood)
 {
+    // Chase IRs (128 taps = 2.67 ms): tailpipe dispersion (0.2-0.8 ms) + rear diffuser & asphalt ground-bounce (1.2-2.5 ms).
+    // Cockpit/Hood IRs (256 taps = 5.33 ms): coherent mono 85 Hz carbon-monocoque chest + bulkhead/windshield early reflections.
     static constexpr FShortFirSpec HuracanChase = {
-        0.28f, 0.22f, 0.16f,
-        {{6, 0.56f, 1}, {12, -0.44f, -1}, {19, 0.36f, 2}, {28, -0.28f, -1}, {39, 0.21f, 1}, {52, -0.15f, -2}}
+        128, 0.30f, 0.24f, 0.18f, 0.f, 0.f,
+        {{6, 0.52f, 1}, {13, -0.42f, -1}, {22, 0.36f, 1}, {34, -0.30f, -1}, {48, 0.24f, 2},
+         {64, -0.20f, -1}, {80, 0.18f, 2}, {95, -0.15f, -2}, {109, 0.12f, 1}, {121, -0.09f, -1}}
     };
     static constexpr FShortFirSpec HuracanHood = {
-        0.30f, 0.20f, 0.16f,
-        {{8, -0.44f, 1}, {17, 0.48f, -2}, {26, -0.34f, 1}, {34, 0.28f, -1}, {44, -0.22f, 2}, {54, 0.16f, -1}}
+        256, 0.36f, 0.32f, 0.22f, 84.f, 0.16f,
+        {{9, -0.42f, 1}, {19, 0.44f, -1}, {33, -0.36f, 1}, {52, 0.30f, -2}, {76, -0.24f, 1},
+         {104, 0.20f, -1}, {138, -0.16f, 2}, {172, 0.13f, -2}, {208, -0.10f, 1}, {238, 0.08f, -1}}
     };
     static constexpr FShortFirSpec PorscheChase = {
-        0.32f, 0.06f, 0.10f,
-        {{4, 0.62f, 1}, {8, -0.52f, -1}, {13, 0.42f, 1}, {20, -0.32f, -1}, {29, 0.22f, 2}, {41, -0.14f, -1}}
+        128, 0.32f, 0.14f, 0.14f, 0.f, 0.f,
+        {{4, 0.58f, 1}, {10, -0.48f, -1}, {18, 0.38f, 1}, {28, -0.30f, -1}, {42, 0.24f, 1},
+         {58, -0.20f, -2}, {74, 0.17f, 2}, {90, -0.14f, -1}, {106, 0.11f, 1}, {120, -0.08f, -1}}
     };
     static constexpr FShortFirSpec PorscheHood = {
-        0.30f, 0.24f, 0.16f,
-        {{7, 0.52f, 1}, {14, -0.42f, -2}, {22, 0.36f, 1}, {32, -0.28f, -1}, {43, 0.22f, 2}, {54, -0.15f, -1}}
+        256, 0.34f, 0.24f, 0.18f, 92.f, 0.14f,
+        {{7, 0.48f, 1}, {16, -0.40f, -1}, {29, 0.34f, 1}, {46, -0.28f, -1}, {68, 0.23f, 2},
+         {96, -0.18f, -2}, {128, 0.15f, 1}, {164, -0.12f, -1}, {200, 0.09f, 2}, {236, -0.07f, -1}}
     };
     static constexpr FShortFirSpec AmgChase = {
-        0.34f, 0.58f, 0.28f,
-        {{14, 0.56f, 1}, {23, 0.44f, -2}, {33, -0.34f, 1}, {43, 0.28f, -2}, {52, -0.20f, 1}, {59, 0.15f, -1}}
+        128, 0.34f, 0.52f, 0.26f, 0.f, 0.f,
+        {{12, 0.54f, 1}, {23, 0.42f, -1}, {36, -0.34f, 1}, {50, 0.28f, -2}, {66, -0.22f, 1},
+         {81, 0.19f, -1}, {94, -0.16f, 2}, {105, 0.13f, -1}, {115, -0.10f, 1}, {123, 0.08f, -1}}
     };
     static constexpr FShortFirSpec AmgHood = {
-        0.38f, 0.68f, 0.32f,
-        {{18, 0.52f, 2}, {28, 0.42f, -2}, {38, -0.32f, 1}, {47, 0.26f, -1}, {55, -0.19f, 2}, {60, 0.14f, -1}}
+        256, 0.40f, 0.56f, 0.30f, 76.f, 0.22f,
+        {{16, 0.48f, 1}, {31, 0.38f, -1}, {49, -0.32f, 1}, {72, 0.26f, -1}, {98, -0.22f, 2},
+         {126, 0.18f, -2}, {158, -0.14f, 1}, {188, 0.12f, -1}, {218, -0.09f, 1}, {244, 0.07f, -1}}
     };
     static constexpr FShortFirSpec BmwChase = {
-        0.32f, 0.46f, 0.22f,
-        {{11, 0.52f, 1}, {19, -0.40f, -1}, {29, 0.34f, 2}, {39, -0.26f, -2}, {48, 0.20f, 1}, {57, -0.14f, -1}}
+        128, 0.32f, 0.42f, 0.22f, 0.f, 0.f,
+        {{10, 0.50f, 1}, {20, -0.40f, -1}, {32, 0.34f, 1}, {46, -0.28f, -1}, {62, 0.22f, 2},
+         {77, -0.18f, -1}, {91, 0.15f, 1}, {103, -0.12f, -2}, {114, 0.10f, 1}, {122, -0.07f, -1}}
     };
     static constexpr FShortFirSpec BmwHood = {
-        0.36f, 0.62f, 0.28f,
-        {{15, 0.48f, 2}, {25, -0.38f, -1}, {35, 0.32f, 2}, {45, -0.25f, -2}, {53, 0.18f, 1}, {60, -0.13f, -1}}
+        256, 0.38f, 0.48f, 0.26f, 82.f, 0.19f,
+        {{14, 0.46f, 1}, {27, -0.38f, -1}, {44, 0.32f, 1}, {66, -0.26f, -1}, {92, 0.21f, 2},
+         {120, -0.17f, -2}, {152, 0.14f, 1}, {184, -0.11f, -1}, {214, 0.09f, 1}, {242, -0.07f, -1}}
     };
     static constexpr FShortFirSpec McLarenChase = {
-        0.33f, 0.24f, 0.14f,
-        {{7, 0.56f, 1}, {14, -0.44f, -1}, {22, 0.36f, 2}, {31, -0.28f, -1}, {42, 0.20f, 1}, {53, -0.15f, -2}}
+        128, 0.33f, 0.26f, 0.16f, 0.f, 0.f,
+        {{7, 0.54f, 1}, {15, -0.44f, -1}, {25, 0.36f, 1}, {38, -0.28f, -1}, {54, 0.22f, 2},
+         {70, -0.18f, -1}, {85, 0.15f, 1}, {99, -0.12f, -2}, {111, 0.10f, 1}, {121, -0.08f, -1}}
     };
     static constexpr FShortFirSpec McLarenHood = {
-        0.38f, 0.18f, 0.16f,
-        {{10, 0.58f, 1}, {19, 0.44f, -1}, {28, -0.40f, 2}, {38, 0.32f, -2}, {48, -0.24f, 1}, {57, 0.18f, -1}}
+        256, 0.38f, 0.30f, 0.20f, 88.f, 0.17f,
+        {{10, 0.50f, 1}, {22, 0.40f, -1}, {36, -0.34f, 1}, {56, 0.28f, -2}, {82, -0.23f, 1},
+         {112, 0.18f, -1}, {144, -0.15f, 2}, {178, 0.12f, -2}, {212, -0.09f, 1}, {240, 0.07f, -1}}
     };
     static constexpr FShortFirSpec EvChase = {
-        0.20f, 0.16f, 0.12f,
-        {{11, 0.52f, 0}, {20, -0.42f, 1}, {31, 0.32f, 0}, {43, -0.24f, -1}, {54, 0.16f, 0}, {60, -0.11f, 0}}
+        128, 0.20f, 0.16f, 0.12f, 0.f, 0.f,
+        {{11, 0.52f, 0}, {20, -0.42f, 1}, {31, 0.32f, 0}, {43, -0.24f, -1}, {54, 0.16f, 0},
+         {64, -0.11f, 0}, {76, 0.08f, 0}, {89, -0.06f, 1}, {104, 0.05f, 0}, {118, -0.04f, -1}}
     };
     static constexpr FShortFirSpec EvHood = {
-        0.28f, 0.30f, 0.18f,
-        {{14, 0.50f, 0}, {24, 0.38f, 1}, {35, -0.30f, 0}, {46, 0.22f, -1}, {55, -0.16f, 0}, {61, 0.11f, 0}}
+        256, 0.28f, 0.30f, 0.18f, 86.f, 0.10f,
+        {{14, 0.50f, 0}, {24, 0.38f, 1}, {35, -0.30f, 0}, {46, 0.22f, -1}, {58, -0.16f, 0},
+         {78, 0.12f, 0}, {108, -0.09f, 1}, {142, 0.07f, 0}, {182, -0.05f, -1}, {222, 0.04f, 0}}
     };
 
     switch (Profile)
@@ -633,22 +654,37 @@ inline const FShortFirSpec& GetVehicleFirSpec(TourSound::EVehicleProfile Profile
 inline void BuildFirKernelFromSpec(const FShortFirSpec& Spec, float OutL[FShortFirSpec::NumTaps], float OutR[FShortFirSpec::NumTaps])
 {
     constexpr int32 N = FShortFirSpec::NumTaps;
+    const int32 ActiveN = FMath::Clamp(Spec.ActiveTaps, 16, N);
     float TailL[N] = {};
     float TailR[N] = {};
 
     auto AddScatteredTap = [&](float* Tail, int32 Center, float Gain)
     {
-        if (Center >= 1 && Center < N) Tail[Center] += Gain;
+        if (Center >= 1 && Center < ActiveN) Tail[Center] += Gain;
         const float Wing = Gain * Spec.Dispersion;
-        if (Center - 1 >= 1 && Center - 1 < N) Tail[Center - 1] += Wing;
-        if (Center + 1 >= 1 && Center + 1 < N) Tail[Center + 1] += Wing;
+        if (Center - 1 >= 1 && Center - 1 < ActiveN) Tail[Center - 1] += Wing;
+        if (Center + 1 >= 1 && Center + 1 < ActiveN) Tail[Center + 1] += Wing;
     };
 
     for (int32 T = 0; T < FShortFirSpec::NumReflections; ++T)
     {
         const FShortFirSpec::FTap& Tap = Spec.Taps[T];
-        AddScatteredTap(TailL, FMath::Clamp(Tap.Delay, 2, N - 2), Tap.Gain);
-        AddScatteredTap(TailR, FMath::Clamp(Tap.Delay + Tap.StereoShift, 2, N - 2), Tap.Gain);
+        if (Tap.Delay >= ActiveN - 1) continue;
+        AddScatteredTap(TailL, FMath::Clamp(Tap.Delay, 2, ActiveN - 2), Tap.Gain);
+        AddScatteredTap(TailR, FMath::Clamp(Tap.Delay + Tap.StereoShift, 2, ActiveN - 2), Tap.Gain);
+    }
+
+    // Coherent mono carbon-monocoque structural chest resonance (85 Hz band, Cockpit/Hood only).
+    if (Spec.MonocoqueGain > 0.001f && Spec.MonocoqueHz > 20.f)
+    {
+        const float Omega = 2.f * UE_PI * Spec.MonocoqueHz / 48000.f;
+        const float DecayInv = 1.f / 135.f;
+        for (int32 K = 1; K < ActiveN; ++K)
+        {
+            const float MonoMode = Spec.MonocoqueGain * FMath::Exp(-float(K) * DecayInv) * FMath::Cos(Omega * float(K));
+            TailL[K] += MonoMode;
+            TailR[K] += MonoMode;
+        }
     }
 
     const float Damp = FMath::Clamp(Spec.TailLpCoef, 0.f, 0.80f);
@@ -656,7 +692,7 @@ inline void BuildFirKernelFromSpec(const FShortFirSpec& Spec, float OutL[FShortF
     {
         float PrevL = 0.f, PrevR = 0.f;
         const float Keep = 1.f - Damp;
-        for (int32 K = 1; K < N; ++K)
+        for (int32 K = 1; K < ActiveN; ++K)
         {
             PrevL = Keep * TailL[K] + Damp * PrevL;
             PrevR = Keep * TailR[K] + Damp * PrevR;
@@ -668,27 +704,31 @@ inline void BuildFirKernelFromSpec(const FShortFirSpec& Spec, float OutL[FShortF
     auto FinalizeChannel = [&](float* Tail, float* Out)
     {
         double Mean = 0.0;
-        for (int32 K = 1; K < N; ++K) Mean += double(Tail[K]);
-        Mean /= double(N - 1);
+        for (int32 K = 1; K < ActiveN; ++K) Mean += double(Tail[K]);
+        Mean /= double(ActiveN - 1);
         double TailEnergy = 0.0;
-        for (int32 K = 1; K < N; ++K)
+        for (int32 K = 1; K < ActiveN; ++K)
         {
             Tail[K] = float(double(Tail[K]) - Mean);
             TailEnergy += double(Tail[K]) * double(Tail[K]);
         }
-        const float Wet = FMath::Clamp(Spec.WetStrength, 0.f, 0.48f);
+        const float Wet = FMath::Clamp(Spec.WetStrength, 0.f, 0.46f);
         const float Direct = FMath::Sqrt(FMath::Max(1.f - Wet * Wet, 0.01f));
         const float TailScale = (TailEnergy > 1e-12) ? (Wet / float(FMath::Sqrt(TailEnergy))) : 0.f;
 
         Out[0] = Direct;
         double TotalEnergy = double(Out[0]) * double(Out[0]);
-        for (int32 K = 1; K < N; ++K)
+        for (int32 K = 1; K < ActiveN; ++K)
         {
             Out[K] = Tail[K] * TailScale;
             TotalEnergy += double(Out[K]) * double(Out[K]);
         }
+        for (int32 K = ActiveN; K < N; ++K)
+        {
+            Out[K] = 0.f;
+        }
         const float InvNorm = (TotalEnergy > 1e-12) ? float(1.0 / FMath::Sqrt(TotalEnergy)) : 1.f;
-        for (int32 K = 0; K < N; ++K) Out[K] *= InvNorm;
+        for (int32 K = 0; K < ActiveN; ++K) Out[K] *= InvNorm;
     };
 
     FinalizeChannel(TailL, OutL);
@@ -732,35 +772,36 @@ inline void BuildVehicleFirKernel(TourSound::EVehicleProfile Profile, float Hood
     }
 }
 
+// Gentle physical rival exhaust signature trims (<= +/-2.6 dB; zero +/-8.5 dB mosquito scoops!).
 inline void GetRivalSignatureFormants(TourSound::EVehicleProfile Profile, FFormantBand& Out0, FFormantBand& Out1, float& OutRearMakeup)
 {
     switch (Profile)
     {
     case TourSound::EVehicleProfile::GT3_Flat6:
-        Out0 = {300.f,  0.90f, -7.8f};
-        Out1 = {5400.f, 0.85f,  8.2f};
-        OutRearMakeup = 0.82f;
+        Out0 = {320.f,  0.90f,  1.2f};
+        Out1 = {2250.f, 0.90f,  2.4f};
+        OutRearMakeup = 0.94f;
         break;
     case TourSound::EVehicleProfile::GT3_V8_AMG:
-        Out0 = {92.f,   1.00f,  4.8f};
-        Out1 = {2400.f, 0.90f,  6.5f};
-        OutRearMakeup = 0.85f;
+        Out0 = {105.f,  0.90f,  2.6f};
+        Out1 = {880.f,  0.90f,  1.8f};
+        OutRearMakeup = 0.92f;
         break;
     case TourSound::EVehicleProfile::GT3_TurboI6_BmwM4:
-        Out0 = {420.f,  1.30f,  6.8f};
-        Out1 = {2800.f, 0.78f, -8.4f};
-        OutRearMakeup = 0.93f;
+        Out0 = {210.f,  1.00f,  2.0f};
+        Out1 = {2800.f, 0.85f, -2.2f};
+        OutRearMakeup = 0.95f;
         break;
     case TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S:
-        Out0 = {1080.f, 1.35f,  8.2f};
-        Out1 = {3800.f, 0.70f, -8.5f};
-        OutRearMakeup = 0.90f;
+        Out0 = {240.f,  0.95f,  1.6f};
+        Out1 = {1280.f, 1.00f,  2.2f};
+        OutRearMakeup = 0.94f;
         break;
     case TourSound::EVehicleProfile::GT3_V10:
     default:
-        Out0 = {340.f,  1.05f,  3.4f};
-        Out1 = {2400.f, 1.05f,  3.6f};
-        OutRearMakeup = 0.90f;
+        Out0 = {360.f,  1.00f,  2.4f};
+        Out1 = {1750.f, 1.00f,  1.8f};
+        OutRearMakeup = 0.94f;
         break;
     }
 }

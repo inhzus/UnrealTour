@@ -114,16 +114,16 @@ inline constexpr float ValleyTapMsR[4]          = { 84.1f, 121.7f, 161.3f, 199.6
 inline constexpr float ValleyTapWeightsL[4]     = { 0.18f, -0.14f,  0.11f, -0.08f};
 inline constexpr float ValleyTapWeightsR[4]     = {-0.18f,  0.14f, -0.11f,  0.08f};
 
-// Bus Limiter & Mud-Carve Baseline Parameters
+// Bus Limiter & Mud-Carve Baseline Parameters (Item 555 Clean Fusion: wider dynamic headroom, True Peak < 0.885)
 inline constexpr float RivalLimiterAttackMs     = 3.0f;
 inline constexpr float RivalLimiterReleaseMs    = 140.0f;
-inline constexpr float RivalLimiterThreshold    = 0.62f;
-inline constexpr float RivalLimiterHeadroom     = 0.38f;
+inline constexpr float RivalLimiterThreshold    = 0.90f;
+inline constexpr float RivalLimiterHeadroom     = 0.14f;
 inline constexpr float MasterLimiterAttackMs    = 3.0f;
 inline constexpr float MasterLimiterReleaseMs   = 160.0f;
-inline constexpr float MasterLimiterThreshold   = 0.62f;
-inline constexpr float MasterLimiterHeadroom    = 0.38f;
-inline constexpr float MasterVehicleBusGain     = 0.66f;
+inline constexpr float MasterLimiterThreshold   = 0.71f;
+inline constexpr float MasterLimiterHeadroom    = 0.295f;
+inline constexpr float MasterVehicleBusGain     = 0.68f;
 inline constexpr float MudCarveEnvFloor         = 0.012f;
 inline constexpr float MudCarveEnvSpan          = 0.130f;
 
@@ -186,10 +186,10 @@ inline constexpr float MaxDistM                = 6.0f;     // m, exact 0.0 bypas
 inline constexpr float FullDistM               = 2.0f;     // m, full side-by-side proximity pressure
 inline constexpr float SideBySideFrontDotMax   = 0.55f;    // |FrontDot| <= 0.55 full side-by-side
 inline constexpr float SideBySideFrontDotFade  = 0.82f;    // smooth fade out for straight ahead/behind
-inline constexpr float NearLowBandHz           = 122.0f;   // Hz, 60-180 Hz door-panel pressure resonance
-inline constexpr float NearLowBandQ            = 0.88f;
-inline constexpr float NearLowBoostMinDb       = 2.0f;     // dB (+2.0 dB at ~4.5 m side-by-side)
-inline constexpr float NearLowBoostMaxDb       = 3.2f;     // dB (+3.2 dB at <= 2.0 m door-to-door)
+inline constexpr float NearLowBandHz           = 92.0f;    // Hz, 60-160 Hz door-panel pressure resonance
+inline constexpr float NearLowBandQ            = 1.15f;
+inline constexpr float NearLowBoostMinDb       = 3.5f;     // dB (+3.5 dB at ~4.5 m side-by-side)
+inline constexpr float NearLowBoostMaxDb       = 6.2f;     // dB (+6.2 dB at <= 2.0 m door-to-door)
 inline constexpr float IldHeadShadowHz         = 1200.0f;  // Hz, > 1.2 kHz far-ear head-shadow attenuation
 inline constexpr float IldMaxFarEarAtten       = 0.36f;    // up to ~3.9 dB HF attenuation on far ear at |Pan| = 1
 inline constexpr float IldMinPanAbs            = 0.12f;    // center-panned cars have 0 ILD asymmetry

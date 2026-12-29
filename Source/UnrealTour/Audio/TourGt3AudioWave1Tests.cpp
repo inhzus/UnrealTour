@@ -564,4 +564,216 @@ bool FTourGt3AudioWave1Test::RunTest(const FString&)
     return true;
 }
 
+// =============================================================================
+// Item 555 Clean Fusion Stereo-Faithful Red-Team Regression Gate:
+// Prevents mosquito EQ, anti-phase sub-bass cancellation, post-shaper DC offset,
+// >14 kHz waveshaper aliasing, underwater Hood LPFs, and dynamics crushing!
+// =============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAudioCleanFusionP0Test,
+    "UnrealTour.Audio.CleanFusionP0",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAudioCleanFusionP0Test::RunTest(const FString&)
+{
+    constexpr int32 Rate = 48000;
+    constexpr int32 Blk = 512;
+    float Buf[Blk * 2];
+
+    const TourSound::EVehicleProfile AllGt3[5] = {
+        TourSound::EVehicleProfile::GT3_V10,
+        TourSound::EVehicleProfile::GT3_Flat6,
+        TourSound::EVehicleProfile::GT3_V8_AMG,
+        TourSound::EVehicleProfile::GT3_TurboI6_BmwM4,
+        TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S
+    };
+    const TCHAR* Gt3Names[5] = {
+        TEXT("Huracan_V10"), TEXT("Porsche_992"), TEXT("AMG_V8"),
+        TEXT("BMW_M4_TTI6"), TEXT("McLaren_720S")
+    };
+
+    // Helper: compute stereo-averaged Welch-style FFT PSD (immune to mono-cancellation hiding!).
+    struct FStereoForensic
+    {
+        bool bFinite = true;
+        float Peak = 0.f;
+        double DcMax = 0.;
+        double RmsStereo = 0.;
+        double MonoDropDb = 0.;
+        double SubLrCorr = 0.;
+        double Chest40To600Pct = 0.;
+        double Buzz1kTo4k5Pct = 0.;
+        double BuzzToChestDb = 0.;
+        double HfGt14kDb = -100.;
+        double CentroidHz = 0.;
+    };
+
+    auto AnalyzeStereo = [&](const TourSound::FFrame& F, int32 WarmBlocks, int32 MeasBlocks) -> FStereoForensic
+    {
+        FStereoForensic Out;
+        TourSound::FVoice V(Rate);
+        TArray<float> SigL, SigR;
+        SigL.Reserve(MeasBlocks * Blk);
+        SigR.Reserve(MeasBlocks * Blk);
+        for (int32 B = 0; B < WarmBlocks + MeasBlocks; ++B)
+        {
+            V.Render(F, Buf, Blk);
+            if (B >= WarmBlocks)
+            {
+                for (int32 I = 0; I < Blk; ++I)
+                {
+                    const float L = Buf[I * 2], R = Buf[I * 2 + 1];
+                    Out.bFinite &= FMath::IsFinite(L) && FMath::IsFinite(R);
+                    Out.Peak = FMath::Max(Out.Peak, FMath::Max(FMath::Abs(L), FMath::Abs(R)));
+                    SigL.Add(L);
+                    SigR.Add(R);
+                }
+            }
+        }
+        const int32 N = SigL.Num();
+        double SumL = 0., SumR = 0., SqStereo = 0., SqMono = 0.;
+        for (int32 I = 0; I < N; ++I)
+        {
+            const double L = SigL[I], R = SigR[I];
+            SumL += L; SumR += R;
+            SqStereo += 0.5 * (L * L + R * R);
+            const double M = 0.5 * (L + R);
+            SqMono += M * M;
+        }
+        const double MeanL = SumL / double(N);
+        const double MeanR = SumR / double(N);
+        Out.DcMax = FMath::Max(FMath::Abs(MeanL), FMath::Abs(MeanR));
+        Out.RmsStereo = FMath::Sqrt(SqStereo / double(N));
+        const double RmsMono = FMath::Sqrt(SqMono / double(N));
+        Out.MonoDropDb = 20.0 * FMath::LogX(10.0, (Out.RmsStereo + 1e-12) / (RmsMono + 1e-12));
+
+        // Stereo-averaged 4096-pt Hann FFT + 40-250 Hz complex cross-spectrum for exact sub-bass L/R correlation.
+        constexpr int32 FftN = 4096;
+        TArray<double> ReL, ImL, ReR, ImR, PwrAvg;
+        ReL.SetNumZeroed(FftN); ImL.SetNumZeroed(FftN);
+        ReR.SetNumZeroed(FftN); ImR.SetNumZeroed(FftN);
+        PwrAvg.SetNumZeroed(FftN / 2 + 1);
+        double SubPwrL = 0., SubPwrR = 0., SubCrossRe = 0.;
+        const int32 NumSlices = FMath::Clamp((N - FftN) / (FftN / 2) + 1, 1, 10);
+
+        auto RunFft = [&](TArray<double>& Re, TArray<double>& Im)
+        {
+            for (int32 I = 1, J = 0; I < FftN; ++I)
+            {
+                int32 Bit = FftN >> 1;
+                for (; J & Bit; Bit >>= 1) J ^= Bit;
+                J ^= Bit;
+                if (I < J) { Swap(Re[I], Re[J]); Swap(Im[I], Im[J]); }
+            }
+            for (int32 Len = 2; Len <= FftN; Len <<= 1)
+            {
+                const double Ang = -2.0 * UE_DOUBLE_PI / double(Len);
+                const double WLenRe = FMath::Cos(Ang), WLenIm = FMath::Sin(Ang);
+                for (int32 I = 0; I < FftN; I += Len)
+                {
+                    double WRe = 1., WIm = 0.;
+                    for (int32 J = 0; J < Len / 2; ++J)
+                    {
+                        const double URe = Re[I + J], UIm = Im[I + J];
+                        const double VRe = Re[I + J + Len / 2] * WRe - Im[I + J + Len / 2] * WIm;
+                        const double VIm = Re[I + J + Len / 2] * WIm + Im[I + J + Len / 2] * WRe;
+                        Re[I + J] = URe + VRe; Im[I + J] = UIm + VIm;
+                        Re[I + J + Len / 2] = URe - VRe; Im[I + J + Len / 2] = UIm - VIm;
+                        const double NRe = WRe * WLenRe - WIm * WLenIm;
+                        WIm = WRe * WLenIm + WIm * WLenRe;
+                        WRe = NRe;
+                    }
+                }
+            }
+        };
+
+        for (int32 S = 0; S < NumSlices; ++S)
+        {
+            const int32 Start = FMath::Clamp(S * (FftN / 2), 0, N - FftN);
+            for (int32 I = 0; I < FftN; ++I)
+            {
+                const double Win = 0.5 * (1.0 - FMath::Cos(2.0 * UE_DOUBLE_PI * double(I) / double(FftN - 1)));
+                ReL[I] = (double(SigL[Start + I]) - MeanL) * Win; ImL[I] = 0.0;
+                ReR[I] = (double(SigR[Start + I]) - MeanR) * Win; ImR[I] = 0.0;
+            }
+            RunFft(ReL, ImL);
+            RunFft(ReR, ImR);
+            for (int32 K = 1; K <= FftN / 2; ++K)
+            {
+                const double PL = ReL[K] * ReL[K] + ImL[K] * ImL[K];
+                const double PR = ReR[K] * ReR[K] + ImR[K] * ImR[K];
+                PwrAvg[K] += 0.5 * (PL + PR) / double(NumSlices);
+                const double Hz = double(K) * double(Rate) / double(FftN);
+                if (Hz >= 40.0 && Hz <= 250.0)
+                {
+                    SubPwrL += PL;
+                    SubPwrR += PR;
+                    SubCrossRe += ReL[K] * ReR[K] + ImL[K] * ImR[K];
+                }
+            }
+        }
+        Out.SubLrCorr = SubCrossRe / FMath::Sqrt(FMath::Max(SubPwrL * SubPwrR, 1e-18));
+
+        double Tot40To24k = 1e-18, Tot40To12k = 1e-18, CentNum = 0.;
+        double ChestE = 0., BuzzE = 0., Hf14kE = 0.;
+        for (int32 K = 1; K <= FftN / 2; ++K)
+        {
+            const double Hz = double(K) * double(Rate) / double(FftN);
+            const double P = PwrAvg[K];
+            if (Hz >= 40.0)
+            {
+                Tot40To24k += P;
+                if (Hz <= 12000.0) { Tot40To12k += P; CentNum += Hz * P; }
+                if (Hz < 600.0) ChestE += P;
+                if (Hz >= 1000.0 && Hz < 4500.0) BuzzE += P;
+                if (Hz >= 14000.0) Hf14kE += P;
+            }
+        }
+        Out.Chest40To600Pct = (ChestE / Tot40To24k) * 100.0;
+        Out.Buzz1kTo4k5Pct = (BuzzE / Tot40To24k) * 100.0;
+        Out.BuzzToChestDb = 10.0 * FMath::LogX(10.0, (BuzzE + 1e-18) / (ChestE + 1e-18));
+        Out.HfGt14kDb = 10.0 * FMath::LogX(10.0, (Hf14kE + 1e-18) / Tot40To24k);
+        Out.CentroidHz = CentNum / Tot40To12k;
+        return Out;
+    };
+
+    for (int32 C = 0; C < 5; ++C)
+    {
+        const TourAudio::FEngineAudioProfile& P = TourAudio::GetEngineAudioProfile(AllGt3[C]);
+        // Gate 1: Zero underwater Hood LPFs (CabinLpHz >= 1800 Hz) & zero extreme mosquito EQ (<= +/-3.5 dB).
+        TestTrue(FString::Printf(TEXT("CleanFusion %s Hood CabinLpHz >= 1800 Hz (got %.0f Hz) & |CabinResDb| <= 3.5 dB (%.1f)"),
+            Gt3Names[C], P.CabinLpHz, P.CabinResDb),
+            P.CabinLpHz >= 1800.f && FMath::Abs(P.CabinResDb) <= 3.55f);
+
+        TourSound::FFrame Wot;
+        Wot.Profile = AllGt3[C];
+        Wot.Master = 1.f; Wot.Engine = 1.f; Wot.Wind = 0.f; Wot.Tires = 0.f; Wot.Brakes = 0.f; Wot.Ambience = 0.f;
+        Wot.bPhysicsGearbox = true; Wot.Gear = 4; Wot.SpeedKph = 215.f;
+        Wot.RedlineRpm = P.RevBaseRpm + P.RevSpanRpm;
+        Wot.Rpm = P.RevBaseRpm + P.RevSpanRpm * 0.84f;
+        Wot.Throttle = 1.f; Wot.EngineThrottleActual = 1.f; Wot.EngineTorqueNorm = 0.94f;
+        Wot.SignedDrivelineTorqueNorm = 0.92f; Wot.ClutchEngagement = 1.f; Wot.ExhaustHeat = 0.80f;
+
+        TourSound::FFrame Idle = Wot;
+        Idle.Gear = 1; Idle.SpeedKph = 0.f; Idle.Rpm = P.RevBaseRpm + 80.f;
+        Idle.Throttle = 0.f; Idle.EngineThrottleActual = 0.f; Idle.EngineTorqueNorm = 0.04f;
+        Idle.SignedDrivelineTorqueNorm = 0.f; Idle.ClutchEngagement = 0.f;
+
+        const FStereoForensic M = AnalyzeStereo(Wot, 48, 96);
+        const FStereoForensic MI = AnalyzeStereo(Idle, 48, 48);
+        const double IdleToWotDb = 20.0 * FMath::LogX(10.0, (M.RmsStereo + 1e-9) / (MI.RmsStereo + 1e-9));
+
+        TestTrue(FString::Printf(TEXT("CleanFusion %s Red-Team Phase+DC+AA+Peak: subLR=%+.3f(>=0.85) monoDrop=%.2fdB(<=1.0) |DC|=%.6f(<0.0005) >14k=%.1fdB(<-44) pk=%.4f(<0.86) dyn=%.1fdB(>=14)"),
+            Gt3Names[C], M.SubLrCorr, M.MonoDropDb, M.DcMax, M.HfGt14kDb, M.Peak, IdleToWotDb),
+            M.bFinite && M.SubLrCorr >= 0.85 && M.MonoDropDb <= 1.0 &&
+            M.DcMax < 0.0005 && M.HfGt14kDb < -44.0 && M.Peak < 0.86f && IdleToWotDb >= 14.0);
+
+        const double MaxBuzzToChest = (AllGt3[C] == TourSound::EVehicleProfile::GT3_V10) ? 1.0 : 2.5;
+        TestTrue(FString::Printf(TEXT("CleanFusion %s Anti-Mosquito: chest40-600=%.1f%%(>=28%%) buzz1-4.5k=%.1f%% buzz/chest=%+.1fdB(<=%+.1fdB) cent=%.0fHz"),
+            Gt3Names[C], M.Chest40To600Pct, M.Buzz1kTo4k5Pct, M.BuzzToChestDb, MaxBuzzToChest, M.CentroidHz),
+            M.Chest40To600Pct >= 28.0 && M.BuzzToChestDb <= MaxBuzzToChest);
+    }
+
+    return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

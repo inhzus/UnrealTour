@@ -125,6 +125,13 @@ private:
     bool bHdrShiftOrBackfireActive = false;
 
     // Master vehicle bus DC blocker, ballistic HDR limiter, output DC blocker & Master meters.
+    // Item 555 Clean Fusion: ultrasonic AA LPFs (>14 kHz < -48 dB on GT3 Ego/Rival/Tire/Wind) & elliptical <260 Hz GT3 mono-maker.
+    FStereoBiquad EgoUltrasonicLp;
+    FStereoBiquad RivalUltrasonicLp;
+    FStereoBiquad TireUltrasonicLp;
+    FStereoBiquad WindUltrasonicLp;
+    float SubMonoSideLp1 = 0.f, SubMonoSideLp2 = 0.f;
+    float SubMonoHpCoef = 0.f;
     FBallisticLimiter MasterLimiter;
     float LastMasterLimGain = 1.f;
     float DcLpL = 0.f, DcLpR = 0.f;

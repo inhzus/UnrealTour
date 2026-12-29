@@ -226,12 +226,12 @@ inline constexpr float MechFarAtten               = 0.55f;
 // Strictly zero-cost bypassed when DistanceM >= 18.0 m!
 inline constexpr float RivalCloseLayerMaxDistM    = 18.0f;    // m, zero-cost bypass >= 18.0 m
 inline constexpr float RivalCloseLayerFadeStartM  = 11.0f;    // m
-inline constexpr float RivalCloseGearboxGain      = 0.26f;
-inline constexpr float RivalCloseOverrunGain      = 0.34f;
+inline constexpr float RivalCloseGearboxGain      = 0.09f;    // Tamed from 0.26 to eliminate rival mosquito whine
+inline constexpr float RivalCloseOverrunGain      = 0.30f;
 inline constexpr float RivalCloseCrackleDecayS    = 0.012f;   // s
-inline constexpr float RivalCloseCrackleRateHz    = 19.0f;    // pulses/s
+inline constexpr float RivalCloseCrackleRateHz    = 12.0f;    // pulses/s
 
-// Tier-2 Mid-Field (Slots 5-7) 2-Order Crank-Phase-Locked Core + Single Fingerprint Formant
+// Tier-2 Mid-Field (Slots 3-6) Lightweight Waveguide + Gentle Fingerprint Trim (<= +/-2.5 dB)
 inline constexpr float Tier2CoreMixWeight         = 0.34f;
 inline constexpr float Tier2SampleMixWeight       = 0.74f;
 
@@ -239,16 +239,16 @@ struct FTier2SignatureSpec
 {
     float FormantHz     = 340.0f; // Hz
     float FormantQ      = 1.10f;
-    float FormantGainDb = 3.5f;   // dB (strictly <= +/-6.5 dB)
+    float FormantGainDb = 2.0f;   // dB (strictly <= +/-2.5 dB, zero mosquito boost)
 };
 
 inline constexpr FTier2SignatureSpec GetTier2SignatureSpec(TourSound::EVehicleProfile Profile)
 {
-    constexpr FTier2SignatureSpec AmgSig     = {  135.0f, 1.05f,  5.2f };
-    constexpr FTier2SignatureSpec Flat6Sig   = { 4400.0f, 0.95f,  5.8f };
-    constexpr FTier2SignatureSpec BmwM4Sig   = {  420.0f, 1.25f,  4.8f };
-    constexpr FTier2SignatureSpec Mac720Sig  = { 1080.0f, 1.30f,  5.4f };
-    constexpr FTier2SignatureSpec V10Sig     = { 2150.0f, 1.10f,  3.8f };
+    constexpr FTier2SignatureSpec AmgSig     = {  145.0f, 0.95f,  2.4f };
+    constexpr FTier2SignatureSpec Flat6Sig   = { 2100.0f, 0.95f,  2.2f };
+    constexpr FTier2SignatureSpec BmwM4Sig   = {  240.0f, 1.05f,  2.0f };
+    constexpr FTier2SignatureSpec Mac720Sig  = { 1180.0f, 1.05f,  2.2f };
+    constexpr FTier2SignatureSpec V10Sig     = {  380.0f, 1.05f,  2.2f };
     switch (Profile)
     {
     case TourSound::EVehicleProfile::GT3_V8_AMG:              return AmgSig;
@@ -300,9 +300,9 @@ inline constexpr FBackfireKindSpec GetBackfireKindSpec(uint8 TriggerKind)
     // 2 = DownshiftBlip: tight compact mid-high bark (slightly trimmed so intake blip stays legible)
     constexpr FBackfireKindSpec DownshiftSpec   = { 1.03f, 0.86f, 0.76f, 0.15f, 0.72f };
     // 3 = LiftOffOverrun: warm deep hot-pipe rumble & low-mid overrun burble tail (warmer pitch, strong sub thump)
-    constexpr FBackfireKindSpec LiftOffSpec     = { 0.84f, 0.96f, 0.79f, 0.14f, 1.48f };
+    constexpr FBackfireKindSpec LiftOffSpec     = { 0.88f, 0.72f, 0.79f, 0.05f, 1.80f };
     // 4 = LimiterCutPop: sharp crisp hard-cut pop suppressing sub-bass buildup on rapid limiter hits
-    constexpr FBackfireKindSpec LimiterPopSpec  = { 1.16f, 0.94f, 0.80f, 0.54f, 0.25f };
+    constexpr FBackfireKindSpec LimiterPopSpec  = { 1.18f, 1.25f, 0.80f, 2.20f, 0.05f };
 
     switch (TriggerKind)
     {

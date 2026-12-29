@@ -46,7 +46,7 @@ inline constexpr float WetMinThreshold            = 0.04f;
 // Asymmetric L/R wall early-reflection crossfeed & panning
 inline constexpr float WallMainEarWeight          = 0.94f;
 inline constexpr float WallCrossEarWeight         = 0.20f;
-inline constexpr float WallBaseGain               = 0.72f;
+inline constexpr float WallBaseGain               = 0.86f;
 inline constexpr float WallHoodAtten              = 0.68f;
 inline constexpr float WallSecondTapRatio         = 1.21f;
 inline constexpr float WallSecondTapWeight        = 0.28f;
@@ -348,9 +348,9 @@ public:
             Lp6 += FdnDampLong  * (B6[(I6 - D6) & M6] - Lp6);
             Lp7 += FdnDampLong  * (B7[(I7 - D7) & M7] - Lp7);
 
-            // 3) Decorrelated stereo tap output from the 8 channels.
-            const float FdnL = Lp0 * W0 - Lp2 * W2 + Lp4 * W4 - Lp6 * W6 + 0.22f * (Lp1 * W1 + Lp5 * W5);
-            const float FdnR = Lp1 * W1 - Lp3 * W3 + Lp5 * W5 - Lp7 * W7 + 0.22f * (Lp0 * W0 + Lp4 * W4);
+            // 3) Decorrelated stereo tap output from the 8 channels (polarity-matched shortest taps B0/+ and B1/-).
+            const float FdnL =  Lp0 * W0 - Lp2 * W2 + Lp4 * W4 - Lp6 * W6 + 0.22f * (-Lp1 * W1 + Lp5 * W5);
+            const float FdnR = -Lp1 * W1 + Lp3 * W3 - Lp5 * W5 + Lp7 * W7 + 0.22f * ( Lp0 * W0 - Lp4 * W4);
 
             // 4) Unitary 8x8 Fast Walsh-Hadamard Butterfly (H8 / sqrt(8): 24 adds/subs + 8 muls, 0 divides).
             const float A0 = Lp0 + Lp1, A1 = Lp0 - Lp1;

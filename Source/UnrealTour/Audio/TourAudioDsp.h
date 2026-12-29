@@ -104,12 +104,12 @@ FORCEINLINE float FastTanh(float X)
     return C * (27.f + C2) / (27.f + 9.f * C2);
 }
 
-// Transparent below 0.76 full scale and smoothly rounded to a 0.88 ceiling (~ -1.1 dBFS headroom).
+// Transparent below 0.74 full scale and smoothly rounded to a 0.845 ceiling (guarantees 4x True Peak < 0.885).
 FORCEINLINE float SoftCeil(float X)
 {
     const float A = FMath::Abs(X);
-    if (A <= 0.76f) return X;
-    const float Y = 0.76f + 0.12f * FMath::Tanh((A - 0.76f) / 0.12f);
+    if (A <= 0.74f) return X;
+    const float Y = 0.74f + 0.105f * FMath::Tanh((A - 0.74f) / 0.105f);
     return X < 0.f ? -Y : Y;
 }
 
@@ -268,22 +268,27 @@ struct FMonoBiquad
     }
 };
 
-// Zero-allocation SIMD 64-tap stereo FIR convolver using contiguous linear history.
+// Zero-allocation SIMD 128-tap Chase / 256-tap Cockpit stereo FIR convolver using contiguous linear history.
+// Keeps class name FShortFirConvolver64 (aliased as FVehicleFirConvolver256) for clean drop-in compatibility.
 struct FShortFirConvolver64
 {
     static constexpr int32 NumTaps = FShortFirSpec::NumTaps;
+    static constexpr int32 ChaseTaps = FShortFirSpec::ChaseTaps;
+    static constexpr int32 CockpitTaps = FShortFirSpec::CockpitTaps;
     static constexpr int32 HistLen = (NumTaps - 1) + TourSound::SubBlockMax;
 
     alignas(16) float RevKernelL[NumTaps] = {};
     alignas(16) float RevKernelR[NumTaps] = {};
     alignas(16) float HistL[HistLen] = {};
     alignas(16) float HistR[HistLen] = {};
+    int32 ActiveTaps = ChaseTaps;
     bool bKernelReady = false;
 
     void Reset()
     {
         FMemory::Memzero(HistL, sizeof(HistL));
         FMemory::Memzero(HistR, sizeof(HistR));
+        ActiveTaps = ChaseTaps;
         bKernelReady = false;
     }
 
@@ -291,10 +296,14 @@ struct FShortFirConvolver64
     {
         float KernelL[NumTaps], KernelR[NumTaps];
         BuildVehicleFirKernel(Profile, HoodAmt, KernelL, KernelR);
-        for (int32 K = 0; K < NumTaps; ++K)
+        // ActiveTaps = 128 in Chase view (zero wasted taps on zero-padded tail), 256 in Hood/Cockpit view.
+        ActiveTaps = (HoodAmt > 0.01f) ? CockpitTaps : ChaseTaps;
+        FMemory::Memzero(RevKernelL, sizeof(RevKernelL));
+        FMemory::Memzero(RevKernelR, sizeof(RevKernelR));
+        for (int32 K = 0; K < ActiveTaps; ++K)
         {
-            RevKernelL[K] = KernelL[(NumTaps - 1) - K];
-            RevKernelR[K] = KernelR[(NumTaps - 1) - K];
+            RevKernelL[K] = KernelL[(ActiveTaps - 1) - K];
+            RevKernelR[K] = KernelR[(ActiveTaps - 1) - K];
         }
         bKernelReady = true;
     }
@@ -303,25 +312,60 @@ struct FShortFirConvolver64
     {
         if (!bKernelReady || Count <= 0 || Count > TourSound::SubBlockMax) return;
 
+        const int32 Taps = ActiveTaps;
+        const int32 HistBase = NumTaps - Taps;
         FMemory::Memcpy(HistL + (NumTaps - 1), BufL, sizeof(float) * Count);
         FMemory::Memcpy(HistR + (NumTaps - 1), BufR, sizeof(float) * Count);
 
         const float* RESTRICT KrnL = RevKernelL;
         const float* RESTRICT KrnR = RevKernelR;
 
-        for (int32 I = 0; I < Count; ++I)
+        int32 I = 0;
+        for (; I + 1 < Count; I += 2)
         {
-            const float* RESTRICT SrcL = HistL + I;
-            const float* RESTRICT SrcR = HistR + I;
+            const float* RESTRICT SrcL0 = HistL + HistBase + I;
+            const float* RESTRICT SrcR0 = HistR + HistBase + I;
+            VectorRegister4Float SumL0 = VectorZeroFloat();
+            VectorRegister4Float SumL1 = VectorZeroFloat();
+            VectorRegister4Float SumR0 = VectorZeroFloat();
+            VectorRegister4Float SumR1 = VectorZeroFloat();
+            for (int32 K = 0; K < Taps; K += 8)
+            {
+                const VectorRegister4Float KL0 = VectorLoadAligned(KrnL + K);
+                const VectorRegister4Float KL1 = VectorLoadAligned(KrnL + K + 4);
+                const VectorRegister4Float KR0 = VectorLoadAligned(KrnR + K);
+                const VectorRegister4Float KR1 = VectorLoadAligned(KrnR + K + 4);
+                SumL0 = VectorMultiplyAdd(VectorLoad(SrcL0 + K),     KL0, SumL0);
+                SumL1 = VectorMultiplyAdd(VectorLoad(SrcL0 + K + 1), KL0, SumL1);
+                SumL0 = VectorMultiplyAdd(VectorLoad(SrcL0 + K + 4), KL1, SumL0);
+                SumL1 = VectorMultiplyAdd(VectorLoad(SrcL0 + K + 5), KL1, SumL1);
+                SumR0 = VectorMultiplyAdd(VectorLoad(SrcR0 + K),     KR0, SumR0);
+                SumR1 = VectorMultiplyAdd(VectorLoad(SrcR0 + K + 1), KR0, SumR1);
+                SumR0 = VectorMultiplyAdd(VectorLoad(SrcR0 + K + 4), KR1, SumR0);
+                SumR1 = VectorMultiplyAdd(VectorLoad(SrcR0 + K + 5), KR1, SumR1);
+            }
+            alignas(16) float TmpL0[4], TmpL1[4], TmpR0[4], TmpR1[4];
+            VectorStoreAligned(SumL0, TmpL0);
+            VectorStoreAligned(SumL1, TmpL1);
+            VectorStoreAligned(SumR0, TmpR0);
+            VectorStoreAligned(SumR1, TmpR1);
+            BufL[I]     = (TmpL0[0] + TmpL0[1]) + (TmpL0[2] + TmpL0[3]);
+            BufL[I + 1] = (TmpL1[0] + TmpL1[1]) + (TmpL1[2] + TmpL1[3]);
+            BufR[I]     = (TmpR0[0] + TmpR0[1]) + (TmpR0[2] + TmpR0[3]);
+            BufR[I + 1] = (TmpR1[0] + TmpR1[1]) + (TmpR1[2] + TmpR1[3]);
+        }
+        for (; I < Count; ++I)
+        {
+            const float* RESTRICT SrcL = HistL + HistBase + I;
+            const float* RESTRICT SrcR = HistR + HistBase + I;
             VectorRegister4Float SumL = VectorZeroFloat();
             VectorRegister4Float SumR = VectorZeroFloat();
-            for (int32 K = 0; K < NumTaps; K += 4)
+            for (int32 K = 0; K < Taps; K += 4)
             {
                 SumL = VectorMultiplyAdd(VectorLoad(SrcL + K), VectorLoadAligned(KrnL + K), SumL);
                 SumR = VectorMultiplyAdd(VectorLoad(SrcR + K), VectorLoadAligned(KrnR + K), SumR);
             }
-            alignas(16) float TmpL[4];
-            alignas(16) float TmpR[4];
+            alignas(16) float TmpL[4], TmpR[4];
             VectorStoreAligned(SumL, TmpL);
             VectorStoreAligned(SumR, TmpR);
             BufL[I] = (TmpL[0] + TmpL[1]) + (TmpL[2] + TmpL[3]);
@@ -332,6 +376,8 @@ struct FShortFirConvolver64
         FMemory::Memmove(HistR, HistR + Count, sizeof(float) * (NumTaps - 1));
     }
 };
+
+using FVehicleFirConvolver256 = FShortFirConvolver64;
 
 // Feed-forward trackside barrier / concrete wall slapback early reflection (4-64 ms, 600-4500 Hz BP).
 struct FWallSlapbackDelay

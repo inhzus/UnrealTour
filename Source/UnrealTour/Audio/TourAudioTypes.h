@@ -108,6 +108,16 @@ enum class EStartToneKind : uint8
     NewBestLap = 4     // Subtle 2-note Qualifying personal-best lap chime (A5 -> E6, ~260 ms)
 };
 
+// Audio 1.1 multi-zone spatial track reflection classification.
+enum class ESpatialZoneKind : uint8
+{
+    Open            = 0, // Open track: standard clean early reflections (dry Hood/Close, ambient Far)
+    ArmcoBarrier    = 1, // Close corrugated steel Armco barrier: crisp bright slapback
+    ConcreteWall    = 2, // Concrete pit wall / masonry corridor: dense dry mid-band slapback
+    Grandstand      = 3, // Covered spectator grandstands / pit building: broad 22-68 ms terrace reflections
+    UnderpassBridge = 4  // Overhead concrete bridge / Sopraelevata / Suzuka crossover: bilateral tunnel tail
+};
+
 // Wave 0 960 Hz sequential gearbox shift phase contract (matches TourUltra::EShiftAudioPhase 1:1).
 enum class EShiftPhase : uint8
 {
@@ -229,6 +239,13 @@ struct FWheelTelemetry
     bool bBrakeAbsActive = false;
     bool bAssistTcActive = false;
     bool bValid = false;
+
+    // Audio 1.0 read-only 960 Hz MF6.2 combined-slip, pneumatic trail, cold-graining & off-line marbles bridge.
+    // Trailing POD fields with safe defaults keep all legacy unit tests 100% compatible without modification.
+    float CombinedSlipNorm[NumWheels]   = {-1.f, -1.f, -1.f, -1.f}; // < 0 auto-falls back to sqrt(AlphaNorm^2 + KappaNorm^2)
+    float PneumaticTrailNorm[NumWheels] = {1.f, 1.f, 1.f, 1.f};     // Normalized MF6.2 pneumatic trail [-0.25..1.0]; collapses -> 0 before peak
+    float TireGrain[NumWheels]          = {0.f, 0.f, 0.f, 0.f};     // [0..1] cold tire graining state
+    float TireDebris[NumWheels]         = {0.f, 0.f, 0.f, 0.f};     // [0..1] off-line rubber marbles pickup
 };
 
 // Listener-relative telemetry for a single nearby rival car in the closest-N spatial pool.
@@ -352,6 +369,8 @@ struct FFrame
     uint32 BackfireEventId = 0u;                // Monotonic TourExhaustBackfire Option A flame detonation ID (0 = none / EV)
     uint8 BackfireTriggerKind = 0u;             // TourExhaustBackfire::ETriggerKind cast to uint8 (0=None..4=LimiterCutPop)
     float BackfireIntensity = 0.f;              // Option A detonation intensity scale for 1:1 audio external crack overlay
+    // Audio 1.1 multi-zone spatial track reflection zone (default Open preserves legacy behavior 1:1).
+    ESpatialZoneKind SpatialZone = ESpatialZoneKind::Open;
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

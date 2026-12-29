@@ -624,6 +624,79 @@ def build_su7_ultra_ev_bank(report: list[str]) -> None:
     write_sample("ev_su7_torque_surge.wav", normalize_and_master(ev_tq, -14.5, -2.0), True, report)
 
 
+def build_audio10_tire_kerb_samples(report: list[str]) -> None:
+    """Audio 1.0: Rebuild the 3 defective track WAVs with zero FM-sine peaks & zero 6 Hz LFO wobble.
+
+    - track_tire_scrub.wav : broadband carcass (90-380 Hz) + non-stationary tread friction (zero 6 Hz LFO).
+    - track_tire_squeal.wav: multi-modal broadband stick-slip shear (zero 940/1360 Hz FM sine peaks, MaxSingleBin < 0.025).
+    - track_kerb_rumble.wav: decoupled 30 ribs/sec serrated tread-slap impulse train (zero 75 Hz sine drone;
+                             fixed-frequency 86/68 Hz chassis thud is rendered in C++ DSP).
+    """
+    print("\n[Audio 1.0] Rebuilding 3 non-sine Track WAVs (scrub, squeal, kerb)...")
+    rng = np.random.default_rng(47301)
+
+    # 1) Progressive tire scrub near grip limit (1.50s exact periodic stereo, ZERO 6 Hz LFO!)
+    n_sc = int(1.50 * SR)
+    # Broadband stochastic roughness envelope (6-42 Hz) so no single modulation bin exceeds 8%
+    env_raw = periodic_noise(n_sc, rng, 6.0, 42.0, tilt=-0.35)
+    env_mod = np.clip(1.0 + 0.16 * env_raw, 0.70, 1.32)
+    carcass_band = periodic_noise(n_sc, rng, 100.0, 380.0, tilt=-0.10) * 0.92
+    tread_band = periodic_noise(n_sc, rng, 380.0, 1300.0, tilt=-0.15) * 1.18
+    grit_band = periodic_noise(n_sc, rng, 1300.0, 2600.0, tilt=-0.45) * 0.52
+    scrub = (carcass_band + tread_band * env_mod + grit_band * env_mod)
+    # Balanced carcass warmth (~35-40% in 120-400 Hz) + crisp rubber tread bite without shrill top-end hiss
+    scrub = peaking_eq(scrub, 220.0, 1.1, 1.4, circular=True)
+    scrub = peaking_eq(scrub, 820.0, 1.3, 1.8, circular=True)
+    scrub = peaking_eq(scrub, 3600.0, 1.2, -5.5, circular=True)
+    write_sample("track_tire_scrub.wav", normalize_and_master(scrub, -16.0, -2.5), True, report)
+
+    # 2) High-slip tire squeal / thermal shear (1.50s exact periodic stereo, ZERO 940/1360 Hz FM sines!)
+    n_sq = int(1.50 * SR)
+    # Multi-modal broadband Pirelli P Zero DHE wide-slick stick-slip texture with natural crest factor (~10 dB)
+    sq_env = np.clip(1.0 + 0.24 * periodic_noise(n_sq, rng, 10.0, 52.0, tilt=-0.25), 0.60, 1.48)
+    sq_low = periodic_noise(n_sq, rng, 380.0, 820.0, tilt=-0.10) * 0.68
+    sq_mid = periodic_noise(n_sq, rng, 820.0, 1650.0, tilt=-0.05) * 1.12
+    sq_hi = periodic_noise(n_sq, rng, 1650.0, 2750.0, tilt=-0.45) * 0.58
+    # Broad, medium-Q organic rubber-cavity shaping on pure broadband noise (zero pure-sine carriers!)
+    sq_mid = peaking_eq(sq_mid, 1020.0, 1.5, 2.6, circular=True)
+    sq_mid = peaking_eq(sq_mid, 1440.0, 1.6, 1.8, circular=True)
+    sq_raw = sq_low + sq_mid * sq_env + sq_hi * sq_env
+    squeal = np.tanh(sq_raw * 0.35) / 0.35
+    squeal = peaking_eq(squeal, 3600.0, 1.3, -5.0, circular=True)
+    write_sample("track_tire_squeal.wav", normalize_and_master(squeal, -15.5, -2.5), True, report)
+
+    # 3) Serrated kerb rib impulse train (1.20s exact periodic, 36 ribs = 30.0 ribs/sec, ZERO 75 Hz sine drone!)
+    # Low-frequency fixed chassis/suspension thud (86 Hz front / 68 Hz rear) is synthesized in C++ DSP so
+    # resampling this rib train across 60..220 km/h locks rib cadence cleanly without a pitch-shifting bass hum.
+    n_kb = int(1.20 * SR)
+    n_ribs = 36
+    rib_spacing = n_kb / float(n_ribs)
+    pulse = np.zeros((n_kb, 2), dtype=np.float64)
+    strike_len = int(0.022 * SR)
+    st = np.arange(strike_len, dtype=np.float64) / SR
+    for r in range(n_ribs):
+        for ch in range(2):
+            jitter_s = float(rng.uniform(-0.00035, 0.00035))
+            amp = float(rng.uniform(0.86, 1.14))
+            decay_s = float(rng.uniform(0.0068, 0.0098))
+            env = amp * (1.0 - np.exp(-st / 0.0012)) * np.exp(-st / decay_s)
+            start_idx = int(round(r * rib_spacing + jitter_s * SR)) % n_kb
+            idx = (start_idx + np.arange(strike_len)) % n_kb
+            pulse[idx, ch] += env
+    # Excite broadband rubber-slap (145-580 Hz) + painted-concrete edge knock (580-2200 Hz)
+    slap_n = periodic_noise(n_kb, rng, 150.0, 580.0, tilt=-0.15)
+    edge_n = periodic_noise(n_kb, rng, 580.0, 2250.0, tilt=-0.35)
+    kerb = slap_n * (0.14 + 1.15 * pulse) + edge_n * (0.08 + 0.62 * pulse)
+    # Circular 4th-order high-pass at 120 Hz guarantees zero low-end pitch-shifting drone
+    pad = 4096
+    sos_hp = butter(4, 120.0 / (SR * 0.5), btype="highpass", output="sos")
+    kerb_ext = np.concatenate([kerb[-pad:], kerb, kerb[:pad]], axis=0)
+    kerb = sosfiltfilt(sos_hp, kerb_ext, axis=0)[pad : pad + n_kb]
+    kerb = peaking_eq(kerb, 280.0, 1.2, 2.2, circular=True)
+    kerb = peaking_eq(kerb, 2800.0, 1.4, -4.5, circular=True)
+    write_sample("track_kerb_rumble.wav", normalize_and_master(kerb, -15.0, -2.0), True, report)
+
+
 def build_track_and_chassis_bank(report: list[str]) -> None:
     print("\n[3/3] Building shared race-car chassis & track audio bank...")
     rng = np.random.default_rng(3030)
@@ -639,58 +712,8 @@ def build_track_and_chassis_bank(report: list[str]) -> None:
     roll = peaking_eq(roll, 2800.0, 1.2, -4.0, circular=True)
     write_sample("track_tire_roll.wav", normalize_and_master(roll, -17.0, -3.0), True, report)
 
-    # 2) Progressive tire scrub near grip limit (1.5s exact periodic stereo)
-    # Gritty rubber shear texture (broadband mid-band friction, NOT a pure sine whistle!)
-    n_sc = int(1.50 * SR)
-    t = np.arange(n_sc) / SR
-    mod = 0.82 + 0.18 * np.sin(2.0 * math.pi * 6.0 * t)[:, None]
-    scrub = (
-        periodic_noise(n_sc, rng, 320.0, 1150.0, tilt=-0.1) * 0.95
-        + periodic_noise(n_sc, rng, 1150.0, 2600.0, tilt=-0.3) * 0.65
-        + periodic_noise(n_sc, rng, 70.0, 240.0, tilt=-0.2) * 0.45
-    ) * mod
-    scrub = peaking_eq(scrub, 880.0, 1.6, 3.0, circular=True)
-    scrub = peaking_eq(scrub, 3800.0, 1.4, -5.0, circular=True)
-    write_sample("track_tire_scrub.wav", normalize_and_master(scrub, -16.0, -2.5), True, report)
-
-    # 3) High-slip tire squeal / howl on slide or lockup (1.5s exact periodic stereo)
-    # Realistic racing-slick stick-slip resonance: multi-mode filtered friction + slight organic FM wander
-    n_sq = int(1.50 * SR)
-    t = np.arange(n_sq) / SR
-    # Narrowband resonant friction bands + organic pitch wander
-    base_fr = periodic_noise(n_sq, rng, 550.0, 2600.0, tilt=-0.2) * 0.75
-    squeal = base_fr.copy()
-    for ch, off in enumerate((0.0, 0.41)):
-        wob = 12.0 * np.sin(2.0 * math.pi * 4.0 * t + off) + 7.0 * np.sin(2.0 * math.pi * 10.0 * t + 1.3 * off)
-        ph1 = 2.0 * math.pi * np.cumsum(940.0 + wob) / SR
-        ph2 = 2.0 * math.pi * np.cumsum(1360.0 - 0.8 * wob) / SR
-        # Wrap gently via periodic carrier + resonant noise
-        tone = (
-            0.35 * np.sin(2.0 * math.pi * 940.0 * t + 0.35 * np.sin(2.0 * math.pi * 4.0 * t + off))
-            + 0.24 * np.sin(2.0 * math.pi * 1360.0 * t + 0.25 * np.sin(2.0 * math.pi * 6.0 * t + 1.1 * off))
-        )
-        # Amplitude-modulate tone with broadband rubber grain so it never sounds like a synthetic beep
-        grain = 0.65 + 0.35 * np.tanh(base_fr[:, ch] * 1.4)
-        squeal[:, ch] = base_fr[:, ch] * 0.85 + tone * grain
-    squeal = peaking_eq(squeal, 1050.0, 1.8, 3.0, circular=True)
-    squeal = peaking_eq(squeal, 3600.0, 1.5, -5.0, circular=True)
-    write_sample("track_tire_squeal.wav", normalize_and_master(squeal, -15.5, -2.5), True, report)
-
-    # 4) Serrated kerb rumble / thump (1.20s exact periodic, nominal 30 impacts/sec -> 36 impacts in 1.2s)
-    # Playback pitch scales cleanly with SpeedKph so rib spacing locks to real track kerbs!
-    n_kb = int(1.20 * SR)
-    t = np.arange(n_kb) / SR
-    f_rib = 30.0  # 30 ribs/sec at reference speed (~54 km/h for 0.5m ribs)
-    phase = (t * f_rib) % 1.0
-    pulse = np.exp(-phase / 0.18) * (1.0 - np.exp(-phase / 0.02))
-    # Low suspension thump + mid rubber knock + slight surface grit
-    thump = np.sin(2.0 * math.pi * 75.0 * t)[:, None] * (0.45 + 0.55 * pulse[:, None])
-    knock_n = periodic_noise(n_kb, rng, 110.0, 620.0, tilt=-0.2) * (0.35 + 0.95 * pulse[:, None])
-    grit_n = periodic_noise(n_kb, rng, 620.0, 2200.0, tilt=-0.5) * (0.20 + 0.55 * pulse[:, None])
-    kerb = thump * 0.90 + knock_n * 0.85 + grit_n * 0.35
-    kerb = peaking_eq(kerb, 95.0, 1.2, 3.5, circular=True)
-    kerb = peaking_eq(kerb, 2800.0, 1.4, -4.5, circular=True)
-    write_sample("track_kerb_rumble.wav", normalize_and_master(kerb, -14.5, -2.0), True, report)
+    # 2-4) Audio 1.0 rebuilt non-sine scrub, squeal, and decoupled kerb rib impulse train
+    build_audio10_tire_kerb_samples(report)
 
     # 5) Off-track grass/turf rolling rumble (1.80s exact periodic stereo)
     # Warm, muted low-mid soil/turf thrum + soft organic low-passed brush texture.
@@ -767,6 +790,14 @@ def build_track_and_chassis_bank(report: list[str]) -> None:
 
 def main() -> int:
     report: list[str] = []
+    if "--audio10-track-wavs" in sys.argv:
+        build_audio10_tire_kerb_samples(report)
+        SRC_DIR.mkdir(parents=True, exist_ok=True)
+        report_path = SRC_DIR / "audio10_track_wavs_report.txt"
+        report_path.write_text("\n".join(report) + "\n", encoding="utf-8")
+        print(f"\nAudio 1.0 rebuilt {len(report)} track WAVs in {OUT_DIR}.")
+        return 0
+
     if "--wave1-refresh" in sys.argv:
         # Offline Wave 1 refresh: rebuild phase-coherent SU7 EV + Huracan 3-variant transients without re-downloading CC-BY sources.
         build_huracan_oneshot_variants(report)

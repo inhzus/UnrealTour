@@ -141,6 +141,13 @@ private:
         float LastSprayHz = 0.f;
         TourAudio::FRng SprayRng;
 
+        // Audio 1.1: Hero-only multi-car Aero Bypass Whoosh (close high-speed rival pass-by air displacement).
+        FBand WhooshBp;
+        float WhooshEnv = 0.f;
+        float WhooshBowLp = 0.f;
+        float LastWhooshHz = 0.f;
+        float PrevFrontDot = 0.f;
+
         // Cached frame snapshot used while releasing after leaving the top-N pool.
         FRivalFrame LastTarget;
 
@@ -202,6 +209,54 @@ private:
 
         // Tone-shaping & organic filtered-noise / modal resonators (zero raw pure-sine LFOs).
         float ScrubLpL = 0.f, ScrubLpR = 0.f;
+
+        // Audio 1.0 Dual-Axle (0=Front FL/FR, 1=Rear RL/RR) Physical Tire-at-the-Limit DSP state (0 heap alloc):
+        // Separate per-axle playback cursors, envelopes, Layer 1 carcass resonators, Layer 2 dual-modal chatter +
+        // stochastic grain envelope + ABS/kerb micro-chirp, Layer 3 thermal shear shaping, and decoupled fixed-Hz
+        // kerb chassis thud resonators (86 Hz front / 68 Hz rear).
+        double AxleScrubPos[2][2] = {{0.0, 19733.0}, {9421.0, 29153.0}};
+        double AxleSquealPos[2][2] = {{0.0, 23171.0}, {11657.0, 34819.0}};
+        float AxleCarcassGain[2][2] = {};
+        float AxleChatterGain[2][2] = {};
+        float AxleShearGain[2][2] = {};
+        float AxleKerbGain[2][2] = {};
+        float AxleMicroChirpEnv[2][2] = {};
+        float PrevWheelKerb[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+
+        FBand AxleCarcassBp[2][2];
+        float LastCarcassHz[2][2] = {};
+        FBand AxleChatterBp0[2][2];
+        FBand AxleChatterBp1[2][2];
+        float LastChatterHz[2][2] = {};
+        float LastChatterQ[2][2] = {};
+        float AxleGrainLp[2][2] = {};
+        float AxleScrubLp[2][2] = {};
+        float AxleShearLp[2][2] = {};
+        float AxleShearHpLp[2][2] = {};
+
+        // Decoupled speed-independent kerb chassis thud resonators (Front 86 Hz / Rear 68 Hz).
+        FBand AxleKerbChassisBp[2][2];
+        float AxleKerbRibEnv[2][2] = {};
+
+        // Wet WHB drainage groove resonance (260-620 Hz) & aquaplane hollow water-film wash.
+        float WetGrooveGainL = 0.f, WetGrooveGainR = 0.f;
+        float AquaplaneWashGainL = 0.f, AquaplaneWashGainR = 0.f;
+        FBand WetGrooveBpL, WetGrooveBpR;
+        float LastWetGrooveHzL = 0.f, LastWetGrooveHzR = 0.f;
+        FBand AquaplaneWashBpL, AquaplaneWashBpR;
+
+        // Off-line rubber marbles pickup (TireDebris) wheel-arch ticks (1.2-3.4 kHz soft rubber + 380 Hz arch thump).
+        float MarblesGainL = 0.f, MarblesGainR = 0.f;
+        float MarbleEnvL = 0.f, MarbleEnvR = 0.f;
+        float MarblePhaseL = 0.f, MarblePhaseR = 0.f;
+        float MarbleFreqL = 1900.f, MarbleFreqR = 2250.f;
+        float MarbleDecayL = 0.994f, MarbleDecayR = 0.994f;
+        float MarbleThumpPhaseL = 0.f, MarbleThumpPhaseR = 0.f;
+
+        // Perspective conduction filters (Hood/Cockpit <=380 Hz structural boost + 3.8 kHz airborne HF softening).
+        float TireHoodLowLpL = 0.f, TireHoodLowLpR = 0.f;
+        float TireHoodAirLpL = 0.f, TireHoodAirLpR = 0.f;
+
         // Wave 1B Texture 1: Longitudinal burnout shear bed + body roar + chirp formant (zero sine LFOs).
         float BurnoutBedLpL = 0.f, BurnoutBedLpR = 0.f;
         float BurnoutFlutterLpL = 0.f, BurnoutFlutterLpR = 0.f;

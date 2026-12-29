@@ -1,6 +1,7 @@
 #include "../TourMode.h"
 #include "../Audio/TourAudioComponent.h"
 #include "../Audio/TourAudioCollision.h"
+#include "../Audio/TourAudioTireProfile.h"
 #include "../Audio/TourMenuBgm.h"
 #include "../Audio/TourAudioSpatial.h"
 #include "../Rendering/TourExhaustBackfire.h"
@@ -384,7 +385,10 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     Sound.UnderpassReleaseSec = TourSound::UnderpassReverbEnvelopeSec;
     Sound.WallMaxDistM = TourSound::WallSlapbackMaxDistM;
     Sound.WallReflScale = 1.f;
+    Sound.SpatialZone = TourSound::ESpatialZoneKind::Open;
     bool bZoneForcedUnderpassWall = false;
+    bool bZoneConcretePitWall = false;
+    bool bZoneTightBarrier = false;
     float ZoneForcedWallDistM = 0.f;
     int8 ZoneWallSide = 0;
     double CarStationM = -1.0;
@@ -439,11 +443,13 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
             }
             else if (Z.Kind == TourCircuit::EAcousticZoneKind::ConcretePitWall)
             {
+                bZoneConcretePitWall = true;
                 ZoneWallSide = Z.WallSide;
                 Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.20f);
             }
             else if (Z.Kind == TourCircuit::EAcousticZoneKind::TightBarrierCanyon)
             {
+                bZoneTightBarrier = true;
                 Sound.WallReflScale = FMath::Max(Sound.WallReflScale, 1.10f);
             }
         }
@@ -491,6 +497,26 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         // Tight concrete bridge piers / soffit inside crossover or overhead-bridge underpass produce bilateral close slapback.
         Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, ZoneForcedWallDistM);
         Sound.WallPan *= 0.25f;
+    }
+
+    // Audio 1.1: Resolve read-only track spatial reflection zone for AmbienceReverbBus (zero raycasts).
+    if (bZoneForcedUnderpassWall || Sound.UnderpassReverbBoost >= 0.16f)
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::UnderpassBridge;
+    }
+    else if (bZoneConcretePitWall)
+    {
+        Sound.SpatialZone = (Sound.WallDistanceM <= 4.5f)
+            ? TourSound::ESpatialZoneKind::ConcreteWall
+            : TourSound::ESpatialZoneKind::Grandstand;
+    }
+    else if (bZoneTightBarrier || Sound.WallDistanceM < Sound.WallMaxDistM)
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::ArmcoBarrier;
+    }
+    else
+    {
+        Sound.SpatialZone = TourSound::ESpatialZoneKind::Open;
     }
     if (!bGT3)
     {
@@ -789,6 +815,31 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         WTel.TireFlashTempC[I] = FiniteOr(W.TireFlashTempC, 85.f);
         WTel.TireCarcassTempC[I] = FiniteOr(W.CarcassC, 85.f);
         WTel.TireWear[I] = FMath::Clamp(FiniteOr(W.Wear, 0.f), 0.f, 1.f);
+
+        // Audio 1.0 read-only 960 Hz combined-slip, pneumatic trail, cold-graining & off-line marbles bridge.
+        if (bUltra)
+        {
+            const float Qx = FiniteOr(W.Qx, 0.f);
+            const float Qy = FiniteOr(W.Qy, 0.f);
+            const float RhoQ = FMath::Sqrt(Qx * Qx + Qy * Qy);
+            const float CombG = FMath::Max(FiniteOr(W.CombinedG, 0.f), 0.f);
+            WTel.CombinedSlipNorm[I] = FMath::Clamp(FMath::Max(CombG, RhoQ), 0.f, 2.5f);
+            WTel.PneumaticTrailNorm[I] = FMath::Clamp(
+                FiniteOr(W.PneumaticTrailM, TourAudio::TireAcoustics::NominalPneumaticTrailM)
+                    / TourAudio::TireAcoustics::NominalPneumaticTrailM,
+                -0.25f, 1.f);
+            WTel.TireGrain[I] = FMath::Clamp(FiniteOr(W.Grain, 0.f), 0.f, 1.f);
+            WTel.TireDebris[I] = FMath::Clamp(
+                FMath::Max(FiniteOr(Powertrain.WheelDebris[I], 0.f), FiniteOr(W.TireDebris, 0.f)),
+                0.f, 1.f);
+        }
+        else
+        {
+            WTel.CombinedSlipNorm[I] = -1.f;
+            WTel.PneumaticTrailNorm[I] = 1.f;
+            WTel.TireGrain[I] = 0.f;
+            WTel.TireDebris[I] = 0.f;
+        }
 
         // Wave 1B unified slip kinematics & normalized intensity bridge:
         // Copy directly from physics Wave 1A WheelSlipState[I] when populated; otherwise compute

@@ -1,4 +1,5 @@
 #include "TourSound.h"
+#include "TourAudioTireProfile.h"
 
 namespace TourAudio
 {
@@ -9,17 +10,16 @@ static FORCEINLINE float SafeFinite(float V, float Fallback)
 
 static FORCEINLINE float ComputeScrubLpCoef(float SampleRate, float Brightness)
 {
-    // Brightness in [0..1] sweeps low-pass cutoff from 620 Hz (warm Stage 1 groan)
-    // up to 4400 Hz (crisp Stage 2/3 chirp/howl & cold-slick bite).
-    const float CutoffHz = FMath::Lerp(620.f, 4400.f, FMath::Clamp(Brightness, 0.f, 1.f));
-    return 1.f - FMath::Exp(-2.f * UE_PI * CutoffHz / FMath::Max(SampleRate, 8000.f));
+    const float CutoffHz = FMath::Lerp(TireAcoustics::ScrubLpMinHz, TireAcoustics::ScrubLpMaxHz,
+        FMath::Clamp(Brightness, 0.f, 1.f));
+    return ComputeOnePoleLpCoef(SampleRate, CutoffHz);
 }
 
 static FORCEINLINE float ComputeBurnoutLpCoef(float SampleRate, float Intensity)
 {
-    // Wave 1B Texture 1: sweeps rubber-shear low-pass bed from 450 Hz -> 1850 Hz with slip energy/heat.
-    const float CutoffHz = FMath::Lerp(450.f, 1850.f, FMath::Clamp(Intensity, 0.f, 1.f));
-    return 1.f - FMath::Exp(-2.f * UE_PI * CutoffHz / FMath::Max(SampleRate, 8000.f));
+    const float CutoffHz = FMath::Lerp(TireAcoustics::BurnoutLpMinHz, TireAcoustics::BurnoutLpMaxHz,
+        FMath::Clamp(Intensity, 0.f, 1.f));
+    return ComputeOnePoleLpCoef(SampleRate, CutoffHz);
 }
 }
 
@@ -29,14 +29,15 @@ using namespace TourAudio;
 
 void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
 {
+    namespace TA = TourAudio::TireAcoustics;
     const FRoad& Road = State.Road;
-    const float Speed = FMath::Clamp(State.SpeedKph / 350.f, 0.f, 1.2f);
-    const float Moving = Unit(State.SpeedKph * 0.11f);
+    const float Speed = FMath::Clamp(State.SpeedKph / TA::RefMaxSpeedKph, 0.f, 1.2f);
+    const float Moving = Unit(State.SpeedKph * TA::MovingGateKphScale);
     if (Moving <= 0.001f) return;
 
     const float Roll = Moving * (0.22f + 0.78f * FMath::Sqrt(FMath::Max(Speed, 0.f)));
     const float Hard = FMath::Max(Road.Contact - Road.Turf, 0.f);
-    const float RateScale = 48000.f / Rate;
+    const float RateScale = TA::NominalSampleRateHz / Rate;
 
     FAudioBusStrip& TireBus = Mixer.Bus(EAudioBus::TiresAndSurface);
     FAudioBusStrip& BrakeBus = Mixer.Bus(EAudioBus::BrakesAndAssists);
@@ -44,8 +45,8 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
     // 1) Asphalt tire-tread rolling bed -> TiresAndSurface.
     if (Hard > 0.001f)
     {
-        const double RollStep = double(FMath::Clamp(0.75f + 0.60f * Speed, 0.70f, 1.45f)) * double(RateScale);
-        const float G = Roll * Hard * 0.34f * 0.72f;
+        const double RollStep = double(FMath::Clamp(TA::RollStepBase + TA::RollStepSpeedSlope * Speed, TA::RollStepMin, TA::RollStepMax)) * double(RateScale);
+        const float G = Roll * Hard * TA::RollBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
@@ -55,15 +56,15 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         }
     }
 
-    // 2) Progressive tire scrub & slip-angle squeal -> TiresAndSurface.
+    // 2) Progressive tire scrub & slip-angle shear -> TiresAndSurface.
     if (Road.Scrub > 0.002f)
     {
         const float ScrubAmt = FMath::SmoothStep(0.02f, 0.55f, Road.Scrub);
         const float SquealAmt = FMath::SmoothStep(0.28f, 0.95f, Road.Scrub);
         const double ScStep = double(FMath::Clamp(0.85f + 0.35f * Speed + 0.18f * Road.Scrub, 0.80f, 1.45f)) * double(RateScale);
         const double SqStep = double(FMath::Clamp(0.88f + 0.26f * Speed + 0.22f * Road.Scrub, 0.82f, 1.48f)) * double(RateScale);
-        const float ScGain = Moving * ScrubAmt * 0.62f * 0.72f;
-        const float SqGain = Moving * SquealAmt * 0.78f * 0.72f;
+        const float ScGain = Moving * ScrubAmt * 0.45f;
+        const float SqGain = Moving * SquealAmt * 0.56f;
         const bool bPlaySqueal = (SquealAmt > 0.001f);
         for (int32 I = 0; I < Count; ++I)
         {
@@ -76,11 +77,11 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         }
     }
 
-    // 3) Serrated kerb rumble / thump (speed-locked rib cadence) -> TiresAndSurface.
+    // 3) Serrated kerb rumble / thump -> TiresAndSurface.
     if (Road.Kerb > 0.001f)
     {
-        const double KerbStep = double(FMath::Clamp(State.SpeedKph / 54.f, 0.35f, 3.2f)) * double(RateScale);
-        const float G = Moving * Road.Kerb * (0.75f + 0.45f * Speed) * 1.15f * 0.72f;
+        const double KerbStep = double(FMath::Clamp(State.SpeedKph / 54.f, TA::KerbStepMin, 3.2f)) * double(RateScale);
+        const float G = Moving * Road.Kerb * (0.75f + 0.45f * Speed) * TA::KerbRibGain;
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
@@ -96,7 +97,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
     {
         const double TurfStep = double(FMath::Clamp(0.70f + 0.55f * Speed, 0.68f, 1.35f)) * double(RateScale);
         const float SlipMod = 1.f + 0.35f * Unit(Road.TurfSlip);
-        const float G = TurfSpeed * (0.38f + 0.62f * FMath::Sqrt(FMath::Max(Speed, 0.f))) * Road.Turf * SlipMod * 0.52f * 0.72f;
+        const float G = TurfSpeed * (0.38f + 0.62f * FMath::Sqrt(FMath::Max(Speed, 0.f))) * Road.Turf * SlipMod * TA::GrassBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
@@ -111,7 +112,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
     if (Road.Loose > 0.001f && LooseSpeed > 0.001f)
     {
         const double GrStep = double(FMath::Clamp(0.80f + 0.55f * Speed, 0.75f, 1.50f)) * double(RateScale);
-        const float G = LooseSpeed * (0.40f + 0.60f * FMath::Sqrt(FMath::Max(Speed, 0.f))) * Road.Loose * 0.92f * 0.72f;
+        const float G = LooseSpeed * (0.40f + 0.60f * FMath::Sqrt(FMath::Max(Speed, 0.f))) * Road.Loose * TA::GravelBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
             float L = 0.f, R = 0.f;
@@ -121,7 +122,7 @@ void FVoice::RenderTiresAndBrakesLegacySubBlock(int32 Count)
         }
     }
 
-    // 6) Cast-iron / carbon race brake bite & pad friction -> dedicated BrakesAndAssists bus!
+    // 6) Cast-iron / carbon race brake bite & pad friction -> dedicated BrakesAndAssists bus.
     if (Road.BrakeLoad > 0.005f)
     {
         const double BrkStep = double(FMath::Clamp(0.80f + 0.45f * Speed, 0.75f, 1.35f)) * double(RateScale);
@@ -144,76 +145,99 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         return;
     }
 
+    namespace TA = TourAudio::TireAcoustics;
+    namespace BA = TourAudio::BrakeAcoustics;
+
     const FWheelTelemetry& W = State.Wheel;
     FTiresBrakesDsp& D = TiresBrakes;
 
     if (!D.bFiltersInit)
     {
-        D.AbsTickBpL.Tune(Rate, 1880.f, 2.4f);
-        D.AbsTickBpR.Tune(Rate, 2140.f, 2.4f);
-        D.AbsLinkBpL.Tune(Rate, 590.f, 3.0f);
-        D.AbsLinkBpR.Tune(Rate, 645.f, 3.0f);
-        D.BurnoutBodyBpL.Tune(Rate, 285.f, 2.2f);
-        D.BurnoutBodyBpR.Tune(Rate, 310.f, 2.2f);
-        D.BurnoutChirpBpL.Tune(Rate, 820.f, 4.2f);
-        D.BurnoutChirpBpR.Tune(Rate, 865.f, 4.2f);
-        D.LockShudderBpL.Tune(Rate, 225.f, 1.8f);
-        D.LockShudderBpR.Tune(Rate, 245.f, 1.8f);
-        D.PuddleWhooshBpL.Tune(Rate, 340.f, 0.95f);
-        D.PuddleWhooshBpR.Tune(Rate, 365.f, 0.95f);
-        D.PuddleSplashBpL.Tune(Rate, 2350.f, 0.85f);
-        D.PuddleSplashBpR.Tune(Rate, 2550.f, 0.85f);
+        D.AbsTickBpL.Tune(Rate, BA::AbsTickBpHzL, BA::AbsTickBpQ);
+        D.AbsTickBpR.Tune(Rate, BA::AbsTickBpHzR, BA::AbsTickBpQ);
+        D.AbsLinkBpL.Tune(Rate, BA::AbsLinkBpHzL, BA::AbsLinkBpQ);
+        D.AbsLinkBpR.Tune(Rate, BA::AbsLinkBpHzR, BA::AbsLinkBpQ);
+        D.BurnoutBodyBpL.Tune(Rate, TA::BurnoutBodyBaseHzL + 50.f, TA::BurnoutBodyQ);
+        D.BurnoutBodyBpR.Tune(Rate, TA::BurnoutBodyBaseHzR + 62.f, TA::BurnoutBodyQ);
+        D.BurnoutChirpBpL.Tune(Rate, TA::BurnoutChirpBaseHzL + 140.f, TA::BurnoutChirpQ);
+        D.BurnoutChirpBpR.Tune(Rate, TA::BurnoutChirpBaseHzR + 160.f, TA::BurnoutChirpQ);
+        D.LockShudderBpL.Tune(Rate, TA::LockShudderBaseHz + 50.f, TA::LockShudderQ);
+        D.LockShudderBpR.Tune(Rate, TA::LockShudderBaseHz + 70.f, TA::LockShudderQ);
+        D.PuddleWhooshBpL.Tune(Rate, TA::PuddleWhooshHzL, 0.95f);
+        D.PuddleWhooshBpR.Tune(Rate, TA::PuddleWhooshHzR, 0.95f);
+        D.PuddleSplashBpL.Tune(Rate, TA::PuddleSplashHzL, 0.85f);
+        D.PuddleSplashBpR.Tune(Rate, TA::PuddleSplashHzR, 0.85f);
+        D.WetGrooveBpL.Tune(Rate, 380.f, TA::WetGrooveQ);
+        D.WetGrooveBpR.Tune(Rate, 398.f, TA::WetGrooveQ);
+        D.AquaplaneWashBpL.Tune(Rate, TA::AquaplaneWashHzL, TA::AquaplaneWashQ);
+        D.AquaplaneWashBpR.Tune(Rate, TA::AquaplaneWashHzR, TA::AquaplaneWashQ);
+
+        // Decoupled fixed-frequency kerb chassis thud resonators (speed-independent Front 86 Hz / Rear 68 Hz).
+        for (int32 S = 0; S < 2; ++S)
+        {
+            const float SideDetune = (S == 0) ? 1.0f : 1.035f;
+            D.AxleKerbChassisBp[0][S].Tune(Rate, TA::KerbFrontChassisHz * SideDetune, TA::KerbChassisQ);
+            D.AxleKerbChassisBp[1][S].Tune(Rate, TA::KerbRearChassisHz * SideDetune, TA::KerbChassisQ);
+            D.AxleCarcassBp[0][S].Tune(Rate, 230.f * SideDetune, TA::CarcassFrontQ);
+            D.AxleCarcassBp[1][S].Tune(Rate, 155.f * SideDetune, TA::CarcassRearQ);
+            D.AxleChatterBp0[0][S].Tune(Rate, 780.f * SideDetune, TA::ChatterFrontQ0);
+            D.AxleChatterBp1[0][S].Tune(Rate, 1260.f * SideDetune, TA::ChatterFrontQ1);
+            D.AxleChatterBp0[1][S].Tune(Rate, 465.f * SideDetune, TA::ChatterRearQ0);
+            D.AxleChatterBp1[1][S].Tune(Rate, 815.f * SideDetune, TA::ChatterRearQ1);
+        }
         D.bFiltersInit = true;
     }
 
     const float SubDt = Dt * float(Count);
-    // Asymmetric physically-grounded attack/release envelopes:
-    // - Kerb stays snappy (~7 ms attack, ~29 ms release) for immediate rib strikes.
-    // - Tire slip & brake bite respond quickly on attack (~15-17 ms) while releasing smoothly
-    //   (~70-77 ms) so 8-16 Hz ABS telemetry oscillations cannot pump the bed into rhythmic beats.
-    const float SubKerbAtk  = 1.f - FMath::Exp(-SubDt * 140.f);
-    const float SubKerbRel  = 1.f - FMath::Exp(-SubDt * 34.f);
-    const float SubTireAtk  = 1.f - FMath::Exp(-SubDt * 45.f);
-    const float SubTireRel  = 1.f - FMath::Exp(-SubDt * 9.5f);
-    const float SubBrakeAtk = 1.f - FMath::Exp(-SubDt * 58.f);
-    const float SubBrakeRel = 1.f - FMath::Exp(-SubDt * 11.f);
-    const float SubMed      = 1.f - FMath::Exp(-SubDt * 24.f);
-    auto SmoothAsym = [](float& Cur, float Target, float Atk, float Rel)
-    {
-        Cur += ((Target > Cur) ? Atk : Rel) * (Target - Cur);
-    };
+    const float SubKerbAtk  = ComputeRateEnvCoef(SubDt, TA::KerbAttackRateHz);
+    const float SubKerbRel  = ComputeRateEnvCoef(SubDt, TA::KerbReleaseRateHz);
+    const float SubTireAtk  = ComputeRateEnvCoef(SubDt, TA::TireAttackRateHz);
+    const float SubTireRel  = ComputeRateEnvCoef(SubDt, TA::TireReleaseRateHz);
+    const float SubBrakeAtk = ComputeRateEnvCoef(SubDt, TA::BrakeAttackRateHz);
+    const float SubBrakeRel = ComputeRateEnvCoef(SubDt, TA::BrakeReleaseRateHz);
+    const float SubMed      = ComputeRateEnvCoef(SubDt, TA::MediumSmoothRateHz);
 
-    const float SpeedKph = FMath::Clamp(SafeFinite(State.SpeedKph, 0.f), 0.f, 380.f);
-    const float SpeedMps = SpeedKph * (1.f / 3.6f);
-    const float SpeedNorm = FMath::Clamp(SpeedKph / 350.f, 0.f, 1.2f);
-    const float Moving = Unit(SpeedKph * 0.11f);
-    const float MovingBrake = FMath::SmoothStep(0.8f, 6.f, SpeedKph);
-    const float RateScale = 48000.f / Rate;
+    const float SpeedKph = FMath::Clamp(SafeFinite(State.SpeedKph, 0.f), 0.f, TA::MaxClampedSpeedKph);
+    const float SpeedMps = SpeedKph * TA::KphToMps;
+    const float SpeedNorm = FMath::Clamp(SpeedKph / TA::RefMaxSpeedKph, 0.f, 1.2f);
+    const float Moving = Unit(SpeedKph * TA::MovingGateKphScale);
+    const float MovingBrake = FMath::SmoothStep(BA::MinSpeedKph, BA::FullSpeedKph, SpeedKph);
+    const float RateScale = TA::NominalSampleRateHz / Rate;
     const bool bGT3 = IsGt3IceProfile(State.Profile);
 
-    // Compound signature: 0=GT3 Racing Slick (sharp bite), 1=SU7 Road Sport (broader), 2=Wet Inter.
+    // Data-driven compound profile (0=Pirelli DHE Slick, 1=SU7 Road Sport, 2=Pirelli WHB Wet).
     const uint8 Compound = (W.CompoundKind <= 2u) ? W.CompoundKind : (bGT3 ? 0u : 1u);
-    const float CompoundPitchMul = (Compound == 0u) ? 1.08f : ((Compound == 2u) ? 1.03f : 0.93f);
-    const float CompoundSquealMul = (Compound == 0u) ? 1.12f : ((Compound == 2u) ? 0.86f : 0.92f);
-    const float CompoundScrubMul  = (Compound == 0u) ? 0.95f : 1.12f;
+    const FTireCompoundAcousticProfile Prof = GetTireCompoundAcousticProfile(Compound);
 
-    // Per-side (0=Left: FL+RL, 1=Right: FR+RR) aggregated targets & weighted timbre metrics.
+    // Dual-Axle (A=0 Front, A=1 Rear) x Side (S=0 Left, S=1 Right) physical targets.
+    float TargetAxleCarcass[2][2] = {};
+    float TargetAxleChatter[2][2] = {};
+    float TargetAxleShear[2][2] = {};
+    float TargetAxleKerb[2][2] = {};
+    float AxlePitch[2][2] = {{Prof.PitchMul, Prof.PitchMul}, {Prof.PitchMul, Prof.PitchMul}};
+    float AxleBright[2][2] = {{0.45f, 0.45f}, {0.35f, 0.35f}};
+    float AxleCold[2][2] = {};
+    float AxleCooked[2][2] = {};
+    float AxleGrain[2][2] = {};
+    float AxleVSlipNorm[2][2] = {{SpeedNorm, SpeedNorm}, {SpeedNorm, SpeedNorm}};
+    float AxleKerbRelief[2][2] = {{1.f, 1.f}, {1.f, 1.f}};
+    bool bAxleChirpTrigger[2][2] = {};
+
+    // Per-side (0=Left, 1=Right) shared surface, burnout, lockup, wet & brake targets.
     float TargetRoll[2] = {0.f, 0.f};
-    float TargetScrub[2] = {0.f, 0.f};
-    float TargetSqueal[2] = {0.f, 0.f};
     float TargetBurnout[2] = {0.f, 0.f};
     float TargetLockup[2] = {0.f, 0.f};
     float TargetLockShudder[2] = {0.f, 0.f};
-    float TargetKerb[2] = {0.f, 0.f};
     float TargetGrass[2] = {0.f, 0.f};
     float TargetGravel[2] = {0.f, 0.f};
     float TargetWetSpray[2] = {0.f, 0.f};
+    float TargetWetGroove[2] = {0.f, 0.f};
+    float TargetAquaWash[2] = {0.f, 0.f};
+    float TargetMarbles[2] = {0.f, 0.f};
     float SideMaxPuddleDepthMm[2] = {0.f, 0.f};
     float SideMaxAquaplane[2] = {0.f, 0.f};
     float SideHardLoad[2] = {0.f, 0.f};
 
-    float PitchNum[2] = {0.f, 0.f}, PitchDen[2] = {0.f, 0.f};
-    float BrightNum[2] = {0.f, 0.f}, BrightDen[2] = {0.f, 0.f};
     float LockFreqNum[2] = {0.f, 0.f}, LockFreqDen[2] = {0.f, 0.f};
     float BurnoutTreadNum[2] = {0.f, 0.f}, BurnoutTreadDen[2] = {0.f, 0.f};
     float BurnoutTempNum[2] = {0.f, 0.f}, BurnoutTempDen[2] = {0.f, 0.f};
@@ -221,7 +245,6 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     float BurnoutPowerNum[2] = {0.f, 0.f}, BurnoutPowerDen[2] = {0.f, 0.f};
     float GravelSpeedNormSide[2] = {SpeedNorm, SpeedNorm};
     float GrassSpeedNormSide[2]  = {SpeedNorm, SpeedNorm};
-    float EffSlipSpeedNormSide[2] = {SpeedNorm, SpeedNorm};
 
     float TargetBrakeBite[2] = {0.f, 0.f};
     float TargetBrakeGroan[2] = {0.f, 0.f};
@@ -243,16 +266,17 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
     for (int32 I = 0; I < NumWheels; ++I)
     {
-        const int32 Side = (I & 1); // 0=Left (FL,RL), 1=Right (FR,RR)
-        const bool bFront = (I < 2);
+        const int32 Side = (I & 1);   // 0=Left (FL,RL), 1=Right (FR,RR)
+        const int32 Axle = (I >> 1);  // 0=Front (FL,FR), 1=Rear (RL,RR)
+        const bool bFront = (Axle == 0);
 
         const float NomLoadN = (W.NominalLoadN[I] > 100.f) ? W.NominalLoadN[I] : (bGT3 ? 3500.f : 6000.f);
         const float LoadN = FMath::Max(SafeFinite(W.LoadN[I], 0.f), 0.f);
         const float LoadRatio = FMath::Clamp(LoadN / NomLoadN, 0.f, 2.5f);
         const float LoadW = (LoadRatio > 0.002f) ? (0.5f * FMath::Sqrt(LoadRatio)) : 0.f;
+        const float CarcassLoadW = (LoadRatio > 0.002f) ? (0.5f * FMath::Pow(LoadRatio, TA::LoadPowerExponent)) : 0.f;
 
-        // Wave 1B per-wheel physical slip velocities & rolling radius (enables 0 km/h burnouts & gravel dig-in).
-        const float RCorner = FMath::Clamp(SafeFinite(W.WheelRadiusM[I], 0.34f), 0.20f, 0.55f);
+        const float RCorner = FMath::Clamp(SafeFinite(W.WheelRadiusM[I], TA::DefaultWheelRadiusM), TA::MinWheelRadiusM, TA::MaxWheelRadiusM);
         const float RawRoadSpd = SafeFinite(W.RoadSpeedMps[I], 0.f);
         const float WheelRoadSpeedMps = (FMath::Abs(RawRoadSpd) > 1e-4f) ? FMath::Abs(RawRoadSpd) : SpeedMps;
         const float WheelOmegaAbs = FMath::Abs(SafeFinite(W.WheelOmegaRad[I], 0.f));
@@ -265,9 +289,17 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float SlipPowerW = FMath::Max(SafeFinite(W.SlipPowerW[I], 0.f), 0.f);
 
         float VSlipTotal = FMath::Max(SafeFinite(W.VSlipTotalMps[I], 0.f), FMath::Sqrt(VSlipLon * VSlipLon + VSlipLat * VSlipLat));
-        if (VSlipTotal < 1e-4f)
+        // Standstill locked wheels (RoadSpeedMps < 1.5 m/s, zero wheelspin) are motionless on tarmac -> strictly 0 slip!
+        const bool bStandstillLocked = (WheelRoadSpeedMps < TA::LockupMinRoadSpeedMps)
+            && ((W.bWheelLocked[I] != 0u) || (LockupIn > 0.01f))
+            && (BurnoutIn <= 0.01f) && (VSlipLon <= 0.5f) && (FMath::Abs(VSlipLat) <= 0.5f);
+        if (bStandstillLocked)
         {
-            const float MaxInt = FMath::Max3(BurnoutIn, DriftIn, LockupIn);
+            VSlipTotal = 0.f;
+        }
+        else if (VSlipTotal < 1e-4f)
+        {
+            const float MaxInt = FMath::Max3(BurnoutIn, DriftIn, (WheelRoadSpeedMps >= TA::LockupMinRoadSpeedMps) ? LockupIn : 0.f);
             if (MaxInt > 0.01f)
                 VSlipTotal = 3.5f + 12.f * MaxInt;
         }
@@ -276,12 +308,29 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             : FMath::Max(0.f, WheelRoadSpeedMps + VSlipLon);
         const float EffGravelMotionMps = FMath::Max(WheelRoadSpeedMps, FMath::Max(WheelTreadSpeedMps, VSlipTotal));
 
-        // Slip-velocity-gated motion envelope (RFC Section 4.1):
-        // keeps tire slip textures active at 0 km/h standstill burnout while rolling bed & kerb stay gated on Moving!
-        const float EffectiveMotionGate = FMath::Max3(
+        const float EffectiveMotionGate = bStandstillLocked ? 0.f : FMath::Max3(
             Moving,
-            Unit(VSlipTotal * 0.35f),
-            FMath::Max(GravelDustIn, FMath::SmoothStep(1.1f, 7.2f, EffGravelMotionMps) * ((W.SurfaceKind[I] == 3 || W.SurfaceKind[I] == 4) ? 1.f : 0.f)));
+            Unit(VSlipTotal * TA::SlipMotionVelScale),
+            FMath::Max(GravelDustIn, FMath::SmoothStep(TA::GravelMinSpeedMps, TA::GravelFullSpeedMps, EffGravelMotionMps) * ((W.SurfaceKind[I] == 3 || W.SurfaceKind[I] == 4) ? 1.f : 0.f)));
+
+        // Brake ABS valve edge detection happens before tire chatter so ABS valve pulses can inject Layer 2 micro-chirps.
+        const float FricTq = FMath::Max(SafeFinite(W.BrakeFrictionTorqueNm[I], 0.f), 0.f);
+        const float WheelAbsDuty = Unit(SafeFinite(W.BrakeAbsDuty[I], 0.f));
+        const uint8 ValveNow = (W.BrakeAbsValveState[I] <= 2u) ? W.BrakeAbsValveState[I] : 0u;
+        const bool bWheelAbsOn = (W.bBrakeAbsActive && (ValveNow != 0u || FricTq > 1.f))
+            || (WheelAbsDuty > 0.08f && FricTq > 1.f && W.BrakePedal > 0.01f);
+        bool bThisWheelAbsEdge = false;
+        if (bWheelAbsOn && SpeedKph > BA::AbsMinSpeedKph)
+        {
+            bAbsSideActive[Side] = true;
+            AbsSideDuty[Side] = FMath::Max(AbsSideDuty[Side], WheelAbsDuty);
+            if ((ValveNow == 2u && D.PrevValveState[I] != 2u) || (ValveNow == 0u && D.PrevValveState[I] == 2u))
+            {
+                bAbsValveEdge[Side] = true;
+                bThisWheelAbsEdge = true;
+            }
+        }
+        D.PrevValveState[I] = ValveNow;
 
         if (LoadW > 0.f && EffectiveMotionGate > 0.001f)
         {
@@ -289,7 +338,9 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             float KerbW = Unit(SafeFinite(W.KerbFraction[I], 0.f));
             if (Surf == 2) KerbW = FMath::Max(KerbW, 0.85f);
             const float HeightM = FMath::Clamp(SafeFinite(W.HeightRangeM[I], 0.f), 0.f, 0.08f);
-            const float KerbRelief = 1.f + 4.5f * FMath::Min(HeightM, 0.06f);
+            const float KerbRelief = 1.f + TA::KerbHeightReliefScale * FMath::Min(HeightM, TA::KerbHeightMaxM);
+            const bool bKerbImpactEdge = (KerbW > 0.25f && D.PrevWheelKerb[I] <= 0.15f);
+            D.PrevWheelKerb[I] = KerbW;
 
             float GravelW = Unit(SafeFinite(W.GravelFraction[I], 0.f));
             if (Surf == 4) GravelW = FMath::Max(GravelW, Unit(1.f - KerbW));
@@ -297,16 +348,12 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             if (Surf == 3) GrassW = FMath::Max(GrassW, Unit(1.f - KerbW - GravelW));
             if (Surf == 0 || Surf == 1 || Surf == 5 || Surf == 6)
             {
-                // DryAsphalt (0), WetAsphalt (1), PavedRunoff (5), and PaintedLine (6): strictly 0 gravel/pebble pings!
                 GravelW = 0.f;
                 if (GrassW < 0.01f || Surf == 5 || Surf == 6) GrassW = 0.f;
             }
             const float SoftW = Unit(GrassW + GravelW);
             const float HardW = Unit(1.f - SoftW);
 
-            // Wave 2E: When bPerWheelWetnessAuthoritative == 1, trust per-wheel WheelWetness[I] directly
-            // (NEVER Max with GlobalWet or force Surf==1 -> 0.65 floor) so Dynamic Dry Line dries cleanly!
-            // Preserve legacy fallback when flag == 0 so legacy tests (TourSoundTests.cpp:2621-2628) pass.
             float WheelWet = Unit(SafeFinite(W.WheelWetness[I], 0.f));
             if (!bAuthoritativeWet)
             {
@@ -315,6 +362,9 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             }
             const float WheelDepthMm = FMath::Clamp(SafeFinite(W.WheelWaterDepthMm[I], 0.f), 0.f, 15.f);
             const float WheelAquaplane = Unit(SafeFinite(W.WheelAquaplaneRatio[I], 0.f));
+            // Aquaplane dry-contact dropoff: hydroplaning lifts rubber off asphalt -> >= 6 dB drop in dry contact!
+            const float ContactGround = FMath::Clamp(1.f - TA::AquaplaneDryDropFactor * WheelAquaplane, 0.12f, 1.f);
+
             if (HardW > 0.01f)
             {
                 SideMaxPuddleDepthMm[Side] = FMath::Max(SideMaxPuddleDepthMm[Side], WheelDepthMm);
@@ -322,39 +372,17 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 SideHardLoad[Side] += LoadW * HardW;
             }
 
-            // 1) Decoupled MF6.2 Lateral Slip & Wave 1B Drift Progression:
-            //    Stage 1 (0.55-0.85x): approaching-limit low rubber groan
-            //    Stage 2 (0.85-1.05x): at-peak elastic chirp
-            //    Stage 3 (> 1.05x):    over-peak howling slide
+            // 1) Physical Combined-Slip Friction Circle + Pneumatic Trail Precursor (Audio 1.0)
             const float SlipDeg = FMath::RadiansToDegrees(FMath::Abs(SafeFinite(W.SlipAngleRad[I], 0.f)));
-            const float AlphaPeak = FMath::Clamp(SafeFinite(W.EffectiveAlphaPeakDeg[I], 7.16f), 2.5f, 18.f);
+            const float AlphaPeak = FMath::Clamp(SafeFinite(W.EffectiveAlphaPeakDeg[I], TA::DefaultAlphaPeakDeg), TA::MinAlphaPeakDeg, TA::MaxAlphaPeakDeg);
             const float AlphaNorm = SlipDeg / AlphaPeak;
 
-            float Stage1Groan = FMath::SmoothStep(0.35f, 0.82f, AlphaNorm);
-            float Stage2Chirp = FMath::SmoothStep(0.78f, 1.02f, AlphaNorm);
-            float Stage3Howl  = FMath::SmoothStep(1.02f, 1.40f, AlphaNorm);
-            if (DriftIn > 0.001f)
-            {
-                const float LatVelMod = (FMath::Abs(VSlipLat) > 0.1f)
-                    ? (0.65f + 0.35f * FMath::SmoothStep(1.5f, 8.5f, FMath::Abs(VSlipLat)))
-                    : 1.f;
-                Stage1Groan = FMath::Max(Stage1Groan, FMath::SmoothStep(0.05f, 0.35f, DriftIn) * LatVelMod);
-                Stage2Chirp = FMath::Max(Stage2Chirp, FMath::SmoothStep(0.18f, 0.62f, DriftIn) * LatVelMod);
-                Stage3Howl  = FMath::Max(Stage3Howl,  FMath::SmoothStep(0.48f, 0.92f, DriftIn) * LatVelMod);
-            }
-
-            // 2) Signed Longitudinal Slip + Wave 1B Burnout & Lockup:
-            //    - Threshold / ABS braking bite (0.045..0.145 negative slip): dense warm rubber load bite
-            //      on asphalt so straight-line hard braking feels connected without shrill squeal.
-            //    - Genuine braking lockup howl + flat-spot shudder (> 0.22 negative slip or bWheelLocked
-            //      or LockupIntensity > 0.05, strictly gated on RoadSpeedMps > 1.5 m/s; 0 under Bosch M5 ABS!).
-            //    - Longitudinal burnout / wheelspin roar & chirp (driven by BurnoutIntensity / VSlipLonMps).
             const float SignedKappa = FMath::Clamp(SafeFinite(W.SlipRatio[I], 0.f), -1.5f, 1.5f);
             const float NegSlip = FMath::Max(-SignedKappa, 0.f);
             const float PosSlip = FMath::Max(SignedKappa, 0.f);
+            const float KappaNorm = FMath::Abs(SignedKappa) / FMath::Max(Prof.KappaPeakRef, 0.05f);
 
-            const float BrakeSlipBite = FMath::SmoothStep(0.035f, 0.110f, NegSlip) * Moving;
-            const float RoadLockGate = FMath::SmoothStep(1.5f, 4.0f, WheelRoadSpeedMps);
+            const float RoadLockGate = FMath::SmoothStep(TA::LockupMinRoadSpeedMps, TA::LockupFullRoadSpeedMps, WheelRoadSpeedMps);
             const float LegacyLockAmt = (W.bWheelLocked[I] != 0u)
                 ? FMath::Max(0.95f, FMath::SmoothStep(0.22f, 0.58f, NegSlip))
                 : FMath::SmoothStep(0.22f, 0.62f, NegSlip);
@@ -368,38 +396,122 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 ? FMath::Max(0.82f, FMath::SmoothStep(0.08f, 0.36f, PosSlip))
                 : FMath::SmoothStep(0.08f, 0.38f, PosSlip);
 
-            // 3) Load, MF6.2 3-Zone/Flash Thermal, Compound & Wetness Shaping
-            const float TIn  = SafeFinite(W.TireTempInnerC[I], 85.f);
-            const float TMid = SafeFinite(W.TireTempMidC[I], 85.f);
-            const float TOut = SafeFinite(W.TireTempOuterC[I], 85.f);
-            const float TFl  = SafeFinite(W.TireFlashTempC[I], 85.f);
-            const float EffTempC = 0.65f * ((TIn + TMid + TOut) * (1.f / 3.f)) + 0.35f * TFl;
+            // Straight-line ABS braking (pure negative kappa, zero alpha, zero lockup) keeps a controlled
+            // longitudinal carcass bite without falsely firing lateral chatter/howl above LockupM.
+            const float LatPresence = FMath::SmoothStep(0.12f, 0.40f, AlphaNorm);
+            const float EffKappaForRho = (SignedKappa < 0.f && LockupAmt < 0.05f)
+                ? (KappaNorm * FMath::Lerp(TA::PureLongitudinalPreLimitCap, 1.0f, LatPresence))
+                : KappaNorm;
+            const float RhoGeom = FMath::Sqrt(AlphaNorm * AlphaNorm + EffKappaForRho * EffKappaForRho);
+            const float BridgedCombined = SafeFinite(W.CombinedSlipNorm[I], -1.f);
+            const float RhoEff = (BridgedCombined >= 0.f)
+                ? FMath::Max(BridgedCombined * FMath::Lerp(TA::PureLongitudinalPreLimitCap, 1.0f, FMath::Max(LatPresence, FMath::Max(LockupAmt, PosSlip))), RhoGeom)
+                : RhoGeom;
 
-            const float TempPitchMul = 1.f + FMath::Clamp((85.f - EffTempC) * 0.0014f, -0.10f, 0.08f);
+            const float TrailNorm = FMath::Clamp(SafeFinite(W.PneumaticTrailNorm[I], 1.f), -0.25f, 1.f);
+            // FMath::SmoothStep requires A < B: invert cleanly so TrailNorm collapsing 0.68 -> 0.06 drives TrailCollapse 0 -> 1.
+            const float TrailCollapse = (1.f - FMath::SmoothStep(TA::TrailCollapseLo, TA::TrailCollapseHi, TrailNorm))
+                * FMath::SmoothStep(TA::TrailSlipGateLo, TA::TrailSlipGateHi, RhoEff);
+
+            // 2) Physical 3-State Thermal, Wear & Cold-Graining Acoustic Model (using CarcassTempC, Wear, Grain!)
+            const float TIn   = SafeFinite(W.TireTempInnerC[I], 85.f);
+            const float TMid  = SafeFinite(W.TireTempMidC[I], 85.f);
+            const float TOut  = SafeFinite(W.TireTempOuterC[I], 85.f);
+            const float TFl   = SafeFinite(W.TireFlashTempC[I], 85.f);
+            const float TCarc = SafeFinite(W.TireCarcassTempC[I], 85.f);
+            const float Wear  = Unit(SafeFinite(W.TireWear[I], 0.f));
+            const float GrainIn = Unit(SafeFinite(W.TireGrain[I], 0.f));
+
+            const float SurfMeanC = (TIn + TMid + TOut) * (1.f / 3.f);
+            const float EffTempC = 0.50f * SurfMeanC + 0.25f * TFl + 0.25f * TCarc;
+
+            // FMath::SmoothStep requires A < B: ColdFactor = 1 at/below ColdTempC, 0 at/above OptTempC - 18 C.
+            const float ColdFactor = 1.f - FMath::SmoothStep(Prof.ColdTempC, Prof.OptTempC - 18.f, 0.65f * SurfMeanC + 0.35f * TCarc);
+            const float HotFactor  = FMath::SmoothStep(Prof.OptTempC + 14.f, Prof.HotTempC, EffTempC);
+            const float CookedFactor = Unit(HotFactor + 0.55f * FMath::SmoothStep(0.32f, 0.88f, Wear));
+            const float GrainFactor  = Unit(FMath::Max(GrainIn, 0.45f * ColdFactor * FMath::SmoothStep(0.55f, 1.0f, RhoEff)));
+
+            const float TempPitchMul = 1.f + FMath::Clamp((Prof.OptTempC - EffTempC) * 0.0018f, -0.14f, 0.11f) - 0.06f * Wear;
             const float LoadPitchMul = 1.f - 0.045f * FMath::Clamp(LoadRatio - 1.f, -0.7f, 1.4f);
-            const float AxlePitchMul = bFront ? 1.07f : 0.90f; // Front sharper, Rear meatier/deeper
-            const float WetSquealDamp = (1.f - 0.45f * WheelWet) * (1.f - 0.65f * WheelAquaplane);
-            const float WetPitchMul = 1.f + 0.08f * WheelWet;
-            const float WheelPitch = CompoundPitchMul * TempPitchMul * LoadPitchMul * AxlePitchMul * WetPitchMul;
+            const float AxlePitchMul = bFront ? 1.12f : 0.85f; // Clear Front crispness vs Rear wide-slick depth
+            const float WetSquealDamp = (1.f - 0.42f * WheelWet) * ContactGround;
+            const float WetPitchMul = 1.f + 0.06f * WheelWet;
+            const float WheelPitch = Prof.PitchMul * TempPitchMul * LoadPitchMul * AxlePitchMul * WetPitchMul;
 
-            // Brightness progresses cleanly across Stage 1 / braking bite (warm rubber groan)
-            // -> Stage 2 (crisp chirp) -> Stage 3 / Lockup (bright howl), with T_flash thickening hot rubber.
-            const float TempBright = FMath::Clamp((95.f - EffTempC) * 0.003f, -0.18f, 0.16f);
-            const float AxleBright = bFront ? 0.10f : -0.08f;
-            const float SlipBright = FMath::Clamp(
-                0.20f + 0.16f * BrakeSlipBite + 0.42f * Stage2Chirp + 0.34f * Stage3Howl
-                + 0.38f * LockupAmt + 0.14f * SpinAmt + TempBright + AxleBright,
+            // 3-Stage Physical Regimes driven by Friction-Circle RhoEff + Pneumatic Trail + DriftIn
+            float Layer1Drive = FMath::SmoothStep(TA::Layer1OnsetRho, TA::Layer1FullRho, RhoEff);
+            float Layer2Drive = FMath::SmoothStep(TA::Layer2OnsetRho, TA::Layer2FullRho, RhoEff + 0.16f * TrailCollapse);
+            float Layer3Drive = FMath::SmoothStep(TA::Layer3OnsetRho, TA::Layer3FullRho, RhoEff);
+            if (DriftIn > 0.001f)
+            {
+                const float LatVelMod = (FMath::Abs(VSlipLat) > 0.1f)
+                    ? (0.65f + 0.35f * FMath::SmoothStep(1.5f, 8.5f, FMath::Abs(VSlipLat)))
+                    : 1.f;
+                Layer1Drive = FMath::Max(Layer1Drive, FMath::SmoothStep(0.05f, 0.35f, DriftIn) * LatVelMod);
+                Layer2Drive = FMath::Max(Layer2Drive, FMath::SmoothStep(0.18f, 0.62f, DriftIn) * LatVelMod);
+                Layer3Drive = FMath::Max(Layer3Drive, FMath::SmoothStep(0.45f, 0.90f, DriftIn) * LatVelMod);
+            }
+
+            // Slip dissipation power factor (graceful fallback when SlipPowerW is 0 in synthetic tests).
+            const float PowerNorm = (SlipPowerW > 100.f)
+                ? FMath::Pow(FMath::Clamp(SlipPowerW / TA::SlipPowerRefW, 0.08f, 1.8f), TA::SlipPowerExponent)
+                : (0.62f + 0.55f * FMath::Clamp(RhoEff, 0.f, 1.3f));
+
+            const float BrakeSlipBite = FMath::SmoothStep(0.035f, 0.110f, NegSlip) * Moving;
+            const float LegacySpinScale = (BurnoutAmt > 0.05f) ? (1.f - 0.85f * BurnoutAmt) : 1.f;
+            const float SpinWeight = (bFront ? 0.45f : 1.08f) * LegacySpinScale;
+
+            // Dual-Axle Layer 1 (Carcass Scrub), Layer 2 (Pre-Limit Chatter), Layer 3 (Over-Peak Thermal Shear)
+            // Once past peak slip (Layer3Drive), lateral carcass force yields past MF6.2 peak as sliding shear takes over.
+            const float PostPeakCarcassYield = 1.f - 0.34f * Layer3Drive;
+            const float ColdCarcassTaper = 1.f - 0.30f * ColdFactor + 0.24f * CookedFactor;
+            const float CarcassAxleScale = (bFront ? 0.72f : 1.48f) * PostPeakCarcassYield * ColdCarcassTaper;
+            const float ChatterThermalScale = (1.f + 0.24f * ColdFactor) * (1.f - 0.30f * CookedFactor);
+            const float ChatterAxleScale = (bFront ? 1.18f : 0.80f) * ChatterThermalScale;
+            const float ShearThermalScale = (1.f + 0.32f * ColdFactor) * (1.f - 0.32f * CookedFactor);
+            const float ShearAxleScale   = (bFront ? 1.14f : 0.86f) * ShearThermalScale;
+
+            const float RawCarcass = (0.76f * Layer1Drive + 0.22f * Layer2Drive + 0.48f * BrakeSlipBite
+                + SpinWeight * SpinAmt + 0.45f * LockupAmt) * Prof.ScrubMul * CarcassAxleScale;
+            const float RawChatter = (0.82f * Layer2Drive + 0.32f * TrailCollapse + 0.30f * Layer3Drive
+                + 0.28f * GrainFactor * Layer1Drive + 0.30f * SpinWeight * SpinAmt) * (1.f + Prof.GrainChatterBoost * GrainFactor)
+                * ChatterAxleScale * ContactGround;
+            const float RawShear   = (0.90f * Layer3Drive + 0.24f * Layer2Drive * Layer2Drive
+                + 0.92f * LockupAmt + 0.42f * LegacySpinScale * FMath::SmoothStep(0.16f, 0.50f, SpinAmt))
+                * Prof.SquealMul * WetSquealDamp * ShearAxleScale;
+
+            const float CarcassW = CarcassLoadW * HardW * EffectiveMotionGate * ContactGround * FMath::Min(RawCarcass * (0.65f + 0.45f * PowerNorm), 1.65f);
+            const float ChatterW = LoadW * HardW * EffectiveMotionGate * FMath::Min(RawChatter, 1.55f);
+            const float ShearW   = LoadW * HardW * EffectiveMotionGate * FMath::Min(RawShear, 1.60f);
+
+            TargetAxleCarcass[Axle][Side] = CarcassW;
+            TargetAxleChatter[Axle][Side] = ChatterW;
+            TargetAxleShear[Axle][Side]   = ShearW;
+            AxlePitch[Axle][Side]         = WheelPitch;
+            AxleCold[Axle][Side]          = ColdFactor;
+            AxleCooked[Axle][Side]        = CookedFactor;
+            AxleGrain[Axle][Side]         = GrainFactor;
+            AxleBright[Axle][Side]        = FMath::Clamp(
+                0.24f + 0.14f * BrakeSlipBite + 0.36f * Layer2Drive + 0.30f * Layer3Drive
+                + 0.32f * LockupAmt + 0.18f * ColdFactor - 0.28f * CookedFactor + (bFront ? 0.16f : -0.14f),
                 0.08f, 1.f);
+            AxleVSlipNorm[Axle][Side]     = FMath::Clamp(FMath::Max(WheelRoadSpeedMps, VSlipTotal) / (TA::RefMaxSpeedKph * TA::KphToMps), 0.f, 1.2f);
 
-            // Rolling bed strictly gated on road speed Moving (0.0 at 0 km/h standstill burnout!).
-            const float RollMul = Moving * (0.22f + 0.78f * FMath::Sqrt(FMath::Max(SpeedNorm, 0.f)));
+            // Inject Layer 2 micro-chirp on ABS valve dump/apply cycle or fresh kerb strike while loaded on asphalt!
+            if ((bThisWheelAbsEdge && RhoEff > 0.38f) || (bKerbImpactEdge && Moving > 0.2f))
+            {
+                bAxleChirpTrigger[Axle][Side] = true;
+            }
+
+            // Rolling bed gated on Moving AND ContactGround (aquaplane lifts tire off dry asphalt!).
+            const float RollMul = Moving * ContactGround * (0.22f + 0.78f * FMath::Sqrt(FMath::Max(SpeedNorm, 0.f)));
             TargetRoll[Side] += LoadW * HardW * RollMul;
 
-            // Texture 1: Dedicated Longitudinal Burnout / Wheelspin Roar & Chirp (pitched by WheelTreadSpeedMps).
+            // Wave 1B Texture 1: Dedicated Longitudinal Burnout / Wheelspin Roar & Chirp (0 km/h capable!)
             if (BurnoutAmt > 0.002f && HardW > 0.001f)
             {
                 const float BurnoutWeight = bFront ? 0.55f : 1.15f;
-                const float BurnW = LoadW * HardW * EffectiveMotionGate * BurnoutWeight * BurnoutAmt * CompoundScrubMul;
+                const float BurnW = LoadW * HardW * EffectiveMotionGate * BurnoutWeight * BurnoutAmt * Prof.ScrubMul;
                 TargetBurnout[Side] += BurnW;
                 BurnoutTreadNum[Side] += FMath::Max(WheelTreadSpeedMps, FMath::Max(VSlipLon, 3.f)) * BurnW;
                 BurnoutTreadDen[Side] += BurnW;
@@ -411,53 +523,29 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 BurnoutPowerDen[Side] += BurnW;
             }
 
-            // Keep legacy moving wheelspin scrub/squeal active when BurnoutIntensity wasn't set explicitly,
-            // and attenuate duplicate SpinAmt when dedicated Texture 1 Burnout is driving the wheel.
-            const float LegacySpinScale = (BurnoutAmt > 0.05f) ? (1.f - 0.85f * BurnoutAmt) : 1.f;
-            const float SpinWeight = (bFront ? 0.48f : 1.08f) * LegacySpinScale;
-            const float ScrubDrive = (0.58f * Stage1Groan + 0.28f * Stage2Chirp + 0.24f * Stage3Howl
-                + 0.68f * BrakeSlipBite + SpinWeight * SpinAmt + 0.62f * LockupAmt) * CompoundScrubMul;
-            const float SquealDrive = (0.34f * Stage2Chirp + 0.72f * Stage3Howl
-                + 1.08f * LockupAmt + 0.46f * LegacySpinScale * FMath::SmoothStep(0.16f, 0.50f, SpinAmt)) * CompoundSquealMul * WetSquealDamp;
-            const float LockupDrive = (LockupAmt + 0.26f * Stage3Howl) * CompoundSquealMul * WetSquealDamp;
-
-            const float ScrubW = LoadW * HardW * EffectiveMotionGate * FMath::Min(ScrubDrive, 1.45f);
-            const float SquealW = LoadW * HardW * EffectiveMotionGate * FMath::Min(SquealDrive, 1.55f);
+            // Wave 1B Texture 3: Braking Lockup Dual-Formant Howl + 160-320 Hz Flat-Spot Shudder
+            const float LockupDrive = (LockupAmt + 0.24f * Layer3Drive) * Prof.SquealMul * WetSquealDamp;
             const float LockW = LoadW * HardW * EffectiveMotionGate * FMath::Min(LockupDrive, 1.45f);
-            // Flat-spot low-mid scrub shudder strictly gated on genuine LockupAmt > 0.05 (never Stage3 drift!).
             const float ShudderGate = FMath::SmoothStep(0.05f, 0.28f, LockupAmt);
-            const float ShudderW = LoadW * HardW * EffectiveMotionGate * LockupAmt * ShudderGate * CompoundScrubMul;
-
-            TargetScrub[Side]       += ScrubW;
-            TargetSqueal[Side]      += SquealW;
+            const float ShudderW = LoadW * HardW * EffectiveMotionGate * LockupAmt * ShudderGate * Prof.ScrubMul;
             TargetLockup[Side]      += LockW;
             TargetLockShudder[Side] += ShudderW;
-
-            const float EffWheelSpdNorm = FMath::Clamp(FMath::Max(WheelRoadSpeedMps, VSlipTotal) / (350.f / 3.6f), 0.f, 1.2f);
-            EffSlipSpeedNormSide[Side] = FMath::Max(EffSlipSpeedNormSide[Side], EffWheelSpdNorm);
-
-            const float ActivityW = ScrubW + SquealW + LockW + 0.001f * LoadW;
-            PitchNum[Side]  += WheelPitch * ActivityW;
-            PitchDen[Side]  += ActivityW;
-            BrightNum[Side] += SlipBright * ActivityW;
-            BrightDen[Side] += ActivityW;
-
             if (LockW > 0.001f)
             {
-                const float BaseLockHz = (bFront ? 910.f : 760.f) * CompoundPitchMul * TempPitchMul * LoadPitchMul
-                    * (0.92f + 0.18f * EffWheelSpdNorm);
+                const float BaseLockHz = (bFront ? TA::LockBaseHzFront : TA::LockBaseHzRear) * Prof.PitchMul * TempPitchMul * LoadPitchMul
+                    * (0.92f + 0.18f * AxleVSlipNorm[Axle][Side]);
                 LockFreqNum[Side] += BaseLockHz * LockW;
                 LockFreqDen[Side] += LockW;
             }
 
-            // Kerb strictly gated on road speed Moving (0.0 at standstill!).
-            TargetKerb[Side] += LoadW * KerbW * KerbRelief * Moving * (0.75f + 0.45f * SpeedNorm);
+            // Decoupled Kerb Target per axle (speed-locked ribs + fixed 86/68 Hz chassis thud).
+            TargetAxleKerb[Axle][Side] = LoadW * KerbW * KerbRelief * Moving * (0.75f + 0.45f * SpeedNorm);
+            AxleKerbRelief[Axle][Side] = KerbRelief;
 
-            // Texture 4: Off-track gravel & grass spray gated on max(RoadSpeed, WheelTreadSpeed) so
-            // spinning wheels digging out of gravel at 0 km/h still throw authentic stone spray!
-            const float EffGravelNorm = FMath::Clamp(EffGravelMotionMps / (350.f / 3.6f), 0.f, 1.2f);
-            const float TurfMotionGate = FMath::SmoothStep(0.83f, 6.1f, EffGravelMotionMps);
-            const float LooseMotionGate = FMath::SmoothStep(1.1f, 7.2f, EffGravelMotionMps);
+            // Grass & Gravel spray gated on max(RoadSpeed, WheelTreadSpeed) for 0 km/h gravel dig-in.
+            const float EffGravelNorm = FMath::Clamp(EffGravelMotionMps / (TA::RefMaxSpeedKph * TA::KphToMps), 0.f, 1.2f);
+            const float TurfMotionGate = FMath::SmoothStep(TA::GrassMinSpeedMps, TA::GrassFullSpeedMps, EffGravelMotionMps);
+            const float LooseMotionGate = FMath::SmoothStep(TA::GravelMinSpeedMps, TA::GravelFullSpeedMps, EffGravelMotionMps);
             const float OffSlipMod = 1.f + 0.32f * Unit(AlphaNorm * 0.5f + FMath::Abs(SignedKappa) + VSlipTotal * 0.06f);
             if (GrassW > 0.001f)
             {
@@ -476,26 +564,43 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 GravelSpeedNormSide[Side] = FMath::Max(GravelSpeedNormSide[Side], EffGravelNorm);
             }
 
+            // Wet spray hiss (tread drainage tapers smoothly when hydroplaning on water film), WHB groove & aquaplane wash.
             if (WheelWet > 0.01f && HardW > 0.01f)
             {
-                // Physical Speed^2 spray curve (soft-compressed at >260 km/h, calibrated to clear 180 km/h >2.5x gate).
-                TargetWetSpray[Side] += LoadW * HardW * WheelWet * Moving * WetSpeedSqCurve;
+                const float HydroSprayAtten = 1.f - 0.78f * WheelAquaplane;
+                TargetWetSpray[Side] += LoadW * HardW * WheelWet * Moving * WetSpeedSqCurve * HydroSprayAtten;
+                if (Prof.GrooveResonanceGain > 0.01f)
+                {
+                    TargetWetGroove[Side] += LoadW * HardW * WheelWet * Moving * ContactGround * Prof.GrooveResonanceGain * (0.45f + 0.75f * SpeedNorm);
+                }
+            }
+            if (WheelAquaplane > 0.15f && HardW > 0.01f)
+            {
+                const float AquaEnv = FMath::SmoothStep(0.15f, 0.78f, WheelAquaplane);
+                TargetAquaWash[Side] += LoadW * HardW * Moving * AquaEnv * (0.55f + 0.65f * SpeedNorm);
+            }
+
+            // Off-line rubber marbles pickup wheel-arch ticks (TireDebris on asphalt).
+            const float Debris = Unit(SafeFinite(W.TireDebris[I], 0.f));
+            if (Debris > TA::MarblesMinDebris && HardW > 0.25f && Moving > 0.05f)
+            {
+                TargetMarbles[Side] += LoadW * HardW * Moving * FMath::SmoothStep(TA::MarblesMinDebris, 0.85f, Debris);
             }
         }
+        else
+        {
+            D.PrevWheelKerb[I] = 0.f;
+        }
 
-        // 4) Multi-Layer GT3 & SU7 Brake Audio: strictly driven by actual BrakeFrictionTorqueNm!
-        //    When BrakeFrictionTorqueNm == 0 (e.g. SU7 Ultra pure EV regenerative braking), ALL
-        //    friction brake layers remain strictly silent (0.0) regardless of BrakePedal!
-        //    Wave 1B: Slotted-disc whir is strictly 0 on locked wheels (!bWheelLocked)!
-        const float FricTq = FMath::Max(SafeFinite(W.BrakeFrictionTorqueNm[I], 0.f), 0.f);
+        // 4) Multi-Layer GT3 & SU7 Brake Audio (strictly driven by BrakeFrictionTorqueNm == 0 on pure EV regen!)
         const bool bCornerLocked = (W.bWheelLocked[I] != 0u) || (LockupIn > 0.85f);
         if (FricTq > 1.f && MovingBrake > 0.001f)
         {
             const float MaxTq = bFront ? MaxBrkFrontNm : MaxBrkRearNm;
             const float FricLoad = FMath::Clamp(FricTq / MaxTq, 0.f, 1.4f);
             const float PresBar = FMath::Max(SafeFinite(W.BrakePressureBar[I], 0.f), 0.f);
-            const float PresNorm = (PresBar > 0.5f) ? FMath::Clamp(PresBar / 120.f, 0.f, 1.25f) : FricLoad;
-            const float AxleW = bFront ? 0.62f : 0.38f;
+            const float PresNorm = (PresBar > 0.5f) ? FMath::Clamp(PresBar / BA::RefLinePressureBar, 0.f, 1.25f) : FricLoad;
+            const float AxleW = bFront ? BA::FrontAxleWeight : BA::RearAxleWeight;
             const float DiscTempC = FMath::Max(SafeFinite(W.BrakeDiscTempC[I], 40.f), SafeFinite(W.BrakePadTempC[I], 40.f));
 
             const float BiteAmt = AxleW * FricLoad * MovingBrake * (0.44f + 0.56f * FMath::Sqrt(FMath::Max(SpeedNorm, 0.f)));
@@ -503,22 +608,18 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             TargetBrakeGroan[Side] += AxleW * FMath::SmoothStep(0.32f, 0.95f, FricLoad) * MovingBrake;
             if (!bCornerLocked)
             {
-                const float WhirW = AxleW * FMath::SmoothStep(0.18f, 0.78f, FricLoad) * FMath::SmoothStep(18.f, 65.f, SpeedKph);
+                const float WhirW = AxleW * FMath::SmoothStep(0.18f, 0.78f, FricLoad) * FMath::SmoothStep(BA::WhirMinSpeedKph, BA::WhirFullSpeedKph, SpeedKph);
                 TargetBrakeWhir[Side] += WhirW;
                 if (WhirW > 0.001f)
                 {
                     const float RevHz = (WheelOmegaAbs > 1e-3f)
                         ? (WheelOmegaAbs / (2.f * UE_PI))
-                        : (SpeedMps / (2.f * UE_PI * 0.35f));
+                        : (SpeedMps / (2.f * UE_PI * BA::DefaultDiscRadiusM));
                     WhirWheelRevHzNum[Side] += RevHz * WhirW;
                     WhirWheelRevHzDen[Side] += WhirW;
                 }
             }
 
-            // GT3 Racing Brake Squeal (2.8-7.5 kHz):
-            // Light-to-medium line pressure (~12-58%) + warm/hot disc/pad (>= 150-180 C),
-            // tapering naturally through trail-braking and heavy stomp without ear fatigue.
-            // SU7 Ultra carbon-ceramic street-track discs stay quiet except faint superheated glaze (>340 C).
             const float TempGate = FMath::SmoothStep(135.f, 205.f, DiscTempC) * (1.f - 0.22f * FMath::SmoothStep(650.f, 840.f, DiscTempC));
             const float PressWindow = FMath::SmoothStep(0.06f, 0.16f, PresNorm) * (1.f - 0.72f * FMath::SmoothStep(0.52f, 0.88f, PresNorm));
             const float SpeedWindow = FMath::SmoothStep(8.f, 28.f, SpeedKph) * (1.f - 0.28f * FMath::SmoothStep(195.f, 290.f, SpeedKph));
@@ -531,26 +632,9 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 BrakeTempDen[Side] += SquealAmt;
             }
         }
-
-        // Item 206 Fix 1A: Gate ABS strictly on active ABS/braking — NEVER fire on latched AbsDuty with zero pedal!
-        const float WheelAbsDuty = Unit(SafeFinite(W.BrakeAbsDuty[I], 0.f));
-        const uint8 ValveNow = (W.BrakeAbsValveState[I] <= 2u) ? W.BrakeAbsValveState[I] : 0u;
-        const bool bWheelAbsOn = (W.bBrakeAbsActive && (ValveNow != 0u || FricTq > 1.f))
-            || (WheelAbsDuty > 0.08f && FricTq > 1.f && W.BrakePedal > 0.01f);
-        if (bWheelAbsOn && SpeedKph > 4.f)
-        {
-            bAbsSideActive[Side] = true;
-            AbsSideDuty[Side] = FMath::Max(AbsSideDuty[Side], WheelAbsDuty);
-            if ((ValveNow == 2u && D.PrevValveState[I] != 2u) || (ValveNow == 0u && D.PrevValveState[I] == 2u))
-            {
-                bAbsValveEdge[Side] = true;
-            }
-        }
-        D.PrevValveState[I] = ValveNow;
     }
 
-    // Fallback when global bBrakeAbsActive is asserted without per-wheel duties populated.
-    if (W.bBrakeAbsActive && SpeedKph > 4.f && !bAbsSideActive[0] && !bAbsSideActive[1])
+    if (W.bBrakeAbsActive && SpeedKph > BA::AbsMinSpeedKph && !bAbsSideActive[0] && !bAbsSideActive[1])
     {
         bAbsSideActive[0] = bAbsSideActive[1] = true;
         AbsSideDuty[0] = AbsSideDuty[1] = 0.55f;
@@ -561,31 +645,44 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             AbsSideDuty[S] = 0.45f;
     }
 
-    // Smooth per-side envelopes once per 32-sample sub-block (asymmetric attack/release).
+    // Smooth dual-axle & per-side envelopes once per 32-sample sub-block.
+    for (int32 A = 0; A < 2; ++A)
+    {
+        for (int32 S = 0; S < 2; ++S)
+        {
+            SmoothAsymmetric(D.AxleCarcassGain[A][S], TargetAxleCarcass[A][S], SubTireAtk, SubTireRel);
+            SmoothAsymmetric(D.AxleChatterGain[A][S], TargetAxleChatter[A][S], SubTireAtk, SubTireRel);
+            SmoothAsymmetric(D.AxleShearGain[A][S],   TargetAxleShear[A][S],   SubTireAtk, SubTireRel);
+            SmoothAsymmetric(D.AxleKerbGain[A][S],    TargetAxleKerb[A][S],    SubKerbAtk, SubKerbRel);
+            if (bAxleChirpTrigger[A][S])
+            {
+                D.AxleMicroChirpEnv[A][S] = FMath::Max(D.AxleMicroChirpEnv[A][S], 0.85f);
+            }
+        }
+    }
+
     D.RollGainL       += SubMed * (TargetRoll[0]       - D.RollGainL);
     D.RollGainR       += SubMed * (TargetRoll[1]       - D.RollGainR);
-    SmoothAsym(D.ScrubGainL,       TargetScrub[0],       SubTireAtk, SubTireRel);
-    SmoothAsym(D.ScrubGainR,       TargetScrub[1],       SubTireAtk, SubTireRel);
-    SmoothAsym(D.SquealGainL,      TargetSqueal[0],      SubTireAtk, SubTireRel);
-    SmoothAsym(D.SquealGainR,      TargetSqueal[1],      SubTireAtk, SubTireRel);
-    SmoothAsym(D.BurnoutGainL,     TargetBurnout[0],     SubTireAtk, SubTireRel);
-    SmoothAsym(D.BurnoutGainR,     TargetBurnout[1],     SubTireAtk, SubTireRel);
-    SmoothAsym(D.LockupGainL,      TargetLockup[0],      SubTireAtk, SubTireRel);
-    SmoothAsym(D.LockupGainR,      TargetLockup[1],      SubTireAtk, SubTireRel);
-    SmoothAsym(D.LockShudderGainL, TargetLockShudder[0], SubTireAtk, SubTireRel);
-    SmoothAsym(D.LockShudderGainR, TargetLockShudder[1], SubTireAtk, SubTireRel);
-    SmoothAsym(D.KerbGainL,        TargetKerb[0],        SubKerbAtk, SubKerbRel);
-    SmoothAsym(D.KerbGainR,        TargetKerb[1],        SubKerbAtk, SubKerbRel);
+    SmoothAsymmetric(D.BurnoutGainL,     TargetBurnout[0],     SubTireAtk, SubTireRel);
+    SmoothAsymmetric(D.BurnoutGainR,     TargetBurnout[1],     SubTireAtk, SubTireRel);
+    SmoothAsymmetric(D.LockupGainL,      TargetLockup[0],      SubTireAtk, SubTireRel);
+    SmoothAsymmetric(D.LockupGainR,      TargetLockup[1],      SubTireAtk, SubTireRel);
+    SmoothAsymmetric(D.LockShudderGainL, TargetLockShudder[0], SubTireAtk, SubTireRel);
+    SmoothAsymmetric(D.LockShudderGainR, TargetLockShudder[1], SubTireAtk, SubTireRel);
     D.GrassGainL      += SubMed * (TargetGrass[0]      - D.GrassGainL);
     D.GrassGainR      += SubMed * (TargetGrass[1]      - D.GrassGainR);
     D.GravelGainL     += SubMed * (TargetGravel[0]     - D.GravelGainL);
     D.GravelGainR     += SubMed * (TargetGravel[1]     - D.GravelGainR);
     D.WetSprayGainL   += SubMed * (TargetWetSpray[0]   - D.WetSprayGainL);
     D.WetSprayGainR   += SubMed * (TargetWetSpray[1]   - D.WetSprayGainR);
+    D.WetGrooveGainL  += SubMed * (TargetWetGroove[0]  - D.WetGrooveGainL);
+    D.WetGrooveGainR  += SubMed * (TargetWetGroove[1]  - D.WetGrooveGainR);
+    D.AquaplaneWashGainL += SubMed * (TargetAquaWash[0] - D.AquaplaneWashGainL);
+    D.AquaplaneWashGainR += SubMed * (TargetAquaWash[1] - D.AquaplaneWashGainR);
+    D.MarblesGainL    += SubMed * (TargetMarbles[0]    - D.MarblesGainL);
+    D.MarblesGainR    += SubMed * (TargetMarbles[1]    - D.MarblesGainR);
 
-    // Wave 2E: Pool-free persistent L/R puddle splash & whoosh state machine (ZERO FHybridOneShotPool contention!).
-    // Triggers rising-edge splash burst at WheelWaterDepthMm >= 1.5 mm with 90 ms per-side debounce.
-    // Exact zero-Exp fast bypass when dry (0 puddle depth & 0 active puddle state).
+    // Wave 2E Pool-Free Persistent L/R Puddle Splash & Whoosh State Machine (exact 0 bypass when dry).
     const bool bAnyPuddleState = (SideMaxPuddleDepthMm[0] > 0.f || SideMaxPuddleDepthMm[1] > 0.f
         || D.PuddleSplashEnvL > 0.f || D.PuddleSplashEnvR > 0.f
         || D.PuddleWhooshL > 0.f || D.PuddleWhooshR > 0.f
@@ -595,8 +692,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     {
         D.PuddleDebounceL = FMath::Max(0.f, D.PuddleDebounceL - SubDt);
         D.PuddleDebounceR = FMath::Max(0.f, D.PuddleDebounceR - SubDt);
-        const float PuddleWhooshAtk = 1.f - FMath::Exp(-SubDt / 0.006f);
-        const float PuddleWhooshRel = 1.f - FMath::Exp(-SubDt / 0.075f);
+        const float PuddleWhooshAtk = ComputeTauEnvCoef(SubDt, TA::PuddleWhooshAttackSec);
+        const float PuddleWhooshRel = ComputeTauEnvCoef(SubDt, TA::PuddleWhooshReleaseSec);
         const float PuddleSpeedScale = FMath::Clamp(SpeedMps / 50.f, 0.f, 1.30f);
 
         float TargetPuddleWhoosh[2] = {0.f, 0.f};
@@ -605,7 +702,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         {
             const float DepthMm = SideMaxPuddleDepthMm[Side];
             const float LoadAmt = FMath::Min(SideHardLoad[Side], 1.35f);
-            const bool bDeepNow = (DepthMm >= 1.5f) && (SpeedMps > 5.0f) && (LoadAmt > 0.01f);
+            const bool bDeepNow = (DepthMm >= TA::PuddleTriggerDepthMm) && (SpeedMps > TA::PuddleMinSpeedMps) && (LoadAmt > 0.01f);
             const bool bRisingEdge = bDeepNow && (!bInPuddle || (DepthMm - PrevDepth >= 1.2f));
             if (bRisingEdge && Debounce <= 0.f)
             {
@@ -613,7 +710,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 const float Amp = FMath::Clamp(DepthNorm * FMath::Max(PuddleSpeedScale, 0.25f) * LoadAmt, 0.15f, 1.35f);
                 SplashEnv = FMath::Max(SplashEnv, Amp);
                 if (SplashAtk < 0.05f) SplashAtk = 0.05f;
-                Debounce = 0.090f; // 90 ms per-side debounce
+                Debounce = TA::PuddleDebounceSec;
             }
             bInPuddle = (DepthMm >= 1.1f);
             PrevDepth = DepthMm;
@@ -625,7 +722,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 const float AquaBoost = 1.f + 0.28f * SideMaxAquaplane[Side];
                 TargetPuddleWhoosh[Side] = DepthGate * DepthScale * PuddleSpeedScale * LoadAmt * AquaBoost;
             }
-            SmoothAsym(Whoosh, TargetPuddleWhoosh[Side], PuddleWhooshAtk, PuddleWhooshRel);
+            SmoothAsymmetric(Whoosh, TargetPuddleWhoosh[Side], PuddleWhooshAtk, PuddleWhooshRel);
             if (Whoosh < 1e-5f && TargetPuddleWhoosh[Side] <= 0.f) Whoosh = 0.f;
         };
         UpdatePuddleSide(0, D.PuddleSplashEnvL, D.PuddleSplashAttackL, D.PuddleWhooshL,
@@ -634,8 +731,8 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.PuddleDebounceR, D.PrevPuddleDepthR, D.bInPuddleR);
     }
 
-    SmoothAsym(D.BrakeBiteGainL, TargetBrakeBite[0], SubBrakeAtk, SubBrakeRel);
-    SmoothAsym(D.BrakeBiteGainR, TargetBrakeBite[1], SubBrakeAtk, SubBrakeRel);
+    SmoothAsymmetric(D.BrakeBiteGainL, TargetBrakeBite[0], SubBrakeAtk, SubBrakeRel);
+    SmoothAsymmetric(D.BrakeBiteGainR, TargetBrakeBite[1], SubBrakeAtk, SubBrakeRel);
     D.BrakeGroanGainL  += SubMed * (TargetBrakeGroan[0]  - D.BrakeGroanGainL);
     D.BrakeGroanGainR  += SubMed * (TargetBrakeGroan[1]  - D.BrakeGroanGainR);
     D.BrakeSquealGainL += SubMed * (TargetBrakeSqueal[0] - D.BrakeSquealGainL);
@@ -643,178 +740,264 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     D.BrakeWhirGainL   += SubMed * (TargetBrakeWhir[0]   - D.BrakeWhirGainL);
     D.BrakeWhirGainR   += SubMed * (TargetBrakeWhir[1]   - D.BrakeWhirGainR);
 
-    // Stereo chassis-grounded pan weights: ~12.6 dB separation on single-side events while
-    // symmetric 4-wheel events sum naturally to full stereo width.
-    constexpr float PanMain = 0.94f;
-    constexpr float PanCross = 0.22f;
-    constexpr float PanKerbMain = 0.96f;
-    constexpr float PanKerbCross = 0.18f;
-
     FAudioBusStrip& TireBus = Mixer.Bus(EAudioBus::TiresAndSurface);
     FAudioBusStrip& BrakeBus = Mixer.Bus(EAudioBus::BrakesAndAssists);
 
     // =========================================================================
-    // TIRES & SURFACE BUS (Stereo Per-Axle / Per-Wheel)
+    // TIRES & SURFACE BUS (Audio 1.0 Dual-Axle Physical Synthesis)
     // =========================================================================
 
-    // 1) Asphalt tire-tread rolling bed (stereo L/R weighted by per-side hard-surface load).
-    if (D.RollGainL > 0.0008f || D.RollGainR > 0.0008f)
+    // 1) Asphalt tire-tread rolling bed (stereo L/R weighted by ContactGround).
+    if (D.RollGainL > TA::ActiveGainEpsilon || D.RollGainR > TA::ActiveGainEpsilon)
     {
-        const double StepL = double(FMath::Clamp(0.75f + 0.60f * SpeedNorm, 0.70f, 1.45f)) * double(RateScale);
-        const double StepR = StepL * 1.007;
-        const float GL = D.RollGainL * 0.24f;
-        const float GR = D.RollGainR * 0.24f;
+        const double StepL = double(FMath::Clamp(TA::RollStepBase + TA::RollStepSpeedSlope * SpeedNorm, TA::RollStepMin, TA::RollStepMax)) * double(RateScale);
+        const double StepR = StepL * double(TA::RollRightDetune);
+        const float GL = D.RollGainL * TA::RollBedGain;
+        const float GR = D.RollGainR * TA::RollBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
             float SL = 0.f, Tmp = 0.f, SR = 0.f;
-            if (GL > 0.0005f) SampleLoopCubic(Bank->TrackTireRoll, D.TireRollPosL, StepL, SL, Tmp);
-            if (GR > 0.0005f) SampleLoopCubic(Bank->TrackTireRoll, D.TireRollPosR, StepR, Tmp, SR);
+            if (GL > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackTireRoll, D.TireRollPosL, StepL, SL, Tmp);
+            if (GR > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackTireRoll, D.TireRollPosR, StepR, Tmp, SR);
             const float OutL = SL * GL;
             const float OutR = SR * GR;
-            TireBus.BufL[I] += OutL * PanMain + OutR * PanCross;
-            TireBus.BufR[I] += OutR * PanMain + OutL * PanCross;
+            TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
+            TireBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
         }
     }
 
-    // 2) Stereo Tire Scrub (Stage 1 groan), Progressive Lateral Drift Squeal (Stage 2 chirp + Stage 3 howl),
-    //    & Braking Lockup Dual-Formant Howl + 160-320 Hz Flat-Spot Scrub Shudder (zero pure-sine LFOs!).
-    const bool bRunScrub = (D.ScrubGainL > 0.0008f || D.ScrubGainR > 0.0008f);
-    const bool bRunSqueal = (D.SquealGainL > 0.0008f || D.SquealGainR > 0.0008f);
-    const bool bRunLockup = (D.LockupGainL > 0.0008f || D.LockupGainR > 0.0008f);
-    const bool bRunShudder = (D.LockShudderGainL > 0.0008f || D.LockShudderGainR > 0.0008f);
-    if (bRunScrub || bRunSqueal || bRunLockup || bRunShudder)
+    // 2) Dual-Axle Stereo Physical Tire-at-the-Limit Synthesizer (FrontAxle vs RearAxle kept SEPARATE!):
+    //    - Layer 1: Carcass structural scrub/rumble (Front 190-290 Hz vs Rear 118-218 Hz)
+    //    - Layer 2: Pre-limit stochastic stick-slip chatter (380-1350 Hz, zero sine LFO!) + ABS/kerb micro-chirp
+    //    - Layer 3: Over-peak broadband thermal shear (850-2600 Hz, thermal/wear Q & cutoff evolution)
+    const float MicroChirpDecay = FMath::Exp(-Dt / TA::MicroChirpDecaySec);
+    const float FrontShearHpCoef = ComputeOnePoleLpCoef(Rate, TA::FrontAxleShearHpHz);
+
+    for (int32 A = 0; A < 2; ++A)
     {
-        const float PitchL = (PitchDen[0] > 1e-4f) ? (PitchNum[0] / PitchDen[0]) : CompoundPitchMul;
-        const float PitchR = (PitchDen[1] > 1e-4f) ? (PitchNum[1] / PitchDen[1]) : CompoundPitchMul;
-        const float BrightL = (BrightDen[0] > 1e-4f) ? (BrightNum[0] / BrightDen[0]) : 0.4f;
-        const float BrightR = (BrightDen[1] > 1e-4f) ? (BrightNum[1] / BrightDen[1]) : 0.4f;
+        const bool bFront = (A == 0);
+        const bool bAxleActive =
+            (D.AxleCarcassGain[A][0] > TA::ActiveGainEpsilon || D.AxleCarcassGain[A][1] > TA::ActiveGainEpsilon ||
+             D.AxleChatterGain[A][0] > TA::ActiveGainEpsilon || D.AxleChatterGain[A][1] > TA::ActiveGainEpsilon ||
+             D.AxleShearGain[A][0]   > TA::ActiveGainEpsilon || D.AxleShearGain[A][1]   > TA::ActiveGainEpsilon ||
+             D.AxleMicroChirpEnv[A][0] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][1] > TA::ActiveSampleEpsilon);
+        if (!bAxleActive) continue;
 
-        const double ScStepL = double(FMath::Clamp((0.82f + 0.30f * EffSlipSpeedNormSide[0]) * PitchL, 0.72f, 1.55f)) * double(RateScale);
-        const double ScStepR = double(FMath::Clamp((0.82f + 0.30f * EffSlipSpeedNormSide[1]) * PitchR, 0.72f, 1.55f)) * double(RateScale);
-        const double SqStepL = double(FMath::Clamp((0.86f + 0.24f * EffSlipSpeedNormSide[0] + 0.14f * D.SquealGainL) * PitchL, 0.76f, 1.62f)) * double(RateScale);
-        const double SqStepR = double(FMath::Clamp((0.86f + 0.24f * EffSlipSpeedNormSide[1] + 0.14f * D.SquealGainR) * PitchR, 0.76f, 1.62f)) * double(RateScale);
+        const float PanMain  = bFront ? TA::FrontPanMain  : TA::RearPanMain;
+        const float PanCross = bFront ? TA::FrontPanCross : TA::RearPanCross;
+        const float CarcHzLo = bFront ? Prof.CarcassFrontHzLo : Prof.CarcassRearHzLo;
+        const float CarcHzHi = bFront ? Prof.CarcassFrontHzHi : Prof.CarcassRearHzHi;
+        const float CarcQ    = bFront ? TA::CarcassFrontQ : TA::CarcassRearQ;
+        const float ChatBase0 = bFront ? Prof.ChatterFrontHz0 : Prof.ChatterRearHz0;
+        const float ChatBase1 = bFront ? Prof.ChatterFrontHz1 : Prof.ChatterRearHz1;
+        const float ChatBaseQ0 = bFront ? TA::ChatterFrontQ0 : TA::ChatterRearQ0;
+        const float ChatBaseQ1 = bFront ? TA::ChatterFrontQ1 : TA::ChatterRearQ1;
 
-        const float ScrubLpCoefL = ComputeScrubLpCoef(Rate, BrightL);
-        const float ScrubLpCoefR = ComputeScrubLpCoef(Rate, BrightR);
+        double ScStep[2], SqStep[2];
+        float ScLpCoef[2], GrainLpCoef[2], ShearLpCoef[2], ShearLpMix[2], ChatQNorm[2];
+        float CarcG[2], ChatG[2], ShearG[2], ChirpBoost[2];
 
-        const float ScGL = D.ScrubGainL * 0.46f;
-        const float ScGR = D.ScrubGainR * 0.46f;
-        const float SqGL = D.SquealGainL * 0.58f;
-        const float SqGR = D.SquealGainR * 0.58f;
-
-        // Organic dual-formant resonant filtered-noise stick-slip lockup howl + 160-320 Hz flat-spot shudder.
-        const float LockHzL = FMath::Clamp((LockFreqDen[0] > 1e-4f) ? (LockFreqNum[0] / LockFreqDen[0]) : (880.f * CompoundPitchMul), 520.f, 1450.f);
-        const float LockHzR = FMath::Clamp(((LockFreqDen[1] > 1e-4f) ? (LockFreqNum[1] / LockFreqDen[1]) : (905.f * CompoundPitchMul)) * 1.023f, 520.f, 1450.f);
-        if (D.LockupGainL > 0.0005f && FMath::Abs(LockHzL - D.LastLockHzL) > 6.f)
+        for (int32 S = 0; S < 2; ++S)
         {
-            D.LockBp1L.Tune(Rate, LockHzL, 4.8f);
-            D.LockBp2L.Tune(Rate, FMath::Min(LockHzL * 1.47f, 2400.f), 5.6f);
+            const float SideDetune = (S == 0) ? 1.0f : 1.024f;
+            const float VNorm = AxleVSlipNorm[A][S];
+            const float Pitch = AxlePitch[A][S];
+            const float Cold = AxleCold[A][S];
+            const float Cooked = AxleCooked[A][S];
+            const float Grain = AxleGrain[A][S];
+
+            ScStep[S] = double(FMath::Clamp((0.82f + 0.28f * VNorm) * Pitch * SideDetune, 0.68f, 1.60f)) * double(RateScale);
+            SqStep[S] = double(FMath::Clamp((0.86f + 0.24f * VNorm + 0.12f * D.AxleShearGain[A][S]) * Pitch * SideDetune, 0.72f, 1.68f)) * double(RateScale);
+            ScLpCoef[S] = ComputeScrubLpCoef(Rate, AxleBright[A][S]);
+            const float ShearCutoffHz = FMath::Lerp(bFront ? 3600.f : TA::RearAxleShearLpHz, bFront ? 1050.f : 780.f, Cooked);
+            ShearLpCoef[S] = ComputeOnePoleLpCoef(Rate, ShearCutoffHz);
+            ShearLpMix[S] = bFront ? (0.85f * Cooked) : FMath::Clamp(0.68f + 0.28f * Cooked, 0.f, 0.96f);
+
+            // Stochastic stick-slip grain modulation rate (18-55 Hz bandlimited noise — ZERO sine LFO!).
+            const float GrainHz = FMath::Lerp(TA::ChatterGrainHzMin, TA::ChatterGrainHzMax, FMath::Clamp(0.45f * VNorm + 0.35f * Grain + 0.20f * D.AxleChatterGain[A][S], 0.f, 1.f));
+            GrainLpCoef[S] = ComputeOnePoleLpCoef(Rate, GrainHz);
+
+            const float TargetCarcHz = FMath::Clamp(FMath::Lerp(CarcHzLo, CarcHzHi, FMath::Clamp(VNorm, 0.f, 1.f)) * SideDetune * (1.f + 0.08f * Cold - 0.14f * Cooked), 95.f, 360.f);
+            if (D.AxleCarcassGain[A][S] > TA::ActiveSampleEpsilon && FMath::Abs(TargetCarcHz - D.LastCarcassHz[A][S]) > 6.f)
+            {
+                D.AxleCarcassBp[A][S].Tune(Rate, TargetCarcHz, CarcQ);
+                D.LastCarcassHz[A][S] = TargetCarcHz;
+            }
+
+            const float ThermalChatMul = 1.f + 0.14f * Cold - 0.18f * Cooked;
+            const float TargetChatHz0 = FMath::Clamp(ChatBase0 * (0.90f + 0.22f * VNorm) * ThermalChatMul * SideDetune, 340.f, 1480.f);
+            const float TargetChatHz1 = FMath::Clamp(ChatBase1 * (0.90f + 0.22f * VNorm) * ThermalChatMul * SideDetune, 560.f, 2250.f);
+            // Hot/worn ("cooked") tires drop resonator Q smoothly -> greasy, softer slide; Sqrt(QScale) preserves constant RMS energy!
+            const float QScale = FMath::Clamp(1.f - Prof.WearDullFactor * Cooked + 0.16f * Grain, 0.58f, 1.30f);
+            ChatQNorm[S] = FMath::Sqrt(QScale);
+            if ((D.AxleChatterGain[A][S] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][S] > TA::ActiveSampleEpsilon)
+                && (FMath::Abs(TargetChatHz0 - D.LastChatterHz[A][S]) > 10.f || FMath::Abs(QScale - D.LastChatterQ[A][S]) > 0.08f))
+            {
+                D.AxleChatterBp0[A][S].Tune(Rate, TargetChatHz0, ChatBaseQ0 * QScale);
+                D.AxleChatterBp1[A][S].Tune(Rate, TargetChatHz1, ChatBaseQ1 * QScale);
+                D.LastChatterHz[A][S] = TargetChatHz0;
+                D.LastChatterQ[A][S] = QScale;
+            }
+
+            CarcG[S]  = D.AxleCarcassGain[A][S] * Prof.CarcassGain;
+            ChatG[S]  = D.AxleChatterGain[A][S] * Prof.ChatterGain * ChatQNorm[S];
+            ShearG[S] = D.AxleShearGain[A][S]   * Prof.ShearGain;
+            ChirpBoost[S] = bFront ? 0.52f : 0.38f;
+        }
+
+        const bool bRunCarcL = (CarcG[0] > TA::ActiveSampleEpsilon);
+        const bool bRunCarcR = (CarcG[1] > TA::ActiveSampleEpsilon);
+        const bool bRunChatL = (ChatG[0] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][0] > TA::ActiveSampleEpsilon);
+        const bool bRunChatR = (ChatG[1] > TA::ActiveSampleEpsilon || D.AxleMicroChirpEnv[A][1] > TA::ActiveSampleEpsilon);
+        const bool bRunShrL  = (ShearG[0] > TA::ActiveSampleEpsilon);
+        const bool bRunShrR  = (ShearG[1] > TA::ActiveSampleEpsilon);
+
+        for (int32 I = 0; I < Count; ++I)
+        {
+            float SideOut[2] = {0.f, 0.f};
+
+            for (int32 S = 0; S < 2; ++S)
+            {
+                const bool bCarc = (S == 0) ? bRunCarcL : bRunCarcR;
+                const bool bChat = (S == 0) ? bRunChatL : bRunChatR;
+                const bool bShr  = (S == 0) ? bRunShrL  : bRunShrR;
+                if (!bCarc && !bChat && !bShr) continue;
+
+                float RawSc = 0.f, Tmp = 0.f;
+                if (bCarc || bChat)
+                {
+                    if (S == 0) SampleLoopCubic(Bank->TrackTireScrub, D.AxleScrubPos[A][0], ScStep[0], RawSc, Tmp);
+                    else        SampleLoopCubic(Bank->TrackTireScrub, D.AxleScrubPos[A][1], ScStep[1], Tmp, RawSc);
+                    D.AxleScrubLp[A][S] += ScLpCoef[S] * (RawSc - D.AxleScrubLp[A][S]);
+                }
+
+                float Out = 0.f;
+                if (bCarc)
+                {
+                    const float CarcRes = D.AxleCarcassBp[A][S].Tick(RawSc * 1.15f + Rng.NextSigned() * 0.25f);
+                    Out += (D.AxleScrubLp[A][S] * (bFront ? 0.52f : 0.42f) + CarcRes * (bFront ? 0.72f : 1.18f)) * CarcG[S];
+                }
+
+                if (bChat)
+                {
+                    const float Nz = Rng.NextSigned();
+                    D.AxleGrainLp[A][S] += GrainLpCoef[S] * (Nz - D.AxleGrainLp[A][S]);
+                    const float GrainEnv = 0.72f + 0.42f * FMath::Clamp(D.AxleGrainLp[A][S] * 4.2f, -0.75f, 1.0f);
+                    const float Exc = Nz * 0.62f + RawSc * 0.58f;
+                    const float M0 = D.AxleChatterBp0[A][S].Tick(Exc);
+                    const float M1 = D.AxleChatterBp1[A][S].Tick(Exc);
+                    const float ModalSig = FastTanh((0.72f * M0 + 0.52f * M1) * 1.35f);
+                    const float ChirpEnv = D.AxleMicroChirpEnv[A][S];
+                    Out += ModalSig * (ChatG[S] * GrainEnv + ChirpEnv * ChirpBoost[S]);
+                    if (ChirpEnv > 0.f)
+                    {
+                        D.AxleMicroChirpEnv[A][S] = ChirpEnv * MicroChirpDecay;
+                        if (D.AxleMicroChirpEnv[A][S] < TA::ActiveSampleEpsilon) D.AxleMicroChirpEnv[A][S] = 0.f;
+                    }
+                }
+
+                if (bShr)
+                {
+                    float SqS = 0.f;
+                    if (S == 0) SampleLoopCubic(Bank->TrackTireSqueal, D.AxleSquealPos[A][0], SqStep[0], SqS, Tmp);
+                    else        SampleLoopCubic(Bank->TrackTireSqueal, D.AxleSquealPos[A][1], SqStep[1], Tmp, SqS);
+                    if (bFront)
+                    {
+                        D.AxleShearHpLp[A][S] += FrontShearHpCoef * (SqS - D.AxleShearHpLp[A][S]);
+                        SqS -= D.AxleShearHpLp[A][S] * 0.55f;
+                    }
+                    if (ShearLpMix[S] > 0.01f)
+                    {
+                        D.AxleShearLp[A][S] += ShearLpCoef[S] * (SqS - D.AxleShearLp[A][S]);
+                        SqS = FMath::Lerp(SqS, D.AxleShearLp[A][S], ShearLpMix[S]);
+                    }
+                    Out += SqS * ShearG[S];
+                }
+
+                SideOut[S] = Out;
+            }
+
+            TireBus.BufL[I] += SideOut[0] * PanMain + SideOut[1] * PanCross;
+            TireBus.BufR[I] += SideOut[1] * PanMain + SideOut[0] * PanCross;
+        }
+    }
+
+    // 2a) Wave 1B Texture 3: Braking Lockup Dual-Formant Howl + 160-320 Hz Flat-Spot Scrub Shudder
+    if (D.LockupGainL > TA::ActiveGainEpsilon || D.LockupGainR > TA::ActiveGainEpsilon ||
+        D.LockShudderGainL > TA::ActiveGainEpsilon || D.LockShudderGainR > TA::ActiveGainEpsilon)
+    {
+        const float LockHzL = FMath::Clamp((LockFreqDen[0] > 1e-4f) ? (LockFreqNum[0] / LockFreqDen[0]) : (TA::LockBaseHzFront * Prof.PitchMul), 520.f, 1450.f);
+        const float LockHzR = FMath::Clamp(((LockFreqDen[1] > 1e-4f) ? (LockFreqNum[1] / LockFreqDen[1]) : (TA::LockBaseHzFront * Prof.PitchMul)) * 1.023f, 520.f, 1450.f);
+        if (D.LockupGainL > TA::ActiveSampleEpsilon && FMath::Abs(LockHzL - D.LastLockHzL) > 6.f)
+        {
+            D.LockBp1L.Tune(Rate, LockHzL, TA::LockBp1Q);
+            D.LockBp2L.Tune(Rate, FMath::Min(LockHzL * TA::LockBp2Ratio, 2400.f), TA::LockBp2Q);
             D.LastLockHzL = LockHzL;
         }
-        if (D.LockupGainR > 0.0005f && FMath::Abs(LockHzR - D.LastLockHzR) > 6.f)
+        if (D.LockupGainR > TA::ActiveSampleEpsilon && FMath::Abs(LockHzR - D.LastLockHzR) > 6.f)
         {
-            D.LockBp1R.Tune(Rate, LockHzR, 4.8f);
-            D.LockBp2R.Tune(Rate, FMath::Min(LockHzR * 1.47f, 2400.f), 5.6f);
+            D.LockBp1R.Tune(Rate, LockHzR, TA::LockBp1Q);
+            D.LockBp2R.Tune(Rate, FMath::Min(LockHzR * TA::LockBp2Ratio, 2400.f), TA::LockBp2Q);
             D.LastLockHzR = LockHzR;
         }
-        const float ShudderHzL = FMath::Clamp(175.f + 125.f * SpeedNorm, 160.f, 320.f);
+        const float ShudderHzL = FMath::Clamp(TA::LockShudderBaseHz + TA::LockShudderSpanHz * SpeedNorm, 160.f, 320.f);
         const float ShudderHzR = FMath::Clamp(ShudderHzL * 1.045f, 160.f, 320.f);
-        if (D.LockShudderGainL > 0.0005f && FMath::Abs(ShudderHzL - D.LastLockShudderHzL) > 5.f)
+        if (D.LockShudderGainL > TA::ActiveSampleEpsilon && FMath::Abs(ShudderHzL - D.LastLockShudderHzL) > 5.f)
         {
-            D.LockShudderBpL.Tune(Rate, ShudderHzL, 1.8f);
+            D.LockShudderBpL.Tune(Rate, ShudderHzL, TA::LockShudderQ);
             D.LastLockShudderHzL = ShudderHzL;
         }
-        if (D.LockShudderGainR > 0.0005f && FMath::Abs(ShudderHzR - D.LastLockShudderHzR) > 5.f)
+        if (D.LockShudderGainR > TA::ActiveSampleEpsilon && FMath::Abs(ShudderHzR - D.LastLockShudderHzR) > 5.f)
         {
-            D.LockShudderBpR.Tune(Rate, ShudderHzR, 1.8f);
+            D.LockShudderBpR.Tune(Rate, ShudderHzR, TA::LockShudderQ);
             D.LastLockShudderHzR = ShudderHzR;
         }
-        const float FlutLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * (16.f + 10.f * SpeedNorm) * Dt);
-        const float LkGL = D.LockupGainL * 0.86f;
-        const float LkGR = D.LockupGainR * 0.86f;
-        const float ShGL = D.LockShudderGainL * 0.95f;
-        const float ShGR = D.LockShudderGainR * 0.95f;
-        // Subtle GT3 tire-bite micro-ripple when ABS cycles at threshold (never boomy).
-        const float AbsTireRippleL = (bGT3 && bAbsSideActive[0]) ? (0.94f + 0.06f * D.AbsModEnvL) : 1.f;
-        const float AbsTireRippleR = (bGT3 && bAbsSideActive[1]) ? (0.94f + 0.06f * D.AbsModEnvR) : 1.f;
+        const float FlutLpCoef = ComputeOnePoleLpCoef(Rate, 16.f + 10.f * SpeedNorm);
+        const float LkGL = D.LockupGainL * TA::LockMasterGain;
+        const float LkGR = D.LockupGainR * TA::LockMasterGain;
+        const float ShGL = D.LockShudderGainL * TA::LockShudderGain;
+        const float ShGR = D.LockShudderGainR * TA::LockShudderGain;
 
         for (int32 I = 0; I < Count; ++I)
         {
             float SideL = 0.f, SideR = 0.f;
-            float Tmp = 0.f;
-            float SqSampleL = 0.f, SqSampleR = 0.f;
-
-            if (ScGL > 0.0005f)
-            {
-                float RawL = 0.f;
-                SampleLoopCubic(Bank->TrackTireScrub, D.TireScrubPosL, ScStepL, RawL, Tmp);
-                D.ScrubLpL += ScrubLpCoefL * (RawL - D.ScrubLpL);
-                SideL += D.ScrubLpL * ScGL * AbsTireRippleL;
-            }
-            if (ScGR > 0.0005f)
-            {
-                float RawR = 0.f;
-                SampleLoopCubic(Bank->TrackTireScrub, D.TireScrubPosR, ScStepR, Tmp, RawR);
-                D.ScrubLpR += ScrubLpCoefR * (RawR - D.ScrubLpR);
-                SideR += D.ScrubLpR * ScGR * AbsTireRippleR;
-            }
-
-            if (SqGL > 0.0005f)
-            {
-                SampleLoopCubic(Bank->TrackTireSqueal, D.TireSquealPosL, SqStepL, SqSampleL, Tmp);
-                SideL += SqSampleL * SqGL;
-            }
-            if (SqGR > 0.0005f)
-            {
-                SampleLoopCubic(Bank->TrackTireSqueal, D.TireSquealPosR, SqStepR, Tmp, SqSampleR);
-                SideR += SqSampleR * SqGR;
-            }
-
-            if (LkGL > 0.0005f || ShGL > 0.0005f)
+            if (LkGL > TA::ActiveSampleEpsilon || ShGL > TA::ActiveSampleEpsilon)
             {
                 const float Nz = Rng.NextSigned();
                 D.LockFlutterLpL += FlutLpCoef * (Nz - D.LockFlutterLpL);
                 const float FlutL = 0.78f + 0.22f * FMath::Clamp(D.LockFlutterLpL * 3.4f, -1.f, 1.f);
-                if (LkGL > 0.0005f)
+                if (LkGL > TA::ActiveSampleEpsilon)
                 {
-                    const float ExciteL = Nz * 0.85f + SqSampleL * 0.45f;
-                    const float ResL = 0.74f * D.LockBp1L.Tick(ExciteL) + 0.42f * D.LockBp2L.Tick(ExciteL);
-                    SideL += FastTanh(ResL * 1.45f) * FlutL * LkGL;
+                    const float ResL = 0.76f * D.LockBp1L.Tick(Nz) + 0.44f * D.LockBp2L.Tick(Nz);
+                    SideL += FastTanh(ResL * 1.50f) * FlutL * LkGL;
                 }
-                if (ShGL > 0.0005f)
+                if (ShGL > TA::ActiveSampleEpsilon)
                 {
-                    const float ShudderL = D.LockShudderBpL.Tick(Nz * 2.2f);
-                    SideL += FastTanh(ShudderL * 1.45f) * FlutL * ShGL;
+                    SideL += FastTanh(D.LockShudderBpL.Tick(Nz * 2.2f) * 1.45f) * FlutL * ShGL;
                 }
             }
-            if (LkGR > 0.0005f || ShGR > 0.0005f)
+            if (LkGR > TA::ActiveSampleEpsilon || ShGR > TA::ActiveSampleEpsilon)
             {
                 const float Nz = Rng.NextSigned();
                 D.LockFlutterLpR += FlutLpCoef * (Nz - D.LockFlutterLpR);
                 const float FlutR = 0.78f + 0.22f * FMath::Clamp(D.LockFlutterLpR * 3.4f, -1.f, 1.f);
-                if (LkGR > 0.0005f)
+                if (LkGR > TA::ActiveSampleEpsilon)
                 {
-                    const float ExciteR = Nz * 0.85f + SqSampleR * 0.45f;
-                    const float ResR = 0.74f * D.LockBp1R.Tick(ExciteR) + 0.42f * D.LockBp2R.Tick(ExciteR);
-                    SideR += FastTanh(ResR * 1.45f) * FlutR * LkGR;
+                    const float ResR = 0.76f * D.LockBp1R.Tick(Nz) + 0.44f * D.LockBp2R.Tick(Nz);
+                    SideR += FastTanh(ResR * 1.50f) * FlutR * LkGR;
                 }
-                if (ShGR > 0.0005f)
+                if (ShGR > TA::ActiveSampleEpsilon)
                 {
-                    const float ShudderR = D.LockShudderBpR.Tick(Nz * 2.2f);
-                    SideR += FastTanh(ShudderR * 1.45f) * FlutR * ShGR;
+                    SideR += FastTanh(D.LockShudderBpR.Tick(Nz * 2.2f) * 1.45f) * FlutR * ShGR;
                 }
             }
-
-            TireBus.BufL[I] += SideL * PanMain + SideR * PanCross;
-            TireBus.BufR[I] += SideR * PanMain + SideL * PanCross;
+            TireBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
+            TireBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
         }
     }
 
-    // 2b) Wave 1B Texture 1: Longitudinal Burnout / Wheelspin Roar & Chirp (pitched by WheelTreadSpeedMps, NOT SpeedKph!)
-    //     Two-layer rear-weighted organic synthesis (zero raw sine LFOs):
-    //       (a) Meaty lower-mid rubber shear bed (TrackTireScrub LPF 450->1850 Hz + 220-420 Hz shear body)
-    //       (b) Resonant filtered-noise rubber chirp formant (680-1180 Hz, Q=4.2, rising with T_flash & VSlipLonMps)
-    if (D.BurnoutGainL > 0.0008f || D.BurnoutGainR > 0.0008f)
+    // 2b) Wave 1B Texture 1: Longitudinal Burnout / Wheelspin Roar & Chirp (0 km/h tread-speed pitched)
+    if (D.BurnoutGainL > TA::ActiveGainEpsilon || D.BurnoutGainR > TA::ActiveGainEpsilon)
     {
         const float TreadL = (BurnoutTreadDen[0] > 1e-4f) ? (BurnoutTreadNum[0] / BurnoutTreadDen[0]) : 12.f;
         const float TreadR = (BurnoutTreadDen[1] > 1e-4f) ? (BurnoutTreadNum[1] / BurnoutTreadDen[1]) : 12.f;
@@ -829,53 +1012,52 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float HeatR = FMath::Clamp((TempR - 75.f) / 95.f, 0.f, 1.f);
         const float VNormL = FMath::Clamp((VSlipL - 2.5f) / 22.f, 0.f, 1.f);
         const float VNormR = FMath::Clamp((VSlipR - 2.5f) / 22.f, 0.f, 1.f);
-        const float PNormL = FMath::Clamp(PowerL / 45000.f, 0.f, 1.f);
-        const float PNormR = FMath::Clamp(PowerR / 45000.f, 0.f, 1.f);
+        const float PNormL = FMath::Clamp(PowerL / TA::BurnoutPowerRefW, 0.f, 1.f);
+        const float PNormR = FMath::Clamp(PowerR / TA::BurnoutPowerRefW, 0.f, 1.f);
 
-        // Pitched strictly by WheelTreadSpeedMps so 0 km/h standstill burnouts roar & chirp authentically!
-        const double BedStepL = double(FMath::Clamp((0.74f + 0.022f * TreadL) * CompoundPitchMul * 0.92f, 0.68f, 1.55f)) * double(RateScale);
-        const double BedStepR = double(FMath::Clamp((0.74f + 0.022f * TreadR) * CompoundPitchMul * 0.935f, 0.68f, 1.58f)) * double(RateScale);
+        const double BedStepL = double(FMath::Clamp((0.74f + 0.022f * TreadL) * Prof.PitchMul * 0.92f, 0.68f, 1.55f)) * double(RateScale);
+        const double BedStepR = double(FMath::Clamp((0.74f + 0.022f * TreadR) * Prof.PitchMul * 0.935f, 0.68f, 1.58f)) * double(RateScale);
 
         const float BedLpCoefL = ComputeBurnoutLpCoef(Rate, 0.35f * VNormL + 0.40f * HeatL + 0.25f * FMath::Max(PNormL, D.BurnoutGainL));
         const float BedLpCoefR = ComputeBurnoutLpCoef(Rate, 0.35f * VNormR + 0.40f * HeatR + 0.25f * FMath::Max(PNormR, D.BurnoutGainR));
 
-        const float BodyHzL = FMath::Clamp((235.f + 150.f * VNormL) * CompoundPitchMul * 0.92f, 210.f, 430.f);
-        const float BodyHzR = FMath::Clamp((248.f + 150.f * VNormR) * CompoundPitchMul * 0.92f, 210.f, 440.f);
-        const float ChirpHzL = FMath::Clamp((680.f + 290.f * VNormL + 190.f * HeatL) * CompoundPitchMul * 0.94f, 650.f, 1180.f);
-        const float ChirpHzR = FMath::Clamp((705.f + 290.f * VNormR + 190.f * HeatR) * CompoundPitchMul * 0.94f, 650.f, 1180.f);
+        const float BodyHzL = FMath::Clamp((TA::BurnoutBodyBaseHzL + TA::BurnoutBodySpeedSpanHz * VNormL) * Prof.PitchMul * 0.92f, 210.f, 430.f);
+        const float BodyHzR = FMath::Clamp((TA::BurnoutBodyBaseHzR + TA::BurnoutBodySpeedSpanHz * VNormR) * Prof.PitchMul * 0.92f, 210.f, 440.f);
+        const float ChirpHzL = FMath::Clamp((TA::BurnoutChirpBaseHzL + TA::BurnoutChirpSpeedSpanHz * VNormL + TA::BurnoutChirpHeatSpanHz * HeatL) * Prof.PitchMul * 0.94f, 650.f, 1180.f);
+        const float ChirpHzR = FMath::Clamp((TA::BurnoutChirpBaseHzR + TA::BurnoutChirpSpeedSpanHz * VNormR + TA::BurnoutChirpHeatSpanHz * HeatR) * Prof.PitchMul * 0.94f, 650.f, 1180.f);
 
-        if (D.BurnoutGainL > 0.0005f && FMath::Abs(BodyHzL - D.LastBurnoutBodyHzL) > 5.f)
+        if (D.BurnoutGainL > TA::ActiveSampleEpsilon && FMath::Abs(BodyHzL - D.LastBurnoutBodyHzL) > 5.f)
         {
-            D.BurnoutBodyBpL.Tune(Rate, BodyHzL, 2.2f);
+            D.BurnoutBodyBpL.Tune(Rate, BodyHzL, TA::BurnoutBodyQ);
             D.LastBurnoutBodyHzL = BodyHzL;
         }
-        if (D.BurnoutGainR > 0.0005f && FMath::Abs(BodyHzR - D.LastBurnoutBodyHzR) > 5.f)
+        if (D.BurnoutGainR > TA::ActiveSampleEpsilon && FMath::Abs(BodyHzR - D.LastBurnoutBodyHzR) > 5.f)
         {
-            D.BurnoutBodyBpR.Tune(Rate, BodyHzR, 2.2f);
+            D.BurnoutBodyBpR.Tune(Rate, BodyHzR, TA::BurnoutBodyQ);
             D.LastBurnoutBodyHzR = BodyHzR;
         }
-        if (D.BurnoutGainL > 0.0005f && FMath::Abs(ChirpHzL - D.LastBurnoutChirpHzL) > 7.f)
+        if (D.BurnoutGainL > TA::ActiveSampleEpsilon && FMath::Abs(ChirpHzL - D.LastBurnoutChirpHzL) > 7.f)
         {
-            D.BurnoutChirpBpL.Tune(Rate, ChirpHzL, 4.2f);
+            D.BurnoutChirpBpL.Tune(Rate, ChirpHzL, TA::BurnoutChirpQ);
             D.LastBurnoutChirpHzL = ChirpHzL;
         }
-        if (D.BurnoutGainR > 0.0005f && FMath::Abs(ChirpHzR - D.LastBurnoutChirpHzR) > 7.f)
+        if (D.BurnoutGainR > TA::ActiveSampleEpsilon && FMath::Abs(ChirpHzR - D.LastBurnoutChirpHzR) > 7.f)
         {
-            D.BurnoutChirpBpR.Tune(Rate, ChirpHzR, 4.2f);
+            D.BurnoutChirpBpR.Tune(Rate, ChirpHzR, TA::BurnoutChirpQ);
             D.LastBurnoutChirpHzR = ChirpHzR;
         }
 
-        const float BurnFlutCoefL = 1.f - FMath::Exp(-2.f * UE_PI * (14.f + 10.f * VNormL) * Dt);
-        const float BurnFlutCoefR = 1.f - FMath::Exp(-2.f * UE_PI * (14.f + 10.f * VNormR) * Dt);
-        const float BGL = D.BurnoutGainL * 1.25f;
-        const float BGR = D.BurnoutGainR * 1.25f;
-        const float ChirpMixL = (0.34f + 0.30f * HeatL + 0.18f * VNormL) * CompoundSquealMul;
-        const float ChirpMixR = (0.34f + 0.30f * HeatR + 0.18f * VNormR) * CompoundSquealMul;
+        const float BurnFlutCoefL = ComputeOnePoleLpCoef(Rate, 14.f + 10.f * VNormL);
+        const float BurnFlutCoefR = ComputeOnePoleLpCoef(Rate, 14.f + 10.f * VNormR);
+        const float BGL = D.BurnoutGainL * TA::BurnoutMasterGain;
+        const float BGR = D.BurnoutGainR * TA::BurnoutMasterGain;
+        const float ChirpMixL = (0.34f + 0.30f * HeatL + 0.18f * VNormL) * Prof.SquealMul;
+        const float ChirpMixR = (0.34f + 0.30f * HeatR + 0.18f * VNormR) * Prof.SquealMul;
 
         for (int32 I = 0; I < Count; ++I)
         {
             float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
-            if (BGL > 0.0005f)
+            if (BGL > TA::ActiveSampleEpsilon)
             {
                 float RawScrubL = 0.f;
                 SampleLoopCubic(Bank->TrackTireScrub, D.BurnoutScrubPosL, BedStepL, RawScrubL, Tmp);
@@ -887,7 +1069,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 const float Chirp = D.BurnoutChirpBpL.Tick(Nz * 0.75f + RawScrubL * 0.45f) * ChirpMixL;
                 SideL = FastTanh((D.BurnoutBedLpL * 0.96f + Body + Chirp) * 1.25f) * Flut * BGL;
             }
-            if (BGR > 0.0005f)
+            if (BGR > TA::ActiveSampleEpsilon)
             {
                 float RawScrubR = 0.f;
                 SampleLoopCubic(Bank->TrackTireScrub, D.BurnoutScrubPosR, BedStepR, Tmp, RawScrubR);
@@ -899,149 +1081,248 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 const float Chirp = D.BurnoutChirpBpR.Tick(Nz * 0.75f + RawScrubR * 0.45f) * ChirpMixR;
                 SideR = FastTanh((D.BurnoutBedLpR * 0.96f + Body + Chirp) * 1.25f) * Flut * BGR;
             }
-            TireBus.BufL[I] += SideL * PanMain + SideR * PanCross;
-            TireBus.BufR[I] += SideR * PanMain + SideL * PanCross;
+            TireBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
+            TireBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
         }
     }
 
-    // 3) Stereo Kerb Strikes (locked to real survey rib pitch & 3D HeightRangeM impact relief).
-    if (D.KerbGainL > 0.0008f || D.KerbGainR > 0.0008f)
+    // 3) Audio 1.0 Decoupled Kerb Engine:
+    //    (a) Speed-locked serrated rib impulse train (rebuilt TrackKerbRumble, zero 75 Hz sine drone)
+    //    (b) Speed-independent fixed-frequency chassis thud resonators (Front 86 Hz / Rear 68 Hz)
+    const bool bAnyKerb =
+        (D.AxleKerbGain[0][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[0][1] > TA::ActiveGainEpsilon ||
+         D.AxleKerbGain[1][0] > TA::ActiveGainEpsilon || D.AxleKerbGain[1][1] > TA::ActiveGainEpsilon);
+    if (bAnyKerb)
     {
-        const float RibPitchM = FMath::Clamp(SafeFinite(W.KerbRibPitchM, 0.667f), 0.25f, 1.50f);
-        // TrackKerbRumble nominal cadence = 30 ribs/sec at Step=1.0 -> lock directly to SpeedMps / RibPitchM.
-        const double KerbStep = double(FMath::Clamp((SpeedMps / RibPitchM) / 30.f, 0.35f, 3.4f)) * double(RateScale);
-        const float GL = D.KerbGainL * 0.88f;
-        const float GR = D.KerbGainR * 0.88f;
+        const float RibPitchM = FMath::Clamp(SafeFinite(W.KerbRibPitchM, TA::KerbDefaultRibPitchM), TA::KerbMinRibPitchM, TA::KerbMaxRibPitchM);
+        const double KerbStep = double(FMath::Clamp((SpeedMps / RibPitchM) / TA::KerbNominalRibsPerSec, TA::KerbStepMin, TA::KerbStepMax)) * double(RateScale);
+        const float RibEnvCoef = ComputeOnePoleLpCoef(Rate, 180.f);
+
+        const float GLTotal = D.AxleKerbGain[0][0] + D.AxleKerbGain[1][0];
+        const float GRTotal = D.AxleKerbGain[0][1] + D.AxleKerbGain[1][1];
         for (int32 I = 0; I < Count; ++I)
         {
             float KL = 0.f, KR = 0.f, Tmp = 0.f;
-            if (GL > 0.0005f) SampleLoopCubic(Bank->TrackKerbRumble, D.KerbPosL, KerbStep, KL, Tmp);
-            if (GR > 0.0005f) SampleLoopCubic(Bank->TrackKerbRumble, D.KerbPosR, KerbStep * 1.012, Tmp, KR);
-            const float OutL = KL * GL;
-            const float OutR = KR * GR;
-            TireBus.BufL[I] += OutL * PanKerbMain + OutR * PanKerbCross;
-            TireBus.BufR[I] += OutR * PanKerbMain + OutL * PanKerbCross;
+            if (GLTotal > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackKerbRumble, D.KerbPosL, KerbStep, KL, Tmp);
+            if (GRTotal > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackKerbRumble, D.KerbPosR, KerbStep * double(TA::KerbRightDetune), Tmp, KR);
+
+            float OutL = 0.f, OutR = 0.f;
+            for (int32 A = 0; A < 2; ++A)
+            {
+                const float gL = D.AxleKerbGain[A][0];
+                const float gR = D.AxleKerbGain[A][1];
+                if (gL > TA::ActiveSampleEpsilon)
+                {
+                    const float AbsK = FMath::Abs(KL);
+                    D.AxleKerbRibEnv[A][0] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][0]);
+                    // Zero-mean broadband impact-gated noise decouples fixed modal chassis pitch (82/68 Hz)
+                    // completely from the speed-locked rib repetition harmonic (33..122 Hz)!
+                    const float PulseL = FMath::Max(AbsK - D.AxleKerbRibEnv[A][0], 0.f) * AxleKerbRelief[A][0];
+                    const float ExcL = PulseL * Rng.NextSigned() * 4.6f;
+                    const float ThudL = D.AxleKerbChassisBp[A][0].Tick(ExcL) * TA::KerbChassisThudGain;
+                    OutL += (KL * TA::KerbRibGain + ThudL) * gL;
+                }
+                if (gR > TA::ActiveSampleEpsilon)
+                {
+                    const float AbsK = FMath::Abs(KR);
+                    D.AxleKerbRibEnv[A][1] += RibEnvCoef * (AbsK - D.AxleKerbRibEnv[A][1]);
+                    const float PulseR = FMath::Max(AbsK - D.AxleKerbRibEnv[A][1], 0.f) * AxleKerbRelief[A][1];
+                    const float ExcR = PulseR * Rng.NextSigned() * 4.6f;
+                    const float ThudR = D.AxleKerbChassisBp[A][1].Tick(ExcR) * TA::KerbChassisThudGain;
+                    OutR += (KR * TA::KerbRibGain + ThudR) * gR;
+                }
+            }
+            TireBus.BufL[I] += OutL * TA::KerbPanMain + OutR * TA::KerbPanCross;
+            TireBus.BufR[I] += OutR * TA::KerbPanMain + OutL * TA::KerbPanCross;
         }
     }
 
-    // 4) Stereo Real-Surface Grass / Turf Rolling & Wheelspin Spray (warm low-mid).
-    if (D.GrassGainL > 0.0008f || D.GrassGainR > 0.0008f)
+    // 4) Stereo Real-Surface Grass / Turf Rolling & Wheelspin Spray
+    if (D.GrassGainL > TA::ActiveGainEpsilon || D.GrassGainR > TA::ActiveGainEpsilon)
     {
         const double TurfStepL = double(FMath::Clamp(0.70f + 0.55f * GrassSpeedNormSide[0], 0.68f, 1.35f)) * double(RateScale);
         const double TurfStepR = double(FMath::Clamp(0.70f + 0.55f * GrassSpeedNormSide[1], 0.68f, 1.35f)) * double(RateScale) * 1.015;
-        const float GL = D.GrassGainL * 0.42f;
-        const float GR = D.GrassGainR * 0.42f;
+        const float GL = D.GrassGainL * TA::GrassBedGain;
+        const float GR = D.GrassGainR * TA::GrassBedGain;
         for (int32 I = 0; I < Count; ++I)
         {
             float TL = 0.f, TR = 0.f, Tmp = 0.f;
-            if (GL > 0.0005f) SampleLoopCubic(Bank->TrackGrassTurf, D.GrassPosL, TurfStepL, TL, Tmp);
-            if (GR > 0.0005f) SampleLoopCubic(Bank->TrackGrassTurf, D.GrassPosR, TurfStepR, Tmp, TR);
+            if (GL > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackGrassTurf, D.GrassPosL, TurfStepL, TL, Tmp);
+            if (GR > TA::ActiveSampleEpsilon) SampleLoopCubic(Bank->TrackGrassTurf, D.GrassPosR, TurfStepR, Tmp, TR);
             const float OutL = TL * GL;
             const float OutR = TR * GR;
-            TireBus.BufL[I] += OutL * PanMain + OutR * PanCross;
-            TireBus.BufR[I] += OutR * PanMain + OutL * PanCross;
+            TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
+            TireBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
         }
     }
 
-    // 5) Stereo Real-Surface Gravel Trap + Enriched 1.5-6 kHz Pebble-Ping Wheelwell Chatter!
-    //    Wave 1B: gated on max(RoadSpeed, WheelTreadSpeed) so spinning wheels digging out of gravel spray stones.
-    if (D.GravelGainL > 0.0008f || D.GravelGainR > 0.0008f || D.PingEnvL > 0.001f || D.PingEnvR > 0.001f)
+    // 5) Stereo Real-Surface Gravel Trap + Enriched 1.8-5.6 kHz Hard Pebble-Ping Wheelwell Chatter
+    if (D.GravelGainL > TA::ActiveGainEpsilon || D.GravelGainR > TA::ActiveGainEpsilon || D.PingEnvL > 0.001f || D.PingEnvR > 0.001f)
     {
         const double GrStepL = double(FMath::Clamp(0.80f + 0.55f * GravelSpeedNormSide[0], 0.75f, 1.50f)) * double(RateScale);
         const double GrStepR = double(FMath::Clamp(0.80f + 0.55f * GravelSpeedNormSide[1], 0.75f, 1.50f)) * double(RateScale) * 1.018;
-        const float GL = D.GravelGainL * 0.72f;
-        const float GR = D.GravelGainR * 0.72f;
+        const float GL = D.GravelGainL * TA::GravelBedGain;
+        const float GR = D.GravelGainR * TA::GravelBedGain;
 
-        // Trigger crisp stochastic 1.8-5.6 kHz carbon/wheelwell stone clicks + damped panel ticks.
-        const float PingRateL = (28.f + 95.f * GravelSpeedNormSide[0]) * SubDt;
-        const float PingRateR = (28.f + 95.f * GravelSpeedNormSide[1]) * SubDt;
+        const float PingRateL = (TA::GravelPingBaseRateHz + TA::GravelPingSpeedRateHz * GravelSpeedNormSide[0]) * SubDt;
+        const float PingRateR = (TA::GravelPingBaseRateHz + TA::GravelPingSpeedRateHz * GravelSpeedNormSide[1]) * SubDt;
         if (D.GravelGainL > 0.03f && D.PingEnvL < 0.25f && Rng.NextUnit() < PingRateL * FMath::Min(D.GravelGainL * 1.5f, 1.f))
         {
             D.PingEnvL = (0.35f + 0.65f * Rng.NextUnit()) * FMath::Min(D.GravelGainL, 1.1f);
             D.PingClickEnvL = D.PingEnvL;
-            D.PingFreqL = 1850.f + 3750.f * Rng.NextUnit();
-            D.PingDecayL = FMath::Exp(-Dt / (0.0014f + 0.0026f * Rng.NextUnit()));
+            D.PingFreqL = TA::GravelPingFreqMinHz + TA::GravelPingFreqSpanHz * Rng.NextUnit();
+            D.PingDecayL = FMath::Exp(-Dt / (TA::GravelPingDecayMinSec + TA::GravelPingDecaySpanSec * Rng.NextUnit()));
             D.PingPhaseL = 0.f;
         }
         if (D.GravelGainR > 0.03f && D.PingEnvR < 0.25f && Rng.NextUnit() < PingRateR * FMath::Min(D.GravelGainR * 1.5f, 1.f))
         {
             D.PingEnvR = (0.35f + 0.65f * Rng.NextUnit()) * FMath::Min(D.GravelGainR, 1.1f);
             D.PingClickEnvR = D.PingEnvR;
-            D.PingFreqR = 1850.f + 3750.f * Rng.NextUnit();
-            D.PingDecayR = FMath::Exp(-Dt / (0.0014f + 0.0026f * Rng.NextUnit()));
+            D.PingFreqR = TA::GravelPingFreqMinHz + TA::GravelPingFreqSpanHz * Rng.NextUnit();
+            D.PingDecayR = FMath::Exp(-Dt / (TA::GravelPingDecayMinSec + TA::GravelPingDecaySpanSec * Rng.NextUnit()));
             D.PingPhaseR = 0.f;
         }
         const float PingStepL = D.PingFreqL * Dt;
         const float PingStepR = D.PingFreqR * Dt;
-        const float ClickDecay = FMath::Exp(-Dt / 0.0007f);
+        const float ClickDecay = FMath::Exp(-Dt / TA::GravelClickDecaySec);
 
         for (int32 I = 0; I < Count; ++I)
         {
             float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
-            if (GL > 0.0005f)
+            if (GL > TA::ActiveSampleEpsilon)
             {
                 float SampleL = 0.f;
                 SampleLoopCubic(Bank->TrackGravelLoose, D.GravelPosL, GrStepL, SampleL, Tmp);
                 SideL += SampleL * GL;
             }
-            if (GR > 0.0005f)
+            if (GR > TA::ActiveSampleEpsilon)
             {
                 float SampleR = 0.f;
                 SampleLoopCubic(Bank->TrackGravelLoose, D.GravelPosR, GrStepR, Tmp, SampleR);
                 SideR += SampleR * GR;
             }
-            if (D.PingEnvL > 0.0005f)
+            if (D.PingEnvL > TA::ActiveSampleEpsilon)
             {
                 D.PingPhaseL += PingStepL;
                 if (D.PingPhaseL >= 1.f) D.PingPhaseL -= 1.f;
-                const float StoneClick = Rng.NextSigned() * D.PingClickEnvL * 0.22f;
-                const float PanelTick = FMath::Sin(2.f * UE_PI * D.PingPhaseL) * (0.55f + 0.45f * Rng.NextSigned()) * D.PingEnvL * 0.16f;
-                SideL += StoneClick + PanelTick;
+                SideL += Rng.NextSigned() * D.PingClickEnvL * 0.22f
+                       + FMath::Sin(2.f * UE_PI * D.PingPhaseL) * (0.55f + 0.45f * Rng.NextSigned()) * D.PingEnvL * 0.16f;
                 D.PingEnvL *= D.PingDecayL;
                 D.PingClickEnvL *= ClickDecay;
             }
-            if (D.PingEnvR > 0.0005f)
+            if (D.PingEnvR > TA::ActiveSampleEpsilon)
             {
                 D.PingPhaseR += PingStepR;
                 if (D.PingPhaseR >= 1.f) D.PingPhaseR -= 1.f;
-                const float StoneClick = Rng.NextSigned() * D.PingClickEnvR * 0.22f;
-                const float PanelTick = FMath::Sin(2.f * UE_PI * D.PingPhaseR) * (0.55f + 0.45f * Rng.NextSigned()) * D.PingEnvR * 0.16f;
-                SideR += StoneClick + PanelTick;
+                SideR += Rng.NextSigned() * D.PingClickEnvR * 0.22f
+                       + FMath::Sin(2.f * UE_PI * D.PingPhaseR) * (0.55f + 0.45f * Rng.NextSigned()) * D.PingEnvR * 0.16f;
                 D.PingEnvR *= D.PingDecayR;
                 D.PingClickEnvR *= ClickDecay;
             }
-            TireBus.BufL[I] += SideL * PanMain + SideR * PanCross;
-            TireBus.BufR[I] += SideR * PanMain + SideL * PanCross;
+            TireBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
+            TireBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
         }
     }
 
-    // 6) Wave 2E: Dual-Band Pink Wet-Asphalt Dry-Line Hiss + Pool-Free Persistent L/R Puddle Splash & Whoosh.
-    //    Uses dedicated RainDsp.Rng so dry audio & FVoice::Rng sequence remain 100% bit-identical!
-    const bool bRunWetHiss = (D.WetSprayGainL > 0.0008f || D.WetSprayGainR > 0.0008f);
-    const bool bRunPuddle = (D.PuddleSplashEnvL > 0.0008f || D.PuddleSplashEnvR > 0.0008f
-        || D.PuddleWhooshL > 0.0008f || D.PuddleWhooshR > 0.0008f);
-    if (bRunWetHiss || bRunPuddle)
+    // 5b) Audio 1.0 Marbles Pickup (Off-Line Rubber Debris -> Soft 1.2-3.4 kHz Wheel-Arch Ticks + 380 Hz Carbon Arch Thump)
+    if (D.MarblesGainL > TA::ActiveGainEpsilon || D.MarblesGainR > TA::ActiveGainEpsilon ||
+        D.MarbleEnvL > TA::ActiveSampleEpsilon || D.MarbleEnvR > TA::ActiveSampleEpsilon)
     {
-        const float BodyHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 550.f * Dt);
-        const float BodyLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 1800.f * Dt);
-        const float SprayHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 2000.f * Dt);
-        const float SprayLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 6500.f * Dt);
-        const float HoodLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 4200.f * Dt);
-        const float HoodBlend = Unit(State.Hood);
-        const float GL = D.WetSprayGainL * 0.94f;
-        const float GR = D.WetSprayGainR * 0.94f;
+        const float MarbleRate = (TA::MarblesTickBaseRateHz + TA::MarblesTickSpeedRateHz * SpeedNorm) * SubDt;
+        if (D.MarblesGainL > 0.015f && D.MarbleEnvL < 0.20f && Rng.NextUnit() < MarbleRate * FMath::Min(D.MarblesGainL * 1.4f, 1.f))
+        {
+            D.MarbleEnvL = (0.40f + 0.60f * Rng.NextUnit()) * FMath::Min(D.MarblesGainL, 1.1f);
+            D.MarbleFreqL = TA::MarblesFreqMinHz + TA::MarblesFreqSpanHz * Rng.NextUnit();
+            D.MarbleDecayL = FMath::Exp(-Dt / (TA::MarblesTickDecayMinSec + TA::MarblesTickDecaySpanSec * Rng.NextUnit()));
+            D.MarblePhaseL = 0.f;
+            D.MarbleThumpPhaseL = 0.f;
+        }
+        if (D.MarblesGainR > 0.015f && D.MarbleEnvR < 0.20f && Rng.NextUnit() < MarbleRate * FMath::Min(D.MarblesGainR * 1.4f, 1.f))
+        {
+            D.MarbleEnvR = (0.40f + 0.60f * Rng.NextUnit()) * FMath::Min(D.MarblesGainR, 1.1f);
+            D.MarbleFreqR = TA::MarblesFreqMinHz + TA::MarblesFreqSpanHz * Rng.NextUnit();
+            D.MarbleDecayR = FMath::Exp(-Dt / (TA::MarblesTickDecayMinSec + TA::MarblesTickDecaySpanSec * Rng.NextUnit()));
+            D.MarblePhaseR = 0.f;
+            D.MarbleThumpPhaseR = 0.f;
+        }
+        const float MStepL = D.MarbleFreqL * Dt;
+        const float MStepR = D.MarbleFreqR * Dt;
+        const float ArchStep = TA::MarblesArchThumpHz * Dt;
 
-        const float SplashDecay = FMath::Exp(-Dt / 0.048f);
-        const float SplashAtkCoef = 1.f - FMath::Exp(-Dt / 0.0020f);
-        constexpr float PanWetMain = 0.97f;
-        constexpr float PanWetCross = 0.12f;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            float OutL = 0.f, OutR = 0.f;
+            if (D.MarbleEnvL > TA::ActiveSampleEpsilon)
+            {
+                D.MarblePhaseL += MStepL;
+                if (D.MarblePhaseL >= 1.f) D.MarblePhaseL -= 1.f;
+                D.MarbleThumpPhaseL += ArchStep;
+                if (D.MarbleThumpPhaseL >= 1.f) D.MarbleThumpPhaseL -= 1.f;
+                const float SoftTap = FMath::Sin(2.f * UE_PI * D.MarblePhaseL) * (0.70f + 0.30f * Rng.NextSigned());
+                const float ArchThump = FMath::Sin(2.f * UE_PI * D.MarbleThumpPhaseL) * 0.42f;
+                OutL = (SoftTap + ArchThump) * D.MarbleEnvL * TA::MarblesMasterGain;
+                D.MarbleEnvL *= D.MarbleDecayL;
+                if (D.MarbleEnvL < TA::ActiveSampleEpsilon) D.MarbleEnvL = 0.f;
+            }
+            if (D.MarbleEnvR > TA::ActiveSampleEpsilon)
+            {
+                D.MarblePhaseR += MStepR;
+                if (D.MarblePhaseR >= 1.f) D.MarblePhaseR -= 1.f;
+                D.MarbleThumpPhaseR += ArchStep;
+                if (D.MarbleThumpPhaseR >= 1.f) D.MarbleThumpPhaseR -= 1.f;
+                const float SoftTap = FMath::Sin(2.f * UE_PI * D.MarblePhaseR) * (0.70f + 0.30f * Rng.NextSigned());
+                const float ArchThump = FMath::Sin(2.f * UE_PI * D.MarbleThumpPhaseR) * 0.42f;
+                OutR = (SoftTap + ArchThump) * D.MarbleEnvR * TA::MarblesMasterGain;
+                D.MarbleEnvR *= D.MarbleDecayR;
+                if (D.MarbleEnvR < TA::ActiveSampleEpsilon) D.MarbleEnvR = 0.f;
+            }
+            TireBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
+            TireBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
+        }
+    }
+
+    // 6) Wet-Asphalt Dual-Band Pink Hiss + Puddle Splash/Whoosh + Audio 1.0 WHB Drainage Groove & Aquaplane Wash
+    //    Uses dedicated RainDsp.Rng so dry audio & FVoice::Rng sequence remain 100% bit-identical!
+    const bool bRunWetHiss   = (D.WetSprayGainL > TA::ActiveGainEpsilon || D.WetSprayGainR > TA::ActiveGainEpsilon);
+    const bool bRunWetGroove = (D.WetGrooveGainL > TA::ActiveGainEpsilon || D.WetGrooveGainR > TA::ActiveGainEpsilon);
+    const bool bRunAquaWash  = (D.AquaplaneWashGainL > TA::ActiveGainEpsilon || D.AquaplaneWashGainR > TA::ActiveGainEpsilon);
+    const bool bRunPuddle    = (D.PuddleSplashEnvL > TA::ActiveGainEpsilon || D.PuddleSplashEnvR > TA::ActiveGainEpsilon
+        || D.PuddleWhooshL > TA::ActiveGainEpsilon || D.PuddleWhooshR > TA::ActiveGainEpsilon);
+    if (bRunWetHiss || bRunWetGroove || bRunAquaWash || bRunPuddle)
+    {
+        const float BodyHpCoef = ComputeOnePoleLpCoef(Rate, TA::WetBodyHpHz);
+        const float BodyLpCoef = ComputeOnePoleLpCoef(Rate, TA::WetBodyLpHz);
+        const float SprayHpCoef = ComputeOnePoleLpCoef(Rate, TA::WetSprayHpHz);
+        const float SprayLpCoef = ComputeOnePoleLpCoef(Rate, TA::WetSprayLpHz);
+        const float HoodLpCoef = ComputeOnePoleLpCoef(Rate, TA::HoodWetArchLpHz);
+        const float HoodBlend = Unit(State.Hood);
+        const float GL = D.WetSprayGainL * TA::WetHissMasterGain;
+        const float GR = D.WetSprayGainR * TA::WetHissMasterGain;
+
+        if (bRunWetGroove)
+        {
+            const float GrooveHzL = FMath::Clamp(FMath::Lerp(TA::WetGrooveHzMin, TA::WetGrooveHzMax, SpeedNorm), TA::WetGrooveHzMin, TA::WetGrooveHzMax);
+            const float GrooveHzR = FMath::Clamp(GrooveHzL * 1.04f, TA::WetGrooveHzMin, TA::WetGrooveHzMax + 25.f);
+            if (FMath::Abs(GrooveHzL - D.LastWetGrooveHzL) > 8.f)
+            {
+                D.WetGrooveBpL.Tune(Rate, GrooveHzL, TA::WetGrooveQ);
+                D.LastWetGrooveHzL = GrooveHzL;
+            }
+            if (FMath::Abs(GrooveHzR - D.LastWetGrooveHzR) > 8.f)
+            {
+                D.WetGrooveBpR.Tune(Rate, GrooveHzR, TA::WetGrooveQ);
+                D.LastWetGrooveHzR = GrooveHzR;
+            }
+        }
+
+        const float SplashDecay = FMath::Exp(-Dt / TA::PuddleSplashDecaySec);
+        const float SplashAtkCoef = ComputeTauEnvCoef(Dt, TA::PuddleSplashAttackSec);
 
         for (int32 I = 0; I < Count; ++I)
         {
             const float NL = RainDsp.Rng.NextSigned();
             const float NR = RainDsp.Rng.NextSigned();
 
-            // Decorrelated 3-state pink noise per side for natural wet tread drainage & splash body.
             D.WetPink0L = 0.99765f * D.WetPink0L + NL * 0.0990460f;
             D.WetPink1L = 0.96300f * D.WetPink1L + NL * 0.2965164f;
             D.WetPink2L = 0.57000f * D.WetPink2L + NL * 1.0526913f;
@@ -1052,12 +1333,10 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.WetPink2R = 0.57000f * D.WetPink2R + NR * 1.0526913f;
             const float PinkR = (D.WetPink0R + D.WetPink1R + D.WetPink2R + NR * 0.1848f) * 0.14f;
 
-            float OutL = 0.f;
-            float OutR = 0.f;
+            float OutL = 0.f, OutR = 0.f;
 
             if (bRunWetHiss)
             {
-                // Band 1: 550-1800 Hz tread drainage body; Band 2: 2.0-6.5 kHz pink-tilted spray hiss.
                 D.WetBodyHpLpL += BodyHpCoef * (PinkL - D.WetBodyHpLpL);
                 D.WetBodyLpL += BodyLpCoef * ((PinkL - D.WetBodyHpLpL) - D.WetBodyLpL);
                 const float SpraySrcL = 0.55f * PinkL + 0.45f * NL;
@@ -1072,7 +1351,6 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 D.WetBandLpR += SprayLpCoef * ((SpraySrcR - D.WetHpLpR) - D.WetBandLpR);
                 float HissR = (D.WetBodyLpR * 1.45f + D.WetBandLpR * 1.25f) * GR;
 
-                // 4.2 kHz wheel-arch isolation LPF in Hood/Cockpit view.
                 if (HoodBlend > 0.01f)
                 {
                     D.WetHoodLpL += HoodLpCoef * (HissL - D.WetHoodLpL);
@@ -1089,34 +1367,73 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 OutR += HissR;
             }
 
+            if (bRunWetGroove)
+            {
+                if (D.WetGrooveGainL > TA::ActiveSampleEpsilon)
+                    OutL += D.WetGrooveBpL.Tick(PinkL * 2.1f + NL * 0.25f) * D.WetGrooveGainL * TA::WetGrooveGain;
+                if (D.WetGrooveGainR > TA::ActiveSampleEpsilon)
+                    OutR += D.WetGrooveBpR.Tick(PinkR * 2.1f + NR * 0.25f) * D.WetGrooveGainR * TA::WetGrooveGain;
+            }
+
+            if (bRunAquaWash)
+            {
+                if (D.AquaplaneWashGainL > TA::ActiveSampleEpsilon)
+                    OutL += D.AquaplaneWashBpL.Tick(PinkL * 2.3f + NL * 0.35f) * D.AquaplaneWashGainL * TA::AquaplaneWashGain;
+                if (D.AquaplaneWashGainR > TA::ActiveSampleEpsilon)
+                    OutR += D.AquaplaneWashBpR.Tick(PinkR * 2.3f + NR * 0.35f) * D.AquaplaneWashGainR * TA::AquaplaneWashGain;
+            }
+
             if (bRunPuddle)
             {
-                if (D.PuddleSplashEnvL > 0.0005f || D.PuddleWhooshL > 0.0005f)
+                if (D.PuddleSplashEnvL > TA::ActiveSampleEpsilon || D.PuddleWhooshL > TA::ActiveSampleEpsilon)
                 {
                     D.PuddleSplashAttackL += SplashAtkCoef * (1.f - D.PuddleSplashAttackL);
                     const float SplashL = D.PuddleSplashEnvL * D.PuddleSplashAttackL;
-                    const float WhooshExcL = PinkL * 2.2f + NL * 0.35f;
-                    const float WhooshSigL = D.PuddleWhooshBpL.Tick(WhooshExcL) * (D.PuddleWhooshL * 0.46f + SplashL * 0.54f);
+                    const float WhooshSigL = D.PuddleWhooshBpL.Tick(PinkL * 2.2f + NL * 0.35f) * (D.PuddleWhooshL * 0.46f + SplashL * 0.54f);
                     const float BurstSigL = D.PuddleSplashBpL.Tick(NL * 0.65f + PinkL * 0.90f) * (SplashL * 0.34f);
                     OutL += FastTanh((WhooshSigL + BurstSigL) * 1.25f) * 0.85f;
                     D.PuddleSplashEnvL *= SplashDecay;
-                    if (D.PuddleSplashEnvL < 0.0005f) { D.PuddleSplashEnvL = 0.f; D.PuddleSplashAttackL = 0.f; }
+                    if (D.PuddleSplashEnvL < TA::ActiveSampleEpsilon) { D.PuddleSplashEnvL = 0.f; D.PuddleSplashAttackL = 0.f; }
                 }
-                if (D.PuddleSplashEnvR > 0.0005f || D.PuddleWhooshR > 0.0005f)
+                if (D.PuddleSplashEnvR > TA::ActiveSampleEpsilon || D.PuddleWhooshR > TA::ActiveSampleEpsilon)
                 {
                     D.PuddleSplashAttackR += SplashAtkCoef * (1.f - D.PuddleSplashAttackR);
                     const float SplashR = D.PuddleSplashEnvR * D.PuddleSplashAttackR;
-                    const float WhooshExcR = PinkR * 2.2f + NR * 0.35f;
-                    const float WhooshSigR = D.PuddleWhooshBpR.Tick(WhooshExcR) * (D.PuddleWhooshR * 0.46f + SplashR * 0.54f);
+                    const float WhooshSigR = D.PuddleWhooshBpR.Tick(PinkR * 2.2f + NR * 0.35f) * (D.PuddleWhooshR * 0.46f + SplashR * 0.54f);
                     const float BurstSigR = D.PuddleSplashBpR.Tick(NR * 0.65f + PinkR * 0.90f) * (SplashR * 0.34f);
                     OutR += FastTanh((WhooshSigR + BurstSigR) * 1.25f) * 0.85f;
                     D.PuddleSplashEnvR *= SplashDecay;
-                    if (D.PuddleSplashEnvR < 0.0005f) { D.PuddleSplashEnvR = 0.f; D.PuddleSplashAttackR = 0.f; }
+                    if (D.PuddleSplashEnvR < TA::ActiveSampleEpsilon) { D.PuddleSplashEnvR = 0.f; D.PuddleSplashAttackR = 0.f; }
                 }
             }
 
-            TireBus.BufL[I] += OutL * PanWetMain + OutR * PanWetCross;
-            TireBus.BufR[I] += OutR * PanWetMain + OutL * PanWetCross;
+            TireBus.BufL[I] += OutL * TA::WetPanMain + OutR * TA::WetPanCross;
+            TireBus.BufR[I] += OutR * TA::WetPanMain + OutL * TA::WetPanCross;
+        }
+    }
+
+    // 7) Audio 1.0 Perspective Conduction Matrix (Chase vs Hood/Cockpit Carbon-Tub Conduction):
+    //    Hood/Cockpit boosts structural <= 380 Hz carcass/kerb conduction (+3.5 dB) while smoothly
+    //    taming > 3.8 kHz airborne shriek. Zero extra cycles when Chase (Hood <= 0.01)!
+    const float HoodPersp = Unit(State.Hood);
+    if (HoodPersp > 0.01f)
+    {
+        const float LowCondCoef = ComputeOnePoleLpCoef(Rate, TA::HoodLowConductCutoffHz);
+        const float AirSoftCoef = ComputeOnePoleLpCoef(Rate, TA::HoodAirborneSoftenHz);
+        const float LowBoost = TA::HoodLowConductBoostLin * Prof.HoodLowConductScale * HoodPersp;
+        const float AirBlend = Prof.HoodAirSoftenBlend * HoodPersp;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const float InL = TireBus.BufL[I];
+            const float InR = TireBus.BufR[I];
+            D.TireHoodLowLpL += LowCondCoef * (InL - D.TireHoodLowLpL);
+            D.TireHoodLowLpR += LowCondCoef * (InR - D.TireHoodLowLpR);
+            const float CondL = InL + D.TireHoodLowLpL * LowBoost;
+            const float CondR = InR + D.TireHoodLowLpR * LowBoost;
+            D.TireHoodAirLpL += AirSoftCoef * (CondL - D.TireHoodAirLpL);
+            D.TireHoodAirLpR += AirSoftCoef * (CondR - D.TireHoodAirLpR);
+            TireBus.BufL[I] = FMath::Lerp(CondL, D.TireHoodAirLpL, AirBlend);
+            TireBus.BufR[I] = FMath::Lerp(CondR, D.TireHoodAirLpR, AirBlend);
         }
     }
 
@@ -1124,45 +1441,37 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     // BRAKES & ASSISTS BUS (Multi-Layer GT3 / SU7 Carbon-Ceramic + Subtle ABS)
     // =========================================================================
 
-    // Layer 1 & 3: Friction Pad Bite + Caliper Groan + Bandpass-Filtered Slotted-Disc Whir (300-900 Hz)
-    // Zero raw sine-wave theremin: slotted-disc whir is synthesized as a speed-locked resonant
-    // bandpass filter excited by pad-bite & broadband friction noise (stronger on GT3 J-hook iron
-    // discs, silky and quiet on SU7 Ultra insulated carbon-ceramic discs).
-    const bool bRunBite = (D.BrakeBiteGainL > 0.0008f || D.BrakeBiteGainR > 0.0008f);
-    const bool bRunWhir = (D.BrakeWhirGainL > 0.0008f || D.BrakeWhirGainR > 0.0008f);
+    const bool bRunBite = (D.BrakeBiteGainL > TA::ActiveGainEpsilon || D.BrakeBiteGainR > TA::ActiveGainEpsilon);
+    const bool bRunWhir = (D.BrakeWhirGainL > TA::ActiveGainEpsilon || D.BrakeWhirGainR > TA::ActiveGainEpsilon);
     if (bRunBite || bRunWhir)
     {
         const double BrkStep = double(FMath::Clamp(0.78f + 0.46f * SpeedNorm, 0.72f, 1.38f)) * double(RateScale);
-        const float BiteScale = bGT3 ? 0.38f : 0.38f;
-        const float GroanScale = bGT3 ? 0.20f : 0.14f;
-        const float BiteGL = D.BrakeBiteGainL * BiteScale;
-        const float BiteGR = D.BrakeBiteGainR * BiteScale;
+        const float BiteGL = D.BrakeBiteGainL * BA::BiteScale;
+        const float BiteGR = D.BrakeBiteGainR * BA::BiteScale;
+        const float GroanScale = bGT3 ? BA::GroanScaleGt3 : BA::GroanScaleEv;
         const float GroanGL = D.BrakeGroanGainL * GroanScale;
         const float GroanGR = D.BrakeGroanGainR * GroanScale;
-        const float GroanLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 340.f * Dt);
+        const float GroanLpCoef = ComputeOnePoleLpCoef(Rate, BA::GroanLpHz);
 
-        // Ventilated/slotted disc passing frequency: 28 effective slots/rev on 0.35 m wheel radius:
-        //   250 km/h (69.44 m/s) -> 31.58 rev/s -> 884 Hz
-        //    80 km/h (22.22 m/s) -> 10.11 rev/s -> 283 Hz  (exact 3.125:1 sweep!)
-        const float FallbackRevHz = SpeedMps / (2.f * UE_PI * 0.35f);
+        const float FallbackRevHz = SpeedMps / (2.f * UE_PI * BA::DefaultDiscRadiusM);
         const float WheelRevHzL = (WhirWheelRevHzDen[0] > 1e-4f) ? (WhirWheelRevHzNum[0] / WhirWheelRevHzDen[0]) : FallbackRevHz;
         const float WheelRevHzR = (WhirWheelRevHzDen[1] > 1e-4f) ? (WhirWheelRevHzNum[1] / WhirWheelRevHzDen[1]) : FallbackRevHz;
-        const float SlotHzL = FMath::Clamp(28.0f * WheelRevHzL, 70.f, 1250.f);
-        const float SlotHzR = FMath::Clamp(28.0f * WheelRevHzR * 1.014f, 70.f, 1250.f);
-        const float WhirQ = bGT3 ? 6.2f : 3.2f;
-        if (D.BrakeWhirGainL > 0.0005f && FMath::Abs(SlotHzL - D.LastWhirHzL) > 3.5f)
+        const float SlotHzL = FMath::Clamp(BA::SlottedDiscSlotsPerRev * WheelRevHzL, 70.f, 1250.f);
+        const float SlotHzR = FMath::Clamp(BA::SlottedDiscSlotsPerRev * WheelRevHzR * 1.014f, 70.f, 1250.f);
+        const float WhirQ = bGT3 ? BA::WhirQGt3 : BA::WhirQEv;
+        if (D.BrakeWhirGainL > TA::ActiveSampleEpsilon && FMath::Abs(SlotHzL - D.LastWhirHzL) > 3.5f)
         {
             D.DiscWhirBpL.Tune(Rate, SlotHzL, WhirQ);
             D.LastWhirHzL = SlotHzL;
         }
-        if (D.BrakeWhirGainR > 0.0005f && FMath::Abs(SlotHzR - D.LastWhirHzR) > 3.5f)
+        if (D.BrakeWhirGainR > TA::ActiveSampleEpsilon && FMath::Abs(SlotHzR - D.LastWhirHzR) > 3.5f)
         {
             D.DiscWhirBpR.Tune(Rate, SlotHzR, WhirQ);
             D.LastWhirHzR = SlotHzR;
         }
         const float WhirStepL = SlotHzL * Dt;
         const float WhirStepR = SlotHzR * Dt;
-        const float WhirScale = bGT3 ? 0.42f : 0.09f;
+        const float WhirScale = bGT3 ? BA::WhirScaleGt3 : BA::WhirScaleEv;
         const float WhirGL = D.BrakeWhirGainL * WhirScale;
         const float WhirGR = D.BrakeWhirGainR * WhirScale;
 
@@ -1170,49 +1479,43 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         {
             float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
             float BL = 0.f, BR = 0.f;
-            if (BiteGL > 0.0005f || GroanGL > 0.0005f || WhirGL > 0.0005f)
+            if (BiteGL > TA::ActiveSampleEpsilon || GroanGL > TA::ActiveSampleEpsilon || WhirGL > TA::ActiveSampleEpsilon)
             {
                 SampleLoopCubic(Bank->TrackBrakeBite, D.BrakeBitePosL, BrkStep, BL, Tmp);
                 D.DiscGroanLpL += GroanLpCoef * (BL - D.DiscGroanLpL);
                 SideL += BL * BiteGL + D.DiscGroanLpL * GroanGL;
             }
-            if (BiteGR > 0.0005f || GroanGR > 0.0005f || WhirGR > 0.0005f)
+            if (BiteGR > TA::ActiveSampleEpsilon || GroanGR > TA::ActiveSampleEpsilon || WhirGR > TA::ActiveSampleEpsilon)
             {
                 SampleLoopCubic(Bank->TrackBrakeBite, D.BrakeBitePosR, BrkStep * 1.011, Tmp, BR);
                 D.DiscGroanLpR += GroanLpCoef * (BR - D.DiscGroanLpR);
                 SideR += BR * BiteGR + D.DiscGroanLpR * GroanGR;
             }
-
-            if (WhirGL > 0.0005f)
+            if (WhirGL > TA::ActiveSampleEpsilon)
             {
                 D.DiscWhirPhaseL += WhirStepL;
                 if (D.DiscWhirPhaseL >= 1.f) D.DiscWhirPhaseL -= 1.f;
                 const float AirChop = 0.84f + 0.16f * FMath::Sin(2.f * UE_PI * D.DiscWhirPhaseL);
-                const float Excite = (0.65f * BL + 0.55f * Rng.NextSigned()) * AirChop;
-                SideL += D.DiscWhirBpL.Tick(Excite) * WhirGL;
+                SideL += D.DiscWhirBpL.Tick((0.65f * BL + 0.55f * Rng.NextSigned()) * AirChop) * WhirGL;
             }
-            if (WhirGR > 0.0005f)
+            if (WhirGR > TA::ActiveSampleEpsilon)
             {
                 D.DiscWhirPhaseR += WhirStepR;
                 if (D.DiscWhirPhaseR >= 1.f) D.DiscWhirPhaseR -= 1.f;
                 const float AirChop = 0.84f + 0.16f * FMath::Sin(2.f * UE_PI * D.DiscWhirPhaseR);
-                const float Excite = (0.65f * BR + 0.55f * Rng.NextSigned()) * AirChop;
-                SideR += D.DiscWhirBpR.Tick(Excite) * WhirGR;
+                SideR += D.DiscWhirBpR.Tick((0.65f * BR + 0.55f * Rng.NextSigned()) * AirChop) * WhirGR;
             }
-
-            BrakeBus.BufL[I] += SideL * PanMain + SideR * PanCross;
-            BrakeBus.BufR[I] += SideR * PanMain + SideL * PanCross;
+            BrakeBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
+            BrakeBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
         }
     }
 
     // Layer 2: GT3 Racing Brake Squeal (2.8-7.5 kHz organic resonant friction noise + micro-wander)
-    // Replaces static 3-sine alarm + sine LFO with high-Q resonant filtered friction noise and
-    // slow noise-driven thermal/asperity pitch drift.
-    if (D.BrakeSquealGainL > 0.0008f || D.BrakeSquealGainR > 0.0008f)
+    if (D.BrakeSquealGainL > TA::ActiveGainEpsilon || D.BrakeSquealGainR > TA::ActiveGainEpsilon)
     {
         const float TempL = (BrakeTempDen[0] > 1e-4f) ? (BrakeTempNum[0] / BrakeTempDen[0]) : 300.f;
         const float TempR = (BrakeTempDen[1] > 1e-4f) ? (BrakeTempNum[1] / BrakeTempDen[1]) : 300.f;
-        const float WanderCoef = 1.f - FMath::Exp(-SubDt * 4.5f);
+        const float WanderCoef = ComputeRateEnvCoef(SubDt, 4.5f);
         D.BrkSqWanderL += WanderCoef * (Rng.NextSigned() - D.BrkSqWanderL);
         D.BrkSqWanderR += WanderCoef * (Rng.NextSigned() - D.BrkSqWanderR);
 
@@ -1221,27 +1524,27 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float PitchDriftR = 1.f + FMath::Clamp((TempR - 280.f) * 0.00025f, -0.05f, 0.07f)
             + 0.04f * SpeedNorm + 0.022f * D.BrkSqWanderR;
 
-        const float HzL0 = FMath::Clamp(3450.f * PitchDriftL, 2850.f, 4400.f);
-        const float HzL1 = FMath::Clamp(5180.f * PitchDriftL, 4200.f, 6400.f);
-        const float HzR0 = FMath::Clamp(3560.f * PitchDriftR, 2850.f, 4450.f);
-        const float HzR1 = FMath::Clamp(5040.f * PitchDriftR, 4200.f, 6400.f);
+        const float HzL0 = FMath::Clamp(BA::SquealBaseHzL0 * PitchDriftL, 2850.f, 4400.f);
+        const float HzL1 = FMath::Clamp(BA::SquealBaseHzL1 * PitchDriftL, 4200.f, 6400.f);
+        const float HzR0 = FMath::Clamp(BA::SquealBaseHzR0 * PitchDriftR, 2850.f, 4450.f);
+        const float HzR1 = FMath::Clamp(BA::SquealBaseHzR1 * PitchDriftR, 4200.f, 6400.f);
 
         if (D.BrakeSquealGainL > 0.0003f && FMath::Abs(HzL0 - D.LastBrkSqHzL) > 12.f)
         {
-            D.BrkSqBp0L.Tune(Rate, HzL0, 15.f);
-            D.BrkSqBp1L.Tune(Rate, HzL1, 17.f);
+            D.BrkSqBp0L.Tune(Rate, HzL0, BA::SquealQ0);
+            D.BrkSqBp1L.Tune(Rate, HzL1, BA::SquealQ1);
             D.LastBrkSqHzL = HzL0;
         }
         if (D.BrakeSquealGainR > 0.0003f && FMath::Abs(HzR0 - D.LastBrkSqHzR) > 12.f)
         {
-            D.BrkSqBp0R.Tune(Rate, HzR0, 15.f);
-            D.BrkSqBp1R.Tune(Rate, HzR1, 17.f);
+            D.BrkSqBp0R.Tune(Rate, HzR0, BA::SquealQ0);
+            D.BrkSqBp1R.Tune(Rate, HzR1, BA::SquealQ1);
             D.LastBrkSqHzR = HzR0;
         }
 
-        const float AspLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * (12.f + 8.f * SpeedNorm) * Dt);
-        const float SqGL = D.BrakeSquealGainL * 0.56f;
-        const float SqGR = D.BrakeSquealGainR * 0.56f;
+        const float AspLpCoef = ComputeOnePoleLpCoef(Rate, 12.f + 8.f * SpeedNorm);
+        const float SqGL = D.BrakeSquealGainL * BA::SquealMasterGain;
+        const float SqGR = D.BrakeSquealGainR * BA::SquealMasterGain;
 
         for (int32 I = 0; I < Count; ++I)
         {
@@ -1262,20 +1565,12 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 const float S = 0.68f * D.BrkSqBp0R.Tick(Nz) + 0.44f * D.BrkSqBp1R.Tick(Nz);
                 OutR = FastTanh(S * 1.4f) * Asp * SqGR;
             }
-            BrakeBus.BufL[I] += OutL * PanMain + OutR * PanCross;
-            BrakeBus.BufR[I] += OutR * PanMain + OutL * PanCross;
+            BrakeBus.BufL[I] += OutL * TA::SidePanMain + OutR * TA::SidePanCross;
+            BrakeBus.BufR[I] += OutR * TA::SidePanMain + OutL * TA::SidePanCross;
         }
     }
 
     // Layer 4: Authentic, Non-Boomy, High-Passed ABS Hydraulic Feedback (8-16 Hz)
-    // - ZERO low-frequency (<300 Hz) sine bass drum!
-    // - ZERO harsh full-bus amplitude gating!
-    // - Organically jittered (+/-16%), decorrelated L/R valve timing with 45 ms dwell guard.
-    // - Strictly vehicle-differentiated:
-    //     * Huracan GT3 EVO2 (stripped carbon tub + Bosch M5): subtle dry high-passed hydraulic
-    //       valve micro-tick + gentle 18% pad-bite flutter.
-    //     * Xiaomi SU7 Ultra (insulated EV cabin + Bosch iBooster / ESP 10.0): near-silent
-    //       high-passed (>680 Hz) damped valve tick + ultra-subtle 5% pad texture ripple.
     D.AbsDwellTimerL = FMath::Max(0.f, D.AbsDwellTimerL - SubDt);
     D.AbsDwellTimerR = FMath::Max(0.f, D.AbsDwellTimerR - SubDt);
     if (bAbsSideActive[0] || bAbsSideActive[1] || D.AbsTickEnvL > 0.001f || D.AbsTickEnvR > 0.001f
@@ -1285,23 +1580,18 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         const float AbsHzR = (8.f + 8.f * AbsSideDuty[1]) * D.AbsPeriodScaleR;
         const float CycleStepL = AbsHzL * Dt;
         const float CycleStepR = AbsHzR * Dt;
-        const float TickDecay = FMath::Exp(-Dt / (bGT3 ? 0.0090f : 0.0042f)); // crisp dry solenoid micro-tick
-        const float ModDecay  = FMath::Exp(-Dt / (bGT3 ? 0.024f : 0.016f));   // gentle hydraulic pressure recovery
-        const float AbsHpHz   = bGT3 ? 420.f : 680.f;
-        const float AbsHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * AbsHpHz * Dt);
+        const float TickDecay = FMath::Exp(-Dt / (bGT3 ? BA::AbsTickDecayGt3Sec : BA::AbsTickDecayEvSec));
+        const float ModDecay  = FMath::Exp(-Dt / (bGT3 ? BA::AbsModDecayGt3Sec : BA::AbsModDecayEvSec));
+        const float AbsHpCoef = ComputeOnePoleLpCoef(Rate, bGT3 ? BA::AbsHpGt3Hz : BA::AbsHpEvHz);
 
-        // Item 206 Fix 1A: Subtle, natural GT3 ABS mechanical feedback (lowered TickGain 0.65->0.24,
-        // LinkGain 0.16->0.08) with smooth duty ramp (eliminating the hard 0.72 + 0.28 * Duty cliff).
-        const float TickGain = bGT3 ? 0.24f : 0.036f;
-        const float LinkGain = bGT3 ? 0.08f : 0.f;
-        const float ModDepth = bGT3 ? 0.30f : 0.05f;
+        const float TickGain = bGT3 ? BA::AbsTickGainGt3 : BA::AbsTickGainEv;
+        const float LinkGain = bGT3 ? BA::AbsLinkGainGt3 : 0.f;
+        const float ModDepth = bGT3 ? BA::AbsModDepthGt3 : BA::AbsModDepthEv;
         const float ModFloor = 1.f - ModDepth;
-        const float JitterSpan = bGT3 ? 0.06f : 0.28f; // GT3 Bosch M5 tightly regulated (+/-3%), SU7 organic (+/-14%)
+        const float JitterSpan = bGT3 ? 0.06f : 0.28f;
         const float DutyEnvL = FMath::SmoothStep(0.05f, 0.45f, AbsSideDuty[0]);
         const float DutyEnvR = FMath::SmoothStep(0.05f, 0.45f, AbsSideDuty[1]);
 
-        // Gentle stereo spread (~0.07 cycle) on symmetric GT3 ABS preserves realistic cockpit width
-        // without phase-canceling dry valve feedback, while SU7 stays fully decorrelated & whisper-quiet.
         if (bGT3 && bAbsSideActive[0] && bAbsSideActive[1] && FMath::Abs(AbsSideDuty[0] - AbsSideDuty[1]) < 0.08f)
         {
             const float TargetR = FMath::Fmod(D.AbsCyclePhaseL + 0.07f, 1.f);
@@ -1311,13 +1601,12 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.AbsCyclePhaseR = FMath::Fmod(D.AbsCyclePhaseR + Diff * 0.25f + 1.f, 1.f);
         }
 
-        // Fire cleanly on physics ValveState Dump/Apply edge only when dwell guard has elapsed.
         if (bAbsValveEdge[0] && D.AbsDwellTimerL <= 0.f && DutyEnvL > 0.001f)
         {
             D.AbsTickEnvL = DutyEnvL;
             D.AbsModEnvL = DutyEnvL;
             D.AbsCyclePhaseL = 0.f;
-            D.AbsDwellTimerL = 0.045f;
+            D.AbsDwellTimerL = BA::AbsDwellSec;
             D.AbsPeriodScaleL = 1.f + JitterSpan * (Rng.NextUnit() - 0.5f);
         }
         if (bAbsValveEdge[1] && D.AbsDwellTimerR <= 0.f && DutyEnvR > 0.001f)
@@ -1325,7 +1614,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.AbsTickEnvR = DutyEnvR;
             D.AbsModEnvR = DutyEnvR;
             D.AbsCyclePhaseR = bGT3 ? 0.07f : 0.37f;
-            D.AbsDwellTimerR = 0.045f;
+            D.AbsDwellTimerR = BA::AbsDwellSec;
             D.AbsPeriodScaleR = 1.f + JitterSpan * (Rng.NextUnit() - 0.5f);
         }
 
@@ -1341,7 +1630,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                     const float Amp = DutyEnvL * (0.90f + 0.20f * Rng.NextUnit());
                     D.AbsTickEnvL = Amp;
                     D.AbsModEnvL = Amp;
-                    D.AbsDwellTimerL = 0.045f;
+                    D.AbsDwellTimerL = BA::AbsDwellSec;
                     D.AbsPeriodScaleL = 1.f + JitterSpan * (Rng.NextUnit() - 0.5f);
                 }
             }
@@ -1354,18 +1643,17 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                     const float Amp = DutyEnvR * (0.90f + 0.20f * Rng.NextUnit());
                     D.AbsTickEnvR = Amp;
                     D.AbsModEnvR = Amp;
-                    D.AbsDwellTimerR = 0.045f;
+                    D.AbsDwellTimerR = BA::AbsDwellSec;
                     D.AbsPeriodScaleR = 1.f + JitterSpan * (Rng.NextUnit() - 0.5f);
                 }
             }
 
-            // Gentle caliper pressure micro-flutter (never chops the brake bus into a rhythmic gate).
             const float PressureModL = bAbsSideActive[0] ? (ModFloor + ModDepth * D.AbsModEnvL) : 1.f;
             const float PressureModR = bAbsSideActive[1] ? (ModFloor + ModDepth * D.AbsModEnvR) : 1.f;
             BrakeBus.BufL[I] *= PressureModL;
             BrakeBus.BufR[I] *= PressureModR;
 
-            if (D.AbsTickEnvL > 0.0005f || D.AbsModEnvL > 0.0005f)
+            if (D.AbsTickEnvL > TA::ActiveSampleEpsilon || D.AbsModEnvL > TA::ActiveSampleEpsilon)
             {
                 const float Nz = Rng.NextSigned();
                 float Raw = D.AbsTickBpL.Tick(Nz) * D.AbsTickEnvL * TickGain;
@@ -1376,7 +1664,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 D.AbsTickEnvL *= TickDecay;
                 D.AbsModEnvL *= ModDecay;
             }
-            if (D.AbsTickEnvR > 0.0005f || D.AbsModEnvR > 0.0005f)
+            if (D.AbsTickEnvR > TA::ActiveSampleEpsilon || D.AbsModEnvR > TA::ActiveSampleEpsilon)
             {
                 const float Nz = Rng.NextSigned();
                 float Raw = D.AbsTickBpR.Tick(Nz) * D.AbsTickEnvR * TickGain;
@@ -1387,27 +1675,29 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 D.AbsTickEnvR *= TickDecay;
                 D.AbsModEnvR *= ModDecay;
             }
-            BrakeBus.BufL[I] += SideL * PanMain + SideR * PanCross;
-            BrakeBus.BufR[I] += SideR * PanMain + SideL * PanCross;
+            BrakeBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
+            BrakeBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
         }
     }
 }
 
 void FVoice::RenderAeroWindSubBlock(int32 Count)
 {
-    const float V = FMath::Clamp(State.SpeedKph / 350.f, 0.f, 1.2f);
-    if (V < 0.005f) return;
+    namespace TA = TourAudio::TireAcoustics;
+    namespace AA = TourAudio::AeroAcoustics;
+
+    const float V = FMath::Clamp(State.SpeedKph / TA::RefMaxSpeedKph, 0.f, 1.2f);
+    if (V < AA::MinSpeedNorm) return;
 
     const bool bGT3 = IsGt3IceProfile(State.Profile);
-    const float RateScale = 48000.f / Rate;
+    const float RateScale = TA::NominalSampleRateHz / Rate;
     const double WindStep = double(FMath::Clamp(0.72f + 0.65f * V, 0.70f, 1.50f)) * double(RateScale);
-    const float BaseGain = 0.58f * V * (0.55f + 0.85f * V) * (1.f + 0.22f * State.Hood);
+    const float BaseGain = AA::WindBaseGain * V * (0.55f + 0.85f * V) * (1.f + AA::WindHoodBoost * State.Hood);
 
-    // Slow organic atmospheric gust drift (~0.65 Hz 2-pole filtered noise, ZERO periodic sine LFO!).
-    const float GustLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 0.65f * Dt);
-    // Subtle high-speed windscreen/A-pillar air sheen above 140 km/h (brighter on stripped GT3 tub).
-    const float AirSheenGain = FMath::SmoothStep(140.f, 290.f, State.SpeedKph) * (bGT3 ? 0.022f : 0.014f) * (1.f + 0.20f * State.Hood);
-    const float AirHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 2600.f * Dt);
+    const float GustLpCoef = ComputeOnePoleLpCoef(Rate, AA::WindGustLpHz);
+    const float AirSheenGain = FMath::SmoothStep(AA::AirSheenMinKph, AA::AirSheenFullKph, State.SpeedKph)
+        * (bGT3 ? AA::AirSheenGainGt3 : AA::AirSheenGainEv) * (1.f + 0.20f * State.Hood);
+    const float AirHpCoef = ComputeOnePoleLpCoef(Rate, AA::AirSheenHpHz);
 
     FAudioBusStrip& WindBus = Mixer.Bus(EAudioBus::AeroWind);
     for (int32 I = 0; I < Count; ++I)
@@ -1418,12 +1708,12 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
         const float GustNz = Rng.NextSigned();
         GustLp1 += GustLpCoef * (GustNz - GustLp1);
         GustLp2 += GustLpCoef * (GustLp1 - GustLp2);
-        const float Gust = 1.f + FMath::Clamp(GustLp2 * 4.5f, -0.075f, 0.075f);
+        const float Gust = 1.f + FMath::Clamp(GustLp2 * 4.5f, -AA::WindGustDepth, AA::WindGustDepth);
         const float G = BaseGain * Gust;
 
         float OutL = WL * G;
         float OutR = WR * G;
-        if (AirSheenGain > 0.0005f)
+        if (AirSheenGain > TA::ActiveSampleEpsilon)
         {
             const float NL = Rng.NextSigned();
             const float NR = Rng.NextSigned();

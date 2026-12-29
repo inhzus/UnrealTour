@@ -101,6 +101,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
         ? FMath::Clamp(Target.WallMaxDistM, WallSlapbackMaxDistM, 12.0f) : WallSlapbackMaxDistM;
     State.WallReflScale = FMath::IsFinite(Target.WallReflScale)
         ? FMath::Clamp(Target.WallReflScale, 0.25f, 2.0f) : 1.f;
+    State.SpatialZone = Target.SpatialZone;
     State.TvCameraCutId = Target.TvCameraCutId;
     LastTvCameraCutId = Target.TvCameraCutId;
     TvCutPhase = ETvCutPhase::Idle;
@@ -533,6 +534,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             ? FMath::Clamp(Target.WallMaxDistM, WallSlapbackMaxDistM, 12.0f) : WallSlapbackMaxDistM;
         State.WallReflScale = FMath::IsFinite(Target.WallReflScale)
             ? FMath::Clamp(Target.WallReflScale, 0.25f, 2.0f) : 1.f;
+        State.SpatialZone = Target.SpatialZone;
         State.Rivals += SubSlow * (Unit(Target.Rivals) - State.Rivals);
         State.Impacts += SubSlow * (Unit(Target.Impacts) - State.Impacts);
         const float TargetStartLights = Unit(FMath::IsFinite(Target.StartLights) ? Target.StartLights : 0.f);
@@ -679,11 +681,35 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
                     ? WheelWetMean
                     : FMath::Max(WheelWetMean, Unit(FMath::IsFinite(State.Wheel.Wetness) ? State.Wheel.Wetness : 0.f)));
         }
-        const float TireReverbScale = FMath::Lerp(0.60f, 0.85f, Unit(EffWetForReverb));
+        const float TireReverbScale = FMath::Lerp(0.65f, 0.90f, Unit(EffWetForReverb));
+        const float UnderpassTireSend = (State.UnderpassReverbBoost > 1.e-5f)
+            ? FMath::Clamp(State.UnderpassReverbBoost * TireReverbScale, 0.f, UnderpassReverbBoostMax)
+            : 0.f;
+
+        // Audio 1.1: Route tires cleanly into multi-zone AmbienceReverbBus near walls, grandstands, and bridges
+        // (strictly 0.0 in open track so legacy open dry/wet tests remain bit-identical).
+        const float HoodAtten = FMath::Lerp(1.0f, 0.62f, Unit(State.Hood));
+        float ZoneTireSend = 0.f;
+        if (State.WallDistanceM < State.WallMaxDistM)
+        {
+            const float Prox = Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f));
+            ZoneTireSend = FMath::Max(ZoneTireSend, Prox * 0.40f * State.WallReflScale * HoodAtten);
+        }
+        if (State.SpatialZone == ESpatialZoneKind::Grandstand)
+        {
+            ZoneTireSend = FMath::Max(ZoneTireSend, 0.36f * HoodAtten);
+        }
+        else if (State.SpatialZone == ESpatialZoneKind::ConcreteWall || State.SpatialZone == ESpatialZoneKind::ArmcoBarrier)
+        {
+            ZoneTireSend = FMath::Max(ZoneTireSend, 0.28f * HoodAtten);
+        }
+        else if (State.SpatialZone == ESpatialZoneKind::UnderpassBridge)
+        {
+            ZoneTireSend = FMath::Max(ZoneTireSend, 0.62f * FMath::Lerp(0.80f, 1.0f, Unit(EffWetForReverb)));
+        }
+
         Mixer.Bus(EAudioBus::TiresAndSurface).ReverbSend =
-            (State.UnderpassReverbBoost > 1.e-5f)
-                ? FMath::Clamp(State.UnderpassReverbBoost * TireReverbScale, 0.f, UnderpassReverbBoostMax)
-                : 0.f;
+            FMath::Clamp(FMath::Max(UnderpassTireSend, ZoneTireSend), 0.f, 0.62f);
     }
 
     // 4) Aero Wind -> AeroWind bus.

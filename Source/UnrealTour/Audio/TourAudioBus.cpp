@@ -162,13 +162,22 @@ void FAudioMixerGraph::Init(float SampleRate)
     SlowCoef = 1.f - FMath::Exp(-Dt * 26.f);
     DcCoef = 1.f - FMath::Exp(-2.f * UE_PI * 22.f * Dt);
     RefCoef = 1.f - FMath::Exp(-2.f * UE_PI * 4200.f * Dt);
+    RefFbLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 1950.f * Dt);
 
-    static constexpr float TapMsL[4] = {13.1f, 21.7f, 33.4f, 47.2f};
-    static constexpr float TapMsR[4] = {15.9f, 25.3f, 36.8f, 51.1f};
+    static constexpr float TapMsL[4]           = {13.1f, 21.7f, 33.4f, 47.2f};
+    static constexpr float TapMsR[4]           = {15.9f, 25.3f, 36.8f, 51.1f};
+    static constexpr float GrandstandMsL[4]    = {22.4f, 34.8f, 49.6f, 67.3f};
+    static constexpr float GrandstandMsR[4]    = {25.1f, 38.2f, 53.4f, 71.8f};
+    static constexpr float UnderpassMsL[4]     = { 7.8f, 14.3f, 24.9f, 39.2f};
+    static constexpr float UnderpassMsR[4]     = { 9.1f, 16.5f, 27.6f, 42.8f};
     for (int32 K = 0; K < 4; ++K)
     {
-        TapL[K] = FMath::Clamp(FMath::RoundToInt(TapMsL[K] * 0.001f * Rate), 1, ReflectSize - 2);
-        TapR[K] = FMath::Clamp(FMath::RoundToInt(TapMsR[K] * 0.001f * Rate), 1, ReflectSize - 2);
+        TapL[K]           = FMath::Clamp(FMath::RoundToInt(TapMsL[K]        * 0.001f * Rate), 1, ReflectSize - 2);
+        TapR[K]           = FMath::Clamp(FMath::RoundToInt(TapMsR[K]        * 0.001f * Rate), 1, ReflectSize - 2);
+        GrandstandTapL[K] = FMath::Clamp(FMath::RoundToInt(GrandstandMsL[K] * 0.001f * Rate), 1, ReflectSize - 2);
+        GrandstandTapR[K] = FMath::Clamp(FMath::RoundToInt(GrandstandMsR[K] * 0.001f * Rate), 1, ReflectSize - 2);
+        UnderpassTapL[K]  = FMath::Clamp(FMath::RoundToInt(UnderpassMsL[K]  * 0.001f * Rate), 1, ReflectSize - 2);
+        UnderpassTapR[K]  = FMath::Clamp(FMath::RoundToInt(UnderpassMsR[K]  * 0.001f * Rate), 1, ReflectSize - 2);
     }
 
     for (int32 B = 0; B < TourSound::NumAudioBuses; ++B)
@@ -199,6 +208,20 @@ void FAudioMixerGraph::Reset()
     FMemory::Memzero(Reflect, sizeof(Reflect));
     ReflectCursor = 0;
     RefLpL = RefLpR = 0.f;
+    RefFbLp = 0.f;
+    ActiveSpatialZone = TourSound::ESpatialZoneKind::Open;
+    SpatialWallDistM = 100.f;
+    SpatialWallPan = 0.f;
+    SpatialWallMaxDistM = TourSound::WallSlapbackMaxDistM;
+    SpatialWallReflScale = 1.f;
+    SpatialUnderpassBoost = 0.f;
+    SpatialHoodAmt = 0.f;
+    WallSlapSmoothL = WallSlapSmoothR = 0.f;
+    WallDelaySamplesSmooth = 288.f;
+    GrandstandBlendSmooth = 0.f;
+    UnderpassBlendSmooth = 0.f;
+    ZoneFeedbackSmooth = 0.f;
+    bReflectDirty = false;
     EgoLowMidBand.Reset();
     RivalMudBandL.Reset();
     RivalMudBandR.Reset();
@@ -254,6 +277,18 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
         Strips[B].bMuted = (MuteMask & Bit) != 0;
         Strips[B].bSolo = (SoloMask & Bit) != 0;
     }
+
+    // Audio 1.1: Capture read-only spatial zone parameters for multi-zone AmbienceReverbBus processing.
+    ActiveSpatialZone = SmoothedState.SpatialZone;
+    SpatialWallDistM = FMath::IsFinite(SmoothedState.WallDistanceM) ? FMath::Clamp(SmoothedState.WallDistanceM, 0.25f, 100.f) : 100.f;
+    SpatialWallPan = FMath::IsFinite(SmoothedState.WallPan) ? FMath::Clamp(SmoothedState.WallPan, -1.f, 1.f) : 0.f;
+    SpatialWallMaxDistM = FMath::IsFinite(SmoothedState.WallMaxDistM)
+        ? FMath::Clamp(SmoothedState.WallMaxDistM, TourSound::WallSlapbackMaxDistM, 12.0f) : TourSound::WallSlapbackMaxDistM;
+    SpatialWallReflScale = FMath::IsFinite(SmoothedState.WallReflScale) ? FMath::Clamp(SmoothedState.WallReflScale, 0.25f, 2.0f) : 1.f;
+    SpatialUnderpassBoost = FMath::Clamp(
+        FMath::IsFinite(SmoothedState.UnderpassReverbBoost) ? SmoothedState.UnderpassReverbBoost : 0.f,
+        0.f, TourSound::UnderpassReverbBoostMax);
+    SpatialHoodAmt = Unit(SmoothedState.Hood);
 }
 
 void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo, float VehicleLpfAlpha)
@@ -311,26 +346,155 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     Bus(EAudioBus::ImpactsAndScrapes).ProcessSubBlock(N, Rate, ReverbSendBuf);
     Bus(EAudioBus::AeroWind).ProcessSubBlock(N, Rate, ReverbSendBuf);
 
-    // 4) Consolidated shared early-reflection AmbienceReverbBus: single 4096-sample ring buffer
-    //    replacing the 3 copy-pasted GT3/EV/Rival reflection delay lines.
+    // 4) Audio 1.1 Consolidated Multi-Zone Spatial Track Reflections (AmbienceReverbBus):
+    //    Single 4096-sample zero-alloc ring supporting Open track, Armco/Concrete wall directional
+    //    slapback, Grandstand covered terrace taps (22-72 ms), and Underpass/Bridge bilateral concrete
+    //    tunnel resonance. Exact legacy 4-tap Open parity & exact 0.0 bypass when ReverbSendBuf is silent!
     FAudioBusStrip& AmbStrip = Bus(EAudioBus::AmbienceReverbBus);
-    constexpr int32 Mask = ReflectSize - 1;
-    for (int32 I = 0; I < N; ++I)
     {
-        Reflect[ReflectCursor] = ReverbSendBuf[I];
-        const float WetL = 0.13f * Reflect[(ReflectCursor - TapL[0]) & Mask]
-                         + 0.10f * Reflect[(ReflectCursor - TapL[1]) & Mask]
-                         + 0.07f * Reflect[(ReflectCursor - TapL[2]) & Mask]
-                         + 0.05f * Reflect[(ReflectCursor - TapL[3]) & Mask];
-        const float WetR = 0.12f * Reflect[(ReflectCursor - TapR[0]) & Mask]
-                         + 0.10f * Reflect[(ReflectCursor - TapR[1]) & Mask]
-                         + 0.07f * Reflect[(ReflectCursor - TapR[2]) & Mask]
-                         + 0.05f * Reflect[(ReflectCursor - TapR[3]) & Mask];
-        ReflectCursor = (ReflectCursor + 1) & Mask;
-        RefLpL += RefCoef * (WetL - RefLpL);
-        RefLpR += RefCoef * (WetR - RefLpR);
-        AmbStrip.BufL[I] += RefLpL;
-        AmbStrip.BufR[I] += RefLpR;
+        bool bHasReverbInput = false;
+        for (int32 I = 0; I < N; ++I)
+        {
+            if (FMath::Abs(ReverbSendBuf[I]) > 1e-7f) { bHasReverbInput = true; break; }
+        }
+        if (bHasReverbInput) bReflectDirty = true;
+
+        if (bReflectDirty)
+        {
+            using TourSound::ESpatialZoneKind;
+            const float SubDt = float(N) / Rate;
+            const float ZoneSmooth = 1.f - FMath::Exp(-SubDt * 22.f);
+
+            const bool bIsUnderpass = (ActiveSpatialZone == ESpatialZoneKind::UnderpassBridge)
+                || (SpatialUnderpassBoost >= 0.14f);
+            const bool bIsGrandstand = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::Grandstand);
+            const bool bIsConcreteWall = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::ConcreteWall);
+            const bool bIsArmcoWall = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::ArmcoBarrier);
+            const bool bNearWall = (SpatialWallDistM < SpatialWallMaxDistM);
+
+            float TargetWallL = 0.f, TargetWallR = 0.f;
+            if (bNearWall || bIsConcreteWall || bIsArmcoWall)
+            {
+                const float Prox = Unit(1.f - SpatialWallDistM / FMath::Max(SpatialWallMaxDistM, 1.f));
+                const float ProxCurve = (SpatialWallMaxDistM > TourSound::WallSlapbackMaxDistM + 0.01f)
+                    ? FMath::Pow(Prox, 1.25f) : (Prox * Prox);
+                const float BaseWallGain = ProxCurve * 0.52f * SpatialWallReflScale * FMath::Lerp(1.0f, 0.68f, SpatialHoodAmt);
+                const float Theta = (SpatialWallPan * 0.78f + 1.f) * 0.25f * UE_PI;
+                TargetWallL = BaseWallGain * FMath::Cos(Theta) * 1.41421356f;
+                TargetWallR = BaseWallGain * FMath::Sin(Theta) * 1.41421356f;
+
+                const float TargetDelayMs = FMath::Clamp((2.f * SpatialWallDistM / 343.f) * 1000.f,
+                    TourSound::WallSlapbackMinDelayMs, TourSound::WallSlapbackExtendedMaxDelayMs);
+                const float TargetDelaySmp = FMath::Clamp(TargetDelayMs * 0.001f * Rate, 48.f, float(ReflectSize - 8));
+                WallDelaySamplesSmooth += ZoneSmooth * (TargetDelaySmp - WallDelaySamplesSmooth);
+            }
+
+            const float TargetGrandstand = bIsGrandstand ? 1.f : 0.f;
+            const float TargetUnderpass  = bIsUnderpass ? 1.f : FMath::Clamp(SpatialUnderpassBoost / FMath::Max(TourSound::UnderpassReverbBoostMax, 0.05f), 0.f, 1.f);
+            // Strictly 0.0 feedback in Open mode (preserves Close/Hood/Far dry-tail parity!), gentle damped feedback in enclosed zones.
+            const float TargetFeedback = bIsUnderpass ? 0.28f
+                : (bIsGrandstand ? 0.14f
+                : (bIsConcreteWall ? 0.08f : 0.f));
+
+            WallSlapSmoothL       += ZoneSmooth * (TargetWallL - WallSlapSmoothL);
+            WallSlapSmoothR       += ZoneSmooth * (TargetWallR - WallSlapSmoothR);
+            GrandstandBlendSmooth += ZoneSmooth * (TargetGrandstand - GrandstandBlendSmooth);
+            UnderpassBlendSmooth  += ZoneSmooth * (TargetUnderpass  - UnderpassBlendSmooth);
+            ZoneFeedbackSmooth    += ZoneSmooth * (TargetFeedback   - ZoneFeedbackSmooth);
+
+            // Zone-specific air/surface absorption cutoff (Open=4200 Hz, Armco=5400 Hz, Concrete=3100 Hz, Grandstand=2600 Hz, Underpass=2100 Hz).
+            const float ZoneCutoffHz = bIsUnderpass ? 2100.f
+                : (bIsGrandstand ? 2600.f
+                : (bIsConcreteWall ? 3100.f
+                : (bIsArmcoWall ? 5400.f : 4200.f)));
+            const float ActiveRefCoef = (ActiveSpatialZone == ESpatialZoneKind::Open && !bIsUnderpass && !bNearWall)
+                ? RefCoef
+                : (1.f - FMath::Exp(-2.f * UE_PI * ZoneCutoffHz / Rate));
+
+            const bool bUseWallSlap   = (WallSlapSmoothL > 1e-4f || WallSlapSmoothR > 1e-4f);
+            const bool bUseGrandstand = (GrandstandBlendSmooth > 1e-3f);
+            const bool bUseUnderpass  = (UnderpassBlendSmooth > 1e-3f);
+            const bool bUseFeedback   = (ZoneFeedbackSmooth > 1e-4f);
+            const int32 WallTap = FMath::Clamp(FMath::RoundToInt(WallDelaySamplesSmooth), 48, ReflectSize - 2);
+            const float GsPanBiasL = 1.f - 0.28f * SpatialWallPan;
+            const float GsPanBiasR = 1.f + 0.28f * SpatialWallPan;
+
+            constexpr int32 Mask = ReflectSize - 1;
+            float BlockEnergy = 0.f;
+            for (int32 I = 0; I < N; ++I)
+            {
+                float InSample = ReverbSendBuf[I];
+                if (bUseFeedback)
+                {
+                    const float FbTap = 0.5f * (Reflect[(ReflectCursor - UnderpassTapL[3]) & Mask]
+                                              + Reflect[(ReflectCursor - UnderpassTapR[3]) & Mask]);
+                    RefFbLp += RefFbLpCoef * (FbTap - RefFbLp);
+                    InSample = FastTanh(InSample + RefFbLp * ZoneFeedbackSmooth);
+                }
+                Reflect[ReflectCursor] = InSample;
+
+                // Base open-track 4-tap early reflections (exact legacy weights for Open mode).
+                float WetL = 0.13f * Reflect[(ReflectCursor - TapL[0]) & Mask]
+                           + 0.10f * Reflect[(ReflectCursor - TapL[1]) & Mask]
+                           + 0.07f * Reflect[(ReflectCursor - TapL[2]) & Mask]
+                           + 0.05f * Reflect[(ReflectCursor - TapL[3]) & Mask];
+                float WetR = 0.12f * Reflect[(ReflectCursor - TapR[0]) & Mask]
+                           + 0.10f * Reflect[(ReflectCursor - TapR[1]) & Mask]
+                           + 0.07f * Reflect[(ReflectCursor - TapR[2]) & Mask]
+                           + 0.05f * Reflect[(ReflectCursor - TapR[3]) & Mask];
+
+                // Directional Armco / Concrete barrier slapback tap.
+                if (bUseWallSlap)
+                {
+                    const float Slap = Reflect[(ReflectCursor - WallTap) & Mask];
+                    WetL += Slap * WallSlapSmoothL;
+                    WetR += Slap * WallSlapSmoothR;
+                }
+
+                // Broad Grandstand canopy & spectator terrace multi-tap reflection (22-72 ms).
+                if (bUseGrandstand)
+                {
+                    const float GsL = (0.20f * Reflect[(ReflectCursor - GrandstandTapL[0]) & Mask]
+                                     + 0.16f * Reflect[(ReflectCursor - GrandstandTapL[1]) & Mask]
+                                     + 0.12f * Reflect[(ReflectCursor - GrandstandTapL[2]) & Mask]
+                                     + 0.09f * Reflect[(ReflectCursor - GrandstandTapL[3]) & Mask]) * GsPanBiasL;
+                    const float GsR = (0.20f * Reflect[(ReflectCursor - GrandstandTapR[0]) & Mask]
+                                     + 0.16f * Reflect[(ReflectCursor - GrandstandTapR[1]) & Mask]
+                                     + 0.12f * Reflect[(ReflectCursor - GrandstandTapR[2]) & Mask]
+                                     + 0.09f * Reflect[(ReflectCursor - GrandstandTapR[3]) & Mask]) * GsPanBiasR;
+                    WetL += GsL * GrandstandBlendSmooth;
+                    WetR += GsR * GrandstandBlendSmooth;
+                }
+
+                // Bilateral Concrete Underpass / Bridge dense early reflections (7.8-42.8 ms).
+                if (bUseUnderpass)
+                {
+                    const float UpL = 0.28f * Reflect[(ReflectCursor - UnderpassTapL[0]) & Mask]
+                                    + 0.22f * Reflect[(ReflectCursor - UnderpassTapL[1]) & Mask]
+                                    + 0.16f * Reflect[(ReflectCursor - UnderpassTapL[2]) & Mask]
+                                    + 0.13f * Reflect[(ReflectCursor - UnderpassTapL[3]) & Mask];
+                    const float UpR = 0.28f * Reflect[(ReflectCursor - UnderpassTapR[0]) & Mask]
+                                    + 0.22f * Reflect[(ReflectCursor - UnderpassTapR[1]) & Mask]
+                                    + 0.16f * Reflect[(ReflectCursor - UnderpassTapR[2]) & Mask]
+                                    + 0.13f * Reflect[(ReflectCursor - UnderpassTapR[3]) & Mask];
+                    WetL += UpL * UnderpassBlendSmooth;
+                    WetR += UpR * UnderpassBlendSmooth;
+                }
+
+                ReflectCursor = (ReflectCursor + 1) & Mask;
+                RefLpL += ActiveRefCoef * (WetL - RefLpL);
+                RefLpR += ActiveRefCoef * (WetR - RefLpR);
+                AmbStrip.BufL[I] += RefLpL;
+                AmbStrip.BufR[I] += RefLpR;
+                BlockEnergy += FMath::Abs(RefLpL) + FMath::Abs(RefLpR);
+            }
+
+            if (!bHasReverbInput && BlockEnergy < 1e-6f && FMath::Abs(RefFbLp) < 1e-6f)
+            {
+                bReflectDirty = false;
+                RefLpL = RefLpR = RefFbLp = 0.f;
+            }
+        }
     }
     AmbStrip.ProcessSubBlock(N, Rate, nullptr);
 

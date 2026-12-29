@@ -90,13 +90,35 @@ private:
     FAudioBusStrip Strips[TourSound::NumAudioBuses];
     float ReverbSendBuf[TourSound::SubBlockMax] = {};
 
-    // Single consolidated open-track early-reflection reverb buffer (AmbienceReverbBus).
+    // Single consolidated multi-zone early-reflection & spatial ambience processor (AmbienceReverbBus, 0 heap alloc).
     float Reflect[ReflectSize] = {};
     int32 ReflectCursor = 0;
     float RefLpL = 0.f, RefLpR = 0.f;
+    float RefFbLp = 0.f;
     float RefCoef = 0.f;
+    float RefFbLpCoef = 0.f;
     int32 TapL[4] = {629, 1042, 1603, 2266};
     int32 TapR[4] = {763, 1214, 1766, 2453};
+    int32 GrandstandTapL[4] = {1075, 1670, 2381, 3230};
+    int32 GrandstandTapR[4] = {1205, 1834, 2563, 3446};
+    int32 UnderpassTapL[4]  = {374, 686, 1195, 1882};
+    int32 UnderpassTapR[4]  = {437, 792, 1325, 2054};
+
+    // Audio 1.1 multi-zone reflection state (Armco/Concrete wall slapback, Grandstand terrace, Underpass tunnel).
+    TourSound::ESpatialZoneKind ActiveSpatialZone = TourSound::ESpatialZoneKind::Open;
+    float SpatialWallDistM = 100.f;
+    float SpatialWallPan = 0.f;
+    float SpatialWallMaxDistM = TourSound::WallSlapbackMaxDistM;
+    float SpatialWallReflScale = 1.f;
+    float SpatialUnderpassBoost = 0.f;
+    float SpatialHoodAmt = 0.f;
+    float WallSlapSmoothL = 0.f;
+    float WallSlapSmoothR = 0.f;
+    float WallDelaySamplesSmooth = 288.f;
+    float GrandstandBlendSmooth = 0.f;
+    float UnderpassBlendSmooth = 0.f;
+    float ZoneFeedbackSmooth = 0.f;
+    bool bReflectDirty = false;
 
     // 2-band ego-low-mid-driven mud carve (~220 Hz peaking dip up to -4.5 dB on RivalPowertrain).
     TourSound::FBand EgoLowMidBand;

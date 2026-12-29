@@ -66,6 +66,11 @@ void FVoice::FRivalVoice::Reset()
     SprayHpLp = 0.f;
     LastSprayHz = 0.f;
     SprayRng.Reset(0x6d2b79f5u);
+    WhooshBp.Reset();
+    WhooshEnv = 0.f;
+    WhooshBowLp = 0.f;
+    LastWhooshHz = 0.f;
+    PrevFrontDot = 0.f;
     LastTarget = {};
 }
 
@@ -130,6 +135,7 @@ void FVoice::FRivalVoice::BindNewCar(const FRivalFrame& Target, bool bInHeroTier
     DistanceM = FMath::Max(FMath::IsFinite(Target.DistanceM) ? Target.DistanceM : 100.f, 0.5f);
     Pan = FMath::Clamp(FMath::IsFinite(Target.Pan) ? Target.Pan : 0.f, -1.f, 1.f);
     FrontDot = FMath::Clamp(FMath::IsFinite(Target.FrontDot) ? Target.FrontDot : 0.f, -1.f, 1.f);
+    PrevFrontDot = FrontDot;
     ExhaustDot = FMath::Clamp(FMath::IsFinite(Target.ExhaustDot) ? Target.ExhaustDot : 0.f, -1.f, 1.f);
     Doppler = FSpatializer::ComputeDopplerRatio(Target.RadialVelMps);
     UnderpassBoost = FMath::Clamp(FMath::IsFinite(Target.UnderpassBoost) ? Target.UnderpassBoost : 0.f, 0.f, UnderpassReverbBoostMax);
@@ -168,6 +174,7 @@ void FVoice::FRivalVoice::SnapForTvCut(const FRivalFrame& Target)
     DistanceM = FMath::Max(FMath::IsFinite(Target.DistanceM) ? Target.DistanceM : 100.f, 0.5f);
     Pan = FMath::Clamp(FMath::IsFinite(Target.Pan) ? Target.Pan : 0.f, -1.f, 1.f);
     FrontDot = FMath::Clamp(FMath::IsFinite(Target.FrontDot) ? Target.FrontDot : 0.f, -1.f, 1.f);
+    PrevFrontDot = FrontDot;
     ExhaustDot = FMath::Clamp(FMath::IsFinite(Target.ExhaustDot) ? Target.ExhaustDot : 0.f, -1.f, 1.f);
     Doppler = FSpatializer::ComputeDopplerRatio(Target.RadialVelMps);
     UnderpassBoost = FMath::Clamp(FMath::IsFinite(Target.UnderpassBoost) ? Target.UnderpassBoost : 0.f, 0.f, UnderpassReverbBoostMax);
@@ -180,6 +187,11 @@ void FVoice::FRivalVoice::SnapForTvCut(const FRivalFrame& Target)
     SprayBp.Reset();
     SprayHpLp = 0.f;
     LastSprayHz = 0.f;
+    WhooshBp.Reset();
+    WhooshEnv = 0.f;
+    WhooshBowLp = 0.f;
+    LastWhooshHz = 0.f;
+    PrevFrontDot = FrontDot;
     WetSpray = Unit(FMath::IsFinite(Target.WetSpray) ? Target.WetSpray : 0.f);
     PuddleDepthMm = FMath::Clamp(FMath::IsFinite(Target.PuddleDepthMm) ? Target.PuddleDepthMm : 0.f, 0.f, 15.f);
     PrevPuddleDepthMm = PuddleDepthMm;
@@ -280,6 +292,7 @@ void FVoice::UpdateRivalSlots(const FFrame& Target)
 void FVoice::RenderRivalSubBlock(int32 Count)
 {
     FAudioBusStrip& RivalBus = Mixer.Bus(EAudioBus::RivalPowertrain);
+    FAudioBusStrip& AeroBus  = Mixer.Bus(EAudioBus::AeroWind);
     float* OutL = RivalBus.BufL;
     float* OutR = RivalBus.BufR;
     float* RevSendBuf = Mixer.GetReverbSendBuffer();
@@ -1072,6 +1085,57 @@ void FVoice::RenderRivalSubBlock(int32 Count)
                     OutL[I] += ItdL * GainL;
                     OutR[I] += ItdR * GainR;
                     RevSendBuf[I] += Filt * RefGain;
+                }
+            }
+
+            // Audio 1.1: Multi-Car Aero Bypass Whoosh (close high-speed rival pass-by air displacement).
+            // Routed cleanly to AeroWind bus so it never triggers or muddies RivalPowertrain 220 Hz mud-carve!
+            // Zero extra cycles when DistanceM >= 14.0 m or relative passing speed < 10.0 m/s!
+            {
+                const float PassSpeedMps = FMath::Max(FMath::Abs(Closing), FMath::Abs(RV.SpeedKph - State.SpeedKph) * (1.f / 3.6f));
+                const float SpeedGate = FMath::SmoothStep(10.f, 36.f, PassSpeedMps);
+                float TargetWhoosh = 0.f;
+                if (RV.DistanceM < 14.f && SpeedGate > 0.001f)
+                {
+                    const float DistFade = 1.f - FMath::SmoothStep(9.5f, 14.f, RV.DistanceM);
+                    const float DistFalloff = DistFade / (1.f + (RV.DistanceM / 3.6f) * (RV.DistanceM / 3.6f));
+                    const float AbeamPeak = 0.42f + 0.58f * (1.f - RV.FrontDot * RV.FrontDot);
+                    const float TransitBoost = 1.f + 0.35f * FMath::Clamp(FMath::Abs(RV.FrontDot - RV.PrevFrontDot) / FMath::Max(SubDt * 4.f, 0.005f), 0.f, 1.f);
+                    TargetWhoosh = SpeedGate * DistFalloff * AbeamPeak * TransitBoost * RV.SlotEnv * FMath::Lerp(1.0f, 0.72f, HoodTrim);
+                }
+                RV.PrevFrontDot = RV.FrontDot;
+
+                const float WhooshAtk = 1.f - FMath::Exp(-SubDt / 0.018f);
+                const float WhooshRel = 1.f - FMath::Exp(-SubDt / 0.110f);
+                RV.WhooshEnv += ((TargetWhoosh > RV.WhooshEnv) ? WhooshAtk : WhooshRel) * (TargetWhoosh - RV.WhooshEnv);
+                if (RV.WhooshEnv < 0.0005f && TargetWhoosh <= 0.f)
+                {
+                    RV.WhooshEnv = 0.f;
+                }
+                else if (RV.WhooshEnv > 0.0015f)
+                {
+                    const float WhooshHz = FMath::Clamp((250.f + 170.f * FMath::Clamp(PassSpeedMps / 40.f, 0.f, 1.3f))
+                        * RV.Doppler * (1.f - 0.18f * RV.FrontDot), 120.f, 780.f);
+                    if (FMath::Abs(WhooshHz - RV.LastWhooshHz) > 12.f || RV.LastWhooshHz <= 0.f)
+                    {
+                        RV.WhooshBp.Tune(Rate, WhooshHz, 0.92f);
+                        RV.LastWhooshHz = WhooshHz;
+                    }
+                    const float BowLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 165.f * Dt);
+                    const float Theta = (RV.Pan * 0.88f + 1.f) * 0.25f * UE_PI;
+                    const float WhooshGain = FMath::Min(RV.WhooshEnv, 1.25f) * 0.95f;
+                    const float WG_L = WhooshGain * FMath::Cos(Theta) * 1.41421356f;
+                    const float WG_R = WhooshGain * FMath::Sin(Theta) * 1.41421356f;
+                    const float BowShare = 0.72f * (1.f - 0.55f * FMath::Abs(RV.FrontDot));
+                    for (int32 I = 0; I < Count; ++I)
+                    {
+                        const float Nz = RV.SprayRng.NextSigned();
+                        RV.WhooshBowLp += BowLpCoef * (Nz - RV.WhooshBowLp);
+                        const float WakeAir = RV.WhooshBp.Tick(Nz) * 1.25f;
+                        const float Sig = FastTanh((WakeAir + RV.WhooshBowLp * 2.8f * BowShare) * 1.20f);
+                        AeroBus.BufL[I] += Sig * WG_L;
+                        AeroBus.BufR[I] += Sig * WG_R;
+                    }
                 }
             }
         }

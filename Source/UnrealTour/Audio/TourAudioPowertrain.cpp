@@ -712,7 +712,37 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float MechPerspGain = FMath::Lerp(0.85f, 1.58f, HoodAmt) * (1.f - 0.55f * Unit(State.Far));
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
-    EgoBus.ReverbSend = GetReflectWet() * FarRoll;
+    float EgoZoneRevBoost = 0.f;
+    if (State.SpatialZone == ESpatialZoneKind::Grandstand)
+    {
+        EgoZoneRevBoost = 0.18f * FMath::Lerp(1.0f, 0.45f, HoodAmt);
+    }
+    else if (State.SpatialZone == ESpatialZoneKind::ConcreteWall || State.SpatialZone == ESpatialZoneKind::ArmcoBarrier)
+    {
+        const float Prox = Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f));
+        EgoZoneRevBoost = Prox * 0.16f * State.WallReflScale * FMath::Lerp(1.0f, 0.45f, HoodAmt);
+    }
+    else if (State.WallDistanceM < State.WallMaxDistM)
+    {
+        const float Prox = Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f));
+        EgoZoneRevBoost = Prox * 0.14f * State.WallReflScale * FMath::Lerp(1.0f, 0.45f, HoodAmt);
+    }
+    EgoBus.ReverbSend = FMath::Clamp((GetReflectWet() + EgoZoneRevBoost) * FarRoll, 0.f, 0.85f);
+
+    // Audio 1.1: Route exhaust backfire detonations / shift cracks cleanly into AmbienceReverbBus
+    // inside reflective track zones (walls, grandstands, underpasses) so pops echo off structures!
+    float BackfireSpatialSend = 0.f;
+    if (bHasPreExh && (State.SpatialZone != ESpatialZoneKind::Open || State.WallDistanceM < State.WallMaxDistM || State.UnderpassReverbBoost > 1e-4f))
+    {
+        const float WallProx = (State.WallDistanceM < State.WallMaxDistM)
+            ? Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f)) : 0.f;
+        const float ZoneAmt = (State.SpatialZone == ESpatialZoneKind::UnderpassBridge) ? 0.92f
+            : ((State.SpatialZone == ESpatialZoneKind::Grandstand) ? 0.72f
+            : FMath::Max(WallProx * 0.78f * State.WallReflScale, State.UnderpassReverbBoost * 2.4f));
+        BackfireSpatialSend = FMath::Clamp(ZoneAmt * FMath::Lerp(1.0f, 0.72f, HoodAmt), 0.f, 0.95f)
+            * (EgoBus.bMuted ? 0.f : FMath::Max(EgoBus.Fader, 0.f));
+    }
+    float* RevSendBuf = (BackfireSpatialSend > 1e-4f) ? Mixer.GetReverbSendBuffer() : nullptr;
 
     const bool bUseHood = (HoodAmt > 0.001f);
     const bool bUseTurbo = (TurboSample != nullptr && TurboGain > 0.001f);
@@ -932,8 +962,14 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         // Formants -> ExhaustLp -> CabinLp / RearExhaustHoodAtten -> FirConvolver -> WallSlapback!
         if (bHasPreExh)
         {
-            EngL += PreExhL[I] * PreExhMakeup;
-            EngR += PreExhR[I] * PreExhMakeup;
+            const float BfL = PreExhL[I] * PreExhMakeup;
+            const float BfR = PreExhR[I] * PreExhMakeup;
+            EngL += BfL;
+            EngR += BfR;
+            if (RevSendBuf)
+            {
+                RevSendBuf[I] += 0.5f * (BfL + BfR) * BackfireSpatialSend;
+            }
         }
 
         // Stationary gentle physical cavity formant bank (<= +/-7 dB) + boost-coupled HF LP.

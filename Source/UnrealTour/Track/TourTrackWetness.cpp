@@ -641,12 +641,18 @@ void PopulateBatchFrenetUV2(
     }
 }
 
+FTourTrackWetnessSim::~FTourTrackWetnessSim()
+{
+    FlushAsyncStep();
+}
+
 void FTourTrackWetnessSim::Initialize(
     TourTrackRegistry::ETourCircuitId InCircuitId,
     const TourCircuit::FTourCircuitSurvey& Survey,
     UObject* TextureOuter)
 {
     using namespace WetnessSimConstants;
+    FlushAsyncStep();
     CircuitId = InCircuitId;
     TrackLengthM = Survey.LengthCm * CmToMeters;
     NominalHalfWidthM = FMath::Max(MinHalfWidthM, Survey.NominalHalfWidthCm * CmToMeters);
@@ -656,6 +662,7 @@ void FTourTrackWetnessSim::Initialize(
     GpuUploadCount = 0;
     GpuUploadBytes = 0;
     UploadRingOverflowAllocCount = 0;
+    AsyncStepCount = 0;
     MeanSurfaceWetness = 0.0f;
     MeanWaterDepthMm = 0.0f;
     PeakWaterDepthMm = 0.0f;
@@ -669,6 +676,7 @@ void FTourTrackWetnessSim::Initialize(
     MicroWetness.SetNumZeroed(GridTexelCount);
     DryLineClear.SetNumZeroed(GridTexelCount);
     SortedPassesScratch.Reserve(InitialPassesReserveCount);
+    AsyncPassesCopy.Reserve(InitialPassesReserveCount);
 
     for (int32 Slot = 0; Slot < SnapshotPoolSize; ++Slot)
     {
@@ -810,6 +818,7 @@ void FTourTrackWetnessSim::CreateTransientWetnessTexture(UObject* TextureOuter)
 
 void FTourTrackWetnessSim::ResetToDry()
 {
+    FlushAsyncStep();
     if (!bInitialized)
     {
         return;
@@ -834,6 +843,7 @@ void FTourTrackWetnessSim::SeedUniformWetness(
     const FWeatherEnvState& Env)
 {
     using namespace WetnessSimConstants;
+    FlushAsyncStep();
     if (!bInitialized)
     {
         return;
@@ -878,6 +888,7 @@ void FTourTrackWetnessSim::SeedRealisticRainWetness(
     const FWeatherEnvState& Env)
 {
     using namespace WetnessSimConstants;
+    FlushAsyncStep();
     if (!bInitialized)
     {
         return;
@@ -944,12 +955,38 @@ void FTourTrackWetnessSim::SeedRealisticRainWetness(
     PublishSnapshot(CurrentEnv, /*bUploadTexture=*/CurrentEnv.bWetActive != 0);
 }
 
+bool FTourTrackWetnessSim::WillStepOnDelta(float DeltaSeconds) const
+{
+    using namespace WetnessSimConstants;
+    if (!bInitialized)
+    {
+        return false;
+    }
+    const float ClampedDt = FMath::Clamp(DeltaSeconds, 0.0f, MaxTickDeltaSeconds);
+    return (StepAccumulatorS + ClampedDt + FixedStepEpsilonS) >= FixedStepS;
+}
+
+bool FTourTrackWetnessSim::WillStepOnDelta(float DeltaSeconds, const FWeatherEnvState& Env) const
+{
+    using namespace WetnessSimConstants;
+    if (!bInitialized)
+    {
+        return false;
+    }
+    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
+    {
+        return false;
+    }
+    return WillStepOnDelta(DeltaSeconds);
+}
+
 void FTourTrackWetnessSim::Tick(
     float DeltaSeconds,
     const FWeatherEnvState& Env,
     TArrayView<const FWheelTrackPass> WheelPasses)
 {
     using namespace WetnessSimConstants;
+    FlushAsyncStep();
     if (!bInitialized)
     {
         return;
@@ -974,6 +1011,165 @@ void FTourTrackWetnessSim::Tick(
         StepFixed20Hz(Env, (SubSteps == 0) ? WheelPasses : TArrayView<const FWheelTrackPass>());
         ++SubSteps;
     }
+}
+
+void FTourTrackWetnessSim::TickAsync(
+    float DeltaSeconds,
+    const FWeatherEnvState& Env,
+    TArrayView<const FWheelTrackPass> WheelPasses)
+{
+    using namespace WetnessSimConstants;
+    if (!bInitialized)
+    {
+        return;
+    }
+
+    HarvestAsyncStep(/*bBlockUntilComplete=*/false);
+
+    if (!bAsyncStepInFlight && Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
+    {
+        CurrentEnv = Env;
+        CurrentEnv.bWetActive = 0;
+        StepAccumulatorS = 0.0f;
+        return;
+    }
+
+    const float ClampedDt = FMath::Clamp(DeltaSeconds, 0.0f, MaxTickDeltaSeconds);
+    const float MaxBacklogS = FixedStepS * static_cast<float>(MaxAsyncPendingSubsteps);
+    StepAccumulatorS = FMath::Min(StepAccumulatorS + ClampedDt, MaxBacklogS);
+
+    if (!bAsyncStepInFlight && (StepAccumulatorS + FixedStepEpsilonS >= FixedStepS))
+    {
+        StepAccumulatorS = FMath::Max(0.0f, StepAccumulatorS - FixedStepS);
+        TryBeginAsyncStepFixed20Hz(Env, WheelPasses);
+    }
+}
+
+bool FTourTrackWetnessSim::TryBeginAsyncStepFixed20Hz(
+    const FWeatherEnvState& Env,
+    TArrayView<const FWheelTrackPass> WheelPasses)
+{
+    using namespace WetnessSimConstants;
+    if (!bInitialized)
+    {
+        return false;
+    }
+
+    HarvestAsyncStep(/*bBlockUntilComplete=*/false);
+    if (bAsyncStepInFlight)
+    {
+        return false;
+    }
+
+    // Strict zero-cost dry fast-path: 0 background tasks & 0 GPU uploads when completely dry.
+    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
+    {
+        CurrentEnv = Env;
+        CurrentEnv.bWetActive = 0;
+        return false;
+    }
+
+    TSharedPtr<FTourWetnessSnapshot> Target = AcquireSnapshotSlot();
+    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> UploadSlot = AcquireUploadRingSlot();
+
+    AsyncPassesCopy.Reset();
+    if (!WheelPasses.IsEmpty())
+    {
+        AsyncPassesCopy.Append(WheelPasses.GetData(), WheelPasses.Num());
+    }
+
+    PendingAsyncCompletion = FAsyncStepCompletion{};
+    bAsyncStepInFlight = true;
+    bAsyncStepReady.store(false, std::memory_order_release);
+
+    AsyncStepFuture = Async(EAsyncExecution::ThreadPool, [this, Env, Target, UploadSlot]()
+    {
+        const FPdeStepResult StepRes = ExecutePdeStepIntoSnapshot</*bUseFastCbrt=*/true>(
+            Env,
+            MakeArrayView(AsyncPassesCopy),
+            Target->PackedRGBA8.GetData(),
+            /*bParallel=*/true);
+
+        bool bTransposed = false;
+        if (StepRes.ResolvedEnv.bWetActive != 0 && UploadSlot.IsValid())
+        {
+            TransposeSnapshotTiled(
+                Target->PackedRGBA8.GetData(),
+                UploadSlot->TransposedPixels.GetData(),
+                /*bParallel=*/true);
+            bTransposed = true;
+        }
+
+        PendingAsyncCompletion.TargetSnapshot = Target;
+        PendingAsyncCompletion.TransposedSlot = UploadSlot;
+        PendingAsyncCompletion.StepResult = StepRes;
+        PendingAsyncCompletion.bTransposedValid = bTransposed;
+        bAsyncStepReady.store(true, std::memory_order_release);
+    });
+    return true;
+}
+
+bool FTourTrackWetnessSim::HarvestAsyncStep(bool bBlockUntilComplete)
+{
+    if (!bAsyncStepInFlight)
+    {
+        return false;
+    }
+    if (!bBlockUntilComplete && !bAsyncStepReady.load(std::memory_order_acquire))
+    {
+        return false;
+    }
+
+    if (AsyncStepFuture.IsValid())
+    {
+        AsyncStepFuture.Wait();
+        AsyncStepFuture = TFuture<void>();
+    }
+
+    const FPdeStepResult& Res = PendingAsyncCompletion.StepResult;
+    MeanSurfaceWetness = Res.MeanWet;
+    MeanWaterDepthMm = Res.MeanDepth;
+    PeakWaterDepthMm = Res.PeakDepth;
+    bHasAnyMoisture = Res.bHasMoisture;
+    CurrentEnv = Res.ResolvedEnv;
+
+    ++Generation;
+    ++AsyncStepCount;
+    TSharedPtr<FTourWetnessSnapshot> Target = MoveTemp(PendingAsyncCompletion.TargetSnapshot);
+    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> UploadSlot = MoveTemp(PendingAsyncCompletion.TransposedSlot);
+    const bool bTransposedValid = PendingAsyncCompletion.bTransposedValid;
+
+    PendingAsyncCompletion = FAsyncStepCompletion{};
+    bAsyncStepInFlight = false;
+    bAsyncStepReady.store(false, std::memory_order_release);
+
+    if (Target.IsValid())
+    {
+        Target->Generation = Generation;
+        Target->TrackLengthM = TrackLengthM;
+        Target->Env = CurrentEnv;
+        Target->StaticField = StaticField;
+        ActiveSnapshot = Target;
+
+        if (CurrentEnv.bWetActive != 0 && Generation != LastUploadedGeneration)
+        {
+            if (bTransposedValid && UploadSlot.IsValid())
+            {
+                SubmitTransposedSlotToGpuTexture(UploadSlot, CurrentEnv);
+            }
+            else
+            {
+                UploadSnapshotToGpuTexture(*Target, /*bParallelTranspose=*/true);
+            }
+            LastUploadedGeneration = Generation;
+        }
+    }
+    return true;
+}
+
+void FTourTrackWetnessSim::FlushAsyncStep()
+{
+    HarvestAsyncStep(/*bBlockUntilComplete=*/true);
 }
 
 void FTourTrackWetnessSim::ApplySweptTirePasses(
@@ -1129,25 +1325,13 @@ void FTourTrackWetnessSim::StepFixed20HzSerialReference(
 }
 
 template <bool bUseFastCbrt>
-void FTourTrackWetnessSim::StepFixed20HzImpl(
+FTourTrackWetnessSim::FPdeStepResult FTourTrackWetnessSim::ExecutePdeStepIntoSnapshot(
     const FWeatherEnvState& Env,
     TArrayView<const FWheelTrackPass> WheelPasses,
+    FColor* RESTRICT DstPacked,
     bool bParallel)
 {
     using namespace WetnessSimConstants;
-    if (!bInitialized)
-    {
-        return;
-    }
-
-    // Strict zero-cost dry guard.
-    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
-    {
-        CurrentEnv = Env;
-        CurrentEnv.bWetActive = 0;
-        return;
-    }
-
     constexpr float Dt = FixedStepS;
     const float RainMmPerS = FMath::Max(0.0f, Env.RainRateMmPerHr) / SecondsPerHour;
 
@@ -1164,11 +1348,6 @@ void FTourTrackWetnessSim::StepFixed20HzImpl(
     {
         ApplySweptTirePasses(Env, WheelPasses);
     }
-
-    // Acquire target snapshot buffer up-front so RGBA8 packing fuses into the 8-chunk PDE sweep
-    // while each 64-texel row stays hot in L1d cache.
-    TSharedPtr<FTourWetnessSnapshot> Target = AcquireSnapshotSlot();
-    FColor* RESTRICT DstPacked = Target->PackedRGBA8.GetData();
 
     float* RESTRICT DepthPtr = WaterDepthMm.GetData();
     float* RESTRICT WetPtr = MicroWetness.GetData();
@@ -1356,17 +1535,55 @@ void FTourTrackWetnessSim::StepFixed20HzImpl(
         PeakWet = FMath::Max(PeakWet, ChunkAccs[ChunkIdx].PeakWet);
     }
 
-    MeanSurfaceWetness = static_cast<float>(SumWet / double(GridTexelCount));
-    MeanWaterDepthMm = static_cast<float>(SumDepth / double(GridTexelCount));
-    PeakWaterDepthMm = PeakDepth;
-    bHasAnyMoisture = (PeakDepth > MoistureActiveThreshold || PeakWet > MoistureActiveThreshold);
-
-    CurrentEnv = Env;
-    CurrentEnv.bWetActive = (bHasAnyMoisture || Env.RainRateMmPerHr > DryFastPathRainThresholdMmPerHr || Env.bWetActive != 0) ? 1u : 0u;
-    if (CurrentEnv.bWetActive == 0 && !bHasAnyMoisture)
+    FPdeStepResult Res;
+    Res.MeanWet = static_cast<float>(SumWet / double(GridTexelCount));
+    Res.MeanDepth = static_cast<float>(SumDepth / double(GridTexelCount));
+    Res.PeakDepth = PeakDepth;
+    Res.bHasMoisture = (PeakDepth > MoistureActiveThreshold || PeakWet > MoistureActiveThreshold);
+    Res.ResolvedEnv = Env;
+    Res.ResolvedEnv.bWetActive = (Res.bHasMoisture || Env.RainRateMmPerHr > DryFastPathRainThresholdMmPerHr || Env.bWetActive != 0) ? 1u : 0u;
+    if (Res.ResolvedEnv.bWetActive == 0 && !Res.bHasMoisture)
     {
         FMemory::Memzero(DstPacked, GridByteCount);
     }
+    return Res;
+}
+
+template <bool bUseFastCbrt>
+void FTourTrackWetnessSim::StepFixed20HzImpl(
+    const FWeatherEnvState& Env,
+    TArrayView<const FWheelTrackPass> WheelPasses,
+    bool bParallel)
+{
+    using namespace WetnessSimConstants;
+    FlushAsyncStep();
+    if (!bInitialized)
+    {
+        return;
+    }
+
+    // Strict zero-cost dry guard.
+    if (Env.bWetActive == 0 && Env.RainRateMmPerHr <= DryFastPathRainThresholdMmPerHr && !bHasAnyMoisture)
+    {
+        CurrentEnv = Env;
+        CurrentEnv.bWetActive = 0;
+        return;
+    }
+
+    // Acquire target snapshot buffer up-front so RGBA8 packing fuses into the 8-chunk PDE sweep
+    // while each 64-texel row stays hot in L1d cache.
+    TSharedPtr<FTourWetnessSnapshot> Target = AcquireSnapshotSlot();
+    const FPdeStepResult Res = ExecutePdeStepIntoSnapshot<bUseFastCbrt>(
+        Env,
+        WheelPasses,
+        Target->PackedRGBA8.GetData(),
+        bParallel);
+
+    MeanSurfaceWetness = Res.MeanWet;
+    MeanWaterDepthMm = Res.MeanDepth;
+    PeakWaterDepthMm = Res.PeakDepth;
+    bHasAnyMoisture = Res.bHasMoisture;
+    CurrentEnv = Res.ResolvedEnv;
     CommitSnapshot(Target, CurrentEnv, /*bUploadTexture=*/CurrentEnv.bWetActive != 0, bParallel);
 }
 
@@ -1494,10 +1711,39 @@ void FTourTrackWetnessSim::TransposeSnapshotTiled(
     }
 }
 
-void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot& Snap, bool bParallelTranspose)
+TSharedPtr<FTourTrackWetnessSim::FUploadRingSlot, ESPMode::ThreadSafe> FTourTrackWetnessSim::AcquireUploadRingSlot()
+{
+    if (!UploadRingPool[0].IsValid())
+    {
+        InitializeUploadRingPool();
+    }
+
+    // Acquire a free preallocated 512 KB ring slot (0 steady-state heap allocations at 20 Hz).
+    for (int32 Try = 0; Try < UploadRingSlotCount; ++Try)
+    {
+        const int32 SlotIdx = (NextUploadRingSlot + Try) % UploadRingSlotCount;
+        const TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe>& Candidate = UploadRingPool[SlotIdx];
+        if (Candidate.IsValid() && !Candidate->bInFlightOnRenderThread.load(std::memory_order_acquire))
+        {
+            NextUploadRingSlot = (SlotIdx + 1) % UploadRingSlotCount;
+            return Candidate;
+        }
+    }
+
+    // Defensive fallback only if all 3 RT slots are still in flight simultaneously.
+    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> Fallback = MakeShared<FUploadRingSlot, ESPMode::ThreadSafe>();
+    Fallback->TransposedPixels.SetNumUninitialized(GridTexelCount);
+    Fallback->Region = FUpdateTextureRegion2D(0, 0, 0, 0, NumStations, NumLateral);
+    ++UploadRingOverflowAllocCount;
+    return Fallback;
+}
+
+void FTourTrackWetnessSim::SubmitTransposedSlotToGpuTexture(
+    const TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe>& SelectedSlot,
+    const FWeatherEnvState& Env)
 {
     using namespace WetnessSimConstants;
-    if (!IsInGameThread() || Snap.Env.bWetActive == 0)
+    if (!IsInGameThread() || Env.bWetActive == 0 || !SelectedSlot.IsValid())
     {
         return;
     }
@@ -1510,36 +1756,6 @@ void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot
 
     ++GpuUploadCount;
     GpuUploadBytes += uint64(GridByteCount);
-
-    if (!UploadRingPool[0].IsValid())
-    {
-        InitializeUploadRingPool();
-    }
-
-    // Acquire a free preallocated 512 KB ring slot (0 steady-state heap allocations at 20 Hz).
-    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> SelectedSlot;
-    for (int32 Try = 0; Try < UploadRingSlotCount; ++Try)
-    {
-        const int32 SlotIdx = (NextUploadRingSlot + Try) % UploadRingSlotCount;
-        const TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe>& Candidate = UploadRingPool[SlotIdx];
-        if (Candidate.IsValid() && !Candidate->bInFlightOnRenderThread.load(std::memory_order_acquire))
-        {
-            SelectedSlot = Candidate;
-            NextUploadRingSlot = (SlotIdx + 1) % UploadRingSlotCount;
-            break;
-        }
-    }
-    if (!SelectedSlot.IsValid())
-    {
-        // Defensive fallback only if all 3 RT slots are still in flight simultaneously.
-        SelectedSlot = MakeShared<FUploadRingSlot, ESPMode::ThreadSafe>();
-        SelectedSlot->TransposedPixels.SetNumUninitialized(GridTexelCount);
-        SelectedSlot->Region = FUpdateTextureRegion2D(0, 0, 0, 0, NumStations, NumLateral);
-        ++UploadRingOverflowAllocCount;
-    }
-
-    // 16x16 L1 cache-tiled transpose from CPU [S * NumLateral + L] into GPU [L * NumStations + S].
-    TransposeSnapshotTiled(Snap.PackedRGBA8.GetData(), SelectedSlot->TransposedPixels.GetData(), bParallelTranspose);
     LastUploadedRingSlot = SelectedSlot;
 
     if (!FApp::CanEverRender() || Tex->GetResource() == nullptr)
@@ -1560,6 +1776,27 @@ void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot
         {
             SlotKeepAlive->bInFlightOnRenderThread.store(false, std::memory_order_release);
         });
+}
+
+void FTourTrackWetnessSim::UploadSnapshotToGpuTexture(const FTourWetnessSnapshot& Snap, bool bParallelTranspose)
+{
+    using namespace WetnessSimConstants;
+    if (!IsInGameThread() || Snap.Env.bWetActive == 0)
+    {
+        return;
+    }
+
+    UTexture2D* Tex = WetnessTexture.Get();
+    if (!Tex)
+    {
+        return;
+    }
+
+    TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> SelectedSlot = AcquireUploadRingSlot();
+
+    // 16x16 L1 cache-tiled transpose from CPU [S * NumLateral + L] into GPU [L * NumStations + S].
+    TransposeSnapshotTiled(Snap.PackedRGBA8.GetData(), SelectedSlot->TransposedPixels.GetData(), bParallelTranspose);
+    SubmitTransposedSlotToGpuTexture(SelectedSlot, Snap.Env);
 }
 
 TArrayView<const FColor> FTourTrackWetnessSim::GetLastUploadedGpuBufferView() const

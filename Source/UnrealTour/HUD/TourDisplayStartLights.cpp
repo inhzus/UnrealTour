@@ -57,7 +57,7 @@ void FPanel::DrawStartLights(const ATourDriver& Car) const
     constexpr float PanelW = TourHudLayout::StartLightsDesignW; // 420
     constexpr float PanelH = TourHudLayout::StartLightsDesignH; // 96
 
-    FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+    // P1.2-C: Fixed-width 420x96 start lights box with strictly bounded pods; redundant FScopedClip pruned.
     HudBox(PanelX, PanelY, PanelW, PanelH, ScaleAlpha(RaceHud::Surface, Alpha), 0);
     HudRuleH(PanelX, PanelY, PanelW, ScaleAlpha(RaceHud::Rule, Alpha), 1);
 

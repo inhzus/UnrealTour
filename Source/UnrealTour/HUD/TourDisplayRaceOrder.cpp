@@ -43,7 +43,7 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         const float PanelH = HeaderH + float(DisplayCount) * RowH;
         const bool bGridHold = Car.IsStartHoldActive() && Car.GetRaceElapsedSeconds() <= 0.01;
 
-        FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+        // P1.2-C: Fixed-width 268 px standings tower with MaxWidthDesign-clamped columns; redundant FScopedClip pruned.
         // Opaque charcoal body (#151517) + #232326 header band; square edges, zero glow/blur.
         HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Surface, 0);
         HudBox(PanelX, PanelY, PanelW, HeaderH, RaceHud::Header, 1);
@@ -146,7 +146,7 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         const float PanelW = TourHudLayout::LeftRailDesignW;
         const float PanelH = TourHudLayout::LeftFooterDesignH;
 
-        FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+        // P1.2-C: Fixed-width 268 px footer with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
         HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Header, 0);
         HudRuleH(PanelX, PanelY, PanelW, RaceHud::Rule, 1);
 

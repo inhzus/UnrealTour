@@ -10,11 +10,28 @@ namespace TourVfxQuadMeshConstants
 	// UV0 + UV1; dropping ProcMesh's unused UV2/UV3 halves per-frame TexCoord vertex-buffer upload.
 	inline constexpr uint32 NumTexCoords          = 2;
 	inline constexpr int32 VerticesPerTriangle    = 3;
+	inline constexpr int32 VerticesPerQuad        = 4;     // vertices per dynamic VFX billboard/ribbon quad
+	inline constexpr int32 IndicesPerQuad         = 6;     // indices per dynamic VFX quad (2 triangles)
+	inline constexpr int32 TrianglesPerQuad       = 2;     // triangles per dynamic VFX quad
 	inline constexpr float NormalUnitToleranceSq  = 1.e-6f;
 	inline constexpr float TangentFallbackZThresh = 0.99f;
+	inline constexpr float CollapsedQuadTolSqCm2  = 1.e-6f; // cm^2, threshold classifying a 4-vertex quad as collapsed/inactive
 	inline constexpr int8 TangentBasisSignPos     = 127;
 	inline constexpr uint8 DefaultWhiteChannel    = 255;
+	inline constexpr bool DefaultUnlitCompactVertexUpdate = true; // P1.2-B1: default true for Unlit dynamic VFX quad meshes
 }
+
+/** Diagnostic counters for P1.2-B1 Unlit compact vertex update verification. */
+struct FTourVfxQuadUpdateStats
+{
+	uint64 TotalUpdateCount = 0;
+	uint64 TangentBufferLockCount = 0;
+	uint64 PositionBufferLockCount = 0;
+	uint64 TexCoordBufferLockCount = 0;
+	int32 LastUploadedVertexCount = 0;
+	int32 LastActiveQuadCount = 0;
+	int32 LastTotalVertexCount = 0;
+};
 
 /** Compact dynamic VFX vertex (44 bytes vs 148 bytes for FProcMeshVertex). */
 struct FTourVfxQuadVertex
@@ -32,6 +49,7 @@ struct FTourVfxQuadSection
 	TArray<FTourVfxQuadVertex> Vertices;
 	TArray<uint32> Indices;
 	FBox SectionLocalBox = FBox(ForceInit);
+	int32 ActiveQuadCount = INDEX_NONE; // INDEX_NONE = draw full section index buffer; >= 0 = prefix active quads
 	bool bSectionVisible = true;
 
 	void Reset()
@@ -39,6 +57,7 @@ struct FTourVfxQuadSection
 		Vertices.Reset();
 		Indices.Reset();
 		SectionLocalBox.Init();
+		ActiveQuadCount = INDEX_NONE;
 		bSectionVisible = true;
 	}
 };
@@ -78,13 +97,29 @@ public:
 		const TArray<FVector2D>& UV0,
 		const TArray<FVector2D>& UV1,
 		const TArray<FLinearColor>& VertexColors,
-		bool bSRGBConversion = true);
+		bool bSRGBConversion = true,
+		int32 ActiveQuadCount = INDEX_NONE);
 
 	void ClearMeshSection(int32 SectionIndex);
 	void ClearAllMeshSections();
 	void SetMeshSectionVisible(int32 SectionIndex, bool bNewVisibility);
 	bool IsMeshSectionVisible(int32 SectionIndex) const;
 	int32 GetNumSections() const { return Sections.Num(); }
+
+	// P1.2-B1: Named config for Unlit dynamic VFX quad meshes (default true).
+	// Skips per-frame ComputeOrthonormalBasis() & TangentsVertexBuffer uploads and locks/draws
+	// only ActiveQuadCount * VerticesPerQuad active prefix vertices.
+	bool bUnlitCompactVertexUpdate = TourVfxQuadMeshConstants::DefaultUnlitCompactVertexUpdate;
+	void SetUnlitCompactVertexUpdate(bool bEnable) { bUnlitCompactVertexUpdate = bEnable; }
+	bool IsUnlitCompactVertexUpdate() const { return bUnlitCompactVertexUpdate; }
+	const FTourVfxQuadUpdateStats& GetLastUpdateStats() const { return UpdateStats; }
+	void ResetUpdateStats() { UpdateStats = FTourVfxQuadUpdateStats{}; }
+
+	// Pure helper to resolve the active prefix quad count (explicit caller hint or automatic
+	// trailing-collapsed-quad trim) for unit tests and compact uploads.
+	static int32 ResolveActiveQuadCount(
+		const TArray<FVector>& Vertices,
+		int32 RequestedActiveQuadCount);
 
 	// P1.1-A invariant: dynamic unlit VFX quad meshes are strictly non-RT-relevant (zero BLAS).
 	static constexpr bool bSceneProxyRayTracingRelevant = false;
@@ -109,4 +144,5 @@ private:
 
 	TArray<FTourVfxQuadSection> Sections;
 	FBoxSphereBounds LocalBounds = FBoxSphereBounds(FVector::ZeroVector, FVector::ZeroVector, 0.0f);
+	FTourVfxQuadUpdateStats UpdateStats;
 };

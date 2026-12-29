@@ -1032,6 +1032,7 @@ void ATourMenuStage::ConfigureStudioLights()
         StudioOverhead->SetCastShadows(true);
         StudioOverhead->ShadowResolutionScale = 0.5f;
         StudioOverhead->SetCastVolumetricShadow(false);
+        StudioOverhead->bAffectTranslucentLighting = false;
     }
 
     // 2) Wide elevated front-left sculpting soft fill + flank ribbon (non-shadow-casting):

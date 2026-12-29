@@ -5,6 +5,7 @@
 #include "../Menu/TourLocalization.h"
 #include "../Menu/TourInputGlyphs.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Fonts/FontCache.h"
 #include "Fonts/FontMeasure.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Styling/CoreStyle.h"
@@ -1017,6 +1018,21 @@ namespace TourHudFontConstants
     inline constexpr int32 MaxCachedStringLen = 48;                // cap cached string length to short HUD tokens
     inline constexpr int32 InlineRunCapacity = 16;                 // stack non-digit run buffer (0 heap allocs)
     inline constexpr int32 MaxCacheEntries = 256;                  // bounded cache capacity
+
+    // P1.2-C: Single-element FShapedGlyphSequence Slate HUD batching constants (zero magic numbers).
+    inline constexpr int32 ShapedSeqCacheSlotCount = 128;          // power-of-two direct-mapped shaped text cache
+    inline constexpr int32 ShapedSeqCacheSlotMask = ShapedSeqCacheSlotCount - 1;
+    inline constexpr int32 ShapedRunCacheSlotCount = 64;           // power-of-two cache for multi-char non-digit runs
+    inline constexpr int32 ShapedRunCacheSlotMask = ShapedRunCacheSlotCount - 1;
+    inline constexpr int32 MaxCachedShapedTextLen = 64;            // chars, cap cached full-string length
+    inline constexpr int32 ShapedGlyphReserveCount = 32;           // glyphs, pre-reserve per tabular string assembly
+    inline constexpr float MinValidFontScale = 0.01f;              // dimensionless, guard against degenerate zero scale
+    inline constexpr float FontScaleQuantizeFactor = 256.0f;       // 1/256 scale quantization step for map key
+    inline constexpr int32 MaxScaleCachesPerFont = 8;              // bounded DPI scale caches per font entry
+    inline constexpr uint8 GlyphTemplateUncached = 0u;
+    inline constexpr uint8 GlyphTemplateValid = 1u;
+    inline constexpr uint8 GlyphTemplateFallback = 2u;
+    inline constexpr TCHAR CommonPrewarmAsciiChars[] = TEXT(" .:+-/%PSLMHKsmC"); // frequent HUD ASCII tokens
 }
 
 struct FHudCachedStringExtent
@@ -1024,6 +1040,56 @@ struct FHudCachedStringExtent
     FString Text;
     FVector2D Extent = FVector2D::ZeroVector;
     bool bValid = false;
+};
+
+struct FHudCachedShapedSeq
+{
+    FString Text;
+    FShapedGlyphSequencePtr Sequence;
+    bool bTabular = false;
+};
+
+// P1.2-C: Per-(FontEntry, ViewportFontScale) shaped glyph template table & 128-slot full-string cache.
+struct FHudShapedScaleCache
+{
+    float FontScale = 1.0f;
+    int16 TextBaseline = 0;
+    uint16 MaxTextHeight = 0;
+    const UObject* FontMaterial = nullptr;
+    bool bMaterialIsStencil = false;
+    FFontOutlineSettings OutlineSettings;
+    bool bInitialized = false;
+    bool bDigitsValid = false;
+    FShapedGlyphSequencePtr ValidationSeq;
+    FShapedGlyphEntry DigitGlyphs[TourHudFontConstants::DigitCount];
+    FShapedGlyphEntry AsciiGlyphs[TourHudFontConstants::PrintableAsciiCount];
+    uint8 AsciiGlyphState[TourHudFontConstants::PrintableAsciiCount] = {};
+    FHudCachedShapedSeq FullSeqSlots[TourHudFontConstants::ShapedSeqCacheSlotCount];
+    FHudCachedShapedSeq RunSeqSlots[TourHudFontConstants::ShapedRunCacheSlotCount];
+
+    void Reset()
+    {
+        bInitialized = false;
+        bDigitsValid = false;
+        MaxTextHeight = 0;
+        TextBaseline = 0;
+        FontMaterial = nullptr;
+        bMaterialIsStencil = false;
+        ValidationSeq.Reset();
+        FMemory::Memzero(AsciiGlyphState, sizeof(AsciiGlyphState));
+        for (FHudCachedShapedSeq& Slot : FullSeqSlots)
+        {
+            Slot.Text.Reset();
+            Slot.Sequence.Reset();
+            Slot.bTabular = false;
+        }
+        for (FHudCachedShapedSeq& Slot : RunSeqSlots)
+        {
+            Slot.Text.Reset();
+            Slot.Sequence.Reset();
+            Slot.bTabular = false;
+        }
+    }
 };
 
 struct FHudFontMetricsEntry
@@ -1039,6 +1105,10 @@ struct FHudFontMetricsEntry
     uint8 AsciiValid[TourHudFontConstants::PrintableAsciiCount] = {};
     // Direct-mapped zero-alloc FStringView extent cache for repeated short HUD labels ("HUR", "ABS", "BEST", "CLEAR", etc.).
     FHudCachedStringExtent StringSlots[TourHudFontConstants::StringCacheSlotCount];
+    // P1.2-C: Scale-keyed FShapedGlyphEntry templates & shaped sequence cache (typically 1 entry per viewport DPI).
+    TMap<uint32, FHudShapedScaleCache> ShapedByScale;
+    uint32 LastScaleKey = 0;
+    FHudShapedScaleCache* LastScaleCache = nullptr;
 };
 
 struct FHudNonDigitRun
@@ -1285,6 +1355,367 @@ public:
         }
     }
 
+    // P1.2-C: Ensure per-(Entry, FontScale) 0..9 digit & common ASCII FShapedGlyphEntry templates are built.
+    static FHudShapedScaleCache& FindOrBuildShapedScaleCache(
+        FSlateFontCache& FontCache,
+        FHudFontMetricsEntry& Entry,
+        float FontScale)
+    {
+        const float SafeScale = FMath::Max(TourHudFontConstants::MinValidFontScale, FontScale);
+        const uint32 ScaleKey = static_cast<uint32>(FMath::RoundToInt(SafeScale * TourHudFontConstants::FontScaleQuantizeFactor));
+        if (Entry.LastScaleCache != nullptr && Entry.LastScaleKey == ScaleKey)
+        {
+            FHudShapedScaleCache& CachedSC = *Entry.LastScaleCache;
+            if (CachedSC.bInitialized && CachedSC.ValidationSeq.IsValid() && !CachedSC.ValidationSeq->IsDirty())
+            {
+                return CachedSC;
+            }
+        }
+        if (Entry.ShapedByScale.Num() >= TourHudFontConstants::MaxScaleCachesPerFont && !Entry.ShapedByScale.Contains(ScaleKey))
+        {
+            Entry.ShapedByScale.Reset();
+            Entry.LastScaleCache = nullptr;
+            Entry.LastScaleKey = 0;
+        }
+
+        FHudShapedScaleCache& SC = Entry.ShapedByScale.FindOrAdd(ScaleKey);
+        Entry.LastScaleKey = ScaleKey;
+        Entry.LastScaleCache = &SC;
+        if (SC.bInitialized && SC.ValidationSeq.IsValid() && !SC.ValidationSeq->IsDirty())
+        {
+            return SC;
+        }
+
+        SC.Reset();
+        SC.FontScale = SafeScale;
+        SC.bInitialized = true;
+        SC.bDigitsValid = true;
+
+        for (int32 D = 0; D < TourHudFontConstants::DigitCount; ++D)
+        {
+            const FShapedGlyphSequenceRef Seq = FontCache.ShapeUnidirectionalText(
+                DigitString(D), Entry.Font, SafeScale,
+                TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::Auto);
+            if (D == 0)
+            {
+                SC.ValidationSeq = Seq;
+                SC.TextBaseline = Seq->GetTextBaseline();
+                SC.MaxTextHeight = Seq->GetMaxTextHeight();
+                SC.FontMaterial = Seq->GetFontMaterial();
+                SC.bMaterialIsStencil = Seq->IsMaterialStencil();
+                SC.OutlineSettings = Seq->GetFontOutlineSettings();
+            }
+            const TArray<FShapedGlyphEntry>& Glyphs = Seq->GetGlyphsToRender();
+            if (Glyphs.Num() == 1 && Glyphs[0].FontFaceData.IsValid())
+            {
+                SC.DigitGlyphs[D] = Glyphs[0];
+            }
+            else
+            {
+                SC.bDigitsValid = false;
+            }
+        }
+
+        // Pre-warm common HUD ASCII glyph templates once per (font, scale).
+        for (const TCHAR* P = TourHudFontConstants::CommonPrewarmAsciiChars; *P != TEXT('\0'); ++P)
+        {
+            const TCHAR Ch = *P;
+            if (Ch >= TourHudFontConstants::FirstAsciiChar
+                && Ch < TourHudFontConstants::FirstAsciiChar + TourHudFontConstants::PrintableAsciiCount)
+            {
+                const int32 Idx = int32(Ch - TourHudFontConstants::FirstAsciiChar);
+                if (SC.AsciiGlyphState[Idx] == TourHudFontConstants::GlyphTemplateUncached)
+                {
+                    const FShapedGlyphSequenceRef Seq = FontCache.ShapeUnidirectionalText(
+                        &Ch, 0, 1, Entry.Font, SafeScale,
+                        TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::Auto);
+                    const TArray<FShapedGlyphEntry>& Glyphs = Seq->GetGlyphsToRender();
+                    if (Glyphs.Num() == 1 && Glyphs[0].FontFaceData.IsValid())
+                    {
+                        SC.AsciiGlyphs[Idx] = Glyphs[0];
+                        SC.AsciiGlyphState[Idx] = TourHudFontConstants::GlyphTemplateValid;
+                    }
+                    else
+                    {
+                        SC.AsciiGlyphState[Idx] = TourHudFontConstants::GlyphTemplateFallback;
+                    }
+                }
+            }
+        }
+        return SC;
+    }
+
+    static bool TryGetAsciiGlyphTemplate(
+        FSlateFontCache& FontCache,
+        const FSlateFontInfo& Font,
+        FHudShapedScaleCache& SC,
+        TCHAR Ch,
+        FShapedGlyphEntry& OutGlyph)
+    {
+        if (Ch < TourHudFontConstants::FirstAsciiChar
+            || Ch >= TourHudFontConstants::FirstAsciiChar + TourHudFontConstants::PrintableAsciiCount)
+        {
+            return false;
+        }
+        const int32 Idx = int32(Ch - TourHudFontConstants::FirstAsciiChar);
+        if (SC.AsciiGlyphState[Idx] == TourHudFontConstants::GlyphTemplateUncached)
+        {
+            const FShapedGlyphSequenceRef Seq = FontCache.ShapeUnidirectionalText(
+                &Ch, 0, 1, Font, SC.FontScale,
+                TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::Auto);
+            const TArray<FShapedGlyphEntry>& Glyphs = Seq->GetGlyphsToRender();
+            if (Glyphs.Num() == 1 && Glyphs[0].FontFaceData.IsValid())
+            {
+                SC.AsciiGlyphs[Idx] = Glyphs[0];
+                SC.AsciiGlyphState[Idx] = TourHudFontConstants::GlyphTemplateValid;
+            }
+            else
+            {
+                SC.AsciiGlyphState[Idx] = TourHudFontConstants::GlyphTemplateFallback;
+            }
+        }
+        if (SC.AsciiGlyphState[Idx] == TourHudFontConstants::GlyphTemplateValid)
+        {
+            OutGlyph = SC.AsciiGlyphs[Idx];
+            return true;
+        }
+        return false;
+    }
+
+    static FShapedGlyphSequencePtr GetOrShapeRunSequence(
+        FSlateFontCache& FontCache,
+        const FSlateFontInfo& Font,
+        FHudShapedScaleCache& SC,
+        FStringView RunView)
+    {
+        const int32 Len = RunView.Len();
+        if (Len <= 0)
+        {
+            return nullptr;
+        }
+        if (Len <= TourHudFontConstants::MaxCachedShapedTextLen)
+        {
+            const uint32 Hash = GetTypeHash(RunView);
+            FHudCachedShapedSeq& Slot = SC.RunSeqSlots[Hash & TourHudFontConstants::ShapedRunCacheSlotMask];
+            if (Slot.Sequence.IsValid()
+                && !Slot.Sequence->IsDirty()
+                && Slot.Text.Len() == Len
+                && FCString::Strncmp(*Slot.Text, RunView.GetData(), Len) == 0)
+            {
+                return Slot.Sequence;
+            }
+            const FShapedGlyphSequenceRef Seq = FontCache.ShapeBidirectionalText(
+                RunView.GetData(), 0, Len, Font, SC.FontScale,
+                TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::Auto);
+            Slot.Text.Reset();
+            Slot.Text.AppendChars(RunView.GetData(), Len);
+            Slot.Sequence = Seq;
+            Slot.bTabular = false;
+            return Seq;
+        }
+        return FontCache.ShapeBidirectionalText(
+            RunView.GetData(), 0, Len, Font, SC.FontScale,
+            TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::Auto);
+    }
+
+    // Pure helper counting how many separate FSlateDrawElement::MakeText calls legacy HudText() emitted.
+    static int32 ComputeLegacyHudTextElementCount(
+        bool bHasDigit,
+        const FString& Value,
+        TArrayView<const FHudNonDigitRun> Runs)
+    {
+        if (Value.IsEmpty())
+        {
+            return 0;
+        }
+        if (!bHasDigit)
+        {
+            return 1;
+        }
+        int32 Count = 0;
+        for (const FHudNonDigitRun& R : Runs)
+        {
+            if (R.CoreLen > 0)
+            {
+                ++Count;
+            }
+        }
+        for (TCHAR Ch : Value)
+        {
+            if (Ch >= TEXT('0') && Ch <= TEXT('9'))
+            {
+                ++Count;
+            }
+        }
+        return Count;
+    }
+
+    // P1.2-C: Assemble or retrieve a single FShapedGlyphSequence for HudText() / TextBaseline()
+    // with 0.000 px tabular coordinate parity against legacy per-digit MakeText().
+    // Returns nullptr only if the string has no visible/renderable glyphs or font cache is invalid.
+    static FShapedGlyphSequencePtr GetOrBuildHudShapedSequence(
+        FSlateFontCache& FontCache,
+        FHudFontMetricsEntry& Entry,
+        float FontScale,
+        const FString& Value,
+        bool bHasDigit,
+        TArrayView<const FHudNonDigitRun> Runs,
+        bool* bOutCacheHit = nullptr)
+    {
+        if (bOutCacheHit)
+        {
+            *bOutCacheHit = false;
+        }
+        if (Value.IsEmpty())
+        {
+            return nullptr;
+        }
+
+        FHudShapedScaleCache& SC = FindOrBuildShapedScaleCache(FontCache, Entry, FontScale);
+        if (SC.MaxTextHeight == 0)
+        {
+            return nullptr;
+        }
+
+        const int32 Len = Value.Len();
+        const bool bCacheable = (Len <= TourHudFontConstants::MaxCachedShapedTextLen);
+        FHudCachedShapedSeq* FullSlot = nullptr;
+        if (bCacheable)
+        {
+            const uint32 Hash = HashCombineFast(GetTypeHash(FStringView(Value)), bHasDigit ? 1u : 0u);
+            FullSlot = &SC.FullSeqSlots[Hash & TourHudFontConstants::ShapedSeqCacheSlotMask];
+            if (FullSlot->Sequence.IsValid()
+                && !FullSlot->Sequence->IsDirty()
+                && FullSlot->bTabular == bHasDigit
+                && FullSlot->Text.Len() == Len
+                && FCString::Strncmp(*FullSlot->Text, *Value, Len) == 0)
+            {
+                if (bOutCacheHit)
+                {
+                    *bOutCacheHit = true;
+                }
+                return FullSlot->Sequence;
+            }
+        }
+
+        FShapedGlyphSequencePtr BuiltSeq;
+        if (!bHasDigit)
+        {
+            const FShapedGlyphSequenceRef Seq = FontCache.ShapeBidirectionalText(
+                Value, Entry.Font, SC.FontScale,
+                TextBiDi::ETextDirection::LeftToRight, ETextShapingMethod::Auto);
+            if (Seq->GetGlyphsToRender().Num() > 0 && Seq->GetMaxTextHeight() > 0)
+            {
+                BuiltSeq = Seq;
+            }
+        }
+        else if (SC.bDigitsValid)
+        {
+            TArray<FShapedGlyphEntry> Glyphs;
+            Glyphs.Reserve(FMath::Max(Len, TourHudFontConstants::ShapedGlyphReserveCount));
+
+            const float Scale = SC.FontScale;
+            const FStringView ValueView(Value);
+            float RelX = 0.0f;
+            int32 PenPx = 0;
+            int32 RunIdx = 0;
+            int32 RunStart = -1;
+
+            for (int32 I = 0; I <= Len; ++I)
+            {
+                const bool bIsDigit = (I < Len) && (Value[I] >= TEXT('0') && Value[I] <= TEXT('9'));
+                if (I == Len || bIsDigit)
+                {
+                    if (RunStart >= 0)
+                    {
+                        const FHudNonDigitRun& R = Runs[RunIdx++];
+                        const float LeadW = float(R.LeadSpaces) * Entry.SpaceW;
+                        RelX += LeadW;
+                        if (R.CoreLen > 0)
+                        {
+                            const int32 RunStartPx = FMath::RoundToInt(RelX * Scale);
+                            FShapedGlyphEntry SingleGlyph;
+                            if (R.CoreLen == 1 && TryGetAsciiGlyphTemplate(FontCache, Entry.Font, SC, Value[R.CoreStart], SingleGlyph))
+                            {
+                                SingleGlyph.SourceIndex = R.CoreStart;
+                                const int32 DeltaPx = RunStartPx - PenPx;
+                                SingleGlyph.XOffset = static_cast<int16>(FMath::Clamp<int32>(int32(SingleGlyph.XOffset) + DeltaPx, MIN_int16, MAX_int16));
+                                const int32 AdvPx = FMath::Clamp<int32>(int32(SingleGlyph.XAdvance) + DeltaPx, MIN_int16, MAX_int16);
+                                SingleGlyph.XAdvance = static_cast<int16>(AdvPx);
+                                PenPx += AdvPx;
+                                Glyphs.Add(SingleGlyph);
+                            }
+                            else
+                            {
+                                const FShapedGlyphSequencePtr RunSeq = GetOrShapeRunSequence(
+                                    FontCache, Entry.Font, SC, ValueView.Mid(R.CoreStart, R.CoreLen));
+                                if (RunSeq.IsValid())
+                                {
+                                    const TArray<FShapedGlyphEntry>& RunGlyphs = RunSeq->GetGlyphsToRender();
+                                    for (int32 GIdx = 0; GIdx < RunGlyphs.Num(); ++GIdx)
+                                    {
+                                        FShapedGlyphEntry G = RunGlyphs[GIdx];
+                                        G.SourceIndex = R.CoreStart + G.SourceIndex;
+                                        if (GIdx == 0)
+                                        {
+                                            const int32 DeltaPx = RunStartPx - PenPx;
+                                            G.XOffset = static_cast<int16>(FMath::Clamp<int32>(int32(G.XOffset) + DeltaPx, MIN_int16, MAX_int16));
+                                            G.XAdvance = static_cast<int16>(FMath::Clamp<int32>(int32(G.XAdvance) + DeltaPx, MIN_int16, MAX_int16));
+                                        }
+                                        PenPx += int32(G.XAdvance);
+                                        Glyphs.Add(G);
+                                    }
+                                }
+                            }
+                        }
+                        RelX += (R.RunWidth - LeadW);
+                        RunStart = -1;
+                    }
+
+                    if (bIsDigit)
+                    {
+                        const int32 DigitIdx = int32(Value[I] - TEXT('0'));
+                        FShapedGlyphEntry G = SC.DigitGlyphs[DigitIdx];
+                        G.SourceIndex = I;
+                        const int32 DigitTargetPx = FMath::RoundToInt((RelX + Entry.DigitPadX[DigitIdx]) * Scale);
+                        const int32 NextSlotPx = FMath::RoundToInt((RelX + Entry.MaxDigitW) * Scale);
+                        const int32 OffsetDeltaPx = DigitTargetPx - PenPx;
+                        const int32 AdvancePx = NextSlotPx - PenPx;
+                        G.XOffset = static_cast<int16>(FMath::Clamp<int32>(int32(G.XOffset) + OffsetDeltaPx, MIN_int16, MAX_int16));
+                        G.XAdvance = static_cast<int16>(FMath::Clamp<int32>(AdvancePx, MIN_int16, MAX_int16));
+                        PenPx += int32(G.XAdvance);
+                        RelX += Entry.MaxDigitW;
+                        Glyphs.Add(G);
+                    }
+                }
+                else if (RunStart < 0)
+                {
+                    RunStart = I;
+                }
+            }
+
+            if (Glyphs.Num() > 0)
+            {
+                BuiltSeq = MakeShared<FShapedGlyphSequence>(
+                    MoveTemp(Glyphs),
+                    SC.TextBaseline,
+                    SC.MaxTextHeight,
+                    SC.FontMaterial,
+                    SC.bMaterialIsStencil,
+                    SC.OutlineSettings,
+                    FShapedGlyphSequence::FSourceTextRange(0, Len));
+            }
+        }
+
+        if (bCacheable && FullSlot && BuiltSeq.IsValid())
+        {
+            FullSlot->Text = Value;
+            FullSlot->Sequence = BuiltSeq;
+            FullSlot->bTabular = bHasDigit;
+        }
+        return BuiltSeq;
+    }
+
     void Reset()
     {
         Entries.Reset();
@@ -1312,10 +1743,11 @@ struct FPanel
     float Opacity = 1.f;
     float OffsetYDesign = 0.f;
     const TSharedRef<FSlateFontMeasure> Measure=FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    const TSharedRef<FSlateFontCache> FontCache=FSlateApplication::Get().GetRenderer()->GetFontCache();
 
     FPanel WithOpacityOffset(float NewOpacity, float NewOffsetYDesign = 0.f) const
     {
-        return FPanel{Geo, List, Z, Opacity * FMath::Clamp(NewOpacity, 0.f, 1.f), OffsetYDesign + NewOffsetYDesign};
+        return FPanel{Geo, List, Z, Opacity * FMath::Clamp(NewOpacity, 0.f, 1.f), OffsetYDesign + NewOffsetYDesign, Measure, FontCache};
     }
 
     C ModColor(C Color) const
@@ -1478,7 +1910,8 @@ struct FPanel
 
     // Unified HUD baseline-anchored text in 1920x1080 design coordinates with true tabular digit advances.
     // Align: -1 = left (start), 0 = center (middle), +1 = right (end).
-    // P1.1-D: Uses FHudFontMetricsCache for O(1) lookup and 0 heap allocations per call with 0.000 px parity.
+    // P1.2-C: Emits a single FSlateDrawElement::MakeShapedText using pre-cached 0..9 and ASCII
+    // FShapedGlyphEntry templates with 0.000 px coordinate parity (<= 1/4 Slate elements vs legacy).
     void HudText(float DesignX, float DesignBaselineY, const FString& Value, float EmPx1080, C Color,
         int Align = -1, FName Face = "Bold", bool bTabular = true, int Depth = 2,
         float MaxWidthDesign = 0.f, float MinEmPx1080 = 9.f) const
@@ -1500,6 +1933,23 @@ struct FPanel
         const float AnchorX = DesignX * K;
         float CursorX = (Align < 0) ? AnchorX : (Align > 0) ? (AnchorX - TotalW) : (AnchorX - TotalW * 0.5f);
 
+        const float FontScale = FMath::Max(
+            TourHudFontConstants::MinValidFontScale,
+            Geo.GetAccumulatedLayoutTransform().GetScale());
+        const FShapedGlyphSequencePtr ShapedSeq = FHudFontMetricsCache::GetOrBuildHudShapedSequence(
+            *FontCache, *Entry, FontScale, Value, bHasDigit, MakeArrayView(Runs));
+        if (ShapedSeq.IsValid() && ShapedSeq->GetGlyphsToRender().Num() > 0 && ShapedSeq->GetMaxTextHeight() > 0)
+        {
+            const float BoxH = bHasDigit
+                ? FMath::Max(float(Entry->DigitExtents[0].Y), Entry->BaselineOff)
+                : float(WholeExtent.Y);
+            FSlateDrawElement::MakeShapedText(
+                List, Z + Depth, At(CursorX, DrawY, TotalW, BoxH),
+                ShapedSeq.ToSharedRef(), ESlateDrawEffect::None, Color, Color);
+            return;
+        }
+
+        // Safe fallback if font cache cannot shape (e.g., stripped test font).
         if (!bHasDigit)
         {
             FSlateDrawElement::MakeText(List, Z + Depth, At(CursorX, DrawY, WholeExtent.X, WholeExtent.Y),
@@ -1560,6 +2010,18 @@ struct FPanel
             const FVector2D Extent = FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(Value));
             const float DrawX = (Align < 0) ? X : (Align > 0) ? (X - float(Extent.X)) : (X - float(Extent.X) * 0.5f);
             const float DrawY = BaselineY - Entry.BaselineOff;
+            const float FontScale = FMath::Max(
+                TourHudFontConstants::MinValidFontScale,
+                Geo.GetAccumulatedLayoutTransform().GetScale());
+            const FShapedGlyphSequencePtr ShapedSeq = FHudFontMetricsCache::GetOrBuildHudShapedSequence(
+                *FontCache, Entry, FontScale, Value, /*bHasDigit=*/false, TArrayView<const FHudNonDigitRun>());
+            if (ShapedSeq.IsValid() && ShapedSeq->GetGlyphsToRender().Num() > 0 && ShapedSeq->GetMaxTextHeight() > 0)
+            {
+                FSlateDrawElement::MakeShapedText(
+                    List, Z + Depth, At(DrawX, DrawY, Extent.X, Extent.Y),
+                    ShapedSeq.ToSharedRef(), ESlateDrawEffect::None, Color, Color);
+                return;
+            }
             FSlateDrawElement::MakeText(List, Z + Depth, At(DrawX, DrawY, Extent.X, Extent.Y), Value, Entry.Font, ESlateDrawEffect::None, Color);
             return;
         }
@@ -1581,14 +2043,24 @@ struct FPanel
     }
     void CircleStroke(float Cx,float Cy,float R,C Color,float Width,int Segments=36,int Depth=1) const
     {
-        TArray<V> Pts;
-        Pts.Reserve(Segments+1);
-        for (int I=0;I<=Segments;++I)
+        static TMap<int, TArray<FVector2f>> UnitCircleCache;
+        TArray<FVector2f>& UnitPts = UnitCircleCache.FindOrAdd(Segments);
+        if (UnitPts.Num() != Segments + 1)
         {
-            const float A=(float(I)/float(Segments))*2.f*UE_PI;
-            Pts.Add(V(Cx+R*FMath::Cos(A),Cy+R*FMath::Sin(A)));
+            UnitPts.SetNumUninitialized(Segments + 1);
+            for (int I = 0; I <= Segments; ++I)
+            {
+                const float A = (float(I) / float(Segments)) * 2.f * UE_PI;
+                UnitPts[I] = FVector2f(FMath::Cos(A), FMath::Sin(A));
+            }
         }
-        Path(MoveTemp(Pts),Color,Width,Depth);
+        TArray<V> Pts;
+        Pts.SetNumUninitialized(Segments + 1);
+        for (int I = 0; I <= Segments; ++I)
+        {
+            Pts[I] = V(Cx + R * UnitPts[I].X, Cy + R * UnitPts[I].Y);
+        }
+        Path(MoveTemp(Pts), Color, Width, Depth);
     }
     void CircleFill(float Cx,float Cy,float R,C Color,int Depth=1) const
     {
@@ -1615,8 +2087,21 @@ struct FPanel
             const FVector2D Extent = FHudFontMetricsCache::MeasureCoreView(*Measure, Entry, FStringView(Value));
             if (Extent.X <= MaxW)
             {
-                FSlateDrawElement::MakeText(List, Z + 1,
-                    At(X - (Center ? float(Extent.X) * 0.5f : 0.f), Y - float(Extent.Y) * 0.5f, Extent.X, Extent.Y),
+                const float DrawX = X - (Center ? float(Extent.X) * 0.5f : 0.f);
+                const float DrawY = Y - float(Extent.Y) * 0.5f;
+                const float FontScale = FMath::Max(
+                    TourHudFontConstants::MinValidFontScale,
+                    Geo.GetAccumulatedLayoutTransform().GetScale());
+                const FShapedGlyphSequencePtr ShapedSeq = FHudFontMetricsCache::GetOrBuildHudShapedSequence(
+                    *FontCache, Entry, FontScale, Value, /*bHasDigit=*/false, TArrayView<const FHudNonDigitRun>());
+                if (ShapedSeq.IsValid() && ShapedSeq->GetGlyphsToRender().Num() > 0 && ShapedSeq->GetMaxTextHeight() > 0)
+                {
+                    FSlateDrawElement::MakeShapedText(
+                        List, Z + 1, At(DrawX, DrawY, Extent.X, Extent.Y),
+                        ShapedSeq.ToSharedRef(), ESlateDrawEffect::None, Color, Color);
+                    return;
+                }
+                FSlateDrawElement::MakeText(List, Z + 1, At(DrawX, DrawY, Extent.X, Extent.Y),
                     Value, Entry.Font, ESlateDrawEffect::None, Color);
                 return;
             }

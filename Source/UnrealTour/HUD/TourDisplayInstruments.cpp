@@ -108,7 +108,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         constexpr float FooterY = TY + TH - 32.f;          // 136.f
         constexpr float FooterH = 32.f;
 
-        FScopedClip Clip(*this, TX, TY, TW, TH);
+        // P1.2-C: Fixed-width Timing header with MaxWidthDesign-clamped text; redundant FScopedClip pruned for Slate batching.
         HudBox(TX, TY, TW, TH, RaceHud::Surface, 0);
         HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
         HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
@@ -228,7 +228,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         const bool bWinHighlight = !bSpectate && (CheckeredRank <= 1);
         const C CountCol = bWinHighlight ? RaceHud::FocusAmber : RaceHud::Primary;
 
-        FScopedClip Clip(*this, BX, BY, PillW, BH);
+        // P1.2-C: Dynamically sized banner with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
         HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
 
         // Crisp 4x3 black-and-white checkered flag silhouette (32 x 26 at +20, +15).
@@ -305,7 +305,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         const float PillY = TourHudLayout::AlertDesignY; // 70.f
         const float PillH = TourHudLayout::AlertDesignH; // 56.f
 
-        FScopedClip Clip(*this, PillX, PillY, PillW, PillH);
+        // P1.2-C: Dynamically sized priority banner with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
         HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
 
         C AccentCol = RaceHud::Caution;
@@ -395,7 +395,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         const float HintY = (Alert.Kind != ETourHudAlertKind::None)
             ? (TourHudLayout::AlertDesignY + TourHudLayout::AlertDesignH + 8.f)
             : TourHudLayout::AlertDesignY;
-        FScopedClip Clip(*this, HintX, HintY, HintW, HintH);
+        // P1.2-C: Fixed-width recovery prompt; redundant FScopedClip pruned.
         HudBox(HintX, HintY, HintW, HintH, RaceHud::Surface, 0);
         HudBox(HintX, HintY, 3.f, HintH, RaceHud::FocusAmber, 1);
 
@@ -446,8 +446,7 @@ void FPanel::DrawWeatherStrip(const ATourDriver& Car, const ATourDriver* View) c
     constexpr float SW = WeatherHud::StripDesignW; // 360.f
     constexpr float SH = WeatherHud::StripDesignH; // 32.f
 
-    FScopedClip Clip(*this, SX, SY, SW, SH);
-
+    // P1.2-C: Fixed-width 360x32 weather strip with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
     // Item 281 opaque solid charcoal strip (#232326), 1 px #414144 top divider, 3 px #5AA9E6 rain left bar.
     HudBox(SX, SY, SW, SH, RaceHud::Header, 0);
     HudRuleH(SX, SY, SW, RaceHud::Rule, 1);
@@ -559,7 +558,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
     //    (Square edges, zero glow/gradients/blur, instant same-frame state switch.)
     // =========================================================================
     {
-    FScopedClip Clip(*this, OX, OY, SW, SH);
+    // P1.2-C: Fixed-width 920x152 instrument strip with bounded geometry/text; redundant FScopedClip pruned.
     HudBox(OX, OY, SW, SH, HudV4.BackgroundColor, 0);
 
     // Vertical 1 px divider rules at local x=232 and x=688, y=12..140 (height 128).
@@ -1142,7 +1141,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const float PillX = 960.f - PillW * 0.5f;
         const float PillY = TourHudLayout::SpectateFocusDesignY;
 
-        FScopedClip BadgeClip(*this, PillX, PillY, PillW, PillH);
+        // P1.2-C: Dynamically sized spectate focus badge; redundant FScopedClip pruned.
         HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
         HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
         HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
@@ -1217,7 +1216,7 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
         const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
 
-        FScopedClip TvBadgeClip(*this, PillX, PillY, PillW, PillH);
+        // P1.2-C: Pre-truncated TV zone badge; redundant FScopedClip pruned.
         HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
         HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
         HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
@@ -1314,7 +1313,6 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
         const float BH = 52.f;
         const C VioletAccent = RGB(0xc084fc, 1.f);
 
-        FScopedClip Clip(PB, BX, BY, PillW, BH);
         PB.HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
         PB.HudBox(BX, BY, 4.f, BH, VioletAccent, 2);
         PB.HudRuleH(BX, BY, PillW, ScaleAlpha(VioletAccent, 0.55f), 2);
@@ -1347,7 +1345,6 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
         const float BH = TourHudLayout::CheckeredBannerDesignH;
 
         {
-            FScopedClip Clip(*this, BX, BY, PillW, BH);
             HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
             HudRuleH(BX, BY, PillW, RaceHud::FocusAmber, 2);
             DrawCheckeredFlagIcon(*this, BX + 20.f, BY + 15.f, 32.f, 26.f);
@@ -1403,7 +1400,6 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
         const bool bWinHighlight = !bSpectate && (Finish.CrossingRank <= 1);
         const C AccentCol = bWinHighlight ? RaceHud::FocusAmber : RaceHud::Primary;
 
-        FScopedClip Clip(BP, BX, BY, PillW, BH);
         BP.HudBox(BX, BY, PillW, BH, RaceHud::Surface, 0);
 
         // Top amber/white expanding hairline flourish (0.00 -> 0.35 s).
@@ -1443,7 +1439,6 @@ void FPanel::DrawFinishOverlays(const ATourDriver& Car) const
             ? FMath::Lerp(BY, BY + BH + 10.f, FMath::Clamp(Finish.BannerAlpha, 0.f, 1.f))
             : (BY + BH + 10.f);
 
-        FScopedClip Clip(HP, HintX, HintY, HintW, HintH);
         HP.HudBox(HintX, HintY, HintW, HintH, ScaleAlpha(RaceHud::Surface, 0.90f), 0);
         HP.HudRuleH(HintX, HintY, HintW, bManual ? RaceHud::FocusAmber : RaceHud::Rule, 1);
 

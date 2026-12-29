@@ -455,8 +455,7 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
     constexpr float BoxW = TourHudLayout::MinimapDesignW; // 360
     constexpr float BoxH = TourHudLayout::MinimapDesignH; // 200
 
-    FScopedClip Clip(*this, BoxX, BoxY, BoxW, BoxH);
-
+    // P1.2-C: Track ribbon & car dots are pre-fitted strictly inside padded BoxW x BoxH; redundant FScopedClip pruned.
     // Combined right timing + minimap opaque charcoal backing (#151517, flush beneath timing at y=168).
     HudBox(BoxX, BoxY, BoxW, BoxH, RaceHud::Surface, 0);
 

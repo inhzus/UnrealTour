@@ -92,7 +92,7 @@ void FPanel::DrawPerfOverlay(const ATourDriver& Car) const
     const float LeftTextX = PanelX + 16.f;             // 48.f
     const float RightTextX = PanelX + PanelW - 16.f;   // 284.f
 
-    FScopedClip Clip(*this, PanelX, PanelY, PanelW, PanelH);
+    // P1.2-C: Fixed-width 268 px perf overlay with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
     // Flush #232326 footer band for compact row, plus #151517 opaque charcoal for expanded diagnostics.
     HudBox(PanelX, PanelY, PanelW, CompactHDesign, RaceHud::Header, 0);
     if (bDetailed)

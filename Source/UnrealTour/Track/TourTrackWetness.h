@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Async/Future.h"
 #include "CircuitMesh.h"
 #include "TourCircuitSurvey.h"
 #include "TourTrackRegistry.h"
@@ -47,6 +48,7 @@ namespace TourWetness
         static constexpr int32 WetnessPdeRowsPerChunk = NumStations / WetnessPdeChunkCount; // rows/chunk (256)
         static constexpr int32 UploadRingSlotCount = 3; // slots, triple-buffered 512 KB RT upload ring (zero 20 Hz Malloc)
         static constexpr int32 UploadTransposeTileDim = 16; // texels, 16x16 FColor tile = 1024 B (16 x 64 B L1d lines)
+        static constexpr int32 MaxAsyncPendingSubsteps = 2; // substeps, caps single-flight async accumulator backlog
 
         static_assert(NumStations % WetnessPdeChunkCount == 0,
             "NumStations must divide evenly by WetnessPdeChunkCount.");
@@ -56,6 +58,11 @@ namespace TourWetness
             "NumLateral must divide evenly by UploadTransposeTileDim.");
 
         FTourTrackWetnessSim() = default;
+        ~FTourTrackWetnessSim();
+        FTourTrackWetnessSim(const FTourTrackWetnessSim&) = delete;
+        FTourTrackWetnessSim& operator=(const FTourTrackWetnessSim&) = delete;
+        FTourTrackWetnessSim(FTourTrackWetnessSim&&) = delete;
+        FTourTrackWetnessSim& operator=(FTourTrackWetnessSim&&) = delete;
 
         void Initialize(
             TourTrackRegistry::ETourCircuitId InCircuitId,
@@ -86,6 +93,26 @@ namespace TourWetness
             float DeltaSeconds,
             const FWeatherEnvState& Env,
             TArrayView<const FWheelTrackPass> WheelPasses = {});
+
+        // P1.2-B3: Returns true iff adding DeltaSeconds will trigger a 20 Hz PDE step (enables
+        // skipping redundant per-frame Route.Project3D tire projections on non-step frames).
+        bool WillStepOnDelta(float DeltaSeconds) const;
+        bool WillStepOnDelta(float DeltaSeconds, const FWeatherEnvState& Env) const;
+
+        // P1.2-B3: Single-flight asynchronous background PDE step + 16x16 tiled GPU transpose.
+        // Produces 100% byte-exact deterministic output identical to synchronous StepFixed20Hz.
+        bool TryBeginAsyncStepFixed20Hz(
+            const FWeatherEnvState& Env,
+            TArrayView<const FWheelTrackPass> WheelPasses = {});
+        bool HarvestAsyncStep(bool bBlockUntilComplete = false);
+        void FlushAsyncStep();
+        void TickAsync(
+            float DeltaSeconds,
+            const FWeatherEnvState& Env,
+            TArrayView<const FWheelTrackPass> WheelPasses = {});
+
+        bool IsAsyncStepInFlight() const { return bAsyncStepInFlight; }
+        uint64 GetAsyncStepCount() const { return AsyncStepCount; }
 
         // Execute exactly one deterministic 20 Hz (0.05 s) 8-chunk parallel PDE + swept-tire step.
         void StepFixed20Hz(
@@ -137,6 +164,30 @@ namespace TourWetness
             std::atomic<bool> bInFlightOnRenderThread{ false };
         };
 
+        struct FPdeStepResult
+        {
+            float MeanWet = 0.0f;
+            float MeanDepth = 0.0f;
+            float PeakDepth = 0.0f;
+            bool bHasMoisture = false;
+            FWeatherEnvState ResolvedEnv;
+        };
+
+        struct FAsyncStepCompletion
+        {
+            TSharedPtr<FTourWetnessSnapshot> TargetSnapshot;
+            TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> TransposedSlot;
+            FPdeStepResult StepResult;
+            bool bTransposedValid = false;
+        };
+
+        template <bool bUseFastCbrt>
+        FPdeStepResult ExecutePdeStepIntoSnapshot(
+            const FWeatherEnvState& Env,
+            TArrayView<const FWheelTrackPass> WheelPasses,
+            FColor* RESTRICT DstPacked,
+            bool bParallel);
+
         template <bool bUseFastCbrt>
         void StepFixed20HzImpl(
             const FWeatherEnvState& Env,
@@ -146,6 +197,10 @@ namespace TourWetness
         void PrecomputePerCellStaticTables(const TourCircuit::FTourCircuitSurvey& Survey);
         void CreateTransientWetnessTexture(UObject* TextureOuter);
         void InitializeUploadRingPool();
+        TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe> AcquireUploadRingSlot();
+        void SubmitTransposedSlotToGpuTexture(
+            const TSharedPtr<FUploadRingSlot, ESPMode::ThreadSafe>& SelectedSlot,
+            const FWeatherEnvState& Env);
         void ApplySweptTirePasses(const FWeatherEnvState& Env, TArrayView<const FWheelTrackPass> WheelPasses);
         TSharedPtr<FTourWetnessSnapshot> AcquireSnapshotSlot();
         void CommitSnapshot(
@@ -167,10 +222,18 @@ namespace TourWetness
         uint64 GpuUploadCount = 0;
         uint64 GpuUploadBytes = 0;
         uint64 UploadRingOverflowAllocCount = 0;
+        uint64 AsyncStepCount = 0;
         float MeanSurfaceWetness = 0.0f;
         float MeanWaterDepthMm = 0.0f;
         float PeakWaterDepthMm = 0.0f;
         FWeatherEnvState CurrentEnv;
+
+        // P1.2-B3 single-flight async background PDE state (strictly one active worker at a time).
+        bool bAsyncStepInFlight = false;
+        std::atomic<bool> bAsyncStepReady{ false };
+        TFuture<void> AsyncStepFuture;
+        FAsyncStepCompletion PendingAsyncCompletion;
+        TArray<FWheelTrackPass> AsyncPassesCopy;
 
         TSharedPtr<const FTrackDrainageStaticField> StaticField;
         TSharedPtr<FTourWetnessSnapshot> SnapshotPool[SnapshotPoolSize];

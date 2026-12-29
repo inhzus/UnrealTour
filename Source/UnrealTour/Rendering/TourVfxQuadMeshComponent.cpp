@@ -52,6 +52,7 @@ public:
 	FStaticMeshVertexBuffers VertexBuffers;
 	FDynamicMeshIndexBuffer32 IndexBuffer;
 	FLocalVertexFactory VertexFactory;
+	int32 ActiveQuadCount = INDEX_NONE;
 	bool bSectionVisible = true;
 
 	explicit FTourVfxQuadProxySection(ERHIFeatureLevel::Type InFeatureLevel)
@@ -63,6 +64,10 @@ public:
 struct FTourVfxQuadSectionUpdateData
 {
 	int32 TargetSection = 0;
+	int32 UploadVertexCount = 0;
+	int32 ActiveQuadCount = INDEX_NONE;
+	bool bUnlitCompact = true;
+	bool bHasTexCoordUpdate = true;
 	TArray<FTourVfxQuadVertex> NewVertexBuffer;
 };
 
@@ -117,6 +122,7 @@ public:
 			{
 				NewSection->Material = UMaterial::GetDefaultMaterial(MD_Surface);
 			}
+			NewSection->ActiveQuadCount = SrcSection.ActiveQuadCount;
 			NewSection->bSectionVisible = SrcSection.bSectionVisible;
 			Sections[SectionIdx] = NewSection;
 		}
@@ -148,49 +154,111 @@ public:
 		if (Sections.IsValidIndex(SectionData->TargetSection) && Sections[SectionData->TargetSection] != nullptr)
 		{
 			FTourVfxQuadProxySection* Section = Sections[SectionData->TargetSection];
-			const int32 NumVerts = SectionData->NewVertexBuffer.Num();
-			if (NumVerts == static_cast<int32>(Section->VertexBuffers.PositionVertexBuffer.GetNumVertices()))
+			const int32 BufferNumVerts = static_cast<int32>(Section->VertexBuffers.PositionVertexBuffer.GetNumVertices());
+			const int32 UploadVerts = FMath::Clamp(SectionData->UploadVertexCount, 0, FMath::Min(BufferNumVerts, SectionData->NewVertexBuffer.Num()));
+			Section->ActiveQuadCount = SectionData->ActiveQuadCount;
+
+			if (UploadVerts > 0)
 			{
-				for (int32 VertIdx = 0; VertIdx < NumVerts; ++VertIdx)
+				if (SectionData->bUnlitCompact)
 				{
-					const FTourVfxQuadVertex& Src = SectionData->NewVertexBuffer[VertIdx];
-					FVector3f TangentX, TangentY, TangentZ;
-					TourVfxQuadMeshInternal::ComputeOrthonormalBasis(Src.Normal, TangentX, TangentY, TangentZ);
+					// P1.2-B1: Unlit compact update skips ComputeOrthonormalBasis() and TangentsVertexBuffer
+					// locks completely, locking only the active prefix [0, UploadVerts) of Position/Color/TexCoord.
+					for (int32 VertIdx = 0; VertIdx < UploadVerts; ++VertIdx)
+					{
+						const FTourVfxQuadVertex& Src = SectionData->NewVertexBuffer[VertIdx];
+						Section->VertexBuffers.PositionVertexBuffer.VertexPosition(VertIdx) = Src.Position;
+						Section->VertexBuffers.ColorVertexBuffer.VertexColor(VertIdx) = Src.Color;
+						if (SectionData->bHasTexCoordUpdate)
+						{
+							Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(VertIdx, 0, Src.UV0);
+							Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(VertIdx, 1, Src.UV1);
+						}
+					}
 
-					Section->VertexBuffers.PositionVertexBuffer.VertexPosition(VertIdx) = Src.Position;
-					Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexTangents(VertIdx, TangentX, TangentY, TangentZ);
-					Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(VertIdx, 0, Src.UV0);
-					Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(VertIdx, 1, Src.UV1);
-					Section->VertexBuffers.ColorVertexBuffer.VertexColor(VertIdx) = Src.Color;
+					{
+						auto& VB = Section->VertexBuffers.PositionVertexBuffer;
+						const uint32 SizeBytes = static_cast<uint32>(UploadVerts) * VB.GetStride();
+						void* Data = RHICmdList.LockBuffer(VB.VertexBufferRHI, 0, SizeBytes, RLM_WriteOnly);
+						FMemory::Memcpy(Data, VB.GetVertexData(), SizeBytes);
+						RHICmdList.UnlockBuffer(VB.VertexBufferRHI);
+					}
+
+					{
+						auto& VB = Section->VertexBuffers.ColorVertexBuffer;
+						const uint32 SizeBytes = static_cast<uint32>(UploadVerts) * VB.GetStride();
+						void* Data = RHICmdList.LockBuffer(VB.VertexBufferRHI, 0, SizeBytes, RLM_WriteOnly);
+						FMemory::Memcpy(Data, VB.GetVertexData(), SizeBytes);
+						RHICmdList.UnlockBuffer(VB.VertexBufferRHI);
+					}
+
+					if (SectionData->bHasTexCoordUpdate)
+					{
+						auto& VB = Section->VertexBuffers.StaticMeshVertexBuffer;
+						const uint32 FullTexBytes = VB.GetTexCoordSize();
+						const uint32 TexStrideBytes = (BufferNumVerts > 0) ? (FullTexBytes / static_cast<uint32>(BufferNumVerts)) : 0u;
+						const uint32 TexCoordBytes = FMath::Min(FullTexBytes, static_cast<uint32>(UploadVerts) * TexStrideBytes);
+						if (TexCoordBytes > 0u)
+						{
+							void* TexCoordData = RHICmdList.LockBuffer(VB.TexCoordVertexBuffer.VertexBufferRHI, 0, TexCoordBytes, RLM_WriteOnly);
+							FMemory::Memcpy(TexCoordData, VB.GetTexCoordData(), TexCoordBytes);
+							RHICmdList.UnlockBuffer(VB.TexCoordVertexBuffer.VertexBufferRHI);
+						}
+					}
 				}
-
+				else
 				{
-					auto& VB = Section->VertexBuffers.PositionVertexBuffer;
-					const uint32 SizeBytes = VB.GetNumVertices() * VB.GetStride();
-					void* Data = RHICmdList.LockBuffer(VB.VertexBufferRHI, 0, SizeBytes, RLM_WriteOnly);
-					FMemory::Memcpy(Data, VB.GetVertexData(), SizeBytes);
-					RHICmdList.UnlockBuffer(VB.VertexBufferRHI);
-				}
+					for (int32 VertIdx = 0; VertIdx < UploadVerts; ++VertIdx)
+					{
+						const FTourVfxQuadVertex& Src = SectionData->NewVertexBuffer[VertIdx];
+						FVector3f TangentX, TangentY, TangentZ;
+						TourVfxQuadMeshInternal::ComputeOrthonormalBasis(Src.Normal, TangentX, TangentY, TangentZ);
 
-				{
-					auto& VB = Section->VertexBuffers.ColorVertexBuffer;
-					const uint32 SizeBytes = VB.GetNumVertices() * VB.GetStride();
-					void* Data = RHICmdList.LockBuffer(VB.VertexBufferRHI, 0, SizeBytes, RLM_WriteOnly);
-					FMemory::Memcpy(Data, VB.GetVertexData(), SizeBytes);
-					RHICmdList.UnlockBuffer(VB.VertexBufferRHI);
-				}
+						Section->VertexBuffers.PositionVertexBuffer.VertexPosition(VertIdx) = Src.Position;
+						Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexTangents(VertIdx, TangentX, TangentY, TangentZ);
+						Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(VertIdx, 0, Src.UV0);
+						Section->VertexBuffers.StaticMeshVertexBuffer.SetVertexUV(VertIdx, 1, Src.UV1);
+						Section->VertexBuffers.ColorVertexBuffer.VertexColor(VertIdx) = Src.Color;
+					}
 
-				{
-					auto& VB = Section->VertexBuffers.StaticMeshVertexBuffer;
-					const uint32 TangentBytes = VB.GetTangentSize();
-					void* TangentData = RHICmdList.LockBuffer(VB.TangentsVertexBuffer.VertexBufferRHI, 0, TangentBytes, RLM_WriteOnly);
-					FMemory::Memcpy(TangentData, VB.GetTangentData(), TangentBytes);
-					RHICmdList.UnlockBuffer(VB.TangentsVertexBuffer.VertexBufferRHI);
+					{
+						auto& VB = Section->VertexBuffers.PositionVertexBuffer;
+						const uint32 SizeBytes = static_cast<uint32>(UploadVerts) * VB.GetStride();
+						void* Data = RHICmdList.LockBuffer(VB.VertexBufferRHI, 0, SizeBytes, RLM_WriteOnly);
+						FMemory::Memcpy(Data, VB.GetVertexData(), SizeBytes);
+						RHICmdList.UnlockBuffer(VB.VertexBufferRHI);
+					}
 
-					const uint32 TexCoordBytes = VB.GetTexCoordSize();
-					void* TexCoordData = RHICmdList.LockBuffer(VB.TexCoordVertexBuffer.VertexBufferRHI, 0, TexCoordBytes, RLM_WriteOnly);
-					FMemory::Memcpy(TexCoordData, VB.GetTexCoordData(), TexCoordBytes);
-					RHICmdList.UnlockBuffer(VB.TexCoordVertexBuffer.VertexBufferRHI);
+					{
+						auto& VB = Section->VertexBuffers.ColorVertexBuffer;
+						const uint32 SizeBytes = static_cast<uint32>(UploadVerts) * VB.GetStride();
+						void* Data = RHICmdList.LockBuffer(VB.VertexBufferRHI, 0, SizeBytes, RLM_WriteOnly);
+						FMemory::Memcpy(Data, VB.GetVertexData(), SizeBytes);
+						RHICmdList.UnlockBuffer(VB.VertexBufferRHI);
+					}
+
+					{
+						auto& VB = Section->VertexBuffers.StaticMeshVertexBuffer;
+						const uint32 FullTangentBytes = VB.GetTangentSize();
+						const uint32 TangentStrideBytes = (BufferNumVerts > 0) ? (FullTangentBytes / static_cast<uint32>(BufferNumVerts)) : 0u;
+						const uint32 TangentBytes = FMath::Min(FullTangentBytes, static_cast<uint32>(UploadVerts) * TangentStrideBytes);
+						if (TangentBytes > 0u)
+						{
+							void* TangentData = RHICmdList.LockBuffer(VB.TangentsVertexBuffer.VertexBufferRHI, 0, TangentBytes, RLM_WriteOnly);
+							FMemory::Memcpy(TangentData, VB.GetTangentData(), TangentBytes);
+							RHICmdList.UnlockBuffer(VB.TangentsVertexBuffer.VertexBufferRHI);
+						}
+
+						const uint32 FullTexBytes = VB.GetTexCoordSize();
+						const uint32 TexStrideBytes = (BufferNumVerts > 0) ? (FullTexBytes / static_cast<uint32>(BufferNumVerts)) : 0u;
+						const uint32 TexCoordBytes = FMath::Min(FullTexBytes, static_cast<uint32>(UploadVerts) * TexStrideBytes);
+						if (TexCoordBytes > 0u)
+						{
+							void* TexCoordData = RHICmdList.LockBuffer(VB.TexCoordVertexBuffer.VertexBufferRHI, 0, TexCoordBytes, RLM_WriteOnly);
+							FMemory::Memcpy(TexCoordData, VB.GetTexCoordData(), TexCoordBytes);
+							RHICmdList.UnlockBuffer(VB.TexCoordVertexBuffer.VertexBufferRHI);
+						}
+					}
 				}
 			}
 		}
@@ -230,6 +298,28 @@ public:
 				continue;
 			}
 
+			const int32 TotalPrimitives = Section->IndexBuffer.Indices.Num() / TourVfxQuadMeshConstants::VerticesPerTriangle;
+			const int32 TotalVerts = static_cast<int32>(Section->VertexBuffers.PositionVertexBuffer.GetNumVertices());
+			int32 DrawPrimitives = TotalPrimitives;
+			int32 DrawMaxVertexIndex = TotalVerts - 1;
+			if (Section->ActiveQuadCount >= 0
+				&& (TotalVerts % TourVfxQuadMeshConstants::VerticesPerQuad) == 0
+				&& Section->IndexBuffer.Indices.Num() == (TotalVerts / TourVfxQuadMeshConstants::VerticesPerQuad) * TourVfxQuadMeshConstants::IndicesPerQuad)
+			{
+				DrawPrimitives = FMath::Clamp(
+					Section->ActiveQuadCount * TourVfxQuadMeshConstants::TrianglesPerQuad,
+					0,
+					TotalPrimitives);
+				if (DrawPrimitives <= 0)
+				{
+					continue;
+				}
+				DrawMaxVertexIndex = FMath::Clamp(
+					Section->ActiveQuadCount * TourVfxQuadMeshConstants::VerticesPerQuad - 1,
+					0,
+					TotalVerts - 1);
+			}
+
 			FMaterialRenderProxy* MaterialProxy = bWireframe
 				? static_cast<FMaterialRenderProxy*>(WireframeMaterialInstance)
 				: Section->Material->GetRenderProxy();
@@ -255,9 +345,9 @@ public:
 				BatchElement.PrimitiveUniformBufferResource = &DynamicPrimitiveUniformBuffer.UniformBuffer;
 
 				BatchElement.FirstIndex = 0;
-				BatchElement.NumPrimitives = Section->IndexBuffer.Indices.Num() / TourVfxQuadMeshConstants::VerticesPerTriangle;
+				BatchElement.NumPrimitives = static_cast<uint32>(DrawPrimitives);
 				BatchElement.MinVertexIndex = 0;
-				BatchElement.MaxVertexIndex = Section->VertexBuffers.PositionVertexBuffer.GetNumVertices() - 1;
+				BatchElement.MaxVertexIndex = static_cast<uint32>(DrawMaxVertexIndex);
 				Mesh.ReverseCulling = IsLocalToWorldDeterminantNegative();
 				Mesh.Type = PT_TriangleList;
 				Mesh.DepthPriorityGroup = SDPG_World;
@@ -404,6 +494,41 @@ void UTourVfxQuadMeshComponent::CreateMeshSection_LinearColor(
 	MarkRenderStateDirty();
 }
 
+int32 UTourVfxQuadMeshComponent::ResolveActiveQuadCount(
+	const TArray<FVector>& Vertices,
+	int32 RequestedActiveQuadCount)
+{
+	using namespace TourVfxQuadMeshConstants;
+	const int32 NumVerts = Vertices.Num();
+	if (NumVerts <= 0 || (NumVerts % VerticesPerQuad) != 0)
+	{
+		return INDEX_NONE;
+	}
+	const int32 TotalQuads = NumVerts / VerticesPerQuad;
+	if (RequestedActiveQuadCount >= 0)
+	{
+		return FMath::Clamp(RequestedActiveQuadCount, 0, TotalQuads);
+	}
+
+	// Automatically trim trailing collapsed quads (P0 == P1 == P2 == P3) written by pooled VFX
+	// emitters (SmokePlumePool, WetSprayPool, SkidmarkRibbonPool) so callers immediately gain
+	// compact prefix locking & GPU draw-primitive reduction without modifying VFX emitter files.
+	for (int32 QuadIdx = TotalQuads - 1; QuadIdx >= 0; --QuadIdx)
+	{
+		const int32 BaseV = QuadIdx * VerticesPerQuad;
+		const FVector& P0 = Vertices[BaseV + 0];
+		const bool bCollapsed =
+			FVector::DistSquared(P0, Vertices[BaseV + 1]) <= double(CollapsedQuadTolSqCm2) &&
+			FVector::DistSquared(P0, Vertices[BaseV + 2]) <= double(CollapsedQuadTolSqCm2) &&
+			FVector::DistSquared(P0, Vertices[BaseV + 3]) <= double(CollapsedQuadTolSqCm2);
+		if (!bCollapsed)
+		{
+			return QuadIdx + 1;
+		}
+	}
+	return 0;
+}
+
 void UTourVfxQuadMeshComponent::UpdateMeshSection_LinearColor(
 	int32 SectionIndex,
 	const TArray<FVector>& Vertices,
@@ -411,8 +536,10 @@ void UTourVfxQuadMeshComponent::UpdateMeshSection_LinearColor(
 	const TArray<FVector2D>& UV0,
 	const TArray<FVector2D>& UV1,
 	const TArray<FLinearColor>& VertexColors,
-	bool bSRGBConversion)
+	bool bSRGBConversion,
+	int32 ActiveQuadCount)
 {
+	using namespace TourVfxQuadMeshConstants;
 	if (!Sections.IsValidIndex(SectionIndex))
 	{
 		return;
@@ -425,13 +552,31 @@ void UTourVfxQuadMeshComponent::UpdateMeshSection_LinearColor(
 		return;
 	}
 
-	const bool bHasNormals = (Normals.Num() == NumVerts);
+	const bool bCompact = bUnlitCompactVertexUpdate;
+	const bool bHasNormals = !bCompact && (Normals.Num() == NumVerts);
 	const bool bHasUV0     = (UV0.Num() == NumVerts);
 	const bool bHasUV1     = (UV1.Num() == NumVerts);
 	const bool bHasColors  = (VertexColors.Num() == NumVerts);
+	const bool bHasTexCoords = bHasUV0 || bHasUV1;
+
+	const bool bQuadIndexedSection =
+		(NumVerts % VerticesPerQuad) == 0 &&
+		Section.Indices.Num() == (NumVerts / VerticesPerQuad) * IndicesPerQuad;
+
+	int32 ResolvedActiveQuads = INDEX_NONE;
+	int32 UploadVerts = NumVerts;
+	if (bCompact && bQuadIndexedSection)
+	{
+		ResolvedActiveQuads = ResolveActiveQuadCount(Vertices, ActiveQuadCount);
+		if (ResolvedActiveQuads >= 0)
+		{
+			UploadVerts = FMath::Clamp(ResolvedActiveQuads * VerticesPerQuad, 0, NumVerts);
+		}
+	}
+	Section.ActiveQuadCount = ResolvedActiveQuads;
 
 	Section.SectionLocalBox.Init();
-	for (int32 VertIdx = 0; VertIdx < NumVerts; ++VertIdx)
+	for (int32 VertIdx = 0; VertIdx < UploadVerts; ++VertIdx)
 	{
 		FTourVfxQuadVertex& Dst = Section.Vertices[VertIdx];
 		const FVector& Pos = Vertices[VertIdx];
@@ -454,12 +599,45 @@ void UTourVfxQuadMeshComponent::UpdateMeshSection_LinearColor(
 		}
 		Section.SectionLocalBox += Pos;
 	}
+	if (UploadVerts == 0 && NumVerts > 0)
+	{
+		Section.SectionLocalBox += Vertices[0];
+	}
+
+	// Update diagnostic stats so Perf12 guardrails can verify zero-tangent-lock and prefix vertex count.
+	++UpdateStats.TotalUpdateCount;
+	UpdateStats.LastTotalVertexCount = NumVerts;
+	UpdateStats.LastUploadedVertexCount = UploadVerts;
+	UpdateStats.LastActiveQuadCount = (ResolvedActiveQuads >= 0) ? ResolvedActiveQuads : (NumVerts / VerticesPerQuad);
+	if (UploadVerts > 0)
+	{
+		++UpdateStats.PositionBufferLockCount;
+		if (bHasTexCoords || !bCompact)
+		{
+			++UpdateStats.TexCoordBufferLockCount;
+		}
+		if (!bCompact)
+		{
+			++UpdateStats.TangentBufferLockCount;
+		}
+	}
 
 	if (SceneProxy && !IsRenderStateDirty())
 	{
 		FTourVfxQuadSectionUpdateData* SectionData = new FTourVfxQuadSectionUpdateData();
 		SectionData->TargetSection = SectionIndex;
-		SectionData->NewVertexBuffer = Section.Vertices;
+		SectionData->UploadVertexCount = UploadVerts;
+		SectionData->ActiveQuadCount = ResolvedActiveQuads;
+		SectionData->bUnlitCompact = bCompact;
+		SectionData->bHasTexCoordUpdate = bHasTexCoords;
+		SectionData->NewVertexBuffer.SetNumUninitialized(UploadVerts);
+		if (UploadVerts > 0)
+		{
+			FMemory::Memcpy(
+				SectionData->NewVertexBuffer.GetData(),
+				Section.Vertices.GetData(),
+				sizeof(FTourVfxQuadVertex) * UploadVerts);
+		}
 
 		FTourVfxQuadMeshSceneProxy* VfxProxy = static_cast<FTourVfxQuadMeshSceneProxy*>(SceneProxy);
 		ENQUEUE_RENDER_COMMAND(FTourVfxQuadSectionUpdate)(

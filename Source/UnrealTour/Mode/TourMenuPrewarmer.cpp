@@ -12,10 +12,12 @@
 #include "Async/Async.h"
 #include "Engine/StaticMesh.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "UObject/UObjectGlobals.h"
 
 FTourMenuPrewarmer::FTourMenuPrewarmer()
     : AsyncGuard(MakeShared<FAsyncGuardState, ESPMode::ThreadSafe>())
@@ -61,9 +63,47 @@ void FTourMenuPrewarmer::Reset()
     bCpuPrepDone.Store(false);
     AssetQueue.Reset();
     AssetCursor = 0;
+    PostLoadCooldownRemainingFrames = 0;
     QueuedAssetSet.Reset();
     PrewarmedObjectSet.Reset();
     PrewarmedAssets.Reset();
+    RestoreUncookedAsyncTimeLimits();
+}
+
+void FTourMenuPrewarmer::ApplyUncookedAsyncTimeLimits()
+{
+    if (bUncookedTimeLimitApplied) return;
+    IConsoleManager& Console = IConsoleManager::Get();
+    IConsoleVariable* TimeLimitVar = Console.FindConsoleVariable(TEXT("s.AsyncLoadingTimeLimit"));
+    IConsoleVariable* PriorityExtraVar = Console.FindConsoleVariable(TEXT("s.PriorityAsyncLoadingExtraTime"));
+    if (TimeLimitVar && ((TimeLimitVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode))
+    {
+        SavedAsyncLoadingTimeLimitMs = TimeLimitVar->GetFloat();
+        TimeLimitVar->Set(UncookedAsyncLoadingTimeLimitMs, ECVF_SetByCode);
+    }
+    if (PriorityExtraVar && ((PriorityExtraVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode))
+    {
+        SavedPriorityAsyncExtraTimeMs = PriorityExtraVar->GetFloat();
+        PriorityExtraVar->Set(UncookedPriorityAsyncExtraTimeMs, ECVF_SetByCode);
+    }
+    bUncookedTimeLimitApplied = true;
+}
+
+void FTourMenuPrewarmer::RestoreUncookedAsyncTimeLimits()
+{
+    if (!bUncookedTimeLimitApplied) return;
+    IConsoleManager& Console = IConsoleManager::Get();
+    IConsoleVariable* TimeLimitVar = Console.FindConsoleVariable(TEXT("s.AsyncLoadingTimeLimit"));
+    IConsoleVariable* PriorityExtraVar = Console.FindConsoleVariable(TEXT("s.PriorityAsyncLoadingExtraTime"));
+    if (TimeLimitVar && ((TimeLimitVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode) && SavedAsyncLoadingTimeLimitMs > 0.0f)
+    {
+        TimeLimitVar->Set(SavedAsyncLoadingTimeLimitMs, ECVF_SetByCode);
+    }
+    if (PriorityExtraVar && ((PriorityExtraVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode))
+    {
+        PriorityExtraVar->Set(SavedPriorityAsyncExtraTimeMs, ECVF_SetByCode);
+    }
+    bUncookedTimeLimitApplied = false;
 }
 
 FTourMenuPrewarmer::FSelectionKey FTourMenuPrewarmer::MakeKey(
@@ -103,8 +143,9 @@ void FTourMenuPrewarmer::TrackPrewarmedObject(UObject* Obj)
     }
 }
 
-void FTourMenuPrewarmer::HarvestCompletedHandles()
+int32 FTourMenuPrewarmer::HarvestCompletedHandles()
 {
+    int32 CompletedCount = 0;
     for (int32 Idx = InFlightBatches.Num() - 1; Idx >= 0; --Idx)
     {
         FInFlightBatch& Batch = InFlightBatches[Idx];
@@ -125,11 +166,13 @@ void FTourMenuPrewarmer::HarvestCompletedHandles()
                     TrackPrewarmedObject(Obj);
                 }
                 CompletedHandles.Add(MoveTemp(Batch.Handle));
+                ++CompletedCount;
             }
             InFlightAssetCount = FMath::Max(0, InFlightAssetCount - Batch.RequestedCount);
             InFlightBatches.RemoveAtSwap(Idx);
         }
     }
+    return CompletedCount;
 }
 
 void FTourMenuPrewarmer::BuildAssetQueue(TourTrackRegistry::ETourCircuitId CircuitId)
@@ -485,7 +528,12 @@ void FTourMenuPrewarmer::Tick(const TourMenu::FMenuState& Menu, const TourSettin
     float LastFrameDt, double BudgetMs)
 {
     (void)BudgetMs;
-    HarvestCompletedHandles();
+    const FEffectiveThrottleConfig Throttle = ResolveThrottleConfig(IsAsyncLoadingMultithreaded());
+    const int32 Harvested = HarvestCompletedHandles();
+    if (Harvested > 0 && Throttle.PostLoadCooldownFrames > 0)
+    {
+        PostLoadCooldownRemainingFrames = FMath::Max(PostLoadCooldownRemainingFrames, Throttle.PostLoadCooldownFrames);
+    }
 
     const FSelectionKey Key = MakeKey(Menu, Settings);
     if (!bHasActiveKey || Key != ActiveKey)
@@ -496,27 +544,49 @@ void FTourMenuPrewarmer::Tick(const TourMenu::FMenuState& Menu, const TourSettin
 
     if (AssetCursor >= AssetQueue.Num())
     {
+        if (InFlightBatches.IsEmpty())
+        {
+            RestoreUncookedAsyncTimeLimits();
+        }
         return;
     }
 
-    // Bound concurrent in-flight async batches to keep AsyncLoadingThread pipelined without stalling GT.
-    if (InFlightBatches.Num() >= PrewarmMaxInFlightBatches)
+    // P1.2-D1: In uncooked single-threaded AsyncLoading2 mode, defer initial GT async load until
+    // Menu.Clock clears the opening reveal/settle window (0.35 s) and honor post-load cooldown frames.
+    if (Throttle.bSingleThreadedThrottle && Menu.Clock < Throttle.StartDelaySec)
     {
         return;
     }
 
-    // Protect Menu 62+ FPS 1% Low target: defer new async submissions if previous frame exceeded 19 ms.
-    if (LastFrameDt > PrewarmFrameDtGuardSec)
+    if (PostLoadCooldownRemainingFrames > 0)
+    {
+        --PostLoadCooldownRemainingFrames;
+        return;
+    }
+
+    // Bound concurrent in-flight async batches (8x2 cooked multithreaded; 1x1 uncooked single-threaded).
+    if (InFlightBatches.Num() >= Throttle.MaxInFlightBatches)
     {
         return;
+    }
+
+    // Protect Menu 64+ FPS 1% Low target: defer new async submissions if previous frame exceeded guard dt.
+    if (LastFrameDt > Throttle.FrameDtGuardSec)
+    {
+        return;
+    }
+
+    if (Throttle.bSingleThreadedThrottle)
+    {
+        ApplyUncookedAsyncTimeLimits();
     }
 
     TArray<FSoftObjectPath> BatchPaths;
-    BatchPaths.Reserve(PrewarmAsyncBatchSize);
+    BatchPaths.Reserve(Throttle.BatchSize);
     int32 ResidentHits = 0;
 
     while (AssetCursor < AssetQueue.Num()
-        && BatchPaths.Num() < PrewarmAsyncBatchSize
+        && BatchPaths.Num() < Throttle.BatchSize
         && ResidentHits < PrewarmMaxResidentScanPerFrame)
     {
         const FString& Path = AssetQueue[AssetCursor++];
@@ -542,13 +612,17 @@ void FTourMenuPrewarmer::Tick(const TourMenu::FMenuState& Menu, const TourSettin
     const int32 BatchCount = BatchPaths.Num();
     const uint32 StreamGen = AsyncGuard->StreamGeneration.Load();
     TSharedRef<FAsyncGuardState, ESPMode::ThreadSafe> GuardRef = AsyncGuard;
-    FStreamableDelegate OnComplete = FStreamableDelegate::CreateLambda([this, GuardRef, StreamGen]()
+    const int32 CooldownOnComplete = Throttle.PostLoadCooldownFrames;
+    FStreamableDelegate OnComplete = FStreamableDelegate::CreateLambda([this, GuardRef, StreamGen, CooldownOnComplete]()
     {
         if (!GuardRef->bAlive.Load() || GuardRef->StreamGeneration.Load() != StreamGen)
         {
             return;
         }
-        HarvestCompletedHandles();
+        if (HarvestCompletedHandles() > 0 && CooldownOnComplete > 0)
+        {
+            PostLoadCooldownRemainingFrames = FMath::Max(PostLoadCooldownRemainingFrames, CooldownOnComplete);
+        }
     });
 
     TSharedPtr<FStreamableHandle> Handle = StreamableManager.RequestAsyncLoad(
@@ -566,7 +640,10 @@ void FTourMenuPrewarmer::Tick(const TourMenu::FMenuState& Menu, const TourSettin
         InFlightAssetCount += BatchCount;
         if (Handle->HasLoadCompleted())
         {
-            HarvestCompletedHandles();
+            if (HarvestCompletedHandles() > 0 && CooldownOnComplete > 0)
+            {
+                PostLoadCooldownRemainingFrames = FMath::Max(PostLoadCooldownRemainingFrames, CooldownOnComplete);
+            }
         }
     }
 }

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "TourCircuitSurvey.h"
+#include "../Vehicle/TourVehicleTypes.h"
 
 class ATourTrack;
 
@@ -195,6 +196,9 @@ namespace TourTrackRegistry
         TArray<FPhotoAuditView> PhotoAuditViews;
         double MinimapAspectBias = 1.48;
         double DiagramRotationDeg = 0.0;
+        // Physics 1.3 Pillar 1: Circuit-specific FIA GT3 aero trim package & coupled brake cooling duct opening.
+        ETourAeroTrimPackage DefaultAeroTrim = ETourAeroTrimPackage::SilverstoneBaseline;
+        double DefaultBrakeDuctOpening = 0.70;
 
         TFunction<TSharedRef<const TourCircuit::FTourCircuitSurvey>()> BuildSurvey;
         TFunction<void(ATourTrack&, const TourCircuit::FTourCircuitSurvey&)> BuildWorldTrack;

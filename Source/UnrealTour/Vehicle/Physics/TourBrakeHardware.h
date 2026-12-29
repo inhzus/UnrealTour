@@ -299,6 +299,10 @@ namespace TourBrakeHardware
         FCaliperSpec Caliper;
         double WheelRadiusM = Constants::DefaultWheelRadiusM;
         double DuctEfficiency = 1.0;
+        // Physics 1.3 Pillar 1: Per-corner brake cooling duct opening [0..1].
+        // Default 1.0 preserves 0-ULP parity for SU7 EV and unconfigured unit tests;
+        // FIA GT3 circuit sessions apply FTourTrackDescriptor::DefaultBrakeDuctOpening.
+        double DuctOpening = 1.0;
     };
 
     struct FPackageSpec

@@ -1117,6 +1117,10 @@ namespace TourUltra
         double AeroRideHeightFrontM=.10, AeroRideHeightRearM=.10;
         double AeroPitchRad=0., AeroRollRad=0., AeroYawRad=0.;
         double AeroCoolantTempC=60., AeroDraft=0.;
+        // Physics 1.3 Pillar 1: Circuit-specific FIA GT3 aero trim package & coupled brake cooling duct opening.
+        // Defaults (SilverstoneBaseline, -1.0 sentinel) preserve 0-ULP parity with pre-upgrade baselines and SU7 EV.
+        ETourAeroTrimPackage AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
+        double BrakeDuctOpening=-1.;
         // Step 7: previous-substep axle longitudinal force for wishbone anti-dive/anti-squat.
         double LastAxleFxFrontN=0., LastAxleFxRearN=0.;
         TourAssists::FConfig AssistConfig;
@@ -1301,6 +1305,8 @@ namespace TourUltra
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;
             AeroDraft=0.;
+            AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
+            BrakeDuctOpening=-1.;
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig::ProductionGT();
             AssistConfig.bUseWheelSlipSensor=true;
@@ -1637,6 +1643,27 @@ namespace TourUltra
                 AssistBrakeDeltaNm[I]=0.;
             }
         }
+        // Physics 1.3 Pillar 1: Apply circuit-specific FIA GT3 aero trim package and coupled
+        // brake cooling duct opening (strictly no-op on SU7 Ultra EV for 0-ULP isolation).
+        void ApplyCircuitAeroAndBrakeDuct(ETourAeroTrimPackage InTrim, double InDuctOpening)
+        {
+            if (!Profile.bGT3())
+            {
+                AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
+                BrakeDuctOpening=-1.;
+                return;
+            }
+            AeroTrimPackage=InTrim;
+            const double ClampedDuct=FMath::IsFinite(InDuctOpening)
+                ? FMath::Clamp(InDuctOpening,0.,1.)
+                : -1.;
+            BrakeDuctOpening=ClampedDuct;
+            if (ClampedDuct>=0.)
+            {
+                BrakeControllerConfig.Hardware.Front.DuctOpening=ClampedDuct;
+                BrakeControllerConfig.Hardware.Rear.DuctOpening=ClampedDuct;
+            }
+        }
         // Switch to a vehicle profile and rebuild all profile-dependent state.
         void ApplyProfile(const FVehicleProfile& In)
         {
@@ -1685,6 +1712,8 @@ namespace TourUltra
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
             AeroCoolantTempC=60.;
             AeroDraft=0.;
+            AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
+            BrakeDuctOpening=-1.;
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig();
             AssistState.Reset();

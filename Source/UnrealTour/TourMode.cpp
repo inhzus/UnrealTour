@@ -699,6 +699,10 @@ void ATourDriver::InitDrive()
     ConfigureChassisCollider(CarSpec);
     Powertrain = {};
     ApplyRuntimeSettings(true, nullptr);
+    if (bGT3 && !bStraight)
+    {
+        TireState.ApplyCircuitAeroAndBrakeDuct(ActiveDesc.DefaultAeroTrim, ActiveDesc.DefaultBrakeDuctOpening);
+    }
     ApplyActiveAtmosphere();
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
     if (bUltra)
@@ -998,6 +1002,11 @@ void ATourDriver::ReturnToGrid()
     Battery = {};
     Powertrain = {};
     ApplyPhysicsSettings(false);
+    if (bGT3 && !bStraight)
+    {
+        const auto& ActiveDesc = TourTrackRegistry::ById(ActiveTrackId());
+        TireState.ApplyCircuitAeroAndBrakeDuct(ActiveDesc.DefaultAeroTrim, ActiveDesc.DefaultBrakeDuctOpening);
+    }
     AutoBrakeAidPedal = 0.;
     AutoBrakeAssistState = {};
     LastCueBrakeEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();

@@ -1625,12 +1625,12 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     WheelbaseM = E.WheelbaseM;
     HalfTrackM = E.HalfTrackM > 0.2 ? E.HalfTrackM : 0.85;
     StaticFrontShare = E.StaticFrontShare;
-    FrontAeroBalance = E.FrontAeroBalance;
     const auto& Gt3Spec = TourVehicleRegistry::ByKind(E.VehicleId);
     TireTreadHalfM = 0.5 * FMath::Max(Gt3Spec.FrontTireWidthM, Gt3Spec.RearTireWidthM);
     FrontOverhangM = Gt3Spec.ChamferedHullSpec.FrontNoseXCm > 10.0 ? (Gt3Spec.ChamferedHullSpec.FrontNoseXCm * 0.01) : 2.34;
     RearOverhangM = -Gt3Spec.ChamferedHullSpec.RearTailXCm > 10.0 ? (-Gt3Spec.ChamferedHullSpec.RearTailXCm * 0.01) : 2.10;
-    const TourAero::FAeroMap Gt3Aero = TourAero::FAeroMap::ForVehicle(E);
+    const TourAero::FAeroMap Gt3Aero = TourAero::FAeroMap::ForVehicle(E, State.AeroTrimPackage, State.BrakeDuctOpening);
+    FrontAeroBalance = Gt3Aero.FrontBalance;
     AeroDraftStrength = Gt3Aero.DraftingStrength;
     AeroDraftMaxRangeM = Gt3Aero.DraftingMaxRangeM > 1.0 ? Gt3Aero.DraftingMaxRangeM : TourAero::Gt3DraftingMaxRangeM;
     AeroDraftTaperStartM = Gt3Aero.DraftingTaperStartM > 1.0 ? Gt3Aero.DraftingTaperStartM : TourAero::Gt3DraftingTaperStartM;
@@ -1638,8 +1638,8 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     AeroDraftFrontDownforceLoss = Gt3Aero.DraftingFrontDownforceLoss > 0.0 ? Gt3Aero.DraftingFrontDownforceLoss : Gt3Aero.DraftingDownforceLoss;
     AeroDraftRearDownforceLoss = Gt3Aero.DraftingRearDownforceLoss > 0.0 ? Gt3Aero.DraftingRearDownforceLoss : Gt3Aero.DraftingDownforceLoss;
     AeroDraftNetDownforceLoss = FrontAeroBalance * AeroDraftFrontDownforceLoss + (1.0 - FrontAeroBalance) * AeroDraftRearDownforceLoss;
-    BaseClA = E.BaseClA;
-    BaseCdA = E.BaseCdA;
+    BaseClA = Gt3Aero.DownArea;
+    BaseCdA = Gt3Aero.EffectiveStraightCdA();
     BrakeDeltaClA = 0.; // Fixed GT3 wing (no airbrake)
     BrakeDeltaCdA = 0.;
     FullBrakeDeltaClA = 0.;
@@ -1690,7 +1690,7 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     Power = E.PeakPowerW * E.DrivetrainEfficiency;
     Rolling = Compound.RollingCrr * Mass * 9.81;
     Damping = 0.;
-    Drag = .5 * 1.225 * (E.BaseCdA + Compound.RollingCrr * E.BaseClA);
+    Drag = .5 * 1.225 * (BaseCdA + Compound.RollingCrr * BaseClA);
     RedlineMps = 2. * UE_DOUBLE_PI * R * E.RedlineRpm / (60. * E.GearRatios[5] * E.FinalDrive);
     BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(State.BrakeControllerConfig.Hardware, true);
     BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(State.BrakeControllerConfig.Hardware, false);

@@ -182,8 +182,8 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
     // curves exactly; pitch/ride-height/roll/yaw sensitivities are enabled).
     if (bGT3)
     {
-        // Fixed-wing GT3 race aero: per-vehicle aero map dispatch (no airbrake).
-        const TourAero::FAeroMap GT3Map=TourAero::FAeroMap::ForVehicle(Prof);
+        // Fixed-wing GT3 race aero: per-vehicle + circuit trim aero map & coupled brake duct drag dispatch (no airbrake).
+        const TourAero::FAeroMap GT3Map=TourAero::FAeroMap::ForVehicle(Prof,VS.AeroTrimPackage,VS.BrakeDuctOpening);
         TourAero::FAeroState AS;
         AS.SpeedMps=SpeedMps;
         AS.RideHeightFrontM=VS.AeroRideHeightFrontM;

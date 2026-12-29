@@ -11,7 +11,7 @@ inline double FiniteOr(double V, double Fallback)
 
 double LoadMuWithRefAndSlope(double LoadPerWheel, double RefN, double Slope, const FBrakeEnvelope& Env)
 {
-    const double Ref = FMath::Max(1., FiniteOr(RefN, 6600.));
+    const double Ref = FMath::Max(1., FiniteOr(RefN, Constants::DefaultLoadRefN));
     return FMath::Clamp(1. - FMath::Max(0., Slope) * (LoadPerWheel / Ref - 1.),
         Env.LoadClampMin, Env.LoadClampMax);
 }
@@ -30,54 +30,54 @@ double LoadMu(double LoadPerWheel, const FBrakeEnvelope& Env)
 FBrakeEnvelope FBrakeEnvelope::GT3Race()
 {
     FBrakeEnvelope E;
-    E.MassKg = 2435.;
-    E.Mu = 1.44;
-    E.LoadRefN = 6600.;
-    E.LoadSlope = .06;
-    E.LoadClampMin = .74;
-    E.LoadClampMax = 1.08;
-    E.BaseClA = .48;
-    E.BaseCdA = .72;
-    E.BrakeDeltaClA = .95;
-    E.BrakeDeltaCdA = .10;
-    E.BrakeFrontShare = .44;
-    E.Crr = .013;
-    E.CgHeightM = .45;
-    E.WheelbaseM = 3.0;
-    E.StaticFrontShare = .40;
-    E.BrakeTorqueFrontNm = 7300.;
-    E.BrakeTorqueRearNm = 3660.;
-    E.BrakeUse = .92;
-    E.LateralUse = .88;
-    E.DownforceUse = .85;
-    E.ReactionTimeS = .60;
+    E.MassKg = Constants::DefaultMassKg;
+    E.Mu = Constants::DefaultMu;
+    E.LoadRefN = Constants::DefaultLoadRefN;
+    E.LoadSlope = Constants::DefaultLoadSlope;
+    E.LoadClampMin = Constants::DefaultLoadClampMin;
+    E.LoadClampMax = Constants::DefaultLoadClampMax;
+    E.BaseClA = Constants::DefaultBaseClA;
+    E.BaseCdA = Constants::DefaultBaseCdA;
+    E.BrakeDeltaClA = Constants::DefaultBrakeDeltaClA;
+    E.BrakeDeltaCdA = Constants::DefaultBrakeDeltaCdA;
+    E.BrakeFrontShare = Constants::DefaultBrakeFrontShare;
+    E.Crr = Constants::DefaultCrr;
+    E.CgHeightM = Constants::DefaultCgHeightM;
+    E.WheelbaseM = Constants::DefaultWheelbaseM;
+    E.StaticFrontShare = Constants::DefaultStaticFrontShare;
+    E.BrakeTorqueFrontNm = Constants::DefaultBrakeTorqueFrontNm;
+    E.BrakeTorqueRearNm = Constants::DefaultBrakeTorqueRearNm;
+    E.BrakeUse = Constants::DefaultBrakeUse;
+    E.LateralUse = Constants::DefaultLateralUse;
+    E.DownforceUse = Constants::DefaultDownforceUse;
+    E.ReactionTimeS = Constants::DefaultReactionTimeS;
     return E;
 }
 
 FBrakeEnvelope FBrakeEnvelope::RoadLegacy()
 {
     FBrakeEnvelope E;
-    E.MassKg = 2435.;
-    E.Mu = 1.22;
-    E.LoadRefN = 6000.;
-    E.LoadSlope = .08;
-    E.LoadClampMin = .72;
-    E.LoadClampMax = 1.10;
-    E.BaseClA = .48;
-    E.BaseCdA = .72;
+    E.MassKg = Constants::DefaultMassKg;
+    E.Mu = Constants::RoadLegacyMu;
+    E.LoadRefN = Constants::RoadLegacyLoadRefN;
+    E.LoadSlope = Constants::RoadLegacyLoadSlope;
+    E.LoadClampMin = Constants::RoadLegacyLoadClampMin;
+    E.LoadClampMax = Constants::RoadLegacyLoadClampMax;
+    E.BaseClA = Constants::DefaultBaseClA;
+    E.BaseCdA = Constants::DefaultBaseCdA;
     E.BrakeDeltaClA = 0.;
     E.BrakeDeltaCdA = 0.;
-    E.BrakeFrontShare = .40;
-    E.Crr = .013;
-    E.CgHeightM = .45;
-    E.WheelbaseM = 3.0;
-    E.StaticFrontShare = .40;
-    E.BrakeTorqueFrontNm = 4500.;
-    E.BrakeTorqueRearNm = 2500.;
-    E.BrakeUse = .92;
-    E.LateralUse = .88;
-    E.DownforceUse = .85;
-    E.ReactionTimeS = .60;
+    E.BrakeFrontShare = Constants::RoadLegacyBrakeFrontShare;
+    E.Crr = Constants::DefaultCrr;
+    E.CgHeightM = Constants::DefaultCgHeightM;
+    E.WheelbaseM = Constants::DefaultWheelbaseM;
+    E.StaticFrontShare = Constants::DefaultStaticFrontShare;
+    E.BrakeTorqueFrontNm = Constants::RoadLegacyBrakeTorqueFrontNm;
+    E.BrakeTorqueRearNm = Constants::RoadLegacyBrakeTorqueRearNm;
+    E.BrakeUse = Constants::DefaultBrakeUse;
+    E.LateralUse = Constants::DefaultLateralUse;
+    E.DownforceUse = Constants::DefaultDownforceUse;
+    E.ReactionTimeS = Constants::DefaultReactionTimeS;
     return E;
 }
 
@@ -87,34 +87,36 @@ FDecelBreakdown DecelAtSpeed(const FBrakeEnvelope& Env, double SpeedMps,
     FDecelBreakdown Out;
     const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
     Out.SpeedMps = V;
-    const double Mass = FMath::Max(100., Env.MassKg);
+    const double Mass = FMath::Max(Constants::MinMassKg, Env.MassKg);
     const double G = FMath::Max(1., Env.Gravity);
     const double Deploy = FMath::Clamp(FiniteOr(BrakeDeploy, 1.), 0., 1.);
-    const double Surf = FMath::Clamp(FiniteOr(SurfaceMuScale, 1.), .05, 1.6);
-    const double Q = .5 * FMath::Max(.2, Env.AirDensity) * V * V;
+    const double Surf = FMath::Clamp(FiniteOr(SurfaceMuScale, 1.),
+        Constants::MinSurfaceMuScale, Constants::MaxSurfaceMuScale);
+    const double Q = .5 * FMath::Max(Constants::MinAirDensityKgM3, Env.AirDensity) * V * V;
     const double Down = Q * (FMath::Max(0., Env.BaseClA) + FMath::Max(0., Env.BrakeDeltaClA) * Deploy);
-    const double DownUsed = Down * FMath::Clamp(Env.DownforceUse, 0., 1.2);
+    const double DownUsed = Down * FMath::Clamp(Env.DownforceUse, 0., Constants::MaxDownforceUse);
     const double Drag = Q * (FMath::Max(0., Env.BaseCdA) + FMath::Max(0., Env.BrakeDeltaCdA) * Deploy);
-    const double Share = FMath::Clamp(Env.BrakeFrontShare, .2, .8);
+    const double Share = FMath::Clamp(Env.BrakeFrontShare, Constants::MinAeroShare, Constants::MaxAeroShare);
     const double StaticW = Mass * G;
-    const double Wb = FMath::Max(.5, Env.WheelbaseM);
-    const double H = FMath::Clamp(Env.CgHeightM, .05, 1.5);
-    const double MuBase = (Env.BrakeMu > 0.05) ? Env.BrakeMu : Env.Mu;
-    const double Mu = FMath::Max(.05, MuBase * Surf);
+    const double Wb = FMath::Max(Constants::MinWheelbaseM, Env.WheelbaseM);
+    const double H = FMath::Clamp(Env.CgHeightM, Constants::MinCgHeightM, Constants::MaxCgHeightM);
+    const double MuBase = (Env.BrakeMu > Constants::MinMuFloor) ? Env.BrakeMu : Env.Mu;
+    const double Mu = FMath::Max(Constants::MinMuFloor, MuBase * Surf);
     const double FrontSlope = (Env.BrakeLoadSlopeFront >= 0.) ? Env.BrakeLoadSlopeFront : Env.LoadSlope;
     const double RearSlope = (Env.BrakeLoadSlopeRear >= 0.) ? Env.BrakeLoadSlopeRear : Env.LoadSlope;
     // [Derived] Speed-coupled sustained ABS modulation efficiency (1.0 when unset on synthetic envelopes).
-    const double AbsSpeedFrac = FMath::Clamp(V / 90.0, 0.0, 1.0);
-    const double AbsEff = FMath::Clamp(FiniteOr(Env.AbsEfficiency, 1.0), 0.50, 1.0)
-        * (1.0 - FMath::Clamp(FiniteOr(Env.AbsHighSpeedSlipLoss, 0.0), 0.0, 0.20) * AbsSpeedFrac);
-    const double WheelR = FMath::Max(.15, FiniteOr(Env.WheelRadiusM, .35));
+    const double AbsSpeedFrac = FMath::Clamp(V / Constants::AbsRefSpeedMps, 0.0, 1.0);
+    const double AbsEff = FMath::Clamp(FiniteOr(Env.AbsEfficiency, 1.0), Constants::MinAbsEfficiency, 1.0)
+        * (1.0 - FMath::Clamp(FiniteOr(Env.AbsHighSpeedSlipLoss, 0.0), 0.0, Constants::MaxAbsHighSpeedSlipLoss) * AbsSpeedFrac);
+    const double WheelR = FMath::Max(Constants::MinWheelRadiusM, FiniteOr(Env.WheelRadiusM, Constants::DefaultWheelRadiusM));
     const double TorqueFrontN = 2. * FMath::Max(0., Env.BrakeTorqueFrontNm) / WheelR;
     const double TorqueRearN = 2. * FMath::Max(0., Env.BrakeTorqueRearNm) / WheelR;
     const double FrontRefN = (Env.FrontLoadRefN > 1.) ? Env.FrontLoadRefN : Env.LoadRefN;
     const double RearRefN = (Env.RearLoadRefN > 1.) ? Env.RearLoadRefN : Env.LoadRefN;
-    const double Grade = G * FMath::Sin(FMath::DegreesToRadians(FMath::Clamp(FiniteOr(GradientDeg, 0.), -45., 45.)));
-    double A = 10.;
-    double ForceDecelMps2 = 10.;
+    const double Grade = G * FMath::Sin(FMath::DegreesToRadians(
+        FMath::Clamp(FiniteOr(GradientDeg, 0.), -Constants::MaxGradientDeg, Constants::MaxGradientDeg)));
+    double A = Constants::DecelInitGuessMps2;
+    double ForceDecelMps2 = Constants::DecelInitGuessMps2;
     for (int32 It = 0; It < 12; ++It)
     {
         // Exact road-frame pitch weight transfer driven by tire+aero longitudinal braking force (Neutral/Mass),
@@ -146,57 +148,62 @@ FDecelBreakdown DecelAtSpeed(const FBrakeEnvelope& Env, double SpeedMps,
 double LateralAccelG(const FBrakeEnvelope& Env, double SpeedMps, double LateralUseScale)
 {
     const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
-    const double Mass = FMath::Max(100., Env.MassKg);
+    const double Mass = FMath::Max(Constants::MinMassKg, Env.MassKg);
     const double G = FMath::Max(1., Env.Gravity);
-    const double Q = .5 * FMath::Max(.2, Env.AirDensity) * V * V;
-    const double Down = Q * FMath::Max(0., Env.BaseClA) * FMath::Clamp(Env.DownforceUse, 0., 1.2);
+    const double Q = .5 * FMath::Max(Constants::MinAirDensityKgM3, Env.AirDensity) * V * V;
+    const double Down = Q * FMath::Max(0., Env.BaseClA) * FMath::Clamp(Env.DownforceUse, 0., Constants::MaxDownforceUse);
     const double N = Mass * G + Down;
-    const double FzAvg = N * .25;
+    const double FzAvg = N * Constants::QuarterLoadFactor;
     const double Use = FMath::Clamp(Env.LateralUse, 0., 1.) *
-        FMath::Clamp(FiniteOr(LateralUseScale, 1.), .2, 1.5);
+        FMath::Clamp(FiniteOr(LateralUseScale, 1.), Constants::MinLateralUseScale, Constants::MaxLateralUseScale);
     // Lateral acceleration in g is effective friction times total normal load
     // divided by static weight: a_y / g = mu_eff * (m*g + F_down) / (m*g),
     // coupled with outer/inner lateral load-transfer tire load sensitivity (axle-weighted
     // staggered tire reference load) and physical body-roll outward camber loss so
     // Drive(), SolveDisplacedArcBraking(), and SolveSpeedProfile() share one consistent envelope.
     const double BaseG = (Env.Mu * LoadMu(FzAvg, Env) * Use) * (N / (Mass * G));
-    const double HalfT = FMath::Max(.45, FiniteOr(Env.HalfTrackM, .85));
-    const double CgH = FMath::Clamp(FiniteOr(Env.CgHeightM, .45), .05, 1.5);
+    const double HalfT = FMath::Max(Constants::MinHalfTrackM, FiniteOr(Env.HalfTrackM, Constants::DefaultHalfTrackM));
+    const double CgH = FMath::Clamp(FiniteOr(Env.CgHeightM, Constants::DefaultCgHeightM),
+        Constants::MinCgHeightM, Constants::MaxCgHeightM);
     const double RollStiffKPhi = FMath::Max(0.0, FiniteOr(Env.RollStiffnessNmPerRad, 0.0));
-    const double StaticCamberRad = FMath::Clamp(FiniteOr(Env.StaticCamberAvgRad, 0.0), -0.15, 0.15);
-    if (Env.LoadSlope <= 1.e-5 && RollStiffKPhi <= 1.e4)
+    const double StaticCamberRad = FMath::Clamp(FiniteOr(Env.StaticCamberAvgRad, 0.0),
+        -Constants::MaxStaticCamberRad, Constants::MaxStaticCamberRad);
+    if (Env.LoadSlope <= Constants::LoadSlopeActiveEps && RollStiffKPhi <= Constants::RollStiffActiveFloorNmPerRad)
         return BaseG;
 
     // [Physical] Axle-weighted tire reference load (accounts for staggered GT3 305/325 tires).
     const double FrontRef = (Env.FrontLoadRefN > 1.) ? Env.FrontLoadRefN : Env.LoadRefN;
     const double RearRef = (Env.RearLoadRefN > 1.) ? Env.RearLoadRefN : Env.LoadRefN;
-    const double FrontShare = FMath::Clamp(FiniteOr(Env.StaticFrontShare, 0.45), 0.20, 0.80);
+    const double FrontShare = FMath::Clamp(FiniteOr(Env.StaticFrontShare, Constants::FallbackFrontShare),
+        Constants::MinAeroShare, Constants::MaxAeroShare);
     const double MeanRefN = FrontShare * FrontRef + (1.0 - FrontShare) * RearRef;
 
     double AyG = BaseG;
     for (int32 It = 0; It < 3; ++It)
     {
         const double AyMps2 = AyG * G;
-        const double LatTransferW = FMath::Clamp(Mass * AyMps2 * CgH / (4.0 * HalfT), 0.0, FzAvg * 0.85);
+        const double LatTransferW = FMath::Clamp(
+            Mass * AyMps2 * CgH / (Constants::LatTransferAxleDenom * HalfT),
+            0.0, FzAvg * Constants::MaxLatTransferFrac);
         const double FzOut = FzAvg + LatTransferW;
         const double FzIn = FMath::Max(1.0, FzAvg - LatTransferW);
         const double EffWheelMuFactor = (FzOut * LoadMuWithRef(FzOut, MeanRefN, Env) + FzIn * LoadMuWithRef(FzIn, MeanRefN, Env))
             / FMath::Max(1.0, 2.0 * FzAvg);
 
         double EtaRollCamber = 1.0;
-        if (RollStiffKPhi > 1.e4)
+        if (RollStiffKPhi > Constants::RollStiffActiveFloorNmPerRad)
         {
-            const double BodyRollRad = FMath::Clamp((Mass * AyMps2 * CgH) / RollStiffKPhi, 0.0, 0.18);
+            const double BodyRollRad = FMath::Clamp((Mass * AyMps2 * CgH) / RollStiffKPhi, 0.0, Constants::MaxBodyRollRad);
             const double OutwardCamberRad = FMath::Max(0.0, StaticCamberRad + BodyRollRad);
-            if (OutwardCamberRad > 1.e-5)
+            if (OutwardCamberRad > Constants::OutwardCamberActiveEps)
             {
                 constexpr double TireCamberThrustCoeff = 0.75; // [Physical] matches TourTire::FParams::CamberStiffness
                 constexpr double TireCamberLossCoeff = 0.18;   // [Physical] matches TourTire::FParams::CamberGripLoss
                 constexpr double TireCamberRefRad = 0.12;      // [Physical] matches TourTire::FParams::CamberRefRad
-                const double CamberRatio = FMath::Min(OutwardCamberRad / TireCamberRefRad, 1.5);
+                const double CamberRatio = FMath::Min(OutwardCamberRad / TireCamberRefRad, Constants::MaxCamberRatio);
                 const double RollLoss = TireCamberThrustCoeff * FMath::Sin(OutwardCamberRad)
                     + TireCamberLossCoeff * CamberRatio * CamberRatio;
-                EtaRollCamber = FMath::Clamp(1.0 - RollLoss, 0.80, 1.0);
+                EtaRollCamber = FMath::Clamp(1.0 - RollLoss, Constants::MinRollCamberScale, 1.0);
             }
         }
         AyG = (Env.Mu * EffWheelMuFactor * EtaRollCamber * Use) * (N / (Mass * G));
@@ -206,23 +213,24 @@ double LateralAccelG(const FBrakeEnvelope& Env, double SpeedMps, double LateralU
 
 double CornerSpeedMps(const FBrakeEnvelope& Env, double RadiusM, double LateralUseScale)
 {
-    const double Radius = FMath::Max(.5, FiniteOr(RadiusM, 10.));
-    const double Mass = FMath::Max(100., Env.MassKg);
+    const double Radius = FMath::Max(Constants::MinWheelbaseM, FiniteOr(RadiusM, Constants::FallbackCornerRadiusM));
+    const double Mass = FMath::Max(Constants::MinMassKg, Env.MassKg);
     const double G = FMath::Max(1., Env.Gravity);
-    const double Rho = FMath::Max(.2, Env.AirDensity);
-    const double ClA = FMath::Max(0., Env.BaseClA) * FMath::Clamp(Env.DownforceUse, 0., 1.2);
-    const double Use = FMath::Clamp(Env.LateralUse, 0., 1.) * FMath::Clamp(FiniteOr(LateralUseScale, 1.), .2, 1.5);
+    const double Rho = FMath::Max(Constants::MinAirDensityKgM3, Env.AirDensity);
+    const double ClA = FMath::Max(0., Env.BaseClA) * FMath::Clamp(Env.DownforceUse, 0., Constants::MaxDownforceUse);
+    const double Use = FMath::Clamp(Env.LateralUse, 0., 1.) *
+        FMath::Clamp(FiniteOr(LateralUseScale, 1.), Constants::MinLateralUseScale, Constants::MaxLateralUseScale);
     constexpr double MaxFlatOutMps = 100.; // 360 km/h ceiling when downforce exceeds centrifugal demand
-    double V = FMath::Min(MaxFlatOutMps, FMath::Sqrt(FMath::Max(.1, Env.Mu * Use * G) * Radius));
+    double V = FMath::Min(MaxFlatOutMps, FMath::Sqrt(FMath::Max(Constants::MinCornerLatAccelMps2, Env.Mu * Use * G) * Radius));
     for (int32 It = 0; It < 10; ++It)
     {
         const double Q = .5 * Rho * V * V;
         const double N = Mass * G + Q * ClA;
-        const double MuEff = FMath::Max(.05, Env.Mu * LoadMu(N * .25, Env) * Use);
+        const double MuEff = FMath::Max(Constants::MinMuFloor, Env.Mu * LoadMu(N * Constants::QuarterLoadFactor, Env) * Use);
         // Solve m*v^2/R = (m*g + 0.5*rho*ClA*v^2) * MuEff for v^2.
         const double Denom = Mass / Radius - .5 * Rho * ClA * MuEff;
-        if (Denom <= 1.e-6) { V = MaxFlatOutMps; break; }
-        V = FMath::Min(MaxFlatOutMps, FMath::Sqrt(FMath::Max(.1, Mass * G * MuEff / Denom)));
+        if (Denom <= Constants::CornerDenomEps) { V = MaxFlatOutMps; break; }
+        V = FMath::Min(MaxFlatOutMps, FMath::Sqrt(FMath::Max(Constants::MinCornerLatAccelMps2, Mass * G * MuEff / Denom)));
     }
     return V;
 }
@@ -233,12 +241,12 @@ double StopDistanceM(const FBrakeEnvelope& Env, double V0Mps, double V1Mps,
     double V = FMath::Max(0., FiniteOr(V0Mps, 0.));
     const double End = FMath::Clamp(FiniteOr(V1Mps, 0.), 0., V);
     if (!(V > End)) return 0.;
-    const double Dt = 1. / 120.;
+    const double Dt = 1. / Constants::StopIntegrateHz;
     double X = 0.;
     for (int32 K = 0; K < 120 * 40 && V > End; ++K)
     {
         const FDecelBreakdown D = DecelAtSpeed(Env, V, BrakeDeploy, SurfaceMuScale, GradientDeg);
-        const double A = FMath::Max(.2, D.DecelMps2);
+        const double A = FMath::Max(Constants::MinStopDecelMps2, D.DecelMps2);
         const double Drop = A * Dt;
         const bool bFinalStep = (V - Drop) <= End;
         const double StepDt = bFinalStep ? ((V - End) / A) : Dt;
@@ -267,7 +275,7 @@ double MaxSpeedForDistanceM(const FBrakeEnvelope& Env, double AvailableDistanceM
 {
     const double Avail = FMath::Max(0., FiniteOr(AvailableDistanceM, 0.));
     const double Corner = FMath::Max(0., FiniteOr(VCornerMps, 0.));
-    double Low = Corner, High = 140.;
+    double Low = Corner, High = Constants::MaxSearchSpeedMps;
     for (int32 It = 0; It < 30; ++It)
     {
         const double Mid = .5 * (Low + High);
@@ -280,16 +288,21 @@ double MaxSpeedForDistanceM(const FBrakeEnvelope& Env, double AvailableDistanceM
 double EstimateLapTimeDeltaS(const FBrakeEnvelope& OldEnv, const FBrakeEnvelope& NewEnv,
     double StraightLengthM, int32 CornerCount)
 {
-    const double Straight = FMath::Max(10., FiniteOr(StraightLengthM, 300.));
-    const double V0 = 80.;
-    const double Vc = 30.;
+    const double Straight = FMath::Max(Constants::MinStraightLengthM,
+        FiniteOr(StraightLengthM, Constants::FallbackStraightLengthM));
+    const double V0 = Constants::LapDeltaRefEntrySpeedMps;
+    const double Vc = Constants::LapDeltaRefCornerSpeedMps;
     const double OldStop = StopDistanceM(OldEnv, V0, Vc);
     const double NewStop = StopDistanceM(NewEnv, V0, Vc);
     const double OldThrottle = FMath::Max(1., Straight - OldStop);
     const double NewThrottle = FMath::Max(1., Straight - NewStop);
     const double SavedDistance = NewThrottle - OldThrottle;
-    const double PerCorner = FMath::Clamp(double(FMath::Max(1, CornerCount)) * .15, .2, 2.);
-    return -FMath::Clamp(FMath::Max(0., SavedDistance) / 60. * PerCorner, 0., 5.);
+    const double PerCorner = FMath::Clamp(
+        double(FMath::Max(1, CornerCount)) * Constants::LapDeltaCornerWeight,
+        Constants::LapDeltaMinCornerScale, 2.);
+    return -FMath::Clamp(
+        FMath::Max(0., SavedDistance) / Constants::LapDeltaSpeedNormMps * PerCorner,
+        0., Constants::LapDeltaMaxSavedS);
 }
 
 namespace
@@ -308,7 +321,7 @@ double SignedBendM(const TArray<FVector2D>& PointsM, int32 I, int32 Span)
     const FVector2D A = PointsM[I] - PointsM[(I + N - S) % N];
     const FVector2D B = PointsM[(I + S) % N] - PointsM[I];
     const double Denom = A.Size() * B.Size() * (A + B).Size();
-    return Denom > 1.e-9 ? (2. * FVector2D::CrossProduct(A, B) / Denom) : 0.;
+    return Denom > Constants::BendDenomEps ? (2. * FVector2D::CrossProduct(A, B) / Denom) : 0.;
 }
 
 // Linearly interpolate a scalar field in FRouteBrakePlan by centerline station (wrapped).
@@ -316,7 +329,7 @@ template <typename Getter>
 double SamplePlanByCenterStation(const FRouteBrakePlan& Plan, double CenterStationM, Getter Get)
 {
     const int32 N = Plan.Samples.Num();
-    if (N < 1 || Plan.CenterlineLengthM <= 1.e-6) return 0.;
+    if (N < 1 || Plan.CenterlineLengthM <= Constants::StationSpanEpsM) return 0.;
     const double Len = Plan.CenterlineLengthM;
     const double S = FMath::Fmod(FMath::Fmod(CenterStationM, Len) + Len, Len);
     int32 Lo = 0, Hi = N - 1;
@@ -329,7 +342,7 @@ double SamplePlanByCenterStation(const FRouteBrakePlan& Plan, double CenterStati
     const int32 Next = (Lo + 1) % N;
     const double S0 = Plan.Samples[Lo].CenterStationM;
     const double S1 = (Next == 0) ? Len : Plan.Samples[Next].CenterStationM;
-    const double Span = FMath::Max(1.e-6, S1 - S0);
+    const double Span = FMath::Max(Constants::StationSpanEpsM, S1 - S0);
     const double Alpha = FMath::Clamp((S - S0) / Span, 0., 1.);
     return FMath::Lerp(Get(Plan.Samples[Lo]), Get(Plan.Samples[Next]), Alpha);
 }
@@ -387,7 +400,7 @@ struct FCyclicBandedSpdSolver
                 for (int32 K = KStart; K < I; ++K)
                     Sum -= LMat[K * Stride + (I - K)] * LMat[K * Stride + (I + D - K)];
                 if (D == 0)
-                    LMat[I * Stride] = FMath::Sqrt(FMath::Max(1.e-14, Sum));
+                    LMat[I * Stride] = FMath::Sqrt(FMath::Max(Constants::SpdCholeskyFloor, Sum));
                 else
                     LMat[I * Stride + D] = Sum / LMat[I * Stride];
             }
@@ -437,7 +450,7 @@ struct FCyclicBandedSpdSolver
                 double Val = S[R][C];
                 for (int32 K = 0; K < R; ++K) Val -= Ls[R][K] * Ls[C][K];
                 if (R == C)
-                    Ls[R][R] = FMath::Sqrt(FMath::Max(1.e-14, Val));
+                    Ls[R][R] = FMath::Sqrt(FMath::Max(Constants::SpdCholeskyFloor, Val));
                 else
                     Ls[C][R] = Val / Ls[R][R];
             }
@@ -528,7 +541,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     double CenterLengthM = 0.;
     for (int32 I = 0; I < N; ++I)
         CenterLengthM += (CenterPointsM[(I + 1) % N] - CenterPointsM[I]).Size();
-    const double AvgSpacingM = FMath::Max(0.25, CenterLengthM / N);
+    const double AvgSpacingM = FMath::Max(Constants::MinAvgSpacingM, CenterLengthM / N);
 
     const double HalfWidth = FMath::Max(0., FiniteOr(Config.VehicleHalfWidthM, 1.0));
     const double EdgeMargin = FMath::Max(0., FiniteOr(Config.EdgeMarginM, RacingLineCalibration::MediumEdgeMarginM));
@@ -538,8 +551,12 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     const double ExitWeight = FMath::Max(0., FiniteOr(Config.ExitCurvatureWeight, RacingLineCalibration::MediumExitCurvatureWeight));
     const double Blend = FMath::Clamp(FiniteOr(Config.CorridorBlend, 1.0), 0., 1.);
     const double LamDk = FMath::Max(0., FiniteOr(Config.CurvatureRateWeight, RacingLineCalibration::MediumCurvatureRateWeight));
-    const double IrlsPower = FMath::Clamp(FiniteOr(Config.PeakCurvatureWeightPower, 0.50), 0., 1.25);
-    const double TargetKnotSpacingM = FMath::Clamp(FiniteOr(Config.TargetKnotSpacingM, 6.0), 1.5, 16.0);
+    const double IrlsPower = FMath::Clamp(
+        FiniteOr(Config.PeakCurvatureWeightPower, Constants::DefaultPeakCurvWeightPower),
+        0., Constants::MaxIrlsPower);
+    const double TargetKnotSpacingM = FMath::Clamp(
+        FiniteOr(Config.TargetKnotSpacingM, Constants::DefaultTargetKnotSpacingM),
+        Constants::MinKnotSpacingM, Constants::MaxKnotSpacingM);
     const int32 SqpPasses = FMath::Clamp(Config.QpOuterIterations, 1, 8);
     const int32 PdasMaxIters = FMath::Clamp(Config.ActiveSetMaxIterations, 4, RacingLineCalibration::PdasInternalMaxIterationsCap);
 
@@ -555,8 +572,8 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     constexpr double TightApexCurvStartInvM = 0.044;
     constexpr double TightApexCurvFullInvM = 0.052;
     constexpr double TightApexExtraInnerMarginM = 0.28;
-    const int32 TightCurvSpan = FMath::Clamp(FMath::RoundToInt(6.0 / AvgSpacingM), 1, FMath::Max(1, FMath::Min(8, N / 12)));
-    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(8.0 / AvgSpacingM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
+    const int32 TightCurvSpan = FMath::Clamp(FMath::RoundToInt(Constants::TightCurvStencilLengthM / AvgSpacingM), 1, FMath::Max(1, FMath::Min(8, N / 12)));
+    const int32 TightWinHalf = FMath::Clamp(FMath::RoundToInt(Constants::TightCurvWindowHalfM / AvgSpacingM), 1, FMath::Max(1, FMath::Min(10, N / 16)));
     TArray<double> CenterSignedK;
     CenterSignedK.SetNum(N);
     for (int32 I = 0; I < N; ++I)
@@ -568,7 +585,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     double MaxAnyBound = 0.;
     for (int32 I = 0; I < N; ++I)
     {
-        const double W0 = HalfWidthsM.IsValidIndex(I) ? HalfWidthsM[I] : 7.5;
+        const double W0 = HalfWidthsM.IsValidIndex(I) ? HalfWidthsM[I] : Constants::DefaultTrackHalfWidthM;
         const double WPrev = HalfWidthsM.IsValidIndex((I + N - 1) % N) ? HalfWidthsM[(I + N - 1) % N] : W0;
         const double Width = FMath::Min(W0, WPrev);
         // Peak signed curvature inside +/-8 m window determines tight-apex inner kerb-lip margin.
@@ -607,12 +624,12 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
     // Track-agnostic coarse knot discretization for the TUMFTM Minimum-Curvature QP.
     const int32 Stride = FMath::Max(1, FMath::RoundToInt(TargetKnotSpacingM / AvgSpacingM));
     const int32 K = (N >= 16) ? FMath::Clamp(N / Stride, 12, N) : N;
-    const int32 HalfBand = (LamDk > 1.e-9) ? 3 : 2;
+    const int32 HalfBand = (LamDk > Constants::CurvRateActiveEps) ? 3 : 2;
 
     TArray<double> AlphaFine;
     AlphaFine.Init(0., N);
 
-    if (MaxAnyBound > 1.e-4 && K > 2 * HalfBand + 2)
+    if (MaxAnyBound > Constants::MinActiveBoundM && K > 2 * HalfBand + 2)
     {
         TArray<int32> IdxMap;
         IdxMap.SetNum(K);
@@ -648,13 +665,13 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         }
 
         const double CoarseSpacingM = FMath::Max(1., CenterLengthM / K);
-        const int32 OpenLook = FMath::Clamp(FMath::RoundToInt(18.0 / CoarseSpacingM), 1, FMath::Max(1, K / 6));
+        const int32 OpenLook = FMath::Clamp(FMath::RoundToInt(Constants::ExitOpenLookM / CoarseSpacingM), 1, FMath::Max(1, K / 6));
         const int32 OpenSpan = FMath::Clamp(OpenLook / 2, 1, FMath::Max(1, K / 12));
         for (int32 I = 0; I < K; ++I)
         {
             const double Opening = FMath::Abs(SignedBendM(CoarseC, (I + K - OpenLook) % K, OpenSpan))
                 - FMath::Abs(SignedBendM(CoarseC, (I + OpenLook) % K, OpenSpan));
-            WExit[I] = 1. + ExitWeight * FMath::Clamp(Opening / .025, 0., 1.);
+            WExit[I] = 1. + ExitWeight * FMath::Clamp(Opening / Constants::ExitOpenCurvScaleInvM, 0., 1.);
         }
 
         TArray<double> Alpha;
@@ -692,7 +709,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         FlipCounts.Init(0, K);
 
         FCyclicBandedSpdSolver Solver;
-        const int32 IrlsHalfWin = FMath::Clamp(FMath::RoundToInt(60.0 / CoarseSpacingM), 3, FMath::Max(3, K / 6));
+        const int32 IrlsHalfWin = FMath::Clamp(FMath::RoundToInt(Constants::IrlsWindowHalfM / CoarseSpacingM), 3, FMath::Max(3, K / 6));
 
         // Sequential Quadratic Programming (TUMFTM Minimum-Curvature QP with dk/ds smoothness):
         // min sum_k W_k h_k k_k(alpha)^2 + lam_dk sum_k (k_{k+1} - k_k)^2 / h_k  s.t. alpha in [Lb, Rb].
@@ -709,8 +726,8 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 const int32 Ip = (I + 1) % K;
                 const FVector2D A = R[I] - R[Im];
                 const FVector2D BVec = R[Ip] - R[I];
-                const double Hm = FMath::Max(1.e-3, A.Size());
-                const double Hp = FMath::Max(1.e-3, BVec.Size());
+                const double Hm = FMath::Max(Constants::MinSegLenM, A.Size());
+                const double Hp = FMath::Max(Constants::MinSegLenM, BVec.Size());
                 const double Hb = 0.5 * (Hm + Hp);
                 HBar[I] = Hb;
                 HpArr[I] = Hp;
@@ -729,14 +746,14 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 Jp[I] = Cp / (Hb * Hp);
             }
 
-            if (Sqp >= 1 && IrlsPower > 1.e-4)
+            if (Sqp >= 1 && IrlsPower > Constants::IrlsPowerActiveEps)
             {
                 for (int32 I = 0; I < K; ++I)
                 {
-                    double LocalMaxK = 0.0025;
+                    double LocalMaxK = Constants::IrlsMinLocalCurvInvM;
                     for (int32 O = -IrlsHalfWin; O <= IrlsHalfWin; ++O)
                         LocalMaxK = FMath::Max(LocalMaxK, FMath::Abs(K0[(I + O + K) % K]));
-                    WIrls[I] = FMath::Pow(0.35 + FMath::Abs(K0[I]) / LocalMaxK, IrlsPower);
+                    WIrls[I] = FMath::Pow(Constants::IrlsBaseWeight + FMath::Abs(K0[I]) / LocalMaxK, IrlsPower);
                 }
             }
             else
@@ -774,7 +791,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 AddQuad(Idxs3, Coeffs3, 3, K0[I], WExit[I] * WIrls[I] * HBar[I]);
             }
 
-            if (LamDk > 1.e-9)
+            if (LamDk > Constants::CurvRateActiveEps)
             {
                 for (int32 I = 0; I < K; ++I)
                 {
@@ -790,10 +807,10 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
             // Locally-scaled Levenberg-Marquardt diagonal regularization ensures strict positive-definiteness
             // across both low-curvature straight knots and high-curvature corner knots without pulling
             // straight-section knots away from the painted white line.
-            double MaxDiag = 1.e-6;
+            double MaxDiag = Constants::LmMinDiagFloor;
             for (int32 I = 0; I < K; ++I)
             {
-                H[0][I] += FMath::Max(1.e-7, RacingLineCalibration::PdasLmDiagRegularization * H[0][I]);
+                H[0][I] += FMath::Max(Constants::LmAbsDiagFloor, RacingLineCalibration::PdasLmDiagRegularization * H[0][I]);
                 MaxDiag = FMath::Max(MaxDiag, H[0][I]);
                 Dlb[I] = Lb[I] - Alpha[I];
                 Drb[I] = Rb[I] - Alpha[I];
@@ -802,7 +819,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
             }
 
             // Regularized Primal-Dual Active Set (Hintermuller-Ito-Kunisch) box-QP solver.
-            const double PenaltyBig = 1.e8 * MaxDiag;
+            const double PenaltyBig = Constants::PdasPenaltyMultiplier * MaxDiag;
             constexpr double KktTol = 1.e-7;
             constexpr uint8 NumericalCycleGuard = 8;
             StepD.Init(0., K);
@@ -872,7 +889,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 if (!bPassConverged) ++OutConvergenceStats->UnconvergedSqpPasses;
             }
 
-            const double Damp = (Sqp == 0) ? 1.0 : 0.75;
+            const double Damp = (Sqp == 0) ? 1.0 : Constants::SqpFollowPassDamping;
             for (int32 I = 0; I < K; ++I)
                 Alpha[I] = FMath::Clamp(Alpha[I] + Damp * StepD[I], Lb[I], Rb[I]);
         }
@@ -896,8 +913,8 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
                 const double Interp = 0.5 * (
                     (2. * A0)
                     + (-Am1 + A1) * T
-                    + (2. * Am1 - 5. * A0 + 4. * A1 - A2) * T2
-                    + (-Am1 + 3. * A0 - 3. * A1 + A2) * T3);
+                    + (2. * Am1 - Constants::CatmullRomA0Weight * A0 + Constants::CatmullRomA1Weight * A1 - A2) * T2
+                    + (-Am1 + Constants::CatmullRomCubicWeight * A0 - Constants::CatmullRomCubicWeight * A1 + A2) * T3);
                 const int32 FineIdx = (I0 + J) % N;
                 AlphaFine[FineIdx] = FMath::Clamp(Interp, -FineLeftBound[FineIdx], FineRightBound[FineIdx]);
             }
@@ -913,7 +930,7 @@ void SolveOutInOutLine(const TArray<FVector2D>& CenterPointsM, const TArray<doub
         OutOffsetsM[I] = AlphaFine[I];
         OutLinePointsM[I] = CenterPointsM[I] + AlphaFine[I] * Nrm;
     }
-    const int32 CurvSpan = FMath::Clamp(FMath::RoundToInt(8.0 / AvgSpacingM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
+    const int32 CurvSpan = FMath::Clamp(FMath::RoundToInt(Constants::FinalCurvStencilM / AvgSpacingM), 1, FMath::Max(1, FMath::Min(6, N / 8)));
     for (int32 I = 0; I < N; ++I)
         OutSignedCurvatureInvM[I] = SignedBendM(OutLinePointsM, I, CurvSpan);
 }
@@ -947,33 +964,40 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         for (int32 I = 0; I < N; ++I)
         {
             if (bUseGrades)
-                GradeRad[I] = FMath::Clamp(FMath::Atan(FiniteOr((*Grades)[I], 0.)), -0.52, 0.52);
+                GradeRad[I] = FMath::Clamp(FMath::Atan(FiniteOr((*Grades)[I], 0.)),
+                    -Constants::MaxGradeAngleRad, Constants::MaxGradeAngleRad);
             if (bUseVertCurv)
-                VertK[I] = FMath::Clamp(FiniteOr((*VerticalCurvInvM)[I], 0.), -0.02, 0.02);
+                VertK[I] = FMath::Clamp(FiniteOr((*VerticalCurvInvM)[I], 0.),
+                    -Constants::MaxVertCurvInvM, Constants::MaxVertCurvInvM);
             if (bUseCamber)
-                Camber[I] = FMath::Clamp(FiniteOr((*CamberRad)[I], 0.), -0.35, 0.35);
+                Camber[I] = FMath::Clamp(FiniteOr((*CamberRad)[I], 0.),
+                    -Constants::MaxRoadCamberRad, Constants::MaxRoadCamberRad);
         }
     }
 
-    const double Mass = FMath::Max(100., FiniteOr(Env.MassKg, 1300.));
-    const double G = FMath::Max(1., FiniteOr(Env.Gravity, 9.81));
-    const double Rho = FMath::Max(.2, FiniteOr(Env.AirDensity, 1.225));
-    const double Wb = FMath::Max(.5, FiniteOr(Env.WheelbaseM, 3.0));
-    const double HalfT = FMath::Max(.45, FiniteOr(Env.HalfTrackM, .85));
-    const double CgH = FMath::Clamp(FiniteOr(Env.CgHeightM, .45), .05, 1.5);
-    const double TransientTau = FMath::Clamp(FiniteOr(Env.TransientLatTauS, 0.0), 0.0, 0.35);
+    const double Mass = FMath::Max(Constants::MinMassKg, FiniteOr(Env.MassKg, Constants::FallbackGt3MassKg));
+    const double G = FMath::Max(1., FiniteOr(Env.Gravity, Constants::DefaultGravityMps2));
+    const double Rho = FMath::Max(Constants::MinAirDensityKgM3, FiniteOr(Env.AirDensity, Constants::DefaultAirDensityKgM3));
+    const double Wb = FMath::Max(Constants::MinWheelbaseM, FiniteOr(Env.WheelbaseM, Constants::DefaultWheelbaseM));
+    const double HalfT = FMath::Max(Constants::MinHalfTrackM, FiniteOr(Env.HalfTrackM, Constants::DefaultHalfTrackM));
+    const double CgH = FMath::Clamp(FiniteOr(Env.CgHeightM, Constants::DefaultCgHeightM),
+        Constants::MinCgHeightM, Constants::MaxCgHeightM);
+    const double TransientTau = FMath::Clamp(FiniteOr(Env.TransientLatTauS, 0.0), 0.0, Constants::MaxTransientTauS);
     const double RollStiffKPhi = FMath::Max(0.0, FiniteOr(Env.RollStiffnessNmPerRad, 0.0));
-    const double StaticCamberRad = FMath::Clamp(FiniteOr(Env.StaticCamberAvgRad, 0.0), -0.15, 0.15);
-    const double LatUse = FMath::Clamp(FiniteOr(Config.LateralUse, .88), .20, 1.0);
-    const double BrkUse = FMath::Clamp(FiniteOr(Config.BrakeUse, .92), .20, 1.0);
-    const double DfUse = FMath::Clamp(FiniteOr(Config.DownforceUse, .85), 0., 1.2);
-    const double ThrUse = FMath::Clamp(FiniteOr(Config.ThrottleGripUse, .90), .20, 1.0);
-    const double TrailExp = FMath::Clamp(FiniteOr(Config.TrailBrakeExponent, .70), .35, 2.5);
+    const double StaticCamberRad = FMath::Clamp(FiniteOr(Env.StaticCamberAvgRad, 0.0),
+        -Constants::MaxStaticCamberRad, Constants::MaxStaticCamberRad);
+    const double LatUse = FMath::Clamp(FiniteOr(Config.LateralUse, Constants::DefaultLateralUse), Constants::MinUseFactor, 1.0);
+    const double BrkUse = FMath::Clamp(FiniteOr(Config.BrakeUse, Constants::DefaultBrakeUse), Constants::MinUseFactor, 1.0);
+    const double DfUse = FMath::Clamp(FiniteOr(Config.DownforceUse, Constants::DefaultDownforceUse), 0., Constants::MaxDownforceUse);
+    const double ThrUse = FMath::Clamp(FiniteOr(Config.ThrottleGripUse, Constants::DefaultThrottleGripUse), Constants::MinUseFactor, 1.0);
+    const double TrailExp = FMath::Clamp(
+        FiniteOr(Config.TrailBrakeExponent, Constants::DefaultTrailBrakeExponent),
+        Constants::MinTrailExp, Constants::MaxTrailExp);
     const double Deploy = FMath::Clamp(FiniteOr(Config.BrakeDeploy, 1.0), 0., 1.0);
     const double Ceiling = Config.MaxSpeedCapMps > 0.
         ? FMath::Min(MaxSpeedMps, Config.MaxSpeedCapMps)
         : MaxSpeedMps;
-    const double EffectiveMax = FMath::Max(1., FiniteOr(Ceiling, 60.));
+    const double EffectiveMax = FMath::Max(1., FiniteOr(Ceiling, Constants::FallbackMaxSpeedMps));
     const double ClAUsed = FMath::Max(0., Env.BaseClA) * DfUse;
 
     FBrakeEnvelope CornerEnv = Env;
@@ -986,7 +1010,9 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
 
     // [Estimated] Axle-limited lateral ceiling for combined braking+turning friction ellipse.
     FBrakeEnvelope BrakeLatEnv = Env;
-    BrakeLatEnv.LateralUse = FMath::Clamp(FMath::Max(LatUse * 0.99, 0.91), 0.91, 0.92);
+    BrakeLatEnv.LateralUse = FMath::Clamp(
+        FMath::Max(LatUse * Constants::BrakeLatUseRatio, Constants::BrakeLatUseMin),
+        Constants::BrakeLatUseMin, Constants::BrakeLatUseMax);
     BrakeLatEnv.DownforceUse = DfUse;
 
     FBrakeEnvelope BrakeEnv = Env;
@@ -998,7 +1024,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     double TotalLenM = 0.;
     for (int32 I = 0; I < N; ++I)
     {
-        SegLen[I] = FMath::Max(1.e-3, (LinePointsM[(I + 1) % N] - LinePointsM[I]).Size());
+        SegLen[I] = FMath::Max(Constants::MinSegLenM, (LinePointsM[(I + 1) % N] - LinePointsM[I]).Size());
         TotalLenM += SegLen[I];
     }
 
@@ -1007,11 +1033,11 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     // L_settle = clamp(3.5 * tau_lat * V_ref, 12 m, 45 m) so S-bend reversals (Becketts, Esses)
     // carry physical lateral load-transfer lag cleanly into the following apex (where pointwise dk/ds = 0).
     TArray<double> AbsDkDs;
-    if (TransientTau > 1.e-4)
+    if (TransientTau > Constants::TransientTauActiveEpsS)
     {
         AbsDkDs.SetNumZeroed(N);
-        const double AvgStepM = FMath::Max(0.25, TotalLenM / double(N));
-        const int32 StencilSpan = FMath::Clamp(FMath::RoundToInt(6.0 / AvgStepM), 1, FMath::Max(1, N / 12));
+        const double AvgStepM = FMath::Max(Constants::MinAvgSpacingM, TotalLenM / double(N));
+        const int32 StencilSpan = FMath::Clamp(FMath::RoundToInt(Constants::DkDsStencilHalfM / AvgStepM), 1, FMath::Max(1, N / 12));
         const double SpanArcM = 2.0 * double(StencilSpan) * AvgStepM;
         for (int32 I = 0; I < N; ++I)
         {
@@ -1024,7 +1050,9 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         // [Derived] Upwind roll/yaw settling length (m): heavy high-tau_lat chassis carry
         // lateral load-transfer lag farther into rapid S-bend reversals than stiff high-aero cars.
         constexpr double SettleRefSpeedMps = 50.0;
-        const double SettleLenM = FMath::Clamp(1.5 * TransientTau * SettleRefSpeedMps, 6.0, 20.0);
+        const double SettleLenM = FMath::Clamp(
+            Constants::SettleLengthGain * TransientTau * SettleRefSpeedMps,
+            Constants::SettleLengthMinM, Constants::SettleLengthMaxM);
         double EnvDkDs = 0.0;
         for (int32 Pass = 0; Pass < 2; ++Pass)
         {
@@ -1051,16 +1079,16 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     if (bUse3D && bUseCamber && bHasSignedK)
     {
         InwardCamberDropRate.SetNumZeroed(N);
-        const double AvgStepM = FMath::Max(0.25, TotalLenM / double(N));
-        const int32 CamSpan = FMath::Clamp(FMath::RoundToInt(10.0 / AvgStepM), 1, FMath::Max(1, N / 12));
-        const int32 AheadSpan = FMath::Clamp(FMath::RoundToInt(22.0 / AvgStepM), 2, FMath::Max(2, N / 10));
+        const double AvgStepM = FMath::Max(Constants::MinAvgSpacingM, TotalLenM / double(N));
+        const int32 CamSpan = FMath::Clamp(FMath::RoundToInt(Constants::CamberDropStencilM / AvgStepM), 1, FMath::Max(1, N / 12));
+        const int32 AheadSpan = FMath::Clamp(FMath::RoundToInt(Constants::CamberDropAheadM / AvgStepM), 2, FMath::Max(2, N / 10));
         const double SpanArcM = double(CamSpan) * AvgStepM;
         TArray<double> RawDrop;
         RawDrop.SetNumZeroed(N);
         for (int32 I = 0; I < N; ++I)
         {
             const double SignedK = FiniteOr((*SignedCurvatureInvM)[I], 0.);
-            if (FMath::Abs(SignedK) <= 0.0025) continue;
+            if (FMath::Abs(SignedK) <= Constants::CamberDropMinCurvInvM) continue;
             const double TurnSign = (SignedK > 0.) ? 1.0 : -1.0;
             const int32 Ip = (I + CamSpan) % N;
             const double PhiNow = TurnSign * Camber[I];
@@ -1074,7 +1102,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
             double PeakDrop = RawDrop[I];
             for (int32 O = 1; O <= AheadSpan; ++O)
             {
-                const double Decay = 1.0 - 0.65 * (double(O) / double(AheadSpan));
+                const double Decay = 1.0 - Constants::CamberDropAheadDecay * (double(O) / double(AheadSpan));
                 PeakDrop = FMath::Max(PeakDrop, RawDrop[(I + O) % N] * Decay);
             }
             InwardCamberDropRate[I] = PeakDrop;
@@ -1085,14 +1113,16 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
     for (int32 I = 0; I < N; ++I)
     {
         const double K = FMath::Max(0., FiniteOr(AbsCurvatureInvM[I], 0.));
-        if (K < 1.e-5)
+        if (K < Constants::StraightCurvEpsInvM)
         {
             OutSpeedMps[I] = EffectiveMax;
             continue;
         }
 
         double V = FMath::Min(EffectiveMax, CornerSpeedMps(CornerEnv, 1. / K));
-        const bool bNeedIterativeLatPhysics = bUse3D || (TransientTau > 1.e-4) || (Env.LoadSlope > 1.e-5 && CgH > 0.05);
+        const bool bNeedIterativeLatPhysics = bUse3D
+            || (TransientTau > Constants::TransientTauActiveEpsS)
+            || (Env.LoadSlope > Constants::LoadSlopeActiveEps && CgH > Constants::MinCgHeightM);
         if (bNeedIterativeLatPhysics)
         {
             const double Slope = bUse3D ? GradeRad[I] : 0.;
@@ -1101,34 +1131,41 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
             const double Phi = bUse3D ? Camber[I] : 0.;
             const double SignedK = bHasSignedK ? FiniteOr((*SignedCurvatureInvM)[I], 0.) : 0.;
             // Inward banking angle (+ = banked into turn, - = off-camber; TourCircuitSurvey: +CamberRad = right edge lower).
-            const double PhiInward = (bUseCamber && FMath::Abs(SignedK) > 1.e-6)
+            const double PhiInward = (bUseCamber && FMath::Abs(SignedK) > Constants::SignedCurvActiveEps)
                 ? ((SignedK > 0.) ? Phi : -Phi) : 0.;
             const double CosSlopeCosPhi = CosSlope * FMath::Cos(Phi);
             const double SinPhiIn = FMath::Sin(PhiInward);
-            const double CosPhiIn = FMath::Max(0.5, FMath::Cos(PhiInward));
+            const double CosPhiIn = FMath::Max(Constants::MinCosPhiIn, FMath::Cos(PhiInward));
             const double BankLatAccel = G * CosSlope * SinPhiIn;
-            const double DkDs = (TransientTau > 1.e-4) ? AbsDkDs[I] : 0.;
+            const double DkDs = (TransientTau > Constants::TransientTauActiveEpsS) ? AbsDkDs[I] : 0.;
             const double CamDropRate = InwardCamberDropRate.IsValidIndex(I) ? InwardCamberDropRate[I] : 0.0;
             const double OffCamberRad = FMath::Max(0.0, -PhiInward);
 
             for (int32 It = 0; It < 5; ++It)
             {
-                const double GNorm = FMath::Clamp(CosSlopeCosPhi + (V * V * (Vk + K * SinPhiIn)) / G, 0.25, 2.2);
-                const double TotalLoadN = FMath::Max(100., Mass * G * GNorm + 0.5 * Rho * V * V * ClAUsed);
-                const double FzAvg = 0.25 * TotalLoadN;
+                const double GNorm = FMath::Clamp(
+                    CosSlopeCosPhi + (V * V * (Vk + K * SinPhiIn)) / G,
+                    Constants::MinNormalGScale, Constants::MaxNormalGScale);
+                const double TotalLoadN = FMath::Max(Constants::MinNormalLoadN, Mass * G * GNorm + 0.5 * Rho * V * V * ClAUsed);
+                const double FzAvg = Constants::QuarterLoadFactor * TotalLoadN;
                 // Continuous outer/inner lateral load-transfer tire load sensitivity
                 // using axle-weighted staggered tire reference load (matches LateralAccelG).
                 const double FrontRef = (CornerEnv.FrontLoadRefN > 1.) ? CornerEnv.FrontLoadRefN : CornerEnv.LoadRefN;
                 const double RearRef = (CornerEnv.RearLoadRefN > 1.) ? CornerEnv.RearLoadRefN : CornerEnv.LoadRefN;
-                const double FrontShare = FMath::Clamp(FiniteOr(CornerEnv.StaticFrontShare, 0.45), 0.20, 0.80);
+                const double FrontShare = FMath::Clamp(
+                    FiniteOr(CornerEnv.StaticFrontShare, Constants::FallbackFrontShare),
+                    Constants::MinAeroShare, Constants::MaxAeroShare);
                 const double MeanRefN = FrontShare * FrontRef + (1.0 - FrontShare) * RearRef;
                 const double AyEst = V * V * K;
-                const double LatTransferW = FMath::Clamp(Mass * AyEst * CgH / (4.0 * HalfT), 0.0, FzAvg * 0.85);
+                const double LatTransferW = FMath::Clamp(
+                    Mass * AyEst * CgH / (Constants::LatTransferAxleDenom * HalfT),
+                    0.0, FzAvg * Constants::MaxLatTransferFrac);
                 const double FzOut = FzAvg + LatTransferW;
                 const double FzIn = FMath::Max(1.0, FzAvg - LatTransferW);
                 const double EffWheelMuFactor = (FzOut * LoadMuWithRef(FzOut, MeanRefN, CornerEnv) + FzIn * LoadMuWithRef(FzIn, MeanRefN, CornerEnv))
                     / FMath::Max(1.0, 2.0 * FzAvg);
-                const double BaseLatMps2 = FMath::Max(0.5, (Env.Mu * EffWheelMuFactor * LatUse * TotalLoadN) / Mass);
+                const double BaseLatMps2 = FMath::Max(Constants::MinLatAccelFloorMps2,
+                    (Env.Mu * EffWheelMuFactor * LatUse * TotalLoadN) / Mass);
 
                 // Physical body-roll outward camber thrust & contact-patch rollover loss (from TourTire.cpp:
                 // CamberStiffness = 0.75, CamberGripLoss = 0.18, CamberRefRad = 0.12).
@@ -1136,24 +1173,24 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
                 // (OutwardCamberRad == 0 -> EtaRollCamber == 1.000), while softer 0-camber road cars roll
                 // outward into positive camber, physically shedding lateral grip without any class hacks!
                 double EtaRollCamber = 1.0;
-                if (RollStiffKPhi > 1.e4)
+                if (RollStiffKPhi > Constants::RollStiffActiveFloorNmPerRad)
                 {
-                    const double BodyRollRad = FMath::Clamp((Mass * AyEst * CgH) / RollStiffKPhi, 0.0, 0.18);
+                    const double BodyRollRad = FMath::Clamp((Mass * AyEst * CgH) / RollStiffKPhi, 0.0, Constants::MaxBodyRollRad);
                     const double OutwardCamberRad = FMath::Max(0.0, StaticCamberRad + BodyRollRad);
-                    if (OutwardCamberRad > 1.e-5)
+                    if (OutwardCamberRad > Constants::OutwardCamberActiveEps)
                     {
                         constexpr double TireCamberThrustCoeff = 0.75; // [Physical] matches TourTire::FParams::CamberStiffness
                         constexpr double TireCamberLossCoeff = 0.18;   // [Physical] matches TourTire::FParams::CamberGripLoss
                         constexpr double TireCamberRefRad = 0.12;      // [Physical] matches TourTire::FParams::CamberRefRad
-                        const double CamberRatio = FMath::Min(OutwardCamberRad / TireCamberRefRad, 1.5);
+                        const double CamberRatio = FMath::Min(OutwardCamberRad / TireCamberRefRad, Constants::MaxCamberRatio);
                         const double RollLoss = TireCamberThrustCoeff * FMath::Sin(OutwardCamberRad)
                             + TireCamberLossCoeff * CamberRatio * CamberRatio;
-                        EtaRollCamber = FMath::Clamp(1.0 - RollLoss, 0.80, 1.0);
+                        EtaRollCamber = FMath::Clamp(1.0 - RollLoss, Constants::MinRollCamberScale, 1.0);
                     }
                 }
 
                 double EtaTrans = 1.0;
-                if (TransientTau > 1.e-4 && DkDs > 1.e-7)
+                if (TransientTau > Constants::TransientTauActiveEpsS && DkDs > Constants::DkDsActiveEps)
                 {
                     const double Xi = (TransientTau * V * V * V * DkDs) / BaseLatMps2;
                     EtaTrans = FMath::Max(TransientEtaFloor, 1.0 / FMath::Sqrt(1.0 + TransientCurvRateCoeff * Xi * Xi));
@@ -1164,20 +1201,30 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
                 // gated above 0.00025 rad/m camber-drop and 0.008 rad (~0.46 deg) off-camber so gentle flat-circuit
                 // drainage crowns remain untouched!).
                 double EtaCamberUnload = 1.0;
-                const double EffCamDrop = FMath::Max(0.0, CamDropRate - 0.00022);
-                const double EffOffCam = FMath::Max(0.0, OffCamberRad - 0.008);
-                if (bUse3D && (EffCamDrop > 1.e-5 || EffOffCam > 1.e-4))
+                const double EffCamDrop = FMath::Max(0.0, CamDropRate - Constants::CamberDropThresholdRadPerM);
+                const double EffOffCam = FMath::Max(0.0, OffCamberRad - Constants::OffCamberDeadbandRad);
+                if (bUse3D && (EffCamDrop > Constants::CamberDropActiveEps || EffOffCam > Constants::OffCamberActiveEps))
                 {
-                    const double RearBiasGain = 1.0 + 2.4 * FMath::Max(0.0, (1.0 - FrontShare) - 0.54);
+                    const double RearBiasGain = 1.0
+                        + Constants::RearBiasWeightSlope * FMath::Max(0.0, (1.0 - FrontShare) - Constants::RearBiasNeutralRearShare);
                     const double OmegaCamRadPerS = V * EffCamDrop;
-                    const double RateFactor = 1.0 / FMath::Sqrt(1.0 + 1.25 * RearBiasGain * FMath::Square(OmegaCamRadPerS / 0.024));
-                    const double OffCamFactor = FMath::Clamp(1.0 - 0.65 * RearBiasGain * EffOffCam, 0.87, 1.0);
+                    const double RateFactor = 1.0 / FMath::Sqrt(
+                        1.0 + Constants::CamberDropRateGain * RearBiasGain
+                        * FMath::Square(OmegaCamRadPerS / Constants::CamberDropRefRateRadPerS));
+                    const double OffCamFactor = FMath::Clamp(
+                        1.0 - Constants::OffCamberDerateSlope * RearBiasGain * EffOffCam,
+                        Constants::MinCamberUnloadScale, 1.0);
                     // Crest unloading (Vk < 0) compounds camber-drop unloading on corner exits.
-                    const double CrestAmp = (Vk < -1.e-4) ? FMath::Clamp(1.0 + (-Vk * V * V / G) * 0.50, 1.0, 1.28) : 1.0;
-                    EtaCamberUnload = FMath::Clamp(FMath::Lerp(1.0, RateFactor * OffCamFactor, CrestAmp), 0.87, 1.0);
+                    const double CrestAmp = (Vk < Constants::CrestUnloadingEpsInvM)
+                        ? FMath::Clamp(1.0 + (-Vk * V * V / G) * Constants::CrestAmpGain, 1.0, Constants::CrestAmpMax)
+                        : 1.0;
+                    EtaCamberUnload = FMath::Clamp(
+                        FMath::Lerp(1.0, RateFactor * OffCamFactor, CrestAmp),
+                        Constants::MinCamberUnloadScale, 1.0);
                 }
 
-                const double AvailLatMps2 = FMath::Max(0.5, (BaseLatMps2 * EtaRollCamber * EtaTrans * EtaCamberUnload + BankLatAccel) / CosPhiIn);
+                const double AvailLatMps2 = FMath::Max(Constants::MinLatAccelFloorMps2,
+                    (BaseLatMps2 * EtaRollCamber * EtaTrans * EtaCamberUnload + BankLatAccel) / CosPhiIn);
                 V = FMath::Min(EffectiveMax, FMath::Sqrt(AvailLatMps2 / K));
             }
         }
@@ -1194,31 +1241,35 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
             // Continuous 3D road normal-load projection (slope, camber & crest/valley vertical curvature);
             // evaluates identically to 1.000 on flat unbanked sections with zero binary relief gates.
             const double LoadScale = FMath::Clamp(
-                FMath::Cos(SlopeRad) * FMath::Cos(PhiRad) + (V * V * VertCurv) / G, 0.55, 1.45);
+                FMath::Cos(SlopeRad) * FMath::Cos(PhiRad) + (V * V * VertCurv) / G,
+                Constants::Brake3DLoadScaleMin, Constants::Brake3DLoadScaleMax);
             LocalBrakeEnv.Gravity = G * LoadScale;
             LocalBrakeLatEnv.Gravity = G * LoadScale;
         }
         const FDecelBreakdown D = DecelAtSpeed(LocalBrakeEnv, V, Deploy, 1., GradDeg);
         const double AeroRollN = D.DragN + FMath::Max(0., Env.Crr) * (D.FrontLoadN + D.RearLoadN);
         const double TireBrakeN = FMath::Max(0., D.TotalN - AeroRollN);
-        const double BrakeLatMps2 = FMath::Max(.5, LateralAccelG(LocalBrakeLatEnv, V, 1.0) * LocalBrakeLatEnv.Gravity);
+        const double BrakeLatMps2 = FMath::Max(Constants::MinLatAccelFloorMps2,
+            LateralAccelG(LocalBrakeLatEnv, V, 1.0) * LocalBrakeLatEnv.Gravity);
         const double RLat = FMath::Clamp((V * V * K) / BrakeLatMps2, 0., 1.);
         const double LongShare = FMath::Pow(FMath::Max(0., 1. - RLat * RLat), TrailExp);
         const double GradeAccel = bUse3D ? (G * FMath::Sin(SlopeRad)) : 0.;
-        return FMath::Max(0.2, (TireBrakeN * LongShare + AeroRollN) / Mass + GradeAccel);
+        return FMath::Max(Constants::MinStopDecelMps2, (TireBrakeN * LongShare + AeroRollN) / Mass + GradeAccel);
     };
 
     const double DriveMuEff = (Env.DriveMu > 0.) ? Env.DriveMu : Env.Mu;
-    const double RearAeroShare = 1. - FMath::Clamp(FiniteOr(Env.FrontAeroBalance, .44), .2, .8);
-    const double DrivenFrac = FMath::Clamp(FiniteOr(Env.DrivenGripFraction, 1.0), .1, 1.0);
-    const bool bAllWheelDrive = DrivenFrac >= .99;
+    const double RearAeroShare = 1. - FMath::Clamp(
+        FiniteOr(Env.FrontAeroBalance, Constants::DefaultFrontAeroBalance),
+        Constants::MinAeroShare, Constants::MaxAeroShare);
+    const double DrivenFrac = FMath::Clamp(FiniteOr(Env.DrivenGripFraction, 1.0), Constants::MinDrivenFrac, 1.0);
+    const bool bAllWheelDrive = DrivenFrac >= Constants::AwdDrivenFracThreshold;
 
     auto DriveAccelAt = [&](double V, double K, double SlopeRad, double VertCurv, double PhiRad, double CamDropRate) -> double
     {
         const double Q = .5 * Rho * V * V;
         const double DownUsed = Q * FMath::Max(0., Env.BaseClA) * DfUse;
         const double GNorm = bUse3D ? (G * FMath::Cos(SlopeRad) * FMath::Cos(PhiRad)) : G;
-        const double PeakLatMps2 = FMath::Max(.5, LateralAccelG(PeakLatEnv, V, 1.0) * GNorm);
+        const double PeakLatMps2 = FMath::Max(Constants::MinLatAccelFloorMps2, LateralAccelG(PeakLatEnv, V, 1.0) * GNorm);
         const double RLat = FMath::Clamp((V * V * K) / PeakLatMps2, 0., 1.);
         const double Share = FMath::Sqrt(FMath::Max(0., 1. - RLat * RLat));
         const double RawDriveN = FMath::Max(0., DriveForceN(V));
@@ -1227,14 +1278,17 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         // Corner-exit traction reserve when road banking drops sharply away while still turning (RLat > 0.45),
         // preventing rear-axle thermal-flash wheelspin on off-camber/camber-reversing exits (zero effect on flat straights!).
         double ExitUnloadScale = 1.0;
-        const double EffExitCamDrop = FMath::Max(0.0, CamDropRate - 0.00022);
-        if (bUse3D && RLat > 0.45 && EffExitCamDrop > 1.e-5)
+        const double EffExitCamDrop = FMath::Max(0.0, CamDropRate - Constants::CamberDropThresholdRadPerM);
+        if (bUse3D && RLat > Constants::ExitUnloadLatOnset && EffExitCamDrop > Constants::CamberDropActiveEps)
         {
-            const double CornerW = FMath::SmoothStep(0.45, 0.78, RLat);
+            const double CornerW = FMath::SmoothStep(Constants::ExitUnloadLatOnset, Constants::ExitUnloadLatFull, RLat);
             const double OmegaCam = V * EffExitCamDrop;
-            const double CamPen = 1.0 / FMath::Sqrt(1.0 + 1.10 * FMath::Square(OmegaCam / 0.024));
-            const double CrestPen = (VertCurv < -1.e-4) ? FMath::Clamp(1.0 + (VertCurv * V * V / G) * 0.40, 0.84, 1.0) : 1.0;
-            ExitUnloadScale = FMath::Lerp(1.0, FMath::Clamp(CamPen * CrestPen, 0.80, 1.0), CornerW);
+            const double CamPen = 1.0 / FMath::Sqrt(
+                1.0 + Constants::ExitCamberRateGain * FMath::Square(OmegaCam / Constants::CamberDropRefRateRadPerS));
+            const double CrestPen = (VertCurv < Constants::CrestUnloadingEpsInvM)
+                ? FMath::Clamp(1.0 + (VertCurv * V * V / G) * Constants::ExitCrestGain, Constants::ExitCrestMinScale, 1.0)
+                : 1.0;
+            ExitUnloadScale = FMath::Lerp(1.0, FMath::Clamp(CamPen * CrestPen, Constants::ExitUnloadMinScale, 1.0), CornerW);
         }
         const double EffThrUse = ThrUse * ExitUnloadScale;
 
@@ -1243,7 +1297,7 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
         if (bAllWheelDrive)
         {
             const double TotalLoadN = Mass * GNorm + DownUsed;
-            const double MuEff = DriveMuEff * LoadMu(TotalLoadN * .25, Env) * EffThrUse;
+            const double MuEff = DriveMuEff * LoadMu(TotalLoadN * Constants::QuarterLoadFactor, Env) * EffThrUse;
             TractionCapN = TotalLoadN * MuEff * Share;
         }
         else
@@ -1260,20 +1314,22 @@ void SolveSpeedProfile(const TArray<FVector2D>& LinePointsM, const TArray<double
             double Ax = 0.;
             for (int32 It = 0; It < 3; ++It)
             {
-                const double SquatN = FMath::Clamp(Mass * FMath::Max(0., Ax) * CgH / Wb, 0., Mass * GNorm * .22);
+                const double SquatN = FMath::Clamp(Mass * FMath::Max(0., Ax) * CgH / Wb,
+                    0., Mass * GNorm * Constants::MaxAccelSquatWeightFrac);
                 const double RearN = BaseRearN + SquatN;
                 const double MuEff = DriveMuEff * LoadMuWithRef(RearN * .5, RearRefN, Env) * EffThrUse;
                 TractionCapN = RearN * MuEff * Share;
                 double CandidateAx = (FMath::Min(RawDriveN, TractionCapN) - ResN) / Mass - GradeResist;
-                if (CandidateAx > 0. && FrontLatDemandN > 500.)
+                if (CandidateAx > 0. && FrontLatDemandN > Constants::MinFrontLatDemandN)
                 {
-                    const double FrontN = FMath::Max(100., BaseFrontN - SquatN);
+                    const double FrontN = FMath::Max(Constants::MinNormalLoadN, BaseFrontN - SquatN);
                     const double FrontLatCapN = FrontN * Env.Mu * LoadMu(FrontN * .5, Env) * LatUse;
-                    if (FrontLatDemandN > FrontLatCapN * 0.92)
+                    if (FrontLatDemandN > FrontLatCapN * Constants::FrontLatSquatLimitFrac)
                     {
                         // Limit squat to preserve front-axle corner-exit lateral grip.
                         const double MaxSquatN = FMath::Max(0.,
-                            BaseFrontN - (FrontLatDemandN / FMath::Max(0.2, Env.Mu * LoadMu(BaseFrontN * .5, Env) * LatUse * 0.92)));
+                            BaseFrontN - (FrontLatDemandN / FMath::Max(Constants::MinFrontMuFloor,
+                                Env.Mu * LoadMu(BaseFrontN * .5, Env) * LatUse * Constants::FrontLatSquatLimitFrac)));
                         const double FrontLimitedAx = (MaxSquatN * Wb) / FMath::Max(1., Mass * CgH);
                         CandidateAx = FMath::Min(CandidateAx, FMath::Max(0., FrontLimitedAx));
                     }
@@ -1402,7 +1458,7 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
 {
     FBrakeCueQuery Out;
     const TArray<FBendWindow>& ActiveBends = !Bends.IsEmpty() ? Bends : Plan.Bends;
-    if (!Plan.IsValid() || SpeedMps < 3. || ActiveBends.IsEmpty()) return Out;
+    if (!Plan.IsValid() || SpeedMps < Constants::MinCueSpeedMps || ActiveBends.IsEmpty()) return Out;
 
     const double Len = Plan.CenterlineLengthM;
     auto WrapStation = [Len](double S) -> double
@@ -1423,24 +1479,26 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
     const double LeadS = FMath::Max(0., FiniteOr(ReactionTimeS, BrakeCueCalibration::DefaultLeadTimeS));
     const double NetAccelMps2 = FMath::Max(0., FiniteOr(CurrentAccelMps2, 0.));
     const double VEff = SpeedMps + LeadS * NetAccelMps2;
-    const double GripScale = FMath::Clamp(FiniteOr(LiveGripScale, 1.0), .35, 1.25);
+    const double GripScale = FMath::Clamp(
+        FiniteOr(LiveGripScale, 1.0),
+        Constants::MinCueGripScale, Constants::MaxCueGripScale);
     const double PrepareHorizonM = FMath::Clamp(
         BrakeCueCalibration::PrepareTimeHorizonS * SpeedMps,
         BrakeCueCalibration::PrepareHorizonMinM,
         BrakeCueCalibration::PrepareHorizonMaxM);
 
-    const double PlanLatUse = FMath::Max(.20, FiniteOr(Plan.SpeedConfig.LateralUse, BrakeCueCalibration::PlanLateralUse));
-    const double PlanBrkUse = FMath::Max(.20, FiniteOr(Plan.SpeedConfig.BrakeUse, BrakeCueCalibration::PlanBrakeUse));
-    const double LatRatio = FMath::Clamp(FiniteOr(CueLateralUse, PlanLatUse), .30, 1.0) / PlanLatUse;
-    const double BrkRatio = FMath::Clamp(FiniteOr(CueBrakeUse, PlanBrkUse), .30, 1.0) / PlanBrkUse;
+    const double PlanLatUse = FMath::Max(Constants::MinUseFactor, FiniteOr(Plan.SpeedConfig.LateralUse, BrakeCueCalibration::PlanLateralUse));
+    const double PlanBrkUse = FMath::Max(Constants::MinUseFactor, FiniteOr(Plan.SpeedConfig.BrakeUse, BrakeCueCalibration::PlanBrakeUse));
+    const double LatRatio = FMath::Clamp(FiniteOr(CueLateralUse, PlanLatUse), Constants::MinCueUseFactor, 1.0) / PlanLatUse;
+    const double BrkRatio = FMath::Clamp(FiniteOr(CueBrakeUse, PlanBrkUse), Constants::MinCueUseFactor, 1.0) / PlanBrkUse;
     const double GripSpeedScale = (GripScale < BrakeCueCalibration::GripDegradeThreshold)
         ? FMath::Sqrt(GripScale)
         : 1.0;
 
     FBrakeEnvelope CueEnv = Plan.Envelope;
-    CueEnv.Mu = FMath::Clamp(Plan.Envelope.Mu * GripScale, .35, 1.85);
-    CueEnv.LateralUse = FMath::Clamp(FiniteOr(CueLateralUse, PlanLatUse), .30, 1.0);
-    CueEnv.BrakeUse = FMath::Clamp(FiniteOr(CueBrakeUse, PlanBrkUse), .30, 1.0);
+    CueEnv.Mu = FMath::Clamp(Plan.Envelope.Mu * GripScale, Constants::MinCueGripScale, Constants::MaxCueMu);
+    CueEnv.LateralUse = FMath::Clamp(FiniteOr(CueLateralUse, PlanLatUse), Constants::MinCueUseFactor, 1.0);
+    CueEnv.BrakeUse = FMath::Clamp(FiniteOr(CueBrakeUse, PlanBrkUse), Constants::MinCueUseFactor, 1.0);
     CueEnv.DownforceUse = Plan.SpeedConfig.DownforceUse;
     CueEnv.ReactionTimeS = LeadS;
 
@@ -1478,13 +1536,14 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
         bool bEnteredBraking = false;
         int32 NonBrakingRun = 0;
         const int32 MaxScan = FMath::Max(20, N / 4);
-        const double EntryBackLimitM = FMath::Max(220., FMath::Max(0., SignedForwardM(B.EntryM, Apex.CenterStationM)) + 180.);
+        const double EntryBackLimitM = FMath::Max(Constants::MinEntryBackScanM,
+            FMath::Max(0., SignedForwardM(B.EntryM, Apex.CenterStationM)) + Constants::EntryBackMarginM);
         double ScannedM = 0.;
         for (int32 Back = 0; Back < MaxScan; ++Back)
         {
             const int32 Idx = (ApexIdx - Back + N) % N;
             const bool bHardBrk = Plan.Samples[Idx].bBrakingZone;
-            const bool bAnyBrk = bHardBrk || Plan.Samples[Idx].PlannedAccelMps2 < -.5;
+            const bool bAnyBrk = bHardBrk || Plan.Samples[Idx].PlannedAccelMps2 < Constants::MildBrakingAccelMps2;
             if (bHardBrk) bEnteredBraking = true;
             if (bEnteredBraking && bAnyBrk)
             {
@@ -1506,12 +1565,14 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
 
         // Penalize pinched-inside entries only near turn-in (< PinchedEntryWindowM).
         const double Sign = B.SignedAngleRad >= 0. ? 1. : -1.;
-        const double LineRadiusM = 1. / FMath::Max(1.e-4, Apex.CurvatureInvM);
+        const double LineRadiusM = 1. / FMath::Max(Constants::MinCurvInvM, Apex.CurvatureInvM);
         const double PinchedInsideM = (AheadToApexM < BrakeCueCalibration::PinchedEntryWindowM)
-            ? FMath::Clamp((OffsetM - Apex.LateralOffsetM) * Sign, 0., 7.)
+            ? FMath::Clamp((OffsetM - Apex.LateralOffsetM) * Sign, 0., Constants::MaxPinchedInsideM)
             : 0.;
-        const double PinchedSpeedScale = (PinchedInsideM > 1.e-3 && LineRadiusM < 500.)
-            ? FMath::Clamp(FMath::Sqrt(FMath::Max(5., LineRadiusM - PinchedInsideM) / LineRadiusM), .55, 1.0)
+        const double PinchedSpeedScale = (PinchedInsideM > Constants::PinchedActiveEpsM && LineRadiusM < Constants::PinchedMaxRadiusM)
+            ? FMath::Clamp(
+                FMath::Sqrt(FMath::Max(Constants::MinEffectiveRadiusM, LineRadiusM - PinchedInsideM) / LineRadiusM),
+                Constants::MinPinchedSpeedScale, 1.0)
             : 1.0;
 
         const double ApexSpeedScale = GripSpeedScale * PinchedSpeedScale * FMath::Sqrt(LatRatio);
@@ -1538,7 +1599,7 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
                 const double V1 = Plan.Samples[NextIdx].TargetSpeedMps * CurveSpeedScale;
                 if (V1 <= VEff)
                 {
-                    const double Alpha = (V0 > V1 + 1.e-6)
+                    const double Alpha = (V0 > V1 + Constants::RampSpeedEpsMps)
                         ? FMath::Clamp((V0 - VEff) / (V0 - V1), 0., 1.)
                         : 0.;
                     const double S0 = Plan.Samples[Idx].CenterStationM;
@@ -1562,14 +1623,14 @@ FBrakeCueQuery EvaluateRouteBrakeCue(const FRouteBrakePlan& Plan, double CenterS
         // Bounded anti-flicker hysteresis (BrakeReleaseHysteresisM = 6 m) eliminates permanent red latch.
         const bool bShouldBrake = (SpeedMps > GoalMps + BrakeCueCalibration::BrakeSpeedExcessMps)
             && (Margin <= 0. || (PreviousTurn == Bi + 1 && Margin <= BrakeCueCalibration::BrakeReleaseHysteresisM));
-        const double Score = bShouldBrake ? (FMath::Min(0., Margin) - 1000.) : FMath::Max(0., Margin);
+        const double Score = bShouldBrake ? (FMath::Min(0., Margin) - Constants::ActiveBrakeScoreBias) : FMath::Max(0., Margin);
         if (Score >= BestScore) continue;
 
         BestScore = Score;
         Out.Turn = Bi + 1;
         Out.bRight = B.SignedAngleRad > 0.;
         Out.bBrake = bShouldBrake;
-        Out.TargetKph = GoalMps * 3.6;
+        Out.TargetKph = GoalMps * Constants::MpsToKph;
         Out.MarginM = Margin;
         Out.DistanceToCornerM = FMath::Max(0., AheadToApexM);
         Out.BrakePointStationM = BrakeStartM;

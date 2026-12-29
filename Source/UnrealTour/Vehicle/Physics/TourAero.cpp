@@ -24,6 +24,12 @@ namespace
     inline constexpr double MinWheelbaseM = 0.50;          // m, [Tuned] denominator safety floor for rake angle calculation
     inline constexpr double LevelCoolantTempC = 25.0;      // degC, [Real] ambient closed-duct reference coolant temperature
     inline constexpr double LegacySu7RideHeightRefM = 0.10;// m, [Real] SU7 road-car static aero reference ride height
+    inline constexpr double TableSpanEpsM = 1.e-12;        // m, [Tuned] minimum ride-height LUT knot spacing
+    inline constexpr double StallSpanEpsM = 1.e-9;         // m, [Tuned] denominator guard for legacy stall smoothstep
+    inline constexpr double TaperSpanEpsM = 1.e-9;         // m, [Tuned] denominator guard for wake cosine taper
+    inline constexpr double CoolTempSpanEpsC = 1.e-6;      // C, [Tuned] denominator guard for coolant thermostat ramp
+    inline constexpr double WeightSumEps = 1.e-9;          // dimensionless, [Tuned] denominator guard for aero balance weight sum
+    inline constexpr double DynamicPressureEpsPa = 1.e-9;  // Pa, [Tuned] denominator guard for effective CdA computation
 
     // Named SI SU7 GTRoadCar() aero parameters (100% bit-identical to pre-Physics 1.0 baseline).
     namespace Su7RoadAero
@@ -124,7 +130,7 @@ namespace
             if (HeightM <= P[I].HeightM)
             {
                 const double Span = P[I].HeightM - P[I - 1].HeightM;
-                const double T = Span > 1.e-12 ? (HeightM - P[I - 1].HeightM) / Span : 0.;
+                const double T = Span > TableSpanEpsM ? (HeightM - P[I - 1].HeightM) / Span : 0.;
                 return FMath::Clamp(FMath::Lerp(P[I - 1].Factor, P[I].Factor, T), TableFactorMin, TableFactorMax);
             }
         }
@@ -218,7 +224,9 @@ FAeroMap FAeroMap::GT3Race()
     return Map;
 }
 
-FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
+FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile,
+                              ETourAeroTrimPackage Trim,
+                              double BrakeDuctOpening)
 {
     if (!Profile.IsGt3Class())
     {
@@ -238,9 +246,48 @@ FAeroMap FAeroMap::ForVehicle(const TourUltra::FVehicleProfile& Profile)
     {
         Map.TrackM = Profile.TrackM;
     }
-    Map.CdA = Profile.BaseCdA;
-    Map.DownArea = Profile.BaseClA;
-    Map.FrontBalance = Profile.FrontAeroBalance;
+
+    // Physics 1.3 Pillar 1: Apply circuit-specific FIA GT3 aero trim & coupled brake cooling duct drag.
+    // SilverstoneBaseline with default/reference duct (0.70) preserves exact 0-ULP pre-upgrade parity.
+    const FGt3AeroTrimRow& TrimRow = GetGt3AeroTrim(Trim);
+    const double ResolvedDuct = (FMath::IsFinite(BrakeDuctOpening) && BrakeDuctOpening >= 0.0)
+        ? FMath::Clamp(BrakeDuctOpening, 0.0, 1.0)
+        : TrimRow.DefaultBrakeDuctOpening;
+    Map.AeroTrimPackage = TrimRow.Package;
+    Map.BrakeDuctOpening = ResolvedDuct;
+
+    const bool bIdentityTrim = (TrimRow.Package == ETourAeroTrimPackage::SilverstoneBaseline);
+    const double BaseTrimCdA = bIdentityTrim
+        ? Profile.BaseCdA
+        : FMath::Max(MinTrimmedCdA, Profile.BaseCdA * TrimRow.CdAScale);
+    Map.DownArea = bIdentityTrim
+        ? Profile.BaseClA
+        : FMath::Max(0.0, Profile.BaseClA * TrimRow.ClAScale);
+    Map.FrontBalance = bIdentityTrim
+        ? Profile.FrontAeroBalance
+        : FMath::Clamp(Profile.FrontAeroBalance + TrimRow.DeltaFrontBalance,
+                       MinGt3FrontAeroBalance, MaxGt3FrontAeroBalance);
+
+    const double DeltaDuctCdA = BrakeDuctCoolingDragSlopeCdA * (ResolvedDuct - BrakeDuctReferenceOpening);
+    if (DeltaDuctCdA > 0.0)
+    {
+        Map.CdA = BaseTrimCdA;
+        Map.CoolingDragCdA = DeltaDuctCdA;
+        Map.bFixedCoolingDuct = true;
+    }
+    else if (DeltaDuctCdA < 0.0)
+    {
+        Map.CdA = FMath::Max(MinTrimmedCdA, BaseTrimCdA + DeltaDuctCdA);
+        Map.CoolingDragCdA = 0.0;
+        Map.bFixedCoolingDuct = false;
+    }
+    else
+    {
+        Map.CdA = BaseTrimCdA;
+        Map.CoolingDragCdA = 0.0;
+        Map.bFixedCoolingDuct = false;
+    }
+
     Map.WheelbaseM = Profile.WheelbaseM;
     Map.CgFromFrontAxleM = Profile.CgFromFrontAxleM;
     return Map;
@@ -287,7 +334,7 @@ double RideHeightFactor(double HeightM, double RefM, const FAeroMap& Map, bool b
         if (HeightM < StallH)
         {
             if (bStalled) *bStalled = true;
-            const double Span = FMath::Max(1.e-9, StallH - MinH);
+            const double Span = FMath::Max(StallSpanEpsM, StallH - MinH);
             const double T = FMath::SmoothStep(0., 1., (HeightM - MinH) / Span);
             const double AtStall = 1. + Map.RideHeightSensitivity * (RefM - StallH) / RefM;
             Factor = FMath::Lerp(Map.StallDownforceFactor, AtStall, T);
@@ -316,7 +363,7 @@ double DraftStrengthAtGap(double GapM, double SpeedMps, const FAeroMap& Map)
         if (GapM > TaperStart)
         {
             const double TaperSpan = Map.DraftingMaxRangeM - TaperStart;
-            if (TaperSpan > 1.e-9)
+            if (TaperSpan > TaperSpanEpsM)
             {
                 const double U = FMath::Clamp((GapM - TaperStart) / TaperSpan, 0., 1.);
                 // C^1 raised-cosine taper: value=1, slope=0 at U=0; value=0, slope=0 at U=1.
@@ -404,10 +451,19 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     const double RollShift = FMath::Clamp(Map.RollSensitivity * Roll, -RollShiftMax, RollShiftMax);
     const double RollLoss = FMath::Clamp(1. - FMath::Max(0., Map.RollTotalLoss) * FMath::Abs(Roll), RollLossMin, 1.);
 
-    // Cooling drag.
-    const double CoolSpan = FMath::Max(1.e-6, Map.CoolingFullTempC - Map.CoolingOpenTempC);
-    Out.CoolingOpen = FMath::Clamp((State.CoolantTempC - Map.CoolingOpenTempC) / CoolSpan, 0., 1.);
-    Out.CoolingDragN = .5 * Map.AirDensity * FMath::Max(0., Map.CoolingDragCdA) * V * V * Out.CoolingOpen;
+    // Cooling drag: fixed mechanical brake cooling duct aperture (FIA GT3 when bFixedCoolingDuct)
+    // vs thermostatic coolant duct (SU7 road car, 0-ULP legacy parity).
+    if (Map.bFixedCoolingDuct)
+    {
+        Out.CoolingOpen = FMath::Clamp(Map.BrakeDuctOpening, 0., 1.);
+        Out.CoolingDragN = .5 * Map.AirDensity * FMath::Max(0., Map.CoolingDragCdA) * V * V;
+    }
+    else
+    {
+        const double CoolSpan = FMath::Max(CoolTempSpanEpsC, Map.CoolingFullTempC - Map.CoolingOpenTempC);
+        Out.CoolingOpen = FMath::Clamp((State.CoolantTempC - Map.CoolingOpenTempC) / CoolSpan, 0., 1.);
+        Out.CoolingDragN = .5 * Map.AirDensity * FMath::Max(0., Map.CoolingDragCdA) * V * V * Out.CoolingOpen;
+    }
 
     // Rake & heave induced drag Cd(hF, hR) for FIA GT3 maps (strictly 0 on legacy SU7/Production).
     if (Map.RakeDragCoeffPerRad > 0. || Map.HeaveDragCoeffPerM > 0.)
@@ -448,7 +504,7 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
         ? TotalPitch * Out.YawDownforceFactor * RollLoss
         : TotalPitch * Out.YawDownforceFactor * DraftDownforce * RollLoss;
     Out.DownforceN = DownBase * WeightSum * TotalMult;
-    Out.FrontBalanceEff = WeightSum > 1.e-9 ? FrontWeight / WeightSum : Map.FrontBalance;
+    Out.FrontBalanceEff = WeightSum > WeightSumEps ? FrontWeight / WeightSum : Map.FrontBalance;
     Out.FrontDownN = Out.DownforceN * Out.FrontBalanceEff;
     Out.RearDownN = Out.DownforceN - Out.FrontDownN;
 
@@ -476,7 +532,7 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
         * Map.WheelbaseM * Map.WheelbaseM * (YawRate / FMath::Max(Gt3YawDampMinSpeedMps, V));
     Out.YawMomentNm = -Out.CpBehindCgM * Out.SideForceN + YawDampNm;
 
-    Out.CdAEffective = Q > 1.e-9 ? Out.DragN / Q : Map.CdA;
+    Out.CdAEffective = Q > DynamicPressureEpsPa ? Out.DragN / Q : Map.CdA;
     return Out;
 }
 

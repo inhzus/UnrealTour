@@ -193,6 +193,13 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     Powertrain = {};
     Battery = {};
     ApplyPhysicsSettings(false);
+    if (bGT3)
+    {
+        const auto& ActiveDesc = IsValid(Circuit)
+            ? Circuit->GetDescriptor()
+            : TourTrackRegistry::ById(ActiveTrackId());
+        TireState.ApplyCircuitAeroAndBrakeDuct(ActiveDesc.DefaultAeroTrim, ActiveDesc.DefaultBrakeDuctOpening);
+    }
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
     if (bUltra) Chassis->SetLinearDamping(0.f);
 

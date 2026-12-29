@@ -61,6 +61,27 @@ enum class ELiveryKind : uint8
     MinimalistStripe = 2, // Clean factory paint + crisp 2-tone geometric accent/stripe zone
 };
 
+// 6. Circuit-Specific FIA GT3 Aerodynamic Downforce/Drag Trim Package (Physics 1.3 Pillar 1).
+// Default SilverstoneBaseline (0) guarantees 0-ULP bit-exact parity with pre-Physics 1.3 baselines.
+enum class ETourAeroTrimPackage : uint8
+{
+    SilverstoneBaseline = 0, // 1.000x CdA / 1.000x ClA, +0.0% front bal, 0.70 ref duct (0-ULP lock)
+    SpaMediumLow        = 1, // 0.955x CdA / 0.910x ClA, +0.4% front bal, 0.65 duct
+    SuzukaHighDownforce = 2, // 1.045x CdA / 1.075x ClA, -0.4% front bal, 0.55 duct
+    MonzaLowDrag        = 3, // 0.880x CdA / 0.760x ClA, +0.8% front bal, 1.00 duct
+    Count               = 4,
+};
+
+FORCEINLINE bool IsValidAeroTrimPackage(ETourAeroTrimPackage Trim)
+{
+    return static_cast<uint8>(Trim) < static_cast<uint8>(ETourAeroTrimPackage::Count);
+}
+
+FORCEINLINE int32 AeroTrimPackageIndex(ETourAeroTrimPackage Trim)
+{
+    return IsValidAeroTrimPackage(Trim) ? static_cast<int32>(Trim) : 0;
+}
+
 FORCEINLINE bool IsValidVehicleId(ETourVehicleId Id)
 {
     return static_cast<uint8>(Id) < static_cast<uint8>(ETourVehicleId::Count);

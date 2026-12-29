@@ -153,6 +153,72 @@ namespace McLaren720SAero
     inline constexpr double SideArea = 1.98;                 // m^2, [Real/Estimated] low compact carbon MonoCage II side profile
 }
 
+// [Real/Estimated] Physics 1.3 Pillar 1: Circuit-specific FIA GT3 aero trim & coupled brake duct constants.
+// SilverstoneBaseline (0) uses 1.000x CdA / 1.000x ClA / +0.0% FrontBal / 0.70 ref duct for 0-ULP parity.
+// BrakeDuctCoolingDragSlopeCdA = 0.020 m^2 models the 0% -> 100% cooling duct drag delta relative to the
+// 0.70 Silverstone reference opening (Monza 1.00 adds +0.006 m^2; Suzuka 0.55 saves -0.003 m^2).
+inline constexpr double BrakeDuctReferenceOpening = 0.70;       // dimensionless, Silverstone reference brake duct aperture [Real/Estimated]
+inline constexpr double BrakeDuctCoolingDragSlopeCdA = 0.020;   // m^2, aerodynamic cooling drag slope across [0, 1] duct opening [Real/Estimated]
+inline constexpr double BrakeDuctDefaultOpeningSentinel = -1.0; // dimensionless, < 0 selects trim package default duct opening [Tuned]
+inline constexpr double MinGt3FrontAeroBalance = 0.25;          // dimensionless, safety floor on trimmed front aero share [Tuned]
+inline constexpr double MaxGt3FrontAeroBalance = 0.65;          // dimensionless, safety ceiling on trimmed front aero share [Tuned]
+inline constexpr double MinTrimmedCdA = 0.20;                   // m^2, safety floor on trimmed drag area [Tuned]
+
+// Named SI default constants for FAeroMap, FAeroState, and FAeroOutput (zero inline magic floats).
+namespace Defaults
+{
+    inline constexpr double FrontBalance = 0.40;                // dimensionless, SU7 40/60 reference aero split [Real]
+    inline constexpr double WheelbaseM = 3.0;                   // m, SU7Layout.Base() * 0.01 [Real]
+    inline constexpr double CgFromFrontAxleM = 1.55;            // m, SU7Layout.Front * 0.01 [Real]
+    inline constexpr double TrackM = 1.70;                      // m, 2 * SU7Layout.HalfTrack * 0.01 [Real]
+    inline constexpr double RideHeightRefM = 0.10;              // m, legacy SU7 static aero ride height [Real]
+    inline constexpr double StallRideHeightM = 0.03;            // m, legacy SU7 floor stall threshold [Estimated]
+    inline constexpr double MinRideHeightM = 0.015;             // m, legacy SU7 minimum aero ride height [Estimated]
+    inline constexpr double MaxRideHeightM = 0.45;              // m, maximum aero ride height clamp [Tuned]
+    inline constexpr double StallDownforceFactor = 0.35;        // dimensionless, legacy stalled-floor retention [Estimated]
+    inline constexpr double MinGroundEffectFactor = 0.35;       // dimensionless, minimum ground-effect multiplier [Tuned]
+    inline constexpr double MaxGroundEffectFactor = 2.5;        // dimensionless, maximum ground-effect multiplier [Tuned]
+    inline constexpr double SideForceMaxCoeff = 1.2;            // dimensionless, side-force coefficient ceiling [Estimated]
+    inline constexpr double CoolingOpenTempC = 70.0;            // C, road-car thermostat duct opening temp [Real]
+    inline constexpr double CoolingFullTempC = 120.0;           // C, road-car thermostat full-open temp [Real]
+    inline constexpr double DraftingUnsetSentinel = -1.0;       // dimensionless, <= 0 falls back to symmetric loss [Tuned]
+    inline constexpr double DraftingDecayM = 25.0;              // m, default wake decay length [Estimated]
+    inline constexpr double DraftingMinFactor = 0.35;           // dimensionless, minimum wake drag multiplier [Tuned]
+    inline constexpr double StateCoolantTempC = 90.0;           // C, default warm state coolant temp [Real]
+    inline constexpr double OutputCopFromFrontM = 1.8;          // m, default SU7 center of pressure behind front axle [Real]
+    inline constexpr double OutputCpBehindCgM = 0.25;           // m, default SU7 CP behind CG [Real]
+}
+
+// Compile-time POD truth table for circuit-specific FIA GT3 aero trim packages & brake cooling ducts.
+struct FGt3AeroTrimRow
+{
+    ETourAeroTrimPackage Package;
+    double CdAScale;                // dimensionless, drag area multiplier relative to Silverstone baseline
+    double ClAScale;                // dimensionless, downforce area multiplier relative to Silverstone baseline
+    double DeltaFrontBalance;       // dimensionless, front aero balance shift (+ = more forward)
+    double DefaultBrakeDuctOpening; // dimensionless [0..1], circuit-recommended brake duct opening
+    const TCHAR* Name;
+};
+
+inline constexpr FGt3AeroTrimRow FGt3AeroTrimTable[4] = {
+    // [0] SilverstoneBaseline: exact 1.000 / 1.000 / 0.0 / 0.70 -> 0-ULP reference lock
+    { ETourAeroTrimPackage::SilverstoneBaseline, 1.000, 1.000,  0.000, 0.70, TEXT("SilverstoneBaseline") },
+    // [1] SpaMediumLow: Kemmel Straight top speed + Eau Rouge 3.1 G stability
+    { ETourAeroTrimPackage::SpaMediumLow,        0.955, 0.910,  0.004, 0.65, TEXT("SpaMediumLow") },
+    // [2] SuzukaHighDownforce: S-Curves / Degner / Spoon / 130R high-downforce rear stability
+    { ETourAeroTrimPackage::SuzukaHighDownforce, 1.045, 1.075, -0.004, 0.55, TEXT("SuzukaHighDownforce") },
+    // [3] MonzaLowDrag: 0-2 deg wing Temple of Speed package + 100% heavy-braking brake ducts
+    { ETourAeroTrimPackage::MonzaLowDrag,        0.880, 0.760,  0.008, 1.00, TEXT("MonzaLowDrag") },
+};
+
+constexpr const FGt3AeroTrimRow& GetGt3AeroTrim(ETourAeroTrimPackage Trim)
+{
+    const int32 Idx = static_cast<int32>(Trim);
+    return (Idx >= 0 && Idx < UE_ARRAY_COUNT(FGt3AeroTrimTable))
+        ? FGt3AeroTrimTable[Idx]
+        : FGt3AeroTrimTable[0];
+}
+
 struct FAeroMapPoint
 {
     double HeightM = 0.;
@@ -167,10 +233,10 @@ struct FAeroMap
     double AirDensity = FSpec::AirDensity;   // kg/m^3
     double CdA = FSpec::CdA;                 // m^2
     double DownArea = FSpec::DownArea;       // m^2 (ClA)
-    double FrontBalance = .40;               // front share of downforce at reference
-    double WheelbaseM = 3.0;                 // SU7Layout.Base() * .01
-    double CgFromFrontAxleM = 1.55;          // SU7Layout.Front * .01
-    double TrackM = 1.70;                    // 2 * SU7Layout.HalfTrack * .01
+    double FrontBalance = Defaults::FrontBalance; // front share of downforce at reference
+    double WheelbaseM = Defaults::WheelbaseM;     // SU7Layout.Base() * .01
+    double CgFromFrontAxleM = Defaults::CgFromFrontAxleM; // SU7Layout.Front * .01
+    double TrackM = Defaults::TrackM;             // 2 * SU7Layout.HalfTrack * .01
 
     // Ride-height / ground-effect map. RideHeightSensitivity is the fractional
     // downforce change per fractional height reduction from reference.
@@ -179,18 +245,18 @@ struct FAeroMap
     // while dynamic rake drives authentic FIA pitch aero balance migration.
     // When StallTransitionHighM > StallTransitionLowM, a C^1 gentle stall
     // transition spans [StallTransitionLowM, StallTransitionHighM] (14-22 mm).
-    double RideHeightRefFrontM = .10;
-    double RideHeightRefRearM = .10;
+    double RideHeightRefFrontM = Defaults::RideHeightRefM;
+    double RideHeightRefRearM = Defaults::RideHeightRefM;
     double RideHeightSensitivity = 0.;
     double GroundEffectRefSpanM = 0.;        // m, <= 0 sentinel uses RefM (bit-identical legacy SU7)
-    double StallRideHeightM = .03;           // below this the floor stalls and collapses
+    double StallRideHeightM = Defaults::StallRideHeightM; // below this the floor stalls and collapses
     double StallTransitionLowM = 0.;         // m, <= 0 sentinel uses legacy [MinRideHeightM, StallRideHeightM]
     double StallTransitionHighM = 0.;        // m, > StallTransitionLowM enables gentle FIA C^1 stall zone
-    double MinRideHeightM = .015;
-    double MaxRideHeightM = .45;
-    double StallDownforceFactor = .35;
-    double MinGroundEffectFactor = .35;
-    double MaxGroundEffectFactor = 2.5;
+    double MinRideHeightM = Defaults::MinRideHeightM;
+    double MaxRideHeightM = Defaults::MaxRideHeightM;
+    double StallDownforceFactor = Defaults::StallDownforceFactor;
+    double MinGroundEffectFactor = Defaults::MinGroundEffectFactor;
+    double MaxGroundEffectFactor = Defaults::MaxGroundEffectFactor;
     double RakeDragCoeffPerRad = 0.;         // dimensionless, 0 = disabled (bit-identical legacy SU7)
     double HeaveDragCoeffPerM = 0.;          // 1/m, 0 = disabled (bit-identical legacy SU7)
     bool bUseRideHeightTable = false;
@@ -208,23 +274,33 @@ struct FAeroMap
     double YawDownforceLoss = 0.;
     double SideArea = 0.;
     double SideForceCoeff = 0.;
-    double SideForceMaxCoeff = 1.2;
+    double SideForceMaxCoeff = Defaults::SideForceMaxCoeff;
     double YawRateDampingCoeff = 0.; // dimensionless C_nr, Mz_damp = -Q*SideArea*C_nr*L^2*(r/V_ref)
 
     // Cooling drag: extra drag proportional to dynamic pressure and duct opening.
     double CoolingDragCdA = 0.;
-    double CoolingOpenTempC = 70.;
-    double CoolingFullTempC = 120.;
+    double CoolingOpenTempC = Defaults::CoolingOpenTempC;
+    double CoolingFullTempC = Defaults::CoolingFullTempC;
+    // Physics 1.3 Pillar 1: FIA GT3 circuit trim & fixed mechanical brake cooling duct metadata.
+    ETourAeroTrimPackage AeroTrimPackage = ETourAeroTrimPackage::SilverstoneBaseline;
+    double BrakeDuctOpening = BrakeDuctReferenceOpening;
+    bool bFixedCoolingDuct = false;
 
     // Drafting wake parameters.
     double DraftingStrength = 0.;
     double DraftingDownforceLoss = 0.;
-    double DraftingFrontDownforceLoss = -1.; // dimensionless, <= 0 sentinel falls back to DraftingDownforceLoss
-    double DraftingRearDownforceLoss = -1.;  // dimensionless, <= 0 sentinel falls back to DraftingDownforceLoss
-    double DraftingDecayM = 25.;             // m, characteristic longitudinal wake decay length
+    double DraftingFrontDownforceLoss = Defaults::DraftingUnsetSentinel; // <= 0 sentinel falls back to DraftingDownforceLoss
+    double DraftingRearDownforceLoss = Defaults::DraftingUnsetSentinel;  // <= 0 sentinel falls back to DraftingDownforceLoss
+    double DraftingDecayM = Defaults::DraftingDecayM; // m, characteristic longitudinal wake decay length
     double DraftingTaperStartM = 0.;         // m, C^1 cosine taper start (used when DraftingMaxRangeM > 0)
     double DraftingMaxRangeM = 0.;           // m, hard zero-wake cutoff (<= 0 disables cutoff)
-    double DraftingMinFactor = .35;
+    double DraftingMinFactor = Defaults::DraftingMinFactor;
+
+    // Straight-line total CdA including fixed brake cooling duct drag when active.
+    double EffectiveStraightCdA() const
+    {
+        return bFixedCoolingDuct ? (CdA + FMath::Max(0., CoolingDragCdA)) : CdA;
+    }
 
     // Production-compatible calibrated map: exactly the scalar drag and
     // downforce curves, 40/60 split, no attitude/cooling/draft sensitivity.
@@ -233,8 +309,12 @@ struct FAeroMap
     static FAeroMap GTRoadCar();
     // Fixed-wing FIA GT3 race car map (Lamborghini Huracan GT3 EVO2, 58/74 mm rake).
     static FAeroMap GT3Race();
-    // Per-vehicle aero map dispatch via table-driven constexpr POD registry.
-    static FAeroMap ForVehicle(const TourUltra::FVehicleProfile& Profile);
+    // Per-vehicle aero map dispatch via table-driven constexpr POD registry,
+    // optionally applying a circuit-specific FIA GT3 aero trim package and coupled
+    // brake cooling duct opening (< 0 uses the trim package's default duct opening).
+    static FAeroMap ForVehicle(const TourUltra::FVehicleProfile& Profile,
+                               ETourAeroTrimPackage Trim = ETourAeroTrimPackage::SilverstoneBaseline,
+                               double BrakeDuctOpening = BrakeDuctDefaultOpeningSentinel);
 };
 
 // Single source of truth for static FIA GT3 (or legacy SU7) front/rear aero reference ride heights.
@@ -243,14 +323,14 @@ void GetStaticRideHeightsM(ETourVehicleId Id, double& OutFrontM, double& OutRear
 struct FAeroState
 {
     double SpeedMps = 0.;
-    double RideHeightFrontM = .10;
-    double RideHeightRearM = .10;
+    double RideHeightFrontM = Defaults::RideHeightRefM;
+    double RideHeightRearM = Defaults::RideHeightRefM;
     double PitchRad = 0.;    // nose-up positive
     double RollRad = 0.;     // right-side-down positive
     double YawRad = 0.;      // sideslip to the right positive
     double YawRateRadS = 0.; // chassis yaw rate (+ = turning right, rad/s)
     double DraftFactor = 0.; // 0 free air .. 1 full tow
-    double CoolantTempC = 90.;
+    double CoolantTempC = Defaults::StateCoolantTempC;
 };
 
 struct FAeroOutput
@@ -267,9 +347,9 @@ struct FAeroOutput
     double RightDownN = 0.;     // right side share
     double FrontLeftDownN = 0., FrontRightDownN = 0.;
     double RearLeftDownN = 0., RearRightDownN = 0.;
-    double CopFromFrontM = 1.8; // center of pressure behind the front axle
-    double CpBehindCgM = .25;   // positive = CP behind CG
-    double FrontBalanceEff = .40;
+    double CopFromFrontM = Defaults::OutputCopFromFrontM; // center of pressure behind the front axle
+    double CpBehindCgM = Defaults::OutputCpBehindCgM;     // positive = CP behind CG
+    double FrontBalanceEff = Defaults::FrontBalance;
     double SideForceN = 0.;     // body +Y side force (opposes sideslip)
     double YawMomentNm = 0.;    // positive = right-turn yaw moment
     double PitchMomentNm = 0.;  // positive = nose-up moment from downforce

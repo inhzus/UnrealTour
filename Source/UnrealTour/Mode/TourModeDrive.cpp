@@ -11,6 +11,7 @@
 #include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourSuspension.h"
+#include "../Vehicle/Physics/TourAero.h"
 #include "../Vehicle/Physics/TourBrakeHardware.h"
 #include "../Vehicle/Physics/TourBrakeModes.h"
 #include "../Vehicle/Physics/TourContactSim.h"
@@ -1693,16 +1694,19 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             CueEnv.WheelRadiusM = TireState.Profile.WheelRadiusM;
             CueEnv.WheelbaseM = TireState.Profile.WheelbaseM;
             CueEnv.StaticFrontShare = TireState.Profile.StaticFrontShare;
-            CueEnv.FrontAeroBalance = TireState.Profile.FrontAeroBalance;
-            CueEnv.BrakeFrontShare = TireState.Profile.FrontAeroBalance;
+            const TourAero::FAeroMap CueAeroMap = bGT3
+                ? TourAero::FAeroMap::ForVehicle(TireState.Profile, TireState.AeroTrimPackage, TireState.BrakeDuctOpening)
+                : TourAero::FAeroMap::Production();
+            CueEnv.FrontAeroBalance = bGT3 ? CueAeroMap.FrontBalance : TireState.Profile.FrontAeroBalance;
+            CueEnv.BrakeFrontShare = CueEnv.FrontAeroBalance;
             CueEnv.CgHeightM = bGT3
                 ? FMath::Max(TourBrakePlanner::BrakeCueCalibration::MinCueCgHeightM,
                     TireState.Profile.CgHeightM - TourBrakePlanner::BrakeCueCalibration::Gt3BrakingDiveCgDropM)
                 : FMath::Max(TourBrakePlanner::BrakeCueCalibration::MinCueCgHeightM,
                     TireState.Profile.CgHeightM);
-            CueEnv.BaseClA = bGT3 ? TireState.Profile.BaseClA : TourUltra::FSpec::DownArea;
+            CueEnv.BaseClA = bGT3 ? CueAeroMap.DownArea : TourUltra::FSpec::DownArea;
             CueEnv.BrakeDeltaClA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaClA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
-            CueEnv.BaseCdA = bGT3 ? TireState.Profile.BaseCdA : TourUltra::FSpec::CdA;
+            CueEnv.BaseCdA = bGT3 ? CueAeroMap.EffectiveStraightCdA() : TourUltra::FSpec::CdA;
             CueEnv.BrakeDeltaCdA = bGT3 ? 0. : TireState.AeroBrakeSpec.BrakeDeltaCdA * TourBrakePlanner::BrakeCueCalibration::ActiveAeroCueFraction;
             CueEnv.BrakeTorqueFrontNm = TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, true);
             CueEnv.BrakeTorqueRearNm = TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, false);

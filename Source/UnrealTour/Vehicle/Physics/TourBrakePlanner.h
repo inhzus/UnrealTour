@@ -53,29 +53,229 @@ namespace TourBrakePlanner
         inline constexpr double MinCueCgHeightM = 0.25;           // m
     }
 
+    // Named SI / dimensionless constants for braking envelope defaults, out-in-out
+    // racing-line optimization, 3D speed profile integration, and brake cue queries.
+    namespace Constants
+    {
+        // --- Default FBrakeEnvelope SI parameters & RoadLegacy preset ---
+        inline constexpr double DefaultMassKg = 2435.0;                  // kg, SU7 Ultra curb+driver baseline mass [Real]
+        inline constexpr double DefaultGravityMps2 = 9.81;               // m/s^2, standard gravitational acceleration [Real]
+        inline constexpr double DefaultAirDensityKgM3 = 1.225;           // kg/m^3, ISA sea-level air density [Real]
+        inline constexpr double DefaultMu = 1.44;                        // dimensionless, race slick baseline friction [Estimated]
+        inline constexpr double RoadLegacyMu = 1.22;                     // dimensionless, SU7 legacy road tire friction [Real/Estimated]
+        inline constexpr double DefaultLoadRefN = 6600.0;                // N, race slick reference corner load [Estimated]
+        inline constexpr double RoadLegacyLoadRefN = 6000.0;             // N, legacy road reference corner load [Estimated]
+        inline constexpr double DefaultLoadSlope = 0.06;                 // dimensionless, race tire load sensitivity [Estimated]
+        inline constexpr double RoadLegacyLoadSlope = 0.08;              // dimensionless, road tire load sensitivity [Estimated]
+        inline constexpr double DefaultLoadClampMin = 0.74;              // dimensionless, race load-mu lower bound [Tuned]
+        inline constexpr double DefaultLoadClampMax = 1.08;              // dimensionless, race load-mu upper bound [Tuned]
+        inline constexpr double RoadLegacyLoadClampMin = 0.72;           // dimensionless, legacy load-mu lower bound [Tuned]
+        inline constexpr double RoadLegacyLoadClampMax = 1.10;           // dimensionless, legacy load-mu upper bound [Tuned]
+        inline constexpr double DefaultBaseClA = 0.48;                   // m^2, SU7 base downforce area [Real]
+        inline constexpr double DefaultBaseCdA = 0.72;                   // m^2, SU7 base drag area [Real]
+        inline constexpr double DefaultBrakeDeltaClA = 0.95;             // m^2, active airbrake extra ClA [Estimated]
+        inline constexpr double DefaultBrakeDeltaCdA = 0.10;             // m^2, active airbrake extra CdA [Estimated]
+        inline constexpr double DefaultBrakeFrontShare = 0.44;           // dimensionless, active braking aero front share [Estimated]
+        inline constexpr double RoadLegacyBrakeFrontShare = 0.40;        // dimensionless, passive aero front share [Real]
+        inline constexpr double DefaultCrr = 0.013;                      // dimensionless, rolling resistance coefficient [Real]
+        inline constexpr double DefaultCgHeightM = 0.45;                 // m, SU7 static chassis CG height [Real]
+        inline constexpr double DefaultWheelbaseM = 3.0;                 // m, SU7 wheelbase [Real]
+        inline constexpr double DefaultWheelRadiusM = 0.35;              // m, SU7 rolling wheel radius [Real]
+        inline constexpr double DefaultStaticFrontShare = 0.40;          // dimensionless, default envelope static front load share [Estimated]
+        inline constexpr double DefaultFrontAeroBalance = 0.44;          // dimensionless, default envelope front aero balance [Estimated]
+        inline constexpr double DefaultHalfTrackM = 0.85;                // m, default SU7 half track width [Real]
+        inline constexpr double DefaultBrakeTorqueFrontNm = 7300.0;      // N*m, GT3 sprint front wheel brake torque [Estimated]
+        inline constexpr double DefaultBrakeTorqueRearNm = 3660.0;       // N*m, GT3 sprint rear wheel brake torque [Estimated]
+        inline constexpr double RoadLegacyBrakeTorqueFrontNm = 4500.0;   // N*m, legacy front brake cap [Estimated]
+        inline constexpr double RoadLegacyBrakeTorqueRearNm = 2500.0;    // N*m, legacy rear brake cap [Estimated]
+        inline constexpr double DefaultBrakeUse = 0.92;                  // dimensionless, default braking utilization factor [Tuned]
+        inline constexpr double DefaultLateralUse = 0.88;                // dimensionless, default lateral grip utilization factor [Tuned]
+        inline constexpr double DefaultDownforceUse = 0.85;              // dimensionless, default downforce trust factor [Tuned]
+        inline constexpr double DefaultThrottleGripUse = 0.90;           // dimensionless, default driven-axle throttle grip budget [Tuned]
+        inline constexpr double DefaultTrailBrakeExponent = 0.70;        // dimensionless, default combined-slip friction-ellipse exponent [Tuned]
+        inline constexpr double DefaultBrakingAccelThresholdMps2 = -1.2; // m/s^2, deceleration marking a braking zone [Tuned]
+        inline constexpr double DefaultReactionTimeS = 0.60;             // s, default driver reaction time for stop estimates [Tuned]
+        inline constexpr double DefaultGradientStepScale = 0.006;        // dimensionless, compatibility config field [Tuned]
+        inline constexpr double DefaultPeakCurvWeightPower = 0.50;       // dimensionless, IRLS local-peak curvature flattening exponent [Tuned]
+        inline constexpr double DefaultTargetKnotSpacingM = 6.0;         // m, coarse QP spline knot spacing [Tuned]
+
+        // --- Deceleration, cornering & stop-distance physics bounds ---
+        inline constexpr double MinMassKg = 100.0;                       // kg, minimum valid vehicle mass [Tuned]
+        inline constexpr double FallbackGt3MassKg = 1300.0;              // kg, fallback GT3 mass in speed profile [Estimated]
+        inline constexpr double MinAirDensityKgM3 = 0.2;                 // kg/m^3, lower air density clamp [Tuned]
+        inline constexpr double MinSurfaceMuScale = 0.05;                // dimensionless, lower surface mu scale clamp [Tuned]
+        inline constexpr double MaxSurfaceMuScale = 1.6;                 // dimensionless, upper surface mu scale clamp [Tuned]
+        inline constexpr double MaxDownforceUse = 1.2;                   // dimensionless, upper downforce use clamp [Tuned]
+        inline constexpr double MinAeroShare = 0.2;                      // dimensionless, lower aero balance share clamp [Tuned]
+        inline constexpr double MaxAeroShare = 0.8;                      // dimensionless, upper aero balance share clamp [Tuned]
+        inline constexpr double MinWheelbaseM = 0.5;                     // m, minimum wheelbase guard [Tuned]
+        inline constexpr double MinCgHeightM = 0.05;                     // m, lower CG height clamp [Tuned]
+        inline constexpr double MaxCgHeightM = 1.5;                      // m, upper CG height clamp [Tuned]
+        inline constexpr double MinMuFloor = 0.05;                       // dimensionless, minimum friction coefficient guard [Tuned]
+        inline constexpr double AbsRefSpeedMps = 90.0;                   // m/s (324 km/h), ABS high-speed slip loss reference [Estimated]
+        inline constexpr double MinAbsEfficiency = 0.50;                 // dimensionless, lower sustained ABS efficiency clamp [Tuned]
+        inline constexpr double MaxAbsHighSpeedSlipLoss = 0.20;          // dimensionless, upper high-speed ABS slip loss clamp [Tuned]
+        inline constexpr double MinWheelRadiusM = 0.15;                  // m, minimum wheel rolling radius guard [Tuned]
+        inline constexpr double MaxGradientDeg = 45.0;                   // deg, road slope angle clamp [Tuned]
+        inline constexpr double DecelInitGuessMps2 = 10.0;               // m/s^2, fixed-point braking transfer initial guess [Tuned]
+        inline constexpr double QuarterLoadFactor = 0.25;                // dimensionless, 4-wheel average vertical load share [Real]
+        inline constexpr double MinLateralUseScale = 0.2;                // dimensionless, lower lateral-use scale clamp [Tuned]
+        inline constexpr double MaxLateralUseScale = 1.5;                // dimensionless, upper lateral-use scale clamp [Tuned]
+        inline constexpr double MinHalfTrackM = 0.45;                    // m, minimum half-track guard [Tuned]
+        inline constexpr double MaxStaticCamberRad = 0.15;               // rad, static camber input clamp [Tuned]
+        inline constexpr double LoadSlopeActiveEps = 1.e-5;              // dimensionless, threshold enabling load-transfer loop [Tuned]
+        inline constexpr double RollStiffActiveFloorNmPerRad = 1.e4;     // N*m/rad, threshold enabling roll-camber loss model [Tuned]
+        inline constexpr double FallbackFrontShare = 0.45;               // dimensionless, fallback static front share [Estimated]
+        inline constexpr double LatTransferAxleDenom = 4.0;              // dimensionless, 4-wheel lateral load transfer divisor [Real]
+        inline constexpr double MaxLatTransferFrac = 0.85;               // dimensionless, max lateral transfer fraction of FzAvg [Tuned]
+        inline constexpr double MaxBodyRollRad = 0.18;                   // rad (~10.3 deg), body roll angle clamp [Tuned]
+        inline constexpr double OutwardCamberActiveEps = 1.e-5;          // rad, positive outward camber activation threshold [Tuned]
+        inline constexpr double MaxCamberRatio = 1.5;                    // dimensionless, upper clamp on outward camber ratio [Tuned]
+        inline constexpr double MinRollCamberScale = 0.80;               // dimensionless, minimum roll-camber grip retention [Tuned]
+        inline constexpr double FallbackCornerRadiusM = 10.0;            // m, non-finite corner radius fallback [Tuned]
+        inline constexpr double MinCornerLatAccelMps2 = 0.1;             // m/s^2, sqrt floor for corner speed iteration [Tuned]
+        inline constexpr double CornerDenomEps = 1.e-6;                  // kg/m, aero-exceeds-centrifugal flat-out guard [Tuned]
+        inline constexpr double StopIntegrateHz = 120.0;                 // Hz, stop-distance numerical integration rate [Tuned]
+        inline constexpr double MinStopDecelMps2 = 0.2;                  // m/s^2, minimum positive decel guard in stop integration [Tuned]
+        inline constexpr double MaxSearchSpeedMps = 140.0;               // m/s (504 km/h), bisection upper speed bound [Tuned]
+        inline constexpr double MinStraightLengthM = 10.0;               // m, minimum straight length in lap-delta estimator [Tuned]
+        inline constexpr double FallbackStraightLengthM = 300.0;         // m, default straight length in lap-delta estimator [Tuned]
+        inline constexpr double LapDeltaRefEntrySpeedMps = 80.0;         // m/s, lap-delta estimator reference entry speed [Tuned]
+        inline constexpr double LapDeltaRefCornerSpeedMps = 30.0;        // m/s, lap-delta estimator reference apex speed [Tuned]
+        inline constexpr double LapDeltaCornerWeight = 0.15;             // dimensionless, per-corner weight in lap-delta heuristic [Tuned]
+        inline constexpr double LapDeltaMinCornerScale = 0.2;            // dimensionless, minimum corner weight clamp [Tuned]
+        inline constexpr double LapDeltaSpeedNormMps = 60.0;             // m/s, distance-to-time conversion divisor [Tuned]
+        inline constexpr double LapDeltaMaxSavedS = 5.0;                 // s, upper cap on estimated lap time delta [Tuned]
+
+        // --- Geometry, banded SPD solver & out-in-out racing-line solver constants ---
+        inline constexpr double BendDenomEps = 1.e-9;                    // m^3, circumradius collinearity guard [Tuned]
+        inline constexpr double StationSpanEpsM = 1.e-6;                 // m, station interpolation span floor [Tuned]
+        inline constexpr double SpdCholeskyFloor = 1.e-14;               // dimensionless, SPD diagonal pivot floor [Tuned]
+        inline constexpr double MinAvgSpacingM = 0.25;                   // m, minimum track sample spacing guard [Tuned]
+        inline constexpr double MaxIrlsPower = 1.25;                     // dimensionless, upper clamp on IRLS exponent [Tuned]
+        inline constexpr double MinKnotSpacingM = 1.5;                   // m, minimum coarse QP knot spacing [Tuned]
+        inline constexpr double MaxKnotSpacingM = 16.0;                  // m, maximum coarse QP knot spacing [Tuned]
+        inline constexpr double TightCurvStencilLengthM = 6.0;           // m, tight-apex curvature stencil half-length [Tuned]
+        inline constexpr double TightCurvWindowHalfM = 8.0;              // m, tight-apex peak search half-window [Tuned]
+        inline constexpr double DefaultTrackHalfWidthM = 7.5;            // m, fallback track half-width when missing [Estimated]
+        inline constexpr double MinActiveBoundM = 1.e-4;                 // m, minimum lateral corridor enabling QP optimization [Tuned]
+        inline constexpr double CurvRateActiveEps = 1.e-9;               // m^2, threshold enabling dk/ds 7-diagonal band [Tuned]
+        inline constexpr double ExitOpenLookM = 18.0;                    // m, corner exit-opening lookahead distance [Tuned]
+        inline constexpr double ExitOpenCurvScaleInvM = 0.025;           // 1/m, normalization curvature for exit-weight ramp [Tuned]
+        inline constexpr double IrlsWindowHalfM = 60.0;                  // m, local-peak IRLS curvature normalization half-window [Tuned]
+        inline constexpr double MinSegLenM = 1.e-3;                      // m, minimum spline segment length guard [Tuned]
+        inline constexpr double IrlsPowerActiveEps = 1.e-4;              // dimensionless, threshold enabling IRLS weighting [Tuned]
+        inline constexpr double IrlsMinLocalCurvInvM = 0.0025;           // 1/m, IRLS denominator floor for straight sections [Tuned]
+        inline constexpr double IrlsBaseWeight = 0.35;                   // dimensionless, IRLS baseline weight offset [Tuned]
+        inline constexpr double LmMinDiagFloor = 1.e-6;                  // dimensionless, initial max-diagonal floor [Tuned]
+        inline constexpr double LmAbsDiagFloor = 1.e-7;                  // dimensionless, absolute LM diagonal floor [Tuned]
+        inline constexpr double PdasPenaltyMultiplier = 1.e8;            // dimensionless, active-set box constraint penalty scale [Tuned]
+        inline constexpr double SqpFollowPassDamping = 0.75;             // dimensionless, SQP outer pass step damping (pass >= 1) [Tuned]
+        inline constexpr double CatmullRomA0Weight = 5.0;                // dimensionless, Catmull-Rom t^2 center-knot coeff [Real]
+        inline constexpr double CatmullRomA1Weight = 4.0;                // dimensionless, Catmull-Rom t^2 next-knot coeff [Real]
+        inline constexpr double CatmullRomCubicWeight = 3.0;             // dimensionless, Catmull-Rom t^3 interior coeff [Real]
+        inline constexpr double FinalCurvStencilM = 8.0;                 // m, output racing-line curvature stencil length [Tuned]
+
+        // --- 3D speed-profile solver constants ---
+        inline constexpr double MaxGradeAngleRad = 0.52;                 // rad (~30 deg), road grade clamp [Tuned]
+        inline constexpr double MaxVertCurvInvM = 0.02;                  // 1/m, vertical crest/valley curvature clamp [Tuned]
+        inline constexpr double MaxRoadCamberRad = 0.35;                 // rad (~20 deg), road transverse banking clamp [Tuned]
+        inline constexpr double MaxTransientTauS = 0.35;                 // s, upper clamp on transient yaw/roll tau [Tuned]
+        inline constexpr double MinUseFactor = 0.20;                     // dimensionless, lower grip-use factor clamp [Tuned]
+        inline constexpr double MinTrailExp = 0.35;                      // dimensionless, lower trail-brake exponent clamp [Tuned]
+        inline constexpr double MaxTrailExp = 2.5;                       // dimensionless, upper trail-brake exponent clamp [Tuned]
+        inline constexpr double FallbackMaxSpeedMps = 60.0;              // m/s, fallback speed ceiling [Tuned]
+        inline constexpr double BrakeLatUseRatio = 0.99;                 // dimensionless, combined-braking lateral ceiling ratio [Tuned]
+        inline constexpr double BrakeLatUseMin = 0.91;                   // dimensionless, lower combined-braking lateral ceiling [Tuned]
+        inline constexpr double BrakeLatUseMax = 0.92;                   // dimensionless, upper combined-braking lateral ceiling [Tuned]
+        inline constexpr double TransientTauActiveEpsS = 1.e-4;          // s, threshold enabling transient dk/ds roll/yaw envelope [Tuned]
+        inline constexpr double DkDsStencilHalfM = 6.0;                  // m, symmetric dk/ds finite-difference half-length [Tuned]
+        inline constexpr double SettleLengthGain = 1.5;                  // dimensionless, roll/yaw settling length multiplier [Tuned]
+        inline constexpr double SettleLengthMinM = 6.0;                  // m, minimum upwind settling decay length [Tuned]
+        inline constexpr double SettleLengthMaxM = 20.0;                 // m, maximum upwind settling decay length [Tuned]
+        inline constexpr double CamberDropStencilM = 10.0;               // m, forward camber-drop finite-difference span [Tuned]
+        inline constexpr double CamberDropAheadM = 22.0;                 // m, forward lookahead envelope for camber reversals [Tuned]
+        inline constexpr double CamberDropMinCurvInvM = 0.0025;          // 1/m, minimum corner curvature for camber-drop tracking [Tuned]
+        inline constexpr double CamberDropAheadDecay = 0.65;             // dimensionless, lookahead linear attenuation slope [Tuned]
+        inline constexpr double StraightCurvEpsInvM = 1.e-5;             // 1/m, straight-line curvature cutoff [Tuned]
+        inline constexpr double SignedCurvActiveEps = 1.e-6;             // 1/m, signed curvature banking direction guard [Tuned]
+        inline constexpr double MinCosPhiIn = 0.5;                       // dimensionless, cosine banking denominator floor [Tuned]
+        inline constexpr double MinNormalGScale = 0.25;                  // dimensionless, crest unloading min normal g scale [Tuned]
+        inline constexpr double MaxNormalGScale = 2.2;                   // dimensionless, valley compression max normal g scale [Tuned]
+        inline constexpr double MinNormalLoadN = 100.0;                  // N, minimum total vertical load floor [Tuned]
+        inline constexpr double MinLatAccelFloorMps2 = 0.5;              // m/s^2, minimum lateral acceleration denominator [Tuned]
+        inline constexpr double DkDsActiveEps = 1.e-7;                   // 1/m^2, non-zero curvature-rate activation guard [Tuned]
+        inline constexpr double CamberDropThresholdRadPerM = 0.00022;    // rad/m, flat-circuit drainage crown deadband [Tuned]
+        inline constexpr double OffCamberDeadbandRad = 0.008;            // rad (~0.46 deg), off-camber deadband [Tuned]
+        inline constexpr double CamberDropActiveEps = 1.e-5;             // rad/m, active camber-drop gate [Tuned]
+        inline constexpr double OffCamberActiveEps = 1.e-4;              // rad, active off-camber gate [Tuned]
+        inline constexpr double RearBiasWeightSlope = 2.4;               // dimensionless, rear-heavy camber-reversal sensitivity [Tuned]
+        inline constexpr double RearBiasNeutralRearShare = 0.54;         // dimensionless, neutral rear-weight threshold [Tuned]
+        inline constexpr double CamberDropRateGain = 1.25;               // dimensionless, camber-drop angular rate derate gain [Tuned]
+        inline constexpr double CamberDropRefRateRadPerS = 0.024;        // rad/s, reference camber-reversal angular rate [Tuned]
+        inline constexpr double OffCamberDerateSlope = 0.65;             // dimensionless, off-camber grip derate slope [Tuned]
+        inline constexpr double MinCamberUnloadScale = 0.87;             // dimensionless, minimum camber-unload cornering retention [Tuned]
+        inline constexpr double CrestUnloadingEpsInvM = -1.e-4;          // 1/m, crest vertical curvature activation threshold [Tuned]
+        inline constexpr double CrestAmpGain = 0.50;                     // dimensionless, crest-plus-camber-drop amplification [Tuned]
+        inline constexpr double CrestAmpMax = 1.28;                      // dimensionless, maximum crest amplification clamp [Tuned]
+        inline constexpr double Brake3DLoadScaleMin = 0.55;              // dimensionless, minimum 3D braking normal-load scale [Tuned]
+        inline constexpr double Brake3DLoadScaleMax = 1.45;              // dimensionless, maximum 3D braking normal-load scale [Tuned]
+        inline constexpr double MinDrivenFrac = 0.1;                     // dimensionless, minimum driven-axle weight fraction [Tuned]
+        inline constexpr double AwdDrivenFracThreshold = 0.99;           // dimensionless, threshold selecting AWD traction path [Tuned]
+        inline constexpr double ExitUnloadLatOnset = 0.45;               // dimensionless, lateral utilization onset for exit camber reserve [Tuned]
+        inline constexpr double ExitUnloadLatFull = 0.78;                // dimensionless, lateral utilization full exit camber reserve [Tuned]
+        inline constexpr double ExitCamberRateGain = 1.10;               // dimensionless, corner-exit camber-drop derate gain [Tuned]
+        inline constexpr double ExitCrestGain = 0.40;                    // dimensionless, corner-exit crest unloading derate gain [Tuned]
+        inline constexpr double ExitCrestMinScale = 0.84;                // dimensionless, corner-exit crest derate floor [Tuned]
+        inline constexpr double ExitUnloadMinScale = 0.80;               // dimensionless, combined corner-exit derate floor [Tuned]
+        inline constexpr double MaxAccelSquatWeightFrac = 0.22;          // dimensionless, max dynamic squat weight transfer fraction [Tuned]
+        inline constexpr double MinFrontLatDemandN = 500.0;              // N, front lateral demand activating squat-steering guard [Tuned]
+        inline constexpr double FrontLatSquatLimitFrac = 0.92;           // dimensionless, front lateral grip threshold capping squat [Tuned]
+        inline constexpr double MinFrontMuFloor = 0.2;                   // dimensionless, denominator floor for front-limited squat [Tuned]
+
+        // --- EvaluateRouteBrakeCue query constants ---
+        inline constexpr double MinCueSpeedMps = 3.0;                    // m/s, standstill cutoff for brake cue queries [Tuned]
+        inline constexpr double MinCueGripScale = 0.35;                  // dimensionless, lower live grip scale clamp [Tuned]
+        inline constexpr double MaxCueGripScale = 1.25;                  // dimensionless, upper live grip scale clamp [Tuned]
+        inline constexpr double MinCueUseFactor = 0.30;                  // dimensionless, lower cue lateral/brake use clamp [Tuned]
+        inline constexpr double MaxCueMu = 1.85;                         // dimensionless, upper effective cue friction clamp [Tuned]
+        inline constexpr double MinEntryBackScanM = 220.0;               // m, minimum backward scan from apex for braking onset [Tuned]
+        inline constexpr double EntryBackMarginM = 180.0;                // m, extra backward scan margin ahead of bend entry [Tuned]
+        inline constexpr double MildBrakingAccelMps2 = -0.5;             // m/s^2, gentle decel tail still counted as braking zone [Tuned]
+        inline constexpr double MinCurvInvM = 1.e-4;                     // 1/m, curvature floor for corner radius inversion [Tuned]
+        inline constexpr double MaxPinchedInsideM = 7.0;                 // m, upper clamp on pinched-inside lateral offset [Tuned]
+        inline constexpr double PinchedActiveEpsM = 1.e-3;               // m, active pinched-inside offset threshold [Tuned]
+        inline constexpr double PinchedMaxRadiusM = 500.0;               // m, straight radius above which pinch penalty skips [Tuned]
+        inline constexpr double MinEffectiveRadiusM = 5.0;               // m, minimum effective pinched corner radius [Tuned]
+        inline constexpr double MinPinchedSpeedScale = 0.55;             // dimensionless, lower clamp on pinched speed reduction [Tuned]
+        inline constexpr double RampSpeedEpsMps = 1.e-6;                 // m/s, braking ramp speed-difference guard [Tuned]
+        inline constexpr double ActiveBrakeScoreBias = 1000.0;           // m, priority score offset favoring active braking turns [Tuned]
+        inline constexpr double MpsToKph = 3.6;                          // (km/h)/(m/s), SI speed-to-kph conversion factor [Real]
+    }
+
     struct FBrakeEnvelope
     {
-        double MassKg = 2435.;
-        double Gravity = 9.81;
-        double AirDensity = 1.225;
-        double Mu = 1.44;
-        double LoadRefN = 6600.;
+        double MassKg = Constants::DefaultMassKg;
+        double Gravity = Constants::DefaultGravityMps2;
+        double AirDensity = Constants::DefaultAirDensityKgM3;
+        double Mu = Constants::DefaultMu;
+        double LoadRefN = Constants::DefaultLoadRefN;
         double FrontLoadRefN = 0.; // Optional staggered front-axle load reference (N); 0 = use LoadRefN
         double RearLoadRefN = 0.; // Optional staggered rear-axle load reference (N); 0 = use LoadRefN
-        double LoadSlope = .06;
-        double LoadClampMin = .74;
-        double LoadClampMax = 1.08;
-        double BaseClA = .48;
-        double BaseCdA = .72;
-        double BrakeDeltaClA = .95;
-        double BrakeDeltaCdA = .10;
-        double BrakeFrontShare = .44;
-        double Crr = .013;
-        double CgHeightM = .45;
-        double WheelbaseM = 3.0;
-        double WheelRadiusM = .35;
-        double StaticFrontShare = .40;
-        double FrontAeroBalance = .44;
+        double LoadSlope = Constants::DefaultLoadSlope;
+        double LoadClampMin = Constants::DefaultLoadClampMin;
+        double LoadClampMax = Constants::DefaultLoadClampMax;
+        double BaseClA = Constants::DefaultBaseClA;
+        double BaseCdA = Constants::DefaultBaseCdA;
+        double BrakeDeltaClA = Constants::DefaultBrakeDeltaClA;
+        double BrakeDeltaCdA = Constants::DefaultBrakeDeltaCdA;
+        double BrakeFrontShare = Constants::DefaultBrakeFrontShare;
+        double Crr = Constants::DefaultCrr;
+        double CgHeightM = Constants::DefaultCgHeightM;
+        double WheelbaseM = Constants::DefaultWheelbaseM;
+        double WheelRadiusM = Constants::DefaultWheelRadiusM;
+        double StaticFrontShare = Constants::DefaultStaticFrontShare;
+        double FrontAeroBalance = Constants::DefaultFrontAeroBalance;
         double DrivenGripFraction = 1.;
         double DriveMu = 0.; // Optional forward-drive mu override (0 = use Mu)
         // Optional longitudinal braking friction & load-sensitivity overrides (from MF6.2 PDx1/PDx2;
@@ -86,15 +286,15 @@ namespace TourBrakePlanner
         double AbsEfficiency = 1.0;       // [Derived] dimensionless, sustained ABS modulation efficiency
         double AbsHighSpeedSlipLoss = 0.; // [Derived] dimensionless, additional ABS slip-curve loss at 90 m/s
         double TransientLatTauS = 0.0;    // [Derived] s, yaw/roll transient curvature-rate time constant
-        double HalfTrackM = 0.85;         // [Physical] m, half track width for lateral load-transfer grip sensitivity
+        double HalfTrackM = Constants::DefaultHalfTrackM; // [Physical] m, half track width for lateral load-transfer grip sensitivity
         double RollStiffnessNmPerRad = 0.;// [Physical] N*m/rad, total 4-corner spring+ARB roll stiffness K_phi (0 = rigid/legacy)
         double StaticCamberAvgRad = 0.;   // [Physical] rad, average static wheel camber (- = inward negative camber)
-        double BrakeTorqueFrontNm = 7300.;
-        double BrakeTorqueRearNm = 3660.;
-        double BrakeUse = .92;
-        double LateralUse = .88;
-        double DownforceUse = .85;
-        double ReactionTimeS = .60;
+        double BrakeTorqueFrontNm = Constants::DefaultBrakeTorqueFrontNm;
+        double BrakeTorqueRearNm = Constants::DefaultBrakeTorqueRearNm;
+        double BrakeUse = Constants::DefaultBrakeUse;
+        double LateralUse = Constants::DefaultLateralUse;
+        double DownforceUse = Constants::DefaultDownforceUse;
+        double ReactionTimeS = Constants::DefaultReactionTimeS;
 
         static FBrakeEnvelope GT3Race();
         static FBrakeEnvelope RoadLegacy();
@@ -195,7 +395,7 @@ namespace TourBrakePlanner
         // [Tuned] Fraction of computed lateral corridor used (0..1; <1 pulls novice lines closer to center).
         double CorridorBlend = RacingLineCalibration::MediumCorridorBlend;
         // [Tuned] Step-size coefficient retained for config compatibility.
-        double GradientStepScale = 0.006;
+        double GradientStepScale = Constants::DefaultGradientStepScale;
         // [Tuned] Projected-gradient iterations retained for config compatibility.
         int32 IterationsPerLevel = 250;
         // [Tuned] Curvature-rate regularization lambda (m^2) in integral(w*k^2 + lambda*(dk/ds)^2 ds).
@@ -203,9 +403,9 @@ namespace TourBrakePlanner
         double CurvatureRateWeight = RacingLineCalibration::MediumCurvatureRateWeight;
         // [Tuned] Local-peak IRLS curvature exponent in [0, 1.2] flattening corner curvature peaks
         // so corners sweep smooth near-constant-radius arcs (optimal Copse/Maggotts/Abbey balance at 0.50).
-        double PeakCurvatureWeightPower = 0.50;
+        double PeakCurvatureWeightPower = Constants::DefaultPeakCurvWeightPower;
         // [Tuned] Track-agnostic coarse QP spline knot spacing (m); adapts automatically to any loop length.
-        double TargetKnotSpacingM = 6.0;
+        double TargetKnotSpacingM = Constants::DefaultTargetKnotSpacingM;
         // [Tuned] Outer SQP re-linearization passes for exact nonlinear discrete Frenet curvature.
         int32 QpOuterIterations = RacingLineCalibration::PdasDefaultOuterIterations;
         // [Tuned] Maximum Primal-Dual Active Set iterations per SQP pass.
@@ -216,21 +416,21 @@ namespace TourBrakePlanner
     struct FSpeedProfileConfig
     {
         // [Rationale] Fraction of physical peak lateral tire+aero grip budgeted for steady cornering (0..1).
-        double LateralUse = 0.88;
+        double LateralUse = Constants::DefaultLateralUse;
         // [Rationale] Fraction of physical peak braking tire+aero capacity budgeted for straight braking (0..1).
-        double BrakeUse = 0.92;
+        double BrakeUse = Constants::DefaultBrakeUse;
         // [Rationale] Fraction of aero downforce trusted by the speed planner (0..1).
-        double DownforceUse = 0.85;
+        double DownforceUse = Constants::DefaultDownforceUse;
         // [Rationale] Fraction of driven-axle traction budgeted for corner-exit acceleration (0..1).
-        double ThrottleGripUse = 0.90;
+        double ThrottleGripUse = Constants::DefaultThrottleGripUse;
         // [Physical] Friction-ellipse combined-slip exponent p in (1 - r_lat^2)^p:
         // p = 0.50 is the exact circular/elliptical friction limit (full trail-braking);
         // larger p reduces simultaneous braking + cornering overlap.
-        double TrailBrakeExponent = 0.70;
+        double TrailBrakeExponent = Constants::DefaultTrailBrakeExponent;
         // [Physical] Active aero braking deployment fraction (0..1; ignored when BrakeDeltaClA == 0).
         double BrakeDeploy = 1.0;
         // [Rationale] Deceleration threshold (m/s^2) marking a planned braking zone for telemetry and cue alignment.
-        double BrakingAccelThresholdMps2 = -1.2;
+        double BrakingAccelThresholdMps2 = Constants::DefaultBrakingAccelThresholdMps2;
         // [Rationale] Optional explicit speed ceiling (m/s, 0 = uncapped).
         double MaxSpeedCapMps = 0.0;
     };

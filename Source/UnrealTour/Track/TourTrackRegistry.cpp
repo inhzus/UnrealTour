@@ -77,6 +77,8 @@ namespace
         D.GantryAnchorForwardOffsetCm = -12.0;
         D.GantryAnchorHeightCm = 692.0;
         D.MinimapAspectBias = 1.32;
+        D.DefaultAeroTrim = ETourAeroTrimPackage::SilverstoneBaseline;
+        D.DefaultBrakeDuctOpening = 0.70;
 
         // British crisp afternoon atmosphere (matches FTourLookDev::ConfigureWorldAtmosphere & Showroom rig)
         D.Atmosphere.SunPitchDeg = -31.f;
@@ -283,6 +285,8 @@ namespace
         D.GantryAnchorForwardOffsetCm = -56.0;
         D.GantryAnchorHeightCm = 755.0;
         D.MinimapAspectBias = 1.45;
+        D.DefaultAeroTrim = ETourAeroTrimPackage::SpaMediumLow;
+        D.DefaultBrakeDuctOpening = 0.65;
 
         // Classic Spa Red-Yellow FIA Kerbs
         D.KerbStyle.WidthCm = 103.0;
@@ -511,6 +515,8 @@ namespace
         D.GantryAnchorForwardOffsetCm = TourStartGantry::FConfig::SuzukaAnchorForwardOffsetCm;
         D.GantryAnchorHeightCm = TourStartGantry::FConfig::SuzukaAnchorHeightCm;
         D.MinimapAspectBias = 1.65;
+        D.DefaultAeroTrim = ETourAeroTrimPackage::SuzukaHighDownforce;
+        D.DefaultBrakeDuctOpening = 0.55;
 
         // Official Suzuka Crimson Red (#A80605) & Off-White (#D6D4CC) FIA Kerbs
         D.KerbStyle.WidthCm = 103.0;
@@ -740,6 +746,8 @@ namespace
         D.GantryAnchorHeightCm = TourStartGantry::FConfig::MonzaAnchorHeightCm;
         D.MinimapAspectBias = 1.72;
         D.DiagramRotationDeg = -90.0;
+        D.DefaultAeroTrim = ETourAeroTrimPackage::MonzaLowDrag;
+        D.DefaultBrakeDuctOpening = 1.00;
 
         // Official Italian Tricolore FIA Kerbs (Verde / Bianco / Rosso)
         D.KerbStyle.WidthCm = 103.0;

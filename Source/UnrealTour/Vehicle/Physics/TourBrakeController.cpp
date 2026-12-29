@@ -890,7 +890,7 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
         TourBrakeThermal::FInput TIn;
         TIn.FrictionPowerW = FrictionPower;
         TIn.SpeedMps = AbsWheelSpeed;
-        TIn.AirflowFactor = TourBrakeHardware::DuctAirflowFactor(Speed, 1.0) *
+        TIn.AirflowFactor = TourBrakeHardware::DuctAirflowFactor(Speed, Corner.DuctOpening) *
             FMath::Clamp(FiniteOr(In.CoolingScale[I], 1.0), Constants::MinCoolingScale, Constants::MaxCoolingScale);
         TIn.Dt = Dt;
         TIn.WaterSprayFactor = In.WaterSprayFactor[I];

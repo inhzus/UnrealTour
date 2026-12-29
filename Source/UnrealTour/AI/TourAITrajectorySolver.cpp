@@ -212,8 +212,40 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     const double Gravity = FMath::Max(1.0, Input.BrakeEnv.Gravity);
 
     TourBrakePlanner::FBrakeEnvelope CornerEnv = Input.BrakeEnv;
-    CornerEnv.LateralUse = EffLatUse;
+    CornerEnv.LateralUse = (Plan.SpeedConfig.LateralUse > 0.1)
+        ? FMath::Min(EffLatUse, Plan.SpeedConfig.LateralUse) : EffLatUse;
     CornerEnv.DownforceUse = BaseDownforceUse;
+
+    // Exact 3D 1-DOF clean-air cornering speed limit on arbitrary path curvature KAbs
+    // (same LateralAccelG + 3D normal-load/banking physics as TourBrakePlanner::SolveSpeedProfile;
+    //  avoids the straight-line singularity of OptSpeed * sqrt(AbsOptK / EffAbsK) when OptSpeed
+    //  is drag/power/braking-limited rather than lateral-grip-limited!).
+    auto Solve1Dof3DCornerSpeedMps = [&](double KAbs, double KSigned, double Slope, double Phi, double VertK, double InitV) -> double
+    {
+        if (KAbs <= TourBrakePlanner::Constants::StraightCurvEpsInvM)
+        {
+            return PhysConst.MaxRoadSpeedMps;
+        }
+        const double CosSlope = FMath::Cos(Slope);
+        const double PhiIn = (KSigned >= 0.0) ? Phi : -Phi;
+        const double SinPhiIn = FMath::Sin(PhiIn);
+        const double CosPhiIn = FMath::Max(TourBrakePlanner::Constants::MinCosPhiIn, FMath::Cos(PhiIn));
+        double VEst = FMath::Clamp((InitV > 5.0) ? InitV : 35.0, 5.0, PhysConst.MaxRoadSpeedMps);
+        TourBrakePlanner::FBrakeEnvelope LocalEnv = CornerEnv;
+        for (int32 It = 0; It < 4; ++It)
+        {
+            const double GNorm = FMath::Clamp(
+                CosSlope * FMath::Cos(Phi) + (VEst * VEst * (VertK + KAbs * SinPhiIn)) / Gravity,
+                TourBrakePlanner::Constants::MinNormalGScale,
+                TourBrakePlanner::Constants::MaxNormalGScale);
+            LocalEnv.Gravity = Gravity * GNorm;
+            const double AyTire = TourBrakePlanner::LateralAccelG(LocalEnv, VEst, 1.0) * LocalEnv.Gravity;
+            const double AyCap = FMath::Max(TourBrakePlanner::Constants::MinLatAccelFloorMps2,
+                (AyTire + Gravity * CosSlope * SinPhiIn) / CosPhiIn);
+            VEst = FMath::Min(PhysConst.MaxRoadSpeedMps, FMath::Sqrt(AyCap / KAbs));
+        }
+        return VEst;
+    };
 
     TourBrakePlanner::FBrakeEnvelope BrakeEnv = Input.BrakeEnv;
     BrakeEnv.BrakeUse = EffBrakeUse;
@@ -504,9 +536,30 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
         if (bNeedDualAxleCorner)
         {
+            const double V1DofEff = Solve1Dof3DCornerSpeedMps(
+                EffAbsK, EffSignedK, GradeRad[I], SampleCamberRad[I], SampleVertK[I], OptSpeed[I]);
+            // Preserve SharedPlan's exact transient/camber corner calibration (OptSpeed / V1DofOpt)
+            // inside genuine corners (bRoadCurves), while staying strictly 1.0 on straights (!bRoadCurves)
+            // so quintic lane changes on straights use true physical 3D cornering speed V1DofEff and
+            // NEVER collapse via OptSpeed * sqrt(AbsOptK / EffAbsK) -> 0 as AbsOptK -> 0!
+            constexpr double TransientEtaFloor = 0.88; // matches TourBrakePlanner::SolveSpeedProfile
+            const double PlanCornerFloor = FMath::Sqrt(
+                TransientEtaFloor * TourBrakePlanner::Constants::MinCamberUnloadScale);
+            double PlanCornerFactor = 1.0;
+            if (bRoadCurves)
+            {
+                const double V1DofOpt = Solve1Dof3DCornerSpeedMps(
+                    AbsOptK, OptK, GradeRad[I], SampleCamberRad[I], SampleVertK[I], OptSpeed[I]);
+                if (V1DofOpt > 1.0)
+                {
+                    PlanCornerFactor = FMath::Clamp(OptSpeed[I] / V1DofOpt, PlanCornerFloor, 1.0);
+                }
+            }
+            const double VGeomEff = V1DofEff * PlanCornerFactor;
+
             FDualAxleCornerInput DualIn;
             DualIn.Env = CornerEnv;
-            DualIn.SpeedMps = OptSpeed[I];
+            DualIn.SpeedMps = FMath::Min(OptSpeed[I], VGeomEff);
             DualIn.SignedCurvInvM = EffSignedK;
             DualIn.GradeRad = GradeRad[I];
             DualIn.CamberRad = SampleCamberRad[I];
@@ -520,7 +573,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             {
                 // Wet: solve FULL ABSOLUTE 3D dual-axle cornering speed directly (capturing AMG 51/49
                 // front-axle saturation & per-wheel L/R wet mu + lateral load transfer with ZERO discounts!).
-                double EvalV = FMath::Max(10.0, OptSpeed[I]);
+                double EvalV = FMath::Max(10.0, FMath::Min(OptSpeed[I], VGeomEff));
                 const bool bNodeHasStandingWater =
                     (FMath::Max(NodeSL[I].WaterFilmMm, NodeSR[I].WaterFilmMm) > Input.WetDrainSpec.DrainThresholdMm);
                 const int32 MaxWetIters = bNodeHasStandingWater ? 3 : 2;
@@ -538,18 +591,18 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 }
                 NodeWetCache[I] = WetNode;
                 const double GeoCurvV = bTighterCurv
-                    ? (OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * FMath::Sqrt(FMath::Min(FrontThermalMu, RearThermalMu)))
+                    ? (VGeomEff * FMath::Sqrt(FMath::Min(FrontThermalMu, RearThermalMu)))
                     : PhysConst.MaxRoadSpeedMps;
                 LocalLimit = FMath::Min(EvalV, GeoCurvV);
             }
             else
             {
                 // Dry: compute exact differential dual-axle degradation ratio relative to the car's
-                // calibrated dry clean-air 3D baseline at OptSpeed[I] (eliminating 1-DOF vs 2-axle step
-                // mismatches on nominal dry lines while preserving exact dual-axle blister/thermal/dirty-air
-                // sensitivity and exact displaced-arc circle geometry sqrt(K_opt / K_eff)!).
+                // calibrated dry clean-air 3D baseline at the actual displaced-path cornering speed
+                // VGeomEff (eliminating both 1-DOF vs 2-axle step mismatches AND the straight-line
+                // OptSpeed * sqrt(AbsOptK / EffAbsK) singularity when AbsOptK -> 0!).
                 FDualAxleCornerInput NomDryIn = DualIn;
-                NomDryIn.SignedCurvInvM = OptK;
+                NomDryIn.SignedCurvInvM = EffSignedK;
                 NomDryIn.FrontThermalGripScale = 1.0;
                 NomDryIn.RearThermalGripScale = 1.0;
                 NomDryIn.FrontAeroDirtyScale = 1.0;
@@ -559,17 +612,22 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 const FDualAxleCornerResult DualNom = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(NomDryIn);
                 const double DualLatRatio = FMath::Clamp(
                     DualActual.CombinedLatMps2 / FMath::Max(0.5, DualNom.CombinedLatMps2), 0.50, 1.0);
-                const double CurvRatio = bTighterCurv ? FMath::Min(1.0, AbsOptK / EffAbsK) : 1.0;
                 // Single dirty-air wake turbulence corner budget (owned once here, never duplicated in VGripEllipse).
                 const double WakeCornerScale = (Input.LiveDraft > 0.05)
                     ? TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(
-                        Input.LiveDraft, OptSpeed[I], EffAbsK, SampleVertK[I])
+                        Input.LiveDraft, DualIn.SpeedMps, EffAbsK, SampleVertK[I])
                     : 1.0;
                 // Avoid double-counting front downforce washout when WakeCornerScale is already active.
                 const double EffDualScale = (WakeCornerScale < 0.999)
                     ? FMath::Sqrt(FMath::Min(1.0, FMath::Min(FrontThermalMu, RearThermalMu))) * WakeCornerScale
                     : FMath::Sqrt(DualLatRatio);
-                LocalLimit = OptSpeed[I] * FMath::Sqrt(CurvRatio) * EffDualScale;
+                // Physical speed bound on EffAbsK: never slower than min(OptSpeed, VGeomEff * EffDualScale)
+                // when lateral grip on EffAbsK is the active constraint; preserves exact dirty-air / thermal
+                // corner trim on genuine nominal corners (!bTighterCurv && AbsOptK > CurvStraightInvM).
+                const double LatGripLimitV = VGeomEff * EffDualScale;
+                LocalLimit = bTighterCurv
+                    ? FMath::Min(OptSpeed[I], LatGripLimitV)
+                    : FMath::Min(OptSpeed[I] * EffDualScale, LatGripLimitV);
             }
             if (LocalLimit < OptSpeed[I] - 0.05)
             {

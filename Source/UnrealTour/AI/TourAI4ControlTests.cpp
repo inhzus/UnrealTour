@@ -8590,6 +8590,121 @@ bool FTourAI45W3ReciprocalCorridorTests::RunTest(const FString&)
             FMath::IsNearlyEqual(PCln.ThermalPaceScale, 1.0, 1.e-6) && PBl.ThermalPaceScale < PCln.ThermalPaceScale - 0.005);
     }
 
+    // W3-T5 (Item 498): Straight-line C^2 quintic lane-change must NEVER trigger the OptSpeed * sqrt(AbsOptK / EffAbsK)
+    //        phantom slowdown singularity on Monza's main straight (dry or wet), while still enforcing true
+    //        physical 3D cornering speed on extreme swerves.
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TourDrive::FRoute MonzaRoad;
+        MonzaRoad.InitFromSurvey(MonzaSurvey);
+        TourDrive::FRacingDriver MonzaDrv;
+        MonzaDrv.Plan(MonzaRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        TArray<double> MonzaHalfWM;
+        MonzaHalfWM.SetNum(MonzaSurvey->NumSamples());
+        for (int32 K = 0; K < MonzaHalfWM.Num(); ++K) MonzaHalfWM[K] = MonzaSurvey->Width(K) * 0.01;
+
+        const double StraightAlongM = 198.0; // Monza main straight ~220 m before Rettifilo (AbsOptK ~ 0.00022 1/m)
+        const int32 StrEdge = FMath::Clamp(MonzaDrv.Line.SampleIndex(StraightAlongM * 100.0), 0, MonzaDrv.SharedPlan.Samples.Num() - 1);
+        const double PlanLat = MonzaDrv.SharedPlan.Samples[StrEdge].LateralOffsetM;
+        const double OptV0 = MonzaDrv.SharedPlan.Samples[StrEdge].TargetSpeedMps;
+
+        FTourAITrajectorySolver::FOffLineSolveInput BaseStr;
+        BaseStr.Line = &MonzaDrv.Line;
+        BaseStr.SharedPlan = &MonzaDrv.SharedPlan;
+        BaseStr.CenterHalfWidthsM = MonzaHalfWM.GetData();
+        BaseStr.NumHalfWidths = MonzaHalfWM.Num();
+        BaseStr.BrakeEnv = HurDryEnv.BuildBrakeEnvelope();
+        BaseStr.LateralUse = MonzaDrv.Profile.LateralUse;
+        BaseStr.BrakeUse = MonzaDrv.Profile.BrakeUse;
+        BaseStr.DownforceUse = MonzaDrv.Profile.DownforceUse;
+        BaseStr.HereAlongM = StraightAlongM;
+        BaseStr.CurrentSpeedMps = 52.0; // ~187 kph (matching Monza Lap 1 t~8-10s launch speed)
+        BaseStr.bUseTrackCenterlineLat = true;
+        BaseStr.bHasCurrentTrackLateral = true;
+        BaseStr.CurrentTrackLateralM = -2.6;
+        BaseStr.TargetTrackLateralM = -1.6;
+        BaseStr.CurrentOffsetM = BaseStr.CurrentTrackLateralM - PlanLat;
+        BaseStr.TargetOffsetM = BaseStr.TargetTrackLateralM - PlanLat;
+
+        // 5A. Gentle straight launch merge (dy=1.0 m, L=46 m -> |qCurv| ~ 0.00273 1/m > CurvStraightInvM=0.0022):
+        //     True 3D cornering speed at R=366 m is > 310 kph -> must stay flat-out (no phantom 90 kph slowdown!).
+        const FQuinticLateralPoly GentleQ = FQuinticLateralPoly::Solve(-2.6, 0.0, 0.0, -1.6, 0.0, 46.0);
+        FTourAITrajectorySolver::FOffLineSolveInput GentleIn = BaseStr;
+        GentleIn.QuinticPoly = &GentleQ;
+        const FDisplacedArcResult GentleRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(GentleIn);
+        const bool bGentleFlatOut = !GentleRes.bActive || (GentleRes.SpeedCapMps >= OptV0 - 1.0);
+        TestTrue(FString::Printf(TEXT("W3-T5A: Monza straight gentle quintic merge stays flat-out (active=%d cap=%.1f vs opt=%.1f kph)"),
+            GentleRes.bActive ? 1 : 0, GentleRes.SpeedCapMps * 3.6, OptV0 * 3.6),
+            bGentleFlatOut);
+
+        // 5B. Normal straight launch merge (dy=1.6 m, L=46 m -> |qCurv| ~ 0.00437 1/m, R=229 m):
+        //     True physical 3D cornering speed is ~245 kph (NOT 65 kph from AbsOptK/EffAbsK!).
+        const FQuinticLateralPoly NormalQ = FQuinticLateralPoly::Solve(-2.6, 0.0, 0.0, -1.0, 0.0, 46.0);
+        FTourAITrajectorySolver::FOffLineSolveInput NormalIn = BaseStr;
+        NormalIn.TargetTrackLateralM = -1.0;
+        NormalIn.TargetOffsetM = -1.0 - PlanLat;
+        NormalIn.QuinticPoly = &NormalQ;
+        const FDisplacedArcResult NormalRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(NormalIn);
+        const bool bNormalNoCollapse = !NormalRes.bActive || (NormalRes.SpeedCapMps * 3.6 >= 200.0);
+        TestTrue(FString::Printf(TEXT("W3-T5B: Monza straight normal quintic merge never collapses (active=%d cap=%.1f kph >= 200 kph)"),
+            NormalRes.bActive ? 1 : 0, NormalRes.SpeedCapMps * 3.6),
+            bNormalNoCollapse);
+
+        // 5C. Extreme straight swerve (dy=4.2 m, L=36 m -> |qCurv| ~ 0.0187 1/m, R=53 m):
+        //     Still enforces true physical lateral-grip speed (~110..175 kph) rather than ignoring curvature.
+        const FQuinticLateralPoly ExtremeQ = FQuinticLateralPoly::Solve(-2.6, 0.0, 0.0, +1.6, 0.0, 36.0);
+        FTourAITrajectorySolver::FOffLineSolveInput ExtremeIn = BaseStr;
+        ExtremeIn.TargetTrackLateralM = +1.6;
+        ExtremeIn.TargetOffsetM = +1.6 - PlanLat;
+        ExtremeIn.QuinticPoly = &ExtremeQ;
+        const FDisplacedArcResult ExtremeRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(ExtremeIn);
+        TestTrue(FString::Printf(TEXT("W3-T5C: Monza straight extreme swerve enforces true physical speed cap (active=%d cap=%.1f kph in [95, 185])"),
+            ExtremeRes.bActive ? 1 : 0, ExtremeRes.SpeedCapMps * 3.6),
+            ExtremeRes.bActive && ExtremeRes.SpeedCapMps * 3.6 >= 95.0 && ExtremeRes.SpeedCapMps * 3.6 <= 185.0);
+
+        // 5D. Wet Monza straight gentle quintic merge: GeoCurvV must also avoid AbsOptK/EffAbsK collapse.
+        TSharedRef<TourWetness::FTrackDrainageStaticField> WetStatic = MakeShared<TourWetness::FTrackDrainageStaticField>();
+        WetStatic->TrackLengthM = MonzaRoad.Length * 0.01;
+        WetStatic->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+        TSharedRef<TourWetness::FTourWetnessSnapshot> WetSnap = MakeShared<TourWetness::FTourWetnessSnapshot>();
+        WetSnap->Generation = 1;
+        WetSnap->TrackLengthM = WetStatic->TrackLengthM;
+        WetSnap->Env.RainRateMmPerHr = 6.0f;
+        WetSnap->Env.bWetActive = 1u;
+        WetSnap->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+        WetSnap->StaticField = WetStatic;
+        const FColor DynPix(TourWetness::QuantizeUnitToU8(0.60f), TourWetness::QuantizeDepthMmToU8(0.4f), 0, 128);
+        const FColor StPix(128, TourWetness::QuantizeDepthMmToU8(0.4f), 255, TourWetness::PackCanopyAndRubber(1.0f, 0.30f));
+        for (int32 K = 0; K < TourWetness::GridTexelCount; ++K)
+        {
+            WetSnap->PackedRGBA8[K] = DynPix;
+            WetStatic->PackedRGBA8[K] = StPix;
+        }
+        TourWetness::FTrackWetnessFieldView WetView;
+        WetView.Snapshot = &WetSnap.Get();
+        WetView.DefaultHalfWidthM = MonzaRoad.HalfWidth * 0.01;
+        WetView.GlobalRainIntensity = 0.45;
+        WetView.MeanTrackWetness = 0.60;
+        WetView.bWetActive = true;
+
+        FTourAITrajectorySolver::FOffLineSolveInput WetIn = GentleIn;
+        WetIn.WetnessField = &WetView;
+        WetIn.WetDrainSpec = HurDryEnv.WetDrainSpec;
+        WetIn.DryMuBaseline = HurDryEnv.DryMuBaseline;
+        WetIn.WetMuBaseline = HurDryEnv.WetMuBaseline;
+        WetIn.HalfTrackM = HurDryEnv.HalfTrackM;
+        WetIn.NominalWheelLoadN = 0.25 * HurDryEnv.Mass * 9.81;
+        WetIn.TireWidthM = 2.0 * FMath::Max(0.10, HurDryEnv.TireTreadHalfM);
+        WetIn.PerceivedWetness = 0.60;
+        const FDisplacedArcResult WetRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(WetIn);
+        const bool bWetNoCollapse = !WetRes.bActive || (WetRes.SpeedCapMps * 3.6 >= 180.0);
+        TestTrue(FString::Printf(TEXT("W3-T5D: Wet Monza straight gentle quintic merge never collapses via GeoCurvV (active=%d cap=%.1f kph >= 180 kph)"),
+            WetRes.bActive ? 1 : 0, WetRes.SpeedCapMps * 3.6),
+            bWetNoCollapse);
+    }
+
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     TestTrue(FString::Printf(TEXT("AI45W3ReciprocalCorridorTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
         ElapsedMs < 4000.0);

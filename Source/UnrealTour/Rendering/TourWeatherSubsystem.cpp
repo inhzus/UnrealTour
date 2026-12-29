@@ -961,83 +961,17 @@ void ATourRainVolumeActor::InitializeRainMesh()
 
 void ATourRainVolumeActor::InitializeSquallMesh()
 {
-	using namespace TourWeather::Constants;
-	if (!SquallMesh)
+	// Item 507 Plan A: Legacy concentric cylindrical SquallMesh (M_TourRainSquallSheets) is permanently
+	// retired in favor of NS_TourRainGPU FarStormCurtain (3,600 GPU particles) + continuous
+	// ExponentialHeightFog + VolumetricFog, eliminating periodic sine sky bands and 28 m hard road cutoffs.
+	SquallPanelCount = 0;
+	bSquallVisible = false;
+	SquallMID = nullptr;
+	if (SquallMesh)
 	{
-		return;
+		SquallMesh->ClearAllMeshSections();
+		SquallMesh->SetVisibility(false, false);
 	}
-
-	// Build 10 staggered curved distant storm squall curtains (28..105 m radius, 42 m tall) in 1 Draw Call.
-	// Each panel uses 4 segments (16 verts per curved arc -> 40 quads total) so distant rain sheets curve
-	// naturally around the horizon with zero flat-billboard corners!
-	constexpr int32 SegsPerPanel = 4;
-	const int32 TotalQuads = SquallSheetPanelCount * SegsPerPanel;
-	TArray<FVector> Verts;
-	TArray<int32> Indices;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UV0;
-	TArray<FVector2D> UV1;
-	TArray<FLinearColor> Colors;
-	Verts.Reserve(TotalQuads * 4);
-	Indices.Reserve(TotalQuads * 6);
-	Normals.Reserve(TotalQuads * 4);
-	UV0.Reserve(TotalQuads * 4);
-	UV1.Reserve(TotalQuads * 4);
-	Colors.Reserve(TotalQuads * 4);
-
-	static constexpr float PanelRadiiCm[SquallSheetPanelCount] = {
-		2800.f, 3500.f, 4400.f, 5400.f, 6400.f, 7500.f, 8400.f, 9200.f, 10000.f, 10800.f
-	};
-	uint32 Rng = 0x91E10DA5u;
-	for (int32 P = 0; P < SquallSheetPanelCount; ++P)
-	{
-		const float RadiusCm = PanelRadiiCm[P];
-		const float DistNorm = FMath::Clamp((RadiusCm - 2500.f) / 8500.f, 0.f, 1.f);
-		const float CenterAng = (UE_TWO_PI * float(P) / float(SquallSheetPanelCount)) + (TourWeather::NextDetRand01(Rng) - 0.5f) * 0.45f;
-		const float ArcSpanRad = FMath::Lerp(1.15f, 1.65f, TourWeather::NextDetRand01(Rng));
-		const float BaseZCm = -600.f;
-		const float TopZCm = FMath::Lerp(2800.f, 4400.f, DistNorm);
-		const float Seed = TourWeather::NextDetRand01(Rng);
-		const float PanelAlpha = FMath::Lerp(0.85f, 0.55f, DistNorm);
-
-		for (int32 S = 0; S < SegsPerPanel; ++S)
-		{
-			const float T0 = float(S) / float(SegsPerPanel);
-			const float T1 = float(S + 1) / float(SegsPerPanel);
-			const float A0 = CenterAng + (T0 - 0.5f) * ArcSpanRad;
-			const float A1 = CenterAng + (T1 - 0.5f) * ArcSpanRad;
-
-			const FVector P00(FMath::Cos(A0) * RadiusCm, FMath::Sin(A0) * RadiusCm, BaseZCm);
-			const FVector P10(FMath::Cos(A1) * RadiusCm, FMath::Sin(A1) * RadiusCm, BaseZCm);
-			const FVector P11(FMath::Cos(A1) * RadiusCm, FMath::Sin(A1) * RadiusCm, TopZCm);
-			const FVector P01(FMath::Cos(A0) * RadiusCm, FMath::Sin(A0) * RadiusCm, TopZCm);
-			const FVector N0(-FMath::Cos(A0), -FMath::Sin(A0), 0.0);
-			const FVector N1(-FMath::Cos(A1), -FMath::Sin(A1), 0.0);
-
-			const int32 V = Verts.Num();
-			Verts.Append({ P00, P10, P11, P01 });
-			Normals.Append({ N0, N1, N1, N0 });
-			UV0.Append({ FVector2D(T0, 0.0), FVector2D(T1, 0.0), FVector2D(T1, 1.0), FVector2D(T0, 1.0) });
-			const FVector2D Meta(Seed, DistNorm);
-			UV1.Append({ Meta, Meta, Meta, Meta });
-			const FLinearColor Col(1.f, 1.f, 1.f, PanelAlpha);
-			Colors.Append({ Col, Col, Col, Col });
-			Indices.Append({ V + 0, V + 1, V + 2, V + 0, V + 2, V + 3 });
-		}
-	}
-
-	SquallMesh->ClearAllMeshSections();
-	SquallMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, UV1, Colors, false);
-	if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, RainSquallMatPath))
-	{
-		SquallMID = UMaterialInstanceDynamic::Create(BaseMat, this);
-		if (SquallMID)
-		{
-			SquallMesh->SetMaterial(0, SquallMID);
-		}
-	}
-	SquallPanelCount = SquallSheetPanelCount;
-	SquallMesh->SetVisibility(false, false);
 }
 
 void ATourRainVolumeActor::InitializeNiagaraRain()
@@ -1373,19 +1307,17 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 	}
 }
 
-void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool bEnableSquall, bool /*bEnableSplash*/)
+void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool /*bEnableSquall*/, bool /*bEnableSplash*/)
 {
 	if (!bInitialized)
 	{
 		InitializeRainMesh();
 	}
-	if (bSquallVisible != bEnableSquall)
+	// Item 507 Plan A: Legacy concentric cylindrical SquallMesh curtains remain permanently hidden/retired.
+	bSquallVisible = false;
+	if (SquallMesh && SquallMesh->IsVisible())
 	{
-		bSquallVisible = bEnableSquall;
-		if (SquallMesh)
-		{
-			SquallMesh->SetVisibility(bEnableSquall, false);
-		}
+		SquallMesh->SetVisibility(false, false);
 	}
 	// Legacy 200 white-W SplashMistMesh billboards remain strictly hidden/retired in Item 484 Q3.
 	bSplashVisible = false;
@@ -1396,17 +1328,17 @@ void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool bEnableSquall, bool /*
 }
 
 void ATourRainVolumeActor::UpdateFrameEffects(
-	const FVector& CamPosCm,
-	const FRotator& CamRot,
-	float GroundZCm,
+	const FVector& /*CamPosCm*/,
+	const FRotator& /*CamRot*/,
+	float /*GroundZCm*/,
 	const FVector& FocusCarPosCm,
 	const FRotator& FocusCarRot,
 	bool bHasFocusCar,
 	float HeadlightBeamEnable,
-	float RainIntensity,
-	float WeatherTimeS,
+	float /*RainIntensity*/,
+	float /*WeatherTimeS*/,
 	bool bWantRain,
-	bool bWantSquall,
+	bool /*bWantSquall*/,
 	bool /*bWantSplash*/)
 {
 	if (!bInitialized)
@@ -1430,7 +1362,7 @@ void ATourRainVolumeActor::UpdateFrameEffects(
 			RainMesh->SetVisibility(bUseLegacyStreaks, false);
 		}
 	}
-	SetSquallAndSplashEnabled(bWantSquall, false);
+	SetSquallAndSplashEnabled(false, false);
 
 	// 1. Update fallback legacy streak headlight cone only if Niagara is unavailable.
 	if (bUseLegacyStreaks && RainMID)
@@ -1448,12 +1380,6 @@ void ATourRainVolumeActor::UpdateFrameEffects(
 		{
 			RainMID->SetVectorParameterValue(TEXT("FocusHeadlightPos"), FLinearColor(0.f, 0.f, -50000.f, 0.f));
 		}
-	}
-
-	// 2. Keep 1-DC distant squall sheets centered horizontally around camera (25-110 m).
-	if (bSquallVisible && SquallMesh)
-	{
-		SquallMesh->SetWorldLocation(FVector(CamPosCm.X, CamPosCm.Y, GroundZCm));
 	}
 }
 
@@ -2827,11 +2753,12 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		PushTireWakeParameters(FTireWakeShaderParams{});
 	}
 
-	// Item 484 Q3 Ultra: Drive UE 5.9 GPU Niagara particle rain (20,000 Ultra particles, aero wake deflection,
-	// SceneDepth collision + 1,600+ GPU micro-splashes) & distant squalls. Strictly 0 cost in Clear/Showroom/TopDown.
+	// Item 484 Q3 Ultra + Item 507 Plan A: Drive UE 5.9 GPU Niagara particle rain (20,000 Ultra particles,
+	// including 3,600 FarStormCurtain particles, aero wake deflection, SceneDepth collision + 1,600+ GPU
+	// micro-splashes). Legacy cylindrical SquallMesh (M_TourRainSquallSheets) is permanently retired
+	// (bWantSquallSheets = false) so distant storm depth comes from FarStormCurtain + continuous fog.
 	const bool bWantRainVolume = (VisualState.RainIntensity > RainVolumeActiveThreshold) && !bInShowroom && !bTopDownShowcase;
-	const bool bWantSquallSheets = bWantRainVolume && !bInCircuitShowcase
-		&& (ActiveQuality != TourSettings::EQualityPreset::Low);
+	constexpr bool bWantSquallSheets = false;
 	if (bWantRainVolume)
 	{
 		if (ATourRainVolumeActor* Rain = EnsureRainVolume())

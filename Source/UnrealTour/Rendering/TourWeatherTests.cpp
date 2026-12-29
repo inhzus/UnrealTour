@@ -331,9 +331,13 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestEqual(TEXT("RainVolume TranslucencySortPriority == 3 (> Backfire 2 > WetSpray 1)"), Mesh->TranslucencySortPriority, 3);
 		}
 
-		// Item 458 M6 / Item 484 Q3: SquallMesh is zero-RT UTourVfxQuadMeshComponent; legacy 200 white-W
-		// SplashMistMesh billboards are permanently retired in favor of Niagara GPU CollisionMicroSplashes.
-		TestEqual(TEXT("M6: RainVolume builds 10 distant squall sheet panels"), RainActor->GetSquallPanelCount(), SquallSheetPanelCount);
+		// Item 458 M6 / Item 484 Q3 / Item 507 Plan A: Both legacy SquallMesh (concentric cylindrical
+		// M_TourRainSquallSheets) and legacy 200 white-W SplashMistMesh billboards are permanently retired
+		// in favor of NS_TourRainGPU (FarStormCurtain + CollisionMicroSplashes) + continuous height/volumetric fog.
+		TestEqual(TEXT("Item 507 Plan A: Retired cylindrical SquallMesh builds 0 panels"),
+			RainActor->GetSquallPanelCount(), 0);
+		TestEqual(TEXT("Item 507 Plan A: SquallDrawCallCount strictly 0"),
+			RainActor->GetSquallDrawCallCount(), 0);
 		TestEqual(TEXT("Item 484 Q3: Legacy floating white-W SplashMist billboards retired (0 quads, 0 DCs)"),
 			RainActor->GetSplashMistQuadCount(), 0);
 		TestEqual(TEXT("Item 484 Q3: SplashDrawCallCount strictly 0"), RainActor->GetSplashDrawCallCount(), 0);
@@ -341,6 +345,7 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 		{
 			TestFalse(TEXT("M6: SquallMesh IsRayTracingRelevant() == false"), SqComp->IsRayTracingRelevant());
 			TestFalse(TEXT("M6: SquallMesh bVisibleInRayTracing == false"), SqComp->bVisibleInRayTracing != 0);
+			TestFalse(TEXT("Item 507 Plan A: Retired SquallMesh stays hidden initially"), SqComp->IsVisible());
 		}
 		if (const UTourVfxQuadMeshComponent* SpComp = RainActor->GetSplashMistMeshComponent())
 		{
@@ -348,6 +353,25 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestFalse(TEXT("M6: SplashMistMesh bVisibleInRayTracing == false"), SpComp->bVisibleInRayTracing != 0);
 			TestFalse(TEXT("Item 484 Q3: Retired SplashMistMesh stays hidden"), SpComp->IsVisible());
 		}
+
+		// Item 507 Plan A regression guard: even if callers request squall sheets during HeavyRain / Niagara
+		// rain ticks, SquallMesh must remain strictly hidden with 0 draw calls (FarStormCurtain carries far depth).
+		const FRainNiagaraSpawnRates HeavyRates = ComputeRainNiagaraSpawnRates(
+			1.0f, TourSettings::EQualityPreset::Epic, false, false, false, false);
+		TestTrue(TEXT("Item 507 Plan A: NS_TourRainGPU FarStormCurtain spawn rate active in HeavyRain"),
+			HeavyRates.FarPerSec >= 3000.0f);
+		RainActor->SetSquallAndSplashEnabled(true, true);
+		RainActor->UpdateFrameEffects(
+			FVector(1000.0, 2000.0, 200.0), FRotator::ZeroRotator, 50.0f,
+			FVector(1200.0, 2000.0, 100.0), FRotator::ZeroRotator, true, 1.0f,
+			1.0f, 12.5f, /*bWantRain=*/true, /*bWantSquall=*/true, /*bWantSplash=*/true);
+		TestEqual(TEXT("Item 507 Plan A: SquallDrawCallCount stays strictly 0 during active HeavyRain"),
+			RainActor->GetSquallDrawCallCount(), 0);
+		if (const UTourVfxQuadMeshComponent* SqComp = RainActor->GetSquallMeshComponent())
+		{
+			TestFalse(TEXT("Item 507 Plan A: SquallMesh stays hidden during active HeavyRain"), SqComp->IsVisible());
+		}
+		RainActor->SetRainVisible(false);
 	}
 
 	// 2. ATourCarBody rain-light stagger, >35 m headlight fix, focus-only 2 SpotLights, M4 volumetric scattering

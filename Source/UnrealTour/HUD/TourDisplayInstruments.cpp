@@ -182,6 +182,7 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     // Top-Right Combined Timing Header (1528, 32, 360, 136) — Seamless top of 360 x 336 panel
     // =========================================================================
     {
+        const FPanel TimingP = WithHudAnchor(EHudAnchor::TopRight);
         constexpr float TX = TourHudLayout::TimingDesignX; // 1528.f
         constexpr float TY = TourHudLayout::TimingDesignY; // 32.f
         constexpr float TW = TourHudLayout::TimingDesignW; // 360.f
@@ -191,30 +192,30 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         constexpr float FooterH = 32.f;
 
         // P1.2-C: Fixed-width Timing header with MaxWidthDesign-clamped text; redundant FScopedClip pruned for Slate batching.
-        HudBox(TX, TY, TW, TH, RaceHud::Surface, 0);
-        HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
-        HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
+        TimingP.HudBox(TX, TY, TW, TH, RaceHud::Surface, 0);
+        TimingP.HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
+        TimingP.HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
 
         // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (white current, #656568 pending, #F5C400 pulsing yellow flag), S1.
-        HudText(TX + 16.f, TY + 30.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps),
+        TimingP.HudText(TX + 16.f, TY + 30.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps),
             18.f, RaceHud::Primary, -1, "Bold", true, 2, 124.f, 13.f);
         const FTourSectorBarsView SectorBars = EvaluateSectorBarsView(Sector, ActiveLiveSignalsPtr);
         for (int32 I = 0; I < TourCircuitSignals::SectorCount; ++I)
         {
             const FTourSectorBarView& Bar = SectorBars.Bars[I];
-            HudBox(Bar.RectDesign.X, Bar.RectDesign.Y, Bar.RectDesign.W, Bar.RectDesign.H, Bar.Color, 2);
+            TimingP.HudBox(Bar.RectDesign.X, Bar.RectDesign.Y, Bar.RectDesign.W, Bar.RectDesign.H, Bar.Color, 2);
         }
-        HudText(TX + TW - 16.f, TY + 30.f, FString::Printf(TEXT("S%d"), Sector),
+        TimingP.HudText(TX + TW - 16.f, TY + 30.f, FString::Printf(TEXT("S%d"), Sector),
             18.f, RaceHud::Primary, 1, "Bold", true, 2, 36.f, 13.f);
 
         // Row 2 Clock + Reserved Split Delta (y=77..136): 48 px clock left, reserved split column right.
-        HudText(TX + 16.f, TY + 91.f, Clock(Lap.Elapsed), 48.f,
+        TimingP.HudText(TX + 16.f, TY + 91.f, Clock(Lap.Elapsed), 48.f,
             bQualiLapInvalid ? RaceHud::Caution : RaceHud::Primary,
             -1, "Bold", true, 2, 216.f, 34.f);
 
         if (!Data.Delta.IsSet() || bLapDirty || bGridHold)
         {
-            HudText(TX + TW - 16.f, TY + 85.f, TEXT("\u2014"), 24.f, RaceHud::Secondary, 1, "Bold", false, 2, 104.f, 18.f);
+            TimingP.HudText(TX + TW - 16.f, TY + 85.f, TEXT("\u2014"), 24.f, RaceHud::Secondary, 1, "Bold", false, 2, 104.f, 18.f);
         }
         else
         {
@@ -227,32 +228,32 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
                     ? FString::Printf(TEXT("\u2212%.3f"), -Val)
                     : FString(TEXT("+0.000"));
             const C DeltaCol = bSlower ? RaceHud::Caution : RaceHud::Positive;
-            HudText(TX + TW - 16.f, TY + 85.f, DeltaStr, 24.f, DeltaCol, 1, "Bold", true, 2, 104.f, 18.f);
+            TimingP.HudText(TX + TW - 16.f, TY + 85.f, DeltaStr, 24.f, DeltaCol, 1, "Bold", true, 2, 104.f, 18.f);
         }
 
-        // Row 3 Footer (y=136..168, baseline y=158): BEST / 最快, best lap time, and penalty / NEXT LAP INVALID.
+        // Row 3 Footer (y=136..168, baseline y=158): BEST, best lap time, and penalty / NEXT LAP INVALID.
         const TourHudLayout::FTourTimingRow3Layout Row3 = TourHudLayout::ComputeTimingRow3Layout(
             DisplayPenaltyS, bQualifyingMode, bNextLapInvalid);
-        HudText(Row3.BestLabelRect.X, FooterY + 22.f, TourHudLayout::BestLapLabel(),
+        TimingP.HudText(Row3.BestLabelRect.X, FooterY + 22.f, TourHudLayout::BestLapLabel(),
             15.f, RaceHud::Secondary, -1, "Bold", false, 2, Row3.BestLabelRect.W, 11.f);
         const FString BestStr = (Lap.Best > 0.) ? Clock(Lap.Best) : FString(TEXT("\u2014"));
-        HudText(Row3.BestValueRect.X, FooterY + 22.f, BestStr,
+        TimingP.HudText(Row3.BestValueRect.X, FooterY + 22.f, BestStr,
             16.5f, RaceHud::Primary, -1, "Bold", true, 2, Row3.BestValueRect.W, 12.f);
 
         if (Row3.bShowPenalty && Row3.RightBadgeRect.bVisible)
         {
             const FTourHudRect& PR = Row3.RightBadgeRect;
-            HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(RaceHud::Caution, 0.18f), 2);
-            HudBox(PR.X, PR.Y, 3.f, PR.H, RaceHud::Caution, 3);
-            HudText(PR.X + PR.W - 6.f, FooterY + 22.f, Row3.RightBadgeText,
+            TimingP.HudBox(PR.X, PR.Y, PR.W, PR.H, ScaleAlpha(RaceHud::Caution, 0.18f), 2);
+            TimingP.HudBox(PR.X, PR.Y, 3.f, PR.H, RaceHud::Caution, 3);
+            TimingP.HudText(PR.X + PR.W - 6.f, FooterY + 22.f, Row3.RightBadgeText,
                 14.f, RaceHud::Caution, 1, "Bold", true, 4, PR.W - 12.f, 10.f);
         }
         else if (Row3.bShowNextLapInvalid && Row3.RightBadgeRect.bVisible)
         {
             const FTourHudRect& NR = Row3.RightBadgeRect;
-            HudBox(NR.X, NR.Y, NR.W, NR.H, ScaleAlpha(RaceHud::Caution, 0.16f), 2);
-            HudBox(NR.X, NR.Y, 3.f, NR.H, RaceHud::Caution, 3);
-            HudText(NR.X + NR.W * 0.5f + 1.5f, FooterY + 21.f, Row3.RightBadgeText,
+            TimingP.HudBox(NR.X, NR.Y, NR.W, NR.H, ScaleAlpha(RaceHud::Caution, 0.16f), 2);
+            TimingP.HudBox(NR.X, NR.Y, 3.f, NR.H, RaceHud::Caution, 3);
+            TimingP.HudText(NR.X + NR.W * 0.5f + 1.5f, FooterY + 21.f, Row3.RightBadgeText,
                 12.f, RaceHud::Caution, 0, "Bold", false, 4, NR.W - 10.f, 9.f);
         }
     }
@@ -269,6 +270,114 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         || Car.GetFinishPresentation().bLeaderFinishedBannerActive)
     {
         return;
+    }
+
+    // Top-Center anchor for Continuous Full-Lap Delta Bar & Priority Banner.
+    const FPanel TopCenterP = WithHudAnchor(EHudAnchor::TopCenter);
+
+    // =========================================================================
+    // HUD & UI 2.0 Wave 1: Continuous Full-Lap Bidirectional Delta Bar
+    //   280 x 16 numeric header (820, 28) + 280 x 22 bar (820, 44) -> Y = 28..66
+    //   Strictly 4 px clear above Alert Banner (Y = 70), left red / right green,
+    //   -1.0s .. +1.0s saturation, 100% English-only.
+    // =========================================================================
+    {
+        FContinuousDeltaSnapshot DeltaSnap = GetContinuousDeltaSnapshot(Data);
+        bool bDeltaLapValid = Lap.bValid;
+        bool bDeltaGridHold = bGridHold;
+#if WITH_DEV_AUTOMATION_TESTS
+        {
+            FString DeltaPreviewMode;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), DeltaPreviewMode, false))
+            {
+                if (DeltaPreviewMode.Equals(TEXT("delta"), ESearchCase::IgnoreCase)
+                    || DeltaPreviewMode.Equals(TEXT("delta_fast"), ESearchCase::IgnoreCase))
+                {
+                    DeltaSnap.bHasReference = true;
+                    DeltaSnap.bDeltaValid = true;
+                    DeltaSnap.ReferenceLapS = 118.660;
+                    DeltaSnap.FullLapDeltaS = -0.420;
+                    DeltaSnap.PredictedLapS = 118.240;
+                    bDeltaLapValid = true;
+                    bDeltaGridHold = false;
+                }
+                else if (DeltaPreviewMode.Equals(TEXT("delta_slow"), ESearchCase::IgnoreCase))
+                {
+                    DeltaSnap.bHasReference = true;
+                    DeltaSnap.bDeltaValid = true;
+                    DeltaSnap.ReferenceLapS = 118.660;
+                    DeltaSnap.FullLapDeltaS = 0.560;
+                    DeltaSnap.PredictedLapS = 119.220;
+                    bDeltaLapValid = true;
+                    bDeltaGridHold = false;
+                }
+            }
+        }
+#endif
+        const FDeltaBarView DeltaV = EvaluateDeltaBarView(
+            DeltaSnap,
+            Car.Settings.bHud,
+            bDeltaLapValid,
+            bDeltaGridHold,
+            bStartLightsVisible,
+            Car.IsTrackRecoveryPromptVisible(),
+            Car.IsInMenu(),
+            Car.IsSettingsOpen(),
+            Car.bInspect,
+            Car.IsRaceResultsOpen());
+        if (DeltaV.bVisible)
+        {
+            const float HX = DeltaBarHud::HeaderDesignX; // 820.f
+            const float HY = DeltaBarHud::HeaderDesignY; // 28.f
+            const float HW = DeltaBarHud::HeaderDesignW; // 280.f
+            const float HH = DeltaBarHud::HeaderDesignH; // 16.f
+            const float BX = DeltaBarHud::BarDesignX;    // 820.f
+            const float BY = DeltaBarHud::BarDesignY;    // 44.f
+            const float BW = DeltaBarHud::BarDesignW;    // 280.f
+            const float BH = DeltaBarHud::BarDesignH;    // 22.f
+
+            // Compact top readout cap: DELTA | signed continuous delta | PRED M:SS.ss
+            TopCenterP.HudBox(HX, HY, HW, HH, RaceHud::Header, 0);
+            TopCenterP.HudRuleH(HX, HY, HW, RaceHud::Rule, 1);
+            TopCenterP.HudRuleV(HX, HY, HH + BH, RaceHud::Rule, 1);
+            TopCenterP.HudRuleV(HX + HW - 1.f, HY, HH + BH, RaceHud::Rule, 1);
+            TopCenterP.HudText(HX + 8.f, HY + 12.f, DeltaV.LabelText, 10.5f, RaceHud::Secondary, -1, "Bold", false, 2, 48.f, 8.5f);
+            TopCenterP.HudText(HX + HW * 0.5f - 10.f, HY + 12.5f, DeltaV.DeltaText, 13.f, DeltaV.DeltaTextColor, 0, "Bold", true, 2, 84.f, 10.f);
+            TopCenterP.HudText(HX + HW - 8.f, HY + 12.f, DeltaV.PredText, 10.5f, RaceHud::Secondary, 1, "Bold", true, 2, 106.f, 8.5f);
+
+            // Exact 280 x 22 bidirectional bar body (left red = slower, right green = faster, -1.0s..+1.0s).
+            TopCenterP.HudBox(BX, BY, BW, BH, RaceHud::Surface, 0);
+            TopCenterP.HudRuleH(BX, BY + BH - 1.f, BW, RaceHud::Rule, 1);
+
+            const float TrackX = BX + 4.f;
+            const float TrackY = BY + 4.f;
+            const float TrackW = BW - 8.f; // 272.f
+            const float TrackH = BH - 8.f; // 14.f
+            const float MidX = BX + BW * 0.5f; // 960.f
+            const float HalfTrackW = TrackW * 0.5f; // 136.f
+
+            TopCenterP.HudBox(TrackX, TrackY, TrackW, TrackH, RaceHud::Socket, 1);
+            // Subtle +/-0.5 s quarter ticks inside track socket.
+            TopCenterP.HudBox(MidX - HalfTrackW * 0.5f, TrackY + 2.f, 1.f, TrackH - 4.f, ScaleAlpha(RaceHud::Rule, 0.7f), 2);
+            TopCenterP.HudBox(MidX + HalfTrackW * 0.5f, TrackY + 2.f, 1.f, TrackH - 4.f, ScaleAlpha(RaceHud::Rule, 0.7f), 2);
+
+            const float FillW = HalfTrackW * FMath::Abs(DeltaV.SignedBarNorm);
+            if (FillW > 0.75f)
+            {
+                if (DeltaV.SignedBarNorm > 0.f)
+                {
+                    // Faster (-delta): grows rightward in green (#91CE73).
+                    TopCenterP.HudBox(MidX + 1.f, TrackY + 1.f, FMath::Max(1.f, FillW - 1.f), TrackH - 2.f, RaceHud::Positive, 2);
+                }
+                else
+                {
+                    // Slower (+delta): grows leftward in red (#FF6858).
+                    TopCenterP.HudBox(MidX - FillW, TrackY + 1.f, FMath::Max(1.f, FillW - 1.f), TrackH - 2.f, RaceHud::Critical, 2);
+                }
+            }
+            // Crisp 2 px center zero tick.
+            TopCenterP.HudBox(MidX - 1.f, TrackY - 1.f, 2.f, TrackH + 2.f, RaceHud::Primary, 3);
+        }
     }
 
     auto SplitBannerHeadline = [](const FString& FullText, FString& OutMain, FString& OutCount)
@@ -1496,32 +1605,33 @@ void FPanel::DrawInstrumentCluster(const ATourDriver& Car, const ATourDriver* Vi
         const float PillX = TourHudLayout::LeftRailDesignX; // 32.f
         const float PillY = TourHudLayout::StripDesignY + TourHudLayout::StripDesignH - PillH; // 1022.f
 
-        // P1.2-C: Pre-truncated TV zone badge; redundant FScopedClip pruned.
-        HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
-        HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
-        HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
-        HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
-        HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
+        // P1.2-C: Pre-truncated TV zone badge anchored to BottomLeft; redundant FScopedClip pruned.
+        const FPanel TvP = WithHudAnchor(EHudAnchor::BottomLeft);
+        TvP.HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
+        TvP.HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
+        TvP.HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
+        TvP.HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
+        TvP.HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
         const FLinearColor AccentBar = (bAutoBattle && !bManualHold) ? RaceHud::Positive : RaceHud::FocusAmber;
-        HudBox(PillX, PillY, 4.f, PillH, AccentBar, 2);
+        TvP.HudBox(PillX, PillY, 4.f, PillH, AccentBar, 2);
 
         float CursorX = PillX + 18.f;
         const float TextY = PillY + 23.f;
-        HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
+        TvP.HudText(CursorX, TextY, PrefixStr, TvEmPx, RaceHud::FocusAmber, -1, "Bold", false, 3, PrefixW + 6.f, 11.f);
         CursorX += PrefixW;
         if (!ZoneDisplay.IsEmpty())
         {
-            HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+            TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
             CursorX += SepW;
-            HudText(CursorX, TextY, ZoneDisplay, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW, 11.5f);
+            TvP.HudText(CursorX, TextY, ZoneDisplay, TvEmPx, RaceHud::Primary, -1, "Bold", false, 3, ZoneW, 11.5f);
             CursorX += ZoneW;
         }
         if (!ModeStr.IsEmpty())
         {
-            HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
+            TvP.HudText(CursorX, TextY, SepStr, TvEmPx, RaceHud::Secondary, -1, "Bold", false, 3, SepW + 6.f, 11.f);
             CursorX += SepW;
             const FLinearColor ModeColor = bManualHold ? RaceHud::Caution : RaceHud::Positive;
-            HudText(CursorX, TextY, ModeStr, TvEmPx, ModeColor, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
+            TvP.HudText(CursorX, TextY, ModeStr, TvEmPx, ModeColor, -1, "Bold", false, 3, ModeW + 8.f, 11.f);
         }
     }
 }

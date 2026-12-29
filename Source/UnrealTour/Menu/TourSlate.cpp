@@ -14,6 +14,10 @@
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SOverlay.h"
 #include "Animation/CurveSequence.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 namespace TourSlateInternal
 {
@@ -245,10 +249,12 @@ namespace TourSlateInternal
         bool bPhysicsDebugCompact = false;
         bool bInspect = false;
         bool bPauseOpen = false;
+        bool bPauseRestartConfirm = false;
         int32 PauseSelected = -1;
         int32 PauseHovered = -1;
         bool bResultsOpen = false;
         int32 ResultsFocus = -1;
+        uint8 StandingsGapMode = 0;
         int32 FocusCarIndex = -1;
         int32 Gear = -99;
         int32 LapCount = -1;
@@ -293,6 +299,7 @@ namespace TourSlateInternal
             if (S.bPauseOpen)
             {
                 const auto& PM = Driver.GetPauseMenuState();
+                S.bPauseRestartConfirm = PM.bRestartConfirmPending;
                 S.PauseSelected = PM.SelectedIndex;
                 S.PauseHovered = PM.HoveredIndex;
             }
@@ -301,6 +308,7 @@ namespace TourSlateInternal
             {
                 S.ResultsFocus = Driver.GetRaceResultsFocusIndex();
             }
+            S.StandingsGapMode = static_cast<uint8>(TourUI::GetStandingsGapMode());
             const ATourDriver* View = Driver.GetFocusedCar();
             if (!View) View = &Driver;
             S.FocusCarIndex = Driver.GetFocusCarIndex();
@@ -348,10 +356,12 @@ namespace TourSlateInternal
                 bPhysicsDebugCompact == O.bPhysicsDebugCompact &&
                 bInspect == O.bInspect &&
                 bPauseOpen == O.bPauseOpen &&
+                bPauseRestartConfirm == O.bPauseRestartConfirm &&
                 PauseSelected == O.PauseSelected &&
                 PauseHovered == O.PauseHovered &&
                 bResultsOpen == O.bResultsOpen &&
                 ResultsFocus == O.ResultsFocus &&
+                StandingsGapMode == O.StandingsGapMode &&
                 FocusCarIndex == O.FocusCarIndex &&
                 Gear == O.Gear &&
                 LapCount == O.LapCount &&
@@ -398,6 +408,11 @@ public:
         bForceRepaint = true;
     }
 
+    void SetHostBox(const TSharedPtr<SBox>& InBox)
+    {
+        HostBox = InBox;
+    }
+
     void Present(ATourDriver& Driver, const FIntPoint& CanvasSize)
     {
         const bool bOwnerChanged = (Owner.Get() != &Driver);
@@ -412,6 +427,41 @@ public:
             // settings, and HUD pages to guarantee native 4K 60+ fps budget.
             ChildSlot[SNew(SOverlay)];
             if (Page != 4) Sequence.Play(AsShared());
+        }
+
+        // HUD & UI 2.0 Wave 1: 9-anchor height-normalized layout for In-Race HUD (Page == 4),
+        // while keeping Menu / Garage / Circuit / AI Grid / Settings (Page < 4) strictly on 1600x900 16:9 safe frame.
+        if (Page == 4)
+        {
+            ActiveHudLayout = TourUI::ResolveHudViewportLayout(float(CanvasSize.X), float(CanvasSize.Y));
+            if (TSharedPtr<SBox> BoxPin = HostBox.Pin())
+            {
+                if (!FMath::IsNearlyEqual(LastBoxW, ActiveHudLayout.SlateW, 0.25f)
+                    || !FMath::IsNearlyEqual(LastBoxH, ActiveHudLayout.SlateH, 0.25f))
+                {
+                    BoxPin->SetWidthOverride(ActiveHudLayout.SlateW);
+                    BoxPin->SetHeightOverride(ActiveHudLayout.SlateH);
+                    LastBoxW = ActiveHudLayout.SlateW;
+                    LastBoxH = ActiveHudLayout.SlateH;
+                    bDirty = true;
+                }
+            }
+        }
+        else
+        {
+            ActiveHudLayout = TourUI::FHudViewportLayout();
+            if (TSharedPtr<SBox> BoxPin = HostBox.Pin())
+            {
+                if (!FMath::IsNearlyEqual(LastBoxW, TourHudLayout::SafeFrameW, 0.25f)
+                    || !FMath::IsNearlyEqual(LastBoxH, TourHudLayout::SafeFrameH, 0.25f))
+                {
+                    BoxPin->SetWidthOverride(TourHudLayout::SafeFrameW);
+                    BoxPin->SetHeightOverride(TourHudLayout::SafeFrameH);
+                    LastBoxW = TourHudLayout::SafeFrameW;
+                    LastBoxH = TourHudLayout::SafeFrameH;
+                    bDirty = true;
+                }
+            }
         }
 
         const bool bSeqPlaying = (Page < 4) && Sequence.IsPlaying();
@@ -493,17 +543,30 @@ public:
         const TourUI::FPanel P{Geo,List,Z};
         if (Page==4)
         {
+            const TourUI::FPanel HudP = P.WithHudLayout(ActiveHudLayout);
             if (!Car->bInspect && Car->Route.Length>0.)
             {
                 const float DrivingAlpha = Car->GetFinishPresentation().DrivingHudAlpha;
                 if (DrivingAlpha > 0.01f)
                 {
-                    P.WithOpacityOffset(DrivingAlpha).Broadcast(*Car);
+                    HudP.WithOpacityOffset(DrivingAlpha).Broadcast(*Car);
                 }
-                P.DrawFinishOverlays(*Car);
+                HudP.WithHudAnchor(TourUI::EHudAnchor::TopCenter).DrawFinishOverlays(*Car);
             }
-            if (Car->IsRaceResultsOpen()) TourRaceResults::Draw(P, *Car);
-            else if (Car->IsPauseMenuOpen()) P.PauseMenu(*Car);
+            bool bPausePreview = false;
+#if WITH_DEV_AUTOMATION_TESTS
+            {
+                FString PreviewMode;
+                if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
+                    && (PreviewMode.Equals(TEXT("pause"), ESearchCase::IgnoreCase)
+                        || PreviewMode.Equals(TEXT("pause_confirm"), ESearchCase::IgnoreCase)))
+                {
+                    bPausePreview = true;
+                }
+            }
+#endif
+            if (Car->IsRaceResultsOpen()) TourRaceResults::Draw(HudP, *Car);
+            else if (Car->IsPauseMenuOpen() || bPausePreview) HudP.PauseMenu(*Car);
         }
         else if (Page==3) P.Settings(*Car);
         else
@@ -533,6 +596,10 @@ public:
 private:
     TourUI::FArea Hovered{};
     TWeakObjectPtr<ATourDriver> Owner;
+    TWeakPtr<SBox> HostBox;
+    TourUI::FHudViewportLayout ActiveHudLayout;
+    float LastBoxW = TourHudLayout::SafeFrameW;
+    float LastBoxH = TourHudLayout::SafeFrameH;
     int Page=-1;
     bool bForceRepaint = true;
     bool bPendingInvalidate = true;
@@ -578,9 +645,11 @@ void ATourDisplay::DrawHUD()
         // keeps 60 Hz HUD & static Menu fast-path caching, while -RenderOffScreen (where UE 5.9
         // skips SlatePrepass on the invisible dummy FGenericWindow) and prepass-skipped paints
         // bypass stale cached elements and keep the HUD updating live on every frame.
+        TSharedPtr<SBox> RootHostBox;
         Layer=SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
-            [SNew(SBox).WidthOverride(1600).HeightOverride(900)
+            [SAssignNew(RootHostBox, SBox).WidthOverride(1600).HeightOverride(900)
                 [SNew(STourInvalidationPanel)[SAssignNew(Root,STourRoot)]]];
+        Root->SetHostBox(RootHostBox);
         Viewport->AddViewportWidgetContent(Layer.ToSharedRef(),10);
     }
     if (Layer->GetVisibility() != EVisibility::HitTestInvisible)
@@ -668,13 +737,28 @@ void ATourDisplay::DrawHUD()
     };
     if (!Car->IsInMenu())
     {
+        // 9-anchor in-race HUD coordinate space (16:9 exact 1:1 parity; 21:9/16:10 full-viewport anchor mapping).
+        const FHudViewportLayout HudLayout = ResolveHudViewportLayout(float(Canvas->SizeX), float(Canvas->SizeY));
+        const float HudScale = HudLayout.SlateToPixelScale;
+        const V CenterOffsetSlate(HudLayout.ExtraSlateW * 0.5f, HudLayout.ExtraSlateH * 0.5f);
+        const V TopLeftOffsetSlate(HudLayout.SafeMarginDesignX * TourHudLayout::DesignToSlate, 0.f);
+        const bool HudPointer = HudScale > 0.f && PlayerOwner && PlayerOwner->bShowMouseCursor && PlayerOwner->GetMousePosition(MX, MY);
+        const V HudSlatePt = HudPointer ? (V(MX, MY) / HudScale) : V::ZeroVector;
+
+        auto HudHitTopLeft = [&](FName Id, float X, float Y, float W, float H)
+        {
+            const FArea Bounds{X + float(TopLeftOffsetSlate.X), Y + float(TopLeftOffsetSlate.Y), W, H};
+            if (HudPointer && Bounds.Contains(HudSlatePt)) NextHover = Bounds;
+            AddHitBox(V(Bounds.X, Bounds.Y) * HudScale, V(W, H) * HudScale, Id, true);
+        };
+
         if (Car->IsRaceResultsOpen())
         {
             if (Car->IsRaceResultsInteractive())
             {
-                if (Pointer)
+                if (HudPointer)
                 {
-                    const V P=(V(MX,MY)-Offset)/S;
+                    const V P = HudSlatePt - CenterOffsetSlate;
                     TourRaceResults::UpdatePointerHover(*Car, float(P.X), float(P.Y));
                     if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
                     {
@@ -685,22 +769,22 @@ void ATourDisplay::DrawHUD()
                 {
                     const TourRaceResults::EButton Btn = TourRaceResults::EButton(I);
                     const FTourHudRect R = TourRaceResults::ComputeButtonRectSlate(Btn);
-                    AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourRaceResults::ButtonHitBoxName(Btn),true);
+                    AddHitBox((V(R.X, R.Y) + CenterOffsetSlate) * HudScale, V(R.W, R.H) * HudScale, TourRaceResults::ButtonHitBoxName(Btn), true);
                 }
             }
             return;
         }
         if (Car->IsPauseMenuOpen())
         {
-            if (Pointer)
+            if (HudPointer)
             {
-                const V P=(V(MX,MY)-Offset)/S;
-                Car->UpdatePauseMenuPointerHover(float(P.X),float(P.Y));
+                const V P = HudSlatePt - CenterOffsetSlate;
+                Car->UpdatePauseMenuPointerHover(float(P.X), float(P.Y));
             }
             for (int32 I=0;I<TourPauseMenu::OptionCount;++I)
             {
-                const FTourHudRect R=TourPauseMenu::ComputeRowRectSlate(I);
-                AddHitBox(Offset+V(R.X,R.Y)*S,V(R.W,R.H)*S,TourPauseMenu::OptionHitBoxName(TourPauseMenu::EOption(I)),true);
+                const FTourHudRect R = TourPauseMenu::ComputeRowRectSlate(I);
+                AddHitBox((V(R.X, R.Y) + CenterOffsetSlate) * HudScale, V(R.W, R.H) * HudScale, TourPauseMenu::OptionHitBoxName(TourPauseMenu::EOption(I)), true);
             }
             return;
         }
@@ -709,6 +793,33 @@ void ATourDisplay::DrawHUD()
         const bool bMulti = Car->IsMultiCarSession();
         const bool bSpectate = Car->IsSpectatorSession();
         const bool bFooter = bSpectate || Car->bAutoDrive;
+
+        // Standings GAP / INT mode toggle via G key or clicking the GAP/INT header cell.
+        if (bMulti && Rows.Num() > 0)
+        {
+            if (PlayerOwner && PlayerOwner->WasInputKeyJustPressed(EKeys::G))
+            {
+                ToggleStandingsGapMode();
+                Root->MarkDirty();
+            }
+            constexpr float K = TourHudLayout::DesignToSlate;
+            const FTourHudRect ToggleD = StandingsGapModeToggleRectDesign();
+            const FArea ToggleArea{
+                ToggleD.X * K + float(TopLeftOffsetSlate.X),
+                ToggleD.Y * K + float(TopLeftOffsetSlate.Y),
+                ToggleD.W * K,
+                ToggleD.H * K
+            };
+            if (HudPointer && ToggleArea.Contains(HudSlatePt))
+            {
+                NextHover = ToggleArea;
+                if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+                {
+                    ToggleStandingsGapMode();
+                    Root->MarkDirty();
+                }
+            }
+        }
 
         if (bSpectate && bMulti && Rows.Num() > 0)
         {
@@ -723,7 +834,7 @@ void ATourDisplay::DrawHUD()
             {
                 const auto& Row = Rows[StartIdx + I];
                 const float RowY = TourHudLayout::LeftRailTopY + TourHudLayout::OrderHeaderH + float(I) * TourHudLayout::OrderRowH;
-                Hit(FName(*FString::Printf(TEXT("SpectateCar%d"), Row.CarIndex)),
+                HudHitTopLeft(FName(*FString::Printf(TEXT("SpectateCar%d"), Row.CarIndex)),
                     TourHudLayout::LeftRailX, RowY, TourHudLayout::LeftRailW, TourHudLayout::OrderRowH);
             }
         }
@@ -735,18 +846,18 @@ void ATourDisplay::DrawHUD()
         {
             if (bSpectate)
             {
-                Hit("PrevCar", Footer.X, Footer.Y, TourHudLayout::SpectatePrevW, Footer.H);
+                HudHitTopLeft("PrevCar", Footer.X, Footer.Y, TourHudLayout::SpectatePrevW, Footer.H);
                 if (Car->bAutoDrive)
                 {
-                    Hit("ExitAutoDrive", Footer.X + TourHudLayout::SpectatePrevW, Footer.Y,
+                    HudHitTopLeft("ExitAutoDrive", Footer.X + TourHudLayout::SpectatePrevW, Footer.Y,
                         TourHudLayout::SpectateExitW, Footer.H);
                 }
-                Hit("NextCar", Footer.X + TourHudLayout::SpectatePrevW + TourHudLayout::SpectateExitW, Footer.Y,
+                HudHitTopLeft("NextCar", Footer.X + TourHudLayout::SpectatePrevW + TourHudLayout::SpectateExitW, Footer.Y,
                     TourHudLayout::SpectateNextW, Footer.H);
             }
             else if (Car->bAutoDrive)
             {
-                Hit("ExitAutoDrive", Footer.X, Footer.Y, Footer.W, Footer.H);
+                HudHitTopLeft("ExitAutoDrive", Footer.X, Footer.Y, Footer.W, Footer.H);
             }
         }
         return;
@@ -1088,13 +1199,55 @@ bool ATourDisplay::HandleSettingsClick(ATourDriver& Car, APlayerController* PC)
         }
         return true;
     }
-    if (Def->Kind == EOptionKind::Slider)
+    if (Def->Kind == EOptionKind::Slider && Def->Max > Def->Min)
     {
-        const float CtrlX = WS.X + ListW - 286.f - 14.f;
-        if (X >= CtrlX)
+        const float CtrlX = WS.X + ListW - SettingsSliderTotalW - 14.f;
+        const float BarX = CtrlX + SettingsSliderBarOffsetX;
+        const float BarW = SettingsSliderBarW;
+        const float PlusX = CtrlX + SettingsSliderPlusOffsetX;
+        if (X >= CtrlX && X < BarX - 4.f)
         {
-            const float MidCtrl = CtrlX + 108.f;
-            Car.AdjustSettingsDraft(Def->Id, X < MidCtrl ? -1 : 1);
+            // Clicked [-] stepper button.
+            Car.AdjustSettingsDraft(Def->Id, -1);
+            return false;
+        }
+        if (X >= PlusX - 4.f && X <= PlusX + SettingsSliderPlusBtnW + 4.f)
+        {
+            // Clicked [+] stepper button.
+            Car.AdjustSettingsDraft(Def->Id, 1);
+            return false;
+        }
+        if (X >= BarX - 4.f && X <= BarX + BarW + 4.f)
+        {
+            // Direct click-to-set along slider track: converge via AdjustSettingsDraft to nearest step.
+            const double TargetVal = ComputeSliderTargetValueFromClick(X, BarX, BarW, Def->Min, Def->Max);
+            double CurVal = NumericValue(M.Draft, Def->Id);
+            const int32 Dir = (TargetVal > CurVal) ? 1 : -1;
+            for (int32 Iter = 0; Iter < 64; ++Iter)
+            {
+                const double DistBefore = FMath::Abs(TargetVal - CurVal);
+                if (DistBefore <= 1.e-6) break;
+                const FTourSettings PrevDraft = M.Draft;
+                const bool bWasDirty = M.bDirty;
+                if (!Car.AdjustSettingsDraft(Def->Id, Dir))
+                {
+                    break;
+                }
+                const double NextVal = NumericValue(M.Draft, Def->Id);
+                const double DistAfter = FMath::Abs(TargetVal - NextVal);
+                if (DistAfter > DistBefore + 1.e-6)
+                {
+                    // Overshot: restore closer previous quantized step.
+                    M.Draft = PrevDraft;
+                    M.bDirty = bWasDirty;
+                    break;
+                }
+                CurVal = NextVal;
+                if ((Dir > 0 && CurVal >= TargetVal - 1.e-6) || (Dir < 0 && CurVal <= TargetVal + 1.e-6))
+                {
+                    break;
+                }
+            }
             return false;
         }
         return false;

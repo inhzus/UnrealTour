@@ -1015,10 +1015,11 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
             SeenGt3Models.Num(), 5);
     }
 
-    // 3. Active / Spectated car HUD badge across all 6 models in English and Simplified Chinese:
-    //    preserves authentic English model labels, strictly stays inside Center Instruments
-    //    (732..1188, 904..1056) with zero overlap at 1080p & 4K, and never intrudes above y=904.
+    // 3. Active / Spectated car HUD idle model readout across all 6 models in English and Simplified Chinese:
+    //    preserves authentic English model labels inside the V4 cue-bed center slot
+    //    (858..1062, 930..970) with zero overlap at 1080p & 4K, and never intrudes above y=904.
     const ETourLanguage Langs[2] = {ETourLanguage::English, ETourLanguage::SimplifiedChinese};
+    const double TestRatios[6] = {3.10, 2.20, 1.70, 1.35, 1.10, 0.90};
     for (ETourLanguage Lang : Langs)
     {
         TourLoc::SetLanguage(Lang);
@@ -1027,18 +1028,6 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
         for (int32 I = 0; I < 6; ++I)
         {
             const bool bIsGT3 = (Vehicles[I] != ETourVehicleId::Su7Ultra);
-            const FActiveVehicleBadgeView Badge = EvaluateActiveVehicleBadge(Vehicles[I], bIsGT3, false, false);
-            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge visible"), LangTag, I), Badge.bVisible);
-            TestEqual(*FString::Printf(TEXT("%s Vehicle %d ModelLabel stays authentic English"), LangTag, I),
-                Badge.ModelLabel, FString(ExpectedLabels[I]));
-            TestEqual(*FString::Printf(TEXT("%s Vehicle %d ShortTag stays authentic English"), LangTag, I),
-                Badge.ShortTag, FString(ExpectedTags[I]));
-            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge preserves bottom strip top bound (Y >= 904)"), LangTag, I),
-                Badge.BadgeRect.Y >= StripDesignY);
-            TestTrue(*FString::Printf(TEXT("%s Vehicle %d badge inside Center Instruments (732..1188, 904..1056)"), LangTag, I),
-                Badge.BadgeRect.Inside(732.f, 904.f, 456.f, 152.f));
-
-            // Verify zero overlap with RPM rail, SOC/RPM/kW, and all Assist/Gear/Speed elements at 1080p & 4K.
             FTourTelemetry Tel;
             Tel.bHasValidSample = true;
             Tel.SampleStaleS = 0.016;
@@ -1052,18 +1041,31 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
             Tel.EscLevel = 0.35;
             Tel.bLaunchControlActive = true;
             const FAssistTelemetryView Assists = EvaluateAssistTelemetryView(Tel, bIsGT3);
-            const FAssistHudRect RpmRail{751.f, 916.f, 417.f, 7.f, true};
+            const TourDrive::FBrakeCue IdleCue{};
+            const FBottomHudV4View V4 = EvaluateBottomHudV4View(
+                Tel, Vehicles[I], bIsGT3, true, false, true, true,
+                IdleCue, 140.0, 0.f, 0.34, 3.44, TestRatios, 8600.0, Assists);
+
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d idle model visible"), LangTag, I), V4.bShowIdleModel);
+            TestEqual(*FString::Printf(TEXT("%s Vehicle %d ModelLabel stays authentic English"), LangTag, I),
+                V4.IdleCenterText, FString(ExpectedLabels[I]));
+            TestEqual(*FString::Printf(TEXT("%s Vehicle %d ShortTag stays authentic English"), LangTag, I),
+                FString(TourVehicleRegistry::GetVehicleSpec(Vehicles[I]).HudShortTag), FString(ExpectedTags[I]));
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d cue-bed preserves bottom strip top bound (Y >= 904)"), LangTag, I),
+                V4.CueCenterCellRect.Y >= StripDesignY);
+            TestTrue(*FString::Printf(TEXT("%s Vehicle %d cue-bed inside Center Instruments (732..1188, 904..1056)"), LangTag, I),
+                V4.CueCenterCellRect.Inside(732.f, 904.f, 456.f, 152.f));
 
             const FAssistHudRect Neighbors[] = {
-                RpmRail, Badge.SocRect, Badge.RpmKwRect,
+                V4.RpmRailRect, V4.RightTopRect, V4.RightBottomRect,
                 Assists.AbsRect, Assists.TcRect, Assists.TvRect, Assists.EspRect, Assists.LcRect,
                 Assists.GearRect, Assists.GearModeRect, Assists.SpeedRect, Assists.SpeedUnitRect,
             };
             for (const float Scale : {1.0f, 2.0f})
             {
                 const FAssistHudRect ScaledBadge{
-                    Badge.BadgeRect.X * Scale, Badge.BadgeRect.Y * Scale,
-                    Badge.BadgeRect.W * Scale, Badge.BadgeRect.H * Scale, Badge.BadgeRect.bVisible};
+                    V4.CueCenterCellRect.X * Scale, V4.CueCenterCellRect.Y * Scale,
+                    V4.CueCenterCellRect.W * Scale, V4.CueCenterCellRect.H * Scale, V4.CueCenterCellRect.bVisible};
                 for (int32 N = 0; N < UE_ARRAY_COUNT(Neighbors); ++N)
                 {
                     if (!Neighbors[N].bVisible) continue;
@@ -1078,20 +1080,58 @@ bool FTourDisplayV3VehicleModelHudTest::RunTest(const FString&)
         }
     }
 
-    // 4. Priority yielding: Brake Cue and GT3 Over-Rev Protect cleanly take priority over the center badge.
-    TestFalse(TEXT("Brake cue cleanly yields center badge"),
-        EvaluateActiveVehicleBadge(ETourVehicleId::Porsche992Gt3R, true, true, false).bVisible);
-    TestFalse(TEXT("GT3 Over-Rev Protect cleanly yields center badge"),
-        EvaluateActiveVehicleBadge(ETourVehicleId::HuracanGt3, true, false, true).bVisible);
-    TestTrue(TEXT("SU7 EV ignores GT3 Over-Rev Protect flag"),
-        EvaluateActiveVehicleBadge(ETourVehicleId::Su7Ultra, false, false, true).bVisible);
+    // 4. Priority yielding: Brake Cue and GT3 Over-Rev Protect cleanly take priority over the idle model label.
+    {
+        FTourTelemetry Tel;
+        Tel.bHasValidSample = true;
+        Tel.SampleStaleS = 0.016;
+        const FAssistTelemetryView AssistsGt3 = EvaluateAssistTelemetryView(Tel, true);
+        const FAssistTelemetryView AssistsEv = EvaluateAssistTelemetryView(Tel, false);
 
-    // 5. Spectate camera cycling (HuracanGt3 <-> Porsche992Gt3R) updates label & brand accent live.
-    const FActiveVehicleBadgeView WatchHuracan = EvaluateActiveVehicleBadge(ETourVehicleId::HuracanGt3, true, false, false);
-    const FActiveVehicleBadgeView WatchPorsche = EvaluateActiveVehicleBadge(ETourVehicleId::Porsche992Gt3R, true, false, false);
-    TestNotEqual(TEXT("Spectate switch updates ModelLabel"), WatchHuracan.ModelLabel, WatchPorsche.ModelLabel);
-    TestNotEqual(TEXT("Spectate switch updates ShortTag"), WatchHuracan.ShortTag, WatchPorsche.ShortTag);
-    TestFalse(TEXT("Spectate switch updates AccentColor"), WatchHuracan.AccentColor.Equals(WatchPorsche.AccentColor, 0.05f));
+        TourDrive::FBrakeCue ActiveBrakeCue{};
+        ActiveBrakeCue.Turn = 3;
+        ActiveBrakeCue.TargetKph = 95.0;
+        ActiveBrakeCue.MarginM = -2.0;
+        ActiveBrakeCue.bBrake = true;
+        const FBottomHudV4View BrakeV4 = EvaluateBottomHudV4View(
+            Tel, ETourVehicleId::Porsche992Gt3R, true, true, false, true, true,
+            ActiveBrakeCue, 200.0, 0.f, 0.34, 3.44, TestRatios, 8600.0, AssistsGt3);
+        TestFalse(TEXT("Brake cue cleanly yields idle model label"), BrakeV4.bShowIdleModel);
+
+        FTourTelemetry ProtectTel = Tel;
+        ProtectTel.bOverRevProtected = true;
+        const TourDrive::FBrakeCue IdleCue{};
+        const FBottomHudV4View ProtectGt3 = EvaluateBottomHudV4View(
+            ProtectTel, ETourVehicleId::HuracanGt3, true, true, false, true, true,
+            IdleCue, 140.0, 0.f, 0.34, 3.44, TestRatios, 8600.0, AssistsGt3);
+        TestFalse(TEXT("GT3 Over-Rev Protect cleanly yields idle model label"), ProtectGt3.bShowIdleModel);
+        TestTrue(TEXT("GT3 Over-Rev Protect displays PROTECT in idle center slot"), ProtectGt3.bShowIdleProtect);
+
+        const FBottomHudV4View ProtectEv = EvaluateBottomHudV4View(
+            ProtectTel, ETourVehicleId::Su7Ultra, false, true, false, true, true,
+            IdleCue, 140.0, 0.f, 0.34, 3.44, TestRatios, 8600.0, AssistsEv);
+        TestTrue(TEXT("SU7 EV ignores GT3 Over-Rev Protect flag"), ProtectEv.bShowIdleModel);
+    }
+
+    // 5. Spectate camera cycling (HuracanGt3 <-> Porsche992Gt3R) updates idle model label & registry accent live.
+    {
+        FTourTelemetry Tel;
+        Tel.bHasValidSample = true;
+        Tel.SampleStaleS = 0.016;
+        const FAssistTelemetryView AssistsGt3 = EvaluateAssistTelemetryView(Tel, true);
+        const TourDrive::FBrakeCue IdleCue{};
+        const FBottomHudV4View WatchHuracan = EvaluateBottomHudV4View(
+            Tel, ETourVehicleId::HuracanGt3, true, true, false, false, false,
+            IdleCue, 180.0, 0.f, 0.34, 3.44, TestRatios, 8600.0, AssistsGt3);
+        const FBottomHudV4View WatchPorsche = EvaluateBottomHudV4View(
+            Tel, ETourVehicleId::Porsche992Gt3R, true, true, false, false, false,
+            IdleCue, 180.0, 0.f, 0.34, 3.44, TestRatios, 8600.0, AssistsGt3);
+        TestNotEqual(TEXT("Spectate switch updates ModelLabel"), WatchHuracan.IdleCenterText, WatchPorsche.IdleCenterText);
+        const auto& SpecHur = TourVehicleRegistry::GetVehicleSpec(ETourVehicleId::HuracanGt3);
+        const auto& SpecPor = TourVehicleRegistry::GetVehicleSpec(ETourVehicleId::Porsche992Gt3R);
+        TestNotEqual(TEXT("Spectate switch updates ShortTag"), FString(SpecHur.HudShortTag), FString(SpecPor.HudShortTag));
+        TestFalse(TEXT("Spectate switch updates AccentColor"), SpecHur.HudAccentColor.Equals(SpecPor.HudAccentColor, 0.05f));
+    }
 
     return true;
 }

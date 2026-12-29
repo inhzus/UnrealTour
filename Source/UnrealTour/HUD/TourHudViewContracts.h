@@ -1,0 +1,1189 @@
+#pragma once
+
+#include "TourHudPalette.h"
+#include "../TourMode.h"
+#include "../TourDisplay.h"
+#include "../Menu/TourLocalization.h"
+
+namespace TourUI
+{
+// =========================================================================
+// HUD & UI 2.0 Wave 1: 9-Anchor Responsive In-Race HUD Layout Engine
+//   - Height-normalized design reference (RefH = 1080) on >= 16:9 screens
+//     (16:9 = 1920x1080 exact 1:1 parity; 21:9 = 2560x1080 / 2580x1080 hugs
+//     left/right edges to free 25%+ central viewport width).
+//   - Width-preserving expansion on taller-than-16:9 screens (16:10 1920x1200
+//     expands DesignH to 1200 so bottom strip stays anchored 24 px above bottom).
+//   - Main Menu / Garage / Circuit / AI Grid / Settings stay strictly on their
+//     1600x900 16:9 safe frame without modification.
+// =========================================================================
+enum class EHudAnchor : uint8
+{
+    TopLeft = 0,
+    TopCenter = 1,
+    TopRight = 2,
+    MiddleLeft = 3,
+    MiddleCenter = 4,
+    MiddleRight = 5,
+    BottomLeft = 6,
+    BottomCenter = 7,
+    BottomRight = 8
+};
+
+struct FHudViewportLayout
+{
+    float ViewportW = TourHudLayout::DesignRefW;
+    float ViewportH = TourHudLayout::DesignRefH;
+    float DesignW = TourHudLayout::DesignRefW;
+    float DesignH = TourHudLayout::DesignRefH;
+    float ExtraDesignW = 0.f;
+    float ExtraDesignH = 0.f;
+    float SlateW = TourHudLayout::SafeFrameW;
+    float SlateH = TourHudLayout::SafeFrameH;
+    float ExtraSlateW = 0.f;
+    float ExtraSlateH = 0.f;
+    float SafeMarginDesignX = 0.f;
+    float SlateToPixelScale = TourHudLayout::DesignRefH / TourHudLayout::SafeFrameH; // 1.2f at 1080p
+    float DesignToPixelScale = 1.f;
+};
+
+inline FHudViewportLayout ResolveHudViewportLayout(float ViewportW, float ViewportH, float SafeMarginPct = 0.f)
+{
+    FHudViewportLayout Out;
+    if (!FMath::IsFinite(ViewportW) || !FMath::IsFinite(ViewportH) || ViewportW <= 1.f || ViewportH <= 1.f)
+    {
+        return Out;
+    }
+
+    constexpr float RefW = TourHudLayout::DesignRefW; // 1920.f
+    constexpr float RefH = TourHudLayout::DesignRefH; // 1080.f
+    constexpr float RefAspect = RefW / RefH;          // 16:9
+    constexpr float K = TourHudLayout::DesignToSlate; // 5/6
+
+    Out.ViewportW = ViewportW;
+    Out.ViewportH = ViewportH;
+    const float Aspect = FMath::Clamp(ViewportW / ViewportH, 1.25f, 3.60f);
+
+    if (Aspect >= RefAspect - 1.e-4f)
+    {
+        // 16:9, 21:9, 32:9: height-normalized to RefH = 1080, horizontal canvas expands to full width.
+        Out.DesignH = RefH;
+        Out.DesignW = FMath::Max(RefW, RefH * Aspect);
+        Out.DesignToPixelScale = ViewportH / RefH;
+    }
+    else
+    {
+        // 16:10 (e.g. 1920x1200) and narrower: width-normalized to RefW = 1920, vertical canvas expands downward.
+        Out.DesignW = RefW;
+        Out.DesignH = FMath::Max(RefH, RefW / Aspect);
+        Out.DesignToPixelScale = ViewportW / RefW;
+    }
+
+    Out.ExtraDesignW = FMath::Max(0.f, Out.DesignW - RefW);
+    Out.ExtraDesignH = FMath::Max(0.f, Out.DesignH - RefH);
+    Out.SlateW = Out.DesignW * K;
+    Out.SlateH = Out.DesignH * K;
+    Out.ExtraSlateW = Out.ExtraDesignW * K;
+    Out.ExtraSlateH = Out.ExtraDesignH * K;
+    Out.SlateToPixelScale = Out.DesignToPixelScale / K;
+    const float SafePct = FMath::IsFinite(SafeMarginPct) ? FMath::Clamp(SafeMarginPct, 0.f, 0.20f) : 0.f;
+    Out.SafeMarginDesignX = SafePct * Out.ExtraDesignW * 0.5f;
+    return Out;
+}
+
+inline V ComputeAnchorOffsetDesign(const FHudViewportLayout& Layout, EHudAnchor Anchor)
+{
+    float OffX = 0.f;
+    float OffY = 0.f;
+    switch (Anchor)
+    {
+        case EHudAnchor::TopLeft:
+        case EHudAnchor::MiddleLeft:
+        case EHudAnchor::BottomLeft:
+            OffX = Layout.SafeMarginDesignX;
+            break;
+        case EHudAnchor::TopCenter:
+        case EHudAnchor::MiddleCenter:
+        case EHudAnchor::BottomCenter:
+            OffX = Layout.ExtraDesignW * 0.5f;
+            break;
+        case EHudAnchor::TopRight:
+        case EHudAnchor::MiddleRight:
+        case EHudAnchor::BottomRight:
+            OffX = Layout.ExtraDesignW - Layout.SafeMarginDesignX;
+            break;
+    }
+    switch (Anchor)
+    {
+        case EHudAnchor::TopLeft:
+        case EHudAnchor::TopCenter:
+        case EHudAnchor::TopRight:
+            OffY = 0.f;
+            break;
+        case EHudAnchor::MiddleLeft:
+        case EHudAnchor::MiddleCenter:
+        case EHudAnchor::MiddleRight:
+            OffY = Layout.ExtraDesignH * 0.5f;
+            break;
+        case EHudAnchor::BottomLeft:
+        case EHudAnchor::BottomCenter:
+        case EHudAnchor::BottomRight:
+            OffY = Layout.ExtraDesignH;
+            break;
+    }
+    return V(OffX, OffY);
+}
+
+inline FTourHudRect ResolveAnchoredRectDesign(const FHudViewportLayout& Layout, EHudAnchor Anchor, const FTourHudRect& RefDesignRect)
+{
+    if (!RefDesignRect.bVisible) return {};
+    const V Off = ComputeAnchorOffsetDesign(Layout, Anchor);
+    return FTourHudRect{
+        RefDesignRect.X + float(Off.X),
+        RefDesignRect.Y + float(Off.Y),
+        RefDesignRect.W,
+        RefDesignRect.H,
+        true
+    };
+}
+
+inline FTourHudRect ResolveAnchoredRectPixels(const FHudViewportLayout& Layout, EHudAnchor Anchor, const FTourHudRect& RefDesignRect)
+{
+    const FTourHudRect D = ResolveAnchoredRectDesign(Layout, Anchor, RefDesignRect);
+    if (!D.bVisible) return {};
+    const float S = Layout.DesignToPixelScale;
+    return FTourHudRect{D.X * S, D.Y * S, D.W * S, D.H * S, true};
+}
+
+// Scheme A2 6-car horizontal plaque rail across the bottom of the open Garage stage
+// (X = 147..1555, Y = 738..824), shared 1:1 between TourSlateMenu.cpp and TourSlate.cpp hitboxes.
+struct FGarageCardRect
+{
+    float X = 147.f;
+    float Y = 738.f;
+    float W = 226.f;
+    float H = 86.f;
+    bool bVisible = false;
+};
+
+inline FGarageCardRect ComputeGarageCardLayout(int32 NumVehicles, int32 /*SelectedVehicle*/, int32 Index)
+{
+    FGarageCardRect Out;
+    if (NumVehicles <= 0 || Index < 0 || Index >= NumVehicles)
+    {
+        return Out;
+    }
+    constexpr float InnerX = MenuA2::ContentLeftX; // 147.f
+    constexpr float InnerW = MenuA2::ContentW;     // 1408.f
+    constexpr float Gap = 10.f;
+    const int32 VisibleCount = FMath::Max(1, NumVehicles);
+    const float CardW = FMath::FloorToFloat((InnerW - Gap * float(VisibleCount - 1)) / float(VisibleCount));
+    Out.X = InnerX + float(Index) * (CardW + Gap);
+    Out.Y = 738.f;
+    Out.W = CardW;
+    Out.H = 86.f;
+    Out.bVisible = true;
+    return Out;
+}
+
+// Scheme A2 flat machined paint plaque layout (56x32 px rectangular plaques, 64 px pitch):
+// Home bottom-left (Y=796), Garage upper dock tier (Y=698). Locked 1:1 between paint & hitboxes.
+inline constexpr float PaintPlaqueW = 56.f;
+inline constexpr float PaintPlaqueH = 32.f;
+inline constexpr float PaintPlaquePitch = 64.f;
+
+inline FVector2D ComputePaintSwatchCenter(bool bGarage, int32 Index)
+{
+    const float CenterX = MenuA2::ContentLeftX + PaintPlaqueW * 0.5f + float(Index) * PaintPlaquePitch;
+    return FVector2D(CenterX, bGarage ? 698.f : 796.f);
+}
+
+// =========================================================================
+// Item 170: Upgraded P1+P2+P4 Electronics & Assists HUD Derivation Contract
+// Pure read-only view & 1920x1080 design-space layout inside the unified
+// 920x152 bottom-center strip (x=500..1420, y=904..1056).
+// =========================================================================
+struct FAssistHudRect
+{
+    float X = 0.f, Y = 0.f, W = 0.f, H = 0.f;
+    bool bVisible = false;
+
+    bool Intersects(const FAssistHudRect& Other) const
+    {
+        return bVisible && Other.bVisible &&
+            X < Other.X + Other.W && X + W > Other.X &&
+            Y < Other.Y + Other.H && Y + H > Other.Y;
+    }
+
+    bool Inside(float BoxX, float BoxY, float BoxW, float BoxH) const
+    {
+        return !bVisible || (X >= BoxX && Y >= BoxY && X + W <= BoxX + BoxW && Y + H <= BoxY + BoxH);
+    }
+};
+
+struct FAssistTelemetryView
+{
+    FString GearModeText;
+    bool bManualMode = false;
+    bool bManualHold = false;
+    bool bShowGearMode = false;
+
+    int32 AbsModeIndex = 0;
+    FString AbsValueText;
+    bool bAbsOff = true;
+    bool bAbsActive = false;
+    float AbsIntensity = 0.f;
+
+    FString TcLabel;
+    FString TcValueText;
+    int32 Tc1Step = 0;
+    int32 Tc2Step = 0;
+    int32 EtcsStep = 0;
+    bool bTcOff = true;
+    bool bTcActive = false;
+    bool bTcIgnitionCutPulse = false;
+    float TcIntensity = 0.f;
+
+    FString TvText;
+    int32 TvStep = 0;
+    bool bShowTv = false;
+    bool bTvActive = false;
+
+    FString EspText;
+    bool bShowEsp = false;
+    bool bEspActive = false;
+
+    FString LcText;
+    bool bShowLc = false;
+
+    FAssistHudRect AbsRect;
+    FAssistHudRect TcRect;
+    FAssistHudRect TvRect;
+    FAssistHudRect EspRect;
+    FAssistHudRect LcRect;
+    FAssistHudRect GearRect;
+    FAssistHudRect GearModeRect;
+    FAssistHudRect SpeedRect;
+    FAssistHudRect SpeedUnitRect;
+};
+
+inline int32 AssistLevelToStep10(double Level)
+{
+    if (!FMath::IsFinite(Level) || Level <= 0.005) return 0;
+    return FMath::Clamp(FMath::RoundToInt(Level * 10.0), 1, 10);
+}
+
+inline FString FormatAbsShortValue(int32 AbsModeIndex, const FString& AbsLabel)
+{
+    const int32 Idx = FMath::Clamp(AbsModeIndex, 0, 4);
+    if (Idx == 0) return TEXT("OFF");
+    FString Upper = AbsLabel.TrimStartAndEnd().ToUpper();
+    if (Upper == TEXT("DEFAULT")) Upper = TEXT("DEF");
+    else if (Upper == TEXT("STRONG")) Upper = TEXT("STR");
+    else if (Upper == TEXT("COMPETITION")) Upper = TEXT("COMP");
+    else if (Upper.IsEmpty() || Upper == TEXT("OFF"))
+    {
+        static const TCHAR* Defaults[5] = {TEXT("OFF"), TEXT("COMP"), TEXT("WEAK"), TEXT("DEF"), TEXT("STR")};
+        Upper = Defaults[Idx];
+    }
+    return FString::Printf(TEXT("%d %s"), Idx, *Upper);
+}
+
+inline FAssistTelemetryView EvaluateAssistTelemetryView(const FTourTelemetry& Data, bool bIsGT3)
+{
+    FAssistTelemetryView Out;
+    const bool bStale = Data.IsStale();
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
+
+    Out.AbsRect       = {OX + 248.f, OY +  80.f,  94.f, 26.f, !bStale};
+    Out.TcRect        = {OX + 248.f, OY + 112.f,  94.f, 26.f, !bStale};
+    Out.GearRect      = {OX + 348.f, OY +  76.f,  48.f, 48.f, true};
+    Out.GearModeRect  = {OX + 348.f, OY + 126.f,  48.f, 18.f, true};
+    Out.SpeedRect     = {OX + 403.f, OY +  72.f, 114.f, 54.f, true};
+    Out.SpeedUnitRect = {OX + 403.f, OY + 127.f, 114.f, 17.f, true};
+
+    Out.bShowGearMode = true;
+    Out.bManualMode = !bStale && Data.bManualShiftMode;
+    Out.bManualHold = !bStale && !Data.bManualShiftMode && Data.bManualShiftHold;
+    Out.GearModeText = bStale ? TEXT("\u2014") : (Data.bManualShiftMode ? TEXT("MAN") : TEXT("AUTO"));
+
+    if (bStale)
+    {
+        return Out;
+    }
+
+    Out.AbsModeIndex = FMath::Clamp(Data.AbsModeIndex, 0, 4);
+    Out.bAbsOff = (Out.AbsModeIndex == 0);
+    Out.AbsValueText = FormatAbsShortValue(Out.AbsModeIndex, Data.AbsLabel);
+    const bool bAbsRawOrHeld = Data.bAbsActive || (Data.AbsState == ETourAidState::Active);
+    Out.bAbsActive = !Out.bAbsOff && bAbsRawOrHeld;
+    if (Out.bAbsActive)
+    {
+        const double RawInt = FMath::IsFinite(Data.AbsIntensity) ? FMath::Clamp(Data.AbsIntensity, 0., 1.) : 0.;
+        Out.AbsIntensity = float(FMath::Max(RawInt, Data.bAbsActive ? 0.30 : 0.22));
+    }
+
+    const bool bTcRawOrHeld = Data.bTcActive || (Data.TcState == ETourAidState::Active);
+    if (bIsGT3)
+    {
+        Out.TcLabel = TEXT("TC");
+        Out.Tc1Step = AssistLevelToStep10(Data.Tc1Level);
+        Out.Tc2Step = AssistLevelToStep10(Data.Tc2Level);
+        Out.bTcOff = (Out.Tc1Step == 0);
+        Out.TcValueText = Out.bTcOff
+            ? FString(TEXT("OFF"))
+            : FString::Printf(TEXT("%d/%d"), Out.Tc1Step, Out.Tc2Step);
+        Out.bTcActive = !Out.bTcOff && bTcRawOrHeld;
+        Out.bTcIgnitionCutPulse = Out.bTcActive && Data.bTcIgnitionCutPulse;
+    }
+    else
+    {
+        Out.TcLabel = TEXT("eTCS");
+        Out.EtcsStep = AssistLevelToStep10(Data.EtcsLevel);
+        Out.bTcOff = (Out.EtcsStep == 0);
+        Out.TcValueText = Out.bTcOff
+            ? FString(TEXT("OFF"))
+            : FString::FromInt(Out.EtcsStep);
+        Out.bTcActive = !Out.bTcOff && bTcRawOrHeld;
+        Out.bTcIgnitionCutPulse = false;
+    }
+    if (Out.bTcActive)
+    {
+        const double RawInt = FMath::IsFinite(Data.TcIntensity) ? FMath::Clamp(Data.TcIntensity, 0., 1.) : 0.;
+        Out.TcIntensity = float(FMath::Max(RawInt, Data.bTcActive ? 0.30 : 0.22));
+    }
+
+    const bool bTvSupported = !bIsGT3 && Data.bTorqueVectoringSupported;
+    const double TvLevel = FMath::IsFinite(Data.TorqueVectoringLevel) ? Data.TorqueVectoringLevel : 0.;
+    if (bTvSupported && TvLevel > 0.01)
+    {
+        Out.TvStep = AssistLevelToStep10(TvLevel);
+        Out.TvText = FString::Printf(TEXT("TV %d"), Out.TvStep);
+        Out.bShowTv = true;
+        Out.bTvActive = FMath::IsFinite(Data.AssistVectorBias) && (FMath::Abs(Data.AssistVectorBias) > 0.02);
+    }
+
+    const double EscLevel = FMath::IsFinite(Data.EscLevel) ? Data.EscLevel : 0.;
+    if (EscLevel > 0.01 || Data.bEscActive)
+    {
+        Out.EspText = TEXT("ESP");
+        Out.bShowEsp = true;
+        Out.bEspActive = Data.bEscActive;
+    }
+
+    if (Data.bLaunchControlActive)
+    {
+        Out.LcText = TEXT("LC");
+        Out.bShowLc = true;
+    }
+
+    if (!bIsGT3)
+    {
+        if (Out.bShowLc)
+        {
+            if (Out.bShowTv)  Out.TvRect  = {OX + 524.f, OY + 114.f, 52.f, 24.f, true};
+            if (Out.bShowEsp) Out.EspRect = {OX + 580.f, OY + 114.f, 52.f, 24.f, true};
+            Out.LcRect = {OX + 636.f, OY + 114.f, 36.f, 24.f, true};
+        }
+        else
+        {
+            if (Out.bShowTv)  Out.TvRect  = {OX + 524.f, OY + 114.f, 70.f, 24.f, true};
+            if (Out.bShowEsp) Out.EspRect = {OX + 598.f, OY + 114.f, 74.f, 24.f, true};
+        }
+    }
+    else
+    {
+        if (Out.bShowLc)
+        {
+            Out.LcRect = {OX + 636.f, OY + 114.f, 36.f, 24.f, true};
+            if (Out.bShowEsp) Out.EspRect = {OX + 562.f, OY + 114.f, 70.f, 24.f, true};
+        }
+        else if (Out.bShowEsp)
+        {
+            Out.EspRect = {OX + 602.f, OY + 114.f, 70.f, 24.f, true};
+        }
+    }
+
+    return Out;
+}
+
+// =========================================================================
+// Standings Tower Row View + HUD & UI 2.0 GAP / INT Mode Contract (100% EN)
+// =========================================================================
+enum class EStandingsGapMode : uint8
+{
+    GapToLeader = 0,
+    IntervalToAhead = 1
+};
+
+UNREALTOUR_API EStandingsGapMode GetStandingsGapMode();
+UNREALTOUR_API void SetStandingsGapMode(EStandingsGapMode Mode);
+UNREALTOUR_API EStandingsGapMode ToggleStandingsGapMode();
+UNREALTOUR_API const TCHAR* StandingsModeHeaderLabel(EStandingsGapMode Mode);
+UNREALTOUR_API FString FormatStandingsRowGapOrInt(
+    const TArray<TourRace::FCarStanding>& Rows,
+    int32 RowIndex,
+    EStandingsGapMode Mode,
+    bool bGridHold);
+
+inline FTourHudRect StandingsGapModeToggleRectDesign()
+{
+    // Right portion of the Standings header (PanelX=32, PanelW=268, HeaderH=45).
+    return FTourHudRect{
+        TourHudLayout::LeftRailDesignX + TourHudLayout::LeftRailDesignW - 84.f,
+        TourHudLayout::LeftRailDesignTopY,
+        84.f,
+        TourHudLayout::OrderHeaderDesignH,
+        true
+    };
+}
+
+struct FStandingsRowView
+{
+    ETourVehicleId VehicleId = ETourVehicleId::Su7Ultra;
+    FString ShortTag;
+    C AccentColor = RaceHud::NeutralBar;
+    C TagFillColor = FLinearColor(0.f, 0.f, 0.f, 0.f);
+    C TagTextColor = RaceHud::Secondary;
+    bool bFocused = false;
+
+    FAssistHudRect RowRect;
+    FAssistHudRect RankRect;
+    FAssistHudRect VehicleAccentRect;
+    FAssistHudRect VehicleTagRect;
+    FAssistHudRect DriverCodeRect;
+    FAssistHudRect GapRect;
+};
+
+inline FStandingsRowView EvaluateStandingsRowView(
+    const TourRace::FCarStanding& Row, int32 DisplayRowIndex, bool bFocused)
+{
+    const auto& Spec = TourVehicleRegistry::GetVehicleSpec(Row.VehicleId);
+    const float PanelX = TourHudLayout::LeftRailDesignX; // 32.f
+    const float PanelW = TourHudLayout::LeftRailDesignW; // 268.f
+    const float RowH = TourHudLayout::OrderRowDesignH;   // 38.f
+    const float RowY = TourHudLayout::LeftRailDesignTopY + TourHudLayout::OrderHeaderDesignH + float(DisplayRowIndex) * RowH;
+
+    FStandingsRowView Out;
+    Out.VehicleId = Spec.Model;
+    Out.ShortTag = Spec.HudShortTag;
+    Out.AccentColor = bFocused ? RaceHud::Surface : RaceHud::NeutralBar;
+    Out.TagFillColor = FLinearColor(0.f, 0.f, 0.f, 0.f);
+    Out.TagTextColor = bFocused ? RaceHud::Surface : RaceHud::Secondary;
+    Out.bFocused = bFocused;
+
+    Out.RowRect           = {PanelX, RowY, PanelW, RowH, true};
+    Out.RankRect          = {40.f,   RowY,        24.f, RowH, true};
+    Out.VehicleAccentRect = {68.f,   RowY + 11.f,  3.f, 16.f, true};
+    Out.VehicleTagRect    = {73.f,   RowY + 10.f, 38.f, 18.f, true};
+    Out.DriverCodeRect    = {116.f,  RowY,        54.f, RowH, true};
+    Out.GapRect           = {176.f,  RowY,       110.f, RowH, true};
+    return Out;
+}
+
+// =========================================================================
+// Item 281: Full Overhaul Bottom Instrument Strip Contract (920 x 152 @ 500, 904)
+// =========================================================================
+struct FBottomHudV4View
+{
+    ETourBrakeCuePhase CuePhase = ETourBrakeCuePhase::Idle;
+    bool bCueAllowed = false;
+    bool bCueBraking = false;
+    bool bShowCueBed = true;
+    bool bShowPrepareInset = false;
+    bool bShowBrakeCell = false;
+    bool bPulseUrgentBorder = false;
+    float PrepareProgress = 0.f;
+    C BackgroundColor = FLinearColor::Black;
+
+    float SpeedAnchorDesignX = TourHudLayout::StripSpeedCenterDesignX;
+
+    bool bShowIdleModel = false;
+    bool bShowIdleProtect = false;
+    FString IdleCenterText;
+    FString TurnLabel = TEXT("TURN");
+    FString TurnNumberText;
+    FString TargetLabel = TEXT("TARGET");
+    FString TargetNumberText;
+    FString CenterActionText;
+
+    FString GearText;
+    FString GearModeText;
+    FString SpeedText;
+    FString SpeedUnitText = TEXT("KM/H");
+    FString RightTopText;
+    FString RightTopKwText;
+    FString RightBottomText;
+    bool bRightBottomIsProtect = false;
+    bool bEvCombinedTopRow = false;
+    bool bEvRegen = false;
+    int32 SuggestedGear = 0;
+
+    float GCenterDesignX = TourHudLayout::StripDesignX + 755.f;
+    float GCenterDesignY = TourHudLayout::StripDesignY + 65.f;
+    float GInnerRadiusDesign = 24.f;
+    float GOuterRadiusDesign = 48.f;
+    float GDotDesignX = TourHudLayout::StripDesignX + 755.f;
+    float GDotDesignY = TourHudLayout::StripDesignY + 65.f;
+    bool bShowGDot = false;
+    FString GScalarText;
+
+    FAssistHudRect RpmRailRect;
+    FAssistHudRect CueBedRect;
+    FAssistHudRect CueTurnSlotRect;
+    FAssistHudRect CueCenterCellRect;
+    FAssistHudRect CueTargetSlotRect;
+    FAssistHudRect RightTopRect;
+    FAssistHudRect RightBottomRect;
+};
+
+inline FBottomHudV4View EvaluateBottomHudV4View(
+    const FTourTelemetry& Data,
+    ETourVehicleId VehicleId,
+    bool bIsGT3,
+    bool bShowCue,
+    bool bWrongWay,
+    bool bManualDrive,
+    bool bViewingOwnCar,
+    const TourDrive::FBrakeCue& Cue,
+    double SpeedKph,
+    float BrakeInput,
+    double WheelRadiusM,
+    double FinalDrive,
+    const double (&GearRatios)[6],
+    double RedlineRpm,
+    const FAssistTelemetryView& Assists,
+    bool bFinishSequenceActive = false)
+{
+    FBottomHudV4View Out;
+    constexpr float OX = TourHudLayout::StripDesignX; // 500.f
+    constexpr float OY = TourHudLayout::StripDesignY; // 904.f
+    const bool bStale = Data.IsStale();
+
+    Out.SpeedAnchorDesignX = TourHudLayout::StripDesignX + 0.5f * TourHudLayout::StripDesignW; // 960.f
+    Out.RpmRailRect       = {OX + 251.f, OY +  12.f, 417.f,  7.f, true};
+    Out.CueBedRect        = {OX + 248.f, OY +  26.f, 424.f, 40.f, true};
+    Out.CueTurnSlotRect   = {OX + 248.f, OY +  26.f, 110.f, 40.f, true};
+    Out.CueCenterCellRect = {OX + 358.f, OY +  26.f, 204.f, 40.f, true};
+    Out.CueTargetSlotRect = {OX + 562.f, OY +  26.f, 110.f, 40.f, true};
+    Out.RightTopRect      = {OX + 524.f, OY +  78.f, 148.f, 28.f, true};
+    Out.RightBottomRect   = {OX + 524.f, OY + 114.f, 148.f, 26.f, false};
+
+    const bool bAbsActive = !bStale && (Data.AbsModeIndex > 0) && (Data.bAbsActive || Data.AbsState == ETourAidState::Active);
+    Out.bCueAllowed = bShowCue && !bWrongWay && bManualDrive && bViewingOwnCar && !bStale && !bFinishSequenceActive;
+    Out.CuePhase = TourHudLayout::EvaluateBrakeCuePhase(Out.bCueAllowed, Cue, SpeedKph, BrakeInput, bAbsActive);
+    Out.bCueBraking = (Out.CuePhase == ETourBrakeCuePhase::BrakeOptimal
+        || Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent
+        || Out.CuePhase == ETourBrakeCuePhase::BrakeResponding);
+    if (Out.CuePhase == ETourBrakeCuePhase::Prepare)
+    {
+        Out.PrepareProgress = TourHudLayout::ComputeBrakePrepareProgress(Cue, SpeedKph);
+    }
+    else if (Out.bCueBraking)
+    {
+        Out.PrepareProgress = 1.f;
+    }
+    Out.BackgroundColor = TourHudLayout::SelectHudV4BackgroundColor(Out.CuePhase, Out.PrepareProgress);
+    Out.TurnLabel = TourHudLayout::BrakeTurnLabel();
+    Out.TargetLabel = TourHudLayout::BrakeTargetLabel();
+
+    Out.bShowCueBed = true;
+    if (Out.CuePhase == ETourBrakeCuePhase::Idle)
+    {
+        Out.TurnNumberText = TEXT("\u2014");
+        Out.TargetNumberText = TEXT("\u2014");
+        if (!bStale && bIsGT3 && Data.bOverRevProtected)
+        {
+            Out.bShowIdleProtect = true;
+            Out.IdleCenterText = TourHudLayout::OverRevProtectLabel();
+        }
+        else
+        {
+            const auto& Spec = TourVehicleRegistry::GetVehicleSpec(VehicleId);
+            Out.bShowIdleModel = !FString(Spec.HudModelLabel).IsEmpty();
+            Out.IdleCenterText = Spec.HudModelLabel;
+        }
+    }
+    else
+    {
+        Out.TurnNumberText = TourHudLayout::FormatV4TurnNumber(Cue.Turn);
+        Out.TargetNumberText = TourHudLayout::FormatV4TargetKph(Cue.TargetKph);
+
+        if (Out.CuePhase == ETourBrakeCuePhase::Prepare)
+        {
+            Out.bShowPrepareInset = true;
+            Out.CenterActionText = TourHudLayout::FormatV4PrepareAction(Cue.MarginM);
+        }
+        else if (Out.bCueBraking)
+        {
+            Out.bShowBrakeCell = true;
+            Out.CenterActionText = TourHudLayout::BrakeCueLabel();
+            Out.bPulseUrgentBorder = (Out.CuePhase == ETourBrakeCuePhase::BrakeUrgent);
+        }
+    }
+
+    if (bStale)
+    {
+        Out.GearText = TEXT("\u2014");
+        Out.GearModeText = TEXT("\u2014");
+    }
+    else
+    {
+        Out.GearText = bIsGT3
+            ? ((Data.Gear < 0) ? FString(TEXT("R")) : (Data.Gear == 0) ? FString(TEXT("N")) : FString::FromInt(Data.Gear))
+            : ((Data.SignedSpeedKph < -0.8) ? FString(TEXT("R")) : FString(TEXT("D")));
+        Out.GearModeText = Data.bManualShiftMode ? TEXT("MAN") : TEXT("AUTO");
+    }
+
+    Out.SpeedText = (bStale || !FMath::IsFinite(Data.SignedSpeedKph))
+        ? FString(TEXT("\u2014"))
+        : FString::FromInt(FMath::RoundToInt32(FMath::Abs(Data.SignedSpeedKph)));
+    Out.SpeedUnitText = TEXT("KM/H");
+
+    Out.bEvRegen = !bIsGT3 && !bStale && (Data.DCKW < -0.5);
+    if (bIsGT3)
+    {
+        if (bStale)
+        {
+            Out.RightTopText = TEXT("\u2014");
+        }
+        else
+        {
+            Out.RightTopText = FMath::IsFinite(Data.Rpm)
+                ? FString::FromInt(FMath::Max(0, FMath::RoundToInt32(Data.Rpm)))
+                : FString(TEXT("\u2014"));
+
+            if (Out.CuePhase != ETourBrakeCuePhase::Idle && Data.bOverRevProtected)
+            {
+                Out.bRightBottomIsProtect = true;
+                Out.RightBottomText = TourHudLayout::OverRevProtectLabel();
+                Out.RightBottomRect.bVisible = true;
+            }
+            else if (!Assists.bShowLc && (Out.CuePhase == ETourBrakeCuePhase::Prepare || Out.bCueBraking))
+            {
+                Out.SuggestedGear = TourHudLayout::ComputeSuggestedTargetGear(
+                    true, Cue.TargetKph, Data.Gear, WheelRadiusM, FinalDrive, GearRatios, RedlineRpm);
+                if (Out.SuggestedGear > 0)
+                {
+                    Out.RightBottomText = TourHudLayout::FormatV4NextGear(Out.SuggestedGear);
+                    Out.RightBottomRect.bVisible = true;
+                }
+            }
+        }
+    }
+    else
+    {
+        const FString SocStr = (bStale || !FMath::IsFinite(Data.BatterySocPct))
+            ? FString(TEXT("\u2014% SOC"))
+            : FString::Printf(TEXT("%d%% SOC"), FMath::RoundToInt32(Data.BatterySocPct));
+        FString KwStr = TEXT("\u2014 kW");
+        if (!bStale && FMath::IsFinite(Data.DCKW))
+        {
+            const int32 DcRounded = FMath::RoundToInt32(Data.DCKW);
+            KwStr = (DcRounded < 0)
+                ? FString::Printf(TEXT("\u2212%d kW"), -DcRounded)
+                : FString::Printf(TEXT("%d kW"), DcRounded);
+        }
+
+        const bool bHasEvLowerBadges = !bStale && (Assists.bShowTv || Assists.bShowEsp || Assists.bShowLc);
+        if (bHasEvLowerBadges)
+        {
+            Out.bEvCombinedTopRow = true;
+            Out.RightTopText = SocStr;
+            Out.RightTopKwText = KwStr;
+        }
+        else
+        {
+            Out.bEvCombinedTopRow = false;
+            Out.RightTopText = KwStr;
+            Out.RightBottomText = SocStr;
+            Out.RightBottomRect = {OX + 524.f, OY + 122.f, 148.f, 20.f, true};
+        }
+    }
+
+    const double DispLatG = Data.bHudAccelInit ? Data.HudLatG : Data.LateralG;
+    const double DispLongG = Data.bHudAccelInit ? Data.HudLongG : Data.LongitudinalG;
+    const bool bFiniteG = FMath::IsFinite(DispLatG) && FMath::IsFinite(DispLongG);
+    if (!bStale && bFiniteG)
+    {
+        double Lx = DispLatG;
+        double Ly = DispLongG;
+        const double Mag = FMath::Sqrt(Lx * Lx + Ly * Ly);
+        if (Mag > 2.0)
+        {
+            const double S = 2.0 / Mag;
+            Lx *= S;
+            Ly *= S;
+        }
+        Out.GDotDesignX = Out.GCenterDesignX + Out.GInnerRadiusDesign * float(Lx);
+        Out.GDotDesignY = Out.GCenterDesignY - Out.GInnerRadiusDesign * float(Ly);
+        Out.bShowGDot = true;
+        Out.GScalarText = FString::Printf(TEXT("%.2f G"), Mag);
+    }
+    else
+    {
+        Out.bShowGDot = false;
+        Out.GScalarText = TEXT("\u2014 G");
+    }
+
+    return Out;
+}
+
+// =========================================================================
+// HUD & UI 2.0 Wave 1: Continuous Full-Lap Delta Bar Contract (100% EN)
+//   - Exact 280 x 22 bidirectional bar at (820, 44, 280, 22) + 280 x 16
+//     numeric readout cap at (820, 28, 280, 16) -> total Y = 28..66.
+//   - Strictly 4 px clear above Alert Banner (Y = 70..126), 82 px clear
+//     above PhysicsDebug Full (Y = 148), 838 px clear above Strip (Y = 904).
+//   - Left = Red (+slower), Right = Green (-faster), clamped [-1.0s, +1.0s].
+// =========================================================================
+namespace DeltaBarHud
+{
+    inline constexpr float HeaderDesignX      = 820.f;
+    inline constexpr float HeaderDesignY      = 28.f;
+    inline constexpr float HeaderDesignW      = 280.f;
+    inline constexpr float HeaderDesignH      = 16.f;
+
+    inline constexpr float BarDesignX         = 820.f;
+    inline constexpr float BarDesignY         = 44.f;
+    inline constexpr float BarDesignW         = 280.f;
+    inline constexpr float BarDesignH         = 22.f;
+
+    inline constexpr float TotalDesignX       = 820.f;
+    inline constexpr float TotalDesignY       = 28.f;
+    inline constexpr float TotalDesignW       = 280.f;
+    inline constexpr float TotalDesignH       = 38.f; // 28..66 (4 px above Alert Y=70)
+
+    inline constexpr double FullScaleSeconds  = 1.0;  // [-1.0s .. +1.0s] saturation span
+    inline constexpr double NeutralDeadbandS  = 0.005;
+}
+
+struct FContinuousDeltaSnapshot
+{
+    bool bHasReference = false;
+    bool bDeltaValid = false;
+    double FullLapDeltaS = 0.0;      // < 0 faster, > 0 slower (continuous across S1->S2->S3)
+    double ReferenceLapS = 0.0;
+    double PredictedLapS = 0.0;
+    double LastLapS = 0.0;
+    double BestSectorS[3] = {0.0, 0.0, 0.0};
+    double RefSectorS[3] = {0.0, 0.0, 0.0};
+    double CurrentSectorS[3] = {0.0, 0.0, 0.0};
+    int32 LastCompletedSector = 0;   // 1..3 when a sector boundary was recently crossed
+    double LastSectorDeltaS = 0.0;
+    bool bHasLastSectorDelta = false;
+};
+
+struct FDeltaBarView
+{
+    bool bVisible = false;
+    bool bFaster = false;
+    bool bSlower = false;
+    double DeltaS = 0.0;
+    double PredictedLapS = 0.0;
+    // Normalized signed fill in [-1.0, +1.0]: negative = left (red/slower), positive = right (green/faster).
+    float SignedBarNorm = 0.f;
+    FString LabelText = TEXT("DELTA");
+    FString DeltaText;
+    FString PredText;
+    C BarColor = RaceHud::Primary;
+    C DeltaTextColor = RaceHud::Primary;
+    FAssistHudRect HeaderRectDesign;
+    FAssistHudRect BarRectDesign;
+    FAssistHudRect TotalRectDesign;
+};
+
+UNREALTOUR_API FContinuousDeltaSnapshot GetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry);
+UNREALTOUR_API void ResetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry);
+UNREALTOUR_API FDeltaBarView EvaluateDeltaBarView(
+    const FContinuousDeltaSnapshot& Snap,
+    bool bHudVisible,
+    bool bLapValid,
+    bool bGridHold,
+    bool bStartLightsVisible,
+    bool bRecoveryPromptVisible,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bInspect,
+    bool bResultsOpen = false);
+
+// =========================================================================
+// Bot Item 412 (Wave 2D): In-Race Zero-CJK WeatherStrip & Embedded Left-Wing
+// TireCompound Badge Contracts (1920x1080 design coords -> 1600x900 Slate).
+// =========================================================================
+namespace WeatherHud
+{
+    inline constexpr float StripDesignX      = TourHudLayout::TimingDesignX;                                    // 1528.f
+    inline constexpr float StripDesignY      = TourHudLayout::MinimapDesignY + TourHudLayout::MinimapDesignH;   // 368.f
+    inline constexpr float StripDesignW      = TourHudLayout::TimingDesignW;                                    // 360.f
+    inline constexpr float StripDesignH      = 32.f;
+
+    inline constexpr float StripX            = StripDesignX * TourHudLayout::DesignToSlate;
+    inline constexpr float StripY            = StripDesignY * TourHudLayout::DesignToSlate;
+    inline constexpr float StripW            = StripDesignW * TourHudLayout::DesignToSlate;
+    inline constexpr float StripH            = StripDesignH * TourHudLayout::DesignToSlate;
+
+    inline constexpr float LeftSegDesignX    = 1544.f;
+    inline constexpr float LeftSegDesignW    = 118.f; // 1544..1662
+    inline constexpr float CenterSegDesignX  = 1668.f;
+    inline constexpr float CenterSegDesignW  = 114.f; // 1668..1782
+    inline constexpr float RightSegDesignX   = 1786.f;
+    inline constexpr float RightSegDesignW   = 86.f;  // 1786..1872
+
+    inline constexpr float TireBadgeDesignX  = TourHudLayout::StripDesignX + 18.f;  // 518.f
+    inline constexpr float TireBadgeDesignY  = TourHudLayout::StripDesignY + 130.f; // 1034.f
+    inline constexpr float TireBadgeDesignW  = 190.f;                               // 518..708
+    inline constexpr float TireBadgeDesignH  = 18.f;                                // 1034..1052
+    inline constexpr float TireBadgeBaseY    = TourHudLayout::StripDesignY + 144.f; // 1048.f
+}
+
+struct FWeatherStripView
+{
+    bool bVisible = false;
+    bool bIsRainState = false;
+    bool bShowingForecast = false;
+    ETourResolvedWeatherState CurrentState = ETourResolvedWeatherState::Clear;
+    ETourTrackWetnessTier WetnessTier = ETourTrackWetnessTier::Dry;
+    float WetnessProgress01 = 0.f;
+
+    FString StateText;
+    FString WetnessText;
+    FString RightText;
+
+    C StateColor = FLinearColor::White;
+    C WetnessColor = FLinearColor::White;
+    C RightColor = FLinearColor::White;
+    C AccentBarColor = FLinearColor::White;
+
+    FAssistHudRect StripRectDesign;
+    FAssistHudRect LeftSegRectDesign;
+    FAssistHudRect CenterSegRectDesign;
+    FAssistHudRect RightSegRectDesign;
+};
+
+struct FTireCompoundBadgeView
+{
+    bool bVisible = false;
+    bool bIsWetCompound = false;
+    bool bShowMismatch = false;
+
+    FString CompoundText;
+    FString MismatchText;
+
+    C CompoundTextColor = FLinearColor::White;
+    C CompoundFillColor = FLinearColor::Black;
+    C CompoundEdgeColor = FLinearColor::White;
+    C MismatchColor = FLinearColor::White;
+
+    FAssistHudRect BadgeRectDesign;
+};
+
+UNREALTOUR_API bool ShouldShowWeatherStrip(const FTourWeatherRuntimeTelemetry& Weather);
+UNREALTOUR_API FTourHudRect ComputeWeatherStripRect(
+    bool bHudVisible,
+    const FTourWeatherRuntimeTelemetry& Weather,
+    bool bInMenu, bool bSettingsOpen, bool bInspect, bool bResultsOpen = false);
+UNREALTOUR_API FWeatherStripView EvaluateWeatherStripView(const FTourWeatherRuntimeTelemetry& Weather);
+UNREALTOUR_API FTireCompoundBadgeView EvaluateTireCompoundBadgeView(
+    const FTourWeatherRuntimeTelemetry& Weather, bool bStale);
+
+// =========================================================================
+// Item 503 (Physics 1.6 Wave 1B): Minimap Wind Compass & Damage Indicators
+// =========================================================================
+namespace MinimapWindHud
+{
+    inline constexpr float CompassDesignX         = TourHudLayout::MinimapDesignX + 8.f; // 1536.f
+    inline constexpr float CompassDesignY         = TourHudLayout::MinimapDesignY + 8.f; // 176.f
+    inline constexpr float CompassDesignW         = 72.f;                                // 1536..1608
+    inline constexpr float CompassDesignH         = 80.f;                                // 176..256
+    inline constexpr float DialCenterDesignX      = CompassDesignX + CompassDesignW * 0.5f; // 1572.f
+    inline constexpr float DialCenterDesignY      = CompassDesignY + 29.f;               // 205.f
+    inline constexpr float DialRadiusDesign       = 13.5f;
+    inline constexpr float NorthLabelRadiusDesign = 20.5f;
+    inline constexpr float ArrowTailRadiusDesign  = 9.0f;
+    inline constexpr float ArrowTipRadiusDesign   = 10.5f;
+
+    inline constexpr float TrackFitDesignX        = 1622.f;
+    inline constexpr float TrackFitDesignY        = 184.f;
+    inline constexpr float TrackFitDesignW        = 252.f;                               // 1622..1874
+    inline constexpr float TrackFitDesignH        = 168.f;                               // 184..352
+    inline constexpr float TrackCenterDesignX     = TrackFitDesignX + TrackFitDesignW * 0.5f; // 1748.f
+    inline constexpr float TrackCenterDesignY     = TrackFitDesignY + TrackFitDesignH * 0.5f; // 268.f
+
+    inline constexpr float CalmSpeedThresholdMps  = 0.25f;
+    inline constexpr float GustAlphaThreshold     = 0.55f;
+    inline constexpr float GustSpeedThresholdMps  = 6.0f;
+}
+
+struct FMinimapWindView
+{
+    bool bVisible = true;
+    bool bCalm = true;
+    bool bGust = false;
+    bool bShowArrow = false;
+    int32 SpeedKph = 0;
+
+    FVector2D DiagramNorthDir = FVector2D(0.0, -1.0);
+    FVector2D DiagramWindDir = FVector2D::ZeroVector;
+
+    FString NorthLabel = TEXT("N");
+    FString TitleText;
+    FString SpeedText;
+
+    C TitleColor = FLinearColor::White;
+    C ArrowColor = FLinearColor::White;
+    C SpeedColor = FLinearColor::White;
+
+    FAssistHudRect CompassRectDesign;
+    FAssistHudRect TrackFitRectDesign;
+};
+
+namespace DamageHud
+{
+    inline constexpr float ChipDesignX            = TourHudLayout::StripDesignX + 18.f;  // 518.f
+    inline constexpr float ChipDesignY            = TourHudLayout::StripDesignY + 1.f;   // 905.f
+    inline constexpr float ChipDesignW            = 190.f;                               // 518..708
+    inline constexpr float ChipDesignH            = 16.f;                                // 905..921
+    inline constexpr float ChipBaseY              = TourHudLayout::StripDesignY + 13.f;  // 917.f
+    inline constexpr float TagPillDesignW         = 54.f;                                // 518..572
+    inline constexpr float CornerNotchOffsetX     = -6.f;
+    inline constexpr float CornerNotchWidth       = 3.f;
+    inline constexpr float CornerNotchOffsetY     = 2.f;
+    inline constexpr float CornerNotchHeight      = 28.f;
+    inline constexpr float DamageActiveEpsilon    = 0.01f;
+    inline constexpr float SevereDamageThreshold  = 0.45f;
+}
+
+struct FDamageHudView
+{
+    bool bVisible = false;
+    bool bRecovering = false;
+    bool bCritical = false;
+    bool bCornerDamaged[4] = {};
+    float CornerSeverity[4] = {};
+    float MaxSeverity = 0.f;
+
+    FString TagText;
+    FString DetailText;
+
+    C TagTextColor = FLinearColor::White;
+    C TagFillColor = FLinearColor::Black;
+    C AccentColor = FLinearColor::White;
+    C DetailColor = FLinearColor::White;
+    C CornerColors[4] = {};
+
+    FAssistHudRect ChipRectDesign;
+    FAssistHudRect CornerNotchRectsDesign[4];
+};
+
+UNREALTOUR_API FMinimapWindView EvaluateMinimapWindView(
+    TourTrackRegistry::ETourCircuitId TrackId,
+    const FTourWeatherRuntimeTelemetry& Weather);
+
+UNREALTOUR_API FDamageHudView EvaluateDamageHudView(const FTourTelemetry& Data);
+
+// =========================================================================
+// Item 511 (Wave 1B): Live Circuit Signals In-Race HUD View Contracts
+// =========================================================================
+namespace LiveSignalHud
+{
+    inline constexpr float SectorBarBaseDesignX  = 1710.f;
+    inline constexpr float SectorBarPitchDesignX = 42.f;
+    inline constexpr float SectorBarDesignY      = TourHudLayout::TimingDesignY + 21.f; // 53.f
+    inline constexpr float SectorBarDesignW      = 36.f;
+    inline constexpr float SectorBarDesignH      = 4.f;
+
+    inline constexpr float FlagIconOffsetDesignX = 20.f;
+    inline constexpr float FlagIconOffsetDesignY = 15.f;
+    inline constexpr float FlagIconDesignW       = 32.f;
+    inline constexpr float FlagIconDesignH       = 26.f;
+
+    inline constexpr float YellowPulseMinAlpha   = 0.35f;
+    inline constexpr float YellowPulseMaxAlpha   = 1.0f;
+}
+
+struct FTourSectorBarView
+{
+    C Color = FLinearColor::White;
+    bool bYellowActive = false;
+    bool bDoubleYellow = false;
+    float PulseAlpha = 1.f;
+    FAssistHudRect RectDesign;
+};
+
+struct FTourSectorBarsView
+{
+    FTourSectorBarView Bars[TourCircuitSignals::SectorCount];
+};
+
+UNREALTOUR_API FTourSectorBarsView EvaluateSectorBarsView(
+    int32 ActiveSector1Based,
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
+
+// =========================================================================
+// Pause & Race Results Telemetry / Steward Summary Helpers (Bilingual EN/ZH)
+// =========================================================================
+struct FPauseRaceSummaryInput
+{
+    int32 CurrentLap = 1;
+    int32 TotalLaps = 0;
+    int32 Rank = 1;
+    int32 TotalCars = 1;
+    bool bMultiCar = false;
+    double BestLapS = 0.0;
+    bool bHasDamage = false;
+    bool bDamageRecovering = false;
+    bool bDamageCritical = false;
+};
+
+struct FPauseRaceSummaryView
+{
+    FString LapText;
+    FString RankText;
+    FString BestLapText;
+    FString DamageText;
+    C DamageColor = RaceHud::Positive;
+};
+
+UNREALTOUR_API FPauseRaceSummaryView EvaluatePauseRaceSummary(const FPauseRaceSummaryInput& In);
+
+struct FRaceResultsStewardSummary
+{
+    bool bClean = true;
+    bool bHasPenalty = false;
+    FString SummaryText;
+    C AccentColor = MenuA2::EmeraldText;
+};
+
+UNREALTOUR_API FRaceResultsStewardSummary EvaluateRaceResultsStewardSummary(
+    const TourRaceRules::FCarPenaltyLedger* Ledger,
+    const TourRace::FCarRaceResult* RefRow);
+
+UNREALTOUR_API FString FormatRaceResultsBestSectorsLine(const double (&BestSectorsS)[3]);
+
+// Bilingual Pause & Race Results weather labels (TourLoc::Pick; NEVER used on in-race HUD).
+inline const TCHAR* FormatLocalizedWeatherSubtitleLabel(ETourWeather Weather)
+{
+    switch (Weather)
+    {
+        case ETourWeather::Cloudy:    return TourLoc::Pick(TEXT("CLOUDY"),           TEXT("\u591A\u4E91"));
+        case ETourWeather::Overcast:  return TourLoc::Pick(TEXT("OVERCAST"),         TEXT("\u9634\u5929"));
+        case ETourWeather::LightRain: return TourLoc::Pick(TEXT("LIGHT RAIN"),       TEXT("\u5C0F\u96E8"));
+        case ETourWeather::HeavyRain: return TourLoc::Pick(TEXT("HEAVY RAIN"),       TEXT("\u66B4\u96E8"));
+        case ETourWeather::DryToRain: return TourLoc::Pick(TEXT("DRY \u2192 RAIN"),  TEXT("\u6674\u8F6C\u96E8"));
+        case ETourWeather::RainToDry: return TourLoc::Pick(TEXT("RAIN \u2192 DRY"),  TEXT("\u96E8\u8F6C\u6674"));
+        case ETourWeather::Dynamic:   return TourLoc::Pick(TEXT("DYNAMIC"),          TEXT("\u52A8\u6001\u5929\u6C14"));
+        case ETourWeather::Clear:
+        default:                      return TourLoc::Pick(TEXT("CLEAR"),            TEXT("\u6674\u5929"));
+    }
+}
+
+UNREALTOUR_API FString FormatPauseSubtitleWithWeather(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    const TourVehicleRegistry::FVehicleEntry& Vehicle,
+    ETourWeather Weather);
+
+UNREALTOUR_API FString FormatRaceResultsSubtitleWithWeather(
+    TourTrackRegistry::ETourCircuitId CircuitId,
+    int32 LapCount,
+    const TourVehicleRegistry::FVehicleEntry& Vehicle,
+    bool bSpectate,
+    ETourWeather Weather);
+
+// =========================================================================
+// Menu / Settings Shared Hit-Test Geometry Contracts (1600x900 Safe Frame)
+// =========================================================================
+struct FArea
+{
+    float X, Y, W, H;
+    bool Contains(V P) const { return P.X >= X && P.X < X + W && P.Y >= Y && P.Y < Y + H; }
+};
+
+inline constexpr TourSettings::ESettingId UpscaleIds[4] = {
+    TourSettings::ESettingId::Upscaler,
+    TourSettings::ESettingId::Reflex,
+    TourSettings::ESettingId::RayReconstruction,
+    TourSettings::ESettingId::FrameGeneration
+};
+inline constexpr int CategoryCount = 7;
+inline constexpr int SettingsVisibleRows = 10;
+
+// Shared Settings slider control geometry constants (1:1 between TourSlateSettings.cpp & TourSlate.cpp).
+inline constexpr float SettingsSliderTotalW = 286.f;
+inline constexpr float SettingsSliderMinusBtnW = 26.f;
+inline constexpr float SettingsSliderBarOffsetX = 34.f;
+inline constexpr float SettingsSliderBarW = 148.f;
+inline constexpr float SettingsSliderPlusOffsetX = 190.f;
+inline constexpr float SettingsSliderPlusBtnW = 26.f;
+
+// Pure click-to-value mapper for Settings sliders (returns target value in [MinVal, MaxVal] along track).
+inline double ComputeSliderTargetValueFromClick(float ClickX, float BarX, float BarW, double MinVal, double MaxVal)
+{
+    if (BarW <= 1.e-3f || MaxVal <= MinVal) return MinVal;
+    const double Frac = FMath::Clamp(double(ClickX - BarX) / double(BarW), 0.0, 1.0);
+    return MinVal + Frac * (MaxVal - MinVal);
+}
+
+inline FArea LeftRailTabArea(int32 TabIdx)
+{
+    return FArea{0.f, MenuA2::RailItemTopY + float(TabIdx) * (MenuA2::RailItemH + MenuA2::RailItemGap), MenuA2::RailW, MenuA2::RailItemH};
+}
+inline FArea LeftRailQuitArea()
+{
+    return FArea{0.f, 814.f, MenuA2::RailW, 70.f};
+}
+inline FArea SettingsWorkspaceArea(bool bInMenu)
+{
+    return bInMenu ? FArea{147.f, 88.f, 1408.f, 750.f} : FArea{60.f, 88.f, 1480.f, 750.f};
+}
+inline FArea SettingsResetBtnArea(bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    return FArea{W.X, 788.f, 224.f, 42.f};
+}
+inline FArea SettingsApplyBtnArea(bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    return FArea{W.X + W.W - 236.f, 788.f, 236.f, 42.f};
+}
+inline FArea SettingsCategoryTabArea(int32 CatIdx, bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    const float InnerX = W.X + 46.f;
+    const float InnerW = W.W - 92.f;
+    const float Gap = 5.f;
+    const float TabW = (InnerW - Gap * float(CategoryCount - 1)) / float(CategoryCount);
+    return FArea{InnerX + float(CatIdx) * (TabW + Gap), 102.f, TabW, 42.f};
+}
+inline FArea SettingsBindingsSubBarArea(bool bInMenu)
+{
+    const FArea W = SettingsWorkspaceArea(bInMenu);
+    return FArea{W.X, 158.f, W.W, 54.f};
+}
+inline FArea SettingsBindingsViewSegArea(int32 SegIdx, bool bInMenu)
+{
+    const FArea Sub = SettingsBindingsSubBarArea(bInMenu);
+    constexpr float TotalW = 284.f;
+    constexpr float SegH = 34.f;
+    const float BoxX = Sub.X + Sub.W - 14.f - TotalW;
+    const float BoxY = Sub.Y + (Sub.H - SegH) * 0.5f;
+    const float HalfW = (TotalW - 6.f) * 0.5f;
+    return FArea{BoxX + 2.f + float(FMath::Clamp(SegIdx, 0, 1)) * (HalfW + 2.f), BoxY + 2.f, HalfW, SegH - 4.f};
+}
+inline FArea SettingsBindingsContextSegArea(int32 CtxIdx, bool bInMenu)
+{
+    const FArea Sub = SettingsBindingsSubBarArea(bInMenu);
+    constexpr float ViewTotalW = 284.f;
+    constexpr float CtxTotalW = 248.f;
+    constexpr float SegH = 34.f;
+    const float BoxX = Sub.X + Sub.W - 14.f - ViewTotalW - 14.f - CtxTotalW;
+    const float BoxY = Sub.Y + (Sub.H - SegH) * 0.5f;
+    const float HalfW = (CtxTotalW - 6.f) * 0.5f;
+    return FArea{BoxX + 2.f + float(FMath::Clamp(CtxIdx, 0, 1)) * (HalfW + 2.f), BoxY + 2.f, HalfW, SegH - 4.f};
+}
+inline int FirstRow(const TourSettings::FTourSettingsMenu& M)
+{
+    return FMath::Clamp(M.Selection - 4, 0, FMath::Max(0, M.RowCount() - SettingsVisibleRows));
+}
+}

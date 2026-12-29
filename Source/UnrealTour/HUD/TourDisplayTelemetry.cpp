@@ -167,44 +167,11 @@ void FTourTelemetry::UpdateHudAccel(double Dt, const FVector& WorldVelMps, const
     const double RawLatG = FMath::IsFinite(LocalG.Y) ? LocalG.Y : 0.;
 
     // 45 ms exponential low-pass filter so dot and numeric readout share the same source.
+    // Dead GTrail/GPeakBuf 30 Hz loops removed (V4 HUD renders live dot + scalar G only).
     constexpr double TauS = 0.045;
     const double Alpha = 1. - FMath::Exp(-Dt / TauS);
     HudLongG += (RawLongG - HudLongG) * Alpha;
     HudLatG += (RawLatG - HudLatG) * Alpha;
-
-    // 30 Hz fixed-capacity trail ring buffer (12 points) and 1.0 s rolling peak window (30 samples).
-    constexpr double SamplePeriodS = 1.0 / 30.0;
-    GTrailAccumS += Dt;
-    while (GTrailAccumS >= SamplePeriodS)
-    {
-        GTrailAccumS -= SamplePeriodS;
-        GTrail[GTrailHead] = FVector2D(HudLatG, HudLongG);
-        GTrailHead = (GTrailHead + 1) % GTrailCapacity;
-        if (GTrailCount < GTrailCapacity) ++GTrailCount;
-    }
-
-    GPeakAccumS += Dt;
-    while (GPeakAccumS >= SamplePeriodS)
-    {
-        GPeakAccumS -= SamplePeriodS;
-        GPeakBuf[GPeakHead] = FVector2D(HudLatG, HudLongG);
-        GPeakHead = (GPeakHead + 1) % GPeakCapacity;
-        if (GPeakCount < GPeakCapacity) ++GPeakCount;
-    }
-
-    // Peak over the trailing 1.0 s window including the live frame.
-    FVector2D BestVec(HudLatG, HudLongG);
-    double BestSq = BestVec.SizeSquared();
-    for (int32 I = 0; I < GPeakCount; ++I)
-    {
-        const double Sq = GPeakBuf[I].SizeSquared();
-        if (Sq > BestSq)
-        {
-            BestSq = Sq;
-            BestVec = GPeakBuf[I];
-        }
-    }
-    PeakGVec = BestVec;
 }
 
 void FTourTelemetry::UpdateAidHold(double Dt, bool bAbsArmed, bool bAbsRawActive, bool bTcArmed, bool bTcRawActive)
@@ -331,6 +298,7 @@ void FTourTelemetry::ResetRun()
     for (auto& Tire : Tires) Tire=FTire();
     for (auto& Snap : TireDisplay) Snap=FTireDisplaySnapshot();
     ResetHudVisualHistory();
+    TourUI::ResetContinuousDeltaSnapshot(*this);
 }
 
 namespace TourHudLayout
@@ -1545,6 +1513,301 @@ FTourSectorBarsView EvaluateSectorBarsView(
     }
     return Out;
 }
+
+namespace
+{
+    FCriticalSection GContinuousDeltaMutex;
+    TMap<const FTourTelemetry*, FContinuousDeltaSnapshot> GContinuousDeltaMap;
+    constexpr int32 MaxContinuousDeltaEntries = 64;
+    EStandingsGapMode GStandingsGapMode = EStandingsGapMode::GapToLeader;
+
+    FString FormatShortClockHud(double Seconds)
+    {
+        if (!FMath::IsFinite(Seconds) || Seconds <= 0.001)
+        {
+            return FString(TEXT("\u2014"));
+        }
+        const int32 TotalMs = FMath::Max(1, FMath::RoundToInt(Seconds * 1000.0));
+        const int32 Min = TotalMs / 60000;
+        const int32 Sec = (TotalMs / 1000) % 60;
+        const int32 Ms = TotalMs % 1000;
+        return FString::Printf(TEXT("%d:%02d.%03d"), Min, Sec, Ms);
+    }
+
+    FString FormatSectorTimeShort(double Seconds)
+    {
+        if (!FMath::IsFinite(Seconds) || Seconds <= 0.001)
+        {
+            return FString(TEXT("\u2014"));
+        }
+        if (Seconds >= 60.0)
+        {
+            return FormatShortClockHud(Seconds);
+        }
+        return FString::Printf(TEXT("%.3f"), Seconds);
+    }
+}
+
+FContinuousDeltaSnapshot GetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry)
+{
+    FScopeLock Lock(&GContinuousDeltaMutex);
+    if (const FContinuousDeltaSnapshot* Found = GContinuousDeltaMap.Find(&Telemetry))
+    {
+        return *Found;
+    }
+    return FContinuousDeltaSnapshot();
+}
+
+void ResetContinuousDeltaSnapshot(const FTourTelemetry& Telemetry)
+{
+    FScopeLock Lock(&GContinuousDeltaMutex);
+    GContinuousDeltaMap.Remove(&Telemetry);
+}
+
+FDeltaBarView EvaluateDeltaBarView(
+    const FContinuousDeltaSnapshot& Snap,
+    bool bHudVisible,
+    bool bLapValid,
+    bool bGridHold,
+    bool bStartLightsVisible,
+    bool bRecoveryPromptVisible,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bInspect,
+    bool bResultsOpen)
+{
+    FDeltaBarView Out;
+    Out.HeaderRectDesign = {DeltaBarHud::HeaderDesignX, DeltaBarHud::HeaderDesignY, DeltaBarHud::HeaderDesignW, DeltaBarHud::HeaderDesignH, false};
+    Out.BarRectDesign    = {DeltaBarHud::BarDesignX,    DeltaBarHud::BarDesignY,    DeltaBarHud::BarDesignW,    DeltaBarHud::BarDesignH,    false};
+    Out.TotalRectDesign  = {DeltaBarHud::TotalDesignX,  DeltaBarHud::TotalDesignY,  DeltaBarHud::TotalDesignW,  DeltaBarHud::TotalDesignH,  false};
+
+    if (!bHudVisible || !bLapValid || bGridHold || bStartLightsVisible || bRecoveryPromptVisible
+        || bInMenu || bSettingsOpen || bInspect || bResultsOpen
+        || !Snap.bHasReference || !Snap.bDeltaValid || !FMath::IsFinite(Snap.FullLapDeltaS))
+    {
+        return Out;
+    }
+
+    Out.bVisible = true;
+    Out.HeaderRectDesign.bVisible = true;
+    Out.BarRectDesign.bVisible = true;
+    Out.TotalRectDesign.bVisible = true;
+    Out.DeltaS = Snap.FullLapDeltaS;
+    Out.PredictedLapS = (FMath::IsFinite(Snap.PredictedLapS) && Snap.PredictedLapS > 0.01)
+        ? Snap.PredictedLapS
+        : FMath::Max(0.0, Snap.ReferenceLapS + Snap.FullLapDeltaS);
+
+    // Left = Red (+slower -> negative SignedBarNorm), Right = Green (-faster -> positive SignedBarNorm).
+    const double ClampedNorm = FMath::Clamp(-Out.DeltaS / DeltaBarHud::FullScaleSeconds, -1.0, 1.0);
+    Out.SignedBarNorm = float(ClampedNorm);
+    Out.bFaster = (Out.DeltaS < -DeltaBarHud::NeutralDeadbandS);
+    Out.bSlower = (Out.DeltaS >  DeltaBarHud::NeutralDeadbandS);
+
+    if (Out.bFaster)
+    {
+        Out.BarColor = RaceHud::Positive;
+        Out.DeltaTextColor = RaceHud::Positive;
+        Out.DeltaText = FString::Printf(TEXT("\u2212%.3f"), -Out.DeltaS);
+    }
+    else if (Out.bSlower)
+    {
+        Out.BarColor = RaceHud::Critical;
+        Out.DeltaTextColor = RaceHud::Critical;
+        Out.DeltaText = FString::Printf(TEXT("+%.3f"), Out.DeltaS);
+    }
+    else
+    {
+        Out.BarColor = RaceHud::Primary;
+        Out.DeltaTextColor = RaceHud::Primary;
+        Out.DeltaText = TEXT("+0.000");
+    }
+
+    Out.LabelText = TEXT("DELTA");
+    if (Out.PredictedLapS > 0.01)
+    {
+        const int32 TotalTenths = FMath::Max(1, FMath::RoundToInt(Out.PredictedLapS * 100.0));
+        const int32 Min = TotalTenths / 6000;
+        const int32 Sec = (TotalTenths / 100) % 60;
+        const int32 Hundredths = TotalTenths % 100;
+        Out.PredText = FString::Printf(TEXT("PRED %d:%02d.%02d"), Min, Sec, Hundredths);
+    }
+    else
+    {
+        Out.PredText = TEXT("PRED \u2014");
+    }
+    return Out;
+}
+
+EStandingsGapMode GetStandingsGapMode()
+{
+    return GStandingsGapMode;
+}
+
+void SetStandingsGapMode(EStandingsGapMode Mode)
+{
+    GStandingsGapMode = Mode;
+}
+
+EStandingsGapMode ToggleStandingsGapMode()
+{
+    GStandingsGapMode = (GStandingsGapMode == EStandingsGapMode::GapToLeader)
+        ? EStandingsGapMode::IntervalToAhead
+        : EStandingsGapMode::GapToLeader;
+    return GStandingsGapMode;
+}
+
+const TCHAR* StandingsModeHeaderLabel(EStandingsGapMode Mode)
+{
+    return (Mode == EStandingsGapMode::IntervalToAhead) ? TEXT("INT") : TourHudLayout::StandingsGapLabel();
+}
+
+FString FormatStandingsRowGapOrInt(
+    const TArray<TourRace::FCarStanding>& Rows,
+    int32 RowIndex,
+    EStandingsGapMode Mode,
+    bool bGridHold)
+{
+    if (!Rows.IsValidIndex(RowIndex))
+    {
+        return FString(TEXT("\u2014"));
+    }
+    const TourRace::FCarStanding& R = Rows[RowIndex];
+    if (bGridHold || R.Rank == 1 || RowIndex == 0)
+    {
+        return FString(TEXT("\u2014"));
+    }
+    if (Mode == EStandingsGapMode::IntervalToAhead)
+    {
+        const TourRace::FCarStanding& Prev = Rows[RowIndex - 1];
+        const int32 DeltaLaps = R.LapsBehind - Prev.LapsBehind;
+        if (DeltaLaps > 0)
+        {
+            return FString::Printf(TEXT("+%dL"), DeltaLaps);
+        }
+        const double IntervalS = FMath::Max(0.0, R.GapToLeaderS - Prev.GapToLeaderS);
+        return FString::Printf(TEXT("+%.3f"), IntervalS);
+    }
+    if (R.LapsBehind > 0)
+    {
+        return FString::Printf(TEXT("+%dL"), R.LapsBehind);
+    }
+    return FString::Printf(TEXT("+%.3f"), FMath::Max(0.0, R.GapToLeaderS));
+}
+
+FPauseRaceSummaryView EvaluatePauseRaceSummary(const FPauseRaceSummaryInput& In)
+{
+    FPauseRaceSummaryView Out;
+    const int32 SafeLap = FMath::Max(1, In.CurrentLap);
+    if (In.TotalLaps > 0)
+    {
+        const int32 ClampedLap = FMath::Clamp(SafeLap, 1, In.TotalLaps);
+        Out.LapText = TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u7B2C %d/%d \u5708"), ClampedLap, In.TotalLaps)
+            : FString::Printf(TEXT("LAP %d/%d"), ClampedLap, In.TotalLaps);
+    }
+    else
+    {
+        Out.LapText = TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u7B2C %d \u5708"), SafeLap)
+            : FString::Printf(TEXT("LAP %02d"), SafeLap);
+    }
+
+    if (In.bMultiCar && In.TotalCars > 1)
+    {
+        const int32 SafeRank = FMath::Clamp(In.Rank, 1, In.TotalCars);
+        Out.RankText = TourLoc::IsChinese()
+            ? FString::Printf(TEXT("P%d/%d"), SafeRank, In.TotalCars)
+            : FString::Printf(TEXT("P%d / %d"), SafeRank, In.TotalCars);
+    }
+    else
+    {
+        Out.RankText = TourLoc::Pick(TEXT("SOLO"), TEXT("\u5355\u8F66"));
+    }
+
+    const FString BestStr = (FMath::IsFinite(In.BestLapS) && In.BestLapS > 0.01)
+        ? FormatShortClockHud(In.BestLapS)
+        : FString(TEXT("\u2014"));
+    Out.BestLapText = TourLoc::IsChinese()
+        ? FString::Printf(TEXT("\u6700\u5FEB %s"), *BestStr)
+        : FString::Printf(TEXT("BEST %s"), *BestStr);
+
+    if (In.bDamageRecovering)
+    {
+        Out.DamageText = TourLoc::Pick(TEXT("REPAIR"), TEXT("\u4FEE\u590D\u4E2D"));
+        Out.DamageColor = RaceHud::FocusAmber;
+    }
+    else if (In.bHasDamage)
+    {
+        Out.DamageText = TourLoc::Pick(TEXT("DAMAGE"), TEXT("\u8F66\u635F"));
+        Out.DamageColor = In.bDamageCritical ? RaceHud::Critical : RaceHud::Caution;
+    }
+    else
+    {
+        Out.DamageText = TourLoc::Pick(TEXT("OK"), TEXT("\u5B8C\u597D"));
+        Out.DamageColor = RaceHud::Positive;
+    }
+    return Out;
+}
+
+FRaceResultsStewardSummary EvaluateRaceResultsStewardSummary(
+    const TourRaceRules::FCarPenaltyLedger* Ledger,
+    const TourRace::FCarRaceResult* RefRow)
+{
+    FRaceResultsStewardSummary Out;
+    const int32 Warnings = Ledger ? Ledger->WarningCount : (RefRow ? RefRow->WarningCount : 0);
+    const int32 Penalties = Ledger ? Ledger->PenaltyCount : (RefRow ? RefRow->PenaltyCount : 0);
+    const int32 SevereCuts = Ledger ? Ledger->SevereCutCount : 0;
+    const double PenaltyS = (Ledger && Ledger->TotalPenaltyS > 0.05)
+        ? Ledger->TotalPenaltyS
+        : (RefRow ? RefRow->TotalPenaltyS : 0.0);
+
+    if (PenaltyS <= 0.05 && Warnings <= 0 && SevereCuts <= 0)
+    {
+        Out.bClean = true;
+        Out.bHasPenalty = false;
+        Out.AccentColor = MenuA2::EmeraldText;
+        Out.SummaryText = TourLoc::Pick(
+            TEXT("STEWARD  \u00B7  CLEAN RACE (0 WARNINGS)"),
+            TEXT("\u8D5B\u4F1A\u5224\u7F5A  \u00B7  \u96F6\u8FDD\u89C4\u5B8C\u8D5B"));
+        return Out;
+    }
+
+    Out.bClean = false;
+    Out.bHasPenalty = (PenaltyS > 0.05);
+    Out.AccentColor = Out.bHasPenalty ? MenuA2::WarnAmber : MenuA2::Brass;
+
+    TArray<FString, TInlineAllocator<3>> Parts;
+    if (SevereCuts > 0)
+    {
+        Parts.Add(TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u5207\u5F2F\u91CD\u7F5A \u00D7%d"), SevereCuts)
+            : FString::Printf(TEXT("CORNER CUT \u00D7%d"), SevereCuts));
+    }
+    if (Warnings > 0)
+    {
+        Parts.Add(TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u8D5B\u9053\u9650\u5236\u8B66\u544A %d \u6B21"), Warnings)
+            : FString::Printf(TEXT("TRACK LIMITS %d"), Warnings));
+    }
+    if (PenaltyS > 0.05)
+    {
+        Parts.Add(TourLoc::IsChinese()
+            ? FString::Printf(TEXT("\u7D2F\u8BA1\u7F5A\u65F6 +%.1fs"), PenaltyS)
+            : FString::Printf(TEXT("PENALTY +%.1fs (%d)"), PenaltyS, FMath::Max(1, Penalties)));
+    }
+    const FString Prefix = TourLoc::Pick(TEXT("STEWARD"), TEXT("\u8D5B\u4F1A\u5224\u7F5A"));
+    Out.SummaryText = FString::Printf(TEXT("%s  \u00B7  %s"), *Prefix, *FString::Join(Parts, TEXT("  \u00B7  ")));
+    return Out;
+}
+
+FString FormatRaceResultsBestSectorsLine(const double (&BestSectorsS)[3])
+{
+    const FString S1 = FormatSectorTimeShort(BestSectorsS[0]);
+    const FString S2 = FormatSectorTimeShort(BestSectorsS[1]);
+    const FString S3 = FormatSectorTimeShort(BestSectorsS[2]);
+    const TCHAR* Prefix = TourLoc::Pick(TEXT("BEST SECTORS"), TEXT("\u6700\u4F73\u8D5B\u6BB5"));
+    return FString::Printf(TEXT("%s   S1 %s   S2 %s   S3 %s"), Prefix, *S1, *S2, *S3);
+}
 }
 
 void FTourTelemetry::ConfigureSectorFractions(double Sector1Fraction, double Sector2Fraction)
@@ -1561,6 +1824,7 @@ void FTourTelemetry::ConfigureSectorFractions(double Sector1Fraction, double Sec
     PreviousTime = 0.;
     Sector = 1;
     Delta.Reset();
+    TourUI::ResetContinuousDeltaSnapshot(*this);
 }
 
 void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
@@ -1575,14 +1839,24 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
         PreviousBin=Bin;
         PreviousTime=Elapsed;
     };
+    const int32 PrevSector = Sector;
     Delta.Reset();
+    bool bLapJustCompleted = false;
+    double CompletedSectors[3] = {0.0, 0.0, 0.0};
     if (Completed!=Lap.Count)
     {
-        if (Lap.Last==Lap.Best)
+        bLapJustCompleted = true;
+        if (Lap.Last > 0.0)
         {
-            Sample(Bins,Lap.Last);
-            Current[Bins]=Lap.Last;
-            FMemory::Memcpy(Reference,Current,sizeof(Current));
+            Sample(Bins, Lap.Last);
+            Current[Bins] = Lap.Last;
+            CompletedSectors[0] = Current[ActiveSplitOne];
+            CompletedSectors[1] = FMath::Max(0.0, Current[ActiveSplitTwo] - Current[ActiveSplitOne]);
+            CompletedSectors[2] = FMath::Max(0.0, Current[Bins] - Current[ActiveSplitTwo]);
+            if (Lap.Last == Lap.Best)
+            {
+                FMemory::Memcpy(Reference, Current, sizeof(Current));
+            }
         }
         Completed=Lap.Count;
         Recorded=0;
@@ -1592,7 +1866,15 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
     {
         Recorded=0;
         PreviousTime=PreviousBin=0.;
-        if (!Lap.bValid) return;
+        if (!Lap.bValid)
+        {
+            FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
+            if (TourUI::FContinuousDeltaSnapshot* Snap = TourUI::GContinuousDeltaMap.Find(this))
+            {
+                Snap->bDeltaValid = false;
+            }
+            return;
+        }
     }
     const double Bin=FMath::Clamp(Lap.Progress/Length*Bins,0.,double(Bins));
     Sample(Bin,Lap.Elapsed);
@@ -1603,6 +1885,81 @@ void FTourTelemetry::UpdateSplit(const TourDrive::FLap& Lap, double Length)
     {
         const double Target=FMath::Lerp(Reference[Index],Reference[Index+1],Bin-Index);
         Delta=(Lap.Elapsed-Current[Start])-(Target-Reference[Start]);
+
+        // Continuous full-lap delta & predicted lap time (HUD & UI 2.0 Wave 1, zero TourDisplay.h churn).
+        FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
+        if (TourUI::GContinuousDeltaMap.Num() >= TourUI::MaxContinuousDeltaEntries && !TourUI::GContinuousDeltaMap.Contains(this))
+        {
+            TourUI::GContinuousDeltaMap.Reset();
+        }
+        TourUI::FContinuousDeltaSnapshot& Snap = TourUI::GContinuousDeltaMap.FindOrAdd(this);
+        Snap.bHasReference = true;
+        Snap.bDeltaValid = true;
+        Snap.ReferenceLapS = Reference[Bins];
+        Snap.FullLapDeltaS = Lap.Elapsed - Target;
+        Snap.PredictedLapS = FMath::Max(0.0, Reference[Bins] + Snap.FullLapDeltaS);
+        Snap.LastLapS = Lap.Last;
+        Snap.RefSectorS[0] = Reference[ActiveSplitOne];
+        Snap.RefSectorS[1] = FMath::Max(0.0, Reference[ActiveSplitTwo] - Reference[ActiveSplitOne]);
+        Snap.RefSectorS[2] = FMath::Max(0.0, Reference[Bins] - Reference[ActiveSplitTwo]);
+        if (bLapJustCompleted)
+        {
+            for (int32 S = 0; S < 3; ++S)
+            {
+                if (CompletedSectors[S] > 0.01 && (Snap.BestSectorS[S] <= 0.01 || CompletedSectors[S] < Snap.BestSectorS[S]))
+                {
+                    Snap.BestSectorS[S] = CompletedSectors[S];
+                }
+            }
+            if (CompletedSectors[2] > 0.01 && Snap.RefSectorS[2] > 0.01)
+            {
+                Snap.LastCompletedSector = 3;
+                Snap.LastSectorDeltaS = CompletedSectors[2] - Snap.RefSectorS[2];
+                Snap.bHasLastSectorDelta = true;
+            }
+        }
+        else if (Sector > PrevSector)
+        {
+            if (PrevSector == 1 && Current[ActiveSplitOne] > 0.01)
+            {
+                Snap.CurrentSectorS[0] = Current[ActiveSplitOne];
+                if (Snap.BestSectorS[0] <= 0.01 || Snap.CurrentSectorS[0] < Snap.BestSectorS[0])
+                {
+                    Snap.BestSectorS[0] = Snap.CurrentSectorS[0];
+                }
+                Snap.LastCompletedSector = 1;
+                Snap.LastSectorDeltaS = Snap.CurrentSectorS[0] - Snap.RefSectorS[0];
+                Snap.bHasLastSectorDelta = true;
+            }
+            else if (PrevSector == 2 && Current[ActiveSplitTwo] > Current[ActiveSplitOne])
+            {
+                Snap.CurrentSectorS[1] = Current[ActiveSplitTwo] - Current[ActiveSplitOne];
+                if (Snap.BestSectorS[1] <= 0.01 || Snap.CurrentSectorS[1] < Snap.BestSectorS[1])
+                {
+                    Snap.BestSectorS[1] = Snap.CurrentSectorS[1];
+                }
+                Snap.LastCompletedSector = 2;
+                Snap.LastSectorDeltaS = Snap.CurrentSectorS[1] - Snap.RefSectorS[1];
+                Snap.bHasLastSectorDelta = true;
+            }
+        }
+    }
+    else if (bLapJustCompleted)
+    {
+        FScopeLock Lock(&TourUI::GContinuousDeltaMutex);
+        if (TourUI::GContinuousDeltaMap.Num() >= TourUI::MaxContinuousDeltaEntries && !TourUI::GContinuousDeltaMap.Contains(this))
+        {
+            TourUI::GContinuousDeltaMap.Reset();
+        }
+        TourUI::FContinuousDeltaSnapshot& Snap = TourUI::GContinuousDeltaMap.FindOrAdd(this);
+        Snap.LastLapS = Lap.Last;
+        for (int32 S = 0; S < 3; ++S)
+        {
+            if (CompletedSectors[S] > 0.01 && (Snap.BestSectorS[S] <= 0.01 || CompletedSectors[S] < Snap.BestSectorS[S]))
+            {
+                Snap.BestSectorS[S] = CompletedSectors[S];
+            }
+        }
     }
 }
 

@@ -8,6 +8,10 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerInput.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#endif
 
 namespace
 {
@@ -47,6 +51,20 @@ namespace TourPauseMenu
             case EOption::ExitGame:     return TourLoc::Pick(TEXT("EXIT GAME"), TEXT("\u9000\u51FA\u6E38\u620F"));
             default:                    return TEXT("");
         }
+    }
+
+    const TCHAR* RestartConfirmLabel()
+    {
+        return TourLoc::Pick(TEXT("CONFIRM RESTART?"), TEXT("\u786E\u8BA4\u91CD\u65B0\u5F00\u59CB\uFF1F"));
+    }
+
+    const TCHAR* RestartConfirmActionHint()
+    {
+        if (TourInput::IsGamepad())
+        {
+            return TourLoc::Pick(TEXT("A CONFIRM"), TEXT("A \u786E\u8BA4"));
+        }
+        return TourLoc::Pick(TEXT("CONFIRM"), TEXT("\u518D\u6B21\u786E\u8BA4"));
     }
 
     const TCHAR* FooterHintLabel()
@@ -194,68 +212,144 @@ namespace TourUI
     void FPanel::PauseMenu(const ATourDriver& Car) const
     {
         using namespace TourPauseMenu;
-        if (!Car.IsPauseMenuOpen() || Car.IsSettingsOpen()
+        bool bPreviewForceOpen = false;
+        bool bPreviewForceConfirm = false;
+#if WITH_DEV_AUTOMATION_TESTS
+        {
+            FString PreviewMode;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false))
+            {
+                if (PreviewMode.Equals(TEXT("pause"), ESearchCase::IgnoreCase))
+                {
+                    bPreviewForceOpen = true;
+                }
+                else if (PreviewMode.Equals(TEXT("pause_confirm"), ESearchCase::IgnoreCase))
+                {
+                    bPreviewForceOpen = true;
+                    bPreviewForceConfirm = true;
+                }
+            }
+        }
+#endif
+        if ((!Car.IsPauseMenuOpen() && !bPreviewForceOpen) || Car.IsSettingsOpen()
             || Car.IsCheckeredBannerActive() || Car.IsRaceResultsOpen()) return;
 
         constexpr int32 BaseDepth = 12;
         constexpr float K = TourHudLayout::DesignToSlate;
 
-        // 1. Subtle full-screen dark scrim (rgba(6, 9, 13, 0.56)) — zero 4K SBackgroundBlur cost.
-        const C ScrimColor = RGB(0x06090d, 0.56f);
-        HudBox(0.f, 0.f, TourHudLayout::DesignRefW, TourHudLayout::DesignRefH, ScrimColor, BaseDepth);
+        // 1. Full-viewport dark scrim covering the entire 9-anchor viewport (zero SBackgroundBlur).
+        const FPanel ScrimP = WithHudAnchor(EHudAnchor::TopLeft);
+        const float FullW = FMath::Max(TourHudLayout::DesignRefW, HudLayout.DesignW);
+        const float FullH = FMath::Max(TourHudLayout::DesignRefH, HudLayout.DesignH);
+        ScrimP.HudBox(0.f, 0.f, FullW, FullH, RGB(0x06080c, 0.62f), BaseDepth);
 
-        // 2. Centered compact dark-glass card with crisp 1 px hairline border.
+        // 2. Centered machined charcoal Pause Card aligned to RaceHud V4 (0-2 px architectural aesthetic).
+        const FPanel CardP = WithHudAnchor(EHudAnchor::MiddleCenter);
         const float CX = CardDesignX;
         const float CY = CardDesignY;
         const float CW = CardDesignW;
         const float CH = CardDesignH;
 
-        const C CardFill = RGB(0x080e16, 0.94f);
-        const C CardBorder = RGB(0xffffff, 0.12f);
-        const C CardTopEdge = RGB(0xffffff, 0.22f);
-        const C DividerCol = RGB(0xffffff, 0.10f);
+        const C CardFill    = RaceHud::Surface;          // #151517 opaque charcoal
+        const C HeaderFill  = RaceHud::Header;           // #232326 machined header band
+        const C CardBorder  = RaceHud::Rule;             // #414144 1 px structural border
+        const C DividerCol  = RaceHud::Rule;
 
-        FScopedClip Clip(*this, CX, CY, CW, CH);
-        HudBox(CX, CY, CW, CH, CardFill, BaseDepth + 1);
-        HudRuleH(CX, CY, CW, CardTopEdge, BaseDepth + 2);
-        HudRuleH(CX, CY + CH - 1.f, CW, CardBorder, BaseDepth + 2);
-        HudRuleV(CX, CY, CH, CardBorder, BaseDepth + 2);
-        HudRuleV(CX + CW - 1.f, CY, CH, CardBorder, BaseDepth + 2);
+        FScopedClip Clip(CardP, CX, CY, CW, CH);
+        CardP.HudBox(CX, CY, CW, CH, CardFill, BaseDepth + 1);
+        CardP.HudBox(CX, CY, CW, HeaderDesignH, HeaderFill, BaseDepth + 1);
+        CardP.HudBox(CX, CY, CW, 2.f, RaceHud::FocusAmber, BaseDepth + 2);
+        CardP.HudRuleH(CX, CY + CH - 1.f, CW, CardBorder, BaseDepth + 2);
+        CardP.HudRuleV(CX, CY, CH, CardBorder, BaseDepth + 2);
+        CardP.HudRuleV(CX + CW - 1.f, CY, CH, CardBorder, BaseDepth + 2);
 
-        // 3. Header: PAUSED + session mode badge + circuit / car telemetry subtitle.
-        const bool bZh = TourLoc::IsChinese();
-        HudBox(CX + 20.f, CY + 22.f, 28.f, 2.f, HudFocus, BaseDepth + 2);
-        HudText(CX + 20.f, CY + 54.f, HeaderLabel(), 26.f, HudPaper, -1, bZh ? "Bold" : "BoldItalic", false, BaseDepth + 3, 210.f, 18.f);
+        // 3. Header: PAUSED (crisp Bold, zero BoldItalic) + session mode badge + circuit / car / weather subtitle.
+        CardP.HudText(CX + 20.f, CY + 48.f, HeaderLabel(), 26.f, RaceHud::Primary, -1, "Bold", false, BaseDepth + 3, 224.f, 18.f);
 
         const TourMenu::ERaceMode ActiveMode = Car.GetActiveRaceMode();
         const TCHAR* ModeBadge = ModeBadgeLabel(ActiveMode);
-        const C ModeBadgeCol = (ActiveMode == TourMenu::ERaceMode::Race) ? HudFocus : HudIce;
+        const C ModeBadgeCol = (ActiveMode == TourMenu::ERaceMode::Race) ? RaceHud::FocusAmber : MenuA2::Brass;
 
-        const float BadgeW = 82.f;
+        const float BadgeW = 84.f;
         const float BadgeH = 22.f;
         const float BadgeX = CX + CW - 20.f - BadgeW;
-        const float BadgeY = CY + 31.f;
-        HudBox(BadgeX, BadgeY, BadgeW, BadgeH, ScaleAlpha(ModeBadgeCol, 0.11f), BaseDepth + 2);
-        HudBox(BadgeX, BadgeY, 2.f, BadgeH, ModeBadgeCol, BaseDepth + 3);
-        HudRuleH(BadgeX, BadgeY, BadgeW, ScaleAlpha(ModeBadgeCol, 0.28f), BaseDepth + 3);
-        HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, ScaleAlpha(ModeBadgeCol, 0.20f), BaseDepth + 3);
-        HudText(BadgeX + BadgeW * 0.5f + 1.f, BadgeY + 15.5f, ModeBadge, 11.f, ModeBadgeCol, 0, "Bold", false, BaseDepth + 3, BadgeW - 10.f, 9.f);
+        const float BadgeY = CY + 27.f;
+        CardP.HudBox(BadgeX, BadgeY, BadgeW, BadgeH, ScaleAlpha(ModeBadgeCol, 0.14f), BaseDepth + 2);
+        CardP.HudBox(BadgeX, BadgeY, 2.f, BadgeH, ModeBadgeCol, BaseDepth + 3);
+        CardP.HudRuleH(BadgeX, BadgeY, BadgeW, ScaleAlpha(ModeBadgeCol, 0.36f), BaseDepth + 3);
+        CardP.HudRuleH(BadgeX, BadgeY + BadgeH - 1.f, BadgeW, ScaleAlpha(ModeBadgeCol, 0.24f), BaseDepth + 3);
+        CardP.HudText(BadgeX + BadgeW * 0.5f + 1.f, BadgeY + 15.5f, ModeBadge, 11.f, ModeBadgeCol, 0, "Bold", false, BaseDepth + 3, BadgeW - 10.f, 9.f);
 
-        // Circuit + active car + bilingual weather subtitle (TourLoc::Pick).
         const ETourWeather ActiveWeather = Car.GetWeatherTelemetry().bValid
             ? Car.GetWeatherTelemetry().SelectedPreset
             : Car.Menu.Weather;
         const FString Subtitle = FormatPauseSubtitleWithWeather(Car.ActiveTrackId(), Car.Vehicle(), ActiveWeather);
-        HudText(CX + 20.f, CY + 77.f, Subtitle, 11.5f, HudSecondary, -1, "Regular", false, BaseDepth + 3, CW - 40.f, 9.5f);
+        CardP.HudText(CX + 20.f, CY + 71.f, Subtitle, 11.5f, RaceHud::Secondary, -1, "Regular", false, BaseDepth + 3, CW - 40.f, 9.5f);
 
-        HudRuleH(CX + 18.f, CY + HeaderDesignH, CW - 36.f, DividerCol, BaseDepth + 2);
+        // 3b. One-line live race telemetry summary strip (Lap | Position | Best Lap | Damage).
+        const ATourDriver* View = Car.GetFocusedCar();
+        if (!View) View = &Car;
+        FPauseRaceSummaryInput SumIn;
+        SumIn.CurrentLap = View->Lap.Count + 1;
+        SumIn.TotalLaps = Car.GetActiveLapGoal();
+        SumIn.bMultiCar = Car.IsMultiCarSession();
+        SumIn.TotalCars = FMath::Max(1, Car.GetStandings().Num());
+        SumIn.Rank = SumIn.bMultiCar ? FMath::Max(1, Car.GetCarRank(Car.GetFocusCarIndex())) : 1;
+        SumIn.BestLapS = View->Lap.Best;
+        const FDamageHudView DmgV = EvaluateDamageHudView(View->Instruments);
+        SumIn.bHasDamage = DmgV.bVisible;
+        SumIn.bDamageRecovering = DmgV.bRecovering;
+        SumIn.bDamageCritical = DmgV.bCritical;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (bPreviewForceOpen && SumIn.BestLapS <= 0.01)
+        {
+            SumIn.CurrentLap = 2;
+            SumIn.TotalLaps = 3;
+            SumIn.bMultiCar = true;
+            SumIn.Rank = 2;
+            SumIn.TotalCars = 8;
+            SumIn.BestLapS = 118.412;
+        }
+#endif
+        const FPauseRaceSummaryView Sum = EvaluatePauseRaceSummary(SumIn);
+        const float SumX = CX + 18.f;
+        const float SumY = CY + SummaryStripOffsetY;
+        const float SumW = CW - 36.f;
+        const float SumH = SummaryStripDesignH;
+        CardP.HudBox(SumX, SumY, SumW, SumH, RaceHud::Surface, BaseDepth + 2);
+        CardP.HudRuleH(SumX, SumY, SumW, RaceHud::Rule, BaseDepth + 3);
+        CardP.HudRuleH(SumX, SumY + SumH - 1.f, SumW, RaceHud::Rule, BaseDepth + 3);
+        CardP.HudRuleV(SumX, SumY, SumH, RaceHud::Rule, BaseDepth + 3);
+        CardP.HudRuleV(SumX + SumW - 1.f, SumY, SumH, RaceHud::Rule, BaseDepth + 3);
 
-        // 4. Five vertical action rows: RESUME, RESTART RACE, SETTINGS, RETURN TO MENU, EXIT GAME.
-        const int32 ActiveIdx = Car.GetPauseMenuState().SelectedIndex;
+        // 4 balanced summary cells inside SumW (360 px): Lap (82) | Rank (64) | Best (136) | Damage (78)
+        constexpr float ColW0 = 82.f;
+        constexpr float ColW1 = 64.f;
+        constexpr float ColW2 = 136.f;
+        constexpr float ColW3 = 78.f;
+        const float X0 = SumX;
+        const float X1 = X0 + ColW0;
+        const float X2 = X1 + ColW1;
+        const float X3 = X2 + ColW2;
+        const float SumBaseY = SumY + 19.5f;
+
+        CardP.HudRuleV(X1, SumY + 5.f, SumH - 10.f, RaceHud::Rule, BaseDepth + 3);
+        CardP.HudRuleV(X2, SumY + 5.f, SumH - 10.f, RaceHud::Rule, BaseDepth + 3);
+        CardP.HudRuleV(X3, SumY + 5.f, SumH - 10.f, RaceHud::Rule, BaseDepth + 3);
+
+        CardP.HudText(X0 + ColW0 * 0.5f, SumBaseY, Sum.LapText, 11.5f, RaceHud::Primary, 0, "Bold", true, BaseDepth + 4, ColW0 - 8.f, 9.f);
+        CardP.HudText(X1 + ColW1 * 0.5f, SumBaseY, Sum.RankText, 11.5f, RaceHud::FocusAmber, 0, "Bold", true, BaseDepth + 4, ColW1 - 8.f, 9.f);
+        CardP.HudText(X2 + ColW2 * 0.5f, SumBaseY, Sum.BestLapText, 11.5f, RaceHud::Secondary, 0, "Bold", true, BaseDepth + 4, ColW2 - 8.f, 9.f);
+        CardP.HudText(X3 + ColW3 * 0.5f, SumBaseY, Sum.DamageText, 11.5f, Sum.DamageColor, 0, "Bold", false, BaseDepth + 4, ColW3 - 8.f, 9.f);
+
+        CardP.HudRuleH(CX, CY + HeaderDesignH, CW, DividerCol, BaseDepth + 2);
+
+        // 4. Five vertical action rows: RESUME, RESTART RACE (with inline confirm), SETTINGS, RETURN TO MENU, EXIT GAME.
+        const FState& PauseState = Car.GetPauseMenuState();
+        const int32 ActiveIdx = bPreviewForceConfirm ? int32(EOption::Restart) : PauseState.SelectedIndex;
+        const bool bRestartConfirm = bPreviewForceConfirm || PauseState.bRestartConfirmPending;
         const ETourInputDevice InputDev = TourInput::GetActiveDevice();
         const bool bPad = (InputDev == ETourInputDevice::Gamepad);
-        const C ExitAccent = RGB(0xe84c52, 1.f);
-        const C ExitTextFocused = RGB(0xffb4b7, 1.f);
 
         for (int32 I = 0; I < OptionCount; ++I)
         {
@@ -263,43 +357,67 @@ namespace TourUI
             const FTourHudRect Row = ComputeRowRectDesign(I);
             const bool bSelected = (I == ActiveIdx);
             const bool bExitRow = (Opt == EOption::ExitGame);
+            const bool bRestartConfirmRow = (Opt == EOption::Restart) && bRestartConfirm;
 
-            const C RowFill = bSelected
-                ? (bExitRow ? ScaleAlpha(ExitAccent, 0.14f) : ScaleAlpha(HudFocus, 0.11f))
-                : RGB(0xffffff, 0.025f);
-            const C RowBorder = bSelected
-                ? (bExitRow ? ScaleAlpha(ExitAccent, 0.36f) : ScaleAlpha(HudFocus, 0.34f))
-                : RGB(0xffffff, 0.07f);
-
-            HudBox(Row.X, Row.Y, Row.W, Row.H, RowFill, BaseDepth + 2);
-            HudRuleH(Row.X, Row.Y, Row.W, RowBorder, BaseDepth + 3);
-            HudRuleH(Row.X, Row.Y + Row.H - 1.f, Row.W, RowBorder, BaseDepth + 3);
-            HudRuleV(Row.X + Row.W - 1.f, Row.Y, Row.H, RowBorder, BaseDepth + 3);
-
-            if (bSelected)
+            C RowFill = RGB(0xffffff, 0.024f);
+            C RowBorder = ScaleAlpha(RaceHud::Rule, 0.65f);
+            C LeftBarCol = RaceHud::FocusAmber;
+            if (bRestartConfirmRow)
             {
-                const C BarCol = bExitRow ? ExitAccent : HudFocus;
-                HudBox(Row.X, Row.Y, 3.f, Row.H, BarCol, BaseDepth + 4);
+                RowFill = ScaleAlpha(MenuA2::Crimson, 0.22f);
+                RowBorder = ScaleAlpha(MenuA2::CrimsonHi, 0.72f);
+                LeftBarCol = MenuA2::CrimsonHi;
+            }
+            else if (bSelected)
+            {
+                RowFill = bExitRow ? ScaleAlpha(MenuA2::Crimson, 0.16f) : ScaleAlpha(RaceHud::FocusAmber, 0.13f);
+                RowBorder = bExitRow ? ScaleAlpha(MenuA2::CrimsonHi, 0.52f) : ScaleAlpha(RaceHud::FocusAmber, 0.48f);
+                LeftBarCol = bExitRow ? MenuA2::CrimsonHi : RaceHud::FocusAmber;
+            }
+
+            CardP.HudBox(Row.X, Row.Y, Row.W, Row.H, RowFill, BaseDepth + 2);
+            CardP.HudRuleH(Row.X, Row.Y, Row.W, RowBorder, BaseDepth + 3);
+            CardP.HudRuleH(Row.X, Row.Y + Row.H - 1.f, Row.W, RowBorder, BaseDepth + 3);
+            CardP.HudRuleV(Row.X + Row.W - 1.f, Row.Y, Row.H, RowBorder, BaseDepth + 3);
+
+            if (bSelected || bRestartConfirmRow)
+            {
+                CardP.HudBox(Row.X, Row.Y, 3.f, Row.H, LeftBarCol, BaseDepth + 4);
             }
             else
             {
-                HudRuleV(Row.X, Row.Y, Row.H, RowBorder, BaseDepth + 3);
+                CardP.HudRuleV(Row.X, Row.Y, Row.H, RowBorder, BaseDepth + 3);
             }
 
-            const C LabelCol = bSelected
-                ? (bExitRow ? ExitTextFocused : HudPaper)
-                : (bExitRow ? ScaleAlpha(HudSecondary, 0.90f) : ScaleAlpha(HudPaper, 0.84f));
+            const C LabelCol = bRestartConfirmRow
+                ? RaceHud::Primary
+                : bSelected
+                    ? (bExitRow ? MenuA2::QuitHover : RaceHud::Primary)
+                    : (bExitRow ? ScaleAlpha(RaceHud::Secondary, 0.88f) : ScaleAlpha(RaceHud::Primary, 0.84f));
 
-            const float LabelMaxW = Row.W - (bPad ? 68.f : 94.f);
-            HudText(Row.X + 20.f, Row.Y + 32.f, OptionLabel(Opt), 15.f, LabelCol, -1, "Bold", false, BaseDepth + 4, LabelMaxW, 12.f);
+            const TCHAR* RowText = bRestartConfirmRow ? RestartConfirmLabel() : OptionLabel(Opt);
+            const float LabelMaxW = bRestartConfirmRow
+                ? (Row.W - 134.f)
+                : (Row.W - (bPad ? 68.f : 94.f));
+            CardP.HudText(Row.X + 20.f, Row.Y + 32.f, RowText, 15.f, LabelCol, -1, "Bold", false, BaseDepth + 4, LabelMaxW, 11.5f);
 
-            if (bSelected)
+            if (bRestartConfirmRow)
             {
-                // Device-aware inline confirm glyph right inside the focused row.
+                // Inline confirmation pill on the right side of the Restart row.
+                const float PillW = 94.f;
+                const float PillH = 26.f;
+                const float PillX = Row.X + Row.W - 14.f - PillW;
+                const float PillY = Row.Y + (Row.H - PillH) * 0.5f;
+                CardP.HudBox(PillX, PillY, PillW, PillH, MenuA2::Crimson, BaseDepth + 4);
+                CardP.HudText(PillX + PillW * 0.5f, PillY + 17.5f, RestartConfirmActionHint(),
+                    11.f, RaceHud::Primary, 0, "Bold", false, BaseDepth + 5, PillW - 8.f, 9.f);
+            }
+            else if (bSelected)
+            {
                 const float GlyphX = (Row.X + Row.W - (bPad ? 26.f : 36.f)) * K;
                 const float GlyphY = (Row.Y + Row.H * 0.5f) * K;
                 TourInput::DrawGlyphSlate(
-                    *this,
+                    CardP,
                     bPad ? ETourGlyph::PadA : ETourGlyph::KeyEnter,
                     GlyphX,
                     GlyphY,
@@ -312,16 +430,16 @@ namespace TourUI
 
         // 5. Footer graphic glyph legend bar (zero mixed ESC / B strings).
         const float FootY = CY + FooterDividerOffsetY;
-        HudRuleH(CX, FootY, CW, DividerCol, BaseDepth + 2);
-        HudBox(CX, FootY + 1.f, CW, FooterDesignH - 1.f, RGB(0x000000, 0.24f), BaseDepth + 2);
+        CardP.HudRuleH(CX, FootY, CW, DividerCol, BaseDepth + 2);
+        CardP.HudBox(CX, FootY + 1.f, CW, FooterDesignH - 1.f, RaceHud::Header, BaseDepth + 2);
         const TArray<TourInput::FPromptItem> FooterItems = TourInput::BuildPauseFooterItems(InputDev);
         TourInput::DrawPromptStripSlate(
-            *this,
+            CardP,
             FooterItems,
             (CX + 14.f) * K,
             (FootY + FooterDesignH * 0.5f) * K,
             (CW - 28.f) * K,
-            HudSecondary,
+            RaceHud::Secondary,
             9.5f,
             0.78f,
             18.f,
@@ -349,10 +467,10 @@ bool ATourDisplay::HandlePauseMenuClick(ATourDriver& Car, APlayerController* PC)
     int32 W = 0, H = 0;
     PC->GetViewportSize(W, H);
     if (!PC->GetMousePosition(X, Y) || W <= 0 || H <= 0) return false;
-    const float S = FMath::Min(float(W) / TourHudLayout::SafeFrameW, float(H) / TourHudLayout::SafeFrameH);
-    if (S <= 0.f) return false;
-    const float SlateX = (X - float(W) * 0.5f) / S + TourHudLayout::SafeFrameW * 0.5f;
-    const float SlateY = (Y - float(H) * 0.5f) / S + TourHudLayout::SafeFrameH * 0.5f;
+    const TourUI::FHudViewportLayout HudLayout = TourUI::ResolveHudViewportLayout(float(W), float(H));
+    if (HudLayout.SlateToPixelScale <= 0.f) return false;
+    const float SlateX = X / HudLayout.SlateToPixelScale - HudLayout.ExtraSlateW * 0.5f;
+    const float SlateY = Y / HudLayout.SlateToPixelScale - HudLayout.ExtraSlateH * 0.5f;
     const int32 HitIdx = TourPauseMenu::HitTestOptionSlate(SlateX, SlateY);
     if (HitIdx == INDEX_NONE) return false;
     return Car.HandlePauseMenuOptionClick(TourPauseMenu::EOption(HitIdx));
@@ -453,6 +571,7 @@ void ATourDriver::PauseMenuRestartRace()
 void ATourDriver::PauseMenuOpenSettings()
 {
     if (!PauseMenu.bOpen || SettingsMenu.bOpen) return;
+    PauseMenu.CancelRestartConfirm();
     PauseMenu.bOpenedSettingsFromPause = true;
     OpenSettings();
 }
@@ -489,10 +608,26 @@ void ATourDriver::PauseMenuExitGame()
 void ATourDriver::ActivatePauseMenuOption(TourPauseMenu::EOption Option)
 {
     using TourPauseMenu::EOption;
+    if (Option != EOption::Restart)
+    {
+        PauseMenu.CancelRestartConfirm();
+    }
     switch (Option)
     {
         case EOption::Resume:       ClosePauseMenu(); break;
-        case EOption::Restart:      PauseMenuRestartRace(); break;
+        case EOption::Restart:
+            if (!PauseMenu.bRestartConfirmPending)
+            {
+                PauseMenu.SetSelection(int32(EOption::Restart));
+                PauseMenu.bRestartConfirmPending = true;
+                UE_LOG(LogTemp, Display, TEXT("TOUR pause menu restart confirm armed"));
+            }
+            else
+            {
+                PauseMenu.CancelRestartConfirm();
+                PauseMenuRestartRace();
+            }
+            break;
         case EOption::Settings:     PauseMenuOpenSettings(); break;
         case EOption::ReturnToMenu: PauseMenuReturnToMenu(); break;
         case EOption::ExitGame:     PauseMenuExitGame(); break;
@@ -546,6 +681,11 @@ void ATourDriver::HandlePauseMenuInput(APlayerController* PC)
 
     if (Pressed(EKeys::Escape) || Pressed(EKeys::Gamepad_FaceButton_Right) || Pressed(EKeys::Gamepad_Special_Right))
     {
+        if (PauseMenu.bRestartConfirmPending)
+        {
+            PauseMenu.CancelRestartConfirm();
+            return;
+        }
         ClosePauseMenu();
         return;
     }

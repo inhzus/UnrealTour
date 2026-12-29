@@ -48,12 +48,29 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
         HudBox(PanelX, PanelY, PanelW, PanelH, RaceHud::Surface, 0);
         HudBox(PanelX, PanelY, PanelW, HeaderH, RaceHud::Header, 1);
 
-        // Header: P8 (amber) / 8 (primary) and right-aligned GAP / 差距 (secondary).
+        // Header: P8 (amber) / 8 (primary) and right-aligned GAP or INT mode toggle (100% English).
+        EStandingsGapMode GapMode = GetStandingsGapMode();
+#if WITH_DEV_AUTOMATION_TESTS
+        {
+            FString PreviewMode;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
+                && PreviewMode.Equals(TEXT("interval"), ESearchCase::IgnoreCase))
+            {
+                GapMode = EStandingsGapMode::IntervalToAhead;
+            }
+        }
+#endif
         const FString PosStr = FString::Printf(TEXT("P%d"), FocusRank);
         HudText(PanelX + 16.f, PanelY + 31.f, PosStr, 26.f, RaceHud::FocusAmber, -1, "Bold", true, 2);
         const float TotalX = PanelX + ((FocusRank >= 10) ? 68.f : 54.f);
         HudText(TotalX, PanelY + 31.f, FString::Printf(TEXT("/ %d"), Rows.Num()), 19.f, RaceHud::Primary, -1, "Bold", true, 2);
-        HudText(PanelX + PanelW - 16.f, PanelY + 30.f, TourHudLayout::StandingsGapLabel(), 16.f, RaceHud::Secondary, 1, "Bold", false, 2, 68.f, 11.f);
+        const bool bIntMode = (GapMode == EStandingsGapMode::IntervalToAhead);
+        HudText(PanelX + PanelW - 16.f, PanelY + 30.f, StandingsModeHeaderLabel(GapMode), 16.f,
+            bIntMode ? RaceHud::FocusAmber : RaceHud::Secondary, 1, "Bold", false, 2, 68.f, 11.f);
+        if (bIntMode)
+        {
+            HudBox(PanelX + PanelW - 50.f, PanelY + HeaderH - 2.f, 34.f, 2.f, RaceHud::FocusAmber, 2);
+        }
 
         for (int32 I = 0; I < DisplayCount; ++I)
         {
@@ -123,12 +140,8 @@ void FPanel::DrawRaceOrder(const ATourDriver& Car, const ATourDriver* View) cons
                 }
             }
 
-            // Gap to leader (Regular weight tabular, right-aligned).
-            const FString Gap = (bGridHold || R.Rank == 1)
-                ? FString(TEXT("\u2014"))
-                : (R.LapsBehind > 0)
-                    ? FString::Printf(TEXT("+%dL"), R.LapsBehind)
-                    : FString::Printf(TEXT("+%.3f"), R.GapToLeaderS);
+            // Gap to leader (GAP) or interval to car ahead (INT), Regular weight tabular, right-aligned.
+            const FString Gap = FormatStandingsRowGapOrInt(Rows, StartIdx + I, GapMode, bGridHold);
             HudText(PenLayout.GapRect.X + PenLayout.GapRect.W, RowY + 26.f, Gap, 17.5f, MainTextCol,
                 1, "Regular", true, 3, PenLayout.GapRect.W, 11.5f);
         }

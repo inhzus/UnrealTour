@@ -478,7 +478,9 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
         : Map.AirDensity;
     const double V = FMath::Abs(State.SpeedMps);
     const double Q = .5 * Rho * V * V;
-    Out.BaseDragN = .5 * Rho * Map.CdA * V * V;
+    const double DmgDragScale = (FMath::IsFinite(State.DamageDragScale) && State.DamageDragScale != 1.)
+        ? FMath::Clamp(State.DamageDragScale, 1.0, 2.0) : 1.;
+    Out.BaseDragN = (DmgDragScale != 1.) ? (.5 * Rho * Map.CdA * V * V * DmgDragScale) : (.5 * Rho * Map.CdA * V * V);
     const double DownBase = .5 * Rho * Map.DownArea * V * V;
 
     // Ground effect per axle.
@@ -583,12 +585,18 @@ FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map)
     const double BaseFrontBalance = (YawBalShift != 0.)
         ? FMath::Clamp(Map.FrontBalance + YawBalShift, MinGt3FrontAeroBalance, MaxGt3FrontAeroBalance)
         : Map.FrontBalance;
-    const double FrontWeight = bUseAsymmetricDraft
+    const double DmgFrontDfScale = (FMath::IsFinite(State.DamageFrontDownforceScale) && State.DamageFrontDownforceScale != 1.)
+        ? FMath::Clamp(State.DamageFrontDownforceScale, 0.2, 1.0) : 1.;
+    const double DmgRearDfScale = (FMath::IsFinite(State.DamageRearDownforceScale) && State.DamageRearDownforceScale != 1.)
+        ? FMath::Clamp(State.DamageRearDownforceScale, 0.2, 1.0) : 1.;
+    double FrontWeight = bUseAsymmetricDraft
         ? BaseFrontBalance * Out.RideHeightFactorFront * FrontPitch * Out.DraftFrontDownforceFactor
         : BaseFrontBalance * Out.RideHeightFactorFront * FrontPitch;
-    const double RearWeight = bUseAsymmetricDraft
+    double RearWeight = bUseAsymmetricDraft
         ? (1. - BaseFrontBalance) * Out.RideHeightFactorRear * RearPitch * Out.DraftRearDownforceFactor
         : (1. - BaseFrontBalance) * Out.RideHeightFactorRear * RearPitch;
+    if (DmgFrontDfScale != 1.) FrontWeight *= DmgFrontDfScale;
+    if (DmgRearDfScale != 1.) RearWeight *= DmgRearDfScale;
     const double WeightSum = FrontWeight + RearWeight;
     const double TotalMult = bUseAsymmetricDraft
         ? TotalPitch * Out.YawDownforceFactor * RollLoss

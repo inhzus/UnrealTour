@@ -181,6 +181,32 @@ namespace Constants
     // guaranteeing steering self-aligning torque NEVER reverses under extreme braking pitch.
     inline constexpr double MinPitchCoupledTrailM = 0.008;        // m (8.0 mm), [Real/Safety] positive trail lower clamp
     inline constexpr double MaxPitchCoupledTrailM = 0.045;        // m (45.0 mm), [Real/Safety] mechanical trail upper clamp
+    // Physics 1.6 Wave 1A: GT3 Caster camber gain clamp & 960 Hz ambient wind soft-cap / low-speed gate.
+    inline constexpr double MaxEffectiveCasterRad = 0.35;         // rad (~20 deg), [Tuned] effective pitch-coupled caster clamp
+    inline constexpr double WindActiveEpsMps = 1.0e-6;            // m/s, [Tuned] non-zero wind vector gate
+    inline constexpr double WindGateSpeedOnsetMps = 3.0;          // m/s, [Tuned] low-speed wind fade-in onset preventing standstill creep
+    inline constexpr double WindGateSpeedFullMps = 12.0;          // m/s, [Tuned] speed at full ambient wind coupling
+    inline constexpr double WindSoftKneeMps = 6.0;                // m/s, [Tuned] lossless pass-through ceiling (Clear 1.84 / LightRain 2.8-4.8 m/s)
+    inline constexpr double MaxPhysicsWindMps = 8.0;              // m/s (28.8 km/h), [Tuned] smooth soft-cap ceiling for HeavyRain 10.3 m/s gusts
+}
+
+// Physics 1.6 Wave 1A: Smoothly soft-caps ambient wind speed at MaxPhysicsWindMps (8.0 m/s)
+// while passing Clear (1.84 m/s) and LightRain (2.8-4.8 m/s) winds <= 6.0 m/s losslessly.
+inline FVector ClampPhysicsWindMps(const FVector& RawWindWorldMps)
+{
+    if (!FMath::IsFinite(RawWindWorldMps.X) || !FMath::IsFinite(RawWindWorldMps.Y) || !FMath::IsFinite(RawWindWorldMps.Z))
+    {
+        return FVector::ZeroVector;
+    }
+    const double Mag = RawWindWorldMps.Size();
+    if (Mag <= Constants::WindSoftKneeMps)
+    {
+        return RawWindWorldMps;
+    }
+    const double Headroom = FMath::Max(0.1, Constants::MaxPhysicsWindMps - Constants::WindSoftKneeMps);
+    const double EffMag = Constants::WindSoftKneeMps
+        + Headroom * FMath::Tanh((Mag - Constants::WindSoftKneeMps) / Headroom);
+    return RawWindWorldMps * (FMath::Min(EffMag, Constants::MaxPhysicsWindMps) / Mag);
 }
 
 // Physics 1.4 Pillar 2A: Pitch-coupled effective mechanical kingpin trail for GT3.
@@ -428,6 +454,9 @@ struct FControls
     TSharedPtr<const TourWetness::FTourWetnessSnapshot> WetnessSnapshot;
     // True ONLY when a legacy explicit wetness override is active with WetnessSnapshot == nullptr.
     bool bLegacyWetnessOverride=false;
+    // Physics 1.6 Wave 1A: Optional ambient air density & world wind vector (0-ULP sea-level still-air defaults).
+    double AeroAirDensityKgM3=TourUltra::FSpec::AirDensity;
+    FVector AeroWindWorldMps=FVector::ZeroVector;
 };
 
 // Precomputed full-travel 3D suspension kinematics LUT from TourSuspensionGeometry
@@ -449,6 +478,9 @@ struct FSuspensionLut
     double AntiSquatPctLut[4][Nodes]={};
     double TrailMLut[2][Nodes]={};
     double ScrubMLut[2][Nodes]={};
+    // Physics 1.6 Wave 1A: 17-node front kingpin Caster & KPI LUTs for steering camber gain.
+    double CasterRadLut[2][Nodes]={};
+    double KingpinInclRadLut[2][Nodes]={};
     explicit FSuspensionLut(const TourSuspension::FVehicleGeometry& Geom)
     {
         for (int32 I=0; I<4; ++I)
@@ -475,6 +507,8 @@ struct FSuspensionLut
                 {
                     TrailMLut[I][K]=SK.TrailM;
                     ScrubMLut[I][K]=SK.ScrubRadiusM;
+                    CasterRadLut[I][K]=SK.CasterRad;
+                    KingpinInclRadLut[I][K]=SK.KingpinInclRad;
                 }
             }
         }
@@ -514,6 +548,14 @@ struct FSuspensionLut
     double EvalScrubM(int32 I, double Travel) const
     {
         return LerpNode(ScrubMLut[FMath::Clamp(I, 0, 1)], Travel);
+    }
+    double EvalCasterRad(int32 I, double Travel) const
+    {
+        return LerpNode(CasterRadLut[FMath::Clamp(I, 0, 1)], Travel);
+    }
+    double EvalKingpinInclRad(int32 I, double Travel) const
+    {
+        return LerpNode(KingpinInclRadLut[FMath::Clamp(I, 0, 1)], Travel);
     }
 };
 inline const FSuspensionLut& GetSuspensionLut()
@@ -863,8 +905,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     Classify&& ClassifySurface,FootprintQuery&& QueryFootprint)
 {
     const double H=Dt/N;
-    const double Sin=FMath::Sin(FMath::DegreesToRadians(Input.Steer));
-    const double Cos=FMath::Cos(FMath::DegreesToRadians(Input.Steer));
+    const bool bDamageActiveAtStart=Vehicle && !Vehicle->bPhysicsCompat && Vehicle->DamageState.IsActive();
+    const double DamageSteerBiasDeg=bDamageActiveAtStart ? Vehicle->DamageState.SteerBiasDeg() : 0.;
+    const double EffectiveSteerDeg=(DamageSteerBiasDeg!=0.) ? (Input.Steer+DamageSteerBiasDeg) : Input.Steer;
+    const double Sin=FMath::Sin(FMath::DegreesToRadians(EffectiveSteerDeg));
+    const double Cos=FMath::Cos(FMath::DegreesToRadians(EffectiveSteerDeg));
     const bool bSteerActive=Vehicle && Vehicle->bSteeringActive;
     static const TourUltra::FVehicleProfile DefaultProfile;
     const TourUltra::FVehicleProfile& Prof=Vehicle ? Vehicle->Profile : DefaultProfile;
@@ -885,15 +930,15 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     SteerGeom.WheelbaseM=bGT3Profile ? WheelbaseM : Constants::CmToM*SU7Layout.Base();
     SteerGeom.TrackM=bGT3Profile ? 2.*Prof.HalfTrackM : Constants::HalfTrackCmToTrackM*SU7Layout.HalfTrack;
     SteerGeom.AckermannFactor=1.0;
-    const TourSteering::FAnglePair SteerPair=(bSteerActive&&FMath::Abs(Input.Steer)>Constants::SteerActiveEpsDeg) ?
-        TourSteering::Ackermann(FMath::DegreesToRadians(Input.Steer),SteerGeom) : TourSteering::FAnglePair{};
+    const TourSteering::FAnglePair SteerPair=(bSteerActive&&FMath::Abs(EffectiveSteerDeg)>Constants::SteerActiveEpsDeg) ?
+        TourSteering::Ackermann(FMath::DegreesToRadians(EffectiveSteerDeg),SteerGeom) : TourSteering::FAnglePair{};
     // Steering geometry is constant for the whole callback; hoist the
     // per-wheel direction trig out of the substep loop (only body yaw changes
     // the base forward vector, so the rotation sin/cos stay constant).
     double SL=0.,CL=1.,SR=0.,CR=1.;
-    if (bSteerActive && FMath::Abs(Input.Steer)>Constants::SteerActiveEpsDeg)
+    if (bSteerActive && FMath::Abs(EffectiveSteerDeg)>Constants::SteerActiveEpsDeg)
     {
-        const bool bRight=Input.Steer>=0.;
+        const bool bRight=EffectiveSteerDeg>=0.;
         const double LeftDeg=FMath::RadiansToDegrees(bRight ? SteerPair.OuterRad : SteerPair.InnerRad);
         const double RightDeg=FMath::RadiansToDegrees(bRight ? SteerPair.InnerRad : SteerPair.OuterRad);
         SL=FMath::Sin(FMath::DegreesToRadians(LeftDeg));
@@ -929,6 +974,22 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     Result.SlipTelemetry=TourSlip::FCarSlipTelemetrySnapshot{};
     for (int32 J=0; J<N; ++J)
     {
+        if (Vehicle && !Vehicle->bPhysicsCompat && Vehicle->DamageState.IsEnabled())
+        {
+            TourDamage::StepRecovery(Vehicle->DamageState, H);
+        }
+        const bool bDamageActive=Vehicle && !Vehicle->bPhysicsCompat && Vehicle->DamageState.IsActive();
+        const double CornerMaxLoadN=bUseGt3Susp ? SuspSpec.MaxLoadN : (TourVehicle::MaxLoadBase*MassRatio);
+        auto ApplyCornerDamperDamage=[&](int32 CornerIdx, TourVehicle::FCornerLoad& Corner)
+        {
+            if (!bDamageActive) return;
+            const double DampScale=Vehicle->DamageState.CornerDamperScale(CornerIdx);
+            if (DampScale!=1.)
+            {
+                Corner.Damper*=DampScale;
+                Corner.Load=FMath::Clamp(Corner.Spring+Corner.Damper+Corner.BumpStop,0.,CornerMaxLoadN);
+            }
+        };
         const double StepMassKg=bFuelStintActive ? Vehicle->FuelStint.EffectiveMassKg : BodyMass;
         const double StepFrontAxleM=bFuelStintActive ? Vehicle->FuelStint.EffectiveCgFromFrontM : Prof.FrontAxleM;
         const double StepRearAxleM=bFuelStintActive ? (WheelbaseM-StepFrontAxleM) : Prof.RearAxleM;
@@ -945,7 +1006,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         const FVector Back=Forward.GetSafeNormal2D();
         const FVector Front(Back.X*Cos-Back.Y*Sin,Back.X*Sin+Back.Y*Cos,0.);
         FVector FrontL=Front,FrontR=Front;
-        if (bSteerActive && FMath::Abs(Input.Steer)>Constants::SteerActiveEpsDeg)
+        if (bSteerActive && FMath::Abs(EffectiveSteerDeg)>Constants::SteerActiveEpsDeg)
         {
             FrontL=FVector(Back.X*CL-Back.Y*SL,Back.X*SL+Back.Y*CL,0.);
             FrontR=FVector(Back.X*CR-Back.Y*SR,Back.X*SR+Back.Y*CR,0.);
@@ -1032,9 +1093,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.Supported=Raw>=-TourVehicle::TravelLimit && Raw<NominalChassisOriginHeightM;
                         P.Travel=FMath::Clamp(Raw,-TourVehicle::TravelLimit,TourVehicle::TravelLimit);
                         SurfaceKind[I]=P.Supported ? Patch.CenterSurfaceKind : -1;
-                        const auto Corner=bUseGt3Susp
+                        auto Corner=bUseGt3Susp
                             ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,Vcomp,I<2)
                             : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
+                        ApplyCornerDamperDamage(I,Corner);
                         TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                         SpringAll[I]=P.Supported ? Corner.Spring : 0.;
                         DamperAll[I]=P.Supported ? Corner.Damper : 0.;
@@ -1174,9 +1236,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             // steady uphill/downhill motion on 3D slopes produces zero spurious
                             // damper force (exact match to -Speed.Z on flat ground where Navg=(0,0,1)).
                             const double VcompPatch = -(Speed | Navg) / FMath::Max(.5, Navg.Z);
-                            const auto Corner=bUseGt3Susp
+                            auto Corner=bUseGt3Susp
                                 ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,VcompPatch,I<2)
                                 : TourVehicle::CornerLoad(Static,P.Travel,VcompPatch,MassRatio);
+                            ApplyCornerDamperDamage(I,Corner);
                             TravelAll[I]=P.Travel; VcompAll[I]=VcompPatch;
                             SpringAll[I]=Corner.Spring; DamperAll[I]=Corner.Damper;
                             BumpAll[I]=Corner.BumpStop; LoadAll[I]=Corner.Load;
@@ -1217,9 +1280,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 P.Supported=Raw>=-TourVehicle::TravelLimit && Raw<NominalChassisOriginHeightM;
                 P.Travel=FMath::Clamp(Raw,-TourVehicle::TravelLimit,TourVehicle::TravelLimit);
                 SurfaceKind[I]=P.Supported ? ClassifySurface(P) : -1;
-                const auto Corner=bUseGt3Susp
+                auto Corner=bUseGt3Susp
                     ? TourVehicle::CornerLoadSpec(SuspSpec,Static,P.Travel,Vcomp,I<2)
                     : TourVehicle::CornerLoad(Static,P.Travel,Vcomp,MassRatio);
+                ApplyCornerDamperDamage(I,Corner);
                 TravelAll[I]=P.Travel; VcompAll[I]=Vcomp;
                 SpringAll[I]=P.Supported ? Corner.Spring : 0.;
                 DamperAll[I]=P.Supported ? Corner.Damper : 0.;
@@ -1267,9 +1331,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                             -TourVehicle::TravelLimit, TourVehicle::TravelLimit);
                         P.Travel = SinkTravel;
                         TravelAll[I] = SinkTravel;
-                        const auto Corner = bUseGt3Susp
+                        auto Corner = bUseGt3Susp
                             ? TourVehicle::CornerLoadSpec(SuspSpec, StaticAll[I], SinkTravel, VcompAll[I], I < 2)
                             : TourVehicle::CornerLoad(StaticAll[I], SinkTravel, VcompAll[I], MassRatio);
+                        ApplyCornerDamperDamage(I, Corner);
                         SpringAll[I] = Corner.Spring;
                         DamperAll[I] = Corner.Damper;
                         BumpAll[I] = Corner.BumpStop;
@@ -1307,9 +1372,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                         P.Travel=RoughTravel;
                         TravelAll[I]=RoughTravel;
                         VcompAll[I]=RoughVcomp;
-                        const auto Corner=bUseGt3Susp
+                        auto Corner=bUseGt3Susp
                             ? TourVehicle::CornerLoadSpec(SuspSpec,Static,RoughTravel,RoughVcomp,I<2)
                             : TourVehicle::CornerLoad(Static,RoughTravel,RoughVcomp,MassRatio);
+                        ApplyCornerDamperDamage(I,Corner);
                         SpringAll[I]=Corner.Spring;
                         DamperAll[I]=Corner.Damper;
                         BumpAll[I]=Corner.BumpStop;
@@ -1384,12 +1450,21 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 const double RefBodyZ=bHubGrounded ? MeshRoadZAll[I] : BodyZAll[I];
                 const double RefBodyVz=bHubGrounded ? MeshRoadVzAll[I] : BodyVzAll[I];
                 const double HubRelV=Vehicle->UnsprungVz[I]-RefBodyVz;
-                const double HubDamper=bUseGt3Susp
+                double HubDamper=bUseGt3Susp
                     ? TourVehicle::DamperForceSpec(SuspSpec,HubRelV,I<2)
                     : TourVehicle::DamperForceBase(HubRelV)*MassRatio;
-                const double HubTanC=bUseGt3Susp
+                double HubTanC=bUseGt3Susp
                     ? TourVehicle::DamperTangentSpec(SuspSpec,HubRelV,I<2)
                     : TourVehicle::DamperTangentBase(HubRelV,MassRatio);
+                if (bDamageActive)
+                {
+                    const double DampScale=Vehicle->DamageState.CornerDamperScale(I);
+                    if (DampScale!=1.)
+                    {
+                        HubDamper*=DampScale;
+                        HubTanC*=DampScale;
+                    }
+                }
                 const double PreTravel=FMath::Clamp(Vehicle->UnsprungZ[I]-BodyZAll[I],
                     -TourVehicle::TravelLimit,TourVehicle::TravelLimit);
                 const double WheelK=bUseGt3Susp
@@ -1415,9 +1490,10 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 VcompAll[I]=NewVcomp;
                 if (Samples[I].Supported)
                 {
-                    const auto Corner=bUseGt3Susp
+                    auto Corner=bUseGt3Susp
                         ? TourVehicle::CornerLoadSpec(SuspSpec,StaticAll[I],NewTravel,NewVcomp,I<2)
                         : TourVehicle::CornerLoad(StaticAll[I],NewTravel,NewVcomp,MassRatio);
+                    ApplyCornerDamperDamage(I,Corner);
                     const double EffectiveSpringLoadN=FMath::Max(StaticAll[I],Corner.Spring);
                     const double Gate=ComputeUnsprungContactGate(
                         Vehicle->UnsprungTireLoadN[I],Vehicle->UnsprungZ[I],RoadZAll[I],
@@ -1540,6 +1616,22 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 // right turn) tilts both wheel tops left (-Y), subtracting from the
                 // outer left wheel's static negative camber (+Y lean).
                 DynamicCamber+=BodyRollRad;
+                // Physics 1.6 Wave 1A: GT3 front-wheel steering Caster + KPI camber gain:
+                //   dGamma_steer = +sin(delta_i)*sin(Caster_eff,i) + SideSign_i*(1 - cos(delta_i))*sin(KPI_i)
+                // Exact 0 ULP when steering is zero and strictly bypassed on SU7 EV.
+                if (I<2 && FMath::Abs(EffectiveSteerDeg)>Constants::SteerActiveEpsDeg)
+                {
+                    const double SinDelta=bSteerActive ? ((I==0) ? SL : SR) : Sin;
+                    const double CosDelta=bSteerActive ? ((I==0) ? CL : CR) : Cos;
+                    const double RoadPitchRad=FMath::Asin(FMath::Clamp(Forward | RoadUp,
+                        -Constants::AeroPitchSinClamp,Constants::AeroPitchSinClamp));
+                    const double CasterEffRad=FMath::Clamp(
+                        SuspLut.EvalCasterRad(I,P.Travel)+RoadPitchRad,
+                        0.,Constants::MaxEffectiveCasterRad);
+                    const double KpiRad=SuspLut.EvalKingpinInclRad(I,P.Travel);
+                    DynamicCamber+=SinDelta*FMath::Sin(CasterEffRad)
+                        +SideSign*(1.-CosDelta)*FMath::Sin(KpiRad);
+                }
             }
             const double SlipFloor=(Vehicle&&!Vehicle->bPhysicsCompat) ? ActiveSlipFloorMps : TourVehicle::SlipRegularisation;
             const double Slip=FMath::Atan2(Long.X*At.Y-Long.Y*At.X,FMath::Max(FMath::Abs(U),SlipFloor))+DynamicToe;
@@ -1639,12 +1731,56 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             if (!Input.bStartHold) Vehicle->bStartHoldAnchorValid=false;
         }
         const bool bStartHoldActive=Vehicle && Input.bStartHold;
+        // Physics 1.6 Wave 1A: Propagate GT3 altitude ISA air density & soft-capped wind vector
+        // (gated to 0 during standing-start hold and < 3 m/s to prevent standstill creep; SU7 EV bypassed).
+        FVector EffWindWorldMps=FVector::ZeroVector;
+        if (bGT3Profile && Vehicle && !Vehicle->bPhysicsCompat)
+        {
+            if (FMath::IsFinite(Input.AeroAirDensityKgM3) && Input.AeroAirDensityKgM3>0.
+                && Input.AeroAirDensityKgM3!=TourUltra::FSpec::AirDensity)
+            {
+                Vehicle->AeroAirDensityKgM3=Input.AeroAirDensityKgM3;
+            }
+            if (!Input.AeroWindWorldMps.IsZero())
+            {
+                Vehicle->AeroWindWorldMps=Input.AeroWindWorldMps;
+            }
+            if (!bStartHoldActive)
+            {
+                const FVector RawWind=(!Input.AeroWindWorldMps.IsZero())
+                    ? Input.AeroWindWorldMps
+                    : Vehicle->AeroWindWorldMps;
+                if (!RawWind.IsZero() && FMath::IsFinite(RawWind.X) && FMath::IsFinite(RawWind.Y) && FMath::IsFinite(RawWind.Z))
+                {
+                    const double WindGate=FMath::SmoothStep(
+                        Constants::WindGateSpeedOnsetMps,Constants::WindGateSpeedFullMps,State.V.Size());
+                    if (WindGate>0.)
+                    {
+                        EffWindWorldMps=ClampPhysicsWindMps(RawWind)*WindGate;
+                    }
+                }
+            }
+        }
         auto& Power=Result.Power;
-        // True 3D airspeed |V| preserves full dynamic pressure q = 0.5*rho*|V|^2 on steep 3D
-        // slopes (e.g. Spa 18% Eau Rouge-Raidillon), while each wheel's ground speed remains
-        // projected onto the road-plane wheel rolling axis LongWheel[I].
-        const double AirSpeedMps=State.V.Size();
-        Power=TourUltra::Step(Result.Tires,AirSpeedMps,Input.Pedal,Input.Brake,Battery,Vehicle,H);
+        // True 3D ground speed |V| feeds drivetrain, ABS, assists & surface models;
+        // when ambient wind is active, relative airspeed |V - V_wind| is routed strictly to
+        // TourAero::Evaluate via Vehicle->AeroAirSpeedOverrideMps so ABS/TC/gearbox stay ground-referenced.
+        const double GroundSpeedMps=State.V.Size();
+        if (Vehicle)
+        {
+            if (!EffWindWorldMps.IsZero() && Vehicle->bAeroGT)
+            {
+                const TourAero::FRelativeAirflow RelFlow=TourAero::ComputeRelativeAirflow(
+                    State.V,Forward,Right,EffWindWorldMps);
+                Vehicle->AeroAirSpeedOverrideMps=RelFlow.AirSpeedMps;
+                Vehicle->AeroYawRad=RelFlow.YawRad;
+            }
+            else
+            {
+                Vehicle->AeroAirSpeedOverrideMps=-1.;
+            }
+        }
+        Power=TourUltra::Step(Result.Tires,GroundSpeedMps,Input.Pedal,Input.Brake,Battery,Vehicle,H);
         if (Vehicle)
         {
             Vehicle->AssistDownforceN=Power.DownN;
@@ -1715,10 +1851,11 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         FForceLedger Step;
         if (Vehicle&&Vehicle->bAeroGT)
         {
-            // Per-wheel GT downforce shares, side force, 3D aerodynamic drag along -V/|V|,
+            // Per-wheel GT downforce shares, side force, 3D aerodynamic drag along -(V - V_wind)/|V - V_wind|,
             // and road-normal yaw moment along RoadUp (eliminates spurious roll torque on 3D grades).
             Step.AeroSide=Right*Power.AeroSideN;
-            Step.AeroDrag=-State.V.GetSafeNormal()*Power.DragN;
+            const FVector RelAirVel=EffWindWorldMps.IsZero() ? State.V : (State.V-EffWindWorldMps);
+            Step.AeroDrag=-RelAirVel.GetSafeNormal()*Power.DragN;
             Force=Step.AeroSide+Step.AeroDrag;
             Step.TorqueAero=RoadUp*Power.AeroYawMomentNm;
             Torque=Step.TorqueAero;
@@ -1975,6 +2112,15 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     -GravelSteerPlowMaxRimNm,GravelSteerPlowMaxRimNm);
                 RimTorqueNm=FMath::Clamp(RimTorqueNm+BermRimNm,
                     -EpsParams.ServoTorqueLimitNm,EpsParams.ServoTorqueLimitNm);
+            }
+            if (bDamageActive)
+            {
+                const double DmgPullNm=Vehicle->DamageState.SteerTorqueBiasNm(State.V.Size2D());
+                if (DmgPullNm!=0.)
+                {
+                    RimTorqueNm=FMath::Clamp(RimTorqueNm+DmgPullNm,
+                        -EpsParams.ServoTorqueLimitNm,EpsParams.ServoTorqueLimitNm);
+                }
             }
             Power.SteeringWheelTorqueNm=RimTorqueNm;
             Power.FfbNormalized=FMath::Clamp(RimTorqueNm/FMath::Max(Constants::FfbPeakTorqueFloorNm,EpsParams.FfbPeakTorqueNm),-1.,1.);

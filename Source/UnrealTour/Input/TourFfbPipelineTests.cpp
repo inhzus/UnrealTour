@@ -72,17 +72,20 @@ public:
         {
             FTourFfbSnapshot Snap{};
             Snap.TimestampS = static_cast<double>(K) * 0.001;
-            Snap.SteeringWheelTorqueNm = static_cast<double>(K) * 0.25;
-            Snap.FfbPeakTorqueNm = TourFfbConstants::DefaultFfbPeakTorqueNm;
-            Snap.KerbImpulseNm = -static_cast<double>(K) * 0.125;
-            Snap.AbsPulseNm = static_cast<double>(K) * 0.0625;
-            Snap.SpeedMps = 10.0 + static_cast<double>(K) * 0.01;
+            Snap.SteeringWheelTorqueNm = static_cast<float>(K) * 0.25f;
+            Snap.FfbPeakTorqueNm = static_cast<float>(TourFfbConstants::DefaultFfbPeakTorqueNm);
+            Snap.KerbImpulseNm = -static_cast<float>(K) * 0.125f;
+            Snap.SurfaceTextureNm = static_cast<float>((K % 17) - 8) * 0.25f;
+            Snap.WheelModalNm = static_cast<float>((K % 13) - 6) * 0.25f;
+            Snap.AbsPulseNm = static_cast<float>(K) * 0.0625f;
+            Snap.SpeedMps = 10.0f + static_cast<float>(K) * 0.01f;
             Snap.Gain = 1.0f;
             Snap.Damping = 0.15f;
+            Snap.RoadDetailGain = 1.0f;
             Snap.CollisionTorqueNm = static_cast<float>((K % 21) - 10) * 0.5f;
             Snap.bActive = static_cast<uint8>(K & 1);
             Snap.bInvert = static_cast<uint8>((K >> 1) & 1);
-            Snap.Reserved = static_cast<uint16>(K & 0xFFFF);
+            Snap.Flags = static_cast<uint16>(K & 0xFFFF);
             Channel->Publish(Snap);
         }
         bDone.store(true, std::memory_order_release);
@@ -149,12 +152,15 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
 
         FTourFfbSnapshot First{};
         First.TimestampS = 1.25;
-        First.SteeringWheelTorqueNm = 7.5;
-        First.KerbImpulseNm = -2.0;
-        First.AbsPulseNm = 1.25;
-        First.SpeedMps = 55.0;
+        First.SteeringWheelTorqueNm = 7.5f;
+        First.KerbImpulseNm = -2.0f;
+        First.SurfaceTextureNm = 1.5f;
+        First.WheelModalNm = -1.75f;
+        First.AbsPulseNm = 1.25f;
+        First.SpeedMps = 55.0f;
         First.Gain = 1.1f;
         First.Damping = 0.2f;
+        First.RoadDetailGain = 1.25f;
         First.CollisionTorqueNm = -4.25f;
         First.bActive = 1;
         First.bInvert = 1;
@@ -163,16 +169,19 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
         TestTrue(TEXT("Published seqlock ReadLatest succeeds"), Channel->ReadLatest(Out));
         TestEqual(TEXT("Sequence advances by 2 per publish"), Channel->GetSequence(), 2ull);
         TestEqual(TEXT("Round-trip TimestampS matches"), Out.TimestampS, 1.25, 1e-12);
-        TestEqual(TEXT("Round-trip SteeringWheelTorqueNm matches"), Out.SteeringWheelTorqueNm, 7.5, 1e-12);
-        TestEqual(TEXT("Round-trip KerbImpulseNm matches"), Out.KerbImpulseNm, -2.0, 1e-12);
-        TestEqual(TEXT("Round-trip AbsPulseNm matches"), Out.AbsPulseNm, 1.25, 1e-12);
+        TestEqual(TEXT("Round-trip SteeringWheelTorqueNm matches"), static_cast<double>(Out.SteeringWheelTorqueNm), 7.5, 1e-6);
+        TestEqual(TEXT("Round-trip KerbImpulseNm matches"), static_cast<double>(Out.KerbImpulseNm), -2.0, 1e-6);
+        TestEqual(TEXT("Round-trip SurfaceTextureNm matches"), static_cast<double>(Out.SurfaceTextureNm), 1.5, 1e-6);
+        TestEqual(TEXT("Round-trip WheelModalNm matches"), static_cast<double>(Out.WheelModalNm), -1.75, 1e-6);
+        TestEqual(TEXT("Round-trip AbsPulseNm matches"), static_cast<double>(Out.AbsPulseNm), 1.25, 1e-6);
+        TestEqual(TEXT("Round-trip RoadDetailGain matches"), static_cast<double>(Out.RoadDetailGain), 1.25, 1e-6);
         TestEqual(TEXT("Round-trip CollisionTorqueNm matches"), static_cast<double>(Out.CollisionTorqueNm), -4.25, 1e-6);
         TestEqual(TEXT("Round-trip bInvert matches"), Out.bInvert, static_cast<uint8>(1));
 
         Channel->Reset();
         TestTrue(TEXT("Reset publishes a consistent zero snapshot"), Channel->ReadLatest(Out));
         TestEqual(TEXT("Reset clears bActive to 0"), Out.bActive, static_cast<uint8>(0));
-        TestEqual(TEXT("Reset clears SteeringWheelTorqueNm to 0"), Out.SteeringWheelTorqueNm, 0.0, 1e-12);
+        TestEqual(TEXT("Reset clears SteeringWheelTorqueNm to 0"), static_cast<double>(Out.SteeringWheelTorqueNm), 0.0, 1e-6);
 
         // Concurrent 2-thread stress: 100,000 publishes while reader validates all correlated fields.
         TSharedRef<FTourFfbChannel> StressChan = MakeShared<FTourFfbChannel>();
@@ -196,14 +205,16 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
                 const bool bConsistent =
                     K >= 1 && K <= TotalPublishes
                     && FMath::Abs(Sample.TimestampS - static_cast<double>(K) * 0.001) < 1e-9
-                    && FMath::Abs(Sample.SteeringWheelTorqueNm - static_cast<double>(K) * 0.25) < 1e-9
-                    && FMath::Abs(Sample.KerbImpulseNm - (-static_cast<double>(K) * 0.125)) < 1e-9
-                    && FMath::Abs(Sample.AbsPulseNm - static_cast<double>(K) * 0.0625) < 1e-9
-                    && FMath::Abs(Sample.SpeedMps - (10.0 + static_cast<double>(K) * 0.01)) < 1e-9
-                    && FMath::Abs(static_cast<double>(Sample.CollisionTorqueNm) - static_cast<double>((K % 21) - 10) * 0.5) < 1e-6
+                    && FMath::Abs(static_cast<double>(Sample.SteeringWheelTorqueNm) - static_cast<double>(K) * 0.25) < 1e-3
+                    && FMath::Abs(static_cast<double>(Sample.KerbImpulseNm) - (-static_cast<double>(K) * 0.125)) < 1e-3
+                    && FMath::Abs(static_cast<double>(Sample.SurfaceTextureNm) - static_cast<double>((K % 17) - 8) * 0.25) < 1e-5
+                    && FMath::Abs(static_cast<double>(Sample.WheelModalNm) - static_cast<double>((K % 13) - 6) * 0.25) < 1e-5
+                    && FMath::Abs(static_cast<double>(Sample.AbsPulseNm) - static_cast<double>(K) * 0.0625) < 1e-3
+                    && FMath::Abs(static_cast<double>(Sample.SpeedMps) - (10.0 + static_cast<double>(K) * 0.01)) < 1e-3
+                    && FMath::Abs(static_cast<double>(Sample.CollisionTorqueNm) - static_cast<double>((K % 21) - 10) * 0.5) < 1e-5
                     && Sample.bActive == static_cast<uint8>(K & 1)
                     && Sample.bInvert == static_cast<uint8>((K >> 1) & 1)
-                    && Sample.Reserved == static_cast<uint16>(K & 0xFFFF);
+                    && Sample.Flags == static_cast<uint16>(K & 0xFFFF);
                 if (!bConsistent)
                 {
                     ++TornReads;
@@ -289,19 +300,19 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
 
         // High gain (1.50) boosts linear torque and clamps peaks to [-1, +1].
         FTourFfbSnapshot HighGain = Snap;
-        HighGain.SteeringWheelTorqueNm = 7.2; // 0.40 base
+        HighGain.SteeringWheelTorqueNm = 7.2f; // 0.40 base
         HighGain.Gain = 1.50f;
         TestEqual(TEXT("Gain=1.50 boosts 0.40 linear force to 0.60"),
-            EvaluateWheelFfbCommand(HighGain, 10.0, 0.0, Cfg, WatchdogScale), 0.60, 1e-9);
-        HighGain.SteeringWheelTorqueNm = 100.0;
+            EvaluateWheelFfbCommand(HighGain, 10.0, 0.0, Cfg, WatchdogScale), 0.60, 1e-6);
+        HighGain.SteeringWheelTorqueNm = 100.0f;
         TestEqual(TEXT("Extreme high-gain spike clamps cleanly to +1.0"),
             EvaluateWheelFfbCommand(HighGain, 10.0, 0.0, Cfg, WatchdogScale), 1.0, 1e-9);
 
         // Local velocity damping sign proof: opposes wheel angular velocity.
         FTourFfbSnapshot DampSnap{};
         DampSnap.TimestampS = 10.0;
-        DampSnap.SteeringWheelTorqueNm = 0.0;
-        DampSnap.FfbPeakTorqueNm = 18.0;
+        DampSnap.SteeringWheelTorqueNm = 0.0f;
+        DampSnap.FfbPeakTorqueNm = 18.0f;
         DampSnap.Gain = 1.0f;
         DampSnap.Damping = 0.30f;
         DampSnap.bActive = 1;
@@ -315,18 +326,59 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
         // Kerb micro-impulse exponential decay (tau = 12 ms) and ABS pulse overlay.
         FTourFfbSnapshot OverlaySnap{};
         OverlaySnap.TimestampS = 20.0;
-        OverlaySnap.SteeringWheelTorqueNm = 0.0;
-        OverlaySnap.FfbPeakTorqueNm = 18.0;
-        OverlaySnap.KerbImpulseNm = 9.0; // 0.50 at t=0
-        OverlaySnap.AbsPulseNm = 1.8;    // 0.10 constant during snapshot
+        OverlaySnap.SteeringWheelTorqueNm = 0.0f;
+        OverlaySnap.FfbPeakTorqueNm = 18.0f;
+        OverlaySnap.KerbImpulseNm = 9.0f; // 0.50 at t=0
+        OverlaySnap.AbsPulseNm = 1.8f;    // 0.10 constant during snapshot
         OverlaySnap.Gain = 1.0f;
         OverlaySnap.Damping = 0.0f;
         OverlaySnap.bActive = 1;
         const double CmdAt0 = EvaluateWheelFfbCommand(OverlaySnap, 20.000, 0.0, Cfg, WatchdogScale);
         const double CmdAtTau = EvaluateWheelFfbCommand(OverlaySnap, 20.012, 0.0, Cfg, WatchdogScale);
-        TestEqual(TEXT("Kerb + ABS overlay at Age=0 is 0.50 + 0.10 = 0.60"), CmdAt0, 0.60, 1e-9);
+        TestEqual(TEXT("Kerb + ABS overlay at Age=0 is 0.50 + 0.10 = 0.60"), CmdAt0, 0.60, 1e-6);
         TestEqual(TEXT("Kerb overlay decays by 1/e at Age=12 ms while ABS remains"),
             CmdAtTau, 0.50 * FMath::Exp(-1.0) + 0.10, 1e-6);
+
+        // Physics 1.6 5-channel decoupling proof: SurfaceTextureNm & WheelModalNm do NOT
+        // suffer 12 ms KerbDecay, and RoadDetailGain scales Kerb + SurfaceTexture ONLY.
+        {
+            FTourFfbSnapshot Decoupled{};
+            Decoupled.TimestampS = 30.0;
+            Decoupled.FfbPeakTorqueNm = 18.0f;
+            Decoupled.SteeringWheelTorqueNm = 3.6f; // 0.20
+            Decoupled.KerbImpulseNm = 1.8f;         // 0.10 (12 ms decay, RoadDetail scaled)
+            Decoupled.SurfaceTextureNm = 1.8f;      // 0.10 (no 12 ms decay, RoadDetail scaled)
+            Decoupled.WheelModalNm = 1.8f;          // 0.10 (no 12 ms decay, NOT RoadDetail scaled)
+            Decoupled.AbsPulseNm = 0.9f;            // 0.05 (no 12 ms decay, NOT RoadDetail scaled)
+            Decoupled.CollisionTorqueNm = 1.8f;     // 0.10 (55 ms decay, NOT RoadDetail scaled)
+            Decoupled.Gain = 1.0f;
+            Decoupled.Damping = 0.0f;
+            Decoupled.RoadDetailGain = 1.0f;
+            Decoupled.bActive = 1;
+
+            const double At0 = EvaluateWheelFfbCommand(Decoupled, 30.000, 0.0, Cfg, WatchdogScale);
+            const double At12ms = EvaluateWheelFfbCommand(Decoupled, 30.012, 0.0, Cfg, WatchdogScale);
+            const double ExpAt0 = (3.6 + 1.8 + 1.8 + 1.8 + 0.9 + 1.8) / 18.0; // 0.65 (linear < 0.85)
+            const double ExpAt12ms = (3.6 + 1.8 + 1.8 * FMath::Exp(-1.0) + 1.8 + 0.9 + 1.8 * FMath::Exp(-0.012 / 0.055)) / 18.0;
+            TestEqual(TEXT("5-channel decoupled sum at t=0 matches exact linear superposition (0.65)"),
+                At0, ExpAt0, 1e-6);
+            TestEqual(TEXT("At t=12ms only Kerb decays by 1/e and Collision by exp(-12/55); SurfaceTexture & WheelModal hold steady"),
+                At12ms, ExpAt12ms, 1e-6);
+
+            // RoadDetailGain = 0 mutes Kerb + SurfaceTexture while preserving Steering, WheelModal, ABS & Collision.
+            Decoupled.RoadDetailGain = 0.0f;
+            const double At0NoRoad = EvaluateWheelFfbCommand(Decoupled, 30.000, 0.0, Cfg, WatchdogScale);
+            const double ExpNoRoad = (3.6 + 1.8 + 0.9 + 1.8) / 18.0; // 0.45
+            TestEqual(TEXT("RoadDetailGain=0 mutes Kerb + SurfaceTexture only while keeping physical WheelModal/Steer/ABS/Collision"),
+                At0NoRoad, ExpNoRoad, 1e-6);
+
+            // RoadDetailGain = 1.5 boosts Kerb + SurfaceTexture only.
+            Decoupled.RoadDetailGain = 1.5f;
+            const double At0Boost = EvaluateWheelFfbCommand(Decoupled, 30.000, 0.0, Cfg, WatchdogScale);
+            const double ExpBoost = (3.6 + 1.8 + 1.5 * (1.8 + 1.8) + 0.9 + 1.8) / 18.0; // 0.75
+            TestEqual(TEXT("RoadDetailGain=1.5 boosts Kerb + SurfaceTexture cleanly to 0.75"),
+                At0Boost, ExpBoost, 1e-6);
+        }
 
         // Inactive & NaN sanitization proof.
         FTourFfbSnapshot InactiveSnap = Snap;
@@ -336,9 +388,12 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
         TestEqual(TEXT("bActive=0 zeroes watchdog scale"), WatchdogScale, 0.0, 1e-12);
 
         FTourFfbSnapshot NanSnap = Snap;
-        NanSnap.SteeringWheelTorqueNm = std::numeric_limits<double>::quiet_NaN();
-        NanSnap.KerbImpulseNm = std::numeric_limits<double>::infinity();
+        NanSnap.SteeringWheelTorqueNm = std::numeric_limits<float>::quiet_NaN();
+        NanSnap.KerbImpulseNm = std::numeric_limits<float>::infinity();
+        NanSnap.SurfaceTextureNm = std::numeric_limits<float>::quiet_NaN();
+        NanSnap.WheelModalNm = -std::numeric_limits<float>::infinity();
         NanSnap.Gain = std::numeric_limits<float>::quiet_NaN();
+        NanSnap.RoadDetailGain = std::numeric_limits<float>::quiet_NaN();
         const double CmdNan = EvaluateWheelFfbCommand(NanSnap, 10.0, std::numeric_limits<double>::quiet_NaN(), Cfg, WatchdogScale);
         TestTrue(TEXT("NaN/Inf snapshot produces finite clamped output"),
             FMath::IsFinite(CmdNan) && FMath::Abs(CmdNan) <= 1.0);
@@ -349,22 +404,22 @@ bool FTourStep11BFfbPipelineTest::RunTest(const FString&)
         FTourFfbWorkerConfig Cfg;
         FTourFfbSnapshot Snap{};
         Snap.TimestampS = 100.0;
-        Snap.SteeringWheelTorqueNm = 10.8; // 0.60 normalized
-        Snap.FfbPeakTorqueNm = 18.0;
+        Snap.SteeringWheelTorqueNm = 10.8f; // 0.60 normalized
+        Snap.FfbPeakTorqueNm = 18.0f;
         Snap.Gain = 1.0f;
         Snap.Damping = 0.0f;
         Snap.bActive = 1;
 
         double Scale = 0.0;
         const double F49 = EvaluateWheelFfbCommand(Snap, 100.049, 0.0, Cfg, Scale);
-        TestEqual(TEXT("At 49 ms age (<50 ms) torque stays at full 0.60"), F49, 0.60, 1e-9);
+        TestEqual(TEXT("At 49 ms age (<50 ms) torque stays at full 0.60"), F49, 0.60, 1e-6);
         TestEqual(TEXT("At 49 ms age watchdog scale is 1.0"), Scale, 1.0, 1e-9);
 
         const double F50 = EvaluateWheelFfbCommand(Snap, 100.050, 0.0, Cfg, Scale);
-        TestEqual(TEXT("At exact 50 ms boundary torque is still 0.60"), F50, 0.60, 1e-9);
+        TestEqual(TEXT("At exact 50 ms boundary torque is still 0.60"), F50, 0.60, 1e-6);
 
         const double F125 = EvaluateWheelFfbCommand(Snap, 100.125, 0.0, Cfg, Scale);
-        TestEqual(TEXT("At 125 ms age (halfway through 150 ms decay) torque ramps to 0.30"), F125, 0.30, 1e-9);
+        TestEqual(TEXT("At 125 ms age (halfway through 150 ms decay) torque ramps to 0.30"), F125, 0.30, 1e-6);
         TestEqual(TEXT("At 125 ms age watchdog scale is 0.50"), Scale, 0.50, 1e-9);
 
         const double F200 = EvaluateWheelFfbCommand(Snap, 100.200, 0.0, Cfg, Scale);

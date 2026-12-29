@@ -1638,8 +1638,10 @@ void FVehicleEnvelope::UseGT3(double GripScale, const TourUltra::FVehicleState& 
     AeroDraftFrontDownforceLoss = Gt3Aero.DraftingFrontDownforceLoss > 0.0 ? Gt3Aero.DraftingFrontDownforceLoss : Gt3Aero.DraftingDownforceLoss;
     AeroDraftRearDownforceLoss = Gt3Aero.DraftingRearDownforceLoss > 0.0 ? Gt3Aero.DraftingRearDownforceLoss : Gt3Aero.DraftingDownforceLoss;
     AeroDraftNetDownforceLoss = FrontAeroBalance * AeroDraftFrontDownforceLoss + (1.0 - FrontAeroBalance) * AeroDraftRearDownforceLoss;
-    BaseClA = Gt3Aero.DownArea;
-    BaseCdA = Gt3Aero.EffectiveStraightCdA();
+    const double AirDensityScale = (FMath::IsFinite(State.AeroAirDensityKgM3) && State.AeroAirDensityKgM3 > 0.0)
+        ? (State.AeroAirDensityKgM3 / TourUltra::FSpec::AirDensity) : 1.0;
+    BaseClA = Gt3Aero.DownArea * AirDensityScale;
+    BaseCdA = Gt3Aero.EffectiveStraightCdA() * AirDensityScale;
     BrakeDeltaClA = 0.; // Fixed GT3 wing (no airbrake)
     BrakeDeltaCdA = 0.;
     FullBrakeDeltaClA = 0.;

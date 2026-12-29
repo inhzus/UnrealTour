@@ -133,7 +133,7 @@ double EvaluateWheelFfbCommand(const FTourFfbSnapshot& Snap, double NowS,
 
     const double PeakNm = FMath::Max(
         TourWheelConstants::MinPeakTorqueNm,
-        FiniteOr(Snap.FfbPeakTorqueNm, TourFfbConstants::DefaultFfbPeakTorqueNm));
+        FiniteOr(static_cast<double>(Snap.FfbPeakTorqueNm), TourFfbConstants::DefaultFfbPeakTorqueNm));
 
     const double KerbTauS = FiniteOr(Cfg.KerbDecayTauS, TourWheelConstants::KerbDecayTauS);
     const double KerbDecay = (KerbTauS > 1e-6) ? FMath::Exp(-AgeS / KerbTauS) : 1.0;
@@ -145,11 +145,21 @@ double EvaluateWheelFfbCommand(const FTourFfbSnapshot& Snap, double NowS,
         -TourWheelConstants::CollisionTorqueMaxNm,
         TourWheelConstants::CollisionTorqueMaxNm);
 
-    const double SteeringTorqueNm = FiniteOr(Snap.SteeringWheelTorqueNm, 0.0);
-    const double KerbTorqueNm = FiniteOr(Snap.KerbImpulseNm, 0.0) * KerbDecay;
-    const double AbsTorqueNm = FiniteOr(Snap.AbsPulseNm, 0.0);
+    const double RoadDetailGain = FMath::Clamp(
+        FiniteOr(static_cast<double>(Snap.RoadDetailGain), static_cast<double>(TourFfbConstants::DefaultFfbRoadDetailGain)),
+        0.0,
+        TourWheelConstants::MaxFfbRoadDetailGain);
+
+    const double SteeringTorqueNm = FiniteOr(static_cast<double>(Snap.SteeringWheelTorqueNm), 0.0);
+    const double KerbTorqueNm = FiniteOr(static_cast<double>(Snap.KerbImpulseNm), 0.0) * KerbDecay;
+    const double SurfaceTextureNm = FiniteOr(static_cast<double>(Snap.SurfaceTextureNm), 0.0);
+    const double WheelModalNm = FiniteOr(static_cast<double>(Snap.WheelModalNm), 0.0);
+    const double AbsTorqueNm = FiniteOr(static_cast<double>(Snap.AbsPulseNm), 0.0);
     const double CollisionTorqueNm = RawCollisionNm * CollisionDecay;
-    const double BaseNorm = (SteeringTorqueNm + KerbTorqueNm + AbsTorqueNm + CollisionTorqueNm) / PeakNm;
+    const double TotalTorqueNm = SteeringTorqueNm + WheelModalNm
+        + RoadDetailGain * (KerbTorqueNm + SurfaceTextureNm)
+        + AbsTorqueNm + CollisionTorqueNm;
+    const double BaseNorm = TotalTorqueNm / PeakNm;
 
     const double Damping = FMath::Clamp(
         FiniteOr(static_cast<double>(Snap.Damping), 0.0),

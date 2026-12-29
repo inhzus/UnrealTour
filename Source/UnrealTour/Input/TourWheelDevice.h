@@ -43,6 +43,8 @@ namespace TourWheelConstants
     inline constexpr double MaxFfbGain = 1.5; // dimensionless
     // [Tuned] Local velocity damper upper clamp matching TourSettings::FfbDamping (100%).
     inline constexpr double MaxFfbDamping = 1.0; // dimensionless
+    // [Tuned] Road-detail channel gain upper clamp matching TourSettings::FfbRoadDetail (150%).
+    inline constexpr double MaxFfbRoadDetailGain = 1.5; // dimensionless
     // [Tuned] Safety floor on FfbPeakTorqueNm preventing division-by-zero on bad inputs.
     inline constexpr double MinPeakTorqueNm = 1.0; // N*m
 

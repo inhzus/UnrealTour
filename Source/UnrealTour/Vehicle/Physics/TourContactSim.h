@@ -33,7 +33,10 @@ namespace TourContactSim
     inline constexpr double FfbGravelSpeedOnsetMps = 2.0;    // m/s (7.2 km/h), gravel chatter speed gate onset
     inline constexpr double FfbGravelSpeedFullMps = 22.0;    // m/s (79.2 km/h), gravel chatter full amplitude speed
     inline constexpr double FfbGravelAsymTugMaxNm = 1.15;    // N*m, asymmetric L/R gravel plowing pull into rim torque
-    inline constexpr double FfbSurfaceImpulseMaxNm = 3.50;   // N*m, combined kerb + gravel surface kickback clamp
+    inline constexpr double FfbSurfaceImpulseMaxNm = 3.50;   // N*m, legacy combined surface clamp reference
+    // [Tuned] Physics 1.6 decoupled 5-channel clamps (Channel B continuous surface texture & Channel C physical wheel modal/flatspot).
+    inline constexpr double FfbSurfaceTextureMaxNm = 2.40;   // N*m, Channel B soft-clamp (Gravel + Wet puddle texture)
+    inline constexpr double FfbWheelModalMaxNm = 3.00;       // N*m, Channel C soft-clamp (Unsprung modal + Flatspot 1x harmonic)
     // [Tuned] Subtle bounded ABS-off front-tire braking lockup scrub chatter on 960 Hz DirectInput8 FFB (RFC Item 198 Sec. 4.2).
     inline constexpr double FfbFrontLockupOnset = 0.25;      // dimensionless, front LockupIntensity onset threshold
     inline constexpr double FfbFrontLockupMaxNm = 0.55;      // N*m, peak front-lockup scrub chatter rim torque
@@ -186,12 +189,14 @@ struct FTourContactSim
 
     TSharedPtr<const FTourTiles> GetTiles() const { return Tiles; }
     TSharedRef<FTourFfbChannel> GetFfbChannel() const { return FfbChannel; }
-    void SetFfbConfig(bool bInActive, float InGain, float InDamping, bool bInInvert)
+    void SetFfbConfig(bool bInActive, float InGain, float InDamping, bool bInInvert,
+        float InRoadDetailGain = TourFfbConstants::DefaultFfbRoadDetailGain)
     {
         bFfbActive = bInActive;
         FfbGain = InGain;
         FfbDamping = InDamping;
         bFfbInvert = bInInvert;
+        FfbRoadDetailGain = InRoadDetailGain;
     }
     void Stop();
     bool Begin(bool Active,int32 Edge,const TourContact::FControls& Controls);
@@ -226,6 +231,7 @@ private:
     bool bFfbActive=false;
     float FfbGain=TourFfbConstants::DefaultFfbGain;
     float FfbDamping=TourFfbConstants::DefaultFfbDamping;
+    float FfbRoadDetailGain=TourFfbConstants::DefaultFfbRoadDetailGain;
     bool bFfbInvert=false;
 };
 

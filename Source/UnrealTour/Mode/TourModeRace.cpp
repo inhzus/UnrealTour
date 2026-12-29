@@ -8,6 +8,7 @@
 #include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourVehicleRegistry.h"
+#include "../Vehicle/Physics/TourAero.h"
 #include "../Vehicle/Physics/TourContactSim.h"
 #include "../Vehicle/Physics/TourSteering.h"
 #include "Camera/PlayerCameraManager.h"
@@ -205,12 +206,15 @@ void ATourDriver::InitParticipantCar(const TourRace::FGridSlotSpec& Slot,
     Powertrain = {};
     Battery = {};
     ApplyPhysicsSettings(false);
+    TireState.DamageState.SetMode(static_cast<TourDamage::EDamageMode>(Settings.DamageMode));
     if (bGT3)
     {
         const auto& ActiveDesc = IsValid(Circuit)
             ? Circuit->GetDescriptor()
             : TourTrackRegistry::ById(ActiveTrackId());
         TireState.ApplyCircuitAeroAndBrakeDuct(ActiveDesc.DefaultAeroTrim, ActiveDesc.DefaultBrakeDuctOpening);
+        TireState.AeroAirDensityKgM3 = TourAero::ComputeIsaAirDensityKgM3(
+            ActiveDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC);
     }
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
     if (bUltra) Chassis->SetLinearDamping(0.f);
@@ -1559,9 +1563,33 @@ void ATourDriver::TickParticipantCar(float Dt)
             TireState.Gear, TireState.Profile.WheelRadiusM, TireState.Profile.FinalDrive,
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bShiftActive)
         : 0;
+    TireState.DamageState.SetMode(static_cast<TourDamage::EDamageMode>(Settings.DamageMode));
+    const TourTrackRegistry::FTourTrackDescriptor& PartTrackDesc = IsValid(Circuit)
+        ? Circuit->GetDescriptor()
+        : TourTrackRegistry::ById(ActiveTrackId());
+    const double PartAirDensityKgM3 = bGT3
+        ? TourAero::ComputeIsaAirDensityKgM3(PartTrackDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC)
+        : TourUltra::FSpec::AirDensity;
+    FVector PartWindWorldMps = FVector::ZeroVector;
+    if (bGT3)
+    {
+        if (const UWorld* WxWorld = GetWorld())
+        {
+            if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+                PartWindWorldMps = FVector(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y), 0.0);
+            }
+        }
+        TireState.AeroAirDensityKgM3 = PartAirDensityKgM3;
+        TireState.AeroWindWorldMps = PartWindWorldMps;
+    }
+
     TourContact::FControls ParticipantControls{Pedal, Brake, Steer, GripScale, Wetness, AiRecoveryShift};
     ParticipantControls.WetnessSnapshot = bPartWetSnapActive ? PartWetSnap : nullptr;
     ParticipantControls.bLegacyWetnessOverride = bPartLegacyWetFallback;
+    ParticipantControls.AeroAirDensityKgM3 = PartAirDensityKgM3;
+    ParticipantControls.AeroWindWorldMps = bGT3 ? PartWindWorldMps : FVector::ZeroVector;
     auto ApplyAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })

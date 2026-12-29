@@ -550,8 +550,23 @@ void ATourDriver::UpdateCarInstruments(float Dt, const FVector& Forward, const F
         Snap.PressureKPa = PressureKPa;
         Snap.Wear = bThermalOn ? FMath::Clamp(W.Wear, 0., 1.) : 0.;
         Snap.bWearActive = false;
-        Snap.bDamaged = false;
+        Snap.bDamaged = TireState.DamageState.IsEnabled()
+            && (TireState.DamageState.CornerSusp[I] >= TourDamage::Constants::HudCornerWarnThreshold);
         Snap.bValid = Snap.bThermalValid && FMath::IsFinite(Snap.PressureKPa) && Snap.PressureKPa > 0.;
+    }
+    {
+        const TourDamage::FState& Dmg = TireState.DamageState;
+        FTourDamageTelemetry& OutDmg = Instruments.Damage;
+        OutDmg.Mode = Dmg.Mode;
+        OutDmg.FrontAero = float(Dmg.FrontAero);
+        OutDmg.RearAero = float(Dmg.RearAero);
+        for (int32 I = 0; I < 4; ++I)
+        {
+            OutDmg.CornerSusp[I] = float(Dmg.CornerSusp[I]);
+        }
+        OutDmg.SteerBiasDeg = float(Dmg.SteerBiasDeg());
+        OutDmg.bAnyDamaged = Dmg.HasHudWarning();
+        OutDmg.bRecovering = (Dmg.bRecovering != 0);
     }
 
     if (SafeDt > 0. && SafeDt <= 0.25)
@@ -1438,7 +1453,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         const bool bFfbActive = !bParticipantCar && Live && !bMenu && !IsSettingsOpen() && !IsPauseMenuOpen() &&
             !GIsAutomationTesting && !FApp::IsUnattended() && FApp::CanEverRender() && FApp::HasFocus() &&
             EffectiveFfbGain > TourHaptics::Defaults::MinActiveGain;
-        ContactSim->SetFfbConfig(bFfbActive, EffectiveFfbGain, float(Settings.FfbDamping), Settings.bFfbInvert);
+        ContactSim->SetFfbConfig(bFfbActive, EffectiveFfbGain, float(Settings.FfbDamping),
+            Settings.bFfbInvert, float(Settings.FfbRoadDetail));
     }
     // Symmetric Human Car 0 Aero Parity (Item 327 Wave 2): compute exact aerodynamic wake via the
     // same FTourAISpatialField::ComputeMaxWakeDraft path as AI Car 1..7 when !bAutoDrive.
@@ -1476,9 +1492,48 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
             TireState.Gear, TireState.Profile.WheelRadiusM, TireState.Profile.FinalDrive,
             TireState.Profile.GearRatios, 6, TireState.Profile.RedlineRpm, bPrimaryShiftActive)
         : 0;
+    const TourSettings::ETourDamageMode PrimarySessionDmgMode =
+        (bParticipantCar || IsSpectatorSession()) && Settings.DamageMode == TourSettings::ETourDamageMode::Realistic
+        ? TourSettings::ETourDamageMode::Light
+        : Settings.DamageMode;
+    TireState.DamageState.SetMode(bStraight
+        ? TourDamage::EDamageMode::Off
+        : static_cast<TourDamage::EDamageMode>(PrimarySessionDmgMode));
+
+    const TourTrackRegistry::FTourTrackDescriptor& PrimaryTrackDesc = TourTrackRegistry::ById(ActiveTrackId());
+    const double LiveAirDensityKgM3 = (bGT3 && !bStraight)
+        ? TourAero::ComputeIsaAirDensityKgM3(PrimaryTrackDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC)
+        : TourUltra::FSpec::AirDensity;
+    FVector LiveWindWorldMps = FVector::ZeroVector;
+    float LiveWindGustAlpha = 0.f;
+    if (!bStraight && !bStraightTest)
+    {
+        if (const UWorld* WxWorld = GetWorld())
+        {
+            if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+            {
+                const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+                LiveWindWorldMps = FVector(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y), 0.0);
+                LiveWindGustAlpha = FMath::Clamp(WxVis.WindGustAlpha, 0.f, 1.f);
+            }
+        }
+    }
+    Instruments.Weather.WindWorldMps = FVector2f(float(LiveWindWorldMps.X), float(LiveWindWorldMps.Y));
+    Instruments.Weather.WindSpeedMps = Instruments.Weather.WindWorldMps.Size();
+    Instruments.Weather.WindGustAlpha = LiveWindGustAlpha;
+    Instruments.Weather.AirDensityKgM3 = float(LiveAirDensityKgM3);
+    Instruments.Weather.AltitudeM = float(PrimaryTrackDesc.AltitudeM);
+    if (bGT3 && !bStraight)
+    {
+        TireState.AeroAirDensityKgM3 = LiveAirDensityKgM3;
+        TireState.AeroWindWorldMps = LiveWindWorldMps;
+    }
+
     TourContact::FControls PrimaryControls{Pedal, Brake, Steer, GripScale, Wetness, ManualShift};
     PrimaryControls.WetnessSnapshot = bLiveWetSnap ? ActiveWetSnap : nullptr;
     PrimaryControls.bLegacyWetnessOverride = bLegacyWetFallback;
+    PrimaryControls.AeroAirDensityKgM3 = LiveAirDensityKgM3;
+    PrimaryControls.AeroWindWorldMps = (bGT3 && !bStraight) ? LiveWindWorldMps : FVector::ZeroVector;
     auto ApplyPrimaryAI2Controls = [](auto& Controls, double Draft, int32 AdvShift, bool bHold)
     {
         if constexpr (requires { Controls.AeroDraft; })
@@ -1691,6 +1746,8 @@ void ATourDriver::StepPrimaryVehicleDrive(APlayerController* PC, float Dt, bool 
         {
             TourBrakePlanner::FBrakeEnvelope CueEnv = TourBrakePlanner::FBrakeEnvelope::GT3Race();
             CueEnv.MassKg = BodyKg;
+            CueEnv.AirDensity = (bGT3 && FMath::IsFinite(TireState.AeroAirDensityKgM3) && TireState.AeroAirDensityKgM3 > 0.)
+                ? TireState.AeroAirDensityKgM3 : TourUltra::FSpec::AirDensity;
             CueEnv.LoadRefN = TireState.Compound.LoadRefN;
             CueEnv.FrontLoadRefN = TireState.FrontLoadRefN;
             CueEnv.RearLoadRefN = TireState.RearLoadRefN;

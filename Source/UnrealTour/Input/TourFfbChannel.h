@@ -24,6 +24,10 @@ namespace TourFfbConstants
     // (dimensionless, UI range [0.0, 1.0]) to tame direct-drive oscillation.
     inline constexpr float DefaultFfbDamping = 0.15f; // dimensionless
 
+    // [Tuned] Physics 1.6 default road-detail gain scaling KerbImpulseNm + SurfaceTextureNm
+    // without attenuating physical SteeringWheelTorqueNm or WheelModalNm (UI range [0.0, 1.5]).
+    inline constexpr float DefaultFfbRoadDetailGain = 1.0f; // dimensionless
+
     // [Tuned] Wait-free bounded retry limit on consumer ReadLatest before
     // falling back to the previously read snapshot (dimensionless count).
     inline constexpr int32 SeqlockMaxRetries = 8; // retries
@@ -40,18 +44,22 @@ namespace TourFfbConstants
 
 struct alignas(TourFfbConstants::CacheLineBytes) FTourFfbSnapshot
 {
-    double TimestampS = 0.0;                                           // s, FPlatformTime::Seconds() when published
-    double SteeringWheelTorqueNm = 0.0;                                // N*m, signed rim torque (+ = right)
-    double FfbPeakTorqueNm = TourFfbConstants::DefaultFfbPeakTorqueNm; // N*m, full-scale reference torque
-    double KerbImpulseNm = 0.0;                                        // N*m, signed transient kerb kickback
-    double AbsPulseNm = 0.0;                                           // N*m, signed ABS hydraulic pulse overlay
-    double SpeedMps = 0.0;                                             // m/s, vehicle ground speed
-    float Gain = TourFfbConstants::DefaultFfbGain;                     // dimensionless [0.0, 1.5]
-    float Damping = TourFfbConstants::DefaultFfbDamping;               // dimensionless [0.0, 1.0]
-    float CollisionTorqueNm = 0.0f;                                    // N*m, signed safety-clamped collision rim shock (+ = right, tau=55 ms)
-    uint8 bActive = 0;                                                 // 0 = paused/menu/unfocused -> force 0
-    uint8 bInvert = 0;                                                 // 1 = invert constant-force polarity
-    uint16 Reserved = 0;                                               // explicit alignment padding (zero hidden padding bytes)
+    double TimestampS = 0.0;                                                         // [0..7]   s, FPlatformTime::Seconds() when published
+    float SteeringWheelTorqueNm = 0.0f;                                              // [8..11]  N*m, main physical tie-rod rim torque (+ = right)
+    float FfbPeakTorqueNm = static_cast<float>(TourFfbConstants::DefaultFfbPeakTorqueNm); // [12..15] N*m, per-car full-scale reference torque
+    float KerbImpulseNm = 0.0f;                                                      // [16..19] N*m, Channel A: discrete kerb strike (tau = 12 ms)
+    float SurfaceTextureNm = 0.0f;                                                   // [20..23] N*m, Channel B: continuous gravel + wet texture (no 12 ms decay)
+    float WheelModalNm = 0.0f;                                                       // [24..27] N*m, Channel C: unsprung modal + flatspot 1x harmonic (no 12 ms decay)
+    float AbsPulseNm = 0.0f;                                                         // [28..31] N*m, Channel D: ABS / lockup pulse overlay (no 12 ms decay)
+    float CollisionTorqueNm = 0.0f;                                                  // [32..35] N*m, Channel E: collision rim shock (tau = 55 ms)
+    float SpeedMps = 0.0f;                                                           // [36..39] m/s, vehicle ground speed metadata
+    float Gain = TourFfbConstants::DefaultFfbGain;                                   // [40..43] dimensionless [0.0, 1.5] master gain
+    float Damping = TourFfbConstants::DefaultFfbDamping;                             // [44..47] dimensionless [0.0, 1.0] local 400 Hz damper
+    float RoadDetailGain = TourFfbConstants::DefaultFfbRoadDetailGain;               // [48..51] dimensionless [0.0, 1.5] scales Kerb + SurfaceTexture
+    float ReservedFloat[2] = { 0.0f, 0.0f };                                         // [52..59] explicit reserved floats (zero hidden padding)
+    uint8 bActive = 0;                                                               // [60]     0 = paused/menu/unfocused -> force 0
+    uint8 bInvert = 0;                                                               // [61]     1 = invert constant-force polarity
+    uint16 Flags = 0;                                                                // [62..63] extension bitflags (zero hidden padding)
 };
 
 static_assert(std::is_trivially_copyable_v<FTourFfbSnapshot>,

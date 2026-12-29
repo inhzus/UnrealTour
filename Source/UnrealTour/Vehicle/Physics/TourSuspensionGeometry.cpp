@@ -278,7 +278,7 @@ struct FStaticData
     double TieInnerY=0.,TieInnerZ=0.,TieInnerX=0.;
     double TieOuterX=0.,TieOuterY=0.,TieOuterZ=0.,TieLen=0.;
     FV2 SideLowerInner,SideLowerOuter,SideUpperInner,SideUpperOuter;
-    double CasterRad=0.,ScrubRadiusM=0.,TrailM=0.;
+    double CasterRad=0.,KingpinInclRad=0.,ScrubRadiusM=0.,TrailM=0.;
     double TrackHalfM=Constants::CmToM*SU7Layout.HalfTrack;
     FHardpoints H;
 };
@@ -306,10 +306,11 @@ FStaticData BuildStatic(const FHardpoints& H)
     S.SideLowerOuter=XZ(H.LowerOuter);
     S.SideUpperInner=XZ((H.UpperInnerFront+H.UpperInnerRear)*.5);
     S.SideUpperOuter=XZ(H.UpperOuter);
-    // Caster: kingpin axis projected on the X-Z side view (positive = upper
-    // ball joint behind the lower ball joint).
+    // Caster & KPI: kingpin axis projected on X-Z side view (positive = upper ball joint
+    // behind lower) and Y-Z front view (positive = upper ball joint inboard -Y of lower).
     const FVector Kingpin=H.UpperOuter-H.LowerOuter;
     S.CasterRad=FMath::Atan2(-Kingpin.X,FMath::Max(GeomDenomEps,Kingpin.Z));
+    S.KingpinInclRad=FMath::Atan2(-Kingpin.Y,FMath::Max(GeomDenomEps,Kingpin.Z));
     // Scrub radius and mechanical trail from the kingpin-ground intersection.
     const double GroundZ=H.WheelCenter.Z-H.TireRadiusM;
     const double T=(GroundZ-H.LowerOuter.Z)/FMath::Max(GeomDenomEps,Kingpin.Z);
@@ -450,6 +451,7 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
     if (T == 0.)
     {
         K.CasterRad = S.CasterRad;
+        K.KingpinInclRad = S.KingpinInclRad;
         K.ScrubRadiusM = S.ScrubRadiusM;
         K.TrailM = S.TrailM;
     }
@@ -464,6 +466,7 @@ FKinematics FCornerGeometry::AtTravel(double TravelM) const
         WheelCentreDyn3 = FVector(H.WheelCenter.X + (BL3.X - H.LowerOuter.X), Pose.W.Y, Pose.W.Z);
         const FVector Kingpin3 = BU3 - BL3;
         K.CasterRad = FMath::Atan2(-Kingpin3.X, FMath::Max(GeomDenomEps, Kingpin3.Z));
+        K.KingpinInclRad = FMath::Atan2(-Kingpin3.Y, FMath::Max(GeomDenomEps, Kingpin3.Z));
         const double KingpinGroundT = (GroundZ - BL3.Z) / FMath::Max(GeomDenomEps, Kingpin3.Z);
         const FVector GroundPoint3 = BL3 + Kingpin3 * KingpinGroundT;
         K.ScrubRadiusM = Pose.W.Y - GroundPoint3.Y;

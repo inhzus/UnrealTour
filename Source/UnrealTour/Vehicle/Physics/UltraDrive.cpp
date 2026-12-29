@@ -416,7 +416,9 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         // Fixed-wing GT3 race aero: per-vehicle + circuit trim aero map & coupled brake duct drag dispatch (no airbrake).
         const TourAero::FAeroMap GT3Map=TourAero::FAeroMap::ForVehicle(Prof,VS.AeroTrimPackage,VS.BrakeDuctOpening);
         TourAero::FAeroState AS;
-        AS.SpeedMps=SpeedMps;
+        AS.SpeedMps=(!VS.bPhysicsCompat && FMath::IsFinite(VS.AeroAirSpeedOverrideMps) && VS.AeroAirSpeedOverrideMps>=0.)
+            ? VS.AeroAirSpeedOverrideMps
+            : SpeedMps;
         AS.RideHeightFrontM=VS.AeroRideHeightFrontM;
         AS.RideHeightRearM=VS.AeroRideHeightRearM;
         AS.PitchRad=VS.AeroPitchRad;
@@ -429,6 +431,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
             && VS.AeroAirDensityKgM3 > 0. && VS.AeroAirDensityKgM3 != FSpec::AirDensity)
         {
             AS.AirDensityOverrideKgM3=VS.AeroAirDensityKgM3;
+        }
+        if (!VS.bPhysicsCompat && VS.DamageState.IsActive())
+        {
+            AS.DamageFrontDownforceScale=VS.DamageState.FrontDownforceScale();
+            AS.DamageRearDownforceScale=VS.DamageState.RearDownforceScale();
+            AS.DamageDragScale=VS.DamageState.AeroDragScale();
         }
         const TourAero::FAeroOutput Aero=TourAero::Evaluate(AS,GT3Map);
         Out.DragN=Aero.DragN;
@@ -464,6 +472,18 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         Out.AeroBrakeDeploy=Aero.Deploy;
         Out.AeroBrakeExtraDownN=Aero.ExtraDownN;
         Out.AeroBrakeExtraDragN=Aero.ExtraDragN;
+        if (!VS.bPhysicsCompat && VS.DamageState.IsActive())
+        {
+            const double FrontDfScale=VS.DamageState.FrontDownforceScale();
+            const double RearDfScale=VS.DamageState.RearDownforceScale();
+            const double DragScale=VS.DamageState.AeroDragScale();
+            Out.AeroWheelDownN[0]*=FrontDfScale;
+            Out.AeroWheelDownN[1]*=FrontDfScale;
+            Out.AeroWheelDownN[2]*=RearDfScale;
+            Out.AeroWheelDownN[3]*=RearDfScale;
+            Out.DownN=Out.AeroWheelDownN[0]+Out.AeroWheelDownN[1]+Out.AeroWheelDownN[2]+Out.AeroWheelDownN[3];
+            Out.DragN*=DragScale;
+        }
     }
     else if (VS.bAeroGT)
     {
@@ -486,6 +506,12 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
         AS.YawRateRadS=VS.AssistYawRateRad;
         AS.DraftFactor=VS.AeroDraft;
         AS.CoolantTempC=VS.AeroCoolantTempC;
+        if (!VS.bPhysicsCompat && VS.DamageState.IsActive())
+        {
+            AS.DamageFrontDownforceScale=VS.DamageState.FrontDownforceScale();
+            AS.DamageRearDownforceScale=VS.DamageState.RearDownforceScale();
+            AS.DamageDragScale=VS.DamageState.AeroDragScale();
+        }
         const TourAero::FAeroOutput Aero=TourAero::Evaluate(AS,GTMap);
         Out.DragN=Aero.DragN;
         Out.DownN=Aero.DownforceN;
@@ -1140,6 +1166,11 @@ FOutput Step(const FContact (&C)[4],double SpeedMps,double Pedal,double Brake,FB
                 ? (TP.SurfaceRolling[0]*(1.+SimConstants::WetFullCompoundRollGain*WheelWetness[I]))
                 : SurfOut.Rolling[I])
             : (VS.bSurfaceActive ? TourTire::SurfaceRollingResistance(Sur,WheelWetness[I],TP) : FSpec::Crr);
+        if (!VS.bPhysicsCompat && VS.DamageState.IsActive())
+        {
+            const double RollDmgScale=VS.DamageState.CornerRollingScale(I);
+            if (RollDmgScale!=1.) CrrAll[I]*=RollDmgScale;
+        }
     }
     // Stage 5 braking stack: one TourBrakes::Step per substep for all four
     // wheels (pedal curve, bias, pressure lag, fade, ABS and handbrake/ESC

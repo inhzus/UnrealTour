@@ -79,6 +79,7 @@ namespace TourSuspension
         double CamberRad=0.;
         double ToeRad=0.; // rad, positive = geometric toe-in (front of right wheel rotates inboard -Y)
         double CasterRad=0.;
+        double KingpinInclRad=0.; // rad, positive = upper ball joint inboard (-Y) of lower ball joint
         double ScrubRadiusM=0., TrailM=0.;
         double MotionRatio=1., WheelRateScale=1.;
         double TrackChangeM=0.;

@@ -11,6 +11,7 @@
 #include "TourBrakeGrip.h"
 #include "TourBrakeSurface.h"
 #include "TourWheelModal.h"
+#include "TourDamage.h"
 
 // Production Ultra envelope, SI unless suffixed. Evidence and priors in Docs/UltraRuntime.md.
 // Pure calculations. No dependency on route, driver, game mode or test options.
@@ -1376,6 +1377,10 @@ namespace TourUltra
         // Physics 1.4 Pillar 1B: Optional ambient air density & world wind vector (defaults = ISA sea-level still air -> 0-ULP).
         double AeroAirDensityKgM3=FSpec::AirDensity;
         FVector AeroWindWorldMps=FVector::ZeroVector;
+        // Physics 1.6 Wave 1A: Relative airspeed override (m/s) fed ONLY to TourAero::Evaluate
+        // so ground-speed consumers (ABS, TC/ESC, BrakeSurface, Gearbox) never see wind-shifted speed.
+        // Negative sentinel (< 0) preserves exact 0-ULP SpeedMps pass-through.
+        double AeroAirSpeedOverrideMps=-1.;
         // Step 7: previous-substep axle longitudinal force for wishbone anti-dive/anti-squat.
         double LastAxleFxFrontN=0., LastAxleFxRearN=0.;
         TourAssists::FConfig AssistConfig;
@@ -1470,6 +1475,9 @@ namespace TourUltra
         double EffectiveTreadDepthMm[4]={0.,0.,0.,0.};
         bool bFlatspotLoadPerturbation=true;
         TourWheelModal::FState WheelModalState;
+        // Physics 1.6 Wave 1A: Lightweight tiered mechanical/aero collision damage state
+        // (default Mode == Off for exact 0-ULP parity on all existing pure unit tests & SU7 hash).
+        TourDamage::FState DamageState;
         // Read-only accessor returning current effective worn tread depth (mm) for Corner in [0..3].
         double GetEffectiveTreadDepthMm(int32 Corner) const
         {
@@ -1573,6 +1581,7 @@ namespace TourUltra
             }
             bFlatspotLoadPerturbation=true;
             WheelModalState.Reset();
+            DamageState.Reset(TourDamage::EDamageMode::Off);
             for (int32 I=0; I<4; ++I)
             {
                 WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
@@ -1593,6 +1602,7 @@ namespace TourUltra
             BrakeDuctOpening=-1.;
             AeroAirDensityKgM3=FSpec::AirDensity;
             AeroWindWorldMps=FVector::ZeroVector;
+            AeroAirSpeedOverrideMps=-1.;
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig::ProductionGT();
             AssistConfig.bUseWheelSlipSensor=true;
@@ -1863,6 +1873,7 @@ namespace TourUltra
             AeroRollRad=0.;
             AeroYawRad=0.;
             AeroDraft=0.;
+            AeroAirSpeedOverrideMps=-1.;
             LastAxleFxFrontN=0.;
             LastAxleFxRearN=0.;
             AssistState.Reset();
@@ -1937,6 +1948,8 @@ namespace TourUltra
                 AssistBrakeDeltaNm[I]=0.;
             }
             WheelModalState.Reset();
+            // Physics 1.6 Wave 1A: Intentionally preserve DamageState across track recovery
+            // so RecoverPlayerToTrack never auto-repairs Realistic damage.
         }
         // Physics 1.3 Pillar 1: Apply circuit-specific FIA GT3 aero trim package and coupled
         // brake cooling duct opening (strictly no-op on SU7 Ultra EV for 0-ULP isolation).
@@ -1999,6 +2012,7 @@ namespace TourUltra
             }
             bFlatspotLoadPerturbation=false;
             WheelModalState.Reset();
+            DamageState.Reset(TourDamage::EDamageMode::Off);
             for (int32 I=0; I<4; ++I)
             {
                 WheelOmega[I]=0.; WheelSlipMeasured[I]=0.; WheelSlideScale[I]=1.;
@@ -2019,6 +2033,7 @@ namespace TourUltra
             BrakeDuctOpening=-1.;
             AeroAirDensityKgM3=FSpec::AirDensity;
             AeroWindWorldMps=FVector::ZeroVector;
+            AeroAirSpeedOverrideMps=-1.;
             bElasticDriveline=false;
             bGearReflectedInertia=false;
             DrivelineTorsion.Reset();

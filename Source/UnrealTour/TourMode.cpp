@@ -4,10 +4,12 @@
 #include "Menu/TourMenuStage.h"
 #include "Menu/TourMenuUI.h"
 #include "Rendering/TourLookDev.h"
+#include "Rendering/TourWeatherSubsystem.h"
 #include "Track/CircuitCollisions.h"
 #include "Track/TourTrack.h"
 #include "Vehicle/TourCarBody.h"
 #include "Vehicle/TourVehicleRegistry.h"
+#include "Vehicle/Physics/TourAero.h"
 #include "Vehicle/Physics/TourCollisionModel.h"
 #include "Vehicle/Physics/TourContactSim.h"
 #include "Camera/CameraComponent.h"
@@ -363,6 +365,20 @@ void ATourDriver::UpdateInstrumentsWeatherSnapshot()
     Wx.bCompoundMismatch =
         (Wx.ActiveCompound == ETourTireCompound::Slick && (Tier == ETourTrackWetnessTier::Wet || Tier == ETourTrackWetnessTier::Soaked))
         || (Wx.ActiveCompound == ETourTireCompound::Wet && Tier == ETourTrackWetnessTier::Dry && !Wx.bDynamicActive);
+    const TourTrackRegistry::FTourTrackDescriptor& TrackDesc = TourTrackRegistry::ById(ActiveTrackId());
+    Wx.AltitudeM = float(TrackDesc.AltitudeM);
+    Wx.AirDensityKgM3 = float(TourAero::ComputeIsaAirDensityKgM3(
+        TrackDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC));
+    if (const UWorld* WxWorld = GetWorld())
+    {
+        if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+            Wx.WindWorldMps = FVector2f(WxVis.WindVelocityMps.X, WxVis.WindVelocityMps.Y);
+            Wx.WindSpeedMps = Wx.WindWorldMps.Size();
+            Wx.WindGustAlpha = FMath::Clamp(WxVis.WindGustAlpha, 0.f, 1.f);
+        }
+    }
     Wx.bValid = true;
 }
 
@@ -699,9 +715,19 @@ void ATourDriver::InitDrive()
     ConfigureChassisCollider(CarSpec);
     Powertrain = {};
     ApplyRuntimeSettings(true, nullptr);
+    if (!bStraight)
+    {
+        const TourSettings::ETourDamageMode SessionDmgMode =
+            (bParticipantCar || IsSpectatorSession()) && Settings.DamageMode == TourSettings::ETourDamageMode::Realistic
+            ? TourSettings::ETourDamageMode::Light
+            : Settings.DamageMode;
+        TireState.DamageState.SetMode(static_cast<TourDamage::EDamageMode>(SessionDmgMode));
+    }
     if (bGT3 && !bStraight)
     {
         TireState.ApplyCircuitAeroAndBrakeDuct(ActiveDesc.DefaultAeroTrim, ActiveDesc.DefaultBrakeDuctOpening);
+        TireState.AeroAirDensityKgM3 = TourAero::ComputeIsaAirDensityKgM3(
+            ActiveDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC);
     }
     ApplyActiveAtmosphere();
     Chassis->SetMassOverrideInKg(NAME_None, bUltra ? TireState.Profile.MassKg : TourModeInternal::LegacyCarMassKg);
@@ -1002,10 +1028,20 @@ void ATourDriver::ReturnToGrid()
     Battery = {};
     Powertrain = {};
     ApplyPhysicsSettings(false);
+    if (!bStraight)
+    {
+        const TourSettings::ETourDamageMode SessionDmgMode =
+            (bParticipantCar || IsSpectatorSession()) && Settings.DamageMode == TourSettings::ETourDamageMode::Realistic
+            ? TourSettings::ETourDamageMode::Light
+            : Settings.DamageMode;
+        TireState.DamageState.SetMode(static_cast<TourDamage::EDamageMode>(SessionDmgMode));
+    }
     if (bGT3 && !bStraight)
     {
         const auto& ActiveDesc = TourTrackRegistry::ById(ActiveTrackId());
         TireState.ApplyCircuitAeroAndBrakeDuct(ActiveDesc.DefaultAeroTrim, ActiveDesc.DefaultBrakeDuctOpening);
+        TireState.AeroAirDensityKgM3 = TourAero::ComputeIsaAirDensityKgM3(
+            ActiveDesc.AltitudeM, TourAero::AtmosphereConstants::SeaLevelTempC);
     }
     AutoBrakeAidPedal = 0.;
     AutoBrakeAssistState = {};

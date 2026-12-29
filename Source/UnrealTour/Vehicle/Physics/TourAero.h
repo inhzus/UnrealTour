@@ -379,6 +379,10 @@ struct FAeroState
     double CoolantTempC = Defaults::StateCoolantTempC;
     // Physics 1.4 Pillar 1B: Optional air-density override (kg/m^3); <= 0 uses Map.AirDensity (0-ULP).
     double AirDensityOverrideKgM3 = 0.;
+    // Physics 1.6 Wave 1A: Optional collision-damage aero multipliers (default 1.0 -> exact 0-ULP bypass).
+    double DamageFrontDownforceScale = 1.;
+    double DamageRearDownforceScale = 1.;
+    double DamageDragScale = 1.;
 };
 
 // Physics 1.4 Pillar 1B: Atmospheric air-density & ambient world-frame wind vector environment.

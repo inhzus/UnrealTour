@@ -1549,6 +1549,7 @@ struct FCarInput
     TSharedPtr<FTourFfbChannel> FfbChannel;
     float FfbGain = TourFfbConstants::DefaultFfbGain;
     float FfbDamping = TourFfbConstants::DefaultFfbDamping;
+    float FfbRoadDetailGain = TourFfbConstants::DefaultFfbRoadDetailGain;
     bool bFfbActive = false;
     bool bFfbInvert = false;
     void Reset()
@@ -1955,29 +1956,38 @@ class FTourContactBatchCallback final
                         const ETourVehicleId FfbVehicleId = State.Vehicle.Profile.bGT3()
                             ? State.Vehicle.Profile.VehicleId
                             : ETourVehicleId::Su7Ultra;
-                        Snap.FfbPeakTorqueNm = TourSteering::FEpsParams::ForVehicle(FfbVehicleId).FfbPeakTorqueNm;
+                        Snap.FfbPeakTorqueNm = static_cast<float>(TourSteering::FEpsParams::ForVehicle(FfbVehicleId).FfbPeakTorqueNm);
                         Snap.Gain = In.FfbGain;
                         Snap.Damping = In.FfbDamping;
+                        Snap.RoadDetailGain = In.FfbRoadDetailGain;
                         Snap.bActive = In.bFfbActive ? 1 : 0;
                         Snap.bInvert = In.bFfbInvert ? 1 : 0;
                         if (In.bFfbActive)
                         {
-                            Snap.SteeringWheelTorqueNm = Step.Power.SteeringWheelTorqueNm;
-                            Snap.SpeedMps = BodyStep.V.Size2D();
+                            const double SpeedMps = BodyStep.V.Size2D();
+                            Snap.SteeringWheelTorqueNm = static_cast<float>(Step.Power.SteeringWheelTorqueNm);
+                            Snap.SpeedMps = static_cast<float>(SpeedMps);
                             Snap.CollisionTorqueNm = static_cast<float>(State.FfbCollisionTorqueNm);
                             const double KerbDiffM = Step.Patch[1].HeightRangeM - Step.Patch[0].HeightRangeM;
                             const double KerbNm = FMath::Clamp(KerbDiffM * TourContactSim::FfbKerbImpulseNmPerM,
                                 -TourContactSim::FfbKerbImpulseMaxNm, TourContactSim::FfbKerbImpulseMaxNm);
                             const double GravelNm = TourContactSim::ComputeFfbGravelChatterNm(
-                                Step.Patch[0].GravelFraction, Step.Patch[1].GravelFraction, Snap.SpeedMps, NowS);
+                                Step.Patch[0].GravelFraction, Step.Patch[1].GravelFraction, SpeedMps, NowS);
                             const double WetNm = TourContactSim::ComputeFfbWetChatterNm(
-                                Step.Power.Wheel[0].WaterDepthMm, Step.Power.Wheel[1].WaterDepthMm, Snap.SpeedMps, NowS);
+                                Step.Power.Wheel[0].WaterDepthMm, Step.Power.Wheel[1].WaterDepthMm, SpeedMps, NowS);
                             const double ModalNm = State.Vehicle.WheelModalState.LastModalFfbNm;
                             const double FlatspotNm = State.Vehicle.WheelModalState.LastFlatspotFfbNm;
-                            Snap.KerbImpulseNm = (GravelNm != 0.0 || WetNm != 0.0 || ModalNm != 0.0 || FlatspotNm != 0.0)
-                                ? FMath::Clamp(KerbNm + GravelNm + WetNm + ModalNm + FlatspotNm,
-                                    -TourContactSim::FfbSurfaceImpulseMaxNm, TourContactSim::FfbSurfaceImpulseMaxNm)
-                                : KerbNm;
+                            // Physics 1.6 Wave 1A: 5 decoupled channels inside 64B cache line:
+                            //   A: KerbImpulseNm (discrete kerb strike, tau = 12 ms)
+                            //   B: SurfaceTextureNm (gravel + wet puddle texture, no 12 ms decay)
+                            //   C: WheelModalNm (unsprung wheel-hop modal + flatspot 1x, no 12 ms decay)
+                            //   D: AbsPulseNm (ABS / front lockup scrub, no 12 ms decay)
+                            //   E: CollisionTorqueNm (collision rim shock, tau = 55 ms)
+                            Snap.KerbImpulseNm = static_cast<float>(KerbNm);
+                            Snap.SurfaceTextureNm = static_cast<float>(FMath::Clamp(GravelNm + WetNm,
+                                -TourContactSim::FfbSurfaceTextureMaxNm, TourContactSim::FfbSurfaceTextureMaxNm));
+                            Snap.WheelModalNm = static_cast<float>(FMath::Clamp(ModalNm + FlatspotNm,
+                                -TourContactSim::FfbWheelModalMaxNm, TourContactSim::FfbWheelModalMaxNm));
                             if (Step.Power.bBrakeAbsActive)
                             {
                                 const double Duty = FMath::Clamp(TourContactSimInternal::Constants::QuarterMeanWeight *
@@ -1985,14 +1995,14 @@ class FTourContactBatchCallback final
                                     Step.Power.Wheel[1].BrakeAbsDuty + Step.Power.Wheel[2].BrakeAbsDuty +
                                     Step.Power.Wheel[3].BrakeAbsDuty), TourContactSimInternal::Constants::FfbAbsMinDutyClamp, 1.);
                                 const double Hz = TourContactSim::FfbAbsBaseHz + TourContactSim::FfbAbsSpanHz * Duty;
-                                Snap.AbsPulseNm = TourContactSim::FfbAbsPulseMaxNm * Duty * FMath::Sin(NowS * 2. * UE_DOUBLE_PI * Hz);
+                                Snap.AbsPulseNm = static_cast<float>(TourContactSim::FfbAbsPulseMaxNm * Duty * FMath::Sin(NowS * 2. * UE_DOUBLE_PI * Hz));
                             }
                             else if (Step.SlipTelemetry.bValid)
                             {
-                                Snap.AbsPulseNm = TourContactSim::ComputeFfbFrontLockupChatterNm(
+                                Snap.AbsPulseNm = static_cast<float>(TourContactSim::ComputeFfbFrontLockupChatterNm(
                                     Step.SlipTelemetry.Wheel[0].LockupIntensity,
                                     Step.SlipTelemetry.Wheel[1].LockupIntensity,
-                                    false, NowS);
+                                    false, NowS));
                             }
                         }
                         In.FfbChannel->Publish(Snap);
@@ -2416,6 +2426,7 @@ class FTourContactBatchCallback final
 
             // Wave 1B: Trigger transient post-impact structural hysteresis damping strictly on impact DeltaV > 0.6 m/s.
             // Wave 2A: Consume FTourCollisionEvent read-only to inject signed CollisionTorqueNm into the 400 Hz FFB channel.
+            // Physics 1.6 Wave 1A: Accumulate tiered mechanical/aero collision damage on Chaos PT (0-ops when Off).
             if (CarStates.IsValidIndex(WorkJobs[JobIdx].StateIdx))
             {
                 FCarSimState& CarState = CarStates[WorkJobs[JobIdx].StateIdx];
@@ -2428,6 +2439,21 @@ class FTourContactBatchCallback final
                     CarState.LastFfbSnap.TimestampS = FPlatformTime::Seconds();
                     CarState.LastFfbSnap.CollisionTorqueNm = static_cast<float>(CarState.FfbCollisionTorqueNm);
                     WorkJobs[JobIdx].Input->FfbChannel->Publish(CarState.LastFfbSnap);
+                }
+                if (CarState.Vehicle.DamageState.IsEnabled())
+                {
+                    TourDamage::FConfig DmgCfg;
+                    const TourUltra::FVehicleProfile& DmgProf = CarState.Vehicle.Profile;
+                    DmgCfg.HalfLengthM = FMath::Max(TourDamage::Constants::MinHalfLengthM,
+                        0.5 * (DmgProf.FrontAxleM + DmgProf.RearAxleM) + 0.90);
+                    DmgCfg.HalfWidthM = FMath::Max(TourDamage::Constants::MinHalfWidthM,
+                        DmgProf.HalfTrackM + 0.15);
+                    TourDamage::AccumulateCollision(
+                        CarState.Vehicle.DamageState, Ev, DmgCfg, CarState.Vehicle.DamageState.SimTimeS);
+                    if (BatchOut.Cars.IsValidIndex(JobIdx))
+                    {
+                        BatchOut.Cars[JobIdx].Vehicle.DamageState = CarState.Vehicle.DamageState;
+                    }
                 }
             }
 
@@ -3214,6 +3240,7 @@ bool FTourContactSim::Begin(bool Active, int32 Edge, const TourContact::FControl
     Input.FfbChannel = FfbChannel;
     Input.FfbGain = FfbGain;
     Input.FfbDamping = FfbDamping;
+    Input.FfbRoadDetailGain = FfbRoadDetailGain;
     Input.bFfbActive = bFfbActive;
     Input.bFfbInvert = bFfbInvert;
     Input.Serial = ++Serial;

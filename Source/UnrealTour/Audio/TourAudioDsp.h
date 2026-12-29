@@ -1445,36 +1445,86 @@ struct FWallSlapbackDelay
     }
 };
 
-// Wave 3: Select the 2 most acoustically identifying stationary exhaust formants per GT3 vehicle for Hero rivals
-// (decoupled from Ego Wave 1 gentle cavity formants so untouched TourAudioRivals.cpp preserves exact Wave 3 pass-by SNR).
+// Audio 1.3 Pillar 4: Shared crank-phase-locked firing-order gain computation helper template.
+// Eliminates duplicate order-gain & Nyquist anti-alias calculation across Ego (8-order),
+// Hero Rival (4-order), and Tier-2 Mid-Field Rival (2-order) synthesis paths (0 heap alloc).
+FORCEINLINE float ComputeOrderSpecCoreNorm(const FCombustionOrderSpec& Orders)
+{
+    float RefSumSq = 0.f;
+    for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
+    {
+        const float RefW = Orders.BaseWeight[K] * FMath::Max(0.15f, 1.f + Orders.RevBoost[K] * 0.85f);
+        RefSumSq += RefW * RefW;
+    }
+    return 0.38f / FMath::Sqrt(FMath::Max(0.5f * RefSumSq, 1e-6f));
+}
+
+template <bool bWithCoastThin>
+FORCEINLINE void ComputeCrankOrderGains(
+    const FCombustionOrderSpec& Orders,
+    float CoreNorm,
+    float HalfOrderHz,
+    float SampleRate,
+    float BloomEnv,
+    float Rev,
+    float Overrun,
+    float CoastZone,
+    float ClutchSmooth,
+    float OutGain[FCombustionOrderSpec::NumOrders])
+{
+    const float NyquistFadeLo = 0.41f * SampleRate;
+    const float NyquistFadeSpan = FMath::Max(0.04f * SampleRate, 100.f);
+    for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
+    {
+        const float OrderHz = HalfOrderHz * float(Orders.Order2x[K]);
+        const float AaGain = (OrderHz <= NyquistFadeLo) ? 1.f : Unit((NyquistFadeLo + NyquistFadeSpan - OrderHz) / NyquistFadeSpan);
+        const float LoadWeight = FMath::Lerp(Orders.LowLoadScale[K], 1.f, BloomEnv);
+        const float RevWeight = FMath::Max(0.15f, 1.f + Orders.RevBoost[K] * Rev);
+        const float OverrunThin = (K == 0) ? (1.f - 0.14f * Overrun)
+            : ((K >= 2) ? (1.f - 0.74f * Overrun) : (1.f - 0.28f * Overrun));
+        float G = Orders.BaseWeight[K] * LoadWeight * RevWeight * OverrunThin * AaGain * CoreNorm;
+        if constexpr (bWithCoastThin)
+        {
+            if (K >= 2)
+            {
+                G *= (1.f - 0.34f * CoastZone * (1.f - ClutchSmooth));
+            }
+        }
+        OutGain[K] = G;
+    }
+}
+
+// Audio 1.3 Pillar 2: Converged physical-cavity exhaust formants (strictly <= +/-8.5 dB across all 5 GT3s).
+// Replaces legacy Wave 3 extreme static EQ (+16.2 / -22.5 dB on 720S, -12.0 / +12.6 dB on 992) while
+// preserving directional nose-on vs tail-on pass-by polarity and natural multi-car differentiation.
 inline void GetRivalSignatureFormants(TourSound::EVehicleProfile Profile, FFormantBand& Out0, FFormantBand& Out1, float& OutRearMakeup)
 {
     switch (Profile)
     {
     case TourSound::EVehicleProfile::GT3_Flat6:
-        Out0 = {300.f,  0.85f, -12.0f}; // 300 Hz lean cut
-        Out1 = {5600.f, 0.80f,  12.6f}; // 5600 Hz metallic chainsaw shriek
-        OutRearMakeup = 0.72f;
+        Out0 = {300.f,  0.90f, -7.8f};  // 300 Hz lean cut (<= +/-8.5 dB)
+        Out1 = {5400.f, 0.85f,  8.2f};  // 5400 Hz rear flat-6 metallic bite (<= +/-8.5 dB)
+        OutRearMakeup = 0.82f;
         break;
     case TourSound::EVehicleProfile::GT3_V8_AMG:
-        Out0 = {92.f,   1.00f,  7.5f};  // 92 Hz long-pipe thunder
-        Out1 = {2200.f, 0.80f, -7.2f};  // 2200 Hz dark rolloff
-        OutRearMakeup = 0.90f;
+        Out0 = {92.f,   1.00f,  4.8f};  // 92 Hz long-pipe cross-plane V8 weight (<= +/-8.5 dB)
+        Out1 = {2400.f, 0.90f,  6.5f};  // 2400 Hz side-exit V8 exhaust bark (<= +/-8.5 dB, departing tail-on brighter than hood-muffled nose-on)
+        OutRearMakeup = 0.85f;
         break;
     case TourSound::EVehicleProfile::GT3_TurboI6_BmwM4:
-        Out0 = {420.f,  1.35f,  8.4f};  // 420 Hz post-turbo industrial chest
-        Out1 = {2800.f, 0.80f, -13.0f}; // 2800 Hz turbine HF valley
-        OutRearMakeup = 0.92f;
+        Out0 = {420.f,  1.30f,  6.8f};  // 420 Hz post-turbo inline-6 chest
+        Out1 = {2800.f, 0.78f, -8.4f};  // 2800 Hz turbine HF absorption (<= +/-8.5 dB)
+        OutRearMakeup = 0.93f;
         break;
     case TourSound::EVehicleProfile::GT3_TurboV8_McLaren720S:
-        Out0 = {1080.f, 1.45f,  16.2f}; // 1080 Hz top-exit flat-plane bark
-        Out1 = {3800.f, 0.62f, -22.5f}; // 3800 Hz turbine HF valley
-        OutRearMakeup = 0.86f;
+        Out0 = {1080.f, 1.35f,  8.2f};  // 1080 Hz top-exit flat-plane bark (converged from +16.2 dB)
+        Out1 = {3800.f, 0.70f, -8.5f};  // 3800 Hz turbine HF valley (converged from -22.5 dB)
+        OutRearMakeup = 0.90f;
         break;
     case TourSound::EVehicleProfile::GT3_V10:
     default:
-        Out0 = {340.f,  1.05f,  3.4f};  // 340 Hz warm equal-length collector
-        Out1 = {2400.f, 1.05f,  3.6f};  // Smooth 2.4 kHz V10 upper-mid harmonic howl (zero harshness in 8-car pack)
+        Out0 = {340.f,  1.05f,  3.4f};  // 340 Hz equal-length collector
+        Out1 = {2400.f, 1.05f,  3.6f};  // 2400 Hz V10 upper-mid harmonic presence
         OutRearMakeup = 0.90f;
         break;
     }
@@ -1608,6 +1658,20 @@ FORCEINLINE void SampleLoopLinearStereo(const TourSound::FSample& S, double& Cur
 }
 
 // Lightweight linear interpolation on mono point-source loops for spatialized rival cars.
+FORCEINLINE float ReadLoopMonoFast(const float* RESTRICT L, int32 N, double dN, double& Cursor, double Step)
+{
+    Cursor += Step;
+    if (Cursor >= dN)
+    {
+        Cursor -= dN;
+        if (Cursor >= dN) Cursor = FMath::Fmod(Cursor, dN);
+    }
+    const int32 I0 = int32(Cursor);
+    const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
+    const float T = float(Cursor - double(I0));
+    return L[I0] + T * (L[I1] - L[I0]);
+}
+
 FORCEINLINE float SampleLoopLinearMono(const TourSound::FSample& S, double& Cursor, double Step)
 {
     if (!S.bLoaded || S.NumFrames < 4) return 0.f;
@@ -1668,24 +1732,18 @@ FORCEINLINE float SampleLoopAntiAliasedMono(const TourSound::FSample& S, double&
     }
 
     const float* RESTRICT L = S.Left.GetData();
-    auto ReadWrap = [L, N, dN](double Pos) -> float
+    const float AaBlend = FMath::Clamp(float((Step - 1.35) * (1.0 / 0.55)), 0.f, 1.f);
+    const float Span = 0.65f * FMath::Min(float(Step), 4.5f) * AaBlend;
+    const int32 OffIn = FMath::Max(1, int32(0.30f * Span + 0.5f));
+    const int32 OffOut = FMath::Max(OffIn + 1, int32(0.90f * Span + 0.5f));
+    const int32 C = int32(Cursor);
+    auto WrapIdx = [N](int32 K) -> int32
     {
-        if (Pos >= dN) Pos -= dN;
-        else if (Pos < 0.0) Pos += dN;
-        const int32 I0 = FMath::Clamp(int32(Pos), 0, N - 1);
-        const int32 I1 = (I0 + 1 >= N) ? 0 : (I0 + 1);
-        const float T = float(Pos - double(I0));
-        return L[I0] + T * (L[I1] - L[I0]);
+        if (K < 0) return K + N;
+        if (K >= N) return K - N;
+        return K;
     };
-
-    const double AaBlend = FMath::Clamp((Step - 1.35) / 0.55, 0.0, 1.0);
-    const double Span = 0.65 * FMath::Min(Step, 4.5) * AaBlend;
-    const double Inner = 0.30 * Span;
-    const double Outer = 0.90 * Span;
-    const float Y0 = ReadWrap(Cursor - Outer);
-    const float Y1 = ReadWrap(Cursor - Inner);
-    const float Y2 = ReadWrap(Cursor + Inner);
-    const float Y3 = ReadWrap(Cursor + Outer);
-    return 0.18f * (Y0 + Y3) + 0.32f * (Y1 + Y2);
+    return 0.18f * (L[WrapIdx(C - OffOut)] + L[WrapIdx(C + OffOut)])
+         + 0.32f * (L[WrapIdx(C - OffIn)]  + L[WrapIdx(C + OffIn)]);
 }
 }

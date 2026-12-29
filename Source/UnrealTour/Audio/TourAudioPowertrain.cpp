@@ -1,5 +1,6 @@
 #include "TourSound.h"
 #include "TourAudioChassisProfile.h"
+#include "TourAudioPowertrainProfile.h"
 
 namespace TourSound
 {
@@ -44,6 +45,7 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
 
     // Wave 3 / Monza: Trackside barrier / concrete pit-wall close-range slapback early reflection
     // (4-64 ms feed-forward tap in 4096-sample ring, 600-4500 Hz bandpass, exact 0.0 & zero CPU in open track >= WallMaxDistM).
+    namespace PA = PowertrainAcoustics;
     const float SafeWallDistM = FMath::IsFinite(State.WallDistanceM) ? FMath::Max(State.WallDistanceM, 0.25f) : 100.f;
     const float MaxWallDistM = FMath::IsFinite(State.WallMaxDistM)
         ? FMath::Clamp(State.WallMaxDistM, WallSlapbackMaxDistM, 12.0f) : WallSlapbackMaxDistM;
@@ -54,16 +56,14 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
     if (bNearWall)
     {
         const float Prox = Unit(1.f - SafeWallDistM / MaxWallDistM);
-        // Preserve exact Wave 3 quadratic proximity curve on default 6 m corridors; use slightly shallower
-        // acoustic 1/d rolloff on extended 10 m concrete pit walls so 8 m Monza pit-wall slapback stays vivid.
         const float ProxEnv = (MaxWallDistM > WallSlapbackMaxDistM + 0.01f)
-            ? FMath::Pow(Prox, 1.35f)
+            ? FMath::Pow(Prox, PA::WallSlapExtendedExp)
             : (Prox * Prox);
-        TargetSlapGain = ProxEnv * 0.26f * ReflScale * FMath::Lerp(1.f, 0.55f, HoodAmt);
+        TargetSlapGain = ProxEnv * PA::WallSlapProxGain * ReflScale * FMath::Lerp(1.f, PA::WallSlapHoodScale, HoodAmt);
     }
 
     const float SubDt = Dt * float(Count);
-    const float SlapCoef = 1.f - FMath::Exp(-SubDt * 24.f);
+    const float SlapCoef = 1.f - FMath::Exp(-SubDt * PA::WallSlapSmoothRateHz);
     const float PrevGainL = PowertrainDsp.WallSlapGainL;
     const float PrevGainR = PowertrainDsp.WallSlapGainR;
     const float PrevDelay = PowertrainDsp.WallSlapDelaySamples;
@@ -78,20 +78,18 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
     }
     else if (PowertrainDsp.WallSlapGain > 0.f || PrevGainL > 0.f || PrevGainR > 0.f)
     {
-        // Physical round-trip delay 2*d / 343 m/s up to 64 ms (~11 m wall).
-        // Freeze delay tap while fading out on wall exit (!bNearWall) or sudden outward jump to eliminate pitch chirp.
         if (bNearWall)
         {
-            const float TargetDelayMs = FMath::Clamp((2.f * SafeWallDistM / 343.f) * 1000.f,
+            const float TargetDelayMs = FMath::Clamp((2.f * SafeWallDistM / PA::SpeedOfSoundMps) * 1000.f,
                 WallSlapbackMinDelayMs, WallSlapbackExtendedMaxDelayMs);
-            const float TargetDelaySamples = FMath::Clamp(TargetDelayMs * 0.001f * Rate, 16.f, float(FWallSlapbackDelay::BufSize - 8));
+            const float TargetDelaySamples = FMath::Clamp(TargetDelayMs * 0.001f * Rate, PA::WallSlapMinSamples, float(FWallSlapbackDelay::BufSize - 8));
             if (!PowertrainDsp.WallSlapback.bDirty)
             {
                 PowertrainDsp.WallSlapDelaySamples = TargetDelaySamples;
             }
             else
             {
-                const bool bSuddenOutwardExit = (TargetDelaySamples > PowertrainDsp.WallSlapDelaySamples + 144.f)
+                const bool bSuddenOutwardExit = (TargetDelaySamples > PowertrainDsp.WallSlapDelaySamples + PA::WallSlapJumpSamples)
                     && (TargetSlapGain < PowertrainDsp.WallSlapGain * 0.5f);
                 if (!bSuddenOutwardExit)
                 {
@@ -101,7 +99,7 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
         }
 
         const float SafePan = FMath::Clamp(FMath::IsFinite(State.WallPan) ? State.WallPan : 0.f, -1.f, 1.f);
-        const float Theta = (SafePan * 0.72f + 1.f) * 0.25f * UE_PI;
+        const float Theta = (SafePan * PA::WallSlapPanSpread + 1.f) * 0.25f * UE_PI;
         const float NextGainL = PowertrainDsp.WallSlapGain * FMath::Cos(Theta) * 1.41421356f;
         const float NextGainR = PowertrainDsp.WallSlapGain * FMath::Sin(Theta) * 1.41421356f;
         PowertrainDsp.WallSlapGainL = NextGainL;
@@ -117,11 +115,12 @@ void FVoice::RenderEgoPowertrainSubBlock(int32 Count)
 
 void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
 {
+    namespace PA = PowertrainAcoustics;
     const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
     const int32 OnCount = FMath::Clamp(EngProf.OnCount, 1, FEngineAudioProfile::MaxOnBands);
     const int32 OffCount = FMath::Clamp(EngProf.OffCount, 1, FEngineAudioProfile::MaxOffBands);
     const float SubDt = Dt * float(Count);
-    const float SubFast = 1.f - FMath::Exp(-SubDt * 140.f);
+    const float SubFast = 1.f - FMath::Exp(-SubDt * PA::SubFastRateHz);
 
     // Precompute stationary gentle physical cavity formant bank (<= +/-7 dB) & perspective filter coefficients ONLY on profile change.
     if (PowertrainDsp.LastProfile != State.Profile)
@@ -149,39 +148,74 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.OverrunHollowBp.SetBandPass(Rate,
             EngProf.OverrunHollowHz * 0.65f, EngProf.OverrunHollowHz * 1.65f);
 
+        // Audio 1.3 Pillar 1: Per-layout throttle-snap induction burst filter & thermal overrun crackle resonator.
+        const PA::FThrottleSnapSpec SnapSpec = PA::GetThrottleSnapSpec(State.Profile);
+        PowertrainDsp.ThrottleSnapBp.Reset();
+        PowertrainDsp.ThrottleSnapBp.SetBandPass(Rate, SnapSpec.BandLoHz, SnapSpec.BandHiHz);
+
+        const PA::FThermalCrackleSpec CrackSpec = PA::GetThermalCrackleSpec(State.Profile);
+        PowertrainDsp.ThermalCrackleBpL.Reset();
+        PowertrainDsp.ThermalCrackleBpR.Reset();
+        PowertrainDsp.ThermalCrackleBpL.Tune(Rate, CrackSpec.CenterHz, CrackSpec.Q);
+        PowertrainDsp.ThermalCrackleBpR.Tune(Rate, CrackSpec.CenterHz * 1.045f, CrackSpec.Q);
+
         PowertrainDsp.LastExhaustLpHz = -1.f;
         PowertrainDsp.LastThroatHz = -1.f;
         PowertrainDsp.LastCabinResDb = -100.f;
+        PowertrainDsp.LastMonocoqueHz = 0.f;
         PowertrainDsp.LastProfile = State.Profile;
     }
 
-    // Audio 1.2 Pillar 2: One-time init of multi-plate sintered carbon clutch chatter & Hood monocoque filters.
+    // Audio 1.2 Pillar 2 + Audio 1.3 Pillar 1: Clutch chatter & Physics 1.4 chassis-stiffness-coupled monocoque mode.
+    const float TargetMonoHz = PA::GetChassisMonocoqueBaseHz(State.Profile, State.ChassisStiffnessNorm);
     if (!PowertrainDsp.bDrivelineFiltersInit)
     {
         namespace DA = DrivelineAcoustics;
         PowertrainDsp.ClutchChatterBp0.Tune(Rate, DA::ClutchBp0Hz, DA::ClutchBp0Q);
         PowertrainDsp.ClutchChatterBp1.Tune(Rate, DA::ClutchBp1Hz, DA::ClutchBp1Q);
-        PowertrainDsp.MonocoqueSubBpL.Tune(Rate, DA::MonocoqueHzL, DA::MonocoqueQ);
-        PowertrainDsp.MonocoqueSubBpR.Tune(Rate, DA::MonocoqueHzR, DA::MonocoqueQ);
+        PowertrainDsp.MonocoqueSubBpL.Tune(Rate, TargetMonoHz, DA::MonocoqueQ);
+        PowertrainDsp.MonocoqueSubBpR.Tune(Rate, TargetMonoHz * PA::MonocoqueStereoDetuneRatio, DA::MonocoqueQ);
+        PowertrainDsp.LastMonocoqueHz = TargetMonoHz;
         PowertrainDsp.bDrivelineFiltersInit = true;
+    }
+    else if (FMath::Abs(TargetMonoHz - PowertrainDsp.LastMonocoqueHz) > PA::MonocoqueRetuneDeltaHz)
+    {
+        namespace DA = DrivelineAcoustics;
+        PowertrainDsp.MonocoqueSubBpL.Tune(Rate, TargetMonoHz, DA::MonocoqueQ);
+        PowertrainDsp.MonocoqueSubBpR.Tune(Rate, TargetMonoHz * PA::MonocoqueStereoDetuneRatio, DA::MonocoqueQ);
+        PowertrainDsp.LastMonocoqueHz = TargetMonoHz;
     }
 
     const float Rpm = FMath::Clamp(State.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
     const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
     const float Thr = Unit(State.Throttle);
-    const float RateScale = 48000.f / Rate;
+    const float RateScale = PA::ReferenceSampleRateHz / Rate;
 
-    // Wave 1 fast EngineThrottleActual (tau = 6 ms) + asymmetric EngineTorqueNorm (tau = 9 ms up / 20 ms down).
+    // Wave 1 fast EngineThrottleActual (tau = 6 ms) + Audio 1.3 throttle-snap induction burst detector.
     const float RawThrActual = (State.EngineThrottleActual >= 0.f && FMath::IsFinite(State.EngineThrottleActual))
         ? Unit(State.EngineThrottleActual)
         : Unit(FMath::Max(RawThrottle, 0.78f * Blip));
-    const float SubThr6ms = 1.f - FMath::Exp(-SubDt / 0.006f);
+    const float SubThr6ms = 1.f - FMath::Exp(-SubDt / PA::FastThrottleTauSec);
+    PowertrainDsp.PrevFastThrottle = FastThrottle;
     FastThrottle += SubThr6ms * (RawThrActual - FastThrottle);
+
+    const PA::FThrottleSnapSpec SnapSpec = PA::GetThrottleSnapSpec(State.Profile);
+    const float FastThrottleRate = FMath::Max(0.f, (FastThrottle - PowertrainDsp.PrevFastThrottle) / FMath::Max(SubDt, 1e-4f));
+    PowertrainDsp.ThrottleSnapCooldown = FMath::Max(0.f, PowertrainDsp.ThrottleSnapCooldown - SubDt);
+    if (FastThrottleRate > PA::ThrottleSnapRateThresh && PowertrainDsp.ThrottleSnapCooldown <= 0.f)
+    {
+        const float SnapNorm = Unit((FastThrottleRate - PA::ThrottleSnapRateThresh) / (PA::ThrottleSnapRateFull - PA::ThrottleSnapRateThresh));
+        const float SnapAmp = (0.35f + 0.65f * SnapNorm) * (0.45f + 0.55f * Rev);
+        PowertrainDsp.ThrottleSnapEnv = FMath::Max(PowertrainDsp.ThrottleSnapEnv, SnapAmp);
+        PowertrainDsp.ThrottleSnapCooldown = PA::ThrottleSnapCooldownSec;
+    }
+    PowertrainDsp.ThrottleSnapEnv *= FMath::Exp(-SubDt / FMath::Max(SnapSpec.DecaySec, 0.010f));
+    if (PowertrainDsp.ThrottleSnapEnv < 0.001f) PowertrainDsp.ThrottleSnapEnv = 0.f;
 
     const float TargetLoad = (State.EngineTorqueNorm >= 0.f && FMath::IsFinite(State.EngineTorqueNorm))
         ? Unit(State.EngineTorqueNorm)
         : Unit(Thr * (0.88f + 0.20f * FMath::Max(State.ForwardG, 0.f)) + 0.78f * Blip);
-    const float LoadTau = (TargetLoad >= LoadSmooth) ? 0.009f : 0.020f;
+    const float LoadTau = (TargetLoad >= LoadSmooth) ? PA::LoadAttackTauSec : PA::LoadReleaseTauSec;
     LoadSmooth += (1.f - FMath::Exp(-SubDt / LoadTau)) * (TargetLoad - LoadSmooth);
 
     // 3-Zone Signed-Torque Overrun State Machine (Positive Drive / Zero Coast / Negative Engine-Braking Overrun).
@@ -196,18 +230,33 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         : ((State.Gear <= 0 || Cut > 0.35f || Blip > 0.25f)
             ? 0.f
             : FMath::Clamp(TargetLoad - LegacyOverrunWant * 0.85f, -1.f, 1.f));
-    const float SignedDrvTau = (FMath::Abs(TargetSignedDrv) >= FMath::Abs(SignedDrvSmooth)) ? 0.010f : 0.024f;
+    const float SignedDrvTau = (FMath::Abs(TargetSignedDrv) >= FMath::Abs(SignedDrvSmooth))
+        ? PA::SignedDrvAttackTauSec : PA::SignedDrvReleaseTauSec;
     SignedDrvSmooth += (1.f - FMath::Exp(-SubDt / SignedDrvTau)) * (TargetSignedDrv - SignedDrvSmooth);
 
-    RpmRateSmooth += (1.f - FMath::Exp(-SubDt / 0.015f)) * (State.RpmRatePerSec - RpmRateSmooth);
+    RpmRateSmooth += (1.f - FMath::Exp(-SubDt / PA::RpmRateSmoothTauSec)) * (State.RpmRatePerSec - RpmRateSmooth);
 
     const float DriveZone = Unit((SignedDrvSmooth - 0.05f) / 0.20f) * Unit((ClutchSmooth - 0.20f) / 0.30f);
     const float OverrunTarget = bHasWave0Telemetry
         ? (Unit((-SignedDrvSmooth - 0.05f) / 0.55f) * Unit((ClutchSmooth - 0.40f) / 0.30f) * Unit((Rpm - EngProf.RevBaseRpm) / 1400.f))
         : LegacyOverrunWant;
-    const float OverrunTau = (OverrunTarget >= Overrun) ? EngProf.OverrunEvacTauSec : 0.014f;
+    const float OverrunTau = (OverrunTarget >= Overrun) ? EngProf.OverrunEvacTauSec : PA::OverrunReleaseTauSec;
     Overrun += (1.f - FMath::Exp(-SubDt / FMath::Max(OverrunTau, 0.006f))) * (OverrunTarget - Overrun);
     const float CoastZone = Unit((1.f - DriveZone) * (1.f - Overrun));
+
+    // Audio 1.3 Pillar 1: ExhaustHeat smooth tracker (negative sentinel preserves legacy behavior when absent).
+    if (State.ExhaustHeat >= 0.f && FMath::IsFinite(State.ExhaustHeat))
+    {
+        const float TargetHeat = Unit(State.ExhaustHeat);
+        if (PowertrainDsp.ExhaustHeatSmooth < 0.f)
+            PowertrainDsp.ExhaustHeatSmooth = TargetHeat;
+        else
+            PowertrainDsp.ExhaustHeatSmooth += (1.f - FMath::Exp(-SubDt / PA::ExhaustHeatSmoothTauSec)) * (TargetHeat - PowertrainDsp.ExhaustHeatSmooth);
+    }
+    else
+    {
+        PowertrainDsp.ExhaustHeatSmooth = -1.f;
+    }
 
     // Audio 1.2 Pillar 2: Torque-proportional driveline lash clunk on signed-torque zero-crossing!
     // Scales impact gain smoothly with prior peak torque magnitude + gear-ratio leverage so 2nd-gear WOT
@@ -408,15 +457,31 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     }
     PrevShiftPhase = State.ShiftPhase;
 
-    // Advance post-shift torque bite & 14-18 Hz damped driveline rebound.
-    PowertrainDsp.TorqueBiteEnv *= FMath::Exp(-SubDt / 0.045f);
-    PowertrainDsp.ReboundEnv *= FMath::Exp(-SubDt / 0.045f);
-    PowertrainDsp.ReboundPhase += SubDt * EngProf.ReboundHz;
-    if (PowertrainDsp.ReboundPhase >= 1.f) PowertrainDsp.ReboundPhase -= FMath::FloorToFloat(PowertrainDsp.ReboundPhase);
-    const float ReboundWave = FMath::Sin(2.f * UE_PI * PowertrainDsp.ReboundPhase) * PowertrainDsp.ReboundEnv;
-    const float ReboundGainMul = 1.f + 0.032f * ReboundWave;       // <= +/-3.5% torsional rebound gain
-    const double ReboundPitchMul = 1.0 + 0.0028 * double(ReboundWave); // <= +/-0.3% torsional rebound pitch
-    const float TorqueBiteMul = 1.f + 0.20f * PowertrainDsp.TorqueBiteEnv; // +1.6 dB post-shift torque bite
+    // Audio 1.3 Pillar 1: Replace hardcoded pseudo-sine Rebound with live Physics 1.4 Zener elastic driveline ODE
+    // velocity when |DrivelineTwistVelRadS| > 0.05 rad/s (retains smooth legacy fallback when tests leave it 0).
+    PowertrainDsp.TorqueBiteEnv *= FMath::Exp(-SubDt / PA::TorqueBiteDecayTauSec);
+    PowertrainDsp.ReboundEnv *= FMath::Exp(-SubDt / PA::ReboundFallbackDecayTauSec);
+    const float RawTwistVel = FMath::IsFinite(State.DrivelineTwistVelRadS) ? State.DrivelineTwistVelRadS : 0.f;
+    const float TwistSmoothCoef = 1.f - FMath::Exp(-SubDt / PA::TwistVelSmoothTauSec);
+    PowertrainDsp.TwistVelSmooth += TwistSmoothCoef * (RawTwistVel - PowertrainDsp.TwistVelSmooth);
+    const float AbsTwistVel = FMath::Abs(PowertrainDsp.TwistVelSmooth);
+    float ReboundWave = 0.f;
+    if (AbsTwistVel > PA::TwistVelActiveThresholdRadS)
+    {
+        const float TwistNorm = FMath::Clamp(PowertrainDsp.TwistVelSmooth / PA::TwistVelFullScaleRadS, -1.f, 1.f);
+        ReboundWave = TwistNorm;
+        PowertrainDsp.ReboundEnv = FMath::Max(PowertrainDsp.ReboundEnv, FMath::Abs(TwistNorm));
+        PowertrainDsp.MonocoqueExciteEnv = FMath::Max(PowertrainDsp.MonocoqueExciteEnv, FMath::Abs(TwistNorm) * PA::TwistMonoPulseGain);
+    }
+    else if (PowertrainDsp.ReboundEnv > 1e-4f)
+    {
+        PowertrainDsp.ReboundPhase += SubDt * EngProf.ReboundHz;
+        if (PowertrainDsp.ReboundPhase >= 1.f) PowertrainDsp.ReboundPhase -= FMath::FloorToFloat(PowertrainDsp.ReboundPhase);
+        ReboundWave = FMath::Sin(2.f * UE_PI * PowertrainDsp.ReboundPhase) * PowertrainDsp.ReboundEnv;
+    }
+    const float ReboundGainMul = 1.f + PA::ReboundMaxGainMod * ReboundWave;
+    const double ReboundPitchMul = 1.0 + double(PA::ReboundMaxPitchMod) * double(ReboundWave);
+    const float TorqueBiteMul = 1.f + PA::TorqueBiteMaxBoost * PowertrainDsp.TorqueBiteEnv;
 
     // Bosch MS6.4 discrete TC1/TC2 ignition-cut stutter (18-22 ms period, -7 to -11 dB cylinder cut + recovery pulse).
     const bool bTcInputActive = (State.bTcIgnitionCutPulse != 0u) || (State.TcDriveCut > 0.05f);
@@ -433,23 +498,23 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.TcStutterPhase += SubDt / FMath::Max(EngProf.TcCutPeriodSec, 0.012f);
         if (PowertrainDsp.TcStutterPhase >= 1.f)
             PowertrainDsp.TcStutterPhase -= FMath::FloorToFloat(PowertrainDsp.TcStutterPhase);
-        const bool bTcCutNow = (PowertrainDsp.TcStutterPhase < 0.42f);
+        const bool bTcCutNow = (PowertrainDsp.TcStutterPhase < PA::TcDutyCycle);
         if (!bTcCutNow && PowertrainDsp.bTcCutting)
         {
             PowertrainDsp.TcPopEnv = 1.0f;
         }
         PowertrainDsp.bTcCutting = bTcCutNow;
         const float TcTarget = bTcCutNow ? FMath::Clamp(FMath::Max(State.TcDriveCut, 0.68f), 0.35f, 1.f) : 0.f;
-        PowertrainDsp.TcCutEnv += (1.f - FMath::Exp(-SubDt / 0.0018f)) * (TcTarget - PowertrainDsp.TcCutEnv);
+        PowertrainDsp.TcCutEnv += (1.f - FMath::Exp(-SubDt / PA::TcCutAttackTauSec)) * (TcTarget - PowertrainDsp.TcCutEnv);
     }
     else
     {
         PowertrainDsp.TcStutterPhase = 0.f;
         PowertrainDsp.bTcCutting = false;
-        PowertrainDsp.TcCutEnv *= FMath::Exp(-SubDt / 0.006f);
+        PowertrainDsp.TcCutEnv *= FMath::Exp(-SubDt / PA::TcCutReleaseTauSec);
     }
-    PowertrainDsp.TcPopEnv *= FMath::Exp(-SubDt / 0.008f);
-    const float TcCutMul = 1.f - FMath::Clamp(PowertrainDsp.TcCutEnv * 0.72f, 0.f, 0.74f);
+    PowertrainDsp.TcPopEnv *= FMath::Exp(-SubDt / PA::TcPopDecayTauSec);
+    const float TcCutMul = 1.f - FMath::Clamp(PowertrainDsp.TcCutEnv * PA::TcCutMaxDepth, 0.f, PA::TcCutMaxClamp);
 
     // PopCooldown & lift-off decay (Item 419 Option A: no duplicate overrun pop RNG when Wave 0 backfire contract is active!).
     PopCooldown = FMath::Max(0.f, PopCooldown - SubDt);
@@ -466,43 +531,46 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     }
     Lift *= FMath::Max(0.f, 1.f - 2.8f * SubDt);
 
+    // Audio 1.3 Pillar 1: ExhaustHeat-coupled internal pipe thermal overrun crackle (zero duplicate Option A flame events).
+    const PA::FThermalCrackleSpec CrackSpec = PA::GetThermalCrackleSpec(State.Profile);
+    const float HotHeatFrac = (PowertrainDsp.ExhaustHeatSmooth >= 0.f)
+        ? Unit((PowertrainDsp.ExhaustHeatSmooth - PA::ExhaustHeatHotLower) / (PA::ExhaustHeatHotFull - PA::ExhaustHeatHotLower))
+        : 0.f;
+    const float ColdVacuumFrac = (PowertrainDsp.ExhaustHeatSmooth >= 0.f)
+        ? Unit((PA::ExhaustHeatColdUpper - PowertrainDsp.ExhaustHeatSmooth) / PA::ExhaustHeatColdUpper)
+        : 0.f;
+    if (HotHeatFrac > 0.02f && Overrun > PA::OverrunCrackleMinOverrun && FastThrottle < PA::OverrunCrackleMaxThrottle && Cut < 0.25f)
+    {
+        const float CrackleRateHz = FMath::Lerp(PA::OverrunCrackleBaseRateHz, PA::OverrunCracklePeakRateHz, HotHeatFrac)
+            * CrackSpec.RateScale * (0.55f + 0.45f * Overrun) * (0.50f + 0.50f * Rev);
+        if (PowertrainDsp.RoughRng.NextUnit() < FMath::Clamp(CrackleRateHz * SubDt, 0.f, 0.72f))
+        {
+            const float PulseAmp = (0.45f + 0.55f * PowertrainDsp.RoughRng.NextUnit()) * HotHeatFrac * Overrun;
+            PowertrainDsp.ThermalCrackleEnv = FMath::Max(PowertrainDsp.ThermalCrackleEnv, PulseAmp);
+            PowertrainDsp.ThermalCrackleSubEnv = FMath::Max(PowertrainDsp.ThermalCrackleSubEnv, PulseAmp * 0.85f);
+        }
+    }
+    PowertrainDsp.ThermalCrackleEnv *= FMath::Exp(-SubDt / PA::OverrunCracklePulseDecayS);
+    PowertrainDsp.ThermalCrackleSubEnv *= FMath::Exp(-SubDt / (PA::OverrunCracklePulseDecayS * 1.45f));
+    if (PowertrainDsp.ThermalCrackleEnv < 0.0008f) PowertrainDsp.ThermalCrackleEnv = 0.f;
+    if (PowertrainDsp.ThermalCrackleSubEnv < 0.0008f) PowertrainDsp.ThermalCrackleSubEnv = 0.f;
+
     // Firing-frequency coupled combustion cycle micro-roughness (updated at 12 kHz control rate).
-    const float FiringHz = FMath::Clamp(Rpm * EngProf.PrimaryFiringOrder / 60.f, 20.f, 520.f);
-    const float RoughDt = Dt * 4.f;
+    const float FiringHz = FMath::Clamp(Rpm * EngProf.PrimaryFiringOrder / PA::SecondsPerMinute, 20.f, 520.f);
+    const float RoughDt = Dt * PA::ControlRateSubDiv;
     const float RoughCoef = 1.f - FMath::Exp(-2.f * UE_PI * FiringHz * RoughDt);
     const float ImepCoef = 1.f - FMath::Exp(-2.f * UE_PI * (14.f + 16.f * Rev) * RoughDt);
     const double PitchJitter = 1.0 + double(EngProf.RoughnessPitchDepth * PowertrainDsp.ImepLp);
 
-    // Crank-phase-locked 8-order combustion core: hoist per-order gains & Nyquist anti-alias fades once per sub-block.
+    // Crank-phase-locked 8-order combustion core via Audio 1.3 Pillar 4 shared template helper.
     const float ClutchBloom = FMath::Lerp(0.54f, 1.0f, ClutchSmooth);
     const float AccelBloom = Unit(FMath::Max(RpmRateSmooth, 0.f) / 6500.f) * 0.12f;
     const float BloomEnv = Unit(LoadSmooth * ClutchBloom + AccelBloom) * (1.f - 0.58f * Overrun);
-    const float HalfOrderHz = Rpm / 120.f;
-    const float NyquistFadeLo = 0.41f * Rate;
-    const float NyquistFadeSpan = FMath::Max(0.04f * Rate, 100.f);
+    const float HalfOrderHz = Rpm / PA::FourStrokeRpmToHalfOrderHz;
 
     float OrderGain[FCombustionOrderSpec::NumOrders];
-    float RefSumSq = 0.f;
-    for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
-    {
-        const float RefW = EngProf.Orders.BaseWeight[K] * FMath::Max(0.15f, 1.f + EngProf.Orders.RevBoost[K] * 0.85f);
-        RefSumSq += RefW * RefW;
-    }
-    // Normalize 8-order core to ~0.38 RMS at WOT Rev=0.85 so loudness stays locked to calibrated target LUFS & Rival SNR!
-    const float CoreNorm = 0.38f / FMath::Sqrt(FMath::Max(0.5f * RefSumSq, 1e-6f));
-    for (int32 K = 0; K < FCombustionOrderSpec::NumOrders; ++K)
-    {
-        const float OrderHz = HalfOrderHz * float(EngProf.Orders.Order2x[K]);
-        const float AaGain = (OrderHz <= NyquistFadeLo) ? 1.f : Unit((NyquistFadeLo + NyquistFadeSpan - OrderHz) / NyquistFadeSpan);
-        const float LoadWeight = FMath::Lerp(EngProf.Orders.LowLoadScale[K], 1.f, BloomEnv);
-        const float RevWeight = FMath::Max(0.15f, 1.f + EngProf.Orders.RevBoost[K] * Rev);
-        // Negative-torque overrun thins upper combustion orders sharply into hollow exhaust-backpressure pump sound.
-        const float OverrunThin = (K == 0) ? (1.f - 0.14f * Overrun)
-            : ((K >= 2) ? (1.f - 0.76f * Overrun) : (1.f - 0.28f * Overrun));
-        // Neutral / open-clutch coast pulls upper harmonic body back so neutral free-rev vs loaded 4th gear stays clearly separable!
-        const float CoastThin = (K >= 2) ? (1.f - 0.34f * CoastZone * (1.f - ClutchSmooth)) : 1.f;
-        OrderGain[K] = EngProf.Orders.BaseWeight[K] * LoadWeight * RevWeight * OverrunThin * CoastThin * AaGain * CoreNorm;
-    }
+    const float EgoCoreNorm = ComputeOrderSpecCoreNorm(EngProf.Orders);
+    ComputeCrankOrderGains<true>(EngProf.Orders, EgoCoreNorm, HalfOrderHz, Rate, BloomEnv, Rev, Overrun, CoastZone, ClutchSmooth, OrderGain);
 
     // Layer B: Real-recording broadband/residual texture lookup (pitch clamp expanded to [0.45, 2.25] -> ZERO 1.45x pitch freeze!).
     int32 OnHi = OnCount - 1;
@@ -594,11 +662,8 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const float SatAsym = EngProf.SatAsym * LoadSmooth * ClutchBloom * (0.40f + 0.60f * Rev);
     const float SatNorm = 1.f / (1.f + 0.36f * (SatDrive - 1.f));
 
-    // Dual-Shaft Physical Straight-Cut Gearbox Whine (reuses single GbSample with 2 staggered cursors -> 0 extra WAV memory!):
-    //  - Final-Drive shaft: tracks SpeedKph linearly & continuously across shifts (0% jump!)
-    //  - Input/Layshaft: tracks EngineRpm * GearRatio^0.42 -> drops pitch cleanly on upshifts (fixes +15.7% inversion!)
-    //  - Coast-Flank Whine Inversion: +12% HF brightness during negative-torque engine-braking overrun!
-    const bool bUseGearbox = (State.Gear > 0 && State.SpeedKph > 4.f && GbSample != nullptr);
+    // Audio 1.3 Pillar 1: 6-Gear Straight-Cut Mesh Model + Coast-Flank Shift + Zener Twist-Velocity Load Shimmer.
+    const bool bUseGearbox = (State.Gear > 0 && State.SpeedKph > PA::GearboxMinSpeedKph && GbSample != nullptr);
     double GbFinalStep = 0.0;
     double GbInputStep = 0.0;
     float GbGain = 0.f;
@@ -606,14 +671,17 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     const double MechPitchMod = 1.0 + 0.65 * (PitchJitter - 1.0);
     if (bUseGearbox)
     {
-        const float SpeedNorm = Unit(State.SpeedKph / 320.f);
+        const float SpeedNorm = Unit(State.SpeedKph / PA::GearboxRefSpeedKph);
         const int32 GearIdx = FMath::Clamp(State.Gear - 1, 0, 5);
         const float PhysRatio = FMath::Max(EngProf.GearRatios[GearIdx], 0.5f);
         const float FinalPitch = FMath::Clamp(
-            EngProf.GearboxFinalBasePitch + EngProf.GearboxFinalSpeedSlope * SpeedNorm, 0.35f, 2.35f);
-        const float ToothFactor = FMath::Pow(PhysRatio / 1.48f, 0.42f);
+            EngProf.GearboxFinalBasePitch + EngProf.GearboxFinalSpeedSlope * SpeedNorm,
+            PA::GearboxPitchMin, PA::GearboxPitchMax);
+        const float ToothFactor = FMath::Pow(PhysRatio / 1.48f, 0.42f) * PA::GearMeshPitchBias[GearIdx];
+        const float CoastFlankShift = FMath::Lerp(1.f, PA::GearCoastFlankShiftHz[GearIdx], Overrun);
         const float InputPitch = FMath::Clamp(
-            EngProf.GearboxInputBasePitch + EngProf.GearboxInputRpmSlope * (Rpm / 8000.f) * ToothFactor, 0.40f, 2.35f);
+            (EngProf.GearboxInputBasePitch + EngProf.GearboxInputRpmSlope * (Rpm / 8000.f) * ToothFactor) * CoastFlankShift,
+            0.40f, PA::GearboxPitchMax);
         PowertrainDsp.LastGbFinalPitch = FinalPitch;
         PowertrainDsp.LastGbInputPitch = InputPitch;
 
@@ -623,12 +691,14 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         const float AbsDrv = bHasWave0Telemetry
             ? FMath::Abs(SignedDrvSmooth)
             : FMath::Max(LoadSmooth, Overrun * 0.45f);
+        const float TwistLoadShimmer = 1.f + PA::GearboxTwistLoadModMax * FMath::Clamp(AbsTwistVel / PA::TwistVelFullScaleRadS, 0.f, 1.f);
+        const float ChurnDamp = 1.f - PA::GearOilChurnDamp[GearIdx] * (1.f - SpeedNorm);
         const float GbShiftUnload = 1.f - 0.94f * Cut;
         const float GbClutchScale = FMath::Lerp(0.18f, 1.0f, ClutchSmooth);
-        const float GbLoad = (0.12f + 0.88f * AbsDrv) * GbShiftUnload * GbClutchScale;
+        const float GbLoad = (0.12f + 0.88f * AbsDrv) * GbShiftUnload * GbClutchScale * TwistLoadShimmer * ChurnDamp;
         GbGain = Unit(State.SpeedKph / 24.f) * (0.16f + 0.28f * SpeedNorm) * GbLoad
             * (1.f + EngProf.GearboxHoodBoost * State.Hood) * EngProf.GearboxGainScale;
-        GbCoastBright = EngProf.GearboxCoastBrightness * Overrun * 2.4f;
+        GbCoastBright = EngProf.GearboxCoastBrightness * Overrun * PA::GearboxCoastBrightScale;
     }
     else
     {
@@ -763,13 +833,17 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     {
         if (PowertrainDsp.MechSlots[M].bActive) { bHasMech = true; break; }
     }
-    const float MechPerspGain = FMath::Lerp(0.85f, 1.58f, HoodAmt) * (1.f - 0.55f * Unit(State.Far));
+    const float MechPerspGain = FMath::Lerp(PA::MechChaseGain, PA::MechHoodGain, HoodAmt) * (1.f - PA::MechFarAtten * Unit(State.Far));
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
     float EgoZoneRevBoost = 0.f;
     if (State.SpatialZone == ESpatialZoneKind::Grandstand)
     {
         EgoZoneRevBoost = 0.18f * FMath::Lerp(1.0f, 0.45f, HoodAmt);
+    }
+    else if (State.SpatialZone == ESpatialZoneKind::ForestCorridor)
+    {
+        EgoZoneRevBoost = 0.12f * FMath::Lerp(1.0f, 0.48f, HoodAmt);
     }
     else if (State.SpatialZone == ESpatialZoneKind::ConcreteWall || State.SpatialZone == ESpatialZoneKind::ArmcoBarrier)
     {
@@ -784,7 +858,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     EgoBus.ReverbSend = FMath::Clamp((GetReflectWet() + EgoZoneRevBoost) * FarRoll, 0.f, 0.85f);
 
     // Audio 1.1: Route exhaust backfire detonations / shift cracks cleanly into AmbienceReverbBus
-    // inside reflective track zones (walls, grandstands, underpasses) so pops echo off structures!
+    // inside reflective track zones (walls, grandstands, underpasses, forest corridors) so pops echo off structures!
     float BackfireSpatialSend = 0.f;
     if (bHasPreExh && (State.SpatialZone != ESpatialZoneKind::Open || State.WallDistanceM < State.WallMaxDistM || State.UnderpassReverbBoost > 1e-4f))
     {
@@ -792,11 +866,22 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
             ? Unit(1.f - State.WallDistanceM / FMath::Max(State.WallMaxDistM, 1.f)) : 0.f;
         const float ZoneAmt = (State.SpatialZone == ESpatialZoneKind::UnderpassBridge) ? 0.92f
             : ((State.SpatialZone == ESpatialZoneKind::Grandstand) ? 0.72f
-            : FMath::Max(WallProx * 0.78f * State.WallReflScale, State.UnderpassReverbBoost * 2.4f));
+            : ((State.SpatialZone == ESpatialZoneKind::ForestCorridor) ? 0.54f
+            : FMath::Max(WallProx * 0.78f * State.WallReflScale, State.UnderpassReverbBoost * 2.4f)));
         BackfireSpatialSend = FMath::Clamp(ZoneAmt * FMath::Lerp(1.0f, 0.72f, HoodAmt), 0.f, 0.95f)
             * (EgoBus.bMuted ? 0.f : FMath::Max(EgoBus.Fader, 0.f));
     }
     float* RevSendBuf = (BackfireSpatialSend > 1e-4f) ? Mixer.GetReverbSendBuffer() : nullptr;
+    const bool bUseThrottleSnap = (PowertrainDsp.ThrottleSnapEnv > 0.002f);
+    const float ThrottleSnapOutGain = bUseThrottleSnap
+        ? (PowertrainDsp.ThrottleSnapEnv * PA::ThrottleSnapMaxGain * SnapSpec.GainScale
+            * FMath::Lerp(0.55f, SnapSpec.HoodBias, HoodAmt) * IntakeCutMul * EngProf.MasterEngineGain)
+        : 0.f;
+    const bool bUseThermalCrackle = (PowertrainDsp.ThermalCrackleEnv > 0.002f);
+    const float ThermalCrackleOutGain = bUseThermalCrackle
+        ? (PowertrainDsp.ThermalCrackleEnv * CrackSpec.GainScale * EngProf.MasterEngineGain * EngProf.EgoFormantMakeupGain)
+        : 0.f;
+    const float ThermalCrackleSubPhaseStep = 2.f * UE_PI * CrackSpec.SubPulseHz * Dt;
 
     const bool bUseHood = (HoodAmt > 0.001f);
     const bool bUseTurbo = (TurboSample != nullptr && TurboGain > 0.001f);
@@ -987,15 +1072,16 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         float EngL = FastTanh(DL + SatAsym * DL * DL) * SatNorm * CutMul;
         float EngR = FastTanh(DR + SatAsym * DR * DR) * SatNorm * CutMul;
 
-        // Zone -1 Negative-Torque Overrun: hollow exhaust-backpressure resonance + internal manifold burble murmur.
+        // Zone -1 Negative-Torque Overrun: hollow exhaust-backpressure resonance + internal manifold burble.
         if (bUseOverrunFx)
         {
             float HolL = EngL, HolR = EngR;
             PowertrainDsp.OverrunHollowBp.Process(HolL, HolR);
+            const float ColdHollowBoost = 1.f + PA::OverrunColdVacuumGain * ColdVacuumFrac;
             const float BurbleWave = PowertrainDsp.OverrunBurbleLp * PowertrainDsp.OverrunBurbleEnv * OverrunBurbleLevel
-                * (0.65f + 0.35f * SubSin);
-            EngL += HolL * OverrunHollowMix + BurbleWave;
-            EngR += HolR * OverrunHollowMix + BurbleWave * 0.92f;
+                * (0.65f + 0.35f * SubSin) * (1.f - 0.35f * ColdVacuumFrac);
+            EngL += HolL * OverrunHollowMix * ColdHollowBoost + BurbleWave;
+            EngR += HolR * OverrunHollowMix * ColdHollowBoost + BurbleWave * 0.92f;
         }
 
         // Bosch MS6.4 TC recovery low-mid exhaust thump (pre-filter).
@@ -1010,6 +1096,21 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         if (bUseThroatLp)
         {
             PowertrainDsp.ThroatLp.Process(EngL, EngR);
+        }
+
+        // Audio 1.3 Pillar 1: ExhaustHeat-coupled hot tailpipe multi-pulse thermal overrun crackle
+        // (injected downstream of closed-throttle ThroatLp, upstream of Formants -> ExhaustLp -> CabinLp -> FIR!).
+        if (bUseThermalCrackle)
+        {
+            const float CNzL = PowertrainDsp.RoughRng.NextSigned();
+            const float CNzR = 0.65f * CNzL + 0.35f * PowertrainDsp.RoughRng.NextSigned();
+            PowertrainDsp.ThermalCrackleSubPhase += ThermalCrackleSubPhaseStep;
+            if (PowertrainDsp.ThermalCrackleSubPhase > 2.f * UE_PI) PowertrainDsp.ThermalCrackleSubPhase -= 2.f * UE_PI;
+            const float SubPulse = FMath::Sin(PowertrainDsp.ThermalCrackleSubPhase) * PowertrainDsp.ThermalCrackleSubEnv * 0.55f;
+            const float PipeL = FastTanh(PowertrainDsp.ThermalCrackleBpL.Tick(CNzL) * 2.1f + SubPulse) * ThermalCrackleOutGain;
+            const float PipeR = FastTanh(PowertrainDsp.ThermalCrackleBpR.Tick(CNzR) * 2.1f + SubPulse) * ThermalCrackleOutGain;
+            EngL += PipeL;
+            EngR += PipeR;
         }
 
         // Channel E: Inject pre-filter exhaust relight / blip crack / Option A backfire detonation BEFORE
@@ -1061,6 +1162,16 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
                               + 0.22f * LutTable[(Sub3Phase32 + 0x00100000u) >> 21]) * IntakeHelmGain * Breath;
             StemInL += Helm;
             StemInR += Helm * 0.96f;
+        }
+        if (bUseThrottleSnap)
+        {
+            // Audio 1.3 Pillar 1: Immediate throttle-snap carbon airbox induction burst (arrives ahead of exhaust swell).
+            float SnL = PowertrainDsp.RoughRng.NextSigned();
+            float SnR = 0.72f * SnL + 0.28f * PowertrainDsp.RoughRng.NextSigned();
+            PowertrainDsp.ThrottleSnapBp.Process(SnL, SnR);
+            const float SnapPulse = (0.65f + 0.35f * SubSin) * ThrottleSnapOutGain;
+            StemInL += FastTanh(SnL * 1.65f) * SnapPulse;
+            StemInR += FastTanh(SnR * 1.65f) * SnapPulse;
         }
 
         // Engine-placement perspective matrix (Front/Mid/Rear cabin occlusion + cavity resonance + carbon plenum intake).
@@ -1148,15 +1259,14 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
                     continue;
                 }
                 Slot.Time += Dt;
-                // 0.8 ms C1 attack prevents sample-0 click while keeping 4-14 ms transients razor-crisp.
-                const float Atk = (T < 0.0008f) ? (T * 1250.f) : 1.f;
-                const float Tail = Unit((Slot.Duration - T) / 0.002f);
+                const float Atk = (T < PA::MechAttackSec) ? (T * PA::MechAttackInv) : 1.f;
+                const float Tail = Unit((Slot.Duration - T) / PA::MechTailFadeSec);
                 const float Nz = PowertrainDsp.RoughRng.NextSigned();
-                const float LoSig = Slot.LowBp.Tick(Nz) * FMath::Exp(-Slot.LowDecay * T) * Slot.LowWeight * 2.2f;
-                const float HiSig = Slot.HighBp.Tick(Nz) * FMath::Exp(-Slot.HighDecay * T) * Slot.HighWeight * 1.9f;
+                const float LoSig = Slot.LowBp.Tick(Nz) * FMath::Exp(-Slot.LowDecay * T) * Slot.LowWeight * PA::MechLowOutGain;
+                const float HiSig = Slot.HighBp.Tick(Nz) * FMath::Exp(-Slot.HighDecay * T) * Slot.HighWeight * PA::MechHighOutGain;
                 const float Sig = (LoSig + HiSig) * Atk * Tail * Slot.Gain * MechPerspGain;
                 MechL += Sig;
-                MechR += Sig * 0.96f;
+                MechR += Sig * PA::MechRightPanScale;
             }
         }
 

@@ -234,7 +234,7 @@ inline constexpr float ClutchBp0Q              = 3.1f;
 inline constexpr float ClutchBp1Hz             = 615.0f;   // Hz, carbon disc dry slip mode 2
 inline constexpr float ClutchBp1Q              = 3.4f;
 inline constexpr float ClutchGrainLpHz         = 38.0f;    // Hz, stochastic dry friction micro-chatter rate
-inline constexpr float ClutchMasterGain        = 0.95f;
+inline constexpr float ClutchMasterGain        = 1.16f;
 inline constexpr float ClutchHoodBoost         = 1.40f;
 
 // Hood/Cockpit 45-115 Hz carbon monocoque structural chest resonance (driven by load, shifts, & LSD lock).

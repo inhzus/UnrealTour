@@ -115,7 +115,8 @@ enum class ESpatialZoneKind : uint8
     ArmcoBarrier    = 1, // Close corrugated steel Armco barrier: crisp bright slapback
     ConcreteWall    = 2, // Concrete pit wall / masonry corridor: dense dry mid-band slapback
     Grandstand      = 3, // Covered spectator grandstands / pit building: broad 22-68 ms terrace reflections
-    UnderpassBridge = 4  // Overhead concrete bridge / Sopraelevata / Suzuka crossover: bilateral tunnel tail
+    UnderpassBridge = 4, // Overhead concrete bridge / Sopraelevata / Suzuka crossover: bilateral tunnel tail
+    ForestCorridor  = 5  // Dense forest canopy corridor (Spa Ardennes, Monza Royal Park, Suzuka woodland): 45-110 ms diffuse scatter + >2.8 kHz foliage absorption
 };
 
 // Wave 0 960 Hz sequential gearbox shift phase contract (matches TourUltra::EShiftAudioPhase 1:1).
@@ -382,6 +383,14 @@ struct FFrame
     float AeroYawRad = 0.f;            // Aerodynamic sideslip yaw angle (rad)
     float AeroRideHeightFrontM = 0.10f;// Live front splitter ride height (m)
     float LsdLockTorqueNorm = 0.f;     // Normalized Drexler 1.5-way LSD lock torque [0..1]
+    // Audio 1.3 read-only Physics 1.4 elastic driveline, chassis stiffness, exhaust thermal & Rain v2.1 bridge
+    // (trailing POD with safe backward-compatible defaults; 0 impact on legacy tests or SU7 EV dry baseline).
+    float DrivelineTwistRad = 0.f;     // rad, Physics 1.4 Zener half-shaft/mount elastic twist angle
+    float DrivelineTwistVelRadS = 0.f; // rad/s, Physics 1.4 Zener elastic twist angular velocity
+    float ExhaustHeat = -1.f;          // < 0 legacy fallback; [0..1] live TourExhaustBackfire thermal state
+    float ChassisStiffnessNorm = 0.f;  // <= 0 profile fallback; normalized ChassisTorsionalStiffnessNmPerDeg / 35000
+    float DraftSprayExposure = 0.f;    // [0..1] Rain v2.1 TourWeatherSubsystem slipstream windshield spray exposure
+    float WindGustAlpha = 0.f;         // [0..1] Rain v2.1 TourWeatherSubsystem synchronized storm gust envelope
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

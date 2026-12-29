@@ -45,6 +45,11 @@ public:
     float GetReboundEnv() const { return PowertrainDsp.ReboundEnv; }
     float GetTorqueBiteEnv() const { return PowertrainDsp.TorqueBiteEnv; }
     float GetSignedDrivelineTorqueSmooth() const { return SignedDrvSmooth; }
+    float GetThrottleSnapEnv() const { return PowertrainDsp.ThrottleSnapEnv; }
+    float GetExhaustHeatSmooth() const { return PowertrainDsp.ExhaustHeatSmooth; }
+    float GetMonocoqueHz() const { return PowertrainDsp.LastMonocoqueHz; }
+    float GetArchWaterDrumEnv() const { return FMath::Max(RainDsp.ArchDrumEnvL, RainDsp.ArchDrumEnvR); }
+    float GetBridgeExitBurstSec() const { return RainDsp.BridgeExitBurstS; }
     float GetReflectWet() const;
     EVehicleProfile GetProfile() const { return State.Profile; }
     bool HasCompleteSampleBank() const { return Bank->IsComplete(); }
@@ -118,6 +123,7 @@ private:
         double Gt3OffPos[TourAudio::FEngineAudioProfile::MaxOffBands] = {};
         double Gt3IntakePos[TourAudio::FEngineAudioProfile::MaxIntakeBands] = {};
         double Gt3TurboSpoolPos = 0.0;
+        double Gt3GearboxPos = 0.0;
         double EvLowPos = 0.0, EvHighPos = 0.0, EvRegenPos = 0.0;
         double SquealPos = 0.0, KerbPos = 0.0;
         FRivalOneShot OneShots[MaxRivalOneShots] = {};
@@ -130,7 +136,7 @@ private:
         float LastRearFactor = -1.f;
         float LastNoseFactor = -1.f;
 
-        // Audio 1.2 Pillar 4: Strongly-typed GT3 Hero state (eliminates EV field aliasing completely!).
+        // Audio 1.2 Pillar 4 + Audio 1.3 Pillar 2: Strongly-typed GT3 Hero & Tier-2 state.
         double Gt3CrankPhase720 = 0.0;
         uint32 LastShiftEventCounter = 0u;
         uint32 LastBackfireEventId = 0u;
@@ -138,9 +144,14 @@ private:
         float MechClickTimerS = 0.f;
         float MechClickSignedGain = 0.f;
         float MechClickLp = 0.f;
+        float CloseOverrunCrackleEnv = 0.f;
+        FBand CloseCrackleBp;
+        EVehicleProfile LastCloseCrackleProfile = EVehicleProfile::Count;
 
-        // Tier-2 Mid-Field directional 1-pole nose-on LPF state.
+        // Tier-2 Mid-Field directional 1-pole nose-on LPF + Audio 1.3 single fingerprint formant.
         float MidFieldNoseLp = 0.f;
+        TourAudio::FMonoBiquad MidFieldFormant;
+        EVehicleProfile LastMidFieldProfile = EVehicleProfile::Count;
 
         // Spatial filters: 1-pole (2-pole when high-speed AA active) air-absorption LPF + unified micro-ITD delay line.
         float AirLp = 0.f;
@@ -562,6 +573,21 @@ private:
         float MonocoqueExciteEnv = 0.f;
         bool bDrivelineFiltersInit = false;
 
+        // Audio 1.3 Pillar 1: Physics 1.4 elastic driveline twist velocity, throttle-snap induction burst,
+        // ExhaustHeat thermal overrun crackle, and chassis-stiffness-coupled monocoque modal frequency.
+        float TwistVelSmooth = 0.f;
+        float PrevFastThrottle = 0.f;
+        float ThrottleSnapEnv = 0.f;
+        float ThrottleSnapCooldown = 0.f;
+        TourAudio::FStereoBiquad ThrottleSnapBp;
+        float ExhaustHeatSmooth = -1.f;
+        float ThermalCrackleEnv = 0.f;
+        float ThermalCrackleSubEnv = 0.f;
+        float ThermalCrackleSubPhase = 0.f;
+        FBand ThermalCrackleBpL;
+        FBand ThermalCrackleBpR;
+        float LastMonocoqueHz = 72.f;
+
         void Reset()
         {
             *this = FPowertrainDsp{};
@@ -587,7 +613,7 @@ private:
             float BodySinW = 0.f;
             bool bActive = false;
         };
-        static constexpr int32 DropsPerSide = 2;
+        static constexpr int32 DropsPerSide = 4;
         static constexpr uint32 DefaultSeed = 0x5a71c3e9u;
 
         TourAudio::FRng Rng = { DefaultSeed };
@@ -595,6 +621,10 @@ private:
         float ListenerOcclSmooth = 0.f;
         float EgoOcclSmooth = 0.f;
         float WindSmooth = 0.f;
+        float DraftSpraySmooth = 0.f;
+        float WindGustAlphaSmooth = 0.f;
+        float PrevEgoOcclForBurst = 0.f;
+        float BridgeExitBurstS = 0.f;
 
         // Decorrelated L/R 3-state Kellet pink noise state.
         float Pink0L = 0.f, Pink1L = 0.f, Pink2L = 0.f;
@@ -607,6 +637,16 @@ private:
         float BedLp2L = 0.f, BedLp2R = 0.f;
         float FatigueLpL = 0.f, FatigueLpR = 0.f;
         float WindGustLp1 = 0.f, WindGustLp2 = 0.f;
+        float APillarHpLpL = 0.f, APillarHpLpR = 0.f;
+        float APillarLpL = 0.f, APillarLpR = 0.f;
+        float PortalBleedLpL = 0.f, PortalBleedLpR = 0.f;
+
+        // Audio 1.3 Pillar 3: Hood/Cockpit wheel-arch (280-950 Hz) & carbon-floor (160-320 Hz) water drum.
+        float ArchDrumEnvL = 0.f, ArchDrumEnvR = 0.f;
+        float ArchDrumGrainLpL = 0.f, ArchDrumGrainLpR = 0.f;
+        FBand ArchDrumBpL, ArchDrumBpR;
+        FBand FloorDrumBpL, FloorDrumBpR;
+        bool bArchFiltersInit = false;
 
         // Hood/Cockpit roof & glass raindrop modal oscillators (zero active in Chase/TV).
         FRainDropSlot DropsL[DropsPerSide] = {};
@@ -614,7 +654,7 @@ private:
         int32 NextDropSlotL = 0;
         int32 NextDropSlotR = 0;
 
-        // Item 458 M8: Zero-allocation procedural distant rolling thunder state (isolated to RainDsp.Rng).
+        // Item 458 M8 + Audio 1.3 Pillar 3: Procedural distant rolling thunder + initial cloud crackle routed to AmbienceReverbBus.
         struct FThunderRollState
         {
             uint32 LastEventId = 0u;
@@ -628,6 +668,8 @@ private:
             float SubLp1R = 0.f, SubLp2R = 0.f;
             float MidLpL = 0.f, MidLpR = 0.f;
             float RumbleMod1 = 0.f, RumbleMod2 = 0.f;
+            FBand CrackBpL, CrackBpR;
+            bool bCrackInit = false;
         };
         FThunderRollState Thunder;
 

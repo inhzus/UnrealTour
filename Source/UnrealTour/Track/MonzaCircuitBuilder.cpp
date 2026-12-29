@@ -316,6 +316,48 @@ TSharedRef<const FTourCircuitSurvey> BuildMonzaSurvey()
     PitNorth.ReleaseSec = 0.120f;
     Out->AcousticZones.Add(PitNorth);
 
+    // Audio 1.3 read-only 1D AmbientAcousticZones: Royal Park woodland corridors & covered grandstands
+    // (preserves primary AcousticZones.Num() == 3 structural contract: Sopraelevata + 2 pit-wall halves).
+    FAcousticZone CurvaGrandeForest;
+    CurvaGrandeForest.StartM = 655.0;
+    CurvaGrandeForest.EndM = 1235.0;
+    CurvaGrandeForest.Kind = EAcousticZoneKind::ForestCorridor;
+    CurvaGrandeForest.ReverbBoost = 0.08f;
+    CurvaGrandeForest.AttackSec = 0.080f;
+    CurvaGrandeForest.ReleaseSec = 0.140f;
+    Out->AmbientAcousticZones.Add(CurvaGrandeForest);
+
+    FAcousticZone LesmoForest;
+    LesmoForest.StartM = 2068.0;
+    LesmoForest.EndM = 2496.0;
+    LesmoForest.Kind = EAcousticZoneKind::ForestCorridor;
+    LesmoForest.ReverbBoost = 0.09f;
+    LesmoForest.AttackSec = 0.080f;
+    LesmoForest.ReleaseSec = 0.140f;
+    Out->AmbientAcousticZones.Add(LesmoForest);
+
+    FAcousticZone AscariGrandstand;
+    AscariGrandstand.StartM = 3492.0;
+    AscariGrandstand.EndM = 3766.0;
+    AscariGrandstand.Kind = EAcousticZoneKind::Grandstand;
+    AscariGrandstand.WallSide = +1;
+    AscariGrandstand.ReverbBoost = 0.11f;
+    AscariGrandstand.MaxSlapDistM = 9.0f;
+    AscariGrandstand.AttackSec = 0.060f;
+    AscariGrandstand.ReleaseSec = 0.130f;
+    Out->AmbientAcousticZones.Add(AscariGrandstand);
+
+    FAcousticZone ParabolicaGrandstand;
+    ParabolicaGrandstand.StartM = 4695.0;
+    ParabolicaGrandstand.EndM = 5085.0;
+    ParabolicaGrandstand.Kind = EAcousticZoneKind::Grandstand;
+    ParabolicaGrandstand.WallSide = -1;
+    ParabolicaGrandstand.ReverbBoost = 0.11f;
+    ParabolicaGrandstand.MaxSlapDistM = 9.0f;
+    ParabolicaGrandstand.AttackSec = 0.060f;
+    ParabolicaGrandstand.ReleaseSec = 0.130f;
+    Out->AmbientAcousticZones.Add(ParabolicaGrandstand);
+
     // Authoritative FIA Monza GP data-driven drainage & Royal Park canopy evaporation zones
     // (Sopraelevata viaduct RainExposure=0 is derived automatically from Survey.OverheadStructures):
     Out->DrainageZones = {

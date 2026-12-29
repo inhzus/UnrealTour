@@ -163,6 +163,7 @@ void FAudioMixerGraph::Init(float SampleRate)
     SlowCoef = 1.f - FMath::Exp(-Dt * 26.f);
     DcCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::DcBlockerHz * Dt);
     RefCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::OpenAirCutoffHz * Dt);
+    ForestAirCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::ForestCanopyCutoffHz * Dt);
     ValleyAirCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::ValleyAirDampHz * Dt);
     RefFbLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::FeedbackLpHz * Dt);
 
@@ -174,6 +175,8 @@ void FAudioMixerGraph::Init(float SampleRate)
         GrandstandTapR[K] = FMath::Clamp(FMath::RoundToInt(PA::GrandstandTapMsR[K] * 0.001f * Rate), 1, ReflectSize - 2);
         UnderpassTapL[K]  = FMath::Clamp(FMath::RoundToInt(PA::UnderpassTapMsL[K]  * 0.001f * Rate), 1, ReflectSize - 2);
         UnderpassTapR[K]  = FMath::Clamp(FMath::RoundToInt(PA::UnderpassTapMsR[K]  * 0.001f * Rate), 1, ReflectSize - 2);
+        ForestTapL[K]     = FMath::Clamp(FMath::RoundToInt(PA::ForestTapMsL[K]     * 0.001f * Rate), 1, ReflectSize - 2);
+        ForestTapR[K]     = FMath::Clamp(FMath::RoundToInt(PA::ForestTapMsR[K]     * 0.001f * Rate), 1, ReflectSize - 2);
         ValleyTapL[K]     = FMath::Clamp(FMath::RoundToInt(PA::ValleyTapMsL[K]     * 0.001f * Rate), 1, ReflectSize - 2);
         ValleyTapR[K]     = FMath::Clamp(FMath::RoundToInt(PA::ValleyTapMsR[K]     * 0.001f * Rate), 1, ReflectSize - 2);
     }
@@ -212,8 +215,11 @@ void FAudioMixerGraph::Reset()
     FMemory::Memzero(Reflect, sizeof(Reflect));
     ReflectCursor = 0;
     RefLpL = RefLpR = 0.f;
+    ForestLpL = ForestLpR = 0.f;
     ValleyLpL = ValleyLpR = 0.f;
     RefFbLp = 0.f;
+    ZoneContourRng.Reset(0x3b81d4a7u);
+    ZoneContourLpL = ZoneContourLpR = 0.f;
     ActiveSpatialZone = TourSound::ESpatialZoneKind::Open;
     SpatialWallDistM = 100.f;
     SpatialWallPan = 0.f;
@@ -227,6 +233,7 @@ void FAudioMixerGraph::Reset()
     WallDelaySamplesSmooth = 288.f;
     GrandstandBlendSmooth = 0.f;
     UnderpassBlendSmooth = 0.f;
+    ForestBlendSmooth = 0.f;
     ValleyBlendSmooth = 0.f;
     ZoneFeedbackSmooth = 0.f;
     bReflectDirty = false;
@@ -390,12 +397,14 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
         if (bReflectDirty)
         {
             using TourSound::ESpatialZoneKind;
+            namespace PA = PackAcoustics;
             const float SubDt = float(N) / Rate;
-            const float ZoneSmooth = 1.f - FMath::Exp(-SubDt * 22.f);
+            const float ZoneSmooth = 1.f - FMath::Exp(-SubDt * PA::ZoneSmoothRateHz);
 
             const bool bIsUnderpass = (ActiveSpatialZone == ESpatialZoneKind::UnderpassBridge)
                 || (SpatialUnderpassBoost >= 0.14f);
             const bool bIsGrandstand = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::Grandstand);
+            const bool bIsForest     = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::ForestCorridor);
             const bool bIsConcreteWall = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::ConcreteWall);
             const bool bIsArmcoWall = (!bIsUnderpass && ActiveSpatialZone == ESpatialZoneKind::ArmcoBarrier);
             const bool bNearWall = (SpatialWallDistM < SpatialWallMaxDistM);
@@ -411,7 +420,7 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                 TargetWallL = BaseWallGain * FMath::Cos(Theta) * 1.41421356f;
                 TargetWallR = BaseWallGain * FMath::Sin(Theta) * 1.41421356f;
 
-                const float TargetDelayMs = FMath::Clamp((2.f * SpatialWallDistM / 343.f) * 1000.f,
+                const float TargetDelayMs = FMath::Clamp((2.f * SpatialWallDistM / PA::SpeedOfSoundMps) * 1000.f,
                     TourSound::WallSlapbackMinDelayMs, TourSound::WallSlapbackExtendedMaxDelayMs);
                 const float TargetDelaySmp = FMath::Clamp(TargetDelayMs * 0.001f * Rate, 48.f, float(ReflectSize - 8));
                 WallDelaySamplesSmooth += ZoneSmooth * (TargetDelaySmp - WallDelaySamplesSmooth);
@@ -419,29 +428,32 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
 
             const float TargetGrandstand = bIsGrandstand ? 1.f : 0.f;
             const float TargetUnderpass  = bIsUnderpass ? 1.f : FMath::Clamp(SpatialUnderpassBoost / FMath::Max(TourSound::UnderpassReverbBoostMax, 0.05f), 0.f, 1.f);
+            const float TargetForest     = bIsForest ? 1.f : 0.f;
             // Audio 1.2 Far Track Valley Echo (78-195 ms hillside/bowl air-damped reflection):
             // Engages in Far/TV views (0.0 in Hood & Close Chase -> 0 extra cycles & exact legacy Close/Hood parity!).
             const float TargetValley = (!bIsUnderpass && SpatialFarAmt > 0.05f)
                 ? FMath::Clamp(SpatialFarAmt * (0.85f + (bSpatialHasRivals ? 0.15f : 0.f)) * (1.f - 0.95f * SpatialHoodAmt), 0.f, 1.f)
                 : 0.f;
-            // Strictly 0.0 feedback in Open mode (preserves Close/Hood/Far dry-tail parity!), gentle damped feedback in enclosed zones.
-            const float TargetFeedback = bIsUnderpass ? 0.28f
-                : (bIsGrandstand ? 0.14f
-                : (bIsConcreteWall ? 0.08f : 0.f));
+            // Strictly 0.0 feedback in Open mode (preserves Close/Hood/Far dry-tail parity!), gentle damped feedback in enclosed/wooded zones.
+            const float TargetFeedback = bIsUnderpass ? PA::UnderpassFeedback
+                : (bIsGrandstand ? PA::GrandstandFeedback
+                : (bIsForest ? PA::ForestFeedback
+                : (bIsConcreteWall ? PA::ConcreteFeedback : 0.f)));
 
             WallSlapSmoothL       += ZoneSmooth * (TargetWallL - WallSlapSmoothL);
             WallSlapSmoothR       += ZoneSmooth * (TargetWallR - WallSlapSmoothR);
             GrandstandBlendSmooth += ZoneSmooth * (TargetGrandstand - GrandstandBlendSmooth);
             UnderpassBlendSmooth  += ZoneSmooth * (TargetUnderpass  - UnderpassBlendSmooth);
+            ForestBlendSmooth     += ZoneSmooth * (TargetForest     - ForestBlendSmooth);
             ValleyBlendSmooth     += ZoneSmooth * (TargetValley     - ValleyBlendSmooth);
             ZoneFeedbackSmooth    += ZoneSmooth * (TargetFeedback   - ZoneFeedbackSmooth);
 
             // Zone-specific air/surface absorption cutoff from PackAcoustics SI constants.
-            namespace PA = PackAcoustics;
             const float ZoneCutoffHz = bIsUnderpass ? PA::UnderpassCutoffHz
+                : (bIsForest ? PA::ForestCanopyCutoffHz
                 : (bIsGrandstand ? PA::GrandstandCutoffHz
                 : (bIsConcreteWall ? PA::ConcreteCutoffHz
-                : (bIsArmcoWall ? PA::ArmcoCutoffHz : PA::OpenAirCutoffHz)));
+                : (bIsArmcoWall ? PA::ArmcoCutoffHz : PA::OpenAirCutoffHz))));
             const float ActiveRefCoef = (ActiveSpatialZone == ESpatialZoneKind::Open && !bIsUnderpass && !bNearWall)
                 ? RefCoef
                 : (1.f - FMath::Exp(-2.f * UE_PI * ZoneCutoffHz / Rate));
@@ -449,11 +461,18 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             const bool bUseWallSlap   = (WallSlapSmoothL > 1e-4f || WallSlapSmoothR > 1e-4f);
             const bool bUseGrandstand = (GrandstandBlendSmooth > 1e-3f);
             const bool bUseUnderpass  = (UnderpassBlendSmooth > 1e-3f);
+            const bool bUseForest     = (ForestBlendSmooth > 1e-3f);
             const bool bUseValley     = (ValleyBlendSmooth > 1e-3f);
             const bool bUseFeedback   = (ZoneFeedbackSmooth > 1e-4f);
             const int32 WallTap = FMath::Clamp(FMath::RoundToInt(WallDelaySamplesSmooth), 48, ReflectSize - 2);
             const float GsPanBiasL = 1.f - 0.28f * SpatialWallPan;
             const float GsPanBiasR = 1.f + 0.28f * SpatialWallPan;
+            // Subtle non-periodic zone micro-contour (only active when reflective non-Open zone has live audio input).
+            const float ContourBlend = bHasReverbInput
+                ? FMath::Max3(ForestBlendSmooth * 0.85f, GrandstandBlendSmooth * 0.65f, UnderpassBlendSmooth * 0.75f) * (1.f - 0.55f * SpatialHoodAmt)
+                : 0.f;
+            const float ContourCutoffHz = bUseUnderpass ? 180.f : (bUseForest ? 1650.f : 620.f);
+            const float ContourLpCoef = (ContourBlend > 0.05f) ? (1.f - FMath::Exp(-2.f * UE_PI * ContourCutoffHz / Rate)) : 0.f;
 
             constexpr int32 Mask = ReflectSize - 1;
             float BlockEnergy = 0.f;
@@ -517,8 +536,25 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                     WetR += UpR * UnderpassBlendSmooth;
                 }
 
-                // Audio 1.2 Far Track Valley / Hillside Echo (78-195 ms, 1450 Hz air-damped long tail, stereo-decorrelated).
+                // Audio 1.3 ForestCorridor diffuse foliage scatter (46-110 ms, >2.8 kHz canopy HF absorption).
                 float OutL = 0.f, OutR = 0.f;
+                if (bUseForest)
+                {
+                    const float ForRawL = PA::ForestTapWeightsL[0] * Reflect[(ReflectCursor - ForestTapL[0]) & Mask]
+                                        + PA::ForestTapWeightsL[1] * Reflect[(ReflectCursor - ForestTapL[1]) & Mask]
+                                        + PA::ForestTapWeightsL[2] * Reflect[(ReflectCursor - ForestTapL[2]) & Mask]
+                                        + PA::ForestTapWeightsL[3] * Reflect[(ReflectCursor - ForestTapL[3]) & Mask];
+                    const float ForRawR = PA::ForestTapWeightsR[0] * Reflect[(ReflectCursor - ForestTapR[0]) & Mask]
+                                        + PA::ForestTapWeightsR[1] * Reflect[(ReflectCursor - ForestTapR[1]) & Mask]
+                                        + PA::ForestTapWeightsR[2] * Reflect[(ReflectCursor - ForestTapR[2]) & Mask]
+                                        + PA::ForestTapWeightsR[3] * Reflect[(ReflectCursor - ForestTapR[3]) & Mask];
+                    ForestLpL += ForestAirCoef * (ForRawL - ForestLpL);
+                    ForestLpR += ForestAirCoef * (ForRawR - ForestLpR);
+                    OutL += ForestLpL * ForestBlendSmooth;
+                    OutR += ForestLpR * ForestBlendSmooth;
+                }
+
+                // Audio 1.2 Far Track Valley / Hillside Echo (78-195 ms, 1450 Hz air-damped long tail, stereo-decorrelated).
                 if (bUseValley)
                 {
                     const float ValRawL = PA::ValleyTapWeightsL[0] * Reflect[(ReflectCursor - ValleyTapL[0]) & Mask]
@@ -535,6 +571,15 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                     OutR += ValleyLpR * ValleyBlendSmooth;
                 }
 
+                if (ContourBlend > 0.05f)
+                {
+                    ZoneContourLpL += ContourLpCoef * (ZoneContourRng.NextSigned() - ZoneContourLpL);
+                    ZoneContourLpR += ContourLpCoef * (ZoneContourRng.NextSigned() - ZoneContourLpR);
+                    const float CG = PA::ZoneAmbientFloorGain * ContourBlend;
+                    OutL += ZoneContourLpL * CG;
+                    OutR += ZoneContourLpR * CG;
+                }
+
                 ReflectCursor = (ReflectCursor + 1) & Mask;
                 RefLpL += ActiveRefCoef * (WetL - RefLpL);
                 RefLpR += ActiveRefCoef * (WetR - RefLpR);
@@ -546,10 +591,12 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             }
 
             if (!bHasReverbInput && BlockEnergy < 1e-6f && FMath::Abs(RefFbLp) < 1e-6f
+                && FMath::Abs(ForestLpL) < 1e-6f && FMath::Abs(ForestLpR) < 1e-6f
                 && FMath::Abs(ValleyLpL) < 1e-6f && FMath::Abs(ValleyLpR) < 1e-6f)
             {
                 bReflectDirty = false;
-                RefLpL = RefLpR = ValleyLpL = ValleyLpR = RefFbLp = 0.f;
+                RefLpL = RefLpR = ForestLpL = ForestLpR = ValleyLpL = ValleyLpR = RefFbLp = 0.f;
+                ZoneContourLpL = ZoneContourLpR = 0.f;
             }
         }
     }

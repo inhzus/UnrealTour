@@ -319,6 +319,16 @@ TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey()
         { 5800.0, 6250.0, 0.05f, 0.48f, 0.55f, 6.6f, 0.80f }, // Blanchimont inner-left drain
     };
 
+    // Audio 1.3 read-only 1D AcousticZones: La Source pit wall/grandstand, Eau Rouge valley bowl & Ardennes forest corridors.
+    Out->AcousticZones = {
+        { 6800.0, 7004.0, EAcousticZoneKind::ConcretePitWall,   +1, 0.12f, 10.0f, 2.6f, 0.050f, 0.120f }, // Bus Stop exit / F1 pit straight south
+        {    0.0,  310.0, EAcousticZoneKind::Grandstand,        -1, 0.12f,  9.5f, 0.0f, 0.055f, 0.125f }, // La Source covered grandstands & pit wall
+        {  680.0,  960.0, EAcousticZoneKind::TightBarrierCanyon, 0, 0.14f,  8.5f, 0.0f, 0.050f, 0.130f }, // Eau Rouge / Raidillon valley acoustic bowl
+        { 1120.0, 2060.0, EAcousticZoneKind::ForestCorridor,     0, 0.09f,  0.0f, 0.0f, 0.080f, 0.150f }, // Kemmel Straight Ardennes forest corridor
+        { 4740.0, 5220.0, EAcousticZoneKind::ForestCorridor,     0, 0.09f,  0.0f, 0.0f, 0.080f, 0.150f }, // Stavelot woodland corridor
+        { 5780.0, 6340.0, EAcousticZoneKind::ForestCorridor,     0, 0.09f,  0.0f, 0.0f, 0.080f, 0.150f }, // Blanchimont Ardennes forest corridor
+    };
+
     const FString FallbackPath = FPaths::ProjectContentDir() / TEXT("Spa") / TEXT("TerrainFallback.bin");
     if (!LoadTerrainFallbackBin(FallbackPath, Out->ElevationFallback))
     {

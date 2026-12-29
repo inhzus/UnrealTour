@@ -315,6 +315,16 @@ TSharedRef<const FTourCircuitSurvey> BuildSuzukaSurvey()
         { 4745.0, 4920.0, 0.08f, 0.55f, 0.54f, 6.8f, 0.95f }, // 130R inner-left gutter
     };
 
+    // Audio 1.3 read-only 1D AcousticZones: Main straight pit wall/grandstand, S-Curve canyon & Degner/Spoon woodland
+    // (Crossover underpass bridge remains driven authoritatively by Survey->Crossover.bActive).
+    Out->AcousticZones = {
+        { 5580.0, 5807.0, EAcousticZoneKind::ConcretePitWall,   +1, 0.12f, 10.0f, 2.7f, 0.050f, 0.120f }, // Casio exit / main pit wall south
+        {    0.0,  380.0, EAcousticZoneKind::Grandstand,        -1, 0.12f,  9.5f, 0.0f, 0.055f, 0.125f }, // Suzuka main grandstand & pit straight north
+        {  880.0, 1780.0, EAcousticZoneKind::TightBarrierCanyon, 0, 0.10f,  8.0f, 0.0f, 0.060f, 0.125f }, // S-Curves & Dunlop hillside canyon
+        { 1980.0, 2240.0, EAcousticZoneKind::ForestCorridor,     0, 0.08f,  0.0f, 0.0f, 0.080f, 0.145f }, // Degner wooded hillside approach
+        { 3500.0, 3920.0, EAcousticZoneKind::ForestCorridor,     0, 0.09f,  0.0f, 0.0f, 0.080f, 0.145f }, // Spoon woodland corridor
+    };
+
     const FString FallbackPath = FPaths::ProjectContentDir() / TEXT("Suzuka") / TEXT("TerrainFallback.bin");
     if (!LoadSuzukaTerrainFallbackBin(FallbackPath, Out->ElevationFallback))
     {

@@ -85,6 +85,7 @@ inline constexpr float ArmcoCutoffHz            = 5400.0f; // Hz
 inline constexpr float ConcreteCutoffHz         = 3100.0f; // Hz
 inline constexpr float GrandstandCutoffHz       = 2600.0f; // Hz
 inline constexpr float UnderpassCutoffHz        = 2100.0f; // Hz
+inline constexpr float ForestCanopyCutoffHz     = 1550.0f; // Hz, >2.8 kHz foliage HF absorption in woodland corridors
 inline constexpr float ValleyAirDampHz          = 1450.0f; // Hz, air absorption over 27-68 m valley round-trip
 inline constexpr float FeedbackLpHz             = 1950.0f; // Hz
 inline constexpr float DcBlockerHz              = 22.0f;   // Hz
@@ -95,6 +96,17 @@ inline constexpr float GrandstandTapMsL[4]      = { 22.4f,  34.8f,  49.6f,  67.3
 inline constexpr float GrandstandTapMsR[4]      = { 25.1f,  38.2f,  53.4f,  71.8f};
 inline constexpr float UnderpassTapMsL[4]       = {  7.8f,  14.3f,  24.9f,  39.2f};
 inline constexpr float UnderpassTapMsR[4]       = {  9.1f,  16.5f,  27.6f,  42.8f};
+// Audio 1.3 ForestCorridor diffuse canopy scatter taps (46-109 ms -> ~8-19 m tree-line round-trip, warm foliage absorption)
+inline constexpr float ForestTapMsL[4]          = { 46.2f,  65.8f,  86.4f, 106.7f};
+inline constexpr float ForestTapMsR[4]          = { 51.3f,  71.5f,  92.9f, 109.8f};
+inline constexpr float ForestTapWeightsL[4]     = { 0.24f,  0.19f,  0.15f,  0.11f};
+inline constexpr float ForestTapWeightsR[4]     = { 0.23f,  0.19f,  0.14f,  0.11f};
+inline constexpr float ForestFeedback           = 0.11f;
+inline constexpr float UnderpassFeedback        = 0.28f;
+inline constexpr float GrandstandFeedback       = 0.14f;
+inline constexpr float ConcreteFeedback         = 0.08f;
+inline constexpr float ZoneSmoothRateHz         = 22.0f;
+inline constexpr float ZoneAmbientFloorGain     = 0.0028f; // ~ -57 dBFS subtle non-periodic zone micro-contour (strictly Ambience-fader gated)
 // Audio 1.2 Far Track Valley / Hillside Echo taps (78.4 - 194.8 ms -> ~13.4 - 33.4 m hillside/bowl reflections)
 // Alternating stereo-decorrelated signs eliminate low-frequency comb cancellation at periodic engine orders!
 inline constexpr float ValleyTapMsL[4]          = { 78.4f, 114.2f, 152.6f, 194.8f};

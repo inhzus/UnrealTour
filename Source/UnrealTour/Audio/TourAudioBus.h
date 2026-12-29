@@ -109,10 +109,12 @@ private:
     int32 GrandstandTapR[4] = {1205, 1834, 2563, 3446};
     int32 UnderpassTapL[4]  = {374, 686, 1195, 1882};
     int32 UnderpassTapR[4]  = {437, 792, 1325, 2054};
+    int32 ForestTapL[4]     = {2218, 3158, 4147, 5122};
+    int32 ForestTapR[4]     = {2462, 3432, 4459, 5270};
     int32 ValleyTapL[4]     = {3763, 5482, 7325, 9350};
     int32 ValleyTapR[4]     = {4037, 5842, 7742, 9581};
 
-    // Audio 1.1 + 1.2 multi-zone reflection state (Armco/Concrete slapback, Grandstand, Underpass, Far Valley Echo).
+    // Audio 1.1 + 1.2 + 1.3 multi-zone reflection state (Armco/Concrete slapback, Grandstand, Underpass, ForestCorridor, Far Valley Echo).
     TourSound::ESpatialZoneKind ActiveSpatialZone = TourSound::ESpatialZoneKind::Open;
     float SpatialWallDistM = 100.f;
     float SpatialWallPan = 0.f;
@@ -127,8 +129,13 @@ private:
     float WallDelaySamplesSmooth = 288.f;
     float GrandstandBlendSmooth = 0.f;
     float UnderpassBlendSmooth = 0.f;
+    float ForestBlendSmooth = 0.f;
     float ValleyBlendSmooth = 0.f;
     float ZoneFeedbackSmooth = 0.f;
+    float ForestLpL = 0.f, ForestLpR = 0.f;
+    float ForestAirCoef = 0.f;
+    FRng ZoneContourRng = { 0x3b81d4a7u };
+    float ZoneContourLpL = 0.f, ZoneContourLpR = 0.f;
     bool bReflectDirty = false;
 
     // Vehicle-adaptive ego-low-mid-driven mud carve Dynamic EQ on RivalPowertrain.

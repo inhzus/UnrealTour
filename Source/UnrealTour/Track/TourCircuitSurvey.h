@@ -129,7 +129,9 @@ namespace TourCircuit
         Open,
         UnderpassBridge,
         ConcretePitWall,
-        TightBarrierCanyon
+        TightBarrierCanyon,
+        Grandstand,
+        ForestCorridor
     };
 
     // Per-station acoustic reflection/reverb corridor metadata.
@@ -181,6 +183,7 @@ namespace TourCircuit
         FCrossoverZone Crossover;
         TArray<FOverheadStructureZone> OverheadStructures;
         TArray<FAcousticZone> AcousticZones;
+        TArray<FAcousticZone> AmbientAcousticZones;
         TArray<TourWetness::FDrainageZoneSpec> DrainageZones;
 
         // Populate all derived 3D arrays, bounds, slopes, vertical curvature, and start transform.

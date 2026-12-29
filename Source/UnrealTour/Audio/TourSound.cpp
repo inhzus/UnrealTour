@@ -1,5 +1,6 @@
 #include "TourSound.h"
 #include "TourAudioCollision.h"
+#include "TourAudioPowertrainProfile.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
@@ -142,6 +143,12 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.AeroYawRad = FMath::Clamp(FMath::IsFinite(Target.AeroYawRad) ? Target.AeroYawRad : 0.f, -1.2f, 1.2f);
     State.AeroRideHeightFrontM = FMath::Clamp(FMath::IsFinite(Target.AeroRideHeightFrontM) ? Target.AeroRideHeightFrontM : 0.10f, 0.f, 0.40f);
     State.LsdLockTorqueNorm = FMath::Clamp(FMath::IsFinite(Target.LsdLockTorqueNorm) ? Target.LsdLockTorqueNorm : 0.f, 0.f, 1.5f);
+    State.DrivelineTwistRad = FMath::Clamp(FMath::IsFinite(Target.DrivelineTwistRad) ? Target.DrivelineTwistRad : 0.f, -0.6f, 0.6f);
+    State.DrivelineTwistVelRadS = FMath::Clamp(FMath::IsFinite(Target.DrivelineTwistVelRadS) ? Target.DrivelineTwistVelRadS : 0.f, -35.f, 35.f);
+    State.ExhaustHeat = FMath::IsFinite(Target.ExhaustHeat) ? FMath::Clamp(Target.ExhaustHeat, -1.f, 1.f) : -1.f;
+    State.ChassisStiffnessNorm = FMath::IsFinite(Target.ChassisStiffnessNorm) ? FMath::Clamp(Target.ChassisStiffnessNorm, 0.f, 2.5f) : 0.f;
+    State.DraftSprayExposure = Unit(FMath::IsFinite(Target.DraftSprayExposure) ? Target.DraftSprayExposure : 0.f);
+    State.WindGustAlpha = Unit(FMath::IsFinite(Target.WindGustAlpha) ? Target.WindGustAlpha : 0.f);
     State.Road = Target.Road;
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
@@ -269,6 +276,7 @@ void FVoice::TriggerEgoOneShot(ESampleGroup Group, float Pitch, float Gain, floa
 void FVoice::TriggerMechTransient(uint8 Kind, float Gain)
 {
     if (!IsGt3IceProfile(State.Profile) || !FMath::IsFinite(Gain) || Gain <= 0.005f) return;
+    const PowertrainAcoustics::FMechTransientSpec Spec = PowertrainAcoustics::GetMechTransientSpec(Kind);
     FPowertrainDsp::FMechSlot& Slot = PowertrainDsp.MechSlots[PowertrainDsp.NextMechSlot];
     PowertrainDsp.NextMechSlot = (PowertrainDsp.NextMechSlot + 1) % FPowertrainDsp::MaxMechSlots;
     Slot = {};
@@ -276,39 +284,13 @@ void FVoice::TriggerMechTransient(uint8 Kind, float Gain)
     Slot.Kind = Kind;
     Slot.Time = 0.f;
     Slot.Gain = FMath::Clamp(Gain, 0.f, 1.5f);
-    if (Kind == 0u)
-    {
-        // Pneumatic actuator / dog-ring disengage click (4-8 ms pitchless broadband transient, zero sine sweep).
-        Slot.Duration = 0.007f;
-        Slot.LowDecay = 340.f;
-        Slot.HighDecay = 400.f;
-        Slot.LowWeight = 0.25f;
-        Slot.HighWeight = 0.88f;
-        Slot.LowBp.Tune(Rate, 180.f, 1.1f);
-        Slot.HighBp.Tune(Rate, 3100.f, 1.4f);
-    }
-    else if (Kind == 1u)
-    {
-        // Dog-ring lock engagement impact (8-14 ms pitchless damped chassis knock + steel clack, zero sine sweep).
-        Slot.Duration = 0.013f;
-        Slot.LowDecay = 185.f;
-        Slot.HighDecay = 265.f;
-        Slot.LowWeight = 0.92f;
-        Slot.HighWeight = 0.68f;
-        Slot.LowBp.Tune(Rate, 130.f, 1.2f);
-        Slot.HighBp.Tune(Rate, 2400.f, 1.5f);
-    }
-    else
-    {
-        // Driveline lash clunk on signed-torque zero-crossing (10-16 ms, 110-260 Hz knock + 920 Hz tooth tap).
-        Slot.Duration = 0.015f;
-        Slot.LowDecay = 160.f;
-        Slot.HighDecay = 240.f;
-        Slot.LowWeight = 0.84f;
-        Slot.HighWeight = 0.45f;
-        Slot.LowBp.Tune(Rate, 175.f, 1.3f);
-        Slot.HighBp.Tune(Rate, 920.f, 1.6f);
-    }
+    Slot.Duration = Spec.DurationSec;
+    Slot.LowDecay = Spec.LowDecay;
+    Slot.HighDecay = Spec.HighDecay;
+    Slot.LowWeight = Spec.LowWeight;
+    Slot.HighWeight = Spec.HighWeight;
+    Slot.LowBp.Tune(Rate, Spec.LowHz, Spec.LowQ);
+    Slot.HighBp.Tune(Rate, Spec.HighHz, Spec.HighQ);
     ++MechTransientTriggers;
 }
 
@@ -413,9 +395,10 @@ void FVoice::IngestStartToneEvent(const FFrame& Target)
 
 void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* OutStereo, bool bResetFadeOnly)
 {
+    namespace PA = PowertrainAcoustics;
     const float SubDt = Dt * float(SubCount);
-    const float SubFast = 1.f - FMath::Exp(-SubDt * 140.f);
-    const float SubSlow = 1.f - FMath::Exp(-SubDt * 26.f);
+    const float SubFast = 1.f - FMath::Exp(-SubDt * PA::SubFastRateHz);
+    const float SubSlow = 1.f - FMath::Exp(-SubDt * PA::SubSlowRateHz);
     const float PrevMaster = State.Master;
 
     if (bResetFadeOnly)
@@ -433,12 +416,12 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             {
                 const float TargetCutVal = (TargetShiftPhase == EShiftPhase::UpshiftCut)
                     ? 1.f : Unit(Target.PhysicsShiftCut);
-                const float CutTau = (TargetCutVal >= Cut) ? 0.0020f : 0.0050f;
+                const float CutTau = (TargetCutVal >= Cut) ? PA::ShiftCutAttackTauSec : PA::ShiftCutReleaseTauSec;
                 Cut += (1.f - FMath::Exp(-SubDt / CutTau)) * (TargetCutVal - Cut);
 
                 const float TargetBlipVal = (TargetShiftPhase == EShiftPhase::DownshiftBlip)
                     ? FMath::Max(Unit(Target.PhysicsBlip), 0.85f) : Unit(Target.PhysicsBlip);
-                const float BlipTau = (TargetBlipVal >= Blip) ? 0.0035f : 0.0070f;
+                const float BlipTau = (TargetBlipVal >= Blip) ? PA::ShiftBlipAttackTauSec : PA::ShiftBlipReleaseTauSec;
                 Blip += (1.f - FMath::Exp(-SubDt / BlipTau)) * (TargetBlipVal - Blip);
             }
             else
@@ -472,11 +455,11 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             const EShiftPhase CurPhase = static_cast<EShiftPhase>(Target.ShiftPhase);
             const bool bFastShiftWin = (CurPhase == EShiftPhase::UpshiftCut || CurPhase == EShiftPhase::DownshiftBlip)
                 || (Target.bPhysicsGearbox && (Target.PhysicsShiftCut > 0.35f || Target.PhysicsBlip > 0.25f));
-            const float RpmTau = bFastShiftWin ? 0.0038f : 0.0085f;
+            const float RpmTau = bFastShiftWin ? PA::RpmShiftFastTauSec : PA::RpmNormalTrackTauSec;
             const float RpmCoef = 1.f - FMath::Exp(-SubDt / RpmTau);
             const float SafeRpmRate = FMath::IsFinite(Target.RpmRatePerSec)
-                ? FMath::Clamp(Target.RpmRatePerSec, -18000.f, 18000.f) : 0.f;
-            const float ExtrapDt = FMath::Min(SubFrameElapsedS, 0.025f);
+                ? FMath::Clamp(Target.RpmRatePerSec, -PA::RpmRateClampPerSec, PA::RpmRateClampPerSec) : 0.f;
+            const float ExtrapDt = FMath::Min(SubFrameElapsedS, PA::RpmExtrapMaxSec);
             const float RpmPred = FMath::Clamp(RpmTarget + SafeRpmRate * ExtrapDt, 850.f, MaxRpmCap);
             State.Rpm += RpmCoef * (RpmPred - State.Rpm);
             SubFrameElapsedS += SubDt;
@@ -580,6 +563,12 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.AeroYawRad = FMath::Clamp(FMath::IsFinite(Target.AeroYawRad) ? Target.AeroYawRad : 0.f, -1.2f, 1.2f);
         State.AeroRideHeightFrontM = FMath::Clamp(FMath::IsFinite(Target.AeroRideHeightFrontM) ? Target.AeroRideHeightFrontM : 0.10f, 0.f, 0.40f);
         State.LsdLockTorqueNorm = FMath::Clamp(FMath::IsFinite(Target.LsdLockTorqueNorm) ? Target.LsdLockTorqueNorm : 0.f, 0.f, 1.5f);
+        State.DrivelineTwistRad = FMath::Clamp(FMath::IsFinite(Target.DrivelineTwistRad) ? Target.DrivelineTwistRad : 0.f, -0.6f, 0.6f);
+        State.DrivelineTwistVelRadS = FMath::Clamp(FMath::IsFinite(Target.DrivelineTwistVelRadS) ? Target.DrivelineTwistVelRadS : 0.f, -35.f, 35.f);
+        State.ExhaustHeat = FMath::IsFinite(Target.ExhaustHeat) ? FMath::Clamp(Target.ExhaustHeat, -1.f, 1.f) : -1.f;
+        State.ChassisStiffnessNorm = FMath::IsFinite(Target.ChassisStiffnessNorm) ? FMath::Clamp(Target.ChassisStiffnessNorm, 0.f, 2.5f) : 0.f;
+        State.DraftSprayExposure = Unit(FMath::IsFinite(Target.DraftSprayExposure) ? Target.DraftSprayExposure : 0.f);
+        State.WindGustAlpha = Unit(FMath::IsFinite(Target.WindGustAlpha) ? Target.WindGustAlpha : 0.f);
     }
 
     Mixer.BeginSubBlock(SubCount);

@@ -171,6 +171,16 @@ TSharedRef<const FTourCircuitSurvey> BuildSilverstoneSurvey()
         { 4800.0, 5060.0, 0.45f, 0.92f, 0.56f, 6.8f, 0.96f }, // Stowe downhill braking/inner gutter
         { 5355.0, 5725.0, 0.15f, 0.85f, 0.58f, 6.4f, 0.95f }, // Vale / Club basin
     };
+
+    // Audio 1.3 read-only 1D AcousticZones: Silverstone Wing pit wall & covered grandstands (zero geometry changes).
+    Out->AcousticZones = {
+        { 5620.0, 5891.0, EAcousticZoneKind::ConcretePitWall, +1, 0.12f, 10.0f, 2.8f, 0.050f, 0.120f }, // Hamilton Straight South / Wing pit wall
+        {    0.0,  260.0, EAcousticZoneKind::ConcretePitWall, +1, 0.12f, 10.0f, 2.8f, 0.050f, 0.120f }, // Hamilton Straight North / Wing pit wall
+        {  260.0,  460.0, EAcousticZoneKind::Grandstand,      -1, 0.10f,  9.0f, 0.0f, 0.060f, 0.130f }, // Abbey grandstands
+        { 2460.0, 2920.0, EAcousticZoneKind::Grandstand,      -1, 0.11f,  9.5f, 0.0f, 0.060f, 0.130f }, // Luffield / Woodcote grandstands
+        { 2940.0, 3240.0, EAcousticZoneKind::Grandstand,      -1, 0.10f,  9.0f, 0.0f, 0.060f, 0.130f }, // Copse grandstands
+        { 5380.0, 5620.0, EAcousticZoneKind::Grandstand,      -1, 0.11f,  9.5f, 0.0f, 0.060f, 0.130f }, // Club corner covered grandstands
+    };
     return Out;
 }
 }

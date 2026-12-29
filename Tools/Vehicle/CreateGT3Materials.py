@@ -331,18 +331,19 @@ bool hasSplitGB = (EmisTex.g > 0.08 || EmisTex.b > 0.08);
 float drlMask = EmisTex.r;
 float brakeMask = hasSplitGB ? EmisTex.g : EmisTex.r;
 float rainMask = hasSplitGB ? EmisTex.b : EmisTex.r;
-float drlInt = lerp(IdleRef, PeakRef * 0.85, brakeFrac);
-float brakeInt = lerp(0.0, PeakRef, brakeFrac);
+float rainBoost = lerp(1.0, 1.48, saturate(RainActive * outdoor));
+float drlInt = lerp(IdleRef * rainBoost, PeakRef * 0.88 * rainBoost, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef * lerp(1.0, 1.35, saturate(RainActive * outdoor)), brakeFrac);
 float rainInt = hasSplitGB ? lerp(RainIdle, RainPeak, brakeFrac) : 0.0;
 // FIA 4 Hz (250 ms) staggered soft-edge crimson rain-light strobe when wet/raining outdoors
 if (RainActive * outdoor > 0.5)
 {
     float cyc = frac((WxTime + PhaseOff) * 4.0);
     float pulse = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.56, cyc));
-    rainInt = max(rainInt, lerp(0.25, 4.80, pulse));
+    rainInt = max(rainInt, lerp(0.30, 3.10, pulse));
 }
 float totalInt = max(drlMask * drlInt, max(brakeMask * brakeInt, rainMask * rainInt));
-float3 crimson = float3(1.0, 0.002, 0.016);
+float3 crimson = float3(1.0, 0.0, 0.032);
 return crimson * totalInt;
 """,
     )
@@ -466,4 +467,5 @@ def main():
     u.log("[CreateGT3Materials] All GT3 textures and materials created.")
 
 
-main()
+if __name__ == "__main__":
+    main()

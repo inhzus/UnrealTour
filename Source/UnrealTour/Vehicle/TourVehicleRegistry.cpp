@@ -105,6 +105,7 @@ namespace TourVehicleRegistry
         Su7.BaseClA = TourUltra::FSpec::DownArea;
         Su7.FrontAeroBalance = TourUltra::Su7FrontAeroBalance;
         Su7.FrontNoseAheadCm = 260.0; // Matches SM_Sable_Shell front splitter Max.X (+257..260 cm)
+        Su7.HeadlightLocalOffsetCm = FVector(228.0, 72.0, 20.0); // ~70 cm off ground at SU7 Ultra matrix LED lenses
         Su7.LengthM = 5.112; Su7.WidthM = 1.970; Su7.HeightM = 1.467;
         Su7.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::Su7HullFrontNoseXCm;
         Su7.ChamferedHullSpec.FrontShoulderXCm = SU7Layout.Front + TourCollisionModel::HullWheelbaseShoulderMarginCm;
@@ -161,6 +162,7 @@ namespace TourVehicleRegistry
         Gt3.BodyCentreCm = 34.5;
         Gt3.RearSightlineLiftCm = 15.0;
         Gt3.FrontNoseAheadCm = 267.5; // Matches SM_GT3_Shell front splitter Max.X (BodyCentre + Length/2 = 267.5 cm)
+        Gt3.HeadlightLocalOffsetCm = FVector(230.0, 68.0, 12.0); // ~60 cm off ground at Huracan GT3 low wedge lenses
         Gt3.CollisionExtentCm = Gt3CollisionExtentCm;
         Gt3.CollisionCenterOffsetCm = Gt3CollisionCenterOffsetCm;
         Gt3.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::HuracanHullFrontNoseXCm;
@@ -273,6 +275,7 @@ namespace TourVehicleRegistry
         P992.BodyCentreCm = 28.33;
         P992.RearSightlineLiftCm = 15.0;
         P992.FrontNoseAheadCm = 261.79; // Exact SM_Porsche992GT3R_Shell Max.X (+261.79 cm)
+        P992.HeadlightLocalOffsetCm = FVector(228.0, 68.0, 14.0); // ~64 cm off ground at 992 GT3 R LED headlamp center
         P992.CollisionExtentCm = Porsche992GT3RCollisionExtentCm;
         P992.CollisionCenterOffsetCm = Porsche992GT3RCollisionCenterOffsetCm;
         P992.ChamferedHullSpec.FrontNoseXCm = TourCollisionModel::Porsche992HullFrontNoseXCm;
@@ -449,6 +452,7 @@ namespace TourVehicleRegistry
         Amg.BodyCentreCm = AmgBodyCentreCm;
         Amg.RearSightlineLiftCm = AmgRearSightlineLiftCm;
         Amg.FrontNoseAheadCm = TourCollisionModel::MercedesAmgHullFrontNoseXCm;
+        Amg.HeadlightLocalOffsetCm = FVector(196.0, 70.0, 15.0); // ~65 cm off ground at AMG GT3 Evo headlamp center
         Amg.CollisionExtentCm = MercedesAmgGT3EvoCollisionExtentCm;
         Amg.CollisionCenterOffsetCm = MercedesAmgGT3EvoCollisionCenterOffsetCm;
         SetLayout(Amg, MercedesAmgGt3EvoLayout);
@@ -601,6 +605,7 @@ namespace TourVehicleRegistry
         Bmw.BodyCentreCm = BmwBodyCentreCm;
         Bmw.RearSightlineLiftCm = BmwRearSightlineLiftCm;
         Bmw.FrontNoseAheadCm = TourCollisionModel::BmwM4HullFrontNoseXCm;
+        Bmw.HeadlightLocalOffsetCm = FVector(210.0, 70.0, 20.0); // ~70 cm off ground at BMW M4 GT3 laser headlamp center
         Bmw.CollisionExtentCm = BmwM4GT3CollisionExtentCm;
         Bmw.CollisionCenterOffsetCm = BmwM4GT3CollisionCenterOffsetCm;
         SetLayout(Bmw, BmwM4Gt3Layout);
@@ -764,6 +769,7 @@ namespace TourVehicleRegistry
         Mac.BodyCentreCm = MacBodyCentreCm;
         Mac.RearSightlineLiftCm = MacRearSightlineLiftCm;
         Mac.FrontNoseAheadCm = TourCollisionModel::McLaren720SHullFrontNoseXCm;
+        Mac.HeadlightLocalOffsetCm = FVector(232.0, 71.0, 11.0); // ~58 cm off ground at 720S GT3 low eye-socket lenses
         Mac.CollisionExtentCm = McLaren720SGT3CollisionExtentCm;
         Mac.CollisionCenterOffsetCm = McLaren720SGT3CollisionCenterOffsetCm;
         SetLayout(Mac, McLaren720SGt3Layout);

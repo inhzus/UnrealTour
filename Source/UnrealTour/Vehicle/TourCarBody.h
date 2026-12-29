@@ -107,21 +107,25 @@ public:
 	// into a dedicated BRAKELIGHT slot, whereas SU7 Ultra's Glass slot sits directly over Red/TailBrake).
 	static bool ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVehicleEntry& Spec);
 
-	// Wave 2A weather lighting synchronization:
+	// Wave 2A / Item 446 weather lighting synchronization:
 	//  - Sets staggered FIA 4 Hz rain-light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID
 	//  - Preserves >35 m headlights in rain / M_Gt3Mirror
-	//  - Enables 2 non-shadow SpotLights ONLY on the focus car (0 SpotLights on rivals, 0 in Showroom)
-	//  - Enables cheap unlit additive headlight halo cones on rivals in rain (0 dynamic lights)
+	//  - Enables 2 non-shadow IES-profiled endurance SpotLights ONLY on the focus car (with wet-road reflections
+	//    and close-following lead-car glare attenuation; 0 SpotLights on rivals, 0 in Showroom)
+	//  - Enables directional lens glare cards + subtle wet ground pools on rivals in rain (0 dynamic lights)
 	void SetWeatherLightingState(
 		int32 InCarIndex,
 		bool bInIsFocusCar,
 		float InRainLightActive,
 		float InHeadlightBoost,
-		bool bInShowroomSuppressed);
+		bool bInShowroomSuppressed,
+		float InLeadCarDistCm = -1.0f);
 
 	int32 GetActiveHeadlightSpotCount() const;
 	bool AreHeadlightHalosVisible() const;
 	float GetAppliedRainLightPhaseOffset() const { return AppliedRainLightPhaseOffset; }
+	FVector GetHeadlightSpotRelativeLocation(int32 SideIndex) const;
+	bool DoesHeadlightSpotAffectReflection() const;
 
 	// ACES-safe SU7 Ultra coachwork taillight/brake-light linear RGB constants (behind 82.6%-opaque M_Glazing):
 	// subtle blue counter-tint neutralizes ACES AP1 red-to-orange skew under +0.32 EV / Sun=11.4.

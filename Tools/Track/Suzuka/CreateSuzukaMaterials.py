@@ -241,53 +241,51 @@ WET_ASPHALT_DARK_TARGET = 0.44           # Wet asphalt albedo darkening multipli
 WET_PAINT_DARK_TARGET = 0.70             # Wet white-line/kerb albedo darkening multiplier
 WET_ASTRO_DARK_TARGET = 0.68             # Wet astroturf albedo darkening multiplier
 WET_PUDDLE_ALBEDO_LO = 0.115             # Puddle albedo darkening ramp start
-WET_PUDDLE_ALBEDO_HI = 0.34              # Puddle albedo darkening ramp end
-WET_PUDDLE_ALBEDO_TINT = 0.88            # Deep standing puddle cool-slate albedo multiplier
-WET_ASPHALT_SPEC = 0.56                  # Wet asphalt dielectric specular
+WET_PUDDLE_ALBEDO_HI = 0.28              # Puddle albedo darkening ramp end
+WET_PUDDLE_ALBEDO_TINT = 0.86            # Deep standing puddle cool-slate albedo multiplier
+WET_ASPHALT_SPEC = 0.62                  # Wet asphalt dielectric specular
 WET_ASTRO_SPEC = 0.24                    # Wet astroturf dielectric specular
 WET_SPEC_MIN = 0.14                      # Lower clamp for dielectric specular
-WET_SPEC_MAX = 0.60                      # Upper clamp for dielectric specular
-WET_FILM_MIN_ROUGH = 0.265               # Hard floor strictly above Epic 0.25 HWRT cliff
-WET_FILM_WET_TARGET_ROUGH = 0.285        # Damp film target roughness
-WET_FILM_DRY_LINE_ROUGH = 0.56           # Driven dry-line target roughness
+WET_SPEC_MAX = 0.68                      # Upper clamp for dielectric specular
+WET_FILM_MIN_ROUGH = 0.135               # Item 446 Option A: real glossy wet-film reflections
+WET_FILM_WET_TARGET_ROUGH = 0.165        # Saturated wet film target roughness
+WET_FILM_DRY_LINE_ROUGH = 0.58           # Driven dry-line / transient tire water-wake matte roughness
 WET_PUDDLE_FREQ_X = 0.0014               # rad/cm, organic puddle basin X frequency
 WET_PUDDLE_FREQ_Y1 = 0.0021              # rad/cm, organic puddle domain-warp Y frequency
 WET_PUDDLE_WARP_AMP = 1.7                # rad, organic puddle domain-warp amplitude
 WET_PUDDLE_FREQ_Y2 = 0.0019              # rad/cm, organic puddle cosine Y frequency
 WET_PUDDLE_FREQ_X2 = 0.0008              # rad/cm, organic puddle cosine X frequency
-WET_PUDDLE_VAR_AMP = 0.085               # Organic puddle depth perturbation amplitude
-WET_PUDDLE_VAR_GATE_LO = 0.03            # Minimum puddleBase before organic trig activates
-WET_PUDDLE_VAR_GATE_HI = 0.14            # Full organic puddle perturbation threshold
-WET_PUDDLE_MASK_LO = 0.125               # Standing puddle mask ramp start
-WET_PUDDLE_MASK_HI = 0.28                # Standing puddle mask ramp end
-WET_PUDDLE_CLAMP_EPS = 0.04              # Below this puddleMask, enforce wetFilm >= 0.265
-WET_PUDDLE_NEAR_ROUGH_LO = 0.085         # Shallow standing puddle roughness
-WET_PUDDLE_NEAR_ROUGH_HI = 0.035         # Deep standing puddle mirror roughness
-WET_PUDDLE_DEPTH_LO = 0.14               # Puddle roughness depth ramp start
-WET_PUDDLE_DEPTH_HI = 0.55               # Puddle roughness depth ramp end
-WET_PUDDLE_DIST_RAMP_START_CM = 7000.0   # 70 m -> start ramping puddle roughness back to >=0.27
-WET_PUDDLE_DIST_RAMP_END_CM = 14000.0    # 140 m -> puddle HWRT fade complete
-WET_PUDDLE_FAR_MIN_ROUGH = 0.27          # Far puddle roughness floor (above 0.25 HWRT cliff)
-WET_SPEC_AA_VAR_SCALE = 0.50             # Tokuyoshi-Kaplanyan normal variance weight
-WET_SPEC_AA_MAX_R2 = 0.14                # Tokuyoshi-Kaplanyan roughness^2 clamp
+WET_PUDDLE_VAR_AMP = 0.105               # Multi-octave organic puddle & tire-edge perturbation amplitude
+WET_PUDDLE_VAR_GATE_LO = 0.015           # Minimum puddleBase before organic trig activates
+WET_PUDDLE_VAR_GATE_HI = 0.09            # Full organic puddle perturbation threshold
+WET_PUDDLE_MASK_LO = 0.080               # Standing puddle mask ramp start (~0.96 mm)
+WET_PUDDLE_MASK_HI = 0.220               # Standing puddle mask ramp end (~2.64 mm)
+WET_PUDDLE_CLAMP_EPS = 0.04              # Below this puddleMask, enforce wetFilm >= WET_FILM_MIN_ROUGH
+WET_PUDDLE_NEAR_ROUGH_LO = 0.068         # Shallow standing puddle roughness
+WET_PUDDLE_NEAR_ROUGH_HI = 0.030         # Deep standing puddle mirror roughness
+WET_PUDDLE_DEPTH_LO = 0.09               # Puddle roughness depth ramp start
+WET_PUDDLE_DEPTH_HI = 0.42               # Puddle roughness depth ramp end
+WET_PUDDLE_DIST_RAMP_START_CM = 8000.0   # 80 m -> start ramping wet/puddle roughness toward 0.28
+WET_PUDDLE_DIST_RAMP_END_CM = 16000.0    # 160 m -> distant specular AA ramp complete
+WET_PUDDLE_FAR_MIN_ROUGH = 0.28          # Far roughness floor (locks RenderStability <= 1.40)
+WET_SPEC_AA_VAR_SCALE = 0.55             # Tokuyoshi-Kaplanyan normal variance weight
+WET_SPEC_AA_MAX_R2 = 0.16                # Tokuyoshi-Kaplanyan roughness^2 clamp
 WET_ASTRO_MIN_ROUGH = 0.50               # Matte astroturf wet roughness floor
 WET_ASTRO_TARGET_ROUGH = 0.56            # Matte astroturf wet target roughness
-WET_ROUGH_MIN = 0.035                    # Global wet-road minimum roughness
+WET_ROUGH_MIN = 0.030                    # Global wet-road minimum roughness
 WET_ROUGH_MAX = 0.96                     # Global wet-road maximum roughness
-WET_PUDDLE_NORM_EPS = 1e-3               # Early-out threshold for puddle normal flattening
-WET_RIPPLE_FADE_START_CM = 1200.0        # 12 m -> begin raindrop ripple distance fade
-WET_RIPPLE_FADE_END_CM = 2400.0          # 24 m -> zero ripples beyond 24 m (0 shimmer)
-WET_RIPPLE_FW_LO = 0.06                  # fwidth(Road.x) ripple AA fade start
-WET_RIPPLE_FW_HI = 0.25                  # fwidth(Road.x) ripple AA fade end
-WET_RIPPLE_AMT_EPS = 0.01                # Skip Voronoi ripple loop when contribution negligible
-WET_RIPPLE_SCALE_1 = 2.15                # 1/m, coarse Voronoi raindrop cell frequency
-WET_RIPPLE_SPEED_1 = 1.35                # Hz, coarse Voronoi raindrop animation rate
+WET_PUDDLE_NORM_EPS = 1e-3               # Early-out threshold for wet ripple/puddle normal update
+WET_RIPPLE_FADE_START_CM = 1800.0        # 18 m -> begin raindrop ripple distance fade
+WET_RIPPLE_FADE_END_CM = 3400.0          # 34 m -> zero ripples beyond 34 m (visible across ~30 m, 0 shimmer)
+WET_RIPPLE_AMT_EPS = 0.008               # Skip Voronoi ripple loop when contribution negligible
+WET_RIPPLE_SCALE_1 = 2.05                # 1/m, coarse Voronoi raindrop cell frequency
+WET_RIPPLE_SPEED_1 = 1.45                # Hz, coarse Voronoi raindrop animation rate
 WET_RIPPLE_WEIGHT_1 = 0.62               # Coarse ripple layer blend weight
-WET_RIPPLE_SCALE_2 = 3.40                # 1/m, fine Voronoi raindrop cell frequency
-WET_RIPPLE_SPEED_2 = 1.75                # Hz, fine Voronoi raindrop animation rate
+WET_RIPPLE_SCALE_2 = 3.35                # 1/m, fine Voronoi raindrop cell frequency
+WET_RIPPLE_SPEED_2 = 1.85                # Hz, fine Voronoi raindrop animation rate
 WET_RIPPLE_WEIGHT_2 = 0.38               # Fine ripple layer blend weight
-WET_RIPPLE_STRENGTH = 0.070              # Normal perturbation amplitude
-WET_RIPPLE_CLAMP = 0.075                 # Max ripple normal XY magnitude
+WET_RIPPLE_STRENGTH = 0.145              # Normal perturbation amplitude
+WET_RIPPLE_CLAMP = 0.160                 # Max ripple normal XY magnitude
 
 
 def output_wet_road_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry_norm, road_uv, tint_vc, is_kerb_only=False):
@@ -312,7 +310,7 @@ def output_wet_road_pbr(node, output, shader, dry_base, dry_spec, dry_rough, dry
     vnorm = node("VertexNormalWS", 200, 80)
     kerb_flag = "1.0" if is_kerb_only else "0.0"
 
-    wet_eval = shader(560, -260, "P1.0-C3 Shared WetEval CSE Prefix (effWet, isAstro, puddleRaw, camDistCm)", f"""
+    wet_eval = shader(560, -260, "P1.0-C3 Shared WetEval CSE Prefix (Item 446: effWet, isAstro, puddleRaw, camDistCm)", f"""
 float outdoor = saturate(Showroom);
 float wetR = saturate(Wet.r) * outdoor;
 if (wetR <= {WET_DRY_EPSILON}) return float4(0.0, 0.0, -1.0, 0.0);
@@ -322,22 +320,29 @@ float isAstro = (1.0 - {kerb_flag})
     * smoothstep({WET_ASTRO_INNER_LO_M}, {WET_ASTRO_INNER_HI_M}, edge)
     * (1.0 - smoothstep({WET_ASTRO_OUTER_LO_M}, {WET_ASTRO_OUTER_HI_M}, edge))
     * step({WET_ASTRO_TINT_MIN_G}, Tint.g) * step(Tint.r, {WET_ASTRO_TINT_MAX_R});
-float dryLine = saturate(Wet.b);
+
+float2 wp = WPos.xy;
+float nMacro = sin(WPos.x * {WET_PUDDLE_FREQ_X} + sin(wp.y * {WET_PUDDLE_FREQ_Y1}) * {WET_PUDDLE_WARP_AMP})
+             * cos(wp.y * {WET_PUDDLE_FREQ_Y2} - wp.x * {WET_PUDDLE_FREQ_X2});
+float nMid   = sin(wp.x * 0.0085 + cos(wp.y * 0.0115) * 1.4) * cos(wp.y * 0.0095 + wp.x * 0.0052);
+float nFine  = sin(wp.x * 0.068 + wp.y * 0.043) * cos(wp.y * 0.074 - wp.x * 0.051);
+float orgNoise = 0.50 * nMacro + 0.32 * nMid + 0.18 * nFine;
+
+float dryRaw = saturate(Wet.b);
+float dryLine = saturate(dryRaw + (0.62 * nMid + 0.38 * nFine) * 0.24 * dryRaw * (1.0 - dryRaw));
 float effWet = saturate(wetR * (1.0 - {WET_DRY_LINE_WET_REDUCTION} * dryLine));
 
 float puddleBase = saturate(Wet.g * (1.0 - dryLine * {WET_DRY_LINE_PUDDLE_REDUCTION})) * outdoor;
 float puddleRaw = puddleBase;
 if (puddleBase > {WET_PUDDLE_VAR_GATE_LO})
 {{
-    float puddleVar = sin(WPos.x * {WET_PUDDLE_FREQ_X} + sin(WPos.y * {WET_PUDDLE_FREQ_Y1}) * {WET_PUDDLE_WARP_AMP})
-                    * cos(WPos.y * {WET_PUDDLE_FREQ_Y2} - WPos.x * {WET_PUDDLE_FREQ_X2});
-    puddleRaw = saturate(puddleBase + puddleVar * {WET_PUDDLE_VAR_AMP} * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
+    puddleRaw = saturate(puddleBase + orgNoise * {WET_PUDDLE_VAR_AMP} * smoothstep({WET_PUDDLE_VAR_GATE_LO}, {WET_PUDDLE_VAR_GATE_HI}, puddleBase));
 }}
-float camDistCm = (puddleRaw > {WET_PUDDLE_MASK_LO}) ? length(WPos - CamPos) : 0.0;
+float camDistCm = length(WPos - CamPos);
 return float4(effWet, isAstro, puddleRaw, camDistCm);
 """, 4, Wet=wet4, Showroom=mpc_show, Road=road_uv, Tint=tint_vc, WPos=wpos, CamPos=cpos)
 
-    wet_base = shader(860, -420, "Wave 2A/P1.0-C3 Three-Zone Wet Albedo & Dynamic Dry Line", f"""
+    wet_base = shader(860, -420, "Item 446 Three-Zone Wet Albedo, Organic Dry Line & Transient Tire Wake", f"""
 if (WetEval.z < 0.0) return DryBase;
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
@@ -348,32 +353,35 @@ float isKerb = {kerb_flag};
 float darkTarget = lerp({WET_ASPHALT_DARK_TARGET}, {WET_PAINT_DARK_TARGET}, max(isWhiteLine, isKerb));
 darkTarget = lerp(darkTarget, {WET_ASTRO_DARK_TARGET}, isAstro);
 float3 wetCol = DryBase * lerp(1.0, darkTarget, effWet);
-float puddleBase = saturate(Wet.g * (1.0 - saturate(Wet.b) * {WET_DRY_LINE_PUDDLE_REDUCTION})) * saturate(Showroom);
-float puddleMask = smoothstep({WET_PUDDLE_ALBEDO_LO}, {WET_PUDDLE_ALBEDO_HI}, puddleBase) * (1.0 - isAstro);
+float puddleMask = smoothstep({WET_PUDDLE_ALBEDO_LO}, {WET_PUDDLE_ALBEDO_HI}, WetEval.z) * (1.0 - isAstro);
 wetCol *= lerp(1.0, {WET_PUDDLE_ALBEDO_TINT}, puddleMask);
 return max(wetCol, 0.0);
-""", 3, DryBase=dry_base, WetEval=wet_eval, Wet=wet4, Showroom=mpc_show, Road=road_uv)
+""", 3, DryBase=dry_base, WetEval=wet_eval, Road=road_uv)
 
-    wet_spec = shader(860, -140, "Wave 2A/P1.0-C3 Wet Dielectric Specular", f"""
+    wet_spec = shader(860, -140, "Item 446 Wet Dielectric Specular", f"""
 if (WetEval.z < 0.0) return DrySpec;
 return clamp(lerp(DrySpec, lerp({WET_ASPHALT_SPEC}, {WET_ASTRO_SPEC}, WetEval.y), WetEval.x), {WET_SPEC_MIN}, {WET_SPEC_MAX});
 """, 1, DrySpec=dry_spec, WetEval=wet_eval)
 
-    wet_rough = shader(860, 120, "Wave 2A/P1.0-C3 Wet Roughness (Wet>=0.265, Puddle 0.035-0.085, 70-140m Ramp, Specular AA)", f"""
+    wet_rough = shader(860, 120, "Item 446 Wet Sheen (0.135-0.18), Organic Tire Wake, Puddle Mirrors (0.03-0.068) & Horizon Specular AA", f"""
 if (WetEval.z < 0.0) return DryR;
 float effWet = WetEval.x;
 float isAstro = WetEval.y;
 float puddleRaw = WetEval.z;
 float camDistCm = WetEval.w;
-float dryLine = saturate(Wet.b);
-float wetFilmR = max({WET_FILM_MIN_ROUGH}, lerp(DryR, lerp({WET_FILM_WET_TARGET_ROUGH}, {WET_FILM_DRY_LINE_ROUGH}, dryLine), effWet));
+float wetR = max(saturate(Wet.r), 1e-4);
+float dryLine = saturate((1.0 - effWet / wetR) / {WET_DRY_LINE_WET_REDUCTION});
+float wakeBoost = smoothstep(0.05, 0.45, dryLine);
+float wetTargetR = lerp({WET_FILM_WET_TARGET_ROUGH}, {WET_FILM_DRY_LINE_ROUGH}, max(dryLine, wakeBoost * 0.65));
+float wetFilmNearR = max({WET_FILM_MIN_ROUGH}, lerp(DryR, wetTargetR, effWet));
+float distRamp = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
+float wetFilmR = lerp(wetFilmNearR, max({WET_PUDDLE_FAR_MIN_ROUGH}, wetFilmNearR), distRamp);
 
 float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, puddleRaw) * (1.0 - isAstro);
 float outR = wetFilmR;
 if (puddleMask > 0.0)
 {{
     float puddleNearR = lerp({WET_PUDDLE_NEAR_ROUGH_LO}, {WET_PUDDLE_NEAR_ROUGH_HI}, smoothstep({WET_PUDDLE_DEPTH_LO}, {WET_PUDDLE_DEPTH_HI}, puddleRaw));
-    float distRamp = smoothstep({WET_PUDDLE_DIST_RAMP_START_CM}, {WET_PUDDLE_DIST_RAMP_END_CM}, camDistCm);
     float puddleR = lerp(puddleNearR, max({WET_PUDDLE_FAR_MIN_ROUGH}, wetFilmR), distRamp);
     outR = lerp(wetFilmR, puddleR, puddleMask);
 }}
@@ -388,16 +396,21 @@ outR = lerp(outR, max({WET_ASTRO_MIN_ROUGH}, lerp(DryR, {WET_ASTRO_TARGET_ROUGH}
 return clamp(outR, {WET_ROUGH_MIN}, {WET_ROUGH_MAX});
 """, 1, DryR=dry_rough, WetEval=wet_eval, Wet=wet4, VNorm=vnorm)
 
-    wet_norm = shader(860, 420, "Wave 2A/P1.0-C3 Puddle Normal Flattening + <24m 2-Layer Voronoi Raindrop Ripples", f"""
+    wet_norm = shader(860, 420, "Item 446 Puddle Normal Flattening + <34m 2-Layer Voronoi Raindrop Ripples (fwidth bug fixed)", f"""
 if (WetEval.z < 0.0) return DryNorm;
-float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, WetEval.z) * (1.0 - WetEval.y);
-if (puddleMask <= {WET_PUDDLE_NORM_EPS}) return DryNorm;
+float effWet = WetEval.x;
+float isAstro = WetEval.y;
+float puddleMask = smoothstep({WET_PUDDLE_MASK_LO}, {WET_PUDDLE_MASK_HI}, WetEval.z) * (1.0 - isAstro);
+float wetSheenRipples = smoothstep(0.50, 0.92, effWet) * 0.48 * (1.0 - isAstro);
+float rippleSurface = max(puddleMask, wetSheenRipples);
+if (rippleSurface <= {WET_PUDDLE_NORM_EPS}) return DryNorm;
 
 float2 rippleXY = float2(0.0, 0.0);
 float camDistCm = WetEval.w;
+float elevCos = saturate(abs(CamPos.z - WPos.z) / max(camDistCm, 1.0));
 float rippleFade = (1.0 - smoothstep({WET_RIPPLE_FADE_START_CM}, {WET_RIPPLE_FADE_END_CM}, camDistCm))
-                 * (1.0 - smoothstep({WET_RIPPLE_FW_LO}, {WET_RIPPLE_FW_HI}, fwidth(Road.x)));
-float rippleAmt = puddleMask * saturate(RainInt) * rippleFade;
+                 * smoothstep(0.020, 0.085, elevCos);
+float rippleAmt = rippleSurface * saturate(RainInt) * rippleFade;
 if (rippleAmt > {WET_RIPPLE_AMT_EPS})
 {{
     struct RippleGen {{
@@ -414,7 +427,7 @@ if (rippleAmt > {WET_RIPPLE_AMT_EPS})
             float2 dVec = gv - (h - 0.5) * 0.45;
             float dist = length(dVec) + 1e-4;
             float radius = phase * 0.48;
-            float ring = sin((dist - radius) * 34.0) * exp(-abs(dist - radius) * 14.0) * (1.0 - phase) * smoothstep(0.0, 0.08, phase);
+            float ring = sin((dist - radius) * 34.0) * exp(-abs(dist - radius) * 12.0) * (1.0 - phase) * smoothstep(0.0, 0.08, phase);
             return (dVec / dist) * ring;
         }}
     }};
@@ -424,8 +437,9 @@ if (rippleAmt > {WET_RIPPLE_AMT_EPS})
     float2 r2 = rg.Layer(wpM * {WET_RIPPLE_SCALE_2} + float2(17.3, 9.1), Time * {WET_RIPPLE_SPEED_2} + 0.37);
     rippleXY = clamp((r1 * {WET_RIPPLE_WEIGHT_1} + r2 * {WET_RIPPLE_WEIGHT_2}) * {WET_RIPPLE_STRENGTH} * rippleAmt, -{WET_RIPPLE_CLAMP}, {WET_RIPPLE_CLAMP});
 }}
-return normalize(lerp(DryNorm, normalize(float3(rippleXY, 1.0)), puddleMask));
-""", 3, DryNorm=dry_norm, WetEval=wet_eval, Road=road_uv, WPos=wpos, RainInt=mpc_rain, Time=mpc_time)
+float flattenBlend = max(puddleMask, wetSheenRipples * 0.35);
+return normalize(lerp(DryNorm, normalize(float3(rippleXY, 1.0)), flattenBlend));
+""", 3, DryNorm=dry_norm, WetEval=wet_eval, WPos=wpos, CamPos=cpos, RainInt=mpc_rain, Time=mpc_time)
 
     output(wet_base, "BASE_COLOR")
     output(wet_spec, "SPECULAR")

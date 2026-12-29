@@ -71,6 +71,16 @@ namespace TourWetness
             float BaseWaterDepthMm,
             const FWeatherEnvState& Env);
 
+        // Item 446 Option A: seed terrain-aware rain wetness & organic puddle distribution across the
+        // entire lap from t = 0 s (combining BaseWaterDepthMm + BasinFillFrac * StaticBasinMm +
+        // deterministic multi-frequency organic depression patches, strictly respecting RainExposure).
+        void SeedRealisticRainWetness(
+            float SurfaceWetness01,
+            float BaseWaterDepthMm,
+            float BasinFillFrac,
+            float OrganicPatchAmpMm,
+            const FWeatherEnvState& Env);
+
         // Advance simulation by DeltaSeconds using fixed 20 Hz (0.05 s) substeps.
         void Tick(
             float DeltaSeconds,

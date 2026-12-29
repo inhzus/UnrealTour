@@ -1732,7 +1732,7 @@ int32 FTourWetSprayPool::AcquirePuffSlot(uint32 CarId, bool bIsFocusCar)
 void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 	bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 	const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
-	bool bRainLightTint, float DeltaSeconds)
+	bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive)
 {
 	using namespace TourTireEffects::Constants;
 	if (!bInitialized)
@@ -1877,11 +1877,15 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 		Puff.SpinRateRadS = (R2 - 0.5f) * 1.8f;
 		Puff.SeedPhase = R3;
 
-		// Cool mist albedo; rear diffuser plume picks up subtle FIA crimson rain-light scatter!
+		// Cool mist albedo; rear diffuser plume picks up authentic warm crimson FIA rain-light
+		// and brake-light back-scattering (HDR > 1.0 red scatter picked up in M_TireWetSpray).
 		FLinearColor MistRgb(0.58f, 0.63f, 0.70f, 1.f);
-		if (bRearWheel && bRainLightTint && R0 > 0.35f)
+		const float RedDrive = FMath::Clamp(
+			FMath::Max(RearRedLightDrive, bRainLightTint ? 0.55f : 0.0f), 0.0f, 1.4f);
+		if (bRearWheel && RedDrive > 0.08f && R0 > 0.16f)
 		{
-			MistRgb = FMath::Lerp(MistRgb, FLinearColor(0.88f, 0.28f, 0.28f, 1.f), 0.24f * Intensity01);
+			const float ScatterWeight = FMath::Clamp((0.38f + 0.42f * Intensity01) * RedDrive, 0.0f, 0.92f);
+			MistRgb = FMath::Lerp(MistRgb, FLinearColor(1.85f, 0.10f, 0.08f, 1.f), ScatterWeight);
 		}
 		Puff.BaseRgb = MistRgb;
 
@@ -2340,7 +2344,7 @@ void ATourTireEffectsManager::StepCar(uint32 CarId, const TourSlip::FWheelSlipVf
 void ATourTireEffectsManager::StepCarWetSpray(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 	bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 	const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
-	bool bRainLightTint, float DeltaSeconds)
+	bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive)
 {
 	if (!bInitialized)
 	{
@@ -2351,7 +2355,7 @@ void ATourTireEffectsManager::StepCarWetSpray(uint32 CarId, const TourSlip::FWhe
 		return;
 	}
 	WetSprayPool.StepCar(CarId, Wheels, bIsFocusCar, DistanceToCameraCm, CameraFovDeg,
-		LocalWetness, LocalPuddleNorm, LocalDryLine, bRainLightTint, DeltaSeconds);
+		LocalWetness, LocalPuddleNorm, LocalDryLine, bRainLightTint, DeltaSeconds, RearRedLightDrive);
 }
 
 void ATourTireEffectsManager::CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds)
@@ -2543,6 +2547,20 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 		const float DistCm = float(FVector::Dist(D->GetActorLocation(), CamPos));
 		Mgr->StepCar(D->GetUniqueID(), D->WheelSlipState, bIsFocus, DistCm, DeltaTime);
 
+		ATourCarBody* AttachedCarBody = nullptr;
+		{
+			TArray<AActor*> Attached;
+			D->GetAttachedActors(Attached, true, false);
+			for (AActor* Child : Attached)
+			{
+				if (ATourCarBody* CarBody = Cast<ATourCarBody>(Child))
+				{
+					AttachedCarBody = CarBody;
+					break;
+				}
+			}
+		}
+
 		// Dedicated 1-DC 512-pool wet tire spray: sample per-wheel wetness/puddle/dry-line field (0 cost when dry).
 		if (bHasWetSnap || GlobalWet > 0.05f)
 		{
@@ -2567,8 +2585,20 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 					}
 				}
 			}
+			// Item 446 Q1: sync warm crimson rear wet-spray back-scattering with live brake lights + 4 Hz FIA rain strobe.
+			const float BrakeDrive = FMath::Clamp(
+				AttachedCarBody ? FMath::Max(AttachedCarBody->GetBrakeIntensity(), D->BrakeInput) : D->BrakeInput, 0.0f, 1.0f);
+			float RainPulseDrive = 0.0f;
+			if (bRainLightTint && WxSub)
+			{
+				const float PhaseOff = AttachedCarBody ? FMath::Max(0.0f, AttachedCarBody->GetAppliedRainLightPhaseOffset()) : 0.0f;
+				const float Cyc = FMath::Frac((WxSub->GetVisualState().WeatherTimeS + PhaseOff) * 4.0f);
+				const float Pulse = FMath::SmoothStep(0.0f, 0.08f, Cyc) * (1.0f - FMath::SmoothStep(0.46f, 0.56f, Cyc));
+				RainPulseDrive = 0.25f + 0.75f * Pulse;
+			}
+			const float RearRedLightDrive = FMath::Clamp(BrakeDrive * 1.15f + RainPulseDrive * 0.75f, 0.0f, 1.35f);
 			Mgr->StepCarWetSpray(D->GetUniqueID(), D->WheelSlipState, bIsFocus, DistCm, CamFovDeg,
-				WheelWet, WheelPuddle, WheelDryLine, bRainLightTint, DeltaTime);
+				WheelWet, WheelPuddle, WheelDryLine, bRainLightTint, DeltaTime, RearRedLightDrive);
 		}
 
 		// Mirror per-wheel physical WheelOmegaRad into ATourCarBody spin sheen whenever
@@ -2583,18 +2613,9 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 				bHasWheelOmegaTelemetry = true;
 			}
 		}
-		if (bHasWheelOmegaTelemetry)
+		if (bHasWheelOmegaTelemetry && AttachedCarBody)
 		{
-			TArray<AActor*> Attached;
-			D->GetAttachedActors(Attached, true, false);
-			for (AActor* Child : Attached)
-			{
-				if (ATourCarBody* CarBody = Cast<ATourCarBody>(Child))
-				{
-					CarBody->SetWheelSpinSpeeds(Omegas);
-					break;
-				}
-			}
+			AttachedCarBody->SetWheelSpinSpeeds(Omegas);
 		}
 	}
 

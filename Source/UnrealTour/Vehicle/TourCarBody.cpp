@@ -17,6 +17,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
+#include "Engine/TextureLightProfile.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
@@ -1980,26 +1981,43 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 	{
 		return;
 	}
+	const FVector MountCm = Vehicle().HeadlightLocalOffsetCm;
+	UTextureLightProfile* EnduranceIES = LoadObject<UTextureLightProfile>(
+		nullptr, TEXT("/Game/Rendering/T_IES_GT3_Endurance.T_IES_GT3_Endurance"));
+
 	auto MakeSpot = [&](const TCHAR* Name, double SideSign) -> USpotLightComponent*
 	{
 		USpotLightComponent* Spot = NewObject<USpotLightComponent>(this, Name);
 		Spot->SetupAttachment(GetRootComponent());
 		Spot->SetMobility(EComponentMobility::Movable);
-		Spot->SetRelativeLocation(FVector(232.0, SideSign * 66.0, 52.0));
-		Spot->SetRelativeRotation(FRotator(-7.5f, SideSign * 1.5f, 0.0f));
-		Spot->SetIntensityUnits(ELightUnits::Candelas);
+		// Data-driven real headlamp lens mounting height (replaces legacy Z=+52 cm flashlight mount).
+		Spot->SetRelativeLocation(FVector(MountCm.X, SideSign * MountCm.Y, MountCm.Z));
+		// Gentle -2.6 deg endurance dip + slight outward toe for wide wet-apex illumination without wall wash.
+		Spot->SetRelativeRotation(FRotator(-2.6f, static_cast<float>(SideSign * 1.5), 0.0f));
+		// Smooth non-inverse-squared falloff + ECE/GT3 asymmetric IES profile prevents near-field
+		// blowout while maintaining genuine 70 m down-road reach across rain-soaked asphalt.
+		Spot->bUseInverseSquaredFalloff = false;
+		Spot->SetLightFalloffExponent(2.6f);
+		Spot->SetIntensityUnits(ELightUnits::Unitless);
 		Spot->SetIntensity(0.0f);
-		Spot->SetLightColor(FLinearColor(1.0f, 0.98f, 0.94f), true);
-		Spot->SetAttenuationRadius(2600.0f);
-		Spot->SetInnerConeAngle(10.0f);
-		Spot->SetOuterConeAngle(22.0f);
-		Spot->SetSourceRadius(4.0f);
-		// Strict 4K GPU budget invariant: NEVER cast shadows, pollute Lumen GI, or double-shade reflections
-		// (emissive headlamp lenses already reflect natively in Lumen HWRT wet puddles).
+		// Crisp 5800K FIA GT3 endurance xenon/LED white.
+		Spot->SetLightColor(FLinearColor(0.92f, 0.965f, 1.0f), true);
+		Spot->SetAttenuationRadius(7000.0f);
+		Spot->SetInnerConeAngle(22.0f);
+		Spot->SetOuterConeAngle(38.0f);
+		Spot->SetSourceRadius(12.0f);
+		Spot->SetSpecularScale(1.0f);
+		if (EnduranceIES)
+		{
+			Spot->SetIESTexture(EnduranceIES);
+			Spot->SetUseIESBrightness(false);
+		}
+		// Item 446 Option A: enable specular reflections on focus-car headlights so wet asphalt
+		// and puddles form authentic long glistening optical reflection columns (0 shadow maps).
 		Spot->SetCastShadows(false);
 		Spot->SetCastVolumetricShadow(false);
 		Spot->SetAffectGlobalIllumination(false);
-		Spot->SetAffectReflection(false);
+		Spot->SetAffectReflection(true);
 		Spot->SetVisibility(false, false);
 		if (GetWorld())
 		{
@@ -2031,7 +2049,11 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	HeadlightHaloMesh->SetReceivesDecals(false);
 	HeadlightHaloMesh->TranslucencySortPriority = 1;
 
-	// Build 2 crossed soft-edge additive beam/halo quads per headlamp (L & R) — 4 quads total.
+	// Item 446 Option A: replace legacy 2.72 m side-visible crossed triangle cones with:
+	//   1) 2 camera-facing directional headlamp glare cards anchored at real headlamp lenses
+	//      (VC.a = 1.0; expanded in M_HeadlightHalo WPO & gated by Fresnel view-angle dot(Fwd, ToCam)^3.5)
+	//   2) 2 low-profile wet ground light pools hovering ~2 cm above asphalt ahead of the nose
+	//      (VC.a = 0.0; soft Gaussian ellipse modulated by MPC_TourWeather.GlobalWetness & DepthFade)
 	TArray<FVector> Verts;
 	TArray<int32> Indices;
 	TArray<FVector> Normals;
@@ -2039,25 +2061,37 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 	TArray<FLinearColor> Colors;
 	const TArray<FProcMeshTangent> EmptyTangents;
 
-	const FLinearColor HaloTint(0.88f, 0.95f, 1.0f, 1.0f);
+	const FVector MountCm = Vehicle().HeadlightLocalOffsetCm;
+	const FLinearColor GlareTint(0.92f, 0.965f, 1.0f, 1.0f); // A = 1.0 -> directional lens glare card
+	const FLinearColor PoolTint(0.86f, 0.93f, 1.0f, 0.0f);   // A = 0.0 -> wet asphalt ground light pool
+
 	for (const double SideSign : { -1.0, 1.0 })
 	{
-		const FVector Origin(218.0, SideSign * 70.0, 10.0);
-		const FVector Tip(490.0, SideSign * 92.0, -14.0);
-		for (int32 Plane = 0; Plane < 2; ++Plane)
-		{
-			const FVector Axis = (Plane == 0) ? FVector(0.0, 1.0, 0.0) : FVector(0.0, 0.0, 1.0);
-			const int32 BaseV = Verts.Num();
-			Verts.Add(Origin - Axis * 12.0);
-			Verts.Add(Origin + Axis * 12.0);
-			Verts.Add(Tip + Axis * 56.0);
-			Verts.Add(Tip - Axis * 56.0);
-			const FVector N = (Plane == 0) ? FVector::UpVector : FVector::RightVector;
-			Normals.Append({ N, N, N, N });
-			UV0.Append({ FVector2D(0.0, 0.0), FVector2D(0.0, 1.0), FVector2D(1.0, 1.0), FVector2D(1.0, 0.0) });
-			Colors.Append({ HaloTint, HaloTint, HaloTint, HaloTint });
-			Indices.Append({ BaseV + 0, BaseV + 1, BaseV + 2, BaseV + 0, BaseV + 2, BaseV + 3 });
-		}
+		// 1. Directional lens glare card (4 identical center vertices expanded camera-facing in shader WPO).
+		const FVector LensCenter(MountCm.X + 4.0, SideSign * MountCm.Y, MountCm.Z);
+		const int32 BaseG = Verts.Num();
+		Verts.Append({ LensCenter, LensCenter, LensCenter, LensCenter });
+		Normals.Append({ FVector::ForwardVector, FVector::ForwardVector, FVector::ForwardVector, FVector::ForwardVector });
+		UV0.Append({ FVector2D(0.0, 0.0), FVector2D(1.0, 0.0), FVector2D(1.0, 1.0), FVector2D(0.0, 1.0) });
+		Colors.Append({ GlareTint, GlareTint, GlareTint, GlareTint });
+		Indices.Append({ BaseG + 0, BaseG + 1, BaseG + 2, BaseG + 0, BaseG + 2, BaseG + 3 });
+
+		// 2. Subtle wet ground light pool (~2 cm above ground plane; actor CG sits ~50 cm above road).
+		const double PoolZ = -48.0;
+		const double StartX = MountCm.X + 18.0;
+		const double EndX = MountCm.X + 440.0;
+		const double CenterY = SideSign * (MountCm.Y * 0.85);
+		const double HalfNearY = 58.0;
+		const double HalfFarY = 128.0;
+		const int32 BaseP = Verts.Num();
+		Verts.Add(FVector(StartX, CenterY - HalfNearY, PoolZ));
+		Verts.Add(FVector(StartX, CenterY + HalfNearY, PoolZ));
+		Verts.Add(FVector(EndX,   CenterY + HalfFarY,  PoolZ));
+		Verts.Add(FVector(EndX,   CenterY - HalfFarY,  PoolZ));
+		Normals.Append({ FVector::UpVector, FVector::UpVector, FVector::UpVector, FVector::UpVector });
+		UV0.Append({ FVector2D(0.0, 0.0), FVector2D(0.0, 1.0), FVector2D(1.0, 1.0), FVector2D(1.0, 0.0) });
+		Colors.Append({ PoolTint, PoolTint, PoolTint, PoolTint });
+		Indices.Append({ BaseP + 0, BaseP + 1, BaseP + 2, BaseP + 0, BaseP + 2, BaseP + 3 });
 	}
 
 	HeadlightHaloMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, Colors, EmptyTangents, false);
@@ -2066,7 +2100,7 @@ void ATourCarBody::EnsureRivalHeadlightHalos()
 		HeadlightHaloMID = UMaterialInstanceDynamic::Create(HaloMat, this);
 		if (HeadlightHaloMID)
 		{
-			HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), 0.45f);
+			HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), 0.55f);
 			HeadlightHaloMesh->SetMaterial(0, HeadlightHaloMID);
 		}
 	}
@@ -2083,7 +2117,8 @@ void ATourCarBody::SetWeatherLightingState(
 	bool bInIsFocusCar,
 	float InRainLightActive,
 	float InHeadlightBoost,
-	bool bInShowroomSuppressed)
+	bool bInShowroomSuppressed,
+	float InLeadCarDistCm)
 {
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
 	const float EffBoost = bSuppressed ? 1.0f : FMath::Clamp(InHeadlightBoost, 1.0f, 3.0f);
@@ -2118,19 +2153,25 @@ void ATourCarBody::SetWeatherLightingState(
 		RefreshGlassSlotMaterial();
 	}
 
-	// 4. Focus-car-only 2 non-shadow SpotLights (strictly 0 SpotLights on rivals & in Showroom).
+	// 4. Focus-car-only 2 non-shadow IES endurance SpotLights (with smooth close-following glare attenuation
+	//    so leading cars <14 m ahead are never blown out on the launch grid or in heavy slipstream traffic).
 	const bool bWantFocusSpots = bInIsFocusCar && !bSuppressed && (EffBoost > 1.05f);
 	if (bWantFocusSpots)
 	{
 		EnsureFocusHeadlightSpots();
-		const float TargetCandelas = FMath::Lerp(160.0f, 360.0f, FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f));
+		const float LeadAtten = (InLeadCarDistCm > 0.0f && InLeadCarDistCm < 1500.0f)
+			? FMath::Lerp(0.28f, 1.0f, FMath::Clamp((InLeadCarDistCm - 380.0f) / 1120.0f, 0.0f, 1.0f))
+			: 1.0f;
+		// Unitless intensity calibrated for bUseInverseSquaredFalloff=false + FalloffExponent=2.6 + 70 m radius + IES cutoff.
+		const float BaseIntensity = FMath::Lerp(24.0f, 56.0f, FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f));
+		const float TargetIntensity = BaseIntensity * LeadAtten;
 		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
 		{
 			if (!Spot) continue;
 			if (!Spot->IsVisible()) Spot->SetVisibility(true, false);
-			if (!FMath::IsNearlyEqual(Spot->Intensity, TargetCandelas, 10.0f))
+			if (!FMath::IsNearlyEqual(Spot->Intensity, TargetIntensity, 0.35f))
 			{
-				Spot->SetIntensity(TargetCandelas);
+				Spot->SetIntensity(TargetIntensity);
 			}
 		}
 	}
@@ -2147,7 +2188,7 @@ void ATourCarBody::SetWeatherLightingState(
 		}
 	}
 
-	// 5. Cheap unlit additive headlight halo cones on non-focus rivals in rain (0 dynamic lights).
+	// 5. Directional lens glare cards + subtle wet ground pools on non-focus rivals in rain (0 dynamic lights).
 	const bool bWantRivalHalos = !bInIsFocusCar && !bSuppressed && (EffBoost > 1.25f);
 	if (bWantRivalHalos)
 	{
@@ -2161,7 +2202,7 @@ void ATourCarBody::SetWeatherLightingState(
 			}
 			if (HeadlightHaloMID)
 			{
-				const float HaloInt = FMath::Lerp(0.28f, 0.62f, FMath::Clamp((EffBoost - 1.25f) / 1.35f, 0.0f, 1.0f));
+				const float HaloInt = FMath::Lerp(0.35f, 0.85f, FMath::Clamp((EffBoost - 1.25f) / 1.35f, 0.0f, 1.0f));
 				HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), HaloInt);
 			}
 		}
@@ -2184,6 +2225,18 @@ int32 ATourCarBody::GetActiveHeadlightSpotCount() const
 bool ATourCarBody::AreHeadlightHalosVisible() const
 {
 	return HeadlightHaloMesh != nullptr && bHeadlightHalosVisible;
+}
+
+FVector ATourCarBody::GetHeadlightSpotRelativeLocation(int32 SideIndex) const
+{
+	const USpotLightComponent* Spot = (SideIndex == 0) ? HeadlightSpotL.Get() : HeadlightSpotR.Get();
+	return Spot ? Spot->GetRelativeLocation() : FVector::ZeroVector;
+}
+
+bool ATourCarBody::DoesHeadlightSpotAffectReflection() const
+{
+	return (HeadlightSpotL && HeadlightSpotL->bAffectReflection)
+		|| (HeadlightSpotR && HeadlightSpotR->bAffectReflection);
 }
 
 void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)

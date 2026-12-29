@@ -708,30 +708,31 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalScale = 138.0f;
 		R.CloudLayerBottomKm = 1.15f;
 		R.CloudLayerHeightKm = 4.5f;
-		R.SunIntensityLux = BaseSunLux * 0.22f;
+		R.SunIntensityLux = BaseSunLux * 0.26f;
 		R.SunSourceAngleDeg = LightRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.08f;
-		R.CloudAOStrength = 0.56f;
+		R.CloudAOStrength = 0.36f;
 		R.SkyLightIntensity = BaseSkyLight * (
-			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 1.85f
-			: ((TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 1.68f : 1.56f));
+			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 2.25f
+			: ((TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 2.10f : 1.98f));
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.115f, 0.120f, 0.135f)
-			: FLinearColor(0.100f, 0.106f, 0.116f));
-		R.FogDensity = FMath::Clamp(R.FogDensity * 2.15f, 0.0040f, 0.0068f);
-		R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 3000.0f, R.FogStartDistanceCm * 0.45f);
-		R.FogMaxOpacity = 0.42f;
-		R.MieScatteringScale *= 1.85f;
-		R.AerialViewDistanceScale = FMath::Clamp(R.AerialViewDistanceScale * 1.18f, 0.80f, 1.35f);
-		R.SaturationScale = 0.93f;
-		R.ContrastScale = 1.040f;
+			? FLinearColor(0.135f, 0.142f, 0.158f)
+			: FLinearColor(0.125f, 0.134f, 0.148f));
+		R.FogDensity = FMath::Clamp(R.FogDensity * 1.90f, 0.0036f, 0.0058f);
+		R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 3000.0f, R.FogStartDistanceCm * 0.50f);
+		R.FogMaxOpacity = 0.38f;
+		R.MieScatteringScale *= 1.75f;
+		R.AerialViewDistanceScale = FMath::Clamp(R.AerialViewDistanceScale * 1.15f, 0.80f, 1.35f);
+		R.SaturationScale = 0.95f;
+		R.ContrastScale = 1.035f;
+		R.ShadowGammaTint = FLinearColor(1.020f, 1.025f, 1.032f);
 		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
 		{
 			R.SunColor = FLinearColor(0.92f, 0.94f, 0.97f);
 			R.SkyLightColor = FLinearColor(0.91f, 0.95f, 1.02f);
-			R.CloudAlbedoColor = FLinearColor(0.76f, 0.80f, 0.86f, 0.96f);
-			R.OnTrackExposureBiasDelta += 0.28f;
+			R.CloudAlbedoColor = FLinearColor(0.68f, 0.72f, 0.78f, 0.96f);
+			R.OnTrackExposureBiasDelta += 0.26f;
 			R.AmbientTempC = 10.5f;
 			R.TrackTempC = 12.5f;
 		}
@@ -739,8 +740,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.92f, 0.82f, 0.74f);
 			R.SkyLightColor = FLinearColor(0.88f, 0.92f, 1.03f);
-			R.CloudAlbedoColor = FLinearColor(0.72f, 0.74f, 0.82f, 0.96f);
-			R.OnTrackExposureBiasDelta += 0.30f;
+			R.CloudAlbedoColor = FLinearColor(0.64f, 0.67f, 0.75f, 0.96f);
+			R.OnTrackExposureBiasDelta += 0.28f;
 			R.AmbientTempC = 13.5f;
 			R.TrackTempC = 15.5f;
 		}
@@ -748,8 +749,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.92f, 0.95f, 0.99f);
 			R.SkyLightColor = FLinearColor(0.92f, 0.96f, 1.02f);
-			R.CloudAlbedoColor = FLinearColor(0.74f, 0.78f, 0.84f, 0.96f);
-			R.OnTrackExposureBiasDelta += 0.30f;
+			R.CloudAlbedoColor = FLinearColor(0.66f, 0.70f, 0.77f, 0.96f);
+			R.OnTrackExposureBiasDelta += 0.26f;
 			R.AmbientTempC = 17.0f;
 			R.TrackTempC = 19.0f;
 		}
@@ -765,48 +766,50 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.CloudGlobalScale = 126.0f;
 		R.CloudLayerBottomKm = 0.95f;
 		R.CloudLayerHeightKm = 4.8f;
-		R.SunIntensityLux = BaseSunLux * 0.12f;
+		// Item 446 Q4: eliminate crushed midnight ground + 23:1 sky-to-ground ratio while keeping moody storm drama.
+		R.SunIntensityLux = BaseSunLux * 0.18f;
 		R.SunSourceAngleDeg = HeavyRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.04f;
-		R.CloudAOStrength = 0.62f;
+		R.CloudAOStrength = 0.30f;
 		R.SkyLightIntensity = BaseSkyLight * (
-			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 1.98f
-			: ((TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 1.80f : 1.66f));
+			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 2.85f
+			: ((TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 2.65f : 2.45f));
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.095f, 0.102f, 0.118f)
-			: FLinearColor(0.085f, 0.092f, 0.104f));
-		R.FogDensity = FMath::Clamp(R.FogDensity * 2.75f, 0.0055f, MaxRainFogDensity);
-		R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm, R.FogStartDistanceCm * 0.28f);
-		R.FogMaxOpacity = MaxRainFogMaxOpacity;
-		R.MieScatteringScale *= 2.25f;
-		R.AerialViewDistanceScale = FMath::Clamp(R.AerialViewDistanceScale * 1.32f, 0.90f, 1.50f);
-		R.SaturationScale = 0.90f;
-		R.ContrastScale = 1.045f;
+			? FLinearColor(0.155f, 0.162f, 0.180f)
+			: FLinearColor(0.145f, 0.155f, 0.172f));
+		R.FogDensity = FMath::Clamp(R.FogDensity * 2.15f, 0.0042f, 0.0068f);
+		R.FogStartDistanceCm = FMath::Max(6000.0f, R.FogStartDistanceCm * 0.35f);
+		R.FogMaxOpacity = 0.45f;
+		R.MieScatteringScale *= 2.05f;
+		R.AerialViewDistanceScale = FMath::Clamp(R.AerialViewDistanceScale * 1.25f, 0.90f, 1.50f);
+		R.SaturationScale = 0.93f;
+		R.ContrastScale = 1.038f;
+		R.ShadowGammaTint = FLinearColor(1.030f, 1.035f, 1.045f);
 		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
 		{
-			R.SunColor = FLinearColor(0.86f, 0.90f, 0.96f);
-			R.SkyLightColor = FLinearColor(0.87f, 0.92f, 1.01f);
-			R.CloudAlbedoColor = FLinearColor(0.62f, 0.66f, 0.73f, 0.98f);
-			R.OnTrackExposureBiasDelta += 0.40f;
+			R.SunColor = FLinearColor(0.88f, 0.92f, 0.97f);
+			R.SkyLightColor = FLinearColor(0.89f, 0.94f, 1.02f);
+			R.CloudAlbedoColor = FLinearColor(0.50f, 0.54f, 0.62f, 0.98f);
+			R.OnTrackExposureBiasDelta += 0.02f;
 			R.AmbientTempC = 9.5f;
 			R.TrackTempC = 11.0f;
 		}
 		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 		{
-			R.SunColor = FLinearColor(0.86f, 0.80f, 0.76f);
-			R.SkyLightColor = FLinearColor(0.84f, 0.89f, 1.02f);
-			R.CloudAlbedoColor = FLinearColor(0.58f, 0.61f, 0.70f, 0.98f);
-			R.OnTrackExposureBiasDelta += 0.42f;
+			R.SunColor = FLinearColor(0.88f, 0.82f, 0.78f);
+			R.SkyLightColor = FLinearColor(0.86f, 0.91f, 1.02f);
+			R.CloudAlbedoColor = FLinearColor(0.46f, 0.49f, 0.58f, 0.98f);
+			R.OnTrackExposureBiasDelta += 0.08f;
 			R.AmbientTempC = 12.0f;
 			R.TrackTempC = 13.5f;
 		}
 		else
 		{
-			R.SunColor = FLinearColor(0.86f, 0.91f, 0.97f);
-			R.SkyLightColor = FLinearColor(0.88f, 0.93f, 1.01f);
-			R.CloudAlbedoColor = FLinearColor(0.60f, 0.64f, 0.72f, 0.98f);
-			R.OnTrackExposureBiasDelta += 0.42f;
+			R.SunColor = FLinearColor(0.88f, 0.92f, 0.98f);
+			R.SkyLightColor = FLinearColor(0.90f, 0.94f, 1.02f);
+			R.CloudAlbedoColor = FLinearColor(0.48f, 0.53f, 0.62f, 0.98f);
+			R.OnTrackExposureBiasDelta += 0.02f;
 			R.AmbientTempC = 15.0f;
 			R.TrackTempC = 16.0f;
 		}
@@ -1177,13 +1180,15 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 	{
 		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -1.10f);
 	}
-	else if (WeatherState == ETourResolvedWeatherState::HeavyRain)
+	if (WeatherState == ETourResolvedWeatherState::HeavyRain)
 	{
-		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -1.05f);
+		// Item 446 Q4: unlock histogram exposure floor so heavy-rain ground & backlit foliage
+		// never crush into midnight silhouettes under dense storm cloud cover.
+		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -2.10f);
 	}
 	else if (WeatherState == ETourResolvedWeatherState::LightRain)
 	{
-		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -0.92f);
+		PP.AutoExposureMinBrightness = FMath::Min(PP.AutoExposureMinBrightness, -1.50f);
 	}
 	else if (WeatherState == ETourResolvedWeatherState::Overcast)
 	{
@@ -1195,10 +1200,20 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 		Recipe.HighlightGainTint.R, Recipe.HighlightGainTint.G, Recipe.HighlightGainTint.B, 1.0f);
 	PP.ColorGammaShadows = FVector4(
 		Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
-	if (bIsRain)
+	if (WeatherState == ETourResolvedWeatherState::HeavyRain)
 	{
-		// Anti-mud contrast guard in rain: keeps dark wet tarmac, lighter dry-line groove & red rain lights vivid.
-		PP.FilmToe = 0.44f;
+		// Item 446 Q1 + Q4: readable wet foliage & diffuser shadows + vivid crimson rain-light/brake bloom halation.
+		PP.FilmToe = 0.40f;
+		PP.BloomThreshold = 0.85f;
+		PP.BloomIntensity = 0.42f;
+		PP.BloomSizeScale = 3.5f;
+	}
+	else if (WeatherState == ETourResolvedWeatherState::LightRain)
+	{
+		PP.FilmToe = 0.42f;
+		PP.BloomThreshold = 1.05f;
+		PP.BloomIntensity = 0.32f;
+		PP.BloomSizeScale = 2.8f;
 	}
 	else if (WeatherState == ETourResolvedWeatherState::Overcast)
 	{

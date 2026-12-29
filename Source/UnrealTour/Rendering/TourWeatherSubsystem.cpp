@@ -51,11 +51,19 @@ namespace TourWeather
 		inline constexpr float SeedRelativeHumidity              = 0.92f;   // [0..1], initial rain seed relative humidity
 		inline constexpr float SeedWindSpeedMps                  = 2.2f;    // m/s, initial rain seed wind speed
 		inline constexpr float SeedSolarIrradiance               = 0.12f;   // [0..1], initial rain seed solar irradiance
-		inline constexpr float HeavyRainSeedWetness              = 0.92f;   // [0..1], initial HeavyRain uniform wetness
-		inline constexpr float LightRainSeedWetness              = 0.68f;   // [0..1], initial LightRain uniform wetness
-		inline constexpr float HeavyRainSeedDepthMm              = 0.44f;   // mm, keeps ~70-75% road above Epic 0.25 Lumen cliff
-		inline constexpr float LightRainSeedDepthMm              = 0.26f;   // mm, LightRain initial uniform water film
-		inline constexpr int32 RainPresetWarmupSteps             = 24;      // steps (1.2 s @ 20 Hz), basin relaxation warmup
+		inline constexpr float HeavyRainSeedWetness              = 0.96f;   // [0..1], initial HeavyRain saturated surface wetness
+		inline constexpr float LightRainSeedWetness              = 0.72f;   // [0..1], initial LightRain glossy wet surface
+		inline constexpr float RainToDrySeedWetness              = 0.88f;   // [0..1], initial RainToDry soaked surface for clear dry-line carving
+		inline constexpr float HeavyRainSeedDepthMm              = 1.10f;   // mm, Item 446 Option A saturated wet sheen across full lap
+		inline constexpr float LightRainSeedDepthMm              = 0.42f;   // mm, LightRain wet sheen with localized shallow puddles
+		inline constexpr float RainToDrySeedDepthMm              = 0.85f;   // mm, RainToDry initial standing film before drying
+		inline constexpr float HeavyRainSeedBasinFillFrac        = 0.62f;   // [0..1], pre-fills natural drainage basins organically at t=0
+		inline constexpr float LightRainSeedBasinFillFrac        = 0.28f;   // [0..1], modest shallow puddles in depressions for LightRain
+		inline constexpr float RainToDrySeedBasinFillFrac        = 0.45f;   // [0..1], retains outer puddles while racing line dries
+		inline constexpr float HeavyRainSeedOrganicPatchMm       = 0.85f;   // mm, organic puddle lenses along straights/gutters
+		inline constexpr float LightRainSeedOrganicPatchMm       = 0.35f;   // mm, subtle micro-puddle variation for LightRain
+		inline constexpr float RainToDrySeedOrganicPatchMm       = 0.55f;   // mm, natural puddle breakup for RainToDry
+		inline constexpr int32 RainPresetWarmupSteps             = 30;      // steps (1.5 s @ 20 Hz), basin relaxation warmup
 		inline constexpr float HeavyRainWarmupRateMmPerHr        = 14.0f;   // mm/h, WMO HeavyRain warmup rate
 		inline constexpr float LightRainWarmupRateMmPerHr        = 4.5f;    // mm/h, WMO LightRain warmup rate
 		inline constexpr float MaxTickDeltaS                     = 0.1f;    // s, clamps hitches on deterministic weather clock
@@ -349,13 +357,16 @@ namespace TourWeather
 			return;
 		}
 
-		// Close / Far Chase: only run fullscreen M_PP_RainLens when actively drafting in a rival's
-		// wet spray plume (saves 8.3M-pixel 4K fullscreen PP cost in clean air while keeping Hood FPV
-		// windshield droplets and near LowKerb TV camera lens droplets active).
-		if (SafeDraft > 0.12f)
+		// Item 446 Q2: Close / Far Chase enables subtle refractive edge droplets in HeavyRain even
+		// in clean air (keeping central ~66% driving view crystal clear) and ramps smoothly when
+		// drafting inside a rival's wet spray plume (LightRain or HeavyRain).
+		const float HeavyRainAmbient = FMath::SmoothStep(0.55f, 0.95f, SafeRain);
+		const float DraftDrive = (SafeDraft > 0.10f) ? FMath::Clamp(SafeDraft * 1.45f, 0.35f, 1.0f) : 0.0f;
+		const float CombinedChase = FMath::Max(HeavyRainAmbient * 0.28f, DraftDrive);
+		if (CombinedChase > 0.05f)
 		{
 			OutBlendWeight = 1.0f;
-			OutLensWeight = Constants::ChaseLensWeight * FMath::Clamp(SafeDraft * 1.4f, 0.35f, 1.0f);
+			OutLensWeight = Constants::ChaseLensWeight * FMath::Lerp(0.50f, 1.45f, CombinedChase);
 			OutClearRadius = Constants::ChaseClearRadius;
 		}
 	}
@@ -488,8 +499,9 @@ void ATourRainVolumeActor::InitializeRainMesh()
 	for (int32 Q = 0; Q < NumQuads; ++Q)
 	{
 		const bool bNearLayer = (Q < NearBoxRainStreaks);
-		const float BoxSize = bNearLayer ? NearBoxSizeCm : MidBoxSizeCm;
-		const float LayerNorm = bNearLayer ? 0.0f : 1.0f;
+		const bool bMidLayer  = (!bNearLayer && Q < (NearBoxRainStreaks + MidBoxRainStreaks));
+		const float BoxSize   = bNearLayer ? NearBoxSizeCm : (bMidLayer ? MidBoxSizeCm : FarBoxSizeCm);
+		const float LayerNorm = bNearLayer ? 0.0f : (bMidLayer ? 0.5f : 1.0f);
 
 		// Place all 4 vertices of each streak at the EXACT same quad center so GPU toroidal frac()
 		// wrap moves the whole quad identically with ZERO boundary-split stretching!
@@ -501,9 +513,16 @@ void ATourRainVolumeActor::InitializeRainMesh()
 		const float RSpd = TourWeather::NextDetRand01(Rng);
 
 		const FVector Center(Rx * BoxSize, Ry * BoxSize, Rz * BoxSize);
-		const float HalfWidthCm  = bNearLayer ? FMath::Lerp(0.45f, 0.85f, ROp) : FMath::Lerp(0.85f, 1.55f, ROp);
-		const float HalfLengthCm = bNearLayer ? FMath::Lerp(16.0f, 30.0f, RLen) : FMath::Lerp(26.0f, 48.0f, RLen);
-		const float PerStreakAlpha = bNearLayer ? FMath::Lerp(0.55f, 1.00f, ROp) : FMath::Lerp(0.32f, 0.72f, ROp);
+		// Fine physically scaled raindrop needles (3-5 mm near, 6-14 mm mid/far) — never thick white bars!
+		const float HalfWidthCm = bNearLayer
+			? FMath::Lerp(0.16f, 0.28f, ROp)
+			: (bMidLayer ? FMath::Lerp(0.28f, 0.48f, ROp) : FMath::Lerp(0.45f, 0.72f, ROp));
+		const float HalfLengthCm = bNearLayer
+			? FMath::Lerp(14.0f, 28.0f, RLen)
+			: (bMidLayer ? FMath::Lerp(24.0f, 44.0f, RLen) : FMath::Lerp(36.0f, 62.0f, RLen));
+		const float PerStreakAlpha = bNearLayer
+			? FMath::Lerp(0.55f, 1.00f, ROp)
+			: (bMidLayer ? FMath::Lerp(0.38f, 0.74f, ROp) : FMath::Lerp(0.22f, 0.48f, ROp));
 
 		// Encode per-corner expansion signs in UV0 and physical streak dimensions in UV1/Normal:
 		//   UV0 = (0..1, 0..1) -> corner sign = (UV0.x*2 - 1, UV0.y*2 - 1)
@@ -573,6 +592,7 @@ void ATourRainVolumeActor::InitializeRainMesh()
 		{
 			RainMID->SetScalarParameterValue(TEXT("NearBoxSizeCm"), NearBoxSizeCm);
 			RainMID->SetScalarParameterValue(TEXT("MidBoxSizeCm"), MidBoxSizeCm);
+			RainMID->SetScalarParameterValue(TEXT("FarBoxSizeCm"), FarBoxSizeCm);
 			RainMID->SetScalarParameterValue(TEXT("ToroidalBoxSizeCm"), NearBoxSizeCm);
 			RainMID->SetScalarParameterValue(TEXT("FallSpeedCmPerSec"), RainFallSpeedCmS);
 			RainMesh->SetMaterial(0, RainMID);
@@ -1166,6 +1186,31 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 
 void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar)
 {
+	// Compute closest rival car directly ahead of the focus car (<18 m, forward cone) for smooth
+	// close-following headlight glare attenuation (prevents blowing out leading cars' rear diffusers).
+	float LeadCarDistCm = -1.0f;
+	if (IsValid(FocusCar))
+	{
+		const FVector FocusPos = FocusCar->GetActorLocation();
+		const FVector FocusFwd = FocusCar->GetActorForwardVector();
+		for (int32 J = 0; J < CachedVehicles.Num(); ++J)
+		{
+			const ATourDriver* Other = CachedVehicles[J].Driver.Get();
+			if (!IsValid(Other) || Other == FocusCar) continue;
+			const FVector Delta = Other->GetActorLocation() - FocusPos;
+			const double DistCm = Delta.Size();
+			if (DistCm > 150.0 && DistCm < 1800.0)
+			{
+				const double AheadDot = FVector::DotProduct(Delta / DistCm, FocusFwd);
+				if (AheadDot > 0.80)
+				{
+					const float DistF = static_cast<float>(DistCm);
+					LeadCarDistCm = (LeadCarDistCm < 0.0f) ? DistF : FMath::Min(LeadCarDistCm, DistF);
+				}
+			}
+		}
+	}
+
 	// Zero heap allocation & zero GetAttachedActors on steady frames: iterate cached weak pointers directly.
 	for (int32 I = 0; I < CachedVehicles.Num(); ++I)
 	{
@@ -1182,7 +1227,8 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 			bIsFocus,
 			VisualState.RainLightActive,
 			VisualState.HeadlightBoost,
-			VisualState.bShowroomIsolated);
+			VisualState.bShowroomIsolated,
+			bIsFocus ? LeadCarDistCm : -1.0f);
 	}
 }
 
@@ -1294,14 +1340,19 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 				SeedEnv.CloudCover       = InitEval.CloudCoverage;
 				SeedEnv.bWetActive       = 1u;
 
-				// Seed realistic physical water depths so ~70-75% of road stays in the Wet Film band
-				// (Roughness >= 0.265, strictly above Epic 0.25 Lumen HWRT cliff) while natural drainage
-				// basins & depressions pool into ~25-30% organic standing puddles (Roughness 0.035-0.085).
-				const float InitWet = (ActiveAtmos.Weather == ETourWeather::HeavyRain)
-					? HeavyRainSeedWetness : LightRainSeedWetness;
-				const float InitDepthMm = (ActiveAtmos.Weather == ETourWeather::HeavyRain)
-					? HeavyRainSeedDepthMm : LightRainSeedDepthMm;
-				Sim->SeedUniformWetness(InitWet, InitDepthMm, SeedEnv);
+				// Item 446 Option A: seed terrain-aware wet film + organic puddles from t = 0 s so the entire
+				// lap reads naturally wet with genuine reflections and clear LightRain / HeavyRain / RainToDry progression.
+				const bool bHeavyPreset = (ActiveAtmos.Weather == ETourWeather::HeavyRain);
+				const bool bRainToDryPreset = (ActiveAtmos.Weather == ETourWeather::RainToDry);
+				const float InitWet = bHeavyPreset
+					? HeavyRainSeedWetness : (bRainToDryPreset ? RainToDrySeedWetness : LightRainSeedWetness);
+				const float InitDepthMm = bHeavyPreset
+					? HeavyRainSeedDepthMm : (bRainToDryPreset ? RainToDrySeedDepthMm : LightRainSeedDepthMm);
+				const float InitBasinFill = bHeavyPreset
+					? HeavyRainSeedBasinFillFrac : (bRainToDryPreset ? RainToDrySeedBasinFillFrac : LightRainSeedBasinFillFrac);
+				const float InitOrganicMm = bHeavyPreset
+					? HeavyRainSeedOrganicPatchMm : (bRainToDryPreset ? RainToDrySeedOrganicPatchMm : LightRainSeedOrganicPatchMm);
+				Sim->SeedRealisticRainWetness(InitWet, InitDepthMm, InitBasinFill, InitOrganicMm, SeedEnv);
 
 				// Run deterministic relaxation steps (1.2 s @ 20 Hz) under steady rain so drainage basins
 				// (Eau Rouge, Parabolica, Brooklands, Degner) naturally hold deeper puddles than crowns.
@@ -1476,8 +1527,10 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	}
 	VisualState.DraftSprayExposure = DraftSpray;
 
-	// Sync live telemetry onto PrimaryDriver->Instruments.Weather for HUD coherence during dynamic runs.
-	if (PrimaryDriver && VisualState.bDynamicActive)
+	// Item 446 Q3: Sync real live PDE water depth & wetness onto PrimaryDriver->Instruments.Weather for
+	// BOTH static rain (LightRain / HeavyRain) and dynamic weather so HUD never shows stale hardcoded 2.6 mm.
+	if (PrimaryDriver && !bInShowroom && (VisualState.bDynamicActive || VisualState.GlobalWetness > 0.01f
+		|| VisualState.RainIntensity > 0.005f || (Track && Track->GetWetnessSim() && Track->GetWetnessSim()->IsWetActive())))
 	{
 		FTourWeatherRuntimeTelemetry& Wx = PrimaryDriver->Instruments.Weather;
 		Wx.SelectedPreset = VisualState.Preset;
@@ -1486,12 +1539,12 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		Wx.Trend = VisualState.Trend;
 		Wx.RainIntensity = VisualState.RainIntensity;
 		Wx.TrackWetness = VisualState.GlobalWetness;
-		Wx.WaterDepthMm = (Track && Track->GetWetnessSim())
+		Wx.WaterDepthMm = (Track && Track->GetWetnessSim() && Track->GetWetnessSim()->IsWetActive())
 			? Track->GetWetnessSim()->GetMeanWaterDepthMm()
 			: (VisualState.GlobalPuddleLevel * FallbackMeanWaterDepthFromPuddleMm);
 		Wx.AmbientTempC = VisualState.AmbientTempC;
 		Wx.TrackTempC = VisualState.TrackTempC;
-		Wx.bDynamicActive = true;
+		Wx.bDynamicActive = VisualState.bDynamicActive;
 		const ETourTrackWetnessTier Tier = TourAtmosphere::ClassifyTrackWetness(Wx.TrackWetness, Wx.WaterDepthMm);
 		Wx.bCompoundMismatch =
 			(Wx.ActiveCompound == ETourTireCompound::Slick && (Tier == ETourTrackWetnessTier::Wet || Tier == ETourTrackWetnessTier::Soaked))
@@ -1578,8 +1631,14 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			{
 				VisualProofScenario = TEXT("heavyrain");
 			}
+			VisualProofStationM = -1.0;
+			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofStationM="), VisualProofStationM);
+			bVisualProofPair = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofPair"));
 			VisualProofFrames = 0;
 			bVisualProofShotTaken = false;
+			bVisualProofSecondShotTaken = false;
+			VisualProofFpsStartS = 0.0;
+			VisualProofFpsFrames = 0;
 		}
 	}
 
@@ -1594,7 +1653,8 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 	if (VisualProofFrames == 20 && Track && Track->GetWetnessSim() && Track->GetWetnessSim()->IsInitialized())
 	{
 		TourWetness::FTourTrackWetnessSim* Sim = Track->GetWetnessSim();
-		if (VisualProofScenario.Equals(TEXT("dryline"), ESearchCase::IgnoreCase))
+		if (VisualProofScenario.Equals(TEXT("dryline"), ESearchCase::IgnoreCase)
+			|| VisualProofScenario.Contains(TEXT("raintodry"), ESearchCase::IgnoreCase))
 		{
 			// Advance RainToDry clock past rainfall cessation (t = 165 s -> Cloudy breaking sky, 0 mm/h)
 			// so outer puddles gleam brightly while the carved center racing line stays a crisp matte dry groove.
@@ -1609,7 +1669,7 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			DryEnv.SolarIrradiance  = 0.80f;
 			DryEnv.CloudCover       = 0.48f;
 			DryEnv.bWetActive       = 1u;
-			Sim->SeedUniformWetness(0.96f, 2.40f, DryEnv);
+			Sim->SeedRealisticRainWetness(0.94f, 1.85f, 0.55f, 0.65f, DryEnv);
 
 			const double TrackLenM = Sim->GetTrackLengthM();
 			const double HalfWM = Sim->GetNominalHalfWidthM();
@@ -1665,26 +1725,115 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 				PrimaryDriver->SetActorTransform(PortalXf, false, nullptr, ETeleportType::TeleportPhysics);
 			}
 		}
+
+		// Optional deterministic station teleport (-TourRainProofStationM=<m>) positioning the focus car
+		// and a pack of rivals around the chosen corner (e.g. Monza Lesmo / Ascari / Parabolica).
+		if (VisualProofStationM >= 0.0)
+		{
+			const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = Track->GetSurvey();
+			const double TrackLenCm = Survey->LengthCm;
+			const double FocusStCm = FMath::Fmod(VisualProofStationM * 100.0, TrackLenCm);
+			const FTransform FocusXf = Survey->TransformAtStationCm(FocusStCm, 0.0, 52.0);
+			PrimaryDriver->SetActorTransform(FocusXf, false, nullptr, ETeleportType::TeleportPhysics);
+			int32 RivalIdx = 0;
+			for (ATourDriver* D : Drivers)
+			{
+				if (!IsValid(D) || D == PrimaryDriver) continue;
+				const double AheadM = 11.0 + double(RivalIdx) * 9.5;
+				const double LatCm = ((RivalIdx % 2) == 0 ? -190.0 : 185.0);
+				const double RivalStCm = FMath::Fmod(FocusStCm + AheadM * 100.0, TrackLenCm);
+				const FTransform RivalXf = Survey->TransformAtStationCm(RivalStCm, LatCm, 52.0);
+				D->SetActorTransform(RivalXf, false, nullptr, ETeleportType::TeleportPhysics);
+				++RivalIdx;
+			}
+			// Pre-carve a realistic 2-car tire water-wake directly ahead of the focus car so puddles & straights
+			// show authentic organic tire tracks even in static corner inspections.
+			if (Sim->IsWetActive())
+			{
+				const double HalfWM = Survey->HalfWidthAtStationCm(FocusStCm) * 0.01;
+				TArray<TourWetness::FWheelTrackPass> WakePasses;
+				TourWetness::FWeatherEnvState CurEnv;
+				CurEnv.RainRateMmPerHr = VisualState.RainRateMmPerHr;
+				CurEnv.AmbientTempC = VisualState.AmbientTempC;
+				CurEnv.DryTrackTempC = VisualState.TrackTempC;
+				CurEnv.WaterTempC = VisualState.AmbientTempC - 3.0f;
+				CurEnv.RelativeHumidity = 0.92f;
+				CurEnv.WindSpeedMps = 2.5f;
+				CurEnv.SolarIrradiance = 0.12f;
+				CurEnv.CloudCover = VisualState.CloudCoverage;
+				CurEnv.bWetActive = 1u;
+				for (int32 CarPass = 0; CarPass < 3; ++CarPass)
+				{
+					WakePasses.Reset();
+					for (double SideM : { -0.82, 0.82 })
+					{
+						TourWetness::FWheelTrackPass P;
+						P.CarId = uint64(CarPass + 1);
+						P.PrevStationM = FMath::Fmod(VisualProofStationM - 5.0 + Sim->GetTrackLengthM(), Sim->GetTrackLengthM());
+						P.CurStationM  = FMath::Fmod(VisualProofStationM + 55.0, Sim->GetTrackLengthM());
+						P.PrevLateralM = -1.90 + SideM;
+						P.CurLateralM  = -1.90 + SideM;
+						P.HalfWidthM   = HalfWM;
+						P.SpeedMps     = 52.0;
+						P.LoadN        = 3800.0;
+						P.TireWidthM   = 0.34;
+						P.TreadTempC   = 78.0;
+						P.VoidFraction = 0.32f;
+						P.TreadDepthMm = 6.5f;
+						P.CompoundKind = 1u;
+						P.bSupported   = 1u;
+						WakePasses.Add(P);
+					}
+					Sim->StepFixed20Hz(CurEnv, WakePasses);
+				}
+				LastSteppedWetnessGen = Sim->GetGeneration();
+			}
+		}
 	}
 
 	const bool bShadersBusy = (GShaderCompilingManager && GShaderCompilingManager->IsCompiling());
 	const int32 TargetCaptureFrame = VisualProofScenario.Equals(TEXT("showroom"), ESearchCase::IgnoreCase)
 		? 70
-		: (VisualProofScenario.Equals(TEXT("heavyrain"), ESearchCase::IgnoreCase) ? 175 : 120);
+		: (VisualProofScenario.Equals(TEXT("heavyrain"), ESearchCase::IgnoreCase) ? 140 : 110);
+
+	// Measure steady-state wall FPS across the 60 frames leading into capture.
+	if (!bShadersBusy && VisualProofFrames >= TargetCaptureFrame - 60 && VisualProofFrames < TargetCaptureFrame)
+	{
+		if (VisualProofFpsFrames == 0)
+		{
+			VisualProofFpsStartS = FPlatformTime::Seconds();
+		}
+		++VisualProofFpsFrames;
+	}
+
 	if (!bVisualProofShotTaken && !bShadersBusy && VisualProofFrames >= TargetCaptureFrame)
 	{
 		bVisualProofShotTaken = true;
+		const double ElapsedS = FMath::Max(1.e-4, FPlatformTime::Seconds() - VisualProofFpsStartS);
+		const double AvgFps = (VisualProofFpsFrames > 5) ? (double(VisualProofFpsFrames) / ElapsedS) : 0.0;
+		const double AvgMs = (AvgFps > 0.1) ? (1000.0 / AvgFps) : 0.0;
 		const FString FileName = FString::Printf(TEXT("%s.png"), *VisualProofScenario);
 		const FString ShotPath = VisualProofOutDir / FileName;
 		FScreenshotRequest::RequestScreenshot(ShotPath, false, false);
+		const float MeanDepthMm = (Track && Track->GetWetnessSim()) ? Track->GetWetnessSim()->GetMeanWaterDepthMm() : 0.0f;
+		const float PeakDepthMm = (Track && Track->GetWetnessSim()) ? Track->GetWetnessSim()->GetPeakWaterDepthMm() : 0.0f;
 		UE_LOG(LogTemp, Display,
-			TEXT("TOUR RAIN VISUAL PROOF [%s] path=%s rain=%.2f wet=%.2f puddle=%.2f showroomMask=%.1f rainLight=%.1f headBoost=%.2f lensW=%.2f rainDC=%d"),
+			TEXT("TOUR RAIN VISUAL PROOF [%s] path=%s rain=%.2f wet=%.2f puddle=%.2f meanMm=%.2f peakMm=%.2f hudMm=%.2f showroomMask=%.1f rainLight=%.1f headBoost=%.2f lensW=%.2f rainDC=%d avgFps=%.2f avgMs=%.2f"),
 			*VisualProofScenario, *ShotPath,
 			VisualState.RainIntensity, VisualState.GlobalWetness, VisualState.GlobalPuddleLevel,
+			MeanDepthMm, PeakDepthMm, PrimaryDriver->Instruments.Weather.WaterDepthMm,
 			VisualState.ShowroomMask, VisualState.RainLightActive, VisualState.HeadlightBoost,
-			VisualState.LensPPWeight, RainVolume ? RainVolume->GetDrawCallCount() : 0);
+			VisualState.LensPPWeight, RainVolume ? RainVolume->GetDrawCallCount() : 0,
+			AvgFps, AvgMs);
 	}
-	else if (bVisualProofShotTaken && VisualProofFrames >= TargetCaptureFrame + 12)
+	else if (bVisualProofPair && bVisualProofShotTaken && !bVisualProofSecondShotTaken && VisualProofFrames >= TargetCaptureFrame + 4)
+	{
+		bVisualProofSecondShotTaken = true;
+		const FString FileName2 = FString::Printf(TEXT("%s_f2.png"), *VisualProofScenario);
+		const FString ShotPath2 = VisualProofOutDir / FileName2;
+		FScreenshotRequest::RequestScreenshot(ShotPath2, false, false);
+	}
+	else if (bVisualProofShotTaken && VisualProofFrames >= TargetCaptureFrame + 14)
 	{
 		FPlatformMisc::RequestExit(false);
 	}

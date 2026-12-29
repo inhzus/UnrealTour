@@ -13,7 +13,9 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
+#include "Engine/TextureLightProfile.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "ProceduralMeshComponent.h"
@@ -139,8 +141,21 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 
 		FTourLookDev::ApplyAtmospherePostProcessForRecipe(RainTrack, EPostProcessContext::OnTrack, HeavyR,
 			ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::HeavyRain, ETourCircuitId::SilverstoneGP, true);
-		TestTrue(TEXT("OnTrack rain anti-mud FilmToe == 0.44"),
-			FMath::IsNearlyEqual(RainTrack.FilmToe, 0.44f, 1e-4f));
+		TestTrue(TEXT("Item 446 Q4: HeavyRain OnTrack FilmToe == 0.40, BloomThreshold == 0.85, AutoExposureMinBrightness <= -2.10"),
+			FMath::IsNearlyEqual(RainTrack.FilmToe, 0.40f, 1e-4f) &&
+			FMath::IsNearlyEqual(RainTrack.BloomThreshold, 0.85f, 1e-4f) &&
+			RainTrack.BloomIntensity >= 0.40f &&
+			RainTrack.AutoExposureMinBrightness <= -2.09f);
+
+		FPostProcessSettings LightRainTrack;
+		const FTourAtmosphereRecipe LightR = FTourLookDev::BuildAtmosphereRecipeForState(
+			ETourCircuitId::MonzaGP, ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::LightRain, true);
+		FTourLookDev::ApplyAtmospherePostProcessForRecipe(LightRainTrack, EPostProcessContext::OnTrack, LightR,
+			ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::LightRain, ETourCircuitId::MonzaGP, true);
+		TestTrue(TEXT("Item 446 Q4: LightRain OnTrack FilmToe == 0.42, BloomThreshold == 1.05, AutoExposureMinBrightness <= -1.50"),
+			FMath::IsNearlyEqual(LightRainTrack.FilmToe, 0.42f, 1e-4f) &&
+			FMath::IsNearlyEqual(LightRainTrack.BloomThreshold, 1.05f, 1e-4f) &&
+			LightRainTrack.AutoExposureMinBrightness <= -1.49f);
 	}
 
 	// 3. Throttled static SkyLight recapture gate (|dCloud| >= 0.12 && dt >= 5.0 s).
@@ -202,6 +217,13 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 		TestEqual(TEXT("Long telephoto TV rig disables RainLens"), BlendW, 0.0f);
 		ComputeRainLensBlend(0.85f, 0.0f, false, false, false, false, true, true, BlendW, LensW, ClearR);
 		TestTrue(TEXT("Near LowKerb/RearReceding TV rig activates RainLens"), BlendW > 0.3f);
+		// Item 446 Q2: HeavyRain Close Chase activates subtle refractive edge droplets keeping central 65% clear
+		ComputeRainLensBlend(0.95f, 0.0f, false, false, false, false, false, false, BlendW, LensW, ClearR);
+		TestTrue(TEXT("HeavyRain Close Chase enables subtle edge RainLens keeping 65% center clear"),
+			BlendW > 0.5f && LensW > 0.15f && FMath::IsNearlyEqual(ClearR, Constants::ChaseClearRadius, 1e-3f));
+		// LightRain clean-air Chase stays clear until drafting
+		ComputeRainLensBlend(0.38f, 0.0f, false, false, false, false, false, false, BlendW, LensW, ClearR);
+		TestEqual(TEXT("LightRain clean-air Close Chase disables RainLens"), BlendW, 0.0f);
 	}
 
 	return !HasAnyErrors();
@@ -220,7 +242,8 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("ATourRainVolumeActor constructed"), RainActor))
 	{
 		RainActor->InitializeRainMesh();
-		TestEqual(TEXT("RainVolume builds exactly 2,400 rain streak quads"), RainActor->GetStreakQuadCount(), TotalRainStreaks);
+		TestEqual(TEXT("RainVolume builds exactly 4,800 3-shell rain streak quads"), RainActor->GetStreakQuadCount(), TotalRainStreaks);
+		TestEqual(TEXT("TotalRainStreaks >= 4800"), TotalRainStreaks >= 4800, true);
 		TestEqual(TEXT("RainVolume hidden initially -> 0 draw calls"), RainActor->GetDrawCallCount(), 0);
 		RainActor->SetRainVisible(true);
 		TestEqual(TEXT("RainVolume visible -> strictly 1 draw call"), RainActor->GetDrawCallCount(), 1);
@@ -251,10 +274,14 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 		ATourCarBody* RivalCar = NewObject<ATourCarBody>(GetTransientPackage());
 		if (TestNotNull(TEXT("FocusCar constructed"), FocusCar) && TestNotNull(TEXT("RivalCar constructed"), RivalCar))
 		{
-			// Focus car in HeavyRain -> 2 non-shadow SpotLights, 0 halos, phase offset = 0.0
+			// Focus car in HeavyRain -> 2 non-shadow IES SpotLights at real headlamp height, AffectReflection=true
 			FocusCar->SetWeatherLightingState(0, true, 1.0f, 2.6f, false);
 			TestEqual(TEXT("Focus car enables 2 non-shadow headlight SpotLights in HeavyRain"),
 				FocusCar->GetActiveHeadlightSpotCount(), 2);
+			TestTrue(TEXT("Item 446 Q1: Focus headlight mounted at real headlamp height (Z < 25 cm, not legacy +52 cm)"),
+				FocusCar->GetHeadlightSpotRelativeLocation(0).Z < 25.0 && FocusCar->GetHeadlightSpotRelativeLocation(0).Z > 5.0);
+			TestTrue(TEXT("Item 446 Q1: Focus headlight enables SetAffectReflection(true) for wet specular columns"),
+				FocusCar->DoesHeadlightSpotAffectReflection());
 			TestFalse(TEXT("Focus car disables rival headlight halos"), FocusCar->AreHeadlightHalosVisible());
 			TestTrue(TEXT("CarIndex 0 phase offset == 0.0"),
 				FMath::IsNearlyEqual(FocusCar->GetAppliedRainLightPhaseOffset(), 0.0f, 1e-4f));
@@ -316,14 +343,70 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 		TestTrue(TEXT("MPC_TourWeather has >= 3 vector parameters"), Mpc->VectorParameters.Num() >= 3);
 	}
 
-	// 2. M_TourRainStreaks (1-DC zero-seam GPU toroidal rain) enforces MSM_Unlit & output_translucent_velocity=false.
-	UMaterial* RainStreaksMat = LoadObject<UMaterial>(nullptr, RainStreaksMatPath);
-	if (TestNotNull(TEXT("M_TourRainStreaks asset loads cleanly"), RainStreaksMat))
+	// 2. M_TourRainStreaks & M_TourRainVolume: enforce MSM_Unlit, velocity disabled, AND verify regression guard
+	//    against the fatal Wave 2A VC.a HLSL compile bug & CamVel * Time wrap-jitter bug!
+	auto VerifyRainMaterialShaderHygiene = [this](const TCHAR* AssetPath, const TCHAR* Label)
 	{
-		TestEqual(TEXT("M_TourRainStreaks uses BLEND_Translucent"), int32(RainStreaksMat->GetBlendMode()), int32(BLEND_Translucent));
-		TestTrue(TEXT("M_TourRainStreaks uses MSM_Unlit"), RainStreaksMat->GetShadingModels().HasShadingModel(MSM_Unlit));
-		TestFalse(TEXT("M_TourRainStreaks disables OutputTranslucentVelocity"), RainStreaksMat->bOutputTranslucentVelocity != 0);
-	}
+		UMaterial* Mat = LoadObject<UMaterial>(nullptr, AssetPath);
+		if (!TestNotNull(FString::Printf(TEXT("%s asset loads cleanly"), Label), Mat))
+		{
+			return;
+		}
+		TestEqual(FString::Printf(TEXT("%s uses BLEND_Translucent"), Label), int32(Mat->GetBlendMode()), int32(BLEND_Translucent));
+		TestTrue(FString::Printf(TEXT("%s uses MSM_Unlit"), Label), Mat->GetShadingModels().HasShadingModel(MSM_Unlit));
+		TestFalse(FString::Printf(TEXT("%s disables OutputTranslucentVelocity"), Label), Mat->bOutputTranslucentVelocity != 0);
+
+		bool bFoundBadVca = false;
+		bool bFoundBadCamVelTime = false;
+		bool bFoundVcaInput = false;
+		bool bVcaWiredToAlpha = false;
+		for (const UMaterialExpression* Expr : Mat->GetExpressions())
+		{
+			if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+			{
+				if (Custom->Code.Contains(TEXT("VC.a")))
+				{
+					bFoundBadVca = true;
+				}
+				if (Custom->Code.Contains(TEXT("relVel * Time")))
+				{
+					bFoundBadCamVelTime = true;
+				}
+				for (const FCustomInput& In : Custom->Inputs)
+				{
+					if (In.InputName == TEXT("VC_A") && In.Input.Expression != nullptr)
+					{
+						bFoundVcaInput = true;
+						// UMaterialExpressionVertexColor OutputIndex 4 is the scalar Alpha pin (MaskA=1).
+						if (In.Input.OutputIndex == 4 || In.Input.MaskA != 0)
+						{
+							bVcaWiredToAlpha = true;
+						}
+					}
+				}
+			}
+		}
+		TestFalse(FString::Printf(TEXT("%s has ZERO fatal VC.a HLSL float3 subscript bugs"), Label), bFoundBadVca);
+		TestFalse(FString::Printf(TEXT("%s has ZERO CamVel*Time (relVel*Time) wrap-jitter bugs"), Label), bFoundBadCamVelTime);
+		TestTrue(FString::Printf(TEXT("%s wires explicit float1 VC_A pin from VertexColor.A"), Label),
+			bFoundVcaInput && bVcaWiredToAlpha);
+
+		// When a real RHI shader platform is active (non-NullRHI), confirm non-fallback compiled resource.
+		if (GMaxRHIShaderPlatform < SP_NumPlatforms)
+		{
+			if (const FMaterialResource* MatRes = Mat->GetMaterialResource(GMaxRHIShaderPlatform))
+			{
+				TestFalse(FString::Printf(TEXT("%s is NOT using fallback default material"), Label), MatRes->IsDefaultMaterial());
+			}
+		}
+	};
+	VerifyRainMaterialShaderHygiene(RainStreaksMatPath, TEXT("M_TourRainStreaks"));
+	VerifyRainMaterialShaderHygiene(RainVolumeFallback, TEXT("M_TourRainVolume"));
+
+	// 2b. Procedural FIA GT3 endurance asymmetric IES light profile loads cleanly.
+	UTextureLightProfile* IesProfile = LoadObject<UTextureLightProfile>(
+		nullptr, TEXT("/Game/Rendering/T_IES_GT3_Endurance.T_IES_GT3_Endurance"));
+	TestNotNull(TEXT("Item 446 Q1: T_IES_GT3_Endurance UTextureLightProfile asset loads cleanly"), IesProfile);
 
 	// 3. M_TireWetSpray & M_HeadlightHalo enforce MSM_Unlit & output_translucent_velocity=false.
 	UMaterial* WetSprayMat = LoadObject<UMaterial>(nullptr, TourTireEffects::Constants::WetSprayMaterialPath);

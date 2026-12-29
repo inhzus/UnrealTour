@@ -115,6 +115,9 @@ namespace TourVehicleRegistry
         double RearSightlineLiftCm = 95.0;
         // Authoritative longitudinal distance from actor origin (CG) forward (+X) to front nose/splitter tip (cm).
         double FrontNoseAheadCm = 0.0;
+        // Data-driven per-vehicle headlamp lens center in chassis-local cm (+X forward, +Y right half-track, Z above CG).
+        // Left headlamp uses (X, -Y, Z); right headlamp uses (X, +Y, Z). Replaces legacy hardcoded Z=+52 cm flashlight mount.
+        FVector HeadlightLocalOffsetCm = FVector(228.0, 68.0, 14.0);
         double LengthM = 0., WidthM = 0., HeightM = 0.;
         FVector CollisionExtentCm = FVector::ZeroVector;
         FVector CollisionCenterOffsetCm = FVector::ZeroVector;

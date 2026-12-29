@@ -13,6 +13,7 @@ Run strictly headless:
 """
 
 from pathlib import Path
+import math
 import struct
 import zlib
 import unreal as u
@@ -50,6 +51,16 @@ def create_mpc_tour_weather():
     path = f"{ASSET_DIR}/MPC_TourWeather"
     if assets.does_asset_exist(path):
         mpc = assets.load_asset(path)
+        assert mpc, f"Failed to load {path}"
+        # Preserve existing parameter GUIDs so no track/vehicle material loses its CollectionParameter reference!
+        existing_s = {str(p.get_editor_property("parameter_name")) for p in mpc.get_editor_property("scalar_parameters")}
+        existing_v = {str(p.get_editor_property("parameter_name")) for p in mpc.get_editor_property("vector_parameters")}
+        req_s = {"RainIntensity", "GlobalWetness", "GlobalPuddleLevel", "WeatherTime",
+                 "RainLightActive", "HeadlightBoost", "CameraFovScale", "ShowroomMask"}
+        req_v = {"WindAndCamVel", "CamWorldVel", "SunAndSkyTint"}
+        if req_s.issubset(existing_s) and req_v.issubset(existing_v):
+            u.log(f"Weather assets preserved existing {path} GUIDs ({len(existing_s)} scalars, {len(existing_v)} vectors)")
+            return mpc
     else:
         mpc = tools.create_asset(
             "MPC_TourWeather",
@@ -212,20 +223,34 @@ def create_rain_volume_material(mpc):
     box_size_cm = make_node(mat, "ScalarParameter", -1100, 1100, parameter_name="ToroidalBoxSizeCm", default_value=1400.0)
     fall_speed_cm = make_node(mat, "ScalarParameter", -1100, 1220, parameter_name="FallSpeedCmPerSec", default_value=1100.0)
 
-    # Pure GPU toroidal wrapping in WPO so TV hard cuts have 0-frame rain fill with 0 CPU cost.
+    # Pure GPU toroidal wrapping in WPO (Item 446 fix: split VC_RGB/VC_A & wrap by fall+wind only).
     wpo = make_custom(
         mat,
         -460,
         420,
-        "GPU toroidal rain streak world-position offset",
+        "GPU toroidal rain streak world-position offset (no CamVel*Time jitter)",
         """
 float active = saturate(RainInt) * saturate(Showroom);
 if (active <= 1e-4) return float3(0.0, 0.0, -50000.0);
 float box = max(BoxSize, 200.0);
-float3 relVel = float3(WindCam.x, WindCam.y, -FallSpeed * 0.01) * 100.0 - CamVel.xyz * 100.0;
-float3 shifted = WPos - CamPos + relVel * Time;
+float3 fallWindVel = float3(WindCam.x * 100.0, WindCam.y * 100.0, -FallSpeed);
+float3 shifted = WPos - CamPos + fallWindVel * Time;
 float3 wrapped = frac(shifted / box) * box - 0.5 * box;
-return (CamPos + wrapped) - WPos;
+float3 quadCenter = CamPos + wrapped;
+float3 relVel = fallWindVel - CamVel.xyz * 100.0;
+float relSpeed = max(length(relVel), 100.0);
+float3 streakDir = relVel / relSpeed;
+float3 toCam = CamPos - quadCenter;
+float dist = max(length(toCam), 1.0);
+float3 viewDir = toCam / dist;
+float3 sideAxis = cross(streakDir, viewDir);
+float sideLen = length(sideAxis);
+sideAxis = (sideLen > 1e-4) ? (sideAxis / sideLen) : float3(1.0, 0.0, 0.0);
+float halfW = max(0.32, dist * 0.00046);
+float halfL = 22.0 * clamp(relSpeed / 1180.0, 0.85, 2.2);
+float sx = (UV0.x - 0.5) * 2.0;
+float sy = (UV0.y - 0.5) * 2.0;
+return (quadCenter + sideAxis * (sx * halfW) + streakDir * (sy * halfL)) - WPos;
 """,
         3,
         RainInt=rain_int,
@@ -237,6 +262,7 @@ return (CamPos + wrapped) - WPos;
         WPos=wpos,
         CamPos=campos,
         Time=wx_time,
+        UV0=uv0,
     )
     out_prop(mat, wpo, "WORLD_POSITION_OFFSET")
 
@@ -246,8 +272,8 @@ return (CamPos + wrapped) - WPos;
         -180,
         "Unlit sky-tinted rain streak radiance",
         """
-float3 baseTint = max(SunSky.rgb, float3(0.18, 0.22, 0.28));
-return baseTint * lerp(0.55, 0.92, saturate(RainInt)) * saturate(Showroom);
+float3 baseTint = max(SunSky.rgb, float3(0.32, 0.36, 0.42));
+return baseTint * lerp(1.35, 2.20, saturate(RainInt)) * saturate(Showroom);
 """,
         3,
         SunSky=(sun_sky, ""),
@@ -260,22 +286,22 @@ return baseTint * lerp(0.55, 0.92, saturate(RainInt)) * saturate(Showroom);
         mat,
         -460,
         60,
-        "Soft rain streak alpha with FOV telephoto attenuation and showroom suppression",
+        "Soft rain streak alpha (fixed VC_A pin) with FOV telephoto attenuation and showroom suppression",
         """
 float active = saturate(RainInt) * saturate(Showroom);
 if (active <= 1e-4) return 0.0;
-float uEdge = 1.0 - smoothstep(0.15, 0.50, abs(UV0.x - 0.5));
-float vEdge = smoothstep(0.0, 0.22, UV0.y) * (1.0 - smoothstep(0.78, 1.0, UV0.y));
-float fovAtten = clamp(FovScale, 0.25, 1.0);
-float perStreak = max(VC.a, 0.35);
-return saturate(active * uEdge * vEdge * fovAtten * perStreak * 0.24);
+float uEdge = 1.0 - smoothstep(0.08, 0.50, abs(UV0.x - 0.5));
+float vEdge = smoothstep(0.0, 0.20, UV0.y) * (1.0 - smoothstep(0.78, 1.0, UV0.y));
+float fovAtten = clamp(FovScale, 0.35, 1.0);
+float perStreak = max(VC_A, 0.35);
+return saturate(active * uEdge * vEdge * fovAtten * perStreak * 0.22);
 """,
         1,
         RainInt=rain_int,
         Showroom=showroom,
         UV0=uv0,
         FovScale=fov_scale,
-        VC=(vc, ""),
+        VC_A=(vc, "A"),
     )
     out_prop(mat, opacity, "OPACITY")
 
@@ -307,14 +333,20 @@ def create_tire_wet_spray_material(mpc):
         mat,
         -520,
         -320,
-        "Live MPC sky-tinted wet tire spray mist",
+        "Live MPC sky-tinted wet tire spray mist + warm crimson taillight/rain-light backscatter",
         """
 float2 p = (UV0 - 0.5) * 2.0;
 float wisp = sin(p.x * 4.2 + UV1.x * 8.9) * cos(p.y * 4.0 - UV1.x * 5.7);
-float bright = max(CamVel.a, 0.35);
-float3 skyIrrad = max(SunSky.rgb, float3(0.16, 0.20, 0.26));
-float selfOcc = lerp(0.82, 1.06, saturate(0.5 - p.y * 0.32 + wisp * 0.16));
-return Col * skyIrrad * bright * selfOcc * saturate(Showroom);
+float bright = max(CamVel.a, 0.42);
+float3 skyIrrad = max(SunSky.rgb, float3(0.22, 0.26, 0.32));
+float selfOcc = lerp(0.82, 1.08, saturate(0.5 - p.y * 0.32 + wisp * 0.16));
+// Neutral sky-lit water mist component (clamped <= 0.72 so cool sky drives albedo).
+float3 baseMist = min(Col, float3(0.72, 0.72, 0.72)) * skyIrrad * bright * selfOcc;
+// Self-emissive crimson taillight/FIA rain-light backscatter injected via HDR vertex color R > 0.72.
+float redExcess = max(Col.r - 0.72, 0.0);
+float ageFade = 1.0 - smoothstep(0.18, 0.82, saturate(UV1.y));
+float3 redBackscatter = float3(1.0, 0.025, 0.015) * redExcess * ageFade * (0.95 + 0.20 * wisp) * 1.45;
+return (baseMist + redBackscatter) * saturate(Showroom);
 """,
         3,
         Col=(vc, ""),
@@ -370,7 +402,7 @@ return min(0.26, saturate(Alpha * softMist * saturate(Showroom)));
 
 
 def create_rain_lens_pp_material(mpc):
-    """Lightweight post-process rain lens droplet material (0 cost when BlendWeight == 0)."""
+    """Item 446 Option A refractive edge-droplet post-process material (central ~65% crystal clear, 0 cost when dry)."""
     mat = load_or_create_material("M_PP_RainLens")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_POST_PROCESS)
     if hasattr(u, "BlendableLocation"):
@@ -379,46 +411,95 @@ def create_rain_lens_pp_material(mpc):
                 mat.set_editor_property("blendable_location", getattr(u.BlendableLocation, candidate))
                 break
 
-    scene_tex = make_node(
-        mat,
-        "SceneTexture",
-        -1120,
-        -260,
-        scene_texture_id=u.SceneTextureId.PPI_POST_PROCESS_INPUT0,
-    )
-    uv = make_node(mat, "TextureCoordinate", -1120, -40, coordinate_index=0)
-    rain_int = mpc_param(mat, mpc, "RainIntensity", -1120, 120)
-    wx_time = mpc_param(mat, mpc, "WeatherTime", -1120, 240)
-    showroom = mpc_param(mat, mpc, "ShowroomMask", -1120, 360)
-    wind_cam = mpc_param(mat, mpc, "WindAndCamVel", -1120, 480)
-    lens_weight = make_node(mat, "ScalarParameter", -1120, 620, parameter_name="LensWeight", default_value=0.0)
-    clear_radius = make_node(mat, "ScalarParameter", -1120, 740, parameter_name="CenterClearRadius", default_value=0.55)
-    draft_spray = make_node(mat, "ScalarParameter", -1120, 860, parameter_name="DraftSprayExposure", default_value=0.0)
+    spos = make_node(mat, "ScreenPosition", -1360, -280)
+    rain_int = mpc_param(mat, mpc, "RainIntensity", -1360, 40)
+    wx_time = mpc_param(mat, mpc, "WeatherTime", -1360, 160)
+    showroom = mpc_param(mat, mpc, "ShowroomMask", -1360, 280)
+    wind_cam = mpc_param(mat, mpc, "WindAndCamVel", -1360, 400)
+    lens_weight = make_node(mat, "ScalarParameter", -1360, 520, parameter_name="LensWeight", default_value=0.0)
+    clear_radius = make_node(mat, "ScalarParameter", -1360, 640, parameter_name="CenterClearRadius", default_value=0.65)
+    draft_spray = make_node(mat, "ScalarParameter", -1360, 760, parameter_name="DraftSprayExposure", default_value=0.0)
 
-    pp_emissive = make_custom(
+    # Compute 2-layer procedural refractive droplet normals, edge highlights, and speed-driven streaks.
+    # Returns float4(refractOffsetU, refractOffsetV, dropMask, specAndRim) so SceneTexture samples refracted pixels!
+    drop_field = make_custom(
         mat,
-        -420,
-        -120,
-        "Subtle edge-only camera rain lens mist keeping center 55% crystal clear",
+        -900,
+        80,
+        "2-layer procedural refractive camera-lens droplets & speed-driven streaks (edge-only)",
         """
-float eff = saturate((RainInt + DraftSpray * 0.65) * LensWeight * Showroom);
-if (eff <= 1e-4) return SceneCol.rgb;
+float eff = saturate((RainInt + DraftSpray * 0.75) * LensWeight * Showroom);
+if (eff <= 1e-4) return float4(0.0, 0.0, 0.0, 0.0);
+
 float2 c = (UV - 0.5) * 2.0;
-float r = length(c);
-float edgeMask = smoothstep(clamp(ClearRad, 0.35, 0.85), 1.05, r);
+// Slightly wider horizontal aspect for 16:9 widescreen so corner & side beads frame the driving view cleanly.
+float r = length(c * float2(0.95, 1.05));
+float edgeMask = smoothstep(clamp(ClearRad, 0.42, 0.85), 1.06, r);
+if (edgeMask <= 1e-4) return float4(0.0, 0.0, 0.0, 0.0);
+
 float speedNorm = saturate(WindCam.a / 55.0);
-float2 cellUv = UV * float2(18.0, 10.0) + float2(0.0, -Time * (0.25 + 0.55 * speedNorm));
-float2 gv = frac(cellUv) - 0.5;
-float2 id = floor(cellUv);
-float h = frac(sin(dot(id, float2(127.1, 311.7))) * 43758.5453);
-float drop = (1.0 - smoothstep(0.08, 0.24, length(gv - (h - 0.5) * 0.35))) * step(0.62, h);
-float veil = eff * edgeMask * (0.045 + 0.095 * drop);
-float3 coolMist = float3(0.58, 0.64, 0.72);
-return lerp(SceneCol.rgb, max(SceneCol.rgb, coolMist * 0.42), veil);
+float2 outOff = float2(0.0, 0.0);
+float dropMask = 0.0;
+float highlight = 0.0;
+float rimDark = 0.0;
+
+// Layer 1: Fine realistic beaded droplets on outer camera lens edge with subtle gravity/airflow trails.
+{
+    float2 grid = float2(18.0, 10.5);
+    float2 uv1 = UV * grid;
+    float colId = floor(uv1.x);
+    float colHash = frac(sin(colId * 127.1 + 31.7) * 43758.5453);
+    float slideRate = (0.14 + 0.32 * speedNorm) * (0.75 + 0.5 * colHash);
+    uv1.y -= Time * slideRate + colHash * 9.0;
+    float2 id = floor(uv1);
+    float2 gv = frac(uv1) - 0.5;
+    float h1 = frac(sin(dot(id, float2(127.1, 311.7))) * 43758.5453);
+    float h2 = frac(sin(dot(id, float2(269.5, 183.3))) * 43758.5453);
+    float activeCell = step(0.56, h1);
+    float wobbleX = sin(uv1.y * 2.4 + h2 * 6.283) * 0.12;
+    float2 dropPos = float2((h1 - 0.5) * 0.48 + wobbleX, (h2 - 0.5) * 0.34);
+    float2 d = gv - dropPos;
+    d.y *= lerp(0.86, 0.58, speedNorm);
+    float rad = lerp(0.10, 0.17, h2);
+    float dist = length(d);
+    float m = (1.0 - smoothstep(rad * 0.60, rad, dist)) * activeCell;
+    float trail = (1.0 - smoothstep(0.0, rad * 0.38, abs(d.x)))
+                * smoothstep(0.0, -0.42, d.y) * (1.0 - smoothstep(-0.42, -0.02, d.y)) * activeCell * 0.28;
+    float2 normal2 = (dist > 1e-4) ? (d / rad) : float2(0.0, 0.0);
+    outOff += normal2 * (m * 0.012 + trail * 0.003);
+    dropMask = max(dropMask, saturate(m + trail));
+    float topSpec = exp(-dot(normal2 - float2(-0.18, -0.42), normal2 - float2(-0.18, -0.42)) * 12.0) * m;
+    float botCaustic = exp(-dot(normal2 - float2(0.10, 0.52), normal2 - float2(0.10, 0.52)) * 14.0) * m * 0.55;
+    highlight += (topSpec + botCaustic) * 0.72;
+    rimDark += smoothstep(rad * 0.68, rad * 0.95, dist) * (1.0 - smoothstep(rad * 0.95, rad * 1.10, dist)) * activeCell * 0.22;
+}
+
+// Layer 2: Micro spray droplets pushed radially outward by high-speed airflow.
+{
+    float2 grid2 = float2(34.0, 19.0);
+    float2 radialDir = normalize(c + float2(1e-4, 1e-4));
+    float2 uv2 = UV * grid2 - radialDir * (Time * (0.45 + 1.45 * speedNorm));
+    float2 id2 = floor(uv2);
+    float2 gv2 = frac(uv2) - 0.5;
+    float h3 = frac(sin(dot(id2, float2(41.3, 289.1))) * 43758.5453);
+    float h4 = frac(sin(dot(id2, float2(193.7, 97.5))) * 43758.5453);
+    float active2 = step(0.62, h3);
+    float2 d2 = gv2 - (float2(h3, h4) - 0.5) * 0.46;
+    float rad2 = lerp(0.08, 0.14, h4);
+    float dist2 = length(d2);
+    float m2 = (1.0 - smoothstep(rad2 * 0.55, rad2, dist2)) * active2;
+    float2 n2 = (dist2 > 1e-4) ? (d2 / rad2) : float2(0.0, 0.0);
+    outOff += n2 * (m2 * 0.008);
+    dropMask = max(dropMask, m2 * 0.75);
+    highlight += exp(-dot(n2 - float2(-0.15, -0.40), n2 - float2(-0.15, -0.40)) * 12.0) * m2 * 0.50;
+    rimDark += smoothstep(rad2 * 0.68, rad2 * 0.95, dist2) * (1.0 - smoothstep(rad2 * 0.95, rad2 * 1.10, dist2)) * active2 * 0.16;
+}
+
+float scale = eff * edgeMask;
+return float4(outOff.x * scale, outOff.y * scale, saturate(dropMask * scale), clamp((highlight - rimDark * 0.35) * scale, -0.18, 0.72));
 """,
-        3,
-        SceneCol=(scene_tex, "Color"),
-        UV=uv,
+        4,
+        UV=(spos, ""),
         RainInt=rain_int,
         Time=wx_time,
         Showroom=showroom,
@@ -427,6 +508,48 @@ return lerp(SceneCol.rgb, max(SceneCol.rgb, coolMist * 0.42), veil);
         ClearRad=clear_radius,
         DraftSpray=draft_spray,
     )
+
+    refract_uv = make_custom(
+        mat,
+        -620,
+        -180,
+        "Refracted ViewportUV clamped safely within [0.001, 0.999]",
+        "return clamp(UV - DropData.xy, float2(0.001, 0.001), float2(0.999, 0.999));",
+        2,
+        UV=(spos, ""),
+        DropData=drop_field,
+    )
+
+    scene_tex = make_node(
+        mat,
+        "SceneTexture",
+        -420,
+        -260,
+        scene_texture_id=u.SceneTextureId.PPI_POST_PROCESS_INPUT0,
+    )
+    wire(refract_uv, scene_tex, "UVs")
+
+    pp_emissive = make_custom(
+        mat,
+        -140,
+        -120,
+        "Composite refracted droplets with crisp specular glint and subtle wet rim",
+        """
+float3 col = SceneCol.rgb;
+float m = saturate(DropData.z);
+float specRim = DropData.w;
+// Subtle optical brightening on droplet top highlight & slight dark rim refraction contrast (NO grey veil!).
+float3 skyGlint = float3(0.76, 0.83, 0.92);
+col *= (1.0 + clamp(specRim, -0.22, 0.0) * 0.65);
+col += skyGlint * max(specRim, 0.0) * 0.42;
+// Very gentle coolness inside droplet body from sky Fresnel reflection
+col = lerp(col, col * float3(0.96, 0.99, 1.03) + skyGlint * 0.035, m * 0.45);
+return max(col, 0.0);
+""",
+        3,
+        SceneCol=(scene_tex, "Color"),
+        DropData=drop_field,
+    )
     out_prop(mat, pp_emissive, "EMISSIVE_COLOR")
 
     assert assets.save_loaded_asset(mat, False), "Failed saving M_PP_RainLens"
@@ -434,10 +557,115 @@ return lerp(SceneCol.rgb, max(SceneCol.rgb, coolMist * 0.42), veil);
     return mat
 
 
+def write_gt3_endurance_ies(path: Path) -> None:
+    """Write a physically accurate IESNA LM-63-2002 asymmetric FIA GT3 endurance LED headlight profile.
+
+    Coordinate convention verified directly against UE 5.9 SpotLightSceneProxy.cpp & IESLightProfilesCommon.ush:
+      - theta = 0 deg points straight ahead along SpotLight local +X; theta = 90 deg is perpendicular to +X.
+      - phi = 0..360 deg wraps around +X where alpha = (phi/360 - 0.5) * 2*pi = atan2(rz, ry):
+          phi = 90 deg  -> -Z (down onto asphalt road)
+          phi = 180 deg -> +Y (right side / apex)
+          phi = 270 deg -> +Z (up above horizon -> sharp ECE R112 horizontal cutoff!)
+          phi = 0/360   -> -Y (left side)
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Vertical angles theta (0..90 deg, high density inside 0..48 deg SpotLight cone)
+    thetas = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 18, 22, 26, 30, 35, 40, 46, 54, 65, 78, 90]
+    # Horizontal angles phi (0..360 deg every 10 deg -> smooth crisp horizontal cutoff)
+    phis = list(range(0, 361, 10))
+
+    def smoothstep(edge0: float, edge1: float, x: float) -> float:
+        t = max(0.0, min(1.0, (x - edge0) / max(edge1 - edge0, 1e-6)))
+        return t * t * (3.0 - 2.0 * t)
+
+    def candela(theta_deg: float, phi_deg: float) -> float:
+        if theta_deg >= 52.0:
+            return 0.0
+        th = math.radians(theta_deg)
+        alpha = (phi_deg / 360.0 - 0.5) * (2.0 * math.pi)
+        rx = math.cos(th)
+        ry = math.sin(th) * math.cos(alpha)  # +right, -left
+        rz = math.sin(th) * math.sin(alpha)  # +up, -down
+        elev = math.degrees(math.atan2(rz, max(rx, 1e-5)))
+        azim = math.degrees(math.atan2(ry, max(rx, 1e-5)))
+
+        # Asymmetric ECE R112 / FIA GT3 endurance cutoff:
+        #   Left/center stays cleanly below -1.0 deg to prevent blinding/blowing out leading cars;
+        #   Right shoulder rises gently by up to +1.8 deg to illuminate apex kerbs and marshals.
+        cutoff_elev = -1.0 + max(0.0, min(1.8, azim * 0.12))
+        above_cutoff = smoothstep(cutoff_elev - 0.8, cutoff_elev + 1.4, elev)
+        cutoff_atten = 1.0 - 0.93 * above_cutoff  # sharp 93% cutoff above horizon
+
+        # Long-throw central beam hotspot (-5.5..-0.5 deg elev, -16..+20 deg azim)
+        hot_az = math.exp(-((azim - 1.5) / 16.0) ** 2)
+        hot_el = math.exp(-((elev + 2.6) / 4.2) ** 2)
+        hotspot = 1.00 * hot_az * hot_el
+
+        # Wide lateral cornering spread (+/-38 deg azim, -14..0 deg elev)
+        wide_az = math.exp(-(azim / 34.0) ** 2)
+        wide_el = math.exp(-((elev + 6.5) / 8.5) ** 2)
+        wide_beam = 0.52 * wide_az * wide_el
+
+        # Controlled foreground road fill (-24..-6 deg elev, soft 0.24x so near asphalt never burns white!)
+        near_az = math.exp(-(azim / 38.0) ** 2)
+        near_el = math.exp(-((elev + 15.0) / 10.0) ** 2)
+        foreground = 0.24 * near_az * near_el
+
+        # Outer radial cone taper matching SpotLight OuterConeAngle=48 deg
+        outer_fade = 1.0 - smoothstep(38.0, 50.0, theta_deg)
+        val = (hotspot + wide_beam + foreground) * cutoff_atten * outer_fade
+        return max(0.0, val * 1000.0)
+
+    lines = [
+        "IESNA:LM-63-2002",
+        "[TEST] UNREALTOUR_GT3_ENDURANCE_LED",
+        "[MANUFAC] UnrealTour Optical Lab",
+        "[LUMCAT] FIA-GT3-R112-ASYM",
+        "TILT=NONE",
+        f"1 1000.0 1.0 {len(thetas)} {len(phis)} 1 2 0.14 0.08 0.08",
+        "1.0 1.0 45.0",
+        " ".join(f"{t:.1f}" for t in thetas),
+        " ".join(f"{p:.1f}" for p in phis),
+    ]
+    for p in phis:
+        vals = [f"{candela(t, p):.1f}" for t in thetas]
+        lines.append(" ".join(vals))
+
+    path.write_text("\n".join(lines) + "\n", encoding="ascii")
+
+
+def create_gt3_headlight_ies_profile():
+    """Import procedural asymmetric FIA GT3 endurance LED IES profile as UTextureLightProfile."""
+    ies_path = TEMP_DIR / "T_IES_GT3_Endurance.ies"
+    write_gt3_endurance_ies(ies_path)
+
+    task = u.AssetImportTask()
+    task.filename = str(ies_path.resolve())
+    task.destination_path = ASSET_DIR
+    task.destination_name = "T_IES_GT3_Endurance"
+    task.replace_existing = True
+    task.automated = True
+    task.save = True
+    tools.import_asset_tasks([task])
+
+    asset_path = f"{ASSET_DIR}/T_IES_GT3_Endurance"
+    ies_tex = assets.load_asset(asset_path)
+    assert ies_tex, f"Failed importing IES light profile {asset_path}"
+    assert assets.save_loaded_asset(ies_tex, False), f"Failed saving {asset_path}"
+    u.log(f"Weather assets saved {asset_path} (TextureLightProfile)")
+
+    try:
+        ies_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return ies_tex
+
+
 def main() -> None:
     ensure_dir(ASSET_DIR)
     mpc = create_mpc_tour_weather()
     create_default_wetness_texture()
+    create_gt3_headlight_ies_profile()
     create_rain_volume_material(mpc)
     create_tire_wet_spray_material(mpc)
     create_rain_lens_pp_material(mpc)

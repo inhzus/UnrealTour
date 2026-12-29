@@ -21,13 +21,15 @@ namespace TourWeather
 {
 	namespace Constants
 	{
-		// 1-DC GPU Toroidal Rain Volume geometry & shader parameters:
-		inline constexpr int32 NearBoxRainStreaks     = 1200;    // Near toroidal shell quads (14 m cube)
-		inline constexpr int32 MidBoxRainStreaks      = 1200;    // Mid toroidal shell quads (36 m cube)
-		inline constexpr int32 TotalRainStreaks       = NearBoxRainStreaks + MidBoxRainStreaks; // 2,400 quads = 1 DC
-		inline constexpr float NearBoxSizeCm          = 1400.0f; // cm (14 m)
-		inline constexpr float MidBoxSizeCm           = 3600.0f; // cm (36 m)
-		inline constexpr float RainFallSpeedCmS       = 1150.0f; // cm/s (~11.5 m/s raindrop terminal velocity)
+		// Item 446 Option A: 1-DC 3-Shell GPU Toroidal Rain Curtain geometry & shader parameters:
+		inline constexpr int32 NearBoxRainStreaks     = 2000;    // Near toroidal shell quads (11 m cube)
+		inline constexpr int32 MidBoxRainStreaks      = 1800;    // Mid toroidal shell quads (24 m cube)
+		inline constexpr int32 FarBoxRainStreaks      = 1000;    // Far toroidal shell quads (48 m storm curtain)
+		inline constexpr int32 TotalRainStreaks       = NearBoxRainStreaks + MidBoxRainStreaks + FarBoxRainStreaks; // 4,800 quads = 1 DC
+		inline constexpr float NearBoxSizeCm          = 1100.0f; // cm (11 m)
+		inline constexpr float MidBoxSizeCm           = 2400.0f; // cm (24 m)
+		inline constexpr float FarBoxSizeCm           = 4800.0f; // cm (48 m)
+		inline constexpr float RainFallSpeedCmS       = 1180.0f; // cm/s (~11.8 m/s heavy-raindrop terminal velocity)
 
 		// Throttled static SkyLight recapture gate during dynamic weather (NEVER RealTimeCapture):
 		inline constexpr float SkyRecaptureMinCloudDelta = 0.12f; // |delta CloudCoverage| threshold
@@ -315,10 +317,15 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	bool bVisualProofChecked = false;
 	bool bVisualProofActive = false;
+	bool bVisualProofPair = false;
+	double VisualProofStationM = -1.0;
 	FString VisualProofOutDir;
 	FString VisualProofScenario;
 	int32 VisualProofFrames = 0;
 	bool bVisualProofShotTaken = false;
+	bool bVisualProofSecondShotTaken = false;
+	double VisualProofFpsStartS = 0.0;
+	int32 VisualProofFpsFrames = 0;
 	void TickVisualProofCapture(UWorld* World, ATourDriver* PrimaryDriver, ATourTrack* Track,
 		const TArray<ATourDriver*, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>>& Drivers);
 #endif

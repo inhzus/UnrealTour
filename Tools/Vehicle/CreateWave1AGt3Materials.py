@@ -468,19 +468,20 @@ if (UseDual < 0.5)
 }
 float brakeFrac = saturate((EmStrength - IdleRef) / max(PeakRef - IdleRef, 0.01));
 // R = rear DRL blade/bar, G = brake clusters, B = center FIA rain light
-float drlInt = lerp(IdleRef, PeakRef * 0.82, brakeFrac);
-float brakeInt = lerp(0.0, PeakRef, brakeFrac);
+float rainBoost = lerp(1.0, 1.48, saturate(RainActive * outdoor));
+float drlInt = lerp(IdleRef * rainBoost, PeakRef * 0.86 * rainBoost, brakeFrac);
+float brakeInt = lerp(0.0, PeakRef * lerp(1.0, 1.35, saturate(RainActive * outdoor)), brakeFrac);
 float rainInt = lerp(RainIdle, RainPeak, brakeFrac);
 // FIA 4 Hz (250 ms) staggered soft-edge crimson strobe when wet/raining outdoors
 if (RainActive * outdoor > 0.5)
 {
     float cyc = frac((WxTime + PhaseOff) * 4.0);
     float pulse = smoothstep(0.0, 0.08, cyc) * (1.0 - smoothstep(0.46, 0.56, cyc));
-    rainInt = max(rainInt, lerp(0.25, 4.80, pulse));
+    rainInt = max(rainInt, lerp(0.30, 3.10, pulse));
 }
 float totalInt = max(EmisTex.r * drlInt, max(EmisTex.g * brakeInt, EmisTex.b * rainInt));
-// ACES-safe deep crimson (linear): neutralizes AP1 red-to-orange skew under Sun=11.4 / +0.32 EV
-float3 crimson = float3(1.0, 0.002, 0.016);
+// ACES-countered deep FIA crimson: subtle B=0.032 neutralizes AP1 red-to-orange curve for vivid ruby bloom.
+float3 crimson = float3(1.0, 0.0, 0.032);
 return crimson * totalInt;
 """,
     )
@@ -614,4 +615,5 @@ def main():
     u.log("[CreateWave1AGt3Materials] Wave 1A GT3 material build complete.")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -46,9 +46,9 @@ namespace
         // Swept-segment tire water evacuation & dynamic dry-line carving:
         inline constexpr double MinActiveWheelSpeedMps = 0.5;           // m/s, ignore stationary wheels
         inline constexpr double MinActiveWheelLoadN = 100.0;            // N, ignore airborne/unloaded wheels
-        inline constexpr float TireTotalEvacFraction = 0.32f;           // dimensionless, nominal contact-patch water evacuation
-        inline constexpr float TireSprayLossFraction = 0.12f;           // dimensionless, permanent airborne spray loss
-        inline constexpr float TireLateralPushFraction = 0.20f;         // dimensionless, lateral splash push to flanking bins
+        inline constexpr float TireTotalEvacFraction = 0.44f;           // dimensionless, Item 446 enhanced contact-patch water evacuation
+        inline constexpr float TireSprayLossFraction = 0.16f;           // dimensionless, permanent airborne spray loss
+        inline constexpr float TireLateralPushFraction = 0.28f;         // dimensionless, lateral splash push to flanking bins
         inline constexpr float SprayLossRatio = TireSprayLossFraction / TireTotalEvacFraction;
         inline constexpr float LateralPushRatio = TireLateralPushFraction / TireTotalEvacFraction;
         inline constexpr double TeleportStationJumpM = 45.0;            // m, jump threshold disabling swept interpolation
@@ -81,10 +81,10 @@ namespace
         inline constexpr float MinKernelWeightCutoff = 0.08f;           // dimensionless, tail cutoff for Gaussian kernel
         inline constexpr float MaxEvacFracPerSubstep = 0.62f;           // dimensionless, single-substep depletion cap
         inline constexpr float HalfSplitFactor = 0.5f;                  // dimensionless, symmetric left/right splash split
-        inline constexpr float ThinFilmGateDepthMm = 1.4f;              // mm, standing-water depth suppressing capillary drying
-        inline constexpr float ThinFilmGateMaxSuppress = 0.85f;         // dimensionless, max drying suppression under water
-        inline constexpr float TireCapillaryDryRate = 0.095f;           // 1/pass, warm-tire capillary film drying rate
-        inline constexpr float TireDryLineCarveRate = 0.14f;            // 1/pass, racing-groove clearance carving rate
+        inline constexpr float ThinFilmGateDepthMm = 2.6f;              // mm, allows visible transient tire water-wake on wet straights & shallow puddles
+        inline constexpr float ThinFilmGateMaxSuppress = 0.72f;         // dimensionless, max drying suppression under deep standing water
+        inline constexpr float TireCapillaryDryRate = 0.15f;            // 1/pass, warm-tire capillary film drying rate
+        inline constexpr float TireDryLineCarveRate = 0.26f;            // 1/pass, racing-groove & transient water-wake carving rate
 
         // Penman-Dalton evaporation model (open unshaded asphalt):
         inline constexpr float MinVpd = 0.08f;                          // dimensionless, vapor-pressure deficit floor
@@ -856,6 +856,80 @@ void FTourTrackWetnessSim::SeedUniformWetness(
         SumWet += double(LocalWet);
         SumDepth += double(LocalDepth);
         PeakDepth = FMath::Max(PeakDepth, LocalDepth);
+    }
+
+    MeanSurfaceWetness = static_cast<float>(SumWet / double(GridTexelCount));
+    MeanWaterDepthMm = static_cast<float>(SumDepth / double(GridTexelCount));
+    PeakWaterDepthMm = PeakDepth;
+    bHasAnyMoisture = (PeakDepth > MoistureActiveThreshold || MeanSurfaceWetness > MoistureActiveThreshold);
+    CurrentEnv = Env;
+    if (bHasAnyMoisture)
+    {
+        CurrentEnv.bWetActive = 1;
+    }
+    PublishSnapshot(CurrentEnv, /*bUploadTexture=*/CurrentEnv.bWetActive != 0);
+}
+
+void FTourTrackWetnessSim::SeedRealisticRainWetness(
+    float SurfaceWetness01,
+    float BaseWaterDepthMm,
+    float BasinFillFrac,
+    float OrganicPatchAmpMm,
+    const FWeatherEnvState& Env)
+{
+    using namespace WetnessSimConstants;
+    if (!bInitialized)
+    {
+        return;
+    }
+    const float ClampedWet = FMath::Clamp(SurfaceWetness01, 0.0f, 1.0f);
+    const float ClampedBase = FMath::Clamp(BaseWaterDepthMm, 0.0f, MaxWaterDepthMm);
+    const float ClampedBasin = FMath::Clamp(BasinFillFrac, 0.0f, 1.2f);
+    const float ClampedPatch = FMath::Clamp(OrganicPatchAmpMm, 0.0f, 2.5f);
+
+    const double BinLenM = TrackLengthM / double(NumStations);
+    double SumWet = 0.0;
+    double SumDepth = 0.0;
+    float PeakDepth = 0.0f;
+
+    for (int32 S = 0; S < NumStations; ++S)
+    {
+        const double StM = (double(S) + 0.5) * BinLenM;
+        const int32 RowOffset = S * NumLateral;
+        for (int32 L = 0; L < NumLateral; ++L)
+        {
+            const int32 Idx = RowOffset + L;
+            const float Exp = StaticRainExp[Idx];
+            if (Exp <= 1.e-4f)
+            {
+                MicroWetness[Idx] = 0.0f;
+                WaterDepthMm[Idx] = 0.0f;
+                DryLineClear[Idx] = 0.0f;
+                continue;
+            }
+
+            const float LatNorm = static_cast<float>(L) / static_cast<float>(NumLateral - 1);
+            const float EdgeBias = FMath::Abs(LatNorm * 2.0f - 1.0f); // 0 center crown -> 1 kerb/gutter edges
+            // Multi-frequency organic micro-depression field so straights & kerbs have natural scattered
+            // puddle lenses rather than uniform flat grey asphalt + sudden lakes.
+            const float Wave1 = static_cast<float>(FMath::Sin(StM * 0.041 + double(LatNorm) * 7.85)
+                * FMath::Cos(StM * 0.097 - double(LatNorm) * 5.20 + 0.8));
+            const float Wave2 = static_cast<float>(FMath::Sin(StM * 0.183 - double(LatNorm) * 11.3 + 2.1)
+                * FMath::Cos(StM * 0.129 + double(LatNorm) * 8.7));
+            const float Organic01 = FMath::Clamp(0.45f + 0.40f * Wave1 + 0.25f * Wave2 + 0.22f * EdgeBias * EdgeBias, 0.0f, 1.35f);
+            // Smooth basin contribution + organic shallow/medium puddle lenses across the entire circuit.
+            const float BasinContrib = StaticBasinMm[Idx] * ClampedBasin;
+            const float PatchContrib = ClampedPatch * FMath::Pow(FMath::Clamp(Organic01, 0.0f, 1.0f), 1.45f);
+            const float LocalDepth = FMath::Clamp((ClampedBase + BasinContrib + PatchContrib) * Exp, 0.0f, MaxWaterDepthMm);
+            const float LocalWet = FMath::Clamp(ClampedWet * (0.90f + 0.10f * FMath::Min(1.0f, Organic01)) * Exp, 0.0f, 1.0f);
+
+            MicroWetness[Idx] = LocalWet;
+            WaterDepthMm[Idx] = LocalDepth;
+            DryLineClear[Idx] = 0.0f;
+            SumWet += double(LocalWet);
+            SumDepth += double(LocalDepth);
+            PeakDepth = FMath::Max(PeakDepth, LocalDepth);
+        }
     }
 
     MeanSurfaceWetness = static_cast<float>(SumWet / double(GridTexelCount));

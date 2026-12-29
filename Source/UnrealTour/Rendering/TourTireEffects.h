@@ -332,7 +332,7 @@ public:
 	void StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
-		bool bRainLightTint, float DeltaSeconds);
+		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
 
 	void StepSimulationAndCommit(UProceduralMeshComponent* Mesh, const FVector& CameraPosCm,
 		const FRotator& CameraRot, float DeltaSeconds, bool bVisible);
@@ -433,7 +433,7 @@ public:
 	void StepCarWetSpray(uint32 CarId, const TourSlip::FWheelSlipVfxAudioState (&Wheels)[4],
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
-		bool bRainLightTint, float DeltaSeconds);
+		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds);
 
 	// Inspection & verification helpers.

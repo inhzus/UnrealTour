@@ -3086,18 +3086,18 @@ bool FTourDisplayV3RainWeatherHudTest::RunTest(const FString&)
         RainWx.bValid = true;
 
         const FTourHudRect StripSlate = ComputeWeatherStripRect(true, RainWx, false, false, false);
-        TestTrue(TEXT("WeatherStrip design rect exact [1528..1888, 368..400] (360x32)"),
+        TestTrue(TEXT("WeatherStrip design rect exact [1528..1888, 368..396] (360x28)"),
             StripSlate.bVisible
             && FMath::IsNearlyEqual(StripSlate.X / DesignToSlate, 1528.f, 1.e-3f)
             && FMath::IsNearlyEqual(StripSlate.Y / DesignToSlate, 368.f, 1.e-3f)
             && FMath::IsNearlyEqual(StripSlate.W / DesignToSlate, 360.f, 1.e-3f)
-            && FMath::IsNearlyEqual(StripSlate.H / DesignToSlate, 32.f, 1.e-3f));
+            && FMath::IsNearlyEqual(StripSlate.H / DesignToSlate, 28.f, 1.e-3f));
 
         const FWeatherStripView V = EvaluateWeatherStripView(RainWx);
         TestTrue(TEXT("WeatherStrip 3 segments strictly inside strip & pairwise disjoint"),
-            V.LeftSegRectDesign.Inside(1528.f, 368.f, 360.f, 32.f)
-            && V.CenterSegRectDesign.Inside(1528.f, 368.f, 360.f, 32.f)
-            && V.RightSegRectDesign.Inside(1528.f, 368.f, 360.f, 32.f)
+            V.LeftSegRectDesign.Inside(1528.f, 368.f, 360.f, 28.f)
+            && V.CenterSegRectDesign.Inside(1528.f, 368.f, 360.f, 28.f)
+            && V.RightSegRectDesign.Inside(1528.f, 368.f, 360.f, 28.f)
             && !V.LeftSegRectDesign.Intersects(V.CenterSegRectDesign)
             && !V.LeftSegRectDesign.Intersects(V.RightSegRectDesign)
             && !V.CenterSegRectDesign.Intersects(V.RightSegRectDesign));
@@ -3115,10 +3115,10 @@ bool FTourDisplayV3RainWeatherHudTest::RunTest(const FString&)
 
         const TourPhysicsDebug::FPanelRect PhysCompact = TourPhysicsDebug::ComputePanelRect(
             SafeFrameW, SafeFrameH, true, true, false, false, false);
-        TestTrue(TEXT("TourPhysicsDebug CompactDesignY == 412 (exact 12 px clear below WeatherStrip Y=400)"),
+        TestTrue(TEXT("TourPhysicsDebug CompactDesignY == 412 (exact 16 px clear below 28 px Option A footer Y=396)"),
             PhysCompact.bVisible
             && FMath::IsNearlyEqual(TourPhysicsDebug::CompactDesignY, 412.f, 1.e-3f)
-            && FMath::IsNearlyEqual(PhysCompact.Y / DesignToSlate - (WeatherHud::StripDesignY + WeatherHud::StripDesignH), 12.f, 1.e-3f));
+            && FMath::IsNearlyEqual(PhysCompact.Y / DesignToSlate - (WeatherHud::StripDesignY + WeatherHud::StripDesignH), 16.f, 1.e-3f));
         TestTrue(TEXT("TourPhysicsDebug Compact bottom == 884 (exact 20 px clear above Option A Radar MicroDock & Strip Y=904)"),
             FMath::IsNearlyEqual((PhysCompact.Y + PhysCompact.H) / DesignToSlate, 884.f, 1.e-3f)
             && ((PhysCompact.Y + PhysCompact.H) / DesignToSlate) <= StripDesignY - 20.f + 1.e-3f);
@@ -3721,23 +3721,44 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
     {
         TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
 
-        // Calm (< 0.25 m/s): stable CALM, no jittering arrow, 0 CJK.
+        // 16-point compass cardinal direction verification (+X=East, -Y=North).
+        TestEqual(TEXT("Cardinal (0,-1) -> N"),       FString(WindVectorToCardinal16(FVector2D( 0.0, -1.0))),  FString(TEXT("N")));
+        TestEqual(TEXT("Cardinal (3.35,-1.93) -> ENE"), FString(WindVectorToCardinal16(FVector2D(3.35, -1.93))), FString(TEXT("ENE")));
+        TestEqual(TEXT("Cardinal (1,0) -> E"),        FString(WindVectorToCardinal16(FVector2D( 1.0,  0.0))),  FString(TEXT("E")));
+        TestEqual(TEXT("Cardinal (1,1) -> SE"),       FString(WindVectorToCardinal16(FVector2D( 1.0,  1.0))),  FString(TEXT("SE")));
+        TestEqual(TEXT("Cardinal (0,1) -> S"),        FString(WindVectorToCardinal16(FVector2D( 0.0,  1.0))),  FString(TEXT("S")));
+        TestEqual(TEXT("Cardinal (-1,1) -> SW"),      FString(WindVectorToCardinal16(FVector2D(-1.0,  1.0))),  FString(TEXT("SW")));
+        TestEqual(TEXT("Cardinal (-1,0) -> W"),       FString(WindVectorToCardinal16(FVector2D(-1.0,  0.0))),  FString(TEXT("W")));
+        TestEqual(TEXT("Cardinal (-1,-1) -> NW"),     FString(WindVectorToCardinal16(FVector2D(-1.0, -1.0))),  FString(TEXT("NW")));
+        TestEqual(TEXT("Cardinal (0,0) -> empty"),    FString(WindVectorToCardinal16(FVector2D::ZeroVector)),  FString(TEXT("")));
+
+        // Calm (< 0.25 m/s): stable CALM, no jittering arrow, CLEAR/DRY ambient weather, 0 CJK.
         FTourWeatherRuntimeTelemetry CalmWx;
         CalmWx.bValid = true;
+        CalmWx.CurrentState = ETourResolvedWeatherState::Clear;
+        CalmWx.TrackWetness = 0.0f;
         CalmWx.WindWorldMps = FVector2f(0.10f, -0.05f);
         CalmWx.WindSpeedMps = 0.24f;
         CalmWx.WindGustAlpha = 0.0f;
         const FMinimapWindView CalmSpa = EvaluateMinimapWindView(ETourCircuitId::SpaFrancorchamps, CalmWx);
-        TestTrue(TEXT("Calm wind compass stays visible"), CalmSpa.bVisible && CalmSpa.bCalm && !CalmSpa.bShowArrow && !CalmSpa.bGust);
+        TestTrue(TEXT("Calm wind footer stays visible"), CalmSpa.bVisible && CalmSpa.bCalm && !CalmSpa.bShowArrow && !CalmSpa.bGust);
         TestEqual(TEXT("Calm title is WIND"), CalmSpa.TitleText, FString(TEXT("WIND")));
         TestEqual(TEXT("Calm speed text is CALM"), CalmSpa.SpeedText, FString(TEXT("CALM")));
+        TestEqual(TEXT("Calm wind readout is CALM"), CalmSpa.WindReadoutText, FString(TEXT("CALM")));
+        TestTrue(TEXT("Calm cardinal text is empty"), CalmSpa.CardinalText.IsEmpty());
+        TestEqual(TEXT("Calm clear weather label is CLEAR"), CalmSpa.WeatherText, FString(TEXT("CLEAR")));
+        TestEqual(TEXT("Calm clear surface label is DRY"), CalmSpa.SurfaceText, FString(TEXT("DRY")));
         TestEqual(TEXT("Calm north label is N"), CalmSpa.NorthLabel, FString(TEXT("N")));
-        TestFalse(TEXT("Calm wind has 0 CJK under zh-CN"),
-            ContainsCjk(CalmSpa.TitleText) || ContainsCjk(CalmSpa.SpeedText) || ContainsCjk(CalmSpa.NorthLabel));
+        TestFalse(TEXT("Calm wind/weather has 0 CJK under zh-CN"),
+            ContainsCjk(CalmSpa.TitleText) || ContainsCjk(CalmSpa.WindReadoutText) || ContainsCjk(CalmSpa.NorthLabel)
+            || ContainsCjk(CalmSpa.WeatherText) || ContainsCjk(CalmSpa.SurfaceText));
 
-        // Steady breeze (2.0 m/s -> 7 KM/H, downwind vector points +WindWorldMps).
+        // Steady breeze (2.0 m/s -> N 7 KM/H, downwind vector points +WindWorldMps).
         FTourWeatherRuntimeTelemetry BreezeWx;
         BreezeWx.bValid = true;
+        BreezeWx.CurrentState = ETourResolvedWeatherState::LightRain;
+        BreezeWx.TrackWetness = 0.55f;
+        BreezeWx.WaterDepthMm = 0.80f;
         BreezeWx.WindWorldMps = FVector2f(0.0f, -2.0f); // Blowing straight North (-Y)
         BreezeWx.WindSpeedMps = 2.0f;
         BreezeWx.WindGustAlpha = 0.20f;
@@ -3745,11 +3766,17 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
         const FMinimapWindView BreezeMonza = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, BreezeWx);
         TestTrue(TEXT("Steady breeze shows downwind arrow without gust highlight"),
             !BreezeSpa.bCalm && !BreezeSpa.bGust && BreezeSpa.bShowArrow);
+        TestEqual(TEXT("Steady breeze cardinal is N"), BreezeSpa.CardinalText, FString(TEXT("N")));
         TestEqual(TEXT("Steady breeze 2.0 m/s -> 7 KM/H"), BreezeSpa.SpeedText, FString(TEXT("7 KM/H")));
+        TestEqual(TEXT("Steady breeze readout is N 7 KM/H"), BreezeSpa.WindReadoutText, FString(TEXT("N 7 KM/H")));
         TestEqual(TEXT("Steady breeze title is WIND"), BreezeSpa.TitleText, FString(TEXT("WIND")));
-        TestTrue(TEXT("Steady breeze uses Primary #FAF9F5"),
-            BreezeSpa.TitleColor.Equals(RaceHud::Primary, 1.e-4f) &&
-            BreezeSpa.ArrowColor.Equals(RaceHud::Primary, 1.e-4f));
+        TestEqual(TEXT("LightRain footer weather label is LT RAIN"), BreezeSpa.WeatherText, FString(TEXT("LT RAIN")));
+        TestEqual(TEXT("LightRain footer surface label is WET 0.8MM"), BreezeSpa.SurfaceText, FString(TEXT("WET 0.8MM")));
+        TestTrue(TEXT("LightRain sets bIsRainState"), BreezeSpa.bIsRainState);
+        TestTrue(TEXT("Steady breeze uses muted Secondary label + Primary arrow/speed"),
+            BreezeSpa.TitleColor.Equals(RaceHud::Secondary, 1.e-4f) &&
+            BreezeSpa.ArrowColor.Equals(RaceHud::Primary, 1.e-4f) &&
+            BreezeSpa.SpeedColor.Equals(RaceHud::Primary, 1.e-4f));
         TestTrue(TEXT("Spa North-blowing wind points 12 o'clock (0, -1)"),
             FMath::IsNearlyEqual(BreezeSpa.DiagramWindDir.X, 0.0, 1.e-5) &&
             FMath::IsNearlyEqual(BreezeSpa.DiagramWindDir.Y, -1.0, 1.e-5));
@@ -3759,30 +3786,39 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
         TestTrue(TEXT("Monza North reference rotates to 3 o'clock (+1, 0)"),
             FMath::IsNearlyEqual(BreezeMonza.DiagramNorthDir.X, 1.0, 1.e-5) &&
             FMath::IsNearlyEqual(BreezeMonza.DiagramNorthDir.Y, 0.0, 1.e-5));
-        TestFalse(TEXT("Steady breeze has 0 CJK under zh-CN"),
-            ContainsCjk(BreezeMonza.TitleText) || ContainsCjk(BreezeMonza.SpeedText) || ContainsCjk(BreezeMonza.NorthLabel));
+        TestFalse(TEXT("Steady breeze + LightRain has 0 CJK under zh-CN"),
+            ContainsCjk(BreezeMonza.TitleText) || ContainsCjk(BreezeMonza.WindReadoutText)
+            || ContainsCjk(BreezeMonza.WeatherText) || ContainsCjk(BreezeMonza.SurfaceText));
 
         // Gust triggered by WindGustAlpha >= 0.55.
         FTourWeatherRuntimeTelemetry GustAlphaWx = BreezeWx;
+        GustAlphaWx.WindWorldMps = FVector2f(4.33f, -2.50f); // ENE
         GustAlphaWx.WindSpeedMps = 5.0f; // 18 KM/H
         GustAlphaWx.WindGustAlpha = 0.55f;
         const FMinimapWindView GustAlphaV = EvaluateMinimapWindView(ETourCircuitId::SpaFrancorchamps, GustAlphaWx);
         TestTrue(TEXT("WindGustAlpha >= 0.55 switches WIND -> GUST in FocusAmber #FFBD43"),
             GustAlphaV.bGust && GustAlphaV.TitleText == TEXT("GUST") && GustAlphaV.SpeedText == TEXT("18 KM/H") &&
+            GustAlphaV.WindReadoutText == TEXT("ENE 18 KM/H") &&
             GustAlphaV.TitleColor.Equals(RaceHud::FocusAmber, 1.e-4f) &&
-            GustAlphaV.ArrowColor.Equals(RaceHud::FocusAmber, 1.e-4f));
+            GustAlphaV.ArrowColor.Equals(RaceHud::FocusAmber, 1.e-4f) &&
+            GustAlphaV.TopBorderColor.Equals(RaceHud::FocusAmber, 1.e-4f));
 
-        // Gust triggered by WindSpeedMps >= 6.0 even when WindGustAlpha == 0.
+        // Gust triggered by WindSpeedMps >= 6.0 even when WindGustAlpha == 0 + Dynamic forecast check.
         FTourWeatherRuntimeTelemetry GustSpeedWx = BreezeWx;
         GustSpeedWx.WindSpeedMps = 6.0f; // 22 KM/H
         GustSpeedWx.WindGustAlpha = 0.0f;
+        GustSpeedWx.bDynamicActive = true;
+        GustSpeedWx.Trend = ETourWeatherTrend::Worsening;
+        GustSpeedWx.ForecastState = ETourResolvedWeatherState::HeavyRain;
         const FMinimapWindView GustSpeedV = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, GustSpeedWx);
         TestTrue(TEXT("WindSpeedMps >= 6.0 switches WIND -> GUST in FocusAmber #FFBD43"),
             GustSpeedV.bGust && GustSpeedV.TitleText == TEXT("GUST") && GustSpeedV.SpeedText == TEXT("22 KM/H") &&
+            GustSpeedV.bShowingForecast && GustSpeedV.SurfaceText == TEXT("> HVY") &&
             GustSpeedV.TitleColor.Equals(RaceHud::FocusAmber, 1.e-4f) &&
             GustSpeedV.ArrowColor.Equals(RaceHud::FocusAmber, 1.e-4f));
-        TestFalse(TEXT("Gust HUD text has 0 CJK under zh-CN"),
-            ContainsCjk(GustSpeedV.TitleText) || ContainsCjk(GustSpeedV.SpeedText));
+        TestFalse(TEXT("Gust + forecast HUD text has 0 CJK under zh-CN"),
+            ContainsCjk(GustSpeedV.TitleText) || ContainsCjk(GustSpeedV.WindReadoutText)
+            || ContainsCjk(GustSpeedV.WeatherText) || ContainsCjk(GustSpeedV.SurfaceText));
 
         // NaN/Inf safety guard.
         FTourWeatherRuntimeTelemetry BadWx;
@@ -3791,11 +3827,12 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
         BadWx.WindGustAlpha = std::numeric_limits<float>::infinity();
         const FMinimapWindView BadV = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, BadWx);
         TestTrue(TEXT("NaN/Inf wind telemetry degrades cleanly to CALM"),
-            BadV.bCalm && !BadV.bShowArrow && BadV.SpeedText == TEXT("CALM"));
+            BadV.bCalm && !BadV.bShowArrow && BadV.SpeedText == TEXT("CALM") && BadV.WindReadoutText == TEXT("CALM"));
     }
 
     // -------------------------------------------------------------------------
-    // 3. All 4 Circuits Minimap Ribbon vs Wind Compass 0-px Overlap & 360x200 Containment
+    // 3. Item 549 Option A: Full-Width Centered 312x168 Minimap & Integrated 28 px Footer
+    //    (Zero Inset Box, 4-Circuit Containment, and 16 px Clearance above PhysicsDebug)
     // -------------------------------------------------------------------------
     {
         const ETourCircuitId AllTracks[4] = {
@@ -3806,16 +3843,34 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
         };
         const FTourWeatherRuntimeTelemetry SampleWx{};
         const FMinimapWindView LayoutV = EvaluateMinimapWindView(ETourCircuitId::MonzaGP, SampleWx);
+        const FAssistHudRect& FR = LayoutV.FooterRectDesign;
         const FAssistHudRect& CR = LayoutV.CompassRectDesign;
+        const FAssistHudRect& WR = LayoutV.WindSegRectDesign;
+        const FAssistHudRect& WxR = LayoutV.WeatherSegRectDesign;
         const FAssistHudRect& TR = LayoutV.TrackFitRectDesign;
+        const FAssistHudRect MinimapCard{MinimapDesignX, MinimapDesignY, MinimapDesignW, MinimapDesignH, true};
 
-        TestTrue(TEXT("Wind Compass strictly inside original 360x200 minimap box"),
-            CR.Inside(MinimapDesignX, MinimapDesignY, MinimapDesignW, MinimapDesignH));
-        TestTrue(TEXT("Track Fit Box strictly inside original 360x200 minimap box"),
-            TR.Inside(MinimapDesignX, MinimapDesignY, MinimapDesignW, MinimapDesignH));
-        TestFalse(TEXT("Wind Compass and Track Fit Box are strictly disjoint"), CR.Intersects(TR));
-        TestTrue(TEXT("Wind Compass has >= 14 px horizontal gap from Track Fit Box (> 11 px focus dot radius)"),
-            (TR.X - (CR.X + CR.W)) >= 13.99f);
+        TestTrue(TEXT("Option A footer is exact 360x28 flush beneath minimap at [1528..1888, 368..396]"),
+            FR.bVisible
+            && FMath::IsNearlyEqual(FR.X, MinimapDesignX, 1.e-3f)
+            && FMath::IsNearlyEqual(FR.Y, MinimapDesignY + MinimapDesignH, 1.e-3f)
+            && FMath::IsNearlyEqual(FR.W, MinimapDesignW, 1.e-3f)
+            && FMath::IsNearlyEqual(FR.H, 28.f, 1.e-3f));
+        TestFalse(TEXT("Option A footer is strictly outside/below 360x200 minimap canvas (no nested inset box)"),
+            FR.Intersects(MinimapCard));
+        TestTrue(TEXT("Wind dial and Wind/Weather segments strictly inside 28 px footer & disjoint"),
+            CR.Inside(FR.X, FR.Y, FR.W, FR.H)
+            && WR.Inside(FR.X, FR.Y, FR.W, FR.H)
+            && WxR.Inside(FR.X, FR.Y, FR.W, FR.H)
+            && !WR.Intersects(WxR));
+        TestTrue(TEXT("Track Fit Box expands to centered full width 312x168 inside 360x200 minimap"),
+            TR.Inside(MinimapDesignX, MinimapDesignY, MinimapDesignW, MinimapDesignH)
+            && FMath::IsNearlyEqual(TR.W, 312.f, 1.e-3f)
+            && FMath::IsNearlyEqual(TR.H, 168.f, 1.e-3f)
+            && FMath::IsNearlyEqual(TR.X + TR.W * 0.5f, MinimapDesignX + MinimapDesignW * 0.5f, 1.e-3f)
+            && FMath::IsNearlyEqual(TR.Y + TR.H * 0.5f, MinimapDesignY + MinimapDesignH * 0.5f, 1.e-3f));
+        TestTrue(TEXT("Option A footer leaves exact 16 px gap above TourPhysicsDebug Compact (Y=412)"),
+            FMath::IsNearlyEqual(TourPhysicsDebug::CompactDesignY - (FR.Y + FR.H), 16.f, 1.e-3f));
 
         for (ETourCircuitId Id : AllTracks)
         {
@@ -3837,24 +3892,24 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
                 static_cast<double>(MinimapWindHud::TrackCenterDesignX),
                 static_cast<double>(MinimapWindHud::TrackCenterDesignY)};
 
-            double MinCompassDist = TNumericLimits<double>::Max();
+            double MinFooterDist = TNumericLimits<double>::Max();
             double MinBoxMargin = TNumericLimits<double>::Max();
             for (const FVector2D& Q : Pts)
             {
                 const FVector2D D = CenterDesign + (Q - MidPt) * ScaleFit;
-                const double ClampX = FMath::Clamp(D.X, double(CR.X), double(CR.X + CR.W));
-                const double ClampY = FMath::Clamp(D.Y, double(CR.Y), double(CR.Y + CR.H));
-                MinCompassDist = FMath::Min(MinCompassDist, FVector2D::Distance(D, FVector2D(ClampX, ClampY)));
+                const double ClampX = FMath::Clamp(D.X, double(FR.X), double(FR.X + FR.W));
+                const double ClampY = FMath::Clamp(D.Y, double(FR.Y), double(FR.Y + FR.H));
+                MinFooterDist = FMath::Min(MinFooterDist, FVector2D::Distance(D, FVector2D(ClampX, ClampY)));
 
                 const double EdgeMargin = FMath::Min(
                     FMath::Min(D.X - double(MinimapDesignX), double(MinimapDesignX + MinimapDesignW) - D.X),
                     FMath::Min(D.Y - double(MinimapDesignY), double(MinimapDesignY + MinimapDesignH) - D.Y));
                 MinBoxMargin = FMath::Min(MinBoxMargin, EdgeMargin);
             }
-            TestTrue(*FString::Printf(TEXT("Track %d has 0 px overlap with Wind Compass (minDist=%.1f px > 11 px focus dot)"),
-                int32(Id), MinCompassDist), MinCompassDist > 11.5);
-            TestTrue(*FString::Printf(TEXT("Track %d stays strictly inside 360x200 minimap box (minMargin=%.1f px > 11 px focus dot)"),
-                int32(Id), MinBoxMargin), MinBoxMargin > 11.5);
+            TestTrue(*FString::Printf(TEXT("Track %d has 0 px overlap with Option A footer (minDist=%.1f px > 15 px)"),
+                int32(Id), MinFooterDist), MinFooterDist > 15.5);
+            TestTrue(*FString::Printf(TEXT("Track %d stays strictly inside 360x200 minimap box (minMargin=%.1f px > 15 px)"),
+                int32(Id), MinBoxMargin), MinBoxMargin > 15.5);
 
             if (Id == ETourCircuitId::MonzaGP)
             {
@@ -3866,8 +3921,8 @@ bool FTourDisplayV3WindAndDamageHudTest::RunTest(const FString&)
                         Survey->At(Survey->SampleIndex(3620.0 * 100.0)).X,
                         Survey->At(Survey->SampleIndex(3620.0 * 100.0)).Y), AscariNorm));
                 const double SepPx = FMath::Abs(SfNorm.Y - AscariNorm.Y) * ScaleFit;
-                TestTrue(*FString::Printf(TEXT("Shifted Monza minimap parallel straight separation %.1f px > 22 px focus dot"), SepPx),
-                    SepPx > 22.0);
+                TestTrue(*FString::Printf(TEXT("Full-width Monza minimap parallel straight separation %.1f px > 40 px"), SepPx),
+                    SepPx > 40.0);
             }
         }
     }

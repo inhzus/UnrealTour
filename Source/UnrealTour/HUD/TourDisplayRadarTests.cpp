@@ -493,21 +493,21 @@ bool FTourDisplayProximityRadarTest::RunTest(const FString&)
         TestTrue(TEXT("Embedded TireCompound badge is exact 18 px clear of Option A Radar LeftRail"),
             FMath::IsNearlyEqual(TireBadgeLeftDesignX - LeftRailRightDesignX, 18.f, 1.e-3f));
 
-        // Item 503: Minimap Wind Compass & Left-Wing Damage HUD stay strictly isolated from Option A Proximity Radar.
+        // Item 549 (Option A): Minimap 28 px Weather/Wind Footer & Left-Wing Damage HUD stay strictly isolated from Option A Proximity Radar.
         const TourUI::FMinimapWindView WindMonza = TourUI::EvaluateMinimapWindView(
             TourTrackRegistry::ETourCircuitId::MonzaGP, RainWx);
-        const FRadarRect2F WindCompassSlate{
-            TEXT("MinimapWindCompass"),
-            WindMonza.CompassRectDesign.X * DesignToSlate, WindMonza.CompassRectDesign.Y * DesignToSlate,
-            WindMonza.CompassRectDesign.W * DesignToSlate, WindMonza.CompassRectDesign.H * DesignToSlate};
+        const FRadarRect2F WindFooterSlate{
+            TEXT("MinimapWindFooter"),
+            WindMonza.FooterRectDesign.X * DesignToSlate, WindMonza.FooterRectDesign.Y * DesignToSlate,
+            WindMonza.FooterRectDesign.W * DesignToSlate, WindMonza.FooterRectDesign.H * DesignToSlate};
         const FRadarRect2F DamageChipSlate{
             TEXT("DamageChip"),
             TourUI::DamageHud::ChipDesignX * DesignToSlate, TourUI::DamageHud::ChipDesignY * DesignToSlate,
             TourUI::DamageHud::ChipDesignW * DesignToSlate, TourUI::DamageHud::ChipDesignH * DesignToSlate};
         for (const FRadarRect2F& Sub : OptionARects)
         {
-            TestFalse(*FString::Printf(TEXT("Zero overlap: %s vs MinimapWindCompass"), Sub.Name),
-                Sub.Intersects(WindCompassSlate));
+            TestFalse(*FString::Printf(TEXT("Zero overlap: %s vs MinimapWindFooter"), Sub.Name),
+                Sub.Intersects(WindFooterSlate));
             TestFalse(*FString::Printf(TEXT("Zero overlap: %s vs DamageChip"), Sub.Name),
                 Sub.Intersects(DamageChipSlate));
         }

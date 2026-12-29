@@ -1111,7 +1111,7 @@ namespace WeatherHud
     inline constexpr float StripDesignX      = TourHudLayout::TimingDesignX;                                    // 1528.f
     inline constexpr float StripDesignY      = TourHudLayout::MinimapDesignY + TourHudLayout::MinimapDesignH;   // 368.f
     inline constexpr float StripDesignW      = TourHudLayout::TimingDesignW;                                    // 360.f
-    inline constexpr float StripDesignH      = 32.f;
+    inline constexpr float StripDesignH      = 28.f;
 
     inline constexpr float StripX            = StripDesignX * TourHudLayout::DesignToSlate;
     inline constexpr float StripY            = StripDesignY * TourHudLayout::DesignToSlate;
@@ -1183,27 +1183,35 @@ UNREALTOUR_API FTireCompoundBadgeView EvaluateTireCompoundBadgeView(
     const FTourWeatherRuntimeTelemetry& Weather, bool bStale);
 
 // =========================================================================
-// Item 503 (Physics 1.6 Wave 1B): Minimap Wind Compass & Damage Indicators
+// Item 549 (Option A): Full-Width Centered Minimap + Integrated 28 px
+// Weather/Wind Footer Strip (symmetric with left-rail compact FPS footer).
 // =========================================================================
 namespace MinimapWindHud
 {
-    inline constexpr float CompassDesignX         = TourHudLayout::MinimapDesignX + 8.f; // 1536.f
-    inline constexpr float CompassDesignY         = TourHudLayout::MinimapDesignY + 8.f; // 176.f
-    inline constexpr float CompassDesignW         = 72.f;                                // 1536..1608
-    inline constexpr float CompassDesignH         = 80.f;                                // 176..256
-    inline constexpr float DialCenterDesignX      = CompassDesignX + CompassDesignW * 0.5f; // 1572.f
-    inline constexpr float DialCenterDesignY      = CompassDesignY + 29.f;               // 205.f
-    inline constexpr float DialRadiusDesign       = 13.5f;
-    inline constexpr float NorthLabelRadiusDesign = 20.5f;
-    inline constexpr float ArrowTailRadiusDesign  = 9.0f;
-    inline constexpr float ArrowTipRadiusDesign   = 10.5f;
+    inline constexpr float FooterDesignX          = TourHudLayout::MinimapDesignX;                                  // 1528.f
+    inline constexpr float FooterDesignY          = TourHudLayout::MinimapDesignY + TourHudLayout::MinimapDesignH;  // 368.f
+    inline constexpr float FooterDesignW          = TourHudLayout::MinimapDesignW;                                  // 360.f
+    inline constexpr float FooterDesignH          = 28.f;                                                           // 368..396
 
-    inline constexpr float TrackFitDesignX        = 1622.f;
-    inline constexpr float TrackFitDesignY        = 184.f;
-    inline constexpr float TrackFitDesignW        = 252.f;                               // 1622..1874
-    inline constexpr float TrackFitDesignH        = 168.f;                               // 184..352
-    inline constexpr float TrackCenterDesignX     = TrackFitDesignX + TrackFitDesignW * 0.5f; // 1748.f
-    inline constexpr float TrackCenterDesignY     = TrackFitDesignY + TrackFitDesignH * 0.5f; // 268.f
+    inline constexpr float WindSegDesignX         = FooterDesignX + 10.f;                                           // 1538.f
+    inline constexpr float WindSegDesignW         = 186.f;                                                          // 1538..1724
+    inline constexpr float DividerDesignX         = 1728.f;
+    inline constexpr float WeatherSegDesignX      = 1734.f;
+    inline constexpr float WeatherSegDesignW      = 144.f;                                                          // 1734..1878
+
+    inline constexpr float DialCenterDesignX      = FooterDesignX + 22.f;                                           // 1550.f
+    inline constexpr float DialCenterDesignY      = FooterDesignY + FooterDesignH * 0.5f;                           // 382.f
+    inline constexpr float DialRadiusDesign       = 8.5f;
+    inline constexpr float ArrowTailRadiusDesign  = 4.8f;
+    inline constexpr float ArrowTipRadiusDesign   = 5.8f;
+
+    // 100% centered full-width track fit inside 360x200 minimap (recovers ~19% width over 252 px).
+    inline constexpr float TrackFitDesignX        = TourHudLayout::MinimapDesignX + 24.f;                           // 1552.f
+    inline constexpr float TrackFitDesignY        = TourHudLayout::MinimapDesignY + 16.f;                           // 184.f
+    inline constexpr float TrackFitDesignW        = TourHudLayout::MinimapDesignW - 48.f;                           // 312.f (1552..1864)
+    inline constexpr float TrackFitDesignH        = TourHudLayout::MinimapDesignH - 32.f;                           // 168.f (184..352)
+    inline constexpr float TrackCenterDesignX     = TrackFitDesignX + TrackFitDesignW * 0.5f;                       // 1708.f
+    inline constexpr float TrackCenterDesignY     = TrackFitDesignY + TrackFitDesignH * 0.5f;                       // 268.f
 
     inline constexpr float CalmSpeedThresholdMps  = 0.25f;
     inline constexpr float GustAlphaThreshold     = 0.55f;
@@ -1216,20 +1224,36 @@ struct FMinimapWindView
     bool bCalm = true;
     bool bGust = false;
     bool bShowArrow = false;
+    bool bIsRainState = false;
+    bool bShowingForecast = false;
     int32 SpeedKph = 0;
+
+    ETourResolvedWeatherState WeatherState = ETourResolvedWeatherState::Clear;
+    ETourTrackWetnessTier WetnessTier = ETourTrackWetnessTier::Dry;
+    float WetnessProgress01 = 0.f;
 
     FVector2D DiagramNorthDir = FVector2D(0.0, -1.0);
     FVector2D DiagramWindDir = FVector2D::ZeroVector;
 
     FString NorthLabel = TEXT("N");
     FString TitleText;
+    FString CardinalText;
     FString SpeedText;
+    FString WindReadoutText;
+    FString WeatherText;
+    FString SurfaceText;
 
     C TitleColor = FLinearColor::White;
     C ArrowColor = FLinearColor::White;
     C SpeedColor = FLinearColor::White;
+    C WeatherColor = FLinearColor::White;
+    C SurfaceColor = FLinearColor::White;
+    C TopBorderColor = FLinearColor::White;
 
+    FAssistHudRect FooterRectDesign;
     FAssistHudRect CompassRectDesign;
+    FAssistHudRect WindSegRectDesign;
+    FAssistHudRect WeatherSegRectDesign;
     FAssistHudRect TrackFitRectDesign;
 };
 
@@ -1270,6 +1294,8 @@ struct FDamageHudView
     FAssistHudRect ChipRectDesign;
     FAssistHudRect CornerNotchRectsDesign[4];
 };
+
+UNREALTOUR_API const TCHAR* WindVectorToCardinal16(const FVector2D& WorldWindMps);
 
 UNREALTOUR_API FMinimapWindView EvaluateMinimapWindView(
     TourTrackRegistry::ETourCircuitId TrackId,

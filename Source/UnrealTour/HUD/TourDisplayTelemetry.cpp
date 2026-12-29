@@ -1201,6 +1201,33 @@ FTireCompoundBadgeView EvaluateTireCompoundBadgeView(const FTourWeatherRuntimeTe
     return Out;
 }
 
+const TCHAR* WindVectorToCardinal16(const FVector2D& WorldWindMps)
+{
+    if (!FMath::IsFinite(WorldWindMps.X) || !FMath::IsFinite(WorldWindMps.Y))
+    {
+        return TEXT("");
+    }
+    if (WorldWindMps.SizeSquared() <= 1.e-8)
+    {
+        return TEXT("");
+    }
+    // World coordinates: +X = East, -Y = North, +Y = South, -X = West.
+    // Clockwise bearing from North: 0 deg = N (0, -1), 90 deg = E (+1, 0), 180 deg = S (0, +1), 270 deg = W (-1, 0).
+    double BearingDeg = FMath::RadiansToDegrees(FMath::Atan2(WorldWindMps.X, -WorldWindMps.Y));
+    if (BearingDeg < 0.0)
+    {
+        BearingDeg += 360.0;
+    }
+    static constexpr const TCHAR* Cardinals[16] = {
+        TEXT("N"),   TEXT("NNE"), TEXT("NE"),  TEXT("ENE"),
+        TEXT("E"),   TEXT("ESE"), TEXT("SE"),  TEXT("SSE"),
+        TEXT("S"),   TEXT("SSW"), TEXT("SW"),  TEXT("WSW"),
+        TEXT("W"),   TEXT("WNW"), TEXT("NW"),  TEXT("NNW"),
+    };
+    const int32 Sector = FMath::RoundToInt(BearingDeg / 22.5) & 15;
+    return Cardinals[Sector];
+}
+
 FMinimapWindView EvaluateMinimapWindView(
     TourTrackRegistry::ETourCircuitId TrackId,
     const FTourWeatherRuntimeTelemetry& Weather)
@@ -1208,11 +1235,32 @@ FMinimapWindView EvaluateMinimapWindView(
     FMinimapWindView Out;
     Out.bVisible = true;
     Out.NorthLabel = TEXT("N");
+    Out.FooterRectDesign = {
+        MinimapWindHud::FooterDesignX,
+        MinimapWindHud::FooterDesignY,
+        MinimapWindHud::FooterDesignW,
+        MinimapWindHud::FooterDesignH,
+        true
+    };
     Out.CompassRectDesign = {
-        MinimapWindHud::CompassDesignX,
-        MinimapWindHud::CompassDesignY,
-        MinimapWindHud::CompassDesignW,
-        MinimapWindHud::CompassDesignH,
+        MinimapWindHud::DialCenterDesignX - MinimapWindHud::DialRadiusDesign - 2.f,
+        MinimapWindHud::DialCenterDesignY - MinimapWindHud::DialRadiusDesign - 2.f,
+        (MinimapWindHud::DialRadiusDesign + 2.f) * 2.f,
+        (MinimapWindHud::DialRadiusDesign + 2.f) * 2.f,
+        true
+    };
+    Out.WindSegRectDesign = {
+        MinimapWindHud::WindSegDesignX,
+        MinimapWindHud::FooterDesignY,
+        MinimapWindHud::WindSegDesignW,
+        MinimapWindHud::FooterDesignH,
+        true
+    };
+    Out.WeatherSegRectDesign = {
+        MinimapWindHud::WeatherSegDesignX,
+        MinimapWindHud::FooterDesignY,
+        MinimapWindHud::WeatherSegDesignW,
+        MinimapWindHud::FooterDesignH,
         true
     };
     Out.TrackFitRectDesign = {
@@ -1222,6 +1270,81 @@ FMinimapWindView EvaluateMinimapWindView(
         MinimapWindHud::TrackFitDesignH,
         true
     };
+
+    // Ambient weather + track surface/forecast state (strictly motorsport English, 0 CJK under any locale).
+    Out.WeatherState = Weather.CurrentState;
+    Out.bIsRainState = TourAtmosphere::IsRainWeatherState(Weather.CurrentState);
+    const float SafeWet = FMath::IsFinite(Weather.TrackWetness) ? FMath::Clamp(Weather.TrackWetness, 0.f, 1.f) : 0.f;
+    const float SafeDepth = FMath::IsFinite(Weather.WaterDepthMm) ? FMath::Clamp(Weather.WaterDepthMm, 0.f, 12.f) : 0.f;
+    Out.WetnessProgress01 = SafeWet;
+    Out.WetnessTier = TourAtmosphere::ClassifyTrackWetness(SafeWet, SafeDepth);
+
+    switch (Weather.CurrentState)
+    {
+        case ETourResolvedWeatherState::Cloudy:    Out.WeatherText = TEXT("CLOUDY");   break;
+        case ETourResolvedWeatherState::Overcast:  Out.WeatherText = TEXT("OVERCAST"); break;
+        case ETourResolvedWeatherState::LightRain: Out.WeatherText = TEXT("LT RAIN");  break;
+        case ETourResolvedWeatherState::HeavyRain: Out.WeatherText = TEXT("HVY RAIN"); break;
+        case ETourResolvedWeatherState::Clear:
+        default:                                   Out.WeatherText = TEXT("CLEAR");    break;
+    }
+    Out.WeatherColor = Out.bIsRainState ? RaceHud::Primary : RaceHud::Secondary;
+
+    if (Weather.bDynamicActive && Weather.Trend != ETourWeatherTrend::Steady)
+    {
+        Out.bShowingForecast = true;
+        Out.SurfaceColor = RaceHud::FocusAmber;
+        if (Weather.Trend == ETourWeatherTrend::Worsening)
+        {
+            switch (Weather.ForecastState)
+            {
+                case ETourResolvedWeatherState::HeavyRain: Out.SurfaceText = TEXT("> HVY");  break;
+                case ETourResolvedWeatherState::Overcast:  Out.SurfaceText = TEXT("> OVRC"); break;
+                case ETourResolvedWeatherState::Cloudy:    Out.SurfaceText = TEXT("> CLDY"); break;
+                case ETourResolvedWeatherState::LightRain:
+                default:                                   Out.SurfaceText = TEXT("> RAIN"); break;
+            }
+        }
+        else
+        {
+            switch (Weather.ForecastState)
+            {
+                case ETourResolvedWeatherState::Clear:     Out.SurfaceText = TEXT("> CLR"); break;
+                case ETourResolvedWeatherState::LightRain: Out.SurfaceText = TEXT("> LT");  break;
+                case ETourResolvedWeatherState::Cloudy:
+                case ETourResolvedWeatherState::Overcast:
+                default:                                   Out.SurfaceText = TEXT("> DRY"); break;
+            }
+        }
+    }
+    else
+    {
+        Out.bShowingForecast = false;
+        switch (Out.WetnessTier)
+        {
+            case ETourTrackWetnessTier::Damp:
+                Out.SurfaceText = TEXT("DAMP");
+                Out.SurfaceColor = RaceHud::DampBlue;
+                break;
+            case ETourTrackWetnessTier::Wet:
+                Out.SurfaceText = (SafeDepth >= 0.05f)
+                    ? FString::Printf(TEXT("WET %.1fMM"), SafeDepth)
+                    : FString(TEXT("WET"));
+                Out.SurfaceColor = RaceHud::RainBlue;
+                break;
+            case ETourTrackWetnessTier::Soaked:
+                Out.SurfaceText = (SafeDepth >= 0.05f)
+                    ? FString::Printf(TEXT("SOAK %.1fMM"), SafeDepth)
+                    : FString(TEXT("SOAKED"));
+                Out.SurfaceColor = RaceHud::Caution;
+                break;
+            case ETourTrackWetnessTier::Dry:
+            default:
+                Out.SurfaceText = TEXT("DRY");
+                Out.SurfaceColor = RaceHud::Secondary;
+                break;
+        }
+    }
 
     // World North is (0, -1) in UnrealTour (+X=East, +Y=South / -Y=North).
     // Apply exact same circuit DiagramRotationDeg as minimap polyline (-90 deg Monza -> North at 3 o'clock).
@@ -1253,10 +1376,13 @@ FMinimapWindView EvaluateMinimapWindView(
         Out.bShowArrow = false;
         Out.DiagramWindDir = FVector2D::ZeroVector;
         Out.TitleText = TEXT("WIND");
+        Out.CardinalText.Reset();
         Out.SpeedText = TEXT("CALM");
-        Out.TitleColor = RaceHud::Primary;
+        Out.WindReadoutText = TEXT("CALM");
+        Out.TitleColor = RaceHud::Secondary;
         Out.ArrowColor = RaceHud::Secondary;
         Out.SpeedColor = RaceHud::Secondary;
+        Out.TopBorderColor = RaceHud::Rule;
         return Out;
     }
 
@@ -1266,20 +1392,26 @@ FMinimapWindView EvaluateMinimapWindView(
         const FVector2D RotWind = TourMenu::RotateWorldVectorToDiagram(TrackId, WorldWind);
         Out.DiagramWindDir = RotWind.GetSafeNormal(1.e-6);
         Out.bShowArrow = !Out.DiagramWindDir.IsNearlyZero(1.e-4);
+        Out.CardinalText = WindVectorToCardinal16(WorldWind);
     }
     else
     {
         Out.bShowArrow = false;
         Out.DiagramWindDir = FVector2D::ZeroVector;
+        Out.CardinalText.Reset();
     }
 
     Out.bGust = (GustAlpha >= double(MinimapWindHud::GustAlphaThreshold))
         || (SpeedMps >= double(MinimapWindHud::GustSpeedThresholdMps));
     Out.TitleText = Out.bGust ? TEXT("GUST") : TEXT("WIND");
     Out.SpeedText = FString::Printf(TEXT("%d KM/H"), Out.SpeedKph);
-    Out.TitleColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Primary;
+    Out.WindReadoutText = Out.CardinalText.IsEmpty()
+        ? Out.SpeedText
+        : FString::Printf(TEXT("%s %s"), *Out.CardinalText, *Out.SpeedText);
+    Out.TitleColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Secondary;
     Out.ArrowColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Primary;
     Out.SpeedColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Primary;
+    Out.TopBorderColor = Out.bGust ? RaceHud::FocusAmber : RaceHud::Rule;
     return Out;
 }
 

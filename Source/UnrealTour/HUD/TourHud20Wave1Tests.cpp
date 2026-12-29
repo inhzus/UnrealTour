@@ -275,7 +275,7 @@ bool FTourHud20Wave1FoundationTest::RunTest(const FString&)
                 {TEXT("AlertSlot"),    EHudAnchor::TopCenter,    {710.f, 70.f, 500.f, 56.f, true}},
                 {TEXT("Timing"),       EHudAnchor::TopRight,     {1528.f, 32.f, 360.f, 136.f, true}},
                 {TEXT("Minimap"),      EHudAnchor::TopRight,     {1528.f, 168.f, 360.f, 200.f, true}},
-                {TEXT("WeatherStrip"), EHudAnchor::TopRight,     {1528.f, 368.f, 360.f, 32.f, true}},
+                {TEXT("WindFooter"),   EHudAnchor::TopRight,     {MinimapWindHud::FooterDesignX, MinimapWindHud::FooterDesignY, MinimapWindHud::FooterDesignW, MinimapWindHud::FooterDesignH, true}},
                 {TEXT("BottomStrip"),  EHudAnchor::BottomCenter, {500.f, 904.f, 920.f, 152.f, true}},
                 {TEXT("RadarDock"),    EHudAnchor::BottomCenter, {1448.f, 904.f, 112.f, 152.f, true}},
                 {TEXT("SpectatePill"), EHudAnchor::BottomCenter, {748.f, 862.f, 424.f, 34.f, true}},

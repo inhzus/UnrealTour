@@ -239,7 +239,7 @@ namespace TourMinimapCacheInternal
         if (Count >= 4)
         {
             constexpr float K = TourHudLayout::DesignToSlate;
-            constexpr float FitW = TourUI::MinimapWindHud::TrackFitDesignW; // 252
+            constexpr float FitW = TourUI::MinimapWindHud::TrackFitDesignW; // 312 (full centered width)
             constexpr float FitH = TourUI::MinimapWindHud::TrackFitDesignH; // 168
 
             FVector2D MinPt(TNumericLimits<double>::Max(), TNumericLimits<double>::Max());
@@ -475,9 +475,10 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
     };
 
     // =========================================================================
-    // Item 503 (Wave 1B): Always-Visible Top-Left English Wind Compass
-    // Strictly inside [1536..1608, 176..256] (72x80), 14 px clear of track ribbon
-    // fit box [1622..1874, 184..352] across all 4 circuits; 0 CJK under any locale.
+    // Item 549 (Option A): Seamless 28 px Integrated Weather/Wind Footer Strip
+    // Flush beneath the 360x200 minimap at [1528..1888, 368..396] so the track
+    // outline expands to 100% centered full width [1552..1864, 184..352] with
+    // zero inset wind box; symmetric with the left-rail compact FPS footer.
     // =========================================================================
     {
         FTourWeatherRuntimeTelemetry WindWx = (View && View->GetWeatherTelemetry().bValid)
@@ -490,7 +491,7 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         {
             if (PreviewMode.Equals(TEXT("wind"), ESearchCase::IgnoreCase))
             {
-                // Steady ENE breeze (~14 km/h): clearly verifies 0 deg (Spa) vs -90 deg (Monza) rotation.
+                // Steady ENE breeze (~14 km/h): clearly verifies 0 deg (Silverstone/Spa) vs -90 deg (Monza) rotation.
                 WindWx.bValid = true;
                 WindWx.WindWorldMps = FVector2f(3.35f, -1.93f); // 3.87 m/s (~14 km/h) blowing toward ENE
                 WindWx.WindSpeedMps = 3.87f;
@@ -518,47 +519,43 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
         const FMinimapWindView WindV = EvaluateMinimapWindView(TrackId, WindWx);
         if (WindV.bVisible)
         {
-            constexpr float WX = MinimapWindHud::CompassDesignX; // 1536.f
-            constexpr float WY = MinimapWindHud::CompassDesignY; // 176.f
-            constexpr float WW = MinimapWindHud::CompassDesignW; // 72.f
-            constexpr float WH = MinimapWindHud::CompassDesignH; // 80.f
-            constexpr float Cx = MinimapWindHud::DialCenterDesignX; // 1572.f
-            constexpr float Cy = MinimapWindHud::DialCenterDesignY; // 205.f
-            constexpr float RingR = MinimapWindHud::DialRadiusDesign; // 13.5f
+            constexpr float FX = MinimapWindHud::FooterDesignX;     // 1528.f
+            constexpr float FY = MinimapWindHud::FooterDesignY;     // 368.f
+            constexpr float FW = MinimapWindHud::FooterDesignW;     // 360.f
+            constexpr float FH = MinimapWindHud::FooterDesignH;     // 28.f
+            constexpr float Cx = MinimapWindHud::DialCenterDesignX; // 1550.f
+            constexpr float Cy = MinimapWindHud::DialCenterDesignY; // 382.f
+            constexpr float RingR = MinimapWindHud::DialRadiusDesign; // 8.5f
+            const float TextBaselineY = FY + 18.5f;
 
-            // Compact machined compass cell (opaque #1C1C20 + 1 px #414144 border; 2 px FocusAmber top bar on gust).
-            HudBox(WX, WY, WW, WH, RGB(0x1c1c20, 1.f), 1);
-            HudRuleH(WX, WY, WW, RaceHud::Rule, 2);
-            HudRuleH(WX, WY + WH - 1.f, WW, RaceHud::Rule, 2);
-            HudRuleV(WX, WY, WH, RaceHud::Rule, 2);
-            HudRuleV(WX + WW - 1.f, WY, WH, RaceHud::Rule, 2);
+            // Opaque #232326 footer band matching the left-rail compact FPS bar.
+            HudBox(FX, FY, FW, FH, RaceHud::Header, 0);
             if (WindV.bGust)
             {
-                HudBox(WX, WY, WW, 2.f, RaceHud::FocusAmber, 3);
+                HudBox(FX, FY, FW, 2.f, RaceHud::FocusAmber, 2);
             }
-
-            // Compass dial ring & 4 cardinal ticks rotated into the map's North frame.
-            CircleStroke(Cx * K, Cy * K, RingR * K, RaceHud::Rule, 1.25f * K, 32, 2);
-            const FVector2D NDir = WindV.DiagramNorthDir;
-            const FVector2D EDir(-NDir.Y, NDir.X);
-            const FVector2D CardinalDirs[4] = {NDir, EDir, -NDir, -EDir};
-            for (int32 CIdx = 0; CIdx < 4; ++CIdx)
+            else
             {
-                const float InnerR = (CIdx == 0) ? (RingR - 3.2f) : (RingR - 2.2f);
-                const V TickA((Cx + float(CardinalDirs[CIdx].X) * InnerR) * K,
-                              (Cy + float(CardinalDirs[CIdx].Y) * InnerR) * K);
-                const V TickB((Cx + float(CardinalDirs[CIdx].X) * RingR) * K,
-                              (Cy + float(CardinalDirs[CIdx].Y) * RingR) * K);
-                Path({TickA, TickB}, (CIdx == 0) ? RaceHud::Primary : RaceHud::Pending,
-                    (CIdx == 0 ? 1.5f : 1.0f) * K, 3);
+                HudRuleH(FX, FY, FW, RaceHud::Rule, 1);
+            }
+            if (WindV.bIsRainState)
+            {
+                HudBox(FX, FY, 3.f, FH, RaceHud::RainBlue, 2);
             }
 
-            // Rotated North ('N') reference glyph strictly outside the compass ring (12 o'clock on Spa, 3 o'clock on Monza).
-            const float NX = Cx + float(NDir.X) * MinimapWindHud::NorthLabelRadiusDesign;
-            const float NY = Cy + float(NDir.Y) * MinimapWindHud::NorthLabelRadiusDesign;
-            HudText(NX, NY + 3.8f, WindV.NorthLabel, 10.5f, RaceHud::Primary, 0, "Bold", false, 4, 16.f, 8.5f);
+            // Left Segment: Track-aligned rotating wind dial (with North tick) + WIND/GUST + Cardinal & KM/H.
+            const C RingColor = WindV.bGust
+                ? ScaleAlpha(RaceHud::FocusAmber, 0.72f)
+                : ScaleAlpha(RaceHud::Secondary, 0.45f);
+            CircleStroke(Cx * K, Cy * K, RingR * K, RingColor, 1.25f * K, 28, 2);
 
-            // Downwind blowing vector arrow (+WindWorldMps rotated via RotateWorldVectorToDiagram), or steady calm pip.
+            const FVector2D NDir = WindV.DiagramNorthDir;
+            const V NorthIn((Cx + float(NDir.X) * (RingR - 1.8f)) * K,
+                            (Cy + float(NDir.Y) * (RingR - 1.8f)) * K);
+            const V NorthOut((Cx + float(NDir.X) * (RingR + 2.0f)) * K,
+                             (Cy + float(NDir.Y) * (RingR + 2.0f)) * K);
+            Path({NorthIn, NorthOut}, RaceHud::Primary, 1.6f * K, 3);
+
             if (WindV.bShowArrow)
             {
                 const FVector2D WDir = WindV.DiagramWindDir;
@@ -567,23 +564,80 @@ void FPanel::DrawMinimap(const ATourDriver& Car,const ATourDriver* View) const
                              (Cy - float(WDir.Y) * MinimapWindHud::ArrowTailRadiusDesign) * K);
                 const V Tip((Cx + float(WDir.X) * MinimapWindHud::ArrowTipRadiusDesign) * K,
                             (Cy + float(WDir.Y) * MinimapWindHud::ArrowTipRadiusDesign) * K);
-                const V WingL = Tip + V((-float(WDir.X) * 5.0f + float(WPerp.X) * 3.6f) * K,
-                                        (-float(WDir.Y) * 5.0f + float(WPerp.Y) * 3.6f) * K);
-                const V WingR = Tip + V((-float(WDir.X) * 5.0f - float(WPerp.X) * 3.6f) * K,
-                                        (-float(WDir.Y) * 5.0f - float(WPerp.Y) * 3.6f) * K);
-                CircleFill(float(Tail.X), float(Tail.Y), 1.6f * K, WindV.ArrowColor, 4);
-                Path({Tail, Tip}, WindV.ArrowColor, 1.8f * K, 4);
-                Path({WingL, Tip, WingR}, WindV.ArrowColor, 1.8f * K, 4);
+                const V WingL = Tip + V((-float(WDir.X) * 4.0f + float(WPerp.X) * 2.9f) * K,
+                                        (-float(WDir.Y) * 4.0f + float(WPerp.Y) * 2.9f) * K);
+                const V WingR = Tip + V((-float(WDir.X) * 4.0f - float(WPerp.X) * 2.9f) * K,
+                                        (-float(WDir.Y) * 4.0f - float(WPerp.Y) * 2.9f) * K);
+                CircleFill(float(Tail.X), float(Tail.Y), 1.25f * K, WindV.ArrowColor, 4);
+                Path({Tail, Tip}, WindV.ArrowColor, 1.75f * K, 4);
+                Path({WingL, Tip, WingR}, WindV.ArrowColor, 1.7f * K, 4);
             }
             else
             {
-                CircleFill(Cx * K, Cy * K, 2.2f * K, RaceHud::Secondary, 4);
+                CircleFill(Cx * K, Cy * K, 2.1f * K, RaceHud::Secondary, 4);
             }
 
-            // Divider & strictly English-only WIND / GUST + KM/H (or CALM) readout.
-            HudRuleH(WX + 6.f, WY + 51.f, WW - 12.f, RaceHud::Rule, 2);
-            HudText(Cx, WY + 63.f, WindV.TitleText, 10.5f, WindV.TitleColor, 0, "Bold", false, 4, WW - 8.f, 8.5f);
-            HudText(Cx, WY + 76.f, WindV.SpeedText, 12.0f, WindV.SpeedColor, 0, "Bold", true, 4, WW - 8.f, 8.5f);
+            HudText(1565.f, TextBaselineY, WindV.TitleText, 11.5f, WindV.TitleColor, -1, "Bold", false, 3, 36.f, 9.5f);
+            HudText(1605.f, TextBaselineY, WindV.WindReadoutText, 12.5f, WindV.SpeedColor, -1, "Bold", true, 3, 118.f, 9.5f);
+
+            // Vertical divider hairline separating Wind and Ambient Weather/Surface segments.
+            HudRuleV(MinimapWindHud::DividerDesignX, FY + 6.f, FH - 12.f, RaceHud::Rule, 1);
+
+            // Right Segment: 8x8 vector weather icon + motorsport-English ambient weather & surface/forecast tag.
+            const float IconX = 1736.f;
+            const float IconY = FY + 10.f;
+            switch (WindV.WeatherState)
+            {
+                case ETourResolvedWeatherState::Clear:
+                    HudBox(IconX + 2.f, IconY + 2.f, 4.f, 4.f, RaceHud::FocusAmber, 2);
+                    HudBox(IconX + 3.5f, IconY, 1.f, 1.5f, RaceHud::FocusAmber, 2);
+                    HudBox(IconX + 3.5f, IconY + 6.5f, 1.f, 1.5f, RaceHud::FocusAmber, 2);
+                    HudBox(IconX, IconY + 3.5f, 1.5f, 1.f, RaceHud::FocusAmber, 2);
+                    HudBox(IconX + 6.5f, IconY + 3.5f, 1.5f, 1.f, RaceHud::FocusAmber, 2);
+                    break;
+                case ETourResolvedWeatherState::Cloudy:
+                case ETourResolvedWeatherState::Overcast:
+                {
+                    const C CloudCol = (WindV.WeatherState == ETourResolvedWeatherState::Overcast)
+                        ? ScaleAlpha(RaceHud::Secondary, 0.85f)
+                        : RaceHud::Secondary;
+                    HudBox(IconX + 2.f, IconY + 1.5f, 4.5f, 3.f, CloudCol, 2);
+                    HudBox(IconX + 0.5f, IconY + 3.5f, 7.5f, 3.f, CloudCol, 2);
+                    break;
+                }
+                case ETourResolvedWeatherState::LightRain:
+                case ETourResolvedWeatherState::HeavyRain:
+                default:
+                {
+                    const C CloudCol = (WindV.WeatherState == ETourResolvedWeatherState::HeavyRain)
+                        ? RaceHud::Primary
+                        : RaceHud::Secondary;
+                    HudBox(IconX + 2.f, IconY + 0.5f, 4.5f, 2.5f, CloudCol, 2);
+                    HudBox(IconX + 0.5f, IconY + 2.2f, 7.5f, 2.5f, CloudCol, 2);
+                    const int32 Drops = (WindV.WeatherState == ETourResolvedWeatherState::HeavyRain) ? 3 : 2;
+                    for (int32 D = 0; D < Drops; ++D)
+                    {
+                        const float Dx = IconX + ((Drops == 3) ? (1.2f + float(D) * 2.6f) : (2.2f + float(D) * 3.4f));
+                        Path({
+                            TourUI::V((Dx + 0.8f) * K, (IconY + 5.6f) * K),
+                            TourUI::V(Dx * K,          (IconY + 8.6f) * K)
+                        }, RaceHud::RainBlue, 1.25f * K, 3);
+                    }
+                    break;
+                }
+            }
+
+            HudText(1749.f, TextBaselineY, WindV.WeatherText, 11.5f, WindV.WeatherColor, -1, "Bold", false, 3, 60.f, 9.5f);
+            HudText(1878.f, TextBaselineY, WindV.SurfaceText, 11.5f, WindV.SurfaceColor, 1, "Bold", true, 3, 64.f, 9.0f);
+
+            if (WindV.WetnessProgress01 > 0.005f)
+            {
+                const float BarX = 1814.f;
+                const float BarW = 64.f;
+                const float BarY = FY + FH - 3.f;
+                HudBox(BarX, BarY, BarW, 2.f, RaceHud::Rule, 2);
+                HudBox(BarX, BarY, BarW * WindV.WetnessProgress01, 2.f, WindV.SurfaceColor, 3);
+            }
         }
     }
 

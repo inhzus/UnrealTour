@@ -314,7 +314,7 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
                 {TEXT("AlertSlot"),    EHudAnchor::TopCenter,    {710.f, 70.f, 500.f, 56.f, true}},
                 {TEXT("Timing"),       EHudAnchor::TopRight,     {1528.f, 32.f, 360.f, 136.f, true}},
                 {TEXT("Minimap"),      EHudAnchor::TopRight,     {1528.f, 168.f, 360.f, 200.f, true}},
-                {TEXT("WeatherStrip"), EHudAnchor::TopRight,     {1528.f, 368.f, 360.f, 32.f, true}},
+                {TEXT("WindFooter"),   EHudAnchor::TopRight,     {MinimapWindHud::FooterDesignX, MinimapWindHud::FooterDesignY, MinimapWindHud::FooterDesignW, MinimapWindHud::FooterDesignH, true}},
                 {TEXT("BottomStrip"),  EHudAnchor::BottomCenter, {500.f, 904.f, 920.f, 152.f, true}},
                 {TEXT("RadarDock"),    EHudAnchor::BottomCenter, {1448.f, 904.f, 112.f, 152.f, true}},
                 {TEXT("MfdSlot"),      EHudAnchor::BottomRight,  {MfdHud::PanelDesignX, MfdHud::PanelDesignY, MfdHud::PanelDesignW, MfdHud::PanelDesignH, true}},
@@ -344,7 +344,7 @@ bool FTourHud20Wave2Test::RunTest(const FString&)
                 {TEXT("TvCam"),        EHudAnchor::BottomLeft,   {32.f, 1022.f, 444.f, 34.f, true}},
                 {TEXT("Timing"),       EHudAnchor::TopRight,     {1528.f, 32.f, 360.f, 136.f, true}},
                 {TEXT("Minimap"),      EHudAnchor::TopRight,     {1528.f, 168.f, 360.f, 200.f, true}},
-                {TEXT("WeatherStrip"), EHudAnchor::TopRight,     {1528.f, 368.f, 360.f, 32.f, true}},
+                {TEXT("WindFooter"),   EHudAnchor::TopRight,     {MinimapWindHud::FooterDesignX, MinimapWindHud::FooterDesignY, MinimapWindHud::FooterDesignW, MinimapWindHud::FooterDesignH, true}},
                 {TEXT("LowerThird"),   EHudAnchor::BottomCenter, {BroadcastHud::LowerThirdDesignX, BroadcastHud::LowerThirdDesignY, BroadcastHud::LowerThirdDesignW, BroadcastHud::LowerThirdDesignH, true}},
                 {TEXT("BattleBar"),    EHudAnchor::BottomCenter, {BroadcastHud::BattleBarDesignX, BroadcastHud::BattleBarDesignY, BroadcastHud::BattleBarDesignW, BroadcastHud::BattleBarDesignH, true}},
             };

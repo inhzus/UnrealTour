@@ -35,14 +35,13 @@ void FPanel::Broadcast(const ATourDriver& Car) const
     // 9-anchor responsive layout:
     //   TopLeft      : Standings Tower + Left Auto/Spectate Footer + F3 PerfOverlay
     //   TopCenter    : Start Lights + Continuous Delta Bar (driving) + Priority/FIA/Checkered Banners
-    //   TopRight     : Timing Header (internal override) + Circuit Minimap + Weather Strip
+    //   TopRight     : Timing Header (internal override) + Full-Width Minimap + Integrated 28 px Weather/Wind Footer
     //   BottomCenter : Driving Strip + Radar OR GTWC Spectate Broadcast Lower-Third + Battle Bar
     //   BottomRight  : Single-Slot D-Pad MFD (driving only; hidden in Spectate Broadcast mode)
     //   BottomLeft   : TV CAM Zone Badge
     WithHudAnchor(EHudAnchor::TopLeft).DrawRaceOrder(Car, View);
     WithHudAnchor(EHudAnchor::TopCenter).DrawLapTimerAndAlerts(Car, View);
     WithHudAnchor(EHudAnchor::TopRight).DrawMinimap(Car, View);
-    WithHudAnchor(EHudAnchor::TopRight).DrawWeatherStrip(Car, View);
     if (bUseBroadcastHud)
     {
         WithHudAnchor(EHudAnchor::BottomCenter).DrawSpectateBroadcast(Car, View);

@@ -121,7 +121,9 @@ namespace TourWeather
 		inline constexpr float NiagaraScalarDirtyEps       = 1.e-3f; // dimensionless, Niagara scalar param dirty epsilon
 		inline constexpr float NiagaraColorDirtyEps        = 1.e-3f; // dimensionless, Niagara tint dirty epsilon
 		inline constexpr float NiagaraShelterDirtyEpsCm    = 1.0f;   // cm, overhead bridge shelter AABB dirty threshold
-		inline constexpr int32 QuadsPerRivalHalo           = 4;      // quads/car (2 glare cards + 2 wet ground pools)
+		inline constexpr int32 QuadsPerRivalHalo           = 4;      // quads/car max (2 glare cards + 2 wet ground pools)
+		inline constexpr int32 GlareQuadsPerRivalHalo      = 2;      // quads/car when dry (2 LED lens glare cards only)
+		inline constexpr float RivalGroundPoolMinWetness   = 0.15f;  // [0..1], Item 553 Option 2A: zero dry ground trapezoids
 		inline constexpr int32 MaxBatchedRivalHalos        = MaxCachedVehicles; // max rivals batched into 1 DC
 		inline constexpr const TCHAR* HeadlightHaloMatPath = TEXT("/Game/Surface/M_HeadlightHalo.M_HeadlightHalo");
 
@@ -376,7 +378,8 @@ public:
 	void InitializeRainMesh();
 	void SetRainVisible(bool bVisible);
 	void UpdateNiagaraRain(const TourWeather::FRainNiagaraFrameParams& Params, bool bWantRain);
-	void UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity);
+	void UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity,
+		bool bIncludeWetGroundPools = true);
 	void UpdateFrameEffects(
 		const FVector& CamPosCm,
 		const FRotator& CamRot,
@@ -398,6 +401,7 @@ public:
 	UMaterialInstanceDynamic* GetRivalHaloBatchMID() const { return RivalHaloBatchMID.Get(); }
 	int32 GetStreakQuadCount() const { return StreakQuadCount; }
 	int32 GetBatchedRivalHaloCount() const { return BatchedRivalHaloCount; }
+	int32 GetBatchedRivalHaloQuadCount() const { return BatchedRivalHaloQuadCount; }
 	int32 GetRivalHaloDrawCallCount() const { return (bRivalHaloBatchVisible && bRivalHaloSectionCreated && BatchedRivalHaloCount > 0) ? 1 : 0; }
 	uint64 GetRivalHaloMidParamWriteCount() const { return RivalHaloMidParamWriteCount; }
 	int32 GetDrawCallCount() const { return (bMeshVisible && bInitialized) ? 1 : 0; }
@@ -423,6 +427,7 @@ private:
 	TArray<FVector2D> RivalHaloUV1;
 	TArray<FLinearColor> RivalHaloColors;
 	int32 BatchedRivalHaloCount = 0;
+	int32 BatchedRivalHaloQuadCount = 0;
 	float AppliedRivalHaloIntensity = -1.f;
 	uint64 RivalHaloMidParamWriteCount = 0;
 	bool bRivalHaloSectionCreated = false;

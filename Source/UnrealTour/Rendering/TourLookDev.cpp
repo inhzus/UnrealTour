@@ -488,33 +488,34 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		ETourResolvedTimeOfDay Tod,
 		ETourResolvedWeatherState Wx) -> float
 	{
-		// Visuals 2.2B Wave 1: Direct TimeOfDay x Weather lookup table eliminating Dusk x Rain
-		// double multiplication (which previously inflated Dusk+HeavyRain SkyLight to 7.26 and
-		// caused 1.81x ground/grandstand brightness inversion under a dark storm sky).
+		// Item 553 Option 3A: Physically bounded 3 TimeOfDay x 5 Weather SkyLight table.
+		// Keeps Noon+Clear 100% bit-identical (1.50) while eliminating chalk-white trackside
+		// walls/grandstands brighter than the sunset sky in Dusk Clear/Cloudy/Overcast and
+		// hot Morning Overcast/Rain ambient washout. Strictly monotonic Clear < Cloudy < Overcast < LightRain < HeavyRain.
 		float TableBase = 1.50f;
 		switch (Tod)
 		{
 		case ETourResolvedTimeOfDay::Morning:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 1.85f; break;
-			case ETourResolvedWeatherState::Cloudy:    TableBase = 2.13f; break;
-			case ETourResolvedWeatherState::Overcast:  TableBase = 2.89f; break;
-			case ETourResolvedWeatherState::LightRain: TableBase = 3.20f; break;
-			case ETourResolvedWeatherState::HeavyRain: TableBase = 3.65f; break;
-			default:                                   TableBase = 1.85f; break;
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.65f; break;
+			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.85f; break;
+			case ETourResolvedWeatherState::Overcast:  TableBase = 2.20f; break;
+			case ETourResolvedWeatherState::LightRain: TableBase = 2.50f; break;
+			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.85f; break;
+			default:                                   TableBase = 1.65f; break;
 			}
 			break;
 
 		case ETourResolvedTimeOfDay::Dusk:
 			switch (Wx)
 			{
-			case ETourResolvedWeatherState::Clear:     TableBase = 2.45f; break;
-			case ETourResolvedWeatherState::Cloudy:    TableBase = 2.75f; break;
-			case ETourResolvedWeatherState::Overcast:  TableBase = 3.05f; break;
-			case ETourResolvedWeatherState::LightRain: TableBase = 2.75f; break;
-			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.75f; break; // 2.75..2.86 across circuits (in [2.7, 3.1])
-			default:                                   TableBase = 2.45f; break;
+			case ETourResolvedWeatherState::Clear:     TableBase = 1.45f; break;
+			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
+			case ETourResolvedWeatherState::Overcast:  TableBase = 1.95f; break;
+			case ETourResolvedWeatherState::LightRain: TableBase = 2.25f; break;
+			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.35f; break; // 2.35..2.44 across circuits (sky > ground)
+			default:                                   TableBase = 1.45f; break;
 			}
 			break;
 
@@ -523,10 +524,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			switch (Wx)
 			{
 			case ETourResolvedWeatherState::Clear:     TableBase = 1.50f; break;
-			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.725f; break;
-			case ETourResolvedWeatherState::Overcast:  TableBase = 2.16f; break;
-			case ETourResolvedWeatherState::LightRain: TableBase = 2.85f; break;
-			case ETourResolvedWeatherState::HeavyRain: TableBase = 3.55f; break;
+			case ETourResolvedWeatherState::Cloudy:    TableBase = 1.65f; break;
+			case ETourResolvedWeatherState::Overcast:  TableBase = 2.00f; break;
+			case ETourResolvedWeatherState::LightRain: TableBase = 2.45f; break;
+			case ETourResolvedWeatherState::HeavyRain: TableBase = 2.95f; break;
 			default:                                   TableBase = 1.50f; break;
 			}
 			break;
@@ -541,19 +542,21 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		BaseSunLux = P.MorningSunIntensityLux;
 		R.SunColor = FLinearColor(1.0f, 0.92f, 0.81f);
 		R.RayleighScale = 0.0365f;
-		R.MieScatteringScale = 0.0026f * MieCircuitRatio;
+		R.MieScatteringScale = 0.0024f * MieCircuitRatio;
 		R.MieAbsorptionScale = 0.00032f;
 		R.MieAnisotropy = 0.76f;
 		R.MultiScatteringFactor = 1.0f;
 		R.SkyLuminanceFactor = FLinearColor(0.95f, 1.00f, 1.07f);
 		R.SkyLightColor = FLinearColor(0.97f, 1.00f, 1.05f);
-		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.165f, 0.162f, 0.155f));
-		R.FogDensity = P.FogDensity * 1.25f;
+		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.145f, 0.142f, 0.138f));
+		R.FogDensity = P.FogDensity * 1.20f;
 		R.FogStartDistanceCm = FMath::Min(P.BaseFogStartDistanceCm, 18000.0f);
-		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.02f, 0.26f);
-		R.OnTrackExposureBiasDelta = 0.14f;
-		R.ShowroomExposureBiasDelta = 0.08f;
-		R.ShowcaseExposureBiasDelta = 0.08f;
+		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.02f, 0.25f);
+		R.OnTrackExposureBiasDelta = 0.08f;
+		R.ShowroomExposureBiasDelta = 0.06f;
+		R.ShowcaseExposureBiasDelta = 0.06f;
+		R.OnTrackBloomThreshold = 1.85f;
+		R.OnTrackBloomIntensity = 0.23f;
 		R.HighlightGainTint = FLinearColor(1.02f, 0.995f, 0.96f, 1.0f);
 		R.ShadowGammaTint = FLinearColor(0.985f, 0.995f, 1.015f, 1.0f);
 		R.AmbientTempC = 14.0f;
@@ -566,26 +569,28 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		BaseSunLux = P.DuskSunIntensityLux;
 		R.SunColor = FLinearColor(1.0f, 0.74f, 0.48f);
 		R.RayleighScale = 0.0380f;
-		R.MieScatteringScale = 0.0036f * MieCircuitRatio;
+		R.MieScatteringScale = 0.0028f * MieCircuitRatio;
 		R.MieAbsorptionScale = 0.00045f;
-		R.MieAnisotropy = 0.80f;
-		R.MultiScatteringFactor = 1.08f;
-		R.SkyLuminanceFactor = FLinearColor(0.90f, 0.94f, 1.12f);
+		R.MieAnisotropy = 0.78f;
+		R.MultiScatteringFactor = 1.02f;
+		R.SkyLuminanceFactor = FLinearColor(0.84f, 0.88f, 1.04f);
 		R.SkyLightColor = FLinearColor(0.93f, 0.96f, 1.08f);
-		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.185f, 0.178f, 0.190f));
-		R.FogDensity = P.FogDensity * 1.15f;
-		R.FogHeightFalloff = P.FogHeightFalloff * 0.92f;
-		R.FogStartDistanceCm = P.BaseFogStartDistanceCm * 0.92f;
-		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.04f, 0.28f);
-		R.OnTrackExposureBiasDelta = 0.42f;
-		R.ShowroomExposureBiasDelta = 0.14f;
-		R.ShowcaseExposureBiasDelta = 0.28f;
-		// Visuals 2.2B Wave 1: Dusk optical headlamp/taillamp bloom halation (1.90 -> 1.25, 0.22 -> 0.30).
+		R.LowerHemisphereColor = ScaleLowerHemisphere(FLinearColor(0.115f, 0.112f, 0.125f));
+		R.FogDensity = P.FogDensity * 1.10f;
+		R.FogHeightFalloff = P.FogHeightFalloff * 0.94f;
+		R.FogStartDistanceCm = P.BaseFogStartDistanceCm * 0.94f;
+		R.FogMaxOpacity = FMath::Min(P.BaseFogMaxOpacity + 0.03f, 0.25f);
+		// Item 553 Option 3A: Calibrated Dusk exposure (+0.16 EV base, +0.40 EV total) & bloom
+		// (1.55 threshold, 0.26 intensity) keep golden-hour sky brighter than concrete walls/stands
+		// while preserving HDR taillight/headlamp optical halation without blooming white walls.
+		R.OnTrackExposureBiasDelta = 0.16f;
+		R.ShowroomExposureBiasDelta = 0.10f;
+		R.ShowcaseExposureBiasDelta = 0.16f;
 		R.OnTrackAutoExposureMinBrightness = -1.10f;
-		R.OnTrackBloomThreshold = 1.25f;
-		R.OnTrackBloomIntensity = 0.30f;
-		R.OnTrackBloomSizeScale = 2.5f;
-		R.HighlightGainTint = FLinearColor(1.045f, 0.985f, 0.925f, 1.0f);
+		R.OnTrackBloomThreshold = 1.55f;
+		R.OnTrackBloomIntensity = 0.26f;
+		R.OnTrackBloomSizeScale = 2.4f;
+		R.HighlightGainTint = FLinearColor(1.035f, 0.985f, 0.935f, 1.0f);
 		R.ShadowGammaTint = FLinearColor(0.98f, 0.992f, 1.022f, 1.0f);
 		R.AmbientTempC = 18.0f;
 		R.TrackTempC = 24.0f;
@@ -673,35 +678,40 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.LowerHemisphereColor.R * 0.90f,
 			R.LowerHemisphereColor.G * 0.92f,
 			R.LowerHemisphereColor.B * 0.94f);
-		R.FogDensity = FMath::Min(R.FogDensity * 1.15f, 0.0042f);
-		R.MieScatteringScale *= 1.25f;
+		R.FogDensity = FMath::Min(R.FogDensity * 1.12f, 0.0040f);
+		R.MieScatteringScale *= 1.18f;
 		R.SaturationScale = 1.00f;
 		R.ContrastScale = 1.03f;
 		if (TimeOfDay == ETourResolvedTimeOfDay::Morning)
 		{
 			R.CloudAlbedoColor = FLinearColor(0.98f, 0.95f, 0.92f, 0.88f);
-			R.OnTrackExposureBiasDelta += 0.08f;
-			R.ShowroomExposureBiasDelta += 0.04f;
+			R.OnTrackExposureBiasDelta += 0.04f; // +0.12 EV total delta
+			R.ShowroomExposureBiasDelta += 0.03f;
+			R.OnTrackBloomThreshold = 1.80f;
+			R.OnTrackBloomIntensity = 0.24f;
 			R.AmbientTempC = 13.0f;
 			R.TrackTempC = 17.0f;
 		}
 		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
 		{
-			R.CloudAlbedoColor = FLinearColor(1.02f, 0.82f, 0.72f, 0.88f);
-			R.OnTrackExposureBiasDelta += 0.10f;
-			R.ShowroomExposureBiasDelta += 0.04f;
+			R.SkyLuminanceFactor = FLinearColor(0.76f, 0.80f, 0.96f);
+			R.CloudAlbedoColor = FLinearColor(0.98f, 0.79f, 0.69f, 0.88f);
+			R.OnTrackExposureBiasDelta += 0.02f; // +0.18 EV total delta (replaces legacy +0.52 EV)
+			R.ShowroomExposureBiasDelta += 0.03f;
+			R.OnTrackBloomThreshold = 1.50f;
+			R.OnTrackBloomIntensity = 0.26f;
 			R.AmbientTempC = 17.0f;
 			R.TrackTempC = 21.0f;
 		}
 		else
 		{
 			R.CloudAlbedoColor = FLinearColor(0.96f, 0.97f, 0.99f, 0.88f);
-			R.OnTrackExposureBiasDelta += 0.10f;
-			R.ShowroomExposureBiasDelta += 0.06f;
+			R.OnTrackExposureBiasDelta += 0.06f; // +0.06 EV total delta
+			R.ShowroomExposureBiasDelta += 0.05f;
 			R.AmbientTempC = 22.0f;
 			R.TrackTempC = 30.0f;
 		}
-		R.ShowcaseExposureBiasDelta += 0.06f;
+		R.ShowcaseExposureBiasDelta += 0.05f;
 		break;
 
 	case ETourResolvedWeatherState::Overcast:
@@ -721,12 +731,12 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		// Lowered LowerHemisphereColor prevents washed-out gray plastic sheen on dark racing asphalt.
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.145f, 0.148f, 0.162f)
-			: FLinearColor(0.12f, 0.125f, 0.13f));
-		R.FogDensity = FMath::Min(R.FogDensity * 1.55f, 0.0048f);
-		R.FogStartDistanceCm *= 0.85f;
-		R.FogMaxOpacity = 0.30f;
-		R.MieScatteringScale *= 1.45f;
+			? FLinearColor(0.100f, 0.104f, 0.118f)
+			: FLinearColor(0.112f, 0.118f, 0.125f));
+		R.FogDensity = FMath::Min(R.FogDensity * 1.50f, 0.0046f);
+		R.FogStartDistanceCm *= 0.86f;
+		R.FogMaxOpacity = 0.28f;
+		R.MieScatteringScale *= 1.38f;
 		// Anti-mud contrast guard: preserve crisp charcoal tarmac and red/white kerb separation.
 		R.SaturationScale = 0.96f;
 		R.ContrastScale = 1.035f;
@@ -735,8 +745,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SunColor = FLinearColor(0.97f, 0.95f, 0.92f);
 			R.SkyLightColor = FLinearColor(0.95f, 0.98f, 1.03f);
 			R.CloudAlbedoColor = FLinearColor(0.90f, 0.92f, 0.96f, 0.94f);
-			R.OnTrackExposureBiasDelta += 0.22f;
-			R.ShowroomExposureBiasDelta += 0.08f;
+			R.OnTrackExposureBiasDelta += 0.10f; // +0.18 EV total delta (replaces +0.36 EV)
+			R.ShowroomExposureBiasDelta += 0.06f;
+			R.OnTrackBloomThreshold = 1.65f;
+			R.OnTrackBloomIntensity = 0.25f;
 			R.AmbientTempC = 11.0f;
 			R.TrackTempC = 14.0f;
 		}
@@ -744,9 +756,12 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.98f, 0.81f, 0.67f);
 			R.SkyLightColor = FLinearColor(0.92f, 0.945f, 1.04f);
-			R.CloudAlbedoColor = FLinearColor(0.86f, 0.85f, 0.92f, 0.94f);
-			R.OnTrackExposureBiasDelta += 0.22f;
-			R.ShowroomExposureBiasDelta += 0.10f;
+			R.SkyLuminanceFactor = FLinearColor(0.64f, 0.68f, 0.84f);
+			R.CloudAlbedoColor = FLinearColor(0.84f, 0.83f, 0.90f, 0.94f);
+			R.OnTrackExposureBiasDelta += 0.06f; // +0.22 EV total delta (replaces legacy +0.64 EV)
+			R.ShowroomExposureBiasDelta += 0.08f;
+			R.OnTrackBloomThreshold = 1.40f;
+			R.OnTrackBloomIntensity = 0.28f;
 			R.AmbientTempC = 15.0f;
 			R.TrackTempC = 18.0f;
 		}
@@ -755,12 +770,14 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SunColor = FLinearColor(0.96f, 0.975f, 1.00f);
 			R.SkyLightColor = FLinearColor(0.96f, 0.985f, 1.02f);
 			R.CloudAlbedoColor = FLinearColor(0.86f, 0.89f, 0.93f, 0.94f);
-			R.OnTrackExposureBiasDelta += 0.24f;
-			R.ShowroomExposureBiasDelta += 0.12f;
+			R.OnTrackExposureBiasDelta += 0.16f; // +0.16 EV total delta
+			R.ShowroomExposureBiasDelta += 0.10f;
+			R.OnTrackBloomThreshold = 1.75f;
+			R.OnTrackBloomIntensity = 0.24f;
 			R.AmbientTempC = 19.0f;
 			R.TrackTempC = 24.0f;
 		}
-		R.ShowcaseExposureBiasDelta += 0.16f;
+		R.ShowcaseExposureBiasDelta += 0.14f;
 		break;
 
 	case ETourResolvedWeatherState::LightRain:
@@ -784,8 +801,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.OnTrackBloomSizeScale = 2.8f;
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.125f, 0.132f, 0.148f)
-			: FLinearColor(0.125f, 0.134f, 0.148f));
+			? FLinearColor(0.105f, 0.112f, 0.128f)
+			: FLinearColor(0.118f, 0.126f, 0.140f));
 		R.FogDensity = FMath::Clamp(R.FogDensity * 1.90f, 0.0036f, 0.0058f);
 		R.FogStartDistanceCm = FMath::Max(MinRainFogStartDistanceCm + 3000.0f, R.FogStartDistanceCm * 0.50f);
 		R.FogMaxOpacity = 0.38f;
@@ -799,7 +816,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SunColor = FLinearColor(0.92f, 0.94f, 0.97f);
 			R.SkyLightColor = FLinearColor(0.91f, 0.95f, 1.02f);
 			R.CloudAlbedoColor = FLinearColor(0.68f, 0.72f, 0.78f, 0.96f);
-			R.OnTrackExposureBiasDelta += 0.26f;
+			R.OnTrackExposureBiasDelta += 0.14f; // +0.22 EV total delta (replaces +0.40 EV)
 			R.AmbientTempC = 10.5f;
 			R.TrackTempC = 12.5f;
 		}
@@ -807,9 +824,10 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.92f, 0.82f, 0.74f);
 			R.SkyLightColor = FLinearColor(0.88f, 0.92f, 1.03f);
+			R.SkyLuminanceFactor = FLinearColor(0.54f, 0.58f, 0.72f);
 			R.CloudAlbedoColor = FLinearColor(0.68f, 0.71f, 0.79f, 0.96f);
-			// Cap Dusk+Rain OnTrack exposure bias delta <= +0.26 EV to prevent twilight blowout.
-			R.OnTrackExposureBiasDelta = MaxDuskRainOnTrackExposureBiasDelta;
+			// Cap Dusk+LightRain OnTrack exposure bias delta <= +0.24 EV to prevent twilight blowout.
+			R.OnTrackExposureBiasDelta = 0.22f;
 			R.AmbientTempC = 13.5f;
 			R.TrackTempC = 15.5f;
 		}
@@ -818,7 +836,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SunColor = FLinearColor(0.92f, 0.95f, 0.99f);
 			R.SkyLightColor = FLinearColor(0.92f, 0.96f, 1.02f);
 			R.CloudAlbedoColor = FLinearColor(0.66f, 0.70f, 0.77f, 0.96f);
-			R.OnTrackExposureBiasDelta += 0.26f;
+			R.OnTrackExposureBiasDelta += 0.20f;
 			R.AmbientTempC = 17.0f;
 			R.TrackTempC = 19.0f;
 		}
@@ -850,8 +868,8 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		R.OnTrackBloomSizeScale = 3.5f;
 		R.LowerHemisphereColor = ScaleLowerHemisphere(
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk)
-			? FLinearColor(0.115f, 0.122f, 0.138f)
-			: FLinearColor(0.145f, 0.155f, 0.172f));
+			? FLinearColor(0.100f, 0.108f, 0.124f)
+			: FLinearColor(0.125f, 0.134f, 0.150f));
 		R.FogDensity = FMath::Clamp(R.FogDensity * 2.15f, 0.0042f, 0.0068f);
 		R.FogStartDistanceCm = FMath::Max(6000.0f, R.FogStartDistanceCm * 0.35f);
 		R.FogMaxOpacity = 0.45f;
@@ -865,7 +883,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SunColor = FLinearColor(0.88f, 0.92f, 0.97f);
 			R.SkyLightColor = FLinearColor(0.89f, 0.94f, 1.02f);
 			R.CloudAlbedoColor = FLinearColor(0.45f, 0.49f, 0.58f, 0.99f);
-			R.OnTrackExposureBiasDelta += 0.02f;
+			R.OnTrackExposureBiasDelta += 0.02f; // +0.10 EV total delta
 			R.AmbientTempC = 9.5f;
 			R.TrackTempC = 11.0f;
 		}
@@ -873,15 +891,15 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.88f, 0.82f, 0.78f);
 			R.SkyLightColor = FLinearColor(0.86f, 0.91f, 1.02f);
-			// Visuals 2.2B Wave 1: Damp un-occluded twilight SkyAtmosphere/HeightFog inscattering
+			// Visuals 2.2B Wave 1 + Item 553: Damp un-occluded twilight SkyAtmosphere/HeightFog inscattering
 			// and lift storm cloud deck albedo slightly so upper sky stays physically brighter
 			// than distant grandstands/trees/wet asphalt (eliminating gStand/sky > 1.0 inversion).
 			R.SkyLuminanceFactor = FLinearColor(0.42f, 0.46f, 0.58f);
 			R.FogMaxOpacity = 0.28f;
 			R.AerialViewDistanceScale = 0.78f;
 			R.CloudAlbedoColor = FLinearColor(0.76f, 0.79f, 0.88f, 0.99f);
-			// Cap Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.26 EV (replacing legacy +0.50 EV).
-			R.OnTrackExposureBiasDelta = 0.24f;
+			// Cap Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.24 EV.
+			R.OnTrackExposureBiasDelta = 0.20f;
 			R.AmbientTempC = 12.0f;
 			R.TrackTempC = 13.5f;
 		}
@@ -890,13 +908,15 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 			R.SunColor = FLinearColor(0.88f, 0.92f, 0.98f);
 			R.SkyLightColor = FLinearColor(0.90f, 0.94f, 1.02f);
 			R.CloudAlbedoColor = FLinearColor(0.43f, 0.48f, 0.58f, 0.99f);
-			R.OnTrackExposureBiasDelta += 0.02f;
+			R.OnTrackExposureBiasDelta += 0.04f;
 			R.AmbientTempC = 15.0f;
 			R.TrackTempC = 16.0f;
 		}
 		// Showroom exposure isolation: never exceed +0.14 EV total delta in rain.
 		R.ShowroomExposureBiasDelta = FMath::Min(R.ShowroomExposureBiasDelta + 0.12f, MaxShowroomRainExposureBiasDelta);
-		R.ShowcaseExposureBiasDelta += 0.22f;
+		// Item 553 Option 1A: Dusk+HeavyRain aerial showcase needs extra EV lift so lit venue windows
+		// don't pull AutoExposure down into unreadable shadow on the surrounding circuit & grass.
+		R.ShowcaseExposureBiasDelta += (TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 0.78f : 0.24f;
 		break;
 
 	case ETourResolvedWeatherState::Clear:
@@ -1411,7 +1431,13 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 
 	if (Context == TourLookDev::EPostProcessContext::CircuitShowcase)
 	{
+		// Item 553 Option 1A: Unlock CircuitShowcase AutoExposureMinBrightness for rain/overcast/dusk
+		// so downward-looking aerial & overview views (100% darkened wet terrain, zero bright sky)
+		// never stall against the -0.50 midday EV floor and collapse to midnight black.
 		PP.AutoExposureBias += Recipe.ShowcaseExposureBiasDelta;
+		PP.AutoExposureMinBrightness = FMath::Min(
+			PP.AutoExposureMinBrightness,
+			ResolveCircuitShowcaseMinBrightness(TimeOfDay, WeatherState));
 		const float ShowcaseSat = FMath::Clamp(Recipe.SaturationScale * (1.05f / 1.03f), 0.90f, 1.08f);
 		const float ShowcaseCon = FMath::Clamp(Recipe.ContrastScale * (1.06f / 1.025f), 1.04f, 1.09f);
 		PP.ColorSaturation = FVector4(ShowcaseSat, ShowcaseSat, ShowcaseSat, 1.0f);
@@ -1422,7 +1448,7 @@ void FTourLookDev::ApplyAtmospherePostProcessForRecipe(
 			Recipe.ShadowGammaTint.R, Recipe.ShadowGammaTint.G, Recipe.ShadowGammaTint.B, 1.0f);
 		if (bIsRain)
 		{
-			PP.FilmToe = 0.44f;
+			PP.FilmToe = 0.42f;
 		}
 		else if (WeatherState == ETourResolvedWeatherState::Overcast)
 		{
@@ -1802,7 +1828,44 @@ float FTourLookDev::ResolveShowcaseShadowDistanceCm(
 	return FMath::Clamp(OverviewSlantCm + TrackHalfSpanCm + 30000.0f, 260000.0f, 550000.0f);
 }
 
-void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase, bool bHighAltitudeOverview)
+float FTourLookDev::ResolveCircuitShowcaseMinBrightness(
+	TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+	TourAtmosphere::ETourResolvedWeatherState WeatherState)
+{
+	using TourAtmosphere::ETourResolvedTimeOfDay;
+	using TourAtmosphere::ETourResolvedWeatherState;
+	const bool bDusk = (TimeOfDay == ETourResolvedTimeOfDay::Dusk);
+	switch (WeatherState)
+	{
+	case ETourResolvedWeatherState::HeavyRain:
+		return bDusk ? -3.10f : -2.40f;
+	case ETourResolvedWeatherState::LightRain:
+		return bDusk ? -2.35f : -1.85f;
+	case ETourResolvedWeatherState::Overcast:
+		return bDusk ? -1.45f : -1.20f;
+	case ETourResolvedWeatherState::Cloudy:
+	case ETourResolvedWeatherState::Clear:
+	default:
+		return bDusk ? -1.20f : -0.50f;
+	}
+}
+
+float FTourLookDev::ResolveShowcaseCloudLayerBottomKm(
+	float RecipeBottomKm,
+	bool bHighAltitudeOverview,
+	float CameraAltitudeCm)
+{
+	const float SafeBaseKm = (FMath::IsFinite(RecipeBottomKm) && RecipeBottomKm > 0.1f) ? RecipeBottomKm : 1.45f;
+	if (!bHighAltitudeOverview || !FMath::IsFinite(CameraAltitudeCm) || CameraAltitudeCm <= 0.0f)
+	{
+		return SafeBaseKm;
+	}
+	const float CamAltKm = CameraAltitudeCm / 100000.0f;
+	return FMath::Max(SafeBaseKm, CamAltKm + TopDownCloudClearanceKm);
+}
+
+void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase,
+	bool bHighAltitudeOverview, float CameraAltitudeCm)
 {
 	if (World)
 	{
@@ -1818,6 +1881,26 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 		const TourLookDev::FTourAtmosphereRecipe Recipe =
 			BuildAtmosphereRecipe(ActiveCircuit, GActiveAtmosphere, GActiveCloudsVisible);
 		const bool bOverviewTier = bAerialShowcase && bHighAltitudeOverview;
+
+		static TMap<TourTrackRegistry::ETourCircuitId, float> LastOverviewCamAltCmByCircuit;
+		float ResolvedCamAltCm = CameraAltitudeCm;
+		if (bOverviewTier)
+		{
+			if (FMath::IsFinite(ResolvedCamAltCm) && ResolvedCamAltCm > 0.0f)
+			{
+				LastOverviewCamAltCmByCircuit.Add(ActiveCircuit, ResolvedCamAltCm);
+			}
+			else
+			{
+				const TourTrackRegistry::FShowcaseCameraPreset& OverviewCam =
+					TourTrackRegistry::ById(ActiveCircuit).ShowcaseCameras[1];
+				const float PresetAltCm = static_cast<float>(OverviewCam.AltitudeCm + FMath::Max(0.0, OverviewCam.TargetCm.Z));
+				const float* CachedAlt = LastOverviewCamAltCmByCircuit.Find(ActiveCircuit);
+				ResolvedCamAltCm = CachedAlt ? FMath::Max(PresetAltCm, *CachedAlt) : PresetAltCm;
+			}
+		}
+		const float TargetCloudBottomKm = ResolveShowcaseCloudLayerBottomKm(
+			Recipe.CloudLayerBottomKm, bOverviewTier, ResolvedCamAltCm);
 
 		bool bAtmosphereChanged = false;
 		const float DriveStartDepth = Recipe.AerialStartDepthKm;
@@ -1866,13 +1949,31 @@ void FTourLookDev::SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowc
 			}
 			if (UExponentialHeightFogComponent* Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>())
 			{
+				const bool bDisableVolFog = bAerialShowcase && (Fog->bEnableVolumetricFog != 0);
 				if (!FMath::IsNearlyEqual(Fog->FogDensity, TargetFogDensity, 1.e-5f) ||
 					!FMath::IsNearlyEqual(Fog->StartDistance, TargetFogStart, 1.0f) ||
-					!FMath::IsNearlyEqual(Fog->FogMaxOpacity, TargetFogMaxOpacity, 1.e-3f))
+					!FMath::IsNearlyEqual(Fog->FogMaxOpacity, TargetFogMaxOpacity, 1.e-3f) ||
+					bDisableVolFog)
 				{
 					Fog->SetFogDensity(TargetFogDensity);
 					Fog->SetStartDistance(TargetFogStart);
 					Fog->SetFogMaxOpacity(TargetFogMaxOpacity);
+					if (bDisableVolFog)
+					{
+						Fog->SetVolumetricFog(false);
+					}
+					Fog->MarkRenderStateDirty();
+					bAtmosphereChanged = true;
+				}
+			}
+			if (UVolumetricCloudComponent* Clouds = Actor->FindComponentByClass<UVolumetricCloudComponent>())
+			{
+				// Item 553 Option 1A: Lift cloud deck cleanly above TopDown helicopter overview camera
+				// (e.g. Spa 2.65 km -> cloud base 3.50 km) and restore exact recipe altitude when leaving.
+				if (!FMath::IsNearlyEqual(Clouds->LayerBottomAltitude, TargetCloudBottomKm, 1.e-2f))
+				{
+					Clouds->SetLayerBottomAltitude(TargetCloudBottomKm);
+					Clouds->MarkRenderStateDirty();
 					bAtmosphereChanged = true;
 				}
 			}

@@ -303,15 +303,23 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 	// 7. Visuals 2.2B Wave 1: Dusk+HeavyRain SkyLight safety cap, Dusk dry headlights, runtime dynamic PP
 	//    interpolation (dirty threshold + RainLensMID preservation), and LightRain dry/wet hierarchy.
 	{
-		// 7a. Dusk + HeavyRain SkyLightIntensity strictly in [2.7, 3.1] & ExposureDelta <= +0.26 EV across all 4 circuits.
+		// 7a. Item 553 Option 3A: Dusk + HeavyRain/Cloudy/Overcast SkyLight & exposure safety bounds across all 4 circuits.
 		for (const ETourCircuitId CircuitId : Circuits)
 		{
 			const FTourAtmosphereRecipe DuskHeavy = FTourLookDev::BuildAtmosphereRecipeForState(
 				CircuitId, ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::HeavyRain, true);
-			TestTrue(TEXT("Visuals 2.2B: Dusk+HeavyRain SkyLightIntensity converged into [2.7, 3.1] (eliminates 7.26 inversion)"),
-				DuskHeavy.SkyLightIntensity >= 2.7f && DuskHeavy.SkyLightIntensity <= 3.1f);
-			TestTrue(TEXT("Visuals 2.2B: Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.26 EV"),
-				DuskHeavy.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f);
+			const FTourAtmosphereRecipe DuskCloudy = FTourLookDev::BuildAtmosphereRecipeForState(
+				CircuitId, ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::Cloudy, true);
+			const FTourAtmosphereRecipe DuskOvercast = FTourLookDev::BuildAtmosphereRecipeForState(
+				CircuitId, ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::Overcast, true);
+			TestTrue(TEXT("Item 553 3A: Dusk+HeavyRain SkyLightIntensity converged into [2.25, 2.60] (eliminates sky/ground inversion)"),
+				DuskHeavy.SkyLightIntensity >= 2.25f && DuskHeavy.SkyLightIntensity <= 2.60f);
+			TestTrue(TEXT("Item 553 3A: Dusk+Cloudy & Dusk+Overcast SkyLight restrained (<= 1.85 / <= 2.15) to eliminate chalk-white trackside"),
+				DuskCloudy.SkyLightIntensity <= 1.85f && DuskOvercast.SkyLightIntensity <= 2.15f);
+			TestTrue(TEXT("Item 553 3A: Dusk OnTrackExposureBiasDelta <= +0.24 EV across Cloudy/Overcast/HeavyRain"),
+				DuskHeavy.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f &&
+				DuskCloudy.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskDryOnTrackExposureBiasDelta + 1e-4f &&
+				DuskOvercast.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskDryOnTrackExposureBiasDelta + 1e-4f);
 			TestTrue(TEXT("Visuals 2.2B: HeavyRain CloudTracingMaxDistanceKm == 32.0 km"),
 				FMath::IsNearlyEqual(DuskHeavy.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
 		}
@@ -496,6 +504,28 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			1.0f, TourSettings::EQualityPreset::Epic, false, false, false, false);
 		TestTrue(TEXT("Item 507 Plan A: NS_TourRainGPU FarStormCurtain spawn rate active in HeavyRain"),
 			HeavyRates.FarPerSec >= 3000.0f);
+
+		// Item 553 Option 1A: Menu CircuitShowcase Orbit strips foreground camera-blocking Near streaks to 0.
+		const FRainNiagaraSpawnRates ShowcaseOrbitRates = ComputeRainNiagaraSpawnRates(
+			1.0f, TourSettings::EQualityPreset::Epic, /*bInShowroom=*/false, /*bInCircuitShowcase=*/true,
+			/*bTopDownShowcase=*/false, /*bIsTvBroadcast=*/false);
+		TestTrue(TEXT("Item 553 1A: CircuitShowcase Orbit sets NearPerSec == 0.0 and preserves attenuated Mid/Far atmosphere"),
+			FMath::IsNearlyZero(ShowcaseOrbitRates.NearPerSec, 1e-4f) &&
+			ShowcaseOrbitRates.MidPerSec > 0.0f && ShowcaseOrbitRates.MidPerSec < HeavyRates.MidPerSec * 0.5f &&
+			ShowcaseOrbitRates.FarPerSec > 0.0f && ShowcaseOrbitRates.FarPerSec < HeavyRates.FarPerSec * 0.75f &&
+			FMath::IsNearlyZero(ShowcaseOrbitRates.SplashPerSec, 1e-4f));
+
+		// Item 553 Option 2A: Batched rival headlight halos omit dry asphalt ground-pool quads (strictly 2 glare quads/car).
+		TArray<ATourRainVolumeActor::FRivalHaloInstance> RivalHalos;
+		RivalHalos.Add({ FTransform(FVector(1000.0, 0.0, 50.0)), FVector(215.0, 70.0, 20.0) });
+		RivalHalos.Add({ FTransform(FVector(2500.0, 200.0, 50.0)), FVector(215.0, 70.0, 20.0) });
+		RainActor->UpdateBatchedRivalHalos(RivalHalos, 0.18f, /*bIncludeWetGroundPools=*/false);
+		TestEqual(TEXT("Item 553 2A: Dry-dusk rival halos emit strictly 2 glare quads/car (zero floating ground-pool trapezoids)"),
+			RainActor->GetBatchedRivalHaloQuadCount(), 4);
+		RainActor->UpdateBatchedRivalHalos(RivalHalos, 0.65f, /*bIncludeWetGroundPools=*/true);
+		TestEqual(TEXT("Item 553 2A: Wet-road rival halos emit 4 quads/car (2 glare + 2 wet ground pools)"),
+			RainActor->GetBatchedRivalHaloQuadCount(), 8);
+		RainActor->UpdateBatchedRivalHalos({}, 0.0f, false);
 		RainActor->UpdateFrameEffects(
 			FVector(1000.0, 2000.0, 200.0), FRotator::ZeroRotator, 50.0f,
 			FVector(1200.0, 2000.0, 100.0), FRotator::ZeroRotator, true, 1.0f,
@@ -559,23 +589,32 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 		ATourCarBody* RivalCar = NewObject<ATourCarBody>(GetTransientPackage());
 		if (TestNotNull(TEXT("FocusCar constructed"), FocusCar) && TestNotNull(TEXT("RivalCar constructed"), RivalCar))
 		{
-			// Focus car in HeavyRain -> 2 non-shadow IES SpotLights + M4 volumetric scattering + rear crimson bounce
-			FocusCar->SetWeatherLightingState(0, true, 1.0f, 2.6f, false, -1.0f, 45.0f, true, 1.25f, true);
+			// Focus car in HeavyRain -> 2 non-shadow physical inverse-squared candela IES SpotLights + M4 volumetric scattering
+			FocusCar->SetWeatherLightingState(0, true, 1.0f, 2.6f, false, -1.0f, 45.0f, true, 1.25f, true, /*InGlobalWetness=*/0.92f);
 			TestEqual(TEXT("Focus car enables 2 non-shadow headlight SpotLights in HeavyRain"),
 				FocusCar->GetActiveHeadlightSpotCount(), 2);
+			TestTrue(TEXT("Item 553 2A: Focus headlights use physical inverse-squared falloff (eliminates flat cartoon triangles)"),
+				FocusCar->DoesHeadlightSpotUseInverseSquaredFalloff());
 			TestTrue(TEXT("M4: Focus headlights drive VolumetricScatteringIntensity > 5.0 when rain VolumetricFog active"),
 				FocusCar->GetHeadlightVolumetricScatteringIntensity() > 5.0f);
 			TestTrue(TEXT("M4: Focus car enables unshadowed rear crimson wet-road reflection bounce in rain"),
 				FocusCar->IsRearCrimsonBounceActive());
 			TestTrue(TEXT("Item 446 Q1: Focus headlight mounted at real headlamp height (Z < 25 cm, not legacy +52 cm)"),
 				FocusCar->GetHeadlightSpotRelativeLocation(0).Z < 25.0 && FocusCar->GetHeadlightSpotRelativeLocation(0).Z > 5.0);
-			TestTrue(TEXT("Visuals 2.2B: Focus headlight OuterConeAngle tightened to 29 deg (<= 29.5 deg) to curb wall spill"),
-				FocusCar->GetHeadlightSpotOuterConeAngleDeg() > 20.0f && FocusCar->GetHeadlightSpotOuterConeAngleDeg() <= 29.5f);
-			TestTrue(TEXT("Item 446 Q1: Focus headlight enables SetAffectReflection(true) for wet specular columns"),
+			TestTrue(TEXT("Item 553 2A: Focus headlight OuterConeAngle uses wide soft penumbra (36 deg) with inverse-squared falloff"),
+				FocusCar->GetHeadlightSpotOuterConeAngleDeg() >= 32.0f && FocusCar->GetHeadlightSpotOuterConeAngleDeg() <= 38.0f);
+			TestTrue(TEXT("Item 553 2A: Focus headlight enables SetAffectReflection(true) on wet/rain roads for specular columns"),
 				FocusCar->DoesHeadlightSpotAffectReflection());
 			TestFalse(TEXT("Focus car disables rival headlight halos"), FocusCar->AreHeadlightHalosVisible());
 			TestTrue(TEXT("CarIndex 0 phase offset == 0.0"),
 				FMath::IsNearlyEqual(FocusCar->GetAppliedRainLightPhaseOffset(), 0.0f, 1e-4f));
+
+			// Item 553 Option 2A: Dry Dusk+Cloudy disables SetAffectReflection(false) so dry walls/wings never catch specular blasts.
+			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.55f, false, -1.0f, 45.0f, false, 1.0f, false, /*InGlobalWetness=*/0.0f);
+			TestEqual(TEXT("Item 553 2A: Focus car keeps 2 inverse-squared SpotLights active in dry Dusk"),
+				FocusCar->GetActiveHeadlightSpotCount(), 2);
+			TestFalse(TEXT("Item 553 2A: Dry Dusk disables SetAffectReflection(false) on focus headlights (eliminates wall/wing blasts)"),
+				FocusCar->DoesHeadlightSpotAffectReflection());
 
 			// Rival car index 3 in HeavyRain -> 0 headlight SpotLights, unlit halos + rear crimson bounce visible
 			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false, -1.0f, 48.0f, true, 1.10f, true);

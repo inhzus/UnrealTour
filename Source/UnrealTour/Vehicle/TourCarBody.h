@@ -157,7 +157,26 @@ public:
 		bool bIsFocusCar,
 		bool bDualBars);
 
-	// Wave 2A / Item 446 / Item 458 / Item 484 Q2 weather lighting & M2 wetness synchronization:
+	// Item 553 Option 2A: Physical inverse-squared GT3 endurance low-beam headlight constants
+	// (eliminates flat non-inverse-squared cartoon triangle beams and dry pit-wall specular blasts).
+	static constexpr float FocusHeadlightDipPitchDeg = -4.2f;       // deg, grounded road dip
+	static constexpr float FocusHeadlightInnerConeDeg = 8.0f;       // deg, soft central beam core
+	static constexpr float FocusHeadlightOuterConeDeg = 36.0f;      // deg, wide soft penumbra (zero sharp triangle edge)
+	static constexpr float FocusHeadlightSourceRadiusCm = 10.0f;    // cm, compact LED projector lens
+	static constexpr float FocusHeadlightDryRadiusCm = 3800.0f;     // cm (38 m), dry dusk low-beam reach
+	static constexpr float FocusHeadlightWetRadiusCm = 5200.0f;     // cm (52 m), wet/rain penetration reach
+	static constexpr float FocusHeadlightDryMinCandelas = 45.0f;    // cd, subtle dry dusk low-beam fill
+	static constexpr float FocusHeadlightDryMaxCandelas = 65.0f;    // cd, dusk overcast low-beam fill
+	static constexpr float FocusHeadlightWetMinCandelas = 115.0f;   // cd, light rain inverse-squared road illumination
+	static constexpr float FocusHeadlightWetMaxCandelas = 210.0f;   // cd, heavy rain inverse-squared road illumination
+	static constexpr float FocusHeadlightWetSpecularScale = 0.45f;  // restrained wet specular (no wall/wing blowout)
+	static constexpr float FocusHeadlightDrySpecularScale = 0.25f;  // subtle dry low-beam specular
+	static constexpr float FocusHeadlightWetReflectThresh = 0.10f;  // [0..1], enable SetAffectReflection only on wet road
+	static constexpr float FocusHeadlightLeadCloseDistCm = 1000.0f; // cm (10 m), min close-following attenuation floor
+	static constexpr float FocusHeadlightLeadFarDistCm = 2000.0f;   // cm (20 m), full unattenuated beam distance
+	static constexpr float FocusHeadlightLeadMinAtten = 0.08f;      // 8% floor prevents blowing out leading car rear
+
+	// Wave 2A / Item 446 / Item 458 / Item 484 Q2 / Item 553 Option 2A weather lighting & M2 wetness synchronization:
 	//  - Sets staggered FIA 4 Hz rain-light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID
 	//  - Pushes live per-car CarSpeedMps onto Paint & Glass MIDs for M2 side rivulet airflow slant
 	//  - Preserves >35 m headlights in rain / M_Gt3Mirror
@@ -178,7 +197,8 @@ public:
 		bool bInEnableVolumetricHeadlights = false,
 		float InBrakeDrive = -1.0f,
 		float InRainStrobeDrive = -1.0f,
-		bool bInUseExternalBatchedHalos = false);
+		bool bInUseExternalBatchedHalos = false,
+		float InGlobalWetness = -1.0f);
 
 	int32 GetActiveHeadlightSpotCount() const;
 	bool AreHeadlightHalosVisible() const;
@@ -193,6 +213,7 @@ public:
 	FVector GetHeadlightSpotRelativeLocation(int32 SideIndex) const;
 	float GetHeadlightSpotOuterConeAngleDeg() const;
 	bool DoesHeadlightSpotAffectReflection() const;
+	bool DoesHeadlightSpotUseInverseSquaredFalloff() const;
 
 	// ACES-safe SU7 Ultra coachwork taillight/brake-light linear RGB constants (behind 82.6%-opaque M_Glazing):
 	// subtle blue counter-tint neutralizes ACES AP1 red-to-orange skew under +0.32 EV / Sun=11.4.

@@ -393,10 +393,10 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 
 		FPostProcessSettings DuskTrack;
 		FTourLookDev::ApplyAtmospherePostProcess(DuskTrack, EPostProcessContext::OnTrack, DuskClear, ETourCircuitId::SilverstoneGP, true);
-		TestTrue(TEXT("Dusk lifts OnTrack exposure bias and lowers bloom threshold for dusk lamps"),
-			DuskTrack.AutoExposureBias > BaseTrack.AutoExposureBias + 0.30f &&
-			FMath::IsNearlyEqual(DuskTrack.BloomThreshold, 1.25f, 1.e-4f) &&
-			FMath::IsNearlyEqual(DuskTrack.BloomIntensity, 0.30f, 1.e-4f));
+		TestTrue(TEXT("Item 553 3A: Dusk Clear uses restrained OnTrack exposure lift and raised bloom threshold (1.55) to prevent washed-out trackside"),
+			FMath::IsNearlyEqual(DuskTrack.AutoExposureBias, BaseTrack.AutoExposureBias + 0.16f, 1.e-4f) &&
+			FMath::IsNearlyEqual(DuskTrack.BloomThreshold, 1.55f, 1.e-4f) &&
+			FMath::IsNearlyEqual(DuskTrack.BloomIntensity, 0.26f, 1.e-4f));
 
 		// Visuals 2.2B Wave 1: Noon Clear cool-sky separation (warm sun vs cool azure shadow fill).
 		const FTourAtmosphereRecipe SilverstoneNoon = FTourLookDev::BuildAtmosphereRecipe(
@@ -503,9 +503,91 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerHeightKm, 3.8f, 1e-3f) &&
 			FMath::IsNearlyEqual(LightRainRecipe.CloudGlobalDensity, 0.036f, 1e-4f) &&
 			FMath::IsNearlyEqual(LightRainRecipe.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
-		TestTrue(TEXT("Visuals 2.2B: Monza Dusk+HeavyRain SkyLightIntensity converged into [2.7, 3.1] & ExposureDelta <= +0.26 EV"),
-			MonzaDuskHeavyRain.SkyLightIntensity >= 2.7f && MonzaDuskHeavyRain.SkyLightIntensity <= 3.1f &&
+		TestTrue(TEXT("Item 553 3A: Monza Dusk+HeavyRain SkyLightIntensity converged into [2.25, 2.60] & ExposureDelta <= +0.24 EV"),
+			MonzaDuskHeavyRain.SkyLightIntensity >= 2.25f && MonzaDuskHeavyRain.SkyLightIntensity <= 2.60f &&
 			MonzaDuskHeavyRain.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f);
+
+		// 10. Item 553 Phase 2 Regression Contracts:
+		//   (a) Full 15-cell (3 ToD x 5 Weather) x 4 circuits SkyLight & exposure-lift bounds (no Dusk Cloudy/Overcast whiteout).
+		const ETourCircuitId AllCircuits[] = {
+			ETourCircuitId::SilverstoneGP,
+			ETourCircuitId::SpaFrancorchamps,
+			ETourCircuitId::SuzukaGP,
+			ETourCircuitId::MonzaGP
+		};
+		const ETourResolvedTimeOfDay AllTods[] = {
+			ETourResolvedTimeOfDay::Morning,
+			ETourResolvedTimeOfDay::Noon,
+			ETourResolvedTimeOfDay::Dusk
+		};
+		const ETourResolvedWeatherState AllWeathers[] = {
+			ETourResolvedWeatherState::Clear,
+			ETourResolvedWeatherState::Cloudy,
+			ETourResolvedWeatherState::Overcast,
+			ETourResolvedWeatherState::LightRain,
+			ETourResolvedWeatherState::HeavyRain
+		};
+		for (const ETourCircuitId CId : AllCircuits)
+		{
+			for (const ETourResolvedTimeOfDay Tod : AllTods)
+			{
+				for (const ETourResolvedWeatherState Wx : AllWeathers)
+				{
+					const FTourAtmosphereRecipe Rec = FTourLookDev::BuildAtmosphereRecipeForState(CId, Tod, Wx, true);
+					const float EffectiveAmbient = Rec.SkyLightIntensity * FMath::Pow(2.0f, Rec.OnTrackExposureBiasDelta);
+					TestTrue(FString::Printf(TEXT("Item 553 3A: Circuit=%d ToD=%d Wx=%d SkyLight %.2f in [1.35, 3.15] & EffectiveAmbient %.2f <= 3.60"),
+							int32(CId), int32(Tod), int32(Wx), Rec.SkyLightIntensity, EffectiveAmbient),
+						Rec.SkyLightIntensity >= 1.35f && Rec.SkyLightIntensity <= 3.15f && EffectiveAmbient <= 3.60f);
+					if (Tod == ETourResolvedTimeOfDay::Dusk)
+					{
+						TestTrue(FString::Printf(TEXT("Item 553 3A: Dusk Circuit=%d Wx=%d OnTrackExposureBiasDelta %.2f <= +0.24 EV"),
+								int32(CId), int32(Wx), Rec.OnTrackExposureBiasDelta),
+							Rec.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskDryOnTrackExposureBiasDelta + 1e-4f);
+						TestTrue(FString::Printf(TEXT("Item 553 3A: Dusk Circuit=%d Wx=%d LowerHemisphere <= 0.145 (no chalky ground bounce)"),
+								int32(CId), int32(Wx)),
+							Rec.LowerHemisphereColor.R <= 0.145f && Rec.LowerHemisphereColor.G <= 0.145f && Rec.LowerHemisphereColor.B <= 0.145f);
+						if (Wx == ETourResolvedWeatherState::Cloudy)
+						{
+							TestTrue(TEXT("Item 553 3A: Dusk+Cloudy SkyLightIntensity <= 1.85"), Rec.SkyLightIntensity <= 1.85f);
+						}
+						if (Wx == ETourResolvedWeatherState::Overcast)
+						{
+							TestTrue(TEXT("Item 553 3A: Dusk+Overcast SkyLightIntensity <= 2.15"), Rec.SkyLightIntensity <= 2.15f);
+						}
+					}
+				}
+			}
+		}
+
+		//   (b) Bug #1 Option 1A: Menu Track Tab (CircuitShowcase) unlocks AutoExposureMinBrightness for rain/dusk
+		//       and lifts VolumetricCloud LayerBottomAltitude strictly above TopDown overview cameras on all 4 circuits.
+		TestTrue(TEXT("Item 553 1A: CircuitShowcase Clear MinBrightness preserved at -0.50"),
+			FMath::IsNearlyEqual(FTourLookDev::ResolveCircuitShowcaseMinBrightness(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::Clear), -0.50f, 1e-4f));
+		TestTrue(TEXT("Item 553 1A: CircuitShowcase Noon LightRain MinBrightness unlocked <= -1.85"),
+			FTourLookDev::ResolveCircuitShowcaseMinBrightness(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::LightRain) <= -1.85f + 1e-4f);
+		TestTrue(TEXT("Item 553 1A: CircuitShowcase Noon HeavyRain MinBrightness unlocked <= -2.40"),
+			FTourLookDev::ResolveCircuitShowcaseMinBrightness(ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::HeavyRain) <= -2.40f + 1e-4f);
+		TestTrue(TEXT("Item 553 1A: CircuitShowcase Dusk HeavyRain MinBrightness unlocked <= -2.65"),
+			FTourLookDev::ResolveCircuitShowcaseMinBrightness(ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::HeavyRain) <= -2.65f + 1e-4f);
+
+		FPostProcessSettings ShowcaseRainPP;
+		FTourLookDev::ApplyAtmospherePostProcess(ShowcaseRainPP, EPostProcessContext::CircuitShowcase, NoonHeavyRain, ETourCircuitId::SilverstoneGP, true);
+		TestTrue(TEXT("Item 553 1A: ApplyAtmospherePostProcess propagates unlocked MinBrightness <= -2.40 & FilmToe 0.42 to CircuitShowcase HeavyRain"),
+			ShowcaseRainPP.AutoExposureMinBrightness <= -2.40f + 1e-4f &&
+			FMath::IsNearlyEqual(ShowcaseRainPP.FilmToe, 0.42f, 1e-4f));
+
+		for (const ETourCircuitId CId : AllCircuits)
+		{
+			const TourTrackRegistry::FShowcaseCameraPreset& OverviewCam = TourTrackRegistry::ById(CId).ShowcaseCameras[1];
+			const float CamAltCm = static_cast<float>(OverviewCam.AltitudeCm + FMath::Max(0.0, OverviewCam.TargetCm.Z));
+			const float CamAltKm = CamAltCm / 100000.0f;
+			const float LiftedBottomKm = FTourLookDev::ResolveShowcaseCloudLayerBottomKm(1.45f, true, CamAltCm);
+			TestTrue(FString::Printf(TEXT("Item 553 1A: Circuit=%d TopDown cloud base %.2f km clears camera %.2f km by >= 0.85 km"),
+					int32(CId), LiftedBottomKm, CamAltKm),
+				LiftedBottomKm >= CamAltKm + FTourLookDev::TopDownCloudClearanceKm - 1e-3f);
+		}
+		TestTrue(TEXT("Item 553 1A: Orbit (non-TopDown) preserves exact recipe cloud layer bottom (1.45 km)"),
+			FMath::IsNearlyEqual(FTourLookDev::ResolveShowcaseCloudLayerBottomKm(1.45f, false, 265000.0f), 1.45f, 1e-4f));
 	}
 
 	return !HasAnyErrors();

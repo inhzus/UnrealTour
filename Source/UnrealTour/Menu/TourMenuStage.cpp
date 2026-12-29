@@ -4,6 +4,7 @@
 #include "../Vehicle/TourCarBody.h"
 #include "../Vehicle/TourVehicleRegistry.h"
 #include "../Rendering/TourLookDev.h"
+#include "../Rendering/TourWeatherSubsystem.h"
 #include "Components/DecalComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
@@ -1961,12 +1962,18 @@ void ATourMenuStage::Tick(float Dt)
     }
     TickShowroomCamera(Dt, bSnap);
     TickCamera(Dt);
+    // Item 553 SSOT hygiene: when UTourWeatherSubsystem is active in the world, it is the single
+    // per-tick writer of MPC_TourWeather; avoid redundant per-tick writes from ATourMenuStage::Tick.
     if (!bShowroomVisible && View != TourMenu::EMapView::TopDown)
     {
-        const TourMenuStageInternal::FStageWeatherPreviewState Wx =
-            TourMenuStageInternal::StageWeatherStateMap().FindRef(this);
-        TourMenuStageInternal::ApplyMenuStageWeatherGuards(
-            GetWorld(), false, View, Wx.Preset, Wx.Seed, StageClock, CurCircuitFov, bSnap);
+        UWorld* World = GetWorld();
+        if (!World || !World->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            const TourMenuStageInternal::FStageWeatherPreviewState Wx =
+                TourMenuStageInternal::StageWeatherStateMap().FindRef(this);
+            TourMenuStageInternal::ApplyMenuStageWeatherGuards(
+                World, false, View, Wx.Preset, Wx.Seed, StageClock, CurCircuitFov, bSnap);
+        }
     }
 }
 

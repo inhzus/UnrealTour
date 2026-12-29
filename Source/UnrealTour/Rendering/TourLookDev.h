@@ -117,9 +117,11 @@ public:
 	static constexpr int32 DlssRRPresetE = 5;
 	static constexpr int32 DlssRRPresetF = 6;
 
-	// Dynamic rain & Showroom safety ceilings (Wave 2A + Item 458 M4 + Visuals 2.2B Wave 1):
+	// Dynamic rain & Showroom safety ceilings (Wave 2A + Item 458 M4 + Visuals 2.2B + Item 553 P0):
 	static constexpr float MaxShowroomRainExposureBiasDelta = 0.14f;
-	static constexpr float MaxDuskRainOnTrackExposureBiasDelta = 0.26f;
+	static constexpr float MaxDuskRainOnTrackExposureBiasDelta = 0.24f;
+	static constexpr float MaxDuskDryOnTrackExposureBiasDelta = 0.24f;
+	static constexpr float TopDownCloudClearanceKm = 0.85f;                // km above TopDown camera
 	static constexpr float RainCloudTracingMaxDistanceKm = 32.0f;
 	static constexpr float ClearCloudTracingMaxDistanceKm = 50.0f;
 	static constexpr float MaxRainFogDensity = 0.0085f;
@@ -318,12 +320,31 @@ public:
 		bool bHighAltitudeOverview = false);
 
 	/**
-	 * Adjusts aerial haze, height fog start distance, and directional shadow reach
-	 * while viewing the elevated Menu Circuit Showcase (with a dedicated high-altitude
-	 * overview tier for full-circuit TopDown views), and restores exact per-circuit
-	 * on-track world atmosphere defaults when leaving it.
+	 * Resolves the minimum AutoExposure brightness (EV100) for Menu Circuit Showcase
+	 * so downward-looking aerial/overview views remain legible in rain, overcast, and dusk
+	 * without altering Clear midday exposure.
 	 */
-	static void SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase, bool bHighAltitudeOverview = false);
+	static float ResolveCircuitShowcaseMinBrightness(
+		TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+		TourAtmosphere::ETourResolvedWeatherState WeatherState);
+
+	/**
+	 * Resolves VolumetricCloud LayerBottomAltitude (km) for Menu Circuit Showcase so
+	 * high-altitude TopDown helicopter overview cameras never fly inside/above storm decks.
+	 */
+	static float ResolveShowcaseCloudLayerBottomKm(
+		float RecipeBottomKm,
+		bool bHighAltitudeOverview,
+		float CameraAltitudeCm);
+
+	/**
+	 * Adjusts aerial haze, height fog start distance, volumetric cloud clearance, and
+	 * directional shadow reach while viewing the elevated Menu Circuit Showcase (with a
+	 * dedicated high-altitude overview tier for full-circuit TopDown views), and restores
+	 * exact per-circuit on-track world atmosphere defaults when leaving it.
+	 */
+	static void SetCircuitShowcaseAtmosphere(UWorld* World, bool bAerialShowcase,
+		bool bHighAltitudeOverview = false, float CameraAltitudeCm = -1.0f);
 
 	/**
 	 * Configures lightweight post-processing for the orthographic Main Menu map camera

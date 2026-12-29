@@ -1,7 +1,10 @@
 """Generate the shared surface materials in a UE Python commandlet."""
+import os
 from pathlib import Path
 import sys
 import unreal as u
+
+HEADLIGHT_HALO_ONLY = os.environ.get("HEADLIGHT_HALO_ONLY") == "1"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "Vehicle"))
 import VehicleWetnessHelper as vwet
@@ -51,6 +54,92 @@ def custom(x, y, label, code, size, **sources):
 def save():
     assert assets.save_loaded_asset(mat, False)
     u.log("Tour surface saved " + mat.get_name())
+
+weather_mpc = u.EditorAssetLibrary.load_asset("/Game/Rendering/MPC_TourWeather")
+assert weather_mpc, "Missing /Game/Rendering/MPC_TourWeather (run CreateWeatherAssets.py first)"
+
+def build_headlight_halo():
+    global mat
+    # ==============================================================================
+    # M_HeadlightHalo — Item 446 Option A + Item 553 Option 2A Directional Rival Headlamp Glare Cards + Wet Ground Pools
+    #   Replaces legacy 2.72 m side-visible crossed triangle cones:
+    #     VC.a > 0.5: camera-facing headlamp lens glare card gated by dot(CarFwdWS, ToCam)^3.2 + DepthFade
+    #     VC.a <= 0.5: subtle low-profile wet asphalt ground light pool modulated by GlobalWetness + DepthFade
+    #   Zero dynamic lights on rivals; MSM_UNLIT + BLEND_ADDITIVE + output_translucent_velocity=False.
+    # ==============================================================================
+    mat = material("M_HeadlightHalo")
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_ADDITIVE)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("allow_front_layer_translucency", False)
+    mat.set_editor_property("screen_space_reflections", False)
+    mat.set_editor_property("output_translucent_velocity", False)
+
+    h_vc = node("VertexColor", -960, -260)
+    h_uv0 = node("TextureCoordinate", -960, -100, coordinate_index=0)
+    h_wpos = node("WorldPosition", -960, 40)
+    h_cpos = node("CameraPositionWS", -960, 160)
+    h_vnorm = node("VertexNormalWS", -960, 280)
+    h_int = scalar("HaloIntensity", 0.55, -960, 400)
+    h_show = node("CollectionParameter", -960, 520, collection=weather_mpc, parameter_name="ShowroomMask")
+    h_wet = node("CollectionParameter", -960, 640, collection=weather_mpc, parameter_name="GlobalWetness")
+    h_one = node("Constant", -740, 740, r=1.0)
+    h_df_dist = scalar("DepthFadeDistCm", 28.0, -740, 840)
+    h_df = node("DepthFade", -520, 760, fade_distance_default=28.0)
+    assert edit.connect_material_expressions(h_one, "", h_df, "Opacity")
+    assert edit.connect_material_expressions(h_df_dist, "", h_df, "FadeDistance")
+
+    h_wpo = custom(-420, 220, "Camera-facing billboard WPO for rival lens glare cards (ground pools stay world-locked)", """
+if (CardType <= 0.5) return float3(0.0, 0.0, 0.0);
+float3 toCam = CamPos - WPos;
+float dist = max(length(toCam), 1.0);
+float3 viewDir = toCam / dist;
+float3 rightAxis = normalize(cross(float3(0.0, 0.0, 1.0), viewDir));
+float3 upAxis = normalize(cross(viewDir, rightAxis));
+// Gentle distance growth keeps distant headlamps readable without bloating close-up lenses.
+// Item 553 Option 2A: tightened from 34..54 cm -> 14..22 cm so rival LEDs read as crisp optics, not oversized orbs.
+float radius = lerp(14.0, 22.0, saturate((dist - 600.0) / 3800.0));
+float sx = (UV0.x - 0.5) * 2.0;
+float sy = (UV0.y - 0.5) * 2.0;
+return rightAxis * (sx * radius) + upAxis * (sy * radius);
+""", 3, CardType=(h_vc, "A"), UV0=h_uv0, WPos=h_wpos, CamPos=h_cpos)
+    output(h_wpo, "WORLD_POSITION_OFFSET")
+
+    h_em = custom(-360, -120, "Fresnel view-angle gated headlamp glare card + subtle wet ground light pool", """
+float master = saturate(Intensity * Showroom) * saturate(DepthFadeVal);
+if (master <= 1e-4) return float3(0.0, 0.0, 0.0);
+
+if (CardType > 0.5)
+{
+    // Directional lens glare: crisp star-bloom head-on / in rear-view mirrors, vanishes from side & rear.
+    float3 toCam = normalize(CamPos - WPos);
+    float facing = saturate(dot(normalize(CarFwdWS), toCam));
+    float angleGate = pow(facing, 3.2);
+    float2 p = (UV0 - 0.5) * 2.0;
+    float r = length(p);
+    float quadMask = 1.0 - smoothstep(0.76, 1.0, r);
+    float core = exp(-r * r * 18.0) * 1.15;
+    float halo = exp(-r * r * 3.4) * 0.42;
+    float anamorphic = exp(-abs(p.y) * 13.0) * exp(-abs(p.x) * 2.4) * 0.34;
+    float glare = (core + halo + anamorphic) * quadMask * angleGate * 1.35;
+    return Col * master * glare;
+}
+
+// Low-profile wet asphalt ground light pool ahead of rival car nose (strictly 0 on dry asphalt).
+float along = saturate(UV0.x);
+float across = abs(UV0.y - 0.5) * 2.0;
+float lon = smoothstep(0.0, 0.14, along) * pow(1.0 - smoothstep(0.06, 1.0, along), 1.85);
+float lat = exp(-across * across * 3.6) * (1.0 - smoothstep(0.72, 1.0, across));
+float wetScale = smoothstep(0.08, 0.35, saturate(GlobalWet)) * 0.16;
+return Col * master * lon * lat * wetScale;
+""", 3, Col=(h_vc, ""), CardType=(h_vc, "A"), UV0=h_uv0, WPos=h_wpos, CamPos=h_cpos,
+        CarFwdWS=h_vnorm, Intensity=h_int, Showroom=h_show, GlobalWet=h_wet, DepthFadeVal=h_df)
+    output(h_em, "EMISSIVE_COLOR")
+    save()
+
+if HEADLIGHT_HALO_ONLY:
+    build_headlight_halo()
+    sys.exit(0)
 
 # Shared clear-coat surface used by trackside venue trim, architectural glass, and lights.
 mat = material("M_Car")
@@ -597,78 +686,5 @@ return saturate(active * nearFade * uEdge * vEdge * fovAtten * perStreak * rainA
 output(r_opacity, "OPACITY")
 save()
 
-# ==============================================================================
-# M_HeadlightHalo — Item 446 Option A Directional Rival Headlamp Glare Cards + Wet Ground Pools
-#   Replaces legacy 2.72 m side-visible crossed triangle cones:
-#     VC.a > 0.5: camera-facing headlamp lens glare card gated by dot(CarFwdWS, ToCam)^3.2 + DepthFade
-#     VC.a <= 0.5: subtle low-profile wet asphalt ground light pool modulated by GlobalWetness + DepthFade
-#   Zero dynamic lights on rivals; MSM_UNLIT + BLEND_ADDITIVE + output_translucent_velocity=False.
-# ==============================================================================
-mat = material("M_HeadlightHalo")
-mat.set_editor_property("two_sided", True)
-mat.set_editor_property("blend_mode", u.BlendMode.BLEND_ADDITIVE)
-mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
-mat.set_editor_property("allow_front_layer_translucency", False)
-mat.set_editor_property("screen_space_reflections", False)
-mat.set_editor_property("output_translucent_velocity", False)
-
-h_vc = node("VertexColor", -960, -260)
-h_uv0 = node("TextureCoordinate", -960, -100, coordinate_index=0)
-h_wpos = node("WorldPosition", -960, 40)
-h_cpos = node("CameraPositionWS", -960, 160)
-h_vnorm = node("VertexNormalWS", -960, 280)
-h_int = scalar("HaloIntensity", 0.55, -960, 400)
-h_show = node("CollectionParameter", -960, 520, collection=weather_mpc, parameter_name="ShowroomMask")
-h_wet = node("CollectionParameter", -960, 640, collection=weather_mpc, parameter_name="GlobalWetness")
-h_one = node("Constant", -740, 740, r=1.0)
-h_df_dist = scalar("DepthFadeDistCm", 28.0, -740, 840)
-h_df = node("DepthFade", -520, 760, fade_distance_default=28.0)
-assert edit.connect_material_expressions(h_one, "", h_df, "Opacity")
-assert edit.connect_material_expressions(h_df_dist, "", h_df, "FadeDistance")
-
-h_wpo = custom(-420, 220, "Camera-facing billboard WPO for rival lens glare cards (ground pools stay world-locked)", """
-if (CardType <= 0.5) return float3(0.0, 0.0, 0.0);
-float3 toCam = CamPos - WPos;
-float dist = max(length(toCam), 1.0);
-float3 viewDir = toCam / dist;
-float3 rightAxis = normalize(cross(float3(0.0, 0.0, 1.0), viewDir));
-float3 upAxis = normalize(cross(viewDir, rightAxis));
-// Gentle distance growth keeps distant headlamps readable without bloating close-up lenses.
-float radius = lerp(34.0, 54.0, saturate((dist - 600.0) / 3800.0));
-float sx = (UV0.x - 0.5) * 2.0;
-float sy = (UV0.y - 0.5) * 2.0;
-return rightAxis * (sx * radius) + upAxis * (sy * radius);
-""", 3, CardType=(h_vc, "A"), UV0=h_uv0, WPos=h_wpos, CamPos=h_cpos)
-output(h_wpo, "WORLD_POSITION_OFFSET")
-
-h_em = custom(-360, -120, "Fresnel view-angle gated headlamp glare card + subtle wet ground light pool", """
-float master = saturate(Intensity * Showroom) * saturate(DepthFadeVal);
-if (master <= 1e-4) return float3(0.0, 0.0, 0.0);
-
-if (CardType > 0.5)
-{
-    // Directional lens glare: crisp star-bloom head-on / in rear-view mirrors, vanishes from side & rear.
-    float3 toCam = normalize(CamPos - WPos);
-    float facing = saturate(dot(normalize(CarFwdWS), toCam));
-    float angleGate = pow(facing, 3.2);
-    float2 p = (UV0 - 0.5) * 2.0;
-    float r = length(p);
-    float quadMask = 1.0 - smoothstep(0.76, 1.0, r);
-    float core = exp(-r * r * 18.0) * 1.15;
-    float halo = exp(-r * r * 3.4) * 0.42;
-    float anamorphic = exp(-abs(p.y) * 13.0) * exp(-abs(p.x) * 2.4) * 0.34;
-    float glare = (core + halo + anamorphic) * quadMask * angleGate * 1.35;
-    return Col * master * glare;
-}
-
-// Low-profile wet asphalt ground light pool ahead of rival car nose.
-float along = saturate(UV0.x);
-float across = abs(UV0.y - 0.5) * 2.0;
-float lon = smoothstep(0.0, 0.14, along) * pow(1.0 - smoothstep(0.06, 1.0, along), 1.85);
-float lat = exp(-across * across * 3.6) * (1.0 - smoothstep(0.72, 1.0, across));
-float wetScale = lerp(0.05, 0.18, saturate(GlobalWet));
-return Col * master * lon * lat * wetScale;
-""", 3, Col=(h_vc, ""), CardType=(h_vc, "A"), UV0=h_uv0, WPos=h_wpos, CamPos=h_cpos,
-    CarFwdWS=h_vnorm, Intensity=h_int, Showroom=h_show, GlobalWet=h_wet, DepthFadeVal=h_df)
-output(h_em, "EMISSIVE_COLOR")
-save()
+# Build M_HeadlightHalo via shared helper.
+build_headlight_halo()

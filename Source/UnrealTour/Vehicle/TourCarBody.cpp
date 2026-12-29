@@ -2066,34 +2066,30 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 		Spot->SetMobility(EComponentMobility::Movable);
 		// Data-driven real headlamp lens mounting height (replaces legacy Z=+52 cm flashlight mount).
 		Spot->SetRelativeLocation(FVector(MountCm.X, SideSign * MountCm.Y, MountCm.Z));
-		// Gentle -2.6 deg endurance dip + restrained toe to prevent bridge/barrier wall light spill.
-		Spot->SetRelativeRotation(FRotator(-2.6f, static_cast<float>(SideSign * 1.0), 0.0f));
-		// Smooth non-inverse-squared falloff + ECE/GT3 asymmetric IES profile prevents near-field
-		// blowout while maintaining genuine 70 m down-road reach across rain-soaked asphalt.
-		Spot->bUseInverseSquaredFalloff = false;
-		Spot->SetLightFalloffExponent(2.6f);
-		Spot->SetIntensityUnits(ELightUnits::Unitless);
+		// Item 553 Option 2A: Grounded -4.2 deg low-beam dip + physical inverse-squared candelas
+		// with soft 8/36 deg penumbra eliminates flat chalk-white cartoon triangle edges on asphalt.
+		Spot->SetRelativeRotation(FRotator(FocusHeadlightDipPitchDeg, static_cast<float>(SideSign * 1.0), 0.0f));
+		Spot->bUseInverseSquaredFalloff = true;
+		Spot->SetIntensityUnits(ELightUnits::Candelas);
 		Spot->SetIntensity(0.0f);
 		// Crisp 5800K FIA GT3 endurance xenon/LED white.
 		Spot->SetLightColor(FLinearColor(0.92f, 0.965f, 1.0f), true);
-		Spot->SetAttenuationRadius(7000.0f);
-		// Visuals 2.2B Wave 1: Tightened cone (38 -> 29 deg) paired with |azim| > 26 deg IES cutoff
-		// suppresses lateral light bleed through solid bridge parapets & narrow corridor barriers.
-		Spot->SetInnerConeAngle(16.0f);
-		Spot->SetOuterConeAngle(29.0f);
-		Spot->SetSourceRadius(12.0f);
-		Spot->SetSpecularScale(1.0f);
+		Spot->SetAttenuationRadius(FocusHeadlightDryRadiusCm);
+		Spot->SetInnerConeAngle(FocusHeadlightInnerConeDeg);
+		Spot->SetOuterConeAngle(FocusHeadlightOuterConeDeg);
+		Spot->SetSourceRadius(FocusHeadlightSourceRadiusCm);
+		Spot->SetSpecularScale(FocusHeadlightDrySpecularScale);
 		if (EnduranceIES)
 		{
 			Spot->SetIESTexture(EnduranceIES);
 			Spot->SetUseIESBrightness(false);
 		}
-		// Item 446 Option A: enable specular reflections on focus-car headlights so wet asphalt
-		// and puddles form authentic long glistening optical reflection columns (0 shadow maps).
+		// Unshadowed for 4K GPU budget; SetAffectReflection is dynamically gated strictly to
+		// wet/rain surfaces inside SetWeatherLightingState (false in dry dusk -> zero pit-wall blasts).
 		Spot->SetCastShadows(false);
 		Spot->SetCastVolumetricShadow(false);
 		Spot->SetAffectGlobalIllumination(false);
-		Spot->SetAffectReflection(true);
+		Spot->SetAffectReflection(false);
 		Spot->SetVolumetricScatteringIntensity(0.0f);
 		Spot->SetVisibility(false, false);
 		if (GetWorld())
@@ -2368,12 +2364,17 @@ void ATourCarBody::SetWeatherLightingState(
 	bool bInEnableVolumetricHeadlights,
 	float InBrakeDrive,
 	float InRainStrobeDrive,
-	bool bInUseExternalBatchedHalos)
+	bool bInUseExternalBatchedHalos,
+	float InGlobalWetness)
 {
 	bLastReportedFocusCar = bInIsFocusCar;
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
 	const float EffBoost = bSuppressed ? 1.0f : FMath::Clamp(InHeadlightBoost, 1.0f, 3.0f);
 	const float EffRainLight = bSuppressed ? 0.0f : FMath::Clamp(InRainLightActive, 0.0f, 1.0f);
+	// Resolve wet vs dry road state cleanly (backward-compatible when InGlobalWetness < 0).
+	const bool bWetRoad = !bSuppressed && ((InGlobalWetness >= 0.0f)
+		? (InGlobalWetness >= FocusHeadlightWetReflectThresh || EffRainLight > 0.5f)
+		: (EffRainLight > 0.5f || EffBoost >= 1.80f));
 
 	// 0. Item 458 M2: Push live per-car CarSpeedMps onto Paint & Glass MIDs when wet/raining so side panels
 	//    and windows stream diagonal airflow rivulets at each car's true physical speed (0 change when dry).
@@ -2436,25 +2437,45 @@ void ATourCarBody::SetWeatherLightingState(
 		RefreshGlassSlotMaterial();
 	}
 
-	// 4. Focus-car-only 2 non-shadow IES endurance SpotLights (with smooth close-following glare attenuation
-	//    and Item 458 M4 3D volumetric beam scattering strictly during rain VolumetricFog).
+	// 4. Focus-car-only 2 non-shadow physical inverse-squared IES endurance SpotLights
+	//    (Item 553 Option 2A: dry dusk uses subtle grounded low-beam candelas with SetAffectReflection(false)
+	//    to eliminate cartoon triangles & pit-wall/rear-wing blasts; rain enables wet specular columns).
 	const bool bWantFocusSpots = bInIsFocusCar && !bSuppressed && (EffBoost > 1.05f);
 	if (bWantFocusSpots)
 	{
 		EnsureFocusHeadlightSpots();
-		const float LeadAtten = (InLeadCarDistCm > 0.0f && InLeadCarDistCm < 1500.0f)
-			? FMath::Lerp(0.28f, 1.0f, FMath::Clamp((InLeadCarDistCm - 380.0f) / 1120.0f, 0.0f, 1.0f))
+		const float LeadSpanCm = FMath::Max(1.0f, FocusHeadlightLeadFarDistCm - FocusHeadlightLeadCloseDistCm);
+		const float LeadAtten = (InLeadCarDistCm > 0.0f && InLeadCarDistCm < FocusHeadlightLeadFarDistCm)
+			? FMath::Lerp(FocusHeadlightLeadMinAtten, 1.0f,
+				FMath::Clamp((InLeadCarDistCm - FocusHeadlightLeadCloseDistCm) / LeadSpanCm, 0.0f, 1.0f))
 			: 1.0f;
-		// Unitless intensity calibrated for bUseInverseSquaredFalloff=false + FalloffExponent=2.6 + 70 m radius + IES cutoff.
+		const float TargetRadiusCm = bWetRoad ? FocusHeadlightWetRadiusCm : FocusHeadlightDryRadiusCm;
+		const float TargetSpecScale = bWetRoad ? FocusHeadlightWetSpecularScale : FocusHeadlightDrySpecularScale;
+		const float BaseCandelas = bWetRoad
+			? FMath::Lerp(FocusHeadlightWetMinCandelas, FocusHeadlightWetMaxCandelas,
+				FMath::Clamp((EffBoost - 1.50f) / 1.10f, 0.0f, 1.0f))
+			: FMath::Lerp(FocusHeadlightDryMinCandelas, FocusHeadlightDryMaxCandelas,
+				FMath::Clamp((EffBoost - 1.35f) / 0.35f, 0.0f, 1.0f));
+		const float TargetIntensity = BaseCandelas * LeadAtten;
 		const float RainBoost01 = FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f);
-		const float BaseIntensity = FMath::Lerp(24.0f, 56.0f, RainBoost01);
-		const float TargetIntensity = BaseIntensity * LeadAtten;
 		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(6.5f, 11.5f, RainBoost01) : 0.0f;
 		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
 		{
 			if (!Spot) continue;
 			if (!Spot->IsVisible()) Spot->SetVisibility(true, false);
-			if (!FMath::IsNearlyEqual(Spot->Intensity, TargetIntensity, 0.35f))
+			if (bool(Spot->bAffectReflection) != bWetRoad)
+			{
+				Spot->SetAffectReflection(bWetRoad);
+			}
+			if (!FMath::IsNearlyEqual(Spot->SpecularScale, TargetSpecScale, 1.e-3f))
+			{
+				Spot->SetSpecularScale(TargetSpecScale);
+			}
+			if (!FMath::IsNearlyEqual(Spot->AttenuationRadius, TargetRadiusCm, 10.0f))
+			{
+				Spot->SetAttenuationRadius(TargetRadiusCm);
+			}
+			if (!FMath::IsNearlyEqual(Spot->Intensity, TargetIntensity, 0.5f))
 			{
 				Spot->SetIntensity(TargetIntensity);
 			}
@@ -2555,7 +2576,9 @@ void ATourCarBody::SetWeatherLightingState(
 			}
 			if (HeadlightHaloMID)
 			{
-				const float HaloInt = FMath::Lerp(0.35f, 0.85f, FMath::Clamp((EffBoost - 1.25f) / 1.35f, 0.0f, 1.0f));
+				const float HaloInt = bWetRoad
+					? FMath::Lerp(0.32f, 0.72f, FMath::Clamp((EffBoost - 1.25f) / 1.35f, 0.0f, 1.0f))
+					: FMath::Lerp(0.15f, 0.22f, FMath::Clamp((EffBoost - 1.25f) / 0.45f, 0.0f, 1.0f));
 				if (!FMath::IsNearlyEqual(AppliedHaloIntensity, HaloInt, HaloIntensityDirtyEps))
 				{
 					HeadlightHaloMID->SetScalarParameterValue(TEXT("HaloIntensity"), HaloInt);
@@ -2633,6 +2656,12 @@ bool ATourCarBody::DoesHeadlightSpotAffectReflection() const
 {
 	return (HeadlightSpotL && HeadlightSpotL->bAffectReflection)
 		|| (HeadlightSpotR && HeadlightSpotR->bAffectReflection);
+}
+
+bool ATourCarBody::DoesHeadlightSpotUseInverseSquaredFalloff() const
+{
+	const USpotLightComponent* Spot = HeadlightSpotL ? HeadlightSpotL.Get() : HeadlightSpotR.Get();
+	return Spot ? (Spot->bUseInverseSquaredFalloff != 0) : false;
 }
 
 void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)

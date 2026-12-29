@@ -636,6 +636,17 @@ namespace TourWeather
 		}
 
 		const float TotalScale = RainScale * QualityScale;
+		if (bInCircuitShowcase)
+		{
+			// Item 553 Option 1A: Aerial 200-305 m Circuit Showcase cameras must never spawn
+			// 1..6 m near-lens bokeh blobs; keep clean attenuated mid/far atmospheric rainfall.
+			Out.NearPerSec   = 0.0f;
+			Out.MidPerSec    = Constants::UltraSpawnRateMidPerSec * TotalScale * 0.35f;
+			Out.FarPerSec    = Constants::UltraSpawnRateFarPerSec * TotalScale * 0.60f;
+			Out.SplashPerSec = 0.0f;
+			Out.WakeStrength = 0.0f;
+			return Out;
+		}
 		Out.NearPerSec   = Constants::UltraSpawnRateNearPerSec * TotalScale;
 		Out.MidPerSec    = Constants::UltraSpawnRateMidPerSec * TotalScale;
 		Out.FarPerSec    = Constants::UltraSpawnRateFarPerSec * TotalScale;
@@ -1079,7 +1090,8 @@ void ATourRainVolumeActor::UpdateNiagaraRain(const TourWeather::FRainNiagaraFram
 	bHasCachedNiagaraStaticParams = true;
 }
 
-void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity)
+void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloInstance> Rivals, float HaloIntensity,
+	bool bIncludeWetGroundPools)
 {
 	using namespace TourWeather::Constants;
 	if (!RivalHaloBatchMesh)
@@ -1091,6 +1103,7 @@ void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloIn
 	if (ActiveCars <= 0 || HaloIntensity <= 1.e-4f)
 	{
 		BatchedRivalHaloCount = 0;
+		BatchedRivalHaloQuadCount = 0;
 		if (bRivalHaloBatchVisible)
 		{
 			RivalHaloBatchMesh->SetVisibility(false, false);
@@ -1157,7 +1170,9 @@ void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloIn
 				RivalHaloColors[V + 3] = GlareTint;
 				++QuadCursor;
 			}
-			// 2. Subtle wet ground light pool (~2 cm above road plane).
+			// 2. Subtle wet ground light pool (~2 cm above road plane) — strictly gated to wet asphalt
+			//    (Item 553 Option 2A: zero floating additive trapezoids on dry dusk tarmac).
+			if (bIncludeWetGroundPools)
 			{
 				const double PoolZ = -48.0;
 				const double StartX = MountCm.X + 18.0;
@@ -1188,6 +1203,7 @@ void ATourRainVolumeActor::UpdateBatchedRivalHalos(TArrayView<const FRivalHaloIn
 	}
 
 	const int32 ActiveQuads = QuadCursor;
+	BatchedRivalHaloQuadCount = ActiveQuads;
 	for (int32 Q = ActiveQuads; Q < MaxQuads; ++Q)
 	{
 		const int32 V = Q * 4;
@@ -2262,11 +2278,16 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 		}
 	}
 
-	// P1.2-B2: Batch all non-focus rivals' headlight halos onto ATourRainVolumeActor::RivalHaloBatchMesh (1 DC total, -6 DC).
+	// P1.2-B2 + Item 553 Option 2A: Batch all non-focus rivals' headlight halos onto ATourRainVolumeActor::RivalHaloBatchMesh.
+	// Strictly omit ground-pool trapezoids when dry (GlobalWetness < 0.15) and damp dry-dusk lens glare to [0.15, 0.22].
 	const float EffHaloBoost = VisualState.bShowroomIsolated ? 1.0f : FMath::Clamp(VisualState.HeadlightBoost, 1.0f, 3.0f);
 	const bool bWantBatchedHalos = !VisualState.bShowroomIsolated && (EffHaloBoost > 1.25f);
+	const bool bIncludeWetGroundPools = !VisualState.bShowroomIsolated
+		&& (VisualState.GlobalWetness >= RivalGroundPoolMinWetness);
 	const float BatchedHaloIntensity = bWantBatchedHalos
-		? FMath::Lerp(0.35f, 0.85f, FMath::Clamp((EffHaloBoost - 1.25f) / 1.35f, 0.0f, 1.0f))
+		? (bIncludeWetGroundPools
+			? FMath::Lerp(0.32f, 0.72f, FMath::Clamp((EffHaloBoost - 1.25f) / 1.35f, 0.0f, 1.0f))
+			: FMath::Lerp(0.15f, 0.22f, FMath::Clamp((EffHaloBoost - 1.25f) / 0.45f, 0.0f, 1.0f)))
 		: 0.0f;
 	TArray<ATourRainVolumeActor::FRivalHaloInstance, TInlineAllocator<MaxCachedVehicles>> BatchedHalos;
 
@@ -2321,19 +2342,20 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 			bEnableVolumetricHeadlights,
 			BrakeDrive,
 			RainStrobeDrive,
-			/*bInUseExternalBatchedHalos=*/bBatchThisRivalHalo);
+			/*bInUseExternalBatchedHalos=*/bBatchThisRivalHalo,
+			VisualState.GlobalWetness);
 	}
 
 	if (!BatchedHalos.IsEmpty())
 	{
 		if (ATourRainVolumeActor* Rain = EnsureRainVolume())
 		{
-			Rain->UpdateBatchedRivalHalos(BatchedHalos, BatchedHaloIntensity);
+			Rain->UpdateBatchedRivalHalos(BatchedHalos, BatchedHaloIntensity, bIncludeWetGroundPools);
 		}
 	}
 	else if (IsValid(RainVolume))
 	{
-		RainVolume->UpdateBatchedRivalHalos({}, 0.0f);
+		RainVolume->UpdateBatchedRivalHalos({}, 0.0f, false);
 	}
 }
 

@@ -56,6 +56,14 @@ void ATourDriver::ApplyMenuCamera()
     const bool bShowcaseChanged = !MenuTrackShowcaseState.IsSet() || MenuTrackShowcaseState.GetValue() != bTrackShowcase;
     const bool bOverviewAtmosChanged = !MenuTrackOverviewAtmosphereState.IsSet() || MenuTrackOverviewAtmosphereState.GetValue() != bHighAltitudeOverview;
     const bool bCircuitViewCut = bTrackShowcase && MenuStage->ConsumeCameraCutRequest();
+    FVector CircuitLocation = FVector::ZeroVector;
+    FRotator CircuitRotation = FRotator::ZeroRotator;
+    float CircuitFov = 48.f;
+    if (bTrackShowcase)
+    {
+        MenuStage->SetCircuitAspectRatio(Aspect);
+        MenuStage->GetCircuitCameraView(Aspect, CircuitLocation, CircuitRotation, CircuitFov);
+    }
     if (bShowcaseChanged)
     {
         MenuTrackShowcaseState = bTrackShowcase;
@@ -66,10 +74,12 @@ void ATourDriver::ApplyMenuCamera()
             ActiveAtmosphere, ActiveTrackId(), Settings.bClouds);
         FTourLookDev::SetShowroomHeroRendering(!bTrackShowcase);
     }
-    if (bShowcaseChanged || bOverviewAtmosChanged)
+    if (bShowcaseChanged || bOverviewAtmosChanged || (bHighAltitudeOverview && bCircuitViewCut))
     {
         MenuTrackOverviewAtmosphereState = bHighAltitudeOverview;
-        FTourLookDev::SetCircuitShowcaseAtmosphere(GetWorld(), bTrackShowcase, bHighAltitudeOverview);
+        FTourLookDev::SetCircuitShowcaseAtmosphere(
+            GetWorld(), bTrackShowcase, bHighAltitudeOverview,
+            bTrackShowcase ? static_cast<float>(CircuitLocation.Z) : -1.0f);
     }
     if (bShowcaseChanged || bCircuitViewCut)
     {
@@ -83,20 +93,17 @@ void ATourDriver::ApplyMenuCamera()
     }
     if (bTrackShowcase)
     {
-        FVector Location; FRotator Rotation; float Fov = 48.f;
-        MenuStage->SetCircuitAspectRatio(Aspect);
-        MenuStage->GetCircuitCameraView(Aspect, Location, Rotation, Fov);
         Camera->SetProjectionMode(ECameraProjectionMode::Perspective);
         Camera->SetAutoCalculateOrthoPlanes(true);
         Camera->SetUpdateOrthoPlanes(true);
-        Camera->SetWorldLocationAndRotation(Location, Rotation);
-        Camera->SetFieldOfView(Fov);
+        Camera->SetWorldLocationAndRotation(CircuitLocation, CircuitRotation);
+        Camera->SetFieldOfView(CircuitFov);
         if (UWorld* World = GetWorld())
         {
             if (UTourWeatherSubsystem* WxSub = World->GetSubsystem<UTourWeatherSubsystem>())
             {
                 WxSub->NotifyCameraFrame(
-                    Location, Fov, bShowcaseChanged || bCircuitViewCut,
+                    CircuitLocation, CircuitFov, bShowcaseChanged || bCircuitViewCut,
                     /*bInShowroom=*/false, /*bInCircuitShowcase=*/true, bHighAltitudeOverview,
                     /*bIsHoodView=*/false, /*bIsTvBroadcast=*/false, /*bTvNearLowRig=*/false);
             }

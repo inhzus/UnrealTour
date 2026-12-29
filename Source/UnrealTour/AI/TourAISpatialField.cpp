@@ -5,85 +5,32 @@ namespace TourAI
 {
 namespace SpatialFieldDetail
 {
+    // Compact sensing & prediction parameters (AI 4.5 W3 cleanup).
     struct FSpatialFieldConfig
     {
-        double MaxLegalCenterlineSanityM;
-        double MinLegalEdgeMarginM;
-        double EgoSafeBoundMarginM;
-        double CorridorSliceEdgeMarginM;
         double AheadSenseWindowM;
         double RearSenseWindowM;
-        double YellowFlagSlowSpeedRatio;
-        double YellowFlagRelativeSpeedRatio;
-        double YellowFlagFastSectionRefMps;
-        double YellowFlagFastSectionSlowMps;
-        double YellowFlagMinEgoSpeedMps;
-        double YellowFlagMinRefSpeedMps;
         double SideBySideBufferM;
-        double CandidateLaneEdgeMarginM;
-        double CandidateQuinticMinTimeS;
-        double CandidateQuinticMaxTimeS;
-        double CandidateEdgeTolM;
-        double CandidateHardDoorFloorM;
-        double CorridorLongMarginM;
-        double CorridorLongGrowthMps;
-        double CorridorLatMarginM;
-        double QuinticC3;
-        double QuinticC4;
-        double QuinticC5;
-        double RearQuarterMinLatFrac;
-        double RolloutMaxLatVelMps;
-        double RolloutMaxObsAccelMps2;
         double RolloutObsDecayTauS;
-        double RolloutBrakeZoneDropMps;
         double RolloutSpeedTrackTauS;
         double RolloutAiLatVelTauS;
         double RolloutAiMaxLatSigmaM;
-        double SameLaneLatPadM;
-        double TtcLatClearBaseM;
-        double TtcSigmaScale;
-        double CandidateMinBlendRateMps;
-        double CandidateOverlapLongPadM;
+        double CorridorLongMarginM;
+        double CorridorLatMarginM;
+        double CandidateHardDoorFloorM;
     };
 
     inline constexpr FSpatialFieldConfig SpatialCfg = {
-        .MaxLegalCenterlineSanityM    = 12.0,
-        .MinLegalEdgeMarginM          = 0.35,
-        .EgoSafeBoundMarginM          = 0.85,
-        .CorridorSliceEdgeMarginM     = 0.55,
-        .AheadSenseWindowM            = 140.0,
-        .RearSenseWindowM             = 65.0,
-        .YellowFlagSlowSpeedRatio     = 0.35,
-        .YellowFlagRelativeSpeedRatio = 0.65,
-        .YellowFlagFastSectionRefMps  = 30.0,
-        .YellowFlagFastSectionSlowMps = 10.0,
-        .YellowFlagMinEgoSpeedMps     = 18.0,
-        .YellowFlagMinRefSpeedMps     = 18.0,
-        .SideBySideBufferM            = 2.2,
-        .CandidateLaneEdgeMarginM     = 0.45,
-        .CandidateQuinticMinTimeS     = 0.35,
-        .CandidateQuinticMaxTimeS     = 1.35,
-        .CandidateEdgeTolM            = -0.15,
-        .CandidateHardDoorFloorM      = 0.25,
-        .CorridorLongMarginM          = 1.8,
-        .CorridorLongGrowthMps        = 0.35,
-        .CorridorLatMarginM           = 0.55,
-        .QuinticC3                    = 10.0,
-        .QuinticC4                    = -15.0,
-        .QuinticC5                    = 6.0,
-        .RearQuarterMinLatFrac        = 0.55,
-        .RolloutMaxLatVelMps          = 4.5,
-        .RolloutMaxObsAccelMps2       = 8.0,
-        .RolloutObsDecayTauS          = 0.45,
-        .RolloutBrakeZoneDropMps      = 1.5,
-        .RolloutSpeedTrackTauS        = 0.55,
-        .RolloutAiLatVelTauS          = 0.55,
-        .RolloutAiMaxLatSigmaM        = 0.55,
-        .SameLaneLatPadM              = 0.55,
-        .TtcLatClearBaseM             = 0.35,
-        .TtcSigmaScale                = 0.35,
-        .CandidateMinBlendRateMps     = 1.5,
-        .CandidateOverlapLongPadM     = 1.50
+        .AheadSenseWindowM       = 140.0,
+        .RearSenseWindowM        = 65.0,
+        .SideBySideBufferM       = 2.2,
+        .RolloutObsDecayTauS     = 0.45,
+        .RolloutSpeedTrackTauS   = 0.55,
+        .RolloutAiLatVelTauS     = 0.55,
+        .RolloutAiMaxLatSigmaM   = 0.55,
+        .CorridorLongMarginM     = 1.8,
+        .CorridorLatMarginM      = 0.55,
+        .CandidateHardDoorFloorM = 0.25
     };
 
     struct FSelectedCandidate
@@ -122,7 +69,7 @@ namespace SpatialFieldDetail
         }
         // Behind Ego (DsM < 0)
         const double RearBumperGapM = AbsDs - CombinedHalfLenM;
-        if (RearBumperGapM <= 14.0 && FMath::Abs(DnM) > CombinedHalfWidthM * SpatialFieldDetail::SpatialCfg.RearQuarterMinLatFrac)
+        if (RearBumperGapM <= 14.0 && FMath::Abs(DnM) > CombinedHalfWidthM * 0.55)
         {
             return (DnM < 0.0) ? ESpatialSector::RearQuarterLeft : ESpatialSector::RearQuarterRight;
         }
@@ -197,9 +144,9 @@ namespace SpatialFieldDetail
         double S = Car.StationM;
         double V = FMath::Max(0.0, Car.SpeedMps);
         double Lat = Car.LateralM;
-        double LatVel = FMath::Clamp(Car.LateralVelMps, -SpatialCfg.RolloutMaxLatVelMps, SpatialCfg.RolloutMaxLatVelMps);
+        double LatVel = FMath::Clamp(Car.LateralVelMps, -4.5, 4.5);
         const double EffectiveAcc0 = Car.bHasFilteredAccel ? Car.FilteredAccelMps2 : Car.AccelMps2;
-        const double ObsAcc0 = FMath::Clamp(EffectiveAcc0, -16.5, SpatialCfg.RolloutMaxObsAccelMps2);
+        const double ObsAcc0 = FMath::Clamp(EffectiveAcc0, -16.5, 8.0);
         const double TrackLenM = Preview.TrackLengthM;
 
         for (int32 K = 0; K < PredHorizonSteps; ++K)
@@ -208,22 +155,17 @@ namespace SpatialFieldDetail
             double RefV = 0.0, RefK = 0.0, RefLat = 0.0, RefHw = PhysConst.DefaultTrackHalfWidthM, RefAcc = 0.0;
             FTourAISpatialField::SampleTrackPreview(Preview, S, RefV, RefK, RefLat, RefHw, RefAcc);
 
-            // Blend observed initial acceleration (exponentially decayed with tau = 0.45 s)
-            // into the circuit's physical braking/cornering envelope scaled by observed pace ratio.
-            // On flat-out straights (RefAcc >= -0.5), do not artificially brake a car carrying higher
-            // slipstream/closing speed than solo RefV; enforce the circuit braking curve whenever
-            // approaching a braking zone (RefAcc < -0.5 or RefV dropping below current speed).
             const double ObsWeight = FMath::Exp(-T / SpatialCfg.RolloutObsDecayTauS);
             double PlanAcc = ObsAcc0;
             if (Preview.HasSamples())
             {
-                const bool bApproachingBrakeZone = (RefAcc < -0.5) || (RefV < RefV0 - SpatialCfg.RolloutBrakeZoneDropMps);
+                const bool bApproachingBrakeZone = (RefAcc < -0.5) || (RefV < RefV0 - 1.5);
                 const double GoalV = bApproachingBrakeZone
                     ? FMath::Max(PhysConst.MinSafeSpeedMps, RefV * PaceRatio)
                     : FMath::Max(V, RefV * PaceRatio);
                 const double TrackAcc = FMath::Clamp(RefAcc + (GoalV - V) / SpatialCfg.RolloutSpeedTrackTauS, -16.0, 5.5);
                 PlanAcc = FMath::Lerp(TrackAcc, ObsAcc0, ObsWeight);
-                if (bApproachingBrakeZone && GoalV < V - SpatialCfg.RolloutBrakeZoneDropMps && TrackAcc < PlanAcc)
+                if (bApproachingBrakeZone && GoalV < V - 1.5 && TrackAcc < PlanAcc)
                 {
                     PlanAcc = FMath::Lerp(PlanAcc, TrackAcc, 0.65);
                 }
@@ -458,11 +400,47 @@ double FTourAISpatialField::ComputeMaxWakeDraft(
 
 double FTourAISpatialField::ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM)
 {
-    const auto& C = SpatialFieldDetail::SpatialCfg;
     const double SafeHw = FMath::Max(2.0, TrackHalfWidthM);
     const double SafeVeh = FMath::Clamp(EgoHalfWidthM, 0.5, PhysConst.SafeLatBoundFloorM);
-    const double SafeMargin = FMath::Max(C.MinLegalEdgeMarginM, EdgeMarginM);
-    return FMath::Max(1.0, FMath::Min(SafeHw - SafeVeh - SafeMargin, C.MaxLegalCenterlineSanityM));
+    const double SafeMargin = FMath::Max(0.35, EdgeMarginM);
+    return FMath::Max(1.0, FMath::Min(SafeHw - SafeVeh - SafeMargin, 12.0));
+}
+
+FReciprocalCorridor FTourAISpatialField::ComputeReciprocalHalfPlane(
+    double EgoLatM, double EgoHalfWidthM, int32 EgoCarIndex,
+    double RivalLatM, double RivalHalfWidthM, int32 RivalCarIndex,
+    double SafeHalfWidthM, double DoorMarginM)
+{
+    FReciprocalCorridor Out;
+    const double SafeHw = FMath::Max(1.0, SafeHalfWidthM);
+    const double WSep = FMath::Max(0.5, EgoHalfWidthM + RivalHalfWidthM + FMath::Max(0.0, DoorMarginM));
+    const double HalfSep = 0.5 * WSep;
+    Out.SeparationWidthM = WSep;
+    Out.bEgoOnLeft = (EgoLatM < RivalLatM - 1.e-4)
+        || (FMath::IsNearlyEqual(EgoLatM, RivalLatM, 1.e-4) && EgoCarIndex < RivalCarIndex);
+
+    if (SafeHw <= HalfSep)
+    {
+        Out.bCorridorPinched = true;
+        Out.SplitPlaneLatM = 0.0;
+        Out.EgoMinLatM = -SafeHw;
+        Out.EgoMaxLatM = +SafeHw;
+        return Out;
+    }
+
+    const double MaxSplitMag = SafeHw - HalfSep;
+    Out.SplitPlaneLatM = FMath::Clamp(0.5 * (EgoLatM + RivalLatM), -MaxSplitMag, MaxSplitMag);
+    if (Out.bEgoOnLeft)
+    {
+        Out.EgoMinLatM = -SafeHw;
+        Out.EgoMaxLatM = FMath::Clamp(Out.SplitPlaneLatM - HalfSep, -SafeHw, SafeHw);
+    }
+    else
+    {
+        Out.EgoMinLatM = FMath::Clamp(Out.SplitPlaneLatM + HalfSep, -SafeHw, SafeHw);
+        Out.EgoMaxLatM = +SafeHw;
+    }
+    return Out;
 }
 
 void FTourAISpatialField::SampleTrackPreview(
@@ -536,7 +514,7 @@ void FTourAISpatialField::BuildSpatialField(
     const double TrackLenM = Preview.TrackLengthM;
     double EgoRefV = 0.0, EgoRefK = 0.0, EgoRefLat = 0.0, EgoHalfW = Preview.FallbackHalfWidthM, EgoRefAcc = 0.0;
     SampleTrackPreview(Preview, Ego.StationM, EgoRefV, EgoRefK, EgoRefLat, EgoHalfW, EgoRefAcc);
-    const double EgoSafeBound = ComputeLegalSafeHalfWidthM(EgoHalfW, Ego.HalfWidthM, C.EgoSafeBoundMarginM);
+    const double EgoSafeBound = ComputeLegalSafeHalfWidthM(EgoHalfW, Ego.HalfWidthM, 0.85);
     OutField.EgoSafeLeftBoundM = -EgoSafeBound;
     OutField.EgoSafeRightBoundM = EgoSafeBound;
 
@@ -550,7 +528,7 @@ void FTourAISpatialField::BuildSpatialField(
             SpatialFieldDetail::SampleTrajectoryAtTime(Ego, EgoSoloSteps, SpatialFieldDetail::CorridorSliceTimesS[SIdx], TrackLenM, St, Lat, Spd, Sig);
             double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
             SampleTrackPreview(Preview, St, RV, RK, RLat, RHw, RAcc);
-            const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, C.CorridorSliceEdgeMarginM);
+            const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.55);
             FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
             Slice.TimeS = SpatialFieldDetail::CorridorSliceTimesS[SIdx];
             Slice.StationM = St;
@@ -580,17 +558,22 @@ void FTourAISpatialField::BuildSpatialField(
         const double BumperGapM = FMath::Abs(Ds) - CombinedHalfLen;
         OutField.NearestGapM = FMath::Min(OutField.NearestGapM, FMath::Max(0.0, BumperGapM));
 
-        if (Ds > 0.0 && Ds <= YellowFlagScanWindowM && Ego.SpeedMps >= C.YellowFlagMinEgoSpeedMps)
+        if (Ds > 0.0 && Ds <= YellowFlagScanWindowM && Ego.SpeedMps >= 18.0)
         {
             double OtherRefV = 0.0, OtherRefK = 0.0, OtherRefLat = 0.0, OtherHalfW = EgoHalfW, OtherRefAcc = 0.0;
             SampleTrackPreview(Preview, Other.StationM, OtherRefV, OtherRefK, OtherRefLat, OtherHalfW, OtherRefAcc);
-            const bool bMuchSlowerThanEgo = (Other.SpeedMps < C.YellowFlagRelativeSpeedRatio * Ego.SpeedMps);
-            const bool bSlowRelative = Preview.HasSamples() && bMuchSlowerThanEgo
-                && (OtherRefV >= C.YellowFlagMinRefSpeedMps)
-                && (Other.SpeedMps < C.YellowFlagSlowSpeedRatio * OtherRefV);
-            const bool bFastSectionObstacle = bMuchSlowerThanEgo
+            const bool bPlanBakedWetNow = (ActiveCap && ActiveCap->bPlanBakedWet);
+            const double WetSpeedScale = (Preview.WetnessField.IsWetActive() && !bPlanBakedWetNow)
+                ? FMath::Sqrt(Preview.QueryWetMuRatio(Other.StationM, Other.LateralM, true)) : 1.0;
+            const double EffOtherRefV = OtherRefV * WetSpeedScale;
+            const bool bNormalCornerBraking = (Other.SpeedMps >= 8.0) && (OtherRefAcc < -2.0 || FMath::Abs(OtherRefK) > 0.008);
+            const bool bMuchSlowerThanEgo = (Other.SpeedMps < 0.65 * Ego.SpeedMps);
+            const bool bSlowRelative = Preview.HasSamples() && bMuchSlowerThanEgo && !bNormalCornerBraking
+                && (EffOtherRefV >= 18.0)
+                && (Other.SpeedMps < 0.35 * EffOtherRefV);
+            const bool bFastSectionObstacle = bMuchSlowerThanEgo && !bNormalCornerBraking
                 && (Preview.HasSamples()
-                    ? (OtherRefV >= C.YellowFlagFastSectionRefMps && Other.SpeedMps < C.YellowFlagFastSectionSlowMps)
+                    ? (EffOtherRefV >= 30.0 && Other.SpeedMps < 8.0)
                     : (Other.SpeedMps < PhysConst.MinSafeSpeedMps));
             if (Other.bRecovering || bSlowRelative || bFastSectionObstacle)
             {
@@ -718,7 +701,7 @@ void FTourAISpatialField::BuildSpatialField(
         const double AbsDn = FMath::Abs(Pred.InitialDnM);
         Pred.Sector = SpatialFieldDetail::ClassifySector(Pred.InitialDsM, Pred.InitialDnM, CombinedHalfLen, CombinedHalfW);
         Pred.bLongitudinalOverlapNow = (AbsDs <= CombinedHalfLen + 0.80);
-        Pred.bSameLaneNow = (AbsDn < CombinedHalfW + SpatialFieldDetail::SpatialCfg.SameLaneLatPadM);
+        Pred.bSameLaneNow = (AbsDn < CombinedHalfW + 0.55);
 
         // Determine whether neighbor is currently overlapped with any car (if so, it will hold its lane
         // instead of cutting blindly back to the racing line in our prediction).
@@ -767,7 +750,7 @@ void FTourAISpatialField::BuildSpatialField(
                 const double Prob = SpatialFieldDetail::ComputeOverlapProb(LatClearK, Op.LateralSigmaM);
                 Pred.MaxOverlapProb = FMath::Max(Pred.MaxOverlapProb, Prob);
             }
-            if (DsK <= CombLenK + 0.65 && LatClearK < SpatialFieldDetail::SpatialCfg.TtcLatClearBaseM + SpatialFieldDetail::SpatialCfg.TtcSigmaScale * Op.LateralSigmaM)
+            if (DsK <= CombLenK + 0.65 && LatClearK < 0.35 + 0.35 * Op.LateralSigmaM)
             {
                 Pred.MinTtcS = FMath::Min(Pred.MinTtcS, Ep.TimeS);
             }
@@ -849,7 +832,11 @@ void FTourAISpatialField::BuildSpatialField(
 
     OutField.bHas3WideThreat = (OutField.ClosestLeftSideIdx != INDEX_NONE && OutField.ClosestRightSideIdx != INDEX_NONE);
 
-    // 4. Build the 8-horizon Dynamic Free-Corridor Slice Graph (t = 0.0 .. 4.0 s).
+    // 4. Build the 8-horizon Dynamic Free-Corridor Slice Graph (t = 0.0 .. 4.0 s)
+    //    and AI 4.5 Pillar 3 2.0 s forward narrow/wet single-file gate (zero extra binary searches).
+    const bool bWetActive = Preview.WetnessField.IsWetActive();
+    const double DryMu = (ActiveCap && ActiveCap->DryMuBaseline > 0.2) ? ActiveCap->DryMuBaseline : 1.58;
+    const double WetMu = (ActiveCap && ActiveCap->WetMuBaseline > 0.2) ? ActiveCap->WetMuBaseline : 0.78;
     for (int32 SIdx = 0; SIdx < NumCorridorSlices; ++SIdx)
     {
         const double T = SpatialFieldDetail::CorridorSliceTimesS[SIdx];
@@ -858,7 +845,40 @@ void FTourAISpatialField::BuildSpatialField(
 
         double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = EgoHalfW, RAcc = 0.0;
         SampleTrackPreview(Preview, EgoSt, RV, RK, RLat, RHw, RAcc);
-        const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, C.CorridorSliceEdgeMarginM);
+        const double Bnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.55);
+
+        if (T >= 0.25 && T <= 2.00)
+        {
+            const double WetFrac = bWetActive
+                ? FMath::Clamp(Preview.WetnessField.QuerySurfaceWetnessAndGrip(EgoSt, 0.0, RHw).WetnessFrac, 0.0, 1.0)
+                : 0.0;
+            const double MuWet = bWetActive
+                ? WetGripCal::ComputeCompoundSurfaceMuRatio(WetFrac, DryMu, WetMu) : 1.0;
+            const double AbsK = FMath::Abs(RK);
+            const double SpeedRef = FMath::Max(RV, EgoSpd);
+            const double LatG = (SpeedRef * SpeedRef * AbsK) / 9.81;
+            const double EdgeMarginM = FMath::Lerp(0.55, 0.85, WetFrac) + 0.35 * SmoothStepRange(0.005, 0.015, AbsK);
+            const double WAvailM = 2.0 * FMath::Max(0.0, RHw - EdgeMarginM);
+            const double WetLatDemand = LatG / FMath::Max(0.35, MuWet);
+            const double WashoutAddM = bWetActive
+                ? (7.5 * SmoothStepRange(1.45, 2.25, WetLatDemand)
+                    * SmoothStepRange(38.0, 52.0, SpeedRef)
+                    * SmoothStepRange(0.20, 0.70, WetFrac))
+                : 0.0;
+            const double WDoorM = FMath::Lerp(0.95, 1.65, 1.0 - MuWet)
+                + 0.75 * SmoothStepRange(1.10, 1.70, LatG) + WashoutAddM;
+            const double WReqM = 4.0 * Ego.HalfWidthM + WDoorM;
+            if (WAvailM < OutField.NarrowAheadMinAvailWidthM)
+            {
+                OutField.NarrowAheadMinAvailWidthM = WAvailM;
+                OutField.NarrowAheadReqWidthM = WReqM;
+            }
+            if (WAvailM < WReqM)
+            {
+                OutField.bNarrowAheadSingleFile = true;
+                OutField.NarrowAheadTimeS = FMath::Min(OutField.NarrowAheadTimeS, T);
+            }
+        }
 
         FCorridorSlice& Slice = OutField.CorridorSlices[SIdx];
         Slice.TimeS = T;
@@ -881,10 +901,10 @@ void FTourAISpatialField::BuildSpatialField(
             const double CombLenT = CombinedLongitudinalExtentM(
                 Ego.EffectiveFrontOverhangM(), Ego.EffectiveRearOverhangM(),
                 Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), SignedDsT);
-            const double LongWindow = CombLenT + C.CorridorLongMarginM + C.CorridorLongGrowthMps * T;
+            const double LongWindow = CombLenT + C.CorridorLongMarginM + 0.35 * T;
             if (DsT <= LongWindow)
             {
-                const double LatMargin = Ego.HalfWidthM + Other.HalfWidthM + C.CorridorLatMarginM + PhysConst.Quarter * OthSig;
+                const double LatMargin = Ego.HalfWidthM + Other.HalfWidthM + C.CorridorLatMarginM + 0.25 * OthSig;
                 SpatialFieldDetail::SubtractBlockedInterval(Slice, OthLat - LatMargin, OthLat + LatMargin);
             }
         }
@@ -912,24 +932,22 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
     SpatialFieldDetail::RolloutCarTrajectory(Ego, Preview, true, TargetTrackLatM, FMath::Max(0.5, BlendRateMps), EgoCandSteps);
 
     const double DeltaLatM = TargetTrackLatM - Ego.LateralM;
-    const double TransTimeS = FMath::Clamp(
-        FMath::Abs(DeltaLatM) / FMath::Max(C.CandidateMinBlendRateMps, BlendRateMps),
-        C.CandidateQuinticMinTimeS, C.CandidateQuinticMaxTimeS);
-    const double SafeDoorClear = FMath::Max(C.MinLegalEdgeMarginM, MinDoorClearanceM);
+    const double TransTimeS = FMath::Clamp(FMath::Abs(DeltaLatM) / FMath::Max(1.5, BlendRateMps), 0.35, 1.35);
+    const double SafeDoorClear = FMath::Max(0.35, MinDoorClearanceM);
 
     for (int32 K = 0; K < EvalSteps; ++K)
     {
         FPredictedTrajectoryPoint& Ep = EgoCandSteps[K];
         const double U = FMath::Clamp(Ep.TimeS / TransTimeS, 0.0, 1.0);
-        const double QuinticBlend = U * U * U * (C.QuinticC3 + U * (C.QuinticC4 + C.QuinticC5 * U));
+        const double QuinticBlend = U * U * U * (10.0 + U * (-15.0 + 6.0 * U));
         Ep.LateralM = Ego.LateralM + DeltaLatM * QuinticBlend;
 
         double RV = 0.0, RK = 0.0, RLat = 0.0, RHw = Preview.FallbackHalfWidthM, RAcc = 0.0;
         SampleTrackPreview(Preview, Ep.StationM, RV, RK, RLat, RHw, RAcc);
-        const double LegalBnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, C.CandidateLaneEdgeMarginM);
+        const double LegalBnd = ComputeLegalSafeHalfWidthM(RHw, Ego.HalfWidthM, 0.45);
         const double EdgeMargin = LegalBnd - FMath::Abs(Ep.LateralM);
         Out.WorstCorridorMarginM = FMath::Min(Out.WorstCorridorMarginM, EdgeMargin);
-        if (EdgeMargin < C.CandidateEdgeTolM)
+        if (EdgeMargin < -0.15)
         {
             Out.bCorridorOpen = false;
         }
@@ -954,7 +972,7 @@ FCandidateLaneSafety FTourAISpatialField::EvaluateCandidateLane(
             const double DnK = FMath::Abs(Op.LateralM - Ep.LateralM);
             const double DoorClearK = DnK - CombinedHalfW;
 
-            if (DsK <= CombinedHalfLen + C.CandidateOverlapLongPadM)
+            if (DsK <= CombinedHalfLen + 1.50)
             {
                 Out.MinLatClearanceM = FMath::Min(Out.MinLatClearanceM, DoorClearK);
                 const double Prob = SpatialFieldDetail::ComputeOverlapProb(DoorClearK, Op.LateralSigmaM);

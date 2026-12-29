@@ -47,6 +47,13 @@ namespace TourAI
         // instead of AI 2.0's artificial 3.45 m cap while keeping all 4 wheels strictly inside track limits).
         static double ComputeLegalSafeHalfWidthM(double TrackHalfWidthM, double EgoHalfWidthM, double EdgeMarginM = 0.85);
 
+        // AI 4.5 Pillar 3: Deterministic symmetric ORCA-style 2-car lateral half-plane partition.
+        // Guarantees bit-identical SplitPlaneLatM for car i and car j with zero inter-car communication.
+        static FReciprocalCorridor ComputeReciprocalHalfPlane(
+            double EgoLatM, double EgoHalfWidthM, int32 EgoCarIndex,
+            double RivalLatM, double RivalHalfWidthM, int32 RivalCarIndex,
+            double SafeHalfWidthM, double DoorMarginM);
+
         // Sample track reference speed, signed curvature, optimal line offset, half-width, planned accel,
         // and optional vertical curvature (1/m; + valley, - crest) at any wrapped CenterStationM
         // using O(log N) binary search (zero heap allocations).

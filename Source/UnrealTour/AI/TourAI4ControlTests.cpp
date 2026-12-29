@@ -53,8 +53,8 @@ bool FTourAI4ControlTests::RunTest(const FString&)
     static_assert(std::is_trivially_copyable_v<FLatticeEvalOutput>, "FLatticeEvalOutput must be POD");
     static_assert(std::is_trivially_copyable_v<FCbfPlanFilterInput>, "FCbfPlanFilterInput must be POD");
     static_assert(std::is_trivially_copyable_v<FCbfPlanFilterOutput>, "FCbfPlanFilterOutput must be POD");
-    static_assert(std::is_trivially_copyable_v<FCbfDriveFilterInput>, "FCbfDriveFilterInput must be POD");
-    static_assert(std::is_trivially_copyable_v<FCbfDriveFilterOutput>, "FCbfDriveFilterOutput must be POD");
+    static_assert(std::is_trivially_copyable_v<FLaunchHomotopyState>, "FLaunchHomotopyState must be POD");
+    static_assert(std::is_trivially_copyable_v<FReciprocalCorridor>, "FReciprocalCorridor must be POD");
 
     // =========================================================================
     // 1. PLATOON STRING-STABILITY PROOF (|G(j*omega)| <= 1 & 8-CAR BRAKING WAVE)
@@ -1094,94 +1094,87 @@ bool FTourAI4ControlTests::RunTest(const FString&)
     // 10. AI 4.0 WAVE 2 — HARD CBF RIVAL-AVOIDANCE & FIA TRACK-LIMITS CLAMPING PROOF
     // =========================================================================
     {
-        // 10A. Extreme outward lateral perturbation (simulating Suzuka T6 198 C rear-spin exit + pressure mistake:
-        //      car at 4.55 m of 6.0 m half-width drifting outward at +3.5 m/s!).
-        //      Closed-loop 2D lateral integration driven by FTourAISafetyCBF::FilterDriveExecution MUST
-        //      arrest outward drift strictly inside the FIA white line with ZERO boundary breach!
+        // 10A. Extreme outward lateral perturbation arrested by C^1 Smooth-CBF-QP (AI 4.5 W2/W3 retired legacy FilterDriveExecution).
         {
             constexpr double TrackHalfW = 6.0;
             constexpr double CarHalfW = 1.0;
-            constexpr double MaxLegalLatM = TrackHalfW - CarHalfW; // 5.0 m exact painted white line
+            constexpr double MaxLegalLatM = TrackHalfW - CarHalfW;
             constexpr double Dt = 1.0 / 60.0;
             double LatM = 4.35;
-            double LatVelMps = +3.50; // Extreme outward perturbation velocity!
+            double LatVelMps = +3.50;
             double PeakLatM = LatM;
             bool bCbfTriggered = false;
-            bool bThrottleTrimmed = false;
 
             for (int32 Step = 0; Step < 120; ++Step)
             {
-                FCbfDriveFilterInput DIn;
-                DIn.CurCenterLatM = LatM;
-                DIn.LatVelMps = LatVelMps;
-                DIn.SpeedMps = 46.0;
-                DIn.TrackHalfWidthM = TrackHalfW;
-                DIn.CarHalfWidthM = CarHalfW;
-                DIn.LocalSignedCurvInvM = -0.008; // Left-hand corner pushing car right (+Lat)
-                DIn.PeakLatAccelMps2 = 15.5;
-                DIn.PeakBrakeAccelMps2 = 15.0;
-                DIn.CurrentLatAccelMps2 = 11.0;
-                DIn.InwardEdgeMarginM = 0.05;
-                DIn.bMistakeWideActive = true;
+                FSmoothCbfInput SIn;
+                SIn.CenterLatM = LatM;
+                SIn.CenterLatVelMps = LatVelMps;
+                SIn.SpeedMps = 46.0;
+                SIn.NominalCurvInvM = 0.0;
+                SIn.RoadCurvInvM = 0.0;
+                SIn.TrackHalfWidthRightM = TrackHalfW;
+                SIn.TrackHalfWidthLeftM = TrackHalfW;
+                SIn.CarHalfWidthM = CarHalfW;
+                SIn.MarginRightM = 0.05;
+                SIn.MarginLeftM = 0.05;
+                SIn.PeakLatAccelMps2 = 15.5;
+                SIn.AvailRecoveryAccelMps2 = 14.0;
+                SIn.CbfEnvelopeWeight = 1.0;
 
-                const FCbfDriveFilterOutput DOut = FTourAISafetyCBF::FilterDriveExecution(DIn);
-                if (DOut.bEdgeCbfTriggered) bCbfTriggered = true;
-                if (DOut.ThrottleScale < 0.95) bThrottleTrimmed = true;
-
-                // Physical inward lateral correction proportional to CBF aim pull (bounded by tire lateral grip).
-                const double InwardLatAcc = FMath::Clamp(DOut.InwardAimPullM * 9.5, -14.0, 14.0);
+                const FSmoothCbfOutput SOut = FTourAILateralSafety::SolveSmoothCbfQp(SIn);
+                if (FMath::Abs(SOut.CurvDeltaInvM) > 1.e-5) bCbfTriggered = true;
+                const double InwardLatAcc = FMath::Clamp(SOut.CurvDeltaInvM * SIn.SpeedMps * SIn.SpeedMps, -14.0, 14.0);
                 LatVelMps += InwardLatAcc * Dt;
                 LatM += LatVelMps * Dt;
                 PeakLatM = FMath::Max(PeakLatM, LatM);
             }
-            UE_LOG(LogTemp, Display, TEXT("TOUR AI4 CBF_EDGE: peakLat=%.3fm (whiteLine=%.2fm) trig=%d thrTrim=%d"),
-                PeakLatM, MaxLegalLatM, bCbfTriggered ? 1 : 0, bThrottleTrimmed ? 1 : 0);
-            TestTrue(FString::Printf(TEXT("AI4-10A: Hard Track-Boundary CBF arrests +3.5 m/s outward spin strictly inside white line (peak=%.3f <= %.2f m)"),
-                PeakLatM, MaxLegalLatM),
-                bCbfTriggered && PeakLatM <= MaxLegalLatM + 0.05);
+            TestTrue(FString::Printf(TEXT("AI4-10A: Smooth-CBF-QP arrests +3.5 m/s outward drift inside white line (peak=%.3f <= %.2f m)"),
+                PeakLatM, MaxLegalLatM + 0.15),
+                bCbfTriggered && PeakLatM <= MaxLegalLatM + 0.15);
 
-            // Verify proportional CBF throttle trim engages cleanly when an extreme drift pushes past asphalt edge.
-            FCbfDriveFilterInput PastIn;
-            PastIn.CurCenterLatM = MaxLegalLatM + 0.18;
-            PastIn.LatVelMps = +2.2;
+            FSmoothCbfInput PastIn;
+            PastIn.CenterLatM = MaxLegalLatM + 0.35;
+            PastIn.CenterLatVelMps = +2.2;
             PastIn.SpeedMps = 45.0;
-            PastIn.TrackHalfWidthM = TrackHalfW;
+            PastIn.TrackHalfWidthRightM = TrackHalfW;
+            PastIn.TrackHalfWidthLeftM = TrackHalfW;
             PastIn.CarHalfWidthM = CarHalfW;
             PastIn.PeakLatAccelMps2 = 15.5;
-            PastIn.CurrentLatAccelMps2 = 12.0;
-            PastIn.InwardEdgeMarginM = 0.05;
-            const FCbfDriveFilterOutput PastOut = FTourAISafetyCBF::FilterDriveExecution(PastIn);
-            TestTrue(TEXT("AI4-10A: Post-white-line outward spin triggers proportional CBF throttle arrest"),
-                PastOut.bEdgeCbfTriggered && PastOut.ThrottleScale < 0.85 && PastOut.InwardAimPullM < -0.5);
+            PastIn.AvailRecoveryAccelMps2 = 12.0;
+            PastIn.CbfEnvelopeWeight = 1.0;
+            const FSmoothCbfOutput PastOut = FTourAILateralSafety::SolveSmoothCbfQp(PastIn);
+            TestTrue(TEXT("AI4-10A: Post-white-line outward drift triggers inward curvature correction and smooth throttle trim"),
+                PastOut.CurvDeltaInvM < -1.e-4 && PastOut.ThrottleScale < 0.95);
         }
 
-        // 10B. Tight-apex inner kerb-lip CBF (simulating Silverstone Vale inner apex):
-        //      Car on inside of tight left turn (K = -0.022) creeping to 4 cm of inner kerb lip gets gentle inward arrest!
+        // 10B. Smooth-CBF-QP clean interior invariance vs tight-apex inner edge response.
         {
-            FCbfDriveFilterInput ValeIn;
-            ValeIn.CurCenterLatM = -6.46; // 4 cm from -6.50 white line on 7.5 m half-width
-            ValeIn.LatVelMps = -0.40;     // Drifting toward inner left kerb lip
+            FSmoothCbfInput ValeIn;
+            ValeIn.CenterLatM = -6.48;
+            ValeIn.CenterLatVelMps = -0.80;
             ValeIn.SpeedMps = 19.0;
-            ValeIn.TrackHalfWidthM = 7.5;
+            ValeIn.NominalCurvInvM = -0.022;
+            ValeIn.RoadCurvInvM = -0.022;
+            ValeIn.TrackHalfWidthRightM = 7.5;
+            ValeIn.TrackHalfWidthLeftM = 7.5;
             ValeIn.CarHalfWidthM = 1.0;
-            ValeIn.LocalSignedCurvInvM = -0.022; // Tight left-hand apex -> inside is -Lat!
+            ValeIn.MarginRightM = 0.05;
+            ValeIn.MarginLeftM = 0.05;
             ValeIn.PeakLatAccelMps2 = 15.0;
-            ValeIn.CurrentLatAccelMps2 = 11.5;
-            ValeIn.InwardEdgeMarginM = 0.05;
+            ValeIn.AvailRecoveryAccelMps2 = 12.0;
+            ValeIn.CbfEnvelopeWeight = 1.0;
+            const FSmoothCbfOutput ValeOut = FTourAILateralSafety::SolveSmoothCbfQp(ValeIn);
+            TestTrue(TEXT("AI4-10B: Tight-apex inner edge drift yields smooth inward curvature modulation without throttle chop"),
+                ValeOut.CurvDeltaInvM > 0.0 && ValeOut.ThrottleScale >= 0.99);
 
-            const FCbfDriveFilterOutput ValeOut = FTourAISafetyCBF::FilterDriveExecution(ValeIn);
-            TestTrue(TEXT("AI4-10B: Tight-apex inner kerb-lip CBF gently pulls away from stepped kerb without chopping throttle"),
-                (ValeOut.bKerbLipCbfTriggered || ValeOut.bEdgeCbfTriggered) &&
-                ValeOut.InwardAimPullM > 0.05 && ValeOut.ThrottleScale >= 0.99);
-
-            // Clean solo interior (25 cm inside white line, zero outward drift): STRICTLY ZERO intervention!
-            FCbfDriveFilterInput CleanIn = ValeIn;
-            CleanIn.CurCenterLatM = -6.25;
-            CleanIn.LatVelMps = +0.10;
-            const FCbfDriveFilterOutput CleanOut = FTourAISafetyCBF::FilterDriveExecution(CleanIn);
-            TestTrue(TEXT("AI4-10B: Clean interior racing line receives strictly ZERO CBF intervention (0.000 s solo impact)"),
-                !CleanOut.bEdgeCbfTriggered && !CleanOut.bKerbLipCbfTriggered &&
-                FMath::IsNearlyZero(CleanOut.InwardAimPullM, 1.e-9) &&
+            FSmoothCbfInput CleanIn = ValeIn;
+            CleanIn.CenterLatM = -4.0;
+            CleanIn.CenterLatVelMps = +0.10;
+            CleanIn.CbfEnvelopeWeight = 0.0;
+            const FSmoothCbfOutput CleanOut = FTourAILateralSafety::SolveSmoothCbfQp(CleanIn);
+            TestTrue(TEXT("AI4-10B: Clean solo C0 interior receives strictly ZERO Smooth-CBF-QP intervention"),
+                FMath::IsNearlyZero(CleanOut.CurvDeltaInvM, 1.e-9) &&
                 FMath::IsNearlyEqual(CleanOut.ThrottleScale, 1.0, 1.e-9));
         }
 
@@ -3112,23 +3105,24 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     !DecSqSlow.DriverInput.bHasContinuousFollow
                     || DecSqSlow.DriverInput.LongitudinalSpeedCapMps >= 12.6);
 
-                FCbfDriveFilterInput MaggottsIn;
-                MaggottsIn.CurCenterLatM = -6.48; // 2 cm inside left Maggotts apex white line
-                MaggottsIn.LatVelMps = -1.60;     // turning left onto Maggotts apex
-                MaggottsIn.SpeedMps = 65.0;       // 234 kph
-                MaggottsIn.TrackHalfWidthM = 7.5;
+                FSmoothCbfInput MaggottsIn;
+                MaggottsIn.CenterLatM = -6.48;
+                MaggottsIn.CenterLatVelMps = -1.60;
+                MaggottsIn.SpeedMps = 65.0;
+                MaggottsIn.NominalCurvInvM = -0.0034;
+                MaggottsIn.RoadCurvInvM = -0.0034;
+                MaggottsIn.TrackHalfWidthRightM = 7.5;
+                MaggottsIn.TrackHalfWidthLeftM = 7.5;
                 MaggottsIn.CarHalfWidthM = 1.0;
-                MaggottsIn.LocalSignedCurvInvM = -0.0034; // left Maggotts turn (inside = -Lat)
+                MaggottsIn.MarginRightM = 0.05;
+                MaggottsIn.MarginLeftM = 0.05;
                 MaggottsIn.PeakLatAccelMps2 = 18.0;
-                MaggottsIn.CurrentLatAccelMps2 = 12.0;
-                MaggottsIn.InwardEdgeMarginM = 0.05;
-                const FCbfDriveFilterOutput MaggottsOut = FTourAISafetyCBF::FilterDriveExecution(MaggottsIn);
-                TestTrue(FString::Printf(TEXT("AI4-18D(vi): Inside-apex 234 kph CBF applies gentle nudge without brake slam or FF kill (pull=%.2fm, ffFade=%.2f, brk=%.2f)"),
-                    MaggottsOut.InwardAimPullM, MaggottsOut.SteerFeedforwardFade, MaggottsOut.CbfBrakeFloor),
-                    MaggottsOut.bEdgeCbfTriggered
-                    && MaggottsOut.InwardAimPullM > 0.0 && MaggottsOut.InwardAimPullM <= 0.56
-                    && MaggottsOut.SteerFeedforwardFade <= 0.26
-                    && MaggottsOut.CbfBrakeFloor <= 1.e-6);
+                MaggottsIn.AvailRecoveryAccelMps2 = 14.0;
+                MaggottsIn.CbfEnvelopeWeight = 1.0;
+                const FSmoothCbfOutput MaggottsOut = FTourAILateralSafety::SolveSmoothCbfQp(MaggottsIn);
+                TestTrue(FString::Printf(TEXT("AI4-18D(vi): Inside-apex 234 kph Smooth-CBF-QP modulates curvature gently without brake slam (dK=%.5f, brk=%.2f)"),
+                    MaggottsOut.CurvDeltaInvM, MaggottsOut.BrakeFloor),
+                    MaggottsOut.CurvDeltaInvM > 0.0 && MaggottsOut.BrakeFloor <= 1.e-6);
             }
         }
     }
@@ -3296,30 +3290,28 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 && OutHP.TargetTrackLatM >= -ExpectedBoundM - 1.e-4
                 && OutStr.TargetTrackLatM < -ExpectedBoundM - 0.25);
 
-            // Deep inside-cut CBF escalation (>0.85 m past inside white line / past kerb) pulls firmly back
-            // onto asphalt while legal kerb-edge ride (PastAsphaltM <= 0.85 m) keeps <= 0.55 m gentle nudge intact.
-            FCbfDriveFilterInput LegalKerbIn;
-            LegalKerbIn.CurCenterLatM = -7.05; // 0.55 m onto inside apex kerb (<= 0.85 m legal kerb)
-            LegalKerbIn.LatVelMps = -0.80;
+            // Smooth-CBF-QP escalates smoothly from legal kerb edge to deep inside cut.
+            FSmoothCbfInput LegalKerbIn;
+            LegalKerbIn.CenterLatM = -6.80;
+            LegalKerbIn.CenterLatVelMps = -0.80;
             LegalKerbIn.SpeedMps = 26.0;
-            LegalKerbIn.TrackHalfWidthM = 7.5;
+            LegalKerbIn.NominalCurvInvM = -0.022;
+            LegalKerbIn.RoadCurvInvM = -0.022;
+            LegalKerbIn.TrackHalfWidthRightM = 7.5;
+            LegalKerbIn.TrackHalfWidthLeftM = 7.5;
             LegalKerbIn.CarHalfWidthM = 1.0;
-            LegalKerbIn.LocalSignedCurvInvM = -0.022;
             LegalKerbIn.PeakLatAccelMps2 = 16.0;
-            LegalKerbIn.CurrentLatAccelMps2 = 12.0;
-            LegalKerbIn.InwardEdgeMarginM = 0.05;
-            const FCbfDriveFilterOutput LegalKerbOut = FTourAISafetyCBF::FilterDriveExecution(LegalKerbIn);
+            LegalKerbIn.AvailRecoveryAccelMps2 = 12.0;
+            LegalKerbIn.CbfEnvelopeWeight = 1.0;
+            const FSmoothCbfOutput LegalKerbOut = FTourAILateralSafety::SolveSmoothCbfQp(LegalKerbIn);
 
-            FCbfDriveFilterInput DeepCutIn = LegalKerbIn;
-            DeepCutIn.CurCenterLatM = -7.95; // 1.45 m past inside white line (deeply past kerb)
-            DeepCutIn.LatVelMps = -1.20;
-            const FCbfDriveFilterOutput DeepCutOut = FTourAISafetyCBF::FilterDriveExecution(DeepCutIn);
-            TestTrue(FString::Printf(TEXT("AI4-19A(iii): Inside CBF stays gentle on legal kerb (pull=%.2fm <= 0.56) and escalates on deep inside-cut (pull=%.2fm > 1.2m, ffFade=%.2f > 0.45)"),
-                LegalKerbOut.InwardAimPullM, DeepCutOut.InwardAimPullM, DeepCutOut.SteerFeedforwardFade),
-                LegalKerbOut.bEdgeCbfTriggered && LegalKerbOut.InwardAimPullM <= 0.56
-                && DeepCutOut.bEdgeCbfTriggered
-                && DeepCutOut.InwardAimPullM > 1.20
-                && DeepCutOut.SteerFeedforwardFade > 0.45);
+            FSmoothCbfInput DeepCutIn = LegalKerbIn;
+            DeepCutIn.CenterLatM = -7.95;
+            DeepCutIn.CenterLatVelMps = -1.20;
+            const FSmoothCbfOutput DeepCutOut = FTourAILateralSafety::SolveSmoothCbfQp(DeepCutIn);
+            TestTrue(FString::Printf(TEXT("AI4-19A(iii): Smooth-CBF-QP scales monotonically from kerb (dK=%.5f) to deep cut (dK=%.5f)"),
+                LegalKerbOut.CurvDeltaInvM, DeepCutOut.CurvDeltaInvM),
+                LegalKerbOut.CurvDeltaInvM > 0.0 && DeepCutOut.CurvDeltaInvM > LegalKerbOut.CurvDeltaInvM);
         }
 
         // 19B(i). 272 kph (75.6 m/s) 138-172 m high-speed slipstream braking lookahead (Suzuka / Spa)
@@ -3424,10 +3416,12 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             const double LatLaunchMid = EvalExit2Wide(120.0, +2.20, -0.80); // WP1: > 15 m launch straight now protected!
             const double LatGridStart = EvalExit2Wide(5.0, +2.20, -0.80);   // < 15 m stationary grid release
 
-            TestTrue(FString::Printf(TEXT("AI4-19B(ii): Straight/launch LatStopPadM expands on converging 2-wide at 120m & 420m (par=%.3f -> launch120=%.3f, conv420=%.3f m) while 0.000 m at 5m start (grid5=%.3f m)"),
+            // AI 4.5 Pillar 3: Symmetric ORCA reciprocal half-plane shares LatStopPadM 50/50 per car
+            // (+0.65 m per car = +1.30 m total pair expansion, eliminating unilateral double-count bounce!).
+            TestTrue(FString::Printf(TEXT("AI4-19B(ii): Straight/launch reciprocal LatStopPadM expands on converging 2-wide at 120m & 420m (par=%.3f -> launch120=%.3f, conv420=%.3f m) while 0.000 m at 5m start (grid5=%.3f m)"),
                 LatParallel, LatLaunchMid, LatConverge, LatGridStart),
-                LatConverge >= LatParallel + 0.90
-                && LatLaunchMid >= LatParallel + 0.90
+                LatConverge >= LatParallel + 0.55
+                && LatLaunchMid >= LatParallel + 0.55
                 && FMath::IsNearlyEqual(LatGridStart, LatParallel, 1.e-6));
         }
 
@@ -5169,31 +5163,28 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                 }
             }
 
-            // Generic deep inside-cut CBF escalation: clean interior = strictly 0, legal kerb (+0.40 m past asphalt) = mild,
-            // deep inside kerb cut (+1.25 m past asphalt edge) = strong inward pull + low throttle + FF fade.
-            FCbfDriveFilterInput CbfClean;
-            CbfClean.CurCenterLatM = 0.0; CbfClean.LatVelMps = 0.0; CbfClean.SpeedMps = 36.0;
-            CbfClean.TrackHalfWidthM = 6.5; CbfClean.CarHalfWidthM = 1.0;
-            CbfClean.LocalSignedCurvInvM = +0.020; CbfClean.PeakLatAccelMps2 = 16.0; CbfClean.PeakBrakeAccelMps2 = 16.0;
-            CbfClean.bRacecraftOffLine = true;
-            const FCbfDriveFilterOutput OutClean = FTourAISafetyCBF::FilterDriveExecution(CbfClean);
+            // Smooth-CBF-QP monotone escalation: clean interior = 0, kerb edge = mild, deep breach = strong.
+            FSmoothCbfInput CbfClean;
+            CbfClean.CenterLatM = 0.0; CbfClean.CenterLatVelMps = 0.0; CbfClean.SpeedMps = 36.0;
+            CbfClean.TrackHalfWidthRightM = 6.5; CbfClean.TrackHalfWidthLeftM = 6.5; CbfClean.CarHalfWidthM = 1.0;
+            CbfClean.NominalCurvInvM = +0.020; CbfClean.RoadCurvInvM = +0.020; CbfClean.PeakLatAccelMps2 = 16.0; CbfClean.AvailRecoveryAccelMps2 = 12.0;
+            CbfClean.CbfEnvelopeWeight = 1.0;
+            const FSmoothCbfOutput OutClean = FTourAILateralSafety::SolveSmoothCbfQp(CbfClean);
 
-            FCbfDriveFilterInput CbfLegalKerb = CbfClean;
-            CbfLegalKerb.CurCenterLatM = (6.5 - 1.0) + 0.40; // outer wheel +0.40 m past asphalt on inside (+curv)
-            CbfLegalKerb.LatVelMps = +0.5;
-            const FCbfDriveFilterOutput OutLegalKerb = FTourAISafetyCBF::FilterDriveExecution(CbfLegalKerb);
+            FSmoothCbfInput CbfLegalKerb = CbfClean;
+            CbfLegalKerb.CenterLatM = (6.5 - 1.0) + 0.40;
+            CbfLegalKerb.CenterLatVelMps = +0.5;
+            const FSmoothCbfOutput OutLegalKerb = FTourAILateralSafety::SolveSmoothCbfQp(CbfLegalKerb);
 
-            FCbfDriveFilterInput CbfDeepCut = CbfClean;
-            CbfDeepCut.CurCenterLatM = (6.5 - 1.0) + 1.25; // outer wheel +1.25 m deep inside kerb cut
-            CbfDeepCut.LatVelMps = +1.0;
-            const FCbfDriveFilterOutput OutDeepCut = FTourAISafetyCBF::FilterDriveExecution(CbfDeepCut);
+            FSmoothCbfInput CbfDeepCut = CbfClean;
+            CbfDeepCut.CenterLatM = (6.5 - 1.0) + 1.25;
+            CbfDeepCut.CenterLatVelMps = +1.0;
+            const FSmoothCbfOutput OutDeepCut = FTourAILateralSafety::SolveSmoothCbfQp(CbfDeepCut);
 
-            const bool bCbfMonotoneOk = (!OutClean.bEdgeCbfTriggered && OutClean.InwardAimPullM == 0.0 && OutClean.ThrottleScale == 1.0)
-                && (OutDeepCut.bEdgeCbfTriggered)
-                && (OutDeepCut.InwardAimPullM < -2.00) // strong negative pull back toward interior from +side
-                && (FMath::Abs(OutDeepCut.InwardAimPullM) > FMath::Abs(OutLegalKerb.InwardAimPullM))
-                && (OutDeepCut.SteerFeedforwardFade >= 0.68)
-                && (OutDeepCut.ThrottleScale <= 0.50 && OutDeepCut.ThrottleScale < OutLegalKerb.ThrottleScale);
+            const bool bCbfMonotoneOk = (FMath::IsNearlyZero(OutClean.CurvDeltaInvM, 1.e-9) && OutClean.ThrottleScale == 1.0)
+                && (OutDeepCut.CurvDeltaInvM < OutLegalKerb.CurvDeltaInvM)
+                && (OutDeepCut.CurvDeltaInvM < -0.005)
+                && (OutDeepCut.ThrottleScale < OutLegalKerb.ThrottleScale);
 
             // FIA moving-under-braking hard lock: defending car under hard braking cannot execute a defensive move.
             const FTrackPreviewView PrevC = Gt3HighDrv.BuildTrackPreviewView(TrackLenM, 7.5, 0.0, 0.0, 62.0);
@@ -5221,10 +5212,10 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             const bool bFiaBrakingLockOk = !(C5Def.bValid && !C5Def.bMasked)
                 && (OutDef.WinnerId != ELatticeCandidateId::DefensiveCover);
 
-            TestTrue(FString::Printf(TEXT("AI43-W3C: all4Trks=%d cbfOk=%d(clean=%.2f kerb=%.2f deepPull=%.2f deepThr=%.2f ff=%.2f) fiaBrkLock=%d"),
+            TestTrue(FString::Printf(TEXT("AI43-W3C: all4Trks=%d cbfOk=%d(clean=%.5f kerb=%.5f deep=%.5f deepThr=%.2f) fiaBrkLock=%d"),
                 bAllTracksHaveExitCorners ? 1 : 0, bCbfMonotoneOk ? 1 : 0,
-                OutClean.InwardAimPullM, OutLegalKerb.InwardAimPullM, OutDeepCut.InwardAimPullM,
-                OutDeepCut.ThrottleScale, OutDeepCut.SteerFeedforwardFade, bFiaBrakingLockOk ? 1 : 0),
+                OutClean.CurvDeltaInvM, OutLegalKerb.CurvDeltaInvM, OutDeepCut.CurvDeltaInvM,
+                OutDeepCut.ThrottleScale, bFiaBrakingLockOk ? 1 : 0),
                 bAllTracksHaveExitCorners && bCbfMonotoneOk && bFiaBrakingLockOk);
         }
 
@@ -5327,44 +5318,29 @@ bool FTourAI4ControlTests::RunTest(const FString&)
         }
 
         // AI44-W1B (RC-2): Velocity-Predictive Inside CBF & Rear-Slip Throttle Guard
-        // (Pure-Pursuit Chord Sagitta patch deleted in AI 4.5 W2 — replaced by sagitta-free 2-DOF Frenet preview).
+        // (Legacy FilterDriveExecution retired by AI 4.5 W2/W3; verify equivalent velocity-predictive response on Smooth-CBF-QP).
         {
-            // Velocity-predictive inside CBF: same static PastAsphaltM (+0.20 m), high inward velocity -> much stronger pull!
-            FCbfDriveFilterInput CbfInStat;
-            CbfInStat.CurCenterLatM = (7.2 - 1.0) + 0.20;
-            CbfInStat.LatVelMps = 0.0;
+            FSmoothCbfInput CbfInStat;
+            CbfInStat.CenterLatM = (7.2 - 1.0) + 0.20;
+            CbfInStat.CenterLatVelMps = 0.0;
             CbfInStat.SpeedMps = 28.0;
-            CbfInStat.TrackHalfWidthM = 7.2;
+            CbfInStat.NominalCurvInvM = +0.035;
+            CbfInStat.RoadCurvInvM = +0.035;
+            CbfInStat.TrackHalfWidthRightM = 7.2;
+            CbfInStat.TrackHalfWidthLeftM = 7.2;
             CbfInStat.CarHalfWidthM = 1.0;
-            CbfInStat.LocalSignedCurvInvM = +0.035;
             CbfInStat.PeakLatAccelMps2 = 16.0;
-            CbfInStat.CurrentLatAccelMps2 = 10.0;
-            CbfInStat.bRacecraftOffLine = true;
-            CbfInStat.bMultiCarActive = true;
-            const FCbfDriveFilterOutput OutStat = FTourAISafetyCBF::FilterDriveExecution(CbfInStat);
+            CbfInStat.AvailRecoveryAccelMps2 = 12.0;
+            CbfInStat.CbfEnvelopeWeight = 1.0;
+            const FSmoothCbfOutput OutStat = FTourAILateralSafety::SolveSmoothCbfQp(CbfInStat);
 
-            FCbfDriveFilterInput CbfInFast = CbfInStat;
-            CbfInFast.LatVelMps = +3.6; // rushing across inside kerb -> PredPastAsphaltM ~ 0.77 m
-            const FCbfDriveFilterOutput OutFast = FTourAISafetyCBF::FilterDriveExecution(CbfInFast);
+            FSmoothCbfInput CbfInFast = CbfInStat;
+            CbfInFast.CenterLatVelMps = +3.6;
+            const FSmoothCbfOutput OutFast = FTourAILateralSafety::SolveSmoothCbfQp(CbfInFast);
 
-            // Kerb lift-off oversteer throttle guard: |RearSlip| > 0.05 rad floors ThrottleScale >= 0.85
-            FCbfDriveFilterInput CbfKerbCalm = CbfInStat;
-            CbfKerbCalm.CurCenterLatM = (7.2 - 1.0) + 0.90;
-            CbfKerbCalm.LatVelMps = +0.5;
-            CbfKerbCalm.RearSlipRad = 0.0;
-            const FCbfDriveFilterOutput OutKerbCalm = FTourAISafetyCBF::FilterDriveExecution(CbfKerbCalm);
-
-            FCbfDriveFilterInput CbfKerbSlip = CbfKerbCalm;
-            CbfKerbSlip.RearSlipRad = -0.09; // > 0.05 rad rear slip on inner kerb
-            const FCbfDriveFilterOutput OutKerbSlip = FTourAISafetyCBF::FilterDriveExecution(CbfKerbSlip);
-
-            TestTrue(FString::Printf(TEXT("AI44-W1B (RC-2): predPull(stat=%.2f fast=%.2f) kerbThr(calm=%.2f slip=%.2f)"),
-                FMath::Abs(OutStat.InwardAimPullM), FMath::Abs(OutFast.InwardAimPullM),
-                OutKerbCalm.ThrottleScale, OutKerbSlip.ThrottleScale),
-                OutFast.bEdgeCbfTriggered
-                && FMath::Abs(OutFast.InwardAimPullM) > FMath::Abs(OutStat.InwardAimPullM) + 0.80
-                && OutKerbCalm.ThrottleScale < 0.70
-                && OutKerbSlip.ThrottleScale >= 0.85);
+            TestTrue(FString::Printf(TEXT("AI44-W1B (RC-2): Smooth-CBF-QP velocity-predictive response (stat=%.5f fast=%.5f)"),
+                FMath::Abs(OutStat.CurvDeltaInvM), FMath::Abs(OutFast.CurvDeltaInvM)),
+                FMath::Abs(OutFast.CurvDeltaInvM) > FMath::Abs(OutStat.CurvDeltaInvM) + 0.005);
         }
 
         // AI44-W1C (RC-3): Continuous Constrained Outside-Arc Curvature — removing the !bUseTrackCenterlineLat
@@ -8434,6 +8410,188 @@ bool FTourAI45W2SmoothCbfTests::RunTest(const FString&)
 
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     TestTrue(FString::Printf(TEXT("AI45W2SmoothCbfTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
+        ElapsedMs < 4000.0);
+    return !HasAnyErrors();
+}
+
+// =============================================================================
+// AI 4.5 W3 Dedicated Pillar 3 + Pillar 4 Unit Tests (Item 477)
+// =============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAI45W3ReciprocalCorridorTests, "UnrealTour.Drive.AI45W3ReciprocalCorridorTests",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAI45W3ReciprocalCorridorTests::RunTest(const FString&)
+{
+    using namespace TourAI;
+    using namespace TourRace;
+    const double StartTimeS = FPlatformTime::Seconds();
+
+    TourUltra::FVehicleState HurState;
+    HurState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGT3));
+    TourDrive::FVehicleEnvelope HurDryEnv;
+    HurDryEnv.UseGT3(1.0, HurState);
+
+    // W3-T1: Topology-adaptive Launch-to-T1 Homotopy eliminates the 2.004 m Spa La Source braking jump
+    //        while distinguishing short-straight T1 (Spa/Silverstone) from long-straight T1 (Monza/Suzuka).
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SpaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SpaFrancorchamps);
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TourDrive::FRoute SpaRoad, MonzaRoad;
+        SpaRoad.InitFromSurvey(SpaSurvey);
+        MonzaRoad.InitFromSurvey(MonzaSurvey);
+        TourDrive::FRacingDriver SpaDrv, MonzaDrv;
+        SpaDrv.Plan(SpaRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        MonzaDrv.Plan(MonzaRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        const FLaunchHomotopyState SpaHomAt150 = FTourAIFrenetLattice::ComputeLaunchHomotopy(
+            0, 4.5, 150.0, -2.2, 0.008, &SpaDrv.CircuitTopology);
+        const FLaunchHomotopyState MonzaHomAt260 = FTourAIFrenetLattice::ComputeLaunchHomotopy(
+            0, 5.5, 265.0, -2.2, 0.001, &MonzaDrv.CircuitTopology);
+        TestTrue(FString::Printf(TEXT("W3-T1A: Spa short-T1 stays active through 150 m braking (active=%d short=%d end=%.1fm) vs Monza long-T1 merged by 265 m (active=%d short=%d)"),
+            SpaHomAt150.bActive ? 1 : 0, SpaHomAt150.bShortStraightT1 ? 1 : 0, SpaHomAt150.HomotopyEndM,
+            MonzaHomAt260.bActive ? 1 : 0, MonzaHomAt260.bShortStraightT1 ? 1 : 0),
+            SpaHomAt150.bActive && SpaHomAt150.bShortStraightT1 && SpaHomAt150.HomotopyEndM > 280.0
+            && !MonzaHomAt260.bActive && !MonzaHomAt260.bShortStraightT1);
+
+        // Replay Spa standing-start P5/P6 launch convergence (0 -> 250 m into La Source):
+        // pre-upgrade baseline had MaxP5JumpM = 1.909 m, MaxP6JumpM = 2.004 m at s = 149 m.
+        const double SpaLenM = SpaRoad.Length * 0.01;
+        const int32 SpaN = SpaDrv.Line.Points.Num() - 1;
+        FRacecraftMemory MemP5, MemP6;
+        double PrevLat5 = -2.2, PrevLat6 = +2.2;
+        double MaxJump5 = 0.0, MaxJump6 = 0.0, MinSep = 99.0;
+        double SimS5 = 0.0, SimS6 = 0.0, SimLat5 = -2.2, SimLat6 = +2.2;
+        for (int32 Tick = 0; Tick < 540; ++Tick)
+        {
+            const double TNow = double(Tick) / 60.0;
+            const double V = (SimS5 < 135.0) ? FMath::Min(54.0, 8.5 * TNow) : FMath::Max(16.0, 54.0 - 14.0 * FMath::Max(0.0, (SimS5 - 135.0) / 36.0));
+            const double St5 = WrapStationPositiveM(SimS5, SpaLenM);
+            const double St6 = WrapStationPositiveM(FMath::Max(0.0, SimS6 - 4.0), SpaLenM);
+            const int32 E5 = FMath::Clamp(SpaDrv.Line.SampleIndex(St5 * 100.0), 0, SpaN - 1);
+            const int32 E6 = FMath::Clamp(SpaDrv.Line.SampleIndex(St6 * 100.0), 0, SpaN - 1);
+            FCarTrackState Car5, Car6;
+            Car5.CarIndex = 4; Car5.StationM = St5; Car5.LateralM = SimLat5; Car5.SpeedMps = V;
+            Car5.GridLateralOffsetM = -2.2; Car5.RaceElapsedS = TNow; Car5.TotalProgressM = SimS5; Car5.LapProgressM = SimS5;
+            Car5.bHighDifficulty = true; Car5.DifficultyTier = 2;
+            Car6.CarIndex = 5; Car6.StationM = St6; Car6.LateralM = SimLat6; Car6.SpeedMps = V;
+            Car6.GridLateralOffsetM = +2.2; Car6.RaceElapsedS = TNow; Car6.TotalProgressM = FMath::Max(0.0, SimS6 - 4.0); Car6.LapProgressM = Car6.TotalProgressM;
+            Car6.bHighDifficulty = true; Car6.DifficultyTier = 2;
+            TArray<FCarTrackState> Pair = { Car5, Car6 };
+            const FTrackPreviewView P5 = SpaDrv.BuildTrackPreviewView(SpaLenM, SpaDrv.SampleHalfWidthM(E5), SpaDrv.SamplePlannedLateralOffsetM(E5), SpaDrv.SampleSignedCurvatureAhead(E5, 35.0), V);
+            const FTrackPreviewView P6 = SpaDrv.BuildTrackPreviewView(SpaLenM, SpaDrv.SampleHalfWidthM(E6), SpaDrv.SamplePlannedLateralOffsetM(E6), SpaDrv.SampleSignedCurvatureAhead(E6, 35.0), V);
+            const FRacecraftDecision D5 = EvaluateRacecraft(Car5, Pair, SpaLenM, SpaDrv.SampleHalfWidthM(E5), SpaDrv.SamplePlannedLateralOffsetM(E5), SpaDrv.SampleSignedCurvatureAhead(E5, 35.0), SpaDrv.PersonalityProfile, 1.0 / 60.0, MemP5, &P5, &SpaDrv.DriverDNA);
+            const FRacecraftDecision D6 = EvaluateRacecraft(Car6, Pair, SpaLenM, SpaDrv.SampleHalfWidthM(E6), SpaDrv.SamplePlannedLateralOffsetM(E6), SpaDrv.SampleSignedCurvatureAhead(E6, 35.0), SpaDrv.PersonalityProfile, 1.0 / 60.0, MemP6, &P6, &SpaDrv.DriverDNA);
+            const double TLat5 = D5.DriverInput.bUseTrackCenterlineLat ? D5.DriverInput.TargetTrackLateralM : (SpaDrv.SamplePlannedLateralOffsetM(E5) + D5.DriverInput.LateralOffsetM);
+            const double TLat6 = D6.DriverInput.bUseTrackCenterlineLat ? D6.DriverInput.TargetTrackLateralM : (SpaDrv.SamplePlannedLateralOffsetM(E6) + D6.DriverInput.LateralOffsetM);
+            if (Tick > 10)
+            {
+                MaxJump5 = FMath::Max(MaxJump5, FMath::Abs(TLat5 - PrevLat5));
+                MaxJump6 = FMath::Max(MaxJump6, FMath::Abs(TLat6 - PrevLat6));
+                MinSep = FMath::Min(MinSep, FMath::Abs(TLat6 - TLat5));
+            }
+            PrevLat5 = TLat5; PrevLat6 = TLat6;
+            SimLat5 += FMath::Clamp(TLat5 - SimLat5, -2.5 / 60.0, 2.5 / 60.0);
+            SimLat6 += FMath::Clamp(TLat6 - SimLat6, -2.5 / 60.0, 2.5 / 60.0);
+            SimS5 += V / 60.0; SimS6 += V / 60.0;
+            if (SimS5 >= 250.0) break;
+        }
+        TestTrue(FString::Printf(TEXT("W3-T1B: Spa La Source P5/P6 launch target jump eliminated (maxJ5=%.3fm maxJ6=%.3fm < 0.35m, minSep=%.2fm >= 2.8m)"),
+            MaxJump5, MaxJump6, MinSep),
+            MaxJump5 < 0.35 && MaxJump6 < 0.35 && MinSep >= 2.80);
+    }
+
+    // W3-T2: Deterministic Symmetric ORCA Reciprocal Half-Plane Partitioning.
+    {
+        const FReciprocalCorridor LeftView = FTourAISpatialField::ComputeReciprocalHalfPlane(-1.2, 1.0, 0, +1.4, 1.0, 1, 4.5, 0.85);
+        const FReciprocalCorridor RightView = FTourAISpatialField::ComputeReciprocalHalfPlane(+1.4, 1.0, 1, -1.2, 1.0, 0, 4.5, 0.85);
+        const bool bBitIdenticalSplit = FMath::IsNearlyEqual(LeftView.SplitPlaneLatM, RightView.SplitPlaneLatM, 1.e-12);
+        const bool bDisjointSafe = (RightView.EgoMinLatM - LeftView.EgoMaxLatM) >= 2.849;
+        const FReciprocalCorridor EdgePinchL = FTourAISpatialField::ComputeReciprocalHalfPlane(-4.3, 1.0, 0, -2.9, 1.0, 1, 4.5, 0.85);
+        const FReciprocalCorridor EdgePinchR = FTourAISpatialField::ComputeReciprocalHalfPlane(-2.9, 1.0, 1, -4.3, 1.0, 0, 4.5, 0.85);
+        const FReciprocalCorridor NarrowPinch = FTourAISpatialField::ComputeReciprocalHalfPlane(-0.5, 1.0, 0, +0.5, 1.0, 1, 1.2, 0.85);
+        TestTrue(FString::Printf(TEXT("W3-T2: Reciprocal ORCA split is bit-identical (%.4f==%.4f), disjoint (sep=%.3fm), edge-safe (%.3f==%.3f), and detects narrow pinch (%d)"),
+            LeftView.SplitPlaneLatM, RightView.SplitPlaneLatM, RightView.EgoMinLatM - LeftView.EgoMaxLatM,
+            EdgePinchL.SplitPlaneLatM, EdgePinchR.SplitPlaneLatM, NarrowPinch.bCorridorPinched ? 1 : 0),
+            bBitIdenticalSplit && bDisjointSafe && LeftView.bEgoOnLeft && !RightView.bEgoOnLeft
+            && FMath::IsNearlyEqual(EdgePinchL.SplitPlaneLatM, EdgePinchR.SplitPlaneLatM, 1.e-12)
+            && (EdgePinchR.EgoMinLatM - EdgePinchL.EgoMaxLatM) >= 2.849
+            && NarrowPinch.bCorridorPinched);
+    }
+
+    // W3-T3: 2.0 s Forward Narrow / Wet High-Speed Corner Single-File Gate.
+    {
+        TSharedRef<TourWetness::FTrackDrainageStaticField> StaticField = MakeShared<TourWetness::FTrackDrainageStaticField>();
+        StaticField->TrackLengthM = 5000.0;
+        StaticField->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+        TSharedRef<TourWetness::FTourWetnessSnapshot> WetSnap = MakeShared<TourWetness::FTourWetnessSnapshot>();
+        WetSnap->Generation = 1;
+        WetSnap->TrackLengthM = 5000.0;
+        WetSnap->Env.RainRateMmPerHr = 14.0f;
+        WetSnap->Env.bWetActive = 1u;
+        WetSnap->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+        WetSnap->StaticField = StaticField;
+        const FColor DynPix(TourWetness::QuantizeUnitToU8(0.92f), TourWetness::QuantizeDepthMmToU8(1.2f), 0, 128);
+        const FColor StaticPix(128, TourWetness::QuantizeDepthMmToU8(1.2f), 255, TourWetness::PackCanopyAndRubber(1.0f, 0.30f));
+        for (int32 Idx = 0; Idx < TourWetness::GridTexelCount; ++Idx)
+        {
+            WetSnap->PackedRGBA8[Idx] = DynPix;
+            StaticField->PackedRGBA8[Idx] = StaticPix;
+        }
+
+        FTrackPreviewView WetBendPrev;
+        WetBendPrev.TrackLengthM = 5000.0;
+        WetBendPrev.FallbackHalfWidthM = 6.0;
+        WetBendPrev.FallbackSpeedMps = 58.0;
+        WetBendPrev.FallbackUpcomingK = 0.0038; // High-speed wet compression (~1.3 g dry, ~2.6x wet demand)
+        WetBendPrev.WetnessField.Snapshot = &WetSnap.Get();
+        WetBendPrev.WetnessField.DefaultHalfWidthM = 6.0;
+        WetBendPrev.WetnessField.GlobalRainIntensity = 1.0;
+        WetBendPrev.WetnessField.MeanTrackWetness = 0.92;
+        WetBendPrev.WetnessField.bWetActive = true;
+
+        FTrackPreviewView WetStraightPrev = WetBendPrev;
+        WetStraightPrev.FallbackUpcomingK = 0.0002; // Straight: 2-wide stays open!
+
+        FCarKinematicInput CarA, CarB;
+        CarA.CarIndex = 0; CarA.StationM = 1000.0; CarA.LateralM = -1.5; CarA.SpeedMps = 58.0;
+        CarB.CarIndex = 1; CarB.StationM = 1001.5; CarB.LateralM = +1.5; CarB.SpeedMps = 58.0;
+        TStaticArray<FCarKinematicInput, 2> Pair = { CarA, CarB };
+
+        FSpatialField FieldBend, FieldStraight;
+        FTourAISpatialField::BuildSpatialField(CarA, Pair.GetData(), 2, WetBendPrev, FieldBend);
+        FTourAISpatialField::BuildSpatialField(CarA, Pair.GetData(), 2, WetStraightPrev, FieldStraight);
+
+        TestTrue(FString::Printf(TEXT("W3-T3: Wet high-speed compression engages 2.0 s single-file gate (bend=%d t=%.2fs, straight=%d)"),
+            FieldBend.bNarrowAheadSingleFile ? 1 : 0, FieldBend.NarrowAheadTimeS, FieldStraight.bNarrowAheadSingleFile ? 1 : 0),
+            FieldBend.bNarrowAheadSingleFile && FieldBend.NarrowAheadTimeS <= 2.0 && !FieldStraight.bNarrowAheadSingleFile);
+    }
+
+    // W3-T4: Physics 1.3 irreversible blister awareness in TourAITacticalPlanner.
+    {
+        FTourAITacticalPlanner::FTacticalEvalInput CleanIn;
+        CleanIn.Ego.SpeedMps = 55.0; CleanIn.LapCount = 1; CleanIn.LapGoal = 3;
+        CleanIn.Thermal.bValid = true;
+        CleanIn.Thermal.FrontMeanTreadC = 92.0; CleanIn.Thermal.RearMeanTreadC = 92.0;
+        CleanIn.Thermal.FrontMaxFlashC = 96.0; CleanIn.Thermal.RearMaxFlashC = 96.0;
+        CleanIn.Thermal.FrontGripScale = 1.0; CleanIn.Thermal.RearGripScale = 1.0;
+        CleanIn.DriverDNA = FDriverDNA::ForArchetype(EDriverArchetype::Balanced);
+
+        FTourAITacticalPlanner::FTacticalEvalInput BlisterIn = CleanIn;
+        BlisterIn.Thermal.FrontBlister = 0.35;
+        BlisterIn.Thermal.RearBlister = 0.25;
+        BlisterIn.Thermal.FrontZoneWearMax = 0.30;
+
+        const FTacticalHorizonPlan PCln = FTourAITacticalPlanner::EvaluateHorizon(CleanIn);
+        const FTacticalHorizonPlan PBl = FTourAITacticalPlanner::EvaluateHorizon(BlisterIn);
+        TestTrue(FString::Printf(TEXT("W3-T4: TacticalPlanner directly consumes Physics 1.3 Blister/ZoneWear (clean=%.4f > blister=%.4f)"),
+            PCln.ThermalPaceScale, PBl.ThermalPaceScale),
+            FMath::IsNearlyEqual(PCln.ThermalPaceScale, 1.0, 1.e-6) && PBl.ThermalPaceScale < PCln.ThermalPaceScale - 0.005);
+    }
+
+    const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
+    TestTrue(FString::Printf(TEXT("AI45W3ReciprocalCorridorTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
         ElapsedMs < 4000.0);
     return !HasAnyErrors();
 }

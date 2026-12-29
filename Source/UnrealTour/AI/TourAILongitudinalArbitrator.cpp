@@ -17,7 +17,6 @@ namespace LongDetail
         double SpeedScaleHalfSpan;
         double MistakeExitMaxM;
         double AnticMinM;
-        double AnticMaxM;
         double AccelPlanMinMps2;
         double AccelPlanMaxMps2;
         double DraftLookNearCm;
@@ -40,9 +39,7 @@ namespace LongDetail
         double UndersteerSlopeRad;
         double UndersteerOutwardSlope;
         double UndersteerTrimCap;
-        double UndersteerRiseHz;
         double UndersteerFallHz;
-        double MaxTrimWashout;
         double MaxTrimNormal;
         double CbfSpeedFloor;
         double JerkBaseG;
@@ -53,7 +50,6 @@ namespace LongDetail
         double JerkFollowCornerDrop;
         double JerkFollowCornerRise;
         double JerkFollowCornerHi;
-        double RespShiftHz;
         double RespNominalHz;
         double RespEmergHz;
         double RespHardBrakeHz;
@@ -73,12 +69,10 @@ namespace LongDetail
         double ScrubRearGain;
         double ScrubBrakeScale;
         double ScrubBrakeLo;
-        double ScrubBrakeHi;
         double IceMaintMinSpeedMps;
         double IceMaintFullSpeedMps;
         double IceMaintSpeedSpanMps;
         double IceMaintMaxCurvInvM;
-        double IceMaintRLatLo;
         double IceMaintRLatHi;
         double IceMaintDragLoN;
         double IceMaintDragHiN;
@@ -101,7 +95,6 @@ namespace LongDetail
         double EmergTrailFloorMin;
         double RearBrakePadRad;
         double RearBrakeSpanRad;
-        double RearBrakeMinScale;
         double FrontBrakeSlipScale;
         double FrontBrakeMinScale;
         double ShiftBrakeHoldBlend;
@@ -109,7 +102,6 @@ namespace LongDetail
         double HighLatBlendSpan;
         double ExitShareRLatScale;
         double SurplusSpan;
-        double TractionFloor;
         double RearFlashHeatLoC;
         double RearFlashHeatHiC;
         double SlipStartBasePadRad;
@@ -125,66 +117,36 @@ namespace LongDetail
         double CornerBrakeMaxRate;
         double HeavyBrakeBoostHi;
         double TrailBrakeRLatMin;
-        // Semantically typed longitudinal & cooldown constants
-        double MinEffectiveBrakeDecelMps2;
-        double MinYellowFlagBrakeDecelMps2;
         double FallbackYellowFlagBrakeDecelMps2;
         double CornerEntryCurvStartInvM;
-        double MinActiveDraftThresh;
-        double RedlineValidMinMps;
         double BrakeEvalMinSpeedMps;
-        double CapReleaseTolMps;
         double EmergFollowOverspeedMps;
         double FollowSlewLeadBrakeLoMps2;
         double FollowSlewLeadBrakeHiMps2;
         double FollowSlewOverspeedHiMps;
         double OffLineAccelHoldTolMps;
         double FollowAccelGapGainPerS2;
-        double FollowAccelGapClampM;
         double FollowAccelMaxBrakeMps2;
         double FollowActiveMinLaneW;
         double FollowUrgencyLeadBrakeLoMps2;
         double FollowUrgencyCmdBrakeLoMps2;
-        double HardBrakeRespThreshMps2;
         double MaxSideAccelDtS;
         double IceMaintOverspeedTolMps;
         double PlanBrakeFullAccelMps2;
         double CmdBrakeLoAccelMps2;
         double FollowRescueDecelLoMps2;
-        double CollisionUrgencyBrakeLoMps2;
         double EmergTrailRLatStart;
         double EmergTrailRLatSpan;
         double FrontBrakeReliefMinSpeedMps;
         double FrontBrakeReliefSlipSpanFrac;
-        double ShiftBrakeHoldMinPrevBrake;
-        double PedalBoostMinAccelPlanMps2;
-        double PedalBoostMinRawPedal;
-        double GravelEscapeThrottleFloor;
-        double BrakeActiveThresh;
         double HeavyBrakeOnsetMinBrake;
-        double HeavyBrakeOnsetDecelMps2;
-        double ThrottleActiveThresh;
         double ThrottleOffZeroSnap;
         double BrakeRippleMaxDelta;
         double CornerBrakeFullTargetRef;
-        double CornerBrakeFreeAirRate;
-        double HeavyBrakeBoostLoMps2;
-        double SteadyBrakeResetThresh;
-        double CooldownMinCruiseSpeedMps;
         double CooldownEmergDecelScale;
-        double CooldownMinEmergDecelMps2;
         double CooldownOverspeedMarginMps;
-        double CooldownReqDecelMinDenomM;
-        double CooldownBrakeLookPadM;
-        double CooldownMinBrakeDecelFloorMps2;
         double CooldownFallbackLatAccelMps2;
-        double CooldownFallbackMinLookM;
-        double CooldownRearScanDistM;
         double CooldownAvoidLatPushM;
-        double CooldownFollowGapBufferM;
-        double CooldownCarDecelMinDenomM;
-        double CooldownCarDecelGapPadM;
-        double CooldownNormalBrakeDeadbandKph;
         double CooldownEmergFlagMargin;
     };
 
@@ -192,7 +154,6 @@ namespace LongDetail
         .SpeedScaleHalfSpan        = 50.0,
         .MistakeExitMaxM           = 4.2,
         .AnticMinM                 = 1.2,
-        .AnticMaxM                 = 10.0,
         .AccelPlanMinMps2          = -25.0,
         .AccelPlanMaxMps2          = 20.0,
         .DraftLookNearCm           = 5500.0,
@@ -215,9 +176,7 @@ namespace LongDetail
         .UndersteerSlopeRad        = 0.90,
         .UndersteerOutwardSlope    = 0.045,
         .UndersteerTrimCap         = 0.06,
-        .UndersteerRiseHz          = 4.0,
         .UndersteerFallHz          = 3.5,
-        .MaxTrimWashout            = 0.35,
         .MaxTrimNormal             = 0.20,
         .CbfSpeedFloor             = 0.76,
         .JerkBaseG                 = 11.5,
@@ -228,7 +187,6 @@ namespace LongDetail
         .JerkFollowCornerDrop      = 38.0,
         .JerkFollowCornerRise      = 48.0,
         .JerkFollowCornerHi        = 105.0,
-        .RespShiftHz               = 8.0,
         .RespNominalHz             = 18.0,
         .RespEmergHz               = 30.0,
         .RespHardBrakeHz           = 45.0,
@@ -248,12 +206,10 @@ namespace LongDetail
         .ScrubRearGain             = 0.45,
         .ScrubBrakeScale           = 0.65,
         .ScrubBrakeLo              = 2.5,
-        .ScrubBrakeHi              = 6.0,
         .IceMaintMinSpeedMps       = 26.0,
         .IceMaintFullSpeedMps      = 32.0,
         .IceMaintSpeedSpanMps      = 34.0,
         .IceMaintMaxCurvInvM       = 0.022,
-        .IceMaintRLatLo            = 0.35,
         .IceMaintRLatHi            = 0.72,
         .IceMaintDragLoN           = 540.0,
         .IceMaintDragHiN           = 420.0,
@@ -276,7 +232,6 @@ namespace LongDetail
         .EmergTrailFloorMin        = 0.70,
         .RearBrakePadRad           = 0.055,
         .RearBrakeSpanRad          = 0.06,
-        .RearBrakeMinScale         = 0.35,
         .FrontBrakeSlipScale       = 1.45,
         .FrontBrakeMinScale        = 0.55,
         .ShiftBrakeHoldBlend       = 0.65,
@@ -284,7 +239,6 @@ namespace LongDetail
         .HighLatBlendSpan          = 0.32,
         .ExitShareRLatScale        = 0.92,
         .SurplusSpan               = 0.45,
-        .TractionFloor             = 0.40,
         .RearFlashHeatLoC          = 122.0,
         .RearFlashHeatHiC          = 152.0,
         .SlipStartBasePadRad       = 0.008,
@@ -300,65 +254,36 @@ namespace LongDetail
         .CornerBrakeMaxRate        = 7.2,
         .HeavyBrakeBoostHi         = 11.0,
         .TrailBrakeRLatMin         = 0.12,
-        .MinEffectiveBrakeDecelMps2 = 5.0,
-        .MinYellowFlagBrakeDecelMps2 = 6.0,
         .FallbackYellowFlagBrakeDecelMps2 = 14.0,
         .CornerEntryCurvStartInvM  = 0.0020,
-        .MinActiveDraftThresh      = 0.05,
-        .RedlineValidMinMps        = 10.0,
         .BrakeEvalMinSpeedMps      = 15.0,
-        .CapReleaseTolMps          = 0.05,
         .EmergFollowOverspeedMps   = 3.5,
         .FollowSlewLeadBrakeLoMps2 = 3.5,
         .FollowSlewLeadBrakeHiMps2 = 10.0,
         .FollowSlewOverspeedHiMps  = 6.0,
         .OffLineAccelHoldTolMps    = 1.5,
         .FollowAccelGapGainPerS2   = 0.45,
-        .FollowAccelGapClampM      = 4.0,
         .FollowAccelMaxBrakeMps2   = 18.0,
         .FollowActiveMinLaneW      = 0.15,
         .FollowUrgencyLeadBrakeLoMps2 = 3.5,
         .FollowUrgencyCmdBrakeLoMps2 = 4.0,
-        .HardBrakeRespThreshMps2   = 4.0,
         .MaxSideAccelDtS           = 0.15,
         .IceMaintOverspeedTolMps   = 0.20,
         .PlanBrakeFullAccelMps2    = 2.4,
         .CmdBrakeLoAccelMps2       = 2.2,
         .FollowRescueDecelLoMps2   = 3.5,
-        .CollisionUrgencyBrakeLoMps2 = 8.0,
         .EmergTrailRLatStart       = 0.45,
         .EmergTrailRLatSpan        = 0.45,
         .FrontBrakeReliefMinSpeedMps = 12.0,
         .FrontBrakeReliefSlipSpanFrac = 0.45,
-        .ShiftBrakeHoldMinPrevBrake = 0.05,
-        .PedalBoostMinAccelPlanMps2 = -0.05,
-        .PedalBoostMinRawPedal     = 0.35,
-        .GravelEscapeThrottleFloor = 0.35,
-        .BrakeActiveThresh         = 0.05,
         .HeavyBrakeOnsetMinBrake   = 0.30,
-        .HeavyBrakeOnsetDecelMps2  = 6.0,
-        .ThrottleActiveThresh      = 0.05,
         .ThrottleOffZeroSnap       = 0.02,
         .BrakeRippleMaxDelta       = 0.12,
         .CornerBrakeFullTargetRef  = 0.55,
-        .CornerBrakeFreeAirRate    = 10.0,
-        .HeavyBrakeBoostLoMps2     = 6.0,
-        .SteadyBrakeResetThresh    = 0.35,
-        .CooldownMinCruiseSpeedMps = 10.0,
         .CooldownEmergDecelScale   = 0.55,
-        .CooldownMinEmergDecelMps2 = 5.0,
         .CooldownOverspeedMarginMps = 1.5,
-        .CooldownReqDecelMinDenomM = 8.0,
-        .CooldownBrakeLookPadM     = 6.0,
-        .CooldownMinBrakeDecelFloorMps2 = 6.0,
         .CooldownFallbackLatAccelMps2 = 7.2,
-        .CooldownFallbackMinLookM  = 5.0,
-        .CooldownRearScanDistM     = 10.0,
         .CooldownAvoidLatPushM     = 2.2,
-        .CooldownFollowGapBufferM  = 8.0,
-        .CooldownCarDecelMinDenomM = 4.0,
-        .CooldownCarDecelGapPadM   = 4.0,
-        .CooldownNormalBrakeDeadbandKph = 8.0,
         .CooldownEmergFlagMargin   = 0.02
     };
 }
@@ -367,7 +292,7 @@ double FTourAILongitudinalArbitrator::ComputeYellowFlagStopDistM(double SpeedMps
 {
     const FLongitudinalConfig& C = LongitudinalCal::Cfg;
     const double V = FMath::Max(0.0, SpeedMps);
-    const double SafeDecel = FMath::Max(LongDetail::ActCfg.MinEffectiveBrakeDecelMps2, EffectiveBrakeDecelMps2);
+    const double SafeDecel = FMath::Max(PhysConst.MinSafeSpeedMps, EffectiveBrakeDecelMps2);
     return (V * V) / (2.0 * SafeDecel) + C.YellowFlagReactionTimeS * V + C.YellowFlagStopPadM;
 }
 
@@ -375,7 +300,7 @@ double FTourAILongitudinalArbitrator::ComputeYellowFlagSpeedCapMps(
     double BumperGapM, double EgoSpeedMps, double ObstacleSpeedMps, double EffectiveBrakeDecelMps2)
 {
     const FLongitudinalConfig& C = LongitudinalCal::Cfg;
-    const double SafeDecel = FMath::Max(LongDetail::ActCfg.MinEffectiveBrakeDecelMps2, EffectiveBrakeDecelMps2);
+    const double SafeDecel = FMath::Max(PhysConst.MinSafeSpeedMps, EffectiveBrakeDecelMps2);
     const double ObsV = FMath::Max(0.0, ObstacleSpeedMps);
     const double AvailStopM = FMath::Max(0.0, BumperGapM - C.YellowFlagStopPadM - C.YellowFlagReactionTimeS * FMath::Max(0.0, EgoSpeedMps));
     return FMath::Sqrt(ObsV * ObsV + 2.0 * SafeDecel * AvailStopM);
@@ -434,7 +359,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
 
     const double VPlanNominal = VPlan;
     const double MistakeBrakeTrimM = FMath::Clamp(ActiveRacecraft.MistakeBrakeDelayM, 0.0, A.MistakeExitMaxM) * PressureMistakeBrakeDelayScale;
-    const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS - MistakeBrakeTrimM, A.AnticMinM, A.AnticMaxM);
+    const double AnticipationM = FMath::Clamp(V * Profile.BrakeAnticipationS - MistakeBrakeTrimM, A.AnticMinM, 10.0);
     const double AheadAlongCm = FMath::Fmod(In.Here.Along + AnticipationM * 100.0, Line.Length);
     const int32 AheadEdge = FMath::Clamp(Algo::UpperBound(Line.Stations, AheadAlongCm) - 1, 0, N - 1);
     const int32 AheadNext = (AheadEdge + 1) % N;
@@ -444,7 +369,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     double AccelPlan = FMath::Clamp((VAhead < VPlanNominal) ? FMath::Min(AccelLocal, AccelAhead) : AccelLocal, A.AccelPlanMinMps2, A.AccelPlanMaxMps2);
 
     const double VPlanRaw = VPlan;
-    if (LiveDraft > A.MinActiveDraftThresh && AccelPlan >= -PhysConst.Quarter && LocalCurv < A.DraftCurvMaxInvM && VAhead >= VPlan - A.DraftAheadTolMps)
+    if (LiveDraft > PhysConst.SmallEpsilon && AccelPlan >= -PhysConst.Quarter && LocalCurv < A.DraftCurvMaxInvM && VAhead >= VPlan - A.DraftAheadTolMps)
     {
         const double Check55Cm = FMath::Fmod(In.Here.Along + A.DraftLookNearCm, Line.Length);
         const double Check115Cm = FMath::Fmod(In.Here.Along + A.DraftLookFarCm, Line.Length);
@@ -453,7 +378,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         if (Speed[Check55Edge] >= VPlan - A.DraftNearTolMps && Speed[Check115Edge] >= VPlan - A.DraftFarTolMps)
         {
             const double TowBoostMps = LiveDraft * C.TowBoostDraftGainMps;
-            const double MaxPhysV = (Car.RedlineMps > A.RedlineValidMinMps) ? (Car.RedlineMps - 0.5) : (VPlan + TowBoostMps);
+            const double MaxPhysV = (Car.RedlineMps > 10.0) ? (Car.RedlineMps - 0.5) : (VPlan + TowBoostMps);
             VPlan = FMath::Min(VPlan + TowBoostMps, MaxPhysV);
         }
     }
@@ -530,8 +455,8 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         ? FMath::Clamp((In.FrontUndersteerExcessRad - A.UndersteerExcessMinRad) * A.UndersteerSlopeRad + (In.OutwardErrM - A.UndersteerOutwardMinM) * A.UndersteerOutwardSlope, 0.0, A.UndersteerTrimCap)
         : 0.0;
     State.SmoothedUndersteerTrim = FMath::FInterpTo(State.SmoothedUndersteerTrim, RawUndersteerTrim, SafeDt,
-        RawUndersteerTrim > State.SmoothedUndersteerTrim ? A.UndersteerRiseHz : A.UndersteerFallHz);
-    const double MaxCombinedTrim = (SevereWashoutM > 0.0) ? A.MaxTrimWashout : A.MaxTrimNormal;
+        RawUndersteerTrim > State.SmoothedUndersteerTrim ? 4.0 : A.UndersteerFallHz);
+    const double MaxCombinedTrim = (SevereWashoutM > 0.0) ? PhysConst.MildRatio : A.MaxTrimNormal;
     const double CombinedTrim = FMath::Min(MaxCombinedTrim, (1.0 - In.Confidence) + Recovery + State.SmoothedUndersteerTrim);
 
     const double LocalVertK = bHasPlanSamples
@@ -549,7 +474,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     //  zero-lag downward enforcement, smooth upward release only, ZERO super-physical attack scales!)
     // =========================================================================
     double VBrakeKinematic = VPlan;
-    const bool bTrailingWake = ActiveRacecraft.bActive && !bCommittedOutOfWake && (LiveDraft > A.MinActiveDraftThresh);
+    const bool bTrailingWake = ActiveRacecraft.bActive && !bCommittedOutOfWake && (LiveDraft > PhysConst.SmallEpsilon);
     const bool bTrailingSlipstreamOverspeed = bTrailingWake && (V > VPlanRaw + 0.5);
     const bool bOffNominalPath = In.bCommandingOffLineCorridor
         || (FMath::Abs(In.CurrentLateralOffsetM) > PhysConst.Quarter)
@@ -639,7 +564,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     else if (State.SmoothedOffLineCapMps > 0.0)
     {
         State.SmoothedOffLineCapMps += OffLineRiseRateMps2 * SafeDt;
-        if (State.SmoothedOffLineCapMps >= VPlan - A.CapReleaseTolMps) State.SmoothedOffLineCapMps = 0.0;
+        if (State.SmoothedOffLineCapMps >= VPlan - PhysConst.SmallEpsilon) State.SmoothedOffLineCapMps = 0.0;
         else OffLineSpeedCap = State.SmoothedOffLineCapMps;
     }
 
@@ -705,8 +630,8 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     if (ActiveRacecraft.bActive && ActiveRacecraft.bYellowFlagBlocked && ActiveRacecraft.YellowFlagStopGapM < YellowFlagScanWindowM)
     {
         const double EffBrkDecel = In.Capability.bValid
-            ? FMath::Max(A.MinYellowFlagBrakeDecelMps2, In.Capability.EffectiveBrakeDecelMps2 * C.BrakeMarginScale)
-            : FMath::Max(A.MinYellowFlagBrakeDecelMps2, (Car.BrakeCapacityN(FMath::Max(A.BrakeEvalMinSpeedMps, V)) / FMath::Max(100.0, Car.Mass)) * Profile.BrakeUse * C.BrakeMarginScale);
+            ? FMath::Max(6.0, In.Capability.EffectiveBrakeDecelMps2 * C.BrakeMarginScale)
+            : FMath::Max(6.0, (Car.BrakeCapacityN(FMath::Max(A.BrakeEvalMinSpeedMps, V)) / FMath::Max(100.0, Car.Mass)) * Profile.BrakeUse * C.BrakeMarginScale);
         const double YellowCapMps = ComputeYellowFlagSpeedCapMps(
             ActiveRacecraft.YellowFlagStopGapM, V, ActiveRacecraft.YellowFlagObstacleSpeedMps, EffBrkDecel);
         const double StopDistM = ComputeYellowFlagStopDistM(V, EffBrkDecel);
@@ -757,7 +682,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     else if (State.SmoothedFollowCapMps > 0.0)
     {
         State.SmoothedFollowCapMps += C.FollowReleaseSlewMps2 * SafeDt;
-        if (State.SmoothedFollowCapMps >= PlanGoalMps - A.CapReleaseTolMps)
+        if (State.SmoothedFollowCapMps >= PlanGoalMps - PhysConst.SmallEpsilon)
             State.SmoothedFollowCapMps = 0.0;
         else
         {
@@ -808,7 +733,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     }
     else if (AppliedRacecraftCap > 0.0)
     {
-        const double RawFollowAccel = ActiveRacecraft.LeadAccelMps2 + A.FollowAccelGapGainPerS2 * FMath::Clamp(ActiveRacecraft.GapErrorM, -A.FollowAccelGapClampM, A.FollowAccelGapClampM);
+        const double RawFollowAccel = ActiveRacecraft.LeadAccelMps2 + A.FollowAccelGapGainPerS2 * FMath::Clamp(ActiveRacecraft.GapErrorM, -4.0, 4.0);
         const double FollowAccelCeiling = ActiveRacecraft.bHasLongitudinalLead
             ? ((ActiveRacecraft.LeadAccelMps2 < -0.5) ? FMath::Clamp(RawFollowAccel, -A.FollowAccelMaxBrakeMps2, 0.0) : FMath::Max(0.0, RawFollowAccel))
             : 0.0;
@@ -823,7 +748,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     else
     {
         double MaxJerkMps3 = A.JerkBaseG * 9.81;
-        double ResponsePerS = In.bShiftActive ? A.RespShiftHz : A.RespNominalHz;
+        double ResponsePerS = In.bShiftActive ? PhysConst.MinCornerSpeedMps : A.RespNominalHz;
         if (bEmergencyFollowCap)
         {
             MaxJerkMps3 = A.JerkEmergG * 9.81;
@@ -837,18 +762,18 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
             if (bInCornerTurn)
             {
                 MaxJerkMps3 = FMath::Lerp((RawCmdAccelMps2 < State.FilteredCmdAccelMps2) ? A.JerkFollowCornerDrop : A.JerkFollowCornerRise, A.JerkFollowCornerHi, BrakeUrgencyW);
-                ResponsePerS = In.bShiftActive ? A.RespShiftHz : FMath::Lerp(A.RespFollowCornerLoHz, A.RespFollowCornerHiHz, BrakeUrgencyW);
+                ResponsePerS = In.bShiftActive ? PhysConst.MinCornerSpeedMps : FMath::Lerp(A.RespFollowCornerLoHz, A.RespFollowCornerHiHz, BrakeUrgencyW);
             }
             else
             {
                 MaxJerkMps3 = FMath::Lerp(A.JerkFollowStraightLo, A.JerkFollowStraightHiG * 9.81, BrakeUrgencyW);
-                ResponsePerS = In.bShiftActive ? A.RespShiftHz : FMath::Lerp(A.RespFollowStrLoHz, A.RespFollowStrHiHz, BrakeUrgencyW);
+                ResponsePerS = In.bShiftActive ? PhysConst.MinCornerSpeedMps : FMath::Lerp(A.RespFollowStrLoHz, A.RespFollowStrHiHz, BrakeUrgencyW);
             }
         }
         else
         {
             MaxJerkMps3 = A.JerkFreeG * 9.81;
-            ResponsePerS = (RawCmdAccelMps2 < -A.HardBrakeRespThreshMps2) ? A.RespHardBrakeHz : (In.bShiftActive ? A.RespShiftHz : A.RespNominalHz);
+            ResponsePerS = (RawCmdAccelMps2 < -4.0) ? A.RespHardBrakeHz : (In.bShiftActive ? PhysConst.MinCornerSpeedMps : A.RespNominalHz);
         }
         const double NextAccel = FMath::FInterpTo(State.FilteredCmdAccelMps2, RawCmdAccelMps2, SafeDt, ResponsePerS);
         State.FilteredCmdAccelMps2 += FMath::Clamp(NextAccel - State.FilteredCmdAccelMps2, -MaxJerkMps3 * SafeDt, MaxJerkMps3 * SafeDt);
@@ -900,7 +825,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const double CornerScrubSin = FMath::Sin(FMath::Min(A.ScrubMaxRad,
         0.50 * FMath::Abs(In.FilteredSteerRad)
         + A.ScrubRearGain * FMath::Max(FMath::Abs(In.RearSlip), State.FilteredFrontSlipAbs * A.ScrubRearGain)));
-    const double HardBrakeScrubScale = FMath::Lerp(1.0, A.ScrubBrakeScale, SmoothStepRange(A.ScrubBrakeLo, A.ScrubBrakeHi, -State.FilteredCmdAccelMps2));
+    const double HardBrakeScrubScale = FMath::Lerp(1.0, A.ScrubBrakeScale, SmoothStepRange(A.ScrubBrakeLo, 6.0, -State.FilteredCmdAccelMps2));
     const double CornerScrubDragN = Car.Mass * State.FilteredLatAccelMps2 * CornerScrubSin * HardBrakeScrubScale;
 
     const double RLat = FMath::Clamp(State.FilteredLatAccelMps2 / PeakLatMps2, 0.0, 1.0);
@@ -911,7 +836,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         && (V <= Goal + A.IceMaintOverspeedTolMps);
     const double IceMaintCornerW = bAllowIceMaintComp
         ? (SmoothStepRange(A.IceMaintMinSpeedMps, A.IceMaintFullSpeedMps, V)
-            * SmoothStepRange(A.IceMaintRLatLo, A.IceMaintRLatHi, RLat)
+            * SmoothStepRange(PhysConst.MildRatio, A.IceMaintRLatHi, RLat)
             * (1.0 - SmoothStepRange(1.4, 2.8, -State.FilteredCmdAccelMps2))) : 0.0;
     const double IceCornerEngineDragN = IceMaintCornerW * FMath::Lerp(A.IceMaintDragLoN, A.IceMaintDragHiN, FMath::Clamp((V - A.IceMaintMinSpeedMps) / A.IceMaintSpeedSpanMps, 0.0, 1.0));
     const double Force = Car.Mass * State.FilteredCmdAccelMps2 + Car.Resistance(V) + GravityResistN + CornerScrubDragN + IceCornerEngineDragN + In.LocalWaterDragN;
@@ -956,9 +881,9 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const double ActiveTrailShare = FMath::Lerp(EarlyShedShare, RescueEllipseShare, EffectiveTrailBlend);
     const double CollisionBrakeUrgencyW = bEmergencyFollowCap ? 1.0
         : ((bContinuousFollowActive && ActiveRacecraft.bHasLongitudinalLead
-            && ActiveRacecraft.FollowAccelCmdMps2 < -A.CollisionUrgencyBrakeLoMps2 && V > Goal + 2.0)
+            && ActiveRacecraft.FollowAccelCmdMps2 < -PhysConst.MinCornerSpeedMps && V > Goal + 2.0)
             ? ((1.0 - SmoothStepRange(PhysConst.ThreeQuarter, 1.35, ActiveRacecraft.InlineTtcS))
-                * SmoothStepRange(A.CollisionUrgencyBrakeLoMps2, PhysConst.DefaultLatAccelMps2, -ActiveRacecraft.FollowAccelCmdMps2))
+                * SmoothStepRange(PhysConst.MinCornerSpeedMps, PhysConst.DefaultLatAccelMps2, -ActiveRacecraft.FollowAccelCmdMps2))
             : 0.0);
     const double EmergencyTrailFloor = CollisionBrakeUrgencyW
         * FMath::Lerp(1.0, A.EmergTrailFloorMin, FMath::Clamp((RLat - A.EmergTrailRLatStart) / A.EmergTrailRLatSpan, 0.0, 1.0));
@@ -966,14 +891,14 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
 
     const double EffPeakFrontSlipRad = Profile.PeakFrontSlipRad * WetSlipEnvelopeScale;
     const double EffSlipReserveRad = Profile.SlipReserveStartRad * WetSlipEnvelopeScale;
-    const double RearBrakeScale = FMath::Clamp((EffSlipReserveRad + A.RearBrakePadRad - FMath::Abs(In.RearSlip)) / A.RearBrakeSpanRad, A.RearBrakeMinScale, 1.0);
+    const double RearBrakeScale = FMath::Clamp((EffSlipReserveRad + A.RearBrakePadRad - FMath::Abs(In.RearSlip)) / A.RearBrakeSpanRad, PhysConst.MildRatio, 1.0);
     const double FrontBrakeRelief = (bInCornerTurn && V > A.FrontBrakeReliefMinSpeedMps && RLat > A.IceMaintRLatHi && State.FilteredFrontSlipAbs > EffPeakFrontSlipRad)
         ? FMath::Clamp((EffPeakFrontSlipRad * A.FrontBrakeSlipScale - State.FilteredFrontSlipAbs) / (EffPeakFrontSlipRad * A.FrontBrakeReliefSlipSpanFrac), A.FrontBrakeMinScale, 1.0) : 1.0;
     // Apply In.CbfBrakeFloor as a genuine braking floor for understeering outside-edge washouts
-    // in multi-car racecraft (strictly neutral on Solo High laps, inside kerbs, and oversteering slides).
-    const double EffRawBrake = ActiveRacecraft.bActive ? FMath::Max(RawBrake, In.CbfBrakeFloor) : RawBrake;
+    // (SolveSmoothCbfQp already guarantees CbfBrakeFloor == 0.0 on clean inside-asphalt laps, inside kerbs, and oversteering slides).
+    const double EffRawBrake = FMath::Max(RawBrake, In.CbfBrakeFloor);
     double TargetBrake = FMath::Min(EffRawBrake, BrakeCeiling) * RearBrakeScale * FrontBrakeRelief;
-    if (In.bShiftActive && State.PrevBrake > A.ShiftBrakeHoldMinPrevBrake)
+    if (In.bShiftActive && State.PrevBrake > PhysConst.SmallEpsilon)
     {
         TargetBrake = FMath::Lerp(TargetBrake, State.PrevBrake, A.ShiftBrakeHoldBlend);
     }
@@ -985,7 +910,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     const double DrivenGripN = FMath::Max(A.BrakeCapFloorN, DrivenLoadN * Car.DriveGrip * Profile.ThrottleGripUse * CombinedWetGripScale);
     const double DriveExcessRatio = Car.Drive(V) / DrivenGripN;
     const double SurplusBlend = FMath::Clamp((DriveExcessRatio - FMath::Max(PhysConst.Quarter, ExitShare)) / A.SurplusSpan, 0.0, 1.0);
-    const double TractionMod = FMath::Lerp(1.0, FMath::Max(A.TractionFloor, ExitShare), HighLatBlend * SurplusBlend);
+    const double TractionMod = FMath::Lerp(1.0, FMath::Max(PhysConst.ModerateRatio, ExitShare), HighLatBlend * SurplusBlend);
 
     const double ThrottleSlip = In.Stress;
     const double RearFlashHeatW = In.EffectiveThermal.bValid ? SmoothStepRange(A.RearFlashHeatLoC, A.RearFlashHeatHiC, In.EffectiveThermal.RearMaxFlashC) : 0.0;
@@ -1023,7 +948,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
 
     const bool bBrakeInterlock = (TargetBrake > 0.005) || (State.bHasDriven && State.PrevBrake > 0.002);
     double RawPedal = (bBrakeInterlock || Force <= ForceDeadband) ? 0.0 : Car.Pedal(Force - ForceDeadband, V);
-    if (!bBrakeInterlock && AccelPlan >= A.PedalBoostMinAccelPlanMps2 && V < Goal - A.PedalUnderGoalMarginMps && RawPedal > A.PedalBoostMinRawPedal)
+    if (!bBrakeInterlock && AccelPlan >= -PhysConst.SmallEpsilon && V < Goal - A.PedalUnderGoalMarginMps && RawPedal > PhysConst.MildRatio)
     {
         RawPedal = FMath::Clamp(RawPedal + FMath::Clamp((Goal - V - A.PedalUnderGoalMarginMps) * C.PedalUnderGoalGain, 0.0, C.PedalUnderGoalMaxBoost), 0.0, 1.0);
     }
@@ -1037,7 +962,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         TargetThrottle = FMath::Min(TargetThrottle, GravelCap);
         if (!bBrakeInterlock && TargetBrake <= 0.01 && V < TourDrive::AiGravelEscapeSpeedMps)
         {
-            TargetThrottle = FMath::Max(TargetThrottle, FMath::Min(GravelCap, A.GravelEscapeThrottleFloor * In.ActiveGravelFraction));
+            TargetThrottle = FMath::Max(TargetThrottle, FMath::Min(GravelCap, PhysConst.MildRatio * In.ActiveGravelFraction));
         }
     }
 
@@ -1046,16 +971,16 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         State.PrevThrottle = TargetThrottle;
         State.PrevBrake = TargetBrake;
         State.TimeSinceThrottleS = (State.PrevThrottle > 0.08) ? 0.0 : 1.0;
-        State.TimeSinceBrakeS = (State.PrevBrake > A.BrakeActiveThresh) ? 0.0 : 1.0;
+        State.TimeSinceBrakeS = (State.PrevBrake > PhysConst.SmallEpsilon) ? 0.0 : 1.0;
         State.bHasDriven = true;
     }
     else
     {
         State.TimeSinceThrottleS = (State.PrevThrottle > 0.08) ? 0.0 : (State.TimeSinceThrottleS + SafeDt);
-        State.TimeSinceBrakeS = (State.PrevBrake > A.BrakeActiveThresh) ? 0.0 : (State.TimeSinceBrakeS + SafeDt);
+        State.TimeSinceBrakeS = (State.PrevBrake > PhysConst.SmallEpsilon) ? 0.0 : (State.TimeSinceBrakeS + SafeDt);
 
-        const bool bHeavyBrakingOnset = (TargetBrake > A.HeavyBrakeOnsetMinBrake) && (RawCmdAccelMps2 < -A.HeavyBrakeOnsetDecelMps2);
-        const bool bWasOnThrottle = State.PrevThrottle > (bContinuousFollowActive ? 0.03 : A.ThrottleActiveThresh);
+        const bool bHeavyBrakingOnset = (TargetBrake > A.HeavyBrakeOnsetMinBrake) && (RawCmdAccelMps2 < -6.0);
+        const bool bWasOnThrottle = State.PrevThrottle > (bContinuousFollowActive ? 0.03 : PhysConst.SmallEpsilon);
         if (TargetBrake > 0.01)
         {
             if (bEmergencyFollowCap || !bContinuousFollowActive || bHeavyBrakingOnset)
@@ -1082,8 +1007,8 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
             && (EffectiveTargetBrake - State.PrevBrake) < A.BrakeRippleMaxDelta;
         const double CornerBrakeAttack = bContinuousFollowActive
             ? FMath::Lerp(A.CornerBrakeMinRate, A.CornerBrakeMaxRate, FMath::Clamp(EffectiveTargetBrake / A.CornerBrakeFullTargetRef, 0.0, 1.0))
-            : A.CornerBrakeFreeAirRate;
-        const double HeavyBrakeBoost = SmoothStepRange(A.HeavyBrakeBoostLoMps2, A.HeavyBrakeBoostHi, -RawCmdAccelMps2);
+            : PhysConst.MaxAccelClampMps2;
+        const double HeavyBrakeBoost = SmoothStepRange(6.0, A.HeavyBrakeBoostHi, -RawCmdAccelMps2);
         double BaseStraightBrakeAttack = C.BrakeAttackStraightPerS;
         double EffBrakeReleaseRate = Profile.BrakeReleaseRatePerS;
         if ((bWetFieldActive || bWetAttenuated) && !bEmergencyFollowCap)
@@ -1106,7 +1031,7 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
         if (State.PrevBrake < 0.002 && EffectiveTargetBrake <= 0.002) State.PrevBrake = 0.0;
         if (State.PrevBrake > 0.0) State.PrevThrottle = 0.0;
         State.SteadyBrakeTimeS = (State.PrevBrake >= 0.50) ? (State.SteadyBrakeTimeS + SafeDt)
-            : ((State.PrevBrake < A.SteadyBrakeResetThresh) ? 0.0 : State.SteadyBrakeTimeS);
+            : ((State.PrevBrake < PhysConst.MildRatio) ? 0.0 : State.SteadyBrakeTimeS);
     }
 
     Out.Throttle = float(State.PrevThrottle);
@@ -1123,7 +1048,7 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
     const LongDetail::FActuatorConfig& A = LongDetail::ActCfg;
 
     FCooldownCruiseOutput Out;
-    const double MaxCruiseMps = FMath::Max(A.CooldownMinCruiseSpeedMps, In.MaxCruiseSpeedKph / 3.6);
+    const double MaxCruiseMps = FMath::Max(PhysConst.MaxAccelClampMps2, In.MaxCruiseSpeedKph / 3.6);
     const double V = FMath::Max(0.0, In.SpeedMps);
     double SafeCornerSpeedMps = MaxCruiseMps;
     double EmergencyBrakeDemand = 0.0;
@@ -1153,7 +1078,7 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
         SafeCornerSpeedMps = FMath::Min(SafeCornerSpeedMps, LocalPlanV);
 
         const double CooldownAdaptiveHorizonM = FMath::Clamp(
-            ComputeAdaptiveBrakeLookaheadM(V, FMath::Max(A.CooldownMinEmergDecelMps2, In.EffectiveBrakeDecelMps2 * A.CooldownEmergDecelScale)),
+            ComputeAdaptiveBrakeLookaheadM(V, FMath::Max(PhysConst.MinSafeSpeedMps, In.EffectiveBrakeDecelMps2 * A.CooldownEmergDecelScale)),
             C.CooldownLookaheadHorizonM,
             AdaptiveBrakeLookaheadMaxM);
         for (double LookM = C.CooldownLookaheadStepM; LookM <= CooldownAdaptiveHorizonM; LookM += C.CooldownLookaheadStepM)
@@ -1165,10 +1090,10 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
 
             if (V > RawFutCornerV + A.CooldownOverspeedMarginMps)
             {
-                const double ReqDecelMps2 = (V * V - RawFutCornerV * RawFutCornerV) / FMath::Max(A.CooldownReqDecelMinDenomM, 2.0 * (LookM - A.CooldownBrakeLookPadM));
+                const double ReqDecelMps2 = (V * V - RawFutCornerV * RawFutCornerV) / FMath::Max(PhysConst.MinCornerSpeedMps, 2.0 * (LookM - 6.0));
                 if (ReqDecelMps2 > C.CooldownComfortDecelMps2 * 1.15)
                 {
-                    const double RawEmerg = FMath::Clamp(ReqDecelMps2 / FMath::Max(A.CooldownMinBrakeDecelFloorMps2, In.EffectiveBrakeDecelMps2), 0.0, C.CooldownEmergencyBrakeCap);
+                    const double RawEmerg = FMath::Clamp(ReqDecelMps2 / FMath::Max(6.0, In.EffectiveBrakeDecelMps2), 0.0, C.CooldownEmergencyBrakeCap);
                     EmergencyBrakeDemand = FMath::Max(EmergencyBrakeDemand, RawEmerg);
                 }
             }
@@ -1188,13 +1113,13 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
             const double CornerV = FMath::Sqrt(A.CooldownFallbackLatAccelMps2 / FMath::Max(1.e-4, K));
             const double VHere = FMath::Sqrt(CornerV * CornerV + 2.0 * C.CooldownComfortDecelMps2 * LookM);
             SafeCornerSpeedMps = FMath::Min(SafeCornerSpeedMps, VHere);
-            if (LookM > A.CooldownFallbackMinLookM && V > CornerV + A.CooldownOverspeedMarginMps)
+            if (LookM > PhysConst.MinSafeSpeedMps && V > CornerV + A.CooldownOverspeedMarginMps)
             {
-                const double ReqDecel = (V * V - CornerV * CornerV) / FMath::Max(A.CooldownReqDecelMinDenomM, 2.0 * (LookM - A.CooldownBrakeLookPadM));
+                const double ReqDecel = (V * V - CornerV * CornerV) / FMath::Max(PhysConst.MinCornerSpeedMps, 2.0 * (LookM - 6.0));
                 if (ReqDecel > C.CooldownComfortDecelMps2 * 1.15)
                 {
                     EmergencyBrakeDemand = FMath::Max(EmergencyBrakeDemand,
-                        FMath::Clamp(ReqDecel / FMath::Max(A.CooldownMinBrakeDecelFloorMps2, In.EffectiveBrakeDecelMps2), 0.0, C.CooldownEmergencyBrakeCap));
+                        FMath::Clamp(ReqDecel / FMath::Max(6.0, In.EffectiveBrakeDecelMps2), 0.0, C.CooldownEmergencyBrakeCap));
                 }
             }
         }
@@ -1211,7 +1136,7 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
             const FCarKinematicInput& Other = In.NearbyCars[J];
             if (Other.CarIndex == In.EgoCarIndex) continue;
             const double Ds = FTourAISpatialField::WrapStationDeltaM(In.EgoStationM, Other.StationM, TrackLenM);
-            if (Ds < -A.CooldownRearScanDistM || Ds > 48.0) continue;
+            if (Ds < -PhysConst.MaxAccelClampMps2 || Ds > 48.0) continue;
             const double CombW = In.CarHalfWidthM + Other.HalfWidthM;
             const double Dlat = Other.LateralM - In.EgoLateralM;
             if (FMath::Abs(Dlat) < CombW + 1.60)
@@ -1225,15 +1150,15 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
                         Other.EffectiveFrontOverhangM(), Other.EffectiveRearOverhangM(), Ds);
                     const double BumperGapM = FMath::Max(0.0, Ds - CombLen);
                     const double SafeFollowV = FMath::Sqrt(Other.SpeedMps * Other.SpeedMps
-                        + 2.0 * SafeEmergDecel * FMath::Max(0.0, BumperGapM - A.CooldownFollowGapBufferM));
+                        + 2.0 * SafeEmergDecel * FMath::Max(0.0, BumperGapM - PhysConst.MinCornerSpeedMps));
                     TargetSpeedMps = FMath::Min(TargetSpeedMps, FMath::Max(0.0, SafeFollowV));
                     if (BumperGapM < 28.0 && V > Other.SpeedMps + A.CooldownOverspeedMarginMps)
                     {
-                        const double ReqCarDecel = (V * V - Other.SpeedMps * Other.SpeedMps) / FMath::Max(A.CooldownCarDecelMinDenomM, 2.0 * FMath::Max(1.0, BumperGapM - A.CooldownCarDecelGapPadM));
+                        const double ReqCarDecel = (V * V - Other.SpeedMps * Other.SpeedMps) / FMath::Max(4.0, 2.0 * FMath::Max(1.0, BumperGapM - 4.0));
                         if (ReqCarDecel > C.CooldownComfortDecelMps2)
                         {
                             EmergencyBrakeDemand = FMath::Max(EmergencyBrakeDemand,
-                                FMath::Clamp(ReqCarDecel / FMath::Max(A.CooldownMinBrakeDecelFloorMps2, In.EffectiveBrakeDecelMps2), 0.0, C.CooldownEmergencyBrakeCap));
+                                FMath::Clamp(ReqCarDecel / FMath::Max(6.0, In.EffectiveBrakeDecelMps2), 0.0, C.CooldownEmergencyBrakeCap));
                         }
                     }
                 }
@@ -1243,7 +1168,7 @@ FCooldownCruiseOutput FTourAILongitudinalArbitrator::EvaluateCooldownCruise(cons
 
     const double ErrKph = (TargetSpeedMps - V) * 3.6;
     const float NormalThrottle = FMath::Clamp(float(ErrKph * 0.025), 0.0f, float(C.CooldownMaxThrottle));
-    const float NormalBrake = FMath::Clamp(float((-ErrKph - A.CooldownNormalBrakeDeadbandKph) * 0.012), 0.0f, float(C.CooldownNormalBrakeCap));
+    const float NormalBrake = FMath::Clamp(float((-ErrKph - PhysConst.MinCornerSpeedMps) * 0.012), 0.0f, float(C.CooldownNormalBrakeCap));
     const float FinalBrake = FMath::Clamp(FMath::Max(NormalBrake, float(EmergencyBrakeDemand)), 0.0f, float(C.CooldownEmergencyBrakeCap));
     const float FinalThrottle = (FinalBrake > 0.01f) ? 0.0f : NormalThrottle;
 

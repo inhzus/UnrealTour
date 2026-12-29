@@ -798,13 +798,14 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         : 1.0;
 
     const double StressFade = FMath::Clamp((0.155 - In.Stress) / 0.060, 0.35, 1.0);
-    // Pure-SI 2-DOF critically damped Frenet feedback (zeta = 1.0) directly from TourAIPhysicsCalibrator:
+    // Pure-SI 2-DOF Butterworth-damped Frenet feedback (zeta = 0.75, omega_n = 1.33 * v / L_d) directly from TourAIPhysicsCalibrator:
     //   delta_nom = atan(L * K_ref) + K_us * v^2 * K_ref + K_y(v) * (-e_y) + K_psi(v) * e_psi + K_r * (r_ref - r)
-    //   with omega_n = v / L_d -> K_y(v) = (L + K_us * v^2) / L_d^2, K_psi(v) = 2 * zeta * (L + K_us * v^2) / L_d.
+    //   K_psi stays strictly at 2 * (L + K_us * v^2) / L_d (zero heading buzz), while K_y = (1 / zeta^2) * (L + K_us * v^2) / L_d^2
+    //   gives optimal fastest-settling cross-track authority without overshoot across both front-heavy and rear-engined GT3s.
     const double InvLdPole = 1.0 / FMath::Max(4.0, LookM);
-    constexpr double CriticalDampingZeta = 1.0; // Zero-overshoot critically damped lateral dynamics
-    const double KyRadPerM = EffSteerPerCurvM * (InvLdPole * InvLdPole);
-    const double KpsiRadPerRad = EffSteerPerCurvM * (2.0 * CriticalDampingZeta * InvLdPole);
+    constexpr double ButterworthInvZetaSq = 1.78; // 1 / zeta^2 for zeta = 0.75 Butterworth damping
+    const double KyRadPerM = EffSteerPerCurvM * ButterworthInvZetaSq * (InvLdPole * InvLdPole);
+    const double KpsiRadPerRad = EffSteerPerCurvM * (2.0 * InvLdPole);
 
     const double SteerFbEyRad = -SmoothSatSymmetric(KyRadPerM * EyM, 0.175, 0.78) * StressFade;
     const double SteerFbPsiRad = SmoothSatSymmetric(KpsiRadPerRad * EPsiRad, 0.150, 0.78) * StressFade;
@@ -862,16 +863,19 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const double MarginRightM = FMath::Min(TargetMarginM, PlanClearRightM);
         const double MarginLeftM  = FMath::Min(TargetMarginM, PlanClearLeftM);
 
-        // C^1 nominal-line envelope: strictly 0.0 inside clean solo C0 corridor (both dry & wet, so
-        // diagonal racing-line transitions like Maggotts/Becketts never trigger false mid-track CBF),
-        // smoothly 1.0 whenever off-nominal, multi-car racecraft, mistake-wide, or approaching asphalt edge.
+        // C^1 nominal-line envelope: strictly 0.0 inside clean C0 corridor (including straight-line drafting
+        // on the exact nominal line, so curb-hugging exits like Ascari/Maggotts never trigger false mid-corner
+        // CBF brake/throttle cuts), smoothly 1.0 whenever off-line, side-by-side, mistake-wide, or drifting past asphalt.
         const double PastAsphaltNowM = FMath::Abs(CurCenterLatM) - FMath::Max(0.5, HereHalfWM - Car.HalfWidth);
         const double OffNomSoloW = FMath::Max(
             SmoothStepRange(0.22, 0.55, FMath::Abs(ActualOffFromLineM)),
             SmoothStepRange(-0.08, 0.10, PastAsphaltNowM));
-        const bool bMultiCarOrMistake = ActiveRacecraft.bActive || (FMath::Abs(MistakeWideM) > 1.e-4);
-        const double CbfEnvelopeW = bMultiCarOrMistake ? 1.0 : OffNomSoloW;
-        const double YawProjW = bMultiCarOrMistake ? 1.0 : OffNomSoloW;
+        const bool bOffLineOrSbsOrMistake = bCommandingOffLineCorridor
+            || ActiveRacecraft.bSideBySide
+            || (FMath::Abs(State.CurrentLateralOffsetM) > 0.25)
+            || (FMath::Abs(MistakeWideM) > 1.e-4);
+        const double CbfEnvelopeW = bOffLineOrSbsOrMistake ? 1.0 : OffNomSoloW;
+        const double YawProjW = bOffLineOrSbsOrMistake ? 1.0 : OffNomSoloW;
 
         FSmoothCbfInput CbfIn;
         CbfIn.CenterLatM = CurCenterLatM;

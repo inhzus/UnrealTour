@@ -109,9 +109,25 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
         else
             State.WrongHeadingDwellS = 0.0;
 
+        bool bWaitingInAsphaltTraffic = false;
+        bool bBlockedCloseBehind = false;
+        if (!bOffTrack && AbsHeadingRad < C.ReverseAlignedHeadingRad && In.AllCars && In.NumCars > 1)
+        {
+            for (int32 I = 0; I < In.NumCars; ++I)
+            {
+                const FCarKinematicInput& Other = In.AllCars[I];
+                if (Other.CarIndex == In.EgoCarIndex) continue;
+                const double Ds = FTourAISpatialField::WrapStationDeltaM(In.StationM, Other.StationM, In.TrackLengthM);
+                if (Ds > 0.0 && Ds <= 28.0 && Other.SpeedMps < 6.0 && FMath::Abs(Other.LateralM - In.LateralM) < 4.5)
+                    bWaitingInAsphaltTraffic = true;
+                if (Ds < 0.0 && Ds >= -10.0 && FMath::Abs(Other.LateralM - In.LateralM) < 3.5)
+                    bBlockedCloseBehind = true;
+            }
+        }
+
         const bool bTriggerOffTrack = (State.OffTrackLowSpeedDwellS >= C.OffTrackSlowDwellS);
         const bool bTriggerHeading  = (State.WrongHeadingDwellS >= C.WrongHeadingDwellS);
-        const bool bTriggerStall    = (In.StalledSeconds >= C.StallTriggerS) && (In.SpeedMps < 2.0);
+        const bool bTriggerStall    = !bWaitingInAsphaltTraffic && (In.StalledSeconds >= C.StallTriggerS) && (In.SpeedMps < 2.0);
 
         if (bFlippedOrFallen)
         {
@@ -127,7 +143,8 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
             State.ReverseDistM = 0.0;
             State.bHasReversedEnough = false;
             State.RejoinSideSign = (In.LateralM >= 0.0) ? +1 : -1;
-            const bool bNeedReverse = (AbsHeadingRad >= C.ReverseAlignedHeadingRad) || bTriggerStall;
+            const bool bNeedReverse = (AbsHeadingRad >= C.ReverseAlignedHeadingRad)
+                || (bTriggerStall && (bOffTrack || !bBlockedCloseBehind));
             State.Phase = bNeedReverse ? EAIRecoveryPhase::UnstickReverse : EAIRecoveryPhase::SafeRejoin;
         }
         else
@@ -314,6 +331,29 @@ FAIRecoveryOutput FTourAIRecoveryController::Step(const FAIRecoveryInput& In, FA
     Out.SteerNorm = 0.0f;
     Out.bRequestSafeTeleport = IsTeleportWindowClear(
         In.StationM, In.TrackLengthM, In.AllCars, In.NumCars, In.EgoCarIndex);
+    if (!Out.bRequestSafeTeleport && State.TotalRecoveryS > C.TeleportFallbackTimeoutS + 2.5
+        && In.AllCars && In.NumCars > 1)
+    {
+        // Mutual stopped-queue deadlock breaker: if zero moving cars (>= 2.0 m/s) occupy the teleport window,
+        // release the front-most stalled car (deterministic lowest-CarIndex tie-break) so queues never freeze!
+        bool bMovingCarInWindow = false;
+        bool bStalledAhead = false;
+        for (int32 I = 0; I < In.NumCars; ++I)
+        {
+            const FCarKinematicInput& Other = In.AllCars[I];
+            if (Other.CarIndex == In.EgoCarIndex) continue;
+            const double Ds = FTourAISpatialField::WrapStationDeltaM(In.StationM, Other.StationM, In.TrackLengthM);
+            if (Ds >= -C.TeleportClearRearM && Ds <= C.TeleportClearFrontM)
+            {
+                if (Other.SpeedMps >= 2.0) bMovingCarInWindow = true;
+                else if (Ds > 0.25 || (FMath::Abs(Ds) <= 0.25 && Other.CarIndex < In.EgoCarIndex)) bStalledAhead = true;
+            }
+        }
+        if (!bMovingCarInWindow && !bStalledAhead)
+        {
+            Out.bRequestSafeTeleport = true;
+        }
+    }
     if (Out.bRequestSafeTeleport)
     {
         ++State.TeleportsExecuted;

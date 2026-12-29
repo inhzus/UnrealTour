@@ -669,6 +669,17 @@ namespace TourAI
 
         bool HasSamples() const { return Samples != nullptr && NumSamples >= 3 && TrackLengthM > 1.0; }
         bool HasTopology() const { return Topology != nullptr; }
+
+        // Unified SSOT wet surface grip ratio mu_wet / mu_dry (returns 1.0 when dry).
+        double QueryWetMuRatio(double StationM, double LatM, bool bUseMeanFloor = true) const
+        {
+            if (!WetnessField.IsWetActive()) return 1.0;
+            const double LocalWet = WetnessField.QuerySurfaceWetnessAndGrip(StationM, LatM).WetnessFrac;
+            const double EffWet = bUseMeanFloor ? FMath::Max(LocalWet, WetnessField.MeanTrackWetness) : LocalWet;
+            const double DryMu = (VehicleCapability.bValid && VehicleCapability.DryMuBaseline > 0.2) ? VehicleCapability.DryMuBaseline : 1.58;
+            const double WetMu = (VehicleCapability.bValid && VehicleCapability.WetMuBaseline > 0.2) ? VehicleCapability.WetMuBaseline : 0.78;
+            return FMath::Clamp(WetGripCal::ComputeCompoundSurfaceMuRatio(FMath::Clamp(EffWet, 0.0, 1.0), DryMu, WetMu), 0.25, 1.0);
+        }
     };
 
     // Exact directional bumper-to-bumper CG separation sum (m) for asymmetric front/rear overhangs:
@@ -775,6 +786,19 @@ namespace TourAI
         TStaticArray<FCorridorInterval, MaxCorridorIntervals> Intervals;
     };
 
+    // AI 4.5 Pillar 3: Deterministic symmetric ORCA-style 2-car lateral half-plane partition (POD).
+    // Both cars in a pair (i, j) compute bit-identical SplitPlaneLatM without communication,
+    // eliminating coupled 2-wide lateral spring resonance.
+    struct FReciprocalCorridor
+    {
+        double SplitPlaneLatM = 0.0;        // Shared symmetric divider n_split (m)
+        double EgoMinLatM = -4.5;           // Lower bound of Ego's legal half-plane (m)
+        double EgoMaxLatM = +4.5;           // Upper bound of Ego's legal half-plane (m)
+        double SeparationWidthM = 2.65;     // Total W_sep = W_i/2 + W_j/2 + W_door (m)
+        bool bEgoOnLeft = false;            // Deterministic side ordering (anti-symmetric between i and j)
+        bool bCorridorPinched = false;      // True when 2 * SafeHalfW < W_sep (road cannot fit 2-wide)
+    };
+
     // Complete zero-allocation 360-degree dynamic occupancy, trajectory prediction & corridor graph.
     struct FSpatialField
     {
@@ -799,6 +823,12 @@ namespace TourAI
         double EgoSafeRightBoundM = PhysConst.DefaultSafeHalfWidthM;
         bool bHas3WideThreat = false;
 
+        // AI 4.5 Pillar 3: 2.0 s forward narrow/wet single-file lookahead gate.
+        bool bNarrowAheadSingleFile = false;
+        double NarrowAheadTimeS = PhysConst.LargeTimeS;
+        double NarrowAheadMinAvailWidthM = PhysConst.LargeClearanceM;
+        double NarrowAheadReqWidthM = 0.0;
+
         int32 NumYellowFlagObstacles = 0;
         TStaticArray<FYellowFlagObstacle, MaxYellowFlagObstacles> YellowFlagObstacles;
         bool bYellowFlagAhead = false;
@@ -820,6 +850,10 @@ namespace TourAI
             EgoSafeLeftBoundM = -PhysConst.DefaultSafeHalfWidthM;
             EgoSafeRightBoundM = PhysConst.DefaultSafeHalfWidthM;
             bHas3WideThreat = false;
+            bNarrowAheadSingleFile = false;
+            NarrowAheadTimeS = PhysConst.LargeTimeS;
+            NarrowAheadMinAvailWidthM = PhysConst.LargeClearanceM;
+            NarrowAheadReqWidthM = 0.0;
             NumYellowFlagObstacles = 0;
             bYellowFlagAhead = false;
             for (int32 K = 0; K < NumCorridorSlices; ++K)

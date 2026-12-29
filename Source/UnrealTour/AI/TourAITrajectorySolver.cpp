@@ -392,11 +392,17 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             }
         }
 
-        // Exact analytical Frenet lane-change curvature kappa_path = (kappa_line + n'') / (1 - kappa_line * n).
+        // Exact analytical Frenet lane-change curvature kappa_path = (kappa_line + n'') / (1 - kappa_line * n),
+        // bounded by physical vehicle steering curvature so short-length quintic transitions never synthesize
+        // an unphysical > 0.08/m (R < 12.5 m) curvature spike that stalls side-by-side cars in wet braking zones.
+        const double MaxPhysDispK = FMath::Max(AbsOptK * 1.50,
+            1.0 / TrajectorySolverDetail::TrajectorySolverCal::Cfg.MinCenterlineHairpinRadiusM);
+        SignedKDisp = FMath::Clamp(SignedKDisp, -MaxPhysDispK, MaxPhysDispK);
         if (bUseQuinticPath && FMath::Abs(QuinticCurv[I]) > 1.e-5)
         {
-            const double FrenetDenom = FMath::Max(0.25, 1.0 - OptK * AppliedOff[I]);
-            const double QuinticPathK = (OptK + QuinticCurv[I]) / FrenetDenom;
+            const double ClampedQCurv = FMath::Clamp(QuinticCurv[I], -0.020, 0.020);
+            const double FrenetDenom = FMath::Max(0.45, 1.0 - OptK * AppliedOff[I]);
+            const double QuinticPathK = FMath::Clamp((OptK + ClampedQCurv) / FrenetDenom, -MaxPhysDispK, MaxPhysDispK);
             if (FMath::Abs(QuinticPathK) > FMath::Abs(SignedKDisp))
             {
                 SignedKDisp = QuinticPathK;

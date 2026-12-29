@@ -297,6 +297,23 @@ void BuildTrackWeathering(const FLayout& Course, const FVenueGroundMask& Mask, F
         }
     }
 
+    // ------------------------------------------------------------------ 6. Track 1.0 Wave 3: Starting Grid Launch Burnout Dual Marks (Type 0)
+    // Aligned 1:1 with Silverstone GP's 20 staggered FIA starting grid boxes (FirstBox=-12 m, Step=8 m, Lat=+/-347 cm).
+    {
+        const double TrackLenM = double(Samples) * Course.Spacing * 0.01;
+        for (int32 Slot = 0; Slot < 20; ++Slot)
+        {
+            const double FrontM = TrackLenM - 12.0 - double(Slot) * 8.0;
+            const double LatCenterCm = ((Slot % 2 == 0) ? -1.0 : +1.0) * 347.0;
+            const double StartM = FMath::Max(1.0, FrontM - 5.2);
+            const double EndM = FMath::Min(TrackLenM - 1.0, FrontM + 6.4);
+            const float Alpha = FMath::Lerp(0.68f, 0.36f, float(Slot) / 19.0f);
+            AppendSplineStrip(OutWeathering, Course, StartM, EndM,
+                              LatCenterCm - 104.0, LatCenterCm + 104.0,
+                              0.35, 0.0, 1.0, RubberTint, Alpha);
+        }
+    }
+
     UE_LOG(LogTemp, Display, TEXT("TOUR weathering decals built verts=%d tris=%d"),
            OutWeathering.Points.Num(), OutWeathering.Indices.Num() / 3);
 }

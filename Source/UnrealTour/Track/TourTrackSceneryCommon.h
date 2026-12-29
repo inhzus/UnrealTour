@@ -229,4 +229,61 @@ int32 AppendSplineCatchFence(
     const FSplineCatchFenceSpec& Spec,
     TFunctionRef<FVector(int32 Row, double LatCm, double ZOffCm)> EvalSurface);
 
+// ============================================================================
+// Track 1.0 Wave 3: Shared FIA Safety/Broadcast Suite & Zero-WPO Understory
+// (100% pure visual NoCollision Nanite ISMs; zero physics/AI/road-material impact!)
+// ============================================================================
+struct FWave3TrackDetails
+{
+    // FIA safety & broadcast trackside kit
+    TArray<FTransform> TecproBarriers;
+    TArray<FTransform> FiaMarshalPosts;
+    TArray<FTransform> TVCameraTowers;
+    TArray<FTransform> ApexCamBoxes;
+    TArray<FTransform> Windsocks;
+    TArray<FTransform> CornerSignXforms;
+    TArray<float>      CornerSignIndices; // 0..18 -> T1..T19, 19 -> PIT
+    TArray<FTransform> PitBollards;
+
+    // Micro-geometry: 3D recessed slotted cast-iron grates, flush timing-loop tar cuts & gravel retaining lips
+    TArray<FTransform> RecessedDrainGrates;
+    TArray<FTransform> TimingLoopCuts;
+    TArray<FTransform> TimingJunctionBoxes;
+    TArray<FTransform> GravelRetainingLips;
+
+    // 3D Forest Understory (strictly Zero-WPO, bCastShadow=false, 45-95 m cull)
+    TArray<FTransform> UnderstoryFerns;
+    TArray<FTransform> UnderstoryShrubs;
+    TArray<FTransform> UnderstoryLeafLitter;
+
+    void AddCornerSign(const FTransform& Xf, int32 TurnNumber1Based)
+    {
+        CornerSignXforms.Add(Xf);
+        CornerSignIndices.Add(float(FMath::Clamp(TurnNumber1Based - 1, 0, 19)));
+    }
+};
+
+UStaticMesh* PublishStaticCustomDataNaniteISM(
+    AActor& Owner,
+    USceneComponent* Parent,
+    const TCHAR* AssetPath,
+    const TArray<FTransform>& Transforms,
+    const TArray<float>& CustomData0,
+    const FStaticISMOptions& Options);
+
+void PublishWave3TrackDetails(
+    AActor& Owner,
+    USceneComponent* Parent,
+    const FWave3TrackDetails& Details,
+    const TCHAR* UnderstoryMatPath,
+    const TCHAR* LogContext);
+
+/** Tile camber-conforming flush timing-loop black bitumen tar cuts across a surveyed track + verge junction box. */
+void AppendSurveyTimingLoop(
+    FWave3TrackDetails& Details,
+    const FTourCircuitSurvey& Survey,
+    double StationM,
+    int32 JunctionSide,
+    TFunctionRef<FVector(int32 Row, double LatCm, double ZOffCm)> EvalRoad);
+
 } // namespace TourCircuit

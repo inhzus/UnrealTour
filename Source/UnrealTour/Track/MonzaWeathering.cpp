@@ -263,6 +263,25 @@ void BuildMonzaWeathering(const FTourCircuitSurvey& Survey, FBatch& OutWeatherin
         }
     }
 
+    // ------------------------------------------------------------------ 6. Track 1.0 Wave 3: Starting Grid Launch Burnout Dual Marks (Type 0)
+    // Aligned 1:1 with Survey.GetStartingGridBox(Slot) across all 20 staggered FIA grid slots.
+    {
+        const double LenM = Survey.LengthCm * 0.01;
+        const int32 NumBoxes = FMath::Min(20, Survey.StartingGrid.MaxBoxes);
+        for (int32 Slot = 0; Slot < NumBoxes; ++Slot)
+        {
+            const FStartingGridBox Box = Survey.GetStartingGridBox(Slot);
+            double FrontM = FMath::Fmod(Box.FrontLineStationCm * 0.01, LenM);
+            if (FrontM < 0.0) FrontM += LenM;
+            const double StartM = FrontM - 5.2;
+            const double EndM = FrontM + 6.4;
+            const float Alpha = FMath::Lerp(0.72f, 0.40f, float(Slot) / FMath::Max(1.0f, float(NumBoxes - 1)));
+            AppendMonzaSplineStrip(OutWeathering, Survey, StartM, EndM,
+                                   Box.LateralOffsetCm - 104.0, Box.LateralOffsetCm + 104.0,
+                                   0.43, 0.0, 1.0, RubberTint, Alpha);
+        }
+    }
+
     UE_LOG(LogTemp, Display, TEXT("TOUR Monza Wave 1 weathering decals built verts=%d tris=%d"),
            OutWeathering.Points.Num(), OutWeathering.Indices.Num() / 3);
 }

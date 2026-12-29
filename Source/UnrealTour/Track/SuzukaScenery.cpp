@@ -136,6 +136,8 @@ void BuildSuzukaScenery(
     TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
     // Track 1.0 Wave 2 TrackArchKit Suzuka Crossover Bridge architectural finish & zero-shadow spectators
     TArray<FTransform> BridgeGirderTrims, BridgeBearingPiers, UnderpassCrashPads, UnderpassLightStrips, SlopeRetainingWings, SuzukaSpectators;
+    // Track 1.0 Wave 3 FIA safety/broadcast/micro-geometry kit & zero-WPO Mie forest understory (NoCollision)
+    FWave3TrackDetails Wave3;
     TArray<FSuzukaExclusionCircle> ForestExclusions;
     int32 SplineCatchFencePanels = 0;
 
@@ -173,8 +175,20 @@ void BuildSuzukaScenery(
 
     // -----------------------------------------------------------------------
     // 2. FIA Tyre-Wall Conveyor Belts with Red/White Safety Stripes
-    // -----------------------------------------------------------------------
+    //    (Skip heavy-braking corner spans upgraded to Track 1.0 Wave 3 red/white Tecpro barriers!)
     {
+        struct FSuzukaTecproMask { double StartM, EndM; int32 Side; };
+        static constexpr FSuzukaTecproMask TecproMasks[] = {
+            { 425.0,  570.0, -1 }, {2035.0, 2105.0, -1 }, {2180.0, 2230.0, -1 },
+            {2635.0, 2745.0, +1 }, {3540.0, 3695.0, +1 }, {4810.0, 4920.0, +1 },
+            {5125.0, 5190.0, -1 },
+        };
+        auto IsTecproCovered = [&](double StM, int32 Side) -> bool
+        {
+            for (const FSuzukaTecproMask& M : TecproMasks)
+                if (M.Side == Side && StM >= M.StartM - 1.5 && StM <= M.EndM + 1.5) return true;
+            return false;
+        };
         constexpr double TyreDepthCm = 115.0;
         for (const SuzukaMeta::FSuzukaGravelZoneMeta& Z : SuzukaMeta::GravelZones)
         {
@@ -183,6 +197,7 @@ void BuildSuzukaScenery(
             const int32 I1 = FMath::Clamp(Survey.SampleIndex(Z.EndM * 100.0), 0, N - 1);
             for (int32 Row = I0; Row <= I1; ++Row)
             {
+                if (IsTecproCovered(Survey.StationsCm[Row] * 0.01, Z.Side)) continue;
                 const double WallDist = Survey.Wall(Row, SideIdx);
                 const double SafeFront = FMath::Max(Survey.Width(Row) + 420.0, WallDist - TyreDepthCm - 8.0);
                 const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(Z.Side) * (SafeFront - 8.0), -6.0);
@@ -403,17 +418,170 @@ void BuildSuzukaScenery(
         }
     }
 
+    // 5b. Track 1.0 Wave 3: 3D Recessed Slotted Cast-Iron Drainage Grates strictly in non-driving
+    //     outer kerb gutter (HalfW + 114 cm, outside 103 cm FIA kerb, NoCollision, bCastShadow=false).
     for (const FBendSpec& B : Survey.Bends)
     {
         const int32 S0 = Survey.SampleIndex(B.EntryCm);
         const int32 S1 = Survey.SampleIndex(B.ExitCm);
         const int32 InnerSide = B.SignedAngleRad > 0.0 ? +1 : -1;
-        for (int32 Row = S0; Row <= S1; Row += 8)
+        const int32 OuterSide = -InnerSide;
+        for (int32 Row = S0; Row <= S1; Row += 3)
         {
             const int32 W = Survey.WrapIndex(Row);
             const double Yaw = Survey.Along2D(W).Rotation().Yaw;
-            const FVector Pos = SuzukaRoadOffsetSurface(Survey, W, double(InnerSide) * (Survey.Width(W) + 110.0), -0.65);
-            DrainageGrates.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            const FVector Pos = SuzukaRoadOffsetSurface(Survey, W, double(InnerSide) * (Survey.Width(W) + 114.0), -0.45);
+            Wave3.RecessedDrainGrates.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+        }
+        for (int32 Row = (S0 + S1) / 2; Row <= S1 + 8; Row += 4)
+        {
+            const int32 W = Survey.WrapIndex(Row);
+            const double Yaw = Survey.Along2D(W).Rotation().Yaw;
+            const FVector Pos = SuzukaRoadOffsetSurface(Survey, W, double(OuterSide) * (Survey.Width(W) + 114.0), -0.45);
+            Wave3.RecessedDrainGrates.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+        }
+    }
+
+    // 5c. Track 1.0 Wave 3 FIA Safety & Broadcast Suite, Timing Loops & Concrete Gravel Retaining Lips
+    {
+        // Red/white segmented Tecpro high-energy blocks aligned cleanly with Chaos tyre-wall face at heavy-braking corners
+        struct FSuzukaTecpro { double StartM, EndM; int32 Side; };
+        static constexpr FSuzukaTecpro TecproRuns[] = {
+            { 425.0,  570.0, -1 }, // T1-T2 First Curve outer
+            {2035.0, 2105.0, -1 }, // T8 Degner 1 outer
+            {2180.0, 2230.0, -1 }, // T9 Degner 2 outer
+            {2635.0, 2745.0, +1 }, // T11 Hairpin outer
+            {3540.0, 3695.0, +1 }, // T13-T14 Spoon entry outer
+            {4810.0, 4920.0, +1 }, // T15 130R high-speed outer
+            {5125.0, 5190.0, -1 }, // T16 Casio Triangle heavy braking outer
+        };
+        for (const FSuzukaTecpro& T : TecproRuns)
+        {
+            const int32 SideIdx = (T.Side > 0) ? 1 : 0;
+            for (double StM = T.StartM; StM <= T.EndM; StM += 2.42)
+            {
+                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                const double WallDist = Survey.Wall(Row, SideIdx);
+                const double SafeFront = FMath::Max(Survey.Width(Row) + 420.0, WallDist - 123.0);
+                const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(T.Side) * (SafeFront + 38.0), -4.0);
+                const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (T.Side > 0 ? 180.0 : 0.0);
+                Wave3.TecproBarriers.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            }
+        }
+
+        // Upgraded Fully-Equipped FIA Marshal Posts & Broadcast TV Camera Towers (avoiding Crossover Bridge!)
+        struct FSuzukaPostSpec { double StM; int32 Side; double BackCm; };
+        static constexpr FSuzukaPostSpec MarshalSpecs[] = {
+            { 465.0, -1, 360.0 }, { 995.0, +1, 360.0 }, {1590.0, +1, 360.0 },
+            {2065.0, -1, 360.0 }, {2690.0, +1, 360.0 }, {3620.0, +1, 380.0 },
+            {4380.0, -1, 360.0 }, {4860.0, +1, 380.0 }, {5165.0, -1, 360.0 },
+        };
+        for (const FSuzukaPostSpec& M : MarshalSpecs)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(M.StM));
+            const double Wall = Survey.Wall(Row, M.Side > 0 ? 1 : 0);
+            FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(M.Side) * (Wall + M.BackCm), 0.0);
+            if (SuzukaMask.SampleFlags(Pos.X, Pos.Y) != 0u) continue;
+            Pos.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z) - 10.0;
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (M.Side > 0 ? 180.0 : 0.0);
+            Wave3.FiaMarshalPosts.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            ForestExclusions.Add({FVector2D(Pos.X, Pos.Y), 950.0});
+        }
+
+        static constexpr FSuzukaPostSpec TvTowerSpecs[] = {
+            { 165.0, -1, 620.0 }, // Main Straight / T1 approach TV tower
+            {1120.0, +1, 620.0 }, // S-Curves Esses hillside broadcast tower
+            {1720.0, +1, 640.0 }, // Dunlop curve TV tower
+            {2730.0, +1, 640.0 }, // Hairpin amphitheater TV tower
+            {3740.0, +1, 660.0 }, // Spoon exit TV tower
+            {4920.0, +1, 640.0 }, // 130R / Casio approach TV tower
+            {5285.0, -1, 620.0 }, // Casio Triangle / Last Curve TV tower
+        };
+        for (const FSuzukaPostSpec& T : TvTowerSpecs)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(T.StM));
+            const double Wall = Survey.Wall(Row, T.Side > 0 ? 1 : 0);
+            FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(T.Side) * (Wall + T.BackCm), 0.0);
+            if (SuzukaMask.SampleFlags(Pos.X, Pos.Y) != 0u) continue;
+            Pos.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z) - 14.0;
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (T.Side > 0 ? 180.0 : 0.0);
+            Wave3.TVCameraTowers.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            ForestExclusions.Add({FVector2D(Pos.X, Pos.Y), 1100.0});
+        }
+
+        // Low-Angle Apex Armored Camera Boxes + FIA Numbered Corner Signs (T1..T18)
+        for (int32 Bi = 0; Bi < Survey.Bends.Num(); ++Bi)
+        {
+            const FBendSpec& B = Survey.Bends[Bi];
+            const double ApexM = 0.5 * (B.EntryCm + B.ExitCm) * 0.01;
+            const int32 InnerSide = B.SignedAngleRad > 0.0 ? +1 : -1;
+            const int32 OuterSide = -InnerSide;
+            if (FMath::Abs(ApexM - SuzukaMeta::UnderpassCenterM) > 65.0 &&
+                FMath::Abs(ApexM - SuzukaMeta::OverpassCenterM) > 65.0)
+            {
+                const int32 ApexRow = Survey.SampleIndex(WrapStationCm(ApexM));
+                const FVector CamPos = SuzukaRoadOffsetSurface(Survey, ApexRow, double(InnerSide) * (Survey.Width(ApexRow) + 245.0), -1.0);
+                const double CamYaw = Survey.Along2D(ApexRow).Rotation().Yaw + (InnerSide > 0 ? 180.0 : 0.0);
+                Wave3.ApexCamBoxes.Emplace(FRotator(0.0, CamYaw, 0.0), CamPos, FVector::OneVector);
+
+                const int32 EntryRow = Survey.SampleIndex(WrapStationCm(B.EntryCm * 0.01));
+                const double Wall = Survey.Wall(EntryRow, OuterSide > 0 ? 1 : 0);
+                FVector SignPos = SuzukaRoadOffsetSurface(Survey, EntryRow, double(OuterSide) * (Wall + 165.0), -8.0);
+                SignPos.Z = FMath::Max(SignPos.Z, EvalSuzukaTerrainZCm(Survey, TerrainEval, SignPos.X, SignPos.Y, SignPos.Z) - 8.0);
+                const double SignYaw = Survey.Along2D(EntryRow).Rotation().Yaw + (OuterSide < 0 ? 42.0 : 138.0);
+                Wave3.AddCornerSign(FTransform(FRotator(0.0, SignYaw, 0.0), SignPos, FVector::OneVector), Bi + 1);
+            }
+        }
+
+        // Static / Zero-Ghosting Windsocks at exposed high-speed zones
+        static constexpr FSuzukaPostSpec Windsocks[] = {
+            { 195.0, -1, 520.0 }, {1820.0, +1, 520.0 }, {3320.0, +1, 540.0 },
+            {4420.0, -1, 520.0 }, {4960.0, +1, 540.0 },
+        };
+        for (const FSuzukaPostSpec& W : Windsocks)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(W.StM));
+            const double Wall = Survey.Wall(Row, W.Side > 0 ? 1 : 0);
+            FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(W.Side) * (Wall + W.BackCm), 0.0);
+            if (SuzukaMask.SampleFlags(Pos.X, Pos.Y) != 0u) continue;
+            Pos.Z = EvalSuzukaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z) - 10.0;
+            Wave3.Windsocks.Emplace(FRotator(0.0, 145.0, 0.0), Pos, FVector::OneVector);
+        }
+
+        // Flexible FIA Pit Entry & Pit Exit Delineator Bollards (Casio exit pit entry + T1 pit exit)
+        for (int32 i = 0; i < 6; ++i)
+        {
+            const int32 RIn = Survey.SampleIndex(WrapStationCm(5330.0 + double(i) * 5.0));
+            const FVector PIn = SuzukaRoadOffsetSurface(Survey, RIn, Survey.Width(RIn) + 170.0 + double(i) * 18.0, 0.0);
+            Wave3.PitBollards.Emplace(FRotator::ZeroRotator, PIn, FVector::OneVector);
+            const int32 ROut = Survey.SampleIndex(WrapStationCm(235.0 + double(i) * 5.0));
+            const FVector POut = SuzukaRoadOffsetSurface(Survey, ROut, Survey.Width(ROut) + 235.0 - double(i) * 16.0, 0.0);
+            Wave3.PitBollards.Emplace(FRotator::ZeroRotator, POut, FVector::OneVector);
+        }
+
+        // Flush FIA Timing-Loop Tar Cuts + Verge Junction Boxes (S/F, S1, S2, Back Straight Speed Trap, Pit-In)
+        for (double StM : { 0.0, SuzukaMeta::Sector1EndM, SuzukaMeta::Sector2EndM, 4520.0, 5480.0 })
+        {
+            AppendSurveyTimingLoop(Wave3, Survey, StM, -1,
+                [&Survey](int32 Row, double LatCm, double ZOffCm) { return SuzukaRoadOffsetSurface(Survey, Row, LatCm, ZOffCm); });
+        }
+
+        // Beveled 3D Precast Concrete Gravel Retaining Lips along SuzukaMeta::GravelZones transitions
+        for (const SuzukaMeta::FSuzukaGravelZoneMeta& Z : SuzukaMeta::GravelZones)
+        {
+            const int32 SideIdx = (Z.Side > 0) ? 1 : 0;
+            const double ApronFrac = Z.bDeepGravel ? 0.34 : 0.44;
+            for (double StM = Z.StartM + 4.0; StM <= Z.EndM - 4.0; StM += 3.65)
+            {
+                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                const double InnerEdge = Survey.Width(Row) + 207.0;
+                const double WallSpan = Survey.Wall(Row, SideIdx) - InnerEdge;
+                if (WallSpan <= 650.0) continue;
+                const double LipLat = InnerEdge + WallSpan * ApronFrac;
+                const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, double(Z.Side) * LipLat, -1.5);
+                const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+                Wave3.GravelRetainingLips.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+            }
         }
     }
 
@@ -790,7 +958,7 @@ void BuildSuzukaScenery(
                 }
             }
 
-            // Cluster wide spreading woodland bushes around near-track conifer bases!
+            // Cluster wide spreading woodland bushes + Track 1.0 Wave 3 zero-WPO 3D Mie forest understory!
             if (bTryShrub && Shrubs.Num() < 1400 && Rng.FRand() < 0.72)
             {
                 const int32 BushCount = (Rng.FRand() < 0.45) ? 2 : 1;
@@ -813,6 +981,26 @@ void BuildSuzukaScenery(
                                            FVector(SS, SS, SS * Rng.FRandRange(0.82, 1.18)));
                         }
                     }
+                }
+            }
+            if (bUseSingleTree && BorderM < 82.0 && Wave3.UnderstoryLeafLitter.Num() < 2600)
+            {
+                const double LScale = Rng.FRandRange(0.95, 1.48);
+                Wave3.UnderstoryLeafLitter.Emplace(FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
+                    FVector(X, Y, GroundCm - 3.0), FVector(LScale, LScale, Rng.FRandRange(0.85, 1.25)));
+                for (int32 Ui = 0; Ui < 2; ++Ui)
+                {
+                    const double UAng = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
+                    const double UDist = Rng.FRandRange(125.0, 380.0);
+                    const double UX = X + FMath::Cos(UAng) * UDist;
+                    const double UY = Y + FMath::Sin(UAng) * UDist;
+                    if (!IsClearForTree(UX, UY, 4.2, 2.4)) continue;
+                    const double UZ = EvalSuzukaTerrainZCm(Survey, TerrainEval, UX, UY, GroundCm);
+                    const double US = Rng.FRandRange(0.82, 1.36);
+                    const FTransform UXf(FRotator(Rng.FRandRange(-4.0, 4.0), Rng.FRandRange(0.0, 360.0), Rng.FRandRange(-4.0, 4.0)),
+                                         FVector(UX, UY, UZ - 4.0), FVector(US, US, US * Rng.FRandRange(0.85, 1.20)));
+                    if (Ui == 0 && Wave3.UnderstoryFerns.Num() < 3400) Wave3.UnderstoryFerns.Add(UXf);
+                    else if (Wave3.UnderstoryShrubs.Num() < 2200) Wave3.UnderstoryShrubs.Add(UXf);
                 }
             }
         };
@@ -1178,13 +1366,55 @@ void BuildSuzukaScenery(
         }
     }
 
+    // Track 1.0 Wave 3: Barrier-Edge & Hillside-Edge 3D Mie Ferns & Leaf Litter (Zero-WPO, bCastShadow=false)
+    if (SuzukaMask.bBuilt && TerrainEval.IsValid())
+    {
+        FRandomStream BarrierRng(58073);
+        for (int32 Row = 0; Row < N; Row += 4)
+        {
+            const double StM = Survey.StationsCm[Row] * 0.01;
+            if (FMath::Abs(StM - SuzukaMeta::OverpassCenterM) < 70.0 ||
+                FMath::Abs(StM - SuzukaMeta::UnderpassCenterM) < 60.0)
+                continue;
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                if (Wave3.UnderstoryFerns.Num() >= 4800) break;
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const double Wall = Survey.Wall(Row, SideIdx);
+                const double OffCm = Wall + BarrierRng.FRandRange(185.0, 560.0);
+                const FVector Base = SuzukaRoadOffsetSurface(Survey, Row, double(SideSign) * OffCm, 0.0);
+                if (SuzukaMask.SampleFlags(Base.X, Base.Y) != 0u) continue;
+                bool bExcluded = false;
+                for (const FSuzukaExclusionCircle& E : ForestExclusions)
+                {
+                    if (FMath::Square(Base.X - E.CenterCm.X) + FMath::Square(Base.Y - E.CenterCm.Y) < FMath::Square(E.RadiusCm))
+                    {
+                        bExcluded = true;
+                        break;
+                    }
+                }
+                if (bExcluded) continue;
+                const double Z = TerrainEval.EvalZCm(Base.X, Base.Y);
+                const double S = BarrierRng.FRandRange(0.75, 1.28);
+                const FTransform Xf(FRotator(0.0, BarrierRng.FRandRange(0.0, 360.0), 0.0), FVector(Base.X, Base.Y, Z - 4.0), FVector(S, S, S));
+                if (BarrierRng.FRand() < 0.62f) Wave3.UnderstoryFerns.Add(Xf);
+                else if (Wave3.UnderstoryLeafLitter.Num() < 3400) Wave3.UnderstoryLeafLitter.Add(Xf);
+            }
+        }
+    }
+
+    // Track 1.0 Wave 3 FIA Safety/Broadcast Kit, 3D Recessed Grates, Timing Loops, Gravel Lips & Zero-WPO Understory!
+    PublishWave3TrackDetails(Track, VisualRoot, Wave3,
+        TEXT("/Game/Track/ArchKit/Materials/MI_Understory_Suzuka.MI_Understory_Suzuka"),
+        TEXT("SuzukaScenery"));
+
     OutStats.TyreConveyorBelts = TyreBelts.Num();
     OutStats.MarshalLEDPanels = MarshalLEDs.Num();
-    OutStats.MarshalHuts = MarshalHuts.Num();
+    OutStats.MarshalHuts = MarshalHuts.Num() + Wave3.FiaMarshalPosts.Num();
     OutStats.PitWallStands = PitWallStands.Num();
     OutStats.PitSpeedSigns = PitSpeedSigns.Num();
     OutStats.ArmcoPosts = ArmcoPosts.Num();
-    OutStats.DrainageGrates = DrainageGrates.Num();
+    OutStats.DrainageGrates = DrainageGrates.Num() + Wave3.RecessedDrainGrates.Num();
     OutStats.BigScreens = BigScreens.Num();
     OutStats.BridgeCatchFences = CatchFences.Num() + SplineCatchFencePanels;
     OutStats.FerrisWheels = FerrisWheels.Num();

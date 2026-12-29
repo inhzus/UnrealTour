@@ -327,4 +327,181 @@ int32 AppendSplineCatchFence(
     return Panels;
 }
 
+UStaticMesh* PublishStaticCustomDataNaniteISM(
+    AActor& Owner,
+    USceneComponent* Parent,
+    const TCHAR* AssetPath,
+    const TArray<FTransform>& Transforms,
+    const TArray<float>& CustomData0,
+    const FStaticISMOptions& Options)
+{
+    if (Transforms.IsEmpty() || !Parent)
+    {
+        return nullptr;
+    }
+    UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, AssetPath);
+    if (!Asset)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("%s: Missing static mesh asset %s"), Options.LogContext, AssetPath);
+        return nullptr;
+    }
+
+    auto* ISM = NewObject<UInstancedStaticMeshComponent>(&Owner);
+    ISM->SetMobility(EComponentMobility::Static);
+    ISM->SetupAttachment(Parent);
+    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    ISM->SetGenerateOverlapEvents(false);
+    ISM->SetCanEverAffectNavigation(false);
+    ISM->SetCastShadow(Options.bCastShadow);
+    ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+    ISM->bVisibleInRayTracing = Options.bRayTracing;
+    ISM->bAffectDistanceFieldLighting = Options.bAffectDF;
+    ISM->bEvaluateWorldPositionOffset = false;
+    ISM->bWorldPositionOffsetWritesVelocity = false;
+    ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
+    ISM->WorldPositionOffsetDisableDistance = Options.WpoDisableDistanceCm;
+    ISM->UpdateInitialEvaluateWorldPositionOffset();
+    if (Options.EndCullCm > 0)
+    {
+        ISM->SetCullDistances(Options.StartCullCm, Options.EndCullCm);
+    }
+    ISM->SetStaticMesh(Asset);
+    ISM->NumCustomDataFloats = 1;
+    ISM->AddInstances(Transforms, false, false, false);
+    const int32 NData = FMath::Min(Transforms.Num(), CustomData0.Num());
+    for (int32 i = 0; i < NData; ++i)
+    {
+        ISM->SetCustomDataValue(i, 0, CustomData0[i], false);
+    }
+    ISM->MarkRenderStateDirty();
+    ISM->RegisterComponent();
+    return Asset;
+}
+
+void PublishWave3TrackDetails(
+    AActor& Owner,
+    USceneComponent* Parent,
+    const FWave3TrackDetails& Details,
+    const TCHAR* UnderstoryMatPath,
+    const TCHAR* LogContext)
+{
+    if (!Parent) return;
+
+    auto Pub = [&](const TCHAR* AssetPath, const TArray<FTransform>& Xforms,
+                   bool bShadow, int32 StartCull, int32 EndCull, UMaterialInterface* Slot0Mat = nullptr)
+    {
+        FStaticISMOptions Opts;
+        Opts.bCastShadow = bShadow;
+        Opts.StartCullCm = StartCull;
+        Opts.EndCullCm = EndCull;
+        Opts.bRayTracing = false;
+        Opts.bAffectDF = false;
+        Opts.Slot0MatOverride = Slot0Mat;
+        Opts.WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
+        Opts.LogContext = LogContext;
+        PublishStaticNaniteISM(Owner, Parent, AssetPath, Xforms, Opts);
+    };
+
+    // 1. FIA Safety & Broadcast Kit (NoCollision, Static VSM cache, Zero WPO)
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TecproBarrier.SM_ArchKit_FIA_TecproBarrier"),
+        Details.TecproBarriers, true, 95000, 138000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_MarshalPost.SM_ArchKit_FIA_MarshalPost"),
+        Details.FiaMarshalPosts, true, 100000, 142000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TVCameraTower.SM_ArchKit_FIA_TVCameraTower"),
+        Details.TVCameraTowers, true, 115000, 160000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_ApexCamBox.SM_ArchKit_FIA_ApexCamBox"),
+        Details.ApexCamBoxes, false, 38000, 62000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_Windsock.SM_ArchKit_FIA_Windsock"),
+        Details.Windsocks, true, 95000, 135000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_PitBollard.SM_ArchKit_FIA_PitBollard"),
+        Details.PitBollards, false, 45000, 75000);
+
+    if (!Details.CornerSignXforms.IsEmpty())
+    {
+        FStaticISMOptions SignOpts;
+        SignOpts.bCastShadow = false;
+        SignOpts.StartCullCm = 80000;
+        SignOpts.EndCullCm = 115000;
+        SignOpts.WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
+        SignOpts.LogContext = LogContext;
+        PublishStaticCustomDataNaniteISM(
+            Owner, Parent,
+            TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_CornerSign.SM_ArchKit_FIA_CornerSign"),
+            Details.CornerSignXforms, Details.CornerSignIndices, SignOpts);
+    }
+
+    // 2. Micro-geometry: 3D recessed slotted cast-iron grates, timing-loop tar cuts & gravel retaining lips
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_DrainageGrate.SM_ArchKit_FIA_DrainageGrate"),
+        Details.RecessedDrainGrates, false, 30000, 50000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TimingLoopCut.SM_ArchKit_FIA_TimingLoopCut"),
+        Details.TimingLoopCuts, false, 38000, 62000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TimingJunctionBox.SM_ArchKit_FIA_TimingJunctionBox"),
+        Details.TimingJunctionBoxes, false, 45000, 72000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_GravelRetainingLip.SM_ArchKit_FIA_GravelRetainingLip"),
+        Details.GravelRetainingLips, false, 52000, 82000);
+
+    // 3. 3D Opaque Nanite Forest Understory (strictly Zero-WPO, bCastShadow=false, 45-95 m smooth cull!)
+    UMaterialInterface* UnderMat = UnderstoryMatPath
+        ? LoadObject<UMaterialInterface>(nullptr, UnderstoryMatPath)
+        : nullptr;
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_FernClump.SM_ArchKit_Understory_FernClump"),
+        Details.UnderstoryFerns, false, 4500, 8200, UnderMat);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_LowShrub.SM_ArchKit_Understory_LowShrub"),
+        Details.UnderstoryShrubs, false, 5500, 9500, UnderMat);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_LeafLitterPad.SM_ArchKit_Understory_LeafLitterPad"),
+        Details.UnderstoryLeafLitter, false, 4500, 7800, UnderMat);
+
+    UE_LOG(LogTemp, Display,
+           TEXT("%s Wave 3 details: tecpro=%d marshalPosts=%d tvTowers=%d apexCams=%d windsocks=%d cornerSigns=%d pitBollards=%d grates3D=%d timingCuts=%d gravelLips=%d understory(fern=%d shrub=%d litter=%d)"),
+           LogContext,
+           Details.TecproBarriers.Num(), Details.FiaMarshalPosts.Num(), Details.TVCameraTowers.Num(),
+           Details.ApexCamBoxes.Num(), Details.Windsocks.Num(), Details.CornerSignXforms.Num(),
+           Details.PitBollards.Num(), Details.RecessedDrainGrates.Num(), Details.TimingLoopCuts.Num(),
+           Details.GravelRetainingLips.Num(), Details.UnderstoryFerns.Num(), Details.UnderstoryShrubs.Num(),
+           Details.UnderstoryLeafLitter.Num());
+}
+
+void AppendSurveyTimingLoop(
+    FWave3TrackDetails& Details,
+    const FTourCircuitSurvey& Survey,
+    double StationM,
+    int32 JunctionSide,
+    TFunctionRef<FVector(int32 Row, double LatCm, double ZOffCm)> EvalRoad)
+{
+    const double LenM = Survey.LengthCm * 0.01;
+    double M = FMath::Fmod(StationM, LenM);
+    if (M < 0.0) M += LenM;
+    const int32 Row = Survey.SampleIndex(M * 100.0);
+    const int32 RowNext = Survey.WrapIndex(Row + 1);
+    const double HalfW = Survey.Width(Row);
+
+    // Tile 2.0 m lateral modules across carriageway [-HalfW+30 .. +HalfW-30] conforming to camber & grade
+    constexpr double SegW = 200.0;
+    const int32 Count = FMath::Max(1, FMath::FloorToInt((HalfW * 2.0 - 40.0) / SegW));
+    const double TotalSpan = double(Count) * SegW;
+    const double StartLat = -0.5 * TotalSpan + 0.5 * SegW;
+
+    for (int32 i = 0; i < Count; ++i)
+    {
+        const double Lat = StartLat + double(i) * SegW;
+        const FVector C = EvalRoad(Row, Lat, 0.34);
+        const FVector FwdPt = EvalRoad(RowNext, Lat, 0.34);
+        const FVector LeftPt = EvalRoad(Row, Lat - 90.0, 0.34);
+        const FVector RightPt = EvalRoad(Row, Lat + 90.0, 0.34);
+        const FVector XAxis = (FwdPt - C).GetSafeNormal();
+        const FVector YAxis = (RightPt - LeftPt).GetSafeNormal();
+        const FVector ZAxis = (XAxis ^ YAxis).GetSafeNormal();
+        const FMatrix Frame = FRotationMatrix::MakeFromXZ(XAxis, ZAxis.Z >= 0.0 ? ZAxis : -ZAxis);
+        Details.TimingLoopCuts.Emplace(Frame.ToQuat(), C, FVector::OneVector);
+    }
+
+    // Verge-side FIA Timing Decoder Junction Box behind outer barrier/verge edge
+    const int32 SideSign = (JunctionSide >= 0) ? +1 : -1;
+    const int32 SideIdx = (SideSign > 0) ? 1 : 0;
+    const double BoxLat = double(SideSign) * (Survey.Wall(Row, SideIdx) + 88.0);
+    const FVector BoxPos = EvalRoad(Row, BoxLat, -6.0);
+    const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (SideSign > 0 ? 180.0 : 0.0);
+    Details.TimingJunctionBoxes.Emplace(FRotator(0.0, Yaw, 0.0), BoxPos, FVector::OneVector);
+}
+
 } // namespace TourCircuit

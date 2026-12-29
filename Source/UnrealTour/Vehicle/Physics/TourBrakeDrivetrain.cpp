@@ -13,31 +13,31 @@ inline double FiniteOr(double V, double Fallback)
 FRegenSpec FRegenSpec::Production()
 {
     FRegenSpec S;
-    S.PeakRegenW = 400000.;
-    S.PeakRegenG = .6;
-    S.UsableJ = 90. * 3600000.;
-    S.RegenEfficiency = .80;
-    S.MassKg = 2435.;
-    S.RadiusM = .350;
-    S.ChargeTaperSpanSoc = .04;
+    S.PeakRegenW = Constants::PeakRegenW;
+    S.PeakRegenG = Constants::PeakRegenG;
+    S.UsableJ = Constants::UsableJ;
+    S.RegenEfficiency = Constants::RegenEfficiency;
+    S.MassKg = Constants::MassKg;
+    S.RadiusM = Constants::RadiusM;
+    S.ChargeTaperSpanSoc = Constants::ChargeTaperSpanSoc;
     S.HandoffStartMps = 0.;
-    S.HandoffEndMps = 1.4;
-    S.FrontMotorPeakW = 288000.;
-    S.RearMotorPeakW = 425000.;
-    S.FrontMotorStallNm = 500.;
-    S.RearMotorStallNm = 635.;
-    S.FrontMotorRatio = 7.5;
-    S.RearMotorRatio = 9.5;
-    S.FrontMotorMaxRpm = 21000.;
-    S.RearMotorMaxRpm = 27200.;
-    S.PowerFalloff = .20;
+    S.HandoffEndMps = Constants::HandoffEndMps;
+    S.FrontMotorPeakW = Constants::FrontMotorPeakW;
+    S.RearMotorPeakW = Constants::RearMotorPeakW;
+    S.FrontMotorStallNm = Constants::FrontMotorStallNm;
+    S.RearMotorStallNm = Constants::RearMotorStallNm;
+    S.FrontMotorRatio = Constants::FrontMotorRatio;
+    S.RearMotorRatio = Constants::RearMotorRatio;
+    S.FrontMotorMaxRpm = Constants::FrontMotorMaxRpm;
+    S.RearMotorMaxRpm = Constants::RearMotorMaxRpm;
+    S.PowerFalloff = Constants::PowerFalloff;
     return S;
 }
 
 double MotorRpm(double TreadMps, double Ratio, double RadiusM)
 {
-    const double R = FMath::Clamp(FiniteOr(RadiusM, .35), .05, 2.);
-    return FMath::Abs(FiniteOr(TreadMps, 0.)) * FMath::Max(0., FiniteOr(Ratio, 1.)) * 30. /
+    const double R = FMath::Clamp(FiniteOr(RadiusM, Constants::RadiusM), Constants::MinRadiusM, Constants::MaxRadiusM);
+    return FMath::Abs(FiniteOr(TreadMps, 0.)) * FMath::Max(0., FiniteOr(Ratio, 1.)) * Constants::RpmHalfFactor /
         (UE_DOUBLE_PI * R);
 }
 
@@ -45,11 +45,11 @@ double MotorTorqueNm(double RpmValue, double StallNm, double PeakW, double MaxRp
     double PowerFalloff)
 {
     const double Speed = FMath::Abs(FiniteOr(RpmValue, 0.));
-    const double Max = FMath::Max(1., FiniteOr(MaxRpm, 20000.));
-    const double Taper = 1. - FMath::SmoothStep(.97 * Max, Max, Speed);
-    const double Omega = Speed * UE_DOUBLE_PI / 30.;
-    const double Stall = FMath::Max(0., FiniteOr(StallNm, 500.));
-    const double Power = FMath::Max(1., FiniteOr(PeakW, 300000.));
+    const double Max = FMath::Max(1., FiniteOr(MaxRpm, Constants::FallbackMaxRpm));
+    const double Taper = 1. - FMath::SmoothStep(Constants::RedlineTaperStartFrac * Max, Max, Speed);
+    const double Omega = Speed * UE_DOUBLE_PI / Constants::RpmHalfFactor;
+    const double Stall = FMath::Max(0., FiniteOr(StallNm, Constants::FrontMotorStallNm));
+    const double Power = FMath::Max(1., FiniteOr(PeakW, Constants::FallbackPeakW));
     const double AboveBase = FMath::Max(0., Omega * Stall / Power - 1.);
     const double AvailableW = Power / (1. + FMath::Max(0., PowerFalloff) * AboveBase);
     return Taper * FMath::Min(Stall, AvailableW / FMath::Max(1., Omega));
@@ -57,33 +57,33 @@ double MotorTorqueNm(double RpmValue, double StallNm, double PeakW, double MaxRp
 
 double SocTaper(double Soc, const FRegenSpec& Spec)
 {
-    const double S = FMath::Clamp(FiniteOr(Soc, .96), 0., 1.);
-    const double Span = FMath::Max(.005, FiniteOr(Spec.ChargeTaperSpanSoc, .04));
+    const double S = FMath::Clamp(FiniteOr(Soc, Constants::DefaultSoc), 0., 1.);
+    const double Span = FMath::Max(Constants::MinSocTaperSpan, FiniteOr(Spec.ChargeTaperSpanSoc, Constants::ChargeTaperSpanSoc));
     return FMath::Clamp((1. - S) / Span, 0., 1.);
 }
 
 double BatteryThermalDerate(double TempC, const FRegenSpec& Spec)
 {
     if (!FMath::IsFinite(TempC)) return 1.;
-    const double Start = FMath::Max(0., FiniteOr(Spec.BatteryTempDerateStartC, 45.));
-    const double End = FMath::Max(Start + 1., FiniteOr(Spec.BatteryTempDerateEndC, 60.));
+    const double Start = FMath::Max(0., FiniteOr(Spec.BatteryTempDerateStartC, Constants::BatteryTempDerateStartC));
+    const double End = FMath::Max(Start + 1., FiniteOr(Spec.BatteryTempDerateEndC, Constants::BatteryTempDerateEndC));
     if (TempC <= Start) return 1.;
-    if (TempC >= End) return FMath::Clamp(FiniteOr(Spec.MinThermalDerate, .25), .05, 1.);
+    if (TempC >= End) return FMath::Clamp(FiniteOr(Spec.MinThermalDerate, Constants::MinThermalDerate), Constants::MinThermalClamp, 1.);
     const double X = (TempC - Start) / (End - Start);
-    return FMath::Clamp(FMath::Lerp(1., FiniteOr(Spec.MinThermalDerate, .25), X * X * (3. - 2. * X)), .05, 1.);
+    return FMath::Clamp(FMath::Lerp(1., FiniteOr(Spec.MinThermalDerate, Constants::MinThermalDerate), X * X * (Constants::SmoothstepCubicA - 2. * X)), Constants::MinThermalClamp, 1.);
 }
 
 double HandoffFactor(double SpeedMps, const FRegenSpec& Spec)
 {
     const double Start = FMath::Max(0., FiniteOr(Spec.HandoffStartMps, 0.));
-    const double End = FMath::Max(Start + .05, FiniteOr(Spec.HandoffEndMps, 1.4));
+    const double End = FMath::Max(Start + Constants::MinHandoffSpanMps, FiniteOr(Spec.HandoffEndMps, Constants::HandoffEndMps));
     return FMath::Clamp(FMath::SmoothStep(Start, End, FMath::Abs(FiniteOr(SpeedMps, 0.))), 0., 1.);
 }
 
 double GroupShare(const FRegenSpec& Spec, bool bFront)
 {
-    const double F = FMath::Max(0., FiniteOr(Spec.FrontMotorPeakW, 288000.));
-    const double R = FMath::Max(0., FiniteOr(Spec.RearMotorPeakW, 425000.));
+    const double F = FMath::Max(0., FiniteOr(Spec.FrontMotorPeakW, Constants::FrontMotorPeakW));
+    const double R = FMath::Max(0., FiniteOr(Spec.RearMotorPeakW, Constants::RearMotorPeakW));
     const double Total = FMath::Max(1., F + 2. * R);
     return bFront ? F / Total : R / Total;
 }
@@ -93,9 +93,9 @@ double EngineBrakeForceN(double SpeedMps, const FRegenSpec& Spec)
     const double V = FMath::Abs(FiniteOr(SpeedMps, 0.));
     const double Torque = FMath::Max(0., FiniteOr(Spec.EngineBrakeNm, 0.));
     if (!(Torque > 0.) || V < FMath::Max(0., Spec.EngineBrakeMinSpeedMps)) return 0.;
-    return Torque * FMath::Max(.1, FiniteOr(Spec.EngineBrakeRatio, 8.)) *
-        FMath::Clamp(FiniteOr(Spec.EngineBrakeEfficiency, .9), .1, 1.2) /
-        FMath::Clamp(FiniteOr(Spec.RadiusM, .35), .05, 2.);
+    return Torque * FMath::Max(Constants::MinEngineBrakeRatio, FiniteOr(Spec.EngineBrakeRatio, Constants::EngineBrakeRatio)) *
+        FMath::Clamp(FiniteOr(Spec.EngineBrakeEfficiency, Constants::EngineBrakeEfficiency), Constants::MinEngineBrakeEff, Constants::MaxEngineBrakeEff) /
+        FMath::Clamp(FiniteOr(Spec.RadiusM, Constants::RadiusM), Constants::MinRadiusM, Constants::MaxRadiusM);
 }
 
 double AvailableRegenForceN(int32 WheelIndex, double TreadMps, double Dt, double Soc,
@@ -105,15 +105,15 @@ double AvailableRegenForceN(int32 WheelIndex, double TreadMps, double Dt, double
     const bool bFront = I < 2;
     const int32 WheelsInGroup = bFront ? 2 : 1;
     const double Tread = FMath::Max(0., FiniteOr(TreadMps, 0.));
-    const double S = FMath::Clamp(FiniteOr(Soc, .96), 0., 1.);
-    const double Charge = FMath::Clamp((1. - S) / FMath::Max(.005, FiniteOr(Spec.ChargeTaperSpanSoc, .04)), 0., 1.);
+    const double S = FMath::Clamp(FiniteOr(Soc, Constants::DefaultSoc), 0., 1.);
+    const double Charge = FMath::Clamp((1. - S) / FMath::Max(Constants::MinSocTaperSpan, FiniteOr(Spec.ChargeTaperSpanSoc, Constants::ChargeTaperSpanSoc)), 0., 1.);
     const double PeakRegen = FMath::Max(0., Spec.PeakRegenW) * Charge;
-    const double StepDt = FMath::Max(1e-4, FiniteOr(Dt, 1. / 120.));
+    const double StepDt = FMath::Max(Constants::MinRegenDtS, FiniteOr(Dt, Constants::FallbackRegenDtS));
     const double EnergyLimit = FMath::Max(0., 1. - S) * FMath::Max(0., Spec.UsableJ) /
-        (StepDt * FMath::Max(.05, Spec.RegenEfficiency));
+        (StepDt * FMath::Max(Constants::MinRegenEfficiency, Spec.RegenEfficiency));
     const double RegenLimit = FMath::Min(PeakRegen, EnergyLimit);
     const double Ratio = bFront ? Spec.FrontMotorRatio : Spec.RearMotorRatio;
-    const double Radius = FMath::Clamp(FiniteOr(Spec.RadiusM, .35), .05, 2.);
+    const double Radius = FMath::Clamp(FiniteOr(Spec.RadiusM, Constants::RadiusM), Constants::MinRadiusM, Constants::MaxRadiusM);
     const double Rpm = MotorRpm(Tread, Ratio, Radius);
     const double MotorTorque = MotorTorqueNm(Rpm,
         bFront ? Spec.FrontMotorStallNm : Spec.RearMotorStallNm,
@@ -123,7 +123,7 @@ double AvailableRegenForceN(int32 WheelIndex, double TreadMps, double Dt, double
     const double Share = GroupShare(Spec, bFront);
     const double PowerLimit = Share * RegenLimit / (double(WheelsInGroup) * FMath::Max(1., Tread));
     const double GLimit = Share * FMath::Max(0., Spec.PeakRegenG) *
-        FMath::Max(0., Spec.MassKg) * 9.81 / double(WheelsInGroup);
+        FMath::Max(0., Spec.MassKg) * Constants::GravityMps2 / double(WheelsInGroup);
     const double Raw = FMath::Max(0., FMath::Min3(MotorLimit, PowerLimit, GLimit));
     return Raw * BatteryThermalDerate(BatteryTempC, Spec);
 }
@@ -131,7 +131,7 @@ double AvailableRegenForceN(int32 WheelIndex, double TreadMps, double Dt, double
 void ResetState(FRegenState& State, const FRegenSpec& Spec)
 {
     State = FRegenState{};
-    State.BatteryTempC = FMath::Clamp(Spec.BatteryAmbientC, -20., 80.);
+    State.BatteryTempC = FMath::Clamp(Spec.BatteryAmbientC, Constants::MinBatteryTempC, Constants::MaxBatteryTempC);
     State.ThermalDerate = 1.;
     State.SocTaper = 1.;
     State.Handoff = HandoffFactor(0., Spec);
@@ -146,13 +146,13 @@ FRegenOutput Step(FRegenState& State, const FRegenSpec& Spec, double SpeedMps, d
     if (!FMath::IsFinite(Dt) || !(Dt > 0.)) return Out;
     if (!State.bInitialized) ResetState(State, Spec);
     const double Speed = FMath::Abs(FiniteOr(SpeedMps, 0.));
-    const double S = FMath::Clamp(FiniteOr(Soc, .96), 0., 1.);
+    const double S = FMath::Clamp(FiniteOr(Soc, Constants::DefaultSoc), 0., 1.);
     const double Temp = State.BatteryTempC;
     Out.ThermalDerate = BatteryThermalDerate(Temp, Spec);
     Out.SocTaper = SocTaper(S, Spec);
     Out.Handoff = HandoffFactor(Speed, Spec);
     Out.BlendScale = Out.Handoff;
-    Out.bSocLimited = S > 1. - FMath::Max(.005, Spec.ChargeTaperSpanSoc);
+    Out.bSocLimited = S > 1. - FMath::Max(Constants::MinSocTaperSpan, Spec.ChargeTaperSpanSoc);
 
     double FrontAvailable[2] = {};
     double RearAvailable[2] = {};
@@ -194,10 +194,10 @@ FRegenOutput Step(FRegenState& State, const FRegenSpec& Spec, double SpeedMps, d
     State.ThermalDerate = Out.ThermalDerate;
     State.SocTaper = Out.SocTaper;
     State.Handoff = Out.Handoff;
-    const double MassHeat = FMath::Max(1000., Spec.BatteryHeatCapacityJPerK);
+    const double MassHeat = FMath::Max(Constants::MinBatteryHeatCapJPerK, Spec.BatteryHeatCapacityJPerK);
     const double Cool = FMath::Max(0., Spec.BatteryCoolWPerK) * (Temp - Spec.BatteryAmbientC);
     const double Heat = Out.RegenPowerW * FMath::Max(0., Spec.BatteryHeatFraction);
-    State.BatteryTempC = FMath::Clamp(Temp + (Heat - Cool) * Dt / MassHeat, -20., 80.);
+    State.BatteryTempC = FMath::Clamp(Temp + (Heat - Cool) * Dt / MassHeat, Constants::MinBatteryTempC, Constants::MaxBatteryTempC);
     Out.RegenEnergyJ = State.RegenEnergyJ;
     return Out;
 }

@@ -11,6 +11,51 @@
 // corner-entry aid for the braking overhaul.
 namespace TourBrakeModes
 {
+    // Named SI constants for brake setup presets, HUD, audio cues & input shaping (0-ULP bit-exact).
+    namespace Constants
+    {
+        inline constexpr double InitialBrakeTempC = 40.;             // C, cold-start brake node temp [Real]
+        inline constexpr double DefaultEbdFrontShare = .668;         // dimensionless, SU7 default EBD front share [Estimated]
+        inline constexpr double WetAeroBrakeDeltaClA = .35;          // m^2, wet mode airbrake extra ClA [Estimated]
+        inline constexpr double WetAeroBrakeDeltaCdA = .06;          // m^2, wet mode airbrake extra CdA [Estimated]
+        inline constexpr double WetAbsTargetSlip = .11;              // dimensionless, wet mode ABS target slip [Estimated]
+        inline constexpr double WetAbsLowSlip = .095;                // dimensionless, wet mode ABS low slip [Estimated]
+        inline constexpr double WetAbsHighSlip = .15;                // dimensionless, wet mode ABS high slip [Estimated]
+        inline constexpr double WetAssistPressThreshold = .65;       // dimensionless, wet mode EBA pedal arming threshold [Tuned]
+        inline constexpr double MinGripScale = .5;                   // dimensionless, mode grip scale lower clamp [Tuned]
+        inline constexpr double MaxGripScale = 1.2;                  // dimensionless, mode grip scale upper clamp [Tuned]
+        inline constexpr double QuarterWheelAvg = .25;               // dimensionless, 4-wheel average weight [Real]
+        inline constexpr double HudStopRefKph = 100.;                // km/h, HUD stopping-distance speed threshold [Real]
+        inline constexpr double KphPerMps = 3.6;                     // (km/h)/(m/s), SI speed unit conversion [Real]
+        inline constexpr double SquealColdCeilingC = 120.;           // C, pad temperature above which cold squeal fades out [Real/Estimated]
+        inline constexpr double SquealSpeedCeilingMps = 30.;         // m/s, speed above which low-speed brake squeal fades out [Estimated]
+        inline constexpr double SquealMaxGain = .6;                  // dimensionless, peak cold brake squeal cue gain [Tuned]
+        inline constexpr double GrindFadeGain = 1.8;                 // dimensionless, disc fade grind cue gain [Tuned]
+        inline constexpr double GrindGlowBonus = .2;                 // dimensionless, glowing rotor grind cue increment [Tuned]
+        inline constexpr double GrindSlipOnset = .30;                // dimensionless, wheel lock slip onset for grind cue [Tuned]
+        inline constexpr double GrindSlipMax = .5;                   // dimensionless, cap on slip-induced grind cue [Tuned]
+        inline constexpr double AudioCueActiveThreshold = .02;       // dimensionless, audio cue activation threshold [Tuned]
+        inline constexpr double AbsPulseBaseHz = 4.;                 // Hz, minimum audible ABS pulse frequency [Tuned]
+        inline constexpr double AbsPulseSpanHz = 8.;                 // Hz, duty-scaled ABS pulse frequency span [Tuned]
+        inline constexpr double FadeBeepGain = 4.;                   // dimensionless, pad fade warning beep scaling [Tuned]
+        inline constexpr double FadeBeepMin = .2;                    // dimensionless, minimum active pad fade beep level [Tuned]
+        inline constexpr double FluidAlertOnsetC = 180.;             // C, fluid alert cue onset temperature [Real/Estimated]
+        inline constexpr double FluidAlertSpanC = 80.;               // C, fluid alert cue ramp span [Estimated]
+        inline constexpr double FluidAlertMin = .25;                 // dimensionless, minimum active fluid alert level [Tuned]
+        inline constexpr double EscBeepRefMomentNm = 900.;           // N*m, ESC yaw-moment normalization for audio beep [Tuned]
+        inline constexpr double EscBeepMin = .15;                    // dimensionless, minimum active ESC beep level [Tuned]
+        inline constexpr double LaunchBeepLevel = .6;                // dimensionless, active launch-control cue level [Tuned]
+        inline constexpr double AssistMarginFallbackM = 1.e6;        // m, non-finite corner margin fallback [Tuned]
+        inline constexpr double EngageWeightEps = 1.e-6;             // dimensionless, pre-cue engagement epsilon [Tuned]
+        inline constexpr double GamepadDefaultDeadzone = .05;        // dimensionless, default gamepad trigger deadzone [Tuned]
+        inline constexpr double GamepadMaxDeadzone = .4;             // dimensionless, upper clamp on gamepad deadzone [Tuned]
+        inline constexpr double GamepadMinActiveSpan = .05;          // dimensionless, minimum active trigger range [Tuned]
+        inline constexpr double GamepadDefaultExponent = 1.35;       // dimensionless, progressive gamepad trigger curve exponent [Tuned]
+        inline constexpr double GamepadMaxExponent = 3.;             // dimensionless, upper clamp on gamepad trigger exponent [Tuned]
+        inline constexpr double KeyboardDefaultAttackPerS = 9.;      // s^-1, default keyboard brake press slew rate [Tuned]
+        inline constexpr double KeyboardDefaultReleasePerS = 14.;    // s^-1, default keyboard brake release slew rate [Tuned]
+    }
+
     enum class EBrakeMode : uint8
     {
         Road = 0,
@@ -39,7 +84,7 @@ namespace TourBrakeModes
         TourBrakeDrivetrain::FRegenSpec Regen;
         TourBrakeController::FControllerConfig Controller;
         TourBrakeGrip::FLaunchEnvelopeSpec Launch;
-        double InitialTempC = 40.;
+        double InitialTempC = Constants::InitialBrakeTempC;
         double Wetness = 0.;
         int32 Surface = 0; // TourBrakeSurface::EBrakeSurface
         double GripScale = 1.;
@@ -53,13 +98,13 @@ namespace TourBrakeModes
 
     struct FHudState
     {
-        double DiscSurfaceFrontC = 40.;
-        double DiscSurfaceRearC = 40.;
-        double DiscBulkFrontC = 40.;
-        double DiscBulkRearC = 40.;
-        double PadFrontC = 40.;
-        double PadRearC = 40.;
-        double FluidC = 40.;
+        double DiscSurfaceFrontC = Constants::InitialBrakeTempC;
+        double DiscSurfaceRearC = Constants::InitialBrakeTempC;
+        double DiscBulkFrontC = Constants::InitialBrakeTempC;
+        double DiscBulkRearC = Constants::InitialBrakeTempC;
+        double PadFrontC = Constants::InitialBrakeTempC;
+        double PadRearC = Constants::InitialBrakeTempC;
+        double FluidC = Constants::InitialBrakeTempC;
         double FadeMin = 1.;
         double PadFadeMin = 1.;
         double DiscFadeMin = 1.;
@@ -69,7 +114,7 @@ namespace TourBrakeModes
         double EffectivePedal = 0.;
         double AbsDuty = 0.;
         double AbsCycles = 0.;
-        double EbdFrontShare = .668;
+        double EbdFrontShare = Constants::DefaultEbdFrontShare;
         double AeroDeploy = 0.;
         double RegenBlend = 1.;
         double SpeedMps = 0.;
@@ -144,7 +189,9 @@ namespace TourBrakeModes
     double CornerBrakeAssistPedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,
         bool bCueBrake, double SpeedMps, double CornerSpeedMps, double DistanceToCornerM,
         double MarginM, double Dt);
-    double GamepadBrakeCurve(double Raw, double Deadzone = .05, double Exponent = 1.35);
-    double KeyboardBrakeStep(double Current, double Target, double Dt, double AttackPerS = 9.,
-        double ReleasePerS = 14.);
+    double GamepadBrakeCurve(double Raw, double Deadzone = Constants::GamepadDefaultDeadzone,
+        double Exponent = Constants::GamepadDefaultExponent);
+    double KeyboardBrakeStep(double Current, double Target, double Dt,
+        double AttackPerS = Constants::KeyboardDefaultAttackPerS,
+        double ReleasePerS = Constants::KeyboardDefaultReleasePerS);
 }

@@ -406,11 +406,12 @@ namespace TourUltra
         // intake manifold pumping vacuum loss (smoothly tapering to 0 at WOT).
         double EvaluateCoastDragNm(double Rpm, double ThrottleActual) const
         {
+            static constexpr double MinPumpingReliefThrottle = 0.1; // dimensionless, smoothstep span floor [Tuned]
             const double Krpm = FMath::Max(0., FMath::IsFinite(Rpm) ? Rpm : 0.) * Gt3PowertrainConstants::KrpmScale;
             const double MechNm = MechFrictionBaseNm + MechFrictionPerKrpm * Krpm;
             const double PumpFullNm = PumpingBaseNm + PumpingPerKrpm * Krpm;
             const double Thr = FMath::Clamp(FMath::IsFinite(ThrottleActual) ? ThrottleActual : 0., 0., 1.);
-            const double PumpClosedFrac = 1. - FMath::SmoothStep(0., FMath::Max(0.1, PumpingReliefThrottle), Thr);
+            const double PumpClosedFrac = 1. - FMath::SmoothStep(0., FMath::Max(MinPumpingReliefThrottle, PumpingReliefThrottle), Thr);
             return FMath::Max(0., MechNm + PumpFullNm * PumpClosedFrac);
         }
 
@@ -485,6 +486,10 @@ namespace TourUltra
     {
         static constexpr int32 MaxPoints = 16;
         static constexpr double MinKnotSpacingRpm = 1.e-9; // RPM, knot spacing division guard [Estimated]
+        static constexpr double PchipSlopeClampFactor = 3.; // dimensionless, Fritsch-Carlson overshoot guard [Real]
+        static constexpr double HermiteQuadCoeff = 3.;      // dimensionless, cubic Hermite basis t^2 coeff [Real]
+        static constexpr double HermiteDerivQuadCoeff = 6.; // dimensionless, cubic Hermite derivative coeff [Real]
+        static constexpr double HermiteDerivLinCoeff = 4.;  // dimensionless, cubic Hermite derivative coeff [Real]
         FRpmTorquePoint Points[MaxPoints] = {};
         double Slopes[MaxPoints] = {};
         int32 Count = 0;
@@ -521,8 +526,8 @@ namespace TourUltra
                 if (!(H0 > MinKnotSpacingRpm) || !(H1 > MinKnotSpacingRpm)) return 0.;
                 double M = ((2. * H0 + H1) * D0 - H0 * D1) / (H0 + H1);
                 if (M * D0 <= 0.) M = 0.;
-                else if (D0 * D1 <= 0. && FMath::Abs(M) > 3. * FMath::Abs(D0))
-                    M = 3. * D0;
+                else if (D0 * D1 <= 0. && FMath::Abs(M) > PchipSlopeClampFactor * FMath::Abs(D0))
+                    M = PchipSlopeClampFactor * D0;
                 return M;
             };
 
@@ -562,9 +567,9 @@ namespace TourUltra
                     }
                     const double T2 = T * T;
                     const double T3 = T2 * T;
-                    const double H00 = 2. * T3 - 3. * T2 + 1.;
+                    const double H00 = 2. * T3 - HermiteQuadCoeff * T2 + 1.;
                     const double H10 = T3 - 2. * T2 + T;
-                    const double H01 = -2. * T3 + 3. * T2;
+                    const double H01 = -2. * T3 + HermiteQuadCoeff * T2;
                     const double H11 = T3 - T2;
                     const double Val = H00 * Points[K].TorqueNm + H10 * H * Slopes[K]
                         + H01 * Points[K + 1].TorqueNm + H11 * H * Slopes[K + 1];
@@ -591,10 +596,10 @@ namespace TourUltra
                     }
                     const double T = (Rpm - Points[K].Rpm) / H;
                     const double T2 = T * T;
-                    const double Dh00 = 6. * T2 - 6. * T;
-                    const double Dh10 = 3. * T2 - 4. * T + 1.;
-                    const double Dh01 = -6. * T2 + 6. * T;
-                    const double Dh11 = 3. * T2 - 2. * T;
+                    const double Dh00 = HermiteDerivQuadCoeff * T2 - HermiteDerivQuadCoeff * T;
+                    const double Dh10 = HermiteQuadCoeff * T2 - HermiteDerivLinCoeff * T + 1.;
+                    const double Dh01 = -HermiteDerivQuadCoeff * T2 + HermiteDerivQuadCoeff * T;
+                    const double Dh11 = HermiteQuadCoeff * T2 - 2. * T;
                     return (Dh00 * Points[K].TorqueNm + Dh01 * Points[K + 1].TorqueNm) / H
                         + Dh10 * Slopes[K] + Dh11 * Slopes[K + 1];
                 }
@@ -744,23 +749,224 @@ namespace TourUltra
         }
     };
 
+    // Physics 1.4 Pillar 1A: Compile-time FIA GT3 driveline inertia & half-shaft/mount torsional
+    // compliance truth table (zero runtime allocation; SU7 EV remains locked at FSpec::WheelInertiaKgM2 = 1.2).
+    inline constexpr double Gt3DrivelineMinDampingRatio = 0.72;        // dimensionless, overdamped floor ensuring step overshoot <= 2.5% [Real/Tuned]
+    inline constexpr double Gt3DrivelineNominalDampingRatio = 0.78;    // dimensionless, target damping ratio (analytic overshoot <= 2.0%) [Real/Tuned]
+    inline constexpr double Gt3DrivelineDirectElasticShare = 0.45;     // dimensionless, Standard Linear Solid (Zener) direct steel half-shaft elastic torque path (pure step overshoot <= 0.9%) [Real/Estimated]
+    inline constexpr double Gt3DrivelineAbsIsoFreqHz = 53.0;           // Hz, Bosch M5 solenoid valve bandwidth 1/(2*pi*3 ms) for elastic half-shaft high-frequency isolation [Real/Estimated]
+    inline constexpr double Gt3DrivelineMinStiffnessNmPerRad = 5000.0; // N*m/rad, positive stiffness guard [Tuned]
+    inline constexpr double Gt3DrivelineMinReducedInertiaKgM2 = 0.25;  // kg*m^2, reduced axle inertia stability floor [Tuned]
+    inline constexpr double Gt3DrivelineMaxTwistRad = 0.60;            // rad (~34 deg), physical half-shaft twist clamp [Tuned]
+
+    struct FGt3DrivelineProfile
+    {
+        ETourVehicleId VehicleId;
+        double FrontWheelInertiaKgM2;      // kg*m^2, 305 slick + 380 mm cast-iron rotor + hub [Real/Estimated]
+        double RearWheelInertiaKgM2;       // kg*m^2, 325/335 slick + 355 mm rotor + half-shaft/CV [Real/Estimated]
+        double TorsionalStiffnessNmPerRad; // N*m/rad, half-shaft + transaxle mount stiffness (14.8-15.9 Hz in 2nd) [Real/Estimated]
+        double TorsionalDampingRatio;      // dimensionless, zeta_t = 0.78 (overshoot <= 2.0%, zero gear shunt) [Real/Tuned]
+        double GearboxChurnCoeffNmPerRadS; // N*m/(rad/s), transaxle oil-bath churning loss coeff [Real/Estimated]
+    };
+
+    struct FGt3DrivelineTable
+    {
+        static constexpr int32 NumVehicles = 5;
+        static constexpr FGt3DrivelineProfile Entries[NumVehicles] = {
+            // Lamborghini Huracan GT3 EVO2: 1.18 / 1.46 kg*m^2, K_t = 21.0 kN*m/rad (14.8 Hz in 2nd)
+            { ETourVehicleId::HuracanGt3,         1.18, 1.46, 21000.0, Gt3DrivelineNominalDampingRatio, 0.020 },
+            // Porsche 911 GT3 R (992): 1.15 / 1.50 kg*m^2, K_t = 22.5 kN*m/rad (15.1 Hz in 2nd)
+            { ETourVehicleId::Porsche992Gt3R,     1.15, 1.50, 22500.0, Gt3DrivelineNominalDampingRatio, 0.018 },
+            // Mercedes-AMG GT3 Evo: 1.22 / 1.52 kg*m^2, K_t = 24.0 kN*m/rad (15.7 Hz in 2nd)
+            { ETourVehicleId::MercedesAmgGt3Evo,  1.22, 1.52, 24000.0, Gt3DrivelineNominalDampingRatio, 0.022 },
+            // BMW M4 GT3: 1.22 / 1.52 kg*m^2, K_t = 22.0 kN*m/rad (15.4 Hz in 2nd)
+            { ETourVehicleId::BmwM4Gt3,           1.22, 1.52, 22000.0, Gt3DrivelineNominalDampingRatio, 0.020 },
+            // McLaren 720S GT3: 1.15 / 1.44 kg*m^2, K_t = 23.0 kN*m/rad (15.9 Hz in 2nd)
+            { ETourVehicleId::McLaren720SGt3,     1.15, 1.44, 23000.0, Gt3DrivelineNominalDampingRatio, 0.019 },
+        };
+
+        static constexpr const FGt3DrivelineProfile& Find(ETourVehicleId VehicleId)
+        {
+            for (int32 I = 0; I < NumVehicles; ++I)
+            {
+                if (Entries[I].VehicleId == VehicleId)
+                    return Entries[I];
+            }
+            return Entries[0];
+        }
+    };
+
+    // Physics 1.4 Pillar 1A: 2-scalar zero-allocation 1-DOF elastic half-shaft & transaxle mount state.
+    struct FDrivelineTorsionState
+    {
+        double TwistRad = 0.;     // rad, instantaneous elastic half-shaft/mount twist angle
+        double TwistVelRadS = 0.; // rad/s, elastic twist angular velocity
+
+        void Reset()
+        {
+            TwistRad = 0.;
+            TwistVelRadS = 0.;
+        }
+    };
+
+    // Physics 1.4 Pillar 1B: FIA GT3 dirty-air slipstream wake brake cooling attenuation.
+    // At DraftFactor = 0.80, reduces convective brake duct airflow by 28.8% (matching -32% wake dynamic pressure
+    // and raising Monza 3-stop disc temps ~+16..+22 C); strictly 0-ULP when AeroDraft == 0 or SU7 EV.
+    inline constexpr double Gt3WakeBrakeCoolingLoss = 0.36; // dimensionless, fractional cooling airflow loss at DraftFactor = 1.0 [Real/Estimated]
+
+    // Physics 1.4 Pillar 1C: Compile-time FIA GT3 fuel cell geometry & BSFC endurance truth table.
+    // Strictly opt-in via FVehicleState::FuelStint.bEnabled (default false => 0-ULP inactive).
+    inline constexpr double FuelBsfcGPerKwhToKgPerJ = 1.0 / 3.6e9; // (kg/J)/(g/kWh), exact SI conversion [Real]
+    inline constexpr double FuelMinEffectiveMassKg = 100.0;        // kg, positive denominator guard for CG blend [Tuned]
+    inline constexpr double FuelMaxTankCapacityKg = 150.0;         // kg, safety ceiling for fuel mass clamp [Tuned]
+
+    struct FGt3FuelTankProfile
+    {
+        ETourVehicleId VehicleId;
+        double TankXFromFrontM;    // m, fuel cell longitudinal CG behind front axle [Real/Estimated]
+        double TankZM;             // m, fuel cell vertical CG height above road [Real/Estimated]
+        double TankCapacityKg;     // kg, FIA GT3 homologated cell capacity (~115-120 L * 0.74 kg/L) [Real]
+        double BsfcGPerKwh;        // g/kWh, full-load brake specific fuel consumption [Real/Estimated]
+        double IdleFuelRateKgPerS; // kg/s, idle/overrun minimum fuel mass flow rate [Real/Estimated]
+    };
+
+    struct FGt3FuelTankTable
+    {
+        static constexpr int32 NumVehicles = 5;
+        static constexpr FGt3FuelTankProfile Entries[NumVehicles] = {
+            // Huracan GT3 EVO2: mid-firewall cell (1.42 m, 0.35 m), +60 kg -> dCgX = -5.2 mm
+            { ETourVehicleId::HuracanGt3,         1.42, 0.35, 88.8, 265.0, 0.00055 },
+            // Porsche 911 GT3 R (992): front-trunk cell (0.58 m, 0.34 m), +60 kg -> dCgX = -42.0 mm
+            { ETourVehicleId::Porsche992Gt3R,     0.58, 0.34, 87.3, 260.0, 0.00050 },
+            // Mercedes-AMG GT3 Evo: rear-mid cell (1.95 m, 0.37 m), +60 kg -> dCgX = +28.7 mm
+            { ETourVehicleId::MercedesAmgGt3Evo,  1.95, 0.37, 88.8, 270.0, 0.00060 },
+            // BMW M4 GT3: rear-mid cell (2.12 m, 0.38 m), +60 kg -> dCgX = +28.7 mm
+            { ETourVehicleId::BmwM4Gt3,           2.12, 0.38, 88.8, 250.0, 0.00048 },
+            // McLaren 720S GT3: mid carbon-tub cell (1.48 m, 0.33 m), +60 kg -> dCgX = -3.0 mm
+            { ETourVehicleId::McLaren720SGt3,     1.48, 0.33, 85.1, 255.0, 0.00050 },
+        };
+
+        static constexpr const FGt3FuelTankProfile& Find(ETourVehicleId VehicleId)
+        {
+            for (int32 I = 0; I < NumVehicles; ++I)
+            {
+                if (Entries[I].VehicleId == VehicleId)
+                    return Entries[I];
+            }
+            return Entries[0];
+        }
+    };
+
+    // Named SI defaults for FShiftTuning, FVehicleProfile, FBattery, FWheel, FOutput, FVehicleState,
+    // and compat rollback (eliminates inline magic floats while keeping SU7 EV 0-ULP bit-exact).
+    namespace Constants
+    {
+        // --- Default Huracan GT3 shift tuning ---
+        inline constexpr double HuracanShiftCutDurationS = 0.036;       // s, sequential upshift ignition cut [Real/Estimated]
+        inline constexpr double HuracanShiftEngageDurationS = 0.062;    // s, dog-ring engagement ramp [Estimated]
+        inline constexpr double HuracanShiftBlipDurationS = 0.080;      // s, downshift auto-blip duration [Real/Estimated]
+        inline constexpr double HuracanAutoUpMinRpm = 5600.0;           // RPM, light-throttle upshift floor [Tuned]
+        inline constexpr double HuracanAutoDownBaseRpm = 4300.0;        // RPM, coasting auto-downshift threshold [Real/Tuned]
+        inline constexpr double HuracanAutoDownLugRpm = 3500.0;         // RPM, mid-corner lugging floor [Real/Tuned]
+        inline constexpr double HuracanAutoDownBrakeRpm = 5250.0;       // RPM, heavy-braking downshift threshold [Real/Tuned]
+        inline constexpr double HuracanLaunchPreloadRpm = 4800.0;       // RPM, launch hold RPM [Estimated]
+        inline constexpr double HuracanLaunchClutchEngageRpm = 3400.0;  // RPM, launch clutch bite RPM [Real/Tuned]
+        inline constexpr double HuracanLaunchClutchFullSpeedMps = 7.5;  // m/s, launch clutch full lock speed [Real/Tuned]
+        inline constexpr double HuracanLegacyLsdLockCapNm = 650.0;      // N*m, legacy shift-tuning LSD cap [Estimated]
+
+        // --- Default FVehicleProfile geometry & Huracan V10 fallback ---
+        inline constexpr double DefaultWheelbaseM = 3.0;                // m, SU7 Ultra reference wheelbase [Real]
+        inline constexpr double DefaultCgFromFrontM = 1.55;             // m, SU7 Ultra CG behind front axle [Real]
+        inline constexpr double DefaultTrackM = 1.70;                   // m, SU7 Ultra track width [Real]
+        inline constexpr double DefaultRearAxleM = 1.45;                // m, SU7 Ultra rear axle distance behind CG [Real]
+        inline constexpr double DefaultHalfTrackM = 0.85;               // m, SU7 Ultra half track [Real]
+        inline constexpr double DefaultStaticFrontShare = 0.48333333333333334; // dimensionless, RearAxle / Wheelbase [Real]
+        inline constexpr double DefaultGt3IdleRpm = 1450.0;             // RPM, Huracan V10 idle speed [Real]
+        inline constexpr double DefaultGt3RedlineRpm = 8600.0;          // RPM, Huracan V10 redline [Real]
+        inline constexpr double DefaultGt3UpshiftRpm = 8400.0;          // RPM, Huracan V10 upshift target [Real/Tuned]
+        inline constexpr double DefaultGt3DownshiftRpm = 4500.0;        // RPM, Huracan V10 nominal downshift [Tuned]
+        inline constexpr double DefaultGt3PeakTorqueNm = 554.0;         // N*m, Huracan V10 BoP peak torque [Real/Tuned]
+        inline constexpr double DefaultGt3TorquePeakRpm = 5750.0;       // RPM, Huracan V10 peak torque speed [Real]
+        inline constexpr double DefaultGt3PeakPowerW = 424743.0;        // W, Huracan V10 BoP peak power [Real/Tuned]
+        inline constexpr double DefaultGt3PowerPeakRpm = 7800.0;        // RPM, Huracan V10 peak power speed [Real]
+        inline constexpr double DefaultGt3GearRatio1 = 2.85;            // dimensionless, 1st gear ratio [Real/Tuned]
+        inline constexpr double DefaultGt3GearRatio2 = 1.95;            // dimensionless, 2nd gear ratio [Real/Tuned]
+        inline constexpr double DefaultGt3GearRatio3 = 1.48;            // dimensionless, 3rd gear ratio [Real/Tuned]
+        inline constexpr double DefaultGt3GearRatio4 = 1.20;            // dimensionless, 4th gear ratio [Real/Tuned]
+        inline constexpr double DefaultGt3GearRatio5 = 1.00;            // dimensionless, 5th gear ratio [Real/Tuned]
+        inline constexpr double DefaultGt3GearRatio6 = 0.86;            // dimensionless, 6th gear ratio [Real/Tuned]
+        inline constexpr double DefaultGt3FinalDrive = 4.37;            // dimensionless, Huracan final drive [Real/Tuned]
+        inline constexpr double DefaultGt3DrivetrainEff = 0.92;         // dimensionless, sequential transaxle efficiency [Estimated]
+        inline constexpr double DefaultGt3EngineBrakeNm = 62.0;         // N*m, Huracan V10 nominal engine brake [Estimated]
+        inline constexpr double DefaultGt3BaseCdA = 0.95;               // m^2, Huracan GT3 EVO2 base CdA [Real/Tuned]
+        inline constexpr double DefaultGt3BaseClA = 2.40;               // m^2, Huracan GT3 EVO2 base ClA [Real/Tuned]
+        inline constexpr double DefaultGt3FrontAeroBalance = 0.39;      // dimensionless, Huracan 39/61 aero split [Real/Tuned]
+        inline constexpr double DefaultGt3EngineInertiaKgM2 = 0.22;     // kg*m^2, V10 crank + flywheel inertia [Real/Estimated]
+        inline constexpr double DefaultGt3ClutchMaxTorqueNm = 950.0;    // N*m, sintered multi-plate clutch cap [Real/Estimated]
+        inline constexpr double DefaultGt3ReverseRatio = 2.90;          // dimensionless, reverse gear ratio [Estimated]
+        inline constexpr double DefaultTurboSpoolStartRpm = 2200.0;     // RPM, default turbo spool onset [Estimated]
+        inline constexpr double DefaultTurboSpoolFullRpm = 3800.0;      // RPM, default turbo full spool [Estimated]
+        inline constexpr double DefaultTurboSpoolTauS = 0.14;           // s, default turbo spool lag [Estimated]
+        inline constexpr double DefaultTurboDumpTauS = 0.04;            // s, default turbo dump lag [Estimated]
+        inline constexpr double MinRearWheelRadiusOverrideM = 0.01;     // m, valid rear wheel radius threshold [Tuned]
+
+        // --- Default battery, telemetry & state values ---
+        inline constexpr double DefaultBatterySoc = 0.96;               // dimensionless, initial EV state of charge [Real]
+        inline constexpr double DefaultTireWarmTempC = 85.0;            // C, default warm tire telemetry temp [Real]
+        inline constexpr double DefaultTireGasRimTempC = 70.0;          // C, default rim/gas cavity telemetry temp [Real]
+        inline constexpr double DefaultEffectiveAlphaPeakDeg = 7.16;    // deg, SU7 reference peak slip angle [Real]
+        inline constexpr double DefaultColdBrakeTempC = 40.0;           // C, initial brake node temperature [Real]
+        inline constexpr double DefaultAbsTargetSlip = 0.10;            // dimensionless, baseline ABS target slip [Estimated]
+        inline constexpr double DefaultAeroCopFromFrontM = 1.8;         // m, SU7 reference CoP behind front axle [Real]
+        inline constexpr double DefaultEbdFrontShare = 0.668;           // dimensionless, SU7 default EBD front share [Estimated]
+        inline constexpr double DefaultAeroRideHeightM = 0.10;          // m, SU7 reference aero ride height [Real]
+        inline constexpr double DefaultAeroCoolantTempC = 60.0;         // C, initial aero coolant duct temp [Real]
+        inline constexpr double DefaultCombinedLateralYield = 0.15;     // dimensionless, SU7 FrictionEllipse lateral yield [Tuned]
+        inline constexpr double DefaultActiveLateralGripScale = 1.016;  // dimensionless, SU7 FrictionEllipse lateral norm offset [Tuned]
+        inline constexpr double DefaultLastSyncedTreadC = 78.0;         // C, initial synced tread temp [Real]
+        inline constexpr double DefaultRelaxLongM = 0.03;               // m, active longitudinal relaxation length [Tuned]
+        inline constexpr double DefaultRelaxLatM = 0.26;                // m, active lateral relaxation length [Tuned]
+        inline constexpr double BrakeV2DiscHeatCapJPerK = 15000.0;      // J/K, active v2 disc thermal capacity [Estimated]
+        inline constexpr double BrakeV2FadeStartC = 680.0;              // C, active v2 fade onset [Estimated]
+        inline constexpr double BrakeV2FadeEndC = 1000.0;               // C, active v2 full fade [Estimated]
+        inline constexpr double BrakeV2ReleaseTauS = 0.03;              // s, active v2 brake pressure release tau [Tuned]
+        inline constexpr double Gt3DefaultTcTargetSlip = 0.12;          // dimensionless, Huracan GT3 TC slip target [Real/Tuned]
+        inline constexpr double Gt3DefaultEscSideslipRad = 0.09;        // rad, GT3 optional ESC sideslip threshold [Tuned]
+        inline constexpr double Gt3DefaultEscMaxYawNm = 900.0;          // N*m, GT3 optional ESC max yaw authority [Tuned]
+
+        // --- Compat rollback flat thermal/wear constants (bit-exact pre-overhaul SU7) ---
+        inline constexpr double CompatHeatFraction = 0.05;              // dimensionless, pre-overhaul tread heat frac [Estimated]
+        inline constexpr double CompatCarcassHeatFraction = 0.03;       // dimensionless, pre-overhaul carcass heat frac [Estimated]
+        inline constexpr double CompatTreadHeatCapJPerK = 30000.0;      // J/K, pre-overhaul tread heat capacity [Estimated]
+        inline constexpr double CompatCarcassHeatCapJPerK = 60000.0;    // J/K, pre-overhaul carcass heat capacity [Estimated]
+        inline constexpr double CompatCoolSpeedWPerKPerMps = 0.28;      // W/(K*m/s), pre-overhaul tread convective coeff [Estimated]
+        inline constexpr double CompatCarcassCoolSpeedWPerKPerMps = 0.05;// W/(K*m/s), pre-overhaul carcass convective coeff [Estimated]
+        inline constexpr double CompatTreadCarcassWPerK = 25.0;         // W/K, pre-overhaul tread-to-carcass conductance [Estimated]
+        inline constexpr double CompatMaxTreadC = 200.0;                // C, pre-overhaul tread temperature ceiling [Tuned]
+        inline constexpr double CompatPressureKPa = 250.0;              // kPa, pre-overhaul fixed nominal pressure [Real]
+        inline constexpr double CompatWearRatePerMJ = 2.e-5;            // MJ^-1, pre-overhaul wear rate [Estimated]
+        inline constexpr double CompatGrainColdRatePerMJ = 4.e-4;       // MJ^-1, pre-overhaul cold graining rate [Estimated]
+        inline constexpr double CompatGrainColdPowerW = 100.0;          // W, pre-overhaul cold graining power floor [Estimated]
+        inline constexpr double CompatGrainRecoveryPerS = 2.e-3;        // s^-1, pre-overhaul graining recovery rate [Estimated]
+    }
+
     // Per-vehicle sequential gearbox & ECU shift calibration.
     struct FShiftTuning
     {
-        double ShiftCutDurationS = .036;
-        double ShiftEngageDurationS = .062;
-        double ShiftBlipDurationS = .080;
-        double AutoUpMinRpm = 5600.;
-        double AutoDownBaseRpm = 4300.;
-        double AutoDownLugRpm = 3500.;
-        double AutoDownBrakeRpm = 5250.;
+        double ShiftCutDurationS = Constants::HuracanShiftCutDurationS;
+        double ShiftEngageDurationS = Constants::HuracanShiftEngageDurationS;
+        double ShiftBlipDurationS = Constants::HuracanShiftBlipDurationS;
+        double AutoUpMinRpm = Constants::HuracanAutoUpMinRpm;
+        double AutoDownBaseRpm = Constants::HuracanAutoDownBaseRpm;
+        double AutoDownLugRpm = Constants::HuracanAutoDownLugRpm;
+        double AutoDownBrakeRpm = Constants::HuracanAutoDownBrakeRpm;
         double AutoDownFirstGearRpm = TourUltra::AutoDownFirstGearRpm;
         double AutoDownPowerLugRpm = TourUltra::AutoDownPowerLugRpm;
-        double LaunchPreloadRpm = 4800.;
-        double LaunchClutchEngageRpm = 3400.;
-        double LaunchClutchFullSpeedMps = 7.5;
+        double LaunchPreloadRpm = Constants::HuracanLaunchPreloadRpm;
+        double LaunchClutchEngageRpm = Constants::HuracanLaunchClutchEngageRpm;
+        double LaunchClutchFullSpeedMps = Constants::HuracanLaunchClutchFullSpeedMps;
         double FirstGearTorqueLimitNm = 0.; // <= 0 disables ECU 1st-gear torque-by-gear cap (Huracan/992/720S untouched)
-        double LsdLockCapNm = 650.;
+        double LsdLockCapNm = Constants::HuracanLegacyLsdLockCapNm;
 
         static FShiftTuning HuracanGt3() { return FShiftTuning{}; }
 
@@ -873,33 +1079,38 @@ namespace TourUltra
         double MassKg = FSpec::Mass;
         double WheelRadiusM = FSpec::Radius;
         double RearWheelRadiusM = 0.; // <= 0 uses WheelRadiusM (supports staggered F/R tire radii)
-        double WheelbaseM = 3.0;
-        double CgFromFrontAxleM = 1.55;
+        double WheelbaseM = Constants::DefaultWheelbaseM;
+        double CgFromFrontAxleM = Constants::DefaultCgFromFrontM;
         double CgHeightM = Su7CgHeightM; // m, static chassis CG height above road (overridden per GT3 in registry)
-        double TrackM = 1.70;
-        double FrontAxleM = 1.55, RearAxleM = 1.45; // CG-relative axle offsets
-        double HalfTrackM = 0.85;
-        double StaticFrontShare = 0.48333333333333334; // RearAxle / Wheelbase
+        double TrackM = Constants::DefaultTrackM;
+        double FrontAxleM = Constants::DefaultCgFromFrontM, RearAxleM = Constants::DefaultRearAxleM; // CG-relative axle offsets
+        double HalfTrackM = Constants::DefaultHalfTrackM;
+        double StaticFrontShare = Constants::DefaultStaticFrontShare; // RearAxle / Wheelbase
         int32 NumForwardGears = 6;
         // GT3 engine / sequential gearbox (ignored by the UltraEV path).
         // Estimated Silverstone restricted V10 tune. Intake flow limits high-rpm
         // torque, giving peak power at 7800 rpm. See Step10 for provenance.
-        double IdleRpm = 1450., RedlineRpm = 8600., UpshiftRpm = 8400., DownshiftRpm = 4500.;
-        double PeakTorqueNm = 554., TorquePeakRpm = 5750.;
-        double PeakPowerW = 424743., PowerPeakRpm = 7800.;
-        double GearRatios[6] = {2.85, 1.95, 1.48, 1.20, 1.00, 0.86};
-        double FinalDrive = 4.37;
-        double DrivetrainEfficiency = 0.92;
-        double ShiftTimeS = 0.036; // s, synced with FShiftTuning::ShiftCutDurationS SSOT [Real/Estimated]
-        double EngineBrakeNm = 62.;
-        double BaseCdA = 0.95, BaseClA = 2.40, FrontAeroBalance = 0.39;
+        double IdleRpm = Constants::DefaultGt3IdleRpm, RedlineRpm = Constants::DefaultGt3RedlineRpm,
+               UpshiftRpm = Constants::DefaultGt3UpshiftRpm, DownshiftRpm = Constants::DefaultGt3DownshiftRpm;
+        double PeakTorqueNm = Constants::DefaultGt3PeakTorqueNm, TorquePeakRpm = Constants::DefaultGt3TorquePeakRpm;
+        double PeakPowerW = Constants::DefaultGt3PeakPowerW, PowerPeakRpm = Constants::DefaultGt3PowerPeakRpm;
+        double GearRatios[6] = {
+            Constants::DefaultGt3GearRatio1, Constants::DefaultGt3GearRatio2, Constants::DefaultGt3GearRatio3,
+            Constants::DefaultGt3GearRatio4, Constants::DefaultGt3GearRatio5, Constants::DefaultGt3GearRatio6
+        };
+        double FinalDrive = Constants::DefaultGt3FinalDrive;
+        double DrivetrainEfficiency = Constants::DefaultGt3DrivetrainEff;
+        double ShiftTimeS = Constants::HuracanShiftCutDurationS; // s, synced with FShiftTuning::ShiftCutDurationS SSOT [Real/Estimated]
+        double EngineBrakeNm = Constants::DefaultGt3EngineBrakeNm;
+        double BaseCdA = Constants::DefaultGt3BaseCdA, BaseClA = Constants::DefaultGt3BaseClA,
+               FrontAeroBalance = Constants::DefaultGt3FrontAeroBalance;
         // Step 4/7 GT3 realistic engine/clutch/Drexler mechanical LSD parameters.
         // [Source] Lamborghini Huracan GT3 EVO2 Drexler 1.5-way clutch-pack LSD:
         // 90 Nm static preload, 45% power ramp for RWD exit traction, 60% coast
         // ramp for mid-engine trail-braking / lift-off stability.
-        double EngineInertiaKgM2 = 0.22;
-        double ClutchMaxTorqueNm = 950.;
-        double ReverseRatio = 2.90;
+        double EngineInertiaKgM2 = Constants::DefaultGt3EngineInertiaKgM2;
+        double ClutchMaxTorqueNm = Constants::DefaultGt3ClutchMaxTorqueNm;
+        double ReverseRatio = Constants::DefaultGt3ReverseRatio;
         double LsdPreloadNm = FGt3DiffTable::Entries[0].PreloadNm;
         double LsdPowerLock = FGt3DiffTable::Entries[0].PowerLock;
         double LsdCoastLock = FGt3DiffTable::Entries[0].CoastLock;
@@ -907,10 +1118,10 @@ namespace TourUltra
         // (bTurbocharged == false on all NA/EV cars -> strictly skipped with zero overhead).
         bool bTurbocharged = false;
         double TurboMaxBoostBar = 0.;
-        double TurboSpoolStartRpm = 2200.;
-        double TurboSpoolFullRpm = 3800.;
-        double TurboSpoolTauS = 0.14;
-        double TurboDumpTauS = 0.04;
+        double TurboSpoolStartRpm = Constants::DefaultTurboSpoolStartRpm;
+        double TurboSpoolFullRpm = Constants::DefaultTurboSpoolFullRpm;
+        double TurboSpoolTauS = Constants::DefaultTurboSpoolTauS;
+        double TurboDumpTauS = Constants::DefaultTurboDumpTauS;
         double TurboOffBoostTorqueFrac = 1.0;
         FEngineTorqueCurve EngineTorqueCurve;
         FShiftTuning ShiftTuning;
@@ -943,9 +1154,45 @@ namespace TourUltra
                 return SU7Layout.TireWidthForCorner(Corner);
             }
         }
-        double WheelRadiusForCorner(int32 Wheel) const { return (Wheel >= 2 && RearWheelRadiusM > 0.01) ? RearWheelRadiusM : WheelRadiusM; }
+        double WheelRadiusForCorner(int32 Wheel) const { return (Wheel >= 2 && RearWheelRadiusM > Constants::MinRearWheelRadiusOverrideM) ? RearWheelRadiusM : WheelRadiusM; }
         double AxleX(int32 Wheel) const { return Wheel < 2 ? FrontAxleM : -RearAxleM; }
         double AxleY(int32 Wheel) const { return (Wheel % 2) ? HalfTrackM : -HalfTrackM; }
+    };
+
+    // Physics 1.4 Pillar 1C: Opt-in dynamic endurance fuel mass, BSFC burn & CG/inertia framework.
+    // Default bEnabled == false keeps all existing 2-lap BoP, tests & SU7 EV 0-ULP unchanged.
+    // Ready for Item 481's 4-line TourContact.h bridge (reads EffectiveMassKg / EffectiveCgFromFrontM /
+    // EffectiveCgHeightM / InertiaScaleRatio whenever bEnabled is true).
+    struct FFuelStintState
+    {
+        bool bEnabled = false;
+        bool bConsumeFuel = true;
+        double FuelKg = 0.;
+        double InitialFuelKg = 0.;
+        double FuelBurnedKg = 0.;
+        double LastBurnRateKgPerS = 0.;
+        double EffectiveMassKg = FSpec::Mass;
+        double EffectiveCgFromFrontM = Constants::DefaultCgFromFrontM;
+        double EffectiveCgHeightM = Su7CgHeightM;
+        double InertiaScaleRatio = 1.;
+
+        void Reset(const FVehicleProfile& Profile)
+        {
+            bEnabled = false;
+            bConsumeFuel = true;
+            FuelKg = 0.;
+            InitialFuelKg = 0.;
+            FuelBurnedKg = 0.;
+            LastBurnRateKgPerS = 0.;
+            EffectiveMassKg = Profile.MassKg;
+            EffectiveCgFromFrontM = Profile.CgFromFrontAxleM;
+            EffectiveCgHeightM = Profile.CgHeightM;
+            InertiaScaleRatio = 1.;
+        }
+
+        void RecomputeMassAndCg(const FVehicleProfile& Profile);
+        void Configure(const FVehicleProfile& Profile, double InFuelKg, bool bInConsumeFuel = true);
+        void StepBurn(const FVehicleProfile& Profile, double CombustionTorqueNm, double EngineRpm, double Dt);
     };
 
     struct FMotor
@@ -959,7 +1206,7 @@ namespace TourUltra
 
     struct FBattery
     {
-        double Soc=.96, BoostJ=FSpec::BurstJ;
+        double Soc=Constants::DefaultBatterySoc, BoostJ=FSpec::BurstJ;
         double AvailableW(double Dt) const;
         void Advance(double DCWatts,double Dt);
     };
@@ -995,20 +1242,20 @@ namespace TourUltra
         double Qx=0., Qy=0., CombinedG=0.;
         double Fx=0.;
         // Stage 2 tire state telemetry.
-        double TempC=85., CarcassC=85., Wear=0., Grain=0.;
+        double TempC=Constants::DefaultTireWarmTempC, CarcassC=Constants::DefaultTireWarmTempC, Wear=0., Grain=0.;
         double MuScale=1., RelaxAlphaRad=0., RelaxKappa=0., SlipAngleEffRad=0., AlignTorqueNm=0.;
         // Step 13 Pacejka MF6.2 pneumatic trail, load-dependent alpha_peak & 3-zone thermal telemetry.
-        double TireTempInnerC=85., TireTempMidC=85., TireTempOuterC=85.;
-        double TireFlashTempC=85., TireGasRimC=70., TirePressureKPa=TourTireMF62::Constants::Gt3NominalPressureKPa;
-        double PneumaticTrailM=0., EffectiveAlphaPeakDeg=7.16;
+        double TireTempInnerC=Constants::DefaultTireWarmTempC, TireTempMidC=Constants::DefaultTireWarmTempC, TireTempOuterC=Constants::DefaultTireWarmTempC;
+        double TireFlashTempC=Constants::DefaultTireWarmTempC, TireGasRimC=Constants::DefaultTireGasRimTempC, TirePressureKPa=TourTireMF62::Constants::Gt3NominalPressureKPa;
+        double PneumaticTrailM=0., EffectiveAlphaPeakDeg=Constants::DefaultEffectiveAlphaPeakDeg;
         // Read-only live friction & stiffness telemetry for Physics Debug overlay.
         double MuX=0., MuY=0., ThermalMuScale=1., CorneringStiffnessNPerRad=0.;
         // Stage 5 brake telemetry.
-        double DiscTempC=40., BrakeFade=1., AbsScale=1., HandbrakeNm=0.;
+        double DiscTempC=Constants::DefaultColdBrakeTempC, BrakeFade=1., AbsScale=1., HandbrakeNm=0.;
         bool bAbsActive=false;
         // Braking overhaul telemetry.
         double BrakePressureBar=0., BrakeFrictionTorqueNm=0., BrakeRegenTorqueNm=0., BrakeTotalTorqueNm=0.;
-        double BrakeDiscSurfaceC=40., BrakePadC=40., BrakeCaliperC=40., BrakeFluidC=40.;
+        double BrakeDiscSurfaceC=Constants::DefaultColdBrakeTempC, BrakePadC=Constants::DefaultColdBrakeTempC, BrakeCaliperC=Constants::DefaultColdBrakeTempC, BrakeFluidC=Constants::DefaultColdBrakeTempC;
         double BrakePadFade=1., BrakeAbsDuty=0., BrakePadMu=0.;
         int32 BrakeAbsCycles=0;
         bool bBrakeLocked=false;
@@ -1016,7 +1263,7 @@ namespace TourUltra
         double WheelOmegaRad=0., WheelSlipMeasured=0., TireSlideScale=1.;
         double WheelDriveTorqueRequestNm=0., TcCutPerWheel=0., EbdScale=1.;
         double EscBrakeDeltaNm=0., DriveCutPerWheel=0., TvBrakeDeltaNm=0.;
-        double AbsTargetSlip=.10, AbsSlip=0., EbdDeltaNm=0., SurfaceMuScale=1.;
+        double AbsTargetSlip=Constants::DefaultAbsTargetSlip, AbsSlip=0., EbdDeltaNm=0., SurfaceMuScale=1.;
         bool bWheelLocked=false, bWheelSpinning=false;
         // Wave 0 dynamic rain per-wheel hydrodynamic drag, hydroplaning lift & water depth telemetry.
         double WaterDragN=0., HydroplaneFactor=0., WaterDepthMm=0.;
@@ -1039,21 +1286,21 @@ namespace TourUltra
         double BrakePressureFront=0., BrakePressureRear=0., BrakeRegenEnergyJ=0.;
         // Stage 6-9 active-overhaul telemetry.
         double AeroWheelDownN[4]={0.,0.,0.,0.};
-        double AeroSideN=0., AeroYawMomentNm=0., AeroCopFromFrontM=1.8;
+        double AeroSideN=0., AeroYawMomentNm=0., AeroCopFromFrontM=Constants::DefaultAeroCopFromFrontM;
         double AssistTcCut=0., AssistDriveCut=0., AssistEscYawMomentNm=0.;
         double AssistLaunchScale=1.;
         double BrakeInput=0.;
         bool bAssistEscActive=false, bAssistTcActive=false, bAssistLaunchActive=false;
         double SteeringWheelTorqueNm=0., FfbNormalized=0.;
         // Braking overhaul aggregate telemetry.
-        double BrakeEffectivePedal=0., BrakeEbdFrontShare=.668, RegenBlendScale=1.;
-        double BrakePadFadeMin=1., BrakeDiscFadeMin=1., BrakeFluidFadeMin=1., BrakeFluidMaxC=40.;
+        double BrakeEffectivePedal=0., BrakeEbdFrontShare=Constants::DefaultEbdFrontShare, RegenBlendScale=1.;
+        double BrakePadFadeMin=1., BrakeDiscFadeMin=1., BrakeFluidFadeMin=1., BrakeFluidMaxC=Constants::DefaultColdBrakeTempC;
         double AeroBrakeDeploy=0., AeroBrakeExtraDownN=0., AeroBrakeExtraDragN=0.;
         bool bBrakeAssistActive=false, bDigitalBrake=false, bBrakeWarning=false;
         bool bBrakeAbsActive=false, bBrakeLocked=false, bBrakePadFadeWarning=false, bBrakeFluidWarning=false;
         // Step 3 per-wheel assist/observability telemetry.
         double AssistTcCutWheel[4]={0.,0.,0.,0.};
-        double AssistTargetSlip[4]={.10,.10,.10,.10};
+        double AssistTargetSlip[4]={Constants::DefaultAbsTargetSlip,Constants::DefaultAbsTargetSlip,Constants::DefaultAbsTargetSlip,Constants::DefaultAbsTargetSlip};
         double AssistEscBrakeNm[4]={0.,0.,0.,0.};
         double AssistRegenScale=1.;
         double AssistVectorBias=0., AssistVectorYawMomentNm=0.;
@@ -1063,7 +1310,7 @@ namespace TourUltra
         // Step 3 aggregate config/observability fields for the 91-column contract.
         double AssistTcLevel=0., AssistEscLevel=0., AssistVectorLevel=0., AssistLaunchLevel=0.;
         double AssistYawTargetRad=0., AssistYawErrorRad=0., AssistSideslipRad=0.;
-        double EbdBaseShare=.668;
+        double EbdBaseShare=Constants::DefaultEbdFrontShare;
         int32 AssistTcEvents=0, AssistEscEvents=0, AssistLaunchRuns=0, AssistLaunchAborts=0;
         int32 AbsLevel=int32(TourBrakeController::EAbsMode::Default);
         bool bAssistLaunchAborted=false, bEbdEnabled=true;
@@ -1114,21 +1361,24 @@ namespace TourUltra
         bool bSurfaceActive=false;
         bool bSteeringActive=false;
         bool bPhysicsCompat=true;
-        double AeroRideHeightFrontM=.10, AeroRideHeightRearM=.10;
+        double AeroRideHeightFrontM=Constants::DefaultAeroRideHeightM, AeroRideHeightRearM=Constants::DefaultAeroRideHeightM;
         double AeroPitchRad=0., AeroRollRad=0., AeroYawRad=0.;
-        double AeroCoolantTempC=60., AeroDraft=0.;
+        double AeroCoolantTempC=Constants::DefaultAeroCoolantTempC, AeroDraft=0.;
         // Physics 1.3 Pillar 1: Circuit-specific FIA GT3 aero trim package & coupled brake cooling duct opening.
         // Defaults (SilverstoneBaseline, -1.0 sentinel) preserve 0-ULP parity with pre-upgrade baselines and SU7 EV.
         ETourAeroTrimPackage AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
         double BrakeDuctOpening=-1.;
+        // Physics 1.4 Pillar 1B: Optional ambient air density & world wind vector (defaults = ISA sea-level still air -> 0-ULP).
+        double AeroAirDensityKgM3=FSpec::AirDensity;
+        FVector AeroWindWorldMps=FVector::ZeroVector;
         // Step 7: previous-substep axle longitudinal force for wishbone anti-dive/anti-squat.
         double LastAxleFxFrontN=0., LastAxleFxRearN=0.;
         TourAssists::FConfig AssistConfig;
         TourAssists::FState AssistState;
         double AssistYawRateRad=0., AssistSteerRad=0., AssistSideslipRad=0.;
         double AssistBrakeDeltaNm[4]={0.,0.,0.,0.};
-        double CombinedLateralYield=.15; // active FrictionEllipse lateral yield strength
-        double ActiveLateralGripScale=1.016; // GT tuning: offsets FrictionEllipse tan-normalisation loss
+        double CombinedLateralYield=Constants::DefaultCombinedLateralYield; // active FrictionEllipse lateral yield strength
+        double ActiveLateralGripScale=Constants::DefaultActiveLateralGripScale; // GT tuning: offsets FrictionEllipse tan-normalisation loss
         // Optional staggered per-axle tire load reference (N); 0 = use Params.LoadRefN (SU7 default).
         double FrontLoadRefN=0., RearLoadRefN=0.;
         TourBrakes::FBrakeSpec BrakeSpec;
@@ -1151,7 +1401,7 @@ namespace TourUltra
         int32 PendingGear=1;
         int32 PendingShiftRequest=0; // -1 down, 0 none, +1 up (manual paddles; sets ManualShiftHoldTimer)
         int32 AdvisoryShiftRequest=0; // -1 down, 0 none, +1 up (AI/ECU advisory; does NOT set ManualShiftHoldTimer)
-        double EngineRpm=1450.;
+        double EngineRpm=Constants::DefaultGt3IdleRpm;
         double EngineThrottle=0.;
         double ClutchEngagement=0.;
         double ShiftTimer=0.;
@@ -1168,6 +1418,12 @@ namespace TourUltra
         double TurboBoostNorm=0.;
         double LsdLockTorqueNm=0.;
         double LastAxleTorqueNm=0.;
+        // Physics 1.4 Pillar 1A: Opt-in overdamped elastic driveline & gear-reflected wheel inertia (active on GT3, off on SU7 EV).
+        bool bElasticDriveline=false;
+        bool bGearReflectedInertia=false;
+        FDrivelineTorsionState DrivelineTorsion;
+        // Physics 1.4 Pillar 1C: Opt-in endurance fuel stint mass/CG state (default bEnabled == false => 0-ULP).
+        FFuelStintState FuelStint;
         int32 ShiftEvents=0;
         bool bLimiterActive=false;
         bool bOverRevProtected=false;
@@ -1209,7 +1465,10 @@ namespace TourUltra
         TourTireMF62::FMF62Params TireMF62Rear;
         TourTireMF62::FThermal3ZoneParams Thermal3ZoneParams;
         TourTireMF62::FThermal3ZoneState Thermal3Zone[4];
-        double LastSyncedTreadC[4]={78.,78.,78.,78.};
+        double LastSyncedTreadC[4]={
+            Constants::DefaultLastSyncedTreadC, Constants::DefaultLastSyncedTreadC,
+            Constants::DefaultLastSyncedTreadC, Constants::DefaultLastSyncedTreadC
+        };
         // Standing-start 10 s grid hold state (RFC-StandingStart-FiveRedLights):
         // synchronized per substep from TourContact::FControls::bStartHold.
         bool bStartHold=false;
@@ -1255,8 +1514,8 @@ namespace TourUltra
             Params.HeatCycleGripLoss=0.;
             // Slightly shorter longitudinal relaxation keeps the calibrated
             // 0-100/400 m envelope while preserving throttle/brake lag feel.
-            Params.RelaxLongM=.03;
-            Params.RelaxLatM=.26;
+            Params.RelaxLongM=Constants::DefaultRelaxLongM;
+            Params.RelaxLatM=Constants::DefaultRelaxLatM;
             // Active overhaul defaults: friction-ellipse combined slip with
             // longitudinal relaxation, BrakeV2 ABS/fade, GT aero map, subtle
             // assists, surface classification/kerb/floor and steering physics.
@@ -1280,8 +1539,8 @@ namespace TourUltra
             Thermal3ZoneParams=TourTireMF62::FThermal3ZoneParams{};
             for (int32 I=0; I<4; ++I)
             {
-                Thermal3Zone[I].Init(85.,70.,Thermal3ZoneParams);
-                LastSyncedTreadC[I]=85.;
+                Thermal3Zone[I].Init(Constants::DefaultTireWarmTempC,Constants::DefaultTireGasRimTempC,Thermal3ZoneParams);
+                LastSyncedTreadC[I]=Constants::DefaultTireWarmTempC;
             }
             for (int32 I=0; I<4; ++I)
             {
@@ -1301,20 +1560,22 @@ namespace TourUltra
             AssistLastYawRateRad=AssistLastSteerRad=0.;
             bAssistInputsInitialized=false;
             AssistRegenScale=1.;
-            AeroRideHeightFrontM=AeroRideHeightRearM=.10;
+            AeroRideHeightFrontM=AeroRideHeightRearM=Constants::DefaultAeroRideHeightM;
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
-            AeroCoolantTempC=60.;
+            AeroCoolantTempC=Constants::DefaultAeroCoolantTempC;
             AeroDraft=0.;
             AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
             BrakeDuctOpening=-1.;
+            AeroAirDensityKgM3=FSpec::AirDensity;
+            AeroWindWorldMps=FVector::ZeroVector;
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig::ProductionGT();
             AssistConfig.bUseWheelSlipSensor=true;
             AssistState.Reset();
             AssistYawRateRad=AssistSteerRad=AssistSideslipRad=0.;
             for (double& Delta : AssistBrakeDeltaNm) Delta=0.;
-            CombinedLateralYield=.15;
-            ActiveLateralGripScale=1.016;
+            CombinedLateralYield=Constants::DefaultCombinedLateralYield;
+            ActiveLateralGripScale=Constants::DefaultActiveLateralGripScale;
             FrontLoadRefN=0.;
             RearLoadRefN=0.;
             for (auto& T : Tire)
@@ -1332,11 +1593,11 @@ namespace TourUltra
                 // Production-calibrated v2 brake thermal profile: a single
                 // 300-0 calibration stop stays fade-free, while repeated
                 // stops/stints still fade and recover.
-                BrakeSpec.DiscHeatCapacityJPerK=15000.;
-                BrakeSpec.FadeStartC=680.;
-                BrakeSpec.FadeEndC=1000.;
+                BrakeSpec.DiscHeatCapacityJPerK=Constants::BrakeV2DiscHeatCapJPerK;
+                BrakeSpec.FadeStartC=Constants::BrakeV2FadeStartC;
+                BrakeSpec.FadeEndC=Constants::BrakeV2FadeEndC;
                 BrakeSpec.MinFade=.5;
-                BrakeSpec.PressureReleaseTau=.03;
+                BrakeSpec.PressureReleaseTau=Constants::BrakeV2ReleaseTauS;
             }
             TourBrakes::ResetState(BrakeState,BrakeSpec);
             // Braking overhaul active defaults: GT3 race compound, hardware,
@@ -1375,6 +1636,10 @@ namespace TourUltra
             TurboBoostNorm=0.;
             LsdLockTorqueNm=0.;
             LastAxleTorqueNm=0.;
+            bElasticDriveline=Profile.bGT3();
+            bGearReflectedInertia=Profile.bGT3();
+            DrivelineTorsion.Reset();
+            FuelStint.Reset(Profile);
             ShiftEvents=0;
             bLimiterActive=false;
             bOverRevProtected=false;
@@ -1488,7 +1753,7 @@ namespace TourUltra
                 AssistConfig=TourAssists::FConfig::ProductionGT();
                 AssistConfig.WheelbaseM=Profile.WheelbaseM;
                 AssistConfig.TrackM=Profile.TrackM;
-                AssistConfig.TcTargetSlipRatio=.12;
+                AssistConfig.TcTargetSlipRatio=Constants::Gt3DefaultTcTargetSlip;
                 AssistConfig.TcMaxCut=TourAssists::Constants::IceTc2MaxCutAuthority;
                 AssistConfig.bIceIgnitionCut=true;
                 AssistConfig.Tc2Level=TourAssists::Constants::Gt3DefaultTc2Level;
@@ -1497,8 +1762,8 @@ namespace TourUltra
                 AssistConfig.TcSlewDownPerS=TourAssists::Constants::IceTcSlewDownPerS;
                 AssistConfig.EscLevel=Gt3DefaultEscLevel;
                 AssistConfig.VectorLevel=Gt3DefaultVectorLevel;
-                AssistConfig.EscSideslipThresholdRad=.09;
-                AssistConfig.EscMaxYawMomentNm=900.;
+                AssistConfig.EscSideslipThresholdRad=Constants::Gt3DefaultEscSideslipRad;
+                AssistConfig.EscMaxYawMomentNm=Constants::Gt3DefaultEscMaxYawNm;
                 AssistConfig.bUseWheelSlipSensor=true;
                 switch (Profile.VehicleId)
                 {
@@ -1559,6 +1824,7 @@ namespace TourUltra
             TurboBoostNorm=0.;
             LsdLockTorqueNm=0.;
             LastAxleTorqueNm=0.;
+            DrivelineTorsion.Reset();
             bLimiterActive=false;
             bOverRevProtected=false;
             bStartHold=false;
@@ -1664,6 +1930,11 @@ namespace TourUltra
                 BrakeControllerConfig.Hardware.Rear.DuctOpening=ClampedDuct;
             }
         }
+        // Physics 1.4 Pillar 1C: Opt-in endurance fuel stint setup (strictly no-op on SU7 EV).
+        void ConfigureFuelStint(double InFuelKg, bool bInConsumeFuel = true)
+        {
+            FuelStint.Configure(Profile, InFuelKg, bInConsumeFuel);
+        }
         // Switch to a vehicle profile and rebuild all profile-dependent state.
         void ApplyProfile(const FVehicleProfile& In)
         {
@@ -1708,12 +1979,18 @@ namespace TourUltra
             AssistLastYawRateRad=AssistLastSteerRad=0.;
             bAssistInputsInitialized=false;
             AssistRegenScale=1.;
-            AeroRideHeightFrontM=AeroRideHeightRearM=.10;
+            AeroRideHeightFrontM=AeroRideHeightRearM=Constants::DefaultAeroRideHeightM;
             AeroPitchRad=AeroRollRad=AeroYawRad=0.;
-            AeroCoolantTempC=60.;
+            AeroCoolantTempC=Constants::DefaultAeroCoolantTempC;
             AeroDraft=0.;
             AeroTrimPackage=ETourAeroTrimPackage::SilverstoneBaseline;
             BrakeDuctOpening=-1.;
+            AeroAirDensityKgM3=FSpec::AirDensity;
+            AeroWindWorldMps=FVector::ZeroVector;
+            bElasticDriveline=false;
+            bGearReflectedInertia=false;
+            DrivelineTorsion.Reset();
+            FuelStint.Reset(Profile);
             LastAxleFxFrontN=LastAxleFxRearN=0.;
             AssistConfig=TourAssists::FConfig();
             AssistState.Reset();
@@ -1726,30 +2003,30 @@ namespace TourUltra
             // Restore the calibrated road compound and pre-overhaul flat thermal/pressure
             // rollback parameters so compat reproduces the pre-overhaul envelope bit-exactly.
             Params=TourTire::FParams();
-            Params.HeatFraction=.05;
-            Params.CarcassHeatFraction=.03;
-            Params.TreadHeatCapacityJPerK=30000.;
-            Params.CarcassHeatCapacityJPerK=60000.;
+            Params.HeatFraction=Constants::CompatHeatFraction;
+            Params.CarcassHeatFraction=Constants::CompatCarcassHeatFraction;
+            Params.TreadHeatCapacityJPerK=Constants::CompatTreadHeatCapJPerK;
+            Params.CarcassHeatCapacityJPerK=Constants::CompatCarcassHeatCapJPerK;
             Params.CoolBaseWPerK=2.;
-            Params.CoolSpeedWPerKPerMps=.28;
+            Params.CoolSpeedWPerKPerMps=Constants::CompatCoolSpeedWPerKPerMps;
             Params.CarcassCoolWPerK=1.;
-            Params.CarcassCoolSpeedWPerKPerMps=.05;
-            Params.TreadCarcassWPerK=25.;
-            Params.MaxTreadC=200.;
+            Params.CarcassCoolSpeedWPerKPerMps=Constants::CompatCarcassCoolSpeedWPerKPerMps;
+            Params.TreadCarcassWPerK=Constants::CompatTreadCarcassWPerK;
+            Params.MaxTreadC=Constants::CompatMaxTreadC;
             Params.PressureGripSensitivity=0.;
-            Params.ColdPressureKPa=250.;
-            Params.PressureOptimalKPa=250.;
-            Params.WearRatePerMJ=2.e-5;
-            Params.GrainColdRatePerMJ=4.e-4;
-            Params.GrainColdPowerW=100.;
-            Params.GrainRecoveryPerS=2.e-3;
+            Params.ColdPressureKPa=Constants::CompatPressureKPa;
+            Params.PressureOptimalKPa=Constants::CompatPressureKPa;
+            Params.WearRatePerMJ=Constants::CompatWearRatePerMJ;
+            Params.GrainColdRatePerMJ=Constants::CompatGrainColdRatePerMJ;
+            Params.GrainColdPowerW=Constants::CompatGrainColdPowerW;
+            Params.GrainRecoveryPerS=Constants::CompatGrainRecoveryPerS;
             Params.HeatCycleWear=0.;
             Params.HeatCycleGripLoss=0.;
             Compound=TourBrakeGrip::FCompoundSpec::RoadPS4S();
             TourBrakeGrip::ApplyCompound(Compound,Params);
-            Params.RelaxLatM=.26;
-            Params.RelaxLongM=.03;
-            for (auto& T : Tire) TourTire::InitState(T,Params,85.);
+            Params.RelaxLatM=Constants::DefaultRelaxLatM;
+            Params.RelaxLongM=Constants::DefaultRelaxLongM;
+            for (auto& T : Tire) TourTire::InitState(T,Params,Constants::DefaultTireWarmTempC);
             LaunchEnvelope=TourBrakeGrip::FLaunchEnvelopeSpec::Default();
             LaunchEnvelope.bEnabled=false;
             bBrakePackage=false;
@@ -1768,6 +2045,22 @@ namespace TourUltra
         }
         FVehicleState() { Reset(); }
     };
+
+    // Physics 1.4 Pillar 1A: Unconditionally A-stable backward-Euler 1-DOF overdamped torsional
+    // driveline ODE (I_eq * d^2(theta)/dt^2 + C_t * d(theta)/dt + K_t * theta = InputAxleTorqueNm,
+    // T_out = K_t * theta, zeta_t >= 0.72 -> step overshoot <= 2.0%).
+    double StepTorsionalDriveline(FDrivelineTorsionState& State, double InputAxleTorqueNm,
+        double StiffnessNmPerRad, double DampingRatio, double ReducedAxleInertiaKgM2, double Dt);
+
+    // Physics 1.4 Pillar 1A: Zero-double-counting per-wheel effective rotational inertia (kg*m^2).
+    // SU7 EV / compat stays locked at FSpec::WheelInertiaKgM2 (1.2); GT3 uses FGt3DrivelineTable
+    // bare wheel inertias plus gear-reflected engine inertia weighted by c_clutch * (1 - SpinCoupleBlend),
+    // with physical 2-mass elastic half-shaft vibration isolation during high-frequency ABS solenoid cycling
+    // (AbsIsolationBlend in [0..1]; 0 = full sustained reflected inertia, 1 = active Bosch M5 ABS cycling).
+    double ComputeEffectiveWheelInertiaKgM2(const FVehicleProfile& Profile, int32 Corner,
+        int32 Gear, double ClutchEngagement, bool bClutchOpenShift,
+        double SpinCoupleBlend, bool bReflectedInertiaEnabled,
+        double AbsIsolationBlend = 0.);
 
     double Grip(double LoadN,bool Asphalt);
     double Drag(double SpeedMps);

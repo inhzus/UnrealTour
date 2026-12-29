@@ -13,6 +13,27 @@ namespace
     constexpr double HalfTrack = .85;
     constexpr double BoxLength = 4.88, BoxHeight = .66;
     constexpr double AngularDamping = .68;
+    constexpr double SpanEps = 1.e-12;                         // dimensionless, linear crossing interpolation guard [Tuned]
+    constexpr double ScheduleEpsS = 1.e-6;                     // s, phase schedule boundary tolerance [Tuned]
+    constexpr double TerminalWindowEpsS = 1e-9;                // s, terminal speed averaging upper guard [Tuned]
+    constexpr double RefMassKg = 1300.;                        // kg, TourVehicle CornerLoad mass-scale reference [Real]
+    constexpr double BoxInertiaDivisor = 12.;                  // dimensionless, cuboid moment-of-inertia divisor [Real]
+    constexpr double GravityMps2 = 9.81;                       // m/s^2, standard gravitational acceleration [Real]
+    constexpr double StaticEquilibriumZM = .50;                // m, level static equilibrium chassis CG height [Real]
+    constexpr double ContactSupportMaxZM = .62;                // m, maximum wheel-mount height maintaining road contact [Real]
+    constexpr double AmbientCoolantTempC = 25.;                // C, closed-duct straight-line coolant temperature [Real]
+    constexpr double MinValidHeightM = -.25;                   // m, lower chassis Z validity bound [Tuned]
+    constexpr double MaxValidHeightM = 2.0;                    // m, upper chassis Z validity bound [Tuned]
+    constexpr double StoppedSpeedMps = .05;                    // m/s, full-stop velocity threshold [Tuned]
+    constexpr double KphPerMps = 3.6;                          // (km/h)/(m/s), SI speed unit conversion [Real]
+    constexpr double TerminalAvgWindowS = 5.;                  // s, terminal speed averaging window before DriveEndS [Tuned]
+    constexpr double Speed100Kph = 100.;                       // km/h, 0-100 acceleration & 100-0 brake crossing [Real]
+    constexpr double Speed200Kph = 200.;                       // km/h, 0-200 acceleration & 200-0 brake crossing [Real]
+    constexpr double Speed300Kph = 300.;                       // km/h, 0-300 acceleration crossing [Real]
+    constexpr double Speed320Kph = 320.;                       // km/h, coast-down lower speed crossing [Real]
+    constexpr double Speed350Kph = 350.;                       // km/h, 0-350 & coast-down upper speed crossing [Real]
+    constexpr double QuarterMileM = 400.;                      // m, 400 m trap benchmark distance [Real]
+    constexpr double RadToDegHalfTurn = 180.;                  // deg, radians-to-degrees conversion numerator [Real]
 
     struct FScalar
     {
@@ -24,7 +45,7 @@ namespace
         const double VA = bUseX ? A.X : A.V;
         const double VB = bUseX ? B.X : B.V;
         const double Span = VB - VA;
-        const double U = FMath::Abs(Span) > 1.e-12 ? (Threshold - VA) / Span : 1.;
+        const double U = FMath::Abs(Span) > SpanEps ? (Threshold - VA) / Span : 1.;
         FScalar R;
         R.T = FMath::Lerp(A.T, B.T, U);
         R.V = FMath::Lerp(A.V, B.V, U);
@@ -72,16 +93,16 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
     const double Dt = 1. / FMath::Max(1., Config.Hz);
     const int32 Steps = FMath::Max(1, FMath::CeilToInt32(Config.DurationS * Config.Hz));
     const double BodyMass = Config.Drivetrain.Mass;
-    const double Scale = BodyMass / 1300.;
-    const double Iyy = BodyMass * (BoxLength * BoxLength + BoxHeight * BoxHeight) / 12.;
-    const double StaticFront = BodyMass * 9.81 * RearArm / (2. * WheelbaseM);
-    const double StaticRear = BodyMass * 9.81 * FrontArm / (2. * WheelbaseM);
+    const double Scale = BodyMass / RefMassKg;
+    const double Iyy = BodyMass * (BoxLength * BoxLength + BoxHeight * BoxHeight) / BoxInertiaDivisor;
+    const double StaticFront = BodyMass * GravityMps2 * RearArm / (2. * WheelbaseM);
+    const double StaticRear = BodyMass * GravityMps2 * FrontArm / (2. * WheelbaseM);
     double Static[4] = {StaticFront, StaticFront, StaticRear, StaticRear};
 
     // The shared corner model is preloaded by Static at zero travel, so the
     // level static equilibrium is chassis height 0.50 m and zero pitch.
     const double ThetaEq = 0.;
-    const double ZEq = .50;
+    const double ZEq = StaticEquilibriumZM;
 
     TArray<FRigSample> Local;
     TArray<FRigSample>& Samples = Trace ? *Trace : Local;
@@ -102,7 +123,7 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
     for (int32 K = 0; K < Steps; ++K)
     {
         const double T = K * Dt;
-        const double Seconds = T + 1.e-6;
+        const double Seconds = T + ScheduleEpsS;
         double Pedal = 0., Brake = 0.;
         if (Config.FixedPedal >= 0.)
             Pedal = Seconds >= Config.DriveStartS ? FMath::Clamp(Config.FixedPedal, 0., 1.) : 0.;
@@ -130,9 +151,9 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
             const double MountX = X + ArmX * CosT;
             const double MountZ = Z + ArmX * SinT;
             const double VzMount = Vz + Omega * ArmX * CosT;
-            const bool bSupported = MountZ <= .62;
+            const bool bSupported = MountZ <= ContactSupportMaxZM;
             double T1 = 0.;
-            if (bSupported) T1 = FMath::Clamp(.50 - MountZ, -TourVehicle::TravelLimit, TourVehicle::TravelLimit);
+            if (bSupported) T1 = FMath::Clamp(StaticEquilibriumZM - MountZ, -TourVehicle::TravelLimit, TourVehicle::TravelLimit);
             const auto Corner = TourVehicle::CornerLoad(Static[I], T1, -VzMount, Scale);
             Travel[I] = T1;
             Load[I] = bSupported ? Corner.Load : 0.;
@@ -179,11 +200,11 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
             AeroState.RideHeightRearM = Config.AeroRefRideRearM;
         }
         AeroState.PitchRad = Theta;
-        AeroState.CoolantTempC = 25.;
+        AeroState.CoolantTempC = AmbientCoolantTempC;
         const TourAero::FAeroOutput Aero = TourAero::Evaluate(AeroState, Config.Aero);
 
         double FxTotal = -Aero.DragN;
-        double FzTotal = -BodyMass * 9.81 - Aero.DownforceN;
+        double FzTotal = -BodyMass * GravityMps2 - Aero.DownforceN;
         double Moment = 0.;
         for (int32 I = 0; I < 4; ++I)
         {
@@ -250,7 +271,7 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
             bFinite = false;
             break;
         }
-        if (Z < -.25 || Z > 2.0 || FMath::Abs(Theta) > .5)
+        if (Z < MinValidHeightM || Z > MaxValidHeightM || FMath::Abs(Theta) > .5)
         {
             M.bValid = false;
             break;
@@ -266,7 +287,7 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
         Omega *= 1. - AngularDamping * Dt;
         Theta += Omega * Dt;
 
-        if (Brake > .5 && Vx < .05 && !bStopped)
+        if (Brake > .5 && Vx < StoppedSpeedMps && !bStopped)
         {
             bStopped = true;
             StopTime = T + Dt;
@@ -311,14 +332,14 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
         if (Samples[I].Brake > .5)
         {
             if (BrakeBegin == INDEX_NONE) BrakeBegin = I;
-            if (bStopped && Samples[I].Vx < .05) { BrakeEnd = I + 1; break; }
+            if (bStopped && Samples[I].Vx < StoppedSpeedMps) { BrakeEnd = I + 1; break; }
         }
     }
     int32 CoastBegin = INDEX_NONE, CoastEnd = INDEX_NONE;
     for (int32 I = 0; I < Samples.Num(); ++I)
     {
         const bool bCoast = Samples[I].Pedal < .5 && Samples[I].Brake < .5;
-        const double TT = Samples[I].Time + 1.e-6;
+        const double TT = Samples[I].Time + ScheduleEpsS;
         if (bCoast && TT >= Config.DriveEndS && (BrakeBegin == INDEX_NONE || I < BrakeBegin))
         {
             if (CoastBegin == INDEX_NONE) CoastBegin = I;
@@ -327,7 +348,7 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
     }
 
     // Peak and terminal speed.
-    for (const FRigSample& S : Samples) M.PeakKph = FMath::Max(M.PeakKph, S.Vx * 3.6);
+    for (const FRigSample& S : Samples) M.PeakKph = FMath::Max(M.PeakKph, S.Vx * KphPerMps);
     if (DriveBegin != INDEX_NONE)
     {
         M.DriveStartS = Samples[DriveBegin].Time;
@@ -336,29 +357,29 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
         const double EndT = Config.DriveEndS;
         for (int32 I = DriveBegin; I < DriveEnd; ++I)
         {
-            if (Samples[I].Time >= EndT - 5. - 1.e-6 && Samples[I].Time < EndT - 1.e-6 + 1e-9)
+            if (Samples[I].Time >= EndT - TerminalAvgWindowS - ScheduleEpsS && Samples[I].Time < EndT - ScheduleEpsS + TerminalWindowEpsS)
             {
                 Sum += Samples[I].Vx;
                 ++Count;
             }
         }
-        if (Count > 0) M.TerminalKph = Sum / Count * 3.6;
-        else M.TerminalKph = Samples[FMath::Max(DriveBegin, DriveEnd - 1)].Vx * 3.6;
+        if (Count > 0) M.TerminalKph = Sum / Count * KphPerMps;
+        else M.TerminalKph = Samples[FMath::Max(DriveBegin, DriveEnd - 1)].Vx * KphPerMps;
         // Crossings in the drive window.
         const FScalar Start{Samples[DriveBegin].Time, Samples[DriveBegin].Vx, Samples[DriveBegin].X};
         FScalar C;
-        if (FindCrossing(Samples, DriveBegin, DriveEnd, 100. / 3.6, true, false, C))
+        if (FindCrossing(Samples, DriveBegin, DriveEnd, Speed100Kph / KphPerMps, true, false, C))
             M.To100 = C.T - Start.T;
-        if (FindCrossing(Samples, DriveBegin, DriveEnd, 200. / 3.6, true, false, C))
+        if (FindCrossing(Samples, DriveBegin, DriveEnd, Speed200Kph / KphPerMps, true, false, C))
             M.To200 = C.T - Start.T;
-        if (FindCrossing(Samples, DriveBegin, DriveEnd, 300. / 3.6, true, false, C))
+        if (FindCrossing(Samples, DriveBegin, DriveEnd, Speed300Kph / KphPerMps, true, false, C))
             M.To300 = C.T - Start.T;
-        if (FindCrossing(Samples, DriveBegin, DriveEnd, 350. / 3.6, true, false, C))
+        if (FindCrossing(Samples, DriveBegin, DriveEnd, Speed350Kph / KphPerMps, true, false, C))
             M.To350 = C.T - Start.T;
-        if (FindCrossing(Samples, DriveBegin, DriveEnd, Start.X + 400., true, true, C))
+        if (FindCrossing(Samples, DriveBegin, DriveEnd, Start.X + QuarterMileM, true, true, C))
         {
             M.Time400 = C.T - Start.T;
-            M.TrapKph = C.V * 3.6;
+            M.TrapKph = C.V * KphPerMps;
         }
     }
 
@@ -368,9 +389,9 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
         const FRigSample& Stop = Samples[BrakeEnd - 1];
         M.StopTimeS = Stop.Time;
         FScalar C;
-        if (FindCrossing(Samples, BrakeBegin, BrakeEnd, 100. / 3.6, false, false, C))
+        if (FindCrossing(Samples, BrakeBegin, BrakeEnd, Speed100Kph / KphPerMps, false, false, C))
             M.Brake100 = Stop.X - C.X;
-        if (FindCrossing(Samples, BrakeBegin, BrakeEnd, 200. / 3.6, false, false, C))
+        if (FindCrossing(Samples, BrakeBegin, BrakeEnd, Speed200Kph / KphPerMps, false, false, C))
             M.Brake200 = Stop.X - C.X;
         M.StopDistance = Stop.X - Samples[BrakeBegin].X;
     }
@@ -380,12 +401,12 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
     {
         M.Coast10M = Samples[CoastEnd - 1].X - Samples[CoastBegin].X;
         if (BrakeBegin != INDEX_NONE)
-            M.Coast10Kph = Samples[BrakeBegin].Vx * 3.6;
+            M.Coast10Kph = Samples[BrakeBegin].Vx * KphPerMps;
         else
-            M.Coast10Kph = Samples[CoastEnd - 1].Vx * 3.6;
+            M.Coast10Kph = Samples[CoastEnd - 1].Vx * KphPerMps;
         FScalar A, B;
-        const bool bA = FindCrossing(Samples, CoastBegin, CoastEnd, 350. / 3.6, false, false, A);
-        const bool bB = FindCrossing(Samples, CoastBegin, CoastEnd, 320. / 3.6, false, false, B);
+        const bool bA = FindCrossing(Samples, CoastBegin, CoastEnd, Speed350Kph / KphPerMps, false, false, A);
+        const bool bB = FindCrossing(Samples, CoastBegin, CoastEnd, Speed320Kph / KphPerMps, false, false, B);
         if (bA && bB) M.Coast350_320S = B.T - A.T;
     }
 
@@ -394,7 +415,7 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
     {
         M.PeakDcW = FMath::Max(M.PeakDcW, S.DcW);
         M.PeakRegenW = FMath::Max(M.PeakRegenW, S.RegenW);
-        M.MaxPitchDeg = FMath::Max(M.MaxPitchDeg, FMath::Abs(S.Theta) * 180. / UE_DOUBLE_PI);
+        M.MaxPitchDeg = FMath::Max(M.MaxPitchDeg, FMath::Abs(S.Theta) * RadToDegHalfTurn / UE_DOUBLE_PI);
         M.MaxDownN = FMath::Max(M.MaxDownN, S.DownN);
         M.MaxDragN = FMath::Max(M.MaxDragN, S.DragN);
         const double RideF = Config.AeroRefRideFrontM + (S.Z - ZEq) + FrontArm * S.Theta;
@@ -402,7 +423,7 @@ FRigMetrics RunStraight(const FRigConfig& Config, TArray<FRigSample>* Trace)
         M.MinRideM = FMath::Min(M.MinRideM, FMath::Min(RideF, RideR));
         if (S.Gear != PreviousGear) { ++M.GearShifts; PreviousGear = S.Gear; }
     }
-    if (M.MinRideM > 1.e8) M.MinRideM = Config.AeroRefRideFrontM;
+    if (M.MinRideM > Constants::SentinelMinRideCheckM) M.MinRideM = Config.AeroRefRideFrontM;
     return M;
 }
 

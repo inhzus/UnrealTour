@@ -91,6 +91,10 @@ namespace HuracanAero
     inline constexpr double PitchSensitivity = 0.35;         // dimensionless, [Real/Estimated] pitch attitude sensitivity
     inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 2.05;                 // m^2, [Real/Estimated] mid-engine V10 coupe side profile
+    inline constexpr double YawDrag = 0.85;                  // dimensionless, [Real/Estimated] mid-engine coupe yaw drag sensitivity
+    inline constexpr double YawDownforceLoss = 0.18;         // dimensionless, [Real/Estimated] yaw downforce washout coeff
+    inline constexpr double SideForceCoeff = 1.55;           // dimensionless, [Real/Estimated] lateral aero side-force slope
+    inline constexpr double YawFrontBalanceShiftPerRad = -0.035; // 1/rad, [Real/Tuned] -0.61% @ 10 deg stabilizing rearward CoP migration
 }
 
 // [Real/Estimated] Porsche 911 GT3 R (992) swan-neck rear wing, 58/72 mm FIA rake aero map:
@@ -106,6 +110,10 @@ namespace Porsche992Aero
     inline constexpr double PitchSensitivity = 0.42;         // dimensionless, [Real/Estimated] pitch attitude sensitivity
     inline constexpr double StallRideHeightM = 0.017;        // m (17.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 2.12;                 // m^2, [Real/Estimated] taller 911 roofline & wide rear haunches
+    inline constexpr double YawDrag = 0.88;                  // dimensionless, [Real/Estimated] swan-neck wing endplate & haunch yaw drag
+    inline constexpr double YawDownforceLoss = 0.17;         // dimensionless, [Real/Estimated] swan-neck clean underside yaw retention
+    inline constexpr double SideForceCoeff = 1.62;           // dimensionless, [Real/Estimated] wide haunch & endplate side-force slope
+    inline constexpr double YawFrontBalanceShiftPerRad = -0.045; // 1/rad, [Real/Tuned] -0.79% @ 10 deg strong swan-neck stabilizing CoP shift
 }
 
 // [Real/Estimated] Mercedes-AMG GT3 Evo front-mid 51/49 58/74 mm FIA rake aerodynamic map:
@@ -121,6 +129,10 @@ namespace MercedesAmgAero
     inline constexpr double PitchSensitivity = 0.36;         // dimensionless, [Real/Estimated] progressive pitch aero shift
     inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 2.18;                 // m^2, [Real/Estimated] long-hood front-mid coupe side profile
+    inline constexpr double YawDrag = 0.90;                  // dimensionless, [Real/Estimated] bluff nose & front diveplane yaw drag
+    inline constexpr double YawDownforceLoss = 0.19;         // dimensionless, [Real/Estimated] front diveplane yaw washout
+    inline constexpr double SideForceCoeff = 1.60;           // dimensionless, [Real/Estimated] long-hood coupe side-force slope
+    inline constexpr double YawFrontBalanceShiftPerRad = -0.030; // 1/rad, [Real/Tuned] -0.52% @ 10 deg front-mid stabilizing CoP shift
 }
 
 // [Real/Estimated] BMW M4 GT3 long-wheelbase (2,917 mm) 50/50 58/76 mm FIA rake aerodynamic map:
@@ -136,6 +148,10 @@ namespace BmwM4Aero
     inline constexpr double PitchSensitivity = 0.34;         // dimensionless, [Real/Estimated] stable long-WB pitch aero balance
     inline constexpr double StallRideHeightM = 0.018;        // m (18.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 2.26;                 // m^2, [Real/Estimated] 5.02 m long-WB coupe side profile
+    inline constexpr double YawDrag = 0.87;                  // dimensionless, [Real/Estimated] long-WB swan-neck yaw drag
+    inline constexpr double YawDownforceLoss = 0.17;         // dimensionless, [Real/Estimated] long-WB stable yaw retention
+    inline constexpr double SideForceCoeff = 1.64;           // dimensionless, [Real/Estimated] 5.04 m coupe greenhouse side-force slope
+    inline constexpr double YawFrontBalanceShiftPerRad = -0.032; // 1/rad, [Real/Tuned] -0.56% @ 10 deg long-WB stabilizing CoP shift
 }
 
 // [Real/Estimated] McLaren 720S GT3 mid-engine 42/58 58/74 mm FIA rake aerodynamic map:
@@ -151,6 +167,10 @@ namespace McLaren720SAero
     inline constexpr double PitchSensitivity = 0.38;         // dimensionless, [Real/Estimated] crisp mid-engine pitch sensitivity
     inline constexpr double StallRideHeightM = 0.017;        // m (17.0 mm), [Real/Estimated] nominal splitter stall center within [14, 22] mm
     inline constexpr double SideArea = 1.98;                 // m^2, [Real/Estimated] low compact carbon MonoCage II side profile
+    inline constexpr double YawDrag = 0.80;                  // dimensionless, [Real/Estimated] sleek teardrop canopy lowest yaw drag
+    inline constexpr double YawDownforceLoss = 0.16;         // dimensionless, [Real/Estimated] compact underfloor best yaw retention
+    inline constexpr double SideForceCoeff = 1.48;           // dimensionless, [Real/Estimated] low-profile carbon tub side-force slope
+    inline constexpr double YawFrontBalanceShiftPerRad = -0.038; // 1/rad, [Real/Tuned] -0.66% @ 10 deg mid-engine stabilizing CoP shift
 }
 
 // [Real/Estimated] Physics 1.3 Pillar 1: Circuit-specific FIA GT3 aero trim & coupled brake duct constants.
@@ -163,6 +183,28 @@ inline constexpr double BrakeDuctDefaultOpeningSentinel = -1.0; // dimensionless
 inline constexpr double MinGt3FrontAeroBalance = 0.25;          // dimensionless, safety floor on trimmed front aero share [Tuned]
 inline constexpr double MaxGt3FrontAeroBalance = 0.65;          // dimensionless, safety ceiling on trimmed front aero share [Tuned]
 inline constexpr double MinTrimmedCdA = 0.20;                   // m^2, safety floor on trimmed drag area [Tuned]
+
+// [Real] Physics 1.4 Pillar 1B: International Standard Atmosphere (ISA) barometric air-density
+// constants & ambient wind-vector safety bounds (defaults remain 1.225 kg/m^3, wind = 0 for 0-ULP parity).
+namespace AtmosphereConstants
+{
+    inline constexpr double SeaLevelPressurePa = 101325.0;       // Pa, ISA standard sea-level atmospheric pressure [Real]
+    inline constexpr double SeaLevelTempK = 288.15;              // K (15.0 C), ISA standard sea-level temperature [Real]
+    inline constexpr double SeaLevelTempC = 15.0;                // C, ISA standard sea-level temperature [Real]
+    inline constexpr double KelvinOffsetC = 273.15;              // K, Celsius-to-Kelvin offset [Real]
+    inline constexpr double TroposphereLapseKPerM = 0.0065;      // K/m, ISA tropospheric temperature lapse rate [Real]
+    inline constexpr double BarometricExponent = 5.25588;        // dimensionless, g0 * M / (R* * L) ISA barometric exponent [Real]
+    inline constexpr double DryAirGasConstantJPerKgK = 287.058;  // J/(kg*K), specific gas constant for dry air [Real]
+    inline constexpr double MinAltitudeM = -500.0;               // m, minimum clamped circuit elevation [Tuned]
+    inline constexpr double MaxAltitudeM = 5000.0;               // m, maximum clamped circuit elevation [Tuned]
+    inline constexpr double MinAmbientTempC = -40.0;             // C, lower ambient temperature clamp [Tuned]
+    inline constexpr double MaxAmbientTempC = 65.0;              // C, upper ambient temperature clamp [Tuned]
+    inline constexpr double MinAirDensityKgM3 = 0.60;            // kg/m^3, lower physical air density safety clamp [Tuned]
+    inline constexpr double MaxAirDensityKgM3 = 1.60;            // kg/m^3, upper physical air density safety clamp [Tuned]
+    inline constexpr double MaxWindSpeedMps = 45.0;              // m/s (162 km/h), maximum ambient wind vector clamp [Tuned]
+    inline constexpr double YawBalanceShiftMax = 0.08;           // dimensionless, safety cap on yaw-induced CoP front-balance shift [Tuned]
+    inline constexpr double RelativeAirflowMinLongMps = 1.0;     // m/s, denominator floor for aerodynamic sideslip atan2 [Tuned]
+}
 
 // Named SI default constants for FAeroMap, FAeroState, and FAeroOutput (zero inline magic floats).
 namespace Defaults
@@ -272,6 +314,10 @@ struct FAeroMap
     double RollTotalLoss = 0.;
     double YawDrag = 0.;
     double YawDownforceLoss = 0.;
+    // Physics 1.4 Pillar 1B: Per-car yaw-induced front aero balance migration (1/rad,
+    // applied as YawFrontBalanceShiftPerRad * |YawRad|; negative shifts CoP rearward for
+    // natural high-speed yaw stability; 0.0 on SU7 EV / Production / GTRoadCar -> 0-ULP).
+    double YawFrontBalanceShiftPerRad = 0.;
     double SideArea = 0.;
     double SideForceCoeff = 0.;
     double SideForceMaxCoeff = Defaults::SideForceMaxCoeff;
@@ -331,7 +377,48 @@ struct FAeroState
     double YawRateRadS = 0.; // chassis yaw rate (+ = turning right, rad/s)
     double DraftFactor = 0.; // 0 free air .. 1 full tow
     double CoolantTempC = Defaults::StateCoolantTempC;
+    // Physics 1.4 Pillar 1B: Optional air-density override (kg/m^3); <= 0 uses Map.AirDensity (0-ULP).
+    double AirDensityOverrideKgM3 = 0.;
 };
+
+// Physics 1.4 Pillar 1B: Atmospheric air-density & ambient world-frame wind vector environment.
+// Sea-level ISA standard (AirDensityKgM3 = 1.225, WindWorldMps = 0) yields 0-ULP default parity.
+struct FAeroEnvironment
+{
+    double AirDensityKgM3 = FSpec::AirDensity;  // kg/m^3, ambient air density (1.225 at ISA sea level 15 C)
+    FVector WindWorldMps = FVector::ZeroVector; // m/s, world-frame ambient wind velocity (air blowing toward +WindWorldMps)
+    double AltitudeM = 0.;                      // m, circuit elevation metadata
+    double AmbientTempC = AtmosphereConstants::SeaLevelTempC; // C, ambient air temperature metadata
+
+    bool IsStandardStillAir() const
+    {
+        return AirDensityKgM3 == FSpec::AirDensity
+            && WindWorldMps.X == 0. && WindWorldMps.Y == 0. && WindWorldMps.Z == 0.;
+    }
+
+    static FAeroEnvironment SeaLevelStandard() { return FAeroEnvironment{}; }
+    static FAeroEnvironment FromAltitudeAndTemp(double InAltitudeM, double InAmbientTempC,
+        const FVector& InWindWorldMps = FVector::ZeroVector);
+};
+
+// Result of synthesizing vehicle world velocity against an ambient world wind vector.
+struct FRelativeAirflow
+{
+    double AirSpeedMps = 0.;             // m/s, |BodyVel - WindWorld|
+    double YawRad = 0.;                  // rad, aerodynamic sideslip angle (+Y rightward)
+    double LongitudinalAirSpeedMps = 0.; // m/s, body +X component of relative air velocity
+    double LateralAirSpeedMps = 0.;      // m/s, body +Y component of relative air velocity
+};
+
+// Exact ISA barometric dry-air density rho(AltitudeM, AmbientTempC) in kg/m^3.
+// Sea-level 0 m / 15 C returns 1.2250 kg/m^3; Spa 430 m / 16 C ~ 1.1598 kg/m^3; Monza 180 m / 26 C ~ 1.1550 kg/m^3.
+double ComputeIsaAirDensityKgM3(double AltitudeM, double AmbientTempC);
+
+// Computes vehicle airspeed and aerodynamic sideslip angle relative to an ambient wind vector.
+// When WindWorldMps is zero, recovers body-frame speed and sideslip identically.
+FRelativeAirflow ComputeRelativeAirflow(const FVector& BodyVelWorldMps,
+    const FVector& ForwardAxis, const FVector& RightAxis,
+    const FVector& WindWorldMps);
 
 struct FAeroOutput
 {
@@ -368,6 +455,15 @@ struct FAeroOutput
 // Deterministic evaluation. Non-finite inputs are treated as zero speed or
 // reference attitude; output is always finite. Speed 0 yields zero forces.
 FAeroOutput Evaluate(const FAeroState& State, const FAeroMap& Map);
+
+// Deterministic evaluation with explicit atmospheric environment (air density + optional
+// world-frame wind relative to vehicle heading). Standard still air is 0-ULP identical.
+FAeroOutput EvaluateWithEnvironment(const FAeroState& State, const FAeroMap& Map,
+    const FAeroEnvironment& Env,
+    const FVector& BodyVelWorldMps = FVector::ZeroVector,
+    const FVector& ForwardAxis = FVector::ForwardVector,
+    const FVector& RightAxis = FVector::RightVector,
+    bool bApplyWindFromBodyVel = false);
 
 // Ground-effect downforce factor for one end of the car. Uses the lookup
 // table when enabled and populated (linear clamped interpolation), otherwise

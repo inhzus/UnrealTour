@@ -246,6 +246,8 @@ namespace TourBrakeController
         inline constexpr double MaxEbdPressureTrimScale = 1.5;           // dimensionless, upper clamp on EBD pressure trim telemetry [Tuned]
         inline constexpr double MinCoolingScale = 0.2;                   // dimensionless, lower clamp on per-wheel cooling scale [Tuned]
         inline constexpr double MaxCoolingScale = 1.5;                   // dimensionless, upper clamp on per-wheel cooling scale [Tuned]
+        inline constexpr double MinWheelInertiaScale = 0.5;              // dimensionless, lower clamp on per-wheel ABS decel inertia scale [Tuned]
+        inline constexpr double MaxWheelInertiaScale = 3.0;              // dimensionless, upper clamp on per-wheel ABS decel inertia scale [Tuned]
         inline constexpr double MinCombinedFade = 0.01;                  // dimensionless, lower clamp on combined brake fade [Tuned]
         inline constexpr double AbsIntensityMinDenom = 0.15;             // dimensionless, safe denominator floor for ABS intensity telemetry [Tuned]
         inline constexpr double AbsDumpMinIntensity = 0.5;               // dimensionless, minimum HUD/audio ABS intensity during Dump state [Tuned]
@@ -501,6 +503,10 @@ namespace TourBrakeController
         double LateralUtilization[4] = {};
         double SurfaceMuScale[4] = {1.0, 1.0, 1.0, 1.0};
         double CoolingScale[4] = {1.0, 1.0, 1.0, 1.0};
+        // Physics 1.4 Pillar 1A: Effective wheel/driveline inertia ratio (I_eff / I_ref) so Bosch M5
+        // excess wheel-deceleration dump triggers at consistent over-torque across staggered GT3 axles
+        // (1.0 default => 0-ULP invariant on SU7 EV and standalone controller unit tests).
+        double WheelInertiaScale[4] = {1.0, 1.0, 1.0, 1.0};
         double AvailableRegenTorqueNm[4] = {};
         double EscTorqueDeltaNm[4] = {};
         bool bAbsEnabled[4] = {true, true, true, true};

@@ -14,31 +14,60 @@
 // bounded at 30-240 Hz outer frames.
 namespace TourBrakeThermal
 {
+    // Named SI default constants for multi-node brake thermal structs (0-ULP bit-exact).
+    namespace Defaults
+    {
+        inline constexpr double SurfaceMassShare = .22;               // dimensionless, disc surface thermal node share [Estimated]
+        inline constexpr double DiscToAirBaseWPerK = 9.;              // W/K, standstill disc convective conductance [Estimated]
+        inline constexpr double DiscToAirSpeedWPerKPerMps = 1.35;     // W/(K*sqrt(m/s)), speed-driven cooling gain [Estimated]
+        inline constexpr double BulkToAirScale = .22;                 // dimensionless, bulk disc convective fraction [Estimated]
+        inline constexpr double PadToAirWPerK = 6.;                   // W/K, pad backing plate cooling conductance [Estimated]
+        inline constexpr double SurfaceToBulkWPerK = 2200.;           // W/K, disc surface-to-core conductance [Estimated]
+        inline constexpr double PadToBulkWPerK = 260.;                // W/K, pad-to-disc contact conductance [Estimated]
+        inline constexpr double PadToCaliperWPerK = 18.;              // W/K, pad-to-piston/caliper conductance [Estimated]
+        inline constexpr double CaliperToAirWPerK = 6.;               // W/K, caliper body convective conductance [Estimated]
+        inline constexpr double CaliperToFluidWPerK = 130.;           // W/K, caliper-to-fluid conductance [Estimated]
+        inline constexpr double FluidToAirWPerK = 2.;                 // W/K, fluid line/reservoir cooling conductance [Estimated]
+        inline constexpr double DiscHeatFraction = .92;               // dimensionless, friction power share entering rotor [Real/Estimated]
+        inline constexpr double PadHeatFraction = .08;                // dimensionless, friction power share entering pad [Real/Estimated]
+        inline constexpr double AmbientC = 35.;                       // C, reference ambient air temperature [Real]
+        inline constexpr double InitialC = 40.;                       // C, cold-start brake node temperature [Real]
+        inline constexpr double MinC = -20.;                          // C, lower numerical temperature clamp [Tuned]
+        inline constexpr double MaxC = 1450.;                         // C, upper numerical temperature clamp [Tuned]
+        inline constexpr double FluidWarnC = 200.;                    // C, fluid overheat warning threshold [Real/Estimated]
+        inline constexpr double FadeWarnFraction = .15;               // dimensionless, pad fade warning threshold [Tuned]
+        inline constexpr double PadFadeStartC = 460.;                 // C, pad fade onset temperature [Real/Estimated]
+        inline constexpr double PadFadeEndC = 660.;                   // C, pad full-fade temperature [Real/Estimated]
+        inline constexpr double PadMinFade = .36;                     // dimensionless, pad minimum friction factor [Estimated]
+        inline constexpr double DiscFadeStartC = 720.;                // C, rotor fade onset temperature [Real/Estimated]
+        inline constexpr double AmbientOverrideSentinelC = -1000.;    // C, sentinel value selecting Tuning.AmbientC [Tuned]
+    }
+
     struct FTuning
     {
-        double SurfaceMassShare = .22;
-        double DiscToAirBaseWPerK = 9.;
-        double DiscToAirSpeedWPerKPerMps = 1.35;
-        double BulkToAirScale = .22;
-        double PadToAirWPerK = 6.;
-        double SurfaceToBulkWPerK = 2200.;
-        double PadToBulkWPerK = 260.;
-        double PadToCaliperWPerK = 18.;
-        double CaliperToAirWPerK = 6.;
-        double CaliperToFluidWPerK = 130.;
-        double FluidToAirWPerK = 2.;
-        double DiscHeatFraction = .92;
-        double PadHeatFraction = .08;
-        double AmbientC = 35.;
-        double InitialC = 40.;
-        double MinC = -20.;
-        double MaxC = 1450.;
-        double FluidWarnC = 200.;
-        double FadeWarnFraction = .15;
-        double PadFadeStartC = 460.;
-        double PadFadeEndC = 660.;
-        double PadMinFade = .36;
-        double DiscFadeStartC = 720.;
+        double SurfaceMassShare = Defaults::SurfaceMassShare;
+        double DiscToAirBaseWPerK = Defaults::DiscToAirBaseWPerK;
+        double DiscToAirSpeedWPerKPerMps = Defaults::DiscToAirSpeedWPerKPerMps;
+        double BulkToAirScale = Defaults::BulkToAirScale;
+        double PadToAirWPerK = Defaults::PadToAirWPerK;
+        double SurfaceToBulkWPerK = Defaults::SurfaceToBulkWPerK;
+        double PadToBulkWPerK = Defaults::PadToBulkWPerK;
+        double PadToCaliperWPerK = Defaults::PadToCaliperWPerK;
+        double CaliperToAirWPerK = Defaults::CaliperToAirWPerK;
+        double CaliperToFluidWPerK = Defaults::CaliperToFluidWPerK;
+        double FluidToAirWPerK = Defaults::FluidToAirWPerK;
+        double DiscHeatFraction = Defaults::DiscHeatFraction;
+        double PadHeatFraction = Defaults::PadHeatFraction;
+        double AmbientC = Defaults::AmbientC;
+        double InitialC = Defaults::InitialC;
+        double MinC = Defaults::MinC;
+        double MaxC = Defaults::MaxC;
+        double FluidWarnC = Defaults::FluidWarnC;
+        double FadeWarnFraction = Defaults::FadeWarnFraction;
+        double PadFadeStartC = Defaults::PadFadeStartC;
+        double PadFadeEndC = Defaults::PadFadeEndC;
+        double PadMinFade = Defaults::PadMinFade;
+        double DiscFadeStartC = Defaults::DiscFadeStartC;
         double AirflowDuctFactor = 1.;
 
         static FTuning GT3Sprint();
@@ -47,18 +76,18 @@ namespace TourBrakeThermal
 
     struct FState
     {
-        double DiscSurfaceC = 40.;
-        double DiscBulkC = 40.;
-        double PadC = 40.;
-        double CaliperC = 40.;
-        double FluidC = 40.;
+        double DiscSurfaceC = Defaults::InitialC;
+        double DiscBulkC = Defaults::InitialC;
+        double PadC = Defaults::InitialC;
+        double CaliperC = Defaults::InitialC;
+        double FluidC = Defaults::InitialC;
         double LastFrictionPowerW = 0.;
         double LastCoolingPowerW = 0.;
         double LastRadiationPowerW = 0.;
-        double PeakSurfaceC = 40.;
-        double PeakBulkC = 40.;
-        double PeakPadC = 40.;
-        double PeakFluidC = 40.;
+        double PeakSurfaceC = Defaults::InitialC;
+        double PeakBulkC = Defaults::InitialC;
+        double PeakPadC = Defaults::InitialC;
+        double PeakFluidC = Defaults::InitialC;
         double AccumulatedHeatJ = 0.;
         double AccumulatedCoolingJ = 0.;
         double PadFade = 1.;
@@ -79,16 +108,16 @@ namespace TourBrakeThermal
         double Dt = 0.;
         // Wave 1B wheel-arch water spray convective cooling boost (+38% at 1.0) & ambient override.
         double WaterSprayFactor = 0.; // [0..1], 0 = dry bit-identical
-        double AmbientTempC = -1000.; // C, < -500 uses Tuning.AmbientC
+        double AmbientTempC = Defaults::AmbientOverrideSentinelC; // C, < -500 uses Tuning.AmbientC
     };
 
     struct FOutput
     {
-        double DiscSurfaceC = 40.;
-        double DiscBulkC = 40.;
-        double PadC = 40.;
-        double CaliperC = 40.;
-        double FluidC = 40.;
+        double DiscSurfaceC = Defaults::InitialC;
+        double DiscBulkC = Defaults::InitialC;
+        double PadC = Defaults::InitialC;
+        double CaliperC = Defaults::InitialC;
+        double FluidC = Defaults::InitialC;
         double PadFade = 1.;
         double DiscFade = 1.;
         double CombinedFade = 1.;

@@ -725,7 +725,11 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
             // Phase-lead slip predictor: anticipates imminent lockup from slip rate
             // without ever reading ground-truth TireCapacityN / CapTorque.
             const double PredSlip = Abs.FilteredSlip + Constants::AbsSlipRateLeadS * FMath::Max(0.0, SlipRatePerS);
-            const bool bExcessDecel = Abs.FilteredWheelDecelMps2 > Constants::AbsDumpWheelDecelMps2 &&
+            const double InertiaScale = FMath::Clamp(
+                FiniteOr(In.WheelInertiaScale[I], 1.0),
+                Constants::MinWheelInertiaScale, Constants::MaxWheelInertiaScale);
+            const double EffDumpWheelDecelMps2 = Constants::AbsDumpWheelDecelMps2 / InertiaScale;
+            const bool bExcessDecel = Abs.FilteredWheelDecelMps2 > EffDumpWheelDecelMps2 &&
                 (Abs.FilteredSlip > EffLowSlip || Measured > EffLowSlip) && SlipRatePerS > Constants::ExcessDecelMinSlipRatePerS;
             // Fast low-speed emergency dump bypass on raw Measured > EffHighSlip prevents
             // sudden low-inertia lockup as vehicle speed approaches zero.
@@ -748,7 +752,7 @@ FControllerOutput Step(FControllerState& State, const FControllerConfig& Config,
                 const double PeakSlip = FMath::Max3(Measured, PredSlip, Abs.FilteredSlip);
                 const double SlipExcess = FMath::Max(0.0, PeakSlip - TargetSlip);
                 const double DecelBoost = bExcessDecel
-                    ? FMath::Clamp((Abs.FilteredWheelDecelMps2 - Constants::AbsDumpWheelDecelMps2) / Constants::DecelBoostSpanMps2,
+                    ? FMath::Clamp((Abs.FilteredWheelDecelMps2 - EffDumpWheelDecelMps2) / Constants::DecelBoostSpanMps2,
                         0.0, Constants::DecelBoostMax)
                     : 0.0;
                 const double UrgencyFloor = bEmergencyHighSlip ? Constants::UrgencyFloorEmergency : Constants::UrgencyFloorNormal;

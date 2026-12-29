@@ -28,17 +28,17 @@ double AdvancePressure(double Current, double Target, double Dt, double AttackTa
 FBrakeSpec FBrakeSpec::ProductionCompat()
 {
     FBrakeSpec S;
-    S.MaxTorqueFrontNm = 4500.;
-    S.MaxTorqueRearNm = 2500.;
+    S.MaxTorqueFrontNm = Constants::MaxTorqueFrontNm;
+    S.MaxTorqueRearNm = Constants::MaxTorqueRearNm;
     // With MaxTorqueFront/Bias = total axle capacity, this bias yields exactly
     // 4,500 Nm front and 2,500 Nm rear per wheel at full pedal.
-    S.FrontBias = 4500. / 7000.;
+    S.FrontBias = Constants::MaxTorqueFrontNm / Constants::CompatTotalAxleTorqueNm;
     S.PedalExponent = 1.;
     S.PressureAttackTau = 0.;
     S.PressureReleaseTau = 0.;
     S.bEnableAbs = false;
-    S.FadeStartC = 1.e9;
-    S.FadeEndC = 2.e9;
+    S.FadeStartC = Constants::CompatNoFadeStartC;
+    S.FadeEndC = Constants::CompatNoFadeEndC;
     S.MinFade = 1.;
     S.HandbrakeTorqueRearNm = 0.;
     S.MaxEscDeltaNm = 0.;
@@ -50,7 +50,7 @@ double PedalTorqueCurve(double Pedal, const FBrakeSpec& Spec)
     const double P = Clamp01(FiniteOr(Pedal, 0.));
     if (P <= 0.) return 0.;
     if (P >= 1.) return 1.;
-    const double Exp = FMath::Clamp(Spec.PedalExponent, .2, 3.);
+    const double Exp = FMath::Clamp(Spec.PedalExponent, Constants::MinPedalExp, Constants::MaxPedalExp);
     return FMath::Clamp(FMath::Pow(P, Exp), 0., 1.);
 }
 
@@ -58,7 +58,7 @@ double FadeFactor(double DiscTempC, const FBrakeSpec& Spec)
 {
     if (!FMath::IsFinite(DiscTempC)) return 1.;
     const double Start = Spec.FadeStartC;
-    const double End = FMath::Max(Spec.FadeEndC, Start + 1.e-6);
+    const double End = FMath::Max(Spec.FadeEndC, Start + Constants::MinFadeSpanC);
     if (DiscTempC <= Start) return 1.;
     if (DiscTempC >= End) return FMath::Clamp(Spec.MinFade, 0., 1.);
     const double T = (DiscTempC - Start) / (End - Start);
@@ -75,7 +75,7 @@ double RegenSpeedFactor(double SpeedMps, const FBrakeSpec& Spec)
 {
     const double Speed = FiniteOr(SpeedMps, 0.);
     if (!(Speed > 0.)) return 0.;
-    const double End = FMath::Max(Spec.RegenMinSpeedMps, .01);
+    const double End = FMath::Max(Spec.RegenMinSpeedMps, Constants::MinRegenEndMps);
     return FMath::Clamp(FMath::SmoothStep(0., End, Speed), 0., 1.);
 }
 
@@ -106,7 +106,8 @@ FBrakeOutput Step(FBrakeState& State, const FBrakeSpec& Spec, const FBrakeInput&
     if (!State.bInitialized) ResetState(State, Spec);
 
     const double Radius = FMath::Clamp(
-        (In.RadiusM > 0. ? In.RadiusM : Spec.RadiusM) > 0. ? (In.RadiusM > 0. ? In.RadiusM : Spec.RadiusM) : .350, .05, 2.);
+        (In.RadiusM > 0. ? In.RadiusM : Spec.RadiusM) > 0. ? (In.RadiusM > 0. ? In.RadiusM : Spec.RadiusM) : Constants::DefaultRadiusM,
+        Constants::MinRadiusM, Constants::MaxRadiusM);
     const double Pedal = Clamp01(FiniteOr(In.Pedal, 0.));
     const double Handbrake = Clamp01(FiniteOr(In.Handbrake, 0.));
     const double Speed = FiniteOr(In.SpeedMps, 0.);
@@ -115,8 +116,8 @@ FBrakeOutput Step(FBrakeState& State, const FBrakeSpec& Spec, const FBrakeInput&
     const double PedalEff = PedalTorqueCurve(Pedal, Spec);
     const double FrontMax = FMath::Max(0., Spec.MaxTorqueFrontNm);
     const double RearMax = FMath::Max(0., Spec.MaxTorqueRearNm);
-    const double Bias = FMath::Clamp(Spec.FrontBias, .01, .99);
-    const double RearRatio = FrontMax * (1. - Bias) / FMath::Max(Bias * RearMax, 1.e-6);
+    const double Bias = FMath::Clamp(Spec.FrontBias, Constants::MinFrontBias, Constants::MaxFrontBias);
+    const double RearRatio = FrontMax * (1. - Bias) / FMath::Max(Bias * RearMax, Constants::SmallDenomEps);
     const double TargetFront = PedalEff;
     const double TargetRear = Clamp01(PedalEff * RearRatio);
 
@@ -151,19 +152,19 @@ FBrakeOutput Step(FBrakeState& State, const FBrakeSpec& Spec, const FBrakeInput&
         // ABS: feed-forward tire capacity plus proportional slip feedback when
         // capacity is available; otherwise exponential release / linear apply.
         const double SlipBrake = FMath::Clamp(-FiniteOr(In.WheelSlipRatio[I], 0.), 0., 2.);
-        const bool bAbsWanted = Spec.bEnableAbs && In.bAbsEnabled[I] && Pedal > 1.e-4 && Speed > Spec.AbsMinSpeedMps;
+        const bool bAbsWanted = Spec.bEnableAbs && In.bAbsEnabled[I] && Pedal > Constants::ActiveGateEps && Speed > Spec.AbsMinSpeedMps;
         bool bActive = false;
         if (bAbsWanted)
         {
             const double OldScale = FMath::Clamp(FiniteOr(State.AbsScale[I], 1.), Spec.AbsMinScale, 1.);
             const double CapN = FMath::Max(0., FiniteOr(In.TireLongitudinalCapacityN[I], 0.));
             double NewScale = OldScale;
-            if (CapN > 0. && BaseTorque[I] > 1.e-4)
+            if (CapN > 0. && BaseTorque[I] > Constants::ActiveGateEps)
             {
                 const double FeedForwardTorque = FMath::Max(0., Spec.AbsFeedForwardFraction) * CapN * Radius;
                 const double FfScale = FMath::Clamp(FeedForwardTorque / BaseTorque[I], Spec.AbsMinScale, 1.);
                 const double Error = SlipBrake - Spec.AbsTargetSlip;
-                const double Feedback = FMath::Clamp(1. - Spec.AbsFeedbackGain * Error, .2, 1.5);
+                const double Feedback = FMath::Clamp(1. - Spec.AbsFeedbackGain * Error, Constants::AbsFeedbackMin, Constants::AbsFeedbackMax);
                 NewScale = FMath::Clamp(FfScale * Feedback, Spec.AbsMinScale, 1.);
             }
             else
@@ -174,7 +175,7 @@ FBrakeOutput Step(FBrakeState& State, const FBrakeSpec& Spec, const FBrakeInput&
                     NewScale = FMath::Min(1., OldScale + FMath::Max(0., Spec.AbsApplyRatePerSec) * Dt);
             }
             const double Delta = NewScale - OldScale;
-            const double Dir = Delta < -1.e-4 ? -1. : (Delta > 1.e-4 ? 1. : 0.);
+            const double Dir = Delta < -Constants::ActiveGateEps ? -1. : (Delta > Constants::ActiveGateEps ? 1. : 0.);
             if (Dir != 0.)
             {
                 if (State.AbsDirection[I] != 0. && Dir != State.AbsDirection[I])
@@ -182,7 +183,7 @@ FBrakeOutput Step(FBrakeState& State, const FBrakeSpec& Spec, const FBrakeInput&
                 State.AbsDirection[I] = Dir;
             }
             State.AbsScale[I] = NewScale;
-            bActive = (SlipBrake > Spec.AbsSlipLow) || (NewScale < .999);
+            bActive = (SlipBrake > Spec.AbsSlipLow) || (NewScale < Constants::AbsActiveScaleCeil);
         }
         else
         {
@@ -237,11 +238,11 @@ FBrakeOutput Step(FBrakeState& State, const FBrakeSpec& Spec, const FBrakeInput&
         Out.BrakePowerW[I] = PowerW;
 
         // Exact exponential disc thermal update with speed-dependent cooling.
-        const double Cap = FMath::Max(Spec.DiscHeatCapacityJPerK, 100.);
+        const double Cap = FMath::Max(Spec.DiscHeatCapacityJPerK, Constants::MinDiscHeatCapJPerK);
         const double Cool = CoolingWPerK(Speed, Spec);
         const double Heat = PowerW * FMath::Max(0., Spec.DiscHeatFraction);
         double Temp = State.DiscTempC[I];
-        if (Cool > 1.e-6)
+        if (Cool > Constants::SmallDenomEps)
         {
             const double Equilibrium = Spec.AmbientC + Heat / Cool;
             Temp = Equilibrium + (Temp - Equilibrium) * FMath::Exp(-Cool * Dt / Cap);

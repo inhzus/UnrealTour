@@ -16,52 +16,105 @@
 //   * per-wheel brake telemetry outputs.
 namespace TourBrakes
 {
+// Named SI constants for Braking System v2 (0-ULP bit-exact with calibrated production specs).
+namespace Constants
+{
+    inline constexpr double MaxTorqueFrontNm = 4500.;          // N*m, full-pedal front wheel torque [Real/Tuned]
+    inline constexpr double MaxTorqueRearNm = 2500.;           // N*m, full-pedal rear wheel torque [Real/Tuned]
+    inline constexpr double CompatTotalAxleTorqueNm = 7000.;   // N*m, front + rear compat axle reference [Real]
+    inline constexpr double DefaultFrontBias = .62;            // dimensionless, v2 nominal front brake share [Estimated]
+    inline constexpr double DefaultPedalExponent = .90;        // dimensionless, pad-bite pedal exponent [Tuned]
+    inline constexpr double DefaultPressureReleaseTauS = .08;  // s, hydraulic brake release lag [Tuned]
+    inline constexpr double AmbientC = 35.;                    // C, ambient brake cooling temperature [Real]
+    inline constexpr double InitialDiscC = 40.;                // C, cold-start disc temperature [Real]
+    inline constexpr double DiscHeatCapacityJPerK = 3600.;     // J/K, default v2 rotor thermal capacity [Estimated]
+    inline constexpr double DiscHeatFraction = .92;            // dimensionless, friction power fraction entering disc [Real/Estimated]
+    inline constexpr double CoolBaseWPerK = 32.;               // W/K, standstill convective cooling conductance [Estimated]
+    inline constexpr double CoolSpeedWPerKPerMps = 1.1;        // W/(K*m/s), speed-driven cooling conductance slope [Estimated]
+    inline constexpr double FadeStartC = 360.;                 // C, v2 disc fade onset temperature [Estimated]
+    inline constexpr double FadeEndC = 560.;                   // C, v2 disc full-fade temperature [Estimated]
+    inline constexpr double MinFade = .45;                     // dimensionless, minimum faded torque retention [Estimated]
+    inline constexpr double MinDiscC = -20.;                   // C, lower disc temperature safety clamp [Tuned]
+    inline constexpr double MaxDiscC = 1400.;                  // C, upper disc temperature safety clamp [Tuned]
+    inline constexpr double CompatNoFadeStartC = 1.e9;         // C, compat disabled fade start sentinel [Tuned]
+    inline constexpr double CompatNoFadeEndC = 2.e9;           // C, compat disabled fade end sentinel [Tuned]
+    inline constexpr double AbsTargetSlip = .105;              // dimensionless, v2 ABS target slip [Estimated]
+    inline constexpr double AbsSlipLow = .075;                 // dimensionless, v2 ABS low hysteresis slip [Estimated]
+    inline constexpr double AbsSlipHigh = .15;                 // dimensionless, v2 ABS high dump slip [Estimated]
+    inline constexpr double AbsFeedForwardFraction = .98;      // dimensionless, v2 ABS capacity feed-forward fraction [Estimated]
+    inline constexpr double AbsFeedbackGain = 10.;             // dimensionless, v2 ABS slip error feedback gain [Estimated]
+    inline constexpr double AbsApplyRatePerSec = 2.0;          // s^-1, fallback ABS pressure rebuild rate [Estimated]
+    inline constexpr double AbsReleaseRatePerSec = 120.;       // s^-1, fallback ABS exponential dump rate [Estimated]
+    inline constexpr double AbsMinScale = .02;                 // dimensionless, minimum ABS pressure scale [Tuned]
+    inline constexpr double AbsMinSpeedMps = 2.5;              // m/s, low-speed ABS cutout speed [Real/Tuned]
+    inline constexpr double HandbrakeTorqueRearNm = 5000.;     // N*m, rear handbrake lock torque per wheel [Estimated]
+    inline constexpr double MaxEscDeltaNm = 2000.;             // N*m, per-wheel ESC brake delta clamp [Estimated]
+    inline constexpr double RegenMinSpeedMps = 1.4;            // m/s, low-speed regen fade speed [Real]
+    inline constexpr double DefaultRadiusM = .350;             // m, effective wheel rolling radius [Real]
+
+    // Runtime clamps & numerical guards
+    inline constexpr double MinPedalExp = .2;                  // dimensionless, pedal exponent lower clamp [Tuned]
+    inline constexpr double MaxPedalExp = 3.;                  // dimensionless, pedal exponent upper clamp [Tuned]
+    inline constexpr double MinFadeSpanC = 1.e-6;              // C, fade temperature span guard [Tuned]
+    inline constexpr double MinRegenEndMps = .01;              // m/s, regen smoothstep span floor [Tuned]
+    inline constexpr double MinRadiusM = .05;                  // m, wheel radius lower clamp [Tuned]
+    inline constexpr double MaxRadiusM = 2.;                   // m, wheel radius upper clamp [Tuned]
+    inline constexpr double MinFrontBias = .01;                // dimensionless, front bias lower clamp [Tuned]
+    inline constexpr double MaxFrontBias = .99;                // dimensionless, front bias upper clamp [Tuned]
+    inline constexpr double SmallDenomEps = 1.e-6;             // dimensionless, general division guard [Tuned]
+    inline constexpr double ActiveGateEps = 1.e-4;             // dimensionless, pedal/torque/direction threshold [Tuned]
+    inline constexpr double AbsFeedbackMin = .2;               // dimensionless, ABS proportional feedback floor [Tuned]
+    inline constexpr double AbsFeedbackMax = 1.5;              // dimensionless, ABS proportional feedback ceiling [Tuned]
+    inline constexpr double AbsActiveScaleCeil = .999;         // dimensionless, scale threshold flagging ABS active [Tuned]
+    inline constexpr double MinDiscHeatCapJPerK = 100.;        // J/K, minimum rotor heat capacity guard [Tuned]
+}
+
 struct FBrakeSpec
 {
     // --- Torque distribution ---
-    double MaxTorqueFrontNm = 4500.; // per front wheel at full pedal
-    double MaxTorqueRearNm = 2500.;  // per rear wheel at full pedal
-    double FrontBias = .62;          // front axle share before rear cap saturates
+    double MaxTorqueFrontNm = Constants::MaxTorqueFrontNm; // per front wheel at full pedal
+    double MaxTorqueRearNm = Constants::MaxTorqueRearNm;   // per rear wheel at full pedal
+    double FrontBias = Constants::DefaultFrontBias;        // front axle share before rear cap saturates
     // Pad bite: 1 = linear production pedal, <1 gives a stronger initial bite.
-    double PedalExponent = .90;
-    double PressureAttackTau = 0.;   // s, 0 = instant apply (preserves stop envelope)
-    double PressureReleaseTau = .08; // s, production plan release lag
+    double PedalExponent = Constants::DefaultPedalExponent;
+    double PressureAttackTau = 0.;                         // s, 0 = instant apply (preserves stop envelope)
+    double PressureReleaseTau = Constants::DefaultPressureReleaseTauS; // s, production plan release lag
 
     // --- Disc thermal state / fade ---
-    double AmbientC = 35.;
-    double InitialDiscC = 40.;
-    double DiscHeatCapacityJPerK = 3600.;
-    double DiscHeatFraction = .92;
-    double CoolBaseWPerK = 32.;
-    double CoolSpeedWPerKPerMps = 1.1;
+    double AmbientC = Constants::AmbientC;
+    double InitialDiscC = Constants::InitialDiscC;
+    double DiscHeatCapacityJPerK = Constants::DiscHeatCapacityJPerK;
+    double DiscHeatFraction = Constants::DiscHeatFraction;
+    double CoolBaseWPerK = Constants::CoolBaseWPerK;
+    double CoolSpeedWPerKPerMps = Constants::CoolSpeedWPerKPerMps;
     // Calibrated so a single 200-0 stop stays fade-free while ten repeated
     // 100-0 stops measurably lengthen the last stop.
-    double FadeStartC = 360.;
-    double FadeEndC = 560.;
-    double MinFade = .45;
-    double MinDiscC = -20.;
-    double MaxDiscC = 1400.;
+    double FadeStartC = Constants::FadeStartC;
+    double FadeEndC = Constants::FadeEndC;
+    double MinFade = Constants::MinFade;
+    double MinDiscC = Constants::MinDiscC;
+    double MaxDiscC = Constants::MaxDiscC;
 
     // --- ABS ---
     bool bEnableAbs = true;
-    double AbsTargetSlip = .105;
-    double AbsSlipLow = .075;
-    double AbsSlipHigh = .15;
-    double AbsFeedForwardFraction = .98;
-    double AbsFeedbackGain = 10.;
-    double AbsApplyRatePerSec = 2.0;      // fallback controller when no tire capacity
-    double AbsReleaseRatePerSec = 120.;   // fallback controller (exponential)
-    double AbsMinScale = .02;
-    double AbsMinSpeedMps = 2.5;
+    double AbsTargetSlip = Constants::AbsTargetSlip;
+    double AbsSlipLow = Constants::AbsSlipLow;
+    double AbsSlipHigh = Constants::AbsSlipHigh;
+    double AbsFeedForwardFraction = Constants::AbsFeedForwardFraction;
+    double AbsFeedbackGain = Constants::AbsFeedbackGain;
+    double AbsApplyRatePerSec = Constants::AbsApplyRatePerSec;      // fallback controller when no tire capacity
+    double AbsReleaseRatePerSec = Constants::AbsReleaseRatePerSec;  // fallback controller (exponential)
+    double AbsMinScale = Constants::AbsMinScale;
+    double AbsMinSpeedMps = Constants::AbsMinSpeedMps;
 
     // --- Handbrake / ESC ---
-    double HandbrakeTorqueRearNm = 5000.; // per rear wheel
-    double MaxEscDeltaNm = 2000.;
+    double HandbrakeTorqueRearNm = Constants::HandbrakeTorqueRearNm; // per rear wheel
+    double MaxEscDeltaNm = Constants::MaxEscDeltaNm;
 
     // --- Regen blending (compatible with TourUltra's 0..1.4 m/s smoothstep and
     // PeakRegenW / PeakRegenG limits supplied by the caller) ---
-    double RegenMinSpeedMps = 1.4;
-    double RadiusM = .350;
+    double RegenMinSpeedMps = Constants::RegenMinSpeedMps;
+    double RadiusM = Constants::DefaultRadiusM;
 
     // Exact production torque caps and linear pedal, no lag/fade/ABS/ESC.
     static FBrakeSpec ProductionCompat();
@@ -73,7 +126,7 @@ struct FBrakeState
     // lag. PressureFront multiplies MaxTorqueFrontNm per wheel; PressureRear
     // multiplies MaxTorqueRearNm per wheel.
     double PressureFront = 0., PressureRear = 0.;
-    double DiscTempC[4] = {40., 40., 40., 40.};
+    double DiscTempC[4] = {Constants::InitialDiscC, Constants::InitialDiscC, Constants::InitialDiscC, Constants::InitialDiscC};
     double Fade[4] = {1., 1., 1., 1.};
     double AbsScale[4] = {1., 1., 1., 1.};
     bool bAbsActive[4] = {false, false, false, false};
@@ -103,7 +156,7 @@ struct FBrakeInput
     double AvailableRegenTorqueNm[4] = {};
     // ESC individual-wheel brake delta request (Nm), bounded by MaxEscDeltaNm.
     double EscTorqueDeltaNm[4] = {};
-    double RadiusM = .350; // <= 0 uses FBrakeSpec::RadiusM
+    double RadiusM = Constants::DefaultRadiusM; // <= 0 uses FBrakeSpec::RadiusM
 };
 
 struct FBrakeOutput
@@ -118,7 +171,7 @@ struct FBrakeOutput
     double RegenTorqueNm[4] = {};
     double EscTorqueNm[4] = {};
     double AbsScale[4] = {1., 1., 1., 1.};
-    double DiscTempC[4] = {40., 40., 40., 40.};
+    double DiscTempC[4] = {Constants::InitialDiscC, Constants::InitialDiscC, Constants::InitialDiscC, Constants::InitialDiscC};
     double Fade[4] = {1., 1., 1., 1.};
     double PressureFront = 0., PressureRear = 0.;
     bool bAbsActive[4] = {false, false, false, false};

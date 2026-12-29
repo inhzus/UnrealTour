@@ -21,7 +21,7 @@ FSetupProfile FSetupProfile::GT3Race()
     P.Regen = TourBrakeDrivetrain::FRegenSpec::Production();
     P.Controller = TourBrakeController::FControllerConfig::GT3Race();
     P.Launch = TourBrakeGrip::FLaunchEnvelopeSpec::Default();
-    P.InitialTempC = 40.;
+    P.InitialTempC = Constants::InitialBrakeTempC;
     P.GripScale = 1.;
     return P;
 }
@@ -31,15 +31,15 @@ FSetupProfile FSetupProfile::Wet()
     FSetupProfile P = GT3Race();
     P.Preset = ESetupPreset::Wet;
     P.Compound = TourBrakeGrip::FCompoundSpec::WetIntermediate();
-    P.Aero.BrakeDeltaClA = .35;
-    P.Aero.BrakeDeltaCdA = .06;
+    P.Aero.BrakeDeltaClA = Constants::WetAeroBrakeDeltaClA;
+    P.Aero.BrakeDeltaCdA = Constants::WetAeroBrakeDeltaCdA;
     P.Wetness = 1.;
     P.Surface = int32(TourBrakeSurface::EBrakeSurface::WetAsphalt);
     P.Controller.bWetMode = true;
-    P.Controller.Abs.TargetSlip = .11;
-    P.Controller.Abs.LowSlip = .095;
-    P.Controller.Abs.HighSlip = .15;
-    P.Controller.Pedal.AssistPressThreshold = .65;
+    P.Controller.Abs.TargetSlip = Constants::WetAbsTargetSlip;
+    P.Controller.Abs.LowSlip = Constants::WetAbsLowSlip;
+    P.Controller.Abs.HighSlip = Constants::WetAbsHighSlip;
+    P.Controller.Pedal.AssistPressThreshold = Constants::WetAssistPressThreshold;
     P.Controller.Pedal.bBrakeAssist = true;
     return P;
 }
@@ -49,7 +49,7 @@ FSetupProfile FSetupProfile::ForMode(EBrakeMode Mode, double GripScale)
     // GT3 track setup is the sole production vehicle package; Wet overlays
     // wet-track weather conditions on the GT3 package.
     FSetupProfile P = (Mode == EBrakeMode::Wet) ? Wet() : GT3Race();
-    P.GripScale = FMath::Clamp(FiniteOr(GripScale, 1.), .5, 1.2);
+    P.GripScale = FMath::Clamp(FiniteOr(GripScale, 1.), Constants::MinGripScale, Constants::MaxGripScale);
     return P;
 }
 
@@ -104,7 +104,7 @@ void UpdateHud(FHudState& Hud, const TourBrakeController::FControllerOutput& Out
     Hud.PressureFrontBar = .5 * (WF.PressureBar + Out.Wheel[1].PressureBar);
     Hud.PressureRearBar = .5 * (WR.PressureBar + Out.Wheel[3].PressureBar);
     Hud.EffectivePedal = Out.EffectivePedal;
-    Hud.AbsDuty = .25 * (WF.AbsDuty + Out.Wheel[1].AbsDuty + WR.AbsDuty + Out.Wheel[3].AbsDuty);
+    Hud.AbsDuty = Constants::QuarterWheelAvg * (WF.AbsDuty + Out.Wheel[1].AbsDuty + WR.AbsDuty + Out.Wheel[3].AbsDuty);
     Hud.AbsCycles = double(FMath::Max(FMath::Max(WF.AbsCycles, Out.Wheel[1].AbsCycles),
         FMath::Max(WR.AbsCycles, Out.Wheel[3].AbsCycles)));
     Hud.EbdFrontShare = Out.EbdFrontShare;
@@ -118,8 +118,9 @@ void UpdateHud(FHudState& Hud, const TourBrakeController::FControllerOutput& Out
     Hud.bDiscGlow = WF.bDiscGlow || Out.Wheel[1].bDiscGlow || WR.bDiscGlow || Out.Wheel[3].bDiscGlow;
     Hud.WarningLevel = (Hud.bFluidWarning || WF.bPadFadeWarning || WR.bPadFadeWarning) ? 2 :
         (Hud.bDiscGlow ? 1 : 0);
-    Hud.StopDistanceTo100M = Hud.SpeedMps > 100. / 3.6
-        ? TourBrakePlanner::StopDistanceM(Env, Hud.SpeedMps, 100. / 3.6) : 0.;
+    const double RefSpeedMps = Constants::HudStopRefKph / Constants::KphPerMps;
+    Hud.StopDistanceTo100M = Hud.SpeedMps > RefSpeedMps
+        ? TourBrakePlanner::StopDistanceM(Env, Hud.SpeedMps, RefSpeedMps) : 0.;
     Hud.StopDistanceToZeroM = TourBrakePlanner::StopDistanceM(Env, Hud.SpeedMps, 0.);
 }
 
@@ -132,20 +133,20 @@ void UpdateAudioCues(FAudioCueState& Cue, const FHudState& Hud,
     const double Slip = FMath::Max(0., FMath::Max(FMath::Max(Out.Wheel[0].EstimatedSlip, Out.Wheel[1].EstimatedSlip),
         FMath::Max(Out.Wheel[2].EstimatedSlip, Out.Wheel[3].EstimatedSlip)));
     // Light cold-brake squeal fades as the pads warm into their window.
-    const double Cold = FMath::Clamp((120. - Hud.PadFrontC) / 120., 0., 1.);
-    Cue.SquealLevel = FMath::Clamp(Cold * Braking * FMath::Clamp(1. - V / 30., 0., 1.) * .6, 0., 1.);
-    Cue.GrindLevel = FMath::Clamp((1. - Hud.DiscFadeMin) * 1.8 + (Hud.bDiscGlow ? .2 : 0.) +
-        FMath::Clamp((Slip - .30) * 2., 0., .5), 0., 1.);
+    const double Cold = FMath::Clamp((Constants::SquealColdCeilingC - Hud.PadFrontC) / Constants::SquealColdCeilingC, 0., 1.);
+    Cue.SquealLevel = FMath::Clamp(Cold * Braking * FMath::Clamp(1. - V / Constants::SquealSpeedCeilingMps, 0., 1.) * Constants::SquealMaxGain, 0., 1.);
+    Cue.GrindLevel = FMath::Clamp((1. - Hud.DiscFadeMin) * Constants::GrindFadeGain + (Hud.bDiscGlow ? Constants::GrindGlowBonus : 0.) +
+        FMath::Clamp((Slip - Constants::GrindSlipOnset) * 2., 0., Constants::GrindSlipMax), 0., 1.);
     Cue.AbsPulseLevel = FMath::Clamp(Hud.AbsDuty, 0., 1.);
-    Cue.AbsPulseHz = Cue.AbsPulseLevel > .02 ? 4. + 8. * Cue.AbsPulseLevel : 0.;
-    Cue.FadeBeep = Hud.bPadFadeWarning ? FMath::Clamp((1. - Hud.PadFadeMin) * 4., .2, 1.) : 0.;
-    Cue.FluidAlert = Hud.bFluidWarning ? FMath::Clamp((Hud.FluidC - 180.) / 80., .25, 1.) : 0.;
+    Cue.AbsPulseHz = Cue.AbsPulseLevel > Constants::AudioCueActiveThreshold ? Constants::AbsPulseBaseHz + Constants::AbsPulseSpanHz * Cue.AbsPulseLevel : 0.;
+    Cue.FadeBeep = Hud.bPadFadeWarning ? FMath::Clamp((1. - Hud.PadFadeMin) * Constants::FadeBeepGain, Constants::FadeBeepMin, 1.) : 0.;
+    Cue.FluidAlert = Hud.bFluidWarning ? FMath::Clamp((Hud.FluidC - Constants::FluidAlertOnsetC) / Constants::FluidAlertSpanC, Constants::FluidAlertMin, 1.) : 0.;
     Cue.TcPulseLevel = Hud.bTcActive ? FMath::Clamp(Hud.TcCut, 0., 1.) : 0.;
-    Cue.EscBeep = Hud.bEscActive ? FMath::Clamp(FMath::Abs(Hud.EscYawMomentNm) / 900., .15, 1.) : 0.;
-    Cue.LaunchBeep = Hud.bLaunchActive ? .6 : 0.;
-    Cue.bActive = Cue.SquealLevel > .02 || Cue.GrindLevel > .02 || Cue.AbsPulseLevel > .02 ||
-        Cue.FadeBeep > 0. || Cue.FluidAlert > 0. || Cue.TcPulseLevel > .02 ||
-        Cue.EscBeep > 0. || Cue.LaunchBeep > 0.;
+    Cue.EscBeep = Hud.bEscActive ? FMath::Clamp(FMath::Abs(Hud.EscYawMomentNm) / Constants::EscBeepRefMomentNm, Constants::EscBeepMin, 1.) : 0.;
+    Cue.LaunchBeep = Hud.bLaunchActive ? Constants::LaunchBeepLevel : 0.;
+    Cue.bActive = Cue.SquealLevel > Constants::AudioCueActiveThreshold || Cue.GrindLevel > Constants::AudioCueActiveThreshold ||
+        Cue.AbsPulseLevel > Constants::AudioCueActiveThreshold || Cue.FadeBeep > 0. || Cue.FluidAlert > 0. ||
+        Cue.TcPulseLevel > Constants::AudioCueActiveThreshold || Cue.EscBeep > 0. || Cue.LaunchBeep > 0.;
 }
 
 double AutoBrakePedal(FAutoBrakeState& State, const TourBrakePlanner::FBrakeEnvelope& Env,
@@ -202,7 +203,7 @@ double CornerBrakeAssistPedal(FAutoBrakeState& State, const TourBrakePlanner::FB
     const double V = FMath::Max(0., FiniteOr(SpeedMps, 0.));
     const double Vc = FMath::Max(0., FiniteOr(CornerSpeedMps, 0.));
     const double Dist = FMath::Max(0., FiniteOr(DistanceToCornerM, 0.));
-    const double SafeMargin = FiniteOr(MarginM, 1.e6);
+    const double SafeMargin = FiniteOr(MarginM, Constants::AssistMarginFallbackM);
     State.CornerSpeedMps = Vc;
     State.DistanceToCornerM = Dist;
 
@@ -223,7 +224,7 @@ double CornerBrakeAssistPedal(FAutoBrakeState& State, const TourBrakePlanner::FB
         : (SafeMargin < AutoBrakeConstants::EngageLeadMarginM
             ? (1.0 - FMath::SmoothStep(0., AutoBrakeConstants::EngageLeadMarginM, SafeMargin))
             : 0.0);
-    if (EngageWeight <= 1.e-6)
+    if (EngageWeight <= Constants::EngageWeightEps)
         return SmoothRelease();
 
     TourBrakePlanner::FBrakeEnvelope AssistEnv = Env;
@@ -231,7 +232,7 @@ double CornerBrakeAssistPedal(FAutoBrakeState& State, const TourBrakePlanner::FB
         FMath::Min(FiniteOr(Env.ReactionTimeS, AutoBrakeConstants::AssistReactionTimeS),
             AutoBrakeConstants::AssistReactionTimeS));
 
-    if (EngageWeight >= 1. - 1.e-6)
+    if (EngageWeight >= 1. - Constants::EngageWeightEps)
         return AutoBrakePedal(State, AssistEnv, V, Vc, Dist, Dt);
 
     // Pre-cue proportional lead-in: evaluate AutoBrakePedal demand and blend smoothly by EngageWeight.
@@ -260,9 +261,9 @@ double FAutoBrakeState::Limit()
 
 double GamepadBrakeCurve(double Raw, double Deadzone, double Exponent)
 {
-    const double Dead = FMath::Clamp(FiniteOr(Deadzone, .05), 0., .4);
-    const double X = FMath::Clamp((FiniteOr(Raw, 0.) - Dead) / FMath::Max(.05, 1. - Dead), 0., 1.);
-    return FMath::Clamp(FMath::Pow(X, FMath::Clamp(FiniteOr(Exponent, 1.35), .5, 3.)), 0., 1.);
+    const double Dead = FMath::Clamp(FiniteOr(Deadzone, Constants::GamepadDefaultDeadzone), 0., Constants::GamepadMaxDeadzone);
+    const double X = FMath::Clamp((FiniteOr(Raw, 0.) - Dead) / FMath::Max(Constants::GamepadMinActiveSpan, 1. - Dead), 0., 1.);
+    return FMath::Clamp(FMath::Pow(X, FMath::Clamp(FiniteOr(Exponent, Constants::GamepadDefaultExponent), .5, Constants::GamepadMaxExponent)), 0., 1.);
 }
 
 double KeyboardBrakeStep(double Current, double Target, double Dt, double AttackPerS,
@@ -271,8 +272,8 @@ double KeyboardBrakeStep(double Current, double Target, double Dt, double Attack
     if (!FMath::IsFinite(Dt) || !(Dt > 0.)) return FMath::Clamp(Current, 0., 1.);
     const double Cur = FMath::Clamp(FiniteOr(Current, 0.), 0., 1.);
     const double Tgt = FMath::Clamp(FiniteOr(Target, 0.), 0., 1.);
-    const double Rate = Tgt >= Cur ? FMath::Max(0., FiniteOr(AttackPerS, 9.)) :
-        FMath::Max(0., FiniteOr(ReleasePerS, 14.));
+    const double Rate = Tgt >= Cur ? FMath::Max(0., FiniteOr(AttackPerS, Constants::KeyboardDefaultAttackPerS)) :
+        FMath::Max(0., FiniteOr(ReleasePerS, Constants::KeyboardDefaultReleasePerS));
     return FMath::Clamp(Cur + FMath::Clamp(Tgt - Cur, -Rate * Dt, Rate * Dt), 0., 1.);
 }
 }

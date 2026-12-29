@@ -11,25 +11,39 @@
 // before/after calibration evidence.
 namespace TourDrivetrainAeroRig
 {
+// Named SI constants for the deterministic straight-line rig (0-ULP bit-exact).
+namespace Constants
+{
+    inline constexpr double DefaultHz = 120.;                  // Hz, default outer simulation rate [Tuned]
+    inline constexpr double DefaultDurationS = 92.;            // s, default straight-line benchmark duration [Tuned]
+    inline constexpr double DefaultInitialSoc = .96;           // dimensionless, initial EV pack SOC [Real]
+    inline constexpr double DefaultDriveEndS = 62.;            // s, end of WOT acceleration phase [Tuned]
+    inline constexpr double DefaultBrakeStartS = 72.;          // s, start of full-brake stop phase [Tuned]
+    inline constexpr double DefaultStartHeightM = .51;         // m, initial drop-settle chassis CG height [Real]
+    inline constexpr double DefaultAeroRefRideM = .10;         // m, SU7 reference aero ride height [Real]
+    inline constexpr double SentinelMinRideM = 1.e9;           // m, min-reduction initializer [Tuned]
+    inline constexpr double SentinelMinRideCheckM = 1.e8;      // m, sentinel check threshold [Tuned]
+}
+
 struct FRigConfig
 {
-    double Hz = 120.;
-    double DurationS = 92.;
+    double Hz = Constants::DefaultHz;
+    double DurationS = Constants::DefaultDurationS;
     TourAero::FAeroMap Aero = TourAero::FAeroMap::Production();
     TourDrivetrain::FDrivetrainConfig Drivetrain = TourDrivetrain::FDrivetrainConfig::MakeUltraConfig();
-    double InitialSoc = .96;
+    double InitialSoc = Constants::DefaultInitialSoc;
     bool bLaunchArmed = false;
     double GripScale = 1.;
     // Production straight schedule: settle, full throttle [2,62), coast, brake at 72.
     double DriveStartS = 2.;
-    double DriveEndS = 62.;
-    double BrakeStartS = 72.;
+    double DriveEndS = Constants::DefaultDriveEndS;
+    double BrakeStartS = Constants::DefaultBrakeStartS;
     bool bBrakeEnabled = true;
     double FixedPedal = -1.; // >= 0 overrides schedule after DriveStartS
     double FixedBrake = -1.; // >= 0 overrides schedule after BrakeStartS
-    double StartHeightM = .51;
-    double AeroRefRideFrontM = .10;
-    double AeroRefRideRearM = .10;
+    double StartHeightM = Constants::DefaultStartHeightM;
+    double AeroRefRideFrontM = Constants::DefaultAeroRefRideM;
+    double AeroRefRideRearM = Constants::DefaultAeroRefRideM;
     bool bUseAeroAttitude = false; // false = production-like level-running reference heights
     bool bRecordTrace = false;
 };
@@ -57,7 +71,7 @@ struct FRigMetrics
     double Coast10Kph = 0., Coast10M = 0., Coast350_320S = 0.;
     double PeakDcW = 0., PeakRegenW = 0., EndSoc = 0.;
     double DischargedJ = 0., RecoveredJ = 0., NetDcJ = 0.;
-    double MaxPitchDeg = 0., MinRideM = 1.e9, MaxDownN = 0., MaxDragN = 0.;
+    double MaxPitchDeg = 0., MinRideM = Constants::SentinelMinRideM, MaxDownN = 0., MaxDragN = 0.;
     double DriveStartS = 0., StopTimeS = 0.;
     double MaxTcCut = 0., MaxLaunchScale = 1.;
     int32 GearShifts = 0, MaxGear = 1, FinalLaunchStage = 0;

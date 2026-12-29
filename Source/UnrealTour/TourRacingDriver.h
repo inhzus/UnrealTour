@@ -357,6 +357,7 @@ struct FRacingDriver
 {
     FVehicleEnvelope Car;
     FRoute Line;
+    FRoute CenterLine;
     TArray<double> Speed, Curvature, SignedCurvature;
     TourBrakePlanner::FRouteBrakePlan SharedPlan;
     TourAI::FTacticalCircuitGraph CircuitTopology;
@@ -430,7 +431,7 @@ struct FRacingDriver
     double GetCurrentLateralOffsetM() const { return LateralState.CurrentLateralOffsetM; }
     double GetTargetLateralOffsetM() const { return TargetLateralOffsetM; }
     double GetCurrentTrackLateralM() const { return LateralState.CurrentTrackLateralM; }
-    bool IsTrackingCenterlineLat() const { return LateralState.bTrackingCenterlineLat; }
+    bool IsTrackingCenterlineLat() const { return bCenterlineDiagActive; }
     double GetLastAppliedFfWeight() const { return LateralState.LastAppliedFfWeight; }
     double GetLastQuinticCurvFfInvM() const { return LateralState.LastQuinticCurvFfInvM; }
     double GetLastHighSpeedYawGuardW() const { return LateralState.LastHighSpeedYawGuardW; }
@@ -494,6 +495,9 @@ private:
     TourAI::FLateralControlOutput LastLatOut;
     TourAI::FLongitudinalArbitratorOutput LastLongOut;
     int32 DriverCarIndex = 0;
+    // Read-only diagnostic mirroring legacy centerline-corridor observability (control law is always single-frame).
+    bool bCenterlineDiagActive = false;
+    double CenterlineDiagHoldS = 0.;
 };
 
 // Build inner apex & outer exit kerb masks from a circuit survey, gated by MaxRideableKerbPeakHeightCm.
@@ -525,59 +529,7 @@ namespace LateralControlCalibration
     inline constexpr double CleanCornerFeedforwardWeight = 0.58;        // dimensionless
     inline constexpr double StanleyCrossTrackClampRad = 0.095;          // rad
     inline constexpr double CenterlineReturnBridgeThreshM = 0.25;       // m
-    struct FLateralTrackConfig
-    {
-        double RelativeRacecraftEdgeMarginM;
-        double LaneChangeFeedforwardWeight;
-        double CenterlinePlanFiniteDiffStepM;
-        double CenterlinePlanCurvClampInvM;
-        double CenterlineStraightCompFadeStartInvM;
-        double CenterlineStraightCompFadeEndInvM;
-        double UnifiedCenterlineEnterRangeM;
-        double UnifiedCenterlineExitRangeM;
-        double UnifiedCenterlineSettleHoldS;
-        double UnifiedCenterlineReleaseErrM;
-        double QuinticLaneChangeFeedforwardWeight;
-        double SideBySideUrgentFeedforwardWeight;
-        double QuinticPeakSlopeFactor;
-        double QuinticResolveTargetTolM;
-        double QuinticResolveCurvDamp;
-        double QuinticMaxInitSlope;
-        double QuinticMaxInitCurvInvM;
-        double QuinticAimPreviewFrac;
-        double QuinticAimPreviewCapM;
-        double QuinticMaxSlopeFeedforward;
-        double QuinticMaxCurvFeedforwardInvM;
-        double CenterlineReturnOmegaPerS;
-        double CenterlineReturnMaxAccelMps2;
-        double CenterlineReturnLookMaxS;
-    };
-    inline constexpr FLateralTrackConfig Cfg = {
-        .RelativeRacecraftEdgeMarginM = 0.45,
-        .LaneChangeFeedforwardWeight = 0.15,
-        .CenterlinePlanFiniteDiffStepM = 6.0,
-        .CenterlinePlanCurvClampInvM = 0.012,
-        .CenterlineStraightCompFadeStartInvM = 0.0020,
-        .CenterlineStraightCompFadeEndInvM = 0.0045,
-        .UnifiedCenterlineEnterRangeM = 35.0,
-        .UnifiedCenterlineExitRangeM = 45.0,
-        .UnifiedCenterlineSettleHoldS = 1.20,
-        .UnifiedCenterlineReleaseErrM = 0.08,
-        .QuinticLaneChangeFeedforwardWeight = 0.52,
-        .SideBySideUrgentFeedforwardWeight = 0.28,
-        .QuinticPeakSlopeFactor = 1.875,
-        .QuinticResolveTargetTolM = 0.35,
-        .QuinticResolveCurvDamp = 0.50,
-        .QuinticMaxInitSlope = 0.15,
-        .QuinticMaxInitCurvInvM = 0.008,
-        .QuinticAimPreviewFrac = 0.25,
-        .QuinticAimPreviewCapM = 5.0,
-        .QuinticMaxSlopeFeedforward = 0.25,
-        .QuinticMaxCurvFeedforwardInvM = 0.020,
-        .CenterlineReturnOmegaPerS = 3.20,
-        .CenterlineReturnMaxAccelMps2 = 10.0,
-        .CenterlineReturnLookMaxS = 0.45
-    };
+    inline constexpr double RelativeRacecraftEdgeMarginM = 0.45;        // m
 }
 
 // Named SI calibration constants for physical mid-corner dirty-air cornering speed budget (Item 329 Wave 4).

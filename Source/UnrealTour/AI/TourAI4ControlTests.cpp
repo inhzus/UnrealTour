@@ -5326,17 +5326,9 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             }
         }
 
-        // AI44-W1B (RC-2): Analytical Pure-Pursuit Chord Sagitta (Solo=0, Outside=0, Inside Tight Bend exact
-        // (1-w_ff)*(1/8)*L^2*|K| clamped [0,0.70]m) + Velocity-Predictive Inside CBF & Rear-Slip Throttle Guard.
+        // AI44-W1B (RC-2): Velocity-Predictive Inside CBF & Rear-Slip Throttle Guard
+        // (Pure-Pursuit Chord Sagitta patch deleted in AI 4.5 W2 — replaced by sagitta-free 2-DOF Frenet preview).
         {
-            const double SagSolo = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, +2.0, false);
-            const double SagOutside = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, -2.0, true);
-            const double SagStraight = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.004, 0.40, +2.0, true);
-            const double SagRoggia = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, +2.0, true);
-            const double ExpectedRoggia = (1.0 - 0.40) * 0.125 * 10.5 * 10.5 * 0.055;
-            const double SagClamped = FTourAILateralSafety::ComputePurePursuitSagittaCompM(16.0, -0.070, 0.25, -2.5, true);
-            const double SagMidTrack = FTourAILateralSafety::ComputePurePursuitSagittaCompM(10.5, +0.055, 0.40, +1.5, true, 7.5, 1.0);
-
             // Velocity-predictive inside CBF: same static PastAsphaltM (+0.20 m), high inward velocity -> much stronger pull!
             FCbfDriveFilterInput CbfInStat;
             CbfInStat.CurCenterLatM = (7.2 - 1.0) + 0.20;
@@ -5366,17 +5358,10 @@ bool FTourAI4ControlTests::RunTest(const FString&)
             CbfKerbSlip.RearSlipRad = -0.09; // > 0.05 rad rear slip on inner kerb
             const FCbfDriveFilterOutput OutKerbSlip = FTourAISafetyCBF::FilterDriveExecution(CbfKerbSlip);
 
-            TestTrue(FString::Printf(TEXT("AI44-W1B (RC-2): sag(solo=%.3f out=%.3f str=%.3f roggia=%.3f exp=%.3f clamp=%.3f) predPull(stat=%.2f fast=%.2f) kerbThr(calm=%.2f slip=%.2f)"),
-                SagSolo, SagOutside, SagStraight, SagRoggia, ExpectedRoggia, SagClamped,
+            TestTrue(FString::Printf(TEXT("AI44-W1B (RC-2): predPull(stat=%.2f fast=%.2f) kerbThr(calm=%.2f slip=%.2f)"),
                 FMath::Abs(OutStat.InwardAimPullM), FMath::Abs(OutFast.InwardAimPullM),
                 OutKerbCalm.ThrottleScale, OutKerbSlip.ThrottleScale),
-                FMath::IsNearlyZero(SagSolo, 1.e-9)
-                && FMath::IsNearlyZero(SagOutside, 1.e-9)
-                && FMath::IsNearlyZero(SagStraight, 1.e-9)
-                && FMath::IsNearlyEqual(SagRoggia, ExpectedRoggia, 1.e-3)
-                && FMath::IsNearlyEqual(SagClamped, 0.70, 1.e-6)
-                && FMath::IsNearlyZero(SagMidTrack, 1.e-9)
-                && OutFast.bEdgeCbfTriggered
+                OutFast.bEdgeCbfTriggered
                 && FMath::Abs(OutFast.InwardAimPullM) > FMath::Abs(OutStat.InwardAimPullM) + 0.80
                 && OutKerbCalm.ThrottleScale < 0.70
                 && OutKerbSlip.ThrottleScale >= 0.85);
@@ -8071,6 +8056,384 @@ bool FTourAI45W1FrictionCircleTests::RunTest(const FString&)
 
     const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
     TestTrue(FString::Printf(TEXT("AI45W1FrictionCircleTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
+        ElapsedMs < 4000.0);
+    return !HasAnyErrors();
+}
+
+// =============================================================================
+// Item 476 — AI 4.5 Workstream W2: Unified Single-Frame Centerline Frenet
+// Preview Control & Continuous C^1 Analytical Smooth-CBF-QP Verification Suite
+// =============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAI45W2SmoothCbfTests, "UnrealTour.Drive.AI45W2SmoothCbfTests",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAI45W2SmoothCbfTests::RunTest(const FString&)
+{
+    using namespace TourAI;
+
+    const double StartTimeS = FPlatformTime::Seconds();
+
+    // POD zero-heap compile-time contract for Smooth-CBF-QP I/O.
+    static_assert(std::is_trivially_copyable_v<FSmoothCbfInput>, "FSmoothCbfInput must be POD");
+    static_assert(std::is_trivially_copyable_v<FSmoothCbfOutput>, "FSmoothCbfOutput must be POD");
+
+    TourSettings::FTourSettings Set;
+    TourSettings::ResetToDefaults(Set);
+    TourUltra::FVehicleState HurState;
+    HurState.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+    TourSettings::InitializePhysics(Set, HurState);
+    TourDrive::FVehicleEnvelope HurDryEnv;
+    HurDryEnv.UseGT3(1.0, HurState);
+
+    TourUltra::FVehicleState HurWetState = HurState;
+    TourSettings::ApplyTireCompound(TourAtmosphere::ETourTireCompound::Wet, HurWetState, true);
+    TourDrive::FVehicleEnvelope HurWetEnv;
+    HurWetEnv.UseGT3(1.0, HurWetState);
+
+    // -------------------------------------------------------------------------
+    // W2-T1: Smooth-CBF-QP C^1 Continuity, Monotonicity & Exact 1D QP Feasibility
+    // -------------------------------------------------------------------------
+    {
+        FSmoothCbfInput BaseIn;
+        BaseIn.CenterLatM = 4.65;
+        BaseIn.HeadingTrackYawRad = FMath::DegreesToRadians(6.5);
+        BaseIn.SpeedMps = 54.0;
+        BaseIn.NominalCurvInvM = +0.0020;
+        BaseIn.RoadCurvInvM = 0.0;
+        BaseIn.TrackHalfWidthRightM = 6.0;
+        BaseIn.TrackHalfWidthLeftM = 6.0;
+        BaseIn.CarHalfWidthM = 1.0;
+        BaseIn.HalfTrackM = 0.85;
+        BaseIn.TireTreadHalfM = 0.16;
+        BaseIn.FrontAxleM = 1.40;
+        BaseIn.RearAxleM = 1.25;
+        BaseIn.MarginRightM = 0.05;
+        BaseIn.MarginLeftM = 0.05;
+        BaseIn.PeakLatAccelMps2 = 16.0;
+        BaseIn.AvailRecoveryAccelMps2 = 12.0;
+        BaseIn.CbfEnvelopeWeight = 1.0;
+        BaseIn.YawProjWeight = 1.0;
+
+        // Sweep outward velocity finely from -0.20 to +1.80 m/s (200 steps of 0.01 m/s):
+        // verify smooth continuous h_R, smooth continuous kappa_cmd, zero jump at 0.00 or 0.15 m/s!
+        double MaxHStep = 0.0;
+        double MaxKStep = 0.0;
+        double PrevH = 0.0;
+        double PrevK = 0.0;
+        bool bMonotoneH = true;
+        bool bQpBounded = true;
+        const double KMaxFric = BaseIn.PeakLatAccelMps2 / (BaseIn.SpeedMps * BaseIn.SpeedMps);
+
+        for (int32 I = 0; I <= 200; ++I)
+        {
+            FSmoothCbfInput In = BaseIn;
+            In.CenterLatVelMps = -0.20 + 0.01 * double(I);
+            const FSmoothCbfOutput Out = FTourAILateralSafety::SolveSmoothCbfQp(In);
+            if (I > 0)
+            {
+                MaxHStep = FMath::Max(MaxHStep, FMath::Abs(Out.BarrierRightM - PrevH));
+                MaxKStep = FMath::Max(MaxKStep, FMath::Abs(Out.SafeCurvInvM - PrevK));
+                if (Out.BarrierRightM > PrevH + 1.e-9) bMonotoneH = false;
+            }
+            if (FMath::Abs(Out.SafeCurvInvM) > KMaxFric + 1.e-6 && Out.CurvDeltaInvM != 0.0)
+            {
+                bQpBounded = false;
+            }
+            PrevH = Out.BarrierRightM;
+            PrevK = Out.SafeCurvInvM;
+        }
+
+        // Verify centerline crossing (n = -0.5 -> +0.5 m) has ZERO discontinuity (no sgn(n)/bOnPlanSide flip!).
+        double MaxCenterCrossStep = 0.0;
+        double PrevCenterK = 0.0;
+        for (int32 I = 0; I <= 100; ++I)
+        {
+            FSmoothCbfInput In = BaseIn;
+            In.CenterLatM = -0.50 + 0.01 * double(I);
+            In.CenterLatVelMps = +0.20;
+            const FSmoothCbfOutput Out = FTourAILateralSafety::SolveSmoothCbfQp(In);
+            if (I > 0)
+            {
+                MaxCenterCrossStep = FMath::Max(MaxCenterCrossStep, FMath::Abs(Out.SafeCurvInvM - PrevCenterK));
+            }
+            PrevCenterK = Out.SafeCurvInvM;
+        }
+
+        TestTrue(FString::Printf(
+            TEXT("W2-T1: Smooth-CBF-QP C^1 continuity (maxHStep=%.5fm, maxKStep=%.6f, centerCross=%.6f, mono=%d, bounded=%d)"),
+            MaxHStep, MaxKStep, MaxCenterCrossStep, bMonotoneH ? 1 : 0, bQpBounded ? 1 : 0),
+            bMonotoneH && bQpBounded && MaxHStep < 0.005 && MaxKStep < 0.0005 && MaxCenterCrossStep < 1.e-9);
+    }
+
+    // -------------------------------------------------------------------------
+    // W2-T2: Closed-Loop Smooth-CBF-QP Outward Spin Arrest Inside White Line
+    // -------------------------------------------------------------------------
+    {
+        constexpr double TrackHalfW = 6.0;
+        constexpr double CarHalfW = 1.0;
+        constexpr double MaxLegalLatM = TrackHalfW - CarHalfW; // 5.00 m
+        constexpr double Dt = 1.0 / 60.0;
+        constexpr double V = 36.0; // Feasible 10.4 m/s^2 cornering speed on K=-0.008 leaving 5.6+ m/s^2 inward recovery grip
+        double LatM = 4.25;
+        double LatVelMps = +2.80;
+        double PeakLatM = LatM;
+        double MaxDeltaKPerTick = 0.0;
+        double PrevK = -0.008;
+        bool bCbfActivated = false;
+
+        for (int32 Step = 0; Step < 120; ++Step)
+        {
+            FSmoothCbfInput In;
+            In.CenterLatM = LatM;
+            In.CenterLatVelMps = LatVelMps;
+            In.HeadingTrackYawRad = FMath::Atan2(LatVelMps, V);
+            In.SpeedMps = V;
+            In.NominalCurvInvM = -0.004; // Understeering in a -0.008 left turn -> drifting outward (+Lat)!
+            In.RoadCurvInvM = -0.008;
+            In.TrackHalfWidthRightM = TrackHalfW;
+            In.TrackHalfWidthLeftM = TrackHalfW;
+            In.CarHalfWidthM = CarHalfW;
+            In.MarginRightM = 0.05;
+            In.MarginLeftM = 0.05;
+            In.PeakLatAccelMps2 = 22.0; // Aero-assisted GT3 peak lateral grip
+            In.AvailRecoveryAccelMps2 = 12.0;
+            In.CbfEnvelopeWeight = 1.0;
+            In.YawProjWeight = 1.0;
+
+            const FSmoothCbfOutput Out = FTourAILateralSafety::SolveSmoothCbfQp(In);
+            if (Out.CurvDeltaInvM < -1.e-4) bCbfActivated = true;
+            if (Step > 0) MaxDeltaKPerTick = FMath::Max(MaxDeltaKPerTick, FMath::Abs(Out.SafeCurvInvM - PrevK));
+            PrevK = Out.SafeCurvInvM;
+
+            const double AyLatMps2 = FMath::Clamp(V * V * (Out.SafeCurvInvM - In.RoadCurvInvM), -14.0, 14.0);
+            LatVelMps += AyLatMps2 * Dt;
+            LatM += LatVelMps * Dt;
+            PeakLatM = FMath::Max(PeakLatM, LatM);
+        }
+
+        TestTrue(FString::Printf(
+            TEXT("W2-T2: Closed-loop Smooth-CBF-QP arrests +2.8 m/s outward drift inside white line (peak=%.3f <= %.2f m, maxDK=%.5f)"),
+            PeakLatM, MaxLegalLatM, MaxDeltaKPerTick),
+            bCbfActivated && PeakLatM <= MaxLegalLatM + 0.05 && MaxDeltaKPerTick < 0.004);
+    }
+
+    // -------------------------------------------------------------------------
+    // W2-T3: Elimination of bUseYawProj 0.15 m/s Step Impulse & Multi-Car Edge Whip
+    // -------------------------------------------------------------------------
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TourDrive::FRoute MonzaRoad;
+        MonzaRoad.InitFromSurvey(MonzaSurvey);
+        TourDrive::FRacingDriver EdgeDrv;
+        EdgeDrv.Plan(MonzaRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        const int32 N = EdgeDrv.Line.Points.Num() - 1;
+        int32 ProbeEdge = 0;
+        double BestEdgeGap = 99.0;
+        for (int32 K = 0; K < N; ++K)
+        {
+            const double PlanLat = EdgeDrv.SamplePlannedLateralOffsetM(K);
+            const double Hw = EdgeDrv.SampleHalfWidthM(K);
+            const double EdgeGap = (Hw - HurDryEnv.HalfWidth) - FMath::Abs(PlanLat);
+            if (Hw >= 5.5 && EdgeGap >= 0.05 && EdgeGap < BestEdgeGap && EdgeDrv.Speed[K] >= 48.0)
+            {
+                BestEdgeGap = EdgeGap;
+                ProbeEdge = K;
+            }
+        }
+        const double PlanLatM = EdgeDrv.SamplePlannedLateralOffsetM(ProbeEdge);
+        const double HwM = EdgeDrv.SampleHalfWidthM(ProbeEdge);
+        const double EdgeSign = (PlanLatM >= 0.0) ? +1.0 : -1.0;
+        const FVector2D BasePt = EdgeDrv.Line.Points[ProbeEdge];
+        const FVector2D Tang = (EdgeDrv.Line.Points[(ProbeEdge + 1) % N] - BasePt).GetSafeNormal();
+        const FVector2D RightN(-Tang.Y, Tang.X);
+        const double TargetCenterLatM = EdgeSign * FMath::Min(FMath::Abs(PlanLatM) + 0.08, FMath::Max(1.0, HwM - HurDryEnv.HalfWidth - 0.10));
+        const FVector2D NearEdgePos = BasePt + RightN * ((TargetCenterLatM - PlanLatM) * 100.0);
+        const double YawRad = EdgeSign * FMath::DegreesToRadians(6.5);
+        const FVector2D YawedFwd = (Tang * FMath::Cos(YawRad) + RightN * FMath::Sin(YawRad)).GetSafeNormal();
+        const double ProbeV = 54.0;
+
+        TourDrive::FRacecraftInput EdgeSwitchRc;
+        EdgeSwitchRc.bActive = true;
+        EdgeSwitchRc.bUseTrackCenterlineLat = false;
+        EdgeSwitchRc.LateralOffsetM = 0.0;
+        EdgeSwitchRc.BlendRateMps = 2.5;
+        EdgeSwitchRc.NearestRivalGapM = 6.0;
+
+        double PrevSteer = 0.0;
+        double MaxStepAcross015 = 0.0;
+        double MaxSweepStep = 0.0;
+        for (int32 Idx = 0; Idx <= 20; ++Idx)
+        {
+            const double OutVel = double(Idx) * 0.02;
+            TourDrive::FRacingDriver FreshDrv;
+            FreshDrv.Plan(MonzaRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            FreshDrv.SetRacecraftInput(EdgeSwitchRc);
+            float St = 0.f, Th = 0.f, Br = 0.f;
+            double Kph = 0.0;
+            FreshDrv.Drive(1.0 / 60.0, ProbeEdge, NearEdgePos, YawedFwd, Tang * ProbeV + RightN * (EdgeSign * OutVel),
+                0.0, 0.02, 140.0, 265.0, 26.0, St, Th, Br, Kph);
+            const double CurSteer = double(St);
+            if (Idx > 0)
+            {
+                const double Diff = FMath::Abs(CurSteer - PrevSteer);
+                MaxSweepStep = FMath::Max(MaxSweepStep, Diff);
+                if (OutVel >= 0.14 && OutVel <= 0.18) MaxStepAcross015 = FMath::Max(MaxStepAcross015, Diff);
+            }
+            PrevSteer = CurSteer;
+        }
+
+        // 90-tick smooth interpolated edge-grazing velocity oscillation probe across 0.02..0.30 m/s:
+        // Compare oscillating OutVel (0.16 + 0.14*sin) vs constant OutVel (0.16) along the exact same
+        // Monza path to isolate pure Smooth-CBF velocity-oscillation ripple from natural corner turn-in!
+        TourDrive::FRacingDriver RefConstDrv;
+        RefConstDrv.Plan(MonzaRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        EdgeDrv.SetRacecraftInput(EdgeSwitchRc);
+        RefConstDrv.SetRacecraftInput(EdgeSwitchRc);
+        double AlongCm = EdgeDrv.Line.Stations[ProbeEdge];
+        double SumDiffRateSq = 0.0;
+        double MaxDiffAbs = 0.0;
+        int32 Samples = 0;
+        double PrevDiffSteer = 0.0;
+        for (int32 Tick = 0; Tick < 90; ++Tick)
+        {
+            const int32 CurEdge = FMath::Clamp(EdgeDrv.Line.SampleIndex(AlongCm), 0, N - 1);
+            const FVector2D CurPt = EdgeDrv.Line.At(AlongCm);
+            const FVector2D CurTang = (EdgeDrv.Line.At(AlongCm + 200.0) - EdgeDrv.Line.At(AlongCm - 200.0)).GetSafeNormal();
+            const FVector2D CurRight(-CurTang.Y, CurTang.X);
+            const int32 NextE = (CurEdge + 1) % N;
+            const double SegCm = FMath::Max(1.0, EdgeDrv.Line.Stations[CurEdge + 1] - EdgeDrv.Line.Stations[CurEdge]);
+            const double Frac = FMath::Clamp((AlongCm - EdgeDrv.Line.Stations[CurEdge]) / SegCm, 0.0, 1.0);
+            const double CurPlanLat = FMath::Lerp(EdgeDrv.SamplePlannedLateralOffsetM(CurEdge), EdgeDrv.SamplePlannedLateralOffsetM(NextE), Frac);
+            const double CurHw = FMath::Lerp(EdgeDrv.SampleHalfWidthM(CurEdge), EdgeDrv.SampleHalfWidthM(NextE), Frac);
+            const double OscOutVel = 0.16 + 0.14 * FMath::Sin(double(Tick) * 0.35);
+            const double CurTargetLat = EdgeSign * FMath::Min(FMath::Abs(CurPlanLat) + 0.08, FMath::Max(1.0, CurHw - HurDryEnv.HalfWidth - 0.10));
+            const FVector2D CurPos = CurPt + CurRight * ((CurTargetLat - CurPlanLat) * 100.0);
+            const FVector2D CurYawFwd = (CurTang * FMath::Cos(YawRad) + CurRight * FMath::Sin(YawRad)).GetSafeNormal();
+            EdgeDrv.SetRacecraftInput(EdgeSwitchRc);
+            RefConstDrv.SetRacecraftInput(EdgeSwitchRc);
+            float StOsc = 0.f, ThO = 0.f, BrO = 0.f;
+            float StConst = 0.f, ThC = 0.f, BrC = 0.f;
+            double KphO = 0.0, KphC = 0.0;
+            EdgeDrv.Drive(1.0 / 60.0, CurEdge, CurPos, CurYawFwd, CurTang * ProbeV + CurRight * (EdgeSign * OscOutVel),
+                0.0, 0.02, 140.0, 265.0, 26.0, StOsc, ThO, BrO, KphO);
+            RefConstDrv.Drive(1.0 / 60.0, CurEdge, CurPos, CurYawFwd, CurTang * ProbeV + CurRight * (EdgeSign * 0.16),
+                0.0, 0.02, 140.0, 265.0, 26.0, StConst, ThC, BrC, KphC);
+            const double DiffSteer = double(StOsc) - double(StConst);
+            MaxDiffAbs = FMath::Max(MaxDiffAbs, FMath::Abs(DiffSteer));
+            if (Tick >= 5)
+            {
+                const double DiffRate = FMath::Abs(DiffSteer - PrevDiffSteer) * 60.0;
+                SumDiffRateSq += DiffRate * DiffRate;
+                ++Samples;
+            }
+            PrevDiffSteer = DiffSteer;
+            AlongCm = FMath::Fmod(AlongCm + ProbeV * 100.0 / 60.0, EdgeDrv.Line.Length);
+        }
+        const double OscDiffSteerRms = (Samples > 0) ? FMath::Sqrt(SumDiffRateSq / double(Samples)) : 0.0;
+
+        TestTrue(FString::Printf(
+            TEXT("W2-T3: Zero bUseYawProj 0.15 m/s step impulse (maxStep015=%.5f < 0.015, maxSweep=%.5f < 0.025, oscDiffRms=%.4f < 0.25, maxDiff=%.4f < 0.05)"),
+            MaxStepAcross015, MaxSweepStep, OscDiffSteerRms, MaxDiffAbs),
+            MaxStepAcross015 < 0.015 && MaxSweepStep < 0.025 && OscDiffSteerRms < 0.25 && MaxDiffAbs < 0.05);
+    }
+
+    // -------------------------------------------------------------------------
+    // W2-T4: Single Centerline Frame Seamless C0 -> Quintic C1 -> C0 & Dry Solo Zero CBF Lock
+    // -------------------------------------------------------------------------
+    {
+        const TourTrackRegistry::ETourCircuitId Circuits[4] = {
+            TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+            TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+            TourTrackRegistry::ETourCircuitId::SuzukaGP,
+            TourTrackRegistry::ETourCircuitId::MonzaGP
+        };
+        bool bAllSoloDryExact = true;
+        for (const auto Cid : Circuits)
+        {
+            const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
+            TourDrive::FRoute Road;
+            Road.InitFromSurvey(Survey);
+            TourDrive::FRacingDriver DryA, DryB;
+            DryA.Plan(Road, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            DryB.Plan(Road, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const int32 N = DryA.Line.Points.Num() - 1;
+            for (int32 P = 0; P < 8; ++P)
+            {
+                const int32 Edge = (P * N) / 8;
+                const FVector2D Pos = DryA.Line.Points[Edge];
+                const FVector2D Fwd = (DryA.Line.Points[(Edge + 1) % N] - Pos).GetSafeNormal();
+                const double V = FMath::Max(25.0, DryA.Speed[Edge]);
+                float SA = 0.f, TA = 0.f, BA = 0.f, SB = 0.f, TB = 0.f, BB = 0.f;
+                double KA = 0.0, KB = 0.0;
+                DryA.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * V, 0.0, 0.01, 140.0, 265.0, 26.0, SA, TA, BA, KA);
+                DryB.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * V, 0.0, 0.01, 140.0, 265.0, 26.0, SB, TB, BB, KB);
+                const auto& LatOut = DryA.GetLastLateralOutput();
+                if (SA != SB || TA != TB || BA != BB || KA != KB
+                    || FMath::Abs(LatOut.CbfCurvDeltaInvM) > 1.e-12
+                    || LatOut.CbfThrottleScale < 1.0 - 1.e-12
+                    || LatOut.CbfBrakeFloor > 1.e-12)
+                {
+                    bAllSoloDryExact = false;
+                }
+            }
+        }
+        TestTrue(TEXT("W2-T4A: 4/4 Dry Solo nominal-line has strictly 0.0 Smooth-CBF curvature delta & bit-exact repeatability"),
+            bAllSoloDryExact);
+
+        // Seamless C0 -> Quintic C1 -> C0 transition in single centerline Frenet frame with bounded steering rate:
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        TourDrive::FRacingDriver Drv;
+        Drv.Plan(SilvRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const int32 SilvN = Drv.Line.Points.Num() - 1;
+        double AlongCm = 3350.0 * 100.0;
+        double MaxTransitionSteerStep = 0.0;
+        float PrevSt = 0.f;
+        for (int32 Tick = 0; Tick < 90; ++Tick)
+        {
+            const int32 Edge = FMath::Clamp(Drv.Line.SampleIndex(AlongCm), 0, SilvN - 1);
+            const FVector2D Pos = Drv.Line.At(AlongCm);
+            const FVector2D Fwd = (Drv.Line.At(AlongCm + 200.0) - Drv.Line.At(AlongCm - 200.0)).GetSafeNormal();
+            const double PlanLat = Drv.SamplePlannedLateralOffsetM(Edge);
+            TourDrive::FRacecraftInput Rc;
+            Rc.bActive = true;
+            Rc.NearestRivalGapM = 14.0;
+            if (Tick >= 20 && Tick < 55)
+            {
+                Rc.bUseTrackCenterlineLat = true;
+                Rc.TargetTrackLateralM = FMath::Clamp(PlanLat + 2.2, -4.5, 4.5);
+                Rc.LateralOffsetM = Rc.TargetTrackLateralM - PlanLat;
+                Rc.QuinticPoly = FQuinticLateralPoly::Solve(Drv.GetCurrentTrackLateralM(), 0.0, 0.0, Rc.TargetTrackLateralM, 0.0, 48.0);
+                Rc.bHasQuinticPoly = true;
+            }
+            else
+            {
+                Rc.bUseTrackCenterlineLat = false;
+                Rc.TargetTrackLateralM = PlanLat;
+                Rc.LateralOffsetM = 0.0;
+            }
+            Drv.SetRacecraftInput(Rc);
+            float St = 0.f, Th = 0.f, Br = 0.f;
+            double Kph = 0.0;
+            Drv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * 58.0, 0.0, 0.02, 140.0, 265.0, 26.0, St, Th, Br, Kph);
+            if (Tick > 0)
+            {
+                MaxTransitionSteerStep = FMath::Max(MaxTransitionSteerStep, FMath::Abs(double(St) - double(PrevSt)));
+            }
+            PrevSt = St;
+            AlongCm = FMath::Fmod(AlongCm + 58.0 * 100.0 / 60.0, Drv.Line.Length);
+        }
+        TestTrue(FString::Printf(TEXT("W2-T4B: Single centerline Frenet frame transitions C0->Quintic->C0 smoothly (maxSteerStep=%.4f < 0.06)"),
+            MaxTransitionSteerStep),
+            MaxTransitionSteerStep < 0.06);
+    }
+
+    const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
+    TestTrue(FString::Printf(TEXT("AI45W2SmoothCbfTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
         ElapsedMs < 4000.0);
     return !HasAnyErrors();
 }

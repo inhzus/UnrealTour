@@ -2019,6 +2019,8 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
     LongitudinalState.Reset();
     LastLatOut = {};
     LastLongOut = {};
+    bCenterlineDiagActive = false;
+    CenterlineDiagHoldS = 0.;
     ActiveRacecraft = {};
     LiveThermal = {};
     ActiveWetnessField = {};
@@ -2042,6 +2044,7 @@ void FRacingDriver::Plan(const FRoute& Road, const FVehicleEnvelope& Vehicle, do
 
     SharedPlan = Cached->SharedPlan;
     Line = Cached->Line;
+    CenterLine = Road;
     if (Road.HasNonZeroElevation() && Road.ElevationsCm.Num() == Line.ElevationsCm.Num())
     {
         Line.ElevationsCm = Road.ElevationsCm;
@@ -2093,6 +2096,8 @@ void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehi
     const FDriverTelemetry SavedTelemetry = LastTelemetry;
     const TourAI::FLateralControlOutput SavedLatOut = LastLatOut;
     const TourAI::FLongitudinalArbitratorOutput SavedLongOut = LastLongOut;
+    const bool SavedCenterlineDiag = bCenterlineDiagActive;
+    const double SavedCenterlineHoldS = CenterlineDiagHoldS;
 
     Plan(Road, Vehicle, CapKph, InDifficulty, InPersonality, InDriverDNA);
 
@@ -2114,6 +2119,8 @@ void FRacingDriver::ReplanPreservingRuntimeState(const FRoute& Road, const FVehi
     LastTelemetry = SavedTelemetry;
     LastLatOut = SavedLatOut;
     LastLongOut = SavedLongOut;
+    bCenterlineDiagActive = SavedCenterlineDiag;
+    CenterlineDiagHoldS = SavedCenterlineHoldS;
 }
 
 void FRacingDriver::SetPowerBudget(double Watts)
@@ -2163,6 +2170,8 @@ void FRacingDriver::ResetForStandingStart()
     LongitudinalState.Reset();
     LastLatOut = {};
     LastLongOut = {};
+    bCenterlineDiagActive = false;
+    CenterlineDiagHoldS = 0.;
     ActiveRacecraft = {};
     PerceivedWetness = ActiveWetnessField.IsWetActive() ? FMath::Clamp(ActiveWetnessField.MeanTrackWetness, 0., 1.) : 0.;
     LastLocalWaterDepthMm = 0.;
@@ -2581,6 +2590,7 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     TourAI::FLateralControlInput LatIn;
     LatIn.SafeDt = SafeDt;
     LatIn.Line = &Line;
+    LatIn.CenterLine = (CenterLine.Points.Num() >= 4) ? &CenterLine : nullptr;
     LatIn.SharedPlan = &SharedPlan;
     LatIn.CenterHalfWidthsM = &CenterHalfWidthsM;
     LatIn.SignedCurvature = &SignedCurvature;
@@ -2619,6 +2629,18 @@ void FRacingDriver::Drive(double Dt, int32 RoadEdge, FVector2D Position, FVector
     LatIn.bWetActive = bLiveWetActive || (PerceivedWetness > 1.e-5) || (Car.bWetMode && Car.Wetness > 1.e-4);
     LastLatOut = TourAI::FTourAILateralSafety::ComputeLateralControl(LatIn, LateralState);
     Steering = LastLatOut.Steering;
+    CenterlineDiagHoldS = FMath::Max(0.0, CenterlineDiagHoldS - SafeDt);
+    const bool bCmdCenterlineDiag = ActiveRacecraft.bActive && ActiveRacecraft.bUseTrackCenterlineLat;
+    const bool bNearRivalEnterDiag = ActiveRacecraft.bActive && (ActiveRacecraft.NearestRivalGapM <= 35.0);
+    const bool bNearRivalStayDiag = ActiveRacecraft.bActive && (ActiveRacecraft.NearestRivalGapM <= 45.0);
+    if (bCmdCenterlineDiag || bNearRivalEnterDiag)
+    {
+        CenterlineDiagHoldS = 1.20;
+    }
+    const bool bReturningDiag = bCenterlineDiagActive
+        && (FMath::Abs(LateralState.CurrentLateralOffsetM) > LateralControlCalibration::CenterlineReturnBridgeThreshM);
+    bCenterlineDiagActive = bCmdCenterlineDiag || bNearRivalEnterDiag
+        || (bCenterlineDiagActive && ((ActiveRacecraft.bActive && (bNearRivalStayDiag || CenterlineDiagHoldS > 0.0)) || bReturningDiag));
 
     // Stage 2: Unified 4-Constraint Physical Longitudinal Arbitrator (7 layers -> 1).
     TourAI::FLongitudinalArbitratorInput LongIn;

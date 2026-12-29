@@ -1,11 +1,17 @@
-// TourPerf14GuardrailTests.cpp — Item 530 (Performance 1.4A Guardrails)
+// TourPerf14GuardrailTests.cpp — Items 530 & 531 (Performance 1.4A + 1.4B Guardrails)
 //
-// Dedicated regression & contract guardrails for Performance 1.4A:
+// Dedicated regression & contract guardrails for Performance 1.4A + 1.4B:
 //   - P1.4-A1: NS_TourRainGPU migrates GPU SceneDepth collision from UNiagaraDataInterfaceCollisionQuery
 //              (which hardcodes RequiresGlobalDistanceField() == true) to UNiagaraDataInterfaceGBuffer
 //              (RequiresDepthBuffer() == true, RequiresGlobalDistanceField() == false), eliminating
 //              HeavyRain GlobalDistanceFieldUpdate waste while preserving 20,000-particle rain &
 //              SceneDepth micro-splash projection.
+//   - P1.4-A2: Wet-road Basepass static puddle noise & capillary micro-wave LUT baking
+//              (T_WetRoad_PuddleCapillaryLUT 256x256 linear uncompressed RGBA8, NeverStream)
+//              replaces per-pixel runtime PuddleHashNoise (20 hashes + 3 trig) & 10-trig capillary
+//              waves in all 7 road/kerb materials across all 4 circuits, converges mid-range Layer B
+//              rain ripples (10->18 m) while preserving Wave 1 non-grid Poisson T_RainRipple_4Ch and
+//              Track 2.0-C 2K CC0 PBR textures intact.
 //   - P1.4-A3: Monza TerrainCollision applies the safety corridor filter aligned with Spa/Suzuka,
 //              keeping 100% barrier-enclosed & >= 25 m outer margin coverage while compacting the
 //              7.04 km x 7.04 km Parco di Monza woodland collision mesh.
@@ -25,6 +31,10 @@
 #include "../Track/TourTrackRegistry.h"
 
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpressionCustom.h"
+#include "Materials/MaterialExpressionTextureSample.h"
 #include "Materials/MaterialInterface.h"
 #include "NiagaraDataInterface.h"
 #include "NiagaraDataInterfaceCollisionQuery.h"
@@ -44,6 +54,12 @@ namespace TourPerf14Guardrails
 	inline constexpr int32 MaxCompactedMonzaTerrainTris    = 35000; // Corridor-filtered 8 m near / 32 m far budget
 	inline constexpr double RequiredOuterWallMarginCm      = 2500.0; // >= 25 m beyond outermost barrier
 	inline constexpr double MaxAllowedVertexCorridorCm     = 22000.0; // Strict corridor bound (vs 3520 m park)
+
+	// P1.4-A2 wet-road LUT & Track 2.0-C 2K CC0 PBR asset contracts
+	inline constexpr int32 ExpectedWetRoadLutDimension     = 256;
+	inline constexpr int32 ExpectedTrack20cCc0Dimension    = 2048;
+	inline constexpr const TCHAR* WetRoadLutPath           = TEXT("/Game/Track/PBR/T_WetRoad_PuddleCapillaryLUT.T_WetRoad_PuddleCapillaryLUT");
+	inline constexpr const TCHAR* RainRipple4ChPath        = TEXT("/Game/UnrealTour/VFX/T_RainRipple_4Ch.T_RainRipple_4Ch");
 
 	static bool PointInTriangle2D(const FVector2D& P, const FVector2D& A, const FVector2D& B, const FVector2D& C)
 	{
@@ -351,6 +367,158 @@ bool FTourPerf14GuardrailTest::RunTest(const FString&)
 		}
 
 		Prewarmer.Reset();
+	}
+
+	// =========================================================================
+	// 4. P1.4-A2: Wet-Road Basepass LUT, Layer B Convergence & Track 2.0-C Parity
+	// =========================================================================
+	{
+		UTexture2D* WetLut = LoadObject<UTexture2D>(nullptr, WetRoadLutPath);
+		if (TestNotNull(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT.uasset loads cleanly"), WetLut))
+		{
+			const FIntPoint Sz = (WetLut->GetSizeX() > 0 && WetLut->GetSizeY() > 0)
+				? FIntPoint(WetLut->GetSizeX(), WetLut->GetSizeY())
+				: WetLut->GetImportedSize();
+			TestEqual(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT width == 256"), Sz.X, ExpectedWetRoadLutDimension);
+			TestEqual(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT height == 256"), Sz.Y, ExpectedWetRoadLutDimension);
+			TestFalse(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT is linear (SRGB == false)"), WetLut->SRGB != 0);
+			TestEqual(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT uses uncompressed RGBA8 (TC_VectorDisplacementmap)"),
+				int32(WetLut->CompressionSettings.GetValue()), int32(TC_VectorDisplacementmap));
+			TestEqual(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT AddressX == TA_Wrap"),
+				int32(WetLut->AddressX.GetValue()), int32(TA_Wrap));
+			TestEqual(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT AddressY == TA_Wrap"),
+				int32(WetLut->AddressY.GetValue()), int32(TA_Wrap));
+			TestTrue(TEXT("P1.4-A2: T_WetRoad_PuddleCapillaryLUT NeverStream == true"), WetLut->NeverStream != 0);
+		}
+
+		UTexture2D* ExpectedRippleTex = LoadObject<UTexture2D>(nullptr, RainRipple4ChPath);
+		TestNotNull(TEXT("P1.4-A2: Wave 1 non-grid Poisson T_RainRipple_4Ch loads cleanly"), ExpectedRippleTex);
+
+		// Verify Track 2.0-C 2K CC0 PBR textures remain 100% intact.
+		const TCHAR* Cc0Textures[] = {
+			TEXT("/Game/Track/PBR/T_PBR_AsphaltCoarse_Base.T_PBR_AsphaltCoarse_Base"),
+			TEXT("/Game/Track/PBR/T_PBR_AsphaltRace_Base.T_PBR_AsphaltRace_Base"),
+			TEXT("/Game/Track/PBR/T_PBR_GravelAngular_Base.T_PBR_GravelAngular_Base"),
+			TEXT("/Game/Track/PBR/T_PBR_GravelSilverstone_Base.T_PBR_GravelSilverstone_Base"),
+		};
+		for (const TCHAR* TexPath : Cc0Textures)
+		{
+			UTexture2D* Cc0Tex = LoadObject<UTexture2D>(nullptr, TexPath);
+			if (TestNotNull(FString::Printf(TEXT("P1.4-A2: Track 2.0-C 2K CC0 texture loads: %s"), TexPath), Cc0Tex))
+			{
+				const FIntPoint Sz = (Cc0Tex->GetSizeX() > 0 && Cc0Tex->GetSizeY() > 0)
+					? FIntPoint(Cc0Tex->GetSizeX(), Cc0Tex->GetSizeY())
+					: Cc0Tex->GetImportedSize();
+				TestEqual(FString::Printf(TEXT("P1.4-A2: %s preserves 2048 width"), TexPath), Sz.X, ExpectedTrack20cCc0Dimension);
+				TestEqual(FString::Printf(TEXT("P1.4-A2: %s preserves 2048 height"), TexPath), Sz.Y, ExpectedTrack20cCc0Dimension);
+			}
+		}
+
+		// Verify all 7 re-baked 4-circuit road & kerb materials bind T_WetRoad_PuddleCapillaryLUT,
+		// preserve T_RainRipple_4Ch, eliminate runtime PuddleHashNoise / 10-trig capillary loops,
+		// and converge Layer B ripples over 14-24 m.
+		struct FWetRoadMatSpec
+		{
+			const TCHAR* Path;
+			const TCHAR* ExpectedCc0AsphaltBase; // nullptr for kerbs
+		};
+		const FWetRoadMatSpec WetRoadMats[] = {
+			{ TEXT("/Game/Track/M_Circuit.M_Circuit"), TEXT("T_PBR_AsphaltCoarse_Base") },
+			{ TEXT("/Game/Track/Spa/Materials/M_SpaAsphalt.M_SpaAsphalt"), TEXT("T_PBR_AsphaltCoarse_Base") },
+			{ TEXT("/Game/Track/Spa/Materials/M_SpaKerb.M_SpaKerb"), nullptr },
+			{ TEXT("/Game/Track/Suzuka/Materials/M_SuzukaAsphalt.M_SuzukaAsphalt"), TEXT("T_PBR_AsphaltRace_Base") },
+			{ TEXT("/Game/Track/Suzuka/Materials/M_SuzukaKerb.M_SuzukaKerb"), nullptr },
+			{ TEXT("/Game/Track/Monza/Materials/M_MonzaAsphalt.M_MonzaAsphalt"), TEXT("T_PBR_AsphaltRace_Base") },
+			{ TEXT("/Game/Track/Monza/Materials/M_MonzaKerb.M_MonzaKerb"), nullptr },
+		};
+
+		for (const FWetRoadMatSpec& Spec : WetRoadMats)
+		{
+			UMaterial* Mat = LoadObject<UMaterial>(nullptr, Spec.Path);
+			if (!TestNotNull(FString::Printf(TEXT("P1.4-A2: Wet-road material loads: %s"), Spec.Path), Mat))
+			{
+				continue;
+			}
+
+			UTexture* BoundWetLut = nullptr;
+			const bool bHasWetLut = Mat->GetTextureParameterDefaultValue(
+				FHashedMaterialParameterInfo(TEXT("WetRoadPuddleCapLUT")), BoundWetLut);
+			TestTrue(FString::Printf(TEXT("P1.4-A2: %s binds WetRoadPuddleCapLUT to T_WetRoad_PuddleCapillaryLUT"), Spec.Path),
+				bHasWetLut && BoundWetLut == WetLut);
+
+			UTexture* BoundRipple = nullptr;
+			const bool bHasRipple = Mat->GetTextureParameterDefaultValue(
+				FHashedMaterialParameterInfo(TEXT("RainRipple4ChTex")), BoundRipple);
+			TestTrue(FString::Printf(TEXT("P1.4-A2: %s preserves RainRipple4ChTex binding to T_RainRipple_4Ch"), Spec.Path),
+				bHasRipple && BoundRipple == ExpectedRippleTex);
+
+			bool bHasWetLutSample = false;
+			bool bHasCapillaryLutSample = false;
+			bool bHasLayerBConvergence = false;
+			bool bHasLegacyPuddleHash = false;
+			bool bHasLegacyPuddleMacroTrig = false;
+			bool bHasLegacyCapillaryTrig = false;
+			bool bHasExpectedCc0Asphalt = (Spec.ExpectedCc0AsphaltBase == nullptr);
+
+			for (const UMaterialExpression* Expr : Mat->GetExpressions())
+			{
+				if (const UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(Expr))
+				{
+					if (Custom->Code.Contains(TEXT("Texture2DSampleLevel(WetLut, WetLutSampler, uv1")))
+					{
+						bHasWetLutSample = true;
+					}
+					if (Custom->Code.Contains(TEXT("Texture2DSampleLevel(WetLut, WetLutSampler, capUV")))
+					{
+						bHasCapillaryLutSample = true;
+					}
+					if (Custom->Code.Contains(TEXT("float layerBFade = 1.0 - smoothstep(1000.0, 1800.0, camDistCm)")))
+					{
+						bHasLayerBConvergence = true;
+					}
+					if (Custom->Code.Contains(TEXT("struct PuddleHashNoise")))
+					{
+						bHasLegacyPuddleHash = true;
+					}
+					if (Custom->Code.Contains(TEXT("sin(WPos.x *")))
+					{
+						bHasLegacyPuddleMacroTrig = true;
+					}
+					if (Custom->Code.Contains(TEXT("float warp1 = sin(adv.y")))
+					{
+						bHasLegacyCapillaryTrig = true;
+					}
+				}
+				if (Spec.ExpectedCc0AsphaltBase != nullptr)
+				{
+					if (const UMaterialExpressionTextureSample* TexExpr = Cast<UMaterialExpressionTextureSample>(Expr))
+					{
+						if (TexExpr->Texture && TexExpr->Texture->GetName() == Spec.ExpectedCc0AsphaltBase)
+						{
+							bHasExpectedCc0Asphalt = true;
+						}
+					}
+				}
+			}
+
+			TestTrue(FString::Printf(TEXT("P1.4-A2: %s samples T_WetRoad_PuddleCapillaryLUT for organic puddle noise"), Spec.Path),
+				bHasWetLutSample);
+			TestTrue(FString::Printf(TEXT("P1.4-A2: %s samples T_WetRoad_PuddleCapillaryLUT for capillary micro-waves"), Spec.Path),
+				bHasCapillaryLutSample);
+			TestTrue(FString::Printf(TEXT("P1.4-A2: %s converges Layer B rain ripples over 10-18 m"), Spec.Path),
+				bHasLayerBConvergence);
+			TestFalse(FString::Printf(TEXT("P1.4-A2: %s eliminates runtime PuddleHashNoise in compiled HLSL"), Spec.Path),
+				bHasLegacyPuddleHash);
+			TestFalse(FString::Printf(TEXT("P1.4-A2: %s eliminates runtime macro puddle sin(WPos.x) in compiled HLSL"), Spec.Path),
+				bHasLegacyPuddleMacroTrig);
+			TestFalse(FString::Printf(TEXT("P1.4-A2: %s eliminates legacy 10-trig capillary loop in compiled HLSL"), Spec.Path),
+				bHasLegacyCapillaryTrig);
+			if (Spec.ExpectedCc0AsphaltBase != nullptr)
+			{
+				TestTrue(FString::Printf(TEXT("P1.4-A2: %s preserves Track 2.0-C 2K CC0 %s"), Spec.Path, Spec.ExpectedCc0AsphaltBase),
+					bHasExpectedCc0Asphalt);
+			}
+		}
 	}
 
 	return !HasAnyErrors();

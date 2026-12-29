@@ -289,4 +289,74 @@ inline constexpr float GridAirLpHz             = 620.0f;   // Hz, soft natural o
 inline constexpr float GridAirFadeStartKph     = 10.0f;    // km/h
 inline constexpr float GridAirFadeEndKph       = 42.0f;    // km/h (strictly 0.0 above 42 km/h!)
 }
+
+// =============================================================================
+// Audio 2.0 Wave 2.0-A: Physics 1.6 Damage Acoustics, Real Wind/Density &
+// Ground-Effect Front-Splitter Floor Seal (0-cost bypass when undamaged/high).
+// =============================================================================
+namespace DamageAeroAcoustics
+{
+inline constexpr float AeroDamageOnset         = 0.12f;    // [0..1] FrontAero / RearAero bypass floor
+inline constexpr float AeroDamageMinSpeedKph   = 70.0f;    // km/h, onset for damaged-carbon aero whistle & flutter
+inline constexpr float AeroDamageFullSpeedKph  = 210.0f;   // km/h
+inline constexpr float AeroWhistleHzLo         = 1150.0f;  // Hz, torn splitter/endplate vortex whistle low
+inline constexpr float AeroWhistleHzHi         = 3150.0f;  // Hz, torn splitter/endplate vortex whistle high
+inline constexpr float AeroWhistleQ            = 2.65f;
+inline constexpr float AeroWhistleGain         = 0.44f;
+inline constexpr float CarbonFlutterHzL        = 138.0f;   // Hz, damaged front/rear carbon panel micro-flutter (85-240 Hz)
+inline constexpr float CarbonFlutterHzR        = 176.0f;   // Hz
+inline constexpr float CarbonFlutterQ          = 1.65f;
+inline constexpr float CarbonFlutterModHz      = 19.0f;    // Hz, irregular airflow panel buffeting rate
+inline constexpr float CarbonFlutterGain       = 0.58f;
+inline constexpr float DamageSmoothRateHz      = 18.0f;    // 1/s
+
+// Single-corner damaged suspension wheel-bearing hum & kerb/bump-stop loose rattle
+inline constexpr float SuspDamageOnset         = 0.10f;    // [0..1] zero-cost bypass below 0.10
+inline constexpr float SuspHumHzBase           = 185.0f;   // Hz, wheel-speed-locked bearing/rub hum base
+inline constexpr float SuspHumHzSpan           = 330.0f;   // Hz (sweeps 185-515 Hz with WheelOmegaRad)
+inline constexpr float SuspHumOmegaRef         = 160.0f;   // rad/s (~200 km/h on 0.34 m wheel)
+inline constexpr float SuspHumQ                = 2.35f;
+inline constexpr float SuspHumGain             = 0.34f;
+inline constexpr float SuspRattleVelOnsetMps   = 0.35f;    // m/s, |SuspVelMps[I]| rattle trigger threshold
+inline constexpr float SuspRattleBumpOnsetN    = 300.0f;   // N, BumpStopForceN[I] rattle trigger threshold
+inline constexpr float SuspRattleLowHz         = 142.0f;   // Hz, loose wishbone/monocoque knock
+inline constexpr float SuspRattleHighHz        = 1420.0f;  // Hz, metallic/carbon collar click
+inline constexpr float SuspRattleQ             = 2.10f;
+inline constexpr float SuspRattleDecaySec      = 0.036f;   // s, short damped knock
+inline constexpr float SuspRattleGain          = 0.36f;    // strictly capped below tire noise
+}
+
+namespace GroundEffectAcoustics
+{
+// [Real/Acoustic] FIA GT3 static front ride height ~58 mm; mild ground-effect stall 14-22 mm.
+inline constexpr float MinSpeedKph             = 120.0f;   // km/h, zero-cost bypass below 120 km/h
+inline constexpr float FullSpeedKph            = 245.0f;   // km/h
+inline constexpr float RideHeightOnsetM        = 0.045f;   // 45 mm, onset of underfloor venturi pressure seal
+inline constexpr float RideHeightPeakM         = 0.014f;   // 14 mm, peak floor-seal pressure surge right before bottoming
+inline constexpr float SealLowHzL              = 92.0f;    // Hz, 65-190 Hz floor seal pressure surge
+inline constexpr float SealLowHzR              = 106.0f;   // Hz
+inline constexpr float SealLowQ                = 1.18f;
+inline constexpr float SealMidHzL              = 158.0f;   // Hz
+inline constexpr float SealMidHzR              = 176.0f;   // Hz
+inline constexpr float SealMidQ                = 1.38f;
+inline constexpr float SealGain                = 0.62f;
+inline constexpr float SealHoodBoost           = 1.38f;
+inline constexpr float SealSmoothRateHz        = 24.0f;    // 1/s
+}
+
+namespace WindFieldAcoustics
+{
+// [Real/Acoustic] ISA sea-level dry air density (kg/m^3).
+inline constexpr float StdAirDensityKgM3       = 1.225f;
+inline constexpr float DensityRatioMin         = 0.70f;
+inline constexpr float DensityRatioMax         = 1.25f;
+inline constexpr float GustCouplingDepth       = 0.28f;    // real WindGustAlpha amplitude modulation depth on laminar flow
+inline constexpr float CrosswindMinSpeedMps    = 8.0f;     // denominator floor when computing crosswind yaw angle
+inline constexpr float StandstillWindOnsetMps  = 4.5f;     // m/s, strong ambient wind audible on standstill grid
+inline constexpr float StandstillWindFullMps   = 18.0f;    // m/s
+inline constexpr float StandstillWingHz        = 340.0f;   // Hz, wind across rear wing elements
+inline constexpr float StandstillSeamHz        = 1180.0f;  // Hz, wind whistling past cockpit window seams
+inline constexpr float StandstillWindQ         = 1.45f;
+inline constexpr float StandstillWindGain      = 0.26f;
+}
 }

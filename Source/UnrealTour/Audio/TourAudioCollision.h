@@ -265,10 +265,15 @@ inline TourSound::EPropMaterial ClassifyPropMaterial(const UPrimitiveComponent* 
 // Profile-aware: GT3 uses FIA titanium skid block (>= 750 N); SU7 Ultra uses a damped composite
 // road-track undertray (>= 1800 N, dry composite rub) so hard-braking nose dives never false-trigger
 // metallic scraping pulses.
+inline constexpr float Gt3FloorSkidOnsetIntactN    = 650.0f;  // N, undamaged GT3 titanium skid onset
+inline constexpr float Gt3FloorSkidOnsetDamagedN   = 380.0f;  // N, fully damaged front splitter lowered skid onset
+inline constexpr float EvFloorSkidOnsetN           = 1800.0f; // N, SU7 composite road-track undertray onset
+
 inline TourSound::FScrapeContactState ComputeFloorSkidState(
     float FloorBottomingForceN,
     float SpeedKph,
-    TourSound::EVehicleProfile Profile = TourSound::EVehicleProfile::GT3_V10)
+    TourSound::EVehicleProfile Profile = TourSound::EVehicleProfile::GT3_V10,
+    float DamageFrontAero = 0.f)
 {
     TourSound::FScrapeContactState Out;
     const bool bGT3 = TourSound::IsGt3IceProfile(Profile);
@@ -280,7 +285,10 @@ inline TourSound::FScrapeContactState ComputeFloorSkidState(
     if (!FMath::IsFinite(FloorBottomingForceN) || !FMath::IsFinite(SpeedKph))
         return Out;
     const float SpeedMps = FMath::Max(SpeedKph, 0.f) / 3.6f;
-    const float OnsetN = bGT3 ? 650.f : 1800.f;
+    const float SafeFrontDmg = FMath::IsFinite(DamageFrontAero) ? FMath::Clamp(DamageFrontAero, 0.f, 1.f) : 0.f;
+    const float OnsetN = bGT3
+        ? FMath::Lerp(Gt3FloorSkidOnsetIntactN, Gt3FloorSkidOnsetDamagedN, SafeFrontDmg)
+        : EvFloorSkidOnsetN;
     const float MinSpeedMps = bGT3 ? 2.5f : 4.5f;
     if (FloorBottomingForceN <= OnsetN || SpeedMps <= MinSpeedMps)
         return Out;

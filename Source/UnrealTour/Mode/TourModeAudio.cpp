@@ -490,10 +490,12 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         EvalAcousticZoneList(Route.Survey->AmbientAcousticZones);
     }
 
-    // Wave 3 / Monza: Read-only 1D trackside barrier / concrete pit-wall clearance & side pan for close-wall slapback
-    // (zero track geometry changes, zero raycasts; exact 0.0 audio effect in open track >= WallMaxDistM).
+    // Wave 3 / Monza + Audio 2.0 Wave 2.0-A: Read-only 1D trackside barrier / concrete pit-wall clearance
+    // & independent LeftClearM / RightClearM for 8x8 FDN asymmetric early reflections (zero raycasts).
     Sound.WallDistanceM = 100.f;
     Sound.WallPan = 0.f;
+    Sound.LeftWallDistanceM = 100.f;
+    Sound.RightWallDistanceM = 100.f;
     if (Route.Length > 0. && !Route.Points.IsEmpty())
     {
         const FVector WallCarPosCm = Chassis ? Chassis->GetComponentLocation() : GetActorLocation();
@@ -504,10 +506,15 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         constexpr double CarHalfWidthCm = 100.0;
         const double LeftClearM  = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 0) + SignedLatCm - CarHalfWidthCm) * 0.01);
         const double RightClearM = FMath::Max(0.25, (Route.WallAtEdge(WallProj.Edge, 1) - SignedLatCm - CarHalfWidthCm) * 0.01);
+        const FVector CarFwd = WallCarQuat.GetAxisX();
+        const bool bForwardHeading = ((FVector2D(CarFwd.X, CarFwd.Y) | WallProj.Tangent) >= 0.0);
+        if (FMath::IsFinite(LeftClearM) && FMath::IsFinite(RightClearM))
+        {
+            Sound.LeftWallDistanceM  = float(FMath::Clamp(bForwardHeading ? LeftClearM  : RightClearM, 0.25, 100.0));
+            Sound.RightWallDistanceM = float(FMath::Clamp(bForwardHeading ? RightClearM : LeftClearM,  0.25, 100.0));
+        }
         double ChosenClearM = FMath::Min(LeftClearM, RightClearM);
         float RawWallSide = (LeftClearM <= RightClearM) ? -1.f : 1.f;
-        // On single-sided concrete pit walls (e.g. Monza +1 right wall), honor the concrete wall even when the
-        // opposite grassy verge barrier sits slightly closer than MaxSlapDistM.
         if (ZoneWallSide > 0 && RightClearM < double(Sound.WallMaxDistM) && LeftClearM >= double(TourSound::WallSlapbackMaxDistM))
         {
             ChosenClearM = RightClearM;
@@ -521,16 +528,16 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         if (FMath::IsFinite(ChosenClearM))
         {
             Sound.WallDistanceM = float(FMath::Clamp(ChosenClearM, 0.25, 100.0));
-            const FVector CarFwd = WallCarQuat.GetAxisX();
-            const float HeadingSign = ((FVector2D(CarFwd.X, CarFwd.Y) | WallProj.Tangent) >= 0.0) ? 1.f : -1.f;
+            const float HeadingSign = bForwardHeading ? 1.f : -1.f;
             const float Asym = float(FMath::Clamp(FMath::Abs(RightClearM - LeftClearM) / 3.0, 0.0, 1.0));
             Sound.WallPan = FMath::Clamp(RawWallSide * HeadingSign * Asym, -1.f, 1.f);
         }
     }
     if (bZoneForcedUnderpassWall && ZoneForcedWallDistM > 0.f)
     {
-        // Tight concrete bridge piers / soffit inside crossover or overhead-bridge underpass produce bilateral close slapback.
         Sound.WallDistanceM = FMath::Min(Sound.WallDistanceM, ZoneForcedWallDistM);
+        Sound.LeftWallDistanceM = FMath::Min(Sound.LeftWallDistanceM, ZoneForcedWallDistM);
+        Sound.RightWallDistanceM = FMath::Min(Sound.RightWallDistanceM, ZoneForcedWallDistM);
         Sound.WallPan *= 0.25f;
     }
 
@@ -623,17 +630,24 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     Sound.ThunderPan = 0.f;
     Sound.DraftSprayExposure = 0.f;
     Sound.WindGustAlpha = 0.f;
+    // Audio 2.0 Wave 2.0-A: All-weather read-only wind field, relative airspeed, crosswind & live air density bridge.
+    FVector AmbientWindWorldMps = FVector::ZeroVector;
     if (const UWorld* AudioWorld = GetWorld())
     {
         if (const UTourWeatherSubsystem* WxSub = AudioWorld->GetSubsystem<UTourWeatherSubsystem>())
         {
             const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+            if (FMath::IsFinite(WxVis.WindVelocityMps.X) && FMath::IsFinite(WxVis.WindVelocityMps.Y))
+            {
+                AmbientWindWorldMps = FVector(double(WxVis.WindVelocityMps.X), double(WxVis.WindVelocityMps.Y), 0.0);
+            }
+            // Lift dry-weather zeroing gate: consume live WindGustAlpha in all weather conditions.
+            Sound.WindGustAlpha = FMath::IsFinite(WxVis.WindGustAlpha)
+                ? FMath::Clamp(WxVis.WindGustAlpha, 0.f, 1.f) : 0.f;
             if (Sound.RainIntensity > 1e-4f || Sound.TrackWetnessGlobal > 1e-4f)
             {
                 Sound.DraftSprayExposure = FMath::IsFinite(WxVis.DraftSprayExposure)
                     ? FMath::Clamp(WxVis.DraftSprayExposure, 0.f, 1.f) : 0.f;
-                Sound.WindGustAlpha = FMath::IsFinite(WxVis.WindGustAlpha)
-                    ? FMath::Clamp(WxVis.WindGustAlpha, 0.f, 1.f) : 0.f;
             }
             if (Sound.RainIntensity > 1e-4f)
             {
@@ -643,6 +657,35 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
                 Sound.ThunderPan = WxVis.ThunderPan;
             }
         }
+    }
+    {
+        FVector CarVelWorldMps = Chassis ? (Chassis->GetPhysicsLinearVelocity() * 0.01) : (CarQuat.GetAxisX() * (Speed / 3.6));
+        if (!FMath::IsFinite(CarVelWorldMps.X) || !FMath::IsFinite(CarVelWorldMps.Y))
+            CarVelWorldMps = FVector::ZeroVector;
+        const FVector RelAirWorldMps = CarVelWorldMps - AmbientWindWorldMps;
+        Sound.RelativeAirSpeedMps = float(FMath::Clamp(RelAirWorldMps.Size2D(), 0.0, 140.0));
+        const FVector CarRightVec = CarQuat.GetAxisY();
+        Sound.AmbientCrosswindMps = float(FMath::Clamp(AmbientWindWorldMps | CarRightVec, -40.0, 40.0));
+        const double LiveRho = (bGT3 && FMath::IsFinite(TireState.AeroAirDensityKgM3) && TireState.AeroAirDensityKgM3 > 0.5)
+            ? TireState.AeroAirDensityKgM3
+            : ((FMath::IsFinite(Wx.AirDensityKgM3) && Wx.AirDensityKgM3 > 0.5f) ? double(Wx.AirDensityKgM3) : 1.225);
+        Sound.AirDensityRatio = float(FMath::Clamp(LiveRho / 1.225, 0.70, 1.25));
+    }
+    // Audio 2.0 Wave 2.0-A: Read-only Physics 1.6 TourDamage::FState bridge (0.0 when DamageMode == Off).
+    if (TireState.DamageState.IsEnabled())
+    {
+        Sound.DamageFrontAero = FMath::Clamp(FiniteOr(TireState.DamageState.FrontAero, 0.f), 0.f, 1.f);
+        Sound.DamageRearAero  = FMath::Clamp(FiniteOr(TireState.DamageState.RearAero, 0.f), 0.f, 1.f);
+        for (int32 C = 0; C < TourSound::NumWheels; ++C)
+        {
+            Sound.DamageCornerSusp[C] = FMath::Clamp(FiniteOr(TireState.DamageState.CornerSusp[C], 0.f), 0.f, 1.f);
+        }
+    }
+    else
+    {
+        Sound.DamageFrontAero = 0.f;
+        Sound.DamageRearAero = 0.f;
+        for (int32 C = 0; C < TourSound::NumWheels; ++C) Sound.DamageCornerSusp[C] = 0.f;
     }
     Sound.EgoRainOcclusion = Route.Survey.IsValid()
         ? FMath::Clamp(Route.Survey->QueryOverheadRainOcclusion(CarPosCm, CarStationM), 0.f, 1.f)
@@ -1012,9 +1055,9 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
         Sound.LsdLockTorqueNorm = 0.f;
     }
 
-    // Wire continuous GT3/SU7 underbody floor-bottoming scrape directly from Ledger.Floor.Z (profile-aware).
+    // Wire continuous GT3/SU7 underbody floor-bottoming scrape directly from Ledger.Floor.Z (damage-aware!).
     Sound.ScrapeContacts[static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid)] =
-        TourAudio::ComputeFloorSkidState(WTel.FloorBottomingForceN, float(Speed), Sound.Profile);
+        TourAudio::ComputeFloorSkidState(WTel.FloorBottomingForceN, float(Speed), Sound.Profile, Sound.DamageFrontAero);
 
     if (WTel.bValid)
     {

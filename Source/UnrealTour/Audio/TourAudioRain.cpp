@@ -129,15 +129,15 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
             const float SpdSqArch = SpdNormArch * SpdNormArch;
             const float TargetDrumL = ExciteL * SpdSqArch * CabinWeight;
             const float TargetDrumR = ExciteR * SpdSqArch * CabinWeight;
-            const float DrumCoef = 1.f - FMath::Exp(-SubDt * RA::ArchDrumSmoothHz);
+            const float DrumCoef = ComputeRateEnvCoef(SubDt, RA::ArchDrumSmoothHz);
             D.ArchDrumEnvL += DrumCoef * (TargetDrumL - D.ArchDrumEnvL);
             D.ArchDrumEnvR += DrumCoef * (TargetDrumR - D.ArchDrumEnvR);
 
             if (D.ArchDrumEnvL > RA::SlotActiveEpsilon || D.ArchDrumEnvR > RA::SlotActiveEpsilon)
             {
                 // 12 kHz control-rate grain modulation + lightweight wheel-arch BP & 1-pole carbon-floor drum.
-                const float GrainCoef = 1.f - FMath::Exp(-2.f * UE_PI * RA::ArchDrumGrainLpHz * Dt * 4.f);
-                const float FloorCoef = 1.f - FMath::Exp(-2.f * UE_PI * RA::FloorDrumBpHzL * Dt);
+                const float GrainCoef = ComputeOnePoleLpCoef(Rate * 0.25f, RA::ArchDrumGrainLpHz);
+                const float FloorCoef = ComputeOnePoleLpCoef(Rate, RA::FloorDrumBpHzL);
                 const float MatGain = bGT3 ? RA::ArchDrumGt3Gain : RA::ArchDrumEvGain;
                 const float GainL = D.ArchDrumEnvL * MatGain;
                 const float GainR = D.ArchDrumEnvR * MatGain;
@@ -219,7 +219,7 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
         return;
     }
 
-    const float RainAlpha = 1.f - FMath::Exp(-SubDt / RA::RainSmoothTauSec);
+    const float RainAlpha = ComputeTauEnvCoef(SubDt, RA::RainSmoothTauSec);
     D.RainSmooth += RainAlpha * (TargetRain - D.RainSmooth);
     if (TargetRain <= RA::RainBypassEpsilon && D.RainSmooth <= RA::RainBypassEpsilon)
     {
@@ -237,11 +237,11 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     const float TargetWindGust = Unit(SafeFiniteRain(State.WindGustAlpha, 0.f));
 
     // Independent occlusion & Rain v2.1 telemetry smoothing.
-    const float ListenerOcclAlpha = 1.f - FMath::Exp(-SubDt / RA::ListenerOcclTauSec);
-    const float EgoOcclAlpha = 1.f - FMath::Exp(-SubDt / RA::EgoOcclTauSec);
-    const float WindAlpha = 1.f - FMath::Exp(-SubDt / RA::WindSmoothTauSec);
-    const float DraftAlpha = 1.f - FMath::Exp(-SubDt / RA::DraftSprayTauSec);
-    const float GustAlpha = 1.f - FMath::Exp(-SubDt / RA::WindGustTauSec);
+    const float ListenerOcclAlpha = ComputeTauEnvCoef(SubDt, RA::ListenerOcclTauSec);
+    const float EgoOcclAlpha = ComputeTauEnvCoef(SubDt, RA::EgoOcclTauSec);
+    const float WindAlpha = ComputeTauEnvCoef(SubDt, RA::WindSmoothTauSec);
+    const float DraftAlpha = ComputeTauEnvCoef(SubDt, RA::DraftSprayTauSec);
+    const float GustAlpha = ComputeTauEnvCoef(SubDt, RA::WindGustTauSec);
     D.ListenerOcclSmooth += ListenerOcclAlpha * (TargetListenerOccl - D.ListenerOcclSmooth);
     D.EgoOcclSmooth += EgoOcclAlpha * (TargetEgoOccl - D.EgoOcclSmooth);
     D.WindSmooth += WindAlpha * (TargetWind - D.WindSmooth);
@@ -280,7 +280,7 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
 
     // Organic wind-sway modulation coupled with Rain v2.1 WindGustAlpha.
     const float WindNorm = Unit(D.WindSmooth / RA::WindNormRefMps);
-    const float GustCoef = 1.f - FMath::Exp(-2.f * UE_PI * (RA::GustBaseHz + RA::GustWindHzSpan * WindNorm) * SubDt);
+    const float GustCoef = ComputeRateEnvCoef(SubDt, 2.f * UE_PI * (RA::GustBaseHz + RA::GustWindHzSpan * WindNorm));
     D.WindGustLp1 += GustCoef * (D.Rng.NextSigned() - D.WindGustLp1);
     D.WindGustLp2 += GustCoef * (D.WindGustLp1 - D.WindGustLp2);
     const float GustSwell = 1.f + RA::WindGustBedBoost * D.WindGustAlphaSmooth;
@@ -295,10 +295,10 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     float TargetLpHz = FMath::Lerp(OpenLpHz, CabinLpHz, CabinWeight);
     TargetLpHz = FMath::Min(TargetLpHz, FMath::Lerp(OpenLpHz, RA::BridgeOcclLpHz, D.ListenerOcclSmooth));
 
-    const float BedHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * BedHpHz * Dt);
-    const float MistHpCoef = 1.f - FMath::Exp(-2.f * UE_PI * MistHpHz * Dt);
-    const float BedLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * TargetLpHz * Dt);
-    const float FatigueLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * RA::FatigueShelfCutoffHz * Dt);
+    const float BedHpCoef = ComputeOnePoleLpCoef(Rate, BedHpHz);
+    const float MistHpCoef = ComputeOnePoleLpCoef(Rate, MistHpHz);
+    const float BedLpCoef = ComputeOnePoleLpCoef(Rate, TargetLpHz);
+    const float FatigueLpCoef = ComputeOnePoleLpCoef(Rate, RA::FatigueShelfCutoffHz);
 
     const float BodyMix = FMath::Lerp(RA::BodyMixOpen, RA::BodyMixCabin, CabinWeight);
     const float MistMix = FMath::Lerp(RA::MistMixOpen, RA::MistMixCabin, CabinWeight) * (1.f - RA::MistOcclAtten * D.ListenerOcclSmooth);
@@ -311,7 +311,7 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     const float PortalBleedGain = (D.EgoOcclSmooth > 0.05f)
         ? (RainCurve * RA::PortalBleedGain * PortalEdgeWeight * SpeedDuck) : 0.f;
     const float PortalLpCoef = (PortalBleedGain > RA::FilterActiveEpsilon)
-        ? (1.f - FMath::Exp(-2.f * UE_PI * RA::PortalBleedLpHz * Dt)) : 0.f;
+        ? ComputeOnePoleLpCoef(Rate, RA::PortalBleedLpHz) : 0.f;
 
     // High-speed A-pillar / side-window rainflow slip + Rain v2.1 DraftSprayExposure mist surge (Hood only).
     const float DropExposure = 1.f - D.EgoOcclSmooth;
@@ -322,8 +322,8 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
             * (RA::APillarBaseGain * APillarSpeedGate + RA::APillarDraftBoost * D.DraftSpraySmooth * (0.35f + 0.65f * SpeedNorm))
             * SpeedDuck)
         : 0.f;
-    const float APillarHpCoef = (APillarGain > RA::FilterActiveEpsilon) ? (1.f - FMath::Exp(-2.f * UE_PI * RA::APillarHpHz * Dt)) : 0.f;
-    const float APillarLpCoef = (APillarGain > RA::FilterActiveEpsilon) ? (1.f - FMath::Exp(-2.f * UE_PI * RA::APillarLpHz * Dt)) : 0.f;
+    const float APillarHpCoef = (APillarGain > RA::FilterActiveEpsilon) ? ComputeOnePoleLpCoef(Rate, RA::APillarHpHz) : 0.f;
+    const float APillarLpCoef = (APillarGain > RA::FilterActiveEpsilon) ? ComputeOnePoleLpCoef(Rate, RA::APillarLpHz) : 0.f;
 
     // Hood/Cockpit 4-slot per-side Poisson raindrop impacts (strictly 0 in Chase & TV!).
     const bool bAllowDrops = (CabinWeight > RA::CabinActiveEpsilon) && (D.RainSmooth > 1e-3f) && (DropExposure > RA::CabinActiveEpsilon);
@@ -526,9 +526,9 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     if (D.Thunder.bActive)
     {
         auto& Th = D.Thunder;
-        const float SubLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * RA::ThunderSubLpHz * Dt);
-        const float MidLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * RA::ThunderMidLpHz * Dt);
-        const float ModCoef = 1.f - FMath::Exp(-2.f * UE_PI * RA::ThunderModLpHz * Dt);
+        const float SubLpCoef = ComputeOnePoleLpCoef(Rate, RA::ThunderSubLpHz);
+        const float MidLpCoef = ComputeOnePoleLpCoef(Rate, RA::ThunderMidLpHz);
+        const float ModCoef = ComputeOnePoleLpCoef(Rate, RA::ThunderModLpHz);
         const float ShelterAtten = FMath::Lerp(1.f, RA::ThunderOcclAtten, D.ListenerOcclSmooth)
             * FMath::Lerp(1.f, RA::ThunderCabinAtten, CabinWeight);
         const float MasterThunderGain = Th.Intensity * RA::ThunderMasterGain * ShelterAtten * SpeedDuck;

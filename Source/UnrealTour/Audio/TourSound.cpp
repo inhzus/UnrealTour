@@ -149,6 +149,15 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.ChassisStiffnessNorm = FMath::IsFinite(Target.ChassisStiffnessNorm) ? FMath::Clamp(Target.ChassisStiffnessNorm, 0.f, 2.5f) : 0.f;
     State.DraftSprayExposure = Unit(FMath::IsFinite(Target.DraftSprayExposure) ? Target.DraftSprayExposure : 0.f);
     State.WindGustAlpha = Unit(FMath::IsFinite(Target.WindGustAlpha) ? Target.WindGustAlpha : 0.f);
+    State.DamageFrontAero = Unit(FMath::IsFinite(Target.DamageFrontAero) ? Target.DamageFrontAero : 0.f);
+    State.DamageRearAero = Unit(FMath::IsFinite(Target.DamageRearAero) ? Target.DamageRearAero : 0.f);
+    for (int32 C = 0; C < NumWheels; ++C)
+        State.DamageCornerSusp[C] = Unit(FMath::IsFinite(Target.DamageCornerSusp[C]) ? Target.DamageCornerSusp[C] : 0.f);
+    State.RelativeAirSpeedMps = FMath::IsFinite(Target.RelativeAirSpeedMps) ? FMath::Clamp(Target.RelativeAirSpeedMps, -1.f, 140.f) : -1.f;
+    State.AmbientCrosswindMps = FMath::IsFinite(Target.AmbientCrosswindMps) ? FMath::Clamp(Target.AmbientCrosswindMps, -40.f, 40.f) : 0.f;
+    State.AirDensityRatio = FMath::IsFinite(Target.AirDensityRatio) ? FMath::Clamp(Target.AirDensityRatio, 0.70f, 1.25f) : 1.0f;
+    State.LeftWallDistanceM = FMath::IsFinite(Target.LeftWallDistanceM) ? FMath::Clamp(Target.LeftWallDistanceM, -1.f, 100.f) : -1.f;
+    State.RightWallDistanceM = FMath::IsFinite(Target.RightWallDistanceM) ? FMath::Clamp(Target.RightWallDistanceM, -1.f, 100.f) : -1.f;
     State.Road = Target.Road;
 
     for (int32 I = 0; I < TourAudio::FEngineAudioProfile::MaxOnBands; ++I) Gt3OnPos[I] = double(I * 1733);
@@ -195,6 +204,7 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     PrevShiftPhase = State.ShiftPhase;
     LastShiftEventCounter = State.ShiftEventCounter;
     LastConsumedBackfireEventId = State.BackfireEventId;
+    LastConsumedBackfireKind = 0u;
     bHasWave0Telemetry = IsGt3IceProfile(State.Profile) &&
         (State.EngineTorqueNorm >= 0.f || State.EngineThrottleActual >= 0.f ||
          State.ShiftPhase != 0u || State.ShiftEventCounter != 0u || State.BackfireEventId != 0u);
@@ -300,15 +310,26 @@ void FVoice::IngestBackfireEvent(const FFrame& Target)
     if (Target.BackfireEventId > LastConsumedBackfireEventId && Target.BackfireEventId != 0u)
     {
         LastConsumedBackfireEventId = Target.BackfireEventId;
+        LastConsumedBackfireKind = Target.BackfireTriggerKind;
         const FEngineAudioProfile& EngProf = GetEngineAudioProfile(State.Profile);
         const float Rev = Unit((State.Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
         const float BfInt = FMath::Clamp(
             (FMath::IsFinite(Target.BackfireIntensity) && Target.BackfireIntensity > 0.f) ? Target.BackfireIntensity : 0.85f,
             0.25f, 1.35f);
-        // Item 419 Option A 1:1 subset detonation overlay routed through Channel E (pre-Formants/ExhaustLp/CabinLp/FIR/Slapback).
-        TriggerEgoOneShot(EngProf.ExhaustPopGroup,
-            0.94f + 0.20f * Rev + 0.06f * Rng.NextSigned(),
-            0.56f * BfInt, 0.78f, true);
+        // Audio 2.0 Wave 2.0-A: Activate BackfireTriggerKind 4-state acoustic differentiation
+        // (1=UpshiftCut crisp +1.5 dB/+6% pitch, 2=DownshiftBlip compact, 3=LiftOffOverrun heat-coupled deep chain, 4=LimiterCutPop tight HP).
+        const PowertrainAcoustics::FBackfireKindSpec Spec = PowertrainAcoustics::GetBackfireKindSpec(Target.BackfireTriggerKind);
+        const float Heat = (State.ExhaustHeat >= 0.f) ? Unit(State.ExhaustHeat) : 0.65f;
+        const float HeatScale = (Target.BackfireTriggerKind == 3u) ? FMath::Lerp(0.84f, 1.16f, Heat) : 1.0f;
+        const float Pitch = (0.94f + 0.20f * Rev + 0.06f * Rng.NextSigned()) * Spec.PitchMul;
+        const float Gain = 0.56f * BfInt * Spec.GainMul * HeatScale;
+        TriggerEgoOneShot(EngProf.ExhaustPopGroup, Pitch, Gain, Spec.Priority, true);
+        if (Spec.CrackleAddGain > 0.01f)
+        {
+            PowertrainDsp.ThermalCrackleEnv = FMath::Max(PowertrainDsp.ThermalCrackleEnv, Spec.CrackleAddGain * BfInt * HeatScale);
+            if (Spec.SubThumpMul > 0.9f)
+                PowertrainDsp.ThermalCrackleSubEnv = FMath::Max(PowertrainDsp.ThermalCrackleSubEnv, 0.35f * Spec.SubThumpMul * BfInt * HeatScale);
+        }
         ++EgoBackfireDetonationTriggers;
     }
 }
@@ -397,8 +418,8 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
 {
     namespace PA = PowertrainAcoustics;
     const float SubDt = Dt * float(SubCount);
-    const float SubFast = 1.f - FMath::Exp(-SubDt * PA::SubFastRateHz);
-    const float SubSlow = 1.f - FMath::Exp(-SubDt * PA::SubSlowRateHz);
+    const float SubFast = ComputeRateEnvCoef(SubDt, PA::SubFastRateHz);
+    const float SubSlow = ComputeRateEnvCoef(SubDt, PA::SubSlowRateHz);
     const float PrevMaster = State.Master;
 
     if (bResetFadeOnly)
@@ -417,12 +438,12 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
                 const float TargetCutVal = (TargetShiftPhase == EShiftPhase::UpshiftCut)
                     ? 1.f : Unit(Target.PhysicsShiftCut);
                 const float CutTau = (TargetCutVal >= Cut) ? PA::ShiftCutAttackTauSec : PA::ShiftCutReleaseTauSec;
-                Cut += (1.f - FMath::Exp(-SubDt / CutTau)) * (TargetCutVal - Cut);
+                Cut += ComputeTauEnvCoef(SubDt, CutTau) * (TargetCutVal - Cut);
 
                 const float TargetBlipVal = (TargetShiftPhase == EShiftPhase::DownshiftBlip)
                     ? FMath::Max(Unit(Target.PhysicsBlip), 0.85f) : Unit(Target.PhysicsBlip);
                 const float BlipTau = (TargetBlipVal >= Blip) ? PA::ShiftBlipAttackTauSec : PA::ShiftBlipReleaseTauSec;
-                Blip += (1.f - FMath::Exp(-SubDt / BlipTau)) * (TargetBlipVal - Blip);
+                Blip += ComputeTauEnvCoef(SubDt, BlipTau) * (TargetBlipVal - Blip);
             }
             else
             {
@@ -456,7 +477,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             const bool bFastShiftWin = (CurPhase == EShiftPhase::UpshiftCut || CurPhase == EShiftPhase::DownshiftBlip)
                 || (Target.bPhysicsGearbox && (Target.PhysicsShiftCut > 0.35f || Target.PhysicsBlip > 0.25f));
             const float RpmTau = bFastShiftWin ? PA::RpmShiftFastTauSec : PA::RpmNormalTrackTauSec;
-            const float RpmCoef = 1.f - FMath::Exp(-SubDt / RpmTau);
+            const float RpmCoef = ComputeTauEnvCoef(SubDt, RpmTau);
             const float SafeRpmRate = FMath::IsFinite(Target.RpmRatePerSec)
                 ? FMath::Clamp(Target.RpmRatePerSec, -PA::RpmRateClampPerSec, PA::RpmRateClampPerSec) : 0.f;
             const float ExtrapDt = FMath::Min(SubFrameElapsedS, PA::RpmExtrapMaxSec);
@@ -515,7 +536,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
             ActiveUnderpassReleaseSec = UnderpassReverbEnvelopeSec;
         }
         const float EnvSec = (TargetUnderpassBoost >= State.UnderpassReverbBoost) ? TargetAtkSec : ActiveUnderpassReleaseSec;
-        const float UnderpassCoef = 1.f - FMath::Exp(-SubDt / EnvSec);
+        const float UnderpassCoef = ComputeTauEnvCoef(SubDt, EnvSec);
         State.UnderpassReverbBoost += UnderpassCoef * (TargetUnderpassBoost - State.UnderpassReverbBoost);
         State.WallDistanceM = FMath::IsFinite(Target.WallDistanceM) ? FMath::Clamp(Target.WallDistanceM, 0.25f, 100.f) : 100.f;
         const float TargetWallPan = FMath::IsFinite(Target.WallPan) ? FMath::Clamp(Target.WallPan, -1.f, 1.f) : 0.f;
@@ -569,6 +590,15 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         State.ChassisStiffnessNorm = FMath::IsFinite(Target.ChassisStiffnessNorm) ? FMath::Clamp(Target.ChassisStiffnessNorm, 0.f, 2.5f) : 0.f;
         State.DraftSprayExposure = Unit(FMath::IsFinite(Target.DraftSprayExposure) ? Target.DraftSprayExposure : 0.f);
         State.WindGustAlpha = Unit(FMath::IsFinite(Target.WindGustAlpha) ? Target.WindGustAlpha : 0.f);
+        State.DamageFrontAero = Unit(FMath::IsFinite(Target.DamageFrontAero) ? Target.DamageFrontAero : 0.f);
+        State.DamageRearAero = Unit(FMath::IsFinite(Target.DamageRearAero) ? Target.DamageRearAero : 0.f);
+        for (int32 C = 0; C < NumWheels; ++C)
+            State.DamageCornerSusp[C] = Unit(FMath::IsFinite(Target.DamageCornerSusp[C]) ? Target.DamageCornerSusp[C] : 0.f);
+        State.RelativeAirSpeedMps = FMath::IsFinite(Target.RelativeAirSpeedMps) ? FMath::Clamp(Target.RelativeAirSpeedMps, -1.f, 140.f) : -1.f;
+        State.AmbientCrosswindMps = FMath::IsFinite(Target.AmbientCrosswindMps) ? FMath::Clamp(Target.AmbientCrosswindMps, -40.f, 40.f) : 0.f;
+        State.AirDensityRatio = FMath::IsFinite(Target.AirDensityRatio) ? FMath::Clamp(Target.AirDensityRatio, 0.70f, 1.25f) : 1.0f;
+        State.LeftWallDistanceM = FMath::IsFinite(Target.LeftWallDistanceM) ? FMath::Clamp(Target.LeftWallDistanceM, -1.f, 100.f) : -1.f;
+        State.RightWallDistanceM = FMath::IsFinite(Target.RightWallDistanceM) ? FMath::Clamp(Target.RightWallDistanceM, -1.f, 100.f) : -1.f;
     }
 
     Mixer.BeginSubBlock(SubCount);
@@ -747,7 +777,7 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         if (!EffectiveScrapes[FloorIdx].bActive && Target.Wheel.bValid)
         {
             EffectiveScrapes[FloorIdx] = TourAudio::ComputeFloorSkidState(
-                Target.Wheel.FloorBottomingForceN, State.SpeedKph, State.Profile);
+                Target.Wheel.FloorBottomingForceN, State.SpeedKph, State.Profile, State.DamageFrontAero);
         }
     }
     ScrapePool.RenderSubBlock(EffectiveScrapes, State.Hood, State.Far,

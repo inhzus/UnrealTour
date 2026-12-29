@@ -391,6 +391,16 @@ struct FFrame
     float ChassisStiffnessNorm = 0.f;  // <= 0 profile fallback; normalized ChassisTorsionalStiffnessNmPerDeg / 35000
     float DraftSprayExposure = 0.f;    // [0..1] Rain v2.1 TourWeatherSubsystem slipstream windshield spray exposure
     float WindGustAlpha = 0.f;         // [0..1] Rain v2.1 TourWeatherSubsystem synchronized storm gust envelope
+    // Audio 2.0 Wave 2.0-A: Physics 1.6 damage, real all-weather wind/density & independent dual-side wall clearance
+    // (trailing POD with safe bypass defaults -> 0 regression on legacy tests & SU7 EV dry baseline).
+    float DamageFrontAero = 0.f;       // [0..1] Physics 1.6 front splitter/aero damage
+    float DamageRearAero = 0.f;        // [0..1] Physics 1.6 rear wing/diffuser aero damage
+    float DamageCornerSusp[NumWheels] = {0.f, 0.f, 0.f, 0.f}; // [0..1] FL, FR, RL, RR corner suspension damage
+    float RelativeAirSpeedMps = -1.f;  // < 0 falls back to SpeedKph/3.6; >= 0 true |v_car - v_wind| (m/s)
+    float AmbientCrosswindMps = 0.f;   // m/s, car-frame +Y lateral crosswind velocity
+    float AirDensityRatio = 1.0f;      // dimensionless, live rho / 1.225 (ISA sea level = 1.0)
+    float LeftWallDistanceM = -1.f;    // < 0 legacy WallDistanceM/WallPan fallback; >= 0 independent left wall clearance (m)
+    float RightWallDistanceM = -1.f;   // < 0 legacy WallDistanceM/WallPan fallback; >= 0 independent right wall clearance (m)
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

@@ -174,4 +174,230 @@ FORCEINLINE float ComputePackPowerNormGain(float EffectiveCount)
     return FMath::Max(FMath::Pow(Denom, -PackNormExponentGamma), PackNormMinGain);
 }
 }
+
+// =============================================================================
+// Audio 2.0 Wave 2.0-A Pillar III: Door-to-Door (< 6.0 m) Close Hero Rival
+// Near-Field Low-End Pressure Coupling (60-180 Hz) & > 1.2 kHz ILD Head Shadow
+// Strictly 0-cost bypassed when DistanceM >= 6.0 m!
+// =============================================================================
+namespace DoorToDoorAcoustics
+{
+inline constexpr float MaxDistM                = 6.0f;     // m, exact 0.0 bypass >= 6.0 m
+inline constexpr float FullDistM               = 2.0f;     // m, full side-by-side proximity pressure
+inline constexpr float SideBySideFrontDotMax   = 0.55f;    // |FrontDot| <= 0.55 full side-by-side
+inline constexpr float SideBySideFrontDotFade  = 0.82f;    // smooth fade out for straight ahead/behind
+inline constexpr float NearLowBandHz           = 122.0f;   // Hz, 60-180 Hz door-panel pressure resonance
+inline constexpr float NearLowBandQ            = 0.88f;
+inline constexpr float NearLowBoostMinDb       = 2.0f;     // dB (+2.0 dB at ~4.5 m side-by-side)
+inline constexpr float NearLowBoostMaxDb       = 3.2f;     // dB (+3.2 dB at <= 2.0 m door-to-door)
+inline constexpr float IldHeadShadowHz         = 1200.0f;  // Hz, > 1.2 kHz far-ear head-shadow attenuation
+inline constexpr float IldMaxFarEarAtten       = 0.36f;    // up to ~3.9 dB HF attenuation on far ear at |Pan| = 1
+inline constexpr float IldMinPanAbs            = 0.12f;    // center-panned cars have 0 ILD asymmetry
+}
+
+// =============================================================================
+// Audio 2.0 Wave 2.0-A Pillar IV: Psychoacoustic 3-Band HDR Priority Sidechain
+// Sub (< 180 Hz) / Mid (180-1200 Hz) / Presence (1.2-5.5 kHz) surgical ducking
+// (1.5-3.0 dB, 60-160 ms) keeping Peak < 0.885 with zero wideband pumping.
+// =============================================================================
+namespace HdrPriorityAcoustics
+{
+inline constexpr float SubSplitHz              = 180.0f;   // Hz, Sub (< 180 Hz) / Mid crossover
+inline constexpr float MidSplitHz              = 1200.0f;  // Hz, Mid (180-1200 Hz) / Presence crossover
+inline constexpr float PresSplitHz             = 5500.0f;  // Hz, Presence (1.2-5.5 kHz) upper ceiling
+inline constexpr float SubAttackSec            = 0.008f;   // s
+inline constexpr float SubReleaseSec           = 0.148f;   // s (148 ms)
+inline constexpr float MidAttackSec            = 0.006f;   // s
+inline constexpr float MidReleaseSec           = 0.118f;   // s (118 ms)
+inline constexpr float PresAttackSec           = 0.005f;   // s
+inline constexpr float PresReleaseSec          = 0.076f;   // s (76 ms)
+
+// Target max surgical bed ducking (1.5 - 3.0 dB) per band
+inline constexpr float SubMaxDuckDb            = 2.8f;     // dB -> linear min ~0.724
+inline constexpr float MidMaxDuckDb            = 2.4f;     // dB -> linear min ~0.759
+inline constexpr float PresMaxDuckDb           = 2.6f;     // dB -> linear min ~0.741
+inline constexpr float SubMaxCutFrac           = 0.276f;   // 1 - 10^(-2.8/20)
+inline constexpr float MidMaxCutFrac           = 0.241f;   // 1 - 10^(-2.4/20)
+inline constexpr float PresMaxCutFrac          = 0.259f;   // 1 - 10^(-2.6/20)
+
+// Priority transient detection floors & spans (RMS-level)
+inline constexpr float SubThreshFloor          = 0.018f;
+inline constexpr float SubThreshSpan           = 0.145f;
+inline constexpr float MidThreshFloor          = 0.018f;
+inline constexpr float MidThreshSpan           = 0.140f;
+inline constexpr float PresThreshFloor         = 0.016f;
+inline constexpr float PresThreshSpan          = 0.135f;
+inline constexpr float ActiveDuckEps           = 0.002f;
+
+// Spatializer SI Constants (clears inline magic numbers in TourAudioSpatial.cpp)
+namespace SpatialTuning
+{
+inline constexpr float MinSafeDistM            = 0.5f;
+inline constexpr float PanMinDenomM            = 1.5f;
+inline constexpr float MaxClosingMps           = 95.0f;
+inline constexpr float RivalGt3Directivity     = 0.24f;
+inline constexpr float RivalEvDirectivity      = 0.10f;
+inline constexpr float FarPerspAtten           = 0.24f;
+inline constexpr float HoodPerspAtten          = 0.25f;
+inline constexpr float RivalPanSpread          = 0.90f;
+inline constexpr float EventPanSpread          = 0.88f;
+inline constexpr float Gt3AirFcBaseHz          = 14000.0f;
+inline constexpr float Gt3AirFcMinHz           = 1600.0f;
+inline constexpr float Gt3AirSlope             = 0.065f;
+inline constexpr float Gt3AirRefDistM          = 4.0f;
+inline constexpr float EvAirFcBaseHz           = 15000.0f;
+inline constexpr float EvAirFcMinHz            = 2200.0f;
+inline constexpr float EvAirNearSlope          = 0.024f;
+inline constexpr float EvAirNearSpanM          = 41.0f;
+inline constexpr float EvAirFarSlope           = 0.058f;
+inline constexpr float EvAirFarRefM            = 45.0f;
+inline constexpr float EventAirFcBaseHz        = 13000.0f;
+inline constexpr float EventAirFcMinHz         = 1400.0f;
+inline constexpr float HoodCapFcOpenHz         = 16000.0f;
+inline constexpr float HoodCapFcClosedHz       = 6500.0f;
+inline constexpr float AirFcMinClampHz         = 900.0f;
+inline constexpr float MaxItdSec               = 0.00042f;
+inline constexpr float RivalRevBase            = 0.18f;
+inline constexpr float RivalRevSpan            = 0.42f;
+inline constexpr float RivalRevMin             = 0.14f;
+inline constexpr float RivalRevMax             = 0.60f;
+inline constexpr float EventRevBase            = 0.12f;
+inline constexpr float EventRevSpan            = 0.36f;
+inline constexpr float EventRevMin             = 0.10f;
+inline constexpr float EventRevMax             = 0.48f;
+}
+}
+
+// Audio 2.0 Wave 2.0-A: Named Rival Synthesis Tuning Constants (clears >240 inline magic floats in TourAudioRivals.cpp).
+namespace RivalSynthTuning
+{
+inline constexpr float DetuneTable[8]          = { 1.000f, 1.018f, 0.984f, 1.029f, 0.973f, 1.011f, 0.991f, 1.023f };
+inline constexpr float TimbreTiltTable[8]      = { 0.00f,  0.09f, -0.08f,  0.12f, -0.11f,  0.06f, -0.05f,  0.08f };
+inline constexpr float DefaultRpm              = 950.f;
+inline constexpr float MinRpm                  = 900.f;
+inline constexpr float DefaultMaxRpm           = 9200.f;
+inline constexpr float MaxSpeedKph             = 380.f;
+inline constexpr float RefSpeedKph             = 350.f;
+inline constexpr float MovingKphScale          = 0.11f;
+inline constexpr float DefaultDistM            = 100.f;
+inline constexpr float FallbackDistM           = 120.f;
+inline constexpr float MinDistM                = 0.5f;
+inline constexpr float MaxClosingMps           = 95.f;
+inline constexpr float EvMaxMotorRpm           = 32000.f;
+inline constexpr float EvRefMotorRpm           = 27200.f;
+inline constexpr float MaxPuddleMm             = 15.f;
+inline constexpr float PuddleOnsetMm           = 1.5f;
+inline constexpr float PuddleHystMm            = 1.1f;
+inline constexpr float PuddleRiseDeltaMm       = 1.2f;
+inline constexpr float PuddleDepthSpanMm       = 5.5f;
+inline constexpr float PuddleMinSpeedKph       = 25.f;
+inline constexpr float PuddleRefSpeedKph       = 180.f;
+inline constexpr float StealFadeSec            = 0.003f;
+inline constexpr float OneShotAttackSec        = 0.0015f;
+inline constexpr float OneShotPitchMin         = 0.55f;
+inline constexpr float OneShotPitchMax         = 1.90f;
+inline constexpr float OneShotGainMin          = 0.002f;
+inline constexpr float WetBase                 = 0.12f;
+inline constexpr float WetFarSpan              = 0.28f;
+inline constexpr float WetHoodAtten            = 0.50f;
+inline constexpr float WetParityScale          = 0.90f;
+inline constexpr float ZoneUnderpassBase       = 0.55f;
+inline constexpr float ZoneConcreteBase        = 0.45f;
+inline constexpr float ZoneGrandstandBase      = 0.36f;
+inline constexpr float ZoneForestBase          = 0.24f;
+inline constexpr float ZoneDefaultBase         = 0.30f;
+inline constexpr float ZoneHoodScale           = 0.65f;
+inline constexpr float ZoneDistFadeStartM      = 14.f;
+inline constexpr float UnderpassSendScale      = 1.25f;
+inline constexpr float TwoPoleAaThreshold      = 1.55f;
+inline constexpr float FastLoopThreshold       = 1.35f;
+inline constexpr float RivalScrubLo            = 0.06f;
+inline constexpr float RivalScrubHi            = 0.65f;
+inline constexpr float RivalSquealLo           = 0.26f;
+inline constexpr float RivalSquealHi           = 0.95f;
+inline constexpr float RivalScrubGain          = 0.35f;
+inline constexpr float RivalSquealGain         = 0.72f;
+inline constexpr float RivalTireStepBase       = 0.88f;
+inline constexpr float RivalTireStepSpd        = 0.26f;
+inline constexpr float RivalTireStepScrub      = 0.20f;
+inline constexpr float RivalTireStepMin        = 0.75f;
+inline constexpr float RivalTireStepMax        = 1.55f;
+inline constexpr float RivalKerbBase           = 0.65f;
+inline constexpr float RivalKerbSpd            = 0.40f;
+inline constexpr float RivalKerbGain           = 0.85f;
+inline constexpr float RivalKerbDivKph         = 54.f;
+inline constexpr float RivalKerbStepMin        = 0.35f;
+inline constexpr float RivalKerbStepMax        = 3.20f;
+inline constexpr float SprayMinActive          = 0.02f;
+inline constexpr float SprayWakeBase           = 0.55f;
+inline constexpr float SprayWakeRear           = 0.65f;
+inline constexpr float SpraySpeedCurveDenom    = 0.45f;
+inline constexpr float SprayGainBase           = 0.28f;
+inline constexpr float SprayGainSpan           = 0.95f;
+inline constexpr float SprayMasterGain         = 0.62f;
+inline constexpr float PuddleMasterGain        = 0.42f;
+inline constexpr float SprayRetuneDeltaHz      = 35.f;
+inline constexpr float HeroCoreWeight          = 0.44f;
+inline constexpr float HeroTexWeight           = 0.68f;
+inline constexpr float RivalOffOverrunW        = 0.88f;
+inline constexpr float RivalOffLoadW           = 0.28f;
+inline constexpr float RivalOffRpmBase         = 1800.f;
+inline constexpr float RivalOffRpmSpan         = 2000.f;
+inline constexpr float RivalMechLpHz           = 220.f;
+inline constexpr float RivalMechDurLockSec     = 0.010f;
+inline constexpr float RivalMechDurClickSec    = 0.006f;
+inline constexpr float RivalMechAtkSec         = 0.0006f;
+inline constexpr float RivalMechAtkInv         = 1666.7f;
+inline constexpr float RivalMechTailSec        = 0.0015f;
+inline constexpr float RivalMechLoDecay        = 195.f;
+inline constexpr float RivalMechHiDecay        = 340.f;
+inline constexpr float RivalMechGainScale      = 0.42f;
+inline constexpr float RivalPopRearBase        = 0.62f;
+inline constexpr float RivalPopRearSpan        = 0.48f;
+inline constexpr float RivalPopDistMaxM        = 65.f;
+inline constexpr float RivalPopOverrunDistM    = 55.f;
+inline constexpr float RivalFlutterBoostGate   = 0.42f;
+inline constexpr float RivalFlutterCooldownSec = 0.42f;
+inline constexpr float RivalUpBarkGain         = 0.72f;
+inline constexpr float RivalDnBlipGain         = 0.56f;
+inline constexpr float RivalFlat6IntakeScale   = 0.30f;
+inline constexpr float RivalAmgIntakeScale     = 0.18f;
+inline constexpr float RivalIntakeNoseBase     = 0.06f;
+inline constexpr float RivalIntakeNoseSpan     = 0.54f;
+inline constexpr float RivalTurboNoseBoost     = 1.55f;
+inline constexpr float RivalTurboRearCut       = 0.25f;
+inline constexpr float RivalTurboGainScale     = 0.95f;
+inline constexpr float RivalGbMinKph           = 15.f;
+inline constexpr float RivalGbRefKph           = 320.f;
+inline constexpr float RivalMidCutScale        = 0.85f;
+inline constexpr float RivalMidOverrunCut      = 0.24f;
+inline constexpr float RivalMidNoseAtten       = 0.22f;
+inline constexpr float RivalMidNoseWetScale    = 0.72f;
+inline constexpr float RivalMidPitchMin        = 0.50f;
+inline constexpr float RivalMidPitchMax        = 1.55f;
+inline constexpr float RivalMidCoreNorm        = 0.36f;
+inline constexpr float RivalEvLowStepBase      = 0.42f;
+inline constexpr float RivalEvLowStepSpan      = 1.85f;
+inline constexpr float RivalEvLowStepExp       = 0.75f;
+inline constexpr float RivalEvLowStepMin       = 0.38f;
+inline constexpr float RivalEvLowStepMax       = 2.45f;
+inline constexpr float RivalEvHiStepBase       = 0.40f;
+inline constexpr float RivalEvHiStepSpan       = 1.95f;
+inline constexpr float RivalEvHiStepExp        = 0.85f;
+inline constexpr float RivalEvHiStepMin        = 0.36f;
+inline constexpr float RivalEvHiStepMax        = 2.50f;
+inline constexpr float RivalEvRgStepBase       = 0.52f;
+inline constexpr float RivalEvRgStepSpan       = 1.65f;
+inline constexpr float RivalEvRgStepMin        = 0.42f;
+inline constexpr float RivalEvRgStepMax        = 2.30f;
+inline constexpr float RivalEvSpreadDepth      = 0.025f;
+inline constexpr float RivalEvSpreadHz         = 43.f;
+inline constexpr float WhooshSpeedRefMps       = 40.f;
+inline constexpr float WhooshPanSpread         = 0.88f;
+inline constexpr float WhooshBowShare          = 0.72f;
+inline constexpr float WhooshBowFrontCut       = 0.55f;
+inline constexpr float WhooshWakeScale         = 1.25f;
+inline constexpr float WhooshBowBoost          = 2.8f;
+inline constexpr float WhooshDriveScale        = 1.20f;
+}
 }

@@ -61,6 +61,14 @@ public:
     bool IsStartToneActive() const { return StartToneVoice.IsActive(); }
     float GetMudCarveDb() const { return Mixer.GetLastMudCarveDb(); }
     float GetActiveMudCarveCenterHz() const { return Mixer.GetActiveMudCarveCenterHz(); }
+    float GetHdrSubDuckDb() const { return Mixer.GetHdrSubDuckDb(); }
+    float GetHdrMidDuckDb() const { return Mixer.GetHdrMidDuckDb(); }
+    float GetHdrPresDuckDb() const { return Mixer.GetHdrPresDuckDb(); }
+    float GetFdnEarlyCutoffHz() const { return Mixer.GetFdnEarlyCutoffHz(); }
+    float GetGroundEffectSealEnv() const { return AeroDsp.GroundSealEnv; }
+    float GetAeroDamageEnv() const { return AeroDsp.AeroDmgSmooth; }
+    float GetSuspDamageEnv() const { return FMath::Max(TiresBrakes.SuspDmgHumGain[0], TiresBrakes.SuspDmgHumGain[1]); }
+    uint8 GetLastBackfireTriggerKind() const { return LastConsumedBackfireKind; }
     float GetPackPowerNormGain() const { return PackNormGainSmooth; }
     float GetMasterLimiterGain() const { return Mixer.GetMasterLimiterGain(); }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
@@ -160,6 +168,11 @@ private:
         float PrevGainL = 0.f, PrevGainR = 0.f, PrevRefGain = 0.f;
         TourAudio::FMicroItdDelay Itd;
 
+        // Audio 2.0 Wave 2.0-A Pillar III: < 6.0 m Door-to-Door near-field low-end pressure (60-180 Hz) & > 1.2 kHz ILD head shadow.
+        TourAudio::FMonoBiquad NearLowShelf;
+        float LastNearLowBoostDb = 0.f;
+        float IldFarEarLp = 0.f;
+
         // Wave 2E: Hero-only lightweight 2-pole rival wake spray & puddle burst filter (isolated RNG).
         FBand SprayBp;
         float SprayHpLp = 0.f;
@@ -191,11 +204,31 @@ private:
     void IngestPropImpactEvents(const FFrame& Target);
     void IngestStartToneEvent(const FFrame& Target);
 
+    struct FBrakeSubBlockTargets
+    {
+        float SpeedKph = 0.f;
+        float SpeedMps = 0.f;
+        float SpeedNorm = 0.f;
+        float SubDt = 0.f;
+        float RateScale = 1.f;
+        float HoodPersp = 0.f;
+        bool bGT3 = true;
+        uint8 BrakeDiscMaterial = 0u;
+        float BrakeTempNum[2] = {0.f, 0.f};
+        float BrakeTempDen[2] = {0.f, 0.f};
+        float WhirWheelRevHzNum[2] = {0.f, 0.f};
+        float WhirWheelRevHzDen[2] = {0.f, 0.f};
+        bool bAbsSideActive[2] = {false, false};
+        float AbsSideDuty[2] = {0.f, 0.f};
+        bool bAbsValveEdge[2] = {false, false};
+    };
+
     // Modular 32-sample sub-block DSP processors (implemented in TourAudio*.cpp).
     void RenderEgoPowertrainSubBlock(int32 Count);
     void RenderGt3PowertrainSubBlock(int32 Count);
     void RenderEvPowertrainSubBlock(int32 Count);
     void RenderTiresAndBrakesSubBlock(int32 Count);
+    void RenderBrakesSubBlock(int32 Count, const FBrakeSubBlockTargets& Targets);
     void RenderTiresAndBrakesLegacySubBlock(int32 Count);
     void RenderAeroWindSubBlock(int32 Count);
     void RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float TvCutEndGain, bool bApplyTvCut);
@@ -364,6 +397,14 @@ private:
         bool bFiltersInit = false;
         uint8 PrevValveState[NumWheels] = {0, 0, 0, 0};
 
+        // Audio 2.0 Wave 2.0-A: Physics 1.6 damaged-corner suspension bearing hum & kerb/packer loose rattle.
+        float SuspDmgHumGain[2] = {0.f, 0.f};
+        float LastSuspDmgHumHz[2] = {0.f, 0.f};
+        FBand SuspDmgHumBp[2];
+        float SuspRattleEnv[2] = {0.f, 0.f};
+        FBand SuspRattleLowBp[2];
+        FBand SuspRattleHighBp[2];
+
         void Reset()
         {
             *this = FTiresBrakesDsp{};
@@ -423,6 +464,7 @@ private:
     uint8 PrevShiftPhase = 0u;
     uint32 LastShiftEventCounter = 0u;
     uint32 LastConsumedBackfireEventId = 0u;
+    uint8 LastConsumedBackfireKind = 0u;
     bool bHasWave0Telemetry = false;
     float GustLp1 = 0.f, GustLp2 = 0.f;
     float WindAirLpL = 0.f, WindAirLpR = 0.f;
@@ -446,6 +488,18 @@ private:
         FBand CabinBoomBpL, CabinBoomBpR;
         float ChaseOpenHpLpL = 0.f, ChaseOpenHpLpR = 0.f;
         float GridAirLpL = 0.f, GridAirLpR = 0.f;
+        // Audio 2.0 Wave 2.0-A: Physics 1.6 aero damage whistle/flutter, standstill strong wind & AeroRideHeightFrontM floor seal.
+        float AeroDmgSmooth = 0.f;
+        float LastAeroDmgWhistleHz = 0.f;
+        FBand AeroDmgWhistleBpL, AeroDmgWhistleBpR;
+        FBand CarbonFlutterBpL, CarbonFlutterBpR;
+        float CarbonFlutterModLpL = 0.f, CarbonFlutterModLpR = 0.f;
+        float GroundSealEnv = 0.f;
+        FBand GroundSealLowBpL, GroundSealLowBpR;
+        FBand GroundSealMidBpL, GroundSealMidBpR;
+        float StandstillWindEnv = 0.f;
+        FBand StandstillWingBpL, StandstillWingBpR;
+        FBand StandstillSeamBpL, StandstillSeamBpR;
         bool bFiltersInit = false;
 
         void Reset()

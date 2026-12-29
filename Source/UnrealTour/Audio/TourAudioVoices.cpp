@@ -759,8 +759,8 @@ void FContinuousScrapePool::RenderSubBlock(
 
     const float SubDt = Dt * float(N);
     const float InvN = 1.f / float(N);
-    const float AttackStep = 1.f - FMath::Exp(-SubDt / IA::ScrapeAttackTauSec);
-    const float ReleaseStep = 1.f - FMath::Exp(-SubDt / IA::ScrapeReleaseTauSec);
+    const float AttackStep = ComputeTauEnvCoef(SubDt, IA::ScrapeAttackTauSec);
+    const float ReleaseStep = ComputeTauEnvCoef(SubDt, IA::ScrapeReleaseTauSec);
     FAudioBusStrip& ImpBus = Mixer.Bus(TourSound::EAudioBus::ImpactsAndScrapes);
     float* RevBuf = Mixer.GetReverbSendBuffer();
 
@@ -795,8 +795,8 @@ void FContinuousScrapePool::RenderSubBlock(
             Ch.bWasContactActive = bContactNow;
         }
 
-        const float ChanAtk = bIsFloorSkid ? (1.f - FMath::Exp(-SubDt / IA::FloorSkidAttackTauSec)) : AttackStep;
-        const float ChanRel = bIsFloorSkid ? (1.f - FMath::Exp(-SubDt / IA::FloorSkidReleaseTauSec)) : ReleaseStep;
+        const float ChanAtk = bIsFloorSkid ? ComputeTauEnvCoef(SubDt, IA::FloorSkidAttackTauSec) : AttackStep;
+        const float ChanRel = bIsFloorSkid ? ComputeTauEnvCoef(SubDt, IA::FloorSkidReleaseTauSec) : ReleaseStep;
         const float StepCoef = (TargetEnv > Ch.Env) ? ChanAtk : ChanRel;
         Ch.Env += StepCoef * (TargetEnv - Ch.Env);
         if (Ch.Env < IA::ScrapeSilenceEnvFloor && TargetEnv <= 0.f && Ch.InitialSlapEnv <= 1e-4f)
@@ -865,7 +865,7 @@ void FContinuousScrapePool::RenderSubBlock(
             : FMath::Clamp(IA::WallPitchBase + IA::WallPitchSpan * Unit(Ch.SpeedMps / IA::WallPitchSpeedRefMps), IA::WallPitchMin, IA::WallPitchMax);
         const double LoopStep = bHasLoop ? (double(Pitch) * (double(LoopWav->SampleRate) / double(Rate))) : 0.0;
 
-        const float GrainLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * (IA::ScrapeGrainBaseHz + IA::ScrapeGrainSpeedSlope * Ch.SpeedMps) * Dt);
+        const float GrainLpCoef = ComputeOnePoleLpCoef(Rate, IA::ScrapeGrainBaseHz + IA::ScrapeGrainSpeedSlope * Ch.SpeedMps);
         const float MatBright = FilterSpec.BrightMul;
         const float ProcBlend = bHasLoop ? IA::ScrapeProcBlendWithWav : 1.0f;
         const bool bSendRev = (!ImpBus.bMuted && ImpactBusGain > 1e-4f);

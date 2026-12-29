@@ -39,11 +39,15 @@ namespace TourWeather
 		inline constexpr float SkyRecaptureMinIntervalS  = 5.0f;  // s, minimum interval between recaptures
 
 		// FIA rain-light activation & headlight boost thresholds:
-		inline constexpr float RainLightWetnessThresh = 0.25f;
-		inline constexpr float RainLightRainThresh    = 0.15f;
-		inline constexpr float LightRainHeadlightBoost = 1.85f;
-		inline constexpr float HeavyRainHeadlightBoost = 2.60f;
-		inline constexpr float OvercastHeadlightBoost  = 1.35f;
+		inline constexpr float RainLightWetnessThresh     = 0.25f;
+		inline constexpr float RainLightRainThresh        = 0.15f;
+		inline constexpr float LightRainHeadlightBoost    = 1.85f;
+		inline constexpr float HeavyRainHeadlightBoost    = 2.60f;
+		inline constexpr float OvercastHeadlightBoost     = 1.35f;
+		inline constexpr float DuskClearHeadlightBoost    = 1.50f; // Visuals 2.2B Wave 1: Dusk dry low-beam & glare cards
+		inline constexpr float DuskCloudyHeadlightBoost   = 1.55f;
+		inline constexpr float DuskOvercastHeadlightBoost = 1.65f;
+		inline constexpr float DynamicPostProcessBlendDirtyEps = 0.015f; // |dBlendAlpha| threshold driving live PP lerp
 
 		// Camera Rain Lens PP limits (BlendWeight == 0 when dry / Showroom / CircuitShowcase / Stability):
 		inline constexpr float HoodLensWeight         = 0.72f;
@@ -266,14 +270,15 @@ namespace TourWeather
 		const TourLookDev::FTourAtmosphereRecipe& Recipe,
 		float RainIntensity);
 
-	// Pure headlight boost & FIA rain-light activation resolver.
+	// Pure headlight boost & FIA rain-light activation resolver (ToD-aware for Dusk dry headlamps).
 	UNREALTOUR_API void ComputeVehicleLightingFlags(
 		ETourResolvedWeatherState WeatherState,
 		float RainIntensity,
 		float GlobalWetness,
 		bool bInShowroom,
 		float& OutRainLightActive,
-		float& OutHeadlightBoost);
+		float& OutHeadlightBoost,
+		ETourResolvedTimeOfDay TimeOfDay = ETourResolvedTimeOfDay::Noon);
 
 	// Item 484 Q3 Ultra: Pure quality & weather-scaled Niagara GPU particle spawn-rate resolver
 	// (strictly 0 when dry / Clear / Showroom / TopDown -> +0.00 ms; 20,000 active particles @ Epic HeavyRain).
@@ -528,6 +533,7 @@ public:
 	int32 GetSkyRecaptureCount() const { return SkyRecaptureCount; }
 	int32 GetVehicleCacheRefreshCount() const { return VehicleCacheRefreshCount; }
 	uint64 GetRainLensMidParamWriteCount() const { return RainLensMidParamWriteCount; }
+	uint64 GetDynamicPostProcessApplyCount() const { return DynamicPostProcessApplyCount; }
 	uint64 GetTireWakeMidParamWriteCount() const { return TireWakeMidParamWriteCount; }
 	uint64 GetWetnessProjectionSkippedFrameCount() const { return WetnessProjectionSkippedFrameCount; }
 	uint64 GetWetnessProjectionExecutedFrameCount() const { return WetnessProjectionExecutedFrameCount; }
@@ -545,6 +551,14 @@ public:
 	{
 		EnsureRainLensOnCamera(Camera, BlendWeight, LensWeight, ClearRadius, DraftSpray);
 	}
+	bool UpdateDynamicPostProcessIfDirty(
+		UCameraComponent* Camera,
+		TourLookDev::EPostProcessContext Context,
+		const TourLookDev::FTourAtmosphereRecipe& LiveRecipe,
+		const TourWeather::FDynamicPhaseEval& Phase,
+		TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+		TourTrackRegistry::ETourCircuitId CircuitId,
+		bool bCloudsVisible);
 	void PushTireWakeParametersForTest(const TourWeather::FTireWakeShaderParams& Params, TArrayView<UMaterialInstanceDynamic* const> TestMids);
 
 	// Explicit state push for unit tests & direct inspection.
@@ -592,6 +606,17 @@ private:
 	float AppliedRainLensDraftSpray = -1.f;
 	float AppliedRainLensBlendWeight = -1.f;
 	uint64 RainLensMidParamWriteCount = 0;
+	// Visuals 2.2B Wave 1: Dirty-checked runtime dynamic post-process interpolation state.
+	bool bHasAppliedDynamicPP = false;
+	float LastAppliedDynamicPPBlendAlpha = -1.f;
+	ETourResolvedWeatherState LastDynamicPPFromState = ETourResolvedWeatherState::Clear;
+	ETourResolvedWeatherState LastDynamicPPToState = ETourResolvedWeatherState::Clear;
+	TourLookDev::EPostProcessContext LastDynamicPPContext = TourLookDev::EPostProcessContext::OnTrack;
+	TourTrackRegistry::ETourCircuitId LastDynamicPPCircuit = TourTrackRegistry::ETourCircuitId::SilverstoneGP;
+	ETourResolvedTimeOfDay LastDynamicPPTimeOfDay = ETourResolvedTimeOfDay::Noon;
+	bool bLastDynamicPPCloudsVisible = true;
+	TWeakObjectPtr<UCameraComponent> BoundDynamicPPCamera;
+	uint64 DynamicPostProcessApplyCount = 0;
 	TWeakObjectPtr<UMaterialParameterCollectionInstance> LastMpcInstance;
 	bool bHasCachedMpcState = false;
 	float CachedMpcRain = -1.f;

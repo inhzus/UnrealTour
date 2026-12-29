@@ -702,7 +702,79 @@ bool FTourTireEffectsWetSprayPoolTest::RunTest(const FString&)
 			RivalTele.GetMaxActiveRivalPeakAlpha() <= WetSprayRivalPeakAlphaCap + 1e-3f);
 	}
 
-	// 4. ATourTireEffectsManager WetSprayMesh anti-ghosting hygiene & sort priority == 1.
+	// 4. Visuals 2.2B Wave 1: Unbraked outer tire spray stays pure cool grey (zero pink contamination),
+	//    while central 4 Hz FIA rain strobe tints DiffuserVortex only and braking tints outer rear plumes.
+	{
+		const float WetArr[4] = { 0.90f, 0.90f, 0.90f, 0.90f };
+		const float PuddleArr[4] = { 0.40f, 0.40f, 0.40f, 0.40f };
+		const float ZeroArr[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		// 4a. Unbraked (BrakeDrive=0.0) with 4 Hz FIA rain strobe ON (1.0): outer RoosterTail & ContactSplash stay cool grey,
+		//     central DiffuserVortex picks up crimson strobe glow.
+		FTourWetSprayPool UnbrakedStrobeOn;
+		UnbrakedStrobeOn.Initialize();
+		for (int32 S = 0; S < 20; ++S)
+		{
+			const double X = double(S) * 140.0;
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 50.f);
+			}
+			UnbrakedStrobeOn.StepCar(41u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, ZeroArr,
+				/*bRainLightTint=*/true, 0.04f, /*BrakeRedDrive=*/0.0f, FWetSprayPackQuota{}, /*RainStrobeDrive=*/1.0f);
+			UnbrakedStrobeOn.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+		}
+		const FLinearColor OuterRooster = UnbrakedStrobeOn.GetMaxRedActiveBaseRgbByLayer(EWetSprayLayer::RoosterTail);
+		const FLinearColor OuterSplash  = UnbrakedStrobeOn.GetMaxRedActiveBaseRgbByLayer(EWetSprayLayer::ContactSplash);
+		const FLinearColor CenterVortex = UnbrakedStrobeOn.GetMaxRedActiveBaseRgbByLayer(EWetSprayLayer::DiffuserVortex);
+		TestTrue(TEXT("Visuals 2.2B: Unbraked outer RoosterTail stays pure cool grey (R < G < B, R <= 0.60)"),
+			OuterRooster.R > 0.4f && OuterRooster.R <= 0.60f && OuterRooster.R < OuterRooster.G && OuterRooster.G < OuterRooster.B);
+		TestTrue(TEXT("Visuals 2.2B: Unbraked ContactSplash stays pure cool grey (R < G < B, R <= 0.60)"),
+			OuterSplash.R > 0.4f && OuterSplash.R <= 0.60f && OuterSplash.R < OuterSplash.G && OuterSplash.G < OuterSplash.B);
+		TestTrue(TEXT("Visuals 2.2B: Central DiffuserVortex receives 4 Hz FIA rain-light crimson pulse (R > 1.0)"),
+			CenterVortex.R > 1.0f);
+
+		// 4b. Unbraked with 4 Hz FIA rain strobe OFF (0.0): ALL 3 layers remain pure cool storm grey.
+		FTourWetSprayPool UnbrakedStrobeOff;
+		UnbrakedStrobeOff.Initialize();
+		for (int32 S = 0; S < 20; ++S)
+		{
+			const double X = double(S) * 140.0;
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 50.f);
+			}
+			UnbrakedStrobeOff.StepCar(42u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, ZeroArr,
+				/*bRainLightTint=*/true, 0.04f, /*BrakeRedDrive=*/0.0f, FWetSprayPackQuota{}, /*RainStrobeDrive=*/0.0f);
+			UnbrakedStrobeOff.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+		}
+		const FLinearColor OffVortex = UnbrakedStrobeOff.GetMaxRedActiveBaseRgbByLayer(EWetSprayLayer::DiffuserVortex);
+		TestTrue(TEXT("Visuals 2.2B: Unbraked DiffuserVortex stays pure cool grey during FIA rain strobe OFF phase"),
+			OffVortex.R > 0.4f && OffVortex.R <= 0.60f && OffVortex.R < OffVortex.G && OffVortex.G < OffVortex.B);
+
+		// 4c. Hard braking (BrakeDrive=1.0): outer rear RoosterTail receives crimson brake backscatter.
+		FTourWetSprayPool BrakedPool;
+		BrakedPool.Initialize();
+		for (int32 S = 0; S < 20; ++S)
+		{
+			const double X = double(S) * 140.0;
+			TourSlip::FWheelSlipVfxAudioState Wheels[4];
+			for (int32 C = 0; C < 4; ++C)
+			{
+				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 50.f);
+			}
+			BrakedPool.StepCar(43u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, ZeroArr,
+				/*bRainLightTint=*/true, 0.04f, /*BrakeRedDrive=*/1.15f, FWetSprayPackQuota{}, /*RainStrobeDrive=*/0.0f);
+			BrakedPool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+		}
+		const FLinearColor BrakedRooster = BrakedPool.GetMaxRedActiveBaseRgbByLayer(EWetSprayLayer::RoosterTail);
+		TestTrue(TEXT("Visuals 2.2B: Braking lights rear RoosterTail with crimson backscatter (R > 1.0)"),
+			BrakedRooster.R > 1.0f);
+	}
+
+	// 5. ATourTireEffectsManager WetSprayMesh anti-ghosting hygiene & sort priority == 1.
 	ATourTireEffectsManager* Mgr = NewObject<ATourTireEffectsManager>(GetTransientPackage());
 	if (TestNotNull(TEXT("ATourTireEffectsManager constructed for wet spray test"), Mgr))
 	{

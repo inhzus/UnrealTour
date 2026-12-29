@@ -1766,7 +1766,8 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 	bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 	const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
 	bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive,
-	const TourTireEffects::FWetSprayPackQuota& PackQuota)
+	const TourTireEffects::FWetSprayPackQuota& PackQuota,
+	float RainStrobeDrive)
 {
 	using namespace TourTireEffects::Constants;
 	if (!bInitialized)
@@ -1865,17 +1866,25 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 		const float CloseFollowBoost = (!bIsFocusCar && DistanceToCameraCm < 3200.f)
 			? FMath::Lerp(1.22f, 1.0f, FMath::Clamp((DistanceToCameraCm - 600.f) / 2600.f, 0.f, 1.f))
 			: 1.0f;
-		const float RedDrive = FMath::Clamp(
-			FMath::Max(RearRedLightDrive, bRainLightTint ? 0.68f : 0.0f), 0.0f, 1.55f);
+		// Visuals 2.2B Wave 1: Strictly decouple outer-wheel brake crimson backscatter from central
+		// 4 Hz FIA rain-light strobe so unbraked (BrakeDrive <= 0.05) outer tire plumes remain pure
+		// cool storm grey instead of persistent pink cotton candy.
+		const float BrakeRedDrive = (RearRedLightDrive > 0.05f) ? FMath::Clamp(RearRedLightDrive, 0.0f, 1.35f) : 0.0f;
+		const float CenterRainStrobe = bRainLightTint ? FMath::Clamp(RainStrobeDrive, 0.0f, 1.0f) : 0.0f;
+		const float DiffuserRedDrive = FMath::Max(BrakeRedDrive * 1.05f, CenterRainStrobe * 0.85f);
 		const float AlphaCap = bIsFocusCar ? WetSprayFocusPeakAlphaCap : WetSprayRivalPeakAlphaCap;
 
-		auto ComputeSprayRgb = [&](bool bAllowCrimson, float RedWeightScale, float RandVal) -> FLinearColor
+		auto ComputeSprayRgb = [&](bool bAllowCrimson, float LayerRedDrive, float RedWeightScale, float RandVal) -> FLinearColor
 		{
 			FLinearColor MistRgb(0.58f, 0.63f, 0.70f, 1.f);
-			if (bAllowCrimson && RedDrive > 0.08f && RandVal > 0.12f)
+			if (bAllowCrimson && LayerRedDrive > 0.05f && RandVal > 0.14f)
 			{
-				const float ScatterWeight = FMath::Clamp((0.46f + 0.44f * Intensity01) * RedDrive * RedWeightScale, 0.0f, 0.96f);
-				MistRgb = FMath::Lerp(MistRgb, FLinearColor(2.25f, 0.08f, 0.06f, 1.f), ScatterWeight);
+				const float ScatterWeight = FMath::Clamp((0.42f + 0.40f * Intensity01) * LayerRedDrive * RedWeightScale, 0.0f, 0.96f);
+				// Keep cool-grey baseMist (G/B restrained decay) while pushing Col.r > 0.72 so M_TireWetSpray
+				// fires deep ACES-safe crimson backscatter near the lamps and decays cleanly to cool grey aloft.
+				MistRgb.R = 0.58f + 1.62f * ScatterWeight;
+				MistRgb.G = FMath::Lerp(0.63f, 0.48f, ScatterWeight);
+				MistRgb.B = FMath::Lerp(0.70f, 0.52f, ScatterWeight);
 			}
 			return MistRgb;
 		};
@@ -1912,7 +1921,7 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 			Puff.RotationRad = R1 * UE_TWO_PI;
 			Puff.SpinRateRadS = (R2 - 0.5f) * 4.5f;
 			Puff.SeedPhase = R3 * 0.98f;
-			Puff.BaseRgb = ComputeSprayRgb(bRearWheel, 0.45f, R0);
+			Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, 0.35f, R0);
 			Puff.PeakAlpha = FMath::Clamp(FMath::Lerp(0.16f, AlphaCap, Intensity01) * (0.85f + 0.30f * Puddle), 0.08f, AlphaCap);
 			++TotalPuffsSpawned;
 			++SpawnedByLayer[static_cast<int32>(TourTireEffects::EWetSprayLayer::ContactSplash)];
@@ -1970,7 +1979,7 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 				Puff.RotationRad = R1 * UE_TWO_PI;
 				Puff.SpinRateRadS = SideSign * (0.9f + 1.4f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
-				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, 0.95f, R0);
+				Puff.BaseRgb = ComputeSprayRgb(bRearWheel, BrakeRedDrive, 0.85f, R0);
 
 				const float RawPeak = FMath::Lerp(0.14f, AlphaCap, Intensity01) * (bRearWheel ? 1.0f : 0.72f) * CloseFollowBoost;
 				Puff.PeakAlpha = FMath::Clamp(RawPeak, 0.06f, AlphaCap);
@@ -2021,8 +2030,8 @@ void FTourWetSprayPool::StepCar(uint32 CarId, const TourSlip::FWheelSlipVfxAudio
 				Puff.RotationRad = R1 * UE_TWO_PI;
 				Puff.SpinRateRadS = SideSign * (1.5f + 1.8f * R2);
 				Puff.SeedPhase = R3 * 0.98f;
-				// Diffuser wake sits directly behind taillights & 4 Hz FIA rain light -> vivid crimson internal core!
-				Puff.BaseRgb = ComputeSprayRgb(true, 1.25f, R0);
+				// Center diffuser wake sits directly behind taillights & central 4 Hz FIA rain light.
+				Puff.BaseRgb = ComputeSprayRgb(true, DiffuserRedDrive, 1.15f, R0);
 
 				const float RawVortexAlpha = FMath::Lerp(0.18f, AlphaCap, Intensity01) * CloseFollowBoost;
 				Puff.PeakAlpha = FMath::Clamp(RawVortexAlpha, 0.08f, AlphaCap);
@@ -2284,6 +2293,19 @@ float FTourWetSprayPool::GetMaxActiveRivalPeakAlpha() const
 	return MaxA;
 }
 
+FLinearColor FTourWetSprayPool::GetMaxRedActiveBaseRgbByLayer(TourTireEffects::EWetSprayLayer Layer) const
+{
+	FLinearColor Best(0.f, 0.f, 0.f, 0.f);
+	for (const FSprayPuff& P : Puffs)
+	{
+		if (P.bAlive && P.Layer == Layer && P.BaseRgb.R > Best.R)
+		{
+			Best = P.BaseRgb;
+		}
+	}
+	return Best;
+}
+
 // ============================================================================
 // ATourTireEffectsManager
 // ============================================================================
@@ -2512,7 +2534,8 @@ void ATourTireEffectsManager::StepCarWetSpray(uint32 CarId, const TourSlip::FWhe
 	bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 	const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
 	bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive,
-	const TourTireEffects::FWetSprayPackQuota& PackQuota)
+	const TourTireEffects::FWetSprayPackQuota& PackQuota,
+	float RainStrobeDrive)
 {
 	if (!bInitialized)
 	{
@@ -2523,7 +2546,7 @@ void ATourTireEffectsManager::StepCarWetSpray(uint32 CarId, const TourSlip::FWhe
 		return;
 	}
 	WetSprayPool.StepCar(CarId, Wheels, bIsFocusCar, DistanceToCameraCm, CameraFovDeg,
-		LocalWetness, LocalPuddleNorm, LocalDryLine, bRainLightTint, DeltaSeconds, RearRedLightDrive, PackQuota);
+		LocalWetness, LocalPuddleNorm, LocalDryLine, bRainLightTint, DeltaSeconds, RearRedLightDrive, PackQuota, RainStrobeDrive);
 }
 
 void ATourTireEffectsManager::SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap)
@@ -2794,22 +2817,22 @@ void UTourTireEffectsSubsystem::Tick(float DeltaTime)
 					}
 				}
 			}
-			// Item 446 Q1: sync warm crimson rear wet-spray back-scattering with live brake lights + 4 Hz FIA rain strobe.
+			// Visuals 2.2B Wave 1: Strictly split outer brake-lamp crimson drive (active only when BrakeDrive > 0.05)
+			// from central 4 Hz FIA rain-light strobe (GT3 only, strictly 0.0 during OFF half-cycle).
 			const float BrakeDrive = FMath::Clamp(
 				AttachedCarBody ? FMath::Max(AttachedCarBody->GetBrakeIntensity(), D->BrakeInput) : D->BrakeInput, 0.0f, 1.0f);
-			float RainPulseDrive = 0.0f;
-			if (bRainLightTint && WxSub)
+			const float BrakeRedDrive = (BrakeDrive > 0.05f) ? FMath::Clamp(BrakeDrive * 1.15f, 0.0f, 1.25f) : 0.0f;
+			float RainStrobeDrive = 0.0f;
+			if (bRainLightTint && WxSub && (!AttachedCarBody || AttachedCarBody->IsGT3()))
 			{
 				const float PhaseOff = AttachedCarBody ? FMath::Max(0.0f, AttachedCarBody->GetAppliedRainLightPhaseOffset()) : 0.0f;
 				const float Cyc = FMath::Frac((WxSub->GetVisualState().WeatherTimeS + PhaseOff) * 4.0f);
-				const float Pulse = FMath::SmoothStep(0.0f, 0.08f, Cyc) * (1.0f - FMath::SmoothStep(0.46f, 0.56f, Cyc));
-				RainPulseDrive = 0.25f + 0.75f * Pulse;
+				RainStrobeDrive = FMath::SmoothStep(0.0f, 0.06f, Cyc) * (1.0f - FMath::SmoothStep(0.40f, 0.48f, Cyc));
 			}
-			const float RearRedLightDrive = FMath::Clamp(BrakeDrive * 1.15f + RainPulseDrive * 0.75f, 0.0f, 1.35f);
 			const TourTireEffects::FWetSprayPackQuota PackQuota = TourTireEffects::EvaluateWetSprayPackQuota(
 				bIsFocus, ForwardRivals.Num(), ForwardRivalRank[I], bRivalBehindCam[I], BaseWetSprayBudget);
 			Mgr->StepCarWetSpray(D->GetUniqueID(), D->WheelSlipState, bIsFocus, DistCm, CamFovDeg,
-				WheelWet, WheelPuddle, WheelDryLine, bRainLightTint, DeltaTime, RearRedLightDrive, PackQuota);
+				WheelWet, WheelPuddle, WheelDryLine, bRainLightTint, DeltaTime, BrakeRedDrive, PackQuota, RainStrobeDrive);
 		}
 
 		// Mirror per-wheel physical WheelOmegaRad into ATourCarBody spin sheen whenever

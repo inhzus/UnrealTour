@@ -65,7 +65,7 @@ namespace TourLookDev
 
 		// SkyLight one-shot 512px static recapture
 		float SkyLightIntensity = 1.50f;
-		FLinearColor SkyLightColor = FLinearColor(1.035f, 1.005f, 0.955f);
+		FLinearColor SkyLightColor = FLinearColor(0.94f, 0.99f, 1.08f);
 		FLinearColor LowerHemisphereColor = FLinearColor(0.16f, 0.15f, 0.135f);
 		float CloudAOStrength = 0.26f;
 
@@ -83,11 +83,17 @@ namespace TourLookDev
 		FLinearColor CloudAlbedoColor = FLinearColor(0.99f, 0.992f, 1.0f, 0.84f);
 		float CloudLayerBottomKm = 1.8f;
 		float CloudLayerHeightKm = 3.6f;
+		float CloudTracingMaxDistanceKm = 50.0f;
 
-		// Post-process deltas relative to Noon + Clear baseline (0 / neutral for Noon + Clear)
+		// Post-process deltas & optical tone/bloom targets relative to Noon + Clear baseline
 		float OnTrackExposureBiasDelta = 0.0f;
 		float ShowroomExposureBiasDelta = 0.0f;
 		float ShowcaseExposureBiasDelta = 0.0f;
+		float OnTrackAutoExposureMinBrightness = -0.50f;
+		float OnTrackFilmToe = 0.46f;
+		float OnTrackBloomThreshold = 1.90f;
+		float OnTrackBloomIntensity = 0.22f;
+		float OnTrackBloomSizeScale = 2.0f;
 		FLinearColor HighlightGainTint = FLinearColor(1.01f, 1.002f, 0.992f, 1.0f);
 		FLinearColor ShadowGammaTint = FLinearColor(1.00f, 1.00f, 1.00f, 1.0f);
 		float SaturationScale = 1.03f;
@@ -111,8 +117,11 @@ public:
 	static constexpr int32 DlssRRPresetE = 5;
 	static constexpr int32 DlssRRPresetF = 6;
 
-	// Dynamic rain & Showroom safety ceilings (Wave 2A + Item 458 M4 Rain-Only Cropped VolumetricFog):
+	// Dynamic rain & Showroom safety ceilings (Wave 2A + Item 458 M4 + Visuals 2.2B Wave 1):
 	static constexpr float MaxShowroomRainExposureBiasDelta = 0.14f;
+	static constexpr float MaxDuskRainOnTrackExposureBiasDelta = 0.26f;
+	static constexpr float RainCloudTracingMaxDistanceKm = 32.0f;
+	static constexpr float ClearCloudTracingMaxDistanceKm = 50.0f;
 	static constexpr float MaxRainFogDensity = 0.0085f;
 	static constexpr float MaxRainFogMaxOpacity = 0.55f;
 	static constexpr float MinRainFogStartDistanceCm = 4500.0f;

@@ -9,6 +9,8 @@
 #include "TourVfxQuadMeshComponent.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Track/TourTrackRegistry.h"
+#include "../Track/TourTrackWetness.h"
+#include "Camera/CameraComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
@@ -297,6 +299,143 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 		TestTrue(TEXT("M8: Lightning intervals strictly within [25, 45] s"), bIntervalsValid);
 	}
 
+	// 7. Visuals 2.2B Wave 1: Dusk+HeavyRain SkyLight safety cap, Dusk dry headlights, runtime dynamic PP
+	//    interpolation (dirty threshold + RainLensMID preservation), and LightRain dry/wet hierarchy.
+	{
+		// 7a. Dusk + HeavyRain SkyLightIntensity strictly in [2.7, 3.1] & ExposureDelta <= +0.26 EV across all 4 circuits.
+		for (const ETourCircuitId CircuitId : Circuits)
+		{
+			const FTourAtmosphereRecipe DuskHeavy = FTourLookDev::BuildAtmosphereRecipeForState(
+				CircuitId, ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::HeavyRain, true);
+			TestTrue(TEXT("Visuals 2.2B: Dusk+HeavyRain SkyLightIntensity converged into [2.7, 3.1] (eliminates 7.26 inversion)"),
+				DuskHeavy.SkyLightIntensity >= 2.7f && DuskHeavy.SkyLightIntensity <= 3.1f);
+			TestTrue(TEXT("Visuals 2.2B: Dusk+HeavyRain OnTrackExposureBiasDelta <= +0.26 EV"),
+				DuskHeavy.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f);
+			TestTrue(TEXT("Visuals 2.2B: HeavyRain CloudTracingMaxDistanceKm == 32.0 km"),
+				FMath::IsNearlyEqual(DuskHeavy.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
+		}
+
+		// 7b. Dusk dry ComputeVehicleLightingFlags enables headlights (1.45..1.65) without FIA rain light.
+		float RainLight = -1.f, HeadBoost = -1.f;
+		ComputeVehicleLightingFlags(ETourResolvedWeatherState::Clear, 0.0f, 0.0f, false, RainLight, HeadBoost, ETourResolvedTimeOfDay::Noon);
+		TestTrue(TEXT("Noon+Clear keeps headlights off (1.0) and FIA rain light off (0.0)"),
+			FMath::IsNearlyEqual(RainLight, 0.0f, 1e-4f) && FMath::IsNearlyEqual(HeadBoost, 1.0f, 1e-4f));
+
+		for (const ETourResolvedWeatherState DryWx : {
+			ETourResolvedWeatherState::Clear,
+			ETourResolvedWeatherState::Cloudy,
+			ETourResolvedWeatherState::Overcast })
+		{
+			ComputeVehicleLightingFlags(DryWx, 0.0f, 0.0f, false, RainLight, HeadBoost, ETourResolvedTimeOfDay::Dusk);
+			TestTrue(TEXT("Visuals 2.2B: Dusk dry enables HeadlightBoost in [1.45, 1.65] while keeping FIA rain light off"),
+				FMath::IsNearlyEqual(RainLight, 0.0f, 1e-4f) && HeadBoost >= 1.45f && HeadBoost <= 1.65f);
+		}
+		ComputeVehicleLightingFlags(ETourResolvedWeatherState::Clear, 0.0f, 0.0f, true, RainLight, HeadBoost, ETourResolvedTimeOfDay::Dusk);
+		TestTrue(TEXT("Visuals 2.2B: Showroom suppresses Dusk dry HeadlightBoost to 1.0"),
+			FMath::IsNearlyEqual(HeadBoost, 1.0f, 1e-4f));
+
+		// 7c. Runtime dynamic PP interpolation dirty-check (|dBlendAlpha| >= 0.015) & RainLensMID preservation.
+		UTourWeatherSubsystem* WxSub = NewObject<UTourWeatherSubsystem>(GetTransientPackage());
+		UCameraComponent* Cam = NewObject<UCameraComponent>(GetTransientPackage());
+		if (TestNotNull(TEXT("Transient UTourWeatherSubsystem created"), WxSub) &&
+			TestNotNull(TEXT("Transient UCameraComponent created"), Cam))
+		{
+			// Attach RainLensMID to camera WeightedBlendables before running dynamic PP updates.
+			WxSub->EnsureRainLensOnCameraForTest(Cam, 0.80f, 0.55f, 0.65f, 0.20f);
+			UMaterialInstanceDynamic* LensMid = WxSub->GetRainLensMID();
+			const int32 InitialBlendables = Cam->PostProcessSettings.WeightedBlendables.Array.Num();
+			TestTrue(TEXT("RainLensMID attached to camera WeightedBlendables"),
+				LensMid != nullptr && InitialBlendables >= 1);
+
+			const FTourAtmosphereRecipe CloudyR = FTourLookDev::BuildAtmosphereRecipeForState(
+				ETourCircuitId::MonzaGP, ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::Cloudy, true);
+			const FTourAtmosphereRecipe HeavyR = FTourLookDev::BuildAtmosphereRecipeForState(
+				ETourCircuitId::MonzaGP, ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::HeavyRain, true);
+
+			FDynamicPhaseEval Phase;
+			Phase.FromState = ETourResolvedWeatherState::Cloudy;
+			Phase.ToState = ETourResolvedWeatherState::HeavyRain;
+			Phase.CurrentState = ETourResolvedWeatherState::Cloudy;
+			Phase.BlendAlpha = 0.20f;
+
+			const FTourAtmosphereRecipe Live20 = FTourLookDev::LerpAtmosphereRecipe(CloudyR, HeavyR, 0.20f);
+			const bool bApplied1 = WxSub->UpdateDynamicPostProcessIfDirty(
+				Cam, EPostProcessContext::OnTrack, Live20, Phase,
+				ETourResolvedTimeOfDay::Noon, ETourCircuitId::MonzaGP, true);
+			TestTrue(TEXT("Dynamic PP initial update applies cleanly"), bApplied1);
+			TestEqual(TEXT("Dynamic PP apply count == 1"), int32(WxSub->GetDynamicPostProcessApplyCount()), 1);
+
+			// Sub-threshold delta (0.008 < 0.015) must skip redundant PP write.
+			Phase.BlendAlpha = 0.208f;
+			const FTourAtmosphereRecipe Live208 = FTourLookDev::LerpAtmosphereRecipe(CloudyR, HeavyR, 0.208f);
+			const bool bAppliedSkip = WxSub->UpdateDynamicPostProcessIfDirty(
+				Cam, EPostProcessContext::OnTrack, Live208, Phase,
+				ETourResolvedTimeOfDay::Noon, ETourCircuitId::MonzaGP, true);
+			TestFalse(TEXT("Dynamic PP skips sub-threshold |dBlendAlpha| < 0.015"), bAppliedSkip);
+			TestEqual(TEXT("Dynamic PP apply count stays 1"), int32(WxSub->GetDynamicPostProcessApplyCount()), 1);
+
+			// Above-threshold delta (0.60 - 0.20 >= 0.015) updates exposure/toe/bloom smoothly.
+			Phase.BlendAlpha = 0.60f;
+			Phase.CurrentState = ETourResolvedWeatherState::HeavyRain;
+			const FTourAtmosphereRecipe Live60 = FTourLookDev::LerpAtmosphereRecipe(CloudyR, HeavyR, 0.60f);
+			const bool bApplied2 = WxSub->UpdateDynamicPostProcessIfDirty(
+				Cam, EPostProcessContext::OnTrack, Live60, Phase,
+				ETourResolvedTimeOfDay::Noon, ETourCircuitId::MonzaGP, true);
+			TestTrue(TEXT("Dynamic PP updates when |dBlendAlpha| >= 0.015"), bApplied2);
+			TestEqual(TEXT("Dynamic PP apply count == 2"), int32(WxSub->GetDynamicPostProcessApplyCount()), 2);
+			TestTrue(TEXT("Dynamic PP smoothly interpolates BloomThreshold & FilmToe between Cloudy and HeavyRain"),
+				Cam->PostProcessSettings.BloomThreshold > 0.85f && Cam->PostProcessSettings.BloomThreshold < 1.90f &&
+				Cam->PostProcessSettings.FilmToe > 0.40f && Cam->PostProcessSettings.FilmToe < 0.46f &&
+				Cam->PostProcessSettings.AutoExposureMinBrightness < -1.0f && Cam->PostProcessSettings.AutoExposureMinBrightness > -2.10f);
+
+			// Verify RainLensMID & its weight in WeightedBlendables survived intact!
+			bool bFoundLensMid = false;
+			float FoundLensWeight = -1.f;
+			for (const FWeightedBlendable& B : Cam->PostProcessSettings.WeightedBlendables.Array)
+			{
+				if (B.Object == LensMid)
+				{
+					bFoundLensMid = true;
+					FoundLensWeight = B.Weight;
+					break;
+				}
+			}
+			TestTrue(TEXT("Visuals 2.2B: Dynamic PP strictly preserves RainLensMID in WeightedBlendables"),
+				bFoundLensMid && FMath::IsNearlyEqual(FoundLensWeight, 0.80f, 1e-4f));
+		}
+
+		// 7d. LightRain wetness hierarchy calibration on Monza (wet ~0.68-0.76, meanMm ~0.35-0.55 mm).
+		{
+			const TSharedRef<const TourCircuit::FTourCircuitSurvey> Monza =
+				TourTrackRegistry::GetSurvey(ETourCircuitId::MonzaGP);
+			TourWetness::FTourTrackWetnessSim LightSim;
+			LightSim.Initialize(ETourCircuitId::MonzaGP, *Monza, nullptr);
+
+			TourWetness::FWeatherEnvState Env;
+			Env.RainRateMmPerHr = 4.5f;
+			Env.AmbientTempC = 17.0f;
+			Env.DryTrackTempC = 19.0f;
+			Env.WaterTempC = 14.0f;
+			Env.RelativeHumidity = 0.92f;
+			Env.WindSpeedMps = 2.2f;
+			Env.SolarIrradiance = 0.12f;
+			Env.CloudCover = 0.94f;
+			Env.bWetActive = 1u;
+
+			LightSim.SeedRealisticRainWetness(0.50f, 0.06f, 0.14f, 0.20f, Env);
+			for (int32 Step = 0; Step < 12; ++Step)
+			{
+				LightSim.StepFixed20Hz(Env);
+			}
+			const float LightWet = LightSim.GetMeanSurfaceWetness();
+			const float LightMeanMm = LightSim.GetMeanWaterDepthMm();
+			TestTrue(FString::Printf(TEXT("Visuals 2.2B: Monza LightRain wet %.2f in [0.58, 0.78] (distinct from HeavyRain ~0.99)"), LightWet),
+				LightWet >= 0.58f && LightWet <= 0.78f);
+			TestTrue(FString::Printf(TEXT("Visuals 2.2B: Monza LightRain meanMm %.2f in [0.30, 0.60] mm (distinct from HeavyRain ~1.6 mm)"), LightMeanMm),
+				LightMeanMm >= 0.30f && LightMeanMm <= 0.60f);
+		}
+	}
+
 	return !HasAnyErrors();
 }
 
@@ -398,6 +537,8 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 				FocusCar->IsRearCrimsonBounceActive());
 			TestTrue(TEXT("Item 446 Q1: Focus headlight mounted at real headlamp height (Z < 25 cm, not legacy +52 cm)"),
 				FocusCar->GetHeadlightSpotRelativeLocation(0).Z < 25.0 && FocusCar->GetHeadlightSpotRelativeLocation(0).Z > 5.0);
+			TestTrue(TEXT("Visuals 2.2B: Focus headlight OuterConeAngle tightened to 29 deg (<= 29.5 deg) to curb wall spill"),
+				FocusCar->GetHeadlightSpotOuterConeAngleDeg() > 20.0f && FocusCar->GetHeadlightSpotOuterConeAngleDeg() <= 29.5f);
 			TestTrue(TEXT("Item 446 Q1: Focus headlight enables SetAffectReflection(true) for wet specular columns"),
 				FocusCar->DoesHeadlightSpotAffectReflection());
 			TestFalse(TEXT("Focus car disables rival headlight halos"), FocusCar->AreHeadlightHalosVisible());

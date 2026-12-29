@@ -1099,7 +1099,7 @@ def write_gt3_endurance_ies(path: Path) -> None:
         return t * t * (3.0 - 2.0 * t)
 
     def candela(theta_deg: float, phi_deg: float) -> float:
-        if theta_deg >= 52.0:
+        if theta_deg >= 32.0:
             return 0.0
         th = math.radians(theta_deg)
         alpha = (phi_deg / 360.0 - 0.5) * (2.0 * math.pi)
@@ -1109,31 +1109,38 @@ def write_gt3_endurance_ies(path: Path) -> None:
         elev = math.degrees(math.atan2(rz, max(rx, 1e-5)))
         azim = math.degrees(math.atan2(ry, max(rx, 1e-5)))
 
+        # Visuals 2.2B Wave 1: Crisp lateral cutoff beyond |azim| > 26 deg paired with 29 deg
+        # SpotLight OuterConeAngle prevents unshadowed headlight beams leaking through solid
+        # bridge parapets and close trackside walls (e.g. Suzuka Crossover).
+        lat_cutoff = 1.0 - smoothstep(19.0, 26.2, abs(azim))
+        if lat_cutoff <= 1e-4:
+            return 0.0
+
         # Asymmetric ECE R112 / FIA GT3 endurance cutoff:
         #   Left/center stays cleanly below -1.0 deg to prevent blinding/blowing out leading cars;
-        #   Right shoulder rises gently by up to +1.8 deg to illuminate apex kerbs and marshals.
-        cutoff_elev = -1.0 + max(0.0, min(1.8, azim * 0.12))
+        #   Right shoulder rises gently by up to +1.6 deg to illuminate apex kerbs and marshals.
+        cutoff_elev = -1.0 + max(0.0, min(1.6, azim * 0.11))
         above_cutoff = smoothstep(cutoff_elev - 0.8, cutoff_elev + 1.4, elev)
-        cutoff_atten = 1.0 - 0.93 * above_cutoff  # sharp 93% cutoff above horizon
+        cutoff_atten = 1.0 - 0.94 * above_cutoff  # sharp 94% cutoff above horizon
 
-        # Long-throw central beam hotspot (-5.5..-0.5 deg elev, -16..+20 deg azim)
-        hot_az = math.exp(-((azim - 1.5) / 16.0) ** 2)
+        # Long-throw central beam hotspot (-5.5..-0.5 deg elev, tightened azimuth)
+        hot_az = math.exp(-((azim - 1.0) / 12.5) ** 2)
         hot_el = math.exp(-((elev + 2.6) / 4.2) ** 2)
         hotspot = 1.00 * hot_az * hot_el
 
-        # Wide lateral cornering spread (+/-38 deg azim, -14..0 deg elev)
-        wide_az = math.exp(-(azim / 34.0) ** 2)
-        wide_el = math.exp(-((elev + 6.5) / 8.5) ** 2)
-        wide_beam = 0.52 * wide_az * wide_el
+        # Controlled lateral spread (clamped cleanly inside +/-26 deg azim)
+        wide_az = math.exp(-(azim / 20.0) ** 2)
+        wide_el = math.exp(-((elev + 6.5) / 8.0) ** 2)
+        wide_beam = 0.46 * wide_az * wide_el
 
-        # Controlled foreground road fill (-24..-6 deg elev, soft 0.24x so near asphalt never burns white!)
-        near_az = math.exp(-(azim / 38.0) ** 2)
-        near_el = math.exp(-((elev + 15.0) / 10.0) ** 2)
-        foreground = 0.24 * near_az * near_el
+        # Controlled foreground road fill (-24..-6 deg elev, soft 0.22x so near asphalt never burns white!)
+        near_az = math.exp(-(azim / 22.0) ** 2)
+        near_el = math.exp(-((elev + 14.5) / 9.5) ** 2)
+        foreground = 0.22 * near_az * near_el
 
-        # Outer radial cone taper matching SpotLight OuterConeAngle=48 deg
-        outer_fade = 1.0 - smoothstep(38.0, 50.0, theta_deg)
-        val = (hotspot + wide_beam + foreground) * cutoff_atten * outer_fade
+        # Outer radial cone taper matching tightened SpotLight OuterConeAngle=29 deg
+        outer_fade = 1.0 - smoothstep(23.5, 29.5, theta_deg)
+        val = (hotspot + wide_beam + foreground) * cutoff_atten * lat_cutoff * outer_fade
         return max(0.0, val * 1000.0)
 
     lines = [
@@ -1183,6 +1190,10 @@ def create_gt3_headlight_ies_profile():
 
 def main() -> None:
     ensure_dir(ASSET_DIR)
+    if os.environ.get("IES_ONLY") == "1":
+        create_gt3_headlight_ies_profile()
+        u.log("IES_ONLY BAKE COMPLETE")
+        return
     mpc = create_mpc_tour_weather()
     if os.environ.get("PERF13_WEATHER_ONLY") == "1":
         noise_lut = create_wet_spray_noise_lut_texture()

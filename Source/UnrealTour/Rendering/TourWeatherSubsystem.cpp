@@ -83,18 +83,19 @@ namespace TourWeather
 		inline constexpr float SeedWindSpeedMps                  = 2.2f;    // m/s, initial rain seed wind speed
 		inline constexpr float SeedSolarIrradiance               = 0.12f;   // [0..1], initial rain seed solar irradiance
 		inline constexpr float HeavyRainSeedWetness              = 0.96f;   // [0..1], initial HeavyRain saturated surface wetness
-		inline constexpr float LightRainSeedWetness              = 0.72f;   // [0..1], initial LightRain glossy wet surface
+		inline constexpr float LightRainSeedWetness              = 0.50f;   // [0..1], Visuals 2.2B: calibrated LightRain wet (~0.68-0.76 steady) distinct from HeavyRain
 		inline constexpr float RainToDrySeedWetness              = 0.88f;   // [0..1], initial RainToDry soaked surface for clear dry-line carving
 		inline constexpr float HeavyRainSeedDepthMm              = 0.32f;   // mm, Item 485 Q1 Ultra: calibrated for 25-38% corner puddles + ~62% wet SMA asphalt
-		inline constexpr float LightRainSeedDepthMm              = 0.24f;   // mm, LightRain wet sheen with localized shallow puddles
+		inline constexpr float LightRainSeedDepthMm              = 0.06f;   // mm, Visuals 2.2B: thin LightRain film targeting ~0.35-0.55 mm mean depth
 		inline constexpr float RainToDrySeedDepthMm              = 0.46f;   // mm, RainToDry initial standing film before drying
 		inline constexpr float HeavyRainSeedBasinFillFrac        = 0.50f;   // [0..1], Item 485 Q1 Ultra: organic 25-38% basin puddles without corner saturation
-		inline constexpr float LightRainSeedBasinFillFrac        = 0.30f;   // [0..1], modest shallow puddles in depressions for LightRain
+		inline constexpr float LightRainSeedBasinFillFrac        = 0.14f;   // [0..1], Visuals 2.2B: restrained shallow puddles in depressions for LightRain
 		inline constexpr float RainToDrySeedBasinFillFrac        = 0.48f;   // [0..1], retains outer puddles while racing line dries
 		inline constexpr float HeavyRainSeedOrganicPatchMm       = 1.10f;   // mm, Item 485 Q1 Ultra: balanced organic puddle lenses across straights & corners
-		inline constexpr float LightRainSeedOrganicPatchMm       = 0.42f;   // mm, subtle micro-puddle variation for LightRain
+		inline constexpr float LightRainSeedOrganicPatchMm       = 0.20f;   // mm, Visuals 2.2B: gentle micro-puddle variation preserving dry-grain contrast
 		inline constexpr float RainToDrySeedOrganicPatchMm       = 0.72f;   // mm, natural puddle breakup for RainToDry
-		inline constexpr int32 RainPresetWarmupSteps             = 30;      // steps (1.5 s @ 20 Hz), basin relaxation warmup
+		inline constexpr int32 RainPresetWarmupSteps             = 30;      // steps (1.5 s @ 20 Hz), HeavyRain basin relaxation warmup
+		inline constexpr int32 LightRainPresetWarmupSteps        = 12;      // steps (0.6 s @ 20 Hz), Visuals 2.2B restrained LightRain warmup
 		inline constexpr float HeavyRainWarmupRateMmPerHr        = 14.0f;   // mm/h, WMO HeavyRain warmup rate
 		inline constexpr float LightRainWarmupRateMmPerHr        = 4.5f;    // mm/h, WMO LightRain warmup rate
 		inline constexpr float MaxTickDeltaS                     = 0.1f;    // s, clamps hitches on deterministic weather clock
@@ -538,7 +539,8 @@ namespace TourWeather
 		float GlobalWetness,
 		bool bInShowroom,
 		float& OutRainLightActive,
-		float& OutHeadlightBoost)
+		float& OutHeadlightBoost,
+		ETourResolvedTimeOfDay TimeOfDay)
 	{
 		if (bInShowroom)
 		{
@@ -562,6 +564,22 @@ namespace TourWeather
 		{
 			OutHeadlightBoost = FMath::Lerp(Constants::LightRainHeadlightBoost, Constants::HeavyRainHeadlightBoost,
 				FMath::Clamp((SafeRain - 0.35f) / 0.65f, 0.0f, 1.0f));
+		}
+		else if (TimeOfDay == ETourResolvedTimeOfDay::Dusk)
+		{
+			// Visuals 2.2B Wave 1: Dusk dry tracks activate focus low-beam IES & rival glare cards (1.50-1.65).
+			if (WeatherState == ETourResolvedWeatherState::Overcast)
+			{
+				OutHeadlightBoost = Constants::DuskOvercastHeadlightBoost;
+			}
+			else if (WeatherState == ETourResolvedWeatherState::Cloudy)
+			{
+				OutHeadlightBoost = Constants::DuskCloudyHeadlightBoost;
+			}
+			else
+			{
+				OutHeadlightBoost = Constants::DuskClearHeadlightBoost;
+			}
 		}
 		else if (WeatherState == ETourResolvedWeatherState::Overcast)
 		{
@@ -1423,6 +1441,10 @@ void UTourWeatherSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	AppliedRainLensDraftSpray = -1.f;
 	AppliedRainLensBlendWeight = -1.f;
 	RainLensMidParamWriteCount = 0;
+	bHasAppliedDynamicPP = false;
+	LastAppliedDynamicPPBlendAlpha = -1.f;
+	BoundDynamicPPCamera.Reset();
+	DynamicPostProcessApplyCount = 0;
 	LastMpcInstance.Reset();
 	bHasCachedMpcState = false;
 	WetnessProjectionSkippedFrameCount = 0;
@@ -1456,6 +1478,9 @@ void UTourWeatherSubsystem::Deinitialize()
 	AppliedRainLensClearRadius = -1.f;
 	AppliedRainLensDraftSpray = -1.f;
 	AppliedRainLensBlendWeight = -1.f;
+	bHasAppliedDynamicPP = false;
+	LastAppliedDynamicPPBlendAlpha = -1.f;
+	BoundDynamicPPCamera.Reset();
 	LastMpcInstance.Reset();
 	bHasCachedMpcState = false;
 	CachedPrimaryDriver.Reset();
@@ -1917,6 +1942,61 @@ void UTourWeatherSubsystem::EnsureRainLensOnCamera(
 	}
 	BoundLensCamera = Camera;
 	AppliedRainLensBlendWeight = FinalWeight;
+}
+
+bool UTourWeatherSubsystem::UpdateDynamicPostProcessIfDirty(
+	UCameraComponent* Camera,
+	TourLookDev::EPostProcessContext Context,
+	const TourLookDev::FTourAtmosphereRecipe& LiveRecipe,
+	const TourWeather::FDynamicPhaseEval& Phase,
+	TourAtmosphere::ETourResolvedTimeOfDay TimeOfDay,
+	TourTrackRegistry::ETourCircuitId CircuitId,
+	bool bCloudsVisible)
+{
+	using namespace TourWeather::Constants;
+	if (!IsValid(Camera))
+	{
+		return false;
+	}
+
+	const bool bDirty = !bHasAppliedDynamicPP
+		|| (BoundDynamicPPCamera.Get() != Camera)
+		|| (LastDynamicPPFromState != Phase.FromState)
+		|| (LastDynamicPPToState != Phase.ToState)
+		|| (LastDynamicPPContext != Context)
+		|| (LastDynamicPPCircuit != CircuitId)
+		|| (LastDynamicPPTimeOfDay != TimeOfDay)
+		|| (bLastDynamicPPCloudsVisible != bCloudsVisible)
+		|| (FMath::Abs(Phase.BlendAlpha - LastAppliedDynamicPPBlendAlpha) >= DynamicPostProcessBlendDirtyEps);
+
+	if (!bDirty)
+	{
+		return false;
+	}
+
+	// Preserve existing WeightedBlendables (including RainLensMID) verbatim across live PP interpolation.
+	TArray<FWeightedBlendable> SavedBlendables = Camera->PostProcessSettings.WeightedBlendables.Array;
+	FTourLookDev::ApplyAtmospherePostProcessForRecipe(
+		Camera->PostProcessSettings,
+		Context,
+		LiveRecipe,
+		TimeOfDay,
+		Phase.CurrentState,
+		CircuitId,
+		bCloudsVisible);
+	Camera->PostProcessSettings.WeightedBlendables.Array = MoveTemp(SavedBlendables);
+
+	bHasAppliedDynamicPP = true;
+	LastAppliedDynamicPPBlendAlpha = Phase.BlendAlpha;
+	LastDynamicPPFromState = Phase.FromState;
+	LastDynamicPPToState = Phase.ToState;
+	LastDynamicPPContext = Context;
+	LastDynamicPPCircuit = CircuitId;
+	LastDynamicPPTimeOfDay = TimeOfDay;
+	bLastDynamicPPCloudsVisible = bCloudsVisible;
+	BoundDynamicPPCamera = Camera;
+	++DynamicPostProcessApplyCount;
+	return true;
 }
 
 ATourCarBody* UTourWeatherSubsystem::FindAttachedCarBody(ATourDriver* Driver)
@@ -2432,6 +2512,8 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		VisualState.WeatherTimeS = 0.0f;
 		ElapsedSinceSkyRecaptureS = SkyRecaptureMinIntervalS;
 		LastSteppedWetnessGen = 0;
+		bHasAppliedDynamicPP = false;
+		LastAppliedDynamicPPBlendAlpha = -1.f;
 
 		const FDynamicPhaseEval InitEval =
 			EvaluateWeatherTimeline(ActiveAtmos.Weather, 0.0f, Seed, Rate, LapCount);
@@ -2471,14 +2553,16 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 					? HeavyRainSeedOrganicPatchMm : (bRainToDryPreset ? RainToDrySeedOrganicPatchMm : LightRainSeedOrganicPatchMm);
 				Sim->SeedRealisticRainWetness(InitWet, InitDepthMm, InitBasinFill, InitOrganicMm, SeedEnv);
 
-				// Run deterministic relaxation steps (1.2 s @ 20 Hz) under steady rain so drainage basins
+				// Run deterministic relaxation steps under steady rain so drainage basins
 				// (Eau Rouge, Parabolica, Brooklands, Degner) naturally hold deeper puddles than crowns.
 				if (ActiveAtmos.Weather == ETourWeather::HeavyRain || ActiveAtmos.Weather == ETourWeather::LightRain)
 				{
 					TourWetness::FWeatherEnvState WarmEnv = SeedEnv;
 					WarmEnv.RainRateMmPerHr = (ActiveAtmos.Weather == ETourWeather::HeavyRain)
 						? HeavyRainWarmupRateMmPerHr : LightRainWarmupRateMmPerHr;
-					for (int32 WarmStep = 0; WarmStep < RainPresetWarmupSteps; ++WarmStep)
+					const int32 WarmupStepCount = (ActiveAtmos.Weather == ETourWeather::HeavyRain)
+						? RainPresetWarmupSteps : LightRainPresetWarmupSteps;
+					for (int32 WarmStep = 0; WarmStep < WarmupStepCount; ++WarmStep)
 					{
 						Sim->StepFixed20Hz(WarmEnv);
 					}
@@ -2619,14 +2703,15 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	// P1.3-A1: Runtime hysteresis gate for r.AnisotropicMaterials (> 0.015 on, <= 0.005 or Showroom off).
 	UpdateAnisotropicMaterialsGate(VisualState.GlobalWetness, bInShowroom);
 
-	// Update vehicle lighting flags (FIA 4 Hz rain light & headlight boost).
+	// Update vehicle lighting flags (FIA 4 Hz rain light & ToD-aware headlight boost).
 	ComputeVehicleLightingFlags(
 		Phase.CurrentState,
 		VisualState.RainIntensity,
 		VisualState.GlobalWetness,
 		bInShowroom,
 		VisualState.RainLightActive,
-		VisualState.HeadlightBoost);
+		VisualState.HeadlightBoost,
+		ActiveAtmos.TimeOfDay);
 
 	// Query active camera location, rotation, FOV, and world velocity for GPU toroidal rain, M6 squalls/splashes & rain lens PP.
 	FVector CamPosCm = FVector::ZeroVector;
@@ -2911,6 +2996,19 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		}
 		if (DriverCam)
 		{
+			// Visuals 2.2B Wave 1: Drive live camera post-process interpolation during Dynamic /
+			// DryToRain / RainToDry transitions (dirty-gated at |dBlendAlpha| >= 0.015, preserving RainLensMID).
+			if (VisualState.bDynamicActive && !bInShowroom && !bInCircuitShowcase)
+			{
+				UpdateDynamicPostProcessIfDirty(
+					DriverCam,
+					TourLookDev::EPostProcessContext::OnTrack,
+					LiveRecipe,
+					Phase,
+					ActiveAtmos.TimeOfDay,
+					CircuitId,
+					bCloudsVisible);
+			}
 			EnsureRainLensOnCamera(DriverCam, BlendWeight, LensWeight, ClearRadius, VisualState.DraftSprayExposure);
 		}
 	}

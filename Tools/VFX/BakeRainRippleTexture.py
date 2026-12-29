@@ -45,28 +45,29 @@ TEXTURE_RES_PX: int = 512                  # px, 512x512 linear uncompressed tex
 TILE_PHYSICAL_SIZE_M: float = 1.00         # m, physical world size of 1.0 UV tile
 DX_M: float = TILE_PHYSICAL_SIZE_M / float(TEXTURE_RES_PX)  # m/px (~1.953 mm)
 
-# 2D damped capillary-gravity wave equation parameters:
-# Physical capillary-gravity ripples on thin water film propagate at ~0.23..0.32 m/s.
-WAVE_SPEED_MPS: float = 0.28               # m/s, shallow capillary-gravity wave speed
-WAVE_DAMPING_PER_S: float = 2.65           # 1/s, viscous surface damping rate
+# 2D damped capillary-gravity wave equation parameters (Visuals 2.2B Wave 1):
+# Authentic small raindrop wave packets (6..11 cm diameter) with natural non-grid Poisson
+# clustering and restrained height amplitude so puddles show delicate ripples (not 4x4 bullseyes).
+WAVE_SPEED_MPS: float = 0.26               # m/s, shallow capillary-gravity wave speed
+WAVE_DAMPING_PER_S: float = 5.20           # 1/s, viscous damping on thin asphalt film (1.5-2 subtle rings)
 CFL_SAFETY: float = 0.38                   # dimensionless (< 1/sqrt(2) = 0.707 for 2D stability)
-DT_S: float = CFL_SAFETY * DX_M / WAVE_SPEED_MPS  # s, stable explicit leapfrog step (~2.65 ms)
+DT_S: float = CFL_SAFETY * DX_M / WAVE_SPEED_MPS  # s, stable explicit leapfrog step (~2.85 ms)
 
 NUM_CHANNELS: int = 4                      # R, G, B, A staggered ripple channels
-DROPS_PER_CHANNEL: int = 16                # impacts per 1 m^2 tile per channel
-MIN_DROP_SPACING_M: float = 0.175          # m, Poisson-disk clearance preventing messy overlap
-DROP_DIAMETER_MIN_CM: float = 12.0         # cm, physical target ripple packet min diameter
-DROP_DIAMETER_MAX_CM: float = 22.0         # cm, physical target ripple packet max diameter
+DROPS_PER_CHANNEL: int = 18                # sparse organic impacts per 1 m^2 tile per channel
+MIN_DROP_SPACING_M: float = 0.115          # m, periodic Poisson-disk clearance (non-grid)
+DROP_DIAMETER_MIN_CM: float = 6.0          # cm, authentic small raindrop packet min diameter
+DROP_DIAMETER_MAX_CM: float = 11.0         # cm, authentic small raindrop packet max diameter
 
-# Multi-ring excitation packet parameters (impulsive ring-train forcing produces 2-3 clear crests)
-IMPACT_CORE_RADIUS_M: float = 0.0072       # m (~3.69 px), initial droplet crater radius
-RING_CARRIER_WAVELENGTH_M: float = 0.0225  # m (~2.25 cm crest-to-crest -> ~11.5 px per ring, 2-3 crisp concentric rings)
-SIM_DURATION_MIN_S: float = 0.25           # s, youngest droplet expansion time (~14.0 cm diameter)
-SIM_DURATION_MAX_S: float = 0.40           # s, mature droplet expansion time (~22.0 cm diameter)
-CENTER_CROWN_GAIN: float = 0.65            # dimensionless, central splash-jet micro-highlight on young drops
-NORMAL_TARGET_SCALE: float = 0.36          # tan(19.8 deg), target normal slope multiplier yielding 20..24 deg peak tilt
+# Multi-ring excitation packet parameters (compact natural rings, zero giant wallpaper targets)
+IMPACT_CORE_RADIUS_M: float = 0.0046       # m (~2.35 px), fine initial raindrop crater radius
+RING_CARRIER_WAVELENGTH_M: float = 0.0145  # m (~1.45 cm crest-to-crest -> ~7.4 px per ring, Nyquist-safe)
+SIM_DURATION_MIN_S: float = 0.115          # s, youngest droplet expansion time (~6.0 cm diameter)
+SIM_DURATION_MAX_S: float = 0.210          # s, mature droplet expansion time (~10.9 cm diameter)
+CENTER_CROWN_GAIN: float = 0.32            # dimensionless, restrained central splash micro-highlight
+NORMAL_TARGET_SCALE: float = 0.18          # tan(10.2 deg), restrained physical puddle ripple slope
 HEIGHT_BIAS: float = 0.50                  # linear midpoint representing flat water
-HEIGHT_AMPLITUDE_SPAN: float = 0.45        # maps [-1, +1] normalized wave height into [0.05, 0.95]
+HEIGHT_AMPLITUDE_SPAN: float = 0.16        # restrained [0.34, 0.66] span curbing 1.65 shader grad gain without Wave 1 track mat edits
 
 
 @dataclass(frozen=True)
@@ -87,36 +88,39 @@ def _periodic_dist_m(u0: float, v0: float, u1: float, v1: float) -> float:
 
 
 def generate_poisson_drops(channel_idx: int) -> List[DropSeed]:
-    """Deterministic periodic Poisson-disk drop layout staggered across 4 channels."""
-    rng = np.random.default_rng(seed=48400 + channel_idx * 1013)
+    """Deterministic non-grid periodic Poisson-disk drop layout staggered across 4 channels.
+
+    Visuals 2.2B Wave 1: Replaces the legacy 4x4 stratified checkerboard with pure periodic
+    dart-throwing Poisson sampling + organic density modulation so puddles exhibit natural
+    clustered 6-11 cm raindrop impacts with calm water gaps and zero regular grid tiling.
+    """
+    rng = np.random.default_rng(seed=220100 + channel_idx * 3571)
     drops: List[DropSeed] = []
 
-    # 4x4 stratified jittered base grid guarantees uniform coverage with zero clumping,
-    # filtered by periodic minimum spacing across the 3x3 torus.
-    grid_n = 4
-    cell_indices = [(gx, gy) for gx in range(grid_n) for gy in range(grid_n)]
-    rng.shuffle(cell_indices)
+    # Channel-staggered smooth periodic density bias so clusters drift naturally over time.
+    phase_u = 0.25 * channel_idx * 2.0 * math.pi
+    phase_v = 0.37 * channel_idx * 2.0 * math.pi
 
-    for idx, (gx, gy) in enumerate(cell_indices[:DROPS_PER_CHANNEL]):
-        placed = False
-        for _attempt in range(96):
-            u = (gx + 0.12 + 0.76 * float(rng.random())) / float(grid_n)
-            v = (gy + 0.12 + 0.76 * float(rng.random())) / float(grid_n)
-            if all(_periodic_dist_m(u, v, d.u, d.v) >= MIN_DROP_SPACING_M for d in drops):
-                # Spread ages across [SIM_DURATION_MIN_S, SIM_DURATION_MAX_S] so every channel
-                # shows both fresh 2-ring impacts (with center crown) and wider 3-ring ripples.
-                age_frac = (idx + 0.25 * channel_idx + 0.35 * float(rng.random())) / float(DROPS_PER_CHANNEL)
-                age_frac = age_frac % 1.0
-                age_s = SIM_DURATION_MIN_S + age_frac * (SIM_DURATION_MAX_S - SIM_DURATION_MIN_S)
-                strength = 0.80 + 0.28 * float(rng.random())
-                drops.append(DropSeed(u=u, v=v, age_s=age_s, strength=strength, is_young=(age_frac < 0.45)))
-                placed = True
-                break
-        if not placed:
-            u = (gx + 0.5) / float(grid_n)
-            v = (gy + 0.5) / float(grid_n)
-            age_s = 0.5 * (SIM_DURATION_MIN_S + SIM_DURATION_MAX_S)
-            drops.append(DropSeed(u=u, v=v, age_s=age_s, strength=0.92, is_young=False))
+    attempts = 0
+    max_attempts = DROPS_PER_CHANNEL * 180
+    while len(drops) < DROPS_PER_CHANNEL and attempts < max_attempts:
+        attempts += 1
+        u = float(rng.random())
+        v = float(rng.random())
+        # Mild periodic organic clustering acceptance (leaves natural open water voids)
+        cluster_p = 0.58 + 0.32 * math.sin(2.0 * math.pi * u + phase_u) * math.cos(2.0 * math.pi * v + phase_v)
+        if float(rng.random()) > cluster_p:
+            continue
+        # Vary per-drop clearance slightly around MIN_DROP_SPACING_M for irregular spacing
+        min_r = MIN_DROP_SPACING_M * (0.88 + 0.28 * float(rng.random()))
+        if any(_periodic_dist_m(u, v, d.u, d.v) < min_r for d in drops):
+            continue
+        age_frac = (len(drops) + 0.25 * channel_idx + 0.60 * float(rng.random())) / float(DROPS_PER_CHANNEL)
+        age_frac = age_frac % 1.0
+        age_s = SIM_DURATION_MIN_S + age_frac * (SIM_DURATION_MAX_S - SIM_DURATION_MIN_S)
+        # Wide energy distribution (mix of tiny subtle drops and occasional crisp impacts)
+        strength = 0.52 + 0.56 * (float(rng.random()) ** 1.15)
+        drops.append(DropSeed(u=u, v=v, age_s=age_s, strength=strength, is_young=(age_frac < 0.30)))
     return drops
 
 
@@ -148,7 +152,7 @@ def solve_channel_wave_pde(channel_idx: int) -> np.ndarray:
 
     # Precompute per-drop radial distance fields (m) and launch step indices
     drop_kernels: List[Tuple[int, int, np.ndarray, DropSeed]] = []
-    pulse_duration_s = 3.25 * (RING_CARRIER_WAVELENGTH_M / WAVE_SPEED_MPS)  # ~3.25 oscillations -> 2-3 clear concentric rings
+    pulse_duration_s = 2.15 * (RING_CARRIER_WAVELENGTH_M / WAVE_SPEED_MPS)  # ~2.15 oscillations -> 1.5-2 delicate rings
     pulse_steps = max(4, int(round(pulse_duration_s / DT_S)))
 
     for d in drops:

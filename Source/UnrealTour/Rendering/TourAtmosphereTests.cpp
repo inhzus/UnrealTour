@@ -51,9 +51,15 @@ namespace
 			&& IsFiniteColor(R.CloudAlbedoColor)
 			&& FMath::IsFinite(R.CloudLayerBottomKm)
 			&& FMath::IsFinite(R.CloudLayerHeightKm)
+			&& FMath::IsFinite(R.CloudTracingMaxDistanceKm)
 			&& FMath::IsFinite(R.OnTrackExposureBiasDelta)
 			&& FMath::IsFinite(R.ShowroomExposureBiasDelta)
 			&& FMath::IsFinite(R.ShowcaseExposureBiasDelta)
+			&& FMath::IsFinite(R.OnTrackAutoExposureMinBrightness)
+			&& FMath::IsFinite(R.OnTrackFilmToe)
+			&& FMath::IsFinite(R.OnTrackBloomThreshold)
+			&& FMath::IsFinite(R.OnTrackBloomIntensity)
+			&& FMath::IsFinite(R.OnTrackBloomSizeScale)
 			&& IsFiniteColor(R.HighlightGainTint)
 			&& IsFiniteColor(R.ShadowGammaTint)
 			&& FMath::IsFinite(R.SaturationScale)
@@ -387,8 +393,19 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 
 		FPostProcessSettings DuskTrack;
 		FTourLookDev::ApplyAtmospherePostProcess(DuskTrack, EPostProcessContext::OnTrack, DuskClear, ETourCircuitId::SilverstoneGP, true);
-		TestTrue(TEXT("Dusk lifts OnTrack exposure bias for unlit track readability"),
-			DuskTrack.AutoExposureBias > BaseTrack.AutoExposureBias + 0.30f);
+		TestTrue(TEXT("Dusk lifts OnTrack exposure bias and lowers bloom threshold for dusk lamps"),
+			DuskTrack.AutoExposureBias > BaseTrack.AutoExposureBias + 0.30f &&
+			FMath::IsNearlyEqual(DuskTrack.BloomThreshold, 1.25f, 1.e-4f) &&
+			FMath::IsNearlyEqual(DuskTrack.BloomIntensity, 0.30f, 1.e-4f));
+
+		// Visuals 2.2B Wave 1: Noon Clear cool-sky separation (warm sun vs cool azure shadow fill).
+		const FTourAtmosphereRecipe SilverstoneNoon = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::SilverstoneGP, NoonClear, true);
+		TestTrue(TEXT("Visuals 2.2B: Silverstone Noon Clear uses cool azure SkyLightColor (0.94, 0.99, 1.08)"),
+			FMath::IsNearlyEqual(SilverstoneNoon.SkyLightColor.R, 0.94f, 1.e-3f) &&
+			FMath::IsNearlyEqual(SilverstoneNoon.SkyLightColor.G, 0.99f, 1.e-3f) &&
+			FMath::IsNearlyEqual(SilverstoneNoon.SkyLightColor.B, 1.08f, 1.e-3f) &&
+			SilverstoneNoon.SkyLightColor.B > SilverstoneNoon.SkyLightColor.R);
 
 		// 8. Monza GP Lombardy 45.6 deg N atmosphere, Lesmo forest anti-pumping PP & Helicopter Overview shadow reach.
 		const FTourAtmosphereRecipe MonzaMorning = FTourLookDev::BuildAtmosphereRecipe(
@@ -402,10 +419,11 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 			FMath::IsNearlyEqual(MonzaNoon.SunColor.R, 1.0f, 1.e-3f) &&
 			FMath::IsNearlyEqual(MonzaNoon.SunColor.G, 0.972f, 1.e-3f) &&
 			FMath::IsNearlyEqual(MonzaNoon.SunColor.B, 0.925f, 1.e-3f));
-		TestTrue(TEXT("Monza Noon uses data-driven Lombardy SkyLightColor (1.02, 1.01, 0.97)"),
-			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.R, 1.02f, 1.e-3f) &&
-			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.G, 1.01f, 1.e-3f) &&
-			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.B, 0.97f, 1.e-3f));
+		TestTrue(TEXT("Visuals 2.2B: Monza Noon uses cool-calibrated Lombardy SkyLightColor (B > R)"),
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.R, 0.9325f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.G, 0.9925f, 1.e-3f) &&
+			FMath::IsNearlyEqual(MonzaNoon.SkyLightColor.B, 1.0875f, 1.e-3f) &&
+			MonzaNoon.SkyLightColor.B > MonzaNoon.SkyLightColor.R);
 		TestTrue(TEXT("Monza Noon BaseSkyLightIntensity == 1.56 & warm-green LowerHemisphereTint"),
 			FMath::IsNearlyEqual(MonzaNoon.SkyLightIntensity, 1.56f, 1.e-3f) &&
 			FMath::IsNearlyEqual(MonzaNoon.LowerHemisphereColor.R, 0.175f, 1.e-3f) &&
@@ -458,19 +476,36 @@ bool FTourAtmosphereContractAndRecipesTest::RunTest(const FString&)
 		TestTrue(TEXT("Monza Helicopter Overview shadow distance covers full 2.4 km span + slant (>= 4200 m)"),
 			MonzaOverviewShadowCm >= 420000.0f && MonzaOverviewShadowCm <= 550000.0f);
 
-		// 9. Wave 2A LightRain & HeavyRain atmosphere recipes + Showroom isolation clamp.
+		// 9. Wave 2A LightRain & HeavyRain atmosphere recipes + Showroom isolation clamp + Visuals 2.2B Wave 1 guards.
 		const FTourResolvedAtmosphere NoonLightRain{ ETourResolvedTimeOfDay::Noon, ETourWeather::LightRain, false, false, -1 };
 		const FTourResolvedAtmosphere NoonHeavyRain{ ETourResolvedTimeOfDay::Noon, ETourWeather::HeavyRain, false, false, -1 };
+		const FTourResolvedAtmosphere DuskHeavyRain{ ETourResolvedTimeOfDay::Dusk, ETourWeather::HeavyRain, false, false, -1 };
 		const FTourAtmosphereRecipe LightRainRecipe = FTourLookDev::BuildAtmosphereRecipe(
 			ETourCircuitId::SilverstoneGP, NoonLightRain, true);
 		const FTourAtmosphereRecipe HeavyRainRecipe = FTourLookDev::BuildAtmosphereRecipe(
 			ETourCircuitId::SilverstoneGP, NoonHeavyRain, true);
+		const FTourAtmosphereRecipe MonzaDuskHeavyRain = FTourLookDev::BuildAtmosphereRecipe(
+			ETourCircuitId::MonzaGP, DuskHeavyRain, true);
 		TestTrue(TEXT("Wave 2A LightRain & HeavyRain SunIntensity strictly below Overcast"),
 			LightRainRecipe.SunIntensityLux < FTourLookDev::BuildAtmosphereRecipe(ETourCircuitId::SilverstoneGP, NoonOvercast, true).SunIntensityLux &&
 			HeavyRainRecipe.SunIntensityLux < LightRainRecipe.SunIntensityLux);
 		TestTrue(TEXT("Wave 2A Showroom rain exposure bias delta clamped <= +0.14 EV"),
 			LightRainRecipe.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f &&
 			HeavyRainRecipe.ShowroomExposureBiasDelta <= FTourLookDev::MaxShowroomRainExposureBiasDelta + 1e-4f);
+		TestTrue(TEXT("Visuals 2.2B: HeavyRain cloud recipe elevated (Bottom=1.45, Height=4.0, Density=0.046, Scale=148, TracingMaxDist=32)"),
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudLayerBottomKm, 1.45f, 1e-3f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudLayerHeightKm, 4.0f, 1e-3f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudGlobalDensity, 0.046f, 1e-4f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudGlobalScale, 148.0f, 1e-2f) &&
+			FMath::IsNearlyEqual(HeavyRainRecipe.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
+		TestTrue(TEXT("Visuals 2.2B: LightRain cloud recipe elevated (Bottom=1.55, Height=3.8, Density=0.036, TracingMaxDist=32)"),
+			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerBottomKm, 1.55f, 1e-3f) &&
+			FMath::IsNearlyEqual(LightRainRecipe.CloudLayerHeightKm, 3.8f, 1e-3f) &&
+			FMath::IsNearlyEqual(LightRainRecipe.CloudGlobalDensity, 0.036f, 1e-4f) &&
+			FMath::IsNearlyEqual(LightRainRecipe.CloudTracingMaxDistanceKm, 32.0f, 1e-2f));
+		TestTrue(TEXT("Visuals 2.2B: Monza Dusk+HeavyRain SkyLightIntensity converged into [2.7, 3.1] & ExposureDelta <= +0.26 EV"),
+			MonzaDuskHeavyRain.SkyLightIntensity >= 2.7f && MonzaDuskHeavyRain.SkyLightIntensity <= 3.1f &&
+			MonzaDuskHeavyRain.OnTrackExposureBiasDelta <= FTourLookDev::MaxDuskRainOnTrackExposureBiasDelta + 1e-4f);
 	}
 
 	return !HasAnyErrors();

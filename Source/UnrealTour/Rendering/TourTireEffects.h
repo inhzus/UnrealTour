@@ -371,7 +371,8 @@ public:
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
 		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f,
-		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{});
+		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{},
+		float RainStrobeDrive = 0.0f);
 
 	void StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
 		const FRotator& CameraRot, float DeltaSeconds, bool bVisible,
@@ -389,6 +390,7 @@ public:
 	bool HasFiniteVertices() const;
 	float GetMaxActivePeakAlpha() const;
 	float GetMaxActiveRivalPeakAlpha() const;
+	FLinearColor GetMaxRedActiveBaseRgbByLayer(TourTireEffects::EWetSprayLayer Layer) const;
 
 private:
 	struct FSprayPuff
@@ -484,7 +486,8 @@ public:
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
 		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f,
-		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{});
+		const TourTireEffects::FWetSprayPackQuota& PackQuota = TourTireEffects::FWetSprayPackQuota{},
+		float RainStrobeDrive = 0.0f);
 	void SetWetSprayAdaptivePackPoolCap(int32 PackPoolCap);
 	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
 		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);

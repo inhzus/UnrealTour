@@ -2023,8 +2023,8 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 		Spot->SetMobility(EComponentMobility::Movable);
 		// Data-driven real headlamp lens mounting height (replaces legacy Z=+52 cm flashlight mount).
 		Spot->SetRelativeLocation(FVector(MountCm.X, SideSign * MountCm.Y, MountCm.Z));
-		// Gentle -2.6 deg endurance dip + slight outward toe for wide wet-apex illumination without wall wash.
-		Spot->SetRelativeRotation(FRotator(-2.6f, static_cast<float>(SideSign * 1.5), 0.0f));
+		// Gentle -2.6 deg endurance dip + restrained toe to prevent bridge/barrier wall light spill.
+		Spot->SetRelativeRotation(FRotator(-2.6f, static_cast<float>(SideSign * 1.0), 0.0f));
 		// Smooth non-inverse-squared falloff + ECE/GT3 asymmetric IES profile prevents near-field
 		// blowout while maintaining genuine 70 m down-road reach across rain-soaked asphalt.
 		Spot->bUseInverseSquaredFalloff = false;
@@ -2034,8 +2034,10 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 		// Crisp 5800K FIA GT3 endurance xenon/LED white.
 		Spot->SetLightColor(FLinearColor(0.92f, 0.965f, 1.0f), true);
 		Spot->SetAttenuationRadius(7000.0f);
-		Spot->SetInnerConeAngle(22.0f);
-		Spot->SetOuterConeAngle(38.0f);
+		// Visuals 2.2B Wave 1: Tightened cone (38 -> 29 deg) paired with |azim| > 26 deg IES cutoff
+		// suppresses lateral light bleed through solid bridge parapets & narrow corridor barriers.
+		Spot->SetInnerConeAngle(16.0f);
+		Spot->SetOuterConeAngle(29.0f);
 		Spot->SetSourceRadius(12.0f);
 		Spot->SetSpecularScale(1.0f);
 		if (EnduranceIES)
@@ -2576,6 +2578,12 @@ FVector ATourCarBody::GetHeadlightSpotRelativeLocation(int32 SideIndex) const
 {
 	const USpotLightComponent* Spot = (SideIndex == 0) ? HeadlightSpotL.Get() : HeadlightSpotR.Get();
 	return Spot ? Spot->GetRelativeLocation() : FVector::ZeroVector;
+}
+
+float ATourCarBody::GetHeadlightSpotOuterConeAngleDeg() const
+{
+	const USpotLightComponent* Spot = HeadlightSpotL ? HeadlightSpotL.Get() : HeadlightSpotR.Get();
+	return Spot ? Spot->OuterConeAngle : 0.0f;
 }
 
 bool ATourCarBody::DoesHeadlightSpotAffectReflection() const

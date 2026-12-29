@@ -185,6 +185,7 @@ public:
 	float GetHeadlightVolumetricScatteringIntensity() const;
 	float GetAppliedRainLightPhaseOffset() const { return AppliedRainLightPhaseOffset; }
 	FVector GetHeadlightSpotRelativeLocation(int32 SideIndex) const;
+	float GetHeadlightSpotOuterConeAngleDeg() const;
 	bool DoesHeadlightSpotAffectReflection() const;
 
 	// ACES-safe SU7 Ultra coachwork taillight/brake-light linear RGB constants (behind 82.6%-opaque M_Glazing):

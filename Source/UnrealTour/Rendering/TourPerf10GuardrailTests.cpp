@@ -352,8 +352,28 @@ bool FTourPerf10GuardrailTest::RunTest(const FString&)
 		}
 	}
 
-	// 5. P1.0-C3: Verify all 4 track material scripts unify wet_road_pbr via single WetEval CSE prefix (0 duplicate trig).
+	// 5. P1.0-C3: Verify unified TrackMaterialCore owns the single WetEval CSE prefix (0 duplicate trig)
+	//    and all 4 circuit material scripts delegate cleanly to TrackMaterialCore without local duplicates.
 	{
+		const FString CoreRelPath(TEXT("Tools/Track/Materials/TrackMaterialCore.py"));
+		FString CoreText;
+		const FString CoreFullPath = FPaths::ProjectDir() / CoreRelPath;
+		TestTrue(TEXT("P1.0-C3: Read unified TrackMaterialCore.py"),
+			FFileHelper::LoadFileToString(CoreText, *CoreFullPath));
+		TestTrue(TEXT("P1.0-C3: TrackMaterialCore.py defines shared WetEval CSE prefix"),
+			CoreText.Contains(TEXT("P1.0-C3 Shared WetEval CSE Prefix")));
+
+		int32 CorePuddleTrigCount = 0;
+		int32 CoreSearchPos = 0;
+		const FString Needle(TEXT("sin(WPos.x *"));
+		while ((CoreSearchPos = CoreText.Find(Needle, ESearchCase::CaseSensitive, ESearchDir::FromStart, CoreSearchPos)) != INDEX_NONE)
+		{
+			++CorePuddleTrigCount;
+			CoreSearchPos += Needle.Len();
+		}
+		TestEqual(TEXT("P1.0-C3: TrackMaterialCore.py evaluates organic puddle sin(WPos.x) exactly once"),
+			CorePuddleTrigCount, 1);
+
 		const TCHAR* Scripts[] = {
 			TEXT("Tools/Track/CreateTrackMaterials.py"),
 			TEXT("Tools/Track/Spa/CreateSpaMaterials.py"),
@@ -366,19 +386,10 @@ bool FTourPerf10GuardrailTest::RunTest(const FString&)
 			const FString FullPath = FPaths::ProjectDir() / RelPath;
 			TestTrue(FString::Printf(TEXT("P1.0-C3: Read material script %s"), RelPath),
 				FFileHelper::LoadFileToString(ScriptText, *FullPath));
-			TestTrue(FString::Printf(TEXT("P1.0-C3: %s defines shared WetEval CSE prefix"), RelPath),
-				ScriptText.Contains(TEXT("P1.0-C3 Shared WetEval CSE Prefix")));
-
-			int32 PuddleTrigCount = 0;
-			int32 SearchPos = 0;
-			const FString Needle(TEXT("sin(WPos.x *"));
-			while ((SearchPos = ScriptText.Find(Needle, ESearchCase::CaseSensitive, ESearchDir::FromStart, SearchPos)) != INDEX_NONE)
-			{
-				++PuddleTrigCount;
-				SearchPos += Needle.Len();
-			}
-			TestEqual(FString::Printf(TEXT("P1.0-C3: %s evaluates organic puddle sin(WPos.x) exactly once"), RelPath),
-				PuddleTrigCount, 1);
+			TestTrue(FString::Printf(TEXT("P1.0-C3: %s delegates to Materials.TrackMaterialCore"), RelPath),
+				ScriptText.Contains(TEXT("Materials.TrackMaterialCore")));
+			TestFalse(FString::Printf(TEXT("P1.0-C3: %s has 0 duplicated puddle trig"), RelPath),
+				ScriptText.Contains(Needle));
 		}
 	}
 

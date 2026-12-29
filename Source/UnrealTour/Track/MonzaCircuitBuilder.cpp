@@ -1,6 +1,7 @@
 #include "MonzaCircuitBuilder.h"
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 #include "Async/ParallelFor.h"
 #include "Components/StaticMeshComponent.h"
@@ -43,36 +44,12 @@ double MonzaEnvelopeWrap(double D, double LengthCm, double Start, double End, do
     return Best;
 }
 
-double MonzaKerbBaseHeightCm(double AcrossCm)
-{
-    if (AcrossCm <= 0.0 || AcrossCm >= MonzaKerbWidthCm) return 0.0;
-    if (AcrossCm < 14.0) return 3.60 * (AcrossCm / 14.0);
-    if (AcrossCm < 48.0) return FMath::Lerp(3.60, 4.00, (AcrossCm - 14.0) / 34.0);
-    if (AcrossCm < 84.0) return FMath::Lerp(4.00, 4.30, (AcrossCm - 48.0) / 36.0);
-    return 4.30 * ((MonzaKerbWidthCm - AcrossCm) / 19.0);
-}
-
-double MonzaKerbRibAmpCm(double AcrossCm)
-{
-    if (AcrossCm <= 0.0 || AcrossCm >= MonzaKerbWidthCm) return 0.0;
-    if (AcrossCm < 14.0) return 0.55 * (AcrossCm / 14.0);
-    if (AcrossCm < 48.0) return FMath::Lerp(0.55, 0.65, (AcrossCm - 14.0) / 34.0);
-    if (AcrossCm < 84.0) return 0.65;
-    return 0.65 * ((MonzaKerbWidthCm - AcrossCm) / 19.0);
-}
-
-double MonzaKerbWave(double SubFrac)
-{
-    const double Phase = FMath::Fmod(FMath::Clamp(SubFrac, 0.0, 1.0) * 3.0, 1.0);
-    constexpr double Rise = 0.33;
-    return Phase < Rise ? (Phase / Rise) : ((1.0 - Phase) / (1.0 - Rise));
-}
-
+// Track 1.0: Delegate FIA 49.5 mm corrugated kerb profile to unified TourTrackSceneryCommon (bit-exact physical height).
+double MonzaKerbBaseHeightCm(double AcrossCm) { return EvalFiaKerbBaseHeightCm(AcrossCm); }
+double MonzaKerbWave(double SubFrac) { return EvalFiaKerbSawtoothWave(SubFrac); }
 double MonzaKerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac)
 {
-    if (KerbEnv <= 0.0 || AcrossCm <= 0.0 || AcrossCm >= MonzaKerbWidthCm) return 0.0;
-    return FMath::Min(MonzaKerbPeakHeightCm,
-        KerbEnv * (MonzaKerbBaseHeightCm(AcrossCm) + MonzaKerbRibAmpCm(AcrossCm) * MonzaKerbWave(SubFrac)));
+    return EvalFiaKerbHeightClampedCm(AcrossCm, KerbEnv, SubFrac);
 }
 
 // Smooth raised-cosine anti-cut sausage hump strictly >= 146 cm outside inner white line,
@@ -179,9 +156,9 @@ void MonzaAppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const 
     for (int32 I = 0; I < SegCount; ++I)
     {
         const int32 J = (I + 1) % N;
-        const FLinearColor BaseCol = FaceColors.IsValidIndex(I) ? FaceColors[I] : FLinearColor(0.46f, 0.48f, 0.50f);
+        const FLinearColor BaseCol = FaceColors.IsValidIndex(I) ? FaceColors[I] : TrackPalette::BarrierDefaultGray;
         const FLinearColor Col = bAlternateRedWhite
-            ? (((I / 2) % 2 == 0) ? FLinearColor(0.60f, 0.022f, 0.018f) : FLinearColor(0.76f, 0.75f, 0.72f))
+            ? (((I / 2) % 2 == 0) ? TrackPalette::MonzaBarrierStripeRed : TrackPalette::MonzaBarrierStripeWhite)
             : BaseCol;
         const double U0 = double(I) * 0.5;
         const double U1 = double(I + 1) * 0.5;
@@ -192,7 +169,7 @@ void MonzaAppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const 
     }
     if (!bClosedLoop)
     {
-        const FLinearColor EndCol = FaceColors.IsEmpty() ? FLinearColor(0.46f, 0.48f, 0.50f) : FaceColors[0];
+        const FLinearColor EndCol = FaceColors.IsEmpty() ? TrackPalette::BarrierDefaultGray : FaceColors[0];
         MonzaAppendQuadWithUV(Batch, OuterBot[0], InnerBot[0], InnerTop[0], OuterTop[0], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
         const int32 L = N - 1;
         MonzaAppendQuadWithUV(Batch, InnerBot[L], OuterBot[L], OuterTop[L], InnerTop[L], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
@@ -267,10 +244,10 @@ TSharedRef<const FTourCircuitSurvey> BuildMonzaSurvey()
     Out->KerbStyle.RibPitchCm = 66.7;
     Out->KerbStyle.InnerLipCm = 14.0;
     Out->KerbStyle.StripeColorCount = 3;
-    Out->KerbStyle.PrimaryColor   = FLinearColor(0.015f, 0.215f, 0.055f); // Verde
-    Out->KerbStyle.SecondaryColor = FLinearColor(0.720f, 0.715f, 0.685f); // Bianco
-    Out->KerbStyle.TertiaryColor  = FLinearColor(0.580f, 0.018f, 0.016f); // Rosso
-    Out->KerbStyle.AntiCutColor   = FLinearColor(0.020f, 0.145f, 0.064f);
+    Out->KerbStyle.PrimaryColor   = TrackPalette::MonzaKerbVerde;
+    Out->KerbStyle.SecondaryColor = TrackPalette::MonzaKerbBianco;
+    Out->KerbStyle.TertiaryColor  = TrackPalette::MonzaKerbRosso;
+    Out->KerbStyle.AntiCutColor   = TrackPalette::MonzaAstroturf;
     Out->KerbStyle.bUseAntiCutAstro = true;
 
     // FIA Standing-Start Grid (all 20 staggered boxes on straight tarmac after Parabolica exit)
@@ -703,6 +680,10 @@ void BuildMonzaGeometry(const FTourCircuitSurvey& Survey, FMonzaBuildGeometry& O
                 const double CorridorHalfCm = FMath::Max(100.0, HalfWInterp) + TourWetness::LateralMarginCm;
                 const double FrenetV2 = FMath::Clamp(0.5 + 0.5 * (WInterp / CorridorHalfCm), 0.0, 1.0);
                 Target.UV2.Emplace(FrenetU2, FrenetV2);
+                const int32 SideK = Y > 0.0 ? 1 : 0;
+                const double EnvK = FMath::Lerp(A.Kerb[SideK], B.Kerb[SideK], F);
+                const double RowLenM = (StNext - StI) * 0.01;
+                Target.UV3.Add(ComputeRoadVertexArcUV3(double(I), RowLenM, F, Y, WInterp, Edge, EnvK));
                 const FVector X = FMath::Lerp(Survey.Along(I), Survey.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
                 Target.Normals[First + K] = FaceN;
@@ -714,7 +695,7 @@ void BuildMonzaGeometry(const FTourCircuitSurvey& Survey, FMonzaBuildGeometry& O
                     if (AcrossCm < 1.0 || AcrossCm > MonzaKerbWidthCm - 1.0)
                     {
                         const float Wear = 0.10f + 0.34f * float(FMath::Square(FMath::Sin(RowF * 2.73 + Y * 0.13)));
-                        Mod = FMath::Lerp(Mod, FLinearColor(0.32f, 0.30f, 0.28f), Wear);
+                        Mod = FMath::Lerp(Mod, TrackPalette::KerbWearConcreteNeutral, Wear);
                     }
                     Mod.A = 1.f;
                     Target.Colors[First + K] = Mod.ToFColor(false);
@@ -800,7 +781,7 @@ void BuildMonzaGeometry(const FTourCircuitSurvey& Survey, FMonzaBuildGeometry& O
             else
             {
                 BandTo(Out.Road, Edge + 117.0, Edge + 191.0, MonzaAsphalt * 0.84f);
-                BandTo(Out.Road, Edge + 191.0, Edge + MonzaMaxShoulderOuterCm, FLinearColor(0.16f, 0.165f, 0.162f));
+                BandTo(Out.Road, Edge + 191.0, Edge + MonzaMaxShoulderOuterCm, TrackPalette::ConcreteDrainApronLight);
             }
         }
     }
@@ -1173,8 +1154,8 @@ void BuildMonzaGeometry(const FTourCircuitSurvey& Survey, FMonzaBuildGeometry& O
                 const float ElevFrac = float(FMath::Clamp(ZCm / FMath::Max(1.0, MonzaMeta::ReliefCm), 0.0, 1.0));
                 const float ParkMix = float(FMath::SmoothStep(25.0, 110.0, DistM));
                 FLinearColor Grass = FMath::Lerp(
-                    FLinearColor(0.056f, 0.112f, 0.038f),
-                    FLinearColor(0.038f, 0.078f, 0.028f),
+                    TrackPalette::MonzaTerrainMeadow,
+                    TrackPalette::MonzaTerrainWoodland,
                     ParkMix);
                 Grass *= FMath::Lerp(0.94f, 1.06f, ElevFrac);
                 Grass.A = 1.f;

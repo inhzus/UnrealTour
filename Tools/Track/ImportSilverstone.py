@@ -12,8 +12,18 @@ and builds the shared Silverstone venue and ground materials:
 """
 
 import os
+import sys
 from pathlib import Path
 import unreal as u
+
+_TRACK_TOOLS_DIR = str(Path(__file__).resolve().parent)
+if _TRACK_TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TRACK_TOOLS_DIR)
+from Materials.TrackMaterialCore import (
+    GravelProfile,
+    build_gravel_material,
+    load_core_assets,
+)
 
 folder = "/Game/Track/Silverstone"
 pbr_folder = "/Game/Track/PBR"
@@ -521,122 +531,33 @@ u.log("Saved M_SilverstoneRunoff")
 
 
 # ==============================================================================
-# 3. M_SilverstoneGravel (P0.2 — L32/L59 110k m^2 FIA raked gravel traps)
-#    - Dual-scale non-harmonic 2K T_PBR_GravelSilverstone (1.85 m micro = 1107 px/m +
-#      4.95 m rotated 41.3 deg + 19 m damp/dry macro patches -> ZERO wallpaper repeat!)
-#    - Curve-following FIA raked furrows (~0.50 m pitch) derived from smooth 2K GroundMask
-#      iso-contours with screen-space derivative normal projection & auto anti-aliasing
-#    - 2K GroundMask Height-Lerp organic soil/grass border blend (no hard slab seams!)
+# 3. M_SilverstoneGravel (Track 1.0 — Unified Non-Corduroy Domain-Warped Gravel + M5 Wetness)
 # ==============================================================================
-mat = open_mat("M_SilverstoneGravel")
-node, custom, tex2d, sample_gm = make_helpers(mat)
-
-tint = node(u.MaterialExpressionVertexColor, -1240, -620)
-wpos = node(u.MaterialExpressionWorldPosition, -2100, 80)
-gm4 = sample_gm(wpos, -1620, 620)
-
-rough_p = node(u.MaterialExpressionScalarParameter, -760, 120, parameter_name="Roughness", default_value=0.93)
-spec_p = node(u.MaterialExpressionScalarParameter, -760, 220, parameter_name="Specular", default_value=0.18)
-
-uv_gr1 = custom(-1680, -240, "2K Gravel 1.85m micro UV", "return Pos.xy * 0.01 / 1.85;", 2, Pos=wpos)
-uv_gr2 = custom(-1680, -80, "2K Gravel 4.95m rotated UV", """
-float2 m = Pos.xy * 0.01;
-return float2(0.751 * m.x - 0.660 * m.y, 0.660 * m.x + 0.751 * m.y) / 4.95;
-""", 2, Pos=wpos)
-uv_grmacro = custom(-1680, 80, "Gravel 19m damp/dry macro UV", "return Pos.xy * 0.01 / 19.0;", 2, Pos=wpos)
-uv_grsoil = custom(-1680, 260, "2K Gravel border soil UV", "return Pos.xy * 0.01 / 2.20;", 2, Pos=wpos)
-
-gr_base1 = tex2d(t_gravel_base, uv_gr1, -1340, -320, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-gr_norm1 = tex2d(t_gravel_norm, uv_gr1, -1340, -160, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-gr_orm1 = tex2d(t_gravel_orm, uv_gr1, -1340, 0, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-gr_base2 = tex2d(t_gravel_base, uv_gr2, -1340, 160, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-gr_norm2 = tex2d(t_gravel_norm, uv_gr2, -1340, 320, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-gr_macro = tex2d(noise, uv_grmacro, -1340, 480, u.MaterialSamplerType.SAMPLERTYPE_LINEAR_GRAYSCALE)
-gr_soil_b = tex2d(t_soil_base, uv_grsoil, -1340, 640, u.MaterialSamplerType.SAMPLERTYPE_COLOR)
-gr_soil_n = tex2d(t_soil_norm, uv_grsoil, -1340, 800, u.MaterialSamplerType.SAMPLERTYPE_NORMAL)
-gr_soil_orm = tex2d(t_soil_orm, uv_grsoil, -1340, 960, u.MaterialSamplerType.SAMPLERTYPE_MASKS)
-
-# Compute curve-following FIA raked furrow wave & border Height-Lerp once
-# Returns float4(furrowWave [-1..1], furrowFade [0..1], soilBorder [0..1], isoDistM)
-gravel_field = custom(
-    -760, 440, "FIA raked furrow wave & Height-Lerp border",
-    """
-// Full 32 m continuous inward grass distance covers entire Silverstone gravel trap width (zero mid-trap seam!)
-float grassDistM   = GM.a * 32.0;
-float barrierDistM = GM.g * 10.0;
-// Refined parallel ~0.62 m FIA harrow rake furrows following the smooth curve of the trap
-float phase = (grassDistM + 0.18 * (Macro - 0.5)) * (6.2831853 / 0.62);
-float fw = fwidth(grassDistM);
-// Anti-aliased fade at distance AND stop raking cleanly within 0.55 m of trap borders/barriers
-float furrowFade = (1.0 - smoothstep(0.05, 0.22, fw)) * smoothstep(0.45, 1.35, grassDistM) * smoothstep(0.35, 1.15, barrierDistM);
-// Slight natural harrow-pass modulation so furrows feel hand-raked rather than robotic
-float furrowWave = sin(phase) * (0.72 + 0.28 * sin(phase * 0.17 + Macro * 6.283));
-
-// Height-Lerp dark verge soil/thatch along the outer 1.05 m gravel-to-grass border
-float rimZone = 1.0 - smoothstep(0.05, 1.05, grassDistM);
-float soilBorder = saturate((rimZone * 0.94 + (SoilORM.b - GravORM.b) * 0.55 - 0.30) / 0.24) * smoothstep(0.03, 0.22, rimZone);
-return float4(furrowWave, furrowFade, soilBorder, grassDistM);
-""",
-    4, GM=gm4, GravORM=(gr_orm1, "RGB"), SoilORM=(gr_soil_orm, "RGB"), Macro=(gr_macro, "R"),
+core_assets = load_core_assets(pbr_folder)
+build_gravel_material(
+    folder,
+    GravelProfile(
+        mat_name="M_SilverstoneGravel",
+        gravel_tint=(1.00, 1.00, 1.00),
+        albedo_gain=0.84,
+        soil_gain=0.78,
+        soil_blend=0.78,
+        use_ground_mask_iso=True,
+        use_vertex_tint=True,
+        nanite=True,
+        two_sided=True,
+        rough_base=0.93,
+        spec_val=0.18,
+    ),
+    {
+        "Gravel_Base": t_gravel_base,
+        "Gravel_Normal": t_gravel_norm,
+        "Gravel_ORM": t_gravel_orm,
+        "Soil_Base": t_soil_base,
+        "Soil_Normal": t_soil_norm,
+        "Soil_ORM": t_soil_orm,
+    },
+    core_assets,
+    default_gm_bounds=(-70000.0, -90000.0, 1.0 / 230000.0, 1.0 / 180000.0),
 )
-
-color = custom(
-    -320, -240, "2K Silverstone raked pea-gravel albedo",
-    """
-// Dual-scale non-harmonic 2K pebble blend (eliminates 2 m wallpaper repeat completely)
-float3 gMix = lerp(Base1, Base2, 0.42);
-// Normalize LayerTint (L32 ~ 0.44 -> 1.0, L59 ~ 0.33 -> 0.78 warm sand border)
-float3 tintNorm = clamp(Tint / 0.44, 0.68, 1.15);
-// Organic damp/compacted patches across the 19 m macro scale
-float moisture = 0.84 + 0.28 * Macro;
-float3 col = gMix * tintNorm * moisture * lerp(0.80, 1.10, ORM.r) * 0.84;
-// Refined FIA harrow furrow trough cavity AO & crest sun-catch (pebble-dominant, not sand-dune)
-float furrowShade = 1.0 + Field.x * Field.y * 0.062;
-col *= furrowShade;
-// Organic damp soil/thatch Height-Lerp border along grass rim
-col = lerp(col, SoilBase * 0.78, Field.z * 0.78);
-return max(col, 0.0);
-""",
-    3, Tint=tint, Base1=(gr_base1, "RGB"), Base2=(gr_base2, "RGB"), ORM=(gr_orm1, "RGB"),
-    Macro=(gr_macro, "R"), SoilBase=(gr_soil_b, "RGB"), Field=gravel_field,
-)
-assert lib.connect_material_property(color, "", u.MaterialProperty.MP_BASE_COLOR)
-
-rough = custom(
-    -320, 80, "2K Gravel roughness",
-    """
-float r = clamp(R + (ORM.g - 0.90) * 0.38 - (Macro - 0.5) * 0.08, 0.82, 0.98);
-return lerp(r, 0.92, Field.z * 0.75);
-""",
-    1, R=rough_p, ORM=(gr_orm1, "RGB"), Macro=(gr_macro, "R"), Field=gravel_field,
-)
-assert lib.connect_material_property(rough, "", u.MaterialProperty.MP_ROUGHNESS)
-assert lib.connect_material_property(spec_p, "", u.MaterialProperty.MP_SPECULAR)
-
-normal_expr = custom(
-    -320, 420, "2K Gravel pebbles + curve-following FIA raked furrow normal",
-    """
-float distFade = 1.0 - smoothstep(0.05, 0.44, length(fwidth(Pos.xy) * 0.01));
-// Blend dual-scale 2K pebble micro-normals (rotate second normal back by -41.3 deg)
-float2 n2Rot = float2(0.751 * N2.x + 0.660 * N2.y, -0.660 * N2.x + 0.751 * N2.y);
-float2 pebbleN = (N1.xy * 0.82 + n2Rot * 0.45) * 1.35 * distFade;
-
-// Project refined 1.6 cm FIA harrow rake ridge slope cleanly into tangent space
-float relief = Field.x * Field.y * 1.6;
-float3 a = ddx(Pos);
-float3 b = ddy(Pos);
-float3 surfN = normalize(cross(a, b));
-float denom = max(0.25, length(cross(a, b)));
-float3 slopeWS = (cross(b, surfN) * ddx(relief) + cross(surfN, a) * ddy(relief)) / denom;
-float2 furrowN = -clamp(mul(Parameters.TangentToWorld, slopeWS).xy, -0.24, 0.24) * Field.y;
-
-float2 totalN = lerp(pebbleN + furrowN, SoilN.xy * 0.78 * distFade, Field.z * 0.80);
-return normalize(float3(totalN, 1.0));
-""",
-    3, Pos=wpos, N1=(gr_norm1, "RGB"), N2=(gr_norm2, "RGB"), SoilN=(gr_soil_n, "RGB"), Field=gravel_field,
-)
-assert lib.connect_material_property(normal_expr, "", u.MaterialProperty.MP_NORMAL)
-lib.set_base_material_usage(mat, u.MaterialUsage.MATUSAGE_NANITE)
-assert editor.save_loaded_asset(mat, False)
-u.log("Saved M_SilverstoneGravel")
-u.log("All Silverstone P0 venue, runoff and gravel materials saved cleanly.")
+u.log("All Silverstone Track 1.0 venue, runoff and non-corduroy gravel materials saved cleanly.")

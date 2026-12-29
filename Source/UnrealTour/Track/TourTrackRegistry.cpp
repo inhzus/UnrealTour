@@ -4,6 +4,7 @@
 #include "MonzaSurveyMeta.h"
 #include "TourStartGantryLights.h"
 #include "TourTrack.h"
+#include "TourTrackSceneryCommon.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
@@ -84,7 +85,7 @@ namespace
         D.Atmosphere.SunPitchDeg = -31.f;
         D.Atmosphere.SunYawDeg = -46.f;
         D.Atmosphere.SunIntensityLux = 11.4f;
-        D.Atmosphere.SunTint = FLinearColor(1.0f, 0.968f, 0.915f);
+        D.Atmosphere.SunTint = TourCircuit::TrackPalette::SilverstoneSunTint;
         D.Atmosphere.FogDensity = 0.0026f;
         D.Atmosphere.FogHeightFalloff = 0.26f;
         D.Atmosphere.CloudCoverage = 0.42f;
@@ -105,7 +106,7 @@ namespace
         D.Atmosphere.BaseMieScatteringScale = 0.0018f;
         D.Atmosphere.BaseSkyLightIntensity = 1.50f;
         D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
-        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.95f, 0.985f, 1.03f);
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SilverstoneSkyLum;
 
         // [0] Orbit: Hero Wing, Hamilton Straight & Abbey showcase (clear of Main Grandstand & UI)
         D.ShowcaseCameras[0].TargetCm = FVector(14500.0, -9400.0, 200.0);
@@ -293,16 +294,16 @@ namespace
         D.KerbStyle.PeakHeightCm = 4.95;
         D.KerbStyle.RibPitchCm = 66.7;
         D.KerbStyle.InnerLipCm = 14.0;
-        D.KerbStyle.PrimaryColor = FLinearColor(0.64f, 0.022f, 0.016f);
-        D.KerbStyle.SecondaryColor = FLinearColor(0.90f, 0.62f, 0.014f);
-        D.KerbStyle.AntiCutColor = FLinearColor(0.026f, 0.138f, 0.076f);
+        D.KerbStyle.PrimaryColor = TourCircuit::TrackPalette::SpaKerbRed;
+        D.KerbStyle.SecondaryColor = TourCircuit::TrackPalette::SpaKerbYellow;
+        D.KerbStyle.AntiCutColor = TourCircuit::TrackPalette::SilverstoneAstroturf;
         D.KerbStyle.bUseAntiCutAstro = true;
 
         // Ardennes crisp afternoon atmosphere (raking cross-light sculpting Eau Rouge/Raidillon & Kemmel)
         D.Atmosphere.SunPitchDeg = -30.f;
         D.Atmosphere.SunYawDeg = -58.f;
         D.Atmosphere.SunIntensityLux = 11.0f;
-        D.Atmosphere.SunTint = FLinearColor(0.985f, 0.972f, 0.945f);
+        D.Atmosphere.SunTint = TourCircuit::TrackPalette::SpaSunTint;
         D.Atmosphere.FogDensity = 0.0019f;
         D.Atmosphere.FogHeightFalloff = 0.22f;
         D.Atmosphere.CloudCoverage = 0.46f;
@@ -323,7 +324,7 @@ namespace
         D.Atmosphere.BaseMieScatteringScale = 0.0018f;
         D.Atmosphere.BaseSkyLightIntensity = 1.50f;
         D.Atmosphere.DriveShadowDistanceCm = 22000.0f;
-        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.95f, 0.985f, 1.03f);
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SilverstoneSkyLum;
 
         // [0] Orbit: Eau Rouge / Raidillon steep 16.8% uphill showcase (s = 896 m)
         D.ShowcaseCameras[0].TargetCm = FVector(-43000.0, -77800.0, 1200.0);
@@ -523,16 +524,16 @@ namespace
         D.KerbStyle.PeakHeightCm = 4.95;
         D.KerbStyle.RibPitchCm = 66.7;
         D.KerbStyle.InnerLipCm = 14.0;
-        D.KerbStyle.PrimaryColor = FLinearColor(168.f / 255.f, 6.f / 255.f, 5.f / 255.f);
-        D.KerbStyle.SecondaryColor = FLinearColor(214.f / 255.f, 212.f / 255.f, 204.f / 255.f);
-        D.KerbStyle.AntiCutColor = FLinearColor(0.022f, 0.142f, 0.070f);
+        D.KerbStyle.PrimaryColor = TourCircuit::TrackPalette::SuzukaKerbCrimson;
+        D.KerbStyle.SecondaryColor = TourCircuit::TrackPalette::SuzukaKerbOffWhite;
+        D.KerbStyle.AntiCutColor = TourCircuit::TrackPalette::SuzukaAstroturf;
         D.KerbStyle.bUseAntiCutAstro = true;
 
         // Crisp Japanese Autumn Afternoon atmosphere (-32 deg pitch, FogStart=260 m, StartDepth=140 m)
         D.Atmosphere.SunPitchDeg = -32.f;
         D.Atmosphere.SunYawDeg = -52.f;
         D.Atmosphere.SunIntensityLux = 11.4f;
-        D.Atmosphere.SunTint = FLinearColor(1.0f, 0.955f, 0.895f);
+        D.Atmosphere.SunTint = TourCircuit::TrackPalette::SuzukaSunTint;
         D.Atmosphere.FogDensity = 0.0015f;
         D.Atmosphere.FogHeightFalloff = 0.24f;
         D.Atmosphere.CloudCoverage = 0.35f;
@@ -553,7 +554,7 @@ namespace
         D.Atmosphere.BaseMieScatteringScale = 0.0014f;
         D.Atmosphere.BaseSkyLightIntensity = 1.52f;
         D.Atmosphere.DriveShadowDistanceCm = 24000.0f;
-        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.96f, 0.99f, 1.04f);
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SuzukaSkyLum;
 
         // [0] Orbit: Inward-looking Main Straight, FIA Pit Complex & Suzuka Ferris Wheel
         // (faces inward across autumn Suzuka hillsides so zero outer terrain edge is ever visible).
@@ -755,17 +756,17 @@ namespace
         D.KerbStyle.RibPitchCm = 66.7;
         D.KerbStyle.InnerLipCm = 14.0;
         D.KerbStyle.StripeColorCount = 3;
-        D.KerbStyle.PrimaryColor   = FLinearColor(0.015f, 0.215f, 0.055f); // Verde
-        D.KerbStyle.SecondaryColor = FLinearColor(0.720f, 0.715f, 0.685f); // Bianco
-        D.KerbStyle.TertiaryColor  = FLinearColor(0.580f, 0.018f, 0.016f); // Rosso
-        D.KerbStyle.AntiCutColor   = FLinearColor(0.020f, 0.145f, 0.064f);
+        D.KerbStyle.PrimaryColor   = TourCircuit::TrackPalette::MonzaKerbVerde;
+        D.KerbStyle.SecondaryColor = TourCircuit::TrackPalette::MonzaKerbBianco;
+        D.KerbStyle.TertiaryColor  = TourCircuit::TrackPalette::MonzaKerbRosso;
+        D.KerbStyle.AntiCutColor   = TourCircuit::TrackPalette::MonzaAstroturf;
         D.KerbStyle.bUseAntiCutAstro = true;
 
         // 45.6 deg N Lombardy Late-Summer Atmosphere (frozen Rettifilo theta0 + {+68, -54, -118} deg sun yaw)
         D.Atmosphere.SunPitchDeg = -33.f;
         D.Atmosphere.SunYawDeg = TourCircuit::MonzaMeta::NoonSunYawDeg;
         D.Atmosphere.SunIntensityLux = 11.6f;
-        D.Atmosphere.SunTint = FLinearColor(1.0f, 0.962f, 0.905f);
+        D.Atmosphere.SunTint = TourCircuit::TrackPalette::MonzaSunTint;
         D.Atmosphere.FogDensity = 0.0014f;
         D.Atmosphere.FogHeightFalloff = 0.24f;
         D.Atmosphere.CloudCoverage = 0.32f;
@@ -786,12 +787,12 @@ namespace
         D.Atmosphere.BaseMieScatteringScale = 0.0014f;
         D.Atmosphere.BaseSkyLightIntensity = 1.56f;
         D.Atmosphere.DriveShadowDistanceCm = 27000.0f;
-        D.Atmosphere.BaseSkyLuminance = FLinearColor(0.96f, 0.99f, 1.04f);
+        D.Atmosphere.BaseSkyLuminance = TourCircuit::TrackPalette::SuzukaSkyLum;
         D.Atmosphere.bOverrideNoonTints = true;
-        D.Atmosphere.NoonSunTint = FLinearColor(1.0f, 0.972f, 0.925f);
-        D.Atmosphere.NoonSkyLightTint = FLinearColor(1.02f, 1.01f, 0.97f);
+        D.Atmosphere.NoonSunTint = TourCircuit::TrackPalette::MonzaNoonSunTint;
+        D.Atmosphere.NoonSkyLightTint = TourCircuit::TrackPalette::MonzaNoonSkyTint;
         D.Atmosphere.bOverrideLowerHemisphereTint = true;
-        D.Atmosphere.LowerHemisphereTint = FLinearColor(0.175f, 0.172f, 0.148f);
+        D.Atmosphere.LowerHemisphereTint = TourCircuit::TrackPalette::MonzaLowerHemiTint;
         D.Atmosphere.OnTrackExposureBiasOffset = 0.0f;
         D.Atmosphere.OnTrackAutoExposureSpeedUp = 1.8f;
         D.Atmosphere.OnTrackAutoExposureSpeedDown = 1.1f;

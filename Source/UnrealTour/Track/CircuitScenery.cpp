@@ -2,6 +2,7 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
 #include "CircuitVerge.h"
+#include "TourTrackSceneryCommon.h"
 #include "Async/ParallelFor.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -14,7 +15,7 @@ namespace TourCircuit
 namespace
 {
 // P1.1-C2: 1 cm disable distance locks static Silverstone Nanite ISMs onto UE's 100% fixed-function raster path.
-constexpr int32 SilverstoneFixedFunctionNaniteWpoDisableDistanceCm = 1;
+constexpr int32 SilverstoneFixedFunctionNaniteWpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
 
 // Compute tight vertex AABB from LOD0 PositionVertexBuffer when available so Nanite cluster
 // bounding-box padding never inflates GroundMask footprints or TyreStackCollision radii (0.000 cm parity).
@@ -149,28 +150,16 @@ struct FRoadside
                                     bool bCastShadow = true, int32 StartCullCm = 0, int32 EndCullCm = 0,
                                     bool bRayTracing = true, bool bAffectDF = true) -> UStaticMesh*
         {
-            UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, Path);
-            if (!Asset || Transforms.IsEmpty()) return Asset;
-            auto* Component = NewObject<UInstancedStaticMeshComponent>(Parent->GetOwner());
-            Component->SetMobility(EComponentMobility::Static);
-            Component->SetupAttachment(Parent);
-            Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            Component->SetGenerateOverlapEvents(false);
-            Component->SetCanEverAffectNavigation(false);
-            Component->SetCastShadow(bCastShadow);
-            Component->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-            Component->bVisibleInRayTracing = bRayTracing;
-            Component->bAffectDistanceFieldLighting = bAffectDF;
-            Component->bEvaluateWorldPositionOffset = false;
-            Component->bWorldPositionOffsetWritesVelocity = false;
-            Component->bEvaluateWorldPositionOffsetInRayTracing = false;
-            Component->WorldPositionOffsetDisableDistance = SilverstoneFixedFunctionNaniteWpoDisableDistanceCm;
-            Component->UpdateInitialEvaluateWorldPositionOffset();
-            if (EndCullCm > 0) Component->SetCullDistances(StartCullCm, EndCullCm);
-            Component->SetStaticMesh(Asset);
-            Component->AddInstances(Transforms, false, false, false);
-            Component->RegisterComponent();
-            return Asset;
+            if (Transforms.IsEmpty() || !Parent || !Parent->GetOwner()) return LoadObject<UStaticMesh>(nullptr, Path);
+            FStaticISMOptions Opts;
+            Opts.bCastShadow = bCastShadow;
+            Opts.StartCullCm = StartCullCm;
+            Opts.EndCullCm = EndCullCm;
+            Opts.bRayTracing = bRayTracing;
+            Opts.bAffectDF = bAffectDF;
+            Opts.WpoDisableDistanceCm = SilverstoneFixedFunctionNaniteWpoDisableDistanceCm;
+            Opts.LogContext = TEXT("CircuitScenery");
+            return PublishStaticNaniteISM(*Parent->GetOwner(), Parent, Path, Transforms, Opts);
         };
 
         auto BatchProp = [Parent](const TCHAR* Path, const TArray<FTransform>& Transforms,

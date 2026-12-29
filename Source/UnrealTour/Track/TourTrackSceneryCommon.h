@@ -1,0 +1,232 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "CircuitMesh.h"
+#include "TourCircuitSurvey.h"
+
+class ATourTrack;
+class UMaterialInterface;
+class USceneComponent;
+class UStaticMesh;
+
+namespace TourCircuit
+{
+
+// ============================================================================
+// Unity-build-safe Fixed-Function Nanite WPO disable distance (cm).
+// ============================================================================
+inline constexpr int32 TrackFixedFunctionNaniteWpoDisableDistanceCm = 1;
+
+// ============================================================================
+// Named FIA Visual Palette Constants (eliminates scattered FLinearColor magic numbers)
+// ============================================================================
+namespace TrackPalette
+{
+    // Shared carriageway, drainage apron & barrier tones
+    inline constexpr FLinearColor AsphaltSilverstone       = FLinearColor(0.050f, 0.050f, 0.051f, 1.0f);
+    inline constexpr FLinearColor AsphaltGridStraight      = FLinearColor(0.090f, 0.090f, 0.090f, 1.0f);
+    inline constexpr FLinearColor GridPaintWeathered       = FLinearColor(0.600f, 0.600f, 0.570f, 1.0f);
+    inline constexpr FLinearColor GridDarkCheck            = FLinearColor(0.032f, 0.035f, 0.039f, 1.0f);
+    inline constexpr FLinearColor ConcreteDrainApron       = FLinearColor(0.155f, 0.162f, 0.158f, 1.0f);
+    inline constexpr FLinearColor ConcreteDrainApronLight  = FLinearColor(0.160f, 0.165f, 0.162f, 1.0f);
+    inline constexpr FLinearColor KerbWearConcreteWarm     = FLinearColor(0.340f, 0.320f, 0.290f, 1.0f);
+    inline constexpr FLinearColor KerbWearConcreteSpa      = FLinearColor(0.320f, 0.300f, 0.270f, 1.0f);
+    inline constexpr FLinearColor KerbWearConcreteNeutral  = FLinearColor(0.320f, 0.300f, 0.280f, 1.0f);
+
+    // Catch fence & guardrail structural tones
+    inline constexpr FLinearColor CatchFenceWire           = FLinearColor(0.540f, 0.560f, 0.580f, 1.0f);
+    inline constexpr FLinearColor CatchFenceSteel          = FLinearColor(0.460f, 0.480f, 0.500f, 1.0f);
+    inline constexpr FLinearColor BarrierDefaultGray       = FLinearColor(0.460f, 0.480f, 0.500f, 1.0f);
+    inline constexpr FLinearColor BarkTrunkBrown           = FLinearColor(0.047f, 0.031f, 0.016f, 1.0f);
+
+    // Silverstone GP kerb, astroturf & venue layer tints
+    inline constexpr FLinearColor SilverstoneKerbRed       = FLinearColor(0.580f, 0.028f, 0.020f, 1.0f);
+    inline constexpr FLinearColor SilverstoneKerbWhite     = FLinearColor(0.760f, 0.750f, 0.700f, 1.0f);
+    inline constexpr FLinearColor SilverstoneAstroturf     = FLinearColor(0.026f, 0.138f, 0.076f, 1.0f);
+    inline constexpr FLinearColor VenueRunoffTint          = FLinearColor(0.420f, 0.440f, 0.460f, 1.0f);
+    inline constexpr FLinearColor VenueGravelTint          = FLinearColor(0.460f, 0.440f, 0.410f, 1.0f);
+    inline constexpr FLinearColor VenueAsphaltDarkTint     = FLinearColor(0.180f, 0.200f, 0.220f, 1.0f);
+    inline constexpr FLinearColor VenueSandBorderTint      = FLinearColor(0.360f, 0.330f, 0.280f, 1.0f);
+    inline constexpr FLinearColor VenueBrightFacadeTint    = FLinearColor(0.840f, 0.840f, 0.840f, 1.0f);
+    inline constexpr FLinearColor VenueMidFacadeTint       = FLinearColor(0.780f, 0.780f, 0.780f, 1.0f);
+    inline constexpr FLinearColor VenueDefaultTint         = FLinearColor(0.720f, 0.720f, 0.720f, 1.0f);
+
+    // Spa-Francorchamps kerbs, barriers & Ardennes terrain tints
+    inline constexpr FLinearColor SpaKerbRed               = FLinearColor(0.640f, 0.022f, 0.016f, 1.0f);
+    inline constexpr FLinearColor SpaKerbYellow            = FLinearColor(0.900f, 0.620f, 0.014f, 1.0f);
+    inline constexpr FLinearColor SpaAstroturf             = FLinearColor(0.022f, 0.132f, 0.068f, 1.0f);
+    inline constexpr FLinearColor SpaBarrierStripeRed      = FLinearColor(0.580f, 0.030f, 0.025f, 1.0f);
+    inline constexpr FLinearColor SpaBarrierStripeWhite    = FLinearColor(0.760f, 0.750f, 0.720f, 1.0f);
+    inline constexpr FLinearColor SpaTerrainMeadow         = FLinearColor(0.036f, 0.088f, 0.030f, 1.0f);
+    inline constexpr FLinearColor SpaTerrainDeepForest     = FLinearColor(0.020f, 0.056f, 0.022f, 1.0f);
+
+    // Suzuka GP kerbs (#A80605 / #D6D4CC), barriers & Mie terrain tints
+    inline constexpr FLinearColor SuzukaKerbCrimson        = FLinearColor(168.0f / 255.0f, 6.0f / 255.0f, 5.0f / 255.0f, 1.0f);
+    inline constexpr FLinearColor SuzukaKerbOffWhite       = FLinearColor(214.0f / 255.0f, 212.0f / 255.0f, 204.0f / 255.0f, 1.0f);
+    inline constexpr FLinearColor SuzukaAstroturf          = FLinearColor(0.022f, 0.142f, 0.070f, 1.0f);
+    inline constexpr FLinearColor SuzukaBarrierStripeRed   = FLinearColor(0.620f, 0.024f, 0.020f, 1.0f);
+    inline constexpr FLinearColor SuzukaBarrierStripeWhite = FLinearColor(0.800f, 0.790f, 0.760f, 1.0f);
+    inline constexpr FLinearColor SuzukaTerrainMeadow      = FLinearColor(0.052f, 0.105f, 0.036f, 1.0f);
+    inline constexpr FLinearColor SuzukaTerrainHillside    = FLinearColor(0.036f, 0.072f, 0.026f, 1.0f);
+
+    // Monza GP Tricolore kerbs, barriers & Lombardy parkland tints
+    inline constexpr FLinearColor MonzaKerbVerde           = FLinearColor(0.015f, 0.215f, 0.055f, 1.0f);
+    inline constexpr FLinearColor MonzaKerbBianco          = FLinearColor(0.720f, 0.715f, 0.685f, 1.0f);
+    inline constexpr FLinearColor MonzaKerbRosso           = FLinearColor(0.580f, 0.018f, 0.016f, 1.0f);
+    inline constexpr FLinearColor MonzaAstroturf           = FLinearColor(0.020f, 0.145f, 0.064f, 1.0f);
+    inline constexpr FLinearColor MonzaBarrierStripeRed    = FLinearColor(0.600f, 0.022f, 0.018f, 1.0f);
+    inline constexpr FLinearColor MonzaBarrierStripeWhite  = FLinearColor(0.760f, 0.750f, 0.720f, 1.0f);
+    inline constexpr FLinearColor MonzaTerrainMeadow       = FLinearColor(0.056f, 0.112f, 0.038f, 1.0f);
+    inline constexpr FLinearColor MonzaTerrainWoodland     = FLinearColor(0.038f, 0.078f, 0.028f, 1.0f);
+
+    // Circuit atmosphere sun & sky daylight tints (TourTrackRegistry)
+    inline constexpr FLinearColor SilverstoneSunTint       = FLinearColor(1.000f, 0.968f, 0.915f, 1.0f);
+    inline constexpr FLinearColor SilverstoneSkyLum        = FLinearColor(0.950f, 0.985f, 1.030f, 1.0f);
+    inline constexpr FLinearColor SpaSunTint               = FLinearColor(0.985f, 0.972f, 0.945f, 1.0f);
+    inline constexpr FLinearColor SpaSkyLum                = FLinearColor(0.950f, 0.985f, 1.030f, 1.0f);
+    inline constexpr FLinearColor SuzukaSunTint            = FLinearColor(1.000f, 0.955f, 0.895f, 1.0f);
+    inline constexpr FLinearColor SuzukaSkyLum             = FLinearColor(0.960f, 0.990f, 1.040f, 1.0f);
+    inline constexpr FLinearColor MonzaSunTint             = FLinearColor(1.000f, 0.962f, 0.905f, 1.0f);
+    inline constexpr FLinearColor MonzaSkyLum              = FLinearColor(0.960f, 0.990f, 1.040f, 1.0f);
+    inline constexpr FLinearColor MonzaNoonSunTint         = FLinearColor(1.000f, 0.972f, 0.925f, 1.0f);
+    inline constexpr FLinearColor MonzaNoonSkyTint         = FLinearColor(1.020f, 1.010f, 0.970f, 1.0f);
+    inline constexpr FLinearColor MonzaLowerHemiTint       = FLinearColor(0.175f, 0.172f, 0.148f, 1.0f);
+} // namespace TrackPalette
+
+/** Shared Silverstone Venue layer tint lookup (consolidates CircuitVenue & CookSilverstoneNanite). */
+FLinearColor EvalSilverstoneVenueLayerTint(int32 LayerId);
+
+// ============================================================================
+// Unified FIA Corrugated Kerb Profile & 3D Arc-Length UV3 Helpers
+// (100% bit-exact physical height; zero collision/elevation change!)
+// ============================================================================
+inline constexpr double FiaKerbWidthCm = 103.0;
+inline constexpr double FiaKerbPeakHeightCm = 4.95;
+inline constexpr double FiaKerbCrossSectionCutsCm[5] = { 0.0, 14.0, 48.0, 84.0, 103.0 };
+inline constexpr double FiaKerbRibSubFractions[7] = {
+    0.0,
+    0.11,
+    1.0 / 3.0,
+    1.0 / 3.0 + 0.11,
+    2.0 / 3.0,
+    2.0 / 3.0 + 0.11,
+    1.0
+};
+
+inline double EvalFiaKerbBaseHeightCm(double AcrossCm)
+{
+    if (AcrossCm <= 0.0 || AcrossCm >= FiaKerbWidthCm) return 0.0;
+    if (AcrossCm < 14.0) return 3.60 * (AcrossCm / 14.0);
+    if (AcrossCm < 48.0) return FMath::Lerp(3.60, 4.00, (AcrossCm - 14.0) / 34.0);
+    if (AcrossCm < 84.0) return FMath::Lerp(4.00, 4.30, (AcrossCm - 48.0) / 36.0);
+    return 4.30 * ((FiaKerbWidthCm - AcrossCm) / 19.0);
+}
+
+inline double EvalFiaKerbRibAmpCm(double AcrossCm)
+{
+    if (AcrossCm <= 0.0 || AcrossCm >= FiaKerbWidthCm) return 0.0;
+    if (AcrossCm < 14.0) return 0.55 * (AcrossCm / 14.0);
+    if (AcrossCm < 48.0) return FMath::Lerp(0.55, 0.65, (AcrossCm - 14.0) / 34.0);
+    if (AcrossCm < 84.0) return 0.65;
+    return 0.65 * ((FiaKerbWidthCm - AcrossCm) / 19.0);
+}
+
+inline double EvalFiaKerbSawtoothWave(double SubFrac)
+{
+    const double Phase = FMath::Fmod(FMath::Clamp(SubFrac, 0.0, 1.0) * 3.0, 1.0);
+    constexpr double Rise = 0.33;
+    return Phase < Rise ? (Phase / Rise) : ((1.0 - Phase) / (1.0 - Rise));
+}
+
+inline double EvalFiaKerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac, double HeightScale = 1.0)
+{
+    if (KerbEnv <= 0.0 || AcrossCm <= 0.0 || AcrossCm >= FiaKerbWidthCm) return 0.0;
+    return HeightScale * KerbEnv * (EvalFiaKerbBaseHeightCm(AcrossCm) + EvalFiaKerbRibAmpCm(AcrossCm) * EvalFiaKerbSawtoothWave(SubFrac));
+}
+
+inline double EvalFiaKerbHeightClampedCm(double AcrossCm, double KerbEnv, double SubFrac)
+{
+    if (KerbEnv <= 0.0 || AcrossCm <= 0.0 || AcrossCm >= FiaKerbWidthCm) return 0.0;
+    return FMath::Min(FiaKerbPeakHeightCm, EvalFiaKerbHeightCm(AcrossCm, KerbEnv, SubFrac, 1.0));
+}
+
+/**
+ * Computes true 3D surface arc-length metric coordinates (ArcAlongM, ArcAcrossM) for UV3
+ * so concrete kerb textures never stretch across the 16-deg inner chamfer, 15-deg outer drop,
+ * sawtooth rib bevels, or track-width widening transitions (pure visual UV; zero XYZ change!).
+ */
+FVector2D ComputeRoadVertexArcUV3(
+    double RowIndex,
+    double RowLenM,
+    double SubFrac,
+    double NominalYCm,
+    double ActualLatCm,
+    double NominalEdgeCm,
+    double KerbEnv,
+    double HeightScale = 1.0);
+
+// ============================================================================
+// Unified Static Nanite ISM, Grass ISM, Hash & Spline Catch-Fence Helpers
+// ============================================================================
+struct FStaticISMOptions
+{
+    bool bCastShadow = true;
+    int32 StartCullCm = 0;
+    int32 EndCullCm = 0;
+    bool bRayTracing = false;
+    bool bAffectDF = false;
+    UMaterialInterface* LeafMatOverride = nullptr;
+    UMaterialInterface* Slot0MatOverride = nullptr;
+    bool bRayTracingOnly = false;
+    int32 WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
+    const TCHAR* LogContext = TEXT("TrackScenery");
+};
+
+UStaticMesh* PublishStaticNaniteISM(
+    AActor& Owner,
+    USceneComponent* Parent,
+    const TCHAR* AssetPath,
+    const TArray<FTransform>& Transforms,
+    const FStaticISMOptions& Options);
+
+int32 PublishStaticGrassISM(
+    AActor& Owner,
+    USceneComponent* Parent,
+    UStaticMesh* Mesh,
+    UMaterialInterface* MatOverride,
+    const TArray<FTransform>& Transforms,
+    int32 StartCullCm,
+    int32 EndCullCm,
+    int32 WpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm);
+
+/** Deterministic 2D integer hash in [0, 1] shared across grass placement passes. */
+inline double TrackGrassHash21(int32 X, int32 Y, uint32 Seed)
+{
+    uint32 H = uint32(X) * 374761393u + uint32(Y) * 668265263u + Seed * 2246822519u;
+    H = (H ^ (H >> 13)) * 1274126177u;
+    return double((H ^ (H >> 16)) & 0xFFFFFFu) / 16777215.0;
+}
+
+struct FSplineCatchFenceSpec
+{
+    double StartM = 0.0;
+    double EndM = 0.0;
+    int32 SideIdx = 0;
+    double WallOffsetCm = 24.0;
+    double BaseZOffsetCm = 112.0;
+    double VerticalHeightCm = 260.0;
+    double OverhangInCm = 48.0;
+    double OverhangUpCm = 48.0;
+    double PostEmbedCm = 18.0;
+    bool bIncludeHorizontalCables = true;
+    bool bFullFourSidedPosts = true;
+};
+
+int32 AppendSplineCatchFence(
+    FBatch& WireBatch,
+    FBatch& SteelBatch,
+    const FTourCircuitSurvey& Survey,
+    const FSplineCatchFenceSpec& Spec,
+    TFunctionRef<FVector(int32 Row, double LatCm, double ZOffCm)> EvalSurface);
+
+} // namespace TourCircuit

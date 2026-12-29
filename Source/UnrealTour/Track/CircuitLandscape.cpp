@@ -1,4 +1,5 @@
 #include "CircuitMesh.h"
+#include "TourTrackSceneryCommon.h"
 
 namespace TourCircuit
 {
@@ -16,7 +17,7 @@ void Tree(FBatch& Leaves, FBatch& Land, FRandomStream& Seed, FVector Foot,
     const FVector Shift=Out(Heading)*Height*Seed.FRandRange(-.058f,.058f);
     const double Width=Height*(bPine ? Seed.FRandRange(.39f,.75f) : Seed.FRandRange(.76f,1.19f));
     if (!bDistant)
-        Land.Beam(Foot,Foot+Shift*.39+Z*.39,Height*.02,FLinearColor(.047f,.031f,.016f));
+        Land.Beam(Foot,Foot+Shift*.39+Z*.39,Height*.02,TrackPalette::BarkTrunkBrown);
     const float Tone=Seed.FRandRange(.69f,.99f);
     const bool GoldLeaf=!bPine && Seed.FRand()<.085;
     const FLinearColor Tint(Tone*(GoldLeaf ? 1.58f : Seed.FRandRange(.68f,1.f)),

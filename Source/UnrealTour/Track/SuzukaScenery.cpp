@@ -3,6 +3,7 @@
 #include "SuzukaCircuitBuilder.h"
 #include "SuzukaSurveyMeta.h"
 #include "TourTrack.h"
+#include "TourTrackSceneryCommon.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -15,7 +16,7 @@ namespace
 constexpr int32 SuzukaMaxAutumnTrees = 7200; // Strictly <= 7,500 budget for 4K >= 60 FPS!
 // P1.0-C1: 1 cm disable distance locks static Nanite meshes onto the 100% fixed-function raster path
 // (zero programmable WPO evaluation or WPO velocity writes), matching Silverstone & Monza parity.
-constexpr int32 SuzukaFixedFunctionNaniteWpoDisableDistanceCm = 1;
+constexpr int32 SuzukaFixedFunctionNaniteWpoDisableDistanceCm = TrackFixedFunctionNaniteWpoDisableDistanceCm;
 // P1.0-C4: Suzuka Hero Ferris Wheel physical dimensions & ISM appearance-bucket parameters.
 constexpr double FerrisWheelHubHeightCm = 4100.0; // 41.0 m above wheel base
 constexpr double FerrisWheelRimRadiusCm = 2500.0; // 25.0 m rim radius
@@ -34,32 +35,15 @@ void PublishSuzukaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TC
                             int32 StartCullCm = 0, int32 EndCullCm = 0,
                             bool bRayTracing = false, bool bAffectDF = false)
 {
-    if (Transforms.IsEmpty()) return;
-    UStaticMesh* Asset = LoadObject<UStaticMesh>(nullptr, AssetPath);
-    if (!Asset)
-    {
-        UE_LOG(LogTemp, Warning, TEXT("SuzukaScenery: Missing Nanite asset %s"), AssetPath);
-        return;
-    }
-    auto* ISM = NewObject<UInstancedStaticMeshComponent>(&Track);
-    ISM->SetMobility(EComponentMobility::Static);
-    ISM->SetupAttachment(Parent);
-    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    ISM->SetGenerateOverlapEvents(false);
-    ISM->SetCanEverAffectNavigation(false);
-    ISM->SetCastShadow(bCastShadow);
-    ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-    ISM->bVisibleInRayTracing = bRayTracing;
-    ISM->bAffectDistanceFieldLighting = bAffectDF;
-    ISM->bEvaluateWorldPositionOffset = false;
-    ISM->bWorldPositionOffsetWritesVelocity = false;
-    ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-    ISM->WorldPositionOffsetDisableDistance = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
-    ISM->UpdateInitialEvaluateWorldPositionOffset();
-    if (EndCullCm > 0) ISM->SetCullDistances(StartCullCm, EndCullCm);
-    ISM->SetStaticMesh(Asset);
-    ISM->AddInstances(Transforms, false, false, false);
-    ISM->RegisterComponent();
+    FStaticISMOptions Opts;
+    Opts.bCastShadow = bCastShadow;
+    Opts.StartCullCm = StartCullCm;
+    Opts.EndCullCm = EndCullCm;
+    Opts.bRayTracing = bRayTracing;
+    Opts.bAffectDF = bAffectDF;
+    Opts.WpoDisableDistanceCm = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
+    Opts.LogContext = TEXT("SuzukaScenery");
+    PublishStaticNaniteISM(Track, Parent, AssetPath, Transforms, Opts);
 }
 
 double EvalSuzukaTerrainZCm(const FTourCircuitSurvey& Survey, const FSuzukaTerrainEvaluator& TerrainEval,
@@ -74,41 +58,18 @@ double EvalSuzukaTerrainZCm(const FTourCircuitSurvey& Survey, const FSuzukaTerra
 
 double SuzukaGrassHash21(int32 X, int32 Y, uint32 Seed)
 {
-    uint32 H = uint32(X) * 374761393u + uint32(Y) * 668265263u + Seed * 2246822519u;
-    H = (H ^ (H >> 13)) * 1274126177u;
-    return double((H ^ (H >> 16)) & 0xFFFFFFu) / 16777215.0;
+    return TrackGrassHash21(X, Y, Seed);
 }
 
 int32 SuzukaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticMesh* Mesh,
                             UMaterialInterface* MatOverride, const TArray<FTransform>& Transforms,
                             int32 StartCullCm, int32 EndCullCm)
 {
-    if (!Mesh || Transforms.IsEmpty()) return 0;
-    auto* ISM = NewObject<UInstancedStaticMeshComponent>(&Track);
-    ISM->SetMobility(EComponentMobility::Static);
-    ISM->SetupAttachment(Parent);
-    ISM->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    ISM->SetGenerateOverlapEvents(false);
-    ISM->SetCanEverAffectNavigation(false);
-    ISM->SetCastShadow(false);
-    ISM->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
-    ISM->bVisibleInRayTracing = false;
-    ISM->bAffectDistanceFieldLighting = false;
-    // T1.2: Explicitly disable WPO evaluation & velocity writes so Nanite runs 100% fixed-function raster.
-    ISM->bEvaluateWorldPositionOffset = false;
-    ISM->bWorldPositionOffsetWritesVelocity = false;
-    ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-    ISM->WorldPositionOffsetDisableDistance = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
-    ISM->UpdateInitialEvaluateWorldPositionOffset();
-    ISM->SetCullDistances(StartCullCm, EndCullCm);
-    ISM->SetStaticMesh(Mesh);
-    if (MatOverride) ISM->SetMaterial(0, MatOverride);
-    ISM->AddInstances(Transforms, false, false, false);
-    ISM->RegisterComponent();
-    return Transforms.Num();
+    return PublishStaticGrassISM(Track, Parent, Mesh, MatOverride, Transforms, StartCullCm, EndCullCm,
+                                 SuzukaFixedFunctionNaniteWpoDisableDistanceCm);
 }
 
-// Wave 2A: Continuous gap-free spline-aligned curved wire catch fencing (M_Wire + tension cables + stanchions)
+// Wave 2A / Track 1.0: Delegate spline-aligned wire catch fencing to TourTrackSceneryCommon.
 int32 SuzukaAppendSplineCatchFence(
     FBatch& WireBatch,
     FBatch& SteelBatch,
@@ -121,97 +82,23 @@ int32 SuzukaAppendSplineCatchFence(
     double OverhangInCm,
     double OverhangUpCm)
 {
-    const double LenM = Survey.LengthCm * 0.01;
-    auto WrapRow = [&](double StM) -> int32
-    {
-        double M = FMath::Fmod(StM, LenM);
-        if (M < 0.0) M += LenM;
-        return Survey.SampleIndex(M * 100.0);
-    };
-    const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-    const FLinearColor WireTint(0.54f, 0.56f, 0.58f);
-    const FLinearColor SteelTint(0.46f, 0.48f, 0.50f);
-
-    auto AddUVQuad = [](FBatch& B, const FVector& P0, const FVector& P1, const FVector& P2, const FVector& P3,
-                        const FLinearColor& Col, double U0, double U1, double V0, double V1)
-    {
-        B.Quad(P0, P1, P2, P3, Col);
-        B.UVs.Emplace(U0, V0);
-        B.UVs.Emplace(U1, V0);
-        B.UVs.Emplace(U1, V1);
-        B.UVs.Emplace(U0, V1);
-        B.UV1.Emplace(V0 * 100.0, 0.0);
-        B.UV1.Emplace(V0 * 100.0, 0.0);
-        B.UV1.Emplace(V1 * 100.0, 0.0);
-        B.UV1.Emplace(V1 * 100.0, 0.0);
-    };
-
-    auto AddCableRibbon = [&](const FVector& A, const FVector& B, double HalfThickCm)
-    {
-        const FVector ZOff(0.0, 0.0, HalfThickCm);
-        AddUVQuad(SteelBatch, A - ZOff, B - ZOff, B + ZOff, A + ZOff, SteelTint, 0.0, 1.0, 0.4, 0.6);
-        AddUVQuad(SteelBatch, B - ZOff, A - ZOff, A + ZOff, B + ZOff, SteelTint, 0.0, 1.0, 0.4, 0.6);
-    };
-
-    const int32 Steps = FMath::Max(1, FMath::CeilToInt((EndM - StartM) / 2.0));
-    double UAccum = 0.0;
-    int32 Panels = 0;
-    for (int32 S = 0; S < Steps; ++S)
-    {
-        const double M0 = StartM + double(S) * 2.0;
-        const double M1 = FMath::Min(EndM, M0 + 2.0);
-        if (M1 <= M0 + 0.1) continue;
-        const int32 R0 = WrapRow(M0);
-        const int32 R1 = WrapRow(M1);
-        const double Lat0 = double(SideSign) * (Survey.Wall(R0, SideIdx) + 24.0);
-        const double Lat1 = double(SideSign) * (Survey.Wall(R1, SideIdx) + 24.0);
-        const double InLat0 = double(SideSign) * (Survey.Wall(R0, SideIdx) + 24.0 - OverhangInCm);
-        const double InLat1 = double(SideSign) * (Survey.Wall(R1, SideIdx) + 24.0 - OverhangInCm);
-
-        const FVector B0 = SuzukaRoadOffsetSurface(Survey, R0, Lat0, BaseZOffsetCm);
-        const FVector B1 = SuzukaRoadOffsetSurface(Survey, R1, Lat1, BaseZOffsetCm);
-        const FVector T0 = B0 + FVector(0.0, 0.0, VerticalHeightCm);
-        const FVector T1 = B1 + FVector(0.0, 0.0, VerticalHeightCm);
-        const FVector O0 = SuzukaRoadOffsetSurface(Survey, R0, InLat0, BaseZOffsetCm + VerticalHeightCm + OverhangUpCm);
-        const FVector O1 = SuzukaRoadOffsetSurface(Survey, R1, InLat1, BaseZOffsetCm + VerticalHeightCm + OverhangUpCm);
-
-        const double SegLenM = FVector::Dist2D(B0, B1) * 0.01;
-        const double U0 = UAccum;
-        const double U1 = UAccum + SegLenM * 0.85;
-        UAccum = U1;
-        ++Panels;
-
-        // Continuous gap-free curved M_Wire vertical & inward-cantilevered overhang panels!
-        AddUVQuad(WireBatch, B0, B1, T1, T0, WireTint, U0, U1, 0.0, VerticalHeightCm * 0.0085);
-        AddUVQuad(WireBatch, T0, T1, O1, O0, WireTint, U0, U1, 0.0, 0.65);
-
-        // Continuous galvanized horizontal tension cables (8 vertical + 2 overhang)
-        for (int32 C = 0; C <= 7; ++C)
+    FSplineCatchFenceSpec Spec;
+    Spec.StartM = StartM;
+    Spec.EndM = EndM;
+    Spec.SideIdx = SideIdx;
+    Spec.WallOffsetCm = 24.0;
+    Spec.BaseZOffsetCm = BaseZOffsetCm;
+    Spec.VerticalHeightCm = VerticalHeightCm;
+    Spec.OverhangInCm = OverhangInCm;
+    Spec.OverhangUpCm = OverhangUpCm;
+    Spec.PostEmbedCm = 18.0;
+    Spec.bIncludeHorizontalCables = true;
+    Spec.bFullFourSidedPosts = true;
+    return AppendSplineCatchFence(WireBatch, SteelBatch, Survey, Spec,
+        [&Survey](int32 Row, double LatCm, double ZOffCm)
         {
-            const double Frac = double(C) / 7.0;
-            const double Thick = (C == 0 || C == 7) ? 3.2 : 1.6;
-            AddCableRibbon(FMath::Lerp(B0, T0, Frac), FMath::Lerp(B1, T1, Frac), Thick);
-        }
-        AddCableRibbon(FMath::Lerp(T0, O0, 0.5), FMath::Lerp(T1, O1, 0.5), 1.6);
-        AddCableRibbon(O0, O1, 2.6);
-
-        // Vertical galvanized steel stanchion + inward cantilever strut every 4 m
-        if ((S % 2) == 0 || S == Steps - 1)
-        {
-            const FVector Fwd = (B1 - B0).GetSafeNormal2D();
-            const FVector PostHalf = Fwd * 4.5;
-            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
-            const FVector DepthHalf = Right * 5.0;
-            const FVector PBase = B0 - FVector(0.0, 0.0, 18.0);
-            AddUVQuad(SteelBatch, PBase - PostHalf + DepthHalf, PBase + PostHalf + DepthHalf, T0 + PostHalf + DepthHalf, T0 - PostHalf + DepthHalf, SteelTint, 0, 1, 0, 1);
-            AddUVQuad(SteelBatch, PBase + PostHalf - DepthHalf, PBase - PostHalf - DepthHalf, T0 - PostHalf - DepthHalf, T0 + PostHalf - DepthHalf, SteelTint, 0, 1, 0, 1);
-            AddUVQuad(SteelBatch, PBase - PostHalf - DepthHalf, PBase - PostHalf + DepthHalf, T0 - PostHalf + DepthHalf, T0 - PostHalf - DepthHalf, SteelTint, 0, 1, 0, 1);
-            AddUVQuad(SteelBatch, PBase + PostHalf + DepthHalf, PBase + PostHalf - DepthHalf, T0 + PostHalf - DepthHalf, T0 + PostHalf + DepthHalf, SteelTint, 0, 1, 0, 1);
-            AddUVQuad(SteelBatch, T0 - PostHalf, T0 + PostHalf, O0 + PostHalf, O0 - PostHalf, SteelTint, 0, 1, 0, 1);
-            AddUVQuad(SteelBatch, T0 + PostHalf, T0 - PostHalf, O0 - PostHalf, O0 + PostHalf, SteelTint, 0, 1, 0, 1);
-        }
-    }
-    return Panels;
+            return SuzukaRoadOffsetSurface(Survey, Row, LatCm, ZOffCm);
+        });
 }
 } // namespace
 

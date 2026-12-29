@@ -1,6 +1,7 @@
 #include "SuzukaCircuitBuilder.h"
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 #include "Async/ParallelFor.h"
 #include "Components/StaticMeshComponent.h"
@@ -48,36 +49,12 @@ double SuzukaEnvelopeWrap(double D, double LengthCm, double Start, double End, d
     return Best;
 }
 
-double SuzukaKerbBaseHeightCm(double AcrossCm)
-{
-    if (AcrossCm <= 0.0 || AcrossCm >= SuzukaKerbWidthCm) return 0.0;
-    if (AcrossCm < 14.0) return 3.60 * (AcrossCm / 14.0);
-    if (AcrossCm < 48.0) return FMath::Lerp(3.60, 4.00, (AcrossCm - 14.0) / 34.0);
-    if (AcrossCm < 84.0) return FMath::Lerp(4.00, 4.30, (AcrossCm - 48.0) / 36.0);
-    return 4.30 * ((SuzukaKerbWidthCm - AcrossCm) / 19.0);
-}
-
-double SuzukaKerbRibAmpCm(double AcrossCm)
-{
-    if (AcrossCm <= 0.0 || AcrossCm >= SuzukaKerbWidthCm) return 0.0;
-    if (AcrossCm < 14.0) return 0.55 * (AcrossCm / 14.0);
-    if (AcrossCm < 48.0) return FMath::Lerp(0.55, 0.65, (AcrossCm - 14.0) / 34.0);
-    if (AcrossCm < 84.0) return 0.65;
-    return 0.65 * ((SuzukaKerbWidthCm - AcrossCm) / 19.0);
-}
-
-double SuzukaKerbWave(double SubFrac)
-{
-    const double Phase = FMath::Fmod(FMath::Clamp(SubFrac, 0.0, 1.0) * 3.0, 1.0);
-    constexpr double Rise = 0.33;
-    return Phase < Rise ? (Phase / Rise) : ((1.0 - Phase) / (1.0 - Rise));
-}
-
+// Track 1.0: Delegate FIA 49.5 mm corrugated kerb profile to unified TourTrackSceneryCommon (bit-exact physical height).
+double SuzukaKerbBaseHeightCm(double AcrossCm) { return EvalFiaKerbBaseHeightCm(AcrossCm); }
+double SuzukaKerbWave(double SubFrac) { return EvalFiaKerbSawtoothWave(SubFrac); }
 double SuzukaKerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac)
 {
-    if (KerbEnv <= 0.0 || AcrossCm <= 0.0 || AcrossCm >= SuzukaKerbWidthCm) return 0.0;
-    return FMath::Min(SuzukaKerbPeakHeightCm,
-        KerbEnv * (SuzukaKerbBaseHeightCm(AcrossCm) + SuzukaKerbRibAmpCm(AcrossCm) * SuzukaKerbWave(SubFrac)));
+    return EvalFiaKerbHeightClampedCm(AcrossCm, KerbEnv, SubFrac);
 }
 
 bool LoadSuzukaTerrainFallbackBin(const FString& Path, FElevationFallbackGrid& OutGrid)
@@ -181,9 +158,9 @@ void SuzukaAppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const
     for (int32 I = 0; I < SegCount; ++I)
     {
         const int32 J = (I + 1) % N;
-        const FLinearColor BaseCol = FaceColors.IsValidIndex(I) ? FaceColors[I] : FLinearColor(0.46f, 0.48f, 0.50f);
+        const FLinearColor BaseCol = FaceColors.IsValidIndex(I) ? FaceColors[I] : TrackPalette::BarrierDefaultGray;
         const FLinearColor Col = bAlternateRedWhite
-            ? (((I / 2) % 2 == 0) ? FLinearColor(0.62f, 0.024f, 0.020f) : FLinearColor(0.80f, 0.79f, 0.76f))
+            ? (((I / 2) % 2 == 0) ? TrackPalette::SuzukaBarrierStripeRed : TrackPalette::SuzukaBarrierStripeWhite)
             : BaseCol;
         const double U0 = double(I) * 0.5;
         const double U1 = double(I + 1) * 0.5;
@@ -194,7 +171,7 @@ void SuzukaAppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const
     }
     if (!bClosedLoop)
     {
-        const FLinearColor EndCol = FaceColors.IsEmpty() ? FLinearColor(0.46f, 0.48f, 0.50f) : FaceColors[0];
+        const FLinearColor EndCol = FaceColors.IsEmpty() ? TrackPalette::BarrierDefaultGray : FaceColors[0];
         SuzukaAppendQuadWithUV(Batch, OuterBot[0], InnerBot[0], InnerTop[0], OuterTop[0], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
         const int32 L = N - 1;
         SuzukaAppendQuadWithUV(Batch, InnerBot[L], OuterBot[L], OuterTop[L], InnerTop[L], EndCol * 0.8f, 0.0, 0.5, 0.0, 1.0);
@@ -300,9 +277,9 @@ TSharedRef<const FTourCircuitSurvey> BuildSuzukaSurvey()
     Out->KerbStyle.PeakHeightCm = SuzukaKerbPeakHeightCm;
     Out->KerbStyle.RibPitchCm = 66.7;
     Out->KerbStyle.InnerLipCm = 14.0;
-    Out->KerbStyle.PrimaryColor = FLinearColor(168.f / 255.f, 6.f / 255.f, 5.f / 255.f);     // #A80605 Crimson Red
-    Out->KerbStyle.SecondaryColor = FLinearColor(214.f / 255.f, 212.f / 255.f, 204.f / 255.f); // #D6D4CC Off-White
-    Out->KerbStyle.AntiCutColor = FLinearColor(0.022f, 0.142f, 0.070f);                        // Emerald astroturf verge
+    Out->KerbStyle.PrimaryColor = TrackPalette::SuzukaKerbCrimson;
+    Out->KerbStyle.SecondaryColor = TrackPalette::SuzukaKerbOffWhite;
+    Out->KerbStyle.AntiCutColor = TrackPalette::SuzukaAstroturf;
     Out->KerbStyle.bUseAntiCutAstro = true;
 
     // Single-source-of-truth FIA Standing-Start Grid (shared 1:1 with TourRaceSession & ATourDriver)
@@ -842,6 +819,10 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                 const double CorridorHalfCm = FMath::Max(100.0, HalfWInterp) + TourWetness::LateralMarginCm;
                 const double FrenetV2 = FMath::Clamp(0.5 + 0.5 * (WInterp / CorridorHalfCm), 0.0, 1.0);
                 Target.UV2.Emplace(FrenetU2, FrenetV2);
+                const int32 SideK = Y > 0.0 ? 1 : 0;
+                const double EnvK = FMath::Lerp(A.Kerb[SideK], B.Kerb[SideK], F);
+                const double RowLenM = (StNext - StI) * 0.01;
+                Target.UV3.Add(ComputeRoadVertexArcUV3(double(I), RowLenM, F, Y, WInterp, Edge, EnvK));
                 const FVector X = FMath::Lerp(Survey.Along(I), Survey.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
                 Target.Normals[First + K] = FaceN;
@@ -853,7 +834,7 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                     if (AcrossCm < 1.0 || AcrossCm > SuzukaKerbWidthCm - 1.0)
                     {
                         const float Wear = 0.10f + 0.36f * float(FMath::Square(FMath::Sin(RowF * 2.73 + Y * 0.13)));
-                        Mod = FMath::Lerp(Mod, FLinearColor(0.32f, 0.30f, 0.28f), Wear);
+                        Mod = FMath::Lerp(Mod, TrackPalette::KerbWearConcreteNeutral, Wear);
                     }
                     Mod.A = 1.f;
                     Target.Colors[First + K] = Mod.ToFColor(false);
@@ -916,7 +897,7 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
             else
             {
                 BandTo(Out.Road, Edge + 117.0, Edge + 191.0, SuzukaAsphalt * 0.84f);
-                BandTo(Out.Road, Edge + 191.0, Edge + SuzukaMaxShoulderOuterCm, FLinearColor(0.16f, 0.165f, 0.162f));
+                BandTo(Out.Road, Edge + 191.0, Edge + SuzukaMaxShoulderOuterCm, TrackPalette::ConcreteDrainApronLight);
             }
         }
     }
@@ -1410,8 +1391,8 @@ void BuildSuzukaGeometry(const FTourCircuitSurvey& Survey, FSuzukaBuildGeometry&
                 const float HillMix = float(FMath::SmoothStep(22.0, 95.0, DistM));
                 // Crisp Japanese Autumn Afternoon turf & warm cypress hillside greens
                 FLinearColor Grass = FMath::Lerp(
-                    FLinearColor(0.052f, 0.105f, 0.036f),
-                    FLinearColor(0.036f, 0.072f, 0.026f),
+                    TrackPalette::SuzukaTerrainMeadow,
+                    TrackPalette::SuzukaTerrainHillside,
                     HillMix);
                 Grass *= FMath::Lerp(0.90f, 1.10f, ElevFrac);
                 Grass.A = 1.f;

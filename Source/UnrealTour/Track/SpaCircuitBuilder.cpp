@@ -3,6 +3,7 @@
 #include "CircuitElevation.h"
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 #include "Async/ParallelFor.h"
 #include "Components/StaticMeshComponent.h"
@@ -87,36 +88,12 @@ double EnvelopeWrap(double D, double LengthCm, double Start, double End, double 
     return Best;
 }
 
-// FIA 49.5 mm corrugated sawtooth kerb cross-section matching Silverstone's physics-verified profile.
-double SpaKerbBaseHeightCm(double AcrossCm)
-{
-    if (AcrossCm <= 0.0 || AcrossCm >= 103.0) return 0.0;
-    if (AcrossCm < 14.0) return 3.60 * (AcrossCm / 14.0);
-    if (AcrossCm < 48.0) return FMath::Lerp(3.60, 4.00, (AcrossCm - 14.0) / 34.0);
-    if (AcrossCm < 84.0) return FMath::Lerp(4.00, 4.30, (AcrossCm - 48.0) / 36.0);
-    return 4.30 * ((103.0 - AcrossCm) / 19.0);
-}
-
-double SpaKerbRibAmpCm(double AcrossCm)
-{
-    if (AcrossCm <= 0.0 || AcrossCm >= 103.0) return 0.0;
-    if (AcrossCm < 14.0) return 0.55 * (AcrossCm / 14.0);
-    if (AcrossCm < 48.0) return FMath::Lerp(0.55, 0.65, (AcrossCm - 14.0) / 34.0);
-    if (AcrossCm < 84.0) return 0.65;
-    return 0.65 * ((103.0 - AcrossCm) / 19.0);
-}
-
-double SpaKerbWave(double SubFrac)
-{
-    const double Phase = FMath::Fmod(FMath::Clamp(SubFrac, 0.0, 1.0) * 3.0, 1.0);
-    constexpr double Rise = 0.33;
-    return Phase < Rise ? (Phase / Rise) : ((1.0 - Phase) / (1.0 - Rise));
-}
-
+// Track 1.0: Delegate FIA 49.5 mm corrugated kerb profile to unified TourTrackSceneryCommon (bit-exact physical height).
+double SpaKerbBaseHeightCm(double AcrossCm) { return EvalFiaKerbBaseHeightCm(AcrossCm); }
+double SpaKerbWave(double SubFrac) { return EvalFiaKerbSawtoothWave(SubFrac); }
 double SpaKerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac, double HeightScale = 1.0)
 {
-    if (KerbEnv <= 0.0 || AcrossCm <= 0.0 || AcrossCm >= 103.0) return 0.0;
-    return HeightScale * KerbEnv * (SpaKerbBaseHeightCm(AcrossCm) + SpaKerbRibAmpCm(AcrossCm) * SpaKerbWave(SubFrac));
+    return EvalFiaKerbHeightCm(AcrossCm, KerbEnv, SubFrac, HeightScale);
 }
 
 bool LoadTerrainFallbackBin(const FString& Path, FElevationFallbackGrid& OutGrid)
@@ -224,7 +201,7 @@ void AppendWallStrip(FBatch& Batch, const TArray<FVector>& InnerBot, const TArra
     {
         const int32 J = (I + 1) % N;
         const FLinearColor Col = bAlternateRedWhite
-            ? (((I / 2) % 2 == 0) ? FLinearColor(0.58f, 0.03f, 0.025f) : FLinearColor(0.76f, 0.75f, 0.72f))
+            ? (((I / 2) % 2 == 0) ? TrackPalette::SpaBarrierStripeRed : TrackPalette::SpaBarrierStripeWhite)
             : FaceColor;
         const double U0 = double(I) * 0.5;
         const double U1 = double(I + 1) * 0.5;
@@ -314,9 +291,9 @@ TSharedRef<const FTourCircuitSurvey> BuildSpaSurvey()
     Out->KerbStyle.PeakHeightCm = 4.95;
     Out->KerbStyle.RibPitchCm = 66.7;
     Out->KerbStyle.InnerLipCm = 14.0;
-    Out->KerbStyle.PrimaryColor = FLinearColor(0.64f, 0.022f, 0.016f);    // Classic FIA Spa Red
-    Out->KerbStyle.SecondaryColor = FLinearColor(0.90f, 0.62f, 0.014f);   // Classic Belgian Yellow
-    Out->KerbStyle.AntiCutColor = FLinearColor(0.022f, 0.132f, 0.068f);
+    Out->KerbStyle.PrimaryColor = TrackPalette::SpaKerbRed;
+    Out->KerbStyle.SecondaryColor = TrackPalette::SpaKerbYellow;
+    Out->KerbStyle.AntiCutColor = TrackPalette::SpaAstroturf;
     Out->KerbStyle.bUseAntiCutAstro = true;
 
     // Authoritative Spa-Francorchamps FIA standing-start painted grid box specification
@@ -1006,6 +983,11 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 const double CorridorHalfCm = FMath::Max(100.0, HalfWInterp) + TourWetness::LateralMarginCm;
                 const double FrenetV2 = FMath::Clamp(0.5 + 0.5 * (WInterp / CorridorHalfCm), 0.0, 1.0);
                 Target.UV2.Emplace(FrenetU2, FrenetV2);
+                const int32 SideK = Y > 0.0 ? 1 : 0;
+                const double EnvK = FMath::Lerp(A.Kerb[SideK], B.Kerb[SideK], F);
+                const double HScaleK = FMath::Lerp(A.KerbHeightScale[SideK], B.KerbHeightScale[SideK], F);
+                const double RowLenM = (StNext - StI) * 0.01;
+                Target.UV3.Add(ComputeRoadVertexArcUV3(double(I), RowLenM, F, Y, WInterp, Edge, EnvK, HScaleK));
                 const FVector X = FMath::Lerp(Survey.Along(I), Survey.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
                 Target.Normals[First + K] = FaceN;
@@ -1017,7 +999,7 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                     if (AcrossCm < 1.0 || AcrossCm > 102.0)
                     {
                         const float Wear = 0.12f + 0.44f * float(FMath::Square(FMath::Sin(RowF * 2.73 + Y * 0.13)));
-                        Mod = FMath::Lerp(Mod, FLinearColor(0.32f, 0.30f, 0.27f), Wear);
+                        Mod = FMath::Lerp(Mod, TrackPalette::KerbWearConcreteSpa, Wear);
                     }
                     Mod.A = 1.f;
                     Target.Colors[First + K] = Mod.ToFColor(false);
@@ -1081,8 +1063,8 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
             else
             {
                 BandTo(Out.Road, Edge + 117.0, Edge + 191.0, SpaAsphalt * 0.82f);
-                BandTo(Out.Road, Edge + 191.0, Edge + 196.0, FLinearColor(0.155f, 0.162f, 0.158f));
-                BandTo(Out.Road, Edge + 196.0, Edge + 207.0, FLinearColor(0.155f, 0.162f, 0.158f));
+                BandTo(Out.Road, Edge + 191.0, Edge + 196.0, TrackPalette::ConcreteDrainApron);
+                BandTo(Out.Road, Edge + 196.0, Edge + 207.0, TrackPalette::ConcreteDrainApron);
             }
         }
     }
@@ -1465,8 +1447,8 @@ void BuildSpaGeometry(const FTourCircuitSurvey& Survey, FSpaBuildGeometry& Out,
                 const float ElevFrac = float(FMath::Clamp(ZCm / 10220.0, 0.0, 1.0));
                 const float ForestMix = float(FMath::SmoothStep(24.0, 105.0, DistM));
                 FLinearColor Grass = FMath::Lerp(
-                    FLinearColor(0.036f, 0.088f, 0.030f),
-                    FLinearColor(0.020f, 0.056f, 0.022f),
+                    TrackPalette::SpaTerrainMeadow,
+                    TrackPalette::SpaTerrainDeepForest,
                     ForestMix);
                 Grass *= FMath::Lerp(0.86f, 1.08f, ElevFrac);
                 Grass.A = 1.f;

@@ -1,5 +1,6 @@
 #include "CircuitScenery.h"
 #include "TourTrackRegistry.h"
+#include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 
 namespace TourCircuit
@@ -41,45 +42,10 @@ FSection Section(const FLayout& Course, int32 I)
     S.Rubber=FMath::Clamp(S.Rubber,-Course.Width(I)+185.,Course.Width(I)-185.);
     return S;
 }
-// Real-world FIA Silverstone positive-sloped trapezoidal & corrugated kerb profile (cm).
-// AcrossCm in [0, 103] beyond the painted track edge; SubFrac in [0, 1] along a 2 m row
-// carries 3 authentic FIA concrete corrugations (0.667 m pitch: 22 cm leading bevel, 44.7 cm trailing deck).
-// Peak height = 4.95 cm (49.5 mm, authentic FIA 50 mm Silverstone spec), chamfered inner lip = 3.60..4.15 cm
-// over 14 cm (~15-16 deg), outer step-down = 4.30..4.95 cm over 19 cm (~13-15 deg), all normals N.Z >= 0.94.
-double KerbBaseHeightCm(double AcrossCm)
-{
-    if (AcrossCm <= 0. || AcrossCm >= 103.) return 0.;
-    if (AcrossCm < 14.) return 3.60 * (AcrossCm / 14.);
-    if (AcrossCm < 48.) return FMath::Lerp(3.60, 4.00, (AcrossCm - 14.) / 34.);
-    if (AcrossCm < 84.) return FMath::Lerp(4.00, 4.30, (AcrossCm - 48.) / 36.);
-    return 4.30 * ((103. - AcrossCm) / 19.);
-}
-
-double KerbRibAmplitudeCm(double AcrossCm)
-{
-    if (AcrossCm <= 0. || AcrossCm >= 103.) return 0.;
-    if (AcrossCm < 14.) return 0.55 * (AcrossCm / 14.);
-    if (AcrossCm < 48.) return FMath::Lerp(0.55, 0.65, (AcrossCm - 14.) / 34.);
-    if (AcrossCm < 84.) return 0.65;
-    return 0.65 * ((103. - AcrossCm) / 19.);
-}
-
-double KerbSawtoothWave(double SubFrac)
-{
-    // 3 ribs per 2.0 m block. Boundary SubFrac=0 and SubFrac=1 are both 0 (watertight row seams).
-    const double Phase = FMath::Fmod(FMath::Clamp(SubFrac, 0., 1.) * 3., 1.);
-    constexpr double Rise = 0.33; // 0.33 * 66.7 cm = 22 cm crisp leading bevel
-    if (Phase < Rise) return Phase / Rise;
-    return (1. - Phase) / (1. - Rise);
-}
-
-double KerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac)
-{
-    if (KerbEnv <= 0. || AcrossCm <= 0. || AcrossCm >= 103.) return 0.;
-    const double Base = KerbBaseHeightCm(AcrossCm);
-    const double Rib = KerbRibAmplitudeCm(AcrossCm) * KerbSawtoothWave(SubFrac);
-    return KerbEnv * (Base + Rib);
-}
+// Track 1.0: Delegate FIA 49.5 mm corrugated kerb profile to unified TourTrackSceneryCommon
+// (bit-exact physical height; zero collision/elevation change).
+double KerbSawtoothWave(double SubFrac) { return EvalFiaKerbSawtoothWave(SubFrac); }
+double KerbHeightCm(double AcrossCm, double KerbEnv, double SubFrac) { return EvalFiaKerbHeightCm(AcrossCm, KerbEnv, SubFrac); }
 }
 
 void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
@@ -179,6 +145,9 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
                 const double CorridorHalfCm = FMath::Max(100.0, HalfWInterp) + TourWetness::LateralMarginCm;
                 const double FrenetV2 = FMath::Clamp(0.5 + 0.5 * (WInterp / CorridorHalfCm), 0.0, 1.0);
                 Road.UV2.Emplace(FrenetU2, FrenetV2);
+                const int32 SideK = Y > 0.0 ? 1 : 0;
+                const double EnvK = FMath::Lerp(A.Kerb[SideK], B.Kerb[SideK], F);
+                Road.UV3.Add(ComputeRoadVertexArcUV3(double(I), Course.Spacing * 0.01, F, Y, WInterp, Edge, EnvK));
                 const FVector X = FMath::Lerp(Course.Along(I), Course.Along(J), F).GetSafeNormal();
                 const FVector Tang = (X - FaceN * (X | FaceN)).GetSafeNormal();
                 Road.Normals[First + K] = FaceN;
@@ -191,7 +160,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
                     if (AcrossCm < 1.0 || AcrossCm > 102.0)
                     {
                         const float Wear = 0.12f + 0.48f * float(FMath::Square(FMath::Sin(RowF * 2.73 + Y * .13)));
-                        Mod = FMath::Lerp(Mod, FLinearColor(.34f, .32f, .29f), Wear);
+                        Mod = FMath::Lerp(Mod, TrackPalette::KerbWearConcreteWarm, Wear);
                     }
                     Mod.A = 1.f;
                     Road.Colors[First + K] = Mod.ToFColor(false);
@@ -202,7 +171,7 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
         {
             SubQuad(Left, Right, 0., 1., Color, false);
         };
-        const FLinearColor Asphalt(.050f,.050f,.051f);
+        const FLinearColor Asphalt = TrackPalette::AsphaltSilverstone;
         // Subdivide asphalt carriageway into 6 lateral bands so the +2.6 cm parabolic
         // FIA drainage crown and subtle corner camber form smooth 3D geometry.
         static constexpr double CrownCuts[] = {-Edge+16., -500., -250., 0., 250., 500., Edge-16.};
@@ -224,8 +193,8 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             };
             const bool Corner = A.Kerb[Side] > .2;
             const bool bRaisedKerb = FMath::Max(A.Kerb[Side], B.Kerb[Side]) > 0.005;
-            const FLinearColor KerbRed(.58f,.028f,.020f);
-            const FLinearColor KerbWhite(.76f,.75f,.70f);
+            const FLinearColor KerbRed = TrackPalette::SilverstoneKerbRed;
+            const FLinearColor KerbWhite = TrackPalette::SilverstoneKerbWhite;
             const FLinearColor Paint=Corner ? ((I%2) ? KerbRed : KerbWhite) : Asphalt*.86f;
             if (bRaisedKerb)
             {
@@ -250,24 +219,24 @@ void Pave(const FLayout& Course, FBatch& Road, FBatch& Trim)
             // Muted Silverstone-style green astroturf anti-cut strip or drainage apron.
             if (Corner)
             {
-                Band(Edge+117,Edge+191,FLinearColor(.026f,.138f,.076f));
-                Band(Edge+191,Edge+196,FLinearColor(.026f,.138f,.076f));
+                Band(Edge+117,Edge+191,TrackPalette::SilverstoneAstroturf);
+                Band(Edge+191,Edge+196,TrackPalette::SilverstoneAstroturf);
                 Band(Edge+196,Edge+207,Chalk*.84f);
             }
             else
             {
                 Band(Edge+117,Edge+191,Asphalt*.82f);
                 // Concrete kerb-side drainage apron between asphalt and turf.
-                Band(Edge+191,Edge+196,FLinearColor(.155f,.162f,.158f));
-                Band(Edge+196,Edge+207,FLinearColor(.155f,.162f,.158f));
+                Band(Edge+191,Edge+196,TrackPalette::ConcreteDrainApron);
+                Band(Edge+196,Edge+207,TrackPalette::ConcreteDrainApron);
             }
         }
     }
     // Hamilton Straight grid boxes and chequered timing line (weathered painted albedo,
     // conforming to the crowned 3D asphalt surface on Hamilton Straight and driven by the
     // single-source-of-truth FTourCircuitSurvey::StartingGrid specification).
-    const FLinearColor GridPaint(.60f,.60f,.57f);
-    const FLinearColor GridDark(.032f,.035f,.039f);
+    const FLinearColor GridPaint = TrackPalette::GridPaintWeathered;
+    const FLinearColor GridDark = TrackPalette::GridDarkCheck;
     for (int32 X=0; X<2; ++X)
         for (int32 Y=-20; Y<20; ++Y)
         {

@@ -24,7 +24,7 @@ namespace
     constexpr uint32 SilverstoneGroundMaskBuilderVer = 1u;
     constexpr uint32 SpaGroundMaskBuilderVer = 2u;       // Wave 1: 75 cm GroundMask pitch
     constexpr uint32 CircuitGroundMaskBuilderVer = 3u;   // Wave 1: 75 cm GroundMask pitch
-    constexpr uint32 CircuitGeometryBuilderVer = 7u;     // Wave 1A: Monotonic Frenet UV2 on Road/Kerbs/Trim/Runoff
+    constexpr uint32 CircuitGeometryBuilderVer = 8u;     // Track 1.0 Wave 1: 3D arc-length UV3 on Road/Kerbs for stretch-free kerb slopes
     constexpr uint32 DrainageFieldBuilderVer = 1u;       // Wave 1A: 2048x64 static drainage & rain-exposure bake
 
     struct FCacheFileHeader
@@ -107,6 +107,7 @@ namespace
         WriteRawArray(Ar, Batch.UVs.GetData(), Batch.UVs.Num(), sizeof(FVector2D));
         WriteRawArray(Ar, Batch.UV1.GetData(), Batch.UV1.Num(), sizeof(FVector2D));
         WriteRawArray(Ar, Batch.UV2.GetData(), Batch.UV2.Num(), sizeof(FVector2D));
+        WriteRawArray(Ar, Batch.UV3.GetData(), Batch.UV3.Num(), sizeof(FVector2D));
         WriteRawArray(Ar, Batch.Indices.GetData(), Batch.Indices.Num(), sizeof(int32));
     }
 
@@ -121,6 +122,7 @@ namespace
             && ReadPodArray(Ar, Out.UVs, MaxVerts)
             && ReadPodArray(Ar, Out.UV1, MaxVerts)
             && ReadPodArray(Ar, Out.UV2, MaxVerts)
+            && ReadPodArray(Ar, Out.UV3, MaxVerts)
             && ReadPodArray(Ar, Out.Indices, MaxIndices);
     }
 }

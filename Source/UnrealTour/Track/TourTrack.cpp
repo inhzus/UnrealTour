@@ -1,5 +1,6 @@
 #include "TourTrack.h"
 #include "TourTrackCache.h"
+#include "TourTrackSceneryCommon.h"
 #include "TourTrackWetness.h"
 #include "../Rendering/TourLookDev.h"
 #include "Async/Async.h"
@@ -640,7 +641,7 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
         {
             const double X=I*10000.;
             Road.Quad({X,GridY-2000.,0},{X,GridY+2000.,0},{X+10000.,GridY+2000.,0},
-                      {X+10000.,GridY-2000.,0},FLinearColor(.09f,.09f,.09f));
+                      {X+10000.,GridY-2000.,0},TrackPalette::AsphaltGridStraight);
             for (double Side : {-1.,1.})
             {
                 const double Y=GridY+Side*1800.;

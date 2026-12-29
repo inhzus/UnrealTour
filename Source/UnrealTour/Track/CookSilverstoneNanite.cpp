@@ -1,4 +1,5 @@
 #include "CookSilverstoneNanite.h"
+#include "TourTrackSceneryCommon.h"
 
 #if WITH_EDITOR
 #include "CircuitCollisions.h"
@@ -32,19 +33,7 @@ constexpr bool IsWireStyle(int32 Style)
 
 FLinearColor VenueLayerTint(int32 Id)
 {
-	// Exact match to CircuitVenue.cpp LayerTint(Id).
-	switch (Id)
-	{
-	case 55: return FLinearColor(.42f, .44f, .46f);
-	case 32: return FLinearColor(.46f, .44f, .41f);
-	case 35: case 3: case 31: case 0: return TourCircuit::Silver * .84f;
-	case 1: case 34: return FLinearColor(.18f, .20f, .22f);
-	case 59: return FLinearColor(.36f, .33f, .28f);
-	case 7: case 48: case 62: case 63: case 64: case 65:
-		return FLinearColor(.84f, .84f, .84f);
-	case 47: return FLinearColor(.78f, .78f, .78f);
-	default: return FLinearColor(.72f, .72f, .72f);
-	}
+	return TourCircuit::EvalSilverstoneVenueLayerTint(Id);
 }
 
 enum class ECookCategory : uint8

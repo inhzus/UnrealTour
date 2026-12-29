@@ -239,6 +239,7 @@ namespace TourSettings
         EQualityPreset Quality = EQualityPreset::EngineDefault;
         bool bReflections = true;
         bool bClouds = true;
+        bool bStormLightning = true; // Item 458 M8: subtle distant in-cloud lightning + distant thunder in HeavyRain (default ON)
         // Upscaling & NVIDIA DLSS 4.5 (persisted in Saved/UserSettings.ini [Upscaling])
         EUpscaler Upscaler = EUpscaler::Native;
         bool bReflex = false;
@@ -400,6 +401,7 @@ namespace TourSettings
         TOptional<FString> Track;
         TOptional<int32> LapCount;
         TOptional<ETourLanguage> Language;
+        TOptional<bool> StormLightning;
         bool bDisplayCliOverride = false;
         bool bQualityCliOverride = false;
         bool bFpsCliOverride = false;

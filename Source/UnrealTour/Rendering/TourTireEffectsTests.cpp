@@ -621,15 +621,17 @@ bool FTourTireEffectsWetSprayPoolTest::RunTest(const FString&)
 		return W;
 	};
 
-	// 1. Quality budget scales cleanly (Epic 512, High 384, Med 192, Low 128) & FOV-scaled rival cull reaches 150 m.
-	TestEqual(TEXT("Epic WetSpray budget == 512"), ResolveQualityBudget(TourSettings::EQualityPreset::Epic).MaxWetSprayPuffs, 512);
-	TestEqual(TEXT("High WetSpray budget == 384"), ResolveQualityBudget(TourSettings::EQualityPreset::High).MaxWetSprayPuffs, 384);
-	TestEqual(TEXT("Medium WetSpray budget == 192"), ResolveQualityBudget(TourSettings::EQualityPreset::Medium).MaxWetSprayPuffs, 192);
-	TestEqual(TEXT("Low WetSpray budget == 128"), ResolveQualityBudget(TourSettings::EQualityPreset::Low).MaxWetSprayPuffs, 128);
-	TestTrue(TEXT("WetSpray cull @ 75 deg == 75 m"), FMath::IsNearlyEqual(ComputeWetSprayCullDistCm(75.0f), 7500.f, 10.f));
-	TestTrue(TEXT("WetSpray cull @ 24 deg telephoto clamped to 150 m"), FMath::IsNearlyEqual(ComputeWetSprayCullDistCm(24.0f), 15000.f, 10.f));
+	// 1. M3 ACC-Intense quality budget scales cleanly (Epic 1.0x=2048, High 0.75x=1536, Med 0.50x=1024, Low 0.25x=512)
+	//    & FOV-scaled rival cull reaches 160 m.
+	TestEqual(TEXT("M3: Epic WetSpray budget == 2048 (1.0x)"), ResolveQualityBudget(TourSettings::EQualityPreset::Epic).MaxWetSprayPuffs, 2048);
+	TestEqual(TEXT("M3: High WetSpray budget == 1536 (0.75x)"), ResolveQualityBudget(TourSettings::EQualityPreset::High).MaxWetSprayPuffs, 1536);
+	TestEqual(TEXT("M3: Medium WetSpray budget == 1024 (0.50x)"), ResolveQualityBudget(TourSettings::EQualityPreset::Medium).MaxWetSprayPuffs, 1024);
+	TestEqual(TEXT("M3: Low WetSpray budget == 512 (0.25x)"), ResolveQualityBudget(TourSettings::EQualityPreset::Low).MaxWetSprayPuffs, 512);
+	TestTrue(TEXT("M3: WetSpray cull @ 75 deg == 85 m"), FMath::IsNearlyEqual(ComputeWetSprayCullDistCm(75.0f), 8500.f, 10.f));
+	TestTrue(TEXT("M3: WetSpray cull @ 24 deg telephoto clamped to 160 m"), FMath::IsNearlyEqual(ComputeWetSprayCullDistCm(24.0f), 16000.f, 10.f));
 
-	// 2. Focus car emits wet spray on wet tarmac, drops sharply on carved Dynamic Dry Line, and respects PeakAlpha <= 0.26.
+	// 2. Focus car emits all 3 wet spray layers (ContactSplash + RoosterTail + DiffuserVortex), drops sharply on
+	//    carved Dynamic Dry Line, and respects ACC-Intense PeakAlpha <= WetSprayFocusPeakAlphaCap.
 	{
 		FTourWetSprayPool WetPool;
 		FTourWetSprayPool DryLinePool;
@@ -649,22 +651,25 @@ bool FTourTireEffectsWetSprayPoolTest::RunTest(const FString&)
 			{
 				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 52.f);
 			}
-			WetPool.StepCar(1u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, NoDryLine, true, 0.04f);
-			WetPool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+			WetPool.StepCar(1u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, NoDryLine, true, 0.04f, 1.2f);
+			WetPool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true, FVector3f(4.0f, -2.0f, 0.0f));
 
-			DryLinePool.StepCar(2u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, StrongDryLine, true, 0.04f);
-			DryLinePool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
+			DryLinePool.StepCar(2u, Wheels, true, 650.f, 75.f, WetArr, PuddleArr, StrongDryLine, true, 0.04f, 1.2f);
+			DryLinePool.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true, FVector3f(4.0f, -2.0f, 0.0f));
 		}
 
-		TestTrue(TEXT("Wet tarmac at 52 m/s spawns dedicated wet spray puffs"), WetPool.GetTotalPuffsSpawned() > 20);
-		TestTrue(TEXT("Wet spray focus PeakAlpha <= 0.26 cap"),
-			WetPool.GetMaxActivePeakAlpha() > 0.05f && WetPool.GetMaxActivePeakAlpha() <= WetSprayFocusPeakAlphaCap + 1e-3f);
+		TestTrue(TEXT("M3: Wet tarmac at 52 m/s spawns high-density 3-layer wet spray"), WetPool.GetTotalPuffsSpawned() > 60);
+		TestTrue(TEXT("M3: Layer 0 (ContactSplash) spawned"), WetPool.GetTotalPuffsSpawnedByLayer(EWetSprayLayer::ContactSplash) > 0);
+		TestTrue(TEXT("M3: Layer 1 (RoosterTail) spawned"), WetPool.GetTotalPuffsSpawnedByLayer(EWetSprayLayer::RoosterTail) > 0);
+		TestTrue(TEXT("M3: Layer 2 (DiffuserVortex) spawned"), WetPool.GetTotalPuffsSpawnedByLayer(EWetSprayLayer::DiffuserVortex) > 0);
+		TestTrue(TEXT("M3: Wet spray focus PeakAlpha <= WetSprayFocusPeakAlphaCap"),
+			WetPool.GetMaxActivePeakAlpha() > 0.08f && WetPool.GetMaxActivePeakAlpha() <= WetSprayFocusPeakAlphaCap + 1e-3f);
 		TestTrue(TEXT("Carved Dynamic Dry Line sharply suppresses wet spray vs off-line puddles"),
 			DryLinePool.GetTotalPuffsSpawned() * 2 < WetPool.GetTotalPuffsSpawned());
 		TestTrue(TEXT("WetSprayPool vertices remain finite"), WetPool.HasFiniteVertices());
 	}
 
-	// 3. Rival spray obeys PeakAlpha <= 0.18 cap and telephoto cull up to 150 m (culled at 90 m @ 75 deg, active at 110 m @ 30 deg).
+	// 3. ACC-Intense rival spray obeys PeakAlpha <= WetSprayRivalPeakAlphaCap and telephoto cull up to 160 m.
 	{
 		FTourWetSprayPool RivalWide;
 		FTourWetSprayPool RivalTele;
@@ -683,17 +688,17 @@ bool FTourTireEffectsWetSprayPoolTest::RunTest(const FString&)
 			{
 				Wheels[C] = MakeFastWetWheel(FVector(X + (C < 2 ? 150.0 : -150.0), (C % 2) ? 85.0 : -85.0, 0.0), 48.f);
 			}
-			RivalWide.StepCar(11u, Wheels, false, 9000.f, 75.f, WetArr, PuddleArr, ZeroArr, true, 0.04f);
+			RivalWide.StepCar(11u, Wheels, false, 9500.f, 75.f, WetArr, PuddleArr, ZeroArr, true, 0.04f, 1.0f);
 			RivalWide.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
 
-			RivalTele.StepCar(12u, Wheels, false, 11000.f, 30.f, WetArr, PuddleArr, ZeroArr, true, 0.04f);
+			RivalTele.StepCar(12u, Wheels, false, 11500.f, 30.f, WetArr, PuddleArr, ZeroArr, true, 0.04f, 1.0f);
 			RivalTele.StepSimulationAndCommit(nullptr, FVector::ZeroVector, FRotator::ZeroRotator, 0.04f, true);
 		}
 
-		TestEqual(TEXT("Rival @ 90 m / 75 deg FOV culled (0 spray puffs)"), int32(RivalWide.GetTotalPuffsSpawned()), 0);
-		TestTrue(TEXT("Rival @ 110 m / 30 deg telephoto FOV spawns spray puffs"), RivalTele.GetTotalPuffsSpawned() > 0);
-		TestTrue(TEXT("Rival wet spray PeakAlpha <= 0.18 cap"),
-			RivalTele.GetMaxActiveRivalPeakAlpha() > 0.02f &&
+		TestEqual(TEXT("Rival @ 95 m / 75 deg FOV culled (0 spray puffs)"), int32(RivalWide.GetTotalPuffsSpawned()), 0);
+		TestTrue(TEXT("Rival @ 115 m / 30 deg telephoto FOV spawns 3-layer spray puffs"), RivalTele.GetTotalPuffsSpawned() > 0);
+		TestTrue(TEXT("M3: ACC-Intense rival wet spray PeakAlpha within (0.10, WetSprayRivalPeakAlphaCap]"),
+			RivalTele.GetMaxActiveRivalPeakAlpha() > 0.10f &&
 			RivalTele.GetMaxActiveRivalPeakAlpha() <= WetSprayRivalPeakAlphaCap + 1e-3f);
 	}
 

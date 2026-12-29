@@ -988,6 +988,46 @@ bool FTourAudioDynamicRainTest::RunTest(const FString&)
         }
     }
 
+    // =========================================================================
+    // Item 458 M8: Procedural Distant Thunder Roll (zero-alloc DSP, dry-bypassed)
+    // =========================================================================
+    {
+        TourSound::FFrame ThunderDry = MakeRainSoloFrame(0.f, 0.f, 0u);
+        ThunderDry.ThunderEventId = 1u;
+        ThunderDry.ThunderIntensity = 0.85f;
+        ThunderDry.ThunderPan = -0.35f;
+        TourSound::FVoice DryV{float(Rate)};
+        TArray<float> DryBuf;
+        DryBuf.SetNumZeroed(Blk * 2);
+        DryV.Render(ThunderDry, DryBuf.GetData(), Blk);
+        TestFalse(TEXT("M8: Distant thunder strictly bypassed when dry (RainIntensity == 0)"), DryV.IsDistantThunderActive());
+
+        TourSound::FFrame ThunderRain = MakeRainSoloFrame(1.f, 0.f, 0u);
+        ThunderRain.ThunderEventId = 1u;
+        ThunderRain.ThunderIntensity = 0.85f;
+        ThunderRain.ThunderPan = 0.35f;
+        TourSound::FVoice WetV{float(Rate)};
+        TArray<float> WetBuf;
+        WetBuf.SetNumZeroed(Blk * 2);
+        bool bWasActive = false;
+        bool bAllFinite = true;
+        float PeakAbs = 0.f;
+        for (int32 B = 0; B < 40; ++B)
+        {
+            WetV.Render(ThunderRain, WetBuf.GetData(), Blk);
+            if (WetV.IsDistantThunderActive()) bWasActive = true;
+            for (float S : WetBuf)
+            {
+                if (!FMath::IsFinite(S)) bAllFinite = false;
+                PeakAbs = FMath::Max(PeakAbs, FMath::Abs(S));
+            }
+        }
+        TestTrue(TEXT("M8: Distant thunder activates on RainIntensity=1 with monotonic ThunderEventId"),
+            bWasActive && WetV.GetLastConsumedThunderEventId() == 1u);
+        TestTrue(TEXT("M8: Distant thunder output is finite and tasteful (non-clipping)"),
+            bAllFinite && PeakAbs > 0.01f && PeakAbs < 0.98f);
+    }
+
     return true;
 }
 #endif

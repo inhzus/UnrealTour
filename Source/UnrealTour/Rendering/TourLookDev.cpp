@@ -760,17 +760,19 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		break;
 
 	case ETourResolvedWeatherState::HeavyRain:
+		// Item 458 M8: Deep storm cumulonimbus vertical column (0.85..6.25 km) & brooding slate-indigo belly
+		// so storm clouds reflect dramatically across wet asphalt & puddles.
 		R.TargetSkyCoverageFrac = 0.98f;
-		R.CloudGlobalCoverageBias = 0.78f;
-		R.CloudGlobalDensity = 0.056f;
-		R.CloudGlobalScale = 126.0f;
-		R.CloudLayerBottomKm = 0.95f;
-		R.CloudLayerHeightKm = 4.8f;
+		R.CloudGlobalCoverageBias = 0.82f;
+		R.CloudGlobalDensity = 0.068f;
+		R.CloudGlobalScale = 112.0f;
+		R.CloudLayerBottomKm = 0.85f;
+		R.CloudLayerHeightKm = 5.4f;
 		// Item 446 Q4: eliminate crushed midnight ground + 23:1 sky-to-ground ratio while keeping moody storm drama.
 		R.SunIntensityLux = BaseSunLux * 0.18f;
 		R.SunSourceAngleDeg = HeavyRainSunSourceAngleDeg;
 		R.CloudShadowStrength = 0.04f;
-		R.CloudAOStrength = 0.30f;
+		R.CloudAOStrength = 0.34f;
 		R.SkyLightIntensity = BaseSkyLight * (
 			(TimeOfDay == ETourResolvedTimeOfDay::Dusk) ? 2.85f
 			: ((TimeOfDay == ETourResolvedTimeOfDay::Morning) ? 2.65f : 2.45f));
@@ -790,7 +792,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.88f, 0.92f, 0.97f);
 			R.SkyLightColor = FLinearColor(0.89f, 0.94f, 1.02f);
-			R.CloudAlbedoColor = FLinearColor(0.50f, 0.54f, 0.62f, 0.98f);
+			R.CloudAlbedoColor = FLinearColor(0.45f, 0.49f, 0.58f, 0.99f);
 			R.OnTrackExposureBiasDelta += 0.02f;
 			R.AmbientTempC = 9.5f;
 			R.TrackTempC = 11.0f;
@@ -799,7 +801,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.88f, 0.82f, 0.78f);
 			R.SkyLightColor = FLinearColor(0.86f, 0.91f, 1.02f);
-			R.CloudAlbedoColor = FLinearColor(0.46f, 0.49f, 0.58f, 0.98f);
+			R.CloudAlbedoColor = FLinearColor(0.42f, 0.45f, 0.55f, 0.99f);
 			R.OnTrackExposureBiasDelta += 0.08f;
 			R.AmbientTempC = 12.0f;
 			R.TrackTempC = 13.5f;
@@ -808,7 +810,7 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 		{
 			R.SunColor = FLinearColor(0.88f, 0.92f, 0.98f);
 			R.SkyLightColor = FLinearColor(0.90f, 0.94f, 1.02f);
-			R.CloudAlbedoColor = FLinearColor(0.48f, 0.53f, 0.62f, 0.98f);
+			R.CloudAlbedoColor = FLinearColor(0.43f, 0.48f, 0.58f, 0.99f);
 			R.OnTrackExposureBiasDelta += 0.02f;
 			R.AmbientTempC = 15.0f;
 			R.TrackTempC = 16.0f;
@@ -909,6 +911,178 @@ TourLookDev::FTourAtmosphereRecipe FTourLookDev::BuildAtmosphereRecipeForState(
 	return R;
 }
 
+bool FTourLookDev::ShouldEnableRainVolumetricFog(
+	TourAtmosphere::ETourResolvedWeatherState WeatherState,
+	bool bInShowroom,
+	TourSettings::EQualityPreset Quality)
+{
+	if (bInShowroom)
+	{
+		return false;
+	}
+	const bool bIsRain = (WeatherState == TourAtmosphere::ETourResolvedWeatherState::LightRain)
+		|| (WeatherState == TourAtmosphere::ETourResolvedWeatherState::HeavyRain);
+	if (!bIsRain)
+	{
+		return false;
+	}
+	if (Quality == TourSettings::EQualityPreset::Low || Quality == TourSettings::EQualityPreset::Medium)
+	{
+		return false;
+	}
+	if (Quality == TourSettings::EQualityPreset::EngineDefault)
+	{
+		if (const IConsoleVariable* SgEffects = IConsoleManager::Get().FindConsoleVariable(TEXT("sg.EffectsQuality")))
+		{
+			if (SgEffects->GetInt() <= 1)
+			{
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+void FTourLookDev::ApplyRainVolumetricFog(
+	UWorld* World,
+	UExponentialHeightFogComponent* Fog,
+	UDirectionalLightComponent* Sun,
+	TourAtmosphere::ETourResolvedWeatherState WeatherState,
+	bool bInShowroom,
+	TourSettings::EQualityPreset Quality)
+{
+	if (World && (!Fog || !Sun))
+	{
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			AActor* Actor = *It;
+			if (!Actor) continue;
+			if (!Fog) Fog = Actor->FindComponentByClass<UExponentialHeightFogComponent>();
+			if (!Sun) Sun = Actor->FindComponentByClass<UDirectionalLightComponent>();
+			if (Fog && Sun) break;
+		}
+	}
+
+	const bool bEnable = ShouldEnableRainVolumetricFog(WeatherState, bInShowroom, Quality);
+	if (!bEnable)
+	{
+		if (Fog && Fog->bEnableVolumetricFog)
+		{
+			Fog->SetVolumetricFog(false);
+			Fog->MarkRenderStateDirty();
+		}
+		if (Sun && !FMath::IsNearlyEqual(Sun->VolumetricScatteringIntensity, 1.0f, 1.e-3f))
+		{
+			Sun->SetVolumetricScatteringIntensity(1.0f);
+		}
+		return;
+	}
+
+	// Configure cropped volumetric frustum CVars (Epic: GridPixelSize=16, GridSizeZ=64, TemporalReprojection=1).
+	const bool bUltra = (Quality == TourSettings::EQualityPreset::Cinematic);
+	const int32 TargetGridPx = bUltra ? RainVolumetricFogUltraGridPixelSize : RainVolumetricFogEpicGridPixelSize;
+	const float TargetViewDistCm = bUltra ? RainVolumetricFogUltraViewDistanceCm : RainVolumetricFogViewDistanceCm;
+	IConsoleManager& Console = IConsoleManager::Get();
+	if (IConsoleVariable* GridPxVar = Console.FindConsoleVariable(TEXT("r.VolumetricFog.GridPixelSize")))
+	{
+		if ((GridPxVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && GridPxVar->GetInt() != TargetGridPx)
+		{
+			GridPxVar->Set(TargetGridPx, ECVF_SetByCode);
+		}
+	}
+	if (IConsoleVariable* GridZVar = Console.FindConsoleVariable(TEXT("r.VolumetricFog.GridSizeZ")))
+	{
+		if ((GridZVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && GridZVar->GetInt() != RainVolumetricFogGridSizeZ)
+		{
+			GridZVar->Set(RainVolumetricFogGridSizeZ, ECVF_SetByCode);
+		}
+	}
+	if (IConsoleVariable* ReprojVar = Console.FindConsoleVariable(TEXT("r.VolumetricFog.TemporalReprojection")))
+	{
+		if ((ReprojVar->GetFlags() & ECVF_SetByMask) <= ECVF_SetByCode && ReprojVar->GetInt() != 1)
+		{
+			ReprojVar->Set(1, ECVF_SetByCode);
+		}
+	}
+
+	const bool bHeavy = (WeatherState == TourAtmosphere::ETourResolvedWeatherState::HeavyRain);
+	if (Fog)
+	{
+		const float TargetExtinction = bHeavy ? 2.10f : 1.20f;
+		const bool bChanged = !Fog->bEnableVolumetricFog
+			|| !FMath::IsNearlyEqual(Fog->VolumetricFogDistance, TargetViewDistCm, 1.0f)
+			|| !FMath::IsNearlyEqual(Fog->VolumetricFogExtinctionScale, TargetExtinction, 0.05f);
+		Fog->SetVolumetricFog(true);
+		Fog->SetVolumetricFogDistance(TargetViewDistCm);
+		Fog->SetVolumetricFogStartDistance(120.0f);
+		Fog->SetVolumetricFogScatteringDistribution(0.70f);
+		Fog->SetVolumetricFogExtinctionScale(TargetExtinction);
+		Fog->SetVolumetricFogAlbedo(FColor(184, 198, 214, 255));
+		Fog->SetVolumetricFogEmissive(FLinearColor::Black);
+		if (bChanged)
+		{
+			Fog->MarkRenderStateDirty();
+		}
+	}
+	if (Sun)
+	{
+		// Keep directional sun scattering ultra-subtle in rain so GT3 IES headlights and rear
+		// crimson rain/brake lights carve dramatic, luminous 3D Tyndall beams without grey veil washout.
+		const float TargetSunVol = bHeavy ? 0.05f : 0.08f;
+		if (!FMath::IsNearlyEqual(Sun->VolumetricScatteringIntensity, TargetSunVol, 1.e-3f))
+		{
+			Sun->SetVolumetricScatteringIntensity(TargetSunVol);
+		}
+	}
+}
+
+void FTourLookDev::ApplyStormLightningFlash(
+	UWorld* World,
+	const TourLookDev::FTourAtmosphereRecipe& BaseRecipe,
+	float FlashAlpha,
+	bool bCloudsVisible,
+	bool bInShowroom)
+{
+	if (!World)
+	{
+		return;
+	}
+	const float EffFlash = bInShowroom ? 0.0f : FMath::Clamp(FlashAlpha, 0.0f, 1.0f);
+
+	// 1. Subtle distant in-cloud sheet lightning glow on volumetric cloud albedo (zero blind whiteout).
+	if (bCloudsVisible)
+	{
+		if (UMaterialInstanceDynamic* CloudMID = ConfiguredCloudMID.Get(); IsValid(CloudMID))
+		{
+			const FLinearColor FlashTint(
+				FMath::Clamp(BaseRecipe.CloudAlbedoColor.R + 0.56f * EffFlash, 0.0f, 1.35f),
+				FMath::Clamp(BaseRecipe.CloudAlbedoColor.G + 0.64f * EffFlash, 0.0f, 1.45f),
+				FMath::Clamp(BaseRecipe.CloudAlbedoColor.B + 0.78f * EffFlash, 0.0f, 1.65f),
+				BaseRecipe.CloudAlbedoColor.A);
+			CloudMID->SetVectorParameterValue(TEXT("Cloud_AlbedoColor"), FlashTint);
+		}
+	}
+
+	// 2. Gentle, non-blinding atmospheric SkyLight bounce lift (+28% max) — zero RecaptureSky spikes!
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (USkyLightComponent* SkyLight = It->FindComponentByClass<USkyLightComponent>())
+		{
+			const float TargetInt = BaseRecipe.SkyLightIntensity * (1.0f + 0.28f * EffFlash);
+			if (!FMath::IsNearlyEqual(SkyLight->Intensity, TargetInt, 0.01f))
+			{
+				SkyLight->SetIntensity(TargetInt);
+			}
+			const FLinearColor TargetCol = FMath::Lerp(
+				BaseRecipe.SkyLightColor,
+				FLinearColor(0.84f, 0.92f, 1.14f, 1.0f),
+				EffFlash * 0.45f);
+			SkyLight->SetLightColor(TargetCol);
+			break;
+		}
+	}
+}
+
 void FTourLookDev::ApplyAtmosphereRecipeLive(
 	UWorld* World,
 	TourTrackRegistry::ETourCircuitId CircuitId,
@@ -917,7 +1091,8 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 	bool bRecaptureSky,
 	bool bInShowroom,
 	TourAtmosphere::ETourResolvedWeatherState WeatherStateHint,
-	const TourLookDev::FAtmosphereComponents& Components)
+	const TourLookDev::FAtmosphereComponents& Components,
+	TourSettings::EQualityPreset Quality)
 {
 	const TourTrackRegistry::FAtmospherePreset& CircuitPreset = TourTrackRegistry::ById(CircuitId).Atmosphere;
 
@@ -1042,8 +1217,8 @@ void FTourLookDev::ApplyAtmosphereRecipeLive(
 		Fog->SetDirectionalInscatteringExponent(6.0f);
 		Fog->SetDirectionalInscatteringStartDistance(24000.0f);
 		Fog->SetDirectionalInscatteringColor(FLinearColor::Black);
-		// NEVER enable VolumetricFog (~2.85 ms at 4K).
-		Fog->SetVolumetricFog(false);
+		// Item 458 M4: Rain-only cropped VolumetricFog (strictly OFF +0.00 ms in Clear/Cloudy/Overcast/Showroom/Low/Med).
+		ApplyRainVolumetricFog(World, Fog, Sun, WeatherStateHint, bInShowroom, Quality);
 		Fog->MarkRenderStateDirty();
 	}
 

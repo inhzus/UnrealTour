@@ -6,6 +6,7 @@
 #include "TourLookDev.h"
 #include "TourExhaustBackfire.h"
 #include "TourTireEffects.h"
+#include "TourVfxQuadMeshComponent.h"
 #include "../Vehicle/TourCarBody.h"
 #include "../Track/TourTrackRegistry.h"
 #include "Components/DirectionalLightComponent.h"
@@ -112,7 +113,8 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 		}
 	}
 
-	// 2. ApplyAtmosphereRecipeLive never enables RealTimeCapture or VolumetricFog; Showroom enforces exposure clamp.
+	// 2. ApplyAtmosphereRecipeLive never enables RealTimeCapture; M4 VolumetricFog is strictly rain-only
+	//    (OFF in Clear/Cloudy/Overcast/Showroom/Low/Med, ON & cropped to 55 m in outdoor HeavyRain/LightRain @ Epic).
 	{
 		UDirectionalLightComponent* Sun = NewObject<UDirectionalLightComponent>(GetTransientPackage());
 		USkyAtmosphereComponent* Atmos = NewObject<USkyAtmosphereComponent>(GetTransientPackage());
@@ -121,16 +123,42 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 		UVolumetricCloudComponent* Clouds = NewObject<UVolumetricCloudComponent>(GetTransientPackage());
 		FAtmosphereComponents Comps{ Sun, Atmos, SkyLight, Fog, Clouds };
 
+		// M4 Pure VolumetricFog Gate checks:
+		TestFalse(TEXT("M4: Clear disables VolumetricFog (+0.00 ms)"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::Clear, false, TourSettings::EQualityPreset::Epic));
+		TestFalse(TEXT("M4: Cloudy disables VolumetricFog (+0.00 ms)"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::Cloudy, false, TourSettings::EQualityPreset::Epic));
+		TestFalse(TEXT("M4: Overcast disables VolumetricFog (+0.00 ms)"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::Overcast, false, TourSettings::EQualityPreset::Epic));
+		TestFalse(TEXT("M4: Showroom disables VolumetricFog even in HeavyRain"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::HeavyRain, true, TourSettings::EQualityPreset::Epic));
+		TestFalse(TEXT("M4: Low quality disables VolumetricFog in HeavyRain"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::HeavyRain, false, TourSettings::EQualityPreset::Low));
+		TestFalse(TEXT("M4: Medium quality disables VolumetricFog in HeavyRain"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::HeavyRain, false, TourSettings::EQualityPreset::Medium));
+		TestTrue(TEXT("M4: Epic LightRain outdoors enables cropped VolumetricFog"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::LightRain, false, TourSettings::EQualityPreset::Epic));
+		TestTrue(TEXT("M4: Epic HeavyRain outdoors enables cropped VolumetricFog"),
+			FTourLookDev::ShouldEnableRainVolumetricFog(ETourResolvedWeatherState::HeavyRain, false, TourSettings::EQualityPreset::Epic));
+
 		const FTourAtmosphereRecipe HeavyR = FTourLookDev::BuildAtmosphereRecipeForState(
 			ETourCircuitId::SpaFrancorchamps, ETourResolvedTimeOfDay::Dusk, ETourResolvedWeatherState::HeavyRain, true);
 		FTourLookDev::ApplyAtmosphereRecipeLive(nullptr, ETourCircuitId::SpaFrancorchamps, HeavyR, true, true, false,
-			ETourResolvedWeatherState::HeavyRain, Comps);
+			ETourResolvedWeatherState::HeavyRain, Comps, TourSettings::EQualityPreset::Epic);
 		TestFalse(TEXT("ApplyAtmosphereRecipeLive NEVER enables SkyLight bRealTimeCapture"), SkyLight->bRealTimeCapture);
-		TestFalse(TEXT("ApplyAtmosphereRecipeLive NEVER enables Fog bEnableVolumetricFog"), Fog->bEnableVolumetricFog != 0);
+		TestTrue(TEXT("M4: ApplyAtmosphereRecipeLive enables cropped VolumetricFog (55 m) in outdoor HeavyRain @ Epic"),
+			Fog->bEnableVolumetricFog != 0 && FMath::IsNearlyEqual(Fog->VolumetricFogDistance, FTourLookDev::RainVolumetricFogViewDistanceCm, 1.0f));
 		constexpr float ExpectedHeavyRainSunSourceAngleDeg = 10.5f; // P1.0-C2 calibrated heavy-rain penumbra (deg)
 		constexpr float SunAngleToleranceDeg = 0.05f;
 		TestTrue(TEXT("ApplyAtmosphereRecipeLive applies HeavyRain SourceAngle 10.5 deg (P1.0-C2)"),
 			FMath::IsNearlyEqual(Sun->LightSourceAngle, ExpectedHeavyRainSunSourceAngleDeg, SunAngleToleranceDeg));
+
+		// Applying Clear restores VolumetricFog strictly OFF (+0.00 ms).
+		const FTourAtmosphereRecipe ClearR = FTourLookDev::BuildAtmosphereRecipeForState(
+			ETourCircuitId::SpaFrancorchamps, ETourResolvedTimeOfDay::Noon, ETourResolvedWeatherState::Clear, true);
+		FTourLookDev::ApplyAtmosphereRecipeLive(nullptr, ETourCircuitId::SpaFrancorchamps, ClearR, true, false, false,
+			ETourResolvedWeatherState::Clear, Comps, TourSettings::EQualityPreset::Epic);
+		TestFalse(TEXT("M4: Clear weather strictly turns Fog bEnableVolumetricFog OFF"), Fog->bEnableVolumetricFog != 0);
 
 		FPostProcessSettings BaseShowroom, RainShowroom, RainTrack;
 		FTourLookDev::ConfigureShowroomPostProcess(BaseShowroom);
@@ -226,6 +254,49 @@ bool FTourWeatherAtmosphereAndTimelineTest::RunTest(const FString&)
 		TestEqual(TEXT("LightRain clean-air Close Chase disables RainLens"), BlendW, 0.0f);
 	}
 
+	// 6. Item 458 M8: Dynamic wind gusts & subtle distant in-cloud sheet lightning + thunder cadence (25-45 s).
+	{
+		float GustDry = -1.f, GustStormA = -1.f, GustStormB = -1.f;
+		const FVector3f WindDry = EvaluateWindGust(12.0f, 0.0f, 42u, GustDry);
+		const FVector3f WindStormA = EvaluateWindGust(12.0f, 1.0f, 42u, GustStormA);
+		const FVector3f WindStormB = EvaluateWindGust(21.0f, 1.0f, 42u, GustStormB);
+		TestTrue(TEXT("M8: Dry wind gust alpha == 0"), FMath::IsNearlyZero(GustDry, 1e-4f));
+		TestTrue(TEXT("M8: HeavyRain wind speed exceeds dry wind & varies across gust cycle"),
+			WindStormA.Size2D() > WindDry.Size2D() &&
+			!FMath::IsNearlyEqual(WindStormA.X, WindStormB.X, 0.05f));
+
+		// Lightning strictly OFF in Clear, LightRain, Showroom, or when toggled OFF.
+		const FStormLightningEval OffDry = EvaluateStormLightning(40.0f, 0.0f, true, false, 42u);
+		const FStormLightningEval OffLight = EvaluateStormLightning(40.0f, 0.45f, true, false, 42u);
+		const FStormLightningEval OffShowroom = EvaluateStormLightning(40.0f, 1.0f, true, true, 42u);
+		const FStormLightningEval OffToggle = EvaluateStormLightning(40.0f, 1.0f, false, false, 42u);
+		TestTrue(TEXT("M8: Lightning strictly 0 in Clear/LightRain/Showroom/Disabled"),
+			OffDry.FlashAlpha == 0.0f && OffDry.ThunderEventId == 0u &&
+			OffLight.FlashAlpha == 0.0f && OffLight.ThunderEventId == 0u &&
+			OffShowroom.FlashAlpha == 0.0f && OffShowroom.ThunderEventId == 0u &&
+			OffToggle.FlashAlpha == 0.0f && OffToggle.ThunderEventId == 0u);
+
+		// In HeavyRain across 120 s, at least 2 flashes occur with cadence strictly in [25, 45] s and delayed thunder.
+		bool bSawFlash = false;
+		uint32 MaxThunderId = 0u;
+		bool bIntervalsValid = true;
+		for (int32 Step = 0; Step < 2400; ++Step)
+		{
+			const float T = float(Step) * 0.05f;
+			const FStormLightningEval Ev = EvaluateStormLightning(T, 1.0f, true, false, 42u);
+			if (Ev.FlashAlpha > 0.4f) bSawFlash = true;
+			if (Ev.ThunderEventId > MaxThunderId) MaxThunderId = Ev.ThunderEventId;
+			if (Ev.NextIntervalS < Constants::LightningMinIntervalS - 1e-3f
+				|| Ev.NextIntervalS > Constants::LightningMaxIntervalS + 1e-3f)
+			{
+				bIntervalsValid = false;
+			}
+		}
+		TestTrue(TEXT("M8: HeavyRain triggers distant in-cloud lightning flashes over 120 s"), bSawFlash);
+		TestTrue(TEXT("M8: HeavyRain fires >= 2 delayed distant thunder events over 120 s"), MaxThunderId >= 2u);
+		TestTrue(TEXT("M8: Lightning intervals strictly within [25, 45] s"), bIntervalsValid);
+	}
+
 	return !HasAnyErrors();
 }
 
@@ -259,9 +330,24 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestFalse(TEXT("RainVolume bAffectDistanceFieldLighting disabled"), Mesh->bAffectDistanceFieldLighting != 0);
 			TestEqual(TEXT("RainVolume TranslucencySortPriority == 3 (> Backfire 2 > WetSpray 1)"), Mesh->TranslucencySortPriority, 3);
 		}
+
+		// Item 458 M6: SquallMesh & SplashMistMesh are zero-RT UTourVfxQuadMeshComponents (0.000 ms HWRT BLAS).
+		TestEqual(TEXT("M6: RainVolume builds 10 distant squall sheet panels"), RainActor->GetSquallPanelCount(), SquallSheetPanelCount);
+		TestEqual(TEXT("M6: RainVolume builds 200 near-field ground+roof splash mist quads"), RainActor->GetSplashMistQuadCount(), TotalSplashMistQuads);
+		if (const UTourVfxQuadMeshComponent* SqComp = RainActor->GetSquallMeshComponent())
+		{
+			TestFalse(TEXT("M6: SquallMesh IsRayTracingRelevant() == false"), SqComp->IsRayTracingRelevant());
+			TestFalse(TEXT("M6: SquallMesh bVisibleInRayTracing == false"), SqComp->bVisibleInRayTracing != 0);
+		}
+		if (const UTourVfxQuadMeshComponent* SpComp = RainActor->GetSplashMistMeshComponent())
+		{
+			TestFalse(TEXT("M6: SplashMistMesh IsRayTracingRelevant() == false"), SpComp->IsRayTracingRelevant());
+			TestFalse(TEXT("M6: SplashMistMesh bVisibleInRayTracing == false"), SpComp->bVisibleInRayTracing != 0);
+		}
 	}
 
-	// 2. ATourCarBody rain-light stagger, >35 m headlight fix, focus-only 2 SpotLights, and Showroom suppression.
+	// 2. ATourCarBody rain-light stagger, >35 m headlight fix, focus-only 2 SpotLights, M4 volumetric scattering
+	//    & unshadowed rear crimson bounce light, and Showroom suppression.
 	{
 		TestFalse(TEXT("ShouldUseDistantOpaqueGlass keeps CloseGlass (headlights) in DistantMid when boosted"),
 			ATourCarBody::ShouldUseDistantOpaqueGlass(ATourCarBody::ERivalDetailTier::DistantMid, true));
@@ -274,10 +360,14 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 		ATourCarBody* RivalCar = NewObject<ATourCarBody>(GetTransientPackage());
 		if (TestNotNull(TEXT("FocusCar constructed"), FocusCar) && TestNotNull(TEXT("RivalCar constructed"), RivalCar))
 		{
-			// Focus car in HeavyRain -> 2 non-shadow IES SpotLights at real headlamp height, AffectReflection=true
-			FocusCar->SetWeatherLightingState(0, true, 1.0f, 2.6f, false);
+			// Focus car in HeavyRain -> 2 non-shadow IES SpotLights + M4 volumetric scattering + rear crimson bounce
+			FocusCar->SetWeatherLightingState(0, true, 1.0f, 2.6f, false, -1.0f, 45.0f, true, 1.25f, true);
 			TestEqual(TEXT("Focus car enables 2 non-shadow headlight SpotLights in HeavyRain"),
 				FocusCar->GetActiveHeadlightSpotCount(), 2);
+			TestTrue(TEXT("M4: Focus headlights drive VolumetricScatteringIntensity > 5.0 when rain VolumetricFog active"),
+				FocusCar->GetHeadlightVolumetricScatteringIntensity() > 5.0f);
+			TestTrue(TEXT("M4: Focus car enables unshadowed rear crimson wet-road reflection bounce in rain"),
+				FocusCar->IsRearCrimsonBounceActive());
 			TestTrue(TEXT("Item 446 Q1: Focus headlight mounted at real headlamp height (Z < 25 cm, not legacy +52 cm)"),
 				FocusCar->GetHeadlightSpotRelativeLocation(0).Z < 25.0 && FocusCar->GetHeadlightSpotRelativeLocation(0).Z > 5.0);
 			TestTrue(TEXT("Item 446 Q1: Focus headlight enables SetAffectReflection(true) for wet specular columns"),
@@ -286,20 +376,24 @@ bool FTourWeatherActorsLightingAndBackfireTest::RunTest(const FString&)
 			TestTrue(TEXT("CarIndex 0 phase offset == 0.0"),
 				FMath::IsNearlyEqual(FocusCar->GetAppliedRainLightPhaseOffset(), 0.0f, 1e-4f));
 
-			// Rival car index 3 in HeavyRain -> 0 SpotLights, unlit halos visible, staggered phase 3 * 0.19 s
-			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false);
+			// Rival car index 3 in HeavyRain -> 0 headlight SpotLights, unlit halos + rear crimson bounce visible
+			RivalCar->SetWeatherLightingState(3, false, 1.0f, 2.6f, false, -1.0f, 48.0f, true, 1.10f, true);
 			TestEqual(TEXT("Rival car NEVER enables dynamic SpotLights (0)"),
 				RivalCar->GetActiveHeadlightSpotCount(), 0);
 			TestTrue(TEXT("Rival car enables cheap unlit headlight halos in rain"),
 				RivalCar->AreHeadlightHalosVisible());
+			TestTrue(TEXT("M4: Close rival enables unshadowed rear crimson wet-road reflection bounce in rain"),
+				RivalCar->IsRearCrimsonBounceActive());
 			TestTrue(TEXT("CarIndex 3 staggered RainLightPhaseOffset == 0.57 s"),
 				FMath::IsNearlyEqual(RivalCar->GetAppliedRainLightPhaseOffset(), 3.0f * 0.19f, 1e-4f));
 
-			// Showroom suppression turns off both SpotLights and rival halos
-			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.0f, true);
-			RivalCar->SetWeatherLightingState(3, false, 0.0f, 1.0f, true);
+			// Showroom suppression turns off SpotLights, rival halos, AND rear crimson bounce lights
+			FocusCar->SetWeatherLightingState(0, true, 0.0f, 1.0f, true, -1.0f, 0.0f, true, 1.0f, true);
+			RivalCar->SetWeatherLightingState(3, false, 0.0f, 1.0f, true, -1.0f, 0.0f, true, 1.0f, true);
 			TestEqual(TEXT("Showroom suppresses focus SpotLights"), FocusCar->GetActiveHeadlightSpotCount(), 0);
 			TestFalse(TEXT("Showroom suppresses rival headlight halos"), RivalCar->AreHeadlightHalosVisible());
+			TestFalse(TEXT("M4: Showroom suppresses focus rear crimson bounce"), FocusCar->IsRearCrimsonBounceActive());
+			TestFalse(TEXT("M4: Showroom suppresses rival rear crimson bounce"), RivalCar->IsRearCrimsonBounceActive());
 		}
 	}
 
@@ -463,6 +557,53 @@ bool FTourWeatherMaterialsAndAssetsTest::RunTest(const FString&)
 			TestTrue(FString::Printf(TEXT("%s exposes TrackWetnessField UV2 texture parameter"), Path),
 				bHasParam && WetTex != nullptr);
 		}
+	}
+
+	// 6. Item 458 M2: All 6 cars' Body & Glass materials expose CarSpeedMps & wire MPC_TourWeather dynamic wetness.
+	const TCHAR* M2VehicleMaterials[] = {
+		TEXT("/Game/Vehicle/GT3/M_GT3Body.M_GT3Body"),
+		TEXT("/Game/Vehicle/GT3/M_GT3Glass.M_GT3Glass"),
+		TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Body.M_Porsche992GT3R_Body"),
+		TEXT("/Game/Vehicle/Porsche992GT3R/M_Porsche992GT3R_Glass.M_Porsche992GT3R_Glass"),
+		TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_Body.M_MercedesAmgGT3Evo_Body"),
+		TEXT("/Game/Vehicle/MercedesAmgGT3Evo/M_MercedesAmgGT3Evo_Glass.M_MercedesAmgGT3Evo_Glass"),
+		TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Body.M_BmwM4GT3_Body"),
+		TEXT("/Game/Vehicle/BmwM4GT3/M_BmwM4GT3_Glass.M_BmwM4GT3_Glass"),
+		TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_Body.M_McLaren720SGT3_Body"),
+		TEXT("/Game/Vehicle/McLaren720SGT3/M_McLaren720SGT3_Glass.M_McLaren720SGT3_Glass"),
+		TEXT("/Game/Vehicle/M_Coachwork.M_Coachwork"),
+		TEXT("/Game/Surface/M_Glazing.M_Glazing"),
+	};
+	for (const TCHAR* Path : M2VehicleMaterials)
+	{
+		UMaterial* Mat = LoadObject<UMaterial>(nullptr, Path);
+		if (TestNotNull(FString::Printf(TEXT("M2 vehicle material loads: %s"), Path), Mat))
+		{
+			float DummySpeed = 0.f;
+			TestTrue(FString::Printf(TEXT("M2: %s exposes CarSpeedMps parameter"), Path),
+				Mat->GetScalarParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("CarSpeedMps")), DummySpeed));
+		}
+	}
+
+	// 7. Item 458 M6: M_TourRainSquallSheets & M_TourRainSplashMist enforce MSM_Unlit & output_translucent_velocity=false,
+	//    and M_TourRainStreaks exposes world-space FocusHeadlightPos/FocusHeadlightDir (no static ScreenUV hotspot!).
+	for (const TCHAR* Path : { RainSquallMatPath, RainSplashMatPath })
+	{
+		UMaterial* Mat = LoadObject<UMaterial>(nullptr, Path);
+		if (TestNotNull(FString::Printf(TEXT("M6 material loads: %s"), Path), Mat))
+		{
+			TestEqual(FString::Printf(TEXT("M6: %s uses BLEND_Translucent"), Path), int32(Mat->GetBlendMode()), int32(BLEND_Translucent));
+			TestTrue(FString::Printf(TEXT("M6: %s uses MSM_Unlit"), Path), Mat->GetShadingModels().HasShadingModel(MSM_Unlit));
+			TestFalse(FString::Printf(TEXT("M6: %s disables OutputTranslucentVelocity"), Path), Mat->bOutputTranslucentVelocity != 0);
+		}
+	}
+	if (UMaterial* StreaksMat = LoadObject<UMaterial>(nullptr, RainStreaksMatPath))
+	{
+		FLinearColor DummyVec;
+		TestTrue(TEXT("M6: M_TourRainStreaks exposes world-space FocusHeadlightPos parameter"),
+			StreaksMat->GetVectorParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("FocusHeadlightPos")), DummyVec));
+		TestTrue(TEXT("M6: M_TourRainStreaks exposes world-space FocusHeadlightDir parameter"),
+			StreaksMat->GetVectorParameterDefaultValue(FHashedMaterialParameterInfo(TEXT("FocusHeadlightDir")), DummyVec));
 	}
 
 	return !HasAnyErrors();

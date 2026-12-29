@@ -111,11 +111,50 @@ public:
 	static constexpr int32 DlssRRPresetE = 5;
 	static constexpr int32 DlssRRPresetF = 6;
 
-	// Dynamic rain & Showroom safety ceilings (Wave 2A):
+	// Dynamic rain & Showroom safety ceilings (Wave 2A + Item 458 M4 Rain-Only Cropped VolumetricFog):
 	static constexpr float MaxShowroomRainExposureBiasDelta = 0.14f;
 	static constexpr float MaxRainFogDensity = 0.0085f;
 	static constexpr float MaxRainFogMaxOpacity = 0.55f;
 	static constexpr float MinRainFogStartDistanceCm = 4500.0f;
+	static constexpr float RainVolumetricFogViewDistanceCm = 5500.0f;      // 55 m cropped Epic rain frustum
+	static constexpr float RainVolumetricFogUltraViewDistanceCm = 6500.0f; // 65 m cropped Ultra rain frustum
+	static constexpr int32 RainVolumetricFogEpicGridPixelSize = 16;        // Epic GridPixelSize=16 (low 4K cost)
+	static constexpr int32 RainVolumetricFogUltraGridPixelSize = 12;       // Ultra GridPixelSize=12
+	static constexpr int32 RainVolumetricFogGridSizeZ = 64;
+
+	/**
+	 * Item 458 M4: Pure rain-only VolumetricFog gate.
+	 * Returns true strictly during LightRain/HeavyRain outdoors at High/Epic/Ultra/EngineDefault;
+	 * strictly false (0.00 ms) in Clear/Cloudy/Overcast, Showroom, Low, and Medium!
+	 */
+	static bool ShouldEnableRainVolumetricFog(
+		TourAtmosphere::ETourResolvedWeatherState WeatherState,
+		bool bInShowroom,
+		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic);
+
+	/**
+	 * Item 458 M4: Applies cropped rain-only VolumetricFog (Epic GridPixelSize=16, ViewDistance=55 m)
+	 * so GT3 headlights cut crisp 3D atmospheric cones through rain & spray while Clear/Overcast/Low/Med
+	 * keep VolumetricFog strictly OFF (+0.00 ms).
+	 */
+	static void ApplyRainVolumetricFog(
+		UWorld* World,
+		UExponentialHeightFogComponent* Fog,
+		UDirectionalLightComponent* Sun,
+		TourAtmosphere::ETourResolvedWeatherState WeatherState,
+		bool bInShowroom,
+		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic);
+
+	/**
+	 * Item 458 M8: Subtle, non-blinding distant in-cloud sheet lightning flash modulation on
+	 * VolumetricCloud albedo & SkyLight intensity (zero RecaptureSky, strictly 0 in Showroom/Clear).
+	 */
+	static void ApplyStormLightningFlash(
+		UWorld* World,
+		const TourLookDev::FTourAtmosphereRecipe& BaseRecipe,
+		float FlashAlpha,
+		bool bCloudsVisible,
+		bool bInShowroom);
 
 	static int32 ResolveDlssPresetForMode(TourSettings::EUpscaler Mode);
 	static int32 ResolveDlssRRPreset(bool bRayReconstruction);
@@ -172,7 +211,8 @@ public:
 
 	/**
 	 * Applies an interpolated live atmosphere recipe to world components without ever
-	 * enabling SkyLight RealTimeCapture or ExponentialHeightFog VolumetricFog.
+	 * enabling SkyLight RealTimeCapture. Enables cropped VolumetricFog strictly during
+	 * outdoor LightRain/HeavyRain at High/Epic/Ultra (0.00 ms in Clear/Overcast/Showroom/Low/Med).
 	 * Pass bRecaptureSky=true only when throttled (|dCloud| >= 0.12 && dt >= 5.0 s).
 	 */
 	static void ApplyAtmosphereRecipeLive(
@@ -183,7 +223,8 @@ public:
 		bool bRecaptureSky,
 		bool bInShowroom = false,
 		TourAtmosphere::ETourResolvedWeatherState WeatherStateHint = TourAtmosphere::ETourResolvedWeatherState::Clear,
-		const TourLookDev::FAtmosphereComponents& Components = {});
+		const TourLookDev::FAtmosphereComponents& Components = {},
+		TourSettings::EQualityPreset Quality = TourSettings::EQualityPreset::Epic);
 
 	/**
 	 * Configures post-processing for a live interpolated atmosphere recipe & context

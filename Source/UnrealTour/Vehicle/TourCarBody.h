@@ -11,6 +11,7 @@ class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
+class UPointLightComponent;
 class USpotLightComponent;
 class UTexture;
 class UTourExhaustBackfireComponent;
@@ -112,22 +113,30 @@ public:
 	// into a dedicated BRAKELIGHT slot, whereas SU7 Ultra's Glass slot sits directly over Red/TailBrake).
 	static bool ShouldSwapGlassForDistantTier(const TourVehicleRegistry::FVehicleEntry& Spec);
 
-	// Wave 2A / Item 446 weather lighting synchronization:
+	// Wave 2A / Item 446 / Item 458 weather lighting & M2 wetness synchronization:
 	//  - Sets staggered FIA 4 Hz rain-light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID
+	//  - Pushes live per-car CarSpeedMps onto Paint & Glass MIDs for M2 side rivulet airflow slant
 	//  - Preserves >35 m headlights in rain / M_Gt3Mirror
-	//  - Enables 2 non-shadow IES-profiled endurance SpotLights ONLY on the focus car (with wet-road reflections
-	//    and close-following lead-car glare attenuation; 0 SpotLights on rivals, 0 in Showroom)
-	//  - Enables directional lens glare cards + subtle wet ground pools on rivals in rain (0 dynamic lights)
+	//  - Enables 2 non-shadow IES-profiled endurance SpotLights ONLY on the focus car (with wet-road reflections,
+	//    rain-only 3D VolumetricScatteringIntensity, and close-following lead-car glare attenuation)
+	//  - Enables lightweight unshadowed rear crimson wet-road reflection bounce light on Focus + closest rivals
+	//  - Enables directional lens glare cards + subtle wet ground pools on rivals in rain (0 headlight dynamic lights)
 	void SetWeatherLightingState(
 		int32 InCarIndex,
 		bool bInIsFocusCar,
 		float InRainLightActive,
 		float InHeadlightBoost,
 		bool bInShowroomSuppressed,
-		float InLeadCarDistCm = -1.0f);
+		float InLeadCarDistCm = -1.0f,
+		float InCarSpeedMps = -1.0f,
+		bool bInAllowRearCrimsonBounce = false,
+		float InRearRedBounceDrive = 0.0f,
+		bool bInEnableVolumetricHeadlights = false);
 
 	int32 GetActiveHeadlightSpotCount() const;
 	bool AreHeadlightHalosVisible() const;
+	bool IsRearCrimsonBounceActive() const;
+	float GetHeadlightVolumetricScatteringIntensity() const;
 	float GetAppliedRainLightPhaseOffset() const { return AppliedRainLightPhaseOffset; }
 	FVector GetHeadlightSpotRelativeLocation(int32 SideIndex) const;
 	bool DoesHeadlightSpotAffectReflection() const;
@@ -188,6 +197,7 @@ private:
 	void ApplyDetailTier(ERivalDetailTier NewTier);
 	void RefreshGlassSlotMaterial();
 	void EnsureFocusHeadlightSpots();
+	void EnsureRearCrimsonBounceLight();
 	void EnsureRivalHeadlightHalos();
 	void ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1);
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
@@ -216,12 +226,15 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTourExhaustBackfireComponent> ExhaustBackfire;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotL;
 	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> HeadlightSpotR;
+	UPROPERTY(Transient) TObjectPtr<USpotLightComponent> RearCrimsonBounceLight;
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> HeadlightHaloMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> HeadlightHaloMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Su7GlazingMaterial;
 	TWeakObjectPtr<UMaterialInstanceDynamic> ContactAOMID;
 	FVector PrevContactAOActorLoc = FVector::ZeroVector;
 	bool bHasPrevContactAOLoc = false;
 	float LastContactAOStrength = -1.f;
+	float AppliedCarSpeedMps = -2.f;
 	int32 GlassSlotIndex = INDEX_NONE;
 	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
 	bool bWheelRayTracingEnabled = true;

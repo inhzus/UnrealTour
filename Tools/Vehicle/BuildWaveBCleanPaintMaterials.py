@@ -26,7 +26,11 @@ M_BmwM4GT3_Body, M_McLaren720SGT3_Body) with:
         - Crisp OEM manufacturer crests/badges from CleanBaseTex on EmblemMask (A channel)
 """
 from pathlib import Path
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import VehicleWetnessHelper as vwet
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_ROOT = ROOT / "Saved" / "WaveB_Outputs"
@@ -268,12 +272,15 @@ return float4(flakeMul, flakeRough, carbonMul, carbonRough);
         4, LP=local_pos, LN=local_normal, N=normal_ws, V=cam_vec, Flake=flake_strength,
     )
 
+    # M2 Dynamic Vehicle Wetness: top micro-droplets + side speed-driven diagonal rivulets (0 cost/change when dry/Showroom)
+    veh_wet = vwet.build_vehicle_wetness_node(mat, local_pos, local_normal, normal_ws, is_glass=False, x=-640, y=1320)
+
     # Dual-Path BaseColor evaluation (ZERO chroma-keying!)
     # Repaint == 0: authentic RaceLivery BaseColorTex (with subtle optional flake)
     # Repaint == 1: PaintMask 4-channel blend:
     #   CleanBase -> Painted Body (Fresnel flop + flake + AccentZone B) -> Carbon Aero (G) -> OEM Emblem (A)
     base_color = custom(
-        mat, -280, -520, "Wave B Dual-Path GT7 BaseColor", """
+        mat, -280, -520, "Wave B Dual-Path GT7 BaseColor + M2 Wetness", """
 float rp = saturate(Repaint);
 float ndv = saturate(dot(normalize(N), normalize(V)));
 float grazing = pow(1.0 - ndv, 2.1);
@@ -307,7 +314,14 @@ cleanRgb = lerp(cleanRgb, paintedRgb, rPaint);
 cleanRgb = lerp(cleanRgb, carbonRgb, gCarbon);
 cleanRgb = lerp(cleanRgb, CleanBase, aEmblem);
 
-return lerp(heroRgb, cleanRgb, rp);
+float3 finalRgb = lerp(heroRgb, cleanRgb, rp);
+// M2 Wet darkening: subtle water-film internal absorption deepens satin/matte & carbon panels in rain (0 change when dry)
+if (Wet.w > 1e-4)
+{
+    float wetDark = lerp(0.90, 0.72, saturate(gCarbon + (1.0 - glossFactor) * 0.45));
+    finalRgb *= lerp(1.0, wetDark, Wet.w * (0.65 + 0.35 * Wet.z));
+}
+return finalRgb;
 """,
         3,
         Repaint=repaint,
@@ -325,15 +339,16 @@ return lerp(heroRgb, cleanRgb, rp);
         N=normal_ws,
         V=cam_vec,
         Micro=micro_detail,
+        Wet=veh_wet,
     )
     output(base_color, "BASE_COLOR")
 
     # Dual-Path PBR scalars packed in one clean custom node:
     # float4(Metallic, Roughness, ClearCoat, ClearCoatRoughness)
     # Includes Kaplanyan-Hill screen-space geometric Specular AA, satin carbon floor on
-    # PaintMask.g (Repaint == 0 & 1), and mirror-chrome roughness clamp / ClearCoat removal.
+    # PaintMask.g (Repaint == 0 & 1), mirror-chrome clamp, and M2 wet clearcoat gloss response.
     pbr_pack = custom(
-        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack + Specular AA", """
+        mat, -280, -120, "Wave B Dual-Path GT7 PBR Pack + Specular AA + M2 Wetness", """
 float rp = saturate(Repaint);
 float rPaint = saturate(PMask.r);
 float gCarbon = saturate(PMask.g);
@@ -401,6 +416,20 @@ float outRough = lerp(hRough, cRough, rp);
 float outCoat = lerp(hCoat, cCoat, rp);
 float outCoatR = lerp(hCoatR, cCoatR, rp);
 
+// M2 Wet automotive clearcoat film & droplet/rivulet micro-gloss (0 change when dry/Showroom)
+if (Wet.w > 1e-4 && isMirrorChrome < 0.5)
+{
+    float wetFilm = Wet.w;
+    float bead = Wet.z;
+    // Wet surface boosts liquid clearcoat layer & drops coat roughness for rain-soaked automotive gloss;
+    // beaded areas stay crisply wet (0.018) while micro-water film around beads sits at ~0.048.
+    outCoat = lerp(outCoat, max(outCoat, 0.92), wetFilm * 0.85);
+    float targetCoatR = lerp(0.048, 0.016, bead);
+    outCoatR = lerp(outCoatR, min(outCoatR, targetCoatR), wetFilm * 0.90);
+    float targetBaseR = lerp(min(outRough, 0.16), min(outRough, 0.06), bead);
+    outRough = lerp(outRough, targetBaseR, wetFilm * 0.65);
+}
+
 // Apply Kaplanyan-Hill geometric Specular AA variance to final roughness & clearcoat roughness
 outRough = sqrt(saturate(outRough * outRough + aaR2));
 outCoatR = sqrt(saturate(outCoatR * outCoatR + aaR2 * 0.85));
@@ -423,6 +452,7 @@ return float4(outMetal, outRough, outCoat, outCoatR);
         PCoatRough=paint_coat_rough,
         Micro=micro_detail,
         N=normal_ws,
+        Wet=veh_wet,
     )
 
     def mask_ch(src, r=False, g=False, b=False, a=False, x=-80, y=0):
@@ -448,7 +478,8 @@ return float4(outMetal, outRough, outCoat, outCoatR);
     )
     output(spec_node, "SPECULAR")
     output(ao_node, "AMBIENT_OCCLUSION", "R")
-    output(nrm, "NORMAL", "RGB")
+    wet_nrm = vwet.apply_wetness_to_normal(mat, (nrm, "RGB"), veh_wet, x=140, y=220)
+    output(wet_nrm, "NORMAL")
 
     # Preserve exact masked alpha cutout from BaseColorTex.A
     op_mul = expression(mat, "Multiply", -280, 320)

@@ -332,6 +332,10 @@ struct FFrame
     float RainWindSpeedMps = 0.f;               // [0..30] m/s ambient rain wind speed
     uint8 bTvBroadcast = 0u;                    // 0/1 explicit TV Director broadcast mode flag
     uint8 bPerWheelWetnessAuthoritative = 0u;   // 0/1 when 1, per-wheel WheelWetness[I] is authoritative (no GlobalWet Max)
+    // Item 458 M8: Subtle distant thunder roll event synced to in-cloud sheet lightning (0 = silent, 0 dry cost).
+    uint32 ThunderEventId = 0u;                 // Monotonic distant thunder event ID (0 = none)
+    float ThunderIntensity = 0.f;               // [0..1] subtle distant thunder roll strength
+    float ThunderPan = 0.f;                     // [-1..+1] distant storm azimuth stereo pan
     // Wave 0 960 Hz GT3 powertrain telemetry & exhaust backfire event contract (downward-compatible POD;
     // negative sentinels preserve legacy fallback; SU7 Ultra EV keeps defaults untouched).
     float EngineTorqueNorm = -1.f;              // < 0 legacy fallback; >= 0 normalized net combustion torque (CombTorqueNm / PeakTorqueNm)

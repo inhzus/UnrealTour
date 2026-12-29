@@ -80,8 +80,26 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     FRainAmbienceDsp& D = RainDsp;
     const float TargetRain = Unit(SafeFiniteRain(State.RainIntensity, 0.f));
 
+    // Ingest distant thunder trigger (monotonic EventId; strictly gated to wet/raining frames).
+    if (State.ThunderEventId != 0u && State.ThunderEventId != D.Thunder.LastEventId)
+    {
+        D.Thunder.LastEventId = State.ThunderEventId;
+        const float SafeIntensity = Unit(SafeFiniteRain(State.ThunderIntensity, 0.f));
+        if (SafeIntensity > 0.02f && TargetRain > 0.10f)
+        {
+            const float SafePan = FMath::Clamp(SafeFiniteRain(State.ThunderPan, 0.f), -1.f, 1.f);
+            const float PanAngle = (SafePan * 0.5f + 0.5f) * (0.5f * UE_PI);
+            D.Thunder.bActive = true;
+            D.Thunder.ElapsedS = 0.f;
+            D.Thunder.DurationS = 3.2f + 1.6f * D.Rng.NextUnit();
+            D.Thunder.Intensity = SafeIntensity;
+            D.Thunder.GainL = FMath::Cos(PanAngle);
+            D.Thunder.GainR = FMath::Sin(PanAngle);
+        }
+    }
+
     // Exact dry bypass: 0.0f output, 0 RNG calls, 0.000 ms CPU overhead when dry.
-    if (TargetRain <= 1e-4f && D.RainSmooth <= 1e-4f && !D.HasActiveDrops())
+    if (TargetRain <= 1e-4f && D.RainSmooth <= 1e-4f && !D.HasActiveDrops() && !D.HasActiveThunder())
     {
         D.RainSmooth = 0.f;
         return;
@@ -93,7 +111,7 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
     if (TargetRain <= 1e-4f && D.RainSmooth <= 1e-4f)
     {
         D.RainSmooth = 0.f;
-        if (!D.HasActiveDrops())
+        if (!D.HasActiveDrops() && !D.HasActiveThunder())
         {
             return;
         }
@@ -308,6 +326,61 @@ void FVoice::RenderRainAmbienceSubBlock(int32 Count, float TvCutStartGain, float
 
         AmbBus.BufL[I] += OutL * TvG;
         AmbBus.BufR[I] += OutR * TvG;
+    }
+
+    // Item 458 M8: Zero-allocation subtle procedural distant thunder roll (35-110 Hz deep atmospheric
+    // sub-rumble + 120-340 Hz multi-echo cloud roll, softly attenuated under bridges/cabin, never harsh).
+    if (D.Thunder.bActive)
+    {
+        auto& Th = D.Thunder;
+        const float SubLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 82.f * Dt);
+        const float MidLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 260.f * Dt);
+        const float ModCoef = 1.f - FMath::Exp(-2.f * UE_PI * 2.8f * Dt);
+        // Tasteful, distant acoustic presence: attenuated gently in cabin & under bridges, zero fatigue at high speed
+        const float ShelterAtten = FMath::Lerp(1.0f, 0.58f, D.ListenerOcclSmooth) * FMath::Lerp(1.0f, 0.78f, CabinWeight);
+        const float MasterThunderGain = Th.Intensity * 0.24f * ShelterAtten * SpeedDuck;
+
+        float ThTvG = bApplyTvCut ? TvCutStartGain : 1.f;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            if (bApplyTvCut)
+            {
+                ThTvG += TvStep;
+            }
+            Th.ElapsedS += Dt;
+            const float U = Th.ElapsedS / FMath::Max(Th.DurationS, 0.5f);
+            if (U >= 1.f)
+            {
+                Th.bActive = false;
+                break;
+            }
+
+            // Soft distant swell (0..0.18 s rise) -> rolling multi-echo valley -> long atmospheric tail
+            const float Attack = FMath::SmoothStep(0.0f, 0.09f, U);
+            const float Decay = FMath::Pow(1.0f - U, 1.75f);
+            // Filtered random rolling modulation (zero periodic sine LFOs)
+            Th.RumbleMod1 += ModCoef * (D.Rng.NextUnit() - Th.RumbleMod1);
+            Th.RumbleMod2 += ModCoef * (Th.RumbleMod1 - Th.RumbleMod2);
+            const float RollWave = 0.45f + 1.15f * FMath::Clamp(Th.RumbleMod2, 0.f, 1.f);
+            const float Env = Attack * Decay * RollWave * MasterThunderGain;
+
+            const float NL = D.Rng.NextSigned();
+            const float NR = D.Rng.NextSigned();
+            Th.SubLp1L += SubLpCoef * (NL - Th.SubLp1L);
+            Th.SubLp2L += SubLpCoef * (Th.SubLp1L - Th.SubLp2L);
+            Th.SubLp1R += SubLpCoef * (NR - Th.SubLp1R);
+            Th.SubLp2R += SubLpCoef * (Th.SubLp1R - Th.SubLp2R);
+
+            Th.MidLpL += MidLpCoef * (NL - Th.MidLpL);
+            Th.MidLpR += MidLpCoef * (NR - Th.MidLpR);
+
+            // Distant air absorption kills >350 Hz; keep rich sub-bass rumble + warm low-mid distant roll
+            const float SigL = (Th.SubLp2L * 3.8f + (Th.MidLpL - Th.SubLp2L) * 0.75f) * Env;
+            const float SigR = (Th.SubLp2R * 3.8f + (Th.MidLpR - Th.SubLp2R) * 0.75f) * Env;
+
+            AmbBus.BufL[I] += SigL * (0.45f + 0.55f * Th.GainL) * ThTvG;
+            AmbBus.BufR[I] += SigR * (0.45f + 0.55f * Th.GainR) * ThTvG;
+        }
     }
 }
 }

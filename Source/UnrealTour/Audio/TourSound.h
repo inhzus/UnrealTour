@@ -30,6 +30,8 @@ public:
     float GetTvCutGain() const { return TvCutGain; }
     float GetRainListenerOcclusion() const { return RainDsp.ListenerOcclSmooth; }
     float GetRainEgoOcclusion() const { return RainDsp.EgoOcclSmooth; }
+    bool IsDistantThunderActive() const { return RainDsp.Thunder.bActive; }
+    uint32 GetLastConsumedThunderEventId() const { return RainDsp.Thunder.LastEventId; }
     float GetRivalDoppler(int32 CarIndex) const;
     uint64 GetEgoDownshiftBlipTriggerCount() const { return EgoDownshiftBlipTriggers; }
     uint64 GetRivalDownshiftBlipTriggerCount() const { return RivalDownshiftBlipTriggers; }
@@ -485,6 +487,23 @@ private:
         int32 NextDropSlotL = 0;
         int32 NextDropSlotR = 0;
 
+        // Item 458 M8: Zero-allocation procedural distant rolling thunder state (isolated to RainDsp.Rng).
+        struct FThunderRollState
+        {
+            uint32 LastEventId = 0u;
+            bool bActive = false;
+            float ElapsedS = 0.f;
+            float DurationS = 4.2f;
+            float Intensity = 0.f;
+            float GainL = 0.707f;
+            float GainR = 0.707f;
+            float SubLp1L = 0.f, SubLp2L = 0.f;
+            float SubLp1R = 0.f, SubLp2R = 0.f;
+            float MidLpL = 0.f, MidLpR = 0.f;
+            float RumbleMod1 = 0.f, RumbleMod2 = 0.f;
+        };
+        FThunderRollState Thunder;
+
         bool HasActiveDrops() const
         {
             for (int32 K = 0; K < DropsPerSide; ++K)
@@ -493,6 +512,8 @@ private:
             }
             return false;
         }
+
+        bool HasActiveThunder() const { return Thunder.bActive; }
 
         void Reset(float InitListenerOccl = 0.f, float InitEgoOccl = 0.f)
         {

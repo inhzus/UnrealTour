@@ -16,6 +16,7 @@ class UCameraComponent;
 class UMaterialInstanceDynamic;
 class UMaterialParameterCollection;
 class UProceduralMeshComponent;
+class UTourVfxQuadMeshComponent;
 
 namespace TourWeather
 {
@@ -64,7 +65,53 @@ namespace TourWeather
 		inline constexpr const TCHAR* RainStreaksMatPath   = TEXT("/Game/Surface/M_TourRainStreaks.M_TourRainStreaks");
 		inline constexpr const TCHAR* RainVolumeFallback   = TEXT("/Game/Rendering/M_TourRainVolume.M_TourRainVolume");
 		inline constexpr const TCHAR* RainLensMatPath      = TEXT("/Game/Rendering/M_PP_RainLens.M_PP_RainLens");
+		inline constexpr const TCHAR* RainSquallMatPath    = TEXT("/Game/Rendering/M_TourRainSquallSheets.M_TourRainSquallSheets");
+		inline constexpr const TCHAR* RainSplashMatPath    = TEXT("/Game/Rendering/M_TourRainSplashMist.M_TourRainSplashMist");
+
+		// Item 458 M6: Distant squall sheets (25-110 m, 1 DC) & near-field ground/car-roof splash mist (1 DC) bounds:
+		inline constexpr int32 SquallSheetPanelCount       = 10;
+		inline constexpr int32 SplashGroundCount           = 160;
+		inline constexpr int32 SplashCarRoofCount          = 40;
+		inline constexpr int32 TotalSplashMistQuads        = SplashGroundCount + SplashCarRoofCount; // 200 quads = 1 DC
+
+		// Item 458 M4: Max concurrent unshadowed rear crimson wet-road reflection bounce lights (Focus + 3 closest rivals <= 40 m):
+		inline constexpr int32 MaxRearCrimsonBounceRivals  = 3;
+		inline constexpr double RearCrimsonBounceMaxDistCm = 4000.0; // 40 m
+
+		// Item 458 M8: Subtle distant in-cloud sheet lightning cadence (25-45 s in HeavyRain) & delayed thunder:
+		inline constexpr float LightningMinRainThreshold   = 0.72f;
+		inline constexpr float LightningMinIntervalS       = 25.0f;
+		inline constexpr float LightningMaxIntervalS       = 45.0f;
+		inline constexpr float ThunderMinDelayS            = 2.2f;
+		inline constexpr float ThunderMaxDelayS            = 4.8f;
 	}
+
+	struct FStormLightningEval
+	{
+		float FlashAlpha         = 0.0f; // [0..1] subtle non-blinding in-cloud double-flash envelope
+		uint32 ThunderEventId    = 0u;   // Monotonic distant thunder event ID once acoustic delay elapses
+		float ThunderIntensity   = 0.0f; // [0..1]
+		float ThunderPan         = 0.0f; // [-1..+1]
+		float NextIntervalS      = 35.0f;
+	};
+
+	// Pure CVar query for distant storm lightning & thunder (default ON = true).
+	UNREALTOUR_API bool IsStormLightningCVarEnabled();
+
+	// Pure deterministic dynamic storm wind-gust vector evaluator (drives rain slant, squalls, ripples & spray).
+	UNREALTOUR_API FVector3f EvaluateWindGust(
+		float WeatherTimeS,
+		float RainIntensity,
+		uint32 WeatherSeed,
+		float& OutGustAlpha);
+
+	// Pure deterministic distant in-cloud sheet lightning & delayed distant thunder evaluator (25-45 s cadence in HeavyRain).
+	UNREALTOUR_API FStormLightningEval EvaluateStormLightning(
+		float WeatherTimeS,
+		float RainIntensity,
+		bool bEnabled,
+		bool bInShowroom,
+		uint32 WeatherSeed = TourAtmosphere::DefaultWeatherSeed);
 
 	// Read-only runtime visual weather state driven by UTourWeatherSubsystem and consumed by
 	// MPC_TourWeather, ATourTireEffectsManager, ATourCarBody, and unit tests.
@@ -97,10 +144,18 @@ namespace TourWeather
 		float AmbientTempC        = 25.0f;
 		float TrackTempC          = 35.0f;
 
+		// Item 458 M8: Dynamic wind gust & subtle distant in-cloud lightning + thunder state:
+		float WindGustAlpha       = 0.0f;  // [0..1]
+		float LightningFlashAlpha = 0.0f;  // [0..1] subtle cloud-diffused flash
+		uint32 ThunderEventId     = 0u;    // Monotonic distant thunder audio event ID
+		float ThunderIntensity    = 0.0f;  // [0..1]
+		float ThunderPan          = 0.0f;  // [-1..+1]
+
 		bool bDynamicActive       = false;
 		bool bShowroomIsolated    = false;
 		bool bCircuitShowcase     = false;
 		bool bTopDownShowcase     = false;
+		bool bRainVolumetricFogActive = false;
 	};
 
 	struct FDynamicPhaseEval
@@ -180,20 +235,73 @@ public:
 
 	void InitializeRainMesh();
 	void SetRainVisible(bool bVisible);
+	void SetSquallAndSplashEnabled(bool bEnableSquall, bool bEnableSplash);
+	void UpdateFrameEffects(
+		const FVector& CamPosCm,
+		const FRotator& CamRot,
+		float GroundZCm,
+		const FVector& FocusCarPosCm,
+		const FRotator& FocusCarRot,
+		bool bHasFocusCar,
+		float HeadlightBeamEnable,
+		float RainIntensity,
+		float WeatherTimeS,
+		bool bWantRain,
+		bool bWantSquall,
+		bool bWantSplash);
 
 	UProceduralMeshComponent* GetRainMeshComponent() const { return RainMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetSquallMeshComponent() const { return SquallMesh.Get(); }
+	UTourVfxQuadMeshComponent* GetSplashMistMeshComponent() const { return SplashMistMesh.Get(); }
 	UMaterialInstanceDynamic* GetRainMID() const { return RainMID.Get(); }
+	UMaterialInstanceDynamic* GetSquallMID() const { return SquallMID.Get(); }
+	UMaterialInstanceDynamic* GetSplashMistMID() const { return SplashMistMID.Get(); }
 	int32 GetStreakQuadCount() const { return StreakQuadCount; }
+	int32 GetSquallPanelCount() const { return SquallPanelCount; }
+	int32 GetSplashMistQuadCount() const { return SplashMistQuadCount; }
 	int32 GetDrawCallCount() const { return (bMeshVisible && bInitialized) ? 1 : 0; }
+	int32 GetSquallDrawCallCount() const { return (bSquallVisible && bInitialized) ? 1 : 0; }
+	int32 GetSplashDrawCallCount() const { return (bSplashVisible && bInitialized) ? 1 : 0; }
 	bool IsRainVisible() const { return bMeshVisible; }
 
 private:
+	void InitializeSquallMesh();
+	void InitializeSplashMistMesh();
+
 	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> RainMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SquallMesh;
+	UPROPERTY(Transient) TObjectPtr<UTourVfxQuadMeshComponent> SplashMistMesh;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> RainMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SquallMID;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> SplashMistMID;
+
+	// Pre-allocated zero-heap-alloc buffers for near-field ground & car-roof splash mist (200 quads = 1 DC).
+	struct FSplashSeed
+	{
+		float AngleRad = 0.f;
+		float DistCm = 500.f;
+		float PhaseOffset = 0.f;
+		float RateHz = 3.0f;
+		float SizeCm = 11.f;
+		FVector CarLocalOffsetCm = FVector::ZeroVector;
+		bool bOnCarRoof = false;
+	};
+	TArray<FSplashSeed> SplashSeeds;
+	TArray<FVector> SplashVerts;
+	TArray<int32> SplashIndices;
+	TArray<FVector> SplashNormals;
+	TArray<FVector2D> SplashUV0;
+	TArray<FVector2D> SplashUV1;
+	TArray<FLinearColor> SplashColors;
 
 	int32 StreakQuadCount = 0;
+	int32 SquallPanelCount = 0;
+	int32 SplashMistQuadCount = 0;
 	bool bInitialized = false;
 	bool bMeshVisible = false;
+	bool bSquallVisible = false;
+	bool bSplashVisible = false;
+	bool bSplashSectionCreated = false;
 };
 
 /**
@@ -260,7 +368,7 @@ private:
 		ATourDriver* PrimaryDriver,
 		const TArray<ATourDriver*, TInlineAllocator<TourWeather::Constants::MaxCachedVehicles>>& Drivers,
 		float DeltaTime);
-	void UpdateCarWeatherLighting(const ATourDriver* FocusCar);
+	void UpdateCarWeatherLighting(const ATourDriver* FocusCar, bool bEnableVolumetricHeadlights);
 
 	UPROPERTY(Transient) TObjectPtr<UMaterialParameterCollection> WeatherMpc;
 	UPROPERTY(Transient) TObjectPtr<ATourRainVolumeActor> RainVolume;
@@ -318,6 +426,7 @@ private:
 	bool bVisualProofChecked = false;
 	bool bVisualProofActive = false;
 	bool bVisualProofPair = false;
+	bool bVisualProofForceLightning = false;
 	double VisualProofStationM = -1.0;
 	FString VisualProofOutDir;
 	FString VisualProofScenario;

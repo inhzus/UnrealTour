@@ -311,7 +311,13 @@ return saturate(active * uEdge * vEdge * fovAtten * perStreak * 0.22);
 
 
 def create_tire_wet_spray_material(mpc):
-    """Dedicated 1-DC wet tire spray plume material reading live MPC_TourWeather.SunAndSkyTint."""
+    """M3 ACC-Intense 3-layer wet tire & diffuser twin-vortex spray material.
+
+    UV1.x encodes layer + seed: floor(UV1.x) = 0 (ContactSplash), 1 (RoosterTail), 2 (DiffuserVortex);
+    frac(UV1.x) = per-particle seed. UV1.y = normalized age [0..1].
+    HDR vertex color R > 0.72 injects real-time internal crimson taillight/brake/4Hz-FIA-rain-light
+    volumetric backscatter so following-car wake walls glow vividly crimson in HeavyRain!
+    """
     mat = load_or_create_material("M_TireWetSpray")
     mat.set_editor_property("material_domain", u.MaterialDomain.MD_SURFACE)
     mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
@@ -327,25 +333,39 @@ def create_tire_wet_spray_material(mpc):
     sun_sky = mpc_param(mat, mpc, "SunAndSkyTint", -1120, -520)
     showroom = mpc_param(mat, mpc, "ShowroomMask", -1120, -680)
     cam_vel = mpc_param(mat, mpc, "CamWorldVel", -1120, -840)
-    depth_dist = make_node(mat, "ScalarParameter", -1120, 260, parameter_name="DepthFadeDistance", default_value=42.0)
+    depth_dist = make_node(mat, "ScalarParameter", -1120, 260, parameter_name="DepthFadeDistance", default_value=52.0)
 
     emissive = make_custom(
         mat,
         -520,
         -320,
-        "Live MPC sky-tinted wet tire spray mist + warm crimson taillight/rain-light backscatter",
+        "M3 3-layer Mie sky-lit wet spray + volumetric internal crimson taillight/4Hz FIA rain-light backscatter",
         """
 float2 p = (UV0 - 0.5) * 2.0;
-float wisp = sin(p.x * 4.2 + UV1.x * 8.9) * cos(p.y * 4.0 - UV1.x * 5.7);
-float bright = max(CamVel.a, 0.42);
-float3 skyIrrad = max(SunSky.rgb, float3(0.22, 0.26, 0.32));
-float selfOcc = lerp(0.82, 1.08, saturate(0.5 - p.y * 0.32 + wisp * 0.16));
-// Neutral sky-lit water mist component (clamped <= 0.72 so cool sky drives albedo).
-float3 baseMist = min(Col, float3(0.72, 0.72, 0.72)) * skyIrrad * bright * selfOcc;
-// Self-emissive crimson taillight/FIA rain-light backscatter injected via HDR vertex color R > 0.72.
+float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
+float seed = frac(UV1.x);
+float age = saturate(UV1.y);
+float wisp1 = sin(p.x * 4.4 + seed * 11.3 + age * 2.4) * cos(p.y * 4.1 - seed * 7.9);
+float wisp2 = sin((p.x - p.y) * 8.2 + seed * 19.1) * cos((p.x + p.y) * 7.6 - age * 3.1);
+float wisp = 0.65 * wisp1 + 0.35 * wisp2;
+float bright = max(CamVel.a, 0.45);
+float3 skyIrrad = max(SunSky.rgb, float3(0.24, 0.28, 0.34));
+// Directional top-lit cloud volume shading (lighter sky-lit crest, denser cool storm underside)
+float selfOcc = lerp(0.76, 1.18, saturate(0.52 - p.y * 0.38 + wisp * 0.18));
+// Contact splash (layer 0) sparkles brighter like fine liquid water jets; vortex wake (layer 2) is misty storm-grey
+float layerLuma = (layerIdx < 0.5) ? 1.32 : ((layerIdx < 1.5) ? 1.06 : 0.96);
+float3 baseMist = min(Col, float3(0.72, 0.72, 0.72)) * skyIrrad * bright * selfOcc * layerLuma;
+
+// Real-time internal crimson taillight / brake-light / 4 Hz FIA rain-light volumetric backscatter:
+// Vivid crimson core immediately behind tail lamps & diffuser, decaying organically into stormy
+// silver-grey water mist across the towering upper & trailing ACC vortex wake (never pink cotton-candy).
 float redExcess = max(Col.r - 0.72, 0.0);
-float ageFade = 1.0 - smoothstep(0.18, 0.82, saturate(UV1.y));
-float3 redBackscatter = float3(1.0, 0.025, 0.015) * redExcess * ageFade * (0.95 + 0.20 * wisp) * 1.45;
+float radialCore = exp(-dot(p, p) * lerp(2.6, 1.45, age));
+float ageFade = exp(-age * 3.4) * (1.0 - smoothstep(0.32, 0.72, age));
+float layerRedScale = (layerIdx > 1.5) ? 0.62 : 1.0;
+float redTurbulence = 0.80 + 0.36 * saturate(wisp * 0.5 + 0.5);
+float3 crimsonCol = float3(1.0, 0.012, 0.018); // ACES-safe deep crimson (never orange or salmon-pink!)
+float3 redBackscatter = crimsonCol * redExcess * ageFade * layerRedScale * (0.38 + 0.78 * radialCore) * redTurbulence * 1.25;
 return (baseMist + redBackscatter) * saturate(Showroom);
 """,
         3,
@@ -362,27 +382,58 @@ return (baseMist + redBackscatter) * saturate(Showroom);
         mat,
         -560,
         60,
-        "Domain-warped wet tire spray wisp silhouette (PeakAlpha capped <= 0.26)",
+        "M3 3-layer spray morphology: ContactSplash droplets, RoosterTail plumes, DiffuserVortex wake clouds",
         """
 float2 p = (UV0 - 0.5) * 2.0;
+float layerIdx = floor(max(UV1.x, 0.0) + 1e-4);
+float seed = frac(UV1.x);
 float age = saturate(UV1.y);
-float seed = UV1.x;
-float ang = seed * 6.2831853;
+float ang = seed * 6.2831853 + age * lerp(0.8, 1.9, saturate(layerIdx * 0.5));
 float ca = cos(ang);
 float sa = sin(ang);
 float2 rp = float2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
-float2 warp;
-warp.x = sin(rp.y * 3.4 + seed * 12.1 + age * 2.1) * 0.22;
-warp.y = cos(rp.x * 3.2 - seed * 9.7 + age * 1.8) * 0.22;
-float2 wp = rp + warp * (0.60 + 0.50 * age);
-float r = length(wp);
-float f1 = sin(wp.x * 3.3 + seed * 15.7) * cos(wp.y * 3.5 - seed * 10.3);
-float f2 = sin((wp.x + wp.y) * 6.4 + age * 2.8) * cos((wp.x - wp.y) * 5.9 - seed * 8.1);
-float fbm = 0.60 * f1 + 0.40 * f2;
 float quadSafe = 1.0 - smoothstep(0.74, 0.98, length(p));
-float body = 1.0 - smoothstep(0.08, 0.86, r + fbm * (0.24 + 0.16 * age));
-float softMist = pow(saturate(body), 1.40) * saturate(0.62 + 0.38 * fbm) * quadSafe;
-return min(0.26, saturate(Alpha * softMist * saturate(Showroom)));
+
+if (layerIdx < 0.5)
+{
+    // Layer 0: Contact Splash Jet — organic high-frequency turbulent liquid spray & micro-droplet burst
+    // (domain-warped multi-octave spray wisps + non-periodic radial liquid streaks; ZERO regular dot grid!)
+    float2 sw;
+    sw.x = sin(rp.y * 4.8 + seed * 17.3 + age * 3.1) * 0.28 + cos((rp.x + rp.y) * 8.6 - seed * 11.1) * 0.12;
+    sw.y = cos(rp.x * 4.5 - seed * 13.7 + age * 2.8) * 0.28 + sin((rp.x - rp.y) * 9.2 + seed * 7.4) * 0.12;
+    float2 sp = rp + sw * (0.45 + 0.55 * age);
+    float sr = length(sp);
+    float s1 = sin(sp.x * 5.3 + seed * 19.1) * cos(sp.y * 5.7 - seed * 14.3);
+    float s2 = sin((sp.x * 11.7 - sp.y * 10.3) + seed * 29.7) * cos((sp.x * 9.9 + sp.y * 12.1) - age * 4.2);
+    float s3 = sin(sp.x * 21.3 + sp.y * 17.9 + seed * 41.3) * cos(sp.y * 19.7 - sp.x * 15.1);
+    float sprayFbm = 0.50 * s1 + 0.32 * s2 + 0.18 * s3;
+    float fineMist = (1.0 - smoothstep(0.08, 0.86, sr + sprayFbm * 0.28)) * saturate(0.62 + 0.48 * sprayFbm);
+    float fineFlecks = pow(saturate(0.5 + 0.5 * s3), 3.2) * (1.0 - smoothstep(0.18, 0.82, sr)) * 0.55;
+    float splash = saturate(fineMist * 0.78 + fineFlecks) * quadSafe;
+    return min(0.38, saturate(Alpha * splash * saturate(Showroom)));
+}
+
+// Layer 1 (RoosterTail) & Layer 2 (DiffuserVortex): multi-octave swirling curl-turbulence cloud volume
+float warpAmp = (layerIdx > 1.5) ? 0.30 : 0.24;
+float2 warp;
+warp.x = sin(rp.y * 3.2 + seed * 13.7 + age * 2.4) * warpAmp
+       + cos((rp.x - rp.y) * 5.8 - seed * 8.3) * (warpAmp * 0.45);
+warp.y = cos(rp.x * 3.0 - seed * 10.9 + age * 2.1) * warpAmp
+       + sin((rp.x + rp.y) * 5.4 + seed * 6.1) * (warpAmp * 0.45);
+float2 wp = rp + warp * (0.55 + 0.60 * age);
+float r = length(wp);
+float f1 = sin(wp.x * 3.1 + seed * 15.7) * cos(wp.y * 3.3 - seed * 10.3);
+float f2 = sin((wp.x + wp.y) * 6.2 + age * 2.8) * cos((wp.x - wp.y) * 5.7 - seed * 8.1);
+float f3 = sin(wp.x * 11.4 - wp.y * 9.8 + seed * 21.3) * cos(wp.y * 10.6 + seed * 14.9);
+float fbm = 0.52 * f1 + 0.32 * f2 + 0.16 * f3;
+
+// Layer 2 (DiffuserVortex) has fuller volumetric fill for ACC-Intense visibility occlusion
+float edgeLo = (layerIdx > 1.5) ? 0.14 : 0.08;
+float edgeHi = (layerIdx > 1.5) ? 0.92 : 0.86;
+float body = 1.0 - smoothstep(edgeLo, edgeHi, r + fbm * (0.24 + 0.16 * age));
+float softPow = (layerIdx > 1.5) ? 1.18 : 1.35;
+float softMist = pow(saturate(body), softPow) * saturate(0.66 + 0.34 * fbm) * quadSafe;
+return min(0.42, saturate(Alpha * softMist * saturate(Showroom)));
 """,
         1,
         Alpha=(vc, "A"),
@@ -391,13 +442,188 @@ return min(0.26, saturate(Alpha * softMist * saturate(Showroom)));
         Showroom=showroom,
     )
 
-    depth_fade = make_node(mat, "DepthFade", -260, 180, fade_distance_default=42.0)
+    depth_fade = make_node(mat, "DepthFade", -260, 180, fade_distance_default=52.0)
     wire(shape, depth_fade, "Opacity")
     wire(depth_dist, depth_fade, "FadeDistance")
     out_prop(mat, depth_fade, "OPACITY")
 
     assert assets.save_loaded_asset(mat, False), "Failed saving M_TireWetSpray"
-    u.log("Weather assets saved /Game/Rendering/M_TireWetSpray")
+    u.log("Weather assets saved /Game/Rendering/M_TireWetSpray (M3 3-layer ACC-Intense)")
+    return mat
+
+
+def create_rain_squall_sheets_material(mpc):
+    """M6 1-DC wind-driven distant storm squall sheets (25-110 m translucent rain curtains).
+
+    Uses MSM_UNLIT + BLEND_TRANSLUCENT + output_translucent_velocity=False for zero ghosting
+    and zero HWRT BLAS overhead (rendered on UTourVfxQuadMeshComponent).
+    """
+    mat = load_or_create_material("M_TourRainSquallSheets")
+    mat.set_editor_property("material_domain", u.MaterialDomain.MD_SURFACE)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("allow_front_layer_translucency", False)
+    mat.set_editor_property("screen_space_reflections", False)
+    mat.set_editor_property("output_translucent_velocity", False)
+
+    rain_int = mpc_param(mat, mpc, "RainIntensity", -1120, -440)
+    wx_time = mpc_param(mat, mpc, "WeatherTime", -1120, -320)
+    showroom = mpc_param(mat, mpc, "ShowroomMask", -1120, -200)
+    wind_cam = mpc_param(mat, mpc, "WindAndCamVel", -1120, -80)
+    sun_sky = mpc_param(mat, mpc, "SunAndSkyTint", -1120, 40)
+    uv0 = make_node(mat, "TextureCoordinate", -1120, 180, coordinate_index=0)
+    uv1 = make_node(mat, "TextureCoordinate", -1120, 300, coordinate_index=1)
+    vc = make_node(mat, "VertexColor", -1120, 420)
+    depth_dist = make_node(mat, "ScalarParameter", -1120, 560, parameter_name="DepthFadeDistance", default_value=240.0)
+
+    emissive = make_custom(
+        mat,
+        -520,
+        -220,
+        "M6 Storm sky-lit distant squall sheet radiance",
+        """
+float3 sky = max(SunSky.rgb, float3(0.26, 0.30, 0.36));
+float heightGrad = lerp(0.84, 1.18, saturate(UV0.y));
+return sky * lerp(0.95, 1.32, saturate(RainInt)) * heightGrad * saturate(Showroom);
+""",
+        3,
+        SunSky=(sun_sky, ""),
+        RainInt=rain_int,
+        Showroom=showroom,
+        UV0=uv0,
+    )
+    out_prop(mat, emissive, "EMISSIVE_COLOR")
+
+    squall_alpha = make_custom(
+        mat,
+        -520,
+        140,
+        "M6 Wind-driven diagonal storm squall curtain waves (25-110 m atmospheric depth)",
+        """
+float active = saturate(RainInt) * saturate(Showroom);
+if (active <= 0.04) return 0.0;
+float seed = UV1.x;
+float windSpeed = length(WindCam.xy);
+float slant = clamp(windSpeed * 0.032, 0.06, 0.36);
+
+// Diagonal sheared rain-sheet coordinates moving rapidly with wind gusts + gravity fall
+float u = UV0.x * lerp(4.0, 9.0, UV1.y) + UV0.y * slant * 6.5 - Time * (0.28 + windSpeed * 0.045) + seed * 13.7;
+float v = UV0.y * 2.4 + Time * 1.45 + seed * 7.3;
+
+// Multi-scale streaking storm curtain bands (sweeping patches of heavy & light squall density)
+float sheet1 = 0.5 + 0.5 * sin(u * 2.6 + sin(v * 1.4 + seed * 5.0) * 0.65);
+float sheet2 = 0.5 + 0.5 * sin(u * 6.1 - v * 0.8 + seed * 11.3);
+float streak = 0.5 + 0.5 * sin(u * 19.0 + sin(v * 2.5) * 0.4);
+float curtain = pow(saturate(sheet1 * 0.55 + sheet2 * 0.30 + streak * 0.15), 1.65);
+
+// Smooth fade at top sky edge, bottom ground edge, and panel ends (zero hard edges!)
+float horizFade = smoothstep(0.0, 0.18, UV0.x) * (1.0 - smoothstep(0.82, 1.0, UV0.x));
+float vertFade = smoothstep(0.0, 0.18, UV0.y) * (1.0 - smoothstep(0.68, 1.0, UV0.y));
+float alpha = active * curtain * horizFade * vertFade * max(VC_A, 0.0) * lerp(0.06, 0.15, active);
+return saturate(alpha);
+""",
+        1,
+        RainInt=rain_int,
+        Showroom=showroom,
+        Time=wx_time,
+        WindCam=(wind_cam, ""),
+        UV0=uv0,
+        UV1=uv1,
+        VC_A=(vc, "A"),
+    )
+
+    depth_fade = make_node(mat, "DepthFade", -240, 220, fade_distance_default=240.0)
+    wire(squall_alpha, depth_fade, "Opacity")
+    wire(depth_dist, depth_fade, "FadeDistance")
+    out_prop(mat, depth_fade, "OPACITY")
+
+    assert assets.save_loaded_asset(mat, False), "Failed saving M_TourRainSquallSheets"
+    u.log("Weather assets saved /Game/Rendering/M_TourRainSquallSheets (M6 1-DC squall sheets)")
+    return mat
+
+
+def create_rain_splash_mist_material(mpc):
+    """M6 Near-field ground & car-roof raindrop splash crown + rebound mist material.
+
+    Stitches falling sky rain into wet asphalt & car body roofs/wings with zero RT overhead.
+    """
+    mat = load_or_create_material("M_TourRainSplashMist")
+    mat.set_editor_property("material_domain", u.MaterialDomain.MD_SURFACE)
+    mat.set_editor_property("blend_mode", u.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_UNLIT)
+    mat.set_editor_property("two_sided", True)
+    mat.set_editor_property("allow_front_layer_translucency", False)
+    mat.set_editor_property("screen_space_reflections", False)
+    mat.set_editor_property("output_translucent_velocity", False)
+
+    rain_int = mpc_param(mat, mpc, "RainIntensity", -1120, -380)
+    showroom = mpc_param(mat, mpc, "ShowroomMask", -1120, -260)
+    sun_sky = mpc_param(mat, mpc, "SunAndSkyTint", -1120, -140)
+    uv0 = make_node(mat, "TextureCoordinate", -1120, 20, coordinate_index=0)
+    uv1 = make_node(mat, "TextureCoordinate", -1120, 140, coordinate_index=1)
+    vc = make_node(mat, "VertexColor", -1120, 260)
+    depth_dist = make_node(mat, "ScalarParameter", -1120, 400, parameter_name="DepthFadeDistance", default_value=14.0)
+
+    emissive = make_custom(
+        mat,
+        -520,
+        -180,
+        "M6 Crisp storm-lit splash crown & rebound mist radiance",
+        """
+float3 sky = max(SunSky.rgb, float3(0.32, 0.36, 0.42));
+float sparkle = lerp(1.25, 1.65, saturate(UV1.y));
+return Col * sky * sparkle * saturate(Showroom);
+""",
+        3,
+        Col=(vc, ""),
+        SunSky=(sun_sky, ""),
+        UV1=uv1,
+        Showroom=showroom,
+    )
+    out_prop(mat, emissive, "EMISSIVE_COLOR")
+
+    splash_alpha = make_custom(
+        mat,
+        -520,
+        120,
+        "M6 Animated upward splash crown + fine rebound mist puff",
+        """
+float active = saturate(RainInt) * saturate(Showroom);
+if (active <= 0.02) return 0.0;
+float phase = saturate(UV1.y);
+float seed = frac(UV1.x);
+float2 p = float2((UV0.x - 0.5) * 2.0, UV0.y); // p.x in [-1,1], p.y = 0 at base, 1 at top
+
+// Rising fan-shaped splash crown droplets + soft mist dome at ground/roof impact point
+float fanW = lerp(0.28, 0.88, saturate(p.y * 0.85 + phase * 0.55));
+float xNorm = abs(p.x) / max(fanW, 0.15);
+float yRise = saturate(1.0 - abs(p.y - lerp(0.18, 0.62, phase)) * 2.3);
+float mistDome = (1.0 - smoothstep(0.15, 0.98, xNorm)) * yRise * smoothstep(0.0, 0.14, p.y) * (1.0 - smoothstep(0.72, 1.0, p.y));
+
+// Fine spiky crown jets early in splash life
+float jetFreq = sin(p.x * 16.0 + seed * 19.7) * 0.5 + 0.5;
+float crownJets = pow(jetFreq, 2.4) * (1.0 - smoothstep(0.0, 0.65, phase)) * smoothstep(0.04, 0.25, p.y) * (1.0 - smoothstep(0.50, 0.92, p.y)) * (1.0 - smoothstep(0.35, 0.95, xNorm));
+
+float lifeEnv = smoothstep(0.0, 0.12, phase) * pow(1.0 - phase, 1.35);
+float shape = saturate(mistDome * 0.65 + crownJets * 0.85) * lifeEnv;
+return min(0.34, saturate(active * VC_A * shape));
+""",
+        1,
+        RainInt=rain_int,
+        Showroom=showroom,
+        UV0=uv0,
+        UV1=uv1,
+        VC_A=(vc, "A"),
+    )
+
+    depth_fade = make_node(mat, "DepthFade", -240, 180, fade_distance_default=14.0)
+    wire(splash_alpha, depth_fade, "Opacity")
+    wire(depth_dist, depth_fade, "FadeDistance")
+    out_prop(mat, depth_fade, "OPACITY")
+
+    assert assets.save_loaded_asset(mat, False), "Failed saving M_TourRainSplashMist"
+    u.log("Weather assets saved /Game/Rendering/M_TourRainSplashMist (M6 ground & roof splash mist)")
     return mat
 
 
@@ -763,8 +989,10 @@ def main() -> None:
     create_gt3_headlight_ies_profile()
     create_rain_volume_material(mpc)
     create_tire_wet_spray_material(mpc)
+    create_rain_squall_sheets_material(mpc)
+    create_rain_splash_mist_material(mpc)
     create_rain_lens_pp_material(mpc)
-    u.log("WAVE0 WEATHER ASSETS COMPLETE")
+    u.log("WAVE0+WAVE2 WEATHER ASSETS COMPLETE")
 
 
 if __name__ == "__main__":

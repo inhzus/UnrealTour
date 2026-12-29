@@ -1758,6 +1758,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
         bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
+        bStormLightning == O.bStormLightning &&
         UpscalingEquals(O) &&
         Nearly(MasterVolume, O.MasterVolume) && Nearly(EngineVolume, O.EngineVolume) &&
         Nearly(RivalVolume, O.RivalVolume) &&
@@ -1862,6 +1863,19 @@ bool LoadFromFile(FTourSettings& InOut, const FString& Path, FString* OutError)
         }
         const FString Key = Line.Left(Eq).TrimStartAndEnd();
         const FString Value = Line.Mid(Eq + 1).TrimStartAndEnd();
+        if (FCString::Stricmp(*Section, TEXT("Display")) == 0 && FCString::Stricmp(*Key, TEXT("StormLightning")) == 0)
+        {
+            bool bLightVal = true;
+            if (ParseBoolText(Value, bLightVal))
+            {
+                InOut.bStormLightning = bLightVal;
+            }
+            else
+            {
+                Warnings.Add(FString::Printf(TEXT("line %d: invalid value [%s] %s=%s"), LineIndex + 1, *Section, *Key, *Value));
+            }
+            continue;
+        }
         if (FCString::Stricmp(*Section, TEXT("Session")) == 0 && FCString::Stricmp(*Key, TEXT("Track")) == 0)
         {
             if (const TourTrackRegistry::FTourTrackDescriptor* TrackDesc = TourTrackRegistry::Find(Value))
@@ -2036,6 +2050,10 @@ bool SaveToFile(const FTourSettings& InSettings, const FString& Path, FString* O
                 bWroteSection = true;
             }
             Content += FString::Printf(TEXT("%s=%s\n"), Def.Key, *GetStringValue(Settings, Def.Id));
+            if (Def.Id == ESettingId::Clouds)
+            {
+                Content += FString::Printf(TEXT("StormLightning=%s\n"), Settings.bStormLightning ? TEXT("true") : TEXT("false"));
+            }
         }
         if (bWroteSection) Content += TEXT("\n");
     }
@@ -2382,6 +2400,11 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Cli.Reflex = bToggle;
         Add(FString::Printf(TEXT("TourReflex=%d"), bToggle ? 1 : 0));
     }
+    if (ReadCliBool(TEXT("TourStormLightning="), bToggle))
+    {
+        Cli.StormLightning = bToggle;
+        Add(FString::Printf(TEXT("TourStormLightning=%d"), bToggle ? 1 : 0));
+    }
     FString FgText;
     if (FParse::Value(Stream, TEXT("TourFG="), FgText))
     {
@@ -2586,6 +2609,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.Track.IsSet()) Out.SelectedTrack = Cli.Track.GetValue();
     if (Cli.LapCount.IsSet()) Out.SessionLapCount = Cli.LapCount.GetValue();
     if (Cli.Language.IsSet()) Out.Language = Cli.Language.GetValue();
+    if (Cli.StormLightning.IsSet()) Out.bStormLightning = Cli.StormLightning.GetValue();
     Validate(Out);
     return Out;
 }
@@ -3031,6 +3055,7 @@ TArray<FString> BuildDisplayCommands(const FTourSettings& Settings, int32 Defaul
         Commands.Add(FString::Printf(TEXT("Scalability %d"), Scale));
     }
     Commands.Add(FString::Printf(TEXT("r.Lumen.Reflections.Allow %d"), Settings.bReflections ? 1 : 0));
+    Commands.Add(FString::Printf(TEXT("tour.Weather.StormLightning %d"), Settings.bStormLightning ? 1 : 0));
     Commands.Add(FString::Printf(TEXT("r.VSync %d"), Settings.bVSync ? 1 : 0));
     Commands.Add(FString::Printf(TEXT("t.MaxFPS %d"), Settings.FpsCap));
     if (bApplyWindow)

@@ -6,6 +6,7 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/DecalComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -1695,6 +1696,7 @@ void ATourCarBody::BeginPlay()
 		TailBrakeLights = Materials[TailBrake];
 		TailLensMaterial = Materials[TailLens];
 		Su7HeadlightMaterial = Materials[WhiteLED];
+		Su7GlazingMaterial = Materials[Glass];
 		PaintMaterial = Materials[Paint];
 		StripeMaterial = Materials[Stripe];
 		CaliperMaterial = Materials[Caliper];
@@ -2045,6 +2047,7 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 		Spot->SetCastVolumetricShadow(false);
 		Spot->SetAffectGlobalIllumination(false);
 		Spot->SetAffectReflection(true);
+		Spot->SetVolumetricScatteringIntensity(0.0f);
 		Spot->SetVisibility(false, false);
 		if (GetWorld())
 		{
@@ -2054,6 +2057,48 @@ void ATourCarBody::EnsureFocusHeadlightSpots()
 	};
 	if (!HeadlightSpotL) HeadlightSpotL = MakeSpot(TEXT("FocusHeadlightSpotL"), -1.0);
 	if (!HeadlightSpotR) HeadlightSpotR = MakeSpot(TEXT("FocusHeadlightSpotR"), +1.0);
+}
+
+void ATourCarBody::EnsureRearCrimsonBounceLight()
+{
+	if (RearCrimsonBounceLight)
+	{
+		return;
+	}
+	// Item 458 M4: Lightweight unshadowed downward-backward crimson SpotLight behind taillight/diffuser.
+	// Casts a natural, soft-edged red wet-asphalt reflection bounce & volumetric mist halo trailing
+	// 1-6 m behind the tail lamps without bleeding forward into the rear windshield or creating a
+	// neon underglow bar beneath the bumper (0 shadow maps).
+	USpotLightComponent* Bounce = NewObject<USpotLightComponent>(this, TEXT("RearCrimsonBounceLight"));
+	Bounce->SetupAttachment(GetRootComponent());
+	Bounce->SetMobility(EComponentMobility::Movable);
+	const double RearX = -FMath::Max(Vehicle().HeadlightLocalOffsetCm.X + 26.0, 248.0);
+	Bounce->SetRelativeLocation(FVector(RearX, 0.0, 18.0));
+	Bounce->SetRelativeRotation(FRotator(-34.0f, 180.0f, 0.0f));
+	Bounce->SetInnerConeAngle(22.0f);
+	Bounce->SetOuterConeAngle(68.0f);
+	Bounce->bUseInverseSquaredFalloff = false;
+	Bounce->SetLightFalloffExponent(2.8f);
+	Bounce->SetIntensityUnits(ELightUnits::Unitless);
+	Bounce->SetIntensity(0.0f);
+	// ACES-safe deep crimson (matching FIA rain light & brake clusters; zero orange/pink wash)
+	Bounce->SetLightColor(FLinearColor(1.0f, 0.010f, 0.016f), true);
+	Bounce->SetAttenuationRadius(560.0f);
+	Bounce->SetSourceRadius(32.0f);
+	Bounce->SetSoftSourceRadius(52.0f);
+	Bounce->SetSourceLength(0.0f);
+	Bounce->SetSpecularScale(1.25f);
+	Bounce->SetVolumetricScatteringIntensity(4.2f);
+	Bounce->SetCastShadows(false);
+	Bounce->SetCastVolumetricShadow(false);
+	Bounce->SetAffectGlobalIllumination(false);
+	Bounce->SetAffectReflection(true);
+	Bounce->SetVisibility(false, false);
+	if (GetWorld())
+	{
+		Bounce->RegisterComponent();
+	}
+	RearCrimsonBounceLight = Bounce;
 }
 
 void ATourCarBody::EnsureRivalHeadlightHalos()
@@ -2145,12 +2190,48 @@ void ATourCarBody::SetWeatherLightingState(
 	float InRainLightActive,
 	float InHeadlightBoost,
 	bool bInShowroomSuppressed,
-	float InLeadCarDistCm)
+	float InLeadCarDistCm,
+	float InCarSpeedMps,
+	bool bInAllowRearCrimsonBounce,
+	float InRearRedBounceDrive,
+	bool bInEnableVolumetricHeadlights)
 {
 	bLastReportedFocusCar = bInIsFocusCar;
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
 	const float EffBoost = bSuppressed ? 1.0f : FMath::Clamp(InHeadlightBoost, 1.0f, 3.0f);
 	const float EffRainLight = bSuppressed ? 0.0f : FMath::Clamp(InRainLightActive, 0.0f, 1.0f);
+
+	// 0. Item 458 M2: Push live per-car CarSpeedMps onto Paint & Glass MIDs when wet/raining so side panels
+	//    and windows stream diagonal airflow rivulets at each car's true physical speed (0 change when dry).
+	if (!bSuppressed && InCarSpeedMps >= 0.0f && (EffRainLight > 0.1f || EffBoost > 1.05f))
+	{
+		const float SafeSpeed = FMath::Clamp(InCarSpeedMps, 0.0f, 120.0f);
+		if (!FMath::IsNearlyEqual(AppliedCarSpeedMps, SafeSpeed, 0.35f))
+		{
+			AppliedCarSpeedMps = SafeSpeed;
+			if (PaintMaterial)
+			{
+				PaintMaterial->SetScalarParameterValue(TEXT("CarSpeedMps"), SafeSpeed);
+			}
+			if (Su7GlazingMaterial)
+			{
+				Su7GlazingMaterial->SetScalarParameterValue(TEXT("CarSpeedMps"), SafeSpeed);
+			}
+			if (Vehicle().bUsesSplitStaticPackage && StaticShell && GlassSlotIndex != INDEX_NONE && !CloseGlassMID && CloseGlassMaterial)
+			{
+				CloseGlassMID = UMaterialInstanceDynamic::Create(CloseGlassMaterial, this);
+				if (CloseGlassMID)
+				{
+					CloseGlassMaterial = CloseGlassMID;
+					RefreshGlassSlotMaterial();
+				}
+			}
+			if (CloseGlassMID)
+			{
+				CloseGlassMID->SetScalarParameterValue(TEXT("CarSpeedMps"), SafeSpeed);
+			}
+		}
+	}
 
 	// 1. Staggered per-car FIA 4 Hz rain light phase offset (CarIndex * 0.19 s) on GT3 BRAKELIGHT MID.
 	const float PhaseOffset = static_cast<float>(FMath::Abs(InCarIndex) % 8) * 0.19f;
@@ -2182,7 +2263,7 @@ void ATourCarBody::SetWeatherLightingState(
 	}
 
 	// 4. Focus-car-only 2 non-shadow IES endurance SpotLights (with smooth close-following glare attenuation
-	//    so leading cars <14 m ahead are never blown out on the launch grid or in heavy slipstream traffic).
+	//    and Item 458 M4 3D volumetric beam scattering strictly during rain VolumetricFog).
 	const bool bWantFocusSpots = bInIsFocusCar && !bSuppressed && (EffBoost > 1.05f);
 	if (bWantFocusSpots)
 	{
@@ -2191,8 +2272,10 @@ void ATourCarBody::SetWeatherLightingState(
 			? FMath::Lerp(0.28f, 1.0f, FMath::Clamp((InLeadCarDistCm - 380.0f) / 1120.0f, 0.0f, 1.0f))
 			: 1.0f;
 		// Unitless intensity calibrated for bUseInverseSquaredFalloff=false + FalloffExponent=2.6 + 70 m radius + IES cutoff.
-		const float BaseIntensity = FMath::Lerp(24.0f, 56.0f, FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f));
+		const float RainBoost01 = FMath::Clamp((EffBoost - 1.0f) / 1.6f, 0.0f, 1.0f);
+		const float BaseIntensity = FMath::Lerp(24.0f, 56.0f, RainBoost01);
 		const float TargetIntensity = BaseIntensity * LeadAtten;
+		const float TargetVolScatter = bInEnableVolumetricHeadlights ? FMath::Lerp(6.5f, 11.5f, RainBoost01) : 0.0f;
 		for (USpotLightComponent* Spot : { HeadlightSpotL.Get(), HeadlightSpotR.Get() })
 		{
 			if (!Spot) continue;
@@ -2200,6 +2283,10 @@ void ATourCarBody::SetWeatherLightingState(
 			if (!FMath::IsNearlyEqual(Spot->Intensity, TargetIntensity, 0.35f))
 			{
 				Spot->SetIntensity(TargetIntensity);
+			}
+			if (!FMath::IsNearlyEqual(Spot->VolumetricScatteringIntensity, TargetVolScatter, 0.1f))
+			{
+				Spot->SetVolumetricScatteringIntensity(TargetVolScatter);
 			}
 		}
 	}
@@ -2211,9 +2298,41 @@ void ATourCarBody::SetWeatherLightingState(
 			if (Spot->IsVisible())
 			{
 				Spot->SetIntensity(0.0f);
+				Spot->SetVolumetricScatteringIntensity(0.0f);
 				Spot->SetVisibility(false, false);
 			}
 		}
+	}
+
+	// 4b. Item 458 M4: Lightweight unshadowed rear crimson wet-road reflection bounce light (Focus + closest rivals in rain).
+	const float SafeRedDrive = FMath::Clamp(InRearRedBounceDrive, 0.0f, 2.0f);
+	const bool bWantCrimsonBounce = !bSuppressed && bInAllowRearCrimsonBounce && (SafeRedDrive > 0.05f);
+	if (bWantCrimsonBounce)
+	{
+		EnsureRearCrimsonBounceLight();
+		if (RearCrimsonBounceLight)
+		{
+			const float RoleScale = bInIsFocusCar ? 1.0f : 0.78f;
+			const float TargetBounceInt = FMath::Lerp(2.4f, 9.5f, FMath::Clamp(SafeRedDrive * 0.65f, 0.0f, 1.0f)) * RoleScale;
+			const float TargetVolInt = bInEnableVolumetricHeadlights ? (4.2f * RoleScale) : 0.0f;
+			if (!RearCrimsonBounceLight->IsVisible())
+			{
+				RearCrimsonBounceLight->SetVisibility(true, false);
+			}
+			if (!FMath::IsNearlyEqual(RearCrimsonBounceLight->Intensity, TargetBounceInt, 0.15f))
+			{
+				RearCrimsonBounceLight->SetIntensity(TargetBounceInt);
+			}
+			if (!FMath::IsNearlyEqual(RearCrimsonBounceLight->VolumetricScatteringIntensity, TargetVolInt, 0.1f))
+			{
+				RearCrimsonBounceLight->SetVolumetricScatteringIntensity(TargetVolInt);
+			}
+		}
+	}
+	else if (RearCrimsonBounceLight && RearCrimsonBounceLight->IsVisible())
+	{
+		RearCrimsonBounceLight->SetIntensity(0.0f);
+		RearCrimsonBounceLight->SetVisibility(false, false);
 	}
 
 	// 5. Directional lens glare cards + subtle wet ground pools on non-focus rivals in rain (0 dynamic lights).
@@ -2248,6 +2367,18 @@ int32 ATourCarBody::GetActiveHeadlightSpotCount() const
 	if (HeadlightSpotL && HeadlightSpotL->IsVisible() && HeadlightSpotL->Intensity > 0.01f) ++Count;
 	if (HeadlightSpotR && HeadlightSpotR->IsVisible() && HeadlightSpotR->Intensity > 0.01f) ++Count;
 	return Count;
+}
+
+bool ATourCarBody::IsRearCrimsonBounceActive() const
+{
+	return RearCrimsonBounceLight != nullptr && RearCrimsonBounceLight->IsVisible() && RearCrimsonBounceLight->Intensity > 0.01f;
+}
+
+float ATourCarBody::GetHeadlightVolumetricScatteringIntensity() const
+{
+	if (HeadlightSpotL && HeadlightSpotL->IsVisible()) return HeadlightSpotL->VolumetricScatteringIntensity;
+	if (HeadlightSpotR && HeadlightSpotR->IsVisible()) return HeadlightSpotR->VolumetricScatteringIntensity;
+	return 0.0f;
 }
 
 bool ATourCarBody::AreHeadlightHalosVisible() const

@@ -14,7 +14,12 @@ Preserves all existing runtime parameters (Color, Metallic, Roughness, Lacquer,
 CoatRoughness, Glow) and defaults all new parameters to 0.0 for full backward
 compatibility.
 """
+from pathlib import Path
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import VehicleWetnessHelper as vwet
 
 lib = u.MaterialEditingLibrary
 assets = u.EditorAssetLibrary
@@ -209,18 +214,28 @@ return float4(colorMul, roughDelta, nx, ny);
     Spin=spin_speed,
 )
 
-# Rich automotive clear-coat base color with Fresnel metallic flop + procedural micro-detail
+# M2 Dynamic Vehicle Wetness: top micro-droplets + side speed-driven diagonal rivulets (0 cost/change when dry/Showroom)
+veh_wet = vwet.build_vehicle_wetness_node(mat, local_pos, local_normal, normal_ws, is_glass=False, x=-820, y=680)
+
+# Rich automotive clear-coat base color with Fresnel metallic flop + procedural micro-detail + M2 wetness
 base_color = custom(
-    -380, -560, "GT7 metallic flop & micro-surface base color", """
+    -380, -560, "GT7 metallic flop & micro-surface base color + M2 wetness", """
 float ndv = saturate(dot(normalize(N), normalize(V)));
 float grazing = pow(1.0 - ndv, 2.1);
 // Deepen shadow/grazing metallic flop & warm up direct highlight rolloff on lacquered paint
 float flop = Coat * saturate(Metal * 1.65) * 0.46;
 float3 deepTone = Paint * Paint * 0.35 + Paint * 0.65;
 float3 flopped = lerp(Paint * (1.0 + 0.10 * Coat * ndv), deepTone * (1.0 - flop * 0.55), grazing * Coat);
-return saturate(flopped * Detail.x);
+float3 col = saturate(flopped * Detail.x);
+if (Wet.w > 1e-4 && Glow < 0.5)
+{
+    float wetDark = lerp(0.90, 0.72, saturate(Carbon + Rubber * 0.65));
+    col *= lerp(1.0, wetDark, Wet.w * (0.65 + 0.35 * Wet.z));
+}
+return col;
 """,
     3, Paint=(paint, ""), Coat=coat, Metal=metallic, N=normal_ws, V=cam_vec, Detail=surface_detail,
+    Wet=veh_wet, Carbon=carbon_weave, Rubber=rubber_grain, Glow=glow_param,
 )
 output(base_color, "BASE_COLOR")
 
@@ -254,39 +269,65 @@ return min(nVar * 0.45, 0.16);
     1, N=normal_ws,
 )
 
-# Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation + Specular AA
+# Dual-lobe base roughness + procedural weave/brush/rubber roughness modulation + M2 wetness + Specular AA
 base_rough = custom(
-    -380, -200, "Dual-lobe base roughness + Specular AA", """
+    -380, -200, "Dual-lobe base roughness + M2 wetness + Specular AA", """
 float paintBase = clamp(Rough * (1.0 - 0.62 * PaintMask), 0.055, 0.34);
 float r = lerp(Rough, paintBase, Coat * 0.85 * saturate(1.0 - max(0.0, Metal - 0.72) * 3.5));
 r = clamp(r + Detail.y, 0.04, 0.96);
+if (Wet.w > 1e-4 && Glow < 0.5)
+{
+    float wetMinR = lerp(lerp(0.14, 0.055, Wet.z), 0.24, saturate(Rubber));
+    r = lerp(r, min(r, wetMinR), Wet.w * 0.70);
+}
 return sqrt(saturate(r * r + SpecAA));
 """,
     1, Rough=roughness, Coat=coat, Metal=metallic, PaintMask=paint_mask, Detail=surface_detail, SpecAA=spec_aa_var,
+    Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
 )
 output(base_rough, "ROUGHNESS")
 
-# Tangent-space micro-normal (orange peel / 2x2 carbon twill / brushed metal)
+# Tangent-space micro-normal (orange peel / 2x2 carbon twill / brushed metal / M2 wet droplets & rivulets)
 micro_normal = custom(
-    -380, 280, "Automotive micro-normal", """
-return normalize(float3(Detail.z, Detail.w, 1.0));
+    -380, 280, "Automotive micro-normal + M2 wet droplets & rivulets", """
+float nx = Detail.z;
+float ny = Detail.w;
+if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
+{
+    nx += Wet.x;
+    ny += Wet.y;
+}
+return normalize(float3(nx, ny, 1.0));
 """,
-    3, Detail=surface_detail,
+    3, Detail=surface_detail, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
 )
 output(micro_normal, "NORMAL")
 
-output(coat, "CUSTOM_DATA0")
+wet_coat = custom(
+    -680, -100, "Clear coat weight + M2 wet water film", """
+if (Wet.w <= 1e-4 || Rubber > 0.5 || Glow > 0.5) return Coat;
+return lerp(Coat, max(Coat, 0.92), Wet.w * 0.85);
+""",
+    1, Coat=coat, Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
+)
+output(wet_coat, "CUSTOM_DATA0")
 
 # Crisp glossy clear-coat roughness on paint/piano-black (100% mirror-glossy Lightning Yellow);
-# calm satin clearcoat (~0.19) on woven carbon aero + Kaplanyan-Hill Specular AA on sharp bevels.
+# calm satin clearcoat (~0.19) on woven carbon aero + M2 wet clearcoat gloss + Kaplanyan-Hill Specular AA.
 coat_rough = custom(
-    -380, -20, "Adaptive clear coat roughness + Specular AA", """
+    -380, -20, "Adaptive clear coat roughness + M2 wetness + Specular AA", """
 float baseCoatR = lerp(0.16, CoatRough, smoothstep(0.1, 0.95, Coat));
 float cr = lerp(baseCoatR, clamp(max(baseCoatR, 0.19), 0.18, 0.22), saturate(Carbon));
+if (Wet.w > 1e-4 && Rubber < 0.5 && Glow < 0.5)
+{
+    float targetCR = lerp(0.048, 0.016, Wet.z);
+    cr = lerp(cr, min(cr, targetCR), Wet.w * 0.90);
+}
 cr = clamp(cr, 0.010, 0.40);
 return sqrt(saturate(cr * cr + SpecAA * 0.85));
 """,
     1, CoatRough=coat_rough_param, Coat=coat, Carbon=carbon_weave, SpecAA=spec_aa_var,
+    Wet=veh_wet, Rubber=rubber_grain, Glow=glow_param,
 )
 output(coat_rough, "CUSTOM_DATA1")
 

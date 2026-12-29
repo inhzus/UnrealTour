@@ -5,6 +5,7 @@
 #include "../Audio/TourAudioSpatial.h"
 #include "../Rendering/TourExhaustBackfire.h"
 #include "../Track/CircuitVerge.h"
+#include "../Rendering/TourWeatherSubsystem.h"
 #include "../Track/TourCircuitSurvey.h"
 #include "../Track/TourTrack.h"
 #include "../Vehicle/Physics/TourBrakeHardware.h"
@@ -543,12 +544,28 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     const FVector CarPosCm = Chassis ? Chassis->GetComponentLocation() : GetActorLocation();
     const FQuat CarQuat = Chassis ? Chassis->GetComponentQuat() : GetActorQuat();
 
-    // Wave 2E: Dynamic rain soundscape snapshot & 3D overhead rain occlusion (strictly decoupled from
-    // UnderpassReverbBoost and open-sky ConcretePitWall via FTourCircuitSurvey::QueryOverheadRainOcclusion).
+    // Wave 2E + Item 458 M8: Dynamic rain soundscape snapshot, dynamic gust wind & subtle distant thunder roll.
     const FTourWeatherRuntimeTelemetry& Wx = Instruments.Weather;
     Sound.RainIntensity = Wx.bValid ? FMath::Clamp(Wx.RainIntensity, 0.f, 1.f) : 0.f;
     Sound.TrackWetnessGlobal = Wx.bValid ? FMath::Clamp(Wx.TrackWetness, 0.f, 1.f) : 0.f;
     Sound.RainWindSpeedMps = (Sound.RainIntensity > 1e-4f) ? FMath::Lerp(2.5f, 14.0f, Sound.RainIntensity) : 0.f;
+    Sound.ThunderEventId = 0u;
+    Sound.ThunderIntensity = 0.f;
+    Sound.ThunderPan = 0.f;
+    if (const UWorld* AudioWorld = GetWorld())
+    {
+        if (const UTourWeatherSubsystem* WxSub = AudioWorld->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+            if (Sound.RainIntensity > 1e-4f)
+            {
+                Sound.RainWindSpeedMps = FMath::Clamp(WxVis.WindVelocityMps.Size2D() * 1.45f, 2.0f, 26.0f);
+                Sound.ThunderEventId = WxVis.ThunderEventId;
+                Sound.ThunderIntensity = WxVis.ThunderIntensity;
+                Sound.ThunderPan = WxVis.ThunderPan;
+            }
+        }
+    }
     Sound.EgoRainOcclusion = Route.Survey.IsValid()
         ? FMath::Clamp(Route.Survey->QueryOverheadRainOcclusion(CarPosCm, CarStationM), 0.f, 1.f)
         : 0.f;

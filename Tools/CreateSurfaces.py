@@ -1,5 +1,10 @@
 """Generate the shared surface materials in a UE Python commandlet."""
+from pathlib import Path
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "Vehicle"))
+import VehicleWetnessHelper as vwet
 
 edit = u.MaterialEditingLibrary
 assets = u.EditorAssetLibrary
@@ -120,6 +125,21 @@ tint_param = node("VectorParameter", -960, -260, parameter_name="TintColorAndOpa
                   default_value=u.LinearColor(0.036, 0.074, 0.12, 0.50))
 cam_vec = node("CameraVectorWS", -960, 120)
 normal_ws = node("VertexNormalWS", -960, 260)
+glaze_wpos = node("WorldPosition", -1240, 440)
+glaze_lpos = node(
+    "TransformPosition", -960, 440,
+    transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+    transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+)
+wire(glaze_wpos, glaze_lpos, "")
+glaze_lnrm = node(
+    "Transform", -960, 560,
+    transform_source_type=u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+    transform_type=u.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
+)
+wire(normal_ws, glaze_lnrm, "")
+glaze_wet = vwet.build_vehicle_wetness_node(mat, glaze_lpos, glaze_lnrm, normal_ws, is_glass=True, x=-560, y=500)
+
 rough_param = scalar("Roughness", 0.010, -520, -40)
 spec_param = scalar("Specular", 0.96, -520, 60)
 
@@ -129,16 +149,34 @@ base_dark = custom(-520, -280, "Dark laminated glass substrate",
 output(base_dark, "BASE_COLOR")
 output(node("Constant", -520, -140, r=0.0), "METALLIC")
 output(spec_param, "SPECULAR")
-output(custom(-520, -30, "Clamped optical glass roughness", "return clamp(R, 0.004, 0.5);", 1, R=rough_param), "ROUGHNESS")
+output(custom(-520, -30, "Clamped optical glass roughness + M2 wet streaks", """
+float baseR = clamp(R, 0.004, 0.5);
+if (Wet.w > 1e-4)
+{
+    float wetR = lerp(max(baseR, 0.052), 0.010, Wet.z);
+    return lerp(baseR, wetR, Wet.w);
+}
+return baseR;
+""", 1, R=rough_param, Wet=glaze_wet), "ROUGHNESS")
+
+output(custom(-200, 420, "M2 SU7 glazing droplet & rivulet normal (0 change when dry)", """
+if (Wet.w <= 1e-4) return float3(0.0, 0.0, 1.0);
+return normalize(float3(Wet.x * 1.15, Wet.y * 1.15, 1.0));
+""", 3, Wet=glaze_wet), "NORMAL")
 
 # Refined Schlick-style fresnel opacity: side windows read as sleek tinted glass
 # even near normal incidence while grazing windscreens lock onto bright sky/scenery reflections.
-opacity_expr = custom(-520, 180, "Fresnel laminated glass opacity", """
+opacity_expr = custom(-520, 180, "Fresnel laminated glass opacity + M2 rain droplet beading", """
 float ndv = saturate(dot(normalize(N), normalize(V)));
 float fresnel = pow(1.0 - ndv, 2.8);
 float normalTint = saturate(Alpha * 0.86);
-return saturate(lerp(normalTint, 0.97, fresnel));
-""", 1, Alpha=(tint_param, "A"), N=normal_ws, V=cam_vec)
+float outOp = saturate(lerp(normalTint, 0.97, fresnel));
+if (Wet.w > 1e-4)
+{
+    outOp = saturate(outOp + Wet.z * 0.065 * Wet.w);
+}
+return outOp;
+""", 1, Alpha=(tint_param, "A"), N=normal_ws, V=cam_vec, Wet=glaze_wet)
 output(opacity_expr, "OPACITY")
 save()
 
@@ -445,11 +483,14 @@ r_uv1 = node("TextureCoordinate", -1140, 560, coordinate_index=1)
 r_vc = node("VertexColor", -1140, 680)
 r_wpos = node("WorldPosition", -1140, 820)
 r_cpos = node("CameraPositionWS", -1140, 940)
-r_spos = node("ScreenPosition", -1140, 1060)
-r_near_box = scalar("NearBoxSizeCm", 1100.0, -1140, 1180)
-r_mid_box = scalar("MidBoxSizeCm", 2400.0, -1140, 1280)
-r_far_box = scalar("FarBoxSizeCm", 4800.0, -1140, 1380)
-r_fall_spd = scalar("FallSpeedCmPerSec", 1180.0, -1140, 1480)
+r_head_pos = node("VectorParameter", -1140, 1060, parameter_name="FocusHeadlightPos",
+                  default_value=u.LinearColor(0.0, 0.0, -50000.0, 0.0))
+r_head_dir = node("VectorParameter", -1140, 1180, parameter_name="FocusHeadlightDir",
+                  default_value=u.LinearColor(1.0, 0.0, 0.0, 5200.0))
+r_near_box = scalar("NearBoxSizeCm", 1100.0, -1140, 1300)
+r_mid_box = scalar("MidBoxSizeCm", 2400.0, -1140, 1400)
+r_far_box = scalar("FarBoxSizeCm", 4800.0, -1140, 1500)
+r_fall_spd = scalar("FallSpeedCmPerSec", 1180.0, -1140, 1600)
 
 r_wpo = custom(-460, 520, "Zero-seam 3-shell GPU toroidal rain streak WPO (no CamVel*Time jitter, 4K anti-TSR width)", """
 float active = saturate(RainInt) * saturate(Showroom);
@@ -480,10 +521,10 @@ float3 sideAxis = cross(streakDir, viewDir);
 float sideLen = length(sideAxis);
 sideAxis = (sideLen > 1e-4) ? (sideAxis / sideLen) : float3(1.0, 0.0, 0.0);
 
-// Razor-fine translucent glassy rain needles with subtle 4K anti-TSR minimum pixel floor (~1.5 px at 4K).
+// Soft optically scaled rain needles with 4K anti-TSR minimum pixel floor.
 float fovWidth = lerp(0.68, 1.0, saturate(FovScale));
-float speedStretch = clamp(relSpeed / 1180.0, 0.85, 2.25);
-float minPixelHalfW = dist * 0.00046 * fovWidth;
+float speedStretch = clamp(relSpeed / 1180.0, 0.85, 2.35);
+float minPixelHalfW = dist * 0.00044 * fovWidth;
 float halfW = max(UV1.x * fovWidth, minPixelHalfW);
 float halfL = max(UV1.y, 12.0) * speedStretch;
 float sx = (UV0.x - 0.5) * 2.0;
@@ -495,35 +536,62 @@ return cornerPos - WPos;
     Time=r_time, FovScale=r_fov, UV0=r_uv0, UV1=r_uv1)
 output(r_wpo, "WORLD_POSITION_OFFSET")
 
-r_emissive = custom(-460, -180, "Unlit sky-tinted glassy rain streak radiance + forward headlight-cone Mie glint", """
+r_emissive = custom(-460, -180, "M6 World-space headlight-cone Mie scatter + storm sky lighting on rain streaks", """
 float3 baseTint = max(SunSky.rgb, float3(0.28, 0.32, 0.38));
-float3 rainRad = baseTint * lerp(0.85, 1.35, saturate(RainInt));
-// Forward headlight-cone Mie forward-scattering glint in rain mist (center-lower view, 4-42 m range).
-float distM = length(WPos - CamPos) * 0.01;
-float2 coneD = (ScreenUV - float2(0.50, 0.58)) * float2(1.30, 1.65);
-float coneShape = exp(-dot(coneD, coneD) * 4.8);
-float coneDist = smoothstep(3.5, 8.0, distM) * (1.0 - smoothstep(18.0, 42.0, distM));
-float headScatter = coneShape * coneDist * saturate((HeadBoost - 1.0) * 0.75);
-float3 ledScatter = float3(1.05, 1.10, 1.18) * headScatter * 0.85;
+float3 toStreak = WPos - CamPos;
+float viewDist = max(length(toStreak), 1.0);
+float3 viewDir = toStreak / viewDist;
+// Upper-sky & horizon scattering response (brighter glints against dark lower track, softer near zenith)
+float skyScatter = lerp(1.18, 0.86, saturate(viewDir.z * 1.4 + 0.3));
+// Subtle per-drop internal specular bead variation along streak length
+float glintProfile = 0.78 + 0.44 * sin(UV0.y * 3.14159265) * (0.7 + 0.3 * VC_RGB.b);
+float3 rainRad = baseTint * lerp(0.82, 1.28, saturate(RainInt)) * skyScatter * glintProfile;
+
+// M6 Real 3D World-Space Focus-Car Headlight Cone Mie Forward-Scattering (replaces static ScreenUV ellipse!)
+float headEnable = saturate(HeadEnable) * saturate((HeadBoost - 1.0) * 0.85);
+float3 ledScatter = float3(0.0, 0.0, 0.0);
+if (headEnable > 0.01)
+{
+    float3 fwd = normalize(HeadDir + float3(1e-4, 0.0, 0.0));
+    float coneReach = max(HeadReach, 2400.0);
+    float3 delta = WPos - HeadPos;
+    float along = dot(delta, fwd);
+    if (along > 120.0 && along < coneReach)
+    {
+        float3 perp = delta - fwd * along;
+        // Asymmetric GT3 beam envelope: wider horizontally, tighter vertically above cutoff
+        float horizSpread = 110.0 + along * 0.44;
+        float vertSpread = 85.0 + along * 0.24;
+        float lateralSq = (perp.x * perp.x + perp.y * perp.y) / max(horizSpread * horizSpread, 1.0);
+        float verticalBias = max(perp.z + along * 0.04, 0.0) * 1.6 + min(perp.z + along * 0.04, 0.0) * 0.7;
+        float vertSq = (verticalBias * verticalBias) / max(vertSpread * vertSpread, 1.0);
+        float radialCone = exp(-(lateralSq + vertSq) * 2.2);
+        float distAtten = smoothstep(120.0, 480.0, along) * pow(1.0 - saturate(along / coneReach), 1.55);
+        // Stronger forward Mie scatter when raindrop lies in front of camera looking into beam
+        float miePhase = 0.55 + 0.45 * saturate(dot(viewDir, fwd) * 0.5 + 0.5);
+        ledScatter = float3(1.12, 1.18, 1.28) * (radialCone * distAtten * miePhase * headEnable * 1.35);
+    }
+}
 return (rainRad + ledScatter) * saturate(Showroom);
 """, 3, SunSky=(r_sky, ""), RainInt=r_rain, Showroom=r_show, WPos=r_wpos, CamPos=r_cpos,
-    ScreenUV=(r_spos, ""), HeadBoost=r_hboost)
+    UV0=r_uv0, VC_RGB=(r_vc, ""), HeadPos=(r_head_pos, ""), HeadEnable=(r_head_pos, "A"),
+    HeadDir=(r_head_dir, ""), HeadReach=(r_head_dir, "A"), HeadBoost=r_hboost)
 output(r_emissive, "EMISSIVE_COLOR")
 
-r_opacity = custom(-460, 100, "Translucent glassy rain streak alpha with near-lens fade & telephoto FOV attenuation", """
+r_opacity = custom(-460, 100, "Soft atmospheric rain streak alpha with near-lens fade & telephoto FOV attenuation", """
 float active = saturate(RainInt) * saturate(Showroom);
 if (active <= 1e-4) return 0.0;
-// Soft fade inside 1.6..4.2 m from camera lens so ultra-close drops never turn into giant foreground bars.
+// Soft fade inside 1.8..4.5 m from camera lens so ultra-close drops never turn into harsh foreground bars.
 float distCm = length(WPos - CamPos);
-float nearFade = smoothstep(160.0, 420.0, distCm);
-float uEdge = 1.0 - smoothstep(0.0, 0.48, abs(UV0.x - 0.5));
-uEdge = pow(saturate(uEdge), 1.85);
-float vEdge = smoothstep(0.0, 0.22, UV0.y) * (1.0 - smoothstep(0.74, 1.0, UV0.y));
+float nearFade = smoothstep(180.0, 450.0, distCm);
+float uEdge = 1.0 - smoothstep(0.0, 0.50, abs(UV0.x - 0.5));
+uEdge = pow(saturate(uEdge), 2.15);
+float vEdge = smoothstep(0.0, 0.26, UV0.y) * (1.0 - smoothstep(0.70, 1.0, UV0.y));
 // Attenuate outer/mid shells gracefully on 24 deg telephoto TV cameras.
 float layer = saturate(VC_RGB.r);
 float fovAtten = lerp(clamp(FovScale, 0.48, 1.0), clamp(FovScale * FovScale, 0.22, 1.0), layer);
 float perStreak = max(VC_A, 0.35);
-float rainAlpha = lerp(0.14, 0.30, saturate(RainInt));
+float rainAlpha = lerp(0.12, 0.26, saturate(RainInt));
 return saturate(active * nearFade * uEdge * vEdge * fovAtten * perStreak * rainAlpha);
 """, 1, RainInt=r_rain, Showroom=r_show, WPos=r_wpos, CamPos=r_cpos, UV0=r_uv0, FovScale=r_fov, VC_RGB=(r_vc, ""), VC_A=(r_vc, "A"))
 output(r_opacity, "OPACITY")

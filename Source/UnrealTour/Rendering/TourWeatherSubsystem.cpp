@@ -1,4 +1,5 @@
 #include "TourWeatherSubsystem.h"
+#include "TourVfxQuadMeshComponent.h"
 #include "../TourMode.h"
 #include "../Track/TourTrack.h"
 #include "../Track/TourTrackWetness.h"
@@ -10,6 +11,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialParameterCollection.h"
@@ -23,6 +25,17 @@
 
 namespace TourWeather
 {
+	static TAutoConsoleVariable<int32> CVarTourStormLightning(
+		TEXT("tour.Weather.StormLightning"),
+		1,
+		TEXT("Item 458 M8: Enable subtle distant in-cloud lightning flashes & distant thunder in HeavyRain (0=off, 1=on, default 1)."),
+		ECVF_Default);
+
+	bool IsStormLightningCVarEnabled()
+	{
+		return CVarTourStormLightning.GetValueOnAnyThread() != 0;
+	}
+
 	namespace
 	{
 		// Named runtime constants for UTourWeatherSubsystem tick, wetness environment coupling,
@@ -395,6 +408,112 @@ namespace TourWeather
 			SunWeight);
 	}
 
+	FVector3f EvaluateWindGust(
+		float WeatherTimeS,
+		float RainIntensity,
+		uint32 WeatherSeed,
+		float& OutGustAlpha)
+	{
+		const float SafeT = (FMath::IsFinite(WeatherTimeS) && WeatherTimeS > 0.0f) ? WeatherTimeS : 0.0f;
+		const float SafeRain = FMath::IsFinite(RainIntensity) ? FMath::Clamp(RainIntensity, 0.0f, 1.0f) : 0.0f;
+		const float BaseX = WindBaseXMps + WindRainGainXMps * SafeRain;
+		const float BaseY = WindBaseYMps + WindRainGainYMps * SafeRain;
+
+		if (SafeRain <= 0.02f)
+		{
+			OutGustAlpha = 0.0f;
+			return FVector3f(BaseX, BaseY, 0.0f);
+		}
+
+		// Multi-harmonic non-repeating deterministic storm gust envelope (periods ~11.3 s, 17.7 s, 29.1 s).
+		const float SeedPhase = static_cast<float>(WeatherSeed & 0xFFu) * 0.071f;
+		const float W1 = 0.5f + 0.5f * FMath::Sin(SafeT * (UE_TWO_PI / 11.3f) + SeedPhase);
+		const float W2 = 0.5f + 0.5f * FMath::Sin(SafeT * (UE_TWO_PI / 17.7f) + SeedPhase * 1.7f + 1.3f);
+		const float W3 = 0.5f + 0.5f * FMath::Cos(SafeT * (UE_TWO_PI / 29.1f) - SeedPhase * 0.9f);
+		const float RawGust = FMath::Clamp(W1 * 0.45f + W2 * 0.35f + W3 * 0.20f, 0.0f, 1.0f);
+		// Sharpened gust surges (calm lulls punctuated by sweeping storm gusts)
+		const float GustSurge = FMath::SmoothStep(0.32f, 0.96f, RawGust) * SafeRain;
+		OutGustAlpha = GustSurge;
+
+		const float SwirlAngle = FMath::Sin(SafeT * 0.19f + SeedPhase) * 0.42f;
+		const float GustMagMps = 5.8f * GustSurge;
+		const float GustX = FMath::Cos(SwirlAngle) * GustMagMps;
+		const float GustY = FMath::Sin(SwirlAngle) * GustMagMps - 1.2f * GustSurge;
+		return FVector3f(BaseX + GustX, BaseY + GustY, 0.0f);
+	}
+
+	FStormLightningEval EvaluateStormLightning(
+		float WeatherTimeS,
+		float RainIntensity,
+		bool bEnabled,
+		bool bInShowroom,
+		uint32 WeatherSeed)
+	{
+		FStormLightningEval Out;
+		if (!bEnabled || bInShowroom || !FMath::IsFinite(WeatherTimeS) || WeatherTimeS < 0.0f
+			|| !FMath::IsFinite(RainIntensity) || RainIntensity < Constants::LightningMinRainThreshold)
+		{
+			return Out;
+		}
+
+		// Walk deterministic 25-45 s storm flash intervals so every HeavyRain session experiences
+		// tasteful, non-repetitive distant sheet lightning & delayed distant thunder rolls.
+		uint32 Rng = (WeatherSeed == 0u ? TourAtmosphere::DefaultWeatherSeed : WeatherSeed) ^ 0x4C696768u;
+		float EventStartS = 0.0f;
+		uint32 CycleIdx = 0u;
+		float ActiveIntervalS = 34.0f;
+		float ActiveThunderDelayS = 3.2f;
+		float ActiveThunderInt = 0.72f;
+		float ActiveThunderPan = 0.0f;
+
+		// Bounded deterministic cycle walk (supports >10 hours of continuous HeavyRain without loop risk).
+		for (uint32 Step = 0u; Step < 2048u; ++Step)
+		{
+			const float RInt = NextDetRand01(Rng);
+			const float RDelay = NextDetRand01(Rng);
+			const float RStr = NextDetRand01(Rng);
+			const float RPan = NextDetRand01(Rng);
+			const float IntervalS = FMath::Lerp(Constants::LightningMinIntervalS, Constants::LightningMaxIntervalS, RInt);
+			const float NextEventS = EventStartS + IntervalS;
+			if (WeatherTimeS < NextEventS)
+			{
+				Out.NextIntervalS = IntervalS;
+				break;
+			}
+			EventStartS = NextEventS;
+			CycleIdx = Step + 1u;
+			ActiveIntervalS = IntervalS;
+			ActiveThunderDelayS = FMath::Lerp(Constants::ThunderMinDelayS, Constants::ThunderMaxDelayS, RDelay);
+			ActiveThunderInt = FMath::Lerp(0.55f, 0.92f, RStr);
+			ActiveThunderPan = (RPan * 2.0f - 1.0f) * 0.75f;
+		}
+
+		if (CycleIdx > 0u)
+		{
+			const float ElapsedSinceFlashS = WeatherTimeS - EventStartS;
+			// Tasteful, non-blinding in-cloud double-flash envelope lasting ~0.42 s:
+			// Pulse 1 (soft cloud illumination peaking at +0.05 s) + Pulse 2 (secondary cloud flicker at +0.19 s).
+			if (ElapsedSinceFlashS >= 0.0f && ElapsedSinceFlashS < 0.55f)
+			{
+				const float D1 = (ElapsedSinceFlashS - 0.055f) / 0.050f;
+				const float D2 = (ElapsedSinceFlashS - 0.195f) / 0.075f;
+				const float Pulse1 = FMath::Exp(-D1 * D1);
+				const float Pulse2 = 0.62f * FMath::Exp(-D2 * D2);
+				const float RainScale = FMath::SmoothStep(Constants::LightningMinRainThreshold, 0.95f, RainIntensity);
+				Out.FlashAlpha = FMath::Clamp(FMath::Max(Pulse1, Pulse2) * RainScale, 0.0f, 1.0f);
+			}
+			// Physical speed-of-sound delay (2.2-4.8 s -> ~0.75-1.6 km distant storm) triggers distant thunder roll.
+			if (ElapsedSinceFlashS >= ActiveThunderDelayS)
+			{
+				Out.ThunderEventId = CycleIdx;
+				Out.ThunderIntensity = ActiveThunderInt;
+				Out.ThunderPan = ActiveThunderPan;
+			}
+			Out.NextIntervalS = ActiveIntervalS;
+		}
+		return Out;
+	}
+
 	void ComputeVehicleLightingFlags(
 		ETourResolvedWeatherState WeatherState,
 		float RainIntensity,
@@ -466,6 +585,48 @@ ATourRainVolumeActor::ATourRainVolumeActor()
 	RainMesh->TranslucencySortPriority = 3;
 	RainMesh->BoundsScale = 1000.0f;
 	RainMesh->SetVisibility(false, false);
+
+	// Item 458 M6: Zero-RT 1-DC wind-driven distant squall sheets (25-110 m, IsRayTracingRelevant() == false).
+	SquallMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("DistantRainSquallSheets"));
+	SquallMesh->SetupAttachment(RainMesh);
+	SquallMesh->SetMobility(EComponentMobility::Movable);
+	SquallMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SquallMesh->SetGenerateOverlapEvents(false);
+	SquallMesh->SetCanEverAffectNavigation(false);
+	SquallMesh->SetCastShadow(false);
+	SquallMesh->bCastContactShadow = false;
+	SquallMesh->bAffectDistanceFieldLighting = false;
+	SquallMesh->bAffectDynamicIndirectLighting = false;
+	SquallMesh->bAffectIndirectLightingWhileHidden = false;
+	SquallMesh->SetReceivesDecals(false);
+	SquallMesh->bRenderInMainPass = true;
+	SquallMesh->bRenderInDepthPass = false;
+	SquallMesh->bVisibleInRayTracing = false;
+	SquallMesh->bVisibleInRealTimeSkyCaptures = false;
+	SquallMesh->TranslucencySortPriority = 2;
+	SquallMesh->BoundsScale = 1000.0f;
+	SquallMesh->SetVisibility(false, false);
+
+	// Item 458 M6: Zero-RT 1-DC near-field ground & car-roof splash mist (IsRayTracingRelevant() == false).
+	SplashMistMesh = CreateDefaultSubobject<UTourVfxQuadMeshComponent>(TEXT("NearRainSplashMist"));
+	SplashMistMesh->SetupAttachment(RainMesh);
+	SplashMistMesh->SetMobility(EComponentMobility::Movable);
+	SplashMistMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SplashMistMesh->SetGenerateOverlapEvents(false);
+	SplashMistMesh->SetCanEverAffectNavigation(false);
+	SplashMistMesh->SetCastShadow(false);
+	SplashMistMesh->bCastContactShadow = false;
+	SplashMistMesh->bAffectDistanceFieldLighting = false;
+	SplashMistMesh->bAffectDynamicIndirectLighting = false;
+	SplashMistMesh->bAffectIndirectLightingWhileHidden = false;
+	SplashMistMesh->SetReceivesDecals(false);
+	SplashMistMesh->bRenderInMainPass = true;
+	SplashMistMesh->bRenderInDepthPass = false;
+	SplashMistMesh->bVisibleInRayTracing = false;
+	SplashMistMesh->bVisibleInRealTimeSkyCaptures = false;
+	SplashMistMesh->TranslucencySortPriority = 2;
+	SplashMistMesh->BoundsScale = 1000.0f;
+	SplashMistMesh->SetVisibility(false, false);
 }
 
 void ATourRainVolumeActor::InitializeRainMesh()
@@ -600,9 +761,186 @@ void ATourRainVolumeActor::InitializeRainMesh()
 	}
 
 	StreakQuadCount = NumQuads;
+	InitializeSquallMesh();
+	InitializeSplashMistMesh();
 	bInitialized = true;
 	bMeshVisible = false;
+	bSquallVisible = false;
+	bSplashVisible = false;
 	RainMesh->SetVisibility(false, false);
+}
+
+void ATourRainVolumeActor::InitializeSquallMesh()
+{
+	using namespace TourWeather::Constants;
+	if (!SquallMesh)
+	{
+		return;
+	}
+
+	// Build 10 staggered curved distant storm squall curtains (28..105 m radius, 42 m tall) in 1 Draw Call.
+	// Each panel uses 4 segments (16 verts per curved arc -> 40 quads total) so distant rain sheets curve
+	// naturally around the horizon with zero flat-billboard corners!
+	constexpr int32 SegsPerPanel = 4;
+	const int32 TotalQuads = SquallSheetPanelCount * SegsPerPanel;
+	TArray<FVector> Verts;
+	TArray<int32> Indices;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UV0;
+	TArray<FVector2D> UV1;
+	TArray<FLinearColor> Colors;
+	Verts.Reserve(TotalQuads * 4);
+	Indices.Reserve(TotalQuads * 6);
+	Normals.Reserve(TotalQuads * 4);
+	UV0.Reserve(TotalQuads * 4);
+	UV1.Reserve(TotalQuads * 4);
+	Colors.Reserve(TotalQuads * 4);
+
+	static constexpr float PanelRadiiCm[SquallSheetPanelCount] = {
+		2800.f, 3500.f, 4400.f, 5400.f, 6400.f, 7500.f, 8400.f, 9200.f, 10000.f, 10800.f
+	};
+	uint32 Rng = 0x91E10DA5u;
+	for (int32 P = 0; P < SquallSheetPanelCount; ++P)
+	{
+		const float RadiusCm = PanelRadiiCm[P];
+		const float DistNorm = FMath::Clamp((RadiusCm - 2500.f) / 8500.f, 0.f, 1.f);
+		const float CenterAng = (UE_TWO_PI * float(P) / float(SquallSheetPanelCount)) + (TourWeather::NextDetRand01(Rng) - 0.5f) * 0.45f;
+		const float ArcSpanRad = FMath::Lerp(1.15f, 1.65f, TourWeather::NextDetRand01(Rng));
+		const float BaseZCm = -600.f;
+		const float TopZCm = FMath::Lerp(2800.f, 4400.f, DistNorm);
+		const float Seed = TourWeather::NextDetRand01(Rng);
+		const float PanelAlpha = FMath::Lerp(0.85f, 0.55f, DistNorm);
+
+		for (int32 S = 0; S < SegsPerPanel; ++S)
+		{
+			const float T0 = float(S) / float(SegsPerPanel);
+			const float T1 = float(S + 1) / float(SegsPerPanel);
+			const float A0 = CenterAng + (T0 - 0.5f) * ArcSpanRad;
+			const float A1 = CenterAng + (T1 - 0.5f) * ArcSpanRad;
+
+			const FVector P00(FMath::Cos(A0) * RadiusCm, FMath::Sin(A0) * RadiusCm, BaseZCm);
+			const FVector P10(FMath::Cos(A1) * RadiusCm, FMath::Sin(A1) * RadiusCm, BaseZCm);
+			const FVector P11(FMath::Cos(A1) * RadiusCm, FMath::Sin(A1) * RadiusCm, TopZCm);
+			const FVector P01(FMath::Cos(A0) * RadiusCm, FMath::Sin(A0) * RadiusCm, TopZCm);
+			const FVector N0(-FMath::Cos(A0), -FMath::Sin(A0), 0.0);
+			const FVector N1(-FMath::Cos(A1), -FMath::Sin(A1), 0.0);
+
+			const int32 V = Verts.Num();
+			Verts.Append({ P00, P10, P11, P01 });
+			Normals.Append({ N0, N1, N1, N0 });
+			UV0.Append({ FVector2D(T0, 0.0), FVector2D(T1, 0.0), FVector2D(T1, 1.0), FVector2D(T0, 1.0) });
+			const FVector2D Meta(Seed, DistNorm);
+			UV1.Append({ Meta, Meta, Meta, Meta });
+			const FLinearColor Col(1.f, 1.f, 1.f, PanelAlpha);
+			Colors.Append({ Col, Col, Col, Col });
+			Indices.Append({ V + 0, V + 1, V + 2, V + 0, V + 2, V + 3 });
+		}
+	}
+
+	SquallMesh->ClearAllMeshSections();
+	SquallMesh->CreateMeshSection_LinearColor(0, Verts, Indices, Normals, UV0, UV1, Colors, false);
+	if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, RainSquallMatPath))
+	{
+		SquallMID = UMaterialInstanceDynamic::Create(BaseMat, this);
+		if (SquallMID)
+		{
+			SquallMesh->SetMaterial(0, SquallMID);
+		}
+	}
+	SquallPanelCount = SquallSheetPanelCount;
+	SquallMesh->SetVisibility(false, false);
+}
+
+void ATourRainVolumeActor::InitializeSplashMistMesh()
+{
+	using namespace TourWeather::Constants;
+	if (!SplashMistMesh)
+	{
+		return;
+	}
+
+	const int32 NumQuads = TotalSplashMistQuads;
+	const int32 NumVerts = NumQuads * 4;
+	const int32 NumIndices = NumQuads * 6;
+
+	SplashSeeds.SetNum(NumQuads);
+	SplashVerts.SetNumZeroed(NumVerts);
+	SplashNormals.Init(FVector::UpVector, NumVerts);
+	SplashUV0.SetNumUninitialized(NumVerts);
+	SplashUV1.SetNumZeroed(NumVerts);
+	SplashColors.Init(FLinearColor(0.82f, 0.88f, 0.96f, 0.f), NumVerts);
+	SplashIndices.SetNumUninitialized(NumIndices);
+
+	uint32 Rng = 0x3C6EF372u;
+	for (int32 Q = 0; Q < NumQuads; ++Q)
+	{
+		FSplashSeed& S = SplashSeeds[Q];
+		S.bOnCarRoof = (Q >= SplashGroundCount);
+		S.AngleRad = TourWeather::NextDetRand01(Rng) * UE_TWO_PI;
+		S.DistCm = FMath::Lerp(280.f, 2350.f, FMath::Sqrt(TourWeather::NextDetRand01(Rng)));
+		S.PhaseOffset = TourWeather::NextDetRand01(Rng);
+		S.RateHz = FMath::Lerp(2.4f, 4.6f, TourWeather::NextDetRand01(Rng));
+		if (S.bOnCarRoof)
+		{
+			// Distribute splash crowns across car hood (X: +85..+195), roof (X: -65..+55), and rear wing (X: -205..-160).
+			const float Zone = TourWeather::NextDetRand01(Rng);
+			if (Zone < 0.40f)
+			{
+				// Front hood / fenders
+				S.CarLocalOffsetCm = FVector(
+					FMath::Lerp(85.0, 195.0, TourWeather::NextDetRand01(Rng)),
+					FMath::Lerp(-78.0, 78.0, TourWeather::NextDetRand01(Rng)),
+					26.0);
+			}
+			else if (Zone < 0.82f)
+			{
+				// Cabin roof & upper glass surround
+				S.CarLocalOffsetCm = FVector(
+					FMath::Lerp(-65.0, 50.0, TourWeather::NextDetRand01(Rng)),
+					FMath::Lerp(-58.0, 58.0, TourWeather::NextDetRand01(Rng)),
+					62.0);
+			}
+			else
+			{
+				// Rear deck & GT3 rear wing mainplane
+				S.CarLocalOffsetCm = FVector(
+					FMath::Lerp(-215.0, -155.0, TourWeather::NextDetRand01(Rng)),
+					FMath::Lerp(-82.0, 82.0, TourWeather::NextDetRand01(Rng)),
+					54.0);
+			}
+			S.SizeCm = FMath::Lerp(5.5f, 9.5f, TourWeather::NextDetRand01(Rng));
+		}
+		else
+		{
+			S.SizeCm = FMath::Lerp(9.0f, 16.5f, TourWeather::NextDetRand01(Rng));
+		}
+
+		const int32 V = Q * 4;
+		SplashUV0[V + 0] = FVector2D(0.0, 0.0);
+		SplashUV0[V + 1] = FVector2D(1.0, 0.0);
+		SplashUV0[V + 2] = FVector2D(1.0, 1.0);
+		SplashUV0[V + 3] = FVector2D(0.0, 1.0);
+
+		const int32 I = Q * 6;
+		SplashIndices[I + 0] = V + 0;
+		SplashIndices[I + 1] = V + 1;
+		SplashIndices[I + 2] = V + 2;
+		SplashIndices[I + 3] = V + 0;
+		SplashIndices[I + 4] = V + 2;
+		SplashIndices[I + 5] = V + 3;
+	}
+
+	if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, RainSplashMatPath))
+	{
+		SplashMistMID = UMaterialInstanceDynamic::Create(BaseMat, this);
+		if (SplashMistMID)
+		{
+			SplashMistMesh->SetMaterial(0, SplashMistMID);
+		}
+	}
+	SplashMistQuadCount = NumQuads;
+	bSplashSectionCreated = false;
+	SplashMistMesh->SetVisibility(false, false);
 }
 
 void ATourRainVolumeActor::SetRainVisible(bool bVisible)
@@ -619,6 +957,180 @@ void ATourRainVolumeActor::SetRainVisible(bool bVisible)
 	if (RainMesh)
 	{
 		RainMesh->SetVisibility(bVisible, false);
+	}
+	if (!bVisible)
+	{
+		SetSquallAndSplashEnabled(false, false);
+	}
+}
+
+void ATourRainVolumeActor::SetSquallAndSplashEnabled(bool bEnableSquall, bool bEnableSplash)
+{
+	if (!bInitialized)
+	{
+		InitializeRainMesh();
+	}
+	if (bSquallVisible != bEnableSquall)
+	{
+		bSquallVisible = bEnableSquall;
+		if (SquallMesh)
+		{
+			SquallMesh->SetVisibility(bEnableSquall, false);
+		}
+	}
+	if (bSplashVisible != bEnableSplash)
+	{
+		bSplashVisible = bEnableSplash;
+		if (SplashMistMesh)
+		{
+			SplashMistMesh->SetVisibility(bEnableSplash, false);
+			if (bSplashSectionCreated)
+			{
+				SplashMistMesh->SetMeshSectionVisible(0, bEnableSplash);
+			}
+		}
+	}
+}
+
+void ATourRainVolumeActor::UpdateFrameEffects(
+	const FVector& CamPosCm,
+	const FRotator& CamRot,
+	float GroundZCm,
+	const FVector& FocusCarPosCm,
+	const FRotator& FocusCarRot,
+	bool bHasFocusCar,
+	float HeadlightBeamEnable,
+	float RainIntensity,
+	float WeatherTimeS,
+	bool bWantRain,
+	bool bWantSquall,
+	bool bWantSplash)
+{
+	if (!bInitialized)
+	{
+		InitializeRainMesh();
+	}
+	SetRainVisible(bWantRain);
+	SetSquallAndSplashEnabled(bWantRain && bWantSquall, bWantRain && bWantSplash);
+
+	if (!bWantRain)
+	{
+		return;
+	}
+
+	// 1. M6: Update world-space headlight cone parameters on M_TourRainStreaks (replaces static ScreenUV ellipse).
+	if (RainMID)
+	{
+		if (bHasFocusCar && HeadlightBeamEnable > 0.01f)
+		{
+			const FVector Fwd = FocusCarRot.Vector().GetSafeNormal(1e-4, FVector::ForwardVector);
+			const FVector HeadPos = FocusCarPosCm + Fwd * 215.0 + FVector(0.0, 0.0, 14.0);
+			RainMID->SetVectorParameterValue(TEXT("FocusHeadlightPos"),
+				FLinearColor(float(HeadPos.X), float(HeadPos.Y), float(HeadPos.Z), FMath::Clamp(HeadlightBeamEnable, 0.f, 1.f)));
+			RainMID->SetVectorParameterValue(TEXT("FocusHeadlightDir"),
+				FLinearColor(float(Fwd.X), float(Fwd.Y), float(Fwd.Z), 5200.0f));
+		}
+		else
+		{
+			RainMID->SetVectorParameterValue(TEXT("FocusHeadlightPos"), FLinearColor(0.f, 0.f, -50000.f, 0.f));
+		}
+	}
+
+	// 2. M6: Keep 1-DC distant squall sheets centered horizontally around camera (25-110 m).
+	if (bSquallVisible && SquallMesh)
+	{
+		SquallMesh->SetWorldLocation(FVector(CamPosCm.X, CamPosCm.Y, GroundZCm));
+	}
+
+	// 3. M6: Update near-field ground & car-roof splash mist billboards in-place (0 heap alloc, 0.000 ms HWRT BLAS).
+	if (bSplashVisible && SplashMistMesh && SplashSeeds.Num() == TourWeather::Constants::TotalSplashMistQuads)
+	{
+		const FRotationMatrix CamMat(CamRot);
+		const FVector CamFwd = CamMat.GetScaledAxis(EAxis::X).GetSafeNormal(1e-4, FVector::ForwardVector);
+		FVector CamRight = FVector(-CamFwd.Y, CamFwd.X, 0.0).GetSafeNormal(1e-4, FVector::RightVector);
+		const FVector UpVec = FVector::UpVector;
+		const FQuat CarQuat = FocusCarRot.Quaternion();
+		const float SafeRain = FMath::Clamp(RainIntensity, 0.f, 1.f);
+
+		for (int32 Q = 0; Q < SplashSeeds.Num(); ++Q)
+		{
+			const FSplashSeed& S = SplashSeeds[Q];
+			const int32 V = Q * 4;
+			const float Cycle = WeatherTimeS * S.RateHz + S.PhaseOffset * 13.7f;
+			const float Phase = FMath::Frac(Cycle);
+			const float CycleId = FMath::FloorToFloat(Cycle);
+
+			FVector BasePos;
+			float Alpha = 0.0f;
+			if (S.bOnCarRoof)
+			{
+				if (bHasFocusCar)
+				{
+					// Small per-cycle jitter across the car hood/roof/wing so splashes sparkle organically
+					const float Jx = FMath::Sin(CycleId * 12.9898f + float(Q) * 3.1f) * 18.0f;
+					const float Jy = FMath::Cos(CycleId * 78.233f + float(Q) * 2.7f) * 14.0f;
+					BasePos = FocusCarPosCm + CarQuat.RotateVector(S.CarLocalOffsetCm + FVector(Jx, Jy, 0.0));
+					Alpha = FMath::Lerp(0.18f, 0.34f, SafeRain);
+				}
+				else
+				{
+					BasePos = CamPosCm - FVector(0.0, 0.0, 5000.0);
+					Alpha = 0.0f;
+				}
+			}
+			else
+			{
+				// Distribute ground splash crowns ahead of & around camera on wet asphalt plane
+				const float Ang = S.AngleRad + FMath::Fmod(CycleId * 1.61803f, UE_TWO_PI);
+				const FVector ForwardBias = FVector(CamFwd.X, CamFwd.Y, 0.0).GetSafeNormal(1e-4, FVector::ForwardVector) * 750.0;
+				BasePos = FVector(
+					CamPosCm.X + ForwardBias.X + FMath::Cos(Ang) * S.DistCm,
+					CamPosCm.Y + ForwardBias.Y + FMath::Sin(Ang) * S.DistCm,
+					GroundZCm + 1.5);
+				const float DistFade = 1.0f - FMath::SmoothStep(1400.0f, 2400.0f, S.DistCm);
+				Alpha = FMath::Lerp(0.14f, 0.28f, SafeRain) * DistFade;
+			}
+
+			const float HalfW = S.SizeCm * FMath::Lerp(0.75f, 1.35f, Phase);
+			const float HeightCm = S.SizeCm * FMath::Lerp(0.85f, 1.55f, Phase);
+			const FVector ROff = CamRight * HalfW;
+			const FVector UOff = UpVec * HeightCm;
+
+			SplashVerts[V + 0] = BasePos - ROff;
+			SplashVerts[V + 1] = BasePos + ROff;
+			SplashVerts[V + 2] = BasePos + ROff + UOff;
+			SplashVerts[V + 3] = BasePos - ROff + UOff;
+
+			const FVector BillNorm = -CamFwd;
+			SplashNormals[V + 0] = BillNorm;
+			SplashNormals[V + 1] = BillNorm;
+			SplashNormals[V + 2] = BillNorm;
+			SplashNormals[V + 3] = BillNorm;
+
+			const FVector2D Meta(FMath::Frac(S.PhaseOffset + CycleId * 0.37f), Phase);
+			SplashUV1[V + 0] = Meta;
+			SplashUV1[V + 1] = Meta;
+			SplashUV1[V + 2] = Meta;
+			SplashUV1[V + 3] = Meta;
+
+			const FLinearColor Col(0.84f, 0.90f, 0.98f, Alpha);
+			SplashColors[V + 0] = Col;
+			SplashColors[V + 1] = Col;
+			SplashColors[V + 2] = Col;
+			SplashColors[V + 3] = Col;
+		}
+
+		if (!bSplashSectionCreated)
+		{
+			SplashMistMesh->CreateMeshSection_LinearColor(
+				0, SplashVerts, SplashIndices, SplashNormals, SplashUV0, SplashUV1, SplashColors, false);
+			bSplashSectionCreated = true;
+		}
+		else
+		{
+			SplashMistMesh->UpdateMeshSection_LinearColor(
+				0, SplashVerts, SplashNormals, SplashUV0, SplashUV1, SplashColors, false);
+		}
 	}
 }
 
@@ -1184,11 +1696,17 @@ void UTourWeatherSubsystem::StepTrackWetnessFromCars(
 	LastSteppedWetnessGen = Sim->GetGeneration();
 }
 
-void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar)
+void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar, bool bEnableVolumetricHeadlights)
 {
-	// Compute closest rival car directly ahead of the focus car (<18 m, forward cone) for smooth
-	// close-following headlight glare attenuation (prevents blowing out leading cars' rear diffusers).
+	using namespace TourWeather::Constants;
+	// 1. Compute closest rival car directly ahead of the focus car (<18 m, forward cone) for smooth
+	//    close-following headlight glare attenuation, AND find up to 3 closest rivals within 40 m
+	//    for M4 unshadowed rear crimson wet-road reflection bounce lights!
 	float LeadCarDistCm = -1.0f;
+	TArray<TPair<double, int32>, TInlineAllocator<MaxCachedVehicles>> CloseRivals;
+	const bool bWantWetCrimsonBounce = !VisualState.bShowroomIsolated
+		&& (VisualState.GlobalWetness > 0.15f || VisualState.RainLightActive > 0.5f);
+
 	if (IsValid(FocusCar))
 	{
 		const FVector FocusPos = FocusCar->GetActorLocation();
@@ -1208,6 +1726,24 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 					LeadCarDistCm = (LeadCarDistCm < 0.0f) ? DistF : FMath::Min(LeadCarDistCm, DistF);
 				}
 			}
+			if (bWantWetCrimsonBounce && DistCm <= RearCrimsonBounceMaxDistCm)
+			{
+				CloseRivals.Add(TPair<double, int32>(DistCm, J));
+			}
+		}
+		if (CloseRivals.Num() > MaxRearCrimsonBounceRivals)
+		{
+			CloseRivals.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key < B.Key; });
+			CloseRivals.SetNum(MaxRearCrimsonBounceRivals);
+		}
+	}
+
+	uint32 BounceSlotMask = 0u;
+	for (const TPair<double, int32>& Pair : CloseRivals)
+	{
+		if (Pair.Value >= 0 && Pair.Value < 32)
+		{
+			BounceSlotMask |= (1u << uint32(Pair.Value));
 		}
 	}
 
@@ -1222,13 +1758,37 @@ void UTourWeatherSubsystem::UpdateCarWeatherLighting(const ATourDriver* FocusCar
 		}
 
 		const bool bIsFocus = (D == FocusCar);
+		const float CarSpeedMps = FMath::Clamp(float(D->Speed) * (1.0f / 3.6f), 0.0f, 120.0f);
+		const bool bAllowCrimsonBounce = bWantWetCrimsonBounce
+			&& (bIsFocus || ((I < 32) && ((BounceSlotMask & (1u << uint32(I))) != 0u)));
+
+		float RedBounceDrive = 0.0f;
+		if (bAllowCrimsonBounce)
+		{
+			const float BrakeVal = FMath::Clamp(FMath::Max(CarBody->GetBrakeIntensity(), D->BrakeInput), 0.0f, 1.0f);
+			float RainPulse = 0.0f;
+			if (VisualState.RainLightActive > 0.5f)
+			{
+				const float PhaseOff = static_cast<float>(I % 8) * 0.19f;
+				const float Cyc = FMath::Frac((VisualState.WeatherTimeS + PhaseOff) * 4.0f);
+				const float Pulse = FMath::SmoothStep(0.0f, 0.08f, Cyc) * (1.0f - FMath::SmoothStep(0.46f, 0.56f, Cyc));
+				RainPulse = 0.30f + 0.70f * Pulse;
+			}
+			// Taillight DRL baseline + brake surge + 4 Hz FIA rain strobe
+			RedBounceDrive = FMath::Clamp(0.42f + BrakeVal * 1.10f + RainPulse * 0.78f, 0.0f, 2.0f);
+		}
+
 		CarBody->SetWeatherLightingState(
 			I,
 			bIsFocus,
 			VisualState.RainLightActive,
 			VisualState.HeadlightBoost,
 			VisualState.bShowroomIsolated,
-			bIsFocus ? LeadCarDistCm : -1.0f);
+			bIsFocus ? LeadCarDistCm : -1.0f,
+			CarSpeedMps,
+			bAllowCrimsonBounce,
+			RedBounceDrive,
+			bEnableVolumetricHeadlights);
 	}
 }
 
@@ -1402,10 +1962,11 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	VisualState.RainIntensity = bInShowroom ? 0.0f : Phase.RainIntensity;
 	VisualState.RainRateMmPerHr = bInShowroom ? 0.0f : Phase.RainRateMmPerHr;
 	VisualState.CloudCoverage = Phase.CloudCoverage;
-	VisualState.WindVelocityMps = FVector3f(
-		WindBaseXMps + WindRainGainXMps * VisualState.RainIntensity,
-		WindBaseYMps + WindRainGainYMps * VisualState.RainIntensity,
-		0.0f);
+
+	// Item 458 M8: Dynamic multi-harmonic storm wind gusts (drives rain slant, squall sheets, ripples, spray & audio).
+	float GustAlpha = 0.0f;
+	VisualState.WindVelocityMps = EvaluateWindGust(VisualState.WeatherTimeS, VisualState.RainIntensity, Seed, GustAlpha);
+	VisualState.WindGustAlpha = GustAlpha;
 
 	// Interpolate atmosphere recipe continuously during dynamic weather transitions.
 	const TourLookDev::FTourAtmosphereRecipe RecipeA =
@@ -1415,10 +1976,40 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	const TourLookDev::FTourAtmosphereRecipe LiveRecipe =
 		FTourLookDev::LerpAtmosphereRecipe(RecipeA, RecipeB, Phase.BlendAlpha);
 
+	// Item 458 M8: Subtle distant in-cloud sheet lightning & delayed distant thunder (25-45 s in HeavyRain, default ON).
+	const bool bLightningSettingOn = PrimaryDriver ? PrimaryDriver->Settings.bStormLightning : true;
+	const bool bLightningEnabled = bLightningSettingOn && IsStormLightningCVarEnabled() && !bRenderStabilityActive;
+	FStormLightningEval LightningEval = EvaluateStormLightning(
+		VisualState.WeatherTimeS, VisualState.RainIntensity, bLightningEnabled, bInShowroom || bInCircuitShowcase, Seed);
+#if WITH_DEV_AUTOMATION_TESTS
+	if (bVisualProofForceLightning && !bInShowroom && VisualState.RainIntensity >= LightningMinRainThreshold)
+	{
+		LightningEval.FlashAlpha = 0.88f;
+	}
+#endif
+	VisualState.LightningFlashAlpha = LightningEval.FlashAlpha;
+	VisualState.ThunderEventId = LightningEval.ThunderEventId;
+	VisualState.ThunderIntensity = LightningEval.ThunderIntensity;
+	VisualState.ThunderPan = LightningEval.ThunderPan;
+
 	VisualState.AmbientTempC = LiveRecipe.AmbientTempC;
 	VisualState.TrackTempC = LiveRecipe.TrackTempC;
 	VisualState.SunAndSkyTint = ComputeSunAndSkyTint(LiveRecipe, VisualState.RainIntensity);
+	if (VisualState.LightningFlashAlpha > 1.e-4f)
+	{
+		VisualState.SunAndSkyTint = FMath::Lerp(
+			VisualState.SunAndSkyTint,
+			FLinearColor(0.76f, 0.86f, 1.00f, VisualState.SunAndSkyTint.A),
+			VisualState.LightningFlashAlpha * 0.35f);
+	}
 	VisualState.WetSprayBrightScale = FMath::Lerp(1.0f, WetSprayRainBrightScale, VisualState.RainIntensity);
+
+	const TourSettings::EQualityPreset ActiveQuality = PrimaryDriver
+		? PrimaryDriver->Settings.Quality
+		: TourSettings::EQualityPreset::Epic;
+	const bool bWantRainVolFog = !bInCircuitShowcase && !bTopDownShowcase
+		&& FTourLookDev::ShouldEnableRainVolumetricFog(Phase.CurrentState, bInShowroom, ActiveQuality);
+	VisualState.bRainVolumetricFogActive = bWantRainVolFog;
 
 	// Apply live dynamic atmosphere lerping with throttled static SkyLight recapture (|dCloud|>=0.12 && dt>=5s).
 	if (VisualState.bDynamicActive && !bInShowroom && !bInCircuitShowcase && SafeDt > 0.0f)
@@ -1433,7 +2024,20 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		}
 		FTourLookDev::ApplyAtmosphereRecipeLive(
 			World, CircuitId, LiveRecipe, bCloudsVisible,
-			bDoRecapture, /*bInShowroom=*/false, Phase.CurrentState);
+			bDoRecapture, /*bInShowroom=*/false, Phase.CurrentState, {}, ActiveQuality);
+	}
+	else
+	{
+		// Enforce M4 rain-only cropped VolumetricFog gate even on static presets / Showroom / Quality switches.
+		FTourLookDev::ApplyRainVolumetricFog(
+			World, nullptr, nullptr, Phase.CurrentState, bInShowroom || bInCircuitShowcase || bTopDownShowcase, ActiveQuality);
+	}
+
+	// Apply subtle distant in-cloud sheet lightning modulation during HeavyRain (and cleanly restore when flash ends).
+	if (!bInShowroom && (VisualState.LightningFlashAlpha > 1.e-4f || Phase.CurrentState == ETourResolvedWeatherState::HeavyRain))
+	{
+		FTourLookDev::ApplyStormLightningFlash(
+			World, LiveRecipe, VisualState.LightningFlashAlpha, bCloudsVisible, bInShowroom);
 	}
 
 	// Step 20 Hz track wetness PDE when on track and not paused.
@@ -1464,14 +2068,16 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		VisualState.RainLightActive,
 		VisualState.HeadlightBoost);
 
-	// Query active camera location, FOV, and world velocity for GPU toroidal rain & rain lens PP.
+	// Query active camera location, rotation, FOV, and world velocity for GPU toroidal rain, M6 squalls/splashes & rain lens PP.
 	FVector CamPosCm = FVector::ZeroVector;
+	FRotator CamRot = FRotator::ZeroRotator;
 	float CamFovDeg = bHasCameraNotify ? LastCamFovDeg : DefaultHorizontalFovDeg;
 	if (const APlayerController* PC = World->GetFirstPlayerController())
 	{
 		if (PC->PlayerCameraManager)
 		{
 			CamPosCm = PC->PlayerCameraManager->GetCameraLocation();
+			CamRot = PC->PlayerCameraManager->GetCameraRotation();
 			if (!bHasCameraNotify)
 			{
 				CamFovDeg = FMath::Clamp(PC->PlayerCameraManager->GetFOVAngle(), MinFallbackFovDeg, MaxFallbackFovDeg);
@@ -1555,13 +2161,30 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 	// Push all 11 frozen MPC_TourWeather parameters.
 	PushMpcParameters(World, VisualState);
 
-	// Update 1-DC GPU Toroidal Rain visibility (0 cost when dry, in Showroom, or in TopDown overview).
+	// Update 1-DC GPU Toroidal Rain + M6 Squall Sheets + M6 Ground/Roof Splash Mist (0 cost when dry/Showroom/TopDown).
 	const bool bWantRainVolume = (VisualState.RainIntensity > RainVolumeActiveThreshold) && !bInShowroom && !bTopDownShowcase;
+	const bool bWantSquallSheets = bWantRainVolume && !bInCircuitShowcase
+		&& (ActiveQuality != TourSettings::EQualityPreset::Low);
+	const bool bWantSplashMist = bWantRainVolume && !bInCircuitShowcase && !bRenderStabilityActive
+		&& (ActiveQuality != TourSettings::EQualityPreset::Low)
+		&& (ActiveQuality != TourSettings::EQualityPreset::Medium);
 	if (bWantRainVolume)
 	{
 		if (ATourRainVolumeActor* Rain = EnsureRainVolume())
 		{
-			Rain->SetRainVisible(true);
+			const bool bHasFocus = IsValid(FocusCar);
+			const FVector FocusPos = bHasFocus ? FocusCar->GetActorLocation() : CamPosCm;
+			const FRotator FocusRot = bHasFocus ? FocusCar->GetActorRotation() : CamRot;
+			float GroundZCm = bHasFocus ? float(FocusPos.Z - 46.0) : float(CamPosCm.Z - 140.0);
+			if (bHasFocus && FocusCar->WheelSlipState[2].bSupported != 0)
+			{
+				GroundZCm = FocusCar->WheelSlipState[2].ContactPointCm.Z;
+			}
+			const float HeadEnable = (bHasFocus && VisualState.HeadlightBoost > 1.05f) ? 1.0f : 0.0f;
+			Rain->UpdateFrameEffects(
+				CamPosCm, CamRot, GroundZCm, FocusPos, FocusRot, bHasFocus, HeadEnable,
+				VisualState.RainIntensity, VisualState.WeatherTimeS,
+				true, bWantSquallSheets, bWantSplashMist);
 		}
 	}
 	else if (IsValid(RainVolume))
@@ -1602,8 +2225,8 @@ void UTourWeatherSubsystem::Tick(float DeltaTime)
 		}
 	}
 
-	// Update per-car GT3 FIA 4 Hz rain light stagger, distant headlight preservation & focus-only SpotLights.
-	UpdateCarWeatherLighting(FocusCar);
+	// Update per-car GT3 FIA 4 Hz rain light stagger, M2 CarSpeedMps, M4 volumetric headlights & crimson bounce lights.
+	UpdateCarWeatherLighting(FocusCar, bWantRainVolFog);
 
 #if WITH_DEV_AUTOMATION_TESTS
 	TickVisualProofCapture(World, PrimaryDriver, Track, Drivers);
@@ -1634,6 +2257,7 @@ void UTourWeatherSubsystem::TickVisualProofCapture(
 			VisualProofStationM = -1.0;
 			FParse::Value(FCommandLine::Get(), TEXT("TourRainProofStationM="), VisualProofStationM);
 			bVisualProofPair = FParse::Param(FCommandLine::Get(), TEXT("TourRainProofPair"));
+			bVisualProofForceLightning = FParse::Param(FCommandLine::Get(), TEXT("TourRainForceLightning"));
 			VisualProofFrames = 0;
 			bVisualProofShotTaken = false;
 			bVisualProofSecondShotTaken = false;

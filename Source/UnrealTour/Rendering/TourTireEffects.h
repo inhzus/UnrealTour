@@ -34,20 +34,22 @@ namespace TourTireEffects
 		inline constexpr int32 FocusCarPuffBudget    = 160;
 		inline constexpr int32 RivalPerCarPuffBudget = 32;
 
-		// Dedicated 1-DC 512-pool wet tire spray capacity (Epic 512 = 160 focus + 48x7 rivals).
-		inline constexpr int32 MaxWetSprayPuffs           = 512;
-		inline constexpr int32 FocusCarWetSprayBudget     = 160;
-		inline constexpr int32 RivalPerCarWetSprayBudget  = 48;
-		inline constexpr float WetSprayBaseCullDistCm     = 7500.f;  // 75 m @ 75 deg -> 150 m @ <= 37.5 deg TV telephoto
-		inline constexpr float WetSprayMaxCullDistCm      = 15000.f; // 150 m hard ceiling
-		inline constexpr float WetSprayMinSpeedMps        = 12.0f;   // m/s (~43 km/h) minimum speed for aerodynamic spray lift
+		// Item 458 M3: High-Density 3-Layer ACC-Intense wet spray & diffuser twin-vortex capacity
+		// (Epic 1.0x = 2048, High 0.75x = 1536, Med 0.50x = 1024, Low 0.25x = 512; 1 DC zero-RT mesh).
+		inline constexpr int32 MaxWetSprayPuffs           = 2048;
+		inline constexpr int32 FocusCarWetSprayBudget     = 448;
+		inline constexpr int32 RivalPerCarWetSprayBudget  = 256;
+		inline constexpr float WetSprayBaseCullDistCm     = 8500.f;  // 85 m @ 75 deg -> 160 m @ <= 37.5 deg TV telephoto
+		inline constexpr float WetSprayMaxCullDistCm      = 16000.f; // 160 m hard ceiling
+		inline constexpr float WetSprayMinSpeedMps        = 10.0f;   // m/s (~36 km/h) minimum speed for aerodynamic spray lift
 		inline constexpr float WetSprayMinWetness         = 0.12f;   // minimum effective wetness after dry-line suppression
-		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.26f;   // 4K overdraw hard cap for focus car
-		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.18f;   // 4K overdraw hard cap for chasing/leading rivals
-		inline constexpr float WetSprayMaxSpawnRateHz     = 22.0f;
-		inline constexpr float WetSprayMinCooldownS       = 0.028f;
-		inline constexpr float WetSprayMinSpacingCm       = 68.0f;
-		inline constexpr float WetSprayWakeDragTauS       = 0.52f;
+		inline constexpr float WetSprayFocusPeakAlphaCap  = 0.34f;   // ACC-Intense focus car plume ceiling
+		inline constexpr float WetSprayRivalPeakAlphaCap  = 0.38f;   // ACC-Intense dense following-visibility occlusion ceiling
+		inline constexpr float WetSprayMaxSpawnRateHz     = 34.0f;   // high-density multi-layer emission rate
+		inline constexpr float WetSprayMinCooldownS       = 0.016f;
+		inline constexpr float WetSprayMinSpacingCm       = 44.0f;
+		inline constexpr float WetSprayWakeDragTauS       = 0.72f;
+		inline constexpr float WetSprayMaxScreenRadRatio  = 0.30f;   // allows immersive ACC close-following wake occlusion without full-screen stall
 
 		// Rival distance LOD culling & following-visibility attenuation (cm).
 		inline constexpr float RivalMidLodDistCm         = 2500.f; // 25 m: coarser skid step
@@ -109,6 +111,14 @@ namespace TourTireEffects
 		GravelDust  = 2,
 		GrassMist   = 3,
 		WetSpray    = 4,
+	};
+
+	// Item 458 M3: 3-Layer multi-scale wet tire & diffuser aerodynamic spray morphology.
+	enum class EWetSprayLayer : uint8
+	{
+		ContactSplash  = 0, // Low tire contact-patch discrete high-speed water splash jet
+		RoosterTail    = 1, // Wheel-arch dense trailing rooster-tail plume
+		DiffuserVortex = 2, // Rear diffuser counter-rotating twin-vortex wake cloud (ACC-Intense)
 	};
 
 	struct FQualityBudget
@@ -318,9 +328,11 @@ private:
 };
 
 /**
- * Zero-allocation dedicated 1-draw-call 512-pool wet tire spray & rear diffuser roost plume.
- * Completely decoupled from RubberSmoke/GravelDust so wet spray never competes for 384 smoke slots,
- * drops sharply on carved Dynamic Dry Lines, and uses FOV-scaled rival culling up to 150 m.
+ * Zero-allocation dedicated 1-draw-call 2,048-pool 3-layer ACC-Intense wet tire & diffuser
+ * twin-vortex spray system (ContactSplash + RoosterTail + DiffuserVortex).
+ * Completely decoupled from RubberSmoke/GravelDust, drops sharply on carved Dynamic Dry Lines,
+ * advects with live wind gusts, injects real-time crimson taillight/brake/4Hz FIA rain-light
+ * internal backscatter, and uses zero-RT UTourVfxQuadMeshComponent (0.000 ms HWRT BLAS).
  */
 struct UNREALTOUR_API FTourWetSprayPool
 {
@@ -335,12 +347,15 @@ public:
 		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
 
 	void StepSimulationAndCommit(UTourVfxQuadMeshComponent* Mesh, const FVector& CameraPosCm,
-		const FRotator& CameraRot, float DeltaSeconds, bool bVisible);
+		const FRotator& CameraRot, float DeltaSeconds, bool bVisible,
+		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);
 
 	bool IsInitialized() const { return bInitialized; }
 	int32 GetActivePuffBudget() const { return ActivePuffBudget; }
 	int32 GetActivePuffCount() const { return ActivePuffCount; }
+	int32 GetActivePuffCountByLayer(TourTireEffects::EWetSprayLayer Layer) const;
 	uint64 GetTotalPuffsSpawned() const { return TotalPuffsSpawned; }
+	uint64 GetTotalPuffsSpawnedByLayer(TourTireEffects::EWetSprayLayer Layer) const;
 	int32 GetDrawCallCount() const { return bMeshSectionVisible ? 1 : 0; }
 	uint64 GetAllocatedBytes() const;
 	bool HasFiniteVertices() const;
@@ -353,14 +368,17 @@ private:
 		bool bAlive = false;
 		uint32 OwnerCarId = 0;
 		bool bOwnerIsFocus = false;
+		TourTireEffects::EWetSprayLayer Layer = TourTireEffects::EWetSprayLayer::RoosterTail;
+		float VortexSign = 0.f; // -1 = left diffuser vortex, +1 = right diffuser vortex, 0 = non-vortex
+		FVector VortexSideAxis = FVector::RightVector;
 		FVector PosCm = FVector::ZeroVector;
 		FVector VelCmS = FVector::ZeroVector;
 		float AgeS = 0.f;
-		float LifetimeS = 0.65f;
+		float LifetimeS = 0.75f;
 		float StartRadiusCm = 20.f;
-		float EndRadiusCm = 115.f;
+		float EndRadiusCm = 140.f;
 		float BuoyancyCmS2 = 18.f;
-		float PeakAlpha = 0.16f;
+		float PeakAlpha = 0.22f;
 		float RotationRad = 0.f;
 		float SpinRateRadS = 0.f;
 		float SeedPhase = 0.f;
@@ -370,6 +388,8 @@ private:
 	struct FWheelSprayEmitter
 	{
 		float SpawnAccum = 0.f;
+		float SplashAccum = 0.f;
+		float VortexAccum = 0.f;
 		float CooldownS = 0.f;
 		FVector LastSpawnPosCm = FVector::ZeroVector;
 		bool bHasLastSpawn = false;
@@ -395,6 +415,7 @@ private:
 	int32 ActivePuffCount = 0;
 	int32 NextRecycleCursor = 0;
 	uint64 TotalPuffsSpawned = 0;
+	uint64 SpawnedByLayer[3] = {};
 	double SimTimeS = 0.0;
 
 	FSprayPuff Puffs[TourTireEffects::Constants::MaxWetSprayPuffs];
@@ -434,7 +455,8 @@ public:
 		bool bIsFocusCar, float DistanceToCameraCm, float CameraFovDeg,
 		const float (&LocalWetness)[4], const float (&LocalPuddleNorm)[4], const float (&LocalDryLine)[4],
 		bool bRainLightTint, float DeltaSeconds, float RearRedLightDrive = 0.0f);
-	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds);
+	void CommitFrame(const FVector& CameraPosCm, const FRotator& CameraRot, float DeltaSeconds,
+		const FVector3f& WindVelocityMps = FVector3f::ZeroVector);
 
 	// Inspection & verification helpers.
 	UTourVfxQuadMeshComponent* GetSkidmarkComponent() const { return SkidmarkMesh.Get(); }

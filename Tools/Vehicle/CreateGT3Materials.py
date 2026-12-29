@@ -20,7 +20,11 @@ glTF, so Flip Green Channel is enabled on import for Unreal's DirectX layout.
 """
 from pathlib import Path
 import os
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import VehicleWetnessHelper as vwet
 
 ROOT = Path(__file__).resolve().parents[2]
 TEX_DIR = ROOT / "Saved" / "GT3Vehicle" / "textures_ue"
@@ -277,42 +281,68 @@ def build_glass(tex):
     mpc_showroom = expression(mat, "CollectionParameter", -980, 1520, collection=weather_mpc, parameter_name="ShowroomMask")
     cam_vec = expression(mat, "CameraVectorWS", -980, -320)
     norm_ws = expression(mat, "VertexNormalWS", -980, -220)
+    wpos = expression(mat, "WorldPosition", -1240, 1680)
+    local_pos = expression(
+        mat, "TransformPosition", -980, 1680,
+        transform_source_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD,
+        transform_type=u.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL,
+    )
+    wire(wpos, local_pos, "")
+    local_normal = expression(
+        mat, "Transform", -980, 1780,
+        transform_source_type=u.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD,
+        transform_type=u.MaterialVectorCoordTransform.TRANSFORM_LOCAL,
+    )
+    wire(norm_ws, local_normal, "")
+    veh_wet = vwet.build_vehicle_wetness_node(mat, local_pos, local_normal, norm_ws, is_glass=True, x=-560, y=1680)
+
     op_inputs = []
-    for pname in ("BaseA", "OpScale", "N", "V"):
+    for pname in ("BaseA", "OpScale", "N", "V", "Wet"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         op_inputs.append(pin)
     opacity = expression(
         mat, "Custom", -260, -560,
-        description="Fresnel automotive glass opacity",
+        description="Fresnel automotive glass opacity + M2 rain droplet beading",
         inputs=op_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
         code="""
 float ndv = saturate(abs(dot(normalize(N), normalize(V))));
 float fresnel = pow(1.0 - ndv, 2.8);
 float baseOp = saturate(BaseA * OpScale);
-return saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
+float outOp = saturate(lerp(baseOp, max(baseOp, 0.96), fresnel * 0.85));
+if (Wet.w > 1e-4)
+{
+    outOp = saturate(outOp + Wet.z * 0.065 * Wet.w);
+}
+return outOp;
 """,
     )
     wire(base, opacity, "BaseA", "A")
     wire(op_scale, opacity, "OpScale")
     wire(norm_ws, opacity, "N")
     wire(cam_vec, opacity, "V")
+    wire(veh_wet, opacity, "Wet")
     metallic_scaled = mul(mat, mr, metal_scale, -260, 80, a_pin="B", b_pin="")
     rough_inputs = []
-    for pname in ("R", "M", "N"):
+    for pname in ("R", "M", "N", "Wet"):
         pin = u.CustomInput()
         pin.set_editor_property("input_name", pname)
         rough_inputs.append(pin)
     rough = expression(
         mat, "Custom", -260, -140,
-        description="Optical glass roughness + metallic mirror Specular AA clamp",
+        description="Optical glass roughness + metallic mirror Specular AA clamp + M2 wet streaks",
         inputs=rough_inputs,
         output_type=u.CustomMaterialOutputType.CMOT_FLOAT1,
         code="""
 float clearGlassR = clamp(min(R, 0.055), 0.012, 0.08);
 if (M < 0.5)
 {
+    if (Wet.w > 1e-4)
+    {
+        float wetR = lerp(max(clearGlassR, 0.052), 0.010, Wet.z);
+        return lerp(clearGlassR, wetR, Wet.w);
+    }
     return clearGlassR;
 }
 float3 nNorm = normalize(N);
@@ -327,6 +357,7 @@ return max(0.09, aaRough);
     wire(mr, rough, "R", "G")
     wire(metallic_scaled, rough, "M")
     wire(norm_ws, rough, "N")
+    wire(veh_wet, rough, "Wet")
     base_tinted = mul(mat, base, base_scale, -260, -420, a_pin="RGB", b_pin="")
     em_inputs = []
     for pname in ("EmisTex", "EmStrength", "UseDual", "IdleRef", "PeakRef", "RainIdle", "RainPeak",
@@ -384,7 +415,15 @@ return crimson * totalInt;
     output(rough, "ROUGHNESS")
     output(expression(mat, "Constant", -260, -20, r=0.92), "SPECULAR")
     output(metallic_scaled, "METALLIC")
-    output(nrm, "NORMAL", "RGB")
+    wet_glass_nrm = vwet._custom(
+        mat, -20, 200, "M2 Glass droplet/rivulet normal (preserves mirror chrome)",
+        """
+if (Wet.w <= 1e-4 || M >= 0.5) return BaseN;
+return normalize(float3(BaseN.x + Wet.x * 1.15, BaseN.y + Wet.y * 1.15, max(BaseN.z, 0.25)));
+""",
+        3, BaseN=(nrm, "RGB"), Wet=veh_wet, M=metallic_scaled,
+    )
+    output(wet_glass_nrm, "NORMAL")
     output(emissive, "EMISSIVE_COLOR")
     output(opacity, "OPACITY")
     finish_material(mat, "M_GT3Glass")

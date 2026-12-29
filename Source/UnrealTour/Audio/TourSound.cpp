@@ -115,6 +115,9 @@ void FVoice::ResetVoiceState(const FFrame& Target)
     State.ListenerRainOcclusion = Unit(FMath::IsFinite(Target.ListenerRainOcclusion) ? Target.ListenerRainOcclusion : 0.f);
     State.TrackWetnessGlobal = Unit(FMath::IsFinite(Target.TrackWetnessGlobal) ? Target.TrackWetnessGlobal : 0.f);
     State.RainWindSpeedMps = FMath::Clamp(FMath::IsFinite(Target.RainWindSpeedMps) ? Target.RainWindSpeedMps : 0.f, 0.f, 30.f);
+    State.ThunderEventId = Target.ThunderEventId;
+    State.ThunderIntensity = Unit(FMath::IsFinite(Target.ThunderIntensity) ? Target.ThunderIntensity : 0.f);
+    State.ThunderPan = FMath::Clamp(FMath::IsFinite(Target.ThunderPan) ? Target.ThunderPan : 0.f, -1.f, 1.f);
     State.bTvBroadcast = Target.bTvBroadcast;
     State.bPerWheelWetnessAuthoritative = Target.bPerWheelWetnessAuthoritative;
     State.EngineTorqueNorm = FMath::IsFinite(Target.EngineTorqueNorm) ? Target.EngineTorqueNorm : -1.f;
@@ -559,6 +562,9 @@ void FVoice::RenderSingleSubBlock(const FFrame& Target, int32 SubCount, float* O
         }
         State.TrackWetnessGlobal += SubSlow * (Unit(FMath::IsFinite(Target.TrackWetnessGlobal) ? Target.TrackWetnessGlobal : 0.f) - State.TrackWetnessGlobal);
         State.RainWindSpeedMps = FMath::Clamp(FMath::IsFinite(Target.RainWindSpeedMps) ? Target.RainWindSpeedMps : 0.f, 0.f, 30.f);
+        State.ThunderEventId = Target.ThunderEventId;
+        State.ThunderIntensity = Unit(FMath::IsFinite(Target.ThunderIntensity) ? Target.ThunderIntensity : 0.f);
+        State.ThunderPan = FMath::Clamp(FMath::IsFinite(Target.ThunderPan) ? Target.ThunderPan : 0.f, -1.f, 1.f);
         State.bTvBroadcast = Target.bTvBroadcast;
         State.bPerWheelWetnessAuthoritative = Target.bPerWheelWetnessAuthoritative;
     }

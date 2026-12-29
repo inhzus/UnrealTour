@@ -10,6 +10,7 @@
 #include "TourDisplayPhysicsDebug.h"
 #include "TourSlateAIGrid.h"
 #include "TourSlateAiRadarChart.h"
+#include "TourSlateInvalidation.h"
 #include "TourSlatePauseMenu.h"
 #include "TourSlateRaceResults.h"
 
@@ -17,9 +18,14 @@
 #include "Engine/Font.h"
 #include "Fonts/CompositeFont.h"
 #include "HAL/FileManager.h"
+#include "Input/HittestGrid.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Rendering/DrawElements.h"
+#include "Types/PaintArgs.h"
+#include "Widgets/SLeafWidget.h"
+#include "Widgets/SWindow.h"
 #include <limits>
 
 namespace
@@ -3127,6 +3133,202 @@ bool FTourDisplayV3RainWeatherHudTest::RunTest(const FString&)
                 PauseZh.Contains(Case.ZhToken) && ContainsCjk(PauseZh));
             TestTrue(*FString::Printf(TEXT("ZH Results subtitle contains localized weather '%s' (got '%s')"), Case.ZhToken, *ResultsZh),
                 ResultsZh.Contains(Case.ZhToken) && ContainsCjk(ResultsZh));
+        }
+    }
+
+    return true;
+}
+
+namespace
+{
+class SHudPaintCounterWidget final : public SLeafWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SHudPaintCounterWidget) {}
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments&)
+    {
+        SetCanTick(false);
+    }
+
+    virtual FVector2D ComputeDesiredSize(float) const override
+    {
+        return FVector2D(1600.0, 900.0);
+    }
+
+    virtual int32 OnPaint(
+        const FPaintArgs& /*Args*/,
+        const FGeometry& AllottedGeometry,
+        const FSlateRect& /*MyCullingRect*/,
+        FSlateWindowElementList& OutDrawElements,
+        int32 LayerId,
+        const FWidgetStyle& /*InWidgetStyle*/,
+        bool /*bParentEnabled*/) const override
+    {
+        ++PaintCount;
+        LastPaintedSpeedKph = LiveSpeedKph;
+        FSlateDrawElement::MakeBox(
+            OutDrawElements,
+            LayerId,
+            AllottedGeometry.ToPaintGeometry(),
+            FCoreStyle::Get().GetBrush("WhiteBrush"),
+            ESlateDrawEffect::None,
+            FLinearColor::White);
+        return LayerId + 1;
+    }
+
+    int32 LiveSpeedKph = 0;
+    mutable int32 PaintCount = 0;
+    mutable int32 LastPaintedSpeedKph = -1;
+};
+} // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourDisplayHudInvalidationLiveUpdateTest, "UnrealTour.Display.HudInvalidationLiveUpdate",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourDisplayHudInvalidationLiveUpdateTest::RunTest(const FString&)
+{
+    // 1. Policy contract: -RenderOffScreen disables SInvalidationPanel caching; normal play keeps it enabled.
+    TestFalse(TEXT("Offscreen rendering disables SInvalidationPanel caching"),
+        TourSlateInvalidation::ShouldAllowInvalidationCaching(/*bRenderingOffScreen=*/true));
+    TestTrue(TEXT("Visible-window rendering keeps SInvalidationPanel caching enabled"),
+        TourSlateInvalidation::ShouldAllowInvalidationCaching(/*bRenderingOffScreen=*/false));
+
+    // 2. Active HUD repaint cadence contract: fixed-timestep & offscreen always repaint regardless of wall-clock dt.
+    constexpr double TargetCadenceS = 1.0 / 60.0;
+    constexpr double ShortWallDtS = 0.005;
+    TestFalse(TEXT("Real-time gameplay respects 60 Hz cadence when wall-clock dt < 1/60s"),
+        TourSlateInvalidation::ShouldRepaintActiveHud(ShortWallDtS, TargetCadenceS, false, false, false));
+    TestTrue(TEXT("Real-time gameplay repaints when wall-clock dt >= 1/60s"),
+        TourSlateInvalidation::ShouldRepaintActiveHud(TargetCadenceS, TargetCadenceS, false, false, false));
+    TestTrue(TEXT("Fixed-timestep capture always repaints active HUD even when wall-clock dt < 1/60s"),
+        TourSlateInvalidation::ShouldRepaintActiveHud(ShortWallDtS, TargetCadenceS, false, true, false));
+    TestTrue(TEXT("Offscreen rendering always repaints active HUD even when wall-clock dt < 1/60s"),
+        TourSlateInvalidation::ShouldRepaintActiveHud(ShortWallDtS, TargetCadenceS, false, false, true));
+
+    // 3. Live Slate panel paint verification (mirrors UE 5.9 offscreen prepass-skip vs visible-window fast path).
+    if (TestTrue(TEXT("Slate application initialized for invalidation panel test"), FSlateApplication::IsInitialized()))
+    {
+        const TSharedRef<SWindow> DummyWindow = SNew(SWindow)
+            .ClientSize(FVector2D(1600.0, 900.0))
+            .CreateTitleBar(false);
+        const FGeometry PanelGeo = FGeometry::MakeRoot(FVector2f(1600.f, 900.f), FSlateLayoutTransform(1.f));
+        const FSlateRect CullRect(0.f, 0.f, 1600.f, 900.f);
+        const FWidgetStyle Style;
+
+        auto PaintAnyPanelOnce = [&](const TSharedRef<SInvalidationPanel>& Panel, double TimeS)
+        {
+            FHittestGrid HittestGrid;
+            HittestGrid.SetHittestArea(FVector2D::ZeroVector, FVector2D(1600.0, 900.0));
+            FPaintArgs PaintArgs(nullptr, HittestGrid, FVector2D::ZeroVector, TimeS, 1.f / 30.f);
+            FSlateWindowElementList ElementList(DummyWindow);
+            Panel->Paint(PaintArgs, PanelGeo, CullRect, ElementList, 0, Style, true);
+        };
+
+        // 3a. Prepass-skipped path (exact UE 5.9 -RenderOffScreen symptom where Window->IsVisible()==false):
+        //     first confirm raw SInvalidationPanel freezes on Frame 1 when prepass is skipped,
+        //     then verify STourInvalidationPanel repaints live telemetry on every frame.
+        {
+            TSharedPtr<SHudPaintCounterWidget> RawCounter;
+            const TSharedRef<SInvalidationPanel> RawPanel =
+                SNew(SInvalidationPanel)
+                [
+                    SAssignNew(RawCounter, SHudPaintCounterWidget)
+                ];
+            RawPanel->SetCanCache(true);
+
+            RawCounter->LiveSpeedKph = 0;
+            PaintAnyPanelOnce(RawPanel, 0.033);
+            TestEqual(TEXT("Control raw SInvalidationPanel paints Frame 1 (0 KM/H)"), RawCounter->PaintCount, 1);
+
+            RawCounter->LiveSpeedKph = 148;
+            RawCounter->Invalidate(EInvalidateWidgetReason::Paint);
+            PaintAnyPanelOnce(RawPanel, 2.0);
+            TestEqual(TEXT("Control raw SInvalidationPanel freezes on Frame 1 when prepass is skipped"), RawCounter->PaintCount, 1);
+            TestEqual(TEXT("Control raw SInvalidationPanel remains stuck at 0 KM/H"), RawCounter->LastPaintedSpeedKph, 0);
+
+            TSharedPtr<SHudPaintCounterWidget> Counter;
+            const TSharedRef<STourInvalidationPanel> Panel =
+                SNew(STourInvalidationPanel)
+                [
+                    SAssignNew(Counter, SHudPaintCounterWidget)
+                ];
+            Panel->SetCanCache(true);
+
+            Counter->LiveSpeedKph = 0;
+            PaintAnyPanelOnce(Panel, 0.033);
+            TestEqual(TEXT("Prepass-skipped Frame 1 paints initial HUD (0 KM/H)"), Counter->PaintCount, 1);
+            TestEqual(TEXT("Prepass-skipped Frame 1 captured 0 KM/H"), Counter->LastPaintedSpeedKph, 0);
+
+            Counter->LiveSpeedKph = 148;
+            Counter->Invalidate(EInvalidateWidgetReason::Paint);
+            PaintAnyPanelOnce(Panel, 2.0);
+            TestEqual(TEXT("Prepass-skipped Frame 2 repaints live HUD without freezing"), Counter->PaintCount, 2);
+            TestEqual(TEXT("Prepass-skipped Frame 2 captured updated 148 KM/H"), Counter->LastPaintedSpeedKph, 148);
+
+            Counter->LiveSpeedKph = 274;
+            Counter->Invalidate(EInvalidateWidgetReason::Paint);
+            PaintAnyPanelOnce(Panel, 8.0);
+            TestEqual(TEXT("Prepass-skipped Frame 3 repaints live HUD continuously"), Counter->PaintCount, 3);
+            TestEqual(TEXT("Prepass-skipped Frame 3 captured updated 274 KM/H"), Counter->LastPaintedSpeedKph, 274);
+        }
+
+        // 3b. Explicit offscreen uncached policy (SetCanCache(false)): paints live every frame directly.
+        {
+            TSharedPtr<SHudPaintCounterWidget> Counter;
+            const TSharedRef<STourInvalidationPanel> Panel =
+                SNew(STourInvalidationPanel)
+                [
+                    SAssignNew(Counter, SHudPaintCounterWidget)
+                ];
+            Panel->SetCanCache(false);
+
+            Counter->LiveSpeedKph = 52;
+            PaintAnyPanelOnce(Panel, 1.0);
+            Counter->LiveSpeedKph = 215;
+            PaintAnyPanelOnce(Panel, 5.0);
+            TestEqual(TEXT("Uncached offscreen policy paints every frame directly"), Counter->PaintCount, 2);
+            TestEqual(TEXT("Uncached offscreen policy reflects live telemetry (215 KM/H)"), Counter->LastPaintedSpeedKph, 215);
+        }
+
+        // 3c. Normal visible-window path (SlatePrepass runs before Paint): after initial 2-frame
+        //     geometry/prepass stabilization, static frames hit cache and invalidated frames repaint via PaintFastPath.
+        {
+            TSharedPtr<SHudPaintCounterWidget> Counter;
+            const TSharedRef<STourInvalidationPanel> Panel =
+                SNew(STourInvalidationPanel)
+                [
+                    SAssignNew(Counter, SHudPaintCounterWidget)
+                ];
+            Panel->SetCanCache(true);
+
+            // Warmup Frames 1..2: Frame 1 latches AllottedGeometry (calling InvalidateRootLayout),
+            // Frame 2 drains that prepass invalidation and stabilizes the fast-path cache.
+            Counter->LiveSpeedKph = 110;
+            Panel->SlatePrepass(1.f);
+            PaintAnyPanelOnce(Panel, 1.0);
+            Panel->SlatePrepass(1.f);
+            PaintAnyPanelOnce(Panel, 1.016);
+            const int32 SettledPaintCount = Counter->PaintCount;
+            TestTrue(TEXT("Visible-window warmup painted initial HUD"), SettledPaintCount >= 1);
+            TestEqual(TEXT("Visible-window warmup painted 110 KM/H"), Counter->LastPaintedSpeedKph, 110);
+
+            // Static Frame 3 (no invalidation) -> must hit fast-path cache (0 child repaints).
+            Panel->SlatePrepass(1.f);
+            PaintAnyPanelOnce(Panel, 1.024);
+            TestEqual(TEXT("Visible-window static frame hits invalidation cache (no redundant repaint)"),
+                Counter->PaintCount, SettledPaintCount);
+
+            // Invalidated Frame 4 -> PaintFastPath repaints child with new telemetry.
+            Counter->LiveSpeedKph = 242;
+            Counter->Invalidate(EInvalidateWidgetReason::Paint);
+            Panel->SlatePrepass(1.f);
+            PaintAnyPanelOnce(Panel, 1.041);
+            TestEqual(TEXT("Visible-window invalidated frame repaints via PaintFastPath"),
+                Counter->PaintCount, SettledPaintCount + 1);
+            TestEqual(TEXT("Visible-window invalidated frame painted updated 242 KM/H"),
+                Counter->LastPaintedSpeedKph, 242);
         }
     }
 

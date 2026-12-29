@@ -1,4 +1,5 @@
 #include "../HUD/TourDisplayInternal.h"
+#include "../HUD/TourSlateInvalidation.h"
 #include "../HUD/TourSlatePauseMenu.h"
 #include "../HUD/TourSlateRaceResults.h"
 #include "../HUD/TourSlateAIGrid.h"
@@ -8,9 +9,9 @@
 #include "Engine/Canvas.h"
 #include "Engine/GameViewportClient.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
-#include "Widgets/SInvalidationPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Animation/CurveSequence.h"
 
@@ -437,7 +438,12 @@ public:
             {
                 constexpr double HudRepaintIntervalS = 1.0 / 60.0;
                 const double NowS = FPlatformTime::Seconds();
-                if (GIsAutomationTesting || (NowS - LastHudPaintTimeS) >= HudRepaintIntervalS)
+                if (TourSlateInvalidation::ShouldRepaintActiveHud(
+                        NowS - LastHudPaintTimeS,
+                        HudRepaintIntervalS,
+                        GIsAutomationTesting,
+                        FApp::UseFixedTimeStep(),
+                        TourSlateInvalidation::IsSlateRenderingOffScreen()))
                 {
                     bDirty = true;
                 }
@@ -568,11 +574,13 @@ void ATourDisplay::DrawHUD()
     }
     if (!Root)
     {
-        // P1.2-C: Wrap STourRoot in SInvalidationPanel so STourRoot's 60 Hz HUD cadence & static Menu
-        // invalidation cache Slate draw elements & render batches instead of repainting every frame.
+        // P1.2-C + Item 497: Wrap STourRoot in STourInvalidationPanel so normal visible-window play
+        // keeps 60 Hz HUD & static Menu fast-path caching, while -RenderOffScreen (where UE 5.9
+        // skips SlatePrepass on the invisible dummy FGenericWindow) and prepass-skipped paints
+        // bypass stale cached elements and keep the HUD updating live on every frame.
         Layer=SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
             [SNew(SBox).WidthOverride(1600).HeightOverride(900)
-                [SNew(SInvalidationPanel)[SAssignNew(Root,STourRoot)]]];
+                [SNew(STourInvalidationPanel)[SAssignNew(Root,STourRoot)]]];
         Viewport->AddViewportWidgetContent(Layer.ToSharedRef(),10);
     }
     if (Layer->GetVisibility() != EVisibility::HitTestInvisible)

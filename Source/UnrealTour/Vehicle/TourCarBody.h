@@ -57,6 +57,12 @@ public:
 	static constexpr double RivalDetailExitMidDistCm = 3000.0;        // 30.0 m -> return HeroClose (hysteresis lower)
 	static constexpr double RivalDetailEnterFarDistCm = 6500.0;       // 65.0 m -> enter DistantFar
 	static constexpr double RivalDetailExitFarDistCm = 5800.0;        // 58.0 m -> return DistantMid
+	// Item 554: Telephoto TV FOV-normalized detail distance (75 deg chase = 1.0x, clamped [0.25, 1.25]).
+	static constexpr float ReferenceChaseHorizontalFovDeg = 75.0f;    // Reference chase HFOV (scale = 1.0)
+	static constexpr float MinDetailFovDeg = 15.0f;                   // Minimum clamped camera HFOV
+	static constexpr float MaxDetailFovDeg = 120.0f;                  // Maximum clamped camera HFOV
+	static constexpr double MinDetailFovDistScale = 0.25;             // Telephoto distance scale floor (<= 4x zoom)
+	static constexpr double MaxDetailFovDistScale = 1.25;             // Wide-angle distance scale ceiling
 	static constexpr double RivalWheelHWRTDisableDistCm = 1800.0;     // 18.0 m -> disable rotating wheel/caliper HWRT
 	static constexpr double RivalWheelHWRTEnableDistCm = 1500.0;      // 15.0 m -> re-enable wheel/caliper HWRT
 	// Performance 1.1 (P1.1-C1): Non-focus rival wheel LOD1 hysteresis (cm; < 2 mm rolling-radius delta).
@@ -234,6 +240,11 @@ public:
 	// in rain and inside M_Gt3Mirror; in dry clear daylight preserve the legacy >35 m opaque swap.
 	static bool ShouldUseDistantOpaqueGlass(ERivalDetailTier Tier, bool bHeadlightsBoosted);
 	static ERivalDetailTier ComputeDetailTier(double CameraDistanceCm, ERivalDetailTier CurrentTier, bool bForceHero);
+	// Item 554: Scale raw camera distance by tan(HFov/2)/tan(75 deg/2) so narrow-FOV TV telephoto cameras
+	// select LOD/glass tiers by apparent screen size while wide chase camera thresholds stay 1.0x unchanged.
+	static double ComputeFovScaledDistanceCm(double RawDistCm, float CameraHorizontalFovDeg);
+	// Item 554: Shell HWRT TLAS culling stays strictly gated on raw world distance (>65 m off, <58 m on).
+	static bool ComputeShellRayTracingEnabled(double RawCameraDistanceCm, bool bCurrentEnabled, bool bForceHero);
 	// Item 295 (T1.6): Hysteresis gates for rival wheel/caliper HWRT (>18 m off, <15 m on)
 	// and distant brake caliper visibility (>30 m hidden, <26 m shown). Showroom hero stays true.
 	static bool ComputeWheelRayTracingEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero);
@@ -295,6 +306,7 @@ private:
 	float AppliedCarSpeedMps = -2.f;
 	int32 GlassSlotIndex = INDEX_NONE;
 	ERivalDetailTier DetailTier = ERivalDetailTier::HeroClose;
+	bool bShellRayTracingEnabled = true;
 	bool bWheelRayTracingEnabled = true;
 	bool bCalipersVisible = true;
 	bool bRivalWheelLod1Active = false;

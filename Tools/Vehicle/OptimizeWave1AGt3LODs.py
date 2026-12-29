@@ -8,17 +8,14 @@ Run headless with UE 5.9 editor commandlet (StaticMeshEditorSubsystem):
 import json
 import os
 from pathlib import Path
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from VehicleLodBuilder import configure_gt3_shell_lods
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIXES = ["MercedesAmgGT3Evo", "BmwM4GT3", "McLaren720SGT3"]
-
-SHELL_LODS = [
-    (1.00,  1.00),  # LOD0: Hero Showroom 70mm telephoto (pinned via ForcedLodModel=1)
-    (0.26,  0.85),  # LOD1: ~100-115k tris — Gameplay chase cam & close drafting
-    (0.085, 0.35),  # LOD2:  ~34-38k tris — Mid-range AI cars (35-65 m)
-    (0.030, 0.14),  # LOD3:  ~12-14k tris — Far AI cars (65 m+)
-]
 
 WHEEL_LODS = [
     (1.00, 1.00),
@@ -84,7 +81,9 @@ def configure_mesh_lods(sub, assets, path, lod_specs):
 def optimize_car(sub, assets, prefix):
     dest = f"/Game/Vehicle/{prefix}"
     report = {}
-    report[f"SM_{prefix}_Shell"] = configure_mesh_lods(sub, assets, f"{dest}/SM_{prefix}_Shell", SHELL_LODS)
+    report[f"SM_{prefix}_Shell"] = configure_gt3_shell_lods(
+        sub, assets, f"{dest}/SM_{prefix}_Shell", log_prefix="[OptimizeWave1AGt3LODs]"
+    )
     if os.getenv("WAVE1A_SHELL_ONLY") != "1":
         for corner in ("FL", "FR", "RL", "RR"):
             wname = f"SM_{prefix}_Wheel{corner}"

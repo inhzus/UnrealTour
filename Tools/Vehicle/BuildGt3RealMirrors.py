@@ -21,7 +21,12 @@ Run headless with UE 5.9 editor commandlet (StaticMeshEditorSubsystem):
 """
 import math
 import os
+from pathlib import Path
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from VehicleLodBuilder import configure_gt3_shell_lods
 
 asset_tools = u.AssetToolsHelpers.get_asset_tools()
 assets = u.EditorAssetLibrary
@@ -321,62 +326,20 @@ def assign_mirror_slot(sub, spec, mirror_mi):
         if sname in name_to_mi and name_to_mi[sname] is not None:
             smat.set_editor_property("material_interface", name_to_mi[sname])
     sm.set_editor_property("static_materials", rebuilt_mats)
+    assert assets.save_loaded_asset(sm, False), f"Failed saving mirror-assigned LOD0 {path}"
 
-    # Rebuild precision 4-LOD chain with HWRT aligned to rendering LODs (50aadc5 contract).
-    ns = sub.get_nanite_settings(sm)
-    if ns.enabled:
-        ns.enabled = False
-        sub.set_nanite_settings(sm, ns, apply_changes=False)
-
-    lod_specs = spec["shell_lods"]
-    opts = u.StaticMeshReductionOptions()
-    opts.auto_compute_lod_screen_size = False
-    opts.reduction_settings = [
-        u.StaticMeshReductionSettings(percent_triangles=pct, screen_size=ss)
-        for pct, ss in lod_specs
-    ]
-    built = sub.set_lods(sm, opts)
-    assert built == len(lod_specs), f"{path}: expected {len(lod_specs)} LODs, got {built}"
-
-    sm.set_editor_property("support_ray_tracing", True)
-    rt_proxy = sm.get_editor_property("ray_tracing_proxy_settings")
-    if rt_proxy.get_editor_property("enabled"):
-        rt_proxy.set_editor_property("enabled", False)
-        sm.set_editor_property("ray_tracing_proxy_settings", rt_proxy)
-
+    # Rebuild exterior-only precision 4-LOD chain (Item 554 Option A SSOT) preserving MIRROR on LOD0/LOD1,
+    # HWRT alignment to active rendering LOD, and GLASS/MIRROR exclusion from HWRT & shadow casting.
+    lods_info = configure_gt3_shell_lods(sub, assets, path, log_prefix="[BuildGt3RealMirrors]")
+    sm = assets.load_asset(path)
     final_slots = [str(s.get_editor_property("material_slot_name")) for s in sm.get_editor_property("static_materials")]
     assert "MIRROR" in final_slots, f"{path}: MIRROR slot lost after build! slots={final_slots}"
-    glass_slot = final_slots.index("GLASS") if "GLASS" in final_slots else -1
-    mirror_slot = final_slots.index("MIRROR")
-
-    mirror_lods_present = []
-    for lod_idx in range(built):
-        has_mirror_sec = False
-        lod_secs = []
-        for sec_idx in range(sm.get_num_sections(lod_idx)):
-            ms = sub.get_lod_material_slot(sm, lod_idx, sec_idx)
-            lod_secs.append((sec_idx, ms, final_slots[ms] if ms < len(final_slots) else "?"))
-            if ms == glass_slot:
-                sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
-                sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
-            elif ms == mirror_slot:
-                # Mirror glass receives outgoing Lumen HWRT reflection rays from opaque G-buffer,
-                # while excluding the thin mirror pane from BLAS/shadow eliminates grazing self-intersection.
-                sub.enable_section_visible_in_ray_tracing(sm, False, lod_idx, sec_idx)
-                sub.enable_section_cast_shadow(sm, False, lod_idx, sec_idx)
-                has_mirror_sec = True
-        u.log(f"[BuildGt3RealMirrors] {spec['name']} LOD{lod_idx} secs={lod_secs}")
-        mirror_lods_present.append(has_mirror_sec)
-
-    assert mirror_lods_present[0] and mirror_lods_present[1], (
-        f"{path}: MIRROR section missing on LOD0/LOD1! present={mirror_lods_present}"
-    )
+    mirror_lods_present = [("MIRROR" in d["sections"]) for d in lods_info]
 
     bb_after = sm.get_bounding_box()
     assert abs(bb_after.max.x - raw_max_x) < 0.5 and abs(bb_after.min.x - raw_min_x) < 0.5, (
         f"{path}: bounds drifted vs LOD0 raw vertices! raw=[{raw_min_x:.2f},{raw_max_x:.2f}] after={bb_after}"
     )
-    assert assets.save_loaded_asset(sm, False), f"Failed saving {path}"
 
     ln = [x / l_count for x in l_n]
     rn = [x / r_count for x in r_n]

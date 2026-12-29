@@ -1877,6 +1877,33 @@ bool ATourCarBody::ComputeWheelRayTracingEnabled(double CameraDistanceCm, bool b
 	return bCurrentEnabled ? (CameraDistanceCm <= RivalWheelHWRTDisableDistCm) : (CameraDistanceCm < RivalWheelHWRTEnableDistCm);
 }
 
+double ATourCarBody::ComputeFovScaledDistanceCm(double RawDistCm, float CameraHorizontalFovDeg)
+{
+	if (!FMath::IsFinite(RawDistCm) || RawDistCm <= 0.0)
+	{
+		return RawDistCm;
+	}
+	const double SafeFovDeg = FMath::IsFinite(CameraHorizontalFovDeg)
+		? FMath::Clamp(double(CameraHorizontalFovDeg), double(MinDetailFovDeg), double(MaxDetailFovDeg))
+		: double(ReferenceChaseHorizontalFovDeg);
+	const double RefTanHalf = FMath::Tan(FMath::DegreesToRadians(double(ReferenceChaseHorizontalFovDeg) * 0.5));
+	const double CamTanHalf = FMath::Tan(FMath::DegreesToRadians(SafeFovDeg * 0.5));
+	const double FovScale = FMath::Clamp(CamTanHalf / RefTanHalf, MinDetailFovDistScale, MaxDetailFovDistScale);
+	return RawDistCm * FovScale;
+}
+
+bool ATourCarBody::ComputeShellRayTracingEnabled(double RawCameraDistanceCm, bool bCurrentEnabled, bool bForceHero)
+{
+	if (bForceHero || !FMath::IsFinite(RawCameraDistanceCm) || RawCameraDistanceCm < 0.0)
+	{
+		return true;
+	}
+	// Keep shell HWRT TLAS culling strictly gated on raw world distance (>65 m off, <58 m on).
+	return bCurrentEnabled
+		? (RawCameraDistanceCm <= RivalDetailEnterFarDistCm)
+		: (RawCameraDistanceCm < RivalDetailExitFarDistCm);
+}
+
 bool ATourCarBody::ComputeCaliperVisible(double CameraDistanceCm, bool bCurrentVisible, bool bForceHero)
 {
 	if (bForceHero || !FMath::IsFinite(CameraDistanceCm) || CameraDistanceCm < 0.0)
@@ -2642,12 +2669,6 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 			}
 		}
 		bool bFlagsChanged = false;
-		// Item 295 (T1.6): Remove distant (>65 m) rival shells from the HWRT TLAS.
-		if (bool(StaticShell->bVisibleInRayTracing) != !bFar)
-		{
-			StaticShell->bVisibleInRayTracing = !bFar;
-			bFlagsChanged = true;
-		}
 		if (bool(StaticShell->bCastContactShadow) != !bFar)
 		{
 			StaticShell->bCastContactShadow = !bFar;
@@ -2792,16 +2813,28 @@ void ATourCarBody::Tick(float DeltaSeconds)
 		return;
 	}
 	const double DistCm = FVector::Dist(GetActorLocation(), PC->PlayerCameraManager->GetCameraLocation());
-	const ERivalDetailTier NextTier = ComputeDetailTier(DistCm, DetailTier, bShowroomHeroLOD);
+	const double EffectiveDistCm = ComputeFovScaledDistanceCm(DistCm, PC->PlayerCameraManager->GetFOVAngle());
+	const ERivalDetailTier NextTier = ComputeDetailTier(EffectiveDistCm, DetailTier, bShowroomHeroLOD);
 	if (NextTier != DetailTier)
 	{
 		ApplyDetailTier(NextTier);
 	}
+	// Keep shell & wheel HWRT TLAS culling strictly gated on raw world distance (zero TV telephoto TLAS bloat).
+	const bool bNextShellRT = ComputeShellRayTracingEnabled(DistCm, bShellRayTracingEnabled, bShowroomHeroLOD);
+	if (bNextShellRT != bShellRayTracingEnabled)
+	{
+		bShellRayTracingEnabled = bNextShellRT;
+		if (StaticShell && bool(StaticShell->bVisibleInRayTracing) != bShellRayTracingEnabled)
+		{
+			StaticShell->bVisibleInRayTracing = bShellRayTracingEnabled;
+			StaticShell->MarkRenderStateDirty();
+		}
+	}
 	const bool bIsFocusCar = bLastReportedFocusCar
 		|| (GetAttachParentActor() != nullptr && (GetAttachParentActor() == PC->GetPawn() || GetAttachParentActor() == PC->GetViewTarget()));
 	const bool bNextWheelRT = ComputeWheelRayTracingEnabled(DistCm, bWheelRayTracingEnabled, bShowroomHeroLOD);
-	const bool bNextCalipersVis = ComputeCaliperVisible(DistCm, bCalipersVisible, bShowroomHeroLOD);
-	const bool bNextWheelLod1 = ComputeRivalWheelLod1Active(DistCm, bRivalWheelLod1Active, bShowroomHeroLOD || bIsFocusCar);
+	const bool bNextCalipersVis = ComputeCaliperVisible(EffectiveDistCm, bCalipersVisible, bShowroomHeroLOD);
+	const bool bNextWheelLod1 = ComputeRivalWheelLod1Active(EffectiveDistCm, bRivalWheelLod1Active, bShowroomHeroLOD || bIsFocusCar);
 	if (bNextWheelRT != bWheelRayTracingEnabled || bNextCalipersVis != bCalipersVisible || bNextWheelLod1 != bRivalWheelLod1Active)
 	{
 		ApplyWheelAndCaliperHygiene(bNextWheelRT, bNextCalipersVis, bNextWheelLod1);

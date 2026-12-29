@@ -16,16 +16,14 @@ Why Precision Multi-LOD instead of Nanite on SM_GT3_Shell:
   and 8-car grid primitive/shadow cost by ~77-85% with zero warnings.
 """
 import os
+from pathlib import Path
+import sys
 import unreal as u
 
-DEST = "/Game/Vehicle/GT3"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from VehicleLodBuilder import configure_gt3_shell_lods
 
-SHELL_LODS = [
-    (1.00,  1.00),  # LOD0: 729,713 tris — Showroom 70mm telephoto hero (pinned via ForcedLodModel=1)
-    (0.20,  0.85),  # LOD1: ~146k tris   — Gameplay chase cam & close wheel-to-wheel (2x SU7 detail)
-    (0.06,  0.35),  # LOD2:  ~44k tris   — Mid-range AI cars (12-35 m)
-    (0.018, 0.14),  # LOD3:  ~13k tris   — Far AI cars (35 m+)
-]
+DEST = "/Game/Vehicle/GT3"
 
 WHEEL_LODS = [
     (1.00, 1.00),   # LOD0: 18,802 tris
@@ -91,7 +89,7 @@ def main():
     assert sub is not None, "StaticMeshEditorSubsystem unavailable; run with -ExecutePythonScript="
 
     if os.getenv("GT3_WHEELS_ONLY") != "1":
-        configure_mesh_lods(sub, assets, f"{DEST}/SM_GT3_Shell", SHELL_LODS)
+        configure_gt3_shell_lods(sub, assets, f"{DEST}/SM_GT3_Shell", log_prefix="[OptimizeGT3LODs]")
     if os.getenv("GT3_SHELL_ONLY") == "1":
         u.log("[OptimizeGT3LODs] Shell-only multi-LOD & HWRT alignment complete.")
         return

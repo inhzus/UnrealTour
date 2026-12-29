@@ -16,17 +16,14 @@ Follows Item 178/179 & Visuals Item 95 lessons:
 import json
 import os
 from pathlib import Path
+import sys
 import unreal as u
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from VehicleLodBuilder import configure_gt3_shell_lods
 
 ROOT = Path(__file__).resolve().parents[2]
 DEST = "/Game/Vehicle/Porsche992GT3R"
-
-SHELL_LODS = [
-    (1.00,  1.00),  # LOD0: ~421k tris — Showroom 70mm telephoto hero (pinned via ForcedLodModel=1)
-    (0.25,  0.85),  # LOD1: ~105k tris — Gameplay chase cam & close wheel-to-wheel
-    (0.08,  0.35),  # LOD2:  ~34k tris — Mid-range AI cars (12-35 m)
-    (0.028, 0.14),  # LOD3:  ~12k tris — Far AI cars (35 m+)
-]
 
 WHEEL_LODS = [
     (1.00, 1.00),   # LOD0: ~10.9k tris
@@ -97,7 +94,9 @@ def main():
     assert sub is not None, "StaticMeshEditorSubsystem unavailable; run with -ExecutePythonScript="
 
     report = {}
-    report["SM_Porsche992GT3R_Shell"] = configure_mesh_lods(sub, assets, f"{DEST}/SM_Porsche992GT3R_Shell", SHELL_LODS)
+    report["SM_Porsche992GT3R_Shell"] = configure_gt3_shell_lods(
+        sub, assets, f"{DEST}/SM_Porsche992GT3R_Shell", log_prefix="[OptimizePorsche992GT3RLODs]"
+    )
     if os.getenv("P992_SHELL_ONLY") != "1":
         for corner in ("FL", "FR", "RL", "RR"):
             wname = f"SM_Porsche992GT3R_Wheel{corner}"

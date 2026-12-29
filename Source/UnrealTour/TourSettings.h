@@ -164,6 +164,7 @@ namespace TourSettings
         HeightOffset,
         Hud,
         ProximityRadar,
+        HudSafeZoneMarginPct,
         ManualCooldownLap,
         PerfOverlay,
         WindowMode,
@@ -236,6 +237,7 @@ namespace TourSettings
         double HeightOffsetCm = 0.0;
         bool bHud = true;
         bool bShowProximityRadar = true;
+        double HudSafeZoneMarginPct = 0.0; // Ultrawide horizontal HUD anchor inset [0.0..0.20], default 0% (0 regression)
         EPerfOverlayMode PerfOverlay = EPerfOverlayMode::Compact;
         ETourWindowMode WindowMode = ETourWindowMode::Default;
         FString Resolution = TEXT("default");
@@ -381,6 +383,7 @@ namespace TourSettings
         TOptional<bool> BrakeAssist;
         TOptional<double> GripScale;
         TOptional<double> BrakeGamma;
+        TOptional<double> HudSafeZoneMarginPct;
         TOptional<ETourDamageMode> DamageMode;
         TOptional<FString> AssistPreset;
         TOptional<bool> Abs;

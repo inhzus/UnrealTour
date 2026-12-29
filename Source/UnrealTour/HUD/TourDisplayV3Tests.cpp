@@ -293,10 +293,7 @@ bool FTourDisplayV3BrakingAndTelemetryTest::RunTest(const FString&)
     TestEqual(TEXT("Invalid non-positive params -> omitted (0)"),
         ComputeSuggestedTargetGear(true, 92., 5, 0.0, 4.37, Gt3Ratios, 8600.), 0);
 
-    // 3. Signed margin & steering formatting (no -0).
-    TestEqual(TEXT("Positive margin"), FormatSignedMarginM(41.6), FString(TEXT("+42 m")));
-    TestEqual(TEXT("Negative margin"), FormatSignedMarginM(-4.2), FString(TEXT("-4 m")));
-    TestEqual(TEXT("Near-zero negative avoids -0 m"), FormatSignedMarginM(-0.2), FString(TEXT("0 m")));
+    // 3. Signed steering formatting (no -0).
     TestEqual(TEXT("Positive steer"), FormatSignedSteerDeg(14.2), FString(TEXT("+14\u00B0")));
     TestEqual(TEXT("Negative steer"), FormatSignedSteerDeg(-8.7), FString(TEXT("-9\u00B0")));
     TestEqual(TEXT("Zero steer avoids -0"), FormatSignedSteerDeg(-0.2), FString(TEXT("0\u00B0")));
@@ -443,7 +440,7 @@ bool FTourDisplayV3BrakingAndTelemetryTest::RunTest(const FString&)
     TestFalse(TEXT("Valid within 250ms"), Fresh.IsStale());
     Fresh.ResetRun();
     TestTrue(TEXT("ResetRun clears valid sample and history"),
-        Fresh.IsStale() && Fresh.GTrailCount == 0 && !Fresh.bHudAccelInit && !Fresh.TireDisplay[0].bTempSeeded);
+        Fresh.IsStale() && !Fresh.bHudAccelInit && !Fresh.TireDisplay[0].bTempSeeded);
 
     return true;
 }
@@ -717,9 +714,8 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
     TestEqual(TEXT("EN Lap header"), FormatLapHeader(4), FString(TEXT("LAP 04")));
     TestEqual(TEXT("EN Best label"), FString(BestLapLabel()), FString(TEXT("BEST")));
-    TestEqual(TEXT("EN KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
+    TestEqual(TEXT("EN Recover action"), FString(RecoverToTrackActionLabel()), FString(TEXT("RECOVER TO TRACK")));
     TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
-    TestEqual(TEXT("EN Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
     TestEqual(TEXT("EN Brake turn label"), FString(BrakeTurnLabel()), FString(TEXT("TURN")));
     TestEqual(TEXT("EN Brake target label"), FString(BrakeTargetLabel()), FString(TEXT("TARGET")));
     TestEqual(TEXT("EN Brake prepare action"), FormatV4PrepareAction(45.0), FString(TEXT("BRAKE IN 45 m")));
@@ -730,7 +726,6 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TestEqual(TEXT("EN Spectate mode"), FString(SpectateModeLabel()), FString(TEXT("SPECTATE")));
     TestEqual(TEXT("EN Exit spectate"), FString(ExitSpectateLabel()), FString(TEXT("EXIT")));
     TestEqual(TEXT("EN Exit AI"), FString(ExitAutoDriveLabel()), FString(TEXT("EXIT AI")));
-    TestEqual(TEXT("EN Start lights GO"), FString(StartLightsGoLabel()), FString(TEXT("GO")));
     TestEqual(TEXT("EN Wrong Way alert"), FString(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text), FString(TEXT("WRONG WAY")));
     TestEqual(TEXT("EN Lap Invalid alert"), FString(EvaluateActiveAlert(false, true, false, 1., false, false, false, true).Text), FString(TEXT("LAP INVALID")));
 
@@ -738,10 +733,7 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
     TestEqual(TEXT("ZH menu keeps English-only HUD Lap header"), FormatLapHeader(4), FString(TEXT("LAP 04")));
     TestEqual(TEXT("ZH menu keeps English-only HUD Best label"), FString(BestLapLabel()), FString(TEXT("BEST")));
-    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
-    TestEqual(TEXT("ZH menu keeps English-only HUD Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
-    TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
-    TestEqual(TEXT("ZH menu keeps English-only HUD KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
+    TestEqual(TEXT("ZH menu keeps English-only HUD Recover action"), FString(RecoverToTrackActionLabel()), FString(TEXT("RECOVER TO TRACK")));
     TestEqual(TEXT("ZH menu keeps English-only HUD Brake turn label"), FString(BrakeTurnLabel()), FString(TEXT("TURN")));
     TestEqual(TEXT("ZH menu keeps English-only HUD Brake target label"), FString(BrakeTargetLabel()), FString(TEXT("TARGET")));
     TestEqual(TEXT("ZH menu keeps English-only HUD Brake prepare action"), FormatV4PrepareAction(45.0), FString(TEXT("BRAKE IN 45 m")));
@@ -752,7 +744,6 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
     TestEqual(TEXT("ZH menu keeps English-only HUD Spectate mode"), FString(SpectateModeLabel()), FString(TEXT("SPECTATE")));
     TestEqual(TEXT("ZH menu keeps English-only HUD Exit spectate"), FString(ExitSpectateLabel()), FString(TEXT("EXIT")));
     TestEqual(TEXT("ZH menu keeps English-only HUD Exit AI"), FString(ExitAutoDriveLabel()), FString(TEXT("EXIT AI")));
-    TestEqual(TEXT("ZH menu keeps English-only HUD Start lights GO"), FString(StartLightsGoLabel()), FString(TEXT("GO")));
 
     // All 6 priority in-race HUD alerts stay 100% English-only under zh-CN menu language.
     TestEqual(TEXT("ZH menu keeps English-only HUD Wrong Way alert"), FString(EvaluateActiveAlert(true, true, false, 1., false, false, false, false).Text), FString(TEXT("WRONG WAY")));
@@ -844,7 +835,7 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
         };
         TestTrue(TEXT("ZH Lap header fits 92 px slot"), EstimateDesignWidth(FormatLapHeader(99), 17.f) <= 92.f);
         TestTrue(TEXT("ZH Best label fits 50 px slot before timestamp"), EstimateDesignWidth(BestLapLabel(), 13.f) <= 50.f);
-        TestTrue(TEXT("ZH Recover hint fits 264 px slot"), EstimateDesignWidth(RecoverToTrackHintLabel(), 14.f) <= 264.f);
+        TestTrue(TEXT("ZH Recover action fits 264 px slot"), EstimateDesignWidth(RecoverToTrackActionLabel(), 14.f) <= 264.f);
         TestTrue(TEXT("ZH Brake turn label fits 46 px slot"), EstimateDesignWidth(BrakeTurnLabel(), 14.f) <= 46.f);
         TestTrue(TEXT("ZH Brake target label fits 56 px slot"), EstimateDesignWidth(BrakeTargetLabel(), 14.f) <= 56.f);
         TestTrue(TEXT("ZH Brake prepare action (115 m) fits 194 px center cell"), EstimateDesignWidth(FormatV4PrepareAction(115.0), 19.f) <= 194.f);
@@ -854,15 +845,12 @@ bool FTourDisplayV3LocalizationTest::RunTest(const FString&)
         TestTrue(TEXT("ZH Standings gap fits 64 px slot"), EstimateDesignWidth(StandingsGapLabel(), 12.f) <= 64.f);
         TestTrue(TEXT("ZH Exit AI fits 234 px left footer"), EstimateDesignWidth(ExitAutoDriveLabel(), 15.f) <= 234.f);
         TestTrue(TEXT("ZH Exit Spectate fits 148 px center footer"), EstimateDesignWidth(ExitSpectateLabel(), 15.f) <= 148.f);
-        TestTrue(TEXT("ZH Start lights GO fits 380 px gantry"), EstimateDesignWidth(StartLightsGoLabel(), 48.f) <= 380.f);
     }
 
     // 6. Hot-swap back to English immediately restores English HUD strings.
     TourLoc::SetLanguage(ETourLanguage::English);
     TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
-    TestEqual(TEXT("Hot-swap back restores EN KBM Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
-    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
-    TestEqual(TEXT("Hot-swap back restores EN Gamepad Recover hint"), FString(RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
+    TestEqual(TEXT("Hot-swap back restores EN Recover action"), FString(RecoverToTrackActionLabel()), FString(TEXT("RECOVER TO TRACK")));
     TestEqual(TEXT("Hot-swap back restores EN Lap header"), FormatLapHeader(1), FString(TEXT("LAP 01")));
 
     return true;

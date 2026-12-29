@@ -148,6 +148,18 @@ namespace TourBindings
                 TEXT("Toggle corner braking cue HUD live"), TEXT("\u8D5B\u4E2D\u5B9E\u65F6\u663E\u9690\u5165\u5F2F\u5239\u8F66\u6307\u5F15 HUD"),
                 nullptr, {TEXT("B"), nullptr}, FVector2f(0.5f, 0.5f)
             },
+            {
+                EBindingGroup::Driving, EBindingContext::DrivingOnly,
+                TEXT("MFD Live Tuning (BB / TC / ABS)"), TEXT("\u8D5B\u4E2D MFD \u5B9E\u65F6\u8C03\u53C2\uFF08BB / TC / ABS\uFF09"),
+                TEXT("Up/Down select row; Left/Right or [ ] tune live"), TEXT("\u4E0A\u4E0B\u9009\u884C \u00B7 \u5DE6\u53F3\u6216 [ ] \u5B9E\u65F6\u8C03\u8282\u5239\u8F66\u504F\u7F6E / TC / ABS"),
+                TEXT("D-PAD"), {TEXT("ARROWS"), TEXT("[ / ]")}, PadAnchors::AnchorDPad
+            },
+            {
+                EBindingGroup::Driving, EBindingContext::DrivingOnly,
+                TEXT("Cycle MFD Page"), TEXT("\u5207\u6362 MFD \u9875\u9762"),
+                TEXT("Electronics \u00B7 Tyres & Brakes \u00B7 Relative \u00B7 Stint \u00B7 Off"), TEXT("\u7535\u63A7 \u00B7 \u8F6E\u80CE\u5239\u8F66 \u00B7 \u76F8\u5BF9\u8F66\u8DDD \u00B7 \u5708\u901F\u8F66\u51B5 \u00B7 \u9690\u85CF"),
+                TEXT("L3"), {TEXT("N"), nullptr}, PadAnchors::AnchorLS
+            },
 
             // --- 02. Camera & Inspect ---
             {
@@ -195,6 +207,12 @@ namespace TourBindings
                 nullptr, {TEXT("1 - 9"), nullptr}, FVector2f(0.5f, 0.5f)
             },
             {
+                EBindingGroup::Spectate, EBindingContext::SpectateOnly,
+                TEXT("Broadcast HUD Mode"), TEXT("\u8F6C\u64AD / \u9A7E\u9A76\u89C6\u56FE\u5207\u6362"),
+                TEXT("Toggle GTWC Lower-Third vs full telemetry strip"), TEXT("\u5728 GTWC \u8F6C\u64AD\u4E0B\u4E09\u5206\u4E4B\u4E00\u6761\u4E0E\u5B8C\u6574\u9A7E\u9A76\u9065\u6D4B\u95F4\u5207\u6362"),
+                nullptr, {TEXT("K"), nullptr}, FVector2f(0.5f, 0.5f)
+            },
+            {
                 EBindingGroup::Spectate, EBindingContext::All,
                 TEXT("Finish Skip / Results"), TEXT("\u51B2\u7EBF\u5FEB\u8FDB / \u7ED3\u7B97\u699C\u5355"),
                 TEXT("0.8s after line, manual cooldown, or spectate end"), TEXT("\u51B2\u7EBF 0.8s \u540E\u3001\u624B\u52A8\u51B7\u5374\u5708\u6216\u89C2\u6218\u5934\u8F66\u5B8C\u8D5B\u53EF\u7528"),
@@ -237,6 +255,12 @@ namespace TourBindings
                 TEXT("Reset / Apply & Save"), TEXT("\u8BBE\u7F6E\u91CD\u7F6E / \u5E94\u7528\u4FDD\u5B58"),
                 TEXT("Editable Settings tabs only (X menu-only)"), TEXT("\u4EC5\u53EF\u7F16\u8F91\u8BBE\u7F6E\u5206\u7C7B\u751F\u6548\uFF08X \u4EC5\u83DC\u5355\u529F\u80FD\uFF09"),
                 TEXT("X"), {TEXT("R"), TEXT("F")}, PadAnchors::AnchorX
+            },
+            {
+                EBindingGroup::SystemDebug, EBindingContext::All,
+                TEXT("Standings GAP / INT"), TEXT("\u6392\u540D\u699C GAP / INT \u5207\u6362"),
+                TEXT("Toggle gap-to-leader vs interval-to-car-ahead"), TEXT("\u5207\u6362\u8DDD\u5934\u8F66\u65F6\u5DEE\uFF08GAP\uFF09\u4E0E\u8DDD\u524D\u8F66\u95F4\u9694\uFF08INT\uFF09"),
+                nullptr, {TEXT("G"), nullptr}, FVector2f(0.5f, 0.5f)
             },
             {
                 EBindingGroup::SystemDebug, EBindingContext::All,
@@ -329,9 +353,9 @@ namespace TourBindings
                 ECalloutAccent::Crimson, false
             },
             {
-                ECalloutZone::LeftCol, 2, TEXT("LS"), nullptr, true, false, false, PadAnchors::AnchorLS,
-                TEXT("Steer Left / Right"), TEXT("\u5DE6\u53F3\u8F6C\u5411"),
-                TEXT("Tuned in Controls \u00B7 L3 unbound"), TEXT("\u53D7\u7075\u654F\u5EA6 / \u66F2\u7EBF / \u6B7B\u533A\u8C03\u8282 \u00B7 L3 \u672A\u7ED1\u5B9A"),
+                ECalloutZone::LeftCol, 2, TEXT("LS"), TEXT("L3"), true, false, false, PadAnchors::AnchorLS,
+                TEXT("Steer  \u00B7  Press L3 MFD Page"), TEXT("\u5DE6\u53F3\u8F6C\u5411  \u00B7  \u6309 L3 \u5207 MFD \u9875"),
+                TEXT("Tuned in Controls \u00B7 L3 cycles MFD"), TEXT("\u53D7\u64CD\u63A7\u9875\u66F2\u7EBF\u8C03\u8282 \u00B7 L3 \u5FAA\u73AF\u5207\u6362 MFD \u9875\u9762"),
                 ECalloutAccent::Crimson,
                 TEXT("Unbound in Spectate"), TEXT("\u89C2\u6218\u672A\u7ED1\u5B9A"),
                 TEXT("Steer in Drive \u00B7 Menu navigation"), TEXT("\u9A7E\u9A76\u6A21\u5F0F\u4E3A\u8F6C\u5411 \u00B7 \u83DC\u5355\u5185\u65B9\u5411\u5BFC\u822A"),
@@ -339,12 +363,12 @@ namespace TourBindings
             },
             {
                 ECalloutZone::LeftCol, 3, TEXT("D-PAD"), nullptr, false, false, true, PadAnchors::AnchorDPad,
+                TEXT("MFD Live Tuning (BB/TC/ABS)"), TEXT("\u8D5B\u4E2D MFD \u5B9E\u65F6\u8C03\u53C2"),
+                TEXT("Up/Down row \u00B7 Left/Right tune \u00B7 Menu nav"), TEXT("\u4E0A\u4E0B\u9009\u884C \u00B7 \u5DE6\u53F3\u8C03 BB/TC/ABS \u00B7 \u83DC\u5355\u5BFC\u822A"),
+                ECalloutAccent::Brass,
                 TEXT("Menu Navigation & Tuning"), TEXT("\u83DC\u5355\u5BFC\u822A\u4E0E\u53C2\u6570\u8C03\u8282"),
-                TEXT("Unbound on track \u00B7 Menu / Settings / Pause"), TEXT("\u8D5B\u4E2D\u672A\u7ED1\u5B9A \u00B7 \u4EC5\u4E3B\u83DC\u5355 / \u8BBE\u7F6E / \u6682\u505C"),
-                ECalloutAccent::Muted,
-                TEXT("Menu Navigation & Tuning"), TEXT("\u83DC\u5355\u5BFC\u822A\u4E0E\u53C2\u6570\u8C03\u8282"),
-                TEXT("Unbound on track \u00B7 Menu / Settings / Pause"), TEXT("\u8D5B\u4E2D\u672A\u7ED1\u5B9A \u00B7 \u4EC5\u4E3B\u83DC\u5355 / \u8BBE\u7F6E / \u6682\u505C"),
-                ECalloutAccent::Muted, false
+                TEXT("Unbound in Spectate \u00B7 Menu / Settings / Pause"), TEXT("\u89C2\u6218\u672A\u7ED1\u5B9A \u00B7 \u4EC5\u4E3B\u83DC\u5355 / \u8BBE\u7F6E / \u6682\u505C"),
+                ECalloutAccent::Muted, true
             },
 
             // Right Column (5 cards): RT, RB, Y, B, A (+ X menu-only notation)
@@ -460,6 +484,16 @@ namespace TourBindings
                 TEXT("Toggle corner braking cue HUD"), TEXT("\u8D5B\u4E2D\u5B9E\u65F6\u663E\u9690\u5165\u5F2F\u5239\u8F66\u6307\u5F15"),
                 {TEXT("B"), nullptr, nullptr, nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
             },
+            {
+                0, TEXT("MFD Live Tuning"), TEXT("MFD \u5B9E\u65F6\u8C03\u53C2"),
+                TEXT("Row Up/Dn \u00B7 BB/TC/ABS Left/Right"), TEXT("\u4E0A\u4E0B\u9009\u884C \u00B7 \u5DE6\u53F3\u6216 [ ] \u8C03 BB/TC/ABS"),
+                {TEXT("ARROWS"), TEXT("/"), TEXT("[ ]"), nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
+            },
+            {
+                0, TEXT("Cycle MFD Page"), TEXT("\u5207\u6362 MFD \u9875\u9762"),
+                TEXT("Elec \u00B7 Tyres \u00B7 Relative \u00B7 Stint \u00B7 Off"), TEXT("\u7535\u63A7 \u00B7 \u8F6E\u80CE \u00B7 \u76F8\u5BF9\u8F66\u8DDD \u00B7 \u5708\u901F \u00B7 \u9690\u85CF"),
+                {TEXT("N"), nullptr, nullptr, nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
+            },
 
             // Section 1: 02 / CAMERA & INSPECT (Column 1 top, 4 rows)
             {
@@ -499,6 +533,11 @@ namespace TourBindings
                 TEXT("0.8s after finish or manual cooldown"), TEXT("\u51B2\u7EBF 0.8s \u540E\u6216\u624B\u52A8\u51B7\u5374\u5708\u53EF\u7528"),
                 {TEXT("ENTER"), TEXT("/"), TEXT("SPACE"), nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
             },
+            {
+                2, TEXT("Broadcast HUD View"), TEXT("\u8F6C\u64AD / \u9A7E\u9A76\u89C6\u56FE\u5207\u6362"),
+                TEXT("GTWC Lower-Third vs driving strip"), TEXT("GTWC \u8F6C\u64AD\u6761\u4E0E\u5B8C\u6574\u9065\u6D4B\u95F4\u5207\u6362"),
+                {TEXT("K"), nullptr, nullptr, nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
+            },
 
             // Section 3: 04 / SYSTEM & MENU (Column 2 top, 5 rows)
             {
@@ -527,7 +566,12 @@ namespace TourBindings
                 {TEXT("R"), TEXT("/"), TEXT("F"), nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
             },
 
-            // Section 4: 05 / TELEMETRY & DEBUG (Column 2 bottom, 3 rows)
+            // Section 4: 05 / TELEMETRY & DEBUG (Column 2 bottom, 4 rows)
+            {
+                4, TEXT("Standings GAP / INT"), TEXT("\u6392\u540D\u699C GAP / INT"),
+                TEXT("Leader gap vs car-ahead interval"), TEXT("\u8DDD\u5934\u8F66\u65F6\u5DEE / \u8DDD\u524D\u8F66\u95F4\u9694\u5207\u6362"),
+                {TEXT("G"), nullptr, nullptr, nullptr}, {nullptr, nullptr, nullptr, nullptr}, false
+            },
             {
                 4, TEXT("Perf Overlay Cycle"), TEXT("\u6027\u80FD\u76D1\u63A7\u9762\u677F\u5FAA\u73AF"),
                 TEXT("Off \u00B7 Compact \u00B7 Detailed"), TEXT("\u5173\u95ED \u00B7 \u7CBE\u7B80 \u00B7 \u8BE6\u7EC6"),

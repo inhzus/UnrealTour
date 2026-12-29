@@ -172,8 +172,6 @@ struct FTourTelemetry
             double InOptLowC, double InOptHighC);
         void ResetThermalHistory();
     };
-    static constexpr int32 GTrailCapacity = 12;
-    static constexpr int32 GPeakCapacity = 30;
 
     FTire Tires[4];
     FTireDisplaySnapshot TireDisplay[4];
@@ -242,13 +240,6 @@ struct FTourTelemetry
     double HudClockS = 0.;
     FVector PrevWorldVelMps = FVector::ZeroVector;
     double HudLatG = 0., HudLongG = 0.;
-    FVector2D GTrail[GTrailCapacity] = {};
-    int32 GTrailCount = 0, GTrailHead = 0;
-    double GTrailAccumS = 0.;
-    FVector2D GPeakBuf[GPeakCapacity] = {};
-    int32 GPeakCount = 0, GPeakHead = 0;
-    double GPeakAccumS = 0.;
-    FVector2D PeakGVec = FVector2D::ZeroVector;
     bool bDualAxisG = false;
     // Wave 0 read-only in-race weather & tire compound HUD telemetry snapshot (zero CJK).
     FTourWeatherRuntimeTelemetry Weather;
@@ -351,11 +342,6 @@ namespace TourHudLayout
     inline constexpr float DetailedH = PerfDetailedDesignH * DesignToSlate;       // 80.f
 
     // Right rail: Combined opaque Timing + live Circuit Minimap panel (1528, 32, 360 x 336).
-    inline constexpr float RightPanelDesignX = 1528.f;
-    inline constexpr float RightPanelDesignY = 32.f;
-    inline constexpr float RightPanelDesignW = 360.f;
-    inline constexpr float RightPanelDesignH = 336.f;
-
     inline constexpr float TimingDesignX = 1528.f;
     inline constexpr float TimingDesignY = 32.f;
     inline constexpr float TimingDesignW = 360.f;
@@ -527,7 +513,6 @@ namespace TourHudLayout
         const TourDrive::FBrakeCue& Cue,
         double SpeedKph);
 
-    UNREALTOUR_API FString FormatSignedMarginM(double MarginM);
     UNREALTOUR_API FString FormatSignedSteerDeg(double SteerDeg);
 
     // Full In-Race HUD Visual Overhaul (Item 281) exact sRGB -> linear color contract.
@@ -619,7 +604,6 @@ namespace TourHudLayout
     UNREALTOUR_API const TCHAR* NextLapInvalidLabel();
     UNREALTOUR_API const TCHAR* BestLapLabel();
     UNREALTOUR_API const TCHAR* RecoverToTrackActionLabel();
-    UNREALTOUR_API const TCHAR* RecoverToTrackHintLabel();
     UNREALTOUR_API const TCHAR* BrakeTurnLabel();
     UNREALTOUR_API const TCHAR* BrakeTargetLabel();
     UNREALTOUR_API const TCHAR* BrakeCueLabel();
@@ -628,7 +612,6 @@ namespace TourHudLayout
     UNREALTOUR_API const TCHAR* SpectateModeLabel();
     UNREALTOUR_API const TCHAR* ExitSpectateLabel();
     UNREALTOUR_API const TCHAR* ExitAutoDriveLabel();
-    UNREALTOUR_API const TCHAR* StartLightsGoLabel();
 
     // Spectate-only focus driver + AI personality archetype readout (Bot Item 315; zero manual Race HUD clutter).
     inline constexpr float SpectateFocusDesignW = 424.f;

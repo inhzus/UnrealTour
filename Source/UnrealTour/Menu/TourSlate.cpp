@@ -255,6 +255,15 @@ namespace TourSlateInternal
         bool bResultsOpen = false;
         int32 ResultsFocus = -1;
         uint8 StandingsGapMode = 0;
+        uint8 MfdPinnedPage = 0;
+        bool bMfdLiveVisible = false;
+        uint8 MfdSelectedRow = 0;
+        int32 MfdAlphaStep = 0;
+        int32 MfdBrakeBiasDeciPct = 610;
+        int32 MfdTcTierIndex = 1;
+        int32 MfdAbsModeIndex = 3;
+        bool bBroadcastHudEnabled = true;
+        int32 HudSafeZonePctInt = 0;
         int32 FocusCarIndex = -1;
         int32 Gear = -99;
         int32 LapCount = -1;
@@ -309,8 +318,17 @@ namespace TourSlateInternal
                 S.ResultsFocus = Driver.GetRaceResultsFocusIndex();
             }
             S.StandingsGapMode = static_cast<uint8>(TourUI::GetStandingsGapMode());
+            S.MfdPinnedPage = static_cast<uint8>(TourUI::GetMfdPinnedPage());
+            S.bBroadcastHudEnabled = TourUI::IsSpectateBroadcastHudEnabled();
+            S.HudSafeZonePctInt = FMath::RoundToInt(Driver.Settings.HudSafeZoneMarginPct * 100.0);
             const ATourDriver* View = Driver.GetFocusedCar();
             if (!View) View = &Driver;
+            S.bMfdLiveVisible = View->Instruments.Mfd.bValid && View->Instruments.Mfd.bVisible;
+            S.MfdSelectedRow = static_cast<uint8>(View->Instruments.Mfd.SelectedRow);
+            S.MfdAlphaStep = FMath::RoundToInt(FMath::Clamp(View->Instruments.Mfd.ActiveAlpha, 0.f, 1.f) * 32.f);
+            S.MfdBrakeBiasDeciPct = FMath::RoundToInt(View->Instruments.Mfd.BrakeBiasFrontPct * 10.f);
+            S.MfdTcTierIndex = View->Instruments.Mfd.TcTierIndex;
+            S.MfdAbsModeIndex = View->Instruments.Mfd.AbsModeIndex;
             S.FocusCarIndex = Driver.GetFocusCarIndex();
             S.Gear = View->Instruments.Gear;
             S.LapCount = View->Lap.Count;
@@ -362,6 +380,15 @@ namespace TourSlateInternal
                 bResultsOpen == O.bResultsOpen &&
                 ResultsFocus == O.ResultsFocus &&
                 StandingsGapMode == O.StandingsGapMode &&
+                MfdPinnedPage == O.MfdPinnedPage &&
+                bMfdLiveVisible == O.bMfdLiveVisible &&
+                MfdSelectedRow == O.MfdSelectedRow &&
+                MfdAlphaStep == O.MfdAlphaStep &&
+                MfdBrakeBiasDeciPct == O.MfdBrakeBiasDeciPct &&
+                MfdTcTierIndex == O.MfdTcTierIndex &&
+                MfdAbsModeIndex == O.MfdAbsModeIndex &&
+                bBroadcastHudEnabled == O.bBroadcastHudEnabled &&
+                HudSafeZonePctInt == O.HudSafeZonePctInt &&
                 FocusCarIndex == O.FocusCarIndex &&
                 Gear == O.Gear &&
                 LapCount == O.LapCount &&
@@ -433,7 +460,8 @@ public:
         // while keeping Menu / Garage / Circuit / AI Grid / Settings (Page < 4) strictly on 1600x900 16:9 safe frame.
         if (Page == 4)
         {
-            ActiveHudLayout = TourUI::ResolveHudViewportLayout(float(CanvasSize.X), float(CanvasSize.Y));
+            ActiveHudLayout = TourUI::ResolveHudViewportLayout(
+                float(CanvasSize.X), float(CanvasSize.Y), float(Driver.Settings.HudSafeZoneMarginPct));
             if (TSharedPtr<SBox> BoxPin = HostBox.Pin())
             {
                 if (!FMath::IsNearlyEqual(LastBoxW, ActiveHudLayout.SlateW, 0.25f)
@@ -731,6 +759,7 @@ void ATourDisplay::DrawHUD()
     }
     auto Hit=[&](FName Id,float X,float Y,float W,float H)
     {
+        if (W <= 0.f || H <= 0.f || S <= 0.f) return;
         const FArea Bounds{X,Y,W,H};
         if (Pointer && Bounds.Contains((V(MX,MY)-Offset)/S)) NextHover=Bounds;
         AddHitBox(Offset+V(X,Y)*S,V(W,H)*S,Id,true);
@@ -738,15 +767,20 @@ void ATourDisplay::DrawHUD()
     if (!Car->IsInMenu())
     {
         // 9-anchor in-race HUD coordinate space (16:9 exact 1:1 parity; 21:9/16:10 full-viewport anchor mapping).
-        const FHudViewportLayout HudLayout = ResolveHudViewportLayout(float(Canvas->SizeX), float(Canvas->SizeY));
+        const FHudViewportLayout HudLayout = ResolveHudViewportLayout(
+            float(Canvas->SizeX), float(Canvas->SizeY), float(Car->Settings.HudSafeZoneMarginPct));
         const float HudScale = HudLayout.SlateToPixelScale;
         const V CenterOffsetSlate(HudLayout.ExtraSlateW * 0.5f, HudLayout.ExtraSlateH * 0.5f);
         const V TopLeftOffsetSlate(HudLayout.SafeMarginDesignX * TourHudLayout::DesignToSlate, 0.f);
+        const V BottomRightOffsetSlate(
+            (HudLayout.ExtraDesignW - HudLayout.SafeMarginDesignX) * TourHudLayout::DesignToSlate,
+            HudLayout.ExtraSlateH);
         const bool HudPointer = HudScale > 0.f && PlayerOwner && PlayerOwner->bShowMouseCursor && PlayerOwner->GetMousePosition(MX, MY);
         const V HudSlatePt = HudPointer ? (V(MX, MY) / HudScale) : V::ZeroVector;
 
         auto HudHitTopLeft = [&](FName Id, float X, float Y, float W, float H)
         {
+            if (W <= 0.f || H <= 0.f || HudScale <= 0.f) return;
             const FArea Bounds{X + float(TopLeftOffsetSlate.X), Y + float(TopLeftOffsetSlate.Y), W, H};
             if (HudPointer && Bounds.Contains(HudSlatePt)) NextHover = Bounds;
             AddHitBox(V(Bounds.X, Bounds.Y) * HudScale, V(W, H) * HudScale, Id, true);
@@ -793,6 +827,53 @@ void ATourDisplay::DrawHUD()
         const bool bMulti = Car->IsMultiCarSession();
         const bool bSpectate = Car->IsSpectatorSession();
         const bool bFooter = bSpectate || Car->bAutoDrive;
+
+        // Wave 2: Single-slot MFD page cycle (N / L3 in driving; conflict-free with M = Quick Return & D-Pad = BB/TC/ABS)
+        // and GTWC Spectate Broadcast toggle (K in spectate).
+        if (PlayerOwner && !Car->bInspect && !Car->IsFinishSequenceActive())
+        {
+            if (!bSpectate && (PlayerOwner->WasInputKeyJustPressed(EKeys::N)
+                || PlayerOwner->WasInputKeyJustPressed(EKeys::Gamepad_LeftThumbstick)))
+            {
+                CycleMfdPage(1);
+                Root->MarkDirty();
+            }
+            else if (bSpectate && PlayerOwner->WasInputKeyJustPressed(EKeys::K))
+            {
+                ToggleSpectateBroadcastHud();
+                Root->MarkDirty();
+            }
+        }
+
+        // Optional MFD header tab direct click when pointer is visible in driving mode.
+        if (!bSpectate && HudPointer && GetMfdPinnedPage() != EMfdPage::Off)
+        {
+            constexpr float K = TourHudLayout::DesignToSlate;
+            const float TabsStartX = MfdHud::PanelDesignX + MfdHud::PanelDesignW - 8.f - (4.f * 31.f + 3.f * 2.f);
+            static constexpr EMfdPage TabPages[4] = {
+                EMfdPage::Electronics, EMfdPage::TyresBrakes, EMfdPage::Relative, EMfdPage::Stint
+            };
+            for (int32 T = 0; T < 4; ++T)
+            {
+                const float TX = TabsStartX + float(T) * 33.f;
+                const FArea TabArea{
+                    TX * K + float(BottomRightOffsetSlate.X),
+                    (MfdHud::PanelDesignY + 4.f) * K + float(BottomRightOffsetSlate.Y),
+                    31.f * K,
+                    (MfdHud::HeaderDesignH - 8.f) * K
+                };
+                if (TabArea.Contains(HudSlatePt))
+                {
+                    NextHover = TabArea;
+                    if (PlayerOwner->WasInputKeyJustPressed(EKeys::LeftMouseButton))
+                    {
+                        SetMfdPinnedPage(TabPages[T]);
+                        Root->MarkDirty();
+                    }
+                    break;
+                }
+            }
+        }
 
         // Standings GAP / INT mode toggle via G key or clicking the GAP/INT header cell.
         if (bMulti && Rows.Num() > 0)

@@ -47,7 +47,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         D.bCornerAdvice&&D.AiDifficulty==EAIDifficulty::Medium&&D.AiSpeedCapKph==0);
     TestTrue(TEXT("Default camera/display"),
         D.CameraView==ECameraView::Close&&FMath::IsNearlyZero(D.FovOffsetDeg)&&
-        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.bShowProximityRadar&&D.PerfOverlay==EPerfOverlayMode::Compact&&
+        FMath::IsNearlyZero(D.HeightOffsetCm)&&D.bHud&&D.bShowProximityRadar&&
+        FMath::IsNearlyZero(D.HudSafeZoneMarginPct)&&D.PerfOverlay==EPerfOverlayMode::Compact&&
         D.WindowMode==ETourWindowMode::Default&&
         D.Resolution==TEXT("default")&&!D.bVSync&&D.FpsCap==120&&
         D.Quality==EQualityPreset::EngineDefault&&D.bReflections&&D.bClouds&&
@@ -89,9 +90,9 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         TestTrue(TEXT("Steering curve exponent changes stick response"),FMath::Abs(Curve1-Curve2)>.01f);
     }
 
-    // Descriptor schema and category counts (Physics 1.7 Wave 0 adds BrakeGamma).
+    // Descriptor schema and category counts (Physics 1.7 BrakeGamma + HUD 2.0 Wave 2 HudSafeZoneMarginPct).
     TestEqual(TEXT("Default language is English"),D.Language,ETourLanguage::English);
-    TestEqual(TEXT("Option count"),Options().Num(),44);
+    TestEqual(TEXT("Option count"),Options().Num(),45);
     TestEqual(TEXT("Assists & Physics full options (Language + 6 essentials + DamageMode)"),CategoryOptions(ECategory::PhysicsBrakes).Num(),8);
     TestEqual(TEXT("Language is row 0 of first tab"),CategoryOptions(ECategory::PhysicsBrakes)[0],ESettingId::Language);
     TestEqual(TEXT("Row 1 is Gearbox"),CategoryOptions(ECategory::PhysicsBrakes)[1],ESettingId::ManualShiftMode);
@@ -121,7 +122,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
             Su7WheelRows.Contains(ESettingId::ManualShiftMode) || Su7WheelRows.Contains(ESettingId::CountersteerAssist));
     }
     TestEqual(TEXT("Language choice count"),ChoiceKeys(ESettingId::Language).Num(),2);
-    TestEqual(TEXT("Driving & Camera options (CornerAdvice merged into BrakingAid + ProximityRadar + ManualCooldownLap)"),CategoryOptions(ECategory::Driving).Num(),8);
+    TestEqual(TEXT("Driving & Camera options (CornerAdvice merged into BrakingAid + ProximityRadar + HudSafeZoneMarginPct + ManualCooldownLap)"),CategoryOptions(ECategory::Driving).Num(),9);
     TestEqual(TEXT("Display & DLSS options"),CategoryOptions(ECategory::CameraDisplay).Num(),12);
     TestEqual(TEXT("Audio options"),CategoryOptions(ECategory::Audio).Num(),6);
     TestEqual(TEXT("Controls options"),CategoryOptions(ECategory::Controls).Num(),10);
@@ -147,6 +148,8 @@ bool FTourSettingsModelTest::RunTest(const FString&)
         ValueText(D,ESettingId::FfbRoadDetail)==TEXT("100%"));
     TestTrue(TEXT("BrakeGamma default text is 1.00"),
         ValueText(D,ESettingId::BrakeGamma)==TEXT("1.00"));
+    TestTrue(TEXT("HudSafeZoneMarginPct default text is 0%"),
+        ValueText(D,ESettingId::HudSafeZoneMarginPct)==TEXT("0%"));
     TestTrue(TEXT("CountersteerAssist default is OFF"),
         D.CountersteerAssist==ECountersteerAssist::Off &&
         ValueText(D,ESettingId::CountersteerAssist)==TEXT("OFF"));
@@ -305,7 +308,7 @@ bool FTourSettingsModelTest::RunTest(const FString&)
     TestEqual(TEXT("Selection clamps to first row"),Menu.Selection,0);
     Menu.MoveCategory(1);
     TestTrue(TEXT("Driving & Camera category"),Menu.Category==1&&Menu.Selection==0);
-    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),8);
+    TestEqual(TEXT("Driving & Camera row count"),Menu.RowCount(),9);
     TestTrue(TEXT("Adjust selected driving camera marks dirty"),Menu.AdjustSelected(1)&&Menu.bDirty&&
         Menu.Draft.CameraView==ECameraView::Far);
     Menu.MoveCategory(1);

@@ -809,6 +809,300 @@ UNREALTOUR_API FDeltaBarView EvaluateDeltaBarView(
     bool bResultsOpen = false);
 
 // =========================================================================
+// HUD & UI 2.0 Wave 2: Single-Slot 100% English D-Pad MFD Contract
+//   - Docked at BottomRight: (1584, 852, 304 x 204) in 1920x1080 design space.
+//   - 24 px clear right of Option A Micro-Radar Dock (1448..1560), right edge
+//     aligned with Timing/Minimap (1888), bottom aligned with Strip (1056).
+//   - 4 pages: ELECTRONICS (Physics 1.7 FTourMfdTelemetry), TYRES & BRAKES,
+//     RELATIVE (loop-wrapped live track relative gap), STINT (pace + damage).
+//   - STRICTLY 100% English-only, ZERO CJK under every UI locale.
+// =========================================================================
+namespace MfdHud
+{
+    inline constexpr float PanelDesignX   = 1584.f;
+    inline constexpr float PanelDesignY   = 852.f;
+    inline constexpr float PanelDesignW   = 304.f; // 1584..1888 (aligned with right rail 1528+360)
+    inline constexpr float PanelDesignH   = 204.f; // 852..1056 (aligned with strip bottom 904+152)
+    inline constexpr float HeaderDesignH  = 28.f;
+    inline constexpr float BodyDesignH    = 152.f;
+    inline constexpr float FooterDesignH  = 24.f;
+    inline constexpr double KPaToPsi      = 0.1450377377;
+}
+
+enum class EMfdPage : uint8
+{
+    Off = 0,
+    Electronics = 1,
+    TyresBrakes = 2,
+    Relative = 3,
+    Stint = 4,
+    Count = 5
+};
+
+UNREALTOUR_API EMfdPage GetMfdPinnedPage();
+UNREALTOUR_API void SetMfdPinnedPage(EMfdPage Page);
+UNREALTOUR_API EMfdPage CycleMfdPage(int32 Delta = 1);
+UNREALTOUR_API const TCHAR* MfdPageTitle(EMfdPage Page);
+UNREALTOUR_API const TCHAR* MfdPageShortTab(EMfdPage Page);
+
+struct FMfdEffectivePageView
+{
+    bool bVisible = false;
+    bool bAutoPopupActive = false;
+    EMfdPage EffectivePage = EMfdPage::Off;
+    float Opacity = 0.f;
+    float InteractiveFocusAlpha = 0.f; // Driven by Physics 1.7 Instruments.Mfd.ActiveAlpha
+    FTourHudRect PanelRectDesign;
+};
+
+struct FMfdElectronicsRowView
+{
+    ETourMfdRow RowId = ETourMfdRow::BrakeBias;
+    FString Label;
+    FString ValueText;
+    FString SubText;
+    float BarFill01 = 0.f;
+    bool bSelected = false;
+    bool bEditable = true;
+    C ValueColor = RaceHud::Primary;
+};
+
+struct FMfdElectronicsView
+{
+    bool bIsGT3 = false;
+    bool bBrakeBiasEditable = false;
+    ETourMfdRow SelectedRow = ETourMfdRow::BrakeBias;
+    float FocusAlpha = 0.f;
+    FMfdElectronicsRowView Rows[3];
+    FString FooterHint;
+};
+
+struct FMfdTyreCornerView
+{
+    const TCHAR* CornerTag = TEXT("FL");
+    FString TempText;
+    FString PressureText;
+    FString LifeText;
+    float TempC = 0.f;
+    float LifeFrac01 = 1.f;
+    bool bThermalValid = false;
+    bool bDamaged = false;
+    C TempColor = RaceHud::Secondary;
+};
+
+struct FMfdTyresBrakesView
+{
+    FMfdTyreCornerView Corners[4];
+    FString DiscTempText;
+    FString PadTempText;
+    FString FluidTempText;
+    FString BrakeStatusText;
+    C BrakeStatusColor = RaceHud::Positive;
+    C DiscColor = RaceHud::Primary;
+    FString FooterHint;
+};
+
+enum class EMfdRelativeLapClass : uint8
+{
+    SameLap = 0,
+    AheadLap = 1,   // Rival is >= 1 lap ahead (blue-flag caution)
+    BehindLap = 2   // Rival is >= 1 lap behind (lapped traffic)
+};
+
+struct FMfdRelativeRowView
+{
+    int32 CarIndex = -1;
+    int32 Rank = 1;
+    FString PosText;
+    FString VehicleTag;
+    FString DriverCode;
+    FString GapText;
+    double RelativeGapS = 0.0;
+    bool bIsFocus = false;
+    EMfdRelativeLapClass LapClass = EMfdRelativeLapClass::SameLap;
+    C TextColor = RaceHud::Primary;
+};
+
+struct FMfdRelativeView
+{
+    static constexpr int32 MaxRows = 5;
+    int32 RowCount = 0;
+    bool bSoloSession = false;
+    FMfdRelativeRowView Rows[MaxRows];
+    FString SoloMessage = TEXT("SOLO SESSION - NO RIVALS");
+    FString FooterHint;
+};
+
+struct FMfdStintView
+{
+    FString LapText;
+    FString BestLapText;
+    FString LastLapText;
+    FString PredLapText;
+    FString SectorTexts[3];
+    FString DamageLabel = TEXT("DAMAGE");
+    FString DamageValue;
+    C DamageColor = RaceHud::Positive;
+    FString ConditionRightText;
+    FString FooterHint;
+};
+
+UNREALTOUR_API FMfdEffectivePageView EvaluateMfdEffectivePage(
+    EMfdPage PinnedPage,
+    const FTourMfdTelemetry& Mfd,
+    bool bHudVisible,
+    bool bSpectateMode,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bPauseOpen,
+    bool bResultsOpen,
+    bool bInspect);
+
+UNREALTOUR_API FMfdElectronicsView EvaluateMfdElectronicsView(
+    const FTourMfdTelemetry& Mfd,
+    const FTourTelemetry& Data,
+    bool bIsGT3);
+
+UNREALTOUR_API FMfdTyresBrakesView EvaluateMfdTyresBrakesView(const FTourTelemetry& Data);
+
+UNREALTOUR_API FMfdRelativeView EvaluateMfdRelativeView(
+    const TArray<TourRace::FCarStanding>& Rows,
+    int32 FocusCarIndex,
+    double TrackLengthM);
+
+UNREALTOUR_API FMfdStintView EvaluateMfdStintView(
+    const FTourTelemetry& Data,
+    const FContinuousDeltaSnapshot& DeltaSnap,
+    int32 CurrentLap,
+    int32 TotalLaps,
+    double LapElapsedS,
+    double BestLapS,
+    double LastLapS,
+    bool bIsGT3);
+
+// =========================================================================
+// HUD & UI 2.0 Wave 2: GTWC-Style Spectate / Broadcast Mode Contract
+//   - Clean bottom Lower-Third (530, 964, 860 x 92, BottomCenter anchor)
+//     replacing the driving-only 920x152 strip, brake cue, radar & MFD.
+//   - Compact BATTLE FOR Px dual-car bar (670, 910, 580 x 46, BottomCenter)
+//     8 px above Lower-Third whenever adjacent rivals duel closely.
+//   - STRICTLY 100% English-only, ZERO CJK under every UI locale.
+// =========================================================================
+namespace BroadcastHud
+{
+    inline constexpr float LowerThirdDesignX = 530.f;  // 530..1390 (54 px clear of TV CAM <=476)
+    inline constexpr float LowerThirdDesignY = 964.f;  // 964..1056 (24 px bottom clearance)
+    inline constexpr float LowerThirdDesignW = 860.f;
+    inline constexpr float LowerThirdDesignH = 92.f;
+
+    inline constexpr float BattleBarDesignX  = 670.f;  // 670..1250
+    inline constexpr float BattleBarDesignY  = 910.f;  // 910..956 (8 px clear above Lower-Third)
+    inline constexpr float BattleBarDesignW  = 580.f;
+    inline constexpr float BattleBarDesignH  = 46.f;
+
+    inline constexpr double FocusBattleGapMaxS  = 1.25;
+    inline constexpr double GlobalBattleGapMaxS = 0.85;
+}
+
+UNREALTOUR_API bool IsSpectateBroadcastHudEnabled();
+UNREALTOUR_API void SetSpectateBroadcastHudEnabled(bool bEnabled);
+UNREALTOUR_API bool ToggleSpectateBroadcastHud();
+
+struct FBroadcastLowerThirdInput
+{
+    int32 Rank = 1;
+    int32 TotalCars = 1;
+    int32 RacingNumber = 1;
+    FString DriverNameEn;
+    TourAI::EDriverArchetype Archetype = TourAI::EDriverArchetype::Balanced;
+    bool bCustomDriverDNA = false;
+    bool bIsAiDriver = true;
+    ETourVehicleId VehicleId = ETourVehicleId::HuracanGt3;
+    ETourTireCompound TireCompound = ETourTireCompound::Slick;
+    bool bIsGT3 = true;
+    int32 Gear = 1;
+    double SpeedKph = 0.0;
+    double Rpm = 0.0;
+    double RedlineRpm = 8600.0;
+    float BrakeInput = 0.f;
+    float ThrottleInput = 0.f;
+    int32 CurrentLap = 1;
+    int32 TotalLaps = 0;
+    double BestLapS = 0.0;
+    double GapToLeaderS = 0.0;
+    double IntervalToAheadS = 0.0;
+    int32 LapsBehind = 0;
+    bool bGridHold = false;
+    bool bStale = false;
+    bool bTvCameraActive = false;
+    bool bTvAutoBattle = false;
+    bool bTvManualHold = false;
+    FString CameraTag = TEXT("CHASE");
+};
+
+struct FBroadcastLowerThirdView
+{
+    bool bVisible = false;
+    FString PositionText;
+    FString NumberText;
+    FString DriverNameText;
+    FString ArchetypeTag;
+    FString VehicleModelText;
+    FString CompoundText;
+    bool bIsWetCompound = false;
+    FString GearText;
+    FString SpeedText;
+    float RpmFrac01 = 0.f;
+    bool bShiftAlert = false;
+    bool bRedline = false;
+    float BrakeFrac01 = 0.f;
+    float ThrottleFrac01 = 0.f;
+    FString LapText;
+    FString BestLapText;
+    FString GapText;
+    FString CameraBadgeText;
+    C PositionBgColor = RaceHud::FocusAmber;
+    C PositionInkColor = RaceHud::Surface;
+    FTourHudRect RectDesign;
+};
+
+struct FBroadcastBattleView
+{
+    bool bVisible = false;
+    int32 BattleForPosition = 1;
+    FString HeaderText;          // e.g. "BATTLE FOR P2"
+    FString DefenderPosText;     // e.g. "P2"
+    FString DefenderNumText;     // e.g. "#14"
+    FString DefenderCode;        // e.g. "ROS"
+    FString DefenderVehicleTag;  // e.g. "HUR"
+    FString AttackerPosText;     // e.g. "P3"
+    FString AttackerNumText;     // e.g. "#92"
+    FString AttackerCode;        // e.g. "VER"
+    FString AttackerVehicleTag;  // e.g. "992"
+    FString GapText;             // e.g. "0.34s"
+    double GapSeconds = 0.0;
+    bool bSideBySide = false;
+    bool bInvolvesFocus = false;
+    FTourHudRect RectDesign;
+};
+
+UNREALTOUR_API FBroadcastLowerThirdView EvaluateBroadcastLowerThirdView(
+    const FBroadcastLowerThirdInput& In,
+    bool bHudVisible,
+    bool bSpectateBroadcastActive,
+    bool bInMenu,
+    bool bSettingsOpen,
+    bool bPauseOpen,
+    bool bResultsOpen,
+    bool bInspect);
+
+UNREALTOUR_API FBroadcastBattleView EvaluateBroadcastBattleView(
+    const TArray<TourRace::FCarStanding>& Rows,
+    int32 FocusCarIndex,
+    bool bGridHold,
+    bool bAllowGlobalFallback);
+
+// =========================================================================
 // Bot Item 412 (Wave 2D): In-Race Zero-CJK WeatherStrip & Embedded Left-Wing
 // TireCompound Badge Contracts (1920x1080 design coords -> 1600x900 Slate).
 // =========================================================================

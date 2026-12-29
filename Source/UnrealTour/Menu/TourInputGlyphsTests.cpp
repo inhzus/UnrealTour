@@ -176,8 +176,7 @@ bool FTourMenuInputGlyphsTest::RunTest(const FString&)
                 TourInput::QuitConfirmFooterText(Dev),
                 TourInput::RaceResultsFooterText(Dev),
                 TourInput::AILineupFooterText(Dev),
-                FString(TourPauseMenu::FooterHintLabel()),
-                FString(TourHudLayout::RecoverToTrackHintLabel())
+                FString(TourPauseMenu::FooterHintLabel())
             };
 
             for (int32 Idx = 0; Idx < Strings.Num(); ++Idx)
@@ -204,12 +203,12 @@ bool FTourMenuInputGlyphsTest::RunTest(const FString&)
         }
     }
 
-    // 4. Owner rule: in-race HUD Recover-to-Track hint stays English-only under zh-CN menu language.
+    // 4. Owner rule: in-race HUD Recover-to-Track action stays English-only under zh-CN menu language,
+    //    while menu/helper RecoverToTrackHintText remains bilingual and device-consistent.
     TourLoc::SetLanguage(ETourLanguage::SimplifiedChinese);
-    TourInput::SetActiveDevice(ETourInputDevice::Gamepad);
-    TestEqual(TEXT("ZH menu keeps English-only Gamepad Recover hint"), FString(TourHudLayout::RecoverToTrackHintLabel()), FString(TEXT("Y   RECOVER TO TRACK")));
-    TourInput::SetActiveDevice(ETourInputDevice::KeyboardMouse);
-    TestEqual(TEXT("ZH menu keeps English-only KBM Recover hint"), FString(TourHudLayout::RecoverToTrackHintLabel()), FString(TEXT("R   RECOVER TO TRACK")));
+    TestEqual(TEXT("ZH menu keeps English-only Recover action"), FString(TourHudLayout::RecoverToTrackActionLabel()), FString(TEXT("RECOVER TO TRACK")));
+    TestEqual(TEXT("ZH bilingual Gamepad Recover hint"), TourInput::RecoverToTrackHintText(ETourInputDevice::Gamepad), FString(TEXT("Y   \u653E\u56DE\u8D5B\u9053")));
+    TestEqual(TEXT("ZH bilingual KBM Recover hint"), TourInput::RecoverToTrackHintText(ETourInputDevice::KeyboardMouse), FString(TEXT("R   \u653E\u56DE\u8D5B\u9053")));
 
     return !HasAnyErrors();
 }

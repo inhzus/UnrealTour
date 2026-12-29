@@ -2228,8 +2228,8 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         TestFalse(TEXT("Credits hides Apply & Save action"), MenuState.IsActionEnabled(ESettingsActionButton::ApplyAndSave));
     }
 
-    // 5. 100% Feature Parity: all 44 Settings descriptors (including ManualCooldownLap, DamageMode, FfbRoadDetail, BrakeGamma) preserved!
-    TestEqual(TEXT("All 44 Settings descriptors intact"), TourSettings::Options().Num(), 44);
+    // 5. 100% Feature Parity: all 45 Settings descriptors (including ManualCooldownLap, DamageMode, FfbRoadDetail, BrakeGamma, HudSafeZoneMarginPct) preserved!
+    TestEqual(TEXT("All 45 Settings descriptors intact"), TourSettings::Options().Num(), 45);
     const FOptionDef* CooldownDef = FindOption(ESettingId::ManualCooldownLap);
     TestNotNull(TEXT("ManualCooldownLap setting descriptor exists"), CooldownDef);
     if (CooldownDef)
@@ -2281,7 +2281,7 @@ bool FTourMenuSchemeA2Test::RunTest(const FString&)
         const TArrayView<const FGamepadCalloutSpec> Callouts = GetGamepadCallouts();
         TestEqual(TEXT("Gamepad schematic defines all 12 verified callouts"), Callouts.Num(), 12);
         const TArrayView<const FKeyboardMatrixRow> KbRows = GetKeyboardMatrixRows();
-        TestTrue(TEXT("Keyboard matrix defines all 22 verified rows"), KbRows.Num() == 22);
+        TestTrue(TEXT("Keyboard matrix defines all 26 verified rows"), KbRows.Num() == 26);
         for (int32 I = 0; I < KbRows.Num(); ++I)
         {
             const FKeyboardMatrixRow& R = KbRows[I];

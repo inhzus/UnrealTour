@@ -799,6 +799,7 @@ namespace
         {
         case ESettingId::FovOffset: Out = S.FovOffsetDeg; return true;
         case ESettingId::HeightOffset: Out = S.HeightOffsetCm; return true;
+        case ESettingId::HudSafeZoneMarginPct: Out = S.HudSafeZoneMarginPct; return true;
         case ESettingId::AudioMaster: Out = S.MasterVolume; return true;
         case ESettingId::AudioEngine: Out = S.EngineVolume; return true;
         case ESettingId::AudioRivals: Out = S.RivalVolume; return true;
@@ -822,6 +823,7 @@ namespace
         {
         case ESettingId::FovOffset: S.FovOffsetDeg = Value; return true;
         case ESettingId::HeightOffset: S.HeightOffsetCm = Value; return true;
+        case ESettingId::HudSafeZoneMarginPct: S.HudSafeZoneMarginPct = Value; return true;
         case ESettingId::AudioMaster: S.MasterVolume = Value; return true;
         case ESettingId::AudioEngine: S.EngineVolume = Value; return true;
         case ESettingId::AudioRivals: S.RivalVolume = Value; return true;
@@ -1150,6 +1152,9 @@ const TArray<FOptionDef>& Options()
             TEXT("Show the in-game driving HUD. Settings (F1) and its overlay stay available.")},
         {ESettingId::ProximityRadar, ECategory::Driving, EOptionKind::Toggle, TEXT("Proximity Radar"), TEXT("Display"), TEXT("ProximityRadar"),
             TEXT("Auto-show the GT7-style circular proximity radar when rival cars approach from behind or alongside.")},
+        {ESettingId::HudSafeZoneMarginPct, ECategory::Driving, EOptionKind::Slider, TEXT("HUD Safe Zone Margin"), TEXT("Display"), TEXT("HudSafeZoneMarginPct"),
+            TEXT("Horizontal inset margin for in-race HUD anchors on ultrawide screens (0% = edge-aligned default, up to 20% inset)."),
+            0.0, 0.20, 0.02, true, TEXT("")},
         {ESettingId::ManualCooldownLap, ECategory::Driving, EOptionKind::Toggle, TEXT("Manual Cooldown Lap"), TEXT("Driving"), TEXT("ManualCooldownLap"),
             TEXT("Keep full manual driving control after crossing the checkered flag instead of automatic cooldown cruise. Press Enter / A whenever ready to open Race Results.")},
         {ESettingId::AiDifficulty, ECategory::Driving, EOptionKind::Choice, TEXT("AI Driver Difficulty"), TEXT("AI"), TEXT("Difficulty"),
@@ -1258,6 +1263,7 @@ const TCHAR* OptionLabel(ESettingId Id)
     case ESettingId::HeightOffset: return TEXT("\u89C6\u89D2\u9AD8\u5EA6\u504F\u79FB");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u9A7E\u9A76 HUD");
     case ESettingId::ProximityRadar: return TEXT("\u8FD1\u8F66\u96F7\u8FBE");
+    case ESettingId::HudSafeZoneMarginPct: return TEXT("HUD \u5B89\u5168\u8FB9\u8DDD");
     case ESettingId::ManualCooldownLap: return TEXT("\u624B\u52A8\u51B7\u5374\u5708");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u96BE\u5EA6");
     case ESettingId::AiSpeedCap: return TEXT("AI \u901F\u5EA6\u4E0A\u9650");
@@ -1319,6 +1325,7 @@ const TCHAR* OptionDescription(ESettingId Id)
     case ESettingId::HeightOffset: return TEXT("\u6309\u5398\u7C73\u8C03\u6574\u8FFD\u5C3E/\u673A\u76D6\u9A7E\u9A76\u76F8\u673A\u5B89\u88C5\u9AD8\u5EA6\u3002");
     case ESettingId::Hud: return TEXT("\u663E\u793A\u6216\u9690\u85CF\u9A7E\u9A76 HUD\uFF08\u6309 F1 \u968F\u65F6\u53EF\u6253\u5F00\u8BBE\u7F6E\uFF09\u3002");
     case ESettingId::ProximityRadar: return TEXT("\u5F53\u540E\u65B9\u6216\u4FA7\u65B9\u6709\u5BF9\u624B\u8F66\u8F86\u63A5\u8FD1\u65F6\uFF0C\u81EA\u52A8\u663E\u793A GT7 \u98CE\u683C\u5706\u5F62\u8FD1\u8F66\u96F7\u8FBE\u9884\u8B66\u3002");
+    case ESettingId::HudSafeZoneMarginPct: return TEXT("\u8D85\u5BBD\u5C4F\u8D5B\u4E2D HUD \u5DE6\u53F3\u951A\u70B9\u6C34\u5E73\u5185\u7F29\u8FB9\u8DDD\uFF080% \u4E3A\u9ED8\u8BA4\u8D34\u8FB9\uFF0C\u6700\u9AD8\u53EF\u5185\u7F29 20%\uFF09\u3002");
     case ESettingId::ManualCooldownLap: return TEXT("\u51B2\u8FC7\u7EC8\u70B9\u683C\u5B50\u65D7\u540E\u4FDD\u6301\u5B8C\u5168\u624B\u52A8\u9A7E\u9A76\u8FDB\u5165\u51B7\u5374\u5708\uFF0C\u800C\u975E\u81EA\u52A8\u5DE1\u822A\u6F14\u51FA\uFF1B\u968F\u65F6\u6309 Enter / A \u952E\u5373\u53EF\u6253\u5F00\u8D5B\u540E\u7ED3\u7B97\u699C\u5355\u3002");
     case ESettingId::AiDifficulty: return TEXT("AI \u8F66\u624B\u7ADE\u6280\u6C34\u5E73\uFF1A\u4F4E\uFF08\u7A33\u5065\uFF09\u3001\u4E2D\uFF08\u6807\u51C6\u8D70\u7EBF\uFF09\u3001\u9AD8\uFF08\u6781\u9650\u5FAA\u8FF9\u5239\u8F66\u4E0E\u538B\u8DEF\u80A9\uFF09\u3002");
     case ESettingId::AiSpeedCap: return TEXT("\u4EA4\u4E92\u5F0F AI \u7684\u6700\u9AD8\u9650\u901F\uFF1B\u9ED8\u8BA4\u65E0\u9650\u5236\u3002");
@@ -1661,6 +1668,7 @@ void Validate(FTourSettings& S)
         S.AbsMode = TEXT("default");
     S.FovOffsetDeg = ClampFinite(S.FovOffsetDeg, -12.0, 18.0, 0.0);
     S.HeightOffsetCm = ClampFinite(S.HeightOffsetCm, -30.0, 50.0, 0.0);
+    S.HudSafeZoneMarginPct = ClampFinite(S.HudSafeZoneMarginPct, 0.0, 0.20, 0.0);
     S.MasterVolume = ClampFinite(S.MasterVolume, 0.0, 1.0, 1.0);
     S.EngineVolume = ClampFinite(S.EngineVolume, 0.0, 1.0, 1.0);
     S.RivalVolume = ClampFinite(S.RivalVolume, 0.0, 1.0, 1.0);
@@ -1831,7 +1839,7 @@ bool FTourSettings::Equals(const FTourSettings& O) const
         bCornerAdvice == O.bCornerAdvice && bManualCooldownLap == O.bManualCooldownLap &&
         AiDifficulty == O.AiDifficulty && AiSpeedCapKph == O.AiSpeedCapKph &&
         CameraView == O.CameraView && Nearly(FovOffsetDeg, O.FovOffsetDeg) && Nearly(HeightOffsetCm, O.HeightOffsetCm) &&
-        bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
+        bHud == O.bHud && bShowProximityRadar == O.bShowProximityRadar && Nearly(HudSafeZoneMarginPct, O.HudSafeZoneMarginPct) && PerfOverlay == O.PerfOverlay && WindowMode == O.WindowMode && Resolution == O.Resolution && bVSync == O.bVSync &&
         FpsCap == O.FpsCap && Quality == O.Quality && bReflections == O.bReflections && bClouds == O.bClouds &&
         bStormLightning == O.bStormLightning &&
         UpscalingEquals(O) &&
@@ -2236,6 +2244,14 @@ FCliOverrides ParseCommandLine(const TCHAR* Args)
         Add(FString::Printf(TEXT("TourBrakeGamma=%.2f"), *Cli.BrakeGamma));
     }
 
+    double SafeZoneVal = 0.0;
+    if (FParse::Value(Stream, TEXT("TourHudSafeZone="), SafeZoneVal) && FMath::IsFinite(SafeZoneVal))
+    {
+        const double NormVal = (SafeZoneVal > 1.0) ? (SafeZoneVal * 0.01) : SafeZoneVal;
+        Cli.HudSafeZoneMarginPct = FMath::Clamp(NormVal, 0.0, 0.20);
+        Add(FString::Printf(TEXT("TourHudSafeZone=%.0f%%"), (*Cli.HudSafeZoneMarginPct) * 100.0));
+    }
+
     FString DamageText;
     if (FParse::Value(Stream, TEXT("TourDamageMode="), DamageText) ||
         FParse::Value(Stream, TEXT("TourDamage="), DamageText))
@@ -2637,6 +2653,7 @@ FTourSettings Resolve(const FTourSettings& Defaults, const FTourSettings& Saved,
     if (Cli.BrakeAssist.IsSet()) Out.bBrakeAssist = Cli.BrakeAssist.GetValue();
     if (Cli.GripScale.IsSet()) Out.GripScale = Cli.GripScale.GetValue();
     if (Cli.BrakeGamma.IsSet()) Out.BrakeGamma = Cli.BrakeGamma.GetValue();
+    if (Cli.HudSafeZoneMarginPct.IsSet()) Out.HudSafeZoneMarginPct = Cli.HudSafeZoneMarginPct.GetValue();
     if (Cli.DamageMode.IsSet()) Out.DamageMode = Cli.DamageMode.GetValue();
     if (Out.PhysicsMode != EPhysicsMode::Compat)
     {

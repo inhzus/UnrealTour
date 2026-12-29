@@ -371,7 +371,8 @@ namespace
                 if (LeaderPts.Num() >= 2)
                 {
                     const V AnchorPt = LeaderPts.Last();
-                    if (Spec.bDashedLeader)
+                    const bool bUseDashed = Spec.bDashedLeader && (Accent == ECalloutAccent::Muted);
+                    if (bUseDashed)
                     {
                         DrawDashedPolyline(P, LeaderPts, LineCol, 1.1f, 5.f, 4.f, 6);
                     }
@@ -481,11 +482,11 @@ namespace
                 const TCHAR* TagEn;
             };
             static constexpr FSecMeta Sections[] = {
-                {0, 0, 238.f, 68.f, TEXT("01 / DRIVING & SHIFTING"), TEXT("01 / \u9A7E\u9A76\u4E0E\u6362\u6321"), TEXT("DRIVING")},
-                {1, 1, 238.f, 60.f, TEXT("02 / CAMERA & INSPECT"),   TEXT("02 / \u89C6\u89D2\u4E0E\u68C0\u89C6"), TEXT("CAMERA")},
-                {1, 2, 520.f, 60.f, TEXT("03 / SPECTATE & FINISH"),   TEXT("03 / \u89C2\u6218\u4E0E\u8D5B\u540E\u7ED3\u7B97"), TEXT("SPECTATE")},
-                {2, 3, 238.f, 54.f, TEXT("04 / SYSTEM & MENU"),       TEXT("04 / \u7CFB\u7EDF\u4E0E\u83DC\u5355"), TEXT("SYSTEM")},
-                {2, 4, 550.f, 54.f, TEXT("05 / TELEMETRY & DEBUG"),   TEXT("05 / \u6027\u80FD\u4E0E\u8C03\u8BD5"), TEXT("TELEMETRY")},
+                {0, 0, 234.f, 56.f, TEXT("01 / DRIVING & MFD"),       TEXT("01 / \u9A7E\u9A76\u4E0E MFD \u8C03\u53C2"), TEXT("DRIVING")},
+                {1, 1, 234.f, 56.f, TEXT("02 / CAMERA & INSPECT"),    TEXT("02 / \u89C6\u89D2\u4E0E\u68C0\u89C6"), TEXT("CAMERA")},
+                {1, 2, 496.f, 58.f, TEXT("03 / SPECTATE & FINISH"),   TEXT("03 / \u89C2\u6218\u4E0E\u8D5B\u540E\u7ED3\u7B97"), TEXT("SPECTATE")},
+                {2, 3, 234.f, 50.f, TEXT("04 / SYSTEM & MENU"),       TEXT("04 / \u7CFB\u7EDF\u4E0E\u83DC\u5355"), TEXT("SYSTEM")},
+                {2, 4, 520.f, 52.f, TEXT("05 / TELEMETRY & DEBUG"),   TEXT("05 / \u6027\u80FD\u4E0E\u8C03\u8BD5"), TEXT("TELEMETRY")},
             };
 
             // 3 Column Cards
@@ -895,17 +896,46 @@ void FPanel::Settings(const ATourDriver& Car) const
                     CurY += 21.f;
                 }
 
-                // Live Default Value + Apply Mode Metadata Grid
+                // Live Default Value + Optional Slider Range + Apply Mode Metadata Grid
                 FTourSettings Defaults;
                 ResetToDefaults(Defaults);
                 const FString DefaultValStr = CleanValue(ValueText(Defaults, D->Id));
                 const float MetaY = CardY + CardH - ((!SelAvail || (D->Id == ESettingId::Upscaler && !Caps.bDlssAvailable)) ? 104.f : 62.f);
                 BoxF(InspX + 22.f, MetaY - 12.f, InspW - 44.f, 1.f, MenuA2::Hairline, 0.f, 5);
-                SP.Text(InspX + 22.f, MetaY + 4.f, TourLoc::Pick(TEXT("DEFAULT VALUE"), TEXT("\u9ED8\u8BA4\u503C")), 10, MenuA2::InkMute, 200.f, false, "Bold");
-                SP.Text(InspX + 22.f, MetaY + 24.f, DefaultValStr, 13, MenuA2::InkPrimary, 210.f, false, "Bold", !ContainsCjkText(DefaultValStr));
+                if (D->Kind == EOptionKind::Slider && D->Max > D->Min)
+                {
+                    auto FormatSliderBound = [&](double BoundVal) -> FString
+                    {
+                        if (D->bPercent)
+                        {
+                            return FString::Printf(TEXT("%.0f%%"), BoundVal * 100.0);
+                        }
+                        if (D->Unit && *D->Unit)
+                        {
+                            return FString::Printf(TEXT("%+.0f %s"), BoundVal, D->Unit);
+                        }
+                        return FString::Printf(TEXT("%.2f"), BoundVal);
+                    };
+                    const FString RangeStr = FString::Printf(TEXT("%s \u2013 %s"),
+                        *FormatSliderBound(D->Min), *FormatSliderBound(D->Max));
 
-                SP.Text(InspX + 250.f, MetaY + 4.f, TourLoc::Pick(TEXT("APPLY BEHAVIOR"), TEXT("\u751F\u6548\u65F6\u673A")), 10, MenuA2::InkMute, 220.f, false, "Bold");
-                SP.Text(InspX + 250.f, MetaY + 24.f, SettingApplyBehaviorLabel(D->Id), 13, MenuA2::InkPrimary, 224.f, false, "Bold");
+                    SP.Text(InspX + 22.f, MetaY + 4.f, TourLoc::Pick(TEXT("DEFAULT"), TEXT("\u9ED8\u8BA4\u503C")), 10, MenuA2::InkMute, 120.f, false, "Bold");
+                    SP.Text(InspX + 22.f, MetaY + 24.f, DefaultValStr, 13, MenuA2::InkPrimary, 120.f, false, "Bold", !ContainsCjkText(DefaultValStr));
+
+                    SP.Text(InspX + 150.f, MetaY + 4.f, TourLoc::Pick(TEXT("RANGE"), TEXT("\u8C03\u8282\u8303\u56F4")), 10, MenuA2::InkMute, 146.f, false, "Bold");
+                    SP.Text(InspX + 150.f, MetaY + 24.f, RangeStr, 12, MenuA2::Brass, 146.f, false, "Bold", true);
+
+                    SP.Text(InspX + 306.f, MetaY + 4.f, TourLoc::Pick(TEXT("APPLY"), TEXT("\u751F\u6548\u65F6\u673A")), 10, MenuA2::InkMute, 168.f, false, "Bold");
+                    SP.Text(InspX + 306.f, MetaY + 24.f, SettingApplyBehaviorLabel(D->Id), 12, MenuA2::InkPrimary, 168.f, false, "Bold");
+                }
+                else
+                {
+                    SP.Text(InspX + 22.f, MetaY + 4.f, TourLoc::Pick(TEXT("DEFAULT VALUE"), TEXT("\u9ED8\u8BA4\u503C")), 10, MenuA2::InkMute, 200.f, false, "Bold");
+                    SP.Text(InspX + 22.f, MetaY + 24.f, DefaultValStr, 13, MenuA2::InkPrimary, 210.f, false, "Bold", !ContainsCjkText(DefaultValStr));
+
+                    SP.Text(InspX + 250.f, MetaY + 4.f, TourLoc::Pick(TEXT("APPLY BEHAVIOR"), TEXT("\u751F\u6548\u65F6\u673A")), 10, MenuA2::InkMute, 220.f, false, "Bold");
+                    SP.Text(InspX + 250.f, MetaY + 24.f, SettingApplyBehaviorLabel(D->Id), 13, MenuA2::InkPrimary, 224.f, false, "Bold");
+                }
 
                 if (!SelAvail && !SelReason.IsEmpty())
                 {

@@ -280,7 +280,21 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     //   280 x 16 numeric header (820, 28) + 280 x 22 bar (820, 44) -> Y = 28..66
     //   Strictly 4 px clear above Alert Banner (Y = 70), left red / right green,
     //   -1.0s .. +1.0s saturation, 100% English-only.
+    //   Hidden in GTWC Spectate Broadcast mode to keep TopCenter clean.
     // =========================================================================
+    bool bBroadcastModeActive = Car.IsSpectatorSession() && IsSpectateBroadcastHudEnabled();
+#if WITH_DEV_AUTOMATION_TESTS
+    {
+        FString BcPreview;
+        if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), BcPreview, false)
+            && (BcPreview.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
+                || BcPreview.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)))
+        {
+            bBroadcastModeActive = true;
+        }
+    }
+#endif
+    if (!bBroadcastModeActive)
     {
         FContinuousDeltaSnapshot DeltaSnap = GetContinuousDeltaSnapshot(Data);
         bool bDeltaLapValid = Lap.bValid;

@@ -1939,9 +1939,8 @@ namespace
                 if (TourLoc::IsChinese() != bExpectedZh)
                     return Fail(TEXT("Changing Language inside Settings-from-Pause did not hot-swap TourLoc immediately"));
                 const FString ExpectedResume = bExpectedZh ? FString(TEXT("\u7EE7\u7EED\u6E38\u620F")) : FString(TEXT("RESUME"));
-                const FString ExpectedRecover = TourInput::RecoverToTrackHintText(TourInput::GetActiveDevice());
                 if (FString(TourPauseMenu::OptionLabel(EOption::Resume)) != ExpectedResume ||
-                    FString(TourHudLayout::RecoverToTrackHintLabel()) != ExpectedRecover)
+                    FString(TourHudLayout::RecoverToTrackActionLabel()) != FString(TEXT("RECOVER TO TRACK")))
                     return Fail(TEXT("Hot-swapping Language from Pause -> Settings did not immediately update Pause Menu & HUD strings"));
                 // Restore original language before closing Settings so test does not alter launch language.
                 DispatchKeyDown(H, EKeys::Left);
@@ -2015,6 +2014,27 @@ namespace
             Check([this](const FMenuHarness& H)
             {
                 if (!H.Car->IsPauseMenuOpen()) return Fail(TEXT("Escape failed to reopen Pause Menu for Restart click"));
+                // Wave 1/2 inline two-step Restart confirmation: first click arms confirmation without closing Pause Menu.
+                ClickPauseOption(H, EOption::Restart);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || !H.Car->GetPauseMenuState().bRestartConfirmPending)
+                    return Fail(TEXT("First click on Restart Race did not arm inline confirmation inside Pause Menu"));
+                // Pressing ESC while confirmation is armed cancels confirmation without closing Pause Menu.
+                DispatchKeyDown(H, EKeys::Escape);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || H.Car->GetPauseMenuState().bRestartConfirmPending)
+                    return Fail(TEXT("ESC during Restart confirmation did not cancel confirmation while keeping Pause Menu open"));
+                // Re-arm and click a second time to confirm Restart Race.
+                ClickPauseOption(H, EOption::Restart);
+            });
+            Check([this](const FMenuHarness& H)
+            {
+                if (!H.Car->IsPauseMenuOpen() || !H.Car->GetPauseMenuState().bRestartConfirmPending)
+                    return Fail(TEXT("Second Restart arm click failed to enter confirmation state"));
                 ClickPauseOption(H, EOption::Restart);
                 NextCooldown = 8;
             });

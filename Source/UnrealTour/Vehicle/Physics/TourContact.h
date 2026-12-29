@@ -868,8 +868,15 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     const bool bSteerActive=Vehicle && Vehicle->bSteeringActive;
     static const TourUltra::FVehicleProfile DefaultProfile;
     const TourUltra::FVehicleProfile& Prof=Vehicle ? Vehicle->Profile : DefaultProfile;
-    const double BodyMass=State.MassKg>1. ? State.MassKg : Prof.MassKg;
     const bool bGT3Profile=Prof.bGT3();
+    // Physics 1.4 Opt-In Endurance Fuel Stint Bridge (default bEnabled == false => 0-ULP unchanged):
+    // Dynamically couples live fuel-adjusted mass, longitudinal CG, CG height, and rotational
+    // inertia inside the 960 Hz substep loop while maintaining exact FForceLedger closure.
+    const bool bFuelStintActive=bGT3Profile && Vehicle && Vehicle->FuelStint.bEnabled;
+    const double BodyMass=bFuelStintActive
+        ? Vehicle->FuelStint.EffectiveMassKg
+        : (State.MassKg>1. ? State.MassKg : Prof.MassKg);
+    const FVector BaseMoment=State.Moment;
     // Keep the original SU7 expressions (same operation order) so the
     // calibrated production envelope stays bit-identical.
     const double MassRatio=bGT3Profile ? BodyMass/TourVehicle::ReferenceMassKg : Ratio;
@@ -913,12 +920,27 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
     }
     const FVector InitRight = State.R.GetRightVector();
     const double InitAyMps2 = (State.W ^ State.V) | InitRight;
-    double PrevAxleFyFrontN = bUseGt3Susp ? (BodyMass * InitAyMps2 * Prof.StaticFrontShare) : 0.0;
-    double PrevAxleFyRearN = bUseGt3Susp ? (BodyMass * InitAyMps2 * (1.0 - Prof.StaticFrontShare)) : 0.0;
+    const double InitFrontShare=bFuelStintActive
+        ? ((WheelbaseM-Vehicle->FuelStint.EffectiveCgFromFrontM)/FMath::Max(MinGeometrySpanM,WheelbaseM))
+        : Prof.StaticFrontShare;
+    double PrevAxleFyFrontN = bUseGt3Susp ? (BodyMass * InitAyMps2 * InitFrontShare) : 0.0;
+    double PrevAxleFyRearN = bUseGt3Susp ? (BodyMass * InitAyMps2 * (1.0 - InitFrontShare)) : 0.0;
     const double PatchHL=ContactPatchHalfLengthM;
     Result.SlipTelemetry=TourSlip::FCarSlipTelemetrySnapshot{};
     for (int32 J=0; J<N; ++J)
     {
+        const double StepMassKg=bFuelStintActive ? Vehicle->FuelStint.EffectiveMassKg : BodyMass;
+        const double StepFrontAxleM=bFuelStintActive ? Vehicle->FuelStint.EffectiveCgFromFrontM : Prof.FrontAxleM;
+        const double StepRearAxleM=bFuelStintActive ? (WheelbaseM-StepFrontAxleM) : Prof.RearAxleM;
+        const double StepFrontShare=bFuelStintActive
+            ? (StepRearAxleM/FMath::Max(MinGeometrySpanM,WheelbaseM))
+            : Prof.StaticFrontShare;
+        const double StepCgHeightM=bFuelStintActive ? Vehicle->FuelStint.EffectiveCgHeightM : SuspSpec.CgHeightM;
+        if (bFuelStintActive)
+        {
+            State.MassKg=StepMassKg;
+            State.Moment=BaseMoment*Vehicle->FuelStint.InertiaScaleRatio;
+        }
         const FVector Forward=State.R.GetForwardVector();
         const FVector Back=Forward.GetSafeNormal2D();
         const FVector Front(Back.X*Cos-Back.Y*Sin,Back.X*Sin+Back.Y*Cos,0.);
@@ -942,12 +964,13 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         for (int32 I=0; I<4; ++I)
         {
             auto& P=Samples[I];
-            Arm[I]=State.R.RotateVector(bGT3Profile ? FVector(Prof.AxleX(I),Prof.AxleY(I),0.) : Constants::CmToM*SU7Layout.Axle(I));
+            const double AxleXI=bFuelStintActive ? (I<2 ? StepFrontAxleM : -StepRearAxleM) : Prof.AxleX(I);
+            Arm[I]=State.R.RotateVector(bGT3Profile ? FVector(AxleXI,Prof.AxleY(I),0.) : Constants::CmToM*SU7Layout.Axle(I));
             const FVector Mount=State.X+Arm[I];
             const FVector Speed=State.V+(State.W^Arm[I]);
             const FVector Center=Mount+Speed*(.5*H);
             const double Static=bGT3Profile ?
-                BodyMass*GravityAccel*(I<2?Prof.RearAxleM:Prof.FrontAxleM)/(2.*WheelbaseM) :
+                StepMassKg*GravityAccel*(I<2?StepRearAxleM:StepFrontAxleM)/(2.*WheelbaseM) :
                 Mass*GravityAccel*(I<2?SU7Layout.Rear:SU7Layout.Front)/(2.*SU7Layout.Base());
             const double Vcomp=-Speed.Z;
             BodyZAll[I]=Mount.Z-NominalChassisOriginHeightM;
@@ -1439,9 +1462,9 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             const double AntiSquatFrac=FMath::Clamp(RearAntiSquatPct/Constants::PercentToFractionDivisor,0.,MaxAntiGeometryFrac);
             double AxleTransfer=0.;
             if (Vehicle->LastAxleFxFrontN<0.)
-                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(SuspSpec.CgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
+                AxleTransfer+=AntiDiveFrac*(-Vehicle->LastAxleFxFrontN)*(StepCgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
             if (Vehicle->LastAxleFxRearN>0.)
-                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(SuspSpec.CgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
+                AxleTransfer-=AntiSquatFrac*(Vehicle->LastAxleFxRearN)*(StepCgHeightM/FMath::Max(MinGeometrySpanM,WheelbaseM));
             const double HalfTransfer=.5*AxleTransfer;
             const double MaxF=FMath::Min(LoadAll[2],LoadAll[3]);
             const double MaxR=FMath::Min(LoadAll[0],LoadAll[1]);
@@ -1460,13 +1483,13 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             if (Samples[0].Supported && Samples[1].Supported && LoadAll[0]>0. && LoadAll[1]>0.)
             {
                 const double FrontRcM=.5*(SuspLut.EvalRollCenterM(0,TravelAll[0])+SuspLut.EvalRollCenterM(1,TravelAll[1]));
-                ApplyRollCenterLoadTransfer(PrevAxleFyFrontN,FrontRcM,AxleTrackM,SuspSpec.CgHeightM,
+                ApplyRollCenterLoadTransfer(PrevAxleFyFrontN,FrontRcM,AxleTrackM,StepCgHeightM,
                     SuspSpec.MaxLoadN,LoadAll[0],LoadAll[1]);
             }
             if (Samples[2].Supported && Samples[3].Supported && LoadAll[2]>0. && LoadAll[3]>0.)
             {
                 const double RearRcM=.5*(SuspLut.EvalRollCenterM(2,TravelAll[2])+SuspLut.EvalRollCenterM(3,TravelAll[3]));
-                ApplyRollCenterLoadTransfer(PrevAxleFyRearN,RearRcM,AxleTrackM,SuspSpec.CgHeightM,
+                ApplyRollCenterLoadTransfer(PrevAxleFyRearN,RearRcM,AxleTrackM,StepCgHeightM,
                     SuspSpec.MaxLoadN,LoadAll[2],LoadAll[3]);
             }
         }
@@ -1649,7 +1672,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                     Vehicle->StartHoldAnchorM=State.X;
                     Vehicle->bStartHoldAnchorValid=true;
                 }
-                const double HoldMass=bGT3Profile ? BodyMass : Mass;
+                const double HoldMass=bGT3Profile ? StepMassKg : Mass;
                 const FVector FgVec(0.,0.,HoldMass*State.Gravity);
                 const FVector FgPlane=FgVec-RoadUp*(FgVec|RoadUp);
                 const FVector DeltaX=State.X-Vehicle->StartHoldAnchorM;
@@ -1702,7 +1725,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
             Step.AeroDownforce=Aero;
             Step.AeroDrag=-State.V.GetSafeNormal()*Power.DragN;
             Step.TorqueAero=(Forward*(bGT3Profile
-                ? (Prof.FrontAeroBalance*WheelbaseM-Prof.RearAxleM)
+                ? (Prof.FrontAeroBalance*WheelbaseM-StepRearAxleM)
                 : Constants::CmToM*(LegacySu7FrontAeroShare*SU7Layout.Base()-SU7Layout.Rear)))^Aero;
             Force=Aero+Step.AeroDrag;
             Torque=Step.TorqueAero;
@@ -1944,7 +1967,7 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
                 // flat roads while eliminating kerb-step double-counting on 49.5 mm kerbs).
                 const double FrontHeave=.5*(TravelAll[0]+TravelAll[1]);
                 const double RearHeave=.5*(TravelAll[2]+TravelAll[3]);
-                const double CgTravelM=Prof.StaticFrontShare*FrontHeave+(1.-Prof.StaticFrontShare)*RearHeave;
+                const double CgTravelM=StepFrontShare*FrontHeave+(1.-StepFrontShare)*RearHeave;
                 RideProxy=FMath::Max(0.,FloorStaticHeightM-CgTravelM);
                 const bool bAllSupported=Samples[0].Supported && Samples[1].Supported
                     && Samples[2].Supported && Samples[3].Supported;
@@ -1987,8 +2010,8 @@ void SolveClassifiedFootprint(FBody State,const FControls& Input,TourUltra::FBat
         }
         Step.Applied=Force;
         Step.Torque=Torque;
-        Step.Gravity=FVector(0.,0.,(bGT3Profile ? BodyMass : Mass)*State.Gravity);
-        Step.GravityN=-(bGT3Profile ? BodyMass : Mass)*State.Gravity;
+        Step.Gravity=FVector(0.,0.,(bGT3Profile ? StepMassKg : Mass)*State.Gravity);
+        Step.GravityN=-(bGT3Profile ? StepMassKg : Mass)*State.Gravity;
         Step.Total=Step.Applied+Step.Gravity;
         if (bStartHoldActive)
         {

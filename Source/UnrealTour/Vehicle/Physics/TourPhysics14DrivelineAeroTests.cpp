@@ -613,6 +613,72 @@ bool FTourPhysics14DrivelineAeroTest::RunTest(const FString&)
                 bMonotonicBurn &&
                 BurnedKg >= 0.18 && BurnedKg <= 0.42 &&
                 bCgReturnedTowardDry);
+
+            // 5C: Closed-loop 960 Hz TourContact::Solve fuel mass/CG bridge verification
+            // (verifies live NormalSumN, GravityN, front/rear static weight split, burn & FForceLedger closure).
+            FVehicleState VSBridgeDry, VSBridgeWet;
+            VSBridgeDry.ApplyProfile(Prof);
+            VSBridgeWet.ApplyProfile(Prof);
+            VSBridgeWet.ConfigureFuelStint(60.0, true);
+            TourContact::FBody BodyDry = MakeGt3Body(Entry, Prof, 0.0);
+            TourContact::FBody BodyWet = MakeGt3Body(Entry, Prof, 0.0);
+            FBattery PackDry, PackWet;
+            TourContact::FControls RestCtrl;
+            TourContact::FResult ResDry, ResWet;
+            TourContact::Solve(BodyDry, RestCtrl, PackDry, Dt60, Sub960From60, FlatRoad, NoOpObserve, ResDry, &VSBridgeDry);
+            TourContact::Solve(BodyWet, RestCtrl, PackWet, Dt60, Sub960From60, FlatRoad, NoOpObserve, ResWet, &VSBridgeWet);
+            const double DryFrontFzShare = (ResDry.Ledger.WheelFz[0] + ResDry.Ledger.WheelFz[1]) / FMath::Max(1.0, ResDry.Ledger.NormalSumN);
+            const double WetFrontFzShare = (ResWet.Ledger.WheelFz[0] + ResWet.Ledger.WheelFz[1]) / FMath::Max(1.0, ResWet.Ledger.NormalSumN);
+            const double DeltaGravityN = ResWet.Ledger.GravityN - ResDry.Ledger.GravityN;
+            const double DeltaNormalN = ResWet.Ledger.NormalSumN - ResDry.Ledger.NormalSumN;
+            const double ExpectedDeltaWeightN = 60.0 * 9.81;
+
+            // Closed-loop 2.0 s WOT pull with opt-in fuel active must burn fuel and keep FForceLedger 100% closed
+            FVehicleState VSBridgeRun;
+            VSBridgeRun.ApplyProfile(Prof);
+            VSBridgeRun.ConfigureFuelStint(60.0, true);
+            const double RunSpeed = 35.0;
+            VSBridgeRun.Gear = 3;
+            VSBridgeRun.PendingGear = 3;
+            VSBridgeRun.ClutchEngagement = 1.0;
+            VSBridgeRun.EngineRpm = FMath::Clamp(
+                (RunSpeed / RearR) * Prof.GearRatios[2] * Prof.FinalDrive * (60.0 / UE_DOUBLE_TWO_PI),
+                Prof.IdleRpm + 500.0, Prof.RedlineRpm - 500.0);
+            for (int32 W = 0; W < 4; ++W)
+            {
+                VSBridgeRun.WheelOmega[W] = RunSpeed / FMath::Max(0.1, Prof.WheelRadiusForCorner(W));
+                VSBridgeRun.WheelDynInitialized[W] = true;
+            }
+            TourContact::FBody BodyRun = MakeGt3Body(Entry, Prof, RunSpeed);
+            const FVector BaseRunMoment = BodyRun.Moment;
+            FBattery PackRun;
+            bool bBridgeRunLedgerOk = true;
+            for (int32 K = 0; K < 120; ++K)
+            {
+                TourContact::FControls W;
+                W.Pedal = 1.0;
+                TourContact::FResult R;
+                TourContact::Solve(BodyRun, W, PackRun, Dt60, Sub960From60, FlatRoad, NoOpObserve, R, &VSBridgeRun);
+                BodyRun.MassKg = VSBridgeRun.FuelStint.EffectiveMassKg;
+                BodyRun.Moment = BaseRunMoment * VSBridgeRun.FuelStint.InertiaScaleRatio;
+                BodyRun.Advance(R.Force, R.Torque, Dt60);
+                bBridgeRunLedgerOk = bBridgeRunLedgerOk && R.Ledger.Validate();
+            }
+
+            Print(FString::Printf(
+                TEXT("fuel_bridge car=%s dGravN=%.1f dNormN=%.1f dryFShare=%.4f wetFShare=%.4f expectWetF=%.4f burn2s=%.4fkg led=%d"),
+                Entry.Id, DeltaGravityN, DeltaNormalN, DryFrontFzShare, WetFrontFzShare, WetFrontPct / 100.0,
+                VSBridgeRun.FuelStint.FuelBurnedKg, (ResDry.Ledger.Validate() && ResWet.Ledger.Validate() && bBridgeRunLedgerOk) ? 1 : 0));
+
+            TestTrue(FString::Printf(
+                    TEXT("Fuel bridge %s: dGrav=%.1fN dNorm=%.1fN wetFShare=%.4f vs %.4f burn2s=%.4fkg led=%d"),
+                    Entry.Id, DeltaGravityN, DeltaNormalN, WetFrontFzShare, WetFrontPct / 100.0,
+                    VSBridgeRun.FuelStint.FuelBurnedKg, bBridgeRunLedgerOk ? 1 : 0),
+                ResDry.Ledger.Validate() && ResWet.Ledger.Validate() && bBridgeRunLedgerOk &&
+                FMath::Abs(DeltaGravityN - ExpectedDeltaWeightN) < 2.0 &&
+                FMath::Abs(DeltaNormalN - ExpectedDeltaWeightN) < 5.0 &&
+                FMath::Abs(WetFrontFzShare - (WetFrontPct / 100.0)) < 0.002 &&
+                VSBridgeRun.FuelStint.FuelBurnedKg > 0.02);
         }
     }
 

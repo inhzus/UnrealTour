@@ -718,7 +718,11 @@ FContinuousFollowOutput FTourAIManeuverEngine::EvaluateContinuousFollower(const 
         CornerMaxBrake = In.bTightCornerMode
             ? 9.4 : FMath::Lerp(11.6, 8.8, SmoothStepRange(0.006, 0.016, In.AbsUpcomingK));
     }
-    const double PlanBrakeCapMps2 = In.bHasTrackPlan ? FMath::Clamp(-In.LeadPlanAccelMps2, 0.0, 21.0) : 0.0;
+    const double RawPlanBrakeMps2 = In.bHasTrackPlan ? FMath::Clamp(-In.LeadPlanAccelMps2, 0.0, 21.0) : 0.0;
+    // Never let a dry-baked SharedPlan deceleration override live wet-scaled EgoPeakBrakeDecelMps2!
+    const double PlanBrakeCapMps2 = (In.EgoPeakBrakeDecelMps2 > 1.0)
+        ? FMath::Min(RawPlanBrakeMps2, StraightMaxBrake)
+        : RawPlanBrakeMps2;
     const double BaseEgoMaxBrake = FMath::Max(
         FMath::Lerp(StraightMaxBrake, CornerMaxBrake, CurvW),
         PlanBrakeCapMps2);
@@ -1601,14 +1605,15 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         0.0, 1.0);
     const double HardBumperBufferM = FMath::Clamp(ManeuverDetail::MExec.HardBufSlopeS * Ego.SpeedMps, ManeuverDetail::MExec.HardBufMinM, (Ego.SpeedMps > 76.0) ? ManeuverDetail::MExec.HardBufMaxHighM : ManeuverDetail::MExec.HardBufMaxNormM);
 
-    const bool bNearStartGrid = (Input.TotalProgressM < 260.0)
-        && ((Ego.StationM > TrackLenM * ManeuverDetail::MExec.StartGridLateTrackFrac) || (Ego.StationM < 155.0));
-    const double LaunchMetricM = bNearStartGrid
-        ? ((Ego.StationM > TrackLenM * 0.5) ? (Ego.StationM - TrackLenM) : Ego.StationM)
+    const double SignedCurProgressM = (Input.LapCount == 0 && Input.TotalProgressM <= 0.5 && TrackLenM > ManeuverDetail::MExec.DistFunnelM && Ego.StationM > TrackLenM * 0.5)
+        ? (Ego.StationM - TrackLenM)
         : Input.TotalProgressM;
+    const double LaunchTravelM = Mem.LatticeMem.bLaunchOriginSet
+        ? FMath::Max(0.0, SignedCurProgressM - Mem.LatticeMem.LaunchOriginProgressM)
+        : FMath::Max(0.0, Input.TotalProgressM);
     const bool bInLaunchHold = (Input.LapCount == 0)
-        && (Input.RaceElapsedS >= 0.0) && (Input.TotalProgressM < 260.0)
-        && (Input.RaceElapsedS < 4.6 || LaunchMetricM < 130.0)
+        && (Input.RaceElapsedS >= 0.0) && (Input.RaceElapsedS < FrenetLatticeCal::Cfg.LaunchHardMaxTimeS)
+        && (LaunchTravelM < FrenetLatticeCal::Cfg.LaunchBlendTravelEndM)
         && (FMath::Abs(Input.GridLateralOffsetM) > PhysConst.Quarter)
         && LatOut.bInLaunchZipper && !LatOut.bSideBySide;
     const FTacticalCircuitGraph* ActiveTopo = (Input.TrackPreview && Input.TrackPreview->HasTopology())
@@ -2086,10 +2091,11 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
 
     // -------------------------------------------------------------------------
     // 5. LAYER 3C: NON-BYPASSABLE HARD CBF & FIA SAFETY FILTER
-    //    Guarantees rival stopping-distance ellipsoid + FIA track-limits corridor
-    //    + all 4 FIA Rules of Engagement before any command reaches FRacingDriver.
+    //    WP1: Always active from t = 0 (NEVER skipped during bInLaunchHold!).
+    //    During launch hold, lateral car-to-car door CBF & track-boundary CBF
+    //    enforce door protection continuously while longitudinal same-column
+    //    spacing stays owned by the dedicated launch-corridor follower.
     // -------------------------------------------------------------------------
-    if (!bInLaunchHold)
     {
         const double EgoPeakBrakeMps2 = (Input.TrackPreview && Input.TrackPreview->PeakBrakeDecelMps2 > 1.0)
             ? Input.TrackPreview->PeakBrakeDecelMps2 : FrenetLatticeCal::Cfg.CbfFallbackBrakeDecelMps2;
@@ -2105,10 +2111,12 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         CbfIn.MaxLatAccelMps2 = EgoPeakLatMps2;
         CbfIn.MaxBrakeDecelMps2 = EgoPeakBrakeMps2;
         CbfIn.Dt = SafeDt;
-        CbfIn.bPreserveExactPlannedLine = FMath::IsNearlyEqual(Plan.TargetTrackLatM, Input.PlannedLineLatM, 1.e-6)
+        CbfIn.bPreserveExactPlannedLine = !bInLaunchHold
+            && FMath::IsNearlyEqual(Plan.TargetTrackLatM, Input.PlannedLineLatM, 1.e-6)
             && (Plan.FiaFlags == 0);
         CbfIn.bIsSideBySide = Plan.bSideBySide;
-        CbfIn.bCommittedParallelPass = IsOffensivePlay(Plan.Maneuver) && (Plan.Maneuver != EManeuverType::DummyFeint);
+        CbfIn.bCommittedParallelPass = !bInLaunchHold && IsOffensivePlay(Plan.Maneuver) && (Plan.Maneuver != EManeuverType::DummyFeint);
+        CbfIn.bLaunchHoldExemptLongitudinal = bInLaunchHold;
 
         const FCbfPlanFilterOutput CbfOut = FTourAISafetyCBF::FilterPlan(
             CbfIn, Plan.TargetTrackLatM,
@@ -2119,7 +2127,7 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         {
             Plan.TargetTrackLatM = CbfOut.SafeTrackLatM;
         }
-        if (CbfOut.bLongitudinalCbfActive)
+        if (!bInLaunchHold && CbfOut.bLongitudinalCbfActive)
         {
             // AI 4.3 Wave 1: Deleted duplicate CBF InlineHairpinCrawlFloor clone;
             // single unified exit floor lives exclusively in EvaluateContinuousFollower!
@@ -2154,7 +2162,10 @@ FManeuverPlan FTourAIManeuverEngine::Evaluate(
         }
 
         const double PreSafetyLatM = Plan.TargetTrackLatM;
-        EnforceFIAContract(Input, Mem, Plan);
+        if (!bInLaunchHold)
+        {
+            EnforceFIAContract(Input, Mem, Plan);
+        }
         // Keep C^2 quintic execution polynomial strictly synchronized with CBF / FIA safety clamps
         // so Hard CBF & FIA rules are NEVER bypassed by a pre-clamp polynomial (Item 329 Wave 4).
         if (Plan.bHasQuinticPoly && FMath::Abs(Plan.TargetTrackLatM - PreSafetyLatM) > 1.e-4)

@@ -106,6 +106,16 @@ namespace TourAI
         double ThermalBalanceUndersteerGain;
         double StanleyMinSpeedDenomMps;
         double YawGuardFrontClampDisableW;
+        // WP3: Proactive wet-edge C^1 soft target clamp & passive wet CBF margin constants
+        double WetPlanSoftClampDryInsetM;
+        double WetPlanSoftClampFullWetInsetM;
+        double WetPlanSoftClampBandM;
+        double PassiveWetCbfMaxExtraMarginM;
+        // WP4: C^1 transition smoothing & quintic curvature continuity across bUseCenterlineLat switches
+        double ModeTransitionTauS;
+        double QuinticFfSmoothHz;
+        double ExecQuinticResolveTargetTolM;
+        double ExecQuinticResolveCurvDamp;
     };
 
     inline constexpr FLateralSafetyConfig LatSafetyCfg = {
@@ -188,7 +198,15 @@ namespace TourAI
         .CbfBrakeEvalMinSpeedMps   = 10.0,
         .ThermalBalanceUndersteerGain = 1.5,
         .StanleyMinSpeedDenomMps   = 10.0,
-        .YawGuardFrontClampDisableW = 0.05
+        .YawGuardFrontClampDisableW = 0.05,
+        .WetPlanSoftClampDryInsetM = 0.14,
+        .WetPlanSoftClampFullWetInsetM = 0.34,
+        .WetPlanSoftClampBandM     = 0.38,
+        .PassiveWetCbfMaxExtraMarginM = 0.14,
+        .ModeTransitionTauS        = 0.15,
+        .QuinticFfSmoothHz         = 20.0,
+        .ExecQuinticResolveTargetTolM = 0.45,
+        .ExecQuinticResolveCurvDamp = 0.85
     };
 
     // Persistent lateral controller state owned by FRacingDriver (pure POD, zero heap).
@@ -215,6 +233,13 @@ namespace TourAI
         double LastQuinticCurvFfInvM = 0.0;
         double LastHighSpeedYawGuardW = 0.0;
         double TotalDistanceM = 0.0;
+        // WP4: Smooth C^1 transition state across bUseCenterlineLat mode switches (strictly neutral on clean dry solo).
+        double SmoothedFfWeight = 0.58;
+        double SmoothedCenterlinePlanSlope = 0.0;
+        double SmoothedCenterlinePlanCurvInvM = 0.0;
+        double SmoothedGuardMarginM = 0.05;
+        double SmoothedQuinticSlopeFf = 0.0;
+        bool bModeTransitionStateInit = false;
 
         void Reset()
         {

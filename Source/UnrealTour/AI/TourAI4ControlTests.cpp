@@ -3419,12 +3419,14 @@ bool FTourAI4ControlTests::RunTest(const FString&)
 
             const double LatParallel = EvalExit2Wide(420.0, 0.0, 0.0);
             const double LatConverge = EvalExit2Wide(420.0, +2.20, -0.80); // SideClosingLatMps = 3.0 m/s > 0.45 m/s
-            const double LatGridLaunch = EvalExit2Wide(120.0, +2.20, -0.80); // < 260 m standing start
+            const double LatLaunchMid = EvalExit2Wide(120.0, +2.20, -0.80); // WP1: > 15 m launch straight now protected!
+            const double LatGridStart = EvalExit2Wide(5.0, +2.20, -0.80);   // < 15 m stationary grid release
 
-            TestTrue(FString::Printf(TEXT("AI4-19B(ii): Straight/exit LatStopPadM expands on converging 2-wide (par=%.3f -> conv=%.3f m, pad=+%.3f m) while 0.000 m on launch grid (grid=%.3f m)"),
-                LatParallel, LatConverge, LatConverge - LatParallel, LatGridLaunch),
+            TestTrue(FString::Printf(TEXT("AI4-19B(ii): Straight/launch LatStopPadM expands on converging 2-wide at 120m & 420m (par=%.3f -> launch120=%.3f, conv420=%.3f m) while 0.000 m at 5m start (grid5=%.3f m)"),
+                LatParallel, LatLaunchMid, LatConverge, LatGridStart),
                 LatConverge >= LatParallel + 0.90
-                && FMath::IsNearlyEqual(LatGridLaunch, LatParallel, 1.e-6));
+                && LatLaunchMid >= LatParallel + 0.90
+                && FMath::IsNearlyEqual(LatGridStart, LatParallel, 1.e-6));
         }
 
         // 19B(iii). B4 Bus Stop post-launch crawl floor (3.0 m/s >= 350 m) & front-most deadlock release (>= 8.5 m/s).
@@ -5728,6 +5730,364 @@ bool FTourAI4ControlTests::RunTest(const FString&)
                     bPostReleased ? 1 : 0, VMem.ProactiveVLineExitLatchS),
                     bSetupArmed && bExitLatched && bPostReleased);
             }
+        }
+    }
+
+    // =========================================================================
+    // Item 447 (WP1-WP5): Launch Dual-Column Speed-Differential Collision Prevention,
+    // C6 Wet-Line Hysteresis & Side-Hold, and Wet-Edge Proactive Clamp / Zero Whip-Oscillation
+    // =========================================================================
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> MonzaSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::MonzaGP);
+        TourDrive::FRoute MonzaRoad;
+        MonzaRoad.InitFromSurvey(MonzaSurvey);
+        const double MonzaLenM = MonzaRoad.Length * 0.01;
+
+        TourSettings::FTourSettings Gt3Set;
+        TourSettings::ResetToDefaults(Gt3Set);
+        TourUltra::FVehicleState Gt3State;
+        Gt3State.ApplyProfile(TourVehicleRegistry::ByKind(TourVehicleRegistry::EKind::HuracanGt3));
+        TourSettings::InitializePhysics(Gt3Set, Gt3State);
+        TourDrive::FVehicleEnvelope Gt3Env;
+        Gt3Env.UseGT3(1.0, Gt3State);
+
+        TourDrive::FRacingDriver MonzaDrv;
+        MonzaDrv.Plan(MonzaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const FTrackPreviewView MonzaPrev = MonzaDrv.BuildTrackPreviewView(MonzaLenM, 6.2, +1.38, 0.0, 50.0);
+
+        // --- ITEM447-U1 (WP1): Launch dual-column speed-differential collision prevention ---
+        {
+            FCarKinematicInput LeftCar, RightCar;
+            LeftCar.CarIndex = 2; LeftCar.StationM = MonzaLenM - 30.0; LeftCar.LateralM = -3.40;
+            LeftCar.SpeedMps = 0.0; LeftCar.HalfWidthM = 1.0; LeftCar.HalfLengthM = 2.3;
+            LeftCar.TotalProgressM = -30.0;
+            RightCar.CarIndex = 3; RightCar.StationM = MonzaLenM - 38.0; RightCar.LateralM = +3.40;
+            RightCar.SpeedMps = 0.0; RightCar.HalfWidthM = 1.0; RightCar.HalfLengthM = 2.3;
+            RightCar.TotalProgressM = -38.0;
+
+            FManeuverMemory LeftMem, RightMem;
+            constexpr double SimDt = 1.0 / 60.0;
+            double MaxEarlyGridDriftM = 0.0;
+            double MinOverlapClearanceM = 99.0;
+            bool bHadOverlap = false;
+            int32 OverlapContacts = 0;
+
+            for (int32 Tick = 0; Tick < 540; ++Tick) // 9.0 s of launch on Monza main straight
+            {
+                const double T = double(Tick) * SimDt;
+                // Faster-launching Right car (e.g. Porsche 992 traction advantage) overtakes Left car during 105..240 m!
+                const double LeftAcc = FMath::Clamp(7.2 - 0.06 * LeftCar.SpeedMps, 2.0, 7.2);
+                const double RightAcc = FMath::Clamp(8.8 - 0.055 * RightCar.SpeedMps, 2.5, 8.8);
+                LeftCar.AccelMps2 = LeftAcc; LeftCar.FilteredAccelMps2 = LeftAcc; LeftCar.bHasFilteredAccel = true;
+                RightCar.AccelMps2 = RightAcc; RightCar.FilteredAccelMps2 = RightAcc; RightCar.bHasFilteredAccel = true;
+
+                const FCarKinematicInput Pair[2] = { LeftCar, RightCar };
+                auto StepCar = [&](FCarKinematicInput& Ego, double GridLatM, FManeuverMemory& Mem) -> FManeuverPlan
+                {
+                    FSpatialField Field;
+                    FTourAISpatialField::BuildSpatialField(Ego, Pair, 2, MonzaPrev, Field);
+                    FTourAITacticalPlanner::FTacticalEvalInput TacIn;
+                    TacIn.Ego = Ego; TacIn.LapCount = 0; TacIn.TotalProgressM = Ego.TotalProgressM;
+                    TacIn.GridLateralOffsetM = GridLatM; TacIn.SafeHalfWidthM = 4.65;
+                    TacIn.PlannedLineLatM = +1.38;
+                    TacIn.SpatialField = &Field; TacIn.TrackPreview = &MonzaPrev;
+                    const FTacticalHorizonPlan Hor = FTourAITacticalPlanner::EvaluateHorizon(TacIn);
+
+                    FTourAIManeuverEngine::FManeuverEvalInput ManIn;
+                    ManIn.Ego = Ego; ManIn.AllCars = Pair; ManIn.NumCars = 2;
+                    ManIn.TrackLengthM = MonzaLenM; ManIn.SafeHalfWidthM = 4.65; ManIn.RawHalfWidthM = 6.20;
+                    ManIn.PlannedLineLatM = +1.38; ManIn.GridLateralOffsetM = GridLatM;
+                    ManIn.RaceElapsedS = T; ManIn.TotalProgressM = Ego.TotalProgressM;
+                    ManIn.LapCount = 0; ManIn.Dt = SimDt; ManIn.bHasTrackSamples = true;
+                    ManIn.SpatialField = &Field; ManIn.Horizon = &Hor; ManIn.TrackPreview = &MonzaPrev;
+                    return FTourAIManeuverEngine::Evaluate(ManIn, Mem);
+                };
+
+                const FManeuverPlan LeftPlan = StepCar(LeftCar, -3.40, LeftMem);
+                const FManeuverPlan RightPlan = StepCar(RightCar, +3.40, RightMem);
+
+                const double LeftTravelM = LeftCar.TotalProgressM - (-30.0);
+                if (LeftTravelM < 100.0)
+                {
+                    MaxEarlyGridDriftM = FMath::Max(MaxEarlyGridDriftM, FMath::Abs(LeftPlan.TargetTrackLatM - (-3.40)));
+                }
+
+                // Integrate kinematics faithfully along planned lateral rate
+                const double LeftStepM = FMath::Clamp(LeftPlan.TargetTrackLatM - LeftCar.LateralM, -LeftPlan.BlendRateMps * SimDt, LeftPlan.BlendRateMps * SimDt);
+                const double RightStepM = FMath::Clamp(RightPlan.TargetTrackLatM - RightCar.LateralM, -RightPlan.BlendRateMps * SimDt, RightPlan.BlendRateMps * SimDt);
+                LeftCar.LateralVelMps = LeftStepM / SimDt;
+                RightCar.LateralVelMps = RightStepM / SimDt;
+                LeftCar.LateralM += LeftStepM;
+                RightCar.LateralM += RightStepM;
+
+                LeftCar.SpeedMps += LeftAcc * SimDt;
+                RightCar.SpeedMps += RightAcc * SimDt;
+                LeftCar.TotalProgressM += LeftCar.SpeedMps * SimDt;
+                RightCar.TotalProgressM += RightCar.SpeedMps * SimDt;
+                LeftCar.StationM = WrapStationPositiveM(LeftCar.StationM + LeftCar.SpeedMps * SimDt, MonzaLenM);
+                RightCar.StationM = WrapStationPositiveM(RightCar.StationM + RightCar.SpeedMps * SimDt, MonzaLenM);
+
+                const double Ds = FMath::Abs(RightCar.TotalProgressM - LeftCar.TotalProgressM);
+                const double Dn = FMath::Abs(RightCar.LateralM - LeftCar.LateralM);
+                if (Ds < LeftCar.HalfLengthM + RightCar.HalfLengthM)
+                {
+                    bHadOverlap = true;
+                    const double DoorGapM = Dn - (LeftCar.HalfWidthM + RightCar.HalfWidthM);
+                    MinOverlapClearanceM = FMath::Min(MinOverlapClearanceM, DoorGapM);
+                    if (DoorGapM <= 0.05) ++OverlapContacts;
+                }
+            }
+
+            TestTrue(FString::Printf(TEXT("ITEM447-U1 (WP1 Launch Dual-Col): earlyDrift=%.3fm (<0.05m) hadOverlap=%d contacts=%d minDoor=%.2fm (>=0.60m)"),
+                MaxEarlyGridDriftM, bHadOverlap ? 1 : 0, OverlapContacts, MinOverlapClearanceM),
+                MaxEarlyGridDriftM < 0.05 && bHadOverlap && OverlapContacts == 0 && MinOverlapClearanceM >= 0.60);
+        }
+
+        // --- ITEM447-U2 (WP2): C6 wet-line Schmitt hysteresis, 2.0 s cross-centerline cooldown & straight quietness ---
+        {
+            auto BuildMonzaWetSnap = [&](TFunctionRef<void(double StationM, double LatNorm01,
+                float& OutWet, float& OutDepth, float& OutRubber)> FillFn)
+                -> TSharedRef<TourWetness::FTourWetnessSnapshot>
+            {
+                TSharedRef<TourWetness::FTrackDrainageStaticField> StaticField =
+                    MakeShared<TourWetness::FTrackDrainageStaticField>();
+                StaticField->TrackLengthM = MonzaLenM;
+                StaticField->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+
+                TSharedRef<TourWetness::FTourWetnessSnapshot> Snap =
+                    MakeShared<TourWetness::FTourWetnessSnapshot>();
+                Snap->Generation = 1;
+                Snap->TrackLengthM = MonzaLenM;
+                Snap->Env.RainRateMmPerHr = 14.0f;
+                Snap->Env.bWetActive = 1u;
+                Snap->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+                Snap->StaticField = StaticField;
+
+                for (int32 S = 0; S < TourWetness::NumStations; ++S)
+                {
+                    const double StM = (double(S) / double(TourWetness::NumStations)) * MonzaLenM;
+                    const int32 Row = S * TourWetness::NumLateral;
+                    for (int32 L = 0; L < TourWetness::NumLateral; ++L)
+                    {
+                        const double LatN = double(L) / double(TourWetness::NumLateral - 1);
+                        float Wet = 0.8f, Depth = 0.6f, Rubber = 0.2f;
+                        FillFn(StM, LatN, Wet, Depth, Rubber);
+                        Snap->PackedRGBA8[Row + L] = FColor(
+                            TourWetness::QuantizeUnitToU8(Wet),
+                            TourWetness::QuantizeDepthMmToU8(Depth), 0, 128);
+                        StaticField->PackedRGBA8[Row + L] = FColor(
+                            128, TourWetness::QuantizeDepthMmToU8(Depth), 255,
+                            TourWetness::PackCanopyAndRubber(1.f, Rubber));
+                    }
+                }
+                return Snap;
+            };
+
+            // (A) Alternating 86 m organic puddle ripple over slick rubbered centerline -> C6 uses quintic centerline
+            //     tracking, stays locked on one side (<= 1 cross-centerline flip in 3.0 s) & smooth target steps (< 0.05 m/tick).
+            const TSharedRef<TourWetness::FTourWetnessSnapshot> RippleSnap = BuildMonzaWetSnap(
+                [](double StM, double LatN, float& OutWet, float& OutDepth, float& OutRubber)
+                {
+                    const double Centered = (LatN - 0.5) * 2.0; // [-1..+1]
+                    const double Wave = FMath::Sin(StM * 0.073 + LatN * UE_DOUBLE_TWO_PI);
+                    OutRubber = (FMath::Abs(Centered) < 0.25) ? 0.92f : 0.08f;
+                    OutWet = float(FMath::Clamp(0.75 + 0.12 * Wave, 0.45, 0.96));
+                    OutDepth = float(FMath::Clamp(0.95 + 0.45 * Wave + ((FMath::Abs(Centered) < 0.25) ? 1.4 : 0.0), 0.2, 3.0));
+                });
+            TourWetness::FTrackWetnessFieldView RippleView;
+            RippleView.Snapshot = &RippleSnap.Get();
+            RippleView.DefaultHalfWidthM = 6.2;
+            RippleView.GlobalRainIntensity = 1.0;
+            RippleView.MeanTrackWetness = 0.80;
+            RippleView.bWetActive = true;
+
+            TourDrive::FRacingDriver WetMonzaDrv;
+            WetMonzaDrv.Plan(MonzaRoad, Gt3Env, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            WetMonzaDrv.SetWetnessField(RippleView);
+
+            FCarKinematicInput EgoW;
+            EgoW.CarIndex = 0; EgoW.StationM = 3950.0; EgoW.LateralM = 0.0;
+            EgoW.SpeedMps = 62.0; EgoW.HalfWidthM = 1.0; EgoW.HalfLengthM = 2.3;
+            EgoW.TotalProgressM = MonzaLenM + 3950.0;
+
+            FLatticeMemory WetMem;
+            int32 SideFlips = 0;
+            int32 PrevSide = 0;
+            int32 C6WinTicks = 0;
+            bool bAllC6UsedCenterline = true;
+            double MaxTargetStepM = 0.0;
+            double PrevTargetM = 0.0;
+            bool bHasPrevTarget = false;
+
+            for (int32 Tick = 0; Tick < 180; ++Tick)
+            {
+                const int32 EdgeIdx = FMath::Clamp(MonzaRoad.SampleIndex(EgoW.StationM * 100.0), 0, WetMonzaDrv.SharedPlan.Samples.Num() - 1);
+                const double PlanLat = WetMonzaDrv.SamplePlannedLateralOffsetM(EdgeIdx);
+                const double HalfW = WetMonzaDrv.SampleHalfWidthM(EdgeIdx);
+                const FTrackPreviewView WPrev = WetMonzaDrv.BuildTrackPreviewView(MonzaLenM, HalfW, PlanLat, 0.0, EgoW.SpeedMps);
+                FSpatialField WField;
+                FTourAISpatialField::BuildSpatialField(EgoW, &EgoW, 1, WPrev, WField);
+                FTourAITacticalPlanner::FTacticalEvalInput WTac;
+                WTac.Ego = EgoW; WTac.LapCount = 1; WTac.TotalProgressM = EgoW.TotalProgressM;
+                WTac.SafeHalfWidthM = HalfW - 1.5; WTac.PlannedLineLatM = PlanLat;
+                WTac.SpatialField = &WField; WTac.TrackPreview = &WPrev;
+                const FTacticalHorizonPlan WHor = FTourAITacticalPlanner::EvaluateHorizon(WTac);
+
+                FLatticeEvalInput WLat;
+                WLat.Ego = EgoW; WLat.AllCars = &EgoW; WLat.NumCars = 1;
+                WLat.TrackLengthM = MonzaLenM; WLat.SafeHalfWidthM = HalfW - 1.5; WLat.RawHalfWidthM = HalfW;
+                WLat.PlannedLineLatM = PlanLat; WLat.LapCount = 1; WLat.TotalProgressM = EgoW.TotalProgressM;
+                WLat.Dt = 1.0 / 60.0; WLat.bHasTrackSamples = true;
+                WLat.SpatialField = &WField; WLat.Horizon = &WHor; WLat.TrackPreview = &WPrev;
+                const FLatticeEvalOutput WOut = FTourAIFrenetLattice::EvaluateLattice(WLat, WetMem);
+
+                if (WOut.WinnerId == ELatticeCandidateId::CleanAirWakeEscape)
+                {
+                    ++C6WinTicks;
+                    if (!WOut.bUseCenterlineLat) bAllC6UsedCenterline = false;
+                    if (bHasPrevTarget)
+                    {
+                        MaxTargetStepM = FMath::Max(MaxTargetStepM, FMath::Abs(WOut.TargetTrackLatM - PrevTargetM));
+                    }
+                    PrevTargetM = WOut.TargetTrackLatM;
+                    bHasPrevTarget = true;
+                    const int32 CurSide = (WOut.TargetTrackLatM > 0.25) ? +1 : ((WOut.TargetTrackLatM < -0.25) ? -1 : PrevSide);
+                    if (PrevSide != 0 && CurSide != 0 && CurSide != PrevSide) ++SideFlips;
+                    if (CurSide != 0) PrevSide = CurSide;
+                }
+
+                const double StepM = FMath::Clamp(WOut.TargetTrackLatM - EgoW.LateralM, -WOut.BlendRateMps / 60.0, WOut.BlendRateMps / 60.0);
+                EgoW.LateralM += StepM;
+                EgoW.StationM = WrapStationPositiveM(EgoW.StationM + EgoW.SpeedMps / 60.0, MonzaLenM);
+                EgoW.TotalProgressM += EgoW.SpeedMps / 60.0;
+            }
+
+            // (B) Uniform clean wet straight with negligible grip delta -> C6 stays strictly quiet!
+            const TSharedRef<TourWetness::FTourWetnessSnapshot> UniformSnap = BuildMonzaWetSnap(
+                [](double, double, float& OutWet, float& OutDepth, float& OutRubber)
+                {
+                    OutWet = 0.72f; OutDepth = 0.30f; OutRubber = 0.15f;
+                });
+            RippleView.Snapshot = &UniformSnap.Get();
+            WetMonzaDrv.SetWetnessField(RippleView);
+            FCarKinematicInput EgoQ = EgoW;
+            EgoQ.StationM = 3950.0; EgoQ.LateralM = 0.0;
+            const FTrackPreviewView QPrev = WetMonzaDrv.BuildTrackPreviewView(MonzaLenM, 6.2, 0.0, 0.0, 62.0);
+            FSpatialField QField;
+            FTourAISpatialField::BuildSpatialField(EgoQ, &EgoQ, 1, QPrev, QField);
+            FTourAITacticalPlanner::FTacticalEvalInput QTac;
+            QTac.Ego = EgoQ; QTac.LapCount = 1; QTac.TotalProgressM = EgoQ.TotalProgressM;
+            QTac.SafeHalfWidthM = 4.7; QTac.SpatialField = &QField; QTac.TrackPreview = &QPrev;
+            const FTacticalHorizonPlan QHor = FTourAITacticalPlanner::EvaluateHorizon(QTac);
+            FLatticeEvalInput QLat;
+            QLat.Ego = EgoQ; QLat.AllCars = &EgoQ; QLat.NumCars = 1;
+            QLat.TrackLengthM = MonzaLenM; QLat.SafeHalfWidthM = 4.7; QLat.RawHalfWidthM = 6.2;
+            QLat.LapCount = 1; QLat.TotalProgressM = EgoQ.TotalProgressM; QLat.bHasTrackSamples = true;
+            QLat.SpatialField = &QField; QLat.Horizon = &QHor; QLat.TrackPreview = &QPrev;
+            FLatticeMemory QMem;
+            const FLatticeEvalOutput QOut = FTourAIFrenetLattice::EvaluateLattice(QLat, QMem);
+
+            TestTrue(FString::Printf(TEXT("ITEM447-U2 (WP2 C6 Hysteresis): c6Ticks=%d cl=%d flips=%d (<=1) maxStep=%.3fm (<0.05m) quietWin=%d (0)"),
+                C6WinTicks, bAllC6UsedCenterline ? 1 : 0, SideFlips, MaxTargetStepM, int32(QOut.WinnerId)),
+                C6WinTicks > 60 && bAllC6UsedCenterline && SideFlips <= 1 && MaxTargetStepM < 0.05
+                && QOut.WinnerId == ELatticeCandidateId::NominalRacingLine);
+        }
+
+        // --- ITEM447-U3 (WP3): Wet-edge proactive soft clamp & CBF zero whip-oscillation + no CrossTrackM double injection ---
+        {
+            // Find a Monza station where dry-baked SharedPlan runs close to the outer white line (|PlanLat| > 4.6 m).
+            const int32 N = MonzaDrv.SharedPlan.Samples.Num();
+            int32 EdgeStationIdx = 0;
+            for (int32 K = 0; K < N; ++K)
+            {
+                if (FMath::Abs(MonzaDrv.SharedPlan.Samples[K].LateralOffsetM) > 4.75)
+                {
+                    EdgeStationIdx = K;
+                    break;
+                }
+            }
+            const double PlanLatAtEdge = MonzaDrv.SharedPlan.Samples[EdgeStationIdx].LateralOffsetM;
+            const double SignEdge = (PlanLatAtEdge >= 0.0) ? +1.0 : -1.0;
+
+            FLateralControlState WetLatState;
+            TourDrive::FRacecraftInput EmptyRc;
+            double PeakAbsSteer = 0.0;
+            int32 SteerReversals = 0;
+            float PrevSt = 0.f;
+            double AlongCm = MonzaDrv.Line.Stations[EdgeStationIdx];
+
+            for (int32 Tick = 0; Tick < 90; ++Tick)
+            {
+                const int32 CurEdge = FMath::Clamp(MonzaDrv.Line.SampleIndex(AlongCm), 0, N - 1);
+                const FVector2D BasePt = MonzaDrv.Line.Points[CurEdge];
+                const FVector2D Tang = (MonzaDrv.Line.Points[(CurEdge + 1) % N] - BasePt).GetSafeNormal();
+                const FVector2D RightN(-Tang.Y, Tang.X);
+                // Place car gently inside the wet-clamped line (0.55 m inward of dry edge plan)
+                const FVector2D CarPos = BasePt - RightN * (SignEdge * 55.0);
+
+                FLateralControlInput LatIn;
+                LatIn.SafeDt = 1.0 / 60.0;
+                LatIn.Line = &MonzaDrv.Line;
+                LatIn.SharedPlan = &MonzaDrv.SharedPlan;
+                LatIn.SignedCurvature = &MonzaDrv.SignedCurvature;
+                LatIn.Car = &MonzaDrv.Car;
+                LatIn.Profile = &MonzaDrv.Profile;
+                LatIn.ActiveRacecraft = &EmptyRc;
+                LatIn.Capability = MonzaDrv.BuildCapabilityView(52.0);
+                LatIn.Here = MonzaDrv.Line.Project(CarPos, CurEdge);
+                LatIn.Position = CarPos;
+                LatIn.Forward = Tang;
+                LatIn.Velocity = Tang * 52.0;
+                LatIn.SpeedMps = 52.0;
+                LatIn.ForwardV = 52.0;
+                LatIn.bHasDriven = (Tick > 0);
+                LatIn.bWetActive = true;
+                LatIn.LocalWetMuRatio = 0.72;
+                LatIn.LocalHydroScale = 0.88;
+                LatIn.LocalEdgeWetness = 0.95;
+
+                const FLateralControlOutput LatOut = FTourAILateralSafety::ComputeLateralControl(LatIn, WetLatState);
+                PeakAbsSteer = FMath::Max(PeakAbsSteer, FMath::Abs(double(LatOut.Steering)));
+                if (Tick > 2 && FMath::Abs(LatOut.Steering) > 0.08f && FMath::Abs(PrevSt) > 0.08f && (LatOut.Steering * PrevSt < 0.0f))
+                {
+                    ++SteerReversals;
+                }
+                PrevSt = LatOut.Steering;
+                AlongCm = FMath::Fmod(AlongCm + 52.0 * 100.0 / 60.0, MonzaDrv.Line.Length);
+            }
+
+            // Explicit CrossTrackM double-injection check: trigger passive CBF with outward velocity at edge
+            // and verify Out.CrossTrackM does NOT jump by CbfDriveOut.InwardAimPullM!
+            FLateralControlState CbfCheckState;
+            const FVector2D EdgePt = MonzaDrv.Line.Points[EdgeStationIdx];
+            const FVector2D EdgeTang = (MonzaDrv.Line.Points[(EdgeStationIdx + 1) % N] - EdgePt).GetSafeNormal();
+            const FVector2D EdgeRight(-EdgeTang.Y, EdgeTang.X);
+            const FVector2D OutwardPos = EdgePt + EdgeRight * (SignEdge * 40.0); // 0.40 m further outward
+            FLateralControlInput CbfLatIn;
+            CbfLatIn.SafeDt = 1.0 / 60.0;
+            CbfLatIn.Line = &MonzaDrv.Line;
+            CbfLatIn.SharedPlan = &MonzaDrv.SharedPlan;
+            CbfLatIn.SignedCurvature = &MonzaDrv.SignedCurvature;
+            CbfLatIn.Car = &MonzaDrv.Car;
+            CbfLatIn.Profile = &MonzaDrv.Profile;
+            CbfLatIn.ActiveRacecraft = &EmptyRc;
+            CbfLatIn.Capability = MonzaDrv.BuildCapabilityView(52.0);
+            CbfLatIn.Here = MonzaDrv.Line.Project(OutwardPos, EdgeStationIdx);
+            CbfLatIn.Position = OutwardPos;
+            CbfLatIn.Forward = EdgeTang;
+            CbfLatIn.Velocity = EdgeTang * 52.0 + EdgeRight * (SignEdge * 2.5); // Drifting outward at 2.5 m/s!
+            CbfLatIn.SpeedMps = 52.0;
+            CbfLatIn.ForwardV = 52.0;
+            CbfLatIn.bWetActive = true;
+            CbfLatIn.LocalWetMuRatio = 0.72;
+            CbfLatIn.LocalHydroScale = 0.88;
+            CbfLatIn.LocalEdgeWetness = 0.95;
+            const FLateralControlOutput CbfLatOut = FTourAILateralSafety::ComputeLateralControl(CbfLatIn, CbfCheckState);
+
+            TestTrue(FString::Printf(TEXT("ITEM447-U3 (WP3 Wet Edge CBF): peakSteer=%.3f (<0.30) rev=%d (0) cbfCrossTrack=%.2fm (<1.80m)"),
+                PeakAbsSteer, SteerReversals, FMath::Abs(CbfLatOut.CrossTrackM)),
+                PeakAbsSteer < 0.30 && SteerReversals == 0 && FMath::Abs(CbfLatOut.CrossTrackM) < 1.80);
         }
     }
 

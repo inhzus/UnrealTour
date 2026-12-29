@@ -215,6 +215,9 @@ namespace TourAI
             double ProactiveVLineExitStraightenSpanM;
             double ProactiveVLineExitInsideBiasM;
             double ProactiveVLineExitLatchCostIntent;
+            // WP1: Shared per-car launch corridor horizon constants (SSOT for Lattice & ManeuverEngine)
+            double LaunchHardMaxTimeS;
+            double LaunchBlendTravelEndM;
         };
         inline constexpr FFrenetLatticeConfig Cfg = {
             .WeightTimeProgress = 2.40,
@@ -222,7 +225,7 @@ namespace TourAI
             .WeightEdgeMargin = 0.36,
             .WeightCarClearance = 1.65,
             .WeightIntentDNA = 0.85,
-            .WeightHysteresis = 0.10,
+            .WeightHysteresis = 0.30,
             .CandidateFeasibilityHorizonS = 1.50,
             .CandidateMinDoorClearanceM = 0.45,
             .CandidateMinNonTargetTtcS = 1.15,
@@ -313,7 +316,7 @@ namespace TourAI
             .CornerSideSwipeMaxCurvInvM = 0.0190,
             .CornerSideSwipeMinSpeedMps = 22.0,
             .CornerSideSwipeMinProgressM = 450.0,
-            .SideBySideConvergenceMinProgressM = 260.0,
+            .SideBySideConvergenceMinProgressM = 15.0,
             .SideBySideConvergenceMinClosingMps = 0.45,
             .Lap1HairpinOuterInsetM = 0.90,
             .Lap1TightHairpinMaxApexMps = 25.0,
@@ -384,7 +387,9 @@ namespace TourAI
             .ProactiveVLineExitLatchMaxS = 2.20,
             .ProactiveVLineExitStraightenSpanM = 36.0,
             .ProactiveVLineExitInsideBiasM = 0.14,
-            .ProactiveVLineExitLatchCostIntent = 0.72
+            .ProactiveVLineExitLatchCostIntent = 0.72,
+            .LaunchHardMaxTimeS = 9.5,
+            .LaunchBlendTravelEndM = 240.0
         };
     }
 
@@ -429,10 +434,22 @@ namespace TourAI
     {
         ELatticeCandidateId LastWinner = ELatticeCandidateId::NominalRacingLine;
         double LastLatCurvInvM = 0.0;
+        double LastWinnerDwellS = 1.0;
         double SideBySideDurationS = 0.0;
         int32 SideBySideRivalIndex = INDEX_NONE;
+        double FilteredSideRivalLatM = 0.0;
+        int32 FilteredSideRivalId = INDEX_NONE;
         double DeadlockYieldTimerS = 0.0;
         int32 DeadlockYieldRivalIndex = INDEX_NONE;
+        // WP1: Per-car standing-start travel origin latch (zero track-specific station assumptions).
+        bool bLaunchOriginSet = false;
+        double LaunchOriginProgressM = 0.0;
+        // WP2: Stateful C6 wet-line / dynamic dry-line scanner memory (Schmitt hysteresis + side-hold cooldown).
+        bool bWetLineLatched = false;
+        double LastWetLineLatM = 0.0;
+        double SmoothedWetTargetLatM = 0.0;
+        double WetLineSideHoldTimerS = 0.0;
+        int32 WetLineCommittedSideSign = 0;
         // AI 4.4 Wave 2 (RC-4c): Smooth proactive V-Line exit straightening latch (DistToApex <= 14 m -> DistToExit > 0).
         double ProactiveVLineExitLatchS = 0.0;
         int32 ProactiveVLineCornerId = INDEX_NONE;
@@ -550,6 +567,9 @@ namespace TourAI
         bool bPreserveExactPlannedLine = false;
         bool bIsSideBySide = false;
         bool bCommittedParallelPass = false;
+        // WP1: During standing-start hold, keep lateral door + track CBF active while leaving
+        // same-column longitudinal spacing to the dedicated launch-corridor follower.
+        bool bLaunchHoldExemptLongitudinal = false;
     };
 
     // Output of planning-layer CBF safety projection.
@@ -580,6 +600,7 @@ namespace TourAI
         double CurrentLatAccelMps2 = 0.0;     // Measured/filtered lateral acceleration magnitude (m/s^2)
         double InwardEdgeMarginM = 0.05;      // FIA corridor inward margin (m)
         double RearSlipRad = 0.0;             // Live rear axle slip angle (rad) for kerb lift-off oversteer guard
+        double WetGripScale = 1.0;            // WP3: Live wet grip ratio [0.18..1.0] (1.0 when dry) for gentle wet CBF pull scaling
         bool bRacecraftOffLine = false;       // True when running an off-line / 2-wide racecraft trajectory
         bool bMultiCarActive = false;         // True whenever multi-car racecraft context is active (strictly false on Solo)
         bool bMistakeWideActive = false;      // True when pressure-gated wide apex drift is active

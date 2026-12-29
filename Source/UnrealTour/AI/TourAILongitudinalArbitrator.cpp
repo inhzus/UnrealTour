@@ -730,8 +730,26 @@ FLongitudinalArbitratorOutput FTourAILongitudinalArbitrator::Evaluate(
     {
         if (State.SmoothedOffLineCapMps <= 0.0)
             State.SmoothedOffLineCapMps = FMath::Max(V, VPlan);
+        // WP5: Smooth mild wet/puddle speed-cap ripples on fast cruise/sweepers ONLY;
+        // NEVER throttle downward slew during active corner braking zones!
+        double EffDropSlewMps2 = C.OffLineDropSlewMps2;
+        double EffRiseSlewMps2 = OffLineRiseRateMps2;
+        constexpr struct FWetRippleSlewCal
+        {
+            double CruiseMinAccelMps2;
+            double GentleDropMps2;
+            double GentleRiseMps2;
+            double UrgentOverspeedLoMps;
+            double UrgentOverspeedHiMps;
+        } WetSlew = { -1.0, 16.0, 10.0, 0.8, 2.8 };
+        if (bWetFieldActive && AccelPlan >= WetSlew.CruiseMinAccelMps2 && LocalCurv <= PhysConst.CurvCornerInvM)
+        {
+            const double BrakeUrgencyW = SmoothStepRange(WetSlew.UrgentOverspeedLoMps, WetSlew.UrgentOverspeedHiMps, V - RawOffLineSpeedCap);
+            EffDropSlewMps2 = FMath::Lerp(WetSlew.GentleDropMps2, C.OffLineDropSlewMps2, BrakeUrgencyW);
+            EffRiseSlewMps2 = FMath::Min(OffLineRiseRateMps2, FMath::Lerp(WetSlew.GentleRiseMps2, OffLineRiseRateMps2, BrakeUrgencyW));
+        }
         State.SmoothedOffLineCapMps += FMath::Clamp(
-            RawOffLineSpeedCap - State.SmoothedOffLineCapMps, -C.OffLineDropSlewMps2 * SafeDt, OffLineRiseRateMps2 * SafeDt);
+            RawOffLineSpeedCap - State.SmoothedOffLineCapMps, -EffDropSlewMps2 * SafeDt, EffRiseSlewMps2 * SafeDt);
         OffLineSpeedCap = State.SmoothedOffLineCapMps;
     }
     else if (State.SmoothedOffLineCapMps > 0.0)

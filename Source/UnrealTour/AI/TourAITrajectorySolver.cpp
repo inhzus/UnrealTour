@@ -332,6 +332,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> AbsKEff;
     TStaticArray<double, MaxDisplacedArcSamples> SegLenM;
     TStaticArray<double, MaxDisplacedArcSamples> VLim;
+    TStaticArray<double, MaxDisplacedArcSamples> PrePuddleVLim;
     TStaticArray<TourWetness::FSurfaceWetnessSample, MaxDisplacedArcSamples> NodeSL;
     TStaticArray<TourWetness::FSurfaceWetnessSample, MaxDisplacedArcSamples> NodeSR;
     TStaticArray<FWheelTrackWetGripSample, MaxDisplacedArcSamples> NodeWetCache;
@@ -569,6 +570,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             }
             // Standing-water puddle straight/curved hydroplane guard: prevent entering deep puddles above
             // NASA TN D-2056 critical hydroplaning speed V_p (smoothly activates when depth > DrainThreshold).
+            PrePuddleVLim[I] = FMath::Min(LocalLimit, OptSpeed[I]);
             if (WetNode.MaxWaterDepthMm > Input.WetDrainSpec.DrainThresholdMm + 0.10)
             {
                 const double VCritMps = TourWetPhysics::ComputeCriticalHydroplaneSpeedMps(
@@ -614,6 +616,30 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
 
     if (!bHasTighterArcAhead)
         return Out;
+
+    // WP5: Short-window spatial smoothing on wet/puddle longitudinal speed-cap envelope VLim[I]
+    // to eliminate single-node OrganicPuddleMod crest throttle pumping (e.g., Curva Grande) while
+    // NEVER raising corner apex speed limits (clamped strictly <= PrePuddleVLim[I] & gated to |K| <= 0.0045).
+    if (bWetFieldActive)
+    {
+        constexpr double WetSpatialSmoothCenterW = 0.50;
+        constexpr double WetSpatialSmoothSideW   = 0.25;
+        constexpr double WetSpatialSmoothMaxCurvInvM = 0.0045;
+        TStaticArray<double, MaxDisplacedArcSamples> SmoothedVLim = VLim;
+        for (int32 I = 1; I < MaxDisplacedArcSamples - 1; ++I)
+        {
+            if (AbsKEff[I] > WetSpatialSmoothMaxCurvInvM) continue;
+            const double V0 = FMath::Min(VLim[I], OptSpeed[I]);
+            if (V0 < PrePuddleVLim[I] - 0.05)
+            {
+                const double Vm = FMath::Min(VLim[I - 1], OptSpeed[I - 1]);
+                const double Vp = FMath::Min(VLim[I + 1], OptSpeed[I + 1]);
+                const double Avg = WetSpatialSmoothSideW * Vm + WetSpatialSmoothCenterW * V0 + WetSpatialSmoothSideW * Vp;
+                SmoothedVLim[I] = FMath::Min(PrePuddleVLim[I], Avg);
+            }
+        }
+        VLim = SmoothedVLim;
+    }
 
     TStaticArray<double, MaxDisplacedArcSamples> VBack;
     VBack[MaxDisplacedArcSamples - 1] = VLim[MaxDisplacedArcSamples - 1];

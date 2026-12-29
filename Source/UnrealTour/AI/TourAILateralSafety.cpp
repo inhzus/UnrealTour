@@ -10,6 +10,23 @@ namespace LateralSafetyDetail
 {
     inline FVector2D RightNormal2D(FVector2D T) { return FVector2D(-T.Y, T.X); }
 
+    // WP3: C^1-smooth symmetric soft clamp saturating gently inside [-CapM, +CapM]
+    // with zero interior distortion for |ValueM| <= CapM - BandM.
+    inline double SoftClampSymmetricM(double ValueM, double CapM, double BandM)
+    {
+        const double SafeCap = FMath::Max(0.5, CapM);
+        const double SafeBand = FMath::Clamp(BandM, 0.05, SafeCap * 0.65);
+        const double AbsV = FMath::Abs(ValueM);
+        const double SoftStart = FMath::Max(0.0, SafeCap - SafeBand);
+        if (AbsV <= SoftStart)
+        {
+            return ValueM;
+        }
+        const double Excess = AbsV - SoftStart;
+        const double ClampedMag = SoftStart + SafeBand * FMath::Tanh(Excess / SafeBand);
+        return (ValueM >= 0.0) ? ClampedMag : -ClampedMag;
+    }
+
     inline double SamplePlanOffInterpM(const TourDrive::FRoute& Line,
         const TourBrakePlanner::FRouteBrakePlan& SharedPlan, double AlongCm)
     {
@@ -398,7 +415,7 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
             const bool bUrgentSideBySide = (In.LateralOffsetBlendRateMps >= 3.8);
             const double DeltaLatExec = FMath::Abs(DesiredCenterLatM - State.CurrentTrackLateralM);
             const bool bNeedSolve = !State.bHasActiveExecQuintic || State.bActiveExecQuinticIsReturn
-                || (FMath::Abs(DesiredCenterLatM - State.ActiveExecQuinticTargetLatM) > Cfg.QuinticResolveTargetTolM)
+                || (FMath::Abs(DesiredCenterLatM - State.ActiveExecQuinticTargetLatM) > (bUrgentSideBySide ? Cfg.QuinticResolveTargetTolM : LatSafetyCfg.ExecQuinticResolveTargetTolM))
                 || (State.ActiveExecQuinticProgressM >= State.ActiveExecQuinticPoly.LengthM && DeltaLatExec > 0.06);
             if (bNeedSolve)
             {
@@ -410,7 +427,7 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
                     FMath::Max(RateMatchedLenM, FMath::Min(ActiveRacecraft.QuinticPoly.LengthM, MinExecPolyLenM)),
                     LatSafetyCfg.ExecQuinticUrgentMinLenM, LatSafetyCfg.ExecQuinticMaxLenM);
                 const double InitSlope = FMath::Clamp(State.LastActiveQuinticSlope, -Cfg.QuinticMaxInitSlope, Cfg.QuinticMaxInitSlope);
-                const double InitCurv = FMath::Clamp(State.LastActiveQuinticCurvInvM * Cfg.QuinticResolveCurvDamp,
+                const double InitCurv = FMath::Clamp(State.LastActiveQuinticCurvInvM * LatSafetyCfg.ExecQuinticResolveCurvDamp,
                     -Cfg.QuinticMaxInitCurvInvM, Cfg.QuinticMaxInitCurvInvM);
                 State.ActiveExecQuinticPoly = FQuinticLateralPoly::Solve(
                     State.CurrentTrackLateralM, InitSlope, InitCurv, DesiredCenterLatM, 0.0, ExecPolyLenM);
@@ -711,23 +728,56 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
     // 2. AI 4.3 Unified 4-Wheel Yaw Projection White-Line CBF with Stop-Distance Width Lookahead
     //    W_eff(psi) = (HalfTrackM + TireTreadHalfM) * cos(psi) + max(L_f, L_r) * |sin(psi)|
     //    h_track(s, n, n_dot, psi) = W_half(s + delta_s_stop) - W_eff(psi) - m_fia - |n| - v_out^2/(2*a_y)
+    // WP3: Proactive C^1 soft target-level wet-edge inward clamping (strictly inactive when !In.bWetActive)
+    // decouples smooth wet-edge avoidance from reactive white-line CBF so dry-baked SharedPlan lines
+    // near painted kerbs never trigger sudden +/-0.55 steering whip oscillations.
     const double RawHeadingErrRad = FMath::Atan2(FVector2D::CrossProduct(In.Forward, In.Here.Tangent),
         FMath::Max(1.e-4, In.Forward | In.Here.Tangent));
     const double KNow = SampleSignedCurvatureAhead(Line, SignedCurvature, In.Here.Edge, 0.0);
     Out.KNow = KNow;
 
+    const bool bModeSmoothingActive = ActiveRacecraft.bActive || In.bWetActive || bCenterlineActive;
+    const double ModeTransitionHz = 1.0 / FMath::Max(0.02, LatSafetyCfg.ModeTransitionTauS);
+
+    double NominalAppliedOffsetM = AppliedOffsetM;
+    double WetHereTargetOffsetM = AppliedOffsetM;
+    bool bHasWetHereTargetOffset = false;
     double GuardFfFade = 0.0;
     double CbfThrottleScale = 1.0;
     double CbfBrakeFloor = 0.0;
     if (bHasPlanSamples)
     {
         const int32 LookIdx = FMath::Clamp(Line.SampleIndex(LookAlongCm), 0, N - 1);
-        const double HerePlanOffM = SharedPlan.Samples[In.Here.Edge].LateralOffsetM;
-        const double LookPlanOffM = SharedPlan.Samples[LookIdx].LateralOffsetM;
+        const double HerePlanOffM = HerePlanOffInterpM;
+        const double LookPlanOffM = SamplePlanOffInterpM(Line, SharedPlan, LookAlongCm);
         const double LookCenterHalfW = (In.CenterHalfWidthsM && In.CenterHalfWidthsM->IsValidIndex(LookIdx))
             ? (*In.CenterHalfWidthsM)[LookIdx] : (Line.HalfWidth * 0.01);
         const double CurCenterLatM = HerePlanOffM + (((In.Position - In.Here.Point) | RightNormal2D(In.Here.Tangent)) * 0.01);
         const double CenterLatVelMps = In.Velocity | RightNormal2D(In.Here.Tangent);
+
+        double EffPlanLatForClearanceM = HerePlanOffM;
+        if (In.bWetActive && In.LocalEdgeWetness > LatSafetyCfg.OffsetZeroTolM)
+        {
+            const double EdgeWet01 = FMath::Clamp(In.LocalEdgeWetness, 0.0, 1.0);
+            const double WetTargetInsetM = FMath::Lerp(
+                LatSafetyCfg.WetPlanSoftClampDryInsetM, LatSafetyCfg.WetPlanSoftClampFullWetInsetM, EdgeWet01);
+            const double WetLookCapM = FMath::Max(1.0, LookCenterHalfW - Car.HalfWidth - WetTargetInsetM);
+            const double RawLookCenterLatM = LookPlanOffM + AppliedOffsetM;
+            const double SoftLookCenterLatM = SoftClampSymmetricM(
+                RawLookCenterLatM, WetLookCapM, LatSafetyCfg.WetPlanSoftClampBandM);
+            AppliedOffsetM = SoftLookCenterLatM - LookPlanOffM;
+            NominalAppliedOffsetM = AppliedOffsetM;
+
+            const double WetHereCapM = FMath::Max(1.0, HereHalfWM - Car.HalfWidth - WetTargetInsetM);
+            EffPlanLatForClearanceM = SoftClampSymmetricM(HerePlanOffM, WetHereCapM, LatSafetyCfg.WetPlanSoftClampBandM);
+            const double RawHereTargetCenterLatM = bCenterlineActive
+                ? State.CurrentTrackLateralM
+                : (HerePlanOffM + State.CurrentLateralOffsetM + CornerApexVarianceM + MistakeWideM);
+            const double SoftHereTargetCenterLatM = SoftClampSymmetricM(
+                RawHereTargetCenterLatM, WetHereCapM, LatSafetyCfg.WetPlanSoftClampBandM);
+            WetHereTargetOffsetM = SoftHereTargetCenterLatM - HerePlanOffM;
+            bHasWetHereTargetOffset = true;
+        }
 
         const double CombinedWetLatScale = In.bWetActive
             ? FMath::Clamp(In.LocalWetMuRatio * In.LocalHydroScale, 0.18, 1.15) : 1.0;
@@ -763,17 +813,27 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const bool bOnPlanSide = (CurCenterLatM * HerePlanOffM > 0.0);
         const double PlanEdgeClearanceM = FMath::Max(
             FreeAirSteerGuardInwardMarginM,
-            (HereHalfWM - Car.HalfWidth) - FMath::Abs(HerePlanOffM));
+            (HereHalfWM - Car.HalfWidth) - FMath::Abs(EffPlanLatForClearanceM));
         const bool bRacecraftGuard = bCommandingOffLineCorridor
-            && (!bOnPlanSide || (FMath::Abs(CurCenterLatM) > FMath::Abs(HerePlanOffM) + 0.15));
-        const double WetEdgeMarginExtraM = (In.bWetActive && In.LocalEdgeWetness > 0.05)
-            ? FMath::Lerp(0.0, WetGripCal::WetEdgeMarginFullWetM - WetGripCal::WetEdgeMarginDryM,
-                FMath::Clamp(In.LocalEdgeWetness, 0.0, 1.0))
+            && (!bOnPlanSide || (FMath::Abs(CurCenterLatM) > FMath::Abs(EffPlanLatForClearanceM) + 0.15));
+        // WP3: Passive white-line CBF adds only a gentle wet margin (+0..0.14 m) and restores
+        // PlanEdgeClearanceM compatibility cap so passive CBF triggers ONLY on actual outward drift!
+        const double PassiveWetCbfExtraM = (In.bWetActive && In.LocalEdgeWetness > LatSafetyCfg.OffsetZeroTolM)
+            ? FMath::Lerp(0.0, LatSafetyCfg.PassiveWetCbfMaxExtraMarginM, FMath::Clamp(In.LocalEdgeWetness, 0.0, 1.0))
             : 0.0;
-        const double RawGuardMarginM = bRacecraftGuard
-            ? (RacecraftSteerGuardInwardMarginM + 0.85 * WetEdgeMarginExtraM)
-            : (FreeAirSteerGuardInwardMarginM + (In.bWetActive ? WetEdgeMarginExtraM : 0.0));
-        const double GuardInwardMarginM = (bOnPlanSide && !In.bWetActive)
+        const double TargetRawGuardMarginM = bRacecraftGuard
+            ? (RacecraftSteerGuardInwardMarginM + PassiveWetCbfExtraM)
+            : (FreeAirSteerGuardInwardMarginM + PassiveWetCbfExtraM);
+        double RawGuardMarginM = TargetRawGuardMarginM;
+        if (bModeSmoothingActive && State.bModeTransitionStateInit)
+        {
+            // Instant upward safety rise (zero lag on CBF activation!), smooth 0.15 s downward release.
+            RawGuardMarginM = (TargetRawGuardMarginM > State.SmoothedGuardMarginM)
+                ? TargetRawGuardMarginM
+                : FMath::FInterpTo(State.SmoothedGuardMarginM, TargetRawGuardMarginM, SafeDt, ModeTransitionHz);
+        }
+        State.SmoothedGuardMarginM = RawGuardMarginM;
+        const double GuardInwardMarginM = bOnPlanSide
             ? FMath::Min(RawGuardMarginM, PlanEdgeClearanceM)
             : RawGuardMarginM;
 
@@ -813,6 +873,7 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         CbfDriveIn.CurrentLatAccelMps2 = In.FilteredLatAccelMps2;
         CbfDriveIn.InwardEdgeMarginM = EffGuardMarginM;
         CbfDriveIn.RearSlipRad = In.RearSlip;
+        CbfDriveIn.WetGripScale = In.bWetActive ? CombinedWetLatScale : 1.0;
         CbfDriveIn.bRacecraftOffLine = bRacecraftGuard;
         CbfDriveIn.bMultiCarActive = ActiveRacecraft.bActive;
         CbfDriveIn.bMistakeWideActive = (FMath::Abs(MistakeWideM) > 1.e-4);
@@ -834,7 +895,7 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
     Out.CbfBrakeFloor = CbfBrakeFloor;
 
     // 3. Rear-Axle Pure Pursuit (with RC-2 Analytical Chord Sagitta Comp) + Preview Curvature Feedforward + Stanley + Universal Yaw Guard
-    double FfWeight = CleanCornerFeedforwardWeight;
+    double RawFfWeight = CleanCornerFeedforwardWeight;
     if (bUseQuinticExec || bUnifiedReturningToC0)
     {
         const double QuinticErrM = bUnifiedReturningToC0
@@ -843,12 +904,12 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const double QuinticTransBlend = SmoothStepRange(0.10, 1.00, QuinticErrM);
         const double TargetTransFf = (!bUnifiedReturningToC0 && In.LateralOffsetBlendRateMps >= 3.8)
             ? Cfg.SideBySideUrgentFeedforwardWeight : Cfg.QuinticLaneChangeFeedforwardWeight;
-        FfWeight = FMath::Lerp(FMath::Lerp(CleanCornerFeedforwardWeight, TargetTransFf, QuinticTransBlend),
+        RawFfWeight = FMath::Lerp(FMath::Lerp(CleanCornerFeedforwardWeight, TargetTransFf, QuinticTransBlend),
             Cfg.LaneChangeFeedforwardWeight, GuardFfFade);
     }
     else if (bUnifiedAlignedOnC0)
     {
-        FfWeight = FMath::Lerp(CleanCornerFeedforwardWeight, Cfg.LaneChangeFeedforwardWeight, GuardFfFade);
+        RawFfWeight = FMath::Lerp(CleanCornerFeedforwardWeight, Cfg.LaneChangeFeedforwardWeight, GuardFfFade);
     }
     else
     {
@@ -858,9 +919,16 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const bool bGentleRelOffset = !bCenterlineActive && (FMath::Abs(In.TargetLateralOffsetM) <= 1.25);
         const double TargetRelFf = bGentleRelOffset ? Cfg.QuinticLaneChangeFeedforwardWeight : Cfg.LaneChangeFeedforwardWeight;
         const double OffsetShiftBlend = FMath::Clamp(LatShiftErrM / 1.0, 0.0, 1.0);
-        FfWeight = FMath::Lerp(FMath::Lerp(CleanCornerFeedforwardWeight, TargetRelFf, OffsetShiftBlend),
+        RawFfWeight = FMath::Lerp(FMath::Lerp(CleanCornerFeedforwardWeight, TargetRelFf, OffsetShiftBlend),
             Cfg.LaneChangeFeedforwardWeight, GuardFfFade);
     }
+    // WP4: Smooth FfWeight over 0.15 s across bUseCenterlineLat switches (instant drop preserved if CBF fires).
+    double FfWeight = RawFfWeight;
+    if (bModeSmoothingActive && State.bModeTransitionStateInit && GuardFfFade <= 0.10)
+    {
+        FfWeight = FMath::FInterpTo(State.SmoothedFfWeight, RawFfWeight, SafeDt, ModeTransitionHz);
+    }
+    State.SmoothedFfWeight = FfWeight;
     State.LastAppliedFfWeight = FfWeight;
 
     // RC-2 Analytical Pure-Pursuit Chord Sagitta Compensation (strictly multi-car off-line/returning tight bends; Solo untouched!):
@@ -900,7 +968,8 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
     const double KMid = SampleSignedCurvatureAhead(Line, SignedCurvature, In.Here.Edge, FfPreviewM * 0.5);
     const double KFar = SampleSignedCurvatureAhead(Line, SignedCurvature, In.Here.Edge, FfPreviewM);
     double KPreview = PhysConst.Quarter * KNow + 0.50 * KMid + PhysConst.Quarter * KFar;
-    double CenterlinePlanSlopeAtHere = 0.0;
+    double TargetCenterlinePlanSlope = 0.0;
+    double TargetCenterlinePlanCurv = 0.0;
     if (bCommandingOffLineCorridor && bHasPlanSamples)
     {
         const double StraightCompWeight = 1.0 - SmoothStepRange(
@@ -910,16 +979,28 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
             const double DiffStepM = Cfg.CenterlinePlanFiniteDiffStepM;
             const double PlanOffPlusM = SamplePlanOffInterpM(Line, SharedPlan, In.Here.Along + DiffStepM * 100.0);
             const double PlanOffMinusM = SamplePlanOffInterpM(Line, SharedPlan, In.Here.Along - DiffStepM * 100.0);
-            CenterlinePlanSlopeAtHere = StraightCompWeight * ((PlanOffPlusM - PlanOffMinusM) / (2.0 * DiffStepM));
+            TargetCenterlinePlanSlope = StraightCompWeight * ((PlanOffPlusM - PlanOffMinusM) / (2.0 * DiffStepM));
             const double PlanCurvAtHere = FMath::Clamp(
                 (PlanOffPlusM - 2.0 * HerePlanOffInterpM + PlanOffMinusM) / (DiffStepM * DiffStepM),
                 -Cfg.CenterlinePlanCurvClampInvM, Cfg.CenterlinePlanCurvClampInvM);
-            KPreview -= StraightCompWeight * PlanCurvAtHere;
+            TargetCenterlinePlanCurv = StraightCompWeight * PlanCurvAtHere;
         }
     }
+    double CenterlinePlanSlopeAtHere = TargetCenterlinePlanSlope;
+    double CenterlinePlanCurvAtHere = TargetCenterlinePlanCurv;
+    if (bModeSmoothingActive && State.bModeTransitionStateInit)
+    {
+        CenterlinePlanSlopeAtHere = FMath::FInterpTo(
+            State.SmoothedCenterlinePlanSlope, TargetCenterlinePlanSlope, SafeDt, ModeTransitionHz);
+        CenterlinePlanCurvAtHere = FMath::FInterpTo(
+            State.SmoothedCenterlinePlanCurvInvM, TargetCenterlinePlanCurv, SafeDt, ModeTransitionHz);
+    }
+    State.SmoothedCenterlinePlanSlope = CenterlinePlanSlopeAtHere;
+    State.SmoothedCenterlinePlanCurvInvM = CenterlinePlanCurvAtHere;
+    KPreview -= CenterlinePlanCurvAtHere;
 
-    double QuinticSlopeFf = 0.0;
-    double QuinticCurvFf = 0.0;
+    double RawQuinticSlopeFf = 0.0;
+    double RawQuinticCurvFf = 0.0;
     if (bUseQuinticExec)
     {
         const double QCurv0 = State.ActiveExecQuinticPoly.EvalCurv(ActiveQuinticEvalDsM);
@@ -927,20 +1008,29 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const double QCurvFar = State.ActiveExecQuinticPoly.EvalCurv(ActiveQuinticEvalDsM + FfPreviewM);
         const double RawQuinticCurv = PhysConst.Quarter * QCurv0 + 0.50 * QCurvMid + PhysConst.Quarter * QCurvFar;
         const double MetricDenom = FMath::Max(0.50, 1.0 - KPreview * State.CurrentTrackLateralM);
-        QuinticCurvFf = FMath::Clamp(RawQuinticCurv / MetricDenom, -Cfg.QuinticMaxCurvFeedforwardInvM, Cfg.QuinticMaxCurvFeedforwardInvM);
-        KPreview += QuinticCurvFf;
-        QuinticSlopeFf = FMath::Clamp(
+        RawQuinticCurvFf = FMath::Clamp(RawQuinticCurv / MetricDenom, -Cfg.QuinticMaxCurvFeedforwardInvM, Cfg.QuinticMaxCurvFeedforwardInvM);
+        RawQuinticSlopeFf = FMath::Clamp(
             State.ActiveExecQuinticPoly.EvalSlope(ActiveQuinticEvalDsM + FfPreviewM * PhysConst.Quarter),
             -Cfg.QuinticMaxSlopeFeedforward, Cfg.QuinticMaxSlopeFeedforward);
     }
     else if (bUnifiedReturningToC0)
     {
         const double MetricDenom = FMath::Max(0.50, 1.0 - KPreview * State.CurrentTrackLateralM);
-        QuinticCurvFf = FMath::Clamp(ReturnTrackCurvFfInvM / MetricDenom, -Cfg.QuinticMaxCurvFeedforwardInvM, Cfg.QuinticMaxCurvFeedforwardInvM);
-        KPreview += QuinticCurvFf;
-        QuinticSlopeFf = ReturnTrackSlopeFf;
+        RawQuinticCurvFf = FMath::Clamp(ReturnTrackCurvFfInvM / MetricDenom, -Cfg.QuinticMaxCurvFeedforwardInvM, Cfg.QuinticMaxCurvFeedforwardInvM);
+        RawQuinticSlopeFf = ReturnTrackSlopeFf;
     }
+    double QuinticCurvFf = RawQuinticCurvFf;
+    double QuinticSlopeFf = RawQuinticSlopeFf;
+    if (bModeSmoothingActive && State.bModeTransitionStateInit)
+    {
+        // WP4: Smooth open-loop quintic curvature & slope FF across resolves/returns (zero feedback lag!).
+        QuinticCurvFf = FMath::FInterpTo(State.LastQuinticCurvFfInvM, RawQuinticCurvFf, SafeDt, LatSafetyCfg.QuinticFfSmoothHz);
+        QuinticSlopeFf = FMath::FInterpTo(State.SmoothedQuinticSlopeFf, RawQuinticSlopeFf, SafeDt, LatSafetyCfg.QuinticFfSmoothHz);
+    }
+    KPreview += QuinticCurvFf;
     State.LastQuinticCurvFfInvM = QuinticCurvFf;
+    State.SmoothedQuinticSlopeFf = QuinticSlopeFf;
+    State.bModeTransitionStateInit = true;
 
     const double FrontRearBalanceShift = In.EffectiveThermal.bValid
         ? FMath::Clamp(In.EffectiveThermal.RearGripScale - In.EffectiveThermal.FrontGripScale, -0.10, 0.10) : 0.0;
@@ -954,18 +1044,23 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
     const double YawError = DesiredYaw - In.YawRate;
 
     const FVector2D LineRight = RightNormal2D(In.Here.Tangent);
-    const double HereOffsetForCrossTrackM = bUnifiedAlignedOnC0
-        ? AppliedOffsetM
-        : (bCenterlineActive ? (State.CurrentTrackLateralM - HerePlanOffInterpM) : AppliedOffsetM);
-    const double CrossTrackM = ((In.Position - In.Here.Point) | LineRight) * 0.01 - HereOffsetForCrossTrackM;
+    // WP3: Fix CrossTrackM double-injection bug! Always compute Stanley cross-track error against
+    // the nominal (pre-CBF) target offset so CbfDriveOut.InwardAimPullM is NEVER injected twice
+    // into both Pure Pursuit and Stanley simultaneously.
+    const double NominalHereOffsetM = bHasWetHereTargetOffset
+        ? WetHereTargetOffsetM
+        : (bUnifiedAlignedOnC0
+            ? NominalAppliedOffsetM
+            : (bCenterlineActive ? (State.CurrentTrackLateralM - HerePlanOffInterpM) : NominalAppliedOffsetM));
+    const double CrossTrackM = ((In.Position - In.Here.Point) | LineRight) * 0.01 - NominalHereOffsetM;
     const double CornerDir = (FMath::Abs(KNow) > 0.004) ? (KNow > 0.0 ? 1.0 : -1.0) : 0.0;
     Out.CrossTrackM = CrossTrackM;
     Out.OutwardErrM = (CornerDir != 0.0) ? FMath::Max(0.0, -CrossTrackM * CornerDir) : 0.0;
 
-    const double BaseHeadingErrRad = bCommandingOffLineCorridor
+    const double BaseHeadingErrRad = (bCommandingOffLineCorridor || FMath::Abs(CenterlinePlanSlopeAtHere) > 1.e-5)
         ? (RawHeadingErrRad - FMath::Atan(CenterlinePlanSlopeAtHere))
         : RawHeadingErrRad;
-    const double HeadingErrRad = (bUseQuinticExec || bUnifiedReturningToC0)
+    const double HeadingErrRad = (bUseQuinticExec || bUnifiedReturningToC0 || FMath::Abs(QuinticSlopeFf) > 1.e-5)
         ? (BaseHeadingErrRad + FMath::Atan(QuinticSlopeFf))
         : BaseHeadingErrRad;
     const double StanleyGripFade = FMath::Clamp((LatC.StanleyStressCeil - In.Stress) / LatC.StanleyStressSpan, LatC.StanleyMinGripFade, 1.0)
@@ -1070,9 +1165,6 @@ FLateralControlOutput FTourAILateralSafety::ComputeLateralControl(
         const double BandwidthNext = FMath::FInterpTo(State.FilteredSteerRad, CommandAngleRad, SafeDt, Profile.SteerBandwidthHz);
         const double DesiredSteerDelta = BandwidthNext - State.FilteredSteerRad;
         // AI 4.4 Wave 1 (RC-1): Decouple hot-rear steering damping from urgent countersteer catch!
-        // Mild thermal slip (|RearSlip| <= 0.125 rad, UniversalYawGuardW == 0) keeps smooth hot-rear rate damping,
-        // while any active oversteer catch (UniversalYawGuardW > 0 or |RearSlip| >= 0.165 rad) lifts
-        // RearFlashSteerRateScale completely to 1.0 and grants full CountersteerBoost (1.60 -> 2.05).
         const bool bCatchingOversteer = (FMath::Abs(CountersteerRad) > 0.02) && ((DesiredSteerDelta * CountersteerRad) > 0.0);
         const double CatchUnbindW = FMath::Max(UniversalYawGuardW,
             SmoothStepRange(LatC.HotRearCatchUnbindSlipLoRad, LatC.HotRearCatchUnbindSlipHiRad, AbsRearSlipRad));

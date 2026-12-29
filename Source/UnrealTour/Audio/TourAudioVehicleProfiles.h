@@ -95,7 +95,7 @@ struct FEngineAudioProfile
     float LoadBoostScale = 0.72f;
     float MasterEngineGain = 0.71f;
     float EgoFormantMakeupGain = 0.93f;
-    float HoodMakeupGain = 0.82f;
+    float HoodMakeupGain = 0.77f;
     float SatDriveBase = 0.32f;
     float SatDriveRev = 0.68f;
     float SatAsym = 0.04f;

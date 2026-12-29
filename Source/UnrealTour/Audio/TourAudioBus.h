@@ -130,7 +130,7 @@ private:
     FStereoBiquad RivalUltrasonicLp;
     FStereoBiquad TireUltrasonicLp;
     FStereoBiquad WindUltrasonicLp;
-    float SubMonoSideLp1 = 0.f, SubMonoSideLp2 = 0.f;
+    float SubMonoSideLp1 = 0.f;
     float SubMonoHpCoef = 0.f;
     FBallisticLimiter MasterLimiter;
     float LastMasterLimGain = 1.f;

@@ -1163,7 +1163,8 @@ struct FCombustionWaveguideVoice
         const float CExh = 510.f + 50.f * SafeLoad;
         const float DelaySmp = FMath::Clamp(((S.CollectorLenL_M / CExh) * Rate) / SafePitch, 6.f, 440.f);
         const float DampCoef = ComputeOnePoleLpCoef(Rate, FMath::Min(S.PipeDampHz * 0.85f * SafePitch, Rate * 0.42f));
-        const float OutLpCoef = ComputeOnePoleLpCoef(Rate, FMath::Min(S.RivalNaturalLpHz * 0.72f * SafePitch, Rate * 0.42f));
+        const float FarLpMul = (Profile == TourSound::EVehicleProfile::GT3_V8_AMG) ? 0.50f : 0.78f;
+        const float OutLpCoef = ComputeOnePoleLpCoef(Rate, FMath::Min(S.RivalNaturalLpHz * FarLpMul * SafePitch, Rate * 0.42f));
         const float PostDcCoef = ComputeOnePoleLpCoef(Rate, 20.f);
 
         // Distinct per-car harmonic brightness in Far Tier-2 (sharp 992 scream vs deep warm AMG rumble!)

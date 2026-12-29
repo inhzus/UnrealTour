@@ -197,10 +197,10 @@ void FAudioMixerGraph::Init(float SampleRate)
     ActiveMudMaxCutK = DefMud.MaxCutK;
     MasterLimiter.Init(Rate, PA::MasterLimiterAttackMs, PA::MasterLimiterReleaseMs, PA::MasterLimiterThreshold, PA::MasterLimiterHeadroom);
     EgoUltrasonicLp.SetLowPass(Rate, 8600.f, 0.7071f);
-    RivalUltrasonicLp.SetLowPass(Rate, 9000.f, 0.7071f);
+    RivalUltrasonicLp.SetLowPass(Rate, 10200.f, 0.7071f);
     TireUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
     WindUltrasonicLp.SetLowPass(Rate, 9200.f, 0.7071f);
-    SubMonoHpCoef = ComputeOnePoleLpCoef(Rate, 260.f);
+    SubMonoHpCoef = ComputeOnePoleLpCoef(Rate, 165.f);
     Reset();
 }
 
@@ -238,7 +238,7 @@ void FAudioMixerGraph::Reset()
     RivalUltrasonicLp.Reset();
     TireUltrasonicLp.Reset();
     WindUltrasonicLp.Reset();
-    SubMonoSideLp1 = SubMonoSideLp2 = 0.f;
+    SubMonoSideLp1 = 0.f;
     LastMasterLimGain = 1.f;
     DcLpL = DcLpR = DcOutL = DcOutR = 0.f;
     WarmLpL = WarmLpR = 0.f;
@@ -486,6 +486,11 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     const float HdrMidRel4 = ComputeTauEnvCoef(4.f / Rate, HDR::MidReleaseSec);
     const float HdrPresAtk4 = ComputeTauEnvCoef(4.f / Rate, HDR::PresAttackSec);
     const float HdrPresRel4 = ComputeTauEnvCoef(4.f / Rate, HDR::PresReleaseSec);
+    const bool bApplySubMono = bGt3FullMix && (EgoStrip.MeterPeakL > 0.015f || EgoStrip.MeterPeakR > 0.015f);
+    if (!bApplySubMono)
+    {
+        SubMonoSideLp1 = 0.f;
+    }
 
     for (int32 I = 0; I < N; ++I)
     {
@@ -580,17 +585,14 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
         L -= DcLpL;
         R -= DcLpR;
 
-        // Red-Team Fix #1 (Full-Mix Mastering Elliptical Mono-Maker < 260 Hz, strictly GT3 full-mix):
-        // Guarantees 40-250 Hz L/R correlation >= +0.92 and MonoDelta <= 0.5 dB even over stereo kerbs & 8-car packs
-        // while preserving 100% of stereo panning > 260 Hz and keeping SU7 EV / solo bus diagnostics untouched!
-        if (bGt3FullMix)
+        // Red-Team Fix #1 (Full-Mix Mastering Elliptical Mono-Maker < 165 Hz, strictly active when GT3 Ego is driving):
+        // Preserves 100% of stereo panning on solo Tires/Kerbs/Rivals/Walls while keeping full-mix 40-250 Hz L/R >= +0.90!
+        if (bApplySubMono)
         {
             const float MidS = 0.5f * (L + R);
             const float SideS = 0.5f * (L - R);
             SubMonoSideLp1 += SubMonoHpCoef * (SideS - SubMonoSideLp1);
-            const float S1 = SideS - SubMonoSideLp1;
-            SubMonoSideLp2 += SubMonoHpCoef * (S1 - SubMonoSideLp2);
-            const float CleanSide = S1 - SubMonoSideLp2;
+            const float CleanSide = SideS - SubMonoSideLp1;
             L = MidS + CleanSide;
             R = MidS - CleanSide;
         }

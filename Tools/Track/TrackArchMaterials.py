@@ -131,6 +131,36 @@ def mpc_wetness(mat, mpc, x: int, y: int):
     return node(mat, "Constant", x, y, r=0.0)
 
 
+def mpc_dusk_weight(mat, venue_mpc, x: int, y: int):
+    if venue_mpc is not None:
+        return node(mat, "CollectionParameter", x, y, collection=venue_mpc, parameter_name="DuskEmissiveWeight")
+    return node(mat, "Constant", x, y, r=0.0)
+
+
+def build_venue_lighting_mpc():
+    """Create or update Track-owned MPC_TrackVenueLighting (decoupled from MPC_TourWeather)."""
+    path = f"{DEST}/MPC_TrackVenueLighting"
+    mpc = (
+        assets.load_asset(path)
+        if assets.does_asset_exist(path)
+        else tools.create_asset(
+            "MPC_TrackVenueLighting",
+            DEST,
+            u.MaterialParameterCollection,
+            u.MaterialParameterCollectionFactoryNew(),
+        )
+    )
+    assert mpc, f"Failed to create or load {path}"
+    sp = u.CollectionScalarParameter()
+    sp.set_editor_property("parameter_name", "DuskEmissiveWeight")
+    sp.set_editor_property("default_value", 0.0)
+    mpc.set_editor_property("scalar_parameters", [sp])
+    mpc.set_editor_property("vector_parameters", [])
+    assert assets.save_loaded_asset(mpc, False)
+    u.log(f"TrackArchMaterials: saved {mpc.get_path_name()} (DuskEmissiveWeight default=0.0)")
+    return mpc
+
+
 def make_mi(name: str, parent, *, vectors: dict | None = None, scalars: dict | None = None, textures: dict | None = None):
     path = f"{DEST}/{name}"
     mi = (
@@ -159,8 +189,9 @@ def make_mi(name: str, parent, *, vectors: dict | None = None, scalars: dict | N
 
 # ==============================================================================
 # 1. M_TrackArchParallaxGlass — Single Ray-Box Interior Parallax + Distance Gate
+#    + ToD-driven Dusk Static Emissive Venue Lighting (0 dynamic lights!)
 # ==============================================================================
-def build_parallax_glass_master(t_grime, mpc):
+def build_parallax_glass_master(t_grime, mpc, venue_mpc):
     mat = open_mat("M_TrackArchParallaxGlass", two_sided=False)
     mat.set_editor_property("shading_model", u.MaterialShadingModel.MSM_CLEAR_COAT)
 
@@ -169,6 +200,7 @@ def build_parallax_glass_master(t_grime, mpc):
     vnorm = node(mat, "VertexNormalWS", -2000, 240)
     camv = node(mat, "CameraVectorWS", -2000, 380)
     wet = mpc_wetness(mat, mpc, -2000, 520)
+    dusk_w = mpc_dusk_weight(mat, venue_mpc, -2000, 640)
 
     p_tint = node(mat, "VectorParameter", -1520, -420, parameter_name="GlassTint", default_value=u.LinearColor(0.020, 0.036, 0.052, 1.0))
     p_icol = node(mat, "VectorParameter", -1520, -240, parameter_name="InteriorColor", default_value=u.LinearColor(0.14, 0.125, 0.105, 1.0))
@@ -225,6 +257,9 @@ float fresnel = pow(1.0 - NdotV, 3.4);
 // Distance degradation: full Ray-Box inside 80 m, smooth fade to cheap fallback by 125 m
 float camDistCm = length(Pos - CamPos);
 float parallaxVis = 1.0 - smoothstep(8000.0, 12500.0, camDistCm);
+float dusk = saturate(DuskW);
+float duskGain = lerp(1.0, 4.4, dusk);
+float roomThresh = lerp(0.26, 0.14, dusk);
 
 float3 intShade = IntCol * (0.45 + 0.35 * h1);
 float3 emissiveCol = float3(0.0, 0.0, 0.0);
@@ -263,41 +298,45 @@ if (parallaxVis > 0.01)
 
     float depthAO = lerp(1.0, 0.38, hitDepth);
     float3 surfCol = roomTint * (0.58 + 0.44 * h1) * depthAO;
+    float roomOn = step(roomThresh, h2);
+    float3 lampTint = (Mode > 1.5) ? float3(0.82, 0.94, 1.08) : float3(1.05, 0.92, 0.72);
 
     if (isCeil)
     {
         float lightRect = smoothstep(0.16, 0.24, hitUV.x) * (1.0 - smoothstep(0.76, 0.84, hitUV.x))
                         * smoothstep(0.20, 0.32, hitDepth) * (1.0 - smoothstep(0.68, 0.80, hitDepth));
-        float roomOn = step(0.26, h2);
         surfCol *= 1.20;
-        float3 lampTint = (Mode > 1.5) ? float3(0.82, 0.94, 1.08) : float3(1.05, 0.92, 0.72);
-        emissiveCol += lampTint * (lightRect * roomOn * LitScale * parallaxVis);
+        emissiveCol += lampTint * (lightRect * roomOn * LitScale * duskGain * parallaxVis);
     }
     else if (isFloor)
     {
         surfCol *= 0.58;
+        emissiveCol += lampTint * (0.14 * roomOn * LitScale * dusk * parallaxVis);
     }
     else if (isBack)
     {
         float deskMask = 1.0 - smoothstep(0.30, 0.37, hitUV.y);
         float wallPanel = 0.86 + 0.14 * sin(hitUV.x * 12.566);
         surfCol *= lerp(wallPanel, 0.46, deskMask * 0.68);
+        // Subtle dusk warm interior wall bounce so lit pit/hotel offices glow cleanly from trackside
+        emissiveCol += lampTint * ((0.38 + 0.26 * hitUV.y) * roomOn * LitScale * 1.45 * dusk * parallaxVis);
         // Race Control telemetry screen bank glow or Hilton bedside warm lamp glow
         if (Mode > 1.5)
         {
             float monBand = smoothstep(0.38, 0.44, hitUV.y) * (1.0 - smoothstep(0.68, 0.74, hitUV.y));
             float monCell = step(0.12, frac(hitUV.x * 3.0)) * step(frac(hitUV.x * 3.0), 0.88);
-            emissiveCol += float3(0.38, 0.68, 1.0) * (monBand * monCell * LitScale * 0.75 * parallaxVis);
+            emissiveCol += float3(0.38, 0.68, 1.0) * (monBand * monCell * LitScale * 0.75 * duskGain * parallaxVis);
         }
         else if (Mode > 0.5 && h3 > 0.45)
         {
             float lampGlow = exp(-dot((hitUV - float2(0.25 + 0.5 * h1, 0.42)) * float2(3.5, 4.0), (hitUV - float2(0.25 + 0.5 * h1, 0.42)) * float2(3.5, 4.0)));
-            emissiveCol += float3(1.0, 0.82, 0.54) * (lampGlow * LitScale * 0.85 * parallaxVis);
+            emissiveCol += float3(1.0, 0.82, 0.54) * (lampGlow * LitScale * 0.85 * duskGain * parallaxVis);
         }
     }
     else
     {
         surfCol *= 0.80;
+        emissiveCol += lampTint * (0.28 * roomOn * LitScale * 1.35 * dusk * parallaxVis);
     }
 
     // Hotel side drapes / office upper roller blinds
@@ -305,20 +344,32 @@ if (parallaxVis > 0.01)
     float curtainSide = (Mode > 0.5 && Mode < 1.5) ? (step(paneUV.x, 0.14 * h3) + step(1.0 - 0.14 * h3, paneUV.x)) : 0.0;
     float cover = saturate(blindDrop * 0.42 + curtainSide * 0.55);
     surfCol = lerp(surfCol, float3(0.16, 0.15, 0.14), cover);
+    emissiveCol *= (1.0 - cover * 0.65);
     intShade = lerp(intShade, surfCol, parallaxVis);
+}
+
+// Dusk far-distance (> 80 m) anti-aliased static emissive window fallback so distant pit buildings,
+// race control towers & Hilton facades stay alive at Dusk with 0 dynamic lights and 0 shimmer.
+if (dusk > 0.001 && parallaxVis < 0.99)
+{
+    float farRoomOn = step(0.20, h2);
+    float vGrad = 0.55 + 0.45 * smoothstep(0.12, 0.86, paneUV.y);
+    float farSoft = lerp(farRoomOn * vGrad, 0.58, smoothstep(0.35, 1.10, fw));
+    float3 farTint = (Mode > 1.5) ? float3(0.76, 0.92, 1.08) : float3(1.06, 0.90, 0.68);
+    emissiveCol += farTint * (farSoft * LitScale * 2.15 * dusk * (1.0 - parallaxVis));
 }
 
 float3 glassBase = lerp(Tint + intShade * (1.0 - fresnel) * 0.64, Tint * 0.72, fresnel);
 glassBase = lerp(glassBase, float3(0.032, 0.035, 0.040), mullion);
 glassBase = lerp(glassBase, glassBase + float3(0.020, 0.019, 0.018), Grime.r * 0.24 * (1.0 - mullion));
 glassBase *= lerp(1.0, 0.84, Wet * 0.55);
-float emisMask = (1.0 - fresnel) * (1.0 - mullion);
-return float4(max(glassBase, 0.0), dot(emissiveCol, float3(0.333, 0.333, 0.333)) * emisMask);
+float emisMask = (1.0 - fresnel * lerp(1.0, 0.45, dusk)) * (1.0 - mullion);
+return float4(max(glassBase, 0.0), min(dot(emissiveCol, float3(0.333, 0.333, 0.333)) * emisMask, 3.6));
 """,
         4,
         Pos=wpos, CamPos=cpos, N=vnorm, CamVec=camv,
         Tint=p_tint, IntCol=p_icol, LitScale=p_lit, RoomDepthM=p_depth,
-        PaneW=p_pw, PaneH=p_ph, Mode=p_mode, Grime=(s_grime, "RGB"), Wet=wet,
+        PaneW=p_pw, PaneH=p_ph, Mode=p_mode, Grime=(s_grime, "RGB"), Wet=wet, DuskW=dusk_w,
     )
 
     out(custom(mat, -260, -240, "Glass BaseColor", "return G.rgb;", 3, G=glass_eval), "BASE_COLOR")
@@ -372,8 +423,9 @@ return normalize(float3(hx * 0.025, hy * 0.025, 1.0));
 
 # ==============================================================================
 # 2. M_TrackArchWeatheredBase — World-Space Biplanar + Wall-Foot Mud/Moss/Scuffs
+#    + ToD-driven Dusk Emissive Boost (0 dynamic lights!)
 # ==============================================================================
-def build_arch_weathered_master(t_conc_n, t_conc_orm, t_grime, t_scuff, mpc):
+def build_arch_weathered_master(t_conc_n, t_conc_orm, t_grime, t_scuff, mpc, venue_mpc):
     mat = open_mat("M_TrackArchWeatheredBase", two_sided=False)
 
     wpos = node(mat, "WorldPosition", -2120, -60)
@@ -381,10 +433,12 @@ def build_arch_weathered_master(t_conc_n, t_conc_orm, t_grime, t_scuff, mpc):
     irand = node(mat, "PerInstanceRandom", -2120, 280)
     uv1 = node(mat, "TextureCoordinate", -2120, 420, coordinate_index=1)
     wet = mpc_wetness(mat, mpc, -2120, 560)
+    dusk_w = mpc_dusk_weight(mat, venue_mpc, -2120, 680)
 
     p_col = node(mat, "VectorParameter", -1420, -520, parameter_name="BaseColor", default_value=u.LinearColor(0.36, 0.35, 0.33, 1.0))
     p_col2 = node(mat, "VectorParameter", -1420, -340, parameter_name="SecondaryColor", default_value=u.LinearColor(0.28, 0.27, 0.25, 1.0))
     p_emis = node(mat, "VectorParameter", -1420, -160, parameter_name="Emissive", default_value=u.LinearColor(0.0, 0.0, 0.0, 1.0))
+    p_dusk_boost = node(mat, "ScalarParameter", -1420, -60, parameter_name="DuskEmissiveBoost", default_value=0.0)
     p_rough = node(mat, "ScalarParameter", -1420, 20, parameter_name="Roughness", default_value=0.82)
     p_metal = node(mat, "ScalarParameter", -1420, 120, parameter_name="Metallic", default_value=0.0)
     p_spec = node(mat, "ScalarParameter", -1420, 220, parameter_name="Specular", default_value=0.38)
@@ -563,7 +617,12 @@ return clamp(r, 0.14, 0.98);
     )
     out(metal_expr, "METALLIC")
     out(p_spec, "SPECULAR")
-    out(p_emis, "EMISSIVE_COLOR")
+    emis_expr = custom(
+        mat, -380, 200, "ToD-driven Dusk architectural emissive boost (0 dynamic lights)",
+        "return Emis * (1.0 + max(Boost, 0.0) * saturate(DuskW));",
+        3, Emis=p_emis, Boost=p_dusk_boost, DuskW=dusk_w,
+    )
+    out(emis_expr, "EMISSIVE_COLOR")
 
     norm_expr = custom(
         mat, -380, 280, "Dual-scale world biplanar architectural normal",
@@ -987,9 +1046,10 @@ def main():
     t_spa_rock_n = load_tex(f"{PBR}/T_PBR_ArdennesShaleRock_Normal")
     t_spa_rock_orm = load_tex(f"{PBR}/T_PBR_ArdennesShaleRock_ORM")
     mpc = load_mpc("/Game/Rendering/MPC_TourWeather")
+    venue_mpc = build_venue_lighting_mpc()
 
-    m_glass = build_parallax_glass_master(t_grime, mpc)
-    m_arch = build_arch_weathered_master(t_conc_n, t_conc_orm, t_grime, t_scuff, mpc)
+    m_glass = build_parallax_glass_master(t_grime, mpc, venue_mpc)
+    m_arch = build_arch_weathered_master(t_conc_n, t_conc_orm, t_grime, t_scuff, mpc, venue_mpc)
     m_shale = build_ardennes_shale_master(t_spa_rock_b, t_spa_rock_n, t_spa_rock_orm, t_grime, mpc)
     m_bridge = build_bridge_concrete_master(t_conc_b, t_conc_n, t_conc_orm, t_grime, t_scuff, mpc)
     m_armco = build_wbeam_armco_master(t_steel_n, t_steel_orm, t_scuff, t_grime, mpc)
@@ -1024,7 +1084,7 @@ def main():
             textures={"DetailNormal": t_conc_n, "DetailNormalMid": t_conc_n, "DetailORM": t_conc_orm})
     make_mi("MI_Arch_CeilingLightEmis", m_arch,
             vectors={"BaseColor": (0.56, 0.58, 0.60), "Emissive": (1.65, 1.72, 1.85)},
-            scalars={"Roughness": 0.22, "Metallic": 0.0, "Specular": 0.52, "DetailTileM": 1.0, "NormalStrength": 0.05, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.0})
+            scalars={"Roughness": 0.22, "Metallic": 0.0, "Specular": 0.52, "DetailTileM": 1.0, "NormalStrength": 0.05, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.0, "DuskEmissiveBoost": 1.60})
     make_mi("MI_Arch_RubberPad", m_arch,
             vectors={"BaseColor": (0.028, 0.030, 0.033)},
             scalars={"Roughness": 0.88, "Metallic": 0.0, "Specular": 0.24, "DetailTileM": 0.9, "NormalStrength": 1.15, "DetailRoughBase": 0.90, "RainGrimeStrength": 0.16, "BaseSplashStrength": 0.34, "BaseMossStrength": 0.05, "TyreScuffStrength": 0.75},
@@ -1108,7 +1168,7 @@ def main():
             textures={"DetailNormal": t_rubber_n, "DetailNormalMid": t_rubber_n, "DetailORM": t_rubber_orm})
     make_mi("MI_Suzuka_UnderpassLight", m_arch,
             vectors={"BaseColor": (0.58, 0.56, 0.50), "Emissive": (1.85, 1.62, 1.25)},
-            scalars={"Roughness": 0.20, "Metallic": 0.0, "Specular": 0.50, "NormalStrength": 0.05, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0})
+            scalars={"Roughness": 0.20, "Metallic": 0.0, "Specular": 0.50, "NormalStrength": 0.05, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "DuskEmissiveBoost": 1.20})
     make_mi("MI_Suzuka_Crowd", m_crowd,
             vectors={
                 "PaletteA": (0.42, 0.030, 0.025),  # Suzuka crimson

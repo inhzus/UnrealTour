@@ -124,7 +124,7 @@ void BuildMonzaScenery(
     };
 
     TArray<FTransform> Brake200, Brake150, Brake100, Brake50, ChicaneBollards;
-    TArray<FTransform> TyreBelts, MarshalLEDs, MarshalHuts, PitWallStands, PitSpeedSigns;
+    TArray<FTransform> TyreBelts, MarshalLEDs, MarshalHuts, PitWallStands, PitSpeedSigns, PitExitLights, FiaTimingTowers;
     TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> OvalBridges, OvalBankings, PitBuildings, ControlTowers, MainStands, BankStands, StartGantries;
@@ -450,6 +450,18 @@ void BuildMonzaScenery(
             const int32 Row = Survey.SampleIndex(WrapStationCm(SignStM));
             const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, Survey.Wall(Row, 1) + 85.0, 0.0);
             PitSpeedSigns.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
+        }
+
+        // Track 2.0-C Wave 2: FIA Pit-Exit Status Light & 1 Hz FIA Timing Tower on Main Straight
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(336.0));
+            const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, Survey.Wall(Row, 1) + 88.0, 0.0);
+            PitExitLights.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
+        }
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(208.0));
+            const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, Survey.Wall(Row, 1) + 290.0, 0.0);
+            FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
         // Marshal LED Panels & Track 1.0 Wave 3 Upgraded FIA Marshal Posts every ~240 m around the 5.793 km loop
@@ -1043,6 +1055,10 @@ void BuildMonzaScenery(
         Track, VisualRoot,
         TEXT("/Game/Track/Monza/Furniture/SM_MonzaMarshalLEDPanel.SM_MonzaMarshalLEDPanel"),
         MarshalLEDs, MarshalLEDStationsM, 100000, 145000, TEXT("MonzaScenery"));
+    TourTrackLiveSignals::PublishDynamicPitExitLightsISM(
+        Track, VisualRoot, PitExitLights, 95000, 140000, TEXT("MonzaScenery"));
+    TourTrackLiveSignals::PublishDynamicTimingTowersISM(
+        Track, VisualRoot, FiaTimingTowers, 0, 0, TEXT("MonzaScenery"));
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaMarshalHut.SM_MonzaMarshalHut"),                 MarshalHuts,   true, 110000, 150000, false, false);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaPitWallStand.SM_MonzaPitWallStand"),             PitWallStands, true,      0,      0, false, false);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Furniture/SM_MonzaPitSpeedSign_80.SM_MonzaPitSpeedSign_80"),       PitSpeedSigns, true,  95000, 140000, false, false);

@@ -109,7 +109,7 @@ void BuildSpaScenery(
     if (N < 3 || !VisualRoot) return;
 
     TArray<FTransform> Brake150, Brake100, Brake50;
-    TArray<FTransform> TyreBelts, MarshalLEDs, PitWallStands, PitSpeedSigns, StartPods;
+    TArray<FTransform> TyreBelts, MarshalLEDs, PitWallStands, PitSpeedSigns, PitExitLights, FiaTimingTowers, StartPods;
     TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens;
     TArray<FTransform> EauRougeStands, MainStands, F1Pits, ControlTowers, EndurancePits, StartGantries;
@@ -270,6 +270,21 @@ void BuildSpaScenery(
             const double Wall = Survey.Wall(Row, 1);
             const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + 82.0, -10.0);
             PitSpeedSigns.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
+        }
+
+        // Track 2.0-C Wave 2: FIA Pit-Exit Status Lights (F1 Pit Exit + Endurance Pit Exit) & 1 Hz FIA Timing Tower
+        for (double PitExitStM : {192.0, 716.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(PitExitStM));
+            const double Wall = Survey.Wall(Row, 1);
+            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + 88.0, -10.0);
+            PitExitLights.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
+        }
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(128.0));
+            const double Wall = Survey.Wall(Row, 1);
+            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, Wall + 340.0, -12.0);
+            FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
         // 7 Multi-Team F1 Pit Wall Timing Stands along right side of Start/Finish straight
@@ -1119,6 +1134,10 @@ void BuildSpaScenery(
         Track, VisualRoot,
         TEXT("/Game/Track/Spa/Furniture/SM_SpaMarshalLEDPanel.SM_SpaMarshalLEDPanel"),
         MarshalLEDs, MarshalLEDStationsM, 95000, 135000, TEXT("SpaScenery"));
+    TourTrackLiveSignals::PublishDynamicPitExitLightsISM(
+        Track, VisualRoot, PitExitLights, 90000, 130000, TEXT("SpaScenery"));
+    TourTrackLiveSignals::PublishDynamicTimingTowersISM(
+        Track, VisualRoot, FiaTimingTowers, 0, 0, TEXT("SpaScenery"));
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaPitWallStand.SM_SpaPitWallStand"),         PitWallStands, true, 0, 0, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaPitSpeedSign_80.SM_SpaPitSpeedSign_80"),   PitSpeedSigns, true, 75000, 105000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Furniture/SM_SpaStartLightPod.SM_SpaStartLightPod"),       StartPods, true, 0, 0, false, false);

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CircuitMesh.h"
+#include "TourCircuitBuilderCommon.h"
 #include "TourCircuitSurvey.h"
 
 class ATourTrack;
@@ -28,25 +29,7 @@ struct FSpaBuildGeometry
     FBatch TerrainCollision; // P2: 4 m near / 16 m far Chaos collision surface (hidden Section 5)
 };
 
-struct FSpaNaniteLoadResult
-{
-    bool bLoadedGuardrails = false;
-    bool bLoadedTyreWalls = false;
-    bool bLoadedStructures = false;
-    bool bLoadedTerrain = false;
-    bool bLoadedNearTerrain = false;
-    int32 GuardrailTileCount = 0;
-    int32 TyreWallTileCount = 0;
-    int32 StructureTileCount = 0;
-    int32 TerrainTileCount = 0;
-    int32 NearTerrainTileCount = 0;
-    int32 NearTerrainTriCount = 0;
-    TArray<UStaticMeshComponent*> GuardrailComponents;
-    TArray<UStaticMeshComponent*> TyreWallComponents;
-    TArray<UStaticMeshComponent*> StructureComponents;
-    TArray<UStaticMeshComponent*> TerrainComponents;
-    TArray<UStaticMeshComponent*> NearTerrainComponents;
-};
+using FSpaNaniteLoadResult = FCircuitNaniteLoadResult;
 
 struct FSpaTyreZoneDef
 {
@@ -97,44 +80,12 @@ struct UNREALTOUR_API FSpaTerrainEvaluator
 
 // 0.75 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 7.004 km Spa-Francorchamps
 // circuit so 2048x2048 Height-Lerp grass/verge/mud and gravel/runoff transitions have crisp seams.
-struct FSpaGroundMask
+struct FSpaGroundMask : FCircuitGroundMask
 {
-    static constexpr double CellCm = 75.0;
-    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 3-4 Chamfer thirds-of-a-cell (0.25 m)
-
-    static constexpr uint8 FlagPaved = 1u << 0;     // Asphalt runoff & pit lanes
-    static constexpr uint8 FlagGravel = 1u << 1;    // Raked Ardennes gravel traps
-    static constexpr uint8 FlagStructure = 1u << 2; // Guardrails, tyre walls, grandstands
-    static constexpr uint8 FlagRoad = 1u << 3;      // Racing tarmac, kerbs & astroturf apron
-
-    double MinX = 0.0;
-    double MinY = 0.0;
-    double MaxX = 0.0;
-    double MaxY = 0.0;
-    int32 NX = 0;
-    int32 NY = 0;
-    TArray<uint8> Flags;
-    TArray<uint8> DistBorder;   // 3-4 Chamfer distance to road/runoff/gravel edge
-    TArray<uint8> DistBarrier;  // 3-4 Chamfer distance to guardrails/tyre walls/structures
-    TArray<uint8> DistGravel;   // 3-4 Chamfer distance to gravel traps
-    TArray<uint8> DistGrass;    // 3-4 Chamfer distance inward from Ardennes grass
-    bool bBuilt = false;
-
-    void Initialize(const FBox& SurveyBoundsCm);
-    void MarkTriangle(const FVector& A, const FVector& B, const FVector& C, uint8 Flag);
-    void MarkBatch(const FBatch& Batch, uint8 Flag);
-    void Finalize();
-
-    uint8 SampleFlags(double X, double Y) const;
-    float BorderDistM(double X, double Y) const;
-    float BarrierDistM(double X, double Y) const;
-    float GravelDistM(double X, double Y) const;
-
-    // Pack R=DistBorder/16m, G=DistBarrier/10m, B=DistGravel/12m, A=DistGrass/32m
-    // into a 2048x2048 linear BGRA8 runtime texture for Spa P0 Height-Lerp shaders.
-    void BuildDistanceTexturePixels(TArray<FColor>& OutPixels) const;
-    UTexture2D* CreateDistanceTexture(UObject* Outer) const;
-    FLinearColor DistanceTextureBounds() const;
+    UTexture2D* CreateDistanceTexture(UObject* Outer) const
+    {
+        return CreateDistanceTextureNamed(Outer, TEXT("T_SpaGroundMask"), TEXT("Spa"));
+    }
 };
 
 // Shared FIA outer tyre-wall & gravel-trap zones around Spa-Francorchamps.

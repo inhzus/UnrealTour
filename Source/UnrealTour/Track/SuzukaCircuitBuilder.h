@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CircuitMesh.h"
+#include "TourCircuitBuilderCommon.h"
 #include "TourCircuitSurvey.h"
 #include "SuzukaSurveyMeta.h"
 
@@ -29,25 +30,7 @@ struct FSuzukaBuildGeometry
     FBatch TerrainCollision; // 4 m near / 16 m far Chaos off-track collision surface (hidden Sec 5)
 };
 
-struct FSuzukaNaniteLoadResult
-{
-    bool bLoadedGuardrails = false;
-    bool bLoadedTyreWalls = false;
-    bool bLoadedStructures = false;
-    bool bLoadedTerrain = false;
-    bool bLoadedNearTerrain = false;
-    int32 GuardrailTileCount = 0;
-    int32 TyreWallTileCount = 0;
-    int32 StructureTileCount = 0;
-    int32 TerrainTileCount = 0;
-    int32 NearTerrainTileCount = 0;
-    int32 NearTerrainTriCount = 0;
-    TArray<UStaticMeshComponent*> GuardrailComponents;
-    TArray<UStaticMeshComponent*> TyreWallComponents;
-    TArray<UStaticMeshComponent*> StructureComponents;
-    TArray<UStaticMeshComponent*> TerrainComponents;
-    TArray<UStaticMeshComponent*> NearTerrainComponents;
-};
+using FSuzukaNaniteLoadResult = FCircuitNaniteLoadResult;
 
 struct FSuzukaGroundMask;
 
@@ -74,42 +57,12 @@ struct UNREALTOUR_API FSuzukaTerrainEvaluator
 // 0.75 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 5.807 km Suzuka circuit.
 // Strictly omits elevated overpass walls/deck from stamping FlagStructure onto the 2D ground mask
 // so the underpass roadway below remains 100% clean FlagRoad.
-struct FSuzukaGroundMask
+struct FSuzukaGroundMask : FCircuitGroundMask
 {
-    static constexpr double CellCm = 75.0;
-    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 0.25 m per Chamfer third
-
-    static constexpr uint8 FlagPaved = 1u << 0;     // Paved asphalt runoff & pit lane
-    static constexpr uint8 FlagGravel = 1u << 1;    // FIA raked gravel traps
-    static constexpr uint8 FlagStructure = 1u << 2; // Non-overpass guardrails, tyre walls & ground structures
-    static constexpr uint8 FlagRoad = 1u << 3;      // Racing tarmac, kerbs & astroturf apron
-
-    double MinX = 0.0;
-    double MinY = 0.0;
-    double MaxX = 0.0;
-    double MaxY = 0.0;
-    int32 NX = 0;
-    int32 NY = 0;
-    TArray<uint8> Flags;
-    TArray<uint8> DistBorder;   // 3-4 Chamfer distance to road/runoff/gravel edge
-    TArray<uint8> DistBarrier;  // 3-4 Chamfer distance to non-overpass barriers/structures
-    TArray<uint8> DistGravel;   // 3-4 Chamfer distance to gravel traps
-    TArray<uint8> DistGrass;    // 3-4 Chamfer distance inward from grass
-    bool bBuilt = false;
-
-    void Initialize(const FBox& SurveyBoundsCm);
-    void MarkTriangle(const FVector& A, const FVector& B, const FVector& C, uint8 Flag);
-    void MarkBatch(const FBatch& Batch, uint8 Flag, const FBox2D* SkipHighAabbCm = nullptr, double SkipMinZCm = 1e18);
-    void Finalize();
-
-    uint8 SampleFlags(double X, double Y) const;
-    float BorderDistM(double X, double Y) const;
-    float BarrierDistM(double X, double Y) const;
-    float GravelDistM(double X, double Y) const;
-
-    void BuildDistanceTexturePixels(TArray<FColor>& OutPixels) const;
-    UTexture2D* CreateDistanceTexture(UObject* Outer) const;
-    FLinearColor DistanceTextureBounds() const;
+    UTexture2D* CreateDistanceTexture(UObject* Outer) const
+    {
+        return CreateDistanceTextureNamed(Outer, TEXT("T_SuzukaGroundMask"), TEXT("Suzuka"));
+    }
 };
 
 // Build the immutable 5.807 km / 18-corner / 40.4 m Figure-8 Suzuka GP survey & 8 m overpass-excluded fallback grid.

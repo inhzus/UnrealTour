@@ -4,10 +4,15 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/RectLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "Materials/MaterialParameterCollectionInstance.h"
 #include "Misc/AutomationTest.h"
 
 namespace
@@ -388,6 +393,298 @@ bool FTourTrackLiveSignalsFourCircuitsTest::RunTest(const FString&)
 
     TestEqual(TEXT("Total FIA marshal LED panels across 4 circuits == 90"), TotalPanels, 90);
     TestEqual(TEXT("Total split FIA windsocks across 4 circuits == 19"), TotalWindsocks, 19);
+    return true;
+}
+
+// 3. Track 2.0-C Wave 2: Dusk static emissive MPC toggle, Pit-Exit light states, 1 Hz FIA timing tower & 0 dynamic lights.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTrackWave2LiveVenuesTest,
+    "UnrealTour.Track.Wave2LiveVenues.DuskPitExitAndTimingTower",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTrackWave2LiveVenuesTest::RunTest(const FString&)
+{
+    using namespace TourTrackLiveSignals;
+    using namespace TourCircuitSignals;
+
+    // A. Verify all Wave 2 assets load cleanly.
+    UMaterialParameterCollection* VenueMpc = LoadObject<UMaterialParameterCollection>(
+        nullptr, TourTrackLiveSignals::FConfig::VenueLightingMpcPath);
+    TestNotNull(TEXT("MPC_TrackVenueLighting asset loads"), VenueMpc);
+    TestNotNull(TEXT("M_PitExitLight_Dynamic asset loads"),
+        LoadObject<UMaterialInterface>(nullptr, TourTrackLiveSignals::FConfig::DynamicPitExitMatPath));
+    TestNotNull(TEXT("M_TimingTowerLED_Dynamic asset loads"),
+        LoadObject<UMaterialInterface>(nullptr, TourTrackLiveSignals::FConfig::DynamicTimingTowerMatPath));
+    TestNotNull(TEXT("SM_ArchKit_FIA_PitExitLight asset loads"),
+        LoadObject<UStaticMesh>(nullptr, TourTrackLiveSignals::FConfig::PitExitLightMeshPath));
+    TestNotNull(TEXT("SM_ArchKit_FIA_TimingTower asset loads"),
+        LoadObject<UStaticMesh>(nullptr, TourTrackLiveSignals::FConfig::TimingTowerMeshPath));
+
+    // B. Pure Dusk weight resolution.
+    TestEqual(TEXT("Noon DuskEmissiveWeight == 0.0"),
+        ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay::Noon), 0.0f);
+    TestEqual(TEXT("Morning DuskEmissiveWeight == 0.15"),
+        ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay::Morning), 0.15f);
+    TestEqual(TEXT("Dusk DuskEmissiveWeight == 1.0"),
+        ResolveVenueDuskEmissiveWeight(ETourResolvedTimeOfDay::Dusk), 1.0f);
+
+    // C. Pure Pit-Exit Light state evaluation & P1-P3 timing order sorting in TourCircuitSignals.
+    {
+        FEvaluatorState State;
+        FLiveCircuitSignalSnapshot Snap;
+        FEvaluationInput In;
+        In.Dt = 0.05f;
+        In.StartSequence.SkipImmediate();
+        In.StartSequence.RaceElapsedS = 20.0;
+        In.TrackLengthM = 5800.f;
+        In.bMultiCarSession = true;
+        In.bQualifyingMode = false;
+
+        // Menu showcase -> PitExit Off, Lap 0, P1-P3 = 0.
+        In.bInMenuShowcase = true;
+        UpdateLiveSignals(State, In, Snap);
+        TestEqual(TEXT("Menu PitExit == Off"), Snap.PitExitLight, EPitExitLightState::Off);
+        TestEqual(TEXT("Menu CurrentLap == 0"), int32(Snap.CurrentLap), 0);
+
+        // Standing start hold -> PitExit Off.
+        State.Reset();
+        In.bInMenuShowcase = false;
+        In.StartSequence.Reset(true);
+        In.StartSequence.Advance(6.0, false);
+        UpdateLiveSignals(State, In, Snap);
+        TestEqual(TEXT("StartHold PitExit == Off"), Snap.PitExitLight, EPitExitLightState::Off);
+
+        // Clear racing with 4 cars -> PitExit Green, P1-P3 sorted descending by TotalProgressM.
+        State.Reset();
+        In.StartSequence.SkipImmediate();
+        In.StartSequence.RaceElapsedS = 30.0;
+        FCarSignalInput Cars[4] = {};
+        Cars[0].CarIndex = 0; Cars[0].StationM = 1200.f; Cars[0].TotalProgressM = 12800.f; Cars[0].SpeedMps = 60.f; Cars[0].RefSpeedMps = 62.f;
+        Cars[1].CarIndex = 5; Cars[1].StationM = 1500.f; Cars[1].TotalProgressM = 13100.f; Cars[1].SpeedMps = 61.f; Cars[1].RefSpeedMps = 62.f;
+        Cars[2].CarIndex = 2; Cars[2].StationM = 1100.f; Cars[2].TotalProgressM = 12700.f; Cars[2].SpeedMps = 59.f; Cars[2].RefSpeedMps = 62.f;
+        Cars[3].CarIndex = 8; Cars[3].StationM = 1350.f; Cars[3].TotalProgressM = 12950.f; Cars[3].SpeedMps = 60.f; Cars[3].RefSpeedMps = 62.f;
+        In.Cars = Cars;
+        In.NumCars = 4;
+        UpdateLiveSignals(State, In, Snap);
+        TestEqual(TEXT("Clear racing PitExit == Green"), Snap.PitExitLight, EPitExitLightState::Green);
+        TestTrue(TEXT("Live timing order populated"), Snap.bHasLiveTimingOrder);
+        TestEqual(TEXT("P1 is CarIndex 5 -> #6"), int32(Snap.LeaderCarNumbers[0]), 6);
+        TestEqual(TEXT("P2 is CarIndex 8 -> #9"), int32(Snap.LeaderCarNumbers[1]), 9);
+        TestEqual(TEXT("P3 is CarIndex 0 -> #1"), int32(Snap.LeaderCarNumbers[2]), 1);
+        TestEqual(TEXT("Leader lap floor(13100/5800)+1 == 3"), int32(Snap.CurrentLap), 3);
+
+        // Hazard within 0..400 m pit-exit corridor closes pit exit -> Red.
+        Cars[2].StationM = 180.f;
+        Cars[2].SpeedMps = 0.f;
+        Cars[2].bRecovering = true;
+        for (int32 Step = 0; Step < 12; ++Step)
+        {
+            UpdateLiveSignals(State, In, Snap);
+        }
+        TestEqual(TEXT("Pit-exit corridor hazard closes PitExit -> Red"), Snap.PitExitLight, EPitExitLightState::Red);
+
+        // Checkered finish closes pit exit -> Red.
+        Cars[2].bRecovering = false;
+        In.bCheckeredActive = true;
+        UpdateLiveSignals(State, In, Snap);
+        TestEqual(TEXT("Checkered closes PitExit -> Red"), Snap.PitExitLight, EPitExitLightState::Red);
+    }
+
+    // D. Pure 1 Hz Timing Tower throttle & RenderStabilityFreeze contract.
+    {
+        FTimingTowerVisualState A;
+        A.LeaderCarNumbers[0] = 1; A.LeaderCarNumbers[1] = 2; A.LeaderCarNumbers[2] = 3;
+        A.CurrentLap = 1; A.FlagState = EFiaFlagState::Green;
+
+        FTimingTowerVisualState B = A;
+        B.LeaderCarNumbers[0] = 2; B.LeaderCarNumbers[1] = 1;
+
+        TestFalse(TEXT("RenderStabilityFreeze blocks uninitialized timing tower"),
+            ShouldUpdateTimingTower(false, A, -1.0, 5.0, A, true));
+        TestTrue(TEXT("Uninitialized unfrozen timing tower updates immediately"),
+            ShouldUpdateTimingTower(false, A, -1.0, 5.0, A, false));
+        TestFalse(TEXT("Unchanged timing tower state skips update"),
+            ShouldUpdateTimingTower(true, A, 5.0, 10.0, A, false));
+        TestFalse(TEXT("Changed timing tower throttled below 1.0 s (0.85 s)"),
+            ShouldUpdateTimingTower(true, A, 5.0, 5.85, B, false));
+        TestTrue(TEXT("Changed timing tower allowed at >= 1.0 s (1.02 s)"),
+            ShouldUpdateTimingTower(true, A, 5.0, 6.02, B, false));
+    }
+
+    // E. All 4 circuits: Dusk MPC toggle, Pit-Exit ISM, 1 Hz Timing Tower ISM, 0 dynamic lights.
+    struct FWave2CircuitSpec
+    {
+        TourTrackRegistry::ETourCircuitId Id;
+        const TCHAR* Label;
+        int32 ExpectedPitExitLights;
+        int32 ExpectedTimingTowers;
+    };
+    static constexpr FWave2CircuitSpec Circuits[] = {
+        { TourTrackRegistry::ETourCircuitId::SilverstoneGP,    TEXT("Silverstone"), 1, 1 },
+        { TourTrackRegistry::ETourCircuitId::SpaFrancorchamps, TEXT("Spa"),         2, 1 },
+        { TourTrackRegistry::ETourCircuitId::SuzukaGP,         TEXT("Suzuka"),      1, 1 },
+        { TourTrackRegistry::ETourCircuitId::MonzaGP,          TEXT("Monza"),       1, 1 },
+    };
+
+    int32 TotalPitLights = 0;
+    int32 TotalTowers = 0;
+
+    for (const FWave2CircuitSpec& Spec : Circuits)
+    {
+        FWorldContext* Context = nullptr;
+        UWorld* World = CreateLiveSignalsTestWorld(*FString::Printf(TEXT("Wave2Venues_%s"), Spec.Label), Context);
+        if (!TestNotNull(FString::Printf(TEXT("%s: Test world created"), Spec.Label), World))
+        {
+            return false;
+        }
+
+        ATourTrack* Track = World->SpawnActorDeferred<ATourTrack>(ATourTrack::StaticClass(), FTransform::Identity);
+        if (Track)
+        {
+            Track->SetTrackId(Spec.Id);
+            Track->FinishSpawning(FTransform::Identity);
+        }
+        if (!TestNotNull(FString::Printf(TEXT("%s: ATourTrack spawned"), Spec.Label), Track))
+        {
+            DestroyLiveSignalsTestWorld(World);
+            return false;
+        }
+
+        // Verify strictly 0 dynamic point/spot/rect lights on ATourTrack.
+        TInlineComponentArray<UPointLightComponent*> PointLights;
+        TInlineComponentArray<USpotLightComponent*> SpotLights;
+        TInlineComponentArray<URectLightComponent*> RectLights;
+        Track->GetComponents<UPointLightComponent>(PointLights);
+        Track->GetComponents<USpotLightComponent>(SpotLights);
+        Track->GetComponents<URectLightComponent>(RectLights);
+        TestEqual(FString::Printf(TEXT("%s: 0 PointLightComponents"), Spec.Label), PointLights.Num(), 0);
+        TestEqual(FString::Printf(TEXT("%s: 0 SpotLightComponents"), Spec.Label), SpotLights.Num(), 0);
+        TestEqual(FString::Printf(TEXT("%s: 0 RectLightComponents"), Spec.Label), RectLights.Num(), 0);
+
+        // Dusk emissive MPC toggle & dirty-check verification.
+        const FRuntimeState& RT = Track->GetLiveSignalRuntime();
+        Track->SyncVenueDuskLighting(ETourResolvedTimeOfDay::Noon);
+        const int32 WritesAfterNoon = RT.VenueDuskWriteCount;
+        TestFalse(FString::Printf(TEXT("%s: Repeated Noon sync is a dirty-checked no-op"), Spec.Label),
+            Track->SyncVenueDuskLighting(ETourResolvedTimeOfDay::Noon));
+        TestEqual(FString::Printf(TEXT("%s: Noon no-op write count unchanged"), Spec.Label),
+            RT.VenueDuskWriteCount, WritesAfterNoon);
+
+        TestTrue(FString::Printf(TEXT("%s: Noon -> Dusk updates MPC once"), Spec.Label),
+            Track->SyncVenueDuskLighting(ETourResolvedTimeOfDay::Dusk));
+        TestEqual(FString::Printf(TEXT("%s: AppliedVenueDuskWeight == 1.0"), Spec.Label),
+            RT.AppliedVenueDuskWeight, 1.0f);
+        if (VenueMpc)
+        {
+            if (UMaterialParameterCollectionInstance* Inst = World->GetParameterCollectionInstance(VenueMpc))
+            {
+                float MpcVal = -1.0f;
+                TestTrue(FString::Printf(TEXT("%s: MPC scalar readable"), Spec.Label),
+                    Inst->GetScalarParameterValue(FName(TourTrackLiveSignals::FConfig::DuskEmissiveWeightParamName), MpcVal));
+                TestTrue(FString::Printf(TEXT("%s: MPC DuskEmissiveWeight == 1.0"), Spec.Label),
+                    FMath::IsNearlyEqual(MpcVal, 1.0f, 1.e-3f));
+            }
+        }
+        TestFalse(FString::Printf(TEXT("%s: Repeated Dusk sync is a dirty-checked no-op"), Spec.Label),
+            Track->SyncVenueDuskLighting(ETourResolvedTimeOfDay::Dusk));
+
+        // Pit-Exit Light & 1 Hz FIA Timing Tower ISM verification.
+        UInstancedStaticMeshComponent* PitISM = Track->GetLivePitExitLightsISM();
+        UInstancedStaticMeshComponent* TowerISM = Track->GetLiveTimingTowersISM();
+        const bool bHasWave2Comps =
+            TestNotNull(FString::Printf(TEXT("%s: LivePitExitLightsISM registered"), Spec.Label), PitISM) &&
+            TestNotNull(FString::Printf(TEXT("%s: LiveTimingTowersISM registered"), Spec.Label), TowerISM);
+
+        if (bHasWave2Comps)
+        {
+            TestEqual(FString::Printf(TEXT("%s: PitExitLight count"), Spec.Label),
+                PitISM->GetInstanceCount(), Spec.ExpectedPitExitLights);
+            TestEqual(FString::Printf(TEXT("%s: TimingTower count"), Spec.Label),
+                TowerISM->GetInstanceCount(), Spec.ExpectedTimingTowers);
+            TestEqual(FString::Printf(TEXT("%s: PitExit NoCollision"), Spec.Label),
+                PitISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+            TestEqual(FString::Printf(TEXT("%s: PitExit WpoDisable == 1"), Spec.Label),
+                PitISM->WorldPositionOffsetDisableDistance, 1);
+            TestEqual(FString::Printf(TEXT("%s: PitExit NumCustomDataFloats == 2"), Spec.Label),
+                PitISM->NumCustomDataFloats, 2);
+            TestEqual(FString::Printf(TEXT("%s: TimingTower NoCollision"), Spec.Label),
+                TowerISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+            TestEqual(FString::Printf(TEXT("%s: TimingTower WpoDisable == 1"), Spec.Label),
+                TowerISM->WorldPositionOffsetDisableDistance, 1);
+            TestEqual(FString::Printf(TEXT("%s: TimingTower NumCustomDataFloats == 5"), Spec.Label),
+                TowerISM->NumCustomDataFloats, 5);
+
+            TotalPitLights += PitISM->GetInstanceCount();
+            TotalTowers += TowerISM->GetInstanceCount();
+
+            FRuntimeState& MutableRT = Track->GetMutableLiveSignalRuntime();
+            MutableRT.bHasTimeOverride = true;
+            MutableRT.TimeOverrideSec = 10.0;
+
+            FLiveCircuitSignalSnapshot Snap = MakeGreenSnapshot(float(Track->GetDescriptor().LengthM));
+            Snap.PitExitLight = EPitExitLightState::Green;
+            Snap.LeaderCarNumbers[0] = 4;
+            Snap.LeaderCarNumbers[1] = 16;
+            Snap.LeaderCarNumbers[2] = 1;
+            Snap.CurrentLap = 5;
+            Snap.bRenderStabilityFreeze = true;
+
+            // RenderStabilityFreeze blocks timing tower updates strictly to 0!
+            Track->SyncLiveCircuitSignals(Snap);
+            TestEqual(FString::Printf(TEXT("%s: Frozen timing tower updates == 0"), Spec.Label),
+                RT.TimingTowerUploadCount, 0);
+            const int32 PitUploadsAfterInit = RT.PitExitUploadCount;
+            TestEqual(FString::Printf(TEXT("%s: Initial PitExit Green uploads once"), Spec.Label),
+                PitUploadsAfterInit, 1);
+
+            // Unfreeze -> steady Green PitExit + 1 Hz Timing Tower initial upload.
+            Snap.bRenderStabilityFreeze = false;
+            MutableRT.TimeOverrideSec = 12.0;
+            Track->SyncLiveCircuitSignals(Snap);
+            TestEqual(FString::Printf(TEXT("%s: Steady Green PitExit causes 0 extra uploads"), Spec.Label),
+                RT.PitExitUploadCount, PitUploadsAfterInit);
+            TestEqual(FString::Printf(TEXT("%s: First unfrozen timing tower uploads once"), Spec.Label),
+                RT.TimingTowerUploadCount, 1);
+            TestTrue(FString::Printf(TEXT("%s: Tower CustomData matches P1=4 P2=16 P3=1 Lap=5 Flag=Green"), Spec.Label),
+                TowerISM->PerInstanceSMCustomData.Num() >= 5
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[0], 4.0f, 1.e-3f)
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[1], 16.0f, 1.e-3f)
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[2], 1.0f, 1.e-3f)
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[3], 5.0f, 1.e-3f)
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[4], 1.0f, 1.e-3f));
+
+            // Attempt rapid update at +0.4 s -> must be throttled by 1 Hz rule; Red pit-exit updates immediately.
+            Snap.PitExitLight = EPitExitLightState::Red;
+            Snap.BlinkPhase01 = 0.25f;
+            Snap.LeaderCarNumbers[0] = 16;
+            Snap.LeaderCarNumbers[1] = 4;
+            Snap.CurrentLap = 6;
+            MutableRT.TimeOverrideSec = 12.4;
+            Track->SyncLiveCircuitSignals(Snap);
+            TestEqual(FString::Printf(TEXT("%s: TimingTower throttled at +0.4 s (< 1.0 s)"), Spec.Label),
+                RT.TimingTowerUploadCount, 1);
+            TestEqual(FString::Printf(TEXT("%s: PitExit Red uploads immediately"), Spec.Label),
+                RT.PitExitUploadCount, PitUploadsAfterInit + 1);
+            TestTrue(FString::Printf(TEXT("%s: PitExit CustomData == Red (1.0) & Blink (0.25)"), Spec.Label),
+                PitISM->PerInstanceSMCustomData.Num() >= 2
+                && FMath::IsNearlyEqual(PitISM->PerInstanceSMCustomData[0], 1.0f, 1.e-3f)
+                && FMath::IsNearlyEqual(PitISM->PerInstanceSMCustomData[1], 0.25f, 1.e-3f));
+
+            // Advance past 1.0 s -> Timing Tower updates cleanly to P1=16, P2=4, Lap=6.
+            MutableRT.TimeOverrideSec = 13.1;
+            Track->SyncLiveCircuitSignals(Snap);
+            TestEqual(FString::Printf(TEXT("%s: TimingTower updates after >= 1.0 s"), Spec.Label),
+                RT.TimingTowerUploadCount, 2);
+            TestTrue(FString::Printf(TEXT("%s: Tower CustomData updated to P1=16 Lap=6"), Spec.Label),
+                TowerISM->PerInstanceSMCustomData.Num() >= 5
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[0], 16.0f, 1.e-3f)
+                && FMath::IsNearlyEqual(TowerISM->PerInstanceSMCustomData[3], 6.0f, 1.e-3f));
+        }
+
+        DestroyLiveSignalsTestWorld(World);
+    }
+
+    TestEqual(TEXT("Total FIA pit-exit lights across 4 circuits == 5"), TotalPitLights, 5);
+    TestEqual(TEXT("Total 1 Hz FIA timing towers across 4 circuits == 4"), TotalTowers, 4);
     return true;
 }
 

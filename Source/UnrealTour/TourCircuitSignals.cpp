@@ -427,8 +427,85 @@ void UpdateLiveSignals(
     OutSnapshot.bRenderStabilityFreeze = Input.bRenderStabilityFreeze || Input.bInMenuShowcase;
     OutSnapshot.TrackLengthM = SafeTrackLengthM;
     OutSnapshot.FocusCarStationM = SafeFocusStationM;
-    OutSnapshot.PitExitLight = EPitExitLightState::Off; // Scheme B keeps pit-exit light disabled
+    OutSnapshot.PitExitLight = EPitExitLightState::Off;
     OutSnapshot.bValid = true;
+
+    // 0. Populate live P1-P3 timing tower order & current leader lap from Input.Cars (zero heap alloc).
+    if (Input.bInMenuShowcase)
+    {
+        for (int32 K = 0; K < FConfig::TimingTowerPodiumSlots; ++K)
+        {
+            OutSnapshot.LeaderCarNumbers[K] = 0;
+        }
+        OutSnapshot.CurrentLap = 0;
+        OutSnapshot.TotalLaps = 0;
+        OutSnapshot.bHasLiveTimingOrder = false;
+    }
+    else if (Input.Cars && Input.NumCars > 0)
+    {
+        struct FOrderEntry
+        {
+            int32 CarIndex = INDEX_NONE;
+            float ProgressM = 0.f;
+        };
+        FOrderEntry Entries[MaxTrackedCars] = {};
+        int32 ValidCount = 0;
+        const int32 ScanCount = FMath::Min(Input.NumCars, MaxTrackedCars);
+        for (int32 I = 0; I < ScanCount; ++I)
+        {
+            if (Input.Cars[I].CarIndex == INDEX_NONE)
+            {
+                continue;
+            }
+            Entries[ValidCount].CarIndex = Input.Cars[I].CarIndex;
+            Entries[ValidCount].ProgressM = SanitizeFinite(Input.Cars[I].TotalProgressM, 0.f);
+            ++ValidCount;
+        }
+        // Deterministic insertion sort descending by TotalProgressM, tie-break ascending by CarIndex.
+        for (int32 I = 1; I < ValidCount; ++I)
+        {
+            const FOrderEntry Key = Entries[I];
+            int32 J = I - 1;
+            while (J >= 0 && (Entries[J].ProgressM < Key.ProgressM
+                || (FMath::IsNearlyEqual(Entries[J].ProgressM, Key.ProgressM, 1.e-3f)
+                    && Entries[J].CarIndex > Key.CarIndex)))
+            {
+                Entries[J + 1] = Entries[J];
+                --J;
+            }
+            Entries[J + 1] = Key;
+        }
+
+        for (int32 K = 0; K < FConfig::TimingTowerPodiumSlots; ++K)
+        {
+            OutSnapshot.LeaderCarNumbers[K] = (K < ValidCount)
+                ? uint8(FMath::Clamp(Entries[K].CarIndex + 1, 1, 99))
+                : 0;
+        }
+        if (ValidCount > 0)
+        {
+            const float LeadProgressM = FMath::Max(0.f, Entries[0].ProgressM);
+            const int32 ComputedLap = (SafeTrackLengthM > 1.f)
+                ? (FMath::FloorToInt(LeadProgressM / SafeTrackLengthM) + 1)
+                : 1;
+            OutSnapshot.CurrentLap = uint8(FMath::Clamp(ComputedLap, 1, 99));
+            OutSnapshot.bHasLiveTimingOrder = true;
+        }
+        else
+        {
+            OutSnapshot.LeaderCarNumbers[0] = 1;
+            OutSnapshot.CurrentLap = 1;
+            OutSnapshot.bHasLiveTimingOrder = false;
+        }
+    }
+    else
+    {
+        OutSnapshot.LeaderCarNumbers[0] = 1;
+        OutSnapshot.LeaderCarNumbers[1] = 0;
+        OutSnapshot.LeaderCarNumbers[2] = 0;
+        OutSnapshot.CurrentLap = 1;
+        OutSnapshot.bHasLiveTimingOrder = false;
+    }
 
     // 1. Unified 2 Hz blink cadence & RenderStability freeze protection.
     if (OutSnapshot.bRenderStabilityFreeze)
@@ -569,6 +646,7 @@ void UpdateLiveSignals(
         OutSnapshot.GreenClearToastRemainS = 0.f;
         OutSnapshot.bFocusCarBlueFlag = false;
         OutSnapshot.bFinalLapActive = false;
+        OutSnapshot.PitExitLight = ResolvePitExitLightState(OutSnapshot);
         return;
     }
 
@@ -595,6 +673,7 @@ void UpdateLiveSignals(
         OutSnapshot.GreenClearToastRemainS = 0.f;
         OutSnapshot.bFocusCarBlueFlag = false;
         OutSnapshot.bFinalLapActive = false;
+        OutSnapshot.PitExitLight = ResolvePitExitLightState(OutSnapshot);
         return;
     }
 
@@ -849,6 +928,36 @@ void UpdateLiveSignals(
         OutSnapshot.FocusCarFlag = EFiaFlagState::Off;
         OutSnapshot.FocusCarFlagSector = 0;
     }
+
+    // 11. Pit-exit status light state (consumes checkered & pit-exit hazard corridor).
+    OutSnapshot.PitExitLight = ResolvePitExitLightState(OutSnapshot);
+}
+
+EPitExitLightState ResolvePitExitLightState(const FLiveCircuitSignalSnapshot& Snapshot)
+{
+    if (!Snapshot.bValid || Snapshot.bInMenuShowcase || Snapshot.bStartHoldActive)
+    {
+        return EPitExitLightState::Off;
+    }
+    if (Snapshot.GlobalFlag == EFiaFlagState::Checkered)
+    {
+        return EPitExitLightState::Red;
+    }
+    const int32 Count = FMath::Clamp(int32(Snapshot.ActiveHazardCount), 0, MaxActiveHazards);
+    for (int32 I = 0; I < Count; ++I)
+    {
+        const FTrackHazardZone& H = Snapshot.Hazards[I];
+        if (H.Severity != EFiaFlagState::Yellow && H.Severity != EFiaFlagState::DoubleYellow)
+        {
+            continue;
+        }
+        const float DeltaFromSfM = WrapSignedDeltaM(0.f, H.StationM, Snapshot.TrackLengthM);
+        if (DeltaFromSfM >= -H.DownstreamClearM && DeltaFromSfM <= FConfig::PitExitHazardAheadM)
+        {
+            return EPitExitLightState::Red;
+        }
+    }
+    return EPitExitLightState::Green;
 }
 
 EFiaFlagState ResolvePanelFlag(

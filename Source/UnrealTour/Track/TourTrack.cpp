@@ -530,6 +530,26 @@ void ATourTrack::RegisterLiveWindsocks(
     LiveSignalRuntime.WindsockUpdateCount = 0;
 }
 
+void ATourTrack::RegisterLivePitExitLights(UInstancedStaticMeshComponent* InPitExitLightsISM)
+{
+    LivePitExitLightsISM = InPitExitLightsISM;
+    LiveSignalRuntime.bPitExitInitialized = false;
+    LiveSignalRuntime.PitExitUploadCount = 0;
+}
+
+void ATourTrack::RegisterLiveTimingTowers(UInstancedStaticMeshComponent* InTimingTowersISM)
+{
+    LiveTimingTowersISM = InTimingTowersISM;
+    LiveSignalRuntime.bTimingTowerInitialized = false;
+    LiveSignalRuntime.LastTimingTowerUpdateTimeSec = -1.0;
+    LiveSignalRuntime.TimingTowerUploadCount = 0;
+}
+
+bool ATourTrack::SyncVenueDuskLighting(ETourResolvedTimeOfDay TimeOfDay)
+{
+    return TourTrackLiveSignals::SyncVenueDuskLighting(GetWorld(), LiveSignalRuntime, TimeOfDay);
+}
+
 void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSignalSnapshot& Snapshot)
 {
     CachedLiveCircuitSignals = Snapshot;
@@ -544,7 +564,10 @@ void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSi
     }
     SetStartLightsState(GantryState);
 
-    // 2. Synchronize 3D trackside FIA marshal LED panels & split windsock cones (dirty-checked, zero WPO).
+    // 2. Synchronize ToD-driven static emissive venue lighting MPC (0 dynamic lights, dirty-checked).
+    SyncVenueDuskLighting(FTourLookDev::GetActiveAtmosphere().TimeOfDay);
+
+    // 3. Synchronize 3D trackside FIA marshal LED panels, windsocks, pit-exit lights & 1 Hz timing tower.
     const double NowSec = LiveSignalRuntime.bHasTimeOverride
         ? LiveSignalRuntime.TimeOverrideSec
         : (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0);
@@ -553,7 +576,9 @@ void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSi
         LiveMarshalPanelsISM,
         LiveWindsockConesISM,
         Snapshot,
-        NowSec);
+        NowSec,
+        LivePitExitLightsISM,
+        LiveTimingTowersISM);
 }
 
 const TourTrackRegistry::FTourTrackDescriptor& ATourTrack::GetDescriptor() const
@@ -659,6 +684,9 @@ void ATourTrack::EnsureGeometryBuilt()
     else
         BuildSilverstoneWorld(*Survey);
 
+    // Synchronize Track-owned MPC_TrackVenueLighting to the active TimeOfDay immediately on track build.
+    SyncVenueDuskLighting(FTourLookDev::GetActiveAtmosphere().TimeOfDay);
+
     if (!bTrackRenderingVisible)
     {
         bTrackRenderingVisible = true;
@@ -667,6 +695,7 @@ void ATourTrack::EnsureGeometryBuilt()
 
 #if WITH_DEV_AUTOMATION_TESTS
     TourTrackLiveSignals::MaybeInstallLiveSignalsPhotoCapture(*this);
+    TourTrackLiveSignals::MaybeInstallWave2VenuePhotoCapture(*this);
 #endif
 }
 

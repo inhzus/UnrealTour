@@ -128,6 +128,7 @@ void BuildSuzukaScenery(
     };
 
     TArray<FTransform> Brake150, Brake100, Brake50;
+    TArray<FTransform> PitExitLights, FiaTimingTowers;
     TArray<FTransform> TyreBelts, MarshalLEDs, MarshalHuts, PitWallStands, PitSpeedSigns;
     TArray<float> MarshalLEDStationsM;
     TArray<FTransform> ArmcoPosts, DrainageGrates, BigScreens, CatchFences;
@@ -385,13 +386,25 @@ void BuildSuzukaScenery(
             }
         }
 
-        // 4d. Pit-Lane 80 km/h Speed Limit Signs (Pit Entry & Pit Exit)
+        // 4d. Pit-Lane 80 km/h Speed Limit Signs (Pit Entry & Pit Exit), Pit-Exit Light & 1 Hz FIA Timing Tower
         for (double SpeedStationM : {5535.0, 235.0})
         {
             const int32 Row = Survey.SampleIndex(WrapStationCm(SpeedStationM));
             const double Wall = Survey.Wall(Row, 1);
             const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, Wall + 82.0, -10.0);
             PitSpeedSigns.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
+        }
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(232.0));
+            const double Wall = Survey.Wall(Row, 1);
+            const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, Wall + 88.0, -10.0);
+            PitExitLights.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
+        }
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(188.0));
+            const double Wall = Survey.Wall(Row, 1);
+            const FVector Pos = SuzukaRoadOffsetSurface(Survey, Row, Wall + 340.0, -12.0);
+            FiaTimingTowers.Emplace(FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw, 0.0), Pos, FVector::OneVector);
         }
 
         // 4e. 8 Multi-Team Suzuka Pit Wall Timing Stands along Right side of Main Straight
@@ -1232,6 +1245,10 @@ void BuildSuzukaScenery(
         Track, VisualRoot,
         TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaMarshalLEDPanel.SM_SuzukaMarshalLEDPanel"),
         MarshalLEDs, MarshalLEDStationsM, 95000, 135000, TEXT("SuzukaScenery"));
+    TourTrackLiveSignals::PublishDynamicPitExitLightsISM(
+        Track, VisualRoot, PitExitLights, 90000, 130000, TEXT("SuzukaScenery"));
+    TourTrackLiveSignals::PublishDynamicTimingTowersISM(
+        Track, VisualRoot, FiaTimingTowers, 0, 0, TEXT("SuzukaScenery"));
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaMarshalHut.SM_SuzukaMarshalHut"),                   MarshalHuts,    true, 110000, 150000, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaPitWallStand.SM_SuzukaPitWallStand"),               PitWallStands,  true,      0,      0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Furniture/SM_SuzukaPitSpeedSign_80.SM_SuzukaPitSpeedSign_80"),         PitSpeedSigns,  true,  75000, 105000, false, false);

@@ -85,9 +85,14 @@ public:
         UInstancedStaticMeshComponent* InMastsISM,
         UInstancedStaticMeshComponent* InConesISM,
         TArray<TourTrackLiveSignals::FWindsockMount>&& InMounts);
+    void RegisterLivePitExitLights(UInstancedStaticMeshComponent* InPitExitLightsISM);
+    void RegisterLiveTimingTowers(UInstancedStaticMeshComponent* InTimingTowersISM);
+    bool SyncVenueDuskLighting(ETourResolvedTimeOfDay TimeOfDay);
     UInstancedStaticMeshComponent* GetLiveMarshalPanelsISM() const { return LiveMarshalPanelsISM; }
     UInstancedStaticMeshComponent* GetLiveWindsockMastsISM() const { return LiveWindsockMastsISM; }
     UInstancedStaticMeshComponent* GetLiveWindsockConesISM() const { return LiveWindsockConesISM; }
+    UInstancedStaticMeshComponent* GetLivePitExitLightsISM() const { return LivePitExitLightsISM; }
+    UInstancedStaticMeshComponent* GetLiveTimingTowersISM() const { return LiveTimingTowersISM; }
     const TourTrackLiveSignals::FRuntimeState& GetLiveSignalRuntime() const { return LiveSignalRuntime; }
     TourTrackLiveSignals::FRuntimeState& GetMutableLiveSignalRuntime() { return LiveSignalRuntime; }
     TourStartGantry::FStartGantryLightState GetStartLightsState() const { return CachedStartLightState; }
@@ -190,6 +195,12 @@ private:
 
     UPROPERTY()
     TObjectPtr<UInstancedStaticMeshComponent> LiveWindsockConesISM;
+
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> LivePitExitLightsISM;
+
+    UPROPERTY()
+    TObjectPtr<UInstancedStaticMeshComponent> LiveTimingTowersISM;
 
     TourTrackLiveSignals::FRuntimeState LiveSignalRuntime;
 

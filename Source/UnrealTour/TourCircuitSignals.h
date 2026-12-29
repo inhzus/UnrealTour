@@ -68,6 +68,10 @@ namespace TourCircuitSignals
         static constexpr float BlinkHighValue   = 1.0f;
         static constexpr float MaxStepDtS       = 0.25f; // s, clamp hitch Dt so dwell timers cannot be skipped
 
+        // --- Pit-Exit Signal & 1 Hz FIA Timing Tower Contract (Track 2.0-C Wave 2) ---
+        static constexpr float PitExitHazardAheadM    = 400.0f; // m, hazard ahead of S/F closes pit exit (Red)
+        static constexpr int32 TimingTowerPodiumSlots = 3;      // P1, P2, P3 podium display rows
+
         static_assert(PodCount == 5, "FIA standing-start gantry must have exactly 5 pods.");
         static_assert(YellowTriggerDwellS > 0.f && YellowReleaseHoldS > YellowTriggerDwellS,
             "Yellow flag release hysteresis must exceed trigger dwell.");
@@ -75,6 +79,8 @@ namespace TourCircuitSignals
             "Hazard upstream warning range must exceed positive downstream clear buffer.");
         static_assert(WindCalmMaxMps < WindModerateMaxMps && WindModerateMaxMps < WindStrongMaxMps,
             "Wind speed tier thresholds must be strictly increasing.");
+        static_assert(PitExitHazardAheadM > HazardDownstreamClearM,
+            "Pit-exit hazard closure span must exceed downstream clear buffer.");
     };
 
     // Enum values 0..7 map 1:1 to M_MarshalLED_Dynamic PerInstanceCustomData[0].
@@ -90,7 +96,7 @@ namespace TourCircuitSignals
         White           = 7  // Final lap white flag (start/finish straight panels)
     };
 
-    // Reserved 1-byte enum (Scheme B keeps PitExitLight strictly Off).
+    // FIA pit-exit LED signal state (Track 2.0-C Wave 2: maps 1:1 to M_PitExitLight_Dynamic CustomData[0]).
     enum class EPitExitLightState : uint8
     {
         Off   = 0,
@@ -141,7 +147,7 @@ namespace TourCircuitSignals
         float         GreenClearToastRemainS = 0.f; // 1.8 s HUD toast when yellow clears
         bool          bFocusCarBlueFlag      = false;
 
-        // 4. Pit-exit status light (Scheme B keeps this Off)
+        // 4. Pit-exit status light (Off in Menu/StartHold, Red on Checkered or pit-exit hazard, Green otherwise)
         EPitExitLightState PitExitLight = EPitExitLightState::Off;
 
         // 5. Live wind field (1:1 shared with Physics 1.6 FTourWeatherRuntimeTelemetry)
@@ -163,6 +169,12 @@ namespace TourCircuitSignals
         float SlipperyPanelRemainS = 0.f;
         bool  bTrackSoaked         = false;
         bool  bFinalLapActive      = false;
+
+        // 8. Live 1 Hz FIA timing tower ranking summary (1-based car numbers for P1..P3; 0 = unoccupied)
+        uint8 LeaderCarNumbers[FConfig::TimingTowerPodiumSlots] = { 1, 2, 3 };
+        uint8 CurrentLap          = 1;
+        uint8 TotalLaps           = 0;
+        bool  bHasLiveTimingOrder = false;
     };
 
     static_assert(std::is_trivially_copyable_v<FTrackHazardZone>,
@@ -284,4 +296,8 @@ namespace TourCircuitSignals
         float PanelStationM,
         uint8 PanelSectorIndex,
         bool bStartStraightPanel = false);
+
+    // Pure FIA pit-exit light resolver (Off in Menu/StartHold, Red on Checkered or pit-exit hazard, Green when clear).
+    UNREALTOUR_API EPitExitLightState ResolvePitExitLightState(
+        const FLiveCircuitSignalSnapshot& Snapshot);
 }

@@ -67,7 +67,7 @@ struct FRoadside
     TArray<FTransform> BrakeBoards150, BrakeBoards100, BrakeBoards50;
     TArray<FTransform> TyreConveyorBelts, MarshalLEDPanels, PitWallStands;
     TArray<float> MarshalLEDPanelStationsM;
-    TArray<FTransform> PitSpeedSigns, StartLightPods, ArmcoPosts, DrainageGrates;
+    TArray<FTransform> PitSpeedSigns, PitExitLights, FiaTimingTowers, StartLightPods, ArmcoPosts, DrainageGrates;
     TArray<FTransform> Hedgerows, ApexMarkers;
     // Wave 2A FIA non-trademarked trackside Armco sponsor boards (4 rotating strips)
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSilverstone;
@@ -290,6 +290,10 @@ struct FRoadside
                 *TrackOwner, Parent,
                 TEXT("/Game/Track/Furniture/SM_MarshalLEDPanel.SM_MarshalLEDPanel"),
                 MarshalLEDPanels, MarshalLEDPanelStationsM, 90000, 120000, TEXT("SilverstoneScenery"));
+            TourTrackLiveSignals::PublishDynamicPitExitLightsISM(
+                *TrackOwner, Parent, PitExitLights, 85000, 120000, TEXT("SilverstoneScenery"));
+            TourTrackLiveSignals::PublishDynamicTimingTowersISM(
+                *TrackOwner, Parent, FiaTimingTowers, 0, 0, TEXT("SilverstoneScenery"));
         }
         else
         {
@@ -1266,11 +1270,15 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         }
     }
 
-    // 4. FIA Pit-Lane 80 km/h Speed Limit Signs at Pit Entry & Pit Exit
+    // 4. FIA Pit-Lane 80 km/h Speed Limit Signs, Pit-Exit Status Light & 1 Hz FIA Timing Tower
     Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0),
         FVector(-15200.0, -8300.0, Elev.GroundElevationCm(-15200.0, -8300.0) - 1.4), FVector(1.0, 1.0, 1.0));
     Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0),
         FVector( 16800.0, -8300.0, Elev.GroundElevationCm( 16800.0, -8300.0) - 1.4), FVector(1.0, 1.0, 1.0));
+    Plants.PitExitLights.Emplace(FRotator(0.0, 0.0, 0.0),
+        FVector( 16600.0, -8300.0, Elev.GroundElevationCm( 16600.0, -8300.0) - 1.4), FVector::OneVector);
+    Plants.FiaTimingTowers.Emplace(FRotator(0.0, 0.0, 0.0),
+        FVector( 10400.0, -8440.0, Elev.GroundElevationCm( 10400.0, -8440.0) - 1.4), FVector::OneVector);
 
     // 5. Dynamic FIA 5-Pod Red/Green Start Light Bar is now owned & synchronized in real time by ATourTrack::StartGantryLights
     //    (replacing the static permanently-red SM_StartLightPod ISM to eliminate Z-fighting and frozen lights).

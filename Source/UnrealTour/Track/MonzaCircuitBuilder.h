@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "CircuitMesh.h"
+#include "TourCircuitBuilderCommon.h"
 #include "TourCircuitSurvey.h"
 #include "MonzaSurveyMeta.h"
 
@@ -29,25 +30,7 @@ struct FMonzaBuildGeometry
     FBatch TerrainCollision; // 8 m near / 32 m far Chaos off-track collision surface (hidden Sec 5)
 };
 
-struct FMonzaNaniteLoadResult
-{
-    bool bLoadedGuardrails = false;
-    bool bLoadedTyreWalls = false;
-    bool bLoadedStructures = false;
-    bool bLoadedTerrain = false;
-    bool bLoadedNearTerrain = false;
-    int32 GuardrailTileCount = 0;
-    int32 TyreWallTileCount = 0;
-    int32 StructureTileCount = 0;
-    int32 TerrainTileCount = 0;
-    int32 NearTerrainTileCount = 0;
-    int32 NearTerrainTriCount = 0;
-    TArray<UStaticMeshComponent*> GuardrailComponents;
-    TArray<UStaticMeshComponent*> TyreWallComponents;
-    TArray<UStaticMeshComponent*> StructureComponents;
-    TArray<UStaticMeshComponent*> TerrainComponents;
-    TArray<UStaticMeshComponent*> NearTerrainComponents;
-};
+using FMonzaNaniteLoadResult = FCircuitNaniteLoadResult;
 
 struct FMonzaGroundMask;
 
@@ -70,42 +53,12 @@ struct UNREALTOUR_API FMonzaTerrainEvaluator
 
 // 0.75 m occupancy and 3-4 Euclidean Chamfer distance-field mask over the 5.793 km Monza circuit.
 // NEVER writes Sopraelevata overhead bridge into FlagStructure under Serraglio so road remains clean FlagRoad.
-struct FMonzaGroundMask
+struct FMonzaGroundMask : FCircuitGroundMask
 {
-    static constexpr double CellCm = 75.0;
-    static constexpr double DistUnitM = CellCm * 0.01 / 3.0; // 0.25 m per Chamfer third
-
-    static constexpr uint8 FlagPaved = 1u << 0;     // Paved asphalt runoff, T1/T4 escape roads & pit lane
-    static constexpr uint8 FlagGravel = 1u << 1;    // FIA raked gravel traps
-    static constexpr uint8 FlagStructure = 1u << 2; // Perimeter guardrails & tyre walls (NEVER overhead bridge!)
-    static constexpr uint8 FlagRoad = 1u << 3;      // Racing tarmac, Tricolore kerbs & astroturf apron
-
-    double MinX = 0.0;
-    double MinY = 0.0;
-    double MaxX = 0.0;
-    double MaxY = 0.0;
-    int32 NX = 0;
-    int32 NY = 0;
-    TArray<uint8> Flags;
-    TArray<uint8> DistBorder;
-    TArray<uint8> DistBarrier;
-    TArray<uint8> DistGravel;
-    TArray<uint8> DistGrass;
-    bool bBuilt = false;
-
-    void Initialize(const FBox& SurveyBoundsCm);
-    void MarkTriangle(const FVector& A, const FVector& B, const FVector& C, uint8 Flag);
-    void MarkBatch(const FBatch& Batch, uint8 Flag, const FBox2D* SkipHighAabbCm = nullptr, double SkipMinZCm = 1e18);
-    void Finalize();
-
-    uint8 SampleFlags(double X, double Y) const;
-    float BorderDistM(double X, double Y) const;
-    float BarrierDistM(double X, double Y) const;
-    float GravelDistM(double X, double Y) const;
-
-    void BuildDistanceTexturePixels(TArray<FColor>& OutPixels) const;
-    UTexture2D* CreateDistanceTexture(UObject* Outer) const;
-    FLinearColor DistanceTextureBounds() const;
+    UTexture2D* CreateDistanceTexture(UObject* Outer) const
+    {
+        return CreateDistanceTextureNamed(Outer, TEXT("T_MonzaGroundMask"), TEXT("Monza"));
+    }
 };
 
 // Build the immutable 5.793 km / 11-turn / 12.8 m FIA Monza GP survey & >= 6.8 km fallback grid.

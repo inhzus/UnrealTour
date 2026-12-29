@@ -25,16 +25,20 @@
     MP4 via ffmpeg, verifies both streams + exact frame count + audio loudness (non-silent,
     non-clipping) + A/V sync duration delta, extracts optional SampleFramesDir proof PNGs directly
     from the final MP4, publishes by default to Google Drive (G:\<My Drive>\Video\UnrealTour\) via
-    GoogleDriveFS, waits until GoogleDriveFS confirms cloud upload completion in its local metadata
-    SQLite DB, retains only the single latest showcase MP4 by default (pruning older *.mp4 files
-    unless they contain '_keep' or -KeepPrevious is specified), cleans up temporary files, and
-    outputs a structured JSON summary.
+    local copy (verifying the destination file exists and matches byte size), immediately retains
+    only the single latest showcase MP4 by default (pruning older *.mp4 files unless they contain
+    '_keep' or -KeepPrevious is specified), and returns cleanly WITHOUT polling GoogleDriveFS
+    SQLite for cloud upload completion (pass -WaitForCloudUpload to opt in to DriveFS SQLite cloud
+    upload polling), cleans up temporary files, and outputs a structured JSON summary.
     Alibaba Cloud OSS upload (-Destination Oss) remains available only as an explicit
     non-default opt-in (reading ~/.aws/credentials [unrealtour-oss] at runtime -- zero
     secrets in repo/scripts/logs).
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot C:\Users\suun\code\UnrealTour
+
+.EXAMPLE
+    .\Tools\PublishBuildShowcaseLap.ps1 -ProjectRoot C:\Users\suun\code\UnrealTour -WaitForCloudUpload
 
 .EXAMPLE
     .\Tools\PublishBuildShowcaseLap.ps1 -Car Porsche992GT3R -Track Suzuka -Camera Close -GridPos 3 -DryRun
@@ -82,6 +86,7 @@ param(
     [ValidateSet('GoogleDrive', 'Oss')]
     [string]$Destination = 'GoogleDrive',
     [string]$GoogleDriveDir = '',
+    [switch]$WaitForCloudUpload,
     [ValidateRange(15, 3600)]
     [int]$DriveUploadTimeoutSeconds = 900,
     [switch]$KeepPrevious,
@@ -790,7 +795,8 @@ if (-not $SkipUpload -and $Destination -eq 'Oss' -and -not (Test-Path -LiteralPa
 
 $ffmpegExe = Find-ToolPath 'ffmpeg'
 $ffprobeExe = Find-ToolPath 'ffprobe'
-$miseExe = if (-not $SkipUpload) { Find-ToolPath 'mise' } else { '' }
+$needsMise = (-not $SkipUpload) -and (($Destination -eq 'Oss') -or ($Destination -eq 'GoogleDrive' -and $WaitForCloudUpload))
+$miseExe = if ($needsMise) { Find-ToolPath 'mise' } else { '' }
 
 $vehicles = Resolve-VehicleCatalog
 $tracks = Resolve-TrackCatalog -RootPath $resolvedProjectRoot
@@ -854,7 +860,7 @@ Write-ShowcaseLog ("Selected Showcase Run ({0}): commit={1} track={2} ({3}) car=
     $Quality, $Width, $Height, $Fps, $CaptureMode, $VideoEncoder, $effectiveVideoPreset, $videoProfile, $h264Level, $effectiveVideoQuality, $TimeOfDay, $weatherNorm, $Destination)
 Write-ShowcaseLog ("Grid Lineup (P1..P{0}): {1}" -f $SpectateAiCount, $gridSlotsCsv)
 if ($Destination -eq 'GoogleDrive') {
-    Write-ShowcaseLog ("Target Google Drive Path: {0} (keepPrevious={1})" -f $driveTargetPath, [bool]$KeepPrevious)
+    Write-ShowcaseLog ("Target Google Drive Path: {0} (keepPrevious={1}, waitForCloudUpload={2})" -f $driveTargetPath, [bool]$KeepPrevious, [bool]$WaitForCloudUpload)
 } else {
     Write-ShowcaseLog ("Target OSS ObjectKey: {0}" -f $objectKey)
 }
@@ -965,11 +971,13 @@ if ($DryRun) {
         HudComposited   = $true
         VideoPipeOut    = if ($CaptureMode -eq 'VideoPipe') { $rawVideoMp4Path } else { '' }
         AudioCaptureWav = $audioWavPath
-        FileName        = $mp4FileName
-        GoogleDriveDir  = $resolvedGoogleDriveDir
-        GoogleDrivePath = $driveTargetPath
-        GoogleDriveRel  = $driveRelPath
-        KeepPrevious    = [bool]$KeepPrevious
+        FileName           = $mp4FileName
+        GoogleDriveDir     = $resolvedGoogleDriveDir
+        GoogleDrivePath    = $driveTargetPath
+        GoogleDriveRel     = $driveRelPath
+        WaitForCloudUpload = [bool]$WaitForCloudUpload
+        PruneImmediately   = ($Destination -eq 'GoogleDrive' -and -not [bool]$KeepPrevious -and -not [bool]$WaitForCloudUpload)
+        KeepPrevious       = [bool]$KeepPrevious
         ObjectKey       = if ($Destination -eq 'Oss') { $objectKey } else { '' }
         UeExe           = $ueExe
         UeArgs          = $ueArgs
@@ -1285,8 +1293,10 @@ try {
                 throw "Google Drive mount '$driveRoot' is not available. Ensure Google Drive for Desktop (GoogleDriveFS) is running."
             }
             $driveFsProc = @(Get-Process -Name 'GoogleDriveFS' -ErrorAction SilentlyContinue)
-            if ($driveFsProc.Count -eq 0) {
+            if ($WaitForCloudUpload -and $driveFsProc.Count -eq 0) {
                 throw "GoogleDriveFS process is not running; cannot verify cloud upload to '$resolvedGoogleDriveDir'."
+            } elseif ($driveFsProc.Count -eq 0) {
+                Write-ShowcaseLog "Advisory: GoogleDriveFS process is not running; local copy to '$resolvedGoogleDriveDir' will proceed without cloud upload verification." 'WARN'
             }
             if (-not (Test-Path -LiteralPath $resolvedGoogleDriveDir)) {
                 $null = New-Item -ItemType Directory -Force -Path $resolvedGoogleDriveDir
@@ -1301,22 +1311,30 @@ try {
             if ($copiedLen -ne $fileSizeBytes) {
                 throw ("Copied file size mismatch on Google Drive ({0} bytes vs expected {1} bytes)." -f $copiedLen, $fileSizeBytes)
             }
+            Write-ShowcaseLog ("Copied verified MP4 to Google Drive folder: {0} ({1} bytes)." -f $driveTargetPath, $copiedLen) 'OK'
 
-            Write-ShowcaseLog ("Waiting for GoogleDriveFS cloud upload completion (timeout={0}s)..." -f $DriveUploadTimeoutSeconds)
-            $driveVerify = Wait-GoogleDriveUpload `
-                -MiseExePath $miseExe `
-                -TargetPath $driveTargetPath `
-                -ExpectedSizeBytes $fileSizeBytes `
-                -TimeoutSeconds $DriveUploadTimeoutSeconds
-            Write-ShowcaseLog ("Google Drive cloud upload VERIFIED: cloudId={0} size={1}B elapsed={2}s pendingOps={3}" -f `
-                $driveVerify.CloudId, $driveVerify.FileSizeBytes, $driveVerify.ElapsedSec, $driveVerify.OperationsPending) 'OK'
+            $driveVerify = $null
+            if ($WaitForCloudUpload) {
+                Write-ShowcaseLog ("Waiting for GoogleDriveFS cloud upload completion (timeout={0}s)..." -f $DriveUploadTimeoutSeconds)
+                $driveVerify = Wait-GoogleDriveUpload `
+                    -MiseExePath $miseExe `
+                    -TargetPath $driveTargetPath `
+                    -ExpectedSizeBytes $fileSizeBytes `
+                    -TimeoutSeconds $DriveUploadTimeoutSeconds
+                Write-ShowcaseLog ("Google Drive cloud upload VERIFIED: cloudId={0} size={1}B elapsed={2}s pendingOps={3}" -f `
+                    $driveVerify.CloudId, $driveVerify.FileSizeBytes, $driveVerify.ElapsedSec, $driveVerify.OperationsPending) 'OK'
+            } else {
+                Write-ShowcaseLog "Skipping GoogleDriveFS cloud upload wait (default; pass -WaitForCloudUpload to poll DriveFS SQLite). Google Drive will sync in the background." 'OK'
+            }
 
             if (-not $KeepPrevious) {
                 $prunedPreviousFiles = @(Prune-OldShowcaseMp4s -DirectoryPath $resolvedGoogleDriveDir -KeepFileName $mp4FileName)
                 if ($prunedPreviousFiles.Count -gt 0) {
                     Write-ShowcaseLog ("Pruned {0} older showcase MP4(s) from Google Drive: {1}" -f `
                         $prunedPreviousFiles.Count, ($prunedPreviousFiles -join ', '))
-                    $null = Wait-DriveFsOperationsIdle -MiseExePath $miseExe -TimeoutSeconds 30
+                    if ($WaitForCloudUpload) {
+                        $null = Wait-DriveFsOperationsIdle -MiseExePath $miseExe -TimeoutSeconds $DRIVE_IDLE_TIMEOUT_SECONDS
+                    }
                 }
             }
 
@@ -1325,11 +1343,14 @@ try {
                 FilePath            = $driveTargetPath
                 DriveRelativePath   = $driveRelPath
                 FileName            = $mp4FileName
-                CloudId             = $driveVerify.CloudId
-                CloudUrl            = $driveVerify.CloudUrl
-                VerifiedSizeBytes   = $driveVerify.FileSizeBytes
-                UploadElapsedSec    = $driveVerify.ElapsedSec
-                OperationsPending   = $driveVerify.OperationsPending
+                LocalCopyVerified   = $true
+                WaitForCloudUpload  = [bool]$WaitForCloudUpload
+                CloudUploadVerified = ($null -ne $driveVerify)
+                CloudId             = if ($null -ne $driveVerify) { $driveVerify.CloudId } else { '' }
+                CloudUrl            = if ($null -ne $driveVerify) { $driveVerify.CloudUrl } else { '' }
+                VerifiedSizeBytes   = if ($null -ne $driveVerify) { $driveVerify.FileSizeBytes } else { $copiedLen }
+                UploadElapsedSec    = if ($null -ne $driveVerify) { $driveVerify.ElapsedSec } else { $null }
+                OperationsPending   = if ($null -ne $driveVerify) { $driveVerify.OperationsPending } else { $null }
                 PrunedPreviousFiles = $prunedPreviousFiles
                 KeepPrevious        = [bool]$KeepPrevious
             }
@@ -1372,9 +1393,10 @@ try {
         Status             = 'succeeded'
         PipelineVersion    = $PIPELINE_VERSION
         CaptureMode        = $CaptureMode
-        Destination        = $Destination
-        FileName           = $mp4FileName
-        GoogleDrive        = $googleDriveResult
+        Destination          = $Destination
+        FileName             = $mp4FileName
+        LocalDestinationPath = if ($Destination -eq 'GoogleDrive' -and -not $SkipUpload) { $driveTargetPath } elseif (-not [string]::IsNullOrWhiteSpace($SaveMp4CopyPath)) { $SaveMp4CopyPath } else { '' }
+        GoogleDrive          = $googleDriveResult
         ObjectKey          = if ($Destination -eq 'Oss') { $objectKey } else { '' }
         PresignedUrl       = $presignedUrl
         ExpiresUtc         = $expiresUtc

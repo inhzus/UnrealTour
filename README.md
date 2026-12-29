@@ -1,6 +1,6 @@
 # UnrealTour
 
-**UnrealTour** is an Unreal Engine 5.9 GT3 motorsport racing simulator for Windows featuring 4 surveyed FIA Grade 1 circuits, 5 homologated FIA GT3 race cars plus the Xiaomi SU7 Ultra, a 960 Hz Pacejka MF6.2 physics engine, physics-unified multi-car AI racecraft, dynamic atmosphere, a broadcast Spectate TV Director, and real-time procedural motorsport audio.
+**UnrealTour** is an Unreal Engine 5.9 GT3 motorsport racing simulator for Windows featuring 4 surveyed FIA Grade 1 circuits, 5 homologated FIA GT3 race cars plus the Xiaomi SU7 Ultra, a 960 Hz Pacejka MF6.2 physics engine, AI 4.5 multi-car racecraft, dynamic weather and rain simulation, a broadcast Spectate TV Director, and real-time motorsport audio.
 
 [Circuits](#circuits) · [Vehicles](#vehicles) · [Core Systems & Highlights](#core-systems--highlights) · [Controls](#controls) · [Quick Start](#quick-start) · [Developer Guide](Docs/DEVELOPMENT.md) · [Credits](CREDITS.md)
 
@@ -13,16 +13,16 @@
 1. **Prerequisites**: Windows 10/11, Unreal Engine 5.9 (`C:\Program Files\Epic Games\UE_5.9` or set `UE_ROOT`), Visual Studio 2022 with C++ desktop build tools, and Git LFS (`git lfs pull`).
 2. **Launch the game**: Double-click **`Play.cmd`** (or **`Menu.cmd`**) to compile if needed and open the in-game **Scheme A2 Main Menu**.
    - Choose **Race** (default: Player + 7 AI, 3 laps, FIA track-limits steward), **Qualifying** (Solo or +1 AI, unlimited hotlaps), or **Spectate** (up to 8 AI with FIA Broadcast TV Director).
-   - Pick your car, livery, circuit, Time of Day, Weather, AI difficulty, and optional custom AI driver lineup, then press **Enter / Start Race**.
+   - Pick your car, livery, circuit, Time of Day, Weather, Tire Compound (`Auto` / `Slick` / `Wet`), AI difficulty, and optional custom AI driver lineup, then press **Enter / Start Race**.
 3. **Direct AutoDrive**: Double-click **`DriveAI.cmd`** to launch straight into an interactive AI showcase session.
 
-> For build flags (`Build.cmd`, `TOUR_NO_DLSS=1`), tiered test gates (`CheckFast.cmd`, `Check.cmd`), CLI overrides, automation scripts, and repository architecture, see the **[Developer Guide](Docs/DEVELOPMENT.md)**.
+> For build flags (`Build.cmd`, `TOUR_NO_DLSS=1`), tiered test gates (`CheckFast.cmd`, `Check.cmd`), GPU lock serialization (`Tools/WithGpuLock.ps1`), CLI overrides, automation scripts, and repository architecture, see the **[Developer Guide](Docs/DEVELOPMENT.md)**.
 
 ---
 
 ## Circuits
 
-UnrealTour includes **4 surveyed FIA Grade 1 circuits** with real elevation profiles, FIA-specification kerbs, dynamic 5-red-lights start gantries, trackside weathering, and Nanite venue geometry:
+UnrealTour includes **4 surveyed FIA Grade 1 circuits** with real elevation profiles and circuit altitudes, calibrated 2K CC0 PBR surfaces (`TrackMaterialCore`) and shared venue architecture (`TrackArchKit`), 3D FIA-specification kerbs and drains, trackside weathering, Nanite venue geometry, and live trackside signals (**90 dynamic FIA marshal LED panels** — 18 Silverstone, 25 Spa, 23 Suzuka, 24 Monza — **19 split windsocks** driven by live wind direction and 4-tier droop, and 5-red-lights start gantries):
 
 | Circuit | Location | Length | Turns | Elevation | Direction | Signature Features |
 | --- | --- | ---: | ---: | ---: | --- | --- |
@@ -64,23 +64,25 @@ UnrealTour features a **GT3-first roster of 5 distinct FIA GT3 race cars**—eac
 
 ## Core Systems & Highlights
 
-### 960 Hz Vehicle Dynamics & Pacejka MF6.2 Tire Physics
+### 960 Hz Vehicle Dynamics & Pacejka MF6.2 Tire Physics (Physics 1.6)
 - **Deterministic 960 Hz Substep Solver**: Fixed `1/960 s` semi-implicit Euler inner loop (`TourPhysicsCore`), producing cadence-invariant vehicle dynamics across 30 / 60 / 120 / 240 Hz outer frame rates, paired with 16-vertex boat-tapered chamfered collision hulls.
-- **Pacejka MF6.2 Tire & Thermal Model**: Pirelli P Zero DHE GT3 slicks (and SU7 semi-slicks) with load-dependent peak slip angles, outer-wheel camber grip gain, combined-slip cosine weighting, true pneumatic-trail sign reversal past peak slip (steering lightening at understeer), and a **3-zone (Inner / Mid / Outer) + flash-surface + brake-radiant rim-heat** thermal and hot-pressure model.
-- **Authentic Motorsport Drivetrains & Assists**: 6-speed pneumatic sequential GT3 gearboxes with upshift ignition cut, downshift auto-blip, and mechanical LSD; Bosch-inspired ABS / TC1 & TC2 / ESC; tri-motor AWD electric torque vectoring and blended regenerative braking on the SU7 Ultra.
+- **Pacejka MF6.2 Slick & Wet Tire Model**: Pirelli P Zero DHE GT3 slicks, Pirelli WHB wet tires (with NASA hydroplaning and worn-tread water-drain coupling), and SU7 semi-slicks featuring load-dependent peak slip angles, dynamic relaxation length, combined-slip weighting, pneumatic-trail sign reversal past peak slip, 3-phase wear/blistering, and a **3-zone (Inner / Mid / Outer) + flash-surface + brake-radiant** thermal and hot-pressure model.
+- **Chassis, Suspension, Aero & Drivetrains**: 17-node 3D suspension kinematics LUT with Caster + KPI camber coupling and Cellasto packers; circuit GT3 aero trim packages with circuit-altitude air density and wind-field coupling; elastic driveline, Drexler multi-plate LSD, 6-speed pneumatic sequential GT3 gearboxes (upshift ignition cut, downshift auto-blip), FIA mechanical dual-master brake balance bar, Bosch-inspired ABS / TC1 & TC2 / ESC, opt-in fuel-stint mass/CG coupling, and tri-motor AWD torque vectoring with blended regen braking on the SU7 Ultra.
+- **Tiered Collision Damage & 400 Hz FFB**: 6-zone mechanical/aero collision damage (`Off` / `Light` auto-repair / `Realistic`) and a 64-byte cache-line-aligned lock-free 5-channel FFB snapshot (`FTourFfbSnapshot`: main tie-rod rim torque plus kerb impulse, surface texture, wheel modal/flatspot harmonic, ABS/lockup pulse, and collision rim shock, with independent road-detail gain).
 
 ![BMW M4 GT3 approaching Turn 1 at Suzuka showing clean mirror/endplate rendering, active wine-red Prepare Brake Cue, and 3-zone tire temperatures](Docs/Vehicles/mirror-endplate-fix/01_bmw_m4_suzuka_farchase_mirror_wing.png)
 
-### AI 4.3 Physics-Unified Racecraft & Multi-Car Battles
-- **Unified Physics-Aware Planning**: All 6 cars share a unified real-vehicle capability view (`FAIVehicleCapabilityView`), 360° Frenet spatial occupancy, 3.5 s trajectory rollout, C² quintic Frenet lane-change polynomials, and coupled longitudinal/lateral safety arbitration.
-- **10-Play FIA Tactical Playbook**: 6 offensive plays (slipstream late pull, late-brake dive, outside sweep, over-under cutback, dummy feint, sustained side-by-side) and 4 defensive plays (proactive one-move inside, mid-track squeeze, exit protection, multi-car mirror management), plus realistic 95 m GT3 slipstream & asymmetric dirty-air downforce washout (`-14%` front / `-6%` rear).
-- **Real-Race Motorsport Loops**: 240 m yellow-flag stationary/slow obstacle scan and bypass, Blue Flag lapping courtesy, Qualifying flying-lap etiquette, wet hydroplaning attenuation, deterministic per-corner humanization on Low/Medium difficulty, and a custom **6-Axis AI Driver DNA** lineup editor.
+### AI 4.5 Physics-Unified Racecraft & Multi-Car Battles
+- **Unified Physics-Aware Planning & Control**: All 6 cars share a coupled dual-axle friction-circle trajectory solver and unified capability view (`FAIVehicleCapabilityView`), paired with single-frame centerline Frenet preview control and a C¹ analytical Smooth-CBF-QP lateral safety filter.
+- **Frenet Lattice & 10-Play FIA Tactical Playbook**: 9-candidate C² Frenet lattice with 360° spatial occupancy, topology-adaptive launch homotopy, reciprocal 2-wide corridors, 6 offensive and 4 defensive plays, 95 m GT3 slipstream & asymmetric dirty-air downforce washout (`-14%` front / `-6%` rear), plus wet-line / dynamic dry-line selection and puddle braking.
+- **Motorsport Race Loops**: Yellow-flag stationary/slow obstacle scan and bypass, Blue Flag lapping courtesy, Qualifying flying-lap etiquette, deterministic per-corner humanization on Low/Medium difficulty, and a custom **6-Axis AI Driver DNA** lineup editor.
 
 ![AI Lineup and 6-Axis Driver DNA Radar Chart customizer in Scheme A2 UI](Docs/UI/menu-redesign-a2/05_ai_lineup_bipolar_radar_zh.png)
 
-### Dynamic Time-of-Day & Weather
-- **3×3 Atmosphere Matrix**: Select **Auto (Local Time)**, **Morning**, **Noon**, or **Dusk** paired with **Clear**, **Cloudy**, or **Overcast** weather.
-- **Localized Circuit Palettes**: Each circuit carries its own latitude-tuned sun angles, aerial scattering, height fog, volumetric cloud density, exposure grading, and one-shot SkyLight recapture.
+### Dynamic Time-of-Day, Weather & Rain v2.1
+- **4×8 Atmosphere Matrix & Tire Compounds**: Select **Auto (Local Time)**, **Morning**, **Noon**, or **Dusk** paired with **8 weather presets** (`Clear`, `Cloudy`, `Overcast`, `Light Rain`, `Heavy Rain`, `Dry → Rain`, `Rain → Dry`, `Dynamic`) and `Auto` / `Slick` / `Wet` tire selection. Each circuit carries latitude-tuned sun angles, aerial scattering, height fog, volumetric cloud density, exposure grading, and throttled SkyLight recapture.
+- **20 Hz Wet-Track & Dry-Line PDE**: Per-circuit drainage zones and an 8-chunk parallel wetness PDE evolve standing water and car-swept dry racing lines in real time across physics hydroplaning, AI wet-line planning, audio, and rendering.
+- **Rain v2.1 GPU VFX & Wet Shading**: Native UE 5.9 Niagara GPU rain (`NS_TourRainGPU`, 20,000 active particle budget across near bokeh, mid rain with rival aero-wake and SceneDepth collisions, far storm curtain, and collision micro-splashes), true-water F0 anisotropic wet BRDF, 4-channel Lagarde raindrop ripples and tire-over-puddle wakes, and Voronoi camera lens drops.
 
 | Silverstone · Dusk Clear | Spa-Francorchamps · Morning Cloudy | Suzuka · Dusk Cloudy |
 | :---: | :---: | :---: |
@@ -98,7 +100,7 @@ UnrealTour features a **GT3-first roster of 5 distinct FIA GT3 race cars**—eac
 ### Scheme A2 Menu, Bilingual UI & Motorsport HUD
 - **Scheme A2 Main Menu & Circuit Showcase**: Left-rail navigation with live 3D Vehicle Showroom, 3-mode **Circuit Showcase Cameras** (`Aerial` / `Overview` / `Trackside`) synchronized with a clipped camera-POV 2D minimap frustum, and full **English / 简体中文 (zh-CN)** hot-swappable UI localization across menus, settings, pause, and race results.
 - **Read-Only Bindings Reference (`06 BINDINGS`)**: Context-aware Driving and Spectate Xbox gamepad callout schematics plus a zero-scroll Keyboard Matrix mapped 1:1 to live engine handlers.
-- **Strictly English-Only Motorsport HUD**: High-contrast opaque charcoal & amber instrument strip featuring 3-zone tire thermals, live ABS/TCS/downshift-blip pedal modulation bars, 2D G-meter, progressive wine-red corner Brake Cue, FIA 5-red-lights start gantry, and the **Bottom HUD Integrated Proximity Radar** (3-way perimeter LED alert rails + flush auto-show `PROX 26M` right micro-dock).
+- **Strictly English-Only Motorsport HUD**: High-contrast opaque charcoal & amber instrument strip featuring 3-zone tire thermals, live ABS/TCS/downshift-blip pedal modulation bars, 2D G-meter, progressive wine-red corner Brake Cue, FIA 5-red-lights start gantry (clean broadcast lights-out fade), English FIA flag alerts & sector yellow bars, always-visible minimap wind compass, left-wing mechanical/aero damage indicator, zero-CJK weather strip & `SLICK`/`WET` compound badge, and the **Bottom HUD Integrated Proximity Radar** (3-way perimeter LED alert rails + flush auto-show `PROX 26M` right micro-dock).
 
 | Scheme A2 Home — Live Showroom & Session Setup | Live Circuit Showcase — 4-Track Selector & POV Map |
 | :---: | :---: |
@@ -106,17 +108,17 @@ UnrealTour features a **GT3-first roster of 5 distinct FIA GT3 race cars**—eac
 | **Settings 06 · Bindings (English — Spectate)** | **Settings 06 · Bindings (简体中文 — Driving)** |
 | ![Read-only Gamepad Bindings schematic in English for Spectate context](Docs/UI/settings-bindings/02_bindings_gamepad_spectate_en.png) | ![Read-only Gamepad Bindings schematic in Simplified Chinese for Driving context](Docs/UI/settings-bindings/01_bindings_gamepad_driving_zh.png) |
 
-### GT3 Exhaust Backfire VFX & Rendering Polish
+### Rendering, Exhaust Backfire VFX & Performance (Performance 1.3)
 - **Audio-Synced GT3 Exhaust Backfire**: Pooled zero-allocation combustion flame lances (50–150 ms blue-white plasma core fading into an amber tail) with dynamic tarmac/diffuser bounce light, exact per-car exhaust tip placement (including Mercedes-AMG bilateral side exits), Monza 6→1 rapid-cascade damping, and strict EV exclusion on SU7 Ultra.
-- **Lumen HWRT & Anti-Flicker Polish**: Filmic ACES lighting, Lumen Hardware Ray Tracing GI/reflections, optional NVIDIA DLSS / Ray Reconstruction / Reflex / Frame Generation, mirror & rear-wing endplate anti-flicker geometry across all 6 cars, and progressive tire skidmark/smoke VFX.
+- **Lumen HWRT & Runtime Optimizations**: Filmic ACES lighting, Lumen Hardware Ray Tracing GI/reflections, optional NVIDIA DLSS / Ray Reconstruction / Reflex / Frame Generation, opaque shadow proxies, runtime `r.AnisotropicMaterials` wetness hysteresis gating, 256×256 periodic Voronoi lens and wet-spray LUTs with forward-pack spray quotas, async menu prewarming and texture streaming amortization, mirror & rear-wing endplate geometry across all 6 cars, and tire skidmark/smoke/spray VFX.
 
 | Lamborghini Huracán GT3 — Twin Rear Backfire | Mercedes-AMG GT3 Evo — Side-Exit Backfire |
 | :---: | :---: |
 | ![Lamborghini Huracan GT3 twin rear exhaust backfire flame and diffuser bounce light](Docs/Visuals/gt3-exhaust-backfire/01_huracan_dusk_overcast_pop.png) | ![Mercedes-AMG GT3 Evo side-exit exhaust backfire flame illuminating the tarmac](Docs/Visuals/gt3-exhaust-backfire/03_amg_gt3_dusk_overcast_pop.png) |
 
-### Real-Time Motorsport Audio DSP
-- **Lock-Free 8-Bus Submix Graph**: Zero-allocation real-time synthesis (`TourSound::FVoice`) with 6 distinct per-vehicle acoustic profiles (NA V10, NA Flat-6, NA Cross-Plane V8, Twin-Turbo I6, Flat-Plane TT V8, and 800V Tri-Motor EV), 4-band stationary physical formants, and a 64-tap cabin/exhaust FIR convolver.
-- **Spatial Realism & High-Speed Fidelity**: Dual-Anchor 3D spatial rival pool (4 Hero + 3 Mid-Field voices), 330 km/h resampling anti-aliasing & monotonic Doppler, per-station `FAcousticZone` concrete underpass reverb & pit-wall slapback, 12 ms symmetric TV camera hard-cut crossfades, per-wheel tire/kerb/gravel/brake/ABS DSP, and deterministic 48 kHz offline WAV capture (`-TourCaptureAudioWav`).
+### Real-Time Motorsport Audio DSP (Audio 1.3)
+- **Lock-Free 8-Bus Submix & 960 Hz Powertrain Coupling**: Zero-allocation real-time synthesis (`TourSound::FVoice`) combining **156 WAV samples** (`Content/Audio/Samples/`) with a 960 Hz powertrain telemetry bridge across 6 per-vehicle acoustic profiles (NA V10, NA Flat-6, NA Cross-Plane V8, Twin-Turbo I6, Flat-Plane TT V8, and 800V Tri-Motor EV), 4-band stationary physical formants, and a 64-tap cabin/exhaust FIR convolver.
+- **Spatial Zones, Rain DSP & Offline Capture**: Dual-Anchor 3D spatial rival pool (4 Hero + 3 Mid-Field voices), 330 km/h resampling anti-aliasing & monotonic Doppler, 4-circuit 1D `FAcousticZone` reflections (underpass bridges, concrete pit walls, barrier canyons, grandstands, and forest corridors), Rain v2.1 rain-bed / cabin-drop / dry-line hiss / puddle-splash DSP, 12 ms symmetric TV camera hard-cut crossfades, per-wheel tire/kerb/gravel/brake/ABS DSP, and deterministic 48 kHz offline WAV capture (`-TourCaptureAudioWav`).
 
 ---
 

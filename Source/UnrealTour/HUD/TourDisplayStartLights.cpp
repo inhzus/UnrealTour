@@ -39,21 +39,29 @@ struct FVisualState
 
 static FVisualState EvaluateVisualState(
     const TourStart::FTourStartSequenceState& Seq,
-    bool bInMenu, bool bSettingsOpen, bool bInspect)
+    bool bInMenu, bool bSettingsOpen, bool bInspect,
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals = nullptr)
 {
     using TourStart::ETourStartPhase;
     FVisualState Out;
+    const bool bUseLive = (LiveSignals != nullptr) && LiveSignals->bValid;
+    if (bUseLive && LiveSignals->bInMenuShowcase)
+    {
+        return Out;
+    }
+
+    const ETourStartPhase EffectivePhase = bUseLive ? LiveSignals->StartPhase : Seq.Phase;
     const FTourStartLightsRect R = TourHudLayout::ComputeStartLightsRect(
         TourHudLayout::SafeFrameW, TourHudLayout::SafeFrameH,
-        Seq.Phase, bInMenu, bSettingsOpen, bInspect);
+        EffectivePhase, bInMenu, bSettingsOpen, bInspect);
     if (!R.bVisible)
     {
         return Out;
     }
 
-    const bool bRedLights = (Seq.Phase == ETourStartPhase::RedLights);
-    const bool bAllRed = (Seq.Phase == ETourStartPhase::AllRedHold);
-    const bool bLightsOut = (Seq.Phase == ETourStartPhase::GoBanner);
+    const bool bRedLights = (EffectivePhase == ETourStartPhase::RedLights);
+    const bool bAllRed = (EffectivePhase == ETourStartPhase::AllRedHold);
+    const bool bLightsOut = (EffectivePhase == ETourStartPhase::GoBanner);
 
     const float Alpha = bLightsOut ? FMath::Clamp(Seq.GoBannerAlpha, 0.f, 1.f) : 1.f;
     if (Alpha <= 0.01f)
@@ -63,11 +71,25 @@ static FVisualState EvaluateVisualState(
 
     Out.bVisible = true;
     Out.Alpha = Alpha;
-    Out.LitCount = bAllRed
-        ? Out.PodCount
-        : bRedLights
-            ? FMath::Clamp(Seq.LitRedLights, 0, Out.PodCount)
+    if (bLightsOut)
+    {
+        // Pure FIA lights-out style (68d4c4a1): all 5 lenses extinguish synchronously, zero "GO" text.
+        Out.LitCount = 0;
+    }
+    else if (bUseLive)
+    {
+        Out.LitCount = LiveSignals->bStartHoldActive
+            ? FMath::Clamp(int32(LiveSignals->LitRedPods), 0, Out.PodCount)
             : 0;
+    }
+    else
+    {
+        Out.LitCount = bAllRed
+            ? Out.PodCount
+            : bRedLights
+                ? FMath::Clamp(Seq.LitRedLights, 0, Out.PodCount)
+                : 0;
+    }
     return Out;
 }
 }
@@ -77,7 +99,8 @@ namespace TourUI
 void FPanel::DrawStartLights(const ATourDriver& Car) const
 {
     const TourStartLightsDetail::FVisualState State = TourStartLightsDetail::EvaluateVisualState(
-        Car.GetStartSequence(), Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect);
+        Car.GetStartSequence(), Car.IsInMenu(), Car.IsSettingsOpen(), Car.bInspect,
+        &Car.GetLiveCircuitSignals());
     if (!State.bVisible)
     {
         return;
@@ -208,6 +231,33 @@ bool FTourStartLightsLightsOutTest::RunTest(const FString&)
     // Active (T=11.6s): hidden cleanly.
     AdvanceTo(11.6);
     TestFalse(TEXT("Hidden during Active racing"), EvaluateVisualState(Seq, false, false, false).bVisible);
+
+    // Wave 1B LiveCircuitSignals contract alignment (pure FIA lights-out, zero "GO" text):
+    {
+        TourCircuitSignals::FLiveCircuitSignalSnapshot Live;
+        Live.bValid = true;
+
+        Seq.Reset(/*bInEnabled=*/true);
+        AdvanceTo(7.3); // RedLights: 3 pods
+        Live.StartPhase = ETourStartPhase::RedLights;
+        Live.bStartHoldActive = true;
+        Live.LitRedPods = 3;
+        const FVisualState S3 = EvaluateVisualState(Seq, false, false, false, &Live);
+        TestTrue(TEXT("LiveSignals RedLights visible"), S3.bVisible);
+        TestEqual(TEXT("LiveSignals RedLights lights 3 pods"), S3.LitCount, 3);
+
+        AdvanceTo(10.3); // GoBanner lights-out: 0 pods even if LitRedPods dirty
+        Live.StartPhase = ETourStartPhase::GoBanner;
+        Live.bStartHoldActive = false;
+        Live.LitRedPods = 5;
+        const FVisualState SOut = EvaluateVisualState(Seq, false, false, false, &Live);
+        TestTrue(TEXT("LiveSignals Lights-Out stays visible as dark 5-pod gantry"), SOut.bVisible && SOut.PodCount == 5);
+        TestEqual(TEXT("LiveSignals Lights-Out strictly extinguishes all 5 red lenses"), SOut.LitCount, 0);
+
+        Live.bInMenuShowcase = true;
+        TestFalse(TEXT("LiveSignals MenuShowcase hides start lights"),
+            EvaluateVisualState(Seq, false, false, false, &Live).bVisible);
+    }
 
     return true;
 }

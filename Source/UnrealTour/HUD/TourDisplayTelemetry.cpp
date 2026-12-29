@@ -485,87 +485,167 @@ FTourHudAlert EvaluateActiveAlert(
     bool bFinalLapBannerActive,
     const TourRaceRules::FStewardEvent* StewardEvent)
 {
+    return EvaluateActiveAlert(
+        bWrongWay, bIsGT3, bStale,
+        BrakeFadeMin, bBrakeWarning,
+        bWheelLockHeld, bRecovering,
+        bLapInvalidAlertActive,
+        bQualifyingMode,
+        bFinalLapBannerActive,
+        StewardEvent,
+        nullptr);
+}
+
+FTourHudAlert EvaluateActiveAlert(
+    bool bWrongWay, bool bIsGT3, bool bStale,
+    double BrakeFadeMin, bool bBrakeWarning,
+    bool bWheelLockHeld, bool bRecovering,
+    bool bLapInvalidAlertActive,
+    bool bQualifyingMode,
+    bool bFinalLapBannerActive,
+    const TourRaceRules::FStewardEvent* StewardEvent,
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals)
+{
+    using TourCircuitSignals::EFiaFlagState;
+    constexpr float FullBlink = TourCircuitSignals::FConfig::BlinkHighValue;
+
     const bool bHasSteward = (StewardEvent != nullptr) && StewardEvent->IsActive();
+    const bool bHasLiveSignals = (LiveSignals != nullptr)
+        && LiveSignals->bValid
+        && !LiveSignals->bInMenuShowcase
+        && !LiveSignals->bStartHoldActive
+        && (LiveSignals->GlobalFlag != EFiaFlagState::Checkered)
+        && (LiveSignals->FocusCarFlag != EFiaFlagState::Checkered);
+    const float LiveBlink01 = (bHasLiveSignals && FMath::IsFinite(LiveSignals->BlinkPhase01))
+        ? FMath::Clamp(LiveSignals->BlinkPhase01, 0.f, 1.f)
+        : FullBlink;
 
     // Priority 1: Wrong Way (Critical Red) — Owner rule: 100% English-only on in-race HUD.
     if (bWrongWay)
     {
         return {ETourHudAlertKind::WrongWay,
             TEXT("WRONG WAY"),
-            ETourHudAlertTone::Critical, true, false};
+            ETourHudAlertTone::Critical, true, false, EFiaFlagState::Off, FullBlink};
     }
     // Priority 2: Brake Fade / Brake Temp (Critical Red)
     if (!bStale && bIsGT3 && FMath::IsFinite(BrakeFadeMin) && BrakeFadeMin < 0.95)
     {
         return {ETourHudAlertKind::BrakeFade,
             TEXT("BRAKE FADE"),
-            ETourHudAlertTone::Critical, true, false};
+            ETourHudAlertTone::Critical, true, false, EFiaFlagState::Off, FullBlink};
     }
     if (!bStale && bBrakeWarning)
     {
         return {ETourHudAlertKind::BrakeTemp,
             TEXT("BRAKE TEMP"),
-            ETourHudAlertTone::Critical, true, false};
+            ETourHudAlertTone::Critical, true, false, EFiaFlagState::Off, FullBlink};
     }
-    // Priority 3: Track Limit Penalty (CORNER CUT · +5.0s / TRACK LIMIT · +3.0s / +5.0s)
+    // Priority 3: FIA Local Double Yellow / Single Yellow (RFC Section 3.2, 100% English-only)
+    if (bHasLiveSignals
+        && (LiveSignals->FocusCarFlag == EFiaFlagState::DoubleYellow
+            || LiveSignals->FocusCarFlag == EFiaFlagState::Yellow))
+    {
+        const bool bDouble = (LiveSignals->FocusCarFlag == EFiaFlagState::DoubleYellow);
+        const int32 SecNum = int32(LiveSignals->FocusCarFlagSector);
+        const bool bHasSector = (SecNum >= 1 && SecNum <= TourCircuitSignals::SectorCount);
+        const FString Headline = bDouble
+            ? (bHasSector ? FString::Printf(TEXT("DOUBLE YELLOW \u00B7 S%d"), SecNum) : FString(TEXT("DOUBLE YELLOW")))
+            : (bHasSector ? FString::Printf(TEXT("YELLOW FLAG \u00B7 S%d"), SecNum) : FString(TEXT("YELLOW FLAG")));
+        return {
+            bDouble ? ETourHudAlertKind::DoubleYellowFlag : ETourHudAlertKind::YellowFlag,
+            Headline,
+            ETourHudAlertTone::FiaYellow,
+            false,
+            false,
+            LiveSignals->FocusCarFlag,
+            LiveBlink01
+        };
+    }
+    // Priority 4: Track Limit Penalty (CORNER CUT · +5.0s / TRACK LIMIT · +3.0s / +5.0s)
     if (bHasSteward && StewardEvent->IsPenalty())
     {
         const bool bSevere = (StewardEvent->Verdict == TourRaceRules::EStewardVerdict::SevereCutPenalty5s);
         return {ETourHudAlertKind::TrackLimitPenalty,
             TourRaceRules::FormatVerdictHeadline(*StewardEvent),
             bSevere ? ETourHudAlertTone::Critical : ETourHudAlertTone::Caution,
-            bSevere, false};
+            bSevere, false, EFiaFlagState::Off, FullBlink};
     }
-    // Priority 4: Final Lap (FINAL LAP, Lime #CAFF45)
+    // Priority 5: Final Lap (FINAL LAP, unified Focus Amber)
     if (bFinalLapBannerActive)
     {
         return {ETourHudAlertKind::FinalLap,
             FinalLapLabel(),
-            ETourHudAlertTone::Lime, false, false};
+            ETourHudAlertTone::Lime, false, false, EFiaFlagState::Off, FullBlink};
     }
-    // Priority 5: Track Limit Warning (1/3, 2/3, 3/3 Final Warning with B&W Flag)
+    // Priority 6: FIA Blue Flag (lapped car or qualifying out-lap yield, 100% English-only)
+    if (bHasLiveSignals && (LiveSignals->FocusCarFlag == EFiaFlagState::Blue || LiveSignals->bFocusCarBlueFlag))
+    {
+        return {ETourHudAlertKind::BlueFlag,
+            TEXT("BLUE FLAG"),
+            ETourHudAlertTone::FiaBlue, false, false, EFiaFlagState::Blue, FullBlink};
+    }
+    // Priority 7: Track Limit Warning (1/3, 2/3, 3/3 Final Warning with B&W Flag)
     if (bHasSteward && StewardEvent->IsWarning())
     {
         const bool bFinalWarn = (StewardEvent->Verdict == TourRaceRules::EStewardVerdict::Warning3Final);
         return {ETourHudAlertKind::TrackLimitWarning,
             TourRaceRules::FormatVerdictHeadline(*StewardEvent),
-            ETourHudAlertTone::Caution, false, bFinalWarn};
+            ETourHudAlertTone::Caution, false, bFinalWarn, EFiaFlagState::Off, FullBlink};
     }
-    // Priority 6: Wheel Lock / Recovery
+    // Priority 8: Wheel Lock / Recovery
     if (!bStale && bWheelLockHeld)
     {
         return {ETourHudAlertKind::WheelLock,
             TEXT("LOCK"),
-            ETourHudAlertTone::Caution, false, false};
+            ETourHudAlertTone::Caution, false, false, EFiaFlagState::Off, FullBlink};
     }
     if (bRecovering)
     {
         return {ETourHudAlertKind::Recovery,
             TEXT("RECOVERY"),
-            ETourHudAlertTone::Caution, false, false};
+            ETourHudAlertTone::Caution, false, false, EFiaFlagState::Off, FullBlink};
     }
-    // Priority 7: Lap Invalid / Next Lap Invalid (Qualifying only)
+    // Priority 9: FIA Slippery Surface (3.0 s dry->wet toast) / Green Flag Clear (1.8 s post-yellow toast)
+    if (bHasLiveSignals)
+    {
+        const bool bSlipperyActive = (LiveSignals->FocusCarFlag == EFiaFlagState::SurfaceSlippery)
+            || (FMath::IsFinite(LiveSignals->SlipperyToastRemainS) && LiveSignals->SlipperyToastRemainS > 0.f);
+        if (bSlipperyActive)
+        {
+            return {ETourHudAlertKind::SlipperySurface,
+                TEXT("SLIPPERY SURFACE"),
+                ETourHudAlertTone::FiaYellow, false, false, EFiaFlagState::SurfaceSlippery, FullBlink};
+        }
+        const bool bGreenClearActive = (LiveSignals->FocusCarFlag == EFiaFlagState::Green)
+            || (FMath::IsFinite(LiveSignals->GreenClearToastRemainS) && LiveSignals->GreenClearToastRemainS > 0.f);
+        if (bGreenClearActive)
+        {
+            return {ETourHudAlertKind::GreenFlagClear,
+                TEXT("GREEN FLAG \u00B7 CLEAR"),
+                ETourHudAlertTone::FiaGreen, false, false, EFiaFlagState::Green, FullBlink};
+        }
+    }
+    // Priority 10: Lap Invalid / Next Lap Invalid (Qualifying only) & Off Track · No Time Gained
     if (bQualifyingMode)
     {
         if (bHasSteward && StewardEvent->IsQualifyingInvalid())
         {
             return {ETourHudAlertKind::LapInvalid,
                 TourRaceRules::FormatVerdictHeadline(*StewardEvent),
-                ETourHudAlertTone::Caution, false, false};
+                ETourHudAlertTone::Caution, false, false, EFiaFlagState::Off, FullBlink};
         }
         if (bLapInvalidAlertActive)
         {
             return {ETourHudAlertKind::LapInvalid,
                 TEXT("LAP INVALID"),
-                ETourHudAlertTone::Caution, false, false};
+                ETourHudAlertTone::Caution, false, false, EFiaFlagState::Off, FullBlink};
         }
     }
-    // Priority 8: Off Track · No Time Gained (neutral Mist/Ice)
     if (bHasSteward && StewardEvent->Verdict == TourRaceRules::EStewardVerdict::OffTrackNoGain)
     {
         return {ETourHudAlertKind::OffTrackNoGain,
             TourRaceRules::FormatVerdictHeadline(*StewardEvent),
-            ETourHudAlertTone::Neutral, false, false};
+            ETourHudAlertTone::Neutral, false, false, EFiaFlagState::Off, FullBlink};
     }
     return {};
 }
@@ -1414,6 +1494,55 @@ FDamageHudView EvaluateDamageHudView(const FTourTelemetry& Data)
         Out.DetailText = Out.bRecovering ? TEXT("AUTO") : TEXT("CHASSIS");
     }
 
+    return Out;
+}
+
+FTourSectorBarsView EvaluateSectorBarsView(
+    int32 ActiveSector1Based,
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals)
+{
+    using TourCircuitSignals::EFiaFlagState;
+    FTourSectorBarsView Out;
+    const int32 ClampedSector = FMath::Clamp(ActiveSector1Based, 1, TourCircuitSignals::SectorCount);
+    const bool bLiveValid = (LiveSignals != nullptr)
+        && LiveSignals->bValid
+        && !LiveSignals->bInMenuShowcase
+        && !LiveSignals->bStartHoldActive;
+    const float RawBlink01 = (bLiveValid && FMath::IsFinite(LiveSignals->BlinkPhase01))
+        ? FMath::Clamp(LiveSignals->BlinkPhase01, 0.f, 1.f)
+        : TourCircuitSignals::FConfig::BlinkHighValue;
+    const float YellowPulseAlpha = FMath::Clamp(
+        RawBlink01, LiveSignalHud::YellowPulseMinAlpha, LiveSignalHud::YellowPulseMaxAlpha);
+
+    for (int32 I = 0; I < TourCircuitSignals::SectorCount; ++I)
+    {
+        FTourSectorBarView& Bar = Out.Bars[I];
+        Bar.RectDesign = {
+            LiveSignalHud::SectorBarBaseDesignX + float(I) * LiveSignalHud::SectorBarPitchDesignX,
+            LiveSignalHud::SectorBarDesignY,
+            LiveSignalHud::SectorBarDesignW,
+            LiveSignalHud::SectorBarDesignH,
+            true
+        };
+
+        const EFiaFlagState SectorFlag = bLiveValid ? LiveSignals->SectorFlags[I] : EFiaFlagState::Off;
+        if (SectorFlag == EFiaFlagState::Yellow || SectorFlag == EFiaFlagState::DoubleYellow)
+        {
+            Bar.bYellowActive = true;
+            Bar.bDoubleYellow = (SectorFlag == EFiaFlagState::DoubleYellow);
+            Bar.PulseAlpha = YellowPulseAlpha;
+            Bar.Color = ScaleAlpha(RaceHud::FiaYellow, YellowPulseAlpha);
+        }
+        else
+        {
+            Bar.bYellowActive = false;
+            Bar.bDoubleYellow = false;
+            Bar.PulseAlpha = 1.f;
+            Bar.Color = (I == ClampedSector - 1) ? RaceHud::Primary
+                : (I < ClampedSector - 1) ? RaceHud::Secondary
+                : RaceHud::Pending;
+        }
+    }
     return Out;
 }
 }

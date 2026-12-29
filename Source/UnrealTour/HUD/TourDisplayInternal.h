@@ -130,6 +130,11 @@ namespace RaceHud
     inline const C StartRedLens = RGB(0xe5252a, 1.f);
     inline const C RainBlue     = RGB(0x5aa9e6, 1.f);
     inline const C DampBlue     = RGB(0x93c5fd, 1.f);
+    // Wave 1B: FIA Live Circuit Flag Tokens (Item 505 / Item 281 charcoal contrast).
+    inline const C FiaYellow    = RGB(0xf5c400, 1.f); // #F5C400 FIA Yellow flag & sector bar
+    inline const C FiaBlue      = RGB(0x3b82f6, 1.f); // #3B82F6 FIA Blue flag
+    inline const C FiaGreen     = RGB(0x91ce73, 1.f); // #91CE73 FIA Green flag (matches Positive)
+    inline const C FiaRed       = RGB(0xe5252a, 1.f); // #E5252A FIA Red stripe on Slippery Surface flag
 }
 
 // Continuous per-sRGB-channel tyre thermal ramp (replaces cyan/mint/lime completely):
@@ -995,6 +1000,49 @@ UNREALTOUR_API FMinimapWindView EvaluateMinimapWindView(
     const FTourWeatherRuntimeTelemetry& Weather);
 
 UNREALTOUR_API FDamageHudView EvaluateDamageHudView(const FTourTelemetry& Data);
+
+// =========================================================================
+// Item 511 (Wave 1B): Live Circuit Signals In-Race HUD View Contracts
+// Zero new floating boxes, zero CJK under any UI locale:
+//   - Top-center existing single-slot banner (770, 70, 380..500 x 56) with
+//     existing 32x26 vector FIA flag slot (+20, +15).
+//   - Top-right existing S1/S2/S3 sector bars (1710 + i*42, 53, 36 x 4).
+// =========================================================================
+namespace LiveSignalHud
+{
+    inline constexpr float SectorBarBaseDesignX  = 1710.f;
+    inline constexpr float SectorBarPitchDesignX = 42.f;
+    inline constexpr float SectorBarDesignY      = TourHudLayout::TimingDesignY + 21.f; // 53.f
+    inline constexpr float SectorBarDesignW      = 36.f;
+    inline constexpr float SectorBarDesignH      = 4.f;
+
+    inline constexpr float FlagIconOffsetDesignX = 20.f;
+    inline constexpr float FlagIconOffsetDesignY = 15.f;
+    inline constexpr float FlagIconDesignW       = 32.f;
+    inline constexpr float FlagIconDesignH       = 26.f;
+
+    // Clamp low blink phase so pulsing yellow flags & sector bars stay legible against #151517/#232326.
+    inline constexpr float YellowPulseMinAlpha   = 0.35f;
+    inline constexpr float YellowPulseMaxAlpha   = 1.0f;
+}
+
+struct FTourSectorBarView
+{
+    C Color = FLinearColor::White;
+    bool bYellowActive = false;
+    bool bDoubleYellow = false;
+    float PulseAlpha = 1.f;
+    FAssistHudRect RectDesign;
+};
+
+struct FTourSectorBarsView
+{
+    FTourSectorBarView Bars[TourCircuitSignals::SectorCount];
+};
+
+UNREALTOUR_API FTourSectorBarsView EvaluateSectorBarsView(
+    int32 ActiveSector1Based,
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
 
 // Bilingual Pause & Race Results weather labels (TourLoc::Pick; NEVER used on in-race HUD).
 inline const TCHAR* FormatLocalizedWeatherSubtitleLabel(ETourWeather Weather)

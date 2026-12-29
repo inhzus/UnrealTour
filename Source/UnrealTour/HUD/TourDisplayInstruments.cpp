@@ -31,9 +31,11 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
     int32 CheckeredRank = Car.GetCheckeredBannerRank();
     double CheckeredElapsedS = Car.GetCheckeredBannerElapsedS();
     const TourRaceRules::FStewardEvent* ActiveStewardPtr = &View->GetActiveStewardEvent();
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot* ActiveLiveSignalsPtr = &Car.GetLiveCircuitSignals();
 
 #if WITH_DEV_AUTOMATION_TESTS
     TourRaceRules::FStewardEvent PreviewSteward;
+    TourCircuitSignals::FLiveCircuitSignalSnapshot PreviewLiveSignals;
     FString PreviewMode;
     if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false) && !PreviewMode.IsEmpty())
     {
@@ -93,6 +95,86 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
             PreviewSteward.RemainingDisplayS = 2.0;
             ActiveStewardPtr = &PreviewSteward;
         }
+        else if (PreviewMode.Equals(TEXT("yellow_flag"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("fia_yellow"), ESearchCase::IgnoreCase))
+        {
+            using TourCircuitSignals::EFiaFlagState;
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewLiveSignals.bValid = true;
+            PreviewLiveSignals.GlobalFlag = EFiaFlagState::Yellow;
+            PreviewLiveSignals.SectorFlags[0] = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[1] = EFiaFlagState::Yellow;
+            PreviewLiveSignals.SectorFlags[2] = EFiaFlagState::Green;
+            PreviewLiveSignals.FocusCarFlag = EFiaFlagState::Yellow;
+            PreviewLiveSignals.FocusCarFlagSector = 2;
+            PreviewLiveSignals.BlinkPhase01 = 1.0f;
+            ActiveLiveSignalsPtr = &PreviewLiveSignals;
+        }
+        else if (PreviewMode.Equals(TEXT("double_yellow"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("fia_double_yellow"), ESearchCase::IgnoreCase))
+        {
+            using TourCircuitSignals::EFiaFlagState;
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewLiveSignals.bValid = true;
+            PreviewLiveSignals.GlobalFlag = EFiaFlagState::DoubleYellow;
+            PreviewLiveSignals.SectorFlags[0] = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[1] = EFiaFlagState::DoubleYellow;
+            PreviewLiveSignals.SectorFlags[2] = EFiaFlagState::Green;
+            PreviewLiveSignals.FocusCarFlag = EFiaFlagState::DoubleYellow;
+            PreviewLiveSignals.FocusCarFlagSector = 2;
+            PreviewLiveSignals.BlinkPhase01 = 1.0f;
+            ActiveLiveSignalsPtr = &PreviewLiveSignals;
+        }
+        else if (PreviewMode.Equals(TEXT("blue_flag"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("fia_blue"), ESearchCase::IgnoreCase))
+        {
+            using TourCircuitSignals::EFiaFlagState;
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewLiveSignals.bValid = true;
+            PreviewLiveSignals.GlobalFlag = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[0] = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[1] = EFiaFlagState::Yellow;
+            PreviewLiveSignals.SectorFlags[2] = EFiaFlagState::Green;
+            PreviewLiveSignals.FocusCarFlag = EFiaFlagState::Blue;
+            PreviewLiveSignals.bFocusCarBlueFlag = true;
+            PreviewLiveSignals.BlinkPhase01 = 1.0f;
+            ActiveLiveSignalsPtr = &PreviewLiveSignals;
+        }
+        else if (PreviewMode.Equals(TEXT("slippery_flag"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("fia_slippery"), ESearchCase::IgnoreCase))
+        {
+            using TourCircuitSignals::EFiaFlagState;
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewLiveSignals.bValid = true;
+            PreviewLiveSignals.GlobalFlag = EFiaFlagState::SurfaceSlippery;
+            PreviewLiveSignals.SectorFlags[0] = EFiaFlagState::SurfaceSlippery;
+            PreviewLiveSignals.SectorFlags[1] = EFiaFlagState::SurfaceSlippery;
+            PreviewLiveSignals.SectorFlags[2] = EFiaFlagState::SurfaceSlippery;
+            PreviewLiveSignals.FocusCarFlag = EFiaFlagState::SurfaceSlippery;
+            PreviewLiveSignals.SlipperyToastRemainS = 2.4f;
+            PreviewLiveSignals.BlinkPhase01 = 1.0f;
+            ActiveLiveSignalsPtr = &PreviewLiveSignals;
+        }
+        else if (PreviewMode.Equals(TEXT("green_flag"), ESearchCase::IgnoreCase)
+            || PreviewMode.Equals(TEXT("fia_green"), ESearchCase::IgnoreCase))
+        {
+            using TourCircuitSignals::EFiaFlagState;
+            DisplayLap = 2;
+            TotalLaps = (TotalLaps > 0) ? TotalLaps : 3;
+            PreviewLiveSignals.bValid = true;
+            PreviewLiveSignals.GlobalFlag = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[0] = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[1] = EFiaFlagState::Green;
+            PreviewLiveSignals.SectorFlags[2] = EFiaFlagState::Green;
+            PreviewLiveSignals.FocusCarFlag = EFiaFlagState::Green;
+            PreviewLiveSignals.GreenClearToastRemainS = 1.4f;
+            PreviewLiveSignals.BlinkPhase01 = 1.0f;
+            ActiveLiveSignalsPtr = &PreviewLiveSignals;
+        }
     }
 #endif
 
@@ -113,15 +195,14 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         HudBox(TX, TY, TW, HeaderH, RaceHud::Header, 1);
         HudBox(TX, FooterY, TW, FooterH, RaceHud::Header, 1);
 
-        // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (white current, #656568 pending), S1.
+        // Row 1 Header (y=32..77, baseline y=62): LAP 1 / 3, 3 sector bars (white current, #656568 pending, #F5C400 pulsing yellow flag), S1.
         HudText(TX + 16.f, TY + 30.f, TourHudLayout::FormatLapHeader(DisplayLap, TotalLaps),
             18.f, RaceHud::Primary, -1, "Bold", true, 2, 124.f, 13.f);
-        for (int32 I = 0; I < 3; ++I)
+        const FTourSectorBarsView SectorBars = EvaluateSectorBarsView(Sector, ActiveLiveSignalsPtr);
+        for (int32 I = 0; I < TourCircuitSignals::SectorCount; ++I)
         {
-            const C BarCol = (I == Sector - 1) ? RaceHud::Primary
-                : (I < Sector - 1) ? RaceHud::Secondary
-                : RaceHud::Pending;
-            HudBox(1710.f + float(I) * 42.f, TY + 21.f, 36.f, 4.f, BarCol, 2);
+            const FTourSectorBarView& Bar = SectorBars.Bars[I];
+            HudBox(Bar.RectDesign.X, Bar.RectDesign.Y, Bar.RectDesign.W, Bar.RectDesign.H, Bar.Color, 2);
         }
         HudText(TX + TW - 16.f, TY + 30.f, FString::Printf(TEXT("S%d"), Sector),
             18.f, RaceHud::Primary, 1, "Bold", true, 2, 36.f, 13.f);
@@ -288,9 +369,18 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         Data.LapInvalidAlertTimerS > 0.,
         bQualifyingMode,
         bFinalLapBanner,
-        ActiveStewardPtr);
+        ActiveStewardPtr,
+        ActiveLiveSignalsPtr);
     if (Alert.Kind != ETourHudAlertKind::None)
     {
+        using TourCircuitSignals::EFiaFlagState;
+        const bool bHasFiaFlagIcon = (Alert.FiaFlagIcon == EFiaFlagState::Yellow
+            || Alert.FiaFlagIcon == EFiaFlagState::DoubleYellow
+            || Alert.FiaFlagIcon == EFiaFlagState::Blue
+            || Alert.FiaFlagIcon == EFiaFlagState::SurfaceSlippery
+            || Alert.FiaFlagIcon == EFiaFlagState::Green);
+        const bool bHasFlagIcon = Alert.bBlackWhiteFlag || bHasFiaFlagIcon;
+
         FString MainText, RightCount;
         SplitBannerHeadline(Alert.Text, MainText, RightCount);
 
@@ -298,15 +388,27 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
         const FSlateFontInfo AlertFont = TourLoc::MakeSlateFont(FMath::Max(5.5f, AlertEm * 0.625f), FName("Bold"));
         const float MainW = float(Measure->Measure(MainText, AlertFont).X) / K;
         const float CountW = RightCount.IsEmpty() ? 0.f : (float(Measure->Measure(RightCount, AlertFont).X) / K);
-        const float ExtraPad = Alert.bBlackWhiteFlag ? 124.f : (RightCount.IsEmpty() ? 56.f : 80.f);
+        const float ExtraPad = bHasFlagIcon ? 124.f : (RightCount.IsEmpty() ? 56.f : 80.f);
         const float PillW = FMath::Clamp(MainW + CountW + ExtraPad,
             TourHudLayout::AlertDesignW, TourHudLayout::AlertDesignMaxW);
         const float PillX = 960.f - PillW * 0.5f;
         const float PillY = TourHudLayout::AlertDesignY; // 70.f
         const float PillH = TourHudLayout::AlertDesignH; // 56.f
 
-        // P1.2-C: Dynamically sized priority banner with MaxWidthDesign-clamped text; redundant FScopedClip pruned.
+        // Item 281 charcoal surface (#151517) + crisp 1 px #414144 perimeter rule.
         HudBox(PillX, PillY, PillW, PillH, RaceHud::Surface, 0);
+        HudRuleH(PillX, PillY, PillW, RaceHud::Rule, 1);
+        HudRuleH(PillX, PillY + PillH - 1.f, PillW, RaceHud::Rule, 1);
+        HudRuleV(PillX, PillY, PillH, RaceHud::Rule, 1);
+        HudRuleV(PillX + PillW - 1.f, PillY, PillH, RaceHud::Rule, 1);
+
+        const float SafeBlink01 = FMath::IsFinite(Alert.BlinkPhase01)
+            ? FMath::Clamp(Alert.BlinkPhase01, 0.f, 1.f)
+            : TourCircuitSignals::FConfig::BlinkHighValue;
+        const float YellowPulseAlpha = FMath::Clamp(
+            SafeBlink01, LiveSignalHud::YellowPulseMinAlpha, LiveSignalHud::YellowPulseMaxAlpha);
+        const bool bPulseYellow = (Alert.FiaFlagIcon == EFiaFlagState::Yellow
+            || Alert.FiaFlagIcon == EFiaFlagState::DoubleYellow);
 
         C AccentCol = RaceHud::Caution;
         C HeadlineCol = RaceHud::Primary;
@@ -329,6 +431,21 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
                 HeadlineCol = RaceHud::Primary;
                 CountCol = RaceHud::Secondary;
                 break;
+            case ETourHudAlertTone::FiaYellow:
+                AccentCol = bPulseYellow ? ScaleAlpha(RaceHud::FiaYellow, YellowPulseAlpha) : RaceHud::FiaYellow;
+                HeadlineCol = (Alert.Kind == ETourHudAlertKind::SlipperySurface) ? RaceHud::Primary : RaceHud::FiaYellow;
+                CountCol = RaceHud::FiaYellow;
+                break;
+            case ETourHudAlertTone::FiaBlue:
+                AccentCol = RaceHud::FiaBlue;
+                HeadlineCol = RaceHud::Primary;
+                CountCol = RaceHud::FiaBlue;
+                break;
+            case ETourHudAlertTone::FiaGreen:
+                AccentCol = RaceHud::FiaGreen;
+                HeadlineCol = RaceHud::Primary;
+                CountCol = RaceHud::FiaGreen;
+                break;
             case ETourHudAlertTone::Caution:
             default:
                 AccentCol = RaceHud::Caution;
@@ -337,28 +454,118 @@ void FPanel::DrawLapTimerAndAlerts(const ATourDriver& Car, const ATourDriver* Vi
                 break;
         }
 
-        if (Alert.bBlackWhiteFlag)
+        if (bHasFlagIcon)
         {
-            // FIA Diagonal Black-and-White Flag silhouette (32 x 26 at +20, +15) with #878787 outline.
-            const float Fx = PillX + 20.f;
-            const float Fy = PillY + 15.f;
-            const float Fw = 32.f;
-            const float Fh = 26.f;
-            HudBox(Fx, Fy, Fw, Fh, RaceHud::Socket, 2);
-            constexpr int32 Slices = 13;
-            const float SliceH = Fh / float(Slices);
-            for (int32 S = 0; S < Slices; ++S)
+            const float Fx = PillX + LiveSignalHud::FlagIconOffsetDesignX; // +20.f
+            const float Fy = PillY + LiveSignalHud::FlagIconOffsetDesignY; // +15.f
+            const float Fw = LiveSignalHud::FlagIconDesignW;               // 32.f
+            const float Fh = LiveSignalHud::FlagIconDesignH;               // 26.f
+
+            if (Alert.bBlackWhiteFlag)
             {
-                const float WhiteW = Fw * (1.f - (float(S) + 0.5f) / float(Slices));
-                if (WhiteW > 0.5f)
+                // FIA Diagonal Black-and-White Flag silhouette (32 x 26 at +20, +15) with #878787 outline.
+                HudBox(Fx, Fy, Fw, Fh, RaceHud::Socket, 2);
+                constexpr int32 Slices = 13;
+                const float SliceH = Fh / float(Slices);
+                for (int32 S = 0; S < Slices; ++S)
                 {
-                    HudBox(Fx, Fy + float(S) * SliceH, WhiteW, SliceH + 0.25f, RaceHud::Primary, 3);
+                    const float WhiteW = Fw * (1.f - (float(S) + 0.5f) / float(Slices));
+                    if (WhiteW > 0.5f)
+                    {
+                        HudBox(Fx, Fy + float(S) * SliceH, WhiteW, SliceH + 0.25f, RaceHud::Primary, 3);
+                    }
+                }
+                HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
+                HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
+                HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
+                HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
+            }
+            else
+            {
+                // Left FIA accent bar (4 px) + existing 32x26 vector FIA flag icon (0 new floating boxes).
+                HudBox(PillX, PillY, 4.f, PillH, AccentCol, 2);
+
+                switch (Alert.FiaFlagIcon)
+                {
+                    case EFiaFlagState::Yellow:
+                    {
+                        HudBox(Fx, Fy, Fw, Fh, RaceHud::Socket, 2);
+                        HudBox(Fx, Fy, Fw, Fh, ScaleAlpha(RaceHud::FiaYellow, YellowPulseAlpha), 3);
+                        HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
+                        break;
+                    }
+                    case EFiaFlagState::DoubleYellow:
+                    {
+                        // Two distinct overlapping FIA yellow flags strictly contained in [Fx..Fx+32, Fy..Fy+26].
+                        const C PulsedYellow = ScaleAlpha(RaceHud::FiaYellow, YellowPulseAlpha);
+                        constexpr float SubW = 23.f;
+                        constexpr float SubH = 19.f;
+                        const float BackX = Fx + (Fw - SubW); // +9.f
+                        const float BackY = Fy + (Fh - SubH); // +7.f
+
+                        // Back/lower-right yellow flag
+                        HudBox(BackX, BackY, SubW, SubH, RaceHud::Socket, 2);
+                        HudBox(BackX, BackY, SubW, SubH, PulsedYellow, 3);
+                        HudRuleH(BackX, BackY, SubW, RaceHud::NeutralBar, 3);
+                        HudRuleH(BackX, BackY + SubH - 1.f, SubW, RaceHud::NeutralBar, 3);
+                        HudRuleV(BackX, BackY, SubH, RaceHud::NeutralBar, 3);
+                        HudRuleV(BackX + SubW - 1.f, BackY, SubH, RaceHud::NeutralBar, 3);
+
+                        // 2 px dark separation shadow behind front flag
+                        HudBox(Fx + SubW, Fy + 1.f, 2.f, SubH, RaceHud::Socket, 4);
+                        HudBox(Fx + 1.f, Fy + SubH, SubW + 1.f, 2.f, RaceHud::Socket, 4);
+
+                        // Front/upper-left yellow flag
+                        HudBox(Fx, Fy, SubW, SubH, RaceHud::Socket, 4);
+                        HudBox(Fx, Fy, SubW, SubH, PulsedYellow, 5);
+                        HudRuleH(Fx, Fy, SubW, RaceHud::NeutralBar, 6);
+                        HudRuleH(Fx, Fy + SubH - 1.f, SubW, RaceHud::NeutralBar, 6);
+                        HudRuleV(Fx, Fy, SubH, RaceHud::NeutralBar, 6);
+                        HudRuleV(Fx + SubW - 1.f, Fy, SubH, RaceHud::NeutralBar, 6);
+                        break;
+                    }
+                    case EFiaFlagState::Blue:
+                    {
+                        HudBox(Fx, Fy, Fw, Fh, RaceHud::FiaBlue, 2);
+                        HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
+                        break;
+                    }
+                    case EFiaFlagState::SurfaceSlippery:
+                    {
+                        // Authentic FIA Appendix H alternating yellow/red vertical stripes (5 stripes summing to 32 px).
+                        static constexpr float StripeW[5] = {6.f, 7.f, 6.f, 7.f, 6.f};
+                        float CursorX = Fx;
+                        for (int32 S = 0; S < 5; ++S)
+                        {
+                            const C StripeCol = ((S % 2) == 0) ? RaceHud::FiaYellow : RaceHud::FiaRed;
+                            HudBox(CursorX, Fy, StripeW[S], Fh, StripeCol, 2);
+                            CursorX += StripeW[S];
+                        }
+                        HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
+                        break;
+                    }
+                    case EFiaFlagState::Green:
+                    {
+                        HudBox(Fx, Fy, Fw, Fh, RaceHud::FiaGreen, 2);
+                        HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
+                        HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
+                        break;
+                    }
+                    default:
+                        break;
                 }
             }
-            HudRuleH(Fx, Fy, Fw, RaceHud::NeutralBar, 4);
-            HudRuleH(Fx, Fy + Fh - 1.f, Fw, RaceHud::NeutralBar, 4);
-            HudRuleV(Fx, Fy, Fh, RaceHud::NeutralBar, 4);
-            HudRuleV(Fx + Fw - 1.f, Fy, Fh, RaceHud::NeutralBar, 4);
 
             if (RightCount.IsEmpty())
             {

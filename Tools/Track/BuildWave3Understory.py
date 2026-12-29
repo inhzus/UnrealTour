@@ -273,6 +273,136 @@ class UnderstoryMesh:
             p1 = p0 + Vector((cos(ta) * tl, sin(ta) * tl, self.rng.uniform(-0.02, 0.05)))
             self.add_twig(p0, p1, 0.012, 0.006, self.rng.uniform(0.1, 0.9), kind_tag=0.85)
 
+    # ------------------------------------------------------------------ Track 1.1 Wave 1:
+    # Offline-Merged 4-5 m Wide Composite Woodland-Edge Understory Clusters
+    # (Replaces 3-4 separate ferns + shrubs + litter pads -> cuts NaniteVisBuffer instances by 55-65%!)
+    def _add_offset_fern_clump(self, ox: float, oy: float, scale: float, n_fronds: int = 16) -> None:
+        sub_centers = [(ox, oy), (ox + 0.22 * scale, oy + 0.14 * scale), (ox - 0.20 * scale, oy - 0.16 * scale)]
+        for i in range(n_fronds):
+            cx, cy = sub_centers[i % len(sub_centers)]
+            ang = i * 2.3999632 + self.rng.uniform(-0.35, 0.35)
+            rad = self.rng.uniform(0.03, 0.18) * scale
+            rx = cx + cos(ang) * rad
+            ry = cy + sin(ang) * rad
+            yaw = ang + self.rng.uniform(-0.45, 0.45)
+            outer = (i >= n_fronds // 2)
+            length = (self.rng.uniform(0.50, 0.80) if outer else self.rng.uniform(0.36, 0.58)) * scale
+            arch_h = (self.rng.uniform(0.32, 0.54) if outer else self.rng.uniform(0.42, 0.68)) * scale
+            width = length * self.rng.uniform(0.38, 0.48)
+            pal = self.rng.uniform(0.06, 0.92)
+            self.add_fern_frond((rx, ry), yaw, length, arch_h, width, pal)
+
+    def _add_offset_shrub(self, ox: float, oy: float, scale: float, n_stems: int = 8) -> None:
+        for si in range(n_stems):
+            ang = si * 2.3999632 + self.rng.uniform(-0.30, 0.30)
+            r_base = self.rng.uniform(0.04, 0.22) * scale
+            p0 = Vector((ox + cos(ang) * r_base, oy + sin(ang) * r_base, -0.03))
+            reach = self.rng.uniform(0.52, 0.94) * scale
+            h_mid = self.rng.uniform(0.28, 0.52) * scale
+            h_top = self.rng.uniform(0.48, 0.96) * scale
+            p1 = Vector((ox + cos(ang) * (r_base + reach * 0.52), oy + sin(ang) * (r_base + reach * 0.52), h_mid))
+            p2 = Vector((ox + cos(ang + self.rng.uniform(-0.22, 0.22)) * (r_base + reach),
+                         oy + sin(ang + self.rng.uniform(-0.22, 0.22)) * (r_base + reach), h_top))
+            pal_stem = self.rng.uniform(0.10, 0.85)
+            self.add_twig(p0, p1, 0.015 * scale, 0.010 * scale, pal_stem, kind_tag=0.85)
+            self.add_twig(p1, p2, 0.010 * scale, 0.005 * scale, pal_stem, kind_tag=0.85)
+            for li in range(9):
+                tf = 0.26 + 0.74 * (li / 8.0)
+                pt = p0.lerp(p1, tf * 2.0) if tf < 0.5 else p1.lerp(p2, (tf - 0.5) * 2.0)
+                jitter = Vector((self.rng.uniform(-0.14, 0.14), self.rng.uniform(-0.14, 0.14), self.rng.uniform(-0.05, 0.07))) * scale
+                l_pos = pt + jitter
+                l_yaw = ang + self.rng.uniform(-1.6, 1.6)
+                l_pitch = self.rng.uniform(-0.32, 0.50)
+                l_len = self.rng.uniform(0.15, 0.26) * scale
+                l_wid = l_len * self.rng.uniform(0.54, 0.76)
+                h_norm = max(0.12, min(1.0, l_pos.z / max(0.4, 1.05 * scale)))
+                self.add_shrub_leaf(l_pos, l_yaw, l_pitch, l_len, l_wid, h_norm, self.rng.uniform(0.05, 0.95), kind_tag=0.45)
+
+    def _add_broad_duff_mat(self, rx: float, ry: float, n_leaves: int = 72, n_twigs: int = 16) -> None:
+        """Broad undulating leaf-litter & pine-needle duff carpet (~4.4-5.0 m wide)."""
+        n_sec = 16
+        fracs = [0.0, 0.34, 0.72, 1.0]
+        ring_v: list[list[int]] = []
+        c_idx = self._push(Vector((0.0, 0.0, 0.10)), (0.90, 0.50), UP, (0.72, 0.50, 1.0, 1.0))
+        for ri in range(1, len(fracs)):
+            rv = []
+            for si in range(n_sec):
+                a = 2.0 * pi * si / n_sec + 0.11 * ri
+                r_jit = self.rng.uniform(0.86, 1.14)
+                px = cos(a) * rx * fracs[ri] * r_jit
+                py = sin(a) * ry * fracs[ri] * r_jit
+                if ri == 1:
+                    z, ao = self.rng.uniform(0.055, 0.095), 0.66
+                elif ri == 2:
+                    z, ao = self.rng.uniform(0.015, 0.048), 0.52
+                else:
+                    z, ao = -0.045, 0.36  # Embedded cleanly into sloped terrain
+                pal = self.rng.uniform(0.08, 0.92)
+                n = self._blended_normal((px, py), Vector((cos(a), sin(a), 0.0)), 1.0 - ri / 3.0, up_bias=0.86)
+                rv.append(self._push(Vector((px, py, z)), (1.0 - ri / 3.0, pal), n, (ao, pal, 1.0, 1.0)))
+            ring_v.append(rv)
+        for si in range(n_sec):
+            sn = (si + 1) % n_sec
+            self.faces.append((c_idx, ring_v[0][si], ring_v[0][sn]))
+            self.faces.append((ring_v[0][si], ring_v[1][si], ring_v[1][sn], ring_v[0][sn]))
+            self.faces.append((ring_v[1][si], ring_v[2][si], ring_v[2][sn], ring_v[1][sn]))
+
+        for i in range(n_leaves):
+            ang = i * 2.3999632 + self.rng.uniform(-0.35, 0.35)
+            rf = self.rng.random() ** 0.56
+            px = cos(ang) * rx * 0.88 * rf
+            py = sin(ang) * ry * 0.88 * rf
+            z_base = max(0.01, 0.095 * (1.0 - rf ** 1.4))
+            pos = Vector((px, py, z_base + self.rng.uniform(0.0, 0.025)))
+            self.add_shrub_leaf(
+                pos,
+                yaw=self.rng.uniform(0.0, 2.0 * pi),
+                pitch=self.rng.uniform(-0.10, 0.28),
+                length=self.rng.uniform(0.09, 0.18),
+                width=self.rng.uniform(0.055, 0.11),
+                h_norm=self.rng.uniform(0.28, 0.72),
+                palette=self.rng.uniform(0.05, 0.95),
+                kind_tag=1.0,
+            )
+        for _ in range(n_twigs):
+            a = self.rng.uniform(0.0, 2.0 * pi)
+            rf = self.rng.uniform(0.15, 0.78)
+            p0 = Vector((cos(a) * rx * rf, sin(a) * ry * rf, 0.03 + 0.05 * (1.0 - rf)))
+            ta = self.rng.uniform(0.0, 2.0 * pi)
+            tl = self.rng.uniform(0.28, 0.65)
+            p1 = p0 + Vector((cos(ta) * tl, sin(ta) * tl, self.rng.uniform(-0.02, 0.05)))
+            self.add_twig(p0, p1, 0.013, 0.006, self.rng.uniform(0.1, 0.9), kind_tag=0.85)
+
+    def build_composite_cluster_a(self) -> None:
+        """~4.6 m wide composite forest-edge fern & duff cluster (4 merged fern clumps + broad leaf-litter mat)."""
+        self._add_broad_duff_mat(2.35, 1.95, n_leaves=36, n_twigs=8)
+        for ox, oy, sc in ((-1.35, 0.45, 1.05), (-0.15, -0.65, 1.12), (1.10, 0.35, 0.98), (0.35, 0.85, 0.92)):
+            self._add_offset_fern_clump(ox, oy, sc, n_fronds=8)
+
+    def build_composite_cluster_b(self) -> None:
+        """~4.8 m wide mixed woodland-edge brush cluster (3 ferns + 2 low shrubs + broad duff mat)."""
+        self._add_broad_duff_mat(2.45, 2.05, n_leaves=32, n_twigs=8)
+        for ox, oy, sc in ((-1.25, -0.35, 1.02), (0.95, -0.55, 0.95), (0.10, 0.95, 1.00)):
+            self._add_offset_fern_clump(ox, oy, sc, n_fronds=7)
+        for ox, oy, sc in ((-0.45, 0.30, 0.95), (1.15, 0.55, 0.85)):
+            self._add_offset_shrub(ox, oy, sc, n_stems=5)
+
+    def build_composite_cluster_c(self) -> None:
+        """~4.4 m wide exposed tree-root collar cluster (2 dense ferns + 1 spreading shrub + root duff collar)."""
+        self._add_broad_duff_mat(2.20, 2.10, n_leaves=34, n_twigs=9)
+        self._add_offset_fern_clump(-1.05, 0.55, 1.08, n_fronds=8)
+        self._add_offset_fern_clump(0.95, -0.60, 1.02, n_fronds=8)
+        self._add_offset_shrub(0.30, 0.65, 1.00, n_stems=5)
+
+    def build_slope_skirt(self) -> None:
+        """~5.6 m wide x 2.8 m deep dense hillside heather/scrub/bracken seam-sealing skirt
+        for Spa Eau Rouge shale cliff crest & left-side retaining wall / grass slope transitions."""
+        self._add_broad_duff_mat(2.85, 1.45, n_leaves=30, n_twigs=8)
+        for ox, oy, sc in ((-1.95, 0.15, 1.10), (-0.65, -0.25, 1.18), (0.70, 0.20, 1.15), (1.95, -0.15, 1.05)):
+            self._add_offset_shrub(ox, oy, sc * 0.92, n_stems=4)
+        for ox, oy, sc in ((-1.30, -0.55, 0.95), (0.05, -0.60, 1.05), (1.40, -0.50, 0.95)):
+            self._add_offset_fern_clump(ox, oy, sc, n_fronds=7)
+
 
 def export_mesh(name: str, builder: UnderstoryMesh) -> None:
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -338,6 +468,23 @@ def main() -> None:
     litter = UnderstoryMesh(seed=303)
     litter.build_leaf_litter_pad()
     export_mesh("SM_ArchKit_Understory_LeafLitterPad", litter)
+
+    # Track 1.1 Wave 1 offline-merged 4-5 m composite clusters + hillside seam-sealing skirt
+    ca = UnderstoryMesh(seed=411)
+    ca.build_composite_cluster_a()
+    export_mesh("SM_ArchKit_Understory_ClusterA", ca)
+
+    cb = UnderstoryMesh(seed=412)
+    cb.build_composite_cluster_b()
+    export_mesh("SM_ArchKit_Understory_ClusterB", cb)
+
+    cc = UnderstoryMesh(seed=413)
+    cc.build_composite_cluster_c()
+    export_mesh("SM_ArchKit_Understory_ClusterC", cc)
+
+    skirt = UnderstoryMesh(seed=414)
+    skirt.build_slope_skirt()
+    export_mesh("SM_ArchKit_Understory_SlopeSkirt", skirt)
 
 
 if __name__ == "__main__":

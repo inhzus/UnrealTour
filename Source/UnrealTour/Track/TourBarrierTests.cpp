@@ -2,10 +2,12 @@
 #include "CircuitCollisions.h"
 #include "CircuitElevation.h"
 #include "CircuitLayout.h"
+#include "TourTrackSceneryCommon.h"
 #include "../Vehicle/Physics/TourSurface.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/BoxComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/OverlapResult.h"
@@ -574,6 +576,157 @@ bool FTourBarrierCollisionTest::RunTest(const FString&)
     // stage the real cone body on an unobstructed straight section to isolate its impact.
     const FVector OpenSpot = Course.At(Course.Sample(10000.0));
     TestKnockable(TEXT("KnockableCone"), TEXT("TrafficCone"), &OpenSpot);
+
+    return !HasAnyErrors();
+}
+
+// ===========================================================================
+// Track 1.1 Wave 1 Contract Test: Outer-Arc Tecpro Zero-Intrusion Envelope,
+// Tight-Corner 1.20 m Single Modules, Continuous Gravel Lip Height <= 5.0 cm,
+// and Strictly Zero-Collision / Zero-WPO / Zero-Shadow Guardrails on New Visuals!
+// ===========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourTrack11Wave1ContractTest, "UnrealTour.Track.Track11Wave1Contract",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourTrack11Wave1ContractTest::RunTest(const FString&)
+{
+    using namespace TourCircuit;
+
+    // 1. Tight corner (R = 26 m, matching Suzuka Hairpin) -> must select 1.20 m single red/white blocks with 0.0 cm intrusion!
+    {
+        FWave3TrackDetails Details;
+        constexpr double CenterR = 2600.0;   // 26 m centerline radius
+        constexpr double SafeFront = 1400.0; // 14 m outer offset -> outer arc R = 40 m (< 60 m!)
+        AppendOuterArcTecproRun(
+            Details, 0.0, 42.0, -1,
+            [&](double StM, FVector& OutCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm) -> bool
+            {
+                const double Theta = (StM * 100.0) / CenterR;
+                // Right-hand turn: center of circle at (0, +CenterR), start at (0, 0) moving +X
+                OutCenter = FVector(FMath::Sin(Theta) * CenterR, CenterR - FMath::Cos(Theta) * CenterR, 0.0);
+                const FVector Fwd(FMath::Cos(Theta), FMath::Sin(Theta), 0.0);
+                OutRight2D = FVector(-Fwd.Y, Fwd.X, 0.0);
+                OutSafeFrontCm = SafeFront;
+                OutGroundZCm = 0.0;
+                return true;
+            });
+
+        TestTrue(FString::Printf(TEXT("Tight R=26m corner uses 1.20m single red blocks (%d)"), Details.TecproSingleRed.Num()),
+                 Details.TecproSingleRed.Num() >= 15);
+        TestTrue(FString::Printf(TEXT("Tight R=26m corner uses 1.20m single white blocks (%d)"), Details.TecproSingleWhite.Num()),
+                 Details.TecproSingleWhite.Num() >= 15);
+        TestEqual(TEXT("Tight R=26m corner zero inward intrusion (0.0 cm)"), Details.MaxTecproIntrusionCm, 0.0, 1e-4);
+    }
+
+    // 2. Sweeping corner (R = 95 m) -> uses 2.40 m paired blocks with 0.0 cm intrusion!
+    {
+        FWave3TrackDetails Details;
+        constexpr double CenterR = 9500.0;
+        constexpr double SafeFront = 1500.0;
+        AppendOuterArcTecproRun(
+            Details, 0.0, 60.0, +1,
+            [&](double StM, FVector& OutCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm) -> bool
+            {
+                const double Theta = (StM * 100.0) / CenterR;
+                OutCenter = FVector(FMath::Sin(Theta) * CenterR, -CenterR + FMath::Cos(Theta) * CenterR, 0.0);
+                const FVector Fwd(FMath::Cos(Theta), -FMath::Sin(Theta), 0.0);
+                OutRight2D = FVector(-Fwd.Y, Fwd.X, 0.0);
+                OutSafeFrontCm = SafeFront;
+                OutGroundZCm = 0.0;
+                return true;
+            });
+
+        TestTrue(FString::Printf(TEXT("Sweeping R=95m corner uses 2.40m paired blocks (%d)"), Details.TecproBarriers.Num()),
+                 Details.TecproBarriers.Num() >= 20);
+        TestEqual(TEXT("Sweeping R=95m corner zero inward intrusion (0.0 cm)"), Details.MaxTecproIntrusionCm, 0.0, 1e-4);
+    }
+
+    // 3. Continuous Gravel Retaining Lip profile bounds: exposed <= 5.0 cm, buried == -4.0 cm
+    {
+        FBatch LipBatch;
+        TArray<FVector> Pts;
+        for (int32 i = 0; i <= 20; ++i)
+        {
+            const double A = double(i) * 0.05;
+            Pts.Emplace(FMath::Sin(A) * 4000.0, FMath::Cos(A) * 4000.0, 0.0);
+        }
+        AppendContinuousGravelRetainingLip(LipBatch, Pts);
+        TestTrue(TEXT("Continuous gravel lip emits triangles"), LipBatch.Indices.Num() >= 300);
+        double MaxZ = -1e9, MinZ = 1e9;
+        for (const FVector& P : LipBatch.Points)
+        {
+            MaxZ = FMath::Max(MaxZ, P.Z);
+            MinZ = FMath::Min(MinZ, P.Z);
+        }
+        TestTrue(FString::Printf(TEXT("Continuous gravel lip exposed height <= 5.0 cm (got %.2f cm)"), MaxZ),
+                 MaxZ > 3.5 && MaxZ <= 5.0);
+        TestTrue(FString::Printf(TEXT("Continuous gravel lip buried >= 3.5 cm (got %.2f cm)"), MinZ),
+                 MinZ <= -3.5 && MinZ >= -4.5);
+    }
+
+    // 4. Live Silverstone world audit of all Track 1.1 Wave 1 visual components
+    {
+        FScopedTrackWorld Env;
+        if (!TestNotNull(TEXT("Track11 contract world created"), Env.World) ||
+            !TestNotNull(TEXT("Track11 contract ATourTrack spawned"), Env.Track))
+        {
+            return false;
+        }
+        TArray<UInstancedStaticMeshComponent*> ISMs;
+        Env.Track->GetComponents(ISMs);
+        int32 LegacyGravelLips = 0;
+        int32 ZeroShadowSecStands = 0;
+        int32 UnderstoryClusters = 0;
+        int32 SkylineCount = 0;
+        int32 PaddockHospCount = 0;
+        for (const UInstancedStaticMeshComponent* ISM : ISMs)
+        {
+            if (!ISM || !ISM->GetStaticMesh()) continue;
+            const FString MeshName = ISM->GetStaticMesh()->GetName();
+            const int32 Cnt = ISM->GetInstanceCount();
+            if (MeshName == TEXT("SM_ArchKit_FIA_GravelRetainingLip"))
+            {
+                LegacyGravelLips += Cnt;
+            }
+            if (MeshName.StartsWith(TEXT("SM_ArchKit_Skyline_")))
+            {
+                SkylineCount += Cnt;
+                TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s zero shadow"), *MeshName), ISM->CastShadow);
+                TestFalse(FString::Printf(TEXT("%s zero RT"), *MeshName), ISM->bVisibleInRayTracing);
+                TestFalse(FString::Printf(TEXT("%s zero DF"), *MeshName), ISM->bAffectDistanceFieldLighting);
+                TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+            }
+            else if (MeshName.StartsWith(TEXT("SM_ArchKit_Understory_Cluster")) || MeshName == TEXT("SM_ArchKit_Understory_SlopeSkirt"))
+            {
+                UnderstoryClusters += Cnt;
+                TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s zero shadow"), *MeshName), ISM->CastShadow);
+                TestFalse(FString::Printf(TEXT("%s zero RT"), *MeshName), ISM->bVisibleInRayTracing);
+                TestFalse(FString::Printf(TEXT("%s zero DF"), *MeshName), ISM->bAffectDistanceFieldLighting);
+                TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+            }
+            else if (MeshName.StartsWith(TEXT("SM_ArchKit_Paddock_Hospitality")))
+            {
+                PaddockHospCount += Cnt;
+                TestEqual(FString::Printf(TEXT("%s NoCollision"), *MeshName), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(FString::Printf(TEXT("%s zero WPO"), *MeshName), ISM->bEvaluateWorldPositionOffset);
+            }
+            else if (MeshName == TEXT("SM_ArchKit_Silverstone_GrandstandBay") && !ISM->CastShadow)
+            {
+                ZeroShadowSecStands += Cnt;
+                TestEqual(TEXT("Secondary GrandstandBay NoCollision"), ISM->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
+                TestFalse(TEXT("Secondary GrandstandBay zero RT"), ISM->bVisibleInRayTracing);
+                TestFalse(TEXT("Secondary GrandstandBay zero DF"), ISM->bAffectDistanceFieldLighting);
+                TestFalse(TEXT("Secondary GrandstandBay zero WPO"), ISM->bEvaluateWorldPositionOffset);
+            }
+        }
+        TestEqual(TEXT("Zero legacy discrete GravelRetainingLip ISM instances on Silverstone"), LegacyGravelLips, 0);
+        TestTrue(FString::Printf(TEXT("Silverstone 4 secondary grandstands deployed (%d bays, zero shadow)"), ZeroShadowSecStands), ZeroShadowSecStands >= 30);
+        TestTrue(FString::Printf(TEXT("Silverstone composite understory clusters deployed (%d)"), UnderstoryClusters), UnderstoryClusters > 0);
+        TestTrue(FString::Printf(TEXT("Silverstone skyline silhouettes deployed (%d)"), SkylineCount), SkylineCount >= 20);
+        TestTrue(FString::Printf(TEXT("Silverstone paddock hospitality units deployed (%d)"), PaddockHospCount), PaddockHospCount >= 4);
+    }
 
     return !HasAnyErrors();
 }

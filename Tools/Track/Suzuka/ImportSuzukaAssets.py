@@ -29,7 +29,7 @@ edit = u.MaterialEditingLibrary
 WRAP = u.SamplerSourceMode.SSM_WRAP_WORLD_GROUP_SETTINGS
 
 
-def import_texture(png_name: str, dest_folder: str, srgb: bool = True):
+def import_texture(png_name: str, dest_folder: str, srgb: bool = True, never_stream: bool = False):
     src_path = SRC / f"{png_name}.png"
     assert src_path.is_file(), f"Missing {src_path}"
     task = u.AssetImportTask()
@@ -45,6 +45,9 @@ def import_texture(png_name: str, dest_folder: str, srgb: bool = True):
     tex.set_editor_property("srgb", srgb)
     tex.set_editor_property("compression_settings", u.TextureCompressionSettings.TC_DEFAULT)
     tex.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
+    if never_stream:
+        tex.set_editor_property("never_stream", True)
+        tex.set_editor_property("lod_bias", 0)
     assert assets.save_loaded_asset(tex, False)
     return tex
 
@@ -368,7 +371,7 @@ def main():
     t_speed80 = import_texture("T_Suzuka_PitSpeed_80", FURN_DEST, srgb=True)
     t_led = import_texture("T_Suzuka_MarshalLED_Green", FURN_DEST, srgb=True)
     t_pitmon = import_texture("T_Suzuka_PitWallMonitors", FURN_DEST, srgb=True)
-    t_bigscreen = import_texture("T_Suzuka_BigScreen", FURN_DEST, srgb=True)
+    t_bigscreen = import_texture("T_Suzuka_BigScreen", FURN_DEST, srgb=True, never_stream=True)
     t_gantry = import_texture("T_Suzuka_GantryBanner", LAND_DEST, srgb=True)
     t_bridge = import_texture("T_Suzuka_BridgeBanner", LAND_DEST, srgb=True)
     t_pitbanner = import_texture("T_Suzuka_PitBanner", LAND_DEST, srgb=True)

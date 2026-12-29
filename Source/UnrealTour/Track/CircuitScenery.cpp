@@ -72,7 +72,9 @@ struct FRoadside
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, TyreRacks;
     // Track 1.0 Wave 2 TrackArchKit Silverstone architectural & crowd upgrades (pure visual, NoCollision)
     TArray<FTransform> HiltonBalconies, WingGarageBays, PitWallShelters, ArchGrandstandBays, SpectatorClusters;
-    // Track 1.0 Wave 3 FIA safety/broadcast/micro-geometry kit & zero-WPO forest understory (NoCollision)
+    // Track 1.1 Wave 1: Zero-shadow secondary grandstands (Stowe, Abbey Far, Brooklands, Club)
+    TArray<FTransform> SecondaryGrandstandBays;
+    // Track 1.0 Wave 3 / Track 1.1 Wave 1 FIA safety/broadcast/micro-geometry kit & clustered understory (NoCollision)
     FWave3TrackDetails Wave3;
     FRandomStream Variation{8349};
 
@@ -304,6 +306,7 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_WingGarageBay.SM_ArchKit_Silverstone_WingGarageBay"),       WingGarageBays,     true,  0,     0,      false, true);
         BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_PitWallShelter.SM_ArchKit_Silverstone_PitWallShelter"),     PitWallShelters,    true,  0,     0,      false, false);
         BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_GrandstandBay.SM_ArchKit_Silverstone_GrandstandBay"),       ArchGrandstandBays, true,  0,     0,      false, true);
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_GrandstandBay.SM_ArchKit_Silverstone_GrandstandBay"),       SecondaryGrandstandBays, false, 48000, 78000,  false, false);
         BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_SpectatorCluster.SM_ArchKit_Silverstone_SpectatorCluster"), SpectatorClusters,  false, 55000, 88000,  false, false);
 
         // Track 1.0 Wave 3 FIA safety/broadcast kit, 3D recessed drainage grates, timing loops, gravel lips & zero-WPO understory!
@@ -844,6 +847,39 @@ void PopulateInfieldArchitecture(FRoadside& Props, const FCountryside& Land, con
     };
 
     // --- 1. International Wing Paddock (X = -145..+195 m, Y = +8..+82 m) ---
+    // Track 1.1 Wave 1: Modular 2-story FIA Team Hospitality & Logistics Units (Wing & National Paddocks)
+    Place(Props.Wave3.PaddockHospitalityA,  -8500., 4600., 180., 1.0);
+    Place(Props.Wave3.PaddockHospitalityB,  -2000., 4600., 180., 1.0);
+    Place(Props.Wave3.PaddockHospitalityA,   5000., 4600., 180., 1.0);
+    Place(Props.Wave3.PaddockHospitalityB,  11200., 4600., 180., 1.0);
+    Place(Props.Wave3.PaddockHospitalityA,  98500., -18000., -90., 1.0);
+    Place(Props.Wave3.PaddockHospitalityB,  98500., -10000., -90., 1.0);
+
+    // Track 1.1 Wave 1: Perimeter British RAF Airfield Hangars & Distant Opaque Horizon Tree Belts
+    // Breaks up the flat airfield horizon beyond Hamilton Straight, Abbey, Hangar Straight & Stowe
+    // (strictly NoCollision, bCastShadow=false, bVisibleInRayTracing=false, bAffectDF=false!)
+    Place(Props.Wave3.SkylineAirfieldHangars,  48000., -36000.,  -15., 1.15); // Beyond Hamilton / Abbey straight
+    Place(Props.Wave3.SkylineAirfieldHangars,  62000., -32000.,  -28., 1.10); // Abbey-Brooklands perimeter hangar
+    Place(Props.Wave3.SkylineAirfieldHangars, -62000.,  42000.,   62., 1.15); // Outer Stowe / Vale airfield hangar
+    Place(Props.Wave3.SkylineAirfieldHangars,  28000.,  82000.,  172., 1.20); // South airfield perimeter hangar
+    {
+        // Opaque distant treeline horizon ring (R = 320..620 m outside venue perimeter, zero shadow/RT/DF)
+        const FVector2D VenueCtr(45000.0, 0.0);
+        constexpr int32 NumHorizonWalls = 48;
+        for (int32 Hi = 0; Hi < NumHorizonWalls; ++Hi)
+        {
+            const double Ang = double(Hi) * (UE_DOUBLE_TWO_PI / double(NumHorizonWalls));
+            const double Rad = (Hi % 2 == 0) ? 148000.0 : 172000.0;
+            const double HX = VenueCtr.X + FMath::Cos(Ang) * Rad;
+            const double HY = VenueCtr.Y + FMath::Sin(Ang) * Rad;
+            if (Land.Inside(HX, HY) || Land.Distance(HX, HY) < 28000.0) continue;
+            const double HZ = GroundZ(HX, HY) - 30.0;
+            const double HYaw = FMath::RadiansToDegrees(Ang) + 90.0;
+            const double HS = 1.35 + 0.35 * double(Hi % 3);
+            Props.Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, HYaw, 0.0), FVector(HX, HY, HZ), FVector(HS, 1.25, 1.15 + 0.15 * double(Hi % 2)));
+        }
+    }
+
     // Modern BRDC / Wing Hospitality Pavilions facing north toward the Wing
     Place(Props.Pavilions,  -5500., 5600., 180., 1.0);
     Place(Props.Pavilions,   1500., 5600., 180., 1.05);
@@ -1166,6 +1202,51 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         PopulateSilverstoneCrowdOnBay(GX, -13260.0, GZ, 0.0, 6, 92.0, 52.0, 740.0, 530.0);
     }
 
+    // Track 1.1 Wave 1: Silverstone 4 High-Exposure Outer Secondary Grandstand Complexes
+    // (Stowe T15, Abbey Far T1-T2, Brooklands/Luffield T6-T7, Club T17-T18)
+    // Fitted directly to Venue.bin L46 geometry with >= 10 cm normal & vertical clearance (ZERO Z-fighting!),
+    // strictly bCastShadow=false, bVisibleInRayTracing=false, bAffectDistanceFieldLighting=false, NoCollision!
+    {
+        struct FSecStandSpec
+        {
+            double FrontCtrX, FrontCtrY;
+            double YawDeg;
+            int32 NumBays;
+            double BaseZOffCm; // Elevation offset so GrandstandBay risers sit >= 10 cm proud of Venue.bin steps
+        };
+        static constexpr FSecStandSpec SecondaryStands[] = {
+            // Stowe (T15 outer — 3 angled grandstands visible across full Stowe braking & apex!)
+            { -41563.0,  51097.0,  -94.7, 5, 248.0 }, // Stowe West (blue open tier)
+            { -38985.0,  57873.0, -125.8, 4, 248.0 }, // Stowe Center (angled corner tier)
+            { -32202.0,  61338.0, -174.7, 5, 192.0 }, // Stowe East (covered grandstand)
+            // Abbey Far (T1-T2 exit outer stand)
+            {  31463.0,   4867.0, -117.0, 4, 258.0 },
+            // Brooklands / Luffield (T6-T7 outer stands)
+            {  82242.0, -61787.0,   -6.5, 5,  98.0 }, // Brooklands East
+            {  72234.0, -60451.0,   -9.2, 5, 152.0 }, // Brooklands / Luffield West
+            // Club (T17-T18 final corner grandstands)
+            { -30951.0, -10537.0,  -43.2, 5, 268.0 }, // Club South
+            { -34879.0,  -3209.0,  -81.5, 5, 268.0 }, // Club North
+        };
+        constexpr double BayPitchCm = 1600.0;
+        constexpr double NormalClearanceCm = 14.0; // >= 8 cm proud of Venue.bin front fascia to guarantee zero Z-fighting!
+        for (const FSecStandSpec& S : SecondaryStands)
+        {
+            const double Rad = FMath::DegreesToRadians(S.YawDeg);
+            const FVector AlongDir(FMath::Cos(Rad), FMath::Sin(Rad), 0.0);
+            const FVector FrontDir(-FMath::Sin(Rad), FMath::Cos(Rad), 0.0); // UE +Y (toward track)
+            for (int32 Bi = 0; Bi < S.NumBays; ++Bi)
+            {
+                const double U = (double(Bi) - 0.5 * double(S.NumBays - 1)) * BayPitchCm;
+                const double BX = S.FrontCtrX + AlongDir.X * U + FrontDir.X * NormalClearanceCm;
+                const double BY = S.FrontCtrY + AlongDir.Y * U + FrontDir.Y * NormalClearanceCm;
+                const double BZ = Elev.GroundElevationCm(BX, BY) + S.BaseZOffCm;
+                Plants.SecondaryGrandstandBays.Emplace(FRotator(0.0, S.YawDeg, 0.0), FVector(BX, BY, BZ), FVector::OneVector);
+                PopulateSilverstoneCrowdOnBay(BX, BY, BZ, S.YawDeg, 8, 82.0, 42.0, 760.0, 214.0);
+            }
+        }
+    }
+
     // 4. FIA Pit-Lane 80 km/h Speed Limit Signs at Pit Entry & Pit Exit
     Plants.PitSpeedSigns.Emplace(FRotator(0.0, 0.0, 0.0),
         FVector(-15200.0, -8300.0, Elev.GroundElevationCm(-15200.0, -8300.0) - 1.4), FVector(1.0, 1.0, 1.0));
@@ -1205,7 +1286,9 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
     // 8. Track 1.0 Wave 3 FIA Safety & Broadcast Suite (Tecpro, Marshal Posts, TV Towers,
     //    Low-Angle Apex Cams, Static Windsocks, Corner Number Signs, Pit Bollards & Timing Loops)
     {
-        // 8a. Red/White Segmented Tecpro High-Energy Barriers aligned cleanly with Chaos tyre-stack faces
+        // 8a. Track 1.1 Wave 1: Outer-Arc-Length Segmented Tecpro High-Energy Barriers
+        //     True 2D outer arc-length stepping, outer-curve tangent alignment, 1.20 m single blocks on R < 60 m,
+        //     and analytical 0.0 cm inward intrusion clamping against Chaos tyre-stack faces!
         struct FTecproSpan { double StartM, EndM; int32 Side; };
         static constexpr FTecproSpan TecproRuns[] = {
             { 230.0,  310.0, -1 }, // T1 Abbey outer
@@ -1217,16 +1300,21 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         };
         for (const FTecproSpan& Sp : TecproRuns)
         {
-            for (double StM = Sp.StartM; StM <= Sp.EndM; StM += 2.42)
-            {
-                const int32 K = Course.Sample(StM * 100.0);
-                const double Wall = Course.Wall(K, Sp.Side > 0 ? 1 : 0);
-                if (Wall < Course.Width(K) + 460.0) continue;
-                const FVector Base = Course.Offset(K, double(Sp.Side) * (Wall + 82.0), 0.0);
-                const double Z = Elev.GroundElevationCm(Base.X, Base.Y) + FieldHeight - 2.0;
-                const double Yaw = Course.Along(K).Rotation().Yaw + (Sp.Side > 0 ? 180.0 : 0.0);
-                Plants.Wave3.TecproBarriers.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, Z), FVector::OneVector);
-            }
+            AppendOuterArcTecproRun(
+                Plants.Wave3, Sp.StartM, Sp.EndM, Sp.Side,
+                [&](double StM, FVector& OutCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm) -> bool
+                {
+                    const int32 K = Course.Sample(StM * 100.0);
+                    const double Wall = Course.Wall(K, Sp.Side > 0 ? 1 : 0);
+                    if (Wall < Course.Width(K) + 460.0) return false;
+                    OutCenter = Course.At(K);
+                    OutRight2D = Course.Right(K).GetSafeNormal2D();
+                    // Align track-facing front at Wall + 42 cm (matching Wave 3 clearance outside Chaos tyre stacks)
+                    OutSafeFrontCm = Wall + 42.0;
+                    const FVector Probe = OutCenter + OutRight2D * (double(Sp.Side) * (OutSafeFrontCm + 40.0));
+                    OutGroundZCm = Elev.GroundElevationCm(Probe.X, Probe.Y) + FieldHeight - 2.0;
+                    return true;
+                });
         }
 
         // 8b. Upgraded Fully-Equipped FIA Marshal Posts behind outer barriers
@@ -1408,7 +1496,8 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
         }
     }
 
-    // Track 1.0 Wave 3: Concrete Gravel Retaining Lips along Silverstone L32 gravel trap inner edges (NoCollision)
+    // Track 1.1 Wave 1: Continuous Pure-Visual Spline-Extruded Concrete Gravel Retaining Lips
+    // Replaces discrete 4 m ISM blocks (eliminates 0.4-1.5 m corner gaps, exposed <= 5.0 cm, buried 4.0 cm, NoCollision!)
     {
         struct FSilvGravelEdge { double StartM, EndM; int32 Side; };
         static constexpr FSilvGravelEdge GravelZones[] = {
@@ -1417,13 +1506,14 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
         };
         for (const FSilvGravelEdge& G : GravelZones)
         {
-            for (double StM = G.StartM; StM <= G.EndM; StM += 3.65)
+            TArray<double> RawSt, RawLat;
+            for (double StM = G.StartM; StM <= G.EndM; StM += 2.0)
             {
                 const int32 K = Course.Sample(StM * 100.0);
                 const double HalfW = Course.Width(K);
                 const double Wall = Course.Wall(K, G.Side > 0 ? 1 : 0);
                 double EdgeLat = -1.0;
-                for (double Off = HalfW + 240.0; Off <= Wall - 180.0; Off += 60.0)
+                for (double Off = HalfW + 240.0; Off <= Wall - 180.0; Off += 35.0)
                 {
                     const FVector Probe = Course.Offset(K, double(G.Side) * Off, 0.0);
                     if ((Mask.SampleFlags(Probe.X, Probe.Y) & FVenueGroundMask::FlagGravel) != 0)
@@ -1432,36 +1522,50 @@ void PopulateArmcoPostsOnBarriers(FRoadside& Plants, const FLayout& Course, cons
                         break;
                     }
                 }
-                if (EdgeLat < 0.0) continue;
-                const FVector P = Course.Offset(K, double(G.Side) * EdgeLat, 0.0);
-                const double Z = Elev.GroundElevationCm(P.X, P.Y) - 1.5;
-                const double Yaw = Course.Along(K).Rotation().Yaw;
-                Plants.Wave3.GravelRetainingLips.Emplace(FRotator(0.0, Yaw, 0.0), FVector(P.X, P.Y, Z), FVector::OneVector);
+                if (EdgeLat > 0.0)
+                {
+                    RawSt.Add(StM);
+                    RawLat.Add(EdgeLat);
+                }
+                else if (RawSt.Num() >= 2)
+                {
+                    // Flush current continuous sub-run before any gravel gap
+                    TArray<FVector> LipPts;
+                    LipPts.Reserve(RawSt.Num());
+                    for (int32 i = 0; i < RawSt.Num(); ++i)
+                    {
+                        const double SmLat = (i > 0 && i + 1 < RawLat.Num())
+                            ? (0.25 * RawLat[i - 1] + 0.50 * RawLat[i] + 0.25 * RawLat[i + 1])
+                            : RawLat[i];
+                        const int32 Ks = Course.Sample(RawSt[i] * 100.0);
+                        const FVector P = Course.Offset(Ks, double(G.Side) * SmLat, 0.0);
+                        LipPts.Emplace(P.X, P.Y, Elev.GroundElevationCm(P.X, P.Y) - 1.5);
+                    }
+                    AppendContinuousGravelRetainingLip(Plants.Wave3.ContinuousGravelLips, LipPts);
+                    RawSt.Reset();
+                    RawLat.Reset();
+                }
+            }
+            if (RawSt.Num() >= 2)
+            {
+                TArray<FVector> LipPts;
+                LipPts.Reserve(RawSt.Num());
+                for (int32 i = 0; i < RawSt.Num(); ++i)
+                {
+                    const double SmLat = (i > 0 && i + 1 < RawLat.Num())
+                        ? (0.25 * RawLat[i - 1] + 0.50 * RawLat[i] + 0.25 * RawLat[i + 1])
+                        : RawLat[i];
+                    const int32 Ks = Course.Sample(RawSt[i] * 100.0);
+                    const FVector P = Course.Offset(Ks, double(G.Side) * SmLat, 0.0);
+                    LipPts.Emplace(P.X, P.Y, Elev.GroundElevationCm(P.X, P.Y) - 1.5);
+                }
+                AppendContinuousGravelRetainingLip(Plants.Wave3.ContinuousGravelLips, LipPts);
             }
         }
     }
 
-    // Track 1.0 Wave 3: Barrier-Edge 3D British Ferns & Woodland Leaf Litter (Zero-WPO, bCastShadow=false)
-    // Skip manicured Hamilton Straight grandstand/pit frontage (K < 115 || K > 2820).
-    {
-        FRandomStream URange(58913);
-        for (int32 K = 115; K < 2820; K += 4)
-        {
-            for (int32 Side : {-1, +1})
-            {
-                if (Plants.Wave3.UnderstoryFerns.Num() >= 2200) break;
-                const double Wall = Course.Wall(K, Side > 0 ? 1 : 0);
-                const double OffCm = Wall + URange.FRandRange(180.0, 520.0);
-                const FVector P = Course.Offset(K, double(Side) * OffCm, 0.0);
-                if (Mask.SampleFlags(P.X, P.Y) != 0u) continue;
-                const double Z = Elev.GroundElevationCm(P.X, P.Y) + FieldHeight - 2.0;
-                const double S = URange.FRandRange(0.75, 1.25);
-                const FTransform Xf(FRotator(0.0, URange.FRandRange(0.0, 360.0), 0.0), FVector(P.X, P.Y, Z), FVector(S, S, S));
-                if (URange.FRand() < 0.65f) Plants.Wave3.UnderstoryFerns.Add(Xf);
-                else if (Plants.Wave3.UnderstoryLeafLitter.Num() < 1600) Plants.Wave3.UnderstoryLeafLitter.Add(Xf);
-            }
-        }
-    }
+    // Track 1.1 Wave 1: Blind-zone-culled understory (wall-behind barrier loop removed; composite 4-5 m clusters
+    // are placed directly at exposed parkland tree roots in Countryside() for higher visual ROI & lower NaniteVB!)
 }
 
 // P1.3: Scatter 3D Nanite British hawthorn hedgerow strips right along M_Verge's exact
@@ -1754,26 +1858,20 @@ void Countryside(const FLayout& Course, UProceduralMeshComponent* Scene, const T
                              Random.FRandRange(130., 230.), false);
             }
         }
-        if (!bFarSite && Dist < 9500. && (!GroundMask || GroundMask->SampleFlags(Site.X, Site.Y) == 0u))
+        // Track 1.1 Wave 1: 1 offline-merged 4-5 m composite woodland-edge cluster per exposed tree root
+        if (!bFarSite && Dist < 8200. && (!GroundMask || GroundMask->SampleFlags(Site.X, Site.Y) == 0u))
         {
-            if (Plants.Wave3.UnderstoryLeafLitter.Num() < 3200)
+            const int32 TotalClusters = Plants.Wave3.UnderstoryClusterA.Num()
+                + Plants.Wave3.UnderstoryClusterB.Num() + Plants.Wave3.UnderstoryClusterC.Num();
+            if (TotalClusters < 420)
             {
-                const double LS = Random.FRandRange(0.95, 1.45);
-                Plants.Wave3.UnderstoryLeafLitter.Emplace(FRotator(0.0, Random.FRandRange(0.0, 360.0), 0.0),
-                    FVector(Site.X, Site.Y, Root.Z + 8.0), FVector(LS, LS, Random.FRandRange(0.85, 1.20)));
-            }
-            for (int32 Ui = 0; Ui < 2; ++Ui)
-            {
-                const double UA = Random.FRand() * Tau;
-                const double UR = Random.FRandRange(130.0, 360.0);
-                const double UX = Site.X + FMath::Cos(UA) * UR;
-                const double UY = Site.Y + FMath::Sin(UA) * UR;
-                if (GroundMask && GroundMask->SampleFlags(UX, UY) != 0u) continue;
-                const double UZ = TerrainSurfaceZCm(UX, UY, GroundMask, Dist, bIn) - 3.0;
-                const double US = Random.FRandRange(0.82, 1.32);
-                const FTransform UXf(FRotator(0.0, Random.FRandRange(0.0, 360.0), 0.0), FVector(UX, UY, UZ), FVector(US, US, US));
-                if (Ui == 0 && Plants.Wave3.UnderstoryFerns.Num() < 4200) Plants.Wave3.UnderstoryFerns.Add(UXf);
-                else if (Plants.Wave3.UnderstoryShrubs.Num() < 2400) Plants.Wave3.UnderstoryShrubs.Add(UXf);
+                const double CS = Random.FRandRange(0.88, 1.24);
+                const FTransform CXf(FRotator(0.0, Random.FRandRange(0.0, 360.0), 0.0),
+                    FVector(Site.X, Site.Y, Root.Z + 6.0), FVector(CS, CS, Random.FRandRange(0.86, 1.16)));
+                const float PickC = Random.FRand();
+                if (PickC < 0.36f) Plants.Wave3.UnderstoryClusterA.Add(CXf);
+                else if (PickC < 0.68f) Plants.Wave3.UnderstoryClusterB.Add(CXf);
+                else Plants.Wave3.UnderstoryClusterC.Add(CXf);
             }
         }
         if (!bFarSite && Random.FRand() < 0.06)

@@ -132,6 +132,7 @@ def main():
         ("SM_ArchKit_Spa_ShaleCliffA", True, False, 1.0),
         ("SM_ArchKit_Spa_ShaleCliffB", True, False, 1.0),
         ("SM_ArchKit_Spa_ShaleOutcrop", True, False, 1.0),
+        ("SM_ArchKit_Spa_LeftSlopeWall", False, False, 1.0),
         ("SM_ArchKit_Spa_GabionWall", True, False, 1.0),
         ("SM_ArchKit_Spa_SlopeDrainStairs", False, False, 1.0),
         ("SM_ArchKit_Spa_SpectatorCluster", False, False, 1.5),

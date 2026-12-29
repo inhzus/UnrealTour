@@ -293,72 +293,95 @@ def _add_jagged_rock_chunk(
     b: ArchMeshBuilder, mat: str, rng: random.Random,
     cx: float, cy: float, cz: float,
     rx: float, ry: float, rz: float,
-    dip_slope: float = 0.22,
+    dip_slope: float = 0.20,
 ) -> None:
-    """Emit a faceted, angular, naturally cleaved polygonal shale boulder/crag (zero 90-deg box corners)."""
-    rings = 5
-    segs = 8
+    """Emit a smooth-normal organic Devonian shale rock outcrop/boulder (zero harsh flat facets)."""
+    rings = 7
+    segs = 12
     v_rings: list[list[tuple[float, float, float]]] = []
-    top_p = (cx + rng.uniform(-0.22, 0.22) * rx, cy + rng.uniform(-0.12, 0.24) * ry, cz + rz * rng.uniform(0.88, 1.12))
-    bot_p = (cx + rng.uniform(-0.18, 0.18) * rx, cy + rng.uniform(-0.12, 0.20) * ry, cz - rz * rng.uniform(0.85, 1.08))
+    n_rings: list[list[tuple[float, float, float]]] = []
+    top_p = (cx + rng.uniform(-0.14, 0.14) * rx, cy + rng.uniform(-0.08, 0.16) * ry, cz + rz * rng.uniform(0.92, 1.06))
+    bot_p = (cx + rng.uniform(-0.12, 0.12) * rx, cy + rng.uniform(-0.08, 0.14) * ry, cz - rz * rng.uniform(0.88, 1.04))
+    ph_a = rng.uniform(0.0, 6.283)
+    ph_b = rng.uniform(0.0, 6.283)
     for ri in range(rings):
         t = (ri + 1) / float(rings + 1)  # 0..1 top to bottom
         phi = t * math.pi
         sp = math.sin(phi)
         cp = math.cos(phi)
-        strata_step = 1.0 + 0.16 * math.sin(t * math.pi * 3.5 + rng.uniform(-0.4, 0.4))
+        strata_wave = 1.0 + 0.06 * math.sin(t * math.pi * 2.5 + ph_a)
         ring_pts: list[tuple[float, float, float]] = []
+        ring_nrm: list[tuple[float, float, float]] = []
         for si in range(segs):
-            ang = 2.0 * math.pi * si / float(segs) + rng.uniform(-0.14, 0.14)
+            ang = 2.0 * math.pi * si / float(segs)
             ca, sa = math.cos(ang), math.sin(ang)
-            rad_j = rng.uniform(0.76, 1.18) * strata_step
-            lx = ca * sp * rx * rad_j
-            ly = sa * sp * ry * (rad_j * (1.10 if sa < 0.0 else 0.95))
-            lz = cp * rz * rng.uniform(0.90, 1.10) + lx * dip_slope * 0.45
+            rad_mod = (
+                0.96
+                + 0.11 * math.sin(ang * 2.0 + ph_a)
+                + 0.06 * math.cos(ang * 3.0 - t * 3.0 + ph_b)
+            ) * strata_wave
+            lx = ca * sp * rx * rad_mod
+            ly = sa * sp * ry * (rad_mod * (1.06 if sa < 0.0 else 0.94))
+            lz = cp * rz + lx * dip_slope * 0.25
             ring_pts.append((cx + lx, cy + ly, cz + lz))
+            # Smooth outward ellipsoidal normal blended with gentle rock cleavage bias
+            nx = lx / max(1.0, rx * rx)
+            ny = ly / max(1.0, ry * ry)
+            nz = (lz - lx * dip_slope * 0.25) / max(1.0, rz * rz)
+            nl = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-8
+            ring_nrm.append((nx / nl, ny / nl, nz / nl))
         v_rings.append(ring_pts)
+        n_rings.append(ring_nrm)
 
-    # Top cap (outward normal)
+    top_n = (0.0, 0.0, 1.0)
+    bot_n = (0.0, 0.0, -1.0)
     for si in range(segs):
         sn = (si + 1) % segs
-        b.add_tri(mat, top_p, v_rings[0][si], v_rings[0][sn])
-    # Middle bands (outward normal)
+        b.add_tri(mat, top_p, v_rings[0][si], v_rings[0][sn], n0=top_n, n1=n_rings[0][si], n2=n_rings[0][sn])
     for ri in range(rings - 1):
         r0, r1 = v_rings[ri], v_rings[ri + 1]
+        nr0, nr1 = n_rings[ri], n_rings[ri + 1]
         for si in range(segs):
             sn = (si + 1) % segs
-            b.add_quad(mat, r0[si], r1[si], r1[sn], r0[sn])
-    # Bottom cap (outward normal)
+            b.add_quad(mat, r0[si], r1[si], r1[sn], r0[sn],
+                       n0=nr0[si], n1=nr1[si], n2=nr1[sn], n3=nr0[sn])
     last = v_rings[-1]
+    nlast = n_rings[-1]
     for si in range(segs):
         sn = (si + 1) % segs
-        b.add_tri(mat, bot_p, last[sn], last[si])
+        b.add_tri(mat, bot_p, last[sn], last[si], n0=bot_n, n1=nlast[sn], n2=nlast[si])
 
 
 def _build_shale_cliff_cluster(name: str, seed: int, width_cm: float, height_cm: float, depth_cm: float, num_strata: int) -> ArchMeshBuilder:
-    """Build an organic, jagged, fractured 3D Devonian Ardennes shale rock cliff formation
-    (front cliff face faces -Y in OBJ = +Y in UE!). Uses a continuous displaced stratified rock
-    relief mesh with dipping bedding shelves, vertical cleavage fissures, tapered natural flanks,
-    and faceted talus crags — zero rectangular brick silhouettes!
+    """Build a crisp, natural, multi-scale fractured 3D Devonian Ardennes shale cliff
+    (front cliff face faces -Y in OBJ = +Y in UE!).
+
+    Track 1.1 Wave 1 overhaul:
+      - Uses 52x32 continuous relief grid with area-averaged smooth normals + natural dipping slate ledges
+      - Replaces both the old 36x24 sawtooth steps AND bulbous protruding boulder blobs with
+        organic vertical rock buttresses, recessed fracture gullies, and subtle 11-deg bedding seams
+      - Gently tapers crest & flanks backward into the hillside so top-rim scrub skirts seal the seam.
     """
     b = ArchMeshBuilder(name)
     rng = random.Random(seed)
-    dip_slope = 0.22  # Authentic ~12.5 deg Ardennes dipping Devonian shale bedding!
+    dip_slope = 0.19  # Authentic ~11 deg Ardennes dipping Devonian shale bedding
 
-    # 1. Continuous organic displaced cliff-face relief mesh
-    #    Overlaps adjacent clusters seamlessly (22 m wide @ 15.5 m spacing = 6.5 m overlap!)
-    #    with zero flat side-flank walls and a smooth undulating crest that blends into the hillside!
-    nx = 36
-    nz = 24
-    ph1 = rng.uniform(0.0, 6.28)
-    ph2 = rng.uniform(0.0, 6.28)
-    ph3 = rng.uniform(0.0, 6.28)
+    nx = 52
+    nz = 32
+    ph1 = rng.uniform(0.0, 6.283)
+    ph2 = rng.uniform(0.0, 6.283)
+    ph3 = rng.uniform(0.0, 6.283)
+    ph4 = rng.uniform(0.0, 6.283)
     grid: list[list[tuple[float, float, float]]] = []
     local_heights: list[float] = []
     for ix in range(nx):
         ux = (ix / float(nx - 1)) * 2.0 - 1.0
-        # Gentle continuous ridge height (0.82..1.08) so adjacent overlapping clusters form ONE unified cliff!
-        crest_var = 0.90 + 0.12 * math.sin(ux * 2.6 + ph1) + 0.06 * math.cos(ux * 5.8 + ph2)
+        crest_var = (
+            0.90
+            + 0.09 * math.sin(ux * 2.3 + ph1)
+            + 0.045 * math.cos(ux * 4.9 + ph2)
+            + 0.025 * math.sin(ux * 8.8 + ph3)
+        )
         local_heights.append(height_cm * crest_var)
 
     for iz in range(nz):
@@ -370,30 +393,61 @@ def _build_shale_cliff_cluster(name: str, seed: int, width_cm: float, height_cm:
             local_h = local_heights[ix]
             pz = -180.0 + vz * (local_h + 180.0)
 
-            # Gentle tuck ONLY at extreme left/right 12% so adjacent overlapping clusters merge with zero seams
-            end_tuck = max(0.0, (abs(ux) - 0.78) / 0.22) ** 2.0
-            # Proud rocky batter: -260 cm at toe stepping back into the hillside at crest (+520 cm)
-            top_tuck = (vz ** 2.4) * 340.0
-            base_y = -260.0 + vz * (depth_cm * 0.42) + top_tuck + end_tuck * 140.0
+            # Smooth tuck at extreme flanks & upper crest so cliff merges naturally into hillside
+            end_tuck = max(0.0, (abs(ux) - 0.72) / 0.28)
+            end_tuck = end_tuck * end_tuck * (3.0 - 2.0 * end_tuck)  # C1 smoothstep
+            top_tuck = (vz ** 2.15) * 420.0
+            base_y = -235.0 + vz * (depth_cm * 0.45) + top_tuck + end_tuck * 175.0
 
-            # Dipping sedimentary Devonian shale strata shelves (crisp layered rock ledges!)
-            dip_coord = (pz + px * dip_slope) / 135.0
-            saw = dip_coord - math.floor(dip_coord)
-            strata_shelf = (saw - 0.5) * 72.0 + 28.0 * math.sin(dip_coord * 6.283 + ph1)
-
-            # Organic vertical cleavage fissures & craggy rock buttresses
-            buttress = (
-                -105.0 * math.sin(ux * 4.5 + ph1) * math.sin(vz * 2.8 + ph2)
-                - 58.0 * math.cos(ux * 10.8 - vz * 4.5 + ph3)
-                - 32.0 * math.sin(ux * 21.0 + vz * 8.8 + ph1)
-                + 24.0 * abs(math.sin(ux * 7.2 + ph2))
+            # Subtle natural geological bedding undulation (zero sawtooth steps!)
+            dip_coord = (pz + px * dip_slope) / 210.0
+            warp = 0.55 * math.sin(ux * 2.8 + vz * 2.0 + ph4) + 0.30 * math.cos(ux * 6.2 - vz * 3.1 + ph2)
+            strata_undul = (
+                15.0 * math.sin(dip_coord * 6.283 + warp + ph1)
+                + 7.5 * math.sin(dip_coord * 12.566 + warp * 1.5 + ph3)
             )
-            crest_fade = 1.0 - (vz ** 2.2) * 0.75
-            py = base_y + (strata_shelf + buttress) * (1.0 - 0.55 * end_tuck) * crest_fade
+
+            # Natural vertical fractured slate ribs & irregular rock buttresses (broad, non-bulbous!)
+            buttress = (
+                -74.0 * math.sin(ux * 3.4 + ph1) * (0.45 + 0.55 * math.sin(vz * 2.1 + ph2))
+                - 38.0 * math.cos(ux * 7.6 - vz * 2.4 + ph3)
+                - 20.0 * math.sin(ux * 14.2 + vz * 5.8 + ph4)
+                - 11.0 * math.cos(ux * 22.0 - vz * 9.5 + ph1)
+            )
+            crest_fade = 1.0 - (vz ** 1.85) * 0.84
+            flank_fade = 1.0 - 0.65 * end_tuck
+            py = base_y + (strata_undul + buttress) * flank_fade * crest_fade
             row.append((px, py, pz))
         grid.append(row)
 
-    # Emit continuous front cliff relief surface (outward normal points -Y in OBJ = +Y toward track in UE!)
+    # Compute smooth area-weighted continuous vertex normals across the entire cliff mesh!
+    acc_n: list[list[list[float]]] = [[[0.0, 0.0, 0.0] for _ in range(nx)] for _ in range(nz)]
+    for iz in range(nz - 1):
+        for ix in range(nx - 1):
+            p00 = grid[iz][ix]
+            p10 = grid[iz][ix + 1]
+            p11 = grid[iz + 1][ix + 1]
+            p01 = grid[iz + 1][ix]
+            e1 = (p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2])
+            e2 = (p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2])
+            fnx = e1[1] * e2[2] - e1[2] * e2[1]
+            fny = e1[2] * e2[0] - e1[0] * e2[2]
+            fnz = e1[0] * e2[1] - e1[1] * e2[0]
+            for jz, jx in ((iz, ix), (iz, ix + 1), (iz + 1, ix + 1), (iz + 1, ix)):
+                acc_n[jz][jx][0] += fnx
+                acc_n[jz][jx][1] += fny
+                acc_n[jz][jx][2] += fnz
+
+    vnorm: list[list[tuple[float, float, float]]] = []
+    for iz in range(nz):
+        nrow: list[tuple[float, float, float]] = []
+        for ix in range(nx):
+            nxv, nyv, nzv = acc_n[iz][ix]
+            ln = math.sqrt(nxv * nxv + nyv * nyv + nzv * nzv) + 1e-8
+            nrow.append((nxv / ln, nyv / ln, nzv / ln))
+        vnorm.append(nrow)
+
+    # Emit continuous smooth-normal front cliff relief surface (zero bulbous protruding boulder balls!)
     for iz in range(nz - 1):
         for ix in range(nx - 1):
             p00 = grid[iz][ix]
@@ -402,20 +456,11 @@ def _build_shale_cliff_cluster(name: str, seed: int, width_cm: float, height_cm:
             p01 = grid[iz + 1][ix]
             u0, u1 = ix / float(nx - 1), (ix + 1) / float(nx - 1)
             v0, v1 = iz / float(nz - 1), (iz + 1) / float(nz - 1)
-            b.add_quad("SpaShaleCliff", p00, p10, p11, p01, (u0, v0), (u1, v0), (u1, v1), (u0, v1))
-
-    # 2. Add protruding naturally cleaved polygonal crags & talus scree boulders hugging the cliff face & toe
-    n_crags = max(18, num_strata * 2)
-    for _ in range(n_crags):
-        u = rng.uniform(-0.88, 0.88)
-        vz = rng.uniform(0.02, 0.68)
-        cx = u * (width_cm * 0.48)
-        cz = -60.0 + vz * height_cm * 0.72
-        cy = -250.0 + vz * (depth_cm * 0.40) + rng.uniform(-65.0, 25.0)
-        rx = rng.uniform(135.0, 295.0)
-        ry = rng.uniform(90.0, 185.0)
-        rz = rng.uniform(75.0, 165.0)
-        _add_jagged_rock_chunk(b, "SpaShaleCliff", rng, cx, cy, cz, rx, ry, rz, dip_slope=dip_slope)
+            b.add_quad(
+                "SpaShaleCliff", p00, p10, p11, p01,
+                (u0, v0), (u1, v0), (u1, v1), (u0, v1),
+                vnorm[iz][ix], vnorm[iz][ix + 1], vnorm[iz + 1][ix + 1], vnorm[iz + 1][ix],
+            )
     return b
 
 
@@ -426,6 +471,25 @@ def build_spa_assets() -> list[tuple[str, ArchMeshBuilder]]:
     out.append(("SM_ArchKit_Spa_ShaleCliffA", _build_shale_cliff_cluster("SM_ArchKit_Spa_ShaleCliffA", 70041, 2200.0, 1380.0, 1150.0, 11)))
     out.append(("SM_ArchKit_Spa_ShaleCliffB", _build_shale_cliff_cluster("SM_ArchKit_Spa_ShaleCliffB", 70042, 1950.0, 1180.0, 1020.0, 9)))
     out.append(("SM_ArchKit_Spa_ShaleOutcrop", _build_shale_cliff_cluster("SM_ArchKit_Spa_ShaleOutcrop", 70043, 1300.0, 740.0, 760.0, 7)))
+
+    # 2A-bis. Track 1.1 Wave 1: Low Stepped Architectural Concrete Retaining Wall for Eau Rouge Left Slope Foot
+    #         (Front faces -Y in OBJ = +Y in UE toward track! 8.0 m modular stepped terrace wall with ribs & coping)
+    lwall = ArchMeshBuilder("SM_ArchKit_Spa_LeftSlopeWall")
+    for tier in range(2):
+        tz0 = -60.0 + tier * 120.0
+        ty = tier * 85.0
+        lwall.add_beveled_box("Concrete", 0.0, ty + 48.0, tz0 + 70.0, 800.0, 96.0, 140.0, BEVEL_CONCRETE_CM)
+        lwall.add_beveled_box("Concrete", 0.0, ty + 44.0, tz0 + 144.0, 808.0, 108.0, 16.0, 2.0)
+        for rx in (-320.0, -105.0, +105.0, +320.0):
+            lwall.add_beveled_box("Concrete", rx, ty - 4.0, tz0 + 70.0, 28.0, 22.0, 136.0, 2.2)
+            if tier == 0:
+                lwall.add_tube("DarkSteel", (rx + 55.0, ty + 40.0, tz0 + 55.0), (rx + 55.0, ty - 8.0, tz0 + 52.0), 4.8, segs=8)
+    # Top safety guardrail along upper terrace edge
+    lwall.add_tube("GalvSteel", (-392.0, 86.0, 294.0), (+392.0, 86.0, 294.0), 2.8, segs=6)
+    lwall.add_tube("GalvSteel", (-392.0, 86.0, 250.0), (+392.0, 86.0, 250.0), 2.0, segs=6)
+    for px in (-380.0, -190.0, 0.0, +190.0, +380.0):
+        lwall.add_tube("GalvSteel", (px, 86.0, 212.0), (px, 86.0, 294.0), 2.4, segs=6)
+    out.append(("SM_ArchKit_Spa_LeftSlopeWall", lwall))
 
     # 2B. Slope-Foot Gabion Wire-Basket Stone Retaining Wall (6.0 m wide x 2.1 m tall x 1.2 m deep)
     gab = ArchMeshBuilder("SM_ArchKit_Spa_GabionWall")

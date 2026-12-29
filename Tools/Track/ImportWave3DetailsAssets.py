@@ -153,10 +153,15 @@ def main():
         "TimingLoopTar": load_mat("MI_Arch_TimingLoopTar"),
         "GlassLens": load_mat("MI_Arch_GlassLens"),
         "CornerSignFace": load_mat("M_TrackCornerSign"),
+        "SkylineCanopy": load_mat("MI_Arch_SkylineCanopy"),
+        "SkylineBark": load_mat("MI_Arch_SkylineBark"),
+        "SkylineMieHill": load_mat("MI_Arch_SkylineMieHill"),
     }
 
     fia_specs = [
         ("SM_ArchKit_FIA_TecproBarrier", False, False, 1.0),
+        ("SM_ArchKit_FIA_TecproSingleRed", False, False, 1.0),
+        ("SM_ArchKit_FIA_TecproSingleWhite", False, False, 1.0),
         ("SM_ArchKit_FIA_MarshalPost", True, False, 1.0),
         ("SM_ArchKit_FIA_TVCameraTower", True, False, 1.0),
         ("SM_ArchKit_FIA_ApexCamBox", False, False, 1.2),
@@ -167,6 +172,13 @@ def main():
         ("SM_ArchKit_FIA_TimingLoopCut", False, False, 1.2),
         ("SM_ArchKit_FIA_TimingJunctionBox", False, False, 1.2),
         ("SM_ArchKit_FIA_GravelRetainingLip", False, False, 1.2),
+        # Track 1.1 Wave 1: Modular 2-story Paddock Hospitality + Zero-Shadow Skyline Silhouettes
+        ("SM_ArchKit_Paddock_HospitalityA", True, False, 1.0),
+        ("SM_ArchKit_Paddock_HospitalityB", True, False, 1.0),
+        ("SM_ArchKit_Skyline_FarTreeWall", False, False, 1.5),
+        ("SM_ArchKit_Skyline_MieHill", False, False, 2.0),
+        ("SM_ArchKit_Skyline_ParkPavilion", False, False, 1.5),
+        ("SM_ArchKit_Skyline_AirfieldHangar", False, False, 1.5),
     ]
     for name, df, rt, ferr in fia_specs:
         import_obj(name, mat_map, gen_df=df, ray_tracing=rt, fallback_err=ferr)
@@ -176,12 +188,35 @@ def main():
         "SM_ArchKit_Understory_FernClump",
         "SM_ArchKit_Understory_LowShrub",
         "SM_ArchKit_Understory_LeafLitterPad",
+        "SM_ArchKit_Understory_ClusterA",
+        "SM_ArchKit_Understory_ClusterB",
+        "SM_ArchKit_Understory_ClusterC",
+        "SM_ArchKit_Understory_SlopeSkirt",
     ]
     for uname in under_names:
         import_understory_fbx(uname, default_under)
 
+    # Track 1.1 Wave 1: Fix Spa Les Combes BigScreen low-mip blur & unify all 4 circuits' BigScreen streaming!
+    # Setting never_stream=True + lod_bias=0 keeps full 2048x1024 Mip 0 resident (~2.7 MB/circuit)
+    # while keeping hardware mipmaps intact (zero aliasing/shimmer!).
+    bigscreen_tex_paths = [
+        "/Game/Track/Spa/Furniture/T_Spa_BigScreen",
+        "/Game/Track/Suzuka/Furniture/T_Suzuka_BigScreen",
+        "/Game/Track/Monza/Furniture/T_Monza_BigScreen",
+        "/Game/Track/Infield/T_Silverstone_BigScreen",
+        "/Game/Track/Monza/Landmarks/T_Monza_GantryBanner",
+    ]
+    for tpath in bigscreen_tex_paths:
+        tex = assets.load_asset(tpath)
+        if tex:
+            tex.set_editor_property("never_stream", True)
+            tex.set_editor_property("lod_bias", 0)
+            tex.set_editor_property("filter", u.TextureFilter.TF_TRILINEAR)
+            assert assets.save_loaded_asset(tex, False)
+            u.log(f"Track11 BigScreen streaming locked (never_stream=True, lod_bias=0): {tpath}")
+
     u.log(
-        f"ImportWave3DetailsAssets: Successfully imported {len(fia_specs)} FIA detail meshes "
+        f"ImportWave3DetailsAssets: Successfully imported {len(fia_specs)} FIA/Paddock/Skyline meshes "
         f"+ {len(under_names)} zero-WPO understory meshes!"
     )
 

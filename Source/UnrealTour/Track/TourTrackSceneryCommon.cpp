@@ -378,6 +378,271 @@ UStaticMesh* PublishStaticCustomDataNaniteISM(
     return Asset;
 }
 
+void AppendContinuousGravelRetainingLip(
+    FBatch& OutBatch,
+    const TArray<FVector>& PolylinePts)
+{
+    const int32 NumPts = PolylinePts.Num();
+    if (NumPts < 2) return;
+
+    // 6-vertex beveled precast concrete cross-section (cm): (LatOffsetFromCenter, ZOffsetFromGround)
+    // Exposed crown height = +4.8 cm (strictly <= 5.0 cm!), embedded base = -4.0 cm (zero float/clip!).
+    // Ordered Right-bottom -> Right-shoulder -> Right-crown -> Left-crown -> Left-shoulder -> Left-bottom
+    // so Quad(P0+Prof[k], P1+Prof[k], P1+Prof[k+1], P0+Prof[k+1]) produces outward normals (+Right, +Up, -Right).
+    struct FProfPt { double LatCm; double ZCm; double V; };
+    static constexpr FProfPt Profile[] = {
+        { +14.0, -4.0, 0.00 }, // Right buried base
+        { +14.0, +3.0, 0.18 }, // Right vertical side
+        { +11.2, +4.8, 0.28 }, // Right chamfer shoulder -> flat crown (<= 5.0 cm!)
+        { -11.2, +4.8, 0.72 }, // Left chamfer shoulder
+        { -14.0, +3.0, 0.82 }, // Left vertical side
+        { -14.0, -4.0, 1.00 }, // Left buried base
+    };
+    constexpr int32 NProf = UE_ARRAY_COUNT(Profile);
+
+    // Precompute smooth unit 2D right vectors at every vertex so curved lips miter cleanly with zero seams!
+    TArray<FVector> Rights;
+    Rights.SetNum(NumPts);
+    for (int32 i = 0; i < NumPts; ++i)
+    {
+        const FVector Prev = PolylinePts[FMath::Max(0, i - 1)];
+        const FVector Next = PolylinePts[FMath::Min(NumPts - 1, i + 1)];
+        FVector Fwd = (Next - Prev).GetSafeNormal2D();
+        if (Fwd.IsNearlyZero()) Fwd = FVector::ForwardVector;
+        Rights[i] = FVector(-Fwd.Y, Fwd.X, 0.0);
+    }
+
+    const FLinearColor LipCol(0.86f, 0.85f, 0.82f, 1.0f);
+    double UAccumM = 0.0;
+
+    auto EmitQuadWithUV = [&](const FVector& A, const FVector& B, const FVector& C, const FVector& D,
+                              double U0, double U1, double V0, double V1)
+    {
+        OutBatch.Quad(A, B, C, D, LipCol);
+        OutBatch.UVs.Emplace(U0, V0);
+        OutBatch.UVs.Emplace(U1, V0);
+        OutBatch.UVs.Emplace(U1, V1);
+        OutBatch.UVs.Emplace(U0, V1);
+        // UV1.x = height above ground (cm) for MI_Arch_Concrete ground-splash AO compatibility
+        OutBatch.UV1.Emplace(FMath::Max(0.0, A.Z), 0.0);
+        OutBatch.UV1.Emplace(FMath::Max(0.0, B.Z), 0.0);
+        OutBatch.UV1.Emplace(FMath::Max(0.0, C.Z), 0.0);
+        OutBatch.UV1.Emplace(FMath::Max(0.0, D.Z), 0.0);
+    };
+
+    for (int32 i = 0; i + 1 < NumPts; ++i)
+    {
+        const FVector& P0 = PolylinePts[i];
+        const FVector& P1 = PolylinePts[i + 1];
+        const double SegLenM = FVector::Dist2D(P0, P1) * 0.01;
+        if (SegLenM < 0.05 || SegLenM > 12.0) continue; // Guard against accidental zone jump
+
+        const double U0 = UAccumM;
+        const double U1 = UAccumM + SegLenM;
+        UAccumM = U1;
+
+        for (int32 k = 0; k + 1 < NProf; ++k)
+        {
+            const FVector A = P0 + Rights[i] * Profile[k].LatCm     + FVector(0.0, 0.0, Profile[k].ZCm);
+            const FVector B = P1 + Rights[i + 1] * Profile[k].LatCm + FVector(0.0, 0.0, Profile[k].ZCm);
+            const FVector C = P1 + Rights[i + 1] * Profile[k + 1].LatCm + FVector(0.0, 0.0, Profile[k + 1].ZCm);
+            const FVector D = P0 + Rights[i] * Profile[k + 1].LatCm + FVector(0.0, 0.0, Profile[k + 1].ZCm);
+            EmitQuadWithUV(A, B, C, D, U0, U1, Profile[k].V, Profile[k + 1].V);
+        }
+    }
+
+    // End caps so start and end of each gravel lip terminate as crisp solid beveled blocks
+    auto EmitCap = [&](int32 Idx, bool bFlip)
+    {
+        const FVector& P = PolylinePts[Idx];
+        const FVector& R = Rights[Idx];
+        const FVector P0 = P + R * Profile[0].LatCm + FVector(0.0, 0.0, Profile[0].ZCm);
+        const FVector P1 = P + R * Profile[2].LatCm + FVector(0.0, 0.0, Profile[2].ZCm);
+        const FVector P2 = P + R * Profile[3].LatCm + FVector(0.0, 0.0, Profile[3].ZCm);
+        const FVector P3 = P + R * Profile[5].LatCm + FVector(0.0, 0.0, Profile[5].ZCm);
+        if (!bFlip) EmitQuadWithUV(P0, P1, P2, P3, 0.0, 0.3, 0.0, 1.0);
+        else        EmitQuadWithUV(P3, P2, P1, P0, 0.0, 0.3, 0.0, 1.0);
+    };
+    EmitCap(0, false);
+    EmitCap(NumPts - 1, true);
+}
+
+void AppendOuterArcTecproRun(
+    FWave3TrackDetails& Details,
+    double StartM,
+    double EndM,
+    int32 SideSign,
+    TFunctionRef<bool(double StationM, FVector& OutRoadCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm)> EvalStation)
+{
+    if (EndM <= StartM + 1.0) return;
+
+    // 1. Sample outer offset curve at fine 0.5 m centerline intervals and accumulate TRUE 2D outer arc length!
+    constexpr double TecproHalfDepthCm = 40.0; // 76 cm block + 1.8 cm front energy rib + 0.2 cm margin
+    struct FCurveSample
+    {
+        double ArcM = 0.0;
+        FVector RoadCenter = FVector::ZeroVector;
+        FVector Right2D = FVector::RightVector;
+        double SafeFrontCm = 0.0;
+        FVector NominalPos = FVector::ZeroVector; // Center of Tecpro block along outer curve
+    };
+
+    TArray<FCurveSample> CurveSamples;
+    const int32 EstCount = FMath::CeilToInt((EndM - StartM) / 0.5) + 2;
+    CurveSamples.Reserve(EstCount);
+
+    for (double StM = StartM; StM <= EndM + 0.01; StM += 0.5)
+    {
+        const double ClampedSt = FMath::Min(StM, EndM);
+        FVector Center, Right2D;
+        double SafeFrontCm = 0.0, GroundZCm = 0.0;
+        if (!EvalStation(ClampedSt, Center, Right2D, SafeFrontCm, GroundZCm))
+        {
+            continue;
+        }
+        Right2D = Right2D.GetSafeNormal2D();
+        const FVector NomXY = Center + Right2D * (double(SideSign) * (SafeFrontCm + TecproHalfDepthCm));
+        FCurveSample S;
+        S.RoadCenter = Center;
+        S.Right2D = Right2D;
+        S.SafeFrontCm = SafeFrontCm;
+        S.NominalPos = FVector(NomXY.X, NomXY.Y, GroundZCm);
+        if (!CurveSamples.IsEmpty())
+        {
+            const double SegM = FVector::Dist2D(CurveSamples.Last().NominalPos, S.NominalPos) * 0.01;
+            if (SegM > 8.0) continue; // Ignore discontinuous jump
+            S.ArcM = CurveSamples.Last().ArcM + SegM;
+        }
+        CurveSamples.Add(S);
+        if (ClampedSt >= EndM) break;
+    }
+
+    if (CurveSamples.Num() < 3) return;
+    const double TotalArcM = CurveSamples.Last().ArcM;
+    if (TotalArcM < 1.2) return;
+
+    auto EvalAtArc = [&](double TargetArcM) -> FCurveSample
+    {
+        const double A = FMath::Clamp(TargetArcM, 0.0, TotalArcM);
+        int32 Lo = 0, Hi = CurveSamples.Num() - 1;
+        while (Lo + 1 < Hi)
+        {
+            const int32 Mid = (Lo + Hi) / 2;
+            if (CurveSamples[Mid].ArcM <= A) Lo = Mid;
+            else Hi = Mid;
+        }
+        const FCurveSample& S0 = CurveSamples[Lo];
+        const FCurveSample& S1 = CurveSamples[Hi];
+        const double Den = FMath::Max(1e-6, S1.ArcM - S0.ArcM);
+        const double Alpha = FMath::Clamp((A - S0.ArcM) / Den, 0.0, 1.0);
+        FCurveSample Out;
+        Out.ArcM = A;
+        Out.RoadCenter = FMath::Lerp(S0.RoadCenter, S1.RoadCenter, Alpha);
+        Out.Right2D = FMath::Lerp(S0.Right2D, S1.Right2D, Alpha).GetSafeNormal2D();
+        Out.SafeFrontCm = FMath::Lerp(S0.SafeFrontCm, S1.SafeFrontCm, Alpha);
+        Out.NominalPos = FMath::Lerp(S0.NominalPos, S1.NominalPos, Alpha);
+        return Out;
+    };
+
+    auto TangentAtArc = [&](double TargetArcM) -> FVector
+    {
+        const FCurveSample Sm = EvalAtArc(TargetArcM - 1.5);
+        const FCurveSample Sp = EvalAtArc(TargetArcM + 1.5);
+        return (Sp.NominalPos - Sm.NominalPos).GetSafeNormal2D();
+    };
+
+    // 2. Walk along true 2D outer arc length, selecting 1.20 m single blocks on tight corners (R < 60 m)
+    //    and 2.40 m paired blocks on sweepers/straights, with analytical 0.0 cm inward intrusion clamp!
+    double CurArcM = 0.0;
+    int32 SingleColorSeq = 0;
+
+    while (CurArcM + 0.60 <= TotalArcM)
+    {
+        const FVector Tm = TangentAtArc(CurArcM - 2.5);
+        const FVector Tp = TangentAtArc(CurArcM + 2.5);
+        const double CosA = FMath::Clamp(FVector::DotProduct(Tm, Tp), -1.0, 1.0);
+        const double DeltaRad = FMath::Acos(CosA);
+        const double CurvSpanM = FMath::Max(1.0, FMath::Min(TotalArcM, CurArcM + 2.5) - FMath::Max(0.0, CurArcM - 2.5));
+        const double RadiusM = (DeltaRad > 1e-4) ? (CurvSpanM / DeltaRad) : 10000.0;
+
+        const bool bTightCorner = (RadiusM < 60.0) || (TotalArcM - CurArcM < 2.20);
+        const double StepM = bTightCorner ? 1.21 : 2.42;
+        const double HalfLenCm = bTightCorner ? 60.0 : 120.0;
+        const double MidArcM = CurArcM + (bTightCorner ? 0.60 : 1.20);
+        if (MidArcM > TotalArcM) break;
+
+        const FCurveSample Mid = EvalAtArc(MidArcM);
+        const FVector OuterTan = TangentAtArc(MidArcM);
+        if (OuterTan.IsNearlyZero())
+        {
+            CurArcM += StepM;
+            continue;
+        }
+
+        // Front ribbed face is -Y in OBJ = +Y in UE:
+        // Left side (SideSign < 0) -> Yaw = OuterTan.Yaw (+Y points right, toward track)
+        // Right side (SideSign > 0) -> Yaw = OuterTan.Yaw + 180 (+Y points left, toward track)
+        const double YawDeg = OuterTan.Rotation().Yaw + (SideSign > 0 ? 180.0 : 0.0);
+        const FQuat BlockRot = FRotator(0.0, YawDeg, 0.0).Quaternion();
+        const FVector BlockX = BlockRot.RotateVector(FVector::ForwardVector);
+        const FVector BlockFrontY = BlockRot.RotateVector(FVector::RightVector); // Points toward track!
+        const FVector OutDir = Mid.Right2D * double(SideSign);                   // Points away from track!
+
+        // Check both track-facing inner corners against local SafeFrontCm at each end of the block
+        const FCurveSample EndA = EvalAtArc(MidArcM - HalfLenCm * 0.01);
+        const FCurveSample EndB = EvalAtArc(MidArcM + HalfLenCm * 0.01);
+
+        FVector BlockPos = Mid.NominalPos;
+        double WorstIntrusionCm = 0.0;
+        for (double EndSign : {-1.0, +1.0})
+        {
+            const FVector Corner = BlockPos + BlockX * (EndSign * HalfLenCm) + BlockFrontY * TecproHalfDepthCm;
+            // Match corner to its nearest end sample (note: on Right side BlockX points opposite OuterTan!)
+            const double AlongSign = (FVector::DotProduct(BlockX, OuterTan) >= 0.0) ? EndSign : -EndSign;
+            const FCurveSample& Ref = (AlongSign < 0.0) ? EndA : EndB;
+            const FVector RefOut = Ref.Right2D * double(SideSign);
+            const double CornerDistCm = FVector::DotProduct(
+                FVector(Corner.X - Ref.RoadCenter.X, Corner.Y - Ref.RoadCenter.Y, 0.0), RefOut);
+            const double IntrusionCm = Ref.SafeFrontCm - CornerDistCm;
+            if (IntrusionCm > WorstIntrusionCm)
+            {
+                WorstIntrusionCm = IntrusionCm;
+            }
+        }
+        // Strictly enforce 0.0 cm inward intrusion!
+        if (WorstIntrusionCm > 0.0)
+        {
+            BlockPos += OutDir * (WorstIntrusionCm + 0.5);
+        }
+
+        // Re-verify post-clamp residual intrusion for diagnostic telemetry
+        for (double EndSign : {-1.0, +1.0})
+        {
+            const FVector Corner = BlockPos + BlockX * (EndSign * HalfLenCm) + BlockFrontY * TecproHalfDepthCm;
+            const double AlongSign = (FVector::DotProduct(BlockX, OuterTan) >= 0.0) ? EndSign : -EndSign;
+            const FCurveSample& Ref = (AlongSign < 0.0) ? EndA : EndB;
+            const FVector RefOut = Ref.Right2D * double(SideSign);
+            const double CornerDistCm = FVector::DotProduct(
+                FVector(Corner.X - Ref.RoadCenter.X, Corner.Y - Ref.RoadCenter.Y, 0.0), RefOut);
+            const double PostIntrusion = FMath::Max(0.0, Ref.SafeFrontCm - CornerDistCm);
+            Details.MaxTecproIntrusionCm = FMath::Max(Details.MaxTecproIntrusionCm, PostIntrusion);
+        }
+
+        const FTransform Xf(BlockRot, BlockPos, FVector::OneVector);
+        if (bTightCorner)
+        {
+            if ((SingleColorSeq++ % 2) == 0) Details.TecproSingleRed.Add(Xf);
+            else Details.TecproSingleWhite.Add(Xf);
+        }
+        else
+        {
+            Details.TecproBarriers.Add(Xf);
+        }
+
+        CurArcM += StepM;
+    }
+}
+
 void PublishWave3TrackDetails(
     AActor& Owner,
     USceneComponent* Parent,
@@ -405,6 +670,10 @@ void PublishWave3TrackDetails(
     // 1. FIA Safety & Broadcast Kit (NoCollision, Static VSM cache, Zero WPO)
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TecproBarrier.SM_ArchKit_FIA_TecproBarrier"),
         Details.TecproBarriers, true, 95000, 138000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TecproSingleRed.SM_ArchKit_FIA_TecproSingleRed"),
+        Details.TecproSingleRed, true, 95000, 138000);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TecproSingleWhite.SM_ArchKit_FIA_TecproSingleWhite"),
+        Details.TecproSingleWhite, true, 95000, 138000);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_MarshalPost.SM_ArchKit_FIA_MarshalPost"),
         Details.FiaMarshalPosts, true, 100000, 142000);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TVCameraTower.SM_ArchKit_FIA_TVCameraTower"),
@@ -430,7 +699,7 @@ void PublishWave3TrackDetails(
             Details.CornerSignXforms, Details.CornerSignIndices, SignOpts);
     }
 
-    // 2. Micro-geometry: 3D recessed slotted cast-iron grates, timing-loop tar cuts & gravel retaining lips
+    // 2. Micro-geometry: 3D recessed slotted cast-iron grates, timing-loop tar cuts & continuous gravel lips
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_DrainageGrate.SM_ArchKit_FIA_DrainageGrate"),
         Details.RecessedDrainGrates, false, 30000, 50000);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_TimingLoopCut.SM_ArchKit_FIA_TimingLoopCut"),
@@ -440,25 +709,81 @@ void PublishWave3TrackDetails(
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_FIA_GravelRetainingLip.SM_ArchKit_FIA_GravelRetainingLip"),
         Details.GravelRetainingLips, false, 52000, 82000);
 
-    // 3. 3D Opaque Nanite Forest Understory (strictly Zero-WPO, bCastShadow=false, 45-95 m smooth cull!)
+    if (!Details.ContinuousGravelLips.Indices.IsEmpty())
+    {
+        auto* LipComp = NewObject<UProceduralMeshComponent>(&Owner, *FString::Printf(TEXT("%s_ContinuousGravelLips"), LogContext));
+        LipComp->SetMobility(EComponentMobility::Static);
+        LipComp->SetupAttachment(Parent);
+        LipComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        LipComp->SetGenerateOverlapEvents(false);
+        LipComp->SetCanEverAffectNavigation(false);
+        LipComp->SetCastShadow(false);
+        LipComp->ShadowCacheInvalidationBehavior = EShadowCacheInvalidationBehavior::Static;
+        LipComp->bVisibleInRayTracing = false;
+        LipComp->bAffectDistanceFieldLighting = false;
+        LipComp->SetCachedMaxDrawDistance(95000.0f);
+        Details.ContinuousGravelLips.Publish(LipComp, false, 0);
+        if (auto* ConcreteMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/ArchKit/Materials/MI_Arch_Concrete.MI_Arch_Concrete")))
+        {
+            LipComp->SetMaterial(0, ConcreteMat);
+        }
+        LipComp->RegisterComponent();
+    }
+
+    // 3. 3D Opaque Nanite Forest Understory (strictly Zero-WPO, bCastShadow=false, zero RT/DF!)
     UMaterialInterface* UnderMat = UnderstoryMatPath
         ? LoadObject<UMaterialInterface>(nullptr, UnderstoryMatPath)
         : nullptr;
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_FernClump.SM_ArchKit_Understory_FernClump"),
-        Details.UnderstoryFerns, false, 4500, 8200, UnderMat);
+        Details.UnderstoryFerns, false, 4200, 7800, UnderMat);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_LowShrub.SM_ArchKit_Understory_LowShrub"),
-        Details.UnderstoryShrubs, false, 5500, 9500, UnderMat);
+        Details.UnderstoryShrubs, false, 5200, 8800, UnderMat);
     Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_LeafLitterPad.SM_ArchKit_Understory_LeafLitterPad"),
-        Details.UnderstoryLeafLitter, false, 4500, 7800, UnderMat);
+        Details.UnderstoryLeafLitter, false, 4200, 7400, UnderMat);
+    // Track 1.1 Wave 1: Offline-merged 4-5 m composite clusters (55-65% fewer instances -> recovers NaniteVisBuffer!)
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_ClusterA.SM_ArchKit_Understory_ClusterA"),
+        Details.UnderstoryClusterA, false, 3600, 6800, UnderMat);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_ClusterB.SM_ArchKit_Understory_ClusterB"),
+        Details.UnderstoryClusterB, false, 3800, 7000, UnderMat);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_ClusterC.SM_ArchKit_Understory_ClusterC"),
+        Details.UnderstoryClusterC, false, 3600, 6800, UnderMat);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Understory_SlopeSkirt.SM_ArchKit_Understory_SlopeSkirt"),
+        Details.UnderstorySlopeSkirt, false, 7500, 12500, UnderMat);
 
+    // 4. Track 1.1 Wave 1: Shared Modular 2-Story Paddock Hospitality & Logistics Units (Static VSM, zero RT/DF)
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Paddock_HospitalityA.SM_ArchKit_Paddock_HospitalityA"),
+        Details.PaddockHospitalityA, true, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Paddock_HospitalityB.SM_ArchKit_Paddock_HospitalityB"),
+        Details.PaddockHospitalityB, true, 0, 0);
+
+    // 5. Track 1.1 Wave 1: Low-Poly Opaque Skyline Silhouettes (strictly bCastShadow=false, zero RT/DF!)
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_FarTreeWall.SM_ArchKit_Skyline_FarTreeWall"),
+        Details.SkylineFarTreeWalls, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_MieHill.SM_ArchKit_Skyline_MieHill"),
+        Details.SkylineMieHills, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_ParkPavilion.SM_ArchKit_Skyline_ParkPavilion"),
+        Details.SkylineParkPavilions, false, 0, 0);
+    Pub(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Skyline_AirfieldHangar.SM_ArchKit_Skyline_AirfieldHangar"),
+        Details.SkylineAirfieldHangars, false, 0, 0);
+
+    const int32 TotalUnderstory = Details.UnderstoryFerns.Num() + Details.UnderstoryShrubs.Num()
+        + Details.UnderstoryLeafLitter.Num() + Details.UnderstoryClusterA.Num()
+        + Details.UnderstoryClusterB.Num() + Details.UnderstoryClusterC.Num()
+        + Details.UnderstorySlopeSkirt.Num();
     UE_LOG(LogTemp, Display,
-           TEXT("%s Wave 3 details: tecpro=%d marshalPosts=%d tvTowers=%d apexCams=%d windsocks=%d cornerSigns=%d pitBollards=%d grates3D=%d timingCuts=%d gravelLips=%d understory(fern=%d shrub=%d litter=%d)"),
+           TEXT("%s Track1.1 details: tecpro(pair=%d singleR=%d singleW=%d maxIntr=%.2fcm) marshalPosts=%d tvTowers=%d apexCams=%d windsocks=%d cornerSigns=%d pitBollards=%d grates3D=%d timingCuts=%d gravelLipTris=%d(legacyISM=%d) understory=%d(cA=%d cB=%d cC=%d skirt=%d) paddockHosp=%d skyline=%d"),
            LogContext,
-           Details.TecproBarriers.Num(), Details.FiaMarshalPosts.Num(), Details.TVCameraTowers.Num(),
+           Details.TecproBarriers.Num(), Details.TecproSingleRed.Num(), Details.TecproSingleWhite.Num(),
+           Details.MaxTecproIntrusionCm,
+           Details.FiaMarshalPosts.Num(), Details.TVCameraTowers.Num(),
            Details.ApexCamBoxes.Num(), Details.Windsocks.Num(), Details.CornerSignXforms.Num(),
            Details.PitBollards.Num(), Details.RecessedDrainGrates.Num(), Details.TimingLoopCuts.Num(),
-           Details.GravelRetainingLips.Num(), Details.UnderstoryFerns.Num(), Details.UnderstoryShrubs.Num(),
-           Details.UnderstoryLeafLitter.Num());
+           Details.ContinuousGravelLips.Indices.Num() / 3, Details.GravelRetainingLips.Num(),
+           TotalUnderstory, Details.UnderstoryClusterA.Num(), Details.UnderstoryClusterB.Num(),
+           Details.UnderstoryClusterC.Num(), Details.UnderstorySlopeSkirt.Num(),
+           Details.PaddockHospitalityA.Num() + Details.PaddockHospitalityB.Num(),
+           Details.SkylineFarTreeWalls.Num() + Details.SkylineMieHills.Num()
+               + Details.SkylineParkPavilions.Num() + Details.SkylineAirfieldHangars.Num());
 }
 
 void AppendSurveyTimingLoop(

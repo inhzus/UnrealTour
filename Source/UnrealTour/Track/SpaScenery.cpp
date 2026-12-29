@@ -116,8 +116,8 @@ void BuildSpaScenery(
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles, marshal huts, paddock tents, transporters & tyre racks
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, MarshalHuts;
     TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
-    // Track 1.0 Wave 2 TrackArchKit Spa upgrades: Eau Rouge 3D shale cliffs, gabion walls, drain stairs & zero-shadow spectators
-    TArray<FTransform> ShaleCliffsA, ShaleCliffsB, ShaleOutcrops, GabionWalls, SlopeDrainStairs, SpaSpectators;
+    // Track 1.0 Wave 2 / Track 1.1 Wave 1 TrackArchKit Spa upgrades: Eau Rouge 3D shale cliffs, left slope retaining wall, gabion walls, drain stairs & zero-shadow spectators
+    TArray<FTransform> ShaleCliffsA, ShaleCliffsB, ShaleOutcrops, LeftSlopeWalls, GabionWalls, SlopeDrainStairs, SpaSpectators;
     // Track 1.0 Wave 3 FIA safety/broadcast/micro-geometry kit & zero-WPO Ardennes forest understory (NoCollision)
     FWave3TrackDetails Wave3;
     TArray<FSpaExclusionBox> ForestExclusions;
@@ -321,7 +321,9 @@ void BuildSpaScenery(
 
     // 5c. Track 1.0 Wave 3 FIA Safety & Broadcast Suite, Timing Loops & Concrete Gravel Retaining Lips
     {
-        // Tecpro high-energy red/white blocks aligned cleanly to Chaos tyre-wall face at heavy-braking corners
+        // Track 1.1 Wave 1: Outer-Arc-Length Segmented Tecpro High-Energy Barriers
+        // True 2D outer arc-length stepping, outer-curve tangent alignment, 1.20 m single blocks on R < 60 m,
+        // and analytical 0.0 cm inward intrusion clamping against Chaos tyre-wall faces!
         struct FSpaTecpro { double StartM, EndM; int32 Side; };
         static constexpr FSpaTecpro TecproRuns[] = {
             { 245.0,  345.0, -1 }, // T1 La Source outer
@@ -335,16 +337,21 @@ void BuildSpaScenery(
         for (const FSpaTecpro& T : TecproRuns)
         {
             const int32 SideIdx = (T.Side > 0) ? 1 : 0;
-            for (double StM = T.StartM; StM <= T.EndM; StM += 2.42)
-            {
-                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
-                const double WallDist = Survey.Wall(Row, SideIdx);
-                const double SafeFront = FMath::Max(Survey.Width(Row) + 420.0, WallDist - 123.0);
-                // Center at SafeFront + 38 cm -> track-facing face aligns flush at SafeFront (0.0 cm protrusion!)
-                const FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(T.Side) * (SafeFront + 38.0), -4.0);
-                const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (T.Side > 0 ? 180.0 : 0.0);
-                Wave3.TecproBarriers.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
-            }
+            AppendOuterArcTecproRun(
+                Wave3, T.StartM, T.EndM, T.Side,
+                [&](double StM, FVector& OutCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm) -> bool
+                {
+                    const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                    const double WallDist = Survey.Wall(Row, SideIdx);
+                    const double SafeFront = FMath::Max(Survey.Width(Row) + 420.0, WallDist - 123.0);
+                    const FVector Fwd = Survey.Along2D(Row);
+                    OutCenter = Survey.Line[Row];
+                    OutRight2D = FVector(-Fwd.Y, Fwd.X, 0.0);
+                    OutSafeFrontCm = SafeFront;
+                    const FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(T.Side) * (SafeFront + 40.0), -4.0);
+                    OutGroundZCm = Pos.Z;
+                    return true;
+                });
         }
 
         // Upgraded FIA Marshal Posts & Broadcast TV Camera Towers behind outer barriers
@@ -437,23 +444,29 @@ void BuildSpaScenery(
                 [&Survey](int32 Row, double LatCm, double ZOffCm) { return SpaRoadOffsetSurface(Survey, Row, LatCm, ZOffCm); });
         }
 
-        // Beveled 3D Precast Concrete Gravel Retaining Lips along exact Spa paved-to-gravel transitions
+        // Track 1.1 Wave 1: Continuous Pure-Visual Spline-Extruded Concrete Gravel Retaining Lips
+        // Exposed <= 5.0 cm, buried 4.0 cm, per-vertex elevation conformance, ZERO corner gaps, NoCollision!
         const TArrayView<const FSpaTyreZoneDef> TyreZones = GetSpaTyreZones();
         for (const FSpaTyreZoneDef& Z : TyreZones)
         {
             if (!Z.bGravel) continue;
             const int32 SideIdx = (Z.Side > 0) ? 1 : 0;
-            for (double StM = Z.StartM + 4.0; StM <= Z.EndM - 4.0; StM += 3.65)
+            TArray<FVector> LipPts;
+            for (double StM = Z.StartM + 3.0; StM <= Z.EndM - 3.0; StM += 2.0)
             {
                 const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
                 const double InnerEdge = Survey.Width(Row) + 207.0;
                 const double WallSpan = Survey.Wall(Row, SideIdx) - InnerEdge;
-                if (WallSpan <= 800.0) continue;
+                if (WallSpan <= 800.0)
+                {
+                    if (LipPts.Num() >= 2) AppendContinuousGravelRetainingLip(Wave3.ContinuousGravelLips, LipPts);
+                    LipPts.Reset();
+                    continue;
+                }
                 const double LipLat = InnerEdge + WallSpan * 0.415;
-                const FVector Pos = SpaRoadOffsetSurface(Survey, Row, double(Z.Side) * LipLat, -1.5);
-                const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-                Wave3.GravelRetainingLips.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+                LipPts.Add(SpaRoadOffsetSurface(Survey, Row, double(Z.Side) * LipLat, -1.5));
             }
+            if (LipPts.Num() >= 2) AppendContinuousGravelRetainingLip(Wave3.ContinuousGravelLips, LipPts);
         }
     }
 
@@ -577,6 +590,100 @@ void BuildSpaScenery(
             ShaleOutcrops.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, TerZ - 140.0), FVector(1.08, 1.05, 1.05));
         }
 
+        // Track 1.1 Wave 1: Eau Rouge / Raidillon Seam Closure —
+        // (1) Right shale cliff top-rim & flank heather/bracken/shrub transition skirts pressing down the rock-to-meadow seam!
+        for (double StM = 678.0; StM <= 1128.0; StM += 5.2)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + 180.0 + CliffRng.FRandRange(-14.0, 14.0);
+            // Upper cliff rim transition skirt (covers where smooth shale cliff meets bright green meadow crest!)
+            const FVector RimPos = SpaRoadOffsetSurface(Survey, Row, +(Wall + 1260.0 + CliffRng.FRandRange(-120.0, 140.0)), 0.0);
+            const double RimZ = EvalTerrainZCm(Survey, TerrainEval, RimPos.X, RimPos.Y, RimPos.Z);
+            const double RimS = CliffRng.FRandRange(1.05, 1.38);
+            Wave3.UnderstorySlopeSkirt.Emplace(
+                FRotator(CliffRng.FRandRange(-8.0, 8.0), Yaw, CliffRng.FRandRange(-8.0, 8.0)),
+                FVector(RimPos.X, RimPos.Y, RimZ - 14.0),
+                FVector(RimS, RimS * 1.15, CliffRng.FRandRange(0.95, 1.32)));
+            // Second staggered upper meadow brush band
+            if (CliffRng.FRand() < 0.72f)
+            {
+                const FVector UpperPos = SpaRoadOffsetSurface(Survey, Row, +(Wall + 1620.0 + CliffRng.FRandRange(-140.0, 160.0)), 0.0);
+                const double UpperZ = EvalTerrainZCm(Survey, TerrainEval, UpperPos.X, UpperPos.Y, UpperPos.Z);
+                Wave3.UnderstoryClusterB.Emplace(
+                    FRotator(0.0, CliffRng.FRandRange(0.0, 360.0), 0.0),
+                    FVector(UpperPos.X, UpperPos.Y, UpperZ - 10.0),
+                    FVector(CliffRng.FRandRange(1.05, 1.42)));
+            }
+        }
+        // Right cliff lower flanks (entry St=668..700 m & crest exit St=1100..1150 m)
+        for (double StM : {668.0, 678.0, 688.0, 698.0, 1104.0, 1116.0, 1128.0, 1140.0, 1152.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            for (double ExtraLat : {520.0, 880.0})
+            {
+                const FVector P = SpaRoadOffsetSurface(Survey, Row, +(Wall + ExtraLat), 0.0);
+                const double Z = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
+                Wave3.UnderstorySlopeSkirt.Emplace(
+                    FRotator(0.0, Survey.Along2D(Row).Rotation().Yaw + 180.0, 0.0),
+                    FVector(P.X, P.Y, Z - 10.0), FVector(1.18, 1.15, 1.12));
+            }
+        }
+
+        // (2) Left-side (-1) Eau Rouge low stepped retaining wall, podium base shrubs & bare-slope brush transition!
+        for (double StM = 772.0; StM <= 858.0; StM += 7.9)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 0);
+            const FVector Base = SpaRoadOffsetSurface(Survey, Row, -(Wall + 340.0), 0.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            LeftSlopeWalls.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, TerZ - 26.0), FVector::OneVector);
+        }
+        for (double StM = 986.0; StM <= 1068.0; StM += 7.9)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 0);
+            const FVector Base = SpaRoadOffsetSurface(Survey, Row, -(Wall + 380.0), 0.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            LeftSlopeWalls.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, TerZ - 26.0), FVector::OneVector);
+        }
+        // Shrub & bracken transition along foot of the 98 m Eau Rouge stand podium + left green hillside!
+        for (double StM = 765.0; StM <= 1085.0; StM += 5.4)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 0);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + CliffRng.FRandRange(-15.0, 15.0);
+            const bool bStandFront = (StM >= 862.0 && StM <= 988.0);
+            const double FootLat = bStandFront ? (Wall + 820.0) : (Wall + 680.0);
+            const FVector P = SpaRoadOffsetSurface(Survey, Row, -FootLat, 0.0);
+            const double Z = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
+            Wave3.UnderstorySlopeSkirt.Emplace(FRotator(0.0, Yaw, 0.0), FVector(P.X, P.Y, Z - 12.0), FVector(1.15, 1.10, 1.18));
+            if (!bStandFront)
+            {
+                const FVector P2 = SpaRoadOffsetSurface(Survey, Row, -(Wall + 1280.0 + CliffRng.FRandRange(-120.0, 160.0)), 0.0);
+                const double Z2 = EvalTerrainZCm(Survey, TerrainEval, P2.X, P2.Y, P2.Z);
+                Wave3.UnderstoryClusterB.Emplace(FRotator(0.0, CliffRng.FRandRange(0.0, 360.0), 0.0),
+                    FVector(P2.X, P2.Y, Z2 - 10.0), FVector(CliffRng.FRandRange(1.05, 1.38)));
+            }
+        }
+        // Left-side upper Raidillon hilltop conifers framing behind Eau Rouge stand (properly seated on TerZ - 55!)
+        for (double StM = 785.0; StM <= 1055.0; StM += 18.0)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 0);
+            for (double OffBack : {3400.0, 4400.0})
+            {
+                const FVector P = SpaRoadOffsetSurface(Survey, Row, -(Wall + OffBack + CliffRng.FRandRange(-240.0, 240.0)), 0.0);
+                const double Z = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
+                const double ScZ = CliffRng.FRandRange(1.25, 1.85);
+                MidSpruce.Emplace(FRotator(0.0, CliffRng.FRandRange(0.0, 360.0), 0.0),
+                    FVector(P.X, P.Y, Z - 55.0), FVector(ScZ * 1.08, ScZ * 1.08, ScZ));
+            }
+        }
+
         // 3 Hillside stormwater cascade drainage channels & maintenance inspection staircases climbing Raidillon face!
         for (double StM : {765.0, 895.0, 1025.0})
         {
@@ -678,7 +785,8 @@ void BuildSpaScenery(
             PlaceSpaOperational(H.StationM, H.Side, 460.0, H.Side > 0 ? 180.0 : 0.0, 900.0, MarshalHuts);
         }
 
-        // F1 & Endurance Paddock Race Transporters, Creased Hospitality Tents & Stacked Tyre Racks
+        // F1 & Endurance Paddock Race Transporters, Creased Hospitality Tents, Stacked Tyre Racks
+        // & Track 1.1 Wave 1 Modular 2-Story FIA Team Hospitality Units!
         for (double StM : {6848.0, 6878.0, 6908.0, 6938.0, 6968.0, 6998.0, 28.0, 62.0})
         {
             PlaceSpaOperational(StM, +1, 3780.0, 90.0, 1500.0, RaceTransporters);
@@ -687,6 +795,13 @@ void BuildSpaScenery(
         for (double StM : {6862.0, 6916.0, 6970.0, 18.0, 88.0, 488.0, 565.0})
         {
             PlaceSpaOperational(StM, +1, 4650.0, 0.0, 1400.0, HospitalityTents);
+        }
+        // Modular 2-story Team Hospitality / Logistics units adding authentic GP paddock skyline depth!
+        int32 HospSeq = 0;
+        for (double StM : {6860.0, 6896.0, 6932.0, 6968.0, 10.0, 48.0, 485.0, 545.0, 595.0})
+        {
+            if ((HospSeq++ % 2) == 0) PlaceSpaOperational(StM, +1, 5650.0, 180.0, 1600.0, Wave3.PaddockHospitalityA);
+            else PlaceSpaOperational(StM, +1, 5650.0, 180.0, 1600.0, Wave3.PaddockHospitalityB);
         }
         for (double StM : {465.0, 515.0, 565.0, 615.0})
         {
@@ -815,24 +930,23 @@ void BuildSpaScenery(
                     }
                 }
             }
-            if (bUseSingleTree && BorderM < 82.0 && Wave3.UnderstoryLeafLitter.Num() < 2600)
+            // Track 1.1 Wave 1: Offline-merged 4-5 m composite woodland-edge clusters (~65% fewer instances!)
+            // Placed strictly at exposed near-track conifer bases (BorderM < 64 m) -> recovers NaniteVisBuffer!
+            if (bUseSingleTree && BorderM < 64.0)
             {
-                const double LScale = Rng.FRandRange(0.95, 1.48);
-                Wave3.UnderstoryLeafLitter.Emplace(FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
-                    FVector(X, Y, GroundCm - 3.0), FVector(LScale, LScale, Rng.FRandRange(0.85, 1.25)));
-                for (int32 Ui = 0; Ui < 2; ++Ui)
+                const int32 TotalClusters = Wave3.UnderstoryClusterA.Num()
+                    + Wave3.UnderstoryClusterB.Num() + Wave3.UnderstoryClusterC.Num();
+                if (TotalClusters < 3100 && Rng.FRand() < 0.78f)
                 {
-                    const double UAng = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
-                    const double UDist = Rng.FRandRange(125.0, 380.0);
-                    const double UX = X + FMath::Cos(UAng) * UDist;
-                    const double UY = Y + FMath::Sin(UAng) * UDist;
-                    if (!IsClearForTree(UX, UY, 4.2, 2.4)) continue;
-                    const double UZ = EvalTerrainZCm(Survey, TerrainEval, UX, UY, GroundCm);
-                    const double US = Rng.FRandRange(0.82, 1.36);
-                    const FTransform UXf(FRotator(Rng.FRandRange(-4.0, 4.0), Rng.FRandRange(0.0, 360.0), Rng.FRandRange(-4.0, 4.0)),
-                                         FVector(UX, UY, UZ - 4.0), FVector(US, US, US * Rng.FRandRange(0.85, 1.20)));
-                    if (Ui == 0 && Wave3.UnderstoryFerns.Num() < 3400) Wave3.UnderstoryFerns.Add(UXf);
-                    else if (Wave3.UnderstoryShrubs.Num() < 2200) Wave3.UnderstoryShrubs.Add(UXf);
+                    const double CS = Rng.FRandRange(0.92, 1.32);
+                    const FTransform CXf(
+                        FRotator(Rng.FRandRange(-3.5, 3.5), Rng.FRandRange(0.0, 360.0), Rng.FRandRange(-3.5, 3.5)),
+                        FVector(X, Y, GroundCm - 5.0),
+                        FVector(CS, CS, Rng.FRandRange(0.86, 1.18)));
+                    const float PickC = Rng.FRand();
+                    if (PickC < 0.36f) Wave3.UnderstoryClusterA.Add(CXf);
+                    else if (PickC < 0.68f) Wave3.UnderstoryClusterB.Add(CXf);
+                    else Wave3.UnderstoryClusterC.Add(CXf);
                 }
             }
         };
@@ -930,6 +1044,42 @@ void BuildSpaScenery(
                 TryPlantConifer(PX, PY, Rng.FRandRange(1250.0, 2100.0), false, false);
             }
         }
+
+        // Track 1.1 Wave 1: Kemmel Crest, Les Combes & Blanchimont Skyline Horizon Sealing
+        // Adds zero-shadow FarClusters (seated strictly on TerZ - 55 so FloatingTrees == 0) + FarTreeWall ridge line!
+        {
+            struct FSpaSkylineSpan { double StartM, EndM; int32 Side; double OffM; };
+            static constexpr FSpaSkylineSpan SkySpans[] = {
+                {1780.0, 2480.0, -1, 145.0}, // Kemmel crest & Les Combes outer left horizon
+                {1920.0, 2560.0, +1, 155.0}, // Kemmel / Les Combes right ridge
+                {2120.0, 2320.0, -1,  92.0}, // Les Combes direct backdrop behind BigScreen
+                {5750.0, 6480.0, +1, 140.0}, // Blanchimont outer ridge horizon
+                {5850.0, 6420.0, -1, 145.0}, // Blanchimont left horizon
+            };
+            for (const FSpaSkylineSpan& S : SkySpans)
+            {
+                const int32 SideIdx = (S.Side > 0) ? 1 : 0;
+                for (double StM = S.StartM; StM <= S.EndM; StM += 26.0)
+                {
+                    const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                    const FVector Fwd = Survey.Along2D(Row);
+                    const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+                    const double OffCm = Survey.Wall(Row, SideIdx) + S.OffM * 100.0;
+                    const FVector P = Survey.Line[Row] + Right * (double(S.Side) * OffCm);
+                    if (!IsClearForTree(P.X, P.Y, 18.0, 14.0)) continue;
+                    const double TerZ = EvalTerrainZCm(Survey, TerrainEval, P.X, P.Y, P.Z);
+                    // Dense 4-tree Ardennes conifer cluster on ridge (strictly TerZ - 55.0)
+                    const double Sc = Rng.FRandRange(1.45, 1.95);
+                    FarClusters.Emplace(FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
+                        FVector(P.X, P.Y, TerZ - 55.0), FVector(Sc * 1.15, Sc * 1.15, Sc));
+                    // Opaque zero-shadow skyline tree wall behind the conifers to seal flat horizon sky!
+                    const FVector WPos = Survey.Line[Row] + Right * (double(S.Side) * (OffCm + 5500.0));
+                    const double WZ = EvalTerrainZCm(Survey, TerrainEval, WPos.X, WPos.Y, TerZ);
+                    Wave3.SkylineFarTreeWalls.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0),
+                        FVector(WPos.X, WPos.Y, WZ - 120.0), FVector(1.35, 1.15, 1.45));
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -969,9 +1119,10 @@ void BuildSpaScenery(
 
     // Track 1.0 Wave 2: Eau Rouge / Raidillon 3D Stratified Shale Cliffs, Gabion Retaining Walls,
     // Hillside Drainage Stairs & Low-Overhead Zero-Shadow Belgian Spectators (NoCollision Nanite ISMs!)
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleCliffA.SM_ArchKit_Spa_ShaleCliffA"),             ShaleCliffsA,     true,  0,     0,      false, true);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleCliffB.SM_ArchKit_Spa_ShaleCliffB"),             ShaleCliffsB,     true,  0,     0,      false, true);
-    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleOutcrop.SM_ArchKit_Spa_ShaleOutcrop"),           ShaleOutcrops,    true,  0,     0,      false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleCliffA.SM_ArchKit_Spa_ShaleCliffA"),             ShaleCliffsA,     true,  38000, 58000,  false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleCliffB.SM_ArchKit_Spa_ShaleCliffB"),             ShaleCliffsB,     true,  38000, 58000,  false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleOutcrop.SM_ArchKit_Spa_ShaleOutcrop"),           ShaleOutcrops,    true,  38000, 58000,  false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_LeftSlopeWall.SM_ArchKit_Spa_LeftSlopeWall"),         LeftSlopeWalls,   false, 95000, 140000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_GabionWall.SM_ArchKit_Spa_GabionWall"),               GabionWalls,      true,  90000, 130000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_SlopeDrainStairs.SM_ArchKit_Spa_SlopeDrainStairs"),   SlopeDrainStairs, true,  75000, 110000, false, false);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_SpectatorCluster.SM_ArchKit_Spa_SpectatorCluster"),   SpaSpectators,    false, 55000, 88000,  false, false);
@@ -1197,31 +1348,10 @@ void BuildSpaScenery(
         }
     }
 
-    // Track 1.0 Wave 3: Barrier-Edge & Woodland-Edge 3D Ardennes Ferns & Leaf Litter (Zero-WPO, bCastShadow=false)
-    if (SpaMask.bBuilt && TerrainEval.IsValid())
-    {
-        FRandomStream BarrierRng(70043);
-        for (int32 Row = 0; Row < N; Row += 4)
-        {
-            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
-            {
-                if (Wave3.UnderstoryFerns.Num() >= 4800) break;
-                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-                const double Wall = Survey.Wall(Row, SideIdx);
-                const double OffCm = Wall + BarrierRng.FRandRange(185.0, 560.0);
-                const FVector Base = SpaRoadOffsetSurface(Survey, Row, double(SideSign) * OffCm, 0.0);
-                if (SpaMask.SampleFlags(Base.X, Base.Y) != 0u) continue;
-                if (TerrainEval.LandmarkClearMask(Base.X, Base.Y) < 0.65) continue;
-                const double Z = TerrainEval.EvalZCm(Base.X, Base.Y);
-                const double S = BarrierRng.FRandRange(0.75, 1.28);
-                const FTransform Xf(FRotator(0.0, BarrierRng.FRandRange(0.0, 360.0), 0.0), FVector(Base.X, Base.Y, Z - 4.0), FVector(S, S, S));
-                if (BarrierRng.FRand() < 0.62f) Wave3.UnderstoryFerns.Add(Xf);
-                else if (Wave3.UnderstoryLeafLitter.Num() < 3400) Wave3.UnderstoryLeafLitter.Add(Xf);
-            }
-        }
-    }
+    // Track 1.1 Wave 1: Blind barrier-behind understory loop removed (wall-behind instances were invisible from track
+    // while inflating NaniteVisBuffer); visible tree-root composite 4-5 m clusters + Eau Rouge slope skirts replace them!
 
-    // Track 1.0 Wave 3 FIA Safety/Broadcast Kit, 3D Recessed Grates, Timing Loops, Gravel Lips & Zero-WPO Understory!
+    // Track 1.0 Wave 3 / Track 1.1 Wave 1 FIA Safety/Broadcast Kit, Continuous Gravel Lips, Clustered Understory, Paddock & Skyline!
     PublishWave3TrackDetails(Track, VisualRoot, Wave3,
         TEXT("/Game/Track/ArchKit/Materials/MI_Understory_Spa.MI_Understory_Spa"),
         TEXT("SpaScenery"));

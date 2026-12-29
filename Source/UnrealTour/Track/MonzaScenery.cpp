@@ -368,20 +368,43 @@ void BuildMonzaScenery(
                                FVector(Pos.X, Pos.Y, GZ - 10.0), FVector::OneVector);
         }
 
-        // Rear Paddock Hospitality Tents, Race Transporters, Tyre Racks & Recovery Vehicles
-        for (int32 K = 0; K < 8; ++K)
+        // Track 1.1 Wave 1: Full-Density Monza Rear Paddock (matches Silverstone GP paddock richness!)
+        // Upgrades original 4 transporters + 4 tents to 12 transporters + 8 tents + 7 modular 2-story Hospitality units!
+        for (int32 K = 0; K < 12; ++K)
         {
-            const double StM = 5560.0 + double(K) * 42.0;
+            const double StM = 5525.0 + double(K) * 34.0;
             const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
             const FVector Fwd = Survey.Along2D(Row);
             const FVector Right(-Fwd.Y, Fwd.X, 0.0);
-            const FVector Pos = Survey.Line[Row] + Right * 5400.0;
+            const FVector TPos = Survey.Line[Row] + Right * 5050.0;
+            const double TGZ = EvalMonzaTerrainZCm(Survey, TerrainEval, TPos.X, TPos.Y, TPos.Z);
+            RaceTransporters.Emplace(FRotator(0.0, Fwd.Rotation().Yaw + 90.0, 0.0), FVector(TPos.X, TPos.Y, TGZ), FVector::OneVector);
+            TyreRacks.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0), FVector(TPos.X - Right.X * 620.0, TPos.Y - Right.Y * 620.0, TGZ), FVector::OneVector);
+            ForestExclusions.Add({FVector2D(TPos.X, TPos.Y), 1400.0});
+        }
+        for (int32 K = 0; K < 8; ++K)
+        {
+            const double StM = 5545.0 + double(K) * 48.0;
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const FVector Fwd = Survey.Along2D(Row);
+            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+            const FVector Pos = Survey.Line[Row] + Right * 6050.0;
             const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z);
-            if (K % 2 == 0)
-                RaceTransporters.Emplace(FRotator(0.0, Fwd.Rotation().Yaw + 90.0, 0.0), FVector(Pos.X, Pos.Y, GZ), FVector::OneVector);
-            else
-                HospitalityTents.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0), FVector(Pos.X, Pos.Y, GZ), FVector::OneVector);
-            TyreRacks.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0), FVector(Pos.X - Right.X * 600.0, Pos.Y - Right.Y * 600.0, GZ), FVector::OneVector);
+            HospitalityTents.Emplace(FRotator(0.0, Fwd.Rotation().Yaw, 0.0), FVector(Pos.X, Pos.Y, GZ), FVector::OneVector);
+            ForestExclusions.Add({FVector2D(Pos.X, Pos.Y), 1300.0});
+        }
+        int32 MonzaHospSeq = 0;
+        for (double StM : {5560.0, 5615.0, 5670.0, 5725.0, 5780.0, 42.0, 98.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const FVector Fwd = Survey.Along2D(Row);
+            const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+            const FVector Pos = Survey.Line[Row] + Right * 6850.0;
+            const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z);
+            const FTransform HXf(FRotator(0.0, Fwd.Rotation().Yaw + 180.0, 0.0), FVector(Pos.X, Pos.Y, GZ - 10.0), FVector::OneVector);
+            if ((MonzaHospSeq++ % 2) == 0) Wave3.PaddockHospitalityA.Add(HXf);
+            else Wave3.PaddockHospitalityB.Add(HXf);
+            ForestExclusions.Add({FVector2D(Pos.X, Pos.Y), 1600.0});
         }
         for (double RecStM : {530.0, 1755.0, 2220.0, 3680.0, 4880.0})
         {
@@ -493,31 +516,45 @@ void BuildMonzaScenery(
             }
         }
 
-        // Track 1.0 Wave 3 FIA Safety & Broadcast Suite, Timing Loops & Concrete Gravel Retaining Lips
+        // Track 1.1 Wave 1: FIA Safety & Broadcast Suite, Outer-Arc Tecpro, Continuous Gravel Lips & Monza IsTecproCovered!
+        struct FMonzaTecpro { double StartM, EndM; int32 Side; };
+        static constexpr FMonzaTecpro TecproRuns[] = {
+            { 475.0,  555.0, -1 }, // T1-T2 Rettifilo outer
+            {1705.0, 1795.0, +1 }, // T4-T5 Roggia outer
+            {2065.0, 2210.0, -1 }, // T6 Lesmo 1 outer
+            {2420.0, 2505.0, -1 }, // T7 Lesmo 2 outer
+            {3490.0, 3575.0, +1 }, // T8 Ascari entry outer
+            {3695.0, 3785.0, +1 }, // T10 Ascari exit outer
+            {4695.0, 4920.0, -1 }, // T11 Parabolica (Curva Alboreto) outer
+        };
+        auto IsTecproCovered = [&](double StM, int32 Side) -> bool
         {
-            // Red/white segmented Tecpro high-energy blocks at heavy-braking high-speed outer walls
-            struct FMonzaTecpro { double StartM, EndM; int32 Side; };
-            static constexpr FMonzaTecpro TecproRuns[] = {
-                { 475.0,  555.0, -1 }, // T1-T2 Rettifilo outer
-                {1705.0, 1795.0, +1 }, // T4-T5 Roggia outer
-                {2065.0, 2210.0, -1 }, // T6 Lesmo 1 outer
-                {2420.0, 2505.0, -1 }, // T7 Lesmo 2 outer
-                {3490.0, 3575.0, +1 }, // T8 Ascari entry outer
-                {3695.0, 3785.0, +1 }, // T10 Ascari exit outer
-                {4695.0, 4920.0, -1 }, // T11 Parabolica (Curva Alboreto) outer
-            };
+            for (const FMonzaTecpro& M : TecproRuns)
+            {
+                if (M.Side == Side && StM >= M.StartM - 2.0 && StM <= M.EndM + 2.0) return true;
+            }
+            return false;
+        };
+        {
+            // Outer-Arc-Length Segmented Tecpro (1.20 m single blocks on R < 60 m, 0.0 cm inward intrusion!)
             for (const FMonzaTecpro& T : TecproRuns)
             {
                 const int32 SideIdx = (T.Side > 0) ? 1 : 0;
-                for (double StM = T.StartM; StM <= T.EndM; StM += 2.42)
-                {
-                    const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
-                    const double WallDist = Survey.Wall(Row, SideIdx);
-                    const double SafeFront = FMath::Max(Survey.Width(Row) + 410.0, WallDist - 118.0);
-                    const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(T.Side) * (SafeFront + 32.0), -4.0);
-                    const double Yaw = Survey.Along2D(Row).Rotation().Yaw + (T.Side > 0 ? 180.0 : 0.0);
-                    Wave3.TecproBarriers.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
-                }
+                AppendOuterArcTecproRun(
+                    Wave3, T.StartM, T.EndM, T.Side,
+                    [&](double StM, FVector& OutCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm) -> bool
+                    {
+                        const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                        const double WallDist = Survey.Wall(Row, SideIdx);
+                        const double SafeFront = FMath::Max(Survey.Width(Row) + 410.0, WallDist - 118.0);
+                        const FVector Fwd = Survey.Along2D(Row);
+                        OutCenter = Survey.Line[Row];
+                        OutRight2D = FVector(-Fwd.Y, Fwd.X, 0.0);
+                        OutSafeFrontCm = SafeFront;
+                        const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(T.Side) * (SafeFront + 40.0), -4.0);
+                        OutGroundZCm = Pos.Z;
+                        return true;
+                    });
             }
 
             // High-Altitude Cantilever Broadcast TV Camera Towers (verified clear of Sopraelevata & stands)
@@ -594,28 +631,35 @@ void BuildMonzaScenery(
                     [&Survey](int32 Row, double LatCm, double ZOffCm) { return MonzaRoadOffsetSurface(Survey, Row, LatCm, ZOffCm); });
             }
 
-            // Beveled 3D Precast Concrete Gravel Retaining Lips along MonzaMeta::GravelZones transitions
+            // Track 1.1 Wave 1: Continuous Pure-Visual Spline-Extruded Concrete Gravel Retaining Lips
+            // Exposed <= 5.0 cm, buried 4.0 cm, per-vertex elevation conformance, ZERO corner gaps, NoCollision!
             for (const MonzaMeta::FMonzaGravelZoneMeta& Z : MonzaMeta::GravelZones)
             {
                 const int32 SideIdx = (Z.Side > 0) ? 1 : 0;
-                for (double StM = Z.StartM + 4.0; StM <= Z.EndM - 4.0; StM += 3.55)
+                TArray<FVector> LipPts;
+                for (double StM = Z.StartM + 3.0; StM <= Z.EndM - 3.0; StM += 2.0)
                 {
                     const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
                     const double LipLat = Survey.Width(Row) + 207.0 + Z.MinPavedMarginCm;
-                    if (LipLat >= Survey.Wall(Row, SideIdx) - 160.0) continue;
-                    const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(Z.Side) * LipLat, -1.5);
-                    const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
-                    Wave3.GravelRetainingLips.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector::OneVector);
+                    if (LipLat >= Survey.Wall(Row, SideIdx) - 160.0)
+                    {
+                        if (LipPts.Num() >= 2) AppendContinuousGravelRetainingLip(Wave3.ContinuousGravelLips, LipPts);
+                        LipPts.Reset();
+                        continue;
+                    }
+                    LipPts.Add(MonzaRoadOffsetSurface(Survey, Row, double(Z.Side) * LipLat, -1.5));
                 }
+                if (LipPts.Num() >= 2) AppendContinuousGravelRetainingLip(Wave3.ContinuousGravelLips, LipPts);
             }
         }
 
-        // Tyre Conveyor Belts along gravel traps (4.2 m belt runs along local Y -> +90 deg aligns flush with wall!)
+        // Tyre Conveyor Belts along gravel traps (Track 1.1 Wave 1 FIX: filter via IsTecproCovered to eliminate overlap behind Tecpro!)
         for (const MonzaMeta::FMonzaGravelZoneMeta& Z : MonzaMeta::GravelZones)
         {
             const int32 SideIdx = (Z.Side > 0) ? 1 : 0;
             for (double StM = Z.StartM + 8.0; StM < Z.EndM - 8.0; StM += 16.0)
             {
+                if (IsTecproCovered(StM, Z.Side)) continue;
                 const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
                 const double Front = FMath::Max(Survey.Width(Row) + 410.0, Survey.Wall(Row, SideIdx) - 110.0);
                 const FVector Pos = MonzaRoadOffsetSurface(Survey, Row, double(Z.Side) * Front, 0.0);
@@ -788,25 +832,23 @@ void BuildMonzaScenery(
                                    FVector(SX, SY, SGround - 16.0), FVector(SS, SS, SS));
                 }
             }
-            // Track 1.0 Wave 3: Zero-WPO 3D Parco di Monza woodland understory (ferns, low brush & oak leaf duff!)
-            if (DistFromTrackM <= 82.0 && Wave3.UnderstoryLeafLitter.Num() < 2600)
+            // Track 1.1 Wave 1: Offline-merged 4-5 m composite woodland-edge clusters (~64% fewer instances!)
+            // Concentrated strictly at exposed Parco di Monza tree roots (DistFromTrackM <= 68 m) -> recovers NaniteVB!
+            if (DistFromTrackM <= 68.0)
             {
-                const double LScale = Rng.FRandRange(0.95, 1.48);
-                Wave3.UnderstoryLeafLitter.Emplace(FRotator(0.0, Rng.FRandRange(0.0, 360.0), 0.0),
-                    FVector(X, Y, GroundCm - 3.0), FVector(LScale, LScale, Rng.FRandRange(0.85, 1.25)));
-                for (int32 Ui = 0; Ui < 2; ++Ui)
+                const int32 TotalClusters = Wave3.UnderstoryClusterA.Num()
+                    + Wave3.UnderstoryClusterB.Num() + Wave3.UnderstoryClusterC.Num();
+                if (TotalClusters < 2400 && Rng.FRand() < 0.78f)
                 {
-                    const double UAng = Rng.FRandRange(0.0, UE_DOUBLE_TWO_PI);
-                    const double UDist = Rng.FRandRange(125.0, 380.0);
-                    const double UX = X + FMath::Cos(UAng) * UDist;
-                    const double UY = Y + FMath::Sin(UAng) * UDist;
-                    if (!IsClearForTree(UX, UY, 4.5, 2.6)) continue;
-                    const double UZ = EvalMonzaTerrainZCm(Survey, TerrainEval, UX, UY, GroundCm);
-                    const double US = Rng.FRandRange(0.82, 1.36);
-                    const FTransform UXf(FRotator(Rng.FRandRange(-3.0, 3.0), Rng.FRandRange(0.0, 360.0), Rng.FRandRange(-3.0, 3.0)),
-                                         FVector(UX, UY, UZ - 4.0), FVector(US, US, US * Rng.FRandRange(0.85, 1.20)));
-                    if (Ui == 0 && Wave3.UnderstoryFerns.Num() < 3400) Wave3.UnderstoryFerns.Add(UXf);
-                    else if (Wave3.UnderstoryShrubs.Num() < 2200) Wave3.UnderstoryShrubs.Add(UXf);
+                    const double CS = Rng.FRandRange(0.92, 1.32);
+                    const FTransform CXf(
+                        FRotator(Rng.FRandRange(-3.0, 3.0), Rng.FRandRange(0.0, 360.0), Rng.FRandRange(-3.0, 3.0)),
+                        FVector(X, Y, GroundCm - 5.0),
+                        FVector(CS, CS, Rng.FRandRange(0.86, 1.18)));
+                    const float PickC = Rng.FRand();
+                    if (PickC < 0.36f) Wave3.UnderstoryClusterA.Add(CXf);
+                    else if (PickC < 0.68f) Wave3.UnderstoryClusterB.Add(CXf);
+                    else Wave3.UnderstoryClusterC.Add(CXf);
                 }
             }
         };
@@ -898,6 +940,50 @@ void BuildMonzaScenery(
                 const double PY = Y + Rng.FRandRange(-1400.0, 1400.0);
                 if (!IsClearForTree(PX, PY, 26.0, 22.0)) continue;
                 TryPlantBroadleaf(PX, PY, Rng.FRandRange(1450.0, 2300.0), 150.0, true, false);
+            }
+        }
+
+        // Track 1.1 Wave 1: Parco di Monza Outer FarOpaque Canopy Wall (185-235 m staggered perimeter ring)
+        // Seals every flat "grass-cuts-sky" horizon gap at Main Straight, Parabolica & Rettifilo with ~160 ragged woodland walls!
+        // Strictly bCastShadow=false, bVisibleInRayTracing=false, bAffectDistanceFieldLighting=false, NoCollision!
+        {
+            int32 WallIdx = 0;
+            for (double StM = 0.0; StM < LenM; StM += 56.0, ++WallIdx)
+            {
+                const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+                const FVector Fwd = Survey.Along2D(Row);
+                const FVector Right(-Fwd.Y, Fwd.X, 0.0);
+                for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+                {
+                    const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                    const double ExtraM = ((WallIdx + SideIdx) % 2 == 0) ? 185.0 : 230.0;
+                    const double OffCm = Survey.Wall(Row, SideIdx) + ExtraM * 100.0;
+                    const FVector Pt = Survey.Line[Row] + Right * (double(SideSign) * OffCm);
+                    if (!IsClearForTree(Pt.X, Pt.Y, 32.0, 26.0)) continue;
+                    const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Pt.X, Pt.Y, Pt.Z);
+                    const double ScXY = Rng.FRandRange(1.05, 1.32);
+                    const double ScZ  = Rng.FRandRange(1.00, 1.32);
+                    Wave3.SkylineFarTreeWalls.Emplace(
+                        FRotator(0.0, Fwd.Rotation().Yaw + Rng.FRandRange(-14.0, 14.0), 0.0),
+                        FVector(Pt.X, Pt.Y, GZ - 90.0),
+                        FVector(ScXY, 1.05, ScZ));
+                }
+            }
+            // Add low ivy/undergrowth clusters hugging the 1955 Sopraelevata concrete bridge pier roots
+            const double BrYawRad = FMath::DegreesToRadians(MonzaMeta::SopraelevataYawDeg);
+            const FVector BrAlong(FMath::Cos(BrYawRad), FMath::Sin(BrYawRad), 0.0);
+            const FVector BrSide(-BrAlong.Y, BrAlong.X, 0.0);
+            for (double SideSgn : {-1.0, +1.0})
+            {
+                for (double OffAlong : {-1500.0, -1100.0, +1100.0, +1500.0})
+                {
+                    const FVector P = FVector(MonzaMeta::SopraelevataXCm, MonzaMeta::SopraelevataYCm, 0.0)
+                        + BrAlong * OffAlong + BrSide * (SideSgn * 620.0);
+                    const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, P.X, P.Y, MonzaMeta::SopraelevataRoadZCm);
+                    Wave3.UnderstorySlopeSkirt.Emplace(
+                        FRotator(0.0, MonzaMeta::SopraelevataYawDeg + (SideSgn > 0 ? 0.0 : 180.0), 0.0),
+                        FVector(P.X, P.Y, GZ - 8.0), FVector(1.05, 1.0, 1.05));
+                }
             }
         }
     }
@@ -1091,30 +1177,10 @@ void BuildMonzaScenery(
         }
     }
 
-    // Track 1.0 Wave 3: Barrier-Edge & Royal Park Forest-Edge 3D Ferns & Oak Leaf Litter (Zero-WPO, bCastShadow=false)
-    if (MonzaMask.bBuilt && TerrainEval.IsValid())
-    {
-        FRandomStream BarrierRng(57933);
-        for (int32 Row = 0; Row < N; Row += 4)
-        {
-            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
-            {
-                if (Wave3.UnderstoryFerns.Num() >= 4800) break;
-                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
-                const double Wall = Survey.Wall(Row, SideIdx);
-                const double OffCm = Wall + BarrierRng.FRandRange(190.0, 560.0);
-                const FVector Base = MonzaRoadOffsetSurface(Survey, Row, double(SideSign) * OffCm, 0.0);
-                if (MonzaMask.SampleFlags(Base.X, Base.Y) != 0u) continue;
-                const double Z = TerrainEval.EvalZCm(Base.X, Base.Y);
-                const double S = BarrierRng.FRandRange(0.75, 1.28);
-                const FTransform Xf(FRotator(0.0, BarrierRng.FRandRange(0.0, 360.0), 0.0), FVector(Base.X, Base.Y, Z - 4.0), FVector(S, S, S));
-                if (BarrierRng.FRand() < 0.62f) Wave3.UnderstoryFerns.Add(Xf);
-                else if (Wave3.UnderstoryLeafLitter.Num() < 3400) Wave3.UnderstoryLeafLitter.Add(Xf);
-            }
-        }
-    }
+    // Track 1.1 Wave 1: Blind wall-behind understory loop removed (hidden behind solid Armco/Jersey walls);
+    // replaced by 4-5 m composite clusters concentrated at visible Parco di Monza tree bases & Sopraelevata piers!
 
-    // Track 1.0 Wave 3 FIA Safety/Broadcast Kit, 3D Recessed Grates, Timing Loops, Gravel Lips & Zero-WPO Understory!
+    // Track 1.0 Wave 3 / Track 1.1 Wave 1 FIA Safety/Broadcast Kit, Continuous Gravel Lips, Clustered Understory, Paddock & Skyline!
     PublishWave3TrackDetails(Track, VisualRoot, Wave3,
         TEXT("/Game/Track/ArchKit/Materials/MI_Understory_Monza.MI_Understory_Monza"),
         TEXT("MonzaScenery"));

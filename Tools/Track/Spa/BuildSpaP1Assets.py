@@ -898,10 +898,39 @@ def build_furniture():
 def build_landmarks():
     counts = {}
 
-    # (A) Iconic Eau Rouge / Raidillon Steep Hillside Grandstand (96 m x 22 m x 19.5 m) — WAVE 2B OVERHAUL!
+    # (A) Iconic Eau Rouge / Raidillon Steep Hillside Grandstand (96 m x 22 m x 19.5 m) — Track 1.1 Wave 1 Podium Detail!
     b = ObjBuilder()
     b.add_box("Concrete", 0.0, +220.0, -475.0, 9800.0, 2100.0, 1550.0, world_uv=True)
     b.add_box("Concrete", 0.0, -800.0, -340.0, 9800.0, 120.0, 1400.0, world_uv=True)
+    # Track 1.1 Wave 1: Break up the 98 m bare concrete retaining podium with structural vertical pilasters,
+    # mid-wall inspection gallery ledge + galvanized guardrail, expansion joint reveals, service doors & stairs!
+    for px in range(-4550, 4600, 650):
+        # Tapered concrete buttress pilaster rib projecting proud of the front base wall (-Y in OBJ = +Y in UE)
+        b.add_box("Concrete", float(px), -882.0, -360.0, 68.0, 56.0, 1360.0, world_uv=True)
+        b.add_box("DarkSteel", float(px) + 325.0, -862.0, -340.0, 12.0, 12.0, 1340.0)
+    # Mid-height horizontal service walkway ledge (Z = -140 cm) + safety guardrail along full 98 m face
+    b.add_box("Concrete", 0.0, -905.0, -140.0, 9820.0, 130.0, 38.0, world_uv=True)
+    b.add_box("DarkSteel", 0.0, -972.0, -140.0, 9824.0, 10.0, 42.0)
+    b.add_handrail("GalvSteel", (-4840.0, -955.0, -120.0), (+4840.0, -955.0, -120.0), height=96.0, post_step=320.0)
+    # Lower concrete plinth shadow band & maintenance service doors along podium face
+    b.add_box("Concrete", 0.0, -885.0, -840.0, 9840.0, 90.0, 420.0, world_uv=True)
+    for dx in (-2600.0, 0.0, +2600.0):
+        b.add_box("DarkSteel", dx, -870.0, -25.0, 150.0, 26.0, 215.0)
+        b.add_box("GalvSteel", dx, -884.0, +86.0, 168.0, 18.0, 14.0)
+    # Twin exterior galvanized maintenance access staircases climbing from lower walkway up to front concourse!
+    for sx_base, sdir in ((-3900.0, +1.0), (+3900.0, -1.0)):
+        n_st = 18
+        for si in range(n_st):
+            t = si / float(n_st - 1)
+            st_x = sx_base + sdir * (t * 620.0)
+            st_z = -120.0 + t * 440.0
+            b.add_box("DarkSteel", st_x, -990.0, st_z, 44.0, 96.0, 18.0)
+        b.add_beam("GalvSteel", (sx_base, -1036.0, -20.0), (sx_base + sdir * 620.0, -1036.0, 420.0), 3.6, segs=6)
+        b.add_beam("GalvSteel", (sx_base, -1036.0, -70.0), (sx_base + sdir * 620.0, -1036.0, 370.0), 2.4, segs=6)
+        for pi in range(5):
+            pt = pi / 4.0
+            b.add_beam("GalvSteel", (sx_base + sdir * pt * 620.0, -1036.0, -120.0 + pt * 440.0),
+                       (sx_base + sdir * pt * 620.0, -1036.0, -20.0 + pt * 440.0), 2.8, segs=6)
     for rx in (-4880.0, +4880.0):
         for ry in (-600.0, -100.0, +400.0, +900.0):
             b.add_beveled_pillar("DarkSteel", rx, ry, -840.0, 360.0, 46.0, 72.0, segs=8)

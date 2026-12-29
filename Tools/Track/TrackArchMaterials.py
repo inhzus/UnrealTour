@@ -592,9 +592,9 @@ def build_ardennes_shale_master(t_rock_b, t_rock_n, t_rock_orm, t_grime, mpc):
     irand = node(mat, "PerInstanceRandom", -2000, 300)
     wet = mpc_wetness(mat, mpc, -2000, 440)
 
-    p_tint = node(mat, "VectorParameter", -1440, -340, parameter_name="RockTint", default_value=u.LinearColor(0.58, 0.56, 0.53, 1.0))
-    p_moss = node(mat, "ScalarParameter", -1440, -160, parameter_name="MossAmount", default_value=0.72)
-    p_strata = node(mat, "ScalarParameter", -1440, -40, parameter_name="StrataStrength", default_value=0.85)
+    p_tint = node(mat, "VectorParameter", -1440, -340, parameter_name="RockTint", default_value=u.LinearColor(0.50, 0.50, 0.49, 1.0))
+    p_moss = node(mat, "ScalarParameter", -1440, -160, parameter_name="MossAmount", default_value=0.50)
+    p_strata = node(mat, "ScalarParameter", -1440, -40, parameter_name="StrataStrength", default_value=0.38)
 
     # Dipping Ardennes Devonian shale bedding (16-degree geological tilt!)
     uv_strata = custom(
@@ -632,29 +632,30 @@ float3 an = abs(N);
 float h = (an.y >= an.x) ? p.x : p.y;
 float dipZ = p.z + h * 0.28;
 
-// Layered sedimentary rock strata bands (weathered Belgian slate blue-grey + warm iron-ochre sandstone veins)
-float band1 = sin(dipZ * 4.4 + Grime.b * 3.0);
-float band2 = sin(dipZ * 12.0 + RockORM.b * 3.8);
-float strata = saturate(0.5 + 0.35 * band1 + 0.15 * band2);
-float3 slateDark = float3(0.115, 0.122, 0.132);
-float3 slateMid  = float3(0.215, 0.212, 0.200);
-float3 ochreVein = float3(0.275, 0.220, 0.152);
-float3 strataCol = lerp(slateDark, lerp(slateMid, ochreVein, smoothstep(0.60, 0.94, strata)), strata);
+// Non-periodic organic Devonian shale variation (Track 1.1 Wave 1: softened periodic bands -> zero stripes!)
+float warp = Grime.b * 4.2 + Grime.g * 2.6 + RockORM.b * 1.8;
+float band1 = sin(dipZ * 2.6 + warp);
+float band2 = sin(dipZ * 6.2 - warp * 1.3 + h * 0.35);
+float strata = saturate(0.5 + 0.24 * band1 + 0.14 * band2 + 0.18 * (Grime.g - 0.5));
+float3 slateDark = float3(0.118, 0.125, 0.134);
+float3 slateMid  = float3(0.205, 0.204, 0.194);
+float3 ochreVein = float3(0.255, 0.214, 0.158);
+float3 strataCol = lerp(slateDark, lerp(slateMid, ochreVein, smoothstep(0.62, 0.94, strata)), strata);
 
-// Blend calibrated strata palette with SlateRock detail texture (avoid triple-darkening!)
+// Blend calibrated rock detail texture with organic sedimentary variation
 float rockLum = max(dot(RockBase, float3(0.3, 0.59, 0.11)), 0.04);
 float3 rockDetail = RockBase / rockLum;
-float3 col = lerp(RockBase * Tint * 2.15, strataCol * lerp(float3(1.0, 1.0, 1.0), rockDetail, 0.55) * Tint * 1.45, StrataStr * 0.78);
-col *= lerp(0.76, 1.18, RockORM.r) * (0.92 + 0.16 * (Rand - 0.5));
+float3 col = lerp(RockBase * Tint * 2.05, strataCol * lerp(float3(1.0, 1.0, 1.0), rockDetail, 0.62) * Tint * 1.42, StrataStr * 0.65);
+col *= lerp(0.78, 1.16, RockORM.r) * (0.92 + 0.16 * (Rand - 0.5));
 
 // Vertical groundwater seepage dark streaks down cliff faces
 float seep = Grime.r * (1.0 - smoothstep(0.45, 0.78, abs(N.z)));
-col *= (1.0 - seep * 0.30);
+col *= (1.0 - seep * 0.28);
 
-// Natural Ardennes olive-green moss & lichen settling on upward-facing rock ledges
-float upLedge = smoothstep(0.54, 0.86, N.z);
-float mossMask = saturate(upLedge * MossAmt * smoothstep(0.32, 0.76, Grime.g * 0.7 + RockORM.b * 0.5));
-float3 mossCol = float3(0.072, 0.112, 0.042) * (0.85 + 0.30 * Grime.b);
+// Natural Ardennes olive-green moss ONLY on truly horizontal top ledges & upper crest
+float upLedge = smoothstep(0.68, 0.90, N.z);
+float mossMask = saturate(upLedge * MossAmt * smoothstep(0.32, 0.78, Grime.g * 0.65 + RockORM.b * 0.55));
+float3 mossCol = float3(0.048, 0.086, 0.030) * (0.85 + 0.30 * Grime.b);
 col = lerp(col, mossCol, mossMask * 0.78);
 
 // Wet rock darkening
@@ -689,11 +690,11 @@ float3 p = Pos * 0.01;
 float3 an = abs(N);
 float h = (an.y >= an.x) ? p.x : p.y;
 float dipZ = p.z + h * 0.28;
-float strataRidge = cos(dipZ * 13.5) * 0.28 * StrataStr * (nearFade + 0.5 * midFade);
-float2 n = RockN.xy * (1.18 * nearFade + 0.62 * midFade) + float2(0.0, strataRidge);
+float strataRidge = cos(dipZ * 6.5 + Grime.g * 4.5) * 0.065 * StrataStr * (nearFade + 0.4 * midFade);
+float2 n = RockN.xy * (1.12 * nearFade + 0.58 * midFade) + float2(0.0, strataRidge);
 return normalize(float3(n, 1.0));
 """,
-        3, Pos=wpos, N=vnorm, RockN=(s_rn, "RGB"), StrataStr=p_strata,
+        3, Pos=wpos, N=vnorm, RockN=(s_rn, "RGB"), Grime=(s_gr, "RGB"), StrataStr=p_strata,
     )
     out(shale_n, "NORMAL")
     save_mat(mat)
@@ -748,26 +749,28 @@ float h = (an.y >= an.x) ? p.x : p.y;
 float isVert = 1.0 - smoothstep(0.55, 0.85, abs(N.z));
 float isSoffit = smoothstep(-0.45, -0.85, N.z);
 
-// Horizontal poured concrete formwork lift lines every 1.25 m + vertical joint every 4.0 m
+// Horizontal poured concrete formwork lift lines every 1.25 m + vertical joint every 4.0 m + tie-rod holes
 float fw = length(fwidth(float2(h, p.z)));
 float seamVis = 1.0 - smoothstep(0.18, 0.72, fw);
 float liftLine = (1.0 - smoothstep(0.010, 0.026, abs(frac(p.z / 1.25) - 0.5) * 2.0)) * seamVis * isVert;
 float jointLine = (1.0 - smoothstep(0.008, 0.020, abs(frac(h / 4.0) - 0.5) * 2.0)) * seamVis * isVert;
+float2 tieCell = abs(frac(float2(h / 1.333, p.z / 1.25)) - 0.5) * float2(1.333, 1.25);
+float tieHole = (1.0 - smoothstep(0.022, 0.042, length(tieCell))) * seamVis * isVert;
 
-float3 col = Col * lerp(0.74, 1.12, ORM.r) * (0.90 + 0.20 * (Grime.b - 0.5));
-col *= (1.0 - liftLine * 0.22 - jointLine * 0.28);
+float3 col = Col * lerp(0.72, 1.10, ORM.r) * (0.88 + 0.22 * (Grime.b - 0.5));
+col *= (1.0 - liftLine * 0.24 - jointLine * 0.30 - tieHole * 0.38);
 
 // Prominent vertical rainwater tear-stain streaks hanging down girder & pier faces
-float tearWave = smoothstep(0.32, 0.84, Grime.r) * (0.65 + 0.35 * sin(h * 1.9 + Grime.g * 4.0));
+float tearWave = smoothstep(0.30, 0.82, Grime.r) * (0.65 + 0.35 * sin(h * 1.9 + Grime.g * 4.0));
 float tearStreak = saturate(tearWave * DripStr * isVert);
-col = lerp(col, col * float3(0.46, 0.45, 0.42), tearStreak * 0.82);
+col = lerp(col, col * float3(0.44, 0.43, 0.40), tearStreak * 0.84);
 
-// Historic efflorescence / lichen patina patches (strong on 1955 Monza Sopraelevata!)
-float patina = smoothstep(0.54, 0.86, Grime.g) * Age;
-col = lerp(col, col * float3(0.68, 0.72, 0.56) + float3(0.018, 0.022, 0.012), patina * 0.52);
+// Warm/cool weathered mineral staining + efflorescence/lichen patina (strong on 1955 Monza Sopraelevata!)
+float patina = smoothstep(0.50, 0.84, Grime.g) * Age;
+col = lerp(col, col * float3(0.66, 0.70, 0.54) + float3(0.016, 0.020, 0.010), patina * 0.56);
 
 // Underside soffit natural occlusion darkening
-col *= lerp(1.0, 0.68, isSoffit);
+col *= lerp(1.0, 0.62, isSoffit);
 col *= lerp(1.0, 0.56, Wet * 0.82);
 return max(col, 0.0);
 """,
@@ -1013,8 +1016,8 @@ def main():
     # 2. Spa-Francorchamps Material Instances (Eau Rouge 3D Shale Cliff + Gabion + Pits/Stands)
     # ------------------------------------------------------------------
     make_mi("MI_Spa_ShaleCliff", m_shale,
-            vectors={"RockTint": (0.58, 0.56, 0.54)},
-            scalars={"MossAmount": 0.78, "StrataStrength": 0.90})
+            vectors={"RockTint": (0.48, 0.48, 0.47)},
+            scalars={"MossAmount": 0.48, "StrataStrength": 0.38})
     make_mi("MI_Spa_GabionStone", m_shale,
             vectors={"RockTint": (0.50, 0.49, 0.46)},
             scalars={"MossAmount": 0.32, "StrataStrength": 0.55})

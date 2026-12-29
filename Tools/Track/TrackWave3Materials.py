@@ -456,6 +456,25 @@ def main():
         vectors={"BaseColor": (0.012, 0.018, 0.028)},
         scalars={"Roughness": 0.08, "Metallic": 0.12, "Specular": 0.72, "NormalStrength": 0.02, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0},
     )
+    # Track 1.1 Wave 1: Matte Opaque Skyline Silhouette Materials (zero shimmer, zero shadows, zero WPO)
+    make_mi(
+        "MI_Arch_SkylineCanopy",
+        m_arch,
+        vectors={"BaseColor": (0.032, 0.056, 0.026)},
+        scalars={"Roughness": 0.95, "Metallic": 0.0, "Specular": 0.04, "DetailTileM": 6.0, "NormalStrength": 0.25, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.0},
+    )
+    make_mi(
+        "MI_Arch_SkylineBark",
+        m_arch,
+        vectors={"BaseColor": (0.042, 0.030, 0.018)},
+        scalars={"Roughness": 0.95, "Metallic": 0.0, "Specular": 0.06, "NormalStrength": 0.15, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.0},
+    )
+    make_mi(
+        "MI_Arch_SkylineMieHill",
+        m_arch,
+        vectors={"BaseColor": (0.044, 0.068, 0.062)},
+        scalars={"Roughness": 0.96, "Metallic": 0.0, "Specular": 0.03, "DetailTileM": 18.0, "NormalStrength": 0.18, "RainGrimeStrength": 0.0, "BaseSplashStrength": 0.0, "BaseMossStrength": 0.0, "TyreScuffStrength": 0.0},
+    )
 
     # ------------------------------------------------------------------
     # 4-Circuit Biome Forest Understory Material Instances (Zero WPO!)

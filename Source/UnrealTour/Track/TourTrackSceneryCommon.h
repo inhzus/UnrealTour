@@ -237,6 +237,8 @@ struct FWave3TrackDetails
 {
     // FIA safety & broadcast trackside kit
     TArray<FTransform> TecproBarriers;
+    TArray<FTransform> TecproSingleRed;    // Track 1.1 Wave 1: 1.20 m single red block for tight bends (R < 60 m)
+    TArray<FTransform> TecproSingleWhite;  // Track 1.1 Wave 1: 1.20 m single white block for tight bends (R < 60 m)
     TArray<FTransform> FiaMarshalPosts;
     TArray<FTransform> TVCameraTowers;
     TArray<FTransform> ApexCamBoxes;
@@ -245,16 +247,35 @@ struct FWave3TrackDetails
     TArray<float>      CornerSignIndices; // 0..18 -> T1..T19, 19 -> PIT
     TArray<FTransform> PitBollards;
 
-    // Micro-geometry: 3D recessed slotted cast-iron grates, flush timing-loop tar cuts & gravel retaining lips
+    // Micro-geometry: 3D recessed slotted cast-iron grates, flush timing-loop tar cuts & continuous gravel lips
     TArray<FTransform> RecessedDrainGrates;
     TArray<FTransform> TimingLoopCuts;
     TArray<FTransform> TimingJunctionBoxes;
-    TArray<FTransform> GravelRetainingLips;
+    TArray<FTransform> GravelRetainingLips; // Legacy discrete ISM (kept empty in Track 1.1; replaced by ContinuousGravelLips!)
+    FBatch             ContinuousGravelLips;
 
-    // 3D Forest Understory (strictly Zero-WPO, bCastShadow=false, 45-95 m cull)
+    // 3D Forest Understory (strictly Zero-WPO, bCastShadow=false, 42-84 m smooth cull)
     TArray<FTransform> UnderstoryFerns;
     TArray<FTransform> UnderstoryShrubs;
     TArray<FTransform> UnderstoryLeafLitter;
+    // Track 1.1 Wave 1: Offline Blender-merged 4-5 m composite woodland-edge clusters (55-65% fewer instances!)
+    TArray<FTransform> UnderstoryClusterA;
+    TArray<FTransform> UnderstoryClusterB;
+    TArray<FTransform> UnderstoryClusterC;
+    TArray<FTransform> UnderstorySlopeSkirt; // Seam-sealing scrub/heather skirt (Spa Eau Rouge cliff rim & slope)
+
+    // Track 1.1 Wave 1: Shared Modular 2-Story Paddock Team Hospitality & Logistics Units
+    TArray<FTransform> PaddockHospitalityA;
+    TArray<FTransform> PaddockHospitalityB;
+
+    // Track 1.1 Wave 1: Low-Poly Opaque Skyline Silhouettes (strictly bCastShadow=false, zero RT/DF!)
+    TArray<FTransform> SkylineFarTreeWalls;
+    TArray<FTransform> SkylineMieHills;
+    TArray<FTransform> SkylineParkPavilions;
+    TArray<FTransform> SkylineAirfieldHangars;
+
+    // Diagnostic telemetry for Tecpro zero-intrusion verification
+    double MaxTecproIntrusionCm = 0.0;
 
     void AddCornerSign(const FTransform& Xf, int32 TurnNumber1Based)
     {
@@ -262,6 +283,27 @@ struct FWave3TrackDetails
         CornerSignIndices.Add(float(FMath::Clamp(TurnNumber1Based - 1, 0, 19)));
     }
 };
+
+/**
+ * Track 1.1 Wave 1: Continuous pure-visual beveled precast concrete gravel retaining lip extruded
+ * along per-vertex terrain-conforming 3D polyline points (exposed <= 5.0 cm, buried 4.0 cm,
+ * 28 cm wide, zero gaps, zero collision, eliminates 1,674 discrete ISM instances).
+ */
+void AppendContinuousGravelRetainingLip(
+    FBatch& OutBatch,
+    const TArray<FVector>& PolylinePts);
+
+/**
+ * Track 1.1 Wave 1: Outer-offset true 2D arc-length Tecpro barrier placement with outer-curve tangent
+ * alignment, automatic 1.20 m single red/white modules on tight curves (R < 60 m), and analytical
+ * 0.0 cm inward intrusion clamping on both track-facing corners of every block.
+ */
+void AppendOuterArcTecproRun(
+    FWave3TrackDetails& Details,
+    double StartM,
+    double EndM,
+    int32 SideSign,
+    TFunctionRef<bool(double StationM, FVector& OutRoadCenter, FVector& OutRight2D, double& OutSafeFrontCm, double& OutGroundZCm)> EvalStation);
 
 UStaticMesh* PublishStaticCustomDataNaniteISM(
     AActor& Owner,

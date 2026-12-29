@@ -19,6 +19,7 @@ Run via:
 from __future__ import annotations
 
 import math
+import random
 import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -501,9 +502,250 @@ def build_gravel_retaining_lip() -> ArchMeshBuilder:
     return b
 
 
+# ==============================================================================
+# 12. Track 1.1 Wave 1: 1.20 m Single-Block Tecpro Modules (Red & White)
+#     Used on tight corners (R < 60 m) for chord-free outer-arc wrapping with 0.0 cm intrusion!
+# ==============================================================================
+def build_tecpro_single(name: str, tmat: str) -> ArchMeshBuilder:
+    b = ArchMeshBuilder(name)
+    block_l = TECPRO_BLOCK_LEN_CM  # 120 cm
+    block_d = TECPRO_BLOCK_DEPTH_CM  # 76 cm
+    block_h = TECPRO_BLOCK_H_CM  # 106 cm
+    b.add_beveled_box(tmat, 0.0, 0.0, block_h * 0.5, block_l - 3.5, block_d, block_h, 4.4)
+    for rz in (24.0, 52.0, 80.0):
+        b.add_beveled_box(tmat, 0.0, -(block_d * 0.5 + 1.8), rz, block_l - 12.0, 4.8, 10.5, 1.4)
+    for sx in (-32.0, +32.0):
+        b.add_beveled_box("DarkSteel", sx, 0.0, block_h + 0.8, 9.0, block_d + 2.4, 2.6, 0.6)
+        b.add_beveled_box("DarkSteel", sx, -(block_d * 0.5 + 1.2), block_h * 0.5, 7.5, 2.6, block_h - 6.0, 0.5)
+    b.add_tube("GalvSteel", (block_l * 0.5 - 1.5, -18.0, 12.0), (block_l * 0.5 - 1.5, -18.0, block_h - 10.0), 3.4, segs=8)
+    b.add_tube("GalvSteel", (block_l * 0.5 - 1.5, +18.0, 12.0), (block_l * 0.5 - 1.5, +18.0, block_h - 10.0), 3.4, segs=8)
+    b.add_beveled_box("RubberPad", 0.0, 0.0, 3.0, block_l - 8.0, block_d + 6.0, 6.0, 1.0)
+    return b
+
+
+# ==============================================================================
+# 13. Track 1.1 Wave 1: 2 Shared Modular 2-Story Paddock Team Hospitality & Logistics Units
+#     Brings Monza, Suzuka, Spa & Silverstone paddock depth to parity (NoCollision Nanite ISM!)
+# ==============================================================================
+def build_paddock_hospitality_a() -> ArchMeshBuilder:
+    """Modern 2-story FIA Team Hospitality Motorhome Chalet (14.4 m x 7.6 m x 7.8 m)
+    with glazed ground/upper lounges, cantilevered rooftop viewing deck & front shade canopy."""
+    b = ArchMeshBuilder("SM_ArchKit_Paddock_HospitalityA")
+    w, d = 1440.0, 760.0
+    # Ground plinth & dark charcoal steel chassis frame (extends -25 cm below ground for slope seating)
+    b.add_beveled_box("Concrete", 0.0, 0.0, -5.0, w + 40.0, d + 40.0, 50.0, 2.5)
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 34.0, w, d, 28.0, 2.0)
+    # Ground floor main core + recessed front parallax curtain glazing (-Y in OBJ = +Y in UE)
+    b.add_beveled_box("Cladding", 0.0, +40.0, 200.0, w - 12.0, d - 90.0, 310.0, 2.8)
+    b.add_beveled_box("GlassLens", 0.0, -d * 0.5 + 14.0, 196.0, w - 160.0, 14.0, 255.0, 1.2)
+    for mx in (-600.0, -300.0, 0.0, +300.0, +600.0):
+        b.add_beveled_box("DarkSteel", mx, -d * 0.5 + 4.0, 196.0, 18.0, 24.0, 305.0, 1.0)
+    # Front cantilevered entrance canopy awning + side steps
+    b.add_beveled_box("DarkSteel", 0.0, -d * 0.5 - 88.0, 336.0, w - 60.0, 190.0, 18.0, 2.0)
+    b.add_beveled_box("TecproRed", 0.0, -d * 0.5 - 182.0, 336.0, w - 56.0, 12.0, 24.0, 1.2)
+    # Second story VIP hospitality suite (wider architectural overhang + smoked glass + horizontal brise-soleil)
+    b.add_beveled_box("DarkSteel", 0.0, -18.0, 368.0, w + 48.0, d + 64.0, 36.0, 2.4)
+    b.add_beveled_box("Cladding", 0.0, +30.0, 535.0, w + 24.0, d - 50.0, 298.0, 2.8)
+    b.add_beveled_box("GlassLens", 0.0, -d * 0.5 - 22.0, 535.0, w - 110.0, 14.0, 245.0, 1.2)
+    for mx in (-620.0, -310.0, 0.0, +310.0, +620.0):
+        b.add_beveled_box("DarkSteel", mx, -d * 0.5 - 30.0, 535.0, 18.0, 22.0, 295.0, 1.0)
+    # Rooftop terrace parapet, stainless safety railing & HVAC equipment modules
+    b.add_beveled_box("RoofMetal", 0.0, -10.0, 696.0, w + 56.0, d + 76.0, 28.0, 2.4)
+    b.add_beveled_box("TecproRed", 0.0, -d * 0.5 - 50.0, 696.0, w + 60.0, 10.0, 28.0, 1.2)
+    b.add_tube("GalvSteel", (-w * 0.48, -d * 0.5 - 34.0, 796.0), (+w * 0.48, -d * 0.5 - 34.0, 796.0), 3.0, segs=6)
+    for px in (-680.0, -340.0, 0.0, +340.0, +680.0):
+        b.add_tube("GalvSteel", (px, -d * 0.5 - 34.0, 708.0), (px, -d * 0.5 - 34.0, 796.0), 2.5, segs=6)
+    for hx in (-320.0, +320.0):
+        b.add_beveled_box("Cladding", hx, +190.0, 748.0, 210.0, 140.0, 78.0, 2.0)
+    return b
+
+
+def build_paddock_hospitality_b() -> ArchMeshBuilder:
+    """2-Story Modular Team Engineering & Logistics Paddock Unit (12.0 m x 6.8 m x 6.7 m)
+    with twin corrugated container modules, upper telemetry deck, exterior steel stair & awning."""
+    b = ArchMeshBuilder("SM_ArchKit_Paddock_HospitalityB")
+    w, d = 1200.0, 680.0
+    b.add_beveled_box("Concrete", 0.0, 0.0, -5.0, w + 36.0, d + 36.0, 48.0, 2.4)
+    # Ground floor twin engineering containers + front service roller bay
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 165.0, w, d, 290.0, 2.6)
+    b.add_beveled_box("Cladding", -300.0, -d * 0.5 - 4.0, 162.0, 460.0, 14.0, 235.0, 1.5)
+    b.add_beveled_box("GlassLens", +300.0, -d * 0.5 - 4.0, 175.0, 450.0, 14.0, 210.0, 1.2)
+    # Second floor office & hospitality lounge with dark structural cornice + light cladding
+    b.add_beveled_box("GalvSteel", 0.0, -14.0, 326.0, w + 34.0, d + 54.0, 30.0, 2.0)
+    b.add_beveled_box("Cladding", 0.0, +16.0, 478.0, w - 20.0, d - 36.0, 276.0, 2.6)
+    b.add_beveled_box("GlassLens", 0.0, -d * 0.5 - 6.0, 486.0, w - 180.0, 14.0, 188.0, 1.2)
+    for mx in (-440.0, -150.0, +150.0, +440.0):
+        b.add_beveled_box("DarkSteel", mx, -d * 0.5 - 12.0, 486.0, 16.0, 20.0, 220.0, 1.0)
+    b.add_beveled_box("RoofMetal", 0.0, 0.0, 628.0, w + 40.0, d + 48.0, 26.0, 2.2)
+    b.add_beveled_box("HazardYellow", 0.0, -d * 0.5 - 26.0, 628.0, w + 44.0, 8.0, 18.0, 1.0)
+    # Side galvanized steel access staircase (+X end)
+    for si in range(10):
+        t = si / 9.0
+        b.add_beveled_box("GalvSteel", w * 0.5 + 48.0, -240.0 + t * 420.0, 32.0 + t * 292.0, 86.0, 42.0, 12.0, 1.0)
+    b.add_tube("GalvSteel", (w * 0.5 + 88.0, -240.0, 128.0), (w * 0.5 + 88.0, +180.0, 420.0), 2.8, segs=6)
+    return b
+
+
+# ==============================================================================
+# 14. Track 1.1 Wave 1: Low-Poly Opaque Skyline Horizon Silhouettes
+#     Strictly NoCollision, bCastShadow=false, bVisibleInRayTracing=false, bAffectDF=false!
+# ==============================================================================
+def build_skyline_far_tree_wall() -> ArchMeshBuilder:
+    """56 m wide x 20 m tall irregular ragged multi-tier woodland silhouette
+    (replaces smooth ellipsoids with jagged conifer/broadleaf crown clusters; ~420 tris!)."""
+    b = ArchMeshBuilder("SM_ArchKit_Skyline_FarTreeWall")
+    rng = random.Random(91043)
+    # 16 staggered irregular woodland tree crowns across X = -2700..+2700 cm (organic ragged horizon!)
+    for i in range(16):
+        u = -1.0 + 2.0 * (i / 15.0)
+        cx = u * 2680.0 + rng.uniform(-110.0, 110.0)
+        cy = rng.uniform(-340.0, 340.0)
+        h_total = rng.uniform(1180.0, 2060.0)
+        r_base = rng.uniform(290.0, 480.0)
+        is_conifer = (i % 3 == 0)
+        # Grounded dark bark trunk extending well below Z=0
+        b.add_tube("SkylineBark", (cx, cy, -220.0), (cx, cy, h_total * 0.42), r_base * 0.14, segs=5)
+        if is_conifer:
+            # 2-tier ragged jagged conifer crown (matches Ardennes / Suzuka pine silhouettes!)
+            tiers = [
+                (h_total * 0.24, h_total * 0.68, r_base * 0.96, r_base * 0.32),
+                (h_total * 0.56, h_total * 1.04, r_base * 0.66, 18.0),
+            ]
+            segs = 6
+            for z0, z1, r0, r1 in tiers:
+                ph = rng.uniform(0.0, 6.283)
+                bot_pts, top_pts = [], []
+                for si in range(segs):
+                    a = 2.0 * math.pi * si / segs + ph
+                    j0 = rng.uniform(0.76, 1.24)
+                    j1 = rng.uniform(0.80, 1.20)
+                    bot_pts.append((cx + math.cos(a) * r0 * j0, cy + math.sin(a) * r0 * j0, z0 + rng.uniform(-45.0, 45.0)))
+                    top_pts.append((cx + math.cos(a + 0.22) * r1 * j1, cy + math.sin(a + 0.22) * r1 * j1, z1 + rng.uniform(-30.0, 30.0)))
+                apex = (cx + rng.uniform(-25.0, 25.0), cy + rng.uniform(-25.0, 25.0), z1 + 35.0)
+                for si in range(segs):
+                    sn = (si + 1) % segs
+                    if r1 > 25.0:
+                        b.add_quad("SkylineCanopy", bot_pts[si], bot_pts[sn], top_pts[sn], top_pts[si])
+                    else:
+                        b.add_tri("SkylineCanopy", bot_pts[si], bot_pts[sn], apex)
+        else:
+            # Irregular faceted broadleaf crown (2 stacked offset ruffled polygons, NOT smooth spheres!)
+            z_lo = h_total * 0.32
+            z_mid = h_total * 0.72
+            z_hi = h_total * (0.94 + rng.uniform(-0.06, 0.08))
+            segs = 6
+            ph = rng.uniform(0.0, 6.283)
+            ring_lo, ring_mid = [], []
+            for si in range(segs):
+                a = 2.0 * math.pi * si / segs + ph
+                rl = r_base * rng.uniform(0.74, 1.22)
+                rm = r_base * rng.uniform(0.68, 1.14)
+                ring_lo.append((cx + math.cos(a) * rl, cy + math.sin(a) * rl, z_lo + rng.uniform(-65.0, 65.0)))
+                ring_mid.append((cx + math.cos(a + 0.30) * rm, cy + math.sin(a + 0.30) * rm, z_mid + rng.uniform(-75.0, 85.0)))
+            crown_top = (cx + rng.uniform(-85.0, 85.0), cy + rng.uniform(-85.0, 85.0), z_hi)
+            for si in range(segs):
+                sn = (si + 1) % segs
+                b.add_quad("SkylineCanopy", ring_lo[si], ring_lo[sn], ring_mid[sn], ring_mid[si])
+                b.add_tri("SkylineCanopy", ring_mid[si], ring_mid[sn], crown_top)
+    return b
+
+
+def build_skyline_mie_hill() -> ArchMeshBuilder:
+    """380 m wide x 42 m tall broad gentle rolling Mie Prefecture distant mountain ridge
+    for Suzuka outer skyline sealing (gentle slopes, zero cones, < 300 tris!)."""
+    b = ArchMeshBuilder("SM_ArchKit_Skyline_MieHill")
+    nx, ny = 20, 7
+    w, d, h = 38000.0, 12000.0, 4200.0
+    grid: list[list[tuple[float, float, float]]] = []
+    for iy in range(ny):
+        vy = (iy / float(ny - 1)) * 2.0 - 1.0  # -1..+1
+        row = []
+        for ix in range(nx):
+            ux = (ix / float(nx - 1)) * 2.0 - 1.0  # -1..+1
+            px = ux * (w * 0.5)
+            py = vy * (d * 0.5)
+            env_x = max(0.0, 1.0 - ux * ux) ** 1.05
+            env_y = max(0.0, 1.0 - vy * vy) ** 1.15
+            # Broad multi-peak undulating mountain ridge silhouette (NO sharp cones!)
+            ridge = 0.66 + 0.20 * math.sin(ux * 4.2 + 0.7) + 0.14 * math.cos(ux * 8.3 - vy * 1.1) + 0.08 * math.sin(ux * 13.5)
+            pz = -600.0 + (h + 600.0) * env_x * env_y * ridge
+            row.append((px, py, pz))
+        grid.append(row)
+    acc = [[[0.0, 0.0, 0.0] for _ in range(nx)] for _ in range(ny)]
+    for iy in range(ny - 1):
+        for ix in range(nx - 1):
+            p00, p10, p11, p01 = grid[iy][ix], grid[iy][ix + 1], grid[iy + 1][ix + 1], grid[iy + 1][ix]
+            e1 = (p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2])
+            e2 = (p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2])
+            fnx = e1[1] * e2[2] - e1[2] * e2[1]
+            fny = e1[2] * e2[0] - e1[0] * e2[2]
+            fnz = e1[0] * e2[1] - e1[1] * e2[0]
+            if fnz < 0:
+                fnx, fny, fnz = -fnx, -fny, -fnz
+            for jy, jx in ((iy, ix), (iy, ix + 1), (iy + 1, ix + 1), (iy + 1, ix)):
+                acc[jy][jx][0] += fnx
+                acc[jy][jx][1] += fny
+                acc[jy][jx][2] += fnz
+    nrm = []
+    for iy in range(ny):
+        nr = []
+        for ix in range(nx):
+            nxv, nyv, nzv = acc[iy][ix]
+            ln = math.sqrt(nxv * nxv + nyv * nyv + nzv * nzv) + 1e-8
+            nr.append((nxv / ln, nyv / ln, nzv / ln))
+        nrm.append(nr)
+    for iy in range(ny - 1):
+        for ix in range(nx - 1):
+            b.add_quad("SkylineMieHill", grid[iy][ix], grid[iy][ix + 1], grid[iy + 1][ix + 1], grid[iy + 1][ix],
+                       n0=nrm[iy][ix], n1=nrm[iy][ix + 1], n2=nrm[iy + 1][ix + 1], n3=nrm[iy + 1][ix])
+    return b
+
+
+def build_skyline_park_pavilion() -> ArchMeshBuilder:
+    """Low-poly Suzuka Motopia amusement park pavilion & observation-arch silhouette around Ferris Wheel."""
+    b = ArchMeshBuilder("SM_ArchKit_Skyline_ParkPavilion")
+    b.add_beveled_box("Concrete", 0.0, 0.0, 30.0, 2400.0, 1400.0, 120.0, 2.5)
+    b.add_beveled_box("Cladding", 0.0, 0.0, 440.0, 2240.0, 1240.0, 720.0, 3.0)
+    b.add_beveled_box("GlassLens", 0.0, -622.0, 460.0, 1840.0, 16.0, 380.0, 1.2)
+    b.add_beveled_box("RoofMetal", 0.0, 0.0, 845.0, 2520.0, 1480.0, 88.0, 3.0)
+    b.add_beveled_box("TecproRed", 0.0, -746.0, 845.0, 2524.0, 14.0, 48.0, 1.5)
+    # Side attraction tower silhouette
+    b.add_beveled_box("Cladding", +880.0, +320.0, 1080.0, 420.0, 420.0, 620.0, 2.5)
+    b.add_tube("GalvSteel", (+880.0, +320.0, 1390.0), (+880.0, +320.0, 1780.0), 8.0, segs=6)
+    return b
+
+
+def build_skyline_airfield_hangar() -> ArchMeshBuilder:
+    """Classic British RAF / Silverstone perimeter curved-arch airfield hangar silhouette (34 m x 22 m x 11.5 m)."""
+    b = ArchMeshBuilder("SM_ArchKit_Skyline_AirfieldHangar")
+    w, d = 3400.0, 2200.0
+    # Vertical side walls (Z = -120..+640 cm) + recessed sliding hangar doors
+    b.add_beveled_box("Cladding", 0.0, 0.0, 260.0, w, d, 760.0, 3.0)
+    b.add_beveled_box("DarkSteel", 0.0, -d * 0.5 - 6.0, 280.0, w - 520.0, 16.0, 560.0, 1.8)
+    for dx in (-1100.0, -550.0, 0.0, +550.0, +1100.0):
+        b.add_beveled_box("GalvSteel", dx, -d * 0.5 - 16.0, 280.0, 16.0, 14.0, 560.0, 0.8)
+    # Curved vaulted roof profile extruded along Y (-d/2..+d/2) -> wait: add_extruded_profile extrudes along X!
+    # So build a 7-segment vaulted roof along X (width) with curved arch across Y (depth):
+    arch_pts: list[tuple[float, float]] = []
+    segs = 10
+    for i in range(segs + 1):
+        ang = math.pi * (1.0 - i / float(segs))  # pi -> 0
+        ay = math.cos(ang) * (d * 0.52)
+        az = 635.0 + math.sin(ang) * 490.0
+        arch_pts.append((ay, az))
+    arch_pts.append((+d * 0.52, 625.0))
+    arch_pts.append((-d * 0.52, 625.0))
+    b.add_extruded_profile("RoofMetal", arch_pts, -w * 0.51, +w * 0.51, closed=True, cap_ends=True, smooth_profile=True)
+    # Rooftop airfield wind/radar mast silhouette
+    b.add_tube("GalvSteel", (+1420.0, +680.0, 640.0), (+1420.0, +680.0, 1520.0), 10.0, segs=6)
+    return b
+
+
 def main() -> None:
     builders: list[tuple[str, ArchMeshBuilder]] = [
         ("SM_ArchKit_FIA_TecproBarrier", build_tecpro_barrier()),
+        ("SM_ArchKit_FIA_TecproSingleRed", build_tecpro_single("SM_ArchKit_FIA_TecproSingleRed", "TecproRed")),
+        ("SM_ArchKit_FIA_TecproSingleWhite", build_tecpro_single("SM_ArchKit_FIA_TecproSingleWhite", "TecproWhite")),
         ("SM_ArchKit_FIA_MarshalPost", build_fia_marshal_post()),
         ("SM_ArchKit_FIA_TVCameraTower", build_tv_camera_tower()),
         ("SM_ArchKit_FIA_ApexCamBox", build_apex_cam_box()),
@@ -514,6 +756,13 @@ def main() -> None:
         ("SM_ArchKit_FIA_TimingLoopCut", build_timing_loop_cut()),
         ("SM_ArchKit_FIA_TimingJunctionBox", build_timing_junction_box()),
         ("SM_ArchKit_FIA_GravelRetainingLip", build_gravel_retaining_lip()),
+        # Track 1.1 Wave 1: Shared Modular Paddock Hospitality + Low-Poly Skyline Silhouettes
+        ("SM_ArchKit_Paddock_HospitalityA", build_paddock_hospitality_a()),
+        ("SM_ArchKit_Paddock_HospitalityB", build_paddock_hospitality_b()),
+        ("SM_ArchKit_Skyline_FarTreeWall", build_skyline_far_tree_wall()),
+        ("SM_ArchKit_Skyline_MieHill", build_skyline_mie_hill()),
+        ("SM_ArchKit_Skyline_ParkPavilion", build_skyline_park_pavilion()),
+        ("SM_ArchKit_Skyline_AirfieldHangar", build_skyline_airfield_hangar()),
     ]
 
     total_tris = 0
@@ -525,7 +774,7 @@ def main() -> None:
         print(f"  Built {name:36s}: {n_tris:6d} tris  mats={rep.material_slots}")
 
     build_corner_number_atlas(OUT / "T_ArchKit_CornerNumbers.png")
-    print(f"Wave 3 FIA details complete: {len(builders)} meshes ({total_tris:,} total tris) + corner atlas in {OUT}")
+    print(f"Wave 3 / Track 1.1 Wave 1 details complete: {len(builders)} meshes ({total_tris:,} total tris) + corner atlas in {OUT}")
 
 
 if __name__ == "__main__":

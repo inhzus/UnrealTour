@@ -231,15 +231,28 @@ def build_textures() -> None:
     img.save(OUT / "T_Monza_PitWallMonitors.png")
 
     # Start Gantry Banner ("AUTODROMO NAZIONALE MONZA")
-    img = Image.new("RGB", (1024, 256), (18, 24, 34))
-    dr = ImageDraw.Draw(img)
-    dr.rectangle([0, 0, 1024, 24], fill=(22, 134, 50))
-    dr.rectangle([0, 24, 1024, 46], fill=(235, 235, 230))
-    dr.rectangle([0, 46, 1024, 70], fill=(196, 26, 24))
-    f_g = get_font(62)
-    txt = "AUTODROMO NAZIONALE MONZA"
+    # Track 1.1 Wave 1 FIX: SM_MonzaStartGantry beam face is 2600 cm x 200 cm (exact 13:1 aspect!).
+    # Compose at exact 13:1 aspect (2048 x 158) then resample smoothly to power-of-two 2048 x 256 so UE
+    # generates crisp full mipmaps while screen display restores 1:1 unstretched proportions (was 3.25x stretched!).
+    cw, ch = 2048, 158
+    canvas = Image.new("RGB", (cw, ch), (18, 24, 34))
+    dr = ImageDraw.Draw(canvas)
+    # Italian Tricolore top accent ribbon (Verde · Bianco · Rosso) + crisp bottom gold/white trim
+    dr.rectangle([0, 0, cw, 16], fill=(22, 134, 50))
+    dr.rectangle([0, 16, cw, 31], fill=(235, 235, 230))
+    dr.rectangle([0, 31, cw, 47], fill=(196, 26, 24))
+    dr.rectangle([0, ch - 8, cw, ch], fill=(210, 214, 220))
+    # Subtle motorsport diagonal end-chevrons matching FIA Grade 1 gantry framing
+    for sx in (36, cw - 156):
+        dr.polygon([(sx, ch - 18), (sx + 24, ch - 18), (sx + 48, 56), (sx + 24, 56)], fill=(22, 134, 50))
+        dr.polygon([(sx + 34, ch - 18), (sx + 58, ch - 18), (sx + 82, 56), (sx + 58, 56)], fill=(235, 235, 230))
+        dr.polygon([(sx + 68, ch - 18), (sx + 92, ch - 18), (sx + 116, 56), (sx + 92, 56)], fill=(196, 26, 24))
+    f_g = get_font(68)
+    txt = "AUTODROMO NAZIONALE MONZA   \u00B7   FIA GRADE 1"
     bb = dr.textbbox((0, 0), txt, font=f_g)
-    dr.text(((1024 - (bb[2] - bb[0])) * 0.5 - bb[0], 110), txt, fill=(238, 238, 234), font=f_g)
+    tw, th = bb[2] - bb[0], bb[3] - bb[1]
+    dr.text(((cw - tw) * 0.5 - bb[0], 48 + (ch - 56 - th) * 0.5 - bb[1]), txt, fill=(242, 244, 246), font=f_g)
+    img = canvas.resize((2048, 256), Image.Resampling.LANCZOS)
     img.save(OUT / "T_Monza_GantryBanner.png")
 
     # Pit Building Fascia Banner ("TEMPLE OF SPEED · MONZA GP")

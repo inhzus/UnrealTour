@@ -68,13 +68,64 @@ namespace TourAI
         bool bConverged = false;                 // true if |ResidualS| <= ToleranceS or bracket hit physical ceiling
     };
 
-    // AI 4.0 Wave 1 — Layer 1 Track & Vehicle Physics Self-Calibration Engine.
+    // AI 4.5 Pillar 1: Pure-SI Coupled Dual-Axle Friction-Circle Cornering Input/Output.
+    // Directly consumes TourTireMF62 staggered axle load sensitivity (FrontLoadRefN / RearLoadRefN / LoadSlope),
+    // TourAero (incl. Physics 1.3 circuit trim & asymmetric dirty-air downforce loss), 3D road banking/grade/vertical
+    // curvature, per-wheel L/R wet mu (TourWetPhysics), and Physics 1.3 per-axle thermal/wear/blister state.
+    struct FDualAxleCornerInput
+    {
+        TourBrakePlanner::FBrakeEnvelope Env;
+        double SpeedMps = 30.0;                 // [Physical] m/s, evaluation speed
+        double SignedCurvInvM = 0.0;            // [Physical] 1/m, + = right turn (left wheels outer), - = left turn
+        double GradeRad = 0.0;                  // [Physical] rad, road longitudinal slope (+ uphill)
+        double CamberRad = 0.0;                 // [Physical] rad, road transverse banking (+ right edge lower)
+        double VerticalCurvInvM = 0.0;          // [Physical] 1/m, + valley compression, - crest unloading
+        double WetMuScaleLeft = 1.0;            // [Physical] dimensionless, left wheel-track mu scale vs Env.Mu
+        double WetMuScaleRight = 1.0;           // [Physical] dimensionless, right wheel-track mu scale vs Env.Mu
+        double FrontThermalGripScale = 1.0;     // [Physical] dimensionless, front axle thermal + wear + blister mu scale
+        double RearThermalGripScale = 1.0;      // [Physical] dimensionless, rear axle thermal + wear + blister mu scale
+        double FrontAeroDirtyScale = 1.0;       // [Physical] dimensionless, front aero downforce retention in wake [0..1]
+        double RearAeroDirtyScale = 1.0;        // [Physical] dimensionless, rear aero downforce retention in wake [0..1]
+    };
+
+    struct FDualAxleCornerResult
+    {
+        double FrontAxleLatMps2 = 0.0;          // [Derived] m/s^2, front axle tire lateral limit F_y,max,F / (m * f_F)
+        double RearAxleLatMps2 = 0.0;           // [Derived] m/s^2, rear axle tire lateral limit F_y,max,R / (m * f_R)
+        double TireLimitingLatMps2 = 0.0;       // [Derived] m/s^2, min(FrontAxleLatMps2, RearAxleLatMps2)
+        double CombinedLatMps2 = 0.0;           // [Derived] m/s^2, 3D banked road-plane limiting lateral acceleration
+        double FrontAxleLoadN = 0.0;            // [Derived] N, total front axle vertical load F_z,F
+        double RearAxleLoadN = 0.0;             // [Derived] N, total rear axle vertical load F_z,R
+        double NormalGScale = 1.0;              // [Derived] dimensionless, 3D normal acceleration ratio g_norm / g
+        bool bFrontLimited = false;             // true when front axle saturates before rear axle
+    };
+
+    // AI 4.0 Wave 1 + AI 4.5 Pillar 1 — Layer 1 Track & Vehicle Physics Self-Calibration Engine.
     // Replaces all per-track (AiBrakeUseScale, bSteep3DCircuit, NarrowCurvyCorridor) and
     // per-car (!bGT3 0.945/0.940/0.930, hardcoded 0.38 m Huracan CG, IsoPaceTrimScale)
     // magic crutches with pure-SI vehicle dynamics and deterministic 1D Brent root-finding.
     class FTourAIPhysicsCalibrator
     {
     public:
+        // Compute effective per-axle grip scale from Physics 1.3 thermal + wear + irreversible blistering
+        // without double-counting when GripScale already includes blister loss.
+        static double ResolveEffectiveAxleThermalGrip(double AxleGripScale, double AxleBlister, bool bValid);
+
+        // Compute Physics 1.3 tread-thinning adjusted rear flash onset temperature (C).
+        static double ResolveThinnedFlashOnsetC(double BaseFlashOnsetC, double ZoneWearMax);
+
+        // Evaluate exact quasi-steady dual-axle lateral acceleration limit (m/s^2) on a 3D banked road
+        // with staggered MF6.2 load sensitivity, per-wheel outer/inner lateral load transfer & L/R wet mu,
+        // roll-camber compliance, and front/rear aero & thermal/blister balance. Zero heap allocations.
+        static FDualAxleCornerResult EvaluateDualAxleLateralLimit(const FDualAxleCornerInput& In);
+
+        // Solve coupled 3D dual-axle cornering speed v_lim(s) satisfying v^2 * |k| = a_y,max(s, v)
+        // via fixed-point iteration. Strictly 0 heap allocations.
+        static double SolveDualAxleCornerSpeedMps(
+            FDualAxleCornerInput In,
+            double MaxSpeedMps,
+            FDualAxleCornerResult* OutDiag = nullptr);
+
         // Compute Pacejka MF6.2 axle cornering stiffness C_axle = 2 * K_yalpha(F_z_wheel) [N/rad]
         // directly from MF6.2 PKy1, PKy2, PKy4, and F_z0 at static per-wheel vertical load.
         static double ComputeMf62AxleCorneringStiffNPerRad(

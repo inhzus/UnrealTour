@@ -14,6 +14,7 @@
 #include "../Track/TourTrackRegistry.h"
 #include "../Track/TourTrackWetness.h"
 #include "../Vehicle/TourVehicleRegistry.h"
+#include "../Vehicle/Physics/TourAero.h"
 #include "../Vehicle/Physics/TourTireMF62.h"
 #include "../Vehicle/Physics/TourWetPhysics.h"
 #include "../Vehicle/Physics/UltraDrive.h"
@@ -7682,6 +7683,395 @@ bool FTourAI45BaselineGuardrailsTest::RunTest(const FString&)
     PrintBase(FString::Printf(TEXT("elapsed_ms=%.2f"), ElapsedMs));
     TestTrue(FString::Printf(TEXT("AI45BaselineGuardrails executes cleanly in pure-math milliseconds (%.2f ms < 8000 ms)"), ElapsedMs),
         ElapsedMs < 8000.0);
+    return !HasAnyErrors();
+}
+
+// =============================================================================
+// Item 475 — AI 4.5 Workstream W1: Coupled Dual-Axle Friction-Circle Feasible
+// Speed Solver & Physics 1.3 Blister/Aero Closure Unit Verification Suite
+// =============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTourAI45W1FrictionCircleTests, "UnrealTour.Drive.AI45W1FrictionCircleTests",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTourAI45W1FrictionCircleTests::RunTest(const FString&)
+{
+    using namespace TourAI;
+
+    const double StartTimeS = FPlatformTime::Seconds();
+
+    auto BuildVehicleEnv = [](TourVehicleRegistry::EKind Kind, bool bFullWet,
+        ETourAeroTrimPackage Trim = ETourAeroTrimPackage::SilverstoneBaseline) -> TourDrive::FVehicleEnvelope
+    {
+        TourSettings::FTourSettings Set;
+        TourSettings::ResetToDefaults(Set);
+        TourUltra::FVehicleState VS;
+        VS.ApplyProfile(TourVehicleRegistry::ByKind(Kind));
+        TourSettings::InitializePhysics(Set, VS);
+        VS.AeroTrimPackage = Trim;
+        VS.BrakeDuctOpening = TourAero::BrakeDuctDefaultOpeningSentinel;
+        if (bFullWet)
+        {
+            TourSettings::ApplyTireCompound(TourAtmosphere::ETourTireCompound::Wet, VS, true);
+        }
+        TourDrive::FVehicleEnvelope Env;
+        Env.UseGT3(1.0, VS);
+        return Env;
+    };
+
+    auto MakeUniformWetSnap = [](double TrackLenM, float RainRate, float Wet, float DepthMm, float Rubber)
+        -> TSharedRef<TourWetness::FTourWetnessSnapshot>
+    {
+        TSharedRef<TourWetness::FTrackDrainageStaticField> StaticField =
+            MakeShared<TourWetness::FTrackDrainageStaticField>();
+        StaticField->TrackLengthM = TrackLenM;
+        StaticField->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+
+        TSharedRef<TourWetness::FTourWetnessSnapshot> Snap =
+            MakeShared<TourWetness::FTourWetnessSnapshot>();
+        Snap->Generation = 1;
+        Snap->TrackLengthM = TrackLenM;
+        Snap->Env.RainRateMmPerHr = RainRate;
+        Snap->Env.bWetActive = 1u;
+        Snap->PackedRGBA8.SetNumUninitialized(TourWetness::GridTexelCount);
+        Snap->StaticField = StaticField;
+
+        const FColor DynPix(
+            TourWetness::QuantizeUnitToU8(Wet),
+            TourWetness::QuantizeDepthMmToU8(DepthMm),
+            0, 128);
+        const FColor StaticPix(
+            128,
+            TourWetness::QuantizeDepthMmToU8(DepthMm),
+            255,
+            TourWetness::PackCanopyAndRubber(1.0f, Rubber));
+        for (int32 Idx = 0; Idx < TourWetness::GridTexelCount; ++Idx)
+        {
+            Snap->PackedRGBA8[Idx] = DynPix;
+            StaticField->PackedRGBA8[Idx] = StaticPix;
+        }
+        return Snap;
+    };
+
+    const TourDrive::FVehicleEnvelope AmgWetSuzEnv =
+        BuildVehicleEnv(TourVehicleRegistry::EKind::MercedesAmgGt3Evo, true, ETourAeroTrimPackage::SuzukaHighDownforce);
+    const TourDrive::FVehicleEnvelope AmgDryMonzaEnv =
+        BuildVehicleEnv(TourVehicleRegistry::EKind::MercedesAmgGt3Evo, false, ETourAeroTrimPackage::MonzaLowDrag);
+    const TourDrive::FVehicleEnvelope P992WetSuzEnv =
+        BuildVehicleEnv(TourVehicleRegistry::EKind::Porsche992Gt3R, true, ETourAeroTrimPackage::SuzukaHighDownforce);
+    const TourDrive::FVehicleEnvelope HurDryEnv =
+        BuildVehicleEnv(TourVehicleRegistry::EKind::HuracanGt3, false, ETourAeroTrimPackage::SilverstoneBaseline);
+
+    // -------------------------------------------------------------------------
+    // W1-T1: Coupled Dual-Axle Front/Rear Saturation & Outer-Wheel L/R Wet Load Transfer
+    // -------------------------------------------------------------------------
+    {
+        FDualAxleCornerInput AmgIn;
+        AmgIn.Env = AmgWetSuzEnv.BuildBrakeEnvelope();
+        AmgIn.Env.LateralUse = 0.92;
+        AmgIn.Env.DownforceUse = 0.95;
+        AmgIn.SpeedMps = 54.0;
+        AmgIn.SignedCurvInvM = +0.0080; // Right turn (left wheels outer)
+        AmgIn.WetMuScaleLeft = 0.85;
+        AmgIn.WetMuScaleRight = 0.85;
+        const FDualAxleCornerResult AmgRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(AmgIn);
+
+        FDualAxleCornerInput P992In = AmgIn;
+        P992In.Env = P992WetSuzEnv.BuildBrakeEnvelope();
+        P992In.Env.LateralUse = 0.92;
+        P992In.Env.DownforceUse = 0.95;
+        const FDualAxleCornerResult P992Res = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(P992In);
+
+        // Outer-wheel wet drop (left wheel on right turn) MUST hurt more than identical inner-wheel drop!
+        FDualAxleCornerInput OuterWetIn = AmgIn;
+        OuterWetIn.WetMuScaleLeft = 0.65;
+        OuterWetIn.WetMuScaleRight = 1.00;
+        FDualAxleCornerInput InnerWetIn = AmgIn;
+        InnerWetIn.WetMuScaleLeft = 1.00;
+        InnerWetIn.WetMuScaleRight = 0.65;
+        const FDualAxleCornerResult OuterWetRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(OuterWetIn);
+        const FDualAxleCornerResult InnerWetRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(InnerWetIn);
+
+        TestTrue(FString::Printf(
+            TEXT("W1-T1A: AMG GT3 front-limited on Suzuka Wet (ayF=%.2f < ayR=%.2f, frontLim=%d) & P992 finite (lim=%.2f)"),
+            AmgRes.FrontAxleLatMps2, AmgRes.RearAxleLatMps2, AmgRes.bFrontLimited ? 1 : 0, P992Res.CombinedLatMps2),
+            AmgRes.bFrontLimited
+            && AmgRes.FrontAxleLatMps2 < AmgRes.RearAxleLatMps2 - 0.30
+            && P992Res.CombinedLatMps2 > 6.0);
+
+        TestTrue(FString::Printf(
+            TEXT("W1-T1B: Lateral load transfer weights outer-wheel wet mu stronger than inner (outerWet=%.2f < innerWet=%.2f m/s^2)"),
+            OuterWetRes.CombinedLatMps2, InnerWetRes.CombinedLatMps2),
+            OuterWetRes.CombinedLatMps2 < InnerWetRes.CombinedLatMps2 - 1.5);
+    }
+
+    // -------------------------------------------------------------------------
+    // W1-T2: Zero-Lag Downward Feasibility (0 settle ticks) & Zero Super-Physical Attack Overspeed
+    // -------------------------------------------------------------------------
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SuzSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SuzukaGP);
+        TourDrive::FRoute SuzRoad;
+        SuzRoad.InitFromSurvey(SuzSurvey);
+        const double SuzLenM = SuzRoad.Length * 0.01;
+        const TSharedRef<TourWetness::FTourWetnessSnapshot> SuzWetSnap =
+            MakeUniformWetSnap(SuzLenM, 14.0f, 0.90f, 1.20f, 0.45f);
+        TourWetness::FTrackWetnessFieldView SuzWetView;
+        SuzWetView.Snapshot = &SuzWetSnap.Get();
+        SuzWetView.DefaultHalfWidthM = SuzRoad.HalfWidth * 0.01;
+        SuzWetView.GlobalRainIntensity = 1.0;
+        SuzWetView.MeanTrackWetness = 0.90;
+        SuzWetView.bWetActive = true;
+
+        TourDrive::FRacingDriver AmgNeut, AmgAtk;
+        AmgNeut.Plan(SuzRoad, AmgWetSuzEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        AmgAtk.Plan(SuzRoad, AmgWetSuzEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        AmgNeut.SetWetnessField(SuzWetView);
+        AmgAtk.SetWetnessField(SuzWetView);
+
+        const int32 SuzN = AmgNeut.Line.Points.Num() - 1;
+        int32 T1Edge = 0;
+        for (int32 K = 0; K < SuzN; ++K)
+        {
+            const double StM = AmgNeut.Line.Stations[K] * 0.01;
+            if (StM >= 180.0 && StM <= 650.0 && AmgNeut.Speed[K] > 45.0
+                && FMath::Abs(AmgNeut.SampleSignedCurvatureAhead(K, 55.0)) > 0.0040)
+            {
+                T1Edge = K;
+                break;
+            }
+        }
+        const double T1PlanLat = AmgNeut.SamplePlannedLateralOffsetM(T1Edge);
+        const double T1HalfW = AmgNeut.SampleHalfWidthM(T1Edge);
+        const double OffLat = FMath::Clamp(T1PlanLat + ((T1PlanLat > 0.0) ? -2.6 : +2.6),
+            -(T1HalfW - 1.6), +(T1HalfW - 1.6));
+        const FVector2D BasePt = AmgNeut.Line.Points[T1Edge];
+        const FVector2D Fwd = (AmgNeut.Line.Points[(T1Edge + 1) % SuzN] - BasePt).GetSafeNormal();
+        const FVector2D Right(-Fwd.Y, Fwd.X);
+        const FVector2D OffPos = BasePt + Right * ((OffLat - T1PlanLat) * 100.0);
+        const double V0 = AmgNeut.Speed[T1Edge];
+
+        TourDrive::FRacecraftInput NeutRc;
+        NeutRc.bActive = true;
+        NeutRc.bUseTrackCenterlineLat = true;
+        NeutRc.TargetTrackLateralM = OffLat;
+        NeutRc.BlendRateMps = 2.4;
+        NeutRc.bSideBySide = true;
+        NeutRc.NearestRivalGapM = 2.0;
+
+        TourDrive::FRacecraftInput AtkRc = NeutRc;
+        AtkRc.bCommittedAttack = true;
+        AtkRc.AeroDraft = 0.45;
+
+        AmgNeut.SetRacecraftInput(NeutRc);
+        AmgAtk.SetRacecraftInput(AtkRc);
+
+        double Tick0Cap = 0.0, SettledNeutCap = 0.0, SettledAtkCap = 0.0;
+        for (int32 Tick = 0; Tick < 20; ++Tick)
+        {
+            float S0 = 0.f, T0 = 0.f, B0 = 0.f, S1 = 0.f, T1 = 0.f, B1 = 0.f;
+            double K0 = 0.0, K1 = 0.0;
+            AmgNeut.Drive(1.0 / 60.0, T1Edge, OffPos, Fwd, Fwd * V0, 0.0, 0.02, 140.0, 265.0, 26.0, S0, T0, B0, K0);
+            AmgAtk.Drive(1.0 / 60.0, T1Edge, OffPos, Fwd, Fwd * V0, 0.0, 0.02, 140.0, 265.0, 26.0, S1, T1, B1, K1);
+            if (Tick == 0) Tick0Cap = AmgNeut.GetLastLongitudinalOutput().VBrakeKinematicMps;
+        }
+        SettledNeutCap = AmgNeut.GetLastLongitudinalOutput().VBrakeKinematicMps;
+        SettledAtkCap  = AmgAtk.GetLastLongitudinalOutput().VBrakeKinematicMps;
+        const double AtkRatio = (SettledNeutCap > 1.0) ? (SettledAtkCap / SettledNeutCap) : 1.0;
+
+        TestTrue(FString::Printf(
+            TEXT("W1-T2A: Zero-lag downward feasibility on Tick 0 (tick0=%.2f vs settled=%.2f m/s, diff=%.4f <= 0.10)"),
+            Tick0Cap, SettledNeutCap, FMath::Abs(Tick0Cap - SettledNeutCap)),
+            Tick0Cap < V0 - 1.0 && FMath::Abs(Tick0Cap - SettledNeutCap) <= 0.10);
+
+        TestTrue(FString::Printf(
+            TEXT("W1-T2B: Zero super-physical attack overspeed on Suzuka Wet (atk=%.2f <= neut=%.2f m/s, ratio=%.4f <= 1.001)"),
+            SettledAtkCap, SettledNeutCap, AtkRatio),
+            AtkRatio <= 1.001);
+    }
+
+    // -------------------------------------------------------------------------
+    // W1-T3: Coupled Quintic Path Curvature n''(s) Captured by SolveDisplacedArcBraking
+    // -------------------------------------------------------------------------
+    {
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        TourDrive::FRacingDriver Drv;
+        Drv.Plan(SilvRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+
+        const int32 N = Drv.Line.Points.Num() - 1;
+        int32 CornerIdx = 0;
+        for (int32 K = 0; K < N; ++K)
+        {
+            if (FMath::Abs(Drv.SignedCurvature[K]) >= 0.008 && Drv.Speed[K] >= 35.0)
+            {
+                CornerIdx = K;
+                break;
+            }
+        }
+        const double PlanLat = Drv.SamplePlannedLateralOffsetM(CornerIdx);
+        const double TurnSign = (Drv.SignedCurvature[CornerIdx] >= 0.0) ? +1.0 : -1.0;
+
+        FTourAITrajectorySolver::FOffLineSolveInput ConstIn;
+        ConstIn.Line = &Drv.Line;
+        ConstIn.SharedPlan = &Drv.SharedPlan;
+        ConstIn.BrakeEnv = HurDryEnv.BuildBrakeEnvelope();
+        ConstIn.LateralUse = Drv.Profile.LateralUse;
+        ConstIn.BrakeUse = Drv.Profile.BrakeUse;
+        ConstIn.DownforceUse = Drv.Profile.DownforceUse;
+        ConstIn.HereAlongM = Drv.Line.Stations[CornerIdx] * 0.01;
+        ConstIn.CurrentSpeedMps = Drv.Speed[CornerIdx];
+        ConstIn.bUseTrackCenterlineLat = true;
+        ConstIn.TargetTrackLateralM = PlanLat;
+        ConstIn.CurrentTrackLateralM = PlanLat;
+        ConstIn.bHasCurrentTrackLateral = true;
+
+        // Sharp inward quintic lane-change starting from 3.2 m outside into apex over 32 m -> significant n''(s).
+        const FQuinticLateralPoly InwardQuintic = FQuinticLateralPoly::Solve(
+            PlanLat - TurnSign * 3.2, 0.0, 0.0, PlanLat + TurnSign * 0.8, 0.0, 32.0);
+        FTourAITrajectorySolver::FOffLineSolveInput QuinticIn = ConstIn;
+        QuinticIn.QuinticPoly = &InwardQuintic;
+
+        const FDisplacedArcResult ConstRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(ConstIn);
+        const FDisplacedArcResult QuinticRes = FTourAITrajectorySolver::SolveDisplacedArcBraking(QuinticIn);
+        TestTrue(FString::Printf(
+            TEXT("W1-T3: Quintic lane-change n''(s) increases peak effective curvature (quintic=%.5f > const=%.5f 1/m)"),
+            QuinticRes.PeakEffectiveCurvInvM, ConstRes.PeakEffectiveCurvInvM),
+            QuinticRes.PeakEffectiveCurvInvM > ConstRes.PeakEffectiveCurvInvM + 0.001);
+    }
+
+    // -------------------------------------------------------------------------
+    // W1-T4: Physics 1.3 Aero Trim/Duct Drag + Asymmetric Blister & Tread-Thinning Closure
+    // -------------------------------------------------------------------------
+    {
+        // 4A. Circuit aero trim coupling: SuzukaHighDownforce > MonzaLowDrag high-speed cornering limit,
+        //     while MonzaLowDrag has lower straight drag area including duct drag.
+        const TourDrive::FVehicleEnvelope AmgDrySuzEnv =
+            BuildVehicleEnv(TourVehicleRegistry::EKind::MercedesAmgGt3Evo, false, ETourAeroTrimPackage::SuzukaHighDownforce);
+        FDualAxleCornerInput SuzAeroIn;
+        SuzAeroIn.Env = AmgDrySuzEnv.BuildBrakeEnvelope();
+        SuzAeroIn.Env.LateralUse = 0.92;
+        SuzAeroIn.Env.DownforceUse = 0.95;
+        SuzAeroIn.SpeedMps = 62.0;
+        SuzAeroIn.SignedCurvInvM = +0.0065;
+        FDualAxleCornerInput MonzaAeroIn = SuzAeroIn;
+        MonzaAeroIn.Env = AmgDryMonzaEnv.BuildBrakeEnvelope();
+        MonzaAeroIn.Env.LateralUse = 0.92;
+        MonzaAeroIn.Env.DownforceUse = 0.95;
+
+        const FDualAxleCornerResult SuzAeroRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(SuzAeroIn);
+        const FDualAxleCornerResult MonzaAeroRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(MonzaAeroIn);
+        TestTrue(FString::Printf(
+            TEXT("W1-T4A: Physics 1.3 SuzukaHighDownforce corner limit (%.2f) > MonzaLowDrag (%.2f m/s^2); Monza CdA (%.3f) < Suzuka CdA (%.3f)"),
+            SuzAeroRes.CombinedLatMps2, MonzaAeroRes.CombinedLatMps2, AmgDryMonzaEnv.BaseCdA, AmgDrySuzEnv.BaseCdA),
+            SuzAeroRes.CombinedLatMps2 > MonzaAeroRes.CombinedLatMps2 + 1.0
+            && AmgDryMonzaEnv.BaseCdA < AmgDrySuzEnv.BaseCdA - 0.10);
+
+        // 4B. Physics 1.3 blister non-double-counting & asymmetric front/rear axle saturation + tread-thinning onset.
+        const double NoDoubleCount = FTourAIPhysicsCalibrator::ResolveEffectiveAxleThermalGrip(0.94, 0.75, true);
+        const double BlisterOnly   = FTourAIPhysicsCalibrator::ResolveEffectiveAxleThermalGrip(1.00, 0.75, true);
+        const double ThinOnsetFresh = FTourAIPhysicsCalibrator::ResolveThinnedFlashOnsetC(132.0, 0.0);
+        const double ThinOnsetWorn  = FTourAIPhysicsCalibrator::ResolveThinnedFlashOnsetC(132.0, 0.80);
+
+        FDualAxleCornerInput CleanBlisterIn = SuzAeroIn;
+        FDualAxleCornerInput FrontBlisterIn = SuzAeroIn;
+        FrontBlisterIn.FrontThermalGripScale = BlisterOnly;
+        FDualAxleCornerInput RearBlisterIn = SuzAeroIn;
+        RearBlisterIn.RearThermalGripScale = BlisterOnly;
+        const FDualAxleCornerResult CleanBlisterRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(CleanBlisterIn);
+        const FDualAxleCornerResult FrontBlisterRes = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(FrontBlisterIn);
+        const FDualAxleCornerResult RearBlisterRes  = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(RearBlisterIn);
+
+        TestTrue(FString::Printf(
+            TEXT("W1-T4B: Blister non-double-count (%.4f == 0.9400), blisterOnly=%.4f (0.9400), thinOnset(worn=%.1f < fresh=%.1f C), frontBlister(ayF=%.2f<%.2f, ayR=%.2f==%.2f)"),
+            NoDoubleCount, BlisterOnly, ThinOnsetWorn, ThinOnsetFresh,
+            FrontBlisterRes.FrontAxleLatMps2, CleanBlisterRes.FrontAxleLatMps2,
+            FrontBlisterRes.RearAxleLatMps2, CleanBlisterRes.RearAxleLatMps2),
+            FMath::IsNearlyEqual(NoDoubleCount, 0.94, 1.e-6)
+            && FMath::IsNearlyEqual(BlisterOnly, 0.94, 1.e-6)
+            && ThinOnsetWorn < ThinOnsetFresh - 4.0
+            && FrontBlisterRes.FrontAxleLatMps2 < CleanBlisterRes.FrontAxleLatMps2 - 0.5
+            && FrontBlisterRes.RearAxleLatMps2 >= CleanBlisterRes.RearAxleLatMps2 - 0.05
+            && RearBlisterRes.RearAxleLatMps2 < CleanBlisterRes.RearAxleLatMps2 - 0.5);
+
+        // 4C. End-to-end blistered tire speed monotonicity in FRacingDriver::Drive() on Silverstone fast corner.
+        const TSharedRef<const TourCircuit::FTourCircuitSurvey> SilvSurvey =
+            TourTrackRegistry::GetSurvey(TourTrackRegistry::ETourCircuitId::SilverstoneGP);
+        TourDrive::FRoute SilvRoad;
+        SilvRoad.InitFromSurvey(SilvSurvey);
+        TourDrive::FRacingDriver CleanDrv, BlisterDrv;
+        CleanDrv.Plan(SilvRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        BlisterDrv.Plan(SilvRoad, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+        const int32 SilvN = CleanDrv.Line.Points.Num() - 1;
+        int32 FastEdge = 0;
+        for (int32 K = 0; K < SilvN; ++K)
+        {
+            if (CleanDrv.Curvature[K] > 0.0070 && CleanDrv.Speed[K] > 38.0) { FastEdge = K; break; }
+        }
+        FAITireThermalSnapshot FreshSnap;
+        FreshSnap.bValid = true;
+        FAITireThermalSnapshot BlisterSnap = FreshSnap;
+        BlisterSnap.FrontBlister = 0.85;
+        BlisterSnap.RearBlister = 0.85;
+        BlisterSnap.FrontZoneWearMax = 0.65;
+        BlisterSnap.RearZoneWearMax = 0.65;
+        CleanDrv.SetThermalSnapshot(FreshSnap);
+        BlisterDrv.SetThermalSnapshot(BlisterSnap);
+        const FVector2D CPt = CleanDrv.Line.Points[FastEdge];
+        const FVector2D CFwd = (CleanDrv.Line.Points[(FastEdge + 1) % SilvN] - CPt).GetSafeNormal();
+        const double CV = CleanDrv.Speed[FastEdge];
+        float S0 = 0.f, T0 = 0.f, B0 = 0.f, S1 = 0.f, T1 = 0.f, B1 = 0.f;
+        double CleanKph = 0.0, BlisterKph = 0.0;
+        CleanDrv.Drive(1.0 / 60.0, FastEdge, CPt, CFwd, CFwd * CV, 0.0, 0.02, 140.0, 265.0, 26.0, S0, T0, B0, CleanKph);
+        BlisterDrv.Drive(1.0 / 60.0, FastEdge, CPt, CFwd, CFwd * CV, 0.0, 0.02, 140.0, 265.0, 26.0, S1, T1, B1, BlisterKph);
+        TestTrue(FString::Printf(
+            TEXT("W1-T4C: Physics 1.3 blister snapshot reduces corner goal speed monotonically (blister=%.2f < clean=%.2f - 2.0 kph)"),
+            BlisterKph, CleanKph),
+            BlisterKph < CleanKph - 2.0);
+    }
+
+    // -------------------------------------------------------------------------
+    // W1-T5: Exact Dry Solo Passthrough Invariance Across All 4 Circuits
+    // -------------------------------------------------------------------------
+    {
+        const TourTrackRegistry::ETourCircuitId Circuits[4] = {
+            TourTrackRegistry::ETourCircuitId::SilverstoneGP,
+            TourTrackRegistry::ETourCircuitId::SpaFrancorchamps,
+            TourTrackRegistry::ETourCircuitId::SuzukaGP,
+            TourTrackRegistry::ETourCircuitId::MonzaGP
+        };
+        bool bExactPassthrough = true;
+        for (const auto Cid : Circuits)
+        {
+            const TSharedRef<const TourCircuit::FTourCircuitSurvey> Survey = TourTrackRegistry::GetSurvey(Cid);
+            TourDrive::FRoute Road;
+            Road.InitFromSurvey(Survey);
+            TourDrive::FRacingDriver Drv;
+            Drv.Plan(Road, HurDryEnv, 0.0, TourDrive::EAIDifficulty::High, TourDrive::EAIPersonality::Balanced);
+            const int32 N = Drv.Line.Points.Num() - 1;
+            for (int32 P = 0; P < 8; ++P)
+            {
+                const int32 Edge = (P * N) / 8;
+                const FVector2D Pos = Drv.Line.Points[Edge];
+                const FVector2D Fwd = (Drv.Line.Points[(Edge + 1) % N] - Pos).GetSafeNormal();
+                const double V = FMath::Max(25.0, Drv.Speed[Edge]);
+                float S = 0.f, T = 0.f, B = 0.f; double Kph = 0.0;
+                Drv.Drive(1.0 / 60.0, Edge, Pos, Fwd, Fwd * V, 0.0, 0.01, 140.0, 265.0, 26.0, S, T, B, Kph);
+                const auto& Lo = Drv.GetLastLongitudinalOutput();
+                if (Lo.bOffLineBrakeCompActive || !FMath::IsNearlyEqual(Lo.VBrakeKinematicMps, Lo.PlannedSpeedMps, 1.e-9))
+                {
+                    bExactPassthrough = false;
+                }
+            }
+        }
+        TestTrue(TEXT("W1-T5: Dry solo nominal-line passes SharedPlan.TargetSpeedMps straight through on 4/4 circuits"),
+            bExactPassthrough);
+    }
+
+    const double ElapsedMs = (FPlatformTime::Seconds() - StartTimeS) * 1000.0;
+    TestTrue(FString::Printf(TEXT("AI45W1FrictionCircleTests executes quickly (%.2f ms < 4000 ms)"), ElapsedMs),
+        ElapsedMs < 4000.0);
     return !HasAnyErrors();
 }
 #endif

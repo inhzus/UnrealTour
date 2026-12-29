@@ -26,14 +26,12 @@ namespace TourAI
         bool IsValid() const { return CenterPointsM.Num() >= 3 && BaseOffsetsM.Num() == CenterPointsM.Num(); }
     };
 
-    // Exact Displaced-Arc Curvature + Coupled Friction-Ellipse ggv Off-Line Braking Solver
-    // (RFC-AI-3.0-Racecraft Section 2.3).
-    // Replaces AI 2.0's punitive 0.68x straight-line braking penalty with true 2D displaced path
-    // curvature and coupled friction-ellipse backward speed integration:
-    //   - 100% straight-line braking capacity on straight approach (|kappa_eff| ~ 0)
-    //   - Exact friction-ellipse decel taper (1 - r_lat^2)^p as the car turns into a tighter inside arc
-    //   - Full legal asphalt width clamping from FTourCircuitSurvey::HalfWidthsCm
-    //   - Strictly 0 heap allocations per tick (TStaticArray<..., 31>, < 15 us CPU).
+    // AI 4.5 Pillar 1: Unified Coupled Dual-Axle Friction-Circle Backward Feasible Speed Solver.
+    // Directly consumes TourTireMF62 staggered axle load sensitivity, TourAero (incl. Physics 1.3
+    // circuit trim, duct drag & asymmetric dirty-air downforce loss), 3D banking/grade/vertical
+    // curvature, TourWetPhysics per-wheel L/R mu + NASA TN D-2056 hydroplaning, and Physics 1.3
+    // wear/blister snapshots along the actual C^2 planned path (zero empirical speed discounts,
+    // strictly 0 heap allocations per tick).
     class FTourAITrajectorySolver
     {
     public:
@@ -57,11 +55,18 @@ namespace TourAI
             double CurrentOffsetM = 0.0;
             double TargetOffsetM = 0.0;
             double TargetTrackLateralM = 0.0;
+            double CurrentTrackLateralM = 0.0;
+            bool bHasCurrentTrackLateral = false;
             bool bUseTrackCenterlineLat = false;
             bool bSideBySide = false;
             bool bActiveInsideDefense = false;
             double BlendRateMps = 2.5;
             double DirtyAirDownforceScale = 1.0;
+            double DirtyAirFrontDownforceScale = 1.0;
+            double DirtyAirRearDownforceScale = 1.0;
+            double DirtyAirDragScale = 1.0;
+            double LiveDraft = 0.0;
+            const FQuinticLateralPoly* QuinticPoly = nullptr;
             FAITireThermalSnapshot Thermal;
             // Wave 2B: Lock-free 2048x64 wetness view & mounted tire compound wet specs for 31-point (s,d) puddle braking.
             const TourWetness::FTrackWetnessFieldView* WetnessField = nullptr;

@@ -1,6 +1,8 @@
 #include "TourAITrajectorySolver.h"
 #include "TourAILateralSafety.h"
+#include "TourAIPhysicsCalibrator.h"
 #include "TourAISpatialField.h"
+#include "../TourRacingDriver.h"
 #include "HAL/CriticalSection.h"
 #include "Misc/ScopeLock.h"
 
@@ -109,28 +111,14 @@ namespace TrajectorySolverDetail
         TSharedPtr<const FCircuitLineFamilyBasis> Basis;
     };
 
-    // Named SI calibration constants for pure geometric Displaced-Arc & V/U Line-Family solver.
-    // AI 4.3 Wave 1: Deleted 23 empirical patch constants (13 TightHairpinOuter*, 7 TightHairpinInside*,
-    // 3 RearFlashConservation*) and duplicate DirtyAirFeedforwardWeight — replaced by pure 2D offset
-    // blending and lateral-drift radius geometry!
+    // Pure geometric constants for V/U Line-Family basis & displaced-arc curvature geometry.
+    // AI 4.5 W1: Deleted all 16 empirical off-line/wet/linked-S-bend discount & analytic scale patches
+    // (CleanAir*, SideBySideLinked*, CenterlineInsideAnalytic*, DefenseInsideAnalytic*, OutsideConstrainedOff*,
+    // WetCornerReserve, CurvedPuddleTrim, WetBrakeMargin, WetSpatialSmooth*, GeoScaledV margins).
     namespace TrajectorySolverCal
     {
         struct FTrajectorySolverConfig
         {
-            double CleanAirMaxOffsetGuardM;
-            double CleanAirMaxCurvRatio;
-            double CleanAirMinSpeedFrac;
-            double SideBySideLinkedCurvOnsetInvM;
-            double SideBySideLinkedCurvFullInvM;
-            double SideBySideLinkedWarmFlashOnC;
-            double SideBySideLinkedWarmFlashFullC;
-            double SideBySideLinkedLatUseTrim;
-            double CenterlineInsideMaxAnalyticOffsetM;
-            double CenterlineInsideAnalyticScale;
-            double DefenseInsideMaxAnalyticOffsetM;
-            double DefenseInsideAnalyticScale;
-            double DefenseInsideMinCurvInvM;
-            double DefenseInsideMaxApexDistM;
             double MinCenterlineHairpinRadiusM;
             double LineFamilyLateApexShiftVM;
             double LineFamilyEarlyTurnShiftUM;
@@ -144,24 +132,8 @@ namespace TrajectorySolverDetail
             double MinRelativeInsideRadiusM;
             double TightApexWindowHalfM;
             double LineFamilyCurvSpanM;
-            double OutsideConstrainedOffStartM;
-            double OutsideConstrainedOffFullM;
         };
         inline constexpr FTrajectorySolverConfig Cfg = {
-            .CleanAirMaxOffsetGuardM = 0.95,
-            .CleanAirMaxCurvRatio = 1.03,
-            .CleanAirMinSpeedFrac = 0.985,
-            .SideBySideLinkedCurvOnsetInvM = 0.0055,
-            .SideBySideLinkedCurvFullInvM = 0.0110,
-            .SideBySideLinkedWarmFlashOnC = 112.0,
-            .SideBySideLinkedWarmFlashFullC = 128.0,
-            .SideBySideLinkedLatUseTrim = 0.045,
-            .CenterlineInsideMaxAnalyticOffsetM = 2.50,
-            .CenterlineInsideAnalyticScale = 0.65,
-            .DefenseInsideMaxAnalyticOffsetM = 3.80,
-            .DefenseInsideAnalyticScale = 0.88,
-            .DefenseInsideMinCurvInvM = 0.0080,
-            .DefenseInsideMaxApexDistM = 60.0,
             .MinCenterlineHairpinRadiusM = 12.5,
             .LineFamilyLateApexShiftVM = 7.2,
             .LineFamilyEarlyTurnShiftUM = 6.0,
@@ -174,9 +146,7 @@ namespace TrajectorySolverDetail
             .DisplacedFineCurvStepM = 8.0,
             .MinRelativeInsideRadiusM = 8.0,
             .TightApexWindowHalfM = 8.0,
-            .LineFamilyCurvSpanM = 8.0,
-            .OutsideConstrainedOffStartM = 0.85,
-            .OutsideConstrainedOffFullM = 2.20
+            .LineFamilyCurvSpanM = 8.0
         };
     }
 
@@ -210,54 +180,61 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         return Out;
 
     const bool bWetFieldActive = (Input.WetnessField != nullptr && Input.WetnessField->IsWetActive());
-    if (!bWetFieldActive && !Input.bUseTrackCenterlineLat
-        && FMath::Abs(Input.CurrentOffsetM) < 0.20 && FMath::Abs(Input.TargetOffsetM) < 0.20)
+    const double FrontThermalMu = FTourAIPhysicsCalibrator::ResolveEffectiveAxleThermalGrip(
+        Input.Thermal.FrontGripScale, Input.Thermal.FrontBlister, Input.Thermal.bValid);
+    const double RearThermalMu = FTourAIPhysicsCalibrator::ResolveEffectiveAxleThermalGrip(
+        Input.Thermal.RearGripScale, Input.Thermal.RearBlister, Input.Thermal.bValid);
+    const double FrontDirtyDf = (Input.DirtyAirFrontDownforceScale < 0.999)
+        ? FMath::Clamp(Input.DirtyAirFrontDownforceScale, 0.50, 1.0)
+        : FMath::Clamp(Input.DirtyAirDownforceScale, 0.50, 1.0);
+    const double RearDirtyDf = (Input.DirtyAirRearDownforceScale < 0.999)
+        ? FMath::Clamp(Input.DirtyAirRearDownforceScale, 0.50, 1.0)
+        : FMath::Clamp(Input.DirtyAirDownforceScale, 0.50, 1.0);
+    const double FrontAeroBal = FMath::Clamp(Input.BrakeEnv.FrontAeroBalance, 0.20, 0.80);
+    const double NetDirtyDf = FrontAeroBal * FrontDirtyDf + (1.0 - FrontAeroBal) * RearDirtyDf;
+    const bool bHasDirtyAir = (Input.LiveDraft > 0.05) || (NetDirtyDf < 0.995);
+    const bool bHasThermalDegrade = Input.Thermal.bValid && (FMath::Min(FrontThermalMu, RearThermalMu) < 0.995);
+    const bool bOffNominalLine = Input.bUseTrackCenterlineLat
+        || (FMath::Abs(Input.CurrentOffsetM) >= 0.20)
+        || (FMath::Abs(Input.TargetOffsetM) >= 0.20);
+
+    // Exact dry solo invariance: when dry, on nominal line, in clean air with healthy tires, zero-overhead passthrough.
+    if (!bWetFieldActive && !bOffNominalLine && !bHasDirtyAir && !bHasThermalDegrade)
         return Out;
 
     const double LineLenM = Line.Length * 0.01;
     const double SafeSpeed = FMath::Max(PhysConst.MinCornerSpeedMps, Input.CurrentSpeedMps);
-
-    // Optional live Step 13 thermal grip scaling (1.0 when !bValid).
-    // Single dirty-air ownership: caller passes DirtyAirDownforceScale directly without duplicate 0.35 stacking.
-    const double ThermalGripScale = Input.Thermal.bValid
-        ? FMath::Clamp(0.5 * (Input.Thermal.FrontGripScale + Input.Thermal.RearGripScale), 0.72, 1.05)
-        : 1.0;
-    const double DirtyDfScale = FMath::Clamp(Input.DirtyAirDownforceScale, 0.65, 1.0);
-    const double EffDownforceUse = FMath::Clamp(Input.DownforceUse * DirtyDfScale, 0.1, 1.2);
-    const double EffLatUse = FMath::Clamp(Input.LateralUse * ThermalGripScale, PhysConst.MildRatio, 1.0);
-    const double EffBrakeUse = FMath::Clamp(Input.BrakeUse * ThermalGripScale, PhysConst.MildRatio, 1.0);
+    const double EffLatUse = FMath::Clamp(Input.LateralUse, PhysConst.MildRatio, 1.0);
+    const double EffBrakeUse = FMath::Clamp(Input.BrakeUse, PhysConst.MildRatio, 1.0);
+    const double BaseDownforceUse = FMath::Clamp(Input.DownforceUse, 0.1, 1.2);
     const double TrailExp = FMath::Clamp(Input.TrailBrakeExponent, 0.40, 2.0);
     const double Mass = FMath::Max(100.0, Input.BrakeEnv.MassKg);
     const double Gravity = FMath::Max(1.0, Input.BrakeEnv.Gravity);
 
     TourBrakePlanner::FBrakeEnvelope CornerEnv = Input.BrakeEnv;
     CornerEnv.LateralUse = EffLatUse;
-    CornerEnv.DownforceUse = EffDownforceUse;
-
-    TourBrakePlanner::FBrakeEnvelope BrakeLatEnv = Input.BrakeEnv;
-    BrakeLatEnv.LateralUse = FMath::Clamp(FMath::Max(EffLatUse * 0.99, 0.91), 0.91, 0.94);
-    BrakeLatEnv.DownforceUse = EffDownforceUse;
+    CornerEnv.DownforceUse = BaseDownforceUse;
 
     TourBrakePlanner::FBrakeEnvelope BrakeEnv = Input.BrakeEnv;
     BrakeEnv.BrakeUse = EffBrakeUse;
-    BrakeEnv.DownforceUse = EffDownforceUse;
+    BrakeEnv.DownforceUse = FMath::Clamp(BaseDownforceUse * NetDirtyDf, 0.1, 1.2);
+    // Physical slipstream wake drag loss during high-speed braking (TourAero::FAeroMap::DraftingStrength).
+    BrakeEnv.BaseCdA *= FMath::Clamp(Input.DirtyAirDragScale, 0.35, 1.0);
 
-    // 1. Sample 31 displaced 2D points across adaptive kinematic lookahead [0, D_look(v)] ahead of HereAlongM
-    //    (strictly stack-allocated, 0 heap alloc). D_look(v) = clamp(1.35 * v^2 / (2 * a_brk_eff), 180, 380) m
-    //    automatically adapts stride across the fixed 31-sample array for 290+ kph GT3 tow, wet/puddle braking & 350+ kph braking.
-    //    When bUseTrackCenterlineLat is true, build the exact parallel corridor along TargetTrackLateralM
-    //    so turn-in swings of the optimal racing line never distort the displaced corner arc.
+    // 1. Sample 31 nodes along the actual planned path n_plan(s) (quintic transition or corridor)
+    //    across adaptive kinematic braking lookahead [0, D_look(v)] (0 heap allocations).
     const TourBrakePlanner::FDecelBreakdown StraightDecel = TourBrakePlanner::DecelAtSpeed(BrakeEnv, SafeSpeed, 1.0);
-    double EffLookDecelMps2 = StraightDecel.DecelMps2;
+    double EffLookDecelMps2 = StraightDecel.DecelMps2 * FMath::Min(FrontThermalMu, RearThermalMu);
     if (bWetFieldActive)
     {
-        const double EstInitLatM = Input.bUseTrackCenterlineLat ? Input.TargetTrackLateralM : Input.CurrentOffsetM;
+        const double EstInitLatM = Input.bUseTrackCenterlineLat
+            ? (Input.bHasCurrentTrackLateral ? Input.CurrentTrackLateralM : Input.TargetTrackLateralM)
+            : Input.CurrentOffsetM;
         const FWheelTrackWetGripSample InitWet = WetGripCal::SampleWheelTracks(
             *Input.WetnessField, Input.HereAlongM, EstInitLatM, Input.HalfTrackM, Line.HalfWidth * 0.01,
             SafeSpeed, Input.DryMuBaseline, Input.WetMuBaseline, Input.NominalWheelLoadN, Input.TireWidthM,
             Input.WetDrainSpec, Input.bPlanBakedWet, -1.0, Input.PerceivedWetness);
-        const double InitWetScale = FMath::Clamp(InitWet.MuEffMean - 0.25 * InitWet.AbsSplitMu, 0.22, 1.0);
-        EffLookDecelMps2 = FMath::Max(3.5, StraightDecel.DecelMps2 * InitWetScale);
+        EffLookDecelMps2 = FMath::Max(3.5, EffLookDecelMps2 * FMath::Clamp(InitWet.MuEffMin, 0.18, 1.0));
     }
     const double AdaptiveLookaheadM = ComputeAdaptiveBrakeLookaheadM(SafeSpeed, EffLookDecelMps2);
     const double AdaptiveStepM = AdaptiveLookaheadM / double(MaxDisplacedArcSamples - 1);
@@ -266,15 +243,16 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     TStaticArray<double, MaxDisplacedArcSamples> OptSpeed;
     TStaticArray<double, MaxDisplacedArcSamples> OptSignedK;
     TStaticArray<double, MaxDisplacedArcSamples> AppliedOff;
+    TStaticArray<double, MaxDisplacedArcSamples> QuinticSlope;
+    TStaticArray<double, MaxDisplacedArcSamples> QuinticCurv;
     TStaticArray<double, MaxDisplacedArcSamples> GradeRad;
+    TStaticArray<double, MaxDisplacedArcSamples> SampleCamberRad;
     TStaticArray<double, MaxDisplacedArcSamples> SampleVertK;
     TStaticArray<double, MaxDisplacedArcSamples> SampleStationM;
     TStaticArray<double, MaxDisplacedArcSamples> SampleCenterLatM;
     TStaticArray<double, MaxDisplacedArcSamples> SampleHalfWM;
 
     const double TransitionRatePerM = FMath::Clamp(Input.BlendRateMps / SafeSpeed, 0.02, PhysConst.MildRatio);
-    // Compute a single smooth corridor edge margin from peak upcoming curvature so LegalOff[I]
-    // stays C^2-smooth across the 31-sample window without per-sample margin kinks.
     double PeakHorizonK = 0.0;
     for (int32 KIdx = 0; KIdx < MaxDisplacedArcSamples; KIdx += 3)
     {
@@ -284,6 +262,9 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     }
     const double CorridorEdgeMarginM = FTourAILateralSafety::ComputeCornerEdgeMarginM(
         SafeSpeed, PeakHorizonK, !Input.bUseTrackCenterlineLat);
+    const bool bUseQuinticPath = Input.bUseTrackCenterlineLat
+        && (Input.QuinticPoly != nullptr)
+        && (Input.QuinticPoly->LengthM > 1.0);
 
     for (int32 I = 0; I < MaxDisplacedArcSamples; ++I)
     {
@@ -306,33 +287,74 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const double SampleSpeedMps = FMath::Lerp(Plan.Samples[Edge].TargetSpeedMps, Plan.Samples[NextEdge].TargetSpeedMps, Alpha);
         const double SampleK = FMath::Lerp(Plan.Samples[Edge].SignedCurvatureInvM, Plan.Samples[NextEdge].SignedCurvatureInvM, Alpha);
 
-        // Smooth kinematic offset blend from CurrentOffsetM toward TargetOffsetM along the actual
-        // blend rate (pure 2D geometry — replaces hardcoded EvalOffsetM jump & TightHairpinInsideExit*).
-        const double MaxDeltaOff = TransitionRatePerM * DistAheadM;
-        const double KinOffsetM = Input.CurrentOffsetM
-            + FMath::Clamp(Input.TargetOffsetM - Input.CurrentOffsetM, -MaxDeltaOff, MaxDeltaOff);
-        const double RawLineOff = Input.bUseTrackCenterlineLat
-            ? (Input.TargetTrackLateralM - PlanLat) : KinOffsetM;
-        const double LegalOff = ClampRacecraftOffsetToLegalAsphalt(
-            PlanLat, RawLineOff, HalfW, Input.VehicleHalfWidthM, CorridorEdgeMarginM);
+        double RawLineOff = 0.0;
+        double QSlope = 0.0;
+        double QCurv = 0.0;
+        if (bUseQuinticPath)
+        {
+            const double PlanCenterLatM = Input.QuinticPoly->EvalPos(DistAheadM);
+            QSlope = Input.QuinticPoly->EvalSlope(DistAheadM);
+            QCurv = Input.QuinticPoly->EvalCurv(DistAheadM);
+            RawLineOff = PlanCenterLatM - PlanLat;
+        }
+        else if (Input.bUseTrackCenterlineLat)
+        {
+            const double StartCenterLatM = Input.bHasCurrentTrackLateral ? Input.CurrentTrackLateralM : Input.TargetTrackLateralM;
+            const double DeltaLat = Input.TargetTrackLateralM - StartCenterLatM;
+            const double AbsDelta = FMath::Abs(DeltaLat);
+            // Kinematic smooth transition length bounded by comfortable lane-change lateral acceleration (2.0 m/s^2)
+            // so high-speed gentle merges never synthesize an unphysical >2 G smoothstep curvature spike.
+            const double KinLatLenM = SafeSpeed * FMath::Sqrt(6.0 * AbsDelta / 2.0);
+            const double TransLenM = (AbsDelta > 1.e-4)
+                ? FMath::Max3(1.0, AbsDelta / TransitionRatePerM, KinLatLenM) : 1.0;
+            const double SmoothAlpha = (AbsDelta > 1.e-4)
+                ? SmoothStepRange(0.0, TransLenM, DistAheadM) : 1.0;
+            const double KinCenterLatM = StartCenterLatM + DeltaLat * SmoothAlpha;
+            RawLineOff = KinCenterLatM - PlanLat;
+        }
+        else
+        {
+            const double DeltaOff = Input.TargetOffsetM - Input.CurrentOffsetM;
+            const double AbsDelta = FMath::Abs(DeltaOff);
+            const double KinLatLenM = SafeSpeed * FMath::Sqrt(6.0 * AbsDelta / 2.0);
+            const double TransLenM = (AbsDelta > 1.e-4)
+                ? FMath::Max3(1.0, AbsDelta / TransitionRatePerM, KinLatLenM) : 1.0;
+            const double SmoothAlpha = (AbsDelta > 1.e-4)
+                ? SmoothStepRange(0.0, TransLenM, DistAheadM) : 1.0;
+            RawLineOff = Input.CurrentOffsetM + DeltaOff * SmoothAlpha;
+        }
+
+        // Preserve PlanLat's own legal white-line clearance so nominal-line / gentle-offset trajectories
+        // are NEVER artificially shoved away from the solved racing line by a wider off-line margin!
+        const double PlanEdgeClearanceM = FMath::Max(
+            TourBrakePlanner::RacingLineCalibration::DefaultHardAsphaltMinMarginM,
+            HalfW - Input.VehicleHalfWidthM - FMath::Abs(PlanLat));
+        const double EffectiveMarginM = FMath::Min(CorridorEdgeMarginM, PlanEdgeClearanceM);
+        const double LegalOff = (FMath::Abs(RawLineOff) < 1.e-4)
+            ? 0.0
+            : ClampRacecraftOffsetToLegalAsphalt(
+                PlanLat, RawLineOff, HalfW, Input.VehicleHalfWidthM, EffectiveMarginM);
         AppliedOff[I] = LegalOff;
+        QuinticSlope[I] = QSlope;
+        QuinticCurv[I] = QCurv;
         DispPts[I] = BasePtM + Nrm * LegalOff;
         OptSpeed[I] = SampleSpeedMps;
         OptSignedK[I] = SampleK;
         const double Grade = FMath::Lerp(Plan.Samples[Edge].Grade, Plan.Samples[NextEdge].Grade, Alpha);
         GradeRad[I] = FMath::Clamp(FMath::Atan(Grade), -0.52, 0.52);
+        SampleCamberRad[I] = FMath::Lerp(Plan.Samples[Edge].CamberRad, Plan.Samples[NextEdge].CamberRad, Alpha);
         SampleVertK[I] = FMath::Lerp(Plan.Samples[Edge].VerticalCurvInvM, Plan.Samples[NextEdge].VerticalCurvInvM, Alpha);
         SampleStationM[I] = SampleAlongM;
         SampleCenterLatM[I] = PlanLat + LegalOff;
         SampleHalfWM[I] = HalfW;
     }
 
-    // 2. Compute exact discrete displaced-path curvature K_eff[I] and displaced corner speed ceiling V_lim[I].
-    //    Straight segments (|K_opt| <= 0.0022) remain completely uncapped so pull-outs keep 100% tow speed.
+    // 2. Compute exact path curvature K_path(s) = (k_road + n'') / (1 - k_road * n) and coupled
+    //    dual-axle 3D quasi-steady cornering speed limit VLim[I] at every node (ZERO empirical discounts).
     TStaticArray<double, MaxDisplacedArcSamples> AbsKEff;
+    TStaticArray<double, MaxDisplacedArcSamples> SignedKEff;
     TStaticArray<double, MaxDisplacedArcSamples> SegLenM;
     TStaticArray<double, MaxDisplacedArcSamples> VLim;
-    TStaticArray<double, MaxDisplacedArcSamples> PrePuddleVLim;
     TStaticArray<TourWetness::FSurfaceWetnessSample, MaxDisplacedArcSamples> NodeSL;
     TStaticArray<TourWetness::FSurfaceWetnessSample, MaxDisplacedArcSamples> NodeSR;
     TStaticArray<FWheelTrackWetGripSample, MaxDisplacedArcSamples> NodeWetCache;
@@ -346,18 +368,39 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     {
         const double OptK = OptSignedK[I];
         const double AbsOptK = FMath::Abs(OptK);
+        // On the nominal racing line (|AppliedOff| < 0.15 m locally and no active quintic transition),
+        // use OptK directly to avoid coarse-stride 3-point finite-difference curvature noise.
+        const bool bOnNominalLocally = !bUseQuinticPath
+            && (FMath::Abs(AppliedOff[I]) < 0.15)
+            && (I == 0 || FMath::Abs(AppliedOff[I - 1]) < 0.15)
+            && (I + 1 >= MaxDisplacedArcSamples || FMath::Abs(AppliedOff[I + 1]) < 0.15);
         double SignedKDisp = OptK;
-        if ((AbsOptK > 0.0085 || AdaptiveStepM > TrajectorySolverDetail::TrajectorySolverCal::Cfg.DisplacedFineCurvStepM) && I >= 1 && I <= MaxDisplacedArcSamples - 2)
+        if (!bOnNominalLocally)
         {
-            SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
+            if ((AbsOptK > 0.0085 || AdaptiveStepM > TrajectorySolverDetail::TrajectorySolverCal::Cfg.DisplacedFineCurvStepM)
+                && I >= 1 && I <= MaxDisplacedArcSamples - 2)
+            {
+                SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
+            }
+            else if (I >= 2 && I <= MaxDisplacedArcSamples - 3)
+            {
+                SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 2], DispPts[I], DispPts[I + 2]);
+            }
+            else if (I >= 1 && I <= MaxDisplacedArcSamples - 2)
+            {
+                SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
+            }
         }
-        else if (I >= 2 && I <= MaxDisplacedArcSamples - 3)
+
+        // Exact analytical Frenet lane-change curvature kappa_path = (kappa_line + n'') / (1 - kappa_line * n).
+        if (bUseQuinticPath && FMath::Abs(QuinticCurv[I]) > 1.e-5)
         {
-            SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 2], DispPts[I], DispPts[I + 2]);
-        }
-        else if (I >= 1 && I <= MaxDisplacedArcSamples - 2)
-        {
-            SignedKDisp = TrajectorySolverDetail::SignedCircumCurvatureM(DispPts[I - 1], DispPts[I], DispPts[I + 1]);
+            const double FrenetDenom = FMath::Max(0.25, 1.0 - OptK * AppliedOff[I]);
+            const double QuinticPathK = (OptK + QuinticCurv[I]) / FrenetDenom;
+            if (FMath::Abs(QuinticPathK) > FMath::Abs(SignedKDisp))
+            {
+                SignedKDisp = QuinticPathK;
+            }
         }
 
         const bool bRoadCurves = AbsOptK > PhysConst.CurvStraightInvM;
@@ -365,6 +408,7 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
         const bool bOutsideOfBend = bRoadCurves && ((OptK * AppliedOff[I]) < 0.0) && (FMath::Abs(AppliedOff[I]) > 0.40);
 
         double EffAbsK = AbsOptK;
+        double EffSignedK = OptK;
         if (bInsideOfBend)
         {
             if (FirstInsideCornerSign == 0.0 && AbsOptK >= PhysConst.CurvTightInvM)
@@ -374,147 +418,70 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
             using namespace TrajectorySolverDetail::TrajectorySolverCal;
             const double InsideM = FMath::Abs(AppliedOff[I]);
             const double ROpt = 1.0 / AbsOptK;
-            const double SampleDistM = double(I) * AdaptiveStepM;
-            // For track-centerline parallel corridors (Item 329 Wave 4), SignedKDisp already captures
-            // the exact 2D parallel path curvature; cap nominal analytic inside-radius reduction at 0.65
-            // so standing-start/passing columns do not stall. When actively defending the inside line
-            // (C5, Item 352 Wave 3 + Wave 2E), restore physical 0.88 tightening across the full
-            // adaptive braking lookahead so high-speed 270+ kph braking-zone defenses (e.g., Roggia/Rettifilo)
-            // compute the true earlier inside braking point BEFORE turn-in instead of waiting until 60 m!
-            const bool bActiveDefendTighten = Input.bActiveInsideDefense
-                && Input.bUseTrackCenterlineLat
-                && (AbsOptK > Cfg.DefenseInsideMinCurvInvM)
-                && (SampleDistM <= FMath::Max(Cfg.DefenseInsideMaxApexDistM, AdaptiveLookaheadM));
-            const double AnalyticScale = bActiveDefendTighten
-                ? Cfg.DefenseInsideAnalyticScale : Cfg.CenterlineInsideAnalyticScale;
-            const double AnalyticOffsetCapM = bActiveDefendTighten
-                ? Cfg.DefenseInsideMaxAnalyticOffsetM : Cfg.CenterlineInsideMaxAnalyticOffsetM;
-            const double REff = Input.bUseTrackCenterlineLat
-                ? FMath::Max(Cfg.MinCenterlineHairpinRadiusM, ROpt - FMath::Min(InsideM, AnalyticOffsetCapM) * AnalyticScale)
-                : FMath::Max(Cfg.MinRelativeInsideRadiusM, ROpt - InsideM * 1.05);
-            const double AnalyticAbsK = 1.0 / REff;
-            EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), AnalyticAbsK);
+            // Exact circle geometry:
+            // - Pinned inside defense (bActiveInsideDefense) loses BOTH entry and exit width
+            //   (inscribed circular arc radius reduction DeltaR = InsideM / max(0.5, 1 - cos(theta/2))).
+            // - General track-centerline parallel corridor opens onto full exit width (1-sided chord = 0.5*InsideM).
+            // - Relative inside offset (!bUseTrackCenterlineLat) follows exact parallel circle R_opt - InsideM.
+            double RadiusLossM = InsideM;
+            if (Input.bUseTrackCenterlineLat)
+            {
+                if (Input.bActiveInsideDefense)
+                {
+                    // Estimate local bend sweep angle theta = |K| * arc_span over +/- 25 m (pure Euclidean geometry).
+                    const double LocalBendAngleRad = FMath::Clamp(AbsOptK * 50.0, 0.35, UE_DOUBLE_PI);
+                    const double InscribedDenom = FMath::Max(0.50, 1.0 - FMath::Cos(0.5 * LocalBendAngleRad));
+                    RadiusLossM = InsideM / InscribedDenom;
+                }
+                else
+                {
+                    RadiusLossM = 0.5 * InsideM;
+                }
+            }
+            const double MinR = Input.bUseTrackCenterlineLat ? Cfg.MinCenterlineHairpinRadiusM : Cfg.MinRelativeInsideRadiusM;
+            const double REff = FMath::Max(MinR, ROpt - RadiusLossM);
+            EffAbsK = FMath::Max(FMath::Abs(SignedKDisp), 1.0 / REff);
+            EffSignedK = (OptK >= 0.0) ? EffAbsK : -EffAbsK;
         }
         else if (bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves))
         {
-            // Pure 2D geometric effective curvature for constrained outside/parallel lanes:
-            // When unable to cut the inside apex (bOutsideOfBend) or carrying outward lateral drift velocity,
-            // the turning radius shrinks geometrically by the constrained corridor reduction + drift distance
-            // (replaces all 13 empirical TightHairpinOuter* constants with pure circle geometry!).
             EffAbsK = FMath::Abs(SignedKDisp);
-            if (bOutsideOfBend && (Input.bSideBySide || AbsOptK >= PhysConst.CurvTightInvM))
+            if (bOutsideOfBend && FirstInsideCornerSign == 0.0 && (Input.bSideBySide || AbsOptK >= PhysConst.CurvTightInvM))
             {
+                // Pure continuous circle geometry for constrained outer lanes + outward drift displacement
+                // (zero bSideBySide discontinuity and zero empirical offset thresholds).
                 const double RDisp = 1.0 / FMath::Max(AbsOptK, FMath::Max(1.e-4, EffAbsK));
                 const double OutwardVelMps = FMath::Max(0.0, -FMath::Sign(OptK) * Input.CurrentLatVelMps);
                 const double NearVelDecay = FMath::Exp(-double(I) * AdaptiveStepM / 36.0);
-                // AI 4.4 Wave 1 (RC-3): Remove !Input.bUseTrackCenterlineLat exemption hole!
-                // Constrained outer-lane radius loss transitions C^1-smoothly over |AppliedOff[I]| in [0.85, 2.20] m
-                // whenever outside a tight bend, eliminating sudden curvature snap to 0 when bSideBySide clears.
-                // If the horizon already entered a tight corner on the INSIDE (!bSideBySide, e.g. C5 inside defense),
-                // do not falsely overwrite its inside-defense braking envelope with a later outside-arc cap.
-                const bool bEnteredCornerOnInside = !Input.bSideBySide && (FirstInsideCornerSign != 0.0);
-                const double AbsOutsideOffM = FMath::Abs(AppliedOff[I]);
-                const double OutsideOffW = Input.bSideBySide
-                    ? 1.0
-                    : (bEnteredCornerOnInside
-                        ? 0.0
-                        : SmoothStepRange(
-                            TrajectorySolverDetail::TrajectorySolverCal::Cfg.OutsideConstrainedOffStartM,
-                            TrajectorySolverDetail::TrajectorySolverCal::Cfg.OutsideConstrainedOffFullM,
-                            AbsOutsideOffM));
                 const double DriftRadiusLossM = OutwardVelMps * TrajectorySolverDetail::TrajectorySolverCal::Cfg.OffLineDriftHorizonS * NearVelDecay;
-                const double ConstrainedRadiusLossM = (Input.bSideBySide || AbsOptK >= PhysConst.CurvTightInvM)
-                    ? (FMath::Min(AbsOutsideOffM, 2.5) * 0.95 * OutsideOffW + DriftRadiusLossM)
-                    : DriftRadiusLossM;
+                const double ConstrainedRadiusLossM = FMath::Min(FMath::Abs(AppliedOff[I]), 0.5 * SampleHalfWM[I]) + DriftRadiusLossM;
                 const double REffOut = FMath::Max(TrajectorySolverDetail::TrajectorySolverCal::Cfg.MinCenterlineHairpinRadiusM,
                     RDisp - ConstrainedRadiusLossM);
                 EffAbsK = FMath::Max(EffAbsK, 1.0 / REffOut);
             }
+            EffSignedK = (OptK >= 0.0) ? EffAbsK : -EffAbsK;
         }
         else if (bRoadCurves)
         {
             EffAbsK = FMath::Abs(SignedKDisp);
+            EffSignedK = SignedKDisp;
+        }
+        else if (bUseQuinticPath && FMath::Abs(QuinticCurv[I]) > PhysConst.CurvStraightInvM)
+        {
+            EffAbsK = FMath::Abs(SignedKDisp);
+            EffSignedK = SignedKDisp;
         }
         else
         {
-            // Straight segment: zero curvature penalty (100% straight-line braking & acceleration).
             EffAbsK = 0.0;
+            EffSignedK = 0.0;
         }
 
         AbsKEff[I] = EffAbsK;
+        SignedKEff[I] = EffSignedK;
         PeakAbsK = FMath::Max(PeakAbsK, EffAbsK);
 
-        const double ThermalSpeedScale = FMath::Sqrt(ThermalGripScale);
-        const bool bGentleRelativeEscape = !Input.bUseTrackCenterlineLat
-            && (FMath::Abs(AppliedOff[I]) <= TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMaxOffsetGuardM);
-        // Exact 3D valley-compression normal-load boost sqrt(1 + V^2 * max(0, VertK) / g):
-        // Strictly 1.000 on flat corners (VertK <= 0: La Source, Spoon, Copse, Club, Pouhon) so off-line
-        // braking stays 100% conservative; preserves true +0.89 g valley compression at Spa Eau Rouge!
-        const double ValleyCompG = (SampleVertK[I] > 0.0)
-            ? FMath::Clamp(1.0 + (OptSpeed[I] * OptSpeed[I] * SampleVertK[I]) / Gravity, 1.0, 1.85)
-            : 1.0;
-        const double ValleySpeedBoost = FMath::Sqrt(ValleyCompG);
-        double LocalLimit = PhysConst.MaxRoadSpeedMps;
-        const double InsideCurvTriggerRatio = bGentleRelativeEscape
-            ? TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMaxCurvRatio : 1.02;
-        if (bInsideOfBend && EffAbsK > AbsOptK * InsideCurvTriggerRatio)
-        {
-            bHasTighterArcAhead = true;
-            const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK) * ValleySpeedBoost;
-            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * 0.994 * ThermalSpeedScale;
-            LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
-            if (bGentleRelativeEscape)
-            {
-                LocalLimit = FMath::Max(LocalLimit,
-                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMinSpeedFrac);
-            }
-            MinApexV = FMath::Min(MinApexV, LocalLimit);
-        }
-        else if ((bOutsideOfBend || (Input.bUseTrackCenterlineLat && bRoadCurves)) && EffAbsK > AbsOptK * 1.04)
-        {
-            bHasTighterArcAhead = true;
-            const double PhysCornerV = TourBrakePlanner::CornerSpeedMps(CornerEnv, 1.0 / EffAbsK) * ValleySpeedBoost;
-            // EffAbsK already captures the true displaced cornering radius; keep only a clean
-            // 0.8% stability margin so committed outside sweep passes retain real momentum.
-            const double OutMargin = (bOutsideOfBend && FMath::Abs(AppliedOff[I]) > PhysConst.SafeLatBoundFloorM)
-                ? ((OptSpeed[I] > 52.0) ? 0.990 : 0.992) : 0.994;
-            const double GeoScaledV = OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * OutMargin * ThermalSpeedScale;
-            LocalLimit = FMath::Min(PhysCornerV, GeoScaledV);
-            if (bGentleRelativeEscape)
-            {
-                LocalLimit = FMath::Max(LocalLimit,
-                    OptSpeed[I] * TrajectorySolverDetail::TrajectorySolverCal::Cfg.CleanAirMinSpeedFrac);
-            }
-            MinApexV = FMath::Min(MinApexV, LocalLimit);
-        }
-
-        // Wave 4C: Linked S-bend 2-wide warm-tire conservation only (all 23 TightHairpin* & RearFlashConservation*
-        // patches deleted — thermal conservation lives in unified v_thermal_envelope, hairpin radii come from geometry!).
-        if (bRoadCurves && Input.bSideBySide && Input.Thermal.bValid)
-        {
-            using namespace TrajectorySolverDetail::TrajectorySolverCal;
-            const double WarmTireW = Input.Thermal.bValid
-                ? SmoothStepRange(Cfg.SideBySideLinkedWarmFlashOnC, Cfg.SideBySideLinkedWarmFlashFullC, Input.Thermal.RearMaxFlashC) : 0.0;
-            const double SbsLinkedW = Input.bSideBySide
-                ? (SmoothStepRange(Cfg.SideBySideLinkedCurvOnsetInvM, Cfg.SideBySideLinkedCurvFullInvM, AbsOptK) * WarmTireW) : 0.0;
-            const double ConserveTrim = Cfg.SideBySideLinkedLatUseTrim * SbsLinkedW;
-            if (ConserveTrim > 1.e-4)
-            {
-                const double ConserveScale = FMath::Sqrt(FMath::Clamp(1.0 - ConserveTrim, 0.85, 1.0));
-                const double ConserveV = OptSpeed[I] * ConserveScale * ThermalSpeedScale;
-                if (LocalLimit < 119.0)
-                    LocalLimit = FMath::Min(LocalLimit * ConserveScale, ConserveV);
-                else
-                {
-                    bHasTighterArcAhead = true;
-                    LocalLimit = ConserveV;
-                }
-                MinApexV = FMath::Min(MinApexV, LocalLimit);
-            }
-        }
-        // Wave 2B: 31-point (s,d) wet & standing-water puddle cornering + aquaplaning speed limits
-        // sampling BOTH left/right wheel tracks (d +/- HalfTrackM) ONCE per node via SSOT TourWetPhysics
-        // and applying exact closed-form coupled aero-downforce wet cornering speed scaling (0 iterations!).
+        // Sample L/R wheel-track wetness once per node when wet field is active.
         if (bWetFieldActive)
         {
             const double TrackOffM = FMath::Max(0.4, Input.HalfTrackM);
@@ -522,65 +489,110 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                 SampleStationM[I], SampleCenterLatM[I] - TrackOffM, SampleHalfWM[I]);
             NodeSR[I] = Input.WetnessField->QuerySurfaceWetnessAndGrip(
                 SampleStationM[I], SampleCenterLatM[I] + TrackOffM, SampleHalfWM[I]);
+        }
 
-            const double RefNodeV = FMath::Min(LocalLimit, OptSpeed[I]);
-            const double AeroDownN = 0.5 * CornerEnv.AirDensity * CornerEnv.BaseClA * EffDownforceUse * RefNodeV * RefNodeV;
-            const double AeroLoadFrac = FMath::Clamp(AeroDownN / FMath::Max(100.0, Mass * Gravity + AeroDownN), 0.0, 0.65);
+        double LocalLimit = PhysConst.MaxRoadSpeedMps;
+        const bool bTighterCurv = (EffAbsK > AbsOptK * 1.02) && (EffAbsK > PhysConst.CurvStraightInvM);
+        const bool bNeedDualAxleCorner = (EffAbsK > PhysConst.CurvStraightInvM)
+            && (bWetFieldActive || bTighterCurv || bHasDirtyAir || bHasThermalDegrade);
 
-            double EvalNodeV = FMath::Max(10.0, RefNodeV);
-            const bool bNodeHasPuddleWater = (FMath::Max(NodeSL[I].WaterFilmMm, NodeSR[I].WaterFilmMm) > Input.WetDrainSpec.DrainThresholdMm);
-            const int32 MaxWetIters = (EffAbsK > PhysConst.CurvStraightInvM && bNodeHasPuddleWater) ? 2 : 1;
-            FWheelTrackWetGripSample WetNode;
-            double EffWetMu = 1.0;
-            for (int32 WetIter = 0; WetIter < MaxWetIters; ++WetIter)
+        if (bNeedDualAxleCorner)
+        {
+            FDualAxleCornerInput DualIn;
+            DualIn.Env = CornerEnv;
+            DualIn.SpeedMps = OptSpeed[I];
+            DualIn.SignedCurvInvM = EffSignedK;
+            DualIn.GradeRad = GradeRad[I];
+            DualIn.CamberRad = SampleCamberRad[I];
+            DualIn.VerticalCurvInvM = SampleVertK[I];
+            DualIn.FrontThermalGripScale = FrontThermalMu;
+            DualIn.RearThermalGripScale = RearThermalMu;
+            DualIn.FrontAeroDirtyScale = FrontDirtyDf;
+            DualIn.RearAeroDirtyScale = RearDirtyDf;
+
+            if (bWetFieldActive)
             {
-                WetNode = WetGripCal::EvaluateWheelTrackSamples(
-                    NodeSL[I], NodeSR[I], EvalNodeV, Input.DryMuBaseline, Input.WetMuBaseline,
-                    Input.NominalWheelLoadN, Input.TireWidthM, Input.WetDrainSpec,
-                    Input.bPlanBakedWet, -1.0, -1.0, /*bComputeWaterDrag=*/false);
-                EffWetMu = FMath::Clamp(WetNode.MuEffMean - 0.30 * WetNode.AbsSplitMu, 0.14, 1.15);
-                if (EffAbsK > PhysConst.CurvStraightInvM)
+                // Wet: solve FULL ABSOLUTE 3D dual-axle cornering speed directly (capturing AMG 51/49
+                // front-axle saturation & per-wheel L/R wet mu + lateral load transfer with ZERO discounts!).
+                double EvalV = FMath::Max(10.0, OptSpeed[I]);
+                const bool bNodeHasStandingWater =
+                    (FMath::Max(NodeSL[I].WaterFilmMm, NodeSR[I].WaterFilmMm) > Input.WetDrainSpec.DrainThresholdMm);
+                const int32 MaxWetIters = bNodeHasStandingWater ? 3 : 2;
+                FWheelTrackWetGripSample WetNode;
+                for (int32 WetIter = 0; WetIter < MaxWetIters; ++WetIter)
                 {
-                    const double MuClamped = FMath::Min(1.0, EffWetMu);
-                    const double CoupledSq = (MuClamped * (1.0 - AeroLoadFrac)) / FMath::Max(0.20, 1.0 - MuClamped * AeroLoadFrac);
-                    EvalNodeV = FMath::Max(8.0, RefNodeV * FMath::Sqrt(FMath::Clamp(CoupledSq, 0.14, 1.0)));
+                    WetNode = WetGripCal::EvaluateWheelTrackSamples(
+                        NodeSL[I], NodeSR[I], EvalV, Input.DryMuBaseline, Input.WetMuBaseline,
+                        Input.NominalWheelLoadN, Input.TireWidthM, Input.WetDrainSpec,
+                        Input.bPlanBakedWet, -1.0, -1.0, /*bComputeWaterDrag=*/false);
+                    DualIn.WetMuScaleLeft = WetNode.MuEffL;
+                    DualIn.WetMuScaleRight = WetNode.MuEffR;
+                    DualIn.SpeedMps = EvalV;
+                    EvalV = FTourAIPhysicsCalibrator::SolveDualAxleCornerSpeedMps(DualIn, PhysConst.MaxRoadSpeedMps);
                 }
+                NodeWetCache[I] = WetNode;
+                const double GeoCurvV = bTighterCurv
+                    ? (OptSpeed[I] * FMath::Sqrt(AbsOptK / EffAbsK) * FMath::Sqrt(FMath::Min(FrontThermalMu, RearThermalMu)))
+                    : PhysConst.MaxRoadSpeedMps;
+                LocalLimit = FMath::Min(EvalV, GeoCurvV);
             }
-            NodeWetCache[I] = WetNode;
-            if (EffAbsK > PhysConst.CurvStraightInvM && EffWetMu < 0.995)
+            else
             {
-                // Exact closed-form coupled aero-downforce scaling: preserves 100% of 3D camber/banking
-                // baked into OptSpeed[I] while capturing V^2 aero downforce loss on 220+ kph bends (130R, Pouhon, Stowe)
-                // plus physical wet-tire transient relaxation reserve (3.5% speed / ~7% ay reserve in heavy rain).
-                const double MuClamped = FMath::Min(1.0, EffWetMu);
-                const double CoupledSq = (MuClamped * (1.0 - AeroLoadFrac)) / FMath::Max(0.20, 1.0 - MuClamped * AeroLoadFrac);
-                const double WetCornerReserve = FMath::Lerp(1.0, 0.962, SmoothStepRange(0.20, 0.75, WetNode.MeanWetness));
-                const double WetCornerV = FMath::Max(
-                    PhysConst.MinCornerSpeedMps,
-                    RefNodeV * FMath::Sqrt(FMath::Clamp(CoupledSq, 0.14, 1.0)) * WetCornerReserve);
-                if (WetCornerV < LocalLimit)
-                {
-                    LocalLimit = WetCornerV;
-                    if (WetCornerV < OptSpeed[I] - 0.05)
-                    {
-                        bHasTighterArcAhead = true;
-                        MinApexV = FMath::Min(MinApexV, LocalLimit);
-                    }
-                }
+                // Dry: compute exact differential dual-axle degradation ratio relative to the car's
+                // calibrated dry clean-air 3D baseline at OptSpeed[I] (eliminating 1-DOF vs 2-axle step
+                // mismatches on nominal dry lines while preserving exact dual-axle blister/thermal/dirty-air
+                // sensitivity and exact displaced-arc circle geometry sqrt(K_opt / K_eff)!).
+                FDualAxleCornerInput NomDryIn = DualIn;
+                NomDryIn.SignedCurvInvM = OptK;
+                NomDryIn.FrontThermalGripScale = 1.0;
+                NomDryIn.RearThermalGripScale = 1.0;
+                NomDryIn.FrontAeroDirtyScale = 1.0;
+                NomDryIn.RearAeroDirtyScale = 1.0;
+
+                const FDualAxleCornerResult DualActual = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(DualIn);
+                const FDualAxleCornerResult DualNom = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(NomDryIn);
+                const double DualLatRatio = FMath::Clamp(
+                    DualActual.CombinedLatMps2 / FMath::Max(0.5, DualNom.CombinedLatMps2), 0.50, 1.0);
+                const double CurvRatio = bTighterCurv ? FMath::Min(1.0, AbsOptK / EffAbsK) : 1.0;
+                // Single dirty-air wake turbulence corner budget (owned once here, never duplicated in VGripEllipse).
+                const double WakeCornerScale = (Input.LiveDraft > 0.05)
+                    ? TourDrive::FRacingDriver::ComputeDirtyAirCornerSpeedScale(
+                        Input.LiveDraft, OptSpeed[I], EffAbsK, SampleVertK[I])
+                    : 1.0;
+                // Avoid double-counting front downforce washout when WakeCornerScale is already active.
+                const double EffDualScale = (WakeCornerScale < 0.999)
+                    ? FMath::Sqrt(FMath::Min(1.0, FMath::Min(FrontThermalMu, RearThermalMu))) * WakeCornerScale
+                    : FMath::Sqrt(DualLatRatio);
+                LocalLimit = OptSpeed[I] * FMath::Sqrt(CurvRatio) * EffDualScale;
             }
-            // Standing-water puddle straight/curved hydroplane guard: prevent entering deep puddles above
-            // NASA TN D-2056 critical hydroplaning speed V_p (smoothly activates when depth > DrainThreshold).
-            PrePuddleVLim[I] = FMath::Min(LocalLimit, OptSpeed[I]);
-            if (WetNode.MaxWaterDepthMm > Input.WetDrainSpec.DrainThresholdMm + 0.10)
+            if (LocalLimit < OptSpeed[I] - 0.05)
+            {
+                bHasTighterArcAhead = true;
+                MinApexV = FMath::Min(MinApexV, LocalLimit);
+            }
+        }
+        else if (bWetFieldActive)
+        {
+            NodeWetCache[I] = WetGripCal::EvaluateWheelTrackSamples(
+                NodeSL[I], NodeSR[I], FMath::Max(10.0, OptSpeed[I]), Input.DryMuBaseline, Input.WetMuBaseline,
+                Input.NominalWheelLoadN, Input.TireWidthM, Input.WetDrainSpec,
+                Input.bPlanBakedWet, -1.0, -1.0, /*bComputeWaterDrag=*/false);
+        }
+
+        // Standing-water NASA TN D-2056 critical hydroplaning speed ceiling (C^1 continuous from DrainThresholdMm
+        // to DrainThresholdMm + FullHydroplaneExcessDepthMm; ZERO CurvedPuddleTrim or empirical multipliers).
+        if (bWetFieldActive)
+        {
+            const FWheelTrackWetGripSample& WetNode = NodeWetCache[I];
+            const double ExcessMm = WetNode.MaxWaterDepthMm - Input.WetDrainSpec.DrainThresholdMm;
+            if (ExcessMm > 0.0)
             {
                 const double VCritMps = TourWetPhysics::ComputeCriticalHydroplaneSpeedMps(
                     Input.WetDrainSpec.NominalPressureKPa, Input.NominalWheelLoadN, Input.NominalWheelLoadN,
                     Input.WetDrainSpec.VoidFraction, Input.WetDrainSpec.TreadDepthMm);
-                const double ExcessMm = WetNode.MaxWaterDepthMm - Input.WetDrainSpec.DrainThresholdMm;
-                const double DepthSeverity = SmoothStepRange(0.10, 2.20, ExcessMm);
-                const double CurvedPuddleTrim = (EffAbsK > 0.0038) ? 0.92 : 1.0;
-                const double PuddleMaxRatio = FMath::Lerp(1.18, 0.88, DepthSeverity) * CurvedPuddleTrim;
-                const double PuddleSpeedCapMps = FMath::Max(16.0, VCritMps * PuddleMaxRatio);
+                const double DepthGate = SmoothStepRange(
+                    0.0, TourWetPhysics::Constants::FullHydroplaneExcessDepthMm, ExcessMm);
+                const double PuddleSpeedCapMps = FMath::Lerp(OptSpeed[I], FMath::Min(OptSpeed[I], VCritMps), DepthGate);
                 if (PuddleSpeedCapMps < LocalLimit)
                 {
                     LocalLimit = PuddleSpeedCapMps;
@@ -591,55 +603,47 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                     }
                 }
             }
-            // Even when local corner speed equals OptSpeed[I], reduced wet braking capacity on an
-            // approaching braking zone requires running the backward integration pass!
-            if (EffWetMu < 0.98 && I > 0 && OptSpeed[I] < OptSpeed[0] - 0.5)
+            // Reduced wet braking capacity on an approaching braking zone requires running backward integration.
+            if (WetNode.MuEffMin < 0.98 && I > 0 && OptSpeed[I] < OptSpeed[0] - 0.5)
             {
                 bHasTighterArcAhead = true;
                 LocalLimit = FMath::Min(LocalLimit, OptSpeed[I]);
             }
         }
+        else if ((bHasDirtyAir || bHasThermalDegrade) && I > 0 && OptSpeed[I] < OptSpeed[0] - 0.5)
+        {
+            // Slipstream overspeed, dirty-air aero braking loss, or blistered tires approaching a braking zone
+            // require running the unified coupled backward integration pass.
+            bHasTighterArcAhead = true;
+            LocalLimit = FMath::Min(LocalLimit, OptSpeed[I]);
+        }
+
         VLim[I] = LocalLimit;
 
         if (I + 1 < MaxDisplacedArcSamples)
         {
-            SegLenM[I] = FMath::Max(0.5, (DispPts[I + 1] - DispPts[I]).Size());
+            const double GeomSegM = (DispPts[I + 1] - DispPts[I]).Size();
+            if (bUseQuinticPath && double(I) * AdaptiveStepM <= Input.QuinticPoly->LengthM)
+            {
+                const double FrenetScale = FMath::Max(0.25, 1.0 - OptK * AppliedOff[I]);
+                const double FrenetSegM = FMath::Sqrt(FrenetScale * FrenetScale + QuinticSlope[I] * QuinticSlope[I]) * AdaptiveStepM;
+                SegLenM[I] = FMath::Max(0.5, FMath::Min(GeomSegM, FrenetSegM));
+            }
+            else
+            {
+                SegLenM[I] = FMath::Max(0.5, GeomSegM);
+            }
         }
     }
     SegLenM[MaxDisplacedArcSamples - 1] = AdaptiveStepM;
 
-    // 3. Exact coupled friction-ellipse ggv backward speed integration from I = 29 down to 0.
-    //    Straight approach (|K_eff| == 0) gets 100% straight-line braking capacity (NEVER 0.68x!).
+    // 3. Exact coupled dual-axle friction-ellipse backward speed integration from I = 29 down to 0.
     Out.StraightBrakeDecelMps2 = StraightDecel.DecelMps2;
     Out.PeakEffectiveCurvInvM = PeakAbsK;
     Out.MinApexSpeedMps = (MinApexV < 900.0) ? MinApexV : 0.0;
 
     if (!bHasTighterArcAhead)
         return Out;
-
-    // WP5: Short-window spatial smoothing on wet/puddle longitudinal speed-cap envelope VLim[I]
-    // to eliminate single-node OrganicPuddleMod crest throttle pumping (e.g., Curva Grande) while
-    // NEVER raising corner apex speed limits (clamped strictly <= PrePuddleVLim[I] & gated to |K| <= 0.0045).
-    if (bWetFieldActive)
-    {
-        constexpr double WetSpatialSmoothCenterW = 0.50;
-        constexpr double WetSpatialSmoothSideW   = 0.25;
-        constexpr double WetSpatialSmoothMaxCurvInvM = 0.0045;
-        TStaticArray<double, MaxDisplacedArcSamples> SmoothedVLim = VLim;
-        for (int32 I = 1; I < MaxDisplacedArcSamples - 1; ++I)
-        {
-            if (AbsKEff[I] > WetSpatialSmoothMaxCurvInvM) continue;
-            const double V0 = FMath::Min(VLim[I], OptSpeed[I]);
-            if (V0 < PrePuddleVLim[I] - 0.05)
-            {
-                const double Vm = FMath::Min(VLim[I - 1], OptSpeed[I - 1]);
-                const double Vp = FMath::Min(VLim[I + 1], OptSpeed[I + 1]);
-                const double Avg = WetSpatialSmoothSideW * Vm + WetSpatialSmoothCenterW * V0 + WetSpatialSmoothSideW * Vp;
-                SmoothedVLim[I] = FMath::Min(PrePuddleVLim[I], Avg);
-            }
-        }
-        VLim = SmoothedVLim;
-    }
 
     TStaticArray<double, MaxDisplacedArcSamples> VBack;
     VBack[MaxDisplacedArcSamples - 1] = VLim[MaxDisplacedArcSamples - 1];
@@ -648,18 +652,24 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
     {
         const double VNext = VBack[I + 1];
         const double KMid = 0.5 * (AbsKEff[I] + AbsKEff[I + 1]);
+        const double SignedKMid = 0.5 * (SignedKEff[I] + SignedKEff[I + 1]);
         const double Slope = 0.5 * (GradeRad[I] + GradeRad[I + 1]);
+        const double PhiMid = 0.5 * (SampleCamberRad[I] + SampleCamberRad[I + 1]);
+        const double VertKMid = 0.5 * (SampleVertK[I] + SampleVertK[I + 1]);
         const double GradDeg = FMath::RadiansToDegrees(Slope);
 
-        const TourBrakePlanner::FDecelBreakdown Dec = TourBrakePlanner::DecelAtSpeed(BrakeEnv, VNext, 1.0, 1.0, GradDeg);
-        double AeroRollN = Dec.DragN + FMath::Max(0.0, BrakeEnv.Crr) * (Dec.FrontLoadN + Dec.RearLoadN);
-        double TireBrakeN = FMath::Max(0.0, Dec.TotalN - AeroRollN);
-        double MaxLatMps2 = FMath::Max(0.5, TourBrakePlanner::LateralAccelG(BrakeLatEnv, VNext, 1.0) * Gravity);
+        const double LoadScale3D = FMath::Clamp(
+            FMath::Cos(Slope) * FMath::Cos(PhiMid) + (VNext * VNext * VertKMid) / Gravity,
+            TourBrakePlanner::Constants::Brake3DLoadScaleMin,
+            TourBrakePlanner::Constants::Brake3DLoadScaleMax);
 
+        double WetMuL = 1.0;
+        double WetMuR = 1.0;
+        double FrontWetBrk = 1.0;
+        double RearWetBrk = 1.0;
+        double WaterDragN = 0.0;
         if (bWetFieldActive)
         {
-            // Reuse cached spatial NodeSL[I]/NodeSR[I] (0 extra SampleFast calls!) and only re-evaluate
-            // hydroplaning when standing water exceeds DrainThresholdMm (below threshold HydroScale == 1.0).
             const double VBrakeEval = FMath::Max(10.0,
                 FMath::Max(VNext, 0.5 * (VNext + FMath::Min(SafeSpeed, OptSpeed[I]))));
             const bool bSegHasStandingWater = (NodeWetCache[I].MaxWaterDepthMm > Input.WetDrainSpec.DrainThresholdMm);
@@ -669,24 +679,88 @@ FDisplacedArcResult FTourAITrajectorySolver::SolveDisplacedArcBraking(const FOff
                     Input.NominalWheelLoadN, Input.TireWidthM, Input.WetDrainSpec,
                     Input.bPlanBakedWet, -1.0, -1.0, /*bComputeWaterDrag=*/true)
                 : NodeWetCache[I];
-            // Penalize split-mu braking asymmetry (|mu_L - mu_R|) & wet ABS modulation margin so braking
-            // points shift cleanly earlier before puddles & rain transitions!
-            const double WetBrakeMargin = FMath::Lerp(1.0, 0.925, SmoothStepRange(0.15, 0.65, SegWet.MeanWetness));
-            const double SegBrakeMuScale = FMath::Clamp((SegWet.MuEffMean - 0.35 * SegWet.AbsSplitMu) * WetBrakeMargin, 0.14, 1.15);
-            const double SegLatMuScale = FMath::Clamp(SegWet.MuEffMean - 0.25 * SegWet.AbsSplitMu, 0.14, 1.15);
-            TireBrakeN *= SegBrakeMuScale;
-            MaxLatMps2 = FMath::Max(0.5, MaxLatMps2 * SegLatMuScale);
-            AeroRollN += bSegHasStandingWater
+            WetMuL = SegWet.MuEffL;
+            WetMuR = SegWet.MuEffR;
+            // Pure physical split-mu braking law: front axle mean L/R mu, rear axle Bosch M5 ABS Select-Low min(L, R)
+            // preventing rear yaw instability on split-mu (ZERO empirical WetBrakeMargin or 0.35*AbsSplitMu fudge!).
+            FrontWetBrk = SegWet.MuEffMean;
+            RearWetBrk  = SegWet.MuEffMin;
+            WaterDragN = bSegHasStandingWater
                 ? SegWet.WaterDragTotalN
                 : (2.0 * (TourWetPhysics::EvaluateWaterDragN(VBrakeEval, NodeSL[I].WaterFilmMm, Input.TireWidthM)
                     + TourWetPhysics::EvaluateWaterDragN(VBrakeEval, NodeSR[I].WaterFilmMm, Input.TireWidthM)));
         }
 
-        const double RLat = FMath::Clamp((VNext * VNext * KMid) / MaxLatMps2, 0.0, 1.0);
-        const double LongShare = FMath::Pow(FMath::Max(0.0, 1.0 - RLat * RLat), TrailExp);
-        const double GradeAccel = Gravity * FMath::Sin(Slope);
+        TourBrakePlanner::FBrakeEnvelope SegBrakeEnv = BrakeEnv;
+        SegBrakeEnv.Gravity = Gravity * LoadScale3D;
+        const TourBrakePlanner::FDecelBreakdown Dec = TourBrakePlanner::DecelAtSpeed(SegBrakeEnv, VNext, 1.0, FrontWetBrk, GradDeg);
+        const double AeroRollN = Dec.DragN + FMath::Max(0.0, SegBrakeEnv.Crr) * (Dec.FrontLoadN + Dec.RearLoadN) + WaterDragN;
+        const double UsableTireTotalN = FMath::Max(0.0, Dec.TotalN - (Dec.DragN + FMath::Max(0.0, SegBrakeEnv.Crr) * (Dec.FrontLoadN + Dec.RearLoadN)));
+        const double RawTireSumN = FMath::Max(1.0, Dec.FrontTireN + Dec.RearTireN);
+        const double RearSelectLowRatio = (FrontWetBrk > 1.e-4) ? FMath::Clamp(RearWetBrk / FrontWetBrk, 0.25, 1.0) : 1.0;
+        const double FrontUsableBrkN = UsableTireTotalN * (Dec.FrontTireN / RawTireSumN) * FrontThermalMu;
+        const double RearUsableBrkN  = UsableTireTotalN * (Dec.RearTireN  / RawTireSumN) * RearThermalMu * RearSelectLowRatio;
 
-        const double CoupledBrakeMps2 = FMath::Max(0.5, (TireBrakeN * LongShare + AeroRollN) / Mass + GradeAccel);
+        // Per-axle coupled friction ellipse: front & rear axles shed longitudinal braking independently
+        // according to each axle's lateral utilization r_{y,F}, r_{y,R}.
+        double LongShareF = 1.0;
+        double LongShareR = 1.0;
+        if (KMid > TourBrakePlanner::Constants::StraightCurvEpsInvM)
+        {
+            FDualAxleCornerInput LatIn;
+            LatIn.Env = CornerEnv;
+            LatIn.SpeedMps = VNext;
+            LatIn.SignedCurvInvM = SignedKMid;
+            LatIn.GradeRad = Slope;
+            LatIn.CamberRad = PhiMid;
+            LatIn.VerticalCurvInvM = VertKMid;
+            LatIn.WetMuScaleLeft = WetMuL;
+            LatIn.WetMuScaleRight = WetMuR;
+            LatIn.FrontThermalGripScale = FrontThermalMu;
+            LatIn.RearThermalGripScale = RearThermalMu;
+            LatIn.FrontAeroDirtyScale = FrontDirtyDf;
+            LatIn.RearAeroDirtyScale = RearDirtyDf;
+            const FDualAxleCornerResult DualLat = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(LatIn);
+
+            double FrontLatCapMps2 = DualLat.FrontAxleLatMps2;
+            double RearLatCapMps2  = DualLat.RearAxleLatMps2;
+            if (!bWetFieldActive)
+            {
+                // Preserve exact 3D parity with SharedPlan::SolveSpeedProfile's dry trail-braking envelope
+                // while scaling front/rear axles by their true differential dual-axle degradation ratio.
+                FDualAxleCornerInput NomLatIn = LatIn;
+                NomLatIn.FrontThermalGripScale = 1.0;
+                NomLatIn.RearThermalGripScale = 1.0;
+                NomLatIn.FrontAeroDirtyScale = 1.0;
+                NomLatIn.RearAeroDirtyScale = 1.0;
+                const FDualAxleCornerResult NomDualLat = FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(NomLatIn);
+                TourBrakePlanner::FBrakeEnvelope BrakeLatEnv = Input.BrakeEnv;
+                BrakeLatEnv.LateralUse = FMath::Clamp(FMath::Max(EffLatUse * 0.99, 0.91), 0.91, 0.94);
+                BrakeLatEnv.DownforceUse = BaseDownforceUse;
+                BrakeLatEnv.Gravity = Gravity * LoadScale3D;
+                const double BasePlanLatMps2 = FMath::Max(0.5,
+                    TourBrakePlanner::LateralAccelG(BrakeLatEnv, VNext, 1.0) * BrakeLatEnv.Gravity);
+                const double FrontDiffRatio = FMath::Clamp(
+                    DualLat.FrontAxleLatMps2 / FMath::Max(0.5, NomDualLat.FrontAxleLatMps2), 0.50, 1.0);
+                const double RearDiffRatio = FMath::Clamp(
+                    DualLat.RearAxleLatMps2 / FMath::Max(0.5, NomDualLat.RearAxleLatMps2), 0.50, 1.0);
+                FrontLatCapMps2 = BasePlanLatMps2 * FrontDiffRatio;
+                RearLatCapMps2  = BasePlanLatMps2 * RearDiffRatio;
+            }
+
+            const double PhiInward = (SignedKMid >= 0.0) ? PhiMid : -PhiMid;
+            const double AyTireReq = FMath::Max(0.0,
+                VNext * VNext * KMid * FMath::Max(0.5, FMath::Cos(PhiInward))
+                - Gravity * FMath::Cos(Slope) * FMath::Sin(PhiInward));
+            const double RLatF = FMath::Clamp(AyTireReq / FMath::Max(0.5, FrontLatCapMps2), 0.0, 1.0);
+            const double RLatR = FMath::Clamp(AyTireReq / FMath::Max(0.5, RearLatCapMps2),  0.0, 1.0);
+            LongShareF = FMath::Pow(FMath::Max(0.0, 1.0 - RLatF * RLatF), TrailExp);
+            LongShareR = FMath::Pow(FMath::Max(0.0, 1.0 - RLatR * RLatR), TrailExp);
+        }
+
+        const double GradeAccel = Gravity * FMath::Sin(Slope);
+        const double CoupledBrakeMps2 = FMath::Max(0.5,
+            (FrontUsableBrkN * LongShareF + RearUsableBrkN * LongShareR + AeroRollN) / Mass + GradeAccel);
         const double VEntry = FMath::Sqrt(VNext * VNext + 2.0 * CoupledBrakeMps2 * SegLenM[I]);
         VBack[I] = FMath::Min(VLim[I], VEntry);
     }

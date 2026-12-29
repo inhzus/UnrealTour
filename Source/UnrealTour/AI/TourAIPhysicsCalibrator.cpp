@@ -1,4 +1,5 @@
 #include "TourAIPhysicsCalibrator.h"
+#include "../Vehicle/Physics/TourTireMF62.h"
 
 namespace TourAI
 {
@@ -62,6 +63,194 @@ namespace PhysicsCalibratorConstants
     inline constexpr double DnaPaceConserveSpanScale = 0.0285;
     inline constexpr double DnaPaceMaxFastFrac = 0.0022;
     inline constexpr double DnaPaceMaxConserveFrac = 0.0058;
+}
+
+double FTourAIPhysicsCalibrator::ResolveEffectiveAxleThermalGrip(
+    double AxleGripScale, double AxleBlister, bool bValid)
+{
+    if (!bValid) return 1.0;
+    const double SafeGrip = FMath::IsFinite(AxleGripScale) ? AxleGripScale : 1.0;
+    const double SafeBlister = FMath::Clamp(FMath::IsFinite(AxleBlister) ? AxleBlister : 0.0, 0.0, 1.0);
+    const double BlisterCap = 1.0 - TourTireMF62::Constants::DheMaxBlisterGripLoss * SafeBlister;
+    return FMath::Clamp(FMath::Min(SafeGrip, BlisterCap),
+        TourTireMF62::Constants::MinThermalGripScale,
+        TourTireMF62::Constants::MaxThermalGripScale);
+}
+
+double FTourAIPhysicsCalibrator::ResolveThinnedFlashOnsetC(double BaseFlashOnsetC, double ZoneWearMax)
+{
+    const double SafeOnset = FMath::IsFinite(BaseFlashOnsetC) ? BaseFlashOnsetC : 132.0;
+    const double Wear = FMath::Clamp(FMath::IsFinite(ZoneWearMax) ? ZoneWearMax : 0.0, 0.0, 1.0);
+    if (Wear <= 1.e-6 || SafeOnset <= TourTireMF62::Constants::Gt3OptimalHighC)
+    {
+        return SafeOnset;
+    }
+    // Physics 1.3 Pillar 2A: thinned tread loses up to 30% bulk heat capacity (1 - 0.30 * ZoneWear),
+    // reducing the flash-temperature headroom above the 100 C optimal bulk ceiling proportionally.
+    const double ThinCapScale = FMath::Clamp(
+        1.0 - TourTireMF62::Constants::TreadThinningMaxCapLoss * Wear,
+        TourTireMF62::Constants::MinTreadThinningCapScale,
+        1.0);
+    return TourTireMF62::Constants::Gt3OptimalHighC
+        + (SafeOnset - TourTireMF62::Constants::Gt3OptimalHighC) * ThinCapScale;
+}
+
+FDualAxleCornerResult FTourAIPhysicsCalibrator::EvaluateDualAxleLateralLimit(const FDualAxleCornerInput& In)
+{
+    namespace BpConst = TourBrakePlanner::Constants;
+
+    FDualAxleCornerResult Out;
+    const TourBrakePlanner::FBrakeEnvelope& Env = In.Env;
+    const double V = FMath::Max(0.0, FMath::IsFinite(In.SpeedMps) ? In.SpeedMps : 0.0);
+    const double Mass = FMath::Max(BpConst::MinMassKg, FMath::IsFinite(Env.MassKg) ? Env.MassKg : BpConst::FallbackGt3MassKg);
+    const double G = FMath::Max(1.0, FMath::IsFinite(Env.Gravity) ? Env.Gravity : BpConst::DefaultGravityMps2);
+    const double Rho = FMath::Max(BpConst::MinAirDensityKgM3, FMath::IsFinite(Env.AirDensity) ? Env.AirDensity : BpConst::DefaultAirDensityKgM3);
+    const double FrontShare = FMath::Clamp(FMath::IsFinite(Env.StaticFrontShare) ? Env.StaticFrontShare : BpConst::FallbackFrontShare, 0.25, 0.75);
+    const double RearShare = 1.0 - FrontShare;
+    const double FrontAeroBal = FMath::Clamp(FMath::IsFinite(Env.FrontAeroBalance) ? Env.FrontAeroBalance : BpConst::DefaultFrontAeroBalance,
+        BpConst::MinAeroShare, BpConst::MaxAeroShare);
+    const double RearAeroBal = 1.0 - FrontAeroBal;
+    const double DfUse = FMath::Clamp(FMath::IsFinite(Env.DownforceUse) ? Env.DownforceUse : BpConst::DefaultDownforceUse, 0.0, BpConst::MaxDownforceUse);
+    const double LatUse = FMath::Clamp(FMath::IsFinite(Env.LateralUse) ? Env.LateralUse : BpConst::DefaultLateralUse, BpConst::MinUseFactor, 1.0);
+    const double BaseMu = FMath::Max(BpConst::MinMuFloor, FMath::IsFinite(Env.Mu) ? Env.Mu : BpConst::DefaultMu);
+    const double FrontRefN = (Env.FrontLoadRefN > 1.0) ? Env.FrontLoadRefN : FMath::Max(1.0, Env.LoadRefN);
+    const double RearRefN  = (Env.RearLoadRefN > 1.0)  ? Env.RearLoadRefN  : FMath::Max(1.0, Env.LoadRefN);
+    const double LoadSlope = FMath::Max(0.0, FMath::IsFinite(Env.LoadSlope) ? Env.LoadSlope : 0.0);
+    const double HalfT = FMath::Max(BpConst::MinHalfTrackM, FMath::IsFinite(Env.HalfTrackM) ? Env.HalfTrackM : BpConst::DefaultHalfTrackM);
+    const double CgH = FMath::Clamp(FMath::IsFinite(Env.CgHeightM) ? Env.CgHeightM : BpConst::DefaultCgHeightM,
+        BpConst::MinCgHeightM, BpConst::MaxCgHeightM);
+    const double RollStiffKPhi = FMath::Max(0.0, FMath::IsFinite(Env.RollStiffnessNmPerRad) ? Env.RollStiffnessNmPerRad : 0.0);
+    const double StaticCamberRad = FMath::Clamp(FMath::IsFinite(Env.StaticCamberAvgRad) ? Env.StaticCamberAvgRad : 0.0,
+        -BpConst::MaxStaticCamberRad, BpConst::MaxStaticCamberRad);
+
+    const double SignedK = FMath::IsFinite(In.SignedCurvInvM) ? In.SignedCurvInvM : 0.0;
+    const double AbsK = FMath::Abs(SignedK);
+    const double SlopeRad = FMath::Clamp(FMath::IsFinite(In.GradeRad) ? In.GradeRad : 0.0, -BpConst::MaxGradeAngleRad, BpConst::MaxGradeAngleRad);
+    const double PhiRoad = FMath::Clamp(FMath::IsFinite(In.CamberRad) ? In.CamberRad : 0.0, -BpConst::MaxRoadCamberRad, BpConst::MaxRoadCamberRad);
+    const double VertK = FMath::Clamp(FMath::IsFinite(In.VerticalCurvInvM) ? In.VerticalCurvInvM : 0.0, -BpConst::MaxVertCurvInvM, BpConst::MaxVertCurvInvM);
+    const double CosSlope = FMath::Cos(SlopeRad);
+    const double PhiInward = (AbsK > BpConst::SignedCurvActiveEps)
+        ? ((SignedK > 0.0) ? PhiRoad : -PhiRoad) : 0.0;
+    const double SinPhiIn = FMath::Sin(PhiInward);
+    const double CosPhiIn = FMath::Max(BpConst::MinCosPhiIn, FMath::Cos(PhiInward));
+
+    const double GNorm = FMath::Clamp(
+        CosSlope * FMath::Cos(PhiRoad) + (V * V * (VertK + AbsK * SinPhiIn)) / G,
+        BpConst::MinNormalGScale, BpConst::MaxNormalGScale);
+    Out.NormalGScale = GNorm;
+
+    const double Q = 0.5 * Rho * V * V;
+    const double BaseDownN = Q * FMath::Max(0.0, Env.BaseClA) * DfUse;
+    const double FrontDownN = BaseDownN * FrontAeroBal * FMath::Clamp(In.FrontAeroDirtyScale, 0.25, 1.0);
+    const double RearDownN  = BaseDownN * RearAeroBal  * FMath::Clamp(In.RearAeroDirtyScale,  0.25, 1.0);
+    const double StaticNormW = Mass * G * GNorm;
+    const double FzFrontAxle = FMath::Max(50.0, StaticNormW * FrontShare + FrontDownN);
+    const double FzRearAxle  = FMath::Max(50.0, StaticNormW * RearShare  + RearDownN);
+    Out.FrontAxleLoadN = FzFrontAxle;
+    Out.RearAxleLoadN  = FzRearAxle;
+
+    // Right turn (SignedK > 0) loads LEFT wheels as outer; left turn loads RIGHT wheels as outer.
+    const double WetL = FMath::Clamp(FMath::IsFinite(In.WetMuScaleLeft) ? In.WetMuScaleLeft : 1.0, 0.14, 1.25);
+    const double WetR = FMath::Clamp(FMath::IsFinite(In.WetMuScaleRight) ? In.WetMuScaleRight : 1.0, 0.14, 1.25);
+    const double MuWetOut = (SignedK > BpConst::SignedCurvActiveEps) ? WetL
+        : ((SignedK < -BpConst::SignedCurvActiveEps) ? WetR : 0.5 * (WetL + WetR));
+    const double MuWetIn  = (SignedK > BpConst::SignedCurvActiveEps) ? WetR
+        : ((SignedK < -BpConst::SignedCurvActiveEps) ? WetL : 0.5 * (WetL + WetR));
+
+    const double ThFront = FMath::Clamp(FMath::IsFinite(In.FrontThermalGripScale) ? In.FrontThermalGripScale : 1.0, 0.50, 1.05);
+    const double ThRear  = FMath::Clamp(FMath::IsFinite(In.RearThermalGripScale)  ? In.RearThermalGripScale  : 1.0, 0.50, 1.05);
+
+    auto EvalLoadMu = [&](double FzWheel, double RefN) -> double
+    {
+        return FMath::Clamp(1.0 - LoadSlope * (FzWheel / RefN - 1.0), Env.LoadClampMin, Env.LoadClampMax);
+    };
+
+    const double FzFHalf = 0.5 * FzFrontAxle;
+    const double FzRHalf = 0.5 * FzRearAxle;
+    const double MuWetAvg = 0.5 * (MuWetOut + MuWetIn);
+    double AyEst = FMath::Max(BpConst::MinLatAccelFloorMps2,
+        BaseMu * MuWetAvg * LatUse * FMath::Min(ThFront, ThRear) * ((FzFrontAxle + FzRearAxle) / Mass));
+
+    double AyFront = AyEst;
+    double AyRear  = AyEst;
+    for (int32 It = 0; It < 3; ++It)
+    {
+        double EtaRollCamber = 1.0;
+        if (RollStiffKPhi > BpConst::RollStiffActiveFloorNmPerRad)
+        {
+            const double BodyRollRad = FMath::Clamp((Mass * AyEst * CgH) / RollStiffKPhi, 0.0, BpConst::MaxBodyRollRad);
+            const double OutwardCamberRad = FMath::Max(0.0, StaticCamberRad + BodyRollRad);
+            if (OutwardCamberRad > BpConst::OutwardCamberActiveEps)
+            {
+                constexpr double TireCamberThrustCoeff = 0.75; // matches TourTire::FParams::CamberStiffness
+                constexpr double TireCamberLossCoeff = 0.18;   // matches TourTire::FParams::CamberGripLoss
+                constexpr double TireCamberRefRad = 0.12;      // matches TourTire::FParams::CamberRefRad
+                const double CamberRatio = FMath::Min(OutwardCamberRad / TireCamberRefRad, BpConst::MaxCamberRatio);
+                const double RollLoss = TireCamberThrustCoeff * FMath::Sin(OutwardCamberRad)
+                    + TireCamberLossCoeff * CamberRatio * CamberRatio;
+                EtaRollCamber = FMath::Clamp(1.0 - RollLoss, BpConst::MinRollCamberScale, 1.0);
+            }
+        }
+
+        const double LatTransferTotal = (Mass * AyEst * CgH) / (2.0 * HalfT);
+        const double dFzF = FMath::Clamp(FrontShare * LatTransferTotal, 0.0, BpConst::MaxLatTransferFrac * FzFHalf);
+        const double FzFOut = FzFHalf + dFzF;
+        const double FzFIn  = FMath::Max(1.0, FzFHalf - dFzF);
+        const double FyMaxF = (FzFOut * MuWetOut * EvalLoadMu(FzFOut, FrontRefN)
+                             + FzFIn  * MuWetIn  * EvalLoadMu(FzFIn,  FrontRefN))
+            * BaseMu * ThFront * EtaRollCamber * LatUse;
+
+        const double dFzR = FMath::Clamp(RearShare * LatTransferTotal, 0.0, BpConst::MaxLatTransferFrac * FzRHalf);
+        const double FzROut = FzRHalf + dFzR;
+        const double FzRIn  = FMath::Max(1.0, FzRHalf - dFzR);
+        const double FyMaxR = (FzROut * MuWetOut * EvalLoadMu(FzROut, RearRefN)
+                             + FzRIn  * MuWetIn  * EvalLoadMu(FzRIn,  RearRefN))
+            * BaseMu * ThRear * EtaRollCamber * LatUse;
+
+        AyFront = FyMaxF / FMath::Max(1.0, Mass * FrontShare);
+        AyRear  = FyMaxR / FMath::Max(1.0, Mass * RearShare);
+        AyEst   = FMath::Max(BpConst::MinLatAccelFloorMps2, FMath::Min(AyFront, AyRear));
+    }
+
+    Out.FrontAxleLatMps2 = AyFront;
+    Out.RearAxleLatMps2  = AyRear;
+    Out.TireLimitingLatMps2 = FMath::Min(AyFront, AyRear);
+    Out.CombinedLatMps2 = FMath::Max(BpConst::MinLatAccelFloorMps2,
+        (Out.TireLimitingLatMps2 + G * CosSlope * SinPhiIn) / CosPhiIn);
+    Out.bFrontLimited = (AyFront <= AyRear);
+    return Out;
+}
+
+double FTourAIPhysicsCalibrator::SolveDualAxleCornerSpeedMps(
+    FDualAxleCornerInput In,
+    double MaxSpeedMps,
+    FDualAxleCornerResult* OutDiag)
+{
+    const double CapV = FMath::Max(5.0, FMath::IsFinite(MaxSpeedMps) ? MaxSpeedMps : 120.0);
+    const double AbsK = FMath::Abs(FMath::IsFinite(In.SignedCurvInvM) ? In.SignedCurvInvM : 0.0);
+    if (AbsK <= TourBrakePlanner::Constants::StraightCurvEpsInvM)
+    {
+        if (OutDiag)
+        {
+            In.SpeedMps = FMath::Clamp(In.SpeedMps, 0.0, CapV);
+            *OutDiag = EvaluateDualAxleLateralLimit(In);
+        }
+        return CapV;
+    }
+
+    double V = FMath::Clamp((In.SpeedMps > 5.0) ? In.SpeedMps : 35.0, 5.0, CapV);
+    FDualAxleCornerResult LastRes;
+    for (int32 It = 0; It < 5; ++It)
+    {
+        In.SpeedMps = V;
+        LastRes = EvaluateDualAxleLateralLimit(In);
+        V = FMath::Min(CapV, FMath::Sqrt(FMath::Max(0.5, LastRes.CombinedLatMps2) / AbsK));
+    }
+    if (OutDiag)
+    {
+        *OutDiag = LastRes;
+    }
+    return V;
 }
 
 double FTourAIPhysicsCalibrator::ComputeMf62AxleCorneringStiffNPerRad(

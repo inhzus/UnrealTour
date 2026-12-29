@@ -58,6 +58,14 @@ namespace TourModeRaceDetail
                 TourTire::WearGripScale(Car->TireState.Tire[3], Car->TireState.Params));
             Snap.FrontGripScale = FMath::Min(FL.EffectiveGripScale, FR.EffectiveGripScale) * FrontWearScale;
             Snap.RearGripScale  = FMath::Min(RL.EffectiveGripScale, RR.EffectiveGripScale) * RearWearScale;
+            Snap.FrontBlister = FMath::Clamp(FMath::Max(FL.Blister, FR.Blister), 0.0, 1.0);
+            Snap.RearBlister  = FMath::Clamp(FMath::Max(RL.Blister, RR.Blister), 0.0, 1.0);
+            Snap.FrontZoneWearMax = FMath::Clamp(FMath::Max(
+                FMath::Max3(FL.ZoneWear[0], FL.ZoneWear[1], FL.ZoneWear[2]),
+                FMath::Max3(FR.ZoneWear[0], FR.ZoneWear[1], FR.ZoneWear[2])), 0.0, 1.0);
+            Snap.RearZoneWearMax = FMath::Clamp(FMath::Max(
+                FMath::Max3(RL.ZoneWear[0], RL.ZoneWear[1], RL.ZoneWear[2]),
+                FMath::Max3(RR.ZoneWear[0], RR.ZoneWear[1], RR.ZoneWear[2])), 0.0, 1.0);
             Snap.bValid = FMath::IsFinite(Snap.FrontMaxFlashC) && FMath::IsFinite(Snap.RearMaxFlashC);
         }
         else
@@ -73,6 +81,10 @@ namespace TourModeRaceDetail
             Snap.RearPressureKPa  = 0.5 * (W[2].TirePressureKPa + W[3].TirePressureKPa);
             Snap.FrontWear = FMath::Clamp(0.5 * (W[0].Wear + W[1].Wear), 0.0, 1.0);
             Snap.RearWear  = FMath::Clamp(0.5 * (W[2].Wear + W[3].Wear), 0.0, 1.0);
+            Snap.FrontBlister = 0.0;
+            Snap.RearBlister  = 0.0;
+            Snap.FrontZoneWearMax = Snap.FrontWear;
+            Snap.RearZoneWearMax  = Snap.RearWear;
             Snap.bValid = (Snap.FrontGripScale > 0.1 && Snap.RearGripScale > 0.1);
         }
         return Snap;

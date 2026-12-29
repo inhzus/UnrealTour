@@ -517,7 +517,7 @@ namespace TourAI
 
     inline uint8 ToMask(EFIAEnforcementFlags Flag) { return uint8(Flag); }
 
-    // Read-only Step 13 TourTireMF62 3-zone thermal & wear snapshot (zero physics mutations).
+    // Read-only Step 13 + Physics 1.3 TourTireMF62 3-zone thermal, wear & blister snapshot (zero physics mutations).
     struct FAITireThermalSnapshot
     {
         double FrontMeanTreadC = PhysConst.AmbientTreadTempC;
@@ -530,6 +530,11 @@ namespace TourAI
         double RearPressureKPa = 186.0;
         double FrontWear = 0.0;
         double RearWear = 0.0;
+        // Physics 1.3 Pillar 2A read-only irreversible thermal blistering & worst 3-zone tread wear [0..1].
+        double FrontBlister = 0.0;
+        double RearBlister = 0.0;
+        double FrontZoneWearMax = 0.0;
+        double RearZoneWearMax = 0.0;
         bool bValid = false;
     };
 

@@ -43,10 +43,9 @@ namespace TourAI
         double YawGuardDeepSpinCutHiRad;
         double YawGuardRefPowerToWeight;
         double YawGuardThrottleFloorMin;
-        // Braking lookahead & off-line slew
+        // Braking lookahead & off-line upward release slew (downward feasibility is zero-lag in AI 4.5 W1)
         double BrakeMarginScale;
         double CommittedWakeExemptDraft;
-        double OffLineDropSlewMps2;
         double OffLineRiseNominalMps2;
         double OffLineRiseTwoWideExitMps2;
         // P0-05 yellow-flag kinematic stop
@@ -64,10 +63,7 @@ namespace TourAI
         // Pedal, jerk & friction-circle shaping
         double SpeedFeedbackGainPerS;
         double ForceDeadbandN;
-        double LateBrakeMaxShiftM;
-        double LateBrakeMaxScale;
         double TowBoostDraftGainMps;
-        double TowBoostAttackFloorMps;
         double FollowSlewMinMps2;
         double FollowSlewMaxMps2;
         double FollowReleaseSlewMps2;
@@ -112,7 +108,6 @@ namespace TourAI
             .YawGuardThrottleFloorMin   = 0.12,
             .BrakeMarginScale           = BrakeMarginScale,
             .CommittedWakeExemptDraft   = 0.35,
-            .OffLineDropSlewMps2        = 38.0,
             .OffLineRiseNominalMps2     = 18.0,
             .OffLineRiseTwoWideExitMps2 = 32.0,
             .YellowFlagReactionTimeS    = 0.25,
@@ -127,10 +122,7 @@ namespace TourAI
             .CooldownCornerSafetyScale  = 0.88,
             .SpeedFeedbackGainPerS      = 2.2,
             .ForceDeadbandN             = 35.0,
-            .LateBrakeMaxShiftM         = 5.5,
-            .LateBrakeMaxScale          = 1.048,
             .TowBoostDraftGainMps       = 3.6,
-            .TowBoostAttackFloorMps     = 2.4,
             .FollowSlewMinMps2          = 14.0,
             .FollowSlewMaxMps2          = 42.0,
             .FollowReleaseSlewMps2      = 18.0,

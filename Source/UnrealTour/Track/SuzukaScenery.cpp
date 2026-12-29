@@ -15,7 +15,7 @@ namespace
 constexpr int32 SuzukaMaxAutumnTrees = 7200; // Strictly <= 7,500 budget for 4K >= 60 FPS!
 // P1.0-C1: 1 cm disable distance locks static Nanite meshes onto the 100% fixed-function raster path
 // (zero programmable WPO evaluation or WPO velocity writes), matching Silverstone & Monza parity.
-constexpr int32 FixedFunctionNaniteWpoDisableDistanceCm = 1;
+constexpr int32 SuzukaFixedFunctionNaniteWpoDisableDistanceCm = 1;
 // P1.0-C4: Suzuka Hero Ferris Wheel physical dimensions & ISM appearance-bucket parameters.
 constexpr double FerrisWheelHubHeightCm = 4100.0; // 41.0 m above wheel base
 constexpr double FerrisWheelRimRadiusCm = 2500.0; // 25.0 m rim radius
@@ -54,7 +54,7 @@ void PublishSuzukaNaniteISM(ATourTrack& Track, USceneComponent* Parent, const TC
     ISM->bEvaluateWorldPositionOffset = false;
     ISM->bWorldPositionOffsetWritesVelocity = false;
     ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-    ISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+    ISM->WorldPositionOffsetDisableDistance = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
     ISM->UpdateInitialEvaluateWorldPositionOffset();
     if (EndCullCm > 0) ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Asset);
@@ -98,7 +98,7 @@ int32 SuzukaPublishGrassISM(ATourTrack& Track, USceneComponent* Parent, UStaticM
     ISM->bEvaluateWorldPositionOffset = false;
     ISM->bWorldPositionOffsetWritesVelocity = false;
     ISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-    ISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+    ISM->WorldPositionOffsetDisableDistance = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
     ISM->UpdateInitialEvaluateWorldPositionOffset();
     ISM->SetCullDistances(StartCullCm, EndCullCm);
     ISM->SetStaticMesh(Mesh);
@@ -956,7 +956,7 @@ void BuildSuzukaScenery(
             RotorComp->bEvaluateWorldPositionOffset = false;
             RotorComp->bWorldPositionOffsetWritesVelocity = false;
             RotorComp->bEvaluateWorldPositionOffsetInRayTracing = false;
-            RotorComp->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+            RotorComp->WorldPositionOffsetDisableDistance = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
             RotorComp->UpdateInitialEvaluateWorldPositionOffset();
             RotorComp->SetStaticMesh(RotorMesh);
             RotorComp->SetWorldTransform(HubWorldXf);
@@ -1008,7 +1008,7 @@ void BuildSuzukaScenery(
                 BucketISM->bEvaluateWorldPositionOffset = false;
                 BucketISM->bWorldPositionOffsetWritesVelocity = false;
                 BucketISM->bEvaluateWorldPositionOffsetInRayTracing = false;
-                BucketISM->WorldPositionOffsetDisableDistance = FixedFunctionNaniteWpoDisableDistanceCm;
+                BucketISM->WorldPositionOffsetDisableDistance = SuzukaFixedFunctionNaniteWpoDisableDistanceCm;
                 BucketISM->UpdateInitialEvaluateWorldPositionOffset();
                 BucketISM->SetStaticMesh(GMesh);
                 BucketISM->AddInstances(BucketTransforms[BucketIdx], false, /*bWorldSpace=*/true, false);

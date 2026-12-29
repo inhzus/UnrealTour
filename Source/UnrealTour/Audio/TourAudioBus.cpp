@@ -156,28 +156,26 @@ TourSound::FBusMeterSnapshot FAudioBusStrip::ReadMeter() const
 
 void FAudioMixerGraph::Init(float SampleRate)
 {
-    Rate = FMath::Max(SampleRate, 8000.f);
+    namespace PA = PackAcoustics;
+    Rate = FMath::Max(SampleRate, PA::MinSampleRateHz);
     const float Dt = 1.f / Rate;
     FastCoef = 1.f - FMath::Exp(-Dt * 140.f);
     SlowCoef = 1.f - FMath::Exp(-Dt * 26.f);
-    DcCoef = 1.f - FMath::Exp(-2.f * UE_PI * 22.f * Dt);
-    RefCoef = 1.f - FMath::Exp(-2.f * UE_PI * 4200.f * Dt);
-    RefFbLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * 1950.f * Dt);
+    DcCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::DcBlockerHz * Dt);
+    RefCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::OpenAirCutoffHz * Dt);
+    ValleyAirCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::ValleyAirDampHz * Dt);
+    RefFbLpCoef = 1.f - FMath::Exp(-2.f * UE_PI * PA::FeedbackLpHz * Dt);
 
-    static constexpr float TapMsL[4]           = {13.1f, 21.7f, 33.4f, 47.2f};
-    static constexpr float TapMsR[4]           = {15.9f, 25.3f, 36.8f, 51.1f};
-    static constexpr float GrandstandMsL[4]    = {22.4f, 34.8f, 49.6f, 67.3f};
-    static constexpr float GrandstandMsR[4]    = {25.1f, 38.2f, 53.4f, 71.8f};
-    static constexpr float UnderpassMsL[4]     = { 7.8f, 14.3f, 24.9f, 39.2f};
-    static constexpr float UnderpassMsR[4]     = { 9.1f, 16.5f, 27.6f, 42.8f};
     for (int32 K = 0; K < 4; ++K)
     {
-        TapL[K]           = FMath::Clamp(FMath::RoundToInt(TapMsL[K]        * 0.001f * Rate), 1, ReflectSize - 2);
-        TapR[K]           = FMath::Clamp(FMath::RoundToInt(TapMsR[K]        * 0.001f * Rate), 1, ReflectSize - 2);
-        GrandstandTapL[K] = FMath::Clamp(FMath::RoundToInt(GrandstandMsL[K] * 0.001f * Rate), 1, ReflectSize - 2);
-        GrandstandTapR[K] = FMath::Clamp(FMath::RoundToInt(GrandstandMsR[K] * 0.001f * Rate), 1, ReflectSize - 2);
-        UnderpassTapL[K]  = FMath::Clamp(FMath::RoundToInt(UnderpassMsL[K]  * 0.001f * Rate), 1, ReflectSize - 2);
-        UnderpassTapR[K]  = FMath::Clamp(FMath::RoundToInt(UnderpassMsR[K]  * 0.001f * Rate), 1, ReflectSize - 2);
+        TapL[K]           = FMath::Clamp(FMath::RoundToInt(PA::OpenTapMsL[K]       * 0.001f * Rate), 1, ReflectSize - 2);
+        TapR[K]           = FMath::Clamp(FMath::RoundToInt(PA::OpenTapMsR[K]       * 0.001f * Rate), 1, ReflectSize - 2);
+        GrandstandTapL[K] = FMath::Clamp(FMath::RoundToInt(PA::GrandstandTapMsL[K] * 0.001f * Rate), 1, ReflectSize - 2);
+        GrandstandTapR[K] = FMath::Clamp(FMath::RoundToInt(PA::GrandstandTapMsR[K] * 0.001f * Rate), 1, ReflectSize - 2);
+        UnderpassTapL[K]  = FMath::Clamp(FMath::RoundToInt(PA::UnderpassTapMsL[K]  * 0.001f * Rate), 1, ReflectSize - 2);
+        UnderpassTapR[K]  = FMath::Clamp(FMath::RoundToInt(PA::UnderpassTapMsR[K]  * 0.001f * Rate), 1, ReflectSize - 2);
+        ValleyTapL[K]     = FMath::Clamp(FMath::RoundToInt(PA::ValleyTapMsL[K]     * 0.001f * Rate), 1, ReflectSize - 2);
+        ValleyTapR[K]     = FMath::Clamp(FMath::RoundToInt(PA::ValleyTapMsR[K]     * 0.001f * Rate), 1, ReflectSize - 2);
     }
 
     for (int32 B = 0; B < TourSound::NumAudioBuses; ++B)
@@ -185,12 +183,18 @@ void FAudioMixerGraph::Init(float SampleRate)
         Strips[B].Init(Rate);
     }
     // RivalPowertrain uses stereo-linked ballistic pack limiter (matches Multi-Car Phase 1).
-    Strips[static_cast<int32>(TourSound::EAudioBus::RivalPowertrain)].ConfigureLimiter(Rate, 3.f, 140.f, 0.62f, 0.38f);
+    Strips[static_cast<int32>(TourSound::EAudioBus::RivalPowertrain)].ConfigureLimiter(
+        Rate, PA::RivalLimiterAttackMs, PA::RivalLimiterReleaseMs, PA::RivalLimiterThreshold, PA::RivalLimiterHeadroom);
 
-    EgoLowMidBand.Tune(Rate, 220.f, 0.85f);
-    RivalMudBandL.Tune(Rate, 220.f, 1.0f);
-    RivalMudBandR.Tune(Rate, 220.f, 1.0f);
-    MasterLimiter.Init(Rate, 3.f, 160.f, 0.62f, 0.38f);
+    const PA::FMudCarveProfile DefMud = PA::GetMudCarveProfile(TourSound::EVehicleProfile::GT3_V10);
+    EgoLowMidBand.Tune(Rate, DefMud.CenterHz, DefMud.SenseQ);
+    RivalMudBandL.Tune(Rate, DefMud.CenterHz, DefMud.CarveQ);
+    RivalMudBandR.Tune(Rate, DefMud.CenterHz, DefMud.CarveQ);
+    ActiveMudProfile = TourSound::EVehicleProfile::GT3_V10;
+    ActiveMudCarveHz = DefMud.CenterHz;
+    ActiveMudMaxCutDb = DefMud.MaxCutDb;
+    ActiveMudMaxCutK = DefMud.MaxCutK;
+    MasterLimiter.Init(Rate, PA::MasterLimiterAttackMs, PA::MasterLimiterReleaseMs, PA::MasterLimiterThreshold, PA::MasterLimiterHeadroom);
     Reset();
 }
 
@@ -208,6 +212,7 @@ void FAudioMixerGraph::Reset()
     FMemory::Memzero(Reflect, sizeof(Reflect));
     ReflectCursor = 0;
     RefLpL = RefLpR = 0.f;
+    ValleyLpL = ValleyLpR = 0.f;
     RefFbLp = 0.f;
     ActiveSpatialZone = TourSound::ESpatialZoneKind::Open;
     SpatialWallDistM = 100.f;
@@ -216,10 +221,13 @@ void FAudioMixerGraph::Reset()
     SpatialWallReflScale = 1.f;
     SpatialUnderpassBoost = 0.f;
     SpatialHoodAmt = 0.f;
+    SpatialFarAmt = 0.f;
+    bSpatialHasRivals = false;
     WallSlapSmoothL = WallSlapSmoothR = 0.f;
     WallDelaySamplesSmooth = 288.f;
     GrandstandBlendSmooth = 0.f;
     UnderpassBlendSmooth = 0.f;
+    ValleyBlendSmooth = 0.f;
     ZoneFeedbackSmooth = 0.f;
     bReflectDirty = false;
     EgoLowMidBand.Reset();
@@ -278,7 +286,24 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
         Strips[B].bSolo = (SoloMask & Bit) != 0;
     }
 
-    // Audio 1.1: Capture read-only spatial zone parameters for multi-zone AmbienceReverbBus processing.
+    // Audio 1.2: Vehicle-adaptive Mud-Carve anchor (re-tuned ONLY on Ego profile change -> 0 steady-state overhead).
+    if (ActiveMudProfile != SmoothedState.Profile)
+    {
+        const PackAcoustics::FMudCarveProfile MudProf = PackAcoustics::GetMudCarveProfile(SmoothedState.Profile);
+        EgoLowMidBand.Reset();
+        RivalMudBandL.Reset();
+        RivalMudBandR.Reset();
+        EgoLowMidBand.Tune(Rate, MudProf.CenterHz, MudProf.SenseQ);
+        RivalMudBandL.Tune(Rate, MudProf.CenterHz, MudProf.CarveQ);
+        RivalMudBandR.Tune(Rate, MudProf.CenterHz, MudProf.CarveQ);
+        ActiveMudProfile = SmoothedState.Profile;
+        ActiveMudCarveHz = MudProf.CenterHz;
+        ActiveMudMaxCutDb = MudProf.MaxCutDb;
+        ActiveMudMaxCutK = MudProf.MaxCutK;
+        EgoLowMidEnv = 0.f;
+    }
+
+    // Audio 1.1 + 1.2: Capture read-only spatial zone & far-view parameters for AmbienceReverbBus.
     ActiveSpatialZone = SmoothedState.SpatialZone;
     SpatialWallDistM = FMath::IsFinite(SmoothedState.WallDistanceM) ? FMath::Clamp(SmoothedState.WallDistanceM, 0.25f, 100.f) : 100.f;
     SpatialWallPan = FMath::IsFinite(SmoothedState.WallPan) ? FMath::Clamp(SmoothedState.WallPan, -1.f, 1.f) : 0.f;
@@ -289,6 +314,8 @@ void FAudioMixerGraph::ConfigureFromState(const TourSound::FFrame& SmoothedState
         FMath::IsFinite(SmoothedState.UnderpassReverbBoost) ? SmoothedState.UnderpassReverbBoost : 0.f,
         0.f, TourSound::UnderpassReverbBoostMax);
     SpatialHoodAmt = Unit(SmoothedState.Hood);
+    SpatialFarAmt = Unit(SmoothedState.Far);
+    bSpatialHasRivals = (SmoothedState.NumRivals > 0);
 }
 
 void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterEnd, float* OutStereo, float VehicleLpfAlpha)
@@ -302,10 +329,11 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
     EgoStrip.ProcessSubBlock(N, Rate, ReverbSendBuf);
 
     // 2) Process RivalPowertrain strip (applies Rivals fader, mute, RivalLimiter) then apply
-    //    exact per-sample ego-low-mid-driven 220 Hz mud-carve Dynamic EQ (-4.5 dB peak dip).
+    //    per-sample ego-driven vehicle-adaptive mud-carve Dynamic EQ (V8=185 Hz, V10=275 Hz, Flat-6=380 Hz, EV=360 Hz).
     FAudioBusStrip& RivalStrip = Bus(EAudioBus::RivalPowertrain);
     RivalStrip.ProcessSubBlock(N, Rate, nullptr);
     {
+        namespace PA = PackAcoustics;
         float CarveSumSqL = 0.f, CarveSumSqR = 0.f;
         float CarvePeakL = 0.f, CarvePeakR = 0.f;
         for (int32 I = 0; I < N; ++I)
@@ -315,9 +343,9 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             const float EgoLowMidAbs = FMath::Abs(EgoLowMid);
             const float CarveCoef = (EgoLowMidAbs > EgoLowMidEnv) ? FastCoef : SlowCoef;
             EgoLowMidEnv += CarveCoef * (EgoLowMidAbs - EgoLowMidEnv);
-            const float CarveDepth = Unit((EgoLowMidEnv - 0.012f) / 0.13f);
-            const float CarveK = -0.4043f * CarveDepth; // 10^(-4.5/20) - 1 = -0.4043 (-4.5 dB peak dip at 220 Hz)
-            LastMudCarveDb = -4.5f * CarveDepth;
+            const float CarveDepth = Unit((EgoLowMidEnv - PA::MudCarveEnvFloor) / PA::MudCarveEnvSpan);
+            const float CarveK = ActiveMudMaxCutK * CarveDepth;
+            LastMudCarveDb = -ActiveMudMaxCutDb * CarveDepth;
 
             float RL = RivalStrip.BufL[I];
             float RR = RivalStrip.BufR[I];
@@ -391,6 +419,11 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
 
             const float TargetGrandstand = bIsGrandstand ? 1.f : 0.f;
             const float TargetUnderpass  = bIsUnderpass ? 1.f : FMath::Clamp(SpatialUnderpassBoost / FMath::Max(TourSound::UnderpassReverbBoostMax, 0.05f), 0.f, 1.f);
+            // Audio 1.2 Far Track Valley Echo (78-195 ms hillside/bowl air-damped reflection):
+            // Engages in Far/TV views (0.0 in Hood & Close Chase -> 0 extra cycles & exact legacy Close/Hood parity!).
+            const float TargetValley = (!bIsUnderpass && SpatialFarAmt > 0.05f)
+                ? FMath::Clamp(SpatialFarAmt * (0.85f + (bSpatialHasRivals ? 0.15f : 0.f)) * (1.f - 0.95f * SpatialHoodAmt), 0.f, 1.f)
+                : 0.f;
             // Strictly 0.0 feedback in Open mode (preserves Close/Hood/Far dry-tail parity!), gentle damped feedback in enclosed zones.
             const float TargetFeedback = bIsUnderpass ? 0.28f
                 : (bIsGrandstand ? 0.14f
@@ -400,13 +433,15 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             WallSlapSmoothR       += ZoneSmooth * (TargetWallR - WallSlapSmoothR);
             GrandstandBlendSmooth += ZoneSmooth * (TargetGrandstand - GrandstandBlendSmooth);
             UnderpassBlendSmooth  += ZoneSmooth * (TargetUnderpass  - UnderpassBlendSmooth);
+            ValleyBlendSmooth     += ZoneSmooth * (TargetValley     - ValleyBlendSmooth);
             ZoneFeedbackSmooth    += ZoneSmooth * (TargetFeedback   - ZoneFeedbackSmooth);
 
-            // Zone-specific air/surface absorption cutoff (Open=4200 Hz, Armco=5400 Hz, Concrete=3100 Hz, Grandstand=2600 Hz, Underpass=2100 Hz).
-            const float ZoneCutoffHz = bIsUnderpass ? 2100.f
-                : (bIsGrandstand ? 2600.f
-                : (bIsConcreteWall ? 3100.f
-                : (bIsArmcoWall ? 5400.f : 4200.f)));
+            // Zone-specific air/surface absorption cutoff from PackAcoustics SI constants.
+            namespace PA = PackAcoustics;
+            const float ZoneCutoffHz = bIsUnderpass ? PA::UnderpassCutoffHz
+                : (bIsGrandstand ? PA::GrandstandCutoffHz
+                : (bIsConcreteWall ? PA::ConcreteCutoffHz
+                : (bIsArmcoWall ? PA::ArmcoCutoffHz : PA::OpenAirCutoffHz)));
             const float ActiveRefCoef = (ActiveSpatialZone == ESpatialZoneKind::Open && !bIsUnderpass && !bNearWall)
                 ? RefCoef
                 : (1.f - FMath::Exp(-2.f * UE_PI * ZoneCutoffHz / Rate));
@@ -414,6 +449,7 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
             const bool bUseWallSlap   = (WallSlapSmoothL > 1e-4f || WallSlapSmoothR > 1e-4f);
             const bool bUseGrandstand = (GrandstandBlendSmooth > 1e-3f);
             const bool bUseUnderpass  = (UnderpassBlendSmooth > 1e-3f);
+            const bool bUseValley     = (ValleyBlendSmooth > 1e-3f);
             const bool bUseFeedback   = (ZoneFeedbackSmooth > 1e-4f);
             const int32 WallTap = FMath::Clamp(FMath::RoundToInt(WallDelaySamplesSmooth), 48, ReflectSize - 2);
             const float GsPanBiasL = 1.f - 0.28f * SpatialWallPan;
@@ -481,18 +517,39 @@ void FAudioMixerGraph::MixSubBlock(int32 Count, float MasterStart, float MasterE
                     WetR += UpR * UnderpassBlendSmooth;
                 }
 
+                // Audio 1.2 Far Track Valley / Hillside Echo (78-195 ms, 1450 Hz air-damped long tail, stereo-decorrelated).
+                float OutL = 0.f, OutR = 0.f;
+                if (bUseValley)
+                {
+                    const float ValRawL = PA::ValleyTapWeightsL[0] * Reflect[(ReflectCursor - ValleyTapL[0]) & Mask]
+                                        + PA::ValleyTapWeightsL[1] * Reflect[(ReflectCursor - ValleyTapL[1]) & Mask]
+                                        + PA::ValleyTapWeightsL[2] * Reflect[(ReflectCursor - ValleyTapL[2]) & Mask]
+                                        + PA::ValleyTapWeightsL[3] * Reflect[(ReflectCursor - ValleyTapL[3]) & Mask];
+                    const float ValRawR = PA::ValleyTapWeightsR[0] * Reflect[(ReflectCursor - ValleyTapR[0]) & Mask]
+                                        + PA::ValleyTapWeightsR[1] * Reflect[(ReflectCursor - ValleyTapR[1]) & Mask]
+                                        + PA::ValleyTapWeightsR[2] * Reflect[(ReflectCursor - ValleyTapR[2]) & Mask]
+                                        + PA::ValleyTapWeightsR[3] * Reflect[(ReflectCursor - ValleyTapR[3]) & Mask];
+                    ValleyLpL += ValleyAirCoef * (ValRawL - ValleyLpL);
+                    ValleyLpR += ValleyAirCoef * (ValRawR - ValleyLpR);
+                    OutL += ValleyLpL * ValleyBlendSmooth;
+                    OutR += ValleyLpR * ValleyBlendSmooth;
+                }
+
                 ReflectCursor = (ReflectCursor + 1) & Mask;
                 RefLpL += ActiveRefCoef * (WetL - RefLpL);
                 RefLpR += ActiveRefCoef * (WetR - RefLpR);
-                AmbStrip.BufL[I] += RefLpL;
-                AmbStrip.BufR[I] += RefLpR;
-                BlockEnergy += FMath::Abs(RefLpL) + FMath::Abs(RefLpR);
+                OutL += RefLpL;
+                OutR += RefLpR;
+                AmbStrip.BufL[I] += OutL;
+                AmbStrip.BufR[I] += OutR;
+                BlockEnergy += FMath::Abs(OutL) + FMath::Abs(OutR);
             }
 
-            if (!bHasReverbInput && BlockEnergy < 1e-6f && FMath::Abs(RefFbLp) < 1e-6f)
+            if (!bHasReverbInput && BlockEnergy < 1e-6f && FMath::Abs(RefFbLp) < 1e-6f
+                && FMath::Abs(ValleyLpL) < 1e-6f && FMath::Abs(ValleyLpR) < 1e-6f)
             {
                 bReflectDirty = false;
-                RefLpL = RefLpR = RefFbLp = 0.f;
+                RefLpL = RefLpR = ValleyLpL = ValleyLpR = RefFbLp = 0.f;
             }
         }
     }

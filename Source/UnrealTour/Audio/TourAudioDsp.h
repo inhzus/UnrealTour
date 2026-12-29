@@ -807,6 +807,53 @@ inline const FEngineAudioProfile& GetEngineAudioProfile(TourSound::EVehicleProfi
     }
 }
 
+// Audio 1.2 Pillar 4: Data-driven EV powertrain acoustic profile (aligns SU7 Ultra EV with FEngineAudioProfile,
+// retiring inline housing formant / 800V SiC / SSFM magic numbers from RenderEvPowertrainSubBlock).
+struct FEvAudioProfile
+{
+    static constexpr int32 NumFormants = FEngineAudioProfile::NumFormants;
+
+    FFormantBand HousingFormants[NumFormants] = {
+        {420.0f,  1.85f, 2.2f},
+        {2100.0f, 1.45f, 3.2f},
+        {4800.0f, 1.35f, 3.2f}
+    };
+    float HousingLpHz          = 12000.0f;
+    float CabinResHz           = 420.0f;
+    float CabinResQ            = 1.40f;
+    float CabinResMaxDb        = 3.8f;
+    float CabinBoostHood       = 0.24f;
+
+    // [Real/Acoustic] Xiaomi SU7 Ultra tri-motor peak rotor RPM & speed normalization.
+    float MaxMotorRpm          = 27200.0f;
+    float RefMaxSpeedKph       = 350.0f;
+    float SicCarrierLoHz       = 3400.0f;
+    float SicCarrierMidHz      = 4600.0f;
+    float SicCarrierHiHz       = 5800.0f;
+    float SicMidThresholdNorm  = 0.30f;
+    float SicHiThresholdNorm   = 0.65f;
+    float SicSpreadLoHz        = 220.0f;
+    float SicSpreadHiHz        = 540.0f;
+    float SicHighSpdAttenMax   = 0.45f;
+    float SicSweepRateHz       = 9.5f;
+    float SicWanderLpHz        = 140.0f;
+    float MotorDriftLpHz       = 45.0f;
+    float HighSpdBeatDepth     = 0.008f;
+    float StatorBaseHz         = 380.0f;
+    float StatorSpanHz         = 240.0f;
+    float StatorGrowlGain      = 0.030f;
+    float SicBaseGain          = 0.014f;
+    float SicLoadGain          = 0.032f;
+    float StereoSideKeep       = 0.42f;
+    float ReverbParityScale    = 0.584f;
+};
+
+inline const FEvAudioProfile& GetEvAudioProfile()
+{
+    static const FEvAudioProfile Su7UltraEv{};
+    return Su7UltraEv;
+}
+
 FORCEINLINE float Unit(float X)
 {
     return FMath::Clamp(X, 0.f, 1.f);

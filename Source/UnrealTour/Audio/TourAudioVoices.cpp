@@ -1,5 +1,6 @@
 #include "TourAudioVoices.h"
 #include "TourAudioCollision.h"
+#include "TourAudioChassisProfile.h"
 
 namespace TourAudio
 {
@@ -732,6 +733,12 @@ void FContinuousScrapePool::FScrapeChannelState::Reset(double InitialLoopPos)
     LoopPos = InitialLoopPos;
     PrimaryBp.Reset();
     GritBp.Reset();
+    bWasContactActive = false;
+    InitialSlapEnv = 0.f;
+    InitialSlapTime = 0.f;
+    InitialSlapPeak = 0.f;
+    SlapMetalBp.Reset();
+    SlapPlankBp.Reset();
 }
 
 void FContinuousScrapePool::Init(float SampleRate, const TourSound::FSampleBank* InBank)
@@ -752,6 +759,8 @@ void FContinuousScrapePool::Reset()
         Channels[C].Reset(InitPos[C]);
         Channels[C].PrimaryBp.Tune(Rate, PrimaryHz[C], 2.2f);
         Channels[C].GritBp.Tune(Rate, GritHz[C], 1.8f);
+        Channels[C].SlapMetalBp.Tune(Rate, FloorSkidAcoustics::SlapMetalHz, FloorSkidAcoustics::SlapMetalQ);
+        Channels[C].SlapPlankBp.Tune(Rate, FloorSkidAcoustics::SlapPlankHz, FloorSkidAcoustics::SlapPlankQ);
     }
 }
 
@@ -819,16 +828,33 @@ void FContinuousScrapePool::RenderSubBlock(
         const float TargetEnv = RawIntensity * SpeedGate;
 
         const bool bIsFloorSkid = (C == static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid));
+        // Audio 1.2 Pillar 2: Titanium splitter / skid-block 1-12 ms crisp initial asphalt slap transient!
+        // Fires exclusively on rising edge of FloorSkid contact (!bWasContactActive -> TargetEnv > 0.015),
+        // giving a sharp +5..7 dB titanium-carbon slap ahead of the 20 ms steady scrape swell (0 overhead when idle).
+        if (bIsFloorSkid)
+        {
+            const bool bContactNow = (TargetEnv > 0.015f);
+            if (bContactNow && !Ch.bWasContactActive)
+            {
+                Ch.InitialSlapEnv = FMath::Clamp(TargetEnv * 1.15f, 0.25f, 1.20f);
+                Ch.InitialSlapTime = 0.f;
+                Ch.InitialSlapPeak = FMath::Clamp(RawSpeed / 45.f, 0.45f, 1.35f);
+            }
+            Ch.bWasContactActive = bContactNow;
+        }
+
         const float ChanAtk = bIsFloorSkid ? (1.f - FMath::Exp(-SubDt / 0.020f)) : AttackStep;
         const float ChanRel = bIsFloorSkid ? (1.f - FMath::Exp(-SubDt / 0.055f)) : ReleaseStep;
         const float StepCoef = (TargetEnv > Ch.Env) ? ChanAtk : ChanRel;
         Ch.Env += StepCoef * (TargetEnv - Ch.Env);
-        if (Ch.Env < 0.0008f && TargetEnv <= 0.f)
+        if (Ch.Env < 0.0008f && TargetEnv <= 0.f && Ch.InitialSlapEnv <= 1e-4f)
         {
             if (Ch.bActive)
             {
                 Ch.bActive = false;
                 Ch.Env = 0.f;
+                Ch.InitialSlapEnv = 0.f;
+                Ch.bWasContactActive = false;
                 Ch.PrevGainL = Ch.PrevGainR = Ch.PrevRevSend = 0.f;
                 Ch.AirLpL = Ch.AirLpR = 0.f;
                 Ch.GrainNoiseLp = 0.f;
@@ -927,6 +953,10 @@ void FContinuousScrapePool::RenderSubBlock(
             : ((Ch.Material == TourSound::EImpactMaterial::ConcreteWall) ? 0.42f : 1.0f);
         const float ProcBlend = bHasLoop ? 0.22f : 1.0f;
         const bool bSendRev = (!ImpBus.bMuted && ImpactBusGain > 1e-4f);
+        const bool bRunSlap = bIsFloorSkid && (Ch.InitialSlapEnv > 1e-4f);
+        const float SlapMatGain = (Ch.Material == TourSound::EImpactMaterial::ConcreteWall)
+            ? FloorSkidAcoustics::SlapCompositeGain : FloorSkidAcoustics::SlapGt3Gain;
+        const float SlapPerspGain = FMath::Lerp(1.f, 1.25f, HoodTrim) * Sp.SpatialGain;
 
         for (int32 I = 0; I < N; ++I)
         {
@@ -979,11 +1009,32 @@ void FContinuousScrapePool::RenderSubBlock(
             Ch.AirLpL += Sp.AirLpCoef * (LimL - Ch.AirLpL);
             Ch.AirLpR = bIsFloorSkid ? (Ch.AirLpR + Sp.AirLpCoef * (LimR - Ch.AirLpR)) : Ch.AirLpL;
 
-            ImpBus.BufL[I] += Ch.AirLpL * GL;
-            ImpBus.BufR[I] += Ch.AirLpR * GR;
+            float OutSlap = 0.f;
+            if (bRunSlap && Ch.InitialSlapEnv > 1e-4f)
+            {
+                const float T = Ch.InitialSlapTime;
+                if (T >= FloorSkidAcoustics::InitialSlapDurationSec)
+                {
+                    Ch.InitialSlapEnv = 0.f;
+                }
+                else
+                {
+                    Ch.InitialSlapTime += Dt;
+                    const float Atk = (T < FloorSkidAcoustics::InitialSlapAttackSec)
+                        ? (T / FloorSkidAcoustics::InitialSlapAttackSec) : 1.f;
+                    const float Tail = Unit((FloorSkidAcoustics::InitialSlapDurationSec - T) / 0.0025f);
+                    const float MetalCrack = Ch.SlapMetalBp.Tick(Nz) * FMath::Exp(-FloorSkidAcoustics::SlapMetalDecayRate * T) * 1.65f;
+                    const float PlankThud = Ch.SlapPlankBp.Tick(Nz) * FMath::Exp(-FloorSkidAcoustics::SlapPlankDecayRate * T) * 1.15f;
+                    OutSlap = FastTanh((MetalCrack + PlankThud) * 1.25f) * Atk * Tail
+                        * Ch.InitialSlapEnv * Ch.InitialSlapPeak * SlapMatGain * SlapPerspGain;
+                }
+            }
+
+            ImpBus.BufL[I] += Ch.AirLpL * GL + OutSlap * 0.72f;
+            ImpBus.BufR[I] += Ch.AirLpR * GR + OutSlap * 0.69f;
             if (bSendRev)
             {
-                RevBuf[I] += 0.5f * (Ch.AirLpL + Ch.AirLpR) * GRev;
+                RevBuf[I] += (0.5f * (Ch.AirLpL + Ch.AirLpR) * GRev) + OutSlap * 0.14f * ImpactBusGain;
             }
         }
     }

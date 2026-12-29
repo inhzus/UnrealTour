@@ -55,6 +55,8 @@ public:
     int32 GetActiveScrapeCount() const { return ScrapePool.GetActiveCount(); }
     bool IsStartToneActive() const { return StartToneVoice.IsActive(); }
     float GetMudCarveDb() const { return Mixer.GetLastMudCarveDb(); }
+    float GetActiveMudCarveCenterHz() const { return Mixer.GetActiveMudCarveCenterHz(); }
+    float GetPackPowerNormGain() const { return PackNormGainSmooth; }
     float GetMasterLimiterGain() const { return Mixer.GetMasterLimiterGain(); }
     const FAudioMetersSnapshot& GetBusMetersSnapshot() const { return Meters; }
     static float DetuneForCar(int32 CarIndex);
@@ -127,6 +129,18 @@ private:
         EVehicleProfile LastFilterProfile = EVehicleProfile::Count;
         float LastRearFactor = -1.f;
         float LastNoseFactor = -1.f;
+
+        // Audio 1.2 Pillar 4: Strongly-typed GT3 Hero state (eliminates EV field aliasing completely!).
+        double Gt3CrankPhase720 = 0.0;
+        uint32 LastShiftEventCounter = 0u;
+        uint32 LastBackfireEventId = 0u;
+        uint8 PrevShiftPhase = 0u;
+        float MechClickTimerS = 0.f;
+        float MechClickSignedGain = 0.f;
+        float MechClickLp = 0.f;
+
+        // Tier-2 Mid-Field directional 1-pole nose-on LPF state.
+        float MidFieldNoseLp = 0.f;
 
         // Spatial filters: 1-pole (2-pole when high-speed AA active) air-absorption LPF + unified micro-ITD delay line.
         float AirLp = 0.f;
@@ -307,7 +321,25 @@ private:
         FBand DiscWhirBpL, DiscWhirBpR;
         float LastWhirHzL = 0.f, LastWhirHzR = 0.f;
         float DiscWhirPhaseL = 0.f, DiscWhirPhaseR = 0.19f;
+        float DiscWhirJitterLpL = 0.f, DiscWhirJitterLpR = 0.f;
         float DiscGroanLpL = 0.f, DiscGroanLpR = 0.f;
+
+        // Audio 1.2 Pillar 2: Cast-iron vs carbon-ceramic 75-220 Hz low-speed stick-slip brake groan.
+        float BrakeLowGroanEnvL = 0.f, BrakeLowGroanEnvR = 0.f;
+        FBand BrakeLowGroanBp0L, BrakeLowGroanBp1L;
+        FBand BrakeLowGroanBp0R, BrakeLowGroanBp1R;
+        float LastLowGroanHzL = 0.f, LastLowGroanHzR = 0.f;
+        float BrakeGroanStickLpL = 0.f, BrakeGroanStickLpR = 0.f;
+
+        // Audio 1.2 Pillar 2: Cellasto bump-stop/packer 42-95 Hz carbon-monocoque thud & high-speed damper valve hiss.
+        float PrevBumpStopN[NumWheels] = {0.f, 0.f, 0.f, 0.f};
+        float PackerThudEnv[2] = {0.f, 0.f};       // [0]=Front 58-95 Hz, [1]=Rear 42-74 Hz
+        float PackerThudSustain[2] = {0.f, 0.f};
+        float PackerPan[2] = {0.f, 0.f};
+        FBand PackerBodyBp[2];
+        FBand PackerHarmBp[2];
+        float DamperHissEnvL = 0.f, DamperHissEnvR = 0.f;
+        FBand DamperValveBpL, DamperValveBpR;
 
         // Subtle, high-passed, organically jittered ABS hydraulic valve micro-tick (NO bass drum!).
         float AbsCyclePhaseL = 0.f, AbsCyclePhaseR = 0.37f;
@@ -383,6 +415,34 @@ private:
     bool bHasWave0Telemetry = false;
     float GustLp1 = 0.f, GustLp2 = 0.f;
     float WindAirLpL = 0.f, WindAirLpR = 0.f;
+    float PackNormGainSmooth = 1.f;
+
+    // Audio 1.2 Pillar 3: 4-Layer Dynamic Aero Acoustics DSP state (0 heap alloc, zero-cost idle bypass).
+    struct FAeroDsp
+    {
+        float DraftSmooth = 0.f;
+        float PrevDraftSmooth = 0.f;
+        float PullOutEnv = 0.f;
+        float YawSmooth = 0.f;
+        float BuffetLp1L = 0.f, BuffetLp2L = 0.f;
+        float BuffetLp1R = 0.f, BuffetLp2R = 0.f;
+        FBand DirtyVortexBpL, DirtyVortexBpR;
+        float VortexLp1L = 0.f, VortexLp2L = 0.f;
+        float VortexLp1R = 0.f, VortexLp2R = 0.f;
+        FBand YawShearBpL, YawShearBpR;
+        float LastYawShearHz = 0.f;
+        float CabinWindLpL = 0.f, CabinWindLpR = 0.f;
+        FBand CabinBoomBpL, CabinBoomBpR;
+        float ChaseOpenHpLpL = 0.f, ChaseOpenHpLpR = 0.f;
+        float GridAirLpL = 0.f, GridAirLpR = 0.f;
+        bool bFiltersInit = false;
+
+        void Reset()
+        {
+            *this = FAeroDsp{};
+        }
+    };
+    FAeroDsp AeroDsp;
     bool bLimiterCutting = false;
     bool bCutEngaged = false;
     bool bBlipEngaged = false;
@@ -489,6 +549,18 @@ private:
         float WallSlapGainL = 0.f;
         float WallSlapGainR = 0.f;
         float WallSlapDelaySamples = 288.f;
+
+        // Audio 1.2 Pillar 2: Torque-proportional driveline lash peak tracker, multi-plate sintered
+        // carbon clutch chatter (280-680 Hz), and Hood 45-115 Hz carbon monocoque structural resonance.
+        float PrevSignedDrvPeak = 0.f;
+        float ClutchChatterEnv = 0.f;
+        float ClutchGrainLp = 0.f;
+        FBand ClutchChatterBp0;
+        FBand ClutchChatterBp1;
+        FBand MonocoqueSubBpL;
+        FBand MonocoqueSubBpR;
+        float MonocoqueExciteEnv = 0.f;
+        bool bDrivelineFiltersInit = false;
 
         void Reset()
         {

@@ -187,6 +187,14 @@ private:
         TourSound::FBand PrimaryBp;
         TourSound::FBand GritBp;
 
+        // Audio 1.2 Pillar 2: Titanium splitter / skid-block 1-12 ms crisp initial slap transient.
+        bool bWasContactActive = false;
+        float InitialSlapEnv = 0.f;
+        float InitialSlapTime = 0.f;
+        float InitialSlapPeak = 0.f;
+        TourSound::FBand SlapMetalBp;
+        TourSound::FBand SlapPlankBp;
+
         void Reset(double InitialLoopPos);
     };
 

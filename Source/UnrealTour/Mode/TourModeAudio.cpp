@@ -612,6 +612,7 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
 
     if (TireState.bBrakePackage)
     {
+        WTel.BrakeDiscMaterial = static_cast<uint8>(TireState.BrakeControllerConfig.Hardware.Front.Disc.Material);
         WTel.MaxBrakeTorqueNm[0] = FMath::Max(FiniteOr(
             TourBrakeHardware::FullPedalTorqueNm(TireState.BrakeControllerConfig.Hardware, true), 3800.f), 500.f);
         WTel.MaxBrakeTorqueNm[1] = FMath::Max(FiniteOr(
@@ -619,6 +620,7 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     }
     else
     {
+        WTel.BrakeDiscMaterial = bGT3 ? 0u : 1u;
         WTel.MaxBrakeTorqueNm[0] = bGT3 ? 3800.f : 4500.f;
         WTel.MaxBrakeTorqueNm[1] = bGT3 ? 2100.f : 2400.f;
     }
@@ -654,6 +656,9 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
             const TourContact::FContactPatchInfo& PatchInfo = ContactSim->PatchInfo[I];
             WTel.LoadN[I] = FMath::Max(FiniteOr(P.LoadN, 0.f), 0.f);
             WTel.SlipAngleRad[I] = FiniteOr(P.SlipAngleRad, 0.f);
+            WTel.SuspTravelM[I] = FiniteOr(P.TravelM, 0.f);
+            WTel.SuspVelMps[I] = FiniteOr(P.VcompMps, 0.f);
+            WTel.BumpStopForceN[I] = FMath::Max(FiniteOr(P.BumpStopN, 0.f), 0.f);
             WTel.KerbFraction[I] = FMath::Clamp(FMath::Max(FiniteOr(P.KerbFraction, 0.f), FiniteOr(PatchInfo.KerbFraction, 0.f)), 0.f, 1.f);
             WTel.GrassFraction[I] = FMath::Clamp(FMath::Max(FiniteOr(P.GrassFraction, 0.f), FiniteOr(PatchInfo.GrassFraction, 0.f)), 0.f, 1.f);
             WTel.OffTrackFraction[I] = FMath::Clamp(FMath::Max(FiniteOr(P.OffTrackFraction, 0.f), FiniteOr(PatchInfo.OffTrackFraction, 0.f)), 0.f, 1.f);
@@ -935,6 +940,25 @@ void ATourDriver::BuildCarSoundFrame(TourSound::FFrame& Sound) const
     WTel.bBrakeAbsActive = Powertrain.bBrakeAbsActive;
     WTel.bAssistTcActive = Powertrain.bAssistTcActive;
     WTel.bValid = bUltra || ContactSim.IsValid();
+
+    // Audio 1.2 read-only 960 Hz dynamic aero & Drexler 1.5-way LSD telemetry bridge.
+    if (bUltra)
+    {
+        Sound.AeroDraft = FMath::Clamp(FiniteOr(TireState.AeroDraft, 0.f), 0.f, 1.f);
+        Sound.AeroYawRad = FMath::Clamp(FiniteOr(TireState.AeroYawRad, 0.f), -1.2f, 1.2f);
+        Sound.AeroRideHeightFrontM = FMath::Clamp(FiniteOr(TireState.AeroRideHeightFrontM, 0.10f), 0.f, 0.40f);
+        const double SafePeakTorqueNm = FMath::Max(
+            FMath::IsFinite(TireState.Profile.PeakTorqueNm) ? TireState.Profile.PeakTorqueNm : 554.0, 100.0);
+        Sound.LsdLockTorqueNorm = FMath::Clamp(
+            FiniteOr(FMath::Abs(Powertrain.LsdLockTorqueNm) / SafePeakTorqueNm, 0.f), 0.f, 1.5f);
+    }
+    else
+    {
+        Sound.AeroDraft = 0.f;
+        Sound.AeroYawRad = 0.f;
+        Sound.AeroRideHeightFrontM = 0.10f;
+        Sound.LsdLockTorqueNorm = 0.f;
+    }
 
     // Wire continuous GT3/SU7 underbody floor-bottoming scrape directly from Ledger.Floor.Z (profile-aware).
     Sound.ScrapeContacts[static_cast<int32>(TourSound::EScrapeChannel::UnderbodyFloorSkid)] =

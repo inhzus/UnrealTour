@@ -246,6 +246,12 @@ struct FWheelTelemetry
     float PneumaticTrailNorm[NumWheels] = {1.f, 1.f, 1.f, 1.f};     // Normalized MF6.2 pneumatic trail [-0.25..1.0]; collapses -> 0 before peak
     float TireGrain[NumWheels]          = {0.f, 0.f, 0.f, 0.f};     // [0..1] cold tire graining state
     float TireDebris[NumWheels]         = {0.f, 0.f, 0.f, 0.f};     // [0..1] off-line rubber marbles pickup
+
+    // Audio 1.2 read-only 960 Hz Cellasto packer/damper & brake disc material bridge (trailing POD, 100% compatible).
+    float SuspTravelM[NumWheels]        = {0.f, 0.f, 0.f, 0.f};     // Suspension compression travel (m)
+    float SuspVelMps[NumWheels]         = {0.f, 0.f, 0.f, 0.f};     // Damper compression velocity VcompMps (m/s)
+    float BumpStopForceN[NumWheels]     = {0.f, 0.f, 0.f, 0.f};     // Cellasto bump-stop + heave packer force (N)
+    uint8 BrakeDiscMaterial             = 0u;                       // TourBrakeHardware::EDiscMaterial (0=CastIron, 1=CarbonCeramic, 2=CarbonCarbon)
 };
 
 // Listener-relative telemetry for a single nearby rival car in the closest-N spatial pool.
@@ -371,6 +377,11 @@ struct FFrame
     float BackfireIntensity = 0.f;              // Option A detonation intensity scale for 1:1 audio external crack overlay
     // Audio 1.1 multi-zone spatial track reflection zone (default Open preserves legacy behavior 1:1).
     ESpatialZoneKind SpatialZone = ESpatialZoneKind::Open;
+    // Audio 1.2 read-only 960 Hz dynamic aero & mechanical LSD bridge (trailing POD, 100% compatible).
+    float AeroDraft = 0.f;             // [0..1] multi-car slipstream draft strength
+    float AeroYawRad = 0.f;            // Aerodynamic sideslip yaw angle (rad)
+    float AeroRideHeightFrontM = 0.10f;// Live front splitter ride height (m)
+    float LsdLockTorqueNorm = 0.f;     // Normalized Drexler 1.5-way LSD lock torque [0..1]
 };
 static_assert(std::is_trivially_copyable_v<FFrame>, "TourSound::FFrame must remain lock-free POD");
 

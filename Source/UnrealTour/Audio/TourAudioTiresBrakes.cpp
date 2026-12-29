@@ -1,5 +1,6 @@
 #include "TourSound.h"
 #include "TourAudioTireProfile.h"
+#include "TourAudioChassisProfile.h"
 
 namespace TourAudio
 {
@@ -185,6 +186,21 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.AxleChatterBp0[1][S].Tune(Rate, 465.f * SideDetune, TA::ChatterRearQ0);
             D.AxleChatterBp1[1][S].Tune(Rate, 815.f * SideDetune, TA::ChatterRearQ1);
         }
+
+        // Audio 1.2 Pillar 2: Cellasto packer modal resonators (Front 76 Hz / Rear 58 Hz),
+        // high-speed damper bypass valve hiss, and low-speed caliper stick-slip groan resonators.
+        namespace SA = SuspensionAcoustics;
+        D.PackerBodyBp[0].Tune(Rate, SA::FrontPackerBodyHz, SA::FrontPackerBodyQ);
+        D.PackerHarmBp[0].Tune(Rate, SA::FrontPackerHarmHz, SA::FrontPackerHarmQ);
+        D.PackerBodyBp[1].Tune(Rate, SA::RearPackerBodyHz,  SA::RearPackerBodyQ);
+        D.PackerHarmBp[1].Tune(Rate, SA::RearPackerHarmHz,  SA::RearPackerHarmQ);
+        D.DamperValveBpL.Tune(Rate, SA::DamperValveHzL, SA::DamperValveQ);
+        D.DamperValveBpR.Tune(Rate, SA::DamperValveHzR, SA::DamperValveQ);
+        const FBrakeMaterialAcousticProfile InitBrk = GetBrakeMaterialProfile(0u, EVehicleProfile::GT3_V10);
+        D.BrakeLowGroanBp0L.Tune(Rate, InitBrk.LowGroanHz0L, InitBrk.LowGroanQ);
+        D.BrakeLowGroanBp1L.Tune(Rate, InitBrk.LowGroanHz1L, InitBrk.LowGroanQ);
+        D.BrakeLowGroanBp0R.Tune(Rate, InitBrk.LowGroanHz0R, InitBrk.LowGroanQ);
+        D.BrakeLowGroanBp1R.Tune(Rate, InitBrk.LowGroanHz1R, InitBrk.LowGroanQ);
         D.bFiltersInit = true;
     }
 
@@ -248,10 +264,19 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
     float TargetBrakeBite[2] = {0.f, 0.f};
     float TargetBrakeGroan[2] = {0.f, 0.f};
+    float TargetBrakeLowGroan[2] = {0.f, 0.f};
     float TargetBrakeSqueal[2] = {0.f, 0.f};
     float TargetBrakeWhir[2] = {0.f, 0.f};
     float BrakeTempNum[2] = {0.f, 0.f}, BrakeTempDen[2] = {0.f, 0.f};
     float WhirWheelRevHzNum[2] = {0.f, 0.f}, WhirWheelRevHzDen[2] = {0.f, 0.f};
+
+    // Audio 1.2 Pillar 2: Brake disc material profile (Cast-Iron GT3 vs Carbon-Ceramic SU7)
+    // and Cellasto packer / high-speed damper valve telemetry accumulators.
+    const FBrakeMaterialAcousticProfile BrkMat = GetBrakeMaterialProfile(W.BrakeDiscMaterial, State.Profile);
+    float AxlePackerSustain[2] = {0.f, 0.f};
+    float AxlePackerPanNum[2] = {0.f, 0.f};
+    float AxlePackerPanDen[2] = {0.f, 0.f};
+    float SideDamperVel[2] = {0.f, 0.f};
 
     bool bAbsSideActive[2] = {false, false};
     float AbsSideDuty[2] = {0.f, 0.f};
@@ -592,6 +617,39 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
             D.PrevWheelKerb[I] = 0.f;
         }
 
+        // 3b) Audio 1.2 Pillar 2: Cellasto bump-stop/packer & high-speed damper bypass valve telemetry (0-cost bypass when idle).
+        {
+            namespace SA = SuspensionAcoustics;
+            const float BumpN = FMath::Max(SafeFinite(W.BumpStopForceN[I], 0.f), 0.f);
+            const float PrevBumpN = D.PrevBumpStopN[I];
+            D.PrevBumpStopN[I] = BumpN;
+            if (BumpN > SA::PackerOnsetForceN)
+            {
+                const float NormForce = FMath::Clamp(
+                    (BumpN - SA::PackerOnsetForceN) / FMath::Max(SA::PackerFullForceN - SA::PackerOnsetForceN, 100.f),
+                    0.f, 1.35f);
+                AxlePackerSustain[Axle] = FMath::Max(AxlePackerSustain[Axle], NormForce);
+                const float SideSign = (Side == 0) ? -0.65f : 0.65f;
+                AxlePackerPanNum[Axle] += SideSign * NormForce;
+                AxlePackerPanDen[Axle] += NormForce;
+
+                const float RiseN = BumpN - PrevBumpN;
+                if (RiseN > SA::PackerRiseDeltaN || (PrevBumpN <= SA::PackerOnsetForceN && BumpN > SA::PackerOnsetForceN * 1.4f))
+                {
+                    const float HitAmp = FMath::Clamp(
+                        FMath::Sqrt(FMath::Max(NormForce, 0.05f)) * (0.65f + 0.55f * Unit(RiseN / 3500.f)),
+                        0.20f, 1.25f);
+                    D.PackerThudEnv[Axle] = FMath::Max(D.PackerThudEnv[Axle], HitAmp);
+                }
+            }
+            const float AbsVcomp = FMath::Abs(SafeFinite(W.SuspVelMps[I], 0.f));
+            if (AbsVcomp > SA::DamperVelOnsetMps)
+            {
+                const float VelNorm = FMath::SmoothStep(SA::DamperVelOnsetMps, SA::DamperVelFullMps, AbsVcomp);
+                SideDamperVel[Side] = FMath::Max(SideDamperVel[Side], VelNorm);
+            }
+        }
+
         // 4) Multi-Layer GT3 & SU7 Brake Audio (strictly driven by BrakeFrictionTorqueNm == 0 on pure EV regen!)
         const bool bCornerLocked = (W.bWheelLocked[I] != 0u) || (LockupIn > 0.85f);
         if (FricTq > 1.f && MovingBrake > 0.001f)
@@ -605,7 +663,16 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
             const float BiteAmt = AxleW * FricLoad * MovingBrake * (0.44f + 0.56f * FMath::Sqrt(FMath::Max(SpeedNorm, 0.f)));
             TargetBrakeBite[Side] += BiteAmt;
-            TargetBrakeGroan[Side] += AxleW * FMath::SmoothStep(0.32f, 0.95f, FricLoad) * MovingBrake;
+            // High-speed groan stays strictly speed-tapered so 140 km/h ABS <250 Hz stays clean while
+            // low-speed 1.5-72 km/h hairpin/pit-lane stick-slip groan blooms richly!
+            const float LowSpeedGroanWin = FMath::SmoothStep(BrkMat.LowGroanMinKph, BrkMat.LowGroanPeakLoKph, SpeedKph)
+                * (1.f - FMath::SmoothStep(BrkMat.LowGroanPeakHiKph, BrkMat.LowGroanFadeOutKph, SpeedKph));
+            TargetBrakeGroan[Side] += AxleW * FMath::SmoothStep(0.32f, 0.95f, FricLoad) * MovingBrake * (1.f - 0.85f * FMath::SmoothStep(75.f, 125.f, SpeedKph));
+            if (LowSpeedGroanWin > 0.001f && !bCornerLocked)
+            {
+                const float LowGroanFric = FMath::SmoothStep(0.10f, 0.65f, FricLoad);
+                TargetBrakeLowGroan[Side] += AxleW * LowGroanFric * LowSpeedGroanWin;
+            }
             if (!bCornerLocked)
             {
                 const float WhirW = AxleW * FMath::SmoothStep(0.18f, 0.78f, FricLoad) * FMath::SmoothStep(BA::WhirMinSpeedKph, BA::WhirFullSpeedKph, SpeedKph);
@@ -620,11 +687,18 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
                 }
             }
 
-            const float TempGate = FMath::SmoothStep(135.f, 205.f, DiscTempC) * (1.f - 0.22f * FMath::SmoothStep(650.f, 840.f, DiscTempC));
+            // Audio 1.2 Pillar 2: True physical Cast-Iron vs Carbon-Ceramic thermal squeal window!
+            // Cast-Iron GT3: silent at ambient <=48 C, peaks crisp in cold-to-mid 55-290 C window,
+            // converges smoothly in golden 330-560 C race window, rises dry & shrill above 620 C fade!
+            const float ColdRamp = FMath::SmoothStep(BrkMat.SquealRampLoC, BrkMat.SquealRampHiC, DiscTempC);
+            const float HotConverge = FMath::Lerp(1.0f, BrkMat.SquealHotFloorMul,
+                FMath::SmoothStep(BrkMat.SquealHotStartC, BrkMat.SquealHotFullC, DiscTempC));
+            const float OverheatLift = FMath::Lerp(HotConverge, BrkMat.SquealOverheatMul,
+                FMath::SmoothStep(BrkMat.SquealOverheatStartC, BrkMat.SquealOverheatFullC, DiscTempC));
+            const float TempGate = ColdRamp * OverheatLift;
             const float PressWindow = FMath::SmoothStep(0.06f, 0.16f, PresNorm) * (1.f - 0.72f * FMath::SmoothStep(0.52f, 0.88f, PresNorm));
-            const float SpeedWindow = FMath::SmoothStep(8.f, 28.f, SpeedKph) * (1.f - 0.28f * FMath::SmoothStep(195.f, 290.f, SpeedKph));
-            const float RacePadScale = bGT3 ? 1.0f : (0.08f * FMath::SmoothStep(340.f, 480.f, DiscTempC));
-            const float SquealAmt = AxleW * RacePadScale * TempGate * PressWindow * SpeedWindow;
+            const float SpeedWindow = FMath::SmoothStep(4.f, 22.f, SpeedKph) * (1.f - 0.28f * FMath::SmoothStep(195.f, 290.f, SpeedKph));
+            const float SquealAmt = AxleW * BrkMat.SquealGainScale * TempGate * PressWindow * SpeedWindow;
             TargetBrakeSqueal[Side] += SquealAmt;
             if (SquealAmt > 0.001f)
             {
@@ -733,12 +807,34 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
 
     SmoothAsymmetric(D.BrakeBiteGainL, TargetBrakeBite[0], SubBrakeAtk, SubBrakeRel);
     SmoothAsymmetric(D.BrakeBiteGainR, TargetBrakeBite[1], SubBrakeAtk, SubBrakeRel);
-    D.BrakeGroanGainL  += SubMed * (TargetBrakeGroan[0]  - D.BrakeGroanGainL);
-    D.BrakeGroanGainR  += SubMed * (TargetBrakeGroan[1]  - D.BrakeGroanGainR);
-    D.BrakeSquealGainL += SubMed * (TargetBrakeSqueal[0] - D.BrakeSquealGainL);
-    D.BrakeSquealGainR += SubMed * (TargetBrakeSqueal[1] - D.BrakeSquealGainR);
-    D.BrakeWhirGainL   += SubMed * (TargetBrakeWhir[0]   - D.BrakeWhirGainL);
-    D.BrakeWhirGainR   += SubMed * (TargetBrakeWhir[1]   - D.BrakeWhirGainR);
+    D.BrakeGroanGainL    += SubMed * (TargetBrakeGroan[0]    - D.BrakeGroanGainL);
+    D.BrakeGroanGainR    += SubMed * (TargetBrakeGroan[1]    - D.BrakeGroanGainR);
+    SmoothAsymmetric(D.BrakeLowGroanEnvL, TargetBrakeLowGroan[0], SubBrakeAtk, SubBrakeRel);
+    SmoothAsymmetric(D.BrakeLowGroanEnvR, TargetBrakeLowGroan[1], SubBrakeAtk, SubBrakeRel);
+    D.BrakeSquealGainL   += SubMed * (TargetBrakeSqueal[0]   - D.BrakeSquealGainL);
+    D.BrakeSquealGainR   += SubMed * (TargetBrakeSqueal[1]   - D.BrakeSquealGainR);
+    D.BrakeWhirGainL     += SubMed * (TargetBrakeWhir[0]     - D.BrakeWhirGainL);
+    D.BrakeWhirGainR     += SubMed * (TargetBrakeWhir[1]     - D.BrakeWhirGainR);
+
+    {
+        namespace SA = SuspensionAcoustics;
+        const float PackerSustCoef = ComputeRateEnvCoef(SubDt, SA::PackerSustainSmoothHz);
+        for (int32 A = 0; A < 2; ++A)
+        {
+            D.PackerThudSustain[A] += PackerSustCoef * (AxlePackerSustain[A] - D.PackerThudSustain[A]);
+            if (D.PackerThudSustain[A] < 1e-4f && AxlePackerSustain[A] <= 0.f) D.PackerThudSustain[A] = 0.f;
+            if (AxlePackerPanDen[A] > 1e-4f)
+            {
+                D.PackerPan[A] = FMath::Clamp(AxlePackerPanNum[A] / AxlePackerPanDen[A], -0.8f, 0.8f);
+            }
+        }
+        const float DamperAtk = ComputeRateEnvCoef(SubDt, 90.f);
+        const float DamperRel = ComputeTauEnvCoef(SubDt, SA::DamperValveDecaySec);
+        SmoothAsymmetric(D.DamperHissEnvL, SideDamperVel[0], DamperAtk, DamperRel);
+        SmoothAsymmetric(D.DamperHissEnvR, SideDamperVel[1], DamperAtk, DamperRel);
+        if (D.DamperHissEnvL < 1e-4f && SideDamperVel[0] <= 0.f) D.DamperHissEnvL = 0.f;
+        if (D.DamperHissEnvR < 1e-4f && SideDamperVel[1] <= 0.f) D.DamperHissEnvR = 0.f;
+    }
 
     FAudioBusStrip& TireBus = Mixer.Bus(EAudioBus::TiresAndSurface);
     FAudioBusStrip& BrakeBus = Mixer.Bus(EAudioBus::BrakesAndAssists);
@@ -1438,20 +1534,109 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
     }
 
     // =========================================================================
-    // BRAKES & ASSISTS BUS (Multi-Layer GT3 / SU7 Carbon-Ceramic + Subtle ABS)
+    // AUDIO 1.2 PILLAR 2: CELLASTO PACKER 42-95 Hz MONOCOQUE THUD & DAMPER HISS
+    // Zero-cost idle bypass when BumpStopForceN == 0 & |SuspVelMps| < 0.40 m/s!
+    // =========================================================================
+    {
+        namespace SA = SuspensionAcoustics;
+        const bool bRunPacker = (D.PackerThudEnv[0] > 1e-4f || D.PackerThudEnv[1] > 1e-4f
+            || D.PackerThudSustain[0] > 0.01f || D.PackerThudSustain[1] > 0.01f);
+        const bool bRunDamper = (D.DamperHissEnvL > 0.002f || D.DamperHissEnvR > 0.002f);
+        if (bRunPacker || bRunDamper)
+        {
+            FAudioBusStrip& ImpBus = Mixer.Bus(EAudioBus::ImpactsAndScrapes);
+            const float HoodConduct = 1.f + SA::PackerHoodConductBoost * Unit(State.Hood);
+            const float PackerDecay = FMath::Exp(-Dt / SA::PackerImpulseDecaySec);
+            const float DamperGainL = D.DamperHissEnvL * SA::DamperValveGain * FMath::Lerp(1.f, 1.35f, Unit(State.Hood));
+            const float DamperGainR = D.DamperHissEnvR * SA::DamperValveGain * FMath::Lerp(1.f, 1.35f, Unit(State.Hood));
+            const float PanL0 = 0.707f * (1.f - 0.35f * D.PackerPan[0]);
+            const float PanR0 = 0.707f * (1.f + 0.35f * D.PackerPan[0]);
+            const float PanL1 = 0.707f * (1.f - 0.35f * D.PackerPan[1]);
+            const float PanR1 = 0.707f * (1.f + 0.35f * D.PackerPan[1]);
+
+            for (int32 I = 0; I < Count; ++I)
+            {
+                float OutL = 0.f, OutR = 0.f;
+                if (bRunPacker)
+                {
+                    if (D.PackerThudEnv[0] > 1e-4f || D.PackerThudSustain[0] > 0.01f)
+                    {
+                        const float Nz = Rng.NextSigned();
+                        const float Drive0 = D.PackerThudEnv[0] * SA::PackerMasterGain
+                            + D.PackerThudSustain[0] * SA::PackerSustainGain;
+                        const float Body0 = D.PackerBodyBp[0].Tick(Nz * 2.4f) * 1.35f
+                            + D.PackerHarmBp[0].Tick(Nz * 1.6f) * 0.48f;
+                        const float Sig0 = FastTanh(Body0 * 1.3f) * Drive0 * HoodConduct;
+                        OutL += Sig0 * PanL0;
+                        OutR += Sig0 * PanR0;
+                        D.PackerThudEnv[0] *= PackerDecay;
+                        if (D.PackerThudEnv[0] < 1e-4f) D.PackerThudEnv[0] = 0.f;
+                    }
+                    if (D.PackerThudEnv[1] > 1e-4f || D.PackerThudSustain[1] > 0.01f)
+                    {
+                        const float Nz = Rng.NextSigned();
+                        const float Drive1 = D.PackerThudEnv[1] * SA::PackerMasterGain
+                            + D.PackerThudSustain[1] * SA::PackerSustainGain;
+                        const float Body1 = D.PackerBodyBp[1].Tick(Nz * 2.4f) * 1.40f
+                            + D.PackerHarmBp[1].Tick(Nz * 1.6f) * 0.45f;
+                        const float Sig1 = FastTanh(Body1 * 1.3f) * Drive1 * HoodConduct;
+                        OutL += Sig1 * PanL1;
+                        OutR += Sig1 * PanR1;
+                        D.PackerThudEnv[1] *= PackerDecay;
+                        if (D.PackerThudEnv[1] < 1e-4f) D.PackerThudEnv[1] = 0.f;
+                    }
+                }
+                if (bRunDamper)
+                {
+                    if (DamperGainL > 1e-4f) OutL += D.DamperValveBpL.Tick(Rng.NextSigned()) * DamperGainL;
+                    if (DamperGainR > 1e-4f) OutR += D.DamperValveBpR.Tick(Rng.NextSigned()) * DamperGainR;
+                }
+                ImpBus.BufL[I] += OutL;
+                ImpBus.BufR[I] += OutR;
+            }
+        }
+    }
+
+    // =========================================================================
+    // BRAKES & ASSISTS BUS (Multi-Layer Cast-Iron GT3 / Carbon-Ceramic SU7 + ABS)
     // =========================================================================
 
     const bool bRunBite = (D.BrakeBiteGainL > TA::ActiveGainEpsilon || D.BrakeBiteGainR > TA::ActiveGainEpsilon);
     const bool bRunWhir = (D.BrakeWhirGainL > TA::ActiveGainEpsilon || D.BrakeWhirGainR > TA::ActiveGainEpsilon);
-    if (bRunBite || bRunWhir)
+    const bool bRunLowGroan = (D.BrakeLowGroanEnvL > TA::ActiveGainEpsilon || D.BrakeLowGroanEnvR > TA::ActiveGainEpsilon);
+    if (bRunBite || bRunWhir || bRunLowGroan)
     {
         const double BrkStep = double(FMath::Clamp(0.78f + 0.46f * SpeedNorm, 0.72f, 1.38f)) * double(RateScale);
         const float BiteGL = D.BrakeBiteGainL * BA::BiteScale;
         const float BiteGR = D.BrakeBiteGainR * BA::BiteScale;
-        const float GroanScale = bGT3 ? BA::GroanScaleGt3 : BA::GroanScaleEv;
+        const float GroanScale = bGT3 ? BA::GroanScaleGt3 : (BA::GroanScaleEv * 0.60f);
+        const float CeramicSubTrim = bGT3 ? 0.f : 0.55f; // Carbon-ceramic disc is stiffer/lighter with tighter <250 Hz high-speed rumble
         const float GroanGL = D.BrakeGroanGainL * GroanScale;
         const float GroanGR = D.BrakeGroanGainR * GroanScale;
         const float GroanLpCoef = ComputeOnePoleLpCoef(Rate, BA::GroanLpHz);
+
+        // Audio 1.2 Pillar 2: Cast-iron vs carbon-ceramic 75-220 Hz low-speed stick-slip brake groan.
+        const float LowGroanGL = D.BrakeLowGroanEnvL * BrkMat.LowGroanGain * FMath::Lerp(1.f, 1.28f, HoodPersp);
+        const float LowGroanGR = D.BrakeLowGroanEnvR * BrkMat.LowGroanGain * FMath::Lerp(1.f, 1.28f, HoodPersp);
+        const float GroanStickCoef = ComputeOnePoleLpCoef(Rate, BrkMat.LowGroanStickHz);
+        if (bRunLowGroan)
+        {
+            const float SpeedPitch = 0.86f + 0.28f * FMath::Clamp(SpeedKph / 45.f, 0.f, 1.f);
+            const float GHzL0 = BrkMat.LowGroanHz0L * SpeedPitch;
+            const float GHzR0 = BrkMat.LowGroanHz0R * SpeedPitch;
+            if (FMath::Abs(GHzL0 - D.LastLowGroanHzL) > 3.5f || D.LastLowGroanHzL <= 0.f)
+            {
+                D.BrakeLowGroanBp0L.Tune(Rate, GHzL0, BrkMat.LowGroanQ);
+                D.BrakeLowGroanBp1L.Tune(Rate, BrkMat.LowGroanHz1L * SpeedPitch, BrkMat.LowGroanQ * 1.08f);
+                D.LastLowGroanHzL = GHzL0;
+            }
+            if (FMath::Abs(GHzR0 - D.LastLowGroanHzR) > 3.5f || D.LastLowGroanHzR <= 0.f)
+            {
+                D.BrakeLowGroanBp0R.Tune(Rate, GHzR0, BrkMat.LowGroanQ);
+                D.BrakeLowGroanBp1R.Tune(Rate, BrkMat.LowGroanHz1R * SpeedPitch, BrkMat.LowGroanQ * 1.08f);
+                D.LastLowGroanHzR = GHzR0;
+            }
+        }
 
         const float FallbackRevHz = SpeedMps / (2.f * UE_PI * BA::DefaultDiscRadiusM);
         const float WheelRevHzL = (WhirWheelRevHzDen[0] > 1e-4f) ? (WhirWheelRevHzNum[0] / WhirWheelRevHzDen[0]) : FallbackRevHz;
@@ -1471,6 +1656,7 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         }
         const float WhirStepL = SlotHzL * Dt;
         const float WhirStepR = SlotHzR * Dt;
+        const float WhirJitterCoef = ComputeOnePoleLpCoef(Rate, BrkMat.WhirJitterLpHz);
         const float WhirScale = bGT3 ? BA::WhirScaleGt3 : BA::WhirScaleEv;
         const float WhirGL = D.BrakeWhirGainL * WhirScale;
         const float WhirGR = D.BrakeWhirGainR * WhirScale;
@@ -1479,66 +1665,95 @@ void FVoice::RenderTiresAndBrakesSubBlock(int32 Count)
         {
             float SideL = 0.f, SideR = 0.f, Tmp = 0.f;
             float BL = 0.f, BR = 0.f;
-            if (BiteGL > TA::ActiveSampleEpsilon || GroanGL > TA::ActiveSampleEpsilon || WhirGL > TA::ActiveSampleEpsilon)
+            if (BiteGL > TA::ActiveSampleEpsilon || GroanGL > TA::ActiveSampleEpsilon || WhirGL > TA::ActiveSampleEpsilon || LowGroanGL > TA::ActiveSampleEpsilon)
             {
                 SampleLoopCubic(Bank->TrackBrakeBite, D.BrakeBitePosL, BrkStep, BL, Tmp);
                 D.DiscGroanLpL += GroanLpCoef * (BL - D.DiscGroanLpL);
-                SideL += BL * BiteGL + D.DiscGroanLpL * GroanGL;
+                SideL += (BL - CeramicSubTrim * D.DiscGroanLpL) * BiteGL + D.DiscGroanLpL * GroanGL;
             }
-            if (BiteGR > TA::ActiveSampleEpsilon || GroanGR > TA::ActiveSampleEpsilon || WhirGR > TA::ActiveSampleEpsilon)
+            if (BiteGR > TA::ActiveSampleEpsilon || GroanGR > TA::ActiveSampleEpsilon || WhirGR > TA::ActiveSampleEpsilon || LowGroanGR > TA::ActiveSampleEpsilon)
             {
                 SampleLoopCubic(Bank->TrackBrakeBite, D.BrakeBitePosR, BrkStep * 1.011, Tmp, BR);
                 D.DiscGroanLpR += GroanLpCoef * (BR - D.DiscGroanLpR);
-                SideR += BR * BiteGR + D.DiscGroanLpR * GroanGR;
+                SideR += (BR - CeramicSubTrim * D.DiscGroanLpR) * BiteGR + D.DiscGroanLpR * GroanGR;
+            }
+            if (LowGroanGL > TA::ActiveSampleEpsilon)
+            {
+                const float Nz = Rng.NextSigned();
+                D.BrakeGroanStickLpL += GroanStickCoef * (Nz - D.BrakeGroanStickLpL);
+                const float StickMod = 0.68f + 0.42f * FMath::Clamp(D.BrakeGroanStickLpL * 3.8f, -0.75f, 1.f);
+                const float ExcL = BL * 1.15f + Nz * 0.65f;
+                const float GrL = 0.80f * D.BrakeLowGroanBp0L.Tick(ExcL) + 0.55f * D.BrakeLowGroanBp1L.Tick(ExcL);
+                SideL += FastTanh(GrL * 1.35f) * StickMod * LowGroanGL;
+            }
+            if (LowGroanGR > TA::ActiveSampleEpsilon)
+            {
+                const float Nz = Rng.NextSigned();
+                D.BrakeGroanStickLpR += GroanStickCoef * (Nz - D.BrakeGroanStickLpR);
+                const float StickMod = 0.68f + 0.42f * FMath::Clamp(D.BrakeGroanStickLpR * 3.8f, -0.75f, 1.f);
+                const float ExcR = BR * 1.15f + Nz * 0.65f;
+                const float GrR = 0.80f * D.BrakeLowGroanBp0R.Tick(ExcR) + 0.55f * D.BrakeLowGroanBp1R.Tick(ExcR);
+                SideR += FastTanh(GrR * 1.35f) * StickMod * LowGroanGR;
             }
             if (WhirGL > TA::ActiveSampleEpsilon)
             {
-                D.DiscWhirPhaseL += WhirStepL;
+                const float Nz = Rng.NextSigned();
+                D.DiscWhirJitterLpL += WhirJitterCoef * (Nz - D.DiscWhirJitterLpL);
+                const float JitL = FMath::Clamp(D.DiscWhirJitterLpL * 3.6f, -1.f, 1.f);
+                // Stochastic FM micro-jitter on slot-passing chop removes pure-sine periodicity with zero L/R beat!
+                D.DiscWhirPhaseL += WhirStepL * (1.f + 0.022f * BrkMat.WhirJitterDepth * JitL);
                 if (D.DiscWhirPhaseL >= 1.f) D.DiscWhirPhaseL -= 1.f;
-                const float AirChop = 0.84f + 0.16f * FMath::Sin(2.f * UE_PI * D.DiscWhirPhaseL);
-                SideL += D.DiscWhirBpL.Tick((0.65f * BL + 0.55f * Rng.NextSigned()) * AirChop) * WhirGL;
+                const float AirChop = (1.f - BrkMat.WhirSineDepth)
+                    + BrkMat.WhirSineDepth * FMath::Sin(2.f * UE_PI * D.DiscWhirPhaseL);
+                SideL += D.DiscWhirBpL.Tick((0.65f * BL + 0.55f * Nz) * AirChop) * (WhirGL * 1.28f);
             }
             if (WhirGR > TA::ActiveSampleEpsilon)
             {
-                D.DiscWhirPhaseR += WhirStepR;
+                const float Nz = Rng.NextSigned();
+                D.DiscWhirJitterLpR += WhirJitterCoef * (Nz - D.DiscWhirJitterLpR);
+                const float JitR = FMath::Clamp(D.DiscWhirJitterLpR * 3.6f, -1.f, 1.f);
+                D.DiscWhirPhaseR += WhirStepR * (1.f + 0.022f * BrkMat.WhirJitterDepth * JitR);
                 if (D.DiscWhirPhaseR >= 1.f) D.DiscWhirPhaseR -= 1.f;
-                const float AirChop = 0.84f + 0.16f * FMath::Sin(2.f * UE_PI * D.DiscWhirPhaseR);
-                SideR += D.DiscWhirBpR.Tick((0.65f * BR + 0.55f * Rng.NextSigned()) * AirChop) * WhirGR;
+                const float AirChop = (1.f - BrkMat.WhirSineDepth)
+                    + BrkMat.WhirSineDepth * FMath::Sin(2.f * UE_PI * D.DiscWhirPhaseR);
+                SideR += D.DiscWhirBpR.Tick((0.65f * BR + 0.55f * Nz) * AirChop) * (WhirGR * 1.28f);
             }
             BrakeBus.BufL[I] += SideL * TA::SidePanMain + SideR * TA::SidePanCross;
             BrakeBus.BufR[I] += SideR * TA::SidePanMain + SideL * TA::SidePanCross;
         }
     }
 
-    // Layer 2: GT3 Racing Brake Squeal (2.8-7.5 kHz organic resonant friction noise + micro-wander)
+    // Layer 2: Cast-Iron / Carbon-Ceramic Racing Brake Squeal (2.8-7.5 kHz organic resonant friction noise + micro-wander)
     if (D.BrakeSquealGainL > TA::ActiveGainEpsilon || D.BrakeSquealGainR > TA::ActiveGainEpsilon)
     {
-        const float TempL = (BrakeTempDen[0] > 1e-4f) ? (BrakeTempNum[0] / BrakeTempDen[0]) : 300.f;
-        const float TempR = (BrakeTempDen[1] > 1e-4f) ? (BrakeTempNum[1] / BrakeTempDen[1]) : 300.f;
+        const float TempL = (BrakeTempDen[0] > 1e-4f) ? (BrakeTempNum[0] / BrakeTempDen[0]) : 280.f;
+        const float TempR = (BrakeTempDen[1] > 1e-4f) ? (BrakeTempNum[1] / BrakeTempDen[1]) : 280.f;
         const float WanderCoef = ComputeRateEnvCoef(SubDt, 4.5f);
         D.BrkSqWanderL += WanderCoef * (Rng.NextSigned() - D.BrkSqWanderL);
         D.BrkSqWanderR += WanderCoef * (Rng.NextSigned() - D.BrkSqWanderR);
 
+        const float OverheatShiftL = BrkMat.SquealOverheatPitch * FMath::SmoothStep(BrkMat.SquealOverheatStartC, BrkMat.SquealOverheatFullC, TempL);
+        const float OverheatShiftR = BrkMat.SquealOverheatPitch * FMath::SmoothStep(BrkMat.SquealOverheatStartC, BrkMat.SquealOverheatFullC, TempR);
         const float PitchDriftL = 1.f + FMath::Clamp((TempL - 280.f) * 0.00025f, -0.05f, 0.07f)
-            + 0.04f * SpeedNorm + 0.022f * D.BrkSqWanderL;
+            + OverheatShiftL + 0.04f * SpeedNorm + 0.022f * D.BrkSqWanderL;
         const float PitchDriftR = 1.f + FMath::Clamp((TempR - 280.f) * 0.00025f, -0.05f, 0.07f)
-            + 0.04f * SpeedNorm + 0.022f * D.BrkSqWanderR;
+            + OverheatShiftR + 0.04f * SpeedNorm + 0.022f * D.BrkSqWanderR;
 
-        const float HzL0 = FMath::Clamp(BA::SquealBaseHzL0 * PitchDriftL, 2850.f, 4400.f);
-        const float HzL1 = FMath::Clamp(BA::SquealBaseHzL1 * PitchDriftL, 4200.f, 6400.f);
-        const float HzR0 = FMath::Clamp(BA::SquealBaseHzR0 * PitchDriftR, 2850.f, 4450.f);
-        const float HzR1 = FMath::Clamp(BA::SquealBaseHzR1 * PitchDriftR, 4200.f, 6400.f);
+        const float HzL0 = FMath::Clamp(BrkMat.SquealBaseHzL0 * PitchDriftL, 2600.f, 4700.f);
+        const float HzL1 = FMath::Clamp(BrkMat.SquealBaseHzL1 * PitchDriftL, 3800.f, 6900.f);
+        const float HzR0 = FMath::Clamp(BrkMat.SquealBaseHzR0 * PitchDriftR, 2600.f, 4750.f);
+        const float HzR1 = FMath::Clamp(BrkMat.SquealBaseHzR1 * PitchDriftR, 3800.f, 6900.f);
 
         if (D.BrakeSquealGainL > 0.0003f && FMath::Abs(HzL0 - D.LastBrkSqHzL) > 12.f)
         {
-            D.BrkSqBp0L.Tune(Rate, HzL0, BA::SquealQ0);
-            D.BrkSqBp1L.Tune(Rate, HzL1, BA::SquealQ1);
+            D.BrkSqBp0L.Tune(Rate, HzL0, BrkMat.SquealQ0);
+            D.BrkSqBp1L.Tune(Rate, HzL1, BrkMat.SquealQ1);
             D.LastBrkSqHzL = HzL0;
         }
         if (D.BrakeSquealGainR > 0.0003f && FMath::Abs(HzR0 - D.LastBrkSqHzR) > 12.f)
         {
-            D.BrkSqBp0R.Tune(Rate, HzR0, BA::SquealQ0);
-            D.BrkSqBp1R.Tune(Rate, HzR1, BA::SquealQ1);
+            D.BrkSqBp0R.Tune(Rate, HzR0, BrkMat.SquealQ0);
+            D.BrkSqBp1R.Tune(Rate, HzR1, BrkMat.SquealQ1);
             D.LastBrkSqHzR = HzR0;
         }
 
@@ -1685,21 +1900,122 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
 {
     namespace TA = TourAudio::TireAcoustics;
     namespace AA = TourAudio::AeroAcoustics;
+    namespace DA = TourAudio::DynamicAeroAcoustics;
 
-    const float V = FMath::Clamp(State.SpeedKph / TA::RefMaxSpeedKph, 0.f, 1.2f);
+    FAudioBusStrip& WindBus = Mixer.Bus(EAudioBus::AeroWind);
+    if (State.Wind <= 0.001f) return;
+
+    if (!AeroDsp.bFiltersInit)
+    {
+        AeroDsp.DirtyVortexBpL.Tune(Rate, DA::DirtyVortexHzL, DA::DirtyVortexQ);
+        AeroDsp.DirtyVortexBpR.Tune(Rate, DA::DirtyVortexHzR, DA::DirtyVortexQ);
+        AeroDsp.YawShearBpL.Tune(Rate, DA::YawShearBaseHz, DA::YawShearQ);
+        AeroDsp.YawShearBpR.Tune(Rate, DA::YawShearBaseHz * 1.04f, DA::YawShearQ);
+        AeroDsp.CabinBoomBpL.Tune(Rate, DA::CabinBoomHzL, DA::CabinBoomQ);
+        AeroDsp.CabinBoomBpR.Tune(Rate, DA::CabinBoomHzR, DA::CabinBoomQ);
+        AeroDsp.bFiltersInit = true;
+    }
+
+    const float SpeedKph = FMath::Clamp(State.SpeedKph, 0.f, TA::MaxClampedSpeedKph);
+    const float V = FMath::Clamp(SpeedKph / TA::RefMaxSpeedKph, 0.f, 1.2f);
+    const float SubDt = Dt * float(Count);
+    const float HoodAmt = Unit(State.Hood);
+
+    // Layer D (Standstill Grid Natural Track Air Floor): ~ -50 dBFS natural outdoor air contour at standstill,
+    // smoothly yielding to exact 0.0 above 42 km/h as laminar airflow takes over (0 overhead at racing speed!).
+    const float GridFade = 1.f - FMath::SmoothStep(DA::GridAirFadeStartKph, DA::GridAirFadeEndKph, SpeedKph);
+    if (GridFade > 0.001f)
+    {
+        const float GridLpCoef = ComputeOnePoleLpCoef(Rate, DA::GridAirLpHz);
+        const float GridGain = DA::GridAirGain * GridFade * FMath::Lerp(1.f, 0.65f, HoodAmt);
+        for (int32 I = 0; I < Count; ++I)
+        {
+            AeroDsp.GridAirLpL += GridLpCoef * (Rng.NextSigned() - AeroDsp.GridAirLpL);
+            AeroDsp.GridAirLpR += GridLpCoef * (Rng.NextSigned() - AeroDsp.GridAirLpR);
+            WindBus.BufL[I] += AeroDsp.GridAirLpL * GridGain;
+            WindBus.BufR[I] += AeroDsp.GridAirLpR * GridGain;
+        }
+    }
+
     if (V < AA::MinSpeedNorm) return;
 
     const bool bGT3 = IsGt3IceProfile(State.Profile);
     const float RateScale = TA::NominalSampleRateHz / Rate;
+
+    // Smooth slipstream AeroDraft & crosswind AeroYawRad once per sub-block + detect knife-edge slipstream pull-out!
+    const float DraftCoef = ComputeRateEnvCoef(SubDt, DA::DraftSmoothRateHz);
+    const float TargetDraft = Unit(FMath::IsFinite(State.AeroDraft) ? State.AeroDraft : 0.f);
+    AeroDsp.PrevDraftSmooth = AeroDsp.DraftSmooth;
+    AeroDsp.DraftSmooth += DraftCoef * (TargetDraft - AeroDsp.DraftSmooth);
+    if (AeroDsp.DraftSmooth < 1e-4f && TargetDraft <= 0.f) AeroDsp.DraftSmooth = 0.f;
+
+    const float DraftDropRate = (AeroDsp.PrevDraftSmooth - AeroDsp.DraftSmooth) / FMath::Max(SubDt, 1e-4f);
+    if (DraftDropRate > DA::PullOutRateThreshold && V > 0.35f)
+    {
+        const float PullAmt = FMath::Clamp(DraftDropRate * 0.45f * V, 0.15f, 1.f);
+        AeroDsp.PullOutEnv = FMath::Max(AeroDsp.PullOutEnv, PullAmt);
+    }
+    AeroDsp.PullOutEnv *= FMath::Exp(-SubDt / DA::PullOutDecaySec);
+    if (AeroDsp.PullOutEnv < 1e-4f) AeroDsp.PullOutEnv = 0.f;
+
+    const float TargetYaw = FMath::Clamp(FMath::IsFinite(State.AeroYawRad) ? State.AeroYawRad : 0.f, -1.2f, 1.2f);
+    AeroDsp.YawSmooth += DraftCoef * (TargetYaw - AeroDsp.YawSmooth);
+    if (FMath::Abs(AeroDsp.YawSmooth) < 1e-4f && FMath::Abs(TargetYaw) < 1e-4f) AeroDsp.YawSmooth = 0.f;
+
+    // Layer A: Laminar wind pressure (q proportional to v^2) drops cleanly inside slipstream (-48% at Draft=1)
+    // and rebounds sharply when pulling out into clean high-pressure air!
+    const float Draft = AeroDsp.DraftSmooth;
+    const float LaminarDrop = 1.f - DA::DraftLaminarReduction * Draft;
+    const float PullOutBoost = 1.f + DA::PullOutReboundGain * AeroDsp.PullOutEnv;
     const double WindStep = double(FMath::Clamp(0.72f + 0.65f * V, 0.70f, 1.50f)) * double(RateScale);
-    const float BaseGain = AA::WindBaseGain * V * (0.55f + 0.85f * V) * (1.f + AA::WindHoodBoost * State.Hood);
+    const float BaseGain = AA::WindBaseGain * V * (0.55f + 0.85f * V)
+        * (1.f + AA::WindHoodBoost * HoodAmt) * LaminarDrop * PullOutBoost;
 
     const float GustLpCoef = ComputeOnePoleLpCoef(Rate, AA::WindGustLpHz);
-    const float AirSheenGain = FMath::SmoothStep(AA::AirSheenMinKph, AA::AirSheenFullKph, State.SpeedKph)
-        * (bGT3 ? AA::AirSheenGainGt3 : AA::AirSheenGainEv) * (1.f + 0.20f * State.Hood);
+    const float AirSheenGain = FMath::SmoothStep(AA::AirSheenMinKph, AA::AirSheenFullKph, SpeedKph)
+        * (bGT3 ? AA::AirSheenGainGt3 : AA::AirSheenGainEv)
+        * FMath::Lerp(1.f + DA::ChaseOpenSheenGain, 0.72f, HoodAmt) * LaminarDrop * PullOutBoost;
     const float AirHpCoef = ComputeOnePoleLpCoef(Rate, AA::AirSheenHpHz);
 
-    FAudioBusStrip& WindBus = Mixer.Bus(EAudioBus::AeroWind);
+    // Layer B: Slipstream dirty-air buffeting (12-48 Hz asymmetric pressure pulses + 140-420 Hz wake vortex).
+    // Strictly 0 cycles when AeroDraft < 0.01!
+    const bool bRunDirtyAir = (Draft > DA::DraftBypassEpsilon);
+    const float DynPress = FMath::Clamp(V * V, 0.f, 1.4f);
+    const float BuffetLpCoef = bRunDirtyAir ? ComputeOnePoleLpCoef(Rate, DA::BuffetLpHz) : 0.f;
+    const float VortexLpCoef = bRunDirtyAir ? ComputeOnePoleLpCoef(Rate, 460.f) : 0.f;
+    const float BuffetGain = bRunDirtyAir ? (Draft * DynPress * DA::BuffetGain * FMath::Lerp(0.85f, 1.15f, HoodAmt)) : 0.f;
+    const float VortexGain = bRunDirtyAir ? (Draft * DynPress * DA::DirtyVortexGain * 1.45f) : 0.f;
+
+    // Layer C: Crosswind yaw shear (A-pillar / mirror 600-2400 Hz asymmetric windward bias).
+    // Strictly 0 cycles when |AeroYawRad| < 0.018 rad!
+    const float AbsYaw = FMath::Abs(AeroDsp.YawSmooth);
+    const bool bRunYawShear = (AbsYaw > DA::YawBypassRad && V > 0.15f);
+    float YawGainL = 0.f, YawGainR = 0.f;
+    if (bRunYawShear)
+    {
+        const float YawNorm = FMath::SmoothStep(DA::YawBypassRad, DA::YawFullRad, AbsYaw);
+        const float YawHz = FMath::Clamp(DA::YawShearBaseHz + DA::YawShearSpanHz * FMath::Clamp(0.55f * V + 0.45f * YawNorm, 0.f, 1.f), 600.f, 2400.f);
+        if (FMath::Abs(YawHz - AeroDsp.LastYawShearHz) > 20.f || AeroDsp.LastYawShearHz <= 0.f)
+        {
+            AeroDsp.YawShearBpL.Tune(Rate, YawHz, DA::YawShearQ);
+            AeroDsp.YawShearBpR.Tune(Rate, FMath::Min(YawHz * 1.045f, 2450.f), DA::YawShearQ);
+            AeroDsp.LastYawShearHz = YawHz;
+        }
+        const float YawSign = (AeroDsp.YawSmooth >= 0.f) ? 1.f : -1.f;
+        const float YawTotal = YawNorm * FMath::Clamp(V * 1.1f, 0.f, 1.3f) * DA::YawShearGain;
+        YawGainL = YawTotal * (1.f - DA::YawWindwardPanBias * YawSign);
+        YawGainR = YawTotal * (1.f + DA::YawWindwardPanBias * YawSign);
+    }
+
+    // Layer D: Perspective physical split — Hood enclosed cabin pressure boom (110-380 Hz) + 3.4 kHz windshield LPF
+    // vs Chase open rear-wing/diffuser airflow hiss (1.35+ kHz).
+    const bool bRunHoodWind = (HoodAmt > 0.01f);
+    const float CabinLpCoef = bRunHoodWind ? ComputeOnePoleLpCoef(Rate, DA::CabinWindLpHz) : 0.f;
+    const float CabinBoomGain = bRunHoodWind ? (HoodAmt * DA::CabinBoomGain * BaseGain) : 0.f;
+    const float CabinLpMix = HoodAmt * DA::CabinWindLpBlend;
+    const float ChaseOpenCoef = (!bRunHoodWind || HoodAmt < 0.99f) ? ComputeOnePoleLpCoef(Rate, DA::ChaseOpenHpHz) : 0.f;
+    const float ChaseOpenMix = (1.f - HoodAmt) * DA::ChaseOpenSheenGain;
+
     for (int32 I = 0; I < Count; ++I)
     {
         float WL = 0.f, WR = 0.f;
@@ -1713,6 +2029,25 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
 
         float OutL = WL * G;
         float OutR = WR * G;
+
+        // Layer D perspective shaping on Layer A laminar flow
+        if (bRunHoodWind)
+        {
+            const float BoomL = AeroDsp.CabinBoomBpL.Tick(WL) * CabinBoomGain;
+            const float BoomR = AeroDsp.CabinBoomBpR.Tick(WR) * CabinBoomGain;
+            AeroDsp.CabinWindLpL += CabinLpCoef * (OutL - AeroDsp.CabinWindLpL);
+            AeroDsp.CabinWindLpR += CabinLpCoef * (OutR - AeroDsp.CabinWindLpR);
+            OutL = FMath::Lerp(OutL, AeroDsp.CabinWindLpL, CabinLpMix) + BoomL;
+            OutR = FMath::Lerp(OutR, AeroDsp.CabinWindLpR, CabinLpMix) + BoomR;
+        }
+        if (ChaseOpenMix > 0.002f)
+        {
+            AeroDsp.ChaseOpenHpLpL += ChaseOpenCoef * (OutL - AeroDsp.ChaseOpenHpLpL);
+            AeroDsp.ChaseOpenHpLpR += ChaseOpenCoef * (OutR - AeroDsp.ChaseOpenHpLpR);
+            OutL += (OutL - AeroDsp.ChaseOpenHpLpL) * ChaseOpenMix;
+            OutR += (OutR - AeroDsp.ChaseOpenHpLpR) * ChaseOpenMix;
+        }
+
         if (AirSheenGain > TA::ActiveSampleEpsilon)
         {
             const float NL = Rng.NextSigned();
@@ -1722,6 +2057,36 @@ void FVoice::RenderAeroWindSubBlock(int32 Count)
             OutL += (NL - WindAirLpL) * AirSheenGain;
             OutR += (NR - WindAirLpR) * AirSheenGain;
         }
+
+        // Layer B: Slipstream dirty-air asymmetric low-frequency buffeting (12-48 Hz) + wake vortex (140-420 Hz)
+        // 2-pole 460 Hz LPF cascade after DirtyVortexBp guarantees -18 dB/oct rolloff -> zero >1.2 kHz bleed!
+        if (bRunDirtyAir)
+        {
+            const float NL = Rng.NextSigned();
+            const float NR = Rng.NextSigned();
+            AeroDsp.BuffetLp1L += BuffetLpCoef * (NL - AeroDsp.BuffetLp1L);
+            AeroDsp.BuffetLp2L += BuffetLpCoef * (AeroDsp.BuffetLp1L - AeroDsp.BuffetLp2L);
+            AeroDsp.BuffetLp1R += BuffetLpCoef * (NR - AeroDsp.BuffetLp1R);
+            AeroDsp.BuffetLp2R += BuffetLpCoef * (AeroDsp.BuffetLp1R - AeroDsp.BuffetLp2R);
+            const float BufL = 0.68f * FastTanh(AeroDsp.BuffetLp2L * 5.2f * BuffetGain);
+            const float BufR = 0.68f * FastTanh(AeroDsp.BuffetLp2R * 5.2f * BuffetGain);
+            AeroDsp.VortexLp1L += VortexLpCoef * (AeroDsp.DirtyVortexBpL.Tick(NL) - AeroDsp.VortexLp1L);
+            AeroDsp.VortexLp2L += VortexLpCoef * (AeroDsp.VortexLp1L - AeroDsp.VortexLp2L);
+            AeroDsp.VortexLp1R += VortexLpCoef * (AeroDsp.DirtyVortexBpR.Tick(NR) - AeroDsp.VortexLp1R);
+            AeroDsp.VortexLp2R += VortexLpCoef * (AeroDsp.VortexLp1R - AeroDsp.VortexLp2R);
+            OutL += BufL + AeroDsp.VortexLp2L * VortexGain;
+            OutR += BufR + AeroDsp.VortexLp2R * VortexGain;
+        }
+
+        // Layer C: Crosswind yaw shear (600-2400 Hz asymmetric windward A-pillar/mirror whistle)
+        if (bRunYawShear)
+        {
+            const float NL = Rng.NextSigned();
+            const float NR = Rng.NextSigned();
+            OutL += AeroDsp.YawShearBpL.Tick(NL) * YawGainL;
+            OutR += AeroDsp.YawShearBpR.Tick(NR) * YawGainR;
+        }
+
         WindBus.BufL[I] += OutL;
         WindBus.BufR[I] += OutR;
     }

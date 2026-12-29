@@ -206,9 +206,9 @@ inline constexpr float GroanScaleEv                 = 0.14f;
 inline constexpr float GroanLpHz                    = 340.f;
 inline constexpr float SlottedDiscSlotsPerRev       = 28.0f;
 inline constexpr float DefaultDiscRadiusM           = 0.35f;
-inline constexpr float WhirQGt3                     = 6.2f;
+inline constexpr float WhirQGt3                     = 6.8f;
 inline constexpr float WhirQEv                      = 3.2f;
-inline constexpr float WhirScaleGt3                 = 0.42f;
+inline constexpr float WhirScaleGt3                 = 0.50f;
 inline constexpr float WhirScaleEv                  = 0.09f;
 inline constexpr float SquealBaseHzL0               = 3450.f;
 inline constexpr float SquealBaseHzL1               = 5180.f;
@@ -295,7 +295,7 @@ inline constexpr FTireCompoundAcousticProfile GetTireCompoundAcousticProfile(uin
         /*KappaPeakRef*/        0.115f,
         /*CarcassGain*/         0.68f,
         /*ChatterGain*/         0.62f,
-        /*ShearGain*/           0.66f,
+        /*ShearGain*/           0.71f,
         /*CarcassFrontHzLo*/    190.f,
         /*CarcassFrontHzHi*/    290.f,
         /*CarcassRearHzLo*/     118.f,

@@ -1,4 +1,5 @@
 #include "TourSound.h"
+#include "TourAudioChassisProfile.h"
 
 namespace TourSound
 {
@@ -154,6 +155,17 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         PowertrainDsp.LastProfile = State.Profile;
     }
 
+    // Audio 1.2 Pillar 2: One-time init of multi-plate sintered carbon clutch chatter & Hood monocoque filters.
+    if (!PowertrainDsp.bDrivelineFiltersInit)
+    {
+        namespace DA = DrivelineAcoustics;
+        PowertrainDsp.ClutchChatterBp0.Tune(Rate, DA::ClutchBp0Hz, DA::ClutchBp0Q);
+        PowertrainDsp.ClutchChatterBp1.Tune(Rate, DA::ClutchBp1Hz, DA::ClutchBp1Q);
+        PowertrainDsp.MonocoqueSubBpL.Tune(Rate, DA::MonocoqueHzL, DA::MonocoqueQ);
+        PowertrainDsp.MonocoqueSubBpR.Tune(Rate, DA::MonocoqueHzR, DA::MonocoqueQ);
+        PowertrainDsp.bDrivelineFiltersInit = true;
+    }
+
     const float Rpm = FMath::Clamp(State.Rpm, EngProf.MinRpm, EngProf.MaxRpm);
     const float Rev = Unit((Rpm - EngProf.RevBaseRpm) / FMath::Max(EngProf.RevSpanRpm, 1.f));
     const float Thr = Unit(State.Throttle);
@@ -197,17 +209,36 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     Overrun += (1.f - FMath::Exp(-SubDt / FMath::Max(OverrunTau, 0.006f))) * (OverrunTarget - Overrun);
     const float CoastZone = Unit((1.f - DriveZone) * (1.f - Overrun));
 
-    // Driveline lash clunk on signed-torque zero-crossing (120 ms debounce, Channel M direct to EgoBus).
+    // Audio 1.2 Pillar 2: Torque-proportional driveline lash clunk on signed-torque zero-crossing!
+    // Scales impact gain smoothly with prior peak torque magnitude + gear-ratio leverage so 2nd-gear WOT
+    // abrupt lift slams >= +6 dB harder than 6th-gear light cruise lift.
     LashDebounceS = FMath::Max(0.f, LashDebounceS - SubDt);
     if (State.Gear > 0 && ClutchSmooth > 0.55f)
     {
+        namespace DA = DrivelineAcoustics;
+        const float AbsDrv = FMath::Abs(SignedDrvSmooth);
+        PowertrainDsp.PrevSignedDrvPeak = FMath::Max(
+            PowertrainDsp.PrevSignedDrvPeak * FMath::Exp(-SubDt / 0.35f), AbsDrv);
+        const int32 LashGearIdx = FMath::Clamp(State.Gear - 1, 0, 5);
+        const float GearLev = DA::LashGearScale[LashGearIdx];
+        auto ComputeLashGain = [&](float NewMag) -> float
+        {
+            const float StepMag = FMath::Clamp(
+                (PowertrainDsp.PrevSignedDrvPeak + NewMag) / FMath::Max(DA::LashTorqueStepRef, 0.1f), 0.f, 1.35f);
+            const float Scaled = FMath::Lerp(DA::LashMinGain, DA::LashMaxGain, FMath::SmoothStep(0.18f, 1.15f, StepMag * GearLev));
+            return FMath::Clamp(Scaled, DA::LashMinGain, DA::LashMaxGain);
+        };
+
         if (SignedDrvSmooth >= 0.12f)
         {
             if (DrivelineTorqueSign == int8(-1) && LashDebounceS <= 0.f)
             {
-                TriggerMechTransient(2u, 0.44f);
+                const float Gain = ComputeLashGain(AbsDrv);
+                TriggerMechTransient(2u, Gain);
+                PowertrainDsp.MonocoqueExciteEnv = FMath::Max(PowertrainDsp.MonocoqueExciteEnv, Gain * 0.9f);
                 ++DrivelineLashTriggers;
-                LashDebounceS = 0.120f;
+                LashDebounceS = DA::LashDebounceSec;
+                PowertrainDsp.PrevSignedDrvPeak = AbsDrv;
             }
             DrivelineTorqueSign = int8(1);
         }
@@ -215,9 +246,12 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         {
             if (DrivelineTorqueSign == int8(1) && LashDebounceS <= 0.f)
             {
-                TriggerMechTransient(2u, 0.48f);
+                const float Gain = ComputeLashGain(AbsDrv);
+                TriggerMechTransient(2u, Gain);
+                PowertrainDsp.MonocoqueExciteEnv = FMath::Max(PowertrainDsp.MonocoqueExciteEnv, Gain * 0.95f);
                 ++DrivelineLashTriggers;
-                LashDebounceS = 0.120f;
+                LashDebounceS = DA::LashDebounceSec;
+                PowertrainDsp.PrevSignedDrvPeak = AbsDrv;
             }
             DrivelineTorqueSign = int8(-1);
         }
@@ -225,6 +259,25 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
     else if (State.Gear <= 0 || ClutchSmooth < 0.20f)
     {
         DrivelineTorqueSign = int8(0);
+        PowertrainDsp.PrevSignedDrvPeak = 0.f;
+    }
+
+    // Audio 1.2 Pillar 2: Multi-plate sintered carbon clutch half-engagement micro-chatter
+    // (active exclusively during launch/slip window ClutchEngagement in [0.05, 0.82] -> 0 cycles when locked!).
+    {
+        namespace DA = DrivelineAcoustics;
+        float TargetClutchChatter = 0.f;
+        if (State.Gear > 0 && ClutchSmooth > DA::ClutchChatterLo && ClutchSmooth < DA::ClutchChatterHi)
+        {
+            const float BandIn  = FMath::SmoothStep(DA::ClutchChatterLo, 0.22f, ClutchSmooth);
+            const float BandOut = 1.f - FMath::SmoothStep(0.62f, DA::ClutchChatterHi, ClutchSmooth);
+            const float RpmLoad = FMath::SmoothStep(1400.f, 4500.f, Rpm) * (0.35f + 0.65f * FMath::Max(LoadSmooth, Thr));
+            TargetClutchChatter = BandIn * BandOut * RpmLoad;
+        }
+        const float ChatterRate = (TargetClutchChatter > PowertrainDsp.ClutchChatterEnv) ? 38.f : 24.f;
+        PowertrainDsp.ClutchChatterEnv += (1.f - FMath::Exp(-SubDt * ChatterRate)) * (TargetClutchChatter - PowertrainDsp.ClutchChatterEnv);
+        if (PowertrainDsp.ClutchChatterEnv < 0.0005f && TargetClutchChatter <= 0.f)
+            PowertrainDsp.ClutchChatterEnv = 0.f;
     }
 
     // Distinct per-car ECU rev-limiter (single ignition-recovery edge + mild relief after > 0.4 s sustained limiter).
@@ -300,6 +353,7 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
 
         // Post-shift torque bite (+1.6 dB ~45 ms) + 14-18 Hz damped rigid-driveshaft rebound.
         PowertrainDsp.TorqueBiteEnv = 1.0f;
+        PowertrainDsp.MonocoqueExciteEnv = FMath::Max(PowertrainDsp.MonocoqueExciteEnv, 0.95f);
         const float RpmGap = (State.ShaftRpm > 500.f) ? FMath::Abs(Rpm - State.ShaftRpm) : 900.f;
         PowertrainDsp.ReboundEnv = FMath::Clamp(RpmGap / 1400.f, 0.40f, 1.0f);
         PowertrainDsp.ReboundPhase = 0.f;
@@ -1110,23 +1164,70 @@ void FVoice::RenderGt3PowertrainSubBlock(int32 Count)
         EgoBus.BufR[I] += OutEngR + GbR + TbR + MechR;
     }
 
+    // Audio 1.2 Pillar 2: Multi-plate sintered carbon clutch chatter (0 cycles when ClutchEngagement locked)
+    // and Hood 45-115 Hz carbon-monocoque structural chest resonance (0 cycles in Chase view!).
+    {
+        namespace DA = DrivelineAcoustics;
+        const float HoodAmtP2 = Unit(State.Hood);
+        if (PowertrainDsp.ClutchChatterEnv > 0.001f)
+        {
+            const float GrainCoef = 1.f - FMath::Exp(-2.f * UE_PI * DA::ClutchGrainLpHz * Dt);
+            const float ChatGain = PowertrainDsp.ClutchChatterEnv * DA::ClutchMasterGain
+                * FMath::Lerp(1.f, DA::ClutchHoodBoost, HoodAmtP2);
+            for (int32 I = 0; I < Count; ++I)
+            {
+                const float Nz = PowertrainDsp.RoughRng.NextSigned();
+                PowertrainDsp.ClutchGrainLp += GrainCoef * (Nz - PowertrainDsp.ClutchGrainLp);
+                const float GrainMod = 0.65f + 0.55f * FMath::Clamp(PowertrainDsp.ClutchGrainLp * 3.8f, -0.8f, 1.f);
+                const float DryChatter = (0.75f * PowertrainDsp.ClutchChatterBp0.Tick(Nz)
+                                        + 0.55f * PowertrainDsp.ClutchChatterBp1.Tick(Nz)) * GrainMod * ChatGain;
+                EgoBus.BufL[I] += DryChatter;
+                EgoBus.BufR[I] += DryChatter * 0.94f;
+            }
+        }
+
+        PowertrainDsp.MonocoqueExciteEnv *= FMath::Exp(-SubDt / DA::MonocoqueExciteDecaySec);
+        if (HoodAmtP2 > 0.02f)
+        {
+            const float LsdLock = FMath::Clamp(State.LsdLockTorqueNorm, 0.f, 1.5f);
+            // Multiply by CutMul so ignition shift-cuts stay razor-dry with zero low-frequency ringdown bleed!
+            const float MonoDrive = HoodAmtP2 * CutMul * (DA::MonocoqueBaseGain * LoadSmooth
+                + DA::MonocoqueShiftExcite * PowertrainDsp.MonocoqueExciteEnv
+                + DA::MonocoqueLsdExcite * LsdLock);
+            if (MonoDrive > 0.002f)
+            {
+                for (int32 I = 0; I < Count; ++I)
+                {
+                    // Excite carbon-tub 45-115 Hz structural mode with combustion-coupled vibration + broadband chassis noise.
+                    const float Vib = PowertrainDsp.RoughLp1 * 0.55f + PowertrainDsp.RoughRng.NextSigned() * 0.22f;
+                    const float SubL = PowertrainDsp.MonocoqueSubBpL.Tick(EgoBus.BufL[I] * 0.45f + Vib);
+                    const float SubR = PowertrainDsp.MonocoqueSubBpR.Tick(EgoBus.BufR[I] * 0.45f + Vib * 0.96f);
+                    EgoBus.BufL[I] += FastTanh(SubL * 1.4f) * MonoDrive * 0.28f;
+                    EgoBus.BufR[I] += FastTanh(SubR * 1.4f) * MonoDrive * 0.28f;
+                }
+            }
+        }
+    }
+
     PowertrainDsp.CrankPhase720 += CrankInc720 * double(Count);
     PowertrainDsp.CrankPhase720 -= FMath::FloorToDouble(PowertrainDsp.CrankPhase720);
 }
 
 void FVoice::RenderEvPowertrainSubBlock(int32 Count)
 {
-    // Stationary 4-band SU7 Ultra EV housing formant bank (420 / 2100 / 4800 Hz + 12 kHz LP).
+    const FEvAudioProfile& EvProf = GetEvAudioProfile();
+
+    // Stationary 4-band SU7 Ultra EV housing formant bank (data-driven via FEvAudioProfile).
     if (!PowertrainDsp.bEvFiltersInit)
     {
-        PowertrainDsp.EvFormants[0].Reset();
-        PowertrainDsp.EvFormants[0].SetPeaking(Rate, 420.f,  1.85f, 2.2f);
-        PowertrainDsp.EvFormants[1].Reset();
-        PowertrainDsp.EvFormants[1].SetPeaking(Rate, 2100.f, 1.45f, 3.2f);
-        PowertrainDsp.EvFormants[2].Reset();
-        PowertrainDsp.EvFormants[2].SetPeaking(Rate, 4800.f, 1.35f, 3.2f);
+        for (int32 K = 0; K < FEvAudioProfile::NumFormants; ++K)
+        {
+            PowertrainDsp.EvFormants[K].Reset();
+            PowertrainDsp.EvFormants[K].SetPeaking(Rate,
+                EvProf.HousingFormants[K].Hz, EvProf.HousingFormants[K].Q, EvProf.HousingFormants[K].GainDb);
+        }
         PowertrainDsp.EvHousingLp.Reset();
-        PowertrainDsp.EvHousingLp.SetLowPass(Rate, 12000.f, 0.7071f);
+        PowertrainDsp.EvHousingLp.SetLowPass(Rate, EvProf.HousingLpHz, 0.7071f);
         PowertrainDsp.EvCabinRes.Reset();
         PowertrainDsp.LastEvCabinResDb = -100.f;
         PowertrainDsp.bEvFiltersInit = true;
@@ -1136,9 +1237,9 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
     const float SubSlow = 1.f - FMath::Exp(-SubDt * 26.f);
 
     const float SpeedKph = FMath::Clamp(State.SpeedKph, 0.f, 380.f);
-    const float SpeedNorm = Unit(SpeedKph / 350.f);
-    const float MotorRpm = (State.MotorRpm > 10.f) ? State.MotorRpm : (SpeedNorm * 27200.f);
-    const float MotorNorm = Unit(MotorRpm / 27200.f);
+    const float SpeedNorm = Unit(SpeedKph / EvProf.RefMaxSpeedKph);
+    const float MotorRpm = (State.MotorRpm > 10.f) ? State.MotorRpm : (SpeedNorm * EvProf.MaxMotorRpm);
+    const float MotorNorm = Unit(MotorRpm / EvProf.MaxMotorRpm);
     const float DriveLoad = FMath::Clamp(
         (State.Wheel.bValid || State.MotorLoad > 0.001f)
             ? State.MotorLoad
@@ -1160,8 +1261,6 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
 
     const double HiStep = double(FMath::Clamp(0.40f + 1.95f * FMath::Pow(MotorNorm, 0.85f), 0.38f, 2.40f)) * double(RateScale);
     const float HiFade = FMath::SmoothStep(0.04f, 0.35f, MotorNorm);
-    // Crossfade motor drive whine smoothly down during pure regenerative braking so it hands off
-    // cleanly into the regen inverter layer instead of stacking both at full level under braking.
     const float HiGain = HiFade * (0.36f + 0.82f * MotorNorm) * (0.28f + 0.96f * LoadSmooth) * (1.f - 0.32f * Overrun);
 
     const double TqStep = double(FMath::Clamp(0.50f + 1.55f * MotorNorm, 0.48f, 2.10f)) * double(RateScale);
@@ -1170,25 +1269,22 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
     const double RgStep = double(FMath::Clamp(0.52f + 1.65f * MotorNorm * (1.f - 0.08f * Overrun), 0.45f, 2.20f)) * double(RateScale);
     const float RgGain = Overrun * Unit(SpeedKph / 12.f) * (0.50f + 0.32f * MotorNorm);
 
-    // Torque-stepped 800V SiC inverter carrier with realistic Spread-Spectrum Frequency Modulation (SSFM)
-    // and subtle tri-motor rotor beat diffusion so 14 s straights have zero pure-tone 5800 Hz ear fatigue (< 0.08 single-bin energy).
-    const float SicCarrierHz = (MotorNorm < 0.30f) ? 3400.f : ((MotorNorm < 0.65f) ? 4600.f : 5800.f);
-    const float SicSpreadHz = (MotorNorm >= 0.65f) ? 540.f : 220.f;
-    const float SicHighSpdAtten = 1.f - 0.45f * FMath::SmoothStep(0.65f, 0.95f, MotorNorm);
-    const float StatorGrowlHz = 380.f + 240.f * MotorNorm;
+    // Torque-stepped 800V SiC inverter carrier with Spread-Spectrum Frequency Modulation (SSFM).
+    const float SicCarrierHz = (MotorNorm < EvProf.SicMidThresholdNorm) ? EvProf.SicCarrierLoHz
+        : ((MotorNorm < EvProf.SicHiThresholdNorm) ? EvProf.SicCarrierMidHz : EvProf.SicCarrierHiHz);
+    const float SicSpreadHz = (MotorNorm >= EvProf.SicHiThresholdNorm) ? EvProf.SicSpreadHiHz : EvProf.SicSpreadLoHz;
+    const float SicHighSpdAtten = 1.f - EvProf.SicHighSpdAttenMax * FMath::SmoothStep(EvProf.SicHiThresholdNorm, 0.95f, MotorNorm);
+    const float StatorGrowlHz = EvProf.StatorBaseHz + EvProf.StatorSpanHz * MotorNorm;
     const float StatorPhaseStep = 2.f * UE_PI * StatorGrowlHz * Dt;
     const float MovingEv = Unit(SpeedKph / 8.f);
-    const float SicCarrierGain = MovingEv * (0.014f + 0.032f * FMath::Max(LoadSmooth, Overrun * 0.8f)) * SicHighSpdAtten;
-    const float StatorGrowlGain = MovingEv * LoadSmooth * LoadSmooth * 0.030f;
+    const float SicCarrierGain = MovingEv * (EvProf.SicBaseGain + EvProf.SicLoadGain * FMath::Max(LoadSmooth, Overrun * 0.8f)) * SicHighSpdAtten;
+    const float StatorGrowlGain = MovingEv * LoadSmooth * LoadSmooth * EvProf.StatorGrowlGain;
 
     const float EvCtrlDt = Dt * 4.f;
-    const float EvSicWanderCoef = 1.f - FMath::Exp(-2.f * UE_PI * 140.f * EvCtrlDt);
-    const float EvDriftCoef = 1.f - FMath::Exp(-2.f * UE_PI * 45.f * EvCtrlDt);
-    // Sub-bin-rate (~9.5 Hz) triangle SSFM sweep glides smoothly across consecutive FFT bins without
-    // creating discrete periodic Bessel sidebands, eliminating narrowband 5800 Hz pure-tone ear fatigue
-    // while keeping motor pitch drift imperceptibly subtle (+/-0.8% tri-motor rotor beat).
-    const float EvSweepRate = 9.5f * EvCtrlDt;
-    const float HighSpdBeatDepth = 0.008f * FMath::SmoothStep(0.55f, 0.90f, MotorNorm);
+    const float EvSicWanderCoef = 1.f - FMath::Exp(-2.f * UE_PI * EvProf.SicWanderLpHz * EvCtrlDt);
+    const float EvDriftCoef = 1.f - FMath::Exp(-2.f * UE_PI * EvProf.MotorDriftLpHz * EvCtrlDt);
+    const float EvSweepRate = EvProf.SicSweepRateHz * EvCtrlDt;
+    const float HighSpdBeatDepth = EvProf.HighSpdBeatDepth * FMath::SmoothStep(0.55f, 0.90f, MotorNorm);
     float SicPhaseStep = 2.f * UE_PI * SicCarrierHz * Dt;
     float EvMotorBreath = 1.f;
     double LowStepMod = LowStep;
@@ -1196,19 +1292,18 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
     double TqStepMod = TqStep;
 
     const float HoodAmt = Unit(State.Hood);
-    const float TargetEvCabDb = 3.8f * HoodAmt;
+    const float TargetEvCabDb = EvProf.CabinResMaxDb * HoodAmt;
     if (FMath::Abs(TargetEvCabDb - PowertrainDsp.LastEvCabinResDb) > 0.12f)
     {
-        PowertrainDsp.EvCabinRes.SetPeaking(Rate, 420.f, 1.4f, TargetEvCabDb);
+        PowertrainDsp.EvCabinRes.SetPeaking(Rate, EvProf.CabinResHz, EvProf.CabinResQ, TargetEvCabDb);
         PowertrainDsp.LastEvCabinResDb = TargetEvCabDb;
     }
 
-    const float CabinBoost = 1.f + 0.24f * HoodAmt;
+    const float CabinBoost = 1.f + EvProf.CabinBoostHood * HoodAmt;
     const float FarRoll = 1.f - 0.18f * Unit(State.Far);
 
     FAudioBusStrip& EgoBus = Mixer.Bus(EAudioBus::EgoPowertrain);
-    // 0.584 matches exact RMS parity between the consolidated 4-tap ER and legacy 2-tap EV ER.
-    EgoBus.ReverbSend = GetReflectWet() * FarRoll * 0.584f;
+    EgoBus.ReverbSend = GetReflectWet() * FarRoll * EvProf.ReverbParityScale;
 
     for (int32 I = 0; I < Count; ++I)
     {
@@ -1220,7 +1315,6 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
             PowertrainDsp.EvMotorDriftLp += EvDriftCoef * (Nz2 - PowertrainDsp.EvMotorDriftLp);
             PowertrainDsp.EvSicSweepPhase += EvSweepRate;
             if (PowertrainDsp.EvSicSweepPhase >= 1.f) PowertrainDsp.EvSicSweepPhase -= 1.f;
-            // Uniform-PDF triangle glide in [-1, +1] combined with band-limited random dither.
             const float Tri = 4.f * FMath::Abs(PowertrainDsp.EvSicSweepPhase - 0.5f) - 1.f;
             const float SicModNorm = FMath::Clamp(0.65f * Tri + 0.35f * PowertrainDsp.EvSicWanderLp * 2.4f, -1.f, 1.f);
             const float InstantSicHz = SicCarrierHz + SicSpreadHz * SicModNorm;
@@ -1242,7 +1336,6 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
         float RgL = 0.f, RgR = 0.f;
         SampleLoopCubic(Bank->EvRegenWhine, EvRegenPos, RgStep, RgL, RgR);
 
-        // Load-coupled stator electromagnetic growl + spread-spectrum 800V SiC carrier shimmer (phase-coherent L/R).
         PowertrainDsp.EvStatorPhase += StatorPhaseStep;
         if (PowertrainDsp.EvStatorPhase > 2.f * UE_PI) PowertrainDsp.EvStatorPhase -= 2.f * UE_PI;
         PowertrainDsp.EvCarrierPhase += SicPhaseStep;
@@ -1257,7 +1350,6 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
         float L = (LowL * LowGain + HiL * HiMod + TqL * TqGain + RgL * RgGain + StatorSig + SicL) * CabinBoost;
         float R = (LowR * LowGain + HiR * HiMod + TqR * TqGain + RgR * RgGain + StatorSig + SicR) * CabinBoost;
 
-        // Stationary 4-band EV housing formants (420 / 2100 / 4800 Hz + 12 kHz LP).
         PowertrainDsp.EvFormants[0].Process(L, R);
         PowertrainDsp.EvFormants[1].Process(L, R);
         PowertrainDsp.EvFormants[2].Process(L, R);
@@ -1267,8 +1359,8 @@ void FVoice::RenderEvPowertrainSubBlock(int32 Count)
 
         const float Mid = 0.5f * (L + R);
         const float Side = 0.5f * (L - R);
-        EgoBus.BufL[I] += Mid + 0.42f * Side;
-        EgoBus.BufR[I] += Mid - 0.42f * Side;
+        EgoBus.BufL[I] += Mid + EvProf.StereoSideKeep * Side;
+        EgoBus.BufR[I] += Mid - EvProf.StereoSideKeep * Side;
     }
 }
 }

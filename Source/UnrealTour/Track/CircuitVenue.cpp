@@ -163,6 +163,7 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     if (!Opaque || !Wire) return false;
     auto* RunoffMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_SilverstoneRunoff.M_SilverstoneRunoff"));
     auto* GravelMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/Silverstone/M_SilverstoneGravel.M_SilverstoneGravel"));
+    auto* HiltonFacadeMat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Track/ArchKit/Materials/MI_Silverstone_HiltonFacade.MI_Silverstone_HiltonFacade"));
     auto* SteelNorm=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_GalvanizedSteel_Normal.T_PBR_GalvanizedSteel_Normal"));
     auto* SteelORM=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_GalvanizedSteel_ORM.T_PBR_GalvanizedSteel_ORM"));
     auto* RubberNorm=LoadObject<UTexture2D>(nullptr,TEXT("/Game/Track/PBR/T_PBR_RubberTread_Normal.T_PBR_RubberTread_Normal"));
@@ -188,6 +189,13 @@ bool LoadVenue(UProceduralMeshComponent* Scene,UProceduralMeshComponent* Walls,
     // parameters including NormalStrength / GroundAO / SatScale / DetailKind).
     auto CreateLayerMat = [&](int32 Id, int32 Style, UTexture2D* Texture, UObject* Outer) -> UMaterialInstanceDynamic*
     {
+        // Track 1.0 Wave 2: Fix Silverstone L23 Hilton Garden Inn dead-black UV=0 wall faces!
+        // 53.3% of L23 surface area in Venue.bin has degenerate constant UV; routing L23 to
+        // world-space biplanar MI_Silverstone_HiltonFacade eliminates every dead-black wall.
+        if (Id == 23 && HiltonFacadeMat)
+        {
+            return UMaterialInstanceDynamic::Create(HiltonFacadeMat, Outer);
+        }
         const bool bMask = Styles[Style].bWire;
         UMaterialInterface* Base = bMask ? Wire : Opaque;
         bool bReceivesGroundMask = false;

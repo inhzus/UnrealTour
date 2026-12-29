@@ -240,14 +240,45 @@ class ObjBuilder:
             self.add_beam(mat, (px, py, pz), (px, py, pz + height), 2.8, segs=5)
 
     def add_aisle_staircase(self, conc_mat, rail_mat, cx, y0, z0, y1, z1, width=175.0, steps=26):
-        """Actual stepped concrete grandstand aisle staircase + center tubular safety handrail."""
+        """Actual stepped concrete grandstand aisle staircase + hazard nosings + center tubular safety handrail."""
         dy = (y1 - y0) / float(steps)
         dz = (z1 - z0) / float(steps)
         for s in range(steps):
             sy = y0 + (s + 0.5) * dy
             sz = z0 + (s + 0.5) * dz
             self.add_box(conc_mat, cx, sy, sz - 12.0, width, abs(dy) + 6.0, abs(dz) + 28.0, world_uv=True)
+            self.add_box("HazardYellow", cx, sy - abs(dy) * 0.44, sz + abs(dz) * 0.5 + 3.0, width - 10.0, 6.0, 2.4)
         self.add_handrail(rail_mat, (cx, y0, z0 + 12.0), (cx, y1, z1 + 12.0), height=98.0, post_step=210.0)
+
+    def add_individual_seats_row(self, seat_mat, x0, x1, ty, tz, pitch=56.0):
+        """Wave 2 TrackArchKit: Individual molded folding stadium seats replacing legacy solid bar strips."""
+        span = x1 - x0
+        n_seats = max(1, int(span // pitch))
+        step = span / float(n_seats)
+        for si in range(n_seats):
+            sx = x0 + (si + 0.5) * step
+            self.add_box(seat_mat, sx, ty - 14.0, tz + 14.0, 42.0, 34.0, 7.0)
+            self.add_box(seat_mat, sx, ty + 8.0, tz + 36.0, 43.0, 7.0, 40.0)
+            self.add_box("DarkSteel", sx, ty - 2.0, tz + 6.0, 9.0, 12.0, 24.0)
+
+    def add_open_garage_interior(self, gx, front_y, depth_y, width_x, clear_h, accent_mat):
+        """Wave 2 TrackArchKit: True 6.0 m deep open pit garage interior with half-open shutter,
+        illuminated ceiling LED troughs, rear tool cabinets/workbench, tyre rack & overhead wheel-gun boom!
+        """
+        shutter_h = 74.0
+        self.add_box("DarkSteel", gx, front_y + 18.0, clear_h - shutter_h * 0.5, width_x - 16.0, 12.0, shutter_h)
+        for rs in range(3):
+            self.add_box("GalvSteel", gx, front_y + 11.0, clear_h - 14.0 - rs * 22.0, width_x - 22.0, 4.0, 6.0)
+        self.add_box("GalvSteel", gx - width_x * 0.5 + 8.0, front_y + 12.0, clear_h * 0.5, 10.0, 14.0, clear_h)
+        self.add_box("GalvSteel", gx + width_x * 0.5 - 8.0, front_y + 12.0, clear_h * 0.5, 10.0, 14.0, clear_h)
+        self.add_box("Cladding", gx - width_x * 0.5 - 6.0, front_y + depth_y * 0.5, clear_h * 0.55, 14.0, depth_y, clear_h * 1.1, world_uv=True)
+        for ly in (front_y + depth_y * 0.28, front_y + depth_y * 0.58, front_y + depth_y * 0.84):
+            self.add_box("CeilingLight", gx, ly, clear_h + 10.0, width_x * 0.72, 26.0, 7.0)
+        self.add_box(accent_mat, gx - width_x * 0.22, front_y + depth_y - 54.0, 56.0, width_x * 0.36, 68.0, 104.0)
+        self.add_box("DarkSteel", gx + width_x * 0.20, front_y + depth_y - 52.0, 50.0, width_x * 0.38, 64.0, 94.0)
+        self.add_box("DarkSteel", gx - width_x * 0.42, front_y + depth_y * 0.52, 86.0, 46.0, 185.0, 164.0)
+        self.add_beam("DarkSteel", (gx, front_y, clear_h + 20.0), (gx, front_y - 310.0, clear_h + 16.0), 7.5, segs=6)
+        self.add_beam(accent_mat, (gx, front_y - 255.0, clear_h + 16.0), (gx, front_y - 255.0, clear_h - 58.0), 2.5, segs=5)
 
     def add_roof_truss_web(self, chord_mat, web_mat, x, y_front, y_back, z_mid, pitch_deg, depth_front, depth_back, bays=7):
         """True 3D open diagonal steel Warren roof truss under cantilevered grandstand canopies."""
@@ -1038,18 +1069,14 @@ def build_landmarks():
     b = ObjBuilder()
     # Deep stepped concrete foundation slab (-380..+40 cm) so zero floating on -2.4% downhill Main Straight!
     b.add_box("Concrete", 0.0, +40.0, -170.0, 9800.0, 2240.0, 420.0, world_uv=True)
-    # Recessed inner structural core so BOTH front pit bays (-Y) AND rear paddock bays (+Y) have true 140 cm recessed depth!
+    # Recessed core shifted back (+Y) to carve true 6.0 m deep OPEN pit garage bays on pit-lane front (-Y)!
     b.add_box("Cladding", 0.0, +160.0, 860.0, 9600.0, 1420.0, 940.0, world_uv=True)
-    b.add_box("Concrete", 0.0, +160.0, 230.0, 9560.0, 1280.0, 460.0, world_uv=True)
+    b.add_box("Concrete", 0.0, +380.0, 230.0, 9560.0, 840.0, 460.0, world_uv=True)
 
-    # FRONT (Pit-Lane -Y) & REAR (Paddock +Y): 12 deep recessed FIA garage & paddock service bays!
+    # FRONT (Pit-Lane -Y) & REAR (Paddock +Y): 12 true 6.0 m deep OPEN FIA garages + paddock service bays!
     for i in range(12):
         gx = -4290.0 + i * 780.0
-        # Front recessed garage shadow bay (-Y = -480..-680 cm) + ribbed roller shutter + lintel header
-        b.add_box("DarkSteel", gx, -560.0, 235.0, 640.0, 165.0, 420.0)
-        b.add_box("RubberBelt", gx, -512.0, 225.0, 580.0, 18.0, 390.0)
-        for rs in range(6):
-            b.add_box("GalvSteel", gx, -522.0, 68.0 + rs * 62.0, 574.0, 6.0, 8.0)
+        b.add_open_garage_interior(gx, -650.0, 610.0, 630.0, 405.0, "SuzukaRed")
         b.add_box("SuzukaRed", gx, -688.0, 446.0, 636.0, 18.0, 28.0)
         # Beveled concrete structural bay piers (front)
         b.add_beveled_pillar("Concrete", gx - 390.0, -686.0, 30.0, 510.0, 118.0, 92.0, segs=8)
@@ -1202,10 +1229,11 @@ def build_landmarks():
         b.add_box("Concrete", 0.0, ty, tz - 18.0, 8580.0, 118.0, 42.0, world_uv=True)
         seat_mat = "SuzukaRed" if (t % 5 in (0, 1)) else ("WhiteSteel" if (t % 5 == 4) else "SeatDark")
         for x0, x1 in bay_spans:
-            bx = 0.5 * (x0 + x1)
-            bw = x1 - x0
-            b.add_box(seat_mat, bx, ty - 14.0, tz + 10.0, bw, 56.0, 22.0)
-            b.add_box(seat_mat, bx, ty + 14.0, tz + 30.0, bw, 12.0, 34.0)
+            b.add_individual_seats_row(seat_mat, x0, x1, ty, tz, pitch=56.0)
+    # Vomitory spectator entrance portals along mid-tier aisles
+    for ax in (-1600.0, 0.0, +1600.0):
+        b.add_box("Concrete", ax, -320.0, 515.0, 210.0, 150.0, 220.0, world_uv=True)
+        b.add_box("DarkSteel", ax, -392.0, 495.0, 145.0, 22.0, 185.0)
     # 5 Actual Stepped Concrete Aisle Staircases + Center Tubular Safety Handrails!
     for ax in aisle_xs:
         b.add_aisle_staircase("Concrete", "GalvSteel", ax, -720.0, 275.0, +760.0, 995.0, width=185.0, steps=26)
@@ -1253,10 +1281,7 @@ def build_landmarks():
         b.add_box("Concrete", 0.0, ty, tz - 16.0, 6400.0, 112.0, 38.0, world_uv=True)
         seat_mat = "SuzukaRed" if (t % 4 == 0) else ("WhiteSteel" if (t % 4 == 3) else "SeatDark")
         for x0, x1 in bank_bays:
-            bx = 0.5 * (x0 + x1)
-            bw = x1 - x0
-            b.add_box(seat_mat, bx, ty - 12.0, tz + 8.0, bw, 54.0, 20.0)
-            b.add_box(seat_mat, bx, ty + 14.0, tz + 26.0, bw, 12.0, 30.0)
+            b.add_individual_seats_row(seat_mat, x0, x1, ty, tz, pitch=56.0)
     for ax in bank_aisles:
         b.add_aisle_staircase("Concrete", "GalvSteel", ax, -630.0, 220.0, +460.0, 760.0, width=165.0, steps=20)
 

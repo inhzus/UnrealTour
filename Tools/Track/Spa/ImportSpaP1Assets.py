@@ -576,13 +576,19 @@ def main():
         "SpaBigScreen": make_textured_mat(FURN_DEST, "M_SpaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72),
     }
 
+    glass_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Spa_GlassParallax")
+    hazard_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_HazardYellow")
+    ceil_emis_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_CeilingLightEmis")
+
     land_mats = dict(furn_mats)
     land_mats.update({
         "Cladding": make_weathered_mi(LAND_DEST, "MI_SpaLand_Cladding", (0.46, 0.48, 0.50), 0.56, 0.16, 0.44, detail_kind="corrug", tile_m=2.2, norm_str=0.94, rain=0.46, splash=0.40),
         "HeritageWall": make_weathered_mi(LAND_DEST, "MI_SpaLand_HeritageWall", (0.48, 0.46, 0.42), 0.82, 0.0, 0.28, detail_kind="concrete", tile_m=2.4, norm_str=0.96, rain=0.48, splash=0.44),
         "SpaRoofRed": make_weathered_mi(LAND_DEST, "MI_SpaLand_RoofRed", (0.36, 0.036, 0.028), 0.56, 0.08, 0.42, detail_kind="corrug", tile_m=2.0, norm_str=0.92, rain=0.42, splash=0.24),
         "SeatDark": make_weathered_mi(LAND_DEST, "MI_SpaLand_SeatDark", (0.042, 0.058, 0.095), 0.72, 0.02, 0.32, detail_kind="concrete", tile_m=2.2, norm_str=0.45, rain=0.22, splash=0.22),
-        "ArchGlass": make_glass_mi(LAND_DEST, "MI_SpaLand_ArchGlass", tint=(0.018, 0.036, 0.052), rough=0.07, lit=0.24),
+        "ArchGlass": glass_w2 or make_glass_mi(LAND_DEST, "MI_SpaLand_ArchGlass", tint=(0.018, 0.036, 0.052), rough=0.07, lit=0.24),
+        "HazardYellow": hazard_w2 or furn_mats["SpaYellow"],
+        "CeilingLight": ceil_emis_w2 or furn_mats["WhiteReflector"],
         "WireMesh": wire_mi,
         "GantryBanner": make_textured_mat(LAND_DEST, "M_SpaGantryBanner", t_gantry, rough=0.48, spec=0.44),
         "EauRougeBanner": make_textured_mat(LAND_DEST, "M_SpaEauRougeBanner", t_erbanner, rough=0.48, spec=0.44),

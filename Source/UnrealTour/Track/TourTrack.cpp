@@ -873,8 +873,15 @@ void ATourTrack::BuildSilverstoneWorld(const TourCircuit::FTourCircuitSurvey& Su
     Road.Publish(LandscapeMesh,true,4);
     // Keep section 1 (start/finish grid & chequered timing line) on M_Track so
     // painted markings inherit world-space asphalt aggregate wear and matte roughness.
-    // VenueGlass (or procedural fallback WindowSection) gets M_Car with architectural mullions.
-    if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
+    // Track 1.0 Wave 2: Upgrade Silverstone VenueGlass (Hilton L25/L26 + The Wing L21/L29/L37)
+    // to distance-gated Single Ray-Box Interior Parallax glazing (MI_Silverstone_GlassParallax),
+    // falling back to M_Car only if the Wave 2 material asset is absent.
+    if (auto* ParallaxGlass = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Track/ArchKit/Materials/MI_Silverstone_GlassParallax.MI_Silverstone_GlassParallax")))
+    {
+        if (VenueGlass) VenueGlass->SetMaterial(0, ParallaxGlass);
+        else VenueStructures->SetMaterial(WindowSection, ParallaxGlass);
+    }
+    else if (auto* Finish=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Surface/M_Car.M_Car")))
     {
         auto* MID=UMaterialInstanceDynamic::Create(Finish,this);
         MID->SetScalarParameterValue(TEXT("VertexTint"),1.f);

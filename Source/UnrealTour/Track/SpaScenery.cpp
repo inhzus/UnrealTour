@@ -116,6 +116,8 @@ void BuildSpaScenery(
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles, marshal huts, paddock tents, transporters & tyre racks
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, MarshalHuts;
     TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
+    // Track 1.0 Wave 2 TrackArchKit Spa upgrades: Eau Rouge 3D shale cliffs, gabion walls, drain stairs & zero-shadow spectators
+    TArray<FTransform> ShaleCliffsA, ShaleCliffsB, ShaleOutcrops, GabionWalls, SlopeDrainStairs, SpaSpectators;
     TArray<FSpaExclusionBox> ForestExclusions;
 
     auto WrapStationCm = [&](double StationM) -> double
@@ -356,6 +358,108 @@ void BuildSpaScenery(
     PlaceLandmark( 602.0, +1, 2080.0,   0.0,  -55.0, 5600.0, EndurancePits);
 
     // -----------------------------------------------------------------------
+    // 7a. Track 1.0 Wave 2: Eau Rouge / Raidillon 3D Stratified Ardennes Shale Cliff,
+    //     Slope-Foot Gabion Stone Retaining Wall, Hillside Drainage Stairs & Seated Spectators!
+    //     (Pure visual Nanite ISMs strictly behind barriers -> zero physics/AI impact!)
+    // -----------------------------------------------------------------------
+    {
+        // 1. Eau Rouge / Raidillon Right-Side (+1) Steep Ardennes Devonian Shale Cliff & Gabion Wall (St=675..1125 m)
+        FRandomStream CliffRng(700488);
+        // Slope-foot galvanized wire-mesh gabion stone retaining wall hugging base of the Raidillon cut
+        for (double StM = 695.0; StM <= 1095.0; StM += 5.95)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            const FVector Pos = SpaRoadOffsetSurface(Survey, Row, +(Wall + 295.0), 0.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + 180.0;
+            GabionWalls.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Pos.X, Pos.Y, FMath::Min(Pos.Z, TerZ) - 18.0), FVector::OneVector);
+        }
+
+        // Layered 3D Nanite Devonian shale rock cliff walls rising behind the gabion wall (eliminates 'play-doh slope'!)
+        int32 CliffSeq = 0;
+        for (double StM = 682.0; StM <= 1122.0; StM += 15.5)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + 180.0 + CliffRng.FRandRange(-8.0, 8.0);
+            // Lower prominent rock outcrop tier directly above gabion wall
+            {
+                const FVector Base = SpaRoadOffsetSurface(Survey, Row, +(Wall + 560.0 + CliffRng.FRandRange(-45.0, 55.0)), 0.0);
+                const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+                const double Sc = CliffRng.FRandRange(0.92, 1.18);
+                ShaleOutcrops.Emplace(FRotator(CliffRng.FRandRange(-4.0, 4.0), Yaw, CliffRng.FRandRange(-3.0, 3.0)),
+                                      FVector(Base.X, Base.Y, TerZ - 140.0), FVector(Sc, Sc, Sc * CliffRng.FRandRange(0.90, 1.15)));
+            }
+            // Towering main stratified cliff face climbing the 16 m Raidillon cutting
+            {
+                const FVector Base = SpaRoadOffsetSurface(Survey, Row, +(Wall + 820.0 + CliffRng.FRandRange(-70.0, 90.0)), 0.0);
+                const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+                const double ScXY = CliffRng.FRandRange(1.04, 1.28);
+                const double ScZ = CliffRng.FRandRange(0.98, 1.22);
+                const FTransform Xf(FRotator(CliffRng.FRandRange(-2.5, 2.5), Yaw, CliffRng.FRandRange(-2.5, 2.5)),
+                                    FVector(Base.X, Base.Y, TerZ - 110.0), FVector(ScXY, ScXY, ScZ));
+                if ((CliffSeq++ % 2) == 0) ShaleCliffsA.Add(Xf);
+                else ShaleCliffsB.Add(Xf);
+            }
+        }
+        // Left-side (-1) Raidillon crest exit rock outcrops framing the brow past Eau Rouge stand (St=1015..1145 m)
+        for (double StM = 1015.0; StM <= 1145.0; StM += 17.0)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 0);
+            const FVector Base = SpaRoadOffsetSurface(Survey, Row, -(Wall + 680.0), 0.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + CliffRng.FRandRange(-10.0, 10.0);
+            ShaleOutcrops.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, TerZ - 140.0), FVector(1.08, 1.05, 1.05));
+        }
+
+        // 3 Hillside stormwater cascade drainage channels & maintenance inspection staircases climbing Raidillon face!
+        for (double StM : {765.0, 895.0, 1025.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Wall = Survey.Wall(Row, 1);
+            const FVector Base = SpaRoadOffsetSurface(Survey, Row, +(Wall + 335.0), 0.0);
+            const double TerZ = EvalTerrainZCm(Survey, TerrainEval, Base.X, Base.Y, Base.Z);
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw + 180.0;
+            SlopeDrainStairs.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Base.X, Base.Y, FMath::Min(Base.Z, TerZ) - 10.0), FVector::OneVector);
+        }
+
+        // 2. Low-Overhead Seated Belgian Spectator Clusters (bCastShadow=false) across Eau Rouge, Main & La Source Stands!
+        auto PopulateSpaStandCrowd = [&](const TArray<FTransform>& Stands,
+                                         const TArray<TPair<double, double>>& Bays,
+                                         int32 NumRows, double ObjY0, double ObjRowDy,
+                                         double Z0, double RowDz)
+        {
+            for (const FTransform& SXf : Stands)
+            {
+                for (int32 r = 0; r < NumRows; ++r)
+                {
+                    // UE OBJ import flips Y -> local UE Y = -(ObjY)
+                    const double LocalUeY = -(ObjY0 + double(r) * ObjRowDy);
+                    const double LocalZ = Z0 + double(r) * RowDz + 16.0;
+                    for (const TPair<double, double>& Bay : Bays)
+                    {
+                        for (double lx = Bay.Key + 290.0; lx <= Bay.Value - 290.0; lx += 540.0)
+                        {
+                            const FVector WorldPos = SXf.TransformPosition(FVector(lx, LocalUeY, LocalZ));
+                            SpaSpectators.Emplace(SXf.GetRotation(), WorldPos, FVector::OneVector);
+                        }
+                    }
+                }
+            }
+        };
+        PopulateSpaStandCrowd(
+            EauRougeStands,
+            { {-4740.0, -3910.0}, {-3690.0, -2010.0}, {-1790.0, -110.0}, {+110.0, +1790.0}, {+2010.0, +3690.0}, {+3910.0, +4740.0} },
+            14, -680.0, 112.0, 330.0, 62.0);
+        PopulateSpaStandCrowd(
+            MainStands,
+            { {-3640.0, -2500.0}, {-2300.0, -900.0}, {-700.0, +700.0}, {+900.0, +2300.0}, {+2500.0, +3640.0} },
+            11, -610.0, 108.0, 240.0, 52.0);
+    }
+
+    // -----------------------------------------------------------------------
     // 7b. Wave 2B FIA-Authentic Trackside Recovery Bays, Marshal Huts & Paddock Props!
     //     Strictly outside racing/runoff barriers (NoCollision Nanite ISMs + ForestExclusions).
     // -----------------------------------------------------------------------
@@ -572,9 +676,10 @@ void BuildSpaScenery(
             {4240.0, 5340.0, 3, 12.5, 64.0, 220.0, 5},
             // Blanchimont 1 & 2: Iconic dense towering Ardennes forest wall flanking BOTH sides!
             {5340.0, 6470.0, 3, 10.5, 62.0, 225.0, 4},
-            // Distant forest backdrop behind La Source & Bus Stop stadium hills
-            { 160.0,  420.0, 1, 56.0, 88.0, 210.0, 8},
-            {6500.0, 6720.0, 3, 44.0, 78.0, 195.0, 8},
+            // Track 1.0 Wave 2: Dense distant Ardennes forest ridges crowning Start/Finish & La Source horizon!
+            {6720.0, 7003.0, 3, 52.0, 96.0, 255.0, 5},
+            {   0.0,  560.0, 3, 54.0, 98.0, 260.0, 5},
+            {6500.0, 6720.0, 3, 40.0, 82.0, 235.0, 6},
         };
 
         for (const FSpaForestCorridor& C : Corridors)
@@ -677,6 +782,15 @@ void BuildSpaScenery(
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaRaceControlTower.SM_SpaRaceControlTower"), ControlTowers,  true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaEndurancePits.SM_SpaEndurancePits"),       EndurancePits,  true, 0, 0, false, true);
     PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Spa/Landmarks/SM_SpaStartGantry.SM_SpaStartGantry"),           StartGantries,  true, 0, 0, false, false);
+
+    // Track 1.0 Wave 2: Eau Rouge / Raidillon 3D Stratified Shale Cliffs, Gabion Retaining Walls,
+    // Hillside Drainage Stairs & Low-Overhead Zero-Shadow Belgian Spectators (NoCollision Nanite ISMs!)
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleCliffA.SM_ArchKit_Spa_ShaleCliffA"),             ShaleCliffsA,     true,  0,     0,      false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleCliffB.SM_ArchKit_Spa_ShaleCliffB"),             ShaleCliffsB,     true,  0,     0,      false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_ShaleOutcrop.SM_ArchKit_Spa_ShaleOutcrop"),           ShaleOutcrops,    true,  0,     0,      false, true);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_GabionWall.SM_ArchKit_Spa_GabionWall"),               GabionWalls,      true,  90000, 130000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_SlopeDrainStairs.SM_ArchKit_Spa_SlopeDrainStairs"),   SlopeDrainStairs, true,  75000, 110000, false, false);
+    PublishSpaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Spa_SpectatorCluster.SM_ArchKit_Spa_SpectatorCluster"),   SpaSpectators,    false, 55000, 88000,  false, false);
 
     // Wave 2A: Continuous Gap-Free FIA Grade 1 Wire Catch Fencing along Main Straight, La Source,
     // Eau Rouge/Raidillon & Bus Stop (M_Wire mesh + tension cables + galvanized stanchions!)

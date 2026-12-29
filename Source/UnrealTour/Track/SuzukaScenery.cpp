@@ -134,6 +134,8 @@ void BuildSuzukaScenery(
     // Wave 2B Curated Sketchfab CC-BY recovery vehicles & paddock hero props
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans;
     TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
+    // Track 1.0 Wave 2 TrackArchKit Suzuka Crossover Bridge architectural finish & zero-shadow spectators
+    TArray<FTransform> BridgeGirderTrims, BridgeBearingPiers, UnderpassCrashPads, UnderpassLightStrips, SlopeRetainingWings, SuzukaSpectators;
     TArray<FSuzukaExclusionCircle> ForestExclusions;
     int32 SplineCatchFencePanels = 0;
 
@@ -493,6 +495,121 @@ void BuildSuzukaScenery(
     PlaceLandmark(3645.0, +1, 1580.0, +4.0, -45.0, 4800.0, BankStands); // T13-T14 Spoon viewing stand
     PlaceLandmark(5215.0, -1, 1480.0, -6.0, -45.0, 4800.0, BankStands); // T16-T17 Casio Triangle outer stand
     PlaceLandmark(5365.0, -1, 1500.0, -4.0, -45.0, 4800.0, BankStands); // T18 Last Curve outer stand
+
+    // -----------------------------------------------------------------------
+    // 7a. Track 1.0 Wave 2: Figure-8 Crossover Bridge Precision Architectural Finish
+    //     (Box-girder fascia trims + bolted splice plates + downspouts, chamfered elastomeric
+    //      bearing piers strictly clear of underpass walls, tunnel crash pads, recessed soffit LED
+    //      light strips & stepped embankment wing walls) + Low-Overhead Seated Spectators!
+    // -----------------------------------------------------------------------
+    {
+        // 1. Overpass Box-Girder Architectural Fascia Trim, Bolted Splice Plates & Downspouts (both bridge sides!)
+        for (double StM = SuzukaMeta::OverpassStartM - 4.0; StM <= SuzukaMeta::OverpassEndM + 4.0; StM += 12.0)
+        {
+            const int32 R0 = Survey.SampleIndex(WrapStationCm(StM - 6.0));
+            const int32 R1 = Survey.SampleIndex(WrapStationCm(StM + 6.0));
+            const int32 RM = Survey.SampleIndex(WrapStationCm(StM));
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const double Lat = double(SideSign) * (Survey.Wall(RM, SideIdx) + 52.0);
+                const FVector P0 = SuzukaRoadOffsetSurface(Survey, R0, Lat, -4.0);
+                const FVector P1 = SuzukaRoadOffsetSurface(Survey, R1, Lat, -4.0);
+                const FVector Mid = 0.5 * (P0 + P1);
+                const FRotator DirRot = (P1 - P0).GetSafeNormal().Rotation();
+                // Front fascia faces -Y in OBJ = +Y in UE: SideSign<0 (left outer faces -Right -> Yaw+180), SideSign>0 (right outer faces +Right -> Yaw)
+                const double Yaw = DirRot.Yaw + (SideSign < 0 ? 180.0 : 0.0);
+                const double Pitch = (SideSign < 0) ? -DirRot.Pitch : DirRot.Pitch;
+                BridgeGirderTrims.Emplace(FRotator(FMath::Clamp(Pitch, -10.0, 10.0), Yaw, 0.0), Mid, FVector::OneVector);
+            }
+        }
+
+        // 2. 4 Chamfered Concrete Bridge Abutment Bearing Piers with Elastomeric Bearings & Downspouts
+        //    Placed flanking the underpass retaining walls (strictly >= 12.0 m from underpass CL -> zero intrusion!)
+        for (double PierStM : {SuzukaMeta::OverpassCenterM - 16.5, SuzukaMeta::OverpassCenterM + 16.5})
+        {
+            const int32 PRow = Survey.SampleIndex(WrapStationCm(PierStM));
+            const double PYaw = Survey.Along2D(PRow).Rotation().Yaw;
+            for (int32 SideSign : {-1, +1})
+            {
+                const double Lat = double(SideSign) * (Survey.Wall(PRow, SideSign > 0 ? 1 : 0) - 210.0);
+                const FVector P = SuzukaRoadOffsetSurface(Survey, PRow, Lat, 0.0);
+                BridgeBearingPiers.Emplace(FRotator(0.0, PYaw, 0.0),
+                    FVector(P.X, P.Y, SuzukaMeta::UnderpassZCm - 2.0), FVector::OneVector);
+            }
+        }
+
+        // 3. Underpass Bridge-Tunnel Crash Cushion Pads (strictly behind underpass barrier face at Wall + 32 cm!)
+        for (double StM = 2296.0; StM <= 2328.0; StM += 4.2)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const FVector P = SuzukaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 32.0), 0.0);
+                UnderpassCrashPads.Emplace(FRotator(0.0, Yaw + (SideSign > 0 ? 180.0 : 0.0), 0.0), P, FVector::OneVector);
+            }
+        }
+
+        // 4. Recessed Under-Bridge Linear LED Tunnel Light Troughs tucked flush under the soffit!
+        for (double StM = 2300.0; StM <= 2324.0; StM += 4.8)
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(StM));
+            const double Yaw = Survey.Along2D(Row).Rotation().Yaw;
+            for (double Lat : {-420.0, +420.0})
+            {
+                const FVector P = SuzukaRoadOffsetSurface(Survey, Row, Lat, 0.0);
+                UnderpassLightStrips.Emplace(FRotator(0.0, Yaw, 0.0),
+                    FVector(P.X, P.Y, SuzukaMeta::OverpassSoffitZCm + 2.0), FVector::OneVector);
+            }
+        }
+
+        // 5. Stepped Concrete Wing-Wall Embankment Buttresses smoothly blending portal ends into Mie hillsides!
+        for (double EndStM : {2282.0, 2342.0})
+        {
+            const int32 Row = Survey.SampleIndex(WrapStationCm(EndStM));
+            const double BaseYaw = Survey.Along2D(Row).Rotation().Yaw + ((EndStM < 2312.0) ? 180.0 : 0.0);
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const FVector P = SuzukaRoadOffsetSurface(Survey, Row, double(SideSign) * (Survey.Wall(Row, SideIdx) + 125.0), 0.0);
+                SlopeRetainingWings.Emplace(FRotator(0.0, BaseYaw, 0.0), P, FVector::OneVector);
+            }
+        }
+
+        // 6. Low-Overhead Seated Japanese Spectator Clusters (bCastShadow=false) on Main & Bank Grandstands!
+        auto PopulateSuzukaStandCrowd = [&](const TArray<FTransform>& Stands,
+                                            const TArray<TPair<double, double>>& Bays,
+                                            int32 NumRows, double ObjY0, double ObjRowDy,
+                                            double Z0, double RowDz)
+        {
+            for (const FTransform& SXf : Stands)
+            {
+                for (int32 r = 0; r < NumRows; ++r)
+                {
+                    const double LocalUeY = -(ObjY0 + double(r) * ObjRowDy);
+                    const double LocalZ = Z0 + double(r) * RowDz + 16.0;
+                    for (const TPair<double, double>& Bay : Bays)
+                    {
+                        for (double lx = Bay.Key + 290.0; lx <= Bay.Value - 290.0; lx += 540.0)
+                        {
+                            const FVector WorldPos = SXf.TransformPosition(FVector(lx, LocalUeY, LocalZ));
+                            SuzukaSpectators.Emplace(SXf.GetRotation(), WorldPos, FVector::OneVector);
+                        }
+                    }
+                }
+            }
+        };
+        PopulateSuzukaStandCrowd(
+            MainStands,
+            { {-4240.0, -3310.0}, {-3090.0, -1710.0}, {-1490.0, -110.0}, {+110.0, +1490.0}, {+1710.0, +3090.0}, {+3310.0, +4240.0} },
+            13, -680.0, 116.0, 290.0, 56.0);
+        PopulateSuzukaStandCrowd(
+            BankStands,
+            { {-3140.0, -1700.0}, {-1500.0, -100.0}, {+100.0, +1500.0}, {+1700.0, +3140.0} },
+            10, -590.0, 110.0, 235.0, 54.0);
+    }
 
     // -----------------------------------------------------------------------
     // 7b. Wave 2B FIA-Authentic Trackside Recovery Bays & Bustling Rear Paddock!
@@ -916,6 +1033,14 @@ void BuildSuzukaScenery(
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaStartGantry.SM_SuzukaStartGantry"),                 StartGantries,  true, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaBridgeSponsorArch.SM_SuzukaBridgeSponsorArch"),     BridgeArches,   true, 0, 0, false, false);
     PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/Suzuka/Landmarks/SM_SuzukaCatchFence.SM_SuzukaCatchFence"),                   CatchFences,    false, 65000, 95000, false, false);
+
+    // Track 1.0 Wave 2: Crossover Bridge Architectural Finish & Zero-Shadow Japanese Spectators (NoCollision Nanite ISMs!)
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_BridgeGirderTrim.SM_ArchKit_Suzuka_BridgeGirderTrim"),       BridgeGirderTrims,    true,  0,     0,      false, true);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_BridgeBearingPier.SM_ArchKit_Suzuka_BridgeBearingPier"),     BridgeBearingPiers,   true,  0,     0,      false, true);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_UnderpassCrashPad.SM_ArchKit_Suzuka_UnderpassCrashPad"),     UnderpassCrashPads,   true,  80000, 115000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_UnderpassLightStrip.SM_ArchKit_Suzuka_UnderpassLightStrip"), UnderpassLightStrips, false, 65000, 95000,  false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_SlopeRetainingWing.SM_ArchKit_Suzuka_SlopeRetainingWing"),   SlopeRetainingWings,  true,  95000, 135000, false, false);
+    PublishSuzukaNaniteISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Suzuka_SpectatorCluster.SM_ArchKit_Suzuka_SpectatorCluster"),     SuzukaSpectators,     false, 55000, 88000,  false, false);
 
     // Wave 2C: 100% Curated CC-BY Botanical Nanite Foliage + 4-Tree Fused Mie Canopy Clusters
     //          (ZERO legacy opaque procedural SM_SuzukaJapaneseCedar / Pine / AutumnMaple!)

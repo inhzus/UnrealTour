@@ -241,7 +241,43 @@ class ObjBuilder:
             sy = y0 + (s + 0.5) * dy
             sz = z0 + (s + 0.5) * dz
             self.add_box(conc_mat, cx, sy, sz - 12.0, width, abs(dy) + 6.0, abs(dz) + 28.0, world_uv=True)
+            self.add_box("HazardYellow", cx, sy - abs(dy) * 0.44, sz + abs(dz) * 0.5 + 3.0, width - 10.0, 6.0, 2.4)
         self.add_handrail(rail_mat, (cx, y0, z0 + 12.0), (cx, y1, z1 + 12.0), height=98.0, post_step=210.0)
+
+    def add_individual_seats_row(self, seat_mat, x0, x1, ty, tz, pitch=56.0):
+        """Wave 2 TrackArchKit: Individual molded folding stadium seats replacing legacy solid bar strips."""
+        span = x1 - x0
+        n_seats = max(1, int(span // pitch))
+        step = span / float(n_seats)
+        for si in range(n_seats):
+            sx = x0 + (si + 0.5) * step
+            # Folded seat pan + tilted molded backrest + dark-steel mounting bracket
+            self.add_box(seat_mat, sx, ty - 14.0, tz + 14.0, 42.0, 34.0, 7.0)
+            self.add_box(seat_mat, sx, ty + 8.0, tz + 36.0, 43.0, 7.0, 40.0)
+            self.add_box("DarkSteel", sx, ty - 2.0, tz + 6.0, 9.0, 12.0, 24.0)
+
+    def add_open_garage_interior(self, gx, front_y, depth_y, width_x, clear_h, accent_mat):
+        """Wave 2 TrackArchKit: True 6.0 m deep open pit garage interior with half-open shutter,
+        illuminated ceiling LED troughs, rear tool cabinets/workbench, tyre rack & overhead wheel-gun boom!
+        """
+        # Half-open ribbed roller shutter at top of clear opening + galvanized side guide rails
+        shutter_h = 74.0
+        self.add_box("DarkSteel", gx, front_y + 18.0, clear_h - shutter_h * 0.5, width_x - 16.0, 12.0, shutter_h)
+        for rs in range(3):
+            self.add_box("GalvSteel", gx, front_y + 11.0, clear_h - 14.0 - rs * 22.0, width_x - 22.0, 4.0, 6.0)
+        self.add_box("GalvSteel", gx - width_x * 0.5 + 8.0, front_y + 12.0, clear_h * 0.5, 10.0, 14.0, clear_h)
+        self.add_box("GalvSteel", gx + width_x * 0.5 - 8.0, front_y + 12.0, clear_h * 0.5, 10.0, 14.0, clear_h)
+        # Side interior partition walls + ceiling LED light troughs illuminating the open bay!
+        self.add_box("Cladding", gx - width_x * 0.5 - 6.0, front_y + depth_y * 0.5, clear_h * 0.55, 14.0, depth_y, clear_h * 1.1, world_uv=True)
+        for ly in (front_y + depth_y * 0.28, front_y + depth_y * 0.58, front_y + depth_y * 0.84):
+            self.add_box("CeilingLight", gx, ly, clear_h + 10.0, width_x * 0.72, 26.0, 7.0)
+        # Rear tool cabinets, steel workbench & stacked tyre rack inside open bay
+        self.add_box(accent_mat, gx - width_x * 0.22, front_y + depth_y - 54.0, 56.0, width_x * 0.36, 68.0, 104.0)
+        self.add_box("DarkSteel", gx + width_x * 0.20, front_y + depth_y - 52.0, 50.0, width_x * 0.38, 64.0, 94.0)
+        self.add_box("DarkSteel", gx - width_x * 0.42, front_y + depth_y * 0.52, 86.0, 46.0, 185.0, 164.0)
+        # Overhead cantilever wheel-gun pit gantry boom extending toward pit box (-Y)
+        self.add_beam("DarkSteel", (gx, front_y, clear_h + 20.0), (gx, front_y - 310.0, clear_h + 16.0), 7.5, segs=6)
+        self.add_beam(accent_mat, (gx, front_y - 255.0, clear_h + 16.0), (gx, front_y - 255.0, clear_h - 58.0), 2.5, segs=5)
 
     def add_roof_truss_web(self, chord_mat, web_mat, x, y_front, y_back, z_mid, pitch_deg, depth_front, depth_back, bays=7):
         rad = math.radians(pitch_deg)
@@ -883,10 +919,11 @@ def build_landmarks():
         b.add_box("Concrete", 0.0, ty, tz - 18.0, 9560.0, 114.0, 42.0, world_uv=True)
         seat_mat = "SpaRed" if (t % 5 in (0, 1)) else ("SpaYellow" if (t % 5 == 4) else "SeatDark")
         for x0, x1 in er_bays:
-            bx = 0.5 * (x0 + x1)
-            bw = x1 - x0
-            b.add_box(seat_mat, bx, ty - 14.0, tz + 10.0, bw, 56.0, 22.0)
-            b.add_box(seat_mat, bx, ty + 14.0, tz + 30.0, bw, 12.0, 34.0)
+            b.add_individual_seats_row(seat_mat, x0, x1, ty, tz, pitch=56.0)
+    # Vomitory spectator entrance portals along mid-tier aisles
+    for ax in (-1900.0, 0.0, +1900.0):
+        b.add_box("Concrete", ax, -340.0, 560.0, 215.0, 150.0, 220.0, world_uv=True)
+        b.add_box("DarkSteel", ax, -412.0, 540.0, 148.0, 22.0, 185.0)
 
     # 5 Actual Stepped Concrete Aisle Staircases + Center Tubular Safety Handrails!
     for ax in er_aisles:
@@ -941,10 +978,7 @@ def build_landmarks():
         b.add_box("Concrete", 0.0, ty, tz - 16.0, 7400.0, 110.0, 38.0, world_uv=True)
         seat_mat = "SpaRed" if (t % 4 in (0, 1)) else "SeatDark"
         for x0, x1 in ms_bays:
-            bx = 0.5 * (x0 + x1)
-            bw = x1 - x0
-            b.add_box(seat_mat, bx, ty - 12.0, tz + 8.0, bw, 54.0, 20.0)
-            b.add_box(seat_mat, bx, ty + 14.0, tz + 26.0, bw, 12.0, 30.0)
+            b.add_individual_seats_row(seat_mat, x0, x1, ty, tz, pitch=56.0)
     for ax in ms_aisles:
         b.add_aisle_staircase("Concrete", "GalvSteel", ax, -650.0, 225.0, +520.0, 770.0, width=165.0, steps=22)
 
@@ -969,16 +1003,13 @@ def build_landmarks():
     # (C) Modern Spa F1 Pit Complex & Paddock Building (88 m x 18 m x 12.8 m) — WAVE 2B OVERHAUL!
     b = ObjBuilder()
     b.add_box("Concrete", 0.0, 0.0, -140.0, 9000.0, 2040.0, 340.0, world_uv=True)
-    # Recessed core so BOTH pit-lane bays (-Y) AND paddock loading bays (+Y) have deep realistic pockets!
+    # Recessed core shifted back (+Y) to carve true 6.0 m deep OPEN pit garage bays on pit-lane front (-Y)!
     b.add_box("Cladding", 0.0, +100.0, 820.0, 8800.0, 1380.0, 680.0, world_uv=True)
-    b.add_box("Concrete", 0.0, +100.0, 230.0, 8760.0, 1220.0, 460.0, world_uv=True)
-    # 12 deep recessed F1 garage bays (front -Y) + 12 paddock service bays (rear +Y)
+    b.add_box("Concrete", 0.0, +340.0, 230.0, 8760.0, 740.0, 460.0, world_uv=True)
+    # 12 true open-depth F1 garage bays (front -Y = -660..-40 cm) + 12 paddock service bays (rear +Y)
     for i in range(12):
         gx = -3960.0 + i * 720.0
-        b.add_box("DarkSteel", gx, -580.0, 230.0, 580.0, 155.0, 410.0)
-        b.add_box("RubberBelt", gx, -534.0, 220.0, 530.0, 16.0, 380.0)
-        for rs in range(6):
-            b.add_box("GalvSteel", gx, -544.0, 68.0 + rs * 60.0, 524.0, 6.0, 7.5)
+        b.add_open_garage_interior(gx, -680.0, 610.0, 580.0, 395.0, "SpaRed")
         b.add_beveled_pillar("Concrete", gx - 360.0, -714.0, 20.0, 510.0, 112.0, 84.0, segs=8)
         # Rear paddock loading shutter
         b.add_box("DarkSteel", gx, +780.0, 230.0, 560.0, 145.0, 395.0)
@@ -1044,15 +1075,16 @@ def build_landmarks():
     b.add_comms_mast("GalvSteel", "Cladding", 0.0, +180.0, 2254.0, height=560.0)
     counts["SM_SpaRaceControlTower"] = b.write(OUT / "SM_SpaRaceControlTower.obj")
 
-    # (E) Classic Red-Roofed Historic Belgian Spa Endurance Pit Complex (76 m x 16 m x 12.5 m) — Wave 2B detailed
+    # (E) Classic Red-Roofed Historic Belgian Spa Endurance Pit Complex (76 m x 16 m x 12.5 m) — Wave 2 Open Garages!
     b = ObjBuilder()
     b.add_box("Concrete", 0.0, 0.0, -280.0, 7760.0, 1720.0, 640.0, world_uv=True)
-    b.add_box("HeritageWall", 0.0, 0.0, 440.0, 7600.0, 1420.0, 840.0, world_uv=True)
+    # Upper floor spans full depth; ground floor shifted back (+Y) to carve true open Endurance garage depth!
+    b.add_box("HeritageWall", 0.0, 0.0, 650.0, 7600.0, 1420.0, 420.0, world_uv=True)
+    b.add_box("HeritageWall", 0.0, +270.0, 225.0, 7600.0, 880.0, 430.0, world_uv=True)
     for i in range(10):
         gx = -3240.0 + i * 720.0
-        # Deeper recessed heritage Endurance garage bays (front -Y) + rear service bays (+Y)
-        b.add_box("DarkSteel", gx, -700.0, 210.0, 560.0, 120.0, 370.0)
-        b.add_box("RubberBelt", gx, -660.0, 200.0, 510.0, 16.0, 340.0)
+        # Open heritage Endurance garage bay (5.2 m deep) with half-open shutter, LED light troughs & pit boom!
+        b.add_open_garage_interior(gx, -710.0, 520.0, 560.0, 365.0, "SpaRed")
         b.add_beveled_pillar("Concrete", gx - 360.0, -760.0, 20.0, 435.0, 86.0, 72.0, segs=8)
         b.add_box("ArchGlass", gx, -722.0, 610.0, 440.0, 22.0, 185.0)
         b.add_box("DarkSteel", gx, -736.0, 610.0, 16.0, 20.0, 195.0)

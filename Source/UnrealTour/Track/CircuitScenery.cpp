@@ -70,6 +70,8 @@ struct FRoadside
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono, SponsorSilverstone;
     // Wave 2B Curated Sketchfab CC-BY operational recovery vehicles & paddock tyre racks
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans, TyreRacks;
+    // Track 1.0 Wave 2 TrackArchKit Silverstone architectural & crowd upgrades (pure visual, NoCollision)
+    TArray<FTransform> HiltonBalconies, WingGarageBays, PitWallShelters, ArchGrandstandBays, SpectatorClusters;
     FRandomStream Variation{8349};
 
     // Species: 0 beech, 1 English oak (hero spreading crown), 2 old oak, 3 silver birch.
@@ -293,6 +295,14 @@ struct FRoadside
         BatchNanite(TEXT("/Game/Track/Props/SM_RecoveryFlatbed.SM_RecoveryFlatbed"),         RecoveryFlatbeds,     true,  65000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/Props/SM_MedicalVan.SM_MedicalVan"),                   MedicalVans,          true,  65000, 95000, false, false);
         BatchNanite(TEXT("/Game/Track/Props/SM_TyreRack.SM_TyreRack"),                       TyreRacks,            false, 42000, 65000, false, false);
+
+        // Track 1.0 Wave 2 TrackArchKit Silverstone upgrades: Hilton 3D balconies, The Wing open garages,
+        // L50 beveled Pit Wall command shelters, L16/L46 individual-seat grandstand inserts & zero-shadow spectators!
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_HiltonBalcony.SM_ArchKit_Silverstone_HiltonBalcony"),       HiltonBalconies,    true,  0,     0,      false, true);
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_WingGarageBay.SM_ArchKit_Silverstone_WingGarageBay"),       WingGarageBays,     true,  0,     0,      false, true);
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_PitWallShelter.SM_ArchKit_Silverstone_PitWallShelter"),     PitWallShelters,    true,  0,     0,      false, false);
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_GrandstandBay.SM_ArchKit_Silverstone_GrandstandBay"),       ArchGrandstandBays, true,  0,     0,      false, true);
+        BatchNanite(TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Silverstone_SpectatorCluster.SM_ArchKit_Silverstone_SpectatorCluster"), SpectatorClusters,  false, 55000, 88000,  false, false);
 
         UE_LOG(LogTemp, Display, TEXT("TOUR roadside3D spruce=%d+%d+%d beech=%d+%d+%d oak=%d+%d oldOak=%d+%d+%d birch=%d+%d+%d shrub=%d hedgerows=%d sponsorBoards=%d"),
                Firs.Num(), MidFirs.Num(), FarFirs.Num(), Beeches.Num(), MidBeeches.Num(), FarBeeches.Num(),
@@ -1075,12 +1085,75 @@ void TracksideProps(FRoadside& Plants, const FLayout& Course)
         Plants.MarshalLEDPanels.Emplace(FRotator(0.0, Yaw, 0.0), Pos, FVector(1.0, 1.0, 1.0));
     }
 
-    // 3. Multi-team Pit Wall Timing Stands along Hamilton Straight (rising cleanly behind L50 pit wall)
+    // 3. Track 1.0 Wave 2 Silverstone Hamilton Straight & Venue Architectural Upgrades:
+    //    - Beveled L50 Pit Wall FIA Command Shelters (replaces legacy boxy PitWallStands along Hamilton Straight)
+    //    - L23 Hilton Garden Inn 5-story beveled balconies, sunshade louvres & glass balustrades (Y=-13920, facing +Y)
+    //    - The Wing true 6.0 m open-depth pit garage bays + overhead wheel-gun booms (Y=-7715, facing -Y)
+    //    - L16/L46 main grandstands individual-seat beveled bays & low-overhead seated spectator clusters (bCastShadow=false)
     for (int32 I = 0; I < 8; ++I)
     {
         const double X = -9600.0 + double(I) * 2650.0;
-        Plants.PitWallStands.Emplace(FRotator(0.0, 0.0, 0.0),
-            FVector(X, -8440.0, Elev.GroundElevationCm(X, -8440.0) - 1.4), FVector(1.0, 1.0, 1.15));
+        Plants.PitWallShelters.Emplace(FRotator(0.0, 180.0, 0.0),
+            FVector(X, -8440.0, Elev.GroundElevationCm(X, -8440.0) - 1.4), FVector(1.0, 1.0, 1.05));
+    }
+
+    // Hilton Garden Inn L23 track-facing 3D balcony & glazing bays (X = -5600..+5600, 5 x 24 m bays = 120 m)
+    for (int32 Bi = 0; Bi < 5; ++Bi)
+    {
+        const double HX = -4800.0 + double(Bi) * 2400.0;
+        const double HY = -13940.0;
+        Plants.HiltonBalconies.Emplace(FRotator(0.0, 0.0, 0.0),
+            FVector(HX, HY, Elev.GroundElevationCm(HX, HY)), FVector::OneVector);
+    }
+
+    // The Wing open-depth FIA pit garages along pit-lane facade (X = -10200..+19800, 50 x 6.0 m bays!)
+    for (int32 Gi = 0; Gi < 48; ++Gi)
+    {
+        const double GX = -9900.0 + double(Gi) * 600.0;
+        const double GY = -7715.0;
+        Plants.WingGarageBays.Emplace(FRotator(0.0, 180.0, 0.0),
+            FVector(GX, GY, Elev.GroundElevationCm(GX, GY) - 2.0), FVector::OneVector);
+    }
+
+    // L16 Hamilton West/East & L46 Abbey beveled individual-seat grandstand inserts + zero-shadow spectator rows!
+    auto PopulateSilverstoneCrowdOnBay = [&](double BaseX, double BaseY, double BaseZ, double YawDeg,
+                                             int32 NumRows, double RowDepthCm, double RowRiseCm,
+                                             double BayHalfSpanX, double StartZOff)
+    {
+        const FQuat Rot = FRotator(0.0, YawDeg, 0.0).Quaternion();
+        const FVector RightDir = Rot.RotateVector(FVector::ForwardVector);   // Along-stand X
+        const FVector BackDir  = Rot.RotateVector(FVector(0.0, -1.0, 0.0)); // Rear of stand (-Y in UE)
+        for (int32 Row = 0; Row < NumRows; ++Row)
+        {
+            const double LocalBack = double(Row) * RowDepthCm + 42.0;
+            const double LocalZ = StartZOff + double(Row) * RowRiseCm;
+            for (double LX = -BayHalfSpanX + 340.0; LX <= BayHalfSpanX - 340.0; LX += 540.0)
+            {
+                if (FMath::Abs(LX) < 140.0) continue; // Keep central stair aisle clear!
+                const FVector Pos = FVector(BaseX, BaseY, BaseZ) + RightDir * LX + BackDir * LocalBack + FVector(0.0, 0.0, LocalZ);
+                Plants.SpectatorClusters.Emplace(Rot, Pos, FVector::OneVector);
+            }
+        }
+    };
+
+    // L16 Hamilton West (X=-13400..-10200, Y=-14550) & Hamilton East (X=+8600..+13400, Y=-13360)
+    for (double GX : {-13400.0, -11800.0, -10200.0})
+    {
+        const double GZ = Elev.GroundElevationCm(GX, -14550.0);
+        Plants.ArchGrandstandBays.Emplace(FRotator(0.0, 0.0, 0.0), FVector(GX, -14550.0, GZ), FVector::OneVector);
+        PopulateSilverstoneCrowdOnBay(GX, -14550.0, GZ, 0.0, 8, 82.0, 42.0, 760.0, 214.0);
+    }
+    for (double GX : {8600.0, 10200.0, 11800.0, 13400.0})
+    {
+        const double GZ = Elev.GroundElevationCm(GX, -13360.0);
+        Plants.ArchGrandstandBays.Emplace(FRotator(0.0, 0.0, 0.0), FVector(GX, -13360.0, GZ), FVector::OneVector);
+        PopulateSilverstoneCrowdOnBay(GX, -13360.0, GZ, 0.0, 8, 82.0, 42.0, 760.0, 214.0);
+    }
+    // L46 Abbey/Hamilton East elevated grandstand crowd rows (X=+15600..+23600, Y=-13260)
+    for (double GX : {15600.0, 17200.0, 18800.0, 20400.0, 22000.0, 23600.0})
+    {
+        const double GZ = Elev.GroundElevationCm(GX, -13260.0);
+        PopulateSilverstoneCrowdOnBay(GX, -13260.0, GZ, 0.0, 6, 92.0, 52.0, 740.0, 530.0);
     }
 
     // 4. FIA Pit-Lane 80 km/h Speed Limit Signs at Pit Entry & Pit Exit

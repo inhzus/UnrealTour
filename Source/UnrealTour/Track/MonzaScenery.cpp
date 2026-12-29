@@ -133,6 +133,8 @@ void BuildMonzaScenery(
     TArray<FTransform> SponsorUnrealTour, SponsorGPSeries, SponsorChrono;
     TArray<FTransform> RecoveryTelehandlers, RecoveryFlatbeds, MedicalVans;
     TArray<FTransform> HospitalityTents, RaceTransporters, TyreRacks;
+    // Track 1.0 Wave 2: Monza full-circuit 3D W-Beam Armco, beveled Jersey walls & Tifosi spectators (NoCollision!)
+    TArray<FTransform> ArmcoWBeams, JerseyWalls, MonzaSpectators;
     TArray<FMonzaExclusionCircle> ForestExclusions;
 
     // Seed exclusions with ALL 4 verified forest-free infield crane pockets (R >= 45 m!)
@@ -284,6 +286,67 @@ void BuildMonzaScenery(
             const double GZ = EvalMonzaTerrainZCm(Survey, TerrainEval, Pos.X, Pos.Y, Pos.Z);
             BankStands.Emplace(FRotator(0.0, Yaw, 0.0), FVector(Pos.X, Pos.Y, GZ - 12.0), FVector::OneVector);
             ForestExclusions.Add({FVector2D(Pos.X, Pos.Y), 4200.0});
+        }
+
+        // Track 1.0 Wave 2: Packed Tifosi Seated Spectators (bCastShadow=false) on Tribuna Centrale & Corner Stands!
+        auto PopulateMonzaStandCrowd = [&](const TArray<FTransform>& Stands,
+                                           const TArray<TPair<double, double>>& Bays,
+                                           int32 NumRows, double ObjY0, double ObjRowDy,
+                                           double Z0, double RowDz)
+        {
+            for (const FTransform& SXf : Stands)
+            {
+                for (int32 r = 0; r < NumRows; ++r)
+                {
+                    const double LocalUeY = -(ObjY0 + double(r) * ObjRowDy + ObjRowDy * 0.52);
+                    const double LocalZ = Z0 + double(r) * RowDz + 16.0;
+                    for (const TPair<double, double>& Bay : Bays)
+                    {
+                        for (double lx = Bay.Key + 280.0; lx <= Bay.Value - 280.0; lx += 540.0)
+                        {
+                            const FVector WorldPos = SXf.TransformPosition(FVector(lx, LocalUeY, LocalZ));
+                            MonzaSpectators.Emplace(SXf.GetRotation(), WorldPos, FVector::OneVector);
+                        }
+                    }
+                }
+            }
+        };
+        PopulateMonzaStandCrowd(
+            MainStands,
+            { {-3760.0, -2500.0}, {-2300.0, -900.0}, {-700.0, +700.0}, {+900.0, +2300.0}, {+2500.0, +3760.0} },
+            12, -420.0, 122.0, 175.0, 66.0);
+        PopulateMonzaStandCrowd(
+            BankStands,
+            { {-2480.0, -1300.0}, {-1100.0, -100.0}, {+100.0, +1100.0}, {+1300.0, +2480.0} },
+            9, -420.0, 122.0, 175.0, 66.0);
+
+        // Track 1.0 Wave 2: Full-Circuit 3D W-Beam Armco Guardrails & Beveled Jersey Concrete Walls
+        // (Pure visual Nanite ISM hugging existing Chaos collision walls -> ZERO physics/box-sweep impact!)
+        for (int32 Row = 0; Row < N; Row += 2) // 4.0 m spacing matching 4.0 m W-Beam & Jersey modules
+        {
+            const int32 RowNext = (Row + 2) % N;
+            const double StM = Survey.StationsCm[Row] * 0.01;
+            const bool bViaductWall = (StM >= MonzaMeta::SopraelevataStartM - 12.0 && StM <= MonzaMeta::SopraelevataEndM + 12.0);
+
+            for (int32 SideIdx = 0; SideIdx < 2; ++SideIdx)
+            {
+                const int32 SideSign = (SideIdx == 0) ? -1 : +1;
+                const bool bPitWall = (SideIdx == 1) && (StM >= MonzaMeta::PitWallStartM || StM <= MonzaMeta::PitWallEndM);
+                const bool bJersey = bPitWall || bViaductWall;
+
+                const double LatOff = double(SideSign) * (Survey.Wall(Row, SideIdx) + (bJersey ? 24.0 : 12.0));
+                const double LatNext = double(SideSign) * (Survey.Wall(RowNext, SideIdx) + (bJersey ? 24.0 : 12.0));
+                const FVector P0 = MonzaRoadOffsetSurface(Survey, Row, LatOff, 0.0);
+                const FVector P1 = MonzaRoadOffsetSurface(Survey, RowNext, LatNext, 0.0);
+                const FVector Mid = 0.5 * (P0 + P1);
+                const FRotator DirRot = (P1 - P0).GetSafeNormal().Rotation();
+                // Front face is -Y in OBJ = +Y in UE: SideSign<0 (Left) uses Yaw -> +Y faces Right (track); SideSign>0 uses Yaw+180
+                const double Yaw = DirRot.Yaw + (SideSign > 0 ? 180.0 : 0.0);
+                const double Pitch = (SideSign > 0) ? -DirRot.Pitch : DirRot.Pitch;
+                const FTransform BarrierXf(FRotator(FMath::Clamp(Pitch, -8.0, 8.0), Yaw, 0.0), Mid, FVector::OneVector);
+                if (bJersey) JerseyWalls.Add(BarrierXf);
+                else ArmcoWBeams.Add(BarrierXf);
+            }
         }
 
         // Trackside BigScreens (front faces -X in OBJ -> Yaw ~= Fwd.Yaw faces oncoming drivers!)
@@ -537,10 +600,12 @@ void BuildMonzaScenery(
             const FTransform Xf(Rot, Loc, FVector(ScaleXY, ScaleXY, ScaleZ));
             const float Species = Rng.FRand();
 
-            const bool bUseOpaqueFar = bForceOpaqueFar || (DistFromTrackM > 115.0);
+            // Track 1.0 Wave 2 strict contract: Close <= 75 m / Mid 75..135 m high-detail broadleaf,
+            // FarOpaque low-poly crowns STRICTLY > 135 m (zero 62 m foreground low-poly tree pop-in!)
+            const bool bUseOpaqueFar = bForceOpaqueFar || (DistFromTrackM > 135.0);
             if (bUseOpaqueFar)
             {
-                // 100% BLEND_OPAQUE single-sided Nanite far crowns (> 115 m & grandstand/pit backdrop!)
+                // 100% BLEND_OPAQUE single-sided Nanite far crowns strictly > 135 m!
                 if (Species < 0.48f) FarBeech.Add(Xf);
                 else if (Species < 0.86f) FarOldOak.Add(Xf);
                 else FarBirch.Add(Xf);
@@ -549,9 +614,9 @@ void BuildMonzaScenery(
                 return;
             }
 
-            if (DistFromTrackM <= 60.0 && CloseShadowCount < MonzaMaxCloseShadowTrees)
+            if (DistFromTrackM <= 75.0 && CloseShadowCount < MonzaMaxCloseShadowTrees)
             {
-                // Close (<= 60 m) shadow-casting broadleaf with MI_MonzaLeaf_* (Roughness>=0.80, Spec<=0.16, AlphaBoost>=1.50)
+                // Close (<= 75 m) shadow-casting high-detail Italian Oak / OldOak / Beech (MI_MonzaLeaf_*)
                 if (Species < 0.42f) CloseOak.Add(Xf);
                 else if (Species < 0.72f) CloseOldOak.Add(Xf);
                 else CloseBeech.Add(Xf);
@@ -561,7 +626,7 @@ void BuildMonzaScenery(
             }
             else
             {
-                // Mid (60-115 m) non-shadow broadleaf
+                // Mid (75..135 m) non-shadow high-detail Italian Oak / OldOak / Beech
                 if (Species < 0.42f) MidOak.Add(Xf);
                 else if (Species < 0.72f) MidOldOak.Add(Xf);
                 else MidBeech.Add(Xf);
@@ -597,19 +662,20 @@ void BuildMonzaScenery(
             bool bBackdropOpaqueOnly;
         };
         static constexpr FMonzaForestCorridor Corridors[] = {
-            // Grandstand & Pit backdrop: 100% BLEND_OPAQUE far Nanite crowns behind structures (zero shimmer!)
-            {5160.0, 5792.0, 3, 62.0, 115.0, 290.0, 7, true  },
-            {   0.0,  465.0, 3, 62.0, 115.0, 290.0, 7, true  },
+            // Track 1.0 Wave 2 FIX: Main Straight & Paddock foreground (52..135 m) now plants high-detail
+            // Italian Oaks & Beeches (bBackdropOpaqueOnly=false!); FarOpaque strictly > 135 m!
+            {5160.0, 5792.0, 3, 52.0, 128.0, 290.0, 6, false },
+            {   0.0,  465.0, 3, 52.0, 128.0, 290.0, 6, false },
             // Curva Grande (T3): Iconic Lombardy parkland broadleaf corridor with >= 10 m open sky above road!
-            { 600.0, 1650.0, 3, 12.5,  54.0, 260.0, 4, false },
+            { 600.0, 1650.0, 3, 12.5,  64.0, 265.0, 4, false },
             // Variante della Roggia (T4-T5) & Lesmo 1 / Lesmo 2 (T6-T7) dense royal park woodland!
-            {1650.0, 2620.0, 3, 12.5,  54.0, 265.0, 4, false },
+            {1650.0, 2620.0, 3, 12.5,  64.0, 270.0, 4, false },
             // Serraglio straight (T7 -> Sopraelevata -> Ascari) classic tree-lined Italian avenue!
-            {2620.0, 3460.0, 3, 12.5,  54.0, 260.0, 4, false },
+            {2620.0, 3460.0, 3, 12.5,  64.0, 265.0, 4, false },
             // Variante Ascari & Back Straight broadleaf parkland belts
-            {3460.0, 4660.0, 3, 14.0,  58.0, 260.0, 5, false },
-            // Parabolica (Curva Alboreto) outer parkland frame (behind stands)
-            {4660.0, 5160.0, 3, 28.0,  75.0, 270.0, 6, true  },
+            {3460.0, 4660.0, 3, 14.0,  68.0, 265.0, 5, false },
+            // Parabolica (Curva Alboreto) outer parkland frame (high-detail <= 135 m, FarOpaque > 135 m!)
+            {4660.0, 5160.0, 3, 28.0, 118.0, 275.0, 6, false },
         };
 
         for (const FMonzaForestCorridor& C : Corridors)
@@ -642,11 +708,11 @@ void BuildMonzaScenery(
                                               C.bBackdropOpaqueOnly, !C.bBackdropOpaqueOnly && Tier == 0);
                         }
                     }
-                    // Far opaque parkland canopy belts (> 115 m)
+                    // Far opaque parkland canopy belts (strictly > 135 m!)
                     for (int32 Tier = 0; Tier < 2; ++Tier)
                     {
                         const double T = (Tier + Rng.FRand()) * 0.5;
-                        const double OffM = WallM + FMath::Lerp(FMath::Max(C.NearMaxM + 10.0, 108.0), C.FarMaxM, T);
+                        const double OffM = WallM + FMath::Lerp(FMath::Max(C.NearMaxM + 12.0, 138.0), C.FarMaxM, T);
                         const double AlongJitCm = Rng.FRandRange(-640.0, 640.0);
                         const FVector Pt = Center + Right * (double(SideSign) * OffM * 100.0) + Fwd * AlongJitCm;
                         if (IsClearForTree(Pt.X, Pt.Y, 18.0, 15.0))
@@ -707,6 +773,11 @@ void BuildMonzaScenery(
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaMainGrandstand.SM_MonzaMainGrandstand"), MainStands, true, 0, 0, false, true);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaBankGrandstand.SM_MonzaBankGrandstand"), BankStands, true, 0, 0, false, true);
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaStartGantry.SM_MonzaStartGantry"), StartGantries, true, 0, 0, false, false);
+
+    // Track 1.0 Wave 2: Full-Circuit 3D W-Beam Armco Guardrails, Beveled Jersey Walls & Zero-Shadow Tifosi Spectators!
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_ArmcoWBeam.SM_ArchKit_Monza_ArmcoWBeam"),           ArmcoWBeams,     false, 105000, 145000, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_JerseyWall.SM_ArchKit_Monza_JerseyWall"),           JerseyWalls,     false, 105000, 145000, false, false);
+    PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/ArchKit/Meshes/SM_ArchKit_Monza_SpectatorCluster.SM_ArchKit_Monza_SpectatorCluster"), MonzaSpectators, false,  55000,  88000, false, false);
 
     // Low-Poly Opaque Canopy Reflection Proxies (<= 60 strips, ray-tracing-only so zero visual proxy domes!)
     PublishMonzaISM(Track, VisualRoot, TEXT("/Game/Track/Monza/Landmarks/SM_MonzaCanopyReflProxy.SM_MonzaCanopyReflProxy"), CanopyProxies, false, 0, 0, true, false, nullptr, nullptr, true);

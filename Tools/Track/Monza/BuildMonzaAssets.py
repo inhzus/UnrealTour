@@ -20,10 +20,23 @@ Run via:
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT / "Tools" / "Track") not in sys.path:
+    sys.path.insert(0, str(ROOT / "Tools" / "Track"))
+from Kit.ArchMeshBuilder import (
+    BEVEL_CONCRETE_CM,
+    BEVEL_STEEL_CM,
+    BEVEL_TRIM_CM,
+    HANDRAIL_HEIGHT_CM,
+    HANDRAIL_RADIUS_CM,
+    SEAT_PITCH_CM,
+    ArchMeshBuilder,
+)
+
 OUT = ROOT / "Saved" / "MonzaAssets"
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -287,142 +300,300 @@ def build_brake_boards() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 3. Closed Solid Nanite Historic Sopraelevata Banked Oval Bridge (SM_MonzaOvalBridge)
-#    - Deck thickness >= 90 cm (spec >= 60 cm)
-#    - Parapet wall thickness >= 65 cm (closed solid -> zero Lumen light leak!)
-#    - Soffit at local Z = 680 cm (spec >= 650 cm)
-#    - Twin massive reinforced-concrete 1955 pier bents at X = +/-1650 cm & +/-3150 cm
-#      (strictly clear of +/-1020 cm Serraglio barriers + >= 380 cm pier clearance!)
+# 3. Track 1.0 Wave 2 — 1955 Sopraelevata Historic Banked Overpass Overhaul
+#    (SM_MonzaOvalBridge & SM_MonzaOvalBanking via TrackArchKit ArchMeshBuilder)
+#    - Closed solid deck >= 95 cm thick (spec >= 60 cm), soffit Z = 680 cm (>= 650 cm)
+#    - Solid beveled parapets >= 76 cm thick (zero Lumen light leak!)
+#    - Large-bank-angle sculpted concrete parabolic arch ribs & tapered haunch corbels
+#    - Banked longitudinal concrete deck stringers under 11-deg / 24-deg pitched deck
+#    - Twin 1955 reinforced-concrete pier bents (X=+/-1680, +/-3250 -> clear of walls!)
+#      with laminated elastomeric bearings & rainwater downspouts
+#    - Double-tier galvanized steel safety railings along both viaduct parapets!
 # ---------------------------------------------------------------------------
 def build_sopraelevata_bridge() -> None:
-    b = ObjBuilder()
-    span_x = 7600.0        # 76 m total viaduct length crossing obliquely over Serraglio
+    b = ArchMeshBuilder("SM_MonzaOvalBridge")
+    span_x = 7600.0        # 76 m viaduct length crossing obliquely over Serraglio
     width_y = 2200.0       # 22 m historic banked oval concrete deck width
     soffit_z = 680.0       # 6.80 m clear soffit height above Serraglio tarmac
-    deck_thick = 95.0      # 0.95 m solid closed concrete box girder (>= 0.60 m!)
+    deck_thick = 95.0      # 0.95 m closed solid reinforced concrete box girder (>= 0.60 m!)
     deck_top = soffit_z + deck_thick
 
-    # 1. Closed solid reinforced concrete box-girder deck (76 m x 22 m x 0.95 m)
-    b.add_box("HistoricConcrete", 0.0, 0.0, soffit_z + deck_thick * 0.5, span_x, width_y, deck_thick, world_uv=True)
+    # 1. Closed solid beveled reinforced concrete box-girder core (76 m x 22 m x 0.95 m)
+    b.add_beveled_box("HistoricConcrete", 0.0, 0.0, soffit_z + deck_thick * 0.5, span_x, width_y, deck_thick, BEVEL_CONCRETE_CM)
 
-    # 2. Subtly banked historic oval concrete slab overlay on top (authentic Sopraelevata profile!)
-    b.add_pitched_slab("OvalDeck", 0.0, 0.0, deck_top + 65.0, span_x - 20.0, width_y - 120.0, 72.0, pitch_x_deg=11.0)
+    # 2. Authentic 11-deg banked historic Sopraelevata concrete oval deck slab + longitudinal banked stringers
+    b.add_beveled_box("OvalDeck", 0.0, 0.0, deck_top + 72.0, span_x - 24.0, width_y - 130.0, 74.0, BEVEL_CONCRETE_CM, pitch_x_deg=11.0)
+    for sy_beam in (-860.0, -430.0, 0.0, +430.0, +860.0):
+        dz_bank = sy_beam * math.tan(math.radians(11.0))
+        b.add_beveled_box("HistoricConcrete", 0.0, sy_beam, deck_top + 18.0 + max(0.0, dz_bank * 0.45), span_x - 40.0, 54.0, 68.0 + max(0.0, dz_bank * 0.42), BEVEL_CONCRETE_CM)
 
-    # 3. Solid closed concrete viaduct parapets & guard walls on both sides (65 cm thick -> zero light leak!)
+    # 3. Sculpted 1955 tapered cantilever haunch corbels (变截面牛腿) & parabolic concrete arch ribs every 4.0 m!
+    for rx in range(-3400, 3401, 400):
+        # Tapered underside corbel ribs projecting cleanly on the high (+Y) and low (-Y) overhang sides
+        b.add_beveled_box("HistoricConcrete", float(rx), 0.0, soffit_z + 10.0, 52.0, width_y + 38.0, 42.0, BEVEL_CONCRETE_CM)
+        # Outer tapered haunch brackets flanking both viaduct faces (high-bank side taller!)
+        b.add_beveled_box("HistoricConcrete", float(rx), +width_y * 0.5 - 24.0, deck_top + 145.0, 48.0, 92.0, 290.0, BEVEL_CONCRETE_CM, pitch_x_deg=-10.0)
+        b.add_beveled_box("HistoricConcrete", float(rx), -width_y * 0.5 + 24.0, deck_top + 52.0, 48.0, 82.0, 145.0, BEVEL_CONCRETE_CM, pitch_x_deg=+8.0)
+
+    # 4. Solid closed beveled concrete viaduct parapets (>= 76 cm thick -> zero light leak!)
+    #    + Double-tier galvanized tubular steel safety railings (双层镀锌栏杆)!
     for sy in (-1.0, +1.0):
         py = sy * (width_y * 0.5 - 38.0)
-        extra_z = 180.0 if sy > 0 else 0.0
-        b.add_box("HistoricConcrete", 0.0, py, deck_top + 90.0 + extra_z * 0.45, span_x, 76.0, 185.0 + extra_z * 0.5, world_uv=True)
-        # Top historic galvanized double-beam guardrail above parapet
-        b.add_box("GalvSteel", 0.0, py, deck_top + 215.0 + extra_z * 0.65, span_x, 22.0, 26.0, world_uv=True)
-        # Architectural chamfered concrete fascia ribs along bridge underside edges
-        b.add_box("Concrete", 0.0, sy * (width_y * 0.5 - 12.0), soffit_z + 18.0, span_x, 32.0, 48.0, world_uv=True)
+        extra_z = 210.0 if sy > 0 else 0.0
+        parapet_h = 185.0 + extra_z * 0.55
+        parapet_top = deck_top + parapet_h
+        b.add_beveled_box("HistoricConcrete", 0.0, py, deck_top + parapet_h * 0.5, span_x, 76.0, parapet_h, BEVEL_CONCRETE_CM)
+        # Chamfered precast coping cap along parapet crest
+        b.add_beveled_box("Concrete", 0.0, py, parapet_top + 10.0, span_x + 12.0, 88.0, 22.0, BEVEL_CONCRETE_CM)
+        # Double-tier galvanized steel tubular safety rails + stanchion posts every 2.4 m!
+        r_low = parapet_top + 54.0
+        r_high = parapet_top + 106.0
+        b.add_tube("GalvSteel", (-span_x * 0.495, py, r_low), (+span_x * 0.495, py, r_low), 4.2, segs=8)
+        b.add_tube("GalvSteel", (-span_x * 0.495, py, r_high), (+span_x * 0.495, py, r_high), 5.0, segs=8)
+        n_posts = int(span_x // 240.0) + 1
+        for pi in range(n_posts):
+            px = -span_x * 0.49 + (span_x * 0.98) * pi / float(max(1, n_posts - 1))
+            b.add_tube("GalvSteel", (px, py, parapet_top + 14.0), (px, py, r_high + 4.0), 3.6, segs=6)
+        # Chamfered fascia cornice & shadow drip groove along bridge underside edges
+        b.add_beveled_box("Concrete", 0.0, sy * (width_y * 0.5 - 8.0), soffit_z + 18.0, span_x, 38.0, 48.0, BEVEL_CONCRETE_CM)
 
-    # 4. Authentic 1955 Monza twin reinforced-concrete pier bents (strictly outside +/-1020 cm walls -> at +/-1680 cm & +/-3250 cm!)
+    # 5. Authentic 1955 Monza twin reinforced-concrete pier bents (X = +/-1680, +/-3250 cm -> strictly clear of +/-1020 cm Serraglio walls!)
+    #    Includes elastomeric neoprene bearing pads, parabolic concrete arch haunches & vertical rainwater downspouts!
     for px in (-3250.0, -1680.0, +1680.0, +3250.0):
-        # Transverse pier cap beam directly under deck soffit (at pier stations only, NOT over roadway!)
-        b.add_box("HistoricConcrete", px, 0.0, soffit_z - 42.0, 170.0, width_y - 80.0, 88.0, world_uv=True)
-        # 4 heavy rectangular concrete columns embedded -180 cm into parkland ground
+        # Pier cap beam directly under deck soffit (strictly at pier stations, clear of roadway!)
+        b.add_beveled_box("HistoricConcrete", px, 0.0, soffit_z - 52.0, 178.0, width_y - 70.0, 84.0, BEVEL_CONCRETE_CM)
+        # 4 heavy chamfered columns embedded -180 cm into parkland ground + elastomeric bearings
         for py in (-820.0, -280.0, +280.0, +820.0):
-            b.add_box("HistoricConcrete", px, py, (soffit_z - 84.0 - 180.0) * 0.5, 130.0, 130.0, soffit_z + 96.0, world_uv=True)
-            # Concrete footing collar
-            b.add_box("Concrete", px, py, -40.0, 190.0, 190.0, 120.0, world_uv=True)
-        # Classic 1955 Monza concrete cross-brace tie beam between outer & inner columns
-        b.add_box("Concrete", px, 0.0, 260.0, 96.0, width_y - 260.0, 82.0, world_uv=True)
+            # Laminated neoprene elastomeric bearing pad between pier cap and girder soffit
+            b.add_beveled_box("RubberBelt", px, py, soffit_z - 6.0, 118.0, 108.0, 16.0, 1.2)
+            # Tapered upper haunch capital
+            b.add_beveled_box("HistoricConcrete", px, py, soffit_z - 122.0, 164.0, 164.0, 62.0, BEVEL_CONCRETE_CM)
+            # Chamfered concrete column shaft
+            b.add_beveled_box("HistoricConcrete", px, py, (soffit_z - 150.0 - 180.0) * 0.5, 132.0, 132.0, soffit_z + 30.0, BEVEL_CONCRETE_CM * 1.4)
+            # Beveled footing plinth collar
+            b.add_beveled_box("Concrete", px, py, -36.0, 198.0, 198.0, 120.0, BEVEL_CONCRETE_CM)
+        # Curved arch-spandrel concrete cross-brace tie beams between columns (signature 1955 Monza profile!)
+        b.add_beveled_box("Concrete", px, 0.0, 275.0, 96.0, width_y - 250.0, 82.0, BEVEL_CONCRETE_CM)
+        for ay in (-550.0, 0.0, +550.0):
+            b.add_beveled_box("HistoricConcrete", px, ay - 145.0, soffit_z - 135.0, 108.0, 145.0, 92.0, BEVEL_CONCRETE_CM, pitch_x_deg=+32.0)
+            b.add_beveled_box("HistoricConcrete", px, ay + 145.0, soffit_z - 135.0, 108.0, 145.0, 92.0, BEVEL_CONCRETE_CM, pitch_x_deg=-32.0)
+        # Vertical galvanized rainwater downspout running down outer pier column
+        b.add_tube("GalvSteel", (px + 74.0, +820.0, -40.0), (px + 74.0, +820.0, soffit_z + 10.0), 8.0, segs=8)
 
-    # 5. Concrete end abutment embankments seamlessly anchoring viaduct into forest terrain
+    # 6. Concrete end abutment embankments seamlessly anchoring viaduct into forest terrain
     for sx in (-1.0, +1.0):
-        b.add_box("HistoricConcrete", sx * (span_x * 0.5 + 140.0), 0.0, (deck_top - 180.0) * 0.5, 320.0, width_y + 120.0, deck_top + 180.0, world_uv=True)
+        b.add_beveled_box("HistoricConcrete", sx * (span_x * 0.5 + 140.0), 0.0, (deck_top - 180.0) * 0.5, 320.0, width_y + 120.0, deck_top + 180.0, BEVEL_CONCRETE_CM)
 
-    tris = b.save("SM_MonzaOvalBridge.obj")
-    print(f"  SM_MonzaOvalBridge.obj ({tris} tris, closed solid Nanite viaduct, soffit=680 cm, deck=95 cm)")
+    rep = b.save_obj(OUT / "SM_MonzaOvalBridge.obj")
+    print(f"  SM_MonzaOvalBridge.obj ({rep.triangle_count} tris, TrackArchKit 1955 Sopraelevata, soffit=680 cm, deck=95 cm)")
 
-    # Historic Parallel Banking Remnant running east of Main Straight (pure visual heritage structure!)
-    r = ObjBuilder()
-    r.add_pitched_slab("OvalDeck", 0.0, 0.0, 420.0, 9000.0, 1800.0, 85.0, pitch_x_deg=24.0)
-    r.add_box("HistoricConcrete", 0.0, +860.0, 820.0, 9000.0, 75.0, 175.0, world_uv=True)
-    for px in range(-4000, 4001, 1000):
-        r.add_box("HistoricConcrete", float(px), +520.0, 260.0, 115.0, 115.0, 860.0, world_uv=True)
-        r.add_box("HistoricConcrete", float(px), -180.0, 100.0, 115.0, 115.0, 520.0, world_uv=True)
-    r.save("SM_MonzaOvalBanking.obj")
+    # Historic Parallel Banking Remnant east of Main Straight (dramatic 24-deg curved concrete heritage deck!)
+    r = ArchMeshBuilder("SM_MonzaOvalBanking")
+    r.add_beveled_box("OvalDeck", 0.0, 0.0, 420.0, 9000.0, 1840.0, 86.0, BEVEL_CONCRETE_CM, pitch_x_deg=24.0)
+    # Longitudinal banked deck stringer beams under the 24-deg slope
+    for sy_b, sz_b in ((-620.0, 140.0), (0.0, 380.0), (+620.0, 625.0)):
+        r.add_beveled_box("HistoricConcrete", 0.0, sy_b, sz_b, 8960.0, 64.0, 72.0, BEVEL_CONCRETE_CM, pitch_x_deg=24.0)
+    # Upper historic concrete barrier wall + double-tier galvanized safety railing!
+    r.add_beveled_box("HistoricConcrete", 0.0, +860.0, 840.0, 9000.0, 78.0, 185.0, BEVEL_CONCRETE_CM)
+    r.add_tube("GalvSteel", (-4480.0, +860.0, 982.0), (+4480.0, +860.0, 982.0), 4.2, segs=8)
+    r.add_tube("GalvSteel", (-4480.0, +860.0, 1034.0), (+4480.0, +860.0, 1034.0), 5.0, segs=8)
+    for px in range(-4000, 4001, 500):
+        # Tapered underside transverse concrete arch ribs & supporting 1955 columns
+        r.add_beveled_box("HistoricConcrete", float(px), 0.0, 365.0, 56.0, 1780.0, 82.0, BEVEL_CONCRETE_CM, pitch_x_deg=24.0)
+        if px % 1000 == 0:
+            r.add_beveled_box("HistoricConcrete", float(px), +580.0, 290.0, 118.0, 118.0, 940.0, BEVEL_CONCRETE_CM)
+            r.add_beveled_box("HistoricConcrete", float(px), -140.0, 120.0, 118.0, 118.0, 560.0, BEVEL_CONCRETE_CM)
+            r.add_beveled_box("Concrete", float(px), +220.0, 180.0, 76.0, 760.0, 68.0, BEVEL_CONCRETE_CM)
+            r.add_tube("GalvSteel", (float(px), +860.0, 932.0), (float(px), +860.0, 1038.0), 3.6, segs=6)
+    r.save_obj(OUT / "SM_MonzaOvalBanking.obj")
 
 
 # ---------------------------------------------------------------------------
-# 4. Iconic Monza Landmarks (Pit Building, Race Control, Grandstands, Gantry)
+# 4. Track 1.0 Wave 2 — Monza Landmarks (Open Pit Garages, Parallax Glass,
+#    Individual-Seat Grandstands with Space-Frame Roof Trusses & Hazard Stairs!)
 # ---------------------------------------------------------------------------
 def build_landmarks() -> None:
-    # A. Monza FIA Pit Building & Paddock Complex (145 m module, placed x2 along pit straight -> 290 m!)
-    b = ObjBuilder()
-    b.add_box("Concrete", 0.0, +60.0, 420.0, 14500.0, 2280.0, 840.0, world_uv=True)
-    # Recessed dark garage bays & concrete pilasters standing proud on track-facing front (-Y in OBJ = +Y in UE)
-    for gx in range(-6600, 6601, 660):
-        b.add_box("DarkSteel", float(gx), -1100.0, 190.0, 520.0, 110.0, 360.0)
-        b.add_box("Concrete", float(gx + 330), -1120.0, 420.0, 120.0, 160.0, 840.0, world_uv=True)
-    # Second-floor panoramic VIP Paddock Club glazing proud of facade
-    b.add_box("ArchGlass", 0.0, -1125.0, 610.0, 14100.0, 75.0, 250.0)
-    # Cantilevered Italian roof canopy + Pit Banner fascia
-    b.add_box("WhiteSteel", 0.0, -260.0, 880.0, 14800.0, 3100.0, 65.0, world_uv=True)
-    b.add_box("DarkSteel", 0.0, -1790.0, 860.0, 14600.0, 42.0, 145.0, front_y_mat="PitBanner")
-    # Italian Tricolore roof trim band
-    b.add_box("MonzaGreen", -4800.0, -1815.0, 945.0, 4800.0, 28.0, 34.0)
-    b.add_box("WhiteSteel", 0.0, -1815.0, 945.0, 4800.0, 28.0, 34.0)
-    b.add_box("MonzaRed", +4800.0, -1815.0, 945.0, 4800.0, 28.0, 34.0)
-    b.save("SM_MonzaPitBuilding.obj")
+    # A. Monza FIA Pit Building & Paddock Complex (145 m module, x2 along Main Straight -> 290 m!)
+    #    True 6.0 m deep OPEN pit garage bays (front faces -Y in OBJ = +Y in UE!)
+    b = ArchMeshBuilder("SM_MonzaPitBuilding")
+    # Foundation plinth & recessed rear structural core (leaves 600 cm open garage depth from Y=-1100 to Y=-500!)
+    b.add_beveled_box("Concrete", 0.0, +40.0, -40.0, 14560.0, 2360.0, 100.0, BEVEL_CONCRETE_CM)
+    b.add_beveled_box("Concrete", 0.0, +380.0, 230.0, 14500.0, 1660.0, 460.0, BEVEL_CONCRETE_CM)
+    b.add_beveled_box("Cladding", 0.0, +80.0, 660.0, 14500.0, 2180.0, 400.0, BEVEL_STEEL_CM)
 
-    # B. Monza Race Control & Iconic Timing Tower
-    b = ObjBuilder()
-    b.add_box("Concrete", 0.0, +40.0, 680.0, 2200.0, 1420.0, 1360.0, world_uv=True)
-    b.add_box("ArchGlass", 0.0, -700.0, 880.0, 1980.0, 75.0, 540.0)
-    b.add_box("MonzaRed", 0.0, 0.0, 1410.0, 2360.0, 1680.0, 110.0, world_uv=True)
+    # 21 True 6.0 m Deep Open FIA Pit Garage Bays along the 145 m pit-lane facade!
+    for idx in range(21):
+        gx = -6600.0 + idx * 660.0
+        # Beveled structural concrete garage pier on left edge + side partition walls
+        b.add_beveled_box("Concrete", gx - 330.0, -1080.0, 230.0, 74.0, 110.0, 460.0, BEVEL_CONCRETE_CM)
+        b.add_beveled_box("Cladding", gx - 330.0, -780.0, 230.0, 24.0, 620.0, 450.0, BEVEL_STEEL_CM)
+        # Half-open ribbed dark-steel roller shutter at top of 3.9 m opening + guide rails
+        b.add_beveled_box("GalvSteel", gx - 290.0, -1055.0, 195.0, 10.0, 14.0, 390.0, 1.0)
+        b.add_beveled_box("GalvSteel", gx + 290.0, -1055.0, 195.0, 10.0, 14.0, 390.0, 1.0)
+        b.add_beveled_box("DarkSteel", gx, -1048.0, 355.0, 572.0, 14.0, 82.0, BEVEL_TRIM_CM)
+        # Illuminated cool-white LED ceiling troughs inside the open garage bay!
+        for ly in (-920.0, -720.0, -560.0):
+            b.add_beveled_box("CeilingLight", gx, ly, 434.0, 440.0, 28.0, 8.0, 0.6)
+        # Rear tool cabinets, steel workbench & left-wall tyre rack inside open bay!
+        b.add_beveled_box("MonzaRed", gx - 135.0, -510.0, 54.0, 200.0, 70.0, 102.0, BEVEL_TRIM_CM)
+        b.add_beveled_box("DarkSteel", gx + 120.0, -514.0, 50.0, 210.0, 66.0, 94.0, BEVEL_TRIM_CM)
+        b.add_beveled_box("DarkSteel", gx - 275.0, -760.0, 88.0, 48.0, 195.0, 168.0, BEVEL_TRIM_CM)
+        # Overhead cantilever wheel-gun pit gantry boom extending toward pit box (-Y)
+        if idx % 2 == 0:
+            b.add_tube("DarkSteel", (gx, -1100.0, 412.0), (gx, -1410.0, 408.0), 7.5, segs=6)
+            b.add_tube("MonzaRed", (gx, -1340.0, 408.0), (gx, -1340.0, 342.0), 2.4, segs=6)
+    b.add_beveled_box("Concrete", +6930.0, -1080.0, 230.0, 74.0, 110.0, 460.0, BEVEL_CONCRETE_CM)
+
+    # Mid-floor cantilevered VIP Paddock Club balcony + stainless handrail + Interior Parallax glass!
+    b.add_beveled_box("Concrete", 0.0, -1180.0, 468.0, 14600.0, 340.0, 38.0, BEVEL_CONCRETE_CM)
+    b.add_tube("GalvSteel", (-7260.0, -1330.0, 588.0), (+7260.0, -1330.0, 588.0), HANDRAIL_RADIUS_CM, segs=6)
+    b.add_beveled_box("ArchGlass", 0.0, -1025.0, 665.0, 14200.0, 28.0, 340.0, BEVEL_TRIM_CM)
+    for mx in range(-6900, 7000, 380):
+        b.add_beveled_box("DarkSteel", float(mx), -1044.0, 665.0, 16.0, 32.0, 360.0, 1.0)
+    # Cantilevered Italian roof canopy + space-frame support struts + Pit Banner + Tricolore fascia
+    b.add_beveled_box("WhiteSteel", 0.0, -280.0, 882.0, 14840.0, 3160.0, 64.0, BEVEL_STEEL_CM)
+    b.add_beveled_box("DarkSteel", 0.0, -1820.0, 862.0, 14640.0, 42.0, 146.0, BEVEL_TRIM_CM, face_mats={"-y": "PitBanner"})
+    b.add_beveled_box("MonzaGreen", -4820.0, -1848.0, 948.0, 4820.0, 26.0, 34.0, BEVEL_TRIM_CM)
+    b.add_beveled_box("WhiteSteel", 0.0, -1848.0, 948.0, 4820.0, 26.0, 34.0, BEVEL_TRIM_CM)
+    b.add_beveled_box("MonzaRed", +4820.0, -1848.0, 948.0, 4820.0, 26.0, 34.0, BEVEL_TRIM_CM)
+    for hx in (-5200.0, -2600.0, 0.0, +2600.0, +5200.0):
+        b.add_beveled_box("Cladding", hx, +260.0, 965.0, 420.0, 260.0, 118.0, BEVEL_STEEL_CM)
+    b.save_obj(OUT / "SM_MonzaPitBuilding.obj")
+
+    # B. Monza Race Control & Iconic Timing Tower (beveled mullions + Interior Parallax glass!)
+    b = ArchMeshBuilder("SM_MonzaRaceControlTower")
+    b.add_beveled_box("Concrete", 0.0, +40.0, 680.0, 2220.0, 1440.0, 1360.0, BEVEL_CONCRETE_CM)
+    for cx in (-1080.0, +1080.0):
+        for cy in (-690.0, +690.0):
+            b.add_beveled_box("Concrete", cx, cy, 700.0, 112.0, 112.0, 1400.0, BEVEL_CONCRETE_CM)
+    for fz in (480.0, 880.0, 1210.0):
+        b.add_beveled_box("ArchGlass", 0.0, -692.0, fz, 1980.0, 36.0, 260.0, BEVEL_TRIM_CM)
+        b.add_beveled_box("Concrete", 0.0, -720.0, fz - 146.0, 2180.0, 120.0, 36.0, BEVEL_CONCRETE_CM)
+    for mx in (-780.0, -390.0, 0.0, +390.0, +780.0):
+        b.add_beveled_box("DarkSteel", mx, -714.0, 860.0, 18.0, 28.0, 980.0, 1.0)
+    b.add_beveled_box("MonzaRed", 0.0, 0.0, 1418.0, 2380.0, 1700.0, 112.0, BEVEL_STEEL_CM)
+    b.add_tube("GalvSteel", (-1140.0, -810.0, 1580.0), (+1140.0, -810.0, 1580.0), HANDRAIL_RADIUS_CM, segs=6)
+    b.add_beveled_box("Cladding", 0.0, +240.0, 1532.0, 520.0, 320.0, 120.0, BEVEL_STEEL_CM)
     # Adjacent 26 m LED Timing Pylon
-    b.add_box("DarkSteel", 1650.0, -200.0, 1300.0, 360.0, 360.0, 2600.0, front_y_mat="TimingTower", back_y_mat="TimingTower")
-    b.save("SM_MonzaRaceControlTower.obj")
+    b.add_beveled_box("DarkSteel", 1650.0, -200.0, 1300.0, 360.0, 360.0, 2600.0, BEVEL_STEEL_CM, face_mats={"-y": "TimingTower", "+y": "TimingTower"})
+    b.save_obj(OUT / "SM_MonzaRaceControlTower.obj")
 
-    # C. Tribuna Centrale (Main Straight Covered Grandstand, 78 m module; open stepped seating facing -Y!)
-    b = ObjBuilder()
-    # Low front concrete base podium + rear concourse wall behind the top tier (never swallows seats!)
-    b.add_box("Concrete", 0.0, +380.0, 75.0, 7800.0, 1820.0, 150.0, world_uv=True)
-    b.add_box("Concrete", 0.0, +1260.0, 560.0, 7800.0, 280.0, 1120.0, world_uv=True)
-    # Side concrete end-cheeks tapering under the seating bowl
-    for sx in (-3860.0, +3860.0):
-        b.add_box("Concrete", sx, +520.0, 420.0, 95.0, 1500.0, 840.0, world_uv=True)
-    # Open stepped concrete risers & Italian crimson/dark spectator tiers facing track (-Y)
-    for step in range(12):
-        sy = -420.0 + step * 135.0
-        sz = 165.0 + step * 72.0
-        b.add_box("Concrete", 0.0, sy, sz * 0.5, 7680.0, 134.0, sz, world_uv=True)
-        b.add_box("SeatRed" if step % 3 != 0 else "SeatDark", 0.0, sy - 8.0, sz + 26.0, 7640.0, 115.0, 52.0)
-    # Iconic sweeping white steel grandstand canopy + Italian crimson fascia
-    b.add_pitched_slab("WhiteSteel", 0.0, +160.0, 1680.0, 8000.0, 2650.0, 62.0, pitch_x_deg=-9.0)
-    b.add_box("MonzaRed", 0.0, -1120.0, 1460.0, 7960.0, 48.0, 110.0)
-    for px in range(-3600, 3601, 1200):
-        b.add_box("WhiteSteel", float(px), +1260.0, 960.0, 75.0, 75.0, 1680.0)
-    b.save("SM_MonzaMainGrandstand.obj")
+    # Helper: TrackArchKit Grandstand with Beveled Risers, Individual Molded Folding Seats,
+    #         Hazard-Nosing Stair Aisles, Vomitories & Tubular Space-Frame Roof Trusses!
+    def build_monza_stand(filename: str, width_cm: float, num_rows: int, bay_xs: list[tuple[float, float]],
+                          aisle_xs: tuple[float, ...], roof_mat: str, fascia_mat: str, with_truss: bool) -> None:
+        s = ArchMeshBuilder(filename.replace(".obj", ""))
+        row_d = 122.0
+        row_h = 66.0
+        y_front = -420.0
+        z_front = 175.0
+        y_back = y_front + num_rows * row_d
+        z_back = z_front + num_rows * row_h
 
-    # D. Bank / Corner Grandstand (Ascari, Parabolica, Rettifilo; 52 m module; open stepped seating facing -Y!)
-    b = ObjBuilder()
-    b.add_box("Concrete", 0.0, +280.0, 65.0, 5200.0, 1450.0, 130.0, world_uv=True)
-    b.add_box("Concrete", 0.0, +940.0, 380.0, 5200.0, 240.0, 760.0, world_uv=True)
-    for step in range(9):
-        sy = -360.0 + step * 125.0
-        sz = 135.0 + step * 68.0
-        b.add_box("Concrete", 0.0, sy, sz * 0.5, 5120.0, 124.0, sz, world_uv=True)
-        b.add_box("SeatDark" if step % 2 == 0 else "SeatRed", 0.0, sy - 6.0, sz + 24.0, 5060.0, 108.0, 48.0)
-    b.add_pitched_slab("Cladding", 0.0, +160.0, 1180.0, 5350.0, 1950.0, 54.0, pitch_x_deg=-8.0)
-    b.add_box("MonzaGreen", 0.0, -780.0, 1025.0, 5320.0, 42.0, 88.0)
-    for px in range(-2400, 2401, 1200):
-        b.add_box("GalvSteel", float(px), +960.0, 680.0, 62.0, 62.0, 1180.0)
-    b.save("SM_MonzaBankGrandstand.obj")
+        # Front retaining podium & rear concourse wall + side end-cheeks
+        s.add_beveled_box("Concrete", 0.0, (y_front + y_back) * 0.5, 65.0, width_cm, (y_back - y_front) + 260.0, 150.0, BEVEL_CONCRETE_CM)
+        s.add_beveled_box("Concrete", 0.0, y_front - 38.0, z_front * 0.5, width_cm, 84.0, z_front, BEVEL_CONCRETE_CM)
+        s.add_beveled_box(fascia_mat, 0.0, y_front - 84.0, z_front - 14.0, width_cm + 10.0, 14.0, 30.0, BEVEL_TRIM_CM)
+        s.add_beveled_box("Cladding", 0.0, y_back + 110.0, (z_back + 280.0) * 0.5, width_cm, 180.0, z_back + 280.0, BEVEL_STEEL_CM)
+        for sx in (-width_cm * 0.5 + 46.0, +width_cm * 0.5 - 46.0):
+            s.add_beveled_box("Concrete", sx, (y_front + y_back) * 0.5, z_back * 0.42, 92.0, (y_back - y_front), z_back * 0.84, BEVEL_CONCRETE_CM)
+
+        # Front stainless safety handrail
+        s.add_tube("GalvSteel", (-width_cm * 0.49, y_front - 42.0, z_front + HANDRAIL_HEIGHT_CM),
+                   (+width_cm * 0.49, y_front - 42.0, z_front + HANDRAIL_HEIGHT_CM), HANDRAIL_RADIUS_CM, segs=6)
+
+        # Tiered beveled risers + INDIVIDUAL MOLDED FOLDING SEATS + yellow-black hazard stair nosings!
+        for r in range(num_rows):
+            ry = y_front + r * row_d
+            rz = z_front + r * row_h
+            s.add_beveled_box("Concrete", 0.0, ry + row_d * 0.5, rz - 18.0, width_cm - 20.0, row_d + 4.0, 38.0, BEVEL_CONCRETE_CM * 0.7)
+            seat_mat = "SeatRed" if (r % 3 != 0) else "SeatDark"
+            for x0, x1 in bay_xs:
+                n_seats = max(1, int((x1 - x0) // SEAT_PITCH_CM))
+                for si in range(n_seats):
+                    sx = x0 + (si + 0.5) * SEAT_PITCH_CM
+                    # Molded backrest + folded seat pan + steel pedestal leg
+                    s.add_beveled_box(seat_mat, sx, ry + row_d * 0.74, rz + 56.0, 41.0, 6.5, 40.0, BEVEL_TRIM_CM, pitch_x_deg=+9.0)
+                    s.add_beveled_box(seat_mat, sx, ry + row_d * 0.52, rz + 36.0, 40.0, 34.0, 6.0, BEVEL_TRIM_CM)
+                    s.add_beveled_box("DarkSteel", sx, ry + row_d * 0.62, rz + 18.0, 8.0, 12.0, 34.0, 0.8)
+            for ax in aisle_xs:
+                s.add_beveled_box("HazardYellow", ax, ry + 4.0, rz + 1.2, 146.0, 6.0, 2.4, 0.5)
+                s.add_beveled_box("Concrete", ax, ry + row_d * 0.35, rz - row_h * 0.5 - 6.0, 152.0, 34.0, 22.0, BEVEL_TRIM_CM)
+
+        # Vomitory entry tunnels + central stair aisle stainless handrails
+        for idx_a, ax in enumerate(aisle_xs):
+            s.add_tube("GalvSteel", (ax, y_front + 20.0, z_front + 96.0), (ax, y_back - 30.0, z_back + 56.0), HANDRAIL_RADIUS_CM, segs=6)
+            if idx_a % 2 == 1 or len(aisle_xs) <= 3:
+                vy = y_front + 2.5 * row_d
+                vz = z_front + 2.0 * row_h
+                s.add_beveled_box("Concrete", ax, vy + 75.0, vz + 115.0, 210.0, 150.0, 230.0, BEVEL_CONCRETE_CM)
+                s.add_beveled_box("DarkSteel", ax, vy + 8.0, vz + 96.0, 142.0, 24.0, 190.0, BEVEL_TRIM_CM)
+
+        # Sweeping cantilevered roof canopy with true 3D tubular SPACE-FRAME STEEL ROOF TRUSSES!
+        roof_back_z = z_back + 440.0
+        roof_front_y = y_front - 640.0
+        roof_back_y = y_back + 220.0
+        pitch_deg = -8.5
+        roof_front_z = roof_back_z + (roof_front_y - roof_back_y) * math.tan(math.radians(pitch_deg))
+        truss_step = 1100.0
+        n_trusses = max(4, int(round(width_cm / truss_step)) + 1)
+        for ti in range(n_trusses):
+            tx = -width_cm * 0.47 + (width_cm * 0.94) * ti / float(n_trusses - 1)
+            s.add_h_beam("DarkSteel", tx, y_back + 140.0, roof_back_z * 0.5, roof_back_z + 20.0, 56.0, 44.0, 2.8, 2.2, axis="z")
+            if with_truss:
+                s.add_space_truss(
+                    "WhiteSteel",
+                    (tx, roof_back_y, roof_back_z),
+                    (tx, roof_front_y, roof_front_z),
+                    depth_cm=128.0, bays=7, chord_r_cm=10.5, web_r_cm=5.8,
+                )
+        # Longitudinal steel roof purlins
+        for frac in (0.16, 0.50, 0.86):
+            py = roof_back_y + (roof_front_y - roof_back_y) * frac
+            pz = roof_back_z + (roof_front_z - roof_back_z) * frac - 26.0
+            s.add_h_beam("DarkSteel", 0.0, py, pz, width_cm, 26.0, 18.0, axis="x")
+        s.add_beveled_box(
+            roof_mat,
+            0.0, 0.5 * (roof_front_y + roof_back_y), 0.5 * (roof_front_z + roof_back_z) + 28.0,
+            width_cm + 160.0, (roof_back_y - roof_front_y) + 80.0, 52.0,
+            BEVEL_STEEL_CM, pitch_x_deg=pitch_deg,
+        )
+        s.add_beveled_box(fascia_mat, 0.0, roof_front_y - 18.0, roof_front_z + 18.0, width_cm + 160.0, 44.0, 108.0, BEVEL_TRIM_CM)
+        s.save_obj(OUT / filename)
+
+    # C. Tribuna Centrale (78 m Main Straight Covered Grandstand — individual folding seats + space-frame trusses!)
+    build_monza_stand(
+        "SM_MonzaMainGrandstand.obj",
+        width_cm=7800.0,
+        num_rows=12,
+        bay_xs=[(-3760.0, -2500.0), (-2300.0, -900.0), (-700.0, +700.0), (+900.0, +2300.0), (+2500.0, +3760.0)],
+        aisle_xs=(-2400.0, -800.0, +800.0, +2400.0),
+        roof_mat="WhiteSteel",
+        fascia_mat="MonzaRed",
+        with_truss=True,
+    )
+
+    # D. Corner / Bank Grandstand (Ascari, Parabolica, Rettifilo; 52 m module — individual folding seats + space trusses!)
+    build_monza_stand(
+        "SM_MonzaBankGrandstand.obj",
+        width_cm=5200.0,
+        num_rows=9,
+        bay_xs=[(-2480.0, -1300.0), (-1100.0, -100.0), (+100.0, +1100.0), (+1300.0, +2480.0)],
+        aisle_xs=(-1200.0, 0.0, +1200.0),
+        roof_mat="Cladding",
+        fascia_mat="MonzaGreen",
+        with_truss=True,
+    )
 
     # E. Overhead FIA Start/Finish Gantry Bridge (soffit at Z=780 cm -> clear for TourStartGantryLights @ 755 cm!)
-    b = ObjBuilder()
+    b = ArchMeshBuilder("SM_MonzaStartGantry")
     span_y = 2600.0
-    b.add_box("DarkSteel", 0.0, 0.0, 880.0, 155.0, span_y, 200.0, front_x_mat="GantryBanner", back_x_mat="GantryBanner")
-    b.add_box("MonzaRed", 0.0, 0.0, 992.0, 168.0, span_y + 20.0, 28.0)
+    b.add_beveled_box("DarkSteel", 0.0, 0.0, 880.0, 155.0, span_y, 200.0, BEVEL_STEEL_CM, face_mats={"-x": "GantryBanner", "+x": "GantryBanner"})
+    b.add_beveled_box("MonzaRed", 0.0, 0.0, 992.0, 168.0, span_y + 20.0, 28.0, BEVEL_TRIM_CM)
     for sy in (-1.0, +1.0):
-        b.add_box("WhiteSteel", 0.0, sy * (span_y * 0.5), 480.0, 150.0, 140.0, 1120.0, world_uv=True)
-        b.add_box("Concrete", 0.0, sy * (span_y * 0.5), -10.0, 220.0, 220.0, 140.0, world_uv=True)
-    b.save("SM_MonzaStartGantry.obj")
+        b.add_beveled_box("WhiteSteel", 0.0, sy * (span_y * 0.5), 480.0, 150.0, 140.0, 1120.0, BEVEL_STEEL_CM)
+        b.add_beveled_box("Concrete", 0.0, sy * (span_y * 0.5), -10.0, 220.0, 220.0, 140.0, BEVEL_CONCRETE_CM)
+    b.save_obj(OUT / "SM_MonzaStartGantry.obj")
 
 
 # ---------------------------------------------------------------------------

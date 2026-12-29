@@ -403,11 +403,17 @@ def main():
         "SuzukaBigScreen": make_textured_mat(FURN_DEST, "M_SuzukaBigScreen", t_bigscreen, rough=0.22, metal=0.06, spec=0.58, emissive_scale=0.72),
     }
 
+    glass_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Suzuka_GlassParallax")
+    hazard_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_HazardYellow")
+    ceil_emis_w2 = assets.load_asset("/Game/Track/ArchKit/Materials/MI_Arch_CeilingLightEmis")
+
     land_mats = dict(furn_mats)
     land_mats.update({
         "Cladding": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_Cladding", (0.48, 0.50, 0.51), 0.54, 0.16, 0.44, detail_kind="corrug", tile_m=2.2, norm_str=0.94, rain=0.44, splash=0.40),
         "SeatDark": make_weathered_mi(LAND_DEST, "MI_SuzukaLand_SeatDark", (0.042, 0.058, 0.095), 0.72, 0.02, 0.32, detail_kind="concrete", tile_m=2.2, norm_str=0.45, rain=0.22, splash=0.22),
-        "ArchGlass": make_glass_mi(LAND_DEST, "MI_SuzukaLand_ArchGlass", tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24),
+        "ArchGlass": glass_w2 or make_glass_mi(LAND_DEST, "MI_SuzukaLand_ArchGlass", tint=(0.018, 0.036, 0.056), rough=0.07, lit=0.24),
+        "HazardYellow": hazard_w2 or furn_mats["BoardEdge"],
+        "CeilingLight": ceil_emis_w2 or furn_mats["WhiteSteel"],
         "WireMesh": wire_mi,
         "GantryBanner": make_textured_mat(LAND_DEST, "M_SuzukaGantryBanner", t_gantry, rough=0.48, spec=0.44),
         "BridgeBanner": make_textured_mat(LAND_DEST, "M_SuzukaBridgeBanner", t_bridge, rough=0.46, spec=0.46),

@@ -7,6 +7,7 @@
 #include "TourAtmosphereTypes.h"
 #include "TourSettings.h"
 #include "TourStartSequence.h"
+#include "TourCircuitSignals.h"
 #include "Vehicle/TourVehicleTypes.h"
 #include "TourDisplay.generated.h"
 
@@ -45,7 +46,12 @@ enum class ETourHudAlertKind : uint8
     WheelLock = 7,
     Recovery = 8,
     LapInvalid = 9,
-    OffTrackNoGain = 10
+    OffTrackNoGain = 10,
+    YellowFlag = 11,
+    DoubleYellowFlag = 12,
+    BlueFlag = 13,
+    SlipperySurface = 14,
+    GreenFlagClear = 15
 };
 
 enum class ETourHudAlertTone : uint8
@@ -53,7 +59,10 @@ enum class ETourHudAlertTone : uint8
     Caution = 0,  // Amber (#FFB44B)
     Critical = 1, // Red (#FF494E)
     Lime = 2,     // Lime (#CAFF45)
-    Neutral = 3   // Mist / Ice (#5CD7FF / #F5F8FB)
+    Neutral = 3,  // Mist / Ice (#5CD7FF / #F5F8FB)
+    FiaYellow = 4,// FIA Yellow (#F5C400)
+    FiaBlue = 5,  // FIA Blue (#3B82F6)
+    FiaGreen = 6  // FIA Green (#91CE73)
 };
 
 struct FTourHudAlert
@@ -63,6 +72,8 @@ struct FTourHudAlert
     ETourHudAlertTone Tone = ETourHudAlertTone::Caution;
     bool bCritical = false;
     bool bBlackWhiteFlag = false;
+    TourCircuitSignals::EFiaFlagState FiaFlagIcon = TourCircuitSignals::EFiaFlagState::Off;
+    float BlinkPhase01 = TourCircuitSignals::FConfig::BlinkHighValue;
 };
 
 struct FTourWeatherRuntimeTelemetry
@@ -452,6 +463,19 @@ namespace TourHudLayout
         bool bQualifyingMode = true,
         bool bFinalLapBannerActive = false,
         const TourRaceRules::FStewardEvent* StewardEvent = nullptr);
+
+    // Wave 0 -> Wave 1B HUD contract: 12-arg overload consuming optional live circuit signals.
+    // Existing <=11-arg callers resolve unambiguously to the base overload above;
+    // Wave 1B implements this overload in HUD/TourDisplayTelemetry.cpp without modifying TourDisplay.h.
+    UNREALTOUR_API FTourHudAlert EvaluateActiveAlert(
+        bool bWrongWay, bool bIsGT3, bool bStale,
+        double BrakeFadeMin, bool bBrakeWarning,
+        bool bWheelLockHeld, bool bRecovering,
+        bool bLapInvalidAlertActive,
+        bool bQualifyingMode,
+        bool bFinalLapBannerActive,
+        const TourRaceRules::FStewardEvent* StewardEvent,
+        const TourCircuitSignals::FLiveCircuitSignalSnapshot* LiveSignals);
 
     UNREALTOUR_API int32 ComputeSuggestedTargetGear(
         bool bIsGT3,

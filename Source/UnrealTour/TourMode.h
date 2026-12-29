@@ -10,6 +10,7 @@
 #include "TourDrive.h"
 #include "TourRoute.h"
 #include "TourStartSequence.h"
+#include "TourCircuitSignals.h"
 #include "Vehicle/Physics/UltraDrive.h"
 #include "Vehicle/Physics/TourBrakeModes.h"
 #include "Vehicle/Physics/TourHaptics.h"
@@ -333,6 +334,12 @@ public:
     bool IsStartHoldActive() const { return GetStartSequence().IsHoldActive(); }
     double GetRaceElapsedSeconds() const { return GetStartSequence().RaceElapsedS; }
 
+    // --- Live Circuit Signals Single Source of Truth (Wave 0 -> Track 3D + HUD 2D, zero physics/AI feedback) ---
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot& GetLiveCircuitSignals() const
+    {
+        return SessionOwner ? SessionOwner->LiveCircuitSignals : LiveCircuitSignals;
+    }
+
     // --- Main Menu State & Actions (Mode/TourModeMenu.cpp) ---
     bool EnsureActiveTrack(TourTrackRegistry::ETourCircuitId TargetId);
     TourTrackRegistry::ETourCircuitId ActiveTrackId() const;
@@ -499,6 +506,7 @@ private:
     // --- Domain Internal Entry Points ---
     void InitDrive();                                                        // TourMode.cpp
     void ConfigureChassisCollider(const TourVehicleRegistry::FVehicleEntry& CarSpec); // TourMode.cpp
+    void UpdateLiveCircuitSignals(float Dt);                                 // TourMode.cpp
     void PoseWheels(UWorld* World, ELevelTick TickType, float Dt);           // Mode/TourModeDrive.cpp
     TourDrive::FTrackLimitsSample UpdateCarTrackLimitsDetailed(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive);
     bool UpdateCarTrackLimits(float Dt, const FVector& Position, const FVector& Forward, int32 NearEdge, bool bActive);
@@ -666,6 +674,8 @@ private:
     bool bMultiCarFinished = false;
     TourStart::FTourStartSequenceState StartSequence;
     bool bStartSequenceEnabled = false;
+    TourCircuitSignals::FLiveCircuitSignalSnapshot LiveCircuitSignals;
+    TourCircuitSignals::FEvaluatorState LiveCircuitSignalState;
 
     // --- AI, Recording & Settings Runtime State ---
     TOptional<TourDrive::FRacingDriver> Racer;

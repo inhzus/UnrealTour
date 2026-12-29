@@ -567,6 +567,8 @@ void ATourDriver::InitDrive()
     CarRawFinishTimeS = 0.0;
     StartSequence.SkipImmediate();
     bStartSequenceEnabled = false;
+    LiveCircuitSignalState.Reset();
+    LiveCircuitSignals = {};
     RacecraftMemory = {};
     CurrentRacecraftState = TourRace::ERacecraftState::FreeAir;
     RaceStats.Reset();
@@ -853,6 +855,7 @@ void ATourDriver::InitDrive()
     StartSequence.Reset(bStartSequenceEnabled);
     if (IsValid(Circuit))
         Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
+    UpdateLiveCircuitSignals(0.f);
 
     // Configure Spectate Broadcast TV Director (Wave 1 + Wave 2):
     // Spectate defaults to TV Broadcast with Auto-Battle Director OFF (opt-in via B / Gamepad X or -TourTvAutoBattle)
@@ -1115,6 +1118,9 @@ void ATourDriver::ReturnToGrid()
         StartSequence.Reset(bStartSequenceEnabled);
         if (IsValid(Circuit))
             Circuit->SyncStartLights(StartSequence, /*bInMenuShowcase=*/false, /*bAllowInstantGreenPulse=*/!bStraight);
+        LiveCircuitSignalState.Reset();
+        LiveCircuitSignals = {};
+        UpdateLiveCircuitSignals(0.f);
     }
     if (!bParticipantCar && IsMultiCarSession())
     {
@@ -1701,6 +1707,113 @@ void ATourDriver::UpdateProximityRadar(float Dt)
     TourRadar::UpdateState(ProximityRadar, Dt, true, FocusPose, RivalPoses);
 }
 
+void ATourDriver::UpdateLiveCircuitSignals(float Dt)
+{
+    if (bParticipantCar)
+    {
+        return;
+    }
+
+    TourCircuitSignals::FEvaluationInput In;
+    In.Dt = Dt;
+    In.StartSequence = StartSequence;
+    In.bAllowInstantGreenPulse = !bStraight;
+    In.TrackLengthM = float(FMath::Max(0.0, Route.Length * 0.01));
+    In.SectorFractions[0] = float(Instruments.GetSectorFraction(0));
+    In.SectorFractions[1] = float(Instruments.GetSectorFraction(1));
+    In.bMultiCarSession = IsMultiCarSession();
+    In.bQualifyingMode = !IsRaceCountingMode();
+    In.bFinalLapActive = IsFinalLapActive();
+    In.bCheckeredActive = IsCheckeredBannerActive() || IsFinishSequenceActive();
+    In.bInMenuShowcase = bMenu;
+    In.bRenderStabilityFreeze = bMenu || TourCircuitSignals::ShouldFreezeForCommandLine(FCommandLine::Get());
+    In.FocusCarIndex = FocusCarIndex;
+
+    const ATourDriver* FocusCar = GetFocusedCar();
+    if (!FocusCar)
+    {
+        FocusCar = this;
+    }
+    if (CarTrackStates.IsValidIndex(FocusCarIndex))
+    {
+        In.FocusCarStationM = float(CarTrackStates[FocusCarIndex].StationM);
+    }
+    else if (Route.Length > 0.0 && IsValid(FocusCar))
+    {
+        const TourDrive::FProjection FocusProj = Route.Project3D(FocusCar->GetActorLocation(), FocusCar->LastRoadEdge);
+        In.FocusCarStationM = float(FocusProj.Along * 0.01);
+    }
+
+    TourCircuitSignals::FCarSignalInput CarInputs[TourCircuitSignals::MaxTrackedCars];
+    int32 NumCarInputs = 0;
+    if (In.bMultiCarSession && !CarTrackStates.IsEmpty())
+    {
+        const bool bHasBrakePlan = SharedHighBrakePlan.IsValid();
+        const int32 MaxCount = FMath::Min(CarTrackStates.Num(), TourCircuitSignals::MaxTrackedCars);
+        for (int32 I = 0; I < MaxCount; ++I)
+        {
+            const TourRace::FCarTrackState& St = CarTrackStates[I];
+            TourCircuitSignals::FCarSignalInput& CI = CarInputs[NumCarInputs++];
+            CI.CarIndex = St.CarIndex;
+            CI.StationM = float(St.StationM);
+            CI.TotalProgressM = float(St.TotalProgressM);
+            CI.SpeedMps = float(St.SpeedMps);
+            CI.HalfLengthM = float(St.HalfLengthM);
+            CI.LapsBehind = St.LapsBehind;
+            CI.bRecovering = St.bRecovering;
+            CI.bStartHold = St.bStartHold;
+            CI.bFinishedRace = St.bFinishedRace;
+            CI.bOnTimedFlyingLap = St.bOnTimedFlyingLap;
+            CI.bIsHuman = St.bIsHuman;
+            if (bHasBrakePlan)
+            {
+                CI.RefSpeedMps = float(SharedHighBrakePlan.SpeedAtCenterStationM(St.StationM));
+                CI.RefAccelMps2 = float(SharedHighBrakePlan.AccelAtCenterStationM(St.StationM));
+                CI.AbsCurvatureInvM = float(FMath::Abs(SharedHighBrakePlan.CurvatureAtCenterStationM(St.StationM)));
+            }
+        }
+    }
+    In.Cars = (NumCarInputs > 0) ? CarInputs : nullptr;
+    In.NumCars = NumCarInputs;
+
+    // Directly reuse Physics 1.6 FTourWeatherRuntimeTelemetry (WindWorldMps / WindSpeedMps / WindGustAlpha),
+    // with fallback to UTourWeatherSubsystem::GetVisualState() during menu showcase or before first drive step.
+    if (Instruments.Weather.bValid && !bMenu)
+    {
+        In.TrackWetness01 = Instruments.Weather.TrackWetness;
+        In.WaterDepthMm = Instruments.Weather.WaterDepthMm;
+        In.WindWorldMps = Instruments.Weather.WindWorldMps;
+        In.WindSpeedMps = Instruments.Weather.WindSpeedMps;
+        In.WindGustAlpha = Instruments.Weather.WindGustAlpha;
+    }
+    else if (const UWorld* WxWorld = GetWorld())
+    {
+        if (const UTourWeatherSubsystem* WxSub = WxWorld->GetSubsystem<UTourWeatherSubsystem>())
+        {
+            const TourWeather::FTourWeatherVisualState& WxVis = WxSub->GetVisualState();
+            In.TrackWetness01 = WxVis.GlobalWetness;
+            In.WaterDepthMm = WxVis.GlobalPuddleLevel * 2.5f;
+            In.WindWorldMps = FVector2f(WxVis.WindVelocityMps.X, WxVis.WindVelocityMps.Y);
+            In.WindSpeedMps = In.WindWorldMps.Size();
+            In.WindGustAlpha = FMath::Clamp(WxVis.WindGustAlpha, 0.f, 1.f);
+        }
+        else if (Instruments.Weather.bValid)
+        {
+            In.TrackWetness01 = Instruments.Weather.TrackWetness;
+            In.WaterDepthMm = Instruments.Weather.WaterDepthMm;
+            In.WindWorldMps = Instruments.Weather.WindWorldMps;
+            In.WindSpeedMps = Instruments.Weather.WindSpeedMps;
+            In.WindGustAlpha = Instruments.Weather.WindGustAlpha;
+        }
+    }
+
+    TourCircuitSignals::UpdateLiveSignals(LiveCircuitSignalState, In, LiveCircuitSignals);
+    if (IsValid(Circuit))
+    {
+        Circuit->SyncLiveCircuitSignals(LiveCircuitSignals);
+    }
+}
+
 void ATourDriver::Tick(float Dt)
 {
     Super::Tick(Dt);
@@ -1716,6 +1829,10 @@ void ATourDriver::Tick(float Dt)
     if (bMenu)
     {
         TickMenu(Dt);
+        if (bMenu)
+        {
+            UpdateLiveCircuitSignals(Dt);
+        }
         return;
     }
     if (MenuBgm)
@@ -1747,6 +1864,7 @@ void ATourDriver::Tick(float Dt)
 
     StepPrimaryVehicleDrive(PC, Dt, Live, bMenuBlocking, bReference, bKerbGrassPhotos, bCircuitPhotos);
     UpdateRaceFinishState(Dt);
+    UpdateLiveCircuitSignals(bMenuBlocking ? 0.f : Dt);
     UpdateProximityRadar(Dt);
     if (PhysicsDebugState.bOpen)
     {

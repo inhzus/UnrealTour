@@ -503,6 +503,22 @@ void ATourTrack::ResetStartLights()
     SetStartLightsState(TourStartGantry::FStartGantryLightState{});
 }
 
+void ATourTrack::SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSignalSnapshot& Snapshot)
+{
+    CachedLiveCircuitSignals = Snapshot;
+    ++LiveCircuitSignalSyncCount;
+
+    // Wave 0 minimal shell: synchronize overhead start gantry lights through the dirty-checked MID path.
+    // Wave 1A Track package extends this sink to drive FIA marshal LED panels and dynamic windsock cones.
+    TourStartGantry::FStartGantryLightState GantryState;
+    if (!Snapshot.bInMenuShowcase)
+    {
+        GantryState.LitRedPods = FMath::Clamp(int32(Snapshot.LitRedPods), 0, TourStartGantry::FConfig::PodCount);
+        GantryState.bGreenLit = Snapshot.bGantryGreenLit;
+    }
+    SetStartLightsState(GantryState);
+}
+
 const TourTrackRegistry::FTourTrackDescriptor& ATourTrack::GetDescriptor() const
 {
     return TourTrackRegistry::ById(TrackId);

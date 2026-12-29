@@ -7,6 +7,7 @@
 #include "TourStartGantryLights.h"
 #include "TourTrackRegistry.h"
 #include "TourTrackWetnessTypes.h"
+#include "../TourCircuitSignals.h"
 #include "TourTrack.generated.h"
 
 namespace TourWetness
@@ -72,6 +73,10 @@ public:
                          bool bInMenuShowcase = false,
                          bool bAllowInstantGreenPulse = true);
     void ResetStartLights();
+    // Live circuit signals broadcast sink (Wave 0 contract -> Wave 1A Track dynamic panels & windsocks).
+    void SyncLiveCircuitSignals(const TourCircuitSignals::FLiveCircuitSignalSnapshot& Snapshot);
+    const TourCircuitSignals::FLiveCircuitSignalSnapshot& GetLastLiveCircuitSignals() const { return CachedLiveCircuitSignals; }
+    int32 GetLiveCircuitSignalSyncCount() const { return LiveCircuitSignalSyncCount; }
     TourStartGantry::FStartGantryLightState GetStartLightsState() const { return CachedStartLightState; }
     int32 GetStartLightUpdateCount() const { return StartLightUpdateCount; }
     UProceduralMeshComponent* GetStartGantryLights() const { return StartGantryLights; }
@@ -160,6 +165,9 @@ private:
     TourStartGantry::FStartGantryLightState CachedStartLightState;
     bool bStartLightStateApplied = false;
     int32 StartLightUpdateCount = 0;
+
+    TourCircuitSignals::FLiveCircuitSignalSnapshot CachedLiveCircuitSignals;
+    int32 LiveCircuitSignalSyncCount = 0;
 
     void BuildStartGantryLights(const FTransform& GantryWorldTransform);
 

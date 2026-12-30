@@ -22,6 +22,19 @@ namespace TourSlateInvalidation
         return !bRenderingOffScreen;
     }
 
+    // Perf 2.3 Wave 2.3B (Pillar C1): Tiered dual STourInvalidationPanel caching policy.
+    // Slow-rail panels driven by deterministic FSlowHudDirtyKey opt into inline prepass when
+    // offscreen so both live visible-window play AND offscreen GPU/CSV captures hit the Slate
+    // fast-path cache without ever replaying stale data (+0.0 MB VRAM; zero SRetainerWidget).
+    inline bool ShouldAllowTieredPanelCaching(bool bRenderingOffScreen, bool bAllowOffscreenInlinePrepass)
+    {
+        return !bRenderingOffScreen || bAllowOffscreenInlinePrepass;
+    }
+
+    inline constexpr double FastDynamicHudIntervalSec = 1.0 / 60.0;
+    inline constexpr double SlowRailSafetyRefreshIntervalSec = 0.50;
+    inline constexpr int32 DualHudSlowRailLayerSpan = 24;
+
     // Active racing HUD repaints at 60 Hz wall-clock cadence during normal live play, and on
     // every frame during automation testing, fixed-timestep simulation, or offscreen capture.
     inline bool ShouldRepaintActiveHud(
@@ -109,9 +122,21 @@ public:
 
     void SyncCachingPolicy()
     {
-        SetCanCache(TourSlateInvalidation::ShouldAllowInvalidationCaching(
-            TourSlateInvalidation::IsSlateRenderingOffScreen()));
+        SetCanCache(TourSlateInvalidation::ShouldAllowTieredPanelCaching(
+            TourSlateInvalidation::IsSlateRenderingOffScreen(),
+            bAllowOffscreenInlinePrepass));
     }
+
+    void SetAllowOffscreenInlinePrepass(bool bEnable)
+    {
+        if (bAllowOffscreenInlinePrepass != bEnable)
+        {
+            bAllowOffscreenInlinePrepass = bEnable;
+            SyncCachingPolicy();
+        }
+    }
+
+    bool GetAllowOffscreenInlinePrepass() const { return bAllowOffscreenInlinePrepass; }
 
     virtual bool CustomPrepass(float LayoutScaleMultiplier) override
     {
@@ -176,16 +201,29 @@ public:
         bPrepassedSinceLastPaint = false;
 
         STourInvalidationPanel* MutableThis = const_cast<STourInvalidationPanel*>(this);
-        if (TourSlateInvalidation::IsSlateRenderingOffScreen() && GetCanCache())
+        if (TourSlateInvalidation::IsSlateRenderingOffScreen() && !bAllowOffscreenInlinePrepass && GetCanCache())
         {
             MutableThis->SetCanCache(false);
         }
         else if (!bHadPrepass && GetCanCache())
         {
-            // Safety net: if Slate painted this panel without a preceding CustomPrepass()
-            // (e.g., hidden/offscreen window or direct paint outside visible window prepass),
-            // force slow-path recache so stale CachedElementData is never replayed.
-            MutableThis->InvalidateRootLayout(this);
+            if (bAllowOffscreenInlinePrepass)
+            {
+                // Perf 2.3 Wave 2.3B (Pillar C1): Offscreen windows skip Window->SlatePrepass().
+                // Running SlatePrepass inline on this panel processes queued Paint/Layout invalidations
+                // so unchanged dirty-key frames hit PaintFastPath while dirty frames repaint immediately.
+                const float LayoutScale = FMath::Max(
+                    0.25f, AllottedGeometry.GetAccumulatedLayoutTransform().GetScale());
+                MutableThis->SlatePrepass(LayoutScale);
+                bPrepassedSinceLastPaint = false;
+            }
+            else
+            {
+                // Safety net: if Slate painted this panel without a preceding CustomPrepass()
+                // (e.g., hidden/offscreen window or direct paint outside visible window prepass),
+                // force slow-path recache so stale CachedElementData is never replayed.
+                MutableThis->InvalidateRootLayout(this);
+            }
         }
 
         return SInvalidationPanel::OnPaint(
@@ -193,6 +231,7 @@ public:
     }
 
 private:
+    bool bAllowOffscreenInlinePrepass = false;
     mutable bool bPrepassedSinceLastPaint = false;
     mutable uint64 LastPrepassFrameCounter = MAX_uint64;
 };

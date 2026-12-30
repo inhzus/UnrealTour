@@ -25,11 +25,19 @@
 #include "../TourSettings.h"
 #include "../Vehicle/TourCarBody.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
+#include "Input/HittestGrid.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "StaticMeshResources.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/SWindow.h"
+#include "../Vehicle/TourVehicleRegistry.h"
 
 namespace TourPerf20Wave21TestHelpers
 {
@@ -634,6 +642,258 @@ bool FTourPerf20Wave21GuardrailTest::RunTest(const FString&)
 				TestEqual(TEXT("Wave 2.3A (A1): Leaving Showroom restores on-track Epic HitLighting.ForceOpaque == 1"),
 					ForceOpaqueCvar.Var->GetInt(), 1);
 			}
+		}
+	}
+
+	// =========================================================================
+	// 7. Performance 2.3 Wave 2.3B Guardrails (Item 603):
+	//    - C1: Dual STourInvalidationPanel tiered HUD caching (+0.0 MB VRAM, zero SRetainerWidget):
+	//          fast-dynamic invalidations never repaint slow-rail; slow-rail dirty-key changes
+	//          repaint slow-rail without repainting fast-dynamic; offscreen inline-prepass caches
+	//          unchanged slow-rail frames and immediately repaints on dirty-key invalidation.
+	//    - B2: DistantFar (>65 m) non-focus ATourCarBody wheel pose & hidden/distant MID suppression
+	//          with immediate restore sync on return to DistantMid/HeroClose.
+	// =========================================================================
+	{
+		// 7a. Zero SRetainerWidget contract in TourSlate.cpp (+0.0 MB RT pool / VRAM overhead)
+		{
+			FString SlateSrc;
+			if (TestTrue(TEXT("Wave 2.3B (C1): Load Menu/TourSlate.cpp"),
+				FFileHelper::LoadFileToString(SlateSrc, *(FPaths::ProjectDir() / TEXT("Source/UnrealTour/Menu/TourSlate.cpp")))))
+			{
+				TestFalse(TEXT("Wave 2.3B (C1): TourSlate.cpp never instantiates SRetainerWidget"),
+					SlateSrc.Contains(TEXT("SNew(SRetainerWidget")) || SlateSrc.Contains(TEXT("SAssignNew(")) && SlateSrc.Contains(TEXT("SRetainerWidget)")));
+				TestTrue(TEXT("Wave 2.3B (C1): TourSlate.cpp wires STourSlowRailLayer + DrawSlowRailHud + DrawFastDynamicHud"),
+					SlateSrc.Contains(TEXT("STourSlowRailLayer"))
+					&& SlateSrc.Contains(TEXT("DrawSlowRailHud"))
+					&& SlateSrc.Contains(TEXT("DrawFastDynamicHud"))
+					&& SlateSrc.Contains(TEXT("CaptureSlowHudDirtyKey")));
+			}
+		}
+
+		// 7b. Tiered caching policy & dual STourInvalidationPanel isolation + offscreen inline-prepass
+		TestFalse(TEXT("Wave 2.3B (C1): Default offscreen panel disables caching"),
+			TourSlateInvalidation::ShouldAllowTieredPanelCaching(/*bRenderingOffScreen=*/true, /*bAllowOffscreenInlinePrepass=*/false));
+		TestTrue(TEXT("Wave 2.3B (C1): Slow-rail offscreen inline-prepass panel keeps caching enabled"),
+			TourSlateInvalidation::ShouldAllowTieredPanelCaching(/*bRenderingOffScreen=*/true, /*bAllowOffscreenInlinePrepass=*/true));
+		TestTrue(TEXT("Wave 2.3B (C1): Visible-window panels keep caching enabled"),
+			TourSlateInvalidation::ShouldAllowTieredPanelCaching(/*bRenderingOffScreen=*/false, /*bAllowOffscreenInlinePrepass=*/false));
+
+		if (TestTrue(TEXT("Wave 2.3B (C1): Slate initialized for dual STourInvalidationPanel tests"), FSlateApplication::IsInitialized()))
+		{
+			class STourDualPanelProbeWidget final : public SCompoundWidget
+			{
+			public:
+				SLATE_BEGIN_ARGS(STourDualPanelProbeWidget) {}
+				SLATE_END_ARGS()
+				void Construct(const FArguments&) { SetCanTick(false); }
+				virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
+					FSlateWindowElementList& List, int32 LayerId, const FWidgetStyle& Style, bool bEnabled) const override
+				{
+					++PaintCount;
+					LastPaintedToken = LiveToken;
+					return LayerId + TourSlateInvalidation::DualHudSlowRailLayerSpan;
+				}
+				mutable int32 PaintCount = 0;
+				mutable int32 LastPaintedToken = -1;
+				int32 LiveToken = 0;
+			};
+
+			TSharedPtr<STourInvalidationPanel> SlowPanel;
+			TSharedPtr<STourInvalidationPanel> FastPanel;
+			TSharedPtr<STourDualPanelProbeWidget> SlowWidget;
+			TSharedPtr<STourDualPanelProbeWidget> FastWidget;
+			const TSharedRef<SScaleBox> DualLayer =
+				SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
+				[
+					SNew(SBox).WidthOverride(1600.f).HeightOverride(900.f)
+					[
+						SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							SAssignNew(SlowPanel, STourInvalidationPanel)
+							[
+								SAssignNew(SlowWidget, STourDualPanelProbeWidget)
+							]
+						]
+						+ SOverlay::Slot()
+						[
+							SAssignNew(FastPanel, STourInvalidationPanel)
+							[
+								SAssignNew(FastWidget, STourDualPanelProbeWidget)
+							]
+						]
+					]
+				];
+			DualLayer->SetVisibility(EVisibility::HitTestInvisible);
+			SlowPanel->SetCanCache(true);
+			FastPanel->SetCanCache(true);
+
+			const FWidgetStyle Style;
+			auto PaintVisibleDual = [&](double TimeS)
+			{
+				const FVector2f LogicalSize(1920.f, 1080.f);
+				const TSharedRef<SWindow> Win = SNew(SWindow).ClientSize(FVector2D(LogicalSize.X, LogicalSize.Y)).CreateTitleBar(false);
+				const FGeometry RootGeo = FGeometry::MakeRoot(LogicalSize, FSlateLayoutTransform(2.0f));
+				const FSlateRect CullRect(0.f, 0.f, 3840.f, 2160.f);
+				DualLayer->SlatePrepass(2.0f);
+				FHittestGrid Grid;
+				Grid.SetHittestArea(FVector2D::ZeroVector, FVector2D(3840.0, 2160.0));
+				FPaintArgs Args(nullptr, Grid, FVector2D::ZeroVector, TimeS, 1.f / 120.f);
+				FSlateWindowElementList List(Win);
+				DualLayer->Paint(Args, RootGeo, CullRect, List, 0, Style, true);
+			};
+
+			// Warm up both sibling panels inside SScaleBox(ScaleToFit) at 4K 200% DPI.
+			SlowWidget->LiveToken = 10;
+			FastWidget->LiveToken = 100;
+			for (int32 F = 0; F < 3; ++F)
+			{
+				PaintVisibleDual(1.0 + double(F) * 0.008);
+			}
+			const int32 SlowWarm = SlowWidget->PaintCount;
+			const int32 FastWarm = FastWidget->PaintCount;
+			TestEqual(TEXT("Wave 2.3B (C1): Slow rail warmed token 10"), SlowWidget->LastPaintedToken, 10);
+			TestEqual(TEXT("Wave 2.3B (C1): Fast dynamic warmed token 100"), FastWidget->LastPaintedToken, 100);
+
+			// 60 Hz fast-dynamic invalidation (speed/RPM/radar) MUST NOT repaint SlowRailPanel!
+			for (int32 Step = 1; Step <= 4; ++Step)
+			{
+				FastWidget->LiveToken = 100 + Step;
+				FastWidget->Invalidate(EInvalidateWidgetReason::Paint);
+				PaintVisibleDual(1.1 + double(Step) * 0.016);
+			}
+			TestEqual(TEXT("Wave 2.3B (C1): 4 FastDynamic repaints trigger 0 SlowRail repaints"),
+				SlowWidget->PaintCount, SlowWarm);
+			TestEqual(TEXT("Wave 2.3B (C1): FastDynamic repainted all 4 times"),
+				FastWidget->PaintCount, FastWarm + 4);
+			TestEqual(TEXT("Wave 2.3B (C1): FastDynamic painted latest token 104"),
+				FastWidget->LastPaintedToken, 104);
+
+			// Dirty-key change on SlowRailPanel (standings/MFD/pause/results) MUST repaint SlowRail without repainting FastDynamic!
+			SlowWidget->LiveToken = 20;
+			SlowWidget->Invalidate(EInvalidateWidgetReason::Paint);
+			PaintVisibleDual(1.25);
+			TestEqual(TEXT("Wave 2.3B (C1): Dirty-key change repaints SlowRail immediately"),
+				SlowWidget->PaintCount, SlowWarm + 1);
+			TestEqual(TEXT("Wave 2.3B (C1): SlowRail painted updated token 20"),
+				SlowWidget->LastPaintedToken, 20);
+			TestEqual(TEXT("Wave 2.3B (C1): SlowRail invalidation does not spuriously repaint FastDynamic"),
+				FastWidget->PaintCount, FastWarm + 4);
+
+			// Offscreen inline-prepass contract: even with NO external SlatePrepass() call,
+			// SlowPanel with SetAllowOffscreenInlinePrepass(true) caches static frames AND repaints on Invalidate(Paint).
+			{
+				TSharedPtr<STourInvalidationPanel> OffscreenSlowPanel;
+				TSharedPtr<STourDualPanelProbeWidget> OffscreenSlowWidget;
+				SAssignNew(OffscreenSlowPanel, STourInvalidationPanel)
+				[
+					SAssignNew(OffscreenSlowWidget, STourDualPanelProbeWidget)
+				];
+				OffscreenSlowPanel->SetAllowOffscreenInlinePrepass(true);
+				OffscreenSlowPanel->SetCanCache(true);
+
+				const TSharedRef<SWindow> OffWin = SNew(SWindow).ClientSize(FVector2D(1600.0, 900.0)).CreateTitleBar(false);
+				const FGeometry OffGeo = FGeometry::MakeRoot(FVector2f(1600.f, 900.f), FSlateLayoutTransform(2.4f));
+				const FSlateRect OffCull(0.f, 0.f, 3840.f, 2160.f);
+				auto PaintOffscreenNoExternalPrepass = [&](double TimeS)
+				{
+					FHittestGrid Grid;
+					Grid.SetHittestArea(FVector2D::ZeroVector, FVector2D(3840.0, 2160.0));
+					FPaintArgs Args(nullptr, Grid, FVector2D::ZeroVector, TimeS, 1.f / 120.f);
+					FSlateWindowElementList List(OffWin);
+					OffscreenSlowPanel->Paint(Args, OffGeo, OffCull, List, 0, Style, true);
+				};
+
+				OffscreenSlowWidget->LiveToken = 7;
+				PaintOffscreenNoExternalPrepass(2.000);
+				PaintOffscreenNoExternalPrepass(2.008);
+				const int32 OffSettled = OffscreenSlowWidget->PaintCount;
+				TestTrue(TEXT("Wave 2.3B (C1): Offscreen inline-prepass warmed initial slow rail"), OffSettled >= 1);
+				TestEqual(TEXT("Wave 2.3B (C1): Offscreen inline-prepass painted token 7"), OffscreenSlowWidget->LastPaintedToken, 7);
+
+				// Next 5 static frames (no Invalidate) MUST hit fast-path cache (0 repaints)!
+				for (int32 F = 0; F < 5; ++F)
+				{
+					PaintOffscreenNoExternalPrepass(2.016 + double(F) * 0.008);
+				}
+				TestEqual(TEXT("Wave 2.3B (C1): 5 unchanged offscreen frames hit fast-path cache (0 repaints)"),
+					OffscreenSlowWidget->PaintCount, OffSettled);
+
+				// Dirty-key invalidation repaints immediately on the very next offscreen frame!
+				OffscreenSlowWidget->LiveToken = 99;
+				OffscreenSlowWidget->Invalidate(EInvalidateWidgetReason::Paint);
+				PaintOffscreenNoExternalPrepass(2.060);
+				TestEqual(TEXT("Wave 2.3B (C1): Offscreen dirty-key invalidation repaints immediately"),
+					OffscreenSlowWidget->PaintCount, OffSettled + 1);
+				TestEqual(TEXT("Wave 2.3B (C1): Offscreen dirty-key invalidation captured updated token 99"),
+					OffscreenSlowWidget->LastPaintedToken, 99);
+
+				// Unchanged frame after update caches again!
+				PaintOffscreenNoExternalPrepass(2.068);
+				TestEqual(TEXT("Wave 2.3B (C1): Subsequent unchanged offscreen frame hits cache again"),
+					OffscreenSlowWidget->PaintCount, OffSettled + 1);
+			}
+		}
+
+		// 7c. Wave 2.3B (B2): DistantFar (>65 m) non-focus wheel pose & MID suppression + restore sync
+		TestFalse(TEXT("Wave 2.3B (B2): HeroClose rival never skips wheel pose writes"),
+			ATourCarBody::ShouldSkipDistantWheelPoseWrite(ATourCarBody::ERivalDetailTier::HeroClose, false, false));
+		TestFalse(TEXT("Wave 2.3B (B2): DistantMid rival never skips wheel pose writes"),
+			ATourCarBody::ShouldSkipDistantWheelPoseWrite(ATourCarBody::ERivalDetailTier::DistantMid, false, false));
+		TestTrue(TEXT("Wave 2.3B (B2): DistantFar non-focus rival skips redundant wheel pose writes"),
+			ATourCarBody::ShouldSkipDistantWheelPoseWrite(ATourCarBody::ERivalDetailTier::DistantFar, false, false));
+		TestFalse(TEXT("Wave 2.3B (B2): Focus car never skips wheel pose writes even in DistantFar"),
+			ATourCarBody::ShouldSkipDistantWheelPoseWrite(ATourCarBody::ERivalDetailTier::DistantFar, true, false));
+		TestFalse(TEXT("Wave 2.3B (B2): Showroom car never skips wheel pose writes"),
+			ATourCarBody::ShouldSkipDistantWheelPoseWrite(ATourCarBody::ERivalDetailTier::DistantFar, false, true));
+
+		UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false);
+		if (TestNotNull(TEXT("Wave 2.3B (B2): Create transient test world"), TestWorld))
+		{
+			const TourVehicleRegistry::FVehicleEntry* Gt3Entry = &TourVehicleRegistry::GetVehicleSpec(ETourVehicleId::HuracanGt3);
+			if (TestNotNull(TEXT("Wave 2.3B (B2): Resolve HuracanGt3 spec"), Gt3Entry))
+			{
+				ATourCarBody* RivalGt3 = TestWorld->SpawnActorDeferred<ATourCarBody>(
+					ATourCarBody::StaticClass(), FTransform::Identity, nullptr, nullptr,
+					ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+				if (TestNotNull(TEXT("Wave 2.3B (B2): Spawn transient GT3 rival"), RivalGt3))
+				{
+					RivalGt3->SetRequestedVehicle(Gt3Entry);
+					RivalGt3->SetShowroomHeroLOD(false);
+					RivalGt3->FinishSpawning(FTransform::Identity);
+					RivalGt3->DispatchBeginPlay();
+
+					const FVector BaseHub = RivalGt3->Layout().Hub(0);
+					RivalGt3->SetWheelPose(0, 5.f, 20.f, BaseHub);
+					UStaticMeshComponent* Wheel0 = RivalGt3->GetStaticWheelComponent(0);
+					if (TestNotNull(TEXT("Wave 2.3B (B2): StaticWheel[0] present"), Wheel0))
+					{
+						const FVector LocBeforeFar = Wheel0->GetRelativeLocation();
+						RivalGt3->SetDetailTierForTest(ATourCarBody::ERivalDetailTier::DistantFar);
+						const uint64 PoseSkipsBefore = RivalGt3->GetSkippedDistantWheelPoseWrites();
+						const uint64 MidSkipsBefore = RivalGt3->GetSkippedHiddenOrDistantWheelMidWrites();
+
+						const FVector ShiftedHub = BaseHub + FVector(0.0, 0.0, 4.5);
+						RivalGt3->SetWheelPose(0, 12.f, 95.f, ShiftedHub);
+						RivalGt3->SetWheelSpinSpeed(0, 68.f);
+						RivalGt3->SetBrakeDiscTempC(0, 620.f);
+
+						TestEqual(TEXT("Wave 2.3B (B2): DistantFar SetWheelPose increments skip counter"),
+							RivalGt3->GetSkippedDistantWheelPoseWrites(), PoseSkipsBefore + 1);
+						TestTrue(TEXT("Wave 2.3B (B2): DistantFar StaticWheel relative location held until tier return"),
+							Wheel0->GetRelativeLocation().Equals(LocBeforeFar, 1.e-3));
+						TestTrue(TEXT("Wave 2.3B (B2): DistantFar wheel & hidden blur-disc MID writes suppressed"),
+							RivalGt3->GetSkippedHiddenOrDistantWheelMidWrites() > MidSkipsBefore);
+
+						// Returning to DistantMid immediately flushes cached wheel pose (zero pop).
+						RivalGt3->SetDetailTierForTest(ATourCarBody::ERivalDetailTier::DistantMid);
+						TestTrue(TEXT("Wave 2.3B (B2): Returning from DistantFar immediately syncs StaticWheel[0] to latest hub"),
+							Wheel0->GetRelativeLocation().Equals(ShiftedHub, 1.e-3));
+					}
+				}
+			}
+			TestWorld->DestroyWorld(false);
 		}
 	}
 

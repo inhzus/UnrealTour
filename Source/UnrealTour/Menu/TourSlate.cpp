@@ -24,6 +24,96 @@ namespace TourSlateInternal
         return A.X == B.X && A.Y == B.Y && A.W == B.W && A.H == B.H;
     }
 
+    inline bool ResolveUseBroadcastHud(const ATourDriver& Car)
+    {
+        bool bBroadcastPreview = false;
+#if WITH_DEV_AUTOMATION_TESTS
+        {
+            FString PreviewMode;
+            if (FParse::Value(FCommandLine::Get(), TEXT("TourHudPreview="), PreviewMode, false)
+                && (PreviewMode.Equals(TEXT("broadcast"), ESearchCase::IgnoreCase)
+                    || PreviewMode.Equals(TEXT("broadcast_battle"), ESearchCase::IgnoreCase)
+                    || PreviewMode.Equals(TEXT("broadcast_wet"), ESearchCase::IgnoreCase)
+                    || PreviewMode.Equals(TEXT("broadcast_ev"), ESearchCase::IgnoreCase)
+                    || PreviewMode.Equals(TEXT("hud22_broadcast"), ESearchCase::IgnoreCase)
+                    || PreviewMode.Equals(TEXT("hud22_ev"), ESearchCase::IgnoreCase)))
+            {
+                bBroadcastPreview = true;
+            }
+        }
+#endif
+        return (Car.IsSpectatorSession() && Car.GetHudRuntimeState().IsSpectateBroadcastHudEnabled()) || bBroadcastPreview;
+    }
+
+    inline uint64 CombineSlowRailDiscreteHash(
+        const TourUI::FSlowHudDirtyKey& DirtyKey,
+        const FIntPoint& CanvasSize,
+        const TourUI::FHudViewportLayout& HudLayout,
+        bool bSlowLayerActive,
+        int32 DrivingAlphaStep,
+        bool bUseBroadcastHud,
+        uint8 Language,
+        const ATourDriver* OwnerPtr)
+    {
+        uint64 H = 14695981039346656037ULL;
+        auto Mix = [&H](uint64 V)
+        {
+            H ^= V;
+            H *= 1099511628211ULL;
+        };
+        // Immediate 0-latency invalidation keys: structural/modal/control/focus/weather-tier transitions.
+        Mix(DirtyKey.TrackId);
+        Mix(uint64(DirtyKey.StandingsCount)
+            | (uint64(DirtyKey.GapMode) << 8)
+            | (uint64(DirtyKey.FocusCarIndex) << 16)
+            | (uint64(DirtyKey.FastestLapCarIndex) << 24)
+            | (uint64(DirtyKey.MfdPinnedPage) << 32)
+            | (uint64(DirtyKey.MfdSelectedRow) << 40)
+            | (uint64(DirtyKey.MfdAlphaStep) << 48)
+            | (uint64(DirtyKey.MfdTcTier) << 56));
+        Mix(uint64(uint16(DirtyKey.MfdBrakeBiasDeciPct))
+            | (uint64(DirtyKey.MfdAbsMode) << 16)
+            | (uint64(DirtyKey.PerfOverlayMode) << 24)
+            | (uint64(DirtyKey.WeatherState) << 32)
+            | (uint64(DirtyKey.WeatherWetnessTier) << 40)
+            | (uint64(DirtyKey.WeatherForecastState) << 48)
+            | (uint64(DirtyKey.SectorYellowMask) << 56));
+        Mix(uint64(DirtyKey.SafeZonePctInt)
+            | (uint64(DirtyKey.FlagsMask) << 8)
+            | (uint64(DirtyKey.VisibilityFlagsMask) << 16)
+            | (uint64(bSlowLayerActive ? 1u : 0u) << 24)
+            | (uint64(bUseBroadcastHud ? 1u : 0u) << 25)
+            | (uint64(uint8(FMath::Clamp(DrivingAlphaStep, 0, 255))) << 32)
+            | (uint64(Language) << 40)
+            | (uint64(DirtyKey.HudProfile) << 48));
+        Mix((uint64(uint32(CanvasSize.X)) << 32) | uint64(uint32(CanvasSize.Y)));
+        Mix((uint64(uint32(FMath::RoundToInt(HudLayout.SlateW * 4.f))) << 32)
+            | uint64(uint32(FMath::RoundToInt(HudLayout.SlateH * 4.f))));
+        Mix(uint64(uint32(FMath::RoundToInt(HudLayout.SafeMarginDesignX * 4.f))));
+        Mix(reinterpret_cast<uintptr_t>(OwnerPtr));
+        return H;
+    }
+
+    inline uint64 CombineSlowRailContinuousHash(const TourUI::FSlowHudDirtyKey& DirtyKey)
+    {
+        uint64 H = 14695981039346656037ULL;
+        auto Mix = [&H](uint64 V)
+        {
+            H ^= V;
+            H *= 1099511628211ULL;
+        };
+        Mix(DirtyKey.StandingsSignature);
+        Mix(DirtyKey.MfdContentSignature);
+        Mix(DirtyKey.PerfDetailedSignature);
+        Mix(uint64(uint16(DirtyKey.PerfFpsInt))
+            | (uint64(uint16(DirtyKey.PerfMsTenths)) << 16)
+            | (uint64(DirtyKey.WeatherWetnessPct) << 32)
+            | (uint64(uint16(DirtyKey.WeatherWaterDepthTenthsMm)) << 40)
+            | (uint64(uint8(DirtyKey.WeatherTrackTempC)) << 56));
+        Mix(uint64(uint16(DirtyKey.WindSpeedKph)) | (uint64(uint16(DirtyKey.WindHeadingDeg)) << 16));
+        return H;
+    }
+
     struct FSlateMenuSnapshot
     {
         int32 Page = -1;
@@ -435,6 +525,150 @@ namespace TourSlateInternal
     };
 }
 
+// Perf 2.3 Wave 2.3B (Pillar C1): Dedicated slow-rail HUD layer wrapped in its own
+// STourInvalidationPanel (zero SRetainerWidget -> +0.0 MB VRAM/RT pool). Invalidated strictly
+// when FSlowHudDirtyKey, layout, finish fade alpha, or bounded safety refresh triggers.
+class STourSlowRailLayer final : public SCompoundWidget
+{
+public:
+    SLATE_BEGIN_ARGS(STourSlowRailLayer) {}
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments&)
+    {
+        SetCanTick(false);
+        ChildSlot[SNew(SOverlay)];
+        // Continuous slow-rail telemetry (standings tenths, MFD live values, F3 PerfOverlay)
+        // updates at bounded 5 Hz while discrete state/modal/control changes repaint at 0-frame latency.
+        CadenceGate.Tier = TourSlateInvalidation::ETourHudCadenceTier::Medium5Hz;
+    }
+
+    void SyncFromRoot(
+        ATourDriver& Driver,
+        const FIntPoint& CanvasSize,
+        const TourUI::FHudViewportLayout& InHudLayout,
+        int32 InPage,
+        bool bForceInvalidate)
+    {
+        Owner = &Driver;
+        ActiveHudLayout = InHudLayout;
+
+        const bool bShouldDraw = (InPage == 4)
+            && !Driver.bInspect
+            && Driver.Route.Length > 0.0
+            && Driver.Settings.IsHudEnabled();
+        const float NextAlpha = bShouldDraw ? Driver.GetFinishPresentation().DrivingHudAlpha : 0.f;
+        const bool bNextActive = bShouldDraw && (NextAlpha > 0.01f);
+
+        if (!bNextActive)
+        {
+            const bool bWasActive = bActive;
+            bActive = false;
+            DrivingAlpha = 0.f;
+            bUseBroadcastHud = false;
+            bHasDiscreteHash = false;
+            LastDiscreteHash = 0;
+            LastContinuousHash = 0;
+            if (bWasActive || bForceInvalidate)
+            {
+                CadenceGate.Reset();
+                Invalidate(EInvalidateWidgetReason::Paint);
+            }
+            return;
+        }
+
+        const ATourDriver* View = Driver.GetFocusedCar();
+        if (!View) View = &Driver;
+        const bool bNextBroadcast = TourSlateInternal::ResolveUseBroadcastHud(Driver);
+        const int32 AlphaStep = FMath::RoundToInt(FMath::Clamp(NextAlpha, 0.f, 1.f) * 64.f);
+        TourUI::FSlowHudDirtyKey DirtyKey = TourUI::CaptureSlowHudDirtyKey(Driver, View, bNextBroadcast);
+        // Never allow live FPS/ms jitter to dirty the slow-rail panel while F3 PerfOverlay is Off.
+        if (Driver.Settings.PerfOverlay == TourSettings::EPerfOverlayMode::Off)
+        {
+            DirtyKey.PerfFpsInt = 0;
+            DirtyKey.PerfMsTenths = 0;
+        }
+        const uint64 DiscreteHash = TourSlateInternal::CombineSlowRailDiscreteHash(
+            DirtyKey,
+            CanvasSize,
+            InHudLayout,
+            true,
+            AlphaStep,
+            bNextBroadcast,
+            static_cast<uint8>(TourLoc::GetLanguage()),
+            &Driver);
+        const uint64 ContinuousHash = TourSlateInternal::CombineSlowRailContinuousHash(DirtyKey);
+
+        const bool bStateTransition = !bActive || (bUseBroadcastHud != bNextBroadcast);
+        const bool bDiscreteDirty = !bHasDiscreteHash || (DiscreteHash != LastDiscreteHash);
+        const bool bContinuousDirty = (ContinuousHash != LastContinuousHash);
+        bActive = true;
+        DrivingAlpha = NextAlpha;
+        bUseBroadcastHud = bNextBroadcast;
+
+        const double NowS = FPlatformTime::Seconds();
+        const bool bDeterministicImmediate = GIsAutomationTesting || FApp::UseFixedTimeStep();
+        const bool bImmediateRepaint = bForceInvalidate || bStateTransition || bDiscreteDirty
+            || (bDeterministicImmediate && bContinuousDirty);
+        bool bShouldRepaint = false;
+        if (bImmediateRepaint)
+        {
+            // Reset cadence clock so continuous refreshes stay cleanly paced from this repaint.
+            CadenceGate.ShouldRefresh(NowS, DiscreteHash ^ ContinuousHash, /*bForceEveryFrame=*/true);
+            bShouldRepaint = true;
+        }
+        else if (bContinuousDirty)
+        {
+            // Continuous numeric fields (0.1 s standings gaps, F3 numbers, live MFD temps)
+            // repaint at bounded 5 Hz when dirty — skipping 95%+ of 120Hz+ frames cleanly!
+            const double MinIntervalS = TourSlateInvalidation::ResolveCadenceIntervalSec(CadenceGate.Tier);
+            if ((NowS - CadenceGate.LastRefreshTimeSec) >= MinIntervalS)
+            {
+                CadenceGate.ShouldRefresh(NowS, DiscreteHash ^ ContinuousHash, /*bForceEveryFrame=*/true);
+                bShouldRepaint = true;
+            }
+        }
+
+        if (bShouldRepaint)
+        {
+            bHasDiscreteHash = true;
+            LastDiscreteHash = DiscreteHash;
+            LastContinuousHash = ContinuousHash;
+            Invalidate(EInvalidateWidgetReason::Paint);
+        }
+    }
+
+    virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
+        FSlateWindowElementList& List, int32 Z, const FWidgetStyle& Style, bool Enabled) const override
+    {
+        Z = SCompoundWidget::OnPaint(Args, Geo, Clip, List, Z, Style, Enabled) + 1;
+        if (bActive && DrivingAlpha > 0.01f)
+        {
+            if (const ATourDriver* Car = Owner.Get())
+            {
+                const ATourDriver* View = Car->GetFocusedCar();
+                if (!View) View = Car;
+                const TourUI::FPanel HudP = TourUI::FPanel{Geo, List, Z}.WithHudLayout(ActiveHudLayout);
+                HudP.WithOpacityOffset(DrivingAlpha).DrawSlowRailHud(*Car, View, bUseBroadcastHud);
+            }
+        }
+        // Return a constant layer span so the sibling FastDynamic STourInvalidationPanel
+        // always receives a stable IncomingLayerId and never triggers spurious recaches.
+        return Z + TourSlateInvalidation::DualHudSlowRailLayerSpan;
+    }
+
+private:
+    TWeakObjectPtr<ATourDriver> Owner;
+    TourUI::FHudViewportLayout ActiveHudLayout;
+    TourSlateInvalidation::FTourHudPanelCadenceGate CadenceGate;
+    float DrivingAlpha = 0.f;
+    uint64 LastDiscreteHash = 0;
+    uint64 LastContinuousHash = 0;
+    bool bHasDiscreteHash = false;
+    bool bActive = false;
+    bool bUseBroadcastHud = false;
+};
+
 class STourRoot final : public SCompoundWidget
 {
 public:
@@ -459,12 +693,18 @@ public:
         HostBox = InBox;
     }
 
+    void SetSlowRailLayer(const TSharedPtr<STourSlowRailLayer>& InSlowRail)
+    {
+        SlowRailLayer = InSlowRail;
+    }
+
     void Present(ATourDriver& Driver, const FIntPoint& CanvasSize)
     {
         const bool bOwnerChanged = (Owner.Get() != &Driver);
         Owner = &Driver;
         const int Next = Driver.IsSettingsOpen() ? 3 : Driver.IsInMenu() ? int(Driver.MenuPage) : 4;
         const bool bPageChanged = (Page != Next);
+        bool bHostBoxResized = false;
         bool bDirty = bForceRepaint || bOwnerChanged || bPageChanged;
         if (bPageChanged)
         {
@@ -487,6 +727,7 @@ public:
                     BoxPin->SetHeightOverride(ActiveHudLayout.SlateH);
                     LastBoxW = ActiveHudLayout.SlateW;
                     LastBoxH = ActiveHudLayout.SlateH;
+                    bHostBoxResized = true;
                     bDirty = true;
                 }
             }
@@ -503,9 +744,17 @@ public:
                     BoxPin->SetHeightOverride(TourHudLayout::SafeFrameH);
                     LastBoxW = TourHudLayout::SafeFrameW;
                     LastBoxH = TourHudLayout::SafeFrameH;
+                    bHostBoxResized = true;
                     bDirty = true;
                 }
             }
+        }
+
+        // Pillar C1: Sync slow-rail STourInvalidationPanel independently via FSlowHudDirtyKey + cadence gate.
+        if (TSharedPtr<STourSlowRailLayer> SlowPin = SlowRailLayer.Pin())
+        {
+            const bool bForceSlow = bForceRepaint || bOwnerChanged || bPageChanged || bHostBoxResized;
+            SlowPin->SyncFromRoot(Driver, CanvasSize, ActiveHudLayout, Page, bForceSlow);
         }
 
         const bool bSeqPlaying = (Page < 4) && Sequence.IsPlaying();
@@ -517,10 +766,9 @@ public:
 
         if (Page == 4)
         {
-            // Item 295 (T1.7): Avoid redundant full-HUD Slate invalidations while paused/results
-            // are static, and cap high-FPS (>60 Hz) active-driving HUD geometry rebuilds to silky
-            // 60 Hz wall-clock cadence (while repainting immediately on any discrete HUD event
-            // or during automation tests).
+            // Item 295 (T1.7) + Perf 2.3B (Pillar C1): Avoid redundant FastDynamic Slate invalidations
+            // while paused/results are static, and cap high-FPS (>60 Hz) active-driving fast-layer
+            // rebuilds to silky 60 Hz wall-clock cadence (slow-rail stays cached on its own panel).
             const TourSlateInternal::FSlateHudSnapshot CurHud = TourSlateInternal::FSlateHudSnapshot::Capture(Driver, CanvasSize);
             const bool bDiscreteChanged = !bHasHudSnapshot || !CurHud.Equals(LastHudSnapshot);
             const bool bNeedAnimRepaint = CurHud.bFinishAnimActive || CurHud.bQualiPbActive || CurHud.bLeaderFinishedBanner;
@@ -530,11 +778,10 @@ public:
             }
             else if (!bDirty && (bNeedAnimRepaint || (!CurHud.bPauseOpen && !CurHud.bResultsOpen)))
             {
-                constexpr double HudRepaintIntervalS = 1.0 / 60.0;
                 const double NowS = FPlatformTime::Seconds();
                 if (TourSlateInvalidation::ShouldRepaintActiveHud(
                         NowS - LastHudPaintTimeS,
-                        HudRepaintIntervalS,
+                        TourSlateInvalidation::FastDynamicHudIntervalSec,
                         GIsAutomationTesting,
                         FApp::UseFixedTimeStep(),
                         TourSlateInvalidation::IsSlateRenderingOffScreen()))
@@ -593,7 +840,18 @@ public:
                 const float DrivingAlpha = Car->GetFinishPresentation().DrivingHudAlpha;
                 if (DrivingAlpha > 0.01f)
                 {
-                    HudP.WithOpacityOffset(DrivingAlpha).Broadcast(*Car);
+                    const TourUI::FPanel FadedHudP = HudP.WithOpacityOffset(DrivingAlpha);
+                    if (Car->Settings.IsHudEnabled() && SlowRailLayer.IsValid())
+                    {
+                        const ATourDriver* View = Car->GetFocusedCar();
+                        if (!View) View = Car;
+                        FadedHudP.DrawFastDynamicHud(*Car, View, TourSlateInternal::ResolveUseBroadcastHud(*Car));
+                    }
+                    else
+                    {
+                        // HUD-off (F3 PerfOnly / StartLights / PhysicsDebug) or fallback path.
+                        FadedHudP.Broadcast(*Car);
+                    }
                 }
                 HudP.WithHudAnchor(TourUI::EHudAnchor::TopCenter).DrawFinishOverlays(*Car);
             }
@@ -641,6 +899,7 @@ private:
     TourUI::FArea Hovered{};
     TWeakObjectPtr<ATourDriver> Owner;
     TWeakPtr<SBox> HostBox;
+    TWeakPtr<STourSlowRailLayer> SlowRailLayer;
     TourUI::FHudViewportLayout ActiveHudLayout;
     float LastBoxW = TourHudLayout::SafeFrameW;
     float LastBoxH = TourHudLayout::SafeFrameH;
@@ -685,15 +944,35 @@ void ATourDisplay::DrawHUD()
     }
     if (!Root)
     {
-        // P1.2-C + Item 497: Wrap STourRoot in STourInvalidationPanel so normal visible-window play
-        // keeps 60 Hz HUD & static Menu fast-path caching, while -RenderOffScreen (where UE 5.9
-        // skips SlatePrepass on the invisible dummy FGenericWindow) and prepass-skipped paints
-        // bypass stale cached elements and keep the HUD updating live on every frame.
+        // P1.2-C + Item 497 + Perf 2.3B (Pillar C1):
+        // Dual sibling STourInvalidationPanel containers (zero SRetainerWidget -> +0.0 MB VRAM/RT Pool):
+        //   - Slot 0 (SlowRailPanel): DrawSlowRailHud (Standings, Static Minimap + Weather/Wind, MFD, PerfOverlay),
+        //     invalidated strictly on FSlowHudDirtyKey change / bounded refresh (inline prepass enabled for offscreen).
+        //   - Slot 1 (FastDynamicPanel): DrawFastDynamicHud (60 Hz gauges/delta/radar/dots) + Modals + Menu/Settings.
         TSharedPtr<SBox> RootHostBox;
+        TSharedPtr<STourInvalidationPanel> SlowRailPanel;
+        TSharedPtr<STourSlowRailLayer> SlowRailWidget;
+        TSharedPtr<STourInvalidationPanel> FastDynamicPanel;
         Layer=SNew(SScaleBox).Stretch(EStretch::ScaleToFit)
             [SAssignNew(RootHostBox, SBox).WidthOverride(1600).HeightOverride(900)
-                [SNew(STourInvalidationPanel)[SAssignNew(Root,STourRoot)]]];
+                [SNew(SOverlay)
+                    + SOverlay::Slot()
+                    [
+                        SAssignNew(SlowRailPanel, STourInvalidationPanel)
+                        [
+                            SAssignNew(SlowRailWidget, STourSlowRailLayer)
+                        ]
+                    ]
+                    + SOverlay::Slot()
+                    [
+                        SAssignNew(FastDynamicPanel, STourInvalidationPanel)
+                        [
+                            SAssignNew(Root, STourRoot)
+                        ]
+                    ]]];
+        SlowRailPanel->SetAllowOffscreenInlinePrepass(true);
         Root->SetHostBox(RootHostBox);
+        Root->SetSlowRailLayer(SlowRailWidget);
         Viewport->AddViewportWidgetContent(Layer.ToSharedRef(),10);
     }
     if (Layer->GetVisibility() != EVisibility::HitTestInvisible)
@@ -951,12 +1230,20 @@ void ATourDisplay::DrawHUD()
             }
             int32 StartIdx = 0, DisplayCount = 0;
             TourHudLayout::ComputeOrderWindow(Rows.Num(), FocusRowIdx, StartIdx, DisplayCount);
+            static const FName SpectateCarHitNames[16] = {
+                FName(TEXT("SpectateCar0")),  FName(TEXT("SpectateCar1")),  FName(TEXT("SpectateCar2")),  FName(TEXT("SpectateCar3")),
+                FName(TEXT("SpectateCar4")),  FName(TEXT("SpectateCar5")),  FName(TEXT("SpectateCar6")),  FName(TEXT("SpectateCar7")),
+                FName(TEXT("SpectateCar8")),  FName(TEXT("SpectateCar9")),  FName(TEXT("SpectateCar10")), FName(TEXT("SpectateCar11")),
+                FName(TEXT("SpectateCar12")), FName(TEXT("SpectateCar13")), FName(TEXT("SpectateCar14")), FName(TEXT("SpectateCar15")),
+            };
             for (int32 I = 0; I < DisplayCount; ++I)
             {
                 const auto& Row = Rows[StartIdx + I];
                 const float RowY = TourHudLayout::LeftRailTopY + TourHudLayout::OrderHeaderH + float(I) * TourHudLayout::OrderRowH;
-                HudHitTopLeft(FName(*FString::Printf(TEXT("SpectateCar%d"), Row.CarIndex)),
-                    TourHudLayout::LeftRailX, RowY, TourHudLayout::LeftRailW, TourHudLayout::OrderRowH);
+                const FName HitName = (Row.CarIndex >= 0 && Row.CarIndex < UE_ARRAY_COUNT(SpectateCarHitNames))
+                    ? SpectateCarHitNames[Row.CarIndex]
+                    : FName(*FString::Printf(TEXT("SpectateCar%d"), Row.CarIndex));
+                HudHitTopLeft(HitName, TourHudLayout::LeftRailX, RowY, TourHudLayout::LeftRailW, TourHudLayout::OrderRowH);
             }
         }
 

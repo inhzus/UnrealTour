@@ -2496,7 +2496,12 @@ void ATourCarBody::SetWeatherLightingState(
 	float InGlobalWetness,
 	bool bInAllowRivalHeadlightSpot)
 {
+	const bool bBecameFocusCar = (!bLastReportedFocusCar && bInIsFocusCar);
 	bLastReportedFocusCar = bInIsFocusCar;
+	if (bBecameFocusCar && (bWheelPoseDeferredInDistantFar || bWheelMidDeferredInDistantFar))
+	{
+		FlushDeferredWheelVisualState();
+	}
 	const bool bSuppressed = bInShowroomSuppressed || bShowroomHeroLOD;
 	const float EffBoost = bSuppressed ? 1.0f : FMath::Clamp(InHeadlightBoost, 1.0f, 3.0f);
 	const float EffRainLight = bSuppressed ? 0.0f : FMath::Clamp(InRainLightActive, 0.0f, 1.0f);
@@ -2514,7 +2519,8 @@ void ATourCarBody::SetWeatherLightingState(
 	//    wet/raining so side panels and windows stream diagonal airflow rivulets at each car's true
 	//    physical speed (tracks AppliedWetMidCarSpeedMps separately from AppliedCarSpeedMps so the
 	//    dirty check is never defeated by the stint-wear speed cache above; 0 change when dry).
-	if (!bSuppressed && InCarSpeedMps >= 0.0f && (bWetRoad || EffRainLight > 0.1f || EffBoost > 1.05f))
+	if (!bSuppressed && InCarSpeedMps >= 0.0f && (bWetRoad || EffRainLight > 0.1f || EffBoost > 1.05f)
+		&& !ShouldSkipDistantWheelMidWrite(DetailTier, bLastReportedFocusCar, bShowroomHeroLOD))
 	{
 		const float SafeSpeed = FMath::Clamp(InCarSpeedMps, 0.0f, 120.0f);
 		if (!FMath::IsNearlyEqual(AppliedWetMidCarSpeedMps, SafeSpeed, 0.35f))
@@ -2921,6 +2927,10 @@ void ATourCarBody::ApplyDetailTier(ERivalDetailTier NewTier)
 		}
 		RefreshWheelBlurDiscVisibility(I);
 	}
+	if (!bFar && (bWheelPoseDeferredInDistantFar || bWheelMidDeferredInDistantFar))
+	{
+		FlushDeferredWheelVisualState();
+	}
 }
 
 void ATourCarBody::ApplyWheelAndCaliperHygiene(bool bEnableWheelRT, bool bShowCalipers, bool bEnableRivalWheelLod1, bool bEnableWheelShadows)
@@ -3253,11 +3263,20 @@ void ATourCarBody::SetWheelPose(int32 Index, float SteerDegrees, float SpinDegre
 
 	ComputeWheelAndCaliperRotation(Index, SteerDegrees, EffectiveSpinDeg, ResolvedCamberDeg, WheelRot, CaliperRot);
 	CachedWheelHubPos[Index] = Pos;
+	CachedWheelRot[Index] = WheelRot;
 	CachedCaliperRot[Index] = CaliperRot;
 	bHasCachedWheelPose[Index] = true;
 	if (bUsingStaticMeshes)
 	{
-		StaticWheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
+		if (ShouldSkipDistantWheelPoseWrite(DetailTier, bLastReportedFocusCar, bShowroomHeroLOD))
+		{
+			bWheelPoseDeferredInDistantFar = true;
+			++SkippedDistantWheelPoseWrites;
+		}
+		else
+		{
+			StaticWheels[Index]->SetRelativeLocationAndRotation(Pos, WheelRot);
+		}
 		if (bCalipersVisible)
 		{
 			StaticCalipers[Index]->SetRelativeLocationAndRotation(Pos, CaliperRot);
@@ -3353,6 +3372,62 @@ bool ATourCarBody::ComputeWheelBlurDiscVisible(float BlurAlpha, ERivalDetailTier
 		&& (Tier == ERivalDetailTier::HeroClose);
 }
 
+bool ATourCarBody::ShouldSkipDistantWheelPoseWrite(ERivalDetailTier Tier, bool bIsFocusCar, bool bShowroomHero)
+{
+	return !bShowroomHero && !bIsFocusCar && (Tier == ERivalDetailTier::DistantFar);
+}
+
+bool ATourCarBody::ShouldSkipDistantWheelMidWrite(ERivalDetailTier Tier, bool bIsFocusCar, bool bShowroomHero)
+{
+	return !bShowroomHero && !bIsFocusCar && (Tier == ERivalDetailTier::DistantFar);
+}
+
+void ATourCarBody::SyncWheelBlurDiscMidParams(int32 Corner)
+{
+	if (Corner < 0 || Corner >= 4 || !WheelBlurDiscMIDs[Corner]) return;
+	const float AbsRad = FMath::Max(0.f, WheelSpinSpeedRad[Corner]);
+	const float Norm = FMath::Clamp(AbsRad / TourCameraOptics::WheelBlurFullMotionNormRadS, 0.f, 1.f);
+	const float Blur = bShowroomHeroLOD ? 0.f : WheelBlurAlpha[Corner];
+	const float DiscNorm = FMath::Max(0.f, BrakeDiscTempNorm[Corner]);
+	WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
+	WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+	WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), DiscNorm);
+	WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDust01"), BrakeDust01);
+}
+
+void ATourCarBody::FlushDeferredWheelVisualState()
+{
+	if (bWheelPoseDeferredInDistantFar && bUsingStaticMeshes)
+	{
+		for (int32 Corner = 0; Corner < 4; ++Corner)
+		{
+			if (bHasCachedWheelPose[Corner] && StaticWheels[Corner])
+			{
+				StaticWheels[Corner]->SetRelativeLocationAndRotation(CachedWheelHubPos[Corner], CachedWheelRot[Corner]);
+			}
+		}
+		bWheelPoseDeferredInDistantFar = false;
+	}
+	if (bWheelMidDeferredInDistantFar)
+	{
+		const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
+		for (int32 Idx = 0; Idx < Count; ++Idx)
+		{
+			const int32 Corner = WheelSpinMaterialCorners[Idx];
+			if (Corner >= 0 && Corner < 4 && WheelSpinMaterials[Idx])
+			{
+				const float AbsRad = FMath::Max(0.f, WheelSpinSpeedRad[Corner]);
+				const float Norm = FMath::Clamp(AbsRad / TourCameraOptics::WheelBlurFullMotionNormRadS, 0.f, 1.f);
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BlurAlpha"), WheelBlurAlpha[Corner]);
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), FMath::Max(0.f, BrakeDiscTempNorm[Corner]));
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BrakeDust01"), BrakeDust01);
+			}
+		}
+		bWheelMidDeferredInDistantFar = false;
+	}
+}
+
 void ATourCarBody::UpdateWheelBlurDiscTransform(int32 Corner, const FVector& HubPos, const FQuat& CaliperRot)
 {
 	if (Corner < 0 || Corner >= 4) return;
@@ -3378,9 +3453,13 @@ void ATourCarBody::RefreshWheelBlurDiscVisibility(int32 Corner)
 	if (Disc->IsVisible() != bShowDisc)
 	{
 		Disc->SetVisibility(bShowDisc, false);
-		if (bShowDisc && bHasCachedWheelPose[Corner])
+		if (bShowDisc)
 		{
-			UpdateWheelBlurDiscTransform(Corner, CachedWheelHubPos[Corner], CachedCaliperRot[Corner]);
+			if (bHasCachedWheelPose[Corner])
+			{
+				UpdateWheelBlurDiscTransform(Corner, CachedWheelHubPos[Corner], CachedCaliperRot[Corner]);
+			}
+			SyncWheelBlurDiscMidParams(Corner);
 		}
 	}
 }
@@ -3440,26 +3519,43 @@ void ATourCarBody::SetWheelSpinSpeed(int32 Corner, float RadiansPerSecond)
 {
 	if (Corner < 0 || Corner >= 4) return;
 	const float AbsRad = FMath::IsFinite(RadiansPerSecond) ? FMath::Abs(RadiansPerSecond) : 0.f;
-	if (FMath::IsNearlyEqual(WheelSpinSpeedRad[Corner], AbsRad, 0.1f)) return;
+	const float PrevRad = WheelSpinSpeedRad[Corner];
+	const bool bCrossedZero = (PrevRad < 0.f) || ((AbsRad <= 0.01f) != (PrevRad <= 0.01f));
+	if (!bCrossedZero && FMath::IsNearlyEqual(PrevRad, AbsRad, WheelSpinMidDirtyEpsRadS)) return;
 	WheelSpinSpeedRad[Corner] = AbsRad;
 	const float Norm = FMath::Clamp(AbsRad / TourCameraOptics::WheelBlurFullMotionNormRadS, 0.f, 1.f);
 	const float Blur = bShowroomHeroLOD ? 0.f : TourCameraOptics::ComputeWheelBlurAlpha(AbsRad);
 	WheelBlurAlpha[Corner] = Blur;
-	const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
-	for (int32 Idx = 0; Idx < Count; ++Idx)
+	if (ShouldSkipDistantWheelMidWrite(DetailTier, bLastReportedFocusCar, bShowroomHeroLOD))
 	{
-		if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
+		bWheelMidDeferredInDistantFar = true;
+		++SkippedHiddenOrDistantWheelMidWrites;
+	}
+	else
+	{
+		const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
+		for (int32 Idx = 0; Idx < Count; ++Idx)
 		{
-			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
-			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
+			if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
+			{
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
+			}
 		}
 	}
+	RefreshWheelBlurDiscVisibility(Corner);
 	if (WheelBlurDiscMIDs[Corner])
 	{
-		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
-		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+		if (WheelBlurDiscs[Corner] && WheelBlurDiscs[Corner]->IsVisible())
+		{
+			WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BlurAlpha"), Blur);
+			WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("SpinSpeed"), Norm);
+		}
+		else
+		{
+			++SkippedHiddenOrDistantWheelMidWrites;
+		}
 	}
-	RefreshWheelBlurDiscVisibility(Corner);
 }
 
 float ATourCarBody::GetWheelBlurAlpha(int32 Corner) const
@@ -3516,17 +3612,32 @@ void ATourCarBody::SetBrakeDiscTempC(int32 Corner, float TempC)
 		return;
 	}
 	BrakeDiscTempNorm[Corner] = Norm;
-	const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
-	for (int32 Idx = 0; Idx < Count; ++Idx)
+	if (ShouldSkipDistantWheelMidWrite(DetailTier, bLastReportedFocusCar, bShowroomHeroLOD))
 	{
-		if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
+		bWheelMidDeferredInDistantFar = true;
+		++SkippedHiddenOrDistantWheelMidWrites;
+	}
+	else
+	{
+		const int32 Count = FMath::Min(WheelSpinMaterials.Num(), WheelSpinMaterialCorners.Num());
+		for (int32 Idx = 0; Idx < Count; ++Idx)
 		{
-			WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
+			if (WheelSpinMaterialCorners[Idx] == Corner && WheelSpinMaterials[Idx])
+			{
+				WheelSpinMaterials[Idx]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
+			}
 		}
 	}
 	if (WheelBlurDiscMIDs[Corner])
 	{
-		WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
+		if (WheelBlurDiscs[Corner] && WheelBlurDiscs[Corner]->IsVisible())
+		{
+			WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDiscTempNorm"), Norm);
+		}
+		else
+		{
+			++SkippedHiddenOrDistantWheelMidWrites;
+		}
 	}
 }
 
@@ -3554,18 +3665,33 @@ void ATourCarBody::SetBrakeDust01(float Dust)
 		return;
 	}
 	AppliedBrakeDust01 = Clamped;
-	for (UMaterialInstanceDynamic* WheelMID : WheelSpinMaterials)
+	if (ShouldSkipDistantWheelMidWrite(DetailTier, bLastReportedFocusCar, bShowroomHeroLOD))
 	{
-		if (WheelMID)
+		bWheelMidDeferredInDistantFar = true;
+		++SkippedHiddenOrDistantWheelMidWrites;
+	}
+	else
+	{
+		for (UMaterialInstanceDynamic* WheelMID : WheelSpinMaterials)
 		{
-			WheelMID->SetScalarParameterValue(TEXT("BrakeDust01"), Clamped);
+			if (WheelMID)
+			{
+				WheelMID->SetScalarParameterValue(TEXT("BrakeDust01"), Clamped);
+			}
 		}
 	}
 	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
 		if (WheelBlurDiscMIDs[Corner])
 		{
-			WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDust01"), Clamped);
+			if (WheelBlurDiscs[Corner] && WheelBlurDiscs[Corner]->IsVisible())
+			{
+				WheelBlurDiscMIDs[Corner]->SetScalarParameterValue(TEXT("BrakeDust01"), Clamped);
+			}
+			else
+			{
+				++SkippedHiddenOrDistantWheelMidWrites;
+			}
 		}
 	}
 }

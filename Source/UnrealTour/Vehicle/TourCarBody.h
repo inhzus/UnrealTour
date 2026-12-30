@@ -93,6 +93,9 @@ public:
 	static constexpr float WheelBlurDiscMinOuterRadiusCm = 12.5f;     // cm, minimum visual spoke outer radius
 	static constexpr float WheelBlurDiscOutboardWidthRatio = 0.36f;   // lateral hub-to-spoke-face fraction of tire width
 	static constexpr float WheelBlurDiscMinVisibleAlpha = 0.01f;      // BlurAlpha threshold enabling wheel blur disc
+	// Perf 2.3 Wave 2.3B (Pillar 2.3-B2): Wheel spin MID dirty threshold (0.5 rad/s = 0.4% of 120 rad/s full-blur range;
+	// cuts redundant RenderThread SetScalarParameterValue commands 5x while triggering immediately on zero/blur crossings).
+	static constexpr float WheelSpinMidDirtyEpsRadS = 0.5f;           // rad/s, wheel spin MID dirty epsilon
 
 	// Shared opaque single-sided non-WPO material for Depth-Only shadow proxies (falls back to UE default surface).
 	static UMaterialInterface* ResolveOpaqueShadowOnlyMaterial();
@@ -111,6 +114,8 @@ public:
 	bool IsRivalWheelLod1Active() const { return bRivalWheelLod1Active; }
 	bool AreWheelShadowsEnabled() const { return bWheelShadowsEnabled; }
 	uint64 GetSkippedHiddenCaliperPoseWrites() const { return SkippedHiddenCaliperPoseWrites; }
+	uint64 GetSkippedDistantWheelPoseWrites() const { return SkippedDistantWheelPoseWrites; }
+	uint64 GetSkippedHiddenOrDistantWheelMidWrites() const { return SkippedHiddenOrDistantWheelMidWrites; }
 	void SetCaliperVisibilityForTest(bool bShowCalipers) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bShowCalipers, bRivalWheelLod1Active, bWheelShadowsEnabled); }
 	void SetRivalWheelLod1ForTest(bool bEnableLod1) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bCalipersVisible, bEnableLod1, bWheelShadowsEnabled); }
 	void SetWheelShadowsEnabledForTest(bool bEnableShadows) { ApplyWheelAndCaliperHygiene(bWheelRayTracingEnabled, bCalipersVisible, bRivalWheelLod1Active, bEnableShadows); }
@@ -303,12 +308,17 @@ public:
 	static bool ComputeWheelShadowEnabled(double CameraDistanceCm, bool bCurrentEnabled, bool bForceHero);
 	// Perf 2.3 Wave 2.3A (Pillar 2.3-A2): Cull wheel blur discs beyond HeroClose (DistantMid 35 m enter / 30 m exit hysteresis).
 	static bool ComputeWheelBlurDiscVisible(float BlurAlpha, ERivalDetailTier Tier, bool bShowroomHero);
+	// Perf 2.3 Wave 2.3B (Pillar 2.3-B2): Skip redundant relative wheel pose & wheel MID RenderThread
+	// writes on distant non-focus rivals (>65 m DistantFar, <8 px wheel height); flushed on tier return.
+	static bool ShouldSkipDistantWheelPoseWrite(ERivalDetailTier Tier, bool bIsFocusCar, bool bShowroomHero);
+	static bool ShouldSkipDistantWheelMidWrite(ERivalDetailTier Tier, bool bIsFocusCar, bool bShowroomHero);
 	static int32 ResolveTrackWheelForcedLod(ERivalDetailTier Tier, bool bRivalLod1Active, int32 NumWheelLODs);
 	// Attenuates moving M_ContactAO grounding decal on fast rivals beyond 15 m where VSM + Contact Shadows
 	// already ground the car, eliminating trailing dark smudges on static-velocity asphalt.
 	static float ComputeContactAOStrength(double CameraDistanceCm, double SpeedMps, bool bForceHero);
 	UMaterialInstanceDynamic* GetContactAOMID() const { return ContactAOMID.Get(); }
 	ERivalDetailTier GetDetailTier() const { return DetailTier; }
+	void SetDetailTierForTest(ERivalDetailTier NewTier) { ApplyDetailTier(NewTier); }
 
 protected:
 	virtual void BeginPlay() override;
@@ -325,6 +335,8 @@ private:
 	void UpdateContactAOStrength(double CameraDistanceCm, float DeltaSeconds);
 	void InitializeWheelBlurDiscs();
 	void RefreshWheelBlurDiscVisibility(int32 Corner);
+	void SyncWheelBlurDiscMidParams(int32 Corner);
+	void FlushDeferredWheelVisualState();
 	void UpdateWheelBlurDiscTransform(int32 Corner, const FVector& HubPos, const FQuat& CaliperRot);
 	void UpdateStintWear(float DeltaSeconds);
 	UPROPERTY() TObjectPtr<UProceduralMeshComponent> Shell;
@@ -406,7 +418,12 @@ private:
 	float BrakeDust01 = 0.f;
 	float AppliedBrakeDust01 = -1.f;
 	FVector CachedWheelHubPos[4] = { FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector };
+	FQuat CachedWheelRot[4] = { FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity };
 	FQuat CachedCaliperRot[4] = { FQuat::Identity, FQuat::Identity, FQuat::Identity, FQuat::Identity };
 	bool bHasCachedWheelPose[4] = { false, false, false, false };
+	bool bWheelPoseDeferredInDistantFar = false;
+	bool bWheelMidDeferredInDistantFar = false;
 	uint64 SkippedHiddenCaliperPoseWrites = 0;
+	uint64 SkippedDistantWheelPoseWrites = 0;
+	uint64 SkippedHiddenOrDistantWheelMidWrites = 0;
 };
